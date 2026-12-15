@@ -1,24 +1,24 @@
-# Module `jdk.httpserver` và các API công khai trong `com.sun.net.httpserver`
+# The `jdk.httpserver` Module and Public APIs in `com.sun.net.httpserver`
 
-> **Chương:** API SimpleFileServer  
-> **Phạm vi:** Java 18 trở lên, tập trung vào những API vẫn có trong JDK hiện đại. `SimpleFileServer`, `HttpHandlers` và công cụ `jwebserver` được bổ sung từ Java 18; module `jdk.httpserver` và các thành phần HTTP server nền tảng đã tồn tại trước đó.
+> **Chapter:** SimpleFileServer API  
+> **Scope:** Java 18 and later, focusing on APIs still present in modern JDKs. `SimpleFileServer`, `HttpHandlers`, and the `jwebserver` tool were added in Java 18; the `jdk.httpserver` module and foundational HTTP server components existed earlier.
 
-## 1. Vì sao cần hiểu module `jdk.httpserver`?
+## 1. Why understand the `jdk.httpserver` module?
 
-Khi phát triển ứng dụng Java, đôi khi ta chỉ cần phục vụ một thư mục HTML/CSS/JavaScript để thử giao diện, chia sẻ tệp trong máy phát triển, hoặc tạo một HTTP endpoint nhỏ để kiểm tra tích hợp. Java 18 cung cấp `SimpleFileServer` để thực hiện các tình huống này với ít mã hơn, dựa trên những API HTTP server sẵn có trong JDK.
+When developing Java applications, sometimes you only need to serve a directory of HTML/CSS/JavaScript to test a UI, share files on a development machine, or create a small HTTP endpoint for integration testing. Java 18 provides `SimpleFileServer` to handle these scenarios with less code, built on top of the HTTP server APIs already included in the JDK.
 
-Các thành phần đó nằm trong **module `jdk.httpserver`**:
+Those components live in the **`jdk.httpserver` module**:
 
-- `com.sun.net.httpserver`: các kiểu công khai để nhận yêu cầu HTTP/HTTPS, định tuyến, xử lý request/response, tạo file server, ghép handler và thêm filter.
-- `com.sun.net.httpserver.spi`: **Service Provider Interface (SPI)**, chủ yếu dùng khi cần cung cấp một triển khai HTTP server tùy biến thông qua `HttpServerProvider`.
+- `com.sun.net.httpserver`: public types for receiving HTTP/HTTPS requests, routing, handling requests/responses, creating file servers, composing handlers, and adding filters.
+- `com.sun.net.httpserver.spi`: **Service Provider Interface (SPI)**, mainly used when you need to provide a custom HTTP server implementation via `HttpServerProvider`.
 
-Đây là **API đặc thù của JDK**, không phải một phần của tập API Java SE tiêu chuẩn. Dù tên package bắt đầu bằng `com.sun`, hai package trên được module `jdk.httpserver` **export công khai**. Với chúng, ứng dụng không cần sử dụng `--add-exports` để vượt qua cơ chế đóng gói module. Không nên đánh đồng các API được export này với những lớp nội bộ `sun.*` hoặc `jdk.internal.*`.
+These are **JDK-specific APIs**, not part of the standard Java SE API set. Even though the package names start with `com.sun`, both packages above are **publicly exported** by the `jdk.httpserver` module. With them, applications do not need to use `--add-exports` to bypass module encapsulation. Do not equate these exported APIs with internal `sun.*` or `jdk.internal.*` classes.
 
-> **Chọn đúng công cụ:** `SimpleFileServer` và `jwebserver` được thiết kế cho **thử nghiệm, phát triển và gỡ lỗi**. Chúng không thay thế máy chủ ứng dụng hoặc giải pháp phục vụ nội dung có kiểm soát truy cập, bảo mật và vận hành đầy đủ cho production.
+> **Choose the right tool:** `SimpleFileServer` and `jwebserver` are designed for **testing, development, and debugging**. They do not replace application servers or content-serving solutions with full access control, security, and production operations.
 
-## 2. Khai báo phụ thuộc và cách tra cứu API
+## 2. Declaring the dependency and inspecting the API
 
-Nếu ứng dụng là **named module** (có `module-info.java`), khai báo:
+If the application is a **named module** (with `module-info.java`), declare:
 
 ```java
 module demo.fileserver {
@@ -26,76 +26,76 @@ module demo.fileserver {
 }
 ```
 
-Các class trong named module phải thuộc package có tên; đây chỉ là ví dụ về module descriptor. Trong ứng dụng chạy trên classpath truyền thống, có thể import trực tiếp các API từ `com.sun.net.httpserver` khi dùng JDK có module này.
+Classes in a named module must belong to a named package; this is only an example of a module descriptor. In applications running on the traditional classpath, you can import APIs from `com.sun.net.httpserver` directly when using a JDK that includes this module.
 
-Có thể kiểm tra JDK đang sử dụng:
+You can check the JDK in use:
 
 ```bash
 java --list-modules
 javap --module jdk.httpserver com.sun.net.httpserver.SimpleFileServer
 ```
 
-Lệnh thứ nhất liệt kê các module khả dụng; tìm `jdk.httpserver`. Lệnh thứ hai hiển thị chữ ký API của `SimpleFileServer` trên đúng JDK đang chạy. Các bản runtime tự đóng gói bằng `jlink` có thể không chứa module này nếu nhà phát triển không đưa nó vào image.
+The first command lists available modules; look for `jdk.httpserver`. The second command displays the API signature of `SimpleFileServer` on the exact JDK being run. Custom runtimes packaged with `jlink` might not contain this module if the developer did not include it in the image.
 
-## 3. Bản đồ các API công khai
+## 3. Map of public APIs
 
-Để đọc Javadoc dễ hơn, hãy phân biệt **server** (nhận kết nối), **context** (ghép đường dẫn), **handler** (xử lý yêu cầu), **exchange** (một lượt request/response) và **filter** (xử lý trước/sau handler).
+To read the Javadoc more easily, distinguish between **server** (accepts connections), **context** (matches paths), **handler** (processes requests), **exchange** (one request/response round trip), and **filter** (pre/post-handler processing).
 
-| Thành phần | Vai trò và trường hợp sử dụng |
+| Component | Role and use case |
 | --- | --- |
-| `HttpServer` | Tạo và quản lý máy chủ HTTP; cấu hình địa chỉ, `HttpContext`, `Executor`; gọi `start()`/`stop(int)`. |
-| `HttpsServer`, `HttpsConfigurator`, `HttpsParameters`, `HttpsExchange` | Các phần mở rộng cho HTTPS/TLS; phải cấu hình TLS phù hợp. `SimpleFileServer` **không** tự tạo HTTPS server. |
-| `HttpContext` | Gắn một URI path với `HttpHandler`, danh sách filter và cấu hình cho context. |
-| `HttpHandler` | Functional interface thực hiện `handle(HttpExchange)` để xử lý một lượt trao đổi HTTP. |
-| `HttpExchange` | Đọc phương thức, URI, header, request body; đặt response header, status code và ghi response body. |
-| `Headers` | Tập header HTTP; `getFirst`, `set`, `add` thuận tiện khi đọc/ghi header. |
-| `Request` | Giao diện quan sát trạng thái request; dùng trong các predicate của `HttpHandlers` và `Filter.adaptRequest`. |
-| `HttpHandlers` | Ghép các handler bằng `handleOrElse(...)`; tạo phản hồi tĩnh bằng `of(...)`. |
-| `Filter` | Thêm thao tác trước/sau handler, ví dụ ghi log hoặc gắn response header; có `beforeHandler`, `afterHandler`, `adaptRequest`. |
-| `Authenticator`, `BasicAuthenticator`, `HttpPrincipal` | Các thành phần xác thực của HTTP server API; cần chủ động cấu hình nếu ứng dụng cần xác thực. |
-| `SimpleFileServer` | Tạo file server hoàn chỉnh, file handler hoặc logging filter từ các API sẵn có. |
-| `SimpleFileServer.OutputLevel` | Điều khiển mức log: `NONE`, `INFO`, `VERBOSE`. |
+| `HttpServer` | Creates and manages an HTTP server; configures address, `HttpContext`, `Executor`; calls `start()`/`stop(int)`. |
+| `HttpsServer`, `HttpsConfigurator`, `HttpsParameters`, `HttpsExchange` | Extensions for HTTPS/TLS; TLS must be configured properly. `SimpleFileServer` does **not** create an HTTPS server on its own. |
+| `HttpContext` | Associates a URI path with an `HttpHandler`, a filter list, and configuration for the context. |
+| `HttpHandler` | Functional interface implementing `handle(HttpExchange)` to process a single HTTP exchange. |
+| `HttpExchange` | Reads method, URI, headers, and request body; sets response headers, status code, and writes the response body. |
+| `Headers` | Collection of HTTP headers; `getFirst`, `set`, and `add` are convenient when reading/writing headers. |
+| `Request` | Interface for observing request state; used in predicates of `HttpHandlers` and `Filter.adaptRequest`. |
+| `HttpHandlers` | Composes handlers via `handleOrElse(...)`; creates static responses via `of(...)`. |
+| `Filter` | Adds pre/post-handler operations, such as logging or attaching response headers; includes `beforeHandler`, `afterHandler`, and `adaptRequest`. |
+| `Authenticator`, `BasicAuthenticator`, `HttpPrincipal` | Authentication components of the HTTP server API; must be explicitly configured if the application requires authentication. |
+| `SimpleFileServer` | Creates a complete file server, file handler, or logging filter from the built-in APIs. |
+| `SimpleFileServer.OutputLevel` | Controls logging verbosity: `NONE`, `INFO`, `VERBOSE`. |
 
-`com.sun.net.httpserver.spi.HttpServerProvider` nằm ở package SPI được export riêng. Ứng dụng thông thường dùng provider mặc định thông qua `HttpServer.create(...)`, không cần tự triển khai SPI.
+`com.sun.net.httpserver.spi.HttpServerProvider` resides in the separately exported SPI package. Typical applications use the default provider through `HttpServer.create(...)` and do not need to implement the SPI themselves.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ```text
 HTTP client
     │ request
     ▼
-HttpServer ── tìm HttpContext khớp URI path
+HttpServer ── finds HttpContext matching URI path
     │
     ▼
-Các Filter gắn với context (trước handler)
+Filters attached to context (before handler)
     │
     ▼
 HttpHandler.handle(HttpExchange)
-    │       └─ đọc request, gửi status/header/body
+    │       └─ reads request, sends status/headers/body
     ▼
-Các Filter sau handler (nếu có)
+Filters after handler (if any)
     │
     ▼
-HTTP response về client
+HTTP response to client
 ```
 
-Lưu ý `HttpServer` chọn context có **tiền tố path khớp dài nhất**, so khớp phân biệt chữ hoa/chữ thường. Chẳng hạn `/health` được ưu tiên hơn `/`, nhưng context `/api` cũng khớp đường dẫn `/apix`; nếu cần phạm vi `/api/`, hãy chọn path và kiểm tra đường dẫn cho phù hợp.
+Note that `HttpServer` selects the context with the **longest matching path prefix**, matched case-sensitively. For example, `/health` takes precedence over `/`, but a `/api` context also matches the path `/apix`; if you need a `/api/` scope, choose the path and check the path accordingly.
 
-## 4. Ba factory method của `SimpleFileServer`
+## 4. The three factory methods of `SimpleFileServer`
 
-`SimpleFileServer` là `final class` cung cấp ba **static factory method** thay vì bắt buộc ứng dụng tự triển khai từng lớp:
+`SimpleFileServer` is a `final class` providing three **static factory methods** instead of forcing applications to implement each class themselves:
 
-| Phương thức | Kết quả | Khi dùng |
+| Method | Return value | When to use |
 | --- | --- | --- |
-| `createFileServer(InetSocketAddress, Path, OutputLevel)` | `HttpServer` | Muốn có máy chủ tệp dùng được ngay, có context `/` và log theo mức đã chọn. |
-| `createFileHandler(Path)` | `HttpHandler` | Muốn tích hợp chức năng phục vụ tệp vào `HttpServer` và hệ thống route hiện có. |
-| `createOutputFilter(OutputStream, OutputLevel)` | `Filter` | Muốn gắn log trao đổi HTTP cho một context cụ thể. |
+| `createFileServer(InetSocketAddress, Path, OutputLevel)` | `HttpServer` | When you want an immediately usable file server with context `/` and logging at the chosen level. |
+| `createFileHandler(Path)` | `HttpHandler` | When you want to integrate file serving into an existing `HttpServer` and routing setup. |
+| `createOutputFilter(OutputStream, OutputLevel)` | `Filter` | When you want to attach HTTP exchange logging to a specific context. |
 
-Đối với cả `createFileServer` và `createFileHandler`, **`rootDirectory` phải là đường dẫn tuyệt đối, tồn tại, là thư mục và đọc được**. Nếu không, API ném `IllegalArgumentException`. Có thể chuyển một đường dẫn tương đối thành tuyệt đối bằng `Path.of("public").toAbsolutePath().normalize()`, nhưng vẫn phải tạo thư mục `public` trước.
+For both `createFileServer` and `createFileHandler`, **`rootDirectory` must be an absolute path that exists, is a directory, and is readable**. Otherwise, the API throws `IllegalArgumentException`. You can convert a relative path to an absolute one using `Path.of("public").toAbsolutePath().normalize()`, though the `public` directory must still be created beforehand.
 
-### 4.1. Tạo file server trực tiếp
+### 4.1. Creating a file server directly
 
-Tạo thư mục `public` cạnh nơi chạy chương trình và đặt file `index.html` vào đó. Lưu đoạn dưới đây trong `FileServerDemo.java`:
+Create a `public` directory next to where you run the program and place an `index.html` file inside it. Save the snippet below in `FileServerDemo.java`:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -114,20 +114,20 @@ public class FileServerDemo {
         HttpServer server =
                 SimpleFileServer.createFileServer(address, root, OutputLevel.INFO);
 
-        server.start(); // Factory trả về server CHƯA được khởi động.
-        System.out.println("File server đã chạy trên cổng 8000");
+        server.start(); // The factory returns a server that is NOT yet started.
+        System.out.println("File server is running on port 8000");
     }
 }
 ```
 
-Biên dịch và chạy bằng **JDK 18 trở lên**:
+Compile and run with **JDK 18 or later**:
 
 ```bash
 javac FileServerDemo.java
 java FileServerDemo
 ```
 
-Từ một terminal khác, kiểm tra:
+From another terminal, test:
 
 ```bash
 curl -i http://localhost:8000/index.html
@@ -135,13 +135,13 @@ curl -I http://localhost:8000/index.html
 curl -i -X POST http://localhost:8000/index.html
 ```
 
-Hai yêu cầu đầu dùng `GET` và `HEAD`. Yêu cầu cuối dùng `POST` nên file handler trả về **405 Method Not Allowed**. Nếu file không tồn tại, handler trả về lỗi phù hợp (thường là `404`). Khi URL trỏ đến thư mục, file handler có thể trả về **danh sách thư mục dạng HTML**: không nên mặc định rằng nó sẽ tự phục vụ `index.html` như một web server có cơ chế directory index riêng.
+The first two requests use `GET` and `HEAD`. The last request uses `POST`, so the file handler returns **405 Method Not Allowed**. If the file does not exist, the handler returns an appropriate error (typically `404`). When the URL points to a directory, the file handler can return an **HTML directory listing**: do not assume it will automatically serve `index.html` like a web server with its own directory index mechanism.
 
-`OutputLevel.INFO` tạo log thông tin. `OutputLevel.VERBOSE` bổ sung request/response headers và đường dẫn tuyệt đối của tài nguyên; tránh bật verbose nếu header chứa dữ liệu nhạy cảm. `OutputLevel.NONE` làm `createFileServer` không tạo log. Lưu ý `createOutputFilter(...)` **không chấp nhận `OutputLevel.NONE`**; nếu không muốn log, đừng gắn filter.
+`OutputLevel.INFO` produces informational logs. `OutputLevel.VERBOSE` adds request/response headers and the absolute path of the resource; avoid enabling verbose logging if headers contain sensitive data. `OutputLevel.NONE` causes `createFileServer` to produce no logs. Note that `createOutputFilter(...)` **does not accept `OutputLevel.NONE`**; if you do not want logging, do not attach the filter.
 
-### 4.2. Ghép file handler vào một server có endpoint riêng
+### 4.2. Attaching a file handler to a server with custom endpoints
 
-Giả sử ta muốn đồng thời có đường dẫn `/` để duyệt tệp và `/health` để hệ thống kiểm tra trạng thái. Thay vì để factory tạo cả server, có thể tạo `HttpServer` rồi gắn các handler:
+Suppose you want both a `/` path for browsing files and `/health` for system health checks. Instead of letting the factory create the entire server, you can create an `HttpServer` and attach the handlers:
 
 ```java
 import com.sun.net.httpserver.Filter;
@@ -176,23 +176,23 @@ public class ComposedServerDemo {
                 "OK"));
 
         server.start();
-        System.out.println("Server đã chạy trên cổng 8000");
+        System.out.println("Server is running on port 8000");
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `HttpServer.create(address, 0)` khởi tạo server; `backlog = 0` để hệ thống dùng giá trị mặc định. Vẫn phải gọi `start()`.
-2. `createContext("/", ...)` ghép một `HttpHandler` phục vụ thư mục vào path gốc.
-3. `getFilters().add(...)` thêm **filter cho context `/`**. Filter log do `SimpleFileServer` cung cấp và filter tùy biến `beforeHandler` cùng chạy trong chuỗi của context đó.
-4. `createContext("/health", ...)` tạo endpoint tĩnh trả về `200`, header `Content-Type` và nội dung `OK`. Context `/health` khớp cụ thể hơn `/` nên được chọn cho request có path `/health`.
+1. `HttpServer.create(address, 0)` initializes the server; `backlog = 0` lets the system use the default value. You still must call `start()`.
+2. `createContext("/", ...)` attaches an `HttpHandler` that serves the directory to the root path.
+3. `getFilters().add(...)` adds **filters for the `/` context**. The logging filter provided by `SimpleFileServer` and the custom `beforeHandler` filter both run in that context's chain.
+4. `createContext("/health", ...)` creates a static endpoint returning `200`, the `Content-Type` header, and the body `OK`. The `/health` context matches more specifically than `/`, so it is selected for requests with path `/health`.
 
-Nếu muốn cùng một filter áp dụng cho nhiều context, phải gắn nó vào từng context tương ứng. Ví dụ trên chỉ gắn vào context phục vụ tệp, vì vậy log filter ấy không ghi request được xử lý bởi `/health`.
+If you want the same filter to apply to multiple contexts, you must attach it to each respective context. The example above attaches it only to the file-serving context, so that logging filter does not log requests handled by `/health`.
 
-## 5. Tạo handler động và hiểu `HttpExchange`
+## 5. Creating dynamic handlers and understanding `HttpExchange`
 
-Với endpoint cần tính toán phản hồi, có thể tự viết `HttpHandler` dưới dạng lambda. Đây là thành phần nền tảng dùng chung với `SimpleFileServer`:
+For endpoints that need to compute a response, you can write an `HttpHandler` as a lambda. This is the foundational component shared with `SimpleFileServer`:
 
 ```java
 server.createContext("/time", exchange -> {
@@ -214,13 +214,13 @@ server.createContext("/time", exchange -> {
 });
 ```
 
-Đây là **đoạn mở rộng** để chèn vào `main` của ví dụ thứ hai, trước khi gọi `server.start()`. `HttpExchange` cho phép lấy request method, URI, headers, body và tạo HTTP response. Cần gửi status/response headers **trước** khi ghi response body; sau khi xử lý, đóng response stream hoặc exchange để giải phóng tài nguyên. Trong ví dụ, trả `405` có header `Allow` nếu phương thức khác `GET`.
+This is an **extension snippet** to insert into `main` of the second example, before calling `server.start()`. `HttpExchange` lets you retrieve the request method, URI, headers, and body, and construct the HTTP response. You must send the status and response headers **before** writing the response body; after processing, close the response stream or exchange to release resources. In the example, `405` with an `Allow` header is returned if the method is anything other than `GET`.
 
-Với `sendResponseHeaders(int status, long responseLength)`, độ dài dương xác định số byte phản hồi; `0` có ý nghĩa phản hồi truyền theo chunked encoding; `-1` nghĩa là không gửi response body. Do đó không sử dụng `0` với ý định gửi một body trống.
+With `sendResponseHeaders(int status, long responseLength)`, a positive length specifies the number of response bytes; `0` means the response is sent using chunked encoding; `-1` means no response body is sent. Therefore, do not use `0` when intending to send an empty body.
 
-### `HttpHandlers` và `Request`
+### `HttpHandlers` and `Request`
 
-`HttpHandlers.of(status, headers, body)` tạo handler trả nội dung cố định; đây là lựa chọn ngắn gọn cho health check hoặc mock response. Nếu cần điều hướng theo điều kiện, `HttpHandlers.handleOrElse(predicate, a, b)` chọn handler `a` khi predicate trên `Request` trả `true`, ngược lại chọn `b`:
+`HttpHandlers.of(status, headers, body)` creates a handler that returns fixed content; this is a concise choice for health checks or mock responses. If conditional routing is needed, `HttpHandlers.handleOrElse(predicate, a, b)` chooses handler `a` when the predicate on `Request` returns `true`, and chooses `b` otherwise:
 
 ```java
 var getOnly = HttpHandlers.handleOrElse(
@@ -231,69 +231,69 @@ var getOnly = HttpHandlers.handleOrElse(
 server.createContext("/ready", getOnly);
 ```
 
-`Request` mô tả trạng thái request để bộ lọc hoặc handler kiểm tra. `Headers.of(...)` trả về bộ headers **bất biến** để truyền vào `HttpHandlers.of`; ngược lại `exchange.getResponseHeaders()` trả về headers có thể chỉnh sửa **trước khi gửi response**.
+`Request` describes the request state for filters or handlers to inspect. `Headers.of(...)` returns an **immutable** set of headers to pass into `HttpHandlers.of`; by contrast, `exchange.getResponseHeaders()` returns headers that can be modified **before sending the response**.
 
-## 6. Filter, logging và lifecycle
+## 6. Filters, logging, and lifecycle
 
-Các factory của `Filter` giúp bổ sung chức năng vào chuỗi xử lý mà không phải viết một subclass:
+The factory methods on `Filter` help add behavior to the processing chain without having to write a subclass:
 
-| API | Vị trí chạy | Công dụng điển hình |
+| API | Execution point | Typical use |
 | --- | --- | --- |
-| `Filter.beforeHandler(description, operation)` | Trước handler hoặc filter tiếp theo | Thêm response header, kiểm tra thông tin request. |
-| `Filter.afterHandler(description, operation)` | Sau khi handler/filter tiếp theo xử lý | Quan sát mã trạng thái để log, thống kê. |
-| `Filter.adaptRequest(description, operator)` | Trước handler/filter tiếp theo | Tạo một góc nhìn request đã điều chỉnh, ví dụ bổ sung request header. |
-| `SimpleFileServer.createOutputFilter(out, level)` | Sau handler | Ghi thông tin exchange ra `OutputStream` ở mức `INFO` hoặc `VERBOSE`. |
+| `Filter.beforeHandler(description, operation)` | Before the handler or next filter | Adding response headers, inspecting request information. |
+| `Filter.afterHandler(description, operation)` | After the handler/next filter completes | Observing status codes for logging, metrics. |
+| `Filter.adaptRequest(description, operator)` | Before the handler or next filter | Creating an adjusted view of the request, e.g., adding request headers. |
+| `SimpleFileServer.createOutputFilter(out, level)` | After the handler | Writing exchange information to an `OutputStream` at `INFO` or `VERBOSE` level. |
 
-`Filter.afterHandler` thường phù hợp để **quan sát** trạng thái sau xử lý. Không nên sửa header hoặc cố gửi phản hồi mới tại đây, vì handler có thể đã gửi response. Với filter tự viết, việc gọi `chain.doFilter(exchange)` quyết định có tiếp tục chuỗi xử lý hay không; nếu chủ động dừng chuỗi, filter phải gửi phản hồi thích hợp cho client.
+`Filter.afterHandler` is usually suitable for **observing** post-processing state. You should not modify headers or attempt to send a new response here, because the handler may already have sent the response. For a custom filter, calling `chain.doFilter(exchange)` determines whether the processing chain continues; if it intentionally stops the chain, the filter must send an appropriate response to the client.
 
-`HttpServer` có vòng đời rõ ràng: tạo server → đăng ký context/filter → (tùy chọn) đặt `Executor` → `start()` → `stop(delay)`. Nếu muốn server xử lý request song song, có thể cấu hình `Executor` **trước** khi `start()`; nếu không, server dùng executor mặc định. `stop(delay)` dừng nhận kết nối mới và chờ các exchange đang xử lý tối đa khoảng `delay` giây; server đã dừng **không thể khởi động lại**.
+`HttpServer` has a clear lifecycle: create server → register contexts/filters → (optionally) set `Executor` → `start()` → `stop(delay)`. If you want the server to handle requests concurrently, you can configure an `Executor` **before** `start()`; otherwise, the server uses the default executor. `stop(delay)` stops accepting new connections and waits up to roughly `delay` seconds for in-flight exchanges; a stopped server **cannot be restarted**.
 
-Một chi tiết cần chú ý khi đọc ví dụ cũ: kể từ **JDK 26**, các attribute của `HttpExchange` trong triển khai mặc định là riêng cho mỗi exchange, thay vì chia sẻ mặc định với `HttpContext` như trước. Muốn lưu dữ liệu dùng chung cho context, truy cập `exchange.getHttpContext().getAttributes()`; không dựa vào `exchange.setAttribute(...)` để truyền dữ liệu giữa các request khác nhau. Đây là hành vi phù hợp khi xây ứng dụng trên JDK hiện đại.
+One detail to note when reading older examples: starting in **JDK 26**, `HttpExchange` attributes in the default implementation are per-exchange rather than shared with `HttpContext` by default as before. To store data shared across a context, access `exchange.getHttpContext().getAttributes()`; do not rely on `exchange.setAttribute(...)` to pass data between different requests. This is the appropriate behavior when building applications on modern JDKs.
 
-## 7. `jwebserver`: sử dụng file server không cần viết Java
+## 7. `jwebserver`: using a file server without writing Java
 
-Khi mục tiêu chỉ là thử một thư mục tệp tĩnh, CLI `jwebserver` trong module `jdk.httpserver` còn gọn hơn việc viết chương trình:
+When the goal is simply to test a directory of static files, the `jwebserver` CLI in the `jdk.httpserver` module is even more concise than writing a program:
 
 ```bash
 jwebserver -b 127.0.0.1 -p 8000 -d ./public -o info
 ```
 
-Các tham số chính:
+Main options:
 
-| Tham số | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-b`, `--bind-address` | Địa chỉ lắng nghe; mặc định là loopback, phù hợp cho thử nghiệm cục bộ. |
-| `-p`, `--port` | Cổng; mặc định `8000`. |
-| `-d`, `--directory` | Thư mục phục vụ; mặc định thư mục làm việc hiện tại. |
-| `-o`, `--output` | Mức log `none`, `info` hoặc `verbose`; mặc định `info`. |
+| `-b`, `--bind-address` | Listen address; defaults to loopback, suitable for local testing. |
+| `-p`, `--port` | Port; defaults to `8000`. |
+| `-d`, `--directory` | Directory to serve; defaults to the current working directory. |
+| `-o`, `--output` | Log level `none`, `info`, or `verbose`; defaults to `info`. |
 
-Cũng có thể khởi chạy qua `java -m jdk.httpserver` với các tùy chọn tương ứng. Dừng server bằng `Ctrl+C`. CLI này sử dụng file server của JDK, không cung cấp API endpoint động hoặc cấu hình HTTP server phức tạp; dùng API Java khi cần ghép thêm `HttpContext`, `HttpHandler`, `Filter`.
+You can also launch it via `java -m jdk.httpserver` with the corresponding options. Stop the server with `Ctrl+C`. This CLI uses the JDK's file server and does not provide dynamic API endpoints or complex HTTP server configuration; use the Java API when you need to compose additional `HttpContext`, `HttpHandler`, or `Filter` instances.
 
-## 8. Giới hạn và cách dùng an toàn
+## 8. Limitations and safe usage
 
-1. **Chỉ phục vụ nội dung nên công khai:** `SimpleFileServer` có thể hiển thị danh sách thư mục và phục vụ các tệp con. Hãy trỏ `rootDirectory` đến thư mục dành riêng cho nội dung thử nghiệm; đừng chọn thư mục chứa mã nguồn bí mật, khóa, token, tài liệu riêng hay toàn bộ thư mục người dùng.
-2. **Giữ phạm vi truy cập cục bộ khi không cần chia sẻ:** dùng `InetAddress.getLoopbackAddress()` hoặc bind `127.0.0.1`. Bind `0.0.0.0` khiến service có thể được truy cập từ các giao diện mạng khác nếu mạng/tường lửa cho phép.
-3. **Không mặc định có HTTPS hoặc xác thực:** `SimpleFileServer` là HTTP-only. Với dịch vụ cần TLS, dùng `HttpsServer` và cấu hình SSL/TLS đúng cách; với truy cập nhạy cảm, chọn kiến trúc máy chủ phù hợp cho môi trường triển khai.
-4. **File handler hỗ trợ `GET` và `HEAD`:** các phương thức khác nhận `405`. Không dùng `SimpleFileServer` để kỳ vọng xử lý upload (`POST`/`PUT`), chỉnh sửa hoặc xóa tệp. Việc tạo handler tùy biến để xử lý phương thức khác phải kèm kiểm tra hợp lệ, phân quyền và giới hạn dữ liệu.
-5. **Bảo vệ thông tin trong log:** `VERBOSE` có thể ghi request/response headers và đường dẫn tuyệt đối; kiểm tra kỹ dữ liệu được log. Không ghi log chi tiết vào nơi chia sẻ rộng.
-6. **Phân biệt thử nghiệm với vận hành lâu dài:** API server của module được thiết kế tối giản, không nhắm tới các tính năng đầy đủ hoặc hiệu năng của web server production.
+1. **Serve only content meant to be public:** `SimpleFileServer` can display directory listings and serve nested files. Point `rootDirectory` to a directory dedicated to test content; do not choose a directory containing confidential source code, keys, tokens, private documents, or an entire user home directory.
+2. **Keep access local when sharing is not needed:** use `InetAddress.getLoopbackAddress()` or bind to `127.0.0.1`. Binding to `0.0.0.0` makes the service reachable from other network interfaces if the network/firewall allows it.
+3. **No built-in HTTPS or authentication by default:** `SimpleFileServer` is HTTP-only. For services requiring TLS, use `HttpsServer` and configure SSL/TLS properly; for sensitive access, choose a server architecture suitable for the deployment environment.
+4. **The file handler supports `GET` and `HEAD`:** other methods receive `405`. Do not use `SimpleFileServer` expecting it to handle uploads (`POST`/`PUT`), file edits, or deletions. Creating custom handlers to process other methods must include validation, authorization, and input limits.
+5. **Protect sensitive information in logs:** `VERBOSE` can log request/response headers and absolute paths; review logged data carefully. Do not write detailed logs to broadly shared locations.
+6. **Distinguish testing from long-running production operation:** the module's server API is designed to be minimal and does not aim for the full feature set or performance of a production web server.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-1. Vì sao package `com.sun.net.httpserver` có thể được sử dụng qua `requires jdk.httpserver` mà không cần `--add-exports`?
-2. Phân biệt `HttpServer`, `HttpContext`, `HttpHandler` và `HttpExchange` bằng vai trò trong một request tới `/health`.
-3. Khi nào nên dùng `SimpleFileServer.createFileServer(...)`, khi nào nên dùng `createFileHandler(...)`?
-4. Tại sao `createOutputFilter(System.out, OutputLevel.NONE)` không phải cách tắt log hợp lệ?
-5. Một server có hai context `/` và `/health`. Context nào nhận `GET /health`? Nếu cần chặn chính xác `/healthcheck`, cần lưu ý gì về khớp tiền tố?
-6. Vì sao nên giới hạn bind address và thư mục gốc khi thử nghiệm `jwebserver`?
+1. Why can the `com.sun.net.httpserver` package be used via `requires jdk.httpserver` without `--add-exports`?
+2. Distinguish `HttpServer`, `HttpContext`, `HttpHandler`, and `HttpExchange` by their role in a request to `/health`.
+3. When should you use `SimpleFileServer.createFileServer(...)`, and when should you use `createFileHandler(...)`?
+4. Why is `createOutputFilter(System.out, OutputLevel.NONE)` not a valid way to disable logging?
+5. A server has two contexts, `/` and `/health`. Which context receives `GET /health`? If you need to avoid matching `/healthcheck`, what should you note about prefix matching?
+6. Why should you restrict the bind address and root directory when testing with `jwebserver`?
 
-**Bài thực hành:** tạo một thư mục `public` chứa `hello.txt`; chạy `ComposedServerDemo`; dùng `curl` để quan sát `GET /hello.txt`, `HEAD /hello.txt`, `POST /hello.txt` và `GET /health`. Kiểm tra status code, header, response body và log; sau đó đổi `OutputLevel.INFO` thành `VERBOSE` để thấy mức chi tiết khác nhau (chỉ sử dụng dữ liệu thử nghiệm không nhạy cảm).
+**Hands-on exercise:** create a `public` directory containing `hello.txt`; run `ComposedServerDemo`; use `curl` to observe `GET /hello.txt`, `HEAD /hello.txt`, `POST /hello.txt`, and `GET /health`. Inspect the status codes, headers, response bodies, and logs; then change `OutputLevel.INFO` to `VERBOSE` to see the different level of detail (use non-sensitive test data only).
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JDK 27 — Module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): danh sách package export, mục đích module và thay đổi hành vi attribute kể từ JDK 26.
-- [JDK 27 — Package `com.sun.net.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/package-summary.html): các API HTTP/HTTPS công khai.
-- [JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): ba factory method, hợp đồng đường dẫn, giới hạn phương thức HTTP.
-- [JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): ghép handler và tạo phản hồi tĩnh.
-- [JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): lifecycle và quy tắc khớp path.
-- [JDK 24 — tài liệu lệnh `jwebserver`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jwebserver.html): tham số CLI được duy trì trên các bản JDK hiện đại.
+- [JDK 27 — Module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): list of exported packages, module purpose, and attribute behavior change since JDK 26.
+- [JDK 27 — Package `com.sun.net.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/package-summary.html): public HTTP/HTTPS APIs.
+- [JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): three factory methods, path contract, HTTP method restrictions.
+- [JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): handler composition and static responses.
+- [JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): lifecycle and path-matching rules.
+- [JDK 24 — `jwebserver` command documentation](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jwebserver.html): CLI options maintained on modern JDK releases.

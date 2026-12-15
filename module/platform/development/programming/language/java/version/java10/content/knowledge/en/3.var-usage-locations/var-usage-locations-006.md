@@ -1,30 +1,30 @@
-# Giới hạn dùng `var` cho kiểu trả về và tham số phương thức trong Java
+# Restrictions on Using `var` for Method Return Types and Parameters in Java
 
-## 1. Quy tắc cần nhớ
+## 1. Rules to Remember
 
-Từ Java 10, `var` cho phép trình biên dịch **suy luận kiểu của biến cục bộ từ biểu thức khởi tạo**. Khả năng này vẫn được hỗ trợ trong Java hiện đại, nhưng không biến Java thành ngôn ngữ có kiểu động và cũng không áp dụng cho mọi vị trí cần khai báo kiểu.
+Starting in Java 10, `var` enables the compiler to **infer a local variable's type from its initializer expression**. This capability remains supported in modern Java, yet it neither turns Java into a dynamically typed language nor applies to every position requiring a type declaration.
 
-Đặc biệt:
+Specifically:
 
-- **Không được dùng `var` làm kiểu trả về của phương thức**. Ví dụ `public var name()` không hợp lệ, dù thân phương thức luôn `return` một `String`.
-- **Không được dùng `var` làm kiểu của tham số phương thức hoặc constructor**. Ví dụ `void print(var value)` và `Person(var name)` không hợp lệ.
-- **Được dùng `var` cho biến cục bộ có biểu thức khởi tạo bên trong phương thức**, chẳng hạn `var name = lookupName();`. Phương thức mà biến này gọi vẫn khai báo kiểu trả về tường minh.
-- **Ngoại lệ về cú pháp dễ nhầm:** từ Java 11, tham số của *biểu thức lambda* được phép viết `(var x, var y) -> ...` khi thỏa quy tắc lambda. Đây **không phải** tham số trong khai báo một phương thức thông thường.
+- **You cannot use `var` as a method's return type**. For example, `public var name()` is invalid, even if the method body always returns a `String`.
+- **You cannot use `var` as the type of a method or constructor parameter**. For example, `void print(var value)` and `Person(var name)` are invalid.
+- **You can use `var` for a local variable with an initializer inside a method**, such as `var name = lookupName();`. The method being called still declares an explicit return type.
+- **Easily confused syntax exception:** starting in Java 11, parameters of *lambda expressions* may be written as `(var x, var y) -> ...` when lambda rules are satisfied. These are **not** parameters in a regular method declaration.
 
-Nói ngắn gọn: `var` giúp giảm phần khai báo kiểu **trong phần thân xử lý**, trong khi chữ ký (signature) của API phương thức vẫn cần kiểu rõ ràng.
+In short: `var` reduces repetitive type declarations **inside the implementation body**, while API method signatures still require explicit types.
 
-## 2. Vì sao không được suy luận kiểu trả về?
+## 2. Why Cannot Return Types Be Inferred?
 
-Xét mong muốn viết một phương thức như sau:
+Suppose you wanted to write a method like this:
 
 ~~~java
-// KHÔNG HỢP LỆ — chỉ là ví dụ lỗi cú pháp, không phải chương trình chạy.
+// INVALID — syntax error illustration only, not a runnable program.
 public var getTitle() {
     return "Java";
 }
 ~~~
 
-Dù biểu thức `"Java"` có kiểu `String`, Java không cho phép `var` ở vị trí khai báo kiểu trả về. Hãy dùng:
+Even though `"Java"` has type `String`, Java does not allow `var` in the return type declaration position. Use:
 
 ~~~java
 public String getTitle() {
@@ -32,16 +32,16 @@ public String getTitle() {
 }
 ~~~
 
-Đây là **đoạn phương thức minh họa**, cần đặt trong một lớp để biên dịch; chương trình hoàn chỉnh nằm ở mục 6.
+This is an **illustrative method snippet**, which needs to be placed inside a class to compile; the complete program is in section 6.
 
-Lý do thiết kế quan trọng:
+Important design reasons:
 
-1. **Kiểu trả về là một phần của hợp đồng API.** Mã gọi, trình biên dịch, Javadoc và thông tin bytecode cần biết kiểu mà phương thức hứa cung cấp, ngay cả khi không xem nội dung triển khai.
-2. **Thay đổi cài đặt không nên âm thầm thay đổi hợp đồng.** Nếu kiểu trả về suy luận từ câu lệnh `return`, việc chỉnh một nhánh hoặc đổi phép tính có thể vô tình đổi kiểu mà các nơi gọi phụ thuộc.
-3. **Phương thức có thể có nhiều nhánh trả về hoặc gọi lẫn nhau.** Suy luận kiểu ở ranh giới phương thức sẽ làm API khó dự đoán và làm phức tạp phân tích kiểu; quy tắc của Java giữ việc suy luận `var` trong phạm vi cục bộ.
-4. **Override và interface cần kiểu được công bố rõ.** Một phương thức triển khai interface hoặc ghi đè phương thức cha vẫn phải dùng kiểu trả về phù hợp với hợp đồng đã khai báo.
+1. **The return type is part of the API contract.** Calling code, the compiler, Javadoc, and bytecode metadata need to know the type a method promises to provide, even without inspecting the implementation body.
+2. **Implementation changes should not silently alter the contract.** If the return type were inferred from `return` statements, modifying a branch or changing an expression could inadvertently change the type callers depend on.
+3. **Methods can have multiple return branches or call each other mutually.** Inferring types across method boundaries would make APIs unpredictable and complicate type analysis; Java's rules keep `var` inference scoped locally.
+4. **Overriding and interfaces require explicitly published types.** A method implementing an interface or overriding a superclass method must still match the declared return type contract.
 
-Nếu phương thức không trả về giá trị, tiếp tục dùng `void`:
+If a method returns no value, continue using `void`:
 
 ~~~java
 public void printTitle(String title) {
@@ -49,33 +49,33 @@ public void printTitle(String title) {
 }
 ~~~
 
-Nếu phương thức có thể trả về nhiều loại object theo hợp đồng, hãy thiết kế kiểu trả về phù hợp bằng interface, class, generic hoặc kiểu bao (wrapper) có ý nghĩa. **Đừng thay bằng `Object` chỉ để né việc khai báo kiểu**, vì người gọi sẽ mất kiểm tra kiểu hữu ích.
+If a method can return multiple kinds of objects per its contract, design an appropriate return type using a meaningful interface, class, generic, or wrapper type. **Do not substitute `Object` just to avoid declaring a type**, as callers will lose useful type checking.
 
-### Có thể `return` một biến khai báo bằng `var` không?
+### Can You `return` a Variable Declared with `var`?
 
-**Có.** Giới hạn chỉ nằm ở phần khai báo *kiểu trả về của phương thức*, không cấm biến cục bộ `var` trong thân phương thức:
+**Yes.** The restriction applies only to declaring the *method's return type*, not to `var` local variables inside the method body:
 
 ~~~java
 public String createGreeting(String name) {
-    var result = "Xin chào, " + name;
+    var result = "Hello, " + name;
     return result;
 }
 ~~~
 
-Ở đây `result` được suy luận là `String`; `return result` hợp lệ vì phù hợp với kiểu trả về `String` đã khai báo. Mã trên là một **phương thức minh họa**, chưa phải file Java hoàn chỉnh.
+Here `result` is inferred as `String`; `return result` is valid because it matches the declared `String` return type. The code above is an **illustrative method**, not yet a complete Java file.
 
-## 3. Vì sao không được viết `var` ở tham số phương thức?
+## 3. Why Cannot `var` Be Written in Method Parameters?
 
-Đoạn sau **không biên dịch**:
+The following snippet **does not compile**:
 
 ~~~java
-// KHÔNG HỢP LỆ — tham số phương thức phải có kiểu công bố.
+// INVALID — method parameters must have a declared type.
 public void send(var message) {
     System.out.println(message);
 }
 ~~~
 
-Cách đúng:
+The right way:
 
 ~~~java
 public void send(String message) {
@@ -83,9 +83,9 @@ public void send(String message) {
 }
 ~~~
 
-Điều này đúng với phương thức `static`, phương thức instance, phương thức trong interface, constructor và phương thức có tham số biến thiên (varargs). Hình thức `String... messages` là một kiểu tham số biến thiên **khác hoàn toàn** với từ `var`.
+This applies to `static` methods, instance methods, interface methods, constructors, and methods with variable arguments (varargs). The form `String... messages` is a varargs parameter type **completely distinct** from `var`.
 
-Ví dụ một constructor hợp lệ:
+Example of a valid constructor:
 
 ~~~java
 public final class Message {
@@ -101,15 +101,15 @@ public final class Message {
 }
 ~~~
 
-Đây là một lớp độc lập có thể đặt trong file `Message.java`; tên và kiểu của các tham số/giá trị trả về đều được khai báo rõ ràng.
+This is a standalone class that can be placed in `Message.java`; the names and types of its parameters and return values are explicitly declared.
 
-**Không thể suy luận kiểu tham số từ đối số ở từng lần gọi.** Ví dụ nếu một nơi gọi `send("hello")` còn nơi khác gọi `send(42)`, Java không tự tạo một tham số có kiểu thích nghi theo từng lời gọi. Phương thức có một chữ ký xác định, và trình biên dịch dùng chữ ký đó khi kiểm tra lời gọi và lựa chọn overload.
+**Parameter types cannot be inferred from arguments at each call site.** For example, if one call passes `send("hello")` and another passes `send(42)`, Java does not generate an adaptive parameter type per call. A method has a single fixed signature, and the compiler uses that signature when checking calls and selecting overloads.
 
-Khi cần một phương thức xử lý nhiều kiểu dữ liệu theo cách an toàn, hãy xem xét generic thay vì `var`.
+When you need a method to handle multiple data types safely, consider generics instead of `var`.
 
-## 4. Generic và `var` giải quyết hai bài toán khác nhau
+## 4. Generics and `var` Solve Two Different Problems
 
-Một phương thức generic có thể khai báo kiểu trừu tượng bằng tham số kiểu `T`:
+A generic method can declare an abstract type using a type parameter `T`:
 
 ~~~java
 public static <T> T identity(T input) {
@@ -117,67 +117,67 @@ public static <T> T identity(T input) {
 }
 ~~~
 
-Trong khai báo này:
-- `<T>` xác định tham số kiểu của **phương thức**.
-- Kiểu tham số `T input` và kiểu trả về `T` đều là những kiểu hợp lệ, được khai báo tường minh trong chữ ký generic.
-- Khi gọi `identity("Java")`, compiler có thể suy luận `T` là `String` theo ngữ cảnh gọi. Đây là **method type inference**, không phải cho phép dùng `var` làm kiểu phương thức.
-- Ở phía gọi, có thể viết `var text = identity("Java");`: lúc này `var` chỉ suy luận kiểu cho **biến cục bộ** `text`.
+In this declaration:
+- `<T>` defines the **method's** type parameter.
+- Both the parameter type `T input` and the return type `T` are valid types explicitly declared in the generic signature.
+- When calling `identity("Java")`, the compiler can infer `T` as `String` from the call context. This is **method type inference**, not allowing `var` as a method type.
+- On the caller side, you can write `var text = identity("Java");`: here `var` only infers the type for the **local variable** `text`.
 
-Với API thực tế, lựa chọn kiểu trả về nên diễn tả đúng ý nghĩa. Ví dụ `List<String>` hoặc một interface phù hợp thường tốt hơn dùng kiểu triển khai quá cụ thể; `Optional<T>` có thể hữu ích khi thiết kế API có ý nghĩa “có hoặc không có giá trị”. Chọn theo hợp đồng thực sự, không mặc định dùng `Object` hoặc generic cho mọi trường hợp.
+In real APIs, the return type choice should express the true intent. For instance, `List<String>` or an appropriate interface is usually better than an overly specific implementation type; `Optional<T>` can be useful when designing an API meaning "present or absent value." Choose based on the actual contract rather than defaulting to `Object` or generics for everything.
 
-## 5. Ngoại lệ cần phân biệt: `var` trong tham số lambda từ Java 11
+## 5. Exception to Distinguish: `var` in Lambda Parameters Since Java 11
 
-Java 11 bổ sung cú pháp `var` cho **tham số lambda** (JEP 323). Đây vẫn là một tính năng được dùng trên JDK hiện đại, nên cần phân biệt với quy tắc của phương thức:
+Java 11 added `var` syntax for **lambda parameters** (JEP 323). Since this feature continues to be used on modern JDKs, it should be distinguished from method rules:
 
 ~~~java
-// HỢP LỆ từ Java 11 trở lên nếu lambda có kiểu mục tiêu phù hợp:
+// VALID from Java 11 onward when the lambda has a suitable target type:
 java.util.function.BiFunction<String, Integer, String> formatter =
         (var text, var count) -> text.repeat(count);
 ~~~
 
-Các kiểu tham số `text`/`count` được xác định dựa trên **functional interface** `BiFunction<String, Integer, String>`, không phải kiểu được suy luận tự do từ phần thân lambda. Trong ví dụ, `String.repeat(int)` cũng là API có từ Java 11. Đoạn khai báo này là một **đoạn code minh họa trong thân phương thức**; không thể đặt trực tiếp ở đầu file Java ngoài lớp/phương thức.
+The parameter types of `text`/`count` are determined from the **functional interface** `BiFunction<String, Integer, String>`, not freely inferred from the lambda body. In this example, `String.repeat(int)` is also an API introduced in Java 11. This declaration is an **illustrative code snippet inside a method body**; it cannot be placed directly at the top level of a Java file outside a class/method.
 
-Có ba hình thức lambda tương đương về kiểu khi ngữ cảnh kiểu đã rõ:
+There are three type-equivalent lambda forms when the type context is clear:
 
 ~~~java
-// Các biểu thức minh họa, đặt ở nơi có kiểu đích BiFunction<Integer, Integer, Integer>.
+// Illustrative expressions, placed where the target type is BiFunction<Integer, Integer, Integer>.
 (a, b) -> a + b
 (var a, var b) -> a + b
 (Integer a, Integer b) -> a + b
 ~~~
 
-Đừng trộn cách khai báo giữa các tham số trong **cùng một lambda**:
+Do not mix parameter styles within the **same lambda**:
 
 ~~~java
-// KHÔNG HỢP LỆ — chỉ minh họa những cú pháp bị cấm.
+// INVALID — illustrates prohibited syntaxes only.
 (var a, b) -> a + b
 (var a, Integer b) -> a + b
 (Integer a, var b) -> a + b
 ~~~
 
-Nếu chọn `var` thì **mọi tham số của lambda** đều dùng `var`. Nếu chọn kiểu tường minh thì viết kiểu cho mọi tham số; nếu chọn tên đơn giản thì để mọi tham số suy luận không có `var`. Lambda với tham số khai báo `var` phải viết trong cặp ngoặc tròn, ví dụ `(var x) -> x.trim()`.
+If you choose `var`, **every parameter of the lambda** must use `var`. If you choose explicit types, write types for every parameter; if you choose bare names, let all parameters be inferred without `var`. A lambda with `var`-declared parameters must be enclosed in parentheses, e.g., `(var x) -> x.trim()`.
 
-`var` trong lambda chủ yếu hữu ích khi cần cú pháp nhất quán với các biến cục bộ hoặc cần gắn một annotation hay modifier `final` phù hợp vào tham số; không tự giúp lambda xử lý thêm kiểu mà functional interface không cho phép.
+`var` in lambdas is primarily useful for syntactic consistency with local variables or when attaching an annotation or `final` modifier to a parameter; it does not allow a lambda to accept types that the functional interface does not permit.
 
-Một giới hạn nữa: bản thân lambda cần **kiểu mục tiêu** từ interface phù hợp. Không thể viết:
+Another restriction: the lambda itself still needs a **target type** from a matching interface. You cannot write:
 
 ~~~java
-// KHÔNG HỢP LỆ — lambda không có kiểu mục tiêu để suy luận.
+// INVALID — lambda lacks a target type for inference.
 var formatter = (var text) -> text.trim();
 ~~~
 
-Cách đúng là khai báo kiểu functional interface:
+The proper way is to declare the functional interface type:
 
 ~~~java
 java.util.function.UnaryOperator<String> formatter =
         (var text) -> text.trim();
 ~~~
 
-**Phân biệt về version:** `var` cho biến cục bộ có từ Java 10; riêng `var` trên tham số lambda có từ Java 11. Trên JDK 17+ cả hai dạng hợp lệ vẫn hoạt động. Tuy nhiên, ở **chữ ký phương thức và constructor** vẫn phải khai báo kiểu như trước, kể cả khi sử dụng JDK mới nhất.
+**Version distinction:** `var` for local variables has existed since Java 10; `var` on lambda parameters was added in Java 11. On JDK 17+, both valid forms work. However, **method and constructor signatures** still require explicit type declarations, even on the latest JDK.
 
-## 6. Chương trình hoàn chỉnh chạy trên Java 17+
+## 6. Complete Program Running on Java 17+
 
-Ví dụ sau minh họa đồng thời bốn vị trí: kiểu trả về tường minh, tham số phương thức tường minh, `var` cho biến cục bộ và `var` cho tham số lambda có kiểu mục tiêu. Lưu đúng tên file **`VarMethodDemo.java`**:
+The following example simultaneously demonstrates four places: explicit return types, explicit method parameters, `var` for local variables, and `var` for lambda parameters with a target type. Save with the exact filename **`VarMethodDemo.java`**:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -214,14 +214,14 @@ public class VarMethodDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên có hỗ trợ `--release 17`:
+Compile with JDK 17 or newer supporting `--release 17`:
 
 ~~~bash
 javac --release 17 VarMethodDemo.java
 java VarMethodDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 HiHi
@@ -229,87 +229,87 @@ JavaJava
 OK
 ~~~
 
-Giải thích từng vị trí:
+Explanation of each position:
 
-| Vị trí | Khai báo trong ví dụ | Vì sao đúng? |
+| Position | Declaration in Example | Why Is It Valid? |
 | --- | --- | --- |
-| Kiểu trả về phương thức | `String repeatText(...)` | Công bố kiểu `String` cho người gọi. |
-| Tham số phương thức | `String text, int times` | Chữ ký phương thức có kiểu cụ thể. |
-| Biến cục bộ trong phương thức | `var builder = new StringBuilder()` và `var i = 0` | Có biểu thức khởi tạo để suy luận kiểu `StringBuilder` và `int`. |
-| Biến cục bộ nhận kết quả phương thức | `var greeting = repeatText(...)` | Kiểu suy luận là `String`, dựa trên kiểu trả về công bố của phương thức. |
-| Tham số của biểu thức lambda | `(var text, var count) -> ...` | Có kiểu mục tiêu `BiFunction<String, Integer, String>`; cú pháp này hợp lệ từ Java 11. |
-| Phương thức generic | `<T> T identity(T value)` | Cơ chế generic cung cấp kiểu của tham số và kiểu trả về; caller có thể dùng `var` cho kết quả cục bộ. |
+| Method return type | `String repeatText(...)` | Publishes type `String` to callers. |
+| Method parameters | `String text, int times` | Method signature has concrete types. |
+| Local variables inside method | `var builder = new StringBuilder()` and `var i = 0` | Have initializer expressions to infer `StringBuilder` and `int`. |
+| Local variable receiving method result | `var greeting = repeatText(...)` | Inferred type is `String`, based on the method's declared return type. |
+| Lambda expression parameters | `(var text, var count) -> ...` | Has target type `BiFunction<String, Integer, String>`; valid syntax since Java 11. |
+| Generic method | `<T> T identity(T value)` | Generics provide parameter and return types; callers can use `var` for local results. |
 
-**Kiểm chứng trực tiếp:** đoạn `StringBuilder` ban đầu rỗng, vòng lặp nối `"Hi"` hai lần thành `"HiHi"`; lambda gọi `repeatText("Java", 2)` cho `"JavaJava"`; `identity("OK")` trả lại `"OK"`. Không có mã deprecated hay API nội bộ.
+**Direct verification:** the `StringBuilder` starts empty, the loop appends `"Hi"` twice to produce `"HiHi"`; the lambda calls `repeatText("Java", 2)` producing `"JavaJava"`; `identity("OK")` returns `"OK"`. No deprecated code or internal APIs are used.
 
-## 7. Bảng phân biệt nhanh vị trí được phép và bị cấm
+## 7. Quick Reference Table of Allowed vs. Prohibited Locations
 
-| Vị trí | Dùng `var`? | Ví dụ / cách đúng |
+| Position | Use `var`? | Example / Proper Form |
 | --- | --- | --- |
-| Biến cục bộ có giá trị khởi tạo trong method | **Có** (Java 10+) | `var result = service.load();` |
-| Biến điều khiển vòng `for` | **Có** (Java 10+) | `for (var i = 0; i < 3; i++)` |
-| Biến trong enhanced `for` | **Có** (Java 10+) | `for (var item : items)` |
-| Biến resource trong `try-with-resources` | **Có**, khi có initializer hợp lệ | `try (var reader = Files.newBufferedReader(path)) { ... }` |
-| Kiểu trả về method | **Không** | `String getName()`, `void print()` hoặc kiểu generic hợp lệ |
-| Tham số phương thức | **Không** | `void print(String name)` |
-| Tham số constructor | **Không** | `Person(String name)` |
-| Thuộc tính/field của class | **Không** | `private final String name;` |
-| Tham số lambda | **Có** (Java 11+) | `(var x, var y) -> x + y`, có kiểu mục tiêu phù hợp và dùng đồng nhất |
-| Tham số khai báo của abstract method trong functional interface | **Không** | `String apply(String input);` |
-| Khai báo generic method | **Không thay `T` bằng `var`** | `static <T> T identity(T x)` |
+| Local variable with initializer in method | **Yes** (Java 10+) | `var result = service.load();` |
+| `for` loop control variable | **Yes** (Java 10+) | `for (var i = 0; i < 3; i++)` |
+| Variable in enhanced `for` | **Yes** (Java 10+) | `for (var item : items)` |
+| Resource variable in `try-with-resources` | **Yes**, with valid initializer | `try (var reader = Files.newBufferedReader(path)) { ... }` |
+| Method return type | **No** | `String getName()`, `void print()`, or valid generic type |
+| Method parameter | **No** | `void print(String name)` |
+| Constructor parameter | **No** | `Person(String name)` |
+| Class field/property | **No** | `private final String name;` |
+| Lambda parameter | **Yes** (Java 11+) | `(var x, var y) -> x + y`, with a matching target type and uniform usage |
+| Abstract method parameter in a functional interface | **No** | `String apply(String input);` |
+| Generic method declaration | **Do not replace `T` with `var`** | `static <T> T identity(T x)` |
 
-Lưu ý: Với biến cục bộ, bản thân `var` cần đủ thông tin để suy luận kiểu. Vì thế `var value;` hoặc `var value = null;` không hợp lệ. Đây là yêu cầu riêng của suy luận kiểu biến cục bộ; nó không tạo ngoại lệ cho chữ ký phương thức.
+Note: For local variables, `var` itself requires enough information to infer the type. Thus `var value;` or `var value = null;` is invalid. This is a specific requirement of local variable type inference; it creates no exception for method signatures.
 
-## 8. Những nhầm lẫn thường gặp và cách sửa
+## 8. Common Misconceptions and Fixes
 
-### Nhầm 1: “Compiler biết method trả `String` nên tôi viết `var` để nó tự hiểu”
+### Misconception 1: "The compiler knows the method returns `String`, so I'll write `var` and let it figure it out"
 
-**Sai**. Compiler không sử dụng `return` để suy luận kiểu trả về trong chữ ký của phương thức Java. Đổi `public var name()` thành `public String name()` (hoặc kiểu phù hợp với hợp đồng).
+**False**. The compiler does not use `return` statements to infer the return type in a Java method signature. Change `public var name()` to `public String name()` (or the appropriate contract type).
 
-### Nhầm 2: “Java 11 cho dùng `var` ở tham số, vậy method cũng dùng được”
+### Misconception 2: "Java 11 allows `var` in parameters, so methods can use it too"
 
-**Sai**. Java 11 chỉ mở rộng cho **tham số của biểu thức lambda**. Chữ ký một phương thức như `void log(var text)` vẫn không hợp lệ ở Java 17, 21, 25, 27 và các JDK hiện đại. Viết `void log(String text)`.
+**False**. Java 11 only extended it to **lambda expression parameters**. A method signature like `void log(var text)` remains invalid in Java 17, 21, 25, 27, and modern JDKs. Write `void log(String text)`.
 
-### Nhầm 3: “Dùng `var` thì kiểu sẽ thay đổi khi gán giá trị khác”
+### Misconception 3: "Using `var` means the type changes when another value is assigned"
 
-**Sai**. Một biến `var x = "Java";` có kiểu tĩnh là `String`. Gán `x = 123;` không hợp lệ vì `int` không phải `String`. Phương thức trả về `String` vẫn trả kiểu tường minh, bất kể biến cục bộ dùng `var`.
+**False**. A variable `var x = "Java";` has static type `String`. Assigning `x = 123;` is invalid because `int` is not a `String`. A method returning `String` still returns an explicit type, regardless of local `var` variables.
 
-### Nhầm 4: “Generic `<T> T` chính là `var` cho kiểu trả về”
+### Misconception 4: "Generic `<T> T` is basically `var` for return types"
 
-**Sai**. `T` là một **type parameter** được khai báo trong API của phương thức. Java kiểm tra mối liên hệ giữa các vị trí `T` theo quy tắc generic; điều đó khác với suy luận kiểu của biến cục bộ.
+**False**. `T` is a **type parameter** declared in the method's API. Java enforces relationships among `T` occurrences per generic rules; that differs from local variable type inference.
 
-### Nhầm 5: “Lambda có `var` thì tự đoán được toàn bộ kiểu mà không cần functional interface”
+### Misconception 5: "A lambda with `var` infers all types automatically without a functional interface"
 
-**Sai**. Lambda nhận kiểu mục tiêu từ phép gán, tham số lời gọi phương thức hoặc ngữ cảnh tương ứng. Cần một functional interface như `Function<String, String>`, `UnaryOperator<String>` hay `BiFunction<A, B, R>`. Sử dụng `var` cho biến nhận chính lambda mà không có ngữ cảnh kiểu mục tiêu sẽ không biên dịch.
+**False**. A lambda gets its target type from an assignment, method call argument, or matching context. A functional interface like `Function<String, String>`, `UnaryOperator<String>`, or `BiFunction<A, B, R>` is required. Using `var` for the variable receiving the lambda itself without a target-type context will not compile.
 
-### Nhầm 6: “Đổi khai báo method thành `Object` là tương đương `var`”
+### Misconception 6: "Changing a method declaration to `Object` is equivalent to `var`"
 
-**Sai**. `Object` là kiểu thật, được công bố trong hợp đồng API; người gọi có thể phải cast hoặc kiểm tra kiểu. Đổi từ `String` sang `Object` làm yếu ràng buộc compile-time. Nếu cần API linh hoạt, thiết kế theo interface hoặc generic cụ thể.
+**False**. `Object` is a real type published in the API contract; callers may have to cast or type-check. Changing from `String` to `Object` weakens compile-time guarantees. If you need a flexible API, design with specific interfaces or generics.
 
-## 9. Cách kiểm tra trên dự án và câu hỏi tự đánh giá
+## 9. How to Verify in Projects and Self-Assessment Questions
 
-**Quy trình áp dụng:**
-1. Xác nhận phiên bản compiler/Java mà dự án nhắm tới với `javac --version` và cấu hình toolchain. Nếu dùng `var` trong lambda, cần source level từ Java 11; dùng `--release 17` khi ứng dụng thực sự nhắm tới Java 17.
-2. Khi định viết `var`, hỏi “Tôi đang khai báo **biến cục bộ có initializer** hay một phần **chữ ký method/constructor**?”. Với chữ ký method, phải đặt kiểu tường minh.
-3. Nếu đang viết lambda, xác nhận phiên bản Java và functional interface kiểu mục tiêu. Chọn đồng nhất `(x, y)` hoặc `(var x, var y)`; không trộn.
-4. Với API công khai, chọn kiểu trả về và kiểu tham số giúp người dùng API hiểu, compile và phát triển mã an toàn. `var` không phải công cụ thiết kế hợp đồng API.
-5. Chạy biên dịch trên đúng target; kiểm tra cả khi IDE gợi ý “convert to var”, vì tính năng refactor biến cục bộ không có nghĩa nó áp dụng được cho method signature.
+**Application checklist:**
+1. Confirm the compiler/Java version your project targets using `javac --version` and toolchain configuration. If using `var` in lambdas, source level 11+ is needed; use `--release 17` when the application targets Java 17.
+2. When about to write `var`, ask: "Am I declaring a **local variable with an initializer** or part of a **method/constructor signature**?" For method signatures, always specify explicit types.
+3. If writing a lambda, confirm the Java version and target functional interface. Choose consistently between `(x, y)` or `(var x, var y)`; never mix them.
+4. For public APIs, choose return and parameter types that help API consumers understand, compile, and evolve code safely. `var` is not an API-contract design tool.
+5. Compile against the proper target; double-check even when an IDE suggests "convert to var", because local variable refactoring does not mean it applies to method signatures.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-- `var result = calculate();` nằm trong method và có initializer hợp lệ. **Hợp lệ:** kiểu của `result` suy luận từ `calculate()`.
-- `public var calculate() { return 42; }`. **Không hợp lệ:** cần `public int calculate()` hoặc kiểu trả về được khai báo phù hợp.
-- `public void print(var item)`. **Không hợp lệ:** cần kiểu tham số tường minh, chẳng hạn `String`.
-- `BiFunction<Integer, Integer, Integer> add = (var a, var b) -> a + b;`. **Hợp lệ từ Java 11:** có kiểu mục tiêu và cả hai tham số lambda đều dùng `var`.
-- `BiFunction<Integer, Integer, Integer> add = (var a, b) -> a + b;`. **Không hợp lệ:** lambda trộn cú pháp tham số có và không có `var`.
-- `public static <T> T first(T item) { return item; }`. **Hợp lệ:** đây là khai báo generic method với kiểu trả về và tham số đã có ràng buộc `T`, không dùng `var` ở chữ ký.
+- `var result = calculate();` inside a method with a valid initializer. **Valid:** `result`'s type is inferred from `calculate()`.
+- `public var calculate() { return 42; }`. **Invalid:** requires `public int calculate()` or an appropriate declared return type.
+- `public void print(var item)`. **Invalid:** requires an explicit parameter type, such as `String`.
+- `BiFunction<Integer, Integer, Integer> add = (var a, var b) -> a + b;`. **Valid from Java 11:** has a target type and both lambda parameters use `var`.
+- `BiFunction<Integer, Integer, Integer> add = (var a, b) -> a + b;`. **Invalid:** lambda mixes parameter syntax with and without `var`.
+- `public static <T> T first(T item) { return item; }`. **Valid:** this is a generic method declaration with return and parameter types bound by `T`, not using `var` in the signature.
 
-## 10. Tài liệu chính thức để tra khi cần
+## 10. Official Documentation for Reference
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi suy luận kiểu biến cục bộ ra mắt Java 10 và lý do không đưa suy luận vào chữ ký API.
-- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): mục “Where can `var` be used?” giải thích rõ không được dùng cho field, tham số phương thức hay kiểu trả về phương thức.
-- [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): cú pháp tham số lambda có `var` từ Java 11.
-- [Oracle — Java 17 Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): ví dụ hợp lệ và không hợp lệ của `var` cho biến cục bộ và tham số lambda.
-- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): xác nhận Java 10 bổ sung suy luận kiểu cho biến cục bộ và Java 11 bổ sung cú pháp `var` cho tham số lambda.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): scope of local variable type inference introduced in Java 10 and why inference was excluded from API signatures.
+- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): the "Where can `var` be used?" section clearly explains it cannot be used for fields, method parameters, or method return types.
+- [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): `var` lambda parameter syntax since Java 11.
+- [Oracle — Java 17 Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): valid and invalid examples of `var` for local variables and lambda parameters.
+- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): confirms Java 10 added type inference for local variables and Java 11 added `var` syntax for lambda parameters.
 
-**Điểm cốt lõi khi áp dụng hiện nay:** `var` dành cho các vị trí suy luận kiểu được Java cho phép, đặc biệt là biến cục bộ; phương thức và constructor vẫn khai báo tham số, kiểu trả về tường minh. Riêng `var` trong biểu thức lambda từ Java 11 là cú pháp hợp lệ với điều kiện có kiểu mục tiêu và không trộn các kiểu khai báo tham số.
+**Core takeaway for modern practice:** `var` is meant for type-inference positions permitted by Java, notably local variables; methods and constructors still declare parameters and return types explicitly. Specifically, `var` in lambda expressions since Java 11 is valid syntax provided a target type exists and parameter styles are not mixed.

@@ -1,77 +1,77 @@
-# Chọn interface theo hành vi cần cung cấp cho nơi sử dụng
+# Choosing an Interface Based on the Behavior Needed by the Caller
 
-## 1. Bắt đầu từ việc nơi sử dụng cần làm
+## 1. Start From What the Caller Needs to Do
 
-Một đối tượng `ArrayDeque` có thể phục vụ nhiều vai trò: hàng đợi, ngăn xếp, hoặc cấu trúc cho phép thêm/lấy ở cả hai đầu. Nhưng mỗi đoạn chương trình thường chỉ cần một phần những khả năng ấy. Chọn kiểu khai báo là cách nói rõ **đoạn chương trình này được viết dựa trên hợp đồng nào**.
+An `ArrayDeque` object can serve many roles: a queue, a stack, or a structure allowing insertion/removal at both ends. Yet each part of a program usually needs only a subset of those capabilities. Choosing the declaration type is how you state explicitly **which contract that code is written against**.
 
-Ví dụ, bộ xử lý công việc chỉ cần nhận phần tử ở đầu hàng đợi, còn bộ quản lý lịch sử cần thao tác đẩy/lấy ở đỉnh ngăn xếp. Nếu cả hai đều nhận `ArrayDeque`, chữ ký không cho người đọc thấy sự khác nhau đó.
+For example, a job processor only needs to take elements at the front of a queue, while a history manager needs push/pop operations at the top of a stack. If both accept `ArrayDeque`, the signatures fail to show readers that difference.
 
-Hãy đi theo thứ tự:
+Follow this sequence:
 
-1. Xác định thao tác và quy tắc thứ tự mà nơi sử dụng cần.
-2. Chọn interface diễn đạt được các thao tác ấy.
-3. Chọn lớp triển khai đáp ứng thêm các yêu cầu về phần tử, hiệu năng, dung lượng và truy cập đồng thời.
-4. Nếu interface chuẩn vẫn cho phép quá nhiều hành vi hoặc chưa diễn đạt được quy tắc nghiệp vụ, tạo một interface nhỏ của ứng dụng.
+1. Identify the operations and ordering rules the caller needs.
+2. Pick an interface that expresses those operations.
+3. Pick an implementation class that also satisfies requirements for elements, performance, capacity, and concurrent access.
+4. If standard interfaces still expose too much behavior or cannot express business rules, create a small application-specific interface.
 
-Bài này dùng các API còn áp dụng trong Java hiện đại, với ví dụ Java 17+. `Deque` và `ArrayDeque` xuất hiện từ Java 6; ta không cần quay về môi trường Java 6 hay dùng các cấu trúc cũ để học nguyên tắc này.
+This article uses APIs still applicable in modern Java, with Java 17+ examples. `Deque` and `ArrayDeque` appeared in Java 6; we do not need to go back to a Java 6 environment or use legacy structures to learn this principle.
 
-## 2. Ba điều khác nhau trong một dòng khai báo
+## 2. Three Distinct Things in One Declaration Line
 
 ```java
 Queue<String> jobs = new ArrayDeque<>();
 ```
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `Queue<String>` | Kiểu tĩnh của biến: trình biên dịch kiểm tra các lời gọi qua biến theo kiểu này |
-| `new ArrayDeque<>()` | Lớp thực tế được khởi tạo, thực hiện các phương thức khi chương trình chạy |
-| `jobs` | Tham chiếu đến đối tượng; không phải một bản sao hay một lớp bọc mới |
+| `Queue<String>` | Static type of the variable: the compiler checks calls through this variable against this type |
+| `new ArrayDeque<>()` | Actual class instantiated, executing methods at runtime |
+| `jobs` | Reference to the object; not a copy or a new wrapper |
 
-Qua `jobs`, ta gọi được `offer`, `poll`, `peek` và các phương thức kế thừa hợp lệ. Ta không gọi trực tiếp được `addFirst` hay `removeLast` vì `Queue` không khai báo chúng.
+Through `jobs`, we can call `offer`, `poll`, `peek`, and valid inherited methods. We cannot call `addFirst` or `removeLast` directly because `Queue` does not declare them.
 
 ```java
 Queue<String> jobs = new ArrayDeque<>();
 jobs.offer("compile");
 String next = jobs.poll();
 
-// jobs.addFirst("urgent"); // Không biên dịch: Queue không có addFirst.
+// jobs.addFirst("urgent"); // Does not compile: Queue has no addFirst.
 ```
 
-Đoạn trên là minh họa trong một phương thức, cần import `java.util.Queue` và `java.util.ArrayDeque`. Dòng bị chú thích được giữ để giải thích lỗi biên dịch, không phải phần cần bật lên để chạy.
+The snippet above is an illustration inside a method and requires imports for `java.util.Queue` and `java.util.ArrayDeque`. The commented line is kept to explain the compile error, not as code to uncomment and run.
 
-Đối tượng vẫn là `ArrayDeque`; khai báo interface không chuyển cấu trúc dữ liệu thành một lớp khác. Lời gọi hợp lệ được thực hiện bởi đối tượng thực tế. Khác biệt nằm ở các khả năng được bộc lộ qua kiểu tham chiếu và những giả định mà mã sử dụng được phép dựa vào. Quy tắc lựa chọn phương thức lúc biên dịch và tìm phần triển khai lúc chạy được mô tả trong [JLS §15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12).
+The object is still an `ArrayDeque`; an interface declaration does not turn the data structure into a different class. Valid calls are executed by the actual object. The difference lies in the capabilities exposed through the reference type and the assumptions calling code is allowed to rely on. Compile-time method selection and runtime implementation lookup are described in [JLS §15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12).
 
-## 3. Chọn interface chuẩn theo vai trò
+## 3. Choosing a Standard Interface by Role
 
-| Nhu cầu của nơi sử dụng | Kiểu đáng cân nhắc | Điều cần kiểm tra thêm |
+| Caller's need | Type worth considering | Additional checks needed |
 | --- | --- | --- |
-| Chỉ duyệt các phần tử | `Iterable<E>` | Trình duyệt có thể hỗ trợ xóa; đây không phải cam kết chỉ đọc |
-| Làm việc với một tập phần tử và các thao tác tổng quát | `Collection<E>` | Có các thao tác sửa/xóa; không diễn đạt chính sách lấy đầu/cuối |
-| Thêm công việc và lấy phần tử ở đầu theo chính sách hàng đợi | `Queue<E>` | Phải ghi rõ chính sách thứ tự mong muốn |
-| Cần cả hai đầu, hoặc cần `push/pop` cho ngăn xếp | `Deque<E>` | Cung cấp nhiều khả năng hơn một giao diện chỉ có ngăn xếp |
-| Thực sự cần truy cập theo vị trí | `List<E>` | `Deque` không cung cấp `get(index)` |
-| Cần chờ phần tử/chỗ trống trong trao đổi giữa luồng | `BlockingQueue<E>` hoặc `BlockingDeque<E>` | Cần một thiết kế đồng thời và lớp triển khai phù hợp |
-| Chỉ được nộp công việc hoặc lấy công việc theo quy tắc ứng dụng | Interface riêng | Cần mô tả thứ tự, trường hợp rỗng và quyền thay đổi |
+| Only iterate over elements | `Iterable<E>` | Iterators may support removal; this is not a read-only guarantee |
+| Work with a collection of elements and general operations | `Collection<E>` | Includes mutating/removing operations; does not express head/tail policy |
+| Submit jobs and take elements from the front per queue policy | `Queue<E>` | Must document the desired ordering policy explicitly |
+| Need both ends, or need `push/pop` for a stack | `Deque<E>` | Exposes more capabilities than a stack-only interface |
+| Genuinely need positional access | `List<E>` | `Deque` does not provide `get(index)` |
+| Need to wait for elements/space across threads | `BlockingQueue<E>` or `BlockingDeque<E>` | Requires a concurrency design and suitable implementation class |
+| Only permitted to submit or take jobs per application rules | Custom interface | Must describe ordering, empty cases, and mutation rights |
 
-Không có một interface “tốt nhất” cho mọi biến. Kiểu quá cụ thể làm nơi sử dụng phụ thuộc vào chi tiết không cần thiết; kiểu quá tổng quát lại làm mất thao tác cốt lõi hoặc che giấu quy tắc quan trọng.
+There is no single "best" interface for every variable. Overly specific types tie callers to unnecessary details; overly general types drop core operations or hide important rules.
 
-Ví dụ, chuyển từ `Deque` sang `Collection` không giúp một thuật toán xử lý đầu hàng đợi trở nên tốt hơn. `Collection` không có `poll`, nên người đọc không còn thấy thao tác lấy đầu mà thuật toán cần. Nếu sau đó phải ép kiểu trở lại `Deque`, lựa chọn ban đầu đã không diễn đạt đúng nhu cầu.
+For example, switching from `Deque` to `Collection` does not improve an algorithm that processes the front of a queue. `Collection` has no `poll`, so readers lose sight of the front-removal operation the algorithm needs. If you later have to cast back to `Deque`, the initial choice failed to express the requirement.
 
-### Queue không tự động có nghĩa FIFO
+### Queue Does Not Automatically Mean FIFO
 
-`Queue` là hợp đồng về các thao tác hàng đợi, không phải lời hứa chung rằng mọi lớp triển khai đều xử lý theo thứ tự vào trước ra trước. Hàng đợi ưu tiên cũng là `Queue`.
+`Queue` is a contract for queue operations, not a universal promise that every implementation processes in first-in, first-out order. A priority queue is also a `Queue`.
 
-Trong `ArrayDeque`, dùng `offer` để thêm ở cuối và `poll` để lấy ở đầu cho hành vi FIFO. Nếu ứng dụng bắt buộc giữ thứ tự nộp việc, yêu cầu đó phải nằm trong hợp đồng của ứng dụng và được lớp triển khai đáp ứng. Chỉ đổi tên biến thành `fifo` hoặc đổi kiểu thành `Queue` chưa đủ. Xem [Queue API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html).
+With `ArrayDeque`, use `offer` to insert at the back and `poll` to remove from the front for FIFO behavior. If the application strictly requires preserving submission order, that requirement must be part of the application's contract and satisfied by the chosen implementation. Merely naming a variable `fifo` or typing it as `Queue` is not enough. See [Queue API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html).
 
-### Deque cho phép nhiều hơn thao tác ngăn xếp
+### Deque Exposes More Than Stack Operations
 
-`Deque` hỗ trợ cả hai đầu; `push`, `pop`, `peek` cũng dùng đầu thứ nhất. Nó phù hợp khi thuật toán thật sự cần những thao tác đó. Tuy nhiên, người nhận `Deque` còn có thể gọi `addLast`, `removeLast`, `clear` và nhiều phương thức khác.
+`Deque` supports both ends; `push`, `pop`, and `peek` also use the first end. It fits when the algorithm genuinely needs those operations. However, a recipient of `Deque` can also call `addLast`, `removeLast`, `clear`, and many other methods.
 
-Java Collections không có một interface chuẩn riêng chỉ gồm `push/pop/peek`. Khi muốn bộc lộ đúng ba khả năng này, có thể định nghĩa interface riêng và dùng `ArrayDeque` bên trong. Không cần thiết kế một cây kế thừa chỉ để đổi tên cấu trúc.
+Java Collections has no separate standard interface containing only `push/pop/peek`. When you want to expose just those three capabilities, define a custom interface and use `ArrayDeque` internally. There is no need to design an inheritance hierarchy just to rename a structure.
 
-## 4. Kiểu tham số cũng là một phần thiết kế
+## 4. Parameter Types Are Also Part of Design
 
-Một hàm lấy lần lượt các phần tử ở đầu có thể viết:
+A method that removes elements one by one from the front can be written as:
 
 ```java
 static List<String> drainHeads(Queue<String> source) {
@@ -84,22 +84,22 @@ static List<String> drainHeads(Queue<String> source) {
 }
 ```
 
-Đây là một phương thức trích từ chương trình đầy đủ phía dưới. Chữ ký thể hiện rằng hàm cần thao tác hàng đợi, không cần truy cập đầu còn lại hay chi tiết của `ArrayDeque`.
+This method is excerpted from the complete program below. Its signature shows that the function needs queue operations, without needing access to the other end or details of `ArrayDeque`.
 
-Hợp đồng cần được giải thích cùng chữ ký:
+The contract must be explained alongside the signature:
 
-- Hàm **tiêu thụ** phần tử, làm thay đổi đối tượng được truyền vào.
-- Kết quả theo thứ tự `poll` của đối tượng, không tự hứa FIFO cho mọi `Queue`.
-- Mã dùng `null` làm tín hiệu dừng, nên đầu vào của ví dụ không chứa phần tử `null`.
-- Ví dụ dùng dữ liệu cục bộ trong một luồng; không cam kết rằng hàm sẽ kết thúc nếu có bên khác liên tục thêm dữ liệu.
+- The method **consumes** elements, mutating the passed-in object.
+- Results follow the object's `poll` order, without promising FIFO for every `Queue`.
+- The code uses `null` as a stop signal, so the example's input contains no `null` elements.
+- The example uses local data on a single thread; it does not promise the method will terminate if another party continually adds data.
 
-`ArrayDeque` đáp ứng điều kiện không chứa `null`. Không được suy rộng điều đó thành “mọi Queue đều cấm null”. Đổi lớp triển khai cần kiểm tra lại hợp đồng này.
+`ArrayDeque` satisfies the no-`null` condition. Do not generalize that to "every `Queue` forbids `null`". Changing implementation classes requires re-checking this contract.
 
-Nếu hàm chỉ cần ghi log các phần tử mà không tiêu thụ, việc nhận `Queue` có thể tạo ấn tượng sai. Có thể nhận `Iterable` và chỉ duyệt, hoặc nhận một bản chụp dữ liệu. Dù vậy, `Iterable` tự nó không chứng minh đối tượng bên dưới bất biến: `Iterator.remove()` là thao tác tùy chọn và trình duyệt của một số lớp cho phép xóa.
+If a method only needs to log elements without consuming them, accepting `Queue` can give the wrong impression. It can accept `Iterable` and only iterate, or accept a data snapshot. Even so, `Iterable` alone does not prove the underlying object is immutable: `Iterator.remove()` is an optional operation, and some classes' iterators allow removal.
 
-## 5. Kiểu interface không tạo hàng rào sở hữu
+## 5. An Interface Type Does Not Create an Ownership Barrier
 
-Xét hai biến cùng tham chiếu một đối tượng:
+Consider two variables referring to the same object:
 
 ```java
 Deque<String> storage = new ArrayDeque<>();
@@ -109,24 +109,24 @@ publicView.offer("A");
 storage.addFirst("B");
 ```
 
-Lúc này đầu hàng đợi là `B`. `publicView` không chứa một bản sao riêng; thay đổi qua `storage` cũng xuất hiện khi quan sát qua `publicView`.
+At this point the front of the queue is `B`. `publicView` does not hold a separate copy; mutations through `storage` also appear when viewed through `publicView`.
 
-Có ba hệ quả:
+There are three consequences:
 
-1. Trả về `Queue` thay vì `Deque` giảm những lời gọi trực tiếp mà mã bên nhận thường dùng, nhưng không ngăn chủ sở hữu giữ một tham chiếu khác và sửa cả hai đầu.
-2. Nếu lớp thực tế hỗ trợ `Deque`, bên nhận có thể cố ép kiểu xuống `Deque`. Đây là sự phụ thuộc vào lớp/kiểu thực tế, làm giảm giá trị của hợp đồng trừu tượng.
-3. Nếu trả thẳng cấu trúc nội bộ, các phương thức kế thừa như `clear` vẫn có thể xóa dữ liệu mà đối tượng chủ sở hữu cần bảo vệ.
+1. Returning `Queue` instead of `Deque` narrows the direct calls receiving code normally makes, yet does not stop the owner from keeping another reference and mutating both ends.
+2. If the actual class implements `Deque`, a recipient might attempt to downcast to `Deque`. That couples to the concrete class/type, undermining the value of the abstract contract.
+3. Returning the internal structure directly still exposes inherited methods like `clear` that can wipe data the owning object needs to protect.
 
-Vì vậy, “khai báo theo interface” là một kỹ thuật thiết kế phụ thuộc, không phải cơ chế phân quyền bảo mật. Muốn kiểm soát các thao tác hợp lệ trong API ứng dụng, hãy bao gói cấu trúc và cung cấp đúng thao tác nghiệp vụ.
+Therefore, "programming to an interface" is a dependency-design technique, not a security access-control mechanism. To restrict valid operations in an application API, encapsulate the structure and expose only the proper business operations.
 
-## 6. Ví dụ hoàn chỉnh: ba vai trò từ cùng loại cấu trúc
+## 6. Complete Example: Three Roles From the Same Structure Type
 
-Lưu thành `InterfaceChoiceDemo.java`. Chương trình có:
+Save as `InterfaceChoiceDemo.java`. The program includes:
 
-- Một biến `Queue` sử dụng `ArrayDeque` để lấy theo FIFO.
-- Một biến `Deque` sử dụng thao tác ngăn xếp.
-- Hai tham chiếu cùng trỏ một đối tượng, minh họa tác động của việc chia sẻ.
-- Một interface `JobInbox` của ứng dụng, không trả ra cấu trúc bên trong.
+- A `Queue` variable backed by `ArrayDeque` for FIFO removal.
+- A `Deque` variable using stack operations.
+- Two references pointing to the same object, illustrating the effect of sharing.
+- An application interface `JobInbox` that does not leak the internal structure.
 
 ```java
 import java.util.ArrayDeque;
@@ -197,14 +197,14 @@ public class InterfaceChoiceDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```shell
 javac --release 17 InterfaceChoiceDemo.java
 java InterfaceChoiceDemo
 ```
 
-Stdout suy ra từ trình tự thao tác và hợp đồng API:
+Stdout derived from the sequence of operations and API contracts:
 
 ```text
 queue=[A, B]
@@ -215,99 +215,99 @@ inboxSecond=Y
 inboxEmpty=<empty>
 ```
 
-Giải thích từng phần:
+Part-by-part explanation:
 
-| Kết quả | Vì sao |
+| Output | Why |
 | --- | --- |
-| `queue=[A, B]` | `ArrayDeque.offer` thêm cuối, `poll` lấy đầu; hàm lấy hết hai phần tử |
-| `undo=edit` | Hai lần `push` đặt `edit` lên đầu; `pop` lấy phần tử ấy |
-| `shared=[B, A]` | `limitedView` và `shared` cùng trỏ một deque; thêm đầu qua `shared` làm đổi thứ tự |
-| Hai kết quả `X`, `Y` | Lớp hộp thư tự quản lý thêm cuối/lấy đầu |
-| `<empty>` | Hộp thư đã hết phần tử; `takeNext` trả `Optional.empty()`, còn `orElse` cung cấp chuỗi để in |
+| `queue=[A, B]` | `ArrayDeque.offer` inserts at the back, `poll` removes from the front; the method drains both elements |
+| `undo=edit` | Two `push` calls place `edit` at the front; `pop` removes that element |
+| `shared=[B, A]` | `limitedView` and `shared` point to the same deque; inserting at the front through `shared` changes the order |
+| Both results `X`, `Y` | The inbox class manages insert-at-back / remove-from-front itself |
+| `<empty>` | The inbox has no elements left; `takeNext` returns `Optional.empty()`, and `orElse` provides a string to print |
 
-`Optional` ở đây mô tả “có hoặc không có công việc” trong giá trị trả về. Nó không biến thao tác thành bất đồng bộ, không khóa luồng và không làm cấu trúc an toàn khi truy cập đồng thời. Xem [Optional API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html).
+`Optional` here describes "a job is present or absent" in the return value. It does not make the operation asynchronous, does not lock threads, and does not make the structure safe for concurrent access. See [Optional API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html).
 
-### Hợp đồng của JobInbox phải rõ hơn tên phương thức
+### JobInbox's Contract Must Be Clearer Than Method Names
 
-Trong ví dụ, `JobInbox` được thiết kế với các quy tắc:
+In the example, `JobInbox` is designed with these rules:
 
-- `submit` nhận một chuỗi khác `null`; `null` dẫn đến `NullPointerException`.
-- Các công việc chưa lấy được trả theo thứ tự nộp, FIFO.
-- `takeNext` trả ngay; không có công việc thì trả `Optional.empty()`.
-- Đối tượng được dùng trong một luồng hoặc dưới cơ chế đồng bộ hóa do thiết kế bên ngoài quy định.
-- Không cung cấp thao tác xóa tùy ý, duyệt trình sửa đổi hoặc chọn đầu còn lại.
+- `submit` accepts a non-`null` string; `null` results in `NullPointerException`.
+- Unclaimed jobs are returned in submission order, FIFO.
+- `takeNext` returns immediately; when no job is present it returns `Optional.empty()`.
+- The object is used on one thread or under synchronization defined by the outer design.
+- Arbitrary deletion, mutating iterators, or choosing the opposite end are not exposed.
 
-Những quy tắc này cần được viết trong tài liệu API thực tế và giữ ở mọi lớp triển khai. Bản thân Java chỉ kiểm tra chữ ký interface; nó không tự kiểm tra “mọi triển khai đều FIFO”. Tên `FifoJobInbox` mô tả lớp minh họa, còn yêu cầu thứ tự thuộc về hợp đồng của `JobInbox`.
+These rules must be documented in real API documentation and upheld by every implementation class. Java itself only checks the interface signature; it does not enforce "every implementation is FIFO". The name `FifoJobInbox` describes the illustrative class, whereas the ordering requirement belongs to `JobInbox`'s contract.
 
-Lớp `FifoJobInbox` tạo `jobs` bên trong, giữ trường `private`, và không trả tham chiếu này ra ngoài. `final` ngăn thay giá trị tham chiếu của trường sau khởi tạo; dữ liệu trong deque vẫn thay đổi qua `addLast`/`pollFirst`. Đây là bao gói trạng thái có thể thay đổi, không phải một deque bất biến.
+The `FifoJobInbox` class creates `jobs` internally, keeps the field `private`, and does not return that reference outward. `final` prevents reassigning the field reference after initialization; data inside the deque still changes via `addLast`/`pollFirst`. This is encapsulating mutable state, not an immutable deque.
 
-## 7. Chọn kiểu ở ba ranh giới khác nhau
+## 7. Choosing Types at Three Different Boundaries
 
-### Biến cục bộ
+### Local Variables
 
-Nếu toàn bộ thuật toán cần thao tác hai đầu, viết `Deque<E>` là tự nhiên. Nếu chỉ xử lý hàng đợi và muốn tránh vô tình gọi nhầm thao tác đầu còn lại, `Queue<E>` giúp thể hiện mục đích.
+If the entire algorithm needs two-ended operations, writing `Deque<E>` is natural. If it only handles a queue and you want to avoid accidentally calling opposite-end operations, `Queue<E>` helps express intent.
 
-`var jobs = new ArrayDeque<String>();` suy luận kiểu là `ArrayDeque<String>`, không phải `Queue<String>`. `var` không tự chọn interface phù hợp với vai trò; xem [JLS §14.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4).
+`var jobs = new ArrayDeque<String>();` infers the type `ArrayDeque<String>`, not `Queue<String>`. `var` does not automatically pick an interface matching the role; see [JLS §14.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4).
 
-### Tham số phương thức
+### Method Parameters
 
-Dùng kiểu biểu đạt đúng khả năng mà thuật toán cần. Nhận `Queue<E>` khi chỉ cần lấy đầu giúp phương thức không phụ thuộc vào thao tác hai đầu. Nhưng nếu cần bảo đảm FIFO, khả năng sửa dữ liệu hoặc không chứa `null`, phải ghi thêm điều kiện tương ứng.
+Use a type that expresses the exact capability the algorithm needs. Accepting `Queue<E>` when only front removal is needed avoids coupling the method to two-ended operations. Yet if FIFO guarantees, data mutation, or disallowing `null` are required, document those conditions explicitly.
 
-Không nhận một `Collection` rồi ép kiểu xuống `Deque` ở trong hàm như cách “tổng quát hóa”. Cách ấy dời lỗi từ lúc biên dịch sang lúc chạy và làm chữ ký thiếu trung thực.
+Do not accept a `Collection` and cast down to `Deque` inside the method as a way of "generalizing". That shifts errors from compile time to runtime and makes the signature dishonest.
 
-### Giá trị trả về
+### Return Values
 
-Trả cấu trúc sống nghĩa là người nhận có thể ảnh hưởng trạng thái chung trong phạm vi các thao tác mà đối tượng hỗ trợ. Nếu chỉ cần báo cáo danh sách công việc, có thể trả một bản chụp bằng `List.copyOf` trên dữ liệu phù hợp. Bản chụp ấy không phản ánh thay đổi cấu trúc về sau và không cho sửa qua các thao tác `List`; nó vẫn là sao chép nông, nên không tự làm các đối tượng phần tử bất biến. Xem hợp đồng [List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
+Returning a live structure means the caller can affect shared state within the operations the object supports. If only a report of current jobs is needed, you can return a snapshot via `List.copyOf` over suitable data. That snapshot does not reflect later structural changes and cannot be modified through `List` operations; it is still a shallow copy, so it does not automatically make element objects immutable. See the [List.copyOf contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 
-Nếu cần API cho nộp/lấy việc có quy tắc, trả một đối tượng `JobInbox` như ví dụ thường diễn đạt ý nghĩa rõ hơn trả thẳng `Deque`. Không cần sao chép toàn bộ cấu trúc sau mỗi lần gọi.
+If a rule-governed API for submitting/taking jobs is needed, returning an object like `JobInbox` in the example usually expresses intent more clearly than returning a raw `Deque`. There is no need to copy the entire structure on every call.
 
-## 8. Đổi lớp triển khai: kiểm tra ý nghĩa, không chỉ kiểm tra biên dịch
+## 8. Swapping Implementation Classes: Check Semantics, Not Only Compilation
 
-Thay `new ArrayDeque<>()` bằng một lớp khác có cùng interface có thể vẫn biên dịch nhưng đổi hành vi ứng dụng:
+Replacing `new ArrayDeque<>()` with another class implementing the same interface may still compile yet alter application behavior:
 
-| Yêu cầu cần giữ | Câu hỏi khi thay lớp |
+| Requirement to preserve | Question when swapping classes |
 | --- | --- |
-| Thứ tự xử lý | Có giữ FIFO hay chuyển sang ưu tiên? |
-| Hết dữ liệu | `poll` trả `null`, hay API ứng dụng chuyển sang cách biểu diễn khác? |
-| Phần tử hợp lệ | Có cho phép `null`, có yêu cầu khả năng so sánh không? |
-| Dung lượng | Có giới hạn không, thêm khi đầy trả `false` hay ném ngoại lệ qua phương thức đã chọn? |
-| Đồng thời | Có hỗ trợ chia sẻ giữa luồng không, chuỗi nhiều thao tác có cần đồng bộ thêm không? |
-| Chi phí | Thao tác thuật toán dùng có đặc tính hiệu năng phù hợp không? |
+| Processing order | Does it preserve FIFO or switch to priority? |
+| Out of data | Does `poll` return `null`, or does the application API switch representations? |
+| Valid elements | Is `null` permitted, or is comparability required? |
+| Capacity | Is there a bound, and does inserting when full return `false` or throw through the chosen method? |
+| Concurrency | Is cross-thread sharing supported, and do multi-operation sequences need extra synchronization? |
+| Cost | Do the operations used by the algorithm have suitable performance characteristics? |
 
-`ArrayDeque` tăng dung lượng khi cần, cấm `null` và không tự bảo đảm an toàn cho truy cập đồng thời. Đổi kiểu khai báo sang `Queue`/`Deque` không thay đổi những đặc điểm đó. Mức dung lượng khởi tạo cũng không phải giới hạn số công việc tối đa. Xem [ArrayDeque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
+`ArrayDeque` grows as needed, forbids `null`, and does not inherently ensure safety under concurrent access. Changing the declared type to `Queue`/`Deque` does not alter those traits. Nor is initial capacity a maximum job limit. See [ArrayDeque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
 
-Nếu yêu cầu là “chờ đến khi có công việc” thì `Queue.poll` trả ngay không diễn đạt yêu cầu đó. Cần xem xét `BlockingQueue.take` và cơ chế ngắt/chờ trong một thiết kế riêng. Không thêm vòng lặp liên tục gọi `poll` chỉ vì biến đã mang kiểu interface.
+If the requirement is "wait until a job arrives", non-blocking `Queue.poll` does not express that requirement. Consider `BlockingQueue.take` and interruption/waiting mechanisms in a separate design. Do not add a busy loop polling `poll` merely because the variable has an interface type.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lựa chọn | Vấn đề | Hướng sửa |
+| Choice | Problem | How to fix |
 | --- | --- | --- |
-| Mọi tham số đều dùng `ArrayDeque` | Nơi sử dụng phụ thuộc vào một lớp dù chỉ cần thao tác hàng đợi | Dùng `Queue` hoặc `Deque` theo thuật toán |
-| Coi mọi `Queue` là FIFO | Có thể nhận lớp triển khai theo chính sách thứ tự khác | Mô tả và kiểm tra hợp đồng thứ tự |
-| Coi `Queue` là chỉ được thêm/lấy | Còn `clear`, `remove(Object)` và các thao tác của `Collection` | Dùng interface nghiệp vụ nếu cần giới hạn thực sự |
-| Coi `Iterable` là bất biến | Trình duyệt có thể hỗ trợ xóa; đối tượng còn có tham chiếu khác | Phân biệt khả năng duyệt, quyền sửa và bản chụp |
-| Dùng `Deque` nhưng thuật toán gọi `get(0)` | `Deque` không có truy cập theo chỉ số | Chọn cấu trúc theo mô hình thao tác thực tế |
-| Dùng `var` với mong muốn che lớp cụ thể | Kiểu suy luận vẫn là lớp của biểu thức khởi tạo | Khai báo interface tường minh khi đó là mục đích |
-| Luôn ép kiểu xuống trước khi dùng | Hợp đồng tham số không cung cấp điều thuật toán thật sự cần | Sửa chữ ký hoặc tách hành vi vào một lớp thích hợp |
-| Trả thẳng deque nội bộ rồi chỉ đổi kiểu trả về | Dữ liệu vẫn được chia sẻ và có thể bị sửa | Bao gói, dùng giao diện nghiệp vụ hoặc bản chụp phù hợp |
+| Every parameter uses `ArrayDeque` | Callers depend on one class even when only queue operations are needed | Use `Queue` or `Deque` per the algorithm |
+| Treating every `Queue` as FIFO | Can receive an implementation with a different ordering policy | Document and verify the ordering contract |
+| Treating `Queue` as only insert/remove | Still exposes `clear`, `remove(Object)`, and `Collection` operations | Use a domain interface if real restriction is needed |
+| Treating `Iterable` as immutable | Iterators may support removal; other references may exist | Separate traversal capability, mutation rights, and snapshots |
+| Using `Deque` while calling `get(0)` | `Deque` has no indexed access | Pick a structure matching the actual access model |
+| Using `var` hoping to hide the concrete class | Inferred type is still the initializer expression's class | Declare the interface explicitly when that is the goal |
+| Always downcasting before use | Parameter contract does not supply what the algorithm actually needs | Fix the signature or move behavior into an appropriate class |
+| Returning an internal deque directly and only changing the return type | Data remains shared and mutable | Encapsulate, use a domain interface, or return a suitable snapshot |
 
-## 10. Tự kiểm tra lựa chọn của mình
+## 10. Self-Checking Your Choices
 
-Trước khi chốt chữ ký, hãy trả lời:
+Before finalizing a signature, answer:
 
-1. Nơi sử dụng cần thêm/lấy một đầu, hai đầu hay chỉ duyệt?
-2. Thứ tự có là một yêu cầu của ứng dụng không? Ai bảo đảm nó?
-3. Phương thức có được phép tiêu thụ hoặc xóa dữ liệu của bên gọi không?
-4. Khi rỗng/đầy, bên gọi muốn giá trị đặc biệt, ngoại lệ hay chờ?
-5. Có lộ tham chiếu đến cấu trúc nội bộ hoặc phần tử có thể thay đổi không?
-6. Có yêu cầu về đồng thời mà interface đã chọn chưa thể hiện không?
-7. Việc đổi lớp triển khai có giữ toàn bộ những điều trên không?
+1. Does the caller need single-ended insert/remove, two-ended operations, or only iteration?
+2. Is ordering an application requirement? Who guarantees it?
+3. Is the method allowed to consume or delete the caller's data?
+4. When empty/full, does the caller want special values, exceptions, or waiting?
+5. Are references to internal structures or mutable elements exposed?
+6. Are there concurrency requirements not expressed by the chosen interface?
+7. Does swapping implementation classes preserve all of the above?
 
-Bài tập thực hành:
+Hands-on exercises:
 
-- Trong chương trình mẫu, thử gọi `limitedView.addFirst("C")` và giải thích vì sao trình biên dịch từ chối, dù đối tượng thật là `ArrayDeque`.
-- Giữ `drainHeads` nhận `Queue`, nhưng dùng một hàng đợi ưu tiên chứa `"B"` và `"A"`. Dự đoán thứ tự lấy theo chính sách ưu tiên tự nhiên của `String`; giải thích vì sao không thể coi hàm là “giữ thứ tự thêm”.
-- Thiết kế interface chỉ cho phép nộp công việc, không cho lấy công việc. Nêu lớp nào sở hữu thao tác lấy và làm sao tránh trả ra deque nội bộ.
-- Viết một interface ngăn xếp có `push`, `pop`, `peek`; quy định rõ trường hợp rỗng, sau đó dùng `ArrayDeque` để triển khai bằng một đầu nhất quán.
+- In the sample program, try calling `limitedView.addFirst("C")` and explain why the compiler rejects it even though the actual object is `ArrayDeque`.
+- Keep `drainHeads` accepting `Queue`, but pass a priority queue holding `"B"` and `"A"`. Predict the removal order under `String`'s natural priority policy; explain why the method cannot be described as "preserving insertion order".
+- Design an interface that only allows submitting jobs and not taking jobs. State which class owns the taking operation and how to avoid exposing the internal deque.
+- Write a stack interface with `push`, `pop`, `peek`; specify empty-state behavior clearly, then implement it with `ArrayDeque` using one consistent end.
 
-Điểm cần đạt là đọc được một chữ ký phương thức và nhận ra vai trò, quyền thay đổi và các điều kiện còn phải bảo đảm; không chỉ thay tên một lớp bằng tên interface. Hợp đồng chi tiết về hai đầu và cách các phương thức ngăn xếp ánh xạ sang deque có trong [Deque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).
+The goal is to read a method signature and recognize its role, mutation permissions, and remaining guarantees to uphold—not merely swapping a class name for an interface name. Detailed contracts for both ends and how stack methods map onto a deque are in [Deque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).

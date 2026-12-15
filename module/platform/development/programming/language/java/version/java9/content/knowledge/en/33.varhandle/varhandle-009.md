@@ -1,17 +1,17 @@
-# Chế độ truy cập được hỗ trợ theo kiểu và tính chất biến
+# Supported Access Modes by Variable Type and Characteristics
 
-VarHandle là một tham chiếu có kiểu mạnh đến một biến hoặc một nhóm biến được xác định bằng tọa độ. API này có từ Java 9 và cho phép đọc, ghi, cập nhật nguyên tử với các mức memory ordering khác nhau. Tuy nhiên, **không phải VarHandle nào cũng hỗ trợ mọi access mode**. Tập mode hợp lệ phụ thuộc vào kiểu biến, biến có chỉ đọc hay không, loại vùng nhớ mà handle đại diện và một số điều kiện như alignment.
+VarHandle is a strongly typed reference to a variable or a family of variables identified by coordinates. This API has existed since Java 9 and supports reads, writes, and atomic updates at different memory ordering levels. However, **not every VarHandle supports every access mode**. The set of valid modes depends on the variable type, whether the variable is read-only, the kind of memory region the handle represents, and conditions such as alignment.
 
-Trước khi gọi một mode, hãy kiểm tra hợp đồng của factory đã tạo VarHandle và dùng `isAccessModeSupported`. Khi mode không được hỗ trợ, lời gọi tương ứng ném `UnsupportedOperationException`.
+Before invoking a mode, check the contract of the factory that created the VarHandle and use `isAccessModeSupported`. When a mode is not supported, the corresponding call throws `UnsupportedOperationException`.
 
-## 1. Kiểu biến và kiểu tọa độ
+## 1. Variable type and coordinate types
 
-Một VarHandle mô tả hai phần:
+A VarHandle describes two components:
 
-- **Variable type**: kiểu của giá trị được đọc hoặc ghi, trả về bởi `varType()`.
-- **Coordinate types**: các đối số dùng để xác định biến cụ thể, trả về bởi `coordinateTypes()`.
+- **Variable type**: the type of the value read or written, returned by `varType()`.
+- **Coordinate types**: the arguments used to locate the specific variable, returned by `coordinateTypes()`.
 
-Ví dụ, với field instance:
+For example, for an instance field:
 
 ~~~java
 VarHandle count = MethodHandles.lookup().findVarHandle(
@@ -21,93 +21,93 @@ VarHandle count = MethodHandles.lookup().findVarHandle(
 );
 ~~~
 
-Handle này có variable type là `int` và coordinate type là `Counter`, vì cần một instance để xác định field.
+This handle has variable type `int` and coordinate type `Counter`, because an instance is required to identify the field.
 
-Các factory khác có tọa độ khác:
+Other factories have different coordinates:
 
-| Loại biến | Factory thường dùng | Coordinate types |
+| Variable kind | Common factory | Coordinate types |
 |---|---|---|
-| Field instance | `findVarHandle` | Instance chứa field |
-| Field static | `findStaticVarHandle` | Không có tọa độ |
-| Phần tử array | `arrayElementVarHandle` | Array và index int |
-| View của byte[] | `byteArrayViewVarHandle` | byte[] và byte offset |
-| View của ByteBuffer | `byteBufferViewVarHandle` | ByteBuffer và byte offset |
+| Instance field | `findVarHandle` | Instance containing the field |
+| Static field | `findStaticVarHandle` | No coordinates |
+| Array element | `arrayElementVarHandle` | Array and `int` index |
+| `byte[]` view | `byteArrayViewVarHandle` | `byte[]` and byte offset |
+| `ByteBuffer` view | `byteBufferViewVarHandle` | `ByteBuffer` and byte offset |
 
-Kiểu tọa độ quyết định cách gọi access mode. Ví dụ, một handle cho array element cần cả array lẫn index; một handle cho field static không cần receiver object.
+The coordinate types dictate how access modes are called. For instance, an array element handle takes both the array and the index; a static field handle takes no receiver object.
 
-## 2. Các nhóm access mode
+## 2. Access mode groups
 
-Các mode được chia thành năm nhóm chính:
+Modes are divided into five main groups:
 
-| Nhóm | Phương thức tiêu biểu | Công dụng |
+| Group | Representative methods | Purpose |
 |---|---|---|
-| Read | `get`, `getVolatile`, `getAcquire`, `getOpaque` | Đọc theo memory ordering đã chọn |
-| Write | `set`, `setVolatile`, `setRelease`, `setOpaque` | Ghi theo memory ordering đã chọn |
-| Atomic update | `compareAndSet`, `compareAndExchange`, `getAndSet` | Cập nhật nguyên tử |
-| Numeric atomic update | `getAndAdd` | Cộng nguyên tử vào giá trị hiện tại |
-| Bitwise atomic update | `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` | Cập nhật bằng phép toán bit |
+| Read | `get`, `getVolatile`, `getAcquire`, `getOpaque` | Read according to selected memory ordering |
+| Write | `set`, `setVolatile`, `setRelease`, `setOpaque` | Write according to selected memory ordering |
+| Atomic update | `compareAndSet`, `compareAndExchange`, `getAndSet` | Atomic updates |
+| Numeric atomic update | `getAndAdd` | Atomically add to the current value |
+| Bitwise atomic update | `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` | Update via bitwise operations |
 
-Một số nhóm có biến thể Acquire và Release, ví dụ `getAndAddAcquire`, `getAndAddRelease` hoặc `getAndSetAcquire`. Chúng thay đổi memory ordering của thao tác nhưng không làm một mode vốn không được hỗ trợ trở nên hợp lệ.
+Some groups have `Acquire` and `Release` variants, such as `getAndAddAcquire`, `getAndAddRelease`, or `getAndSetAcquire`. They alter the memory ordering of the operation without making an otherwise unsupported mode valid.
 
-## 3. Memory ordering của các mode đọc và ghi
+## 3. Memory ordering of read and write modes
 
-Các mode đọc/ghi khác nhau về thứ tự quan sát giữa các thread:
+Read/write modes differ in the ordering observed across threads:
 
-| Mode | Đọc | Ghi | Ý nghĩa |
+| Mode | Read | Write | Meaning |
 |---|---|---|---|
-| Plain | `get` | `set` | Truy cập thông thường, không tạo ordering giữa các thread |
-| Opaque | `getOpaque` | `setOpaque` | Các truy cập cùng biến được quan sát nhất quán, không tạo ordering với biến khác |
-| Acquire/Release | `getAcquire` | `setRelease` | Acquire đọc sau các write Release tương ứng; thao tác sau acquire không bị đưa lên trước |
-| Volatile | `getVolatile` | `setVolatile` | Ngữ nghĩa volatile và thứ tự toàn phần giữa các volatile operation |
+| Plain | `get` | `set` | Normal access, creates no cross-thread ordering |
+| Opaque | `getOpaque` | `setOpaque` | Accesses to the same variable are observed coherently, creates no ordering with other variables |
+| Acquire/Release | `getAcquire` | `setRelease` | Acquire reads after corresponding Release writes; operations after acquire are not moved before it |
+| Volatile | `getVolatile` | `setVolatile` | Volatile semantics and total order across volatile operations |
 
-Plain `get` và `set` chỉ bảo đảm bitwise atomic cho reference và primitive có kích thước tối đa 32 bit. Với `long` hoặc `double` trên nền tảng 32 bit, không được mặc định plain access là atomic.
+Plain `get` and `set` only guarantee bitwise atomicity for references and primitives up to 32 bits in size. For `long` or `double` on 32-bit platforms, plain access must not be assumed to be atomic.
 
-Opaque đảm bảo tính nhất quán giữa các truy cập trên cùng biến. Acquire/Release dùng để công bố dữ liệu: thread ghi hoàn tất dữ liệu rồi gọi setRelease; thread đọc thấy cờ qua getAcquire thì các thao tác đọc tiếp theo được sắp sau acquire.
+Opaque ensures coherence across accesses to the same variable. Acquire/Release is used for publishing data: the writing thread finishes data writes and calls `setRelease`; a reading thread observing the flag via `getAcquire` ensures subsequent read operations are ordered after the acquire.
 
-Volatile có ordering mạnh hơn và các volatile operation được sắp thứ tự toàn phần với nhau. Chọn mode dựa trên giao thức đồng bộ hóa thực tế; không dùng volatile cho mọi biến chỉ vì muốn tránh suy nghĩ về memory model.
+Volatile has stronger ordering, and volatile operations are totally ordered with respect to one another. Choose modes based on the actual synchronization protocol; do not use volatile for every variable just to avoid reasoning about the memory model.
 
-**Lưu ý quan trọng:** access mode của VarHandle quyết định memory semantics tại lần truy cập đó, kể cả khi field được khai báo `volatile`. Gọi `get` trên một volatile field vẫn là plain access; gọi `getVolatile` mới yêu cầu volatile semantics. Tránh trộn các mode khác nhau trên cùng biến nếu chưa chứng minh được tính đúng đắn theo Java Memory Model.
+**Important note:** a VarHandle's access mode determines the memory semantics of that individual access, even when the field is declared `volatile`. Calling `get` on a volatile field is still a plain access; calling `getVolatile` is what requests volatile semantics. Avoid mixing different modes on the same variable unless correctness under the Java Memory Model has been established.
 
-## 4. Kiểu biến quyết định nhóm cập nhật nguyên tử
+## 4. Variable type determines atomic update groups
 
-Với field hoặc array element có thể ghi, các nhóm atomic update phụ thuộc variable type:
+For a writable field or array element, the atomic update groups depend on the variable type:
 
-| Kiểu biến | CAS / exchange / getAndSet | getAndAdd | Bitwise OR/AND/XOR |
+| Variable type | CAS / exchange / getAndSet | getAndAdd | Bitwise OR/AND/XOR |
 |---|---:|---:|---:|
-| Reference | Có | Không | Không |
-| boolean | Có | Không | Có |
-| byte, short, char | Có | Có | Có |
-| int, long | Có | Có | Có |
-| float, double | Có | Có | Không |
+| Reference | Yes | No | No |
+| `boolean` | Yes | No | Yes |
+| `byte`, `short`, `char` | Yes | Yes | Yes |
+| `int`, `long` | Yes | Yes | Yes |
+| `float`, `double` | Yes | Yes | No |
 
-Giải thích:
+Explanation:
 
-- Reference có thể được so sánh và thay thế nguyên tử, nhưng không có phép cộng hoặc bitwise trên reference.
-- boolean hỗ trợ các phép bitwise theo ngữ nghĩa logic, nhưng không hỗ trợ numeric add.
-- byte, short, char, int và long hỗ trợ numeric và bitwise atomic update.
-- float và double hỗ trợ numeric add, nhưng không hỗ trợ bitwise atomic update.
-- Các mode có hậu tố Acquire/Release tuân theo cùng điều kiện hỗ trợ của nhóm tương ứng.
+- References can be compared and replaced atomically, but addition and bitwise operations do not exist for references.
+- `boolean` supports bitwise operations with logical semantics, but does not support numeric addition.
+- `byte`, `short`, `char`, `int`, and `long` support both numeric and bitwise atomic updates.
+- `float` and `double` support numeric addition, but do not support bitwise atomic updates.
+- Modes with `Acquire`/`Release` suffixes follow the same support conditions as their corresponding group.
 
-Đối với floating-point atomic update, việc so sánh trong các mode cập nhật dùng biểu diễn bit. Vì vậy `-0.0` và `+0.0` có thể được phân biệt; các giá trị NaN cũng cần được xử lý theo biểu diễn bit thay vì suy luận từ phép so sánh thông thường.
+For floating-point atomic updates, comparisons in update modes use the bitwise representation. Therefore, `-0.0` and `+0.0` can be distinguished; `NaN` values must also be handled by their bit patterns rather than ordinary comparison rules.
 
-## 5. Biến final chỉ hỗ trợ đọc
+## 5. Final variables only support reads
 
-Nếu VarHandle trỏ tới một biến chỉ đọc, ví dụ field `final`, các mode ghi và cập nhật nguyên tử không được hỗ trợ.
+If a VarHandle points to a read-only variable, such as a `final` field, write and atomic update modes are not supported.
 
-Với final field, các read mode được hỗ trợ là:
+For a `final` field, the supported read modes are:
 
 - `GET`
 - `GET_VOLATILE`
 - `GET_ACQUIRE`
 - `GET_OPAQUE`
 
-Các mode như `SET`, `SET_VOLATILE`, `COMPARE_AND_SET`, `GET_AND_SET` và `GET_AND_ADD` không được hỗ trợ. Gọi một mode ghi sẽ ném `UnsupportedOperationException`.
+Modes such as `SET`, `SET_VOLATILE`, `COMPARE_AND_SET`, `GET_AND_SET`, and `GET_AND_ADD` are not supported. Calling a write mode throws `UnsupportedOperationException`.
 
-VarHandle không phải cơ chế bỏ qua quy tắc final của Java. Nếu dữ liệu cần thay đổi, hãy thiết kế biến mutable hoặc thay thế object theo mô hình bất biến; không dựa vào reflection hay cách truy cập nội bộ để sửa final field.
+VarHandle is not a mechanism to bypass Java's `final` rules. If data needs to change, design a mutable variable or replace objects under an immutable model; do not rely on reflection or internal access tricks to modify `final` fields.
 
-## 6. Field static và instance khác nhau ở tọa độ
+## 6. Static and instance fields differ in coordinates
 
-Static hay instance chủ yếu quyết định cách xác định biến:
+Whether a field is static or instance primarily determines how the variable is identified:
 
 ~~~java
 VarHandle instanceValue = lookup.findVarHandle(
@@ -119,25 +119,25 @@ VarHandle globalValue = lookup.findStaticVarHandle(
 );
 ~~~
 
-Với `instanceValue`, access mode nhận một Counter làm tọa độ:
+With `instanceValue`, access modes take a `Counter` as a coordinate:
 
 ~~~java
 instanceValue.get(counter);
 instanceValue.set(counter, 10);
 ~~~
 
-Với `globalValue`, không cần receiver:
+With `globalValue`, no receiver is needed:
 
 ~~~java
 globalValue.get();
 globalValue.set(100L);
 ~~~
 
-Việc field là static hay instance không tự làm numeric hoặc bitwise mode được hỗ trợ thêm. Kiểu biến và tính chất chỉ đọc vẫn quyết định các nhóm mode.
+Whether a field is static or instance does not by itself enable extra numeric or bitwise modes. Variable type and read-only status still determine the supported mode groups.
 
 ## 7. Array element VarHandle
 
-`MethodHandles.arrayElementVarHandle` tạo handle cho phần tử của array:
+`MethodHandles.arrayElementVarHandle` creates a handle for elements of an array:
 
 ~~~java
 VarHandle values = MethodHandles.arrayElementVarHandle(int[].class);
@@ -147,38 +147,38 @@ int old = (int) values.getAndAdd(array, 1, 5);
 boolean changed = (boolean) values.compareAndSet(array, 1, 25, 40);
 ~~~
 
-Coordinate types là array và index. Kiểu phần tử quyết định các atomic update mode:
+Coordinate types are the array and the index. The element type determines the supported atomic update modes:
 
-- int[] và long[] hỗ trợ CAS, getAndSet, getAndAdd và bitwise update.
-- double[] hỗ trợ getAndAdd nhưng không hỗ trợ bitwise update.
-- Object[] hỗ trợ CAS và getAndSet nhưng không hỗ trợ numeric hoặc bitwise update.
+- `int[]` and `long[]` support CAS, `getAndSet`, `getAndAdd`, and bitwise updates.
+- `double[]` supports `getAndAdd` but does not support bitwise updates.
+- `Object[]` supports CAS and `getAndSet` but does not support numeric or bitwise updates.
 
-Index vẫn phải nằm trong giới hạn array. VarHandle không bỏ qua null check, bounds check hoặc kiểu dữ liệu của phần tử.
+The index must still stay within array bounds. VarHandle does not bypass null checks, bounds checks, or element type rules.
 
-## 8. Byte array view và ByteBuffer view có giới hạn riêng
+## 8. Byte array view and ByteBuffer view have specific limitations
 
-Các view VarHandle đọc nhiều byte và ghép thành một giá trị primitive theo byte order. Chúng không có cùng tập access mode với array element handle thông thường.
+View VarHandles read multiple bytes and assemble them into a primitive value according to a byte order. They do not share the same set of access modes as regular array element handles.
 
 **byteArrayViewVarHandle**
 
-`MethodHandles.byteArrayViewVarHandle` tạo view cho các kiểu short, char, int, long, float hoặc double trên một byte[]. Trong JDK hiện hành từ JDK 23, handle này chỉ hỗ trợ plain `GET` và `SET`; các atomic hoặc ordered access mode khác không được hỗ trợ.
+`MethodHandles.byteArrayViewVarHandle` creates a view for `short`, `char`, `int`, `long`, `float`, or `double` over a `byte[]`. In current JDKs since JDK 23, this handle supports only plain `GET` and `SET`; other atomic or ordered access modes are not supported.
 
-Không dựa vào aligned atomic access của byte[] view trong code mới. Hỗ trợ aligned atomic access mode cũ đã bị loại bỏ từ JDK 23.
+Do not rely on aligned atomic access for `byte[]` views in new code. Legacy aligned atomic access mode support was removed in JDK 23.
 
 **byteBufferViewVarHandle**
 
-`MethodHandles.byteBufferViewVarHandle` tạo view trên ByteBuffer:
+`MethodHandles.byteBufferViewVarHandle` creates a view over a `ByteBuffer`:
 
-- Heap ByteBuffer luôn được xem là unaligned cho view access; chỉ plain `GET` và `SET` được hỗ trợ.
-- Direct ByteBuffer có thể hỗ trợ các access mode mạnh hơn khi byte offset được căn chỉnh theo kích thước phần tử.
-- Với direct buffer bị misaligned, chỉ plain `GET` và `SET` được phép; mode khác có thể ném `IllegalStateException`.
-- Với direct buffer aligned, read/write mode được hỗ trợ cho kiểu view; atomic update hỗ trợ int, long, float, double; numeric và bitwise atomic update được bảo đảm cho int và long.
+- Heap `ByteBuffer` instances are always treated as unaligned for view accesses; only plain `GET` and `SET` are supported.
+- Direct `ByteBuffer` instances can support stronger access modes when the byte offset is aligned to the element size.
+- For a misaligned direct buffer, only plain `GET` and `SET` are permitted; other modes may throw `IllegalStateException`.
+- For an aligned direct buffer, read/write modes are supported for the view type; atomic updates support `int`, `long`, `float`, `double`; numeric and bitwise atomic updates are guaranteed for `int` and `long`.
 
-Do đó, `isAccessModeSupported` cho ByteBuffer view chỉ xác nhận capability của handle. Khi gọi trên một buffer cụ thể, loại buffer và alignment của offset vẫn có thể quyết định thao tác có hợp lệ hay không.
+Consequently, `isAccessModeSupported` for a `ByteBuffer` view only confirms the capability of the handle itself. When invoked on a specific buffer, the buffer type and offset alignment still determine whether the operation is valid.
 
-## 9. Kiểm tra trước khi gọi một access mode
+## 9. Checking before calling an access mode
 
-Dùng `isAccessModeSupported` để hỏi handle có hỗ trợ một mode hay không:
+Use `isAccessModeSupported` to query whether the handle supports a mode:
 
 ~~~java
 boolean canAdd = handle.isAccessModeSupported(
@@ -190,9 +190,9 @@ if (canAdd) {
 }
 ~~~
 
-Không gọi thử mode rồi dùng exception làm cách dò thông thường. Hãy kiểm tra trước và thiết kế fallback theo đúng loại dữ liệu.
+Do not probe modes by calling them and catching exceptions as normal flow control. Check ahead of time and design fallbacks appropriate to the data type.
 
-`accessModeType` cho biết chữ ký chính xác của một mode:
+`accessModeType` reveals the exact signature of a mode:
 
 ~~~java
 MethodType type = handle.accessModeType(
@@ -201,37 +201,37 @@ MethodType type = handle.accessModeType(
 System.out.println(type);
 ~~~
 
-Các tham số đầu tiên của chữ ký là coordinate types. Các tham số cuối là giá trị cần truyền cho mode. Ví dụ CAS có dạng:
+The leading parameters of the signature are the coordinate types. The trailing parameters are the values passed for the mode. For example, CAS has the form:
 
 ~~~text
 (coordinates..., expectedValue, newValue)boolean
 ~~~
 
-Đối với handle field instance kiểu int, chữ ký có thể là:
+For an `int` instance field handle, the signature may look like:
 
 ~~~text
 (Counter, int, int)boolean
 ~~~
 
-Điều này hữu ích khi nối VarHandle với MethodHandle hoặc khi cần kiểm tra chữ ký động.
+This is useful when combining a `VarHandle` with a `MethodHandle` or when dynamic signature validation is needed.
 
-## 10. Các exception cần phân biệt
+## 10. Exceptions to distinguish
 
-| Exception | Nguyên nhân thường gặp |
+| Exception | Common cause |
 |---|---|
-| `UnsupportedOperationException` | Access mode không được handle hỗ trợ, ví dụ SET trên final field |
-| `WrongMethodTypeException` | Kiểu hoặc số lượng tham số không khớp accessModeType |
-| `ClassCastException` | Coordinate hoặc reference value có kiểu không tương thích |
-| `NullPointerException` | Coordinate object là null khi không hợp lệ |
-| `IndexOutOfBoundsException` | Index hoặc byte offset vượt giới hạn |
-| `IllegalStateException` | ByteBuffer view yêu cầu atomic mode nhưng offset không aligned |
-| `ReadOnlyBufferException` | Ghi vào read-only ByteBuffer |
+| `UnsupportedOperationException` | Access mode is not supported by the handle, e.g., `SET` on a `final` field |
+| `WrongMethodTypeException` | Argument types or count do not match `accessModeType` |
+| `ClassCastException` | Coordinate or reference value has an incompatible type |
+| `NullPointerException` | Coordinate object is null when invalid |
+| `IndexOutOfBoundsException` | Index or byte offset is out of bounds |
+| `IllegalStateException` | `ByteBuffer` view requested an atomic mode with an unaligned offset |
+| `ReadOnlyBufferException` | Writing to a read-only `ByteBuffer` |
 
-Không nhầm lỗi không hỗ trợ mode với lỗi coordinate. Một handle có thể hỗ trợ CAS nhưng một lần gọi vẫn thất bại do buffer read-only, index sai hoặc alignment không hợp lệ.
+Do not confuse an unsupported-mode error with a coordinate error. A handle may support CAS, yet a specific call can still fail due to a read-only buffer, invalid index, or invalid alignment.
 
-## 11. Ví dụ chạy được với Java 17+
+## 11. Runnable example on Java 17+
 
-Tạo file **VarHandleAccessSupportDemo.java**:
+Create the file **VarHandleAccessSupportDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -327,14 +327,14 @@ public class VarHandleAccessSupportDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac VarHandleAccessSupportDemo.java
 java VarHandleAccessSupportDemo
 ~~~
 
-Kết quả stdout trên JDK 24:
+Stdout output on JDK 24:
 
 ~~~text
 int GET_AND_ADD: true
@@ -354,42 +354,42 @@ final write: UnsupportedOperationException
 direct aligned ByteBuffer CAS: true
 ~~~
 
-Ví dụ được biên dịch với API Java 9 bằng `javac --release 9` và chạy trên JDK 24. Kết quả byte[] view phản ánh quy tắc hiện hành sau khi aligned atomic access mode bị loại bỏ. ByteBuffer direct được cấp phát và truy cập tại offset 0, là vị trí aligned cho int trong ví dụ.
+The example compiles with the Java 9 API via `javac --release 9` and runs on JDK 24. The `byte[]` view result reflects the current rules after aligned atomic access modes were removed. The direct `ByteBuffer` is allocated and accessed at offset 0, which is an aligned position for `int` in the example.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-**Cho rằng mọi VarHandle đều hỗ trợ mọi mode:** mỗi factory và variable type có tập hỗ trợ riêng. Kiểm tra `isAccessModeSupported` và tài liệu factory.
+**Assuming every VarHandle supports every mode:** each factory and variable type has its own supported set. Check `isAccessModeSupported` and the factory documentation.
 
-**Dùng getAndAdd cho reference hoặc boolean:** numeric atomic update không hỗ trợ các kiểu đó. Chọn CAS/getAndSet hoặc một cấu trúc dữ liệu phù hợp.
+**Using `getAndAdd` on references or `boolean`:** numeric atomic updates do not support those types. Choose CAS/`getAndSet` or a suitable data structure.
 
-**Dùng bitwise update cho float/double:** các kiểu này không hỗ trợ bitwise atomic update.
+**Using bitwise updates on `float`/`double`:** these types do not support bitwise atomic updates.
 
-**Ghi vào final field:** final handle chỉ hỗ trợ read mode. SET và atomic update sẽ không được hỗ trợ.
+**Writing to a `final` field:** final handles only support read modes. `SET` and atomic updates are unsupported.
 
-**Cho rằng volatile field luôn được truy cập với volatile semantics:** access mode được gọi quyết định memory ordering. Plain get vẫn là plain read.
+**Assuming a `volatile` field is always accessed with volatile semantics:** the invoked access mode determines memory ordering. Plain `get` remains a plain read.
 
-**Nhầm byte[] view với array element handle:** array element handle có thể hỗ trợ atomic mode theo kiểu phần tử; byteArrayView hiện chỉ hỗ trợ plain GET/SET.
+**Confusing `byte[]` views with array element handles:** array element handles can support atomic modes depending on the element type; `byteArrayView` currently supports only plain `GET`/`SET`.
 
-**Bỏ qua alignment của ByteBuffer:** handle có thể hỗ trợ CAS nhưng một buffer heap hoặc direct offset misaligned vẫn không thực hiện được mode đó.
+**Ignoring `ByteBuffer` alignment:** a handle may support CAS, yet a heap buffer or a misaligned direct offset still cannot execute that mode.
 
-**Dùng exception để dò mode:** hãy kiểm tra capability trước; chỉ xử lý exception cho lỗi thực tế khi truy cập.
+**Using exceptions to probe modes:** check capability ahead of time; catch exceptions only for actual runtime access failures.
 
-## 13. Checklist lựa chọn mode
+## 13. Mode selection checklist
 
-- Xác định variable type bằng `varType()`.
-- Xác định coordinate types và cách định vị biến.
-- Kiểm tra biến có phải final/read-only không.
-- Chọn memory ordering: plain, opaque, acquire/release hoặc volatile.
-- Chọn atomic update theo kiểu: reference, boolean, numeric hoặc integral.
-- Dùng `isAccessModeSupported` trước khi gọi mode tùy chọn.
-- Dùng `accessModeType` khi cần kiểm tra chữ ký động.
-- Kiểm tra bounds, read-only buffer và alignment tại từng lần truy cập.
-- Không giả định byte[] view hoặc heap ByteBuffer hỗ trợ atomic mode trong JDK hiện hành.
-- Tránh trộn nhiều memory ordering trên cùng biến nếu chưa có lập luận Java Memory Model rõ ràng.
+- Determine the variable type via `varType()`.
+- Identify coordinate types and how the variable is located.
+- Check whether the variable is `final`/read-only.
+- Choose memory ordering: plain, opaque, acquire/release, or volatile.
+- Choose atomic updates by type: reference, `boolean`, numeric, or integral.
+- Use `isAccessModeSupported` before invoking optional modes.
+- Use `accessModeType` when dynamic signature verification is needed.
+- Check bounds, read-only buffers, and alignment on every access.
+- Do not assume `byte[]` views or heap `ByteBuffer` instances support atomic modes in current JDKs.
+- Avoid mixing multiple memory orderings on the same variable without clear Java Memory Model reasoning.
 
-Tập access mode của VarHandle được quyết định bởi kiểu và tính chất vùng nhớ mà handle đại diện. Mutable reference hỗ trợ CAS nhưng không hỗ trợ phép cộng; numeric primitive hỗ trợ getAndAdd; boolean và integral type hỗ trợ bitwise; final field chỉ đọc; byte-array và ByteBuffer view còn chịu giới hạn hiện hành về alignment. Kiểm tra capability trước khi gọi giúp tránh UnsupportedOperationException và giữ đúng hợp đồng đồng bộ hóa.
+A VarHandle's supported access mode set is governed by the type and characteristics of the memory location it represents. Mutable references support CAS but not addition; numeric primitives support `getAndAdd`; `boolean` and integral types support bitwise updates; `final` fields are read-only; and byte-array and `ByteBuffer` views carry current alignment constraints. Checking capabilities before calling prevents `UnsupportedOperationException` and preserves synchronization contracts.
 
-## Tài liệu tham khảo
+## References
 
 - [VarHandle — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/VarHandle.html)
 - [MethodHandles — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html)

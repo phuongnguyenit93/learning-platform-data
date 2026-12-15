@@ -1,24 +1,24 @@
-# ResourceBundleProvider cho dịch vụ bản dịch trong Java 9+ (vẫn áp dụng hiện nay)
+# ResourceBundleProvider for Translation Services in Java 9+ (Still Applicable Today)
 
-## 1. Bài toán và khi nào nên dùng
+## 1. The Problem and When to Use It
 
-Trong ứng dụng đa ngôn ngữ, `ResourceBundle` lưu các cặp khóa–giá trị như `hello=Bonjour`; mã nguồn chọn văn bản theo `Locale`. Với ứng dụng modular (JPMS, có `module-info.java`), bản dịch có thể nằm trong **module riêng**: một bản dịch tiếng Pháp, một bản dịch tiếng Việt, v.v. `ResourceBundleProvider` (ra mắt ở Java 9 và vẫn có trong Java SE hiện hành) là **SPI — Service Provider Interface** để `ResourceBundle.getBundle(...)` tìm các gói dịch được cung cấp bởi những named module khác qua cơ chế `ServiceLoader`.
+In multilingual applications, `ResourceBundle` stores key–value pairs such as `hello=Bonjour`; source code selects text based on `Locale`. For modular applications (JPMS, with `module-info.java`), translations can reside in **separate modules**: one for French, one for Vietnamese, and so on. `ResourceBundleProvider` (introduced in Java 9 and still present in current Java SE) is an **SPI — Service Provider Interface** enabling `ResourceBundle.getBundle(...)` to discover translation packs supplied by other named modules through the `ServiceLoader` mechanism.
 
-Dùng `ResourceBundleProvider` khi muốn tách bản dịch khỏi module gọi, đóng gói ngôn ngữ thành các provider/module có thể triển khai riêng, hoặc tự xây cách cung cấp `ResourceBundle`. Nếu tất cả tệp `Messages_*.properties` đã nằm trong cùng module của ứng dụng và cách nạp mặc định đáp ứng nhu cầu, chỉ dùng `ResourceBundle.getBundle(...)` thường đã đủ; không cần tự tạo provider.
+Use `ResourceBundleProvider` when you want to decouple translations from the calling module, package languages as separately deployable providers/modules, or build a custom way to supply `ResourceBundle` instances. If all `Messages_*.properties` files already live in the application's own module and default loading meets your needs, calling `ResourceBundle.getBundle(...)` alone is usually sufficient; there is no need to write a provider.
 
-Phân biệt ba thành phần:
+Distinguish three components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Locale` | Mô tả ngôn ngữ và tùy chọn vùng, ví dụ `fr`, `fr-CA`, `vi-VN`. |
-| `ResourceBundle` | Truy xuất thông điệp theo khóa, có cơ chế tìm phiên bản ngôn ngữ và fallback. |
-| `ResourceBundleProvider` / `AbstractResourceBundleProvider` | Hợp đồng SPI và lớp tiện ích để module dịch cung cấp các `ResourceBundle` cho module khác. |
+| `Locale` | Describes language and optional region, e.g., `fr`, `fr-CA`, `vi-VN`. |
+| `ResourceBundle` | Retrieves messages by key, with language variant lookup and fallback. |
+| `ResourceBundleProvider` / `AbstractResourceBundleProvider` | SPI contract and utility base class allowing translation modules to supply `ResourceBundle` instances to other modules. |
 
-Đây là API dành cho **gói tài nguyên của ứng dụng**; không nhầm với `LocaleServiceProvider` dùng để bổ sung dữ liệu cho các dịch vụ locale của JDK như định dạng ngày, số, tiền tệ.
+This API is for **application resource bundles**; do not confuse it with `LocaleServiceProvider`, which supplements data for JDK locale services such as date, number, and currency formatting.
 
-## 2. Cơ chế hoạt động trong JPMS
+## 2. How It Works in JPMS
 
-Giả sử mã gọi dùng:
+Suppose the calling code uses:
 
 ```java
 ResourceBundle messages =
@@ -26,28 +26,28 @@ ResourceBundle messages =
 String greeting = messages.getString("hello");
 ```
 
-`"demo.app.Messages"` là **base name logic** của bộ tài nguyên, không bắt buộc phải có lớp Java `Messages`. Với base name này, Java suy ra **kiểu dịch vụ bắt buộc phải có tên** `demo.app.spi.MessagesProvider` theo công thức:
+`"demo.app.Messages"` is the **logical base name** of the resource set; no Java class `Messages` is required. From this base name, Java derives the **required service interface name** `demo.app.spi.MessagesProvider` using the formula:
 
 ```text
-<package-của-base-name>.spi.<tên-đơn-của-base-name>Provider
+<package-of-base-name>.spi.<simple-name-of-base-name>Provider
 demo.app.Messages  ->  demo.app.spi.MessagesProvider
 ```
 
-Luồng tìm kiếm:
+Lookup flow:
 
-1. Module ứng dụng khai báo `uses demo.app.spi.MessagesProvider;`.
-2. Module dịch khai báo `provides demo.app.spi.MessagesProvider with demo.fr.FrenchProvider;`.
-3. Khi gọi `ResourceBundle.getBundle`, Java dùng cơ chế dịch vụ để tìm những provider đã được **resolve** trong module layer.
-4. Java thử các locale ứng viên theo quy tắc của `ResourceBundle`. Provider nhận `getBundle(baseName, locale)`, trả về một `ResourceBundle` phù hợp hoặc **`null`** nếu không có.
-5. Khi một bundle được tìm thấy, mã gọi đọc khóa bằng `getString`. Nếu không tìm được bundle trong quá trình tra cứu, `ResourceBundle.getBundle` có thể ném `MissingResourceException`.
+1. The application module declares `uses demo.app.spi.MessagesProvider;`.
+2. The translation module declares `provides demo.app.spi.MessagesProvider with demo.fr.FrenchProvider;`.
+3. When `ResourceBundle.getBundle` is called, Java uses the service mechanism to find providers already **resolved** in the module layer.
+4. Java tries candidate locales according to `ResourceBundle` rules. The provider receives `getBundle(baseName, locale)` and returns a matching `ResourceBundle` or **`null`** if unavailable.
+5. Once a bundle is found, the caller reads keys with `getString`. If no bundle is found during lookup, `ResourceBundle.getBundle` may throw `MissingResourceException`.
 
-Một provider không tự động được sử dụng chỉ vì tệp JAR của nó có mặt trên máy: module phải tham gia vào **module graph** lúc chạy. Bài thực hành dưới đây dùng `--add-modules demo.fr` để bảo đảm điều đó.
+A provider is not automatically used merely because its JAR file sits on disk: the module must participate in the runtime **module graph**. The hands-on example below uses `--add-modules demo.fr` to ensure this.
 
-`AbstractResourceBundleProvider` giúp giảm mã lặp: mặc định hỗ trợ định dạng `java.properties`; có thể cấu hình `java.class` và/hoặc `java.properties`, ghi đè `toBundleName` để ánh xạ sang tên tài nguyên thực tế. Nếu dùng định dạng khác như XML hoặc dữ liệu từ dịch vụ ngoài, cần tự cài đặt `getBundle` phù hợp; **không** truyền chuỗi `"xml"` vào constructor của `AbstractResourceBundleProvider`.
+`AbstractResourceBundleProvider` reduces boilerplate: by default it supports the `java.properties` format; it can be configured for `java.class` and/or `java.properties`, and `toBundleName` can be overridden to map to physical resource names. If using another format such as XML or data from an external service, implement `getBundle` yourself as needed; **do not** pass `"xml"` to the `AbstractResourceBundleProvider` constructor.
 
-## 3. Ví dụ chạy được: ứng dụng và module dịch tiếng Pháp
+## 3. Runnable Example: Application and French Translation Module
 
-Ví dụ gồm **hai named module**. Module `demo.app` chứa mã gọi và interface SPI; module `demo.fr` chứa provider cùng bản dịch tiếng Pháp. Không có phụ thuộc trực tiếp từ ứng dụng sang implementation tiếng Pháp.
+The example consists of **two named modules**. Module `demo.app` contains the calling code and the SPI interface; module `demo.fr` contains the provider along with the French translation. There is no direct dependency from the application to the French implementation.
 
 ```text
 src/
@@ -63,7 +63,7 @@ src/
         └── Messages_fr.properties
 ```
 
-### 3.1. Khai báo module ứng dụng
+### 3.1. Declaring the application module
 
 **`src/demo.app/module-info.java`**
 
@@ -74,7 +74,7 @@ module demo.app {
 }
 ```
 
-`exports` cho phép module cung cấp dịch vụ nhìn thấy interface `MessagesProvider`; `uses` đăng ký nhu cầu sử dụng SPI. Module ứng dụng không cần `requires demo.fr`.
+`exports` allows service-providing modules to see the `MessagesProvider` interface; `uses` registers the need to consume the SPI. The application module does not need `requires demo.fr`.
 
 **`src/demo.app/demo/app/spi/MessagesProvider.java`**
 
@@ -87,9 +87,9 @@ public interface MessagesProvider extends ResourceBundleProvider {
 }
 ```
 
-Interface được đặt **đúng tên và đúng package theo base name**. Nếu đổi base name thành `com.shop.i18n.Labels` thì SPI tương ứng phải là `com.shop.i18n.spi.LabelsProvider`.
+The interface is given the **exact name and package derived from the base name**. If the base name changes to `com.shop.i18n.Labels`, the corresponding SPI must be `com.shop.i18n.spi.LabelsProvider`.
 
-### 3.2. Viết mã gọi
+### 3.2. Writing the calling code
 
 **`src/demo.app/demo/app/Main.java`**
 
@@ -113,9 +113,9 @@ public class Main {
 }
 ```
 
-Gọi với `fr-CA` minh họa cơ chế fallback: nếu không có bản riêng cho Canada, quá trình tìm kiếm có thể dùng bản tiếng Pháp chung `fr`.
+Calling with `fr-CA` illustrates the fallback mechanism: if there is no Canada-specific bundle, lookup can use the general French bundle `fr`.
 
-### 3.3. Khai báo module cung cấp bản dịch
+### 3.3. Declaring the translation provider module
 
 **`src/demo.fr/module-info.java`**
 
@@ -127,7 +127,7 @@ module demo.fr {
 }
 ```
 
-`requires demo.app` để triển khai interface SPI. `provides ... with ...` đăng ký implementation với hệ thống dịch vụ. Không cần `exports demo.fr`: lớp provider được khai báo qua `provides`.
+`requires demo.app` lets the module implement the SPI interface. `provides ... with ...` registers the implementation with the service system. There is no need to `exports demo.fr`: the provider class is declared via `provides`.
 
 **`src/demo.fr/demo/fr/FrenchProvider.java`**
 
@@ -163,12 +163,12 @@ public final class FrenchProvider
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `getBundle` kiểm tra đúng base name và chỉ hỗ trợ ứng viên locale `fr`; trả `null` khi không hỗ trợ, để quá trình tìm kiếm tiếp tục.
-- `super.getBundle(...)` tìm bundle nằm **trong module provider** theo tên do `toBundleName` cung cấp.
-- `toBundleName` ánh xạ base name logic `demo.app.Messages` sang tài nguyên vật lý `demo/fr/Messages_fr.properties`. Điều này tránh việc nhiều named module cùng sở hữu một Java package (lỗi **split package**).
-- Lớp implementation là `public`, có constructor `public` không tham số, để hệ thống dịch vụ có thể khởi tạo.
+- `getBundle` checks for the exact base name and supports only the `fr` candidate locale; it returns `null` when unsupported so lookup can continue.
+- `super.getBundle(...)` locates the bundle residing **inside the provider module** under the name returned by `toBundleName`.
+- `toBundleName` maps the logical base name `demo.app.Messages` to the physical resource `demo/fr/Messages_fr.properties`. This avoids multiple named modules owning the same Java package (a **split package** error).
+- The implementation class is `public` with a `public` no-argument constructor so the service loader can instantiate it.
 
 **`src/demo.fr/demo/fr/Messages_fr.properties`**
 
@@ -176,11 +176,11 @@ public final class FrenchProvider
 hello=Bonjour
 ```
 
-Từ Java 9, `PropertyResourceBundle` ưu tiên đọc tệp `.properties` ở UTF-8 (có cơ chế tương thích với ISO-8859-1 khi chuỗi byte không hợp lệ). Với bản dịch mới, hãy lưu tệp UTF-8 để viết trực tiếp tiếng Việt, tiếng Pháp có dấu; không cần chuyển mọi ký tự thành dạng `\uXXXX`.
+Since Java 9, `PropertyResourceBundle` prefers reading `.properties` files as UTF-8 (with an ISO-8859-1 compatibility fallback when byte sequences are invalid). For new translations, save files as UTF-8 so Vietnamese and accented French can be written directly; there is no need to escape every character as `\uXXXX`.
 
-### 3.4. Biên dịch và chạy
+### 3.4. Compiling and running
 
-Từ thư mục chứa `src/`, dùng JDK **17 trở lên**; các API trong bài cũng có từ Java 9. Các lệnh sau dành cho shell Bash/Zsh:
+From the directory containing `src/`, use JDK **17 or later**; the APIs in this article have also been available since Java 9. The following commands are for Bash/Zsh shells:
 
 ```bash
 mkdir -p mods/demo.app mods/demo.fr
@@ -201,66 +201,66 @@ java --module-path mods --add-modules demo.fr \
   --module demo.app/demo.app.Main
 ```
 
-Trên PowerShell, có thể thay lệnh `cp` bằng `Copy-Item`; phần `javac` và `java` giữ nguyên ý nghĩa. Việc **copy tệp `.properties` vào thư mục output** là bắt buộc vì `javac` chỉ biên dịch mã Java, không tự sao chép tài nguyên.
+On PowerShell, you can replace `cp` with `Copy-Item`; the `javac` and `java` parts keep the same meaning. **Copying `.properties` files into the output directory** is mandatory because `javac` compiles only Java code and does not copy resources automatically.
 
-**Kết quả stdout:**
+**Stdout output:**
 
 ```text
 fr: Bonjour
 fr-CA: Bonjour
 ```
 
-Ví dụ này đã được biên dịch/chạy trên OpenJDK 24.0.2. `fr-CA` nhận `Bonjour` từ `fr` nhờ thứ tự locale ứng viên, dù `FrenchProvider` chỉ trả bundle khi đối số locale là `Locale.FRENCH`.
+This example was compiled and run on OpenJDK 24.0.2. `fr-CA` receives `Bonjour` from `fr` via candidate locale ordering, even though `FrenchProvider` only returns a bundle when the locale argument is `Locale.FRENCH`.
 
-## 4. Áp dụng vào dịch vụ bản dịch thực tế
+## 4. Applying to Real-World Translation Services
 
-### Tách ngôn ngữ thành module
+### Splitting languages into modules
 
-Giữ base name và interface SPI ổn định trong module dùng chung. Mỗi gói ngôn ngữ có module riêng, ví dụ `demo.fr`, `demo.vi`, cùng `provides demo.app.spi.MessagesProvider with ...` nhưng implement và tài nguyên khác nhau. Module ứng dụng tiếp tục gọi `ResourceBundle.getBundle("demo.app.Messages", requestedLocale)` mà không cần `if/else` liệt kê từng provider.
+Keep the base name and SPI interface stable in a shared module. Each language pack gets its own module, e.g., `demo.fr`, `demo.vi`, all declaring `provides demo.app.spi.MessagesProvider with ...` but with different implementations and resources. The application module continues calling `ResourceBundle.getBundle("demo.app.Messages", requestedLocale)` without `if/else` branches enumerating each provider.
 
-Khi đóng gói thực tế, bảo đảm provider module được giải quyết trong module layer; có thể dùng cấu hình module graph, `--add-modules`, hoặc service binding của công cụ đóng gói. Không giả định rằng mọi JAR trên `--module-path` đều được nạp. Nếu phân phối nhiều gói ngôn ngữ, đặt tài nguyên trong **package khác nhau**, tránh split package giữa các named module.
+In real packaging, make sure provider modules are resolved in the module layer; you can use module graph configuration, `--add-modules`, or service binding in packaging tools. Do not assume that every JAR on `--module-path` is loaded. When distributing multiple language packs, place resources in **different packages** to avoid split packages across named modules.
 
-### Fallback và bản dịch còn thiếu
+### Fallback and missing translations
 
-`ResourceBundle` xét các locale ứng viên theo ngôn ngữ, vùng, biến thể; có thể xem xét locale mặc định của JVM và bundle gốc tùy trường hợp. Ví dụ, yêu cầu `fr-CA` có thể rơi về `fr`; không nên giả định chỉ thử đúng một tệp. Trong hệ thống sản xuất, chuẩn bị bundle gốc hoặc ngôn ngữ mặc định với các khóa chung và **kiểm thử các đường fallback** mà sản phẩm cần. Nếu không có bundle phù hợp, `getBundle` có thể ném `MissingResourceException`; nếu bundle tồn tại nhưng thiếu khóa, `getString("key")` cũng ném `MissingResourceException`.
+`ResourceBundle` evaluates candidate locales by language, region, and variant; it may also consider the JVM's default locale and the root bundle depending on the case. For example, a request for `fr-CA` can fall back to `fr`; do not assume only a single exact file is tried. In production systems, provide a root bundle or default language with common keys and **test the fallback paths** your product requires. If no matching bundle exists, `getBundle` may throw `MissingResourceException`; if the bundle exists but lacks a key, `getString("key")` also throws `MissingResourceException`.
 
-`getBundle` có cơ chế **cache**. Sửa tệp dịch khi tiến trình đang chạy không có nghĩa nội dung thay đổi được nhìn thấy ngay; thiết kế chiến lược reload/triển khai và kiểm thử cache nếu cần cập nhật động. Truy xuất trong mã giao diện nên dùng khóa ổn định, tham số định dạng rõ ràng, giữ các placeholder nhất quán giữa ngôn ngữ; `ResourceBundle` chỉ giải quyết việc chọn văn bản, không tự xử lý đầy đủ quy tắc số nhiều, giới tính hay dịch nội dung.
+`getBundle` uses **caching**. Editing a translation file while a process is running does not mean updated content will appear immediately; design a reload/deployment strategy and test caching if dynamic updates are needed. UI lookup code should use stable keys, clear formatting parameters, and consistent placeholders across languages; `ResourceBundle` only handles text selection and does not automatically handle full pluralization, gender rules, or content translation.
 
-### Khi nào tự cài đặt thay vì kế thừa lớp tiện ích?
+### When to implement manually instead of extending the helper class
 
-- **Tài nguyên `.properties` hoặc lớp `ResourceBundle` trong module provider:** ưu tiên `AbstractResourceBundleProvider`.
-- **Ánh xạ tên gói đặc biệt:** ghi đè `toBundleName`, như ví dụ.
-- **XML, cơ sở dữ liệu, API dịch bên ngoài hoặc định dạng khác:** tự triển khai `ResourceBundleProvider.getBundle(baseName, locale)`, tạo/trả một `ResourceBundle` hợp lệ và tự xử lý lỗi, I/O, cache phù hợp. Một provider có thể trả `null` khi không hỗ trợ base name/locale.
+- **`.properties` resources or `ResourceBundle` classes inside a provider module:** prefer `AbstractResourceBundleProvider`.
+- **Custom bundle name mapping:** override `toBundleName`, as shown in the example.
+- **XML, databases, external translation APIs, or other formats:** implement `ResourceBundleProvider.getBundle(baseName, locale)` directly, construct/return a valid `ResourceBundle`, and handle errors, I/O, and caching appropriately. A provider can return `null` when it does not support the base name/locale.
 
-## 5. Phân biệt với ResourceBundle.Control và những lỗi hay gặp
+## 5. Distinguishing from ResourceBundle.Control and Common Pitfalls
 
-`ResourceBundle.Control` là API cấu hình cách tìm bundle trong ngữ cảnh classpath/unnamed module. Khi mã trong **named module** gọi overload `ResourceBundle.getBundle(..., ResourceBundle.Control)`, Java ném `UnsupportedOperationException`. Vì vậy, để triển khai bản dịch nằm ở module riêng, dùng cơ chế `uses`/`provides` của `ResourceBundleProvider`; không bê nguyên ví dụ `Control.newBundle` dành cho classpath vào JPMS. Điều này **không có nghĩa** `ResourceBundle` hay tệp `.properties` đã lỗi thời.
+`ResourceBundle.Control` is an API for configuring bundle lookup in classpath/unnamed-module contexts. When code in a **named module** calls a `ResourceBundle.getBundle(..., ResourceBundle.Control)` overload, Java throws `UnsupportedOperationException`. Therefore, to deploy translations in separate modules, use `ResourceBundleProvider`'s `uses`/`provides` mechanism; do not copy classpath `Control.newBundle` examples directly into JPMS. This **does not mean** `ResourceBundle` or `.properties` files are obsolete.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| `MissingResourceException` khi gọi `getBundle` | Sai base name, sai quy tắc đặt tên SPI, thiếu `uses`/`provides`, provider chưa được resolve, file `.properties` không nằm trong output, hoặc provider luôn trả `null`. |
-| `MissingResourceException` khi `getString` | Thiếu khóa ở bundle đang được chọn và chuỗi parent/fallback. |
-| `ServiceConfigurationError` | Implementation không khởi tạo được, không thực hiện đúng SPI, hoặc khai báo `provides` sai; xem nguyên nhân gốc trong stack trace. |
-| Provider đúng nhưng không tìm thấy resource | `toBundleName` ánh xạ sai tên/package, tệp chưa được đóng gói, hoặc truy cập tài nguyên bị hạn chế bởi module. |
-| Hai module không resolve cùng lúc | Có thể gặp **split package** nếu hai module dùng chung package tài nguyên; di chuyển tài nguyên vào package thuộc riêng từng provider. |
-| Locale hoặc ngôn ngữ trả về bất ngờ | Kiểm tra `Locale` truyền vào, default locale, thứ tự các bundle ứng viên và cache. |
+| `MissingResourceException` when calling `getBundle` | Wrong base name, wrong SPI naming convention, missing `uses`/`provides`, provider not resolved, `.properties` file missing from output, or provider always returning `null`. |
+| `MissingResourceException` when calling `getString` | Missing key in the selected bundle and parent/fallback chain. |
+| `ServiceConfigurationError` | Implementation could not be instantiated, does not properly implement the SPI, or `provides` declaration is wrong; inspect the root cause in the stack trace. |
+| Right provider invoked, but resource not found | `toBundleName` mapped to the wrong name/package, file not packaged, or resource access restricted by module rules. |
+| Two modules fail to resolve together | Possible **split package** if two modules share the same resource package; move resources into packages owned separately by each provider. |
+| Unexpected locale or language returned | Check the passed `Locale`, default locale, candidate bundle order, and caching. |
 
-Checklist nhanh khi tự xây module ngôn ngữ: (1) base name là một hằng thống nhất, (2) tên SPI khớp chính xác quy ước, (3) module gọi có `uses`, (4) module dịch có `provides` và implementation công khai, (5) provider module đã resolve khi chạy, (6) tài nguyên được đóng gói đúng tên UTF-8, (7) kiểm thử locale cơ bản, locale vùng, khóa thiếu và fallback.
+Quick checklist when building a language module: (1) base name is a single consistent constant, (2) SPI name matches the convention exactly, (3) calling module declares `uses`, (4) translation module declares `provides` with a public implementation, (5) provider module is resolved at runtime, (6) resources are packaged with the right UTF-8 names, (7) test base locales, regional locales, missing keys, and fallback.
 
-## 6. Câu hỏi tự kiểm tra
+## 6. Self-Check Questions
 
-1. Với base name `com.shop.text.Labels`, tên đầy đủ của service interface phải là gì?  
-   **Đáp án:** `com.shop.text.spi.LabelsProvider`.
-2. Nếu provider chỉ hỗ trợ `Locale.FRENCH`, nên trả gì khi được hỏi `Locale.JAPANESE`?  
-   **Đáp án:** `null` để cơ chế tìm kiếm tiếp tục, không trả tùy tiện bản dịch tiếng Pháp.
-3. Vì sao ví dụ đặt `Messages_fr.properties` ở package `demo.fr` và ghi đè `toBundleName`?  
-   **Đáp án:** cho phép bản dịch nằm trong provider module độc lập, tránh split package với `demo.app` và ánh xạ đúng tài nguyên.
-4. Bỏ `--add-modules demo.fr` trong lệnh chạy ví dụ có thể gây điều gì?  
-   **Đáp án:** provider module có thể không được resolve; `getBundle` không tìm thấy bản dịch và có thể ném `MissingResourceException`.
+1. For base name `com.shop.text.Labels`, what must the fully qualified name of the service interface be?  
+   **Answer:** `com.shop.text.spi.LabelsProvider`.
+2. If a provider only supports `Locale.FRENCH`, what should it return when asked for `Locale.JAPANESE`?  
+   **Answer:** `null` so the search mechanism continues, rather than arbitrarily returning the French translation.
+3. Why does the example place `Messages_fr.properties` in package `demo.fr` and override `toBundleName`?  
+   **Answer:** to let translations live in an independent provider module, avoid a split package with `demo.app`, and map to the physical resource accurately.
+4. What can happen if `--add-modules demo.fr` is omitted from the example's run command?  
+   **Answer:** the provider module may not be resolved; `getBundle` fails to find the translation and may throw `MissingResourceException`.
 
-## Tài liệu chính thức (API vẫn được duy trì)
+## Official Documentation (Actively Maintained APIs)
 
-- [`ResourceBundleProvider` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): quy tắc đặt tên SPI, cách khai báo `uses`/`provides` và hợp đồng `getBundle`.
-- [`AbstractResourceBundleProvider` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): format hợp lệ, ánh xạ `toBundleName` và cách tìm resource trong module provider.
-- [`ResourceBundle` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): fallback, cache và khác biệt giữa named module với classpath.
-- [`PropertyResourceBundle` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): mã hóa UTF-8 và xử lý file `.properties`.
+- [`ResourceBundleProvider` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): SPI naming rules, `uses`/`provides` declarations, and `getBundle` contract.
+- [`AbstractResourceBundleProvider` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): valid formats, `toBundleName` mapping, and finding resources inside the provider module.
+- [`ResourceBundle` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): fallback, caching, and differences between named modules and the classpath.
+- [`PropertyResourceBundle` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): UTF-8 encoding and `.properties` file handling.

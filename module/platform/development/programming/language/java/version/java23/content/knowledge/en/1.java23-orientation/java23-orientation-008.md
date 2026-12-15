@@ -1,60 +1,60 @@
-# Cách đọc đặc tả, API Docs và ghi chú tương thích
+# How to Read Specifications, API Docs, and Compatibility Notes
 
-> **Module:** `JAVA_VERSION_JAVA23` · **Chương:** Định hướng Java 23.
+> **Module:** `JAVA_VERSION_JAVA23` · **Chapter:** Java 23 Orientation.
 >
-> **Mục tiêu:** biết tìm đúng nguồn tài liệu Java, phân biệt quy tắc đặc tả với API và hành vi triển khai, truy vết vòng đời một tính năng từ Java 23 đến JDK đang sử dụng, và biến thông tin về tính tương thích thành quyết định build/test/nâng cấp có căn cứ.
+> **Objective:** know how to locate the right Java documentation sources, distinguish specification rules from APIs and implementation behavior, trace a feature's lifecycle from Java 23 to your active JDK, and turn compatibility details into evidence-based build, testing, and upgrade decisions.
 >
-> **Mốc đối chiếu:** 29/11/2026. Java 23 phát hành tháng 9/2024, **không phải LTS**; dòng Eclipse Temurin 23 kết thúc hỗ trợ từ tháng 3/2025. Tại thời điểm này, **JDK 27** là bản Java SE mới nhất đã phát hành và **JDK 25** là bản LTS mới nhất của Oracle. Vì vậy, tài liệu Java 23 được dùng để hiểu nguồn gốc và tái hiện hành vi đúng phiên bản; khi viết ứng dụng mới hoặc nâng cấp, phải so sánh với tài liệu **JDK đích đang được hỗ trợ**. Nguồn: [Temurin Support](https://adoptium.net/support/), [Java SE Downloads](https://www.oracle.com/java/technologies/downloads/), [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
+> **Reference date:** November 29, 2026. Java 23 shipped in September 2024 and is **not LTS**; Eclipse Temurin 23 reached end-of-support in March 2025. At this time, **JDK 27** is the latest released Java SE version and **JDK 25** is Oracle's latest LTS release. Consequently, Java 23 documentation is used to understand origins and reproduce version-exact behavior; when writing new apps or upgrading, compare against docs for a **supported target JDK**. Sources: [Temurin Support](https://adoptium.net/support/), [Java SE Downloads](https://www.oracle.com/java/technologies/downloads/), [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
 
-## 1. Đọc tài liệu Java theo câu hỏi cần trả lời
+## 1. Reading Java Documentation by the Question You Need Answered
 
-Một câu hỏi như “Java 23 có hỗ trợ tính năng X không?” thường có **nhiều câu trả lời khác nhau**: tính năng có mặt ở dạng preview hay chuẩn? `javac` có biên dịch nó không? JVM nào chạy được bytecode? API thuộc Java SE hay chỉ thuộc một JDK cụ thể? Và cơ chế còn được bảo trì hiện nay không?
+A question like "Does Java 23 support feature X?" often has **several distinct answers**: is the feature preview or standard? Will `javac` compile it? Which JVMs can execute the bytecode? Does the API belong to Java SE or only a specific JDK? And is the mechanism still maintained today?
 
-| Câu hỏi của người phát triển | Nguồn nên mở đầu | Thông tin cần ghi lại |
+| Developer question | Where to look first | Details to record |
 | --- | --- | --- |
-| Cú pháp này hợp lệ theo Java 23 hay 27? | **Java Language Specification (JLS)** của release đích; Language Updates | Ngữ pháp, type checking, preview của release đó |
-| Class file hoặc quy tắc nạp lớp có hợp lệ? | **Java Virtual Machine Specification (JVMS)** | Major/minor version, linking, verification, runtime behavior |
-| Phương thức, class, module này có tồn tại? | **API Documentation** của đúng release | Signature, module, `@since`, trạng thái preview/deprecated, hợp đồng API |
-| Vì sao Java thêm hoặc thay đổi tính năng? | **JEP** (JDK Enhancement Proposal) và release notes | Động cơ, mục tiêu, lịch sử preview, JEP chính thức gắn với release |
-| Lệnh `javac`, `java`, `javadoc`, `jdeps` nhận cờ gì? | **JDK Tool Specifications** của phiên bản công cụ | Cú pháp cờ, giới hạn và tác dụng của từng tùy chọn |
-| Nâng từ JDK cũ sang JDK mới có nguy cơ gì? | **Release Notes, Migration Guide**, mục Removed/Deprecated | API bị loại bỏ, thay đổi hành vi, cờ JVM, bảo mật, hành động kiểm thử |
-| Chạy trên OpenJDK/Temurin/Oracle JDK có khác biệt? | Tài liệu **vendor** + compatibility notes | Cấu hình, nhà cung cấp, cập nhật bảo mật, công cụ/feature tùy bản phân phối |
+| Is this syntax valid under Java 23 or 27? | **Java Language Specification (JLS)** of target release; Language Updates | Grammar, type checking, preview status in that release |
+| Are the class file or class-loading rules valid? | **Java Virtual Machine Specification (JVMS)** | Major/minor version, linking, verification, runtime behavior |
+| Does this method, class, or module exist? | **API Documentation** of the exact release | Signature, module, `@since`, preview/deprecated status, API contract |
+| Why did Java add or change a feature? | **JEP** (JDK Enhancement Proposal) and release notes | Motivation, goals, preview history, official JEP tied to release |
+| What flags do `javac`, `java`, `javadoc`, `jdeps` accept? | **JDK Tool Specifications** for that tool version | Flag syntax, limits, and effect of each option |
+| What risks arise when upgrading from an older JDK? | **Release Notes, Migration Guide**, Removed/Deprecated sections | Removed APIs, behavioral changes, JVM flags, security, test actions |
+| Do OpenJDK/Temurin/Oracle JDK behave differently? | **Vendor** docs + compatibility notes | Configuration, provider differences, security patches, distribution-specific tools/features |
 
-**Quy tắc dùng nguồn:** JEP giải thích **đề xuất và hành trình của tính năng**; JLS/JVMS và API Specification ở **release đích** mô tả hợp đồng cần tuân thủ. Release notes bổ sung thay đổi vận hành, vấn đề tương thích và khác biệt triển khai. Không lấy một bài blog về Java 23 thay cho đặc tả chính thức của JDK 27.
+**Source-reading rule:** JEPs explain **proposals and a feature's journey**; the JLS/JVMS and API Specification of the **target release** define the binding contract. Release notes add operational changes, compatibility pitfalls, and implementation differences. Never substitute a Java 23 blog post for the official JDK 27 specification.
 
-### 1.1. Danh mục tài liệu gốc đáng ghim
+### 1.1. Primary Official Reference Directory to Bookmark
 
-| Loại tài liệu | Java 23 | JDK 27 (mốc hiện hành) |
+| Document type | Java 23 | JDK 27 (current benchmark) |
 | --- | --- | --- |
-| Trang tài liệu trung tâm | [JDK 23 Documentation](https://docs.oracle.com/en/java/javase/23/) | [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/) |
-| Danh mục đặc tả | [JDK 23 Specifications](https://docs.oracle.com/en/java/javase/23/docs/specs/index.html) | [JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) |
+| Documentation hub | [JDK 23 Documentation](https://docs.oracle.com/en/java/javase/23/) | [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/) |
+| Specification index | [JDK 23 Specifications](https://docs.oracle.com/en/java/javase/23/docs/specs/index.html) | [JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) |
 | API Docs | [API 23](https://docs.oracle.com/en/java/javase/23/docs/api/) | [API 27](https://docs.oracle.com/en/java/javase/27/docs/api/) |
-| Tính năng ngôn ngữ qua các phiên bản | [Language Changes 23](https://docs.oracle.com/en/java/javase/23/language/java-language-changes-release.html) | [Language Changes by Release 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) |
-| Lệnh JDK | [JDK 23 Tool Specifications](https://docs.oracle.com/en/java/javase/23/docs/specs/man/index.html) | [JDK 27 Tool Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/man/index.html) |
-| Preview API | [Preview List 23](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html) | [Preview List 27](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) |
-| Deprecated API | [Deprecated List 23](https://docs.oracle.com/en/java/javase/23/docs/api/deprecated-list.html) | [Deprecated List 27](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html) |
-| Hướng dẫn chuyển phiên bản | [JDK 23 Migration Guide](https://docs.oracle.com/en/java/javase/23/migrate/) | [JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/) |
+| Language features across releases | [Language Changes 23](https://docs.oracle.com/en/java/javase/23/language/java-language-changes-release.html) | [Language Changes by Release 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) |
+| JDK CLI commands | [JDK 23 Tool Specifications](https://docs.oracle.com/en/java/javase/23/docs/specs/man/index.html) | [JDK 27 Tool Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/man/index.html) |
+| Preview APIs | [Preview List 23](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html) | [Preview List 27](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) |
+| Deprecated APIs | [Deprecated List 23](https://docs.oracle.com/en/java/javase/23/docs/api/deprecated-list.html) | [Deprecated List 27](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html) |
+| Version migration guide | [JDK 23 Migration Guide](https://docs.oracle.com/en/java/javase/23/migrate/) | [JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/) |
 
-**Đừng bỏ phần số phiên bản trong URL.** Đường dẫn `/java/javase/23/` và `/java/javase/27/` có ý nghĩa như hai bản đặc tả khác nhau; tìm kiếm trên web có thể tự đưa bạn đến bản mới nhất, trong khi dự án đang chạy một JDK cũ.
+**Never drop the version segment in the URL.** `/java/javase/23/` and `/java/javase/27/` represent two distinct specification editions; web searches may automatically land on the latest version even while your project runs an older JDK.
 
-## 2. Đọc Java Language Specification (JLS) sao cho đúng
+## 2. How to Read the Java Language Specification (JLS) Properly
 
-**JLS** định nghĩa ngôn ngữ Java: cú pháp, kiểu, chuyển đổi, biểu thức, câu lệnh, generic, overload resolution, kiểm tra lúc compile và quy tắc ngữ nghĩa liên quan. Khi câu hỏi là “đoạn code này hợp lệ về mặt ngôn ngữ không?”, bắt đầu ở JLS.
+The **JLS** defines the Java language: grammar, types, conversions, expressions, statements, generics, overload resolution, compile-time checks, and related semantic rules. Whenever the question is "is this code valid at the language level?", start in the JLS.
 
-Cách đọc một quy tắc cụ thể:
+Steps to verify a specific rule:
 
-1. Mở [JLS Java SE 23](https://docs.oracle.com/javase/specs/jls/se23/html/index.html) hoặc [JLS Java SE 27](https://docs.oracle.com/javase/specs/jls/se27/html/index.html) theo mục tiêu.
-2. Dùng mục lục để tìm **Lexical Structure**, **Types**, **Conversions and Contexts**, **Statements**, **Expressions** hay phần liên quan. Đọc phần **định nghĩa/điều kiện áp dụng**, không chỉ ví dụ.
-3. Kiểm tra phần **Preview Features** và tài liệu preview riêng của **đúng release**. Một cú pháp được mô tả trong JLS preview của Java 23 không tự động là cú pháp chuẩn ở Java 27.
-4. Với một thay đổi quan trọng, so sánh ngôn ngữ và các điều kiện ràng buộc ở hai edition; ghi rõ release đầu tiên hỗ trợ dạng chuẩn.
+1. Open [JLS Java SE 23](https://docs.oracle.com/javase/specs/jls/se23/html/index.html) or [JLS Java SE 27](https://docs.oracle.com/javase/specs/jls/se27/html/index.html) matching your target.
+2. Use the table of contents to locate **Lexical Structure**, **Types**, **Conversions and Contexts**, **Statements**, **Expressions**, or the relevant chapter. Read the **formal definitions and applicability conditions**, not just examples.
+3. Check the **Preview Features** section and dedicated preview documents for the **exact release**. Syntax described in Java 23's preview JLS is not automatically standard syntax in Java 27.
+4. For major changes, compare grammar and constraints across both editions, noting the first release supporting the final form.
 
-### Ví dụ: Module Import Declarations qua nhiều release
+### Example: Module Import Declarations Across Releases
 
-Ở **Java 23**, `import module java.base;` được đưa vào **preview** qua [JEP 476](https://openjdk.org/jeps/476). Java 24 tiếp tục preview theo [JEP 494](https://openjdk.org/jeps/494). Tới **Java 25**, tính năng trở thành chuẩn theo [JEP 511](https://openjdk.org/jeps/511), tiếp tục sử dụng trong JDK 27.
+In **Java 23**, `import module java.base;` entered **preview** via [JEP 476](https://openjdk.org/jeps/476). Java 24 continued it in preview under [JEP 494](https://openjdk.org/jeps/494). In **Java 25**, the feature became standard via [JEP 511](https://openjdk.org/jeps/511), continuing in JDK 27.
 
-`import module java.base;` cho phép import các package được export từ một module theo quy tắc Java; đây **không phải** câu lệnh khai báo module `module-info.java`. Trong mã mới dùng JDK 25+, tra JLS của đúng bản Java đang biên dịch để xem cú pháp chuẩn; không bê cấu hình `--enable-preview` dành cho Java 23 sang JDK 27.
+`import module java.base;` imports packages exported by a module per Java rules; it is **not** a `module-info.java` module declaration statement. For new JDK 25+ code, consult the JLS of the Java version being compiled to verify standard syntax; do not carry `--enable-preview` configs meant for Java 23 into JDK 27.
 
-Ví dụ mã có thể dùng trên Java 25+:
+Code runnable on Java 25+:
 
 ```java
 import module java.base;
@@ -67,17 +67,17 @@ public class ImportedModule {
 }
 ```
 
-Ví dụ này nhằm minh họa lịch sử **preview → chuẩn**. Nếu phải chạy trên Java 21 hoặc Java 23, hãy dùng import chuẩn thông thường của release đó, chẳng hạn `import java.util.List;`, hoặc kiểm thử riêng tính năng preview đúng JDK 23.
+This example illustrates the **preview → standard** progression. If required to run on Java 21 or Java 23, use ordinary standard imports of that release, such as `import java.util.List;`, or test the preview specifically on JDK 23.
 
-## 3. Đọc Java Virtual Machine Specification (JVMS) khi nghiên cứu bytecode
+## 3. Reading the Java Virtual Machine Specification (JVMS) When Studying Bytecode
 
-**JVMS** mô tả cấu trúc class file, load/link/initialize, kiểu dữ liệu và tập lệnh bytecode, xác minh và mô hình thực thi. Nó giúp giải thích vì sao **source cùng biên dịch được** nhưng class file không được JVM cũ chấp nhận.
+The **JVMS** specifies the class-file structure, loading/linking/initialization, types and bytecode instruction set, verification, and execution model. It explains why **identical compilable source** produces class files rejected by older JVMs.
 
-- [JVMS SE 23](https://docs.oracle.com/javase/specs/jvms/se23/html/index.html) dành cho JVM Java 23.
-- [JVMS SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/index.html) dành cho JVM Java 27.
-- ``4.1 The ClassFile Structure`` quy định cách đọc `major_version` và `minor_version`.
+- [JVMS SE 23](https://docs.oracle.com/javase/specs/jvms/se23/html/index.html) applies to the Java 23 JVM.
+- [JVMS SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/index.html) applies to the Java 27 JVM.
+- ``4.1 The ClassFile Structure`` specifies how `major_version` and `minor_version` are read.
 
-| Runtime Java | Major class file thông thường | Giá trị minor thông thường |
+| Java runtime | Standard class-file major | Standard minor value |
 | --- | ---: | ---: |
 | Java 21 | 65 | 0 |
 | **Java 23** | **67** | **0** |
@@ -85,9 +85,9 @@ Ví dụ này nhằm minh họa lịch sử **preview → chuẩn**. Nếu phả
 | Java 25 | 69 | 0 |
 | Java 27 | 71 | 0 |
 
-Từ Java 12 trở đi, class file có thể mang **minor = 65535** để đánh dấu phụ thuộc preview của release tương ứng. Chẳng hạn, class file `67.65535` dùng preview Java 23 **không thể nạp bằng JVM 24/25/27**, kể cả bật `--enable-preview` của runtime mới; cần cập nhật source và biên dịch lại theo trạng thái tính năng ở release mới.
+Since Java 12, class files may carry **minor = 65535** to indicate dependence on preview features of that release. For instance, a `67.65535` class file using Java 23 previews **cannot load on JVM 24/25/27**, even with `--enable-preview` enabled on the newer runtime; you must update the source and recompile matching the feature's status in the newer release.
 
-Kiểm tra một class đã biên dịch. Tạo `Hello.java`:
+Inspect a compiled class. Create `Hello.java`:
 
 ```java
 public class Hello {
@@ -97,7 +97,7 @@ public class Hello {
 }
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 javac --version
@@ -105,70 +105,70 @@ javac --release 23 Hello.java
 javap -verbose Hello
 ```
 
-Trong kết quả `javap -verbose`, tìm `major version: 67` và `minor version: 0` cho class thông thường được biên dịch target 23. Nếu compiler mới của bạn không còn hỗ trợ `--release 23`, hãy dùng JDK/toolchain tương thích; kiểm tra `javac --help` để biết các release hợp lệ.
+In `javap -verbose` output, locate `major version: 67` and `minor version: 0` for a regular class compiled targeting 23. If a newer compiler no longer supports `--release 23`, use a compatible JDK/toolchain; check `javac --help` for valid release targets.
 
-**Một giới hạn cần nhớ:** major/minor hợp lệ chỉ xác nhận **khả năng đọc class format**. Phụ thuộc thư viện, version API, module graph, native library và hành vi JVM vẫn cần kiểm chứng thực tế. `UnsupportedClassVersionError` khác với `NoSuchMethodError` dù cả hai có thể xảy ra khi nâng/hạ phiên bản Java.
+**One limitation to remember:** valid major/minor numbers confirm only **class-format readability**. Library dependencies, API versions, the module graph, native libraries, and runtime JVM behavior still require real verification. `UnsupportedClassVersionError` differs from `NoSuchMethodError` even though both can appear when upgrading or downgrading Java versions.
 
-## 4. Đọc API Docs: hợp đồng phương thức và trạng thái API
+## 4. Reading API Docs: Method Contracts and API Status
 
-API Docs (JavaDoc HTML) không chỉ là danh sách tên class. Để chọn một API, hãy đọc theo các lớp thông tin sau:
+API Docs (Javadoc HTML) are more than a class index. When selecting an API, read these layers of information:
 
-1. **Module và package:** API thuộc `java.base`, một module Java SE khác hay module `jdk.*`? Module `jdk.*` thuộc phạm vi JDK cụ thể và không nhất thiết hiện diện trên mọi bản triển khai Java SE.
-2. **Declaration và signature:** tên đầy đủ, generic type, overload, nullable contract (nếu được mô tả), tham số, kiểu trả về và checked exceptions.
-3. **`@since`/Since:** chỉ phiên bản đầu tiên công bố API được mô tả; **không** đảm bảo API vẫn có cùng hợp đồng ở mọi bản sau hoặc hoạt động với mọi runtime.
-4. **`@Deprecated`/Deprecated và `forRemoval`:** phân biệt API bị khuyên tránh sử dụng với API có kế hoạch loại bỏ. Khi có phần **For Removal**, mức ưu tiên thay thế cao hơn.
-5. **Preview/incubating/experimental:** tìm nhãn `PREVIEW`, phần **Preview API**, module `jdk.incubator.*`, và ghi chú của **release hiện hành**.
-6. **Throws, Implementation Requirements, Implementation Notes, API Notes:** xác định lời hứa chuẩn và phần giải thích triển khai. Không lấy mô tả của một implementation note làm bảo đảm chung cho mọi nhà cung cấp JDK.
-7. **See Also, Specification và liên kết JEP:** theo về nguồn đặc tả để hiểu trường hợp biên, thay đổi hợp đồng và lịch sử ra đời.
+1. **Module and package:** does the API reside in `java.base`, another Java SE module, or a `jdk.*` module? `jdk.*` modules are JDK-specific and are not guaranteed on every Java SE implementation.
+2. **Declaration and signature:** full name, generic types, overloads, nullability contracts (when documented), parameters, return type, and checked exceptions.
+3. **`@since`/Since:** marks only the first release that published the described API; it **does not** guarantee identical contracts across all later versions or availability on every runtime.
+4. **`@Deprecated`/Deprecated and `forRemoval`:** distinguish discouraged APIs from APIs scheduled for deletion. Entries marked **For Removal** carry higher replacement urgency.
+5. **Preview/incubating/experimental:** check for the `PREVIEW` badge, the **Preview API** list, `jdk.incubator.*` modules, and notes in the **current release**.
+6. **Throws, Implementation Requirements, Implementation Notes, API Notes:** separate normative specification promises from implementation notes. Never treat an implementation note as a universal guarantee across all JDK vendors.
+7. **See Also, Specification, and JEP links:** trace back to specifications for edge cases, contract changes, and design history.
 
-### 4.1. Phân biệt Java SE API và JDK-specific API
+### 4.1. Distinguishing Java SE APIs from JDK-Specific APIs
 
-Trang đầu [API 23](https://docs.oracle.com/en/java/javase/23/docs/api/) và [API 27](https://docs.oracle.com/en/java/javase/27/docs/api/) chia nhóm **Java SE** (modules thường bắt đầu bằng `java.`) với **JDK** (modules thường bắt đầu bằng `jdk.`). Khi đóng gói runtime bằng `jlink`, hoặc khi ứng dụng chạy trên bản phân phối JRE tùy biến, **phải kiểm tra module thực sự có trong runtime**.
+The landing pages of [API 23](https://docs.oracle.com/en/java/javase/23/docs/api/) and [API 27](https://docs.oracle.com/en/java/javase/27/docs/api/) separate **Java SE** (modules typically starting with `java.`) from **JDK** (modules typically starting with `jdk.`). When packaging custom runtimes with `jlink` or running on trimmed JRE distributions, **verify which modules actually exist in the runtime**.
 
-Tránh phụ thuộc package nội bộ không được hỗ trợ (như `jdk.internal.*`, `sun.*`) nếu không có hợp đồng API công khai rõ ràng. Dùng [`jdeps --jdk-internals`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) để phát hiện nhiều dạng phụ thuộc tĩnh; đối với reflection hoặc class loading động phải kiểm tra bổ sung.
+Avoid unsupported internal packages (such as `jdk.internal.*`, `sun.*`) lacking a public API contract. Run [`jdeps --jdk-internals`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) to detect many static references; for reflection or dynamic class loading, run supplemental checks.
 
-### 4.2. So sánh API theo release để tránh kết luận sai
+### 4.2. Comparing APIs Across Releases to Avoid False Conclusions
 
-Ví dụ tiêu biểu:
+Representative examples:
 
-| Tính năng/API | Java 23 | Java 24 | Tại JDK 27 | Kết luận khi đọc tài liệu |
+| Feature/API | Java 23 | Java 24 | In JDK 27 | Conclusion when reading docs |
 | --- | --- | --- | --- | --- |
-| **Markdown Javadoc comments** ([JEP 467](https://openjdk.org/jeps/467)) | **Chuẩn** từ 23 | Chuẩn | Chuẩn | Dùng `///` với tool JDK 23+; không cần cờ preview |
-| **Class-File API** (`java.lang.classfile`; JEP 466/484) | **Second Preview** | **Chuẩn** | Chuẩn | Dùng API chuẩn trên 24+, tránh giữ class preview của 23 |
-| **Stream Gatherers** (`java.util.stream.Gatherers`; JEP 473/485) | **Second Preview** | **Chuẩn** | Chuẩn | Tính năng chuẩn từ 24, không có trong Java 21 API |
-| **Module Import Declarations** (JEP 476/511) | **Preview** | Second Preview | Chuẩn từ 25 | Đổi cách build theo release sử dụng |
-| **Primitive types in patterns** (JEP 455/532) | **Preview** | Second Preview | **Fifth Preview** | Không mặc định xem là ổn định ở JDK 27 |
+| **Markdown Javadoc comments** ([JEP 467](https://openjdk.org/jeps/467)) | **Standard** since 23 | Standard | Standard | Use `///` with JDK 23+ tools; no preview flag needed |
+| **Class-File API** (`java.lang.classfile`; JEP 466/484) | **Second Preview** | **Standard** | Standard | Use standard API on 24+; avoid keeping 23 preview classes |
+| **Stream Gatherers** (`java.util.stream.Gatherers`; JEP 473/485) | **Second Preview** | **Standard** | Standard | Standard feature since 24; absent from Java 21 API |
+| **Module Import Declarations** (JEP 476/511) | **Preview** | Second Preview | Standard since 25 | Adjust build setup per target release |
+| **Primitive types in patterns** (JEP 455/532) | **Preview** | Second Preview | **Fifth Preview** | Do not treat as stable in JDK 27 |
 
-Đây là ví dụ vì sao **tên tính năng giống nhau chưa đủ**. “Có trong Java 23” có thể chỉ là preview trong JDK 23, còn API/cú pháp phải sử dụng theo hợp đồng của một release sau khi được chuẩn hóa. Nguồn đối chiếu: [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [Preview API 23](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html), [JEP 484](https://openjdk.org/jeps/484), [JEP 485](https://openjdk.org/jeps/485).
+This shows why **matching feature names are not enough**. "Present in Java 23" may mean only preview in JDK 23, whereas syntax and APIs should follow the contract of the release once standardized. Verification sources: [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [Preview API 23](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html), [JEP 484](https://openjdk.org/jeps/484), [JEP 485](https://openjdk.org/jeps/485).
 
-### 4.3. Deprecated chưa chắc đã removed
+### 4.3. Deprecated Does Not Mean Removed Yet
 
-Khi thấy cảnh báo deprecated:
+When encountering deprecation warnings:
 
-- **Deprecated:** lời nhắc không nên viết thêm phụ thuộc mới; đọc đề xuất thay thế và phiên bản bắt đầu deprecated.
-- **Deprecated for removal:** API có nguy cơ biến mất trong một release sau; đưa vào danh sách cần xử lý trước khi nâng runtime.
-- **Removed:** API/công cụ đã không còn ở một release cụ thể; sửa code, dependencies hoặc thay thế chức năng trước khi triển khai trên release đó.
+- **Deprecated:** notice not to add new dependencies; read the recommended replacement and deprecation version.
+- **Deprecated for removal:** API at risk of disappearing in a future release; prioritize cleanup before upgrading runtimes.
+- **Removed:** API/tool is absent in that specific release; update code, dependencies, or replace functionality before deploying there.
 
-Một cảnh báo `@Deprecated` ở JDK 23 có thể đã trở thành **removed** ở JDK 27. Ngược lại, một API bị deprecated có thể vẫn còn trong bản mới nhưng không nên được chọn cho mã mới. Luôn mở **Deprecated List 27**, **Removed APIs 27** và release notes của các bản nằm giữa.
+An `@Deprecated` warning in JDK 23 may already be **removed** by JDK 27. Conversely, a deprecated API may still exist in newer builds yet must not be chosen for new code. Always consult **Deprecated List 27**, **Removed APIs 27**, and intermediate release notes.
 
-## 5. Đọc Javadoc Markdown trong Java 23: ví dụ thực hành
+## 5. Reading Javadoc Markdown in Java 23: Hands-On Example
 
-Một thay đổi **ổn định, còn áp dụng hiện nay** của Java 23 là [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467). Từ JDK 23, `javadoc` standard doclet hiểu comment liền nhau bắt đầu bằng **`///`**, hỗ trợ CommonMark, link đến phần tử Java và JavaDoc tags.
+A **stable, still-applicable** Java 23 change is [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467). Starting in JDK 23, the `javadoc` standard doclet understands contiguous comments beginning with **`///`**, supporting CommonMark, Java element links, and Javadoc tags.
 
-Tạo `DisplayNames.java`:
+Create `DisplayNames.java`:
 
 ```java
-/// Công cụ tạo tên hiển thị.
+/// Display name formatting utilities.
 ///
-/// Dùng [String#strip()] để loại khoảng trắng ở hai đầu.
+/// Uses [String#strip()] to trim whitespace from both ends.
 public final class DisplayNames {
     private DisplayNames() {}
 
-    /// Chuẩn hóa tên để hiển thị.
+    /// Normalizes a name for display.
     ///
-    /// @param raw tên đầu vào, không được `null`
-    /// @return tên đã loại khoảng trắng đầu/cuối
-    /// @throws NullPointerException nếu `raw` là `null`
+    /// @param raw input name, must not be `null`
+    /// @return name with leading/trailing whitespace removed
+    /// @throws NullPointerException if `raw` is `null`
     /// @since 23
     public static String normalize(String raw) {
         return raw.strip();
@@ -176,7 +176,7 @@ public final class DisplayNames {
 }
 ```
 
-Biên dịch và tạo tài liệu với **JDK 23 hoặc mới hơn**:
+Compile and generate docs with **JDK 23 or later**:
 
 ```bash
 javac --version
@@ -184,48 +184,48 @@ javac --release 23 DisplayNames.java
 javadoc -encoding UTF-8 -d docs -Xdoclint:all DisplayNames.java
 ```
 
-Mở `docs/DisplayNames.html` để kiểm tra kết quả. `String#strip()` có từ Java 11, nên ví dụ không cần API preview. `@since 23` trong đoạn mã là **metadata do tác giả thư viện khai báo**: người viết API phải đặt đúng lần đầu API đó được phát hành, không nhầm nó với “JDK tối thiểu để biên dịch mã trong method”.
+Open `docs/DisplayNames.html` to verify the result. `String#strip()` has existed since Java 11, so the example needs no preview APIs. `@since 23` here is **author-declared library metadata**: API authors must set it to the release in which that API first shipped, never confusing it with "the minimum JDK required to compile code inside the method".
 
-**Quy tắc cú pháp quan trọng:** mọi dòng thuộc cùng comment Markdown phải bắt đầu bằng `///`, kể cả dòng trống (viết `///`). Một dòng trắng hoàn toàn sẽ chia comment thành hai nhóm; nhóm đầu có thể không được liên kết với declaration bên dưới.
+**Critical syntax rule:** every line in the same Markdown comment must begin with `///`, including blank lines (write `///`). An actual blank line splits the comment into two blocks, detaching the first block from the declaration below.
 
-Java 23 vẫn hỗ trợ Javadoc truyền thống `/** ... */`. Chọn kiểu phù hợp coding conventions của nhóm; không cần chuyển toàn bộ tài liệu cũ chỉ vì JDK mới hỗ trợ Markdown. Tài liệu tham khảo: [Javadoc Markdown 23](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html), [Documentation Comment Specification 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
+Java 23 continues supporting traditional `/** ... */` Javadoc. Choose the style matching your team's conventions; mass-converting existing docs is unnecessary merely because newer JDKs support Markdown. References: [Javadoc Markdown 23](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html), [Documentation Comment Specification 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
 
-## 6. Đọc JEP theo vòng đời tính năng
+## 6. Reading JEPs Across the Feature Lifecycle
 
-JEP thường trả lời **vì sao** và **cái gì thay đổi**, nhưng không mặc định biến mọi ví dụ trên JEP thành API đã ổn định. Đọc theo trình tự:
+JEPs usually answer **why** and **what changed**, without automatically turning every JEP snippet into a stable API. Read in order:
 
-1. Tìm JEP gắn với **release đang hỏi** qua release notes hoặc danh sách Language Changes, không tìm JEP chỉ theo từ khóa tên tính năng.
-2. Đọc **Summary, Goals, Non-Goals, Motivation** để hiểu phạm vi và những điều JEP không hứa.
-3. Xác định **Release/Status** và nhãn **Preview, Incubator, Experimental** nếu có; lưu ý một tính năng có thể đi qua **nhiều JEP khác nhau**.
-4. Kiểm tra **Specification/Testing/Risks and Assumptions** nếu cần áp dụng trực tiếp.
-5. Đối chiếu **JLS/JVMS/API Docs của release đích**; khi chưa có tài liệu chuẩn hóa cho bản đang chạy, không tự suy rằng preview cũ vẫn giữ cú pháp/API cũ.
-6. Dành riêng phần quyết định cho **hỗ trợ runtime, bảo mật, hiệu năng, dependencies, CI**; JEP đơn lẻ không thay thế thử nghiệm trên deployment thực.
+1. Locate the JEP tied to the **release in question** via release notes or the Language Changes list, rather than searching solely by feature keywords.
+2. Read **Summary, Goals, Non-Goals, Motivation** to understand scope and what the JEP explicitly excludes.
+3. Check **Release/Status** and **Preview, Incubator, Experimental** labels if present; remember a feature can span **multiple distinct JEPs**.
+4. Review **Specification/Testing/Risks and Assumptions** when planning direct adoption.
+5. Cross-check **target-release JLS/JVMS/API Docs**; when no standardized spec exists for your active release, never assume an old preview kept its old syntax/API.
+6. Dedicate separate review to **runtime support, security, performance, dependencies, and CI**; a single JEP never replaces real-deployment testing.
 
-### 6.1. Ba chuỗi tiến hóa cần biết
+### 6.1. Three Evolutionary Tracks to Know
 
-**Chuỗi A — tính năng thành chuẩn:**
+**Track A — feature standardized:**
 
 ```text
 Java 23: Module Imports — Preview (JEP 476)
        ↓
 Java 24: Module Imports — Second Preview (JEP 494)
        ↓
-Java 25: Module Imports — Chuẩn (JEP 511)
+Java 25: Module Imports — Standard (JEP 511)
        ↓
-Java 27: Dùng cú pháp chuẩn theo JLS 27
+Java 27: Use standard syntax per JLS 27
 ```
 
-**Chuỗi B — API trở thành chuẩn sớm:**
+**Track B — API standardized early:**
 
 ```text
 Java 23: Class-File API — Second Preview (JEP 466)
        ↓
-Java 24: Class-File API — Chuẩn (JEP 484)
+Java 24: Class-File API — Standard (JEP 484)
        ↓
-Java 27: Tra API docs 27 trước khi viết code mới
+Java 27: Check 27 API docs before writing new code
 ```
 
-**Chuỗi C — preview vẫn tiếp tục:**
+**Track C — preview continues evolving:**
 
 ```text
 Java 23: Primitive patterns — Preview (JEP 455)
@@ -239,52 +239,52 @@ Java 26: Fourth Preview (JEP 530)
 Java 27: Fifth Preview (JEP 532)
 ```
 
-Ở chuỗi C, việc trải qua nhiều vòng preview **không đồng nghĩa** tính năng mặc nhiên đã ổn định. Đối chiếu [JDK 27 Language Changes](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) và [JDK 27 primitive patterns](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html).
+In Track C, passing through many preview rounds **does not mean** the feature is automatically stable. Check [JDK 27 Language Changes](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) and [JDK 27 primitive patterns](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html).
 
-## 7. Phân biệt preview, incubator, experimental và API chuẩn
+## 7. Distinguishing Preview, Incubator, Experimental, and Standard APIs
 
-| Nhãn/trạng thái | Nằm ở đâu? | Điều kiện sử dụng và rủi ro |
+| Label/status | Where is it documented? | Usage conditions and risks |
 | --- | --- | --- |
-| **Standard / Permanent** | JLS/JVMS/API chính thức của release | Dùng theo điều kiện version/API, không cần cờ preview chỉ vì ra mắt gần đây |
-| **Language/API Preview** | JLS preview / Preview API List / JEP | Thông thường dùng `--enable-preview` với **đúng JDK và target release**; nguồn có thể thay đổi ở bản tiếp theo |
-| **Incubator module** | Module tên `jdk.incubator.*` và tài liệu incubator | Thường cần khai báo module với `--add-modules`; khác với cờ preview |
-| **Experimental VM feature** | Tài liệu JVM/vendor cho release cụ thể | Có thể cần `-XX:+UnlockExperimentalVMOptions` và option riêng; không biến ngôn ngữ thành preview |
-| **Deprecated for removal** | Deprecated List/API Docs/release notes | Tồn tại trong release hiện tại nhưng cần kế hoạch loại bỏ phụ thuộc |
+| **Standard / Permanent** | Official JLS/JVMS/API of the release | Use per version/API requirements; no preview flag needed merely for recency |
+| **Language/API Preview** | Preview JLS / Preview API List / JEP | Typically requires `--enable-preview` with **exact JDK and target release**; source may change in next release |
+| **Incubator module** | Modules named `jdk.incubator.*` and incubator docs | Usually requires `--add-modules`; distinct from preview flags |
+| **Experimental VM feature** | JVM/vendor documentation for a specific release | May require `-XX:+UnlockExperimentalVMOptions` and dedicated flags; does not make language features preview |
+| **Deprecated for removal** | Deprecated List / API Docs / release notes | Exists in current release, yet requires migration away from the dependency |
 
-Ví dụ, `java.lang.classfile` thuộc API preview ở **JDK 23**, nhưng trở thành **API chuẩn ở JDK 24**. Trên JDK 27, hãy sử dụng mô tả API 27, thay vì dùng hướng dẫn build preview 23. Ngược lại, primitive patterns còn ở preview của JDK 27, nên cờ và đặc tả cần bám JDK 27.
+For example, `java.lang.classfile` was a preview API in **JDK 23**, then became a **standard API in JDK 24**. On JDK 27, follow the 27 API spec rather than 23 preview build instructions. Conversely, primitive patterns remain preview in JDK 27, so flags and specs must stay aligned with JDK 27.
 
-Không gộp ba nhóm “preview”, “incubator” và “experimental” thành một tập cờ giống nhau. Cờ `--enable-preview` không kích hoạt module incubator hoặc mọi lựa chọn JVM. Cờ `--add-modules` cũng không tự bật preview của ngôn ngữ.
+Never merge "preview", "incubator", and "experimental" into one generic set of flags. `--enable-preview` neither unlocks incubator modules nor enables every experimental VM option. Likewise, `--add-modules` never activates preview language syntax.
 
-## 8. Đọc Release Notes và Migration Guide theo đường nâng cấp
+## 8. Reading Release Notes and Migration Guides Along an Upgrade Path
 
-Từ một dự án đang dùng Java 23, không nên chỉ mở một changelog Java 27. Hãy kiểm tra **chuỗi release 24 → 25 → 26 → 27** để phát hiện thay đổi đã xuất hiện ở bản trung gian. Với production cần duy trì lâu dài, hãy ưu tiên chọn một **dòng LTS còn được vendor bảo trì** (chẳng hạn JDK 25, hoặc JDK 21 khi hệ thống còn phụ thuộc API 21).
+Starting from a Java 23 project, do not open only a Java 27 changelog. Inspect the **entire chain 24 → 25 → 26 → 27** to catch changes introduced in intermediate releases. For long-lived production systems, prefer a **vendor-maintained LTS line** (such as JDK 25, or JDK 21 if still tied to 21 APIs).
 
-Một lần đọc release notes có hiệu quả nên ghi lại:
+An effective release-notes review should record:
 
-| Nhóm thay đổi | Cần tìm | Ảnh hưởng thực tế |
+| Change category | What to look for | Practical impact |
 | --- | --- | --- |
-| **New / Permanent Features** | Tính năng vừa chuẩn hóa; tên API mới | Có thể gỡ phụ thuộc preview khi mã đã được migrate |
-| **Preview and Incubator** | Feature vẫn đang thử nghiệm, đổi API/signature | Recompile hoặc sửa source; kiểm tra flags |
-| **Removed APIs / Components** | Class/module/tool đã bị loại bỏ | Source, plugin hoặc runtime có thể ngừng hoạt động |
-| **Deprecated for Removal** | API, cờ JVM hoặc cơ chế không còn được khuyến khích | Tạo công việc chuyển đổi trước kỳ nâng cấp tiếp |
-| **Compatibility Notes** | Charset, TLS/provider, GC, class loading, module access | Test tích hợp và hoạt động production |
-| **Security Updates** | Thay đổi mặc định, thuật toán/provider | Test kết nối TLS, key management, cryptography |
-| **Vendor Differences** | Cờ/kết quả thay đổi theo bản phân phối | Xác minh trên đúng runtime triển khai |
+| **New / Permanent Features** | Newly standardized features; new API names | Preview dependencies can be dropped once code migrates |
+| **Preview and Incubator** | Features still under test; API/signature shifts | Recompile or update source; check flags |
+| **Removed APIs / Components** | Deleted classes/modules/tools | Source, plugins, or runtimes may stop working |
+| **Deprecated for Removal** | Discouraged APIs, JVM flags, or mechanisms | Generates migration tasks before the next upgrade |
+| **Compatibility Notes** | Charsets, TLS/providers, GC, class loading, module access | Integration testing and production operations |
+| **Security Updates** | Default changes, algorithms/providers | Test TLS handshakes, key management, cryptography |
+| **Vendor Differences** | Flags/behaviors differing by distribution | Verify on the exact deployment runtime |
 
-Ví dụ khi hệ thống chuyển qua **Java 24**, có những thay đổi runtime (như virtual threads với `synchronized`) không nhất thiết yêu cầu đổi cú pháp source, nhưng có thể ảnh hưởng hiệu năng/chẩn đoán. Khi khảo sát AOT hay mật mã hậu lượng tử của JDK mới, kiểm tra tài liệu triển khai và release notes của **bản runtime cụ thể** thay vì suy từ việc code compile thành công. Những khả năng này có điều kiện áp dụng riêng, không tự động là preview.
+For instance, when moving through **Java 24**, runtime changes (such as virtual threads with `synchronized`) may not require source syntax edits, yet can impact performance and diagnostics. When exploring AOT or post-quantum cryptography in newer JDKs, verify deployment docs and release notes for the **specific runtime build** rather than inferring behavior solely from compilation success. Such capabilities carry distinct applicability conditions and are not automatically previews.
 
-Các nguồn thực hành:
+Practical resources:
 
-- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) cho mốc lịch sử.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) cho trạng thái hiện hành.
-- [Migration Guide 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html) cho thứ tự nâng cấp, các thay đổi đáng chú ý, API bị loại bỏ và chuẩn bị migration.
-- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) cho lịch sử preview/permanent qua các release.
+- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) for the historical milestone.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) for current status.
+- [Migration Guide 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html) for upgrade sequence, notable changes, removed APIs, and migration prep.
+- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) for preview/permanent history across releases.
 
-## 9. Dùng công cụ JDK kiểm tra những gì tài liệu dự báo
+## 9. Using JDK Tools to Verify What Documentation Forecasts
 
-Tài liệu giúp xác định **giới hạn lý thuyết**; công cụ và test chứng minh artifact thực tế phù hợp.
+Documentation defines **theoretical boundaries**; tools and tests prove the actual artifact conforms.
 
-### 9.1. Ghi lại phiên bản thực thi
+### 9.1. Record Execution Versions
 
 ```bash
 java --version
@@ -292,104 +292,104 @@ javac --version
 javadoc --version
 ```
 
-Nếu dự án dùng Maven/Gradle, còn phải xác nhận JVM chạy tool, JDK toolchain dùng biên dịch và JVM dùng chạy test; ba bản này có thể khác nhau.
+For Maven/Gradle projects, confirm three potentially distinct JDKs: the JVM running the build tool, the JDK toolchain compiling code, and the JVM executing tests.
 
-### 9.2. Kiểm tra phiên bản class file
+### 9.2. Inspect Class-File Versions
 
 ```bash
 javac --release 23 Hello.java
 javap -verbose Hello
 ```
 
-`--release 23` yêu cầu compiler hỗ trợ mức 23, đồng thời giới hạn source, bytecode và API Java SE theo Java 23. Nó **không chạy test trên JVM 23** và không bảo đảm tất cả thư viện bên thứ ba cũng được biên dịch target 23. Nếu đang dùng API preview của JDK 23, phải dùng đúng compiler/runtime 23 và cờ preview phù hợp; preview bytecode 23 sẽ không chạy được trên JDK 27.
+`--release 23` requires a compiler supporting target 23 while constraining source, bytecode, and Java SE APIs to Java 23. It **does not run tests on JVM 23** and does not guarantee third-party libraries were compiled for target 23. If using JDK 23 preview APIs, you must use compiler/runtime 23 with preview flags; 23 preview bytecode will not run on JDK 27.
 
-### 9.3. Quét phụ thuộc JDK nội bộ và API deprecated
+### 9.3. Scan Internal JDK Dependencies and Deprecated APIs
 
-Sau khi ứng dụng đã có artifact `app.jar`:
+Once your application produces `app.jar`:
 
 ```bash
-# Phụ thuộc tĩnh vào API nội bộ của JDK.
+# Static dependencies on JDK internal APIs.
 jdeps --jdk-internals app.jar
 
-# API Java SE đã deprecated trong bộ JDK đang chạy công cụ.
+# Deprecated Java SE APIs relative to the JDK running the tool.
 jdeprscan app.jar
 
-# Chỉ API Java SE được đánh dấu deprecated for removal.
+# Only Java SE APIs marked deprecated for removal.
 jdeprscan --for-removal app.jar
 ```
 
-Phải bảo đảm đầy đủ classpath/module path cho những thư viện được phân tích nếu công cụ cần resolution. `jdeps` và `jdeprscan` là **phân tích tĩnh**, có thể bỏ sót phụ thuộc chỉ được nạp qua reflection, `ServiceLoader`, JNI hoặc cấu hình runtime. `jdeprscan` chỉ nhận diện API Java SE của JDK, không bao phủ deprecated annotations do thư viện bên thứ ba đặt ra.
+Ensure complete classpaths/module paths for analyzed libraries when tools need dependency resolution. `jdeps` and `jdeprscan` are **static analyzers** and can miss dependencies loaded via reflection, `ServiceLoader`, JNI, or runtime config. `jdeprscan` inspects only JDK Java SE APIs, not `@Deprecated` annotations from third-party libraries.
 
-Xem cú pháp và giới hạn của chính bản đang chạy: [JDK 27 jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html), [JDK 27 jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html).
+Check exact syntax and limits for the active tool version: [JDK 27 jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html), [JDK 27 jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html).
 
-## 10. Quy trình ra quyết định có thể tái sử dụng
+## 10. A Reusable Decision Process
 
-Áp dụng quy trình **6 câu hỏi** trước khi chọn một API hoặc cú pháp có nguồn gốc từ Java 23.
+Apply this **6-question workflow** before adopting any API or syntax originating around Java 23:
 
-1. **Phiên bản deploy nhỏ nhất là gì?** Ví dụ Java 21, 25 hay 27? Nhu cầu hỗ trợ khách hàng quan trọng hơn JDK mới nhất trên máy cá nhân.
-2. **Tính năng nằm ở JLS, JVMS, API docs hay cờ JVM?** Chọn nguồn có hiệu lực đúng tầng (ngôn ngữ, bytecode, API, runtime).
-3. **Trạng thái chính xác tại runtime đích?** Nếu preview ở 23 nhưng chuẩn ở 25, áp dụng hợp đồng/cách build 25; nếu vẫn preview ở 27, cân nhắc chính sách chấp nhận preview của dự án.
-4. **Có yêu cầu API/module và vendor riêng không?** Ghi `@since`, package/module, deprecation, `--add-modules` hoặc các điều kiện quyền truy cập.
-5. **Artifact có chạy trên mọi runtime mục tiêu không?** Chọn `--release` phù hợp, kiểm tra class major/minor, phụ thuộc và thực hiện ma trận test thật.
-6. **Có rủi ro bảo trì không?** Kiểm tra release notes/migration guide và lịch cập nhật bảo mật của dòng JDK; ưu tiên giải pháp chuẩn và có đường nâng cấp.
+1. **What is the minimum deployment version?** Java 21, 25, or 27? Customer support requirements outweigh the latest JDK on a personal laptop.
+2. **Does the item live in the JLS, JVMS, API docs, or JVM flags?** Pick the authoritative source for that layer (language, bytecode, API, runtime).
+3. **What is its exact status on the target runtime?** If preview in 23 yet standard in 25, apply 25's contract and build setup; if still preview in 27, weigh your project's preview policy.
+4. **Are there special API/module or vendor requirements?** Record `@since`, package/module, deprecation, `--add-modules`, or access permissions.
+5. **Does the artifact run across all target runtimes?** Choose the right `--release`, check class major/minor versions, verify dependencies, and run a real test matrix.
+6. **Are there maintenance risks?** Check release notes, migration guides, and security-update schedules for that JDK line; favor standard solutions with clear upgrade paths.
 
-### Ca học tập A — thư viện cần chạy trên Java 21
+### Case Study A — A Library Required to Run on Java 21
 
-Một thư viện có yêu cầu chạy trên Java 21 nhưng nhóm build bằng JDK 27. Khi đọc API Docs 27, bạn thấy `Stream.gather(...)`. Tra lại lịch sử: Stream Gatherers chỉ trở thành API chuẩn từ **Java 24**. Vì vậy không thể chỉ dùng API này rồi biên dịch `--release 21`; compiler sẽ báo API không có. Lựa chọn là viết lại bằng API Java 21 hoặc tách riêng module/nhánh chỉ dùng cho runtime 24+.
+A library must run on Java 21 while the team builds with JDK 27. Reading API Docs 27, you spot `Stream.gather(...)`. Checking history reveals Stream Gatherers became standard only in **Java 24**. Thus, you cannot simply call it and compile with `--release 21`; the compiler rejects the missing API. Your options are rewriting with Java 21 APIs or isolating a 24+-only module/branch.
 
-### Ca học tập B — dự án đang dùng Class-File API từ JDK 23
+### Case Study B — A Project Using the Class-File API Since JDK 23
 
-Class-File API ở JDK 23 còn là **second preview**. Nếu dự án nâng lên JDK 25/27, hãy mở API Docs **của release mới** và JEP 484 để cập nhật signature nếu cần, biên dịch lại mã theo bản chuẩn, test tác vụ đọc/ghi/transformation class file và loại bỏ cờ preview cũ khi không còn dùng preview khác. Không giữ nguyên class preview `67.65535` rồi kỳ vọng JVM mới sẽ nạp được.
+In JDK 23, the Class-File API was in **second preview**. When upgrading to JDK 25/27, open the **new release's** API Docs and JEP 484 to update signatures if needed, recompile against the standard API, test class-file reading/writing/transformations, and remove old preview flags if no other previews remain. Never retain `67.65535` preview classes expecting a newer JVM to load them.
 
-### Ca học tập C — viết Javadoc Markdown mới
+### Case Study C — Writing New Markdown Javadoc
 
-Tính năng `///` đã chuẩn hóa ngay ở **JDK 23** và tiếp tục được hỗ trợ trên JDK 27. Nếu công cụ tạo tài liệu của nhóm chạy JDK 23+, có thể dùng cú pháp này. Vẫn cần kiểm tra Markdown rendering, JavaDoc tags và URL liên kết đến type; với pipeline cũ hơn JDK 23, nâng công cụ tài liệu hoặc tiếp tục dùng `/** ... */`.
+`///` syntax standardized right in **JDK 23** and remains supported on JDK 27. If the team's doc generator runs on JDK 23+, adopt it cleanly. Still verify Markdown rendering, Javadoc tags, and type links; for pipelines older than JDK 23, upgrade doc tooling or keep `/** ... */`.
 
-## 11. Những lỗi đọc tài liệu thường gặp
+## 11. Common Documentation-Reading Mistakes
 
-| Sai lầm | Cách đọc/kiểm chứng đúng |
+| Mistake | Right way to read and verify |
 | --- | --- |
-| Đọc tài liệu Java 23 rồi kết luận tính năng vẫn preview trên JDK 27 | Tra **release đích** và chuỗi JEP; xem mục Permanent/Preview của JDK 27 |
-| Thấy JEP “Targeted” và xem mọi đoạn mã trong JEP là chuẩn vĩnh viễn | Kiểm tra JLS/JVMS/API Docs và release notes của release đã phát hành |
-| Thấy `Since: 23` rồi cho rằng API chạy trên Java 21 với `--release 21` | `--release 21` chỉ cho phép API có trong Java 21; dùng target đủ mới hoặc thay API |
-| Nghĩ class file Java 23 luôn chạy trên JVM 27 | Phân biệt class thường `67.0` với class phụ thuộc preview `67.65535`; kiểm tra dependency/API |
-| Trộn lẫn `@Deprecated` và “đã bị xóa” | Đọc Deprecated List, Removed APIs và release notes của từng bản |
-| Dùng hướng dẫn JVM flag từ blog cũ | Tra lệnh `java` và VM options của **đúng JDK/vendor**; xác minh cờ còn tồn tại |
-| Chỉ nhìn `java --version` của terminal khi Gradle/Maven test sai | Kiểm tra compiler JDK, build toolchain, test runtime và JVM đóng gói riêng |
-| Dùng `jdeps`/`jdeprscan` như bằng chứng ứng dụng chắc chắn chạy | Bổ sung unit/integration tests, kiểm tra reflection, JNI, dynamic loading và môi trường thực |
+| Reading Java 23 docs and assuming a feature is still preview in JDK 27 | Check the **target release** and JEP chain; consult JDK 27's Permanent/Preview lists |
+| Seeing a JEP marked "Targeted" and treating all its code snippets as permanent standards | Verify against the released JLS/JVMS/API Docs and release notes |
+| Seeing `Since: 23` and assuming `--release 21` lets the code run on Java 21 | `--release 21` restricts to Java 21 APIs; raise the target or replace the API |
+| Assuming every Java 23 class file runs on JVM 27 | Separate regular `67.0` from preview-dependent `67.65535`; check dependencies/APIs |
+| Conflating `@Deprecated` with "already deleted" | Read Deprecated List, Removed APIs, and per-release notes |
+| Copying JVM flag recipes from old blogs | Check `java` and VM options for the **exact JDK/vendor**; confirm flags still exist |
+| Checking only terminal `java --version` when Gradle/Maven tests fail | Check compiler JDK, build toolchain, test runtime, and packaged JVMs |
+| Treating `jdeps`/`jdeprscan` as proof the app works end-to-end | Add unit/integration tests covering reflection, JNI, dynamic loading, and real environments |
 
-## 12. Bài tập thực hành: đọc tài liệu như một người bảo trì
+## 12. Hands-On Exercises: Reading Documentation Like a Maintainer
 
-**Bài 1 — truy vết lịch sử:** lập bảng ba cột `Java 23`, `Java 25` và `Java 27` cho **Module Imports**, **Class-File API** và **Primitive Patterns**. Ở từng ô, ghi trạng thái chuẩn/preview; đặt link JEP hoặc API Docs chứng minh. Giải thích vì sao cần nhiều hơn một link JEP.
+**Exercise 1 — Trace history:** build a three-column table (`Java 23`, `Java 25`, `Java 27`) for **Module Imports**, **Class-File API**, and **Primitive Patterns**. Record standard/preview status in each cell and attach JEP or API Doc links as proof. Explain why one JEP link is not enough.
 
-**Bài 2 — kiểm chứng API:** chọn một phương thức Java SE được thêm sau Java 21, mở API Docs 27 và 21. Ghi `Since`, signature, module, điều kiện sử dụng; thử biên dịch cùng source với `--release 21` và một `--release` đủ mới. Phân biệt lỗi API chưa tồn tại với lỗi bytecode runtime.
+**Exercise 2 — Verify an API:** pick a Java SE method added after Java 21 and compare API Docs 27 and 21. Record `Since`, signature, module, and usage conditions; compile the same source with `--release 21` and a sufficiently new `--release`. Distinguish missing-API compile errors from runtime bytecode errors.
 
-**Bài 3 — sinh Javadoc:** tạo `DisplayNames.java` như mục 5 bằng JDK 23+, sinh HTML và xem link `String#strip()`; cố tình để một dòng trắng không có `///` giữa comment để quan sát sự khác biệt, sau đó khôi phục cú pháp đúng.
+**Exercise 3 — Generate Javadoc:** create `DisplayNames.java` per Section 5 on JDK 23+, generate HTML, and inspect the `String#strip()` link; intentionally insert a blank line without `///` mid-comment to observe the difference, then restore valid syntax.
 
-**Bài 4 — kế hoạch migration:** giả sử ứng dụng chạy JDK 23 và có plugin thao tác bytecode qua Class-File API preview. Viết checklist chuyển sang JDK 25 LTS: tìm tài liệu chính thức, xác định cần recompile gì, chọn `--release`, quét API deprecated, kiểm thử plugin và xác nhận JDK chạy trong môi trường production. Giải thích vì sao không đưa artifact preview 23 trực tiếp sang JVM 25.
+**Exercise 4 — Migration plan:** suppose an application runs on JDK 23 with a bytecode plugin built on the preview Class-File API. Write a checklist to migrate to JDK 25 LTS: locate official docs, identify what needs recompilation, pick `--release`, scan deprecated APIs, test the plugin, and verify the production JDK. Explain why 23 preview artifacts cannot move straight onto JVM 25.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Trường hợp nào dùng JLS, trường hợp nào dùng JVMS, và khi nào API Docs là nguồn trực tiếp nhất?
-- Một JEP ghi “Preview” ở Java 23 có nghĩa gì nếu JDK 25 đã chuẩn hóa cùng tính năng?
-- Tại sao `@since` chưa đủ chứng minh API tồn tại trên runtime cũ?
-- Java SE API khác JDK-specific API ở điểm nào khi đóng gói runtime?
-- Vì sao phải đọc Migration Guide ngoài release notes?
-- Lệnh `jdeps --jdk-internals` phát hiện điều gì, và bỏ sót loại phụ thuộc nào?
-- Vì sao `--release 23` không tương đương với test trên JVM 23?
-- Giữa JDK 23 và JDK 27, vì sao tên tính năng “primitive patterns” không phải bằng chứng nó đã ổn định?
+- When do you consult the JLS, when the JVMS, and when are API Docs the most direct source?
+- What does a JEP marked "Preview" in Java 23 mean if JDK 25 standardized that same feature?
+- Why is `@since` insufficient proof that an API exists on older runtimes?
+- How do Java SE APIs differ from JDK-specific APIs when packaging a runtime image?
+- Why read Migration Guides in addition to release notes?
+- What does `jdeps --jdk-internals` detect, and which dependencies does it miss?
+- Why is `--release 23` not equivalent to testing on JVM 23?
+- Between JDK 23 and JDK 27, why does the feature name "primitive patterns" not prove stability?
 
-## 13. Nguồn chính thức và cách giữ tài liệu không lỗi thời
+## 13. Official Sources and Keeping Documentation Up to Date
 
-- [OpenJDK JEP Index](https://openjdk.org/jeps/0): tra JEP theo số và release; sử dụng như lịch sử thiết kế, đối chiếu với đặc tả đã phát hành.
-- [Java SE Specifications (các edition)](https://docs.oracle.com/javase/specs/): chọn JLS/JVMS của đúng release.
-- [JDK 23 Documentation](https://docs.oracle.com/en/java/javase/23/): bản lịch sử và thông số tool/API của JDK 23.
-- [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/): tài liệu release đang phát hành tại ngày đối chiếu.
-- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): trạng thái chuẩn/preview theo phiên bản.
-- [JDK 23 Javadoc Markdown Guide](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): cú pháp `///` chuẩn hóa ở Java 23.
-- [JDK 27 API Docs](https://docs.oracle.com/en/java/javase/27/docs/api/): contract/API, module, preview/deprecated của bản đích.
-- [Oracle Migration Guide 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html): hướng dẫn thực tế, các phần bị loại bỏ và kiểm tra khi nâng cấp.
-- [Eclipse Adoptium Support](https://adoptium.net/support/): vòng đời cập nhật của các dòng Temurin.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): xác nhận bản Java SE mới nhất và LTS tại thời điểm tra cứu.
+- [OpenJDK JEP Index](https://openjdk.org/jeps/0): browse JEPs by number and release; treat as design history verified against released specifications.
+- [Java SE Specifications (editions)](https://docs.oracle.com/javase/specs/): select the JLS/JVMS for your exact release.
+- [JDK 23 Documentation](https://docs.oracle.com/en/java/javase/23/): historical reference and JDK 23 tool/API specs.
+- [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/): active release documentation as of the reference date.
+- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): standard/preview status across versions.
+- [JDK 23 Javadoc Markdown Guide](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): `///` syntax standardized in Java 23.
+- [JDK 27 API Docs](https://docs.oracle.com/en/java/javase/27/docs/api/): contracts/APIs, modules, preview/deprecated status of the target release.
+- [Oracle Migration Guide 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html): practical guidance, removals, and upgrade checks.
+- [Eclipse Adoptium Support](https://adoptium.net/support/): update lifecycles for Temurin releases.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): confirm current Java SE and LTS versions at lookup time.
 
-**Kết quả cần đạt:** có khả năng mở **đúng edition** JLS/JVMS và API Docs, đọc JEP như tài liệu theo vòng đời, nhận ra preview/đã chuẩn hóa/đã deprecated, đối chiếu với Release Notes và Migration Guide, và dùng công cụ/CI để xác minh lựa chọn trên **JDK thực tế sẽ triển khai**. Khi Java có release mới sau ngày 29/11/2026, phải cập nhật **mốc version và nguồn đích** trước khi áp dụng các kết luận liên quan trạng thái tính năng.
+**Desired outcome:** the ability to open the **exact edition** of JLS/JVMS and API Docs, read JEPs as lifecycle records, recognize preview/standardized/deprecated items, cross-check Release Notes and Migration Guides, and use tools/CI to verify choices on the **actual JDK you will deploy**. Whenever a new Java release ships after November 29, 2026, update your **version baseline and target references** before applying any conclusions about feature status.

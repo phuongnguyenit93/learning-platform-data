@@ -1,146 +1,146 @@
-# Tổng hợp số liệu từ repository hoặc tệp JFR
+# Aggregating Metrics from a JFR Repository or File
 
-## 1. Bài toán thực hành tổng hợp
+## 1. Comprehensive Hands-On Problem Statement
 
-**Java Flight Recorder (JFR)** ghi các sự kiện có cấu trúc liên quan đến JVM và ứng dụng: garbage collection, CPU load, thread, I/O, allocation, exception, lock contention và những sự kiện nghiệp vụ do lập trình viên tự định nghĩa.
+**Java Flight Recorder (JFR)** records structured events about the JVM and the application: garbage collection, CPU load, threads, I/O, allocations, exceptions, lock contention, and developer-defined business events.
 
-Giả sử bạn muốn tổng hợp một bản báo cáo trả lời:
+Suppose you want to compile a summary report answering:
 
-- Trong khoảng thời gian quan sát có bao nhiêu request được ghi nhận?
-- Bao nhiêu request thành công/thất bại, tỷ lệ lỗi là bao nhiêu?
-- Tổng số byte xử lý và giá trị trung bình mỗi request?
-- Endpoint nào xuất hiện nhiều nhất?
-- Có bao nhiêu sự kiện GC, tổng thời lượng GC pause, phân bố duration ra sao?
-- Số liệu đến từ **tệp `.jfr` đã kết thúc** hay từ **repository đang tiếp tục phát sinh chunks**?
-- Khi nào một thống kê bằng 0 thực sự có nghĩa “không có hoạt động”, và khi nào có thể là “event chưa được bật/flush/đã bị sampling”?
+- How many requests were recorded during the observation window?
+- How many succeeded or failed, and what is the error rate?
+- What is the total bytes processed and the average per request?
+- Which endpoint appeared most frequently?
+- How many GC events occurred, what was the total GC pause duration, and what is the duration distribution?
+- Did the metrics come from a **completed `.jfr` file** or a **repository actively producing chunks**?
+- When does a statistic of 0 genuinely mean "no activity", and when might it mean "event not enabled/not flushed/sampled out"?
 
-Trong ngữ cảnh bài này, từ **repository** chủ yếu chỉ **JFR disk repository**: nơi JVM lưu các **recording chunks** phục vụ JFR. Nó **khác với Git/source-code repository**. Một source-code repository có thể chứa file `.jfr` đính kèm, nhưng bản thân thư mục chứa mã nguồn không tự trở thành JFR repository.
+In this lesson, the term **repository** primarily refers to a **JFR disk repository**: where the JVM stores **recording chunks** for JFR. It **differs from a Git/source-code repository**. A source-code repository might contain an attached `.jfr` file, but a source directory does not automatically become a JFR repository.
 
-Mục tiêu: tạo một công cụ Java có **cùng logic tổng hợp** sử dụng được với:
-1. **Tệp `recording.jfr`** đã thu thập (phân tích offline).
-2. **Repository của JVM hiện tại** (tiêu thụ events gần thời gian thực).
-3. **Một repository được chỉ định bằng `Path`** (theo dõi disk repository tin cậy).
+Goal: build a Java tool with **the same aggregation logic** usable on:
+1. A collected **`recording.jfr` file** (offline analysis).
+2. The **current JVM's repository** (near-real-time event consumption).
+3. **A repository specified by `Path`** (monitoring a trusted disk repository).
 
-Bài cung cấp chương trình **Java 17+ chạy thật**, stdout chính xác đã được kiểm chứng với một tập sự kiện mẫu và hướng dẫn mở rộng sang số liệu production. Special Note yêu cầu chỉ dùng kiến thức còn áp dụng: bài sử dụng **`jdk.jfr.consumer.EventStream`**, `Recording`, `RecordedEvent`, `RecordingFile` và CLI `jfr` hiện hành; không dùng JVM flags hoặc công cụ JFR legacy đã lỗi thời.
+This lesson provides a **runnable Java 17+ program**, verified exact stdout for a sample event set, and guidance for scaling to production metrics. The Special Note requires using only still-applicable knowledge: the lesson uses **`jdk.jfr.consumer.EventStream`**, `Recording`, `RecordedEvent`, `RecordingFile`, and the current `jfr` CLI; it avoids obsolete JVM flags or legacy JFR tools.
 
-## 2. Tại sao Java 14 là mốc quan trọng?
+## 2. Why Is Java 14 an Important Milestone?
 
-**JEP 349 – JFR Event Streaming**, được phát hành trong **Java 14**, cung cấp khả năng **tiêu thụ JFR events khi chúng đang được JVM ghi**, thay vì chỉ thu thập tệp recording rồi mở bằng công cụ phân tích sau khi ứng dụng kết thúc.
+**JEP 349 – JFR Event Streaming**, released in **Java 14**, introduced the ability to **consume JFR events as the JVM writes them**, rather than only collecting a recording file and opening it in an analysis tool after the application exits.
 
-Hai đường dữ liệu:
+Two data paths:
 
 ~~~text
                       Java application / JVM
                                |
-                      JFR events được commit
+                      JFR events are committed
                                |
                +---------------+----------------+
                |                                |
        JFR disk repository                 Recording / dump
-       (chunks thay đổi theo thời gian)    tạo tệp .jfr
+       (chunks change over time)           creates a .jfr file
                |                                |
                v                                v
    EventStream.openRepository()       EventStream.openFile(path)
-   EventStream.openRepository(path)    hoặc RecordingFile(path)
+   EventStream.openRepository(path)    or RecordingFile(path)
                |                                |
                +---------------+----------------+
                                |
                         RecordedEvent
                                |
-                  lọc, đếm, cộng, nhóm, đo
+                 filter, count, sum, group, measure
                                |
-                       Báo cáo / metrics
+                       Report / metrics
 ~~~
 
-### 2.1. Những thứ không nên đồng nhất
+### 2.1. Concepts not to conflate
 
-| Khái niệm | Bản chất | Cách truy cập |
+| Concept | Nature | How to access |
 | --- | --- | --- |
-| **JFR disk repository** | Vùng lưu các chunks của JFR khi ghi/stream | `EventStream.openRepository()` hoặc `openRepository(Path)` |
-| **`recording.jfr`** | Tệp JFR để đọc offline, có thể chứa nhiều chunks | `EventStream.openFile(Path)`, `RecordingFile`, `jfr` CLI |
-| **Live recording** | Một `Recording` đang thu sự kiện; có thể ghi xuống disk | `Recording` API, `RecordingStream`, `jcmd` |
-| **Java source repository** | Git/SVN/thư mục chứa mã nguồn | Công cụ version control; không phải JFR API |
-| **JDK Mission Control (JMC)** | Ứng dụng trực quan phân tích JFR | Mở recording và xem biểu đồ/thống kê |
-| **`jfr summary`** | Lệnh thống kê số lượng event và kích thước theo loại | Dùng trên một tệp JFR |
+| **JFR disk repository** | Storage area for JFR chunks during recording/streaming | `EventStream.openRepository()` or `openRepository(Path)` |
+| **`recording.jfr`** | A JFR file for offline reading; may hold multiple chunks | `EventStream.openFile(Path)`, `RecordingFile`, `jfr` CLI |
+| **Live recording** | A `Recording` actively capturing events; can write to disk | `Recording` API, `RecordingStream`, `jcmd` |
+| **Java source repository** | Git/SVN/directory holding source code | Version control tools; not a JFR API |
+| **JDK Mission Control (JMC)** | Visual desktop tool for analyzing JFR | Open a recording and inspect charts/statistics |
+| **`jfr summary`** | Command summarizing event counts and sizes by type | Run against a JFR file |
 
-**Cốt lõi:** `EventStream` cung cấp một abstraction chung để nhận `RecordedEvent`. Dù nguồn là file hay repository, ta có thể dùng **cùng callback tổng hợp**.
+**Core insight:** `EventStream` provides a unified abstraction for receiving `RecordedEvent`s. Whether the source is a file or a repository, you can reuse **the exact same aggregation callback**.
 
-## 3. Các API hiện hành cần biết
+## 3. Current APIs to Know
 
-JFR thuộc module **`jdk.jfr`** của JDK. API streaming trong package **`jdk.jfr.consumer`**.
+JFR lives in the JDK's **`jdk.jfr`** module. The streaming API resides in package **`jdk.jfr.consumer`**.
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `EventStream.openFile(Path)` | Tạo luồng đọc một tệp `.jfr` |
-| `EventStream.openRepository()` | Tạo luồng đọc JFR repository của **JVM hiện tại** |
-| `EventStream.openRepository(Path)` | Tạo luồng từ **disk repository** tại đường dẫn chỉ định |
-| `EventStream.onEvent(String, Consumer<RecordedEvent>)` | Đăng ký callback cho **một tên loại sự kiện** |
-| `EventStream.onEvent(Consumer<RecordedEvent>)` | Callback cho **tất cả sự kiện** |
-| `EventStream.onFlush(Runnable)` | Callback sau khi một batch JFR được flush/tiêu thụ |
-| `EventStream.onError(Consumer<Throwable>)` | Xử lý lỗi trong hoạt động stream |
-| `EventStream.setStartTime(Instant)` | Chọn mốc bắt đầu đọc trước khi start |
-| `EventStream.setEndTime(Instant)` | Chọn mốc dừng theo thời gian |
-| `EventStream.start()` | Bắt đầu xử lý **đồng bộ** trong thread gọi |
-| `EventStream.startAsync()` | Xử lý **bất đồng bộ** trên một thread riêng |
-| `EventStream.awaitTermination(Duration)` | Chờ stream kết thúc hoặc timeout |
-| `EventStream.close()` | Yêu cầu đóng và giải phóng nguồn lực |
-| `RecordedEvent.getEventType().getName()` | Tên loại sự kiện, chẳng hạn `jdk.GarbageCollection` |
-| `RecordedEvent.getLong/getString/getBoolean/...` | Lấy trường typed của event |
-| `RecordedEvent.getDuration()` | Thời lượng của event |
-| `RecordingFile` | Đọc tuần tự tệp `.jfr` qua `hasMoreEvents()/readEvent()` |
-| `RecordingFile.readAllEvents(Path)` | Tải mọi events vào bộ nhớ — chỉ thích hợp file nhỏ |
-| `Recording` | Tạo, cấu hình, bắt đầu/dừng và dump một recording |
+| `EventStream.openFile(Path)` | Creates a stream reading a `.jfr` file |
+| `EventStream.openRepository()` | Creates a stream reading the **current JVM's** JFR repository |
+| `EventStream.openRepository(Path)` | Creates a stream from a **disk repository** at a given path |
+| `EventStream.onEvent(String, Consumer<RecordedEvent>)` | Registers a callback for **one event type name** |
+| `EventStream.onEvent(Consumer<RecordedEvent>)` | Callback for **all events** |
+| `EventStream.onFlush(Runnable)` | Callback after a JFR batch is flushed/consumed |
+| `EventStream.onError(Consumer<Throwable>)` | Handles errors during stream operation |
+| `EventStream.setStartTime(Instant)` | Sets the starting timestamp before `start` |
+| `EventStream.setEndTime(Instant)` | Sets the stopping timestamp |
+| `EventStream.start()` | Starts **synchronous** processing on the calling thread |
+| `EventStream.startAsync()` | Processes **asynchronously** on a dedicated thread |
+| `EventStream.awaitTermination(Duration)` | Waits for the stream to end or time out |
+| `EventStream.close()` | Requests closing and releasing resources |
+| `RecordedEvent.getEventType().getName()` | Event type name, such as `jdk.GarbageCollection` |
+| `RecordedEvent.getLong/getString/getBoolean/...` | Reads typed event fields |
+| `RecordedEvent.getDuration()` | Event duration |
+| `RecordingFile` | Sequentially reads a `.jfr` file via `hasMoreEvents()/readEvent()` |
+| `RecordingFile.readAllEvents(Path)` | Loads all events into memory — suitable only for small files |
+| `Recording` | Creates, configures, starts/stops, and dumps a recording |
 
-Các phương thức này **không bắt buộc ứng dụng phải sử dụng Java 14 đúng phiên bản**. Chúng hiện diện trong các JDK hiện đại. Ví dụ chính sử dụng `--release 17` để tránh lệ thuộc các API preview/lịch sử.
+These methods **do not force an application to run strictly on Java 14**. They remain present in modern JDKs. The main example uses `--release 17` to avoid depending on preview or historical APIs.
 
-### 3.1. Chọn openFile hay openRepository
+### 3.1. Choosing `openFile` vs. `openRepository`
 
-- Với **tệp đã được kết thúc/dump xong**, chọn **`openFile`**: mặc định đọc từ event đầu tiên trong file, kết thúc khi đã đọc xong.
-- Với **repository đang có JVM ghi**, chọn **`openRepository`**: mặc định bắt đầu từ **sự kiện tiếp theo được flush**, có thể cần chờ dữ liệu mới xuất hiện. Đây **không phải một file đóng**.
-- Với **repository của một JVM khác**, cần biết **đường dẫn thực** và quyền truy cập. `openRepository(Path)` không tự xác định PID hay truy cập một JVM qua mạng.
-- Với **phân tích sau sự cố**, thường ưu tiên dump/ghép chunks thành file `.jfr` ổn định rồi phân tích offline, thay vì lệ thuộc repository vốn có vòng đời ngắn.
+- For a **finished/dumped file**, choose **`openFile`**: defaults to reading from the first event in the file and terminates once finished.
+- For a **repository actively written by a JVM**, choose **`openRepository`**: defaults to starting from **the next flushed event**, and may wait for new data. It is **not a closed file**.
+- For **another JVM's repository**, you need its **actual directory path** and read permissions. `openRepository(Path)` does not resolve PIDs or connect to a JVM over a network.
+- For **post-incident analysis**, prefer dumping/assembling chunks into a stable `.jfr` file and analyzing offline, rather than relying on a transient repository.
 
-**Cảnh báo:** Tài liệu `EventStream` hiện hành nhấn mạnh chỉ mở **repository và recording files từ nguồn tin cậy**. Dữ liệu JFR có thể chứa thông tin nhạy cảm và không nên nhận tùy ý từ người lạ mà không có biện pháp bảo vệ.
+**Warning:** Modern `EventStream` documentation emphasizes opening **only recording files and repositories from trusted sources**. JFR data can contain sensitive information and must not be accepted blindly from untrusted parties without safeguards.
 
-## 4. Định nghĩa các chỉ số trước khi viết code
+## 4. Defining Metrics Before Writing Code
 
-Một bảng tổng hợp chỉ có giá trị khi biết chính xác **đang đếm cái gì**.
+A summary table is meaningful only when you know **exactly what is being counted**.
 
-| Metric | Định nghĩa | Đơn vị/công thức |
+| Metric | Definition | Unit/formula |
 | --- | --- | --- |
-| **Events / Requests** | Số `demo.Request` events được callback tiếp nhận | count |
-| **Success** | Số events có field `success=true` | count |
-| **Errors** | Số events có `success=false` | count |
-| **Bytes** | Tổng giá trị field `bytes` của những events được đọc | bytes |
-| **Average bytes** | Tổng bytes / số requests được quan sát | bytes/request |
-| **Error rate** | Errors / Requests × 100% (nếu count khác 0) | % |
-| **Per-endpoint count** | Nhóm theo field `endpoint`, đếm từng nhóm | count |
-| **GC count** | Số `jdk.GarbageCollection` events được ghi nhận | events |
-| **Total GC duration** | Tổng `getDuration()` của các GC events phù hợp | nanoseconds/milliseconds |
-| **CPU load** | Giá trị lấy mẫu từ `jdk.CPULoad`, chẳng hạn `machineTotal` | ratio [0,1], có thể hiển thị % |
+| **Events / Requests** | Number of `demo.Request` events received by the callback | count |
+| **Success** | Number of events with field `success=true` | count |
+| **Errors** | Number of events with `success=false` | count |
+| **Bytes** | Sum of field `bytes` across observed events | bytes |
+| **Average bytes** | Total bytes / observed request count | bytes/request |
+| **Error rate** | Errors / Requests × 100% (when count is non-zero) | % |
+| **Per-endpoint count** | Grouped by field `endpoint`, count per group | count |
+| **GC count** | Number of `jdk.GarbageCollection` events recorded | events |
+| **Total GC duration** | Sum of `getDuration()` for matching GC events | nanoseconds/milliseconds |
+| **CPU load** | Sampled value from `jdk.CPULoad`, e.g., `machineTotal` | ratio [0,1], displayable as % |
 
-**Không đồng nhất:** “Số sự kiện JFR” **không luôn là số lần một hành động thực sự xảy ra trong ứng dụng**. Một loại event có thể:
-- Bị tắt trong cấu hình recording.
-- Có threshold, không ghi các sự kiện quá ngắn.
-- Được sampling theo thời gian/rate.
-- Chưa được flush trước khi chương trình tổng hợp dừng.
-- Chỉ phát ra khi chức năng JVM tương ứng được sử dụng.
+**Do not conflate:** "JFR event count" is **not always the exact number of times an action occurred in the application**. An event type may be:
+- Disabled in the recording configuration.
+- Thresholded, omitting overly brief events.
+- Sampled by time or rate.
+- Not yet flushed before the aggregator stops.
+- Emitted only when the corresponding JVM subsystem runs.
 
-Với custom event trong ví dụ, ta chủ động bật loại `demo.Request` với threshold bằng 0 và commit **đúng năm sự kiện**, nên số đếm mong đợi là **5**. Với một event JDK được sampling, không tự suy ra “events count = số thao tác thật” nếu chưa kiểm tra event settings.
+For the custom event in our example, we explicitly enable `demo.Request` with threshold 0 and commit **exactly five events**, so the expected count is **5**. For sampled JDK events, never assume "event count = actual operation count" without checking event settings.
 
-### 4.1. Mẫu số và điều kiện “không có dữ liệu”
+### 4.1. Denominators and the "no data" condition
 
-Nếu `requests == 0`, không được thực hiện phép chia `bytes / requests`. Ví dụ chọn hiển thị **`n/a`** thay vì **0**, vì “chưa có quan sát” khác với “trung bình thật sự bằng 0”.
+If `requests == 0`, never divide `bytes / requests`. The example displays **`n/a`** instead of **0**, because "no observations yet" differs from "true average is 0".
 
-Nếu một cửa sổ thời gian có **0 events**, báo:
-- Không ghi nhận events phù hợp.
-- Có khả năng event type chưa bật hoặc threshold/sampling đã lọc.
-- Với repository, có thể **chưa có flush** hoặc stream bắt đầu quá muộn.
-- Với file, có thể đã chọn sai nguồn hoặc tên loại sự kiện.
+If a window has **0 events**, report:
+- No matching events were observed.
+- Possibly the event type is disabled or filtered by threshold/sampling.
+- For a repository, possibly **no flush occurred yet** or the stream started too late.
+- For a file, possibly the wrong source or event type name was selected.
 
-Không kết luận máy chủ hoàn toàn không hoạt động chỉ từ một sự kiện có count bằng 0.
+Never conclude a server was completely idle solely because one event count is 0.
 
-### 4.2. Một danh sách thống kê có ích
+### 4.2. A useful summary report
 
 ~~~text
 Requests=5
@@ -152,29 +152,29 @@ Endpoint /a=3
 Endpoint /b=2
 ~~~
 
-Báo cáo trên là kết quả cụ thể của dữ liệu thử nghiệm sẽ được tạo trong phần 7. Chúng ta không giả định là số liệu hệ thống sản xuất.
+The report above is the concrete outcome of the test data generated in Section 7. Do not mistake it for production system figures.
 
-## 5. Thu thập tệp JFR thực tế trước khi tổng hợp
+## 5. Collecting an Actual JFR File Before Aggregating
 
-### 5.1. Ghi ngay khi khởi động ứng dụng
+### 5.1. Recording at application startup
 
-Ví dụ lệnh (ứng dụng `app.jar` phải tồn tại):
+Example command (`app.jar` must exist):
 
 ~~~bash
 java -XX:StartFlightRecording=filename=app.jfr,duration=60s,settings=profile -jar app.jar
 ~~~
 
-Ý nghĩa:
-- `-XX:StartFlightRecording` yêu cầu JVM bắt đầu recording.
-- `filename=app.jfr` đặt đường dẫn output khi recording được ghi thành file.
-- `duration=60s` chỉ định thời lượng ghi trong ví dụ.
-- `settings=profile` là cấu hình JFR phục vụ profiling và có thể phát sinh overhead lớn hơn default settings; lựa chọn dựa trên mục tiêu đo đạc.
+Meaning:
+- `-XX:StartFlightRecording` instructs the JVM to start recording.
+- `filename=app.jfr` sets the output file path when the recording is written.
+- `duration=60s` sets the recording length in this example.
+- `settings=profile` is a JFR profiling configuration that may incur higher overhead than default settings; choose based on measurement goals.
 
-**Lệnh này là ví dụ áp dụng**, không phải stdout được xác nhận cho một `app.jar` bất kỳ. Với hệ thống thật, kiểm tra CPU/memory overhead, quyền ghi và chính sách dữ liệu trước khi mở recording.
+**This command is a practical example**, not verified stdout for an arbitrary `app.jar`. In real systems, evaluate CPU/memory overhead, write permissions, and data policies before enabling recordings.
 
-### 5.2. Bật JFR trên JVM đang chạy
+### 5.2. Enabling JFR on a running JVM
 
-Khi biết đúng PID của JVM và có quyền:
+When you know the exact JVM PID and have permission:
 
 ~~~bash
 jcmd <pid> JFR.start name=metrics settings=profile disk=true
@@ -183,11 +183,11 @@ jcmd <pid> JFR.dump name=metrics filename=app.jfr
 jcmd <pid> JFR.stop name=metrics
 ~~~
 
-Đây là **chuỗi lệnh mẫu**, trong đó `<pid>` là **placeholder của PID JVM**, không gõ nguyên dấu ngoặc góc. Gọi `JFR.dump` khi muốn **snapshot** ra file mà không cần kết thúc toàn bộ JVM; `JFR.stop` dừng recording được chỉ định.
+This is a **sample command sequence**, where `<pid>` is a **placeholder for the JVM PID**—do not type the angle brackets literally. Call `JFR.dump` when you want a file **snapshot** without terminating the JVM; `JFR.stop` stops the named recording.
 
-Không dùng lệnh này nếu bạn chưa có quyền thao tác và chưa hiểu tác động bảo mật/lưu trữ trên tiến trình production.
+Do not run these commands unless authorized and after understanding security and storage impacts on production processes.
 
-### 5.3. Chọn cách đọc sau khi đã có file
+### 5.3. Choosing how to inspect a collected file
 
 ~~~bash
 jfr summary app.jfr
@@ -196,18 +196,18 @@ jfr print --events jdk.CPULoad app.jfr
 jfr metadata app.jfr
 ~~~
 
-- `jfr summary`: thống kê **số lượng/size** theo event type — phù hợp để kiểm tra dữ liệu có hay không.
-- `jfr print`: in events với trường và timestamp; có thể lọc theo tên.
-- `jfr metadata`: xem định nghĩa field/type; hữu ích khi tên field khác kỳ vọng.
-- Trên các JDK hiện đại hỗ trợ, `jfr view` cung cấp bảng/đồ thị số liệu tổng hợp; hãy kiểm tra `jfr help view` hoặc `jfr view types app.jfr` với đúng phiên bản công cụ.
+- `jfr summary`: summarizes **count and size** by event type—ideal for checking whether data exists.
+- `jfr print`: prints events with fields and timestamps; filterable by name.
+- `jfr metadata`: inspects field/type definitions; useful when field names differ from expectations.
+- On supporting modern JDKs, `jfr view` provides summary tables/charts; check `jfr help view` or `jfr view types app.jfr` on your exact tool version.
 
-**Không cần đọc cả file bằng `Files.readAllBytes`** để tự parse định dạng binary JFR. Dùng `EventStream`, `RecordingFile` hoặc CLI chính thức.
+**You do not need to read raw bytes with `Files.readAllBytes`** to manually parse the binary JFR format. Use `EventStream`, `RecordingFile`, or the official CLI.
 
-## 6. Repository JFR: dữ liệu được tạo và tiêu thụ thế nào?
+## 6. JFR Repositories: How Data Is Written and Consumed
 
-JFR ghi dữ liệu thành **chunks** trong repository. Chunks có vòng đời riêng, có thể được rotate/cleanup khi recording dừng hoặc JVM kết thúc. Repository là **nơi trung gian phục vụ JFR**, không phải một directory backups bất biến.
+JFR writes data as **chunks** inside a repository. Chunks have their own lifecycle and may be rotated or cleaned up when recordings stop or the JVM exits. A repository is an **intermediate JFR work area**, not an immutable backup directory.
 
-### 6.1. Repository của JVM hiện tại
+### 6.1. Current JVM repository
 
 ~~~java
 try (EventStream stream = EventStream.openRepository()) {
@@ -218,9 +218,9 @@ try (EventStream stream = EventStream.openRepository()) {
 }
 ~~~
 
-Đây là **snippet**, không phải chương trình có `main`. `start()` có thể chờ liên tục vì repository đang được ghi; cần cơ chế dừng/close thích hợp. Nếu chưa có `jdk.GarbageCollection` được ghi hoặc flush, callback không chạy.
+This is a **snippet**, not a program with `main`. `start()` can wait indefinitely while the repository is active; a stop/close mechanism is required. If no `jdk.GarbageCollection` events have been written or flushed yet, the callback will not run.
 
-### 6.2. Repository được chỉ định bằng Path
+### 6.2. Repository specified by `Path`
 
 ~~~java
 Path repository = Path.of("C:/jfr-repository");
@@ -233,54 +233,54 @@ try (EventStream stream = EventStream.openRepository(repository)) {
 }
 ~~~
 
-Đây là **mẫu sử dụng API**, chỉ hoạt động khi directory được chỉ định **thực sự là JFR repository hợp lệ đang có data**, và JFR producer ghi events `jdk.CPULoad`. `machineTotal` là tỷ lệ cần nhân 100 để hiển thị phần trăm; không lấy raw float rồi gắn ký hiệu %.
+This is an **API usage pattern**; it works only when the specified directory **is actually a valid JFR repository containing data**, and the producer JVM emits `jdk.CPULoad` events. `machineTotal` is a ratio that must be multiplied by 100 for percentage display; do not append `%` to the raw float.
 
-### 6.3. Cấu hình thư mục repository của JFR
+### 6.3. Configuring JFR's repository directory
 
-Có thể cấu hình location qua công cụ VM:
+Location can be configured via VM tools:
 
 ~~~bash
 jcmd <pid> JFR.configure repositorypath=/path/to/jfr-repository
 ~~~
 
-Hoặc ở một số phiên bản HotSpot/JDK hỗ trợ:
+Or on supporting HotSpot/JDK versions:
 
 ~~~bash
 java -XX:FlightRecorderOptions=repository=/path/to/jfr-repository -jar app.jar
 ~~~
 
-Các lệnh này mang tính **cấu hình triển khai**, cần thay PID/path và kiểm tra `java -XX:FlightRecorderOptions=help`/`jcmd <pid> JFR.configure` theo JDK đang dùng. Repository phải nằm ở nơi JVM có quyền ghi, đủ dung lượng và được bảo vệ truy cập.
+These are **deployment configuration examples**; substitute real PIDs/paths and verify `java -XX:FlightRecorderOptions=help`/`jcmd <pid> JFR.configure` for your JDK. The repository must reside where the JVM has write permission, adequate disk space, and proper access control.
 
-### 6.4. Open repository mặc định không replay toàn bộ lịch sử
+### 6.4. Opening a repository does not replay all history by default
 
-Tài liệu `EventStream` mô tả **mặc định repository stream bắt đầu từ event được flush tiếp theo**. Vì vậy:
-- Một event có thể đã commit, nhưng **chưa flush**, nên callback chưa nhận.
-- Stream có thể bắt đầu **sau** những sự kiện cần quan sát.
-- `close()` có thể dừng trước khi các sự kiện cuối cùng được callback xử lý.
-- Dữ liệu cũ có thể bị repository cleanup, không còn để replay.
+`EventStream` documentation specifies that **by default a repository stream starts from the next flushed event**. Consequently:
+- An event may have been committed, yet **not flushed**, so the callback has not received it.
+- The stream may start **after** the target events occurred.
+- `close()` may stop the stream before final events are processed by callbacks.
+- Older data may already have been cleaned up by the repository and unavailable for replay.
 
-Nếu cần **mốc bắt đầu cụ thể**, dùng `setStartTime(Instant)` **trước `start()`**. Nhưng cũng phải hiểu: yêu cầu mốc thời gian trong quá khứ không khôi phục những chunks **đã bị xóa**. Kết quả phải được diễn giải như **events thực sự đọc được**, không phải bảo đảm bao phủ toàn bộ lịch sử.
+If you need a **specific start time**, call `setStartTime(Instant)` **before `start()`**. Understand, however, that requesting a past timestamp cannot recover chunks **already deleted**. Interpret results strictly as **events actually observed**, not a guarantee of complete historical coverage.
 
-### 6.5. Đừng nhầm snapshot và live report
+### 6.5. Do not confuse snapshots with live reports
 
-- **File offline:** đợi stream đọc xong file rồi mới tổng hợp; thường có **tập dữ liệu ổn định**.
-- **Repository live:** báo cáo là **snapshot tại một mốc xử lý**; các events chưa flush hoặc chưa được nhận sẽ **không nằm trong số liệu**.
-- Khi cần báo cáo hoàn chỉnh theo khoảng thời gian, có thể **dump recording** tại thời điểm chốt rồi chạy phân tích offline, hoặc xây giao thức giám sát có flush/window/watermark và xử lý event đến trễ.
+- **Offline file:** waits until the stream finishes reading the file before aggregating; usually represents a **stable dataset**.
+- **Live repository:** reports represent a **point-in-time processing snapshot**; un-flushed or unreceived events are **excluded**.
+- When a complete window report is required, **dump the recording** at the cutoff time and analyze offline, or build a monitoring protocol with explicit flushes, windows, watermarks, and late-event handling.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: cả file và repository
+## 7. Complete Java 17+ Program: Both File and Repository
 
-Để kiểm chứng có hệ thống và cho phép copy chạy được, chương trình dùng custom JFR event **`demo.Request`** với ba trường:
+To verify systematically and keep the demo runnable as-is, the program defines a custom JFR event **`demo.Request`** with three fields:
 - `endpoint` (`String`).
 - `bytes` (`long`).
 - `success` (`boolean`).
 
-Chương trình hỗ trợ bốn chế độ:
-- `generate <file>`: tạo một `.jfr` chứa đúng năm request mẫu.
-- `file <file>`: đọc file và tổng hợp.
-- `live-current <dump>`: nghe repository **của JVM hiện tại** trong khi phát sinh dữ liệu mẫu.
-- `live-path <repo> <dump>`: nghe repository theo `Path` đã cấu hình cho JVM.
+The program supports four modes:
+- `generate <file>`: creates a `.jfr` file containing exactly five sample requests.
+- `file <file>`: reads the file and aggregates metrics.
+- `live-current <dump>`: listens to the **current JVM's** repository while emitting sample data.
+- `live-path <repo> <dump>`: listens to a repository at the `Path` configured for the JVM.
 
-**Tệp: `JfrSummaryDemo.java`**
+**File: `JfrSummaryDemo.java`**
 
 ~~~java
 import java.nio.file.Path;
@@ -425,18 +425,18 @@ public final class JfrSummaryDemo {
 }
 ~~~
 
-### 7.1. Những đặc điểm của ví dụ
+### 7.1. Notable design points of the example
 
-- Event được gắn **`@Name("demo.Request")`** nên consumer lọc chính xác theo tên.
-- `Recording.setToDisk(true)` cho phép JFR lưu events trong repository khi recording hoạt động.
-- `enable(RequestEvent.class).withThreshold(Duration.ZERO)` bật tất cả events mẫu, kể cả event rất ngắn.
-- `TreeMap` sắp xếp endpoint ổn định theo tên, làm stdout dễ kiểm chứng.
-- `Math.addExact` ngăn đếm/tổng byte âm thầm tràn `long`; nếu tràn thì demo báo lỗi, không tiếp tục với thống kê sai.
-- Phép chia `bytes / count` cho **giá trị trung bình nguyên đã bỏ phần lẻ**, không phải một trung bình số thực có độ chính xác đầy đủ.
-- `getBoolean("success")`, `getLong("bytes")` và `getString("endpoint")` truy cập fields **theo đúng tên và kiểu** của event đã định nghĩa.
-- `CountDownLatch(5)` chỉ thích hợp vì **fixture lab biết chắc sẽ commit đúng năm events**. Một collector production không nên đặt số 5 cứng; phải dùng thời gian quan sát, windows hoặc cơ chế dừng khác.
+- The event carries **`@Name("demo.Request")`** so consumers filter accurately by name.
+- `Recording.setToDisk(true)` allows JFR to store events in the repository while the recording runs.
+- `enable(RequestEvent.class).withThreshold(Duration.ZERO)` enables all sample events, even instantaneous ones.
+- `TreeMap` sorts endpoints deterministically by name, making stdout easy to verify.
+- `Math.addExact` prevents silent `long` overflow in counts and byte sums; on overflow the demo fails loudly rather than reporting wrong totals.
+- Integer division `bytes / count` gives a **truncated integer average**, not a full-precision floating-point mean.
+- `getBoolean("success")`, `getLong("bytes")`, and `getString("endpoint")` access fields **by exact name and type** defined on the event.
+- `CountDownLatch(5)` is appropriate only because **this lab fixture knows it emits exactly five events**. A production collector must never hardcode 5; use observation windows, timers, or explicit stop protocols.
 
-### 7.2. Phần đọc file
+### 7.2. File-reading section
 
 ~~~java
 try (EventStream stream = EventStream.openFile(path)) {
@@ -445,9 +445,9 @@ try (EventStream stream = EventStream.openFile(path)) {
 }
 ~~~
 
-**`openFile`** đọc một recording file; `start()` xử lý callback đồng bộ và trở về khi file đã hết. Sau đó in thống kê — không có race với background callback của stream.
+**`openFile`** reads a recording file; `start()` dispatches callbacks synchronously and returns at EOF. Statistics are printed afterward—no race condition with background stream callbacks.
 
-### 7.3. Phần đọc repository
+### 7.3. Repository-reading section
 
 ~~~java
 stream.setStartTime(Instant.EPOCH);
@@ -463,54 +463,54 @@ r.dump(dump);
 boolean complete = received.await(5, TimeUnit.SECONDS);
 ~~~
 
-Đoạn trên là **trích từ chương trình chạy được**. Trong lab:
-- `setStartTime(Instant.EPOCH)` cho phép đọc từ lịch sử **còn trong repository** khi thực sự có dữ liệu.
-- `Thread.sleep(1500)` tạo thời gian để stream bất đồng bộ bắt đầu; đó là **biện pháp thực nghiệm cho fixture**, không phải cơ chế đồng bộ hóa production.
-- `r.dump(dump)` tạo một **snapshot `.jfr`** và khiến dữ liệu được ghi/flush phục vụ quan sát; **không nên gọi dump liên tục chỉ để ép mọi metric ra ngay** trong hệ thống thật.
-- `CountDownLatch.await(...)` xác nhận lab đã thấy **đủ năm events** trước khi in.
-- `stream.close()` và `awaitTermination(...)` giúp dừng và chờ callback kết thúc, nhưng **close không bảo đảm tất cả events chưa flush đã được nhận**.
+This snippet is **extracted from the runnable program**. In the lab:
+- `setStartTime(Instant.EPOCH)` permits reading historical data **still present in the repository**.
+- `Thread.sleep(1500)` gives the async stream time to start up; that is an **empirical fixture delay**, not a production synchronization mechanism.
+- `r.dump(dump)` writes a **`.jfr` snapshot** and forces data flush for observation; **do not call dump repeatedly just to force every metric out** in production systems.
+- `CountDownLatch.await(...)` confirms the lab saw **all five events** before printing.
+- `stream.close()` and `awaitTermination(...)` stop and await callbacks, though **close does not guarantee every un-flushed event was delivered**.
 
-**Tại sao lab không chỉ dùng `openRepository()` rồi ngủ 1 giây và in số liệu?** Vì trong kiểm thử ban đầu, một stream ngắn **không nhận được events trước thời điểm đóng**, dẫn tới `Requests=0` dù producer đã commit. Khi dùng mốc đọc và flush đúng, cả hai repository modes nhận đủ events. Đây là giới hạn thật của dữ liệu live, không nên che bằng một output mẫu không kiểm chứng.
+**Why doesn't the lab simply call `openRepository()`, sleep 1 second, and print?** Because in initial testing, a short-lived stream **missed events before closing**, resulting in `Requests=0` even though the producer committed. With proper start time and flush handling, both repository modes receive all events. This reflects a real property of live streams, never to be masked with unverified sample output.
 
-### 7.4. Lưu ý về `Instant.EPOCH`
+### 7.4. Note on `Instant.EPOCH`
 
-`Instant.EPOCH` trong demo làm rõ khả năng yêu cầu đọc **từ mốc rất sớm**. Trong một repository production đã hoạt động từ lâu, giá trị này có thể:
-- Đọc nhiều dữ liệu cũ **vẫn còn được lưu**, dẫn tới đếm lại khi collector restart.
-- Tăng chi phí xử lý rất lớn.
-- Không đảm bảo lấy được dữ liệu đã bị JVM xóa/rotate khỏi repository.
+`Instant.EPOCH` in the demo demonstrates requesting reads **from a very early timestamp**. In a long-running production repository, this can:
+- Re-read lots of old **still-retained data**, causing double counting on collector restarts.
+- Significantly increase processing cost.
+- Still fail to recover chunks already deleted/rotated out of the repository by the JVM.
 
-Một collector thực tế nên dùng:
-- Mốc thời gian **bắt đầu cửa sổ** rõ ràng.
-- Chế độ **start from next flushed event** nếu không muốn replay.
-- Cơ chế idempotency/deduplication hoặc checkpoint phù hợp nếu yêu cầu “exactly-once” ở báo cáo cuối.
-- Cách xác định **end time** và xử lý event đến trễ.
+A real collector should use:
+- An explicit **window start timestamp**.
+- **Start from next flushed event** mode when replay is undesired.
+- Idempotency/deduplication or checkpoints if final reports require "exactly-once" semantics.
+- Well-defined **end time** and late-event handling.
 
-Không mặc định chuyển mọi ứng dụng production sang `setStartTime(Instant.EPOCH)`.
+Never blindly put `setStartTime(Instant.EPOCH)` into every production collector.
 
-## 8. Biên dịch và chạy thực tế
+## 8. Compiling and Running in Practice
 
-Yêu cầu **JDK 17+** có module `jdk.jfr`. Ví dụ đã được kiểm chứng với `javac --release 17` trên **JDK 24**.
+Requires **JDK 17+** with the `jdk.jfr` module. The example was verified with `javac --release 17` on **JDK 24**.
 
-### 8.1. Biên dịch
+### 8.1. Compile
 
 ~~~bash
 javac -encoding UTF-8 --release 17 JfrSummaryDemo.java
 ~~~
 
-### 8.2. Tạo và đọc tệp JFR
+### 8.2. Generate and read a JFR file
 
 ~~~bash
 java JfrSummaryDemo generate requests.jfr
 java JfrSummaryDemo file requests.jfr
 ~~~
 
-**Stdout của lệnh generate:**
+**Stdout of `generate`:**
 
 ~~~text
 Recording created
 ~~~
 
-**Stdout chính xác của lệnh file:**
+**Exact stdout of `file`:**
 
 ~~~text
 Requests=5
@@ -522,7 +522,7 @@ Endpoint /a=3
 Endpoint /b=2
 ~~~
 
-Kết quả được tạo từ năm events theo thứ tự:
+Results come from the five events in order:
 
 | Request | Endpoint | Bytes | Success |
 | --- | --- | ---: | --- |
@@ -532,22 +532,22 @@ Kết quả được tạo từ năm events theo thứ tự:
 | 4 | `/b` | 300 | false |
 | 5 | `/a` | 250 | true |
 
-Phép tính:
+Calculations:
 - `count = 5`.
 - `successes = 4`.
 - `failures = 1`.
 - `bytes = 100 + 200 + 150 + 300 + 250 = 1000`.
 - `average bytes = 1000 / 5 = 200`.
 - `/a = 3`, `/b = 2`.
-- Nếu tính tỷ lệ lỗi: `1 / 5 × 100 = 20%`, nhưng chương trình demo cố tình không in metric này để giữ output đơn giản.
+- Computed error rate would be `1 / 5 × 100 = 20%`, though the demo intentionally omits it to keep output concise.
 
-### 8.3. Tổng hợp repository của JVM hiện tại
+### 8.3. Aggregating the current JVM's repository
 
 ~~~bash
 java JfrSummaryDemo live-current live-current.jfr
 ~~~
 
-Trong **lần kiểm chứng thành công**, output:
+In a **verified successful run**, output:
 
 ~~~text
 LiveComplete=true
@@ -560,11 +560,11 @@ Endpoint /a=3
 Endpoint /b=2
 ~~~
 
-**Giới hạn:** `LiveComplete=true` ở đây có nghĩa **CountDownLatch đã quan sát đủ năm events mẫu trong thời hạn lab**, không có nghĩa cả repository production đã được đọc tới event cuối. Một lần chạy trên máy chậm có thể chưa nhận đủ events trong timeout; chương trình sẽ in `LiveComplete=false` và số liệu quan sát được.
+**Limitation:** `LiveComplete=true` here means **`CountDownLatch` observed all five sample events within the lab timeout**, not that an entire production repository has been drained to its final event. On a slow machine, events might not arrive within the timeout; the program then prints `LiveComplete=false` along with whatever counts were observed.
 
-### 8.4. Tổng hợp repository theo Path trên Windows PowerShell
+### 8.4. Aggregating a repository by `Path` on Windows PowerShell
 
-Trong thư mục chứa `JfrSummaryDemo.class`:
+From the directory containing `JfrSummaryDemo.class`:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path repo | Out-Null
@@ -573,9 +573,9 @@ $repositoryPath = (Resolve-Path repo).Path
 java "-XX:FlightRecorderOptions=repository=$repositoryPath" JfrSummaryDemo live-path $repositoryPath live-path.jfr
 ~~~
 
-Lệnh dùng Java VM option để chỉ định vị trí **repository**, sau đó truyền cùng directory cho `EventStream.openRepository(Path)`.
+The command uses a Java VM option to set the **repository** location, then passes that same directory to `EventStream.openRepository(Path)`.
 
-**Stdout đã kiểm chứng trong môi trường thử nghiệm:**
+**Verified stdout in the test environment:**
 
 ~~~text
 LiveComplete=true
@@ -588,28 +588,28 @@ Endpoint /a=3
 Endpoint /b=2
 ~~~
 
-### 8.5. Xác minh bằng JFR CLI độc lập
+### 8.5. Independent verification using the JFR CLI
 
 ~~~bash
 jfr summary requests.jfr
 ~~~
 
-Trong bảng thống kê của `jfr summary` trên tệp thử nghiệm, loại event custom xuất hiện:
+In the `jfr summary` table for the test file, the custom event type appears as:
 
 ~~~text
 demo.Request                                5            79
 ~~~
 
-Dòng này trích từ **bảng Event Type / Count / Size (bytes)** của công cụ `jfr` trên máy kiểm chứng. **79** là số byte được công cụ gán cho loại event trong file demo, **không phải tổng `bytes=1000` trong field nghiệp vụ**. Phân biệt hai con số là điều rất quan trọng:
+This line is quoted from the **Event Type / Count / Size (bytes)** table of the `jfr` tool on the test machine. **79** is the byte size assigned by the tool to that event type inside the demo file, **not the sum `bytes=1000` of the business field**. Distinguishing these two numbers is critical:
 
-- `jfr summary` đếm **event records** và **kích thước dữ liệu JFR** của loại event trong recording.
-- Chương trình tính **tổng field `bytes` do ứng dụng phát ra**.
+- `jfr summary` counts **event records** and **JFR encoded data size** for that event type in the recording.
+- Our program sums the **application-emitted `bytes` field**.
 
-**Không bao giờ lấy cột Size (bytes) từ `jfr summary` làm tổng “response bytes” của ứng dụng.**
+**Never mistake the `Size (bytes)` column of `jfr summary` for the application's total "response bytes".**
 
-## 9. Cách xây bộ tổng hợp thực tế ngoài ví dụ
+## 9. Building a Real-World Aggregator Beyond the Example
 
-Sau khi chạy được demo, hãy tách kiến trúc thành hai lớp:
+Once the demo runs, split the architecture into two layers:
 
 ~~~text
                   +----------------------+
@@ -634,57 +634,57 @@ Sau khi chạy được demo, hãy tách kiến trúc thành hai lớp:
                        JSON/CSV/DB/report                Dashboards/alerts
 ~~~
 
-### 9.1. Định nghĩa schema dữ liệu trước
+### 9.1. Define the data schema first
 
-Ví dụ `demo.Request` có fields `endpoint`, `bytes` và `success`. Nếu sự kiện không có `bytes` hoặc `bytes` là kiểu khác, `getLong("bytes")` có thể lỗi.
+In the example, `demo.Request` has fields `endpoint`, `bytes`, and `success`. If an event lacks `bytes` or `bytes` has a different type, `getLong("bytes")` can fail.
 
-Trong tool production:
-- Kiểm tra event name bằng `event.getEventType().getName()`.
-- Kiểm tra field tồn tại, ví dụ `event.hasField("bytes")` khi xử lý nhiều version schema.
-- Kiểm tra kiểu field tương ứng trước khi ép kiểu.
-- Quy định xử lý events thiếu field: bỏ qua có log, đánh dấu lỗi dữ liệu hay dùng giá trị mặc định được tài liệu hóa.
-- Version schema các custom events và kiểm tra compatibility khi triển khai nhiều JDK.
-- **Không âm thầm đổi missing data thành 0** nếu làm lệch báo cáo.
+In a production tool:
+- Check the event name with `event.getEventType().getName()`.
+- Check field presence, e.g., `event.hasField("bytes")`, when handling multiple schema versions.
+- Verify field types before extracting values.
+- Define a policy for missing fields: log and skip, flag a data error, or apply a documented default.
+- Version custom event schemas and test compatibility across JDK versions.
+- **Never silently turn missing data into 0** if doing so skews reports.
 
-### 9.2. Chọn onEvent(String, ...) thay vì onEvent(e -> ...)
+### 9.2. Prefer `onEvent(String, ...)` over `onEvent(e -> ...)`
 
-Khi chỉ cần một vài event types:
+When only a few event types are needed:
 
 ~~~java
 stream.onEvent("jdk.GarbageCollection", event -> {
-    // Tính GC count và tổng duration.
+    // Count GCs and sum durations.
 });
 ~~~
 
-Ưu điểm: consumer có thể tránh giải mã/dispatch các event types không liên quan. Nếu dùng `onEvent(Consumer)` chung cho mọi event trong một file lớn rồi kiểm tra `getEventType().getName()` thủ công, chi phí có thể cao hơn.
+Advantage: the consumer avoids decoding and dispatching unrelated event types. Using a catch-all `onEvent(Consumer)` over a large file and manually checking `getEventType().getName()` incurs higher overhead.
 
-Dùng `onEvent(Consumer)` toàn bộ khi thật sự cần:
-- Khám phá nhiều event types.
-- Tổng hợp count theo tất cả tên event.
-- Kiểm tra event schema hoặc loại đang xuất hiện.
+Use a global `onEvent(Consumer)` only when genuinely needed:
+- Discovering all present event types.
+- Aggregating counts across every event name.
+- Inspecting schemas or unexpected event kinds.
 
-### 9.3. Chỉ giữ số liệu tổng hợp, không tích lũy mọi event
+### 9.3. Keep only aggregated metrics, never accumulate every event
 
-Một chương trình đọc hàng triệu events mà viết:
+A program reading millions of events that writes:
 
 ~~~java
 List<RecordedEvent> all = new ArrayList<>();
 stream.onEvent(all::add);
 ~~~
 
-đang giữ toàn bộ objects trong bộ nhớ; đặc biệt **`EventStream` có thể tái sử dụng cùng `RecordedEvent` object** ở nhiều callbacks theo API. Vì vậy hai rủi ro:
-1. **Tốn RAM** theo số lượng events.
-2. References có thể trỏ tới object đã được **reuse**, làm báo cáo sai.
+retains every object in memory; moreover, **`EventStream` can reuse the same `RecordedEvent` instance** across callbacks per the API. That causes two hazards:
+1. **Memory exhaustion** proportional to event count.
+2. Stored references pointing to **reused** objects, corrupting reports.
 
-**Nên làm:** lấy field cần thiết **ngay trong callback** và cập nhật counter/aggregation, như `Summary.add` của demo.
+**What to do instead:** extract needed fields **inside the callback** and update counters/aggregates immediately, as in the demo's `Summary.add`.
 
-Khi thật sự phải giữ `RecordedEvent` sau callback, hiểu và cấu hình `setReuse(false)` trước khi start; vẫn phải quản lý memory limit. Ngay cả khi tắt reuse, việc giữ tất cả events không phù hợp cho stream dài vô hạn.
+When retaining `RecordedEvent` past callback return is truly necessary, understand and configure `setReuse(false)` before `start`, while still bounding memory. Even with reuse off, holding all events is unsuitable for unbounded streams.
 
-## 10. Tổng hợp các event chuẩn của JDK
+## 10. Aggregating Standard JDK Events
 
-Custom events dễ kiểm thử nhưng trong hệ thống thật thường cần metric từ **`jdk.*` events**. Những ví dụ dưới đây là **snippets**, không phải phần của chương trình demo chính; cần một `EventStream stream` có sẵn.
+Custom events are easy to test, whereas production systems typically also aggregate metrics from **`jdk.*` events**. The examples below are **snippets**, not part of the main demo program; they assume an `EventStream stream` exists.
 
-### 10.1. Đếm sự kiện GC và cộng duration
+### 10.1. Counting GC events and summing durations
 
 ~~~java
 final long[] gcCount = {0};
@@ -698,15 +698,15 @@ stream.onEvent("jdk.GarbageCollection", event -> {
 });
 ~~~
 
-Sau khi stream đọc xong:
+After the stream finishes:
 
 ~~~java
 double gcMillis = gcNanos[0] / 1_000_000.0;
 ~~~
 
-Cần import `java.time.Duration`? Snippet không yêu cầu import trực tiếp nếu chỉ gọi `getDuration()`. **Cẩn thận:** `getDuration()` trả duration của event; tùy loại GC event và configuration, cách diễn giải là **duration event theo JFR**, không phải tự động thời gian toàn ứng dụng không phục vụ request.
+Does this need `import java.time.Duration`? The snippet does not require importing it directly when only calling `getDuration()`. **Caution:** `getDuration()` returns the event's duration; depending on the GC event type and configuration, its meaning is the **JFR event duration**, not automatically total application downtime where no requests were served.
 
-### 10.2. CPU load phải xử lý đơn vị
+### 10.2. CPU load requires unit handling
 
 ~~~java
 stream.onEvent("jdk.CPULoad", event -> {
@@ -716,64 +716,64 @@ stream.onEvent("jdk.CPULoad", event -> {
 });
 ~~~
 
-`machineTotal` thường là **fraction**, không phải 80 khi CPU đang 80%. Không lấy `0.80` rồi báo `0.80%`.
+`machineTotal` is a **fraction**, not 80 when CPU is at 80%. Do not take `0.80` and report `0.80%`.
 
-CPU load là **số liệu lấy mẫu**, nên:
-- Trung bình theo mẫu có thể không khớp hoàn toàn với trung bình trọng số theo thời gian.
-- Một recording thiếu samples không thể suy ra CPU=0%.
-- Cần xem event settings, khoảng cách giữa các samples và duration window nếu muốn báo cáo chính xác.
+CPU load is a **sampled metric**, so:
+- Simple sample averages may not match true time-weighted averages.
+- A recording missing samples does not imply CPU = 0%.
+- Inspect event settings, sampling intervals, and duration windows for accurate reporting.
 
-### 10.3. Phân tích contention và I/O
+### 10.3. Analyzing contention and I/O
 
-Các sự kiện thường dùng:
-- `jdk.JavaMonitorEnter`: thời gian thread chờ monitor trong điều kiện được cấu hình.
-- `jdk.FileRead` / `jdk.FileWrite`: I/O file theo threshold và setting.
-- `jdk.SocketRead` / `jdk.SocketWrite`: I/O socket.
-- `jdk.ExceptionThrown` / `jdk.JavaExceptionThrow`: sự kiện exception tùy bản JDK và configuration; **đừng tự đoán tên**, hãy dùng `jfr metadata` hoặc danh sách event types thật.
+Commonly used events:
+- `jdk.JavaMonitorEnter`: time a thread waited on a monitor under configured thresholds.
+- `jdk.FileRead` / `jdk.FileWrite`: file I/O subject to thresholds and settings.
+- `jdk.SocketRead` / `jdk.SocketWrite`: socket I/O.
+- `jdk.ExceptionThrown` / `jdk.JavaExceptionThrow`: exception events depending on JDK version and configuration; **never guess names**—check `jfr metadata` or actual event type lists.
 
-**Không suy ra** “không có FileRead events” = “ứng dụng không đọc file”. Nhiều event types có threshold hoặc không được bật để hạn chế overhead. Luôn kiểm tra tên và fields **trong JDK/recording thực tế**.
+**Never infer** "no `FileRead` events" = "the application performed no file reads". Many event types have thresholds or are disabled by default to limit overhead. Always verify exact names and fields **in your actual JDK and recording**.
 
-### 10.4. Khi event field là duration hoặc size
+### 10.4. When an event field represents duration or size
 
-`RecordedEvent.getDuration()` và `RecordedObject.getDuration(fieldName)` giúp đọc duration theo semantics của JFR. Nếu field có annotation timespan hoặc data amount, có thể có những đơn vị cơ sở khác nhau; **không tự đoán** từ tên field mà không xem metadata.
+`RecordedEvent.getDuration()` and `RecordedObject.getDuration(fieldName)` read durations using JFR semantics. When a field carries timespan or data-amount annotations, base units may vary; **never guess** units from field names without checking metadata.
 
-Ví dụ:
-- Một `duration` hiển thị trong `jfr print` có thể đã được format như `12.3 ms`; khi đọc API, `Duration` dùng các phép chuyển đơn vị tường minh.
-- Event field ứng dụng `bytes` của chúng ta đã được định nghĩa rõ theo bytes.
-- Cột `Size (bytes)` trong `jfr summary` nói về **dung lượng mã hóa sự kiện**, không phải bytes nghiệp vụ.
+Examples:
+- A `duration` formatted by `jfr print` may read `12.3 ms`; via the API, `Duration` provides explicit unit conversions.
+- Our application event field `bytes` was explicitly defined in bytes.
+- The `Size (bytes)` column in `jfr summary` measures **encoded event storage size**, not business payload bytes.
 
-## 11. Group-by, average và tỷ lệ lỗi
+## 11. Group-By, Averages, and Error Rates
 
-### 11.1. Đếm theo endpoint
+### 11.1. Counting by endpoint
 
 ~~~java
 byEndpoint.merge(event.getString("endpoint"),
         1L, Math::addExact);
 ~~~
 
-`Map.merge` là API Java chuẩn; với `TreeMap`, các nhóm được in theo thứ tự tên, thuận tiện cho QA và báo cáo tái lập.
+`Map.merge` is standard Java; with `TreeMap`, groups print alphabetically, aiding QA and reproducible reports.
 
-Ở production, endpoint có thể là path chứa IDs động như `/orders/1001`, `/orders/1002`. Nếu nhóm theo raw URL, số nhóm có thể tăng không giới hạn. Nên chuẩn hóa theo **route template** (ví dụ `/orders/{id}`) khi nguồn event cho phép, đồng thời không làm lộ dữ liệu nhạy cảm trong labels.
+In production, endpoints may be paths with dynamic IDs like `/orders/1001`, `/orders/1002`. Grouping by raw URLs can grow cardinality without bound. Normalize to **route templates** (e.g., `/orders/{id}`) when possible, while keeping sensitive data out of labels.
 
-### 11.2. Tỷ lệ lỗi
+### 11.2. Error rate
 
-Với `requests > 0`:
+When `requests > 0`:
 
 ~~~java
 double errorRate = 100.0 * errors / requests;
 ~~~
 
-Cần tính trên **cùng tập events** và **cùng window**. Đừng cộng tỷ lệ lỗi của hai nhóm rồi chia đôi nếu lưu lượng của chúng khác nhau; hãy tổng hợp **errors và requests trước** rồi mới tính tỷ lệ.
+Compute over **the same event set** and **the same window**. Never average the error rates of two groups if their traffic volumes differ; sum **errors and requests first**, then divide.
 
-Ví dụ:
+Example:
 - Endpoint A: 10 errors / 100 requests = 10%.
 - Endpoint B: 1 error / 1 request = 100%.
-- Tỷ lệ chung không phải trung bình `(10% + 100%) / 2 = 55%`.
-- Tỷ lệ đúng là `11 / 101 × 100 ≈ 10.89%`.
+- Combined error rate is NOT the average `(10% + 100%) / 2 = 55%`.
+- Correct rate is `11 / 101 × 100 ≈ 10.89%`.
 
-### 11.3. Trung bình
+### 11.3. Averages
 
-`bytes / requests` trong chương trình trả **trung bình nguyên**. Nếu muốn có phần thập phân:
+`bytes / requests` in our program returns an **integer average**. To retain fractional precision:
 
 ~~~java
 double average = requests == 0
@@ -781,30 +781,30 @@ double average = requests == 0
         : (double) bytes / requests;
 ~~~
 
-Cần định nghĩa cách hiển thị `NaN` (hoặc `n/a`), precision và rounding. Đừng diễn giải phép cast `double` là đại diện chính xác tuyệt đối cho mọi số `long` lớn.
+Define how `NaN` (or `n/a`), precision, and rounding are displayed. Do not treat casting to `double` as exact for arbitrarily large `long` values.
 
 ### 11.4. Percentiles: p50, p95, p99
 
-Với latencies, một **p95** thường hữu ích hơn mean. Nhưng:
-- Không thể tính p95 chính xác chỉ từ count + sum.
-- **Không được lấy trung bình các p95** của những windows/servers rồi gọi đó là p95 tổng.
-- Để lấy percentile gần đúng với dòng dữ liệu dài, dùng histogram/quantile sketch có error bounds rõ ràng.
-- Nếu lưu toàn bộ durations để sort, chi phí RAM tăng tuyến tính theo số events; chỉ phù hợp dataset nhỏ.
+For latencies, **p95** is often more informative than the mean. However:
+- You cannot compute an exact p95 from count and sum alone.
+- **Never average p95 values** across windows or servers and call that the overall p95.
+- To approximate percentiles on long streams, use mergeable histograms or quantile sketches with known error bounds.
+- Storing all durations to sort them costs RAM linearly with event count; feasible only for small datasets.
 
-Bài lab cố tình **không tạo số latency p95 giả** khi sự kiện mẫu không định nghĩa duration nghiệp vụ cụ thể.
+This lab intentionally **avoids fabricating fake p95 latency numbers** because the sample event does not define a real business duration.
 
-## 12. Cửa sổ thời gian: event time và processing time
+## 12. Time Windows: Event Time vs. Processing Time
 
-Khi tổng hợp theo thời gian, cần phân biệt:
+When aggregating over time, distinguish:
 
-- **Event time:** `RecordedEvent.getStartTime()` hoặc `getEndTime()`.
-- **Processing time:** thời điểm callback được gọi trong consumer.
-- **Recording time/window:** khoảng thời gian JFR thu thập có thể khác lúc consumer đọc.
-- **Flush time:** thời điểm JFR đẩy dữ liệu để consumer có thể quan sát, thường **trễ hơn thời điểm event xảy ra**.
+- **Event time:** `RecordedEvent.getStartTime()` or `getEndTime()`.
+- **Processing time:** when the callback fires in the consumer.
+- **Recording time/window:** the period JFR collected data, which may differ from when the consumer runs.
+- **Flush time:** when JFR flushes data for consumer visibility, usually **later than event occurrence**.
 
-### 12.1. Đếm events theo phút
+### 12.1. Counting events per minute
 
-Một ý tưởng đơn giản, ở mức snippet:
+A simple snippet-level approach:
 
 ~~~java
 Instant eventTime = event.getEndTime();
@@ -812,49 +812,49 @@ long minuteBucket = eventTime.getEpochSecond() / 60;
 countsByMinute.merge(minuteBucket, 1L, Math::addExact);
 ~~~
 
-Cần import `java.time.Instant` và có `Map<Long,Long> countsByMinute`. Khi dùng epoch-based buckets:
-- Giờ địa phương và timezone để **hiển thị** cần cấu hình rõ.
-- Bắt đầu/kết thúc sự kiện có thể nằm ở hai buckets khác nhau; phải chọn quy tắc nhất quán.
-- Events đến muộn có thể làm báo cáo của bucket trước **thay đổi** nếu chưa đóng window.
+Requires `import java.time.Instant` and `Map<Long,Long> countsByMinute`. When using epoch-based buckets:
+- Local wall-clock time and timezone for **display** must be configured explicitly.
+- An event's start and end can span two buckets; pick a consistent rule.
+- Late-arriving events can change a previous bucket's total if the window is not yet closed.
 
-### 12.2. Tỷ lệ events/giây
+### 12.2. Events-per-second rate
 
 ~~~text
 rate = countedEvents / windowDurationSeconds
 ~~~
 
-Nếu stream đọc file chứa 10 phút events trong 2 giây, **đừng lấy số events chia 2 giây xử lý** rồi gọi đó là request rate thực của ứng dụng; phải dùng **10 phút thời gian recording/event window** theo định nghĩa. Ngược lại, nếu muốn đo tốc độ xử lý của chính parser, processing time lại là mẫu số phù hợp.
+If a stream reads a file containing 10 minutes of events in 2 seconds, **do not divide event count by 2 processing seconds** and report that as the application's real request rate; use the **10-minute recording/event window** by definition. Conversely, to measure parser throughput, processing time is the right denominator.
 
-### 12.3. Cách tránh double counting khi restart
+### 12.3. Avoiding double counting on restarts
 
-Nếu collector dùng `setStartTime(Instant.EPOCH)` hoặc quay lại một mốc cũ, repository stream có thể phát lại events **vẫn đang lưu**. Bạn cần:
-- Checkpoint cửa sổ hoặc event offset phù hợp.
-- Idempotent aggregation nếu flush/report nhiều lần.
-- Nhận diện những events có thể trùng nếu chồng nhiều recordings.
-- Lưu thông tin phiên bản producer và source identity khi kết hợp đa JVM.
-- Có chiến lược cập nhật windows đã chốt khi events đến muộn.
+If a collector uses `setStartTime(Instant.EPOCH)` or rewinds to an earlier timestamp, a repository stream may replay **retained** events. You need:
+- Window checkpoints or event offset tracking.
+- Idempotent aggregation if flushes/reports run multiple times.
+- Deduplication if multiple recordings overlap.
+- Producer version and source identity metadata when combining multiple JVMs.
+- A policy for updating finalized windows when late events arrive.
 
-Không nên hứa “exactly once” chỉ từ một lời gọi `onEvent`.
+Never promise "exactly once" solely from a single `onEvent` callback.
 
-## 13. Độ tin cậy và tính đầy đủ của số liệu
+## 13. Reliability and Completeness of Metrics
 
-### 13.1. JFR được thiết kế để quan sát với chi phí thấp, nhưng không phải audit log tuyệt đối
+### 13.1. JFR is designed for low-overhead observability, not an absolute audit log
 
-JFR tập trung vào quan sát hiệu năng và hành vi runtime. Tùy event type, configuration, threshold và sampling:
-- Không ghi mọi thao tác.
-- Có thể mất events do giới hạn memory/disk/flush.
-- Có dữ liệu thống kê định kỳ chứ không phải từng request.
-- Có thể chứa sự kiện đã bắt đầu trước hoặc kết thúc sau cửa sổ đọc.
+JFR focuses on performance and runtime observability. Depending on event type, configuration, thresholds, and sampling:
+- Not every operation is recorded.
+- Events can be dropped due to memory/disk/flush limits.
+- Some metrics are periodic samples rather than per-request records.
+- Recordings may contain events that started before or ended after the read window.
 
-Nếu nghiệp vụ yêu cầu **đếm tuyệt đối mọi giao dịch để thanh toán**, nguồn chuẩn thường phải là database, transactional log hoặc hệ thống telemetry được thiết kế cho độ chính xác đó. JFR hữu ích để **điều tra, phân tích và đối chiếu**, không tự thay thế ledger dữ liệu.
+If business logic demands **exact accounting of every transaction for billing**, the system of record must be a database, transactional log, or telemetry pipeline built for that guarantee. JFR is excellent for **investigation, profiling, and cross-checking**, not replacing a financial ledger.
 
-### 13.2. Phân biệt EventStream.close() và stream đã “hết dữ liệu”
+### 13.2. Distinguishing `EventStream.close()` from "stream drained"
 
-Với **file**, `start()` thường trả về khi đọc hết file. Với **live repository**, `close()` có thể làm stream dừng **ngay hoặc sau một lần flush tiếp theo**; tài liệu nêu rõ close **không bảo đảm mọi callbacks đang đăng ký đã hoàn tất trước khi nó trả về**.
+For a **file**, `start()` normally returns when the entire file has been read. For a **live repository**, `close()` may stop the stream **immediately or after the next flush**; documentation explicitly notes `close` **does not guarantee all registered callbacks have completed before returning**.
 
-Sử dụng `awaitTermination(Duration)` để đợi stream kết thúc, nhưng cũng không được suy ra rằng **những events chưa flush đã được xử lý**. Kết luận đầy đủ phải dựa trên **mốc kết thúc, policy của producer và điều kiện đọc**.
+Use `awaitTermination(Duration)` to wait for the stream to finish, while understanding it still does not prove **un-flushed events were processed**. Full completeness depends on **stop timestamps, producer flush policies, and reading conditions**.
 
-### 13.3. onError và onClose
+### 13.3. `onError` and `onClose`
 
 ~~~java
 stream.onError(error -> {
@@ -866,280 +866,280 @@ stream.onClose(() -> {
 });
 ~~~
 
-Đây là **snippet**, `stream` phải được cấu hình trước `start`. Trong production, ngoài log nên có **trạng thái failure** truyền về điều phối hoặc metrics hệ thống. Không chỉ in exception rồi tiếp tục báo tổng hợp thành công hoàn toàn.
+This is a **snippet**; configure `stream` before `start`. In production, beyond logging, propagate a **failure status** to orchestration or system metrics. Never merely print an exception and still report a completely successful aggregation.
 
-### 13.4. onFlush không đồng nghĩa hoàn thành cả recording
+### 13.4. `onFlush` does not mean the entire recording is complete
 
 ~~~java
 stream.onFlush(() -> {
-    // Có thể chốt snapshot cửa sổ hoặc push các counters đang gom.
+    // Can snapshot current window or push accumulated counters.
 });
 ~~~
 
-`onFlush` chạy sau khi một batch được xử lý; đối với live stream, những batch **sắp tới vẫn còn tiếp tục đến**. Không coi một lần `onFlush` là kết thúc ghi JFR hoặc đếm đủ tất cả hoạt động của ứng dụng.
+`onFlush` runs after a batch is processed; on a live stream, **future batches will continue arriving**. Never treat a single `onFlush` as the end of JFR recording or complete coverage of all app activity.
 
-## 14. So sánh EventStream và RecordingFile
+## 14. Comparing `EventStream` and `RecordingFile`
 
-Ngoài EventStream, JDK có **`RecordingFile`** để duyệt file sequentially:
+Alongside `EventStream`, the JDK provides **`RecordingFile`** for sequential file iteration:
 
 ~~~java
 try (RecordingFile file = new RecordingFile(Path.of("requests.jfr"))) {
     while (file.hasMoreEvents()) {
         RecordedEvent event = file.readEvent();
         if (event.getEventType().getName().equals("demo.Request")) {
-            // Cập nhật Summary ở đây.
+            // Update Summary here.
         }
     }
 }
 ~~~
 
-Đây là **snippet**, cần import `jdk.jfr.consumer.RecordingFile` và `RecordedEvent`. Nó thích hợp khi muốn kiểm soát vòng lặp đọc file và không cần API callbacks/stream.
+This is a **snippet** requiring imports for `jdk.jfr.consumer.RecordingFile` and `RecordedEvent`. It suits situations where you want explicit loop control over file reading without callback/stream APIs.
 
-### 14.1. Khi nào dùng RecordingFile?
+### 14.1. When to use `RecordingFile`?
 
-- Chỉ đọc **file offline**.
-- Muốn dừng khi đạt một số điều kiện.
-- Muốn kiểm soát vòng lặp hoặc làm nhiều pass trên dataset khi có phương án mở lại file.
-- Cần metadata từ recording để biết event types trước khi xử lý.
+- Reading **offline files only**.
+- Needing to stop early when a condition is met.
+- Controlling the loop directly or making multiple passes by reopening the file.
+- Inspecting recording metadata to discover event types before processing.
 
-### 14.2. Khi nào dùng EventStream?
+### 14.2. When to use `EventStream`?
 
-- Muốn **cùng cách callback** cho file và repository.
-- Chỉ quan tâm đến một vài loại event cụ thể.
-- Cần xử lý **asynchronous live events** và onFlush.
-- Muốn gắn hooks về error/close và thời gian start/end.
+- Wanting **the same callback pipeline** for files and repositories.
+- Caring only about specific event types.
+- Handling **asynchronous live events** and `onFlush`.
+- Attaching error/close hooks and start/end time bounds.
 
-### 14.3. Vì sao không dùng RecordingFile.readAllEvents cho file lớn?
+### 14.3. Why avoid `RecordingFile.readAllEvents` on large files?
 
 ~~~java
 List<RecordedEvent> events = RecordingFile.readAllEvents(path);
 ~~~
 
-Phương thức này có ích với **recording nhỏ đủ vừa bộ nhớ**. Với file nhiều GB, nó có thể tạo áp lực heap rất lớn. Bài tập thực hành ưu tiên **EventStream**/duyệt từng event để giữ memory gần tỷ lệ với số nhóm và các metric đang tổng hợp.
+This method is convenient for **small recordings that fit comfortably in memory**. On multi-gigabyte files, it puts severe pressure on the heap. This exercise favors **`EventStream`**/single-event iteration so memory scales with group count and summary metrics rather than total event count.
 
-## 15. Thu thập nhiều JVM, nhiều file hoặc nhiều repository
+## 15. Collecting Across Multiple JVMs, Files, or Repositories
 
-Một dashboard thường tổng hợp từ nhiều nguồn JFR, nhưng không thể chỉ cộng mọi counter một cách mù quáng.
+Dashboards often aggregate across multiple JFR sources, yet counters cannot simply be summed blindly.
 
-### 15.1. Cần xác định identity và tập nguồn
+### 15.1. Identify source identity and scope
 
-Ví dụ bạn có:
+Suppose you have:
 - `api-instance-1.jfr`.
 - `api-instance-2.jfr`.
-- Một live repository của instance 2.
+- A live repository from instance 2.
 
-Nếu file instance 2 và repository instance 2 bao phủ **cùng khoảng thời gian**, việc cộng cả hai có thể **đếm trùng**.
+If instance 2's file and instance 2's repository cover **the same time interval**, summing both causes **double counting**.
 
-**Giải pháp:** Với mỗi nguồn, ghi:
-- `service` và `instance`, nếu có thông tin đáng tin.
+**Solution:** For each source, record:
+- `service` and `instance`, if reliably available.
 - JVM/version/recording identity.
-- Mốc sự kiện bắt đầu/kết thúc.
-- Recording settings/threshold.
-- Trạng thái “snapshot” hay “live”.
-- Chính sách deduplication hoặc chỉ chọn một nguồn đại diện.
+- Event start/end timestamps.
+- Recording settings/thresholds.
+- Whether the source is "snapshot" or "live".
+- Deduplication rules or choosing a single authoritative source.
 
-### 15.2. Gộp nhiều file
+### 15.2. Merging multiple files
 
-Một chiến lược:
-1. Đọc từng file bằng `EventStream.openFile`.
-2. Chuẩn hóa schema và lọc khoảng thời gian cần phân tích.
-3. Tổng hợp vào cùng một bộ counters/aggregates, **nếu đã loại nguồn trùng**.
-4. Đối chiếu các tổng theo từng file với tổng chung.
-5. Ghi số file đã đọc, file lỗi, file rỗng và độ bao phủ.
+A practical strategy:
+1. Read each file with `EventStream.openFile`.
+2. Normalize schemas and filter to the target analysis time window.
+3. Merge into shared counters/aggregates **only after eliminating duplicate sources**.
+4. Reconcile per-file subtotals against the grand total.
+5. Track files read, failed files, empty files, and coverage.
 
-Không nên mở mọi file bằng `readAllEvents` đồng thời chỉ để tiện group-by; dữ liệu lớn có thể gây OOM.
+Do not open every file simultaneously with `readAllEvents` merely for convenient group-by; large datasets risk `OutOfMemoryError`.
 
-### 15.3. Cách kiểm tra dữ liệu chéo với công cụ có sẵn
+### 15.3. Cross-checking data with built-in tools
 
-- `jfr summary file.jfr`: có event types và event counts mong đợi không?
-- `jfr print --events ... file.jfr`: field names/values có đúng không?
-- `jfr metadata file.jfr`: schema có đúng không?
-- JDK Mission Control: quan sát phân phối theo thời gian và xác nhận bằng biểu đồ.
-- Custom aggregator: tính những chỉ số nghiệp vụ mà CLI chuẩn không hiểu, như tổng `demo.Request.bytes`.
+- `jfr summary file.jfr`: do event types and event counts match expectations?
+- `jfr print --events ... file.jfr`: do field names and values match?
+- `jfr metadata file.jfr`: does the schema match?
+- JDK Mission Control: inspect time distributions and confirm visually with charts.
+- Custom aggregator: compute business metrics standard CLI flags do not understand, such as summing `demo.Request.bytes`.
 
-Đối chiếu đầu ra của nhiều công cụ giúp phát hiện **nhầm field, nhầm event type, nhầm đơn vị và nhầm phạm vi dữ liệu**.
+Cross-checking outputs across multiple tools catches **wrong fields, wrong event types, wrong units, and wrong data scopes**.
 
-## 16. Vấn đề hiệu năng của bộ tổng hợp
+## 16. Aggregator Performance Considerations
 
-### 16.1. Tránh giữ từng RecordedEvent ngoài callback
+### 16.1. Avoid holding individual `RecordedEvent`s past the callback
 
-Theo API, EventStream có thể **reuse một RecordedEvent object**. Code nên đọc fields và cập nhật metric ngay trong callback. Với ứng dụng nhiều events/giây, bộ nhớ phụ thuộc số endpoint/tags/histogram buckets, không phụ thuộc tổng số events đã xử lý.
+Per the API, `EventStream` may **reuse a single `RecordedEvent` object**. Extract fields and update metrics immediately inside the callback. In high-throughput applications, memory then scales with the number of endpoints/tags/histogram buckets rather than total events processed.
 
-### 16.2. Lọc càng sớm càng tốt
+### 16.2. Filter as early as possible
 
-`stream.onEvent("demo.Request", ...)` hiệu quả và rõ hơn `stream.onEvent(e -> {...})` nếu chỉ cần một tên event. Đừng thực hiện I/O nặng hoặc database write cho từng event trong callback; batch/queue có giới hạn để tránh nghẽn consumer.
+`stream.onEvent("demo.Request", ...)` is more efficient and clearer than `stream.onEvent(e -> {...})` when only one event type is needed. Never perform heavy I/O or per-event database writes inside the callback; use bounded batching/queues to avoid stalling the consumer.
 
-### 16.3. Cẩn thận với cardinality của group-by
+### 16.3. Watch out for group-by cardinality
 
-Trong sản phẩm thật, việc group theo raw endpoint, user ID, stack trace hoặc exception message có thể tạo ra **hàng triệu nhóm**:
-- Ngốn memory.
-- Làm cardinality của metrics backend bùng nổ.
-- Có thể chứa dữ liệu nhạy cảm.
+In real systems, grouping by raw endpoints, user IDs, stack traces, or exception messages can generate **millions of groups**:
+- Exhausting memory.
+- Blowing up metric backend cardinality.
+- Potentially exposing sensitive data.
 
-Nên group theo **route template, event type, GC cause đã chuẩn hóa, thread group**, hoặc giới hạn số nhóm/top-N theo policy.
+Group by **route templates, event types, normalized GC causes, or thread groups**, or enforce top-N/group caps by policy.
 
-### 16.4. Có thể tắt sắp xếp nếu không cần thứ tự
+### 16.4. Disable ordering when order is unnecessary
 
 ~~~java
 stream.setOrdered(false);
 ~~~
 
-Cần gọi **trước `start`**. Nếu chỉ đếm/sum/merge độc lập với thứ tự, việc không yêu cầu sort có thể giảm chi phí. Nếu phân tích chuỗi nguyên nhân–kết quả hoặc timeline, cần xử lý timestamp/order và tính đến **batch ordering** của JFR.
+Must be called **before `start`**. If your counts/sums/merges are order-independent, skipping ordering can reduce overhead. For causal timelines or sequence analysis, handle timestamps and account for JFR's **batch ordering**.
 
 ### 16.5. Concurrent aggregation
 
-Một stream thông thường xử lý callbacks trên thread riêng khi `startAsync()`. Nếu cùng lúc:
-- Một HTTP endpoint đọc stats.
-- Một scheduler định kỳ reset counters.
-- Nhiều JFR streams cập nhật cùng một summary.
+An async stream runs callbacks on a dedicated thread via `startAsync()`. If concurrently:
+- An HTTP endpoint reads stats,
+- A scheduler periodically resets counters, or
+- Multiple JFR streams update the same summary,
 
-thì phải thiết kế **thread safety**. Có thể dùng `LongAdder`, `ConcurrentHashMap` hoặc snapshot/copy-on-write phù hợp; không dùng `TreeMap` không đồng bộ để vừa ghi vừa đọc từ nhiều threads.
+you must design for **thread safety**. Use `LongAdder`, `ConcurrentHashMap`, or appropriate copy-on-write snapshots; never read and write an unsynchronized `TreeMap` concurrently across threads.
 
-Trong **demo**, chỉ một callback stream cập nhật `Summary`, và main thread in **sau `awaitTermination`**, nên mô hình đơn giản đó phù hợp phạm vi bài kiểm chứng.
+In our **demo**, only one stream callback updates `Summary`, and the main thread prints **after `awaitTermination`**, so that simple model fits the verification scope.
 
-## 17. Bảo mật, quyền truy cập và vòng đời dữ liệu
+## 17. Security, Access Control, and Data Lifecycle
 
-### 17.1. JFR có thể chứa dữ liệu nhạy cảm
+### 17.1. JFR recordings can contain sensitive data
 
-Tùy event settings và custom fields, một recording có thể chứa:
-- Tên class/method và stack traces.
-- Tên thread, đường dẫn file, socket endpoints.
-- Command line/VM flags.
-- Trạng thái ứng dụng trong custom event.
-- Chuỗi bất kỳ mà developer vô tình ghi từ request/response.
+Depending on settings and custom fields, a recording may include:
+- Class/method names and stack traces.
+- Thread names, file paths, socket endpoints.
+- Command-line arguments and VM flags.
+- Application state in custom events.
+- Arbitrary strings developers logged from requests or responses.
 
-**Không nhúng secrets, token, mật khẩu, nội dung PII chưa được kiểm soát vào custom event.** Không gửi tệp JFR production lên dịch vụ bên ngoài khi chưa đánh giá dữ liệu và quyền chia sẻ.
+**Never embed secrets, tokens, passwords, or unapproved PII into custom events.** Never upload production JFR files to external services without reviewing contents and sharing permissions.
 
-### 17.2. Chỉ mở nguồn tin cậy
+### 17.2. Open only trusted sources
 
-Theo Javadoc của `EventStream.openFile` và `openRepository(Path)` trong JDK hiện đại, **chỉ nên mở nguồn recording/repository đáng tin**. Tệp giả mạo hoặc cực lớn có thể tiêu tốn CPU/bộ nhớ, và dữ liệu ghi nhận có thể gây rò rỉ thông tin khi báo cáo.
+Per modern JDK Javadocs for `EventStream.openFile` and `openRepository(Path)`, **open only trusted recordings and repositories**. Crafted or enormous files can exhaust CPU/memory, and recorded payloads can leak sensitive data in reports.
 
-### 17.3. Không tự xóa/chỉnh repository đang được JVM sử dụng
+### 17.3. Never manually delete or alter a live JVM repository
 
-Repository là vùng hoạt động của JFR:
-- JVM có thể đang ghi và rotate chunks.
-- JVM có thể xóa file sau khi recording/VM kết thúc.
-- Một consumer có thể chưa đọc xong chunk.
+The repository is JFR's active workspace:
+- The JVM may be writing and rotating chunks.
+- The JVM may delete files after a recording or VM exits.
+- A consumer may still be reading a chunk.
 
-Không chuyển, rename hoặc xóa thủ công các file trong repository sống để “dọn chỗ”. Nếu cần giữ data, dùng các cơ chế **Recording.dump**, retention/size/age policy và backup phù hợp.
+Never move, rename, or manually delete files inside a live repository to "free space". To retain data, use **`Recording.dump`**, retention/size/age policies, and proper backups.
 
-### 17.4. Đường dẫn file và quyền
+### 17.4. File paths and permissions
 
-Với file:
-- Chọn một đường dẫn output đủ dung lượng.
-- Dọn file lab sau khi không còn cần.
-- Không ghi đè tệp production có ý nghĩa nếu chưa có chính sách overwrite.
-- Lưu nhật ký metadata của recording và version JDK dùng để đọc.
+For files:
+- Pick an output path with sufficient disk space.
+- Clean up lab files when no longer needed.
+- Never overwrite meaningful production files without an explicit overwrite policy.
+- Record recording metadata and the JDK version used to read it.
 
-Với repository:
-- Xác nhận đường dẫn là một **JFR disk repository thật**, không phải thư mục rỗng tùy ý.
-- Đảm bảo quyền read của consumer và write của JVM producer.
-- Cân nhắc OS, container path mapping, user/group và tiến trình có thể đang thay đổi.
-- Nếu đọc repository của JVM khác, cần hiểu vấn đề chia sẻ file hệ thống; `openRepository(Path)` tự nó không mở JMX/network connection.
+For repositories:
+- Verify the path is an actual **JFR disk repository**, not an arbitrary empty folder.
+- Ensure read access for the consumer and write access for the producer JVM.
+- Account for OS, container path mounts, user/group ownership, and process lifecycle.
+- When reading another JVM's repository, remember filesystem sharing is required; `openRepository(Path)` itself does not open a JMX or network connection.
 
-## 18. Những lỗi thường gặp và cách xử lý
+## 18. Common Mistakes and How to Fix Them
 
-### Lỗi A — Nhầm JFR repository với thư mục Git
+### Mistake A — Confusing a JFR repository with a Git repository
 
-**Sai:** truyền `/src/my-java-repo` vào `EventStream.openRepository(Path)` chỉ vì đó là source repository.
+**Wrong:** passing `/src/my-java-repo` to `EventStream.openRepository(Path)` merely because it is a source repository.
 
-**Sửa:** đường dẫn phải là **JFR disk repository** chứa chunks do JVM/JFR tạo ra. Với file `.jfr`, dùng `openFile(Path)`.
+**Fix:** the path must be a **JFR disk repository** holding chunks created by JVM/JFR. For `.jfr` files, use `openFile(Path)`.
 
-### Lỗi B — Dùng openRepository() rồi nghĩ đang đọc một .jfr file trên ổ đĩa
+### Mistake B — Calling `openRepository()` thinking it reads a `.jfr` file on disk
 
-**Sai:** `openRepository()` đọc repository của **JVM hiện tại**, không nhận đường dẫn file.
+**Wrong:** `openRepository()` reads the **current JVM's** repository and takes no file path.
 
-**Sửa:** `openFile(Path.of("recording.jfr"))` để đọc tệp hoàn chỉnh.
+**Fix:** use `openFile(Path.of("recording.jfr"))` to read a completed file.
 
-### Lỗi C — Repository stream in 0 dù producer vừa commit 5 events
+### Mistake C — Repository stream prints 0 even though producer committed 5 events
 
-**Nguyên nhân có thể:** chưa flush, stream chưa bắt đầu, mặc định chỉ đọc events được flush tiếp theo, recording không ghi xuống disk, stream đóng quá sớm.
+**Possible causes:** not yet flushed, stream not started, default starts from next flushed event, recording not set to disk, or stream closed too early.
 
-**Sửa:** đảm bảo recording đã bật/ghi disk, stream được khởi động đúng, mốc `setStartTime` phù hợp, cho event flush và kiểm soát thời gian chờ. Demo đã kiểm chứng trường hợp này.
+**Fix:** ensure the recording is enabled and writing to disk, start the stream properly, set an appropriate `setStartTime`, allow flush time, and control wait timeouts. The demo verifies this setup.
 
-### Lỗi D — Coi onFlush là đã đọc hết repository
+### Mistake D — Treating `onFlush` as having read the entire repository
 
-**Sai:** repository đang tiếp tục ghi. `onFlush` chỉ nói một batch vừa được xử lý.
+**Wrong:** the repository is still being written to. `onFlush` only indicates one batch was processed.
 
-**Sửa:** xác định cửa sổ báo cáo, điều kiện dừng và chính sách xử lý events đến muộn.
+**Fix:** define reporting windows, stopping criteria, and late-event handling policies.
 
-### Lỗi E — Dùng cùng số liệu từ file snapshot và live repo
+### Mistake E — Combining metrics from both a snapshot file and a live repo
 
-**Sai:** nếu bao phủ cùng sự kiện, sẽ đếm trùng.
+**Wrong:** if they cover the same events, events get double-counted.
 
-**Sửa:** tránh overlap hoặc có cơ chế dedup/checkpoint, ghi rõ source và window.
+**Fix:** avoid overlap or implement deduplication/checkpoints, clearly documenting source and time window.
 
-### Lỗi F — Đọc mọi event rồi giữ list vô hạn
+### Mistake F — Reading every event into an unbounded list
 
-**Sai:** tốn RAM, có thể giữ các `RecordedEvent` bị reuse.
+**Wrong:** exhausts RAM and can hold reused `RecordedEvent` instances.
 
-**Sửa:** aggregate ngay trong callback; chỉ lưu sample/histogram có giới hạn. Nếu bắt buộc giữ event object, xem `setReuse(false)` và memory budget.
+**Fix:** aggregate immediately inside callbacks; retain only bounded samples or histograms. If event objects must be kept, use `setReuse(false)` within a memory budget.
 
-### Lỗi G — Dùng jfr summary Size (bytes) làm tổng response bytes
+### Mistake G — Using `jfr summary` `Size (bytes)` as total response bytes
 
-**Sai:** đây là size của **dữ liệu sự kiện JFR**, không phải field `bytes` của custom event.
+**Wrong:** that is the size of **JFR event records**, not the custom event's `bytes` field.
 
-**Sửa:** đọc `RecordedEvent.getLong("bytes")` rồi cộng các giá trị nghiệp vụ.
+**Fix:** read `RecordedEvent.getLong("bytes")` and sum the business values.
 
-### Lỗi H — Giả định mọi event đều được ghi
+### Mistake H — Assuming every event is recorded
 
-**Sai:** có threshold, sampling, enable/disable, buffer/flush và retention.
+**Wrong:** thresholds, sampling, enable/disable settings, buffers/flushes, and retention all affect recording.
 
-**Sửa:** xem settings, metadata và thời gian quan sát; không xem count JFR là audit transaction count nếu không có cơ sở.
+**Fix:** check settings, metadata, and observation duration; do not treat JFR counts as audited transaction counts without verification.
 
-### Lỗi I — Lấy trung bình % CPU sai
+### Mistake I — Computing CPU % averages incorrectly
 
-**Sai:** `machineTotal=0.76` bị báo là `0.76%`, hoặc lấy trung bình không xét thời gian sample không đồng đều.
+**Wrong:** reporting `machineTotal=0.76` as `0.76%`, or averaging unevenly spaced samples without time weighting.
 
-**Sửa:** đổi ratio sang percentage khi hiển thị; dùng cách tổng hợp sample/window phù hợp.
+**Fix:** convert ratio to percentage on display; use appropriate time-weighted/windowed sample aggregation.
 
-### Lỗi J — Chia cho 0 khi không có events
+### Mistake J — Dividing by 0 when there are no events
 
-**Sai:** `bytes / count` khi count bằng 0.
+**Wrong:** `bytes / count` when count is 0.
 
-**Sửa:** báo `n/a` hoặc một trạng thái thiếu dữ liệu được thiết kế rõ.
+**Fix:** report `n/a` or an explicitly designed no-data state.
 
-### Lỗi K — Gộp p95 của hai JVM bằng phép trung bình
+### Mistake K — Combining p95 across two JVMs by averaging
 
-**Sai:** percentile không cộng/trung bình đơn giản.
+**Wrong:** percentiles cannot simply be summed or averaged.
 
-**Sửa:** dùng dữ liệu phân phối/histograms có thể merge theo thuật toán phù hợp và có error bounds.
+**Fix:** use mergeable distributions/histograms with appropriate algorithms and error bounds.
 
-### Lỗi L — Close xong đã chắc chắn đọc hết events?
+### Mistake L — Assuming `close()` means all events were read
 
-**Sai:** `close()` có thể dừng ngay hoặc sau flush tiếp theo; events chưa flush có thể không được callback.
+**Wrong:** `close()` can stop immediately or after the next flush; un-flushed events may miss callbacks.
 
-**Sửa:** đo trạng thái bao phủ, await termination và nếu cần snapshot ổn định thì dump file rồi đọc offline.
+**Fix:** track coverage, await termination, and dump to a file for offline reading when an exact snapshot is needed.
 
-### Lỗi M — Dùng CLI jfr version khác rồi khẳng định API không có
+### Mistake M — Using a different JDK's `jfr` CLI and claiming an API is missing
 
-**Sai:** CLI subcommands và reporting views có thể được mở rộng qua JDK.
+**Wrong:** CLI subcommands and reporting views expand across JDK releases.
 
-**Sửa:** kiểm tra `jfr help` và Javadoc của **đúng phiên bản JDK**, giữ APIs ổn định (EventStream, RecordingFile) cho code.
+**Fix:** check `jfr help` and Javadocs for your **exact JDK version**, keeping stable code APIs (`EventStream`, `RecordingFile`).
 
-### Lỗi N — Tên field khác hoặc field thiếu
+### Mistake N — Wrong or missing field names
 
-**Sai:** hard-code `getLong("bytes")` cho event `jdk.GarbageCollection` không có field này.
+**Wrong:** hardcoding `getLong("bytes")` on `jdk.GarbageCollection`, which lacks that field.
 
-**Sửa:** lọc theo loại event, xác minh schema bằng `jfr metadata` / `getFields()` / `hasField`; không trộn fields giữa các event types.
+**Fix:** filter by event type, verify schemas with `jfr metadata`/`getFields()`/`hasField`; never mix fields across event types.
 
-### Lỗi O — Lạm dụng Math.addExact mà không xử lý exception
+### Mistake O — Overusing `Math.addExact` without handling its exception
 
-**Sai:** cho rằng `Math.addExact` tự làm báo cáo “chắc chắn an toàn” khi count cực lớn.
+**Wrong:** assuming `Math.addExact` makes reports "unconditionally safe" at huge counts.
 
-**Sửa:** nó **phát hiện tràn**, không tự mở rộng số; trong production cần policy về overflow, BigInteger hoặc phân mảnh cửa sổ.
+**Fix:** it **detects overflow**, rather than widening types; production code needs an overflow policy, `BigInteger`, or windowed partitioning.
 
-### Lỗi P — Không có event nhưng báo "ứng dụng không có GC"
+### Mistake P — Seeing zero events and reporting "application had no GC"
 
-**Sai:** `jdk.GarbageCollection` có thể không được ghi, đã bị lọc, hoặc khoảng quan sát không có event.
+**Wrong:** `jdk.GarbageCollection` may have been disabled, filtered, or absent during that window.
 
-**Sửa:** kiểm tra JFR settings và event types trong file; diễn giải đúng giới hạn quan sát.
+**Fix:** verify JFR settings and event types in the file; interpret results within actual observation limits.
 
-## 19. Bài tập tổng hợp kèm đáp án
+## 19. Comprehensive Exercises with Solutions
 
-### Bài 1 — Tính metrics từ events
+### Exercise 1 — Computing metrics from events
 
-Có bốn events:
+Given four events:
 
 ~~~text
 endpoint=/a bytes=120 success=true
@@ -1148,122 +1148,122 @@ endpoint=/a bytes=200 success=true
 endpoint=/b bytes=100 success=true
 ~~~
 
-Hỏi count, successes, errors, bytes, average bytes, error rate và group-by endpoint.
+Find count, successes, errors, bytes, average bytes, error rate, and group-by endpoint.
 
-**Đáp án:**
+**Answer:**
 - Count **4**, successes **3**, errors **1**.
-- Tổng bytes **500**.
+- Total bytes **500**.
 - Average **500 / 4 = 125 bytes/event**.
 - Error rate **1 / 4 = 25%**.
 - Endpoint `/a = 2`, `/b = 2`.
 
-### Bài 2 — Chọn API
+### Exercise 2 — Choosing the API
 
-Có tệp `incident.jfr` đã dump xong. Dùng `EventStream.openRepository(Path)` hay `openFile(Path)`?
+You have a finished dumped file `incident.jfr`. Should you use `EventStream.openRepository(Path)` or `openFile(Path)`?
 
-**Đáp án:** **`EventStream.openFile(Path.of("incident.jfr"))`**. `openRepository` dành cho disk repository, không phải file.
+**Answer:** **`EventStream.openFile(Path.of("incident.jfr"))`**. `openRepository` is for disk repositories, not files.
 
-### Bài 3 — Repository không in gì
+### Exercise 3 — Repository prints nothing
 
-Một live stream mở thành công nhưng không thấy callback. Nêu bốn giả thuyết.
+A live stream opens without error, yet no callbacks run. List four hypotheses.
 
-**Đáp án:** Event chưa bật; event chưa được commit/flush; stream mặc định bắt đầu từ flush tiếp theo và bỏ lỡ events cũ; sai tên event hoặc sai repository; recording không ghi disk; stream đóng quá sớm.
+**Answer:** Event not enabled; event not yet committed/flushed; stream started from next flush by default and missed older events; wrong event name or wrong repository; recording not writing to disk; stream closed too soon.
 
-### Bài 4 — Hiểu đúng jfr summary
+### Exercise 4 — Interpreting `jfr summary` correctly
 
-`jfr summary` cho `demo.Request Count=5, Size=79 bytes`. Program lại tính `Bytes=1000`. Hai con số có mâu thuẫn không?
+`jfr summary` shows `demo.Request Count=5, Size=79 bytes`. Our program computes `Bytes=1000`. Do these two numbers conflict?
 
-**Đáp án:** **Không**. `79` mô tả dung lượng JFR event records của loại này trong recording; `1000` là tổng field ứng dụng `bytes` trong năm sự kiện.
+**Answer:** **No**. `79` describes the JFR encoded record size for this event type in the recording; `1000` is the sum of the application's `bytes` field across five events.
 
-### Bài 5 — Tính request rate
+### Exercise 5 — Computing request rate
 
-File chứa 6.000 request events trải từ 10:00 đến 10:10, parser đọc xong trong 2 giây.
+A file holds 6,000 request events spanning 10:00 to 10:10, and the parser reads it in 2 seconds.
 
-**Đáp án:** Nếu cửa sổ quan sát đúng **600 giây**, request rate là **6000/600 = 10 req/s**, **không phải 3000 req/s** (đó là tốc độ parse).
+**Answer:** If the observation window is **600 seconds**, the request rate is **6000/600 = 10 req/s**, **not 3000 req/s** (which is parser speed).
 
-### Bài 6 — Mẫu CPU
+### Exercise 6 — CPU sample
 
-`jdk.CPULoad.machineTotal = 0.42`. Nếu muốn hiển thị theo phần trăm?
+`jdk.CPULoad.machineTotal = 0.42`. How should it be displayed as a percentage?
 
-**Đáp án:** `42%`. Kiểm tra số liệu lấy mẫu trước khi tổng hợp qua thời gian.
+**Answer:** `42%`. Check sampling settings before aggregating across time.
 
-### Bài 7 — Replay repository
+### Exercise 7 — Repository replay
 
-Collector restart và dùng `setStartTime(Instant.EPOCH)`. Vì sao tổng request có thể tăng sai?
+A collector restarts and calls `setStartTime(Instant.EPOCH)`. Why might request totals inflate erroneously?
 
-**Đáp án:** Các chunks cũ vẫn còn có thể được replay, khiến events đã tính lần trước được **đếm lại**. Cần checkpoint/dedup/window, hoặc chỉ đọc events mới tùy yêu cầu.
+**Answer:** Old retained chunks may be replayed, causing previously counted events to be **counted again**. Use checkpoints, deduplication, windows, or read only new events depending on requirements.
 
-### Bài 8 — Tại sao không giữ List<RecordedEvent> vô hạn?
+### Exercise 8 — Why avoid storing an unbounded `List<RecordedEvent>`?
 
-**Đáp án:** Tốn memory theo số event, và EventStream có thể **reuse event object** khiến references được giữ không phản ánh đúng từng event. Tổng hợp field values ngay trong callback.
+**Answer:** Memory grows linearly with event count, and `EventStream` may **reuse event objects** so stored references do not reflect individual events. Aggregate field values directly inside the callback.
 
-### Bài 9 — P95 từ nhiều nguồn
+### Exercise 9 — P95 across multiple sources
 
-Server A p95=10ms, server B p95=300ms. Có thể lấy trung bình thành p95 chung=155ms không?
+Server A has p95=10ms and Server B has p95=300ms. Can you average them to get an overall p95=155ms?
 
-**Đáp án:** **Không**. Cần phân bố durations/histogram có thể merge, cùng định nghĩa/cửa sổ thời gian, rồi tính percentile tổng.
+**Answer:** **No**. You need mergeable duration distributions/histograms with matching definitions and time windows to compute the combined percentile.
 
-### Bài 10 — Tổng hợp GC đúng nghĩa
+### Exercise 10 — Aggregating GC accurately
 
-Một chương trình đếm `jdk.GarbageCollection` và cộng durations. Nó có thể kết luận mọi thread JVM bị stop đúng bằng tổng durations không?
+A program counts `jdk.GarbageCollection` events and sums their durations. Can it conclude all JVM application threads were paused for that exact sum?
 
-**Đáp án:** **Không tự động**. Duration của event GC theo schema JFR không nhất thiết đồng nghĩa tổng stop-the-world pause của mọi application threads. Muốn phân tích stop-the-world pause, cần chọn các JFR event types và metrics phù hợp, ví dụ một số `jdk.GCPhasePause` events, đối chiếu metadata và GC logs.
+**Answer:** **Not automatically**. A GC event's duration in the JFR schema does not automatically equal total stop-the-world pause time of all application threads. To analyze stop-the-world pauses, select the appropriate JFR event types and metrics—such as specific `jdk.GCPhasePause` events—and cross-check metadata and GC logs.
 
-### Bài 11 — Chọn RecordingFile hay EventStream
+### Exercise 11 — Choosing `RecordingFile` vs. `EventStream`
 
-Bạn muốn đọc tuần tự một recording nhỏ và xử lý một event ở mỗi vòng lặp.
+You want to read a small recording sequentially and handle one event per loop iteration.
 
-**Đáp án:** `RecordingFile` phù hợp. Nếu muốn chung pipeline đọc **file và live repository**, chọn `EventStream`.
+**Answer:** `RecordingFile` fits well. If you want one unified pipeline for both **files and live repositories**, choose `EventStream`.
 
-### Bài 12 — Bảo vệ dữ liệu JFR
+### Exercise 12 — Protecting JFR data
 
-Một custom event có thể ghi userId, authorization header và nội dung request body.
+A custom event could log `userId`, `authorization` header, and raw request body.
 
-**Đáp án:** Không đưa secrets/PII chưa được phê duyệt vào JFR; thiết kế event schema tối thiểu, kiểm soát quyền truy cập, retention và chia sẻ recording. Chỉ mở nguồn JFR đáng tin cậy.
+**Answer:** Never put unapproved secrets or PII into JFR; keep custom event schemas minimal and control access permissions, retention, and recording sharing. Only open trusted JFR sources.
 
-## 20. Checklist trước khi công bố một bản tổng hợp JFR
+## 20. Pre-Publication Checklist for a JFR Aggregation Report
 
-- [ ] Xác nhận **nguồn dữ liệu** là `.jfr`, JFR repository hiện tại hoặc repository theo Path.
-- [ ] Với nguồn repository, biết **JVM producer**, đường dẫn thật, quyền và mốc bắt đầu đọc.
-- [ ] Với nguồn file, biết **thời gian recording**, phiên bản JDK và event settings.
-- [ ] Event type đã được bật; biết threshold/sampling/period nếu có.
-- [ ] Không nhầm **event count** với **transaction count** nếu event được sample.
-- [ ] Các fields, data types và units đã được xác minh.
-- [ ] Công thức sum/avg/error rate có **mẫu số và thời gian** rõ ràng.
-- [ ] Có chính sách cho **0 events**, missing fields và overflow.
-- [ ] Group labels được chuẩn hóa, tránh cardinality quá cao.
-- [ ] Không giữ `RecordedEvent` lâu ngoài callback khi EventStream có object reuse.
-- [ ] Có time windows, source identity, checkpoints và xử lý trùng dữ liệu nếu cần.
-- [ ] Có cách phân biệt **live snapshot** và **file offline hoàn chỉnh**.
-- [ ] Hiểu `onFlush`, `close` và `awaitTermination` không đồng nghĩa đã nhìn thấy mọi event chưa flush.
-- [ ] Với production, không dùng lab `CountDownLatch(5)` và `Instant.EPOCH` một cách máy móc.
-- [ ] Với metrics chuẩn `jdk.*`, kiểm tra schema và units trước khi suy luận.
-- [ ] Đã đối chiếu với `jfr summary`, `jfr print` hoặc JMC khi thích hợp.
-- [ ] Đã kiểm tra permission, thông tin nhạy cảm, retention và nguồn recording tin cậy.
-- [ ] Báo cáo nêu **độ bao phủ và giới hạn**, không tuyên bố tính đúng tuyệt đối khi thiếu dữ liệu.
-- [ ] Quy trình đã test với một tệp nhỏ và một live repository trước khi dùng dữ liệu thật.
+- [ ] Confirmed **data source** is a `.jfr` file, current JVM repository, or `Path`-specified repository.
+- [ ] For repositories, identified the **producer JVM**, actual path, permissions, and start timestamp.
+- [ ] For files, recorded the **recording timeframe**, JDK version, and event settings.
+- [ ] Confirmed event types are enabled; accounted for thresholds, sampling, or periods if present.
+- [ ] Did not equate **event count** with **transaction count** if events are sampled.
+- [ ] Verified field names, data types, and units.
+- [ ] Defined clear **denominators and time windows** for sum/avg/error-rate formulas.
+- [ ] Defined policies for **0 events**, missing fields, and overflow.
+- [ ] Normalized group labels to avoid unbounded cardinality.
+- [ ] Did not retain `RecordedEvent` beyond callback scope when `EventStream` reuses objects.
+- [ ] Implemented time windows, source identities, checkpoints, and deduplication where needed.
+- [ ] Distinguished **live snapshots** from **complete offline files**.
+- [ ] Understood that `onFlush`, `close`, and `awaitTermination` do not guarantee every un-flushed event was seen.
+- [ ] In production, avoided mechanically copying lab `CountDownLatch(5)` or `Instant.EPOCH`.
+- [ ] For standard `jdk.*` metrics, checked schemas and units before drawing conclusions.
+- [ ] Cross-checked against `jfr summary`, `jfr print`, or JMC when appropriate.
+- [ ] Reviewed permissions, sensitive data, retention, and source trustworthiness.
+- [ ] Report states **coverage and limitations** without claiming absolute precision when data is missing.
+- [ ] Tested the pipeline on both a small file and a live repository before production use.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Tổng hợp số liệu từ JFR là quá trình chuyển chuỗi `RecordedEvent` thành các phép đo có định nghĩa rõ ràng**, không phải chỉ đọc kích thước tệp hoặc đếm số dòng log.
+**Aggregating JFR metrics is the process of turning a stream of `RecordedEvent`s into well-defined measurements**, not merely reading file sizes or counting log lines.
 
-- **`EventStream.openFile(Path)`** phù hợp cho tệp `.jfr` offline.
-- **`EventStream.openRepository()`** hoặc **`openRepository(Path)`** phù hợp để xem JFR disk repository trong lúc dữ liệu được flush.
-- **`onEvent(name, callback)`** cho phép lọc event type và cập nhật trực tiếp counters/sums/groups.
-- **`RecordingFile`** là lựa chọn tốt nếu chỉ cần đọc tuần tự file; `readAllEvents` chỉ phù hợp recording nhỏ.
-- **`jfr summary`** đếm events và dung lượng event records; muốn tổng hợp các trường nghiệp vụ phải đọc **field values**.
-- **Repository là nguồn sống**; muốn số liệu đủ và đúng cửa sổ cần hiểu flush, start/end time, retention và close semantics.
-- **JFR không tự bảo đảm đếm tuyệt đối** đối với mọi event type; threshold/sampling, recording config và lifecycle ảnh hưởng độ bao phủ.
-- **Ví dụ thực hành đã kiểm chứng** trên JDK hiện đại với mã `--release 17`: cùng năm custom events tạo ra kết quả identical khi tổng hợp từ file, repository hiện tại và repository chỉ định.
-- **Bảo mật và nguồn tin cậy** phải được xem là một phần thiết kế, vì JFR có thể chứa dữ liệu nhạy cảm.
+- **`EventStream.openFile(Path)`** suits offline `.jfr` files.
+- **`EventStream.openRepository()`** or **`openRepository(Path)`** suits monitoring a JFR disk repository as data flushes.
+- **`onEvent(name, callback)`** filters by event type and updates counters, sums, and groups directly.
+- **`RecordingFile`** is great for simple sequential file reading; `readAllEvents` is only for small recordings.
+- **`jfr summary`** counts event records and encoded record sizes; summing business metrics requires reading **field values**.
+- **Repositories are live sources**; accurate windowed reports require understanding flushing, start/end times, retention, and close semantics.
+- **JFR does not guarantee exhaustive counting** for every event type; thresholds, sampling, recording config, and lifecycles determine coverage.
+- **The hands-on demo is verified** on a modern JDK targeting `--release 17`: the exact same five custom events yield identical totals whether aggregated from a file, the current repository, or a path-specified repository.
+- **Security and trusted sources** must be built into the design, as JFR can contain sensitive information.
 
-**Nguồn tài liệu chính thức, còn áp dụng:**
+**Current official documentation:**
 - [Oracle JDK 25 — EventStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `openRepository`, `onEvent`, `onFlush`, `setStartTime`, `setReuse`, `close`.
-- [Oracle JDK 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): tương thích với `--release 17`.
-- [Oracle JDK 25 — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): tạo, cấu hình, dump recording và `setToDisk`.
-- [Oracle JDK 25 — RecordedEvent](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): typed fields, duration và timestamp.
-- [Oracle JDK 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): xử lý offline và reading API.
-- [Oracle JDK 25 — jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`, `print`, `metadata`, `view` và `assemble`.
+- [Oracle JDK 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): compatibility with `--release 17`.
+- [Oracle JDK 25 — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): creating, configuring, dumping recordings, and `setToDisk`.
+- [Oracle JDK 25 — RecordedEvent](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): typed fields, duration, and timestamps.
+- [Oracle JDK 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): offline processing and reading API.
+- [Oracle JDK 25 — jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`, `print`, `metadata`, `view`, and `assemble`.
 - [Oracle JDK 21 — jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `JFR.start`/`JFR.dump`/`JFR.configure`.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): tính năng Java 14 và streaming events từ repository.
-- [OpenJDK Dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): recording settings và repository configuration.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): Java 14 feature and streaming events from repositories.
+- [OpenJDK Dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): recording settings and repository configuration.

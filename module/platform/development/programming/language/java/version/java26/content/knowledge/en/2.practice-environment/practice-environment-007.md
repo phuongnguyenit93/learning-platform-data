@@ -1,41 +1,41 @@
-# Tổ chức ví dụ, tài nguyên, dữ liệu mẫu và lệnh chạy
+# Organizing Examples, Resources, Sample Data, and Run Commands
 
-Một bài thực hành Java chỉ thật sự hữu ích khi người học có thể mở dự án, hiểu ví dụ cần gì, chạy bằng đúng JDK và nhận được kết quả có thể kiểm tra. Nếu chương trình phụ thuộc vào đường dẫn riêng trên máy tác giả, dữ liệu không được cung cấp hoặc cấu hình IDE không được ghi lại, người học rất dễ gặp lỗi môi trường thay vì học được nội dung Java.
+A Java hands-on lesson is truly useful only when learners can open the project, understand what the example needs, run it with the right JDK, and obtain verifiable results. If a program depends on private paths on the author's machine, missing data, or undocumented IDE settings, learners are far more likely to hit environment errors instead of learning the Java topic.
 
-Với module Java 26, các ví dụ còn có thể sử dụng tính năng chính thức, preview feature hoặc incubator API. Vì vậy, mỗi ví dụ cần ghi rõ phiên bản JDK, trạng thái tính năng, module và cờ chạy bắt buộc. Cấu trúc dự án tốt giúp ví dụ có thể được chạy lại, kiểm thử và nâng cấp khi JDK thay đổi.
+In the Java 26 module, examples may also use final features, preview features, or incubator APIs. Therefore, each example should state its JDK version, feature status, modules, and required runtime flags. Good project structure ensures examples can be re-run, tested, and upgraded when the JDK changes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tổ chức mã nguồn, tài nguyên ứng dụng, dữ liệu mẫu và dữ liệu kiểm thử theo quy ước Java hiện hành.
-- Chọn cách đọc tài nguyên phù hợp khi dữ liệu nằm trên classpath hoặc do người dùng cung cấp qua đường dẫn.
-- Chuẩn bị dữ liệu mẫu nhỏ, an toàn và có kết quả xác định để người khác chạy lại được.
-- Ghi lại JDK, trạng thái preview/incubator, dependency và lệnh chạy của từng ví dụ.
-- Dùng Maven Wrapper hoặc Gradle Wrapper để các lệnh build và test nhất quán giữa máy cá nhân và CI.
+- Organize source code, application resources, sample data, and test data according to current Java conventions.
+- Choose the appropriate way to read resources whether data resides on the classpath or is supplied by the user via a path.
+- Prepare small, safe, deterministic sample data so others can reproduce runs.
+- Document each example's JDK, preview/incubator status, dependencies, and run commands.
+- Use Maven Wrapper or Gradle Wrapper so build and test commands remain consistent between local machines and CI.
 
-## 1. Nguyên tắc tổ chức một bộ ví dụ
+## 1. Principles for Organizing a Set of Examples
 
-Mỗi ví dụ nên trả lời được năm câu hỏi trước khi người học chạy:
+Every example should answer five questions before the learner runs it:
 
-1. **Ví dụ minh họa điều gì?** Nêu mục tiêu ngắn gọn, đầu vào, đầu ra và phần mã nguồn cần đọc.
-2. **Cần môi trường nào?** Ghi phiên bản JDK tối thiểu, JDK dùng để biên dịch, phiên bản build tool và dependency cần thiết.
-3. **Tính năng Java đang ở trạng thái nào?** Phân biệt API chính thức với preview feature và incubator API; ghi cờ hoặc module bắt buộc nếu có.
-4. **Dữ liệu lấy ở đâu?** Chỉ rõ tài nguyên được đóng gói trong ứng dụng, fixture dùng cho test hay file bên ngoài do người chạy truyền vào.
-5. **Chạy và xác nhận kết quả thế nào?** Cung cấp lệnh có thể sao chép, kết quả mong đợi và cách chạy test.
+1. **What does the example demonstrate?** State a concise goal, inputs, outputs, and the source files to read.
+2. **What environment is needed?** List the minimum JDK version, compilation JDK, build tool version, and required dependencies.
+3. **What is the Java feature status?** Distinguish final APIs from preview features and incubator APIs; list required flags or modules if any.
+4. **Where does the data come from?** Specify whether it is a bundled application resource, a test fixture, or an external file supplied by the user.
+5. **How do you run and verify the output?** Provide copyable commands, expected output, and how to run tests.
 
-Nên giữ ví dụ nhỏ, tập trung vào một mục tiêu kỹ thuật. Nếu một ví dụ cần dịch vụ ngoài, credential, dữ liệu lớn hoặc cấu hình phức tạp, hãy tách phần chuẩn bị môi trường thành hướng dẫn riêng và cung cấp một đường chạy mẫu cục bộ khi có thể. Không yêu cầu người học sửa mã nguồn chỉ để thay đường dẫn trên máy tác giả.
+Keep examples small and focused on a single technical goal. If an example requires an external service, credentials, large datasets, or complex setup, separate environment preparation into its own guide and provide a local sample run path where possible. Never require learners to edit source code just to replace hardcoded paths from the author's machine.
 
-## 2. Cấu trúc mã nguồn và tài nguyên
+## 2. Source Code and Resource Layout
 
-Maven và Gradle đều hỗ trợ quy ước thư mục Java phổ biến. Một dự án thực hành đơn giản có thể dùng cấu trúc sau:
+Both Maven and Gradle support standard Java directory conventions. A simple practice project can use the following layout:
 
 ```text
 java26-practice/
 ├── README.md
 ├── .gitignore
-├── pom.xml                 # hoặc build.gradle.kts và settings.gradle.kts
-├── mvnw                    # Maven Wrapper, nếu dùng Maven
+├── pom.xml                 # or build.gradle.kts and settings.gradle.kts
+├── mvnw                    # Maven Wrapper, if using Maven
 ├── mvnw.cmd
 ├── .mvn/wrapper/
 └── src/
@@ -55,31 +55,31 @@ java26-practice/
             └── fixtures/orders-invalid.csv
 ```
 
-Các quy ước chính:
+Key conventions:
 
-- `src/main/java` chứa mã nguồn ứng dụng. Tên package phải khớp với cấu trúc thư mục bên dưới thư mục này.
-- `src/main/resources` chứa tài nguyên được đóng gói cùng ứng dụng, chẳng hạn file cấu hình mặc định, JSON hoặc dữ liệu nhỏ dùng để minh họa.
-- `src/test/java` chứa kiểm thử tự động.
-- `src/test/resources` chứa fixture chỉ phục vụ kiểm thử; chúng không được đóng gói như tài nguyên ứng dụng thông thường.
-- `target/` của Maven và `build/` của Gradle là thư mục đầu ra build. Không đặt dữ liệu nguồn hoặc chỉnh sửa thủ công trong các thư mục này.
+- `src/main/java` contains application source code. Package names must match the directory hierarchy beneath this folder.
+- `src/main/resources` contains resources packaged with the application, such as default configuration files, JSON, or small illustrative data files.
+- `src/test/java` contains automated tests.
+- `src/test/resources` contains fixtures used only for testing; they are not packaged as regular application resources.
+- Maven's `target/` and Gradle's `build/` are build output directories. Do not place source data or make manual edits inside these directories.
 
-Nếu dùng một build project cho nhiều ví dụ, đặt mỗi ví dụ trong package riêng, có class chạy riêng và tên dễ nhận biết. Khi các ví dụ cần dependency, cờ preview hoặc module khác nhau, cân nhắc tách thành subproject để cấu hình của ví dụ này không ảnh hưởng ví dụ khác. Một ví dụ dùng incubator API không nên khiến mọi ví dụ cơ bản đều phải thêm module đó khi biên dịch hoặc chạy.
+If using one build project for multiple examples, place each example in its own package with its own runnable class and an easily recognizable name. When examples require different dependencies, preview flags, or modules, consider splitting them into subprojects so one example's configuration does not affect another. An example using an incubator API should not force every basic example to add that module when compiling or running.
 
-## 3. Phân loại tài nguyên và dữ liệu mẫu
+## 3. Categorizing Resources and Sample Data
 
-Không phải file nào cũng nên đặt cùng một chỗ. Hãy chọn vị trí theo vòng đời của dữ liệu:
+Not every file belongs in the same location. Choose the location based on the data's lifecycle:
 
-| Loại dữ liệu | Vị trí phù hợp | Cách sử dụng |
+| Data Category | Appropriate Location | Usage |
 |---|---|---|
-| Tài nguyên mặc định được phân phối cùng ứng dụng | `src/main/resources` | Đọc từ classpath; dữ liệu thường chỉ đọc |
-| Fixture kiểm thử | `src/test/resources` | Test nạp trực tiếp để kiểm tra trường hợp hợp lệ và lỗi |
-| File đầu vào do người chạy chọn | Đường dẫn truyền qua tham số dòng lệnh hoặc cấu hình | Dùng `Path` và `Files`; kiểm tra đường dẫn và lỗi đọc file |
-| File đầu ra được tạo khi chạy | Thư mục đầu ra được cấu hình hoặc thư mục tạm | Không ghi đè tài nguyên trong classpath hoặc mã nguồn |
-| Dữ liệu lớn hoặc có nguồn cấp riêng | Kho lưu trữ được tài liệu hóa hoặc bước chuẩn bị dữ liệu riêng | Ghi nguồn, giấy phép, phiên bản và cách xác minh tính toàn vẹn |
+| Default resources distributed with the application | `src/main/resources` | Read from the classpath; typically read-only data |
+| Test fixtures | `src/test/resources` | Loaded directly by tests to verify valid and error cases |
+| Input files chosen by the user | Path passed via command-line argument or configuration | Use `Path` and `Files`; validate paths and file read errors |
+| Output files generated at runtime | Configured output directory or temporary directory | Never overwrite classpath resources or source files |
+| Large or externally sourced datasets | Documented storage location or separate data-prep step | Record source, license, version, and integrity verification steps |
 
-Tài nguyên trong `src/main/resources` thường được đóng gói vào JAR. Khi ứng dụng chạy từ JAR, tài nguyên có thể không còn là một file độc lập trên hệ thống file. Vì thế, không nên tạo `File` hoặc `Path` bằng cách ghép đường dẫn tới `src/main/resources`. Hãy đọc tài nguyên qua classpath.
+Resources in `src/main/resources` are typically packaged into the JAR. When the application runs from a JAR, a resource may no longer exist as an independent file on the filesystem. Therefore, do not construct a `File` or `Path` by concatenating paths to `src/main/resources`. Read resources via the classpath instead.
 
-Ví dụ đọc một file CSV nhỏ được đóng gói trong ứng dụng:
+Example reading a small CSV file bundled with the application:
 
 ```java
 import java.io.BufferedReader;
@@ -106,9 +106,9 @@ public class OrdersExample {
 }
 ```
 
-Dấu `/` ở đầu đường dẫn chỉ vị trí từ gốc classpath. Nếu bỏ dấu `/`, `Class.getResourceAsStream` sẽ diễn giải đường dẫn tương đối với package của class. Nên dùng đường dẫn tuyệt đối từ classpath trong ví dụ nhập môn để tránh nhầm lẫn. Luôn kiểm tra trường hợp tài nguyên không tồn tại và đóng stream bằng try-with-resources.
+The leading `/` in the path denotes a location from the classpath root. If you omit `/`, `Class.getResourceAsStream` interprets the path relative to the class's package. Prefer absolute classpath paths in introductory examples to avoid confusion. Always check for missing resources (`null`) and close streams with try-with-resources.
 
-Nếu file do người chạy cung cấp, hãy dùng `Path` và `Files` thay vì giả định file nằm trong thư mục làm việc hiện tại:
+If the file is supplied by the user, use `Path` and `Files` rather than assuming the file resides in the current working directory:
 
 ```java
 import java.io.BufferedReader;
@@ -137,27 +137,27 @@ public class ExternalFileExample {
 }
 ```
 
-Đây là ví dụ đọc file do người dùng chỉ định. Với ứng dụng xử lý dữ liệu không tin cậy, cần bổ sung giới hạn kích thước, xác thực định dạng và chính sách thư mục được phép truy cập phù hợp với bài toán. Không đưa đường dẫn tuyệt đối của máy tác giả vào mã nguồn hoặc tài liệu.
+This is an example of reading a user-specified file. For applications processing untrusted data, add size limits, format validation, and allowed-directory policies appropriate to the use case. Never put absolute paths from the author's machine into source code or documentation.
 
-## 4. Thiết kế dữ liệu mẫu có thể chạy lại
+## 4. Designing Reproducible Sample Data
 
-Dữ liệu mẫu tốt giúp người học tập trung vào API đang học. Hãy dùng dữ liệu tổng hợp hoặc dữ liệu công khai có giấy phép rõ ràng; không đưa dữ liệu khách hàng, thông tin cá nhân, token, mật khẩu hay bản sao dữ liệu nội bộ vào repository.
+Good sample data lets learners focus on the API being studied. Use synthetic data or public data with a clear license; never commit customer data, personal information, tokens, passwords, or copies of internal datasets to the repository.
 
-Với CSV, JSON hoặc file văn bản, tài liệu của ví dụ nên mô tả:
+For CSV, JSON, or text files, the example documentation should describe:
 
-- Encoding, ưu tiên UTF-8 và chỉ rõ nếu có BOM.
-- Tên trường, kiểu dữ liệu, đơn vị đo, định dạng ngày giờ và quy tắc giá trị rỗng.
-- Dấu phân tách, quy tắc escape và việc file có dòng tiêu đề hay không.
-- Số dòng mẫu và kết quả mong đợi để người học đối chiếu.
-- Nguồn dữ liệu, giấy phép và phiên bản nếu không phải dữ liệu tự tạo.
+- Encoding, preferring UTF-8 and explicitly noting if a BOM is present.
+- Field names, data types, units of measurement, date/time formats, and empty-value rules.
+- Delimiters, escaping rules, and whether the file has a header row.
+- Sample row count and expected results for learners to cross-check.
+- Data source, license, and version if not self-generated.
 
-Giữ fixture nhỏ để người học dễ đọc và test chạy nhanh. Nên có dữ liệu cho trường hợp bình thường, dữ liệu rỗng, thiếu trường, sai định dạng và giá trị biên. Đừng phụ thuộc vào thứ tự file hệ thống trả về hoặc thứ tự phần tử không được API cam kết. Nếu ví dụ dùng số ngẫu nhiên, cố định seed trong bài thực hành để kết quả có thể lặp lại. Nếu dùng ngày giờ, locale hoặc múi giờ, khai báo rõ giá trị được dùng thay vì dựa vào thiết lập máy.
+Keep fixtures small so learners can read them easily and tests run fast. Include data for normal cases, empty input, missing fields, malformed input, and boundary values. Do not rely on filesystem iteration order or element ordering not guaranteed by the API. If an example uses random numbers, fix the seed in the exercise so results are repeatable. If using dates, times, locales, or time zones, declare the exact values used rather than relying on host machine settings.
 
-Phân biệt dữ liệu mẫu đóng gói với file đầu vào có thể thay đổi. Tài nguyên classpath nên được coi là chỉ đọc. Nếu ví dụ cần ghi kết quả, hãy ghi vào thư mục do người dùng chỉ định hoặc thư mục tạm; không sửa file trong `src/main/resources` hay `src/test/resources`.
+Distinguish bundled sample data from mutable input files. Classpath resources should be treated as read-only. If an example needs to write output, write to a user-specified directory or temporary directory; never modify files in `src/main/resources` or `src/test/resources`.
 
-## 5. Tổ chức kiểm thử và đầu ra
+## 5. Organizing Tests and Outputs
 
-Test nên chạy độc lập, không cần gọi mạng hoặc phụ thuộc vào file có sẵn trên máy phát triển. Đặt fixture vào `src/test/resources`, rồi nạp qua classpath tương tự tài nguyên ứng dụng. Với test cần tạo file, dùng thư mục tạm do framework kiểm thử cấp, ví dụ JUnit Jupiter `@TempDir`:
+Tests should run independently without making network calls or relying on files pre-existing on the developer's machine. Place fixtures in `src/test/resources` and load them via the classpath just like application resources. For tests that need to create files, use a temporary directory provided by the test framework, such as JUnit Jupiter's `@TempDir`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -185,38 +185,38 @@ class OutputFileTest {
 }
 ```
 
-Không để test ghi vào một file cố định bên trong repository; điều đó dễ gây lỗi khi chạy song song hoặc khi test trước để lại dữ liệu. Với kết quả văn bản cần so sánh, lưu expected output nhỏ và ổn định trong fixture, hoặc kiểm tra các thuộc tính quan trọng thay vì so sánh dữ liệu biến động như timestamp hay thứ tự không xác định.
+Never let tests write to a fixed file path inside the repository; doing so easily causes failures during parallel runs or when a prior run leaves behind leftover data. When comparing text output, store small, stable expected outputs in fixtures, or assert key properties rather than comparing volatile values such as timestamps or nondeterministic ordering.
 
-Nếu ví dụ cần gọi HTTP, database hoặc dịch vụ bên ngoài, hãy phân biệt test đơn vị với kiểm thử tích hợp. Test đơn vị nên dùng dữ liệu giả lập và chạy offline. Kiểm thử tích hợp cần ghi rõ dịch vụ, cấu hình, credential qua biến môi trường và cách khởi động. Không để test mặc định âm thầm gọi endpoint thật khi người học chỉ chạy lệnh test cơ bản.
+If an example needs to call HTTP endpoints, databases, or external services, separate unit tests from integration tests. Unit tests should use mocked data and run offline. Integration tests should document the required service, configuration, credentials via environment variables, and startup instructions. Do not let default tests silently call live endpoints when learners simply run the basic test command.
 
-## 6. Ghi metadata và lệnh chạy cho từng ví dụ
+## 6. Documenting Metadata and Run Commands for Each Example
 
-Ở thư mục gốc, `README.md` nên có bảng mục lục các ví dụ và lệnh chung để kiểm tra môi trường. Mỗi ví dụ phức tạp hơn một class đơn giản nên có README riêng với mẫu thông tin sau:
+At the repository root, `README.md` should provide a table of contents for the examples and common commands to verify the environment. Every example more complex than a single simple class should have its own README using the following template:
 
 ```text
-Tên: HTTP client - gửi yêu cầu GET
-Mục tiêu: minh họa gửi request và xử lý response
+Name: HTTP client - sending a GET request
+Goal: demonstrate sending a request and handling the response
 JDK: 26
 Release: 26
-Trạng thái API: API chính thức / preview / incubator (chọn đúng một)
-Preview: không; nếu có, ghi --enable-preview và JDK cần dùng
-Module: không; nếu có, ghi module cần thêm
-Dependency: liệt kê thư viện và phiên bản
-Dữ liệu: src/main/resources/data/request.json
-Lệnh chạy: ./gradlew runHttpExample
-Kết quả mong đợi: HTTP status và nội dung phản hồi mẫu
-Giới hạn: ghi rõ nếu cần mạng hoặc endpoint thử nghiệm
+API Status: Final API / preview / incubator (pick one)
+Preview: none; if yes, note --enable-preview and required JDK
+Module: none; if yes, note required module
+Dependency: list libraries and versions
+Data: src/main/resources/data/request.json
+Run command: ./gradlew runHttpExample
+Expected output: HTTP status and sample response body
+Limitations: note clearly if network access or a test endpoint is required
 ```
 
-Với ví dụ sử dụng preview feature của Java 26, ghi rõ cả bước biên dịch lẫn bước chạy đều cần cấu hình preview và dùng đúng JDK 26. Preview của một phiên bản không phải cam kết tương thích với phiên bản kế tiếp. Với incubator API như Vector API, ghi rõ module cần thiết, ví dụ `jdk.incubator.vector`, và cảnh báo trạng thái incubator của API. Hãy tách các ví dụ này khỏi cấu hình mặc định nếu việc bật cờ hoặc module sẽ ảnh hưởng đến những bài học khác.
+For examples using Java 26 preview features, note clearly that both compilation and execution require preview configuration and JDK 26 itself. A release's preview feature carries no compatibility guarantee with the next release. For incubator APIs like the Vector API, specify the required module, e.g., `jdk.incubator.vector`, and warn about the API's incubator status. Isolate these examples from the default configuration if enabling flags or modules would affect other lessons.
 
-Không ghi chung chung "chạy bằng Java mới nhất". Người học cần biết chính xác JDK nào được hỗ trợ và build tool nào được dùng. Khi cập nhật JDK, dependency hoặc trạng thái tính năng, phải cập nhật README và lệnh chạy cùng lúc.
+Never write vague instructions such as "run with the latest Java." Learners need to know the exact supported JDK and build tool in use. Whenever updating the JDK, dependencies, or feature status, update the README and run commands at the same time.
 
-## 7. Dùng Wrapper để lệnh chạy nhất quán
+## 7. Using Wrappers for Consistent Run Commands
 
-Wrapper giúp dự án cố định phiên bản build tool và cho phép người khác chạy build mà không phải cài Maven hoặc Gradle toàn hệ thống. Commit các file wrapper vào repository; không đưa chúng vào `.gitignore` hoặc yêu cầu người học tự chọn một phiên bản build tool bất kỳ.
+Wrappers pin the project's build tool version and allow others to run builds without installing Maven or Gradle globally. Commit the wrapper files to the repository; do not add them to `.gitignore` or ask learners to pick an arbitrary build tool version.
 
-Với Maven Wrapper trên Windows:
+With Maven Wrapper on Windows:
 
 ```powershell
 java --version
@@ -226,7 +226,7 @@ javac --version
 .\mvnw.cmd package
 ```
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
 java --version
@@ -236,7 +236,7 @@ javac --version
 ./mvnw package
 ```
 
-Với Gradle Wrapper trên Windows:
+With Gradle Wrapper on Windows:
 
 ```powershell
 java --version
@@ -245,7 +245,7 @@ javac --version
 .\gradlew.bat clean test
 ```
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
 java --version
@@ -254,7 +254,7 @@ javac --version
 ./gradlew clean test
 ```
 
-Các lệnh `test` kiểm tra mã nguồn và test theo cấu hình dự án. Để chạy một ví dụ bằng Gradle, có thể khai báo task `JavaExec` riêng để chọn class chính và runtime classpath:
+The `test` commands verify source code and tests according to the project configuration. To run a specific example with Gradle, you can register a dedicated `JavaExec` task selecting the main class and runtime classpath:
 
 ```kotlin
 tasks.register<JavaExec>("runHttpExample") {
@@ -265,61 +265,61 @@ tasks.register<JavaExec>("runHttpExample") {
 }
 ```
 
-Sau đó chạy `./gradlew runHttpExample` trên macOS/Linux hoặc `.\gradlew.bat runHttpExample` trên Windows. Runtime classpath do Gradle cung cấp bao gồm class đã biên dịch, tài nguyên và dependency runtime. Nếu ví dụ cần tham số, truyền bằng `--args="..."` và ghi rõ cú pháp tham số trong README.
+Then run `./gradlew runHttpExample` on macOS/Linux or `.\gradlew.bat runHttpExample` on Windows. The runtime classpath provided by Gradle includes compiled classes, resources, and runtime dependencies. If the example takes arguments, pass them via `--args="..."` and document the argument syntax in the README.
 
-Với Maven, có thể cấu hình một plugin chạy class chính và cố định phiên bản plugin trong `pom.xml`; sau đó ghi lệnh `mvnw` tương ứng vào README. Không dùng lệnh `java -cp target/classes ...` như hướng dẫn chung cho ứng dụng có dependency, vì classpath đó không bao gồm thư viện runtime. Lệnh này chỉ phù hợp với ví dụ độc lập không có dependency ngoài và đã chỉ rõ cách đưa tài nguyên vào classpath.
+With Maven, you can configure a plugin to run the main class and pin the plugin version in `pom.xml`, then document the corresponding `mvnw` command in the README. Do not use `java -cp target/classes ...` as a general instruction for applications that have dependencies, because that classpath omits runtime libraries. That command is appropriate only for standalone examples with no external dependencies where placing resources on the classpath is clearly specified.
 
-Wrapper cố định phiên bản Maven hoặc Gradle, nhưng không tự bảo đảm JDK đúng. Hãy khai báo Java toolchain trong build script khi cần cố định JDK biên dịch; đồng thời kiểm tra phiên bản build tool có hỗ trợ JDK 26 theo ma trận tương thích chính thức. Việc chọn JDK chạy Gradle/Maven và việc chọn toolchain biên dịch là hai cấu hình cần được xác minh riêng.
+A Wrapper pins the Maven or Gradle version, but does not guarantee the right JDK. Declare a Java toolchain in the build script when you need to pin the compilation JDK, and verify against the official compatibility matrix that the build tool version supports JDK 26. Selecting the JDK that runs Gradle/Maven and selecting the compilation toolchain are two separate configurations that must be verified independently.
 
-## 8. Quản lý cấu hình, bí mật và file sinh ra
+## 8. Managing Configuration, Secrets, and Generated Files
 
-Chỉ đưa cấu hình mặc định không nhạy cảm vào `src/main/resources`. Với thông tin phụ thuộc môi trường như endpoint, token hoặc mật khẩu, đọc từ biến môi trường hoặc cơ chế quản lý bí mật của môi trường triển khai. Có thể cung cấp `.env.example` với tên biến và giá trị giả, nhưng không commit file `.env` chứa bí mật thật.
+Place only non-sensitive default configurations inside `src/main/resources`. For environment-dependent values such as endpoints, tokens, or passwords, read from environment variables or the deployment environment's secret manager. You may provide a `.env.example` with variable names and dummy values, but never commit a `.env` file containing real secrets.
 
-`.gitignore` cần loại các đầu ra có thể tái tạo như `target/`, `build/`, `out/`, file `.class`, log và file tạm. Giữ lại mã nguồn, fixture, wrapper, cấu hình build và tài liệu cần để tái tạo kết quả. Không bỏ qua toàn bộ thư mục `src` hoặc các file wrapper.
+`.gitignore` should exclude regenerable outputs such as `target/`, `build/`, `out/`, `.class` files, logs, and temporary files. Retain source code, fixtures, wrappers, build configuration, and documentation needed to reproduce results. Never ignore the entire `src` directory or wrapper files.
 
-Nếu ví dụ tải dữ liệu từ mạng, ghi URL nguồn, phiên bản dữ liệu, cách tải và cách kiểm tra checksum nếu có. Không khiến bài học cơ bản phụ thuộc vào một URL không ổn định hoặc một dịch vụ có thể ngừng hoạt động. Khi phù hợp, lưu một fixture nhỏ đã được cấp phép để người học vẫn có thể chạy phần xử lý dữ liệu offline.
+If an example downloads data from the network, record the source URL, data version, download method, and checksum verification steps if available. Avoid making basic lessons depend on an unstable URL or a service that might go offline. When appropriate, store a small licensed fixture so learners can still run the data processing portion offline.
 
-## 9. Checklist trước khi chia sẻ một ví dụ
+## 9. Checklist Before Sharing an Example
 
-- [ ] README mô tả mục tiêu, JDK, trạng thái API, dependency và lệnh chạy.
-- [ ] Mã nguồn nằm trong package rõ ràng; tài nguyên và fixture ở đúng source set.
-- [ ] Không có đường dẫn tuyệt đối, credential hoặc dữ liệu cá nhân trong repository.
-- [ ] Encoding, schema và kết quả mong đợi của dữ liệu mẫu đã được mô tả.
-- [ ] Tài nguyên classpath được đọc bằng API classpath; file bên ngoài được đọc bằng `Path`/`Files`.
-- [ ] File sinh ra nằm trong thư mục đầu ra hoặc thư mục tạm, không ghi vào source tree.
-- [ ] Test có thể chạy lặp lại và không cần mạng nếu đó không phải mục tiêu của bài.
-- [ ] Wrapper và phiên bản plugin/build tool được cố định; JDK toolchain được ghi rõ.
-- [ ] Preview feature hoặc incubator module được cô lập và có lệnh biên dịch/chạy tương ứng.
-- [ ] Các lệnh trong README đã được kiểm tra trên hệ điều hành được tuyên bố hỗ trợ.
+- [ ] README describes the goal, JDK, API status, dependencies, and run commands.
+- [ ] Source code sits in clear packages; resources and fixtures are in the appropriate source sets.
+- [ ] No absolute paths, credentials, or personal data exist in the repository.
+- [ ] Encoding, schema, and expected results of sample data are documented.
+- [ ] Classpath resources are read with classpath APIs; external files are read with `Path`/`Files`.
+- [ ] Generated files go into an output or temporary directory, never overwriting the source tree.
+- [ ] Tests are repeatable and do not require network access unless that is the goal of the exercise.
+- [ ] Wrapper and plugin/build tool versions are pinned; JDK toolchain is clearly documented.
+- [ ] Preview features or incubator modules are isolated and have matching compile/run commands.
+- [ ] Commands in the README have been verified on the declared supported operating systems.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Bạn cần chuẩn bị một ví dụ Java 26 đọc danh sách đơn hàng từ CSV, in tổng số đơn và ghi kết quả ra file. Một bài học khác trong cùng repository minh họa HTTP Client; một ví dụ thử nghiệm khác dùng preview feature.
+You need to prepare a Java 26 example that reads a list of orders from CSV, prints the total order count, and writes the result to a file. Another lesson in the same repository demonstrates the HTTP Client; another experimental example uses a preview feature.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo cấu trúc thư mục tách mã nguồn, tài nguyên ứng dụng, test và fixture kiểm thử.
-2. Đặt một CSV nhỏ với dữ liệu tổng hợp trong `src/main/resources/data/` và mô tả schema, encoding, đơn vị tiền tệ.
-3. Đọc CSV từ classpath bằng `getResourceAsStream`; không tham chiếu trực tiếp tới `src/main/resources`.
-4. Ghi kết quả vào đường dẫn đầu ra do người chạy truyền vào hoặc thư mục tạm trong test.
-5. Viết test cho file hợp lệ và file sai định dạng; dùng fixture riêng trong `src/test/resources`.
-6. Viết README gồm JDK yêu cầu, trạng thái API, dependency, lệnh test và lệnh chạy trên Windows cùng macOS/Linux.
-7. Đề xuất cách cô lập ví dụ preview để bài CSV và HTTP Client không cần bật preview.
+1. Create a directory layout separating source code, application resources, tests, and test fixtures.
+2. Place a small synthetic CSV in `src/main/resources/data/` and document its schema, encoding, and currency unit.
+3. Read the CSV from the classpath using `getResourceAsStream`; do not reference `src/main/resources` directly.
+4. Write the output to a user-supplied output path or to a temporary directory in tests.
+5. Write tests for both valid and malformed files using dedicated fixtures in `src/test/resources`.
+6. Write a README covering required JDK, API status, dependencies, test commands, and run commands on both Windows and macOS/Linux.
+7. Propose how to isolate the preview example so the CSV and HTTP Client lessons do not need preview enabled.
 
-**Kết quả mong đợi:**
+**Expected Results:**
 
-- Tài nguyên CSV được nạp từ classpath nên chương trình vẫn đọc được khi đóng gói vào JAR.
-- Test dùng fixture riêng, chạy offline và không phụ thuộc file còn sót lại từ lần chạy trước.
-- File đầu ra không được ghi đè vào thư mục mã nguồn hoặc tài nguyên.
-- README cho phép người khác kiểm tra JDK và chạy lại ví dụ bằng wrapper.
-- Ví dụ preview có metadata và cấu hình riêng, dùng đúng JDK của preview; các ví dụ API chính thức không phải nhận thêm cờ preview.
+- The CSV resource is loaded from the classpath, so the program still reads it when packaged into a JAR.
+- Tests use dedicated fixtures, run offline, and do not depend on leftover files from prior runs.
+- Output files never overwrite source or resource directories.
+- The README enables others to verify the JDK and reproduce the example via the wrapper.
+- The preview example has separate metadata and configuration using the preview's exact JDK; final-API examples do not receive extra preview flags.
 
-## Tài liệu tham khảo
+## References
 
-- [Class — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): API lấy tài nguyên qua classpath.
-- [Files — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): API đọc và ghi file trên hệ thống file.
-- [Standard Directory Layout — Maven](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html): quy ước thư mục mã nguồn, tài nguyên và kiểm thử.
-- [The Application Plugin — Gradle](https://docs.gradle.org/current/userguide/application_plugin.html) và [Java Plugin — Gradle](https://docs.gradle.org/current/userguide/java_plugin.html): source set, runtime classpath và task chạy ứng dụng Java.
-- [Gradle Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): lựa chọn JDK dùng để biên dịch và kiểm thử.
-- [Maven Wrapper](https://maven.apache.org/wrapper/) và [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): cố định phiên bản build tool và chạy lệnh qua wrapper.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): tổ chức test, resource và thư mục tạm với JUnit Jupiter.
+- [Class — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): API for loading resources via the classpath.
+- [Files — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): API for reading and writing files on the filesystem.
+- [Standard Directory Layout — Maven](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html): directory conventions for source code, resources, and tests.
+- [The Application Plugin — Gradle](https://docs.gradle.org/current/userguide/application_plugin.html) and [Java Plugin — Gradle](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, runtime classpath, and tasks for running Java applications.
+- [Gradle Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting the JDK used for compiling and testing.
+- [Maven Wrapper](https://maven.apache.org/wrapper/) and [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning build tool versions and running commands via wrappers.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): organizing tests, resources, and temporary directories with JUnit Jupiter.

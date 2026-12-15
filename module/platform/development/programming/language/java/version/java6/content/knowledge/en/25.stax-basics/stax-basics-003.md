@@ -1,28 +1,28 @@
-# StAX cơ bản — Vòng lặp sự kiện start, text, end và kết thúc tài liệu
+# StAX Basics — Event Loop: Start, Text, End, and End of Document
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-**StAX (Streaming API for XML)** là API đọc XML kiểu **pull parser** trong Java SE: chương trình chủ động lấy từng sự kiện thay vì phải xây dựng toàn bộ cây DOM. StAX nằm trong module `java.xml` với package `javax.xml.stream` và vẫn được hỗ trợ trong **Java SE 26**. Việc package bắt đầu bằng `javax` không làm API này trở thành legacy.
+**StAX (Streaming API for XML)** is the **pull parser** XML reading API in Java SE: the program actively pulls each event instead of building the entire DOM tree. StAX resides in the `java.xml` module under package `javax.xml.stream` and continues to be supported in **Java SE 26**. Having the package start with `javax` does not make this API legacy.
 
-Bài học tập trung trực tiếp vào chu trình **mở tài liệu → mở phần tử → xử lý mảnh văn bản → đóng phần tử → kết thúc tài liệu**. Sau bài này, bạn sẽ làm được:
+This lesson focuses directly on the cycle **start document → start element → process text fragments → end element → end document**. After this lesson, you will be able to:
 
-1. Duyệt XML bằng `XMLEventReader.hasNext()` và `nextEvent()`, xử lý `START_DOCUMENT`, `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, `END_DOCUMENT`.
-2. Duyệt cùng tài liệu bằng `XMLStreamReader`, hiểu sự khác biệt của con trỏ ở **`START_DOCUMENT` ngay sau khi tạo**.
-3. Lấy `QName`/namespace, attribute và text từ **đúng loại sự kiện**.
-4. Tập hợp text bị chia thành nhiều fragments; không phụ thuộc vào số events, CDATA hay cấu hình coalescing.
-5. Xử lý các phần tử lồng nhau, tag rỗng và mixed content bằng một `Deque`/stack.
-6. Phân biệt **văn bản trực tiếp** của phần tử với toàn bộ văn bản của subtree.
-7. Dùng `nextTag()` và `getElementText()` đúng điều kiện, biết vì sao chúng không thay thế vòng lặp tổng quát.
-8. Hiểu `END_ELEMENT` của root **khác** `END_DOCUMENT`.
-9. Đóng reader cùng nguồn `Reader/InputStream`, kiểm soát lỗi `XMLStreamException`.
-10. Cấu hình XMLInputFactory chống xử lý DTD/external entities trái phép khi đầu vào không đáng tin; nhận biết giới hạn bảo mật theo provider.
-11. Biên dịch chương trình Java 17+ độc lập với **26 phép kiểm tra tự động** đã chạy thành công trên JDK 24.
+1. Traverse XML using `XMLEventReader.hasNext()` and `nextEvent()`, handling `START_DOCUMENT`, `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, and `END_DOCUMENT`.
+2. Traverse the same document using `XMLStreamReader`, understanding the difference of its cursor starting at **`START_DOCUMENT` immediately upon creation**.
+3. Retrieve `QName`/namespace, attributes, and text from the **appropriate event type**.
+4. Assemble text split into multiple fragments without depending on event count, CDATA, or coalescing configuration.
+5. Handle nested elements, empty tags, and mixed content using a `Deque`/stack.
+6. Distinguish an element's **direct text** from the full text of its subtree.
+7. Use `nextTag()` and `getElementText()` under the right conditions, understanding why they do not replace a general loop.
+8. Understand how the root's `END_ELEMENT` **differs** from `END_DOCUMENT`.
+9. Close the reader along with the `Reader`/`InputStream` source and handle `XMLStreamException` errors.
+10. Configure `XMLInputFactory` to block unauthorized DTD/external entity processing on untrusted input, and recognize provider-specific security limits.
+11. Compile a standalone Java 17+ program with **26 automated checks** verified to pass on JDK 24.
 
-**Special Note:** Chỉ sử dụng các API và kiến thức còn hiệu lực hiện nay, không khuyến nghị cách làm đã bị loại bỏ. Toàn bộ code chạy được được biên dịch với `javac --release 17`; mọi snippet phụ thuộc biến bên ngoài hoặc chỉ mang tính minh họa đều được ghi rõ.
+**Special Note:** Only currently supported APIs and practices are used; deprecated approaches are not recommended. All runnable code compiles with `javac --release 17`; every snippet depending on external variables or meant solely for illustration is explicitly marked.
 
-## 1. XML dưới góc nhìn một luồng sự kiện
+## 1. XML Viewed as an Event Stream
 
-Giả sử có tài liệu:
+Suppose you have the document:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,7 +32,7 @@ Giả sử có tài liệu:
 </catalog>
 ```
 
-Một luồng sự kiện điển hình:
+A typical event stream:
 
 ```text
 START_DOCUMENT
@@ -47,80 +47,80 @@ END_ELEMENT catalog
 END_DOCUMENT
 ```
 
-**Lưu ý:** Dòng ví dụ bỏ qua whitespace-only events do indentation. Nếu đọc XML thật, parser có thể báo các đoạn khoảng trắng giữa những tags. StAX cũng có thể báo COMMENT, PROCESSING_INSTRUCTION, CDATA, SPACE, DTD hoặc ENTITY_REFERENCE theo cấu hình và XML cụ thể.
+**Note:** The example above omits whitespace-only events from indentation. When reading real XML, the parser may report whitespace fragments between tags. StAX can also emit `COMMENT`, `PROCESSING_INSTRUCTION`, `CDATA`, `SPACE`, `DTD`, or `ENTITY_REFERENCE` depending on configuration and the specific XML.
 
-### Ba ranh giới khác nhau
+### Three Distinct Boundaries
 
-- `START_DOCUMENT`: sự kiện tài liệu bắt đầu, **không phải** tên của root element.
-- `END_ELEMENT catalog`: thẻ root đã đóng, nhưng chưa nhất thiết đã thấy terminal event.
-- `END_DOCUMENT`: sự kiện cuối của tài liệu khi parse đầy đủ và hợp lệ.
+- `START_DOCUMENT`: the document-start event, **not** the name of the root element.
+- `END_ELEMENT catalog`: the root tag has closed, yet the terminal event has not necessarily been observed yet.
+- `END_DOCUMENT`: the final event of the document when parsed completely and validly.
 
-Một ứng dụng muốn xác nhận toàn bộ nguồn XML well-formed nên tiếp tục duyệt đến `END_DOCUMENT`. Không chỉ dừng ở EOF vật lý mà bỏ qua `XMLStreamException`; XML bị cắt ở giữa thẻ không phải tài liệu hợp lệ.
+An application wanting to verify that the entire XML source is well-formed should keep reading through `END_DOCUMENT`. Do not simply stop at physical EOF and ignore `XMLStreamException`; XML truncated mid-tag is not a valid document.
 
-### Pull parsing và streaming
+### Pull Parsing and Streaming
 
-StAX cho phép xử lý từng bước, theo luồng. Nếu một file có hàng triệu phần tử, chương trình có thể emit record ngay tại END_ELEMENT rồi bỏ state cũ. Tuy nhiên, nếu tự lưu toàn bộ events hoặc nối tất cả text vào một StringBuilder không giới hạn, ứng dụng vẫn có thể tốn RAM tương ứng kích thước dữ liệu. Lợi ích streaming phụ thuộc **cách dùng**, không chỉ việc chọn StAX.
+StAX allows step-by-step streaming processing. If a file contains millions of elements, the program can emit a record immediately at `END_ELEMENT` and discard the old state. However, if you store all events yourself or append all text into an unbounded `StringBuilder`, the application can still consume RAM proportional to data size. Streaming benefits depend on **how you use it**, not merely on choosing StAX.
 
-## 2. Hai interface đọc StAX
+## 2. Two StAX Reading Interfaces
 
-| Đặc điểm | Event API | Cursor API |
+| Characteristic | Event API | Cursor API |
 | --- | --- | --- |
 | Interface | `XMLEventReader` | `XMLStreamReader` |
-| Tạo qua factory | `createXMLEventReader(...)` | `createXMLStreamReader(...)` |
-| Bước tiến | `nextEvent()` | `next()` |
-| Dữ liệu hiện tại | `XMLEvent` object trả về | Event hiện tại trong reader |
-| Xác định loại | `event.isStartElement()`, `getEventType()` | `cursor.getEventType()` |
-| Tên thẻ | `event.asStartElement().getName()` | `cursor.getName()` |
-| Văn bản | `event.asCharacters().getData()` | `cursor.getText()` |
-| Trạng thái đầu | Chưa lấy event | Đang ở `START_DOCUMENT` |
-| Đóng | `reader.close()` | `cursor.close()` |
-| Cách dùng | Dễ viết xử lý theo event objects | Ít object và thao tác trực tiếp lên cursor |
+| Created via factory | `createXMLEventReader(...)` | `createXMLStreamReader(...)` |
+| Advancing step | `nextEvent()` | `next()` |
+| Current data | Returned `XMLEvent` object | Current event inside the reader |
+| Type check | `event.isStartElement()`, `getEventType()` | `cursor.getEventType()` |
+| Tag name | `event.asStartElement().getName()` | `cursor.getName()` |
+| Text | `event.asCharacters().getData()` | `cursor.getText()` |
+| Initial state | No event pulled yet | Positioned at `START_DOCUMENT` |
+| Closing | `reader.close()` | `cursor.close()` |
+| Usage | Convenient for event-object logic | Fewer objects and direct cursor access |
 
-Cả hai là APIs chuẩn hiện hành, phù hợp các nhu cầu khác nhau. Không tự khẳng định Cursor API luôn nhanh hơn: performance phụ thuộc provider, XML input, cấu hình và cách phân bổ bộ nhớ.
+Both are current standard APIs suited to different needs. Do not automatically assert that the Cursor API is always faster: performance depends on the provider, XML input, configuration, and memory allocation pattern.
 
-## 3. Vòng lặp Event API chuẩn
+## 3. Standard Event API Loop
 
-Đây là **snippet trong một method** (cần tạo/đóng reader và xử lý exception):
+This is an **in-method snippet** (requiring reader creation/closing and exception handling):
 
 ```java
 while (events.hasNext()) {
     XMLEvent event = events.nextEvent();
 
     if (event.isStartDocument()) {
-        // Bắt đầu tài liệu.
+        // Start of document.
     } else if (event.isStartElement()) {
         StartElement element = event.asStartElement();
         System.out.println("START " + element.getName());
     } else if (event.isCharacters()) {
         Characters characters = event.asCharacters();
         String fragment = characters.getData();
-        // Ghép fragment vào phần tử đang mở.
+        // Append fragment to the currently open element.
     } else if (event.isEndElement()) {
         System.out.println("END " + event.asEndElement().getName());
     } else if (event.isEndDocument()) {
-        // Đã tiêu thụ terminal END_DOCUMENT.
+        // Consumed terminal END_DOCUMENT.
     }
 }
 ```
 
-### Các loại sự kiện trong vòng lặp
+### Event Types in the Loop
 
-- `XMLEvent.isStartDocument()`: sự kiện bắt đầu document.
-- `XMLEvent.isStartElement()`: mở phần tử; `asStartElement()` trả `StartElement`.
-- `XMLEvent.isCharacters()`: có character data; `asCharacters().getData()` trả **một fragment**.
-- `XMLEvent.isEndElement()`: đóng phần tử; `asEndElement()` trả `EndElement`.
+- `XMLEvent.isStartDocument()`: document start event.
+- `XMLEvent.isStartElement()`: element opening; `asStartElement()` returns `StartElement`.
+- `XMLEvent.isCharacters()`: character data present; `asCharacters().getData()` returns **one fragment**.
+- `XMLEvent.isEndElement()`: element closing; `asEndElement()` returns `EndElement`.
 - `XMLEvent.isEndDocument()`: terminal event.
-- Các types khác cần chính sách riêng, không được mặc định chuyển `event.toString()` thành text.
+- Other types require an explicit policy; do not convert `event.toString()` into text by default.
 
-**Không gọi `asStartElement` trên CHARACTERS** hoặc `asCharacters` trên START_ELEMENT: các method as-type chỉ hợp lệ khi event có type tương ứng. Kiểm tra helper `is...` trước.
+**Do not call `asStartElement` on `CHARACTERS`** or `asCharacters` on `START_ELEMENT`: `as...` conversion methods are valid only when the event has the matching type. Check the `is...` helper first.
 
-### `XMLEventReader.hasNext` và `nextEvent`
+### `XMLEventReader.hasNext` and `nextEvent`
 
-`hasNext()` hỏi còn parsing events không; `nextEvent()` lấy và tiêu thụ event tiếp theo. Nếu parser không thể xử lý XML, `XMLStreamException` có thể phát sinh khi tạo reader/đọc events. Đừng catch rồi đổi lỗi thành một document rỗng thành công.
+`hasNext()` asks whether more parsing events remain; `nextEvent()` retrieves and consumes the next event. If the parser cannot process the XML, `XMLStreamException` may be thrown when creating the reader or reading events. Never catch it and turn the failure into a successful empty document.
 
-## 4. START_ELEMENT: tên, namespace và attributes
+## 4. `START_ELEMENT`: Name, Namespace, and Attributes
 
-Giả sử XML:
+Suppose the XML is:
 
 ```xml
 <doc xmlns="urn:demo" version="2">
@@ -128,7 +128,7 @@ Giả sử XML:
 </doc>
 ```
 
-Khi đã xác nhận `event.isStartElement()`:
+Once `event.isStartElement()` is confirmed:
 
 ```java
 StartElement se = event.asStartElement();
@@ -140,108 +140,108 @@ Attribute id = se.getAttributeByName(new QName("id"));
 String value = id == null ? null : id.getValue();
 ```
 
-Snippet cần imports `javax.xml.namespace.QName` và `javax.xml.stream.events.Attribute`. `QName` giúp phân biệt hai tags có cùng local name nhưng khác namespace URI.
+The snippet requires imports for `javax.xml.namespace.QName` and `javax.xml.stream.events.Attribute`. `QName` helps distinguish two tags with the same local name but different namespace URIs.
 
-### Namespace mặc định và thuộc tính không prefix
+### Default Namespace and Unprefixed Attributes
 
-`<item>` ở trên nằm trong `urn:demo` nhờ default namespace. Nhưng `id` không có prefix **không tự động thuộc default namespace**. Vì vậy `new QName("id")` là cách lấy unprefixed attribute.
+`<item>` above belongs to `urn:demo` due to the default namespace. However, `id` without a prefix **does not automatically belong to the default namespace**. Therefore `new QName("id")` is how you retrieve an unprefixed attribute.
 
-Đừng dùng chỉ `qname.getLocalPart()` để khóa dữ liệu nếu tài liệu có hai namespaces khác nhau cùng tag `item`.
+Do not rely solely on `qname.getLocalPart()` to key data if the document contains two different namespaces sharing the tag name `item`.
 
-### Attribute không nhất thiết là một event giữa START và TEXT
+### Attributes Are Not Necessarily Separate Events Between START and TEXT
 
-Trong luồng sự kiện khi đọc tài liệu XML thông thường, `StartElement` cung cấp các thuộc tính của thẻ. Không nên viết logic buộc mỗi attribute phải trở thành một event `ATTRIBUTE` riêng. Phần lớn code đọc XML lấy thuộc tính **ngay lúc gặp START_ELEMENT**.
+In the event stream when reading normal XML documents, `StartElement` supplies the tag's attributes. Do not write logic assuming every attribute must appear as its own `ATTRIBUTE` event. Most XML-reading code fetches attributes **right when encountering `START_ELEMENT`**.
 
-## 5. CHARACTERS, CDATA, entity và text fragments
+## 5. `CHARACTERS`, CDATA, Entities, and Text Fragments
 
-Với XML:
+With XML:
 
 ```xml
 <item>Xin <![CDATA[chào]]> &amp; bạn</item>
 ```
 
-Giá trị text có ý nghĩa là:
+The meaningful text value is:
 
 ```text
 Xin chào & bạn
 ```
 
-Parser có thể trả một hoặc nhiều `CHARACTERS` events tùy coalescing, CDATA, entity và buffer. **Không assert số lượng text chunks cụ thể.** Hãy nối dữ liệu theo phần tử đang được xử lý.
+The parser may return one or more `CHARACTERS` events depending on coalescing, CDATA, entities, and buffering. **Do not assert a specific count of text chunks.** Accumulate data per element currently being processed.
 
 ```java
 StringBuilder result = new StringBuilder();
-// Trong nhánh event.isCharacters():
+// Inside the event.isCharacters() branch:
 result.append(event.asCharacters().getData());
 ```
 
-Đây chỉ là một đoạn của state machine. Nếu có nhiều phần tử, một StringBuilder dùng cho toàn document dễ làm **trộn nội dung**; hãy đặt một builder theo current element frame hoặc field đang thu thập.
+This is just one piece of a state machine. With multiple elements, a single `StringBuilder` shared across the entire document easily **mixes contents together**; assign a builder per current element frame or field being collected.
 
-### Bật coalescing
+### Enabling Coalescing
 
 ```java
 factory.setProperty(XMLInputFactory.IS_COALESCING, true);
 ```
 
-Property này yêu cầu gộp các mảnh character data kề nhau. Nó không biến mixed content có child tags thành một event duy nhất và không bảo đảm mọi provider báo đúng một event text cho toàn bộ phần tử.
+This property requests merging adjacent character data fragments. It does not turn mixed content containing child tags into a single event, and does not guarantee every provider reports exactly one text event for an entire element.
 
-### CDATA vẫn là character data
+### CDATA Is Still Character Data
 
-CDATA giữ các dấu markup như ký tự literal trong một vùng text. Khi coalescing bật, ranh giới CDATA có thể không được bảo toàn như một event riêng. Nếu cần bảo toàn chính xác biểu diễn lexical XML, cần lựa chọn parser/serializer phù hợp thay vì chỉ xem text value.
+CDATA preserves markup characters literally within a text region. When coalescing is enabled, CDATA boundaries may not be preserved as separate events. If preserving the exact lexical XML representation is required, choose an appropriate parser/serializer rather than inspecting text values alone.
 
-### Entity thường được decode
+### Entities Are Normally Decoded
 
-`&amp;` trong XML text được đọc thành ký tự `&`, không phải chuỗi literal năm ký tự `&amp;`. Không bật phân giải external entities chỉ để xử lý `&amp;` và các predefined XML entities.
+`&amp;` in XML text is read as the `&` character, not the five-character literal `"&amp;"`. Do not enable external entity resolution merely to handle `&amp;` and predefined XML entities.
 
-### Whitespace có nghĩa
+### Meaningful Whitespace
 
-Không dùng `getData().trim()` trên từng fragment nếu text có thể chứa khoảng trắng có ý nghĩa. Ví dụ `<p>Xin <b>chào</b> bạn</p>`: khoảng trắng sau `Xin` và trước `bạn` là một phần của nội dung. Tùy nghiệp vụ, có thể bỏ indentation-only whitespace nhưng phải làm có điều kiện, không phá mixed content.
+Do not call `getData().trim()` on every fragment if text can contain significant whitespace. For example, `<p>Xin <b>chào</b> bạn</p>`: the spaces after `Xin` and before `bạn` are part of the content. Depending on business rules, indentation-only whitespace may be skipped conditionally, without corrupting mixed content.
 
-## 6. END_ELEMENT và stack khi XML lồng nhau
+## 6. `END_ELEMENT` and a Stack for Nested XML
 
-Dùng `Deque<Frame>` hoặc một stack để theo dõi cấu trúc:
+Use a `Deque<Frame>` or stack to track structure:
 
 ```text
 START doc       -> push doc
   START item    -> push item
-    TEXT "ABC"  -> append vào item
-  END item      -> pop item, hoàn tất item
+    TEXT "ABC"  -> append to item
+  END item      -> pop item, finalize item
 END doc         -> pop doc
-END_DOCUMENT    -> stack phải rỗng
+END_DOCUMENT    -> stack must be empty
 ```
 
-Khi END_ELEMENT:
+At `END_ELEMENT`:
 
 ```java
 QName closing = event.asEndElement().getName();
-// Pop frame, so sánh QName, lưu/emit record hoàn tất.
+// Pop frame, compare QName, save/emit completed record.
 ```
 
-Một `Frame` có thể chứa `QName`, `StringBuilder directText` và thông tin nghiệp vụ. Nếu đọc một danh sách items, khi item đóng có thể chuyển thành DTO/emit rồi bỏ frame. Đây là lợi thế của pull parsing.
+A `Frame` can hold `QName`, `StringBuilder directText`, and domain info. When reading a list of items, once an item closes you can convert it to a DTO/emit it and discard the frame. This is the key advantage of pull parsing.
 
-### Phần tử rỗng
+### Empty Elements
 
-`<empty/>` được báo thành **START_ELEMENT** và **END_ELEMENT**. Không nhất thiết xuất hiện một sự kiện `CHARACTERS ""` ở giữa; nếu muốn kết quả text rỗng, khởi tạo builder rỗng ở START rồi đọc nó ở END.
+`<empty/>` is reported as **`START_ELEMENT`** and **`END_ELEMENT`**. There will not necessarily be a `CHARACTERS ""` event in between; if you expect an empty text result, initialize an empty builder at START and read it at END.
 
-### Mixed content: direct text khác subtree text
+### Mixed Content: Direct Text vs. Subtree Text
 
-Với `<mixed>Trước <b>đậm</b> sau</mixed>`:
+With `<mixed>Trước <b>đậm</b> sau</mixed>`:
 
-- Direct text của `mixed` là `Trước  sau`.
-- Direct text của `b` là `đậm`.
-- Text của cả subtree theo thứ tự là `Trước đậm sau`.
+- Direct text of `mixed` is `Trước  sau`.
+- Direct text of `b` is `đậm`.
+- Text of the entire subtree in order is `Trước đậm sau`.
 
-Chương trình thực hành dùng **direct text của frame trên cùng**. Nếu muốn subtree text, cần cộng text descendants theo đúng thứ tự xuất hiện và định nghĩa rõ kết quả cần lấy. Không dùng một biến `currentTag` duy nhất vì thẻ con sẽ ghi đè trạng thái thẻ cha.
+The practice program tracks **direct text of the top frame**. If you want subtree text, accumulate descendant text in order of appearance and clearly define the desired output. Never use a single `currentTag` variable, because child tags will overwrite the parent tag's state.
 
-## 7. END_DOCUMENT và vòng lặp Cursor API
+## 7. `END_DOCUMENT` and the Cursor API Loop
 
-Khi dùng `XMLStreamReader`, ngay sau khi tạo reader, **current event** là `START_DOCUMENT`. Vì vậy vòng lặp nên đọc current event trước:
+When using `XMLStreamReader`, immediately after creating the reader, the **current event** is `START_DOCUMENT`. Therefore the loop should read the current event first:
 
 ```java
 while (true) {
     int kind = cursor.getEventType();
 
     if (kind == XMLStreamConstants.START_DOCUMENT) {
-        // Đầu tài liệu.
+        // Start of document.
     } else if (kind == XMLStreamConstants.START_ELEMENT) {
         QName name = cursor.getName();
     } else if (kind == XMLStreamConstants.CHARACTERS
@@ -251,7 +251,7 @@ while (true) {
     } else if (kind == XMLStreamConstants.END_ELEMENT) {
         QName name = cursor.getName();
     } else if (kind == XMLStreamConstants.END_DOCUMENT) {
-        // Kết thúc tài liệu.
+        // End of document.
     }
 
     if (!cursor.hasNext()) break;
@@ -259,87 +259,87 @@ while (true) {
 }
 ```
 
-Đây là snippet nằm trong method có `cursor` và exception handling. `getText()` không dùng tùy ý ở `START_ELEMENT` hay `END_DOCUMENT`; các getters của cursor có tập event states hợp lệ, được Javadoc mô tả. Gọi ở state sai có thể ném `IllegalStateException`.
+This is a snippet inside a method with `cursor` and exception handling. `getText()` cannot be called arbitrarily on `START_ELEMENT` or `END_DOCUMENT`; cursor getters have valid event states described in the Javadoc. Calling one in an invalid state may throw `IllegalStateException`.
 
-### Vì sao không bắt đầu bằng `cursor.next()`?
+### Why Not Start with `cursor.next()`?
 
-Vì `XMLStreamReader` **đã đứng ở START_DOCUMENT**. Gọi next trước khi xử lý current event sẽ bỏ qua START_DOCUMENT. Nếu ứng dụng cố tình không quan tâm, đó có thể là lựa chọn hợp lệ, nhưng đề bài yêu cầu quan sát cả vòng đời document nên xử lý nó.
+Because `XMLStreamReader` **is already positioned at `START_DOCUMENT`**. Calling `next` before processing the current event skips `START_DOCUMENT`. If an application intentionally ignores it, that may be a valid choice, but since this lesson observes the entire document lifecycle, we process it.
 
-### END_ELEMENT root và END_DOCUMENT
+### Root `END_ELEMENT` and `END_DOCUMENT`
 
-Đóng thẻ root chưa có nghĩa parser đã tiêu thụ tất cả input. Tùy tài liệu có thể còn comment/PI và terminal END_DOCUMENT. Với cursor sau khi `END_DOCUMENT`, `hasNext()` trả `false`. Không gọi `next()` vô điều kiện sau terminal state.
+Closing the root tag does not mean the parser has consumed all input. Depending on the document, trailing comments/PIs and the terminal `END_DOCUMENT` may follow. For the cursor after `END_DOCUMENT`, `hasNext()` returns `false`. Do not call `next()` unconditionally past the terminal state.
 
-### EOF không tương đương XML hợp lệ
+### EOF Is Not Equivalent to Valid XML
 
-Nếu input là `<root><child></root>` hoặc bị cắt dở, parser báo `XMLStreamException`. Đừng diễn giải việc input stream hết bytes là hoàn thành tài liệu có cấu trúc đúng.
+If the input is `<root><child></root>` or truncated mid-way, the parser reports `XMLStreamException`. Never interpret an input stream running out of bytes as completing a well-structured document.
 
-## 8. `nextTag()` và `getElementText()`
+## 8. `nextTag()` and `getElementText()`
 
-`nextTag()` thuận tiện khi XML chứa những elements ngăn cách bằng whitespace/comment/PI mà code chỉ muốn đến start/end tag. Nó **không phải** cách đọc mọi text trong mixed content.
+`nextTag()` is convenient when XML contains elements separated by whitespace/comments/PIs and code only wants to advance to start/end tags. It is **not** a way to read all text in mixed content.
 
 ```java
 int type = cursor.nextTag();
 if (type == XMLStreamConstants.START_ELEMENT) {
     String text = cursor.getElementText();
-    // Cursor hiện đang ở matching END_ELEMENT.
+    // Cursor is now at the matching END_ELEMENT.
 }
 ```
 
-`getElementText()` chỉ phù hợp khi phần tử hiện tại có **text-only content**. Nó có thể gom các text fragments và CDATA; nó ném `XMLStreamException` nếu gặp một child `START_ELEMENT` trong nội dung cần đọc.
+`getElementText()` is suitable only when the current element has **text-only content**. It merges text fragments and CDATA; it throws `XMLStreamException` if it encounters a child `START_ELEMENT` inside the content being read.
 
-Ví dụ:
+Example:
 
 ```xml
 <value>A &amp; <![CDATA[B]]></value>
 ```
 
-`getElementText()` trả `A & B` từ element `value`.
+`getElementText()` returns `A & B` from the `value` element.
 
-Nhưng:
+However:
 
 ```xml
 <value>A<child/>B</value>
 ```
 
-`getElementText()` ném `XMLStreamException` vì có nested element. Với trường hợp này phải dùng vòng lặp start/text/end thông thường.
+`getElementText()` throws `XMLStreamException` because of the nested element. In this case, use a general start/text/end loop.
 
-Event API cũng có `XMLEventReader.nextTag()` và `getElementText()`; method lấy text làm reader tiến tới matching END_ELEMENT. Không tiếp tục xử lý cùng START/END như thể helper không thay đổi vị trí.
+The Event API also provides `XMLEventReader.nextTag()` and `getElementText()`; the text helper advances the reader to the matching `END_ELEMENT`. Do not continue processing the same START/END pair as though the helper left the position unchanged.
 
-## 9. Xử lý errors và đóng tài nguyên
+## 9. Error Handling and Closing Resources
 
-### XMLStreamException và vị trí lỗi
+### `XMLStreamException` and Error Location
 
-`XMLStreamException` có thể phát sinh khi tạo/đọc/đóng reader. Thông tin vị trí có thể lấy qua `getLocation()`:
+`XMLStreamException` can arise when creating, reading, or closing a reader. Position information can be obtained via `getLocation()`:
 
 ```java
 try {
     while (events.hasNext()) {
         XMLEvent e = events.nextEvent();
-        // Xử lý...
+        // Process...
     }
 } catch (XMLStreamException failure) {
     var loc = failure.getLocation();
     int line = loc == null ? -1 : loc.getLineNumber();
     int column = loc == null ? -1 : loc.getColumnNumber();
-    // Log metadata an toàn; không phát tán raw XML nhạy cảm.
+    // Log safe metadata; do not expose sensitive raw XML.
     throw failure;
 } finally {
     events.close();
 }
 ```
 
-Snippet cần biến `events` đã tạo và method khai báo `throws XMLStreamException`. Nếu dữ liệu XML có thể chứa thông tin cá nhân, không log nguyên XML để debug.
+This snippet requires an already-created `events` variable and a method declaring `throws XMLStreamException`. If XML data may contain personal information, do not log raw XML for debugging.
 
-### Đóng cả parser lẫn nguồn
+### Closing Both the Parser and the Source
 
-`XMLStreamReader.close()` giải phóng tài nguyên liên quan tới reader nhưng **không đóng underlying input source** theo Javadoc. Để tránh leak file/stream, quản lý input riêng:
+`XMLStreamReader.close()` frees parser-related resources but **does not close the underlying input source** per Javadoc. To prevent file/stream leaks, manage the input separately:
 
 ```java
 try (Reader source = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     XMLEventReader events = factory.createXMLEventReader(source);
     try {
         while (events.hasNext()) {
-            // Xử lý events.
+            // Process events.
             events.nextEvent();
         }
     } finally {
@@ -348,13 +348,13 @@ try (Reader source = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Đoạn này là snippet cần `path` kiểu `Path`, `factory` đã cấu hình và imports `Files`, `StandardCharsets`, `Reader`. Chỉ dùng charset UTF-8 ở đây khi file thật sự có encoding đó; nếu XML dùng một encoding khác và đưa qua Reader đã giải mã sai, XML declaration không thể sửa lại bytes gốc. Với `InputStream`, parser xử lý raw bytes và XML encoding rules.
+This is a snippet requiring `path` of type `Path`, a configured `factory`, and imports for `Files`, `StandardCharsets`, and `Reader`. Use the UTF-8 charset here only when the file actually has that encoding; if the XML uses another encoding and is passed through a mis-decoded `Reader`, the XML declaration cannot recover the original bytes. With `InputStream`, the parser handles raw bytes and XML encoding rules.
 
-Không chia sẻ **một** reader đang được duyệt cho nhiều threads. Nếu cần xử lý song song, tách records đã parse thành DTO có ownership rõ ràng.
+Do not share **a single** reader currently being iterated across multiple threads. If parallel processing is needed, isolate parsed records into DTOs with clear ownership.
 
-## 10. Bảo mật XML khi đọc input không đáng tin
+## 10. XML Security When Reading Untrusted Input
 
-Đọc XML từ HTTP request, file upload hoặc external service cần hạn chế DTD, external entities, URL/file access và resource exhaustion. Các settings Java hiện đại:
+Reading XML from HTTP requests, file uploads, or external services requires restricting DTDs, external entities, URL/file access, and resource exhaustion. Modern Java settings:
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -366,22 +366,22 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ```
 
-Giải thích:
+Explanation:
 
-- `SUPPORT_DTD=false` yêu cầu processor không xử lý DTD; **không mặc định bảo đảm mọi provider luôn ném ngay khi thấy DOCTYPE**. Nếu chính sách cấm DOCTYPE hoàn toàn, cần kiểm thử và áp dụng cơ chế từ chối cụ thể.
-- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` yêu cầu không resolve external entities.
-- `XMLConstants.ACCESS_EXTERNAL_DTD=""` không cho protocol truy cập external DTD/ENTITY. Đây là property được hỗ trợ trong JAXP hiện đại; JDK 24 test đã xác nhận thiết lập.
-- `XMLResolver` từ chối external references khi được gọi, như lớp bảo vệ bổ sung.
+- `SUPPORT_DTD=false` asks the processor not to process DTDs; **it does not by default guarantee every provider throws immediately upon seeing `DOCTYPE`**. If policy bans `DOCTYPE` completely, test and apply a specific rejection mechanism.
+- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` requests not resolving external entities.
+- `XMLConstants.ACCESS_EXTERNAL_DTD=""` disallows protocols for accessing external DTD/ENTITY resources. This is a supported property in modern JAXP; JDK 24 tests verified the setting.
+- `XMLResolver` rejects external references if invoked, serving as an extra layer of protection.
 
-`setProperty` có thể ném `IllegalArgumentException` nếu provider không hỗ trợ property/value. Khi input không tin cậy, nên **fail closed** thay vì bỏ qua lỗi cấu hình. Cũng cần giới hạn input bytes, depth, số elements, kích thước text, thời gian xử lý và XML parser resource limits. **Chỉ cài vài properties không có nghĩa hệ thống đã chống mọi dạng XML attacks.**
+`setProperty` may throw `IllegalArgumentException` if the provider does not support a property or value. For untrusted input, **fail closed** rather than ignoring configuration errors. Also enforce limits on input bytes, depth, element count, text size, processing time, and XML parser resource limits. **Simply setting a few properties does not mean the system is immune to all XML attacks.**
 
-Bài này không dạy cách bật DTD/external entity resolution không cần thiết. Không thực thi external file/network access trong ví dụ.
+This lesson does not teach enabling unnecessary DTD/external entity resolution. No external file/network access is performed in the examples.
 
-## 11. Ví dụ đầy đủ Java 17+: hai vòng lặp và 26 kiểm tra
+## 11. Complete Java 17+ Example: Two Loops and 26 Checks
 
-Fixture dùng `StringReader` với input XML nhỏ có namespace, attribute, CDATA, entity, empty element và nested mixed content. `IS_COALESCING=true` được thiết lập nhưng không phụ thuộc số chunks. `Deque` lưu frames đang mở; mỗi fragment text được nối vào frame trên cùng.
+The fixture uses `StringReader` with a small XML input containing a namespace, attributes, CDATA, an entity, an empty element, and nested mixed content. `IS_COALESCING=true` is configured, yet nothing depends on chunk counts. A `Deque` tracks open frames; each text fragment is appended to the top frame.
 
-**Giới hạn của fixture:** `Facts.directText` dùng local name làm key vì XML kiểm thử không có hai elements trùng tên. Với XML lớn/nhiều item, production parser cần keyed-by-path/QName hoặc danh sách records, nếu không map sẽ bị ghi đè. Assertions kiểm chứng JDK 24 provider; không thay tests cho provider khác.
+**Fixture limitation:** `Facts.directText` uses the local name as a map key because the test XML has no duplicate element names. For large XML or repeating items, a production parser must key by path/`QName` or emit a list of records; otherwise the map gets overwritten. Assertions verify the JDK 24 provider; they do not replace tests for other providers.
 
 ### File `StaxEventLoopDemo.java`
 
@@ -646,16 +646,16 @@ public final class StaxEventLoopDemo {
 }
 ```
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
 ```bash
 javac --release 17 StaxEventLoopDemo.java
 java StaxEventLoopDemo
 ```
 
-Không cần dependency ngoài JDK. Trong ứng dụng dùng `module-info.java`, khai báo `requires java.xml;`. Chương trình đã biên dịch với `--release 17` và chạy trên OpenJDK 24; không phải ví dụ giả định chưa kiểm thử.
+No external dependencies beyond the JDK are required. In an application using `module-info.java`, declare `requires java.xml;`. The program was compiled with `--release 17` and run on OpenJDK 24; it is not an untested hypothetical example.
 
-### Stdout chính xác (OpenJDK 24)
+### Exact Stdout (OpenJDK 24)
 
 ```text
 eventStartDocument=true
@@ -686,155 +686,155 @@ externalEntitiesDisabled=true
 externalDtdProtocolsDenied=true
 ```
 
-Đây là **26/26 assertions PASS**. Mỗi dòng chỉ được in nếu `check` xác nhận đúng; sai sẽ ném `AssertionError`. Code chạy bằng StAX provider trên JDK 24. Số chunks được kiểm tra theo bất đẳng thức, không khẳng định số lượng tuyệt đối trên mọi provider.
+This is **26/26 assertions PASS**. Each line is printed only if `check` confirms it; failure throws `AssertionError`. The code runs with the StAX provider on JDK 24. Chunk counts are checked with an inequality rather than asserting an exact number across all providers.
 
-### Đọc các nhóm kết quả
+### Interpreting the Result Groups
 
-| Nhóm | Ý nghĩa |
+| Group | Meaning |
 | --- | --- |
-| `eventStartDocument`/`eventEndDocument` | EventReader thấy đủ hai ranh giới tài liệu |
-| `eventBalancedElements` | Năm cặp start/end của doc, item, empty, mixed, b |
-| `eventRootNamespace` | Root namespace `urn:demo` và attribute version đúng |
-| `eventItemAttribute` | Lấy unprefixed attribute `id="a"` |
-| `eventItemText` | CDATA + entity tạo đúng `Xin chào & bạn` |
-| `eventNestedBold` | Text của thẻ con `b` được giữ riêng |
+| `eventStartDocument`/`eventEndDocument` | `EventReader` observes both document boundaries |
+| `eventBalancedElements` | Five start/end pairs for `doc`, `item`, `empty`, `mixed`, `b` |
+| `eventRootNamespace` | Root namespace `urn:demo` and `version` attribute match |
+| `eventItemAttribute` | Retrieves unprefixed attribute `id="a"` |
+| `eventItemText` | CDATA + entity produce `Xin chào & bạn` |
+| `eventNestedBold` | Text of child tag `b` is kept separately |
 | `eventMixedDirectText` | Parent direct text `Trước  sau` |
-| `eventEmptyElement` | Empty element vẫn có cặp start/end |
-| `cursorStartDocument`/`cursorEndDocument` | Cursor xử lý current START_DOCUMENT và terminal END_DOCUMENT |
-| `cursorTextMatchesEvents`/`cursorTagOrderMatchesEvents` | Hai cách đọc cho cùng kết quả ngữ nghĩa và thứ tự thẻ |
-| `cursorReachedTerminalEvent` | Cursor ở END_DOCUMENT khi hết events |
-| `cursorGetElementText`/`eventGetElementText` | Text-only helpers đọc đúng và ghép entity/CDATA |
-| `mixedGetElementTextRejected` | getElementText không phù hợp khi có nested element |
-| `malformedXmlRejected` | Parser báo lỗi khi XML sai cấu trúc |
-| `dtdSupportDisabled`, `externalEntitiesDisabled`, `externalDtdProtocolsDenied` | Factory được harden theo settings được kiểm thử |
+| `eventEmptyElement` | Empty element still has a start/end pair |
+| `cursorStartDocument`/`cursorEndDocument` | Cursor handles current `START_DOCUMENT` and terminal `END_DOCUMENT` |
+| `cursorTextMatchesEvents`/`cursorTagOrderMatchesEvents` | Both reading styles yield identical semantic results and tag order |
+| `cursorReachedTerminalEvent` | Cursor rests at `END_DOCUMENT` when events finish |
+| `cursorGetElementText`/`eventGetElementText` | Text-only helpers read properly and merge entity/CDATA |
+| `mixedGetElementTextRejected` | `getElementText` is unsuitable when nested elements exist |
+| `malformedXmlRejected` | Parser reports an error on structurally invalid XML |
+| `dtdSupportDisabled`, `externalEntitiesDisabled`, `externalDtdProtocolsDenied` | Factory is hardened per the tested settings |
 
-## 12. Kết quả nào không nên suy rộng từ fixture?
+## 12. Which Results Should Not Be Over-Generalized from the Fixture?
 
-1. **Số mảnh text không cố định.** `IS_COALESCING` giảm một số chia tách kề nhau nhưng không biến mọi document thành một CHARACTERS duy nhất.
-2. **Map theo local name không phù hợp dữ liệu lặp.** Demo có từng local name độc nhất; production parser cần danh sách/path/QName kết hợp key nghiệp vụ.
-3. **Security factory settings cần kiểm thử theo provider.** Demo cho biết JDK 24 chấp nhận settings; không chứng minh mọi XML provider khác hành xử đồng nhất.
-4. **Đọc đến END_DOCUMENT không đồng nghĩa business validation thành công.** XML well-formed có thể vẫn có amount âm, thiếu field hoặc dữ liệu không hợp lệ.
-5. **StringReader không kiểm thử raw-byte decoding.** XML declaration chứa UTF-8 chỉ là nội dung text ở fixture; với InputStream thật cần kiểm tra BOM/charset.
-6. **Mixed content có nhiều semantics.** Demo chọn direct text. Muốn full subtree text hoặc giữ markup/CDATA boundaries cần cấu trúc output khác.
-7. **Thứ tự/comment/PI tùy input.** Demo tập trung start/text/end; ứng dụng cần policy cho events khác nếu document cho phép.
-8. **StAX không phải XML signature validator.** Nếu dữ liệu cần xác thực chữ ký/schema/authorization, triển khai lớp kiểm tra riêng phù hợp.
+1. **Text chunk count is not fixed.** `IS_COALESCING` reduces some adjacent splits, yet does not guarantee turning every document into a single `CHARACTERS` event.
+2. **A map keyed by local name does not fit repeating data.** The demo has unique local names; a production parser needs lists, paths, or `QName`s combined with business keys.
+3. **Security factory settings must be tested per provider.** The demo shows JDK 24 accepts the settings; it does not prove every other XML provider behaves identically.
+4. **Reading to `END_DOCUMENT` does not mean business validation succeeded.** Well-formed XML can still have negative amounts, missing fields, or invalid data.
+5. **`StringReader` does not test raw-byte decoding.** The UTF-8 XML declaration is just text in the fixture; with a real `InputStream`, verify BOM/charset handling.
+6. **Mixed content has multiple semantics.** The demo picks direct text. Obtaining full subtree text or preserving markup/CDATA boundaries requires a different output structure.
+7. **Order/comments/PIs depend on input.** The demo focuses on start/text/end; applications need policies for other events if the document permits them.
+8. **StAX is not an XML signature validator.** If data requires signature/schema/authorization verification, implement the appropriate dedicated check layer.
 
-## 13. Checklist lỗi thường gặp
+## 13. Common Pitfalls Checklist
 
-| Sai lầm | Điều chỉnh |
+| Mistake | Correction |
 | --- | --- |
-| `asCharacters` không kiểm tra event type | `event.isCharacters()` trước |
-| Gọi `next()` trước khi đọc initial cursor event | Đọc `getEventType()` ở START_DOCUMENT |
-| Dừng sau END_ELEMENT root | Tiếp tục/đối chiếu END_DOCUMENT nếu cần parse hết |
-| Nối toàn bộ text vào một builder chung | Builder theo frame/field |
-| `trim()` mọi character fragment | Giữ whitespace theo nghĩa |
-| Coi CDATA là một thẻ con | Xử lý như character data khi parse |
-| Coi `<empty/>` không có END_ELEMENT | Luôn xử lý cặp start/end |
-| Đòi mọi text element có một CHARACTERS | Chấp nhận nhiều fragments |
-| So sánh localName mà bỏ namespace | Dùng `QName` |
-| Bỏ qua attribute ở START_ELEMENT | Lấy từ StartElement hoặc cursor khi đúng state |
-| `getElementText` trên XML có child | Dùng vòng lặp tổng quát |
-| `nextTag` cho text có nghĩa | Dùng next/nextEvent |
-| Coi END_DOCUMENT là EOF không lỗi | Bảo toàn XMLStreamException |
-| Không đóng underlying FileInputStream | Dùng try-with-resources cho source |
-| XML không đáng tin mà cho external entities mặc định | Harden XMLInputFactory và test |
-| Không giới hạn XML depth/text length | Thêm quota cho parser/pipeline |
-| Chỉ test trên một provider rồi khóa số chunks | Assert text/hierarchy thay vì chunks |
-| Parser thành công thì auto-commit dữ liệu | Tách XML parse correctness khỏi DB transaction policy |
+| Calling `asCharacters` without checking event type | Check `event.isCharacters()` first |
+| Calling `next()` before reading the initial cursor event | Read `getEventType()` at `START_DOCUMENT` |
+| Stopping after root `END_ELEMENT` | Continue to / verify `END_DOCUMENT` if full parse is needed |
+| Appending all text to one shared builder | Keep a builder per frame/field |
+| Calling `trim()` on every character fragment | Preserve meaningful whitespace |
+| Treating CDATA as a child tag | Handle as character data while parsing |
+| Assuming `<empty/>` has no `END_ELEMENT` | Always handle the start/end pair |
+| Expecting every text element to have one `CHARACTERS` event | Handle multiple fragments |
+| Comparing `localName` while ignoring namespace | Use `QName` |
+| Ignoring attributes at `START_ELEMENT` | Retrieve from `StartElement` or cursor in the right state |
+| Using `getElementText` on XML with children | Use a general loop |
+| Using `nextTag` on meaningful text | Use `next`/`nextEvent` |
+| Treating `END_DOCUMENT` as error-free EOF | Propagate/handle `XMLStreamException` |
+| Not closing the underlying `FileInputStream` | Use try-with-resources for the source |
+| Allowing default external entities for untrusted XML | Harden `XMLInputFactory` and test |
+| Not bounding XML depth/text length | Add quotas to the parser/pipeline |
+| Testing on one provider and locking chunk counts | Assert text/hierarchy instead of chunk counts |
+| Auto-committing data whenever the parser succeeds | Separate XML parse correctness from DB transaction policy |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài 1: XML đơn giản
+### Exercise 1: Simple XML
 
-Dùng Event API với `<data><name>Lan</name></data>`. Ghi nhận START_DOCUMENT, START_ELEMENT data, START_ELEMENT name, text Lan, hai END_ELEMENT và END_DOCUMENT. Viết assertions kiểm tra stack trở về rỗng.
+Use the Event API with `<data><name>Lan</name></data>`. Record `START_DOCUMENT`, `START_ELEMENT data`, `START_ELEMENT name`, text `Lan`, two `END_ELEMENT`s, and `END_DOCUMENT`. Write assertions verifying the stack returns to empty.
 
-### Bài 2: CDATA và entity
+### Exercise 2: CDATA and Entity
 
-Đổi text thành `Xin <![CDATA[chào]]> &amp; bạn` và thử `IS_COALESCING=true/false`. So sánh các chunks quan sát được; giá trị cuối cùng phải là `Xin chào & bạn`. Không assert số chunks cố định.
+Change the text to `Xin <![CDATA[chào]]> &amp; bạn` and try `IS_COALESCING=true/false`. Compare observed chunks; the final value must be `Xin chào & bạn`. Do not assert a fixed chunk count.
 
-### Bài 3: Phần tử rỗng
+### Exercise 3: Empty Element
 
-Thêm `<empty/>` vào root và kiểm tra hai structural events, nhưng không yêu cầu một CHARACTERS rỗng được tạo.
+Add `<empty/>` inside root and verify the two structural events, without requiring an empty `CHARACTERS` event to be emitted.
 
-### Bài 4: Lặp phần tử
+### Exercise 4: Repeating Elements
 
-Tạo hai `<item id="a">A</item>`, `<item id="b">B</item>`. Thay Map key localName trong fixture bằng `List<Item>` để không ghi đè. Emit Item tại END_ELEMENT.
+Create two `<item id="a">A</item>`, `<item id="b">B</item>`. Replace the localName-keyed Map in the fixture with `List<Item>` so entries do not overwrite. Emit `Item` at `END_ELEMENT`.
 
-### Bài 5: Mixed content
+### Exercise 5: Mixed Content
 
-Với `<p>Trước <strong>đậm</strong> sau</p>`, tính direct text và subtree text riêng. Hãy xác định rõ mục tiêu trước khi nối.
+With `<p>Trước <strong>đậm</strong> sau</p>`, compute direct text and subtree text separately. Define the exact target clearly before concatenating.
 
-### Bài 6: Cursor event đầu
+### Exercise 6: First Cursor Event
 
-Thử gọi `cursor.next()` trước vòng lặp và quan sát assertion START_DOCUMENT sai. Khôi phục vòng lặp xử lý current event trước next.
+Try calling `cursor.next()` before the loop and observe the `START_DOCUMENT` assertion failing. Restore the loop so it processes the current event before calling `next`.
 
-### Bài 7: Error location
+### Exercise 7: Error Location
 
-Đưa `<root><child></root>` vào parser, catch XMLStreamException rồi lấy `getLocation().getLineNumber()` nếu có; không coi input lỗi là parse thành công.
+Feed `<root><child></root>` to the parser, catch `XMLStreamException`, and retrieve `getLocation().getLineNumber()` if present; never treat invalid input as a successful parse.
 
-### Bài 8: ElementText
+### Exercise 8: ElementText
 
-Thử `<x>A &amp; B</x>` với `getElementText` rồi thử `<x>A<b>B</b>C</x>`. Giải thích vì sao trường hợp thứ hai không phải text-only.
+Test `<x>A &amp; B</x>` with `getElementText`, then test `<x>A<b>B</b>C</x>`. Explain why the second case is not text-only.
 
-### Bài 9: Dữ liệu lớn
+### Exercise 9: Large Data
 
-Thiết kế parser streaming cho `<orders><order>...</order>...</orders>`; giữ tối đa một order DTO và stack. Chỉ commit batch khi yêu cầu tính nguyên tử và toàn bộ document đã được kiểm tra đến END_DOCUMENT.
+Design a streaming parser for `<orders><order>...</order>...</orders>`; retain at most one order DTO and the stack. Commit a batch only when atomicity is required and the entire document has been checked up to `END_DOCUMENT`.
 
-### Bài 10: Untrusted XML
+### Exercise 10: Untrusted XML
 
-Xác nhận các factory properties như trong demo. Viết test cho DTD/external entity mà **không truy cập tài nguyên thật có dữ liệu nhạy cảm**, và kiểm tra parser không tự truy cập network/file ngoài policy.
+Verify factory properties as in the demo. Write tests for DTD/external entities **without accessing real resources holding sensitive data**, and confirm the parser does not access the network/filesystem outside policy.
 
-## 15. Câu hỏi kiểm tra kiến thức
+## 15. Knowledge Check Questions
 
-**1. StAX là pull hay push parser?** Pull: ứng dụng gọi next/nextEvent để lấy dữ liệu.
+**1. Is StAX a pull or push parser?** Pull: the application calls `next`/`nextEvent` to fetch data.
 
-**2. `XMLEventReader` trả gì sau `nextEvent()`?** Một `XMLEvent` object biểu diễn sự kiện kế tiếp.
+**2. What does `XMLEventReader` return after `nextEvent()`?** An `XMLEvent` object representing the next event.
 
-**3. `XMLStreamReader` đang ở đâu ngay sau khi tạo?** `START_DOCUMENT`.
+**3. Where is `XMLStreamReader` positioned right after creation?** `START_DOCUMENT`.
 
-**4. `END_ELEMENT` của root đã là `END_DOCUMENT` chưa?** Chưa. Hai event khác nhau.
+**4. Is the root's `END_ELEMENT` the same as `END_DOCUMENT`?** No. They are two different events.
 
-**5. Một `<empty/>` có cần CHARACTERS event không?** Không, nhưng có cặp start/end.
+**5. Does `<empty/>` require a `CHARACTERS` event?** No, though it has a start/end pair.
 
-**6. XML có CDATA và entity cần bao nhiêu text events?** Không cố định. Ghép fragments đúng scope.
+**6. How many text events does XML with CDATA and an entity require?** Not fixed. Concatenate fragments within the proper scope.
 
-**7. `getData()` với XML `&amp;` sẽ trả gì?** Ký tự `&` trong text đã decode.
+**7. What does `getData()` return for XML `&amp;`?** The `&` character in decoded text.
 
-**8. Bỏ whitespace bằng trim trên từng chunk có an toàn không?** Không với mixed text; có thể mất khoảng trắng có nghĩa.
+**8. Is stripping whitespace with `trim()` on every chunk safe?** No for mixed text; meaningful spaces may be lost.
 
-**9. `QName` giúp gì?** Phân biệt local name và namespace URI.
+**9. What does `QName` help with?** Distinguishing local name and namespace URI.
 
-**10. Thuộc tính `id` không prefix có thuộc default namespace không?** Không.
+**10. Does an unprefixed `id` attribute belong to the default namespace?** No.
 
-**11. `getElementText` hỗ trợ nested element không?** Không; có thể ném XMLStreamException.
+**11. Does `getElementText` support nested elements?** No; it may throw `XMLStreamException`.
 
-**12. `nextTag` có thay thế nextEvent tổng quát không?** Không khi cần xử lý text có nghĩa.
+**12. Can `nextTag` replace a general `nextEvent` loop?** Not when meaningful text must be processed.
 
-**13. Một reader.close có luôn close underlying source không?** Không nên giả định; đóng nguồn riêng.
+**13. Does `reader.close()` always close the underlying source?** Do not assume so; close the source separately.
 
-**14. Khi input malformed có thể coi parser hết input là thành công không?** Không; phải xử lý XMLStreamException.
+**14. With malformed input, can reaching the end of input be treated as success?** No; `XMLStreamException` must be handled.
 
-**15. XMLInputFactory mặc định có đủ chống XXE không?** Không được dựa vào defaults; cấu hình và kiểm thử.
+**15. Is a default `XMLInputFactory` enough to block XXE?** Do not rely on defaults; configure and test.
 
-**16. StAX có tự validate business data không?** Không; nó xử lý XML parsing.
+**16. Does StAX validate business data automatically?** No; it handles XML parsing.
 
-**17. Muốn xử lý XML lớn tiết kiệm memory nên làm gì?** Emit records ở END_ELEMENT, giới hạn buffers/depth.
+**17. How should large XML be processed to save memory?** Emit records at `END_ELEMENT` and cap buffers/depth.
 
-**18. Vì sao demo không test chính xác số text chunks?** Vì segmentation phụ thuộc provider/cấu hình.
+**18. Why does the demo avoid asserting an exact text chunk count?** Because segmentation depends on provider and configuration.
 
-## Tài liệu hiện hành
+## Current Official Documentation
 
-- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — tạo event/cursor readers và security properties.
-- [Oracle Java SE 26 — XMLEventReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html) — hasNext/nextEvent/nextTag/getElementText/close.
-- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html) — current event, next, hasNext, getters hợp lệ, END_DOCUMENT.
-- [Oracle Java SE 26 — XMLEvent](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/XMLEvent.html) — event types và as/is helpers.
-- [Oracle Java SE 26 — StartElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/StartElement.html) — QName, namespaces và attributes.
-- [Oracle Java SE 26 — Characters](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/Characters.html) — getData, whitespace và CDATA.
-- [Oracle Java SE 26 — EndElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/EndElement.html) — closing QName.
-- [Oracle Java SE 26 — XMLStreamConstants](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html) — các event codes.
+- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — creating event/cursor readers and security properties.
+- [Oracle Java SE 26 — XMLEventReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html) — `hasNext`/`nextEvent`/`nextTag`/`getElementText`/`close`.
+- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html) — current event, `next`, `hasNext`, valid getters, `END_DOCUMENT`.
+- [Oracle Java SE 26 — XMLEvent](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/XMLEvent.html) — event types and `as`/`is` helpers.
+- [Oracle Java SE 26 — StartElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/StartElement.html) — `QName`, namespaces, and attributes.
+- [Oracle Java SE 26 — Characters](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/Characters.html) — `getData`, whitespace, and CDATA.
+- [Oracle Java SE 26 — EndElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/EndElement.html) — closing `QName`.
+- [Oracle Java SE 26 — XMLStreamConstants](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html) — event codes.
 - [Oracle Java SE 26 — XMLStreamException](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html) — parse errors, location.
 - [Oracle Java SE 26 — QName](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/namespace/QName.html) — namespace-aware names.
 - [Oracle Java SE 26 — XMLConstants](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html) — external DTD protocol access control.
-- [Oracle Java API for XML Processing Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html) — cấu hình chống XXE/DTD và resource limits.
+- [Oracle Java API for XML Processing Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html) — XXE/DTD defense configuration and resource limits.
 
-**Ghi nhớ:** Vòng lặp StAX xử lý **START_DOCUMENT → START_ELEMENT → CHARACTERS (có thể nhiều mảnh) → END_ELEMENT → END_DOCUMENT**. Event reader dùng `nextEvent`, cursor reader xử lý `getEventType` hiện tại trước `next`. Luôn ghép text đúng element scope, phân biệt namespace và mixed content, đọc đến END_DOCUMENT nếu cần xác minh toàn tài liệu, đóng parser/nguồn, xử lý XMLStreamException và cấu hình XMLInputFactory an toàn cho đầu vào không đáng tin.
+**Remember:** The StAX loop processes **START_DOCUMENT → START_ELEMENT → CHARACTERS (possibly multiple fragments) → END_ELEMENT → END_DOCUMENT**. The event reader uses `nextEvent`, while the cursor reader processes the current `getEventType` before calling `next`. Always concatenate text in the right element scope, distinguish namespaces and mixed content, read to `END_DOCUMENT` when whole-document verification is needed, close both parser and source, handle `XMLStreamException`, and configure `XMLInputFactory` securely for untrusted input.

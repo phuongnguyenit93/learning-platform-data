@@ -1,18 +1,18 @@
-# java.net.http và HTTP Client chuẩn của Java 11+
+# java.net.http and the Standard HTTP Client of Java 11+
 
-## 1. Vì sao Java 11 có HTTP Client chuẩn?
+## 1. Why Does Java 11 Have a Standard HTTP Client?
 
-Trong ứng dụng Java, **HTTP client** là thành phần chủ động gửi yêu cầu đến một HTTP server rồi nhận phản hồi: đọc API REST, gửi JSON, tải tài liệu, gọi dịch vụ nội bộ hoặc trao đổi dữ liệu với một endpoint từ xa.
+In a Java application, an **HTTP client** is the component that actively sends requests to an HTTP server and receives responses: reading REST APIs, sending JSON, downloading documents, calling internal services, or exchanging data with a remote endpoint.
 
-Từ **Java 11**, module **`java.net.http`** cung cấp API HTTP Client chuẩn, ổn định và vẫn được sử dụng trong Java hiện đại. Bộ API này hỗ trợ:
+Starting in **Java 11**, the **`java.net.http`** module provides a standard, stable HTTP Client API that is still used in modern Java. This API supports:
 
-- **HTTP/1.1 và HTTP/2**, với khả năng thương lượng giao thức; không phải mọi server đều sử dụng HTTP/2.
-- **Gửi đồng bộ** bằng `send(...)` và **bất đồng bộ** bằng `sendAsync(...)` dựa trên `CompletableFuture`.
-- Tạo request qua builder: URL/URI, phương thức GET/POST/PUT/DELETE, header, timeout và request body.
-- Chọn cách nhận response body: `String`, `byte[]`, file, stream hoặc bỏ qua nội dung.
-- Cấu hình kết nối, redirect, proxy, cookie, TLS, xác thực và executor khi bài toán cần.
+- **HTTP/1.1 and HTTP/2**, with protocol negotiation; not every server uses HTTP/2.
+- **Synchronous sending** with `send(...)` and **asynchronous sending** with `sendAsync(...)` based on `CompletableFuture`.
+- Building requests via a builder: URL/URI, GET/POST/PUT/DELETE methods, headers, timeout, and request body.
+- Choosing how to receive the response body: `String`, `byte[]`, file, stream, or discarding the content.
+- Configuring connections, redirects, proxy, cookies, TLS, authentication, and executors when needed by the problem.
 
-Ví dụ Java 11 **không cần thư viện HTTP bên thứ ba**:
+A Java 11 example **without needing a third-party HTTP library**:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -22,30 +22,30 @@ HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn trên là **mảnh mã trong một phương thức** đã khai báo hoặc xử lý `IOException` và `InterruptedException`; cần import `java.net.URI` và các kiểu `java.net.http`. Nó cần Internet để gửi yêu cầu thật. Ví dụ độc lập ở mục 7 sử dụng HTTP server cục bộ, giúp biên dịch/chạy và xác minh kết quả mà **không phụ thuộc mạng ngoài**.
+The snippet above is a **code fragment inside a method** that declares or handles `IOException` and `InterruptedException`; it requires importing `java.net.URI` and the `java.net.http` types. It requires Internet access to send a real request. The standalone example in Section 7 uses a local HTTP server, allowing you to compile/run and verify the output **without depending on an external network**.
 
-**Phạm vi:** bài học tập trung vào API HTTP Client công khai trong Java 11 trở lên. Không dùng hướng dẫn về một phiên bản HTTP Client thử nghiệm cũ, không thay `HttpClient` bằng `HttpURLConnection` chỉ vì thói quen và không giả định các phương thức quản lý vòng đời được bổ sung ở JDK mới hơn có mặt trong Java 11.
+**Scope:** this lesson focuses on the public HTTP Client API in Java 11 and later. It does not use guides for an older incubating HTTP Client version, does not replace `HttpClient` with `HttpURLConnection` merely out of habit, and does not assume lifecycle management methods added in newer JDKs exist in Java 11.
 
-## 2. Năm thành phần chính cần nhớ
+## 2. Five Key Components to Remember
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `HttpClient` | Cấu hình và thực hiện request; nên **tái sử dụng**. | `HttpClient.newBuilder().build()` |
-| `HttpRequest` | Mô tả **một yêu cầu**: URI, method, header, timeout và body. | `HttpRequest.newBuilder(uri).GET().build()` |
-| `HttpResponse<T>` | Kết quả gồm status, headers, URI, protocol version và body kiểu `T`. | `response.statusCode()`, `response.body()` |
-| `HttpRequest.BodyPublishers` | Xác định **cách phát nội dung request** lên mạng. | `ofString(json, UTF_8)` |
-| `HttpResponse.BodyHandlers` | Xác định **cách tiêu thụ nội dung response**. | `ofString(UTF_8)`, `ofFile(path)` |
+| `HttpClient` | Configures and executes requests; should be **reused**. | `HttpClient.newBuilder().build()` |
+| `HttpRequest` | Describes **one request**: URI, method, headers, timeout, and body. | `HttpRequest.newBuilder(uri).GET().build()` |
+| `HttpResponse<T>` | Result containing status, headers, URI, protocol version, and body of type `T`. | `response.statusCode()`, `response.body()` |
+| `HttpRequest.BodyPublishers` | Specifies **how to publish the request body** over the network. | `ofString(json, UTF_8)` |
+| `HttpResponse.BodyHandlers` | Specifies **how to consume the response body**. | `ofString(UTF_8)`, `ofFile(path)` |
 
-Một chu trình điển hình:
+A typical cycle:
 
 ```text
-URI và dữ liệu nghiệp vụ
+URI and business data
         |
         v
 HttpRequest.Builder -> HttpRequest
         |                  |
         v                  v
-HttpClient cấu hình ---> send(...) / sendAsync(...)
+Configured HttpClient ---> send(...) / sendAsync(...)
                                 |
                                 v
                        HttpResponse<T>
@@ -53,14 +53,14 @@ HttpClient cấu hình ---> send(...) / sendAsync(...)
                  status     headers   body<T>
 ```
 
-Hai điểm thường gây nhầm:
+Two common points of confusion:
 
-1. **`HttpRequest` chỉ mô tả yêu cầu**, gọi `build()` không làm phát sinh kết nối mạng.
-2. **`HttpResponse<T>` không tự quyết định kiểu body.** Kiểu `T` đến từ `BodyHandler` dùng khi gửi request, ví dụ `ofString` cho `String`, `ofByteArray` cho `byte[]` hoặc `ofInputStream` cho `InputStream`.
+1. **`HttpRequest` only describes a request**; calling `build()` does not trigger a network connection.
+2. **`HttpResponse<T>` does not decide the body type on its own.** The type `T` comes from the `BodyHandler` used when sending the request, such as `ofString` for `String`, `ofByteArray` for `byte[]`, or `ofInputStream` for `InputStream`.
 
-## 3. Tạo và tái sử dụng HttpClient
+## 3. Creating and Reusing HttpClient
 
-### 3.1. Cấu hình một client
+### 3.1. Configuring a Client
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -70,26 +70,26 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là đoạn minh họa trong phương thức; cần import `java.net.http.HttpClient` và `java.time.Duration`.
+This is an illustrative snippet inside a method; it requires importing `java.net.http.HttpClient` and `java.time.Duration`.
 
-- `version(HTTP_2)` đặt **giao thức ưu tiên**, không đảm bảo kết nối thực tế luôn là HTTP/2. Server, TLS/proxy và khả năng thương lượng có thể khiến request chạy HTTP/1.1. Kiểm tra `response.version()` nếu ứng dụng cần biết phiên bản đã dùng.
-- `connectTimeout(...)` giới hạn **thời gian tạo kết nối mới**. Khi tái sử dụng một kết nối đã thiết lập, thiết lập này có thể không phát huy tác dụng. Nó **không phải** giới hạn toàn bộ quá trình nhận response body.
-- `followRedirects(NEVER)` không tự theo chuyển hướng. Với builder không chỉ định redirect, chính sách mặc định của Java 11 cũng là `NEVER`. Có thể chọn `NORMAL` nếu nghiệp vụ cho phép, nhưng cần hiểu nơi request sẽ được gửi tiếp và nguy cơ chuyển hướng đến đích không mong muốn.
-- `build()` tạo client; muốn gửi yêu cầu thật phải gọi `send` hoặc `sendAsync`.
+- `version(HTTP_2)` sets the **preferred protocol**, not a guarantee that the actual connection will always be HTTP/2. The server, TLS/proxy, and negotiation capabilities may cause the request to run over HTTP/1.1. Check `response.version()` if the application needs to know which version was used.
+- `connectTimeout(...)` limits **the time to establish a new connection**. When reusing an already-established connection, this setting may not take effect. It is **not** a limit on the entire process of receiving the response body.
+- `followRedirects(NEVER)` does not automatically follow redirects. With a builder that does not specify a redirect policy, Java 11's default policy is also `NEVER`. You can choose `NORMAL` if business requirements allow, but you need to understand where the request will be forwarded and the risk of redirecting to an unintended target.
+- `build()` creates the client; to actually send a request, you must call `send` or `sendAsync`.
 
-Cách ngắn gọn:
+The concise way:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
 ```
 
-Client mặc định dùng những cấu hình mặc định do JDK cung cấp. Khi cần chính sách timeout/redirect rõ ràng, builder dễ kiểm soát hơn.
+The default client uses the defaults provided by the JDK. When clear timeout/redirect policies are needed, the builder gives better control.
 
-### 3.2. Vì sao không tạo client mới cho mọi request?
+### 3.2. Why Not Create a New Client for Every Request?
 
-`HttpClient` quản lý các kết nối mạng và tài nguyên liên quan. **Tái sử dụng một client** có thể giúp tái sử dụng kết nối thay vì thiết lập kết nối mới cho mỗi lần gọi. Một client có thể gửi nhiều request và được thiết kế để chia sẻ giữa các tác vụ.
+`HttpClient` manages network connections and related resources. **Reusing a single client** can help reuse connections instead of establishing a new connection for every call. One client can send many requests and is designed to be shared across tasks.
 
-Ví dụ kiến trúc ứng dụng:
+Application architecture example:
 
 ```java
 final class ProductApi {
@@ -97,17 +97,17 @@ final class ProductApi {
             .connectTimeout(Duration.ofSeconds(3))
             .build();
 
-    // Các phương thức trong lớp dùng lại cùng client.
+    // Methods in this class reuse the same client.
 }
 ```
 
-Đây là **đoạn minh họa**, cần các import tương ứng. Không tạo `HttpClient` trong vòng lặp lớn nếu có thể tái sử dụng; cũng không coi một client là nơi lưu trạng thái nghiệp vụ của từng request.
+This is an **illustrative snippet** and requires the corresponding imports. Do not create an `HttpClient` inside a large loop if it can be reused; also do not treat a client as a place to store business state for individual requests.
 
-Trong Java 11, hãy viết code dựa trên bộ API Java 11 thực có. **Không đặt `HttpClient` trực tiếp vào `try-with-resources` trong ví dụ Java 11**: các phương thức quản lý vòng đời bổ sung ở JDK sau không phải điều kiện có thể giả định khi biên dịch cho `--release 11`. Ngược lại, các stream phản hồi mà ứng dụng sở hữu vẫn phải được đóng đúng cách.
+In Java 11, write code based on the API actually available in Java 11. **Do not put `HttpClient` directly into `try-with-resources` in Java 11 examples**: lifecycle management methods added in later JDKs are not something you can assume when compiling for `--release 11`. Conversely, response streams owned by the application must still be closed properly.
 
-## 4. Tạo HttpRequest: URI, method, header và body
+## 4. Creating HttpRequest: URI, Method, Headers, and Body
 
-### 4.1. Yêu cầu GET
+### 4.1. GET Requests
 
 ```java
 URI uri = URI.create("https://api.example.com/items");
@@ -118,17 +118,17 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Mã minh họa giả định endpoint có tồn tại; không phải lời cam kết URL giả `api.example.com` có API hoạt động.
+The illustrative code assumes the endpoint exists; it is not a promise that the placeholder URL `api.example.com` has a working API.
 
-- `URI` xác định scheme, host, port, path, query...
-- `timeout(...)` thuộc **một request**; khác với `connectTimeout` đặt trên client.
-- Header `Accept` cho biết loại nội dung client muốn nhận; nó không tự giải mã JSON thành Java object.
-- `GET()` mô tả method GET (không có request body).
-- `build()` vẫn chưa gửi request.
+- `URI` specifies the scheme, host, port, path, query, etc.
+- `timeout(...)` belongs to **one request**; it differs from `connectTimeout` set on the client.
+- The `Accept` header indicates the content type the client wants to receive; it does not automatically decode JSON into a Java object.
+- `GET()` describes the GET method (with no request body).
+- `build()` still does not send the request.
 
-Khi URI có dữ liệu nhập từ người dùng, **mã hóa đúng cấu trúc URI**. Không nối trực tiếp tên người dùng có khoảng trắng, dấu `&`, `?` hoặc `#` vào query string rồi mong API hiểu chính xác; dùng giải pháp tạo/encode từng thành phần phù hợp với quy ước endpoint. `URI.create(...)` chỉ phân tích cú pháp URI, không tự mã hóa mọi dữ liệu tùy ý.
+When a URI contains user-provided data, **encode the URI structure properly**. Do not concatenate a username containing spaces, `&`, `?`, or `#` directly into a query string and expect the API to understand it accurately; use a solution that builds/encodes each component according to the endpoint's conventions. `URI.create(...)` only parses URI syntax and does not automatically encode arbitrary data.
 
-### 4.2. Yêu cầu POST gửi văn bản hoặc JSON
+### 4.2. POST Requests Sending Text or JSON
 
 ```java
 String json = "{\"name\":\"Lan\",\"active\":true}";
@@ -142,19 +142,19 @@ HttpRequest post = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là đoạn minh họa trong phương thức; cần import `StandardCharsets` và các kiểu HTTP. `BodyPublishers.ofString(...)` biến `String` thành byte theo charset đã chỉ định, **không** tự xác nhận chuỗi là JSON hợp lệ. `Content-Type` phải phù hợp thực tế body được gửi. Với JSON có cấu trúc phức tạp, nên sử dụng thư viện serialize JSON đáng tin cậy thay vì tự ghép và escape thủ công.
+This is an illustrative snippet inside a method; it requires importing `StandardCharsets` and the HTTP types. `BodyPublishers.ofString(...)` converts a `String` to bytes using the specified charset; it does **not** automatically validate that the string is valid JSON. `Content-Type` must match the actual body being sent. For JSON with complex structure, you should use a reliable JSON serialization library instead of concatenating and escaping strings manually.
 
-Các phương thức khác:
-- `PUT(BodyPublisher)` và `DELETE()` có sẵn trên builder.
-- `method(String, BodyPublisher)` cho method tùy chỉnh khi API thực sự yêu cầu.
-- `BodyPublishers.noBody()` dùng khi cần chỉ định rõ không gửi nội dung.
-- `BodyPublishers.ofByteArray(bytes)`, `ofFile(path)` và `ofInputStream(supplier)` phù hợp với nguồn dữ liệu tương ứng, nhưng phải quản lý kích thước, khả năng đọc lại và lỗi I/O.
+Other methods:
+- `PUT(BodyPublisher)` and `DELETE()` are available on the builder.
+- `method(String, BodyPublisher)` is for custom methods when an API genuinely requires them.
+- `BodyPublishers.noBody()` is used when you need to explicitly specify sending no content.
+- `BodyPublishers.ofByteArray(bytes)`, `ofFile(path)`, and `ofInputStream(supplier)` suit their respective data sources, but you must manage size, replayability, and I/O errors.
 
-**Không mặc định POST an toàn để tự gửi lại** sau timeout: một thao tác tạo đơn hàng/thanh toán có thể đã được server thực hiện dù client chưa nhận phản hồi. Retry phải dựa trên tính *idempotent*, chính sách endpoint và có thể cần idempotency key.
+**Do not assume POST is safe to automatically retry** after a timeout: an operation that creates an order or payment may have already been executed by the server even though the client did not receive a response. Retries must be based on *idempotency*, endpoint policy, and possibly an idempotency key.
 
-## 5. Gửi đồng bộ bằng send và xử lý status
+## 5. Synchronous Sending with send and Handling Status
 
-Cách dùng cơ bản:
+Basic usage:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -166,36 +166,36 @@ String text = response.body();
 HttpClient.Version protocol = response.version();
 ```
 
-Mã minh họa giả định đã có `client` và `request`. `send` **chặn luồng gọi** cho đến khi phần xử lý phản hồi theo `BodyHandler` hoàn thành theo hợp đồng tương ứng. Nó có thể ném `IOException` (lỗi kết nối, truyền dữ liệu, timeout...), `InterruptedException` (luồng bị ngắt) hoặc các lỗi do tham số không hợp lệ.
+The illustrative code assumes `client` and `request` already exist. `send` **blocks the calling thread** until response handling by the `BodyHandler` completes according to its contract. It can throw `IOException` (connection errors, data transfer errors, timeouts, etc.), `InterruptedException` (thread interrupted), or errors due to invalid arguments.
 
-**HTTP 404, 401, 403, 429 hoặc 500 không tự động là `IOException`.** Đây là **HTTP response thật**, nên phải đọc `statusCode()`:
+**HTTP 404, 401, 403, 429, or 500 does not automatically become an `IOException`.** These are **real HTTP responses**, so you must read `statusCode()`:
 
 ```java
 if (status >= 200 && status < 300) {
-    // Xử lý kết quả thành công theo hợp đồng API.
+    // Handle successful result according to the API contract.
 } else if (status == 404) {
-    // Tài nguyên không tìm thấy.
+    // Resource not found.
 } else if (status == 429) {
-    // Cần xử lý giới hạn tốc độ theo chính sách phía server.
+    // Need to handle rate limiting according to server-side policy.
 } else {
-    // Xử lý phản hồi không thành công khác.
+    // Handle other unsuccessful responses.
 }
 ```
 
-Nếu không kiểm tra status, code có thể xem body chứa thông báo lỗi như dữ liệu thành công. Mặt khác, **không chỉ dựa vào 200**: API có thể sử dụng những mã 2xx khác (201, 202, 204...), và một số mã không có body.
+Without checking the status, code might treat a body containing an error message as valid data. On the other hand, **do not rely solely on 200**: an API may use other 2xx codes (201, 202, 204, etc.), and some codes have no body.
 
-Headers đọc qua `response.headers()`, ví dụ:
+Headers are read via `response.headers()`, for example:
 
 ```java
 response.headers().firstValue("Content-Type")
         .ifPresent(System.out::println);
 ```
 
-Mảnh mã này cần nằm trong phương thức phù hợp. `HttpHeaders` cung cấp các accessor; tên header HTTP không phân biệt hoa/thường. Đừng giả định header luôn có mặt, không in/log dữ liệu nhạy cảm như bearer token, cookie hay giá trị ủy quyền.
+This snippet needs to be inside an appropriate method. `HttpHeaders` provides the accessors; HTTP header names are case-insensitive. Do not assume a header is always present, and do not print/log sensitive data such as bearer tokens, cookies, or authorization values.
 
-## 6. Gửi bất đồng bộ bằng sendAsync
+## 6. Asynchronous Sending with sendAsync
 
-`sendAsync` trả về `CompletableFuture<HttpResponse<T>>`, cho phép tổ chức công việc tiếp theo mà không chặn luồng gọi ngay tại lúc gửi:
+`sendAsync` returns a `CompletableFuture<HttpResponse<T>>`, allowing you to organize subsequent work without blocking the calling thread at the moment of sending:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -208,29 +208,29 @@ future.thenAccept(response -> {
 });
 ```
 
-Đây là **mảnh mã minh họa**, cần import `java.util.concurrent.CompletableFuture`. Lời gọi `sendAsync` khởi động xử lý bất đồng bộ; callback chỉ thực hiện khi future hoàn thành. Trong ứng dụng ngắn chạy xong `main`, cần có cơ chế chờ/điều phối để không kết thúc chương trình trước khi kết quả được xử lý.
+This is an **illustrative snippet** and requires importing `java.util.concurrent.CompletableFuture`. Calling `sendAsync` initiates asynchronous processing; the callback runs only when the future completes. In a short-lived application where `main` finishes quickly, a waiting/coordination mechanism is needed so the program does not exit before the result is processed.
 
-Chẳng hạn `future.join()` chờ và lấy kết quả; nếu giao dịch thất bại, nó ném ngoại lệ runtime bao bọc nguyên nhân (thường `CompletionException`). Với `future.get()`, lỗi bất đồng bộ được báo bằng `ExecutionException`. Có thể dùng `handle` hoặc `whenComplete` để xử lý thành công/thất bại thay vì bỏ qua exception.
+For example, `future.join()` waits for and retrieves the result; if the exchange fails, it throws a runtime exception wrapping the cause (usually `CompletionException`). With `future.get()`, asynchronous errors are reported via `ExecutionException`. You can use `handle` or `whenComplete` to handle success/failure instead of ignoring exceptions.
 
-**Không coi `sendAsync` là “tự xử lý lỗi”**: timeout, DNS, TLS hoặc I/O vẫn có thể khiến future hoàn thành thất bại. Gọi `join()` trong thread giao diện/ngữ cảnh nhạy cảm với độ trễ có thể lại gây blocking; chọn mô hình phù hợp với ứng dụng.
+**Do not treat `sendAsync` as "automatic error handling"**: timeouts, DNS, TLS, or I/O can still cause the future to complete exceptionally. Calling `join()` on a UI thread or latency-sensitive context can still cause blocking; choose a model that fits the application.
 
-### Khi nào chọn send, khi nào chọn sendAsync?
+### When to Choose send vs. sendAsync?
 
-| Nhu cầu | `send` | `sendAsync` |
+| Need | `send` | `sendAsync` |
 | --- | --- | --- |
-| Một lệnh CLI hoặc tác vụ xử lý tuần tự | Dễ hiểu và xử lý lỗi bằng `try/catch`. | Vẫn dùng được, nhưng cần điều phối future. |
-| Gọi nhiều API độc lập và ghép kết quả | Có thể làm tuần tự hoặc dùng executor riêng. | Phù hợp với chuỗi `CompletableFuture` và kết hợp tác vụ. |
-| Ứng dụng cần tránh giữ thread chờ network | Tự nó chặn thread gọi. | Trả future, không cần chờ ngay. |
-| Xử lý lỗi | `IOException`, `InterruptedException` trực tiếp. | Lỗi đi qua completion bất đồng bộ. |
-| HTTP 4xx/5xx | Phải kiểm tra `statusCode()`. | Vẫn phải kiểm tra `statusCode()` khi future thành công. |
+| A CLI command or sequential task | Easy to understand and handle errors with `try/catch`. | Still usable, but requires coordinating futures. |
+| Calling multiple independent APIs and combining results | Can be done sequentially or with a separate executor. | Well suited to `CompletableFuture` chains and task composition. |
+| Application needs to avoid holding a thread waiting on the network | Inherently blocks the calling thread. | Returns a future without needing to wait immediately. |
+| Error handling | Direct `IOException`, `InterruptedException`. | Errors flow through asynchronous completion. |
+| HTTP 4xx/5xx | Must check `statusCode()`. | Still must check `statusCode()` when the future succeeds. |
 
-## 7. Ví dụ Java 11+ hoàn chỉnh, không cần Internet ngoài
+## 7. Complete Java 11+ Example Without External Internet Access
 
-Để kết quả có thể tái lập trên máy học, chương trình mở một **HTTP server cục bộ** tại `127.0.0.1` với cổng hệ điều hành tự chọn, rồi dùng **`java.net.http.HttpClient`** thực hiện GET, POST và một request bất đồng bộ nhận lỗi 404.
+To make the results reproducible on a learning machine, the program starts a **local HTTP server** on `127.0.0.1` with an OS-chosen port, and then uses **`java.net.http.HttpClient`** to execute a GET, a POST, and an asynchronous request that receives a 404 error.
 
-Phần server chỉ là **fixture kiểm thử** sử dụng `com.sun.net.httpserver.HttpServer` (module JDK `jdk.httpserver`); nó không thay thế HTTP client của bài học. Đối với dự án dùng `module-info.java`, cần khai báo `requires java.net.http;` và, chỉ nếu dùng server fixture như dưới đây, `requires jdk.httpserver;`. Ví dụ đặt trên **classpath** để chạy đơn giản.
+The server part is only a **test fixture** using `com.sun.net.httpserver.HttpServer` (JDK module `jdk.httpserver`); it does not replace the HTTP client of this lesson. For projects using `module-info.java`, you must declare `requires java.net.http;` and, only if using a server fixture like below, `requires jdk.httpserver;`. The example is placed on the **classpath** to keep running it simple.
 
-Tạo tệp **`StandardHttpClientDemo.java`**:
+Create the file **`StandardHttpClientDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -329,14 +329,14 @@ public class StandardHttpClientDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK có hỗ trợ mức Java 11:
+Compile and run on a JDK that supports the Java 11 level:
 
 ```bash
 javac -encoding UTF-8 --release 11 StandardHttpClientDemo.java
 java StandardHttpClientDemo
 ```
 
-**Kết quả thực tế đã kiểm chứng trên JDK 24 với mục tiêu biên dịch Java 11:**
+**Actual output verified on JDK 24 targeting Java 11 compilation:**
 
 ```text
 get.status=200
@@ -348,43 +348,43 @@ missing.status=404
 missing.body=not found
 ```
 
-Giải thích:
-- Server sử dụng địa chỉ loopback `127.0.0.1` và cổng tự chọn `0` lúc tạo; sau `start()`, client lấy cổng thực qua `server.getAddress().getPort()`. Chương trình không cần gọi một API Internet bên ngoài.
-- `GET /hello` trả văn bản UTF-8; `BodyHandlers.ofString(UTF_8)` chuyển byte phản hồi thành `String`. `version(HTTP_1_1)` được chọn để kết quả ví dụ ổn định.
-- `POST /echo` gửi chuỗi tiếng Việt qua `BodyPublishers.ofString(..., UTF_8)` và server trả nội dung `received:dữ liệu`.
-- `sendAsync` với `GET /missing` trả `HttpResponse` có status **404**. Future hoàn thành bình thường vì server đã trả phản hồi HTTP hợp lệ; **404 không phải lỗi truyền thông**.
-- `finally` đảm bảo dừng server fixture ngay cả khi request gặp lỗi. Ví dụ dùng `throws Exception` để phần mã demo gọn; ứng dụng thật nên phân loại lỗi có chủ đích.
+Explanation:
+- The server uses the loopback address `127.0.0.1` and an ephemeral port `0` at creation time; after `start()`, the client gets the actual port via `server.getAddress().getPort()`. The program does not need to call an external Internet API.
+- `GET /hello` returns UTF-8 text; `BodyHandlers.ofString(UTF_8)` converts the response bytes to a `String`. `version(HTTP_1_1)` is chosen to keep the example output deterministic.
+- `POST /echo` sends a Vietnamese string via `BodyPublishers.ofString(..., UTF_8)` and the server returns `received:dữ liệu`.
+- `sendAsync` with `GET /missing` returns an `HttpResponse` with status **404**. The future completes normally because the server returned a valid HTTP response; **404 is not a transport error**.
+- `finally` ensures the fixture server is stopped even if a request fails. The example uses `throws Exception` to keep the demo code concise; a real application should categorize errors deliberately.
 
-**Quan trọng:** `jdk.httpserver` được dùng ở đây chỉ để **lập endpoint cục bộ có thể kiểm thử**. Trong dự án thực tế khi chỉ là HTTP client, không cần import `com.sun.net.httpserver` hay chạy server.
+**Important:** `jdk.httpserver` is used here only to **create a testable local endpoint**. In a real project that is purely an HTTP client, there is no need to import `com.sun.net.httpserver` or run a server.
 
-## 8. BodyPublisher và BodyHandler: chọn theo kích thước dữ liệu
+## 8. BodyPublisher and BodyHandler: Choosing by Data Size
 
-### 8.1. Gửi request body
+### 8.1. Sending the Request Body
 
-| `HttpRequest.BodyPublishers` | Khi nào dùng | Lưu ý |
+| `HttpRequest.BodyPublishers` | When to use | Notes |
 | --- | --- | --- |
-| `noBody()` | Request không có body. | Không mang payload. |
-| `ofString(text, charset)` | Gửi văn bản hoặc JSON nhỏ. | Encode đúng charset, header `Content-Type` thích hợp. |
-| `ofByteArray(bytes)` | Đã có nội dung dạng byte trong bộ nhớ. | Tốn RAM theo dung lượng mảng. |
-| `ofFile(path)` | Gửi nội dung từ file. | File phải đọc được; cần xử lý lỗi file/I/O. |
-| `ofInputStream(supplier)` | Tạo nguồn stream khi cần. | Supplier có thể được gọi nhiều lần nếu request cần gửi lại; nguồn phải được quản lý đúng. |
+| `noBody()` | Request has no body. | Carries no payload. |
+| `ofString(text, charset)` | Sending small text or JSON. | Encode with the right charset and an appropriate `Content-Type` header. |
+| `ofByteArray(bytes)` | Content is already available as bytes in memory. | Consumes RAM proportional to array size. |
+| `ofFile(path)` | Sending content from a file. | File must be readable; must handle file/I/O errors. |
+| `ofInputStream(supplier)` | Creating a stream source on demand. | The supplier may be called multiple times if the request needs to be resent; the source must be managed properly. |
 
-### 8.2. Nhận response body
+### 8.2. Receiving the Response Body
 
-| `HttpResponse.BodyHandlers` | Kiểu body `T` | Khi nào dùng |
+| `HttpResponse.BodyHandlers` | Body type `T` | When to use |
 | --- | --- | --- |
-| `ofString(StandardCharsets.UTF_8)` | `String` | Nội dung text/JSON nhỏ có charset rõ ràng. |
-| `ofByteArray()` | `byte[]` | Dữ liệu byte nhỏ/vừa có thể chứa trọn trong bộ nhớ. |
-| `ofFile(path)` | `Path` | Tải trực tiếp body xuống file đích được phép ghi. |
-| `ofInputStream()` | `InputStream` | Đọc response theo luồng để kiểm soát bộ nhớ/giới hạn. |
-| `discarding()` | `Void` | Chủ động đọc và loại bỏ body khi không cần dữ liệu. |
-| `ofLines()` | `Stream<String>` | Xử lý các dòng văn bản theo luồng. |
+| `ofString(StandardCharsets.UTF_8)` | `String` | Small text/JSON content with a known charset. |
+| `ofByteArray()` | `byte[]` | Small/medium binary data that can fit entirely in memory. |
+| `ofFile(path)` | `Path` | Download the body directly to a writable destination file. |
+| `ofInputStream()` | `InputStream` | Read the response as a stream to control memory/limits. |
+| `discarding()` | `Void` | Actively read and discard the body when its data is not needed. |
+| `ofLines()` | `Stream<String>` | Process text lines in a streaming fashion. |
 
-**`BodyHandlers.ofString()` không tự biến JSON thành Java object.** Nếu muốn parse JSON, cần thêm bộ parser JSON đúng yêu cầu.
+**`BodyHandlers.ofString()` does not automatically turn JSON into a Java object.** If you want to parse JSON, you need to add a JSON parser suited to your requirements.
 
-Với `ofString` hoặc `ofByteArray`, body có thể chiếm bộ nhớ lớn; **không dùng một cách vô điều kiện cho dữ liệu từ endpoint không tin cậy**. Với `ofInputStream` và `ofLines`, ứng dụng phải tiêu thụ và **đóng** stream tương ứng. Nếu không đọc hết/không đóng, kết nối và tài nguyên có thể tiếp tục bị giữ. Với `ofFile`, phải chọn thư mục/đường dẫn an toàn và làm rõ chính sách xử lý file ghi dở khi có lỗi.
+With `ofString` or `ofByteArray`, the body can occupy significant memory; **do not use them unconditionally for data from untrusted endpoints**. With `ofInputStream` and `ofLines`, the application must consume and **close** the corresponding stream. If not fully read/closed, connections and resources may continue to be held. With `ofFile`, you must choose a safe directory/path and define a policy for handling partially written files when an error occurs.
 
-Đoạn đọc stream minh họa (nằm trong phương thức có khai báo/xử lý `IOException` và `InterruptedException`):
+Illustrative stream-reading snippet (inside a method that declares/handles `IOException` and `InterruptedException`):
 
 ```java
 HttpResponse<java.io.InputStream> response = client.send(
@@ -398,147 +398,147 @@ try (java.io.InputStream input = response.body()) {
         if (total > 1_000_000) {
             throw new IOException("Response too large");
         }
-        // Chỉ xử lý hoặc lưu n byte sau khi đã kiểm tra giới hạn.
+        // Only process or store n bytes after checking the limit.
     }
 }
 ```
 
-Hạn mức **1.000.000 byte** chỉ là ví dụ; đặt mức phù hợp nghiệp vụ. Mẫu này không ghi dữ liệu trước khi kiểm tra, nhưng kiểm soát tổng kích thước cần được kết hợp với timeout, giới hạn tài nguyên server/proxy và chính sách hủy yêu cầu. Vì `InputStream` được trả trước khi nhất thiết đã nhận hết body, không coi việc có response headers là bằng chứng toàn bộ nội dung đã tải xong.
+The **1,000,000-byte** limit is just an example; set a limit appropriate to your business needs. This pattern does not write data before checking, but total size control must be combined with timeouts, server/proxy resource limits, and a request cancellation policy. Because `InputStream` is returned before the entire body has necessarily been received, do not treat the presence of response headers as proof that all content has finished downloading.
 
-## 9. Timeout, ngoại lệ, interrupt và retry
+## 9. Timeouts, Exceptions, Interrupts, and Retries
 
-### 9.1. Hai timeout không giống nhau
+### 9.1. Two Timeouts That Are Not the Same
 
-- **`client.connectTimeout(duration)`**: thời gian cho việc thiết lập **kết nối mới**; không có hiệu lực nếu tái sử dụng kết nối sẵn có.
-- **`request.timeout(duration)`**: thời gian chờ phản hồi theo hợp đồng của request; nếu vượt quá có thể gặp `HttpTimeoutException`. Với body dạng stream, API có những thời điểm hoàn tất khác nhau nên không được coi nó là giới hạn cứng cho toàn bộ khối dữ liệu lớn sau khi đã trả stream.
+- **`client.connectTimeout(duration)`**: the time allowed to establish a **new connection**; it has no effect if an existing connection is reused.
+- **`request.timeout(duration)`**: the time to wait for a response according to the request's contract; if exceeded, an `HttpTimeoutException` may occur. With streaming bodies, the API has different completion points, so it must not be treated as a hard cap on an entire large payload after the stream has been returned.
 
-Các duration truyền vào phải dương. Trong môi trường thực tế, ngoài timeout cần có giới hạn phản hồi lớn, timeout ở các tầng vận hành và khả năng hủy request khi phù hợp.
+Passed durations must be positive. In production environments, in addition to timeouts, you need limits on large responses, operational-layer timeouts, and the ability to cancel requests when appropriate.
 
-### 9.2. Xử lý ngoại lệ đồng bộ
+### 9.2. Synchronous Exception Handling
 
 ```java
 try {
     HttpResponse<String> res = client.send(request,
             HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     if (res.statusCode() >= 200 && res.statusCode() < 300) {
-        // Thành công theo quy ước HTTP.
+        // Success according to HTTP conventions.
     } else {
-        // Lỗi HTTP: 4xx/5xx vẫn là một response.
+        // HTTP error: 4xx/5xx is still a response.
     }
 } catch (java.net.http.HttpConnectTimeoutException ex) {
-    // Không thiết lập được kết nối trong thời gian cho phép.
+    // Could not establish connection within the allowed time.
 } catch (java.net.http.HttpTimeoutException ex) {
-    // Vượt giới hạn chờ response của request.
+    // Exceeded the request's response wait limit.
 } catch (IOException ex) {
-    // Lỗi I/O khác: DNS, socket, đọc response, TLS...
+    // Other I/O errors: DNS, socket, reading response, TLS, etc.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Dừng/đẩy lỗi lên tầng điều phối; không bỏ qua interrupt.
+    // Stop/propagate error to the coordinator layer; do not ignore interrupt.
 }
 ```
 
-Đây là **mảnh mã minh họa**, cần `client` và `request` đã tạo trong phạm vi, cùng import `IOException` hoặc dùng tên đầy đủ. `HttpConnectTimeoutException` là dạng chuyên biệt của `HttpTimeoutException`, vì thế phải bắt subtype trước. Không gom tất cả lỗi vào một thông báo “server trả 500”: **lỗi mạng/I/O và HTTP status là hai loại kết quả khác nhau**.
+This is an **illustrative snippet**; it requires `client` and `request` already created in scope, along with importing `IOException` or using its fully qualified name. `HttpConnectTimeoutException` is a specialized subtype of `HttpTimeoutException`, so the subtype must be caught first. Do not lump all errors into a single "server returned 500" message: **network/I/O errors and HTTP statuses are two different kinds of results**.
 
-### 9.3. Retry phải có điều kiện
+### 9.3. Retries Must Be Conditional
 
-Trước khi tự retry, xem xét:
-- Phương thức có **idempotent** theo hợp đồng server không? GET thường phù hợp hơn POST có tác dụng phụ.
-- Status `429` hoặc `503` có cung cấp hướng dẫn như `Retry-After` không?
-- Giới hạn tổng số lần thử, backoff, jitter và timeout toàn hoạt động có phù hợp không?
-- Khi dùng `BodyPublisher` từ stream, nguồn có thể phát lại hay không?
-- Request có thông tin nhạy cảm hay cần khóa chống gửi lặp không?
+Before automatically retrying, consider:
+- Is the method **idempotent** according to the server contract? GET is usually safer to retry than a POST with side effects.
+- Does status `429` or `503` provide guidance such as `Retry-After`?
+- Are the maximum retry count, backoff, jitter, and overall operation timeout appropriate?
+- When using a `BodyPublisher` from a stream, can the source be replayed?
+- Does the request carry sensitive information or require an idempotency/deduplication key?
 
-Không tự động retry vô hạn hoặc giả định mọi exception nghĩa là server chưa xử lý request. Một timeout có thể xảy ra sau khi server đã thực hiện hành động.
+Do not automatically retry indefinitely or assume every exception means the server did not process the request. A timeout can occur after the server has already performed the action.
 
-## 10. HTTP/2, redirect, TLS và bảo mật
+## 10. HTTP/2, Redirects, TLS, and Security
 
-### 10.1. Ưu tiên HTTP/2 không phải cam kết
+### 10.1. Preferring HTTP/2 Is Not a Guarantee
 
-`HttpClient.Version.HTTP_2` và `HTTP_1_1` chọn phiên bản mong muốn. Phiên bản thực dùng còn phụ thuộc khả năng thương lượng và môi trường mạng; kiểm tra `response.version()` thay vì suy luận từ builder. Các cơ chế như multiplexing của HTTP/2 có thể hữu ích, nhưng không biến mọi request thành song song tức thì hay thay thế giới hạn tài nguyên.
+`HttpClient.Version.HTTP_2` and `HTTP_1_1` choose the desired version. The actual version used depends on negotiation and the network environment; check `response.version()` rather than inferring from the builder. Mechanisms like HTTP/2 multiplexing can be useful, but they do not make every request instantaneously parallel or replace resource limits.
 
-### 10.2. Redirect cần chính sách rõ
+### 10.2. Redirects Need a Clear Policy
 
-Mặc định của builder Java 11 là `HttpClient.Redirect.NEVER`. Nếu chọn `NORMAL` để theo redirect được phép, cần lưu ý đích cuối, method/body và thông tin ủy quyền. **Không vô điều kiện gửi token hoặc cookie đến host mới** qua redirect. Nếu endpoint có yêu cầu tuân thủ bảo mật chặt, cân nhắc từ chối redirect hoặc chỉ cho phép host/schema đã được duyệt.
+The Java 11 builder default is `HttpClient.Redirect.NEVER`. If you choose `NORMAL` to follow allowed redirects, pay attention to the final destination, method/body, and authorization credentials. **Do not unconditionally send tokens or cookies to a new host** across a redirect. If an endpoint has strict security compliance requirements, consider refusing redirects or only allowing approved hosts/schemes.
 
-### 10.3. Dùng HTTPS đúng cách
+### 10.3. Using HTTPS Properly
 
-Trong giao tiếp thực tế qua Internet, ưu tiên **`https://`** và giữ xác minh chứng chỉ/TLS mặc định. Không tắt xác thực hostname hoặc tạo trust manager chấp nhận mọi chứng chỉ chỉ để “chạy cho được”. Mọi điều chỉnh `SSLContext`/`SSLParameters` phải phục vụ yêu cầu an ninh cụ thể và được kiểm thử.
+In real communication over the Internet, prefer **`https://`** and keep default certificate/TLS verification enabled. Do not disable hostname verification or create a trust manager that accepts all certificates just to "make it work." Any `SSLContext`/`SSLParameters` adjustments must serve a concrete security requirement and be tested.
 
-HTTP trong chương trình ở mục 7 là **localhost chỉ dùng làm fixture**, không phải khuyến nghị truyền dữ liệu nhạy cảm không mã hóa qua mạng.
+HTTP in the Section 7 program is **localhost used only as a fixture**, not a recommendation to transmit unencrypted sensitive data over the network.
 
-### 10.4. Kiểm soát URI và dữ liệu không tin cậy
+### 10.4. Controlling URIs and Untrusted Input
 
-Một dịch vụ phía server nhận URL do người dùng nhập rồi dùng `HttpClient` tải nội dung có thể gặp **SSRF (Server-Side Request Forgery)**. Khi người dùng kiểm soát đích, cần xác thực scheme, domain/port, phân giải DNS, địa chỉ nội bộ và đường redirect theo chính sách. Không chỉ kiểm tra chuỗi `startsWith("https://")` rồi xem là an toàn.
+A server-side service that accepts a user-supplied URL and uses `HttpClient` to fetch content can suffer from **SSRF (Server-Side Request Forgery)**. When users control the destination, you must validate the scheme, domain/port, DNS resolution, internal addresses, and redirect path according to policy. Do not just check `startsWith("https://")` and consider it safe.
 
-Không ghi log token, API key, header `Authorization` hay body chứa dữ liệu riêng tư. Không nhúng bí mật vào source code hoặc URI query khi có lựa chọn an toàn hơn. Nếu cần xác thực, sử dụng cơ chế phù hợp với API và lưu bí mật bằng phương án cấu hình đáng tin cậy.
+Do not log tokens, API keys, the `Authorization` header, or bodies containing private data. Do not embed secrets in source code or URI query strings when safer alternatives exist. If authentication is needed, use a mechanism appropriate for the API and store secrets via a trustworthy configuration solution.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng / hiểu nhầm | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom / Misconception | Common Cause | How to Fix |
 | --- | --- | --- |
-| Nghĩ `HttpRequest.build()` đã gọi HTTP | `build` chỉ tạo mô tả request. | Gọi `client.send` hoặc `sendAsync`. |
-| HTTP 404/500 nhưng code không vào `catch(IOException)` | Status lỗi HTTP là response hợp lệ về giao thức. | Kiểm tra `response.statusCode()`. |
-| `sendAsync` trả ngay mà chương trình chưa in gì | Callback/future chưa hoàn tất trước khi luồng điều phối kết thúc. | Đợi/ghép `CompletableFuture` theo lifecycle ứng dụng. |
-| `future.join()` báo lỗi runtime khó đọc | Exception bất đồng bộ được bao bọc. | Xử lý completion và nguyên nhân gốc; không giấu lỗi. |
-| Đặt `connectTimeout` nhưng request vẫn lâu | Timeout kết nối không giới hạn mọi giai đoạn truyền nhận. | Thêm `request.timeout` và các giới hạn tài nguyên khác. |
-| Nghĩ `version(HTTP_2)` bắt buộc server chạy HTTP/2 | Giao thức thực phụ thuộc thương lượng. | Kiểm tra `response.version()`. |
-| Dùng `BodyHandlers.ofString()` để tải file nhiều GB | Toàn bộ nội dung có thể được giữ trong bộ nhớ. | Streaming hoặc `ofFile` kèm giới hạn/quy trình tệp an toàn. |
-| Dùng `ofInputStream` rồi không đọc/đóng stream | Body chưa tiêu thụ hết, có thể giữ tài nguyên. | `try-with-resources` và xử lý hủy/kết thúc thích hợp. |
-| Gửi JSON nhưng không khai báo charset/Content-Type | Server có thể diễn giải khác dự kiến. | Chọn UTF-8 rõ ràng, header phù hợp và serialize JSON đúng cách. |
-| Gửi lại POST ngay sau timeout | Server có thể đã xử lý request trước khi client mất phản hồi. | Retry theo hợp đồng API/idempotency key. |
-| Tin rằng HTTP 2xx bảo đảm dữ liệu đúng cấu trúc | Status không kiểm tra schema/ý nghĩa của body. | Parse/validate dữ liệu đáp ứng nghiệp vụ. |
-| Vô tình cho phép redirect tới host không tin cậy | Chính sách chuyển hướng chưa kiểm soát. | Kiểm tra host, protocol và xác thực ở từng bước. |
+| Thinking `HttpRequest.build()` already makes the HTTP call | `build` only creates the request description. | Call `client.send` or `sendAsync`. |
+| HTTP 404/500 does not enter `catch(IOException)` | HTTP error statuses are valid protocol responses. | Check `response.statusCode()`. |
+| `sendAsync` returns immediately and the program prints nothing | The callback/future has not completed before the coordinating thread exits. | Wait on / compose `CompletableFuture` according to application lifecycle. |
+| `future.join()` reports a hard-to-read runtime error | Asynchronous exceptions are wrapped. | Handle completion and inspect the root cause; do not swallow errors. |
+| Setting `connectTimeout` but the request still takes a long time | Connection timeout does not bound every transfer phase. | Add `request.timeout` and other resource limits. |
+| Thinking `version(HTTP_2)` forces the server to run HTTP/2 | Actual protocol depends on negotiation. | Check `response.version()`. |
+| Using `BodyHandlers.ofString()` to download multi-GB files | Entire content may be held in memory. | Stream or use `ofFile` with limits and safe file handling. |
+| Using `ofInputStream` and failing to read/close the stream | Unconsumed body can hold onto resources. | Use `try-with-resources` and handle cancellation/completion properly. |
+| Sending JSON without declaring charset/Content-Type | Server may interpret it differently than expected. | Specify UTF-8 explicitly, use an appropriate header, and serialize JSON properly. |
+| Resending POST immediately after a timeout | Server may have already processed the request before the client lost the response. | Retry based on the API contract / idempotency key. |
+| Believing HTTP 2xx guarantees well-structured data | Status does not validate body schema/semantics. | Parse/validate data according to business rules. |
+| Accidentally allowing redirects to untrusted hosts | Uncontrolled redirect policy. | Validate host, protocol, and authentication at each step. |
 
-## 12. Bài tập thực hành có đáp án
+## 12. Practice Exercises with Answers
 
-**Câu 1.** API trả 404 nhưng `HttpClient.send` kết thúc bình thường. Đây có phải lỗi của `HttpClient` không?
+**Question 1.** An API returns 404, yet `HttpClient.send` finishes normally. Is this a bug in `HttpClient`?
 
-**Đáp án:** Không. HTTP 404 là một phản hồi hợp lệ mang status thất bại ở tầng ứng dụng; phải dùng `response.statusCode()` để xử lý.
+**Answer:** No. HTTP 404 is a valid response carrying an application-level failure status; you must use `response.statusCode()` to handle it.
 
-**Câu 2.** Sự khác nhau giữa `connectTimeout` và `request.timeout` là gì?
+**Question 2.** What is the difference between `connectTimeout` and `request.timeout`?
 
-**Đáp án:** Cái đầu giới hạn thiết lập **kết nối mới**; cái sau gắn với thời gian chờ phản hồi cho **một request**. Không dùng một cái thay cho mọi giới hạn khác.
+**Answer:** The first limits establishing a **new connection**; the second binds the response wait time for **one request**. Do not use one as a substitute for all other limits.
 
-**Câu 3.** Gọi `client.sendAsync(request, BodyHandlers.ofString())` có làm thread hiện tại chờ nhận response không?
+**Question 3.** Does calling `client.sendAsync(request, BodyHandlers.ofString())` make the current thread wait to receive the response?
 
-**Đáp án:** Không ngay tại lúc gửi. Nó trả `CompletableFuture`; nếu sau đó gọi `join()` thì thread gọi `join` vẫn chờ kết quả.
+**Answer:** Not at the time of sending. It returns a `CompletableFuture`; if you later call `join()`, then the thread calling `join` still waits for the result.
 
-**Câu 4.** Vì sao `HttpResponse<String>` khác `HttpResponse<byte[]>`?
+**Question 4.** Why is `HttpResponse<String>` different from `HttpResponse<byte[]>`?
 
-**Đáp án:** `BodyHandler` quyết định kiểu và cách tiêu thụ body. `ofString` giải mã byte thành văn bản, `ofByteArray` giữ byte trong mảng.
+**Answer:** The `BodyHandler` determines the type and how the body is consumed. `ofString` decodes bytes into text, while `ofByteArray` keeps the bytes in an array.
 
-**Câu 5.** Làm sao biết kết nối thực tế chạy HTTP/1.1 hay HTTP/2?
+**Question 5.** How can you tell whether the actual connection ran over HTTP/1.1 or HTTP/2?
 
-**Đáp án:** Kiểm tra `response.version()`. `client.version()` chỉ cho biết phiên bản ưu tiên trên client.
+**Answer:** Check `response.version()`. `client.version()` only indicates the preferred version on the client.
 
-**Câu 6.** Đang gửi POST tạo bản ghi, request timeout. Có thể cứ thử lại vô hạn không?
+**Question 6.** While sending a POST to create a record, the request times out. Can you just retry indefinitely?
 
-**Đáp án:** Không. Không biết chắc server đã tạo bản ghi hay chưa; phải tuân theo hợp đồng retry, giới hạn số lần thử và cơ chế chống trùng nếu cần.
+**Answer:** No. You cannot know for sure whether the server already created the record; you must follow a retry contract, cap the retry count, and use a deduplication mechanism if needed.
 
-**Câu 7.** Vì sao ví dụ mục 7 dùng `com.sun.net.httpserver.HttpServer` trong khi bài học là client chuẩn?
+**Question 7.** Why does the Section 7 example use `com.sun.net.httpserver.HttpServer` when the lesson is about the standard client?
 
-**Đáp án:** Chỉ để có **endpoint cục bộ kiểm thử không cần Internet**. API gửi request vẫn là `java.net.http.HttpClient`. Dự án chỉ là client không cần tích hợp HTTP server này.
+**Answer:** Only to have a **local testable endpoint without needing the Internet**. The API sending requests is still `java.net.http.HttpClient`. A client-only project does not need to integrate this HTTP server.
 
-**Câu 8.** Nếu URL đến từ input không tin cậy, kiểm tra `url.startsWith("https://")` có đủ phòng SSRF không?
+**Question 8.** If a URL comes from untrusted input, is checking `url.startsWith("https://")` enough to prevent SSRF?
 
-**Đáp án:** Không. Cần chính sách xác thực đích, host, DNS/IP, port, redirect và các giới hạn khác phù hợp với môi trường.
+**Answer:** No. You need a validation policy covering destination, host, DNS/IP, port, redirects, and other limits appropriate to the environment.
 
-## 13. Ghi nhớ và tài liệu chính thức
+## 13. Key Takeaways and Official Documentation
 
-- **`java.net.http` là HTTP Client chuẩn từ Java 11**, hỗ trợ HTTP/1.1 và HTTP/2 cùng mô hình đồng bộ/bất đồng bộ.
-- `HttpClient` nên được cấu hình rõ và **tái sử dụng**; `HttpRequest` mô tả yêu cầu; `HttpResponse<T>` chứa status/headers/body.
-- `BodyPublishers` quyết định cách gửi request body; `BodyHandlers` quyết định cách nhận response body.
-- **HTTP status 4xx/5xx khác lỗi I/O**: luôn kiểm tra mã trạng thái và tính hợp lệ của nội dung.
-- **`send` chặn** luồng gọi; **`sendAsync` trả future**. Cả hai cần xử lý timeout, lỗi mạng và lifecycle thích hợp.
-- `connectTimeout` không giới hạn mọi giai đoạn; `response.version()` mới phản ánh phiên bản HTTP thực tế.
-- Với nội dung lớn và nguồn không tin cậy, kiểm soát **bộ nhớ, stream, kích thước, thời gian và đích URL**; giữ TLS và chính sách redirect an toàn.
-- Code biên dịch cho Java 11 không được giả định những API quản lý vòng đời chỉ xuất hiện ở JDK mới hơn.
+- **`java.net.http` is the standard HTTP Client starting in Java 11**, supporting HTTP/1.1 and HTTP/2 along with synchronous/asynchronous models.
+- `HttpClient` should be clearly configured and **reused**; `HttpRequest` describes a request; `HttpResponse<T>` holds status/headers/body.
+- `BodyPublishers` determines how the request body is sent; `BodyHandlers` determines how the response body is received.
+- **HTTP status 4xx/5xx differs from I/O errors**: always check the status code and validate the content.
+- **`send` blocks** the calling thread; **`sendAsync` returns a future**. Both require proper handling of timeouts, network errors, and lifecycle.
+- `connectTimeout` does not limit all phases; `response.version()` is what reflects the actual HTTP version.
+- For large payloads and untrusted sources, control **memory, streams, size, time, and target URLs**; maintain safe TLS and redirect policies.
+- Code compiled for Java 11 must not assume lifecycle management APIs that only appeared in newer JDKs.
 
-Nguồn tham khảo API chính thức, áp dụng cho Java 11 trở lên:
+Official API references, applicable to Java 11 and later:
 
 - [Java SE 11 — Module java.net.http](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/module-summary.html).
 - [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Java SE 11 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
-- [Java SE 11 — HttpRequest và BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
+- [Java SE 11 — HttpRequest and BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
 - [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
 - [Java SE 11 — HttpTimeoutException](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpTimeoutException.html).

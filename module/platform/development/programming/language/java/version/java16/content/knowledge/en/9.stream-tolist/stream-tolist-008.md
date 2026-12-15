@@ -1,22 +1,22 @@
-# Chọn `Collectors.toCollection()` khi cần kiểu collection và quyền sửa cụ thể
+# Choosing `Collectors.toCollection()` When You Need a Specific Collection Type and Mutability
 
-`Stream.toList()` phù hợp khi cần thu kết quả thành một danh sách không sửa đổi được. Nếu chương trình cần một loại collection cụ thể hoặc cần chỉnh sửa kết quả sau khi thu thập, hãy cân nhắc `Collectors.toCollection(...)`. Phương thức này cho phép cung cấp một `Supplier` tạo collection đích, chẳng hạn `ArrayList`, `LinkedHashSet`, `TreeSet` hoặc `ArrayDeque`.
+`Stream.toList()` is suitable when you need to collect results into an unmodifiable list. If the program needs a specific collection type or needs to modify the result after collecting, consider `Collectors.toCollection(...)`. This method lets you provide a `Supplier` that creates the target collection, such as `ArrayList`, `LinkedHashSet`, `TreeSet`, or `ArrayDeque`.
 
-Điểm quan trọng là chọn collection theo đúng ngữ nghĩa dữ liệu: có cần giữ phần tử trùng lặp không, có cần thứ tự chèn hay thứ tự sắp xếp không, có cần thao tác như hàng đợi hay không, và dữ liệu có thể chứa `null` không. `toCollection()` cho phép chỉ định kiểu đích; các đặc tính còn lại phụ thuộc vào collection mà bạn cung cấp.
+The key is choosing the collection to match data semantics: whether duplicate elements should be kept, whether insertion order or sorted order is needed, whether queue-like operations are needed, and whether data can contain `null`. `toCollection()` lets you specify the target type; the remaining characteristics depend on the collection you provide.
 
-## 1. `Collectors.toCollection()` hoạt động như thế nào?
+## 1. How does `Collectors.toCollection()` work?
 
-Cú pháp tổng quát:
+General syntax:
 
 ```java
 stream.collect(Collectors.toCollection(collectionFactory));
 ```
 
-`collectionFactory` là một `Supplier<C>` tạo collection đích. Collector sử dụng collection được tạo để tích lũy phần tử stream và trả về collection đó.
+`collectionFactory` is a `Supplier<C>` that creates the target collection. The collector uses the created collection to accumulate stream elements and returns that collection.
 
-`Collectors.toCollection()` có từ Java 8 và vẫn là API chuẩn trong Java hiện đại. Nó đặc biệt hữu ích khi hợp đồng của chương trình cần một implementation cụ thể, thay vì chỉ cần một `List` hoặc `Set` bất kỳ.
+`Collectors.toCollection()` has been available since Java 8 and remains a standard API in modern Java. It is especially useful when the program's contract requires a concrete implementation rather than just any `List` or `Set`.
 
-`toCollection()` không tự biến collection thành mutable hay thread-safe. Các đặc tính này phụ thuộc vào lớp mà supplier tạo ra. Hãy cung cấp một collection rỗng có thể nhận phần tử và hỗ trợ việc kết hợp kết quả; các ví dụ trong bài dùng những implementation mutable tiêu chuẩn.
+`toCollection()` does not automatically make a collection mutable or thread-safe. Those properties depend on the class created by the supplier. Provide an empty collection that can accept elements and supports combining results; the examples in this guide use standard mutable implementations.
 
 ```java
 import java.util.ArrayList;
@@ -26,28 +26,28 @@ import java.util.stream.Collectors;
 List<String> names = List.of("An", "Bình", "Chi").stream()
     .collect(Collectors.toCollection(ArrayList::new));
 
-names.add("Dung"); // Hợp lệ: kết quả là ArrayList mutable
+names.add("Dung"); // Valid: result is a mutable ArrayList
 ```
 
-Ở ví dụ này, `ArrayList::new` là factory. Mỗi lần supplier được gọi, nó tạo một `ArrayList` mới, rỗng. Collector thêm các phần tử vào collection trong quá trình thu thập.
+In this example, `ArrayList::new` is the factory. Each time the supplier is invoked, it creates a new, empty `ArrayList`. The collector adds elements to the collection during collection.
 
-Với `ArrayList`, chương trình có thể dựa vào các đặc tính đã biết của lớp này: giữ thứ tự phần tử, cho phép phần tử trùng lặp, cho phép `null`, hỗ trợ truy cập theo chỉ số và cho phép thay đổi cấu trúc. Nếu muốn các đặc tính khác, hãy cung cấp một loại collection khác.
+With `ArrayList`, the program can rely on the known characteristics of this class: preserving element order, allowing duplicates, allowing `null`, supporting indexed access, and allowing structural modification. If you want different characteristics, provide a different collection type.
 
-## 2. Chọn collection theo yêu cầu dữ liệu
+## 2. Choosing a collection by data requirements
 
-| Collection đích | Giữ trùng lặp? | Thứ tự khi duyệt | Cho phép `null`? | Khi nên chọn |
+| Target collection | Keeps duplicates? | Iteration order | Allows `null`? | When to choose |
 | --- | --- | --- | --- | --- |
-| `ArrayList` | Có | Thứ tự chèn | Có | Cần `List` mutable, giữ mọi phần tử và truy cập theo chỉ số. |
-| `LinkedList` | Có | Thứ tự chèn | Có | Cần `List` mutable đồng thời cần thao tác ở hai đầu qua `Deque`; chọn sau khi cân nhắc đặc tính hiệu năng thực tế. |
-| `LinkedHashSet` | Không | Thứ tự chèn của các phần tử duy nhất | Có, tối đa một null | Cần loại bỏ trùng lặp nhưng vẫn giữ thứ tự gặp đầu tiên. |
-| `TreeSet` | Không | Thứ tự theo natural order hoặc comparator | Phụ thuộc comparator; natural ordering không nhận null | Cần tập hợp phần tử duy nhất được sắp xếp. |
-| `ArrayDeque` | Có | Thứ tự trong deque | Không | Cần cấu trúc hàng đợi hoặc ngăn xếp mutable, thao tác ở hai đầu. |
+| `ArrayList` | Yes | Insertion order | Yes | Need a mutable `List`, keep all elements, and access by index. |
+| `LinkedList` | Yes | Insertion order | Yes | Need a mutable `List` while also needing operations at both ends via `Deque`; choose after weighing actual performance characteristics. |
+| `LinkedHashSet` | No | Insertion order of unique elements | Yes, at most one null | Need to deduplicate while preserving first-seen order. |
+| `TreeSet` | No | Natural order or comparator order | Depends on comparator; natural ordering rejects null | Need a sorted set of unique elements. |
+| `ArrayDeque` | Yes | Deque order | No | Need a mutable queue or stack structure operating at both ends. |
 
-Đây là các đặc tính của từng collection, không phải những bảo đảm chung mà `toCollection()` tự thêm vào. Ví dụ, `toCollection(HashSet::new)` cũng tạo `Set` loại bỏ trùng lặp, nhưng không bảo đảm thứ tự duyệt ổn định.
+These are properties of each collection, not general guarantees added by `toCollection()` itself. For example, `toCollection(HashSet::new)` also creates a deduplicating `Set`, but does not guarantee a stable iteration order.
 
-## 3. Dùng `ArrayList` khi cần danh sách mutable
+## 3. Using `ArrayList` when a mutable list is needed
 
-`ArrayList` là lựa chọn thông dụng khi kết quả cần giữ tất cả phần tử theo encounter order và được chỉnh sửa sau khi thu thập:
+`ArrayList` is a common choice when the result must keep all elements in encounter order and be editable after collecting:
 
 ```java
 import java.util.ArrayList;
@@ -67,7 +67,7 @@ editableNames.remove("Bình");
 System.out.println(editableNames); // [Anh, Chi, Dung]
 ```
 
-Nếu đã thu kết quả bằng `Stream.toList()` và sau đó mới phát sinh nhu cầu chỉnh sửa, có thể sao chép sang `ArrayList`:
+If you already collected results with `Stream.toList()` and only later need to edit them, you can copy into an `ArrayList`:
 
 ```java
 import java.util.ArrayList;
@@ -79,11 +79,11 @@ List<String> workingCopy = new ArrayList<>(readOnlyResult);
 workingCopy.add("Dung");
 ```
 
-Hai cách đều tạo ra `ArrayList` mutable. Chọn `toCollection(ArrayList::new)` khi muốn pipeline thu thập trực tiếp vào loại collection đích; chọn copy constructor khi đã có một collection và muốn tạo bản làm việc riêng.
+Both approaches produce a mutable `ArrayList`. Choose `toCollection(ArrayList::new)` when you want the pipeline to collect directly into the target collection type; choose the copy constructor when you already have a collection and want a separate working copy.
 
-## 4. Dùng `LinkedHashSet` khi cần loại bỏ trùng lặp nhưng giữ thứ tự gặp đầu tiên
+## 4. Using `LinkedHashSet` to deduplicate while preserving first-seen order
 
-`LinkedHashSet` loại bỏ phần tử trùng nhau theo `equals()`/`hashCode()` và giữ thứ tự chèn. Khi thu thập từ một stream có encounter order, các phần tử duy nhất được giữ theo thứ tự xuất hiện đầu tiên:
+`LinkedHashSet` removes duplicates using `equals()`/`hashCode()` and preserves insertion order. When collecting from an ordered stream, unique elements are kept in the order of their first appearance:
 
 ```java
 import java.util.LinkedHashSet;
@@ -96,16 +96,16 @@ Set<String> uniqueNames = java.util.stream.Stream.of(
 
 System.out.println(uniqueNames); // [An, Bình, Chi]
 
-uniqueNames.add("Dung"); // Hợp lệ
+uniqueNames.add("Dung"); // Valid
 ```
 
-Khi phần tử xuất hiện nhiều lần, lần xuất hiện đầu tiên quyết định vị trí trong thứ tự duyệt; các lần sau không tạo thêm phần tử. Điều này hữu ích khi tạo danh sách mã định danh hoặc nhãn duy nhất mà giao diện vẫn cần hiển thị theo thứ tự nguồn.
+When an element appears multiple times, its first appearance determines its position in iteration order; subsequent occurrences do not add another element. This is useful when building a list of unique identifiers or labels that the UI still needs to display in source order.
 
-`Set` sử dụng `equals()` và `hashCode()` để xác định phần tử trùng. Với object tự định nghĩa, hãy triển khai hai phương thức này nhất quán nếu muốn loại bỏ trùng lặp theo giá trị nghiệp vụ.
+`Set` uses `equals()` and `hashCode()` to identify duplicate elements. For custom objects, implement these two methods consistently if you want deduplication by business value.
 
-## 5. Dùng `TreeSet` khi cần kết quả duy nhất và được sắp xếp
+## 5. Using `TreeSet` when a unique and sorted result is needed
 
-`TreeSet` duy trì phần tử theo natural ordering hoặc comparator. Nó phù hợp khi kết quả cần vừa loại bỏ phần tử được xem là trùng theo thứ tự so sánh, vừa được duyệt theo thứ tự sắp xếp:
+`TreeSet` maintains elements in natural ordering or by a comparator. It is appropriate when the result needs both deduplication according to comparison order and traversal in sorted order:
 
 ```java
 import java.util.NavigableSet;
@@ -120,10 +120,10 @@ System.out.println(sortedScores); // [70, 80, 85, 95]
 System.out.println(sortedScores.first()); // 70
 System.out.println(sortedScores.last());  // 95
 
-sortedScores.add(100); // Hợp lệ
+sortedScores.add(100); // Valid
 ```
 
-Nếu cần thứ tự riêng, tạo `TreeSet` với comparator trong supplier:
+If a custom order is needed, construct `TreeSet` with a comparator in the supplier:
 
 ```java
 import java.util.Comparator;
@@ -140,9 +140,9 @@ NavigableSet<String> reverseNames = Stream.of("An", "Chi", "Bình")
 System.out.println(reverseNames); // [Chi, Bình, An]
 ```
 
-Với `TreeSet`, comparator không chỉ quyết định thứ tự; hai phần tử mà comparator trả về `0` được xem là cùng một phần tử trong set. Vì thế, hãy bảo đảm comparator phù hợp với quy tắc định danh phần tử của nghiệp vụ.
+With `TreeSet`, the comparator does not only decide order; two elements for which the comparator returns `0` are treated as the same element in the set. Therefore, ensure the comparator aligns with your business element-identity rules.
 
-Natural ordering của `TreeSet` không nhận `null`. Comparator tùy chỉnh chỉ có thể xử lý null nếu được thiết kế rõ ràng, ví dụ `Comparator.nullsFirst(...)`:
+Natural ordering of `TreeSet` does not accept `null`. A custom comparator can handle null only if explicitly designed to do so, such as `Comparator.nullsFirst(...)`:
 
 ```java
 import java.util.Comparator;
@@ -159,9 +159,9 @@ names.add("An");
 System.out.println(names); // [null, An, Bình]
 ```
 
-## 6. Dùng `ArrayDeque` khi kết quả sẽ được xử lý như hàng đợi hoặc ngăn xếp
+## 6. Using `ArrayDeque` when results will be processed as a queue or stack
 
-Nếu dữ liệu sau khi thu thập sẽ được lấy ra từ đầu hoặc cuối, `ArrayDeque` biểu diễn mục đích đó rõ hơn một `List`:
+If collected data will be consumed from the front or back, `ArrayDeque` expresses that intent more clearly than a `List`:
 
 ```java
 import java.util.ArrayDeque;
@@ -169,23 +169,23 @@ import java.util.Deque;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-Deque<String> tasks = Stream.of("Đọc file", "Xử lý", "Ghi kết quả")
+Deque<String> tasks = Stream.of("Read file", "Process", "Write result")
     .collect(Collectors.toCollection(ArrayDeque::new));
 
-tasks.addLast("Gửi thông báo");
+tasks.addLast("Send notification");
 String nextTask = tasks.removeFirst();
 
-System.out.println(nextTask); // Đọc file
-System.out.println(tasks); // [Xử lý, Ghi kết quả, Gửi thông báo]
+System.out.println(nextTask); // Read file
+System.out.println(tasks); // [Process, Write result, Send notification]
 ```
 
-`ArrayDeque` hỗ trợ thêm và lấy phần tử ở hai đầu, nhưng không hỗ trợ truy cập theo chỉ số như `List`. Collection này cũng không cho phép `null`. Nếu stream có thể phát ra null, hãy xác thực hoặc lọc dữ liệu trước khi thu vào `ArrayDeque`.
+`ArrayDeque` supports adding and removing elements at both ends, but does not support indexed access like `List`. This collection also forbids `null`. If the stream might emit null, validate or filter the data before collecting into `ArrayDeque`.
 
-## 7. Supplier phải tạo collection mới và rỗng
+## 7. The supplier must create a new, empty collection
 
-Supplier được truyền cho `toCollection()` phải tạo collection mới cho mỗi lần gọi. Điều này đặc biệt quan trọng khi stream được xử lý song song: framework có thể tạo nhiều collection trung gian rồi kết hợp chúng.
+The supplier passed to `toCollection()` must create a new collection on every invocation. This is especially important when the stream is processed in parallel: the framework may create multiple intermediate collections and then combine them.
 
-Đúng:
+Correct:
 
 ```java
 import java.util.ArrayList;
@@ -199,24 +199,24 @@ List<Integer> values = source.parallelStream()
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Không dùng một collection dùng chung làm kết quả của supplier:
+Do not return a shared collection from the supplier:
 
 ```java
-// Không làm như sau:
+// Do not do this:
 // List<String> shared = new ArrayList<>();
 // source.parallelStream()
 //     .collect(Collectors.toCollection(() -> shared));
 ```
 
-Nếu supplier luôn trả về cùng một object, các nhánh tích lũy có thể ghi vào cùng collection, phá vỡ yêu cầu về các container độc lập của quá trình reduction. Với parallel stream, hãy dùng constructor reference hoặc supplier tạo một instance mới mỗi lần.
+If the supplier always returns the same object, accumulation branches can write to the same collection, breaking the requirement for independent containers during reduction. With parallel streams, use a constructor reference or a supplier that creates a new instance each time.
 
-Collection đích cũng cần hỗ trợ các thao tác mà collector dùng để tích lũy và kết hợp phần tử, bao gồm thêm phần tử và hợp nhất nội dung collection. Tránh cung cấp một collection không sửa đổi được hoặc collection có giới hạn không phù hợp với lượng dữ liệu.
+The target collection must also support the operations the collector uses to accumulate and combine elements, including adding elements and merging collection contents. Avoid supplying an unmodifiable collection or a bounded collection unsuitable for the data volume.
 
-## 8. Parallel stream không làm collection kết quả tự thread-safe
+## 8. A parallel stream does not make the resulting collection thread-safe
 
-Collector có thể sử dụng các collection trung gian riêng trong quá trình xử lý song song rồi kết hợp chúng. Điều đó không có nghĩa collection kết quả sau khi thu thập tự trở thành thread-safe.
+The collector may use separate intermediate collections during parallel execution and then combine them. That does not mean the resulting collection becomes thread-safe after collection.
 
-Ví dụ, `ArrayList` vẫn là collection mutable không đồng bộ hóa. Nếu chia sẻ kết quả cho nhiều thread và có ghi đồng thời, ứng dụng phải tự thiết kế cơ chế đồng bộ hoặc dùng collection phù hợp với yêu cầu concurrency.
+For example, `ArrayList` remains an unsynchronized mutable collection. If the result is shared across multiple threads with concurrent writes, the application must provide its own synchronization or choose a collection suitable for concurrency requirements.
 
 ```java
 import java.util.ArrayList;
@@ -229,39 +229,39 @@ List<Integer> values = IntStream.range(0, 1_000)
     .boxed()
     .collect(Collectors.toCollection(ArrayList::new));
 
-// Thu thập hoàn tất; values là ArrayList thông thường.
-// Nếu chia sẻ values và nhiều thread cùng sửa, cần đồng bộ hóa phù hợp.
+// Collection complete; values is an ordinary ArrayList.
+// If values is shared and multiple threads modify it, proper synchronization is required.
 ```
 
-Chỉ chọn collection concurrent khi ứng dụng thực sự cần nhiều thread thao tác đồng thời sau khi thu thập. Không cần dùng collection concurrent chỉ vì pipeline đầu vào là parallel stream.
+Choose a concurrent collection only when the application genuinely needs multiple threads operating concurrently after collection. There is no need to use a concurrent collection solely because the input pipeline is a parallel stream.
 
-## 9. So sánh với các collector khác
+## 9. Comparison with other collectors
 
-| Collector | Collection đích | Khi nên dùng |
+| Collector | Target collection | When to use |
 | --- | --- | --- |
-| `Collectors.toList()` | Một `List` không xác định lớp triển khai và mutability | Khi chỉ cần hợp đồng `List` mà không phụ thuộc đặc tính bổ sung. |
-| `Collectors.toSet()` | Một `Set` không xác định lớp triển khai | Khi chỉ cần loại bỏ trùng lặp, không cần bảo đảm loại set cụ thể. |
-| `Collectors.toCollection(ArrayList::new)` | `ArrayList` | Khi cần list mutable, giữ trùng lặp và thứ tự chèn. |
-| `Collectors.toCollection(LinkedHashSet::new)` | `LinkedHashSet` | Khi cần duy nhất và giữ thứ tự chèn. |
-| `Collectors.toCollection(TreeSet::new)` | `TreeSet` | Khi cần duy nhất và được sắp xếp. |
-| `Collectors.toCollection(ArrayDeque::new)` | `ArrayDeque` | Khi cần thao tác queue/deque và không có null. |
+| `Collectors.toList()` | A `List` with unspecified implementation class and mutability | When only the `List` contract is needed without relying on additional properties. |
+| `Collectors.toSet()` | A `Set` with unspecified implementation class | When only deduplication is needed, without guaranteeing a specific set type. |
+| `Collectors.toCollection(ArrayList::new)` | `ArrayList` | When a mutable list preserving duplicates and insertion order is needed. |
+| `Collectors.toCollection(LinkedHashSet::new)` | `LinkedHashSet` | When uniqueness and insertion order are needed. |
+| `Collectors.toCollection(TreeSet::new)` | `TreeSet` | When uniqueness and sorted order are needed. |
+| `Collectors.toCollection(ArrayDeque::new)` | `ArrayDeque` | When queue/deque operations and no nulls are needed. |
 
-`toCollection()` hữu ích khi yêu cầu của chương trình gắn với đặc tính của một implementation cụ thể. Nếu không cần các đặc tính đó, chọn collector đơn giản hơn sẽ giúp ý định của code dễ đọc.
+`toCollection()` is useful when program requirements depend on properties of a specific implementation. If those properties are not needed, choosing a simpler collector keeps code intent easier to read.
 
-## 10. Checklist trước khi chọn collection đích
+## 10. Checklist before choosing a target collection
 
-- Cần giữ phần tử trùng lặp hay loại bỏ chúng?
-- Cần giữ encounter order, thứ tự chèn hay thứ tự sắp xếp?
-- Cần truy cập theo chỉ số, thao tác ở hai đầu hay tra cứu theo key?
-- Phần tử có thể là `null` không? `ArrayDeque` và `TreeSet` natural ordering không nhận null.
-- Kết quả có cần mutable sau khi thu thập không?
-- Supplier có tạo collection mới, rỗng trong mỗi lần gọi không?
-- Collection có hỗ trợ việc tích lũy và kết hợp dữ liệu của collector không?
-- Nếu chia sẻ kết quả giữa nhiều thread, đã xử lý thread-safety của collection chưa?
+- Should duplicates be kept or removed?
+- Is encounter order, insertion order, or sorted order required?
+- Is indexed access, double-ended access, or key lookup required?
+- Can elements be `null`? `ArrayDeque` and natural-ordering `TreeSet` do not accept null.
+- Does the result need to be mutable after collecting?
+- Does the supplier create a new, empty collection on every call?
+- Does the collection support the collector's accumulation and combining operations?
+- If the result is shared across threads, has collection thread-safety been addressed?
 
-Hãy dùng `Stream.toList()` khi cần một danh sách không sửa đổi được. Khi cần kiểm soát loại collection và hành vi sửa đổi, dùng `Collectors.toCollection(...)` với factory phù hợp. Cách chọn collection theo semantics giúp tránh phụ thuộc vào implementation không được bảo đảm và làm rõ ý định của pipeline.
+Use `Stream.toList()` when an unmodifiable list is needed. When you need control over the collection type and mutability behavior, use `Collectors.toCollection(...)` with an appropriate factory. Choosing collections by semantics avoids relying on unguaranteed implementation details and clarifies pipeline intent.
 
-## Tài liệu tham khảo
+## References
 
 - [Collectors.toCollection() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Collectors.html#toCollection(java.util.function.Supplier))
 - [Collectors.toCollection() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toCollection(java.util.function.Supplier))

@@ -1,14 +1,14 @@
-# thenCombine, thenAcceptBoth và runAfterBoth trong CompletableFuture (Java 8+)
+# thenCombine, thenAcceptBoth, and runAfterBoth in CompletableFuture (Java 8+)
 
-> **Chủ đề:** Ghép tác vụ. Ba phương thức này thuộc `CompletionStage`/`CompletableFuture` trong `java.util.concurrent`. Chúng tạo một stage phụ thuộc **hai stage nguồn**; hành động được kích hoạt khi **cả hai hoàn thành bình thường**. `thenCombine` tạo **giá trị mới**, `thenAcceptBoth` **dùng cả hai kết quả** cho side effect, còn `runAfterBoth` chỉ cần biết cả hai thành công mà **không đọc kết quả**. Tất cả đều có từ Java 8 và vẫn áp dụng trên JDK hiện đại.
+> **Topic:** Task Composition. These three methods belong to `CompletionStage`/`CompletableFuture` in `java.util.concurrent`. They create a stage that depends on **two source stages**; the action is triggered when **both complete normally**. `thenCombine` produces a **new value**, `thenAcceptBoth` **uses both results** for a side effect, and `runAfterBoth` only needs to know that both succeeded **without reading their results**. All three have existed since Java 8 and still apply on modern JDKs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Bạn sẽ phân biệt `BiFunction`, `BiConsumer` và `Runnable`; hiểu generic type và `CompletableFuture<Void>`; chọn bản thường hoặc `Async` với Executor; xử lý việc hai source hoàn tất ở thứ tự bất kỳ; thiết kế exception/cancellation đúng; và so sánh với `thenCompose`, `thenApply`, `allOf` cùng nhóm *either*.
+You will distinguish `BiFunction`, `BiConsumer`, and `Runnable`; understand generic types and `CompletableFuture<Void>`; choose between non-Async and `Async` variants with an Executor; handle two sources completing in any order; design exception and cancellation handling properly; and compare these methods with `thenCompose`, `thenApply`, `allOf`, and the *either* family.
 
-## 2. CompletionStage và CompletableFuture
+## 2. CompletionStage and CompletableFuture
 
-`CompletionStage<T>` là một giai đoạn có thể hoàn thành trong tương lai với giá trị `T` hoặc hoàn thành bất thường. `CompletableFuture<T>` là triển khai phổ biến, cung cấp `supplyAsync`, `completedFuture`, `complete`, `completeExceptionally`, `join` và các phương thức ghép.
+`CompletionStage<T>` is a stage that can complete in the future with a value `T` or complete exceptionally. `CompletableFuture<T>` is the common implementation, providing `supplyAsync`, `completedFuture`, `complete`, `completeExceptionally`, `join`, and composition methods.
 
 ```java
 CompletableFuture<Integer> subtotal =
@@ -17,29 +17,29 @@ CompletableFuture<Integer> shipping =
         CompletableFuture.supplyAsync(() -> 30);
 ```
 
-`supplyAsync` tạo/lập lịch công việc nguồn. `thenCombine` và hai phương thức còn lại **không tự tạo dữ liệu nguồn**: nếu chỉ có hai `new CompletableFuture<>()` còn dang dở, chúng sẽ tiếp tục chờ cho tới khi một cơ chế khác hoàn tất source.
+`supplyAsync` creates/schedules the source tasks. `thenCombine` and the other two methods **do not generate source data on their own**: if you only have two unfinished `new CompletableFuture<>()`, they will keep waiting until some other mechanism completes the sources.
 
-Trạng thái source có thể là bình thường (có giá trị, kể cả `null` nếu được cho phép), bất thường (exception/cancellation), hoặc chưa hoàn thành. Một `CompletableFuture<Void>` hoàn thành thành công có `join() == null` vì không có giá trị đầu ra hữu ích, **không có nghĩa nó chưa chạy**.
+Source states can be normal (with a value, including `null` if permitted), exceptional (exception/cancellation), or incomplete. A `CompletableFuture<Void>` that completes normally has `join() == null` because it has no meaningful output value; **that does not mean it did not run**.
 
-## 3. So sánh ba method
+## 3. Comparing the Three Methods
 
-| Method | Điều kiện callback | Action nhận gì | Kết quả của callback | Stage trả về |
+| Method | Callback condition | What the action receives | Callback result | Returned stage |
 | --- | --- | --- | --- | --- |
-| `a.thenCombine(b,fn)` | A và B thành công | `BiFunction<T,U,R>`, nhận hai kết quả | Giá trị `R` | `CompletableFuture<R>` |
-| `a.thenAcceptBoth(b,action)` | A và B thành công | `BiConsumer<T,U>`, nhận hai kết quả | `void` | `CompletableFuture<Void>` |
-| `a.runAfterBoth(b,action)` | A và B thành công | `Runnable`, không nhận kết quả | `void` | `CompletableFuture<Void>` |
+| `a.thenCombine(b,fn)` | A and B succeed | `BiFunction<T,U,R>`, receives both results | Value `R` | `CompletableFuture<R>` |
+| `a.thenAcceptBoth(b,action)` | A and B succeed | `BiConsumer<T,U>`, receives both results | `void` | `CompletableFuture<Void>` |
+| `a.runAfterBoth(b,action)` | A and B succeed | `Runnable`, receives no results | `void` | `CompletableFuture<Void>` |
 
 ```text
 Future A ──┐
-           ├── CẢ HAI complete normally ──> callback ──> Future kết quả
+           ├── BOTH complete normally ──> callback ──> Result Future
 Future B ──┘
 ```
 
-Thứ tự A/B hoàn thành là không xác định, nhưng tham số thứ nhất của callback luôn đến từ future đứng trước dấu chấm, tham số thứ hai đến từ `other`. Hai stage nguồn **không cần cùng kiểu**. Các callback phụ thuộc độc lập cũng không có bảo đảm thứ tự thực thi với nhau.
+The order in which A and B complete is unspecified, but the first parameter of the callback always comes from the future before the dot, and the second parameter comes from `other`. The two source stages **do not need the same type**. Independent dependent callbacks also have no execution-order guarantee relative to one another.
 
-## 4. thenCombine: hai kết quả thành một
+## 4. thenCombine: Two Results Into One
 
-Chữ ký của `CompletionStage<T>`:
+Signature on `CompletionStage<T>`:
 
 ```java
 <U,V> CompletionStage<V> thenCombine(
@@ -47,7 +47,7 @@ Chữ ký của `CompletionStage<T>`:
         BiFunction<? super T, ? super U, ? extends V> fn);
 ```
 
-`T` là kiểu giá trị từ nguồn thứ nhất, `U` từ nguồn thứ hai, `V` là kiểu giá trị do hàm kết hợp trả về.
+`T` is the value type from the first source, `U` from the second source, and `V` is the value type returned by the combining function.
 
 ```java
 CompletableFuture<Integer> price =
@@ -61,9 +61,9 @@ CompletableFuture<Integer> total =
 int amount = total.join(); // 150.
 ```
 
-Đối với hai completed future, callback có thể được thực thi ngay khi đăng ký. **Không** kết luận `thenCombine` tự tạo một thread mới.
+For two completed futures, the callback may execute immediately upon registration. Do **not** conclude that `thenCombine` creates a new thread by itself.
 
-Hai kiểu nguồn khác nhau vẫn được:
+Two different source types work as well:
 
 ```java
 CompletableFuture<String> customer =
@@ -77,13 +77,13 @@ CompletableFuture<String> message =
 // "KH-42 has 42 points".
 ```
 
-Chọn `thenCombine` khi hai công việc độc lập có thể tiến hành đồng thời, nhưng bước sau cần cả hai giá trị: đơn hàng + phí giao hàng, dữ liệu hồ sơ + quyền hoặc dữ liệu giá + thuế.
+Choose `thenCombine` when two independent tasks can proceed concurrently, but the next step needs both values: order + shipping fee, profile data + permissions, or price data + tax.
 
-**Không blocking quá sớm:** thay vì `a.join()`, `b.join()` trên request thread, tạo dependent stage và trả nó cho caller để luồng xử lý tiếp tục bất đồng bộ. Chỉ `join()` ở ranh giới đồng bộ thích hợp, ví dụ chương trình console hay unit test.
+**Do not block too early:** instead of calling `a.join()` and `b.join()` on the request thread, create a dependent stage and return it to the caller so processing stays asynchronous. Only call `join()` at an appropriate synchronous boundary, such as a console program or unit test.
 
-## 5. thenAcceptBoth: tiêu thụ hai giá trị
+## 5. thenAcceptBoth: Consuming Two Values
 
-Chữ ký:
+Signature:
 
 ```java
 <U> CompletionStage<Void> thenAcceptBoth(
@@ -91,7 +91,7 @@ Chữ ký:
         BiConsumer<? super T, ? super U> action);
 ```
 
-`BiConsumer` nhận hai giá trị nguồn nhưng không trả một kết quả mới.
+`BiConsumer` receives both source values without returning a new result.
 
 ```java
 CompletableFuture<Integer> a =
@@ -109,13 +109,13 @@ audited.join();
 // audited.join() == null.
 ```
 
-Snippet cần `import java.util.concurrent.atomic.AtomicReference;`. Trong ứng dụng thực, side effect có thể ghi audit, phát event, cập nhật UI/database. Cần tính đến retry, idempotency, transaction và nguy cơ duplicate: chỉ vì một callback hoàn thành bình thường **không** có nghĩa toàn workflow được bảo đảm exactly-once.
+This snippet requires `import java.util.concurrent.atomic.AtomicReference;`. In real applications, the side effect might write an audit log, emit an event, or update UI/database state. You must account for retries, idempotency, transactions, and duplicate risk: just because a callback completes normally **does not** mean the entire workflow guarantees exactly-once semantics.
 
-Nếu cần lấy giá trị kết quả cho stage sau, `thenCombine` sẽ phù hợp hơn. `thenAcceptBoth` trả `Void`; không mong `audited.join()` trả object audit.
+If you need the resulting value for a later stage, `thenCombine` is a better fit. `thenAcceptBoth` returns `Void`; do not expect `audited.join()` to return the audit object.
 
-## 6. runAfterBoth: không đọc dữ liệu của hai nguồn
+## 6. runAfterBoth: Without Reading Either Source's Data
 
-Chữ ký:
+Signature:
 
 ```java
 CompletionStage<Void> runAfterBoth(
@@ -123,7 +123,7 @@ CompletionStage<Void> runAfterBoth(
         Runnable action);
 ```
 
-`Runnable` không nhận tham số; chỉ được gọi khi cả hai stage hoàn thành bình thường.
+`Runnable` takes no arguments; it is invoked only when both stages complete normally.
 
 ```java
 CompletableFuture<Integer> a =
@@ -139,11 +139,11 @@ signaled.join();
 // count.get() == 1; signaled.join() == null.
 ```
 
-Snippet cần `AtomicInteger`. Phù hợp khi chỉ cần đánh dấu cả hai bước chuẩn bị thành công, không cần dùng giá trị.
+This snippet requires `AtomicInteger`. It fits when you only need to mark that both preparation steps succeeded, without needing their values.
 
-**Quan trọng: không phải finally.** Nếu một nguồn lỗi hoặc bị hủy, `Runnable` không chạy. `a.thenRun(r)` cũng **khác** `a.runAfterBoth(b,r)`: `thenRun` chỉ phụ thuộc A, còn `runAfterBoth` phụ thuộc A và B.
+**Important: not a finally block.** If one source fails or is cancelled, `Runnable` does not run. `a.thenRun(r)` is also **different** from `a.runAfterBoth(b,r)`: `thenRun` depends only on A, whereas `runAfterBoth` depends on A and B.
 
-## 7. Nhiều dependent stage không có thứ tự tự động
+## 7. Multiple Dependent Stages Have No Automatic Ordering
 
 ```java
 CompletableFuture<Integer> sum =
@@ -151,42 +151,42 @@ CompletableFuture<Integer> sum =
 
 CompletableFuture<Void> audit =
         a.thenAcceptBoth(b, (x, y) -> {
-            // Dùng hai giá trị nguồn.
+            // Use both source values.
         });
 
 CompletableFuture<Void> signal =
         a.runAfterBoth(b, () -> {
-            // Chỉ cần trạng thái thành công.
+            // Only needs success state.
         });
 ```
 
-Trong snippet, giả định `a` và `b` đều có kiểu Integer. Ba nhánh trên cùng dựa vào A/B nhưng **không** tạo thứ tự `sum → audit → signal`. Nếu cần audit dựa vào sum rồi mới phát tín hiệu, nối stage:
+In this snippet, `a` and `b` are assumed to be of type Integer. The three branches above all depend on A/B, yet they **do not** impose the order `sum → audit → signal`. If you need to audit the computed sum and only then emit a signal, chain the stages:
 
 ```java
 CompletableFuture<Void> ordered = sum
         .thenAccept(value -> {
-            // Audit tổng đã tính.
+            // Audit the computed sum.
         })
         .thenRun(() -> {
-            // Chỉ chạy sau audit thành công.
+            // Runs only after audit succeeds.
         });
 ```
 
-Khi muốn hàm kết hợp thuần tính toán, nên giữ `BiFunction` không có side effect và tách việc ghi dữ liệu sang một stage có trách nhiệm rõ ràng.
+When you want the combining function to be pure computation, keep `BiFunction` free of side effects and separate data persistence into a stage with a clear responsibility.
 
-## 8. Bản thường và các biến thể Async
+## 8. Non-Async and Async Variants
 
-| Thường | Async mặc định | Async với Executor |
+| Non-Async | Default Async | Async with Executor |
 | --- | --- | --- |
 | `thenCombine(b,fn)` | `thenCombineAsync(b,fn)` | `thenCombineAsync(b,fn,executor)` |
 | `thenAcceptBoth(b,action)` | `thenAcceptBothAsync(b,action)` | `thenAcceptBothAsync(b,action,executor)` |
 | `runAfterBoth(b,action)` | `runAfterBothAsync(b,action)` | `runAfterBothAsync(b,action,executor)` |
 
-**Bản thường:** callback có thể chạy ở thread hoàn thành một source, hoặc một thread khác gọi phương thức hoàn tất; đừng giả định callback luôn chạy ở thread tạo pipeline.
+**Non-Async:** the callback may run on the thread that completes one of the sources, or another thread invoking a completion method; do not assume the callback always runs on the pipeline-creating thread.
 
-**Async không truyền executor:** dùng default asynchronous execution facility của stage. Với `CompletableFuture` thông thường, mặc định liên quan `ForkJoinPool.commonPool` (có chi tiết thay thế theo cấu hình/runtime). Không tự coi đó là pool tối ưu cho blocking I/O.
+**Async without executor:** uses the stage's default asynchronous execution facility. For standard `CompletableFuture`, the default relates to `ForkJoinPool.commonPool` (with fallback details depending on configuration/runtime). Do not assume it is the optimal pool for blocking I/O.
 
-**Async có executor:** chỉ định nơi lập lịch callback:
+**Async with executor:** specifies where to schedule the callback:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -203,13 +203,13 @@ try {
 }
 ```
 
-`Async` không tự biến các nguồn thành công việc chạy song song: cách nguồn được tạo và kích thước Executor quyết định. Với callback ngắn không blocking, bản non-Async có thể phù hợp; với công việc cần cách ly tài nguyên, truyền Executor. Tránh `join()` một future còn phụ thuộc **chính thread pool nhỏ đang bị chiếm giữ**, vì dễ starvation/deadlock.
+`Async` does not turn the sources themselves into parallel tasks: how the sources are created and the Executor's size determine that. For short non-blocking callbacks, the non-Async variant can be appropriate; for work needing resource isolation, pass an Executor. Avoid calling `join()` on a future that depends on **the same small thread pool currently being held**, as that easily causes starvation/deadlock.
 
-### Thread safety và memory consistency
+### Thread Safety and Memory Consistency
 
-Hai source và các callback độc lập có thể chạy trên nhiều thread. Hãy dùng immutable data, đồng bộ hóa hoặc các kiểu atomic khi chia sẻ mutable state. `CompletionStage` có quy tắc happens-before từ hành động của source tới dependent stage sau khi source hoàn thành, nhưng **không** đảm bảo thứ tự các callback độc lập. Ví dụ hoàn chỉnh đợi `allOf(...).join()` trước khi đọc các `AtomicReference`/`AtomicInteger` để không phụ thuộc thứ tự callback.
+The two sources and independent callbacks may run on different threads. Use immutable data, synchronization, or atomic types when sharing mutable state. `CompletionStage` provides happens-before guarantees from a source's action to a dependent stage after source completion, but **does not** guarantee ordering among independent callbacks. The full example waits on `allOf(...).join()` before reading `AtomicReference`/`AtomicInteger` so it does not depend on callback order.
 
-## 9. Khi chỉ một nguồn đã hoàn thành
+## 9. When Only One Source Has Completed
 
 ```java
 CompletableFuture<String> left = new CompletableFuture<>();
@@ -225,9 +225,9 @@ right.complete("B");
 String result = both.join(); // "A/B".
 ```
 
-`thenCombine` **chờ cả hai nguồn thành công**. Thứ tự A/B hoàn thành không đảo vị trí tham số. Nếu một nguồn mãi không complete, dependent stage cũng có thể chờ vô hạn; bản thân `thenCombine` không cung cấp deadline hay tự động hủy source.
+`thenCombine` **waits for both sources to succeed**. The order in which A and B complete does not swap parameter positions. If one source never completes, the dependent stage may also wait indefinitely; `thenCombine` itself provides no deadline or automatic source cancellation.
 
-## 10. Exception, cancellation và recovery
+## 10. Exceptions, Cancellation, and Recovery
 
 ```java
 CompletableFuture<Integer> broken = new CompletableFuture<>();
@@ -239,22 +239,22 @@ CompletableFuture<Integer> combined =
 
 broken.completeExceptionally(
         new IllegalStateException("source failed"));
-// combined hoàn thành bất thường; BiFunction không chạy.
+// combined completes exceptionally; BiFunction does not run.
 ```
 
-Với nguồn hoàn thành bất thường, các callback của `thenCombine`, `thenAcceptBoth`, `runAfterBoth` không chạy; stage phụ thuộc cũng chịu exceptional completion theo quy tắc API. Không coi runAfterBoth như cleanup luôn được gọi.
+With an exceptionally completed source, the callbacks of `thenCombine`, `thenAcceptBoth`, and `runAfterBoth` do not run; the dependent stage also undergoes exceptional completion according to the API rules. Do not treat `runAfterBoth` as cleanup that is always invoked.
 
-**Recovery sau ghép:**
+**Recovery after combining:**
 
 ```java
 CompletableFuture<Integer> recovered =
         combined.exceptionally(error -> -1);
-// recovered.join() == -1 nếu combined thất bại.
+// recovered.join() == -1 if combined fails.
 ```
 
-`exceptionally` cho một giá trị thay thế trên nhánh lỗi; `handle((value,error)->...)` có thể xử lý cả thành công lẫn thất bại; `whenComplete((value,error)->...)` thiên về quan sát/tracing cho cả hai trạng thái, thông thường chuyển tiếp kết quả/lỗi ban đầu nếu callback không tự gây lỗi.
+`exceptionally` provides a replacement value on the error branch; `handle((value,error)->...)` can handle both success and failure; `whenComplete((value,error)->...)` is meant for observation/tracing for both states, typically forwarding the original result/error if the callback itself does not fail.
 
-**Recovery trước ghép** sẽ tạo hành vi khác: mỗi nguồn được thay bằng một fallback rồi callback kết hợp có thể tiếp tục chạy. Không đặt mặc định 0 cho giá/đơn hàng hỏng nếu điều đó làm sai kết quả nghiệp vụ.
+**Recovery before combining** produces different behavior: each source is replaced with a fallback so the combining callback can still run. Do not default a broken price/order to 0 if that produces an invalid business result.
 
 ```java
 CompletableFuture<Integer> safeA =
@@ -266,23 +266,23 @@ CompletableFuture<Integer> value =
         safeA.thenCombine(safeB, Integer::sum);
 ```
 
-Trong snippet này, `a` và `b` được giả định có kiểu `CompletableFuture<Integer>`. Fallback 0 chỉ là ví dụ cơ chế, **không phải khuyến nghị xử lý tiền**.
+In this snippet, `a` and `b` are assumed to be `CompletableFuture<Integer>`. Fallback 0 is only an illustration of the mechanism, **not a recommendation for handling money**.
 
-**Không giả định fail-fast tự động:** khi một nguồn lỗi và nguồn khác vẫn đang chạy, không mặc định source kia bị cancel hoặc dependent stage lập tức kết thúc theo đúng mốc bạn dự đoán. Quản lý timeout/cancellation/tài nguyên riêng. `join()` có thể ném `CompletionException` (hoặc `CancellationException` cho cancellation); `get()` có checked `InterruptedException`/`ExecutionException`. Cả `join` và `get` đều blocking. Các tiện ích timeout như `orTimeout` có trên JDK sau Java 8, nên code tương thích Java 8 không dùng chúng.
+**Do not assume automatic fail-fast:** when one source fails while the other is still running, do not assume the other source is cancelled or that the dependent stage immediately terminates at the exact moment you expect. Manage timeouts, cancellation, and resources explicitly. `join()` can throw `CompletionException` (or `CancellationException` for cancellation); `get()` throws checked `InterruptedException`/`ExecutionException`. Both `join` and `get` are blocking. Timeout utilities like `orTimeout` were added after Java 8, so Java 8-compatible code does not use them.
 
-## 11. So sánh với thenCompose, allOf và nhóm either
+## 11. Comparison with thenCompose, allOf, and the either Family
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `thenApply` | Biến đổi một giá trị đã có |
-| `thenCompose` | Kết quả A mới tạo ra một stage B phụ thuộc A |
-| `thenCombine` | Ghép hai source độc lập để tạo giá trị |
-| `thenAcceptBoth` | Tiêu thụ dữ liệu từ hai source |
-| `runAfterBoth` | Chạy khi hai source thành công, không đọc dữ liệu |
-| `CompletableFuture.allOf` | Đợi nhiều future, **không tự gộp dữ liệu** |
-| `applyToEither` / `acceptEither` / `runAfterEither` | Chạy khi **một trong hai** nguồn hoàn thành bình thường |
+| `thenApply` | Transform an already-available value |
+| `thenCompose` | Result of A creates a stage B dependent on A |
+| `thenCombine` | Combine two independent sources to produce a value |
+| `thenAcceptBoth` | Consume data from two sources |
+| `runAfterBoth` | Run when both sources succeed, without reading data |
+| `CompletableFuture.allOf` | Wait for multiple futures, **does not merge data automatically** |
+| `applyToEither` / `acceptEither` / `runAfterEither` | Run when **either** source completes normally |
 
-`thenCompose` phù hợp nếu B cần ID từ A:
+`thenCompose` fits if B needs an ID from A:
 
 ```java
 CompletableFuture<String> id =
@@ -291,7 +291,7 @@ CompletableFuture<String> profile = id.thenCompose(x ->
         CompletableFuture.completedFuture("profile-for-" + x));
 ```
 
-`allOf` trả `CompletableFuture<Void>`, không trả tuple hay list kết quả:
+`allOf` returns `CompletableFuture<Void>`, not a tuple or list of results:
 
 ```java
 CompletableFuture<Integer> x =
@@ -302,11 +302,11 @@ CompletableFuture.allOf(x, y).join();
 int total = x.join() + y.join(); // 150.
 ```
 
-Với **hai** giá trị cần tổng hợp thành một, `thenCombine` diễn đạt trực tiếp hơn. Với nhiều tác vụ mà cần một barrier hoàn thành, `allOf` hợp lý hơn. Nếu chỉ cần một source thành công sớm, chọn nhóm *either*, không chọn nhóm *both*.
+For **two** values to aggregate into one, `thenCombine` expresses intent more directly. For many tasks needing a completion barrier, `allOf` makes more sense. If you only need the first successful source, choose the *either* family, not the *both* family.
 
-## 12. Chương trình Java 8 đầy đủ
+## 12. Complete Java 8 Program
 
-Tạo file **`CombineStagesDemo.java`**. Chương trình thực hiện cả bản thường/Async, kiểm tra một source hoàn thành trước, và xác nhận không action nào trong bộ ba chạy khi source lỗi. Callback chỉ cập nhật biến atomic; các dòng output được in **sau khi join** nên không phụ thuộc thứ tự scheduling.
+Create **`CombineStagesDemo.java`**. The program exercises both non-Async and Async variants, verifies one source completing first, and confirms none of the three actions runs when a source fails. Callbacks only update atomic variables; output lines are printed **after join** so stdout does not depend on scheduling order.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -437,14 +437,14 @@ public class CombineStagesDemo {
 }
 ```
 
-Biên dịch trên JDK 17+ với chế độ API Java 8 (hoặc `javac` của JDK 8):
+Compile on JDK 17+ targeting the Java 8 API (or with JDK 8's `javac`):
 
 ```bash
 javac --release 8 CombineStagesDemo.java
 java CombineStagesDemo
 ```
 
-**Stdout đã chạy và kiểm thử bằng OpenJDK 24:**
+**Stdout verified on OpenJDK 24:**
 
 ```text
 thenCombine: 150
@@ -462,53 +462,53 @@ All dependents exceptional: true
 Checks passed.
 ```
 
-Ý nghĩa: `thenCombine` trả tổng 150, `thenAcceptBoth` ghi audit nhưng kết quả stage `Void` là null, `runAfterBoth` tăng counter nhưng cũng trả Void. Bản Async dùng executor chỉ định. Tạo hai future thủ công chứng minh khi mới hoàn thành future đầu, dependent chưa done. Khi một source thất bại, cả ba action không được gọi và stage phụ thuộc hoàn thành bất thường; `exceptionally` cung cấp fallback -1. Pool được shutdown trong `finally`.
+Meaning: `thenCombine` returns the sum 150, `thenAcceptBoth` records the audit string while its `Void` stage result is null, and `runAfterBoth` increments the counter while also returning Void. The Async variants use the specified executor. Creating two futures manually proves that when only the first completes, the dependent is not done yet. When one source fails, none of the three actions is invoked and the dependent stages complete exceptionally; `exceptionally` supplies the fallback -1. The pool is shut down in `finally`.
 
-## 13. Lỗi phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | How to handle |
 | --- | --- | --- |
-| Nghĩ `thenCombine` khởi chạy hai source | Chỉ đăng ký phụ thuộc | Tạo/hoàn tất nguồn riêng |
-| Nghĩ một source xong là callback chạy | Phải đủ **cả hai nguồn thành công** | Test completion từng nguồn |
-| Dùng `thenAcceptBoth` rồi chờ giá trị ở `join` | Stage là `Void` | Dùng `thenCombine` nếu cần dữ liệu |
-| Dùng `runAfterBoth` như finally | Không chạy khi source lỗi | `whenComplete`/`handle` hoặc finally đúng phạm vi |
-| Đăng ký ba nhánh rồi giả định callback chạy theo thứ tự | Không có guarantee thứ tự | Nối stage tuần tự |
-| Coi non-Async chạy chắc chắn trên thread main | Có thể chạy ở thread hoàn thành source | Không phụ thuộc thread name |
-| Coi Async luôn dùng thread riêng | Phụ thuộc executor | Chọn pool theo workload |
-| Blocking `join` sâu trong executor nhỏ | Dễ starvation hoặc deadlock | Dùng composition, chờ ở ranh giới |
-| Lỗi nguồn tự hủy tác vụ còn lại | Không được bảo đảm | Thiết kế cancellation/lifecycle |
-| Dùng 0 làm fallback tiền khi một API thất bại | Làm sai tiền | Policy recover được chấp thuận |
-| Callback ghi DB/gửi event mà không idempotency | Có thể trùng khi retry workflow | Kiểm soát side effect |
-| Quên shutdown ExecutorService | Rò thread/tài nguyên | Quản lý vòng đời executor |
-| Coi `allOf` trả danh sách kết quả | Trả stage `Void` | Ghép/lấy result cụ thể |
+| Thinking `thenCombine` starts both sources | It only registers the dependency | Create/complete sources separately |
+| Thinking one source finishing runs the callback | **Both sources must succeed** | Test completion of each source |
+| Using `thenAcceptBoth` and expecting a value from `join` | Stage is `Void` | Use `thenCombine` if data is needed |
+| Using `runAfterBoth` like finally | Does not run when a source fails | `whenComplete`/`handle` or a properly scoped finally |
+| Registering three branches and assuming callback order | No ordering guarantee | Chain stages sequentially |
+| Assuming non-Async always runs on main | May run on the source-completing thread | Do not rely on thread names |
+| Assuming Async always uses a separate thread | Depends on the executor | Choose pool based on workload |
+| Blocking `join` deep inside a small executor | Risk of starvation or deadlock | Use composition, wait at boundaries |
+| Assuming source failure auto-cancels the other task | Not guaranteed | Design cancellation/lifecycle explicitly |
+| Using 0 as a money fallback when an API fails | Corrupts monetary amounts | Use an approved recovery policy |
+| Callback writing DB/events without idempotency | Can duplicate on workflow retries | Control side effects |
+| Forgetting to shut down ExecutorService | Thread/resource leak | Manage executor lifecycle |
+| Assuming `allOf` returns a list of results | Returns a `Void` stage | Combine or extract concrete results |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**1.** Ghép future 8 và 5 thành 13? — `a.thenCombine(b,Integer::sum)`.
+**1.** Combine futures 8 and 5 into 13? — `a.thenCombine(b,Integer::sum)`.
 
-**2.** Có future tên và future tuổi, cần chuỗi giới thiệu? — `name.thenCombine(age,(n,a)->n+" "+a)`.
+**2.** Given a name future and an age future, produce an introduction string? — `name.thenCombine(age,(n,a)->n+" "+a)`.
 
-**3.** Cần audit hai giá trị nhưng không trả kết quả? — `thenAcceptBoth`, trả `CompletableFuture<Void>`.
+**3.** Need to audit two values without returning a result? — `thenAcceptBoth`, returning `CompletableFuture<Void>`.
 
-**4.** Cần báo “hai bước hoàn tất” không đọc dữ liệu? — `runAfterBoth`, nhưng chỉ khi cả hai thành công.
+**4.** Need to signal "two steps completed" without reading their data? — `runAfterBoth`, though only when both succeed.
 
-**5.** A thành công, B lỗi, `runAfterBoth` có chạy? — Không.
+**5.** A succeeds, B fails; does `runAfterBoth` run? — No.
 
-**6.** A xong trước và B chưa xong, `thenCombine` có hoàn tất? — Chưa.
+**6.** A finishes first and B is not done yet; does `thenCombine` complete? — Not yet.
 
-**7.** Muốn callback dùng executor riêng? — Bản `thenCombineAsync(other,fn,executor)` và biến thể Async tương ứng.
+**7.** Want the callback to use a custom executor? — `thenCombineAsync(other,fn,executor)` and the corresponding Async variants.
 
-**8.** B cần ID do A tạo rồi mới gọi API? — `thenCompose`, không phải hai nguồn độc lập của `thenCombine`.
+**8.** B needs an ID produced by A before calling an API? — `thenCompose`, not the two independent sources of `thenCombine`.
 
-**9.** Có 10 future muốn đợi tất cả nhưng không cần gộp giá trị? — `CompletableFuture.allOf(...)`.
+**9.** Have 10 futures and want to wait for all without merging values? — `CompletableFuture.allOf(...)`.
 
-**10.** `CompletableFuture<Void>.join()` trả null có lỗi không? — Không, đó là kết quả thành công bình thường của stage Void.
+**10.** Is `CompletableFuture<Void>.join()` returning null an error? — No, that is the normal successful result of a Void stage.
 
-## 15. Tài liệu chuẩn còn áp dụng
+## 15. Authoritative Documentation That Still Applies
 
-- [Oracle Java SE 27 — CompletionStage](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): chữ ký chính xác, cả hai hoàn thành bình thường, biến thể Async, happens-before và quan hệ both/either.
-- [Oracle Java SE 27 — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `supplyAsync`, `join`, `allOf`, exception và thực thi callback.
-- [Oracle Java SE 27 — Executor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executor.html) và [ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): nơi chạy action và quản lý thread pool.
-- [Oracle Java SE 8 — CompletionStage](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionStage.html): đối chiếu API từ Java 8.
+- [Oracle Java SE 27 — CompletionStage](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): exact signatures, both-normal completion, Async variants, happens-before, and both/either relationships.
+- [Oracle Java SE 27 — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `supplyAsync`, `join`, `allOf`, exceptions, and callback execution.
+- [Oracle Java SE 27 — Executor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executor.html) and [ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): where actions run and thread pool management.
+- [Oracle Java SE 8 — CompletionStage](https://docs.oracle.com/en/java/javase/8/docs/api/java.base/java/util/concurrent/CompletionStage.html): reference for APIs since Java 8.
 
-**Kết luận:** Khi **cả hai nguồn thành công**, dùng `thenCombine` để tạo kết quả, `thenAcceptBoth` để dùng hai kết quả trong side effect, và `runAfterBoth` khi chỉ cần sự kiện cả hai xong. Cả ba **không chạy action khi nguồn lỗi**, không tự bảo đảm thứ tự callback, cancellation hay chạy song song; cần kết hợp Executor, recovery và thiết kế phụ thuộc đúng yêu cầu.
+**Conclusion:** When **both sources succeed**, use `thenCombine` to produce a result, `thenAcceptBoth` to consume both results for a side effect, and `runAfterBoth` when you only need the event that both finished. All three **do not run their action when a source fails**, and do not automatically guarantee callback ordering, cancellation, or parallel execution; combine them with an Executor, recovery, and proper dependency design according to your requirements.

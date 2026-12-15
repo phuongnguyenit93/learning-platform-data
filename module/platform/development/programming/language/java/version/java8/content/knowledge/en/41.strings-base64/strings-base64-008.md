@@ -1,14 +1,14 @@
-# Stream wrapper để encode, decode dữ liệu Base64 trong Java
+# Stream Wrappers for Encoding and Decoding Base64 Data in Java
 
-Trong chủ đề **Chuỗi và Base64**, hai API quan trọng là **`Base64.Encoder.wrap(OutputStream)`** và **`Base64.Decoder.wrap(InputStream)`**. Chúng biến một stream bình thường thành stream có khả năng encode hoặc decode Base64 **trong lúc dữ liệu chảy qua**, rất phù hợp khi truyền file, xử lý attachment, đọc dữ liệu nhị phân từ nguồn I/O và lưu nội dung qua một kênh chỉ hỗ trợ ký tự.
+Within **Strings and Base64**, two important APIs are **`Base64.Encoder.wrap(OutputStream)`** and **`Base64.Decoder.wrap(InputStream)`**. They turn an ordinary stream into one that encodes or decodes Base64 **on the fly as data flows through**, making them ideal for transferring files, handling attachments, reading binary data from I/O sources, and storing content across text-only channels.
 
-Khác với `encodeToString(byte[])` hoặc `decode(String)`, hai phương thức `wrap` không yêu cầu bạn gom toàn bộ nội dung vào một mảng ở bộ nhớ trước khi xử lý. Nhưng chúng cũng có những quy tắc dễ quên: **encoder bọc đầu ra, decoder bọc đầu vào; encoder phải được đóng để hoàn tất byte cuối/padding; đóng wrapper sẽ đóng stream bên dưới; decoder stream báo lỗi qua IOException; Basic, URL và MIME không thể thay thế tùy tiện**.
+Unlike `encodeToString(byte[])` or `decode(String)`, these two `wrap` methods do not require buffering the entire payload into an in-memory array before processing. However, they carry rules that are easy to overlook: **encoder wraps an output stream, decoder wraps an input stream; the encoder must be closed to flush trailing bytes and padding; closing a wrapper closes the underlying stream; decoder streams report errors via `IOException`; and Basic, URL, and MIME cannot be swapped arbitrarily**.
 
-Bài này giới thiệu nguyên lý Base64, chiều hoạt động của wrapper, cách copy dữ liệu theo từng phần, lựa chọn alphabet, charset, ownership, flush/close, tình huống sai định dạng, kiểm soát tài nguyên và chương trình Java **JDK17+** độc lập có stdout đã chạy kiểm chứng. Các API Base64 là API Java 8 hiện vẫn được hỗ trợ; tiện ích JDK9+ được chú thích rõ khi sử dụng.
+This lesson covers Base64 fundamentals, wrapper directions, chunked copying, choosing alphabets, charsets, stream ownership, flush/close semantics, malformed-format scenarios, resource bounds, and a standalone **JDK 17+** Java program with verified stdout. The Base64 APIs are supported Java 8 APIs; JDK 9+ utilities are explicitly noted where used.
 
-## 1. Base64 là chuyển đổi byte sang ký tự, không phải mã hóa bảo mật
+## 1. Base64 Is Byte-to-Character Encoding, Not Security Encryption
 
-Base64 biểu diễn dữ liệu nhị phân bằng bảng chữ cái gồm 64 ký tự. Cứ 3 byte (24 bit) có thể chuyển thành 4 ký tự Base64. Với nhóm thiếu byte, encoder mặc định thêm `=` để đủ bốn ký tự.
+Base64 represents binary data using a 64-character alphabet. Every 3 bytes (24 bits) map to 4 Base64 characters. For incomplete trailing groups, the encoder appends `=` by default to pad to four characters.
 
 ~~~text
 Raw bytes:   M      -> Base64: TQ==
@@ -17,24 +17,24 @@ Raw bytes:   Man    -> Base64: TWFu
 Raw bytes:   Many   -> Base64: TWFueQ==
 ~~~
 
-Chi phí lưu trữ của Basic Base64 có padding thường là `4 * ceil(n / 3)` byte ký tự ASCII cho `n` byte gốc, chưa tính line breaks nếu dùng MIME. Khi dữ liệu lớn, output tăng xấp xỉ một phần ba. Base64 **không phải compression, hashing, encryption hoặc signing**. Ai nhận được chuỗi Base64 có thể giải mã mà không cần khóa.
+Storage cost of padded Basic Base64 is typically `4 * ceil(n / 3)` ASCII character bytes for `n` raw bytes, excluding line breaks if using MIME. For large payloads, output grows by roughly one third. Base64 **is not compression, hashing, encryption, or signing**. Anyone who obtains a Base64 string can decode it without a key.
 
-Base64 hữu ích khi format hoặc giao thức yêu cầu dữ liệu dạng văn bản, nhưng không nên thêm Base64 vào mọi binary HTTP body nếu kênh đã hỗ trợ bytes gốc. Tính toàn vẹn, xác thực và bảo mật truyền tải cần cơ chế tương ứng như checksum/MAC/chữ ký, authentication và TLS.
+Base64 is useful when a format or protocol requires text data, yet you should not add Base64 to every binary HTTP body when the channel already supports raw bytes. Integrity, authentication, and transport confidentiality require appropriate mechanisms such as checksums/MACs/signatures, authentication, and TLS.
 
-## 2. Hai chiều wrapper phải hiểu chính xác
+## 2. Two Wrapper Directions to Understand Precisely
 
-### 2.1. Encode là ghi byte gốc vào một OutputStream được bọc
+### 2.1. Encoding Writes Raw Bytes Into a Wrapped OutputStream
 
 ~~~text
-InputStream chứa bytes gốc
+InputStream containing raw bytes
             |
             | copy bytes
             v
-OutputStream bọc bằng Base64.Encoder.wrap(...)
+OutputStream wrapped via Base64.Encoder.wrap(...)
             |
-            | ghi các byte ký tự Base64
+            | writes Base64 character bytes
             v
-OutputStream đích: file, socket, buffer ...
+Destination OutputStream: file, socket, buffer ...
 ~~~
 
 Method:
@@ -43,7 +43,7 @@ Method:
 OutputStream encoded = Base64.getEncoder().wrap(target);
 ~~~
 
-`target` ở đây là một `OutputStream` có sẵn. Caller ghi **byte gốc** vào `encoded.write(...)`. Encoder không yêu cầu caller tự chia các byte theo nhóm ba; nó lưu trạng thái còn dư giữa các lần ghi và xuất Base64 xuống target.
+Here `target` is an existing `OutputStream`. The caller writes **raw bytes** into `encoded.write(...)`. The encoder does not require the caller to slice bytes in groups of three; it buffers leftover state across writes and emits Base64 to `target`.
 
 ~~~java
 ByteArrayOutputStream result = new ByteArrayOutputStream();
@@ -54,19 +54,19 @@ String ascii = result.toString(StandardCharsets.US_ASCII);
 // ascii == "TWFu"
 ~~~
 
-Đây là đoạn code trong một phương thức với import `java.io.*`, `java.util.Base64` và `java.nio.charset.StandardCharsets`. `ByteArrayOutputStream` dùng để minh họa dữ liệu nhỏ; mục tiêu streaming file lớn sẽ dùng `Files.newOutputStream`.
+This is a method-body snippet importing `java.io.*`, `java.util.Base64`, and `java.nio.charset.StandardCharsets`. `ByteArrayOutputStream` demonstrates small data; large-file streaming should use `Files.newOutputStream`.
 
-### 2.2. Decode là đọc bytes gốc từ một InputStream được bọc
+### 2.2. Decoding Reads Raw Bytes from a Wrapped InputStream
 
 ~~~text
-InputStream nguồn chứa ký tự Base64
+Source InputStream containing Base64 characters
             |
             v
-InputStream bọc bằng Base64.Decoder.wrap(...)
+InputStream wrapped via Base64.Decoder.wrap(...)
             |
-            | đọc ra bytes nhị phân gốc
+            | reads original binary bytes
             v
-OutputStream đích: file, buffer, socket ...
+Destination OutputStream: file, buffer, socket ...
 ~~~
 
 Method:
@@ -75,7 +75,7 @@ Method:
 InputStream decoded = Base64.getDecoder().wrap(source);
 ~~~
 
-`source` là một `InputStream` chứa bytes **ký tự Base64**, không phải bytes gốc.
+`source` is an `InputStream` supplying **Base64 character bytes**, not raw bytes.
 
 ~~~java
 byte[] base64 = "TWFu".getBytes(StandardCharsets.US_ASCII);
@@ -86,28 +86,28 @@ try (InputStream in = Base64.getDecoder().wrap(
 }
 ~~~
 
-Stdout là `Man`. Đoạn này dùng `readAllBytes` từ JDK9+, chỉ hợp lý cho dữ liệu nhỏ và có giới hạn. Khi xử lý file lớn, hãy copy từ decoder stream theo buffer vào target.
+Stdout is `Man`. This snippet uses `readAllBytes` from JDK 9+, suitable only for small, bounded payloads. When handling large files, copy from the decoder stream to the target using a buffer.
 
-### 2.3. Bảng phân biệt API
+### 2.3. API Distinction Table
 
-| Mục tiêu | Nguồn | Wrapper/API | Cách sử dụng | Kết quả |
+| Goal | Source | Wrapper / API | Usage | Result |
 |---|---|---|---|---|
-| Encode theo stream | Raw bytes | `Encoder.wrap(OutputStream)` | `write(raw)` | Base64 bytes tới output đích |
-| Decode theo stream | Base64 ASCII bytes | `Decoder.wrap(InputStream)` | `read(decoded)` | Raw bytes từ wrapper |
-| Encode dữ liệu nhỏ | `byte[]` | `encodeToString(bytes)` | Trả một chuỗi | Base64 String |
-| Decode dữ liệu nhỏ | `String` | `decode(text)` | Trả một mảng | Raw byte[] |
+| Stream encode | Raw bytes | `Encoder.wrap(OutputStream)` | `write(raw)` | Base64 bytes to destination output |
+| Stream decode | Base64 ASCII bytes | `Decoder.wrap(InputStream)` | `read(decoded)` | Raw bytes from wrapper |
+| Small-data encode | `byte[]` | `encodeToString(bytes)` | Returns a string | Base64 String |
+| Small-data decode | `String` | `decode(text)` | Returns an array | Raw `byte[]` |
 
-Không có method `Base64.Encoder.wrap(InputStream)` hay `Base64.Decoder.wrap(OutputStream)` trong `java.util.Base64`. Và từ “Stream” ở đây có nghĩa `java.io.InputStream/OutputStream`, **khác** `java.util.stream.Stream<T>`.
+There is no `Base64.Encoder.wrap(InputStream)` or `Base64.Decoder.wrap(OutputStream)` method in `java.util.Base64`. Moreover, "Stream" here means `java.io.InputStream/OutputStream`, **distinct from** `java.util.stream.Stream<T>`.
 
-## 3. Ba họ Base64 theo protocol
+## 3. Three Base64 Families by Protocol
 
-Java cung cấp Basic, URL-safe và MIME. Encoder và decoder phải phù hợp định dạng dữ liệu thực tế, không nên chọn tùy ý.
+Java provides Basic, URL-safe, and MIME. Encoder and decoder must match the actual data format rather than being chosen arbitrarily.
 
-| Biến thể | Encoder | Decoder | Đặc trưng |
+| Variant | Encoder | Decoder | Characteristics |
 |---|---|---|---|
-| Basic | `getEncoder()` | `getDecoder()` | Bảng `A–Z a–z 0–9 + /`, không tự xuống dòng |
-| URL/filename-safe | `getUrlEncoder()` | `getUrlDecoder()` | Thay `+`/`/` thành `-`/`_`, không tự xuống dòng |
-| MIME | `getMimeEncoder()` | `getMimeDecoder()` | Chia tối đa 76 ký tự/dòng với CRLF; decoder dung thứ ký tự ngoài bảng |
+| Basic | `getEncoder()` | `getDecoder()` | Alphabet `A–Z a–z 0–9 + /`, no automatic line breaks |
+| URL/filename-safe | `getUrlEncoder()` | `getUrlDecoder()` | Replaces `+`/`/` with `-`/`_`, no automatic line breaks |
+| MIME | `getMimeEncoder()` | `getMimeDecoder()` | Wraps max 76 chars/line with CRLF; decoder tolerates non-alphabet chars |
 
 ### 3.1. Basic
 
@@ -116,9 +116,9 @@ Base64.Encoder encoder = Base64.getEncoder();
 Base64.Decoder decoder = Base64.getDecoder();
 ~~~
 
-Basic encoder không thêm linebreak. **Basic decoder từ chối ký tự ngoài bảng**, bao gồm dấu xuống dòng MIME. Nó là lựa chọn hợp lý cho một protocol yêu cầu Base64 liên tục trên một dòng, nhưng không phù hợp khi input đã được MIME line-wrap.
+Basic encoder inserts no line breaks. **Basic decoder rejects non-alphabet characters**, including MIME newlines. It fits protocols requiring unbroken single-line Base64, not MIME line-wrapped inputs.
 
-### 3.2. URL-safe và no padding
+### 3.2. URL-Safe and No Padding
 
 ~~~java
 Base64.Encoder encoder =
@@ -126,22 +126,22 @@ Base64.Encoder encoder =
 Base64.Decoder decoder = Base64.getUrlDecoder();
 ~~~
 
-Ví dụ bytes `0xFB 0xFF` được URL-safe encode thành `-_8` nếu bỏ padding; Basic tương ứng là `+/8=`. `withoutPadding()` chỉ bỏ `=` cuối khi cần; không làm thay đổi bảng chữ cái. Java decoder chấp nhận một số final group không padding hợp lệ, nhưng **hợp đồng protocol bên nhận** có thể yêu cầu padding hoặc cấm padding. Cần thống nhất điều đó, đặc biệt trong token/URL.
+For example, bytes `0xFB 0xFF` URL-safe encode to `-_8` when unpadded; the Basic equivalent is `+/8=`. `withoutPadding()` only omits trailing `=` where needed without altering the alphabet. Java decoders accept valid unpadded final groups, yet the **receiving protocol contract** may require or forbid padding. Agree on that upfront, especially in tokens and URLs.
 
-### 3.3. MIME và line breaks
+### 3.3. MIME and Line Breaks
 
 ~~~java
 Base64.Encoder encoder = Base64.getMimeEncoder();
 Base64.Decoder decoder = Base64.getMimeDecoder();
 ~~~
 
-MIME encoder mặc định ngắt dòng sau nhiều nhất 76 ký tự, dùng `\r\n` giữa các dòng, không tự thêm linebreak ở cuối. MIME decoder **bỏ qua line separators và những ký tự khác ngoài bảng Base64**, nên có thể nhận dữ liệu mà Basic decoder từ chối.
+Default MIME encoder wraps lines after at most 76 characters using `\r\n` between lines, with no trailing line break at the end. MIME decoder **skips line separators and other non-Base64 characters**, so it accepts inputs that Basic decoder rejects.
 
-**Hệ quả an toàn:** nếu giao thức yêu cầu strict Base64, đừng dùng MIME decoder chỉ để tránh báo lỗi input. Khả năng bỏ qua ký tự không hợp lệ có thể che dữ liệu đã bị sửa hoặc không đáp ứng định dạng. Dùng MIME khi **đúng** format nguồn là MIME.
+**Security implication:** if a protocol demands strict Base64, never use the MIME decoder merely to avoid input errors. Skipping invalid characters can mask tampered or off-spec data. Use MIME only when the source format is **genuinely** MIME.
 
-## 4. Encoder phải được đóng để finalize dữ liệu
+## 4. The Encoder Must Be Closed to Finalize Data
 
-Base64 encode cần xử lý nhóm cuối 1 hoặc 2 byte khi không chia hết cho 3. Nếu chỉ ghi rồi bỏ wrapper mà không close, nhóm chưa đầy có thể nằm trong trạng thái nội bộ và chưa được xuất đầy đủ.
+Base64 encoding must finalize trailing 1- or 2-byte groups when input size is not divisible by 3. Writing and discarding the wrapper without closing can leave an incomplete group buffered internally and unwritten.
 
 ~~~java
 ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -152,15 +152,15 @@ String encoded = output.toString(StandardCharsets.US_ASCII);
 // "TQ=="
 ~~~
 
-**`close()` của encoder wrapper** flush phần còn dư/padding và **đóng cả underlying OutputStream**. Oracle khuyến nghị đóng wrapper kịp thời sau khi sử dụng.
+**Closing the encoder wrapper** flushes remaining bytes/padding and **closes the underlying `OutputStream`**. Oracle recommends closing the wrapper promptly after use.
 
-### 4.1. flush không đồng nghĩa hoàn tất
+### 4.1. flush Does Not Mean Finalize
 
-`flush()` đẩy dữ liệu output đang có xuống bên dưới theo hợp đồng stream, nhưng không hứa báo “đã kết thúc dữ liệu Base64” để encoder xuất padding cho nhóm cuối. Vì vậy, **không dùng `flush()` thay `close()`** sau khi kết thúc một thông điệp Base64.
+`flush()` pushes currently available output downstream per stream contract, yet cannot signal "end of Base64 stream" to emit padding for an incomplete final group. Therefore, **never use `flush()` instead of `close()`** at the end of a Base64 message.
 
-### 4.2. Một wrapper cho toàn bộ thông điệp
+### 4.2. One Wrapper for the Entire Message
 
-Sai:
+Wrong:
 
 ~~~java
 for (byte[] chunk : chunks) {
@@ -170,9 +170,9 @@ for (byte[] chunk : chunks) {
 }
 ~~~
 
-Đây là **mảnh phản ví dụ** với `chunks`/`target` do ứng dụng định nghĩa. Mỗi chunk lại được finalize/pad như một thông điệp riêng; hơn nữa lần close đầu có thể đóng target. Ghép nhiều đoạn có padding giữa chừng không giống encode cả file như một chuỗi duy nhất.
+This is a **counter-example snippet** with application-defined `chunks`/`target`. Each chunk gets finalized/padded as its own message; furthermore, the first `close` may close `target`. Concatenating mid-stream padded fragments is not equivalent to encoding the whole file as one stream.
 
-Đúng:
+Right:
 
 ~~~java
 try (OutputStream b64 = Base64.getEncoder().wrap(target)) {
@@ -182,40 +182,40 @@ try (OutputStream b64 = Base64.getEncoder().wrap(target)) {
 }
 ~~~
 
-Chỉ tạo wrapper một lần, ghi từng chunk rồi close **sau chunk cuối**. Encoder tự quản lý nhóm dư giữa các lần `write`. Với file, có thể dùng `InputStream.transferTo(b64)` thay vòng lặp thủ công.
+Create the wrapper once, write each chunk, and close **after the final chunk**. The encoder tracks leftover byte groups across `write` calls. For files, `InputStream.transferTo(b64)` can replace the manual loop.
 
-### 4.3. Nhóm cuối và padding
+### 4.3. Final Groups and Padding
 
-| Số byte raw | Ví dụ | Basic Base64 |
+| Raw byte count | Example | Basic Base64 |
 |---|---|---|
-| 0 | Rỗng | Rỗng |
+| 0 | Empty | Empty |
 | 1 | `M` | `TQ==` |
 | 2 | `Ma` | `TWE=` |
 | 3 | `Man` | `TWFu` |
 | 4 | `Many` | `TWFueQ==` |
 
-Nếu dùng `withoutPadding`, các ký tự `=` cuối được bỏ theo đúng quy ước, không đổi chuỗi mã hóa của những nhóm đầy đủ.
+When `withoutPadding` is used, trailing `=` signs are omitted per convention without changing full-group encodings.
 
-## 5. Stream ownership: close wrapper đóng cả stream gốc
+## 5. Stream Ownership: Closing the Wrapper Closes the Underlying Stream
 
-Đây là rủi ro vận hành rất quan trọng.
+This is a critical operational consideration.
 
-- `Encoder.wrap(OutputStream)` trả stream có `close()` **đóng underlying output**.
-- `Decoder.wrap(InputStream)` trả stream có `close()` **đóng underlying input**.
-- Decoder là một InputStream thực, nên có thể trả `IOException` khi `read` thất bại và phải được đóng để giải phóng nguồn.
+- `Encoder.wrap(OutputStream)` returns a stream whose `close()` **closes the underlying output**.
+- `Decoder.wrap(InputStream)` returns a stream whose `close()` **closes the underlying input**.
+- The decoder is a real `InputStream`, so `read` failures can throw `IOException` and it must be closed to release resources.
 
 ~~~text
 encoded.close()
-  -> xuất byte/padding cuối
-  -> đóng raw output được bọc
+  -> emits trailing bytes/padding
+  -> closes wrapped raw output
 
 decoded.close()
-  -> đóng raw input được bọc
+  -> closes wrapped raw input
 ~~~
 
-Nếu chính bạn tạo file input/output cho một thao tác, việc wrapper đóng chúng khi xong là hợp lý. Nếu framework hoặc caller vẫn cần socket/HTTP response stream sau thao tác, **không được mặc định đóng**. Phải quy định ai sở hữu stream, điểm hoàn tất thông điệp và giao thức bảo toàn lifecycle; không dùng adapter “non-closing” tùy tiện rồi quên finalize encoder.
+If your method created the file input/output for a single operation, having the wrapper close it when finished makes sense. If a framework or caller still needs the socket or HTTP response stream afterward, **do not close it casually**. Specify stream ownership, message completion boundaries, and lifecycle preservation; avoid ad-hoc "non-closing" adapters that forget to finalize the encoder.
 
-### 5.1. Với file output do method tạo
+### 5.1. With Method-Created Output Files
 
 ~~~java
 try (InputStream raw = Files.newInputStream(sourcePath);
@@ -225,9 +225,9 @@ try (InputStream raw = Files.newInputStream(sourcePath);
 }
 ~~~
 
-Mảnh Java17+ ở trong một method có `throws IOException`, cần `Path` và `Files`. Encoded wrapper sở hữu file output; đóng sau khi transferTo hoàn tất sẽ finalize rồi đóng file. Input raw đóng riêng.
+This Java 17+ snippet sits inside a method declaring `throws IOException`, requiring `Path` and `Files`. The encoded wrapper owns the output file; closing it after `transferTo` finishes finalizes and closes the file. Raw input closes separately.
 
-### 5.2. Với file input do method tạo
+### 5.2. With Method-Created Input Files
 
 ~~~java
 try (InputStream decoded = Base64.getDecoder().wrap(
@@ -237,9 +237,9 @@ try (InputStream decoded = Base64.getDecoder().wrap(
 }
 ~~~
 
-Mảnh Java17+ này đóng target và decoded wrapper khi kết thúc. Decoder.close sẽ đóng file input bên dưới. Nội dung ghi ra target là **byte nhị phân gốc**, không phải ký tự Base64.
+This Java 17+ snippet closes `target` and the `decoded` wrapper upon exit. `Decoder.close` closes the underlying input file. Content written to `target` is **original binary bytes**, not Base64 characters.
 
-### 5.3. Không nên quản lý raw và wrapper như hai tài nguyên độc lập không cần thiết
+### 5.3. Avoid Managing Raw and Wrapper as Two Unnecessarily Independent Resources
 
 ~~~java
 try (OutputStream raw = Files.newOutputStream(path);
@@ -248,13 +248,13 @@ try (OutputStream raw = Files.newOutputStream(path);
 }
 ~~~
 
-Với các file streams chuẩn, close nhiều lần thường không gây vấn đề, nhưng code đã để wrapper đóng raw rồi try-with-resources đóng raw **thêm lần nữa**. Với custom stream, double close có thể có side effect khác. Mẫu tạo raw trực tiếp bên trong `wrap` khiến ownership rõ và giảm rủi ro.
+For standard file streams, closing multiple times usually causes no harm, yet this code lets the wrapper close `raw` and then `try-with-resources` closes `raw` **a second time**. With custom streams, double-closing can trigger side effects. Constructing the raw stream directly inside `wrap` clarifies ownership and reduces risk.
 
-## 6. Encode và decode một file lớn
+## 6. Streaming Encoding and Decoding of Large Files
 
-Có `Path inputFile` (file nhị phân), `Path encodedFile` (Base64 ASCII) và `Path decodedFile` (file phục hồi).
+Suppose we have `Path inputFile` (binary file), `Path encodedFile` (Base64 ASCII), and `Path decodedFile` (restored file).
 
-### 6.1. Encode theo luồng
+### 6.1. Streaming Encode
 
 ~~~java
 void encodeFile(Path inputFile, Path encodedFile)
@@ -267,9 +267,9 @@ void encodeFile(Path inputFile, Path encodedFile)
 }
 ~~~
 
-Đây là một method Java17+; cần imports `java.io.*`, `java.nio.file.*`, `java.util.Base64`. `transferTo` có từ Java9, copy từ raw đến EOF và trả số byte raw đã copy. Khi scope kết thúc, encoder.close finalize các byte cuối/padding.
+This is a Java 17+ method requiring `java.io.*`, `java.nio.file.*`, and `java.util.Base64`. `transferTo` (since Java 9) copies from `raw` to EOF and returns raw bytes copied. When the scope exits, `encoder.close` finalizes trailing bytes and padding.
 
-### 6.2. Decode theo luồng
+### 6.2. Streaming Decode
 
 ~~~java
 void decodeFile(Path encodedFile, Path decodedFile)
@@ -282,11 +282,11 @@ void decodeFile(Path encodedFile, Path decodedFile)
 }
 ~~~
 
-Output chứa các byte gốc — có thể là PDF, ZIP, image, file data, không phải một Java String. Đừng chuyển dữ liệu nhị phân sang text bằng `new String(...)` ở giữa pipeline; thao tác charset có thể làm hỏng bytes.
+Output contains original bytes—such as PDF, ZIP, image, or file data—not a Java `String`. Never convert binary data to text via `new String(...)` mid-pipeline; charset translation can corrupt bytes.
 
-### 6.3. Nếu vẫn chạy Java 8
+### 6.3. If Still Running Java 8
 
-`Base64.Encoder.wrap` và `Base64.Decoder.wrap` có từ Java8, nhưng `InputStream.transferTo` bắt đầu ở Java9. Với Java8, thay `transferTo` bằng:
+`Base64.Encoder.wrap` and `Base64.Decoder.wrap` exist in Java 8, whereas `InputStream.transferTo` arrived in Java 9. On Java 8, replace `transferTo` with:
 
 ~~~java
 byte[] buffer = new byte[8192];
@@ -296,60 +296,60 @@ while ((count = input.read(buffer)) != -1) {
 }
 ~~~
 
-Đây là **mảnh code** với `InputStream input` và `OutputStream output` đã khởi tạo. Copy qua một byte buffer không cần tự chia theo nhóm 3: Base64 wrapper giữ state giữa những lần write/read. Các input streams phổ biến như file streams tuân theo contract đọc block; với custom stream có trường hợp trả 0, cần xử lý theo hợp đồng riêng để tránh vòng lặp nóng.
+This is a **code snippet** using initialized `InputStream input` and `OutputStream output`. Copying with a byte buffer does not require manual 3-byte grouping: the Base64 wrapper keeps state across `write`/`read` calls. Standard blocking streams like file streams follow blocking read contracts; for custom streams that can return 0, handle according to their contract to avoid busy loops.
 
-### 6.4. Không ghi đè file đang được đọc
+### 6.4. Do Not Overwrite the File Currently Being Read
 
-Nếu mở `decodedFile` cùng path `encodedFile`, output có thể bị truncate trước khi input đọc hết. Hãy kiểm đường dẫn, chính sách overwrite, quyền file và khả năng đổi tên; dùng một file tạm cho output nhạy cảm.
+Opening `decodedFile` at the same path as `encodedFile` can truncate the output before input finishes reading. Check paths, overwrite policies, file permissions, and rename safety; use a temporary file for sensitive outputs.
 
-## 7. Decode errors: các loại ngoại lệ và partial output
+## 7. Decode Errors: Exception Types and Partial Output
 
-Các decoder có thể báo lỗi khác nhau tùy cách gọi:
+Decoders report errors differently depending on the call pattern:
 
-| API decode | Đầu vào | Lỗi Base64 không hợp lệ |
+| Decode API | Input | Invalid Base64 Error |
 |---|---|---|
-| `decode(String)` | Toàn chuỗi | `IllegalArgumentException` |
-| `decode(byte[])` | Toàn mảng | `IllegalArgumentException` |
+| `decode(String)` | Whole string | `IllegalArgumentException` |
+| `decode(byte[])` | Whole array | `IllegalArgumentException` |
 | `decode(ByteBuffer)` | Buffer | `IllegalArgumentException` |
-| `Decoder.wrap(InputStream)` | Stream, lỗi khi đọc | `IOException` |
+| `Decoder.wrap(InputStream)` | Stream, error during read | `IOException` |
 
-Ví dụ:
+Example:
 
 ~~~java
 try (InputStream decoded =
         Base64.getDecoder().wrap(encodedInput)) {
     decoded.transferTo(rawOutput);
 } catch (IOException ex) {
-    // Lỗi đọc/giải mã/ghi: không công bố output dở dang.
+    // Read/decode/write failure: do not publish partial output.
     reportError(ex);
 }
 ~~~
 
-Đây là **mảnh minh họa** với `encodedInput`, `rawOutput` và `reportError` của ứng dụng. Lỗi có thể đến từ base64 syntax, input network/file hoặc output sink. Đừng chỉ bắt `IllegalArgumentException` khi đang đọc qua decoder wrapper.
+This is an **illustrative snippet** with application-defined `encodedInput`, `rawOutput`, and `reportError`. Failures can stem from Base64 syntax, network/file input, or the output sink. Do not catch only `IllegalArgumentException` when reading through a decoder wrapper.
 
-### 7.1. Phần output có thể đã được ghi trước lỗi
+### 7.1. Partial Output May Already Be Written Before Failure
 
-Nếu decoder đã xuất 10 MB rồi gặp ký tự sai, file output đang mở có thể tồn tại với 10 MB không hoàn chỉnh. Tốt nhất với dữ liệu nghiệp vụ:
+If the decoder emits 10 MB before hitting a bad character, the open output file may already contain 10 MB of incomplete data. Best practice for production data:
 
-1. Decode vào **file tạm**, có giới hạn kích thước.
-2. Chỉ đổi tên/commit file sau khi decode đến cuối theo protocol và thành công.
-3. Kiểm checksum/chữ ký nếu cần bảo đảm integrity/authenticity.
-4. Xóa temp file khi lỗi; không để file partial bị coi là dữ liệu hợp lệ.
-5. Nếu muốn `ATOMIC_MOVE`, kiểm hệ thống file hỗ trợ; không mặc định nó luôn thành công.
+1. Decode into a **temporary file** with a size limit.
+2. Rename/commit the file only after decoding reaches the protocol end cleanly.
+3. Verify checksum/signature if integrity/authenticity is required.
+4. Delete the temp file on failure; never let partial files be treated as valid data.
+5. If using `ATOMIC_MOVE`, check filesystem support rather than assuming it always succeeds.
 
-### 7.2. Padding và input xấu
+### 7.2. Padding and Malformed Input
 
-Java decoder chấp nhận những nhóm Base64 cuối có 2/3 ký tự hợp lệ thiếu padding trong một số trường hợp. Nhưng khi có dấu `=` thì padding cần đúng số lượng. `getDecoder()` Basic từ chối ký tự ngoài alphabet. `getMimeDecoder()` dung thứ ký tự ngoài alphabet theo MIME, vì vậy chọn nó chỉ khi protocol thật sự cho phép.
+Java decoders accept valid 2- or 3-character unpadded final Base64 groups in certain cases. When `=` appears, however, padding counts must be exact. Basic `getDecoder()` rejects non-alphabet characters. `getMimeDecoder()` tolerates non-alphabet characters per MIME, so choose it only when the protocol permits it.
 
-### 7.3. Decoder stream có thể dừng sau padding
+### 7.3. Decoder Streams May Stop After Padding
 
-**Một chi tiết đáng chú ý đã kiểm thử:** với bytes `TQ==TRAIL`, stream `Base64.getDecoder().wrap(...)` trên JDK thử nghiệm có thể đọc ra `M` rồi kết thúc tại padding, trong khi `Base64.getDecoder().decode(byte[])` từ chối hậu tố thừa.
+**A notable tested detail:** given bytes `TQ==TRAIL`, `Base64.getDecoder().wrap(...)` on tested JDKs can read `M` and terminate at padding, whereas `Base64.getDecoder().decode(byte[])` rejects the trailing suffix.
 
-Không nên suy diễn từ một implementation rằng wrapper stream **luôn xác thực toàn bộ bytes sau padding**. Nếu cần kiểm nghiêm ngặt toàn bộ input, phải thiết kế **framing** và quy tắc tiêu thụ/validate phần còn lại, hoặc với payload nhỏ có giới hạn thì decode toàn mảng/chuỗi theo API strict tương ứng.
+Do not assume from one implementation that a wrapper stream **always validates all bytes after padding**. When strict validation of the entire input is required, define **framing** and consume/validate remaining bytes, or for bounded small payloads decode the full array/string with strict APIs.
 
-## 8. Charset: Base64 xử lý byte, Java String xử lý ký tự
+## 8. Charset: Base64 Handles Bytes, Java String Handles Characters
 
-Một `String` có dấu tiếng Việt cần được đổi sang bytes bằng charset rõ ràng:
+A `String` with Vietnamese diacritics must be converted to bytes using an explicit charset:
 
 ~~~java
 String message = "Xin chào";
@@ -360,56 +360,56 @@ byte[] restored = Base64.getDecoder().decode(encoded);
 String same = new String(restored, StandardCharsets.UTF_8);
 ~~~
 
-Chuỗi text đi theo pipeline:
+Text follows this pipeline:
 
 ~~~text
 Java String (Unicode)
   -> UTF-8 encode -> raw bytes
     -> Base64 encode -> ASCII Base64
       -> Base64 decode -> raw bytes
-        -> UTF-8 decode -> Java String ban đầu
+        -> UTF-8 decode -> original Java String
 ~~~
 
-`US_ASCII` là lựa chọn rõ nghĩa để hiển thị bytes Base64 Basic/URL/MIME thành `String`. Nhưng khi decoded bytes là một file nhị phân, **không** dùng String/UTF-8 để lưu rồi chuyển lại. Làm việc trực tiếp với `InputStream`/`OutputStream` và so sánh bytes khi kiểm roundtrip.
+`US_ASCII` is a clear choice for viewing Basic/URL/MIME Base64 bytes as a `String`. Yet when decoded bytes represent a binary file, **never** convert through `String`/UTF-8. Operate directly on `InputStream`/`OutputStream` and compare bytes for round-trips.
 
-Dùng `getBytes()` hoặc `new String(byte[])` không khai báo charset có thể phụ thuộc môi trường. JDK17 chạy ổn trong chương trình minh họa vì charset đã được chỉ định.
+Using `getBytes()` or `new String(byte[])` without specifying a charset can depend on the environment. JDK 17 behaves consistently in the demo because the charset is specified explicitly.
 
-## 9. Bài toán dữ liệu lớn và quota an toàn
+## 9. Large Payloads and Safety Quotas
 
-Wrapper giảm nhu cầu giữ cả dữ liệu trong RAM, nhưng **không tự hạn chế kích thước**. Nếu gọi `decoded.readAllBytes()` trên input nhiều GB hoặc copy đến `ByteArrayOutputStream` không giới hạn, chương trình vẫn có thể tốn RAM.
+Wrappers avoid holding all data in RAM, yet **do not enforce size limits on their own**. Calling `decoded.readAllBytes()` on a multi-GB input or copying into an unbounded `ByteArrayOutputStream` still exhausts RAM.
 
-Với dữ liệu từ nguồn không tin cậy:
+For untrusted inputs:
 
-- Giới hạn **encoded bytes** nhận và **decoded bytes** ghi.
-- Chọn đúng Basic/URL/MIME theo spec.
-- Kiểm path traversal, quyền ghi, file overwrite.
-- Không công bố output partial nếu decode lỗi.
-- Không log toàn bộ Base64 payload vì có thể phục hồi nội dung bí mật.
-- Không coi Base64 là chữ ký hoặc xác thực.
-- Nếu phía sau có giải nén, kiểm cả giới hạn dung lượng **sau giải nén**.
-- Khi truyền qua mạng, dùng TLS và policy timeout/backpressure của transport.
+- Cap **encoded bytes** accepted and **decoded bytes** written.
+- Pick Basic/URL/MIME strictly per spec.
+- Check path traversal, write permissions, and file overwrites.
+- Never publish partial output on decode failure.
+- Never log full Base64 payloads, as secrets can be recovered from them.
+- Never treat Base64 as a signature or authentication.
+- If decompression follows, enforce limits on **decompressed size** too.
+- Over networks, enforce TLS and transport timeout/backpressure policies.
 
-### 9.1. Base64 làm tăng payload
+### 9.1. Base64 Inflates Payload Size
 
-Basic/Base64URL thường tăng dữ liệu xấp xỉ 33% (chưa tính padding và HTTP framing), MIME thêm CRLF. Nếu protocol chấp nhận raw binary, truyền binary sẽ giảm overhead của bước encode/decode. Chỉ dùng Base64 khi cần phù hợp hợp đồng format.
+Basic/Base64URL typically expands payload size by ~33% (before padding and HTTP framing), and MIME adds CRLF. If the protocol accepts raw binary, sending binary directly avoids encode/decode overhead. Use Base64 only when format contracts demand it.
 
-### 9.2. Throughput cần ghi đúng đơn vị
+### 9.2. Throughput Must Report Proper Units
 
-Báo cáo gồm raw MiB/s, encoded MiB/s, CPU, allocations, memory và I/O throughput. Không so một benchmark `ByteArrayInputStream` nhanh trên RAM rồi tuyên bố file/network production sẽ đạt tốc độ tương đương. Hãy test với cùng số byte, kích thước block và loại đích thực tế.
+Report raw MiB/s, encoded MiB/s, CPU, allocations, memory, and I/O throughput. Do not measure an in-memory `ByteArrayInputStream` benchmark and claim production file/network throughput will match. Test with realistic byte counts, block sizes, and destination types.
 
-## 10. Chương trình Java hoàn chỉnh, có expected stdout đã kiểm chứng
+## 10. Complete Java Program with Verified Expected Stdout
 
-Lưu thành **`Base64StreamWrapDemo.java`** và dùng JDK17+. Không cần thư viện ngoài. Ví dụ thử:
+Save as **`Base64StreamWrapDemo.java`** and run with JDK 17+. No external libraries required. The demo tests:
 
-- Basic encode `hello Java` và roundtrip;
-- Roundtrip UTF-8 có dấu/emoji;
-- URL-safe không padding với bytes `0xFB 0xFF`;
-- MIME với input đủ dài để xuất CRLF;
-- Basic decoder từ chối MIME newline, decoder stream ném IOException với ký tự xấu;
-- Close encoder hoàn tất `TQ==` và đóng underlying output;
-- Close decoder đóng underlying input;
-- Nhóm cuối 1, 2 và 3 bytes;
-- Nhị phân 65.537 bytes (không chia hết cho 3) giữ đúng mọi byte.
+- Basic encoding of `hello Java` and roundtrip;
+- UTF-8 roundtrip with accents and emoji;
+- Unpadded URL-safe with bytes `0xFB 0xFF`;
+- MIME with input long enough to emit CRLF;
+- Basic decoder rejecting MIME newlines, and decoder stream throwing `IOException` on bad characters;
+- Closing encoder completing `TQ==` and closing underlying output;
+- Closing decoder closing underlying input;
+- Final groups of 1, 2, and 3 bytes;
+- Binary payload of 65,537 bytes (not divisible by 3) preserving every byte.
 
 ~~~java
 import java.io.*;
@@ -543,14 +543,14 @@ public class Base64StreamWrapDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 Base64StreamWrapDemo.java
 java Base64StreamWrapDemo
 ~~~
 
-Stdout đã chạy kiểm chứng:
+Verified stdout:
 
 ~~~text
 Basic ASCII: aGVsbG8gSmF2YQ==
@@ -569,32 +569,32 @@ Partial groups: TQ== | TWE= | TWFu
 Binary 65537 bytes roundtrip: true
 ~~~
 
-### 10.1. Diễn giải kết quả
+### 10.1. Interpreting the Results
 
-`Basic ASCII: aGVsbG8gSmF2YQ==` là Base64 ASCII của `hello Java`. `URL without padding: -_8` cho thấy bảng chữ cái URL-safe. Hai cặp `roundtrip: true` đảm bảo dữ liệu phục hồi trùng bytes ban đầu, kể cả byte từ UTF-8.
+`Basic ASCII: aGVsbG8gSmF2YQ==` is the ASCII Base64 of `hello Java`. `URL without padding: -_8` demonstrates the URL-safe alphabet. Both `roundtrip: true` lines confirm byte-exact recovery, including UTF-8 bytes.
 
-`MIME contains CRLF: true` và `Basic rejects MIME CRLF: true` xác nhận khác biệt giữa format MIME và Basic strict. `Malformed stream throws IOException: true` minh họa ngoại lệ của decode qua InputStream.
+`MIME contains CRLF: true` and `Basic rejects MIME CRLF: true` confirm the distinction between MIME format and strict Basic. `Malformed stream throws IOException: true` illustrates `InputStream` decode failure.
 
-Hai dòng `Encoder closes ...` và `Decoder closes ...` được đo bằng stream theo dõi close, không dựa vào suy luận. `Partial groups` cho thấy nhóm cuối/padding. Test nhị phân dài bảo vệ trước lỗi biên theo kích thước không chia hết cho ba.
+Both `Encoder closes ...` and `Decoder closes ...` lines were verified directly via close-tracking streams, not inferred. `Partial groups` shows final groups and padding. The long binary test guards against off-by-one boundary bugs when size is not divisible by three.
 
-## 11. Nối Base64 với những wrapper I/O khác
+## 11. Chaining Base64 with Other I/O Wrappers
 
-Có thể kết hợp với buffering và compression, miễn là **thứ tự biến đổi** rõ ràng.
+Base64 wrappers can compose with buffering and compression as long as the **transformation order** is explicit.
 
-### 11.1. Buffer
+### 11.1. Buffering
 
-`BufferedInputStream`/`BufferedOutputStream` giúp giảm số lần I/O nhỏ tới underlying sink tùy loại source/sink. Nhưng không phải mọi pipeline sẽ nhanh hơn: `transferTo`, filesystem và network có thể đã có buffering. Benchmark khi cần tối ưu, đừng tạo buffer lồng nhiều lớp không rõ lý do.
+`BufferedInputStream`/`BufferedOutputStream` reduce small underlying I/O calls depending on source/sink types. Still, not every pipeline gets faster: `transferTo`, filesystems, and networks may already buffer. Benchmark before layering redundant buffers blindly.
 
-### 11.2. Nén rồi Base64
+### 11.2. Compress Then Base64
 
-Nếu protocol là `base64(gzip(raw))`, thứ tự byte là:
+If the protocol is `base64(gzip(raw))`, the byte order is:
 
 ~~~text
 Raw bytes -> GZIP compressor -> Base64 encoder -> output bytes
 Encoded input -> Base64 decoder -> GZIP decompressor -> Raw bytes
 ~~~
 
-Một cấu trúc encode Java17+:
+A Java 17+ encoding structure:
 
 ~~~java
 try (OutputStream base64 = Base64.getEncoder().wrap(
@@ -604,128 +604,128 @@ try (OutputStream base64 = Base64.getEncoder().wrap(
 }
 ~~~
 
-Mảnh này cần `GZIPOutputStream`, `Files` và `source` đã mở. **GZIP phải finalize trailer trước Base64 finalize padding**. Try-with-resources đóng gzip trước base64 theo thứ tự ngược khai báo. `gzip.close` cũng có thể đóng base64 nằm dưới; nếu muốn tránh double close với custom streams, quản lý vòng đời outermost wrapper thật chặt.
+This snippet requires `GZIPOutputStream`, `Files`, and an open `source`. **GZIP must finalize its trailer before Base64 finalizes padding.** `try-with-resources` closes `gzip` before `base64` in reverse declaration order. `gzip.close` may also close the underlying `base64` stream; to avoid double-close issues on custom streams, manage outermost wrapper lifecycles carefully.
 
-Không đảo thứ tự rồi mong decoder tự hiểu: compression và Base64 là hai lớp biến đổi khác nhau. Hãy giới hạn dung lượng sau giải nén khi input không tin cậy.
+Do not reverse the order and expect the decoder to guess: compression and Base64 are separate transformation layers. Always cap decompressed size on untrusted input.
 
-## 12. Ma trận kiểm thử nên có
+## 12. Recommended Test Matrix
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Input rỗng | Encode và decode được rỗng |
-| 1 raw byte | Basic có hai dấu `=` |
-| 2 raw bytes | Basic có một dấu `=` |
-| 3 raw bytes | Không padding |
-| 3n+1 hoặc 3n+2 bytes | Byte cuối được giữ nguyên |
-| Ghi thành từng chunk 1/7/8192 bytes | Cùng một wrapper vẫn đúng |
-| UTF-8 chứa dấu và emoji | Roundtrip byte-for-byte |
-| Binary chứa 0x00 và 0xFF | Không bị diễn giải như text |
-| URL-safe không padding | Decoder URL phục hồi chính xác |
-| MIME nhiều dòng | Có CRLF và MIME decoder đọc được |
-| Basic gặp ký tự sai | IOException từ stream read |
-| Basic gặp CRLF MIME | Từ chối |
-| Padding sai | Được xử lý như dữ liệu không hợp lệ |
-| Trailing bytes sau padding | Không mặc định stream validate toàn bộ |
-| Encoder không close | Test phát hiện thiếu finalize khi còn byte dư |
-| Close wrapper | Underlying stream cũng close |
-| Output I/O lỗi giữa chừng | Không công bố file partial |
-| Input/output rất lớn | Không dùng readAllBytes hoặc byte-array vô hạn |
-| Same input/output path | Được ngăn chặn |
-| Encoded input vượt quota | Dừng, đóng tài nguyên và báo lỗi |
+| Empty input | Encodes and decodes to empty |
+| 1 raw byte | Basic produces two `=` signs |
+| 2 raw bytes | Basic produces one `=` sign |
+| 3 raw bytes | No padding |
+| `3n+1` or `3n+2` bytes | Trailing bytes preserved intact |
+| Writing in chunks of 1/7/8192 bytes | Single wrapper still produces exact output |
+| UTF-8 with accents and emojis | Byte-for-byte roundtrip |
+| Binary containing `0x00` and `0xFF` | Never interpreted as text |
+| Unpadded URL-safe | URL decoder recovers accurately |
+| Multi-line MIME | Contains CRLF and MIME decoder reads it |
+| Basic encountering bad character | `IOException` on stream read |
+| Basic encountering MIME CRLF | Rejected |
+| Invalid padding | Handled as invalid data |
+| Trailing bytes after padding | Do not assume stream validates everything |
+| Encoder not closed | Test catches missing finalization on leftover bytes |
+| Closing wrapper | Underlying stream also closes |
+| Output I/O failure mid-stream | Partial file not published |
+| Very large input/output | No `readAllBytes` or unbounded byte arrays |
+| Same input/output path | Prevented |
+| Encoded input exceeding quota | Stops, closes resources, reports error |
 
-Tính chất quan trọng:
+Key property:
 
 ~~~text
 decode(encode(raw)) == raw
 ~~~
 
-Kiểm bằng `Arrays.equals` đối với bytes gốc/bytes phục hồi, không chỉ kiểm chuỗi hiển thị hoặc độ dài. Các phép test trong demo bao phủ nhóm đại diện; production cần test thêm fault injection ở nguồn/đích, nhiều cỡ buffer, MIME/URL và chính sách giới hạn.
+Verify using `Arrays.equals` on original vs. restored bytes, not merely display strings or lengths. The demo covers representative cases; production tests should also add fault injection on sources/sinks, multiple buffer sizes, MIME/URL variants, and quota enforcement.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**1. Nhầm chiều wrapper.** Encoder bọc OutputStream, decoder bọc InputStream.
+**1. Mixing up wrapper directions.** Encoder wraps `OutputStream`; decoder wraps `InputStream`.
 
-**2. Ghi byte Base64 sẵn có vào encoder.** Vô tình encode lần hai.
+**2. Writing already-Base64 bytes into an encoder.** Accidentally double-encodes.
 
-**3. Quên close encoder.** Có thể mất nhóm byte cuối hoặc thiếu padding.
+**3. Forgetting to close the encoder.** Drops the final byte group or padding.
 
-**4. Coi flush là finalize.** Không đúng contract close của Base64 encoder.
+**4. Treating `flush` as finalization.** Violates Base64 encoder's `close` contract.
 
-**5. Tạo wrapper mới cho từng chunk.** Padding giữa thông điệp và đóng target quá sớm.
+**5. Creating a new wrapper per chunk.** Injects mid-message padding and closes `target` too early.
 
-**6. Không biết wrapper.close đóng stream gốc.** Dễ đóng response/socket của caller.
+**6. Ignoring that `wrapper.close` closes the underlying stream.** Easily closes caller responses/sockets.
 
-**7. Dùng Basic decoder cho MIME CRLF.** Basic từ chối ký tự xuống dòng.
+**7. Using Basic decoder on MIME CRLF.** Basic rejects newline characters.
 
-**8. Dùng MIME decoder để né input xấu.** MIME dung thứ ký tự ngoài bảng.
+**8. Using MIME decoder to bypass bad input.** MIME tolerates non-alphabet characters.
 
-**9. Dùng Basic cho URL-safe có - và _.** Chọn đúng decoder URL.
+**9. Using Basic on URL-safe with `-` and `_`.** Choose the matching URL decoder.
 
-**10. Bỏ qua padding requirements của protocol.** Không phải mọi hệ thống cho phép no-padding.
+**10. Ignoring protocol padding rules.** Not every system permits unpadded strings.
 
-**11. Bắt IllegalArgumentException thay cho IOException với Decoder.wrap.** Lỗi xảy ra lúc đọc stream.
+**11. Catching `IllegalArgumentException` instead of `IOException` with `Decoder.wrap`.** Errors occur when reading the stream.
 
-**12. Coi decoder stream đã kiểm mọi bytes sau padding.** Có thể bỏ sót trailing data.
+**12. Assuming decoder streams validate every byte after padding.** Trailing data can be ignored.
 
-**13. Xử lý binary qua String/UTF-8.** Có thể làm hỏng payload nhị phân.
+**13. Passing binary through `String`/UTF-8.** Corrupts binary payloads.
 
-**14. Dùng default charset.** Unicode có thể không roundtrip nhất quán.
+**14. Relying on default charset.** Unicode round-trips become inconsistent.
 
-**15. Dùng readAllBytes với file lớn không giới hạn.** Mất lợi ích memory của streaming.
+**15. Using `readAllBytes` on unbounded large files.** Loses the memory benefit of streaming.
 
-**16. Không giới hạn input/output.** Dễ gây cạn disk/RAM.
+**16. Leaving input/output sizes unbounded.** Risks disk/RAM exhaustion.
 
-**17. Để file decode lỗi được coi như file thành công.** Phải temp/commit theo protocol.
+**17. Treating failed partial decode files as valid.** Use temp/commit per protocol.
 
-**18. Mở output trùng source path.** Có thể truncate nguồn.
+**18. Opening output on the same path as source.** Truncates the source.
 
-**19. Tin Base64 mã hóa bí mật.** Nó chỉ là phép biểu diễn đảo ngược được.
+**19. Believing Base64 encrypts secrets.** It is purely a reversible representation.
 
-**20. Không test cỡ 1/2 bytes và chunk boundaries.** Dễ bỏ sót lỗi finalize.
+**20. Not testing 1/2-byte sizes and chunk boundaries.** Misses finalization bugs.
 
-**21. Nối GZIP và Base64 sai thứ tự.** Kết quả không decode tương thích.
+**21. Layering GZIP and Base64 in the wrong order.** Produces undecodable streams.
 
-**22. Không đo tài nguyên thật.** Benchmark trên RAM không phản ánh network/storage.
+**22. Not measuring real resources.** In-memory benchmarks do not reflect network/storage behavior.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Encode wrapper nhận InputStream hay OutputStream?
-2. Decode wrapper nhận InputStream hay OutputStream?
-3. Ghi `M` vào encoder rồi close sẽ xuất chuỗi nào?
-4. Nếu chỉ flush và bỏ encoder, vì sao kết quả có thể chưa hoàn chỉnh?
-5. Nhiều chunk thuộc một thông điệp nên dùng mấy wrapper?
-6. Close encoder wrapper có đóng underlying output không?
-7. Close decoder wrapper có đóng underlying input không?
-8. Basic khác URL-safe ở ký tự nào?
-9. MIME decoder khác Basic trong xử lý CRLF và ký tự ngoài bảng thế nào?
-10. `withoutPadding` có đổi bảng chữ cái không?
-11. Dùng API nào cho file 4 GB mà không cần byte array 4 GB?
-12. `InputStream.transferTo` xuất hiện từ Java mấy?
-13. Dùng Java8 thay transferTo bằng cấu trúc nào?
-14. Decoder.wrap đọc input không hợp lệ thường ném loại exception nào?
-15. `decode(String)` không hợp lệ thường ném loại exception nào?
-16. Vì sao không được chỉ dựa decoder stream để chứng minh mọi trailing bytes sau padding đều hợp lệ?
-17. Đối với file ZIP, có nên convert decoded bytes qua String không?
-18. Chuyển String Unicode sang bytes nên dùng charset nào?
-19. Khi decode thất bại sau khi ghi vài MB, phải xử lý output thế nào?
-20. Base64 có đảm bảo dữ liệu bí mật và tính toàn vẹn không?
-21. Nên đặt GZIP trước hay sau Base64 khi encode?
-22. Kiểm roundtrip bằng phương pháp nào đáng tin hơn so chiều dài?
-23. Tại sao cần giới hạn decoded output khi nhận nội dung từ mạng?
-24. Tại sao không nên tin một benchmark ByteArrayOutputStream để dự đoán file/network throughput?
+1. Does the encode wrapper accept an `InputStream` or `OutputStream`?
+2. Does the decode wrapper accept an `InputStream` or `OutputStream`?
+3. Writing `'M'` to an encoder and closing outputs which string?
+4. If you only `flush` and discard the encoder, why may output be incomplete?
+5. How many wrappers should be used across multiple chunks of one message?
+6. Does closing the encoder wrapper close the underlying output?
+7. Does closing the decoder wrapper close the underlying input?
+8. On which characters do Basic and URL-safe differ?
+9. How does MIME decoder differ from Basic regarding CRLF and non-alphabet characters?
+10. Does `withoutPadding` alter the alphabet?
+11. Which API handles a 4 GB file without a 4 GB byte array?
+12. Which Java version introduced `InputStream.transferTo`?
+13. In Java 8, what structure replaces `transferTo`?
+14. Which exception type does `Decoder.wrap` typically throw when reading invalid input?
+15. Which exception type does `decode(String)` typically throw on invalid input?
+16. Why should you not rely on a decoder stream alone to verify all trailing bytes after padding?
+17. For a ZIP file, should decoded bytes be converted through `String`?
+18. Which charset should convert a Unicode `String` to bytes?
+19. If decoding fails after writing several MB, what must happen to the output?
+20. Does Base64 ensure confidentiality and integrity?
+21. Should GZIP go before or after Base64 when encoding?
+22. Which verification method is more reliable for round-trips than checking lengths?
+23. Why cap decoded output when reading from a network source?
+24. Why should a `ByteArrayOutputStream` benchmark not be trusted to predict file/network throughput?
 
-**Gợi ý đáp án:** (1) OutputStream. (2) InputStream. (3) `TQ==`. (4) Có thể còn nhóm cuối/padding chờ close. (5) Một. (6) Có. (7) Có. (8) URL thay + và / bằng - và _. (9) MIME bỏ qua nhiều ký tự ngoài alphabet, Basic từ chối. (10) Không. (11) Encoder.wrap/Decoder.wrap kết hợp copy theo buffer. (12) Java9. (13) Vòng byte[8192] read/write. (14) IOException. (15) IllegalArgumentException. (16) Decoder có thể dừng sau padding, không tiêu thụ hậu tố. (17) Không. (18) UTF-8. (19) Đánh dấu lỗi/xóa temp, không công bố file partial. (20) Không. (21) GZIP rồi Base64; ngược lại khi decode. (22) `Arrays.equals(raw, restored)`. (23) Tránh DoS/cạn tài nguyên. (24) Network/disk/buffering/latency khác RAM.
+**Suggested answers:** (1) `OutputStream`. (2) `InputStream`. (3) `TQ==`. (4) Trailing group/padding may still be buffered awaiting `close`. (5) One. (6) Yes. (7) Yes. (8) URL replaces `+` and `/` with `-` and `_`. (9) MIME ignores many non-alphabet characters; Basic rejects them. (10) No. (11) `Encoder.wrap`/`Decoder.wrap` combined with buffered copying. (12) Java 9. (13) `byte[8192]` read/write loop. (14) `IOException`. (15) `IllegalArgumentException`. (16) Stream decoder may stop at padding without consuming trailing suffix. (17) No. (18) UTF-8. (19) Mark failed/delete temp file; never publish partial output. (20) No. (21) GZIP then Base64; reverse when decoding. (22) `Arrays.equals(raw, restored)`. (23) Prevent DoS/resource exhaustion. (24) Network/disk buffering and latency differ from RAM.
 
-## Tổng kết
+## Summary
 
-`Base64.Encoder.wrap(OutputStream)` biến **byte gốc được ghi** thành Base64 tại output đích; `Base64.Decoder.wrap(InputStream)` trả **byte gốc khi đọc** từ nguồn Base64. Mỗi thông điệp nên dùng **một wrapper xuyên suốt**; encoder phải close để xuất đầy đủ nhóm cuối/padding, đồng thời cả hai wrapper đều **đóng underlying stream** khi đóng. Chọn đúng Basic/URL/MIME, chỉ rõ UTF-8 với văn bản, tránh String với binary, xử lý IOException/partial output, giới hạn tài nguyên và kiểm cả trailing bytes nếu protocol yêu cầu. Base64 không phải bảo mật. Hãy kiểm roundtrip bằng byte-for-byte equality, kể cả kích thước không chia hết cho ba.
+`Base64.Encoder.wrap(OutputStream)` converts **raw bytes written** into Base64 at the target output; `Base64.Decoder.wrap(InputStream)` yields **raw bytes read** from a Base64 source. Each message should use **one wrapper end-to-end**; the encoder must be closed to flush trailing bytes/padding, and both wrappers **close their underlying stream** upon close. Choose Basic/URL/MIME properly, specify UTF-8 for text, avoid `String` for binary, handle `IOException`/partial output, cap resources, and validate trailing bytes if the protocol mandates it. Base64 is not security. Verify round-trips with byte-for-byte equality, including lengths not divisible by three.
 
-### Tài liệu chính thức còn hiệu lực
+### Current Official Documentation
 
 - [Oracle Java SE 26 — Base64](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html)
 - [Oracle Java SE 26 — Base64.Encoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.Encoder.html)
 - [Oracle Java SE 26 — Base64.Decoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.Decoder.html)
-- [Oracle Java SE 26 — InputStream và transferTo](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html)
+- [Oracle Java SE 26 — InputStream and transferTo](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html)
 - [Oracle Java SE 26 — OutputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/OutputStream.html)
 - [Oracle Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
 - [Oracle Java SE 26 — StandardCharsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html)

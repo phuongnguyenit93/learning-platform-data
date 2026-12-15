@@ -1,67 +1,67 @@
-# Java 10 – Thực hành tổng hợp: Xây dựng tài liệu API có tóm tắt và kiểu dáng nhất quán
+# Java 10 – Comprehensive Hands-on Project: Building API Documentation with Consistent Summaries and Styling
 
-> **Ngữ cảnh:** Java 10 → **Thực hành tổng hợp** → **Xây dựng tài liệu API có tóm tắt và kiểu dáng nhất quán**. Java 10 bổ sung thẻ Javadoc **`{@summary ...}`** (JDK-8173425), cho phép chỉ định chính xác phần tóm tắt của một API thay vì phụ thuộc hoàn toàn vào thuật toán cắt câu đầu tiên. Tính năng này **vẫn được hỗ trợ trên JDK hiện đại**. Bài thực hành kết hợp Javadoc chuẩn, hợp đồng `@param`/`@return`/`@throws`, cross-reference, tài liệu cấp package, kiểm tra DocLint, CSS bổ sung có thể tái sử dụng, và xác minh HTML sinh ra. Ví dụ được kiểm trên **OpenJDK 21**, biên dịch bằng `--release 17` và biên dịch được với `--release 10`; không khuyến nghị triển khai JDK 10 đã hết vòng đời bảo mật cho hệ thống mới.
+> **Context:** Java 10 → **Comprehensive Hands-on Project** → **Building API Documentation with Consistent Summaries and Styling**. Java 10 introduced the **`{@summary ...}`** Javadoc tag (JDK-8173425), allowing authors to specify an API's summary explicitly rather than relying entirely on first-sentence boundary heuristics. This feature **remains supported on modern JDKs**. This hands-on lab combines standard Javadoc, `@param`/`@return`/`@throws` contracts, cross-references, package-level docs, DocLint checks, reusable additive CSS, and verification of the generated HTML. Examples were tested on **OpenJDK 21**, compiled with `--release 17`, and also compile with `--release 10`; deploying end-of-life JDK 10 for new systems is not recommended.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao API documentation là một phần của **hợp đồng thư viện**, không chỉ là comment trong source.
-2. Viết đoạn Javadoc mở đầu có **summary ngắn, chính xác, nhất quán** giữa class, constructor, methods và package.
-3. Dùng đúng cú pháp inline **`{@summary Nội dung tóm tắt.}`** từ Java 10, đặt **ở đầu phần mô tả chính**.
-4. Phân biệt summary do công cụ tự lấy từ câu đầu với summary do người viết đặt bằng `{@summary}`.
-5. Đặt các block tags như `@param`, `@return`, `@throws`, `@see` và `@since` đúng mục đích.
-6. Dùng `{@code}`, `{@link}` và `{@literal}` để hiển thị code, liên kết và ký tự đặc biệt trong mô tả.
-7. Viết `package-info.java` để người học có thể đọc tổng quan của một package.
-8. Tạo **stylesheet bổ sung** bằng `--add-stylesheet` mà không thay thế toàn bộ CSS mặc định của Javadoc.
-9. Nhận biết `@apiNote`/`@implSpec`/`@implNote` là **custom tags thường cần đăng ký bằng `-tag`** với standard doclet; không mặc định chúng là thẻ built-in.
-10. Tạo HTML từ command `javadoc`, kiểm warning/error với `-Xdoclint:all` và `-Werror`.
-11. Kiểm thư mục output, summaries trong trang class/package, liên kết CSS và khả năng sử dụng.
-12. Giữ kiểu dáng đồng nhất giữa nhiều packages/classes khi build tài liệu qua CI.
-13. Phân biệt target `javac --release 10`/`--release 17` với version của Javadoc tool đang chạy.
-14. Tránh những mẹo lỗi thời như các lựa chọn output frames/HTML4 đã bị bỏ khỏi JDK hiện đại.
-15. Có checklist review API documentation trước khi publish.
+1. Explain why API documentation is part of a **library's contract**, not merely comments in source files.
+2. Write opening Javadoc blocks with **short, accurate, consistent summaries** across classes, constructors, methods, and packages.
+3. Use the Java 10 inline syntax **`{@summary Summary text.}`** placed **at the start of the main description**.
+4. Distinguish an auto-extracted first-sentence summary from an explicit summary written with `{@summary}`.
+5. Place block tags such as `@param`, `@return`, `@throws`, `@see`, and `@since` appropriately.
+6. Use `{@code}`, `{@link}`, and `{@literal}` to display code, links, and special characters in descriptions.
+7. Author `package-info.java` so readers have a package-level overview.
+8. Add an **additive stylesheet** with `--add-stylesheet` without replacing all default Javadoc CSS.
+9. Recognize that `@apiNote`/`@implSpec`/`@implNote` are **custom tags that normally require `-tag` registration** with the standard doclet, rather than assuming they are built in.
+10. Generate HTML via `javadoc` and enforce warnings/errors with `-Xdoclint:all` and `-Werror`.
+11. Verify the output directory, summaries on class/package pages, CSS links, and usability.
+12. Keep styling uniform across packages/classes when building docs in CI.
+13. Distinguish compile targets `javac --release 10`/`--release 17` from the version of the `javadoc` tool itself.
+14. Avoid outdated advice such as legacy frames/HTML4 options removed from modern JDKs.
+15. Follow an API documentation review checklist before publishing.
 
-**Sản phẩm cuối:** Một project Java đơn giản gồm `PriceCatalog.java`, `package-info.java`, `CatalogDemo.java` và `styles/api.css`, dùng `javadoc` tạo trang API có summary được kiểm chứng, kiểu dáng thống nhất và build QA nghiêm ngặt.
+**Final deliverable:** A small Java project containing `PriceCatalog.java`, `package-info.java`, `CatalogDemo.java`, and `styles/api.css`, using `javadoc` to generate an API site with verified summaries, consistent styling, and strict QA checks.
 
-## 2. Vị trí của Javadoc trong chu trình phát triển
+## 2. Javadoc's Place in the Development Cycle
 
-Javadoc dùng **documentation comments** `/** ... */` đặt ngay trước khai báo mà comment mô tả. **Standard doclet** xử lý chúng để tạo trang API có navigation, bảng tóm tắt types/methods, nội dung chi tiết, liên kết và chỉ mục tìm kiếm.
+Javadoc reads **documentation comments** `/** ... */` placed immediately before the declaration they describe. The **standard doclet** processes them into an API site with navigation, type/method summary tables, detailed sections, cross-links, and a search index.
 
 ~~~text
 Java source
-  ├─ /** ... */ trước class/constructor/method/field
-  ├─ package-info.java: giới thiệu package
-  └─ (nếu dùng modules) module-info.java: giới thiệu module
+  ├─ /** ... */ before class/constructor/method/field
+  ├─ package-info.java: package overview
+  └─ (if modular) module-info.java: module overview
                   │
                   │ javadoc + standard doclet + DocLint
                   ▼
           docs/index.html
           docs/<package>/package-summary.html
           docs/<package>/<Type>.html
-          docs/index-all.html và những asset khác
+          docs/index-all.html and supporting assets
                   │
-                  ├─ CSS giao diện mặc định
-                  └─ CSS bổ sung thống nhất
+                  ├─ Default theme CSS
+                  └─ Consistent additive CSS
 ~~~
 
-Tệp output cụ thể có thể khác giữa các phiên bản JDK/options. **Không** coi tên file HTML được nhắc trong sơ đồ là một API Java chính thức; xác minh output từ command đang chạy.
+Specific output filenames can vary across JDK releases and options. **Do not** treat the HTML filenames shown in the diagram as a formal Java API; verify actual outputs produced by the tool version you run.
 
-### 2.1. Javadoc và Java compiler có vai trò riêng
+### 2.1. `javadoc` and the Java Compiler Have Separate Roles
 
-- `javac` kiểm và biên dịch source thành bytecode.
-- `java` chạy class/JAR trên runtime.
-- `javadoc` phân tích source/documentation comments và tạo website API.
-- `-Xdoclint:all` kiểm cấu trúc documentation; nó **không** kiểm ý nghĩa nghiệp vụ thực sự của mỗi mô tả.
-- Test Java kiểm behavior của implementation; kiểm HTML/Javadoc kiểm **độ đầy đủ và khả năng đọc tài liệu**.
+- `javac` checks and compiles source code into bytecode.
+- `java` executes classes/JARs on the runtime.
+- `javadoc` parses source and doc comments to produce an API website.
+- `-Xdoclint:all` checks documentation structure; it does **not** verify the business accuracy of your prose.
+- Java tests verify implementation behavior; HTML/Javadoc checks verify **documentation completeness and readability**.
 
-Một source file compile thành công **không** chứng minh Javadoc đã đúng: thiếu `@param`, sai liên kết, thiếu summary hoặc HTML không hợp lệ vẫn có thể tồn tại. Ngược lại, Javadoc đẹp không bảo đảm runtime code đúng.
+Successful compilation **does not** prove Javadoc is valid: missing `@param`, broken links, missing summaries, or invalid HTML can still exist. Conversely, clean Javadoc does not guarantee runtime correctness.
 
-## 3. Mốc Java 10: thẻ `{@summary}`
+## 3. Java 10 Milestone: The `{@summary}` Tag
 
-Trước khi dùng explicit summary, standard doclet thường lấy **câu đầu tiên** của main description để làm tóm tắt xuất hiện trong các bảng/index. Cách cắt tự động có thể sai hoặc không như ý khi gặp viết tắt, dấu chấm, ký hiệu hoặc mô tả dài.
+Without an explicit summary, the standard doclet typically extracts the **first sentence** of the main description for summary tables and indexes. Automatic splitting can break or misbehave on abbreviations, periods, symbols, or long openings.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -71,9 +71,9 @@ Ví dụ:
 public int calculate() { return 0; }
 ~~~
 
-Đoạn trên là **snippet minh họa đặt bên trong một class**, không phải file runnable độc lập. Người đọc muốn summary có nghĩa trọn vẹn; Javadoc có thể suy ranh giới câu theo thuật toán/locale. Không nên xem thuật toán tự cắt là phương tiện bảo đảm wording chính xác cho API lớn.
+The snippet above is an **illustrative excerpt inside a class**, not a standalone runnable file. Readers want a complete, clear summary; Javadoc infers sentence boundaries using an algorithm/locale. Do not rely on automatic boundary detection to guarantee exact wording across a large API.
 
-### 3.1. Cách viết explicit summary
+### 3.1. Writing an Explicit Summary
 
 ~~~java
 /**
@@ -84,60 +84,60 @@ public int calculate() { return 0; }
 public int total() { return 0; }
 ~~~
 
-**`{@summary ...}` là inline tag**, không phải `@summary` block tag. Khi đặt tại **đầu main description**, nội dung trong tag được dùng làm summary thay cho cách suy câu đầu. Phần mô tả bên dưới vẫn xuất hiện trong trang chi tiết.
+**`{@summary ...}` is an inline tag**, not an `@summary` block tag. Placed at the **beginning of the main description**, its contents become the summary instead of first-sentence inference. Everything below it still appears in the detail section.
 
-### 3.2. Tại sao `{@summary}` hữu ích?
+### 3.2. Why `{@summary}` Helps
 
-- Người viết **kiểm soát chính xác** câu xuất hiện trong bảng tóm tắt.
-- Một câu ngắn có thể được lặp lại nhất quán ở navigation/index mà không làm mất thông tin chính.
-- Chi tiết parameter, exceptions, preconditions có thể nằm bên dưới, không bị nhồi vào summary.
-- Đỡ phụ thuộc heuristics cắt câu khi có viết tắt kiểu `e.g.`, `U.S.` hoặc nhiều dấu chấm.
-- Một API lớn có thể áp cùng chính sách biên tập cho hàng trăm method comments.
+- Authors **control the exact sentence** shown in summary tables.
+- A crisp one-liner repeats cleanly across navigation and indexes without omitting essential meaning.
+- Parameter details, exceptions, and preconditions stay in the detailed body rather than crowding the summary.
+- Avoids fragile heuristics around abbreviations like `e.g.`, `U.S.`, or multiple periods.
+- Large APIs can enforce one consistent editorial rule across hundreds of methods.
 
-### 3.3. Những điều kiện cần nhớ
+### 3.3. Rules to Remember
 
-1. Đặt `{@summary ...}` **ở đầu main description**, không đẩy xuống sau các đoạn HTML hoặc `@param`.
-2. Summary nên là **một câu mô tả mục đích**, tránh danh sách tùy chọn/cảnh báo dài.
-3. Không nhầm tag này với một **CSS style**; nó chọn text, còn kiểu chữ/màu là phần stylesheet.
-4. Summary vẫn phải trung thực với implementation và không được thay thế hợp đồng đầy đủ.
-5. Standard doclet hỗ trợ tag từ **JDK 10**; khi build bằng JDK đời hiện đại, kiểm Javadoc version và doclint tương ứng.
+1. Put `{@summary ...}` **at the start of the main description**, not after HTML paragraphs or `@param`.
+2. Summaries should be **one concise purpose sentence**, avoiding long lists of options or warnings.
+3. Do not confuse this tag with a **CSS style**; it selects the text, while typography and colors belong to the stylesheet.
+4. A summary must still be faithful to the implementation and never substitute for the complete contract.
+5. The standard doclet supports the tag starting in **JDK 10**; on modern JDK builds, check the corresponding Javadoc version and DocLint behavior.
 
-Nguồn lịch sử và hiện hành: [Oracle JDK 10 Release Notes](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html) và [JavaDoc Specification – JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html).
+Historical and current references: [Oracle JDK 10 Release Notes](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html) and [JavaDoc Specification – JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html).
 
-## 4. Quy ước biên tập summary nhất quán
+## 4. Consistent Editorial Rules for Summaries
 
-Nên thống nhất một phong cách cho toàn thư viện. Ví dụ trong một API có methods trả dữ liệu và thực hiện tính toán:
+Standardize one writing style across the whole library. For example, in an API returning data and performing calculations:
 
-| API element | Summary tốt | Điều cần tránh |
+| API Element | Good Summary | What to Avoid |
 | --- | --- | --- |
-| Class | “Stores unit prices and creates deterministic quotes.” | “This is the PriceCatalog class with fields and methods.” |
-| Constructor | “Creates a catalog from a map of unit prices.” | “Constructor.” |
-| Lookup method | “Finds the unit price for a SKU.” | “Gets the data.” |
-| Calculation method | “Computes the line total for a SKU and quantity.” | “This method calculates a lot of things.” |
-| Count method | “Returns the number of products in this catalog.” | “Returns int.” |
-| Package | “Provides immutable catalog prices and checked quotations.” | “Package of Java files.” |
+| Class | "Stores unit prices and creates deterministic quotes." | "This is the PriceCatalog class with fields and methods." |
+| Constructor | "Creates a catalog from a map of unit prices." | "Constructor." |
+| Lookup method | "Finds the unit price for a SKU." | "Gets the data." |
+| Calculation method | "Computes the line total for a SKU and quantity." | "This method calculates a lot of things." |
+| Count method | "Returns the number of products in this catalog." | "Returns int." |
+| Package | "Provides immutable catalog prices and checked quotations." | "Package of Java files." |
 
-**Một chính sách hiệu quả:**
+**An effective style policy:**
 
-- Bắt đầu bằng **động từ hướng hành động** phù hợp: Returns, Finds, Creates, Computes, Validates.
-- Mô tả **hợp đồng quan sát được**, tránh lộ các chi tiết implementation có thể thay.
-- Ưu tiên cụm từ nhất quán như “SKU”, “unit price”, “quantity”, “integer units”.
-- Không viết “Returns the result” nếu người đọc không biết “result” là gì.
-- Không nhồi @throws hoặc exception class vào summary, trừ khi đó là bản chất của API.
-- Dùng dấu kết câu đúng; nội dung tag chỉ là text được render, không tự có một câu hấp dẫn.
-- Nếu summary tương lai đổi, cập nhật nó cùng method contract và tests.
+- Open with an **action-oriented verb**: Returns, Finds, Creates, Computes, Validates.
+- Describe the **observable contract**, avoiding internal implementation details that may change.
+- Use consistent terms such as "SKU", "unit price", "quantity", "integer units".
+- Avoid vague summaries like "Returns the result" when readers do not know what "result" means.
+- Keep `@throws` or exception classes out of the summary unless throwing is the method's core purpose.
+- End sentences cleanly; the tag renders your literal text rather than making weak prose better automatically.
+- If behavior later changes, update the summary alongside the contract and tests.
 
-### 4.1. Summary khác long description
+### 4.1. Summary vs. Long Description
 
-**Summary:** “Finds the unit price for a SKU.”
+**Summary:** "Finds the unit price for a SKU."
 
-**Long description:** Mô tả behavior khi SKU không tồn tại, cách phân biệt giá 0 với absent, null-policy và cách kết quả được biểu diễn qua `OptionalInt`.
+**Long description:** Explains behavior when the SKU does not exist, how zero price is distinguished from absent, the null policy, and how the outcome is represented via `OptionalInt`.
 
-Summary phải có giá trị độc lập khi xuất hiện trong bảng tóm tắt, nhưng không cần chứa toàn bộ chi tiết của API. Long description và block tags bổ sung phần thiếu đó.
+A summary must stand on its own inside summary tables, without repeating every detail. The long description and block tags fill in the full specification.
 
-## 5. Bố cục chuẩn cho một Javadoc comment
+## 5. Standard Structure of a Javadoc Comment
 
-Một ví dụ:
+Example:
 
 ~~~java
 /**
@@ -156,33 +156,33 @@ Một ví dụ:
 public int quoteTotal(String sku, int quantity) { /* implementation */ }
 ~~~
 
-Đây là **snippet cấu trúc minh họa**, không phải mã đầy đủ có thể compile độc lập; nội dung thật cần thêm quy tắc xử lý quantity/overflow nếu API thực sự có behavior đó.
+This is an **illustrative structural snippet**, not standalone compilable code; a complete version also documents negative quantities and integer overflow if the API handles them.
 
-Cấu trúc có hai phần:
+The comment has two parts:
 
-1. **Main description:** summary ở đầu; sau đó giải thích context/contracts.
-2. **Block tags:** từng tag ở đầu dòng (sau dấu `*` và spaces), ví dụ `@param` hoặc `@throws`.
+1. **Main description:** summary first, followed by context and contract details.
+2. **Block tags:** each tag starting a line (after `*` and spaces), such as `@param` or `@throws`.
 
-**Không tiếp tục main description sau block tags** như thể `@param` không tồn tại; theo specification, block tags bắt đầu phần riêng của doc comment.
+**Never resume the main description after block tags** as though `@param` weren't there; by specification, block tags begin a distinct section of the doc comment.
 
-### 5.1. Ý nghĩa các thẻ phổ biến
+### 5.1. Common Tags and Usage
 
-| Tag | Dùng khi nào | Lưu ý |
+| Tag | When to Use | Notes |
 | --- | --- | --- |
-| `@param name ...` | Mô tả tham số của constructor/method | Tên trùng với signature; nói ý nghĩa và ràng buộc |
-| `@return ...` | Mô tả giá trị trả về | Không dùng cho constructor/void methods |
-| `@throws Exception ...` | Liệt kê lỗi có thể xảy ra | Nêu **điều kiện kích hoạt**, không chỉ lặp tên exception |
-| `@see #method(...)` | Liên kết tham khảo bổ sung | Target phải resolve được |
-| `@since 1.0` | Release **của thư viện** khi API được thêm | Không tự viết Java 10 nếu đó không phải version project |
-| `@deprecated ...` | API thật sự deprecated | Chỉ dùng khi có kế hoạch thay thế rõ |
-| `{@code ...}` | Inline code/identifiers | Escape nội dung tốt hơn plain HTML |
-| `{@literal ...}` | Text literal có HTML metacharacters | Không áp kiểu monospace như code |
-| `{@link Target}` | Liên kết tới API element | Có kiểm tra reference, không thay bằng text không có link |
-| `{@summary ...}` | Chỉ định summary | Có ý nghĩa đặc biệt ở **đầu main description** |
+| `@param name ...` | Document a constructor/method parameter | Name matches signature; explain meaning and constraints |
+| `@return ...` | Document the return value | Omit for constructors and `void` methods |
+| `@throws Exception ...` | List possible exceptions | State the **triggering condition**, not just the class name |
+| `@see #method(...)` | Cross-reference link | Target must resolve |
+| `@since 1.0` | **Library release** that added the API | Do not write Java 10 unless it is your project's version |
+| `@deprecated ...` | API genuinely deprecated | Use only with a clear replacement path |
+| `{@code ...}` | Inline code/identifiers | Escapes content cleanly compared to raw HTML |
+| `{@literal ...}` | Literal text with HTML metacharacters | No monospace code styling |
+| `{@link Target}` | Hyperlink to an API element | Checked for valid reference; prefer over unlinked text |
+| `{@summary ...}` | Explicit summary | Special meaning **at the start of the main description** |
 
-### 5.2. Khi dùng annotations deprecation
+### 5.2. Using Deprecation Annotations
 
-Chỉ dùng khi API **thật sự** không còn nên được gọi:
+Use only when an API **truly** should no longer be called:
 
 ~~~java
 /**
@@ -196,11 +196,11 @@ public String oldRepresentation() {
 }
 ~~~
 
-Đoạn này là **minh họa bên trong một class** phải có method `newRepresentation()`, không phải code chạy độc lập. `@Deprecated` là annotation cho compiler/tooling, `@deprecated` là phần mô tả cho người đọc. Special Note của module yêu cầu **không lấy kiến thức lỗi thời làm khuyến nghị**: ở đây chỉ giải thích cách ghi migration docs còn áp dụng khi quản lý API cũ, không khuyên tạo API deprecated mới.
+This snippet illustrates code **inside a class** that defines `newRepresentation()`, not a standalone file. `@Deprecated` informs the compiler/tooling, while `@deprecated` guides human readers. Remember the module's note **not to teach obsolete practices as recommendations**: this explains migration documentation still applicable to legacy APIs, not a recommendation to introduce deprecated APIs unnecessarily.
 
-## 6. Liên kết, code và ký tự đặc biệt
+## 6. Links, Code, and Special Characters
 
-Trong HTML API docs, các tham chiếu cần rõ và có thể click:
+In HTML API docs, references should be clear and clickable:
 
 ~~~java
 /**
@@ -212,22 +212,22 @@ Trong HTML API docs, các tham chiếu cần rõ và có thể click:
  */
 ~~~
 
-- `{@link #unitPrice(String)}`: liên kết đến một method cùng class.
-- `{@link java.util.OptionalInt}`: liên kết đến type Java khi Javadoc có thông tin phù hợp.
-- `{@code OptionalInt.empty()}`: in code, không tạo link.
-- `{@literal <unknown>}`: hiện ký tự như text, không coi là HTML markup.
+- `{@link #unitPrice(String)}`: links to a method in the same class.
+- `{@link java.util.OptionalInt}`: links to a Java type when Javadoc has access to its docs/metadata.
+- `{@code OptionalInt.empty()}`: formats as inline code without creating a link.
+- `{@literal <unknown>}`: renders characters as literal text rather than HTML markup.
 
-Không dùng thẻ HTML tùy tiện như `<font>`, `<center>`, HTML4 frame cấu trúc cũ. Với tài liệu hiện hành, ưu tiên HTML5 semantics, CSS mặc định, inline Javadoc tags và những headings hợp lý.
+Avoid obsolete HTML tags like `<font>`, `<center>`, or legacy HTML4 framesets. For modern docs, favor HTML5 semantics, default CSS, inline Javadoc tags, and logical headings.
 
-### 6.1. Link tường minh thay vì URL thô
+### 6.1. Structured Links Over Raw URLs
 
-Khi target tồn tại trong chính docs, dùng `{@link}` giúp Javadoc kiểm reference. Với liên kết ngoài, có thể dùng HTML anchor hợp lệ hoặc `-link`/`-linkoffline` để liên kết tới bộ API docs tương ứng, tùy môi trường có mạng.
+When targets live inside the documented codebase, `{@link}` lets Javadoc validate references. For external links, use valid HTML anchors or `-link`/`-linkoffline` to bind against external API docs depending on network availability.
 
-Dẫn URL thô trong mô tả mà không kiểm định link dễ dẫn tới tài liệu gãy khi publish. Tích hợp **link checks/HTTP status verification** trong pipeline phù hợp policy, nhưng phải phân biệt **external link check** với DocLint (DocLint không kiểm mọi URL trên internet còn sống).
+Pasting raw URLs without link checking risks broken documentation on release. Add **link checks / HTTP status verification** to CI if policy requires it, noting that **external link validation is separate from DocLint** (DocLint does not verify arbitrary internet URLs).
 
-## 7. Tài liệu cấp package: `package-info.java`
+## 7. Package-Level Documentation: `package-info.java`
 
-Tạo file tại `src/dev/sample/catalog/package-info.java`:
+Create `src/dev/sample/catalog/package-info.java`:
 
 ~~~java
 /**
@@ -241,17 +241,17 @@ Tạo file tại `src/dev/sample/catalog/package-info.java`:
 package dev.sample.catalog;
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- File tên **`package-info.java`** nằm trong đúng thư mục package.
-- Comment nằm ngay **trước package declaration**.
-- `@since 1.0` ở đây là release minh họa của **thư viện PriceCatalog**, không phải “Java 1.0”.
-- Tóm tắt này có thể xuất hiện ở trang/package summary, giúp người đọc hiểu mục đích của package mà không mở từng class.
-- Khi có module descriptor `module-info.java`, cũng có thể viết Javadoc cho module; chỉ nên thêm khi project thực sự dùng **Java Platform Module System**, không ép ứng dụng classpath nhỏ trở thành module nếu không cần.
+- Filename must be **`package-info.java`** inside the package directory.
+- The comment sits immediately **before the `package` declaration**.
+- `@since 1.0` here refers to the **PriceCatalog library** release, not "Java 1.0".
+- The summary appears on the package summary page so readers grasp the package's purpose without opening every class.
+- If a project uses `module-info.java`, module comments can also be written; only adopt the **Java Platform Module System** when the project genuinely uses modules rather than forcing small classpath apps into modules unnecessarily.
 
-Không lấy `package.html` dạng cũ làm cách khởi đầu cho project hiện đại: standard doclet có thể còn hỗ trợ vì tương thích lịch sử, nhưng **`package-info.java` là lựa chọn được khuyến nghị**.
+Do not start new modern projects with legacy `package.html`: the standard doclet may still read it for historical compatibility, but **`package-info.java` is the recommended choice**.
 
-## 8. Tổ chức project ví dụ
+## 8. Sample Project Structure
 
 ~~~text
 catalog-api/
@@ -267,16 +267,16 @@ catalog-api/
 │   └── api.css
 └── build/
     ├── classes/
-    └── docs/       (do công cụ tạo)
+    └── docs/       (generated by tool)
 ~~~
 
-Tên package được chọn để dễ hiểu trong ví dụ; trong dự án thực, tuân theo namespace và versioning policy của tổ chức.
+Package names are chosen for clarity in this example; in real projects, follow your organization's namespace and versioning policy.
 
-**Giới hạn phạm vi:** Chỉ xuất bản package `dev.sample.catalog` làm public API docs. Class `CatalogDemo` thuộc package demo để có thể chạy kiểm behavior mà **không xuất hiện như API công khai** khi Javadoc chỉ tạo tài liệu cho `dev.sample.catalog`.
+**Scope control:** Publish only `dev.sample.catalog` as public API docs. Keep `CatalogDemo` in a demo package so you can execute behavioral checks **without exposing it as public API** when Javadoc targets `dev.sample.catalog`.
 
-## 9. Source API đầy đủ: `PriceCatalog.java`
+## 9. Complete API Source: `PriceCatalog.java`
 
-Đây là **toàn bộ file Java** đã được compile bằng `javac --release 17`. Nó cũng biên dịch được với `--release 10` trên compiler hỗ trợ target 10 vì chỉ dùng Java APIs từ Java 10 trở về trước, bao gồm `Map.copyOf` và local `var`.
+This is a **complete Java file** compiled with `javac --release 17`. It also compiles with `--release 10` on compilers supporting target 10 because it uses only Java 10-and-earlier APIs, including `Map.copyOf` and local `var`.
 
 ~~~java
 package dev.sample.catalog;
@@ -364,33 +364,33 @@ public final class PriceCatalog {
 }
 ~~~
 
-### 9.1. Vì sao API này dễ viết docs đúng?
+### 9.1. Why Is This API Easy to Document Accurately?
 
-- Constructor xác nhận map không null, keys/values không null, prices không âm.
-- `Map.copyOf` tạo immutable snapshot theo contract (không sửa map nguồn sau đó).
-- `unitPrice` dùng `OptionalInt` giúp phân biệt **không có SKU** với **SKU có đơn giá bằng 0**.
-- `quoteTotal` kiểm quantity không âm, SKU tồn tại, tính bằng `Math.multiplyExact` để báo overflow thay vì wrap integer.
-- `size` trả số entry hiện có, không phụ thuộc cache nội bộ.
-- Từng public element có **một summary rõ**, methods có param/return/throws đúng behavior.
-- `{@link #unitPrice(String)}` nối docs nơi hướng dẫn người dùng tra giá và tính tổng.
+- The constructor validates non-null map, non-null keys/values, and non-negative prices.
+- `Map.copyOf` takes an immutable snapshot per contract (mutating the input map later has no effect).
+- `unitPrice` returns `OptionalInt` so **missing SKU** is distinct from **unit price 0**.
+- `quoteTotal` checks non-negative quantity, ensures SKU exists, and uses `Math.multiplyExact` to signal overflow rather than silently wrapping.
+- `size` returns the stored entry count cleanly.
+- Every public member has **one clear summary**, and every method's `@param`/`@return`/`@throws` matches actual behavior.
+- `{@link #unitPrice(String)}` connects documentation where callers look up prices and compute totals.
 
-### 9.2. Một chi tiết quan trọng: `@apiNote`
+### 9.2. An Important Detail: `@apiNote`
 
-Trong file này có dòng `@apiNote`. Dù thẻ đó được dùng rộng rãi trong mã nguồn JDK, nó **không phải thẻ built-in của standard doclet được mọi project tự động chấp nhận**.
+This file uses `@apiNote`. Even though widely used in JDK source code, it is **not a built-in standard doclet tag automatically accepted in all projects**.
 
-**Trong thí nghiệm thật**, chạy `javadoc -Xdoclint:all -Werror` mà **không khai báo custom tag** đã thất bại:
+**In our actual test**, running `javadoc -Xdoclint:all -Werror` **without declaring the custom tag** failed with:
 
 ~~~text
 error: unknown tag: apiNote
 ~~~
 
-Để dùng nó với standard doclet, cần đăng ký, chẳng hạn:
+To use it with the standard doclet, register it, for example:
 
 ~~~bash
 -tag 'apiNote:a:API Note:'
 ~~~
 
-Nếu dự án không muốn custom tags, thay phần chú thích thành một đoạn HTML5 bình thường:
+If your project prefers no custom tags, rewrite the note as standard HTML5 prose:
 
 ~~~java
 /**
@@ -401,11 +401,11 @@ Nếu dự án không muốn custom tags, thay phần chú thích thành một �
  */
 ~~~
 
-**Không khẳng định `@implSpec` hay `@implNote` sẽ được nhận diện tự động**: các tên này cũng thường được khai báo làm custom tags trong các build JDK/documentation configurations. Khi dùng, cấu hình `-tag`/taglets và kiểm pipeline tương ứng. Đây là một bẫy thực tế của việc sao chép comment từ nguồn OpenJDK sang project riêng.
+**Do not assume `@implSpec` or `@implNote` work automatically either**: those names are also commonly configured as custom tags in JDK documentation builds. Configure `-tag`/taglets and test your pipeline accordingly. This is a common trap when copying comments from OpenJDK sources into custom projects.
 
-## 10. Chương trình chạy để đối chiếu contract
+## 10. Executable Program to Cross-Check the Contract
 
-Tạo file `src/dev/sample/demo/CatalogDemo.java`:
+Create `src/dev/sample/demo/CatalogDemo.java`:
 
 ~~~java
 package dev.sample.demo;
@@ -450,9 +450,9 @@ public final class CatalogDemo {
 }
 ~~~
 
-### 10.1. Biên dịch và chạy trên POSIX shell
+### 10.1. Compile and Run on a POSIX Shell
 
-Đứng tại thư mục project:
+From the project root:
 
 ~~~bash
 mkdir -p build/classes
@@ -465,9 +465,9 @@ javac --release 17 -encoding UTF-8 -d build/classes \
 java -cp build/classes dev.sample.demo.CatalogDemo
 ~~~
 
-Đây là tập lệnh dành cho Bash/POSIX shell; **PowerShell không dùng dấu `\` để nối dòng**. Trên PowerShell, đặt các đường dẫn cùng một dòng và tạo directory bằng `New-Item` nếu cần.
+These commands target Bash/POSIX shells; **PowerShell does not use `\` for line continuation**. On PowerShell, put paths on a single line and create directories with `New-Item` as needed.
 
-### 10.2. Stdout **đúng như đã chạy kiểm chứng**
+### 10.2. **Verified Stdout**
 
 ~~~text
 snapshot-unit-price=300
@@ -480,24 +480,24 @@ negative-quantity-rejected=true
 overflow-rejected=true
 ~~~
 
-Chương trình đã được biên dịch và chạy với Java 21 trong môi trường kiểm thử tạm. Đầu ra **8 dòng** được ghi lại đúng thứ tự, không dựa vào ví dụ ước đoán.
+This program was compiled and executed on Java 21 in a temporary test environment. All **8 lines** of output were recorded verbatim in order, not estimated.
 
-### 10.3. Đối chiếu từng dòng với docs
+### 10.3. Mapping Each Line Back to Docs
 
-1. `snapshot-unit-price=300`: map nguồn đổi sang 900 nhưng API giữ snapshot tại thời điểm dựng.
+1. `snapshot-unit-price=300`: mutating the source map to 900 left the construction-time snapshot untouched.
 2. `quoted-total=600`: price 300 × quantity 2.
-3. `zero-price-present=true`: SKU `B-2` tồn tại với giá 0.
-4. `missing-sku=true`: `X-9` không có; `OptionalInt.isEmpty()` là true.
-5. `catalog-size=2`: hai SKU ban đầu.
-6. `unknown-sku-rejected=true`: SKU không tồn tại khiến quote từ chối bằng IllegalArgumentException.
-7. `negative-quantity-rejected=true`: số lượng âm không hợp lệ.
-8. `overflow-rejected=true`: multiplication vượt int range, bị `Math.multiplyExact` phát hiện.
+3. `zero-price-present=true`: SKU `B-2` exists with price 0.
+4. `missing-sku=true`: `X-9` does not exist; `OptionalInt.isEmpty()` is true.
+5. `catalog-size=2`: the two initial SKUs.
+6. `unknown-sku-rejected=true`: unknown SKU causes `quoteTotal` to reject with `IllegalArgumentException`.
+7. `negative-quantity-rejected=true`: negative quantity is rejected.
+8. `overflow-rejected=true`: multiplication exceeding `int` range is caught by `Math.multiplyExact`.
 
-**Bài học:** Mô tả `@param`/`@return`/`@throws` phải khớp behavior **đã được test**, không được viết hứa hẹn rộng hơn code. Nếu đổi implementation, review docs cùng thay đổi API.
+**Lesson:** `@param`/`@return`/`@throws` descriptions must match **tested** behavior and never promise more than the code delivers. When implementations change, review docs in the same change.
 
-## 11. Tạo stylesheet đơn giản và đồng nhất
+## 11. Creating a Simple, Consistent Stylesheet
 
-Tạo file `styles/api.css`:
+Create `styles/api.css`:
 
 ~~~css
 :root { --api-accent: #14647d; }
@@ -516,30 +516,30 @@ a:focus-visible {
 }
 ~~~
 
-Mục tiêu không phải thiết kế lại Javadoc từ đầu mà **giữ cùng kiểu chữ, mức nhấn và chỉ báo keyboard focus** trên toàn bộ trang được tạo. CSS này đã được thử ở bản Javadoc 21 với `--add-stylesheet` và kiểm file output được liên kết.
+The goal is not to redesign Javadoc from scratch, but to **keep typography, link emphasis, and keyboard focus indicators consistent** across every generated page. This CSS was tested on Javadoc 21 with `--add-stylesheet`, verifying that the generated HTML links it properly.
 
-### 11.1. Vì sao dùng `--add-stylesheet`?
+### 11.1. Why Use `--add-stylesheet`?
 
-- Standard doclet có **stylesheet mặc định** phục vụ cấu trúc docs, navigation, bảng, dark/light behavior tùy version.
-- `--add-stylesheet` **bổ sung** CSS sau stylesheet mặc định; bạn có thể override có chọn lọc.
-- `--main-stylesheet` (hoặc alias được tool hỗ trợ) **thay thế** main stylesheet, đòi tự đảm trách nhiều rule hơn; không cần thiết cho mục tiêu đổi vài quy ước nhỏ.
-- CSS bổ sung có thể áp cho tất cả class/package pages trong một lần Javadoc generation.
+- The standard doclet includes a **default stylesheet** handling layout, navigation, tables, and light/dark themes depending on version.
+- `--add-stylesheet` **appends** CSS after the default stylesheet, allowing selective overrides.
+- `--main-stylesheet` (or supported aliases) **replaces** the main stylesheet, forcing you to maintain far more rules; that is unnecessary for modest styling adjustments.
+- An additive stylesheet applies across all class and package pages in one Javadoc run.
 
-**Chọn phương pháp có rủi ro thấp:** Dùng CSS mặc định làm nền, chỉ custom một tập nhỏ selectors/CSS variables. Khi nâng JDK, kiểm lại output vì DOM/CSS structure của standard doclet có thể thay đổi.
+**Take the low-risk path:** Keep default CSS as the foundation and override only a small set of selectors or CSS variables. When upgrading JDKs, re-check output because the standard doclet's DOM/CSS structure can evolve.
 
-### 11.2. Accessibility không phải “màu đẹp”
+### 11.2. Accessibility Is Not Just "Pretty Colors"
 
-Giữ độ tương phản chữ/nền đủ đọc; thể hiện keyboard focus rõ; không dùng màu làm **phương tiện duy nhất** để truyền trạng thái; không xóa outline focus chỉ để tối giản. Kiểm responsive layout trên viewport nhỏ và zoom cao bằng browser/visual QA phù hợp.
+Maintain sufficient foreground/background contrast, keep keyboard focus clearly visible, never rely on color as the **sole indicator** of state, and never strip focus outlines just to look minimal. Inspect responsive layouts on small viewports and high zoom levels with appropriate browser/visual QA.
 
-Javadoc default được xây dựng có hỗ trợ accessibility; thay toàn bộ CSS một cách vội vàng có thể làm mất các tiêu chuẩn đó. API docs thường được tra cứu nhiều năm, vì vậy bảo trì, khả năng tìm kiếm và tương phản quan trọng hơn một theme phức tạp.
+Default Javadoc is engineered with accessibility support; wholesale CSS replacement risks breaking those safeguards. API docs remain in reference for years, so maintainability, searchability, and contrast outweigh ornate themes.
 
-### 11.3. Không ghi CSS trực tiếp vào doc comment
+### 11.3. Never Inline CSS Directly Inside Doc Comments
 
-Đừng lặp `<style>...</style>` ở mỗi Javadoc comment. Thống nhất tại **stylesheet duy nhất** giúp đổi thiết kế có kiểm soát và tránh style conflict giữa các trang. Khi có multiple modules, dùng cùng CSS/style design system nhưng kiểm từng output site.
+Do not repeat `<style>...</style>` blocks across Javadoc comments. Centralizing in a **single stylesheet** ensures controlled visual updates and prevents style clashes across pages. Across multi-module builds, share the same CSS/design system while checking each generated site.
 
-## 12. Build HTML Javadoc: câu lệnh đã kiểm
+## 12. Building HTML Javadoc: The Verified Command
 
-Giả sử project đứng tại cấu trúc ở phần 8, dùng POSIX shell:
+Assuming the project layout from Section 8 on a POSIX shell:
 
 ~~~bash
 mkdir -p build/docs
@@ -555,28 +555,28 @@ javadoc -quiet -Werror -Xdoclint:all \
   -subpackages dev.sample.catalog
 ~~~
 
-**Đây là command đã kiểm thành công trên OpenJDK 21** với source và CSS ở bài. Trên Windows PowerShell, dùng lệnh **một dòng** hoặc cú pháp nối dòng của PowerShell; trên CMD, nếu `-tag` có khoảng trắng ở title, dùng double quotes thay cho single quotes.
+**This exact command succeeded on OpenJDK 21** with the lesson's sources and CSS. On Windows PowerShell, place it on **one line** or use PowerShell line continuation; in CMD, if `-tag` contains spaces in the title, use double quotes instead of single quotes.
 
-### 12.1. Ý nghĩa từng option
+### 12.1. Role of Each Option
 
-| Option | Vai trò | Điểm cần nhớ |
+| Option | Role | Key Reminder |
 | --- | --- | --- |
-| `-d build/docs` | Output directory | Không ghi đè source; publish site từ thư mục này |
-| `-sourcepath src` | Root tìm source packages | Phải khớp layout thật |
-| `-subpackages dev.sample.catalog` | Chọn package và packages con | Không kéo package demo vào public API |
-| `-encoding UTF-8` | Encoding đọc Java source | Giữ Unicode tiếng Việt đúng |
-| `-docencoding UTF-8` | Encoding của HTML output | Tránh lỗi ký tự trong site |
-| `-Xdoclint:all` | Bật kiểm tra doc comment nghiêm ngặt | HTML/references/missing tags và các nhóm được hỗ trợ |
-| `-Werror` | Xem warnings như build failure | Chặn xuất bản docs có warnings |
-| `-quiet` | Giảm thông báo trạng thái | Không có nghĩa tắt errors |
-| `--no-platform-links` | Tắt liên kết tự động tới platform docs | Hữu ích khi build offline; cân nhắc nếu muốn link JDK APIs |
-| `-notimestamp` | Bỏ timestamp ẩn do doclet tạo | Giảm khác biệt output không liên quan giữa các builds |
-| `--add-stylesheet styles/api.css` | Thêm CSS vào output | Giữ stylesheet mặc định |
-| `-tag 'apiNote:a:API Note:'` | Đăng ký custom block tag | Không thiếu dòng này khi source dùng `@apiNote` |
+| `-d build/docs` | Output directory | Do not overwrite sources; publish from here |
+| `-sourcepath src` | Root directory to locate source packages | Must match real directory layout |
+| `-subpackages dev.sample.catalog` | Selects package and subpackages | Excludes demo packages from public API |
+| `-encoding UTF-8` | Source file reading encoding | Preserves Vietnamese/Unicode characters |
+| `-docencoding UTF-8` | Generated HTML encoding | Prevents broken characters in site output |
+| `-Xdoclint:all` | Enables strict doc comment checks | Validates HTML, references, missing tags, and supported groups |
+| `-Werror` | Treats warnings as build failures | Blocks publishing docs with warnings |
+| `-quiet` | Reduces status chatter | Does not suppress errors |
+| `--no-platform-links` | Disables auto-linking to platform docs | Handy offline; omit if you want links to JDK APIs |
+| `-notimestamp` | Removes hidden generation timestamps | Reduces noisy diffs across builds |
+| `--add-stylesheet styles/api.css` | Appends CSS to output | Keeps default stylesheet intact |
+| `-tag 'apiNote:a:API Note:'` | Registers custom block tag | Required when source uses `@apiNote` |
 
-DocLint **không** xác minh một SKU có thật, ngoại lệ có đúng business policy, ví dụ có chạy thực hay không hoặc external URL luôn sống. Kết hợp Javadoc build với unit/integration tests.
+DocLint does **not** verify whether a SKU exists, whether exceptions match business policy, whether examples compile/run, or whether external URLs stay live. Combine Javadoc generation with unit and integration tests.
 
-### 12.2. Cách viết PowerShell một dòng
+### 12.2. Writing It as a Single Line in PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/docs | Out-Null
@@ -584,11 +584,11 @@ javadoc -quiet -Werror -Xdoclint:all -encoding UTF-8 -docencoding UTF-8 -d build
 if ($LASTEXITCODE -ne 0) { throw 'Javadoc failed' }
 ~~~
 
-**Khác shell:** dấu `\` nối dòng của Bash không có cùng ý nghĩa trong PowerShell. Việc gọi lệnh Java qua PowerShell cũng cần kiểm `$LASTEXITCODE`, không chỉ dựa vào việc có stdout text.
+**Shell differences:** Bash `\` continuation does not mean line continuation in PowerShell. Calling Java CLI tools from PowerShell should also check `$LASTEXITCODE` rather than relying solely on stdout text.
 
-## 13. Kết quả kiểm thử HTML Javadoc thật
+## 13. Verified HTML Javadoc Build Results
 
-Lệnh strict Javadoc ở trên đã tạo những file sau:
+The strict Javadoc command above generated these files:
 
 ~~~text
 build/docs/index.html
@@ -597,26 +597,26 @@ build/docs/dev/sample/catalog/PriceCatalog.html
 build/docs/dev/sample/catalog/package-summary.html
 ~~~
 
-Kiểm trực tiếp trên output HTML:
+Direct checks on generated HTML output:
 
-| Điều kiểm | Kết quả đã quan sát |
+| Check | Observed Result |
 | --- | --- |
-| `index.html` tồn tại và không rỗng | PASS |
-| `PriceCatalog.html` tồn tại và không rỗng | PASS |
-| `package-summary.html` tồn tại và không rỗng | PASS |
-| `api.css` được copy vào output | PASS |
-| Summary class có text “Stores unit prices and creates deterministic quotes.” | PASS |
-| Summary lookup method có text “Finds the unit price for a SKU.” | PASS |
-| Summary quotation method có text “Computes the line total for a SKU and quantity.” | PASS |
-| Summary count method có text “Returns the number of products in this catalog.” | PASS |
-| Package summary có text “Provides immutable catalog prices and checked quotations.” | PASS |
-| Trang class có tham chiếu `api.css` | PASS |
-| HTML có heading từ custom `@apiNote` đã đăng ký | PASS |
-| `-Xdoclint:all` cùng `-Werror` | PASS |
+| `index.html` exists and is non-empty | PASS |
+| `PriceCatalog.html` exists and is non-empty | PASS |
+| `package-summary.html` exists and is non-empty | PASS |
+| `api.css` copied into output | PASS |
+| Class summary contains "Stores unit prices and creates deterministic quotes." | PASS |
+| Lookup method summary contains "Finds the unit price for a SKU." | PASS |
+| Quote method summary contains "Computes the line total for a SKU and quantity." | PASS |
+| Count method summary contains "Returns the number of products in this catalog." | PASS |
+| Package summary contains "Provides immutable catalog prices and checked quotations." | PASS |
+| Class page references `api.css` | PASS |
+| HTML renders heading from registered custom `@apiNote` | PASS |
+| `-Xdoclint:all` with `-Werror` | PASS |
 
-Phạm vi kiểm thử: các file và text/links trong HTML output đã sinh, không phải một cuộc kiểm nghiệm thủ công trên mọi trình duyệt/thiết bị. Khi deploy tài liệu thật, cần thêm **browser QA** về accessibility, responsive layout, broken links và cảm nhận người dùng.
+Verification scope: generated files, text, and CSS links checked programmatically, not a manual audit across every browser and device. When publishing real docs, perform **browser QA** for accessibility, responsive layout, broken links, and usability.
 
-### 13.1. Tự kiểm bằng shell
+### 13.1. Self-Verification via Shell
 
 ~~~bash
 test -s build/docs/index.html
@@ -630,13 +630,13 @@ grep -F "api.css" \
   build/docs/dev/sample/catalog/PriceCatalog.html
 ~~~
 
-Đây là các lệnh **POSIX shell**; nếu dùng PowerShell, `Test-Path` và `Select-String` là các công cụ tương đương về ý định. Dùng `-F` khi tìm nguyên text để tránh regex metacharacters làm thay đổi kết quả.
+These are **POSIX shell** commands; in PowerShell, `Test-Path` and `Select-String` serve the same purpose. Pass `-F` when searching literal text so regex metacharacters do not alter matches.
 
-**Đừng chỉ grep string rồi khẳng định visual style đẹp:** kiểm CSS đã được link, trình duyệt thực render ra sao và keyboard navigation còn dùng được hay không.
+**Never equate string matching with visual verification:** confirm the CSS actually loads, check browser rendering, and verify keyboard navigation works.
 
-## 14. Biên dịch target Java 10 khác với phiên bản công cụ Javadoc
+## 14. Java 10 Compile Target Differs from Javadoc Tool Version
 
-Một source dùng `{@summary}` trong doc comment có thể được kiểm với Javadoc tool hiện đại, trong khi bytecode Java được compiler nhắm Java 10:
+Source using `{@summary}` in doc comments can be processed by a modern Javadoc tool while bytecode still targets Java 10:
 
 ~~~bash
 mkdir -p build/classes10
@@ -648,247 +648,247 @@ javac --release 10 -encoding UTF-8 -d build/classes10 \
 javap -verbose -classpath build/classes10 dev.sample.catalog.PriceCatalog
 ~~~
 
-Trong test với compiler OpenJDK 21, class header của `PriceCatalog` cho:
+In tests with the OpenJDK 21 compiler, `PriceCatalog`'s class-file header reported:
 
 ~~~text
 minor version: 0
 major version: 54
 ~~~
 
-`54` là class-file major cho Java 10. Điều này chứng minh **code có thể được biên dịch tới target Java 10** bằng compiler đã thử, không chứng minh production nên chạy Java 10 hoặc mọi compiler tương lai sẽ còn hỗ trợ `--release 10`.
+`54` is the class-file major version for Java 10. This demonstrates **the code can compile targeting Java 10** on the tested compiler — not that production should run Java 10 or that every future compiler will continue supporting `--release 10`.
 
-Khi compile bằng `--release 17` trên cùng nguồn, `javap` cho **major version 61**. Javadoc tool tự nó có **tool version**, không phải class-file major; đừng suy rằng `javadoc 21` luôn tạo Java21 bytecode hoặc `{@summary}` chỉ hoạt động khi biên dịch bytecode major54.
+Compiling the same source with `--release 17` makes `javap` print **major version 61**. The Javadoc tool has its own **tool version**, independent of class-file major versions; do not assume `javadoc 21` always implies Java 21 bytecode or that `{@summary}` only works when emitting major version 54.
 
-### 14.1. Javadoc comment và Java language level
+### 14.1. Javadoc Comments and Java Language Level
 
-`/** ... */` là dạng comment đã có từ lâu; `{@summary}` được **standard doclet JDK10+ diễn giải**. Nếu Java compiler chỉ biên dịch code, nội dung tag không trở thành Java statement runtime. Nhưng muốn HTML có summary đúng, hãy build bằng Javadoc/doclet có hỗ trợ tag ấy.
+`/** ... */` comments are long-standing syntax; `{@summary}` is interpreted by **JDK 10+ standard doclets**. When `javac` compiles code, doc comment tags do not become runtime Java statements. To generate HTML with proper summaries, run a Javadoc/doclet version that supports the tag.
 
-**Không** dùng options hoặc custom doclets từ JDK 8 đã bị thay thế để sinh Javadoc cho dự án hiện đại chỉ vì nội dung học nằm trong Java 10.
+**Do not** dig up legacy JDK 8 options or custom doclets for modern projects merely because this topic originated in Java 10.
 
-## 15. Chiến lược styling nhất quán ở quy mô thư viện
+## 15. Library-Scale Consistent Styling Strategy
 
-Giả sử một thư viện có nhiều packages. Hãy chuẩn hóa:
+Suppose a library spans multiple packages. Standardize:
 
-1. Quy tắc summary của class/package/method và ngôn ngữ nhất quán.
-2. Cách gọi tên entities: SKU, quantity, unit price, optional value.
-3. Thứ tự block tags: `@param` theo thứ tự signature, rồi `@return`, `@throws`, `@see`, `@since` theo convention được đội nhóm thống nhất.
-4. Mức độ chi tiết của null policy, default behavior, empty result và exceptions.
-5. Quy tắc link: loại nào dùng `{@link}`, loại nào dùng external URL có kiểm.
-6. Một file CSS được áp trong mọi docs build.
-7. Các chỉ tiêu accessibility và browser QA.
-8. Một command/build plugin configuration thống nhất Javadoc/doclint/warnings.
-9. Tên/version của thư viện trong `@since`, không tự nhầm với Java SE version.
-10. Quy trình review và publish docs cùng code release.
+1. Summary grammar and consistent language across classes, packages, and methods.
+2. Canonical entity terms: SKU, quantity, unit price, optional value.
+3. Block tag order: `@param` matching signature order, followed by `@return`, `@throws`, `@see`, `@since` per team convention.
+4. Level of detail for null policies, defaults, empty results, and exception conditions.
+5. Link conventions: when to use `{@link}` vs. verified external URLs.
+6. A single shared CSS file applied across all doc builds.
+7. Accessibility criteria and browser QA checks.
+8. One unified command/build plugin setup for Javadoc, DocLint, and `-Werror`.
+9. Library name/version in `@since`, never confusing it with the Java SE version.
+10. Reviewing and publishing documentation alongside code releases.
 
-### 15.1. Không copy CSS từ trang HTML output rồi sửa tùy tiện
+### 15.1. Do Not Copy Output HTML CSS and Edit It Arbitrarily
 
-Standard doclet có thể thay cấu trúc HTML/CSS giữa các JDK releases. Nếu sao chép `stylesheet.css` của một JDK và thay nó hoàn toàn ở JDK khác, UI có thể mất navigation/khả năng responsive. Dùng `--add-stylesheet` và override ít selectors/CSS variables là hướng duy trì dễ hơn.
+The standard doclet can change its HTML/CSS structure between JDK releases. Copying one JDK's `stylesheet.css` and replacing it wholesale on another JDK can break navigation or responsiveness. Using `--add-stylesheet` with targeted selectors and CSS variables is far easier to maintain.
 
-### 15.2. Cross-package links
+### 15.2. Cross-Package Links
 
-Khi cùng build nhiều packages, Javadoc có thể tạo liên kết giữa các types mà nó biết. Nếu một dependency không được đưa vào Javadoc set, hãy dùng cấu hình `-link` hoặc `-linkoffline` tương ứng với docs version cần tham chiếu, và kiểm links khi xuất bản.
+When building multiple packages together, Javadoc automatically creates links between known types. If a dependency lies outside the Javadoc run, configure `-link` or `-linkoffline` pointing to the matching API docs version and check links on publish.
 
-### 15.3. API docs và internationalization
+### 15.3. API Docs and Internationalization
 
-Với docs viết tiếng Việt, dùng source/output encoding UTF-8; tránh tách dấu tiếng Việt trong mọi bước copy/build; kiểm nội dung hiển thị trên browser. Summary nên viết đúng một ngôn ngữ/chính tả chuẩn. Không trộn tên kỹ thuật khác nhau cho cùng một concept nếu có glossary thống nhất.
+When writing docs in Vietnamese (or any non-ASCII language), configure UTF-8 for both source and output, avoid accent-decomposition issues during copy/build steps, and inspect rendered characters in a browser. Write summaries in one consistent language and spelling convention, and avoid mixing different technical terms for the same concept when a glossary exists.
 
-## 16. Những lỗi thường gặp khi dùng `{@summary}`
+## 16. Common Mistakes When Using `{@summary}`
 
-| Lỗi | Hậu quả | Sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết `@summary text` | Không phải inline tag chuẩn để định summary | Viết `{@summary text}` |
-| Đặt `{@summary}` sau đoạn mô tả dài | Không được dùng theo ý nghĩa special summary | Đưa nó vào đầu main description |
-| Nhồi 5 câu vào summary | Bảng tóm tắt khó scan | Một câu đủ ý, chi tiết ở dưới |
-| Summary ghi sai behavior | Người dùng dựa vào lời hứa sai | Đồng bộ docs với tests/implementation |
-| Copy cùng summary cho mọi method | Không phân biệt API methods | Mỗi method nói chức năng riêng |
-| Viết summary như tên method | Thiếu ngữ nghĩa | Động từ + đối tượng + điều kiện chính |
-| Dùng viết tắt nhiều dấu chấm rồi phụ thuộc heuristic | Summary có thể bị cắt sai | Dùng explicit `{@summary}` |
-| Bỏ block tags cần thiết | Hợp đồng khó hiểu, DocLint có thể cảnh báo | Bổ sung `@param`/`@return`/`@throws` |
-| Lặp lại cùng contract hai lần mâu thuẫn | Summary và detailed docs trái nhau | Chọn một wording thống nhất |
+| Writing `@summary text` | Not a valid inline tag for defining the summary | Write `{@summary text}` |
+| Placing `{@summary}` after long text | Not recognized as the special summary | Move it to the start of the main description |
+| Cramming 5 sentences into the summary | Summary table becomes hard to scan | Write one clear sentence; keep details below |
+| Summary contradicts behavior | Callers rely on false promises | Keep docs synced with tests/code |
+| Copy-pasting the same summary everywhere | Fails to distinguish API members | State each method's specific behavior |
+| Echoing the method name verbatim | Adds no semantic value | Use verb + object + key condition |
+| Relying on heuristics with dotted abbreviations | Summary may split mid-sentence | Use explicit `{@summary}` |
+| Omitting required block tags | Unclear contracts; DocLint warnings | Add `@param`/`@return`/`@throws` |
+| Repeating conflicting rules in two places | Summary and body disagree | Align on one unified wording |
 
-### 16.1. Khi không cần `{@summary}`
+### 16.1. When `{@summary}` Is Optional
 
-Nếu câu mở đầu đã là một câu ngắn, chuẩn và Javadoc tạo summary đúng, việc dùng tag **không bắt buộc**. Tuy nhiên với một dự án muốn chính sách nhất quán, chọn “luôn explicit summary” cũng là convention hợp lệ. Quan trọng là tác động lên **generated summary** được kiểm.
+If the opening sentence is already a clean, short sentence that Javadoc extracts properly, using `{@summary}` is **not mandatory**. Still, adopting "explicit summaries everywhere" as a team rule is perfectly valid. What matters is verifying the **generated summary**.
 
-## 17. Những lỗi thường gặp về style và custom tags
+## 17. Common Mistakes with Styling and Custom Tags
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `error: unknown tag: apiNote` | Dùng custom `@apiNote` nhưng thiếu `-tag` | Đăng ký custom tag hoặc dùng HTML note |
-| CSS không thấy trên trang | Sai path của stylesheet, build chưa copy hoặc browser cache | Kiểm `--add-stylesheet`, file output, link href |
-| Header/navigation bị biến dạng | Override CSS mặc định quá rộng | Dùng CSS bổ sung với phạm vi hẹp |
-| Trang mobile khó xem | CSS dùng fixed widths/overflow | Kiểm viewport và responsive behavior |
-| Không thấy keyboard focus | CSS xóa outline | Dùng `:focus-visible` có contrast |
-| Gõ `-Xdoclint:all` nhưng CI vẫn pass khi warning | Thiếu `-Werror` hoặc flags không vào task thật | Kiểm exit code/build logs |
-| Broken link `{@link #method}` | Sai method signature/target không hiện diện | Sửa link và chạy DocLint |
-| `@since` ghi phiên bản Java thay cho project | Hiểu sai contract versioning | Dùng release thực của thư viện |
-| Đường docs output cũ còn file | Không clean target trước build | Clean riêng output docs khi được phép |
-| Link ra Internet lỗi khi build offline | Dùng platform/external links cần network | Dùng `--no-platform-links` hoặc linkoffline có đúng dữ liệu |
-| Doc comments render code sai | HTML metacharacters chưa escape | Dùng `{@code}` hoặc `{@literal}` |
-| Build với Javadoc đời khác | Tool versions khác defaults/HTML | Pin JDK build version và test CI |
+| `error: unknown tag: apiNote` | Using custom `@apiNote` without `-tag` | Register custom tag or use standard HTML note |
+| CSS missing on generated pages | Wrong stylesheet path, uncopied asset, or cache | Check `--add-stylesheet`, output dir, and `<link>` href |
+| Broken header/navigation layout | Overly broad CSS override | Scope additive CSS narrowly |
+| Poor mobile readability | Fixed widths/overflow in custom CSS | Test viewport and responsive behavior |
+| Invisible keyboard focus | CSS strips outline | Add high-contrast `:focus-visible` rule |
+| Passing `-Xdoclint:all` yet CI passes with warnings | Missing `-Werror` or options didn't reach task | Inspect exit codes and build logs |
+| Broken `{@link #method}` | Wrong method signature or missing target | Fix reference and run DocLint |
+| `@since` shows Java version instead of library version | Version contract mix-up | Use the library's own release version |
+| Stale files left in docs directory | Output directory not cleaned before rebuild | Clean the docs output dir safely |
+| Offline build fails on external platform links | Auto-linking requires network | Pass `--no-platform-links` or local `linkoffline` |
+| Broken code formatting in doc comments | Unescaped HTML metacharacters | Use `{@code}` or `{@literal}` |
+| Different HTML across JDKs | Tool version changed defaults/markup | Pin JDK build version and test in CI |
 
-**Quan sát kiểm thử cụ thể:** Bản thử ban đầu dùng `@apiNote` nhưng chưa khai báo `-tag` **bị DocLint/Javadoc từ chối**. Bổ sung `-tag 'apiNote:a:API Note:'` làm strict build thành công, HTML có heading API Note. Không bỏ qua warnings bằng cách tắt toàn bộ DocLint nếu căn nguyên là custom tag chưa đăng ký.
+**Specific test observation:** Our initial build using `@apiNote` without `-tag` was **rejected by DocLint/Javadoc**. Adding `-tag 'apiNote:a:API Note:'` made the strict build succeed and rendered the API Note heading in HTML. Never silence warnings by disabling DocLint globally when the real fix is registering a custom tag.
 
-## 18. Kiểm tra tính đúng của documentation bằng test cases
+## 18. Verifying Documentation Correctness with Test Cases
 
-### 18.1. Test summary và HTML
+### 18.1. Summary and HTML Checks
 
-Báo QA PASS nếu:
+Mark QA PASS if:
 
-- Class, constructor, public methods và package có summary/description phù hợp.
-- `{@summary}` được đặt đúng ở đầu và text xuất hiện trong generated output.
-- Không có thiếu @param hoặc @return theo conventions.
-- `{@link}` targets cần thiết resolve được.
-- CSS được copy vào docs, link của file HTML trỏ đúng path.
-- DocLint/Werror không còn lỗi/warnings.
+- Class, constructor, public methods, and package all have clear summaries/descriptions.
+- `{@summary}` sits at the start and its exact text appears in generated HTML.
+- No missing `@param` or `@return` per conventions.
+- Necessary `{@link}` targets resolve cleanly.
+- CSS is copied into docs and HTML files link to the right path.
+- DocLint with `-Werror` passes with zero errors or warnings.
 
-### 18.2. Test API runtime behavior
+### 18.2. API Runtime Behavior Checks
 
-Báo QA PASS nếu:
+Mark QA PASS if:
 
-- Map nguồn thay đổi sau khi dựng catalog không đổi snapshot.
-- SKU có giá 0 được phân biệt với SKU không tồn tại.
-- Quote hợp lệ trả đúng total.
-- Quantity âm và SKU không tồn tại được từ chối theo documented contract.
-- Overflow được phát hiện, không âm thầm wrap.
-- Source compile đúng target release.
-- Tests chạy trên runtime target thực nếu yêu cầu deploy compatibility.
+- Mutating the source map after construction leaves the snapshot intact.
+- A SKU priced at 0 is distinguished from a nonexistent SKU.
+- Valid quotes return the exact total.
+- Negative quantities and unknown SKUs are rejected per the documented contract.
+- Integer overflow is caught rather than silently wrapping.
+- Sources compile against the declared target release.
+- Tests execute on the real target runtime if deployment compatibility is required.
 
-### 18.3. Test trải nghiệm
+### 18.3. User Experience Checks
 
-Sau khi build, mở `build/docs/index.html` trong trình duyệt phù hợp hoặc trên một doc site tạm và kiểm:
+After building, open `build/docs/index.html` in a browser or temporary preview site and check:
 
-- Navigation và search có dùng được không?
-- Link package ↔ class ↔ methods có dẫn tới mục đúng?
-- Bảng summary có quét đọc dễ không?
-- Nội dung khác màu/trạng thái có đủ contrast?
-- Di chuyển bằng Tab có thấy focus?
-- Zoom 200%/màn hình nhỏ có bị cắt, tràn?
-- CSS/additional assets có bị CORS/CSP/server path ảnh hưởng không?
-- Có thông tin nội bộ/secrets bị đưa vào Javadoc không?
+- Do navigation and search work?
+- Do package ↔ class ↔ method links jump to the right anchors?
+- Are summary tables easy to scan?
+- Do colored elements/states maintain sufficient contrast?
+- Does Tab navigation highlight focus clearly?
+- Does 200% zoom or a narrow screen stay readable without clipping/overflow?
+- Are CSS/assets blocked by CORS, CSP, or server path issues?
+- Did any internal secrets or non-public info leak into Javadoc?
 
-**Lưu ý:** Trong bài đã kiểm **tạo file + text + CSS link** bằng công cụ, **không tuyên bố** đã chạy full browser accessibility audit. Checklist browser là bước bắt buộc khi publish tài liệu thực tế.
+**Note:** This lab programmatically checked **generated files + text + CSS links**, and does **not claim** to have run a full browser accessibility audit. Browser checks are mandatory before publishing real docs.
 
-## 19. CI/CD: đưa Javadoc thành một bước build có kiểm soát
+## 19. CI/CD: Making Javadoc a Controlled Build Step
 
-Một pipeline tốt nên thực hiện:
+A solid pipeline should:
 
-1. Chọn **JDK build/version còn được hỗ trợ** và cố định theo policy.
-2. Checkout source tại đúng commit.
-3. Chạy compile tests trên target release.
-4. Chạy `javadoc -Xdoclint:all -Werror` với CSS và custom tags config thống nhất.
-5. Kiểm output HTML quan trọng bằng file checks và summary checks.
-6. Chạy link checker và visual/a11y checks khi cần.
-7. Chỉ publish docs khi các bước QA qua hết.
-8. Gắn docs artifact với application/library release và commit.
-9. Có retention/rollback version cũ khi site docs thay đổi.
-10. Không publish internal APIs hoặc secrets chỉ vì `javadoc` nhìn thấy chúng.
+1. Pin a **supported JDK build/version** per policy.
+2. Check out sources at the exact commit.
+3. Run compile and runtime tests against the target release.
+4. Run `javadoc -Xdoclint:all -Werror` with standardized CSS and custom tag flags.
+5. Verify critical HTML outputs with file and summary checks.
+6. Run link checks and visual/accessibility checks where appropriate.
+7. Publish docs only after every QA check passes.
+8. Tie docs artifacts to the application/library release and commit.
+9. Retain/allow rollback of previous doc versions when updating sites.
+10. Avoid exposing internal APIs or secrets merely because `javadoc` can see them.
 
-### 19.1. Maven và Gradle
+### 19.1. Maven and Gradle
 
-Maven Javadoc Plugin và Gradle Javadoc tasks có thể tích hợp sinh tài liệu vào build; nhưng **đừng cho rằng options của lệnh CLI tự động chuyển nguyên xi thành một property trong mọi plugin version**. Cần cấu hình theo tài liệu plugin/Gradle version thực và kiểm lệnh Javadoc cuối cùng trong build logs.
+The Maven Javadoc Plugin and Gradle `javadoc` task can automate docs in your build, yet **never assume CLI flags map verbatim to identically named plugin properties across all plugin versions**. Check the docs for your exact plugin/Gradle version and inspect the actual `javadoc` command in build logs.
 
-Với multi-module project, kiểm output được sinh cho đúng modules/public packages và dùng stylesheet **cùng phiên bản**. Trong IDE, JDK chạy IDE có thể khác JDK mà build tool chọn cho Javadoc task; khi output khác giữa máy và CI, hãy kiểm JDK/Javadoc toolchain trước.
+In multi-module builds, verify outputs cover the intended modules/public packages and apply the **same stylesheet version**. In an IDE, the JDK running the IDE may differ from the build toolchain JDK; when local and CI outputs diverge, inspect the JDK/Javadoc toolchain first.
 
 ### 19.2. Reproducibility
 
-`-notimestamp` giúp giảm một nguồn thay đổi không có ý nghĩa, nhưng **không** đảm bảo hai JDK khác version tạo HTML giống hệt: layout/default CSS, index scripts, signatures và doclet implementation có thể thay đổi. Khi cần reproducibility nghiêm ngặt, pin JDK/tool versions và kiểm artifacts, không chỉ pin CSS file.
+`-notimestamp` removes one source of spurious diffs, but does **not** make two different JDK versions emit byte-identical HTML: layout, default CSS, index scripts, signatures, and doclet internals evolve across releases. When strict reproducibility is required, pin JDK/tool versions and verify artifacts rather than only pinning the CSS file.
 
-## 20. Bài tập thực hành có đáp án
+## 20. Hands-on Exercises with Answers
 
-**Bài 1.** Java 10 giới thiệu thẻ gì để kiểm soát API summary? — **`{@summary ...}`**.
+**Exercise 1.** Which tag did Java 10 introduce to explicitly control an API summary? — **`{@summary ...}`**.
 
-**Bài 2.** Khi nào tag `{@summary}` được dùng làm summary? — Khi đặt **ở đầu main description** theo standard doclet specification.
+**Exercise 2.** When is `{@summary}` used as the summary? — When placed **at the start of the main description** per the standard doclet specification.
 
-**Bài 3.** `@summary Text` có phải cú pháp thay thế? — **Không**; cần inline tag với braces.
+**Exercise 3.** Is `@summary Text` an equivalent alternative? — **No**; it must be the inline tag inside braces.
 
-**Bài 4.** Có nhất thiết mọi comment phải dùng `{@summary}` không? — **Không**; nhưng dùng như một convention thống nhất là lựa chọn hợp lệ.
+**Exercise 4.** Is `{@summary}` mandatory on every doc comment? — **No**; however, adopting it uniformly as a project convention is completely valid.
 
-**Bài 5.** Constructor nên có `@return`? — **Không**; constructor không trả return value theo method contract.
+**Exercise 5.** Should a constructor have `@return`? — **No**; constructors do not return values in method contracts.
 
-**Bài 6.** Method có tham số `sku` cần `@param` tên gì? — **`@param sku`**, khớp signature.
+**Exercise 6.** A method has parameter `sku` — what `@param` name is required? — **`@param sku`**, matching the signature.
 
-**Bài 7.** Nếu method ném IllegalArgumentException, phần docs nên ghi gì? — Điều kiện kích hoạt (SKU unknown, quantity âm, v.v.), không chỉ tên exception.
+**Exercise 7.** If a method throws `IllegalArgumentException`, what should the docs state? — The triggering conditions (unknown SKU, negative quantity, etc.), not merely the exception name.
 
-**Bài 8.** `{@code ...}` khác `{@link ...}`? — Một tag định dạng code, tag kia tạo link API.
+**Exercise 8.** How does `{@code ...}` differ from `{@link ...}`? — One formats inline code; the other creates an API hyperlink.
 
-**Bài 9.** Tài liệu package đặt ở đâu? — **`package-info.java`** trong package source folder.
+**Exercise 9.** Where do package docs belong? — **`package-info.java`** inside the package's source folder.
 
-**Bài 10.** Vì sao không dựa vào `package.html` cho dự án mới? — Dạng đó chủ yếu còn được hỗ trợ vì historical compatibility; `package-info.java` được khuyến nghị.
+**Exercise 10.** Why avoid `package.html` for new projects? — It remains mostly for historical compatibility; `package-info.java` is recommended.
 
-**Bài 11.** Muốn thay màu/kiểu chữ nhẹ mà giữ Javadoc CSS mặc định dùng option nào? — **`--add-stylesheet`**.
+**Exercise 11.** Which option tweaks typography/colors lightly while keeping Javadoc's default CSS? — **`--add-stylesheet`**.
 
-**Bài 12.** `--main-stylesheet` khác gì? — Nó **thay thế** default main stylesheet, cần bảo trì nhiều rule hơn.
+**Exercise 12.** How is `--main-stylesheet` different? — It **replaces** the default main stylesheet, requiring you to maintain many more rules.
 
-**Bài 13.** Vì sao nên giữ `:focus-visible`? — Hiển thị vị trí keyboard focus, cải thiện accessibility.
+**Exercise 13.** Why preserve `:focus-visible`? — It shows keyboard focus clearly, improving accessibility.
 
-**Bài 14.** `-Xdoclint:all` và `-Werror` khác gì? — Một bật các nhóm kiểm tài liệu; một biến warnings thành build failures.
+**Exercise 14.** How do `-Xdoclint:all` and `-Werror` differ? — One enables all doc-comment lint categories; the other turns warnings into build failures.
 
-**Bài 15.** Dùng `@apiNote` rồi nhận unknown tag phải làm gì? — Đăng ký custom tag với `-tag` hoặc dùng mô tả HTML thường; không tắt kiểm toàn bộ.
+**Exercise 15.** If `@apiNote` triggers an unknown-tag error, what should you do? — Register the custom tag with `-tag` or use regular HTML prose; do not disable DocLint globally.
 
-**Bài 16.** `@apiNote` là built-in standard tag trên Javadoc21? — **Không** trong lần kiểm Javadoc tiêu chuẩn; cần registration ở demo.
+**Exercise 16.** Was `@apiNote` a built-in standard tag on Javadoc 21? — **No** in standard Javadoc checks; it required `-tag` registration in the demo.
 
-**Bài 17.** `--no-platform-links` dùng khi nào? — Khi muốn tránh platform links tự động, ví dụ build offline; nó cũng bỏ link tiện ích tới platform docs.
+**Exercise 17.** When is `--no-platform-links` used? — When avoiding automatic platform doc links (e.g., offline builds); it also omits convenience links to platform docs.
 
-**Bài 18.** `@since 1.0` nghĩa Java 1.0? — **Không** trong demo; đó là version của **thư viện**.
+**Exercise 18.** Does `@since 1.0` mean Java 1.0? — **No** in this demo; it denotes the **library's** version.
 
-**Bài 19.** Class major 54 nghĩa Javadoc tool version 10? — **Không**; đó là bytecode target Java 10.
+**Exercise 19.** Does class major version 54 mean Javadoc tool version 10? — **No**; that is the Java 10 bytecode target version.
 
-**Bài 20.** Javadoc HTML build PASS đủ để cam kết API đúng nghiệp vụ? — **Không**; cần runtime tests và review hợp đồng.
+**Exercise 20.** Does a passing Javadoc HTML build prove the API meets business logic? — **No**; runtime tests and contract reviews are still required.
 
-**Bài 21.** CSS file tồn tại trong build/docs đã chứng minh được site render đẹp? — **Chưa**; cần kiểm link, render browser, a11y/visual.
+**Exercise 21.** Does `api.css` existing in `build/docs` prove the site renders nicely? — **Not yet**; verify HTML linking, browser rendering, accessibility, and visuals.
 
-**Bài 22.** Có thể dùng JDK mới để tạo Javadoc cho code nhắm Java 10? — Có thể khi tool hỗ trợ source/language target và code/flags phù hợp; cần kiểm trên phiên bản JDK thực.
+**Exercise 22.** Can a modern JDK generate Javadoc for code targeting Java 10? — Yes, as long as the tool supports the source/language level and matching code/flags; verify on your exact JDK version.
 
-**Bài 23.** Tại sao phải kiểm summary ở generated HTML chứ không chỉ source? — Để biết standard doclet thực chọn và render đúng phần tóm tắt.
+**Exercise 23.** Why inspect summaries in the generated HTML rather than only in `.java` source? — To verify what the standard doclet actually selected and rendered.
 
-**Bài 24.** Cách đảm bảo style toàn thư viện nhất quán? — Dùng design rules, một stylesheet bổ sung, một doc build config, code review và visual QA chung.
+**Exercise 24.** How do you maintain consistent styling across an entire library? — Shared editorial rules, a single additive stylesheet, unified doc build config, code review, and visual QA.
 
-## 21. Checklist cuối trước khi publish API docs
+## 21. Final Checklist Before Publishing API Docs
 
-- [ ] Comment `/** ... */` đặt đúng trước public API declaration.
-- [ ] Mỗi API element có summary một câu tự đủ nghĩa.
-- [ ] `{@summary ...}` ở **đầu main description** khi cần kiểm soát explicit summary.
-- [ ] Không nhầm inline `{@summary}` với block `@summary`.
-- [ ] `@param` tên và thứ tự khớp signature.
-- [ ] `@return` mô tả giá trị, không dùng ở constructors/void.
-- [ ] `@throws` chỉ rõ điều kiện lỗi quan trọng và khớp implementation.
-- [ ] `{@link}` references resolve đúng.
-- [ ] `{@code}`/`{@literal}` được dùng đúng cho literals.
-- [ ] `package-info.java` có tổng quan hữu ích.
-- [ ] `@since` là version thư viện, không nhầm Java SE release.
-- [ ] `@Deprecated`/`@deprecated` chỉ dùng khi API thực deprecated và có migration path.
-- [ ] Custom `@apiNote`/`@implSpec`/`@implNote` được đăng ký nếu sử dụng.
-- [ ] CSS dùng `--add-stylesheet`, không phá default layout.
-- [ ] Font, spacing, focus, contrast và responsive được review.
-- [ ] HTML5 trong comments hợp lệ.
-- [ ] `-encoding UTF-8` và `-docencoding UTF-8` đúng.
-- [ ] `-Xdoclint:all -Werror` chạy trên JDK đã chọn.
-- [ ] Sinh đúng package/class pages, có index/navigation.
-- [ ] Summary text xuất hiện đúng trong generated HTML.
-- [ ] CSS asset được copy và trang HTML trỏ đúng.
-- [ ] Runtime unit/integration tests xác minh public contract.
-- [ ] Có CI steps và lưu kết quả gắn với release commit.
-- [ ] Không xuất bản internal classes/secrets ngoài intended API.
-- [ ] Dùng JDK/Javadoc version còn được hỗ trợ, không áp HTML4/frames behavior lỗi thời.
-- [ ] Đã kiểm link/visual/accessibility trên trình duyệt trước khi phát hành.
+- [ ] `/** ... */` comments sit directly before public API declarations.
+- [ ] Every API element has a self-contained one-sentence summary.
+- [ ] `{@summary ...}` sits **at the start of the main description** when controlling summaries explicitly.
+- [ ] Inline `{@summary}` is not confused with a block `@summary`.
+- [ ] `@param` names and order match the signature.
+- [ ] `@return` describes return values and is omitted on constructors and `void` methods.
+- [ ] `@throws` specifies key error conditions matching implementation behavior.
+- [ ] `{@link}` references resolve cleanly.
+- [ ] `{@code}`/`{@literal}` are used appropriately for code and special characters.
+- [ ] `package-info.java` provides a useful package overview.
+- [ ] `@since` reflects library version rather than Java SE version.
+- [ ] `@Deprecated`/`@deprecated` are used only when truly deprecated with a migration path.
+- [ ] Custom tags `@apiNote`/`@implSpec`/`@implNote` are registered if used.
+- [ ] Custom CSS uses `--add-stylesheet` without breaking default layout.
+- [ ] Typography, spacing, focus, contrast, and responsiveness are reviewed.
+- [ ] Embedded HTML5 in comments is valid.
+- [ ] `-encoding UTF-8` and `-docencoding UTF-8` are configured.
+- [ ] `-Xdoclint:all -Werror` runs cleanly on the chosen JDK.
+- [ ] Package/class pages, index, and navigation generate as expected.
+- [ ] Expected summary text appears properly in generated HTML.
+- [ ] CSS asset is copied and linked correctly in HTML pages.
+- [ ] Runtime unit/integration tests verify the public contract.
+- [ ] CI automates doc checks and links outputs to release commits.
+- [ ] No internal classes or secrets are published outside the intended API.
+- [ ] Built with a supported JDK/Javadoc version without obsolete HTML4/frames options.
+- [ ] Links, visuals, and accessibility verified in a browser prior to release.
 
-## 22. Tài liệu tham khảo chính thức và còn áp dụng
+## 22. Current Official References
 
-1. [Oracle JDK 10 Release Notes – Comment Tag for Summary of an API Description](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): `{@summary}` được thêm từ Java 10, JDK-8173425.
-2. [Oracle Java SE 25 – Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cú pháp doc comments, `{@summary}`, block/inline tags và scope.
-3. [Oracle Java SE 25 – The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): options `-d`, `--add-stylesheet`, `-tag`, `-Werror` và DocLint.
-4. [Oracle Java SE 17 – Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): tính năng Javadoc vẫn áp dụng trong JDK17.
-5. [Oracle Java SE 17 – The javadoc Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): lệnh và standard doclet.
-6. [Oracle – How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): biên tập API descriptions/tags (đối chiếu với đặc tả mới khi có khác biệt).
-7. [OpenJDK JDK-8173425 – Javadoc needs a new tag to specify the summary](https://bugs.openjdk.org/browse/JDK-8173425): mục tiêu kỹ thuật của `{@summary}`.
-8. [Oracle Java SE 25 – Javadoc Overview](https://docs.oracle.com/en/java/javase/25/javadoc/index.html): tính năng và khả năng Javadoc tool hiện hành.
-9. [Oracle Java SE 17 – Map.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): immutable snapshot behavior trong ví dụ.
-10. [Oracle Java SE 17 – OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html): contract cho SKU absent vs price 0.
-11. [Oracle Java SE 17 – Math.multiplyExact](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html#multiplyExact(int,int)): kiểm overflow trong demo.
-12. [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release` và source/target bytecode.
-13. [Oracle Java SE 17 – javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): kiểm class-file major/minor.
-14. [MDN – CSS :focus-visible](https://developer.mozilla.org/en-US/docs/Web/CSS/:focus-visible): keyboard focus styling vẫn áp dụng cho web docs.
-15. [W3C Web Content Accessibility Guidelines 2.2](https://www.w3.org/TR/WCAG22/): tiêu chuẩn tham khảo về contrast, navigation và focus visibility.
+1. [Oracle JDK 10 Release Notes – Comment Tag for Summary of an API Description](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): `{@summary}` introduced in Java 10, JDK-8173425.
+2. [Oracle Java SE 25 – Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): doc comment syntax, `{@summary}`, block/inline tags, and scope.
+3. [Oracle Java SE 25 – The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-d`, `--add-stylesheet`, `-tag`, `-Werror`, and DocLint options.
+4. [Oracle Java SE 17 – Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): Javadoc features applicable on JDK 17.
+5. [Oracle Java SE 17 – The javadoc Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): command and standard doclet options.
+6. [Oracle – How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): writing API descriptions and tags (cross-check newer specs where differences exist).
+7. [OpenJDK JDK-8173425 – Javadoc needs a new tag to specify the summary](https://bugs.openjdk.org/browse/JDK-8173425): technical rationale behind `{@summary}`.
+8. [Oracle Java SE 25 – Javadoc Overview](https://docs.oracle.com/en/java/javase/25/javadoc/index.html): capabilities of the current Javadoc tool.
+9. [Oracle Java SE 17 – Map.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): immutable snapshot behavior used in the example.
+10. [Oracle Java SE 17 – OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html): contract distinguishing absent SKU from price 0.
+11. [Oracle Java SE 17 – Math.multiplyExact](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html#multiplyExact(int,int)): overflow detection in the demo.
+12. [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release` and source/target bytecode.
+13. [Oracle Java SE 17 – javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): inspecting class-file major/minor versions.
+14. [MDN – CSS :focus-visible](https://developer.mozilla.org/en-US/docs/Web/CSS/:focus-visible): keyboard focus styling for web documentation.
+15. [W3C Web Content Accessibility Guidelines 2.2](https://www.w3.org/TR/WCAG22/): reference standard for contrast, navigation, and focus visibility.
 
-**Tổng kết:** Tính năng `{@summary ...}` của **Java 10** vẫn giúp chủ động định nghĩa đoạn tóm tắt API xuất hiện trong bảng/index trên **Javadoc hiện đại**. Để tài liệu vừa **đúng nội dung** vừa **nhất quán về kiểu dáng**, hãy viết contract rõ với `@param`/`@return`/`@throws`, thêm `package-info.java`, dùng `{@link}`/`{@code}`, bổ sung một CSS duy nhất qua `--add-stylesheet`, đăng ký custom tags như `@apiNote` bằng `-tag` khi có, và kiểm `javadoc -Xdoclint:all -Werror`. Sau khi sinh HTML, kiểm **summary text, link, CSS, accessibility** và đối chiếu với **tests của API thật** trước khi publish.
+**Conclusion:** **Java 10's** `{@summary ...}` feature still helps authors define exact API summary sentences for tables and indexes in **modern Javadoc**. To ensure docs are both **accurate** and **stylistically consistent**, write clear `@param`/`@return`/`@throws` contracts, add `package-info.java`, use `{@link}`/`{@code}`, apply one shared CSS via `--add-stylesheet`, register custom tags like `@apiNote` with `-tag` when used, and enforce `javadoc -Xdoclint:all -Werror`. After generating HTML, verify **summary text, links, CSS, and accessibility** alongside **tests of the real API** before publishing.

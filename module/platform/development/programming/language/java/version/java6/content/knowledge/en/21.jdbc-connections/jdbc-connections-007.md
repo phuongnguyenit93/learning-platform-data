@@ -1,25 +1,25 @@
-# JDBC kết nối: `Wrapper.isWrapperFor` và `unwrap`
+# JDBC Connections: `Wrapper.isWrapperFor` and `unwrap`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi ứng dụng Java truy cập cơ sở dữ liệu, đối tượng nhận được từ `DataSource.getConnection()` hoặc một connection pool có thể **không phải chính xác đối tượng driver gốc**. Nó có thể là proxy/wrapper do pool, framework, observability layer hoặc JDBC driver tạo ra. Giao diện chuẩn `java.sql.Wrapper` cho phép kiểm tra và truy cập **một interface nằm phía sau lớp wrapper** mà không cần ép kiểu trực tiếp một cách mạo hiểm.
+When a Java application accesses a database, the object returned by `DataSource.getConnection()` or a connection pool may **not be the exact underlying driver object**. It may be a proxy/wrapper created by a pool, framework, observability layer, or the JDBC driver itself. The standard `java.sql.Wrapper` interface lets you check for and access **an interface behind wrapper layers** without risky direct casting.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu mục đích của `java.sql.Wrapper` trong JDBC và biết những API đang dùng nó như `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `DatabaseMetaData` và `DataSource`.
-- Đọc đúng hợp đồng `boolean isWrapperFor(Class<?> iface) throws SQLException` và `<T> T unwrap(Class<T> iface) throws SQLException`.
-- Phân biệt **đối tượng đang được gọi**, **delegate trực tiếp**, **delegate sau nhiều lớp wrapper** và **proxy trả về**.
-- Viết kiểm tra hỗ trợ theo interface trước khi truy cập phần mở rộng đặc thù driver; giữ đường đi **JDBC chuẩn** khi driver không cung cấp interface cần tìm.
-- Hiểu rằng `isWrapperFor(true)` đảm bảo `unwrap` tương ứng sẽ thành công theo hợp đồng của implementation tuân thủ JDBC, nhưng **không đảm bảo trả đúng identity của raw physical connection**.
-- Tránh các lỗi với connection pool: ép kiểu trực tiếp, dùng đối tượng đã unwrap bên ngoài phạm vi connection, đóng hai lần hoặc bypass quản lý transaction/close của pool.
-- Biên dịch và chạy **một ví dụ Java 17+ độc lập**, mô phỏng hai lớp `Connection` proxy và một interface mở rộng được bọc bên trong; không cần cài driver hay database.
-- Tổ chức integration tests với **driver và pool thực** khi đưa cơ chế này vào ứng dụng, vì khả năng unwrap phụ thuộc implementation và driver version.
+- Understand the purpose of `java.sql.Wrapper` in JDBC and know which APIs use it, such as `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `DatabaseMetaData`, and `DataSource`.
+- Read the exact contract of `boolean isWrapperFor(Class<?> iface) throws SQLException` and `<T> T unwrap(Class<T> iface) throws SQLException`.
+- Distinguish **the receiver object**, **direct delegate**, **delegate behind multiple wrapper layers**, and **returned proxy**.
+- Check interface support before accessing driver-specific extensions, keeping a **standard JDBC** path when a driver does not provide the requested interface.
+- Understand that `isWrapperFor` returning `true` guarantees the matching `unwrap` succeeds under a compliant JDBC implementation's contract, yet **does not guarantee returning the exact identity of the raw physical connection**.
+- Avoid common connection pool mistakes: direct casting, using unwrapped objects outside connection scope, double closing, or bypassing pool transaction/close management.
+- Compile and run **a standalone Java 17+ example**, simulating two layers of `Connection` proxies and an inner extension interface without installing any driver or database.
+- Structure integration tests with **real drivers and pools** when adopting this mechanism in an application, because unwrapping depends on implementation and driver version.
 
-**Special Note:** kiến thức được trình bày theo API JDBC **vẫn còn hiệu lực trong Java SE 26**. `Wrapper` là giao diện chuẩn của `java.sql` (tồn tại từ Java 6/JDBC 4.0 và vẫn được sử dụng trong JDK mới), không phải tính năng legacy cần thay thế. Các ví dụ ưu tiên Java 17+.
+**Special Note:** the knowledge presented follows the JDBC API **still valid in Java SE 26**. `Wrapper` is a standard interface in `java.sql` (present since Java 6/JDBC 4.0 and still used in modern JDKs), not a legacy feature needing replacement. Examples prioritize Java 17+.
 
-## 1. Vì sao JDBC cần `Wrapper`?
+## 1. Why Does JDBC Need `Wrapper`?
 
-Ứng dụng Java thường chỉ làm việc với những interfaces chuẩn:
+Java applications usually interact only with standard interfaces:
 
 ```java
 Connection connection = dataSource.getConnection();
@@ -27,9 +27,9 @@ PreparedStatement statement = connection.prepareStatement("SELECT 1");
 ResultSet resultSet = statement.executeQuery();
 ```
 
-Đoạn trên là **minh họa trong một method**, cần có `DataSource` đã cấu hình và một JDBC driver thật; không phải chương trình độc lập.
+The snippet above **illustrates code inside a method**, requiring a configured `DataSource` and a real JDBC driver; it is not a standalone program.
 
-Trong thực tế, `connection` có thể là đối tượng do connection pool cấp:
+In practice, `connection` may be an object issued by a connection pool:
 
 ```text
 Business code
@@ -47,16 +47,16 @@ JDBC driver connection
     +--> Vendor-specific feature interface
 ```
 
-Nếu nhà cung cấp driver có thêm một API ngoài JDBC chuẩn, ví dụ khả năng truy cập một cấu hình đặc thù, việc làm sau đây **không đáng tin cậy**:
+If the driver vendor provides an extra API beyond standard JDBC, such as accessing a specialized setting, doing the following is **unreliable**:
 
 ```java
-// Không an toàn nếu connection đang là proxy của pool:
+// Unsafe if connection is a pool proxy:
 VendorConnection nativeConnection = (VendorConnection) connection;
 ```
 
-`VendorConnection` ở đây là **tên giả định** cho một loại của driver, không phải API chuẩn Java SE. Nếu `connection` thực chất là một proxy triển khai `java.sql.Connection` nhưng **không implement loại vendor**, ép kiểu có thể gây `ClassCastException`.
+`VendorConnection` here is a **placeholder name** for a driver type, not a standard Java SE API. If `connection` is actually a proxy implementing `java.sql.Connection` without **implementing the vendor type**, casting can throw `ClassCastException`.
 
-Giải pháp là hỏi đối tượng thông qua giao diện `Wrapper`:
+The solution is to query the object through the `Wrapper` interface:
 
 ```java
 if (connection.isWrapperFor(VendorFeature.class)) {
@@ -65,13 +65,13 @@ if (connection.isWrapperFor(VendorFeature.class)) {
 }
 ```
 
-`VendorFeature` và `enableVendorOption` là **API minh họa**, chưa có định nghĩa đầy đủ ở đoạn này. Code thực tế phải dùng interface thật do thư viện JDBC driver cung cấp, và chỉ dùng một tính năng thực sự cần thiết. Ví dụ chạy độc lập trong bài sẽ tự định nghĩa `VendorFeature` để quan sát cơ chế, không giả vờ đó là API của driver thực.
+`VendorFeature` and `enableVendorOption` are **illustrative APIs** without full definitions in this snippet. Production code must use the actual interface provided by the JDBC driver library, and only when a feature is genuinely needed. The self-runnable example in this lesson defines `VendorFeature` itself to observe the mechanism without pretending it is a real driver API.
 
-**Điểm cốt lõi:** `Connection` có thể không trực tiếp là instance của interface mở rộng, nhưng **nó biết cách unwrap đến một đối tượng ở bên trong** có interface đó.
+**Core point:** `Connection` may not directly be an instance of the extension interface, yet **it knows how to unwrap to an inner object** that has that interface.
 
-## 2. `java.sql.Wrapper` định nghĩa những gì?
+## 2. What Does `java.sql.Wrapper` Define?
 
-Java SE 26 Javadoc khai báo đúng hai phương thức:
+The Java SE 26 Javadoc declares exactly two methods:
 
 ```java
 boolean isWrapperFor(Class<?> iface) throws SQLException;
@@ -79,82 +79,82 @@ boolean isWrapperFor(Class<?> iface) throws SQLException;
 <T> T unwrap(Class<T> iface) throws SQLException;
 ```
 
-Đây là **chữ ký của API**, không phải mã tự định nghĩa lại interface `Wrapper`.
+These are **API signatures**, not a manual redefinition of the `Wrapper` interface.
 
-`Wrapper` nằm trong package `java.sql`, thuộc module chuẩn `java.sql`. Các interfaces chính của JDBC được thiết kế để kế thừa `Wrapper`, nên ứng dụng thường gọi trực tiếp:
+`Wrapper` resides in package `java.sql` within the standard `java.sql` module. Core JDBC interfaces are designed to extend `Wrapper`, so applications normally call directly:
 
 ```java
 connection.isWrapperFor(MyInterface.class);
 connection.unwrap(MyInterface.class);
 ```
 
-thay vì cast `Connection` sang `Wrapper`. Tuy nhiên, bạn có thể viết helper nhận `Wrapper` khi muốn dùng chung logic cho `Connection`, `Statement`, `ResultSet` và các đối tượng JDBC khác.
+rather than casting `Connection` to `Wrapper`. However, you can write helpers accepting `Wrapper` when sharing logic across `Connection`, `Statement`, `ResultSet`, and other JDBC objects.
 
-### 2.1. So sánh nhanh
+### 2.1. Quick Comparison
 
-| API | Mục đích | Trả về | Lỗi có thể phát sinh |
+| API | Purpose | Return | Possible errors |
 | --- | --- | --- | --- |
-| `isWrapperFor(Class<?> iface)` | Hỏi đối tượng hiện tại hoặc lớp delegate mà nó bọc có hỗ trợ interface không. | `boolean` | `SQLException` nếu có lỗi khi xác định khả năng unwrap |
-| `unwrap(Class<T> iface)` | Nhận một đối tượng hoặc proxy **implement interface T** để gọi các phương thức tương ứng. | `T` | `SQLException` nếu không tìm được đối tượng hỗ trợ hoặc có lỗi JDBC khác |
+| `isWrapperFor(Class<?> iface)` | Asks whether the current object or a delegate it wraps supports the interface. | `boolean` | `SQLException` if an error occurs determining unwrap capability |
+| `unwrap(Class<T> iface)` | Obtains an object or proxy **implementing interface T** to invoke its methods. | `T` | `SQLException` if no supporting object is found or another JDBC error occurs |
 
-**Cùng tham số:** cả hai nhận đối tượng `Class` đại diện cho **interface muốn truy cập**, ví dụ `Connection.class` hoặc `SomeVendorExtension.class`. Không truyền tên interface dưới dạng `String` hay tên class do driver tạo ra một cách tùy tiện.
+**Same parameter:** both accept a `Class` object representing **the interface to access**, such as `Connection.class` or `SomeVendorExtension.class`. Do not pass interface names as `String`s or arbitrary driver-generated class names.
 
-### 2.2. `isWrapperFor` thực sự kiểm tra điều gì?
+### 2.2. What Does `isWrapperFor` Actually Check?
 
-Theo Java SE 26:
+According to Java SE 26:
 
-- Trả `true` nếu đối tượng đang được gọi **tự implement interface đó**.
-- Hoặc trả `true` nếu nó **bọc trực tiếp hoặc gián tiếp** một đối tượng implement interface đó.
-- Nếu không đáp ứng cả hai, trả `false`.
-- Có thể ném `SQLException` nếu quá trình kiểm tra không thực hiện được do lỗi.
-- Được thiết kế như **phép kiểm tra tương đối ít tốn chi phí** so với thử `unwrap` có thể thất bại.
-- Khi `isWrapperFor(iface)` trả `true`, một implementation tuân thủ hợp đồng phải cho phép `unwrap(iface)` thành công.
+- Returns `true` if the receiver object **implements that interface itself**.
+- Or returns `true` if it **directly or indirectly wraps** an object implementing that interface.
+- Otherwise returns `false`.
+- May throw `SQLException` if the check cannot be performed due to an error.
+- Designed as a **relatively inexpensive check** compared to attempting an `unwrap` that might fail.
+- When `isWrapperFor(iface)` returns `true`, a contract-compliant implementation must allow `unwrap(iface)` to succeed.
 
-Một `Connection` bình thường đã implement `Connection`, nên `connection.isWrapperFor(Connection.class)` về nguyên tắc phải `true`. Đây **không** phải bằng chứng rằng còn một connection driver khác nằm ở phía trong; chỉ có thể đối tượng hiện tại đã implement interface này.
+A normal `Connection` already implements `Connection`, so `connection.isWrapperFor(Connection.class)` must in principle be `true`. This is **not** proof that another driver connection sits underneath; the current object itself may simply implement that interface.
 
-### 2.3. `unwrap` trả cái gì?
+### 2.3. What Does `unwrap` Return?
 
-Javadoc nói `unwrap(iface)` trả một đối tượng **implement interface được yêu cầu**. Nó có thể là:
+The Javadoc states `unwrap(iface)` returns an object **implementing the requested interface**. It may be:
 
-1. Chính đối tượng nhận lời gọi, nếu đối tượng đó implement interface.
-2. Đối tượng delegate được bọc trực tiếp.
-3. Một delegate nằm sau nhiều lớp bọc.
-4. **Một proxy** đại diện cho một trong các đối tượng trên.
+1. The receiver itself, if that object implements the interface.
+2. The directly wrapped delegate object.
+3. A delegate behind multiple wrapper layers.
+4. **A proxy** representing one of the objects above.
 
-Do đó, cách sử dụng đúng là:
+Therefore, proper usage is:
 
 ```java
 MyExtension extension = connection.unwrap(MyExtension.class);
-// Dùng các method thuộc interface MyExtension.
+// Use methods belonging to interface MyExtension.
 ```
 
-Không suy luận:
+Do not assume:
 
 ```java
-// KHÔNG có bảo đảm tổng quát:
+// NOT a general guarantee:
 connection.unwrap(Connection.class) == connection
 ```
 
-Việc trả cùng reference có thể đúng với một số implementation, nhưng **không phải bất biến JDBC bắt buộc**. Bạn cũng không được giả định `unwrap` luôn trả về **raw physical connection** không còn lớp proxy nào.
+Returning the same reference may hold for some implementations, but it is **not a mandatory JDBC invariant**. Nor may you assume `unwrap` always returns a **raw physical connection** stripped of all proxies.
 
-### 2.4. Khi không hỗ trợ interface
+### 2.4. When an Interface Is Unsupported
 
-Nếu đối tượng hiện tại và các delegate không implement interface được yêu cầu, `unwrap` phải ném `SQLException` theo hợp đồng. Đừng dựa vào việc nó trả `null` để báo unsupported.
+If neither the receiver nor its delegates implement the requested interface, `unwrap` must throw `SQLException` per contract. Do not rely on it returning `null` to signal unsupported.
 
 ```java
 if (!connection.isWrapperFor(VendorFeature.class)) {
-    // Tính năng vendor không có qua Connection này.
+    // Vendor feature is unavailable through this Connection.
 } else {
     VendorFeature feature = connection.unwrap(VendorFeature.class);
-    // Có thể dùng tính năng đặc thù.
+    // Specialized feature can be used.
 }
 ```
 
-**Phân biệt:** `false` là “không có interface được yêu cầu”, còn exception từ `isWrapperFor` là “không kiểm tra được do lỗi”. Không nên catch mọi `SQLException` rồi coi là `false`; có những lỗi hạ tầng cần được xử lý.
+**Distinction:** `false` means "the requested interface is absent", whereas an exception from `isWrapperFor` means "unable to check due to an error". Do not catch every `SQLException` and treat it as `false`; infrastructure errors still need handling.
 
-## 3. “Implements trực tiếp” và “wrap gián tiếp”
+## 3. "Directly Implements" vs. "Indirectly Wraps"
 
-Hãy tưởng tượng:
+Imagine:
 
 ```text
 Connection outerProxy : Connection, Wrapper
@@ -166,61 +166,61 @@ Connection innerProxy : Connection, Wrapper
 VendorSession : VendorFeature
 ```
 
-`outerProxy` không implement `VendorFeature`, nhưng có thể khám phá delegate:
+`outerProxy` does not implement `VendorFeature`, yet it can discover the delegate:
 
 ```text
 outerProxy.isWrapperFor(VendorFeature.class)
     |
-    +--> outerProxy tự implement? NO
+    +--> outerProxy implements directly? NO
     |
-    +--> innerProxy tự implement? NO
+    +--> innerProxy implements directly? NO
     |
-    +--> innerProxy bọc VendorSession? YES
+    +--> innerProxy wraps VendorSession? YES
     |
     +--> true
 ```
 
-Và:
+And:
 
 ```text
 outerProxy.unwrap(VendorFeature.class)
     |
-    +--> tìm interface qua các lớp bọc
+    +--> searches for interface through wrapper layers
     |
-    +--> VendorSession hoặc proxy cho VendorSession
+    +--> VendorSession or proxy for VendorSession
     |
-    +--> gọi driverTag() qua VendorFeature
+    +--> invokes driverTag() via VendorFeature
 ```
 
-Đây chính là hành vi mà lớp `Wrapper` được thiết kế để chuẩn hóa. Một ứng dụng có thể không biết chính xác có bao nhiêu proxy trong pool/framework.
+This is the exact behavior `Wrapper` was designed to standardize. An application may not know how many proxies sit inside a pool/framework.
 
-**Tuy nhiên:** “wrapper chuẩn” phụ thuộc implementation. Nếu một lớp proxy bên thứ ba không implement đúng quy tắc `Wrapper` hoặc ngăn truy cập một delegate, bạn không có quyền vượt qua bằng reflection vào trường riêng của pool. Khi gặp vấn đề, kiểm tra driver/pool version và contract thực sự.
+**However:** "standard wrapping" depends on the implementation. If a third-party proxy fails to implement `Wrapper` rules properly or blocks access to a delegate, you have no license to bypass it via reflection into private pool fields. When issues arise, inspect the driver/pool version and actual contract.
 
-## 4. Những interfaces JDBC đã có `Wrapper`
+## 4. JDBC Interfaces That Already Extend `Wrapper`
 
-Theo Javadoc Java SE 26, các giao diện sau đều có đường truy cập `isWrapperFor`/`unwrap`:
+Per Java SE 26 Javadoc, the following interfaces provide `isWrapperFor`/`unwrap`:
 
-| Interface | Ví dụ dùng |
+| Interface | Usage example |
 | --- | --- |
-| `java.sql.Connection` | Kết nối đang được driver hoặc pool bao bọc |
-| `java.sql.Statement` | Statement do driver/framework tạo |
-| `java.sql.PreparedStatement` | Prepared statement, có thể được wrapper bởi statement cache |
-| `java.sql.CallableStatement` | Gọi stored procedure qua proxy |
-| `java.sql.ResultSet` | Tập kết quả bọc bởi tracing/driver |
-| `java.sql.DatabaseMetaData` | Metadata của kết nối từ driver |
-| `java.sql.ResultSetMetaData` | Metadata từng cột |
-| `java.sql.ParameterMetaData` | Metadata tham số chuẩn bị |
-| `javax.sql.DataSource` | Đối tượng tạo connection, có thể là pool DataSource |
-| `javax.sql.RowSet` và các subinterfaces | Cấu trúc row-set chuẩn có `Wrapper` |
-| `javax.sql.RowSetMetaData` | Metadata của rowset |
+| `java.sql.Connection` | Connection wrapped by a driver or pool |
+| `java.sql.Statement` | Statement created by driver/framework |
+| `java.sql.PreparedStatement` | Prepared statement, possibly wrapped by a statement cache |
+| `java.sql.CallableStatement` | Stored procedure call through proxy |
+| `java.sql.ResultSet` | Result set wrapped by tracing/driver |
+| `java.sql.DatabaseMetaData` | Connection metadata from driver |
+| `java.sql.ResultSetMetaData` | Per-column metadata |
+| `java.sql.ParameterMetaData` | Prepared parameter metadata |
+| `javax.sql.DataSource` | Connection-creating object, possibly a pooled `DataSource` |
+| `javax.sql.RowSet` and subinterfaces | Standard row-set structures with `Wrapper` |
+| `javax.sql.RowSetMetaData` | Rowset metadata |
 
-**Cẩn thận về phạm vi:** Gọi `dataSource.unwrap(SomeConnectionInterface.class)` không tương đương `dataSource.getConnection().unwrap(SomeConnectionInterface.class)`. `DataSource` đại diện cho **factory**, còn `Connection` đại diện cho **một phiên kết nối**; chúng là hai đối tượng khác, bọc những delegate khác nhau.
+**Mind the scope:** Calling `dataSource.unwrap(SomeConnectionInterface.class)` is not equivalent to `dataSource.getConnection().unwrap(SomeConnectionInterface.class)`. `DataSource` represents a **factory**, whereas `Connection` represents **a connection session**; they are distinct objects wrapping different delegates.
 
-Tương tự, `statement.unwrap(VendorStatementExtension.class)` và `connection.unwrap(VendorConnectionExtension.class)` phục vụ hai mục tiêu khác nhau. Không phải mọi `Wrapper` đều có quyền tìm đến mọi đối tượng JDBC khác trong ứng dụng.
+Likewise, `statement.unwrap(VendorStatementExtension.class)` and `connection.unwrap(VendorConnectionExtension.class)` serve two different targets. Not every `Wrapper` can traverse to every other JDBC object in an application.
 
-## 5. Cách dùng thực tế: kiểm tra hỗ trợ trước khi unwrap
+## 5. Practical Usage: Check Support Before Unwrapping
 
-Trong một ứng dụng có driver vendor và connection pool, một pattern an toàn là:
+In an application with a vendor driver and connection pool, a safe pattern is:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -229,51 +229,51 @@ try (Connection connection = dataSource.getConnection()) {
                 connection.unwrap(MyVendorExtension.class);
         extension.applyFeature();
     } else {
-        // Đường đi JDBC portable hoặc lựa chọn không dùng tính năng này.
+        // Portable JDBC path or choose not to use this feature.
     }
 }
 ```
 
-**Đây là đoạn tích hợp minh họa, không chạy độc lập**: cần `dataSource` thật và `MyVendorExtension`/`applyFeature` do driver cung cấp. Khối `try-with-resources` quản lý **đối tượng `Connection` ứng dụng nhận từ pool**.
+**This is an illustrative integration snippet, not self-runnable**: it needs a real `dataSource` and `MyVendorExtension`/`applyFeature` supplied by the driver. The `try-with-resources` block manages **the `Connection` object received by the application from the pool**.
 
-### 5.1. Vì sao kiểm tra trước?
+### 5.1. Why Check First?
 
-- Không giả định phiên bản driver nào cũng hỗ trợ interface.
-- Không coi mọi proxy đều implement vendor interface trực tiếp.
-- Có thể chọn đường xử lý chuẩn khi extension không sẵn có.
-- Dễ biểu đạt feature detection thay vì rải rác `ClassCastException`.
-- Tránh một số lời gọi `unwrap` thất bại không cần thiết.
+- Avoids assuming every driver version supports the interface.
+- Avoids assuming every proxy implements the vendor interface directly.
+- Enables choosing a standard processing path when the extension is unavailable.
+- Expresses feature detection cleanly instead of scattering `ClassCastException` catches.
+- Avoids unnecessary failing `unwrap` calls.
 
-Tuy vậy, `isWrapperFor` cũng có `throws SQLException`. Không biến nó thành phép kiểm tra chắc chắn không lỗi hoặc “một API thuần” không cần exception handling.
+Still, `isWrapperFor` also declares `throws SQLException`. Do not treat it as an error-free check or a "pure API" needing no exception handling.
 
-### 5.2. Trường hợp hỗ trợ đã thay đổi giữa kiểm tra và sử dụng?
+### 5.2. What If Support Changes Between Check and Use?
 
-Theo contract, `true` phải dẫn tới `unwrap` thành công trong điều kiện hợp lệ. Nhưng **không có hợp đồng biến một connection đã đóng, mất kết nối hoặc bị pool thu hồi thành đối tượng mãi mãi usable**. Trong code thực tế, vẫn phải xử lý `SQLException` từ `unwrap` và từ các thao tác tiếp theo.
+By contract, `true` should lead to a successful `unwrap` under valid conditions. However, **no contract turns a closed, disconnected, or pool-reclaimed connection into a permanently usable object**. In real code, continue handling `SQLException` from `unwrap` and subsequent operations.
 
-Không sử dụng `isWrapperFor` như health-check hoặc connectivity test. Nó không thay thế `Connection.isValid(timeout)`, quy tắc quản lý timeout, và các thao tác SQL/transaction cần thiết.
+Do not use `isWrapperFor` as a health check or connectivity test. It does not replace `Connection.isValid(timeout)`, timeout rules, or required SQL/transaction operations.
 
-### 5.3. Khi nào nên gọi thẳng unwrap?
+### 5.3. When Should You Call unwrap Directly?
 
-Nếu một phần mềm **chỉ có thể hoạt động** với extension bắt buộc, bạn có thể gọi `unwrap(MyVendorExtension.class)` trực tiếp, bắt `SQLException` và trả lỗi cấu hình rõ ràng. Khi extension chỉ là **tính năng tùy chọn**, pattern `isWrapperFor` rồi `unwrap` thường dễ đọc và phù hợp.
+If software **cannot operate at all** without a mandatory extension, you can call `unwrap(MyVendorExtension.class)` directly, catch `SQLException`, and return a clear configuration error. When the extension is an **optional feature**, the `isWrapperFor` followed by `unwrap` pattern is usually cleaner and more appropriate.
 
-**Không bắt buộc phải gọi cả hai** như một luật máy móc. Chọn theo policy nghiệp vụ và hợp đồng của driver.
+**Calling both is not mandatory** as a rigid rule. Choose based on business policy and driver contract.
 
-## 6. Ví dụ độc lập Java 17+: hai lớp Connection proxy, một interface vendor
+## 6. Standalone Java 17+ Example: Two Connection Proxy Layers, One Vendor Interface
 
-Để kiểm chứng mà không cần cài DB hoặc driver, chương trình sau dùng `java.lang.reflect.Proxy` tạo hai đối tượng implement `Connection`. Mỗi proxy biết ủy quyền `isWrapperFor` và `unwrap` cho đối tượng mà nó bao bọc.
+To verify without installing a DB or driver, the following program uses `java.lang.reflect.Proxy` to create two objects implementing `Connection`. Each proxy delegates `isWrapperFor` and `unwrap` to the object it wraps.
 
-**Giới hạn minh bạch:** Đây là **mô phỏng hành vi `Wrapper`**, **không phải JDBC driver** và không thực thi SQL. Những methods `Connection` khác ngoài tập tối thiểu trong demo sẽ ném `SQLFeatureNotSupportedException`; ví dụ chỉ chứng minh hợp đồng wrapper và vòng đời proxy đơn giản. Để đánh giá driver/pool thật, xem mục kiểm thử tích hợp.
+**Transparent limitation:** This is a **simulation of `Wrapper` behavior**, **not a JDBC driver**, and executes no SQL. `Connection` methods outside the demo's minimal set throw `SQLFeatureNotSupportedException`; the example proves only the wrapper contract and simple proxy lifecycle. For evaluating real drivers/pools, see the integration testing section.
 
-### 6.1. Cây file
+### 6.1. File Tree
 
 ```text
 jdbc-wrapper-demo/
 └── JdbcWrapperDemo.java
 ```
 
-Không cần thư viện ngoài JDK; `java.sql` là module chuẩn.
+No external libraries outside the JDK are needed; `java.sql` is a standard module.
 
-### 6.2. Toàn bộ file `JdbcWrapperDemo.java`
+### 6.2. Complete File `JdbcWrapperDemo.java`
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -373,18 +373,18 @@ public final class JdbcWrapperDemo {
 }
 ```
 
-### 6.3. Biên dịch và chạy
+### 6.3. Compile and Run
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 javac --release 17 JdbcWrapperDemo.java
 java JdbcWrapperDemo
 ```
 
-Có thể chạy giống nhau trong PowerShell, cmd hoặc terminal Bash nếu `javac`/`java` của JDK 17+ có trong `PATH`.
+Works identically in PowerShell, cmd, or Bash terminals if JDK 17+ `javac`/`java` is on `PATH`.
 
-### 6.4. Stdout chính xác đã kiểm chứng trên OpenJDK 24
+### 6.4. Exact Verified Stdout on OpenJDK 24
 
 ```text
 outerIsConnection=true
@@ -399,30 +399,30 @@ outerClosed=true
 innerClosed=true
 ```
 
-Đây là **10 kiểm tra có assertions**, không phải một danh sách kết quả được in không điều kiện. Nếu phép kiểm tra nào sai, `check(...)` ném `AssertionError` và chương trình dừng. Mã đã được biên dịch bằng `javac --release 17` rồi chạy trên JDK 24.
+These are **10 assertion-checked tests**, not an unconditional list of printouts. If any check fails, `check(...)` throws `AssertionError` and the program halts. The code was compiled with `javac --release 17` and run on JDK 24.
 
-### 6.5. Diễn giải từng dòng kết quả
+### 6.5. Interpreting Each Output Line
 
-| Dòng | Chứng minh |
+| Line | What it proves |
 | --- | --- |
-| `outerIsConnection` | Proxy bên ngoài implement `java.sql.Connection`. |
-| `outerNotVendorFeature` | Proxy bên ngoài **không implement trực tiếp** interface của vendor, nên ép kiểu trực tiếp không phù hợp. |
-| `supportsJdbcInterface` | Đối tượng tự implement `Connection`, do đó hỗ trợ unwrap theo interface đó. |
-| `supportsIndirectVendor` | `isWrapperFor` đi qua outer → inner → `VendorSession`. |
-| `unwrapVendorTag` | `unwrap(VendorFeature.class)` truy cập được interface nằm phía sâu và gọi method. |
-| `unwrapJdbcType` | `unwrap(Connection.class)` trả về đối tượng implement `Connection`, không cần kiểm tra identity. |
-| `unrelatedInterfaceFalse` | Không có `ResultSet` nằm trong chuỗi bọc, nên kiểm tra trả `false`. |
-| `unsupportedUnwrapThrowsSQLException` | `unwrap(ResultSet.class)` ném `SQLException` thay vì trả `null`. |
-| `outerClosed` | Proxy ngoài nhận lệnh đóng. |
-| `innerClosed` | Implementation demo chuyển tiếp đóng tới proxy trong. |
+| `outerIsConnection` | The outer proxy implements `java.sql.Connection`. |
+| `outerNotVendorFeature` | The outer proxy **does not directly implement** the vendor interface, making direct casting inappropriate. |
+| `supportsJdbcInterface` | The object implements `Connection` itself, so it supports unwrapping to that interface. |
+| `supportsIndirectVendor` | `isWrapperFor` traverses outer → inner → `VendorSession`. |
+| `unwrapVendorTag` | `unwrap(VendorFeature.class)` accesses the deeply nested interface and calls its method. |
+| `unwrapJdbcType` | `unwrap(Connection.class)` returns an object implementing `Connection`, without checking identity. |
+| `unrelatedInterfaceFalse` | No `ResultSet` exists in the wrapping chain, so the check returns `false`. |
+| `unsupportedUnwrapThrowsSQLException` | `unwrap(ResultSet.class)` throws `SQLException` rather than returning `null`. |
+| `outerClosed` | The outer proxy receives the close call. |
+| `innerClosed` | The demo implementation forwards close to the inner proxy. |
 
-**Đừng suy rộng behavior `close` của demo sang pool thật:** một pooled connection `close()` có thể trả logical connection về pool, không nhất thiết đóng physical DB socket. Demo chỉ cho thấy cách mô phỏng vòng đời wrapper. Không tự triển khai Connection proxy ở production dựa trên 30 dòng handler của ví dụ: JDBC có rất nhiều methods cần hợp đồng, error handling và quản lý transaction chính xác.
+**Do not generalize the demo's `close` behavior to real pools:** a pooled connection's `close()` typically returns the logical connection to the pool rather than necessarily closing a physical DB socket. The demo only illustrates simulating wrapper lifecycle. Never build a production `Connection` proxy based on the 30-line demo handler: JDBC has dozens of methods requiring strict contracts, error handling, and transaction management.
 
-## 7. Phân tích cơ chế trong `ConnectionProxyHandler`
+## 7. Analyzing the Mechanism in `ConnectionProxyHandler`
 
-### 7.1. Vì sao `Proxy.newProxyInstance`?
+### 7.1. Why `Proxy.newProxyInstance`?
 
-`java.sql.Connection` là một interface lớn. Thay vì tự viết hàng chục methods cho một lớp giả, `Proxy` tạo object implements `Connection`; `InvocationHandler` nhận các lời gọi như `isWrapperFor` và `unwrap`.
+`java.sql.Connection` is a large interface. Writing a class implementing all of it just to illustrate two `Wrapper` methods would obscure the lesson. Java dynamic proxies let you choose which interfaces the runtime object implements:
 
 ```java
 return (Connection) Proxy.newProxyInstance(
@@ -431,82 +431,82 @@ return (Connection) Proxy.newProxyInstance(
         new ConnectionProxyHandler(delegate));
 ```
 
-Đây là một **đoạn trong helper `wrap`**. Chúng ta dùng `ClassLoader` của lớp demo để proxy có thể triển khai đúng interface ở runtime.
+This is a **snippet inside the `wrap` helper**. We use the demo class's `ClassLoader` so the proxy can implement the right interface at runtime.
 
-**Không cần dùng reflection để unwrap driver thật.** Trong ứng dụng JDBC production, gọi trực tiếp `Connection.isWrapperFor`/`unwrap` theo contract; dynamic proxy chỉ là công cụ tạo mô hình minh họa trong bài.
+**Do not use reflection to unwrap real drivers.** In production JDBC applications, call `Connection.isWrapperFor`/`unwrap` directly per contract; dynamic proxies are solely a tool to build an illustrative model in this lesson.
 
-### 7.2. Kiểm tra chính mình trước
+### 7.2. Check Self First
 
-`iface.isInstance(proxy)` kiểm tra proxy hiện tại có implement interface yêu cầu không. Nếu `iface=Connection.class`, điều kiện đúng. Đây là lý do `isWrapperFor(Connection.class)` có thể trả `true` **ngay khi chưa có delegate**.
+`iface.isInstance(proxy)` checks whether the current proxy implements the requested interface. If `iface=Connection.class`, this condition holds. This is why `isWrapperFor(Connection.class)` can return `true` **even without a delegate**.
 
-### 7.3. Kiểm tra delegate trực tiếp
+### 7.3. Check Direct Delegate
 
-`iface.isInstance(delegate)` kiểm tra chính delegate ngay bên trong. Nếu delegate đã implement `VendorFeature`, không cần đi sâu hơn.
+`iface.isInstance(delegate)` checks the immediate inner delegate. If the delegate already implements `VendorFeature`, no deeper traversal is needed.
 
-### 7.4. Đệ quy thông qua Wrapper khác
+### 7.4. Recurse Through Nested Wrappers
 
-`delegate instanceof Wrapper w && w.isWrapperFor(iface)` chuyển truy vấn sang delegate nếu delegate cũng là một `Wrapper`. Ví dụ `outer` biết `inner`, `inner` biết `VendorSession`. Phương thức `unwrap` cũng đệ quy qua cùng chuỗi.
+`delegate instanceof Wrapper w && w.isWrapperFor(iface)` delegates the query onward if the delegate is also a `Wrapper`. For example, `outer` knows `inner`, and `inner` knows `VendorSession`. `unwrap` likewise recurses down the same chain.
 
-**Với driver thật:** không được giả định chuỗi wrapper luôn cấu thành danh sách đơn giản hoặc không có cycle; implementation của pool/driver chịu trách nhiệm quản lý. Ví dụ demo không có cycle và không phải thư viện wrapper production.
+**For real drivers:** never assume the wrapper chain is always a simple list or free of cycles; pool/driver implementations are responsible for managing that. The demo example has no cycles and is not a production wrapper library.
 
-### 7.5. Trả về proxy hoặc delegate theo interface
+### 7.5. Return Proxy or Delegate Typed to the Interface
 
-`iface.cast(proxy)` là một dynamic cast được kiểm tra; chỉ chạy sau khi `iface.isInstance(proxy)`. Nếu delegate phù hợp, trả `iface.cast(delegate)`. Đường gián tiếp gọi `w.unwrap(iface)` theo hợp đồng.
+`iface.cast(proxy)` is a checked dynamic cast; it runs only after `iface.isInstance(proxy)`. If the delegate matches, `iface.cast(delegate)` is returned. The indirect path calls `w.unwrap(iface)` per contract.
 
-Không nên nhận `Object raw` rồi ép sang một implementation class khác với interface đã yêu cầu. Nếu code thực sự cần API đặc thù, yêu cầu **đúng interface cần dùng**.
+Avoid taking an `Object raw` and casting it to an implementation class different from the requested interface. If code truly needs a specialized API, request **the exact interface needed**.
 
-### 7.6. Đường không hỗ trợ ném `SQLException`
+### 7.6. Unsupported Path Throws `SQLException`
 
-`throw new SQLException("No object implements " + iface.getName());` minh họa kết quả bắt buộc khi không tìm được interface phù hợp. Đây là loại exception trong hợp đồng `unwrap`, không dùng `ClassCastException` như cách ép kiểu tùy tiện.
+`throw new SQLException("No object implements " + iface.getName());` demonstrates the required outcome when no matching interface is found. This is the exception specified by the `unwrap` contract, rather than `ClassCastException` from arbitrary casting.
 
-### 7.7. Tại sao không gọi các JDBC methods khác?
+### 7.7. Why Are Other JDBC Methods Not Implemented?
 
-Handler cố ý ném:
+The handler intentionally throws:
 
 ```java
 throw new SQLFeatureNotSupportedException(
         "This example is not a database driver: " + name);
 ```
 
-Đây là cách thể hiện giới hạn của mock. `SQLFeatureNotSupportedException` là subclass của `SQLException` dùng khi một optional JDBC feature không được hỗ trợ. **Không đồng nghĩa** driver hoặc connection thật sẽ dùng exception đó cho mọi lỗi `unwrap`: hợp đồng `Wrapper.unwrap` chỉ yêu cầu `SQLException` trong trường hợp không tìm được interface.
+This expresses the mock's limitation. `SQLFeatureNotSupportedException` is a `SQLException` subclass used when an optional JDBC feature is unsupported. **This does not mean** real drivers or connections use that exact exception for all `unwrap` failures: the `Wrapper.unwrap` contract only requires `SQLException` when the interface is not found.
 
-## 8. `DataSource` khác `Connection` khi unwrap
+## 8. `DataSource` Differs from `Connection` When Unwrapping
 
-`javax.sql.DataSource` cũng extends `Wrapper`. Nhưng lớp bọc DataSource thường làm công việc **cấu hình và cung cấp connection**, không phải đại diện trực tiếp cho một phiên DB.
+`javax.sql.DataSource` also extends `Wrapper`. However, `DataSource` wrappers typically handle **configuration and connection provisioning**, rather than representing a DB session directly.
 
 ```java
-// dataSource là DataSource đã được cấu hình:
+// dataSource is a configured DataSource:
 if (dataSource.isWrapperFor(VendorDataSourceConfig.class)) {
     VendorDataSourceConfig settings =
             dataSource.unwrap(VendorDataSourceConfig.class);
-    // Sử dụng cấu hình nếu API này thực sự được hỗ trợ.
+    // Use settings if this API is actually supported.
 }
 
 try (Connection connection = dataSource.getConnection()) {
     if (connection.isWrapperFor(VendorConnectionFeature.class)) {
         VendorConnectionFeature feature =
                 connection.unwrap(VendorConnectionFeature.class);
-        // Tính năng thuộc về phiên kết nối này.
+        // Feature belonging to this connection session.
     }
 }
 ```
 
-Đây là **đoạn minh họa tích hợp**, với hai vendor interfaces chỉ là tên mẫu; không chạy độc lập. Đọc Javadoc driver thật trước khi viết code như vậy.
+This is an **illustrative integration snippet**, with two placeholder vendor interface names; it is not standalone. Read the real driver Javadoc before writing such code.
 
-| Đối tượng | Phạm vi |
+| Object | Scope |
 | --- | --- |
-| `DataSource` | Factory/pool configuration và việc cấp connections |
-| `Connection` | Một logical JDBC session, transaction context và vòng đời của phiên |
-| `Statement` / `PreparedStatement` | Một statement, prepared operation và statement-specific options |
-| `ResultSet` | Tập kết quả và cursor-related capabilities |
+| `DataSource` | Factory/pool configuration and connection provisioning |
+| `Connection` | A logical JDBC session, transaction context, and session lifecycle |
+| `Statement` / `PreparedStatement` | A statement, prepared operation, and statement-specific options |
+| `ResultSet` | Result set and cursor-related capabilities |
 
-**Không suy ra**: nếu `DataSource` hỗ trợ `VendorDataSourceConfig` thì mọi `Connection` từ DataSource cũng có thể `unwrap` ra loại đó. Hai wrapper chains khác nhau.
+**Do not infer:** if `DataSource` supports `VendorDataSourceConfig`, every `Connection` from that `DataSource` can also `unwrap` to that type. The two wrapper chains are distinct.
 
-## 9. `Statement`, `PreparedStatement` và `ResultSet`
+## 9. `Statement`, `PreparedStatement`, and `ResultSet`
 
-Khi một driver cung cấp extension riêng cho prepared statement, việc unwrap đúng đối tượng quan trọng hơn việc “unwrap càng sâu càng tốt”.
+When a driver provides a dedicated extension for prepared statements, unwrapping the right target object matters more than "unwrapping as deep as possible".
 
-Ví dụ mô hình:
+Model example:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -522,19 +522,19 @@ try (Connection connection = dataSource.getConnection();
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
             long orderId = rs.getLong(1);
-            // Xử lý kết quả.
+            // Process results.
         }
     }
 }
 ```
 
-Đây là **đoạn minh họa**, cần `dataSource`, `id`, bảng `orders`, extension do vendor cung cấp. Nó không thể chạy nếu không có database.
+This is an **illustrative snippet**, requiring `dataSource`, `id`, an `orders` table, and a vendor-supplied extension. It cannot run without a database.
 
-Một số JDBC pools cũng bọc `Statement` để quản lý statement caching hoặc metrics; vì vậy ép kiểu vendor trực tiếp trên `ps` cũng không đáng tin.
+Some JDBC pools also wrap `Statement` to manage statement caching or metrics; thus casting `ps` directly to a vendor type is unreliable as well.
 
-**Lưu ý thứ tự và vòng đời:** Phương thức extension phải được gọi ở thời điểm driver cho phép, chẳng hạn trước execute nếu nó ảnh hưởng statement execution. Không giữ `extra` để dùng lại sau khi `ps` đã được đóng.
+**Order and lifecycle note:** Extension methods must be invoked at times permitted by the driver, such as before execution if they affect statement execution. Do not retain `extra` for reuse after `ps` has been closed.
 
-## 10. `Class.cast`, `instanceof` và `unwrap` khác nhau thế nào?
+## 10. How Do `Class.cast`, `instanceof`, and `unwrap` Differ?
 
 ### `instanceof`
 
@@ -542,7 +542,7 @@ Một số JDBC pools cũng bọc `Statement` để quản lý statement caching
 boolean direct = connection instanceof MyVendorInterface;
 ```
 
-Kiểm tra object đang giữ trực tiếp có implement interface không. Nếu đó là pooled proxy không implement vendor interface nhưng bọc một object có, kết quả có thể `false`.
+Checks whether the directly held object implements the interface. If it is a pooled proxy that does not implement the vendor interface yet wraps an object that does, the result can be `false`.
 
 ### `Class.isInstance`
 
@@ -550,7 +550,7 @@ Kiểm tra object đang giữ trực tiếp có implement interface không. Nế
 boolean direct = MyVendorInterface.class.isInstance(connection);
 ```
 
-Tương tự `instanceof` nhưng interface được biểu diễn bằng `Class` runtime. Không tự đi qua delegate chain.
+Similar to `instanceof`, with the interface represented by a runtime `Class`. Does not traverse the delegate chain automatically.
 
 ### `Class.cast`
 
@@ -558,7 +558,7 @@ Tương tự `instanceof` nhưng interface được biểu diễn bằng `Class`
 MyVendorInterface x = MyVendorInterface.class.cast(connection);
 ```
 
-Chỉ ép kiểu object đang cầm; **có thể ném `ClassCastException`**, không hỏi `Wrapper` và không đệ quy qua pool.
+Casts only the object held directly; **can throw `ClassCastException`**, does not query `Wrapper`, and does not recurse through pools.
 
 ### `Wrapper.isWrapperFor`
 
@@ -566,7 +566,7 @@ Chỉ ép kiểu object đang cầm; **có thể ném `ClassCastException`**, kh
 boolean available = connection.isWrapperFor(MyVendorInterface.class);
 ```
 
-Có thể nhận `true` ngay cả khi `instanceof` trả `false`, vì wrapper biết interface ở delegate. Có thể ném `SQLException`.
+Can return `true` even when `instanceof` returns `false`, because the wrapper knows the interface exists on a delegate. Can throw `SQLException`.
 
 ### `Wrapper.unwrap`
 
@@ -574,15 +574,15 @@ Có thể nhận `true` ngay cả khi `instanceof` trả `false`, vì wrapper bi
 MyVendorInterface x = connection.unwrap(MyVendorInterface.class);
 ```
 
-Lấy object hoặc proxy implement interface yêu cầu; có thể ném `SQLException` khi không hỗ trợ. Đây là **API JDBC chuẩn** cho nhu cầu tìm delegate capability.
+Retrieves an object or proxy implementing the requested interface; can throw `SQLException` when unsupported. This is the **standard JDBC API** for accessing delegate capabilities.
 
-**Kết luận:** `unwrap` không chỉ là phiên bản khác của `Class.cast`. Nó có thể đi qua lớp bọc, kiểm tra contract và trả proxy thích hợp.
+**Conclusion:** `unwrap` is not merely another form of `Class.cast`. It can traverse wrapper layers, check contracts, and return an appropriate proxy.
 
-## 11. Interface là yêu cầu quan trọng
+## 11. Interfaces Are an Important Requirement
 
-Javadoc mô tả tham số `iface` là `Class` **định nghĩa một interface**. Trong Java, cú pháp `Class<T>` cho phép biểu diễn cả nhiều loại class khác, nhưng điều đó **không có nghĩa driver có trách nhiệm hỗ trợ unwrap về mọi concrete implementation class**.
+Javadoc describes the `iface` parameter as a `Class` **defining an interface**. In Java, `Class<T>` syntax permits passing other class types, yet that **does not mean drivers are responsible for supporting unwrapping to every concrete implementation class**.
 
-Nên ưu tiên:
+Prefer:
 
 ```java
 if (connection.isWrapperFor(VendorExtensionInterface.class)) {
@@ -591,36 +591,36 @@ if (connection.isWrapperFor(VendorExtensionInterface.class)) {
 }
 ```
 
-thay vì:
+over:
 
 ```java
-// Không nên dựa vào concrete class không được driver bảo đảm:
+// Do not rely on a concrete class not guaranteed by the driver:
 Object x = connection.unwrap(SomeInternalDriverClass.class);
 ```
 
-Hai tên ở đây là **giả định**, không phải package Java SE. Nếu tài liệu driver mô tả một cách dùng riêng với concrete type, đó là **hợp đồng vendor-specific**; không biến nó thành bảo đảm chung của JDBC.
+Both names here are **hypothetical**, not Java SE packages. If driver docs describe specific usage with a concrete type, that is a **vendor-specific contract**; do not turn it into a general JDBC guarantee.
 
-Lợi ích của interface:
+Benefits of interfaces:
 
-- Tách ứng dụng khỏi implementation details có thể thay đổi theo driver version.
-- Có thể dùng mock/fake để test năng lực ở tầng interface.
-- Dễ phát triển optional feature handling.
-- Giảm nhu cầu truy cập reflective vào classes nội bộ của pool.
-- Rõ ràng hơn về methods được hỗ trợ và lifetime.
+- Decouples applications from implementation details that can change across driver versions.
+- Enables mocks/fakes to test capabilities at the interface layer.
+- Simplifies optional feature handling.
+- Reduces any perceived need for reflective access to internal pool classes.
+- Clarifies supported methods and lifetimes.
 
-## 12. Làm việc với connection pool: bảo vệ vòng đời tài nguyên
+## 12. Working with Connection Pools: Protecting Resource Lifecycle
 
-Đây là phần rất quan trọng khi ứng dụng dùng HikariCP, application server pool hoặc một thư viện pooling khác.
+This section is critical when applications use HikariCP, application server pools, or another pooling library.
 
-### 12.1. “Pooled Connection” có thể là logical handle
+### 12.1. A "Pooled Connection" Can Be a Logical Handle
 
-Một pool cấp `Connection` cho caller. Khi caller gọi `close()`, điều đó thường **trả logical handle về pool** thay vì đóng vật lý socket. Chi tiết cụ thể do pool quyết định.
+A pool issues a `Connection` to the caller. When the caller invokes `close()`, it usually **returns the logical handle to the pool** instead of closing the physical socket. Exact details are decided by the pool.
 
-`unwrap` có thể trả một proxy khác hoặc đối tượng driver bên trong. **Không tự giả định object được trả về có cùng quy tắc `close` với logical handle**.
+`unwrap` may return another proxy or an inner driver object. **Do not assume the returned object shares the same `close` rules as the logical handle.**
 
-### 12.2. Đừng đóng riêng raw delegate
+### 12.2. Do Not Close the Raw Delegate Separately
 
-**Không an toàn:**
+**Unsafe:**
 
 ```java
 Connection pooled = dataSource.getConnection();
@@ -629,9 +629,9 @@ raw.close();
 pooled.close();
 ```
 
-Đoạn này là **anti-pattern minh họa**. Vấn đề không nằm ở việc `unwrap(Connection.class)` luôn trả raw; nó có thể trả proxy hay self. Vấn đề là **ứng dụng đang cố quản lý hai references** như hai resources sở hữu độc lập trong khi chúng có thể đại diện cho cùng logical/physical session. Nếu nó thực sự chạm vào physical delegate, việc đóng ngoài lifecycle của pool có thể phá hủy một connection đang được pool quản lý.
+This snippet is an **illustrative anti-pattern**. The issue is not that `unwrap(Connection.class)` always returns the raw connection; it might return a proxy or itself. The issue is that **the application is trying to manage two references** as two independently owned resources when they may represent the same logical/physical session. If it actually touches the physical delegate, closing outside pool lifecycle can destroy a connection managed by the pool.
 
-**Đúng hướng:**
+**Proper direction:**
 
 ```java
 try (Connection pooled = dataSource.getConnection()) {
@@ -639,69 +639,69 @@ try (Connection pooled = dataSource.getConnection()) {
         MyVendorExtension ext = pooled.unwrap(MyVendorExtension.class);
         ext.doVendorOperation();
     }
-    // JDBC operations dùng cùng pooled handle.
+    // JDBC operations use the same pooled handle.
 }
-// Chỉ close đối tượng pooled do caller được cấp.
+// Only close the pooled object issued to the caller.
 ```
 
-Đây là pattern minh họa, cần driver extension thật. **Ownership của connection** nằm ở handle từ `DataSource`; phần mở rộng được dùng trong phạm vi lifetime đó.
+This is an illustrative pattern requiring a real driver extension. **Connection ownership** resides on the handle from `DataSource`; the extension is used within that lifetime.
 
-### 12.3. Không lưu delegate vào cache lâu dài
+### 12.3. Do Not Cache Delegates Long-Term
 
-`unwrap` không có nghĩa tạo một connection có thể dùng mãi. Tránh giữ:
+`unwrap` does not mean creating a connection you can keep forever. Avoid storing:
 
 ```java
-// Anti-pattern: biến toàn cục giữ một extension gắn với connection tạm thời.
+// Anti-pattern: global variable holding an extension tied to a temporary connection.
 static Object cachedUnwrapped;
 ```
 
-Nếu một request mượn connection từ pool, giữ delegate trong singleton có thể:
+If a request borrows a connection from a pool, storing a delegate in a singleton can:
 
-- Trỏ vào connection đã trả về pool.
-- Bỏ qua kiểm soát transaction của request hiện tại.
-- Tạo use-after-close hoặc gọi vào session thuộc request khác.
-- Làm application server/pool khó quản lý metrics hoặc validation.
-- Làm giới hạn concurrency/thread-safety không được tôn trọng.
+- Point to a connection already returned to the pool.
+- Bypass the current request's transaction controls.
+- Cause use-after-close or calls into another request's session.
+- Disrupt the application server/pool's metrics or validation.
+- Violate concurrency/thread-safety limits.
 
-**Mọi hành động lên extension nên diễn ra khi logical connection vẫn đang được sở hữu hợp lệ**, theo đúng tài liệu của driver và pool.
+**All actions on the extension must occur while the logical connection is still validly owned**, following driver and pool documentation.
 
-### 12.4. Không thay thế transaction API chuẩn bằng hack vendor
+### 12.4. Do Not Replace Standard Transaction APIs with Vendor Hacks
 
-Nếu JDBC đã có method chuẩn như `setAutoCommit`, `setReadOnly`, `setTransactionIsolation`, `commit`, `rollback`, `setNetworkTimeout` hoặc `isValid`, hãy ưu tiên API đó khi nó đáp ứng yêu cầu. Đừng unwrap chỉ để truy cập một method tương đương trên implementation nội bộ.
+When JDBC already offers standard methods like `setAutoCommit`, `setReadOnly`, `setTransactionIsolation`, `commit`, `rollback`, `setNetworkTimeout`, or `isValid`, prefer those APIs whenever they meet requirements. Do not unwrap merely to call an equivalent method on an internal implementation.
 
-Cách này giảm ràng buộc vào driver và tránh bỏ qua các quy tắc pool reset/transaction synchronization.
+This reduces driver coupling and avoids bypassing pool reset/transaction synchronization rules.
 
-## 13. Khi interface không được hỗ trợ: chính sách fallback
+## 13. When the Interface Is Unsupported: Fallback Policies
 
-Không phải mọi tính năng vendor đều thiết yếu.
+Not every vendor feature is essential.
 
-### 13.1. Feature tùy chọn
+### 13.1. Optional Features
 
 ```java
 static boolean tryVendorFeature(
         Connection connection, VendorExtensionInterface.class) {
-    // Đây là ý tưởng API, KHÔNG phải chữ ký Java hợp lệ.
+    // Conceptual idea only, NOT a valid Java signature.
     return false;
 }
 ```
 
-Đoạn trên chỉ là **phác thảo ý tưởng**; để tránh viết một function signature gây hiểu nhầm, bạn nên dùng helper generic thực sự ở mục 13.2. **Không copy phác thảo này vào project**.
+The snippet above is **only a conceptual sketch**; to avoid misleading signatures, use the real generic helper in section 13.2. **Do not copy this sketch into a project.**
 
-**Mô hình đúng:**
+**Correct model:**
 
 ```java
 if (connection.isWrapperFor(MyVendorExtension.class)) {
     connection.unwrap(MyVendorExtension.class).applyOptionalFeature();
 } else {
-    // Tiếp tục với JDBC chuẩn, nếu tính năng thật sự optional.
+    // Continue with standard JDBC, if the feature is genuinely optional.
 }
 ```
 
-Nếu phần mở rộng không có, code vẫn hoạt động theo đường portable; chỉ nên làm vậy khi bỏ qua extension không làm thay đổi tính đúng đắn nghiệp vụ.
+If the extension is absent, code still runs along the portable path; do this only when skipping the extension does not alter business correctness.
 
-### 13.2. Helper generic kiểm tra và lấy extension
+### 13.2. Generic Helper to Check and Retrieve Extensions
 
-Một helper dùng lại cho nhiều loại `Wrapper`:
+A reusable helper across `Wrapper` types:
 
 ```java
 import java.sql.SQLException;
@@ -721,9 +721,9 @@ public final class JdbcExtensionSupport {
 }
 ```
 
-Đây là một **lớp Java độc lập** dùng API hiện hành, compile được trên Java 17+, nhưng chỉ là helper chứ không có `main`; khi tích hợp, hãy chọn đúng type đã được driver hỗ trợ.
+This is a **standalone Java class** using current APIs, compilable on Java 17+, though it is only a helper with no `main`; when integrating, pass a type actually supported by the driver.
 
-Ví dụ dùng:
+Usage example:
 
 ```java
 Optional<MyVendorExtension> ext =
@@ -734,13 +734,13 @@ if (ext.isPresent()) {
 }
 ```
 
-Lưu ý: `Optional.of(...)` giả định driver tuân thủ contract `unwrap` và trả đối tượng non-null khi hỗ trợ. Nếu một vendor driver bất thường trả null, đó là vấn đề về implementation/contract cần điều tra, không nên im lặng coi extension tồn tại mà null là thành công.
+Note: `Optional.of(...)` assumes the driver obeys the `unwrap` contract and returns a non-null object when supported. If an unusual vendor driver returns null, that is an implementation/contract issue to investigate, not something to silently treat as success.
 
-**Đừng nuốt SQLException:** helper vẫn khai báo `throws SQLException`. Lỗi truy cập connection hoặc driver configuration nên được xử lý ở tầng JDBC error handling của ứng dụng.
+**Do not swallow `SQLException`:** the helper still declares `throws SQLException`. Connection access or driver configuration errors belong in the application's JDBC error handling layer.
 
-### 13.3. Feature bắt buộc
+### 13.3. Mandatory Features
 
-Nếu nghiệp vụ không thể hoạt động khi không có extension, nên báo lỗi cấu hình có nguyên nhân rõ ràng:
+If business logic cannot operate without the extension, throw a clear configuration error:
 
 ```java
 if (!connection.isWrapperFor(RequiredVendorFeature.class)) {
@@ -751,17 +751,17 @@ RequiredVendorFeature feature =
         connection.unwrap(RequiredVendorFeature.class);
 ```
 
-Đây là **đoạn tích hợp**, interface `RequiredVendorFeature` chỉ là ví dụ. Đừng tự động tiếp tục với đường fallback thiếu bảo đảm nếu extension thực sự cần cho dữ liệu/transaction.
+This is an **integration snippet**; `RequiredVendorFeature` is only an example. Never fall back silently to unsafe logic if the extension is truly required for data/transactions.
 
-## 14. Khả năng tương thích driver và thư viện
+## 14. Driver and Library Compatibility
 
-**`Wrapper` là API ổn định**, nhưng **interface mở rộng của vendor không portable**.
+**`Wrapper` is a stable API**, while **vendor extension interfaces are not portable**.
 
 ### 14.1. Dependencies
 
-Code gọi `VendorExtension.class` phải biên dịch được với thư viện cung cấp interface ấy. Nếu interface nằm trong JAR của driver, dự án có thể cần khai báo dependency phù hợp. Không nên dùng tên `Class.forName(...)` bằng chuỗi tùy ý và reflection chỉ để né dependency nếu có thể thiết kế adapter rõ ràng.
+Code referencing `VendorExtension.class` must compile against the library providing that interface. If the interface resides in the driver JAR, the project may need to declare the appropriate dependency. Avoid arbitrary string `Class.forName(...)` and reflection just to dodge a dependency when a clean adapter can be designed.
 
-Với đa driver, một **adapter pattern** tách vendor handling khỏi business code thường phù hợp hơn:
+For multi-driver support, an **adapter pattern** isolating vendor handling from business code is usually preferable:
 
 ```text
 BusinessService
@@ -776,67 +776,67 @@ PortableRepository (java.sql)
        +--> VendorAdapterB (optionally unwraps VendorBInterface)
 ```
 
-### 14.2. Thay driver hoặc nâng version
+### 14.2. Changing Drivers or Upgrading Versions
 
-Khi nâng driver, kiểm tra lại:
+When upgrading drivers, re-verify:
 
-- Interface extension có còn tồn tại/đúng package không?
-- Connection pool có expose interface đó qua `isWrapperFor` và `unwrap` không?
-- API extension có thay đổi semantics khi chạy trong transaction không?
-- Có thể triển khai behavior tương đương bằng JDBC chuẩn mới hơn không?
-- Lớp pool có thêm/bớt một tầng proxy khiến việc ép kiểu implementation class bị hỏng không?
-- Thời điểm close/reuse/prepare/execute có còn hợp lệ với extension không?
+- Does the extension interface still exist in the same package?
+- Does the connection pool still expose that interface via `isWrapperFor` and `unwrap`?
+- Did extension API semantics change when running inside a transaction?
+- Can equivalent behavior now be implemented with newer standard JDBC?
+- Did the pool add/remove a proxy layer that breaks casting to an implementation class?
+- Are timing constraints relative to close/reuse/prepare/execute still valid for the extension?
 
-**Đừng coi kết quả từ một driver là luật cho tất cả driver.**
+**Do not treat results from one driver as a rule for all drivers.**
 
-### 14.3. Class loader và module path
+### 14.3. Class Loaders and Module Paths
 
-JDBC driver/pool có thể chạy trong application server, plugin class loader hoặc named module. Một interface được xem là “cùng tên” nhưng đến từ **hai class loaders khác nhau** không phải một `Class` giống nhau. `isWrapperFor(iface)` nhận chính `Class<?>`, nên việc chọn đúng dependency và class loader có thể ảnh hưởng kết quả.
+JDBC drivers/pools may run inside application servers, plugin class loaders, or named modules. An interface with the "same name" loaded from **two different class loaders** is not the same `Class` object. `isWrapperFor(iface)` takes an exact `Class<?>`, so dependency and class loader alignment affects results.
 
-Trong dự án lớn, tránh tạo một bản copy khác của vendor API trong class loader không tương thích; xem class path/module path và cách ứng dụng triển khai driver.
+In large projects, avoid duplicating vendor APIs in incompatible class loaders; verify the classpath/module path and how the application deploys drivers.
 
-## 15. Phân biệt các lỗi liên quan
+## 15. Distinguishing Related Errors
 
-| Hiện tượng | Ý nghĩa thường gặp | Hướng xử lý |
+| Symptom | Common meaning | Resolution |
 | --- | --- | --- |
-| `ClassCastException` khi cast pooled connection thành vendor implementation | Proxy ngoài không implement concrete type | Thay bằng `isWrapperFor`/`unwrap` theo interface |
-| `isWrapperFor(...) == false` | Interface không được wrapper chain expose | Dùng đường portable hoặc báo thiếu required capability |
-| `isWrapperFor(...)` ném `SQLException` | Lỗi JDBC khi xác định khả năng unwrap | Xử lý/log theo JDBC error path; không coi mặc định là false |
-| `unwrap(...)` ném `SQLException` | Không tìm được interface hoặc lỗi trong quá trình unwrap | Kiểm tra type/driver/pool; bắt SQLException có thông báo phù hợp |
-| `SQLFeatureNotSupportedException` | Một optional JDBC feature không được driver hỗ trợ | Kiểm tra JDBC alternatives và driver capabilities |
-| `connection.isClosed() == true` | Logical handle đã đóng | Không dùng extension gắn với connection đó |
-| Dùng được extension nhưng hành vi transaction kỳ lạ | Bypass pool/framework semantics | Dùng JDBC chuẩn khi có; đọc tài liệu driver/pool |
-| Không thể import vendor interface | Thiếu dependency hoặc sai version | Thêm driver API phù hợp, tránh ép kiểu theo tên implementation |
-| Cùng driver nhưng `unwrap` khác qua pool | Pool có chính sách proxy/wrapper riêng | Kiểm tra driver và pool phối hợp, integration test |
-| `unwrap(Connection.class)` không cho “raw” như kỳ vọng | Wrapper được phép trả chính nó hoặc proxy | Đừng lấy `Connection.class` như cách phá lớp pool |
-| Extension dừng hoạt động sau try-with-resources | Connection đã được trả về pool | Không lưu extension qua vòng đời mượn connection |
+| `ClassCastException` when casting a pooled connection to a vendor implementation | Outer proxy does not implement the concrete type | Switch to `isWrapperFor`/`unwrap` with an interface |
+| `isWrapperFor(...) == false` | Interface not exposed by the wrapper chain | Use portable path or report missing required capability |
+| `isWrapperFor(...)` throws `SQLException` | JDBC error determining unwrap capability | Handle/log via JDBC error path; do not treat as `false` by default |
+| `unwrap(...)` throws `SQLException` | Interface not found or error during unwrap | Check type/driver/pool; catch `SQLException` with helpful messaging |
+| `SQLFeatureNotSupportedException` | Optional JDBC feature unsupported by driver | Check JDBC alternatives and driver capabilities |
+| `connection.isClosed() == true` | Logical handle already closed | Do not use extensions tied to that connection |
+| Extension works yet transaction behavior is odd | Bypassed pool/framework semantics | Use standard JDBC when available; read driver/pool docs |
+| Cannot import vendor interface | Missing dependency or version mismatch | Add appropriate driver API; avoid casting by implementation name |
+| Same driver behaves differently through a pool | Pool applies its own proxy/wrapper policy | Test driver and pool together via integration tests |
+| `unwrap(Connection.class)` does not return "raw" as expected | Wrappers may return themselves or a proxy | Do not use `Connection.class` to break out of pool layers |
+| Extension stops working after try-with-resources | Connection already returned to the pool | Do not retain extension beyond connection borrow lifetime |
 
-### `SQLException` không có nghĩa luôn là “không hỗ trợ”
+### `SQLException` Does Not Always Mean "Unsupported"
 
-Hợp đồng `unwrap` yêu cầu `SQLException` nếu không tìm được interface, nhưng `isWrapperFor` cũng có thể ném do lỗi nội bộ. Do đó trong ứng dụng quan trọng, cần phân loại thông điệp/cause/SQLState theo **hợp đồng driver cụ thể** thay vì dùng một catch-all để biến mọi lỗi thành tính năng vắng mặt.
+The `unwrap` contract requires `SQLException` when the interface is not found, yet `isWrapperFor` can also throw due to internal errors. Therefore in critical applications, classify messages/causes/SQLState per **the specific driver contract** instead of using a catch-all that turns every error into a missing feature.
 
-## 16. Kiểm thử với driver và pool thật
+## 16. Testing with Real Drivers and Pools
 
-Ví dụ mock của mục 6 giúp kiểm tra **hợp đồng thuật toán**, nhưng không chứng minh kết quả của PostgreSQL, SQL Server, Oracle, MySQL hoặc pool cụ thể. Khi triển khai production, nên có **integration tests**:
+The mock example in section 6 tests the **algorithmic contract**, yet does not prove behavior on PostgreSQL, SQL Server, Oracle, MySQL, or a specific pool. Before production deployment, run **integration tests**:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| JDBC chuẩn không extension | `Connection` thực hiện query/transaction bình thường, không lệ thuộc unwrap |
-| `isWrapperFor(Connection.class)` | Trả true cho object implement `Connection` theo contract |
-| Driver extension có hỗ trợ | `isWrapperFor(VendorInterface.class)` true và `unwrap` trả object implement interface |
-| Không hỗ trợ | `isWrapperFor` false; `unwrap` báo `SQLException` nếu vẫn gọi |
-| Driver trực tiếp, không pool | Behavior phù hợp Javadoc driver |
-| Cùng driver qua pool | Behavior có đúng qua proxy pool không |
-| Hai tầng wrapper | Extension vẫn được expose nếu implementation hỗ trợ |
-| Thực thi method vendor | Đầu ra/side effects đúng trong transaction |
-| `close`/trả về pool | Không leak connection, không đóng raw physical session sai cách |
-| Reuse và nhiều requests | Extension không bị giữ sang request khác |
-| Statement extension | `Statement` hoặc `PreparedStatement` unwrap đúng type, đúng thời điểm |
-| ResultSet extension | Không giữ cursor sau khi result set đóng |
-| Driver nâng version | API và behavior không bị thay đổi bất ngờ |
-| Failure path | SQLException được log/phân loại, rollback và cleanup đúng |
+| Standard JDBC without extensions | `Connection` runs queries/transactions normally without depending on `unwrap` |
+| `isWrapperFor(Connection.class)` | Returns true for objects implementing `Connection` per contract |
+| Supported driver extension | `isWrapperFor(VendorInterface.class)` is true and `unwrap` returns an object implementing it |
+| Unsupported interface | `isWrapperFor` is false; `unwrap` throws `SQLException` if called |
+| Direct driver, no pool | Behavior matches driver Javadoc |
+| Same driver through pool | Behavior holds through the pool proxy |
+| Two wrapper layers | Extension remains exposed if implementations support it |
+| Execute vendor method | Output/side effects are correct inside transactions |
+| `close`/return to pool | No connection leaks, no improper closing of raw physical sessions |
+| Reuse across requests | Extension is not retained across requests |
+| Statement extension | `Statement` or `PreparedStatement` unwraps to the right type at the right time |
+| ResultSet extension | Cursor not retained after result set closes |
+| Driver version upgrade | API and behavior do not break unexpectedly |
+| Failure path | `SQLException` logged/classified, rollback and cleanup handled properly |
 
-### Gợi ý test kết hợp `try-with-resources`
+### Test Suggestion Combined with `try-with-resources`
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -850,85 +850,85 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là **mẫu tích hợp**, cần `dataSource`, interface/method driver thật, DB và timeout tùy môi trường. `isValid(3)` kiểm tra connection theo contract JDBC với timeout tính bằng giây; **nó là một phép kiểm tra khác với `isWrapperFor`**.
+This is an **integration template**, requiring `dataSource`, real driver interfaces/methods, a DB, and environment-appropriate timeouts. `isValid(3)` validates the connection per JDBC contract with timeout in seconds; **it is a different check from `isWrapperFor`**.
 
-**Không xây test chỉ dựa vào tên class của `c.getClass()`**. Pool hoặc driver có thể đổi implementation/proxy mà ứng dụng vẫn hoàn toàn đúng về mặt JDBC. Kiểm thử theo **interfaces, behavior và ownership**.
+**Do not build tests relying solely on the class name of `c.getClass()`**. Pools or drivers can change implementations/proxies while remaining completely JDBC-compliant. Test against **interfaces, behavior, and ownership**.
 
-## 17. Lỗi thiết kế phổ biến và cách tránh
+## 17. Common Design Mistakes and How to Avoid Them
 
-1. **Ép kiểu trực tiếp connection của pool** sang driver class rồi catch `ClassCastException`: dùng `isWrapperFor` + `unwrap` theo interface; nếu không được, chọn portable fallback hoặc báo cấu hình.
-2. **Cho rằng unwrap luôn trả raw physical connection**: Javadoc cho phép trả proxy; không có lời hứa về identity, physical socket hoặc quyền quản lý trực tiếp.
-3. **Đóng cả proxy và delegate như hai resources khác nhau**: chỉ đóng handle do `DataSource` cấp theo vòng đời đã được tài liệu hóa.
-4. **Giữ extension trong biến static/cache**: có thể vượt vòng đời logical connection; dùng nó trong phạm vi request/transaction mượn connection.
-5. **Gọi `unwrap` với concrete internal driver class** theo suy đoán: API nhận `Class` định nghĩa interface; nên dựa vào vendor-supported interface.
-6. **Nuốt mọi SQLException** rồi coi unsupported: phân biệt “không có extension” với lỗi hạ tầng.
-7. **Coi isWrapperFor là health-check**: nó không chứng minh DB vẫn kết nối hoặc transaction còn hợp lệ.
-8. **Coi DataSource và Connection unwrap là một**: chúng có phạm vi ownership khác nhau, không bảo đảm expose cùng interface.
-9. **Dùng extension khi đã có JDBC chuẩn tương đương**: làm code phụ thuộc vendor và có thể bypass pool logic.
-10. **Lệ thuộc class identity/`getClass().getName()`** trong logic nghiệp vụ: proxies có thể thay đổi khi nâng pool.
-11. **Chỉ test driver raw, không test pool**: ứng dụng production có thể dùng proxy khác với lúc integration test.
-12. **Không khai báo dependency của vendor interface**: code có thể thiếu class tại compile/run time hoặc class loader không tương thích.
+1. **Directly casting a pooled connection** to a driver class and catching `ClassCastException`: use `isWrapperFor` + `unwrap` with an interface; otherwise choose a portable fallback or report configuration failure.
+2. **Assuming `unwrap` always returns the raw physical connection**: Javadoc permits returning a proxy; there is no guarantee of identity, physical sockets, or direct management rights.
+3. **Closing both proxy and delegate as two separate resources**: close only the handle issued by `DataSource` per documented lifecycle.
+4. **Storing an extension in a static/cached variable**: can outlive the logical connection; use it strictly within the request/transaction scope that borrowed the connection.
+5. **Calling `unwrap` with concrete internal driver classes** based on guesswork: the API expects a `Class` defining an interface; rely on vendor-supported interfaces.
+6. **Swallowing all `SQLException`s** and assuming unsupported: distinguish "extension absent" from infrastructure failures.
+7. **Treating `isWrapperFor` as a health check**: it does not prove the DB is still connected or a transaction is valid.
+8. **Equating `DataSource` and `Connection` unwrapping**: they have different ownership scopes and are not guaranteed to expose the same interfaces.
+9. **Using extensions when standard JDBC has an equivalent**: couples code to a vendor and may bypass pool logic.
+10. **Relying on class identity/`getClass().getName()`** in business logic: proxies can change on pool upgrades.
+11. **Testing only the raw driver without the pool**: production applications may use different proxies than integration tests.
+12. **Omitting the vendor interface dependency**: code can miss classes at compile/runtime or hit incompatible class loaders.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. `Wrapper` thuộc package nào và có cần dependency ngoài JDK không?**
+**1. Which package does `Wrapper` belong to, and does it need dependencies outside the JDK?**
 
-`java.sql.Wrapper` nằm trong module chuẩn `java.sql`. Không cần dependency ngoài JDK để gọi API này. Muốn dùng interface extension của driver cụ thể thì cần thư viện driver tương ứng.
+`java.sql.Wrapper` is in the standard `java.sql` module. No external dependency is needed to call this API. Using a specific driver's extension interface requires the corresponding driver library.
 
-**2. `isWrapperFor(iface)` kiểm tra object hiện tại hay cả delegate chain?**
+**2. Does `isWrapperFor(iface)` check the current object or the whole delegate chain?**
 
-Cả hai. Nếu object tự implement interface thì true; nếu trực tiếp hoặc gián tiếp bọc một object implement interface thì cũng true, theo hợp đồng.
+Both. If the object implements the interface itself, it returns true; if it directly or indirectly wraps an object implementing the interface, it also returns true per contract.
 
-**3. Nếu `connection instanceof VendorFeature` trả false, `isWrapperFor(VendorFeature.class)` có thể true không?**
+**3. If `connection instanceof VendorFeature` returns false, can `isWrapperFor(VendorFeature.class)` return true?**
 
-Có. `connection` có thể là proxy pool chỉ implement `Connection`, nhưng bao bọc một delegate có `VendorFeature`.
+Yes. `connection` may be a pool proxy implementing only `Connection`, wrapping a delegate that has `VendorFeature`.
 
-**4. `unwrap(Connection.class)` có luôn trả raw connection và luôn khác `connection` không?**
+**4. Does `unwrap(Connection.class)` always return the raw connection and always differ from `connection`?**
 
-Không. Nó có thể trả chính object đó, một delegate hoặc proxy implement `Connection`. Không dùng nó để suy ra mình đã thoát khỏi pool.
+No. It can return the same object, a delegate, or a proxy implementing `Connection`. Never use it to assume you have escaped the pool.
 
-**5. Gọi `unwrap(UnsupportedInterface.class)` khi không hỗ trợ có trả null không?**
+**5. Does calling `unwrap(UnsupportedInterface.class)` when unsupported return null?**
 
-Theo contract, ném `SQLException` khi không tìm được object implement interface đó. Không dùng null-check làm đường xử lý mặc định.
+By contract, it throws `SQLException` when no object implementing that interface is found. Do not use null checks as the default handling path.
 
-**6. Có bắt buộc gọi `isWrapperFor` trước `unwrap` không?**
+**6. Is calling `isWrapperFor` before `unwrap` mandatory?**
 
-Không. Nếu tính năng bắt buộc, có thể gọi `unwrap` và xử lý `SQLException`. Khi tính năng tùy chọn, kiểm tra trước giúp quyết định fallback rõ ràng.
+No. If the feature is mandatory, you can call `unwrap` and handle `SQLException`. When optional, checking first cleanly decides the fallback path.
 
-**7. `isWrapperFor` có thể ném SQLException không?**
+**7. Can `isWrapperFor` throw `SQLException`?**
 
-Có. Nó không phải phép kiểm tra chắc chắn không lỗi. `false` và `SQLException` là hai trạng thái khác nhau.
+Yes. It is not a guaranteed error-free check. `false` and `SQLException` are two distinct states.
 
-**8. Có nên đóng object được `unwrap` ra ngay sau khi dùng không?**
+**8. Should you close an `unwrap`ped object immediately after use?**
 
-Không mặc định. Nếu nó là delegate của pooled logical connection, đóng trực tiếp có thể phá lifecycle của pool. Giữ ownership ở Connection được caller mượn, trừ khi vendor cung cấp hợp đồng quản lý khác rõ ràng.
+Not by default. If it is the delegate of a pooled logical connection, closing it directly can break pool lifecycle. Keep ownership on the caller-borrowed `Connection`, unless the vendor explicitly documents another management contract.
 
-**9. Một `DataSource` implement `Wrapper` thì `dataSource.unwrap(Connection.class)` có bắt buộc trả Connection không?**
+**9. If `DataSource` implements `Wrapper`, must `dataSource.unwrap(Connection.class)` return a `Connection`?**
 
-Không. DataSource là factory, không phải một phiên Connection. Chỉ có thể unwrap interface mà DataSource hoặc delegate của chính DataSource hỗ trợ.
+No. `DataSource` is a factory, not a `Connection` session. You can only unwrap interfaces supported by the `DataSource` or its own delegates.
 
-**10. Nếu JDBC chuẩn đã có method tương đương tính năng vendor, nên chọn gì?**
+**10. If standard JDBC already has a method equivalent to a vendor feature, which should you choose?**
 
-Thường ưu tiên JDBC chuẩn để portable, giảm coupling và phù hợp hơn với connection pool/transaction management.
+Usually prefer standard JDBC for portability, reduced coupling, and better alignment with connection pooling/transaction management.
 
-**11. Vì sao cần test qua connection pool thật dù demo giả đã pass?**
+**11. Why test through a real connection pool if the fake demo passed?**
 
-Vì từng pool/driver có thể expose extensions, cấu trúc proxy và semantics close khác nhau. Demo chỉ chứng minh một implementation mô phỏng tuân thủ một phần của Wrapper.
+Because each pool/driver can expose different extensions, proxy structures, and close semantics. The demo only verifies a simulated implementation of part of `Wrapper`.
 
-**12. `isWrapperFor(Connection.class) == true` có chứng minh Connection đang kết nối DB không?**
+**12. Does `isWrapperFor(Connection.class) == true` prove the `Connection` is connected to the DB?**
 
-Không. Chỉ xác nhận khả năng truy cập interface `Connection`, không phải lệnh kiểm tra kết nối sống. Dùng `isValid` hoặc thao tác JDBC phù hợp khi cần health check.
+No. It only confirms access to the `Connection` interface, not a liveness check. Use `isValid` or appropriate JDBC operations for health checks.
 
-## Tài liệu chính thức và thực tiễn hiện hành
+## Official Documentation and Current Best Practices
 
-- [Oracle Java SE 26 — `java.sql.Wrapper`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Wrapper.html): hợp đồng `isWrapperFor` và `unwrap`, chuỗi delegate và quyền trả proxy.
-- [Oracle Java SE 26 — `java.sql.Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): extends `Wrapper`, `AutoCloseable`, `isValid`, transaction và cách close.
+- [Oracle Java SE 26 — `java.sql.Wrapper`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Wrapper.html): contract for `isWrapperFor` and `unwrap`, delegate chains, and proxy return rules.
+- [Oracle Java SE 26 — `java.sql.Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): extends `Wrapper`, `AutoCloseable`, `isValid`, transactions, and closing.
 - [Oracle Java SE 26 — `java.sql.Statement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html): statement extends `Wrapper`.
-- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): prepared statement và JDBC extension handling.
-- [Oracle Java SE 26 — `java.sql.ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): result set và wrapper APIs.
-- [Oracle Java SE 26 — `javax.sql.DataSource`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): DataSource extends `Wrapper`, provider connection và pooling lifecycle.
-- [Oracle Java SE 26 — `java.sql.SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): checked exceptions, SQLState và diagnostics.
-- [Oracle Java SE 26 — `SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): khi driver không hỗ trợ optional JDBC feature.
-- [Microsoft Learn — JDBC Driver for SQL Server: Wrappers and interfaces](https://learn.microsoft.com/en-us/sql/connect/jdbc/wrappers-and-interfaces): ví dụ driver thực có hỗ trợ `Wrapper`; không biến chi tiết vendor thành luật chung JDBC.
+- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): prepared statements and JDBC extension handling.
+- [Oracle Java SE 26 — `java.sql.ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): result sets and wrapper APIs.
+- [Oracle Java SE 26 — `javax.sql.DataSource`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): `DataSource` extends `Wrapper`, connection provider, and pooling lifecycle.
+- [Oracle Java SE 26 — `java.sql.SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): checked exceptions, SQLState, and diagnostics.
+- [Oracle Java SE 26 — `SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): when a driver does not support an optional JDBC feature.
+- [Microsoft Learn — JDBC Driver for SQL Server: Wrappers and interfaces](https://learn.microsoft.com/en-us/sql/connect/jdbc/wrappers-and-interfaces): real-world driver example supporting `Wrapper`; do not turn vendor details into general JDBC rules.
 
-**Ghi nhớ:** `isWrapperFor(MyInterface.class)` hỏi liệu đối tượng JDBC có **trực tiếp hoặc gián tiếp expose một interface** hay không; `unwrap(MyInterface.class)` trả một **đối tượng hoặc proxy implement interface đó**, hoặc ném `SQLException` khi không hỗ trợ. Đây là cầu nối chuẩn cho JDBC driver-specific features trong hệ thống dùng proxy/pool, **không phải công cụ bỏ qua ownership, transaction hoặc lifecycle của connection**. Chỉ unwrap khi cần, luôn ưu tiên JDBC portable nếu đáp ứng nghiệp vụ, và kiểm thử với driver/pool thật trước khi phát hành.
+**Remember:** `isWrapperFor(MyInterface.class)` asks whether the JDBC object **directly or indirectly exposes an interface**; `unwrap(MyInterface.class)` returns an **object or proxy implementing that interface**, or throws `SQLException` when unsupported. It is the standard bridge for JDBC driver-specific features in proxy/pool systems, **not a tool for bypassing connection ownership, transactions, or lifecycle**. Unwrap only when needed, always prefer portable JDBC if it satisfies business requirements, and test with real drivers/pools before release.

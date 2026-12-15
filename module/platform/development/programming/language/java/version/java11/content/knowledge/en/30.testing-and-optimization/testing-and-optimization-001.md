@@ -1,47 +1,47 @@
-# Chuỗi, mảng, khoảng chỉ số và các giá trị rỗng — Kiểm thử và tối ưu Java 11
+# Strings, Arrays, Index Ranges, and Empty Values — Testing and Optimization in Java 11
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi xử lý `String`, `T[]` hoặc các đoạn dữ liệu theo chỉ số, lỗi nguy hiểm thường không nằm trong thuật toán lớn mà ở những trường hợp rất nhỏ: **null**, **chuỗi rỗng**, **chỉ có khoảng trắng**, **mảng dài 0**, **lát cắt rỗng ở cuối**, **off-by-one**, **Unicode supplementary character**, **số nguyên tràn khi cộng offset + length**, hoặc **API tự đệm dữ liệu thiếu thay vì báo lỗi**. Những sai sót này thường xuất hiện trong parser, import CSV, HTTP payload, file I/O, giao diện người dùng, bộ nhớ đệm và các đường code hiệu năng cao.
+When working with `String`, `T[]`, or index-based data slices, dangerous bugs usually do not lie in large algorithms, but in very small cases: **null**, **empty strings**, **whitespace-only strings**, **zero-length arrays**, **empty slices at the end**, **off-by-one**, **Unicode supplementary characters**, **integer overflow when adding offset + length**, or **APIs that silently pad missing data instead of reporting an error**. These mistakes commonly appear in parsers, CSV imports, HTTP payloads, file I/O, user interfaces, caches, and high-performance code paths.
 
-Bài nằm trong nhóm **Kiểm thử và tối ưu**: không chỉ nêu phương thức Java, mà trình bày **hợp đồng input/output, kiểm thử biên, kiểm thử ngẫu nhiên có seed, lỗi phổ biến và quyết định tối ưu sau khi đo**. Các API chính đều tồn tại trong **Java 11** và tiếp tục được hỗ trợ trong JDK hiện đại. Ví dụ chính biên dịch được bằng `javac --release 11`, không sử dụng các API nội bộ hay thói quen lỗi thời.
+This lesson belongs to the **Testing and Optimization** group: instead of merely listing Java methods, it presents **input/output contracts, boundary testing, seeded random testing, common pitfalls, and optimization decisions after measurement**. All core APIs exist in **Java 11** and continue to be supported in modern JDKs. The main example compiles with `javac --release 11`, without using internal APIs or obsolete habits.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `null`, `""`, chuỗi chỉ chứa white space, chuỗi literal `"null"`, mảng `null` và mảng dài 0.
-2. Hiểu `String.isEmpty()` so với `isBlank()`, `trim()` so với `strip()`, và tại sao **NBSP U+00A0** không được `Character.isWhitespace` coi là whitespace.
-3. Hiểu Java `String` được lập chỉ số theo **UTF-16 code units**: `length()`, `charAt`, `substring` khác `codePointCount`, `codePoints` và ký tự người dùng nhìn thấy.
-4. Viết điều kiện **half-open ranges `[fromInclusive, toExclusive)`** và offset-size an toàn bằng `Objects.checkIndex`, `checkFromToIndex`, `checkFromIndexSize`.
-5. Biết `Arrays.copyOfRange` có thể **tự đệm 0/null khi to > length**, không luôn ném exception; sử dụng wrapper kiểm bounds khi cần slice nghiêm ngặt.
-6. Kiểm thử `System.arraycopy` cho trường hợp đoạn nhớ chồng nhau, `Arrays.equals`, `Arrays.mismatch`, sao chép sâu/nông và mutability.
-7. Tránh mất giá trị trống cuối chuỗi với `String.split(regex, -1)`, hiểu `String.lines()` cho chuỗi kết thúc bằng line terminator.
-8. Kiểm thử thứ tự và biên ở dữ liệu rỗng, chỉ 1 phần tử, đầu/cuối, malformed index, Unicode và fuzz có seed tái lập.
-9. Chọn `StringBuilder`, `StandardCharsets.UTF_8`, pre-validation và JMH khi thực sự cần tối ưu, thay vì microbenchmark thiếu warm-up.
-10. Có chương trình Java 11 độc lập chứa 12 nhóm kiểm thử tự xác nhận kết quả.
+1. Distinguish `null`, `""`, whitespace-only strings, the literal string `"null"`, `null` arrays, and zero-length arrays.
+2. Understand `String.isEmpty()` versus `isBlank()`, `trim()` versus `strip()`, and why **NBSP U+00A0** is not considered whitespace by `Character.isWhitespace`.
+3. Understand that Java `String` is indexed by **UTF-16 code units**: `length()`, `charAt`, and `substring` differ from `codePointCount`, `codePoints`, and user-perceived characters.
+4. Write conditions for **half-open ranges `[fromInclusive, toExclusive)`** and safe offset-size checks using `Objects.checkIndex`, `checkFromToIndex`, and `checkFromIndexSize`.
+5. Know that `Arrays.copyOfRange` can **silently pad with 0/null when `to > length`** rather than always throwing an exception; use a bounds-checking wrapper when a strict slice is required.
+6. Test `System.arraycopy` for overlapping memory regions, `Arrays.equals`, `Arrays.mismatch`, deep/shallow copying, and mutability.
+7. Avoid losing trailing empty values with `String.split(regex, -1)`, and understand `String.lines()` for strings ending with a line terminator.
+8. Test ordering and boundaries on empty data, single-element data, start/end positions, malformed indices, Unicode, and reproducible seeded fuzzing.
+9. Choose `StringBuilder`, `StandardCharsets.UTF_8`, pre-validation, and JMH when optimization is genuinely needed, rather than microbenchmarks lacking warm-up.
+10. Have a standalone Java 11 program containing 12 self-verifying test groups.
 
-**Special Note:** chỉ lấy kiến thức còn áp dụng đến hiện giờ. `String.isBlank/strip/lines/repeat` đã có từ Java 11; `Objects.checkIndex`, `Arrays.mismatch` và API Unicode vẫn được sử dụng hiện hành. Không hướng dẫn `sun.*`, các hacks truy cập private String storage hoặc mẹo microbenchmark cũ.
+**Special Note:** only use knowledge that still applies today. `String.isBlank/strip/lines/repeat` have been available since Java 11; `Objects.checkIndex`, `Arrays.mismatch`, and the Unicode APIs remain in current use. Do not rely on `sun.*`, hacks accessing private String storage, or outdated microbenchmarking tricks.
 
-## 2. Bảng khái niệm trước khi viết code
+## 2. Concept Table Before Writing Code
 
-| Giá trị/biểu thức | Ý nghĩa | Điều cần kiểm |
+| Value/Expression | Meaning | What to Check |
 | --- | --- | --- |
-| `String value = null` | Không có đối tượng `String` | Gọi `value.length()` ném `NullPointerException` |
-| `String value = ""` | String hiện diện, có **0 UTF-16 code units** | `isEmpty() == true`; `isBlank() == true` |
-| `" \t\n"` | Không rỗng, nhưng chỉ có Java whitespace | `isEmpty() == false`; `isBlank() == true` |
-| `"null"` | Bốn ký tự `n,u,l,l` | Không giống giá trị `null` |
-| `new int[0]` | Mảng tồn tại, độ dài 0 | Lấy `a[0]` lỗi; slice `[0,0)` hợp lệ |
-| `int[] a = null` | Không có object mảng | `a.length` ném NPE; không đồng nghĩa `new int[0]` |
-| `[from,to)` | Bao gồm from, loại trừ to | `0 <= from <= to <= length` |
-| `(offset,count)` | Vị trí bắt đầu và số phần tử | `0 <= offset`, `0 <= count`, `offset+count <= length` sau kiểm overflow |
-| UTF-16 index | Vị trí `char`/code unit | Supplementary emoji thường dài 2 code units |
-| Unicode code point | Scalar value (hoặc unpaired surrogate trong chuỗi không well-formed) | Không luôn tương ứng một glyph/grapheme |
-| User-perceived grapheme | Ký tự hiển thị có thể gồm nhiều code points | Emoji ZWJ/combining marks cần segmenter đúng phiên bản Unicode |
+| `String value = null` | No `String` object | Calling `value.length()` throws `NullPointerException` |
+| `String value = ""` | String exists, with **0 UTF-16 code units** | `isEmpty() == true`; `isBlank() == true` |
+| `" \t\n"` | Not empty, but contains only Java whitespace | `isEmpty() == false`; `isBlank() == true` |
+| `"null"` | Four characters `n,u,l,l` | Not the same as the `null` value |
+| `new int[0]` | Array exists, length 0 | Accessing `a[0]` fails; slice `[0,0)` is valid |
+| `int[] a = null` | No array object | `a.length` throws NPE; not equivalent to `new int[0]` |
+| `[from,to)` | Includes `from`, excludes `to` | `0 <= from <= to <= length` |
+| `(offset,count)` | Starting position and element count | `0 <= offset`, `0 <= count`, `offset+count <= length` after overflow check |
+| UTF-16 index | Position of `char`/code unit | Supplementary emoji typically spans 2 code units |
+| Unicode code point | Scalar value (or unpaired surrogate in a non-well-formed string) | Does not always correspond to one glyph/grapheme |
+| User-perceived grapheme | Displayed character that may consist of multiple code points | Emoji ZWJ/combining marks require a segmenter matching the Unicode version |
 
-**Nguyên tắc thiết kế API:** quyết định rõ đầu vào **cho phép null hay không**, khoảng chỉ số có thể **rỗng hay không**, và khi dữ liệu thiếu thì **báo lỗi hay tự pad**. Không được để hành vi đó phụ thuộc tình cờ vào một phương thức tiện ích.
+**API design principle:** explicitly decide whether inputs **allow null or not**, whether index ranges can be **empty or not**, and whether missing data should **report an error or silently pad**. Never let that behavior depend accidentally on a utility method.
 
-## 3. String: null, empty, blank và Unicode whitespace
+## 3. String: null, empty, blank, and Unicode Whitespace
 
-### 3.1. isEmpty chỉ đo length == 0
+### 3.1. isEmpty Only Measures length == 0
 
 ~~~java
 String a = "";
@@ -53,7 +53,7 @@ String c = null;
 // c.isEmpty() => NullPointerException
 ~~~
 
-Đây là **đoạn minh họa**, không phải một file `main`. Muốn kiểm một giá trị nullable không có nội dung, trước tiên **định nghĩa hợp đồng**:
+This is an **illustrative snippet**, not a `main` file. To check whether a nullable value has no content, first **define the contract**:
 
 ~~~java
 static boolean isNullOrEmpty(String value) {
@@ -65,25 +65,25 @@ static boolean isNullOrBlank(String value) {
 }
 ~~~
 
-Hai phép kiểm khác nhau: `" "` là **không rỗng** nhưng **blank**. Không dùng `String.valueOf(null)` để biểu diễn dữ liệu thiếu theo cách máy đọc: nó tạo **literal `"null"`**, dễ nhầm với một chuỗi thực sự chứa bốn ký tự đó.
+The two checks differ: `" "` is **non-empty** yet **blank**. Do not use `String.valueOf(null)` to represent missing data in machine-readable form: it produces the **literal `"null"`**, which is easily confused with a string actually containing those four characters.
 
-### 3.2. isBlank và strip là Java 11
+### 3.2. isBlank and strip Are in Java 11
 
-`String.isBlank()` và `String.strip()` dựa vào `Character.isWhitespace(int)`; `trim()` cắt các code units có giá trị **≤ U+0020**, nên không tương đương Unicode-aware whitespace logic.
+`String.isBlank()` and `String.strip()` rely on `Character.isWhitespace(int)`; `trim()` strips code units with values **≤ U+0020**, so it is not equivalent to Unicode-aware whitespace logic.
 
 ~~~java
 "\u2003".isBlank()            // true: EM SPACE U+2003
 "\u2003Hi\u2003".strip()       // "Hi"
 "\u2003".trim().isEmpty()     // false
 "\u00A0".isBlank()            // false: NBSP U+00A0
-"\u00A0Hi\u00A0".strip()       // giữ nguyên NBSP
+"\u00A0Hi\u00A0".strip()       // preserves NBSP
 ~~~
 
-Các literal dùng Java Unicode escapes để có hành vi tái lập. **U+00A0 NBSP**, **U+2007 FIGURE SPACE** và **U+202F NARROW NO-BREAK SPACE** là những space separators **không được `Character.isWhitespace` coi là whitespace** theo Java. Đừng khẳng định `strip()` loại bỏ **mọi** ký tự mà Unicode White_Space property có thể liệt kê.
+The literals use Java Unicode escapes for reproducible behavior. **U+00A0 NBSP**, **U+2007 FIGURE SPACE**, and **U+202F NARROW NO-BREAK SPACE** are space separators **not considered whitespace by `Character.isWhitespace`** in Java. Do not claim that `strip()` removes **every** character that the Unicode `White_Space` property might list.
 
-`stripLeading()` và `stripTrailing()` cho phép chỉ cắt một đầu. Nếu đang đọc dữ liệu có khoảng trắng mang ý nghĩa (mật khẩu, text editor, CSV quoted fields), **không tự ý strip**. Nếu đang chuẩn hóa tên hiển thị, cần chính sách rõ ràng cho NBSP, Unicode normalization và locale, không âm thầm biến mọi chuỗi thành blank.
+`stripLeading()` and `stripTrailing()` allow stripping only one end. When reading data where whitespace is meaningful (passwords, text editors, CSV quoted fields), **do not strip arbitrarily**. When normalizing display names, establish a clear policy for NBSP, Unicode normalization, and locale, rather than silently turning every string into blank.
 
-### 3.3. Hợp đồng null rõ hơn fallback tùy tiện
+### 3.3. An Explicit Null Contract Beats Arbitrary Fallbacks
 
 ~~~java
 Objects.requireNonNull(input, "input");                // fail fast
@@ -91,17 +91,17 @@ String safe = Objects.requireNonNullElse(input, "");    // explicit default
 boolean same = Objects.equals(left, right);             // null-safe equality
 ~~~
 
-- `requireNonNull` phù hợp khi **null là lỗi lập trình** và phương thức phải nhận chuỗi có thật.
-- `requireNonNullElse` phù hợp khi contract **chủ động cho phép default**; default không được null.
-- `Objects.equals` hữu ích khi hai references có thể null; lưu ý nó **không** thay `Arrays.equals` để so nội dung mảng.
+- `requireNonNull` is appropriate when **null is a programming bug** and the method must receive a real string.
+- `requireNonNullElse` is appropriate when the contract **intentionally allows a default**; the default must not be null.
+- `Objects.equals` is useful when two references may be null; note that it **does not** replace `Arrays.equals` for comparing array contents.
 
-Không biến **null** thành empty ở mọi tầng nếu việc đó làm mất nghĩa «chưa được cung cấp» đối lập «được cung cấp nhưng rỗng». Với API public, định nghĩa bằng JavaDoc/validation và test rõ.
+Do not convert **null** to empty at every layer if doing so loses the distinction between "not provided" and "provided as empty". For public APIs, define this via Javadoc/validation and clear tests.
 
-## 4. String indexing: UTF-16 không phải số ký tự người nhìn thấy
+## 4. String Indexing: UTF-16 Is Not User-Perceived Character Count
 
-### 4.1. Code units, code points và grapheme clusters
+### 4.1. Code Units, Code Points, and Grapheme Clusters
 
-Java `String.length()` trả **số UTF-16 code units**. Ví dụ:
+Java `String.length()` returns **the number of UTF-16 code units**. For example:
 
 ~~~text
 String = "A" + U+1F642 (🙂) + "e" + U+0301 (combining acute) + "B"
@@ -115,21 +115,21 @@ UTF-16 code units:
   total     = 6
 
 Unicode code points: 5
-User-perceived graphemes (thường): 4
+User-perceived graphemes (typically): 4
 ~~~
 
-Bởi vậy `charAt(1)` của chuỗi trên là **high surrogate**, không phải một emoji đầy đủ; `substring(1,2)` có thể tạo chuỗi chỉ chứa **một surrogate chưa ghép cặp**.
+Therefore `charAt(1)` of the string above is a **high surrogate**, not a complete emoji; `substring(1,2)` can produce a string containing only **an unpaired surrogate**.
 
-Sử dụng:
-- `codePointAt(indexUtf16)` khi cần code point tại một **UTF-16 index**.
-- `codePointCount(0, s.length())` để đếm code points.
-- `offsetByCodePoints(0, n)` để đổi vị trí code point sang UTF-16 offset.
-- `s.codePoints()` để duyệt các code points.
-- `substring(fromUtf16,toUtf16)` khi đã xác định **offsets UTF-16** chính xác.
+Use:
+- `codePointAt(indexUtf16)` when you need the code point at a **UTF-16 index**.
+- `codePointCount(0, s.length())` to count code points.
+- `offsetByCodePoints(0, n)` to convert a code point position to a UTF-16 offset.
+- `s.codePoints()` to iterate over code points.
+- `substring(fromUtf16,toUtf16)` once exact **UTF-16 offsets** have been determined.
 
-**Code points cũng chưa luôn là graphemes:** chuỗi `e + U+0301` thường hiển thị thành một ký tự có dấu nhưng là 2 code points. Một số emoji có multiple code points nối bằng ZWJ. Nếu cắt theo user-visible grapheme, cần một cơ chế Unicode grapheme boundary phù hợp với version/data của ứng dụng; đừng dùng `substring` hoặc `codePoints` rồi tuyên bố chúng luôn cắt đúng glyph.
+**Code points are not always graphemes either:** the string `e + U+0301` typically displays as one accented character but consists of 2 code points. Some emoji consist of multiple code points joined by ZWJ. If slicing by user-visible grapheme, use a Unicode grapheme boundary mechanism matching the application's version/data; do not use `substring` or `codePoints` and claim they always slice by glyph.
 
-### 4.2. Slicing theo code point mà không cắt đôi surrogate pair
+### 4.2. Slicing by Code Point Without Splitting a Surrogate Pair
 
 ~~~java
 static String codePointSlice(String value, int from, int to) {
@@ -142,11 +142,11 @@ static String codePointSlice(String value, int from, int to) {
 }
 ~~~
 
-Đây là **đoạn minh họa** (đã được đưa nguyên lý vào chương trình hoàn chỉnh ở dưới), không phải hàm segment grapheme. Ví dụ `codePointSlice("A🙂B",1,2)` trả emoji đúng; index 1 là **code-point position**, không phải UTF-16 position.
+This is an **illustrative snippet** (whose principle is included in the complete program below), not a grapheme segmentation function. For example, `codePointSlice("A🙂B",1,2)` returns the emoji intact; index 1 is a **code-point position**, not a UTF-16 position.
 
-Nếu cần cắt liên tục nhiều đoạn trong một string cực dài, gọi `codePointCount` và `offsetByCodePoints` lặp lại có thể tốn thêm duyệt chuỗi. Tối ưu sau khi profile: có thể precompute offsets cho cấu trúc ổn định hoặc xử lý một lần theo code point stream, thay vì tự viết arithmetic trên surrogate offsets.
+If you need to slice many segments repeatedly from a very long string, calling `codePointCount` and `offsetByCodePoints` repeatedly can incur extra string scans. Optimize after profiling: you can precompute offsets for a stable structure or process once via a code point stream, rather than hand-writing arithmetic on surrogate offsets.
 
-### 4.3. Unicode normalization cho so sánh nội dung
+### 4.3. Unicode Normalization for Content Comparison
 
 ~~~java
 String composed = "\u00E9";     // é: one code point
@@ -158,32 +158,32 @@ Normalizer.normalize(composed, Normalizer.Form.NFC)
     .equals(Normalizer.normalize(decomposed, Normalizer.Form.NFC)); // true
 ~~~
 
-Đây là mã minh họa, cần `java.text.Normalizer`. `String.equals` so code units, không tự canonical normalize. Tùy ngữ cảnh, normalized form (ví dụ **NFC**) hỗ trợ so sánh tên/tag có dấu. Nhưng normalization **không thay thế** locale-aware collation, Unicode confusable detection hoặc luật bảo mật identifier. Với mật khẩu/token đã có đặc tả bytes, tự normalize có thể làm sai giao thức.
+This is illustrative code requiring `java.text.Normalizer`. `String.equals` compares code units and does not automatically perform canonical normalization. Depending on context, a normalized form (such as **NFC**) helps when comparing accented names/tags. However, normalization **does not replace** locale-aware collation, Unicode confusable detection, or identifier security rules. For passwords/tokens with byte-level specifications, automatic normalization can break the protocol.
 
-## 5. Khoảng chỉ số: một quy ước, nhiều API
+## 5. Index Ranges: One Convention, Many APIs
 
-### 5.1. Half-open [from,to)
+### 5.1. Half-Open [from,to)
 
-Trong Java, các API như `substring(begin,end)`, `Arrays.copyOfRange(a,from,to)` và `List.subList(from,to)` thường dùng **start inclusive, end exclusive**. Đối với mảng/string dài `n`:
+In Java, APIs such as `substring(begin,end)`, `Arrays.copyOfRange(a,from,to)`, and `List.subList(from,to)` commonly use **start inclusive, end exclusive**. For an array/string of length `n`:
 
 ~~~text
 0 <= from <= to <= n
 
-[0,n)      => toàn bộ n phần tử
-[0,0)      => empty range ở đầu
-[n,n)      => empty range ở cuối
-[i,i)      => empty range giữa chuỗi/mảng
-[n-1,n)    => đúng phần tử cuối
-[n,n+1)    => vượt bounds
-[-1,0)     => chỉ số âm
-[2,1)      => range đảo ngược
+[0,n)      => all n elements
+[0,0)      => empty range at the beginning
+[n,n)      => empty range at the end
+[i,i)      => empty range in the middle of the string/array
+[n-1,n)    => exactly the last element
+[n,n+1)    => out of bounds
+[-1,0)     => negative index
+[2,1)      => reversed range
 ~~~
 
-**Index của một phần tử khác endpoint của một range.** `charAt(n)` hoặc `a[n]` không hợp lệ, nhưng `substring(n,n)` hay `Arrays.copyOfRange(a,n,n)` có thể hợp lệ. Điều này là nguồn gây lỗi off-by-one phổ biến.
+**An element index differs from a range endpoint.** `charAt(n)` or `a[n]` is invalid, whereas `substring(n,n)` or `Arrays.copyOfRange(a,n,n)` can be valid. This is a common source of off-by-one bugs.
 
-### 5.2. Kiểm biên bằng Objects hiện hành
+### 5.2. Bounds Checking with Current Objects Methods
 
-Java 11 có sẵn:
+Java 11 provides built-in:
 
 ~~~java
 Objects.checkIndex(index, length);
@@ -191,41 +191,41 @@ Objects.checkFromToIndex(fromInclusive, toExclusive, length);
 Objects.checkFromIndexSize(offset, count, length);
 ~~~
 
-- `checkIndex` hợp lệ khi `0 <= index < length`.
-- `checkFromToIndex` hợp lệ khi `0 <= from <= to <= length`.
-- `checkFromIndexSize` hợp lệ khi `offset >= 0`, `count >= 0` và toán học `offset + count <= length`.
-- Các hàm trả lại index/from value khi hợp lệ, ném `IndexOutOfBoundsException` khi không hợp lệ.
-- **checkFromIndexSize kiểm tránh integer overflow**; không tự viết `if (offset + count > length)` khi `offset + count` có thể tràn `int` thành âm.
+- `checkIndex` is valid when `0 <= index < length`.
+- `checkFromToIndex` is valid when `0 <= from <= to <= length`.
+- `checkFromIndexSize` is valid when `offset >= 0`, `count >= 0`, and mathematically `offset + count <= length`.
+- These methods return the index/`from` value when valid, and throw `IndexOutOfBoundsException` when invalid.
+- **`checkFromIndexSize` prevents integer overflow**; do not hand-write `if (offset + count > length)` when `offset + count` can overflow `int` into negative values.
 
-Ví dụ khi `offset = Integer.MAX_VALUE-3`, `count = 10`, `length=Integer.MAX_VALUE`, phép cộng int vượt giới hạn. `Objects.checkFromIndexSize` vẫn **từ chối** range này đúng nghĩa, trong khi kiểm bằng phép cộng int đơn giản có thể sai.
+For example, when `offset = Integer.MAX_VALUE-3`, `count = 10`, and `length=Integer.MAX_VALUE`, integer addition overflows. `Objects.checkFromIndexSize` still **rejects** this range properly, whereas a naive integer-addition check can fail.
 
-### 5.3. Range (offset,count) khác range [from,to)
+### 5.3. Range (offset,count) Differs from Range [from,to)
 
-API I/O hoặc buffer thường nhận `offset, length`; API `substring` nhận `from,to`. Trộn hai kiểu dẫn đến lỗi:
+I/O or buffer APIs typically take `offset, length`; `substring` APIs take `from,to`. Mixing the two styles leads to bugs:
 
 ~~~java
-// Sai nếu size là số phần tử:
+// Wrong if size is an element count:
 array = Arrays.copyOfRange(source, offset, size);
 
-// Đúng khi đã validate offset/count:
+// Right once offset/count is validated:
 Objects.checkFromIndexSize(offset, size, source.length);
 array = Arrays.copyOfRange(source, offset, offset + size);
 ~~~
 
-Sau validation thì `offset + size <= source.length` nên phép cộng an toàn. Với dữ liệu không tin cậy, validate **trước** khi allocate mảng kết quả; không để attacker tự chọn offset/length quá lớn gây `OutOfMemoryError` hoặc bypass bounds check.
+After validation, `offset + size <= source.length`, so the addition is safe. With untrusted data, validate **before** allocating the result array; do not let an attacker pick an excessively large offset/length to cause `OutOfMemoryError` or bypass bounds checks.
 
-## 6. Arrays: copy chính xác, zero-padding và mutability
+## 6. Arrays: Exact Copying, Zero-Padding, and Mutability
 
-### 6.1. Arrays.copyOfRange có một bẫy
+### 6.1. Arrays.copyOfRange Has a Trap
 
-`Arrays.copyOfRange(original,from,to)` **cho phép `to > original.length`** trong nhiều overloads. Nó tạo mảng mới dài `to-from` và **đệm các phần tử thiếu**:
+`Arrays.copyOfRange(original,from,to)` **allows `to > original.length`** in many overloads. It creates a new array of length `to-from` and **pads the missing elements**:
 
-- `int[]`, `byte[]`, `long[]`: đệm **0**.
-- `boolean[]`: đệm **false**.
-- `char[]`: đệm **U+0000**.
-- `Object[]`: đệm **null**.
+- `int[]`, `byte[]`, `long[]`: padded with **0**.
+- `boolean[]`: padded with **false**.
+- `char[]`: padded with **U+0000**.
+- `Object[]`: padded with **null**.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] source = {7, 8};
@@ -233,7 +233,7 @@ int[] padded = Arrays.copyOfRange(source, 1, 4);
 // padded = [8, 0, 0]
 ~~~
 
-Nếu parser coi thiếu 2 elements là **malformed input**, không được dùng `copyOfRange` trần rồi chấp nhận 0 như dữ liệu thật. Wrapper nghiêm ngặt:
+If a parser treats 2 missing elements as **malformed input**, do not use bare `copyOfRange` and silently accept 0 as real data. Strict wrapper:
 
 ~~~java
 static int[] copyExact(int[] source, int from, int to) {
@@ -243,9 +243,9 @@ static int[] copyExact(int[] source, int from, int to) {
 }
 ~~~
 
-**`Arrays.copyOfRange(source,source.length,source.length)` hợp lệ** và trả mảng rỗng. Ngược lại, `from > source.length` lỗi; `from > to` lỗi. `Arrays.copyOf` cũng có thể đệm khi tăng newLength. Sự khác biệt giữa **slice đã kiểm bounds** và **copy-with-padding** phải có trong hợp đồng API.
+**`Arrays.copyOfRange(source,source.length,source.length)` is valid** and returns an empty array. Conversely, `from > source.length` fails; `from > to` fails. `Arrays.copyOf` can also pad when increasing `newLength`. The distinction between **bounds-checked slice** and **copy-with-padding** must be stated in the API contract.
 
-### 6.2. System.arraycopy và các mảng đè nhau
+### 6.2. System.arraycopy and Overlapping Arrays
 
 ~~~java
 int[] values = {1, 2, 3, 4};
@@ -253,9 +253,9 @@ System.arraycopy(values, 0, values, 1, 3);
 // values = [1, 1, 2, 3]
 ~~~
 
-`System.arraycopy` xử lý được hai vùng source/destination **chồng nhau** theo semantics như thông qua bản sao tạm; không cần tự viết vòng for từ trái sang phải vốn có thể ghi đè dữ liệu chưa đọc.
+`System.arraycopy` handles **overlapping** source/destination regions with semantics equivalent to copying through a temporary copy; there is no need to hand-write a left-to-right `for` loop that could overwrite unread data.
 
-Đầu vào phải có source/dest khác null, kiểu tương thích và indices/count hợp lệ. Với reference arrays, Java vẫn kiểm type compatibility và có thể ném `ArrayStoreException` khi copy vào component type không phù hợp; không cố nuốt lỗi rồi giữ mảng đích đã sửa một phần.
+Inputs must have non-null source/dest, compatible types, and valid indices/count. For reference arrays, Java still checks type compatibility and can throw `ArrayStoreException` when copying into an incompatible component type; do not swallow the error and leave the destination array partially modified.
 
 ### 6.3. ==, equals, mismatch, clone
 
@@ -263,21 +263,21 @@ System.arraycopy(values, 0, values, 1, 3);
 int[] a = {1, 2};
 int[] b = {1, 2};
 
-a == b;                 // false: khác object
-Arrays.equals(a, b);    // true: bằng giá trị
-Arrays.mismatch(a, b);  // -1: không có index khác nhau
+a == b;                 // false: different objects
+Arrays.equals(a, b);    // true: equal by value
+Arrays.mismatch(a, b);  // -1: no differing index
 ~~~
 
-`Arrays.mismatch` có từ Java 9, hiện vẫn dùng được; trả index đầu tiên khác, hoặc `-1` nếu cùng nội dung (với mảng cùng kiểu). `Arrays.compare` hữu ích khi cần lexicographical ordering, nhưng không dùng khi chỉ cần equality.
+`Arrays.mismatch` has been available since Java 9 and remains current; it returns the first differing index, or `-1` if contents match (for arrays of the same type). `Arrays.compare` is useful when lexicographical ordering is needed, but do not use it when only equality is required.
 
-`a.clone()` hoặc `Arrays.copyOf(a,a.length)` tạo mảng mới; với **primitive array**, các giá trị được copy. Với **Object[]**, copy là **shallow**: references trong hai mảng vẫn trỏ tới các objects con. Với `int[][]`, `clone()` chỉ copy outer array; nested arrays vẫn chia sẻ. Muốn kiểm nested-array contents có thể dùng `Arrays.deepEquals` hoặc viết logic clone deep tùy contract.
+`a.clone()` or `Arrays.copyOf(a,a.length)` creates a new array; for a **primitive array**, values are copied. For **`Object[]`**, the copy is **shallow**: references in both arrays still point to the child objects. For `int[][]`, `clone()` only copies the outer array; nested arrays remain shared. To compare nested-array contents, use `Arrays.deepEquals`, or write deep-cloning logic according to the contract.
 
-### 6.4. Arrays.asList và List.of không giống nhau
+### 6.4. Arrays.asList and List.of Are Not the Same
 
 ~~~java
 String[] backing = {"a", "b"};
 List<String> view = Arrays.asList(backing);
-view.set(0, "x");       // backing[0] trở thành "x"
+view.set(0, "x");       // backing[0] becomes "x"
 view.add("c");          // UnsupportedOperationException
 
 List<String> fixed = List.of("a", "b");
@@ -285,61 +285,61 @@ fixed.set(0, "x");      // UnsupportedOperationException
 List.of((String)null);  // NullPointerException
 ~~~
 
-Đây là **mã minh họa**, các dòng lỗi có chủ đích, không chạy liền trong production. `Arrays.asList` trả **fixed-size list backed by array**, có thể `set` nhưng không `add/remove`. `List.of` trả unmodifiable list và **không cho null**. `Arrays.asList(new int[]{1,2})` tạo list có **một phần tử là int[]**, không phải `List<Integer>` hai phần tử.
+This is **illustrative code** with intentional error lines, not meant to run straight in production. `Arrays.asList` returns a **fixed-size list backed by the array**, allowing `set` but not `add/remove`. `List.of` returns an unmodifiable list and **disallows null**. `Arrays.asList(new int[]{1,2})` creates a list with **a single element of type `int[]`**, not a two-element `List<Integer>`.
 
-Nếu cần list có thể thêm/xóa, dùng `new ArrayList<>(Arrays.asList(...))` hoặc tạo collection phù hợp, không cố ép view fixed-size thành mutable bằng cast.
+If you need a list that supports adding/removing, use `new ArrayList<>(Arrays.asList(...))` or create an appropriate collection; do not try to force a fixed-size view to be mutable via a cast.
 
-## 7. Giá trị rỗng trong parser, split và lines
+## 7. Empty Values in Parsers, split, and lines
 
-### 7.1. split mặc định loại trailing empty fields
+### 7.1. split Drops Trailing Empty Fields by Default
 
 ~~~java
 "a,,".split(",");       // ["a"]
 "a,,".split(",", -1);   // ["a", "", ""]
 ~~~
 
-Vì `split(regex)` tương đương `split(regex,0)`, **trailing empty strings bị bỏ**. Với TSV/CSV-like dữ liệu nơi trường rỗng ở cuối là hợp lệ, dùng **negative limit** khi muốn giữ chúng. Tuy nhiên `String.split` **không phải CSV parser đầy đủ**: quoted commas, escaped quotes, multi-line quoted fields phải xử lý bằng parser có contract đúng.
+Because `split(regex)` is equivalent to `split(regex,0)`, **trailing empty strings are discarded**. For TSV/CSV-like data where trailing empty fields are valid, use a **negative limit** when you want to keep them. However, `String.split` is **not a full CSV parser**: quoted commas, escaped quotes, and multi-line quoted fields must be handled by a parser with the proper contract.
 
-`split` nhận **regular expression**, không phải delimiter literal trong mọi trường hợp. Ví dụ tách theo dấu chấm cần `split("\\.")` trong Java source; `split(".")` nghĩa là regex dấu chấm match gần như mọi ký tự.
+`split` takes a **regular expression**, not a literal delimiter in all cases. For example, splitting on a dot requires `split("\\.")` in Java source; `split(".")` means the regex dot matching nearly every character.
 
-### 7.2. String.lines() của Java 11
+### 7.2. Java 11's String.lines()
 
-`String.lines()` trả `Stream<String>` của các lines, hiểu line terminators **LF (`\n`)**, **CR (`\r`)** và **CRLF (`\r\n`)**, loại bỏ terminator khỏi element.
+`String.lines()` returns a `Stream<String>` of lines, recognizing line terminators **LF (`\n`)**, **CR (`\r`)**, and **CRLF (`\r\n`)**, and stripping the terminator from each element.
 
 ~~~java
 "".lines().count();          // 0
-"a\n".lines().count();       // 1, không thêm dòng rỗng cuối
-"\n".lines().count();        // 1, một dòng rỗng
+"a\n".lines().count();       // 1, no extra empty line added at the end
+"\n".lines().count();        // 1, one empty line
 "a\r\nb\r".lines().count();  // 2
 ~~~
 
-`lines()` có thể xử lý lazy, phù hợp chia line khi không cần materialize một mảng lớn. Nhưng nó **không** giữ nguyên dấu terminator hoặc trailing empty-line artifact; nếu cần bảo toàn bytes/line-ending chính xác, giữ raw string/bytes và định nghĩa parser khác.
+`lines()` can be processed lazily, making it suitable for splitting lines without materializing a large array. However, it does **not** preserve the terminators or trailing empty-line artifacts; if exact bytes/line-endings must be preserved, keep the raw string/bytes and define a different parser.
 
-### 7.3. Các loại empty nên xuất hiện trong test matrix
+### 7.3. Types of Empty Cases That Should Appear in a Test Matrix
 
-| Đầu vào | Phép kiểm |
+| Input | Check |
 | --- | --- |
-| `null` | Fail-fast hay explicit fallback đúng contract? |
-| `""` | Empty string không bị nhầm với absent? |
-| `" "`, `"\t"`, `"\n"` | Blank nhưng non-empty? |
-| `"\u2003"` | Java whitespace, strip được? |
-| `"\u00A0"` | NBSP không được coi như Java whitespace? |
-| `"a,,"` | Có giữ trailing empty fields? |
-| `"\n"` | Một empty line? |
-| Mảng 0 phần tử | `[0,0)` hợp lệ, `a[0]` lỗi? |
-| Mảng 1 phần tử | Phần tử cuối và end-exclusive đúng? |
-| Range `[n,n)` | Empty-at-end hợp lệ? |
-| Range `[n,n+1)` | Báo lỗi, không âm thầm pad? |
-| Cộng offset/count rất lớn | Tránh integer overflow? |
-| Emoji, combining marks, tiếng Việt | Có cắt đôi surrogate, mất normalization? |
+| `null` | Fail-fast or explicit fallback matching the contract? |
+| `""` | Empty string not confused with absent? |
+| `" "`, `"\t"`, `"\n"` | Blank yet non-empty? |
+| `"\u2003"` | Java whitespace, stripped properly? |
+| `"\u00A0"` | NBSP not treated as Java whitespace? |
+| `"a,,"` | Trailing empty fields preserved? |
+| `"\n"` | One empty line? |
+| Zero-element array | `[0,0)` valid, `a[0]` fails? |
+| Single-element array | Last element and end-exclusive handled properly? |
+| Range `[n,n)` | Empty-at-end valid? |
+| Range `[n,n+1)` | Reports error, does not silently pad? |
+| Adding very large offset/count | Avoids integer overflow? |
+| Emoji, combining marks, Vietnamese | Splits surrogate pair or loses normalization? |
 
-## 8. Chương trình Java 11 độc lập: kiểm thử 12 nhóm
+## 8. Standalone Java 11 Program: Testing 12 Groups
 
-File `StringsArraysRangesLab.java` kiểm **null/blank**, Unicode, normalization, String ranges, `Objects` checks, array copy/overlap, list mutability, split/lines, và các phép kiểm ngẫu nhiên **deterministic seeded**. Không dùng JUnit hoặc thư viện ngoài để ai cũng chạy được với JDK 11. `check(...)` ném `AssertionError` ngay cả khi không bật `-ea`.
+The file `StringsArraysRangesLab.java` tests **null/blank**, Unicode, normalization, String ranges, `Objects` checks, array copy/overlap, list mutability, split/lines, and **deterministic seeded** random checks. It uses no JUnit or external libraries so anyone can run it with JDK 11. `check(...)` throws `AssertionError` even without `-ea` enabled.
 
-Các assertions về exception dùng `expect(type, Runnable, caseName)`: nếu **không có exception** hoặc **sai loại**, test fail ngay. Với các phép random, chỉ số được chọn trong khoảng hợp lệ; kết quả được so với một cách xây dựng độc lập, giúp phát hiện lỗi index không lặp lại cùng thuật toán.
+Exception assertions use `expect(type, Runnable, caseName)`: if **no exception** or **the wrong type** is thrown, the test fails immediately. For random checks, indices are chosen within valid bounds; results are compared against an independent construction, helping catch index bugs without repeating the same algorithm.
 
-### 8.1. File đầy đủ: StringsArraysRangesLab.java
+### 8.1. Complete File: StringsArraysRangesLab.java
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -640,16 +640,16 @@ public final class StringsArraysRangesLab {
 ~~~
 
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and Running
 
-Với **JDK 11 trở lên**, lưu code trong file tên đúng `StringsArraysRangesLab.java`:
+With **JDK 11 or later**, save the code in a file named `StringsArraysRangesLab.java`:
 
 ~~~bash
 javac --release 11 -encoding UTF-8 StringsArraysRangesLab.java
 java StringsArraysRangesLab
 ~~~
 
-**Stdout chính xác khi toàn bộ assertions PASS:**
+**Exact stdout when all assertions PASS:**
 
 ~~~text
 PASS null versus empty and blank contracts
@@ -667,57 +667,57 @@ PASS StringBuilder and UTF-8 roundtrip
 ALL STRING ARRAY RANGE TESTS PASSED
 ~~~
 
-**Vì sao không dùng một kết quả ngẫu nhiên trên từng máy?** Hai phép test sinh dữ liệu dùng `new Random(20261107L)` và `new Random(3452026L)`, cùng seed nên có thể tái lập cùng dãy dữ liệu khi debug. Tuy nhiên **seed cố định không chứng minh mọi input đều đúng**. Chạy thêm seeds khác, input do fuzzer/property-based framework sinh và corpus lỗi production đã redacted khi áp vào một thư viện thật.
+**Why not use unseeded random results per machine?** The two generative tests use `new Random(20261107L)` and `new Random(3452026L)`, so with the same seed they can reproduce the exact same data sequence during debugging. However, **a fixed seed does not prove every input is correct**. Run additional seeds, inputs generated by a fuzzer/property-based framework, and a redacted production bug corpus when applying to a real library.
 
-### 8.3. Mỗi nhóm kiểm thử xác minh điều gì?
+### 8.3. What Does Each Test Group Verify?
 
-1. **Null/empty/blank:** phân biệt NPE với string rỗng, blank; `Objects.equals` và `requireNonNullElse` giữ nghĩa null được xác định rõ.
-2. **Unicode whitespace:** kiểm `EM SPACE U+2003` được `isBlank/strip` nhận ra, `NBSP U+00A0` không được coi là Java whitespace; phân biệt `trim`.
-3. **UTF-16:** sử dụng emoji U+1F642 để chắc chắn 2 code units, kiểm high/low surrogate, slicing theo code point không cắt đôi emoji.
-4. **Normalization:** `é` precomposed và `e + combining acute` không bằng nhau dưới `String.equals`, nhưng trở thành tương đương sau NFC.
-5. **String ranges:** `[0,n)`, `[n,n)`, `[i,i)` hợp lệ; `charAt(n)`, `substring(2,1)`, `substring(0,n+1)` ném exception.
-6. **Objects bounds:** xác nhận boundaries 0, n, negative, reversed, invalid offset+length, và trường hợp **integer overflow**.
-7. **Arrays:** strict wrapper từ chối overrun; `copyOfRange` đơn lẻ có zero-padding; `System.arraycopy` xử lý overlap; clone array không cùng reference; `Arrays.mismatch` xác định index đầu khác.
-8. **Array-backed list:** `Arrays.asList` có thể `set` và ghi ngược vào mảng nhưng không thể `add`; `List.of` bất biến và từ chối null; primitive array là một phần tử của List.
-9. **split/lines:** `split(",", -1)` giữ trailing blanks; `lines()` không tự thêm empty line cuối; `repeat` Java 11.
-10. **10.000 random array slices:** so `copyExact` với kết quả từ `System.arraycopy` trên dữ liệu kích thước 0..32 và các range hợp lệ.
-11. **5.000 random Unicode slices:** xây Unicode string từ code points (bao gồm dấu tiếng Việt, emoji, combining mark), so với `new String(codePointsSubset,0,count)`.
-12. **Builder/UTF-8:** `StringBuilder` xây chuỗi lặp; rõ ràng 2 ký tự Unicode `é🙂` có **3 UTF-16 code units nhưng 6 UTF-8 bytes** và roundtrip với `StandardCharsets.UTF_8`.
+1. **Null/empty/blank:** distinguishes NPE from empty string and blank; `Objects.equals` and `requireNonNullElse` preserve well-defined null semantics.
+2. **Unicode whitespace:** checks that `EM SPACE U+2003` is recognized by `isBlank/strip`, `NBSP U+00A0` is not considered Java whitespace, and distinguishes `trim`.
+3. **UTF-16:** uses emoji U+1F642 to guarantee 2 code units, checks high/low surrogates, and slices by code point without splitting the emoji.
+4. **Normalization:** precomposed `é` and `e + combining acute` are unequal under `String.equals`, yet become equivalent after NFC.
+5. **String ranges:** `[0,n)`, `[n,n)`, `[i,i)` are valid; `charAt(n)`, `substring(2,1)`, and `substring(0,n+1)` throw exceptions.
+6. **Objects bounds:** verifies boundaries 0, n, negative, reversed, invalid offset+length, and **integer overflow**.
+7. **Arrays:** the strict wrapper rejects overrun; bare `copyOfRange` zero-pads; `System.arraycopy` handles overlap; cloned arrays do not share references; `Arrays.mismatch` identifies the first differing index.
+8. **Array-backed list:** `Arrays.asList` allows `set` and writes back to the array, but cannot `add`; `List.of` is unmodifiable and rejects null; a primitive array is a single element in a List.
+9. **split/lines:** `split(",", -1)` retains trailing blanks; `lines()` does not add a trailing empty line; Java 11 `repeat`.
+10. **10,000 random array slices:** compares `copyExact` against `System.arraycopy` on inputs of size 0..32 and valid ranges.
+11. **5,000 random Unicode slices:** builds Unicode strings from code points (including Vietnamese diacritics, emoji, combining marks) and compares with `new String(codePointsSubset,0,count)`.
+12. **Builder/UTF-8:** `StringBuilder` constructs repeated strings; clearly shows 2 Unicode characters `é🙂` have **3 UTF-16 code units yet 6 UTF-8 bytes** and round-trips with `StandardCharsets.UTF_8`.
 
-### 8.4. Kiểm thử invalid inputs phải là «first-class»
+### 8.4. Testing Invalid Inputs Must Be "First-Class"
 
-Một bài test input hợp lệ duy nhất sẽ không tìm được phần lớn lỗi. Với hàm `slice(source,from,to)`, test table tối thiểu:
+A single valid-input test will miss most bugs. For a `slice(source,from,to)` function, the minimum test table is:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| `source = null` | NPE với message hợp đồng. |
-| `source.length = 0, [0,0)` | Trả mảng dài 0. |
+| `source = null` | NPE with contract message. |
+| `source.length = 0, [0,0)` | Returns zero-length array. |
 | `source.length = 0, [0,1)` | IndexOutOfBoundsException. |
-| `source.length = 1, [0,1)` | Giữ phần tử duy nhất. |
-| `source.length = 1, [1,1)` | Trả mảng rỗng. |
+| `source.length = 1, [0,1)` | Retains the single element. |
+| `source.length = 1, [1,1)` | Returns empty array. |
 | `[-1,0)` | Exception. |
 | `[1,0)` | Exception. |
-| `[0,n+1)` | Exception nếu contract strict. |
-| `[n,n)` | Hợp lệ. |
-| `offset=Integer.MAX_VALUE-3,count=10` | Exception trước khi cộng dẫn đến overflow. |
-| Input array sau khi copy | **Không** bị thay đổi. |
-| Range full `[0,n)` | Kết quả có nội dung bằng mảng gốc, nhưng **object mới** nếu gọi copy. |
+| `[0,n+1)` | Exception if contract is strict. |
+| `[n,n)` | Valid. |
+| `offset=Integer.MAX_VALUE-3,count=10` | Exception before addition causes overflow. |
+| Input array after copying | **Not** mutated. |
+| Full range `[0,n)` | Result has equal content to original array, yet is a **new object** if copy is called. |
 
-Nếu contract của ứng dụng **chủ động muốn zero-pad** (ví dụ chuẩn bị fixed-size binary frame), test phải diễn đạt rõ sự khác biệt và không dùng strict wrapper. **Một API tốt không phải lúc nào cũng ném exception; điều quan trọng là nhất quán với hợp đồng.**
+If the application contract **intentionally wants zero-padding** (e.g., preparing a fixed-size binary frame), tests must clearly express that distinction and not use the strict wrapper. **A good API does not always throw an exception; what matters is consistency with its contract.**
 
-## 9. Tối ưu: đo trước, giữ correctness
+## 9. Optimization: Measure First, Preserve Correctness
 
-### 9.1. Đừng tối ưu bằng cách bỏ range validation tùy tiện
+### 9.1. Do Not Optimize by Arbitrarily Removing Range Validation
 
-Một phép `Objects.checkFromToIndex` có vẻ là vài dòng code thừa, nhưng nó bảo vệ API trước dữ liệu sai, tình huống `offset+count` overflow và hành vi pad ngoài ý muốn. Trong nhiều trường hợp JIT đã có thể inline/loại bỏ kiểm tra dư khi range được chứng minh hợp lệ; **không tự kết luận** rằng bỏ validation làm chương trình nhanh hơn nếu chưa benchmark đúng workload.
+A call to `Objects.checkFromToIndex` may look like a few extra lines of code, but it protects the API against bad data, `offset+count` overflow, and unintended padding behavior. In many cases the JIT can inline or eliminate redundant checks when ranges are proven valid; **do not assume** that removing validation makes the program faster without benchmarking the actual workload.
 
-Hành vi exception cũng là một phần contract. Bỏ kiểm soát bounds có thể biến `IndexOutOfBoundsException` rõ ràng thành dữ liệu bị copy/pad mà không báo lỗi, khiến corruption xuất hiện xa nguồn gốc.
+Exception behavior is also part of the contract. Removing bounds checks can turn a clear `IndexOutOfBoundsException` into silently copied/padded data, causing corruption far from its source.
 
-### 9.2. StringBuilder và allocation
+### 9.2. StringBuilder and Allocation
 
-`String` là immutable. Ghép chuỗi lặp liên tục bằng `result += part` trong một số đường code có thể tạo nhiều intermediate strings, nhưng compiler/JIT cũng có tối ưu riêng, nhất là với concatenation expressions. Đừng mặc định mọi `+` là chậm; đối với một biểu thức ngắn, `+` thường dễ đọc và có hiệu năng tốt.
+`String` is immutable. Repeatedly concatenating strings with `result += part` in some code paths can create many intermediate strings, though the compiler/JIT also has its own optimizations, especially for concatenation expressions. Do not assume every `+` is slow; for short expressions, `+` is often readable and performs well.
 
-Khi xây một chuỗi dài trong vòng lặp:
+When building a long string in a loop:
 
 ~~~java
 StringBuilder builder = new StringBuilder();
@@ -727,11 +727,11 @@ for (String element : elements) {
 String result = builder.toString();
 ~~~
 
-Đây là **đoạn minh họa**, giả định `elements` đã có; trong chương trình chạy thật ở trên, builder được kiểm với 1.000 ký tự và `String.repeat`. `StringBuilder` không thread-safe; không chia sẻ cùng instance mutable giữa nhiều threads trừ khi có đồng bộ hóa thích hợp.
+This is an **illustrative snippet**, assuming `elements` already exists; in the runnable program above, the builder is tested against 1,000 characters and `String.repeat`. `StringBuilder` is not thread-safe; do not share the same mutable instance across multiple threads without proper synchronization.
 
-Nếu biết kích thước gần đúng, có thể `new StringBuilder(estimatedCapacity)` để giảm resize, nhưng không tính capacity bằng phép cộng int không kiểm overflow. Với input từ user, giới hạn số phần tử/tổng độ dài để tránh memory DoS. `String.repeat(n)` có thể tốn bộ nhớ lớn; cũng cần giới hạn n khi không tin cậy.
+If the approximate size is known, you can use `new StringBuilder(estimatedCapacity)` to reduce resizing, but do not compute capacity using unchecked integer addition. With user-supplied input, limit the element count/total length to prevent memory DoS. `String.repeat(n)` can consume large amounts of memory; also bound `n` when untrusted.
 
-### 9.3. UTF-8 bytes không phải String length
+### 9.3. UTF-8 Bytes Are Not String Length
 
 ~~~java
 String text = "\u00E9\uD83D\uDE42"; // é🙂
@@ -739,164 +739,164 @@ int utf16Units = text.length(); // 3
 int byteCount = text.getBytes(StandardCharsets.UTF_8).length; // 6
 ~~~
 
-Nếu protocol/file/network buffer quy định **byte length**, không dùng `String.length()` để allocate buffer, build Content-Length hoặc tính offset. Encode/decode với charset tường minh (`StandardCharsets.UTF_8`), phù hợp từ Java 11 tới hiện hành. Nếu đang xử lý binary data, ưu tiên `byte[]` hoặc `ByteBuffer` với byte offsets, không trộn byte indices và String UTF-16 indices.
+If a protocol/file/network buffer specifies **byte length**, do not use `String.length()` to allocate buffers, build `Content-Length`, or compute offsets. Encode/decode with an explicit charset (`StandardCharsets.UTF_8`), valid from Java 11 onward. When processing binary data, prefer `byte[]` or `ByteBuffer` with byte offsets, and do not mix byte indices with String UTF-16 indices.
 
-### 9.4. Khi nào nên dùng streams?
+### 9.4. When Should You Use Streams?
 
-`String.codePoints()` và `String.lines()` trả streams có lợi cho pipeline có tính biểu đạt. Nhưng nếu code chạy trong hot loop trên input ngắn, stream/lambda/boxing có thể có chi phí khác so với vòng lặp; Java JIT và escape analysis thay đổi theo JDK. Dùng **JMH** và profiling thật để so:
+`String.codePoints()` and `String.lines()` return streams that help build expressive pipelines. However, if code runs in a hot loop over short inputs, streams/lambdas/boxing can have different overhead compared to loops; Java JIT and escape analysis vary across JDKs. Use **JMH** and real profiling to compare:
 
-- Throughput hoặc latency với input đại diện cho production.
-- Phân bố lengths: 0, 1, 16, 1KiB, 1MiB; nhiều emoji/combining marks.
-- Garbage allocation rate, GC pressure, heap peak.
-- Warm-up, forks, isolation, Blackhole, OS/JVM flags, số threads.
-- Chạy với cùng JDK version/vendor và cùng GC khi so microbenchmark.
+- Throughput or latency with production-representative inputs.
+- Length distributions: 0, 1, 16, 1 KiB, 1 MiB; plenty of emoji/combining marks.
+- Garbage allocation rate, GC pressure, peak heap.
+- Warm-up, forks, isolation, Blackhole, OS/JVM flags, thread counts.
+- Run on the same JDK version/vendor and the same GC when comparing microbenchmarks.
 
-**Không** chạy `System.nanoTime()` quanh một lời gọi `substring()` rồi dùng một số ns duy nhất làm bằng chứng. JVM có JIT warm-up, dead-code elimination, constant folding, GC và scheduler noise. Bài này kiểm **tính đúng** bằng runnable tests; phần hiệu năng phải đo thêm với harness được thiết kế cho mục tiêu đó.
+**Do not** put `System.nanoTime()` around a single `substring()` call and use a single nanosecond number as proof. The JVM has JIT warm-up, dead-code elimination, constant folding, GC, and scheduler noise. This lesson verifies **correctness** with runnable tests; performance must be measured separately with a harness designed for that goal.
 
-### 9.5. Đừng tạo hoặc copy mảng nếu không cần
+### 9.5. Do Not Create or Copy Arrays Unnecessarily
 
-Mỗi `Arrays.copyOfRange` cấp phát **mảng mới**. Khi throughput cần cao, đôi khi nên truyền tuple `(array,offset,length)` hoặc `ByteBuffer.slice()` thay vì copy. Tuy nhiên slice/view **chia sẻ bộ nhớ** với dữ liệu gốc, gây các vấn đề:
-- Caller có thể chỉnh sửa backing array sau khi gửi.
-- Thread khác có thể thấy dữ liệu thay đổi.
-- Giữ view tham chiếu tới backing array lớn làm tăng memory retention.
-- Index của slice phụ thuộc position/limit/offset semantics khác String.
+Every `Arrays.copyOfRange` allocates a **new array**. When high throughput is needed, it is sometimes better to pass a tuple `(array,offset,length)` or `ByteBuffer.slice()` instead of copying. However, a slice/view **shares memory** with the original data, creating issues:
+- The caller might mutate the backing array after passing it.
+- Another thread might observe the data changing.
+- Holding a view referencing a large backing array increases memory retention.
+- Slice indexing depends on position/limit/offset semantics that differ from `String`.
 
-Quyết định **copy vs view** bằng hợp đồng ownership/immutability và đo allocation rate. **Không** tránh copy rồi vô tình gây race hoặc lộ private data từ một vùng buffer được dùng lại.
+Decide **copy vs view** using ownership/immutability contracts and allocation rate measurements. **Do not** skip copying and accidentally introduce data races or leak private data from a reused buffer region.
 
-### 9.6. JFR và Memory profiling
+### 9.6. JFR and Memory Profiling
 
-Khi nghi ngờ cải tiến String/array làm tăng GC:
-- Xem JFR allocation events, GC statistics và profiler CPU flamegraphs.
-- Quan sát p95/p99 latency của application, không chỉ thời gian mỗi phép copy.
-- Theo dõi allocation rate, object size, số instances, retention và GC pauses.
-- Tách cost của UTF-8 encode/decode, normalization, regex, arraycopy và data structure overhead.
-- Thử dưới workload thực tế, không chỉ chuỗi ASCII nhỏ.
-- Không suy từ một lần chạy rằng Unicode algorithms luôn chậm hơn regex, hoặc loop luôn nhanh hơn stream.
+When suspecting that String/array operations increase GC:
+- Inspect JFR allocation events, GC statistics, and profiler CPU flamegraphs.
+- Observe application p95/p99 latency, not just the time per copy operation.
+- Track allocation rate, object sizes, instance counts, retention, and GC pauses.
+- Separate the cost of UTF-8 encode/decode, normalization, regex, arraycopy, and data structure overhead.
+- Test under realistic workloads, not just small ASCII strings.
+- Do not infer from a single run that Unicode algorithms are always slower than regex, or that loops are always faster than streams.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Pitfalls and How to Fix Them
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Pitfall | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Gọi `s.isEmpty()` khi `s == null` | NPE | Fail-fast hoặc explicit nullable contract. |
-| Dùng `isEmpty()` để từ chối toàn khoảng trắng | `"   "` không empty | `isBlank()` nếu Java whitespace là nghĩa mong muốn. |
-| Tin `strip()` cắt NBSP | NBSP không là Java `isWhitespace` | Định nghĩa normalization policy riêng. |
-| Dùng `trim()` để xử lý toàn bộ Unicode whitespace | `trim` chỉ cắt code units ≤ U+0020 | `strip` nếu đúng yêu cầu, thêm test Unicode. |
-| Đồng nhất `null` với `""` ở mọi nơi | Mất tín hiệu absent vs provided-empty | Quy định hợp đồng và test cả hai. |
-| Dùng `String.length()` làm số graphemes | Đếm UTF-16 units | Dùng code points hoặc grapheme boundary API thích hợp. |
-| `substring` cắt giữa emoji | Cắt theo UTF-16 code unit | Đổi từ code-point index với `offsetByCodePoints`. |
-| Coi code point = glyph | Combining marks/ZWJ sequences | Dùng grapheme cluster segmenter khi UI cần. |
-| So `é` và `e + combining acute` bằng `equals` rồi kết luận luôn khác nghĩa | Canonical forms khác | Normalize NFC/NFD theo contract. |
-| Lấy `a[a.length]` | Index hợp lệ chỉ `0..n-1` | `Objects.checkIndex`. |
-| Từ chối `substring(n,n)` dù là empty range hợp lệ | Nhầm element index với exclusive endpoint | Kiểm `checkFromToIndex`. |
-| Lấy `Arrays.copyOfRange(a,0,n+1)` như strict slice | API có thể pad | Strict wrapper check bounds trước. |
-| Dùng `offset+count <= length` mà không kiểm overflow | Int có thể wrap | `Objects.checkFromIndexSize`. |
-| Quên kiểm size âm | Range invalid | Validate before allocate/copy. |
-| Tự copy overlap bằng for thuận | Ghi đè phần chưa đọc | `System.arraycopy`. |
-| So `int[]` bằng `==` hoặc `Objects.equals` | So reference | `Arrays.equals` / `mismatch`. |
-| Chỉ clone outer `int[][]` | Nested arrays vẫn shared | Deep copy phù hợp, kiểm ownership. |
-| Dùng `Arrays.asList` rồi `add` | Fixed-size view | `new ArrayList<>(view)`. |
-| Dùng `List.of` với null | `List.of` ném NPE | Không chứa null hoặc chọn cấu trúc có contract rõ. |
-| `Arrays.asList(intArray)` mong `List<Integer>` | Primitive array là một element | Boxing có chủ đích. |
-| `split(",")` mất cột rỗng cuối | Default limit 0 drop trailing empties | `split(",",-1)`; CSV thật cần parser riêng. |
-| `String.lines()` làm mất line separator | Trả line content không gồm separator | Giữ original text khi cần roundtrip chính xác. |
-| Dùng `String.length()` làm size UTF-8 bytes | Byte count khác UTF-16 length | `getBytes(UTF_8).length`. |
-| Kết luận performance từ một lần `nanoTime()` | JIT/GC/noise/DCE | JMH và production profiling. |
-| Bỏ qua empty arrays trong fuzz | Không tìm ra `[0,0)` boundary bugs | Random lengths gồm 0 và explicit edge tests. |
-| Test random không có seed | Khó tái lập lỗi | Log/giữ seed, shrink failing case. |
+| Calling `s.isEmpty()` when `s == null` | NPE | Fail-fast or explicit nullable contract. |
+| Using `isEmpty()` to reject whitespace-only strings | `"   "` is not empty | `isBlank()` if Java whitespace is the intended meaning. |
+| Trusting `strip()` to remove NBSP | NBSP is not Java `isWhitespace` | Define a separate normalization policy. |
+| Using `trim()` to handle all Unicode whitespace | `trim` only strips code units ≤ U+0020 | `strip` if appropriate, plus Unicode tests. |
+| Equating `null` with `""` everywhere | Loses absent vs provided-empty signal | Define the contract and test both. |
+| Using `String.length()` as grapheme count | Counts UTF-16 units | Use code points or an appropriate grapheme boundary API. |
+| `substring` slicing in the middle of an emoji | Slices by UTF-16 code unit | Convert from code-point index with `offsetByCodePoints`. |
+| Treating code point = glyph | Combining marks/ZWJ sequences | Use a grapheme cluster segmenter when UI requires it. |
+| Comparing `é` and `e + combining acute` with `equals` and concluding they always differ | Canonical forms differ | Normalize NFC/NFD per contract. |
+| Accessing `a[a.length]` | Valid indices are only `0..n-1` | `Objects.checkIndex`. |
+| Rejecting `substring(n,n)` even though it is a valid empty range | Confusing element index with exclusive endpoint | Check with `checkFromToIndex`. |
+| Treating `Arrays.copyOfRange(a,0,n+1)` as a strict slice | API may pad | Strict wrapper checks bounds first. |
+| Using `offset+count <= length` without overflow check | Int can wrap | `Objects.checkFromIndexSize`. |
+| Forgetting to check negative size | Invalid range | Validate before allocate/copy. |
+| Manually copying overlap with a forward `for` loop | Overwrites unread elements | `System.arraycopy`. |
+| Comparing `int[]` with `==` or `Objects.equals` | Compares references | `Arrays.equals` / `mismatch`. |
+| Cloning only outer `int[][]` | Nested arrays remain shared | Proper deep copy, verify ownership. |
+| Using `Arrays.asList` then `add` | Fixed-size view | `new ArrayList<>(view)`. |
+| Using `List.of` with null | `List.of` throws NPE | Exclude null or choose a structure with a clear contract. |
+| Expecting `Arrays.asList(intArray)` to yield `List<Integer>` | Primitive array is a single element | Intentional boxing. |
+| `split(",")` losing trailing empty columns | Default limit 0 drops trailing empties | `split(",",-1)`; real CSV needs a dedicated parser. |
+| `String.lines()` losing line separators | Returns line content without separator | Keep original text when exact round-trip is needed. |
+| Using `String.length()` as UTF-8 byte size | Byte count differs from UTF-16 length | `getBytes(UTF_8).length`. |
+| Concluding performance from a single `nanoTime()` | JIT/GC/noise/DCE | JMH and production profiling. |
+| Skipping empty arrays in fuzzing | Misses `[0,0)` boundary bugs | Random lengths including 0 and explicit edge tests. |
+| Unseeded random tests | Hard to reproduce failures | Log/save seed, shrink failing case. |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Strict string slice:** Viết hàm `strictSubstring(s,from,to)` nhận non-null `String` và **UTF-16 offsets**, từ chối `from<0`, `to<from`, `to>length`. So test với `substring`, nhưng khi input chứa surrogate pair cần ghi rõ API **có thể cắt giữa code points**.
+**Exercise 1 — Strict string slice:** Write `strictSubstring(s,from,to)` accepting a non-null `String` and **UTF-16 offsets**, rejecting `from<0`, `to<from`, `to>length`. Compare tests with `substring`, and when the input contains surrogate pairs, clearly document that the API **can split between code points**.
 
-**Bài 2 — Unicode-safe masking:** Cho String có emoji supplementary và combining marks, thay các code points nằm trong đoạn `[from,to)` bằng dấu `*` mà không cắt surrogate. Viết test 0-length, 1 code point, end-of-string và invalid bounds. Nếu hiển thị cho người dùng, mở rộng yêu cầu sang grapheme-aware, vì code-point masking vẫn có thể tách base khỏi combining mark.
+**Exercise 2 — Unicode-safe masking:** Given a String with supplementary emoji and combining marks, replace code points in range `[from,to)` with `*` without splitting surrogates. Write tests for 0-length, 1 code point, end-of-string, and invalid bounds. If displayed to users, extend the requirement to be grapheme-aware, since code-point masking can still separate a base character from its combining mark.
 
-**Bài 3 — Strict byte-frame reader:** Đọc `byte[] bytes` với `offset,size`, yêu cầu `0 <= offset <= length` và `size <= length-offset`. Kiểm overflow với `Integer.MAX_VALUE`, size âm, buffer dài 0; so `System.arraycopy` với `Arrays.copyOfRange` sau validation.
+**Exercise 3 — Strict byte-frame reader:** Read `byte[] bytes` with `offset,size`, requiring `0 <= offset <= length` and `size <= length-offset`. Test overflow with `Integer.MAX_VALUE`, negative size, and 0-length buffers; compare `System.arraycopy` with `Arrays.copyOfRange` after validation.
 
-**Bài 4 — Empty fields:** Tách `"id,,active,"` thành đúng 4 cột; so `split(",")` và `split(",",-1)`. Thêm ca có quoted comma để lý giải vì sao `String.split` không đủ cho CSV production.
+**Exercise 4 — Empty fields:** Split `"id,,active,"` into exactly 4 columns; compare `split(",")` and `split(",",-1)`. Add a case with a quoted comma to explain why `String.split` is insufficient for production CSV.
 
-**Bài 5 — Mutability:** Tạo `String[] a`, `List<String> view = Arrays.asList(a)`, chỉnh phần tử qua view và qua array. Sau đó copy `new ArrayList<>(view)`; kiểm chúng độc lập khi thay đổi size. Thử `List.of(null)` với `expect`.
+**Exercise 5 — Mutability:** Create `String[] a`, `List<String> view = Arrays.asList(a)`, and modify elements through both the view and the array. Then copy via `new ArrayList<>(view)`; verify they are independent when changing size. Test `List.of(null)` with `expect`.
 
-**Bài 6 — Performance measurement:** So `StringBuilder` với concatenation trong vòng lặp ở nhiều lengths với **JMH**, warm-up/forks hợp lý và dữ liệu không bị constant folded; báo both time/op và allocation bytes/op, giải thích kết quả theo JDK.
+**Exercise 6 — Performance measurement:** Compare `StringBuilder` against concatenation in a loop at various lengths using **JMH**, with proper warm-up/forks and data not subject to constant folding; report both time/op and allocation bytes/op, explaining the results by JDK.
 
-**Bài 7 — Random properties:** Dùng seeded generator tạo 50.000 arrays có kích thước 0..128 và ranges hợp lệ. Bất biến:
+**Exercise 7 — Random properties:** Use a seeded generator to produce 50,000 arrays of sizes 0..128 and valid ranges. Invariants:
 - `copy.length == to - from`.
-- Mỗi `copy[i] == source[from+i]`.
-- Source không bị mutate.
-- `copyExact(source,n,n)` trả empty.
-- Invalid ranges luôn ném `IndexOutOfBoundsException`, không zero-pad.
+- Every `copy[i] == source[from+i]`.
+- `source` is not mutated.
+- `copyExact(source,n,n)` returns empty.
+- Invalid ranges always throw `IndexOutOfBoundsException`, never zero-padding.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-**1.** `null` và `""` khác nhau thế nào? — `null` không có object, `""` là một String có độ dài UTF-16 bằng 0.
+**1.** How do `null` and `""` differ? — `null` has no object; `""` is a String with UTF-16 length 0.
 
-**2.** `" ".isEmpty()` và `" ".isBlank()`? — `false` và `true`.
+**2.** `" ".isEmpty()` and `" ".isBlank()`? — `false` and `true`.
 
-**3.** `"\u00A0".isBlank()` trong Java 11? — `false`; NBSP không được `Character.isWhitespace` coi là whitespace.
+**3.** `"\u00A0".isBlank()` in Java 11? — `false`; NBSP is not considered whitespace by `Character.isWhitespace`.
 
-**4.** Tại sao `"A🙂B".length()` bằng 4? — Emoji supplementary chiếm 2 UTF-16 code units.
+**4.** Why is `"A🙂B".length()` equal to 4? — A supplementary emoji occupies 2 UTF-16 code units.
 
-**5.** `String.codePointCount` có bằng số ký tự nhìn thấy không? — Không luôn; combining marks và ZWJ sequences có thể nhiều code points trong một grapheme.
+**5.** Is `String.codePointCount` equal to the number of visible characters? — Not always; combining marks and ZWJ sequences can have multiple code points in one grapheme.
 
-**6.** `substring(3,3)` trên `"abc"` hợp lệ? — Có, empty range ở cuối.
+**6.** Is `substring(3,3)` valid on `"abc"`? — Yes, an empty range at the end.
 
-**7.** `charAt(3)` trên `"abc"` hợp lệ? — Không, element index nằm trong `[0,3)`.
+**7.** Is `charAt(3)` valid on `"abc"`? — No, valid element indices lie in `[0,3)`.
 
-**8.** `Arrays.copyOfRange(new int[]{7,8},1,4)` trả gì? — `[8,0,0]`, tự pad zeros.
+**8.** What does `Arrays.copyOfRange(new int[]{7,8},1,4)` return? — `[8,0,0]`, automatically zero-padded.
 
-**9.** Cách tạo strict slice không pad? — `Objects.checkFromToIndex(from,to,a.length)` trước `Arrays.copyOfRange`.
+**9.** How do you create a strict slice without padding? — `Objects.checkFromToIndex(from,to,a.length)` before `Arrays.copyOfRange`.
 
-**10.** Vì sao không tự dùng `offset+size` để kiểm bounds? — Cộng `int` có thể overflow. `Objects.checkFromIndexSize` an toàn và mô tả contract rõ.
+**10.** Why not manually use `offset+size` for bounds checking? — `int` addition can overflow. `Objects.checkFromIndexSize` is safe and expresses the contract clearly.
 
-**11.** `System.arraycopy` có xử lý overlap trong cùng array không? — Có.
+**11.** Does `System.arraycopy` handle overlap within the same array? — Yes.
 
-**12.** `Arrays.equals(a,b)` và `a==b` khác gì? — So nội dung mảng so với so identity.
+**12.** How do `Arrays.equals(a,b)` and `a==b` differ? — Comparing array contents versus comparing object identity.
 
-**13.** `Arrays.asList(new int[]{1,2}).size()` bằng mấy? — Bằng 1, phần tử duy nhất là int[].
+**13.** What is `Arrays.asList(new int[]{1,2}).size()`? — 1, because the single element is an `int[]`.
 
-**14.** `List.of(null)` có chấp nhận không? — Không, ném NPE.
+**14.** Does `List.of(null)` accept null? — No, it throws NPE.
 
-**15.** `"a,,".split(",")` khác `split(",",-1)`? — Mặc định bỏ các trường rỗng cuối; -1 giữ cả 3.
+**15.** How does `"a,,".split(",")` differ from `split(",",-1)`? — The default drops trailing empty fields; `-1` retains all 3.
 
-**16.** `"a\n".lines().count()` là bao nhiêu? — 1, không thêm dòng empty cuối.
+**16.** What is `"a\n".lines().count()`? — 1, without adding a trailing empty line.
 
-**17.** `é🙂` có `length()` và UTF-8 bytes thế nào? — 3 UTF-16 units và 6 UTF-8 bytes.
+**17.** What are `length()` and UTF-8 bytes of `é🙂`? — 3 UTF-16 units and 6 UTF-8 bytes.
 
-**18.** Vì sao cần seed khi random testing? — Để tái lập cùng case lỗi và debug dễ hơn; vẫn cần nhiều seeds/corpus.
+**18.** Why is a seed needed for random testing? — To reproduce the exact failing case and debug more easily; multiple seeds/corpora are still needed.
 
-**19.** Dùng `StringBuilder` có luôn nhanh hơn `+` không? — Không thể kết luận tuyệt đối; phải benchmark workload thực tế với JMH/GC allocation measurement.
+**19.** Is `StringBuilder` always faster than `+`? — No absolute claim can be made; real workloads must be benchmarked with JMH/GC allocation measurement.
 
-**20.** Khi nào được trả về empty thay vì ném lỗi? — Khi **hợp đồng API nói rõ** empty là kết quả hợp lệ; không tự biến dữ liệu malformed thành empty.
+**20.** When may empty be returned instead of throwing an error? — When **the API contract explicitly states** empty is a valid result; never silently turn malformed data into empty.
 
-## 13. Checklist trước khi merge code
+## 13. Pre-Merge Checklist
 
-- [ ] Xác định rõ nullable, non-null, blank và empty contracts.
-- [ ] Dùng `isBlank/strip` theo đúng nghĩa `Character.isWhitespace`; kiểm NBSP nếu input có Unicode đặc biệt.
-- [ ] Không dùng `String.length()` làm số grapheme hoặc byte length.
-- [ ] Có ca emoji supplementary, combining marks và normalization nếu xử lý tên/chuỗi tiếng Việt.
-- [ ] Dùng `[from,to)` nhất quán; cho phép `[n,n)` khi contract nói empty slice hợp lệ.
-- [ ] Dùng `Objects.checkIndex/checkFromToIndex/checkFromIndexSize`, tránh int overflow.
-- [ ] Biết `copyOfRange` có zero/null padding ngoài end; không âm thầm chấp nhận malformed input.
-- [ ] Kiểm `System.arraycopy` overlap và array mutability/copy semantics.
-- [ ] So nội dung mảng bằng `Arrays.equals`/`deepEquals` theo đúng dimension.
-- [ ] Kiểm `Arrays.asList` fixed-size backed view, `List.of` unmodifiable/no null.
-- [ ] Với fields rỗng cuối, dùng `split(regex,-1)` hoặc parser hợp lệ cho data format.
-- [ ] Viết unit tests cho null, empty, one element, start/end, negative, reversed, out-of-bounds, overflow.
-- [ ] Dùng seeded randomized/property tests có cách tái lập và so với oracle độc lập.
-- [ ] Khi cần tối ưu, dùng JMH/JFR/GC profiler, không đánh đổi correctness lấy microbenchmark cảm tính.
-- [ ] Test thực tế bằng `javac --release 11`, chạy đúng 12 nhóm PASS và all-tests PASS.
-- [ ] Với sản phẩm baseline Java 11, chạy thêm suite trên **JDK 11 runtime** bên cạnh JDK mới.
+- [ ] Clearly define nullable, non-null, blank, and empty contracts.
+- [ ] Use `isBlank/strip` according to `Character.isWhitespace`; check NBSP if inputs contain special Unicode.
+- [ ] Do not use `String.length()` as grapheme count or byte length.
+- [ ] Include supplementary emoji, combining marks, and normalization cases when processing Vietnamese names/strings.
+- [ ] Use `[from,to)` consistently; allow `[n,n)` when the contract states empty slices are valid.
+- [ ] Use `Objects.checkIndex/checkFromToIndex/checkFromIndexSize`, avoiding int overflow.
+- [ ] Know `copyOfRange` zero/null-pads past the end; never silently accept malformed input.
+- [ ] Verify `System.arraycopy` overlap and array mutability/copy semantics.
+- [ ] Compare array contents with `Arrays.equals`/`deepEquals` at the appropriate dimension.
+- [ ] Verify `Arrays.asList` fixed-size backed view and `List.of` unmodifiable/no-null behavior.
+- [ ] For trailing empty fields, use `split(regex,-1)` or a proper parser for the data format.
+- [ ] Write unit tests for null, empty, one element, start/end, negative, reversed, out-of-bounds, and overflow.
+- [ ] Use reproducible seeded randomized/property tests compared against an independent oracle.
+- [ ] When optimizing, use JMH/JFR/GC profilers rather than trading correctness for intuitive microbenchmarks.
+- [ ] Actually test with `javac --release 11`, running all 12 groups to PASS and all-tests PASS.
+- [ ] For Java 11 baseline products, also run the suite on a **JDK 11 runtime** alongside newer JDKs.
 
-## 14. Tài liệu chính thức, còn áp dụng
+## 14. Official, Currently Applicable References
 
-1. [Java SE 11 String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) — `length`, `isBlank`, `strip`, `lines`, `substring`, `repeat`, `codePoints` và `split`.
-2. [Java SE 26 String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html) — đối chiếu API hiện hành.
-3. [Java SE 11 Character API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html) — `isWhitespace`, surrogate pair, code points.
+1. [Java SE 11 String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) — `length`, `isBlank`, `strip`, `lines`, `substring`, `repeat`, `codePoints`, and `split`.
+2. [Java SE 26 String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html) — comparison with current APIs.
+3. [Java SE 11 Character API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html) — `isWhitespace`, surrogate pairs, code points.
 4. [Java SE 11 Objects API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Objects.html) — `checkIndex`, `checkFromToIndex`, `checkFromIndexSize`, `requireNonNullElse`.
-5. [Java SE 11 Arrays API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Arrays.html) — `copyOfRange` padding, `equals`, `mismatch` và `asList`.
+5. [Java SE 11 Arrays API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Arrays.html) — `copyOfRange` padding, `equals`, `mismatch`, and `asList`.
 6. [Java SE 11 System.arraycopy API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
 7. [Java SE 11 Normalizer API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/text/Normalizer.html) — NFC/NFD.
 8. [Java SE 11 StandardCharsets API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html) — UTF-8 encoding.
 9. [Java SE 11 List API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/List.html) — `List.of`.
 10. [Java SE 11 Random API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Random.html) — deterministic seeded tests.
-11. [OpenJDK JMH project](https://openjdk.org/projects/code-tools/jmh/) — phương pháp microbenchmark JVM hiện đại.
-12. [Java SE 26 Arrays API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html) — đối chiếu behavior slicing và mismatch hiện hành.
+11. [OpenJDK JMH project](https://openjdk.org/projects/code-tools/jmh/) — modern JVM microbenchmarking methodology.
+12. [Java SE 26 Arrays API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html) — comparison of current slicing and mismatch behavior.

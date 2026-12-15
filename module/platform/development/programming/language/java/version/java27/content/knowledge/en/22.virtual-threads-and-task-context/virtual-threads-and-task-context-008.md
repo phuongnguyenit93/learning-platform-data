@@ -1,132 +1,132 @@
-# Chẩn đoán pinning và tác vụ chặn theo hành vi của JDK đang dùng
+# Diagnosing Pinning and Blocking Tasks According to the Running JDK's Behavior
 
-> **Bối cảnh:** Java 27 — chương **Virtual threads và ngữ cảnh tác vụ**. Bài học giải thích cách nhận biết một virtual thread đang chặn (*blocking*), đang giữ carrier (*pinning*) hay chỉ đang chờ tài nguyên; cách dùng JDK Flight Recorder (JFR), `jcmd` và số liệu scheduler để chẩn đoán. Nội dung được điều chỉnh theo hành vi **JDK đang thực sự chạy**; không áp dụng máy móc những khuyến cáo đã lỗi thời từ JDK 21–23.
+> **Context:** Java 27 — chapter **Virtual Threads and Task Context**. This lesson explains how to tell whether a virtual thread is blocking normally, holding a carrier (*pinning*), or simply waiting on a resource; and how to diagnose using JDK Flight Recorder (JFR), `jcmd`, and scheduler metrics. The content is tailored to the behavior of **the JDK actually running**; do not mechanically apply outdated advice from JDK 21–23.
 
-## 1. Mục tiêu: không gộp mọi tác vụ chậm thành pinning
+## 1. Goal: do not lump every slow task under pinning
 
-Virtual thread là một `java.lang.Thread` nhẹ, được JDK lập lịch lên một **platform thread** gọi là *carrier thread*. Virtual threads phù hợp cho nhiều công việc độc lập có phần lớn thời gian chờ I/O. Chúng tăng khả năng phục vụ nhiều yêu cầu đồng thời, **không khiến CPU tính toán nhanh hơn**.
+A virtual thread is a lightweight `java.lang.Thread` scheduled by the JDK onto a **platform thread** called a *carrier thread*. Virtual threads suit many independent jobs that spend most of their time waiting on I/O. They increase capacity to serve many concurrent requests, **not CPU computation speed**.
 
-Trong một ứng dụng dùng virtual threads, khi thấy latency tăng hoặc nhiều tác vụ đang “đứng”, có thể có các nguyên nhân rất khác nhau:
+In an application using virtual threads, when latency spikes or many tasks appear "stuck," the causes can be very different:
 
-1. **Blocking bình thường, có unmount:** virtual thread tạm chờ socket, timer hoặc một operation hỗ trợ virtual-thread-aware blocking; carrier được giải phóng để chạy tác vụ khác.
-2. **Pinning:** virtual thread không thể unmount trong một khoảng chặn, khiến carrier phải chờ cùng nó.
-3. **Lock contention:** các tác vụ chờ một monitor hoặc lock có người sở hữu; có thể chờ lâu nhưng không nhất thiết pin carrier trên JDK hiện hành.
-4. **Resource bottleneck:** connection pool, database, giới hạn API, semaphore hoặc hàng đợi hết capacity.
-5. **CPU saturation:** tác vụ tính toán chiếm carrier vì thực sự dùng CPU, không phải “pinning” theo nghĩa scheduler không thể unmount một tác vụ chặn.
-6. **Deadlock hoặc lỗi phối hợp:** hai hay nhiều thread chờ nhau, hoặc một điều kiện không bao giờ được phát tín hiệu.
+1. **Normal blocking with unmount:** the virtual thread waits on a socket, timer, or virtual-thread-aware blocking operation; the carrier is released to run another task.
+2. **Pinning:** the virtual thread cannot unmount during a blocking interval, forcing its carrier to wait along with it.
+3. **Lock contention:** tasks wait on an owned monitor or lock; waits can be long without necessarily pinning the carrier on current JDKs.
+4. **Resource bottleneck:** connection pool, database, API limits, semaphores, or queues are at capacity.
+5. **CPU saturation:** compute tasks occupy carriers because they are genuinely using the CPU, not "pinning" in the sense of the scheduler failing to unmount a blocked task.
+6. **Deadlock or coordination bug:** two or more threads wait on each other, or a condition is never signaled.
 
-**Chẩn đoán đúng là ghép triệu chứng với bằng chứng về trạng thái thread, JFR event, thời lượng, stack trace và độ bão hòa tài nguyên.** Không chỉ dựa vào tên một method như `synchronized`, `sleep`, `read` hoặc `wait`.
+**Proper diagnosis matches symptoms with evidence across thread state, JFR events, durations, stack traces, and resource saturation.** Never judge solely from a method name like `synchronized`, `sleep`, `read`, or `wait`.
 
-### 1.1. Quy trình rút gọn
+### 1.1. Condensed workflow
 
 ~~~text
-Ứng dụng chậm / throughput giảm
+Application slow / throughput drops
           │
           ▼
-Kiểm tra phiên bản JDK thực tế và cấu hình runtime
+Verify actual JDK version and runtime configuration
           │
           ▼
-Có JFR jdk.VirtualThreadPinned không?
-          ├── Có ──▶ stack + pinnedReason + carrier + thời lượng
+Are there JFR jdk.VirtualThreadPinned events?
+          ├── Yes ──▶ stack + pinnedReason + carrier + duration
           │                 │
           │                 ▼
-          │           Phân loại nguyên nhân
+          │           Classify root cause
           │
-          └── Không ──▶ kiểm tra threshold/cửa sổ JFR;
+          └── No  ──▶ check JFR threshold/window;
                           thread dumps, scheduler, I/O, CPU,
-                          contention và resource pools
+                          contention, and resource pools
           │
           ▼
-Sửa đúng bottleneck, kiểm thử và đo lại
+Fix the real bottleneck, test, and re-measure
 ~~~
 
-Một lần chạy không có pinned event **không chứng minh** tất cả virtual threads đều không từng pin. Có thể chưa bật recording, pin dưới ngưỡng, xảy ra ngoài cửa sổ đo, hoặc vấn đề thực tế nằm ở loại chặn khác.
+A run with zero pinned events **does not prove** no virtual thread ever pinned. Recording might not have been enabled, pinning may have been below threshold or outside the capture window, or the real issue may lie in another kind of blocking.
 
-## 2. Carrier, mount, unmount và pinning
+## 2. Carrier, mount, unmount, and pinning
 
-Khi virtual thread được lập lịch:
+When a virtual thread is scheduled:
 
-- **Mount:** JVM đặt virtual thread lên một carrier để chạy code.
-- **Running:** virtual thread dùng CPU thông qua carrier.
-- **Unmount:** nếu một operation chặn theo cách runtime hỗ trợ, JVM tạm ngưng virtual thread và trả carrier cho scheduler.
-- **Remount:** khi có thể tiếp tục, scheduler gán virtual thread lên một carrier sẵn có. Carrier tiếp theo không nhất thiết trùng carrier trước đó.
-- **Pinned:** virtual thread tạm thời không thể unmount trong một tình huống nhất định. Nếu bị chặn khi pinned, carrier có thể cũng bị giữ lại.
+- **Mount:** the JVM places the virtual thread onto a carrier to execute code.
+- **Running:** the virtual thread uses CPU via the carrier.
+- **Unmount:** at a runtime-supported blocking operation, the JVM suspends the virtual thread and returns the carrier to the scheduler.
+- **Remount:** when ready to resume, the scheduler assigns the virtual thread to an available carrier. The next carrier is not guaranteed to be the previous one.
+- **Pinned:** the virtual thread temporarily cannot unmount under a specific condition. If it blocks while pinned, the carrier may also be held.
 
 ~~~text
-Chặn có thể unmount
-  Virtual thread V1 ── chạy trên carrier C1 ── socket wait
+Unmountable block
+  Virtual thread V1 ── runs on carrier C1 ── socket wait
                                   │
-                                  └─ V1 unmount
-                                     C1 chạy V2, V3, ...
+                                  └─ V1 unmounts
+                                     C1 runs V2, V3, ...
                          socket ready
                                   │
-                                  └─ V1 được schedule lại
+                                  └─ V1 is rescheduled
 
-Chặn khi pinned
-  Virtual thread V4 ── chạy trên carrier C2 ── blocking call
+Blocked while pinned
+  Virtual thread V4 ── runs on carrier C2 ── blocking call
                          │
-                         └─ không unmount được
-                            C2 bị giữ trong thời gian chặn
+                         └─ cannot unmount
+                            C2 is held for the blocking duration
 ~~~
 
-**Pinning không có nghĩa là sai về tính đúng đắn**. Nó có thể làm giảm khả năng mở rộng khi xảy ra **thường xuyên**, **đủ lâu** và giữ nhiều carrier đúng lúc hệ thống cần chạy nhiều tác vụ khác.
+**Pinning does not mean functional incorrectness.** It can degrade scalability when it occurs **frequently**, lasts **long enough**, and holds many carriers precisely when the system needs to run other tasks.
 
-### 2.1. Phân biệt “đang ở carrier” với “carrier đang bị ghim”
+### 2.1. Distinguishing "running on a carrier" from "carrier is pinned"
 
-Một virtual thread **đang chạy code Java bình thường** luôn phải chạy trên một carrier; điều này không phải bằng chứng pinning. Thuật ngữ *pinning* hữu ích khi virtual thread **cần chặn nhưng không thể nhường carrier** theo cơ chế thông thường.
+A virtual thread **running ordinary Java code** must always execute on a carrier; that is not evidence of pinning. The term *pinning* applies when a virtual thread **needs to block but cannot yield its carrier** via the normal mechanism.
 
-Tương tự:
+Similarly:
 
-- Một virtual thread có trạng thái `WAITING` không mặc nhiên pin carrier.
-- Một monitor đang có thread chờ không mặc nhiên gây pinning.
-- Một socket request chậm không chứng minh carrier cũng chậm theo.
-- Scheduler có nhiều queued virtual threads không đủ để khẳng định pinning; vẫn cần điều tra CPU, resource wait và những operation đang chạy.
+- A virtual thread in state `WAITING` does not inherently pin a carrier.
+- A monitor with waiting threads does not inherently cause pinning.
+- A slow socket request does not prove the carrier is slow too.
+- A scheduler with many queued virtual threads is not enough to declare pinning; you still need to inspect CPU, resource waits, and running operations.
 
-### 2.2. Các loại blocking có ý nghĩa khác nhau
+### 2.2. Different blocking operations mean different things
 
-| Hoạt động | Điều cần quan sát | Kết luận không được vội đưa ra |
+| Activity | What to observe | Conclusion not to jump to |
 | --- | --- | --- |
-| `Thread.sleep(...)` trên virtual thread | Thời gian sleep, năng lực scheduler, JFR `jdk.ThreadSleep` | “Sleep luôn pin carrier” |
-| Socket read hỗ trợ virtual threads | Độ trễ mạng, `jdk.SocketRead`, trạng thái poller | “Network I/O lâu nghĩa là carrier bị chiếm” |
-| Chờ vào `synchronized` | Monitor contention, thời gian giữ khóa, JDK version | “Synchronized luôn gây pinning” |
-| `Object.wait()` | Điều kiện, notify, JDK version | “Wait chắc chắn giữ carrier” |
-| `Semaphore.acquire()` | Số permit và thời gian chờ | “Nhiều task WAITING là bug scheduler” |
-| JDBC / connection pool | Pool active/idle/pending, driver và DB latency | “JDBC chậm là pinning của JVM” |
-| JNI / foreign function | Native frames, callback, `pinnedReason` | “Mọi native call đều làm hệ thống nghẽn” |
-| CPU-heavy loop | CPU profile, hot methods, số core | “CPU bận là virtual-thread pinning” |
+| `Thread.sleep(...)` on a virtual thread | Sleep duration, scheduler capacity, JFR `jdk.ThreadSleep` | "Sleep always pins the carrier" |
+| Virtual-thread-friendly socket read | Network latency, `jdk.SocketRead`, poller state | "Slow network I/O means the carrier is occupied" |
+| Waiting to enter `synchronized` | Monitor contention, lock hold time, JDK version | "Synchronized always causes pinning" |
+| `Object.wait()` | Condition, notify, JDK version | "Wait definitely holds the carrier" |
+| `Semaphore.acquire()` | Permit count and wait time | "Many WAITING tasks mean a scheduler bug" |
+| JDBC / connection pool | Pool active/idle/pending, driver and DB latency | "Slow JDBC means JVM pinning" |
+| JNI / foreign function | Native frames, callbacks, `pinnedReason` | "Every native call bottlenecks the system" |
+| CPU-heavy loop | CPU profile, hot methods, core count | "Busy CPU means virtual-thread pinning" |
 
-## 3. Hành vi pinning phụ thuộc phiên bản JDK
+## 3. Pinning behavior depends on the JDK version
 
-Đây là phần quan trọng nhất trước khi sửa code. Một hướng dẫn đúng cho JDK 21–23 có thể **không còn đúng đối với Java 27**.
+This is the most important check before editing code. Guidance accurate for JDK 21–23 may **no longer be true for Java 27**.
 
-### 3.1. Mốc thay đổi từ JEP 491
+### 3.1. Turning point with JEP 491
 
-| Giai đoạn runtime | Blocking trong `synchronized` | `Object.wait()` | Trường hợp pinning còn cần quan tâm |
+| Runtime era | Blocking inside `synchronized` | `Object.wait()` | Pinning cases still worth watching |
 | --- | --- | --- | --- |
-| JDK 21–23 | Có thể pin virtual thread trong tình huống blocking khi giữ monitor | Cũng chịu giới hạn triển khai monitor cũ | Native/foreign + monitor |
-| **JDK 24 trở lên** | JEP 491 cho phép virtual thread chặn/unmount phù hợp khi giữ monitor | Triển khai monitor/wait được cải tiến để không pin chỉ vì monitor | Native/foreign frames; một số tình huống VM/class initialization |
-| **Java 27** | Áp dụng hành vi hiện hành của JDK 24+ | Không giữ khuyến cáo pinning do monitor của JDK 21–23 | Dùng JFR để xác nhận nguyên nhân thực tế |
+| JDK 21–23 | Could pin virtual threads when blocking while holding a monitor | Also subject to legacy monitor implementation limits | Native/foreign + monitors |
+| **JDK 24 and later** | JEP 491 lets virtual threads block/unmount properly while holding a monitor | Monitor/wait implementation improved so monitors alone do not pin | Native/foreign frames; certain VM/class initialization cases |
+| **Java 27** | Current JDK 24+ behavior applies | Do not retain JDK 21–23 monitor-pinning advice | Use JFR to confirm actual root cause |
 
-JEP 491 — **Synchronize Virtual Threads without Pinning** — được tích hợp từ **JDK 24**. Virtual threads vẫn có thể **tranh chấp monitor và chờ**; thay đổi là việc phải chờ monitor không còn mặc định đồng nghĩa với giữ một carrier vì cơ chế synchronized thông thường. Nếu có một native/VM frame khiến virtual thread không unmount được, các operation khác như contended monitor enter vẫn có thể xuất hiện như `blockingOperation` trong sự kiện pinned.
+JEP 491 — **Synchronize Virtual Threads without Pinning** — was integrated in **JDK 24**. Virtual threads can still **contend on monitors and wait**; the change is that waiting on a monitor no longer forces holding a carrier merely due to ordinary synchronized blocks. If a native/VM frame prevents a virtual thread from unmounting, other operations such as a contended monitor enter may still appear as `blockingOperation` in a pinned event.
 
-**Hệ quả cho Java 27:** đừng thay mọi `synchronized` bằng `ReentrantLock` chỉ để loại bỏ loại pinning mà JEP 491 đã xử lý. Giữ `synchronized` khi nó là cơ chế khóa đúng và đơn giản; tối ưu thời gian giữ khóa nếu có contention thực.
+**Implication for Java 27:** do not replace every `synchronized` with `ReentrantLock` just to avoid the kind of pinning JEP 491 already fixed. Keep `synchronized` where it is the right, simple lock; shorten lock hold times if real contention exists.
 
-### 3.2. Thuộc tính chẩn đoán cũ không còn phù hợp
+### 3.2. Old diagnostic flags are no longer appropriate
 
-Các bài hướng dẫn cho JDK 21–23 đôi khi dùng:
+Tutorials for JDK 21–23 sometimes used:
 
 ~~~text
 -Djdk.tracePinnedThreads=full
 -Djdk.tracePinnedThreads=short
 ~~~
 
-Đây là **thông tin lịch sử để nhận diện cấu hình cũ**, **không phải khuyến nghị chạy trên Java 27**. Từ JDK 24, thuộc tính `jdk.tracePinnedThreads` không còn phát trace pinning như trước; đặt nó trong JVM arguments Java 27 không phải một bước xác minh pinning đáng tin cậy.
+This is **historical context to recognize legacy configurations**, **not a recommendation for Java 27**. Since JDK 24, `jdk.tracePinnedThreads` no longer emits pinning traces as before; adding it to Java 27 JVM arguments is not a reliable pinning verification step.
 
-**Trên Java 27, ưu tiên JFR `jdk.VirtualThreadPinned`** với stack trace, nguyên nhân, carrier và duration; kết hợp thread dump/scheduler metrics để xác định bottleneck.
+**On Java 27, prefer JFR `jdk.VirtualThreadPinned`** for stack traces, reasons, carriers, and durations; combine with thread dumps and scheduler metrics to pinpoint bottlenecks.
 
-### 3.3. JDK version là của process, không phải của IDE
+### 3.3. JDK version belongs to the process, not the IDE
 
-Ví dụ kiểm tra runtime đang chạy:
+Example checking the running runtime:
 
 ~~~java
 public class RuntimeCheck {
@@ -139,7 +139,7 @@ public class RuntimeCheck {
 }
 ~~~
 
-Lệnh kiểm tra terminal:
+Terminal check commands:
 
 ~~~text
 java -version
@@ -148,99 +148,99 @@ jcmd <pid> VM.version
 jcmd <pid> VM.command_line
 ~~~
 
-`java -version` trong terminal có thể chỉ shell PATH/JAVA_HOME hiện hành, **khác runtime của server process** đang chẩn đoán, đặc biệt trong container, IDE, service manager hoặc custom runtime image. Ưu tiên kiểm tra **đúng process PID** trước khi áp dụng quy tắc JDK 24+.
+`java -version` in a terminal may reflect only the current shell `PATH`/`JAVA_HOME`, **which can differ from the runtime of the server process** under diagnosis, especially inside containers, IDEs, service managers, or custom runtime images. Always inspect **the exact process PID** before applying JDK 24+ rules.
 
-Nếu một hệ thống có nhiều instance, phải xác nhận **mọi instance** đang cùng phiên bản và cùng cấu hình scheduler/JFR trước khi so sánh kết quả.
+If a system runs multiple instances, confirm **every instance** uses the same version and scheduler/JFR configuration before comparing results.
 
-## 4. Các trường hợp còn pinning trên Java 27
+## 4. Remaining pinning cases in Java 27
 
-Bản hướng dẫn Java SE 27 hiện hành mô tả pinning khi virtual thread đang thực thi **native method** hoặc **foreign function**. Các tình huống liên quan VM, ví dụ chờ khởi tạo class, cũng có thể được phản ánh trong event `jdk.VirtualThreadPinned`.
+Current Java SE 27 documentation describes pinning when a virtual thread is executing a **native method** or **foreign function**. VM-related situations, such as waiting for class initialization, can also appear in `jdk.VirtualThreadPinned` events.
 
-### 4.1. Native/foreign frame
+### 4.1. Native/foreign frames
 
-Các đoạn code sử dụng JNI hoặc Foreign Function & Memory API có thể tạo native/foreign frames trên stack. Nếu virtual thread cần chặn khi một frame như vậy vẫn còn hiện diện, nó có thể không unmount được, giữ carrier.
+Code using JNI or the Foreign Function & Memory API can place native/foreign frames on the stack. If a virtual thread needs to block while such a frame remains on the stack, it may be unable to unmount, holding its carrier.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Virtual thread
     └── Java method
          └── native / foreign call
-               └── callback vào Java
+               └── callback into Java
                     └── blocking / parking
-                          └── carrier có thể bị giữ
+                          └── carrier may be held
 ~~~
 
-Đây là sơ đồ, **không phải ví dụ biên dịch được**. Mức độ ảnh hưởng phải được đo trên thư viện và workload thật. Không nên tự viết native code chỉ để cố tạo pinning trong một tutorial cơ bản.
+This is a diagram, **not a compilable example**. Actual impact must be measured on real libraries and workloads. Do not write custom native code just to force pinning in a basic tutorial.
 
-### 4.2. VM operation và class initialization
+### 4.2. VM operations and class initialization
 
-Một số tình huống nội bộ VM, như thread chờ quá trình khởi tạo class do thread khác thực hiện, có thể cản khả năng unmount và được báo bằng JFR `pinnedReason`. Nếu stack trỏ vào `<clinit>` hoặc lớp đang khởi tạo:
+Certain internal VM situations, such as a thread waiting for class initialization performed by another thread, can prevent unmounting and be reported via JFR `pinnedReason`. If a stack points to `<clinit>` or a class under initialization:
 
-- Xem có I/O, lock hoặc chờ dài hạn trong static initializer không.
-- Di chuyển công việc lâu sang bước khởi tạo có quản lý rõ hơn nếu phù hợp.
-- Không giả định mọi lần class loading đều là pinning.
-- Không “sửa” bằng cách bỏ synchronization bảo vệ shared state.
+- Check for I/O, locks, or long waits inside static initializers.
+- Move long-running initialization into a clearly managed startup phase if appropriate.
+- Do not assume every class load causes pinning.
+- Do not "fix" it by removing synchronization protecting shared state.
 
-### 4.3. Pinning có thể là triệu chứng, không phải gốc rễ
+### 4.3. Pinning may be a symptom, not the root cause
 
-Một native callback đang chờ DB timeout 30 giây có thể làm một carrier bị giữ. Tuy nhiên nguyên nhân gốc có thể là **timeout của DB**, **connection pool cạn** hoặc **tắc nghẽn mạng**. Nhiệm vụ chẩn đoán gồm cả hai câu hỏi:
+A native callback waiting 30 seconds on a DB timeout can hold a carrier. Yet the root cause may be **a DB timeout**, **exhausted connection pool**, or **network congestion**. Diagnosis requires answering both questions:
 
-1. **Carrier bị giữ vì sao?** — Phân loại pinning/native/VM.
-2. **Tác vụ phải đợi lâu vì sao?** — Phân loại tài nguyên, timeout, contention, logic.
+1. **Why was the carrier held?** — Classify pinning/native/VM.
+2. **Why did the task wait so long?** — Classify resources, timeouts, contention, logic.
 
-Chỉ giảm pinning mà bỏ qua độ trễ nguồn ngoài có thể giúp throughput nhưng không cải thiện latency của từng yêu cầu.
+Eliminating pinning alone while ignoring external latency may help throughput without improving individual request latency.
 
-## 5. JDK Flight Recorder: công cụ chính để thấy pinning
+## 5. JDK Flight Recorder: primary tool for seeing pinning
 
-JFR là cơ chế ghi nhận sự kiện của JDK. Trong Java 27, `jdk.VirtualThreadPinned` được dùng để chẩn đoán một virtual thread bị pin và carrier không được giải phóng quá **ngưỡng thời lượng của cấu hình ghi**. Hướng dẫn Java SE 27 mô tả event này **được bật mặc định với ngưỡng 20 ms** trong cấu hình thông dụng.
+JFR is the JDK's event recording mechanism. In Java 27, `jdk.VirtualThreadPinned` diagnoses a virtual thread pinned and holding its carrier longer than the **recording configuration's duration threshold**. The Java SE 27 guide notes this event is **enabled by default with a 20 ms threshold** in standard configurations.
 
-Các event liên quan:
+Related events:
 
-| JFR event | Cung cấp điều gì | Lưu ý |
+| JFR event | What it provides | Notes |
 | --- | --- | --- |
-| `jdk.VirtualThreadPinned` | Khoảng thời gian pinned blocking, stack, lý do/operation và carrier | Event dưới threshold có thể không được ghi |
-| `jdk.VirtualThreadSubmitFailed` | Scheduler không thể nhận việc submit/start/unpark trong trường hợp tài nguyên bất thường | Không đồng nghĩa mọi lần queue dài đều có event |
-| `jdk.VirtualThreadStart` | Virtual thread bắt đầu | Mặc định disabled; bật cho bài toán đếm lifecycle nếu thực sự cần |
-| `jdk.VirtualThreadEnd` | Virtual thread kết thúc | Mặc định disabled; volume rất lớn nếu tạo nhiều task |
-| `jdk.SocketRead`, `jdk.SocketWrite` | Quan sát các operation I/O socket | I/O lâu chưa chắc pin |
-| `jdk.FileRead`, `jdk.FileWrite` | Quan sát operation file I/O | Cần xem backend/OS và native stack |
-| `jdk.JavaMonitorEnter` | Thời gian chờ monitor bị contention | Contention khác pinning |
-| `jdk.ThreadPark`, `jdk.ThreadSleep` | Hoạt động park/sleep | Không tự chứng minh carrier bị giữ |
+| `jdk.VirtualThreadPinned` | Pinned blocking duration, stack, reason/operation, and carrier | Events below threshold may not be recorded |
+| `jdk.VirtualThreadSubmitFailed` | Scheduler could not accept submit/start/unpark under abnormal resource conditions | Not every long queue emits this event |
+| `jdk.VirtualThreadStart` | Virtual thread started | Disabled by default; enable for lifecycle counting only if genuinely needed |
+| `jdk.VirtualThreadEnd` | Virtual thread ended | Disabled by default; very high volume with many tasks |
+| `jdk.SocketRead`, `jdk.SocketWrite` | Observes socket I/O operations | Slow I/O does not imply pinning |
+| `jdk.FileRead`, `jdk.FileWrite` | Observes file I/O operations | Check backend/OS and native stack |
+| `jdk.JavaMonitorEnter` | Contended monitor wait duration | Contention differs from pinning |
+| `jdk.ThreadPark`, `jdk.ThreadSleep` | Park/sleep activity | Does not by itself prove carrier retention |
 
-**Quan trọng:** event được bật hay không, threshold, stack trace và sampling tùy **recording settings**. Không nên kết luận dựa trên giả định “mặc định luôn giống nhau” khi production đang dùng file `.jfc` riêng.
+**Important:** whether an event is enabled, its threshold, stack traces, and sampling depend on **recording settings**. Never draw conclusions assuming "defaults are always identical" when production uses a custom `.jfc` file.
 
-### 5.1. Ghi JFR ngay khi khởi động
+### 5.1. Recording JFR from startup
 
-Ví dụ với ứng dụng có main class `com.acme.Main`:
+Example with an application whose main class is `com.acme.Main`:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=virtual-threads.jfr,settings=profile,dumponexit=true -cp app.jar com.acme.Main
 ~~~
 
-Với ứng dụng được đóng gói thành executable JAR:
+For an application packaged as an executable JAR:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=virtual-threads.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Các lệnh là lựa chọn **minh họa**: cần thay path/main class cho đúng artifact đang chạy. `dumponexit=true` ghi recording khi JVM thoát; nếu chương trình chạy lâu, bạn có thể chọn ghi từ một process đang hoạt động bằng `jcmd`.
+These commands are **illustrative**: adjust paths and main class for the artifact being run. `dumponexit=true` writes the recording when the JVM exits; for long-running processes, record from the live process using `jcmd`.
 
-### 5.2. Ghi JFR trên JVM đang chạy
+### 5.2. Recording JFR on a running JVM
 
-Từ máy/container có quyền truy cập process và JDK tools:
+From a machine/container with access to the process and JDK tools:
 
 ~~~bash
 jcmd <pid> JFR.start name=PinCapture settings=profile duration=60s filename=pinning.jfr
 ~~~
 
-Lệnh bắt đầu recording 60 giây. Nếu muốn xem recording đang chạy:
+This starts a 60-second recording. To inspect active recordings:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Một lựa chọn khác là chạy recording rồi dump theo yêu cầu:
+Another option is running a recording and dumping on demand:
 
 ~~~bash
 jcmd <pid> JFR.start name=PinCapture settings=profile
@@ -248,112 +248,112 @@ jcmd <pid> JFR.dump name=PinCapture filename=pinning.jfr
 jcmd <pid> JFR.stop name=PinCapture
 ~~~
 
-Các lệnh `jcmd` phải thực thi với quyền phù hợp trên máy của **JVM đích**, thường cùng effective user và đủ attach permission. Trong container hoặc custom runtime image không có `jcmd`/`jfr`, cần dùng bộ công cụ chẩn đoán JDK tương thích và đúng process namespace. **Không** thử trên process khác rồi gán kết quả cho production instance đang gặp lỗi.
+`jcmd` commands must run with appropriate privileges on the **target JVM's** machine, typically the same effective user and with attach permissions. Inside containers or custom runtime images lacking `jcmd`/`jfr`, use compatible JDK diagnostic tools in the proper process namespace. **Never** test against a different process and attribute the results to a failing production instance.
 
-### 5.3. Xem sự kiện pinned
+### 5.3. Inspecting pinned events
 
 ~~~bash
 jfr summary pinning.jfr
 jfr print --events jdk.VirtualThreadPinned pinning.jfr
 ~~~
 
-Xem thêm các sự kiện gợi ý bottleneck:
+Inspect additional events indicating bottlenecks:
 
 ~~~bash
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed,jdk.JavaMonitorEnter,jdk.SocketRead,jdk.FileRead pinning.jfr
 ~~~
 
-Khi một hệ thống tạo rất nhiều virtual threads, bật `jdk.VirtualThreadStart` và `jdk.VirtualThreadEnd` có thể tạo khối lượng event lớn. Chỉ bật nếu thực sự cần thống kê lifecycle và đã xác định khả năng chịu tải của recording.
+When a system spawns very many virtual threads, enabling `jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd` can generate massive event volume. Enable them only if lifecycle counts are truly needed and recording overhead has been verified.
 
-### 5.4. Cách đọc một VirtualThreadPinned event
+### 5.4. How to read a VirtualThreadPinned event
 
-Một bản ghi thường bao gồm những thông tin như:
+An event record typically includes fields such as:
 
 ~~~text
 jdk.VirtualThreadPinned {
     duration = ... ms
-    blockingOperation = "LockSupport.park"      # ví dụ
-    pinnedReason = "Native or VM frame on stack" # ví dụ
+    blockingOperation = "LockSupport.park"      # example
+    pinnedReason = "Native or VM frame on stack" # example
     carrierThread = "ForkJoinPool-...-worker-..."
     eventThread = "...virtual..."
     stackTrace = [...]
 }
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải một JFR event đã đo từ hệ thống thực. Tên trường/giá trị phản ánh dạng sự kiện được tài liệu Java SE 27 mô tả.
+This is an **illustrative structure**, not a JFR event captured from a live system. Field names and values reflect the event layout documented for Java SE 27.
 
-Hướng đọc:
+How to interpret:
 
-1. **duration:** thời lượng một lần pinned blocking, không phải tổng latency cả request.
-2. **blockingOperation:** operation tại điểm chặn (`LockSupport.park`, `Object.wait`, contended monitor enter...).
-3. **pinnedReason:** nguyên nhân ngăn virtual thread unmount (native/VM frame, class initialization...).
-4. **carrierThread:** platform thread đang bị giữ.
-5. **eventThread và stackTrace:** virtual thread và đường gọi dẫn tới điểm chặn.
+1. **duration:** duration of a single pinned blocking interval, not total request latency.
+2. **blockingOperation:** operation at the blocking point (`LockSupport.park`, `Object.wait`, contended monitor enter...).
+3. **pinnedReason:** reason preventing the virtual thread from unmounting (native/VM frame, class initialization...).
+4. **carrierThread:** the platform thread being held.
+5. **eventThread and stackTrace:** the virtual thread and call chain leading to the block.
 
-Ví dụ `blockingOperation = "Contended monitor enter"` trên Java 27 **không tự suy ra “monitor gây pinning như JDK 21”**: hãy xem **pinnedReason**; monitor contention có thể diễn ra trong lúc một native/VM frame đã làm virtual thread pinned.
+For example, `blockingOperation = "Contended monitor enter"` on Java 27 **does not automatically mean "monitors cause pinning like in JDK 21"**: check **pinnedReason**; monitor contention can occur while a native/VM frame already pinned the virtual thread.
 
-### 5.5. Vì sao không thấy VirtualThreadPinned event?
+### 5.5. Why might no VirtualThreadPinned events appear?
 
-Có nhiều khả năng:
+Several possibilities:
 
-- Không có pinning đủ dài trong workload đã ghi.
-- Recording không chạy đúng lúc hoặc trên đúng process.
-- Event bị tắt hoặc threshold quá cao.
-- Stack trace/event bị sampling hoặc cấu hình công cụ hạn chế.
-- Vấn đề thực tế là DB/pool/I/O wait có unmount, CPU saturation hoặc lock contention.
-- Pinning xảy ra quá ngắn, ít thường xuyên nên không phải bottleneck đáng kể.
+- No pinning long enough occurred during the captured workload.
+- Recording did not run at the right time or against the right process.
+- The event was disabled or its threshold was too high.
+- Stack traces/events were sampled or restricted by tool settings.
+- The actual issue is unmountable DB/pool/I/O waits, CPU saturation, or lock contention.
+- Pinning was too brief and infrequent to be a significant bottleneck.
 
-**Không tự tạo kết luận tuyệt đối “không pin” từ một JFR rỗng**. Hãy kiểm tra event configuration, tái hiện workload và đối chiếu metrics/dumps khác.
+**Do not declare an absolute "zero pinning" conclusion from an empty JFR.** Verify event configuration, reproduce the workload, and cross-check other metrics/dumps.
 
-## 6. Thread dumps: phân biệt mounted virtual threads và các thread đang chờ
+## 6. Thread dumps: distinguishing mounted virtual threads from waiting threads
 
-JDK cung cấp hai cách dump với mục tiêu khác nhau.
+The JDK provides two dump commands with different goals.
 
-### 6.1. Thread.print truyền thống
+### 6.1. Traditional Thread.print
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Tài liệu Java SE 27 mô tả output kiểu HotSpot VM dump hiển thị **platform threads và virtual threads đang mounted**, gồm stack trace. Công cụ hữu ích để tìm CPU loops, điểm đang giữ monitor hoặc vấn đề runtime khác, nhưng **không phải cách đáng tin cậy để liệt kê mọi virtual thread đang unmounted**.
+Java SE 27 documentation describes HotSpot VM dump output as showing **platform threads and mounted virtual threads**, including stack traces. It is useful for spotting CPU loops, monitor holders, or other runtime issues, but it is **not a reliable way to list all unmounted virtual threads**.
 
-### 6.2. Thread.dump_to_file: xem cả virtual threads
+### 6.2. Thread.dump_to_file: viewing virtual threads too
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ~~~
 
-Hoặc dùng định dạng văn bản mặc định nếu không cần JSON:
+Or use the default text format if JSON is unnecessary:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file threads.txt
 ~~~
 
-Lệnh này cung cấp thông tin về nhiều virtual threads, kể cả những thread đang chờ. Các đặc tính quan trọng:
+This command captures information across many virtual threads, including waiting ones. Important characteristics:
 
-- Không tạo một **snapshot nguyên tử của toàn VM**; dump có thể ghi thời điểm của từng thread.
-- Có thông tin thread state và các loại lock trong `java.util.concurrent`.
-- Không tự chạy phân tích deadlock.
-- Không bao gồm đầy đủ dữ liệu như object addresses, JNI statistics và heap statistics trong HotSpot dump truyền thống.
-- Định dạng JSON phù hợp để phân tích bằng công cụ riêng, nhưng không suy luận “mọi WAITING thread đều pinned”.
+- Does not produce an **atomic whole-VM snapshot**; the dump may record threads at slightly different moments.
+- Includes thread states and `java.util.concurrent` locks.
+- Does not automatically run deadlock detection.
+- Does not include all data such as object addresses, JNI statistics, and heap statistics found in traditional HotSpot dumps.
+- JSON format is well suited for custom analysis tools, though never infer "every WAITING thread is pinned."
 
-**Lưu ý khác biệt tài liệu công cụ:** phần hướng dẫn Core Libraries có ví dụ định dạng văn bản với `-format=text`, trong khi manpage `jcmd` mô tả tùy chọn mặc định dạng text/plain. Để giảm khả năng nhầm khi viết runbook, có thể **bỏ `-format` cho văn bản mặc định** hoặc dùng `-format=json`; trước khi tự động hóa, xác nhận cú pháp bằng `jcmd <pid> help Thread.dump_to_file` trên đúng JDK runtime.
+**Note on tool documentation differences:** the Core Libraries guide shows text format examples with `-format=text`, while the `jcmd` manpage describes text/plain as the default option. To reduce confusion in runbooks, you can **omit `-format` for default text** or pass `-format=json`; before automating, confirm syntax with `jcmd <pid> help Thread.dump_to_file` on the target JDK runtime.
 
-### 6.3. Cách phân tích dump
+### 6.3. How to analyze a dump
 
-Khi mở dump:
+When opening a dump:
 
-1. Nhóm theo stack trace tương tự nhau: bao nhiêu virtual threads đang ở cùng một điểm chặn?
-2. Xem nơi chặn là `Semaphore.acquire`, `BlockingQueue.take`, `SocketInputStream`, monitor hay code của driver.
-3. So khớp request/task identifiers nếu ứng dụng có logging hoặc context tracing.
-4. Xem có trạng thái `BLOCKED`, `WAITING`, `TIMED_WAITING` hay CPU-heavy `RUNNABLE` nào nổi bật.
-5. Đối chiếu JFR `jdk.VirtualThreadPinned`, monitor contention và I/O events.
+1. Group by similar stack traces: how many virtual threads are blocked at the exact same location?
+2. Identify whether the block is in `Semaphore.acquire`, `BlockingQueue.take`, `SocketInputStream`, a monitor, or driver code.
+3. Correlate request/task identifiers if the application logs or traces context.
+4. Check for prominent `BLOCKED`, `WAITING`, `TIMED_WAITING`, or CPU-heavy `RUNNABLE` states.
+5. Cross-reference JFR `jdk.VirtualThreadPinned`, monitor contention, and I/O events.
 
-**Thread state là mô tả ở cấp Java API, không phải bộ phân loại hoàn chỉnh “pinned/unmounted”.** Một virtual thread `WAITING` có thể đã nhường carrier; dùng JFR để xác nhận pinning thực sự.
+**Thread state is a Java API-level description, not a complete "pinned/unmounted" classifier.** A `WAITING` virtual thread may have already yielded its carrier; use JFR to confirm true pinning.
 
-## 7. Kiểm tra scheduler, pollers và số liệu MXBean
+## 7. Inspecting scheduler, pollers, and MXBean metrics
 
-Nếu triệu chứng là throughput giảm hoặc virtual tasks không được chạy tiếp, hãy thu thập số liệu scheduler cùng lúc với JFR và thread dump.
+If symptoms are throughput drops or virtual tasks stalling, collect scheduler metrics alongside JFR and thread dumps.
 
 ### 7.1. jcmd Thread.vthread_scheduler
 
@@ -361,9 +361,9 @@ Nếu triệu chứng là throughput giảm hoặc virtual tasks không được
 jcmd <pid> Thread.vthread_scheduler
 ~~~
 
-Lệnh cung cấp tổng quan scheduler, carrier platform threads, công việc đang chạy/chờ và trạng thái thực thi mà JVM hỗ trợ hiển thị. Những con số như target parallelism, worker pool size, queued/active tasks giúp đánh giá scheduler bận đến đâu.
+This command summarizes the scheduler, carrier platform threads, running/queued work, and execution state exposed by the JVM. Metrics like target parallelism, worker pool size, and queued/active tasks help gauge scheduler busyness.
 
-**Đừng đọc một queued count lớn và kết luận “đã pinning”.** Queued tasks có thể đến từ CPU saturation, bursts, lock/resource contention, blocked resume, hoặc hoạt động bình thường khi tạo nhiều tác vụ.
+**Do not see a high queued count and immediately declare "pinning."** Queued tasks can result from CPU saturation, bursts, lock/resource contention, blocked resumptions, or normal bursty task creation.
 
 ### 7.2. jcmd Thread.vthread_pollers
 
@@ -371,13 +371,13 @@ Lệnh cung cấp tổng quan scheduler, carrier platform threads, công việc 
 jcmd <pid> Thread.vthread_pollers
 ~~~
 
-Lệnh mô tả thông tin về pollers phục vụ socket/network I/O của virtual threads. Nó hỗ trợ phân biệt phần lớn virtual threads đang chờ network readiness với carrier threads đang thực thi hoặc bị chặn theo cách khác.
+This command displays information about pollers handling socket/network I/O for virtual threads. It helps separate virtual threads mostly waiting on network readiness from carrier threads actively executing or blocked elsewhere.
 
-Không sử dụng số lượng poller đơn lẻ làm thước đo pinning. Nếu ứng dụng có network delays, hãy đối chiếu `jdk.SocketRead`, latency phía downstream, retry/timeout và số pending requests.
+Do not use poller counts alone as a pinning metric. When diagnosing network delays, correlate `jdk.SocketRead`, downstream latency, retries/timeouts, and pending request counts.
 
 ### 7.3. VirtualThreadSchedulerMXBean
 
-Từ JDK 24, module `jdk.management` cung cấp `VirtualThreadSchedulerMXBean` để quan sát scheduler.
+Since JDK 24, module `jdk.management` provides `VirtualThreadSchedulerMXBean` to observe the scheduler.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -401,7 +401,7 @@ public class SchedulerSnapshot {
 }
 ~~~
 
-Với ứng dụng **named module**, cần có dependency tới module `jdk.management` để biên dịch code trên:
+For **named module** applications, require `jdk.management` to compile the code above:
 
 ~~~java
 module com.acme.diagnostics {
@@ -410,13 +410,13 @@ module com.acme.diagnostics {
 }
 ~~~
 
-Các số liệu mounted/queued là **ước lượng** và một số method có thể trả `-1` khi không biết. `poolSize` có thể lớn hơn target parallelism theo implementation. `setParallelism` có tồn tại nhưng **không nên chỉnh trong production chỉ để “xóa số queued”** khi chưa hiểu nguyên nhân; tăng carrier có thể che bottleneck tạm thời và làm thay đổi đặc tính vận hành.
+Mounted/queued metrics are **estimates**, and some methods can return `-1` when unknown. `poolSize` may exceed target parallelism depending on implementation. `setParallelism` exists, yet **should not be tweaked in production merely to "clear queued counts"** before understanding the cause; adding carriers can temporarily mask bottlenecks while altering operational behavior.
 
-## 8. Ví dụ thực nghiệm: blocking bình thường và monitor contention
+## 8. Experimental examples: normal blocking vs. monitor contention
 
-Đây là demo thuần Java 27 để phân biệt việc **nhiều virtual threads bị chặn** với trường hợp **có tranh chấp lock**. Không sử dụng JNI/FFM nên **không phải demo cố tình tạo pinning**.
+These are pure Java 27 demos contrasting **many blocked virtual threads** against **lock contention**. They use no JNI/FFM, so **they are not demos designed to provoke pinning**.
 
-### 8.1. Ví dụ nhiều tác vụ sleep độc lập
+### 8.1. Many independent sleeping tasks
 
 ~~~java
 import java.time.Duration;
@@ -449,15 +449,15 @@ public final class VirtualSleepDemo {
 }
 ~~~
 
-Mỗi task ngủ khoảng 200 ms; với tài nguyên phù hợp, nhiều virtual threads có thể ngủ đồng thời vì JVM có thể unmount chúng. **Không khẳng định thời gian đo luôn là 200 ms**: startup, warmup, scheduling, hệ điều hành và tải máy ảnh hưởng phép đo.
+Each task sleeps roughly 200 ms; given adequate resources, many virtual threads can sleep concurrently because the JVM can unmount them. **Never claim the measured time is always 200 ms**: startup, warmup, scheduling, OS scheduling, and machine load affect measurements.
 
-Điểm cần kiểm tra:
+Points to check:
 
-- Nhiều virtual threads ở trạng thái chờ là bình thường.
-- `Thread.sleep` trên virtual thread không có nghĩa nó cố tình chiếm carrier trong suốt thời gian sleep.
-- Nếu benchmark chậm, cần xem CPU, scheduler, môi trường và JFR trước khi gắn nhãn pinning.
+- Many virtual threads in a waiting state is normal.
+- `Thread.sleep` on a virtual thread does not intentionally tie up a carrier for the sleep duration.
+- If a benchmark runs slowly, inspect CPU, scheduler, environment, and JFR before labeling it pinning.
 
-### 8.2. synchronized có thể làm throughput giảm mà không pin
+### 8.2. synchronized can reduce throughput without pinning
 
 ~~~java
 import java.time.Duration;
@@ -489,46 +489,46 @@ public final class MonitorContentionDemo {
 }
 ~~~
 
-Tất cả 10 task tranh chấp **một monitor** và mỗi task giữ monitor trong lúc sleep. Dù Java 27 không pin carrier **chỉ vì synchronized**, các task vẫn phải chờ nhau để lấy monitor. Tổng thời gian có thể tăng đáng kể do **serialization theo khóa**, không phải do thiếu carrier.
+All 10 tasks contend for **a single monitor** and each holds the monitor while sleeping. Even though Java 27 does not pin carriers **merely because of synchronized**, tasks still must wait for one another to acquire the monitor. Total elapsed time can grow substantially due to **lock serialization**, not carrier scarcity.
 
-**Bài học:** không xóa `synchronized` chỉ vì latency xấu. Nếu dữ liệu bên trong cần mutual exclusion, hãy thay đổi phạm vi khóa hoặc thiết kế ownership để tránh giữ monitor khi sleep/I/O không cần thiết. Nếu việc cập nhật cần nguyên tử, không được đưa check/update ra ngoài lock tùy tiện.
+**Lesson:** never delete `synchronized` just because latency looks bad. If the enclosed data requires mutual exclusion, shrink lock scope or redesign ownership to avoid holding monitors during unnecessary sleeps/I/O. If updates must be atomic, never pull check/update outside the lock recklessly.
 
-## 9. Chẩn đoán theo triệu chứng: pinning, contention, pool hay CPU?
+## 9. Symptom-driven diagnosis: pinning, contention, pool, or CPU?
 
-Khi một hệ thống bị chậm, hãy bắt đầu từ **bằng chứng có thể quan sát**, không bắt đầu từ việc đổi toàn bộ loại lock.
+When a system slows down, start from **observable evidence**, not by swapping every lock type.
 
-| Triệu chứng | Dữ liệu nên thu thập | Nguyên nhân đáng kiểm tra |
+| Symptom | Data to collect | Likely causes to check |
 | --- | --- | --- |
-| JFR có nhiều `jdk.VirtualThreadPinned` dài, cùng stack | `pinnedReason`, `blockingOperation`, carrier, frequency | JNI/FFM/native callback, VM/class initialization |
-| Ít hoặc không có pinned event, nhưng hàng nghìn task `WAITING` | Thread dump và metrics pool/queue | Chờ DB connection, semaphore, socket hoặc downstream |
-| Nhiều task `BLOCKED` trên cùng monitor | `jdk.JavaMonitorEnter`, monitor owner, thời gian critical section | Lock contention hoặc lock scope quá rộng |
-| Scheduler queued cao cùng CPU luôn bận | CPU profile, mounted count, runnable stacks | CPU-bound workload, hot loop, quá nhiều tác vụ tính toán |
-| Thread dump cho thấy nhiều socket read chờ lâu | `jdk.SocketRead`, request timeout, server latency | Downstream/network latency, không tự suy ra pin |
-| Nhiều task chờ connection pool | Metrics active/idle/pending/acquire time | DB quá tải hoặc pool quá nhỏ so với workload |
-| JFR có `jdk.VirtualThreadSubmitFailed` | Scheduler/resource diagnostics, container limits, heap | Lỗi submit/unpark; cần điều tra khả năng tài nguyên |
-| JFR có pinned event nhưng latency chính không tăng | Tần suất, duration, carrier occupancy, p95/p99 | Pinning nhỏ/ít xảy ra có thể không phải bottleneck chính |
-| Một số tác vụ vĩnh viễn không hoàn tất | Thread stacks, lock order, timeout, external wait | Deadlock, lost signal, không có timeout, dependency lỗi |
-| Sau khi cập nhật JDK, pinning trong synchronized không còn nhưng vẫn chậm | Trước/sau JEP 491, CPU, pool, monitor contention | Đã hết monitor pinning, vẫn còn serialization hoặc bottleneck khác |
+| JFR shows many long `jdk.VirtualThreadPinned` events with the same stack | `pinnedReason`, `blockingOperation`, carrier, frequency | JNI/FFM/native callbacks, VM/class initialization |
+| Few or no pinned events, yet thousands of `WAITING` tasks | Thread dump and pool/queue metrics | Waiting on DB connections, semaphores, sockets, or downstream |
+| Many `BLOCKED` tasks on the same monitor | `jdk.JavaMonitorEnter`, monitor owner, critical section duration | Lock contention or overly broad lock scope |
+| High scheduler queued count alongside busy CPU | CPU profile, mounted count, runnable stacks | CPU-bound workload, hot loops, too many compute tasks |
+| Thread dump shows many long socket reads | `jdk.SocketRead`, request timeouts, server latency | Downstream/network latency; do not assume pinning |
+| Many tasks waiting on connection pool | Active/idle/pending/acquire-time metrics | Overloaded DB or pool too small for workload |
+| JFR shows `jdk.VirtualThreadSubmitFailed` | Scheduler/resource diagnostics, container limits, heap | Submit/unpark failures; inspect resource capacity |
+| JFR shows pinned events yet overall latency is flat | Frequency, duration, carrier occupancy, p95/p99 | Rare/short pinning may not be the primary bottleneck |
+| Some tasks never complete | Thread stacks, lock order, timeouts, external waits | Deadlock, lost signal, missing timeout, failing dependency |
+| After JDK upgrade, synchronized pinning disappeared yet service stays slow | Before/after JEP 491, CPU, pool, monitor contention | Monitor pinning gone, serialization or another bottleneck remains |
 
-### 9.1. Đừng đánh giá bằng một con số duy nhất
+### 9.1. Do not judge by a single number
 
-Các số liệu cần ghép theo **cùng khoảng thời gian**:
+Align metrics over **the exact same time window**:
 
-- Request rate, throughput và p50/p95/p99 latency.
-- Số request/tác vụ đang chạy, đang chờ, bị timeout và bị hủy.
-- Số `jdk.VirtualThreadPinned`, tổng thời gian, khoảng thời gian dài nhất, phân bố theo stack.
-- CPU utilization, số core có sẵn và GC pauses.
+- Request rate, throughput, and p50/p95/p99 latency.
+- Running, waiting, timed-out, and cancelled request/task counts.
+- `jdk.VirtualThreadPinned` count, total duration, max duration, distribution by stack.
+- CPU utilization, available cores, and GC pauses.
 - Scheduler parallelism, carrier pool size, mounted/queued virtual threads.
-- Connection pool active/idle/pending, DB/network latency, retry rate.
-- Số monitor contention events và thời gian chờ tại cùng một lock.
+- Connection pool active/idle/pending, DB/network latency, retry rates.
+- Monitor contention event counts and wait times on the same lock.
 
-Một sự kiện pinning 30 ms xuất hiện một lần trong 10 phút rất khác với hàng nghìn sự kiện mỗi giây cùng giữ nhiều carriers. **Ưu tiên vấn đề theo tác động lên throughput và latency**, không theo việc một event có tên đáng lo.
+A single 30 ms pinning event every 10 minutes is completely different from thousands per second holding multiple carriers. **Prioritize issues by their impact on throughput and latency**, not by an alarming event name.
 
-## 10. Quy trình điều tra từng bước trên Java 27
+## 10. Step-by-step investigation runbook on Java 27
 
-Đây là một runbook có thể áp dụng khi service dùng virtual threads có dấu hiệu giảm throughput.
+Here is a practical runbook when a service using virtual threads experiences throughput degradation.
 
-### Bước 1 — Xác nhận đúng tiến trình và phiên bản
+### Step 1 — Confirm exact process and version
 
 ~~~bash
 jcmd -l
@@ -536,34 +536,34 @@ jcmd <pid> VM.version
 jcmd <pid> VM.command_line
 ~~~
 
-Đối chiếu PID với process đang phục vụ traffic lỗi, và phiên bản runtime. Nếu thật sự là JDK 24+ (trong đó có Java 27), **không áp dụng mặc định cách chữa “synchronized gây pinning” dành cho JDK 21–23**.
+Match the PID to the process serving degraded traffic and check its runtime version. If it is genuinely JDK 24+ (including Java 27), **do not default to the JDK 21–23 "synchronized causes pinning" remediation**.
 
-Kiểm tra môi trường thực tế: container limits, CPU quota, số processors mà JVM thấy, JVM flags và version thư viện/native integrations.
+Verify the actual environment: container limits, CPU quotas, processor count visible to the JVM, JVM flags, and library/native integration versions.
 
-### Bước 2 — Thu JFR khi có workload đại diện
+### Step 2 — Capture JFR under representative workload
 
 ~~~bash
 jcmd <pid> JFR.start name=PinCapture settings=profile duration=60s filename=pinning.jfr
 ~~~
 
-Chọn thời gian bao phủ giai đoạn hệ thống đang chậm. Nếu tải có chu kỳ dài, dùng recording dài hơn hoặc bổ sung phép đo từ metrics. Lưu ý quyền ghi file và dung lượng disk.
+Time the capture to cover the period of degradation. For workloads with longer cycles, capture longer recordings or supplement with metrics. Mind file write permissions and disk space.
 
-Nếu recording chưa hoàn tất, có thể dùng:
+While a recording is still active, check status with:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Khi đã có `pinning.jfr`:
+Once `pinning.jfr` is ready:
 
 ~~~bash
 jfr summary pinning.jfr
 jfr print --events jdk.VirtualThreadPinned pinning.jfr
 ~~~
 
-Kiểm tra cấu hình event và threshold nếu không có kết quả; **không kết luận ngay rằng không xảy ra pinning**.
+Verify event settings and thresholds if nothing appears; **do not jump to concluding no pinning occurs**.
 
-### Bước 3 — Lấy thread dump và số liệu scheduler cùng thời điểm
+### Step 3 — Capture thread dump and scheduler metrics concurrently
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
@@ -571,42 +571,42 @@ jcmd <pid> Thread.vthread_scheduler
 jcmd <pid> Thread.vthread_pollers
 ~~~
 
-Nếu cần tìm platform thread đang chiếm CPU hoặc virtual thread đang mounted:
+To find platform threads burning CPU or mounted virtual threads:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Lưu ý `Thread.print` không bao gồm mọi unmounted virtual thread, còn `Thread.dump_to_file` không cung cấp một snapshot nhất quán toàn JVM hay phân tích deadlock tự động.
+Remember `Thread.print` omits unmounted virtual threads, while `Thread.dump_to_file` does not provide a VM-wide consistent snapshot or automatic deadlock analysis.
 
-### Bước 4 — Nhóm stack và nguồn chặn
+### Step 4 — Group stacks and blocking sources
 
-Từ JFR/dump, trả lời:
+From JFR/dumps, answer:
 
-- Các task đang chặn ở **monitor**, **`LockSupport.park`**, **socket**, **semaphore**, **DB connection acquisition**, **file I/O** hay native callback?
-- Có một stack lặp lại chiếm phần lớn thời gian chặn không?
-- Native/VM frame có xuất hiện trong pinned event và `pinnedReason` không?
-- Số lượng blocked tasks tăng do giới hạn downstream hay do task tạo quá nhanh?
-- Carrier pool có nhiều queued tasks ngay cả khi CPU không bận không?
+- Are tasks blocking on **monitors**, **`LockSupport.park`**, **sockets**, **semaphores**, **DB connection acquisition**, **file I/O**, or native callbacks?
+- Does one repeated stack account for most blocking time?
+- Do native/VM frames appear in pinned events and `pinnedReason`?
+- Are blocked tasks piling up due to downstream caps or overly fast task arrival?
+- Does the carrier pool have many queued tasks even while CPU is idle?
 
-**Đừng sửa hàng loạt** khi chưa biết stack nào chiếm phần lớn impact.
+**Do not make sweeping edits** before knowing which stack drives most of the impact.
 
-### Bước 5 — Sửa đúng nguyên nhân và đo lại
+### Step 5 — Fix the true cause and re-measure
 
-- Native/foreign pinning → xem lại native call/callback hoặc thư viện phụ thuộc; giảm blocking trong native stack khi có thể.
-- Monitor contention → thu nhỏ critical section đúng cách, thay đổi ownership, giảm gọi I/O khi giữ lock.
-- Pool cạn → kiểm tra leak, timeout, query chậm, concurrency budget; điều chỉnh giới hạn dựa trên năng lực thật.
-- CPU-heavy → giảm công việc CPU, dùng batching/algorithm phù hợp, giới hạn concurrency.
-- I/O chậm → đo downstream, timeout, retry, backpressure.
-- Deadlock → sửa lock ordering, dependency cycles và phối hợp task.
+- Native/foreign pinning → inspect native calls/callbacks or dependencies; reduce blocking inside native stacks where feasible.
+- Monitor contention → properly shrink critical sections, adjust ownership, avoid holding locks across I/O.
+- Pool exhaustion → check leaks, timeouts, slow queries, concurrency budgets; tune caps to real capacity.
+- CPU-heavy → cut CPU work, apply batching/better algorithms, bound concurrency.
+- Slow I/O → measure downstream, timeouts, retries, backpressure.
+- Deadlock → fix lock ordering, dependency cycles, and task coordination.
 
-Sau sửa, chạy cùng workload hoặc cùng tập kịch bản so sánh p95/p99 latency, throughput, CPU, pool waits, pinned events và số queued tasks. **Sự kiện pinning giảm mà throughput không đổi** là tín hiệu cần tiếp tục tìm bottleneck khác.
+After fixing, rerun the same workload or test suite comparing p95/p99 latency, throughput, CPU, pool waits, pinned events, and queued task counts. **Pinned events dropping while throughput stays flat** signals you must keep looking for the next bottleneck.
 
-## 11. Khi nên và không nên thay synchronized
+## 11. When to replace `synchronized` and when not to
 
-### 11.1. Trên Java 27, synchronized vẫn phù hợp cho shared invariant
+### 11.1. On Java 27, synchronized remains appropriate for shared invariants
 
-Ví dụ bộ đếm thread-safe:
+Example thread-safe counter:
 
 ~~~java
 public final class Counter {
@@ -622,11 +622,11 @@ public final class Counter {
 }
 ~~~
 
-Các thao tác dùng **cùng monitor instance**, nên bảo vệ được read-modify-write và visibility của `value`. Đổi sang `ReentrantLock` sẽ không tự làm chương trình nhanh hơn; từ JDK 24+ cũng **không cần đổi chỉ để né monitor pinning**.
+Both operations use **the same monitor instance**, protecting read-modify-write atomicity and visibility of `value`. Switching to `ReentrantLock` will not make the program faster; on JDK 24+ there is also **no need to switch just to avoid monitor pinning**.
 
-### 11.2. Vẫn phải giảm thời gian giữ monitor khi có contention
+### 11.2. Still minimize monitor hold time under contention
 
-Ví dụ kém hiệu quả:
+Inefficient example:
 
 ~~~java
 public final class ReportService {
@@ -635,16 +635,16 @@ public final class ReportService {
 
     public void recordWithSlowExternalCall(Runnable externalCall) {
         synchronized (lock) {
-            externalCall.run(); // có thể block lâu, gọi code bên ngoài
+            externalCall.run(); // may block long, calls external code
             processed++;
         }
     }
 }
 ~~~
 
-Vấn đề ở đây là **external call được giữ trong critical section**, làm các request tranh chấp và có thể tạo deadlock qua callback. Trên Java 27, nó **không đồng nghĩa monitor làm pin carrier**.
+The flaw here is **keeping an external call inside the critical section**, forcing requests to serialize and risking deadlocks via callbacks. On Java 27, it **does not imply the monitor pins the carrier**.
 
-Một thiết kế có thể cải tiến bằng cách tách tác vụ I/O khỏi phần cập nhật state:
+A potential improvement separates I/O from the state update:
 
 ~~~java
 public final class ReportService {
@@ -668,16 +668,16 @@ public final class ReportService {
 }
 ~~~
 
-**Điều kiện quan trọng:** phiên bản tách I/O ra ngoài lock chỉ phù hợp khi contract cho phép nhiều `externalCall` thực hiện song song, và cập nhật `processed` sau khi I/O hoàn tất là chính xác. Nếu cần giao dịch nguyên tử xuyên hai hành động, phải thiết kế một cơ chế transaction/ordering khác; không thu nhỏ lock mù quáng.
+**Critical condition:** moving I/O outside the lock is valid only if the contract allows multiple `externalCall`s concurrently and incrementing `processed` afterward is semantically sound. If atomicity across both actions is required, design a proper transaction/ordering mechanism; never shrink locks blindly.
 
-### 11.3. Khi nào dùng ReentrantLock?
+### 11.3. When to use ReentrantLock?
 
-`ReentrantLock` có thể phù hợp nếu cần:
+`ReentrantLock` is appropriate when you need:
 
-- `tryLock()` hoặc lấy khóa với timeout.
+- `tryLock()` or timed lock acquisition.
 - `lockInterruptibly()`.
-- Nhiều `Condition` riêng.
-- Chính sách lock khác với intrinsic monitor.
+- Multiple distinct `Condition`s.
+- Locking policies different from intrinsic monitors.
 
 ~~~java
 import java.util.concurrent.locks.ReentrantLock;
@@ -697,13 +697,13 @@ public final class GuardedCounter {
 }
 ~~~
 
-Phải `unlock()` trong `finally` sau khi lấy khóa thành công. **Không chọn ReentrantLock chỉ vì tên “virtual thread”.** Chọn nó theo yêu cầu về API khóa, khả năng interrupt/timeout hoặc contention đã được đo.
+Always `unlock()` in `finally` after acquiring the lock. **Do not choose ReentrantLock merely because "virtual threads" are in play.** Choose it for lock API features, interruptibility/timeouts, or measured contention.
 
-## 12. Giới hạn tài nguyên: không pool virtual threads để chữa nghẽn
+## 12. Limiting resources: do not pool virtual threads to fix bottlenecks
 
-Định hướng Java hiện đại là **virtual thread cho từng task** khi phù hợp, không tạo một pool virtual threads cố định chỉ để mô phỏng pool platform threads.
+Modern Java guidance favors **one virtual thread per task** when appropriate, rather than creating a fixed pool of virtual threads to mimic platform thread pools.
 
-Ví dụ sử dụng `Executors.newVirtualThreadPerTaskExecutor()`:
+Example using `Executors.newVirtualThreadPerTaskExecutor()`:
 
 ~~~java
 import java.util.ArrayList;
@@ -729,9 +729,9 @@ public class VirtualTasks {
 }
 ~~~
 
-Không có `newFixedThreadPool(n)` dành cho virtual threads ở đây. Nếu phía dưới chỉ chịu được 10 concurrent calls, **giới hạn đúng tài nguyên đó**, thay vì dùng số virtual threads tối đa bằng 10 và đánh mất lợi thế mô hình một task/một virtual thread.
+There is no `newFixedThreadPool(n)` for virtual threads here. If downstream supports at most 10 concurrent calls, **limit that exact resource** instead of capping virtual threads at 10 and forfeiting the one-task-per-virtual-thread model.
 
-### 12.1. Semaphore để giới hạn downstream
+### 12.1. Semaphore to cap downstream concurrency
 
 ~~~java
 import java.util.Objects;
@@ -754,30 +754,30 @@ public final class LimitedCalls {
 }
 ~~~
 
-Tối đa 10 lời gọi bên trong `action` được thực thi đồng thời qua instance `LimitedCalls` này. Những virtual threads khác có thể chờ permit mà không nhất thiết giữ carrier.
+At most 10 calls inside `action` execute concurrently through this `LimitedCalls` instance. Other virtual threads can wait for a permit without necessarily holding carriers.
 
-**Nhưng:** semaphore không tự tăng capacity của database hoặc API. Nếu 10 requests đang giữ permit mà tất cả chờ timeout dài, các requests còn lại vẫn phải chờ. Theo dõi `pending`, thời gian đợi permit, timeout và khả năng retry.
+**However:** a semaphore does not expand database or API capacity. If 10 requests hold permits while waiting on long timeouts, remaining requests still wait. Track `pending` counts, permit wait times, timeouts, and retry behavior.
 
-Nếu thư viện đã có connection pool giới hạn kết nối, việc thêm một semaphore **trùng giới hạn** có thể làm hệ thống có hai hàng đợi khó giám sát; chỉ thêm khi có lý do về chính sách tải hoặc phân vùng tài nguyên.
+If a library already enforces limits with a connection pool, adding a **duplicate-limit** semaphore creates two queues that are harder to monitor; add one only for distinct load-policy or resource-partitioning reasons.
 
-### 12.2. Timeout và cancellation là yêu cầu riêng
+### 12.2. Timeouts and cancellation are separate requirements
 
-Virtual threads không tự cung cấp timeout cho mọi hoạt động I/O. Cần cấu hình timeout theo API gọi ra:
+Virtual threads do not automatically add timeouts to I/O operations. Configure timeouts on the outbound APIs:
 
-- HTTP client request/connect timeout theo hợp đồng thư viện đang dùng.
-- JDBC/query timeout nếu driver hỗ trợ.
-- Thời gian chờ permit hoặc connection pool.
-- Deadline tổng yêu cầu, kiểm soát retry và idempotency.
+- HTTP client request/connect timeouts per the client library's contract.
+- JDBC/query timeouts if supported by the driver.
+- Wait times for permits or connection pools.
+- Overall request deadlines, retry caps, and idempotency.
 
-Nếu caller hủy một task, việc hủy có **thực sự ngắt hoạt động** hay không tùy operation/driver/native library. Không coi `Future.cancel(true)` là bảo đảm mọi native I/O kết thúc tức thì. Cần kiểm tra support interrupt/cancellation của thư viện.
+If the caller cancels a task, whether cancellation **actually interrupts the operation** depends on the operation, driver, or native library. Never treat `Future.cancel(true)` as a guarantee that native I/O stops instantaneously. Verify interrupt/cancellation support in your libraries.
 
-## 13. Native/JNI/FFM pinning: cách xử lý thực tế
+## 13. Native/JNI/FFM pinning: practical handling
 
-Vì JDK 27 vẫn có thể pin khi virtual thread chạy qua native hoặc foreign frames, các ứng dụng dùng thư viện native phải đo bằng JFR.
+Because JDK 27 can still pin when virtual threads execute across native or foreign frames, applications using native libraries must measure with JFR.
 
-### 13.1. Khi JFR cho thấy native frame
+### 13.1. When JFR shows native frames
 
-Nếu pinned event có:
+If a pinned event reports:
 
 ~~~text
 pinnedReason = "Native or VM frame on stack"
@@ -785,56 +785,56 @@ blockingOperation = "LockSupport.park"
 stackTrace = ... native callback / library method ...
 ~~~
 
-thì nên:
+then:
 
-1. Tìm đường gọi từ code ứng dụng tới JNI/FFM hoặc một thư viện nội bộ.
-2. Xác nhận blocking operation xảy ra **trong khi frame native/foreign còn trên stack**.
-3. Đo tần suất, duration, số carrier bị giữ và tác động lên throughput.
-4. Tìm API hoặc phiên bản thư viện xử lý blocking theo cách ít giữ carrier hơn.
-5. Nếu native operation khó sửa, cân nhắc tách sang một thành phần có concurrency budget rõ ràng, thay vì phóng nhiều virtual tasks gọi native blocking không giới hạn.
-6. Đo lại sau thay đổi; đừng mặc định việc “chạy native ở một executor khác” tự giảm latency.
+1. Trace the call path from application code into JNI/FFM or an internal library.
+2. Confirm the blocking operation occurs **while the native/foreign frame is still on the stack**.
+3. Measure frequency, duration, held carrier count, and throughput impact.
+4. Look for an API or library version that handles blocking in a carrier-friendly manner.
+5. If the native operation is hard to fix, consider isolating it in a component with an explicit concurrency budget rather than unleashing unbounded virtual tasks into native blocking.
+6. Re-measure after changes; do not assume "running native on another executor" reduces latency automatically.
 
-Một call native rất ngắn và không block lâu có thể **không phải vấn đề đáng ưu tiên**. Điều cần quan tâm là thời gian carrier thực sự bị giữ trong operation chặn, không chỉ sự tồn tại của JNI/FFM trong codebase.
+A very short, non-blocking native call may **not be a priority**. What matters is how long carriers are actually held during blocking operations, not the mere presence of JNI/FFM in the codebase.
 
-### 13.2. Class initialization: trường hợp dễ bỏ sót
+### 13.2. Class initialization: an easy case to overlook
 
-Nếu `pinnedReason` nhắc đến việc chờ khởi tạo một class, hãy xem static initializer có đang:
+If `pinnedReason` cites waiting on class initialization, inspect whether static initializers are:
 
-- Thực hiện kết nối mạng hoặc đọc dữ liệu lớn.
-- Lấy lock hoặc chờ một task có thể cần chính class đang khởi tạo.
-- Gọi code do plugin hoặc library khác cung cấp.
-- Gặp dependency cycle/khởi tạo lồng nhau.
+- Making network connections or reading large files.
+- Acquiring locks or waiting on a task that itself needs the class being initialized.
+- Calling into plugins or external library code.
+- Triggering dependency cycles or nested initialization.
 
-Hướng xử lý là làm cho quá trình khởi tạo class **ngắn và xác định**, chuyển I/O dài sang lifecycle service có timeout/ownership rõ, không xóa tùy tiện synchronization.
+Make class initialization **short and deterministic**; move slow I/O into a service lifecycle step with clear ownership and timeouts rather than stripping synchronization haphazardly.
 
-### 13.3. Không quy tất cả file I/O cho virtual thread pinning
+### 13.3. Do not attribute all file I/O to virtual thread pinning
 
-Một operation file I/O có thể dùng **blocking OS call** và ảnh hưởng carrier tùy nền tảng, JDK, thư viện và loại file. Tuy nhiên, hiện tượng carrier bận vì blocking file I/O **không nhất thiết được phân loại hoặc phát ra `jdk.VirtualThreadPinned` như native-frame pinning**.
+A file I/O operation may use a **blocking OS call** and occupy a carrier depending on platform, JDK, library, and file type. However, carrier occupancy from blocking file I/O **is not necessarily classified or emitted as `jdk.VirtualThreadPinned` in the same way as native-frame pinning**.
 
-Cần phân biệt:
+Distinguish:
 
-- **Pinning do frame:** virtual thread không thể unmount vì native/VM frame khi gặp điểm chặn.
-- **Blocking ở mức OS hoặc thư viện:** carrier platform thread có thể bị giữ do call không hỗ trợ unmount phù hợp.
-- **Contention ở tài nguyên lưu trữ:** nhiều operations xếp hàng, latency cao dù không có event pinned.
+- **Frame-induced pinning:** virtual thread cannot unmount due to a native/VM frame at a blocking point.
+- **OS- or library-level blocking:** carrier platform thread can be held by a call lacking unmount support.
+- **Storage resource contention:** many operations queue up with high latency even without pinned events.
 
-Dùng JFR file I/O events, stack traces, OS disk metrics và thời gian thực hiện từng call để xác định. Không tuyên bố `Files.readString()` “luôn pin” hoặc “không bao giờ giữ carrier” trên mọi môi trường.
+Use JFR file I/O events, stack traces, OS disk metrics, and per-call timings to diagnose. Never claim `Files.readString()` "always pins" or "never holds a carrier" across all environments.
 
-## 14. Ngữ cảnh tác vụ và khả năng truy vết
+## 14. Task context and traceability
 
-Để chẩn đoán pinning có ý nghĩa, cần liên kết JFR stack với **request/task** cụ thể. Không chỉ biết `Thread-123`, mà cần biết tác vụ đó đang xử lý request nào, dependency nào và tại thời điểm nào.
+To make pinning diagnosis actionable, correlate JFR stacks with specific **requests/tasks**. Knowing `Thread-123` is not enough; you need to know which request, dependency, and timestamp it served.
 
-Một số thực hành:
+Practical habits:
 
-- Đặt tên virtual thread dễ nhận diện khi quản lý thread thủ công, tránh nhét dữ liệu nhạy cảm vào tên.
-- Ghi `traceId`/`requestId` ở log theo hợp đồng của logging framework.
-- Đặt các khoảng I/O quan trọng vào trace spans để đo latency nguồn ngoài.
-- Phân biệt thời gian chờ permit/connection, thời gian thực sự gọi DB/network, thời gian xử lý CPU.
-- Không cache các đối tượng lớn vào `ThreadLocal` cho từng virtual thread; số lượng virtual threads có thể rất lớn.
-- Đảm bảo mọi request context được dọn đúng lifetime, đặc biệt với `ThreadLocal` trong code cũ.
+- Give virtual threads recognizable names when managing threads manually, without embedding sensitive data in names.
+- Log `traceId`/`requestId` according to your logging framework's contract.
+- Wrap major I/O spans in distributed traces to measure external latency.
+- Separate permit/connection wait time, actual DB/network call time, and CPU time.
+- Do not cache large objects in `ThreadLocal` per virtual thread; virtual thread counts can be huge.
+- Ensure every request context is cleaned up within its proper lifetime, especially `ThreadLocal` in legacy code.
 
-Virtual threads hỗ trợ `ThreadLocal` nhưng mỗi task có thể sinh một virtual thread riêng. Không dùng assumption của fixed platform-thread pool rằng thread local sẽ được tái sử dụng lâu dài qua nhiều request.
+Virtual threads support `ThreadLocal`, yet each task may spawn its own virtual thread. Do not carry over the fixed platform-thread-pool assumption that thread locals are reused long-term across many requests.
 
-Ví dụ tên thread khi tạo thủ công:
+Example naming when creating manually:
 
 ~~~java
 Thread worker = Thread.ofVirtual()
@@ -846,123 +846,123 @@ Thread worker = Thread.ofVirtual()
 worker.join();
 ~~~
 
-Tên thread ở đây chỉ là nhãn minh họa; nếu muốn đặt tên có số thứ tự hoặc danh tính tác vụ, hãy thiết kế naming theo API `Thread.Builder` đang dùng và giới hạn độ dài. Đừng đưa email, token, số thẻ hay thông tin riêng tư vào tên thread.
+The thread name here is an illustrative label; if you want sequential numbering or task identity, design naming with the `Thread.Builder` API and bound string length. Never put emails, tokens, card numbers, or private data into thread names.
 
-## 15. Kịch bản thực tế: service chậm sau khi tăng concurrency
+## 15. Realistic scenario: service slows down after raising concurrency
 
-Giả sử sau khi bật virtual threads, một service có tình trạng sau:
+Suppose after enabling virtual threads, a service exhibits:
 
-- Tăng số request đồng thời thì throughput không còn tăng.
-- Thread dump có hàng nghìn virtual threads ở `WAITING`.
-- JFR không thấy `jdk.VirtualThreadPinned` đáng kể.
-- DB pool chỉ có 20 connections, nhiều request xếp hàng đợi connection.
-- DB query p95 tăng từ hàng chục lên hàng trăm mili giây.
+- Increasing concurrent requests stops increasing throughput.
+- Thread dumps show thousands of virtual threads in `WAITING`.
+- JFR shows no significant `jdk.VirtualThreadPinned`.
+- The DB pool has only 20 connections, with many requests queued waiting for a connection.
+- DB query p95 climbs from tens of milliseconds to hundreds of milliseconds.
 
-**Cách phân tích hợp lý:**
+**Sound analysis:**
 
-1. Không có bằng chứng pinning đáng kể; `WAITING` là trạng thái phù hợp với việc chờ pool.
-2. Virtual threads giúp tránh giữ platform thread cho mỗi request đang chờ, nhưng **không tạo thêm kết nối DB**.
-3. Tác nhân chính có thể là capacity của DB, query chậm, transaction giữ connection lâu hoặc retry storms.
-4. Việc tăng `jdk.virtualThreadScheduler.parallelism` có thể **không cải thiện** throughput do giới hạn nằm ở DB.
-5. Cần đo pool acquire wait, query duration, transaction length, index, timeout và lưu lượng đến.
+1. No significant pinning evidence exists; `WAITING` matches waiting on the pool.
+2. Virtual threads avoid holding a platform thread per waiting request, yet **do not create extra DB connections**.
+3. Likely drivers are DB capacity, slow queries, transactions holding connections too long, or retry storms.
+4. Increasing `jdk.virtualThreadScheduler.parallelism` will likely **not improve** throughput because the limit lies in the DB.
+5. Measure pool acquire waits, query durations, transaction lengths, indexes, timeouts, and arrival rates.
 
-Hướng sửa có thể là tối ưu query, rút ngắn transaction, điều chỉnh pool phù hợp với DB, hạn chế upstream concurrency hoặc thêm caching khi có thể; không thay hết `synchronized` bằng `ReentrantLock` nếu không thấy monitor contention.
+Fixes may include tuning queries, shortening transactions, sizing the pool appropriately for the DB, capping upstream concurrency, or adding caching where valid; do not rewrite `synchronized` to `ReentrantLock` when no monitor contention exists.
 
-### 15.1. Kịch bản ngược: native blocking thật sự giữ carrier
+### 15.1. Opposite scenario: native blocking genuinely holds carriers
 
-Giả sử JFR cho thấy rất nhiều `jdk.VirtualThreadPinned` cùng stack native callback, duration dài, trong khi scheduler queue tăng và CPU không bận. Đây mới là tình huống hợp lý để ưu tiên điều tra **khả năng unmount/việc giữ carrier** của thư viện native và tiến hành cải tiến hoặc thay thế đường gọi đó.
+Suppose JFR shows numerous `jdk.VirtualThreadPinned` events with native callback stacks and long durations while scheduler queues climb and CPU sits idle. That is the right situation to prioritize investigating **unmount capability / carrier retention** in the native library and improving or replacing that call path.
 
-Cần xác nhận cùng thời gian tải và có sự cải thiện khi thay đổi code native hoặc giảm blocking trong đường gọi; không dựa vào một stack snapshot rồi khẳng định nguyên nhân cuối cùng.
+Confirm under matching load that changing the native code or reducing blocking on that path produces measurable improvement; never conclude a single root cause from one stack snapshot alone.
 
-## 16. Kiểm thử để không nhầm hiện tượng với nguyên nhân
+## 16. Testing so symptoms are not confused with causes
 
-Một bài kiểm thử hữu ích nên có ít nhất ba kiểu workload độc lập:
+A useful test suite should cover at least three independent workload patterns:
 
-| Kịch bản | Mục tiêu kiểm tra | Kết quả cần diễn giải |
+| Scenario | Test objective | How to interpret results |
 | --- | --- | --- |
-| Nhiều virtual threads `Thread.sleep` | Unmount-friendly wait | Nhiều task có thể chờ đồng thời; không tự suy ra pinning |
-| Nhiều virtual threads tranh chấp một monitor | Lock contention | Tổng thời gian tăng do serialization ngay cả khi không pin |
-| Native/foreign callback có operation chặn, **nếu ứng dụng thật có** | Pinning còn lại | JFR event với reason/duration/stack nếu vượt threshold |
+| Many virtual threads calling `Thread.sleep` | Unmount-friendly wait | Many tasks can wait concurrently; do not infer pinning |
+| Many virtual threads contending on one monitor | Lock contention | Total time grows due to serialization even without pinning |
+| Native/foreign callback with blocking operation, **if the real app uses one** | Remaining pinning | JFR events with reason/duration/stack if above threshold |
 
-Không thêm JNI/FFM giả chỉ để tạo test “đầy đủ”. Nếu hệ thống thật không dùng native integration, việc test cùng một nguồn I/O/driver thực tế có giá trị hơn.
+Do not invent fake JNI/FFM just to have a "complete" test. If the real system has no native integration, testing against real I/O sources and drivers is far more valuable.
 
-### 16.1. Cách thu thập kết quả kiểm thử
+### 16.1. How to collect test results
 
-Với cùng phiên bản JDK và cấu hình, ghi nhận:
+Under the exact same JDK version and configuration, record:
 
-- Number of tasks, arrival rate, duration và timeout.
-- CPU utilization và scheduler queued/mounted metrics.
-- JFR pinned events và monitor/socket/file events.
-- p50/p95/p99 latency, throughput và error rate.
-- DB/HTTP pool metrics cùng thời điểm.
+- Task count, arrival rate, duration, and timeouts.
+- CPU utilization and scheduler queued/mounted metrics.
+- JFR pinned events and monitor/socket/file events.
+- p50/p95/p99 latency, throughput, and error rate.
+- DB/HTTP pool metrics over the same window.
 
-Thực hiện warmup hợp lý, lặp lại nhiều lần, tránh lấy một số wall-clock rồi kết luận. Nếu workload được chạy trên container, theo dõi CPU quota và giới hạn tài nguyên.
+Warm up properly, repeat multiple runs, and avoid drawing conclusions from a single wall-clock reading. If running inside containers, monitor CPU quotas and resource limits.
 
-### 16.2. Thận trọng với việc thay đổi scheduler parallelism
+### 16.2. Caution when tuning scheduler parallelism
 
-JDK có thiết lập `jdk.virtualThreadScheduler.parallelism` để điều chỉnh target scheduler parallelism trong một số ngữ cảnh. Đây có thể là tham số hữu ích cho **thực nghiệm có kiểm soát**, nhưng:
+The JDK exposes `jdk.virtualThreadScheduler.parallelism` to adjust target scheduler parallelism in certain contexts. It can be a useful knob for **controlled experiments**, yet:
 
-- Không phải giải pháp mặc định cho pinning hoặc downstream pool saturation.
-- Tăng số carriers có thể làm tăng memory/resource usage.
-- Kết quả có thể phụ thuộc CPU quota và workload hiện tại.
-- Cần kiểm tra phiên bản JDK, scope áp dụng và metrics khi chỉnh.
+- It is not a default fix for pinning or saturated downstream pools.
+- Increasing carrier count can raise memory and resource usage.
+- Effects depend on CPU quotas and the current workload.
+- Verify the JDK version, applicability scope, and metrics when adjusting it.
 
-Cách đáng tin cậy nhất là **sửa đường blocking gây nghẽn** và đo lại. Đừng cố giải quyết mọi delay bằng cách tăng thread count.
+The most reliable approach is **fixing the blocking bottleneck** and re-measuring. Never try to solve every delay by raising thread counts.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Nhầm lẫn | Vì sao sai | Cách làm hiện hành |
+| Misconception | Why it is wrong | Current practice |
 | --- | --- | --- |
-| “Mọi synchronized block đều pin virtual thread” | Chỉ đúng với giới hạn monitor ở JDK 21–23, không đúng nguyên trạng cho Java 27 | Dựa trên JEP 491 và bằng chứng JFR |
-| “Virtual thread WAITING nghĩa là carrier cũng WAITING” | Virtual thread có thể đã unmount | Xem JFR, thread dump, scheduler |
-| “Không có pinned event là chắc chắn không pin” | Có threshold, cửa sổ ghi và cấu hình | Xác nhận recording settings và workload |
-| “JFR VirtualThreadPinned là mọi loại blocking” | Event tập trung vào blocking **khi pinned** | Kết hợp socket/monitor/park events |
-| “Một native call nghĩa là throughput giảm” | Chỉ khi carrier bị giữ đủ dài/thường xuyên mới ảnh hưởng đáng kể | Đo duration, tần suất và impact |
-| “Thay tất cả synchronized bằng ReentrantLock” | Có thể tăng độ phức tạp mà không sửa lock contention | Giữ lock đúng, giảm thời gian giữ khi cần |
-| “Thêm carrier sẽ chữa được pool DB cạn” | Scheduler không tạo thêm connection | Kiểm tra capacity, timeout và truy vấn |
-| “Sleep chậm là pinning” | Sleep của virtual thread thường hỗ trợ unmount | Đối chiếu scheduler/JFR và hoàn cảnh |
-| “Nhiều thread chờ monitor chứng minh pinning” | Lock contention và pinning là hai loại hiện tượng | Dùng JavaMonitorEnter và pinnedReason |
-| “jcmd Thread.print liệt kê mọi virtual thread” | Chủ yếu platform + mounted virtual threads | Dùng Thread.dump_to_file cho góc nhìn đầy đủ hơn |
-| “Tăng virtual thread pool sẽ tăng throughput” | Không nên pool virtual threads theo mô hình fixed worker | Task per virtual thread, budget theo downstream |
-| “Trace flag cũ còn hữu ích ở Java 27” | `jdk.tracePinnedThreads` không còn cung cấp trace pinning như JDK 21–23 | Dùng JFR pinned event |
-| “Thread dump cho biết chắc chắn deadlock” | Dump_to_file không tự phát hiện deadlock | Phân tích lock cycles và công cụ phù hợp |
-| “Mọi file I/O đều là VirtualThreadPinned” | File I/O blocking phụ thuộc OS/JDK/library; pinning là khái niệm cụ thể | Đo file events, OS metrics và stack |
-| “Hủy Future sẽ luôn ngắt native operation” | Cancellation phụ thuộc thư viện và operation | Thiết kế timeout/interrupt và kiểm thử |
+| "Every synchronized block pins virtual threads" | Reflected JDK 21–23 monitor limits, inaccurate as-is for Java 27 | Rely on JEP 491 and JFR evidence |
+| "Virtual thread WAITING means carrier is also WAITING" | Virtual thread may have unmounted | Inspect JFR, thread dumps, scheduler |
+| "No pinned events means definitely no pinning" | Thresholds, capture windows, and settings apply | Verify recording settings and workload |
+| "JFR VirtualThreadPinned covers every kind of blocking" | Focuses on blocking **while pinned** | Combine with socket/monitor/park events |
+| "One native call means throughput drops" | Significant impact occurs only when carriers are held long/frequently enough | Measure duration, frequency, and impact |
+| "Replace all synchronized with ReentrantLock" | Adds complexity without fixing lock contention | Keep appropriate locks, shorten hold times when needed |
+| "Adding carriers fixes an exhausted DB pool" | Scheduler does not create connections | Check capacity, timeouts, and queries |
+| "Slow sleep means pinning" | Virtual-thread sleep normally unmounts | Check scheduler/JFR and context |
+| "Many threads waiting on a monitor proves pinning" | Lock contention and pinning are distinct phenomena | Inspect JavaMonitorEnter and pinnedReason |
+| "`jcmd Thread.print` lists every virtual thread" | Mostly platform + mounted virtual threads | Use Thread.dump_to_file for a fuller view |
+| "Growing a virtual thread pool boosts throughput" | Do not pool virtual threads as fixed workers | Virtual thread per task, budget at downstream |
+| "Old trace flag is still useful in Java 27" | `jdk.tracePinnedThreads` no longer emits pinning traces as in JDK 21–23 | Use JFR pinned events |
+| "Thread dump proves deadlock definitively" | Dump_to_file does not automatically detect deadlocks | Analyze lock cycles with appropriate tools |
+| "All file I/O emits VirtualThreadPinned" | File I/O blocking depends on OS/JDK/library; pinning is a specific condition | Measure file events, OS metrics, and stacks |
+| "Cancelling a Future always interrupts native operations" | Cancellation depends on library and operation | Design timeouts/interrupts and test |
 
-## 18. Checklist chẩn đoán trước khi sửa production
+## 18. Pre-fix diagnostic checklist for production
 
-- [ ] Đã kiểm tra **đúng PID** và **đúng JDK version** của JVM đang gặp lỗi.
-- [ ] Phân biệt hành vi JDK 21–23 với JDK 24+/Java 27 theo JEP 491.
-- [ ] Không dựa vào `-Djdk.tracePinnedThreads` để chẩn đoán Java 27.
-- [ ] Đã thu JFR với thời gian bao phủ workload có vấn đề.
-- [ ] Đã kiểm tra cấu hình event/threshold và có/không có `jdk.VirtualThreadPinned`.
-- [ ] Khi có pinned event, đã xem `pinnedReason`, `blockingOperation`, carrier, duration và stack.
-- [ ] Không gán nhãn pinning chỉ từ `WAITING` hoặc `BLOCKED`.
-- [ ] Đã thu `Thread.dump_to_file` khi cần xem nhiều unmounted virtual threads.
-- [ ] Đã xem `Thread.vthread_scheduler`/`Thread.vthread_pollers` nếu liên quan scheduling/network wait.
-- [ ] Đã so khớp CPU usage, scheduler queue, request latency và resource pool metrics.
-- [ ] Đã tìm monitor contention, deadlock, DB pool starvation và downstream I/O latency.
-- [ ] Đã xác định bottleneck có đến từ native/foreign/class initialization hay không.
-- [ ] Không bỏ lock đang bảo vệ invariant chỉ để tăng throughput.
-- [ ] Đã chọn concurrency budget tại đúng tài nguyên thay vì pool virtual threads cố định.
-- [ ] Các operation bên ngoài có timeout/cancellation policy phù hợp.
-- [ ] Không nhầm cải thiện unmount với cải thiện latency một request.
-- [ ] Đã kiểm thử trước/sau với cùng workload và cùng JDK/configuration.
-- [ ] Bằng chứng JFR/dump/log có thời điểm, request context và quyền truy cập phù hợp; không phát tán dữ liệu nhạy cảm.
-- [ ] Đã ghi lại quyết định sửa và kết quả đo trong runbook của dịch vụ.
+- [ ] Verified the **exact PID** and **exact JDK version** of the failing JVM.
+- [ ] Distinguished JDK 21–23 behavior from JDK 24+/Java 27 per JEP 491.
+- [ ] Not relying on `-Djdk.tracePinnedThreads` to diagnose Java 27.
+- [ ] Captured JFR covering the problematic workload window.
+- [ ] Checked event/threshold configuration and presence/absence of `jdk.VirtualThreadPinned`.
+- [ ] When pinned events exist, inspected `pinnedReason`, `blockingOperation`, carrier, duration, and stack.
+- [ ] Not labeling pinning solely from `WAITING` or `BLOCKED` states.
+- [ ] Captured `Thread.dump_to_file` when needing to inspect many unmounted virtual threads.
+- [ ] Checked `Thread.vthread_scheduler`/`Thread.vthread_pollers` when scheduling or network waits are involved.
+- [ ] Correlated CPU usage, scheduler queues, request latency, and resource pool metrics.
+- [ ] Checked for monitor contention, deadlock, DB pool starvation, and downstream I/O latency.
+- [ ] Identified whether bottlenecks originate from native/foreign calls or class initialization.
+- [ ] Never removed locks protecting invariants just to chase throughput.
+- [ ] Set concurrency budgets at the actual resources instead of using fixed virtual thread pools.
+- [ ] External operations have appropriate timeout/cancellation policies.
+- [ ] Not confusing unmount improvements with single-request latency improvements.
+- [ ] Tested before/after with the same workload and the same JDK/configuration.
+- [ ] JFR/dump/log artifacts have timestamps, request context, and proper access control; no sensitive data leaked.
+- [ ] Documented the fix decision and measurement results in the service runbook.
 
-## 19. Nguồn chính thức và tài liệu tra cứu
+## 19. Official sources and references
 
-- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — mount/unmount, carrier, pinned virtual threads, JFR, `jcmd`, scheduler và tài liệu adoption.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — loại bỏ monitor-related pinning từ JDK 24; khác biệt với khuyến cáo cho JDK 21–23.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444) — virtual threads chính thức từ Java 21, task-per-thread.
-- [Java SE 27 — jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — `Thread.print`, `Thread.dump_to_file`, `Thread.vthread_scheduler`, `Thread.vthread_pollers` và `JFR.start`.
-- [Java SE 27 — jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — in và phân tích JFR recordings.
-- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — chẩn đoán JVM đang chạy, JFR và `jcmd`.
-- [Java SE 27 API — VirtualThreadSchedulerMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html) — target parallelism, pool size, mounted và queued virtual-thread estimates.
-- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html) — virtual thread creation, sleep, interruption và lifecycle.
+- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — mount/unmount, carriers, pinned virtual threads, JFR, `jcmd`, scheduler, and adoption guide.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — removes monitor-related pinning since JDK 24; contrast with JDK 21–23 guidance.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444) — virtual threads finalized in Java 21, task-per-thread.
+- [Java SE 27 — jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — `Thread.print`, `Thread.dump_to_file`, `Thread.vthread_scheduler`, `Thread.vthread_pollers`, and `JFR.start`.
+- [Java SE 27 — jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — printing and analyzing JFR recordings.
+- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — diagnosing a running JVM, JFR, and `jcmd`.
+- [Java SE 27 API — VirtualThreadSchedulerMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html) — target parallelism, pool size, mounted and queued virtual-thread estimates.
+- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html) — virtual thread creation, sleep, interruption, and lifecycle.
 - [Java SE 27 API — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html) — `newVirtualThreadPerTaskExecutor()`.
-- [Java SE 27 API — Semaphore](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html) — concurrency budget ở tài nguyên.
-- [Java SE 27 API — ReentrantLock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html) — các khả năng lock/timeout/interrupt.
+- [Java SE 27 API — Semaphore](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html) — concurrency budgets on resources.
+- [Java SE 27 API — ReentrantLock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html) — lock/timeout/interrupt capabilities.
 
-**Kết luận:** Trên Java 27, một virtual thread **chặn** không đồng nghĩa với **pin carrier**, và `synchronized` không còn tự gây loại pinning mà JEP 491 đã xử lý từ JDK 24. Chẩn đoán cần dựa vào phiên bản runtime thật, `jdk.VirtualThreadPinned` (đặc biệt `pinnedReason`), thread dumps, scheduler metrics và thời gian chờ nguồn ngoài. Sửa đúng nguyên nhân — native/VM pinning, monitor contention, pool saturation, CPU hoặc I/O — sẽ hiệu quả hơn thay thế lock hay tăng số carrier theo thói quen.
+**Conclusion:** On Java 27, a virtual thread **blocking** does not mean **pinning the carrier**, and `synchronized` no longer inherently causes the monitor pinning that JEP 491 resolved in JDK 24. Diagnosis should rely on the actual runtime version, `jdk.VirtualThreadPinned` (especially `pinnedReason`), thread dumps, scheduler metrics, and external wait times. Fixing the true root cause — native/VM pinning, monitor contention, pool saturation, CPU, or I/O — is far more effective than swapping locks or raising carrier counts out of habit.

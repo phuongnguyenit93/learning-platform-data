@@ -1,49 +1,49 @@
-# BodyHandlers.ofLines và vòng đời Stream khi đọc HTTP response (Java 11+)
+# `BodyHandlers.ofLines` and Stream Lifecycle When Reading HTTP Responses (Java 11+)
 
-## 1. Vì sao cần đọc HTTP response theo từng dòng?
+## 1. Why read an HTTP response line by line?
 
-Khi HTTP server trả về một đoạn văn bản dài, log, báo cáo dạng dòng, dữ liệu dòng liên tiếp hoặc một nội dung có thể xử lý từng phần, việc **đọc toàn bộ body thành một `String`** không phải lúc nào cũng phù hợp. Ta có thể muốn xử lý từng dòng ngay khi dữ liệu tới thay vì chờ tải hết hoặc giữ toàn bộ văn bản trong RAM.
+When an HTTP server returns a long text document, logs, line-oriented reports, continuous line streams, or content that can be processed incrementally, **reading the entire body into a single `String`** is not always suitable. You may want to process each line as data arrives instead of waiting for the full download or holding the entire text in RAM.
 
-Từ **Java 11**, HTTP Client chuẩn trong module `java.net.http` có factory:
+Since **Java 11**, the standard HTTP Client in module `java.net.http` provides the factory:
 
 ```java
 HttpResponse.BodyHandlers.ofLines()
 ```
 
-Nó tạo một `BodyHandler<Stream<String>>`. Khi dùng để gửi request:
+It creates a `BodyHandler<Stream<String>>`. When used to send a request:
 
 ```java
 HttpResponse<Stream<String>> response = client.send(
         request, HttpResponse.BodyHandlers.ofLines());
 ```
 
-`response.body()` lúc này là **`java.util.stream.Stream<String>`**, trong đó mỗi phần tử là một dòng văn bản của HTTP response. Đây là **stream có nguồn I/O**, không phải một `List<String>` đã nạp sẵn.
+Here `response.body()` is a **`java.util.stream.Stream<String>`**, where each element is one line of text from the HTTP response. This is an **I/O-backed stream**, not a preloaded `List<String>`.
 
-**Ba quy tắc quan trọng nhất:**
+**Three most important rules:**
 
-1. `send(..., ofLines())` có thể trả `HttpResponse` **trước khi toàn bộ body được nhận**. Việc nhận/giải mã dòng còn có thể tiếp tục khi ứng dụng duyệt stream.
-2. **Một `Stream` chỉ tiêu thụ một lần.** Không duyệt, `count`, rồi dùng lại cùng stream để `forEach`.
-3. **Phải đọc hết hoặc đóng stream khi không còn dùng.** Dùng `try-with-resources` quanh `response.body()` để đảm bảo giải phóng tài nguyên cả khi dừng sớm hoặc lỗi.
+1. `send(..., ofLines())` can return `HttpResponse` **before the entire body is received**. Receiving and decoding lines may continue while the application traverses the stream.
+2. **A `Stream` can only be consumed once.** Do not traverse it, call `count()`, and then reuse the same stream for `forEach`.
+3. **You must read it to completion or close the stream when no longer used.** Use `try-with-resources` around `response.body()` to ensure resources are released even on early exit or error.
 
-Bài tập trung vào *body streaming* và vòng đời `Stream` trong Java 11+, đồng thời trình bày charset, dấu kết thúc dòng, lỗi I/O, xử lý mã HTTP và giới hạn dữ liệu không tin cậy.
+This lesson focuses on *body streaming* and `Stream` lifecycle in Java 11+, while also covering charsets, line terminators, I/O errors, HTTP status handling, and limits on untrusted data.
 
-## 2. Kiểu dữ liệu, cơ chế và các đối tượng liên quan
+## 2. Data types, mechanism, and related objects
 
-### 2.1. Chữ ký và chu trình
+### 2.1. Signatures and flow
 
-`HttpResponse.BodyHandlers.ofLines()` trả:
+`HttpResponse.BodyHandlers.ofLines()` returns:
 
 ```java
 HttpResponse.BodyHandler<Stream<String>>
 ```
 
-Kiểu kết quả từ `HttpClient`:
+Result type from `HttpClient`:
 
 ```java
 HttpResponse<Stream<String>>
 ```
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```text
 HttpRequest
@@ -51,7 +51,7 @@ HttpRequest
     v
 HttpClient.send(request, BodyHandlers.ofLines())
     |
-    | Đọc HTTP response headers; body có thể vẫn đang đến
+    | Reads HTTP response headers; body may still be arriving
     v
 HttpResponse<Stream<String>>
     |
@@ -60,40 +60,40 @@ HttpResponse<Stream<String>>
     v
 response.body(): Stream<String>
     |
-    | Đọc byte từ kết nối khi cần
-    | Giải mã byte -> ký tự theo charset
-    | Tách thành các dòng
+    | Reads bytes from connection as needed
+    | Decodes bytes -> characters according to charset
+    | Splits into lines
     v
 Stream operations: filter / map / limit / forEach / count
     |
     v
-Đọc đến hết (EOF) HOẶC stream.close() nếu dừng sớm
+Read to end (EOF) OR stream.close() if stopping early
     |
     v
-Giải phóng tài nguyên gắn với HTTP exchange
+Release resources associated with the HTTP exchange
 ```
 
-Khác với `BodyHandlers.ofString()` (tích lũy body thành `String` trước khi trả response), `ofLines()` cho ứng dụng **tiêu thụ dần** các dòng.
+Unlike `BodyHandlers.ofString()` (which accumulates the body into a `String` before returning the response), `ofLines()` lets the application **consume lines incrementally**.
 
-### 2.2. Stream của HTTP không phải collection
+### 2.2. An HTTP Stream is not a collection
 
-`Stream<String>` không phải `List<String>`; nó hỗ trợ các thao tác *pipeline*:
+`Stream<String>` is not a `List<String>`; it supports *pipeline* operations:
 
-- `filter(predicate)`: chỉ giữ các dòng thỏa điều kiện.
-- `map(function)`: biến đổi từng dòng.
-- `limit(n)`: tiêu thụ nhiều nhất `n` phần tử từ pipeline này.
-- `forEachOrdered(action)`: thực hiện hành động theo thứ tự phần tử của stream có thứ tự.
-- `count()`: duyệt để đếm số phần tử.
-- `findFirst()`: tìm phần tử đầu tiên; có thể dừng sớm.
-- `anyMatch(predicate)`: kiểm tra điều kiện và có thể dừng sớm.
+- `filter(predicate)`: retains only lines matching the condition.
+- `map(function)`: transforms each line.
+- `limit(n)`: consumes at most `n` elements from this pipeline.
+- `forEachOrdered(action)`: executes the action in encounter order of the ordered stream.
+- `count()`: traverses to count the number of elements.
+- `findFirst()`: finds the first element; can short-circuit early.
+- `anyMatch(predicate)`: checks a condition and can short-circuit early.
 
-Các thao tác như `filter` và `map` là **trung gian, lười thực hiện**. Khi có thao tác kết thúc (`forEachOrdered`, `count`, `findFirst`...), stream mới được duyệt. Việc một lệnh `filter` trả một `Stream` mới **không** có nghĩa đã đọc xong response.
+Operations like `filter` and `map` are **intermediate and lazy**. Only when a terminal operation (`forEachOrdered`, `count`, `findFirst`, ...) runs is the stream traversed. Calling `filter` and getting a new `Stream` does **not** mean the response has finished downloading.
 
-Không mặc định stream đang dựa trên dữ liệu tĩnh; khi lấy từ mạng, việc duyệt có thể phải **đợi server gửi byte tiếp theo**.
+Do not assume the stream is backed by static data; when backed by the network, traversal may have to **wait for the server to send subsequent bytes**.
 
-## 3. Vòng đời của Stream: sở hữu, tiêu thụ và đóng
+## 3. Lifecycle of the Stream: ownership, consumption, and closing
 
-### 3.1. Mẫu cơ bản nên sử dụng
+### 3.1. Recommended basic pattern
 
 ```java
 HttpResponse<Stream<String>> response =
@@ -104,31 +104,31 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-Đây là **mảnh mã minh họa** trong phương thức có `client`, `request` và import `java.util.stream.Stream`; `client.send` có thể ném `IOException` và `InterruptedException`.
+This is an **illustrative code snippet** inside a method that has `client`, `request`, and imports `java.util.stream.Stream`; `client.send` can throw `IOException` and `InterruptedException`.
 
-Vì `Stream` triển khai `AutoCloseable`, `try-with-resources` đảm bảo gọi `lines.close()` khi rời khối. Điều này quan trọng với nguồn I/O, kể cả khi:
-- Pipeline chạy hoàn tất.
-- Code gọi `limit(10)` rồi dừng.
-- Code tìm được phần tử đầu tiên bằng `findFirst()`.
-- Xảy ra lỗi khi xử lý từng dòng.
-- Caller quyết định không đọc body do status HTTP không hợp lệ.
+Because `Stream` implements `AutoCloseable`, `try-with-resources` guarantees calling `lines.close()` when leaving the block. This matters for I/O-backed sources even when:
+- The pipeline runs to completion.
+- Code calls `limit(10)` and stops.
+- Code finds the first element via `findFirst()`.
+- An error occurs while processing individual lines.
+- The caller decides not to read the body due to an invalid HTTP status.
 
-**Lưu ý:** với stream có nguồn I/O, gọi `close()` là nghĩa vụ quản lý tài nguyên. Không suy rộng từ những stream thuần bộ nhớ như `List.stream()` thường không cần đóng.
+**Note:** for I/O-backed streams, calling `close()` is a resource-management obligation. Do not generalize from pure in-memory streams such as `List.stream()`, which normally do not need closing.
 
-### 3.2. Đọc hết hay đóng sớm?
+### 3.2. Read completely or close early?
 
-API của `HttpResponse.BodySubscribers.ofLines(Charset)` mô tả hai cách đảm bảo giải phóng tài nguyên:
+The API documentation for `HttpResponse.BodySubscribers.ofLines(Charset)` describes two ways to ensure resource release:
 
-1. **Đọc hết tất cả dòng cho đến hết stream**.
-2. Nếu không muốn/không thể đọc hết, **gọi `BaseStream.close()`**.
+1. **Read all lines until the end of the stream**.
+2. If unwilling or unable to read everything, **call `BaseStream.close()`**.
 
-Trong mã ứng dụng, dùng `try-with-resources` ngay cả khi dự kiến đọc hết là cách phòng lỗi tốt.
+In application code, using `try-with-resources` even when you intend to read everything is good defensive practice.
 
-Khi **đóng stream trước khi đọc hết body**, HTTP Client có thể đóng kết nối HTTP bên dưới, khiến kết nối **không được tái sử dụng** cho request tiếp theo. Đây là hệ quả hiệu năng có thể có, không phải lý do để giữ stream mở mãi. Đóng sớm đúng lúc quan trọng hơn việc cố giữ kết nối đã không còn cần.
+When **closing the stream before reading the entire body**, the HTTP Client may close the underlying HTTP connection, making the connection **unavailable for reuse** on subsequent requests. This is a possible performance trade-off, not a reason to keep the stream open indefinitely. Closing promptly at the right time matters more than holding onto a connection you no longer need.
 
-**Đừng giả định** chỉ gọi `limit(2)` thì dữ liệu còn lại tự được giải phóng. `limit` chỉ giới hạn số **phần tử stream được yêu cầu**, không thay thế `close`.
+**Do not assume** that simply calling `limit(2)` automatically releases the remaining data. `limit` only caps the number of **stream elements requested**, and does not replace `close`.
 
-### 3.3. Mẫu dừng sớm đúng
+### 3.3. Proper early-termination pattern
 
 ```java
 HttpResponse<Stream<String>> response =
@@ -137,24 +137,24 @@ HttpResponse<Stream<String>> response =
 try (Stream<String> lines = response.body()) {
     lines.limit(2).forEachOrdered(System.out::println);
 }
-// Kết thúc try: close() được gọi, kể cả khi body còn nhiều dòng.
+// End of try: close() is called, even if the body has many more lines.
 ```
 
-Đoạn này là **mã minh họa**, cần đặt trong phương thức có xử lý ngoại lệ từ `send`.
+This is **illustrative code**, and needs to be inside a method that handles exceptions from `send`.
 
-### 3.4. Không dùng lại một Stream đã tiêu thụ
+### 3.4. Do not reuse a consumed Stream
 
-**Sai:**
+**Wrong:**
 
 ```java
 Stream<String> lines = response.body();
 long n = lines.count();
-lines.forEach(System.out::println); // Không được duyệt lần hai.
+lines.forEach(System.out::println); // Cannot traverse a second time.
 ```
 
-Đây là **phản ví dụ**, có thể ném `IllegalStateException` vì stream đã bị thao tác kết thúc. Không nên viết như vậy cho cả stream HTTP lẫn stream thông thường.
+This is an **anti-example** and can throw `IllegalStateException` because the stream has already been operated upon by a terminal operation. Do not write this for HTTP streams or regular streams.
 
-**Đúng khi muốn đếm và xử lý cùng lúc:**
+**Correct when wanting to count and process simultaneously:**
 
 ```java
 AtomicInteger seen = new AtomicInteger();
@@ -164,53 +164,53 @@ try (Stream<String> lines = response.body()) {
         seen.incrementAndGet();
     });
 }
-System.out.println("Đã đọc " + seen.get() + " dòng");
+System.out.println("Read " + seen.get() + " lines");
 ```
 
-Đoạn minh họa cần import `java.util.concurrent.atomic.AtomicInteger`. Không phải luôn cần `AtomicInteger`; một biến đếm được quản lý trong vòng lặp tuần tự cũng phù hợp. Điều chính là **đếm và xử lý trong cùng một lượt duyệt**.
+This illustrative snippet requires importing `java.util.concurrent.atomic.AtomicInteger`. `AtomicInteger` is not always necessary; a counter variable managed in sequential execution also works. The key is **counting and processing in the same single pass**.
 
-Muốn đọc lại body từ đầu, phải có nguồn có thể đọc lại (ví dụ body đã được lưu lại ở nơi phù hợp) hoặc gửi request khác khi nghiệp vụ cho phép. **Không dùng lại stream cũ**.
+To re-read the body from the start, you need a replayable source (e.g., the body has been stored somewhere suitable) or to send another request when business logic allows. **Never reuse the old stream.**
 
-### 3.5. Không trả Stream ra khỏi phạm vi đã đóng
+### 3.5. Do not return a Stream outside a closed scope
 
-**Sai về vòng đời:**
+**Lifecycle bug:**
 
 ```java
 Stream<String> loadLines() throws Exception {
     HttpResponse<Stream<String>> response =
             client.send(request, HttpResponse.BodyHandlers.ofLines());
     try (Stream<String> lines = response.body()) {
-        return lines; // Trả về đối tượng vừa bị đóng khi thoát try.
+        return lines; // Returns an object that was just closed upon exiting try.
     }
 }
 ```
 
-Đây là **phản ví dụ** trong một lớp có `client` và `request`. Caller nhận stream đã đóng nên không còn dùng hợp lệ.
+This is an **anti-example** inside a class with `client` and `request`. The caller receives an already-closed stream that can no longer be used validly.
 
-Thay vì trả một stream mà quyền đóng không rõ ràng, hãy:
-- Xử lý stream **bên trong** phương thức rồi trả kết quả đã tính.
-- Hoặc định nghĩa rõ hợp đồng chuyển **quyền sở hữu stream** cho caller; caller bắt buộc đóng đúng cách.
+Instead of returning a stream with unclear closing ownership, either:
+- Process the stream **inside** the method and return the computed result.
+- Or clearly define a contract transferring **stream ownership** to the caller; the caller must close it properly.
 
-Khi có thể, ưu tiên cách thứ nhất để tránh rò rỉ tài nguyên.
+When possible, prefer the first approach to prevent resource leaks.
 
-## 4. Cách ofLines tách dòng: CR, LF, CRLF và dòng trống
+## 4. How `ofLines` splits lines: CR, LF, CRLF, and blank lines
 
-`BodyHandlers.ofLines()` nhận byte, giải mã thành ký tự rồi tách theo quy tắc giống `BufferedReader.readLine()`.
+`BodyHandlers.ofLines()` receives bytes, decodes them into characters, and splits them following rules like `BufferedReader.readLine()`.
 
-Các dấu kết thúc dòng được hỗ trợ:
+Supported line terminators:
 - `\n` (*line feed*, LF).
 - `\r` (*carriage return*, CR).
-- `\r\n` (CR ngay trước LF).
+- `\r\n` (CR immediately followed by LF).
 
-Dấu kết thúc dòng **không nằm trong `String` kết quả**. Nếu có nhiều dấu kết thúc dòng liên tiếp, có thể có dòng rỗng. Nếu body **kết thúc bằng một dấu xuống dòng**, không tự thêm một dòng rỗng thừa sau dấu cuối.
+Line terminators are **not included in the resulting `String`**. Consecutive line terminators produce empty lines. If the body **ends with a line break**, no extra trailing empty line is added after that final terminator.
 
-Ví dụ body đã giải mã:
+Example decoded body:
 
 ```text
 first\r\nViệt Nam\n\nlast\r
 ```
 
-Đó là **biểu diễn escape** để giải thích dấu xuống dòng, không phải văn bản hiển thị nguyên vẹn. Stream tạo bốn phần tử theo thứ tự:
+That is an **escaped representation** to illustrate line breaks, not literal displayed text. The stream produces four elements in order:
 
 ```text
 [first]
@@ -219,43 +219,43 @@ first\r\nViệt Nam\n\nlast\r
 [last]
 ```
 
-Dòng thứ ba là chuỗi rỗng `""`, vì có hai dấu xuống dòng liên tiếp. Ví dụ đầy đủ ở mục 8 kiểm tra đúng dữ liệu này.
+The third line is the empty string `""` because there are two consecutive line breaks. The complete example in Section 8 verifies this exact input.
 
-**Không nhầm đơn vị đếm:**
-- `count()` đếm **số dòng**.
-- `String.length()` của từng dòng đếm **đơn vị UTF-16**.
-- Số byte đã tải qua HTTP phụ thuộc charset, content coding và lớp giao thức.
+**Do not confuse counting units:**
+- `count()` counts **lines**.
+- `String.length()` on each line counts **UTF-16 code units**.
+- Bytes downloaded over HTTP depend on the charset, content coding, and protocol layer.
 
-Nếu ứng dụng thực sự cần **giữ nguyên byte gốc, dấu `\r/\n` chính xác hoặc vị trí byte**, `ofLines()` không phải công cụ phù hợp vì nó đã giải mã và loại dấu kết thúc dòng. Hãy dùng `BodyHandlers.ofInputStream()` hoặc body handler byte phù hợp.
+If the application truly needs to **preserve exact raw bytes, exact `\r/\n` terminators, or byte offsets**, `ofLines()` is not the right tool because it decodes and strips line terminators. Use `BodyHandlers.ofInputStream()` or an appropriate byte-oriented body handler instead.
 
-## 5. Charset: response Content-Type quyết định cách giải mã
+## 5. Charset: response `Content-Type` determines decoding
 
-`BodyHandlers.ofLines()` tự chọn charset theo **`Content-Type` của HTTP response**, theo quy tắc như `BodyHandlers.ofString()`:
+`BodyHandlers.ofLines()` automatically selects the charset from the **HTTP response `Content-Type`**, following the same rules as `BodyHandlers.ofString()`:
 
-- Nếu response khai báo một charset **được Java hỗ trợ**, Java dùng charset đó để biến byte thành ký tự.
-- Nếu `Content-Type` thiếu hoặc không có charset dùng được, API mặc định dùng **UTF-8**.
-- Chọn charset không đúng với byte server thực gửi có thể làm văn bản bị sai dấu (*mojibake*) hoặc xuất hiện ký tự thay thế.
+- If the response declares a charset **supported by Java**, Java uses that charset to convert bytes to characters.
+- If `Content-Type` is missing or has no usable charset, the API defaults to **UTF-8**.
+- Selecting a charset that disagrees with the bytes actually sent by the server can cause garbled text (*mojibake*) or replacement characters.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/plain; charset=ISO-8859-1
 ```
 
-Server gửi byte biểu diễn `"café\nfinal"` theo ISO-8859-1. `ofLines()` sẽ cho các dòng `"café"` và `"final"` khi dữ liệu và metadata nhất quán.
+The server sends bytes representing `"café\nfinal"` encoded in ISO-8859-1. `ofLines()` yields the lines `"café"` and `"final"` when data and metadata agree.
 
-### 5.1. ofLines không có overload truyền Charset trực tiếp
+### 5.1. `ofLines` has no overload taking a Charset directly
 
-Trong Java 11, factory tiện dụng là:
+In Java 11, the convenience factory is:
 
 ```java
 HttpResponse.BodyHandlers.ofLines()
 ```
 
-Không viết `BodyHandlers.ofLines(StandardCharsets.UTF_8)` vì overload đó **không tồn tại**.
+Do not write `BodyHandlers.ofLines(StandardCharsets.UTF_8)` because that overload **does not exist**.
 
-Nếu giao thức riêng yêu cầu **chọn tường minh một charset bất chấp header**, có thể tạo `BodyHandler` bằng lambda trả về `BodySubscribers.ofLines(Charset)`:
+If a custom protocol requires **explicitly choosing a charset regardless of the header**, you can build a `BodyHandler` with a lambda returning `BodySubscribers.ofLines(Charset)`:
 
 ```java
 HttpResponse.BodyHandler<Stream<String>> utf8LineHandler =
@@ -263,21 +263,21 @@ HttpResponse.BodyHandler<Stream<String>> utf8LineHandler =
                 HttpResponse.BodySubscribers.ofLines(StandardCharsets.UTF_8);
 ```
 
-Đây là đoạn minh họa trong phạm vi có import các kiểu HTTP, `Stream` và `StandardCharsets`. Nó là kiến thức bổ trợ: nếu server tuân thủ `Content-Type`, `BodyHandlers.ofLines()` thường đơn giản và phù hợp hơn. Đừng ép UTF-8 đối với body thực sự được mã hóa ISO-8859-1 rồi cho rằng server sai.
+This is an illustrative snippet in a scope importing the HTTP types, `Stream`, and `StandardCharsets`. It is supplementary knowledge: if the server obeys `Content-Type`, `BodyHandlers.ofLines()` is usually simpler and more appropriate. Do not force UTF-8 on a body actually encoded as ISO-8859-1 and blame the server.
 
-**Quan trọng:** `Content-Type` không tự biến JSON thành đối tượng Java. Nếu server gửi **NDJSON/JSON Lines** (mỗi dòng là một JSON value), `ofLines()` chỉ tạo **chuỗi của từng dòng**. Ứng dụng vẫn phải parse JSON và xác thực schema bằng thư viện phù hợp. Không giả định mọi văn bản nhiều dòng đều là NDJSON hợp lệ.
+**Important:** `Content-Type` does not automatically turn JSON into Java objects. If the server sends **NDJSON/JSON Lines** (one JSON value per line), `ofLines()` only produces **the raw string of each line**. The application must still parse JSON and validate schemas using an appropriate library. Do not assume all multi-line text is valid NDJSON.
 
-### 5.2. Charset khác Content-Encoding
+### 5.2. Charset differs from Content-Encoding
 
-`Content-Type: text/plain; charset=utf-8` mô tả **văn bản và charset**; `Content-Encoding: gzip` là **cách mã hóa nén representation**. Chúng là hai lớp khác nhau.
+`Content-Type: text/plain; charset=utf-8` describes **the text media type and charset**; `Content-Encoding: gzip` is **the compression encoding of the representation**. They are two separate layers.
 
-Không giả định chỉ gọi `ofLines()` sẽ tự xử lý mọi body nén từ server. Nếu response có content coding cần giải mã riêng, phải áp dụng cơ chế phù hợp trước bước tách dòng. Với dữ liệu phải bảo toàn byte chính xác hoặc có định dạng nhị phân, ưu tiên đọc byte và giải mã có kiểm soát.
+Do not assume that calling `ofLines()` alone automatically handles every compressed response body from the server. If the response uses a content coding requiring separate decoding, you must apply the appropriate decompression mechanism before splitting lines. For data that must preserve exact bytes or uses binary formats, prefer reading bytes and decoding with explicit control.
 
-## 6. Xử lý status trước khi tiêu thụ stream
+## 6. Handling status before consuming the stream
 
-Một phản hồi HTTP `404` hoặc `500` **vẫn có thể có body** và vẫn có thể trả `HttpResponse<Stream<String>>` bình thường. `BodyHandlers.ofLines()` không tự ném exception chỉ vì status thuộc nhóm 4xx/5xx; body handler mặc định nhận cả body lỗi.
+An HTTP `404` or `500` response **can still carry a body** and still normally return `HttpResponse<Stream<String>>`. `BodyHandlers.ofLines()` does not automatically throw an exception merely because the status is in the 4xx/5xx range; default body handlers receive error bodies as well.
 
-Ví dụ:
+Example:
 
 ```java
 HttpResponse<Stream<String>> response =
@@ -287,43 +287,43 @@ try (Stream<String> lines = response.body()) {
     if (response.statusCode() >= 200 && response.statusCode() < 300) {
         lines.forEachOrdered(System.out::println);
     } else {
-        // Không cần body lỗi: để try-with-resources đóng stream.
+        // Error body not needed: let try-with-resources close the stream.
         System.err.println("HTTP " + response.statusCode());
     }
 }
 ```
 
-Đây là **mảnh mã minh họa** trong phương thức có xử lý ngoại lệ. Nếu nghiệp vụ cần nội dung lỗi để chẩn đoán, có thể đọc **một số dòng đã giới hạn hợp lý** trong try rồi đóng stream, tránh log dữ liệu nhạy cảm hoặc nội dung khổng lồ.
+This is an **illustrative snippet** inside an exception-handling method. If business logic needs the error content for diagnostics, you can read **a reasonably bounded number of lines** inside the try block and then close the stream, avoiding logging sensitive data or huge payloads.
 
-Đặc biệt, nếu code kiểm tra `statusCode()` rồi `return` ngay mà **không đóng body stream**, tài nguyên có thể còn bị giữ.
+Specifically, if code checks `statusCode()` and immediately `return`s **without closing the body stream**, resources may remain retained.
 
-Đối với endpoint chỉ cần mã trạng thái và **không cần body nào**, có thể chọn từ đầu `BodyHandlers.discarding()` thay cho `ofLines()`. Khi đó kiểu body response là `Void`; HTTP client chủ động bỏ nội dung body theo handler. Nếu cần thay đổi handler **tùy status/headers** trước khi nhận body, có thể triển khai `BodyHandler` tùy chỉnh, nhưng chỉ làm khi có yêu cầu rõ.
+For endpoints where only the status code is needed and **no body is needed at all**, you can choose `BodyHandlers.discarding()` upfront instead of `ofLines()`. The response body type is then `Void`; the HTTP client actively discards the body via the handler. If you need to pick a handler **depending on status/headers** before receiving the body, you can implement a custom `BodyHandler`, but only do so when clearly required.
 
-## 7. Đọc tới cuối không đồng nghĩa dữ liệu nghiệp vụ đã hợp lệ
+## 7. Reading early or partially does not mean business data is valid
 
-Giả sử server gửi 100.000 dòng. Code chỉ đọc 10 dòng đầu bằng `limit(10)` rồi đóng stream. Điều đó có nghĩa:
+Suppose the server sends 100,000 lines. Code reads only the first 10 lines with `limit(10)` and closes the stream. That means:
 
-- Chương trình đã **xử lý tối đa 10 dòng** (tùy pipeline và dữ liệu).
-- Chương trình **chưa** xác minh tất cả dòng còn lại.
-- Kết nối có thể không tái sử dụng nếu bị đóng trước khi body tải hết.
-- Không thể kết luận toàn bộ phản hồi là JSON Lines/CSV hợp lệ, hoặc báo cáo đã tải đầy đủ.
+- The program has **processed at most 10 lines** (depending on the pipeline and data).
+- The program has **not** verified any of the remaining lines.
+- The connection may not be reused if closed before the full body was downloaded.
+- You cannot conclude the entire response is valid JSON Lines/CSV, or that a report downloaded completely.
 
-Nếu chức năng cần **toàn bộ dữ liệu**, hãy duyệt đến hết, theo dõi lỗi và chỉ đánh dấu hoàn tất sau khi xử lý thành công. Nếu chỉ cần **một mẫu** hoặc **dòng đầu tiên**, đóng sớm là đúng, nhưng cần ghi rõ kết quả là một phần.
+If the feature needs **all of the data**, traverse to the end, monitor errors, and mark completion only after processing succeeds. If you only need **a sample** or **the first line**, closing early is right, provided you clearly record that the result is partial.
 
-Stream có tính *lazy*: `lines.filter(...)` không đọc mọi dòng ngay. Một chương trình có thể nhận response header 200 rồi bắt đầu xử lý dòng; lỗi network xuất hiện **sau đó** khi duyệt stream. `statusCode() == 200` không bảo đảm mọi byte body đã tới hoặc đã được parse thành công.
+Streams are *lazy*: `lines.filter(...)` does not read all lines immediately. A program can receive response header 200 and start processing lines; network errors may appear **later** during stream traversal. `statusCode() == 200` does not guarantee all body bytes arrived or parsed successfully.
 
-## 8. Chương trình Java 11+ hoàn chỉnh, có HTTP server cục bộ
+## 8. Complete Java 11+ program with a local HTTP server
 
-Ví dụ sau dùng `HttpClient` chuẩn để gọi một **HTTP server chỉ lắng nghe `127.0.0.1`**, do chính chương trình tạo. Server fixture giúp minh họa dữ liệu dòng, charset, HTTP 404 và `sendAsync` **không cần Internet bên ngoài**.
+The following example uses the standard `HttpClient` to call an **HTTP server listening only on `127.0.0.1`**, created by the program itself. The fixture server demonstrates line data, charsets, HTTP 404, and `sendAsync` **without external Internet access**.
 
-Chương trình dùng:
-- `/lines`: văn bản UTF-8 với `\r\n`, `\n`, dòng trống và `\r`.
-- `/latin`: văn bản ISO-8859-1 có chữ `é`.
-- `/missing`: response 404, vẫn phải đóng body stream dù không sử dụng.
-- `limit(2)`: dừng sớm và đóng bằng `try-with-resources`.
-- `sendAsync`: đếm dòng không rỗng bên trong callback rồi trả kết quả đã hoàn tất.
+The program uses:
+- `/lines`: UTF-8 text with `\r\n`, `\n`, blank lines, and `\r`.
+- `/latin`: ISO-8859-1 text containing `é`.
+- `/missing`: 404 response, where the body stream must still be closed even though unused.
+- `limit(2)`: stops early and closes via `try-with-resources`.
+- `sendAsync`: counts non-empty lines inside the callback and returns the completed result.
 
-Lưu thành **`HttpLinesDemo.java`**:
+Save as **`HttpLinesDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -420,7 +420,7 @@ public class HttpLinesDemo {
                     HttpResponse.BodyHandlers.ofLines());
             System.out.println("missingStatus=" + missing.statusCode());
             try (Stream<String> unused = missing.body()) {
-                // Từ chối 404: không đọc body, nhưng vẫn đóng stream.
+                // Reject 404: do not read body, yet still close stream.
             }
             System.out.println("errorStreamClosed=true");
 
@@ -440,14 +440,14 @@ public class HttpLinesDemo {
 }
 ```
 
-Biên dịch bằng compiler hỗ trợ mức Java 11 và chạy:
+Compile with a compiler supporting Java 11 level and run:
 
 ```bash
 javac -encoding UTF-8 --release 11 HttpLinesDemo.java
 java HttpLinesDemo
 ```
 
-**Đầu ra đã kiểm chứng trên JDK 24 khi biên dịch bằng `--release 11`:**
+**Output verified on JDK 24 when compiled with `--release 11`:**
 
 ```text
 status=200
@@ -466,42 +466,42 @@ errorStreamClosed=true
 asyncNonEmpty=3
 ```
 
-### 8.1. Giải thích kết quả
+### 8.1. Explaining the output
 
-- `status=200` là metadata HTTP. Khi code nhận được response, body có thể chưa tải hết; các dòng được lấy khi duyệt `response.body()`.
-- `line=[first]` và `line=[Việt Nam]`: stream đã tách `\r\n` và `\n`, không giữ ký tự xuống dòng.
-- `line=[]`: có **một dòng rỗng** giữa hai dấu xuống dòng liên tiếp.
-- `line=[last]`: `\r` cuối cùng kết thúc dòng, không tạo thêm dòng rỗng.
-- `lineCount=4`: đã duyệt đủ bốn dòng theo thứ tự.
-- `firstTwo=[...]` và `shortClosed=true`: `limit(2)` chỉ yêu cầu hai dòng, sau đó `try-with-resources` đóng stream; chuỗi `shortClosed=true` là thông báo sau khi thoát khối try, **không** đo xem kết nối bên dưới có được tái sử dụng không.
-- `latin=[café]` chứng minh `ofLines()` sử dụng charset ISO-8859-1 từ `Content-Type` của response, thay vì luôn ép UTF-8.
-- `missingStatus=404` nhưng `send` vẫn trả `HttpResponse`. Vì app không cần body lỗi, stream được đóng ngay.
-- `asyncNonEmpty=3`: có ba dòng không rỗng (`first`, `Việt Nam`, `last`). Callback bất đồng bộ tự duyệt và đóng stream rồi `join()` chờ kết quả đã xử lý.
+- `status=200` is HTTP metadata. When code receives the response, the body may not be fully downloaded yet; lines are pulled as `response.body()` is traversed.
+- `line=[first]` and `line=[Việt Nam]`: the stream split on `\r\n` and `\n`, stripping line-break characters.
+- `line=[]`: there is **one blank line** between two consecutive line breaks.
+- `line=[last]`: the trailing `\r` terminates the line without creating an extra blank line.
+- `lineCount=4`: all four lines were traversed in order.
+- `firstTwo=[...]` and `shortClosed=true`: `limit(2)` requests only two lines, then `try-with-resources` closes the stream; `shortClosed=true` is a message printed after leaving the try block, and does **not** measure whether the underlying connection was reused.
+- `latin=[café]` proves `ofLines()` uses the ISO-8859-1 charset from the response `Content-Type`, rather than always forcing UTF-8.
+- `missingStatus=404`, yet `send` still returns `HttpResponse`. Since the app does not need the error body, the stream is closed immediately.
+- `asyncNonEmpty=3`: there are three non-empty lines (`first`, `Việt Nam`, `last`). The async callback traverses and closes the stream itself, then `join()` waits for the processed result.
 
-Ví dụ dùng HTTP trên **loopback để kiểm thử**, không khuyến nghị gửi dữ liệu nhạy cảm không mã hóa trên mạng thật. Module `com.sun.net.httpserver` được dùng làm **fixture server** (thuộc `jdk.httpserver`); trong dự án chỉ làm client, bạn không cần dùng module server này. Nếu tổ chức source theo `module-info.java`, cần khai báo `requires java.net.http;` cho client và thêm `requires jdk.httpserver;` chỉ khi dùng fixture server. Lệnh trên chạy bằng **classpath**, không yêu cầu tệp module-info.
+The example uses HTTP over **loopback for testing**; sending unencrypted sensitive data over real networks is not recommended. `com.sun.net.httpserver` is used as a **fixture server** (from `jdk.httpserver`); in a client-only project, you do not need this server module. If organizing source with `module-info.java`, declare `requires java.net.http;` for the client and add `requires jdk.httpserver;` only when using the fixture server. The commands above run on the **classpath** and do not require a `module-info` file.
 
-## 9. sendAsync + ofLines: Future có thể hoàn thành trước khi body xong
+## 9. `sendAsync` + `ofLines`: the Future can complete before the body finishes
 
-Cách đơn giản:
+Simple form:
 
 ```java
 CompletableFuture<HttpResponse<Stream<String>>> future =
         client.sendAsync(request, HttpResponse.BodyHandlers.ofLines());
 ```
 
-Với body handler này, future chứa response có thể hoàn thành **khi đã có headers và stream để đọc**, chứ không nhất thiết sau khi mọi dòng đã được tiêu thụ.
+With this body handler, the future containing the response may complete **once headers and the readable stream are available**, not necessarily after all lines have been consumed.
 
-**Đừng viết:**
+**Do not write:**
 
 ```java
 HttpResponse<Stream<String>> response = future.join();
 System.out.println("Download completed");
-// Nếu chưa duyệt/đóng response.body(), kết luận trên có thể sai.
+// If response.body() has not been traversed/closed yet, that conclusion can be wrong.
 ```
 
-`future.join()` chỉ chờ **future của response**. Nó không tự động làm một dòng response body dạng stream được duyệt đến EOF.
+`future.join()` only waits for the **response future**. It does not automatically cause a streamed response body to be traversed to EOF.
 
-### 9.1. Ghép việc duyệt và đóng vào CompletableFuture
+### 9.1. Combining traversal and closing into `CompletableFuture`
 
 ```java
 CompletableFuture<Long> processed = client.sendAsync(
@@ -515,33 +515,33 @@ CompletableFuture<Long> processed = client.sendAsync(
 long nonEmptyLineCount = processed.join();
 ```
 
-Đây là **mảnh mã minh họa** trong phạm vi có `client`, `request`, `Stream` và `CompletableFuture`. Ở đây `processed` chỉ hoàn thành thành công sau khi callback đã **đếm hết dòng** và đóng stream. Cách này hợp lý khi caller thật sự cần kết quả đếm.
+This is an **illustrative snippet** in a scope with `client`, `request`, `Stream`, and `CompletableFuture`. Here `processed` completes successfully only after the callback has **counted all lines** and closed the stream. This makes sense when the caller genuinely needs the count result.
 
-**Cảnh báo về blocking:** duyệt `Stream<String>` đọc từ network có thể **chờ dữ liệu tiếp theo**. Khi gọi `thenApply`, phần xử lý này có thể chạy trên luồng hoàn thành future (tùy cơ chế thực thi); đừng gắn công việc đọc dài/CPU lớn vào một luồng quan trọng mà không có chiến lược executor phù hợp. Có thể cân nhắc `thenApplyAsync(..., executor)` và cơ chế giới hạn tài nguyên/hủy tác vụ trong hệ thống có nhiều request.
+**Blocking warning:** traversing a `Stream<String>` backed by the network may **wait for subsequent data**. When calling `thenApply`, this processing may run on the thread completing the future (depending on the executor mechanism); do not attach long reads or heavy CPU work to a critical thread without an appropriate executor strategy. Consider `thenApplyAsync(..., executor)` along with resource limits and cancellation mechanisms in high-concurrency systems.
 
-### 9.2. Xử lý exception của Future
+### 9.2. Future exception handling
 
-Lỗi mạng có thể khiến future `sendAsync` hoàn thành thất bại. Lỗi phát sinh khi duyệt stream trong callback cũng có thể khiến `processed` hoàn thành thất bại; khi `join()`, lỗi thường được bao trong `CompletionException`.
+Network errors can cause the `sendAsync` future to complete exceptionally. Errors arising while traversing the stream inside the callback can also fail `processed`; when calling `join()`, the error is typically wrapped in `CompletionException`.
 
-Không coi một future **thành công** là đủ để kết luận status thuộc nhóm 2xx. Ngay cả trong pipeline bất đồng bộ, phải kiểm tra `response.statusCode()`; phản hồi 404 vẫn có thể hoàn thành bình thường.
+Do not treat a **succeeded** future as sufficient to conclude the status is in the 2xx range. Even in an asynchronous pipeline, check `response.statusCode()`; a 404 response can still complete normally.
 
-Nếu xử lý lỗi bằng `handle` hoặc `exceptionally`, hãy **không nuốt lỗi** rồi trả kết quả rỗng như thể đã tải đầy đủ. Ghi rõ trạng thái thất bại với các ràng buộc nghiệp vụ phù hợp và đảm bảo stream được đóng sau khi đã có `HttpResponse`.
+If handling errors with `handle` or `exceptionally`, **do not swallow the error** and return an empty result as if the download succeeded. Clearly record failure states per business constraints and ensure the stream is closed once `HttpResponse` has been obtained.
 
-## 10. Lỗi I/O trong khi duyệt Stream
+## 10. I/O errors while traversing the Stream
 
-Ở chế độ đọc toàn bộ bằng `BodyHandlers.ofString()`, lỗi đọc body thường phát sinh ngay trong giai đoạn `send`/future của request. Với **streaming body**, việc nhận response thành công không chứng minh những dòng chưa đọc sau đó sẽ đến đầy đủ.
+When reading the full body via `BodyHandlers.ofString()`, body-reading errors typically occur during the request `send`/future phase. With a **streaming body**, receiving the response successfully does not prove that unread lines arriving later will succeed completely.
 
-Có ít nhất ba thời điểm cần nghĩ tới:
+There are at least three phases to keep in mind:
 
-| Thời điểm | Dấu hiệu có thể gặp | Điều cần làm |
+| Phase | Possible symptoms | What to do |
 | --- | --- | --- |
-| Trước khi nhận response | Kết nối lỗi, timeout, TLS thất bại; `send` ném `IOException`/`InterruptedException`. | Xử lý ở tầng gọi HTTP; không giả tạo status 500 khi không có response. |
-| Sau khi có response, lúc duyệt lines | Kết nối bị cắt, byte không hợp lệ hoặc đọc body lỗi; có thể thấy `UncheckedIOException` khi stream pipeline truy cập I/O. | Đảm bảo đóng stream, đánh dấu xử lý thất bại, không dùng kết quả từng phần như hoàn chỉnh. |
-| Trong logic xử lý từng dòng | Parser, validator hay callback ném exception. | Để try-with-resources đóng stream; phân biệt lỗi nghiệp vụ với lỗi network. |
+| Before receiving response | Connection failure, timeout, TLS failure; `send` throws `IOException`/`InterruptedException`. | Handle at the HTTP call layer; do not fabricate status 500 when there is no response. |
+| After response arrives, while traversing lines | Connection dropped, invalid bytes, or body read error; may see `UncheckedIOException` when the stream pipeline accesses I/O. | Ensure stream is closed, mark processing failed, and do not treat partial results as complete. |
+| Inside per-line processing logic | Parser, validator, or callback throws an exception. | Let try-with-resources close the stream; distinguish business errors from network errors. |
 
-`Stream` API không cho phép hầu hết thao tác pipeline ném checked `IOException` trực tiếp; lỗi I/O khi duyệt nguồn có thể được báo qua **`java.io.UncheckedIOException`**. Vì vậy `catch(IOException)` chỉ bao quanh `client.send(...)` **không bao phủ chắc chắn mọi lỗi xảy ra ở terminal operation của stream**.
+The `Stream` API does not allow most pipeline operations to throw checked `IOException` directly; I/O errors while traversing the source can be reported via **`java.io.UncheckedIOException`**. Therefore, a `catch(IOException)` around `client.send(...)` alone **does not reliably cover errors occurring during a stream terminal operation**.
 
-Đoạn xử lý minh họa:
+Illustrative handling snippet:
 
 ```java
 HttpResponse<Stream<String>> response =
@@ -549,86 +549,86 @@ HttpResponse<Stream<String>> response =
 try (Stream<String> lines = response.body()) {
     lines.forEachOrdered(this::handleLine);
 } catch (java.io.UncheckedIOException ex) {
-    // Lỗi I/O trong lúc duyệt nguồn stream.
+    // I/O error while traversing the stream source.
     throw ex;
 }
 ```
 
-Đây là **mã minh họa bên trong lớp**, giả định có phương thức `handleLine(String)`, các import và phương thức bao ngoài xử lý exception của `send`. Trong ứng dụng thật, nhánh catch cần thực hiện chính sách phục hồi/ghi nhận lỗi phù hợp, không chỉ ném lại cho có. Không log nguyên dữ liệu nhạy cảm hoặc stack trace ra response công khai.
+This is **illustrative code inside a class**, assuming a `handleLine(String)` method, imports, and an enclosing method handling `send`'s exceptions. In a real application, the catch branch should execute an appropriate recovery/error-recording policy rather than merely rethrowing trivially. Do not log raw sensitive data or stack traces into public responses.
 
-**Khi nguồn bị cắt:** một số dòng đầu có thể đã được xử lý trước khi lỗi xuất hiện. Nếu tính toàn vẹn quan trọng, cần tổ chức xử lý theo cơ chế tạm thời/transaction, chỉ xác nhận hoàn thành khi đến EOF hợp lệ, không công bố kết quả dở dang như thành công.
+**When the source is truncated:** some initial lines may have already been processed before the error occurs. If integrity matters, organize processing using staging or transactions, committing completion only upon reaching a valid EOF, and never publishing partial output as a success.
 
-## 11. Giới hạn dữ liệu: streaming không bảo đảm bộ nhớ vô hạn an toàn
+## 11. Data limits: streaming does not guarantee safe unbounded memory
 
-Dùng `ofLines()` có thể tiết kiệm bộ nhớ so với nạp toàn bộ body, vì không cần tạo một `String` chứa tất cả nội dung trước khi xử lý. Nhưng **không đồng nghĩa rằng mọi phản hồi lớn đều an toàn**.
+Using `ofLines()` can save memory compared to loading the entire body, because you do not create a single `String` holding all content before processing. But that **does not mean every large response is safe**.
 
-### 11.1. Một dòng có thể rất lớn
+### 11.1. A single line can be huge
 
-Nếu server gửi body có hàng trăm MB **không có `\n` hoặc `\r`**, thư viện cần tìm ra ranh giới dòng; nội dung của một dòng có thể trở thành một `String` rất lớn. `ofLines()` **không cung cấp tham số giới hạn độ dài tối đa của từng dòng**.
+If the server sends hundreds of MB **with no `\n` or `\r`**, the library has to locate a line boundary; the contents of that single line can become a massive `String`. `ofLines()` **does not provide a parameter capping maximum line length**.
 
-Hơn nữa:
-- `lines.collect(Collectors.toList())` lại tích lũy **mọi dòng trong RAM**, mất lợi ích xử lý từng phần.
-- `lines.count()` cần duyệt toàn bộ nguồn, có thể chạy lâu.
-- `lines.limit(100)` chỉ giới hạn **số dòng**, không giới hạn **byte đầu vào** hoặc **độ dài một dòng**.
-- `Content-Length` có thể không có hoặc không phản ánh byte sau giải nén; đừng chỉ dựa vào header làm giới hạn duy nhất.
+Furthermore:
+- `lines.collect(Collectors.toList())` accumulates **all lines in RAM**, forfeiting incremental processing benefits.
+- `lines.count()` must traverse the entire source and may run for a long time.
+- `lines.limit(100)` caps only the **number of lines**, not **input bytes** or **the length of a single line**.
+- `Content-Length` may be absent or may not reflect post-decompression bytes; do not rely solely on that header as your only limit.
 
-Nếu hệ thống nhận nội dung không tin cậy và cần **giới hạn cứng theo byte hoặc từng dòng**, có thể chọn `BodyHandlers.ofInputStream()` với bộ đếm byte, reader/decoder và parser giới hạn kích thước từng dòng, hoặc tự xây dựng body subscriber phù hợp. Luôn xem xét thêm deadline/timeouts, cancellation, số request đồng thời và điều kiện giải nén.
+If the system ingests untrusted content and needs **hard caps by byte count or per line**, choose `BodyHandlers.ofInputStream()` with a byte counter, reader/decoder, and a line-length-bounded parser, or build a suitable custom body subscriber. Always also consider deadlines/timeouts, cancellation, concurrent request limits, and decompression constraints.
 
-### 11.2. Tách khái niệm số dòng, số byte và thời gian
+### 11.2. Separating line count, byte count, and time limits
 
-| Giới hạn | `ofLines()` có tự bảo đảm không? | Gợi ý |
+| Limit | Does `ofLines()` enforce it automatically? | Recommendation |
 | --- | --- | --- |
-| Số dòng **được xử lý** | Có thể dùng pipeline `limit(n)`. | Vẫn phải đóng stream sau khi dừng. |
-| Số **byte đã tải** | Không có tham số giới hạn trực tiếp trên `ofLines()`. | Cân nhắc nguồn byte giới hạn trước khi decode/tách dòng. |
-| Kích thước **một dòng** | Không có tham số trực tiếp. | Dùng parser có ngưỡng mỗi dòng nếu nguồn không tin cậy. |
-| Thời gian chờ toàn tác vụ | Không tự phát sinh từ kiểu `Stream`. | Thiết lập request timeout và cơ chế giám sát/hủy phù hợp. |
-| Số body stream đồng thời | Không tự giới hạn theo nghiệp vụ. | Dùng giới hạn concurrency và quản lý đóng nguồn. |
+| Number of **processed** lines | Can use pipeline `limit(n)`. | Still must close the stream after stopping. |
+| Number of **downloaded bytes** | No direct limit parameter on `ofLines()`. | Consider a byte-bounded source before decoding/line splitting. |
+| Size of **a single line** | No direct parameter. | Use a parser with a per-line threshold if the source is untrusted. |
+| Total operation timeout | Does not arise automatically from `Stream`. | Set request timeouts and suitable supervision/cancellation mechanisms. |
+| Number of concurrent body streams | Not bounded automatically by business logic. | Enforce concurrency caps and manage resource closing. |
 
-Với endpoint trả nội dung **lớn nhưng gồm các dòng hợp lệ kích thước vừa phải**, xử lý theo stream vẫn là lựa chọn rất hữu ích.
+For endpoints returning **large payloads consisting of valid moderately sized lines**, streaming remains a very useful option.
 
-## 12. So sánh với các BodyHandler khác
+## 12. Comparison with other BodyHandlers
 
-| BodyHandler | Kiểu `HttpResponse<T>` | Khi nào chọn |
+| BodyHandler | `HttpResponse<T>` type | When to choose |
 | --- | --- | --- |
-| `BodyHandlers.ofLines()` | `HttpResponse<Stream<String>>` | Text chia dòng; xử lý dần bằng Stream pipeline. |
-| `BodyHandlers.ofString()` | `HttpResponse<String>` | Text/JSON nhỏ, muốn có trọn body trước khi xử lý. |
-| `BodyHandlers.ofString(charset)` | `HttpResponse<String>` | Text nhỏ, caller muốn chỉ định charset rõ ràng. |
-| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Cần kiểm soát byte, parser tùy biến hoặc tự giải mã. |
-| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Byte nhỏ/vừa, cần giữ nguyên byte trong bộ nhớ. |
-| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Lưu body vào file; cần giới hạn và chính sách file. |
-| `BodyHandlers.discarding()` | `HttpResponse<Void>` | Không cần nội dung body. |
+| `BodyHandlers.ofLines()` | `HttpResponse<Stream<String>>` | Line-delimited text; incremental processing via a Stream pipeline. |
+| `BodyHandlers.ofString()` | `HttpResponse<String>` | Small text/JSON where you want the whole body before processing. |
+| `BodyHandlers.ofString(charset)` | `HttpResponse<String>` | Small text where the caller wants to specify an explicit charset. |
+| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Need byte-level control, custom parser, or custom decoding. |
+| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Small/medium binary payloads needing raw bytes in memory. |
+| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Save body to a file; requires limits and file policies. |
+| `BodyHandlers.discarding()` | `HttpResponse<Void>` | Body content is not needed. |
 
-**Không nhầm `ofLines()` với `BodySubscribers.ofLines(Charset)`:**
-- `BodyHandlers.ofLines()` là **factory cấp cao**, chọn charset theo response headers.
-- `BodySubscribers.ofLines(Charset)` là **factory cấp subscriber**, yêu cầu caller cung cấp charset; dùng trong handler tùy chỉnh nếu thật sự cần.
-- Với các body handler khác, `BodyHandlers.ofString(Charset)` **có** overload charset, nhưng `BodyHandlers.ofLines(Charset)` **không có** trong Java 11.
+**Do not confuse `ofLines()` with `BodySubscribers.ofLines(Charset)`:**
+- `BodyHandlers.ofLines()` is a **high-level factory**, selecting the charset from response headers.
+- `BodySubscribers.ofLines(Charset)` is a **subscriber-level factory**, requiring the caller to supply a charset; use it inside a custom handler if genuinely needed.
+- Unlike some other body handlers, `BodyHandlers.ofString(Charset)` **has** a charset overload, whereas `BodyHandlers.ofLines(Charset)` **does not exist** in Java 11.
 
-Nếu cần xử lý từng dòng bằng `Flow.Subscriber` thay vì `Stream`, bộ API Java 11 còn có `BodyHandlers.fromLineSubscriber(...)`. Đây là phương án dành cho mô hình subscriber và quản lý backpressure/đồng thời tương ứng, **không cần thay thế `ofLines()` khi bài toán đơn giản chỉ duyệt từng dòng**.
+If you need line-by-line processing with a `Flow.Subscriber` instead of `Stream`, the Java 11 API also includes `BodyHandlers.fromLineSubscriber(...)`. This option targets the subscriber model with corresponding backpressure/concurrency management and **does not need to replace `ofLines()` when the task is simply iterating line by line**.
 
-## 13. Những lỗi thường gặp khi dùng ofLines và cách sửa
+## 13. Common mistakes with `ofLines` and fixes
 
-| Lỗi | Vì sao không đúng | Cách làm |
+| Mistake | Why it is wrong | How to do it properly |
 | --- | --- | --- |
-| Gọi `response.body().forEach(...)` rồi không đóng stream. | Nếu dừng sớm hoặc lỗi, tài nguyên HTTP có thể còn bị giữ. | Dùng `try (Stream<String> lines = response.body()) { ... }`. |
-| Nghĩ `send(...ofLines())` đồng nghĩa toàn bộ body đã tải. | Response có thể trả trước khi nhận xong body. | Duyệt đến EOF hoặc đóng stream nếu bỏ qua. |
-| Dùng `limit(5)` nhưng không đóng. | Giới hạn phần tử không phải giải phóng resource. | Đóng stream trong `finally`/try-with-resources. |
-| `count()` xong gọi `forEach` trên cùng stream. | Một stream chỉ dùng một lần. | Đếm và xử lý trong một lượt, hoặc tạo request khác khi hợp lệ. |
-| Lưu stream rồi dùng sau khi phương thức đã đóng nó. | Stream không còn hợp lệ sau `close()`. | Xử lý trong phạm vi try hoặc chuyển quyền sở hữu rõ ràng. |
-| Giả định ofLines luôn UTF-8. | Charset được chọn từ Content-Type khi có giá trị hỗ trợ. | Kiểm tra header và thiết kế encoding nhất quán. |
-| Gọi `BodyHandlers.ofLines(UTF_8)`. | Không tồn tại overload này trong Java 11. | Dùng `ofLines()` hoặc custom handler với `BodySubscribers.ofLines(Charset)`. |
-| Nghĩ dấu `\n` nằm trong chuỗi dòng. | ofLines bỏ ký tự phân cách dòng. | Dùng nguồn byte nếu cần giữ nguyên dấu newline. |
-| HTTP 404 thì không cần đóng stream. | Body handler vẫn có thể cung cấp nguồn dữ liệu. | Đóng stream dù bỏ body lỗi. |
-| Dùng `catch(IOException)` quanh send rồi coi như bắt mọi lỗi body. | Lỗi I/O trong lúc duyệt có thể thành `UncheckedIOException`. | Xử lý lỗi cả khi terminal operation chạy. |
-| Tưởng `limit(100)` phòng được body cực lớn. | Một dòng có thể dài vô hạn theo nghiệp vụ. | Giới hạn byte/từng dòng với parser phù hợp. |
-| Đưa toàn bộ dòng vào `Collectors.toList()` không giới hạn. | Dù có stream, toàn bộ kết quả lại nằm trong RAM. | Xử lý từng dòng hoặc thu thập có ngưỡng rõ. |
-| Tưởng HTTP 200 chứng minh toàn bộ NDJSON hợp lệ. | Chưa đọc/parse mọi dòng và xử lý lỗi. | Chỉ xác nhận hoàn tất sau khi đến EOF, kiểm tra schema. |
-| Dùng `parallel()` tùy tiện để đọc HTTP stream. | Nguồn I/O tuần tự, xử lý song song có thể tăng phức tạp và mất thứ tự hành động. | Mặc định xử lý tuần tự, chỉ dùng concurrency theo thiết kế rõ. |
+| Calling `response.body().forEach(...)` without closing the stream. | If stopping early or failing, HTTP resources may remain held. | Use `try (Stream<String> lines = response.body()) { ... }`. |
+| Thinking `send(...ofLines())` means the whole body has downloaded. | The response may return before the body finishes arriving. | Traverse to EOF or close the stream if skipping. |
+| Using `limit(5)` without closing. | Limiting elements does not release the resource. | Close the stream in `finally`/try-with-resources. |
+| Calling `count()` and then `forEach` on the same stream. | A stream is single-use. | Count and process in a single pass, or issue another request if valid. |
+| Storing the stream and using it after a method closed it. | The stream is no longer valid after `close()`. | Process inside the try scope or transfer ownership explicitly. |
+| Assuming `ofLines` is always UTF-8. | Charset is chosen from Content-Type when supported. | Check headers and design consistent encoding. |
+| Calling `BodyHandlers.ofLines(UTF_8)`. | That overload does not exist in Java 11. | Use `ofLines()` or a custom handler with `BodySubscribers.ofLines(Charset)`. |
+| Thinking `\n` stays inside each line's `String`. | `ofLines` strips line-separator characters. | Use a byte source if you need to preserve exact newline characters. |
+| Thinking HTTP 404 requires no stream closing. | The body handler may still provide a data source. | Close the stream even when discarding an error body. |
+| Wrapping `send` in `catch(IOException)` and assuming all body errors are caught. | I/O errors during traversal may surface as `UncheckedIOException`. | Handle errors during terminal operations as well. |
+| Thinking `limit(100)` protects against huge bodies. | A single line can be arbitrarily long from a business standpoint. | Cap bytes/line length with an appropriate parser. |
+| Collecting all lines into `Collectors.toList()` unbounded. | Despite streaming, the entire result ends up in RAM. | Process line by line or collect with an explicit threshold. |
+| Thinking HTTP 200 proves the entire NDJSON payload is valid. | Not all lines have been read/parsed and checked for errors yet. | Confirm completion only after EOF and schema validation. |
+| Using `parallel()` casually on an HTTP stream. | I/O sources are sequential; parallel processing adds complexity and loses action ordering. | Process sequentially by default; use concurrency only by explicit design. |
 
-## 14. Tình huống thực tế: xử lý dòng theo từng nhiệm vụ
+## 14. Practical scenarios: line processing by task
 
-### 14.1. Đọc log dạng dòng từ HTTP
+### 14.1. Reading line-delimited logs over HTTP
 
-Giả sử endpoint trả log dạng text với một record trên mỗi dòng. Ta có thể xử lý từng record trong pipeline:
+Suppose an endpoint returns text logs with one record per line. You can process each record in a pipeline:
 
 ```java
 HttpResponse<Stream<String>> response =
@@ -643,11 +643,11 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-Đây là **mảnh mã minh họa trong một lớp**, `processRecord(String)` do ứng dụng cung cấp. `String.isBlank()` có từ Java 11. Cần import/ngoại lệ của `send` đúng cách. Phương pháp này chỉ phù hợp nếu dữ liệu được quy ước **mỗi record trên một dòng**, không tự áp dụng cho CSV có trường quoted chứa newline hoặc JSON thông thường được pretty-print nhiều dòng.
+This is an **illustrative snippet inside a class**, where `processRecord(String)` is provided by the application. `String.isBlank()` was added in Java 11. Ensure proper imports and `send` exception handling. This technique is only appropriate when data guarantees **one record per line**, and does not apply directly to CSV with quoted fields containing newlines or standard multi-line pretty-printed JSON.
 
-Nếu parser có thể ném lỗi, `try-with-resources` vẫn đóng stream; ứng dụng cần xác định có rollback kết quả từng dòng đã xử lý hay không.
+If the parser can throw errors, `try-with-resources` still closes the stream; the application must decide whether to roll back already-processed line results.
 
-### 14.2. Lấy hai dòng đầu để xem trước
+### 14.2. Taking the first two lines as a preview
 
 ```java
 try (Stream<String> lines = response.body()) {
@@ -655,9 +655,9 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-Đây là kết quả **preview**, không phải body hoàn chỉnh. Vì đóng sớm, kết nối có thể không được tái sử dụng; chấp nhận hệ quả đó nếu nghiệp vụ chủ động chỉ cần hai dòng.
+This yields a **preview**, not the complete body. Because it closes early, the connection may not be reused; accept that consequence when the business case intentionally wants only two lines.
 
-### 14.3. Đếm dòng từ một endpoint
+### 14.3. Counting lines from an endpoint
 
 ```java
 long total;
@@ -666,75 +666,75 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-`count()` chỉ hoàn tất khi nguồn hết. Nếu server gửi dữ liệu liên tục hoặc rất chậm, xử lý có thể chờ lâu. Đối với dòng dữ liệu vô hạn, phải có điều kiện dừng và cơ chế đóng/hủy hợp lý.
+`count()` completes only when the source ends. If the server streams continuously or very slowly, processing can wait a long time. For infinite streams, you must have a stopping condition and proper close/cancel mechanisms.
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-check exercises and answers
 
-**Câu 1.** `BodyHandlers.ofLines()` trả `BodyHandler<String>` hay `BodyHandler<Stream<String>>`?
+**Question 1.** Does `BodyHandlers.ofLines()` return `BodyHandler<String>` or `BodyHandler<Stream<String>>`?
 
-**Đáp án:** `BodyHandler<Stream<String>>`. `HttpResponse.body()` có kiểu `Stream<String>` nếu gọi với handler đó.
+**Answer:** `BodyHandler<Stream<String>>`. `HttpResponse.body()` has type `Stream<String>` when called with that handler.
 
-**Câu 2.** Khi `client.send(request, BodyHandlers.ofLines())` trả response, có thể khẳng định mọi byte đã tải xong chưa?
+**Question 2.** When `client.send(request, BodyHandlers.ofLines())` returns a response, can you be sure all bytes have finished downloading?
 
-**Đáp án:** Không. Response có thể sẵn sàng khi đã đọc headers, body vẫn đang đến và sẽ được đọc khi duyệt stream.
+**Answer:** No. The response may be ready as soon as headers are read, while the body is still arriving and will be read during stream traversal.
 
-**Câu 3.** Dùng `lines.limit(2).forEachOrdered(...)` có cần `lines.close()` không?
+**Question 3.** When using `lines.limit(2).forEachOrdered(...)`, do you still need `lines.close()`?
 
-**Đáp án:** Có. `limit` dừng sớm; bao `lines` trong `try-with-resources` để đóng nguồn I/O khi kết thúc.
+**Answer:** Yes. `limit` stops early; wrap `lines` in `try-with-resources` to close the I/O source when finished.
 
-**Câu 4.** Body `"a\n\nb\n"` tạo bao nhiêu phần tử dòng?
+**Question 4.** How many line elements does the body `"a\n\nb\n"` produce?
 
-**Đáp án:** Ba: `"a"`, `""`, `"b"`. Dấu xuống dòng cuối không tự tạo thêm một phần tử rỗng sau cùng.
+**Answer:** Three: `"a"`, `""`, `"b"`. A trailing newline does not automatically add a final empty element.
 
-**Câu 5.** Hai dấu `\r\n` trong HTTP body có được giữ lại trong `String` của mỗi dòng không?
+**Question 5.** Are the two characters `\r\n` in an HTTP body preserved inside each line's `String`?
 
-**Đáp án:** Không. Chúng là ký tự phân cách dòng và bị loại khỏi chuỗi dòng trả về.
+**Answer:** No. They are line separators and are stripped from the returned line strings.
 
-**Câu 6.** Response có `Content-Type: text/plain; charset=ISO-8859-1`. `ofLines()` luôn decode UTF-8 chứ?
+**Question 6.** A response has `Content-Type: text/plain; charset=ISO-8859-1`. Does `ofLines()` always decode as UTF-8?
 
-**Đáp án:** Không. Nó dùng charset được xác định từ response Content-Type theo hợp đồng, fallback UTF-8 khi không có/không hỗ trợ.
+**Answer:** No. It uses the charset determined from the response `Content-Type` per contract, falling back to UTF-8 when missing or unsupported.
 
-**Câu 7.** Có thể gọi `BodyHandlers.ofLines(StandardCharsets.UTF_8)` với Java 11 không?
+**Question 7.** Can you call `BodyHandlers.ofLines(StandardCharsets.UTF_8)` in Java 11?
 
-**Đáp án:** Không có overload đó. Nếu cần chỉ định charset, có thể tạo handler tùy chỉnh dùng `BodySubscribers.ofLines(Charset)`.
+**Answer:** That overload does not exist. If you need to specify a charset explicitly, create a custom handler using `BodySubscribers.ofLines(Charset)`.
 
-**Câu 8.** Status 404 và app không muốn đọc body; nên làm gì?
+**Question 8.** Status is 404 and the app does not want to read the body; what should you do?
 
-**Đáp án:** Vẫn phải **đóng stream** nếu đã chọn `ofLines()`. Nếu ngay từ đầu không cần body, có thể dùng `BodyHandlers.discarding()`.
+**Answer:** You must still **close the stream** if you chose `ofLines()`. If you know upfront you do not need any body, use `BodyHandlers.discarding()`.
 
-**Câu 9.** Tại sao `client.sendAsync(...ofLines()).join()` không nhất thiết có nghĩa toàn bộ body đã được xử lý?
+**Question 9.** Why does `client.sendAsync(...ofLines()).join()` not necessarily mean the entire body has been processed?
 
-**Đáp án:** Future của response có thể hoàn tất sớm. Phải duyệt stream đến hết hoặc chờ future **chứa công việc tiêu thụ body** như `thenApply` trong ví dụ.
+**Answer:** The response future can complete early. You must traverse the stream to completion or wait on a future **that includes the body-consumption work**, such as `thenApply` in the example.
 
-**Câu 10.** `lines.count()` chạy xong, có thể gọi tiếp `lines.forEach(...)` không?
+**Question 10.** After `lines.count()` finishes, can you immediately call `lines.forEach(...)`?
 
-**Đáp án:** Không. Stream chỉ tiêu thụ một lượt; thao tác thứ hai là sử dụng sai vòng đời.
+**Answer:** No. A stream is consumed in a single pass; a second terminal operation violates its lifecycle.
 
-**Câu 11.** `limit(100)` có đảm bảo không cần quá nhiều bộ nhớ khi server gửi một dòng dài 2 GB không?
+**Question 11.** Does `limit(100)` guarantee low memory usage if the server sends a single 2 GB line?
 
-**Đáp án:** Không. `limit` giới hạn **số dòng**, không giới hạn **độ dài mỗi dòng hoặc tổng byte nhận**. Cần parser/byte stream có giới hạn cứng nếu nguồn không tin cậy.
+**Answer:** No. `limit` caps **the number of lines**, not **the length of each line or total bytes received**. You need a parser or byte stream with hard caps if the source is untrusted.
 
-**Câu 12.** Sau khi nhận status 200, kết nối đứt ở dòng thứ 50 thì có được coi 49 dòng đầu là toàn bộ dữ liệu hợp lệ không?
+**Question 12.** After receiving status 200, the connection drops at line 50. Can the first 49 lines be treated as valid complete data?
 
-**Đáp án:** Không, trừ khi nghiệp vụ chủ động chỉ yêu cầu một phần. Lỗi khi duyệt có thể báo bằng runtime exception như `UncheckedIOException`; cần đóng stream và đánh dấu giao dịch không hoàn tất.
+**Answer:** No, unless the business case explicitly requests only partial data. Errors during traversal may be surfaced via a runtime exception like `UncheckedIOException`; close the stream and mark the transaction incomplete.
 
-## 16. Kết luận và tài liệu tham khảo chính thức
+## 16. Conclusion and official references
 
-- **`BodyHandlers.ofLines()` có từ Java 11**, nhận HTTP response body dưới dạng `Stream<String>` các dòng đã giải mã.
-- Với handler này, `HttpResponse` có thể xuất hiện **trước khi body nhận hoàn chỉnh**. `Stream` chứa công việc đọc dữ liệu tiếp theo, không phải collection đã tải hết.
-- Stream là **one-shot** và là **tài nguyên I/O cần đóng**. Dùng `try-with-resources` quanh `response.body()`; `limit`/`findFirst` không thay thế `close`.
-- Nếu dừng sớm, việc đóng stream có thể khiến HTTP connection không được tái sử dụng — điều đó chấp nhận được để giải phóng tài nguyên.
-- Dòng được phân cách theo quy tắc `BufferedReader.readLine()` với LF, CR và CRLF; dấu phân cách không đi vào `String` kết quả.
-- Charset được chọn từ response `Content-Type` theo quy tắc của `ofString()`, fallback UTF-8; không có overload `BodyHandlers.ofLines(Charset)` trên Java 11.
-- **HTTP status 404/500 không tự là lỗi I/O**; với `ofLines` vẫn phải đóng stream dù không đọc body lỗi.
-- Với `sendAsync`, future của response có thể hoàn thành trước việc duyệt body; cần điều phối completion của **công việc xử lý stream**.
-- Streaming giúp giảm tích lũy body, nhưng **không tự giới hạn kích thước một dòng hoặc số byte**; thiết kế phòng vệ phù hợp với dữ liệu không tin cậy.
-- Nếu cần giữ byte nguyên bản hoặc áp dụng giới hạn cứng ở mức byte, chọn `ofInputStream()` hoặc subscriber/decoder tùy chỉnh thay vì mặc định `ofLines()`.
+- **`BodyHandlers.ofLines()` has been available since Java 11**, receiving an HTTP response body as a `Stream<String>` of decoded lines.
+- With this handler, `HttpResponse` may arrive **before the body is completely received**. The `Stream` encapsulates subsequent data reading, not an already-loaded collection.
+- The stream is **one-shot** and is an **I/O resource that must be closed**. Use `try-with-resources` around `response.body()`; `limit`/`findFirst` do not replace `close`.
+- When stopping early, closing the stream may prevent HTTP connection reuse — which is acceptable in order to release resources.
+- Lines are split following `BufferedReader.readLine()` rules for LF, CR, and CRLF; delimiters are excluded from the resulting `String`.
+- Charset is selected from the response `Content-Type` following `ofString()` rules, falling back to UTF-8; there is no `BodyHandlers.ofLines(Charset)` overload in Java 11.
+- **HTTP status 404/500 is not automatically an I/O error**; with `ofLines`, you must still close the stream even if ignoring the error body.
+- With `sendAsync`, the response future may complete before body traversal; coordinate completion of the **stream-processing task**.
+- Streaming reduces full-body buffering, yet **does not automatically cap single-line size or byte count**; design defensively for untrusted inputs.
+- If you need raw unmodified bytes or hard byte-level limits, choose `ofInputStream()` or a custom subscriber/decoder instead of defaulting to `ofLines()`.
 
-Tài liệu API chính thức vẫn còn áp dụng:
+Official API documentation that still applies:
 - [Java SE 11 — HttpResponse.BodyHandlers.ofLines()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html#ofLines()).
-- [Java SE 11 — HttpResponse.BodySubscribers.ofLines(Charset) và quy tắc giải phóng stream](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#ofLines(java.nio.charset.Charset)).
-- [Java SE 11 — Stream<T> và close/one-shot](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/stream/Stream.html).
+- [Java SE 11 — HttpResponse.BodySubscribers.ofLines(Charset) and stream release rules](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#ofLines(java.nio.charset.Charset)).
+- [Java SE 11 — Stream<T> and close/one-shot](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/stream/Stream.html).
 - [Java SE 11 — BufferedReader.readLine()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/BufferedReader.html#readLine()).
 - [Java SE 11 — HttpResponse](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html).
 - [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).

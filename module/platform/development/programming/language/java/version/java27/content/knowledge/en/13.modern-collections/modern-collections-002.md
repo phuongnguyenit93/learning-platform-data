@@ -1,84 +1,84 @@
-# ArrayList, ArrayDeque và lựa chọn theo kiểu truy cập
+# ArrayList, ArrayDeque, and Choosing by Access Pattern
 
-Trong Java 27, khi cần lưu một dãy phần tử **có thứ tự**, hai lựa chọn thường gặp là `ArrayList<E>` và `ArrayDeque<E>`. Cả hai đều dùng vùng lưu trữ dạng mảng có thể tăng kích thước, nhưng **không phục vụ cùng một mẫu truy cập**:
+In Java 27, when you need to store an **ordered** sequence of elements, two common choices are `ArrayList<E>` and `ArrayDeque<E>`. Both use resizable array-backed storage, yet they **do not serve the same access pattern**:
 
-- **`ArrayList`** cung cấp giao diện `List`: truy cập, cập nhật và chèn/xóa theo **chỉ số**; đặc biệt phù hợp khi thường xuyên đọc phần tử ở vị trí bất kỳ và thêm phần tử vào cuối.
-- **`ArrayDeque`** cung cấp giao diện `Deque`: thêm, đọc hoặc lấy ra phần tử ở **đầu và cuối**; phù hợp với hàng đợi FIFO, ngăn xếp LIFO và các thuật toán dùng hai đầu.
+- **`ArrayList`** provides the `List` interface: accessing, updating, and inserting/removing by **index**; especially suited when you frequently read elements at arbitrary positions and append elements to the end.
+- **`ArrayDeque`** provides the `Deque` interface: adding, reading, or removing elements at the **head and tail**; suited for FIFO queues, LIFO stacks, and double-ended algorithms.
 
-Quyết định chọn cấu trúc dữ liệu không nên dựa vào tên gọi “list” hay “queue” một cách máy móc. Hãy nhìn vào **những thao tác chiếm phần lớn thời gian chạy**: đọc vị trí `i`, thêm cuối, lấy đầu, chèn giữa, hay tìm theo giá trị. Bài học thuộc chương **Collections hiện đại** của Java 27 và chỉ dùng những API, quy ước vẫn phù hợp với Java hiện hành.
+The decision to choose a data structure should not rely mechanically on the name "list" or "queue". Look at **the operations that account for most of the runtime**: reading position `i`, appending at the end, taking from the head, inserting in the middle, or searching by value. This lesson belongs to the **Modern Collections** chapter of Java 27 and uses only APIs and conventions that remain appropriate in current Java.
 
-## 1. Xác định mẫu truy cập trước khi chọn collection
+## 1. Identify the access pattern before choosing a collection
 
-Ví dụ hệ thống quản lý học tập có các nhu cầu:
+Consider a learning management system with the following requirements:
 
-| Nhu cầu | Mẫu truy cập chủ đạo | Lựa chọn ban đầu |
+| Requirement | Dominant Access Pattern | Initial Choice |
 |---|---|---|
-| Hiển thị danh sách bài học, lấy bài thứ `i` | Đọc theo chỉ số, duyệt tuần tự | `ArrayList` |
-| Tích lũy kết quả xử lý để báo cáo theo thứ tự | Thêm cuối, đọc và duyệt | `ArrayList` |
-| Hàng đợi yêu cầu cần xử lý theo thứ tự đến | Thêm cuối, lấy đầu (FIFO) | `ArrayDeque` |
-| Lịch sử thao tác hoàn tác | Đưa lên đầu, lấy đầu (LIFO) | `ArrayDeque` |
-| Giữ cửa sổ các sự kiện gần nhất | Thêm cuối, loại bỏ đầu | `ArrayDeque` |
-| Thường xuyên chèn/xóa ở giữa theo chỉ số | Phải đánh giá lại cấu trúc và thuật toán | Không mặc định một trong hai là tối ưu |
-| Nhiều luồng cùng cập nhật một hàng đợi | Cần collection đồng thời phù hợp | Không dùng trực tiếp hai lớp trên khi chưa đồng bộ |
+| Display a list of lessons, fetch the `i`-th lesson | Indexed read, sequential traversal | `ArrayList` |
+| Accumulate processing results for ordered reporting | Append to end, read and traverse | `ArrayList` |
+| Request queue processed in arrival order | Append to tail, take from head (FIFO) | `ArrayDeque` |
+| Undo operation history | Push to head, pop from head (LIFO) | `ArrayDeque` |
+| Maintain a window of the most recent events | Append to tail, evict from head | `ArrayDeque` |
+| Frequent middle insertions/removals by index | Must re-evaluate data structure and algorithm | Do not assume either is optimal by default |
+| Multiple threads updating a queue concurrently | Need an appropriate concurrent collection | Do not use either class directly without synchronization |
 
-**Nguyên tắc:** “có thứ tự” không đồng nghĩa “hỗ trợ chỉ số”. `ArrayDeque` có thứ tự duyệt từ đầu đến cuối nhưng **không có** `get(int index)` như `List`.
+**Rule:** "ordered" does not mean "indexed". `ArrayDeque` has a traversal order from head to tail, but it **does not have** `get(int index)` like `List`.
 
-### Nhìn nhanh vào hai hợp đồng
+### Quick look at the two contracts
 
-`ArrayList` triển khai `List` và `RandomAccess`; `ArrayDeque` triển khai `Deque`, mà `Deque` kế thừa `Queue` và `SequencedCollection`.
+`ArrayList` implements `List` and `RandomAccess`; `ArrayDeque` implements `Deque`, where `Deque` extends `Queue` and `SequencedCollection`.
 
-`List` và `Deque` đều là các collection có **encounter order** (thứ tự gặp phần tử), nhưng khác nhau về lời hứa API:
+Both `List` and `Deque` are collections with an **encounter order**, but they differ in API promises:
 
-- `List` cho phép thao tác qua chỉ số `get(i)`, `set(i, value)`, `add(i, value)`, `remove(i)`.
-- `Deque` tập trung vào `addFirst`, `addLast`, `removeFirst`, `removeLast` và những biến thể `peek`/`poll`.
-- Hai giao diện cùng hỗ trợ truy cập hai đầu thông qua `SequencedCollection` từ Java 21, nhưng **cùng tên API không đồng nghĩa cùng chi phí**.
+- `List` allows index-based operations `get(i)`, `set(i, value)`, `add(i, value)`, `remove(i)`.
+- `Deque` focuses on `addFirst`, `addLast`, `removeFirst`, `removeLast`, and `peek`/`poll` variants.
+- Both interfaces support two-ended access via `SequencedCollection` since Java 21, but **having the same API name does not mean having the same cost**.
 
-## 2. ArrayList: danh sách dạng mảng tăng kích thước
+## 2. ArrayList: a resizable array-backed list
 
-`ArrayList<E>` lưu các tham chiếu phần tử theo thứ tự xác định, cho phép phần tử trùng lặp và cho phép `null`. Đây là một implementation **thay đổi được** (*mutable*) của `List`.
+`ArrayList<E>` stores element references in a defined order, allows duplicate elements, and allows `null`. It is a **mutable** implementation of `List`.
 
-Ví dụ sử dụng `ArrayList` để quản lý bài học:
+Example using `ArrayList` to manage lessons:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 List<String> lessons = new ArrayList<>(
-        List.of("Biến và kiểu", "Câu lệnh điều kiện", "Vòng lặp")
+        List.of("Variables and Types", "Conditionals", "Loops")
 );
 
-System.out.println(lessons.get(1)); // Câu lệnh điều kiện
+System.out.println(lessons.get(1)); // Conditionals
 
-lessons.add("Collections");          // thêm cuối
-lessons.set(0, "Kiểu dữ liệu");       // thay giá trị ở chỉ số 0
-lessons.add(1, "Phương thức");        // chèn vào vị trí 1
+lessons.add("Collections");          // append to end
+lessons.set(0, "Data Types");        // replace value at index 0
+lessons.add(1, "Methods");           // insert at position 1
 
 System.out.println(lessons);
-// [Kiểu dữ liệu, Phương thức, Câu lệnh điều kiện, Vòng lặp, Collections]
+// [Data Types, Methods, Conditionals, Loops, Collections]
 ```
 
-Những chi tiết quan trọng:
+Important details:
 
-- **Chỉ số bắt đầu từ 0**. `get(0)` đọc phần tử đầu tiên, `get(size() - 1)` đọc phần tử cuối nếu danh sách không rỗng.
-- `get(index)` và `set(index, value)` có độ phức tạp thời gian `O(1)` vì truy cập phần tử bằng vị trí của mảng bên trong.
-- `add(value)` hoặc `addLast(value)` thêm cuối với chi phí **`O(1)` trung bình phân bổ** (*amortized*), nhưng đôi khi phải cấp phát vùng chứa lớn hơn và sao chép các phần tử.
-- `add(index, value)` và `remove(index)` thường phải dịch chuyển những phần tử phía sau vị trí đó: `O(n)` trong trường hợp tổng quát.
-- `contains(value)` và `indexOf(value)` phải tìm theo nội dung: `O(n)`; không được suy từ `get(index)` nhanh rằng “tìm phần tử” cũng nhanh.
+- **Zero-based indexing**. `get(0)` reads the first element, `get(size() - 1)` reads the last element if the list is non-empty.
+- `get(index)` and `set(index, value)` have `O(1)` time complexity because they access elements by position in the internal array.
+- `add(value)` or `addLast(value)` appends at the end with **amortized `O(1)`** cost, though occasionally it must allocate a larger backing array and copy elements.
+- `add(index, value)` and `remove(index)` generally have to shift subsequent elements: `O(n)` in the general case.
+- `contains(value)` and `indexOf(value)` must search by content: `O(n)`; do not infer from fast `get(index)` that "finding an element" is also fast.
 
-`ArrayList` có hai khái niệm **size** và **capacity**. `size()` là số phần tử logic đang có; capacity là sức chứa của mảng nội bộ. Chúng không nhất thiết bằng nhau. Chính sách tăng capacity cụ thể là chi tiết triển khai, không nên viết logic phụ thuộc vào một hệ số tăng cố định.
+`ArrayList` has two concepts: **size** and **capacity**. `size()` is the logical number of elements currently present; capacity is the size of the internal array. They are not necessarily equal. The exact capacity growth policy is an implementation detail; do not write logic that depends on a fixed growth factor.
 
-### Khi nào ArrayList phù hợp?
+### When is ArrayList appropriate?
 
-- Truy cập ngẫu nhiên `get(i)` là hoạt động quan trọng.
-- Cần API `List` cho thư viện, thao tác phân trang theo chỉ số hoặc xử lý một dãy có thứ tự.
-- Thêm mới chủ yếu ở **cuối**, không liên tục ở đầu.
-- Muốn duyệt tuần tự trên tập hợp dữ liệu có thể thay đổi được.
+- Random access `get(i)` is a key operation.
+- A `List` API is needed for libraries, index-based pagination, or processing an ordered sequence.
+- Additions occur mainly at the **end**, not repeatedly at the front.
+- Sequential traversal over a modifiable dataset is desired.
 
-`ArrayList` không tự sắp xếp phần tử. Nếu cần sắp xếp, dùng các API như `list.sort(comparator)` và cân nhắc quy tắc thay đổi thứ tự đầu vào.
+`ArrayList` does not automatically sort elements. If sorting is needed, use APIs like `list.sort(comparator)` and consider rules about mutating input order.
 
-## 3. ArrayDeque: hàng đợi hai đầu dạng mảng
+## 3. ArrayDeque: an array-backed double-ended queue
 
-`ArrayDeque<E>` là implementation `Deque` dựa trên mảng tăng kích thước. Nó không áp đặt giới hạn dung lượng cố định theo số phần tử và hỗ trợ thao tác ở **cả hai đầu**.
+`ArrayDeque<E>` is a `Deque` implementation backed by a resizable array. It imposes no fixed element-count capacity limit and supports operations at **both ends**.
 
 ```java
 import java.util.ArrayDeque;
@@ -86,73 +86,73 @@ import java.util.Deque;
 
 Deque<String> queue = new ArrayDeque<>();
 
-queue.addLast("Yêu cầu A");
-queue.addLast("Yêu cầu B");
-queue.addFirst("Yêu cầu ưu tiên");
+queue.addLast("Request A");
+queue.addLast("Request B");
+queue.addFirst("Priority Request");
 
-System.out.println(queue.removeFirst()); // Yêu cầu ưu tiên
-System.out.println(queue.removeFirst()); // Yêu cầu A
-System.out.println(queue.peekFirst());   // Yêu cầu B, không xóa
+System.out.println(queue.removeFirst()); // Priority Request
+System.out.println(queue.removeFirst()); // Request A
+System.out.println(queue.peekFirst());   // Request B, not removed
 ```
 
-Những khác biệt chủ chốt so với `ArrayList`:
+Key differences compared to `ArrayList`:
 
-- `addFirst`, `addLast`, `removeFirst`, `removeLast` chạy với chi phí **`O(1)` trung bình phân bổ** trên `ArrayDeque`.
-- `ArrayDeque` **không cho phép phần tử `null`**. Thêm `null` sẽ ném `NullPointerException`.
-- Không có `get(index)` hoặc `set(index, value)` trên giao diện `Deque`/`ArrayDeque`. Muốn tìm phần tử bên trong phải duyệt hoặc dùng phương thức tìm theo giá trị.
-- `contains`, `removeFirstOccurrence` và `removeLastOccurrence` có độ phức tạp `O(n)`; deque không phải cấu trúc tra cứu nhanh theo khóa.
-- `ArrayDeque` hỗ trợ phần tử trùng lặp, giống `ArrayList`.
+- `addFirst`, `addLast`, `removeFirst`, and `removeLast` run in **amortized `O(1)`** time on `ArrayDeque`.
+- `ArrayDeque` **does not allow `null` elements**. Adding `null` throws `NullPointerException`.
+- There is no `get(index)` or `set(index, value)` on the `Deque`/`ArrayDeque` interface. To find an inner element, you must iterate or use a search-by-value method.
+- `contains`, `removeFirstOccurrence`, and `removeLastOccurrence` have `O(n)` complexity; a deque is not a fast key-lookup structure.
+- `ArrayDeque` supports duplicate elements, just like `ArrayList`.
 
-Đối với thao tác thêm/xóa hai đầu liên tục, `ArrayDeque` giúp tránh chi phí dịch chuyển nhiều phần tử ở đầu của `ArrayList`. Dù vậy, **một lần mở rộng vùng lưu trữ** vẫn có thể tốn `O(n)`; mô tả đúng là *amortized*, không phải mọi lần thao tác đều đảm bảo thời gian tuyệt đối không đổi.
+For continuous additions/removals at both ends, `ArrayDeque` avoids `ArrayList`'s shifting cost at the front. Even so, **a storage expansion** can still take `O(n)`; the accurate description is *amortized*, not that every single operation guarantees strictly constant time.
 
-### Đầu và cuối của deque
+### Head and tail of a deque
 
-`Deque` dùng các thuật ngữ:
+`Deque` uses the following terms:
 
-- **Head / first**: phần tử đầu.
-- **Tail / last**: phần tử cuối.
-- **FIFO**: vào cuối, ra đầu.
-- **LIFO**: đưa vào đầu, ra đầu.
+- **Head / first**: the front element.
+- **Tail / last**: the back element.
+- **FIFO**: enter at tail, exit at head.
+- **LIFO**: push at head, pop at head.
 
-Mọi ví dụ cần thống nhất quy ước “đầu” và “cuối”, nhất là khi thay các tên viết tắt `offer`, `poll`, `push` hoặc `pop` bằng các phương thức thể hiện rõ hướng.
+All examples should use consistent "head" and "tail" conventions, especially when replacing shorthand names `offer`, `poll`, `push`, or `pop` with direction-explicit methods.
 
-## 4. Bảng so sánh chi phí thao tác
+## 4. Operation cost comparison table
 
-Bảng dưới đây tổng hợp độ phức tạp thường dùng trên **`ArrayList`** và **`ArrayDeque`** với `n` là số phần tử. Đây là chi phí điển hình theo hợp đồng/triển khai, không phải cam kết thời gian chạy thực tế của mọi workload.
+The table below summarizes typical complexities on **`ArrayList`** and **`ArrayDeque`**, where `n` is the number of elements. These are typical contract/implementation costs, not guaranteed real-world timings for every workload.
 
-| Thao tác | `ArrayList` | `ArrayDeque` |
+| Operation | `ArrayList` | `ArrayDeque` |
 |---|---|---|
-| Lấy phần tử thứ `i` | `O(1)` qua `get(i)` | Không có API truy cập trực tiếp theo chỉ số; phải duyệt `O(n)` |
-| Đọc phần tử đầu | `O(1)` qua `getFirst()` | `O(1)` qua `getFirst()` / `peekFirst()` |
-| Đọc phần tử cuối | `O(1)` qua `getLast()` | `O(1)` qua `getLast()` / `peekLast()` |
-| Thêm cuối | `O(1)` amortized | `O(1)` amortized |
-| Thêm đầu | `O(n)` do dịch phần tử | `O(1)` amortized |
-| Lấy/xóa đầu | `O(n)` do dịch phần tử | `O(1)` amortized |
-| Lấy/xóa cuối | `O(1)` | `O(1)` amortized |
-| Chèn giữa qua chỉ số | `O(n)` | Không hỗ trợ trực tiếp |
-| Tìm phần tử theo giá trị | `O(n)` | `O(n)` |
-| Duyệt toàn bộ | `O(n)` | `O(n)` |
+| Get element at index `i` | `O(1)` via `get(i)` | No direct indexed access API; requires `O(n)` traversal |
+| Read first element | `O(1)` via `getFirst()` | `O(1)` via `getFirst()` / `peekFirst()` |
+| Read last element | `O(1)` via `getLast()` | `O(1)` via `getLast()` / `peekLast()` |
+| Append at end | `O(1)` amortized | `O(1)` amortized |
+| Prepend at front | `O(n)` due to shifting elements | `O(1)` amortized |
+| Remove from front | `O(n)` due to shifting elements | `O(1)` amortized |
+| Remove from end | `O(1)` | `O(1)` amortized |
+| Middle insert by index | `O(n)` | Not directly supported |
+| Find element by value | `O(n)` | `O(n)` |
+| Full traversal | `O(n)` | `O(n)` |
 
-Một số trường hợp biên như xóa phần tử cuối trong `ArrayList` không phải dịch mảng nên nhanh hơn thao tác xóa ở đầu. Với `ArrayDeque`, xóa **một phần tử theo giá trị ở giữa** vẫn có thể cần tìm và dịch chuyển, vì vậy không thể suy rằng *mọi* thao tác xóa trên deque đều `O(1)`.
+Edge cases such as removing the last element in `ArrayList` do not require shifting the array, so they are faster than removing from the front. In `ArrayDeque`, removing **a middle element by value** may still require searching and shifting, so do not assume *every* removal on a deque is `O(1)`.
 
-### Minh họa khác nhau giữa đọc chỉ số và thao tác hai đầu
+### Illustrating the difference between indexed reads and double-ended operations
 
 ```java
-List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi"));
+List<String> names = new ArrayList<>(List.of("An", "Binh", "Chi"));
 String second = names.get(1);       // O(1)
 
 Deque<String> tasks = new ArrayDeque<>(List.of("A", "B", "C"));
 String next = tasks.removeFirst();  // O(1) amortized
 
-// Sai kiểu API: Deque không khai báo get(int).
+// Wrong API type: Deque does not declare get(int).
 // String secondTask = tasks.get(1);
 ```
 
-Nếu chương trình liên tục chuyển deque thành list chỉ để gọi `get(i)`, có thể bạn đã chọn sai abstraction ban đầu. Việc chuyển hoặc sao chép dữ liệu thường có chi phí `O(n)`.
+If a program repeatedly converts a deque into a list just to call `get(i)`, you may have chosen the wrong abstraction upfront. Converting or copying data generally costs `O(n)`.
 
-## 5. Dùng ArrayDeque như hàng đợi FIFO
+## 5. Using ArrayDeque as a FIFO queue
 
-Hàng đợi **first-in, first-out** dùng để xử lý yêu cầu theo thứ tự đến trước. Với `Deque`, ta thêm vào cuối rồi lấy từ đầu:
+A **first-in, first-out** queue processes requests in arrival order. With `Deque`, we append at the tail and retrieve from the head:
 
 ```java
 import java.util.ArrayDeque;
@@ -168,27 +168,27 @@ public class FifoDemo {
 
         while (!requests.isEmpty()) {
             String request = requests.pollFirst();
-            System.out.println("Xử lý " + request);
+            System.out.println("Processing " + request);
         }
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xử lý R-101
-Xử lý R-102
-Xử lý R-103
+Processing R-101
+Processing R-102
+Processing R-103
 ```
 
-Đây là **mô phỏng một luồng xử lý đơn luồng**. `ArrayDeque` không phải hàng đợi đồng thời cho nhiều producer/consumer không đồng bộ. Với dữ liệu nhiều luồng, cần xem các loại queue/deque chuyên biệt ở phần về concurrency.
+This is a **single-threaded processing simulation**. `ArrayDeque` is not a concurrent queue for unsynchronized multiple producers/consumers. For multithreaded data, see the concurrency section for specialized queue/deque types.
 
-Với kiểu khai báo `Queue<String> queue = new ArrayDeque<>();`, bạn cũng có thể viết `offer(e)` để thêm cuối và `poll()` để lấy đầu. Dùng kiểu `Queue` khi API chỉ cần FIFO, dùng kiểu `Deque` khi thực sự cần cả hai đầu.
+With a `Queue<String> queue = new ArrayDeque<>();` declaration, you can also write `offer(e)` to append to the tail and `poll()` to take from the head. Use the `Queue` type when the API only needs FIFO, and use `Deque` when both ends are genuinely needed.
 
-## 6. Dùng ArrayDeque như ngăn xếp LIFO
+## 6. Using ArrayDeque as a LIFO stack
 
-Ngăn xếp **last-in, first-out** phù hợp để quản lý hoàn tác, duyệt cây theo chiều sâu (*depth-first search*) hoặc xử lý trạng thái lồng nhau. Trong code Java mới, dùng `Deque` thay cho lớp `Stack` cũ.
+A **last-in, first-out** stack is suitable for managing undo history, depth-first search, or nested state processing. In modern Java code, use `Deque` instead of the legacy `Stack` class.
 
 ```java
 import java.util.ArrayDeque;
@@ -198,37 +198,37 @@ public class UndoDemo {
     public static void main(String[] args) {
         Deque<String> undo = new ArrayDeque<>();
 
-        undo.push("Nhập tiêu đề");
-        undo.push("Thêm hình");
-        undo.push("Đổi màu");
+        undo.push("Enter title");
+        undo.push("Add image");
+        undo.push("Change color");
 
-        System.out.println(undo.pop());  // Đổi màu
-        System.out.println(undo.pop());  // Thêm hình
-        System.out.println(undo.peek()); // Nhập tiêu đề
+        System.out.println(undo.pop());  // Change color
+        System.out.println(undo.pop());  // Add image
+        System.out.println(undo.peek()); // Enter title
     }
 }
 ```
 
-Các phép tương đương trong `Deque`:
+Equivalent calls in `Deque`:
 
-| Cách gọi LIFO | Phép ở đầu deque |
+| LIFO Call | Operation at Deque Head |
 |---|---|
 | `push(value)` | `addFirst(value)` |
 | `pop()` | `removeFirst()` |
 | `peek()` | `peekFirst()` |
 
-Không dùng `addLast()` để đẩy vào stack rồi `pop()` để lấy ra nếu không cố ý tạo một quy ước khác: thao tác sẽ không còn là LIFO theo cặp trên.
+Do not use `addLast()` to push onto a stack and `pop()` to pop unless you intentionally want a different convention: the operations would no longer form a LIFO pair as above.
 
-## 7. Chọn API ném exception hay trả giá trị đặc biệt
+## 7. Choosing exception-throwing APIs vs. special return values
 
-`Deque` cung cấp các cặp phương thức có **cùng ý nghĩa vị trí** nhưng khác cách báo trường hợp không có phần tử.
+`Deque` provides method pairs with **the same positional semantics** but different ways of reporting an absent element.
 
-| Nhu cầu | Ném exception khi deque rỗng | Trả `null` khi deque rỗng |
+| Need | Throws Exception when Deque is Empty | Returns `null` when Deque is Empty |
 |---|---|---|
-| Đọc đầu mà không xóa | `getFirst()` | `peekFirst()` |
-| Lấy/xóa đầu | `removeFirst()` | `pollFirst()` |
-| Đọc cuối mà không xóa | `getLast()` | `peekLast()` |
-| Lấy/xóa cuối | `removeLast()` | `pollLast()` |
+| Read head without removing | `getFirst()` | `peekFirst()` |
+| Retrieve/remove head | `removeFirst()` | `pollFirst()` |
+| Read tail without removing | `getLast()` | `peekLast()` |
+| Retrieve/remove tail | `removeLast()` | `pollLast()` |
 
 ```java
 Deque<String> deque = new ArrayDeque<>();
@@ -236,57 +236,57 @@ Deque<String> deque = new ArrayDeque<>();
 System.out.println(deque.peekFirst()); // null
 System.out.println(deque.pollFirst()); // null
 
-// Cả hai câu lệnh dưới đây đều ném NoSuchElementException.
+// Both statements below throw NoSuchElementException.
 // deque.getFirst();
 // deque.removeFirst();
 ```
 
-Bởi vì `ArrayDeque` cấm chứa null, kết quả `null` từ `peekFirst` hoặc `pollFirst` có thể được hiểu là “không có phần tử”. Trái lại, `ArrayList` **có thể chứa `null`**, nên một giá trị null trong `list.get(i)` có thể thực sự là dữ liệu, không đồng nghĩa danh sách rỗng.
+Because `ArrayDeque` forbids storing `null`, a `null` result from `peekFirst` or `pollFirst` can unambiguously be interpreted as "no element". Conversely, `ArrayList` **can contain `null`**, so a `null` value from `list.get(i)` may actually be data rather than an empty list.
 
-### Cặp add / offer
+### The add / offer pair
 
-- `addFirst(e)` và `addLast(e)` ném lỗi nếu không thể thêm do hạn chế dung lượng của implementation.
-- `offerFirst(e)` và `offerLast(e)` trả `boolean` để cho biết có thêm được hay không khi implementation có giới hạn.
-- `ArrayDeque` **tự mở rộng, không có giới hạn cố định theo hợp đồng**, nên các thao tác thêm hợp lệ thông thường đều thành công (ngoại trừ lỗi như `null` hoặc thiếu tài nguyên). Không dùng `offer` làm cơ chế tự động áp đặt ngưỡng số phần tử.
+- `addFirst(e)` and `addLast(e)` throw an exception if unable to insert due to implementation capacity restrictions.
+- `offerFirst(e)` and `offerLast(e)` return a `boolean` indicating whether insertion succeeded in capacity-bounded implementations.
+- `ArrayDeque` **expands automatically and has no fixed capacity bound in its contract**, so normal valid insertions succeed (barring errors like `null` or out-of-memory). Do not use `offer` as a mechanism to automatically enforce an element count threshold.
 
-Việc chọn API phụ thuộc vào ý nghĩa của “rỗng” hoặc “đầy”: nếu đây là một tình huống bình thường, `poll`/`peek` hoặc `offer` thường diễn đạt ý định tốt hơn; nếu đây là lỗi logic, dạng ném exception có thể hữu ích.
+The API choice depends on what "empty" or "full" means: if it is a normal condition, `poll`/`peek` or `offer` usually expresses intent better; if it is a logic error, the exception-throwing form can be helpful.
 
-## 8. List cũng có thao tác hai đầu trong Java hiện đại
+## 8. List also has head/tail operations in modern Java
 
-Từ Java 21, `SequencedCollection` cung cấp các phương thức như `getFirst`, `getLast`, `addFirst`, `addLast`, `removeFirst`, `removeLast` và `reversed`. Cả `List` và `Deque` đều tham gia vào mô hình collection có thứ tự này.
+Since Java 21, `SequencedCollection` provides methods such as `getFirst`, `getLast`, `addFirst`, `addLast`, `removeFirst`, `removeLast`, and `reversed`. Both `List` and `Deque` participate in this ordered collection model.
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-List<String> sections = new ArrayList<>(List.of("Giới thiệu", "Nội dung"));
-sections.addLast("Tổng kết");
-sections.addFirst("Mục lục");
+List<String> sections = new ArrayList<>(List.of("Introduction", "Body"));
+sections.addLast("Summary");
+sections.addFirst("Table of Contents");
 
-System.out.println(sections.getFirst()); // Mục lục
-System.out.println(sections.getLast());  // Tổng kết
+System.out.println(sections.getFirst()); // Table of Contents
+System.out.println(sections.getLast());  // Summary
 System.out.println(sections.reversed());
-// [Tổng kết, Nội dung, Giới thiệu, Mục lục]
+// [Summary, Body, Introduction, Table of Contents]
 ```
 
-**Cảnh báo về hiệu năng:** `sections.addFirst(...)` hợp lệ nhưng **không** biến `ArrayList` thành deque hiệu quả. Với `ArrayList`, chèn đầu vẫn phải dịch các phần tử: thường `O(n)`. Ngược lại, `ArrayDeque.addFirst` được thiết kế cho thao tác hai đầu `O(1)` amortized.
+**Performance warning:** `sections.addFirst(...)` is valid, but it **does not** turn `ArrayList` into an efficient deque. With `ArrayList`, inserting at the head still shifts elements: typically `O(n)`. Conversely, `ArrayDeque.addFirst` is designed for amortized `O(1)` double-ended operations.
 
-**`reversed()` trả về một view theo thứ tự ngược**, không phải mặc nhiên sao chép sang collection mới. Việc thay đổi qua view có thể lan tới collection gốc nếu implementation cho phép. Khi cần một bản sao độc lập, tạo collection mới một cách tường minh, ví dụ `new ArrayList<>(sections.reversed())`.
+**`reversed()` returns a reverse-ordered view**, not a default copy into a new collection. Modifications through the view may propagate to the underlying collection if the implementation allows it. When an independent copy is needed, create a new collection explicitly, such as `new ArrayList<>(sections.reversed())`.
 
-### Vì sao không thể thay thế tùy tiện List bằng Deque?
+### Why can't List and Deque be swapped arbitrarily?
 
-Dù cùng có thứ tự và cùng API hai đầu, chúng khác nhau ở những phương diện quan trọng:
+Even though both are ordered and share head/tail APIs, they differ in important ways:
 
-- `List` có truy cập theo chỉ số và quy tắc so sánh phần tử theo thứ tự của `List.equals`.
-- `Deque` không cam kết truy cập bằng chỉ số; các implementation nói chung không có hợp đồng equality theo phần tử giống `List`.
-- `ArrayList` chứa được null, `ArrayDeque` thì không.
-- `List` thường hợp lý khi bên sử dụng cần trực tiếp quản lý vị trí; `Deque` phù hợp khi bên sử dụng chỉ quan tâm phần tử ở hai đầu.
+- `List` has indexed access and element-order equality rules under `List.equals`.
+- `Deque` promises no indexed access; implementations generally do not have element-wise equality contracts like `List`.
+- `ArrayList` can hold `null`; `ArrayDeque` cannot.
+- `List` usually makes sense when callers need direct position management; `Deque` fits when callers only care about elements at both ends.
 
-Do đó nên chọn kiểu tham số và kiểu trả về theo **hợp đồng cần thiết nhất**, không chỉ theo phương thức tình cờ có chung.
+Therefore, choose parameter and return types according to the **exact contract required**, not merely by methods they happen to share.
 
-## 9. Cửa sổ dữ liệu gần nhất: thêm cuối, loại đầu
+## 9. Recent-data window: append to tail, evict from head
 
-Một ứng dụng giám sát có thể chỉ cần giữ **ba sự kiện mới nhất** để hiển thị. Nếu dùng `ArrayList` rồi liên tục `remove(0)`, thao tác này phải dịch chuyển phần còn lại. `ArrayDeque` phù hợp hơn vì chỉ thao tác ở hai đầu.
+A monitoring application might only need to keep the **three most recent events** for display. If you use an `ArrayList` and repeatedly call `remove(0)`, that operation shifts the remaining elements. `ArrayDeque` fits better because it only operates at the two ends.
 
 ```java
 import java.util.ArrayDeque;
@@ -297,16 +297,16 @@ public class RecentEventsDemo {
     public static void main(String[] args) {
         int limit = 3;
         if (limit <= 0) {
-            throw new IllegalArgumentException("limit phải dương");
+            throw new IllegalArgumentException("limit must be positive");
         }
 
         Deque<String> recent = new ArrayDeque<>();
 
         for (String event : List.of("E1", "E2", "E3", "E4", "E5")) {
             if (recent.size() == limit) {
-                recent.removeFirst(); // bỏ sự kiện cũ nhất
+                recent.removeFirst(); // drop oldest event
             }
-            recent.addLast(event);     // ghi sự kiện mới nhất
+            recent.addLast(event);     // record newest event
         }
 
         System.out.println(recent); // [E3, E4, E5]
@@ -314,18 +314,18 @@ public class RecentEventsDemo {
 }
 ```
 
-Đối với ví dụ đơn luồng, mỗi lần thêm chỉ cần tối đa một lần loại đầu. Sau khi xử lý, deque duy trì số phần tử không vượt quá giới hạn `limit`.
+In this single-threaded example, each insertion performs at most one head eviction. After processing, the deque maintains at most `limit` elements.
 
-**Lưu ý:** Đây là giới hạn do **logic ứng dụng** áp đặt; `new ArrayDeque<>(limit)` chỉ tạo sức chứa ban đầu và **không** biến deque thành bounded queue. Nếu có nhiều luồng cùng thêm, phép kiểm tra `size()` rồi `removeFirst()`/`addLast()` không trở nên an toàn chỉ nhờ dùng deque. Cần giải pháp đồng bộ hoặc cấu trúc concurrent thích hợp.
+**Note:** This is an **application-logic** limit; `new ArrayDeque<>(limit)` only sets initial capacity and **does not** turn the deque into a bounded queue. If multiple threads append concurrently, checking `size()` then calling `removeFirst()`/`addLast()` does not become safe merely by using a deque. Synchronization or an appropriate concurrent structure is needed.
 
-Một sai lầm phổ biến là chọn `ArrayList` vì muốn “lưu theo thứ tự”, dù toàn bộ luồng xử lý chỉ dùng đầu/cuối. Với tình huống này, API `Deque` diễn đạt ý định tốt hơn.
+A common mistake is choosing `ArrayList` because you want to "store in order", even though the entire workflow only touches the head/tail. In such cases, the `Deque` API expresses intent better.
 
-## 10. Duyệt và sửa collection đúng cách
+## 10. Iterating and modifying collections properly
 
-Cả hai cấu trúc đều có thể duyệt theo thứ tự phần tử:
+Both structures can be iterated in element order:
 
 ```java
-List<String> people = new ArrayList<>(List.of("An", "Bình", "Chi"));
+List<String> people = new ArrayList<>(List.of("An", "Binh", "Chi"));
 for (String person : people) {
     System.out.println(person);
 }
@@ -336,16 +336,16 @@ for (String task : tasks) {
 }
 ```
 
-`ArrayList` và `ArrayDeque` có iterator được thiết kế theo cơ chế **fail-fast** ở mức nỗ lực tốt nhất. Nếu cấu trúc bị sửa trong lúc duyệt không đúng cách, có thể phát sinh `ConcurrentModificationException`. Tuy nhiên, **không được dựa vào exception này để bảo đảm tính đúng đắn hoặc an toàn luồng**; nó chỉ là công cụ hỗ trợ phát hiện một số lỗi.
+`ArrayList` and `ArrayDeque` have iterators designed to be **fail-fast** on a best-effort basis. If the structure is modified improperly during iteration, `ConcurrentModificationException` may occur. However, **never rely on this exception to guarantee correctness or thread safety**; it is merely a diagnostic aid for certain bugs.
 
-### Không xóa trực tiếp phần tử bằng API của collection trong enhanced-for
+### Do not remove elements directly via collection API inside enhanced-for
 
-Ví dụ dễ có vấn đề:
+Problematic example:
 
 ```java
 List<Integer> values = new ArrayList<>(List.of(1, 2, 3, 4));
 
-// Không nên làm:
+// Do not do this:
 // for (int value : values) {
 //     if (value % 2 == 0) {
 //         values.remove(Integer.valueOf(value));
@@ -353,14 +353,14 @@ List<Integer> values = new ArrayList<>(List.of(1, 2, 3, 4));
 // }
 ```
 
-Nếu muốn xóa theo điều kiện, cách rõ ràng hơn là:
+To remove conditionally, a clearer approach is:
 
 ```java
 values.removeIf(value -> value % 2 == 0);
 System.out.println(values); // [1, 3]
 ```
 
-`removeIf` có sẵn ở `Collection`; với `ArrayDeque` cũng có thể loại phần tử theo điều kiện phù hợp:
+`removeIf` is available on `Collection`; with `ArrayDeque`, you can also remove elements conditionally as appropriate:
 
 ```java
 Deque<String> queue = new ArrayDeque<>(List.of("A", "B", "C"));
@@ -368,41 +368,41 @@ queue.removeIf("B"::equals);
 System.out.println(queue); // [A, C]
 ```
 
-Nếu cần kiểm soát chi tiết vị trí đang duyệt, sử dụng `Iterator` và phương thức `iterator.remove()` theo hợp đồng của iterator. Với danh sách, có thể dùng `ListIterator` để có thêm các thao tác hợp lệ dành cho `List`.
+If you need fine-grained control over the current iteration position, use `Iterator` and `iterator.remove()` per the iterator contract. For lists, `ListIterator` can be used for additional valid `List` operations.
 
-### Chi phí của việc xóa theo giá trị
+### Cost of removing by value
 
-Dù `ArrayDeque` nhanh ở hai đầu, `removeIf`, `contains` và xóa một phần tử bất kỳ **không** được hưởng đặc tính `O(1)` của `pollFirst()`. Phải duyệt/tìm trên dãy phần tử; độ phức tạp có thể là `O(n)`. Nếu bài toán thực sự là tra cứu và xóa theo khóa, hãy xem cấu trúc dựa trên `Map` hoặc `Set` thay vì ép deque làm chỉ mục.
+Even though `ArrayDeque` is fast at both ends, `removeIf`, `contains`, and removing an arbitrary middle element **do not** benefit from `pollFirst()`'s `O(1)` behavior. They must scan/search the sequence; complexity can be `O(n)`. If the problem is actually key-based lookup and removal, look at `Map` or `Set` structures instead of forcing a deque to act as an index.
 
-## 11. Null, bản sao và bất biến
+## 11. Null, copies, and immutability
 
-Lựa chọn cấu trúc dữ liệu còn phụ thuộc vào **hợp đồng dữ liệu**, không chỉ chi phí thao tác.
+Data structure selection also depends on the **data contract**, not just operation costs.
 
-### ArrayList cho phép null nhưng có thể làm mã gọi phức tạp hơn
+### ArrayList allows null, which can complicate caller code
 
 ```java
 List<String> labels = new ArrayList<>();
 labels.add(null);
-labels.add("Có nội dung");
+labels.add("Has content");
 
 System.out.println(labels.size()); // 2
 System.out.println(labels.getFirst()); // null
 ```
 
-Nếu null không phải giá trị hợp lệ của miền, hãy từ chối hoặc chuẩn hóa nó ở ranh giới. Đừng dùng việc `ArrayList` “cho phép null” làm lý do bỏ qua validation.
+If `null` is not a valid domain value, reject or normalize it at the boundary. Do not use the fact that `ArrayList` "allows null" as an excuse to skip validation.
 
-### ArrayDeque không cho phép null
+### ArrayDeque does not allow null
 
 ```java
 Deque<String> events = new ArrayDeque<>();
-// events.addLast(null); // Ném NullPointerException
+// events.addLast(null); // Throws NullPointerException
 ```
 
-Việc cấm null giúp các phương thức `pollFirst()` và `peekFirst()` dùng null nhất quán để biểu thị deque đang trống.
+Disallowing `null` lets `pollFirst()` and `peekFirst()` consistently use `null` to indicate an empty deque.
 
-### Không nhầm danh sách có thể sửa với danh sách không thể sửa
+### Do not confuse modifiable lists with unmodifiable lists
 
-Các phương thức tạo danh sách sau **không** có cùng khả năng chỉnh sửa:
+The following list creation methods **do not** share the same mutability:
 
 ```java
 List<String> fixed = List.of("A", "B");
@@ -411,12 +411,12 @@ List<String> mutable = new ArrayList<>(fixed);
 
 // fixed.add("C");  // UnsupportedOperationException
 // copied.add("C"); // UnsupportedOperationException
-mutable.add("C");   // Hợp lệ
+mutable.add("C");   // Valid
 ```
 
-`List.of` và `List.copyOf` tạo danh sách không thể sửa theo giao diện `List` và **không chấp nhận null**. `new ArrayList<>(source)` tạo danh sách có thể sửa với các phần tử của nguồn tại thời điểm xây dựng.
+`List.of` and `List.copyOf` create lists that are unmodifiable through the `List` interface and **reject null**. `new ArrayList<>(source)` creates a modifiable list containing the source's elements at construction time.
 
-Nếu cần công bố một snapshot danh sách không cho bên ngoài sửa cấu trúc:
+If you need to publish a list snapshot that prevents external structural edits:
 
 ```java
 public List<String> snapshot(List<String> source) {
@@ -424,13 +424,13 @@ public List<String> snapshot(List<String> source) {
 }
 ```
 
-`List.copyOf` cung cấp danh sách không thể sửa và không phản ánh những thay đổi cấu trúc sau này của nguồn. Tuy nhiên, nếu phần tử bên trong là **đối tượng mutable**, các cách copy thông thường chỉ sao chép **nông** các tham chiếu. Một danh sách không thể sửa không tự động bảo đảm toàn bộ đồ thị đối tượng bên trong là bất biến sâu.
+`List.copyOf` provides an unmodifiable list that does not reflect subsequent structural changes in the source. However, if the inner elements are **mutable objects**, normal copies only **shallowly** copy references. An unmodifiable list does not automatically make the entire inner object graph deeply immutable.
 
-`new ArrayDeque<>(collection)` cũng tạo một deque mới theo thứ tự duyệt của nguồn nhưng **không** nhân bản sâu phần tử. Nếu nguồn có null, thao tác sao chép vào `ArrayDeque` có thể thất bại vì deque cấm null.
+`new ArrayDeque<>(collection)` also creates a new deque in the source's iteration order, but **does not** deep-clone elements. If the source contains `null`, copying into `ArrayDeque` will fail because deques forbid `null`.
 
-## 12. Chọn kiểu biến và API theo khả năng cần thiết
+## 12. Choosing variable and API types by needed capability
 
-Các API tiêu dùng collection thường có thể khai báo bằng **interface** thay vì implementation cụ thể.
+APIs that consume collections can usually be declared with an **interface** instead of a concrete implementation.
 
 ```java
 import java.util.ArrayDeque;
@@ -444,29 +444,29 @@ Queue<String> pending = new ArrayDeque<>();
 Deque<String> undo = new ArrayDeque<>();
 ```
 
-- `List` thể hiện lời hứa “người gọi cần chỉ số, thứ tự và các thao tác list”.
-- `Queue` thể hiện “người gọi cần luồng FIFO”, không nhất thiết phải biết cả hai đầu.
-- `Deque` thể hiện “người gọi cần thao tác ở đầu hoặc cuối”.
-- Chỉ dùng kiểu cụ thể `ArrayList` hoặc `ArrayDeque` trong chữ ký khi thực sự cần API riêng của implementation.
+- `List` expresses the promise "caller needs indexing, order, and list operations".
+- `Queue` expresses "caller needs a FIFO flow", without necessarily knowing about both ends.
+- `Deque` expresses "caller needs operations at the head or tail".
+- Only use concrete `ArrayList` or `ArrayDeque` in signatures when implementation-specific APIs are actually required.
 
-Ví dụ một phương thức tiêu thụ hàng đợi:
+Example of a method consuming a queue:
 
 ```java
 static void drain(Queue<String> queue) {
     String next;
     while ((next = queue.poll()) != null) {
-        System.out.println("Xử lý: " + next);
+        System.out.println("Processing: " + next);
     }
 }
 ```
 
-Đoạn mã giả định hàng đợi không chứa null (đúng với `ArrayDeque`). Nếu muốn một API tổng quát tuyệt đối cho mọi implementation `Queue`, hãy chú ý hợp đồng null của implementation, vì `null` từ `poll()` chỉ được thiết kế để báo hàng đợi rỗng khi null không được dùng làm phần tử.
+This snippet assumes the queue does not contain `null` (true for `ArrayDeque`). If you want a completely general API for any `Queue` implementation, pay attention to the implementation's null contract, because `null` from `poll()` only signals an empty queue when `null` is not used as an element.
 
-Một phương thức chỉ đọc và hiển thị danh sách có thể nhận `List<? extends Lesson>` thay vì một `ArrayList<Lesson>` cụ thể, nếu chữ ký tổng quát đó đúng nhu cầu. Việc sử dụng interface làm hợp đồng giúp đổi implementation sau này mà không phải thay toàn bộ code gọi.
+A method that only reads and displays a list can take `List<? extends Lesson>` instead of a concrete `ArrayList<Lesson>`, if that general signature fits the need. Using interfaces as contracts lets you swap implementations later without changing all calling code.
 
-## 13. Bộ nhớ và chọn sức chứa ban đầu
+## 13. Memory and choosing initial capacity
 
-Với workload lớn, có thể cân nhắc **sức chứa ban đầu** khi dự đoán tương đối được số phần tử.
+For large workloads, you can consider **initial capacity** when the element count is roughly predictable.
 
 ```java
 int expectedCount = 50_000;
@@ -480,21 +480,21 @@ for (int i = 0; i < expectedCount; i++) {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Constructor `ArrayList(int initialCapacity)` thiết lập sức chứa ban đầu, **không** tự tạo từng phần tử. `items.size()` ban đầu vẫn là 0.
-- Constructor `ArrayDeque(int numElements)` tạo deque rỗng với capacity đủ để chứa số phần tử dự kiến. Nó **không** khóa tối đa phần tử ở con số đó.
-- `ArrayList.ensureCapacity(minCapacity)` có thể hữu ích khi đã có danh sách và chuẩn bị thêm một số lượng lớn phần tử.
-- Dự trữ quá nhiều capacity cũng tiêu tốn bộ nhớ. Không chọn một con số quá lớn mà không có dữ liệu workload.
-- Không dựa vào tỷ lệ tăng mảng, giới hạn mặc định hoặc bố cục nội bộ cụ thể: các chi tiết này không phải hợp đồng API để thiết kế thuật toán.
+- The `ArrayList(int initialCapacity)` constructor sets initial capacity; it **does not** pre-populate elements. `items.size()` is still 0 initially.
+- The `ArrayDeque(int numElements)` constructor creates an empty deque with enough capacity to hold the expected number of elements. It **does not** cap the maximum element count at that number.
+- `ArrayList.ensureCapacity(minCapacity)` can be helpful when you already have a list and are about to add a large number of elements.
+- Over-reserving capacity also wastes memory. Do not pick an overly large number without workload data.
+- Do not rely on array growth ratios, default limits, or specific internal layouts: these details are not API contracts for algorithm design.
 
-Khi thường xuyên chèn/xóa một lượng lớn phần tử, hãy đo cả thời gian, tỷ lệ cấp phát, thời gian GC và kích thước dữ liệu thực tế. Big-O cho biết xu hướng khi `n` lớn; không phản ánh toàn bộ chi phí phân bổ bộ nhớ, cache CPU, boxing hoặc cách truy cập dữ liệu ở quy mô thực.
+When frequently inserting/removing large numbers of elements, measure elapsed time, allocation rate, GC pauses, and actual data sizes. Big-O indicates asymptotic trend for large `n`; it does not capture memory allocation costs, CPU cache behavior, boxing, or real-scale data access patterns.
 
-## 14. Không dùng ArrayList / ArrayDeque trực tiếp như collection đồng thời
+## 14. Do not use ArrayList / ArrayDeque directly as concurrent collections
 
-Cả `ArrayList` và `ArrayDeque` đều **không thread-safe** cho các trường hợp nhiều luồng cùng truy cập và sửa mà không có cơ chế phối hợp thích hợp.
+Both `ArrayList` and `ArrayDeque` are **not thread-safe** when multiple threads access and modify them concurrently without proper coordination.
 
-Ví dụ code sau **không an toàn** nếu được thực hiện đồng thời bởi nhiều luồng:
+The following code is **unsafe** if executed concurrently by multiple threads:
 
 ```java
 Deque<String> queue = new ArrayDeque<>();
@@ -506,114 +506,114 @@ queue.addLast("A");
 String value = queue.pollFirst();
 ```
 
-Ngay cả khi cả hai lệnh có vẻ đơn giản, không có bảo đảm cần thiết về thread safety và visibility nếu chia sẻ deque theo cách này. Tương tự, `ArrayList` không an toàn khi nhiều luồng cùng cập nhật cấu trúc mà thiếu đồng bộ hóa.
+Even if both statements look simple, there are no thread-safety or visibility guarantees when sharing a deque this way. Likewise, `ArrayList` is unsafe when multiple threads update its structure without synchronization.
 
-Các lựa chọn đồng thời hiện hành cần cân nhắc theo **đặc tính cụ thể**:
+Current concurrency alternatives to consider by **specific characteristics**:
 
-| Nhu cầu | Lựa chọn có thể phù hợp | Ghi chú |
+| Requirement | Potentially Suitable Choice | Notes |
 |---|---|---|
-| FIFO dùng chung nhiều luồng, không cần chặn để đợi | `ConcurrentLinkedQueue` | Queue đồng thời không khóa, không hỗ trợ null |
-| Hai đầu dùng chung nhiều luồng, không cần chặn | `ConcurrentLinkedDeque` | Deque đồng thời, không hỗ trợ null |
-| Hàng đợi FIFO có sức chứa giới hạn và thao tác chờ khi rỗng/đầy | `ArrayBlockingQueue` | Blocking queue dạng mảng, có dung lượng cố định |
-| Deque nhiều luồng, có thể chờ lấy/thêm | `LinkedBlockingDeque` | Có thể cấu hình giới hạn capacity |
-| Danh sách đọc rất nhiều, cập nhật hiếm | `CopyOnWriteArrayList` | Phù hợp khi chấp nhận chi phí tạo bản sao khi sửa |
+| Multithreaded shared FIFO, no blocking wait needed | `ConcurrentLinkedQueue` | Lock-free concurrent queue, does not support null |
+| Multithreaded shared both ends, non-blocking | `ConcurrentLinkedDeque` | Concurrent deque, does not support null |
+| Bounded-capacity FIFO queue waiting when empty/full | `ArrayBlockingQueue` | Array-backed blocking queue with fixed capacity |
+| Multithreaded deque, can block on take/add | `LinkedBlockingDeque` | Capacity limit can be configured |
+| Read-heavy list, rare updates | `CopyOnWriteArrayList` | Suitable when copying on write is acceptable |
 
-Chúng **không tương đương hoàn toàn** về thứ tự, giới hạn dung lượng, hành vi blocking, bộ nhớ hoặc hiệu năng. Chọn theo bài toán, không chỉ thay tên lớp để “làm cho thread-safe”.
+They are **not strictly equivalent** in ordering, capacity bounds, blocking behavior, memory, or performance. Choose based on the problem, rather than just swapping class names to "make it thread-safe".
 
-Nếu muốn dùng `ArrayDeque` như một hàng đợi công việc giữa các luồng, nhiều trường hợp nên dùng một `BlockingQueue` có hợp đồng producer/consumer rõ ràng. Môi trường Java 27 cũng có virtual threads, nhưng virtual thread **không** biến một collection không an toàn thành thread-safe.
+If you want to use `ArrayDeque` as a work queue between threads, in many cases you should use a `BlockingQueue` with an explicit producer/consumer contract. Java 27 also has virtual threads, yet virtual threads **do not** turn an unsafe collection into a thread-safe one.
 
-## 15. Một số tình huống cần cấu trúc khác
+## 15. Scenarios that call for other structures
 
-Không phải mọi bài toán đều được giải tốt nhất bằng hai lớp này.
+Not every problem is best solved by these two classes.
 
-### Cần ưu tiên theo độ quan trọng thay vì thứ tự đến
+### Need priority by importance rather than arrival order
 
-Nếu yêu cầu cần lấy việc có mức ưu tiên cao nhất, `PriorityQueue` có thể phù hợp hơn `ArrayDeque`. Một queue FIFO không tự sắp xếp phần tử theo ưu tiên. `addFirst` các công việc ưu tiên vào deque chỉ tạo một quy tắc ưu tiên thủ công, có thể khiến các công việc thường xuyên bị trì hoãn.
+If the requirement is to retrieve the highest-priority task, `PriorityQueue` may fit better than `ArrayDeque`. A FIFO queue does not automatically order elements by priority. Calling `addFirst` for high-priority tasks on a deque only creates a manual priority rule that can starve regular tasks.
 
-### Cần kiểm tra phần tử đã tồn tại nhanh
+### Need fast existence checks
 
-Nếu chương trình liên tục hỏi “phần tử X có trong collection không?”, cả `ArrayList.contains` và `ArrayDeque.contains` đều thường phải quét tuyến tính. `HashSet` hoặc một `Map` dùng khóa có thể phù hợp hơn nếu thứ tự truy cập và yêu cầu dữ liệu cho phép.
+If the program constantly asks "is element X in the collection?", both `ArrayList.contains` and `ArrayDeque.contains` generally perform a linear scan. A `HashSet` or a key-based `Map` may fit better if access order and data requirements allow.
 
-### Cần tra cứu theo khóa
+### Need key-based lookup
 
-`Map<K,V>` thường hợp lý hơn khi yêu cầu tra cứu theo ID, không phải theo vị trí. `ArrayList.get(i)` là lấy theo **chỉ số**, không phải “tìm một phần tử có mã số i” nếu dữ liệu không được ánh xạ trực tiếp theo index.
+`Map<K,V>` is usually more sensible when looking up by ID rather than by position. `ArrayList.get(i)` retrieves by **index**, not "find an element with ID i" unless the data maps directly to array indices.
 
-### Cần thao tác đồng thời và giới hạn sức chứa
+### Need concurrent operations and bounded capacity
 
-Nếu có yêu cầu về backpressure hoặc producer chờ khi hàng đợi đầy, dùng loại queue/deque phù hợp có khả năng blocking và capacity được kiểm soát, thay vì `ArrayDeque` tự mở rộng vô hạn theo logic ứng dụng.
+If backpressure or producer waiting when full is required, use a suitable queue/deque type with blocking capability and controlled capacity instead of an `ArrayDeque` bounded only by application logic.
 
-## 16. Những sai lầm phổ biến khi lựa chọn
+## 16. Common mistakes when choosing
 
-1. **Dùng `ArrayList.remove(0)` cho FIFO có tần suất cao:** phải dịch các phần tử còn lại; với deque dùng `pollFirst()`.
-2. **Dùng `ArrayList.add(0, value)` liên tục làm stack:** chi phí chèn đầu tuyến tính; với deque dùng `push`/`pop`.
-3. **Cho rằng ArrayDeque truy cập được theo chỉ số:** `Deque` không khai báo `get(int)`. Nếu code cần index thường xuyên, chọn `List`.
-4. **Cho rằng `ArrayDeque.contains` là `O(1)`:** tìm theo giá trị vẫn `O(n)`.
-5. **Dùng null như phần tử trong `ArrayDeque`:** ném `NullPointerException`. Nếu cần một trạng thái đặc biệt, tạo giá trị miền có ý nghĩa thay vì nhét null vào queue.
-6. **Gọi `removeFirst` khi deque có thể rỗng:** ném `NoSuchElementException`. Dùng `pollFirst` nếu trạng thái rỗng là bình thường.
-7. **Nhầm `List.of` là `ArrayList` có thể sửa:** danh sách được tạo bởi `List.of` không cho thêm/xóa; tạo bản sao `new ArrayList<>(...)` nếu cần thay đổi.
-8. **Giả định `reversed()` sao chép dữ liệu:** đó là reverse-ordered view, không mặc nhiên là bản sao độc lập.
-9. **Bỏ qua tính an toàn luồng:** hai collection này không tự đồng bộ cho cập nhật nhiều luồng.
-10. **Dùng API deque hai đầu nhưng gọi không thống nhất:** khi viết FIFO và LIFO, hãy giữ quy ước thêm/lấy rõ ràng để không đảo thứ tự ngoài ý muốn.
+1. **Using `ArrayList.remove(0)` for high-frequency FIFO:** forces shifting all remaining elements; with a deque, use `pollFirst()`.
+2. **Using `ArrayList.add(0, value)` repeatedly as a stack:** linear head-insertion cost; with a deque, use `push`/`pop`.
+3. **Assuming ArrayDeque supports indexed access:** `Deque` does not declare `get(int)`. If code needs indexing frequently, choose `List`.
+4. **Assuming `ArrayDeque.contains` is `O(1)`:** searching by value is still `O(n)`.
+5. **Using null as an element in `ArrayDeque`:** throws `NullPointerException`. If a special state is needed, create a meaningful domain value instead of putting `null` in the queue.
+6. **Calling `removeFirst` when the deque may be empty:** throws `NoSuchElementException`. Use `pollFirst` if empty is a normal condition.
+7. **Confusing `List.of` with a modifiable `ArrayList`:** lists created by `List.of` forbid adding/removing; create a copy `new ArrayList<>(...)` if modification is needed.
+8. **Assuming `reversed()` copies data:** it is a reverse-ordered view, not automatically an independent copy.
+9. **Ignoring thread safety:** neither collection synchronizes concurrent multithreaded updates.
+10. **Using double-ended deque APIs inconsistently:** when implementing FIFO or LIFO, keep insertion/removal conventions clear so order is not accidentally inverted.
 
-## 17. Bảng quyết định nhanh
+## 17. Quick decision chart
 
-Có thể dùng quy trình quyết định:
+You can use this decision flow:
 
 ```mermaid
 flowchart TD
-    A["Cần collection có thứ tự"] --> B{"Truy cập theo chỉ số thường xuyên?"}
-    B -- "Có" --> C["Ưu tiên ArrayList"]
-    B -- "Không" --> D{"Thao tác chủ yếu ở đầu/cuối?"}
-    D -- "Có" --> E{"Chia sẻ giữa nhiều luồng?"}
-    D -- "Không" --> F["Xem Set/Map/PriorityQueue hoặc cấu trúc khác"]
-    E -- "Không" --> G["Ưu tiên ArrayDeque"]
-    E -- "Có" --> H["Chọn concurrent/Blocking Queue hoặc Deque phù hợp"]
+    A["Need an ordered collection"] --> B{"Frequent indexed access?"}
+    B -- "Yes" --> C["Prefer ArrayList"]
+    B -- "No" --> D{"Operations mainly at head/tail?"}
+    D -- "Yes" --> E{"Shared across multiple threads?"}
+    D -- "No" --> F["Consider Set/Map/PriorityQueue or other structures"]
+    E -- "No" --> G["Prefer ArrayDeque"]
+    E -- "Yes" --> H["Choose an appropriate concurrent/Blocking Queue or Deque"]
 ```
 
-Đây là **điểm khởi đầu**, không phải quy tắc hiệu năng tuyệt đối. Tùy kích thước dữ liệu và tỷ lệ thao tác, giải pháp tốt nhất có thể khác. Với workload quan trọng, hãy đo bằng benchmark đại diện thay vì đoán dựa trên một ví dụ có vài phần tử.
+This is a **starting point**, not an absolute performance rule. Depending on data size and operation ratios, the best solution may differ. For critical workloads, measure with representative benchmarks instead of guessing from small examples.
 
-## 18. Kiểm thử hành vi quan trọng
+## 18. Testing key behaviors
 
-Hãy kiểm thử các ca cơ bản trước khi sử dụng collection trong luồng nghiệp vụ:
+Test these basic cases before using collections in business flows:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| `ArrayList.get(0)` khi danh sách rỗng | `IndexOutOfBoundsException` |
-| `ArrayList.getFirst()` khi rỗng | `NoSuchElementException` |
-| `ArrayList.add(null)` | Chấp nhận |
+| `ArrayList.get(0)` when list is empty | `IndexOutOfBoundsException` |
+| `ArrayList.getFirst()` when empty | `NoSuchElementException` |
+| `ArrayList.add(null)` | Accepted |
 | `ArrayDeque.addLast(null)` | `NullPointerException` |
-| `ArrayDeque.pollFirst()` khi rỗng | `null` |
-| `ArrayDeque.removeFirst()` khi rỗng | `NoSuchElementException` |
-| FIFO: thêm A, B, C rồi lấy đầu | A, B, C |
-| LIFO: `push` A, B, C rồi `pop` | C, B, A |
-| Duy trì cửa sổ gần nhất có giới hạn 3 | Chỉ còn ba phần tử cuối |
-| `List.reversed()` | Thứ tự ngược, là view chứ không phải snapshot |
-| Thêm vào đầu `ArrayList` | Đúng kết quả logic nhưng phải cân nhắc chi phí dịch phần tử |
+| `ArrayDeque.pollFirst()` when empty | `null` |
+| `ArrayDeque.removeFirst()` when empty | `NoSuchElementException` |
+| FIFO: add A, B, C then take from head | A, B, C |
+| LIFO: `push` A, B, C then `pop` | C, B, A |
+| Maintain recent window with limit 3 | Only the last three elements remain |
+| `List.reversed()` | Reversed order, a view rather than a snapshot |
+| Insert at front of `ArrayList` | Logically correct result, but element-shifting cost must be considered |
 
-Khi test collection, tách hai câu hỏi: **kết quả có đúng không?** và **cấu trúc có phù hợp với tần suất thao tác hay không?** Unit test xác minh hành vi; benchmark và profiling đo hiệu năng. Với benchmarking trên JVM, cần quan tâm warm-up, tối ưu của JIT, chi phí khởi tạo dữ liệu, GC và trường hợp phân phối dữ liệu thực tế. Không lấy một lần đo thủ công bằng `System.nanoTime()` làm kết luận chung cho mọi ứng dụng.
+When testing collections, separate two questions: **is the result correct?** and **does the structure fit the operation frequency?** Unit tests verify behavior; benchmarks and profiling measure performance. For JVM benchmarking, pay attention to warm-up, JIT optimizations, data setup overhead, GC, and realistic data distributions. Never draw general conclusions for an entire application from a single manual `System.nanoTime()` measurement.
 
-## 19. Bài tập áp dụng
+## 19. Applied exercises
 
-**Bài 1 — Danh sách bài học:** Tạo `ArrayList<String>` lưu tên năm bài học. Viết phương thức trả về bài ở chỉ số do người dùng nhập sau khi kiểm tra phạm vi. Thêm một bài ở giữa và giải thích độ phức tạp.
+**Exercise 1 — Lesson list:** Create an `ArrayList<String>` storing five lesson names. Write a method returning the lesson at a user-entered index after bounds checking. Insert a lesson in the middle and explain the complexity.
 
-**Bài 2 — FIFO:** Dùng `ArrayDeque<String>` chứa năm mã đơn hàng. Lấy và in theo đúng thứ tự thêm. Kiểm thử cả khi deque rỗng, dùng `pollFirst` thay vì `removeFirst` nếu không muốn ném exception.
+**Exercise 2 — FIFO:** Use an `ArrayDeque<String>` holding five order IDs. Retrieve and print them in insertion order. Test when the deque is empty, using `pollFirst` instead of `removeFirst` if you do not want an exception thrown.
 
-**Bài 3 — Hoàn tác:** Viết mô phỏng thao tác `push` ba lần, `pop` hai lần, rồi `peek` một lần. Giải thích tại sao kết quả phù hợp LIFO và vì sao không nên dùng `List.add(0, x)` với tần suất lớn.
+**Exercise 3 — Undo:** Write a simulation performing `push` three times, `pop` twice, and then `peek` once. Explain why the result follows LIFO and why `List.add(0, x)` should not be used at high frequency.
 
-**Bài 4 — Cửa sổ dữ liệu:** Nhận một danh sách sự kiện và số nguyên `limit > 0`, trả về một deque chỉ giữ tối đa `limit` sự kiện gần nhất. Kiểm tra input rỗng và giới hạn bằng 1.
+**Exercise 4 — Data window:** Given a list of events and an integer `limit > 0`, return a deque retaining at most the `limit` most recent events. Test with empty input and with `limit` equal to 1.
 
-**Bài 5 — So sánh API:** Viết một hàm cần `get(i)` và một hàm chỉ cần `offer`/`poll`. Chọn giao diện tham số `List`/`Queue` thích hợp và giải thích vì sao không dùng loại concrete ở chữ ký nếu không cần.
+**Exercise 5 — API comparison:** Write one function that requires `get(i)` and one that only requires `offer`/`poll`. Choose appropriate `List`/`Queue` parameter interfaces and explain why concrete types are not used in signatures when unnecessary.
 
-**Bài 6 — Hiệu năng:** Tạo một workload gồm nhiều lần thêm/xóa ở đầu và một workload gồm nhiều lần `get(i)`. Nêu dự đoán dựa trên bảng độ phức tạp, sau đó thiết kế benchmark đại diện; không đo việc tạo dữ liệu và thao tác mục tiêu lẫn vào nhau.
+**Exercise 6 — Performance:** Create one workload with many head insertions/removals and another with many `get(i)` calls. State predictions from the complexity table, then design a representative benchmark; do not mix data creation and target operations in the same measurement.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official references
 
-- [Java SE 27 — `ArrayList<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayList.html): API của list dựa trên mảng tăng kích thước, `RandomAccess`, capacity và chi phí thao tác.
-- [Java SE 27 — `ArrayDeque<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html): deque dựa trên mảng, cấm null, độ phức tạp của thao tác hai đầu và các trường hợp tìm/xóa bên trong.
-- [Java SE 27 — `List<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): hợp đồng list, các thao tác theo chỉ số và những phương thức đầu/cuối từ Java 21.
-- [Java SE 27 — `Deque<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html): bảng các cặp phương thức đầu/cuối, FIFO, LIFO và cách xử lý rỗng.
-- [Java SE 27 — `SequencedCollection<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html): encounter order và reverse-ordered view.
-- [Java SE 27 — `Queue<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html): hợp đồng hàng đợi, `offer`, `poll`, `peek`.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): lý do bổ sung API thống nhất cho những collection có thứ tự, hoàn thiện trong Java 21.
+- [Java SE 27 — `ArrayList<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayList.html): resizable-array list API, `RandomAccess`, capacity, and operation costs.
+- [Java SE 27 — `ArrayDeque<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html): array-backed deque, null prohibition, double-ended operation complexity, and internal search/removal cases.
+- [Java SE 27 — `List<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): list contract, indexed operations, and head/tail methods since Java 21.
+- [Java SE 27 — `Deque<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html): table of head/tail method pairs, FIFO, LIFO, and empty handling.
+- [Java SE 27 — `SequencedCollection<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html): encounter order and reverse-ordered view.
+- [Java SE 27 — `Queue<E>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html): queue contract, `offer`, `poll`, `peek`.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): rationale for adding a unified API for ordered collections, finalized in Java 21.
 
-**Kết luận:** Nếu phải **truy cập nhanh bằng chỉ số** và **thêm chủ yếu vào cuối**, `ArrayList` thường là lựa chọn đơn giản, hiệu quả. Nếu phải **thêm/lấy ở đầu hoặc cuối**, làm FIFO hoặc LIFO, `ArrayDeque` phù hợp hơn. Hãy xét thêm hợp đồng `null`, trường hợp rỗng, mutability, concurrency và dữ liệu thực tế trước khi quyết định. Các API hiện đại của Java 27 giúp thao tác collection nhất quán hơn, nhưng lựa chọn cấu trúc vẫn phải dựa vào **mẫu truy cập**.
+**Conclusion:** If you need **fast indexed access** and **mostly append at the end**, `ArrayList` is usually the simple, effective choice. If you need to **insert/remove at the head or tail**, as FIFO or LIFO, `ArrayDeque` fits better. Also consider the `null` contract, empty cases, mutability, concurrency, and real data before deciding. Modern Java 27 APIs make collection operations more consistent, yet data structure selection must still be driven by the **access pattern**.

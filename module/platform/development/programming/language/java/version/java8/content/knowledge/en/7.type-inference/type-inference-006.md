@@ -1,21 +1,21 @@
-# Ép kiểu tường minh để làm rõ ý nghĩa trong suy luận kiểu Java
+# Explicit Casting to Clarify Intent in Java Type Inference
 
-**Ép kiểu tường minh** (*explicit cast*) là cách người lập trình chỉ rõ kiểu mà một biểu thức cần được xem xét, bằng cú pháp `(TargetType) expression`. Trong Java, ép kiểu có hai vai trò rất khác nhau cần phân biệt:
+**Explicit casting** is how a programmer explicitly indicates the type an expression should be treated as, using the syntax `(TargetType) expression`. In Java, casting has two very different roles that must be kept distinct:
 
-1. **Xác lập kiểu đích lúc biên dịch**, đặc biệt cho lambda hoặc method reference là những biểu thức cần *target typing*. Khi gặp nhiều functional interface có thể phù hợp, cast có thể làm rõ bạn muốn giao diện nào.
-2. **Yêu cầu chuyển đổi/kiểm tra một giá trị đã có**, ví dụ chuyển một tham chiếu kiểu `Object` sang `String`. Với tham chiếu thông thường, cast có thể cần kiểm tra tại runtime và ném `ClassCastException`.
+1. **Establishing a compile-time target type**, especially for lambdas or method references, which are expressions requiring *target typing*. When multiple functional interfaces could match, a cast can clarify which interface you intend.
+2. **Requesting conversion/checking of an existing value**, such as converting an `Object` reference to `String`. For ordinary references, a cast may require a runtime check and throw `ClassCastException`.
 
-Ở nhóm kiến thức **suy luận kiểu**, vai trò thứ nhất là trọng tâm. Java suy luận kiểu rất tốt khi đã có ngữ cảnh, nhưng không phải mọi biểu thức đều có một kiểu duy nhất tự suy ra từ chính cú pháp. Cast tường minh có thể bổ sung đúng kiểu đích còn thiếu, hoặc phân giải một lời gọi overload khó hiểu.
+In the **type inference** topic, the first role is the central focus. Java infers types very well when context is present, but not every expression has a unique type inferable from its syntax alone. An explicit cast can supply the missing target type, or disambiguate a confusing overloaded invocation.
 
-**Nguyên tắc thực hành:** ưu tiên **kiểu khai báo rõ, generic đúng và API không nhập nhằng**. Chỉ thêm cast khi nó thực sự truyền đạt ý định hoặc giúp compiler chọn kiểu đích hợp lệ. Cast không phải cách tắt kiểm tra kiểu, không tạo ra một đối tượng kiểu khác và không thể biến lambda không tương thích thành hợp lệ.
+**Practical guideline:** prefer **explicitly declared types, proper generics, and unambiguous APIs**. Add a cast only when it genuinely communicates intent or helps the compiler select a valid target type. A cast is not a way to disable type checking, does not create an object of another type, and cannot make an incompatible lambda valid.
 
-Các quy tắc dưới đây có từ Java 8 và vẫn áp dụng trong Java hiện đại. Bài có ví dụ chạy được trên JDK 17+; phần mã hoàn chỉnh không phụ thuộc API đã lỗi thời.
+The rules below date from Java 8 and still apply in modern Java. This lesson includes runnable examples for JDK 17+; complete code snippets do not depend on deprecated or removed APIs.
 
-## 1. Nhắc lại: suy luận kiểu phụ thuộc ngữ cảnh
+## 1. Review: Type Inference Depends on Context
 
-Java sử dụng nhiều nguồn thông tin để suy ra kiểu, chẳng hạn kiểu ở vế trái phép gán, chữ ký phương thức được gọi, kiểu tham số generic và kiểu trả về kỳ vọng.
+Java uses multiple sources of information to infer types, such as the left-hand side of an assignment, the signature of the called method, generic type parameters, and the expected return type.
 
-Ví dụ bình thường không cần cast:
+Ordinary example needing no cast:
 
 ```java
 import java.util.function.Function;
@@ -24,69 +24,69 @@ Function<String, Integer> length = String::length;
 int value = length.apply("Java"); // 4
 ```
 
-Trong phép gán này:
+In this assignment:
 
-- `Function<String,Integer>` là kiểu **được kỳ vọng** (*target type*).
-- SAM `Integer apply(String input)` cho biết method reference cần nhận một `String`.
-- `String::length` chỉ đến phương thức instance `int length()`; kết quả `int` có thể boxing thành `Integer`.
+- `Function<String,Integer>` is the **expected type** (*target type*).
+- The SAM `Integer apply(String input)` tells the compiler the method reference must accept a `String`.
+- `String::length` refers to the instance method `int length()`; the `int` result can be boxed into `Integer`.
 
-Vì ngữ cảnh đã đầy đủ, viết thêm `(Function<String,Integer>)` ở đây thường không cải thiện gì.
+Because the context is already complete, adding `(Function<String,Integer>)` here usually improves nothing.
 
-Lambda cũng tương tự:
+Lambdas work the same way:
 
 ```java
 java.util.function.Predicate<String> nonEmpty =
         text -> !text.isEmpty();
 ```
 
-Kiểu của tham số `text` được suy luận là `String` từ `Predicate<String>`. Điều này khác với lập trình viên tự ép kiểu một giá trị trong thân lambda.
+The type of parameter `text` is inferred as `String` from `Predicate<String>`. This differs from the programmer manually casting a value inside the lambda body.
 
-### 1.1. Lambda và method reference là poly expression
+### 1.1. Lambdas and Method References Are Poly Expressions
 
-Trong các ngữ cảnh thích hợp, lambda và method reference được kiểm tra dựa trên **functional interface đích**, chứ không có một kiểu callback độc lập duy nhất trước khi biết nơi sử dụng.
+In appropriate contexts, lambdas and method references are checked against a **target functional interface**, rather than possessing a single standalone callback type before their usage site is known.
 
-Ví dụ cố ý không biên dịch:
+Examples intentionally designed not to compile:
 
 ```java
-// KHÔNG BIÊN DỊCH vì Object không phải functional interface đích:
+// DOES NOT COMPILE because Object is not a target functional interface:
 // Object callback = text -> text.trim();
 
-// KHÔNG BIÊN DỊCH vì method reference thiếu target function type:
+// DOES NOT COMPILE because the method reference lacks a target function type:
 // Object length = String::length;
 ```
 
-Một đối tượng lambda sau khi được tạo ra có thể được tham chiếu qua kiểu `Object`, nhưng biểu thức lambda **không thể lấy `Object` làm target type trực tiếp**.
+Once created, a lambda object can be referenced via type `Object`, yet a lambda expression **cannot take `Object` directly as its target type**.
 
-Cách hợp lệ là xác định functional interface trước:
+The valid way is to specify the functional interface first:
 
 ```java
 Object callback =
         (Function<String, String>) String::trim;
 ```
 
-`Function<String,String>` trong cast cung cấp target type cho method reference. Sau đó, đối tượng kết quả được gán cho biến kiểu `Object` bằng chuyển đổi tham chiếu thông thường. Tuy nhiên, việc lưu callback dưới `Object` sẽ làm người gọi khó sử dụng hơn; nếu cần gọi `apply`, hãy giữ biến có kiểu `Function<String,String>` ngay từ đầu.
+`Function<String,String>` in the cast supplies the target type for the method reference. Afterwards, the resulting object is assigned to the `Object` variable via ordinary reference conversion. However, storing a callback under `Object` makes it harder for callers to use; if `apply` needs to be called, keep the variable typed as `Function<String,String>` from the beginning.
 
-## 2. Cú pháp cast làm rõ target type cho lambda
+## 2. Cast Syntax Clarifies the Target Type for Lambdas
 
-Một cast có dạng `(FunctionalInterface) lambdaExpression`, trong đó kiểu trong dấu ngoặc phải là một target functional interface phù hợp.
+A cast has the form `(FunctionalInterface) lambdaExpression`, where the type in parentheses must be a compatible target functional interface.
 
 ```java
 java.util.function.Supplier<String> factory =
         (java.util.function.Supplier<String>) () -> "Java";
 ```
 
-Đoạn này hợp lệ, nhưng cast dư thừa vì kiểu ở vế trái đã là `Supplier<String>`. Cách ngắn và dễ đọc hơn:
+This snippet is valid, yet the cast is redundant because the type on the left is already `Supplier<String>`. Shorter and more readable:
 
 ```java
 java.util.function.Supplier<String> factory =
         () -> "Java";
 ```
 
-Cast trở nên có giá trị khi **vế trái không đưa ra target type đủ cụ thể**, hoặc một lời gọi overload cần phân biệt hai functional interface.
+Casting becomes valuable when **the left-hand side does not provide a sufficiently specific target type**, or an overloaded call needs to distinguish two functional interfaces.
 
-### 2.1. Cast là một cách cung cấp target type, không phải chuyển đổi kết quả lambda
+### 2.1. A Cast Supplies a Target Type, Not a Conversion of the Lambda Result
 
-Ví dụ:
+Example:
 
 ```java
 java.util.function.Function<String, Integer> length =
@@ -94,20 +94,20 @@ java.util.function.Function<String, Integer> length =
                 (text -> text.length());
 ```
 
-Cast nói rằng callback có hợp đồng `String -> Integer`. Nó **không** có nghĩa “lấy kết quả `int` rồi ép cả lambda thành `Integer`”. Cơ chế boxing kết quả của `length()` xảy ra do kiểu trả về SAM.
+The cast states that the callback has contract `String -> Integer`. It does **not** mean "take the `int` result and cast the entire lambda to `Integer`". Boxing of the `length()` result occurs due to the SAM's return type.
 
-Nếu thân lambda không tương thích với SAM, cast không cứu được:
+If the lambda body is incompatible with the SAM, a cast cannot save it:
 
 ```java
-// KHÔNG BIÊN DỊCH: Predicate.test phải trả boolean.
+// DOES NOT COMPILE: Predicate.test must return boolean.
 // java.util.function.Predicate<String> bad =
 //         (java.util.function.Predicate<String>)
 //                 (text -> text.length());
 ```
 
-Không thể chuyển `int` thành `boolean` bằng việc gắn tên `Predicate<String>` vào lambda.
+You cannot turn `int` into `boolean` by slapping the name `Predicate<String>` onto the lambda.
 
-### 2.2. Cast tới interface phù hợp với chữ ký
+### 2.2. Casting to an Interface Matching the Signature
 
 ```java
 java.util.function.Function<String, Integer> length =
@@ -121,17 +121,17 @@ java.util.function.BiPredicate<String, String> starts =
                 String::startsWith;
 ```
 
-Ba method reference này có số đầu vào/kiểu đầu ra khác nhau:
+These three method references differ in input counts/output types:
 
-- `String::length` cần receiver `String` và tạo `int`.
-- `String::isEmpty` cần receiver `String` và tạo `boolean`.
-- `String::startsWith` cần receiver và prefix `String`, tạo `boolean`.
+- `String::length` takes a `String` receiver and produces `int`.
+- `String::isEmpty` takes a `String` receiver and produces `boolean`.
+- `String::startsWith` takes a `String` receiver and a `String` prefix, producing `boolean`.
 
-Các cast trên hợp lệ nhưng không cần thiết nếu có khai báo biến đích rõ ràng. Điều quan trọng là **phù hợp chữ ký**, không phải dùng cast càng nhiều càng tốt.
+The casts above are valid but unnecessary when there is an explicit target variable declaration. What matters is **matching the signature**, not adding as many casts as possible.
 
-## 3. Tình huống hữu ích nhất: phân giải overload
+## 3. Most Useful Scenario: Overload Resolution
 
-Giả sử một lớp có hai overload đều chấp nhận lambda không đối số, có kết quả kiểu `String`:
+Suppose a class has two overloads that both accept a zero-argument lambda producing a `String`:
 
 ```java
 static void execute(java.util.function.Supplier<String> source) {
@@ -144,14 +144,14 @@ static void execute(java.util.concurrent.Callable<String> task)
 }
 ```
 
-Đây là hai phương thức **minh họa trong một lớp Java**, không phải tệp chạy độc lập. `Supplier.get()` và `Callable.call()` đều không có tham số và đều trả một `String`. Vì cả hai functional interface đều có thể nhận lambda `() -> "ready"`, câu lệnh sau **nhập nhằng**:
+These are two **illustrative methods inside a Java class**, not a standalone runnable file. Both `Supplier.get()` and `Callable.call()` take no parameters and return a `String`. Since both functional interfaces can accept `() -> "ready"`, the following statement is **ambiguous**:
 
 ```java
-// KHÔNG BIÊN DỊCH: lời gọi overload không xác định duy nhất.
+// DOES NOT COMPILE: overloaded call is not uniquely determined.
 // execute(() -> "ready");
 ```
 
-Bạn có thể làm rõ ý định bằng cast:
+You can clarify intent with a cast:
 
 ```java
 execute((java.util.function.Supplier<String>)
@@ -161,51 +161,51 @@ execute((java.util.concurrent.Callable<String>)
         () -> "ready");
 ```
 
-- Cast `Supplier<String>` buộc compiler xem lambda theo SAM `String get()` và chọn overload nhận `Supplier`.
-- Cast `Callable<String>` buộc compiler xem lambda theo SAM `String call() throws Exception` và chọn overload nhận `Callable`.
-- Ở ví dụ, overload `Callable` có `throws Exception` nên ngữ cảnh gọi cần xử lý hoặc khai báo ngoại lệ như bình thường. Cast không xóa bỏ hợp đồng ngoại lệ.
+- Casting `Supplier<String>` forces the compiler to view the lambda under SAM `String get()` and select the `Supplier` overload.
+- Casting `Callable<String>` forces the compiler to view the lambda under SAM `String call() throws Exception` and select the `Callable` overload.
+- In this example, the `Callable` overload declares `throws Exception`, so the calling context must handle or declare the exception as usual. Casting does not erase exception contracts.
 
-**Mấu chốt:** cast làm rõ **overload nào bạn muốn gọi**. Nó không ép Java chạy một overload “bất chấp” tham số không tương thích.
+**Key takeaway:** casting clarifies **which overload you want to call**. It does not force Java to run an overload "regardless" of incompatible parameters.
 
-### 3.1. Khi nào nên chọn biến trung gian thay cho cast?
+### 3.1. When Should You Prefer an Intermediate Variable Over a Cast?
 
-Cũng có thể viết:
+You can also write:
 
 ```java
 java.util.function.Supplier<String> source = () -> "ready";
 execute(source);
 ```
 
-Với callback có nhiều dòng hoặc được dùng ở nhiều nơi, biến trung gian thường dễ đọc và test hơn. Cast ngay tại nơi gọi hữu ích khi lambda ngắn và muốn thể hiện rõ quyết định chọn overload.
+For multi-line callbacks or callbacks reused across multiple sites, an intermediate variable is usually easier to read and test. Casting inline at the call site is useful when the lambda is short and you want to make the overload choice obvious.
 
-### 3.2. Method reference cũng có thể dùng cast để giải quyết overload
+### 3.2. Method References Can Also Use Casts for Overload Resolution
 
-Ví dụ:
+Example:
 
 ```java
 execute((java.util.function.Supplier<String>) String::new);
 ```
 
-`String::new` là constructor reference không đối số trong ngữ cảnh `Supplier<String>`. Cast làm rõ interface đích và overload. Nếu đã có biến:
+`String::new` is a zero-argument constructor reference in the `Supplier<String>` context. The cast clarifies the target interface and overload. If you already have a variable:
 
 ```java
 java.util.function.Supplier<String> emptyText = String::new;
 execute(emptyText);
 ```
 
-thì không cần cast. Trong nhiều trường hợp, chuỗi rỗng có thể viết gọn `() -> ""`; chọn biểu thức đơn giản nhất đối với ý định hiện tại.
+then no cast is needed. In many cases, an empty string can simply be written `() -> ""`; choose the simplest expression for the current intent.
 
-### 3.3. Không phải mọi overload với lambda đều nhập nhằng
+### 3.3. Not Every Overload with a Lambda Is Ambiguous
 
-Compiler vẫn có các quy tắc chọn overload thích hợp, bao gồm khả năng phân biệt lambda trả `void` và lambda trả giá trị, hoặc kiểu dữ liệu primitive/reference trong những trường hợp luật Java cho phép.
+The compiler still has appropriate overload selection rules, including distinguishing `void`-returning lambdas from value-returning lambdas, or primitive/reference types where Java rules permit.
 
-**Không nên cho rằng “cứ có hai overload nhận functional interface là phải cast”.** Chỉ cân nhắc cast khi compiler báo nhập nhằng, khi suy luận chưa phản ánh ý định, hoặc khi người đọc cần thấy target type rõ hơn. Trước hết hãy kiểm tra phương thức nào thực sự phù hợp.
+**Do not assume "having two overloads taking functional interfaces always requires a cast".** Consider casting only when the compiler reports ambiguity, when inference does not reflect intent, or when readers need to see the target type more clearly. Check which method actually fits first.
 
-Một API public có nhiều overload khác nhau chỉ bởi các functional interface tương tự nhau thường gây khó sử dụng. Nếu bạn thiết kế API, cân nhắc **đặt tên phương thức khác nhau** (ví dụ `executeSupplier` và `executeCallable`) thay vì bắt mọi caller phải cast.
+A public API with multiple overloads differing only by similar functional interfaces is often awkward to use. If you are designing the API, consider **using distinct method names** (such as `executeSupplier` and `executeCallable`) instead of forcing every caller to cast.
 
-## 4. Làm rõ method reference trong biểu thức phức tạp
+## 4. Disambiguating Method References in Complex Expressions
 
-Method reference có thể dùng trực tiếp bên trong một lời gọi khi method đích cung cấp kiểu:
+A method reference can be used directly inside an invocation when the target method supplies the type:
 
 ```java
 java.util.List<String> words =
@@ -216,9 +216,9 @@ java.util.List<Integer> lengths = words.stream()
         .collect(java.util.stream.Collectors.toList());
 ```
 
-`Stream<String>.map` đã yêu cầu một `Function<? super String,? extends R>`. Compiler thường suy luận được `R` ở các tình huống như thế này; không cần cast vào `String::length`.
+`Stream<String>.map` already expects a `Function<? super String,? extends R>`. The compiler can usually infer `R` in situations like this; there is no need to cast `String::length`.
 
-Khi bạn muốn **gọi ngay phương thức của một Function vừa tạo bằng method reference**, cần cung cấp kiểu đích rõ ràng:
+When you want to **immediately invoke a method on a `Function` just created from a method reference**, you must supply an explicit target type:
 
 ```java
 int count =
@@ -226,7 +226,7 @@ int count =
                 String::length).apply("Lambda"); // 6
 ```
 
-Đây là trường hợp cast có tác dụng: `String::length` cần target functional interface để có thể gọi `apply`, trong khi không có biến trung gian. Dù vậy, để code dễ đọc hơn, bạn có thể khai báo:
+This is a case where casting helps: `String::length` needs a target functional interface so `apply` can be called, when there is no intermediate variable. Even so, for better readability, you can declare:
 
 ```java
 java.util.function.Function<String, Integer> length =
@@ -234,9 +234,9 @@ java.util.function.Function<String, Integer> length =
 int count = length.apply("Lambda");
 ```
 
-### 4.1. Cast không đồng nghĩa cung cấp type argument cho generic method
+### 4.1. Casting Is Not Supplying a Type Argument to a Generic Method
 
-So sánh hai cách diễn đạt một danh sách rỗng:
+Compare two ways to express an empty list:
 
 ```java
 java.util.List<String> a =
@@ -246,13 +246,13 @@ java.util.List<String> b =
         java.util.Collections.<String>emptyList();
 ```
 
-Cả hai đều hợp lệ. Ở dòng thứ hai, `<String>` là **type witness** — type argument tường minh của phương thức generic — **không phải cast**. Java thường có thể suy luận `String` từ phép gán, nhưng đôi khi type witness giúp giải thích hoặc điều khiển suy luận generic tốt hơn.
+Both are valid. In the second line, `<String>` is a **type witness** — an explicit type argument to the generic method — **not a cast**. Java can usually infer `String` from the assignment, but sometimes a type witness helps explain or steer generic inference better.
 
-Đừng thay type witness bằng một phép cast không an toàn vào `List<String>` chỉ để làm hết cảnh báo. Khi compiler đã có thông tin generic đúng, hãy dùng thông tin đó.
+Do not replace a type witness with an unsafe cast to `List<String>` just to silence warnings. When the compiler already has the right generic information, use that information.
 
-## 5. Ép kiểu tường minh của tham chiếu đối tượng: khác target typing
+## 5. Explicit Casting of Object References: Different from Target Typing
 
-Cast đối tượng thông thường có dạng:
+Ordinary object casting has the form:
 
 ```java
 Object value = "Java";
@@ -260,22 +260,22 @@ String text = (String) value;
 System.out.println(text.length()); // 4
 ```
 
-`value` có kiểu khai báo `Object`, nhưng đối tượng thực tế là `String`. Cast cho phép truy cập API của `String`. Với phép downcast như vậy, JVM có thể cần kiểm tra tương thích kiểu tại runtime.
+`value` has declared type `Object`, while the actual object is `String`. The cast grants access to `String`'s API. With such a downcast, the JVM may need to verify type compatibility at runtime.
 
-Nếu không đúng kiểu thực tế:
+If the actual runtime type does not match:
 
 ```java
 Object value = Integer.valueOf(7);
 
-// Hợp lệ về cú pháp, nhưng ném ClassCastException khi chạy:
+// Syntactically valid, but throws ClassCastException at runtime:
 // String text = (String) value;
 ```
 
-**Cast không biến `Integer` thành `String`.** Nó yêu cầu xem giá trị đã có như một kiểu tham chiếu khác và có thể thất bại.
+**A cast does not turn an `Integer` into a `String`.** It requests treating an existing value as another reference type and can fail.
 
-### 5.1. Dùng `instanceof` trước khi downcast khi dữ liệu thực tế không chắc chắn
+### 5.1. Use `instanceof` Before Downcasting When Actual Data Is Uncertain
 
-Kiểu viết dùng được từ Java 8:
+Style usable since Java 8:
 
 ```java
 static void showText(Object value) {
@@ -284,12 +284,12 @@ static void showText(Object value) {
         System.out.println(text.toUpperCase(
                 java.util.Locale.ROOT));
     } else {
-        System.out.println("Không phải String");
+        System.out.println("Not a String");
     }
 }
 ```
 
-Đây là đoạn phương thức minh họa trong một lớp. Khi dự án dùng Java 16+, pattern matching cho `instanceof` cho phép viết ngắn hơn:
+This is an illustrative method snippet inside a class. When a project uses Java 16+, pattern matching for `instanceof` allows shorter syntax:
 
 ```java
 if (value instanceof String text) {
@@ -297,56 +297,56 @@ if (value instanceof String text) {
 }
 ```
 
-Cú pháp trên yêu cầu source level phù hợp, **không biên dịch với Java 8**. Quy tắc cast thông thường vẫn đúng; Java hiện đại có thêm cú pháp giảm nhu cầu cast thủ công ở một số trường hợp.
+The syntax above requires an appropriate source level and **does not compile with Java 8**. Normal casting rules remain valid; modern Java adds syntax that reduces manual casts in some cases.
 
-### 5.2. `(Type)` không tự động loại bỏ null
+### 5.2. `(Type)` Does Not Automatically Filter Out `null`
 
-`(String) null` cho kết quả `null`, không ném `ClassCastException`. Nhưng gọi `((String) null).length()` sẽ ném `NullPointerException` do dereference đối tượng null. Khi ép kiểu dữ liệu đầu vào có thể null, phải định nghĩa rõ chính sách kiểm tra null.
+`(String) null` evaluates to `null` without throwing `ClassCastException`. However, calling `((String) null).length()` throws `NullPointerException` from dereferencing `null`. When casting input data that may be null, define a clear null-checking policy.
 
-### 5.3. Đối tượng không bị đổi runtime class
+### 5.3. An Object's Runtime Class Does Not Change
 
-`Object text = "Java"; String s = (String) text;` không tạo một bản sao `String` mới. Cả `text` và `s` tham chiếu tới cùng giá trị chuỗi. Cast đối tượng **không phải phép parse**. Nếu muốn đổi nội dung chuỗi thành số, dùng `Integer.parseInt("42")` thay vì `(Integer) "42"`.
+`Object text = "Java"; String s = (String) text;` does not create a new `String` copy. Both `text` and `s` refer to the same string value. Reference casting **is not parsing**. If you want to turn string contents into a number, use `Integer.parseInt("42")` instead of `(Integer) "42"`.
 
-## 6. Cast kiểu số không thay thế suy luận kiểu generic
+## 6. Numeric Casts Do Not Replace Generic Type Inference
 
-Java có phép ép kiểu số như:
+Java has numeric casts such as:
 
 ```java
 double amount = 9.9;
-int whole = (int) amount; // 9: bỏ phần thập phân về phía 0
+int whole = (int) amount; // 9: truncates fractional part toward 0
 ```
 
-Phép cast số ở đây là **chuyển đổi giá trị**, có thể làm mất độ chính xác hoặc phạm vi giá trị. Nó khác việc cung cấp target type cho lambda/method reference.
+Numeric casting here is a **value conversion**, which can lose precision or value range. It is different from supplying a target type for a lambda/method reference.
 
-Ví dụ `(int) 9.9` không giải quyết một lời gọi overload `Supplier`/`Callable`. Ngược lại, ép lambda thành `Supplier` không làm phép toán số bên trong an toàn hơn.
+For example, `(int) 9.9` does not resolve a `Supplier`/`Callable` overload call. Conversely, casting a lambda to `Supplier` does not make numeric arithmetic inside it safer.
 
-**Cảnh báo:** không dùng cast số để “sửa” lỗi nghiệp vụ về tiền tệ, làm tròn hoặc vượt phạm vi `int`. Dùng kiểu dữ liệu và quy tắc chuyển đổi phù hợp với hệ thống.
+**Warning:** do not use numeric casts to "fix" business bugs involving currency, rounding, or `int` overflow. Use data types and conversion rules suited to the system.
 
-## 7. Cast với generic: không được coi cảnh báo unchecked là vô hại
+## 7. Casting with Generics: Never Treat Unchecked Warnings as Harmless
 
-Generic trong Java chịu ảnh hưởng của **type erasure**. JVM thường không thể kiểm tra đầy đủ tham số generic bên trong một `List<String>` như cách kiểm tra bản thân runtime class của `List`. Cast từ kiểu ít thông tin sang kiểu tham số hóa có thể tạo **unchecked warning**.
+Generics in Java are affected by **type erasure**. The JVM generally cannot fully check the generic type arguments inside a `List<String>` the way it checks the runtime class of `List` itself. Casting from a less-informed type to a parameterized type can produce an **unchecked warning**.
 
-Ví dụ cố ý chứa vấn đề:
+Example intentionally illustrating the problem:
 
 ```java
 java.util.List<?> unknown =
         java.util.Arrays.asList(1, 2);
 
-// Có thể nhận unchecked cast warning; không bảo đảm
-// các phần tử bên trong thật sự là String.
+// May trigger an unchecked cast warning; does not guarantee
+// elements inside are actually Strings.
 // java.util.List<String> strings =
 //         (java.util.List<String>) unknown;
 ```
 
-Một danh sách có thể chứa `Integer` dù bị gắn type `List<String>` bằng unchecked cast. Lỗi thường lộ ra **khi lấy phần tử và compiler sinh phép kiểm tra/cast phù hợp**:
+A list can contain `Integer` even after being typed as `List<String>` via an unchecked cast. The error usually surfaces **when reading an element and the compiler inserts the corresponding check/cast**:
 
 ```java
-// Nếu dùng cast không an toàn ở trên, truy xuất như sau
-// có thể ném ClassCastException khi đọc phần tử:
+// If the unsafe cast above were used, an access like this
+// could throw ClassCastException when reading the element:
 // String first = strings.get(0);
 ```
 
-Thay vì cast mù quáng, hãy kiểm tra nguồn dữ liệu, sử dụng generic từ đầu hoặc chuyển từng phần tử một cách an toàn:
+Instead of casting blindly, verify the data source, use generics from the start, or convert elements one by one safely:
 
 ```java
 java.util.List<?> input =
@@ -362,15 +362,15 @@ for (Object item : input) {
 }
 ```
 
-Đây là một chuyển đổi có kiểm tra từng phần tử, không phải thao tác cast `List<?>` thành `List<String>`. Nó tạo danh sách mới chỉ chứa String khi đầu vào hợp lệ.
+This is an element-by-element checked conversion, not casting `List<?>` to `List<String>`. It creates a new list containing only `String` when the input is valid.
 
-### 7.1. Vì sao `@SuppressWarnings("unchecked")` không phải giải pháp đầu tiên?
+### 7.1. Why `@SuppressWarnings("unchecked")` Is Not the First Resort
 
-Annotation này chỉ che cảnh báo compiler tại nơi được áp dụng; nó **không** thêm kiểm tra runtime hay bảo đảm kiểu dữ liệu đúng. Chỉ dùng khi đã có chứng cứ và ranh giới tin cậy rõ ràng, đặt phạm vi annotation nhỏ nhất có thể và ghi giải thích tại code. Khi có thể thay bằng API generic an toàn, hãy ưu tiên API đó.
+This annotation only hides compiler warnings where applied; it does **not** add runtime checks or guarantee data types are right. Use it only when you have clear proof and a well-defined trust boundary, keep the annotation scope as small as possible, and document the justification in code. Whenever a type-safe generic API can replace it, prefer that API.
 
-## 8. Phân biệt cast của toàn lambda với kiểu tham số lambda
+## 8. Distinguishing Casting the Whole Lambda from Typing Lambda Parameters
 
-Hai ví dụ:
+Two examples:
 
 ```java
 java.util.function.Predicate<String> a =
@@ -381,29 +381,29 @@ java.util.function.Predicate<String> b =
                 (text -> !text.isEmpty());
 ```
 
-Trong `a`, `(String text)` là **khai báo kiểu tường minh cho tham số lambda**. Nó không phải cast.
+In `a`, `(String text)` is an **explicit type declaration for the lambda parameter**. It is not a cast.
 
-Trong `b`, `(Predicate<String>)` là **cast bao ngoài biểu thức lambda**, xác định target functional interface. Cả hai hợp lệ, nhưng giúp compiler theo hai cách khác nhau. Với vế trái đã ghi `Predicate<String>`, cả hai chi tiết tường minh đều không cần thiết trong ví dụ cơ bản.
+In `b`, `(Predicate<String>)` is a **cast wrapping the lambda expression**, establishing the target functional interface. Both are valid, yet they assist the compiler in two different ways. With `Predicate<String>` already on the left, neither explicit form is needed in this basic example.
 
-Kiểu tham số lambda phải đồng bộ: không thể tùy tiện trộn tham số tường minh và suy luận ngầm trong cùng danh sách. Cú pháp `var` cho tham số lambda được bổ sung từ Java 11 và vẫn cần tuân theo quy tắc nhất quán; đây là tính năng khác với ép kiểu cả callback.
+Lambda parameter types must be uniform: you cannot arbitrarily mix explicit and implicitly inferred parameters in the same list. `var` syntax for lambda parameters was added in Java 11 and still must follow consistency rules; that is a different feature from casting the entire callback.
 
-### 8.1. Cast không thể vượt qua checked exception của SAM
+### 8.1. Casting Cannot Bypass SAM Checked Exceptions
 
-`Function<T,R>` không khai báo checked exception ở `apply`. Ví dụ giả định có phương thức `read(Path) throws IOException`:
+`Function<T,R>` declares no checked exceptions on `apply`. Suppose there is a method `read(Path) throws IOException`:
 
 ```java
-// KHÔNG BIÊN DỊCH nếu read(path) throws IOException:
+// DOES NOT COMPILE if read(path) throws IOException:
 // Function<Path, String> f =
 //         (Function<Path, String>) (path -> read(path));
 ```
 
-Dù có cast `Function<Path,String>`, thân lambda vẫn không được phép để `IOException` chưa xử lý thoát khỏi `Function.apply`. Cách đúng là xử lý ngoại lệ trong lambda, bọc nó phù hợp với ý nghĩa nghiệp vụ (ví dụ `UncheckedIOException` cho I/O), hoặc đổi hợp đồng API đích khi có quyền kiểm soát API.
+Even with the `(Function<Path,String>)` cast, the lambda body is still not allowed to let an unhandled `IOException` escape `Function.apply`. The right fix is to handle the exception inside the lambda, wrap it appropriately for business semantics (e.g., `UncheckedIOException` for I/O), or change the target API contract if you control the API.
 
-**Cast cung cấp target type, không cấp quyền bỏ qua checked exception, return type hoặc số tham số.**
+**Casting supplies a target type; it does not grant permission to ignore checked exceptions, return types, or parameter counts.**
 
-## 9. Intersection cast: nhiều interface nhưng vẫn chỉ có một SAM
+## 9. Intersection Casts: Multiple Interfaces, Yet Still Only One SAM
 
-Java cho phép một **intersection type** trong cast, ví dụ `(Runnable & java.io.Serializable)`, miễn tổ hợp kiểu đáp ứng các ràng buộc ngôn ngữ và kết quả thực sự xác định một functional interface.
+Java permits an **intersection type** in a cast, such as `(Runnable & java.io.Serializable)`, provided the type combination satisfies language constraints and the result effectively defines a single functional interface.
 
 ```java
 Runnable action =
@@ -411,17 +411,17 @@ Runnable action =
                 () -> System.out.println("run");
 ```
 
-Cast này chỉ rõ callback phải triển khai `Runnable` và marker interface `Serializable`. Nó khác với việc tạo hai phương thức abstract độc lập. `Runnable.run()` là hành vi chức năng duy nhất cần triển khai trong intersection trên.
+This cast specifies that the callback must implement `Runnable` and the marker interface `Serializable`. It is different from creating two independent abstract methods. `Runnable.run()` is the sole functional behavior to implement in the intersection above.
 
-**Lưu ý quan trọng:** khả năng đánh dấu lambda là serializable **không có nghĩa** nên lưu lambda như định dạng dữ liệu lâu dài. Việc serialize/deserialize lambda có ràng buộc về captured state, tương thích phiên bản, bảo mật và thay đổi code. Với cấu hình lâu dài hoặc giao tiếp giữa dịch vụ, nên lưu **dữ liệu và tên chiến lược** theo schema rõ ràng thay vì serialize implementation lambda.
+**Important note:** being able to mark a lambda as serializable **does not mean** you should store lambdas as a long-term data format. Serializing/deserializing lambdas imposes constraints on captured state, version compatibility, security, and code changes. For persistent configuration or cross-service communication, store **data and strategy names** under an explicit schema rather than serializing lambda implementations.
 
-Không dùng intersection cast khi chỉ cần một `Runnable` thường. Việc cố ép nhiều interface không liên quan với các SAM độc lập vào một lambda sẽ không tự tạo một đối tượng triển khai đủ mọi hành vi.
+Do not use an intersection cast when only an ordinary `Runnable` is needed. Trying to force multiple unrelated interfaces with independent SAMs onto a single lambda will not produce an object implementing all those behaviors.
 
-## 10. Chương trình Java hoàn chỉnh: cast rõ đích và an toàn dữ liệu
+## 10. Complete Java Program: Clear Target Casts and Data Safety
 
-Chương trình sau minh họa chọn overload `Supplier`/`Callable` bằng cast, method reference cần target type, lambda cast, downcast có kiểm tra, cast sai bị phát hiện ở runtime và intersection cast. Mã **tương thích Java 8**, có thể biên dịch/chạy trên JDK 17+.
+The following program illustrates selecting between `Supplier`/`Callable` overloads via casts, a method reference needing a target type, a lambda cast, a checked downcast, a bad cast caught at runtime, and an intersection cast. The code is **Java 8 compatible** and compiles/runs on JDK 17+.
 
-Tạo tệp **`ExplicitCastInferenceDemo.java`**:
+Create the file **`ExplicitCastInferenceDemo.java`**:
 
 ```java
 import java.io.Serializable;
@@ -452,15 +452,15 @@ public class ExplicitCastInferenceDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Cast chọn đúng overload cần gọi.
+        // Cast selects the exact overload to invoke.
         execute((Supplier<String>) () -> "ready");
         execute((Callable<String>) () -> "done");
 
-        // Biến có kiểu đích: không cần cast.
+        // Variable has target type: no cast needed.
         Function<String, Integer> length = String::length;
         System.out.println("Length: " + length.apply("Java"));
 
-        // Cast trực tiếp cung cấp target type cho method reference.
+        // Direct cast supplies target type for the method reference.
         int count =
                 ((Function<String, Integer>) String::length)
                         .apply("Lambda");
@@ -501,14 +501,14 @@ public class ExplicitCastInferenceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ExplicitCastInferenceDemo.java
 java ExplicitCastInferenceDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Supplier: ready
@@ -524,98 +524,98 @@ Action: run
 Normalize: JAVA
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `execute((Supplier<String>) () -> "ready")` gọi overload nhận `Supplier`. Dòng tiếp theo cast `Callable` chọn overload còn lại.
-2. `String::length` được gán cho `Function<String,Integer>` nên compiler có đủ target type; `"Java"` có độ dài 4.
-3. Trong `((Function<String,Integer>) String::length).apply("Lambda")`, cast cung cấp target type để gọi `apply` ngay; chuỗi `"Lambda"` dài 6 ký tự.
-4. `hasText` là một predicate nhận `String`; chuỗi `" x "` sau `trim` không rỗng nên trả `true`.
-5. `showText` chỉ cast khi `value instanceof String`, vì vậy `"hello"` cho 5 còn số nguyên 7 in `Not String`.
-6. `(String) value` thành công với đối tượng `"42"`; `substring(1)` trả `"2"`. Một `Integer` không thể downcast thành `String`, nên ví dụ bắt đúng `ClassCastException`.
-7. Intersection cast tạo callback tương thích `Runnable` và `Serializable`, nhưng chương trình chỉ chạy `run()`, không serialize callback.
-8. Ví dụ `normalize` cuối cùng không cần cast: khi target type đã rõ, cách viết thông thường là đủ. `" java "` được chuẩn hóa thành `"JAVA"`.
+1. `execute((Supplier<String>) () -> "ready")` invokes the `Supplier` overload. The next line's `Callable` cast picks the other overload.
+2. `String::length` is assigned to `Function<String,Integer>` so the compiler has enough target type; `"Java"` has length 4.
+3. In `((Function<String,Integer>) String::length).apply("Lambda")`, the cast supplies the target type to call `apply` immediately; `"Lambda"` has 6 characters.
+4. `hasText` is a predicate taking `String`; `" x "` after `trim` is non-empty, returning `true`.
+5. `showText` casts only when `value instanceof String`, so `"hello"` gives 5 while integer 7 prints `Not String`.
+6. `(String) value` succeeds on `"42"`; `substring(1)` returns `"2"`. An `Integer` cannot be downcast to `String`, so the example cleanly catches `ClassCastException`.
+7. The intersection cast creates a callback compatible with `Runnable` and `Serializable`, though the program only executes `run()` without serializing the callback.
+8. The final `normalize` example needs no cast: when the target type is already clear, ordinary syntax suffices. `" java "` is normalized to `"JAVA"`.
 
-Chương trình không dựa vào thông điệp ngoại lệ do JDK tự tạo; kết quả in ở nhánh `catch` là chuỗi cố định, nên stdout ổn định.
+The program does not depend on JDK-generated exception messages; the `catch` branch prints a fixed string, so stdout is deterministic.
 
-## 11. Bảng quyết định: khi nào cast là đúng công cụ?
+## 11. Decision Table: When Is Casting the Right Tool?
 
-| Tình huống | Có nên cast tường minh? | Giải thích |
+| Situation | Should you cast explicitly? | Explanation |
 | --- | --- | --- |
-| `Function<String,Integer> f = String::length` | Thường **không** | Vế trái đã cung cấp target type |
-| Hai overload `Supplier<String>` và `Callable<String>` đều nhận `() -> "x"` | **Có thể có** | Cast xác định overload muốn gọi |
-| Muốn gọi `apply` trực tiếp trên method reference | **Có thể có** | Cast cung cấp target functional interface ngay trong biểu thức |
-| Biến `Object` thực sự chứa một `String` nhưng cần API của `String` | **Có, khi đã xác minh kiểu** | Downcast có thể kiểm tra ở runtime |
-| Dữ liệu đến từ API không tin cậy | **Không cast mù quáng** | Kiểm tra `instanceof`, xác thực hoặc chuyển đổi |
-| `List<?>` muốn dùng thành `List<String>` | **Tránh unchecked cast** | Erasure không kiểm tra nội dung mọi phần tử |
-| Muốn chỉ định kiểu cho generic `Collections.emptyList()` | Ưu tiên **type witness** khi cần | `Collections.<String>emptyList()` không phải cast |
-| Lambda có return type/parameters không khớp interface | **Không** | Cast không biến biểu thức sai thành đúng |
-| Lambda làm rò checked exception nhưng SAM không có `throws` | **Không** | Cần xử lý lỗi/hợp đồng khác |
-| Muốn lambda vừa `Runnable` vừa `Serializable` | **Có thể dùng intersection cast** | Chỉ khi thực sự cần và thỏa SAM |
-| Muốn tránh overload nhập nhằng do API tự thiết kế | **Ưu tiên sửa API** | Tên method khác nhau thường dễ đọc hơn nhiều cast |
+| `Function<String,Integer> f = String::length` | Usually **no** | Left-hand side already supplies target type |
+| Two overloads `Supplier<String>` and `Callable<String>` both accept `() -> "x"` | **Possibly yes** | Cast specifies which overload to invoke |
+| Want to call `apply` directly on a method reference | **Possibly yes** | Cast supplies target functional interface right in the expression |
+| `Object` variable actually holds a `String` and `String` API is needed | **Yes, after verifying the type** | Downcast can check at runtime |
+| Data comes from an untrusted API | **Do not cast blindly** | Check `instanceof`, validate, or convert |
+| Want to use `List<?>` as `List<String>` | **Avoid unchecked cast** | Erasure does not verify every element |
+| Want to specify type for generic `Collections.emptyList()` | Prefer **type witness** when needed | `Collections.<String>emptyList()` is not a cast |
+| Lambda has mismatched return type/parameters for the interface | **No** | Casting does not turn an invalid expression into a valid one |
+| Lambda leaks checked exception not in SAM's `throws` | **No** | Requires error handling or a different contract |
+| Need lambda to be both `Runnable` and `Serializable` | **Intersection cast can be used** | Only when truly needed and SAM-compatible |
+| Want to avoid overload ambiguity in an API you design | **Prefer fixing the API** | Distinct method names are clearer than many casts |
 
-## 12. Những lỗi dễ gặp
+## 12. Common Pitfalls
 
-### Lỗi 1: Dùng cast để giấu một hợp đồng thiết kế yếu
+### Pitfall 1: Using Casts to Hide a Weak Design Contract
 
-Nếu phải viết `(Supplier<String>)` hoặc `(Callable<String>)` ở hầu hết lời gọi, có thể API có overload quá giống nhau. Cast giải quyết tức thời nhưng khiến caller khó bảo trì. Khi bạn kiểm soát API, phân biệt tên phương thức theo trách nhiệm giúp giảm lỗi.
+If `(Supplier<String>)` or `(Callable<String>)` has to be written at almost every call site, the API likely has overly similar overloads. Casting fixes the moment but makes callers harder to maintain. When you control the API, distinguishing method names by responsibility reduces errors.
 
-### Lỗi 2: Ép kiểu một lambda sang interface không phải SAM tương thích
+### Pitfall 2: Casting a Lambda to a Type Without a Compatible SAM
 
-`(Object) (s -> s)` không biến `Object` thành functional interface; cast vào `Object` không cung cấp target type hợp lệ cho lambda. Cần cast vào **functional interface** thích hợp như `Function<String,String>` nếu hành vi thật sự khớp chữ ký.
+`(Object) (s -> s)` does not make `Object` a functional interface; casting to `Object` provides no valid target type for a lambda. You must cast to an appropriate **functional interface** like `Function<String,String>` if the behavior actually matches the signature.
 
-### Lỗi 3: Tưởng cast biến đổi runtime object
+### Pitfall 3: Thinking a Cast Transforms the Runtime Object
 
-`(String) Integer.valueOf(10)` không chuyển số 10 thành chuỗi `"10"`. Muốn chuyển đổi dữ liệu, dùng API chuyển đổi như `String.valueOf(10)`. Cast tham chiếu chỉ biểu đạt yêu cầu tương thích kiểu.
+`(String) Integer.valueOf(10)` does not convert the number `10` into the string `"10"`. To convert data, use conversion APIs such as `String.valueOf(10)`. Reference casting merely asserts type compatibility.
 
-### Lỗi 4: Tưởng generics đã được kiểm tra nhờ cast
+### Pitfall 4: Thinking Generics Were Checked Thanks to a Cast
 
-`(List<String>) unknown` có thể chỉ kiểm tra đối tượng là `List` ở runtime, **không xác minh mỗi phần tử là `String`**. Đừng bỏ qua unchecked warning bằng thói quen.
+`(List<String>) unknown` may only verify that the object is a `List` at runtime, **not that every element is a `String`**. Do not ignore unchecked warnings out of habit.
 
-### Lỗi 5: Nhầm cast với khai báo kiểu tham số lambda
+### Pitfall 5: Confusing a Cast with Lambda Parameter Type Declarations
 
-`(String s) -> s.length()` không phải cast; `(Function<String,Integer>) (s -> s.length())` mới là cast vào functional interface. Cả hai có thể bổ sung thông tin, nhưng ở vị trí cú pháp và mục đích khác nhau.
+`(String s) -> s.length()` is not a cast; `(Function<String,Integer>) (s -> s.length())` is a cast to a functional interface. Both can supply type information, but in different syntactic positions and for different purposes.
 
-### Lỗi 6: Cast không cần thiết làm mã khó đọc
+### Pitfall 6: Unnecessary Casts Making Code Harder to Read
 
-`Function<String,Integer> f = (Function<String,Integer>) String::length` lặp lại cùng một kiểu trong khi compiler đã biết target type. Hãy xóa cast khi nó không có giá trị bổ sung.
+`Function<String,Integer> f = (Function<String,Integer>) String::length` repeats the same type when the compiler already knows the target type. Remove casts when they add no value.
 
-### Lỗi 7: Nghĩ cast loại bỏ ràng buộc checked exception
+### Pitfall 7: Thinking a Cast Removes Checked Exception Constraints
 
-Dù đặt `(Function<Path,String>)` phía trước lambda, `Function.apply` vẫn không khai báo `IOException`. Hãy giải quyết ngoại lệ ở nơi có đủ thông tin hoặc thiết kế interface có `throws` phù hợp.
+Even with `(Function<Path,String>)` placed in front of a lambda, `Function.apply` still does not declare `IOException`. Handle the exception where sufficient context exists or design an interface with an appropriate `throws` clause.
 
-### Lỗi 8: Dùng `var` mà không có target type cho method reference
+### Pitfall 8: Using `var` Without a Target Type for Method References
 
-`var` cho biến cục bộ từ Java 10 không tự cung cấp kiểu đích cho lambda hoặc method reference trần:
+`var` for local variables since Java 10 does not supply a target type for a bare lambda or method reference:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // var f = String::length;
 
-// Hợp lệ, Java 10+ vì initializer đã có kiểu nhờ cast:
+// Valid, Java 10+ because the initializer has a type from the cast:
 var f = (Function<String, Integer>) String::length;
 ```
 
-Ở ví dụ, `var` suy luận kiểu từ **biểu thức đã có target type do cast**, không tự suy ra target type của method reference. Với codebase cần tương thích Java 8, khai báo `Function<String,Integer> f = String::length;` thay vì `var`.
+In this example, `var` infers its type from **an expression that already has a target type from the cast**, rather than inferring the method reference's target type on its own. For codebases needing Java 8 compatibility, declare `Function<String,Integer> f = String::length;` instead of `var`.
 
-## 13. Checklist trước khi thêm cast
+## 13. Checklist Before Adding a Cast
 
-1. **Compiler đang thiếu thông tin gì?** Target type của lambda/method reference, overload phải chọn, hay kiểm tra downcast một đối tượng?
-2. **Có thể dùng kiểu khai báo rõ ràng thay cast không?** Ví dụ `Supplier<String> s = ...; execute(s);`.
-3. **Kiểu trong cast có thực sự là functional interface tương thích không?** Xác nhận số tham số, kiểu trả về và checked exception.
-4. **Tại nơi gọi overload, cast có làm rõ ý định nghiệp vụ không?** Nếu API thường xuyên cần cast, cân nhắc đổi tên API.
-5. **Nếu cast tham chiếu, kiểu thực tế có được xác thực không?** Cần tránh `ClassCastException` khó đoán.
-6. **Nếu liên quan generic, có unchecked warning không?** Cân nhắc kiểm tra từng phần tử hoặc dùng API generic tốt hơn.
-7. **Cast có làm mất thông tin kiểu hữu ích không?** Tránh đưa callback về `Object` nếu caller cần `apply`.
-8. **Có thể dùng type witness thay cast cho generic method không?** Chọn công cụ đúng mục đích.
-9. **Có dùng tính năng đúng source level không?** Java 8 hỗ trợ lambda/cast target typing; `var` local từ Java 10, pattern matching `instanceof` ổn định từ Java 16.
-10. **Đã thử cả nhánh lỗi chưa?** Với downcast, test trường hợp sai kiểu; với overload, test đúng phương thức được chọn.
+1. **What information is the compiler missing?** Target type of a lambda/method reference, overload to select, or downcasting an object?
+2. **Can an explicit variable declaration replace the cast?** For example, `Supplier<String> s = ...; execute(s);`.
+3. **Is the cast type truly a compatible functional interface?** Verify parameter count, return type, and checked exceptions.
+4. **At an overloaded call site, does the cast clarify business intent?** If the API constantly requires casts, consider renaming the API.
+5. **If casting a reference, has the actual runtime type been verified?** Avoid unpredictable `ClassCastException`.
+6. **If generics are involved, is there an unchecked warning?** Consider element-wise checks or a better generic API.
+7. **Does the cast lose useful type information?** Avoid widening a callback to `Object` if callers need `apply`.
+8. **Can a type witness replace a cast for a generic method?** Pick the right tool for the job.
+9. **Are you using features at the right source level?** Java 8 supports lambda/cast target typing; local `var` is Java 10+, and `instanceof` pattern matching is finalized in Java 16.
+10. **Have failure branches been tested?** For downcasts, test wrong types; for overloads, test that the right method is selected.
 
-**Kết luận:** cast tường minh hữu ích khi nó **nói rõ kiểu đích của một biểu thức có thể phù hợp với nhiều functional interface**, đặc biệt để chọn overload cho lambda hoặc method reference. Nhưng khi context đã đủ, cast thường thừa. Với một giá trị tham chiếu thông thường, cast là một cơ chế kiểm tra/chuyển kiểu có giới hạn runtime và generic riêng. **Ép kiểu đúng làm sáng tỏ ý định; ép kiểu tùy tiện làm che lỗi thiết kế.**
+**Conclusion:** explicit casting is useful when it **clarifies the target type of an expression that could match multiple functional interfaces**, especially for overload selection on lambdas or method references. When context is already sufficient, casting is usually redundant. For ordinary reference values, casting is a checking/conversion mechanism with distinct runtime and generic limitations. **Proper casting clarifies intent; indiscriminate casting masks design flaws.**
 
-## Tài liệu chuẩn tham khảo
+## Official Reference Documentation
 
-- Java Language Specification, **`15.16 Cast Expressions** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.16
-- Java Language Specification, **`15.27 Lambda Expressions** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27
-- Java Language Specification, **`15.12 Method Invocation Expressions / Overload Resolution** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12
-- Java Language Specification, **`5.5 Casting Contexts** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.5
+- Java Language Specification, **§15.16 Cast Expressions** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.16
+- Java Language Specification, **§15.27 Lambda Expressions** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27
+- Java Language Specification, **§15.12 Method Invocation Expressions / Overload Resolution** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12
+- Java Language Specification, **§5.5 Casting Contexts** — https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.5
 - Java SE 27 Specifications index — https://docs.oracle.com/en/java/javase/27/docs/specs/index.html

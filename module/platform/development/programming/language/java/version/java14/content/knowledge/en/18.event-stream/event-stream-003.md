@@ -1,38 +1,38 @@
-# Đọc sự kiện từ tệp ghi bằng `EventStream.openFile(Path)` trong Java Flight Recorder
+# Reading Events from a Recording File with `EventStream.openFile(Path)` in Java Flight Recorder
 
-## 1. Tổng quan và kết quả cần đạt
+## 1. Overview and Learning Outcomes
 
-Java Flight Recorder (**JFR**) thu thập các **sự kiện có cấu trúc** do JVM và ứng dụng phát ra, rồi có thể lưu vào tệp ghi có phần mở rộng **`.jfr`**. Để xử lý sự kiện từ một **tệp đã ghi**, Java cung cấp API:
+Java Flight Recorder (**JFR**) collects **structured events** emitted by the JVM and application, which can be saved into a recording file with the **`.jfr`** extension. To process events from a **recorded file**, Java provides the API:
 
 ```java
 jdk.jfr.consumer.EventStream.openFile(Path file)
 ```
 
-Phương thức này trả về một **`EventStream`** — một luồng tiêu thụ sự kiện theo **mô hình đăng ký callback**. Ta đăng ký các hành động `onEvent(...)`, bắt đầu xử lý bằng `start()` hoặc `startAsync()`, rồi đóng stream để giải phóng tài nguyên.
+This method returns an **`EventStream`**—an event consumption stream following a **callback-registration model**. You register `onEvent(...)` actions, start processing with `start()` or `startAsync()`, and then close the stream to release resources.
 
-Khác với `Stream<T>` của `java.util.stream`, **`EventStream` của JFR không phải Java Stream API** với `map/filter/collect` trực tiếp. Nó là một interface có các callback và vòng đời riêng, nhằm đọc các `RecordedEvent` từ nguồn JFR.
+Unlike `java.util.stream.Stream<T>`, **JFR's `EventStream` is not the Java Stream API** with direct `map/filter/collect` operations. It is an interface with its own callbacks and lifecycle designed to read `RecordedEvent` instances from a JFR source.
 
-Trong bài này, người học sẽ:
+In this lesson, learners will:
 
-1. Hiểu `openFile(Path)` dùng cho **tệp recording**, không phải kho sự kiện đang chạy.
-2. Nắm luồng **`Recording` → tệp `.jfr` → `EventStream.openFile` → `onEvent` → `start`**.
-3. Đọc trường có kiểu từ `RecordedEvent` theo tên sự kiện được đăng ký bằng `@Name`.
-4. Sử dụng `onError`, `onClose`, `setReuse`, `setOrdered` và lọc theo khoảng thời gian khi cần.
-5. Chọn giữa `EventStream.openFile`, `RecordingFile`, `openRepository` và `RecordingStream` theo mục tiêu.
-6. Tránh các lỗi vòng đời, giữ tham chiếu đến event bị tái sử dụng, nhầm tên event và rủi ro khi mở file không đáng tin cậy.
+1. Understand that `openFile(Path)` is for **recording files**, not a live running event repository.
+2. Master the flow **`Recording` → `.jfr` file → `EventStream.openFile` → `onEvent` → `start`**.
+3. Read typed fields from `RecordedEvent` by the event name registered with `@Name`.
+4. Use `onError`, `onClose`, `setReuse`, `setOrdered`, and time-range filtering when needed.
+5. Choose among `EventStream.openFile`, `RecordingFile`, `openRepository`, and `RecordingStream` based on the goal.
+6. Avoid lifecycle mistakes, retaining references to reused events, mismatched event names, and risks from opening untrusted files.
 
-**Tính tương thích hiện hành:** JFR Event Streaming được giới thiệu với **JDK 14 (JEP 349)**; `EventStream.openFile(Path)` vẫn được hỗ trợ trong **Java 17, 21, 25, 26** và các JDK hiện đại. Ví dụ chính sử dụng các API ổn định với **`javac --release 17`**; không cần bật preview, không dùng cơ chế legacy.
+**Current compatibility:** JFR Event Streaming was introduced in **JDK 14 (JEP 349)**; `EventStream.openFile(Path)` remains supported in **Java 17, 21, 25, 26**, and modern JDKs. The primary example uses stable APIs with **`javac --release 17`**; no preview flags or legacy mechanisms are required.
 
-## 2. Điều kiện cần để `openFile` hoạt động
+## 2. Prerequisites for `openFile` to Work
 
-Tối thiểu cần:
+At minimum, you need:
 
-- **Một JDK có module `jdk.jfr`** và runtime cho phép sử dụng Java Flight Recorder. Với JDK 17+ tiêu chuẩn, module này có sẵn.
-- **Tệp `.jfr` hợp lệ** do JFR tạo từ một recording, ví dụ từ `Recording.dump(Path)` hoặc lệnh JDK `jcmd ... JFR.dump` trong quy trình vận hành được cấp quyền.
-- **`Path` trỏ đúng tệp**, có thể đọc được, được cung cấp từ nguồn **đáng tin cậy**.
-- **Loại sự kiện cần đọc đã được ghi vào tệp**: một callback có tên đúng nhưng không có sự kiện tương ứng sẽ không tự sinh dữ liệu.
+- **A JDK with the `jdk.jfr` module** and a runtime that permits Java Flight Recorder. In standard JDK 17+, this module is included.
+- **A valid `.jfr` file** created by JFR from a recording, such as via `Recording.dump(Path)` or the JDK `jcmd ... JFR.dump` command in an authorized operational workflow.
+- **A `Path` pointing to the actual file**, readable, and supplied from a **trusted** source.
+- **The target event types already recorded in the file**: a callback with a valid name will not synthesize data if matching events are absent.
 
-Ví dụ với tệp đã tồn tại:
+Example with an existing file:
 
 ```java
 import java.nio.file.Path;
@@ -50,13 +50,13 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ```
 
-Đây là **trích đoạn cần đặt trong method có xử lý exception**, không phải một class độc lập. Nó chỉ in dòng khi `capture.jfr` có event `jdk.CPULoad` và field `machineTotal` có kiểu phù hợp. **Không có event không phải lỗi API.** Tên `jdk.CPULoad` là *event name*, không phải tên class của callback.
+This is a **snippet that must be placed inside a method handling exceptions**, not a standalone class. It only prints a line when `capture.jfr` contains `jdk.CPULoad` events and the `machineTotal` field has a compatible type. **Having zero events is not an API error.** The name `jdk.CPULoad` is the *event name*, not a callback class name.
 
-API `openFile` khai báo `throws IOException` khi không mở được file hoặc phát sinh lỗi I/O khi đọc; ngoài ra cần lưu ý quyền truy cập tệp của môi trường chạy. Một file rỗng hoặc chứa dữ liệu tùy ý **không được coi là file recording hợp lệ** chỉ vì có phần mở rộng `.jfr`.
+The `openFile` API declares `throws IOException` if the file cannot be opened or an I/O error occurs while reading; additionally, pay attention to runtime file access permissions. An empty file or arbitrary data **is not a valid recording file** merely because it carries the `.jfr` extension.
 
-### 2.1. Nguồn tệp `.jfr` đến từ đâu?
+### 2.1. Where Do `.jfr` Files Come From?
 
-Trong code Java, một `Recording` có thể chủ động ghi kết quả:
+In Java code, a `Recording` can actively write results:
 
 ```java
 import jdk.jfr.Recording;
@@ -65,20 +65,20 @@ import java.nio.file.Path;
 try (Recording recording = new Recording()) {
     recording.start();
 
-    // Chạy workload cần ghi sự kiện.
+    // Run the workload whose events should be recorded.
 
     recording.stop();
     recording.dump(Path.of("capture.jfr"));
 }
 ```
 
-`Recording` quản lý **việc thu thập**; `EventStream.openFile` quản lý **việc đọc lại** file. Có thể thực hiện hai việc ở những tiến trình/máy khác nhau, miễn file được chuyển an toàn và runtime reader hỗ trợ cấu trúc dữ liệu cần đọc.
+`Recording` manages **collection**; `EventStream.openFile` manages **replaying/reading** the file. Both can be performed on different processes or machines, provided the file is transferred safely and the reader runtime supports the data structures being read.
 
-Bài demo ở mục 5 tự tạo tệp tạm, tự ghi custom events, đọc lại bằng `openFile` và xóa tệp khi kết thúc, nên chạy độc lập không cần một file upload có sẵn.
+The demo in Section 5 creates a temporary file, records custom events, reads it back with `openFile`, and deletes the file when finished, so it runs standalone without needing a pre-existing uploaded file.
 
-## 3. Quy trình cơ bản: `openFile`, đăng ký callback, `start`
+## 3. Basic Workflow: `openFile`, Register Callbacks, `start`
 
-Mẫu đọc đúng:
+Proper reading pattern:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -96,45 +96,45 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ```
 
-Đây là **trích đoạn** với `file` kiểu `Path` và event type `demo.OrderPlaced` đã có trong file. Các bước theo đúng thứ tự:
+This is a **snippet** assuming `file` is of type `Path` and the `demo.OrderPlaced` event type exists in the file. The steps in order:
 
-1. **Mở stream:** `EventStream.openFile(file)` — mặc định bắt đầu đọc từ **event đầu tiên trong file**.
-2. **Đăng ký callback:** `onEvent("demo.OrderPlaced", ...)` — chỉ nhận event có **tên phù hợp**, không phải mọi event của JVM.
-3. **Đăng ký xử lý lỗi:** `onError(...)`, để kiểm soát phản hồi khi callback/stream gặp lỗi trong quá trình dispatch.
-4. **Bắt đầu xử lý:** `start()` — dispatch sự kiện **trên thread đang gọi**; với tệp hữu hạn, xử lý kết thúc khi đọc xong file hoặc stream được đóng.
-5. **Giải phóng:** `try-with-resources` gọi `close()` ngay cả khi có exception; stream từ file cũng tự đóng khi kết thúc xử lý.
+1. **Open the stream:** `EventStream.openFile(file)` — starts reading by default from the **first event in the file**.
+2. **Register callback:** `onEvent("demo.OrderPlaced", ...)` — receives only events with a **matching name**, not every JVM event.
+3. **Register error handling:** `onError(...)`, to control how callback/stream failures during dispatch are handled.
+4. **Start processing:** `start()` — dispatches events **on the calling thread**; for a finite file, processing ends when the file finishes or the stream is closed.
+5. **Release resources:** `try-with-resources` calls `close()` even on exceptions; a file stream also closes automatically upon completion.
 
-**Lưu ý:** chỉ gọi `openFile` và `onEvent` không làm sự kiện tự được xử lý. **Phải gọi `start()` hoặc `startAsync()`**. Đồng thời hãy đăng ký callback và thiết lập cấu hình **trước khi bắt đầu** để tránh bỏ lỡ các event đầu tiên.
+**Note:** calling only `openFile` and `onEvent` does not cause events to be processed. **You must call `start()` or `startAsync()`.** Also register callbacks and apply settings **before starting** to avoid missing initial events.
 
-### 3.1. Hai dạng `onEvent`
+### 3.1. Two Forms of `onEvent`
 
-| API | Nhận sự kiện nào? | Khi nào phù hợp? |
+| API | Which Events Are Received? | When Is It Appropriate? |
 | --- | --- | --- |
-| `onEvent(Consumer<RecordedEvent>)` | Tất cả các loại event được stream dispatch | Công cụ khám phá tổng quát hoặc xử lý nhiều loại |
-| `onEvent(String eventName, Consumer<RecordedEvent>)` | Chỉ loại event có tên `eventName` | Chỉ cần một vài loại, tránh xử lý không liên quan |
+| `onEvent(Consumer<RecordedEvent>)` | All event types dispatched by the stream | General exploration tools or multi-type processing |
+| `onEvent(String eventName, Consumer<RecordedEvent>)` | Only the event type named `eventName` | When only a few types are needed, avoiding unrelated processing |
 
-Với tệp JFR nhiều loại sự kiện, **ưu tiên callback có event name** khi bạn chỉ quan tâm một loại; tài liệu API ghi nhận cách này có thể hiệu quả hơn lọc bằng `if` bên trong callback tổng quát.
+For JFR files with many event types, **prefer named callbacks** when you only care about specific types; the API documentation notes this can be more efficient than filtering with `if` inside a catch-all callback.
 
-Nếu chưa chắc tên sự kiện, dùng metadata của file hoặc `EventType.getName()`, không suy đoán từ label hiển thị của công cụ. Một `@Name("demo.OrderPlaced")` có tên `demo.OrderPlaced`; `getLabel()` hay tên class Java không nhất thiết giống.
+If unsure of the event name, inspect the file metadata or `EventType.getName()`, rather than guessing from display labels in tooling. An `@Name("demo.OrderPlaced")` event has the name `demo.OrderPlaced`; `getLabel()` or the Java class name need not match.
 
-## 4. Đọc `RecordedEvent` và các trường có kiểu
+## 4. Reading `RecordedEvent` and Typed Fields
 
-Callback nhận một object **`jdk.jfr.consumer.RecordedEvent`**. Những API quan trọng:
+Callbacks receive a **`jdk.jfr.consumer.RecordedEvent`** object. Key APIs:
 
-| API | Tác dụng |
+| API | Purpose |
 | --- | --- |
-| `event.getEventType().getName()` | Tên loại sự kiện, ví dụ `demo.OrderPlaced` |
-| `event.getString("orderId")` | Đọc trường `orderId` kiểu `String` |
-| `event.getLong("amount")` | Đọc trường số `amount` với kiểu hỗ trợ |
-| `event.getInt("count")` | Đọc trường số nguyên phù hợp |
-| `event.getStartTime()` | Thời điểm bắt đầu event (`Instant`) |
-| `event.getEndTime()` | Thời điểm kết thúc event (`Instant`) |
-| `event.getDuration()` | Thời lượng (`Duration`) |
-| `event.getStackTrace()` | Stack trace của event, có thể `null` |
-| `event.hasField("name")` | Kiểm tra có field tên `name` trước khi đọc |
-| `event.getFields()` | Metadata các trường có trong event |
+| `event.getEventType().getName()` | Event type name, e.g. `demo.OrderPlaced` |
+| `event.getString("orderId")` | Reads the `String` field `orderId` |
+| `event.getLong("amount")` | Reads numeric field `amount` as a supported long |
+| `event.getInt("count")` | Reads an appropriate integer field |
+| `event.getStartTime()` | Event start timestamp (`Instant`) |
+| `event.getEndTime()` | Event end timestamp (`Instant`) |
+| `event.getDuration()` | Duration (`Duration`) |
+| `event.getStackTrace()` | Event stack trace, may be `null` |
+| `event.hasField("name")` | Checks whether a field named `name` exists before reading |
+| `event.getFields()` | Metadata of fields present in the event |
 
-Ví dụ trong một callback:
+Example inside a callback:
 
 ```java
 stream.onEvent("demo.OrderPlaced", event -> {
@@ -145,20 +145,20 @@ stream.onEvent("demo.OrderPlaced", event -> {
 });
 ```
 
-**Phải khớp schema:** `getString("orderId")` chỉ phù hợp nếu sự kiện có field `orderId` kiểu chuỗi. Nếu field không tồn tại hoặc có kiểu không tương thích, có thể phát sinh exception khi đọc. Với các built-in events, danh sách fields có thể thay đổi giữa phiên bản JDK; nên kiểm tra bằng `hasField`/metadata khi làm công cụ phân tích đa phiên bản.
+**Schema must match:** `getString("orderId")` works only if the event has a string field named `orderId`. If the field does not exist or has an incompatible type, reading may throw an exception. For built-in events, field lists can vary across JDK versions; check with `hasField`/metadata when building cross-version analysis tools.
 
-Một event **có thể không có stack trace** nếu cấu hình recording đã tắt tính năng này hoặc không có dữ liệu tương ứng. Hãy kiểm tra `event.getStackTrace() != null` trước khi gọi `getFrames()`.
+An event **may have no stack trace** if the recording configuration disabled stack traces or no stack trace data exists. Check `event.getStackTrace() != null` before calling `getFrames()`.
 
-## 5. Chương trình Java 17+ độc lập: tạo file rồi dùng `openFile` đọc lại
+## 5. Standalone Java 17+ Program: Create a File and Read It Back with `openFile`
 
-Chương trình sau tạo hai loại custom events:
+The following program defines two custom event types:
 
-- `demo.OrderPlaced`: có `orderId` và `amount`.
-- `demo.StockWarning`: có `sku`.
+- `demo.OrderPlaced`: has `orderId` and `amount`.
+- `demo.StockWarning`: has `sku`.
 
-Nó ghi **3 đơn hàng + 1 cảnh báo** vào một tệp `.jfr`, sau đó dùng **`EventStream.openFile(Path)`** để nhận các sự kiện theo tên, lưu lại `RecordedEvent` an toàn với `setReuse(false)`, thống kê kết quả rồi dọn tệp tạm.
+It writes **3 orders + 1 warning** into a `.jfr` file, then uses **`EventStream.openFile(Path)`** to receive events by name, safely retains `RecordedEvent` instances with `setReuse(false)`, computes statistics, and cleans up the temporary file.
 
-Lưu nguyên mã thành **`JfrOpenFileDemo.java`**:
+Save the source code as **`JfrOpenFileDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -228,7 +228,7 @@ public class JfrOpenFileDemo {
                 stream.onError(errors::add);
                 stream.onClose(() -> closed.set(true));
 
-                stream.start(); // Đồng bộ: đọc file và gọi callback.
+                stream.start(); // Synchronous: reads file and invokes callbacks.
             }
 
             if (!errors.isEmpty()) {
@@ -260,16 +260,16 @@ public class JfrOpenFileDemo {
 }
 ```
 
-### 5.1. Biên dịch và chạy
+### 5.1. Compiling and Running
 
-JDK 17+ có module JFR:
+JDK 17+ with the JFR module:
 
 ```bash
 javac --release 17 JfrOpenFileDemo.java
 java JfrOpenFileDemo
 ```
 
-**Kết quả chuẩn đã được kiểm chứng:**
+**Verified standard output:**
 
 ```text
 fileRecorded=true
@@ -281,31 +281,31 @@ warningSku=SKU-7
 closed=true
 ```
 
-### 5.2. Giải thích từng kết quả
+### 5.2. Explanation of Each Output Line
 
-1. **`fileRecorded=true`:** `Recording.dump(file)` tạo ra tệp JFR có nội dung; phép `Files.size(file) > 0` trả `true`. Đây không phải kiểm tra chi tiết format, nhưng sau đó `openFile` đọc thành công và xác thực được sự kiện mong đợi.
-2. **`orders=3`:** callback `onEvent("demo.OrderPlaced", ...)` nhận đúng ba event của loại này; cảnh báo `StockWarning` không bị tính nhầm vào danh sách orders.
-3. **`ids=[O-101, O-102, O-103]`:** các trường `orderId` được đọc **sau khi `start()` hoàn tất**, an toàn vì đã gọi `setReuse(false)`. Danh sách được `sorted()` để không phụ thuộc vào việc hiển thị thứ tự giữa các batch JFR.
-4. **`total=450`:** ba field `amount` lần lượt là 120, 250, 80; `getLong("amount")` cho giá trị số để tổng hợp.
-5. **`warnings=1`:** callback thứ hai chỉ nhận một `demo.StockWarning` đã được `commit()`.
-6. **`warningSku=SKU-7`:** trường `sku` của event cảnh báo được đọc bằng `getString("sku")`.
-7. **`closed=true`:** `onClose(...)` đã chạy khi stream kết thúc; `try-with-resources` cũng bảo đảm giải phóng tài nguyên.
+1. **`fileRecorded=true`:** `Recording.dump(file)` creates a JFR file with content; `Files.size(file) > 0` returns `true`. This is not a detailed format check, but `openFile` subsequently reads it successfully and validates the expected events.
+2. **`orders=3`:** the `onEvent("demo.OrderPlaced", ...)` callback receives exactly three events of this type; the `StockWarning` alert is not miscounted in the orders list.
+3. **`ids=[O-101, O-102, O-103]`:** `orderId` fields are read **after `start()` completes**, safely because `setReuse(false)` was called. The list is `sorted()` so it does not depend on display ordering across JFR batches.
+4. **`total=450`:** the three `amount` fields are 120, 250, and 80; `getLong("amount")` returns numeric values for aggregation.
+5. **`warnings=1`:** the second callback receives only the single `demo.StockWarning` event that was `commit()`ted.
+6. **`warningSku=SKU-7`:** the warning event's `sku` field is read using `getString("sku")`.
+7. **`closed=true`:** `onClose(...)` ran when the stream ended; `try-with-resources` also guarantees resource cleanup.
 
-**Về tính tái lập:** dữ liệu event demo cố định, không dựa vào số lượng các sự kiện nội bộ khác của JVM. Kích thước tệp, timestamp và số event JDK thu thêm có thể khác theo runtime, nhưng callback chỉ chọn **hai loại event ứng dụng** và in số liệu của chúng. Chương trình đã được biên dịch/chạy trực tiếp bằng `javac --release 17` để xác minh 7 dòng stdout trên.
+**On reproducibility:** the demo event data is deterministic and does not rely on counts of other internal JVM events. File size, timestamps, and additional JDK-collected events may vary by runtime, but callbacks select only **two application event types** and print their values. The program was compiled and run directly with `javac --release 17` to verify the 7 stdout lines above.
 
-### 5.3. Vì sao ví dụ dùng `withThreshold(Duration.ZERO)`?
+### 5.3. Why Does the Example Use `withThreshold(Duration.ZERO)`?
 
-Custom JFR event có thể mang duration và loại sự kiện có threshold setting. `withThreshold(Duration.ZERO)` đảm bảo ví dụ không bỏ các **instant events** vì ngưỡng thời lượng lớn hơn 0. Việc loại sự kiện có thực sự được ghi vẫn phụ thuộc cấu hình enabled, vòng đời `Recording` và `commit()`. Trong demo, cả hai event types được enable tường minh.
+Custom JFR events can carry durations and event types have a threshold setting. `withThreshold(Duration.ZERO)` ensures the example does not drop **instant events** due to a threshold greater than 0. Whether an event type is actually recorded still depends on its enabled configuration, `Recording` lifecycle, and `commit()`. In the demo, both event types are explicitly enabled.
 
-### 5.4. Vì sao `finally` xóa file chỉ ở demo?
+### 5.4. Why Does `finally` Delete the File Only in the Demo?
 
-Vì tệp được tạo bởi `Files.createTempFile` **cho riêng chương trình thử nghiệm**, nên `finally` có thể xóa sau khi kiểm chứng. Với tệp `.jfr` lấy từ sự cố production hoặc phục vụ audit, **không được tự xóa** sau khi phân tích nếu hợp đồng lưu trữ không cho phép. Dọn file luôn dựa vào quyền sở hữu dữ liệu.
+Because the file was created by `Files.createTempFile` **specifically for this test program**, `finally` can delete it after verification. For `.jfr` files captured from production incidents or used for auditing, **never delete them automatically** after analysis unless retention contracts permit it. File cleanup always depends on data ownership.
 
-## 6. Quy tắc rất quan trọng: `RecordedEvent` có thể được tái sử dụng
+## 6. Critical Rule: `RecordedEvent` May Be Reused
 
-Tài liệu `EventStream` mô tả rằng **mặc định cùng một object `RecordedEvent` có thể được tái sử dụng** để biểu diễn nhiều sự kiện khác nhau và được đưa qua các callback khác nhau.
+The `EventStream` documentation explains that **by default, the same `RecordedEvent` object may be reused** to represent different events and passed across different callbacks.
 
-Ví dụ **dễ sai**:
+**Error-prone** example:
 
 ```java
 List<RecordedEvent> captured = new ArrayList<>();
@@ -315,13 +315,13 @@ try (EventStream stream = EventStream.openFile(file)) {
     stream.start();
 }
 
-// Không an toàn nếu giả định mỗi captured[i] là object độc lập
-// khi chưa cấu hình setReuse(false).
+// Unsafe if assuming each captured[i] is an independent object
+// without configuring setReuse(false).
 ```
 
-Đoạn trên là **trích đoạn** cần có imports và biến `file` phù hợp. Vì các object có thể bị tái sử dụng, nhiều phần tử trong danh sách có nguy cơ trỏ tới cùng instance được thay đổi để biểu diễn event khác. Kết quả có thể gây sai dữ liệu khi tổng hợp sau callback.
+This is a **snippet** requiring appropriate imports and a `file` variable. Because objects can be reused, multiple list elements risk pointing to the same instance mutated to represent a later event. That can corrupt data when aggregating after callbacks finish.
 
-**Cách sửa 1 — tắt reuse trước khi start:**
+**Fix 1 — disable reuse before starting:**
 
 ```java
 stream.setReuse(false);
@@ -329,9 +329,9 @@ stream.onEvent("demo.OrderPlaced", captured::add);
 stream.start();
 ```
 
-`setReuse(false)` khiến stream không tái sử dụng `RecordedEvent` theo cách gây hỏng dữ liệu khi giữ reference ngoài callback. Đây là cách chương trình hoàn chỉnh đã dùng.
+`setReuse(false)` prevents the stream from reusing `RecordedEvent` in a way that corrupts data when retaining references outside callbacks. This is the approach used in the complete program.
 
-**Cách sửa 2 — không giữ `RecordedEvent`, chỉ trích xuất dữ liệu ngay trong callback:**
+**Fix 2 — do not retain `RecordedEvent`; extract data immediately inside the callback:**
 
 ```java
 AtomicLong amountTotal = new AtomicLong();
@@ -343,28 +343,28 @@ stream.start();
 System.out.println(amountTotal.get());
 ```
 
-Dùng `AtomicLong` ở đây minh họa biến thống kê có thể sử dụng qua lambda; nếu xử lý **đồng bộ**, callback chạy trên thread gọi `start()`, nên cấu trúc đơn giản khác cũng có thể dùng. Khi chỉ trích xuất giá trị primitive/String trong callback, có thể không cần tắt reuse và không cần lưu từng event, giúp tiết kiệm bộ nhớ cho file lớn.
+Using `AtomicLong` here illustrates an accumulator usable inside a lambda; if processing **synchronously**, callbacks run on the thread calling `start()`, so simpler structures can also be used. When only extracting primitive or `String` values inside the callback, you do not need to disable reuse or store every event, saving memory on large files.
 
-**Quy tắc:** nếu object `RecordedEvent` được sử dụng **sau khi callback hoàn tất**, hãy bảo đảm không có reuse. Nếu xử lý **ngay trong callback** và chỉ lưu giá trị đã trích xuất, tránh giữ reference đến `RecordedEvent`.
+**Rule:** if a `RecordedEvent` object is used **after the callback completes**, ensure reuse is disabled. If processing **immediately inside the callback** and storing only extracted values, avoid keeping references to `RecordedEvent`.
 
-## 7. `start()`, `startAsync()` và vòng đời stream từ file
+## 7. `start()`, `startAsync()`, and File Stream Lifecycle
 
-### 7.1. `start()` đồng bộ — lựa chọn đơn giản nhất khi đọc file
+### 7.1. Synchronous `start()` — The Simplest Option When Reading Files
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent("demo.OrderPlaced", event -> {
-        // Xử lý ở thread gọi start().
+        // Runs on the thread calling start().
     });
     stream.start();
 
-    // Ở đây, callback đã được dispatch cho đến khi stream kết thúc.
+    // Here, callbacks have been dispatched until the stream finished.
 }
 ```
 
-`start()` thực hiện các actions trên **thread hiện tại**, tránh phải tự đồng bộ hoặc chờ worker khác. Với file JFR hữu hạn, đây là cách rõ ràng cho các công việc phân tích offline hoặc xử lý theo batch. Sau khi đọc hết nguồn, stream kết thúc và tự đóng.
+`start()` executes actions on the **current thread**, avoiding manual synchronization or waiting on another worker. For finite JFR files, this is the cleanest approach for offline analysis or batch processing. After reading the entire source, the stream ends and closes automatically.
 
-### 7.2. `startAsync()` dành cho xử lý không chặn thread gọi
+### 7.2. `startAsync()` for Non-Blocking Processing on the Calling Thread
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -377,15 +377,15 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ```
 
-`startAsync()` gọi callback trên một thread khác. **Không được** mở `try`, gọi `startAsync()` rồi lập tức thoát `try` nếu muốn đọc toàn bộ file: `close()` có thể làm luồng dừng trước khi các callback xử lý xong.
+`startAsync()` invokes callbacks on another thread. **Do not** open a `try` block, call `startAsync()`, and immediately exit the `try` block if you want to read the whole file: `close()` can stop the stream before callbacks finish processing.
 
-`awaitTermination()` giúp chờ tới khi các actions hoàn tất hoặc stream đóng (hoặc thread chờ bị gián đoạn). Có overload `awaitTermination(Duration timeout)`, nhưng timeout là giới hạn **chờ**, không có nghĩa rằng mọi event đã xử lý xong; cần kiểm tra thiết kế khi timeout thực sự xảy ra.
+`awaitTermination()` waits until actions complete or the stream closes (or the waiting thread is interrupted). There is an `awaitTermination(Duration timeout)` overload, but the timeout only limits **waiting**, not a guarantee that all events have finished processing; account for timeouts in your design.
 
-Trong ứng dụng có async processing:
+In applications using async processing:
 
-- Các collections/chỉ số dùng chung với thread callback cần bảo đảm **thread safety** và có quy tắc đọc sau khi callback kết thúc.
-- `close()` không bảo đảm tất cả callback hoàn thành trước khi method trả về nếu stream đang xử lý bất đồng bộ.
-- `onError` và `onClose` cũng nên được thiết kế không gây blocking lâu, tránh chi phí và deadlock không cần thiết.
+- Collections/metrics shared with the callback thread must ensure **thread safety** and clear rules for reading after callbacks finish.
+- `close()` does not guarantee all callbacks finish before the method returns if the stream is processing asynchronously.
+- `onError` and `onClose` should also be designed to avoid long blocking, preventing unnecessary overhead and deadlocks.
 
 ### 7.3. `onClose`
 
@@ -393,25 +393,25 @@ Trong ứng dụng có async processing:
 stream.onClose(() -> System.out.println("JFR stream closed"));
 ```
 
-Đăng ký hành động khi stream đóng vì đọc xong file, bị dừng hoặc do ngoại lệ. Callback này giúp **dọn state/ghi log**, nhưng không có nghĩa dữ liệu nghiệp vụ đã được commit vào một hệ thống khác. Với stream đã đóng, tài liệu cho biết action đăng ký `onClose` sau đó có thể chạy ngay trong thread gọi.
+Registers an action when the stream closes due to finishing the file, being stopped, or an exception. This callback is useful for **cleaning up state/logging**, but does not mean business data has been committed to another system. On an already closed stream, the documentation notes that an `onClose` action registered afterward may run immediately on the calling thread.
 
-## 8. `onError` và ngoại lệ: không bỏ qua lỗi âm thầm
+## 8. `onError` and Exceptions: Do Not Swallow Errors Silently
 
-Một sai lầm trong xử lý file là dùng callback mà không nhìn thấy lỗi của quá trình dispatch:
+A common mistake in file processing is using callbacks without visibility into dispatch errors:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent("demo.OrderPlaced", event -> {
         String id = event.getString("orderId");
-        // Xử lý id...
+        // Process id...
     });
     stream.start();
 }
 ```
 
-Nếu callback ném exception mà không có `onError`, `EventStream` mặc định in exception và stack trace ra **stderr** theo hợp đồng API. Đối với một job xử lý tự động, chỉ in stderr có thể chưa đủ để đánh dấu job thất bại.
+If a callback throws an exception without `onError`, `EventStream` by default prints the exception and stack trace to **stderr** per the API contract. For an automated processing job, merely printing to stderr may not be enough to mark the job as failed.
 
-Ví dụ chương trình hoàn chỉnh đăng ký:
+The complete program registers:
 
 ```java
 List<Throwable> errors = new ArrayList<>();
@@ -424,33 +424,33 @@ if (!errors.isEmpty()) {
 }
 ```
 
-Vì demo dùng `start()` đồng bộ, việc kiểm tra `errors` sau khi start hoàn tất là trực tiếp. Với `startAsync()`, cần bảo đảm cách lưu/chuyển thông tin exception **an toàn đa luồng**, và chờ kết thúc trước khi quyết định trạng thái công việc.
+Because the demo uses synchronous `start()`, checking `errors` after `start()` finishes is straightforward. With `startAsync()`, ensure exception storage/transfer is **thread-safe**, and wait for termination before deciding job status.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- `openFile(file)` có thể ném `IOException` **ngay khi mở**; lỗi ở bước này cần xử lý bằng `try/catch` của caller, **không mong `onError` xử lý một stream chưa tạo được**.
-- Lỗi phát sinh trong quá trình dispatch/callback có thể được chuyển đến `onError`.
-- Nếu `onError` tự ném exception, tài liệu API nói hành vi kết quả **không được xác định**; vì vậy handler lỗi nên đơn giản, chắc chắn và tránh lại gây lỗi.
-- Không trả thẳng stack trace hoặc nội dung JFR nhạy cảm cho người dùng không có quyền.
+- `openFile(file)` can throw `IOException` **immediately when opening**; errors at this step must be handled by the caller's `try/catch`—**do not expect `onError` to handle a stream that could not be created**.
+- Errors occurring during dispatch/callbacks may be routed to `onError`.
+- If `onError` itself throws an exception, the API documentation states that the resulting behavior is **undefined**; therefore, error handlers should be simple, reliable, and avoid throwing further errors.
+- Do not expose raw stack traces or sensitive JFR contents to unauthorized users.
 
-### 8.1. Phân biệt lỗi và “không tìm thấy event”
+### 8.1. Distinguishing Errors from “No Events Found”
 
-Nếu callback `onEvent("demo.OrderPlaced", ...)` không chạy lần nào, có thể do:
-- File hoàn toàn **không chứa** loại event `demo.OrderPlaced`.
-- Gõ sai **event name**.
-- Event không được enable/commit trong giai đoạn ghi.
-- Bộ lọc thời gian khiến event không thuộc khoảng được đọc.
-- Recording/file không đúng nguồn dự kiến.
+If the `onEvent("demo.OrderPlaced", ...)` callback never runs, it could be because:
+- The file **does not contain** the `demo.OrderPlaced` event type at all.
+- The **event name** was mistyped.
+- The event was not enabled/committed during the recording phase.
+- A time filter excluded events from the read range.
+- The recording/file is not from the expected source.
 
-Không nên gọi việc nhận **0 event** là lỗi I/O nếu không có bằng chứng khác. Kiểm tra tên event từ file và bước recording trước.
+Do not call receiving **0 events** an I/O error without other evidence. Verify event names from the file and recording configuration first.
 
-## 9. Chọn chế độ đọc và lọc đúng nhu cầu
+## 9. Choosing the Right Reading Mode and Filters
 
-### 9.1. Mặc định đọc từ event đầu tiên
+### 9.1. Reading from the First Event by Default
 
-`EventStream.openFile(file)` mặc định **bắt đầu ở event đầu tiên trong file**. Điều này khác với `EventStream.openRepository()`, vốn mặc định bắt đầu từ **event tiếp theo được flush** trong repository đang được theo dõi.
+`EventStream.openFile(file)` by default **starts at the first event in the file**. This differs from `EventStream.openRepository()`, which by default starts from the **next flushed event** in the monitored repository.
 
-Muốn chỉ đọc một khoảng thời gian lịch sử, thiết lập trước khi start:
+To read only a historical time window, configure before starting:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -458,41 +458,41 @@ try (EventStream stream = EventStream.openFile(file)) {
     stream.setEndTime(endInstant);
 
     stream.onEvent("demo.OrderPlaced", event -> {
-        // Chỉ xử lý trong khoảng thời gian yêu cầu.
+        // Process only within the requested time window.
     });
 
     stream.start();
 }
 ```
 
-Đây là **trích đoạn** với `startInstant`/`endInstant` kiểu `java.time.Instant` đã được xác định. API sẽ giới hạn khoảng thời gian của stream. Cần đặt `setStartTime` và `setEndTime` **trước `start()`**; gọi sau khi stream đã bắt đầu là sai theo quy tắc của API.
+This is a **snippet** with `startInstant`/`endInstant` of type `java.time.Instant` already defined. The API constrains the stream's time range. `setStartTime` and `setEndTime` must be set **before `start()`**; calling them after the stream has started violates the API contract.
 
-Để chọn khoảng thời gian chính xác, ưu tiên timestamp tương ứng với dữ liệu JFR (và múi giờ khi trình bày) hơn việc suy đoán thời gian tệp được tạo. Một file có thể chứa nhiều chunks và event từ thời điểm khác nhau.
+To choose an accurate time range, prefer timestamps corresponding to the JFR data (and time zones when displaying) rather than guessing file creation time. A single file may contain multiple chunks and events from different times.
 
-### 9.2. `setOrdered(boolean)` và giới hạn thứ tự
+### 9.2. `setOrdered(boolean)` and Ordering Limits
 
-`EventStream` hỗ trợ:
+`EventStream` supports:
 
 ```java
-stream.setOrdered(true);  // Muốn sắp sự kiện theo thời gian.
-stream.setOrdered(false); // Không yêu cầu sắp, có thể giảm chi phí.
+stream.setOrdered(true);  // Sort events chronologically when desired.
+stream.setOrdered(false); // Do not require sorting; may reduce overhead.
 ```
 
-Theo tài liệu API, các event được dispatch theo **batches**, trong cùng batch được sắp theo **thời gian kết thúc** khi ordering được bật. **Không bảo đảm một thứ tự thời gian tuyệt đối giữa mọi batch**, vì một event trong batch sau vẫn có thể có end time trước một event đã dispatch ở batch trước.
+According to the API documentation, events are dispatched in **batches**, sorted within the same batch by **end time** when ordering is enabled. **Strict chronological order across all batches is not guaranteed**, because an event in a later batch may still have an end time earlier than an event dispatched in a previous batch.
 
-Vì vậy:
+Therefore:
 
-- Nếu yêu cầu hiển thị tổng hợp có thứ tự quyết định, thu thập **các giá trị cần thiết** rồi sắp xếp ở bước tổng hợp khi phù hợp.
-- Không suy ra một giao dịch nghiệp vụ “xảy ra trước” chỉ vì callback nhận trước, đặc biệt nếu có nhiều thread, chunks, clock hoặc event duration khác nhau.
-- Trong demo, `ids.sorted()` được dùng để đảm bảo output ổn định, không dựa vào thứ tự dispatch ngẫu nhiên của các event nằm trong file.
+- If aggregated output requires deterministic ordering, collect the **needed values** and sort them during aggregation when appropriate.
+- Do not infer that one business transaction “happened first” merely because its callback arrived first, especially across multiple threads, chunks, clocks, or varying event durations.
+- In the demo, `ids.sorted()` is used to ensure stable output rather than relying on arbitrary dispatch order of events in the file.
 
-### 9.3. `onFlush(Runnable)` và `onMetadata(Consumer)`
+### 9.3. `onFlush(Runnable)` and `onMetadata(Consumer)`
 
-`onFlush(...)` đăng ký action khi **một batch sự kiện** được flush. Có thể dùng để đẩy phần thống kê đã tổng hợp ra hệ thống khác theo từng batch. **Đừng** nhầm callback flush với dấu hiệu tất cả file đã xử lý xong; một file có thể có nhiều batch.
+`onFlush(...)` registers an action when **a batch of events** is flushed. It can be used to push aggregated statistics to another system per batch. **Do not** confuse the flush callback with a signal that the entire file has finished processing; a file can have many batches.
 
-`onMetadata(...)` (có từ Java 16, vẫn hỗ trợ trong Java 17+) giúp nhận metadata các loại event mới xuất hiện. Hữu ích khi bạn không biết trước toàn bộ event names hoặc muốn động đăng ký `onEvent` theo `EventType.getName()` và pattern. Không cần dùng metadata callback cho demo đơn giản với hai event names đã biết.
+`onMetadata(...)` (available since Java 16, supported in Java 17+) receives metadata for newly encountered event types. It is useful when you do not know all event names upfront or want to dynamically register `onEvent` based on `EventType.getName()` and patterns. You do not need the metadata callback for a simple demo with two known event names.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 stream.onMetadata(meta -> {
@@ -501,41 +501,41 @@ stream.onMetadata(meta -> {
             .filter(name -> name.startsWith("demo."))
             .forEach(name ->
                     stream.onEvent(name, event -> {
-                        // Xử lý event ứng dụng.
+                        // Process application event.
                     }));
 });
 ```
 
-Đây là **đoạn mẫu trong phạm vi biến `stream`**, cần chạy với JDK 17+, và chỉ dùng khi thực sự cần khám phá event types. Theo tài liệu, đăng ký `onMetadata` trước khi start; khi metadata của event type đến, JFR bảo đảm type được báo trước actual event. Việc đăng ký tên động giúp tránh đọc/dispatch cả những loại không quan tâm.
+This is a **sample snippet within the scope of a `stream` variable**, requires JDK 17+, and should only be used when dynamic event-type discovery is genuinely needed. According to the documentation, register `onMetadata` before starting; when event-type metadata arrives, JFR guarantees the type is reported before the actual event. Registering names dynamically avoids reading/dispatching unwanted types.
 
-## 10. So sánh `openFile` với các API JFR khác
+## 10. Comparing `openFile` with Other JFR APIs
 
-| API | Nguồn | Mô hình xử lý | Lựa chọn phù hợp |
+| API | Source | Processing Model | Suitable Use Case |
 | --- | --- | --- | --- |
-| `EventStream.openFile(Path)` | **Tệp `.jfr` đã ghi** | Đăng ký callback và `start`/`startAsync` | Phân tích file theo event types, xử lý có điều kiện hoặc aggregate streaming |
-| `RecordingFile` / `readAllEvents` | Tệp `.jfr` | Đọc từng event hoặc tạo list tất cả | Phân tích offline đơn giản, cần truy cập ngẫu nhiên/tổng thể dữ liệu nhỏ |
-| `EventStream.openRepository()` | Kho JFR trên đĩa của JVM hiện tại | Theo dõi sự kiện được flush, thường từ event kế tiếp | Đọc dòng sự kiện từ repository, không phải snapshot file cố định |
-| `RecordingStream` | Một recording do ứng dụng tạo và theo dõi | Cấu hình recording + tiêu thụ event liên tục | Quan sát tiến trình Java đang chạy với cơ chế streaming |
-| `jfr print` (JDK command-line tool) | Tệp `.jfr` | In dữ liệu ra terminal/file | Khám phá tệp nhanh, không cần viết code |
+| `EventStream.openFile(Path)` | **Recorded `.jfr` file** | Register callbacks and `start`/`startAsync` | File analysis by event type, conditional processing, or streaming aggregation |
+| `RecordingFile` / `readAllEvents` | `.jfr` file | Read events one by one or build a list of all events | Simple offline analysis needing random/full access on small datasets |
+| `EventStream.openRepository()` | Current JVM's on-disk JFR repository | Monitor flushed events, usually from the next event | Streaming events from a repository rather than a fixed file snapshot |
+| `RecordingStream` | Recording created and monitored by the app | Configure recording + continuously consume events | Observing a running Java process in streaming mode |
+| `jfr print` (JDK command-line tool) | `.jfr` file | Print data to terminal/file | Quick file inspection without writing code |
 
-Nếu muốn đọc file và **chỉ đếm hoặc tổng hợp một vài loại sự kiện**, `EventStream.openFile` thường thuận tiện vì callback cho phép xử lý ngay mà không cần giữ toàn bộ events trong bộ nhớ.
+If you want to read a file and **only count or aggregate a few event types**, `EventStream.openFile` is often convenient because callbacks let you process inline without keeping all events in memory.
 
-Nếu muốn load tất cả event của **một file nhỏ** thành list để dùng Java Stream API, có thể:
+If you want to load all events of a **small file** into a list to use the Java Stream API, you can do:
 
 ```java
 List<RecordedEvent> events =
         RecordingFile.readAllEvents(file);
 ```
 
-Đây là **trích đoạn** cần import `jdk.jfr.consumer.RecordingFile`, `RecordedEvent`, `List` và có `Path file`. `readAllEvents` lưu các event vào bộ nhớ, nên cân nhắc đối với file rất lớn. Nếu chỉ cần duyệt lần lượt mà không muốn callback, có thể dùng `RecordingFile` với `hasMoreEvents()`/`readEvent()`.
+This is a **snippet** requiring imports for `jdk.jfr.consumer.RecordingFile`, `RecordedEvent`, `List`, and a `Path file`. `readAllEvents` stores events in memory, so consider file size carefully for very large files. If you only need sequential iteration without callbacks, you can use `RecordingFile` with `hasMoreEvents()`/`readEvent()`.
 
-**Không nhầm:** `EventStream.openFile` đọc **một file nguồn**; nó không phải cách mặc định để tail/đăng ký sự kiện mới liên tục từ JVM. Để stream hiện tại, xem `RecordingStream` hoặc `openRepository` theo hoàn cảnh.
+**Do not confuse them:** `EventStream.openFile` reads a **single source file**; it is not the default way to continuously tail/subscribe to new JVM events. For live streaming, see `RecordingStream` or `openRepository` depending on the situation.
 
-## 11. Hiệu năng, an toàn và xử lý tệp lớn
+## 11. Performance, Safety, and Handling Large Files
 
-### 11.1. Tránh giữ mọi event trong RAM
+### 11.1. Avoid Holding All Events in RAM
 
-Bài demo lưu vài `RecordedEvent` để giải thích `setReuse(false)`. Trong ứng dụng đọc hàng triệu sự kiện, nên chọn:
+The demo stores a few `RecordedEvent` instances to illustrate `setReuse(false)`. In an application reading millions of events, prefer:
 
 ```java
 LongAdder total = new LongAdder();
@@ -550,146 +550,146 @@ try (EventStream stream = EventStream.openFile(file)) {
 System.out.println(total.sum());
 ```
 
-Đây là **trích đoạn cần import `java.util.concurrent.atomic.LongAdder`**. Kỹ thuật này chỉ lưu tổng đã tính, không giữ mọi event. Nếu dùng cấu trúc có thể thay đổi trong `startAsync()`, cần lập kế hoạch đồng bộ và chờ kết thúc trước khi dùng kết quả.
+This is a **snippet requiring `import java.util.concurrent.atomic.LongAdder`**. This technique stores only the computed sum rather than every event. If using mutable structures with `startAsync()`, plan synchronization and wait for completion before using results.
 
-### 11.2. Callback nên ngắn và dự đoán được
+### 11.2. Callbacks Should Be Short and Predictable
 
-Các callback thực thi trong vòng đời dispatch của EventStream. Xử lý quá nặng, I/O chậm hoặc lock kéo dài có thể làm thời gian đọc file tăng và cản trở tiến độ dispatch.
+Callbacks execute within EventStream's dispatch lifecycle. Heavy processing, slow I/O, or long-held locks can increase file-reading duration and impede dispatch progress.
 
-Trong thực tế có thể:
-- Chỉ lọc/đếm/tổng hợp gọn ngay callback.
-- Chuyển dữ liệu đã được trích xuất sang worker/queue **có giới hạn dung lượng** nếu cần xử lý nặng.
-- Có cơ chế báo lỗi hoặc hủy khi downstream lỗi; không làm mất lỗi trong `onError`.
+In practice, you can:
+- Perform only lightweight filtering/counting/aggregation directly in the callback.
+- Forward extracted data to a **bounded** worker/queue if heavy processing is required.
+- Have a mechanism to report errors or cancel on downstream failure; do not lose errors inside `onError`.
 
-### 11.3. Chỉ mở file JFR đáng tin
+### 11.3. Open Only Trusted JFR Files
 
-Javadoc `openFile(Path)` nêu rõ **chỉ mở recording files từ nguồn đáng tin cậy**. File `.jfr` là dữ liệu nhị phân có cấu trúc; không tải file bất kỳ từ người lạ rồi đưa vào hệ thống phân tích nhạy cảm một cách vô điều kiện.
+The `openFile(Path)` Javadoc clearly states to **open recording files only from trusted sources**. `.jfr` files are structured binary data; do not unconditionally feed arbitrary uploaded files from untrusted users into sensitive analysis systems.
 
-Nếu cần xử lý file do người dùng cung cấp, dùng quy trình kiểm soát nguồn, giới hạn dung lượng, tài nguyên tính toán, thời gian xử lý và quyền file phù hợp. Không dựa vào phần mở rộng `.jfr` để xác định file an toàn.
+If user-supplied files must be processed, enforce source controls, size limits, compute resource limits, processing timeouts, and proper file permissions. Do not rely on the `.jfr` extension to determine whether a file is safe.
 
-JFR có thể chứa tên class/method, đường dẫn, stack trace, thông tin thread và trường custom do ứng dụng ghi. Hãy bảo vệ quyền truy cập các file, tránh vô tình ghi dữ liệu bí mật vào JFR events hoặc log khi đọc.
+JFR files can contain class/method names, paths, stack traces, thread details, and custom fields written by applications. Protect access to these files and avoid inadvertently writing secrets into JFR events or logs while reading.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-### Lỗi A — Quên `start()`
+### Mistake A — Forgetting `start()`
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent("demo.OrderPlaced", event -> System.out.println(event));
-    // Quên stream.start();
+    // Forgot stream.start();
 }
 ```
 
-Không có callback được dispatch vì stream chưa được bắt đầu. Phải gọi `start()` hoặc `startAsync()`.
+No callbacks are dispatched because the stream was never started. You must call `start()` or `startAsync()`.
 
-### Lỗi B — Gọi `startAsync()` rồi thoát `try` ngay
+### Mistake B — Calling `startAsync()` and Immediately Exiting `try`
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent("demo.OrderPlaced", event -> doWork(event));
     stream.startAsync();
-} // Đóng stream, có thể chưa kịp đọc hết.
+} // Closes the stream, potentially before reading everything.
 ```
 
-`doWork` là tên phương thức giả định. Sửa bằng `stream.awaitTermination()` hoặc thiết kế vòng đời async rõ ràng trước khi đóng. Nếu có timeout, cần có cơ chế nhận biết chưa hoàn tất.
+`doWork` is a placeholder method name. Fix this with `stream.awaitTermination()` or an explicit async lifecycle design before closing. If using a timeout, add a mechanism to detect incomplete processing.
 
-### Lỗi C — Đăng ký event name sai
+### Mistake C — Registering the Wrong Event Name
 
-`onEvent("OrderPlaced", ...)` không tương đương `onEvent("demo.OrderPlaced", ...)` khi `@Name` khai báo tên thứ hai. Sử dụng tên `EventType.getName()` thực có trong file.
+`onEvent("OrderPlaced", ...)` is not equivalent to `onEvent("demo.OrderPlaced", ...)` when `@Name` declares the latter. Use the actual `EventType.getName()` present in the file.
 
-### Lỗi D — Lưu `RecordedEvent` rồi quên `setReuse(false)`
+### Mistake D — Storing `RecordedEvent` and Forgetting `setReuse(false)`
 
-Một object có thể được tái sử dụng cho nhiều event; danh sách object lưu lại có thể không phản ánh dữ liệu từng event như kỳ vọng. Sửa bằng `stream.setReuse(false)` trước `start`, hoặc trích xuất immutable/primitive values ngay callback.
+A single object may be reused across multiple events; a stored list of objects may not reflect per-event data as expected. Fix by calling `stream.setReuse(false)` before starting, or extracting immutable/primitive values directly in the callback.
 
-### Lỗi E — Nhầm `EventStream` với `Stream<RecordedEvent>`
+### Mistake E — Confusing `EventStream` with `Stream<RecordedEvent>`
 
-Không thể gọi thẳng `EventStream.openFile(file).filter(...)` vì đây không phải `java.util.stream.Stream`. Dùng `onEvent` để xử lý theo callback, hoặc dùng `RecordingFile.readAllEvents(file).stream()` nếu muốn Java Stream API và file đủ nhỏ.
+You cannot directly call `EventStream.openFile(file).filter(...)` because it is not a `java.util.stream.Stream`. Use `onEvent` for callback-based processing, or `RecordingFile.readAllEvents(file).stream()` if you want the Java Stream API and the file is small enough.
 
-### Lỗi F — Giữ toàn bộ file trong RAM khi chỉ cần tổng
+### Mistake F — Holding the Entire File in RAM When Only a Sum Is Needed
 
-Không nên mặc định dùng `readAllEvents` hay đưa mọi `RecordedEvent` vào list với file lớn. Dùng callback để tích lũy thống kê, sau đó chỉ lưu kết quả cần thiết.
+Avoid defaulting to `readAllEvents` or adding every `RecordedEvent` to a list for large files. Use callbacks to accumulate statistics, then retain only the needed results.
 
-### Lỗi G — Tưởng tất cả loại event trong JVM đều nằm trong tệp
+### Mistake G — Assuming Every JVM Event Type Is Inside the File
 
-Một loại event chỉ được ghi nếu recording đã enable, có event phát sinh và vượt qua các settings như threshold. `openFile` **không tạo ra dữ liệu** khi file thiếu event cần quan sát.
+An event type is recorded only if the recording enabled it, events occurred, and they passed settings such as threshold. `openFile` **does not create data** when the file lacks the events being observed.
 
-### Lỗi H — Bỏ qua `onError` hoặc làm handler ném lỗi tiếp
+### Mistake H — Ignoring `onError` or Letting the Handler Throw Again
 
-Không có `onError`, lỗi callback có thể chỉ được in ra stderr. Handler lỗi cần đơn giản, có cơ chế chuyển trạng thái job thất bại, tránh ném exception mới trong chính handler khi API không bảo đảm hành vi đó.
+Without `onError`, callback errors may simply be printed to stderr. The error handler should be simple, mark job status as failed, and avoid throwing new exceptions inside the handler itself since API behavior is undefined in that case.
 
-### Lỗi I — Coi `setOrdered(true)` là bảo đảm thứ tự thời gian tuyệt đối của mọi event
+### Mistake I — Treating `setOrdered(true)` as Guaranteeing Absolute Chronological Order Across All Events
 
-Theo Javadoc, ordering được bảo đảm trong từng batch, không nhất thiết bảo đảm toàn cục giữa các batches. Nếu kết quả cần thứ tự quyết định, sắp xếp phần dữ liệu đã trích xuất theo tiêu chí phù hợp.
+Per the Javadoc, ordering is guaranteed within each batch, not necessarily globally across batches. If output requires deterministic order, sort the extracted data by the appropriate criteria.
 
-### Lỗi J — Mở nhầm hoặc file chưa ghi xong
+### Mistake J — Opening the Wrong File or an Incomplete File
 
-Một file chưa tồn tại, bị cắt, không hợp lệ hoặc bị ứng dụng khác thay đổi khi đọc có thể gây I/O/format error. Xác nhận file thuộc recording đã hoàn tất, có quyền đọc; với ứng dụng nhiều tiến trình, dùng cách bàn giao file an toàn thay vì đọc file chưa được xuất xong.
+A nonexistent, truncated, invalid, or actively modified file can cause I/O or format errors. Ensure the file comes from a completed recording with read permissions; in multi-process applications, use safe file handoff rather than reading a file still being exported.
 
-### Lỗi K — Xóa file production vì sao chép cleanup demo
+### Mistake K — Deleting Production Files by Copying Demo Cleanup
 
-`Files.deleteIfExists(file)` trong chương trình độc lập chỉ xóa **tệp tạm do demo tự tạo**. Khi đọc file chẩn đoán do người khác quản lý, chỉ xóa/di chuyển khi được ủy quyền và đã hoàn tất yêu cầu lưu trữ.
+`Files.deleteIfExists(file)` in the standalone program only deletes the **temporary file created by the demo itself**. When reading diagnostic files managed by others, delete or move them only when authorized and after retention requirements are met.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** `openFile(Path)` khác `openRepository()` thế nào về điểm bắt đầu mặc định?
+**Question 1.** How does `openFile(Path)` differ from `openRepository()` regarding the default starting point?
 
-**Đáp án:** `openFile` mặc định bắt đầu từ **event đầu tiên trong tệp**, còn `openRepository` mặc định theo dõi các event được flush **tiếp theo** trong repository.
+**Answer:** `openFile` starts by default from the **first event in the file**, whereas `openRepository` monitors the **next** events flushed in the repository by default.
 
-**Câu 2.** `onEvent("demo.OrderPlaced", ...)` có được gọi cho event tên `demo.StockWarning` không?
+**Question 2.** Is `onEvent("demo.OrderPlaced", ...)` invoked for an event named `demo.StockWarning`?
 
-**Đáp án:** Không. Callback có tên chỉ nhận sự kiện khớp **event name**. Để nhận cả hai, đăng ký hai callback hoặc dùng `onEvent(Consumer)` tổng quát.
+**Answer:** No. A named callback receives only events matching that **event name**. To receive both, register two callbacks or use the general `onEvent(Consumer)`.
 
-**Câu 3.** Vì sao `stream.setReuse(false)` quan trọng khi lưu `RecordedEvent` vào list?
+**Question 3.** Why is `stream.setReuse(false)` important when storing `RecordedEvent` into a list?
 
-**Đáp án:** Vì mặc định object có thể được tái sử dụng, không an toàn để giữ reference sau callback. Tắt reuse giúp giữ được từng event độc lập để xử lý sau.
+**Answer:** Because by default the object may be reused, making it unsafe to retain references after the callback. Disabling reuse preserves independent event instances for later processing.
 
-**Câu 4.** `start()` và `startAsync()` khác nhau ở đâu?
+**Question 4.** How do `start()` and `startAsync()` differ?
 
-**Đáp án:** `start()` xử lý callback trong thread gọi, còn `startAsync()` xử lý trong thread riêng. Với async, thường cần `awaitTermination()` trước khi kết luận đã đọc xong tệp và đóng stream.
+**Answer:** `start()` processes callbacks on the calling thread, while `startAsync()` processes them on a separate thread. With async, you typically need `awaitTermination()` before concluding the file has been fully read and closing the stream.
 
-**Câu 5.** Nếu muốn chỉ đọc event trong một khoảng thời gian, đặt settings ở đâu?
+**Question 5.** If you only want to read events within a specific time range, where do you configure those settings?
 
-**Đáp án:** Gọi `setStartTime(Instant)` và `setEndTime(Instant)` **trước `start()`**, sau đó đăng ký callback và bắt đầu đọc.
+**Answer:** Call `setStartTime(Instant)` and `setEndTime(Instant)` **before `start()`**, then register callbacks and begin reading.
 
-**Câu 6.** Trong demo, vì sao `orders.size() == 3` nhưng tổng số event trong file có thể lớn hơn 4?
+**Question 6.** In the demo, why is `orders.size() == 3` even though the total number of events in the file may be greater than 4?
 
-**Đáp án:** Demo còn có thể ghi built-in JFR events của JVM. Callback `demo.OrderPlaced` chỉ nhận sự kiện tên đó, nên không phụ thuộc tổng số loại event không liên quan.
+**Answer:** The demo may also record built-in JVM JFR events. The `demo.OrderPlaced` callback receives only events with that name, independent of unrelated event types.
 
-**Câu 7.** Nếu `event.getString("orderId")` báo field không tồn tại, nên làm gì?
+**Question 7.** If `event.getString("orderId")` reports that the field does not exist, what should you do?
 
-**Đáp án:** Kiểm tra `event.getEventType().getName()` và metadata `event.hasField("orderId")`, đối chiếu schema của event thực. Không suy đoán tên field theo class Java không được ghi vào file.
+**Answer:** Check `event.getEventType().getName()` and `event.hasField("orderId")` metadata, verifying against the actual event schema. Do not assume field names from Java classes that were not recorded in the file.
 
-**Câu 8.** Vì sao phải có `try-with-resources` khi `openFile`?
+**Question 8.** Why should `try-with-resources` be used with `openFile`?
 
-**Đáp án:** `EventStream` là `AutoCloseable`; đóng stream giải phóng tài nguyên xử lý. Đọc đến cuối file thường tự đóng, nhưng `try` vẫn an toàn trong trường hợp exception hoặc dừng sớm.
+**Answer:** `EventStream` is `AutoCloseable`; closing the stream releases processing resources. Reaching the end of a file normally closes it automatically, but `try` keeps cleanup safe on exceptions or early stops.
 
-**Câu 9.** Vì sao callback nên tổng hợp primitive values thay vì lưu mọi `RecordedEvent` với file rất lớn?
+**Question 9.** Why should callbacks aggregate primitive values instead of storing every `RecordedEvent` for very large files?
 
-**Đáp án:** Giảm bộ nhớ tiêu thụ, tránh phải tắt reuse/giữ hàng triệu object; dễ đặt giới hạn và xử lý kết quả. Khi thật sự cần phân tích chi tiết tất cả event, cân nhắc chiến lược lưu trữ/streaming phù hợp.
+**Answer:** To reduce memory consumption and avoid disabling reuse or retaining millions of objects; it is also easier to bound and process results. When detailed analysis of every event is genuinely required, design an appropriate storage or streaming strategy.
 
-## 14. Checklist khi dùng `openFile` trong ứng dụng thật
+## 14. Checklist for Using `openFile` in Real Applications
 
-- [ ] Xác nhận file JFR hợp lệ và đến từ **nguồn đáng tin cậy**; có chính sách quyền và dung lượng.
-- [ ] Chọn `EventStream.openFile` khi muốn đọc **tệp đã ghi**, không lẫn với `openRepository` hoặc `RecordingStream` cho dữ liệu đang được tạo.
-- [ ] Mở bằng `try (EventStream stream = EventStream.openFile(file))` để quản lý tài nguyên.
-- [ ] Đăng ký callback `onEvent(...)` và `onError(...)` **trước khi `start`**.
-- [ ] Nếu biết tên event, dùng `onEvent("event.name", callback)`; lấy tên thực từ `@Name`/`EventType.getName()`.
-- [ ] Dùng `RecordedEvent.getString/getLong/getDuration/...` phù hợp schema; xác minh field của các event khác phiên bản.
-- [ ] Nếu giữ `RecordedEvent` qua callback, đặt `setReuse(false)`; nếu chỉ tổng hợp, ưu tiên trích xuất primitive/immutable values ngay trong callback.
-- [ ] Dùng `start()` cho file xử lý đồng bộ; với `startAsync()`, cần chờ hoàn tất và thiết kế thread safety trước khi đóng.
-- [ ] Khi cần giới hạn thời gian, cấu hình `setStartTime`/`setEndTime` trước khi start.
-- [ ] Không mặc định ordering là tuyệt đối giữa mọi batches; sắp xếp dữ liệu đầu ra nếu thứ tự có ý nghĩa nghiệp vụ.
-- [ ] Kiểm tra lỗi trong `onError` và cả exception khi `openFile`; không bỏ qua lỗi chỉ vì callback đã được đăng ký.
-- [ ] Không mặc định file chứa mọi loại event; phải xét cấu hình recording và event thực sự đã được commit.
-- [ ] Đóng stream, xử lý file theo quyền sở hữu, không xóa tệp của người khác nếu chưa được phép.
-- [ ] Với file lớn, dùng xử lý incremental thay vì mặc định giữ toàn bộ sự kiện trong RAM.
+- [ ] Verify the JFR file is valid and comes from a **trusted source**; enforce permissions and size policies.
+- [ ] Choose `EventStream.openFile` when reading an **already recorded file**, rather than confusing it with `openRepository` or `RecordingStream` for live data.
+- [ ] Open with `try (EventStream stream = EventStream.openFile(file))` for resource management.
+- [ ] Register `onEvent(...)` and `onError(...)` callbacks **before `start`**.
+- [ ] If the event name is known, use `onEvent("event.name", callback)`; obtain the actual name from `@Name`/`EventType.getName()`.
+- [ ] Use `RecordedEvent.getString/getLong/getDuration/...` matching the schema; verify fields on events across JDK versions.
+- [ ] If retaining `RecordedEvent` across callbacks, set `setReuse(false)`; if only aggregating, prefer extracting primitive/immutable values inside the callback.
+- [ ] Use `start()` for synchronous file processing; with `startAsync()`, wait for completion and design thread safety before closing.
+- [ ] When time bounds are needed, configure `setStartTime`/`setEndTime` before starting.
+- [ ] Do not assume strict ordering across all batches; sort output data if ordering has business meaning.
+- [ ] Check errors in `onError` as well as exceptions from `openFile`; do not ignore errors merely because callbacks were registered.
+- [ ] Do not assume the file contains every event type; verify recording settings and that events were actually committed.
+- [ ] Close the stream, handle files according to ownership, and do not delete others' files without authorization.
+- [ ] For large files, use incremental processing instead of loading all events into RAM by default.
 
-## 15. Tài liệu API chính thức còn áp dụng
+## 15. Applicable Official API Documentation
 
-1. [Oracle Java SE 26 — EventStream](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `onEvent`, `start/startAsync`, `awaitTermination`, `setReuse`, `setOrdered`, `onError` và bảo mật tệp JFR.
-2. [Oracle Java SE 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): tương thích Java 17, `onMetadata` từ Java 16 và hành vi callback/stream.
-3. [Oracle Java SE 17 — Recording](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): thu thập sự kiện, `enable`, `start/stop` và `dump(Path)`.
-4. [Oracle Java SE 17 — RecordedEvent](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getDuration`, `getStartTime`, `getEndTime` và stack trace.
-5. [Oracle Java SE 17 — RecordingFile](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): phương án đọc từng event hoặc `readAllEvents` từ file JFR.
-6. [Oracle Java SE 17 — RecordedObject](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `getString`, `getLong`, `hasField` và cách đọc field theo kiểu.
-7. [OpenJDK — JEP 349: JFR Event Streaming](https://openjdk.org/jeps/349): bổ sung khả năng phát sự kiện JFR qua streaming API từ JDK 14.
+1. [Oracle Java SE 26 — EventStream](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `onEvent`, `start/startAsync`, `awaitTermination`, `setReuse`, `setOrdered`, `onError`, and JFR file security.
+2. [Oracle Java SE 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): Java 17 compatibility, `onMetadata` since Java 16, and callback/stream behavior.
+3. [Oracle Java SE 17 — Recording](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): event collection, `enable`, `start/stop`, and `dump(Path)`.
+4. [Oracle Java SE 17 — RecordedEvent](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getDuration`, `getStartTime`, `getEndTime`, and stack traces.
+5. [Oracle Java SE 17 — RecordingFile](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading events individually or via `readAllEvents` from a JFR file.
+6. [Oracle Java SE 17 — RecordedObject](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `getString`, `getLong`, `hasField`, and typed field access.
+7. [OpenJDK — JEP 349: JFR Event Streaming](https://openjdk.org/jeps/349): added JFR event streaming via API in JDK 14.

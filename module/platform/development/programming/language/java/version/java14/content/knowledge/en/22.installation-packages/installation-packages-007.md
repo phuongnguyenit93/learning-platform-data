@@ -1,50 +1,50 @@
-# Tài nguyên tùy chỉnh cho gói cài đặt với jpackage (Java 16+)
+# Custom Resources for Installation Packages with jpackage (Java 16+)
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Objectives and Context
 
-Khi phân phối ứng dụng Java tới người dùng, một gói cài đặt native cần nhiều thứ hơn JAR và JVM: icon, tên phần mềm, giấy phép, tài nguyên dữ liệu, liên kết file, các màn hình trình cài, metadata và đôi khi có script chạy trong lúc cài/gỡ. Công cụ **`jpackage`** có thể tạo **application image** hoặc package cài đặt theo từng hệ điều hành, đồng thời cung cấp cách thay thế các tài nguyên đóng gói mặc định.
+When distributing a Java application to users, a native installation package needs more than a JAR and a JVM: icons, software name, license, data resources, file associations, installer screens, metadata, and sometimes scripts executed during install/uninstall. The **`jpackage`** tool can create an **application image** or OS-specific installation package while also offering ways to replace default packaging resources.
 
-**Đề bài tập trung vào tài nguyên tùy chỉnh cho gói cài đặt**, đặc biệt là `--resource-dir`: một thư mục chứa những **file override có tên được công cụ `jpackage` nhận biết**. Cần hiểu chính xác khi nào dùng thư mục này, khi nào dùng tùy chọn dòng lệnh `--icon`, `--license-file`, `--file-associations`, `--app-content`, và khi nào phải sửa template native.
+**This lesson focuses on custom resources for installation packages**, specifically `--resource-dir`: a directory holding **override files with names recognized by `jpackage`**. You must understand precisely when to use this directory, when to use command-line options like `--icon`, `--license-file`, `--file-associations`, `--app-content`, and when to edit native templates.
 
-`jpackage` xuất hiện ở dạng incubating trong Java 14 và trở thành **công cụ chính thức ở Java 16** (JEP 392). Bài này dùng cơ chế **vẫn áp dụng trong Java 17, 21, 25 và các JDK hiện đại**, không hướng dẫn sử dụng module `jdk.incubator.jpackage` đã lỗi thời.
+`jpackage` appeared in incubating form in Java 14 and became an **official tool in Java 16** (JEP 392). This lesson uses mechanisms **still applicable in Java 17, 21, 25, and modern JDKs**, without using the obsolete `jdk.incubator.jpackage` module.
 
-### Cần phân biệt package và app image
+### Distinguishing Packages and App Images
 
-- **Application image (`--type app-image`):** thư mục chứa launcher, JAR/module, tài nguyên và runtime Java; đây **chưa phải** MSI/EXE, DEB/RPM hoặc PKG/DMG installer.
-- **Native installer (`--type msi/exe/deb/rpm/pkg/dmg`):** gói theo định dạng của OS, có thêm metadata, UI, quyền, lifecycle cài đặt/gỡ cài.
-- **Launcher:** executable của ứng dụng trong app image, không đồng nghĩa chính file installer.
-- **Resource override:** tài nguyên được `jpackage` dùng khi **build**, không nhất thiết tồn tại dưới dạng file riêng trong thư mục ứng dụng sau cài.
+- **Application image (`--type app-image`):** directory containing launcher, JAR/modules, resources, and a Java runtime; this is **not yet** an MSI/EXE, DEB/RPM, or PKG/DMG installer.
+- **Native installer (`--type msi/exe/deb/rpm/pkg/dmg`):** OS-format package with additional metadata, UI, permissions, and install/uninstall lifecycle.
+- **Launcher:** the application executable inside the app image, not synonymous with the installer file itself.
+- **Resource override:** a resource used by `jpackage` at **build time**, not necessarily present as a standalone file inside the installed app folder.
 
-`jpackage` đóng gói **cho hệ điều hành hiện tại**, không tự cross-package Windows MSI trên Linux hoặc macOS DMG trên Windows. Để kiểm thử native installer, cần runner và toolchain đúng OS.
+`jpackage` packages **for the current operating system** and does not automatically cross-package Windows MSI on Linux or macOS DMG on Windows. To test native installers, you need a runner and toolchain matching the OS.
 
-## 2. Bốn cơ chế dễ nhầm: `--resource-dir`, `--icon`, `--input`, `--app-content`
+## 2. Four Easily Confused Mechanisms: `--resource-dir`, `--icon`, `--input`, `--app-content`
 
-| Nhu cầu | Cờ phù hợp | Ý nghĩa |
+| Need | Appropriate flag | Meaning |
 | --- | --- | --- |
-| Đổi một template/script/hình nền mà `jpackage` dùng khi build | `--resource-dir DIR` | Tra các **tên tài nguyên được quy định** theo OS và loại package |
-| Đổi icon, tên, version, mô tả, license | `--icon`, `--name`, `--app-version`, `--description`, `--license-file` | Tùy chọn command line chuẩn, ưu tiên khi đáp ứng được nhu cầu |
-| Đưa JAR, file cấu hình và tài liệu đi kèm ứng dụng | `--input DIR`, `--app-content FILE_OR_DIR` | Payload trong application image |
-| Đăng ký định dạng tài liệu với chương trình | `--file-associations PROPERTIES` | Cấu hình loại file để launcher mở |
+| Replace a template/script/background used by `jpackage` at build time | `--resource-dir DIR` | Looks up **predefined resource names** by OS and package type |
+| Change icon, name, version, description, license | `--icon`, `--name`, `--app-version`, `--description`, `--license-file` | Standard command-line options; prefer these when sufficient |
+| Include JARs, config files, and docs with the app | `--input DIR`, `--app-content FILE_OR_DIR` | Payload inside the application image |
+| Register document types with the program | `--file-associations PROPERTIES` | Configures file types for the launcher to open |
 
-**Ví dụ:**
-- `overrides/CustomPackDemo.ico` có thể là **icon override** nhận qua `--resource-dir`.
-- `app-content/NOTICE.txt` là **dữ liệu ứng dụng**, nên dùng `--app-content`.
-- `LICENSE.txt` để installer hiển thị các điều khoản cần truyền bằng `--license-file`.
-- `main.wxs` để đổi cấu trúc installer Windows là **template WiX**, chỉ dùng khi thực sự cần tùy biến chuyên sâu.
+**Examples:**
+- `overrides/CustomPackDemo.ico` can be an **icon override** picked up via `--resource-dir`.
+- `app-content/NOTICE.txt` is **application data**, so use `--app-content`.
+- `LICENSE.txt` for the installer to display terms must be passed via `--license-file`.
+- `main.wxs` to alter the Windows installer structure is a **WiX template**, used only when deep customization is truly needed.
 
-**Không đặt một file bất kỳ vào `--resource-dir` rồi mong nó được copy vào ứng dụng.** Công cụ chỉ tìm những tên resource được định nghĩa. Với phần lớn tùy chỉnh đơn giản, cờ chính thức thường rõ ràng và ổn định hơn sửa template.
+**Do not drop an arbitrary file into `--resource-dir` expecting it to be copied into the application.** The tool only looks for defined resource names. For most simple customizations, official flags are clearer and more stable than editing templates.
 
-## 3. `--resource-dir` hoạt động thế nào?
+## 3. How Does `--resource-dir` Work?
 
-Cú pháp chung:
+General syntax:
 
 ```text
 jpackage ... --resource-dir path-to-resources
 ```
 
-Dấu `...` là **ký hiệu rút gọn**, không phải lệnh độc lập. Tham số là **đường dẫn tới thư mục**, tuyệt đối hoặc tương đối với thư mục làm việc. `jpackage` tìm các file có **tên đúng với launcher/package và hệ điều hành đang build**. Khi tìm thấy file được nhận dạng, công cụ sử dụng phiên bản custom để thay cho tài nguyên mặc định tương ứng.
+`...` is **shorthand notation**, not a standalone command. The argument is a **path to a directory**, absolute or relative to the working directory. `jpackage` searches for files whose **names match the launcher/package and the operating system doing the build**. When a recognized file is found, the tool uses the custom version instead of the corresponding default resource.
 
-Ví dụ trên Windows, ứng dụng tên `CustomPackDemo` có thể có:
+For example, on Windows, an app named `CustomPackDemo` might have:
 
 ```text
 overrides/
@@ -53,57 +53,57 @@ overrides/
   overrides.wxi
 ```
 
-Tuy nhiên, **không cần có cả ba file**. Nếu chỉ muốn đổi icon thì một `CustomPackDemo.ico` hợp lệ đã đủ. `main.wxs` và `overrides.wxi` chỉ nên thêm khi thật sự cần sửa MSI/EXE và đã kiểm thử template của JDK hiện tại.
+However, **all three files are not required**. If you only want to change the icon, a single valid `CustomPackDemo.ico` is enough. `main.wxs` and `overrides.wxi` should only be added when you genuinely need to modify the MSI/EXE and have tested the current JDK's templates.
 
-### Thứ tự ưu tiên
+### Precedence Order
 
-Theo tài liệu `jpackage` hiện hành, **trong phần lớn trường hợp option command line ghi đè tài nguyên trong `--resource-dir`**. Ví dụ nếu đã có một file icon được cung cấp qua `--icon`, đừng đồng thời dựa vào icon cùng tên trong thư mục resource mà không kiểm tra kết quả.
+According to current `jpackage` documentation, **in most cases command-line options override resources in `--resource-dir`**. For instance, if an icon file is already provided via `--icon`, do not also rely on a same-named icon in the resource directory without verifying the output.
 
-**Khuyến nghị:** ưu tiên `--icon`, `--description`, `--app-version`, `--vendor` hoặc option chuẩn phù hợp. Dùng `--resource-dir` cho những nội dung mà option chuẩn **không thể thể hiện**, như một template WiX đặc thù hay hình nền DMG riêng.
+**Recommendation:** prefer `--icon`, `--description`, `--app-version`, `--vendor`, or the appropriate standard option. Reserve `--resource-dir` for things standard options **cannot express**, such as a custom WiX template or a custom DMG background image.
 
-### Template override không phải file có thể rút gọn tùy ý
+### Template Overrides Cannot Be Arbitrarily Trimmed
 
-Nếu thay một template mặc định, bản tùy chỉnh **phải giữ đầy đủ các property/thành phần mà template gốc yêu cầu**. Với WiX/DEB/RPM/PKG, cắt bỏ những thành phần không hiểu có thể làm hỏng installer, nâng cấp hoặc gỡ cài.
+When replacing a default template, the customized version **must retain all properties/elements required by the original template**. For WiX/DEB/RPM/PKG, stripping out unfamiliar elements can break the installer, upgrades, or uninstallation.
 
-Cách làm tốt là **copy template từ output build của đúng JDK/toolchain rồi thay đổi tối thiểu**, không tạo một file `main.wxs` 3 dòng và kỳ vọng trình cài hoạt động.
+Good practice is to **copy the template from the build output of that exact JDK/toolchain and make minimal edits**, rather than writing a 3-line `main.wxs` expecting the setup to work.
 
-## 4. Tìm tên tài nguyên hợp lệ bằng `--verbose` và `--temp`
+## 4. Finding Valid Resource Names with `--verbose` and `--temp`
 
-Hai cờ quan trọng:
+Two vital flags:
 
 ```text
---verbose   Xuất log chi tiết quá trình build, gồm tài nguyên đang dùng
---temp DIR  Giữ các file trung gian trong thư mục mới hoặc rỗng
+--verbose   Prints detailed build logs, including resources being used
+--temp DIR  Preserves intermediate files inside a new or empty directory
 ```
 
-`--verbose` có thể ghi dòng gợi ý **tên file cần đặt vào `--resource-dir`**. `--temp` giúp bạn xem các file template, config và resource mà công cụ đã sinh, thay vì chỉ đoán từ tên.
+`--verbose` can print hints showing the **exact file name to place in `--resource-dir`**. `--temp` lets you inspect the templates, configs, and resources generated by the tool instead of guessing names.
 
-Một quy trình:
+A workflow:
 
-1. Build phiên bản **mặc định** với `--verbose`; chỉ định một thư mục `--temp` mới.
-2. Xem log các resource mặc định và tên file override mà JDK gợi ý.
-3. Xem những template được giữ trong thư mục tạm khi thực sự cần thay.
-4. Copy resource hợp lệ sang thư mục riêng, sửa theo yêu cầu, không làm mất thuộc tính bắt buộc.
-5. Build lại với `--resource-dir` và `--verbose`.
-6. Xác nhận log báo **Using custom package resource** cho file mong đợi.
-7. Kiểm thử app image hoặc installer thực tế, không dừng ở việc build trả exit code 0.
+1. Build the **default** version with `--verbose`, specifying a fresh `--temp` directory.
+2. Read the log for default resources and override file names suggested by the JDK.
+3. Inspect the templates retained in the temp directory when actual edits are necessary.
+4. Copy valid resources to a dedicated directory, edit as required without dropping mandatory properties.
+5. Rebuild with `--resource-dir` and `--verbose`.
+6. Confirm the log reports **Using custom package resource** for the expected file.
+7. Test the actual app image or installer, without stopping at build exit code 0.
 
-**Phân biệt đường dẫn:**
+**Distinguishing paths:**
 
-- `--resource-dir` = thư mục **đầu vào** của resource override.
-- `--temp` = thư mục **kết quả trung gian** của quá trình build.
-- `--dest` = nơi đặt **artifact cuối** (image hoặc package).
-- `--input` = thư mục payload chứa JAR và file ứng dụng.
+- `--resource-dir` = **input** directory for resource overrides.
+- `--temp` = directory for **intermediate** build outputs.
+- `--dest` = destination for the **final artifact** (image or package).
+- `--input` = payload directory containing JARs and app files.
 
-Không sửa trực tiếp file trong `--temp` rồi mặc định lần build sau sẽ dùng lại nó. Khi muốn dùng một phiên bản đã chỉnh, cung cấp qua `--resource-dir`.
+Do not edit files directly inside `--temp` assuming the next build will pick them up. When you want to use an edited version, supply it via `--resource-dir`.
 
-## 5. Ví dụ thực hành có thể chạy: custom icon và dữ liệu đi kèm trên Windows
+## 5. Runnable Hands-On Example: Custom Icon and Bundled Content on Windows
 
-Ví dụ này dùng **`javac --release 17` và công cụ `jpackage` của JDK hiện đại**, tạo một **app image trên Windows**. Nó thực sự kiểm tra `--resource-dir`, launcher và `--app-content`. Nó **không tự động tạo MSI/EXE installer**, vì các gói đó còn cần WiX.
+This example uses **`javac --release 17` and a modern JDK `jpackage`**, producing an **app image on Windows**. It actually exercises `--resource-dir`, the launcher, and `--app-content`. It **does not automatically create an MSI/EXE installer**, because those packages also require WiX.
 
-### 5.1. Java source
+### 5.1. Java Source
 
-Tạo file **`CustomPackDemo.java`**:
+Create **`CustomPackDemo.java`**:
 
 ```java
 public class CustomPackDemo {
@@ -115,11 +115,11 @@ public class CustomPackDemo {
 }
 ```
 
-Chương trình dùng `Arrays.toString(args)` để thấy các tham số mà packaged launcher thực sự chuyển tới `main`.
+The program uses `Arrays.toString(args)` to show the arguments that the packaged launcher actually passes to `main`.
 
-### 5.2. Build JAR và tạo tài nguyên
+### 5.2. Build the JAR and Create Resources
 
-Chạy trong **Windows PowerShell** tại thư mục demo riêng:
+Run in **Windows PowerShell** inside a dedicated demo directory:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path input, classes, out, overrides, extra, temp | Out-Null
@@ -128,9 +128,9 @@ jar --create --file input\CustomPackDemo.jar --main-class CustomPackDemo -C clas
 Set-Content -Path extra\NOTICE.txt -Value "Additional application payload (not an installer template)."
 ```
 
-Ở đây `NOTICE.txt` là **payload** có ích khi ứng dụng được phát hành, không phải một template installer. Nó được đưa vào `extra` để minh họa `--app-content`.
+Here `NOTICE.txt` is useful **payload** when the application is distributed, not an installer template. It is placed in `extra` to demonstrate `--app-content`.
 
-Để ví dụ tự khép kín, tạo **ICO thật** từ icon hệ thống Windows bằng `System.Drawing` (không đổi tên một file PNG thành ICO):
+To keep the example self-contained, create a **real ICO** from a Windows system icon using `System.Drawing` (do not just rename a PNG file to `.ico`):
 
 ```powershell
 Add-Type -AssemblyName System.Drawing
@@ -144,78 +144,78 @@ try {
 }
 ```
 
-Icon này chỉ nhằm **kiểm tra cơ chế override**. Khi phát hành, hãy dùng artwork có quyền sử dụng, đủ kích thước/độ phân giải và được thiết kế phù hợp thương hiệu.
+This icon is solely for **testing the override mechanism**. For production releases, use properly licensed artwork with appropriate sizes/resolutions matching your branding.
 
-### 5.3. Tạo app image với icon override
+### 5.3. Create the App Image with Icon Override
 
 ```powershell
 jpackage --type app-image --name CustomPackDemo --input input --main-jar CustomPackDemo.jar --main-class CustomPackDemo --resource-dir overrides --app-content extra --dest out --temp temp --verbose --win-console
 ```
 
-Vai trò từng phần:
+Role of each part:
 
-- `--type app-image` tạo **thư mục ứng dụng**, chưa phải MSI/EXE installer.
-- `--name CustomPackDemo` xác định tên launcher.
-- `--input input` và `--main-jar CustomPackDemo.jar` đưa JAR vào image.
-- `--resource-dir overrides` cho phép nhận **`CustomPackDemo.ico`** theo tên launcher.
-- `--app-content extra` đưa `NOTICE.txt` vào payload ứng dụng.
-- `--temp temp` giữ resource trung gian để có thể kiểm tra.
-- `--verbose` in thông tin chọn resource.
-- `--win-console` là tùy chọn **chỉ trên Windows** giúp launcher CLI có console.
+- `--type app-image` creates an **application directory**, not yet an MSI/EXE installer.
+- `--name CustomPackDemo` sets the launcher name.
+- `--input input` and `--main-jar CustomPackDemo.jar` include the JAR in the image.
+- `--resource-dir overrides` enables picking up **`CustomPackDemo.ico`** matching the launcher name.
+- `--app-content extra` places `NOTICE.txt` in the application payload.
+- `--temp temp` retains intermediate resources for inspection.
+- `--verbose` prints resource selection details.
+- `--win-console` is a **Windows-only** option giving the CLI launcher a console.
 
-Tạo image tại `out\CustomPackDemo`. Nếu đã có thư mục output cùng tên, hãy dùng một output mới hoặc chủ đích dọn đúng artifact build cũ trước khi chạy lại. Không coi `jpackage` là phép cập nhật trực tiếp một image đã tạo.
+Creates the image at `out\CustomPackDemo`. If an output directory with the same name already exists, use a fresh output path or deliberately clean the old build artifact before re-running. Do not treat `jpackage` as an in-place updater for an existing image.
 
-### 5.4. Kiểm tra bằng launcher thật
+### 5.4. Verify with the Real Launcher
 
 ```powershell
 .\out\CustomPackDemo\CustomPackDemo.exe hello
 ```
 
-**Standard output đã kiểm thử:**
+**Verified standard output:**
 
 ```text
 launcher=CustomPackDemo
 args=[hello]
 ```
 
-Với `--verbose`, lần thử thực tế trên JDK 24 Windows hiển thị:
+With `--verbose`, the actual test run on JDK 24 Windows displayed:
 
 ```text
 Using custom package resource [icon] (loaded from CustomPackDemo.ico).
 ```
 
-Đây là bằng chứng **`jpackage` đã chọn icon custom**, không chỉ vì chúng ta đặt file vào folder. File icon được giữ trong thư mục `--temp` trùng SHA-256 với icon nguồn, và `NOTICE.txt` cũng có mặt trong app image.
+This is proof that **`jpackage` selected the custom icon**, not merely that we placed a file in a folder. The icon file kept in `--temp` matched the SHA-256 of the source icon, and `NOTICE.txt` was also present in the app image.
 
-Có thể tự xem:
+You can inspect them yourself:
 
 ```powershell
 Get-ChildItem -Path out\CustomPackDemo -Recurse -File -Filter NOTICE.txt
 Get-ChildItem -Path temp -Recurse -File -Filter CustomPackDemo.ico
 ```
 
-**Phạm vi kiểm chứng:** Chương trình trên đã build app image và chạy launcher thực. Nó **chưa chứng minh các template MSI, EXE, DEB, RPM, DMG, PKG đã được build**, vì chúng cần toolchain/cấu hình riêng và test trên đúng OS.
+**Verification scope:** The program above built the app image and ran the real launcher. It **does not prove MSI, EXE, DEB, RPM, DMG, or PKG templates were built**, because those require dedicated toolchains/configurations and testing on each matching OS.
 
-## 6. Những tài nguyên tùy chỉnh trên Windows MSI/EXE
+## 6. Custom Resources on Windows MSI/EXE
 
-Windows installer dùng hệ thống template/nguồn có liên quan tới **WiX Toolset**. Khi `--type msi` hoặc `--type exe`, những tài nguyên thường gặp trong `--resource-dir` gồm:
+Windows installers use a template/resource system tied to the **WiX Toolset**. With `--type msi` or `--type exe`, common resources in `--resource-dir` include:
 
-| Tên tài nguyên | Công dụng |
+| Resource name | Purpose |
 | --- | --- |
-| `main.wxs` | Source WiX chính để tạo MSI |
-| `overrides.wxi` | Các biến/override cho file WiX |
-| `CustomPackDemo-post-image.wsf` | Hook sau khi dựng app image, trước giai đoạn tạo MSI |
-| `CustomPackDemo.ico` | Icon của launcher `CustomPackDemo` |
-| `CustomPackDemo.properties` | Template properties của launcher executable |
-| `InstallDirNotEmptyDlg.wxs` | Template UI liên quan kiểm tra install directory |
-| `ShortcutPromptDlg.wxs` | Template UI cho việc lựa chọn shortcut |
-| `CustomPackDemo-post-msi.wsf` | Hook sau khi tạo MSI nhúng trong quy trình EXE installer |
-| `WinInstaller.properties` | Template thuộc EXE installer wrapper |
+| `main.wxs` | Main WiX source for creating the MSI |
+| `overrides.wxi` | Variables/overrides for WiX files |
+| `CustomPackDemo-post-image.wsf` | Hook run after building the app image, before MSI creation |
+| `CustomPackDemo.ico` | Icon of the `CustomPackDemo` launcher |
+| `CustomPackDemo.properties` | Launcher executable template properties |
+| `InstallDirNotEmptyDlg.wxs` | UI template for install directory non-empty checks |
+| `ShortcutPromptDlg.wxs` | UI template for shortcut selection |
+| `CustomPackDemo-post-msi.wsf` | Hook run after building the MSI embedded in an EXE installer |
+| `WinInstaller.properties` | EXE installer wrapper template |
 
-**Không phải mọi resource đều được dùng trong mọi kiểu build**. Những hook như `-post-msi.wsf` chỉ có ý nghĩa với quy trình installer tương ứng; file `CustomPackDemo.ico` dùng được cả ở cấp launcher/app image.
+**Not every resource is used in every build type.** Hooks like `-post-msi.wsf` apply only to their respective installer workflow; `CustomPackDemo.ico` works at the launcher/app-image level too.
 
-### Khi nào nên chọn cờ chuẩn thay vì WiX template?
+### When to Choose Standard Flags Instead of WiX Templates?
 
-Nếu nhu cầu chỉ là thông tin ứng dụng hoặc shortcut:
+If you only need application metadata or shortcuts:
 
 ```text
 --name CustomPackDemo
@@ -229,87 +229,87 @@ Nếu nhu cầu chỉ là thông tin ứng dụng hoặc shortcut:
 --win-dir-chooser
 ```
 
-Đây là **danh sách option** (không phải command đầy đủ). `--win-menu`/`--win-shortcut`/`--win-dir-chooser` là Windows-only. Chỉ sửa `main.wxs` khi có yêu cầu thật sự vượt những cờ được hỗ trợ, và phải test cài/gỡ/nâng cấp sau đó.
+This is a **list of options** (not a complete command). `--win-menu`/`--win-shortcut`/`--win-dir-chooser` are Windows-only. Only edit `main.wxs` when requirements genuinely exceed supported flags, and test install/uninstall/upgrade afterward.
 
-### Ví dụ tạo MSI có điều kiện
+### Conditional MSI Creation Example
 
-Sau khi đã tạo JAR và có giấy phép sản phẩm hợp lệ:
+Once the JAR is built and a valid product license exists:
 
 ```powershell
 jpackage --type msi --name CustomPackDemo --input input --main-jar CustomPackDemo.jar --main-class CustomPackDemo --dest installers --resource-dir overrides --app-version 1.0 --license-file LICENSE.txt --win-menu --win-shortcut --verbose
 ```
 
-**Đây là lệnh minh họa cho máy Windows có WiX phù hợp, không phải một MSI đã được kiểm thử tại đây.** Môi trường thực hành của bài **không có lệnh `wix`, `candle` hoặc `light` trên `PATH`**; vì vậy chỉ phần build `--type app-image` được thực hiện thành công. Nếu MSI build thất bại do không tìm được WiX, lỗi đó **không tự chứng minh `--resource-dir` sai**.
+**This is an illustrative command for a Windows machine with compatible WiX, not a tested MSI here.** This lesson's practice environment **lacked `wix`, `candle`, or `light` on `PATH`**; hence only the `--type app-image` build was executed successfully. If an MSI build fails because WiX cannot be found, that error **does not prove `--resource-dir` is wrong**.
 
-Để tạo installer thật cần cài và xác nhận toolchain theo yêu cầu JDK, cung cấp `LICENSE.txt` thật, build package, sau đó cài/gỡ trên **máy test/VM**. Không cài thử MSI lên máy production chỉ để kiểm tra template.
+To build a real installer, install and verify the toolchain required by the JDK, provide a real `LICENSE.txt`, build the package, and install/uninstall on a **test machine/VM**. Never test-install an MSI on a production machine just to check a template.
 
-### Template WiX phải theo đúng bản toolchain
+### WiX Templates Must Match the Exact Toolchain Version
 
-Không tạo `main.wxs` hay `overrides.wxi` ngắn vài dòng rồi giả định là đủ. Một file WiX có thể chứa nhiều thành phần: directory tree, component IDs, UI, feature, shortcuts, điều kiện install/upgrade. Nếu thay không đầy đủ, MSI có thể build thất bại hoặc cài/gỡ sai.
+Do not write a few lines of `main.wxs` or `overrides.wxi` assuming it suffices. A WiX file may contain many elements: directory trees, component IDs, UI, features, shortcuts, and install/upgrade conditions. Incomplete replacements can break MSI builds, installs, or uninstalls.
 
-Quy trình nên là: build mặc định với `--verbose`/`--temp`, lấy file default của **chính JDK**, sửa tối thiểu, xây lại với `--resource-dir`, test install/uninstall và review mỗi lần nâng JDK/WiX.
+The right workflow is: run a default build with `--verbose`/`--temp`, extract the default files from **that exact JDK**, make minimal edits, rebuild with `--resource-dir`, test install/uninstall, and review whenever upgrading JDK/WiX.
 
-## 7. Linux DEB và RPM: template metadata và lifecycle script
+## 7. Linux DEB and RPM: Metadata Templates and Lifecycle Scripts
 
-Tên resource phụ thuộc hệ điều hành, và Linux còn chia thành DEB/RPM. Trong manual `jpackage` Java 25:
+Resource names depend on the operating system, and Linux splits into DEB/RPM. In the Java 25 `jpackage` manual:
 
-| Phạm vi | Tên file ví dụ | Ý nghĩa |
+| Scope | Example file name | Meaning |
 | --- | --- | --- |
-| Launcher Linux | `CustomPackDemo.png` | Icon PNG của launcher |
-| Desktop integration | `CustomPackDemo.desktop` | Desktop entry theo launcher |
-| DEB | `control` | Metadata control |
-| DEB | `copyright` | Tài liệu bản quyền |
-| DEB | `preinstall`, `postinstall` | Hook trước/sau cài |
-| DEB | `prerm`, `postrm` | Hook trước/sau gỡ |
-| RPM | `package-name.spec` | Spec của gói RPM, đổi thành tên package thực tế |
+| Linux launcher | `CustomPackDemo.png` | Launcher PNG icon |
+| Desktop integration | `CustomPackDemo.desktop` | Desktop entry for the launcher |
+| DEB | `control` | Control metadata |
+| DEB | `copyright` | Copyright file |
+| DEB | `preinstall`, `postinstall` | Pre/post-install hooks |
+| DEB | `prerm`, `postrm` | Pre/post-remove hooks |
+| RPM | `package-name.spec` | RPM package spec, renamed to the actual package name |
 
-**Đặc biệt chú ý tên file:** Một số tài liệu Debian hoặc hướng dẫn jpackage cũ sử dụng tên `preinst`, nhưng **manual jpackage Java 25** liệt kê **`preinstall`** là tên file template để override. Tên file của resource-dir phải theo JDK đang chạy, không tự đổi theo tên script native nếu `jpackage` mong đợi tên khác.
+**Pay special attention to file names:** Some Debian references or older `jpackage` guides use `preinst`, but the **Java 25 `jpackage` manual** lists **`preinstall`** as the override template filename. Resource-dir filenames must match what the running JDK expects; do not rename them to native script conventions if `jpackage` looks for a different name.
 
-Nếu chỉ cần icon hoặc shortcut, cân nhắc `--icon`, `--linux-shortcut` và các cờ `--linux-*` phù hợp trước khi can thiệp file `.desktop` hoặc `.spec`.
+If you only need icons or shortcuts, consider `--icon`, `--linux-shortcut`, and `--linux-*` flags before modifying `.desktop` or `.spec` files.
 
-**Script cài/gỡ có hệ quả bảo mật:** không hardcode quyền root tùy tiện, không tự ý xóa dữ liệu người dùng, không dùng mật khẩu trong script, không phụ thuộc network không kiểm soát. Kiểm thử trên distro mục tiêu, gồm install lần đầu, upgrade, cài lại và uninstall.
+**Install/uninstall scripts carry security consequences:** do not hardcode arbitrary root permissions, never delete user data recklessly, never embed passwords in scripts, and avoid uncontrolled network dependencies. Test on target distros across fresh install, upgrade, reinstall, and uninstall.
 
-## 8. macOS PKG và DMG: icon, hình nền, plist và script
+## 8. macOS PKG and DMG: Icons, Backgrounds, Plists, and Scripts
 
-macOS phân biệt app bundle, PKG installer và DMG image. Những resource trong manual `jpackage` Java 25:
+macOS distinguishes app bundles, PKG installers, and DMG images. Resources listed in the Java 25 `jpackage` manual:
 
-| Phạm vi | Tên ví dụ | Công dụng |
+| Scope | Example file name | Purpose |
 | --- | --- | --- |
-| Launcher | `CustomPackDemo.icns` | Icon launcher macOS |
-| App bundle | `Info.plist` | Metadata app |
-| Runtime | `Runtime-Info.plist` | Metadata Java runtime |
-| PKG/DMG | `CustomPackDemo-post-image.sh` | Script sau tạo app image |
-| PKG | `preinstall`, `postinstall` | Hook cài đặt |
-| PKG | `CustomPackDemo-background.png` | Hình nền Light Mode |
-| PKG | `CustomPackDemo-background-darkAqua.png` | Hình nền Dark Mode |
-| DMG | `CustomPackDemo-dmg-setup.scpt` | Script thiết lập DMG |
-| DMG | `CustomPackDemo-background.tiff` | Background DMG |
-| DMG | `CustomPackDemo-volume.icns` | Icon volume DMG |
-| DMG | `CustomPackDemo-license.plist` | Template license DMG |
+| Launcher | `CustomPackDemo.icns` | macOS launcher icon |
+| App bundle | `Info.plist` | App metadata |
+| Runtime | `Runtime-Info.plist` | Java runtime metadata |
+| PKG/DMG | `CustomPackDemo-post-image.sh` | Script after creating app image |
+| PKG | `preinstall`, `postinstall` | Installation hooks |
+| PKG | `CustomPackDemo-background.png` | Light Mode background |
+| PKG | `CustomPackDemo-background-darkAqua.png` | Dark Mode background |
+| DMG | `CustomPackDemo-dmg-setup.scpt` | DMG setup script |
+| DMG | `CustomPackDemo-background.tiff` | DMG background |
+| DMG | `CustomPackDemo-volume.icns` | DMG volume icon |
+| DMG | `CustomPackDemo-license.plist` | DMG license template |
 
-Nếu thay `Info.plist` hoặc entitlements, phải giữ các khóa hệ thống yêu cầu. Một plist thiếu trường hoặc sai định dạng có thể khiến macOS không nhận app, không cho ký hoặc không chạy đúng.
+If overriding `Info.plist` or entitlements, preserve all required system keys. A plist missing fields or malformed can prevent macOS from recognizing the app, block signing, or break execution.
 
-**Không nhầm ảnh với phần mở rộng:** `.icns`, `.png` và `.tiff` là các định dạng riêng. Đổi tên file JPEG thành TIFF không tạo TIFF hợp lệ. Dùng công cụ chuyển đổi ảnh phù hợp, kiểm tra cả Light/Dark Mode khi có hai background.
+**Do not confuse image files with extensions:** `.icns`, `.png`, and `.tiff` are distinct formats. Renaming a JPEG file to TIFF does not create a valid TIFF. Use proper image conversion tools and test both Light and Dark Mode when providing two backgrounds.
 
-**Tùy chỉnh installer không thay cho code signing/notarization.** Với bản phân phối macOS thật, còn cần kiểm tra chính sách Gatekeeper, bundle signing, chữ ký gói và quyền, theo yêu cầu kênh phát hành.
+**Installer customization does not replace code signing/notarization.** For real macOS distribution, also verify Gatekeeper policy, bundle signing, package signatures, and permissions per distribution channel rules.
 
-## 9. License, file associations và tài nguyên đi kèm
+## 9. Licenses, File Associations, and Bundled Resources
 
 ### 9.1. `--license-file`
 
-Nếu installer cần hiển thị điều khoản sử dụng, `jpackage` hỗ trợ:
+If the installer needs to display terms of use, `jpackage` supports:
 
 ```text
 --license-file LICENSE.txt
 ```
 
-Đây là cờ cấp **installer**, không đồng nghĩa đặt `LICENSE.txt` tùy ý trong `--resource-dir`. Trên Windows/macOS, nó có thể phục vụ giao diện yêu cầu người dùng chấp nhận điều khoản theo cơ chế trình cài. Một file license **chỉ dùng để trình cài hiển thị** không nhất thiết tự được đưa vào thư mục ứng dụng sau cài.
+This is an **installer-level** flag, not the same as placing an arbitrary `LICENSE.txt` inside `--resource-dir`. On Windows/macOS, it can drive UI requiring the user to accept terms per the installer mechanism. A license file **used only for installer UI display** is not necessarily copied into the installed app directory.
 
-Nếu người dùng cần đọc lại license sau cài, đưa **bản tài liệu đó vào payload** bằng `--input` hoặc `--app-content`, và kiểm tra file trong output. Nội dung license cần được chủ sở hữu sản phẩm phê duyệt; không sử dụng một mẫu văn bản kỹ thuật thay cho thỏa thuận pháp lý.
+If users need to read the license after installation, include **that document in the payload** via `--input` or `--app-content`, and verify the file in the output. License text must be approved by the product owner; do not use a technical placeholder instead of a real legal agreement.
 
 ### 9.2. `--file-associations`
 
-Muốn hệ điều hành liên kết loại file với ứng dụng, có thể tạo tệp **`associations.properties`**:
+To ask the OS to associate a file type with the application, create **`associations.properties`**:
 
 ```properties
 extension=ldemo
@@ -317,19 +317,19 @@ mime-type=application/x-launch-demo
 description=Launch Demo document
 ```
 
-Rồi thêm option:
+Then add the option:
 
 ```text
 --file-associations associations.properties
 ```
 
-`jpackage` nhận các key `extension`, `mime-type`, `icon` và `description`. Ví dụ bỏ key `icon` để không đưa đường dẫn icon giả. Khi cần icon association, chỉ rõ một file thực đúng định dạng OS và kiểm tra sự tương thích.
+`jpackage` recognizes keys `extension`, `mime-type`, `icon`, and `description`. The example omits `icon` to avoid referencing a fake icon path. When an association icon is needed, specify a real file in the proper OS format and test compatibility.
 
-Lưu ý: `--file-associations` không phải resource được tự tìm bởi `--resource-dir`. Khi test installer thật, cần thử double-click tài liệu `.ldemo` và xác nhận ứng dụng xử lý input path, hành vi default app và uninstall hợp lý.
+Note: `--file-associations` is not a resource auto-discovered in `--resource-dir`. When testing a real installer, double-click a `.ldemo` document and verify input path handling, default app behavior, and clean uninstallation.
 
-### 9.3. `--input` và `--app-content`
+### 9.3. `--input` and `--app-content`
 
-Dữ liệu runtime như file cấu hình, ảnh, hướng dẫn, mẫu dữ liệu… nên được đóng gói như **payload**:
+Runtime data such as config files, images, manuals, and sample data should be packaged as **payload**:
 
 ```text
 input/
@@ -340,32 +340,32 @@ extra/
   NOTICE.txt
 ```
 
-`--input input` cho công cụ biết payload cơ sở; `--app-content extra` bổ sung tài liệu/thư mục vào application image. Cách này khác bản chất với resource override.
+`--input input` specifies the base payload; `--app-content extra` adds extra documents/directories to the application image. This is fundamentally different from resource overrides.
 
-**Không đóng gói secret**, token hoặc dữ liệu riêng tư trong các tệp này. App image và installer có thể được mở và xem nội dung bởi người nhận.
+**Never package secrets**, tokens, or private data in these files. App images and installers can be extracted and inspected by recipients.
 
-## 10. Override template phức tạp: quy trình có khả năng bảo trì
+## 10. Complex Template Overrides: A Maintainable Workflow
 
-Một template như `main.wxs`, `control`, `package-name.spec` hoặc `Info.plist` liên quan trực tiếp đến hành vi installer. Khi cần sửa:
+Templates like `main.wxs`, `control`, `package-name.spec`, or `Info.plist` directly control installer behavior. When editing is needed:
 
-1. **Xác nhận yêu cầu**: không có cờ chuẩn nào đáp ứng được?
-2. **Chọn đúng platform/format và JDK**; không copy template Windows sang Linux.
-3. **Build bản mặc định** cùng JDK, thu log `--verbose` và file từ `--temp`.
-4. **Copy nguyên template phù hợp**, không bỏ nội dung chưa hiểu.
-5. **Thay đổi tối thiểu**, có diff và ghi chú lý do.
-6. **Đặt đúng tên trong `--resource-dir`**; tên launcher và package phải khớp.
-7. **Build và xem log** có nhận resource custom không.
-8. **Test output**: package metadata, image layout, icon, script và liên kết file.
-9. **Cài/gỡ/nâng cấp thực** trên VM/sandbox, cả khi user đã có bản cũ.
-10. **Review khi nâng JDK/toolchain** vì template của JDK mới có thể thay schema/biến/điều kiện build.
+1. **Confirm the requirement:** can no standard flag achieve it?
+2. **Match platform/format and JDK:** never copy Windows templates to Linux.
+3. **Build the default package** with the same JDK, capturing `--verbose` logs and files from `--temp`.
+4. **Copy the full matching template**, never omitting parts you don't understand.
+5. **Make minimal edits**, with clear diffs and comments explaining why.
+6. **Name files accurately in `--resource-dir`:** launcher and package names must match.
+7. **Build and check logs** to ensure the custom resource was loaded.
+8. **Test outputs:** package metadata, image layout, icons, scripts, and file associations.
+9. **Test real install/uninstall/upgrade** on a VM/sandbox, including when a previous version is installed.
+10. **Review upon JDK/toolchain upgrades** because newer JDK templates may change schemas, variables, or build conditions.
 
-Không nên sửa file build tạm rồi đưa vào sản phẩm mà không có source version control; một thay đổi bị thất lạc sẽ khó tái lập lúc phát hành bản mới.
+Never edit temporary build files and ship them without source version control; untracked changes are hard to reproduce on future releases.
 
-### `--temp` không phải nguồn cấu hình chính thức
+### `--temp` Is Not an Official Config Source
 
-`--temp` chỉ giữ output trung gian. Đừng sửa file trong đó sau khi build rồi tưởng đã thay bản phân phối. Những custom file thực sự cần được quản lý trong thư mục nguồn versioned và được truyền qua `--resource-dir` ở lần build mới.
+`--temp` holds only intermediate output. Never edit files inside it post-build expecting your distribution to update. Real custom files belong in a version-controlled source directory passed via `--resource-dir` on a fresh build.
 
-### Cần quản lý tài nguyên theo OS
+### Organize Resources by OS
 
 ```text
 packaging/
@@ -380,110 +380,110 @@ packaging/
     CustomPackDemo-background.tiff
 ```
 
-Sơ đồ trên là cách **tổ chức dự án tham khảo**, không phải bộ file bắt buộc. Chỉ copy resource thực sự cần dùng; không tạo template giả `overrides.wxi` hoặc ảnh giả chỉ để điền đủ sơ đồ.
+This layout is a **reference project organization**, not a mandatory set of files. Only include resources you actually need; do not create dummy `overrides.wxi` templates or placeholder images just to fill out the tree.
 
-## 11. Bảo mật và kiểm thử installer
+## 11. Security and Installer Testing
 
-Các tài nguyên như post-install script, WiX template, shell script, plist hay hình nền có thể được người dùng xem và đôi khi thực thi với đặc quyền trong quá trình cài. Vì vậy:
+Resources like post-install scripts, WiX templates, shell scripts, plists, and backgrounds can be inspected by users and sometimes execute with elevated privileges during setup. Therefore:
 
-- **Review script trước khi phát hành**; không dùng hook để tải/runs mã không rõ nguồn, tắt bảo vệ OS hoặc sửa state ngoài yêu cầu.
-- **Giữ quyền tối thiểu**; không đòi quyền administrator/root nếu installer không cần.
-- **Không nhúng mật khẩu/token** trong `.wxs`, `.wxi`, `.properties`, script hay resource payload.
-- **Thiết kế script idempotent** khi có thể; cài lại, upgrade và rollback phải xử lý được trạng thái đã tồn tại.
-- **Giữ nguyên dữ liệu người dùng** khi uninstall trừ khi yêu cầu sản phẩm nêu rõ khác.
-- **Ký và xác minh bản phát hành** theo chính sách OS; icon/logo/installer UI không bảo đảm mã thực thi an toàn.
-- **Kiểm tra bản quyền hình ảnh** và điều khoản license của tài nguyên thương hiệu.
-- **Kiểm tra file associations** không chiếm một extension phổ biến trái mong đợi người dùng.
-- **Không để lộ thư mục build tạm** chứa thông tin nhạy cảm; `--temp` giữ file sau build và cần lifecycle cleanup.
+- **Review scripts before release:** never use hooks to download/run untrusted code, disable OS protections, or modify out-of-scope system state.
+- **Least privilege:** do not demand admin/root rights if the installer does not need them.
+- **Never embed passwords/tokens** in `.wxs`, `.wxi`, `.properties`, scripts, or resource payloads.
+- **Design idempotent scripts** where possible; reinstalls, upgrades, and rollbacks must handle pre-existing state.
+- **Preserve user data** on uninstall unless product requirements explicitly state otherwise.
+- **Sign and verify releases** per OS policy; icons, logos, and installer UI do not prove executables are safe.
+- **Verify image copyrights** and license terms for brand assets.
+- **Ensure file associations** do not hijack common extensions against user expectations.
+- **Do not expose temporary build directories** containing sensitive data; `--temp` retains files post-build and needs lifecycle cleanup.
 
-### Ba cấp QA
+### Three QA Levels
 
-| Cấp | Kiểm tra |
+| Level | Verification |
 | --- | --- |
-| **A. Cú pháp và input** | Source/JAR hợp lệ, icon đúng format, resource-dir đúng tên, toolchain đủ, license/association tồn tại |
-| **B. Kết quả build** | `jpackage` exit code 0, `--verbose` xác nhận override, artifact có payload/metadata và launcher chạy được |
-| **C. Cài đặt thực tế** | Chạy installer trên OS đích, quan sát dialog/icon/license, shortcut, file association, upgrade, uninstall, quyền, dữ liệu |
+| **A. Syntax and inputs** | Valid source/JAR, proper icon format, exact resource-dir names, complete toolchain, license/association files exist |
+| **B. Build output** | `jpackage` exit code 0, `--verbose` confirms override, artifact holds payload/metadata, and launcher runs |
+| **C. Real installation** | Run installer on target OS, inspect dialogs/icon/license, shortcuts, file associations, upgrades, uninstallation, permissions, and data |
 
-**Mức B không thay thế mức C.** Một MSI có thể build thành công mà shortcut sai; một app image có launcher chạy được nhưng bộ cài thực tế chưa từng được tạo.
+**Level B does not replace Level C.** An MSI can build cleanly yet have broken shortcuts; an app image can have a working launcher while an actual installer was never created.
 
-### Những lỗi điển hình
+### Typical Mistakes
 
-| Lỗi | Vì sao sai | Cách đúng |
+| Mistake | Why it's wrong | Right approach |
 | --- | --- | --- |
-| Đưa `NOTICE.txt` vào `--resource-dir` rồi mong nó có trong app | Không phải tên resource override | `--input`/`--app-content` |
-| Đặt `icon.ico` thay vì `CustomPackDemo.ico` | Không khớp launcher | Dùng đúng tên hoặc `--icon` |
-| Đổi đuôi PNG thành ICO mà không chuyển định dạng | Dữ liệu icon sai | Tạo ICO thực và test |
-| Chỉ sửa `main.wxs` vài dòng | Thiếu cấu trúc WiX cần thiết | Copy template đầy đủ từ đúng JDK |
-| Dùng template hướng dẫn Java 14 incubator trên JDK hiện đại | Tên/format có thể lỗi thời | Dùng manual và template JDK đang chạy |
-| Tin `--resource-dir` được ưu tiên hơn `--icon` | Cờ trực tiếp thường có ưu tiên | Soát `--verbose` |
-| Dùng `--temp` làm thư mục custom | Nó là vùng trung gian, không phải override input | `--resource-dir` |
-| Nghĩ app image đã là installer native | Thiếu lifecycle cài/gỡ | Build package type tương ứng |
-| Build MSI khi thiếu WiX | Thiếu dependency toolchain | Kiểm tra môi trường trước khi sửa resource |
-| Tưởng `--license-file` cũng copy license vào app | Có thể chỉ phục vụ installer UI | Dùng payload nếu cần file sau cài |
-| Copy template macOS sang Linux | Resource theo OS khác nhau | Tách thư mục theo OS |
-| Hook installer thay đổi system không qua test | Có thể cài/gỡ lỗi hoặc gây hại | Test trong VM/sandbox và review |
-| Chỉ xem log build, không cài thử | Không biết hành vi thật | Test install/update/uninstall |
+| Putting `NOTICE.txt` in `--resource-dir` expecting it in the app | Not a recognized resource override name | Use `--input`/`--app-content` |
+| Naming `icon.ico` instead of `CustomPackDemo.ico` | Does not match launcher name | Use exact name or `--icon` |
+| Renaming PNG extension to ICO without converting | Invalid icon format data | Generate a real ICO and test |
+| Writing a few lines of `main.wxs` | Missing required WiX structure | Copy full template from the exact JDK |
+| Using Java 14 incubator template guides on modern JDKs | Names/formats may be outdated | Use the manual and templates for the running JDK |
+| Believing `--resource-dir` beats `--icon` | Direct flags typically take precedence | Check `--verbose` |
+| Using `--temp` as custom input dir | It is an intermediate staging area, not override input | Use `--resource-dir` |
+| Assuming an app image is a native installer | Lacks install/uninstall lifecycle | Build the corresponding package type |
+| Building MSI without WiX | Missing toolchain dependency | Check environment before debugging resources |
+| Assuming `--license-file` copies the license into the app | May only populate installer UI | Add to payload if needed post-install |
+| Copying macOS templates to Linux | OS-specific resources differ | Separate directories per OS |
+| Installer hooks modifying system state without tests | Can break installs/uninstalls or cause harm | Test in VM/sandbox and review |
+| Checking only build logs without test-installing | Real behavior remains unknown | Test install/update/uninstall |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Xác định đúng loại gói cần tạo: app image, MSI, EXE, DEB, RPM, PKG hay DMG?
-- [ ] Build trên đúng OS và JDK hiện hành, không dùng `jdk.incubator.jpackage`?
-- [ ] Đã phân biệt **template override** với **payload ứng dụng**?
-- [ ] Với icon/license/metadata đơn giản, đã ưu tiên option chính thức?
-- [ ] Các file trong `--resource-dir` có đúng tên được `jpackage` nhận biết không?
-- [ ] Resource có đúng định dạng thật: ICO/PNG/ICNS/TIFF/WiX/plist/script?
-- [ ] Template thay thế giữ toàn bộ thành phần bắt buộc của JDK/toolchain?
-- [ ] `--verbose` xác nhận resource custom được tải?
-- [ ] `--temp` được tạo đúng và có chính sách dọn dẹp?
-- [ ] App image chứa JAR, runtime và payload đúng vị trí?
-- [ ] Launcher thực sự chạy và nhận arguments đúng?
-- [ ] Toolchain installer native được cài trước khi test package?
-- [ ] License, shortcut, file association và script đã được kiểm tra trên OS đích?
-- [ ] Không nhúng secret hoặc dữ liệu người dùng vào package?
-- [ ] Build CI có khả năng tái lập và chạy test sau mỗi lần nâng JDK?
-- [ ] Chữ ký/gói phân phối theo chính sách OS đã được kiểm chứng?
+- [ ] Correct package type chosen: app image, MSI, EXE, DEB, RPM, PKG, or DMG?
+- [ ] Built on the right OS and current JDK without `jdk.incubator.jpackage`?
+- [ ] Distinguished **template overrides** from **application payload**?
+- [ ] Preferred official options for simple icons/licenses/metadata?
+- [ ] Files inside `--resource-dir` have exact names recognized by `jpackage`?
+- [ ] Resources are in real formats: ICO/PNG/ICNS/TIFF/WiX/plist/script?
+- [ ] Override templates retain all mandatory JDK/toolchain elements?
+- [ ] `--verbose` confirms custom resources were loaded?
+- [ ] `--temp` properly created and covered by cleanup policy?
+- [ ] App image contains JAR, runtime, and payload in the right locations?
+- [ ] Launcher actually runs and receives arguments properly?
+- [ ] Native installer toolchain installed prior to package tests?
+- [ ] License, shortcuts, file associations, and scripts tested on target OS?
+- [ ] No secrets or user data embedded in the package?
+- [ ] CI build is reproducible and re-tested on every JDK upgrade?
+- [ ] Package signatures/distribution verified per OS policy?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Tại sao `--resource-dir` không phải lựa chọn đúng để đóng gói một file hướng dẫn bất kỳ?**
+**1. Why is `--resource-dir` the wrong choice for bundling an arbitrary user manual file?**
 
-Vì nó chỉ cung cấp resource mà `jpackage` tìm bằng **tên đặc biệt**. Tài liệu cần có sau khi cài nên đưa qua `--input` hoặc `--app-content`.
+Because it only supplies resources that `jpackage` looks up by **special predefined names**. Files needed after installation should be passed via `--input` or `--app-content`.
 
-**2. Nếu chỉ muốn thay icon launcher, có nhất thiết phải viết lại `main.wxs` không?**
+**2. If you only want to change the launcher icon, do you need to rewrite `main.wxs`?**
 
-Không. Dùng `--icon` hoặc file icon có đúng tên trong `--resource-dir`; sửa template WiX là không cần thiết.
+No. Use `--icon` or an appropriately named icon file inside `--resource-dir`; editing the WiX template is unnecessary.
 
-**3. `--verbose` khác `--temp` ra sao?**
+**3. How do `--verbose` and `--temp` differ?**
 
-`--verbose` cho biết build đã chọn resource nào; `--temp` giữ các file trung gian để xem. Hai cờ có mục đích khác nhau.
+`--verbose` shows which resources the build selected; `--temp` preserves intermediate files for inspection. The two flags serve different purposes.
 
-**4. Windows app image có file `.exe` có đồng nghĩa đã có MSI installer không?**
+**4. Does a Windows app image containing an `.exe` file mean you already have an MSI installer?**
 
-Không. `.exe` trong app image là **launcher**. MSI/EXE installer phải build bằng loại package tương ứng và toolchain phù hợp.
+No. The `.exe` inside an app image is the **launcher**. MSI/EXE installers must be built with the corresponding package type and toolchain.
 
-**5. Vì sao không nên tạo `main.wxs` tối giản bằng vài dòng?**
+**5. Why should you not create a minimal few-line `main.wxs`?**
 
-Vì file override phải bảo toàn những thành phần/thuộc tính mà template default và WiX cần để tạo installer hợp lệ.
+Because an override file must preserve the elements and properties that the default template and WiX require to produce a valid installer.
 
-**6. Trên Linux DEB, nên lấy tên resource script trước cài từ đâu?**
+**6. On Linux DEB, where should you check the exact resource name for a pre-install script?**
 
-Từ `jpackage --verbose` và **manual của JDK đang sử dụng**. JDK 25 liệt kê `preinstall` cho resource override; không đoán từ tài liệu cũ.
+From `jpackage --verbose` and the **manual of the exact JDK in use**. JDK 25 lists `preinstall` for the resource override; do not guess from old docs.
 
-**7. `--license-file` và `--app-content` có cùng nhiệm vụ không?**
+**7. Do `--license-file` and `--app-content` do the same job?**
 
-Không. `--license-file` chỉ giấy phép cho cơ chế installer. `--app-content` đưa file vào payload ứng dụng; dùng cả hai khi vừa cần trình bày license lúc cài vừa cần file ở máy sau cài.
+No. `--license-file` supplies the license for the installer UI mechanism. `--app-content` places files into the application payload; use both if you want terms shown during setup and readable after installation.
 
-**8. Một resource override được log là đã tải; vậy có thể coi gói đã sẵn sàng phát hành chưa?**
+**8. A resource override is logged as loaded; is the package ready to ship?**
 
-Chưa. Cần kiểm thử installer thật, vòng đời cài/nâng cấp/gỡ, bảo mật, quyền và signing trên nền tảng mục tiêu.
+Not yet. You must test the real installer, install/upgrade/uninstall lifecycle, security, permissions, and signing on the target platform.
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Current Official Documentation
 
-- [Oracle Java 25 — Override jpackage Resources](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html): cơ chế `--resource-dir`, priority và cách đọc `--verbose`/`--temp`.
-- [Oracle Java 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): danh sách cờ và tên resource Windows/Linux/macOS hiện hành.
-- [Oracle Java 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): mục tiêu application image và installer native.
-- [Oracle Java 25 — Manage the Installation](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html): license, thư mục cài và các lựa chọn installer.
-- [Dev.java — jpackage](https://dev.java/learn/jvm/tool/jpackage/): tài liệu thực hành Java chính thức.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` chính thức từ Java 16.
+- [Oracle Java 25 — Override jpackage Resources](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html): `--resource-dir` mechanism, priority, and reading `--verbose`/`--temp`.
+- [Oracle Java 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): current flags and resource names for Windows/Linux/macOS.
+- [Oracle Java 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): purpose of application images and native installers.
+- [Oracle Java 25 — Manage the Installation](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html): license, install directory, and installer options.
+- [Dev.java — jpackage](https://dev.java/learn/jvm/tool/jpackage/): official hands-on Java documentation.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` official since Java 16.
 
-**Ghi nhớ:** `--resource-dir` chỉ dùng để **ghi đè resource/template mà jpackage nhận biết**; `--input`/`--app-content` dùng cho **file ứng dụng**; `--icon`, `--license-file` và `--file-associations` là **option chuyên dụng** nên ưu tiên khi đủ đáp ứng. Luôn kiểm chứng tên resource bằng `--verbose`, dùng template của đúng JDK và test installer trên hệ điều hành đích.
+**Remember:** `--resource-dir` is solely for **overriding resources/templates recognized by `jpackage`**; `--input`/`--app-content` are for **application files**; `--icon`, `--license-file`, and `--file-associations` are **dedicated options** to prefer whenever sufficient. Always verify resource names via `--verbose`, start from templates of the exact JDK, and test installers on the target operating system.

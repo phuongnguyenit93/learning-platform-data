@@ -1,25 +1,25 @@
-# Dùng trySetAccessible và xử lý trường hợp không được cấp quyền
+# Using trySetAccessible and Handling Permission Denial
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Đóng gói JDK. Reflection cho phép ứng dụng đọc metadata, gọi method hoặc làm việc với field và constructor mà không cần biết kiểu cụ thể tại thời điểm biên dịch. Tuy nhiên, Java Platform Module System giới hạn việc mở quyền truy cập sâu vào member không public. `AccessibleObject.trySetAccessible()` cung cấp cách yêu cầu quyền truy cập có kiểm soát: trả về `true` nếu có thể bật cờ accessible, trả về `false` nếu module/access control không cho phép. Bài học hướng dẫn cách dùng API này, xác định nguyên nhân bị từ chối, cấu hình `opens` đúng phạm vi và thiết kế fallback an toàn trên Java hiện đại.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** JDK Encapsulation. Reflection allows applications to inspect metadata, invoke methods, or work with fields and constructors without knowing concrete types at compile time. However, the Java Platform Module System restricts enabling deep access to non-public members. `AccessibleObject.trySetAccessible()` provides a controlled way to request access: it returns `true` if the accessible flag can be enabled, and `false` if module/access control disallows it. This lesson shows how to use this API, identify denial causes, configure `opens` with the right scope, and design safe fallbacks in modern Java.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra truy cập thông thường với việc bật cờ accessible cho reflection.
-- Dùng `trySetAccessible()` với `Field`, `Method` và `Constructor`.
-- Hiểu khác biệt giữa `canAccess()`, `trySetAccessible()` và `setAccessible(true)`.
-- Giải thích khi nào package phải được mở bằng `opens`.
-- Xử lý kết quả `false` mà không làm ứng dụng dừng đột ngột.
-- Kiểm tra module/package bằng `Module.isOpen()`.
-- Chọn API công khai hoặc Method Handles khi reflection sâu không phù hợp.
-- Tránh phụ thuộc vào việc sửa field `final` bằng reflection, đặc biệt từ JDK 26.
+- Distinguish ordinary access checks from enabling the accessible flag for reflection.
+- Use `trySetAccessible()` with `Field`, `Method`, and `Constructor`.
+- Understand the differences among `canAccess()`, `trySetAccessible()`, and `setAccessible(true)`.
+- Explain when a package must be opened using `opens`.
+- Handle a `false` result without abruptly crashing the application.
+- Inspect modules/packages with `Module.isOpen()`.
+- Choose public APIs or Method Handles when deep reflection is inappropriate.
+- Avoid relying on modifying `final` fields via reflection, especially from JDK 26 onward.
 
-## 1. trySetAccessible dùng để làm gì?
+## 1. What is trySetAccessible used for?
 
-`AccessibleObject` là lớp nền của các đối tượng reflection như `Field`, `Method` và `Constructor`. Những đối tượng này mặc định vẫn tuân theo quy tắc truy cập của Java. Khi framework cần truy cập một member mà code gọi bình thường không được phép truy cập, nó có thể yêu cầu bỏ qua một số kiểm tra bằng cách bật accessible flag.
+`AccessibleObject` is the base class of reflection objects such as `Field`, `Method`, and `Constructor`. These objects obey Java access rules by default. When a framework needs to access a member that ordinary calling code is not allowed to access, it can request suppressing certain checks by enabling the accessible flag.
 
-Java 9 bổ sung `trySetAccessible()` cùng với module system. API này vẫn hiện hành trong Java 16 và các JDK mới hơn. Nó hữu ích khi framework hoặc thư viện cần deep reflection nhưng phải xử lý được trường hợp module không cấp quyền.
+Java 9 added `trySetAccessible()` alongside the module system. This API remains current in Java 16 and newer JDKs. It is useful when a framework or library needs deep reflection yet must handle cases where a module does not grant permission.
 
 ```java
 Field field = User.class.getDeclaredField("email");
@@ -27,29 +27,29 @@ Field field = User.class.getDeclaredField("email");
 if (field.trySetAccessible()) {
     Object value = field.get(user);
 } else {
-    // Package không mở cho module đang gọi.
-    // Chuyển sang API công khai hoặc báo lỗi cấu hình rõ ràng.
+    // Package is not open to the calling module.
+    // Fall back to a public API or report a clear configuration error.
 }
 ```
 
-Kết quả của lời gọi:
+Result of the call:
 
-- `true`: accessible flag đã được bật. Code có thể dùng đối tượng reflection để truy cập member theo quyền đã được cấp.
-- `false`: Java không thể bật flag theo quy tắc truy cập hiện tại. Không tiếp tục gọi `get()`, `set()` hoặc `invoke()` với giả định rằng private access đã được cấp.
+- `true`: the accessible flag has been enabled. Code can use the reflection object to access the member per granted permissions.
+- `false`: Java cannot enable the flag under current access rules. Do not proceed to call `get()`, `set()`, or `invoke()` assuming private access was granted.
 
-Nếu accessible flag đã là `true`, `trySetAccessible()` không cần làm gì thêm và trả về `true`.
+If the accessible flag is already `true`, `trySetAccessible()` takes no further action and returns `true`.
 
-### 1.1. API này không phải cơ chế vượt qua module system
+### 1.1. This API is not a mechanism to bypass the module system
 
-`trySetAccessible()` không tự mở package của module khác. Nó chỉ hỏi runtime xem quyền truy cập có thể được bật theo module graph và Java access control hiện tại hay không.
+`trySetAccessible()` does not open another module's package by itself. It merely asks the runtime whether access can be enabled under the current module graph and Java access control.
 
-Ví dụ, một module có thể export package để module khác sử dụng public type, nhưng vẫn không mở package cho deep reflection vào private field. Trong trường hợp đó, `trySetAccessible()` trên private field có thể trả về `false`.
+For example, a module may export a package so other modules can use public types, while still not opening the package for deep reflection into private fields. In that case, `trySetAccessible()` on a private field can return `false`.
 
-Muốn cho module framework truy cập sâu, module chứa class phải mở package cho đúng module gọi bằng `opens` hoặc cấu hình runtime tương ứng.
+To allow a framework module deep access, the module containing the class must open the package to the exact calling module via `opens` or matching runtime configuration.
 
-### 1.2. Dùng cho Field, Method và Constructor
+### 1.2. Using it for Field, Method, and Constructor
 
-API thuộc `AccessibleObject` nên cách xử lý tương tự áp dụng cho cả ba loại:
+Because the API belongs to `AccessibleObject`, similar handling applies to all three types:
 
 ```java
 Field field = User.class.getDeclaredField("email");
@@ -58,21 +58,21 @@ Constructor<User> constructor =
         User.class.getDeclaredConstructor(String.class);
 ```
 
-Mỗi đối tượng có thể gọi `trySetAccessible()` riêng. Quyền bật thành công cho một member không có nghĩa mọi member khác trong package đều đã được bật; mỗi đối tượng reflection giữ trạng thái accessible flag của chính nó.
+Each object can invoke `trySetAccessible()` individually. Enabling access for one member does not mean every other member in the package is enabled; each reflection object maintains its own accessible flag state.
 
-## 2. Phân biệt canAccess, trySetAccessible và setAccessible
+## 2. Distinguishing canAccess, trySetAccessible, and setAccessible
 
-Ba API này có mục đích khác nhau:
+These three APIs serve different purposes:
 
-| API | Mục đích | Kết quả khi không có quyền |
+| API | Purpose | Result When Permission Is Denied |
 |---|---|---|
-| `canAccess(target)` | Kiểm tra caller hiện có thể truy cập member trên target không | Trả về `false` |
-| `trySetAccessible()` | Thử bật accessible flag để bỏ qua kiểm tra Java access control | Trả về `false` nếu không thể bật |
-| `setAccessible(true)` | Yêu cầu bật accessible flag | Ném `InaccessibleObjectException` nếu không thể bật |
+| `canAccess(target)` | Checks whether the caller can currently access the member on target | Returns `false` |
+| `trySetAccessible()` | Attempts to enable the accessible flag to suppress Java access control checks | Returns `false` if unable to enable |
+| `setAccessible(true)` | Requests enabling the accessible flag | Throws `InaccessibleObjectException` if unable to enable |
 
-`canAccess()` là phép kiểm tra, không phải yêu cầu cấp quyền. `trySetAccessible()` mới là thao tác thử bật accessible flag.
+`canAccess()` is a check, not a permission request. `trySetAccessible()` is the operation that attempts to enable the accessible flag.
 
-Ví dụ với field instance:
+Example with an instance field:
 
 ```java
 Field field = User.class.getDeclaredField("email");
@@ -82,7 +82,7 @@ boolean enabled = field.trySetAccessible();
 boolean accessibleAfter = field.canAccess(user);
 ```
 
-Với field instance hoặc instance method, đối số phải là object thuộc declaring class hoặc lớp con phù hợp. Với static field, static method và constructor, truyền `null`:
+For instance fields or instance methods, the argument must be an object of the declaring class or an appropriate subclass. For static fields, static methods, and constructors, pass `null`:
 
 ```java
 Field counter = Metrics.class.getDeclaredField("count");
@@ -93,32 +93,32 @@ Constructor<User> constructor =
 boolean canCreate = constructor.canAccess(null);
 ```
 
-Nếu truyền sai loại receiver, `canAccess()` ném `IllegalArgumentException`. Đừng truyền `null` cho instance field hoặc instance method.
+If an invalid receiver type is passed, `canAccess()` throws `IllegalArgumentException`. Do not pass `null` for an instance field or instance method.
 
-### 2.1. Không dùng isAccessible
+### 2.1. Do not use isAccessible
 
-`AccessibleObject.isAccessible()` đã deprecated từ Java 9. Tên phương thức dễ gây hiểu lầm: nó trả về trạng thái accessible flag đã được bật hay chưa, không trả lời trực tiếp caller có quyền truy cập member hay không.
+`AccessibleObject.isAccessible()` has been deprecated since Java 9. Its method name is misleading: it returns whether the accessible flag has been enabled, rather than directly answering whether the caller can access the member.
 
-Khi cần kiểm tra quyền truy cập hiện tại, dùng `canAccess(target)`. Khi cần thử bật quyền deep reflection, dùng `trySetAccessible()`.
+When checking current access permission, use `canAccess(target)`. When attempting to enable deep reflection permission, use `trySetAccessible()`.
 
-Không dùng `isAccessible()` trong code mới.
+Do not use `isAccessible()` in new code.
 
-## 3. Khi nào trySetAccessible có thể thành công?
+## 3. When can trySetAccessible succeed?
 
-Quyền bật accessible flag phụ thuộc vào caller, declaring class, member và module chứa package. Những trường hợp chính được API quy định gồm:
+Permission to enable the accessible flag depends on the caller, declaring class, member, and module containing the package. Key cases specified by the API include:
 
-- Caller và declaring class nằm trong cùng module.
-- Member là public, declaring class là public và package được export tới module của caller.
-- Member là protected static, declaring class là public, package được export tới caller và caller là subclass phù hợp.
-- Package chứa declaring class được mở cho module của caller.
+- The caller and declaring class reside in the same module.
+- The member is public, the declaring class is public, and the package is exported to the caller's module.
+- The member is protected static, the declaring class is public, the package is exported to the caller, and the caller is an appropriate subclass.
+- The package containing the declaring class is open to the caller's module.
 
-Các package thuộc unnamed module và open module được xem là mở cho mọi module ở runtime. Điều này giải thích vì sao reflection trên classpath thường dễ hoạt động hơn trên named module, nhưng không nên dựa vào hành vi classpath khi triển khai một ứng dụng modular.
+Packages belonging to unnamed modules and open modules are treated as open to all modules at runtime. This explains why reflection on the classpath often works more easily than on named modules, yet you should not rely on classpath behavior when deploying a modular application.
 
-Với deep reflection vào private member của một class thuộc module khác, trường hợp cần quan tâm nhất là package phải được mở cho module đang gọi.
+For deep reflection into private members of a class belonging to another module, the most critical condition is that the package must be open to the calling module.
 
-### 3.1. Export không thay thế opens
+### 3.1. Export does not replace opens
 
-Ví dụ module domain:
+Example domain module:
 
 ```java
 module com.example.domain {
@@ -126,7 +126,7 @@ module com.example.domain {
 }
 ```
 
-Module reflector:
+Reflector module:
 
 ```java
 module com.example.reflector {
@@ -134,9 +134,9 @@ module com.example.reflector {
 }
 ```
 
-Module reflector có thể import public type trong package `com.example.domain.model`. Nhưng package chỉ được export; nó chưa được mở cho deep reflection. Nếu `User` có private field `email`, lời gọi `trySetAccessible()` từ module reflector có thể trả về `false`.
+The reflector module can import public types in package `com.example.domain.model`. However, the package is only exported; it is not open for deep reflection. If `User` has a private field `email`, calling `trySetAccessible()` from the reflector module can return `false`.
 
-Để cho phép reflection sâu, module domain có thể khai báo qualified opens:
+To permit deep reflection, the domain module can declare a qualified opens:
 
 ```java
 module com.example.domain {
@@ -145,33 +145,33 @@ module com.example.domain {
 }
 ```
 
-Giờ đây module `com.example.reflector` có thể yêu cầu quyền truy cập sâu vào member trong package đó. Các module khác không tự động nhận quyền tương tự.
+Now module `com.example.reflector` can request deep access to members in that package. Other modules do not automatically receive the same permission.
 
-### 3.2. Mở package ở runtime
+### 3.2. Opening packages at runtime
 
-Khi chưa thể sửa module descriptor của thư viện, có thể dùng launcher option `--add-opens` để mở một package cụ thể cho module đích:
+When a library's module descriptor cannot yet be modified, the launcher option `--add-opens` can open a specific package to a target module:
 
 ```text
 java --add-opens com.example.domain/com.example.domain.model=com.example.reflector ...
 ```
 
-Nếu framework chạy trên classpath, module đích là `ALL-UNNAMED`:
+If the framework runs on the classpath, the target module is `ALL-UNNAMED`:
 
 ```text
 java --add-opens com.example.domain/com.example.domain.model=ALL-UNNAMED -jar application.jar
 ```
 
-`--add-opens` là cấu hình runtime. Nó không thay đổi source code hay biến package thành API compile-time. Chỉ mở đúng package và đúng module thực sự cần reflection; ghi nhận flag như một cấu hình triển khai có chủ sở hữu và kế hoạch loại bỏ khi dependency đã được cập nhật.
+`--add-opens` is runtime configuration. It does not change source code or turn a package into a compile-time API. Open only the exact package and exact module genuinely needing reflection; document the flag as a deployment configuration with an owner and a removal plan once the dependency is updated.
 
-Không dùng `--illegal-access` làm cách mở quyền trong Java hiện đại. Cơ chế chuyển tiếp đó đã lỗi thời và không còn cấp quyền truy cập như các JDK cũ.
+Do not use `--illegal-access` as a way to open permissions in modern Java. That transitional mechanism is obsolete and no longer grants access as in older JDKs.
 
-JDK internals cũng chịu strong encapsulation. Java 16 áp dụng mặc định chặt hơn cho phần lớn internal API qua JEP 396; Java 17 tiếp tục hoàn tất thay đổi này qua JEP 403. `trySetAccessible()` không tự mở package của `java.base` hoặc module JDK khác. Nếu framework đang truy cập private member trong JDK, hãy ưu tiên nâng cấp framework và dùng API được tài liệu hóa; chỉ xem `--add-opens` là cấu hình chuyển tiếp hẹp khi đã xác định chính xác package và module cần quyền.
+JDK internals are also subject to strong encapsulation. Java 16 applied stricter defaults for most internal APIs via JEP 396; Java 17 completed this change via JEP 403. `trySetAccessible()` does not open packages of `java.base` or other JDK modules by itself. If a framework accesses private members in the JDK, prefer upgrading the framework and using documented APIs; treat `--add-opens` only as a narrow transitional configuration after pinpointing the exact package and module requiring permission.
 
-## 4. Xử lý khi trySetAccessible trả về false
+## 4. Handling when trySetAccessible returns false
 
-Kết quả `false` là một nhánh xử lý bình thường của API, không phải lỗi runtime bất ngờ. Framework nên quyết định rõ việc tiếp tục, dùng fallback hay dừng với thông báo có ích.
+A `false` result is a normal API execution branch, not an unexpected runtime error. Frameworks should decide clearly whether to continue, use a fallback, or stop with a helpful message.
 
-Ví dụ class domain có accessor công khai:
+Example domain class with a public accessor:
 
 ```java
 package com.example.domain.model;
@@ -189,7 +189,7 @@ public final class User {
 }
 ```
 
-Một thành phần reflection có thể ưu tiên đọc private field khi package đã mở, và dùng accessor nếu chưa được cấp quyền:
+A reflection component can prefer reading the private field when the package is open, and use the accessor if permission was not granted:
 
 ```java
 package com.example.reflector;
@@ -212,11 +212,11 @@ public final class UserInspector {
 }
 ```
 
-Ví dụ này minh họa fallback. Trong một ứng dụng thực tế, nếu accessor đã là hợp đồng phù hợp thì nên gọi accessor trực tiếp, không cần reflection. Reflection chỉ nên được dùng khi thư viện thật sự phải làm việc với metadata hoặc kiểu chưa biết trước.
+This example illustrates a fallback. In a real application, if an accessor is already an appropriate contract, call the accessor directly without reflection. Reflection should only be used when a library genuinely has to work with metadata or types unknown in advance.
 
-### 4.1. Khi không có fallback phù hợp
+### 4.1. When no suitable fallback exists
 
-Nếu framework bắt buộc phải đọc private field và không có API thay thế, hãy dừng sớm với lỗi nêu rõ package và module cần mở:
+If a framework strictly must read a private field and has no alternative API, fail fast with an error stating the module and package needing opening:
 
 ```java
 Field field = User.class.getDeclaredField("email");
@@ -234,23 +234,23 @@ if (!field.trySetAccessible()) {
 }
 ```
 
-Thông báo này giúp người vận hành biết cần kiểm tra module descriptor hoặc cấu hình `--add-opens` nào. Tránh thông báo chung chung như “reflection failed”, vì nguyên nhân có thể là module chưa mở, field không tồn tại hoặc caller dùng sai receiver.
+This message tells operators which module descriptor or `--add-opens` configuration to inspect. Avoid generic messages like "reflection failed", because the cause could be an unopened module, a missing field, or a caller passing the wrong receiver.
 
-### 4.2. Phân biệt false với exception
+### 4.2. Distinguishing false from exceptions
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| `trySetAccessible()` trả `false` | Không tiếp tục truy cập private member; fallback hoặc báo lỗi cấu hình |
-| `setAccessible(true)` không thể bật quyền | Có thể ném `InaccessibleObjectException` |
-| `Field.get()` không có quyền truy cập cần thiết | Ném `IllegalAccessException` |
-| Không tìm thấy field/method/constructor | Ném `NoSuchFieldException`, `NoSuchMethodException` hoặc lỗi tương ứng |
-| `canAccess()` nhận receiver sai | Ném `IllegalArgumentException` |
+| `trySetAccessible()` returns `false` | Do not proceed to access private member; fall back or report configuration error |
+| `setAccessible(true)` cannot enable permission | May throw `InaccessibleObjectException` |
+| `Field.get()` lacks required access permission | Throws `IllegalAccessException` |
+| Field/method/constructor not found | Throws `NoSuchFieldException`, `NoSuchMethodException`, or corresponding error |
+| `canAccess()` receives wrong receiver | Throws `IllegalArgumentException` |
 
-Nếu đã chọn `trySetAccessible()`, hãy xử lý boolean return trước khi gọi `get()`, `set()` hoặc `invoke()`. Không nên gọi `setAccessible(true)` chỉ để thay một kết quả boolean bằng exception mà code không xử lý.
+If you choose `trySetAccessible()`, handle the boolean return before calling `get()`, `set()`, or `invoke()`. Do not call `setAccessible(true)` merely to swap a boolean result for an unhandled exception.
 
-## 5. Kiểm tra trạng thái module bằng Module.isOpen
+## 5. Checking module state with Module.isOpen
 
-Khi framework cần chẩn đoán module access, có thể kiểm tra package có được mở cho module caller không:
+When a framework needs to diagnose module access, it can check whether a package is open to the caller module:
 
 ```java
 Module targetModule = User.class.getModule();
@@ -263,23 +263,23 @@ boolean opened = targetModule.isOpen(packageName, callerModule);
 System.out.println("Package opened to caller: " + opened);
 ```
 
-`Module.isOpen(packageName, otherModule)` trả về `true` khi package được mở cho module đích, kể cả trường hợp mở qualified. Nếu cần kiểm tra quyền export source-level, dùng `isExported()`; nhưng `isExported()` không phải phép kiểm tra thay thế cho deep reflection. Khi câu hỏi là private member có thể được mở cho reflection hay không, hãy kiểm tra `isOpen()`.
+`Module.isOpen(packageName, otherModule)` returns `true` when the package is open to the target module, including qualified opens. To check source-level export permission, use `isExported()`; however, `isExported()` is not a substitute check for deep reflection. When the question is whether a private member can be opened for reflection, check `isOpen()`.
 
-Có thể dùng thông tin này trong diagnostic log:
+You can include this information in diagnostic logs:
 
-- Tên module chứa class.
-- Tên module caller.
-- Package chứa member.
-- Trạng thái `isOpen`.
-- Tên member mà framework đang cố truy cập.
+- Name of the module containing the class.
+- Name of the caller module.
+- Package containing the member.
+- `isOpen` status.
+- Member name the framework is attempting to access.
 
-Không ghi giá trị private của field vào log chỉ để chẩn đoán quyền truy cập.
+Do not log private field values simply to diagnose access permissions.
 
-## 6. Áp dụng cho Method và Constructor
+## 6. Applying to Method and Constructor
 
-`trySetAccessible()` không chỉ dùng với field. Framework có thể cần gọi private method hoặc constructor khi tích hợp với một thư viện cũ hoặc cơ chế plugin.
+`trySetAccessible()` is not limited to fields. Frameworks may need to invoke private methods or constructors when integrating with legacy libraries or plugin mechanisms.
 
-Ví dụ private method:
+Private method example:
 
 ```java
 Method method = User.class.getDeclaredMethod("normalizeEmail");
@@ -292,7 +292,7 @@ if (!method.trySetAccessible()) {
 Object normalized = method.invoke(user);
 ```
 
-Ví dụ private constructor:
+Private constructor example:
 
 ```java
 Constructor<User> constructor =
@@ -306,21 +306,21 @@ if (!constructor.trySetAccessible()) {
 User user = constructor.newInstance("dev@example.com");
 ```
 
-Cả hai ví dụ đều cần import các lớp reflection tương ứng. Khi gọi `Method.invoke()`, lỗi từ method đích được bọc trong `InvocationTargetException`. Framework nên kiểm tra cause để phân biệt lỗi nghiệp vụ với lỗi reflection.
+Both examples require importing the corresponding reflection classes. When calling `Method.invoke()`, errors thrown by the target method are wrapped in `InvocationTargetException`. Frameworks should inspect the cause to distinguish business errors from reflection errors.
 
-Nếu có thể tạo object qua public constructor, factory method hoặc dependency injection API, ưu tiên các điểm mở rộng công khai đó thay vì gọi private constructor.
+If objects can be created via public constructors, factory methods, or dependency injection APIs, prefer those public extension points instead of calling private constructors.
 
-## 7. trySetAccessible không đồng nghĩa có thể sửa mọi field
+## 7. trySetAccessible does not mean every field can be modified
 
-Bật accessible flag chỉ liên quan đến kiểm tra truy cập. Nó không bảo đảm mọi thao tác đọc/ghi đều hợp lệ.
+Enabling the accessible flag only concerns access checks. It does not guarantee every read/write operation is valid.
 
-Các field không thể được sửa bằng reflection theo cách thông thường gồm:
+Fields that cannot be modified via ordinary reflection include:
 
-- `static final` field.
-- `final` field trong record.
-- `final` field của hidden class.
+- `static final` fields.
+- `final` fields in records.
+- `final` fields of hidden classes.
 
-Đặc biệt với record, các component được thiết kế để mang dữ liệu bất biến sau khi khởi tạo. Nếu cần tạo record với giá trị khác, gọi canonical constructor thay vì tìm cách ghi vào field private:
+Particularly for records, components are designed to hold immutable data after construction. If you need to construct a record with different values, invoke the canonical constructor rather than attempting to write to private fields:
 
 ```java
 public record UserView(String email, boolean active) {}
@@ -328,21 +328,21 @@ public record UserView(String email, boolean active) {}
 UserView view = new UserView("dev@example.com", true);
 ```
 
-### 7.1. Lưu ý thay đổi từ JDK 26 về final field
+### 7.1. Note on JDK 26 changes regarding final fields
 
-Từ JDK 26, việc sửa một instance field `final` bằng deep reflection tạo cảnh báo runtime theo JEP 500. Mặc định, thao tác còn được cho phép trong giai đoạn chuẩn bị, nhưng một JDK tương lai sẽ chặn mutation này nếu không được bật rõ ràng.
+Starting in JDK 26, mutating a `final` instance field via deep reflection triggers a runtime warning per JEP 500. By default, the operation remains permitted during the preparation phase, yet a future JDK will block this mutation unless explicitly enabled.
 
-Điều này có nghĩa thư viện không nên dùng `trySetAccessible()` rồi `Field.set()` để thay đổi field final như một kỹ thuật khởi tạo object thông thường. Cảnh báo JDK 26 là tín hiệu cần nâng cấp thư viện hoặc thay đổi cách tạo object. Các tùy chọn cho phép mutation chỉ nên được xem là biện pháp tương thích có kiểm soát trong quá trình migration, không phải thiết kế mặc định cho ứng dụng mới.
+This means libraries should not use `trySetAccessible()` followed by `Field.set()` to alter final fields as a routine object initialization technique. The JDK 26 warning signals the need to upgrade the library or change object construction. Options permitting mutation should only be treated as controlled compatibility measures during migration, not default designs for new applications.
 
-Khi làm việc với record hoặc immutable object, hãy dùng constructor, factory, builder hoặc API deserialization có hỗ trợ mô hình bất biến. Với field mutable không final, chỉ ghi khi package đã mở và hợp đồng của thư viện cho phép thay đổi trạng thái đó.
+When working with records or immutable objects, use constructors, factories, builders, or deserialization APIs that support immutability. For mutable non-final fields, write only when the package is open and the library's contract allows mutating that state.
 
-## 8. Khi nào nên dùng Method Handles?
+## 8. When should Method Handles be used?
 
-Một số framework cần một cơ chế truy cập member có thể tái sử dụng thay vì gọi reflection lặp đi lặp lại. Method Handles có thể là lựa chọn phù hợp nếu ứng dụng cần một lookup có quyền rõ ràng.
+Some frameworks need a reusable member access mechanism instead of repeated reflection calls. Method Handles can be a suitable choice if the application needs a lookup with explicit privileges.
 
-`MethodHandles.privateLookupIn()` có thể tạo lookup với quyền private trong class đích khi các điều kiện module được đáp ứng. Nếu class thuộc module khác, package phải được mở cho module caller và caller cần đọc module chứa class đích.
+`MethodHandles.privateLookupIn()` can create a lookup with private privileges on the target class when module conditions are met. If the class belongs to another module, the package must be open to the caller module and the caller must read the module containing the target class.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(
@@ -359,13 +359,13 @@ VarHandle emailHandle = lookup.findVarHandle(
 String email = (String) emailHandle.get(user);
 ```
 
-Method Handles không phải đường vòng để bỏ qua `opens`. Chúng vẫn tuân theo quyền lookup và module access. Hãy chọn reflection khi cần metadata linh hoạt; chọn Method Handles khi cần handle có kiểu rõ ràng và được tạo một lần để tái sử dụng.
+Method Handles are not a backdoor to bypass `opens`. They still obey lookup privileges and module access. Choose reflection when flexible metadata inspection is needed; choose Method Handles when strongly typed handles created once for reuse are needed.
 
-## 9. Kiểm thử trường hợp được cấp và bị từ chối quyền
+## 9. Testing permitted and denied access cases
 
-Một test chạy hoàn toàn trên classpath có thể không tái hiện đúng lỗi module encapsulation vì unnamed module có các package mở rộng rãi cho reflection. Để kiểm tra tình huống bị từ chối do module, hãy chạy test với named module trên module path.
+A test run entirely on the classpath may fail to reproduce module encapsulation errors because unnamed modules have packages broadly open to reflection. To test module-based denial scenarios, run tests with named modules on the module path.
 
-Giả sử module domain export package model nhưng không mở package:
+Suppose the domain module exports the model package without opening it:
 
 ```java
 module com.example.domain {
@@ -373,7 +373,7 @@ module com.example.domain {
 }
 ```
 
-Module test/reflector đọc module domain:
+The test/reflector module reads the domain module:
 
 ```java
 module com.example.reflector {
@@ -382,7 +382,7 @@ module com.example.reflector {
 }
 ```
 
-Test kiểm tra private field không thể bật accessible flag:
+Test verifying the private field cannot enable the accessible flag:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -403,7 +403,7 @@ class TrySetAccessibleDeniedTest {
 }
 ```
 
-Sau đó thêm qualified opens trong module domain:
+Next, add a qualified opens in the domain module:
 
 ```java
 module com.example.domain {
@@ -412,7 +412,7 @@ module com.example.domain {
 }
 ```
 
-Test thành công:
+Passing test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -434,81 +434,81 @@ class TrySetAccessibleAllowedTest {
 }
 ```
 
-Hai test cần được chạy trong hai cấu hình module tương ứng. Không thể kỳ vọng test denied vẫn trả false sau khi package đã được mở cho module test.
+The two tests must run under their respective module configurations. You cannot expect the denied test to still return false once the package has been opened to the test module.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Gọi `setAccessible(true)` rồi giả định luôn thành công | Module có thể không mở package | Dùng `trySetAccessible()` và xử lý `false` |
-| Dùng `canAccess()` như thao tác cấp quyền | Đây chỉ là phép kiểm tra hiện trạng | Gọi `trySetAccessible()` khi cần deep reflection |
-| Truyền `null` cho instance field | Receiver không hợp lệ | Truyền object đúng kiểu; chỉ dùng null cho static member/constructor |
-| Nhầm `exports` với `opens` | Export không cấp deep reflection vào private member | Mở package cho module framework |
-| Mở toàn bộ module cho mọi framework | Tăng bề mặt truy cập không cần thiết | Dùng qualified `opens` |
-| Bắt mọi exception rồi tiếp tục | Có thể che lỗi thiếu field hoặc lỗi nghiệp vụ | Phân biệt lỗi module, lookup và lỗi khi gọi member |
-| Dùng `isAccessible()` | API deprecated và tên gây hiểu nhầm | Dùng `canAccess()` |
-| Dùng reflection để sửa record component | Field của record không thể được sửa theo cách này | Tạo record mới qua constructor |
-| Dùng reflection sửa final field thông thường | JDK 26 phát cảnh báo và sẽ siết chặt hơn | Loại bỏ final-field mutation |
-| Nghĩ Method Handles bỏ qua module access | Lookup vẫn phải có quyền thích hợp | Cấp `opens` hẹp hoặc dùng API công khai |
+| Calling `setAccessible(true)` and assuming it always succeeds | Module may not open the package | Use `trySetAccessible()` and handle `false` |
+| Using `canAccess()` as a permission-granting operation | It is merely a current-state check | Call `trySetAccessible()` when deep reflection is needed |
+| Passing `null` for an instance field | Invalid receiver | Pass an object of the right type; use null only for static members/constructors |
+| Confusing `exports` with `opens` | Export does not grant deep reflection into private members | Open the package to the framework module |
+| Opening the entire module to every framework | Expands access surface unnecessarily | Use qualified `opens` |
+| Catching all exceptions and continuing | Can mask missing fields or business errors | Distinguish module, lookup, and member-invocation errors |
+| Using `isAccessible()` | Deprecated API with misleading name | Use `canAccess()` |
+| Using reflection to mutate record components | Record fields cannot be mutated this way | Construct a new record via its constructor |
+| Using reflection to mutate ordinary final fields | JDK 26 emits warnings and will tighten restrictions further | Eliminate final-field mutation |
+| Thinking Method Handles bypass module access | Lookup still must hold appropriate privileges | Grant narrow `opens` or use public APIs |
 
-## 11. Quy trình xử lý lỗi truy cập
+## 11. Access error resolution workflow
 
-Khi `trySetAccessible()` trả về `false` hoặc framework nhận `InaccessibleObjectException`, hãy làm theo thứ tự:
+When `trySetAccessible()` returns `false` or a framework receives `InaccessibleObjectException`, proceed in order:
 
-1. Xác định chính xác member cần truy cập: field, method hay constructor.
-2. Xác định module chứa declaring class và module caller.
-3. Kiểm tra package có được export hay open cho caller không.
-4. Xác định nhu cầu thực sự là truy cập public API hay deep reflection.
-5. Tìm accessor, constructor, factory hoặc SPI công khai có thể thay thế.
-6. Nếu deep reflection là yêu cầu hợp lệ, thêm qualified `opens` trong module descriptor hoặc `--add-opens` runtime có phạm vi hẹp.
-7. Chạy integration test trên module path với JDK mục tiêu.
-8. Kiểm tra framework có đang sửa `final` field hay không; xử lý cảnh báo JDK 26 nếu có.
-9. Ghi lại module/package cần quyền trong tài liệu triển khai và loại bỏ cấu hình tạm khi dependency đã được nâng cấp.
+1. Identify the exact member needing access: field, method, or constructor.
+2. Identify the module containing the declaring class and the caller module.
+3. Check whether the package is exported or open to the caller.
+4. Determine whether the actual requirement is public API access or deep reflection.
+5. Look for public accessors, constructors, factories, or SPIs that can replace reflection.
+6. If deep reflection is a valid requirement, add qualified `opens` in the module descriptor or narrowly scoped runtime `--add-opens`.
+7. Run integration tests on the module path with the target JDK.
+8. Check whether the framework mutates `final` fields; address JDK 26 warnings if present.
+9. Document the module/package requiring permission in deployment docs and remove temporary configuration once dependencies are upgraded.
 
-Không mở package trước khi biết module nào thực sự cần quyền. Điều đó giúp cấu hình dễ kiểm tra và tránh cấp quyền sâu ngoài phạm vi nghiệp vụ.
+Do not open packages before knowing which module genuinely needs permission. That keeps configuration auditable and avoids granting deep access beyond business scope.
 
-## 12. Checklist sử dụng trySetAccessible
+## 12. Checklist for using trySetAccessible
 
-Trước khi đưa reflection vào ứng dụng, hãy kiểm tra:
+Before introducing reflection into an application, check:
 
-1. Có thể dùng public accessor hoặc constructor thay reflection không?
-2. Member cần truy cập có thực sự private/protected không?
-3. Đã gọi `trySetAccessible()` và xử lý cả hai kết quả true/false chưa?
-4. `canAccess()` có nhận đúng receiver cho instance/static member không?
-5. Module caller và module chứa class đã được xác định chưa?
-6. Package có được mở đúng cho module caller không?
-7. Có thể dùng qualified `opens` thay vì mở rộng toàn module không?
-8. Có phân biệt `exports` với `opens` không?
-9. Có test trên named module path không?
-10. Có tránh mutation đối với record component và field final không?
-11. Framework có ghi log đủ module/package để chẩn đoán mà không lộ dữ liệu nhạy cảm không?
-12. Có kế hoạch thay thế reflection nội bộ bằng API được hỗ trợ không?
+1. Can a public accessor or constructor be used instead of reflection?
+2. Is the member needing access genuinely private/protected?
+3. Is `trySetAccessible()` called with both true and false results handled?
+4. Does `canAccess()` receive the right receiver for instance/static members?
+5. Have the caller module and declaring module been identified?
+6. Is the package opened accurately to the caller module?
+7. Can qualified `opens` be used instead of opening the entire module?
+8. Are `exports` and `opens` properly distinguished?
+9. Are there tests on the named module path?
+10. Is mutation of record components and final fields avoided?
+11. Does the framework log sufficient module/package details for diagnostics without exposing sensitive data?
+12. Is there a plan to replace internal reflection with supported APIs?
 
-## 13. Bài tập vận dụng
+## 13. Practice exercises
 
-**Bài 1 — canAccess và trySetAccessible:** Tạo class `Account` có private field `status`. Gọi `canAccess(account)` trước và sau `trySetAccessible()`. Giải thích vì sao hai kết quả thay đổi.
+**Exercise 1 — canAccess and trySetAccessible:** Create an `Account` class with a private field `status`. Call `canAccess(account)` before and after `trySetAccessible()`. Explain why the two results change.
 
-**Bài 2 — Module không mở package:** Tạo hai named module `domain` và `reflector`. Export package chứa `Account` nhưng không mở package. Viết test chứng minh `trySetAccessible()` trả false cho private field.
+**Exercise 2 — Module without open package:** Create two named modules `domain` and `reflector`. Export the package containing `Account` without opening it. Write a test proving `trySetAccessible()` returns false for the private field.
 
-**Bài 3 — Qualified opens:** Mở package cho riêng module `reflector`. Chạy lại test và kiểm tra `trySetAccessible()` trả true. Thử từ module thứ ba để xác minh quyền không được cấp đại trà.
+**Exercise 3 — Qualified opens:** Open the package specifically to module `reflector`. Re-run the test and verify `trySetAccessible()` returns true. Test from a third module to verify permission is not granted broadly.
 
-**Bài 4 — Fallback:** Viết một inspector ưu tiên reflection nhưng dùng accessor công khai khi quyền không được cấp. Kiểm tra cả hai cấu hình module.
+**Exercise 4 — Fallback:** Write an inspector that prefers reflection yet uses a public accessor when permission is denied. Test both module configurations.
 
-**Bài 5 — Record và final field:** Tạo record `AccountView`, thử đọc component bằng accessor và phân tích vì sao không nên dùng reflection để sửa field. Kiểm tra log khi thư viện cũ mutation final field trên JDK 26.
-
----
-
-## Tài liệu tham khảo
-
-- [AccessibleObject — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `canAccess`, `setAccessible` và quy tắc truy cập module.
-- [Field — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html): đọc/ghi field, quyền reflection và hạn chế với final field.
-- [Module — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): `isOpen`, `isExported` và trạng thái module.
-- [JLS — Exported and Opened Packages](https://docs.oracle.com/javase/specs/jls/se26/html/jls-7.html): ngữ nghĩa `exports` và `opens`.
-- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): `privateLookupIn` và lookup access.
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396): strong encapsulation mặc định trong Java 16.
-- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): strong encapsulation trong Java 17 trở lên.
-- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): cảnh báo và lộ trình hạn chế mutation final field bằng deep reflection từ JDK 26.
+**Exercise 5 — Record and final field:** Create record `AccountView`, read its component via accessor, and analyze why reflection should not be used to mutate fields. Check logs when a legacy library mutates a final field on JDK 26.
 
 ---
 
-**Ghi nhớ:** `trySetAccessible()` là cách thử cấp quyền reflection có kiểm soát: true nghĩa là accessible flag đã bật, false nghĩa là không thể bật theo module/access rules. Với private member của module khác, package cần được mở cho đúng module caller. Hãy ưu tiên API công khai, xử lý false như một nhánh bình thường và tránh sửa final field bằng reflection.
+## References
+
+- [AccessibleObject — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `canAccess`, `setAccessible`, and module access rules.
+- [Field — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html): field reading/writing, reflection permissions, and final field restrictions.
+- [Module — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): `isOpen`, `isExported`, and module state.
+- [JLS — Exported and Opened Packages](https://docs.oracle.com/javase/specs/jls/se26/html/jls-7.html): semantics of `exports` and `opens`.
+- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): `privateLookupIn` and lookup access.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396): default strong encapsulation in Java 16.
+- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): strong encapsulation in Java 17 and later.
+- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): warnings and roadmap restricting final field mutation via deep reflection starting in JDK 26.
+
+---
+
+**Key takeaway:** `trySetAccessible()` is a controlled way to attempt granting reflection permission: true means the accessible flag was enabled, false means it cannot be enabled under module/access rules. For private members of another module, the package must be opened to the exact caller module. Prefer public APIs, handle false as a normal branch, and avoid mutating final fields via reflection.

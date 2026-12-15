@@ -1,14 +1,14 @@
-# Constructor, factory và cách thiết kế tránh sửa sau khởi tạo
+# Constructors, Factories, and Designs Avoiding Post-Initialization Mutation
 
-Một đối tượng có tính toàn vẹn tốt nên hoàn thành việc thiết lập trạng thái bắt buộc ngay trong quá trình tạo. Các trường `final` giúp biểu đạt rằng tham chiếu của trường được gán một lần trong constructor hoặc bộ khởi tạo, sau đó không bị thay thế. Constructor, static factory và builder là những công cụ để tạo đối tượng đã hợp lệ trước khi công bố cho phần còn lại của chương trình.
+An object with strong integrity should complete setting its required state during creation. `final` fields express that a field's reference is assigned once in a constructor or initializer and not replaced afterward. Constructors, static factories, and builders are the tools to produce an already-valid object before publishing it to the rest of the program.
 
-Chủ đề này trở nên quan trọng hơn từ JDK 26. JEP 500 bắt đầu cảnh báo khi mã dùng deep reflection để sửa trường `final` sau khởi tạo. Cảnh báo này chuẩn bị cho giai đoạn sau, khi việc sửa trái phép sẽ bị từ chối mặc định. Thiết kế constructor và factory đúng cách giúp ứng dụng không phụ thuộc vào khả năng phá vỡ tính `final` của reflection.
+This topic becomes even more important starting in JDK 26. JEP 500 begins warning when code uses deep reflection to mutate `final` fields after initialization. That warning prepares for a later phase in which unauthorized mutation will be denied by default. Properly designing constructors and factories keeps applications independent of reflection's ability to break `final`.
 
-## 1. `final` bảo vệ điều gì?
+## 1. What does `final` protect?
 
-Với trường instance `final`, Java yêu cầu trường được gán trong constructor hoặc bộ khởi tạo của lớp và không thể được gán lại bằng mã Java thông thường sau khi constructor hoàn tất. Trường `static final` được gán trong khai báo hoặc static initializer. Đây là quy tắc của ngôn ngữ, áp dụng cho mã nguồn Java bình thường.
+For `final` instance fields, Java requires the field to be assigned in a constructor or class initializer and prevents it from being reassigned in normal Java code after the constructor completes. `static final` fields are assigned at declaration or in a static initializer. These are language rules governing normal Java source code.
 
-`final` bảo vệ tham chiếu hoặc giá trị của trường, không tự làm cho toàn bộ object graph trở thành bất biến:
+`final` protects the reference or value of the field; it does not automatically make the entire object graph immutable:
 
 ```java
 import java.util.List;
@@ -26,20 +26,20 @@ final class User {
 }
 ```
 
-Tham chiếu `roles` không thể được gán sang một list khác sau constructor, nhưng list ban đầu vẫn có thể bị sửa thông qua tham chiếu bên ngoài hoặc từ giá trị trả về bởi `roles()`. Muốn tạo snapshot bất biến, cần sao chép dữ liệu đầu vào và không để lộ cấu trúc mutable.
+The `roles` reference cannot be reassigned to a different list after the constructor, but the original list can still be mutated via an external reference or via the value returned by `roles()`. To create an immutable snapshot, copy the input data and do not expose mutable structures.
 
-Trường `final` còn có ngữ nghĩa khởi tạo an toàn trong Java Memory Model. Khi constructor kết thúc bình thường và `this` không bị công bố ra ngoài trước khi khởi tạo hoàn tất, thread khác có thể quan sát giá trị đã thiết lập của các trường `final` khi nhận được tham chiếu đến đối tượng. Đây không phải lý do để bỏ qua safe publication hoặc đồng bộ hóa đối với trạng thái mutable được thay đổi sau constructor.
+`final` fields also carry safe-initialization semantics in the Java Memory Model. When a constructor finishes normally and `this` does not escape externally before initialization completes, other threads can observe the established values of `final` fields upon receiving a reference to the object. This is no reason to omit safe publication or synchronization for mutable state changed after the constructor.
 
-## 2. Constructor phải tạo ra một trạng thái hợp lệ
+## 2. Constructors must produce a valid state
 
-Constructor là nơi phù hợp để:
+A constructor is the right place to:
 
-- Kiểm tra các tham số bắt buộc và từ chối dữ liệu không hợp lệ.
-- Chuẩn hóa dữ liệu đầu vào trước khi gán.
-- Tạo bản sao phòng vệ cho collection, map hoặc mảng mutable.
-- Gán tất cả trường `final` để đối tượng không có trạng thái nửa khởi tạo.
+- Validate required parameters and reject invalid data.
+- Normalize input data before assignment.
+- Create defensive copies for mutable collections, maps, or arrays.
+- Assign all `final` fields so the object has no half-initialized state.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Collection;
@@ -69,13 +69,13 @@ public final class AccessPolicy {
 }
 ```
 
-`Set.copyOf` tạo snapshot không sửa đổi được và không giữ lại collection mutable do caller truyền vào. Nếu caller sửa collection gốc sau constructor, `AccessPolicy` không thay đổi. `Set.copyOf` là bản sao nông: nếu phần tử bên trong là đối tượng mutable, các đối tượng đó vẫn có thể thay đổi. Vì vậy, kiểu phần tử cũng nên bất biến hoặc cần được sao chép riêng.
+`Set.copyOf` creates an unmodifiable snapshot and does not retain the mutable collection passed by the caller. If the caller modifies the original collection after the constructor, `AccessPolicy` does not change. `Set.copyOf` is a shallow copy: if elements inside are mutable objects, those objects can still change. Therefore, element types should also be immutable or copied separately.
 
-Hãy kiểm tra tham số trước khi gán nếu việc kiểm tra có thể thất bại. Điều này giúp constructor không để lại một đối tượng đã thoát ra ngoài nhưng mới chỉ được gán một phần. Nếu constructor ném exception, đối tượng không được trả về cho caller như một instance hợp lệ.
+Validate parameters before assigning if validation can fail. This prevents the constructor from leaving an escaped object that is only partially assigned. If the constructor throws an exception, no object is returned to the caller as a valid instance.
 
-## 3. Static factory tạo đối tượng hoàn chỉnh
+## 3. Static factories create complete objects
 
-Static factory là phương thức tĩnh trả về một instance đã được xây dựng. Nó có thể đặt tên theo ý nghĩa nghiệp vụ, kiểm tra dữ liệu, chọn implementation hoặc trả về instance dùng chung. Factory không cần tạo một đối tượng rồi dùng reflection hay setter để điền các trường `final`.
+A static factory is a static method that returns an already-constructed instance. It can carry a domain-meaningful name, validate data, choose an implementation, or return a shared instance. A factory does not need to create an object and then use reflection or setters to populate `final` fields.
 
 ```java
 import java.util.Collection;
@@ -109,9 +109,9 @@ public final class AccessPolicy {
 }
 ```
 
-Factory `of(...)` thể hiện rõ cách tạo một policy từ dữ liệu đầu vào. Constructor private giữ quyền kiểm soát việc tạo instance trong lớp. Đối tượng được trả về đã có đầy đủ trường bắt buộc.
+The `of(...)` factory clearly expresses how to create a policy from input data. A private constructor retains control of instantiation within the class. The returned object already has all required fields populated.
 
-Một factory có thể đọc cấu hình, phân tích dữ liệu hoặc chọn implementation trước khi gọi constructor. Hãy phân biệt bước chuẩn bị dữ liệu với việc sửa trạng thái sau khi đối tượng đã được công bố. Nếu đối tượng cần được đăng ký với event bus hoặc registry, có thể tạo instance hoàn chỉnh trước, sau đó mới đăng ký nó:
+A factory can read configuration, parse data, or select an implementation before calling the constructor. Distinguish the data-preparation step from mutating state after the object has been published. If the object needs to be registered with an event bus or registry, construct the complete instance first, then register it afterward:
 
 ```java
 import java.util.Objects;
@@ -127,17 +127,17 @@ public final class PriceListener {
             PricingRules rules,
             EventBus eventBus) {
         PriceListener listener = new PriceListener(rules);
-        eventBus.register(listener); // Constructor đã hoàn tất.
+        eventBus.register(listener); // Constructor has completed.
         return listener;
     }
 }
 ```
 
-Nếu đăng ký thất bại, factory cần xử lý việc thu hồi đăng ký hoặc tài nguyên đã tạo theo hợp đồng của `EventBus`. Không để constructor gọi callback, khởi chạy thread hoặc đăng ký `this` khi các trường của đối tượng còn chưa được thiết lập xong.
+If registration fails, the factory should handle unregistering or cleaning up created resources per `EventBus`'s contract. Do not let a constructor invoke callbacks, start threads, or register `this` while the object's fields are not yet finished being set.
 
-## 4. Builder cho đối tượng có nhiều tùy chọn
+## 4. Builders for objects with many options
 
-Khi đối tượng có nhiều tham số tùy chọn, builder giúp việc gọi dễ đọc hơn. Builder có thể mutable trong giai đoạn cấu hình; đối tượng kết quả vẫn phải được tạo hoàn chỉnh trong `build()`. Builder không nên tiếp tục chia sẻ collection mutable của nó với instance đã tạo.
+When an object has many optional parameters, a builder makes call sites easier to read. A builder can be mutable during the configuration phase; the resulting object must still be constructed completely inside `build()`. The builder should not continue sharing its mutable collections with the created instance.
 
 ```java
 import java.nio.file.Path;
@@ -190,23 +190,23 @@ public final class ReportOptions {
 }
 ```
 
-`ReportOptions` chỉ nhận snapshot từ builder qua `List.copyOf`. Sau khi `build()` trả về, các lần gọi `addColumn()` tiếp theo trên builder không làm thay đổi đối tượng đã tạo. Có thể gọi `build()` nhiều lần để tạo nhiều snapshot khác nhau.
+`ReportOptions` only receives a snapshot from the builder via `List.copyOf`. After `build()` returns, subsequent `addColumn()` calls on the builder do not change the already-created object. `build()` can be called multiple times to create multiple distinct snapshots.
 
-Builder không phải lý do để thêm setter vào đối tượng kết quả. Giữ các setter trong builder; giữ các trường của instance cuối cùng là `private final`.
+A builder is not a reason to add setters to the resulting object. Keep setters on the builder; keep the final instance's fields `private final`.
 
-## 5. Sao chép phòng vệ cho collection và mảng
+## 5. Defensive copying for collections and arrays
 
-Các API collection bất biến của JDK hữu ích khi tạo snapshot:
+The JDK's immutable collection APIs are useful when creating snapshots:
 
-| Dữ liệu đầu vào | Cách tạo snapshot | Lưu ý |
+| Input data | How to create a snapshot | Notes |
 |---|---|---|
-| `List<T>` | `List.copyOf(input)` | Collection kết quả không sửa đổi được; phần tử mutable vẫn có thể thay đổi |
-| `Set<T>` | `Set.copyOf(input)` | Không giữ collection gốc; thứ tự duyệt không nên được dùng như hợp đồng |
-| `Map<K,V>` | `Map.copyOf(input)` | Bản sao nông cả khóa và giá trị; không chấp nhận null key/value |
-| Mảng | `input.clone()` | Cần clone khi nhận vào và khi trả ra nếu muốn bảo vệ cả hai chiều |
-| Ngày giờ | Ưu tiên `Instant`, `LocalDate`, `Duration` | Tránh giữ các kiểu mutable cũ như `Date` nếu không cần tương thích |
+| `List<T>` | `List.copyOf(input)` | Resulting collection is unmodifiable; mutable elements can still change |
+| `Set<T>` | `Set.copyOf(input)` | Does not retain the original collection; iteration order should not be relied upon as a contract |
+| `Map<K,V>` | `Map.copyOf(input)` | Shallow copy of both keys and values; does not accept null keys/values |
+| Array | `input.clone()` | Must clone on input and on return if bidirectional protection is needed |
+| Date/time | Prefer `Instant`, `LocalDate`, `Duration` | Avoid retaining legacy mutable types such as `Date` unless needed for compatibility |
 
-Ví dụ với mảng:
+Example with arrays:
 
 ```java
 import java.util.Objects;
@@ -224,20 +224,20 @@ public final class KeyMaterial {
 }
 ```
 
-Clone ngăn caller sửa mảng nội bộ thông qua mảng gốc hoặc mảng trả về. Với dữ liệu bí mật, sao chép tạo thêm bản sao trong bộ nhớ; cần thiết kế việc xóa dữ liệu nhạy cảm cẩn thận và không log nội dung. Nếu dùng một kiểu `SecretKey` hoặc API quản lý khóa chuyên dụng, ưu tiên hợp đồng của API đó thay vì tự giữ bản sao byte array không kiểm soát.
+Cloning prevents callers from modifying the internal array via either the original array or the returned array. For secret data, copying creates extra copies in memory; plan sensitive-data clearing carefully and do not log contents. If using a `SecretKey` type or specialized key-management API, prefer that API's contract instead of holding unmanaged byte-array copies yourself.
 
-Một wrapper `Collections.unmodifiableList(input)` chỉ chặn sửa qua wrapper; nếu caller vẫn giữ `input`, họ vẫn có thể thay đổi nội dung phía sau wrapper. Để tạo snapshot, dùng `List.copyOf(input)` hoặc sao chép trước rồi mới bọc.
+A `Collections.unmodifiableList(input)` wrapper only blocks modifications through the wrapper; if the caller still holds `input`, they can still mutate the contents behind the wrapper. To create a snapshot, use `List.copyOf(input)` or copy first before wrapping.
 
-## 6. Tránh để `this` thoát khỏi constructor
+## 6. Avoiding letting `this` escape the constructor
 
-Một đối tượng không nên được công bố cho code khác trước khi constructor hoàn tất. Những trường hợp dễ gây lỗi:
+An object should not be published to other code before its constructor completes. Common error-prone cases:
 
-- Gọi phương thức có thể override từ constructor.
-- Đăng ký `this` vào listener, event bus hoặc registry.
-- Truyền `this` cho callback, executor hoặc thread mới.
-- Khởi chạy thread có thể đọc đối tượng trước khi các trường được thiết lập xong.
+- Calling an overridable method from a constructor.
+- Registering `this` with a listener, event bus, or registry.
+- Passing `this` to a callback, executor, or new thread.
+- Starting a thread that might read the object before fields are finished being set.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ```java
 import java.util.Objects;
@@ -246,13 +246,13 @@ public final class CacheRefresher {
     private final Config config;
 
     public CacheRefresher(Config config, EventBus bus) {
-        bus.register(this); // this thoát ra trước khi constructor kết thúc.
+        bus.register(this); // this escapes before the constructor finishes.
         this.config = Objects.requireNonNull(config);
     }
 }
 ```
 
-Sửa thiết kế bằng cách gán trường trước và đăng ký sau khi constructor đã trả về, thường thông qua factory hoặc lifecycle owner:
+Fix the design by assigning fields first and registering after the constructor has returned, typically via a factory or lifecycle owner:
 
 ```java
 import java.util.Objects;
@@ -272,21 +272,21 @@ public final class CacheRefresher {
 }
 ```
 
-Factory không loại bỏ mọi vấn đề đồng thời, nhưng nó tạo ranh giới rõ ràng: instance chỉ được chia sẻ sau khi constructor hoàn tất. Nếu có thao tác khởi động hoặc đóng tài nguyên, quản lý chúng bằng lifecycle API rõ ràng; không dùng reflective field mutation để chèn trạng thái sau khi khởi tạo.
+A factory does not eliminate every concurrency issue, but it creates a clear boundary: the instance is shared only after the constructor completes. If startup or resource-closing actions exist, manage them with an explicit lifecycle API; do not use reflective field mutation to inject state after initialization.
 
-## 7. Constructor binding thay cho field injection vào `final`
+## 7. Constructor binding instead of field injection into `final`
 
-Một số framework cũ tạo bean bằng constructor rỗng rồi dùng deep reflection để ghi field, kể cả field `final`. Cách làm này xung đột với mục tiêu giữ tính toàn vẹn của `final` và sẽ gặp hạn chế mạnh hơn khi JDK tiến tới từ chối mutation trái phép.
+Some legacy frameworks instantiate a bean using an empty constructor and then use deep reflection to write fields, including `final` fields. That practice conflicts with preserving `final` integrity and will face stricter restrictions as the JDK moves toward denying illegal mutations.
 
-Ưu tiên:
+Prefer:
 
-- Constructor injection cho dependency bắt buộc.
-- Static factory hoặc factory do dependency injection container gọi.
-- Constructor binding cho JSON/configuration binding.
-- Record hoặc kiểu immutable phù hợp với DTO chỉ chứa dữ liệu.
-- Phiên bản framework hỗ trợ JDK hiện tại và không cần sửa `final` field sau constructor.
+- Constructor injection for required dependencies.
+- Static factories or factories invoked by the dependency injection container.
+- Constructor binding for JSON/configuration binding.
+- Records or appropriate immutable types for data-only DTOs.
+- Framework versions that support current JDKs and do not require mutating `final` fields after construction.
 
-Ví dụ DTO có thể dùng record khi component phù hợp:
+Example DTO that can use a record when components fit:
 
 ```java
 import java.net.URI;
@@ -310,91 +310,91 @@ public record ServerConfig(
 }
 ```
 
-Record tự cung cấp component `final` và constructor canonical. Compact constructor cho phép xác thực, chuẩn hóa và sao chép trước khi giá trị được lưu. Tuy nhiên, record cũng chỉ bất biến nông nếu component là đối tượng mutable.
+Records automatically provide `final` components and a canonical constructor. The compact constructor enables validating, normalizing, and copying before values are stored. However, a record is still only shallowly immutable if a component is a mutable object.
 
-Nếu thư viện chưa hỗ trợ constructor binding, hãy nâng cấp hoặc thay thế thư viện. Không giả định rằng `setAccessible(true)` luôn đủ để ghi `final` field; từ JDK 26 còn có cơ chế cấp quyền mutation riêng.
+If a library does not yet support constructor binding, upgrade or replace the library. Do not assume `setAccessible(true)` is always sufficient to write `final` fields; starting in JDK 26, there is also a separate mutation-permission mechanism.
 
-## 8. JDK 26 và JEP 500: cảnh báo khi sửa `final` bằng deep reflection
+## 8. JDK 26 and JEP 500: warnings when mutating `final` via deep reflection
 
-JEP 500, **Prepare to Make Final Mean Final**, được triển khai từ JDK 26. Mục tiêu là chuyển dần sang trạng thái integrity by default: mã Java có thể dựa vào cam kết rằng giá trị `final` không bị thay đổi tùy tiện sau khi đối tượng được khởi tạo.
+JEP 500, **Prepare to Make Final Mean Final**, is implemented starting in JDK 26. Its goal is to transition toward *integrity by default*: Java code can rely on the commitment that `final` values are not arbitrarily altered after an object is initialized.
 
-Các mutation methods liên quan gồm:
+The relevant mutation methods include:
 
-- `Field.set(Object, Object)` và các biến thể `setBoolean`, `setInt`, `setLong`, `setFloat`, `setDouble`, ...
-- `MethodHandles.Lookup.unreflectSetter(Field)` để lấy setter handle cho field phản chiếu.
+- `Field.set(Object, Object)` and variants `setBoolean`, `setInt`, `setLong`, `setFloat`, `setDouble`, ...
+- `MethodHandles.Lookup.unreflectSetter(Field)` to obtain a setter handle for a reflected field.
 
-Trong JDK 26 và JDK 27, lần đầu một module thực hiện deep-reflection mutation trái phép sẽ phát cảnh báo theo mặc định. Mutation vẫn có thể tiếp tục trong chế độ `warn`, nhưng ứng dụng cần xử lý cảnh báo vì một JDK tương lai sẽ từ chối các thao tác đó theo mặc định.
+In JDK 26 and JDK 27, the first time a module performs an illegal deep-reflection mutation, a warning is emitted by default. Mutation can still continue in `warn` mode, but applications must address the warning because a future JDK will reject those operations by default.
 
-Khả năng mutation bị giới hạn hơn việc chỉ gọi `setAccessible(true)`:
+Mutation capability is more restricted than merely calling `setAccessible(true)`:
 
-1. `setAccessible(true)` phải thành công. Nếu lớp đích ở module khác, điều kiện truy cập phải được đáp ứng, thường bằng cách mở package cho module gọi; trường hợp cùng module hoặc public field trong package được export có thể đáp ứng theo quy tắc truy cập tương ứng.
-2. Module gọi phải được cấp capability qua `--enable-final-field-mutation`.
-3. Mutation methods chỉ cho phép sửa trường instance `final` đủ điều kiện. Trường `static final`, trường của record class và hidden class không được sửa theo cơ chế này.
+1. `setAccessible(true)` must succeed. If the target class is in another module, access conditions must be satisfied, typically by opening the package to the calling module; same-module or `public` fields in exported packages may satisfy the corresponding access rules.
+2. The calling module must be granted capability via `--enable-final-field-mutation`.
+3. Mutation methods only permit modifying eligible `final` instance fields. `static final` fields, record-class fields, and hidden-class fields cannot be mutated via this mechanism.
 
-`--add-opens` hoặc `setAccessible(true)` riêng lẻ không cấp capability mutation. Ngược lại, `--enable-final-field-mutation` cũng không tự cấp quyền truy cập sâu vào lớp đích. Hai điều kiện quyền truy cập và capability là riêng biệt. JEP 500 tập trung vào thao tác ghi trường `final`; nó không cấm đọc field bằng reflection và không thay đổi cách ghi các trường không phải `final`.
+`--add-opens` or `setAccessible(true)` alone does not grant mutation capability. Conversely, `--enable-final-field-mutation` does not by itself grant deep access to the target class. Access permission and capability are two separate conditions. JEP 500 focuses on writing `final` fields; it does not forbid reading fields via reflection and does not change how non-`final` fields are written.
 
-Các quy tắc này nói về mutation qua reflection/MethodHandles API được nêu trong JEP 500. Chúng không cấm gán trường `final` trong constructor hoặc initializer hợp lệ, cũng không biến một collection mutable thành immutable.
+These rules concern mutation through the reflection/`MethodHandles` APIs named in JEP 500. They do not forbid assigning `final` fields in valid constructors or initializers, nor do they turn a mutable collection into an immutable one.
 
-## 9. Các cờ runtime để phát hiện và kiểm thử
+## 9. Runtime flags for detection and testing
 
-JDK 26 hỗ trợ hai nhóm cờ:
+JDK 26 supports two groups of flags:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `--illegal-final-field-mutation=allow` | Cho phép mutation trái phép, không cảnh báo; chỉ nên dùng tạm khi điều tra |
-| `--illegal-final-field-mutation=warn` | Cho phép mutation nhưng cảnh báo lần đầu theo module; đây là mặc định của JDK 26 và JDK 27 |
-| `--illegal-final-field-mutation=debug` | Cho phép mutation và in cảnh báo cùng stack trace cho từng lần mutation |
-| `--illegal-final-field-mutation=deny` | Từ chối mutation trái phép; `Field.set` ném `IllegalAccessException` |
-| `--enable-final-field-mutation=ALL-UNNAMED` | Cấp capability cho code trên class path (unnamed modules) |
-| `--enable-final-field-mutation=moduleA,moduleB` | Cấp capability cho các module được liệt kê trên module path |
+| `--illegal-final-field-mutation=allow` | Allows illegal mutation without warning; should only be used temporarily during investigation |
+| `--illegal-final-field-mutation=warn` | Allows mutation but warns on the first occurrence per module; this is the default of JDK 26 and JDK 27 |
+| `--illegal-final-field-mutation=debug` | Allows mutation and prints a warning with a stack trace for every mutation |
+| `--illegal-final-field-mutation=deny` | Denies illegal mutation; `Field.set` throws `IllegalAccessException` |
+| `--enable-final-field-mutation=ALL-UNNAMED` | Grants capability to code on the classpath (unnamed modules) |
+| `--enable-final-field-mutation=moduleA,moduleB` | Grants capability to the listed modules on the module path |
 
-Ví dụ chạy ứng dụng class path để tìm thư viện sửa `final`:
+Example running a classpath application to locate libraries mutating `final`:
 
 ```bash
 java --illegal-final-field-mutation=debug -jar application.jar
 ```
 
-Sau khi xác định và cập nhật các thư viện liên quan, chạy ở chế độ nghiêm ngặt:
+After identifying and updating the relevant libraries, run in strict mode:
 
 ```bash
 java --illegal-final-field-mutation=deny -jar application.jar
 ```
 
-Chế độ `deny` giúp phát hiện sớm phụ thuộc vào hành vi sẽ bị từ chối trong tương lai. Nếu dùng một thư viện chưa thể thay thế và cần ngoại lệ tạm thời, chỉ cấp capability cho module thực sự cần thiết, đồng thời bảo đảm package đích được mở theo yêu cầu. Ví dụ với code trên class path:
+`deny` mode helps detect dependencies on behavior that will be rejected in the future early. If an unreplaceable library requires a temporary exception, grant capability only to the module that genuinely needs it while ensuring the target package is opened as required. Example for classpath code:
 
 ```bash
 java --enable-final-field-mutation=ALL-UNNAMED -jar application.jar
 ```
 
-Đây là ngoại lệ vận hành, không phải cách sửa thiết kế lâu dài. `--illegal-final-field-mutation` là cờ chuyển tiếp và sẽ bị loại bỏ trong tương lai; không xây dựng cấu hình production lâu dài dựa vào `allow` hoặc `warn`.
+This is an operational exception, not a long-term design fix. `--illegal-final-field-mutation` is a transitional flag and will be removed in the future; do not build long-term production configurations around `allow` or `warn`.
 
-## 10. Quy trình nâng cấp thư viện và kiểm thử
+## 10. Library upgrade and testing workflow
 
-Khi chuyển ứng dụng sang JDK 26 trở lên, thực hiện theo thứ tự:
+When migrating an application to JDK 26 or later, follow this order:
 
-1. Chạy ứng dụng ở chế độ mặc định và thu thập cảnh báo final-field mutation.
-2. Chạy với `--illegal-final-field-mutation=debug` để xác định module, lớp và stack trace gây mutation.
-3. Cập nhật framework hoặc thư viện lên phiên bản hỗ trợ constructor binding, factory hoặc record; kiểm tra release notes của thư viện.
-4. Với mã tự viết, thay field injection và reflective setter bằng constructor/factory; dùng builder chỉ ở giai đoạn tạo object.
-5. Thêm defensive copy cho collection, map và mảng; kiểm tra các component mutable lồng bên trong.
-6. Chạy test tích hợp với `--illegal-final-field-mutation=deny` và xử lý mọi `IllegalAccessException`.
-7. Chỉ giữ `--enable-final-field-mutation` cho module có nhu cầu thực sự và đã được đánh giá; ghi nhận lý do, phạm vi package mở và kế hoạch loại bỏ.
-8. Kiểm tra JFR event `jdk.FinalFieldMutation` nếu cần quan sát mutation trong workload thực tế.
+1. Run the application in default mode and collect `final`-field mutation warnings.
+2. Run with `--illegal-final-field-mutation=debug` to identify the mutating module, class, and stack trace.
+3. Update frameworks or libraries to versions supporting constructor binding, factories, or records; check library release notes.
+4. For custom code, replace field injection and reflective setters with constructors/factories; use builders only during object construction.
+5. Add defensive copies for collections, maps, and arrays; inspect nested mutable components.
+6. Run integration tests with `--illegal-final-field-mutation=deny` and address any `IllegalAccessException`.
+7. Retain `--enable-final-field-mutation` only for modules with a genuine evaluated need; document the reason, package-opening scope, and removal plan.
+8. Inspect the JFR `jdk.FinalFieldMutation` event if you need to observe mutations under real workloads.
 
-Không nên chỉ tắt cảnh báo để làm log sạch. Cảnh báo là bằng chứng về một dependency có thể bị lỗi khi runtime chuyển sang mặc định từ chối mutation.
+Do not merely suppress warnings to keep logs clean. Warnings are evidence of a dependency that may fail when the runtime switches to denying mutation by default.
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- Gán các trường `final` bắt buộc trong constructor hoặc initializer; trả về đối tượng chỉ sau khi nó đã hợp lệ.
-- Static factory giúp đặt tên và kiểm soát cách tạo; builder có thể mutable nhưng phải tạo snapshot trong `build()`.
-- Sao chép collection bằng `List.copyOf`, `Set.copyOf`, `Map.copyOf`; clone mảng khi nhận và trả dữ liệu nếu cần bảo vệ hai chiều.
-- `final` không tạo bất biến sâu; object được tham chiếu vẫn có thể mutable.
-- Không để `this` thoát khỏi constructor qua listener, callback, thread hoặc phương thức có thể override.
-- Ưu tiên constructor injection, factory và record binding thay cho field injection vào `final`.
-- Từ JDK 26, JEP 500 cảnh báo deep-reflection mutation; JDK 26/27 mặc định `warn`, còn `deny` dùng để kiểm tra khả năng tương thích với hướng thay đổi tương lai.
-- `--enable-final-field-mutation` chỉ là ngoại lệ có chủ đích; `--add-opens` một mình không cấp quyền sửa `final`.
+- Assign required `final` fields in constructors or initializers; return the object only after it is valid.
+- Static factories provide naming and control over instantiation; builders may be mutable but must create a snapshot in `build()`.
+- Copy collections using `List.copyOf`, `Set.copyOf`, `Map.copyOf`; clone arrays on input and return if bidirectional protection is needed.
+- `final` does not create deep immutability; the referenced object can still be mutable.
+- Do not let `this` escape the constructor via listeners, callbacks, threads, or overridable methods.
+- Prefer constructor injection, factories, and record binding over field injection into `final`.
+- Starting in JDK 26, JEP 500 warns on deep-reflection mutation; JDK 26/27 default to `warn`, while `deny` tests compatibility with future changes.
+- `--enable-final-field-mutation` is only an intentional exception; `--add-opens` alone does not grant permission to mutate `final`.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 500: Prepare to Make Final Mean Final](https://openjdk.org/jeps/500)
 - [Java SE 26 Migration Guide: Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html)

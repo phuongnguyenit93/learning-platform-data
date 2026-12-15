@@ -1,41 +1,41 @@
-# Thành phần không giữ trạng thái và tránh tác dụng phụ dùng chung
+# Stateless Components and Avoiding Shared Side Effects
 
-Một custom Gatherer nên mô tả phép biến đổi của từng phần tử bằng các hàm có hành vi ổn định, không phụ thuộc vào biến mutable dùng chung bên ngoài. Khi cần trạng thái để xử lý một chuỗi phần tử, hãy đặt trạng thái đó vào tham số `A` do `initializer()` tạo ra. Cách tổ chức này giúp mỗi lần chạy pipeline và mỗi phân vùng song song có vùng trạng thái riêng, tránh lỗi dữ liệu và kết quả khó dự đoán.
+A custom Gatherer should describe each element's transformation using functions with predictable behavior that do not depend on external shared mutable variables. When state is needed to process a sequence of elements, place that state in the `A` type parameter created by `initializer()`. Organizing code this way gives each pipeline run and each parallel partition its own state area, preventing data corruption and unpredictable results.
 
-**Gatherer API đã ổn định từ Java 24 qua JEP 485 và tiếp tục có trong JDK 27.** Ví dụ trong bài dùng API `java.util.stream.Gatherer` hiện hành, không cần `--enable-preview`. Từ “không giữ trạng thái” trong bài nói về các thành phần hàm không nắm giữ mutable state dùng chung; một Gatherer vẫn có thể có trạng thái tích lũy riêng khi thuật toán cần điều đó.
+**The Gatherer API has been stable since Java 24 via JEP 485 and continues in JDK 27.** The examples in this article use the current `java.util.stream.Gatherer` API without requiring `--enable-preview`. The phrase "stateless components" in this article refers to functional components that do not hold shared mutable state; a Gatherer can still maintain its own private accumulated state when the algorithm needs it.
 
-## 1. Phân biệt Gatherer không trạng thái và Gatherer có trạng thái
+## 1. Distinguishing Stateless Gatherers and Stateful Gatherers
 
-`Gatherer<T, A, R>` có ba tham số kiểu:
+`Gatherer<T, A, R>` has three type parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `T` | Kiểu phần tử đầu vào từ stream phía trước |
-| `A` | Kiểu trạng thái trung gian, có thể mutable; thường là chi tiết nội bộ của Gatherer |
-| `R` | Kiểu phần tử được đẩy xuống stream phía sau |
+| `T` | Input element type from the upstream stream |
+| `A` | Intermediate state type, which may be mutable; usually an internal detail of the Gatherer |
+| `R` | Element type pushed to the downstream stream |
 
-Một Gatherer được cấu thành từ tối đa bốn hàm:
+A Gatherer is composed of up to four functions:
 
-- `initializer()` tạo trạng thái trung gian cho một lần xử lý hoặc một phân vùng.
-- `integrator()` nhận trạng thái, phần tử đầu vào và `Downstream`; hàm có thể cập nhật trạng thái và đẩy không, một hoặc nhiều kết quả xuống dưới.
-- `combiner()` ghép hai trạng thái trung gian khi việc xử lý được chia thành nhiều phân vùng song song.
-- `finisher()` thực hiện bước cuối khi phần đầu vào đã được xử lý xong, ví dụ đẩy phần dữ liệu còn lại trong buffer.
+- `initializer()` creates intermediate state for a single evaluation or a single partition.
+- `integrator()` receives state, an input element, and `Downstream`; it can update state and push zero, one, or many results downstream.
+- `combiner()` merges two intermediate states when processing is split across parallel partitions.
+- `finisher()` performs the final step once input processing is complete, such as pushing remaining data in a buffer.
 
-Các accessor `initializer()`, `integrator()`, `combiner()` và `finisher()` phải trả về các hàm có ngữ nghĩa tương đương qua những lần gọi khác nhau. Đối tượng hàm có thể được tái sử dụng; vì thế không nên biến việc gọi accessor thành cách cấp phát một callback có trạng thái dùng chung hoặc phụ thuộc vào lần gọi trước.
+The `initializer()`, `integrator()`, `combiner()`, and `finisher()` accessors must return functions with equivalent semantics across different invocations. Function objects may be reused; therefore, do not turn an accessor call into a way of allocating a callback with shared state or dependence on previous calls.
 
-Gatherer không trạng thái thường dùng `A` là `Void` và factory `Gatherer.of(Integrator)`. JDK nhận biết initializer mặc định là dấu hiệu Gatherer không giữ trạng thái trung gian. Với Gatherer có trạng thái, `A` mô tả nơi lưu trạng thái của lần xử lý; trạng thái được tạo bởi initializer, không đặt trong field mutable dùng chung của object Gatherer.
+Stateless Gatherers typically use `Void` for `A` and the `Gatherer.of(Integrator)` factory. The JDK recognizes the default initializer as a marker that the Gatherer retains no intermediate state. For stateful Gatherers, `A` describes where the evaluation's state lives; state is created by the initializer, not placed in a shared mutable field of the Gatherer object.
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- **Thành phần hàm không giữ trạng thái dùng chung:** `integrator`, `combiner`, `finisher` không dựa vào biến mutable bên ngoài để quyết định kết quả; chúng nhận dữ liệu và trạng thái cần thiết qua tham số.
-- **Trạng thái của một lần xử lý:** nếu thuật toán cần nhớ phần tử trước, bộ đếm hoặc buffer, nó có thể thay đổi object `A` được truyền vào callback.
-- **Trạng thái dùng chung:** biến `static`, field mutable của một Gatherer dùng lại nhiều lần, hoặc object mutable được nhiều callback/phân vùng cùng truy cập. Đây là nguồn gây race condition và kết quả phụ thuộc lịch chạy.
+- **Stateless functional components:** `integrator`, `combiner`, and `finisher` do not rely on external mutable variables to determine results; they receive necessary data and state via parameters.
+- **Per-execution state:** if an algorithm needs to remember previous elements, a counter, or a buffer, it can mutate the `A` object passed into the callback.
+- **Shared state:** `static` variables, mutable fields on a reused Gatherer instance, or mutable objects accessed concurrently by multiple callbacks or partitions. These are sources of race conditions and schedule-dependent outcomes.
 
-Do đó, “không trạng thái” không có nghĩa mọi Gatherer đều phải bỏ qua `A`. Mục tiêu là cô lập trạng thái theo lần đánh giá và giữ cho các thành phần không phụ thuộc vào một vùng mutable dùng chung.
+Thus, "stateless" does not mean every Gatherer must omit `A`. The goal is to isolate state per evaluation and keep components independent of a shared mutable area.
 
-## 2. Tạo Gatherer không trạng thái bằng `Gatherer.of`
+## 2. Creating a Stateless Gatherer with `Gatherer.of`
 
-Ví dụ sau tạo một Gatherer chuyển chuỗi thành chữ thường. Mỗi phần tử được xử lý độc lập; không cần bộ đếm, buffer hoặc trạng thái tích lũy:
+The following example creates a Gatherer that converts strings to lowercase. Each element is processed independently; no counter, buffer, or accumulated state is required:
 
 ```java
 import java.util.Locale;
@@ -67,7 +67,7 @@ final class TextGatherers {
 }
 ```
 
-Sử dụng Gatherer:
+Using the Gatherer:
 
 ```java
 import java.util.List;
@@ -84,19 +84,19 @@ final class UseTextGatherer {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [java, gatherer, stream]
 ```
 
-`A` là `Void` vì Gatherer không cần lưu trạng thái. `unused` chỉ là tham số theo chữ ký của `Integrator`; không đọc hoặc ghi nó. `downstream.push(...)` chuyển kết quả sang bước tiếp theo và trả về `false` khi downstream không nhận thêm phần tử. Vì vậy, integrator trả thẳng giá trị này để báo cho pipeline biết có thể tiếp tục nhận input hay phải dừng.
+`A` is `Void` because the Gatherer needs no state storage. `unused` is just a parameter matching the `Integrator` signature; it is neither read nor written. `downstream.push(...)` passes the result to the next stage and returns `false` when downstream stops accepting more elements. Hence, the integrator returns this value directly to inform the pipeline whether it can keep receiving input or must stop.
 
-Factory `Gatherer.of(Integrator)` tạo Gatherer không trạng thái và cho phép xử lý song song. Tuy nhiên, điều đó chỉ an toàn khi integrator và các hàm mà nó gọi cũng không dựa vào mutable state dùng chung. Ví dụ `map(mapper)` ở trên yêu cầu `mapper` có hành vi ổn định, không ghi vào một collection hoặc counter dùng chung.
+The `Gatherer.of(Integrator)` factory creates a stateless Gatherer and allows parallel processing. However, that is only safe when the integrator and the functions it calls also do not depend on shared mutable state. For example, `map(mapper)` above requires `mapper` to behave consistently without writing to a shared collection or counter.
 
-## 3. Tránh mutable state dùng chung trong callback
+## 3. Avoiding Shared Mutable State in Callbacks
 
-Đoạn sau có vẻ tiện vì có thể vừa biến đổi dữ liệu vừa ghi lại các phần tử đã thấy:
+The following snippet looks convenient because it both transforms data and records seen elements:
 
 ```java
 import java.util.ArrayList;
@@ -108,18 +108,18 @@ final class UnsafeGatherer {
 
     static Gatherer<String, Void, String> recordAndPass() {
         return Gatherer.of((unused, value, downstream) -> {
-            SEEN.add(value); // Mutable state dùng chung
+            SEEN.add(value); // Shared mutable state
             return downstream.push(value);
         });
     }
 }
 ```
 
-Nếu stream chạy song song, nhiều integrator có thể gọi `SEEN.add` cùng lúc. `ArrayList` không hỗ trợ những lần ghi đồng thời đó, nên có thể phát sinh race condition hoặc dữ liệu sai. Ngay cả khi thay bằng collection đồng bộ, chương trình vẫn phụ thuộc vào thứ tự thread được lập lịch, làm thay đổi kết quả quan sát được giữa các lần chạy. Danh sách static còn giữ dữ liệu từ pipeline trước, khiến các lần sử dụng Gatherer ảnh hưởng lẫn nhau.
+If the stream runs in parallel, multiple integrators can call `SEEN.add` simultaneously. `ArrayList` does not support such concurrent writes, so race conditions or corrupted data can occur. Even if replaced with a synchronized collection, the program still depends on thread scheduling order, changing observable results across runs. The static list also retains data from previous pipelines, causing separate uses of the Gatherer to interfere with each other.
 
-Không nên sửa vấn đề này bằng cách chỉ bọc collection trong `synchronized` hoặc dùng `AtomicInteger`. Đồng bộ hóa có thể loại bỏ một số race condition, nhưng không làm cho thứ tự cập nhật trở nên xác định, không cô lập dữ liệu giữa các lần chạy và có thể tạo điểm tranh chấp làm mất lợi ích song song.
+Do not attempt to fix this merely by wrapping the collection in `synchronized` or using `AtomicInteger`. Synchronization may eliminate some race conditions, but it does not make update order deterministic, does not isolate data across runs, and can introduce contention that negates parallel speedups.
 
-Hãy để Gatherer chỉ tạo kết quả của phép biến đổi:
+Let the Gatherer produce only the transformation's results:
 
 ```java
 import java.util.List;
@@ -140,11 +140,11 @@ final class PassThroughExample {
 }
 ```
 
-Nếu cần ghi log, lưu audit hoặc cập nhật hệ thống bên ngoài, hãy thực hiện tại một bước terminal được thiết kế cho tác dụng phụ, sau khi đã xác định rõ yêu cầu về thứ tự và xử lý lỗi. Nếu mục tiêu chỉ là thu thập các phần tử, dùng `toList()`, `collect()` hoặc một collector phù hợp thay vì ghi từng phần tử vào biến ngoài từ integrator.
+If you need to log, audit, or update an external system, perform that at a terminal step designed for side effects after clearly specifying ordering and error handling requirements. If the goal is merely collecting elements, use `toList()`, `collect()`, or an appropriate collector instead of writing each element to an external variable from the integrator.
 
-## 4. Khi cần trạng thái, đặt nó trong `A`
+## 4. When State Is Needed, Put It in `A`
 
-Một số phép biến đổi thực sự cần nhớ dữ liệu đã nhận. Ví dụ, gom các phần tử thành từng batch có kích thước cố định và phát ra batch cuối cùng nếu nó chưa đủ kích thước. Trạng thái `pending` phải thay đổi trong lúc xử lý, nhưng nó chỉ thuộc về một lần đánh giá Gatherer.
+Some transformations genuinely need to remember received data. For example, grouping elements into fixed-size batches and emitting the final batch if incomplete. The `pending` state must mutate during processing, yet it belongs strictly to a single Gatherer evaluation.
 
 ```java
 import java.util.ArrayList;
@@ -190,7 +190,7 @@ final class BatchGatherers {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import java.util.List;
@@ -207,19 +207,19 @@ final class UseBatchGatherer {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2], [3, 4], [5]]
 ```
 
-Trong ví dụ này, `BatchState::new` tạo buffer mới. Integrator chỉ thay đổi buffer nhận qua `state`; nó không ghi vào field của Gatherer hay collection ở phạm vi bên ngoài. Finisher phát ra phần còn lại khi upstream kết thúc. Bản sao không sửa được của từng batch giúp downstream không vô tình thay đổi buffer nội bộ.
+In this example, `BatchState::new` creates a new buffer. The integrator mutates only the buffer received via `state`; it does not write to a field on the Gatherer or an outer-scope collection. The finisher emits the remainder when upstream finishes. An unmodifiable copy of each batch prevents downstream from accidentally mutating the internal buffer.
 
-`ofSequential(...)` phù hợp ở đây vì ranh giới batch phụ thuộc thứ tự gặp phần tử và ví dụ không cung cấp một combiner đúng để ghép hai buffer từ hai phân vùng mà vẫn giữ chính xác ngữ nghĩa batch. Nó buộc riêng bước gathering chạy tuần tự, thay vì giả vờ rằng có thể xử lý song song an toàn bằng một collection dùng chung.
+`ofSequential(...)` is appropriate here because batch boundaries depend on encounter order and the example does not supply a valid combiner to merge two partition buffers while preserving exact batch semantics. It forces just the gathering step to run sequentially, rather than pretending parallel execution is safe via a shared collection.
 
-Nếu thuật toán cần trạng thái và có thể chia input thành các phân vùng độc lập, hãy cung cấp đủ bốn hàm cho `Gatherer.of(initializer, integrator, combiner, finisher)`. Initializer tạo trạng thái riêng cho từng phân vùng; combiner ghép các trạng thái sau khi hai phân vùng đã xử lý xong. Combiner phải giữ đúng ý nghĩa của phép biến đổi khi cách chia input thay đổi. Nếu không xây dựng được phép ghép đúng, hãy chọn `ofSequential`.
+If an algorithm needs state and can split inputs into independent partitions, supply all four functions to `Gatherer.of(initializer, integrator, combiner, finisher)`. The initializer creates separate state per partition; the combiner merges states once two partitions finish processing. The combiner must preserve transformation semantics when input splits change. If no valid merge can be constructed, choose `ofSequential`.
 
-Ví dụ minh họa trạng thái đếm cục bộ có thể ghép an toàn:
+Example illustrating local counting state that can be merged safely:
 
 ```java
 import java.util.stream.Gatherer;
@@ -249,7 +249,7 @@ final class CountGatherers {
 }
 ```
 
-Mỗi phân vùng có `CountState` riêng. Combiner cộng hai kết quả cục bộ và trả về một trạng thái tổng hợp; không thread nào phải cùng ghi vào một counter toàn cục. Phép cộng có tính kết hợp nên cách nhóm các phân vùng không làm thay đổi kết quả. Trong mã ứng dụng chỉ cần đếm phần tử, hãy ưu tiên `Stream.count()`; ví dụ này dùng để minh họa vòng đời state và combiner của custom Gatherer.
+Each partition has its own `CountState`. The combiner sums two local results and returns an aggregated state; no thread has to concurrently write to a global counter. Addition is associative, so how partitions are grouped does not alter the outcome. In application code that simply counts elements, prefer `Stream.count()`; this example illustrates the state and combiner lifecycle of a custom Gatherer.
 
 ```java
 import java.util.List;
@@ -267,53 +267,53 @@ final class UseCountGatherer {
 }
 ```
 
-## 5. Quy tắc an toàn cho Integrator và Downstream
+## 5. Safety Rules for Integrator and Downstream
 
-`Integrator.integrate(state, element, downstream)` trả về `boolean` để báo liệu nó có muốn nhận thêm phần tử đầu vào hay không:
+`Integrator.integrate(state, element, downstream)` returns a `boolean` indicating whether it wants to keep receiving input elements:
 
-- Trả `true` khi vẫn có thể xử lý phần tử tiếp theo.
-- Trả `false` khi Gatherer đã hoàn tất công việc hoặc downstream không còn nhận dữ liệu.
-- Nếu một phần tử bị lọc bỏ và không đẩy output, thường trả `true` để tiếp tục xử lý input.
-- Nếu đẩy output, hãy kiểm tra và truyền tiếp kết quả của `downstream.push(...)` khi việc từ chối output phải dừng quá trình.
+- Return `true` when it can still process the next element.
+- Return `false` when the Gatherer has finished its work or downstream no longer accepts data.
+- If an element is filtered out and no output is pushed, usually return `true` to keep processing inputs.
+- If pushing output, check and propagate the result of `downstream.push(...)` when output rejection must halt processing.
 
-`Downstream` thuộc về lời gọi callback hiện tại. Không lưu nó vào field, không chuyển nó sang thread khác và không giữ tham chiếu tới state được truyền vào callback sau khi callback kết thúc. Đây là ràng buộc của Gatherer API, không chỉ là một quy ước phong cách.
+`Downstream` belongs strictly to the current callback invocation. Do not store it in a field, pass it to another thread, or retain references to the state passed into a callback after the callback finishes. This is a constraint of the Gatherer API, not merely a style convention.
 
-Nếu downstream đã từ chối thêm phần tử, `downstream.isRejecting()` cho phép integrator dừng công việc sớm, tránh tính toán không còn tạo ra kết quả được tiêu thụ. Khi trả `false`, pipeline xem như không còn phần tử nào cần chuyển tiếp cho integrator đó. Vì vậy, không dùng integrator để thực hiện một tác vụ bên ngoài mà chương trình yêu cầu phải chạy đúng một lần cho mọi phần tử; short-circuit có thể khiến một phần input không được xử lý.
+If downstream has already stopped accepting elements, `downstream.isRejecting()` allows the integrator to stop work early, avoiding computation that will no longer produce consumed results. Once `false` is returned, the pipeline treats the integrator as having no further elements to receive. Therefore, never use an integrator to perform an external task that the program requires to execute once for every element; short-circuiting may leave part of the input unprocessed.
 
-## 6. Tác dụng phụ và tính không can thiệp
+## 6. Side Effects and Non-Interference
 
-Stream là lazy: các intermediate operations chỉ chạy khi terminal operation bắt đầu duyệt pipeline. Pipeline có thể dừng sớm khi downstream không cần thêm dữ liệu. Stream implementation cũng có thể bỏ qua một số stage hoặc callback nếu chứng minh được điều đó không làm thay đổi kết quả cần trả về. Do vậy, không dựa vào tác dụng phụ trong integrator, mapper hoặc finisher như một cơ chế bảo đảm ghi nhận mọi phần tử.
+Streams are lazy: intermediate operations run only when a terminal operation begins traversing the pipeline. Pipelines can stop early when downstream needs no more data. The Stream implementation may also skip certain stages or callbacks if it can prove doing so does not change the returned result. Consequently, never rely on side effects in an integrator, mapper, or finisher as a guarantee of observing every element.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-1. **Không sửa source đang được duyệt.** Không thêm hoặc xóa phần tử trong collection nguồn từ integrator. Điều này vi phạm non-interference và có thể gây exception hoặc kết quả sai.
-2. **Không ghi vào biến mutable dùng chung.** Tránh `static List`, `Map`, counter hoặc object dịch vụ mutable được nhiều callback truy cập.
-3. **Không dựa vào thứ tự thực thi callback.** Stream có encounter order có thể bảo toàn thứ tự kết quả, nhưng không đảm bảo integrator của từng phần tử chạy trên cùng thread hoặc theo đúng thứ tự thời gian quan sát được trong parallel pipeline.
-4. **Không giữ state hoặc downstream ngoài callback.** Dùng chúng trong thời gian gọi hàm; không lưu vào field, không publish cho thread khác.
-5. **Tách tác vụ I/O khỏi phép biến đổi.** Gọi database, gửi message, ghi file hoặc gọi HTTP trong integrator làm pipeline khó retry, khó kiểm thử và có thể tạo tác dụng phụ một phần khi pipeline short-circuit hoặc thất bại.
-6. **Ưu tiên kết quả bất biến ở ranh giới.** Nếu cần phát ra batch hoặc object tổng hợp, tạo bản sao độc lập trước khi push xuống downstream.
-7. **Chọn đúng mô hình song song.** Dùng `of` với combiner đúng khi trạng thái có thể ghép; dùng `ofSequential` cho logic phụ thuộc thứ tự mà không có combiner hợp lệ.
+1. **Do not modify the source being traversed.** Never add or remove elements in the source collection from an integrator. Doing so violates non-interference and can cause exceptions or wrong results.
+2. **Do not write to shared mutable variables.** Avoid `static List`, `Map`, counters, or mutable service objects accessed across callbacks.
+3. **Do not rely on callback execution order.** An ordered Stream can preserve output order, yet it does not guarantee that integrators for individual elements run on the same thread or in exact chronological order in a parallel pipeline.
+4. **Do not retain state or downstream outside the callback.** Use them only during the function invocation; do not store them in fields or publish them to other threads.
+5. **Separate I/O tasks from transformations.** Calling databases, sending messages, writing files, or making HTTP requests inside an integrator makes pipelines hard to retry, hard to test, and prone to partial side effects if the pipeline short-circuits or fails.
+6. **Prefer immutable results at boundaries.** When emitting batches or aggregate objects, create an independent copy before pushing downstream.
+7. **Choose the right concurrency model.** Use `of` with a proper combiner when state can be merged; use `ofSequential` for order-dependent logic without a valid combiner.
 
-Nếu cần side effect có chủ đích, hãy thực hiện ở terminal operation phù hợp như `forEach` hoặc `forEachOrdered`, hoặc sau khi đã thu thập kết quả. `forEach` không bảo toàn encounter order trong parallel stream; `forEachOrdered` có bảo đảm thứ tự nhưng có thể hạn chế mức song song. Dù dùng cách nào, vẫn cần xác định cách xử lý exception, retry và tính idempotent của thao tác bên ngoài.
+If intentional side effects are needed, perform them in an appropriate terminal operation such as `forEach` or `forEachOrdered`, or after collecting results. `forEach` does not preserve encounter order in a parallel stream; `forEachOrdered` preserves order but can limit parallelism. Either way, you still need to define exception handling, retries, and idempotency for the external operation.
 
-## 7. Checklist khi thiết kế custom Gatherer
+## 7. Checklist When Designing a Custom Gatherer
 
-- Gatherer có thực sự cần state không? Nếu không, dùng `Gatherer<T, Void, R>` và `Gatherer.of(Integrator)`.
-- Nếu cần state, initializer có tạo object mới thay vì trả về một singleton mutable không?
-- Integrator có chỉ thay đổi state được truyền vào, thay vì biến static hoặc field dùng chung không?
-- Hàm mapper/predicate được capture có ổn định và không sửa source hoặc state dùng chung không?
-- Nếu Gatherer song song, combiner có ghép đúng mọi cách chia input hợp lệ không?
-- Nếu không có combiner đúng, đã dùng `ofSequential` chưa?
-- Callback có truyền tiếp kết quả `downstream.push` và tôn trọng trạng thái rejecting không?
-- Có giữ tham chiếu tới state hoặc downstream sau khi callback kết thúc không? Nếu có, hãy thiết kế lại.
-- Kết quả có còn đúng khi stream rỗng, downstream short-circuit, chạy nhiều lần hoặc chuyển giữa sequential và parallel không?
-- Tác dụng phụ có được chuyển sang terminal stage hoặc bước xử lý riêng không?
+- Does the Gatherer actually need state? If not, use `Gatherer<T, Void, R>` and `Gatherer.of(Integrator)`.
+- If state is needed, does the initializer create a new object rather than returning a mutable singleton?
+- Does the integrator mutate only the passed-in state, rather than static variables or shared fields?
+- Are captured mapper/predicate functions stateless and free of source or shared-state mutation?
+- If the Gatherer is parallel, does the combiner merge correctly across all valid input splits?
+- If there is no valid combiner, did you use `ofSequential`?
+- Does the callback propagate the result of `downstream.push` and respect rejecting state?
+- Are references to state or downstream retained after the callback finishes? If so, redesign.
+- Are results still accurate for empty streams, downstream short-circuiting, repeated runs, or switching between sequential and parallel?
+- Are side effects moved to a terminal stage or a separate processing step?
 
-## Kết luận
+## Conclusion
 
-Các thành phần của custom Gatherer nên có hành vi ổn định và tránh mutable state dùng chung. Gatherer không trạng thái dùng `Void` cùng `Gatherer.of(Integrator)`; Gatherer cần tích lũy dữ liệu đặt state trong `A` do initializer tạo. Với xử lý song song, mỗi phân vùng cần trạng thái riêng và combiner phải ghép đúng; khi không thể ghép mà vẫn giữ ngữ nghĩa, dùng `ofSequential`. Không dùng integrator để ghi vào biến toàn cục, sửa stream source hoặc thực hiện side effect mà chương trình kỳ vọng luôn xảy ra cho mọi phần tử.
+Components of a custom Gatherer should behave consistently and avoid shared mutable state. Stateless Gatherers use `Void` with `Gatherer.of(Integrator)`; Gatherers needing to accumulate data place state in `A` created by the initializer. For parallel processing, each partition needs its own state and the combiner must merge properly; when merging cannot preserve semantics, use `ofSequential`. Do not use integrators to write to global variables, modify the stream source, or perform side effects expected to run for every element.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485)
 - [Java SE 27 API — `Gatherer<T, A, R>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html)

@@ -1,12 +1,12 @@
-# Kiểm thử record pattern với dữ liệu lồng nhau, generic và null
+# Testing Record Patterns with Nested, Generic, and Null Data
 
-Record patterns trong Java 21 cho phép kiểm tra kiểu record và phân rã các component ngay trong một biểu thức `instanceof` hoặc nhánh `switch`. Khi dữ liệu có nhiều record lồng nhau hoặc record generic, pattern có thể kiểm tra cấu trúc ở từng tầng và bind component vào biến có kiểu phù hợp. Kiểm thử cần xác nhận cả trường hợp khớp hoàn toàn, sai kiểu ở tầng lồng nhau, giá trị `null` và hành vi fallback.
+Record patterns in Java 21 allow checking a record type and deconstructing its components directly within an `instanceof` expression or a `switch` branch. When data contains multiple nested records or generic records, a pattern can validate the structure at each level and bind components to appropriately typed variables. Testing must verify full matches, type mismatches at nested levels, `null` values, and fallback behavior.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), Record Patterns đã là tính năng ổn định từ JEP 440 và Pattern Matching for `switch` ổn định từ JEP 441. Các ví dụ dưới đây dùng cú pháp Java 21, không cần bật preview. Bài học sử dụng JUnit Jupiter để minh họa cách tổ chức assertion; nguyên tắc kiểm thử vẫn áp dụng nếu dự án dùng framework khác.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), Record Patterns have been a finalized feature since JEP 440, and Pattern Matching for `switch` has been finalized since JEP 441. The examples below use standard Java 21 syntax without preview features enabled. This lesson uses JUnit Jupiter to illustrate assertion organization; the testing principles still apply if your project uses another framework.
 
-## Mô hình dữ liệu dùng trong test
+## Data Model Used in Tests
 
-Giả sử một API trả về envelope generic chứa payload. Payload có thể là customer record, page record hoặc một kiểu dữ liệu khác:
+Suppose an API returns a generic envelope containing a payload. The payload can be a customer record, a page record, or another type:
 
 ```java
 import java.util.List;
@@ -20,11 +20,11 @@ record Page<T>(List<T> items, int total) {}
 record CustomerSummary(String id, String name, String requestId) {}
 ```
 
-`Envelope<T>` và `Page<T>` là generic record. `Envelope<Customer>` chứa một record lồng nhau; `Envelope<Integer>` có cùng cấu trúc ngoài nhưng payload khác kiểu. Mô hình này cho phép kiểm tra pattern ở cả cấp outer record, component generic và nested record.
+`Envelope<T>` and `Page<T>` are generic records. `Envelope<Customer>` contains a nested record; `Envelope<Integer>` has the same outer structure but a different payload type. This model allows testing patterns across the outer record, generic components, and nested records.
 
-## Viết logic cần kiểm thử bằng record pattern
+## Writing Logic to Test Using Record Patterns
 
-Hàm sau phân loại một object. Nó xử lý riêng envelope chứa customer, sau đó xử lý mọi envelope còn lại:
+The following method classifies an object. It handles an envelope containing a customer specifically, then handles all remaining envelopes:
 
 ```java
 static String describe(Object value) {
@@ -39,15 +39,15 @@ static String describe(Object value) {
 }
 ```
 
-Nhánh đầu kiểm tra hai tầng: giá trị phải là `Envelope<?>`, và component `data` phải là `Customer`. Các component của `Customer` được bind vào `id` và `name`; `requestId` được lấy từ envelope ngoài.
+The first branch checks two levels: the value must be an `Envelope<?>`, and the `data` component must be a `Customer`. The components of `Customer` are bound to `id` and `name`; `requestId` is extracted from the outer envelope.
 
-Nhánh thứ hai xử lý mọi envelope khác, kể cả envelope có `data == null`, vì `var` pattern chấp nhận giá trị null. Nhánh `default` xử lý các object không phải envelope. `case null` phải đứng riêng vì `default` không khớp null.
+The second branch handles all other envelopes, including envelopes with `data == null`, because a `var` pattern accepts null values. The `default` branch handles objects that are not envelopes. `case null` must appear separately because `default` does not match null.
 
-Pattern cụ thể cần đứng trước pattern tổng quát. Nếu đưa `case Envelope<?>(var data, var requestId)` lên trước, nhánh này sẽ bao phủ mọi envelope và nhánh customer phía sau trở thành unreachable do dominance.
+Specific patterns must precede general patterns. Placing `case Envelope<?>(var data, var requestId)` first would cover every envelope, making the customer branch unreachable due to dominance.
 
-## Kiểm thử nested record pattern với instanceof
+## Testing Nested Record Patterns with instanceof
 
-Record pattern trong `instanceof` phù hợp khi chỉ cần kiểm tra một object có cấu trúc mong muốn hay không và lấy component ngay tại chỗ:
+A record pattern in `instanceof` is suitable when you only need to check whether an object has the expected structure and extract components on the spot:
 
 ```java
 import java.util.Optional;
@@ -63,9 +63,9 @@ static Optional<CustomerSummary> customerSummary(Object value) {
 }
 ```
 
-Nếu outer object không phải `Envelope`, payload không phải `Customer`, hoặc payload là null, pattern không khớp và hàm trả về `Optional.empty()`. Không cần ép kiểu thủ công hoặc gọi accessor nhiều lần sau khi đã kiểm tra cấu trúc.
+If the outer object is not an `Envelope`, the payload is not a `Customer`, or the payload is null, the pattern does not match and the method returns `Optional.empty()`. No manual casting or repeated accessor calls are needed after checking the structure.
 
-Có thể viết test kiểm tra trường hợp khớp và không khớp:
+Tests can verify both matching and non-matching cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,11 +100,11 @@ class NestedRecordPatternTest {
 }
 ```
 
-Các test xác nhận pattern không chỉ kiểm tra outer type. `Envelope<Integer>` vẫn là envelope hợp lệ, nhưng không khớp nested `Customer(...)`. Tương tự, nested record null không khớp record pattern ở tầng trong.
+These tests confirm the pattern does not just check the outer type. `Envelope<Integer>` is still a valid envelope, but it does not match the nested `Customer(...)`. Likewise, a null nested record does not match the inner record pattern.
 
-## Kiểm thử generic record với wildcard
+## Testing Generic Records with Wildcards
 
-Khi selector có kiểu tổng quát như `Object`, không thể giả định runtime giữ lại type argument của generic record. Java dùng type erasure; pattern nên kiểm tra một kiểu có thể kiểm tra an toàn lúc chạy, chẳng hạn `Page<?>`, rồi dùng pattern ở component để kiểm tra kiểu cụ thể nếu cần.
+When the selector has a general type like `Object`, you cannot assume the runtime retains the generic record's type argument. Java uses type erasure; a pattern should check a type that can be safely tested at runtime, such as `Page<?>`, and then use patterns on components to verify concrete types if needed.
 
 ```java
 static String pageSummary(Object value) {
@@ -116,9 +116,9 @@ static String pageSummary(Object value) {
 }
 ```
 
-`Page<?>` biểu diễn một `Page` với một kiểu phần tử chưa biết. Component `items` có kiểu `List<?>`, vì vậy có thể gọi `size()` nhưng không thể đọc phần tử như một `String` hoặc `Integer` nếu chưa kiểm tra kiểu tương ứng.
+`Page<?>` represents a `Page` with an unknown element type. The `items` component has type `List<?>`, so you can call `size()`, but you cannot read elements as `String` or `Integer` without checking their respective types.
 
-Test có thể chạy cùng pattern với nhiều type argument:
+Tests can exercise the same pattern with multiple type arguments:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -148,18 +148,18 @@ class GenericRecordPatternTest {
 }
 ```
 
-Không viết pattern `Page<String>` khi selector là `Object` để mong JVM kiểm tra được type argument `String`: generic type argument bị xóa ở runtime và kiểu tham số hóa như `Page<String>` không phải kiểu reifiable. Dùng `Page<?>` để kiểm tra outer record, sau đó kiểm tra từng phần tử hoặc component theo kiểu cụ thể khi có yêu cầu.
+Do not write a `Page<String>` pattern when the selector is `Object` expecting the JVM to verify the `String` type argument: generic type arguments are erased at runtime, and parameterized types like `Page<String>` are not reifiable. Use `Page<?>` to check the outer record, then check individual elements or components for concrete types when required.
 
-Nếu một phương thức đã có kiểu tĩnh `Page<T>`, hãy tận dụng type information ở compile time và để compiler suy luận kiểu component khi deconstruct. Tránh raw type vì nó làm mất an toàn kiểu và có thể tạo unchecked warning.
+If a method already has the static type `Page<T>`, take advantage of compile-time type information and let the compiler infer component types during deconstruction. Avoid raw types because they lose type safety and can generate unchecked warnings.
 
-## Kiểm thử null ở selector và component lồng nhau
+## Testing Null in the Selector and Nested Components
 
-Có hai trường hợp null cần tách biệt:
+There are two null cases to distinguish:
 
-1. **Selector là null:** không có record nào để phân rã. Trong pattern switch, cần `case null` nếu muốn xử lý rõ ràng; `default` không nhận null.
-2. **Một component bên trong record là null:** outer record vẫn tồn tại, nhưng nested record pattern không khớp component null. Một nhánh tổng quát có thể nhận envelope đó và kiểm tra component bằng `var` hoặc điều kiện phù hợp.
+1. **The selector is null:** there is no record to deconstruct. In a pattern switch, `case null` is required to handle it explicitly; `default` does not match null.
+2. **A component inside the record is null:** the outer record exists, but a nested record pattern does not match a null component. A general branch can match that envelope and inspect the component using `var` or an appropriate condition.
 
-Ví dụ test:
+Test example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -188,7 +188,7 @@ class NullRecordPatternTest {
 }
 ```
 
-Hàm `describeWithoutNullCase()` minh họa switch có `default` nhưng không có `case null`:
+`describeWithoutNullCase()` demonstrates a switch that has `default` but no `case null`:
 
 ```java
 static String describeWithoutNullCase(Object value) {
@@ -199,11 +199,11 @@ static String describeWithoutNullCase(Object value) {
 }
 ```
 
-Khi selector null, switch ném `NullPointerException`. Nếu null là đầu vào hợp lệ, hãy thêm `case null`; nếu null vi phạm hợp đồng, hãy xác thực ở ranh giới API và kiểm thử lỗi theo hợp đồng đó.
+When the selector is null, the switch throws `NullPointerException`. If null is a valid input, add `case null`; if null violates the contract, validate at the API boundary and test the error according to that contract.
 
-## Kiểm thử nested mismatch và thứ tự pattern
+## Testing Nested Mismatches and Pattern Ordering
 
-Nested record pattern có thể thất bại ở bất kỳ tầng nào: outer type không đúng, component không đúng kiểu record, hoặc một nested component tiếp tục không khớp. Test nên xác nhận các nhánh fallback có nhận đúng dữ liệu đó hay không.
+A nested record pattern can fail at any level: wrong outer type, wrong component record type, or a further nested component that does not match. Tests should confirm that fallback branches receive those cases as expected.
 
 ```java
 @Test
@@ -219,11 +219,11 @@ void fallsBackForUnrelatedOuterType() {
 }
 ```
 
-Khi refactor thứ tự nhánh, cần giữ pattern hẹp trước pattern rộng. Compiler phát hiện nhiều trường hợp dominated/unreachable, nhưng test vẫn cần xác nhận ý nghĩa nghiệp vụ của fallback, đặc biệt khi thêm một loại payload mới.
+When refactoring branch ordering, keep narrower patterns before broader patterns. The compiler detects many dominated/unreachable cases, but tests still need to confirm the business intent of fallbacks, especially when adding a new payload type.
 
-## Kiểm thử component có giá trị null
+## Testing Components with Null Values
 
-`var` pattern có thể bind component null. Vì vậy, không nên giả định một record pattern tổng quát đã loại bỏ null ở tất cả component:
+A `var` pattern can bind a null component. Therefore, do not assume a general record pattern eliminates null in every component:
 
 ```java
 static String describeCustomer(Object value) {
@@ -239,9 +239,9 @@ static String describeCustomer(Object value) {
 }
 ```
 
-Ở đây, `Customer` tồn tại nhưng `name` có thể null. Guard `when name != null` tách trường hợp hợp lệ theo quy tắc nghiệp vụ. Nhánh kế tiếp vẫn khớp customer có tên null và xử lý rõ ràng. Nếu không có guard hoặc nhánh kiểm tra, việc nối chuỗi có thể tạo chữ `null` hoặc logic nghiệp vụ có thể chấp nhận dữ liệu sai.
+Here, `Customer` exists, but `name` may be null. The `when name != null` guard separates valid cases according to business rules. The next branch still matches a customer with a null name and handles it explicitly. Without the guard or a check branch, string concatenation could produce the text `null`, or business logic could accept invalid data.
 
-Test cần bao phủ cả hai trạng thái:
+Tests must cover both states:
 
 ```java
 @Test
@@ -252,9 +252,9 @@ void handlesNullRecordComponent() {
 }
 ```
 
-## Bộ test hoàn chỉnh với JUnit Jupiter
+## Complete Test Suite with JUnit Jupiter
 
-Một test class có thể gom các record fixture và hàm xử lý để dễ chạy độc lập. Ví dụ dưới đây minh họa các helper được dùng trong những phần trước:
+A test class can group the fixture records and handler methods so the example can run standalone. The example below demonstrates the helpers used in the preceding sections:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -374,29 +374,29 @@ class RecordPatternTest {
 }
 ```
 
-Các fixture được đặt trong test class để ví dụ có thể đọc như một đơn vị độc lập. Trong dự án thật, record domain thường nằm trong production source, còn test chỉ import và tạo fixture cần thiết.
+The fixtures are placed inside the test class so the example can be read as a self-contained unit. In real projects, domain records typically reside in production sources, while tests only import them and construct the required fixtures.
 
-## Những điểm cần lưu ý khi viết test
+## Key Points When Writing Tests
 
-- **Kiểm tra cấu trúc từng tầng:** một outer record đúng kiểu chưa đủ để nested pattern khớp; component ở tầng trong cũng phải phù hợp.
-- **Dùng wildcard với generic runtime:** `Envelope<?>` và `Page<?>` kiểm tra outer record mà không giả vờ kiểm tra type argument đã bị erasure.
-- **Kiểm tra null riêng:** selector null và nested component null là hai trường hợp khác nhau; `default` không xử lý selector null.
-- **Kiểm tra fallback:** test nên xác nhận dữ liệu sai kiểu hoặc chưa hỗ trợ đi vào nhánh dự kiến.
-- **Kiểm tra guard:** nếu dùng `when`, test cả trường hợp guard đúng và sai.
-- **Chú ý thứ tự pattern:** nhánh cụ thể phải đứng trước nhánh tổng quát để tránh dominance.
-- **Không giả định accessor luôn là field read đơn giản:** record có thể khai báo accessor tường minh; record pattern gọi accessor để lấy component. Fixture nên giữ accessor thuần, và nếu production accessor có thể ném lỗi hoặc có logic đặc biệt, hãy test hành vi đó riêng.
-- **Giữ test độc lập:** mỗi test tự tạo input, không dùng chung object mutable khiến thứ tự chạy test ảnh hưởng kết quả.
+- **Verify structure at every level:** a matching outer record type is not enough for a nested pattern to match; inner components must also match.
+- **Use wildcards with runtime generics:** `Envelope<?>` and `Page<?>` check the outer record without pretending to check erased type arguments.
+- **Test null cases separately:** a null selector and a null nested component are distinct cases; `default` does not handle a null selector.
+- **Verify fallbacks:** tests should confirm that mistyped or unsupported data enters the expected branch.
+- **Verify guards:** when using `when`, test both true and false guard conditions.
+- **Watch pattern ordering:** specific branches must precede general branches to avoid dominance.
+- **Do not assume accessors are always plain field reads:** records may declare explicit accessors; record patterns invoke accessors to retrieve components. Keep fixture accessors pure, and if production accessors can throw exceptions or contain custom logic, test that behavior separately.
+- **Keep tests independent:** each test creates its own input and avoids sharing mutable objects that make test results depend on execution order.
 
-## Quy trình kiểm thử record pattern trong dự án Java 21
+## Workflow for Testing Record Patterns in Java 21 Projects
 
-1. **Xác định shape của dữ liệu.** Liệt kê outer record, nested record, generic component và những component có thể null.
-2. **Viết pattern theo cấu trúc cần kiểm tra.** Dùng nested record pattern cho dữ liệu cần deconstruct; dùng `var` hoặc wildcard ở component generic khi chưa cần ràng buộc kiểu cụ thể.
-3. **Tách nhánh null và fallback.** Dùng `case null` cho selector null; tạo nhánh tổng quát để xử lý component null hoặc kiểu payload khác.
-4. **Viết test khớp hoàn toàn.** Xác nhận từng component được bind đúng vị trí và kết quả nghiệp vụ đúng.
-5. **Viết test mismatch.** Bao phủ sai outer type, sai nested type, generic payload khác kiểu và nested record null.
-6. **Viết test generic.** Kiểm tra nhiều type argument qua `Record<?>`; không dựa vào type argument không reifiable ở runtime.
-7. **Viết test null và guard.** Phân biệt null selector, null component và điều kiện `when` không thỏa.
-8. **Kiểm tra dominance và exhaustiveness.** Đặt pattern cụ thể trước pattern rộng; bảo đảm switch expression có các nhánh cần thiết.
-9. **Biên dịch theo Java 21.** Dùng JDK 21 hoặc `--release 21`; Record Patterns và Pattern Matching for switch trong các ví dụ này đã ổn định, không cần `--enable-preview`.
+1. **Identify the shape of the data.** List outer records, nested records, generic components, and components that may be null.
+2. **Write patterns matching the structure to verify.** Use nested record patterns for data to deconstruct; use `var` or wildcards on generic components when specific type constraints are not yet needed.
+3. **Separate null and fallback branches.** Use `case null` for a null selector; provide a general branch to handle null components or other payload types.
+4. **Write full-match tests.** Confirm each component is bound in the right position and the business result is correct.
+5. **Write mismatch tests.** Cover wrong outer types, wrong nested types, generic payloads of different types, and null nested records.
+6. **Write generic tests.** Verify multiple type arguments via `Record<?>`; do not rely on non-reifiable type arguments at runtime.
+7. **Write null and guard tests.** Distinguish a null selector, a null component, and an unsatisfied `when` condition.
+8. **Check dominance and exhaustiveness.** Place specific patterns before broad patterns; ensure switch expressions include the required branches.
+9. **Compile targeting Java 21.** Use JDK 21 or `--release 21`; Record Patterns and Pattern Matching for switch in these examples are stable and do not require `--enable-preview`.
 
-Kiểm thử record pattern cần xác nhận cả cấu trúc dữ liệu lẫn cách chương trình phản ứng khi cấu trúc không khớp. Với nested record, kiểm tra từng tầng; với generic record, dùng wildcard và kiểm tra component theo kiểu có thể xác nhận; với null, tách selector null khỏi component null. Bộ test bao phủ các trường hợp này giúp refactor pattern an toàn và làm rõ hợp đồng dữ liệu của ứng dụng Java 21.
+Testing record patterns requires verifying both the data structure and how the program responds when the structure does not match. For nested records, test each level; for generic records, use wildcards and check components according to verifiable types; for null, separate selector null from component null. A test suite covering these cases enables safe pattern refactoring and clarifies the data contract of a Java 21 application.

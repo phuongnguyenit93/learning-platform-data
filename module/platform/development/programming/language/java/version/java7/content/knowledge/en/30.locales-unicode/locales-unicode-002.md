@@ -1,17 +1,17 @@
-# Locale và Unicode trong Java: Tạo Locale bằng Locale.Builder
+# Locale and Unicode in Java: Creating a Locale with Locale.Builder
 
-## 1. Khi nào cần tự tạo một Locale?
+## 1. When Do You Need to Build a Locale Yourself?
 
-Một ứng dụng Java phục vụ người dùng ở nhiều quốc gia thường phải chọn **ngôn ngữ**, **vùng địa lý**, đôi khi cả **hệ chữ viết** và những **tùy chọn địa phương hóa** như lịch hoặc hệ chữ số. Ví dụ cùng một ứng dụng có thể nhận các yêu cầu:
+A Java application serving users across multiple countries often needs to select a **language**, **geographical region**, sometimes a **script**, and **localization preferences** such as calendar or numbering system. For example, the same application might receive requests for:
 
-- Giao diện tiếng Việt dành cho Việt Nam: `vi-VN`.
-- Tiếng Trung phồn thể tại Đài Loan: `zh-Hant-TW`.
-- Tiếng Tây Ban Nha cho khu vực Mỹ Latinh: `es-419`.
-- Tiếng Thái tại Thái Lan với yêu cầu dùng lịch Phật giáo và hệ số Thái: `th-TH-u-ca-buddhist-nu-thai`.
+- A Vietnamese interface for Vietnam: `vi-VN`.
+- Traditional Chinese in Taiwan: `zh-Hant-TW`.
+- Spanish for Latin America: `es-419`.
+- Thai in Thailand requesting the Buddhist calendar and Thai digits: `th-TH-u-ca-buddhist-nu-thai`.
 
-Các chuỗi trên là **language tags** theo hệ quy ước **IETF BCP 47**. Khi ứng dụng xử lý chúng như các giá trị `String` tùy ý, dễ gặp các lỗi như viết nhầm dấu phân cách, nhập một region không đúng cú pháp, mất script trong quá trình chuyển đổi hoặc giả định rằng một tag hợp lệ chắc chắn được thư viện format hỗ trợ đầy đủ.
+The strings above are **language tags** following **IETF BCP 47** conventions. When an application handles them as arbitrary `String` values, common bugs arise such as mistyping the separator, entering a syntactically invalid region, losing the script during conversion, or assuming that a valid tag is guaranteed to be fully supported by formatting libraries.
 
-`java.util.Locale.Builder` giải quyết phần **xây dựng và kiểm tra tính đúng cú pháp của Locale**. Bạn có thể cấu hình từng thành phần bằng setter có kiểu, hoặc cung cấp nguyên một language tag; khi gọi `build()` sẽ nhận một `Locale` bất biến.
+`java.util.Locale.Builder` solves the **construction and syntax validation of a Locale**. You can configure each component with typed setters or supply an entire language tag; calling `build()` yields an immutable `Locale`.
 
 ```java
 import java.util.Locale;
@@ -22,93 +22,93 @@ Locale vietnam = new Locale.Builder()
         .build();
 ```
 
-Kết quả `vietnam.toLanguageTag()` là `"vi-VN"`.
+`vietnam.toLanguageTag()` returns `"vi-VN"`.
 
-**Ý nghĩa chính:** `Locale.Builder` là công cụ tạo **giá trị Locale well-formed** theo các quy tắc ngôn ngữ/tag. Nó **không** phải bộ dịch giao diện, không phải công cụ chuẩn hóa toàn bộ Unicode text và không đảm bảo mọi provider đều có dữ liệu format cho mọi tổ hợp tag hợp lệ.
+**Main point:** `Locale.Builder` is a tool for constructing **well-formed Locale values** according to language/tag rules. It is **not** a UI translation engine, not a general Unicode text normalization tool, and does not guarantee that every provider has formatting data for every valid tag combination.
 
-`Locale.Builder` xuất hiện từ **Java 7** và vẫn là API hiện hành trong các JDK mới. Những ví dụ được kiểm thử bằng **JDK 17**, sử dụng các phương thức không bị deprecated. Bài chỉ tập trung vào những kiến thức còn giá trị trong ứng dụng Java hiện nay.
+`Locale.Builder` was introduced in **Java 7** and remains a current API in modern JDKs. The examples are tested on **JDK 17** using non-deprecated methods. This lesson focuses only on knowledge that remains valid in modern Java applications.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Hiểu `language`, `script`, `region`, `variant`, extensions và cấu trúc BCP 47.
-2. Xây Locale bằng chuỗi setter `setLanguage`/`setScript`/`setRegion`/`setVariant`.
-3. Xây Locale từ toàn bộ language tag bằng `setLanguageTag`.
-4. Sử dụng `setUnicodeLocaleKeyword`, `addUnicodeLocaleAttribute` và `setExtension`.
-5. Phân biệt `clear()`, `clearExtensions()`, `setLocale` và thao tác xóa từng trường.
-6. Phân biệt kiểm tra **well-formed syntax** với kiểm tra **ngữ nghĩa/khả năng hỗ trợ**.
-7. Xử lý `IllformedLocaleException` và so sánh parser strict với `Locale.forLanguageTag`.
-8. Hiểu `Locale` immutable, `Builder` mutable/reusable, cách normalize case và serialize.
-9. Áp dụng Locale tường minh vào formatting mà không lệ thuộc `Locale.setDefault`.
-10. Viết unit tests ổn định trên nhiều JDK, tránh assert text localized phụ thuộc dữ liệu CLDR.
+1. Understand `language`, `script`, `region`, `variant`, extensions, and BCP 47 structure.
+2. Construct a Locale via the setter chain `setLanguage`/`setScript`/`setRegion`/`setVariant`.
+3. Construct a Locale from a complete language tag using `setLanguageTag`.
+4. Use `setUnicodeLocaleKeyword`, `addUnicodeLocaleAttribute`, and `setExtension`.
+5. Distinguish `clear()`, `clearExtensions()`, `setLocale`, and clearing individual fields.
+6. Distinguish **well-formed syntax** validation from **semantic/support** validation.
+7. Handle `IllformedLocaleException` and compare the strict parser against `Locale.forLanguageTag`.
+8. Understand `Locale` immutability, `Builder` mutability/reusability, case normalization, and serialization.
+9. Pass explicit Locales to formatters without relying on `Locale.setDefault`.
+10. Write deterministic unit tests across JDKs without asserting localized text that depends on CLDR data.
 
-## 2. Locale biểu diễn những gì?
+## 2. What Does Locale Represent?
 
-`Locale` là một đối tượng định danh các quy tắc/ngữ cảnh địa phương hóa; các thành phần thường gặp:
+`Locale` is an object identifying localization rules/context; common components include:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Language | `vi`, `en`, `zh`, `th` | Ngôn ngữ; thường là mã ISO 639 |
-| Script | `Latn`, `Hans`, `Hant` | Hệ chữ viết, thường là mã ISO 15924 |
-| Region | `VN`, `US`, `TW`, `419` | Quốc gia/vùng, thường theo ISO 3166 hoặc UN M.49 |
-| Variant | `rozaj` | Biến thể cụ thể, phải đúng cấu trúc BCP 47 nếu dùng Builder |
-| Unicode locale attributes | `emoji` | Thuộc extension `u` và mang ý nghĩa theo hệ chuẩn liên quan |
-| Unicode locale keyword | `ca=buddhist`, `nu=thai` | Tùy chọn lịch, numbering system... |
-| Other extension | `x-demo-case` | Extension; `x` dành cho private use |
+| Language | `vi`, `en`, `zh`, `th` | Language; usually an ISO 639 code |
+| Script | `Latn`, `Hans`, `Hant` | Writing system, usually an ISO 15924 code |
+| Region | `VN`, `US`, `TW`, `419` | Country/region, usually ISO 3166 or UN M.49 |
+| Variant | `rozaj` | Specific variant; must follow BCP 47 structure when using Builder |
+| Unicode locale attributes | `emoji` | Belongs to the `u` extension and carries meaning per the standard |
+| Unicode locale keyword | `ca=buddhist`, `nu=thai` | Calendar, numbering system, etc. preferences |
+| Other extension | `x-demo-case` | Extension; `x` is reserved for private use |
 
-Một tag phổ biến có dạng:
+A common tag takes the form:
 
 ```text
 language[-Script][-REGION][-variant...][-extension...]
 ```
 
-Đây là **khung tư duy**, không phải grammar đầy đủ của BCP 47. BCP 47 còn nhiều quy tắc về thứ tự subtags, extension singletons, private use, grandfathered/legacy tags và các chuyển đổi chuẩn hóa. Đừng cố thay `Locale.Builder` bằng một regex tự chế rồi khẳng định đã validate mọi tag.
+This is a **mental model**, not the complete BCP 47 grammar. BCP 47 also has rules for subtag order, extension singletons, private use, grandfathered/legacy tags, and canonical conversions. Do not try to replace `Locale.Builder` with a custom regex and claim it validates every tag.
 
-### 2.1. Ví dụ đọc language tag
+### 2.1. Example of Reading a Language Tag
 
-`zh-Hant-TW` bao gồm:
+`zh-Hant-TW` consists of:
 
 - `zh`: Chinese.
 - `Hant`: Traditional Han script.
 - `TW`: Taiwan region.
 
-`th-TH-u-ca-buddhist-nu-thai` bao gồm:
+`th-TH-u-ca-buddhist-nu-thai` consists of:
 
-- `th` và `TH`: ngôn ngữ Thái và vùng Thái Lan.
+- `th` and `TH`: Thai language and Thailand region.
 - `u`: Unicode locale extension.
-- `ca-buddhist`: keyword calendar.
-- `nu-thai`: keyword numbering system.
+- `ca-buddhist`: calendar keyword.
+- `nu-thai`: numbering system keyword.
 
-**Thứ tự của các Unicode keywords khi render có thể được chuẩn hóa**, vì thế nên dùng `toLanguageTag()` thay cho tự ghép chuỗi.
+**The order of Unicode keywords may be canonicalized when rendered**, so use `toLanguageTag()` instead of manually concatenating strings.
 
-### 2.2. Locale không phải timezone, currency hoặc encoding
+### 2.2. Locale Is Not a Time Zone, Currency, or Encoding
 
-`Locale` là bối cảnh ngôn ngữ/vùng, **không** mang đầy đủ thông tin:
+`Locale` is a language/region context and **does not** carry complete information for:
 
-- Múi giờ cụ thể, ví dụ `Asia/Ho_Chi_Minh` → dùng `ZoneId`.
-- Loại tiền tệ được áp dụng cho một giao dịch → dùng mã ISO currency và `Currency` rõ ràng.
-- Encoding của bytes → dùng `StandardCharsets.UTF_8` hoặc charset phù hợp.
-- Ngôn ngữ của một nội dung văn bản hỗn hợp → cần content metadata riêng.
-- Quyền truy cập địa lý/pháp lý của tài khoản → cần authorization/business data.
+- A specific time zone, e.g. `Asia/Ho_Chi_Minh` → use `ZoneId`.
+- The transaction currency → use an explicit ISO currency code and `Currency`.
+- Byte encoding → use `StandardCharsets.UTF_8` or an appropriate charset.
+- The language of mixed-language text content → requires separate content metadata.
+- Geographic/legal access permissions of an account → requires authorization/business data.
 
-Locale tạo bởi Builder hỗ trợ chọn cách format/display theo provider; không tự quyết định mọi yếu tố trên.
+A Locale built by Builder helps select formatting/display conventions according to the provider; it does not determine all of the above factors on its own.
 
-### 2.3. Đừng dùng Locale.toString làm language tag API
+### 2.3. Do Not Use Locale.toString as a Language Tag API
 
-`Locale.toString()` thường biểu diễn các thành phần bằng dạng sử dụng underscore, phù hợp debugging và compatibility, nhưng **không phải** language-tag serializer mà giao thức web/API thường mong đợi.
+`Locale.toString()` typically represents components using underscores, which is suited for debugging and compatibility, yet **is not** the language-tag serializer that web protocols and APIs expect.
 
-Khi xuất dữ liệu BCP 47, dùng:
+When emitting BCP 47 data, use:
 
 ```java
 String tag = locale.toLanguageTag();
 ```
 
-Khi nhận BCP 47 string, dùng `Locale.Builder.setLanguageTag(tag).build()` nếu muốn strict validation, hoặc `Locale.forLanguageTag(tag)` nếu cố ý chọn parser lenient. Hai lựa chọn không thay thế hoàn toàn nhau.
+When receiving a BCP 47 string, use `Locale.Builder.setLanguageTag(tag).build()` if strict validation is wanted, or `Locale.forLanguageTag(tag)` if a lenient parser is deliberately chosen. The two options are not fully interchangeable.
 
-## 3. Tại sao chọn Locale.Builder?
+## 3. Why Choose Locale.Builder?
 
-### 3.1. Cú pháp chainable
+### 3.1. Chainable Syntax
 
-Các setters trả về chính `Locale.Builder`, cho phép cấu hình từng trường:
+The setters return `Locale.Builder` itself, allowing field-by-field configuration:
 
 ```java
 Locale result = new Locale.Builder()
@@ -118,23 +118,23 @@ Locale result = new Locale.Builder()
         .build();
 ```
 
-Kết quả tag có dạng `sr-Latn-RS`.
+The resulting tag is `sr-Latn-RS`.
 
-### 3.2. Kiểm tra cú pháp sớm
+### 3.2. Early Syntax Validation
 
-Builder kiểm tra các giá trị được setter cấu hình theo quy tắc well-formed của `Locale`/BCP 47. Nếu đầu vào không hợp lệ về cú pháp, setter có thể ném `IllformedLocaleException`.
+Builder validates values supplied to setters against `Locale`/BCP 47 well-formedness rules. If an input is syntactically invalid, the setter can throw `IllformedLocaleException`.
 
-Ví dụ:
+Example:
 
 ```java
 new Locale.Builder().setLanguage("en_US");
 ```
 
-Đây là đoạn cố tình sai. `"en_US"` không phải một **language subtag**: nó gồm language và region nối bằng underscore. `setLanguage` chỉ nhận language; phải dùng `setLanguage("en").setRegion("US")` hoặc `setLanguageTag("en-US")`.
+This snippet is intentionally invalid. `"en_US"` is not a **language subtag**: it contains a language and region joined by an underscore. `setLanguage` accepts only a language; you must use `setLanguage("en").setRegion("US")` or `setLanguageTag("en-US")`.
 
-### 3.3. Locale result immutable, Builder mutable
+### 3.3. Immutable Locale Result, Mutable Builder
 
-`Locale` là giá trị immutable và có thể được chia sẻ sau khi đã build. `Builder` giữ cấu hình đang thay đổi và có thể **tái sử dụng tuần tự**.
+`Locale` is an immutable value and can be shared once built. `Builder` holds mutable configuration state and can be **reused sequentially**.
 
 ```java
 Locale.Builder builder = new Locale.Builder()
@@ -144,51 +144,51 @@ Locale first = builder.build();
 Locale second = builder.setRegion("GB").build();
 ```
 
-Kết quả:
+Result:
 
 ```text
 first.toLanguageTag()  = en-US
 second.toLanguageTag() = en-GB
 ```
 
-Việc thay Builder cho lần build thứ hai **không** sửa Locale đã build lần thứ nhất. Tuy nhiên, **không share một Builder mutable giữa nhiều threads mà không đồng bộ hóa và mong mọi call an toàn**. Mỗi operation thường nên tạo Builder mới hoặc owner duy nhất.
+Modifying the Builder for the second build **does not** alter the Locale built the first time. However, **do not share a mutable Builder across multiple threads without synchronization and expect calls to be safe**. Each operation should normally create a new Builder or have a single owner.
 
-### 3.4. Không phải validator business hoàn chỉnh
+### 3.4. Not a Complete Business Validator
 
-Một subtag có thể **well-formed về cú pháp** nhưng không phải mã đã đăng ký hay không được product hỗ trợ. Ví dụ một chuỗi đúng pattern hai chữ cái vẫn cần được kiểm tra có thuộc **allowlist locale thực sự được ứng dụng hỗ trợ** hay không.
+A subtag can be **syntactically well-formed** without being a registered code or supported by the product. For instance, a string matching a two-letter pattern must still be checked against an **allowlist of locales the application actually supports**.
 
-Bên cạnh đó, JDK/CLDR locale providers có thể dùng dữ liệu/fallback khác nhau. Builder không chứng minh mọi formatting API sẽ tuân thủ keyword extension bạn vừa đặt.
+Furthermore, JDK/CLDR locale providers may use different data or fallbacks. Builder does not prove that every formatting API will honor the extension keyword you set.
 
-**Kết luận:** Builder xác thực syntax, product validation kiểm tra supported locales/features, và formatter thực tế quyết định output.
+**Conclusion:** Builder validates syntax, product validation checks supported locales/features, and the actual formatter determines the output.
 
-## 4. Bảng API của Locale.Builder
+## 4. Locale.Builder API Table
 
-Tất cả các phương thức sau vẫn thuộc API Java tiêu chuẩn:
+All of the following methods remain part of the standard Java API:
 
-| Phương thức | Mục đích | Lưu ý quan trọng |
+| Method | Purpose | Important notes |
 | --- | --- | --- |
-| `new Locale.Builder()` | Tạo Builder trống | Không tự chọn `Locale.getDefault()` |
-| `setLanguage(String)` | Đặt language | Empty/null xóa language; cú pháp subtag được kiểm tra |
-| `setScript(String)` | Đặt script | Thường 4 ký tự chữ; normalize dạng title case |
-| `setRegion(String)` | Đặt region | 2 chữ hoặc 3 số; normalize chữ hoa |
-| `setVariant(String)` | Đặt variant subtags | Cú pháp BCP 47 strict |
-| `setLanguageTag(String)` | Reset toàn Builder theo BCP 47 tag | Strict; tag lỗi gây `IllformedLocaleException` |
-| `setLocale(Locale)` | Reset Builder từ Locale hiện hữu | Kiểm tra các fields well-formed |
-| `setExtension(char,String)` | Đặt/xóa extension `u`, `x` hoặc các extension khác | Set `u` có thể thay Unicode keywords trước đó |
-| `setUnicodeLocaleKeyword(String,String)` | Đặt/xóa một key/type của extension `u` | Key/type được kiểm tra cú pháp; `null` type xóa key |
-| `addUnicodeLocaleAttribute(String)` | Thêm attribute cho `u` | Trùng attribute được bỏ qua |
-| `removeUnicodeLocaleAttribute(String)` | Bỏ attribute | So sánh không phân biệt hoa/thường |
-| `clearExtensions()` | Xóa extensions | Giữ language, script, region, variant |
-| `clear()` | Reset mọi fields/extension | Build ngay sau clear tương đương `Locale.ROOT` |
-| `build()` | Tạo Locale | Locale bất biến, Builder vẫn có thể tiếp tục sửa |
+| `new Locale.Builder()` | Creates an empty Builder | Does not pick `Locale.getDefault()` |
+| `setLanguage(String)` | Sets language | Empty/null clears language; subtag syntax is checked |
+| `setScript(String)` | Sets script | Typically 4 letters; normalized to title case |
+| `setRegion(String)` | Sets region | 2 letters or 3 digits; normalized to uppercase |
+| `setVariant(String)` | Sets variant subtags | Strict BCP 47 syntax |
+| `setLanguageTag(String)` | Resets entire Builder from a BCP 47 tag | Strict; malformed tags throw `IllformedLocaleException` |
+| `setLocale(Locale)` | Resets Builder from an existing Locale | Checks that fields are well-formed |
+| `setExtension(char,String)` | Sets/removes extension `u`, `x`, or others | Setting `u` replaces prior Unicode keywords |
+| `setUnicodeLocaleKeyword(String,String)` | Sets/removes a key/type in extension `u` | Key/type syntax is checked; `null` type removes key |
+| `addUnicodeLocaleAttribute(String)` | Adds an attribute to `u` | Duplicate attributes are ignored |
+| `removeUnicodeLocaleAttribute(String)` | Removes an attribute | Case-insensitive comparison |
+| `clearExtensions()` | Removes extensions | Keeps language, script, region, variant |
+| `clear()` | Resets all fields/extensions | Building right after clear equals `Locale.ROOT` |
+| `build()` | Creates Locale | Locale is immutable; Builder can still be modified |
 
-### 4.1. Setter chỉ thay trường được chỉ định
+### 4.1. Setters Modify Only the Specified Field
 
-`setLanguage("fr")` trên một Builder đã có region `US` không tự xóa region. Điều này khác với `setLanguageTag` và `setLocale`: **hai phương thức sau reset các trường từ input mới**, loại bỏ state cũ không được input mô tả.
+Calling `setLanguage("fr")` on a Builder that already has region `US` does not clear the region. This differs from `setLanguageTag` and `setLocale`: **those two reset all fields from the new input**, discarding prior state not described by the input.
 
-Khi tái sử dụng Builder trong một luồng xử lý nhiều requests, dễ vô tình để sót region/Unicode keyword của request trước nếu chỉ thay `setLanguage`. Cách an toàn là **tạo Builder mới mỗi request** hoặc gọi `clear()` một cách có chủ đích trước khi cấu hình lại.
+When reusing a Builder across multiple requests, it is easy to accidentally leak a previous request's region or Unicode keyword if you only call `setLanguage`. The safe approach is to **create a new Builder per request** or explicitly call `clear()` before reconfiguring.
 
-### 4.2. Các phương thức reset khác nhau
+### 4.2. Different Reset Methods
 
 ```java
 Locale.Builder builder = new Locale.Builder()
@@ -198,25 +198,25 @@ Locale withoutExtensions =
         builder.clearExtensions().build();
 ```
 
-`withoutExtensions.toLanguageTag()` bằng `"en-US"`: language/region được giữ, extension `u-ca-gregory` bị xóa.
+`withoutExtensions.toLanguageTag()` equals `"en-US"`: language/region are kept while the `u-ca-gregory` extension is removed.
 
-Ngược lại:
+Conversely:
 
 ```java
 Locale empty = builder.clear().build();
 ```
 
-`empty.equals(Locale.ROOT)` là `true` và `empty.toLanguageTag()` là `"und"`.
+`empty.equals(Locale.ROOT)` is `true` and `empty.toLanguageTag()` is `"und"`.
 
-**`clear()` không có nghĩa quay về Locale mặc định của máy.** Nó tạo Builder không có language/region/script/variant/extensions.
+**`clear()` does not revert to the machine's default Locale.** It produces a Builder with no language, region, script, variant, or extensions.
 
-### 4.3. Có thể xóa từng giá trị
+### 4.3. Clearing Individual Values
 
-Javadoc cho phép `setLanguage(null)`, `setScript("")`, `setRegion(null)` và `setVariant("")` xóa trường tương ứng. Với `setExtension('x', null)`, extension `x` được xóa. Với `setUnicodeLocaleKeyword("ca", null)`, keyword `ca` được xóa.
+The Javadoc allows `setLanguage(null)`, `setScript("")`, `setRegion(null)`, and `setVariant("")` to clear the corresponding field. With `setExtension('x', null)`, extension `x` is removed. With `setUnicodeLocaleKeyword("ca", null)`, keyword `ca` is removed.
 
-Điều này hữu ích khi điều chỉnh một Locale có nhiều components, nhưng đừng tận dụng null để “chấp nhận input lỗi im lặng”. Trong API nhận input từ người dùng, phân biệt **không cung cấp giá trị** và **giá trị có nhưng không hợp lệ**.
+This is convenient when adjusting a multi-component Locale, yet do not exploit null to "silently accept bad input." In user-facing APIs, distinguish between **no value provided** and **an invalid value provided**.
 
-## 5. Đặt language với setLanguage
+## 5. Setting Language with setLanguage
 
 ```java
 Locale languageOnly = new Locale.Builder()
@@ -224,11 +224,11 @@ Locale languageOnly = new Locale.Builder()
         .build();
 ```
 
-Kết quả tag là `"vi"`. Không tự gán `"VN"` chỉ vì người dùng chọn tiếng Việt: một ngôn ngữ có thể được sử dụng tại nhiều vùng.
+The resulting tag is `"vi"`. Do not automatically assign `"VN"` simply because the user selected Vietnamese: a language can be used across multiple regions.
 
-### 5.1. Language code và casing
+### 5.1. Language Code and Casing
 
-BCP 47 thường dùng language subtag viết chữ thường: `vi`, `en`, `fr`. Builder có khả năng normalize casing. Đoạn:
+BCP 47 normally writes language subtags in lowercase: `vi`, `en`, `fr`. Builder normalizes casing. The snippet:
 
 ```java
 Locale normalized = new Locale.Builder()
@@ -237,15 +237,15 @@ Locale normalized = new Locale.Builder()
         .build();
 ```
 
-cho `normalized.toLanguageTag() == "vi-VN"`.
+produces `normalized.toLanguageTag() == "vi-VN"`.
 
-**Đừng tự ép `language.toLowerCase()` theo Locale mặc định của máy** rồi lắp tag: một số quy tắc case mapping của ngôn ngữ tự nhiên có thể khác cách chuẩn hóa ASCII codes. Hãy giao normalization của subtags cho Builder/Locale.
+**Do not manually force `language.toLowerCase()` using the machine's default Locale** before building a tag: some natural-language case-mapping rules differ from ASCII code normalization. Leave subtag normalization to Builder/Locale.
 
-### 5.2. Không truyền cả BCP 47 tag cho setLanguage
+### 5.2. Do Not Pass a Full BCP 47 Tag to setLanguage
 
-`setLanguage("zh-Hant-TW")` là sai về trách nhiệm. `setLanguage` chỉ đặt **language**; `setLanguageTag` mới nhận toàn bộ chuỗi.
+`setLanguage("zh-Hant-TW")` misuses the method's responsibility. `setLanguage` sets only **language**; `setLanguageTag` accepts the full string.
 
-Đúng:
+Correct:
 
 ```java
 Locale chinese = new Locale.Builder()
@@ -253,7 +253,7 @@ Locale chinese = new Locale.Builder()
         .build();
 ```
 
-Hoặc:
+Or:
 
 ```java
 Locale chinese = new Locale.Builder()
@@ -263,15 +263,15 @@ Locale chinese = new Locale.Builder()
         .build();
 ```
 
-Hai mẫu tạo Locale với ba fields tương ứng. `getLanguage()` trả `"zh"`, `getScript()` trả `"Hant"` và `getCountry()` trả `"TW"`.
+Both patterns create a Locale with those three fields. `getLanguage()` returns `"zh"`, `getScript()` returns `"Hant"`, and `getCountry()` returns `"TW"`.
 
-### 5.3. Well-formed language chưa chắc có dữ liệu dịch
+### 5.3. Well-Formed Language Does Not Guarantee Translation Data
 
-Builder không tải các bản dịch. Nếu UI cần tiếng Việt, phải có resource bundles/translations tương ứng hoặc fallback đã thiết kế. Một tag được Builder chấp nhận không có nghĩa host có đầy đủ localized messages cho tag đó.
+Builder does not load translations. If the UI needs Vietnamese, corresponding resource bundles/translations or a designed fallback must exist. A tag accepted by Builder does not imply the host has full localized messages for that tag.
 
-## 6. Đặt script với setScript
+## 6. Setting Script with setScript
 
-Script phân biệt **hệ chữ viết**; ngôn ngữ và vùng đôi khi chưa đủ để chọn dạng hiển thị.
+Script distinguishes the **writing system**; language and region alone are sometimes insufficient to choose a display form.
 
 ```java
 Locale traditionalChinese = new Locale.Builder()
@@ -281,29 +281,29 @@ Locale traditionalChinese = new Locale.Builder()
         .build();
 ```
 
-Kết quả `"zh-Hant-TW"`. Nếu truyền `"hant"`, Builder normalize thành `"Hant"`.
+Result `"zh-Hant-TW"`. Passing `"hant"` is normalized by Builder to `"Hant"`.
 
-Một script subtag well-formed thường gồm **4 chữ cái**, theo ISO 15924. `Latn`, `Hans`, `Hant` là những ví dụ phổ biến.
+A well-formed script subtag typically consists of **4 letters**, per ISO 15924. `Latn`, `Hans`, and `Hant` are common examples.
 
-### 6.1. Khi nào cần script?
+### 6.1. When Is Script Needed?
 
-- Ngôn ngữ có nhiều hệ chữ viết như tiếng Trung hoặc tiếng Serbia.
-- Bản dịch/resources hoặc font fallback phụ thuộc script.
-- Dữ liệu liên quan tới transliteration/search phân biệt hệ chữ viết.
+- Languages with multiple writing systems, such as Chinese or Serbian.
+- Translations/resources or font fallback depend on script.
+- Transliteration/search data distinguishes writing systems.
 
-**Không dùng script để mô tả encoding.** `Latn` là script Latin; `UTF-8` là character encoding, chúng không phải cùng lớp thông tin.
+**Do not use script to describe encoding.** `Latn` is the Latin script; `UTF-8` is a character encoding—they are not the same layer of information.
 
-### 6.2. setScript không tự dịch/chuyển chữ
+### 6.2. setScript Does Not Translate or Transliterate Text
 
-`new Locale.Builder().setLanguage("zh").setScript("Hant")` không chuyển một `String` giản thể thành phồn thể. Nó chỉ định **ngữ cảnh** khi một API/resource bundle hỗ trợ script. Muốn transliteration, cần chức năng chuyển đổi văn bản riêng.
+`new Locale.Builder().setLanguage("zh").setScript("Hant")` does not convert a Simplified Chinese `String` into Traditional Chinese. It merely specifies the **context** when an API or resource bundle supports script selection. For transliteration, a dedicated text-conversion component is required.
 
-### 6.3. Cú pháp sai
+### 6.3. Invalid Syntax
 
-`setScript("Lat")` là ví dụ không hợp lệ; nó không phải subtag script dài 4 chữ. Builder ném `IllformedLocaleException` ngay khi setter được gọi.
+`setScript("Lat")` is an invalid example; it is not a 4-letter script subtag. Builder throws `IllformedLocaleException` as soon as the setter is called.
 
-## 7. Đặt region với setRegion
+## 7. Setting Region with setRegion
 
-Region thường là mã quốc gia **hai chữ cái** hoặc mã vùng **ba chữ số**:
+Region is typically a **two-letter** country code or a **three-digit** region code:
 
 ```java
 Locale v = new Locale.Builder()
@@ -312,9 +312,9 @@ Locale v = new Locale.Builder()
         .build();
 ```
 
-`toLanguageTag()` trả `"vi-VN"`.
+`toLanguageTag()` returns `"vi-VN"`.
 
-Ví dụ sử dụng mã vùng UN M.49:
+Example using a UN M.49 region code:
 
 ```java
 Locale latinAmerica = new Locale.Builder()
@@ -323,29 +323,29 @@ Locale latinAmerica = new Locale.Builder()
         .build();
 ```
 
-`toLanguageTag()` trả `"es-419"`.
+`toLanguageTag()` returns `"es-419"`.
 
-### 7.1. Region không phải currency/timezone
+### 7.1. Region Is Not Currency or Time Zone
 
-Một mã vùng không mô tả đầy đủ currency của transaction, múi giờ người dùng hay yêu cầu pháp lý. Ví dụ người dùng có thể muốn giao diện `en-US` nhưng thanh toán bằng VND. Vì vậy khi format tiền, sử dụng amount và currency code rõ ràng, không chỉ suy currency từ Locale.
+A region code does not fully determine a transaction's currency, the user's time zone, or legal requirements. For instance, a user may prefer an `en-US` UI yet pay in VND. When formatting money, always use the explicit amount and currency code rather than inferring currency solely from Locale.
 
-### 7.2. Region normalization
+### 7.2. Region Normalization
 
-`setRegion("vn")` được Builder chuẩn hóa thành `VN`. `Locale.getCountry()` trả country/region code, không phải tên dịch `"Việt Nam"`.
+`setRegion("vn")` is normalized by Builder to `VN`. `Locale.getCountry()` returns the country/region code, not the translated name `"Việt Nam"`.
 
-Nếu cần tên hiển thị, có thể dùng `locale.getDisplayCountry(displayLocale)` — kết quả phụ thuộc locale provider và ngôn ngữ hiển thị, không dùng làm mã khóa dữ liệu.
+If a display name is needed, use `locale.getDisplayCountry(displayLocale)` — the output depends on the locale provider and display language, and must not be used as a data key.
 
-### 7.3. Region sai cú pháp
+### 7.3. Syntactically Invalid Region
 
-`setRegion("VNM")` không hợp lệ đối với region subtag của Builder; ba chữ cái không phải mã vùng ba chữ số. Test thực tế đã xác nhận nó ném `IllformedLocaleException`.
+`setRegion("VNM")` is invalid as a Builder region subtag; three letters are not a three-digit region code. Actual tests confirm it throws `IllformedLocaleException`.
 
-Đừng dùng mã viết tắt tên quốc gia trong business data không đúng BCP 47 rồi hy vọng Builder tự chuyển sang mã chuẩn.
+Do not put non-BCP-47 country abbreviations from business data into Builder expecting it to convert them to standard codes automatically.
 
-## 8. Đặt variant với setVariant
+## 8. Setting Variant with setVariant
 
-Variant mô tả một biến thể đã được mô tả bởi BCP 47, không phải ô chứa chuỗi tùy ý.
+Variant describes a variant defined by BCP 47, not a free-form string slot.
 
-Ví dụ:
+Example:
 
 ```java
 Locale slovenianVariant = new Locale.Builder()
@@ -355,28 +355,28 @@ Locale slovenianVariant = new Locale.Builder()
         .build();
 ```
 
-`toLanguageTag()` cho `"sl-SI-rozaj"`.
+`toLanguageTag()` produces `"sl-SI-rozaj"`.
 
-Cú pháp BCP 47 cho **mỗi variant subtag** nhìn chung là:
+BCP 47 syntax for **each variant subtag** is generally:
 
-- **5 đến 8 ký tự chữ/số**, hoặc
-- **4 ký tự**, ký tự đầu phải là một chữ số.
+- **5 to 8 alphanumeric characters**, or
+- **4 characters**, where the first character must be a digit.
 
-Một variant có thể có nhiều subtags hợp lệ, được biểu diễn theo cấu trúc và cú pháp mà Builder kiểm tra.
+A variant can consist of multiple valid subtags, structured and syntactically checked by Builder.
 
-### 8.1. Builder strict hơn các cách tạo Locale kiểu chung
+### 8.1. Builder Is Stricter Than Legacy Locale Creation Ways
 
-Một số cách tạo Locale có thể giữ variant không well-formed, dẫn đến mất thông tin khi chuyển sang BCP 47. Builder **cố ý** từ chối variant sai cú pháp để `toLanguageTag()` có thể biểu diễn thông tin well-formed.
+Some legacy ways of creating a Locale can retain ill-formed variants, resulting in information loss when converting to BCP 47. Builder **intentionally** rejects syntactically invalid variants so `toLanguageTag()` can emit well-formed output.
 
-Ứng dụng mới nên ưu tiên Builder khi kết quả cần serialize đúng BCP 47. Nếu phải xử lý dữ liệu lịch sử không well-formed, hãy tách khâu migration/normalization thay vì âm thầm coi các variant cũ là hợp lệ.
+New applications should prefer Builder when results must serialize cleanly as BCP 47. When handling historical ill-formed data, separate migration/normalization rather than silently treating old variants as valid.
 
-### 8.2. Casing của variant
+### 8.2. Variant Casing
 
-Builder normalize case của variant theo convention BCP 47. Đừng so sánh identity locale bằng những chuỗi thô có case tùy ý. Dùng `Locale.equals` hoặc tag canonical do `toLanguageTag()` trả khi bài toán đòi định danh theo language tag.
+Builder normalizes variant casing per BCP 47 conventions. Do not compare locale identity using raw strings with arbitrary casing. Use `Locale.equals` or the canonical tag returned by `toLanguageTag()` when language-tag identity is required.
 
-## 9. Xây dựng trực tiếp bằng setLanguageTag
+## 9. Building Directly with setLanguageTag
 
-Khi HTTP request hoặc database đã chứa một language tag hoàn chỉnh, không cần tách thủ công bằng `String.split("-")`:
+When an HTTP request or database already holds a complete language tag, there is no need to split manually with `String.split("-")`:
 
 ```java
 Locale locale = new Locale.Builder()
@@ -384,9 +384,9 @@ Locale locale = new Locale.Builder()
         .build();
 ```
 
-Đây là cách **strict**: nếu tag không well-formed, `setLanguageTag` ném `IllformedLocaleException`.
+This is the **strict** approach: if the tag is not well-formed, `setLanguageTag` throws `IllformedLocaleException`.
 
-### 9.1. setLanguageTag reset builder state
+### 9.1. setLanguageTag Resets Builder State
 
 ```java
 Locale.Builder builder = new Locale.Builder()
@@ -398,15 +398,15 @@ Locale parsed = builder
         .build();
 ```
 
-Kết quả là `fr-CA`, không phải một tổ hợp pha trộn `en-US` với `fr-CA`. `setLanguageTag` **thay thế toàn bộ state** để khớp tag được cung cấp.
+The result is `fr-CA`, not a hybrid combination of `en-US` and `fr-CA`. `setLanguageTag` **replaces the entire state** to match the provided tag.
 
-**Lưu ý:** `setLanguageTag(null)` hoặc chuỗi rỗng reset Builder tương tự `clear()` theo Javadoc. Ở tầng API nhập dữ liệu, nên kiểm tra null/empty trước nếu hai trường hợp đó phải bị từ chối, thay vì để chúng hợp lệ mà tạo Locale.ROOT.
+**Note:** `setLanguageTag(null)` or an empty string resets Builder just like `clear()`, per Javadoc. At the input API boundary, check for null/empty beforehand if those cases should be rejected instead of silently producing `Locale.ROOT`.
 
-### 9.2. Vì sao không split dấu gạch ngang?
+### 9.2. Why Not Split on Hyphens?
 
-Nếu tự phân tích `zh-Hant-TW-u-nu-latn` thành các mảnh rồi gán phần thứ hai luôn là region, bạn sẽ nhầm `Hant` (script) thành country. BCP 47 còn có variant, extension và private use; việc parse theo vị trí cứng là không đúng.
+If you split `zh-Hant-TW-u-nu-latn` into pieces and assume the second piece is always the region, you will mistake `Hant` (script) for the country. BCP 47 also has variants, extensions, and private use; positional parsing is incorrect.
 
-Dùng `setLanguageTag` để parser chuyên trách nhận diện cú pháp. Nếu cần tách các thành phần sau parse:
+Use `setLanguageTag` so a dedicated parser identifies the syntax. If you need individual components after parsing:
 
 ```java
 Locale locale = new Locale.Builder()
@@ -419,19 +419,19 @@ String region = locale.getCountry();    // "TW"
 String numbering = locale.getUnicodeLocaleType("nu"); // "latn"
 ```
 
-### 9.3. So sánh strict Builder với Locale.forLanguageTag
+### 9.3. Comparing Strict Builder vs. Locale.forLanguageTag
 
-`Locale.forLanguageTag(String)` **cũng còn được hỗ trợ**. Nhưng khác biệt quan trọng:
+`Locale.forLanguageTag(String)` **is also still supported**. However, there is an important difference:
 
-| Nhu cầu | `Locale.Builder.setLanguageTag` | `Locale.forLanguageTag` |
+| Need | `Locale.Builder.setLanguageTag` | `Locale.forLanguageTag` |
 | --- | --- | --- |
-| BCP 47 tag hợp lệ | Xây Locale | Xây Locale |
-| Tag lỗi cú pháp ở phần sau | Ném `IllformedLocaleException` | Có thể bỏ phần lỗi và những gì theo sau |
-| Dùng để chặn input tag sai | **Phù hợp** nếu muốn strict | Dễ vô tình nhận một phần |
-| Dùng để parse lenient theo contract | Không phải lựa chọn lenient | Có thể phù hợp nếu rõ yêu cầu |
-| Xử lý validation ngoài cú pháp | Vẫn cần | Vẫn cần |
+| Valid BCP 47 tag | Builds Locale | Builds Locale |
+| Tag with trailing syntax error | Throws `IllformedLocaleException` | May drop the invalid portion and everything after it |
+| Rejecting invalid tag input | **Suitable** when strictness is desired | Easy to accept a partial prefix accidentally |
+| Lenient parsing per contract | Not a lenient option | Suitable when requirements clearly allow it |
+| Non-syntax validation | Still required | Still required |
 
-Ví dụ:
+Example:
 
 ```java
 String malformedTag = "en-US-@";
@@ -442,35 +442,35 @@ Locale strict = new Locale.Builder()
         .build();
 ```
 
-Đây là đoạn **cố tình có lỗi**. Trên JDK 17 đã kiểm thử, `lenient.toLanguageTag()` trả `"en-US"`, còn setter strict ném `IllformedLocaleException`. Một backend cần **từ chối client tag không đúng** không nên âm thầm nuốt hậu tố bất hợp lệ mà không có chủ đích.
+This snippet is **intentionally invalid**. On the tested JDK 17, `lenient.toLanguageTag()` returns `"en-US"`, whereas the strict setter throws `IllformedLocaleException`. A backend that must **reject malformed client tags** should not silently swallow invalid suffixes unintentionally.
 
-### 9.4. Xử lý lỗi parser
+### 9.4. Handling Parser Errors
 
-Một API nhận locale tag nên quyết định trước policy:
+An API accepting locale tags should decide its policy up front:
 
-- Tag hợp lệ và thuộc danh sách ứng dụng hỗ trợ → chấp nhận.
-- Tag hợp lệ nhưng không được hỗ trợ → chọn fallback có giải thích hoặc trả lỗi validation.
-- Tag không well-formed → trả lỗi cú pháp rõ, không âm thầm thay bằng locale khác trừ khi business contract cho phép.
-- Tag rỗng/null → theo chính sách sản phẩm, không vô tình cho phép `clear()` làm thành locale không xác định.
-- Input quá dài → kiểm soát kích thước để bảo vệ API, không dựa vào Builder giải quyết mọi resource attack.
+- Valid tag in the app's supported list → accept.
+- Valid tag not supported → choose a documented fallback or return a validation error.
+- Not well-formed tag → return a clear syntax error; do not silently substitute another locale unless the business contract allows it.
+- Empty/null tag → follow product policy; do not accidentally let `clear()` produce an undetermined locale.
+- Oversized input → enforce size limits to protect the API rather than relying on Builder to mitigate resource attacks.
 
-Không để exception message thô với dữ liệu nhạy cảm lộ ra trong response API.
+Do not expose raw exception messages containing sensitive data in API responses.
 
-## 10. BCP 47 well-formed khác với locale được hỗ trợ
+## 10. BCP 47 Well-Formed Differs from Supported Locale
 
-Điểm phân biệt quan trọng:
+Important distinctions:
 
-1. **Well-formed syntax:** Tag tuân grammar của BCP 47 hoặc fields tuân syntactic restrictions của Builder.
-2. **Registered/known code:** Subtags có ý nghĩa theo registry/standards hiện hành.
-3. **Supported application locales:** Sản phẩm có resource bundles, bản dịch và UX hợp lệ cho tag đó.
-4. **Supported locale provider features:** JDK/CLDR/ICU/provider cụ thể có format calendars/numbering systems/collation được yêu cầu không.
-5. **User preference:** Người dùng muốn giao diện/ngày/giờ/số theo cấu hình đó hay chỉ là ngôn ngữ của một tài liệu.
+1. **Well-formed syntax:** The tag obeys BCP 47 grammar or fields obey Builder's syntactic restrictions.
+2. **Registered/known code:** Subtags have meaning under current registries/standards.
+3. **Supported application locales:** The product has valid resource bundles, translations, and UX for that tag.
+4. **Supported locale provider features:** The specific JDK/CLDR/ICU/provider actually formats the requested calendars, numbering systems, or collation.
+5. **User preference:** Whether the user wants the UI/dates/numbers in that configuration or only the language of a document.
 
-`Locale.Builder` chủ yếu giải quyết **mục 1**. Nó không cam kết bốn mục còn lại.
+`Locale.Builder` mainly addresses **item 1**. It makes no guarantees about the other four items.
 
-### 10.1. Ví dụ thiết kế whitelist
+### 10.1. Allowlist Design Example
 
-Nếu ứng dụng chỉ hỗ trợ ba bản dịch:
+If the application supports only three translations:
 
 ```java
 import java.util.Locale;
@@ -487,21 +487,21 @@ if (!supportedTags.contains(selected.toLanguageTag())) {
 }
 ```
 
-Đây là **đoạn minh họa** trong method đã có `requestTag`. Trong thực tế cần policy fallback (ví dụ chọn language-only nếu vùng không được hỗ trợ), nhưng không nên giả định fallback cứ lấy prefix bằng `String.substring`.
+This is an **illustrative snippet** inside a method that already has `requestTag`. In practice, a fallback policy is needed (e.g., selecting language-only if a region is unsupported), yet you should not assume fallback is simply taking a prefix via `String.substring`.
 
-### 10.2. Ngữ nghĩa không chỉ dựa vào case
+### 10.2. Semantics Do Not Depend Only on Case
 
-Builder normalize case cho language/script/region và những thành phần extension liên quan. Nhưng **không nên thiết kế security check** chỉ bằng case-normalization rồi so sánh chuỗi free-form để cấp quyền truy cập. Locale là **sở thích hiển thị**, không phải identity/authorization.
+Builder normalizes case for language, script, region, and relevant extension parts. Still, **never design a security check** around case-normalizing and comparing free-form strings to grant access. Locale is a **display preference**, not identity or authorization.
 
-### 10.3. Một locale không có duy nhất một display format
+### 10.3. One Locale Does Not Have a Single Fixed Display Format
 
-Ngay cả khi `Locale` giống nhau, kết quả ngày/tháng/số/tiền có thể khác do JDK version, CLDR data version, provider order, currency code, timezone và formatter options.
+Even for the exact same `Locale`, date, month, number, or currency output can differ depending on JDK version, CLDR data version, provider order, currency code, time zone, and formatter options.
 
-Vì vậy unit test Builder nên assert **components/tags/exception**, không ép output `DateTimeFormatter` hoặc `NumberFormat` thành một golden string có thể thay đổi qua cập nhật dữ liệu.
+Therefore, Builder unit tests should assert **components/tags/exceptions**, rather than pinning `DateTimeFormatter` or `NumberFormat` output to a golden string that can change across data updates.
 
-## 11. Unicode locale extensions: calendar, numbering và nhiều tùy chọn khác
+## 11. Unicode Locale Extensions: Calendar, Numbering, and More
 
-BCP 47 có Unicode extension singleton **`u`**. Java cung cấp API cấu trúc thay vì bắt bạn tự ghép chuỗi:
+BCP 47 defines the Unicode extension singleton **`u`**. Java provides a structured API instead of forcing manual string concatenation:
 
 ```java
 Locale thai = new Locale.Builder()
@@ -512,52 +512,52 @@ Locale thai = new Locale.Builder()
         .build();
 ```
 
-Kết quả language tag:
+Resulting language tag:
 
 ```text
 th-TH-u-ca-buddhist-nu-thai
 ```
 
-`ca` là key cho calendar; `nu` là key cho numbering system theo Unicode locale extension conventions.
+`ca` is the key for calendar; `nu` is the key for numbering system per Unicode locale extension conventions.
 
-### 11.1. Đọc lại Unicode keyword
+### 11.1. Reading Back Unicode Keywords
 
 ```java
 String calendar = thai.getUnicodeLocaleType("ca");
 String numbering = thai.getUnicodeLocaleType("nu");
 ```
 
-Với ví dụ, `calendar.equals("buddhist")` và `numbering.equals("thai")` đều đúng.
+In this example, `calendar.equals("buddhist")` and `numbering.equals("thai")` are both true.
 
-Nếu keyword chưa được đặt, getter có thể trả `null`. Không nhầm `null` với chuỗi rỗng hoặc value được provider tự chọn làm default.
+If a keyword has not been set, the getter returns `null`. Do not confuse `null` with an empty string or a provider-chosen default value.
 
-### 11.2. Vì sao không khẳng định format luôn áp dụng keywords?
+### 11.2. Why Not Claim Formatting Always Applies Keywords?
 
-`Locale` lưu metadata mong muốn. Một formatter/provider có thể hỗ trợ một số options và fallback các options không hỗ trợ. Việc `thai.getUnicodeLocaleType("nu")` trả `"thai"` không chứng minh **mọi API format** sẽ dùng chữ số Thái hoặc mọi ngày được chuyển sang lịch Phật giáo.
+`Locale` stores requested metadata. A formatter/provider may support some options and fall back on unsupported ones. The fact that `thai.getUnicodeLocaleType("nu")` returns `"thai"` does not prove **every formatting API** will render Thai digits or convert every date to the Buddhist calendar.
 
-Integration test phải gọi **formatter thực tế được ứng dụng sử dụng**, kiểm tra output theo JDK/provider mục tiêu và có cơ chế fallback.
+Integration tests must invoke the **actual formatter used by the application**, verify output on the target JDK/provider, and provide fallback handling.
 
-### 11.3. Keyword phải có key/type well-formed
+### 11.3. Keywords Must Have Well-Formed Keys and Types
 
-`setUnicodeLocaleKeyword(key,type)` kiểm tra key và type:
+`setUnicodeLocaleKeyword(key,type)` validates both key and type:
 
-- Key thường có **hai ký tự chữ/số**, ví dụ `ca` hoặc `nu`.
-- Type phải tuân cấu trúc cho Unicode locale type, không phải chuỗi tự do.
-- Key được normalize lowercase.
-- `setUnicodeLocaleKeyword("calendar","gregory")` không hợp lệ vì key không phải subtag key hai ký tự; ném `IllformedLocaleException`.
-- `setUnicodeLocaleKeyword("ca",null)` xóa keyword `ca`.
+- Keys are typically **two alphanumeric characters**, such as `ca` or `nu`.
+- Types must follow Unicode locale type structure, not free-form strings.
+- Keys are normalized to lowercase.
+- `setUnicodeLocaleKeyword("calendar","gregory")` is invalid because the key is not a two-character subtag key; it throws `IllformedLocaleException`.
+- `setUnicodeLocaleKeyword("ca",null)` removes the `ca` keyword.
 
-**Giá trị type “well-formed” không tự động là một lựa chọn có ngữ nghĩa được Java provider hỗ trợ.** Với hệ thống production, kiểm tra danh mục options thực tế có thể áp dụng.
+**A "well-formed" type value does not automatically make it a semantically supported option in Java providers.** For production systems, verify the catalog of options actually honored.
 
-### 11.4. Unicode keyword order canonical
+### 11.4. Canonical Unicode Keyword Ordering
 
-Khi thêm `nu` trước `ca` hoặc `ca` trước `nu`, `toLanguageTag()` có thể đưa các key về thứ tự chuẩn. Không cần duy trì thứ tự người dùng nhập để tạo identity string.
+Whether you add `nu` before `ca` or `ca` before `nu`, `toLanguageTag()` puts keys into canonical order. You do not need to preserve user input order to produce an identity string.
 
-Nếu cần lưu thứ tự người dùng thao tác UI, đó là dữ liệu riêng không phải property của `Locale`.
+If you need to record the order in which a user interacted with UI controls, store that separately—it is not a property of `Locale`.
 
-## 12. Unicode locale attributes
+## 12. Unicode Locale Attributes
 
-Bên cạnh key/type, Unicode extension có **attributes**:
+Alongside key/type pairs, Unicode extensions support **attributes**:
 
 ```java
 Locale withAttribute = new Locale.Builder()
@@ -566,9 +566,9 @@ Locale withAttribute = new Locale.Builder()
         .build();
 ```
 
-`withAttribute.toLanguageTag()` trả `"en-US-u-emoji"`.
+`withAttribute.toLanguageTag()` returns `"en-US-u-emoji"`.
 
-Kiểm tra:
+Checking:
 
 ```java
 boolean hasEmoji = withAttribute
@@ -576,11 +576,11 @@ boolean hasEmoji = withAttribute
         .contains("emoji");
 ```
 
-### 12.1. Thêm trùng không tạo hai phần giống nhau
+### 12.1. Adding Duplicates Does Not Create Two Identical Entries
 
-`addUnicodeLocaleAttribute("emoji")` nếu attribute đã tồn tại thì không thêm một bản sao; Javadoc mô tả thao tác thêm idempotent đối với attribute đã có.
+If `"emoji"` already exists, `addUnicodeLocaleAttribute("emoji")` does not add a duplicate; the Javadoc describes addition as idempotent for existing attributes.
 
-### 12.2. Xóa attribute
+### 12.2. Removing Attributes
 
 ```java
 Locale.Builder builder = new Locale.Builder()
@@ -590,17 +590,17 @@ builder.removeUnicodeLocaleAttribute("EMOJI");
 Locale removed = builder.build();
 ```
 
-So sánh khi xóa attribute là **case-insensitive**. `removed` không còn `emoji`; nếu không có key/type nào khác trong extension, Unicode extension không còn nội dung.
+Matching when removing an attribute is **case-insensitive**. `removed` no longer contains `emoji`; if no other key/type exists in the extension, the Unicode extension disappears completely.
 
-Không dùng attribute tùy ý để “lưu mọi tùy chọn UI” nếu semantic standard không quy định. Các cấu hình riêng như dark mode, onboarding status hoặc account tier phải được lưu ở cấu trúc nghiệp vụ, không cài vào language tag của user.
+Do not abuse arbitrary attributes to "store every UI preference" lacking standard semantics. Product-specific settings like dark mode, onboarding status, or account tier belong in business structures, not stuffed into the user's language tag.
 
-### 12.3. Validation của attributes
+### 12.3. Attribute Validation
 
-Unicode locale attribute phải well-formed, không null. Truyền null vào `addUnicodeLocaleAttribute` ném `NullPointerException`; chuỗi sai cú pháp gây `IllformedLocaleException`. Validate từ UI trước khi gọi và xử lý riêng trường hợp thiếu/không hợp lệ.
+Unicode locale attributes must be well-formed and non-null. Passing null to `addUnicodeLocaleAttribute` throws `NullPointerException`; malformed syntax causes `IllformedLocaleException`. Validate UI input before calling and handle missing vs. invalid values separately.
 
-## 13. setExtension: BCP 47 extensions và private use
+## 13. setExtension: BCP 47 Extensions and Private Use
 
-`setExtension(char key,String value)` đặt hoặc xóa một extension:
+`setExtension(char key,String value)` sets or removes an extension:
 
 ```java
 Locale custom = new Locale.Builder()
@@ -610,48 +610,48 @@ Locale custom = new Locale.Builder()
         .build();
 ```
 
-`custom.toLanguageTag()` bằng `"en-US-x-demo-case"`.
+`custom.toLanguageTag()` equals `"en-US-x-demo-case"`.
 
-`x` là **private use extension**: các subtags này không mang ngữ nghĩa chung được tất cả ứng dụng hiểu. Nó chỉ hữu ích khi các hệ thống có thỏa thuận cụ thể về ý nghĩa; không dùng để cất dữ liệu bí mật hoặc thông tin cá nhân trong tag.
+`x` is the **private-use extension**: its subtags carry no universal meaning understood by all applications. It is useful only when systems share a concrete agreement on its meaning; never use it to store secrets or personal data inside a tag.
 
-### 13.1. Unicode extension cũng là extension 'u'
+### 13.1. The Unicode Extension Is Also Extension 'u'
 
-`setExtension('u',"ca-buddhist-nu-thai")` có thể thiết lập Unicode extension từ chuỗi đúng cú pháp. Tuy nhiên, cách cấu trúc:
+`setExtension('u',"ca-buddhist-nu-thai")` can set the Unicode extension from a well-formed string. However, the structured approach:
 
 ```java
 builder.setUnicodeLocaleKeyword("ca", "buddhist");
 builder.setUnicodeLocaleKeyword("nu", "thai");
 ```
 
-thường rõ ý nghĩa hơn, dễ kiểm thử key/type hơn.
+is usually clearer and easier to test per key/type.
 
-**Lưu ý lifecycle:** gọi `setExtension('u',value)` **thay thế** các Unicode locale keywords/attributes hiện tại bằng nội dung extension mới. Nó không đơn giản append thêm vào những keywords đã đặt trước.
+**Lifecycle note:** calling `setExtension('u',value)` **replaces** all existing Unicode locale keywords/attributes with the new extension content. It does not simply append to previously set keywords.
 
-### 13.2. Xóa extension
+### 13.2. Removing Extensions
 
-Nếu `value` là null hoặc rỗng, extension được loại bỏ. Ví dụ `setExtension('x',null)` xóa private use. `clearExtensions()` xóa **tất cả** extensions trong khi giữ language/script/region/variant.
+If `value` is null or empty, the extension is removed. For example, `setExtension('x',null)` removes private use. `clearExtensions()` removes **all** extensions while keeping language/script/region/variant.
 
-### 13.3. Chú ý grammar của private use
+### 13.3. Private-Use Grammar Notes
 
-`x` cho phép các subtags riêng có độ dài khác extension thông thường (1–8 ký tự chữ/số mỗi subtag). Builder vẫn kiểm tra cú pháp chứ không tự xác thực ý nghĩa nội dung private use.
+`x` permits private subtags with lengths differing from general extensions (1–8 alphanumeric characters per subtag). Builder still checks syntax without validating the semantic meaning of private-use content.
 
-Khi lưu locale vào database, ưu tiên giữ tag canonical và tránh dùng private-use data nếu các hệ thống downstream không có thỏa thuận rõ.
+When storing locales in a database, prefer canonical tags and avoid private-use data unless downstream systems have an explicit contract.
 
-## 14. Các thao tác quản lý trạng thái Builder
+## 14. Builder State Management Operations
 
-Builder là mutable object. Bạn cần biết chính xác phương thức nào **giữ** hoặc **xóa** state:
+Builder is a mutable object. You need to know exactly which methods **preserve** or **clear** state:
 
-| Hành động | Language/script/region/variant | Unicode/other extensions |
+| Action | Language/script/region/variant | Unicode/other extensions |
 | --- | --- | --- |
-| `setLanguage("fr")` | Thay language, giữ các trường khác | Giữ |
-| `setRegion("CA")` | Thay region, giữ các trường khác | Giữ |
-| `setLanguageTag("zh-Hant-TW")` | **Thay toàn bộ** theo tag | Thay toàn bộ theo tag |
-| `setLocale(locale)` | **Thay toàn bộ** theo locale, kiểm tra cú pháp | Thay toàn bộ theo locale |
-| `clearExtensions()` | Giữ | Xóa tất cả |
-| `clear()` | Xóa tất cả | Xóa tất cả |
-| `build()` | Không làm Builder rỗng | Không làm Builder rỗng |
+| `setLanguage("fr")` | Replaces language, keeps other fields | Kept |
+| `setRegion("CA")` | Replaces region, keeps other fields | Kept |
+| `setLanguageTag("zh-Hant-TW")` | **Replaces all** from tag | Replaced from tag |
+| `setLocale(locale)` | **Replaces all** from locale, checks syntax | Replaced from locale |
+| `clearExtensions()` | Kept | Clears all |
+| `clear()` | Clears all | Clears all |
+| `build()` | Does not empty Builder | Does not empty Builder |
 
-### 14.1. setLocale nhận một Locale đã tồn tại
+### 14.1. setLocale Accepts an Existing Locale
 
 ```java
 Locale fromLibrary = new Locale.Builder()
@@ -663,28 +663,28 @@ Locale copied = new Locale.Builder()
         .build();
 ```
 
-`copied` có language `en`, region `GB`, giữ Unicode keyword `ca=gregory` từ giá trị nguồn. `setLocale` còn kiểm tra xem các fields của Locale đầu vào có well-formed không. Nếu một Locale được tạo bằng cách khác với variant không đúng BCP 47, `setLocale` có thể ném `IllformedLocaleException`.
+`copied` has language `en`, region `GB`, and retains the Unicode keyword `ca=gregory` from the source value. `setLocale` also checks whether the input Locale's fields are well-formed. If a Locale was constructed elsewhere with a variant invalid in BCP 47, `setLocale` can throw `IllformedLocaleException`.
 
-### 14.2. setLanguageTag và null/empty
+### 14.2. setLanguageTag and null/empty
 
-Javadoc ghi rõ `setLanguageTag(null)` và `setLanguageTag("")` reset Builder tương tự `clear()`. Khi nhận một tùy chọn locale **bắt buộc** từ user, nên tự xử lý null/blank để tránh chọn `Locale.ROOT` ngoài ý muốn.
+Javadoc explicitly states that `setLanguageTag(null)` and `setLanguageTag("")` reset the Builder identically to `clear()`. When accepting a **mandatory** locale preference from a user, handle null/blank yourself to avoid unintentionally producing `Locale.ROOT`.
 
-### 14.3. Tái sử dụng Builder có thể gây rò trạng thái giữa requests
+### 14.3. Reusing a Builder Can Leak State Across Requests
 
-Ví dụ lỗi:
+Faulty example:
 
 ```java
-// Không chia sẻ cùng mutable Builder giữa các request khác nhau.
+// Do not share the same mutable Builder across different requests.
 Locale.Builder shared = new Locale.Builder();
 Locale a = shared.setLanguageTag("en-US-u-ca-gregory").build();
 Locale b = shared.setRegion("GB").build();
 ```
 
-`b` không chỉ là `en-GB`: nó vẫn có Unicode keyword `ca=gregory` từ state trước. Nếu muốn tạo locale mới độc lập, dùng `new Locale.Builder()` mỗi lần hoặc gọi `clear()` trước khi set các fields mới.
+`b` is not merely `en-GB`: it still carries the Unicode keyword `ca=gregory` from the prior state. To build an independent new locale, use a fresh `new Locale.Builder()` each time or call `clear()` before setting new fields.
 
-### 14.4. Locale đã build không bị ảnh hưởng
+### 14.4. Already-Built Locales Are Unaffected
 
-`Locale` bất biến nên:
+Since `Locale` is immutable:
 
 ```java
 Locale.Builder builder = new Locale.Builder()
@@ -694,32 +694,32 @@ Locale oldLocale = builder.build();
 Locale newLocale = builder.setRegion("GB").build();
 ```
 
-Sau đó `oldLocale.toLanguageTag()` vẫn là `en-US`, không bị đổi theo Builder. Có thể cache Locale values, nhưng không tự kết luận mọi formatter object cũng thread-safe; xem contract của từng API.
+Afterward, `oldLocale.toLanguageTag()` is still `en-US`, unaffected by subsequent changes to Builder. Locale values can be cached, though you should not assume every formatter object is thread-safe; consult each API's contract.
 
-## 15. Exceptions: lỗi nào xuất hiện ở đâu?
+## 15. Exceptions: Which Errors Occur Where?
 
-`IllformedLocaleException` là **unchecked exception** mở rộng `RuntimeException`; nó được các phương thức Builder ném khi một giá trị không thỏa yêu cầu cú pháp.
+`IllformedLocaleException` is an **unchecked exception** extending `RuntimeException`; it is thrown by Builder methods when a value fails syntax requirements.
 
-| Đầu vào | Lời gọi | Kết quả |
+| Input | Call | Result |
 | --- | --- | --- |
-| `"vi"` | `setLanguage` | Hợp lệ |
+| `"vi"` | `setLanguage` | Valid |
 | `"en_US"` | `setLanguage` | `IllformedLocaleException` |
-| `"Hant"` | `setScript` | Hợp lệ |
+| `"Hant"` | `setScript` | Valid |
 | `"Lat"` | `setScript` | `IllformedLocaleException` |
-| `"VN"` | `setRegion` | Hợp lệ |
+| `"VN"` | `setRegion` | Valid |
 | `"VNM"` | `setRegion` | `IllformedLocaleException` |
-| `"419"` | `setRegion` | Hợp lệ |
-| `"rozaj"` | `setVariant` | Hợp lệ |
+| `"419"` | `setRegion` | Valid |
+| `"rozaj"` | `setVariant` | Valid |
 | `"en-US-@"` | `setLanguageTag` | `IllformedLocaleException` |
 | `"calendar"` | `setUnicodeLocaleKeyword` key | `IllformedLocaleException` |
-| `null` | `setLanguage` | Xóa trường language |
-| `null` | `setLanguageTag` | Reset Builder |
+| `null` | `setLanguage` | Clears language field |
+| `null` | `setLanguageTag` | Resets Builder |
 | `null` key | `setUnicodeLocaleKeyword` | `NullPointerException` |
 | `null` attribute | `addUnicodeLocaleAttribute` | `NullPointerException` |
 
-### 15.1. Không bắt mọi RuntimeException và đoán input sai
+### 15.1. Do Not Catch Every RuntimeException and Assume Bad Input
 
-Nếu service có lỗi do bug ở code khác, một catch `RuntimeException` quá rộng rồi trả “locale không hợp lệ” sẽ che lỗi thực. Bắt `IllformedLocaleException` ở **ranh giới input parsing**, và tách các lỗi application khác.
+If a service fails due to an unrelated code bug, catching `RuntimeException` too broadly and returning "invalid locale" masks the real defect. Catch `IllformedLocaleException` at the **input parsing boundary**, separating it from other application failures.
 
 ```java
 static Locale parseStrict(String tag) {
@@ -734,15 +734,15 @@ static Locale parseStrict(String tag) {
 }
 ```
 
-Đây là **method minh họa** trong class có import `java.util.Locale`. Nó kiểm tra empty/blank trước, sau đó giữ cause. Chỉ trả thông báo an toàn ra public API; log nguyên input chỉ khi không có secrets và trong giới hạn dữ liệu phù hợp.
+This is an **illustrative method** inside a class with `import java.util.Locale`. It checks empty/blank first and preserves the cause. Only return safe error messages in public APIs; log raw input only if free of secrets and within appropriate size limits.
 
-### 15.2. Error index
+### 15.2. Error Index
 
-`IllformedLocaleException` có `getErrorIndex()` để hỗ trợ xác định vị trí lỗi trong input khi provider có thông tin đó. Không nên hardcode một vị trí index cụ thể cho mọi trường hợp và mọi JDK: dùng thông tin như một **diagnostic aid**, không làm business contract duy nhất.
+`IllformedLocaleException` provides `getErrorIndex()` to help locate the syntax error within the input when the provider supplies it. Do not hardcode an exact error index across all cases and JDKs: treat it as a **diagnostic aid**, not a strict business contract.
 
-### 15.3. Setters có thể kiểm tra tại thời điểm gọi
+### 15.3. Setters May Validate Immediately at Call Time
 
-Đừng viết test chỉ đợi `build()` ném lỗi sau khi gọi `setLanguage("en_US")`: setter có thể ném `IllformedLocaleException` **ngay lập tức**. Test nên bao trùm lời gọi có nguy cơ sai:
+Do not write tests expecting only `build()` to throw after calling `setLanguage("en_US")`: setters can throw `IllformedLocaleException` **immediately**. Tests should wrap the potentially invalid call itself:
 
 ```java
 boolean rejected = false;
@@ -754,37 +754,37 @@ try {
 if (!rejected) throw new AssertionError("Expected syntax error");
 ```
 
-### 15.4. Cú pháp đúng không có nghĩa mã ISO được chấp nhận bởi mọi business rule
+### 15.4. Valid Syntax Does Not Mean Every ISO Code Is Accepted by Business Rules
 
-Một số codes well-formed có thể không phải lựa chọn hợp lệ cho sản phẩm. Builder không truy vấn registry live để xác nhận tất cả ý nghĩa; ứng dụng phải quyết định supported languages, display resources và supported keyword types.
+Some well-formed codes may not be valid choices for the product. Builder does not query a live registry to verify all meanings; the application must decide supported languages, display resources, and supported keyword types.
 
-## 16. Locale liên quan đến Unicode, nhưng không tự chuẩn hóa văn bản
+## 16. Locale Relates to Unicode, Yet Does Not Normalize Text
 
-Đây là ranh giới quan trọng của chủ đề **Locale và Unicode**:
+This is an important boundary in the **Locale and Unicode** topic:
 
-- `Locale.Builder` chuẩn hóa **các subtags của language tag** theo quy tắc locale.
-- Nó **không** chuẩn hóa mọi chuỗi Unicode của người dùng sang NFC/NFD.
-- Nó **không** tự làm case folding cho search keys của toàn hệ thống.
-- Nó **không** chuyển ký tự giữa các scripts.
-- Nó **không** tự giải quyết bài toán sắp xếp văn bản nhiều ngôn ngữ, so khớp dấu hay encoding.
+- `Locale.Builder` normalizes **subtags of a language tag** per locale rules.
+- It **does not** normalize arbitrary user Unicode strings to NFC/NFD.
+- It **does not** perform system-wide case folding for search keys.
+- It **does not** transliterate characters between scripts.
+- It **does not** solve multilingual text sorting, accent matching, or encoding on its own.
 
-Nếu cần Unicode normalization của text, `java.text.Normalizer` là công cụ khác. Nếu cần so sánh/sắp xếp theo locale, xem `java.text.Collator` và các lựa chọn provider; những vấn đề đó **tách khỏi** việc tạo Locale bằng Builder.
+If you need Unicode text normalization, `java.text.Normalizer` is a separate tool. If you need locale-sensitive comparison/sorting, see `java.text.Collator` and provider options; those concerns are **separate from** creating a Locale with Builder.
 
-### 16.1. Locale-sensitive casing không phải BCP 47 casing
+### 16.1. Locale-Sensitive Casing Is Not BCP 47 Casing
 
-Một ví dụ nổi tiếng: cách đổi chữ hoa/thường trong ngôn ngữ tự nhiên có thể khác nhau theo locale, như tiếng Thổ Nhĩ Kỳ. Dùng `String.toLowerCase(locale)` cho text tự nhiên khi business yêu cầu locale-aware casing; dùng `Locale.ROOT` cho identifiers/protocol tokens khi cần quy tắc trung lập và đã hiểu tác động Unicode.
+A well-known example: case conversion in natural languages can vary by locale, such as Turkish. Use `String.toLowerCase(locale)` for natural text when business logic requires locale-aware casing; use `Locale.ROOT` for identifiers/protocol tokens when neutral rules are needed and Unicode implications are understood.
 
-Nhưng đối với **BCP 47 locale subtag**, không cần tự gọi `toLowerCase` trên các thành phần nhập: Builder/Locale chịu trách nhiệm chuẩn hóa các trường.
+For **BCP 47 locale subtags**, however, you do not need to call `toLowerCase` manually on input components: Builder/Locale takes care of normalizing those fields.
 
-### 16.2. Dùng getDisplayName cho UI, không cho storage IDs
+### 16.2. Use getDisplayName for UI, Not Storage IDs
 
-`locale.getDisplayName(displayLocale)` tạo tên hiển thị theo dữ liệu địa phương hóa; nó có thể thay đổi khi JDK/CLDR được cập nhật. Khi lưu ID hoặc truyền qua API, dùng `toLanguageTag()` và business allowlist; không dùng display name làm khóa dữ liệu.
+`locale.getDisplayName(displayLocale)` produces a display name using localization data; it can change when JDK/CLDR updates. When storing IDs or passing them across APIs, use `toLanguageTag()` and a business allowlist; never use a display name as a data key.
 
-### 16.3. Unicode extension có thể tác động một số formatter
+### 16.3. Unicode Extensions Can Affect Some Formatters
 
-Các keywords `ca` và `nu` có thể được các locale-sensitive APIs xử lý khi provider hỗ trợ. Nhưng khác biệt hỗ trợ và dữ liệu CLDR có thể thay đổi theo release. **Đừng dùng việc tạo thành công `Locale` làm bằng chứng formatter đã chọn lịch/hệ số yêu cầu**; nếu đây là yêu cầu sản phẩm, kiểm thử end-to-end trên runtime mục tiêu.
+Keywords `ca` and `nu` may be honored by locale-sensitive APIs when supported by the provider. Still, provider support and CLDR data can vary across releases. **Do not treat successful `Locale` construction as proof that a formatter selected the requested calendar/numbering system**; if it is a product requirement, test end-to-end on the target runtime.
 
-## 17. Đưa Locale được build vào API format
+## 17. Passing a Built Locale into Formatting APIs
 
 ### 17.1. NumberFormat
 
@@ -799,11 +799,11 @@ NumberFormat numbers = NumberFormat.getNumberInstance(locale);
 String text = numbers.format(12345.67);
 ```
 
-Đoạn minh họa này là Java hợp lệ trong một method. **Không gắn expected output cố định** cho mọi bản JDK vì locale provider/CLDR version có thể thay đổi dấu phân cách và quy ước.
+This illustrative snippet is valid Java inside a method. **Do not pin a fixed expected output** across all JDK releases because locale providers and CLDR versions can alter separators and conventions.
 
-`NumberFormat` là API có state mutable; không mặc định share cùng một instance giữa nhiều threads. Tạo formatter theo scope hoặc sử dụng synchronization/abstraction phù hợp.
+`NumberFormat` is an API with mutable state; do not share a single instance across threads by default. Create formatters per scope or use appropriate synchronization/abstraction.
 
-### 17.2. DateTimeFormatter của java.time
+### 17.2. DateTimeFormatter in java.time
 
 ```java
 import java.time.LocalDate;
@@ -821,43 +821,43 @@ DateTimeFormatter formatter = DateTimeFormatter
 String displayed = formatter.format(LocalDate.of(2026, 11, 4));
 ```
 
-DateTimeFormatter được thiết kế immutable và thread-safe, tiện để reuse theo cấu hình; output định dạng localized vẫn phụ thuộc provider và locale data.
+`DateTimeFormatter` is designed to be immutable and thread-safe, making it convenient to reuse by configuration; localized formatted output still depends on the provider and locale data.
 
-Nếu cần format một thời điểm tuyệt đối theo timezone của user, `DateTimeFormatter.withLocale` **không đặt timezone**. Kết hợp `ZoneId`/`ZonedDateTime` hoặc `withZone(zone)` khi appropriate.
+When formatting an absolute instant in the user's time zone, `DateTimeFormatter.withLocale` **does not set the time zone**. Combine `ZoneId`/`ZonedDateTime` or `withZone(zone)` as appropriate.
 
-### 17.3. Currency và Locale
+### 17.3. Currency and Locale
 
-`NumberFormat.getCurrencyInstance(locale)` có thể dùng default currency theo locale data, nhưng trong nghiệp vụ thanh toán phải có currency của **amount** riêng (ví dụ `Currency.getInstance("VND")` nếu giao dịch VND). Một người dùng giao diện `en-US` không đồng nghĩa mọi khoản tiền đều USD.
+`NumberFormat.getCurrencyInstance(locale)` may pick a default currency from locale data, yet in payment workflows you must specify the **amount's** own currency (e.g., `Currency.getInstance("VND")` for a VND transaction). A user with an `en-US` UI does not imply every monetary amount is in USD.
 
-Đừng suy currency/tax rules/chuyển đổi FX từ Locale. Tách business currency code, exchange rate source, tax jurisdiction và display preference.
+Do not infer currency, tax rules, or FX conversions from Locale. Separate business currency code, exchange rate source, tax jurisdiction, and display preference.
 
-### 17.4. ResourceBundle và fallback
+### 17.4. ResourceBundle and Fallback
 
-Có thể truyền Locale được build vào `ResourceBundle.getBundle(baseName,locale)`. Nhưng fallback behavior và resource-file naming phải phù hợp với bundle strategy; việc Build `zh-Hant-TW` thành công không chứng minh dự án có file translation tương ứng.
+You can pass a built Locale into `ResourceBundle.getBundle(baseName,locale)`. However, fallback behavior and resource-file naming must match your bundle strategy; successfully building `zh-Hant-TW` does not prove the project has a corresponding translation file.
 
-Một hệ thống nên có default locale fallback có chủ đích và test những ngôn ngữ mà sản phẩm thực sự hỗ trợ.
+A system should have an intentional default locale fallback and test the languages the product actually supports.
 
-## 18. Chương trình Java 17+ độc lập đã kiểm thử
+## 18. Verified Standalone Java 17+ Program
 
-Dưới đây là một file **`LocaleBuilderDemo.java`** tự chạy, không cần dependency ngoài JDK. Nó kiểm tra:
+Below is a self-contained **`LocaleBuilderDemo.java`** file needing no dependencies outside the JDK. It tests:
 
-1. Chuẩn hóa `VI`/`vn` thành `vi-VN`.
-2. Thêm script `latn` và xác nhận Locale đã build không bị thay đổi.
-3. Parse `zh-Hant-TW` bằng `setLanguageTag`.
-4. Tạo mã vùng UN M.49 `es-419`.
+1. Normalizing `VI`/`vn` to `vi-VN`.
+2. Adding script `latn` and confirming the previously built Locale remains unchanged.
+3. Parsing `zh-Hant-TW` with `setLanguageTag`.
+4. Constructing UN M.49 region code `es-419`.
 5. Variant `sl-SI-rozaj`.
-6. Unicode keyword calendar/numbering và thứ tự canonical.
+6. Unicode calendar/numbering keywords and canonical ordering.
 7. Unicode attribute `emoji`.
 8. Private-use extension `x-demo-case`.
-9. `clearExtensions` giữ language/region nhưng xóa extension.
-10. `clear` tạo Locale.ROOT có language tag `und`.
-11. Năm inputs sai cú pháp bị `IllformedLocaleException`.
-12. `Locale.forLanguageTag` lenient với một tag có hậu tố sai.
-13. Đưa Locale tường minh vào `DateTimeFormatter`, kiểm tra output không rỗng thay vì cố định mẫu localized.
-14. Xác minh Locale values độc lập/bất biến.
-15. In `checks = PASS` chỉ khi mọi assertion đã qua.
+9. `clearExtensions` keeping language/region while removing extensions.
+10. `clear` creating `Locale.ROOT` with language tag `und`.
+11. Five syntactically invalid inputs rejected with `IllformedLocaleException`.
+12. `Locale.forLanguageTag` behaving leniently on a tag with an invalid suffix.
+13. Passing an explicit Locale to `DateTimeFormatter` and checking non-blank output instead of pinning a localized pattern.
+14. Verifying Locale values are independent/immutable.
+15. Printing `checks = PASS` only when all assertions succeed.
 
-### 18.1. Toàn bộ mã nguồn
+### 18.1. Complete Source Code
 
 ```java
 import java.time.LocalDate;
@@ -1008,16 +1008,16 @@ public final class LocaleBuilderDemo {
 }
 ```
 
-### 18.2. Cách biên dịch/chạy
+### 18.2. How to Compile and Run
 
-Lưu file đúng tên `LocaleBuilderDemo.java` và chạy trong thư mục chứa file:
+Save the file as `LocaleBuilderDemo.java` and run in its directory:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 LocaleBuilderDemo.java
 java LocaleBuilderDemo
 ```
 
-**Chương trình đã biên dịch và chạy trên Java 17, không có warning.** Stdout chính xác **15 dòng**:
+**The program compiled and ran on Java 17 with zero warnings.** Exact **15 lines** of stdout:
 
 ```text
 normalized = vi-VN
@@ -1037,52 +1037,52 @@ Locale objects immutable = true
 checks = PASS
 ```
 
-Không in chuỗi ngày formatted cụ thể, vì locale provider/CLDR output có thể khác giữa những bản JDK. Demo chỉ kiểm tra Formatter nhận Locale hợp lệ và trả chuỗi không rỗng, không biến một pattern dữ liệu địa phương hóa thành unit contract cứng.
+No formatted date string is printed, because locale provider/CLDR output can differ across JDK releases. The demo only verifies that Formatter accepts a valid Locale and returns a non-blank string, without turning a localized data pattern into a rigid unit contract.
 
-### 18.3. Mã demo xác minh gì?
+### 18.3. What Does the Demo Verify?
 
-- **Builder strict syntax**: năm inputs lỗi đều bị từ chối.
-- **Case normalization**: language lower, script title case, region uppercase.
-- **Bảo toàn component**: `Locale` đã build không bị thay khi Builder sửa tiếp.
-- **BCP 47 round-trip ở ví dụ well-formed**: các tags được tạo và xuất lại bằng `toLanguageTag`.
-- **Unicode extensions**: dùng cấu trúc keyword/attribute, không phải chuỗi lắp thủ công.
-- **Private-use extension**: đặt bằng setter có validation.
-- **Clear semantics**: `clearExtensions` khác `clear`.
-- **Lenient-vs-strict**: `forLanguageTag` có thể bỏ phần input lỗi, Builder không bỏ qua.
-- **Locale formatting injection**: truyền Locale một cách tường minh cho formatter.
-- **Tính độc lập**: không gọi `Locale.setDefault`, không thay trạng thái toàn JVM.
+- **Builder strict syntax**: all five invalid inputs are rejected.
+- **Case normalization**: language lowercase, script title case, region uppercase.
+- **Component preservation**: a built `Locale` does not change when Builder is subsequently modified.
+- **BCP 47 round-trip on well-formed examples**: tags are built and re-serialized via `toLanguageTag`.
+- **Unicode extensions**: structured keyword/attribute APIs rather than manual string assembly.
+- **Private-use extension**: set via a validating setter.
+- **Clear semantics**: `clearExtensions` differs from `clear`.
+- **Lenient-vs-strict**: `forLanguageTag` can drop invalid input parts, while Builder does not ignore them.
+- **Locale formatting injection**: passing Locale explicitly to a formatter.
+- **Independence**: no `Locale.setDefault` calls, no mutation of JVM-wide state.
 
-### 18.4. Mã demo không xác minh gì?
+### 18.4. What Does the Demo Not Verify?
 
-Nó **không** khẳng định:
+It **does not** establish that:
 
-- Ứng dụng có resource bundles cho mọi tag.
-- `th-TH-u-nu-thai` sẽ khiến mọi formatter in chữ số Thái.
-- `ca-buddhist` được toàn bộ provider/calendar APIs áp dụng.
-- Các currency/tax/timezone values được suy đúng chỉ từ locale.
-- Mọi tổ hợp language/script/region well-formed đều có ý nghĩa đăng ký.
-- Một username hay text Unicode đã được chuẩn hóa hoàn toàn.
+- The application has resource bundles for every tag.
+- `th-TH-u-nu-thai` will make every formatter render Thai digits.
+- `ca-buddhist` is honored by all providers/calendar APIs.
+- Currency, tax, or time zone values are accurately inferred from locale alone.
+- Every well-formed language/script/region combination is registered.
+- A username or Unicode text has been completely normalized.
 
-Đây là các kiểm thử **tầng dịch vụ hoặc integration tests riêng** cần dữ liệu và provider thực.
+Those belong to **service-layer or separate integration tests** using real data and providers.
 
-## 19. Cách kiểm thử Builder ổn định
+## 19. How to Test Builder Reliably
 
-### 19.1. Unit tests nên tập trung vào kết quả cấu trúc
+### 19.1. Unit Tests Should Focus on Structural Results
 
-Chọn những assertions ổn định:
+Choose stable assertions:
 
 - `getLanguage()`, `getScript()`, `getCountry()`, `getVariant()`.
-- `toLanguageTag()` của các ví dụ well-formed và canonical.
+- `toLanguageTag()` for well-formed and canonical examples.
 - `getUnicodeLocaleType("nu")`, `getUnicodeLocaleAttributes()`.
-- `IllformedLocaleException` với giá trị sai cú pháp.
-- `clear()`, `clearExtensions()`, `setLanguageTag()` reset state.
-- `Locale` xây xong không đổi khi Builder thay sau đó.
+- `IllformedLocaleException` on syntactically invalid values.
+- `clear()`, `clearExtensions()`, `setLanguageTag()` state resets.
+- Previously built `Locale` stays unchanged after subsequent Builder edits.
 
-Không cần mở một cửa sổ UI hay truy cập Internet để unit test việc tạo Locale.
+No UI window or Internet access is needed to unit test Locale creation.
 
-### 19.2. Kiểm tra parser với dữ liệu boundary
+### 19.2. Test the Parser with Boundary Data
 
-Các trường hợp có giá trị học tập:
+Valuable learning test cases:
 
 1. Language-only `"vi"`.
 2. Language + region `"vi-VN"`.
@@ -1090,29 +1090,29 @@ Các trường hợp có giá trị học tập:
 4. Numeric region `"es-419"`.
 5. Unicode keywords `"th-TH-u-ca-buddhist-nu-thai"`.
 6. Private-use extension `"en-US-x-demo-case"`.
-7. Variant hợp lệ `"sl-SI-rozaj"`.
+7. Valid variant `"sl-SI-rozaj"`.
 8. Invalid language `"en_US"`.
 9. Invalid script `"Lat"`.
 10. Invalid region `"VNM"`.
 11. Invalid tag `"en-US-@"`.
 12. Invalid Unicode locale keyword key `"calendar"`.
-13. Null/blank policy của API nhận user input.
-14. Tag well-formed nhưng không nằm trong supported locale allowlist.
+13. Null/blank policy of the user-input API.
+14. Well-formed tag absent from the supported locale allowlist.
 
-### 19.3. Không assert localized output bằng một string duy nhất trên mọi JDK
+### 19.3. Do Not Assert Localized Output Against a Single String Across All JDKs
 
-Ví dụ text currency/date có thể đổi punctuation, spaces, currency name, symbol hoặc pattern khi CLDR được cập nhật. Nếu dự án cần snapshot/golden tests, hãy:
+For example, currency/date text can change punctuation, spaces, currency names, symbols, or patterns when CLDR updates. If a project requires snapshot/golden tests:
 
-- Pin runtime JDK/provider và CLDR data trong test environment.
-- Kiểm tra vùng/formatter cụ thể.
-- Chấp nhận việc cập nhật golden snapshots theo thay đổi dữ liệu locale có chủ đích.
-- Tách test cấu trúc Locale (ổn định) khỏi test behavior formatter (có dữ liệu external).
+- Pin the runtime JDK/provider and CLDR data in the test environment.
+- Test specific regions/formatters.
+- Accept updating golden snapshots when locale data updates intentionally.
+- Separate structural Locale tests (stable) from formatter behavior tests (external data-dependent).
 
-### 19.4. Không phụ thuộc vào JVM default Locale trong test
+### 19.4. Do Not Rely on JVM Default Locale in Tests
 
-`Locale.getDefault()` có thể khác theo máy, OS, process settings hoặc test khác. Đặt Locale tường minh khi format/parsing; không dùng `Locale.setDefault` trên test chạy song song nếu không kiểm soát global state.
+`Locale.getDefault()` can vary across machines, OSes, process settings, or other tests. Set Locale explicitly when formatting/parsing; do not call `Locale.setDefault` in parallel tests without controlling global state.
 
-Ví dụ tốt:
+Good example:
 
 ```java
 DateTimeFormatter formatter = DateTimeFormatter
@@ -1120,275 +1120,275 @@ DateTimeFormatter formatter = DateTimeFormatter
         .withLocale(locale);
 ```
 
-Ở đây `locale` là đầu vào đã được parse/validate. Caller không bị phụ thuộc tùy tiện vào cấu hình OS của CI.
+Here `locale` is a parsed/validated input. The caller is not arbitrarily coupled to the CI OS configuration.
 
-## 20. Những lỗi thường gặp khi tạo Locale
+## 20. Common Mistakes When Building a Locale
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| `setLanguage("vi-VN")` | Chỉ nhận language subtag | `setLanguageTag("vi-VN")` hoặc language + region |
-| `setLanguage("en_US")` | Underscore không thuộc language subtag | Tách fields hoặc dùng BCP 47 tag |
-| `setScript("Lat")` | Script subtag sai độ dài | Dùng mã script well-formed như `Latn` |
-| `setRegion("VNM")` | Region 3 chữ cái sai cú pháp BCP 47 | `"VN"` hoặc mã M.49 nếu đúng |
-| `setRegion("419")` bị cho là luôn sai | 3 chữ số M.49 hợp lệ | Cho phép region number khi phù hợp |
-| Mặc định script có thể suy chắc từ language | Một language có nhiều script | Đặt script khi cần |
-| Tưởng `setScript("Hant")` tự transliterate | Locale là metadata | Dùng text conversion riêng |
-| Dùng `String.split("-")` tự parse mọi tag | Script/variant/extensions phức tạp | `setLanguageTag` |
-| Mong `setLanguageTag` bỏ phần lỗi | Builder là strict | Bắt `IllformedLocaleException` |
-| Dùng `forLanguageTag` rồi tin toàn input đúng | Có thể bỏ trailing invalid | Builder strict cho validation |
-| Không xử lý null/empty tag | `setLanguageTag(null)` reset builder | Validate input theo product contract |
-| Nghĩ `Locale.ROOT` là locale mặc định của máy | ROOT là locale không xác định | Fallback rõ, không dùng ROOT như user locale |
-| Reuse Builder chỉ thay language | State script/region/extension còn lại | Builder mới hoặc clear |
-| Share Builder mutable giữa requests | Race và rò cấu hình | Per-request Builder |
-| Nghĩ `build()` reset Builder | Không tự reset | Clear nếu cần |
-| Nghĩ build sau setRegion thay Locale trước | Locale immutable | Giữ các Locale values độc lập |
-| So sánh `Locale.toString()` với BCP 47 tag | Biểu diễn không tương đương | `toLanguageTag()` |
-| Tự lower-case tag bằng OS locale | Case conversion locale-sensitive | Builder chuẩn hóa |
-| Dùng display name làm khóa dữ liệu | Display text đổi theo provider | Tag canonical + allowlist |
-| Xem well-formed là đã được dịch | Builder không cấp translation resources | Bundle/support validation |
-| Xem `u-ca` đảm bảo mọi calendar API áp dụng | Provider có thể không hỗ trợ | Test formatter/provider thực |
-| Xem `u-nu` đảm bảo mọi số đều theo hệ đó | Không phải mọi API xử lý giống nhau | Test output mà sản phẩm dùng |
-| Dùng locale để suy currency giao dịch | Currency khác display locale | Mã Currency của amount riêng |
-| Dùng locale để suy timezone | Locale không phải ZoneId | `ZoneId` riêng |
-| Dùng Builder để chuẩn hóa Unicode text | Builder chỉ quản lý locale tags | `Normalizer`/`Collator` khi cần |
-| Catch mọi `RuntimeException` rồi trả input sai | Che bug không liên quan | Catch `IllformedLocaleException` đúng scope |
-| Hardcode format pattern golden cross-JDK | CLDR/provider thay đổi | Test cấu trúc, pin data integration |
-| Dùng `Locale.setDefault` trong test song song | Thay global process state | Truyền Locale tường minh |
-| Dùng private-use extension chứa bí mật | Tag có thể log/transmit | Không lưu PII/secrets vào language tag |
+| `setLanguage("vi-VN")` | Accepts only language subtag | `setLanguageTag("vi-VN")` or language + region |
+| `setLanguage("en_US")` | Underscore is not part of a language subtag | Separate fields or use BCP 47 tag |
+| `setScript("Lat")` | Script subtag has wrong length | Use a well-formed script code like `Latn` |
+| `setRegion("VNM")` | 3-letter region is invalid BCP 47 syntax for Builder | `"VN"` or an M.49 code if appropriate |
+| Assuming `setRegion("419")` is always wrong | 3-digit M.49 is valid | Permit numeric regions when appropriate |
+| Assuming script can always be inferred from language | One language can use multiple scripts | Set script when needed |
+| Thinking `setScript("Hant")` transliterates automatically | Locale is metadata | Use separate text conversion |
+| Using `String.split("-")` to parse any tag | Script/variant/extensions are complex | `setLanguageTag` |
+| Expecting `setLanguageTag` to drop invalid parts | Builder is strict | Catch `IllformedLocaleException` |
+| Using `forLanguageTag` then trusting entire input | May drop invalid trailing material | Use strict Builder for validation |
+| Not handling null/empty tags | `setLanguageTag(null)` resets builder | Validate input per product contract |
+| Thinking `Locale.ROOT` is the machine's default locale | ROOT is the undetermined locale | Define explicit fallback; do not use ROOT as a user locale |
+| Reusing Builder changing only language | Prior script/region/extensions remain | Fresh Builder or `clear` |
+| Sharing a mutable Builder across requests | Races and configuration leakage | Per-request Builder |
+| Thinking `build()` resets Builder | Does not reset automatically | Call `clear` if needed |
+| Thinking building after `setRegion` mutates prior Locale | Locale is immutable | Keep Locale values independent |
+| Comparing `Locale.toString()` to a BCP 47 tag | Representations are not equivalent | `toLanguageTag()` |
+| Lowercasing tags manually using OS locale | Case conversion is locale-sensitive | Let Builder normalize |
+| Using display names as data keys | Display text changes by provider | Canonical tag + allowlist |
+| Treating well-formed as translated | Builder provides no translation resources | Validate bundles/support |
+| Treating `u-ca` as a guarantee all calendar APIs apply it | Provider may lack support | Test actual formatter/provider |
+| Treating `u-nu` as a guarantee all numbers follow it | Not every API handles it identically | Test product output |
+| Using locale to infer transaction currency | Currency differs from display locale | Separate Currency code for the amount |
+| Using locale to infer time zone | Locale is not ZoneId | Separate `ZoneId` |
+| Using Builder to normalize Unicode text | Builder manages only locale tags | Use `Normalizer`/`Collator` when needed |
+| Catching all `RuntimeException`s and reporting bad input | Masks unrelated bugs | Catch `IllformedLocaleException` specifically |
+| Hardcoding golden format patterns cross-JDK | CLDR/providers change | Test structure; pin data in integration |
+| Using `Locale.setDefault` in parallel tests | Mutates global process state | Pass explicit Locale |
+| Storing secrets in private-use extensions | Tags may be logged/transmitted | Never store PII/secrets in language tags |
 
-## 21. Bài tập tự luyện kèm đáp án
+## 21. Self-Practice Exercises with Answers
 
-### Bài 1 — Tạo Vietnamese locale
+### Exercise 1 — Building a Vietnamese Locale
 
-Tạo Locale cho tiếng Việt tại Việt Nam với Builder như thế nào?
+How do you build a Locale for Vietnamese in Vietnam using Builder?
 
-**Đáp án:** `new Locale.Builder().setLanguage("vi").setRegion("VN").build()`; `toLanguageTag()` là `vi-VN`.
+**Answer:** `new Locale.Builder().setLanguage("vi").setRegion("VN").build()`; `toLanguageTag()` is `vi-VN`.
 
-### Bài 2 — Language và tag
+### Exercise 2 — Language vs. Tag
 
-`setLanguage("vi-VN")` có đúng không?
+Is `setLanguage("vi-VN")` valid?
 
-**Đáp án:** Không. `setLanguage` chỉ nhận language subtag. Dùng `setLanguageTag("vi-VN")` hoặc tách `setLanguage`/`setRegion`.
+**Answer:** No. `setLanguage` accepts only a language subtag. Use `setLanguageTag("vi-VN")` or separate `setLanguage`/`setRegion`.
 
-### Bài 3 — Script
+### Exercise 3 — Script
 
-Tạo `zh-Hant-TW` không dùng `setLanguageTag` như thế nào?
+How do you build `zh-Hant-TW` without using `setLanguageTag`?
 
-**Đáp án:** `setLanguage("zh").setScript("Hant").setRegion("TW").build()`.
+**Answer:** `setLanguage("zh").setScript("Hant").setRegion("TW").build()`.
 
-### Bài 4 — Casing
+### Exercise 4 — Casing
 
-`setLanguage("VI").setRegion("vn")` sẽ xuất tag gì?
+What tag does `setLanguage("VI").setRegion("vn")` produce?
 
-**Đáp án:** `vi-VN`, Builder chuẩn hóa casing.
+**Answer:** `vi-VN`; Builder normalizes casing.
 
-### Bài 5 — Numeric region
+### Exercise 5 — Numeric Region
 
-`setLanguage("es").setRegion("419")` có hợp lệ không?
+Is `setLanguage("es").setRegion("419")` valid?
 
-**Đáp án:** Có. Region có thể là ba chữ số UN M.49; tag `es-419`.
+**Answer:** Yes. Region can be a three-digit UN M.49 code; tag `es-419`.
 
-### Bài 6 — Region ba chữ
+### Exercise 6 — Three-Letter Region
 
-`setRegion("VNM")` có hợp lệ không?
+Is `setRegion("VNM")` valid?
 
-**Đáp án:** Không; `IllformedLocaleException` vì region 3 chữ cái không đúng cú pháp Builder.
+**Answer:** No; `IllformedLocaleException` because a 3-letter region does not satisfy Builder syntax.
 
-### Bài 7 — Variant
+### Exercise 7 — Variant
 
-`setVariant("rozaj")` có đúng cú pháp không?
+Is `setVariant("rozaj")` syntactically valid?
 
-**Đáp án:** Có; variant subtag năm ký tự alphanumeric. Tag ví dụ `sl-SI-rozaj`.
+**Answer:** Yes; a five-character alphanumeric variant subtag. Example tag: `sl-SI-rozaj`.
 
-### Bài 8 — Unsupported locale
+### Exercise 8 — Unsupported Locale
 
-Builder chấp nhận tag theo grammar. Có chắc ứng dụng có bản dịch tương ứng không?
+Builder accepts a tag matching the grammar. Does that ensure the app has corresponding translations?
 
-**Đáp án:** Không. Phải kiểm tra supported locale list và resource bundle thực tế.
+**Answer:** No. You must check the supported locale list and actual resource bundles.
 
-### Bài 9 — Unicode calendar
+### Exercise 9 — Unicode Calendar
 
-Đặt calendar key cho tiếng Thái lịch Phật giáo thế nào?
+How do you set the calendar key for Thai Buddhist calendar?
 
-**Đáp án:** `setUnicodeLocaleKeyword("ca","buddhist")` với language/region thích hợp.
+**Answer:** `setUnicodeLocaleKeyword("ca","buddhist")` with the appropriate language/region.
 
-### Bài 10 — Unicode numbering
+### Exercise 10 — Unicode Numbering
 
-Đặt numbering system cho chữ số Thái?
+How do you set the numbering system for Thai digits?
 
-**Đáp án:** `setUnicodeLocaleKeyword("nu","thai")`.
+**Answer:** `setUnicodeLocaleKeyword("nu","thai")`.
 
-### Bài 11 — getUnicodeLocaleType
+### Exercise 11 — getUnicodeLocaleType
 
-Nếu đã set `ca=buddhist`, gọi `getUnicodeLocaleType("ca")` trả gì?
+If `ca=buddhist` was set, what does `getUnicodeLocaleType("ca")` return?
 
-**Đáp án:** `"buddhist"`.
+**Answer:** `"buddhist"`.
 
-### Bài 12 — Invalid keyword
+### Exercise 12 — Invalid Keyword
 
-`setUnicodeLocaleKeyword("calendar","gregory")` có hợp lệ không?
+Is `setUnicodeLocaleKeyword("calendar","gregory")` valid?
 
-**Đáp án:** Không. Key phải theo Unicode locale keyword syntax, thông thường hai ký tự; `"calendar"` gây `IllformedLocaleException`.
+**Answer:** No. Keys must follow Unicode locale keyword syntax, normally two characters; `"calendar"` causes `IllformedLocaleException`.
 
-### Bài 13 — Attribute
+### Exercise 13 — Attribute
 
-Làm sao tạo `en-US-u-emoji` bằng Builder?
+How do you create `en-US-u-emoji` using Builder?
 
-**Đáp án:** `setLanguageTag("en-US").addUnicodeLocaleAttribute("emoji").build()`.
+**Answer:** `setLanguageTag("en-US").addUnicodeLocaleAttribute("emoji").build()`.
 
-### Bài 14 — Private use
+### Exercise 14 — Private Use
 
-Dùng `setExtension('x',"demo-case")` tạo đoạn tag nào?
+What tag segment does `setExtension('x',"demo-case")` produce?
 
-**Đáp án:** `x-demo-case` sau các subtags chính. Nó chỉ có ý nghĩa riêng nếu hệ thống thỏa thuận.
+**Answer:** `x-demo-case` after the core subtags. It has private meaning only by system agreement.
 
-### Bài 15 — clearExtensions
+### Exercise 15 — clearExtensions
 
-Builder từ `en-US-u-ca-gregory` gọi `clearExtensions().build()` cho tag nào?
+What tag does a Builder starting from `en-US-u-ca-gregory` produce after `clearExtensions().build()`?
 
-**Đáp án:** `en-US`, language/region vẫn giữ.
+**Answer:** `en-US`, preserving language/region.
 
-### Bài 16 — clear
+### Exercise 16 — clear
 
-Builder có language/region, gọi `clear().build()` cho gì?
+What does a Builder with language/region produce after `clear().build()`?
 
-**Đáp án:** `Locale.ROOT`, `toLanguageTag()` là `und`.
+**Answer:** `Locale.ROOT`, whose `toLanguageTag()` is `und`.
 
-### Bài 17 — setLanguageTag reset
+### Exercise 17 — setLanguageTag Reset
 
-Builder đang có `en-US`, sau đó `setLanguageTag("fr-CA")`. Còn giữ region `US` không?
+A Builder holds `en-US`, and then `setLanguageTag("fr-CA")` is called. Is region `US` kept?
 
-**Đáp án:** Không; `setLanguageTag` reset toàn state theo tag mới, kết quả `fr-CA`.
+**Answer:** No; `setLanguageTag` resets the entire state to the new tag, yielding `fr-CA`.
 
-### Bài 18 — Build không reset
+### Exercise 18 — build Does Not Reset
 
-`Locale first=builder.build();` rồi `builder.setRegion("GB")`. First có đổi region không?
+`Locale first=builder.build();` followed by `builder.setRegion("GB")`. Does `first` change region?
 
-**Đáp án:** Không. Locale immutable; chỉ Builder mutable.
+**Answer:** No. Locale is immutable; only Builder is mutable.
 
-### Bài 19 — Strict parser
+### Exercise 19 — Strict Parser
 
-`new Locale.Builder().setLanguageTag("en-US-@")` tạo Locale nào?
+What Locale does `new Locale.Builder().setLanguageTag("en-US-@")` create?
 
-**Đáp án:** Không tạo Locale; setter ném `IllformedLocaleException`.
+**Answer:** None; the setter throws `IllformedLocaleException`.
 
-### Bài 20 — Lenient parser
+### Exercise 20 — Lenient Parser
 
-`Locale.forLanguageTag("en-US-@")` trong demo JDK 17 trả tag gì?
+What tag does `Locale.forLanguageTag("en-US-@")` return in the JDK 17 demo?
 
-**Đáp án:** `en-US`, phần lỗi và theo sau bị bỏ. Đó là lý do không dùng lenient parser để chặn input sai cú pháp.
+**Answer:** `en-US`; the malformed portion and everything after it are discarded. That is why a lenient parser must not be used to reject malformed input.
 
-### Bài 21 — Locale.getDefault
+### Exercise 21 — Locale.getDefault
 
-Vì sao test nên dùng `DateTimeFormatter.withLocale(locale)` thay vì dựa vào default locale?
+Why should tests use `DateTimeFormatter.withLocale(locale)` instead of relying on the default locale?
 
-**Đáp án:** Vì default locale phụ thuộc process/máy và có thể bị thay bởi test khác; truyền explicit locale giúp ổn định input.
+**Answer:** Because the default locale depends on the process/machine and can be altered by other tests; passing an explicit locale keeps input deterministic.
 
-### Bài 22 — Date format golden
+### Exercise 22 — Date Format Golden Strings
 
-Builder tag `vi-VN` đúng. Có nên luôn assert format ngày phải là đúng một string cố định trên mọi JDK không?
+A Builder `vi-VN` tag is valid. Should you always assert that date formatting equals one fixed string across all JDKs?
 
-**Đáp án:** Không. Pattern/CLDR provider có thể đổi; test riêng Locale components và pin runtime khi snapshot formatter output.
+**Answer:** No. Patterns/CLDR providers can change; test Locale components separately and pin the runtime when snapshotting formatter output.
 
-### Bài 23 — Currency
+### Exercise 23 — Currency
 
-Người dùng dùng `en-US` nhưng thanh toán 100.000 VND. Locale có tự đổi currency của giao dịch sang USD không?
+A user uses `en-US` yet pays 100,000 VND. Does Locale automatically change the transaction currency to USD?
 
-**Đáp án:** Không. Currency amount cần được truyền riêng, format locale là sở thích hiển thị.
+**Answer:** No. The currency of the amount must be passed separately; format locale is a display preference.
 
-### Bài 24 — Timezone
+### Exercise 24 — Time Zone
 
-`new Locale.Builder().setLanguageTag("vi-VN").build()` có biết giờ ở Hà Nội không?
+Does `new Locale.Builder().setLanguageTag("vi-VN").build()` know the time in Hanoi?
 
-**Đáp án:** Không. Dùng `ZoneId` và thông tin thời điểm riêng.
+**Answer:** No. Use `ZoneId` and instant/time data separately.
 
-### Bài 25 — Unicode normalization
+### Exercise 25 — Unicode Normalization
 
-Builder có tự đổi văn bản tiếng Việt đang ở NFD sang NFC không?
+Does Builder automatically convert Vietnamese text from NFD to NFC?
 
-**Đáp án:** Không. Nó xử lý locale tags; dùng `java.text.Normalizer` khi cần text normalization.
+**Answer:** No. It handles locale tags; use `java.text.Normalizer` when text normalization is required.
 
-### Bài 26 — Service support
+### Exercise 26 — Service Support
 
-`th-TH-u-ca-buddhist-nu-thai` hợp lệ. Có đảm bảo mọi formatter trên mọi JDK in lịch Phật giáo và chữ số Thái không?
+`th-TH-u-ca-buddhist-nu-thai` is valid. Does that guarantee every formatter on every JDK prints Buddhist dates and Thai digits?
 
-**Đáp án:** Không. Phải kiểm tra provider/formatter thực tế; Builder chỉ lưu metadata và kiểm tra cú pháp.
+**Answer:** No. You must test the actual provider/formatter; Builder only stores metadata and validates syntax.
 
-### Bài 27 — setLocale
+### Exercise 27 — setLocale
 
-`setLocale(existingLocale)` có giữ nguyên Builder state cũ rồi merge không?
+Does `setLocale(existingLocale)` keep previous Builder state and merge with it?
 
-**Đáp án:** Không. Nó reset Builder theo Locale được cung cấp, có kiểm tra well-formed fields.
+**Answer:** No. It resets Builder to the provided Locale after checking well-formedness of fields.
 
-### Bài 28 — Null tag
+### Exercise 28 — Null Tag
 
-`new Locale.Builder().setLanguageTag(null).build()` có tự ném NullPointerException không?
+Does `new Locale.Builder().setLanguageTag(null).build()` automatically throw `NullPointerException`?
 
-**Đáp án:** Không; theo Javadoc `setLanguageTag(null)` reset Builder. Nếu API yêu cầu tag không null, validate trước.
+**Answer:** No; per Javadoc `setLanguageTag(null)` resets Builder. If the API requires a non-null tag, validate beforehand.
 
-### Bài 29 — Language-only vs region
+### Exercise 29 — Language-Only vs. Region
 
-Nếu người dùng chỉ chọn tiếng Việt, có bắt buộc tự thêm `VN` không?
+If a user selects only Vietnamese, is it mandatory to add `VN` automatically?
 
-**Đáp án:** Không. `"vi"` là locale language-only hợp lệ; region nên dựa vào preference/use case, không tự suy chắc.
+**Answer:** No. `"vi"` is a valid language-only locale; region should reflect actual user preference or use case rather than guesswork.
 
-### Bài 30 — API serialization
+### Exercise 30 — API Serialization
 
-Nên gửi cho client `locale.toString()` hay `locale.toLanguageTag()` khi field contract là BCP 47?
+Should a client receive `locale.toString()` or `locale.toLanguageTag()` when the field contract is BCP 47?
 
-**Đáp án:** `toLanguageTag()` để xuất tag đúng kiểu BCP 47.
+**Answer:** `toLanguageTag()` to emit a proper BCP 47 tag.
 
-## 22. Checklist thực tế trước khi dùng Locale.Builder
+## 22. Practical Checklist Before Using Locale.Builder
 
-- [ ] Xác định dữ liệu đầu vào là **language**, hay một **BCP 47 tag hoàn chỉnh**.
-- [ ] Dùng `setLanguage` chỉ cho language, không truyền `vi-VN` vào đó.
-- [ ] Dùng `setLanguageTag` nếu muốn strict parse toàn bộ tag.
-- [ ] Catch `IllformedLocaleException` ở boundary input validation.
-- [ ] Tự xử lý null/blank theo business policy trước khi gọi Builder.
-- [ ] Biết `setLanguageTag(null)`/empty reset Builder.
-- [ ] Đọc `getLanguage`, `getScript`, `getCountry`, `getVariant` khi cần.
-- [ ] Đặt `script` khi tính năng thực sự cần phân biệt hệ chữ viết.
-- [ ] Nhớ region có thể là 2 chữ **hoặc 3 chữ số** UN M.49.
-- [ ] Với variant, tuân grammar BCP 47 strict.
-- [ ] Dùng `setUnicodeLocaleKeyword` cho calendar/numbering preferences.
-- [ ] Dùng `addUnicodeLocaleAttribute`/`removeUnicodeLocaleAttribute` nếu đúng semantic.
-- [ ] Không lạm dụng private-use extension để nhét dữ liệu nghiệp vụ.
-- [ ] Hiểu `setExtension('u',value)` thay Unicode keywords hiện tại.
-- [ ] Hiểu Builder mutable và Locale immutable.
-- [ ] Không share cùng Builder mutable giữa threads/requests.
-- [ ] Dùng Builder mới hoặc `clear()` để tránh rò state giữa users.
-- [ ] Phân biệt `clearExtensions()` với `clear()`.
-- [ ] Phân biệt `setLocale`/`setLanguageTag` reset toàn bộ state với setters từng trường.
-- [ ] Dùng `toLanguageTag()` khi lưu/truyền BCP 47 tags.
-- [ ] Không dùng `toString`/display name như ngôn ngữ tag API.
-- [ ] Kiểm tra supported locales ở tầng ứng dụng, không chỉ syntax.
-- [ ] Test Unicode keyword support trên formatter/provider thực.
-- [ ] Dùng explicit Locale cho formatter, không đổi default JVM tùy tiện.
-- [ ] Không suy currency, timezone, encoding hoặc quyền truy cập từ locale.
-- [ ] Tách text Unicode normalization/collation khỏi locale construction.
-- [ ] Tránh expected localized output cố định xuyên các bản JDK/CLDR.
-- [ ] Có test strict invalid, lenient parse, clear, extension, Builder reuse.
-- [ ] Dùng API Java vẫn còn hiện hành; kiểm tra version nếu dùng phương thức mới.
-- [ ] Biên dịch và chạy Java 17+ trước khi đưa code mẫu vào đào tạo.
+- [ ] Identify whether input is a **language** or a **complete BCP 47 tag**.
+- [ ] Use `setLanguage` only for language; do not pass `vi-VN` into it.
+- [ ] Use `setLanguageTag` when strict parsing of a full tag is wanted.
+- [ ] Catch `IllformedLocaleException` at the input validation boundary.
+- [ ] Handle null/blank explicitly per business policy before calling Builder.
+- [ ] Know that `setLanguageTag(null)`/empty resets Builder.
+- [ ] Read `getLanguage`, `getScript`, `getCountry`, `getVariant` when needed.
+- [ ] Set `script` when features genuinely need writing-system distinction.
+- [ ] Remember region can be 2 letters **or 3 digits** (UN M.49).
+- [ ] For variants, follow strict BCP 47 grammar.
+- [ ] Use `setUnicodeLocaleKeyword` for calendar/numbering preferences.
+- [ ] Use `addUnicodeLocaleAttribute`/`removeUnicodeLocaleAttribute` where semantically appropriate.
+- [ ] Do not abuse private-use extensions to stuff in business data.
+- [ ] Understand `setExtension('u',value)` replaces existing Unicode keywords.
+- [ ] Understand Builder is mutable and Locale is immutable.
+- [ ] Never share the same mutable Builder across threads/requests.
+- [ ] Use a fresh Builder or `clear()` to avoid leaking state across users.
+- [ ] Distinguish `clearExtensions()` from `clear()`.
+- [ ] Distinguish whole-state reset (`setLocale`/`setLanguageTag`) from single-field setters.
+- [ ] Use `toLanguageTag()` when storing/transmitting BCP 47 tags.
+- [ ] Never use `toString`/display names as API language tags.
+- [ ] Check supported locales at the application layer, not syntax alone.
+- [ ] Test Unicode keyword support on actual formatters/providers.
+- [ ] Pass explicit Locale to formatters; do not mutate JVM default arbitrarily.
+- [ ] Never infer currency, time zone, encoding, or access permissions from locale.
+- [ ] Separate Unicode text normalization/collation from locale construction.
+- [ ] Avoid fixed expected localized output across JDK/CLDR releases.
+- [ ] Include tests for strict invalid, lenient parse, clear, extensions, and Builder reuse.
+- [ ] Use current Java APIs; verify version compatibility if using newer methods.
+- [ ] Compile and run on Java 17+ before including code samples in training.
 
-## 23. Tài liệu Java và BCP 47 chính thức
+## 23. Official Java and BCP 47 Documentation
 
-- [Java SE 26 — Locale.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html): API setter, kiểm tra cú pháp, `setLanguageTag`, `clear`, Unicode extensions, `setLocale` và `build`; `Locale.Builder` vẫn hiện hành.
-- [Java SE 25 — Locale.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html): hướng dẫn các setters và `IllformedLocaleException`; Builder được giới thiệu từ Java 7.
+- [Java SE 26 — Locale.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html): setter APIs, syntax checking, `setLanguageTag`, `clear`, Unicode extensions, `setLocale`, and `build`; `Locale.Builder` remains current.
+- [Java SE 25 — Locale.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html): guide to setters and `IllformedLocaleException`; Builder was introduced in Java 7.
 - [Java SE 17 — Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): locale fields, BCP 47 tags, `forLanguageTag`, `toLanguageTag`, `getUnicodeLocaleType`.
-- [Java SE 17 — IllformedLocaleException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IllformedLocaleException.html): ngoại lệ cú pháp và `getErrorIndex()`.
-- [IETF RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646): BCP 47 language tag syntax; lý do không tự parse tags bằng regex đơn giản.
-- [Unicode TR35 — LDML / Unicode Locale Identifier](https://unicode.org/reports/tr35/): các keywords, attributes và locale data conventions.
-- [Java SE 17 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): áp dụng `withLocale` khi format date/time.
-- [Java SE 17 — NumberFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/NumberFormat.html): format số theo locale.
-- [Java SE 17 — Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): phân biệt Unicode text normalization với locale construction.
+- [Java SE 17 — IllformedLocaleException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IllformedLocaleException.html): syntax exception and `getErrorIndex()`.
+- [IETF RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646): BCP 47 language tag syntax; why tags must not be parsed with simple regexes.
+- [Unicode TR35 — LDML / Unicode Locale Identifier](https://unicode.org/reports/tr35/): keywords, attributes, and locale data conventions.
+- [Java SE 17 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): applying `withLocale` when formatting dates/times.
+- [Java SE 17 — NumberFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/NumberFormat.html): locale-sensitive number formatting.
+- [Java SE 17 — Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): distinguishing Unicode text normalization from locale construction.
 
-## 24. Tóm tắt
+## 24. Summary
 
-**`Locale.Builder` tạo ra một `Locale` immutable, well-formed theo cú pháp locale/BCP 47**. Nó phù hợp khi cần xây locale từ các trường rõ ràng (`language`, `script`, `region`, `variant`) hoặc từ language tag hoàn chỉnh, nhất là khi bạn muốn phát hiện lỗi ngay bằng `IllformedLocaleException`.
+**`Locale.Builder` creates an immutable, well-formed `Locale` conforming to locale/BCP 47 syntax**. It is ideal when building locales from explicit fields (`language`, `script`, `region`, `variant`) or a complete language tag, especially when you want immediate error detection via `IllformedLocaleException`.
 
-Dùng `setLanguageTag` cho BCP 47 strict; `Locale.forLanguageTag` là lựa chọn lenient có thể bỏ phần tag lỗi. Dùng `setUnicodeLocaleKeyword` hoặc `addUnicodeLocaleAttribute` nếu thật sự cần mô tả calendar/numbering preferences, và nhớ rằng **dữ liệu provider** quyết định formatter hỗ trợ lựa chọn nào.
+Use `setLanguageTag` for strict BCP 47; `Locale.forLanguageTag` is a lenient option that can drop invalid segments. Use `setUnicodeLocaleKeyword` or `addUnicodeLocaleAttribute` when genuinely describing calendar/numbering preferences, keeping in mind that **provider data** decides which options a formatter honors.
 
-Đừng nhầm `Locale.Builder` với bộ dịch, timezone, currency, text normalization hay security validator. Chọn Locale có chủ đích, truyền vào formatter tường minh, quản lý Builder mutable theo scope, dùng `toLanguageTag()` cho API/storage và xây allowlist để bảo đảm ứng dụng thực sự hỗ trợ locale mà user chọn.
+Do not confuse `Locale.Builder` with a translator, time zone, currency, text normalizer, or security validator. Choose Locales deliberately, pass them explicitly to formatters, scope mutable Builders safely, use `toLanguageTag()` for APIs/storage, and enforce an allowlist to ensure the application actually supports the user's chosen locale.
 
-Những nguyên tắc trên vẫn phù hợp với **Java 17 và các JDK hiện đại**, dù `Locale.Builder` là tính năng bắt đầu từ Java 7.
+These principles remain valid in **Java 17 and modern JDKs**, even though `Locale.Builder` began in Java 7.

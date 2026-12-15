@@ -1,76 +1,76 @@
-# Chọn JDK, công cụ bản địa và image nền nhất quán trong CI
+# Keeping JDKs, Native Toolchains, and Base Images Consistent in CI
 
-Một pipeline CI đa nền tảng cần thống nhất JDK, compiler, native toolchain và image nền theo đúng target triển khai. Nếu các thành phần này lệch nhau, ứng dụng có thể biên dịch thành công nhưng không chạy được ở production, đặc biệt khi có JNI/JNA, Java agent native, thư viện `.so`/`.dll` hoặc khi build trên x64 để chạy trên ARM64.
+A multi-platform CI pipeline must align the JDK, compiler, native toolchain, and base images with the exact deployment target. If these components drift out of sync, an application may compile cleanly yet fail to run in production—especially when using JNI/JNA, native Java agents, `.so`/`.dll` libraries, or when building on x64 to run on ARM64.
 
-“Nhất quán” không có nghĩa mọi stage phải dùng cùng một image hoặc cùng một binary. Nó có nghĩa mỗi artifact được tạo bằng bộ công cụ phù hợp với target mà artifact đó sẽ chạy, các ranh giới giữa build platform và target platform được khai báo rõ, và kết quả được kiểm thử trong môi trường runtime tương ứng.
+"Consistent" does not mean every stage must use the exact same image or the exact same binary. It means each artifact is produced with a toolset suited to the target where that artifact will run, boundaries between the build platform and target platform are explicitly declared, and results are tested in the corresponding runtime environment.
 
-## 1. Xác định target trước khi chọn công cụ
+## 1. Define targets before choosing tools
 
-Trước khi viết CI workflow, hãy xác định ma trận nền tảng mà ứng dụng cam kết hỗ trợ. Mỗi target cần ghi rõ ít nhất:
+Before writing a CI workflow, define the platform matrix the application commits to supporting. Each target should explicitly record at least:
 
-- Hệ điều hành và phiên bản tối thiểu.
-- Kiến trúc CPU, ví dụ `amd64`/`x86_64` hoặc `arm64`/`aarch64`.
-- C library/ABI trên Linux, ví dụ glibc hay musl.
-- Phiên bản Java tối thiểu mà ứng dụng hỗ trợ.
-- Nhà cung cấp và phiên bản JDK dùng để build, test và chạy.
-- Native dependencies và toolchain cần thiết cho target.
-- Loại artifact phát hành: JAR, runtime image, application image, container image hay installer.
+- Operating system and minimum version.
+- CPU architecture, such as `amd64`/`x86_64` or `arm64`/`aarch64`.
+- C library/ABI on Linux, such as glibc or musl.
+- Minimum Java version supported by the application.
+- JDK vendor and version used for building, testing, and running.
+- Native dependencies and toolchains required for the target.
+- Release artifact type: JAR, runtime image, application image, container image, or installer.
 
-Ví dụ một ma trận triển khai có thể là:
+For example, a deployment matrix might look like:
 
-| Target | JDK/runtime | Native toolchain | Image nền |
+| Target | JDK/runtime | Native toolchain | Base image |
 |---|---|---|---|
-| Linux x64, glibc | Linux x64 JDK/JRE | GCC/Clang target x86-64, sysroot glibc phù hợp | Linux image dùng glibc |
-| Linux ARM64, glibc | Linux ARM64 JDK/JRE | GCC/Clang target AArch64, sysroot glibc phù hợp | Linux image dùng glibc |
-| Linux ARM64, musl | Linux ARM64 musl JDK/JRE | Toolchain target AArch64-musl | Alpine hoặc image musl được duy trì |
-| Windows x64 | Windows x64 JDK/JRE | MSVC x64 và Windows SDK tương ứng | Windows base image phù hợp nếu đóng gói container |
-| Windows ARM64 | Windows ARM64 JDK/JRE | MSVC ARM64 và Windows SDK tương ứng | Windows ARM64 base image phù hợp |
-| macOS ARM64 | macOS ARM64 JDK/JRE | Xcode/Clang và macOS SDK tương ứng | Runtime và installer cho macOS ARM64 |
+| Linux x64, glibc | Linux x64 JDK/JRE | GCC/Clang targeting x86-64, matching glibc sysroot | Linux image using glibc |
+| Linux ARM64, glibc | Linux ARM64 JDK/JRE | GCC/Clang targeting AArch64, matching glibc sysroot | Linux image using glibc |
+| Linux ARM64, musl | Linux ARM64 musl JDK/JRE | Toolchain targeting AArch64-musl | Alpine or maintained musl image |
+| Windows x64 | Windows x64 JDK/JRE | MSVC x64 and matching Windows SDK | Appropriate Windows base image if containerizing |
+| Windows ARM64 | Windows ARM64 JDK/JRE | MSVC ARM64 and matching Windows SDK | Appropriate Windows ARM64 base image |
+| macOS ARM64 | macOS ARM64 JDK/JRE | Xcode/Clang and matching macOS SDK | Runtime and installer for macOS ARM64 |
 
-Không phải dự án nào cũng cần mọi target trên. Chỉ đưa vào ma trận những nền tảng được sản phẩm cam kết hỗ trợ và có runner/test environment để xác minh.
+Not every project needs all targets above. Include in the matrix only the platforms the product commits to supporting and has runners/test environments to verify.
 
-## 2. Phân biệt build platform và target platform
+## 2. Distinguishing the build platform and target platform
 
-**Build platform** là máy hoặc container thực hiện pipeline. **Target platform** là môi trường mà artifact cuối cùng sẽ chạy. Hai nền tảng có thể giống nhau hoặc khác nhau.
+The **build platform** is the machine or container executing the pipeline. The **target platform** is the environment where the final artifact will run. The two platforms may be the same or different.
 
-Ví dụ:
+For example:
 
-- Build trên Linux x64, tạo JAR Java thuần rồi chạy trên Linux ARM64: thường khả thi vì JAR chứa bytecode portable.
-- Build JNI trên Linux x64 rồi chép `.so` x64 sang Linux ARM64: không hợp lệ nếu không có cross-compiler tạo binary AArch64.
-- Build JAR trên Windows rồi dùng JDK Linux ARM64 để chạy: thường được nếu JAR và dependency tương thích.
-- Tạo `jlink` runtime trên Windows x64 rồi copy sang Linux ARM64: không hợp lệ vì runtime chứa binary của nền tảng build.
+- Building on Linux x64, producing a pure Java JAR, and running on Linux ARM64: usually viable because the JAR contains portable bytecode.
+- Building JNI on Linux x64 and copying the x64 `.so` to Linux ARM64: invalid unless using a cross-compiler producing AArch64 binaries.
+- Building a JAR on Windows and using a Linux ARM64 JDK to run it: usually works if the JAR and dependencies are compatible.
+- Building a `jlink` runtime on Windows x64 and copying it to Linux ARM64: invalid because the runtime contains binaries of the build platform.
 
-Đối với mã Java thuần, có thể build một JAR dùng chung rồi chạy test trên nhiều target. Đối với native code, runtime image hoặc installer, phải tạo artifact theo từng target bằng runner native hoặc quy trình cross-build được công cụ và nhà cung cấp hỗ trợ rõ ràng.
+For pure Java code, you can build a single shared JAR and run tests across multiple targets. For native code, runtime images, or installers, artifacts must be built per target using native runners or cross-build workflows explicitly supported by the tools and vendors.
 
-## 3. Chọn JDK cho build và runtime
+## 3. Choosing JDKs for building and runtime
 
-Chọn JDK dựa trên phiên bản Java mà ứng dụng hỗ trợ, yêu cầu của build tool, chính sách hỗ trợ của nhà cung cấp và kiến trúc đích. Với dự án mới, ưu tiên một bản LTS còn được duy trì; ví dụ Java 21 hoặc Java 25 tùy mức tương thích của framework, plugin, agent và dependency. Không chọn Java 16 cho production mới chỉ vì module này học các thay đổi được giới thiệu ở Java 16.
+Select the JDK based on the Java version the application supports, build tool requirements, vendor support policies, and target architecture. For new projects, prefer a still-maintained LTS release—such as Java 21 or Java 25 depending on framework, plugin, agent, and dependency compatibility. Do not select Java 16 for new production systems solely because this module covers changes introduced in Java 16.
 
-Một pipeline có thể dùng các JDK khác nhau cho các vai trò:
+A pipeline may use different JDKs for different roles:
 
-| Vai trò | Cần xác định |
+| Role | What to define |
 |---|---|
-| Build JVM | JDK dùng để chạy Maven/Gradle và plugin của build |
-| Compiler toolchain | JDK cung cấp `javac` để biên dịch mã nguồn |
-| Test runtime | JDK dùng chạy unit/integration test |
-| Production runtime | JDK/JRE hoặc runtime image thực tế chạy ứng dụng |
-| Native build tools | Compiler, linker, SDK, sysroot và toolchain theo target |
+| Build JVM | JDK used to run Maven/Gradle and build plugins |
+| Compiler toolchain | JDK providing `javac` to compile source code |
+| Test runtime | JDK used to run unit/integration tests |
+| Production runtime | JDK/JRE or runtime image actually running the application |
+| Native build tools | Compiler, linker, SDK, sysroot, and toolchain per target |
 
-Các phiên bản này không nhất thiết phải giống hệt nhau, nhưng cần có chính sách tương thích được ghi rõ. Ví dụ, build tool có thể chạy trên JDK 25 trong khi compiler toolchain dùng JDK 21 và `--release 21`; production runtime phải hỗ trợ class-file và API mà ứng dụng phát hành.
+These versions do not have to be identical, but a compatibility policy should be explicitly documented. For example, the build tool can run on JDK 25 while the compiler toolchain uses JDK 21 and `--release 21`; the production runtime must support the class-files and APIs released by the application.
 
-Ngoài version, cần chốt vendor khi ứng dụng phụ thuộc vào bản phân phối cụ thể, Java Flight Recorder, crypto provider, font, CA certificates, JavaFX hoặc chính sách hỗ trợ thương mại. Nếu không có lý do bắt buộc, ưu tiên JDK phân phối chuẩn, có cập nhật bảo mật và ma trận nền tảng được công bố.
+Beyond version, pin the vendor when the application depends on a specific distribution, Java Flight Recorder, crypto providers, fonts, CA certificates, JavaFX, or commercial support policies. Unless there is a compelling reason otherwise, prefer standard JDK distributions with security updates and published platform matrices.
 
-## 4. Cố định mức Java bằng --release
+## 4. Locking the Java level with --release
 
-Tùy chọn `--release` xác định mức ngôn ngữ Java, class-file version và tập API Java được phép dùng khi biên dịch. Nó giúp tránh tình trạng build trên JDK mới vô tình dùng API không có trong runtime tối thiểu.
+The `--release` option sets the Java language level, class-file version, and set of Java APIs allowed during compilation. It prevents building on a newer JDK and accidentally using APIs absent in the minimum runtime.
 
-Ví dụ biên dịch cho Java 21:
+Example compiling for Java 21:
 
 ```sh
 javac --release 21 -d build/classes src/main/java/com/example/Main.java
 ```
 
-Với Maven, khai báo release trong cấu hình compiler plugin hoặc property tương ứng:
+With Maven, declare the release in the compiler plugin configuration or corresponding property:
 
 ```xml
 <properties>
@@ -78,7 +78,7 @@ Với Maven, khai báo release trong cấu hình compiler plugin hoặc property
 </properties>
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 java {
@@ -92,17 +92,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`--release` không chọn kiến trúc CPU, libc hoặc ABI cho native library. Nó cũng không tự chọn JDK vendor. Các yếu tố đó phải được cấu hình trong toolchain và target build riêng.
+`--release` does not choose the CPU architecture, libc, or ABI for native libraries. Nor does it select the JDK vendor. Those factors must be configured separately in the toolchain and target builds.
 
-## 5. Dùng toolchain rõ ràng trong Maven và Gradle
+## 5. Using explicit toolchains in Maven and Gradle
 
-Không nên dựa hoàn toàn vào JDK đầu tiên tìm thấy trên `PATH`. IDE, shell, Maven wrapper, Gradle daemon và CI runner có thể dùng các JDK khác nhau.
+Do not rely solely on the first JDK found on `PATH`. IDEs, shells, Maven wrappers, Gradle daemons, and CI runners may each use different JDKs.
 
 ### Maven Toolchains
 
-Maven Toolchains cho phép build chọn một JDK phù hợp với yêu cầu mà không cần dựa vào JDK đang chạy Maven. Cấu hình JDK được khai báo trong `toolchains.xml` trên runner hoặc được cấp qua cơ chế quản lý toolchain của CI.
+Maven Toolchains allow a build to choose a JDK matching requirements without relying on the JDK running Maven itself. JDK configurations are declared in `toolchains.xml` on the runner or supplied via CI toolchain management.
 
-Ví dụ cấu hình toolchain trên runner:
+Example toolchain configuration on a runner:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,11 +120,11 @@ Ví dụ cấu hình toolchain trên runner:
 </toolchains>
 ```
 
-Build có thể dùng Maven Toolchains Plugin để chọn toolchain, còn `maven-compiler-plugin` sử dụng JDK đã chọn. Đường dẫn `jdkHome` phải là JDK đúng kiến trúc của runner/target build tương ứng; không chia sẻ cấu hình đường dẫn của máy cá nhân cho mọi runner.
+The build can use the Maven Toolchains Plugin to pick a toolchain, and `maven-compiler-plugin` uses the selected JDK. The `jdkHome` path must point to a JDK matching the runner/target build architecture; do not share local machine path configurations across all runners.
 
 ### Gradle Java Toolchains
 
-Gradle có thể tự chọn JDK theo language version:
+Gradle can automatically select a JDK by language version:
 
 ```kotlin
 java {
@@ -138,30 +138,30 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Nếu cần cố định vendor, có thể khai báo `JvmVendorSpec` phù hợp. Cần kiểm tra Gradle version và cơ chế provision toolchain của tổ chức để bảo đảm runner thực sự có đúng JDK. Build JVM dùng để chạy Gradle vẫn là một yếu tố riêng; Gradle wrapper và JDK chạy Gradle phải đáp ứng yêu cầu của phiên bản Gradle đang dùng.
+If you need to pin a vendor, declare an appropriate `JvmVendorSpec`. Check the Gradle version and your organization's toolchain provisioning mechanism to ensure runners actually have the right JDK. The build JVM running Gradle remains a separate factor; the Gradle wrapper and the JDK running Gradle must meet the requirements of the Gradle version in use.
 
-## 6. Khóa native toolchain theo target
+## 6. Locking the native toolchain per target
 
-Nếu dự án có C/C++ JNI, native agent hoặc executable phụ trợ, cần cố định toolchain và SDK theo target. Các thành phần thường phải quản lý gồm:
+If the project includes C/C++ JNI, native agents, or helper executables, pin the toolchain and SDK per target. Components that usually require management include:
 
-- Compiler và linker: GCC, Clang/LLVM hoặc MSVC.
-- Target triple và kiến trúc: x86-64, AArch64, Windows ARM64...
-- Sysroot hoặc SDK: header, library và API tối thiểu của hệ điều hành đích.
-- ABI và C library: glibc, musl, MSVC runtime hoặc macOS SDK.
-- Build system: CMake, Ninja, Make hoặc MSBuild.
-- Phiên bản compiler, linker, SDK và dependency native.
+- Compiler and linker: GCC, Clang/LLVM, or MSVC.
+- Target triple and architecture: x86-64, AArch64, Windows ARM64...
+- Sysroot or SDK: headers, libraries, and minimum API level of the target OS.
+- ABI and C library: glibc, musl, MSVC runtime, or macOS SDK.
+- Build system: CMake, Ninja, Make, or MSBuild.
+- Versions of the compiler, linker, SDK, and native dependencies.
 
-Ví dụ, build JNI cho Linux ARM64 musl cần toolchain tạo ELF AArch64 liên kết với musl và các thư viện target tương ứng. Dùng GCC mặc định trên Ubuntu x64 thường sẽ tạo binary x64 glibc; đổi tên file hoặc copy vào Alpine ARM64 không làm binary trở thành AArch64-musl.
+For instance, building JNI for Linux ARM64 musl requires a toolchain producing AArch64 ELF binaries linked against musl and corresponding target libraries. Using default GCC on Ubuntu x64 normally produces an x64 glibc binary; renaming the file or copying it into Alpine ARM64 does not make it AArch64-musl.
 
-Với Windows ARM64, phải dùng compiler/linker target ARM64 và kiểm tra PE machine type. Với macOS, native artifact cần đúng kiến trúc và macOS SDK deployment target. Không chỉ pin compiler version; cần pin cả SDK/sysroot vì chúng quyết định API và ABI mà binary yêu cầu.
+For Windows ARM64, use a compiler/linker targeting ARM64 and inspect the PE machine type. For macOS, native artifacts need the right architecture and macOS SDK deployment target. Do not pin only the compiler version; pin the SDK/sysroot as well because they dictate the APIs and ABI the binary requires.
 
-## 7. Giữ image nền build và runtime tương thích
+## 7. Keeping build and runtime base images compatible
 
-Trong Docker multi-stage build, build stage có thể chứa JDK và compiler; runtime stage chỉ chứa JRE/runtime cùng dependency cần thiết. Tuy nhiên, nếu build stage tạo native library, runtime stage phải cung cấp ABI và thư viện tương thích với binary đó.
+In a Docker multi-stage build, the build stage can hold the JDK and compiler; the runtime stage holds only the JRE/runtime and required dependencies. However, if the build stage produces native libraries, the runtime stage must provide a compatible ABI and libraries for those binaries.
 
-Với Linux, cần chú ý glibc và musl. Ví dụ, `.so` build trên Ubuntu glibc không mặc nhiên chạy trên Alpine musl. Nếu native library build cho glibc, hãy dùng runtime image glibc phù hợp. Nếu muốn runtime Alpine, hãy build hoặc lấy binary musl tương thích.
+On Linux, pay attention to glibc and musl. For example, a `.so` built on Ubuntu glibc will not run out of the box on Alpine musl. If a native library is built for glibc, use a matching glibc runtime image. If you want an Alpine runtime, build or obtain compatible musl binaries.
 
-Ví dụ Dockerfile dùng các image được truyền từ pipeline:
+Example Dockerfile using images passed in from the pipeline:
 
 ```dockerfile
 ARG BUILD_IMAGE
@@ -179,13 +179,13 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Pipeline cần truyền `BUILD_IMAGE` và `RUNTIME_IMAGE` theo cùng target. Ví dụ, một cặp image JDK/JRE cùng vendor, cùng major Java, cùng kiến trúc và cùng họ base OS giúp giảm rủi ro sai lệch. Nếu build native code, build image phải có toolchain cho target ABI và output phải được kiểm tra trước khi copy.
+The pipeline must pass `BUILD_IMAGE` and `RUNTIME_IMAGE` for the same target. For example, a pair of JDK/JRE images from the same vendor, same Java major version, same architecture, and same base OS family reduces mismatch risks. If building native code, the build image must have the toolchain for the target ABI, and outputs must be inspected before copying.
 
-Với ứng dụng Java thuần, có thể build JAR trên một image khác target rồi copy sang runtime image, miễn compiler/toolchain và API được khóa đúng. Với native code, phải dùng native runner hoặc cross-compiler/sysroot phù hợp và test trong runtime image cuối cùng.
+For pure Java applications, you can build the JAR on one image of a different target and copy it to the runtime image, provided the compiler/toolchain and APIs are properly locked. For native code, use a native runner or appropriate cross-compiler/sysroot and test inside the final runtime image.
 
-## 8. Xây dựng CI matrix theo OS, CPU và libc
+## 8. Building a CI matrix by OS, CPU, and libc
 
-Ma trận CI cần đại diện cho các target được hỗ trợ, không chỉ các hệ điều hành mà nhóm phát triển đang dùng. Một matrix mẫu:
+The CI matrix should represent the supported targets, not just the operating systems the development team happens to use. A sample matrix:
 
 ```yaml
 strategy:
@@ -206,19 +206,19 @@ strategy:
         libc: none
 ```
 
-Tên runner ở ví dụ là nhãn do tổ chức tự cấu hình; không phải tên runner mặc định của một CI provider. Với mỗi job, cần cài/chọn JDK và native toolchain đúng target, sau đó chạy test trong môi trường runtime tương ứng.
+Runner names in this example are organization-configured labels, not default runner names from a specific CI provider. For each job, install/select the target-matched JDK and native toolchain, then run tests in the corresponding runtime environment.
 
-Đối với JAR thuần Java, có thể tách pipeline thành:
+For a pure Java JAR, the pipeline can be split into:
 
-1. Một job build JAR duy nhất với `--release` đã khóa.
-2. Các job test chạy JAR trên từng JDK/OS/CPU được hỗ trợ.
-3. Các job package tạo runtime/application image theo từng target nếu cần.
+1. A single job building the JAR with `--release` locked.
+2. Test jobs running the JAR across each supported JDK/OS/CPU.
+3. Packaging jobs creating runtime/application images per target if needed.
 
-Nếu có native code, thêm job build native riêng cho mỗi target hoặc cấu hình cross-compile được kiểm chứng. Không tái sử dụng binary native của job x64 cho job ARM64.
+If native code exists, add separate native build jobs per target or a verified cross-compile setup. Never reuse native binaries from an x64 job in an ARM64 job.
 
-## 9. Docker Buildx và image đa kiến trúc
+## 9. Docker Buildx and multi-architecture images
 
-Docker Buildx có thể build và publish manifest đa kiến trúc:
+Docker Buildx can build and publish multi-architecture manifests:
 
 ```sh
 docker buildx build \
@@ -227,17 +227,17 @@ docker buildx build \
   --push .
 ```
 
-Manifest list cho phép Docker chọn image con phù hợp kiến trúc khi pull. Nó không biến một binary x64 thành ARM64. Mỗi image con vẫn phải chứa JDK/JRE và native dependency đúng kiến trúc.
+A manifest list lets Docker select the child image matching the architecture when pulling. It does not turn an x64 binary into ARM64. Each child image must still contain a JDK/JRE and native dependencies for its architecture.
 
-Nếu dùng `FROM --platform=$BUILDPLATFORM` để build trên máy build khác kiến trúc target, hãy khai báo rõ `TARGETPLATFORM`, target triple và cross toolchain. Việc này có thể phù hợp với compile Java thuần hoặc native project có quy trình cross-compile đầy đủ; nó không tự làm compiler mặc định tạo binary cho target.
+If using `FROM --platform=$BUILDPLATFORM` to build on a build host of a different architecture from the target, explicitly declare `TARGETPLATFORM`, target triple, and cross-toolchain. This can work for pure Java compilation or native projects with a complete cross-compile workflow; it does not automatically make the default compiler produce target binaries.
 
-Với native library, cách dễ xác minh nhất thường là build trên runner native của từng kiến trúc hoặc dùng cross-compiler cùng sysroot đã khóa, sau đó chạy test trên runtime target. Không nên dựa vào QEMU emulation như bằng chứng duy nhất cho hiệu năng và mọi hành vi native.
+For native libraries, the easiest approach to verify is usually building on a native runner for each architecture or using a locked cross-compiler with sysroot, then running tests on the target runtime. Do not rely on QEMU emulation as the sole proof of performance and all native behavior.
 
-## 10. Tạo jlink runtime và jpackage application image trong CI
+## 10. Building jlink runtimes and jpackage application images in CI
 
-`jlink` và `jpackage` tạo artifact có launcher/runtime native theo nền tảng. Vì vậy, pipeline nên tạo runtime image và application image trên runner tương ứng với target, hoặc dùng quy trình cross-build được hỗ trợ rõ ràng.
+`jlink` and `jpackage` produce artifacts with platform-specific native launchers/runtimes. Therefore, the pipeline should build runtime images and application images on a runner matching the target, or use an explicitly supported cross-build workflow.
 
-Một job Linux target có thể thực hiện:
+A Linux target job might execute:
 
 ```sh
 java -version
@@ -257,32 +257,32 @@ jpackage \
   --runtime-image runtime
 ```
 
-Ví dụ chỉ chọn hai module để minh họa; ứng dụng thực tế cần module list đầy đủ, bao gồm các service provider hoặc module được nạp động. Gói kết quả cần được chạy thử bằng chính launcher và runtime trong image.
+The example picks only two modules for illustration; a real application needs its full module list, including service providers or dynamically loaded modules. The resulting package must be tested using the launcher and runtime inside the image itself.
 
-Nếu build Windows ARM64, macOS ARM64 hoặc Linux musl, hãy dùng JDK/toolchain đúng target. Không lấy runtime image được tạo trên runner Linux x64 glibc rồi copy vào image Alpine ARM64.
+When building for Windows ARM64, macOS ARM64, or Linux musl, use the target-matched JDK/toolchain. Do not take a runtime image created on a Linux x64 glibc runner and copy it into an Alpine ARM64 image.
 
-## 11. Khóa phiên bản và làm build có thể tái lập
+## 11. Locking versions and making builds reproducible
 
-Để pipeline có kết quả ổn định, cần khóa nhiều hơn phiên bản Java:
+For stable pipeline outcomes, lock more than just the Java version:
 
-| Thành phần | Cách quản lý |
+| Component | How to manage |
 |---|---|
-| JDK vendor/version | Khóa major, patch release và kiến trúc; theo dõi lịch CPU/security update |
-| Build tool | Dùng Maven Wrapper hoặc Gradle Wrapper, khóa wrapper distribution/checksum |
-| Java API target | Khai báo `--release` hoặc `options.release` |
-| Native compiler | Khóa phiên bản compiler/linker và target triple |
-| SDK/sysroot | Khóa Windows SDK, macOS SDK hoặc Linux sysroot/libc target |
-| Container base | Dùng tag cụ thể và digest đã xác minh |
-| Dependency | Dùng dependency lock/checksum và repository đáng tin cậy |
-| Artifact | Ghi target OS/CPU/libc, JDK vendor/version và checksum |
+| JDK vendor/version | Lock major, patch release, and architecture; track CPU/security updates |
+| Build tool | Use Maven Wrapper or Gradle Wrapper; lock wrapper distribution/checksum |
+| Java API target | Declare `--release` or `options.release` |
+| Native compiler | Lock compiler/linker versions and target triple |
+| SDK/sysroot | Lock Windows SDK, macOS SDK, or Linux target sysroot/libc |
+| Container base | Use specific tags and verified digests |
+| Dependencies | Use dependency locks/checksums and trusted repositories |
+| Artifacts | Record target OS/CPU/libc, JDK vendor/version, and checksums |
 
-Không dùng tag `latest` cho build production cần tái lập. Pin digest giúp build dùng đúng image đã kiểm thử, nhưng không thay thế quy trình cập nhật: cần định kỳ cập nhật digest khi có bản vá bảo mật và chạy lại test.
+Do not use the `latest` tag for reproducible production builds. Pinning digests ensures builds use the exact tested image, though it does not replace an update process: periodically update digests when security patches arrive and re-run tests.
 
-Cache CI cũng nên phân biệt theo hệ điều hành, kiến trúc, JDK và native toolchain. Không chia sẻ thư mục output native giữa `linux/amd64` và `linux/arm64`, hoặc giữa glibc và musl. Cache dependency Java thuần có thể dùng chung có kiểm soát, nhưng cache build output cần có khóa target.
+CI caches should also be keyed by operating system, architecture, JDK, and native toolchain. Do not share native output directories between `linux/amd64` and `linux/arm64`, or between glibc and musl. Pure Java dependency caches can be shared with care, while build output caches need target-specific keys.
 
-## 12. Xác minh môi trường ngay trong pipeline
+## 12. Verifying the environment inside the pipeline
 
-Mỗi job nên in thông tin runtime và compiler trước khi build:
+Each job should print runtime and compiler details before building:
 
 ```sh
 java -version
@@ -294,57 +294,57 @@ ld --version
 uname -m
 ```
 
-Lệnh `ld --version` tùy toolchain; trên môi trường musl có thể không có GNU `ld` hoặc output khác. CI nên kiểm tra bằng công cụ có sẵn trong image và không giả định mọi target Linux đều có cùng lệnh. Với Windows, ghi lại `cl`/MSVC version, Windows SDK và kết quả `dumpbin /headers` cho native artifact. Với macOS, ghi lại `clang --version`, `xcodebuild -version` và deployment target.
+The `ld --version` command depends on the toolchain; musl environments may lack GNU `ld` or produce different output. CI should check using tools available in the image and avoid assuming every Linux target has identical commands. On Windows, log `cl`/MSVC version, Windows SDK, and `dumpbin /headers` output for native artifacts. On macOS, log `clang --version`, `xcodebuild -version`, and the deployment target.
 
-Sau build, xác minh:
+After building, verify:
 
-- JAR có class-file version và API phù hợp với runtime tối thiểu.
-- Native binary có đúng kiến trúc và ABI/libc.
-- Runtime image báo đúng `os.arch` và khởi động được.
-- Application image/installer chứa đúng runtime và launcher cho target.
-- Integration test chạy trong image cuối cùng, không chỉ trong build stage.
-- Artifact có checksum, metadata và provenance gắn với job/commit tạo ra nó.
+- The JAR has a class-file version and APIs compatible with the minimum runtime.
+- Native binaries have the right architecture and ABI/libc.
+- The runtime image reports the expected `os.arch` and starts cleanly.
+- The application image/installer contains the right runtime and launcher for the target.
+- Integration tests run inside the final image, not just in the build stage.
+- Artifacts have checksums, metadata, and provenance tied to the producing job/commit.
 
-## 13. Những sai lệch thường gặp trong CI
+## 13. Common mismatches in CI
 
-| Sai lệch | Hậu quả | Cách phòng tránh |
+| Mismatch | Consequence | Prevention |
 |---|---|---|
-| Build dùng JDK mới nhưng không đặt `--release` | Dùng API/class-file mới hơn runtime production | Khóa `--release` và kiểm tra runtime tối thiểu |
-| `JAVA_HOME` khác JDK mà PATH chọn | Build/test dùng JDK không như dự kiến | In đường dẫn `java`, `javac`, `java.home` và cấu hình toolchain |
-| Compiler native tạo binary theo build host | Binary sai CPU hoặc ABI target | Chọn native runner hoặc cross-compiler/sysroot đúng target |
-| Build `.so` glibc rồi copy vào Alpine musl | Lỗi loader, symbol hoặc `UnsatisfiedLinkError` | Build/lấy binary musl hoặc dùng runtime glibc tương thích |
-| Dùng JDK x64 trong Windows ARM64 nhưng đóng gói DLL ARM64 | Không thể nạp DLL vào process x64 | Khớp kiến trúc DLL với kiến trúc JVM process |
-| Dùng `jlink` runtime từ runner khác target | Runtime image không chạy trên target | Tạo runtime bằng JDK đúng OS/CPU/ABI |
-| Cache output dùng chung giữa nhiều target | Lẫn object file hoặc native binary | Thêm OS/arch/libc/toolchain vào cache key |
-| Chỉ test trên build image | Bỏ sót thư viện thiếu trong runtime image | Test trong đúng image cuối cùng |
-| Pin tag nhưng không cập nhật digest | Giữ lại base/JDK có lỗ hổng đã biết | Theo dõi patch, cập nhật digest và chạy lại pipeline |
+| Building with a new JDK without setting `--release` | Uses APIs/class-files newer than the production runtime | Lock `--release` and verify against the minimum runtime |
+| `JAVA_HOME` differs from the JDK selected by `PATH` | Build/tests use an unexpected JDK | Print `java`, `javac`, `java.home` paths and configure toolchains |
+| Native compiler produces binaries for the build host | Binary has wrong CPU or target ABI | Use a native runner or target-matched cross-compiler/sysroot |
+| Building a glibc `.so` and copying it to Alpine musl | Loader, symbol, or `UnsatisfiedLinkError` failures | Build/fetch musl binaries or use a compatible glibc runtime |
+| Using an x64 JDK on Windows ARM64 while packaging ARM64 DLLs | Cannot load DLL into an x64 process | Match DLL architecture to the JVM process architecture |
+| Using a `jlink` runtime from a runner of another target | Runtime image fails to run on the target | Build the runtime using a JDK matching OS/CPU/ABI |
+| Sharing output caches across multiple targets | Mixed object files or native binaries | Include OS/arch/libc/toolchain in the cache key |
+| Testing only in the build image | Missing libraries in the runtime image go unnoticed | Test inside the exact final image |
+| Pinning tags without updating digests | Retains bases/JDKs with known vulnerabilities | Track patches, update digests, and re-run the pipeline |
 
-## 14. Quy trình mẫu cho một pipeline đa nền tảng
+## 14. Sample workflow for a multi-platform pipeline
 
-Một quy trình thực tế có thể tổ chức thành các bước:
+A practical workflow can be organized into these steps:
 
-1. **Đọc target matrix:** xác định OS, CPU, libc/ABI và JDK tối thiểu được hỗ trợ.
-2. **Provision build environment:** chọn build JVM, compiler toolchain và native SDK đúng target.
-3. **Compile Java:** dùng Maven/Gradle Wrapper, toolchain rõ ràng và `--release` đã khóa.
-4. **Build native dependency:** dùng native runner hoặc cross toolchain cùng sysroot đã xác minh.
-5. **Package:** tạo JAR dùng chung khi phù hợp; tạo runtime image/application image riêng theo target.
-6. **Test:** chạy unit test, integration test và smoke test trong image runtime cuối cùng.
-7. **Audit:** kiểm tra kiến trúc binary, libc/ABI, dependency, checksum và lỗ hổng image.
-8. **Publish:** đính kèm metadata target, JDK vendor/version, digest và provenance.
-9. **Maintain:** theo dõi bản vá JDK, compiler, SDK và base image; cập nhật có kiểm thử.
+1. **Read target matrix:** define supported OS, CPU, libc/ABI, and minimum JDK.
+2. **Provision build environment:** select the build JVM, compiler toolchain, and native SDK matching the target.
+3. **Compile Java:** use Maven/Gradle Wrapper, explicit toolchains, and locked `--release`.
+4. **Build native dependencies:** use a native runner or verified cross-toolchain with sysroot.
+5. **Package:** create a shared JAR when appropriate; build separate runtime images/application images per target.
+6. **Test:** run unit tests, integration tests, and smoke tests inside the final runtime image.
+7. **Audit:** verify binary architecture, libc/ABI, dependencies, checksums, and image vulnerabilities.
+8. **Publish:** attach target metadata, JDK vendor/version, digests, and provenance.
+9. **Maintain:** monitor patches for the JDK, compiler, SDK, and base image; update with testing.
 
-Không phải mọi job đều cần chạy trên cùng một loại runner. Điều quan trọng là artifact được tạo có target được khai báo, công cụ tương thích và test xác nhận đúng môi trường cuối.
+Not every job needs to run on the same type of runner. What matters is that generated artifacts have declared targets, compatible tools, and tests confirming behavior in the final environment.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Chốt target OS/CPU/libc trước khi chọn JDK và toolchain.
-- Phân biệt JDK chạy build tool, compiler toolchain, test runtime và production runtime.
-- Dùng `--release` để khóa API/class-file; nó không chọn kiến trúc native.
-- Khóa compiler, linker, SDK, sysroot và ABI khi có mã native.
-- JAR thuần Java thường có thể dùng chung; native binary, `jlink` runtime và `jpackage` image cần đúng target.
-- Giữ build image và runtime image tương thích về JDK, kiến trúc và libc khi build native code.
-- Docker multi-arch tạo nhiều image con theo target; nó không chuyển binary giữa kiến trúc.
-- Pin version/digest để tái lập, đồng thời có lịch cập nhật bảo mật.
-- Test trong image runtime cuối cùng và lưu metadata/checksum của artifact.
+- Lock target OS/CPU/libc before choosing JDKs and toolchains.
+- Distinguish the JDK running build tools, compiler toolchain, test runtime, and production runtime.
+- Use `--release` to lock APIs/class-files; it does not choose native architecture.
+- Lock the compiler, linker, SDK, sysroot, and ABI when native code is present.
+- Pure Java JARs can usually be shared; native binaries, `jlink` runtimes, and `jpackage` images must match the target.
+- Keep build and runtime images compatible in JDK, architecture, and libc when building native code.
+- Docker multi-arch creates multiple child images per target; it does not convert binaries across architectures.
+- Pin versions/digests for reproducibility while maintaining a security update schedule.
+- Test in the final runtime image and store artifact metadata/checksums.
 
-CI đáng tin cậy khi mỗi artifact được tạo bằng JDK, native toolchain và image nền đã xác định cho đúng target. Khi các lựa chọn này được khai báo và kiểm tra tự động, lỗi “build được nhưng không chạy được” do lệch kiến trúc hoặc ABI sẽ giảm đáng kể trên các nền tảng Java hiện đại.
+CI becomes reliable when each artifact is produced with a JDK, native toolchain, and base image explicitly aligned with the right target. When these choices are declared and verified automatically, "builds on CI but fails to run" errors caused by architecture or ABI mismatches drop significantly across modern Java platforms.

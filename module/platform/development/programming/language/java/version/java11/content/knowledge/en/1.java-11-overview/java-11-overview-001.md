@@ -1,40 +1,40 @@
-# Những năng lực Java 11 tiếp tục được dùng trong Java hiện đại
+# Java 11 Capabilities Still Used in Modern Java
 
-**Chủ đề:** Java 11 · **Nhánh:** Định hướng  
-**Trọng tâm:** Chọn những kiến thức, API và công cụ có giá trị trong dự án Java ngày nay; hiểu cách dùng đúng và giới hạn của chúng.
+**Topic:** Java 11 · **Track:** Orientation  
+**Focus:** Select knowledge, APIs, and tools that remain valuable in modern Java projects; understand their proper usage and limitations.
 
-Java 11 là một mốc quan trọng của hệ sinh thái Java. Nhiều khả năng có mặt trên JDK 11 vẫn là nền tảng khi phát triển, kiểm thử và vận hành ứng dụng trên các JDK mới hơn. Bài này **không yêu cầu chọn Java 11 làm phiên bản triển khai cho dự án mới**: phiên bản chạy thực tế phải theo chính sách hỗ trợ, bảo mật và yêu cầu thư viện của dự án. Khi nói “năng lực Java 11”, cần phân biệt **tính năng ra đời ở Java 11** với **tính năng từ Java 9/10 nhưng đã có trong Java 11 và vẫn được sử dụng**.
+Java 11 is an important milestone in the Java ecosystem. Many capabilities present on JDK 11 remain foundational when developing, testing, and operating applications on newer JDKs. This lesson **does not require choosing Java 11 as the deployment version for a new project**: the actual runtime version must follow your project's support policy, security requirements, and library requirements. When referring to “Java 11 capabilities”, it is necessary to distinguish between **features introduced in Java 11** and **features from Java 9/10 that are already present in Java 11 and still in use**.
 
-## 1. Sau bài này cần làm được gì?
+## 1. What Should You Be Able to Do After This Lesson?
 
-1. Viết mã Java rõ nghĩa bằng suy luận kiểu cục bộ, lambda, Stream, `Optional` và collection không thể sửa cấu trúc.
-2. Xử lý văn bản và tệp UTF-8 bằng API chuẩn hiện đại của JDK.
-3. Gọi HTTP/HTTPS với `java.net.http.HttpClient`, hiểu request, response, timeout, status và bất đồng bộ.
-4. Dùng `javac --release`, chạy trực tiếp tệp `.java` cho chương trình nhỏ, phân biệt classpath với module path.
-5. Biết khi nào dùng Java Flight Recorder (JFR), TLS hiện đại, JVM có nhận thức môi trường container; tránh phỏng đoán khi điều chỉnh hiệu năng.
-6. Đánh giá mã nguồn viết được trên JDK 11 còn phù hợp với các bản Java mới hơn hay không, dựa trên hành vi API, kiểm thử và yêu cầu thực tế.
+1. Write clear Java code using local variable type inference, lambdas, Streams, `Optional`, and structurally unmodifiable collections.
+2. Process UTF-8 text and files using the modern standard JDK APIs.
+3. Make HTTP/HTTPS calls with `java.net.http.HttpClient`, understanding requests, responses, timeouts, status codes, and asynchronous execution.
+4. Use `javac --release`, run `.java` files directly for small programs, and distinguish the classpath from the module path.
+5. Know when to use Java Flight Recorder (JFR), modern TLS, and container-aware JVM features; avoid guesswork when tuning performance.
+6. Evaluate whether code written on JDK 11 remains suitable for newer Java versions based on API behavior, testing, and real-world requirements.
 
-## 2. Bản đồ năng lực vẫn còn giá trị
+## 2. Map of Capabilities That Remain Valuable
 
-| Năng lực | Có từ | Tình huống dùng hiện nay | Điều cần nhớ |
+| Capability | Available Since | Current Use Case | Key Things to Remember |
 |---|---|---|---|
-| `var` trong biến cục bộ; `var` ở tham số lambda | Java 10; Java 11 | Rút bớt kiểu dài khi kiểu suy ra rõ ràng | Java vẫn kiểm tra kiểu tĩnh; `var` không phải `dynamic` |
-| `String.isBlank`, `strip`, `lines`, `repeat` | Java 11 | Chuẩn hóa dữ liệu nhập, text, log, import | Ý nghĩa whitespace và đầu vào `null` cần xem xét |
-| `Path.of`, `Files.readString`, `Files.writeString` | Java 11 | Đọc/ghi tệp cấu hình, dữ liệu văn bản nhỏ, script | Chọn charset và quy mô dữ liệu phù hợp |
-| `HttpClient` trong `java.net.http` | Java 11 (API chuẩn) | REST, tích hợp dịch vụ, request HTTP/2 khi được hỗ trợ | Timeout, trạng thái HTTP và xử lý lỗi là bắt buộc |
-| `Predicate.not`, `Optional.isEmpty`, `Collection.toArray(IntFunction)` | Java 11 | Pipeline Stream và diễn đạt điều kiện rõ hơn | Không lạm dụng `Optional` hoặc Stream |
-| `List.of` / `Set.of` / `Map.of`; `copyOf` | Java 9; Java 10 | Dữ liệu cấu hình và snapshot danh sách | Không sửa được cấu trúc; không phải bất biến sâu |
-| JPMS / `module-info.java` | Java 9 | Đóng gói theo module khi kiến trúc yêu cầu | Không ép mọi dự án phải modular hóa |
-| Source-file launcher `java Demo.java` | Java 11 | Ví dụ nhỏ, công cụ nội bộ, thử nghiệm nhanh | Dự án lớn vẫn cần build và kiểm thử đầy đủ |
-| Java Flight Recorder và công cụ JDK | Có sẵn trên JDK 11 và các bản mới | Điều tra CPU, allocation, GC, độ trễ | Thu thập dữ kiện trước khi tối ưu |
+| `var` for local variables; `var` in lambda parameters | Java 10; Java 11 | Shorten verbose types when the inferred type is obvious | Java remains statically typed; `var` is not `dynamic` |
+| `String.isBlank`, `strip`, `lines`, `repeat` | Java 11 | Normalize user input, text, logs, imports | Whitespace semantics and `null` input must be considered |
+| `Path.of`, `Files.readString`, `Files.writeString` | Java 11 | Read/write configuration files, small text data, scripts | Choose the appropriate charset and data scale |
+| `HttpClient` in `java.net.http` | Java 11 (standard API) | REST, service integration, HTTP/2 requests when supported | Timeouts, HTTP status checks, and error handling are mandatory |
+| `Predicate.not`, `Optional.isEmpty`, `Collection.toArray(IntFunction)` | Java 11 | Stream pipelines and clearer conditional expressions | Do not overuse `Optional` or Streams |
+| `List.of` / `Set.of` / `Map.of`; `copyOf` | Java 9; Java 10 | Configuration data and list snapshots | Structurally unmodifiable; not deeply immutable |
+| JPMS / `module-info.java` | Java 9 | Modular packaging when required by architecture | Do not force modularization on every project |
+| Source-file launcher `java Demo.java` | Java 11 | Small examples, internal tools, quick experiments | Larger projects still require full builds and testing |
+| Java Flight Recorder and JDK tools | Available on JDK 11 and newer versions | Investigate CPU, allocation, GC, latency | Gather evidence before optimizing |
 
-Cột “Có từ” rất quan trọng: `List.of` không phải tính năng **được giới thiệu** ở Java 11, nhưng vẫn là một năng lực hữu ích mà lập trình viên dùng khi làm việc với Java 11 và các JDK mới.
+The “Available Since” column is crucial: `List.of` is not a feature **introduced** in Java 11, yet it remains a useful capability that developers use when working with Java 11 and newer JDKs.
 
-## 3. Viết Java dễ đọc với `var` và lambda
+## 3. Writing Readable Java with `var` and Lambdas
 
-`var` cho phép trình biên dịch suy luận kiểu biến cục bộ từ biểu thức khởi tạo. Kiểu được quyết định **ngay lúc biên dịch**, không thể tự đổi giữa các lần gán. Từ Java 11, có thể viết `var` cho tham số lambda khi muốn khai báo kiểu nhất quán hoặc dùng annotation trên tham số.
+`var` lets the compiler infer a local variable's type from its initializer expression. The type is decided **at compile time** and cannot change across subsequent assignments. Since Java 11, `var` can also be used for lambda parameters when you want consistent parameter declarations or need to apply annotations to parameters.
 
-**Ví dụ chạy độc lập — `TypeInferenceDemo.java`:**
+**Standalone runnable example — `TypeInferenceDemo.java`:**
 
 ```java
 import java.util.List;
@@ -42,7 +42,7 @@ import java.util.function.BiFunction;
 
 public class TypeInferenceDemo {
     public static void main(String[] args) {
-        var labels = List.of("Java", "HTTP"); // suy ra List<String>
+        var labels = List.of("Java", "HTTP"); // infers List<String>
         BiFunction<String, String, String> join =
                 (var first, var second) -> first + " / " + second;
 
@@ -52,37 +52,37 @@ public class TypeInferenceDemo {
 }
 ```
 
-Chạy bằng JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac --release 11 TypeInferenceDemo.java
 java TypeInferenceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java
 read / write
 ```
 
-**Quy tắc áp dụng:**
+**Guidelines for use:**
 
-- Ưu tiên `var` khi vế phải làm kiểu dữ liệu rõ ràng, chẳng hạn `var client = HttpClient.newHttpClient();`. Dùng kiểu tường minh khi nó giúp người đọc hiểu hợp đồng dữ liệu hơn.
-- Không dùng `var` cho field, tham số phương thức thông thường hay kiểu trả về; `var x = null;` không đủ thông tin để suy luận kiểu.
-- Với lambda, nếu một tham số dùng `var` thì tất cả tham số lambda phải cùng kiểu khai báo `var`; không trộn với cú pháp suy luận ngầm hoặc kiểu tường minh.
-- `var` không làm mã tự động ngắn gọn hơn về ý nghĩa. Ví dụ `var result = process(input);` có thể khó hiểu nếu tên phương thức và kiểu kết quả mơ hồ.
+- Prefer `var` when the right-hand side makes the data type obvious, such as `var client = HttpClient.newHttpClient();`. Use explicit types when they help readers understand the data contract better.
+- Do not use `var` for fields, regular method parameters, or return types; `var x = null;` does not provide enough information for type inference.
+- In lambdas, if one parameter uses `var`, all lambda parameters must declare `var` consistently; do not mix `var` with implicit inference or explicit types.
+- `var` does not automatically make code more concise in meaning. For example, `var result = process(input);` can be hard to understand if the method name and return type are ambiguous.
 
-## 4. Xử lý chuỗi: dữ liệu người dùng, dòng văn bản và khoảng trắng
+## 4. String Processing: User Input, Text Lines, and Whitespace
 
-Các phương thức của `String` bổ sung ở Java 11 giảm mã tự viết khi làm sạch đầu vào:
+The `String` methods added in Java 11 reduce boilerplate code when cleaning input:
 
-- `isBlank()`: chuỗi rỗng hoặc chỉ chứa whitespace theo `Character.isWhitespace`.
-- `strip()`, `stripLeading()`, `stripTrailing()`: loại whitespace ở hai đầu, đầu hoặc cuối theo định nghĩa trên.
-- `lines()`: tạo `Stream<String>` từ các dòng; hỗ trợ `\n`, `\r` và `\r\n`, không giữ ký tự kết thúc dòng.
-- `repeat(n)`: lặp nội dung chuỗi `n` lần; `n` âm là không hợp lệ.
+- `isBlank()`: checks whether the string is empty or contains only whitespace according to `Character.isWhitespace`.
+- `strip()`, `stripLeading()`, `stripTrailing()`: remove whitespace from both ends, the beginning, or the end using that same definition.
+- `lines()`: creates a `Stream<String>` of lines; supports `\n`, `\r`, and `\r\n` without preserving line terminators.
+- `repeat(n)`: repeats the string content `n` times; negative `n` is invalid.
 
-**Ví dụ chạy độc lập — `StringDemo.java`:**
+**Standalone runnable example — `StringDemo.java`:**
 
 ```java
 public class StringDemo {
@@ -107,13 +107,13 @@ true
 GoGo
 ```
 
-`strip()` thường phù hợp hơn `trim()` khi cần xử lý khoảng trắng Unicode: `trim()` có quy tắc cũ dựa trên mã ký tự đến U+0020, còn `strip()` dựa trên `Character.isWhitespace`. Tuy vậy, `strip()` **không có nghĩa là loại mọi ký tự trông giống khoảng trắng trong Unicode**; cần xác định chính sách làm sạch nếu dữ liệu có ký tự đặc biệt. Một chuỗi `null` không thể gọi `isBlank()` hay `strip()` trực tiếp. `isBlank()` cũng không thay thế kiểm tra tính hợp lệ nghiệp vụ, chẳng hạn định dạng email.
+`strip()` is generally more appropriate than `trim()` when handling Unicode whitespace: `trim()` uses a legacy rule based on code points up to U+0020, whereas `strip()` relies on `Character.isWhitespace`. However, `strip()` **does not mean removing every Unicode character that looks like whitespace**; define an explicit sanitization policy if data contains special characters. A `null` string cannot call `isBlank()` or `strip()` directly. Nor does `isBlank()` replace business validation, such as email format checks.
 
-`lines()` phù hợp khi nội dung đã nằm trong bộ nhớ. Nó không tự đọc tệp và không trả thêm một dòng rỗng chỉ vì chuỗi kết thúc bằng ký tự xuống dòng.
+`lines()` is well-suited when the content is already in memory. It does not read files on its own and does not emit an extra empty line simply because a string ends with a newline character.
 
-## 5. Đọc/ghi tệp bằng `Path` và `Files`
+## 5. Reading and Writing Files with `Path` and `Files`
 
-`Path.of(...)` tạo đường dẫn theo hệ tệp; `Files.readString(...)` và `Files.writeString(...)` giúp thao tác với tệp văn bản nhỏ mà không cần tự dựng reader/writer. Hai phương thức một tham số dùng UTF-8; trong mã liên quan dữ liệu bên ngoài, việc ghi rõ `StandardCharsets.UTF_8` giúp hợp đồng dễ nhận biết.
+`Path.of(...)` constructs filesystem paths; `Files.readString(...)` and `Files.writeString(...)` simplify working with small text files without manually setting up readers or writers. The single-argument overloads use UTF-8; in code dealing with external data, explicitly passing `StandardCharsets.UTF_8` makes the contract clear.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -144,16 +144,16 @@ java FileTextDemo
 2
 ```
 
-Ví dụ tạo tệp tạm, đọc rồi dọn trong `finally`. Trong ứng dụng thật, các lỗi I/O cần được xử lý theo ngữ cảnh và không nên che nguyên nhân của lỗi chính bằng lỗi dọn dẹp.
+The example creates a temporary file, reads it, and cleans it up in `finally`. In real applications, I/O errors must be handled in context, and cleanup errors should not mask the primary failure cause.
 
-**Phân biệt đường đi xử lý:**
+**Choosing the right processing path:**
 
-- Tệp văn bản nhỏ: `Files.readString(path, charset)` / `Files.writeString(path, text, charset)`.
-- Tệp lớn: đọc theo dòng hoặc luồng để không nạp toàn bộ nội dung vào RAM. `Files.lines(...)` trả về stream có tài nguyên I/O, cần `try-with-resources`.
-- Đường dẫn lấy từ người dùng: phải giới hạn đường dẫn trong thư mục được phép, phân quyền và kiểm soát tên tệp; `Path.normalize()` một mình không giải quyết mọi trường hợp đi xuyên thư mục hoặc liên kết tượng trưng.
-- `Files.writeString` không truyền tùy chọn sẽ tạo tệp mới hoặc ghi đè nội dung tệp có sẵn. Muốn nối thêm cần chọn `StandardOpenOption.APPEND` một cách có chủ đích.
+- Small text files: `Files.readString(path, charset)` / `Files.writeString(path, text, charset)`.
+- Large files: read line-by-line or stream to avoid loading the entire content into RAM. `Files.lines(...)` returns a stream backed by an I/O resource and requires `try-with-resources`.
+- User-supplied paths: restrict paths to allowed directories, enforce permissions, and validate file names; `Path.normalize()` alone does not protect against all path traversal or symlink issues.
+- Without options, `Files.writeString` creates a new file or overwrites an existing file's content. To append, intentionally pass `StandardOpenOption.APPEND`.
 
-Ví dụ cho trường hợp tệp lớn, khi `path` đã là một `Path` hợp lệ:
+Example for large files, assuming `path` is already a valid `Path`:
 
 ```java
 try (var rows = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -164,13 +164,13 @@ try (var rows = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Đoạn trên là **trích đoạn trong một phương thức**, cần import `Files`, `StandardCharsets`, `Predicate` và khai báo `path`; không phải chương trình độc lập.
+The snippet above is a **method-body excerpt** requiring imports for `Files`, `StandardCharsets`, `Predicate`, and a declared `path`; it is not a standalone program.
 
-## 6. HTTP/HTTPS bằng `java.net.http.HttpClient`
+## 6. HTTP/HTTPS with `java.net.http.HttpClient`
 
-`HttpClient` được chuẩn hóa trong Java 11 và tiếp tục hữu ích khi gọi dịch vụ HTTP mà không cần phụ thuộc HTTP client bên thứ ba cho yêu cầu cơ bản. Nó hỗ trợ gửi đồng bộ bằng `send(...)` và gửi bất đồng bộ bằng `sendAsync(...)` trả `CompletableFuture`. Client nên được **tái sử dụng** để tận dụng việc quản lý kết nối; request mô tả riêng URL, method, headers, body và thời hạn chờ.
+`HttpClient` was standardized in Java 11 and remains useful for calling HTTP services without third-party HTTP client dependencies for basic requests. It supports synchronous calls via `send(...)` and asynchronous calls via `sendAsync(...)`, returning a `CompletableFuture`. A client should be **reused** to leverage connection management; each request separately describes the URL, method, headers, body, and timeout.
 
-**Ví dụ chạy độc lập khi máy có kết nối HTTPS — `HttpExample.java`:**
+**Standalone runnable example when HTTPS connectivity is available — `HttpExample.java`:**
 
 ```java
 import java.net.URI;
@@ -209,9 +209,9 @@ javac --release 11 HttpExample.java
 java HttpExample
 ```
 
-Kết quả phụ thuộc mạng, chứng chỉ, máy chủ và thời điểm chạy; **không giả định status hoặc số ký tự cố định**. Trong dịch vụ thật, cần diễn giải status (`2xx`, `4xx`, `5xx`) đúng nghĩa nghiệp vụ và tránh vô tình ghi log dữ liệu nhạy cảm.
+Output depends on the network, certificates, server, and execution time; **do not assume a fixed status code or character count**. In real services, interpret status codes (`2xx`, `4xx`, `5xx`) according to business semantics and avoid inadvertently logging sensitive data.
 
-**Đồng bộ và bất đồng bộ:** `send` chặn luồng gọi cho tới khi có phản hồi hoặc lỗi. `sendAsync` trả ngay một `CompletableFuture` để kết hợp bước sau. Ví dụ dưới đây là **trích đoạn**, sử dụng `client` và `request` đã tạo ở chương trình trên:
+**Synchronous vs. asynchronous:** `send` blocks the calling thread until a response arrives or an error occurs. `sendAsync` immediately returns a `CompletableFuture` to compose subsequent steps. The snippet below is an **excerpt** reusing `client` and `request` from the program above:
 
 ```java
 var result = client.sendAsync(
@@ -219,22 +219,22 @@ var result = client.sendAsync(
 
 result.thenApply(HttpResponse::statusCode)
         .thenAccept(code -> System.out.println("Status: " + code))
-        .join(); // chỉ để chương trình demo đợi kết quả
+        .join(); // only to make the demo program wait for completion
 ```
 
-Trong server, nên kết hợp các future theo luồng nghiệp vụ thay vì gọi `join()` ngay sau mọi request. Chọn `BodyHandlers.ofFile(...)` hoặc xử lý stream nếu phản hồi lớn; `ofString` sẽ giữ toàn bộ body dưới dạng chuỗi.
+In server applications, compose futures along the business flow rather than calling `join()` immediately after every request. Choose `BodyHandlers.ofFile(...)` or stream processing for large responses; `ofString` keeps the entire body in memory as a string.
 
-**Nguyên tắc sử dụng còn đúng:**
+**Usage principles that still hold:**
 
-1. Ưu tiên HTTPS, giữ xác minh chứng chỉ và hostname theo mặc định; không tắt kiểm tra TLS để “sửa” lỗi kết nối.
-2. `connectTimeout` dành cho thiết lập kết nối; `HttpRequest.Builder.timeout` giới hạn thời gian của request. Đặt giá trị theo SLA, có retry/backoff khi phù hợp và nhớ rằng retry thao tác ghi phải xét tính idempotent.
-3. Không nhầm “request hoàn thành” với “request thành công”: response HTTP 404/500 vẫn là một `HttpResponse` có mã trạng thái.
-4. JDK hỗ trợ HTTP/2, nhưng giao thức thực tế phụ thuộc quá trình đàm phán với server/proxy; không mặc định mọi lần gọi đều dùng HTTP/2.
-5. Xử lý `IOException`, `InterruptedException` và lỗi tương lai bất đồng bộ. Nếu bắt `InterruptedException` trong tầng ứng dụng, thường phải khôi phục interrupt flag hoặc truyền tiếp theo hợp đồng.
+1. Prefer HTTPS and keep certificate and hostname verification enabled by default; never disable TLS checks to “fix” connection errors.
+2. `connectTimeout` governs connection establishment; `HttpRequest.Builder.timeout` bounds request duration. Set values according to SLAs, apply retry/backoff where appropriate, and remember that retrying write operations requires idempotency considerations.
+3. Do not confuse “request completed” with “request succeeded”: an HTTP 404/500 response is still an `HttpResponse` carrying a status code.
+4. The JDK supports HTTP/2, but the actual protocol depends on negotiation with the server/proxy; do not assume every call uses HTTP/2.
+5. Handle `IOException`, `InterruptedException`, and asynchronous future failures. If catching `InterruptedException` in the application layer, typically restore the interrupt flag or propagate it per contract.
 
-## 7. Collections và pipeline dữ liệu rõ ràng
+## 7. Collections and Clear Data Pipelines
 
-`List.of`, `Set.of`, `Map.of` có từ Java 9; `List.copyOf`, `Set.copyOf`, `Map.copyOf` có từ Java 10. Chúng hiện diện trên JDK 11 và vẫn là lựa chọn tốt cho tập giá trị cố định, cấu hình hoặc snapshot dữ liệu đưa qua các tầng ứng dụng.
+`List.of`, `Set.of`, and `Map.of` arrived in Java 9; `List.copyOf`, `Set.copyOf`, and `Map.copyOf` arrived in Java 10. They are available on JDK 11 and remain solid choices for fixed value sets, configuration, or data snapshots passed across application layers.
 
 ```java
 import java.util.ArrayList;
@@ -262,15 +262,15 @@ java CollectionDemo
 [Java, HTTP, Files]
 ```
 
-`copyOf` tạo danh sách không thể sửa cấu trúc; sửa `mutable` sau đó không làm danh sách `snapshot` đổi thành phần. Tuy nhiên, nếu phần tử là object **có thể thay đổi trạng thái**, nội dung bên trong object vẫn có thể đổi. Đây là **bất biến nông**, không phải sao chép sâu. Các factory/copy này không chấp nhận phần tử `null`; `Set.of` không chấp nhận phần tử trùng và `Map.of` không chấp nhận khóa trùng.
+`copyOf` creates a structurally unmodifiable list; modifying `mutable` afterward does not alter the elements in `snapshot`. However, if elements are **mutable objects**, their internal state can still change. This is **shallow immutability**, not a deep copy. These factory/copy methods reject `null` elements; `Set.of` rejects duplicate elements and `Map.of` rejects duplicate keys.
 
-**Những cải tiến nhỏ ở Java 11 đáng dùng:**
+**Small Java 11 improvements worth using:**
 
-- `Predicate.not(String::isBlank)` đọc tự nhiên trong `filter(...)` khi loại dòng rỗng.
-- `Optional.isEmpty()` diễn đạt rõ nhánh “không có kết quả”. `Optional` phù hợp nhất làm kiểu trả về biểu thị kết quả có thể vắng mặt; đừng để bản thân biến `Optional` là `null`.
-- `collection.toArray(String[]::new)` tạo mảng đúng kiểu từ collection (quá tải nhận `IntFunction`, có từ Java 11).
+- `Predicate.not(String::isBlank)` reads naturally inside `filter(...)` when filtering out blank lines.
+- `Optional.isEmpty()` clearly expresses the “no result” branch. `Optional` is best suited as a return type representing a potentially absent result; never let an `Optional` reference itself be `null`.
+- `collection.toArray(String[]::new)` creates a properly typed array from a collection (the `IntFunction` overload added in Java 11).
 
-**Ví dụ chạy độc lập — `FunctionalDemo.java`:**
+**Standalone runnable example — `FunctionalDemo.java`:**
 
 ```java
 import java.util.List;
@@ -307,34 +307,34 @@ Empty? false
 Length: 2
 ```
 
-Đừng dùng `Optional.get()` mà không xử lý trường hợp rỗng; dùng `orElse(...)`, `orElseGet(...)`, `orElseThrow(...)` hoặc `ifPresent(...)` theo yêu cầu nghiệp vụ. `Collectors.toList()` trong Java 11 **không cam kết** kiểu cụ thể hay khả năng thay đổi của danh sách trả về; khi cần bảo đảm không sửa được, dùng `List.copyOf(...)` hoặc collector phù hợp. Không xây pipeline Stream quá dài nếu các bước xử lý vòng lặp thông thường dễ đọc, debug và tối ưu hơn.
+Do not call `Optional.get()` without handling the empty case; use `orElse(...)`, `orElseGet(...)`, `orElseThrow(...)`, or `ifPresent(...)` according to business requirements. `Collectors.toList()` in Java 11 **makes no guarantees** about the concrete type or mutability of the returned list; when immutability is required, use `List.copyOf(...)` or an appropriate collector. Do not build overly long Stream pipelines when standard loops are easier to read, debug, and optimize.
 
-## 8. Công cụ build, chạy và quan sát còn hữu ích
+## 8. Build, Execution, and Observability Tools That Remain Useful
 
-### 8.1 Chạy tệp nguồn đơn lẻ và thử nhanh
+### 8.1 Running Single Source Files and Quick Experiments
 
-Java 11 cho phép chạy trực tiếp chương trình đơn giản trong một tệp nguồn:
+Java 11 allows running a simple program directly from a single source file:
 
 ```bash
 java StringDemo.java
 ```
 
-Lệnh trên dùng source-file mode: JVM launcher biên dịch trong bộ nhớ rồi chạy chương trình. Nó thuận tiện cho demo, nhưng không thay thế build, kiểm thử và quản lý dependency ở dự án lớn. `jshell` (đã có từ Java 9) tiếp tục hữu ích để kiểm tra biểu thức/API nhanh trong REPL.
+This command uses source-file mode: the JVM launcher compiles in memory and then executes the program. It is convenient for demos, but does not replace builds, testing, and dependency management in larger projects. `jshell` (available since Java 9) remains useful for quickly testing expressions and APIs in a REPL.
 
-### 8.2 Tính tương thích bằng `--release`
+### 8.2 Compatibility with `--release`
 
-Khi build bằng JDK mới hơn nhưng phải chạy trên Java 11, dùng:
+When building with a newer JDK while targeting Java 11 at runtime, use:
 
 ```bash
 javac --release 11 Java11Everyday.java
 java Java11Everyday
 ```
 
-`--release 11` yêu cầu cú pháp, bytecode và API công khai khớp đích Java 11. Chỉ cấu hình `-source`/`-target` riêng lẻ có thể khiến mã biên dịch tham chiếu nhầm API ra đời sau đích chạy. Với Maven/Gradle, đặt toolchain và compiler release nhất quán rồi **chạy test trên runtime Java thực tế** mà hệ thống hỗ trợ. `--release` không xác minh dependency bên ngoài, cấu hình triển khai hay hành vi runtime của mọi thư viện.
+`--release 11` enforces syntax, bytecode, and public APIs matching Java 11. Setting only `-source`/`-target` can allow compiled code to accidentally reference APIs introduced after the target runtime. With Maven/Gradle, configure the toolchain and compiler release consistently and **run tests on the actual Java runtime** supported by your system. `--release` does not verify external dependencies, deployment configuration, or runtime behavior of every library.
 
-### 8.3 JPMS: dùng khi giải quyết vấn đề kiến trúc
+### 8.3 JPMS: Use When Solving an Architectural Problem
 
-Java Platform Module System (đã có từ Java 9) giúp khai báo module, dependency và phạm vi export package khi ứng dụng cần ranh giới rõ ràng. Ví dụ khai báo:
+The Java Platform Module System (introduced in Java 9) lets you declare modules, dependencies, and exported package boundaries when an application needs clear encapsulation. Example declaration:
 
 ```java
 module app.example {
@@ -342,39 +342,39 @@ module app.example {
 }
 ```
 
-Đây là nội dung file `src/app.example/module-info.java`; một lớp `com.example.Main` trong cùng module có thể dùng `HttpClient`. Có thể biên dịch và chạy module theo cấu trúc nguồn phù hợp:
+This is the content of `src/app.example/module-info.java`; a class `com.example.Main` in the same module can use `HttpClient`. You can compile and run the module using the appropriate source layout:
 
 ```bash
 javac -d mods --module-source-path src -m app.example
 java --module-path mods -m app.example/com.example.Main
 ```
 
-Đoạn lệnh giả định đã có `src/app.example/com/example/Main.java` chứa `public static void main(String[] args)`. Đây là **hướng dẫn cấu trúc module**, không phải một ví dụ đủ các file để chạy ngay. Hệ thống nhiều thư viện hoặc framework vẫn có thể dùng classpath; chỉ đưa JPMS vào khi lợi ích về đóng gói, công bố API hoặc phân phối module đủ rõ.
+These commands assume `src/app.example/com/example/Main.java` already exists with `public static void main(String[] args)`. This is a **module structure guide**, not a complete runnable set of files. Systems with many libraries or frameworks can still use the classpath; introduce JPMS only when the benefits of encapsulation, API exposure control, or modular distribution are clear.
 
-### 8.4 Java Flight Recorder và chẩn đoán có bằng chứng
+### 8.4 Java Flight Recorder and Evidence-Based Diagnostics
 
-Java Flight Recorder (JFR) có thể ghi các sự kiện liên quan CPU, allocation, GC, lock, thread, I/O và nhiều hoạt động khác với overhead thường thấp; dùng để tìm nguyên nhân chậm hoặc tăng bộ nhớ thay vì chỉnh JVM theo cảm tính.
+Java Flight Recorder (JFR) records events related to CPU, allocation, GC, locks, threads, I/O, and more, typically with low overhead; use it to find causes of slowness or memory growth instead of tuning the JVM by intuition.
 
-Với tiến trình Java đang chạy, có thể bắt đầu ghi thông qua `jcmd` (thay `<PID>` bằng PID thực tế):
+For a running Java process, you can start a recording via `jcmd` (replace `<PID>` with the actual PID):
 
 ```bash
 jcmd <PID> JFR.start name=diagnosis settings=profile duration=60s filename=app.jfr
 jfr summary app.jfr
 ```
 
-Cần quyền truy cập tiến trình và chờ bản ghi hoàn tất trước khi xem file. Tệp JFR có thể chứa thông tin vận hành đáng bảo vệ, vì vậy lưu trữ và chia sẻ theo quy định hệ thống. Mở `.jfr` bằng công cụ phân tích JFR/JDK Mission Control khi cần soi các sự kiện chi tiết.
+You need process access permissions and must wait for the recording to finish before inspecting the file. JFR files can contain sensitive operational data, so store and share them according to system policies. Open `.jfr` files with a JFR analyzer or JDK Mission Control when inspecting detailed events.
 
-### 8.5 TLS, container và tối ưu JVM
+### 8.5 TLS, Containers, and JVM Tuning
 
-- Khả năng TLS 1.3 trong JDK 11 là nền tảng còn dùng; dùng JSSE và thiết lập mặc định an toàn của JDK cập nhật, kiểm tra tương thích với server và certificate authority thay vì cố định giao thức khi không cần.
-- JVM hiện đại nhận biết một số giới hạn CPU/bộ nhớ của container. Giám sát heap, bộ nhớ ngoài heap, GC pause và giới hạn container cùng lúc; không xem `-Xmx` là toàn bộ bộ nhớ tiến trình.
-- Garbage Collector và chính sách mặc định tiến hóa theo các bản JDK. Đo tải thực tế và phân tích JFR/metrics trước khi chọn collector hay flag tinh chỉnh. Tránh mang nguyên bộ cờ JVM cũ sang JDK mới mà chưa kiểm chứng sự hỗ trợ và tác dụng của từng cờ.
+- TLS 1.3 support in JDK 11 remains a solid foundation; use JSSE and the secure defaults of an updated JDK, verifying compatibility with servers and certificate authorities rather than pinning protocols unnecessarily.
+- Modern JVMs are aware of container CPU/memory limits. Monitor heap, non-heap memory, GC pauses, and container limits together; do not treat `-Xmx` as the entire process memory footprint.
+- Garbage Collectors and default policies evolve across JDK releases. Measure under realistic load and analyze JFR/metrics before choosing a collector or tuning flags. Avoid copying old JVM flag sets verbatim onto a newer JDK without verifying each flag's support and effect.
 
-## 9. Bài thực hành tổng hợp chạy được từ Java 11
+## 9. End-to-End Practice Exercise Runnable on Java 11+
 
-Bài nhỏ sau nhận dữ liệu nhiều dòng, loại khoảng trắng và dòng rỗng, bỏ tên trùng, giữ snapshot không thể sửa rồi báo kết quả. Nó kết hợp `Files`, `String.lines`, `strip`, `Predicate.not`, `List.copyOf`, `Optional.isEmpty` và `var`. Tệp tạm được xóa sau khi chạy.
+This small program reads multiline data, trims whitespace, removes blank lines and duplicate names, preserves an unmodifiable snapshot, and reports results. It combines `Files`, `String.lines`, `strip`, `Predicate.not`, `List.copyOf`, `Optional.isEmpty`, and `var`. The temporary file is deleted after execution.
 
-Lưu thành **`Java11Everyday.java`**:
+Save as **`Java11Everyday.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -412,14 +412,14 @@ public class Java11Everyday {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 11 Java11Everyday.java
 java Java11Everyday
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 Danh sach: [An, Binh]
@@ -427,41 +427,41 @@ Rong? false
 So nguoi: 2
 ```
 
-**Vì sao ví dụ đáng học:** đầu vào và đầu ra có charset rõ; xử lý theo các bước thuần chức năng có thể đọc được; không giữ tài nguyên tệp tạm; `List.copyOf` ngăn tầng khác sửa cấu trúc danh sách thành quả; `Optional` thể hiện được trường hợp không có dòng hợp lệ. Trong ứng dụng thực, nguồn nhập có thể là tệp do người dùng cung cấp và phải xử lý lỗi, kích thước, kiểm soát đường dẫn và quy tắc trùng tên theo nghiệp vụ.
+**Why this example is worth studying:** input and output have an explicit charset; processing uses readable functional steps; temporary file resources are not leaked; `List.copyOf` prevents other layers from structurally modifying the result list; `Optional` explicitly models the case where no valid lines exist. In real applications, input may come from user-supplied files and requires error handling, size checks, path validation, and domain-specific deduplication rules.
 
-## 10. Các lỗi dễ gặp khi mang kiến thức Java 11 sang ứng dụng hiện đại
+## 10. Common Pitfalls When Carrying Java 11 Knowledge into Modern Applications
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Pitfall | Consequence | Correct Approach |
 |---|---|---|
-| Nghĩ `var` bỏ kiểm tra kiểu | Hiểu sai lỗi compiler, API mập mờ | Dùng `var` cho biến cục bộ có kiểu suy ra rõ ràng; giữ kiểu tường minh tại ranh giới API |
-| Dùng `trim()` cho mọi dữ liệu Unicode | Có thể không loại các whitespace theo chính sách mong muốn | Xác định quy tắc dữ liệu; dùng `strip()` khi cần `Character.isWhitespace` |
-| Đọc tệp rất lớn bằng `readString` | Tốn RAM, thậm chí lỗi bộ nhớ | Dùng stream/buffer, đóng tài nguyên |
-| Coi `List.copyOf` là deep copy | Object phần tử vẫn có thể đổi | Dùng immutable domain objects hoặc copy sâu khi cần |
-| Cho `null` vào `List.of`/`copyOf` | `NullPointerException` | Làm rõ hợp đồng không-null, lọc/kiểm tra có chủ đích |
-| Coi status 404/500 là exception tự động của `HttpClient` | Xử lý sai kết quả API | Kiểm tra `response.statusCode()` và hợp đồng response |
-| Không đặt timeout hoặc retry mù quáng | Request treo lâu hoặc tác vụ ghi bị lặp | Đặt timeout theo SLA; retry theo loại lỗi và tính idempotent |
-| Gọi `join()` ngay sau mọi `sendAsync` | Mất lợi ích phối hợp bất đồng bộ | Kết hợp future, chờ ở ranh giới thực sự cần |
-| Chỉ dùng `-source`/`-target` khi phải chạy Java 11 | Có thể dùng API vượt phiên bản đích | Dùng `--release 11` và test trên runtime đích |
-| Sao chép cờ GC/JVM từ hệ thống cũ | Flag không còn phù hợp hoặc hại hiệu năng | Đo metrics/JFR trên JDK đang triển khai, chỉnh đúng điểm nghẽn |
+| Thinking `var` removes type checking | Misinterpreting compiler errors, ambiguous APIs | Use `var` for local variables with clear inferred types; keep explicit types at API boundaries |
+| Using `trim()` for all Unicode input | May fail to strip whitespace per desired policy | Define data rules; use `strip()` when `Character.isWhitespace` is desired |
+| Reading very large files with `readString` | High RAM usage, or even out-of-memory errors | Use streams/buffers and close resources |
+| Treating `List.copyOf` as a deep copy | Element objects can still mutate | Use immutable domain objects or deep-copy when needed |
+| Passing `null` into `List.of`/`copyOf` | `NullPointerException` | Clarify non-null contracts, filter/validate intentionally |
+| Assuming HTTP 404/500 throws an exception automatically in `HttpClient` | Incorrect API response handling | Check `response.statusCode()` and the response contract |
+| Omitting timeouts or retrying blindly | Hanging requests or duplicate writes | Set SLA-based timeouts; retry based on error type and idempotency |
+| Calling `join()` immediately after every `sendAsync` | Loses asynchronous coordination benefits | Compose futures and wait only at boundaries where needed |
+| Using only `-source`/`-target` when Java 11 is required | May accidentally use APIs newer than the target version | Use `--release 11` and test on the target runtime |
+| Copying GC/JVM flags from legacy systems | Flags may be obsolete or hurt performance | Measure metrics/JFR on the deployed JDK and tune actual bottlenecks |
 
-## 11. Tiêu chí tự kiểm tra năng lực
+## 11. Self-Check Criteria
 
-Bạn đã nắm được hướng ứng dụng thực tế nếu trả lời được:
+You have a solid grasp of practical usage if you can answer:
 
-1. **Khi nào nên dùng `var`?** Khi biến cục bộ có kiểu suy ra rõ ràng; nó vẫn có kiểu tĩnh và không thay kiểu API public.
-2. **`strip()` khác `trim()` thế nào?** Khác quy tắc nhận diện whitespace; cả hai không thay thế validation và chuẩn hóa Unicode theo nghiệp vụ.
-3. **Khi nào dùng `readString`, khi nào dùng `Files.lines`?** `readString` hợp với tệp đủ nhỏ để giữ trong bộ nhớ; `Files.lines` cho xử lý theo luồng và phải đóng stream.
-4. **Vì sao HTTP status 500 không nhất thiết làm `send` ném exception?** Đó là response hợp lệ ở tầng HTTP; mã status phải được ứng dụng đánh giá.
-5. **`List.copyOf` bảo vệ điều gì?** Ngăn thay đổi cấu trúc danh sách, không đóng băng trạng thái object bên trong.
-6. **`--release 11` có đủ để bảo đảm chạy được trên mọi môi trường Java 11?** Không; còn dependency, OS, runtime và kiểm thử tích hợp.
-7. **Khi ứng dụng chậm, hành động đầu tiên là gì?** Thu thập số liệu/traces/JFR, xác định CPU, allocation, GC, lock hay I/O trước khi thay cờ JVM.
+1. **When should you use `var`?** When a local variable's inferred type is obvious; it remains statically typed and does not alter public API types.
+2. **How does `strip()` differ from `trim()`?** They differ in whitespace detection rules; neither replaces business validation or Unicode normalization.
+3. **When do you use `readString` vs. `Files.lines`?** `readString` fits files small enough to hold in memory; `Files.lines` is for streaming and must be closed.
+4. **Why doesn't HTTP status 500 necessarily cause `send` to throw an exception?** It is a valid response at the HTTP layer; the status code must be evaluated by the application.
+5. **What does `List.copyOf` protect?** It prevents structural modification of the list, not mutation of the objects inside it.
+6. **Is `--release 11` alone enough to guarantee running in every Java 11 environment?** No; dependencies, OS, runtime, and integration tests also matter.
+7. **When an application is slow, what is the first step?** Collect metrics/traces/JFR to identify whether CPU, allocation, GC, locks, or I/O is the bottleneck before changing JVM flags.
 
-## 12. Tài liệu chính thức để tra cứu tiếp
+## 12. Official Documentation for Further Reference
 
 - [Java SE 11 — String](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html): `strip`, `isBlank`, `lines`, `repeat`.
-- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html) và [Path](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html): thao tác đường dẫn và tệp.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): gửi đồng bộ/bất đồng bộ.
-- [Java SE 11 — Optional](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html) và [Predicate](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/Predicate.html): API theo kiểu hàm.
-- [Java 11 — java launcher](https://docs.oracle.com/en/java/javase/11/tools/java.html): source-file mode, các tùy chọn thực thi.
+- [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html) and [Path](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html): path and file operations.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): synchronous and asynchronous requests.
+- [Java SE 11 — Optional](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html) and [Predicate](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/Predicate.html): functional-style APIs.
+- [Java 11 — java launcher](https://docs.oracle.com/en/java/javase/11/tools/java.html): source-file mode and execution options.
 
-**Nguyên tắc thực hành lâu dài:** Học sâu các API và cơ chế còn tạo ra mã dễ đọc, kiểm thử được, an toàn và dễ quan sát; đối chiếu tài liệu của **JDK đang triển khai** trước khi áp dụng tùy chọn runtime hoặc kết luận về hiệu năng.
+**Long-term practice principle:** Study the underlying APIs and mechanisms that produce readable, testable, safe, and observable code; consult the documentation of the **deployed JDK** before applying runtime options or drawing performance conclusions.

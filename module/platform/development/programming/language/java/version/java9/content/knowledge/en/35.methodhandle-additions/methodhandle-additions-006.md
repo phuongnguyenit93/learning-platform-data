@@ -1,12 +1,12 @@
-# Bao hành vi bằng MethodHandles.tryFinally
+# Wrapping Behavior with MethodHandles.tryFinally
 
-Một handle kết quả có cùng MethodType với target. Cleanup luôn được gọi sau khi target kết thúc. Nếu target thành công, tham số failure là null và result là giá trị target trả về. Nếu target ném exception, failure là exception đó; tham số result được đặt thành giá trị mặc định của kiểu trả về. Với target void, không có tham số result.
+The resulting handle has the same MethodType as target. Cleanup is always called after target finishes. If target succeeds, the failure parameter is null and result is the value returned by target. If target throws an exception, failure is that exception; the result parameter is set to the default value of the return type. For a void target, there is no result parameter.
 
-## 1. Cơ chế
+## 1. Mechanism
 
-`MethodHandles.tryFinally(target, cleanup)` là một method-handle combinator có từ Java 9. Nó tạo một MethodHandle mới bao quanh `target` bằng hành vi tương đương khối `try-finally`: gọi target, sau đó luôn gọi cleanup để thực hiện phần dọn dẹp hoặc ghi nhận kết quả, bất kể target kết thúc bình thường hay ném exception.
+`MethodHandles.tryFinally(target, cleanup)` is a method-handle combinator available since Java 9. It creates a new MethodHandle wrapping `target` with behavior equivalent to a `try-finally` block: invoking target, then always invoking cleanup to perform cleanup or record the outcome, regardless of whether target completes normally or throws an exception.
 
-Combinator này hữu ích khi xây dựng pipeline MethodHandle động, nơi việc đo thời gian, ghi audit, giải phóng trạng thái phụ hoặc ghi nhận lỗi cần được gắn vào một handle mà không phải sửa method gốc. Nó không thay thế `try-with-resources` cho quản lý tài nguyên thông thường; hãy dùng nó khi cần ghép hành vi ở cấp MethodHandle.
+This combinator is useful when building dynamic MethodHandle pipelines where timing, audit logging, releasing auxiliary state, or recording errors must be attached to a handle without modifying the original method. It does not replace `try-with-resources` for ordinary resource management; use it when needing to compose behavior at the MethodHandle level.
 
 ```java
 V target(A...);
@@ -27,41 +27,41 @@ V adapter(A... args) {
 }
 ```
 
-Đây là pseudocode để hiểu giao thức. Với target trả về `void`, cleanup không nhận tham số result và cũng trả về `void`.
+This is pseudocode to understand the protocol. For a target returning `void`, cleanup does not accept a result parameter and also returns `void`.
 
-## 2. Chữ ký cleanup
+## 2. Cleanup signature
 
-| Target | Chữ ký cleanup |
+| Target | Cleanup signature |
 |---|---|
-| `(A...)V`, V khác void | `(Throwable, V, A...)V` |
+| `(A...)V`, V other than void | `(Throwable, V, A...)V` |
 | `(A...)void` | `(Throwable, A...)void` |
 
-Ở đây `A...` là một prefix của danh sách tham số target. Cleanup có thể bỏ qua một hoặc nhiều tham số cuối của target, nhưng các tham số mà nó nhận phải giữ đúng thứ tự và kiểu tương ứng.
+Here `A...` is a prefix of the target parameter list. Cleanup may omit one or more trailing parameters of target, but the parameters it does accept must preserve the corresponding order and types.
 
-Target `(String, int)int` có thể ghép với cleanup `(Throwable, int, String)int`. Cleanup nhận exception, kết quả int và tham số String đầu tiên; nó bỏ qua tham số int cuối của target.
+A target `(String, int)int` can be paired with cleanup `(Throwable, int, String)int`. Cleanup receives the exception, the int result, and the first String parameter; it omits the last int parameter of target.
 
-Các quy tắc:
-1. Tham số đầu tiên của cleanup phải nhận được `Throwable`. Nên khai báo đúng kiểu `Throwable`, không thu hẹp thành `Exception` hoặc một exception cụ thể.
-2. Nếu target không trả về void, tham số thứ hai của cleanup phải đúng kiểu trả về của target.
-3. Các tham số tiếp theo của cleanup phải khớp với một prefix của tham số target.
-4. Return type của cleanup phải giống return type của target.
-5. Nếu chữ ký không khớp, `MethodHandles.tryFinally` ném `IllegalArgumentException`; đối số null dẫn đến `NullPointerException`.
+Rules:
+1. The first parameter of cleanup must accept `Throwable`. Declare the exact type `Throwable`, rather than narrowing it to `Exception` or a specific exception.
+2. If target does not return void, the second parameter of cleanup must match the return type of target.
+3. Subsequent parameters of cleanup must match a prefix of target's parameters.
+4. The return type of cleanup must be the same as the return type of target.
+5. If signatures do not match, `MethodHandles.tryFinally` throws `IllegalArgumentException`; null arguments lead to `NullPointerException`.
 
-Nên dùng `Throwable` cho tham số đầu cleanup vì target có thể ném cả `RuntimeException`, `Error` hoặc một loại Throwable khác. Nếu cleanup chỉ nhận `IOException`, một lỗi không thuộc kiểu đó có thể làm adapter ném `ClassCastException` trước khi cleanup xử lý được exception gốc.
+Use `Throwable` for cleanup's first parameter because target can throw `RuntimeException`, `Error`, or another kind of Throwable. If cleanup only accepts `IOException`, an error not of that type may cause the adapter to throw `ClassCastException` before cleanup can process the original exception.
 
-## 3. Thành công, lỗi và cleanup
+## 3. Success, failure, and cleanup
 
-| Kết quả target | Tham số cleanup | Kết quả handle |
+| Target outcome | Cleanup arguments | Handle outcome |
 |---|---|---|
-| Trả về bình thường | failure = null; result = giá trị target | Trả về giá trị cleanup trả về |
-| Ném exception; cleanup bình thường | failure = exception; result = giá trị mặc định của kiểu trả về | Ném lại exception gốc |
-| Ném exception; cleanup cũng ném exception | failure nhận exception gốc; result là giá trị mặc định | Ném exception do cleanup tạo ra |
+| Returns normally | failure = null; result = target value | Returns the value returned by cleanup |
+| Throws exception; cleanup normal | failure = exception; result = default value of return type | Rethrows original exception |
+| Throws exception; cleanup also throws exception | failure receives original exception; result is default value | Throws exception created by cleanup |
 
-Giá trị cleanup trả về sẽ trở thành kết quả của handle ghép khi target thành công. Nếu muốn giữ nguyên kết quả target, cleanup cần trả lại tham số result. Nếu cleanup trả một giá trị khác, nó có thể biến đổi kết quả bình thường của target.
+The value returned by cleanup becomes the result of the composed handle when target succeeds. If you want to preserve target's result, cleanup needs to return the result parameter. If cleanup returns a different value, it can transform the normal result of target.
 
-Khi target đã ném exception, cleanup trả về bình thường không biến exception thành kết quả bình thường. Exception gốc vẫn được ném lại sau khi cleanup hoàn tất. Nếu cleanup ném exception mới, exception mới thay thế exception gốc; `tryFinally` không tự động gom exception gốc vào suppressed như try-with-resources.
+When target has thrown an exception, cleanup returning normally does not turn the exception into a normal result. The original exception is still rethrown after cleanup completes. If cleanup throws a new exception, the new exception replaces the original exception; `tryFinally` does not automatically attach the original exception as suppressed like try-with-resources.
 
-## 4. Ví dụ chạy được
+## 4. Runnable example
 
 **Main.java**
 
@@ -162,14 +162,14 @@ public class Main {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 cleanup input=21, failure=none, targetResult=42
@@ -184,17 +184,17 @@ target void: refresh
 cleanup void target: refresh, failure=none
 ```
 
-Trong ví dụ, target có MethodType `(String, int)int`. Cleanup có kiểu `(Throwable, int, String)int` nên nhận prefix String của target và bỏ qua đối số factor. Khi target ném lỗi, tham số result của cleanup là 0 vì return type là int.
+In the example, target has MethodType `(String, int)int`. Cleanup has type `(Throwable, int, String)int` so it receives target's String prefix and omits the factor argument. When target throws an error, cleanup's result argument is 0 because the return type is int.
 
-## 5. Target void
+## 5. Void target
 
-Nếu target trả về `void`, cleanup không có tham số result. Chữ ký là `(Throwable, A...)void`:
+If target returns `void`, cleanup has no result parameter. The signature is `(Throwable, A...)void`:
 
 ```java
 private static void runTask(String label) { }
 
 private static void writeAudit(Throwable failure, String label) {
-    // Ghi nhận trạng thái hoàn tất.
+    // Record completion status.
 }
 
 MethodHandle voidTarget = lookup.findStatic(
@@ -208,17 +208,17 @@ MethodHandle guardedVoid = MethodHandles.tryFinally(voidTarget, voidCleanup);
 guardedVoid.invokeExact("refresh");
 ```
 
-Cả hai handle đều phải trả về void. Cleanup chỉ nhận exception và các tham số đầu được chọn từ target.
+Both handles must return void. Cleanup receives only the exception and the selected leading parameters from target.
 
-## 6. Cleanup ném exception
+## 6. Cleanup throws an exception
 
-Nếu target ném `NumberFormatException` nhưng cleanup ném `IllegalStateException`, caller nhận `IllegalStateException`. Đây là hành vi tương tự exception phát sinh trong khối finally thông thường làm lu mờ exception đang được truyền ra.
+If target throws `NumberFormatException` but cleanup throws `IllegalStateException`, the caller receives `IllegalStateException`. This is the same behavior as an exception thrown inside a regular finally block masking the exception being propagated out.
 
-Vì vậy cleanup nên ngắn, có kiểm soát và tránh ném lỗi không cần thiết. Nếu cleanup thực hiện ghi log, đóng trạng thái phụ hoặc giải phóng tài nguyên, cần quyết định rõ cách xử lý lỗi cleanup để không che mất nguyên nhân chính.
+Therefore cleanup should be short, controlled, and avoid throwing unnecessary errors. If cleanup performs logging, closes auxiliary state, or releases resources, clearly decide how to handle cleanup errors so they do not mask the primary cause.
 
-## 7. Chuyển exception thành fallback
+## 7. Converting an exception to a fallback
 
-`tryFinally` không bắt và chuyển exception thành kết quả bình thường. Nếu muốn biến exception cụ thể thành fallback result, hãy dùng `catchException` để xử lý exception trước, rồi mới bọc handle đó bằng `tryFinally`.
+`tryFinally` does not catch and convert an exception into a normal result. If you want to turn a specific exception into a fallback result, use `catchException` to handle the exception first, and then wrap that handle with `tryFinally`.
 
 ```java
 MethodHandle fallback = lookup.findStatic(
@@ -233,35 +233,35 @@ MethodHandle guarded = MethodHandles.tryFinally(caught, cleanup);
 int value = (int) guarded.invokeExact("oops", 2);
 ```
 
-`catchException` bắt `NumberFormatException` và gọi fallback trả về -1. Từ góc nhìn của `tryFinally`, handle `caught` đã hoàn tất bình thường với kết quả -1, nên cleanup nhận `failure = null` và `result = -1`. Exception khác kiểu không được handler xử lý vẫn truyền ra ngoài và được cleanup quan sát.
+`catchException` catches `NumberFormatException` and invokes fallback returning -1. From the perspective of `tryFinally`, the `caught` handle completed normally with result -1, so cleanup receives `failure = null` and `result = -1`. Exceptions of other types not handled by the handler still propagate outward and are observed by cleanup.
 
-## 8. Thứ tự ghép combinator
+## 8. Combinator composition order
 
-- `tryFinally(target, cleanup)`: cleanup nhìn thấy exception do target ném.
-- `tryFinally(catchException(target, E.class, handler), cleanup)`: nếu target ném E và handler trả về bình thường, cleanup nhìn thấy kết quả handler và failure = null.
-- Nếu handler ném exception mới, cleanup nhìn thấy exception mới đó.
-- Nếu cleanup ném exception, lỗi cleanup có thể thay thế lỗi mà target hoặc handler đang truyền ra.
+- `tryFinally(target, cleanup)`: cleanup sees the exception thrown by target.
+- `tryFinally(catchException(target, E.class, handler), cleanup)`: if target throws E and handler returns normally, cleanup sees handler's result and failure = null.
+- If handler throws a new exception, cleanup sees that new exception.
+- If cleanup throws an exception, cleanup's error may replace the error being propagated by target or handler.
 
-Hãy thiết kế thứ tự ghép theo yêu cầu nghiệp vụ: cần ghi nhận exception gốc hay cần chuyển đổi nó trước. Viết rõ MethodType của từng handle và kiểm thử cả nhánh thành công lẫn nhánh lỗi.
+Design the composition order according to business requirements: whether to record the original exception or transform it first. Explicitly state the MethodType of each handle and test both the success path and the error path.
 
-## 9. Lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Mistake | Cause | How to fix |
 |---|---|---|
-| Cleanup không nhận Throwable đầu tiên | Sai cấu trúc tham số | Thêm tham số đầu kiểu Throwable |
-| Cleanup dùng Exception thay Throwable | Có thể không nhận được Error hoặc Throwable khác | Ưu tiên Throwable |
-| Quên tham số result | Target có return type khác void | Thêm tham số thứ hai đúng kiểu return |
-| Thêm result cho target void | Void không có giá trị kết quả | Chỉ nhận Throwable rồi đến các đối số |
-| Cleanup trả sai kiểu | Return type target và cleanup không trùng | Dùng cùng return type |
-| Cleanup nhận sai đối số target | Các đối số còn lại không phải prefix cùng kiểu | Giữ đúng thứ tự và kiểu; chỉ bỏ đối số cuối |
-| Mong cleanup nuốt exception | tryFinally không chuyển exception thành normal return | Dùng catchException trước nếu cần fallback |
-| Cleanup ném lỗi không chủ đích | Lỗi cleanup thay thế lỗi target | Xử lý lỗi cleanup có chủ đích |
-| Nghĩ cleanup luôn nhận kết quả thật | Target đã ném exception | Với primitive/reference, cleanup nhận giá trị mặc định làm placeholder |
+| Cleanup does not accept Throwable first | Wrong parameter structure | Add a first parameter of type Throwable |
+| Cleanup uses Exception instead of Throwable | Might fail to receive Error or other Throwable | Prefer Throwable |
+| Forgetting the result parameter | Target has non-void return type | Add a second parameter matching the return type |
+| Adding result for a void target | Void has no result value | Accept only Throwable followed by the arguments |
+| Cleanup returns the wrong type | Target and cleanup return types do not match | Use the same return type |
+| Cleanup accepts wrong target arguments | Remaining arguments are not a matching-type prefix | Keep exact order and types; only omit trailing arguments |
+| Expecting cleanup to swallow exceptions | tryFinally does not convert exceptions into normal returns | Use catchException first if a fallback is needed |
+| Cleanup throws unintentional errors | Cleanup error replaces target error | Handle cleanup errors intentionally |
+| Assuming cleanup always receives a real result | Target threw an exception | For primitive/reference types, cleanup receives the default value as a placeholder |
 
-## 10. Khi nào nên dùng tryFinally?
+## 10. When should tryFinally be used?
 
-Dùng `MethodHandles.tryFinally` khi cần ghép một thao tác dọn dẹp hoặc quan sát vào MethodHandle động, ví dụ ghi thời gian thực thi, ghi audit thành công/thất bại, khôi phục trạng thái phụ, hoặc xây dựng adapter cho framework cần biến đổi MethodHandle mà không sửa method gốc.
+Use `MethodHandles.tryFinally` when needing to attach a cleanup or observation operation to a dynamic MethodHandle, such as recording execution time, auditing success/failure, restoring auxiliary state, or building framework adapters that transform a MethodHandle without modifying the original method.
 
-Nếu chỉ gọi một method bình thường và quản lý tài nguyên, cú pháp `try-finally` hoặc `try-with-resources` thường dễ đọc hơn. `tryFinally` phát huy giá trị khi hành vi cần được biểu diễn, ghép và truyền tiếp như một MethodHandle.
+If simply invoking a normal method and managing resources, standard `try-finally` or `try-with-resources` syntax is usually easier to read. `tryFinally` shines when behavior needs to be represented, composed, and passed along as a MethodHandle.
 
-`MethodHandles.tryFinally` là combinator Java 9 dùng để bao một target handle bằng cleanup handle. Cleanup luôn được gọi và nhận exception cùng kết quả target (nếu có); exception gốc vẫn được truyền ra nếu cleanup kết thúc bình thường. Muốn chuyển exception thành fallback result, hãy dùng `catchException` trước `tryFinally`. Chữ ký cleanup phải khớp chính xác với return type, Throwable và prefix đối số của target.
+`MethodHandles.tryFinally` is a Java 9 combinator used to wrap a target handle with a cleanup handle. Cleanup is always called and receives the exception along with the target result (if any); the original exception is still propagated if cleanup finishes normally. To convert an exception into a fallback result, use `catchException` before `tryFinally`. The cleanup signature must exactly match the return type, Throwable, and an argument prefix of target.

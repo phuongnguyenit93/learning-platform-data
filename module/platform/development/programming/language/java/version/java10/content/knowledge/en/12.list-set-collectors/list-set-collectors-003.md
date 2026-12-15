@@ -1,13 +1,13 @@
-# Phần tử trùng trong Collectors.toUnmodifiableList()
+# Duplicate Elements in `Collectors.toUnmodifiableList()`
 
-## 1. Mục tiêu và quy tắc cốt lõi
+## 1. Goal and Core Rule
 
-`Collectors.toUnmodifiableList()` nằm trong `java.util.stream.Collectors`, được bổ sung từ **Java 10** và vẫn được hỗ trợ trên các JDK hiện đại. Đây là một **Collector** dùng ở thao tác kết thúc `Stream.collect(...)`, nhằm thu thập các phần tử stream thành một `List` **không sửa được** (*unmodifiable list*).
+`Collectors.toUnmodifiableList()` resides in `java.util.stream.Collectors`, was added in **Java 10**, and continues to be supported on modern JDKs. It is a **Collector** used with the terminal operation `Stream.collect(...)` to gather stream elements into an **unmodifiable `List`**.
 
-**Điểm quan trọng của bài:** `toUnmodifiableList()` **giữ nguyên những lần xuất hiện trùng nhau**, không tự khử trùng (*deduplicate*). Nếu stream có **encounter order** (thứ tự gặp phần tử), collector cũng thu các phần tử theo thứ tự đó.
+**Key point of this lesson:** `toUnmodifiableList()` **preserves duplicate occurrences** and does not automatically deduplicate. If the stream has an **encounter order**, the collector also gathers elements in that order.
 
 ~~~java
-// Đoạn minh họa bên trong phương thức; cần import java.util.List và java.util.stream.Collectors.
+// Illustrative snippet inside a method; requires importing java.util.List and java.util.stream.Collectors.
 var events = List.of("LOGIN", "LOGIN", "VIEW", "LOGIN");
 var result = events.stream()
         .collect(Collectors.toUnmodifiableList());
@@ -16,22 +16,22 @@ System.out.println(result);       // [LOGIN, LOGIN, VIEW, LOGIN]
 System.out.println(result.size()); // 4
 ~~~
 
-Giá trị `"LOGIN"` có mặt **3 lần** ở index `0`, `1` và `3`. `result.size()` trả `4`, **không phải** `2`. Hai tên sự kiện bằng nhau vẫn tương ứng hai lần xuất hiện riêng biệt trong danh sách.
+The value `"LOGIN"` appears **3 times** at indices `0`, `1`, and `3`. `result.size()` returns `4`, **not** `2`. Equal event names still correspond to separate occurrences in the list.
 
-Ba ý cần phân biệt:
+Three points to distinguish:
 
-1. **Unmodifiable:** người nhận không thể gọi `add`, `remove`, `set` hoặc thao tác mutator để thay đổi list kết quả.
-2. **Duplicate được giữ:** kết quả là một `List`; List cho phép những phần tử có `equals` bằng nhau ở nhiều vị trí.
-3. **Giữ encounter order nếu có:** một stream có thứ tự, như `List.stream()`, có trật tự gặp phần tử. Collector tạo list theo thứ tự này; nó không sắp xếp hoặc tự chọn giá trị đại diện.
+1. **Unmodifiable:** consumers cannot call `add`, `remove`, `set`, or any mutator operation to alter the resulting list.
+2. **Duplicates are preserved:** the result is a `List`; a List allows elements that are equal by `equals` at multiple positions.
+3. **Preserves encounter order if present:** an ordered stream, such as `List.stream()`, has an encounter order. The collector builds the list in that order; it does not sort or pick a representative element.
 
-**Không nhầm với** `Collectors.toUnmodifiableSet()`: Set giữ các phần tử duy nhất theo hợp đồng bình đẳng, vì vậy số lần xuất hiện trùng sẽ bị mất.
+**Do not confuse with** `Collectors.toUnmodifiableSet()`: a Set keeps unique elements according to equality contracts, so duplicate occurrence counts are lost.
 
-## 2. Vì sao List cho phép trùng nhưng Set không?
+## 2. Why Does List Allow Duplicates While Set Does Not?
 
-Trong Java Collections Framework, một **List** lưu dãy có thứ tự và có index; nhiều vị trí có thể chứa giá trị giống nhau. Một **Set** mô tả tập thành viên và không được chứa hai phần tử trùng theo hợp đồng `equals`.
+In the Java Collections Framework, a **List** stores an ordered, indexed sequence; multiple positions may contain equal values. A **Set** models membership and cannot contain two duplicate elements under the `equals` contract.
 
 ~~~java
-// Minh họa Java 17+ trong phương thức, có import java.util.* và Collectors.
+// Java 17+ illustration inside a method, with java.util.* and Collectors imported.
 var values = List.of("A", "B", "A", "A");
 
 var asList = values.stream()
@@ -46,28 +46,28 @@ System.out.println(asSet.size());     // 2
 System.out.println(asSet.contains("A")); // true
 ~~~
 
-Bảng đối chiếu:
+Comparison table:
 
-| Đặc điểm | `Collectors.toUnmodifiableList()` | `Collectors.toUnmodifiableSet()` |
+| Feature | `Collectors.toUnmodifiableList()` | `Collectors.toUnmodifiableSet()` |
 | --- | --- | --- |
-| Kiểu kết quả | `List<T>` | `Set<T>` |
-| Cho phép nhiều lần xuất hiện bằng nhau | **Có**, giữ mọi lần xuất hiện | **Không**, chỉ một đại diện cho nhóm trùng |
-| Thứ tự phần tử | Theo encounter order nếu stream có thứ tự | Không cam kết iteration order |
-| Cho phép thay đổi kết quả qua mutator | Không | Không |
-| Cho phép phần tử `null` | Không, ném `NullPointerException` | Không, ném `NullPointerException` |
-| Dùng index `get(i)` | Có | Không |
-| Mục đích điển hình | Lịch sử sự kiện, danh sách dòng, thứ tự xử lý, giữ tần suất | Tập mã duy nhất, danh sách quyền không trùng, membership |
+| Result type | `List<T>` | `Set<T>` |
+| Allows multiple equal occurrences | **Yes**, keeps every occurrence | **No**, only one representative per duplicate group |
+| Element order | Follows encounter order if the stream is ordered | No iteration order guarantee |
+| Allows modifying result via mutators | No | No |
+| Allows `null` elements | No, throws `NullPointerException` | No, throws `NullPointerException` |
+| Indexed access `get(i)` | Yes | No |
+| Typical use cases | Event history, line lists, processing order, preserving frequency | Unique code sets, duplicate-free permissions, membership |
 
-**Lưu ý về Set:** nếu đầu vào có hai object riêng biệt nhưng `equals` bằng nhau, `toUnmodifiableSet()` có thể giữ **một đại diện bất kỳ**; không được mặc định nó giữ object được gặp đầu tiên. Đây là hành vi riêng của set collector. `toUnmodifiableList()` không đặt ra thao tác chọn một đại diện: các vị trí được giữ.
+**Note on Set:** if the input has two distinct objects that are equal by `equals`, `toUnmodifiableSet()` may keep **an arbitrary representative**; do not assume it keeps the first-encountered object. That is specific to the set collector. `toUnmodifiableList()` performs no representative selection: all positions are retained.
 
-Bản thân hai collector đều có `Since: 10` trong [Javadoc `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html).
+Both collectors have `Since: 10` in the [`Collectors` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html).
 
-## 3. Đếm số lần xuất hiện mà không làm mất dữ liệu
+## 3. Counting Occurrences Without Losing Data
 
-Khi các bản ghi trùng có ý nghĩa nghiệp vụ, ví dụ các lần truy cập endpoint, giao dịch lặp lại hoặc nhiều đơn vị sản phẩm cùng mã, list là cấu trúc thích hợp.
+When duplicate records carry business meaning—such as endpoint hits, repeated transactions, or multiple units of the same product SKU—a list is the right structure.
 
 ~~~java
-// Minh họa trong phương thức.
+// Illustration inside a method.
 var logs = List.of("LOGIN", "LOGIN", "SEARCH", "LOGIN");
 var immutableLog = logs.stream()
         .collect(Collectors.toUnmodifiableList());
@@ -78,12 +78,12 @@ System.out.println(
 ); // 3
 ~~~
 
-`size()` đếm **tất cả phần tử**, còn `Collections.frequency(...)` đếm số lần một phần tử bằng giá trị tìm kiếm xuất hiện. `Collectors.toUnmodifiableList()` giữ nguyên cả hai thông tin ở thời điểm thu thập.
+`size()` counts **all elements**, while `Collections.frequency(...)` counts how many times an element equal to the target value appears. `Collectors.toUnmodifiableList()` preserves both pieces of information at collection time.
 
-### Kiểm tra từng vị trí
+### Inspecting Individual Positions
 
 ~~~java
-// Minh họa trong phương thức.
+// Illustration inside a method.
 var data = List.of("A", "B", "A", "A");
 var result = data.stream().collect(Collectors.toUnmodifiableList());
 
@@ -93,17 +93,17 @@ System.out.println(result.indexOf("A"));     // 0
 System.out.println(result.lastIndexOf("A")); // 3
 ~~~
 
-`indexOf` tìm index đầu tiên, `lastIndexOf` tìm index cuối cùng. Không có một bước “gộp phần tử trùng” trong collector, nên các index vẫn mang ý nghĩa theo encounter order.
+`indexOf` finds the first index, and `lastIndexOf` finds the last index. There is no “merge duplicates” step in the collector, so indices remain meaningful according to encounter order.
 
-### Duplicate theo giá trị và duplicate theo tham chiếu
+### Value Duplicates vs. Reference Duplicates
 
-Hai object khác nhau có thể được xem là bằng nhau theo `equals`. Với Java 17, một `record` đơn giản có `equals` theo các thành phần:
+Two distinct objects may be considered equal by `equals`. With Java 17, a simple `record` defines `equals` based on its components:
 
 ~~~java
-// Khai báo record minh họa ở cấp class hoặc file, không đặt ở đầu phương thức.
+// Illustrative record declaration at class or file level, not inside a method header.
 record Event(String action) {}
 
-// Trong thân phương thức:
+// Inside a method body:
 var a = new Event("LOGIN");
 var b = new Event("LOGIN");
 
@@ -115,31 +115,31 @@ System.out.println(a == b);      // false
 System.out.println(result.size()); // 2
 ~~~
 
-Dù `a.equals(b)` là `true`, list vẫn có **2 vị trí**. Bộ thu thập không tự tạo một bảng băm để loại object bằng nhau.
+Even though `a.equals(b)` is `true`, the list still has **2 positions**. The collector does not build a hash table to drop equal objects.
 
-Ngược lại, nếu stream phát ra **chính một object hai lần**, list cũng có hai vị trí tham chiếu tới cùng object. `toUnmodifiableList` không deep-copy object phần tử và không buộc object thành bất biến.
+Conversely, if a stream emits **the exact same object twice**, the list also has two positions referencing that same object. `toUnmodifiableList` does not deep-copy element objects and does not force objects to become immutable.
 
-## 4. Cơ chế stream: lọc, biến đổi, rồi thu thập
+## 4. Stream Mechanics: Filter, Transform, Then Collect
 
-Mô hình cơ bản:
+Basic pattern:
 
 ~~~java
-// Minh họa trong phương thức.
+// Illustration inside a method.
 List<String> result = source.stream()
         .filter(s -> !s.isBlank())
         .map(String::toUpperCase)
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-Trong đoạn này, `source` là collection các chuỗi đã có từ trước (chưa khai báo ở đây). Pipeline có hai nhóm thao tác:
+In this snippet, `source` is an existing collection of strings (not declared here). The pipeline has two kinds of operations:
 
-- **Trung gian:** `filter` giữ hoặc bỏ từng phần tử theo predicate; `map` biến đổi từng phần tử. Các bước này có thể làm một số giá trị trùng nhau (ví dụ `"a"` và `"A"` sau `toUpperCase`), nhưng không tự loại trùng chỉ vì giá trị sau biến đổi bằng nhau.
-- **Kết thúc:** `collect(Collectors.toUnmodifiableList())` tiêu thụ stream và đưa các phần tử còn lại vào một list không sửa được.
+- **Intermediate:** `filter` keeps or drops each element by predicate; `map` transforms each element. These steps can make some values equal (e.g., `"a"` and `"A"` after `toUpperCase`), yet they do not automatically deduplicate just because transformed values become equal.
+- **Terminal:** `collect(Collectors.toUnmodifiableList())` consumes the stream and places the remaining elements into an unmodifiable list.
 
-Ví dụ độc lập:
+Standalone example:
 
 ~~~java
-// Minh họa có import List, Collectors.
+// Illustration with List and Collectors imported.
 var input = List.of(" a ", "A", "b", " a ");
 var output = input.stream()
         .map(String::trim)
@@ -149,11 +149,11 @@ var output = input.stream()
 System.out.println(output); // [A, A, B, A]
 ~~~
 
-Các bước `trim` và `toUpperCase` khiến nhiều giá trị thành `"A"`, nhưng danh sách đầu ra vẫn có 3 lần `"A"` theo thứ tự gặp.
+`trim` and `toUpperCase` turn multiple values into `"A"`, yet the output list still has 3 `"A"` entries in encounter order.
 
-**Không suy ngược rằng `toUnmodifiableList` tự khử trùng khi gặp biến đổi có trùng.** Chỉ các thao tác thay đổi số lượng phần tử trong pipeline (ví dụ `filter`, `distinct`, `limit`, `flatMap` trong trường hợp tương ứng) mới làm tập phần tử được thu thập khác với những phần tử đã được đưa vào.
+**Do not infer backward that `toUnmodifiableList` deduplicates when transformations produce duplicates.** Only operations that change the number of elements in the pipeline (such as `filter`, `distinct`, `limit`, or `flatMap` in corresponding cases) cause the collected elements to differ from those fed in.
 
-### `distinct()` là phép loại trùng tường minh
+### `distinct()` Is the Explicit Deduplication Step
 
 ~~~java
 var input = List.of("A", "B", "A", "A");
@@ -169,15 +169,15 @@ System.out.println(keepAll); // [A, B, A, A]
 System.out.println(unique);  // [A, B]
 ~~~
 
-`distinct()` dựa trên `equals` để lọc các lần xuất hiện trùng. Với **ordered stream** như stream của List, `distinct` giữ phần tử xuất hiện đầu tiên trong mỗi nhóm. `toUnmodifiableList` chỉ thu thập những gì pipeline đưa tới; nó không phải tác nhân loại trùng.
+`distinct()` uses `equals` to filter out duplicate occurrences. For an **ordered stream** such as a List's stream, `distinct` retains the first element seen in each group. `toUnmodifiableList` simply collects whatever the pipeline passes to it; it is not the deduplicating agent.
 
-Nếu thứ tự ưu tiên cần được giữ, `distinct()` cộng với list collector phù hợp hơn so với chuyển sang Set vốn không hứa iteration order.
+If precedence order must be preserved, `distinct()` plus a list collector is more suitable than switching to a Set, which promises no iteration order.
 
-## 5. Encounter order: cần có ngay từ nguồn stream
+## 5. Encounter Order Must Come from the Stream Source
 
-Câu “`toUnmodifiableList` giữ thứ tự” phải hiểu chính xác là **giữ encounter order khi nguồn có encounter order**. Không phải stream nào cũng có thứ tự được bảo đảm.
+The statement “`toUnmodifiableList` preserves order” must be understood precisely as **preserving encounter order when the source has an encounter order**. Not every stream has a guaranteed order.
 
-### Stream từ List
+### Stream from a List
 
 ~~~java
 var source = List.of("C", "A", "C", "B");
@@ -187,20 +187,20 @@ var output = source.stream()
 System.out.println(output); // [C, A, C, B]
 ~~~
 
-List có thứ tự duyệt theo index nên pipeline mang thứ tự gặp phần tử rõ ràng. Các phần tử `C` trùng vẫn ở index `0` và `2`.
+A List has indexed iteration order, so the pipeline carries a clear encounter order. Duplicate `C` elements remain at indices `0` and `2`.
 
-### Stream từ HashSet
+### Stream from a HashSet
 
 ~~~java
-// Không nên dự đoán thứ tự cụ thể từ HashSet.
+// Do not predict a specific order from HashSet.
 var source = new java.util.HashSet<>(List.of("C", "A", "B"));
 var output = source.stream()
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-`HashSet` không bảo đảm iteration order. Danh sách thu được có thứ tự của stream ở lần chạy đó, nhưng **không có thứ tự nguồn ổn định để bảo toàn**. Thay đổi JVM hoặc implementation có thể khiến thứ tự khác. Đây không phải lỗi của collector.
+`HashSet` does not guarantee iteration order. The resulting list has the order produced by the stream on that run, but **there is no stable source order to preserve**. Changing the JVM or implementation can yield a different order. This is not a collector bug.
 
-### Stream được chủ động bỏ ràng buộc thứ tự
+### Stream with Order Constraint Explicitly Dropped
 
 ~~~java
 var source = List.of("C", "A", "B");
@@ -208,9 +208,9 @@ var unordered = source.stream().unordered()
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-`unordered()` cho phép stream không còn ràng buộc encounter order. Đừng viết test cố định `[C, A, B]` cho kết quả trên khi hợp đồng đã bỏ ràng buộc thứ tự.
+`unordered()` lets the stream drop its encounter order constraint. Do not write tests expecting `[C, A, B]` when the contract has waived ordering.
 
-### Sắp xếp trước khi thu thập
+### Sorting Before Collecting
 
 ~~~java
 var source = List.of("B", "A", "B", "C");
@@ -221,11 +221,11 @@ var sorted = source.stream()
 System.out.println(sorted); // [A, B, B, C]
 ~~~
 
-`sorted()` xác định order dựa trên thứ tự tự nhiên hoặc comparator. Nó **không xóa duplicate**: hai `B` vẫn còn. Kết quả có thứ tự ổn định bởi **bước sort**, không phải do collector tự sắp xếp.
+`sorted()` establishes order via natural ordering or a comparator. It **does not remove duplicates**: both `B`s remain. The result has a deterministic order because of the **sort step**, not because the collector sorts on its own.
 
-## 6. Parallel stream có giữ duplicate không?
+## 6. Do Parallel Streams Still Preserve Duplicates?
 
-Có. Khi dùng `parallel()` với một **ordered stream** và `Collectors.toUnmodifiableList()`, collector tạo list theo encounter order của stream theo hợp đồng, dù việc xử lý các phần tử có thể diễn ra trên nhiều luồng.
+Yes. When using `parallel()` with an **ordered stream** and `Collectors.toUnmodifiableList()`, the collector produces a list following the stream's encounter order by contract, even though element processing may happen across multiple threads.
 
 ~~~java
 var source = List.of("A", "B", "A", "C", "A");
@@ -240,11 +240,11 @@ System.out.println(serial);   // [A, B, A, C, A]
 System.out.println(parallel); // [A, B, A, C, A]
 ~~~
 
-**Không nhầm thứ tự xử lý với thứ tự kết quả.** Trong parallel pipeline, thứ tự các lời gọi xử lý trung gian có thể khác thứ tự encounter. Nhưng kết quả của collector giữ encounter order nếu ngữ cảnh stream có ràng buộc order.
+**Do not confuse processing order with result order.** In a parallel pipeline, the order of intermediate processing calls may differ from encounter order. Yet the collector's result preserves encounter order as long as the stream context retains an ordering constraint.
 
-Vì vậy, không dùng `System.out.println` hay thao tác side effect trong `map`/`peek` để đoán thứ tự list cuối; side effect trên parallel stream có thể xuất hiện theo thứ tự thực thi khác. Tránh làm thay đổi shared mutable state trong `map`/`filter` nếu không có thiết kế đồng bộ phù hợp.
+Therefore, do not use `System.out.println` or side effects inside `map`/`peek` to guess the final list's order; side effects in a parallel stream can appear in a different execution order. Avoid mutating shared mutable state inside `map`/`filter` without proper synchronization.
 
-### Khi `unordered()` làm mất ràng buộc
+### When `unordered()` Drops the Constraint
 
 ~~~java
 var values = List.of("A", "B", "A");
@@ -253,34 +253,34 @@ var unorderedResult = values.parallelStream()
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-Collector vẫn thu các phần tử được phát ra, bao gồm duplicate, nhưng không có cam kết giữ `A, B, A` theo trật tự gốc sau khi bạn chủ động loại bỏ yêu cầu order.
+The collector still collects emitted elements, including duplicates, but there is no guarantee to preserve `A, B, A` in original order once you explicitly removed the ordering requirement.
 
-### Có cần song song chỉ để thu list không?
+### Should You Use Parallel Just to Collect a List?
 
-Không. `parallel()` không mặc nhiên tăng hiệu năng: chi phí tách/cộng dồn và đặc tính nguồn, kích thước dữ liệu, phép biến đổi quyết định hiệu quả. Chỉ dùng khi workload và đo lường cho thấy có lợi, không phải để thay đổi quy tắc duplicate.
+No. `parallel()` does not automatically improve performance: splitting/combining overhead and source characteristics, data size, and transformations determine efficiency. Only use it when workload and measurements show a benefit—never to change duplicate rules.
 
-## 7. Kết quả không sửa được nhưng không phải deep copy
+## 7. Unmodifiable Result Does Not Mean Deep Copy
 
-`toUnmodifiableList` trả về list từ chối các thao tác sửa cấu trúc:
+`toUnmodifiableList` returns a list that rejects structural modifications:
 
 ~~~java
 var result = List.of("A", "A").stream()
         .collect(Collectors.toUnmodifiableList());
 
-// Nếu chạy, lệnh sau ném UnsupportedOperationException:
+// If executed, the following throws UnsupportedOperationException:
 // result.add("B");
 ~~~
 
-Điều này không ảnh hưởng tới các phần tử đã có, bao gồm các lần xuất hiện trùng, và **không tự làm object bên trong bất biến**.
+This does not affect existing elements, including duplicate occurrences, and **does not automatically make objects inside immutable**.
 
 ~~~java
-// Đoạn minh họa: class Box là object mutable.
+// Illustration: class Box is a mutable object.
 static final class Box {
     String label;
     Box(String label) { this.label = label; }
 }
 
-// Trong một phương thức cùng class:
+// Inside a method of the same class:
 var box = new Box("old");
 var result = java.util.stream.Stream.of(box, box)
         .collect(java.util.stream.Collectors.toUnmodifiableList());
@@ -293,11 +293,11 @@ System.out.println(result.get(1).label);    // new
 System.out.println(result.get(0) == result.get(1)); // true
 ~~~
 
-List có **2 vị trí tham chiếu cùng object**. Sửa object làm giá trị mà hai vị trí quan sát được thay đổi. Tuy nhiên, bạn vẫn không thể thêm/xóa/thay phần tử qua list kết quả.
+The List has **2 positions referencing the same object**. Mutating the object changes the value observed at both positions. However, you still cannot add, remove, or replace elements through the resulting list.
 
-Nếu ứng dụng cần dữ liệu hoàn toàn ổn định cho báo cáo hoặc cache, hãy ưu tiên phần tử immutable như `String`, `record` chỉ chứa thành phần immutable, hoặc sao chép dữ liệu object một cách phù hợp trước khi thu thập. `record` cũng không tự deep-copy các trường tham chiếu mutable.
+If an application needs completely stable data for reports or caches, prefer immutable elements like `String`, `record` types containing only immutable components, or copy object state appropriately before collecting. Note that `record` does not automatically deep-copy mutable reference fields either.
 
-### Thay đổi nguồn sau khi kết thúc collect
+### Mutating the Source After `collect` Finishes
 
 ~~~java
 var source = new java.util.ArrayList<>(List.of("A", "A"));
@@ -311,26 +311,26 @@ System.out.println(source); // [A, B]
 System.out.println(result); // [A, A]
 ~~~
 
-Kết quả là một danh sách các phần tử được thu thập tại lúc stream chạy. Những thay đổi **cấu trúc nguồn sau thao tác terminal** không làm kết quả tự động thêm/xóa theo. Điều này khác với một live view như `Collections.unmodifiableList(source)`, vốn có thể phản ánh các thay đổi nguồn.
+The result is a list of elements collected when the stream ran. **Structural changes to the source after the terminal operation** do not automatically add or remove elements in the result. This differs from a live view like `Collections.unmodifiableList(source)`, which can reflect source changes.
 
-**Cẩn trọng concurrency:** Không coi `collect(...)` là ảnh chụp giao dịch nguyên tử của một nguồn mutable bị các thread khác sửa đồng thời. Nếu cần trạng thái chụp nhất quán, phải bảo đảm đồng bộ thích hợp với bên ghi.
+**Concurrency caution:** Do not treat `collect(...)` as an atomic transactional snapshot of a mutable source being concurrently modified by other threads. If a consistent snapshot is needed, ensure proper synchronization with writers.
 
-## 8. Giá trị null bị từ chối — không nhầm với duplicate
+## 8. `null` Values Are Rejected — Do Not Confuse with Duplicates
 
-`Collectors.toUnmodifiableList()` **không chấp nhận null**. Nếu stream đưa một phần tử null đến collector, thao tác kết thúc ném `NullPointerException`:
+`Collectors.toUnmodifiableList()` **does not accept null**. If the stream feeds a null element to the collector, the terminal operation throws `NullPointerException`:
 
 ~~~java
-// Đoạn minh họa lỗi runtime.
+// Snippet illustrating a runtime error.
 java.util.stream.Stream.of("A", null, "A")
         .collect(Collectors.toUnmodifiableList()); // NullPointerException
 ~~~
 
-Duplicate `"A"` hoàn toàn hợp lệ; vấn đề là **phần tử `null`**, không phải số lần lặp lại.
+Duplicate `"A"` is completely valid; the problem is the **`null` element**, not the repetition count.
 
-Nếu dữ liệu đầu vào có thể null, hãy quyết định chính sách trước khi collect:
+If input data can contain null, decide your policy before collecting:
 
 ~~~java
-// Loại các phần tử null khi nghiệp vụ cho phép:
+// Drop null elements when business rules permit:
 var input = java.util.Arrays.asList("A", null, "A");
 
 var result = input.stream()
@@ -340,37 +340,37 @@ var result = input.stream()
 System.out.println(result); // [A, A]
 ~~~
 
-Giữ cả hai `"A"`, chỉ loại null. Không tự động bỏ null khi null mang ý nghĩa nghiệp vụ cần bảo toàn; khi đó hãy chọn cấu trúc/cơ chế có hợp đồng hỗ trợ null phù hợp.
+Both `"A"` values are kept; only null is dropped. Do not automatically discard null when null carries business meaning that must be preserved; in that case, pick a structure/mechanism whose contract supports null appropriately.
 
-### Khác biệt với `Stream.toList()` trên Java 17+
+### Difference from `Stream.toList()` on Java 17+
 
-Từ Java 16, `Stream.toList()` cũng trả list không sửa được và giữ encounter order nếu có. Nhưng **đó là API khác**:
+Since Java 16, `Stream.toList()` also returns an unmodifiable list and preserves encounter order if present. However, **it is a different API**:
 
-- `stream.collect(Collectors.toUnmodifiableList())`: có từ **Java 10**, collector từ chối null.
-- `stream.toList()`: có từ **Java 16**, cho phép phần tử null theo hợp đồng của thao tác và không có giới hạn cấm null như collector trên.
-- Cả hai đều giữ các lần xuất hiện trùng, và không được suy từ tên “unmodifiable” rằng chúng loại trùng.
-- `Collectors.toList()`: có từ Java 8, nhưng **không cam kết mutability của kết quả**; không dùng nó khi API phải bảo đảm list không sửa được.
+- `stream.collect(Collectors.toUnmodifiableList())`: available since **Java 10**, a collector that rejects null.
+- `stream.toList()`: available since **Java 16**, allows null elements per the operation's contract without the null-prohibition of the collector above.
+- Both keep duplicate occurrences, and you must not infer from the word “unmodifiable” that they remove duplicates.
+- `Collectors.toList()`: available since Java 8, yet **does not guarantee result mutability**; do not use it when an API must guarantee an unmodifiable list.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 var data = java.util.Arrays.asList("A", null, "A");
 
-// Hợp lệ với Stream.toList() trên Java 17:
+// Valid with Stream.toList() on Java 17:
 var allowNull = data.stream().toList();
 System.out.println(allowNull); // [A, null, A]
 
-// Cùng dữ liệu đưa cho Collectors.toUnmodifiableList()
-// sẽ gây NullPointerException.
+// Passing the same data to Collectors.toUnmodifiableList()
+// will cause a NullPointerException.
 ~~~
 
-Hãy quyết định dựa trên yêu cầu thực tế về null, phiên bản Java mục tiêu và API cần sử dụng; không đổi collector này sang API khác chỉ vì tên gần giống nhau.
+Decide based on actual null requirements, target Java version, and the API needed; do not swap this collector for another API solely because the names sound similar.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, có stdout chính xác
+## 9. Complete Java 17+ Program with Exact Stdout
 
-File chạy dưới đây minh họa giữ duplicate, giữ encounter order, pipeline biến đổi, độc lập nguồn, parallel stream, so sánh Set và cách từ chối null/đột biến. Tất cả kết quả được in đều có thứ tự được bảo đảm hoặc là phép kiểm tra membership.
+The runnable file below illustrates keeping duplicates, preserving encounter order, pipeline transformations, source independence, parallel streams, Set comparison, and rejection of null/mutation. Every printed result has either a guaranteed order or is a membership check.
 
-Lưu file đúng tên **`UnmodifiableListDuplicatesDemo.java`**:
+Save the file with the exact name **`UnmodifiableListDuplicatesDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -464,14 +464,14 @@ public class UnmodifiableListDuplicatesDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy bằng JDK 17 trở lên có hỗ trợ `--release 17`:
+Compile and run commands using JDK 17 or later supporting `--release 17`:
 
 ~~~bash
 javac --release 17 UnmodifiableListDuplicatesDemo.java
 java UnmodifiableListDuplicatesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 list=[login, login, view, login]
@@ -492,34 +492,34 @@ nullRejected=true
 streamToList=[A, null, A]
 ~~~
 
-### Kiểm tra từng kết quả
+### Checking Each Result
 
-1. `map(String::toLowerCase)` chuyển nội dung sang chữ thường nhưng không đổi số lượng phần tử: vẫn `[login, login, view, login]`, bốn vị trí và ba lần `login`.
-2. `Collections.frequency(result,"login")` bằng `3`; `indexOf` trả `0` và `lastIndexOf` trả `3`.
-3. `source.add("LOGOUT")` thực hiện **sau** khi đã collect, nên `result` không tự thêm phần tử; nó vẫn có bốn giá trị ban đầu.
-4. `toUnmodifiableSet` từ `result` chỉ có hai giá trị phân biệt là `login` và `view`. Chương trình in `size` và `contains` thay vì in set, tránh phụ thuộc iteration order không được cam kết.
-5. `distinct()` trên ordered stream của list loại các bản sao `login` còn lặp, giữ `[login, view]` theo lần xuất hiện đầu tiên.
-6. `source.parallelStream()` vẫn là ordered stream từ `ArrayList`, nên collector trả năm phần tử theo encounter order, bao gồm `logout` được thêm vào source trước lúc stream thứ hai chạy.
-7. Hai vị trí trong `boxes` tham chiếu **cùng đối tượng `Box`**; đổi nhãn thành `new` ảnh hưởng cả hai, nhưng không làm thay đổi số phần tử hay khả năng sửa list.
-8. Mutator `result.add` ném `UnsupportedOperationException`; collector gặp null ném `NullPointerException`.
-9. `Stream.toList()` của Java 17+ giữ một phần tử null trong ví dụ này, cho thấy nó **không có chính sách null giống `toUnmodifiableList`**.
+1. `map(String::toLowerCase)` converts content to lowercase without changing element count: still `[login, login, view, login]`, four positions, and three `login` occurrences.
+2. `Collections.frequency(result,"login")` equals `3`; `indexOf` returns `0` and `lastIndexOf` returns `3`.
+3. `source.add("LOGOUT")` happens **after** collecting, so `result` does not gain the element; it retains its original four values.
+4. `toUnmodifiableSet` from `result` has only two distinct values: `login` and `view`. The program prints `size` and `contains` rather than printing the set, avoiding reliance on an unguaranteed iteration order.
+5. `distinct()` on the list's ordered stream drops repeated `login` copies, keeping `[login, view]` in first-appearance order.
+6. `source.parallelStream()` is still an ordered stream from `ArrayList`, so the collector returns five elements in encounter order, including `logout` added to `source` before the second stream ran.
+7. Both positions in `boxes` reference **the same `Box` object**; changing the label to `new` affects both, without changing element count or list unmodifiability.
+8. Mutator `result.add` throws `UnsupportedOperationException`; the collector receiving null throws `NullPointerException`.
+9. Java 17+'s `Stream.toList()` retains a null element in this example, showing it **does not share `toUnmodifiableList`'s null policy**.
 
-Chương trình không sử dụng một thứ tự duyệt không được bảo đảm để tạo stdout. Các đoạn lỗi minh họa ở phần lý thuyết không được đặt trực tiếp vào file main, trừ những lời gọi đã được bọc bằng `try/catch`.
+The program uses no unguaranteed iteration order to produce stdout. The illustrative error snippets from the theory sections are not placed directly in `main`, except calls wrapped in `try/catch`.
 
-## 10. So sánh các cách thu thập danh sách
+## 10. Comparing List Collection Approaches
 
-| Cách viết | Có từ Java | Duplicate | Thứ tự | Mutability kết quả | Null |
+| Syntax | Available since Java | Duplicates | Order | Result mutability | Null |
 | --- | --- | --- | --- | --- | --- |
-| `collect(Collectors.toUnmodifiableList())` | **10** | Giữ | Giữ encounter order nếu có | Không sửa được | Từ chối |
-| `collect(Collectors.toList())` | 8 | Giữ | Giữ encounter order nếu có | **Không có cam kết** | Không dựa vào chính sách null nếu không rõ nguồn/collector |
-| `stream.toList()` | **16** | Giữ | Giữ encounter order nếu có | Không sửa được | Cho phép |
-| `collect(Collectors.toCollection(ArrayList::new))` | 8 | Giữ | Giữ encounter order nếu có | `ArrayList` có thể sửa | Có thể chứa null |
-| `collect(Collectors.toUnmodifiableSet())` | **10** | **Loại trùng** | Collector UNORDERED, không cam kết thứ tự duyệt | Không sửa được | Từ chối |
-| `stream.distinct().collect(Collectors.toUnmodifiableList())` | 10 | **Chủ động loại trùng** | Giữ lần xuất hiện đầu tiên nếu ordered stream | Không sửa được | Sau `distinct` vẫn từ chối null |
+| `collect(Collectors.toUnmodifiableList())` | **10** | Kept | Preserves encounter order if present | Unmodifiable | Rejected |
+| `collect(Collectors.toList())` | 8 | Kept | Preserves encounter order if present | **No guarantee** | Do not rely on a null policy without knowing source/collector |
+| `stream.toList()` | **16** | Kept | Preserves encounter order if present | Unmodifiable | Allowed |
+| `collect(Collectors.toCollection(ArrayList::new))` | 8 | Kept | Preserves encounter order if present | Mutable `ArrayList` | May contain null |
+| `collect(Collectors.toUnmodifiableSet())` | **10** | **Deduplicated** | UNORDERED collector, no iteration order guarantee | Unmodifiable | Rejected |
+| `stream.distinct().collect(Collectors.toUnmodifiableList())` | 10 | **Explicitly deduplicated** | Keeps first appearance if ordered stream | Unmodifiable | After `distinct`, still rejects null |
 
-**Không nhầm với `List.copyOf(source)`:** đó là factory static trên `List` nhận một `Collection` có sẵn (từ Java 10), tạo list không sửa được giữ các phần tử theo iteration order. `Collectors.toUnmodifiableList()` là **collector** cho pipeline stream. Cả hai đều giữ duplicate, đều không nhận null, nhưng áp dụng ở vị trí xử lý khác nhau.
+**Do not confuse with `List.copyOf(source)`:** that is a static factory on `List` taking an existing `Collection` (since Java 10), returning an unmodifiable list preserving elements in iteration order. `Collectors.toUnmodifiableList()` is a **collector** for a stream pipeline. Both keep duplicates and reject null, yet apply at different points in processing.
 
-Ví dụ tương đương về **giá trị** khi đầu vào là một list không chứa null:
+Equivalent example in terms of **value** when input is a null-free list:
 
 ~~~java
 var source = List.of("A", "A", "B");
@@ -531,30 +531,30 @@ var viaStream = source.stream()
 System.out.println(viaCollection.equals(viaStream)); // true
 ~~~
 
-Phép `equals` của list so sánh từng phần tử theo thứ tự. Đừng dựa vào `viaCollection == viaStream` hoặc implementation class cụ thể; tính bằng nhau về nội dung là điều cần kiểm chứng.
+List `equals` compares elements in order. Do not rely on `viaCollection == viaStream` or a specific implementation class; content equality is what should be verified.
 
-## 11. Lỗi thường gặp và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Nhận định/sai sót | Lý do | Cách làm đúng |
+| Misconception / Mistake | Reason | Correct Approach |
 | --- | --- | --- |
-| “`toUnmodifiableList` tự loại trùng vì không sửa được” | Unmodifiable chỉ giới hạn mutator của list, không giới hạn duplicate | Giữ list nếu cần số lần xuất hiện; chỉ loại trùng có chủ đích |
-| “Hai sự kiện `LOGIN` giống nhau được tính là một” | `List` giữ mọi vị trí; `size` và `frequency` phản ánh số lần xuất hiện | Xử lý theo yêu cầu nghiệp vụ về sự kiện/tần suất |
-| Dùng `toUnmodifiableSet` thay vì `toUnmodifiableList` để “chỉ đọc” | Set loại trùng và không cam kết order, làm mất thông tin | Dùng list collector khi thứ tự và duplicate có ý nghĩa |
-| Thấy `map` tạo giá trị bằng nhau nên nghĩ collector gộp | `map` có thể tạo duplicate mới nhưng không lọc | Thêm `distinct()` nếu thực sự cần |
-| Dùng `distinct` rồi ngạc nhiên vì thiếu lần xuất hiện | Chính `distinct` chủ động loại trùng | Bỏ `distinct` nếu dữ liệu phải giữ mọi occurrence |
-| Giả định order luôn cố định dù stream từ HashSet | Nguồn không có encounter order đáng tin cậy | Sắp xếp tường minh hoặc lấy stream từ collection có order |
-| Giả định song song làm hỏng kết quả của ordered list collector | `toUnmodifiableList` phải bảo toàn encounter order khi có | Phân biệt order kết quả với thời gian xử lý các phần tử |
-| Nghĩ `toUnmodifiableList` cho phép null giống mọi list khác | Collector này chủ động từ chối null | Lọc/chuyển null trước collect, hoặc chọn API theo yêu cầu |
-| Nghĩ `Collectors.toList()` luôn trả `ArrayList` mutable | Javadoc không bảo đảm implementation/mutability | Muốn chắc mutable, dùng `toCollection(ArrayList::new)` |
-| Nghĩ unmodifiable là immutable sâu | Element mutable vẫn có thể thay trạng thái | Immutable value object hoặc defensive copy phần tử |
-| Nghĩ kết quả là live view của collection ban đầu | List đã thu thập không tiếp tục phản ánh thay đổi cấu trúc nguồn | Thu thập lại nếu cần snapshot mới; live view là hợp đồng khác |
-| Dựa vào identity hay lớp triển khai cụ thể | API không cam kết một implementation cụ thể | Lập trình theo `List<T>` và nội dung dữ liệu |
+| “`toUnmodifiableList` removes duplicates because it is unmodifiable” | Unmodifiable only restricts list mutators, not duplicates | Use a list if occurrence counts matter; deduplicate intentionally |
+| “Two identical `LOGIN` events count as one” | `List` preserves every position; `size` and `frequency` reflect occurrence counts | Handle according to business rules for events/frequencies |
+| Using `toUnmodifiableSet` instead of `toUnmodifiableList` to be “read-only” | Set drops duplicates and does not guarantee order, losing information | Use a list collector when order and duplicates matter |
+| Seeing `map` produce equal values and thinking the collector merges them | `map` can create new duplicates without filtering them | Add `distinct()` if genuinely needed |
+| Using `distinct` and being surprised occurrences are missing | `distinct` itself intentionally removes duplicates | Omit `distinct` if data must retain every occurrence |
+| Assuming order is fixed even when streaming a HashSet | Source has no reliable encounter order | Sort explicitly or stream from an ordered collection |
+| Assuming parallelism breaks ordered list collector results | `toUnmodifiableList` must preserve encounter order when present | Distinguish result order from element processing timing |
+| Thinking `toUnmodifiableList` allows null like every other list | This collector actively rejects null | Filter/replace null before collecting, or pick an API matching requirements |
+| Thinking `Collectors.toList()` always returns a mutable `ArrayList` | Javadoc guarantees neither implementation nor mutability | To guarantee mutability, use `toCollection(ArrayList::new)` |
+| Thinking unmodifiable means deeply immutable | Mutable elements can still change state | Use immutable value objects or defensively copy elements |
+| Thinking the result is a live view of the original collection | The collected list does not track later structural source changes | Re-collect if a fresh snapshot is needed; live view is a different contract |
+| Relying on identity or concrete implementation class | API guarantees no concrete implementation | Program to `List<T>` and data content |
 
-### Khi nào kết quả không giữ trùng?
+### When Does the Result Not Keep Duplicates?
 
-Chỉ khi **các phần tử không được đưa tới collector** hoặc **pipeline chủ động loại trùng**. Ví dụ `filter` có thể bỏ một vài lần xuất hiện; `distinct` loại các phần tử bằng nhau; `limit` chỉ lấy một số phần tử đầu; `sorted` chỉ đổi thứ tự, không tự loại trùng. Bộ thu thập `toUnmodifiableList` không có lựa chọn “unique” bí mật.
+Only when **elements do not reach the collector** or **the pipeline explicitly removes duplicates**. For instance, `filter` can drop some occurrences; `distinct` removes equal elements; `limit` takes only the first few elements; `sorted` only changes order and does not deduplicate. The `toUnmodifiableList` collector has no secret “unique” option.
 
-Nếu nghiệp vụ cần **số lần xuất hiện nhưng muốn tránh lưu một list rất lớn**, có thể thay mô hình bằng map tần suất. Ví dụ:
+If business logic needs **occurrence counts while avoiding storing a huge list**, you can model it with a frequency map instead. Example:
 
 ~~~java
 var values = List.of("A", "B", "A");
@@ -567,62 +567,62 @@ var counts = values.stream()
 System.out.println(counts.get("A")); // 2
 ~~~
 
-Đây là phép tổng hợp theo khóa và đếm có chủ đích, không tương đương với list giữ nguyên thứ tự. Đừng thay đổi mô hình nếu thứ tự hoặc vị trí từng occurrence vẫn cần được giữ.
+This is an intentional key-grouping and counting aggregation, not equivalent to an order-preserving list. Do not change the model if order or individual occurrence positions still need to be kept.
 
-## 12. Checklist áp dụng cho dự án
+## 12. Project Application Checklist
 
-1. **Xác định yêu cầu dữ liệu:** mọi lần xuất hiện có ý nghĩa hay chỉ cần membership? Nếu cần tần suất và thứ tự, List là lựa chọn tự nhiên.
-2. **Kiểm tra nguồn stream:** có encounter order không? Với `List.stream()` hoặc `Stream.of(...)`, có; với collection không có order hoặc pipeline đã dùng `unordered()`, đừng giả định output order cố định.
-3. **Kiểm tra intermediate operations:** `map` có thể tạo thêm các giá trị bằng nhau; `filter`/`distinct`/`limit` có thể thay đổi số lượng phần tử. Bản thân collector chỉ thu thập kết quả đi tới nó.
-4. **Chọn collector theo yêu cầu:** `toUnmodifiableList` cho danh sách không sửa được và giữ duplicate; `toUnmodifiableSet` cho membership duy nhất, không cần thứ tự.
-5. **Xử lý null trước khi thu thập:** quyết định lọc, thay thế, báo lỗi hay chọn API cho phép null; `toUnmodifiableList` từ chối null.
-6. **Phân biệt mutable với unmodifiable:** nếu bước tiếp theo cần thêm/sửa danh sách, `toUnmodifiableList` không phù hợp; cân nhắc `toCollection(ArrayList::new)`.
-7. **Đánh giá dữ liệu phần tử:** list unmodifiable vẫn có thể chứa mutable object hoặc trỏ cùng một instance nhiều lần. Cần hợp đồng immutable sâu thì xử lý riêng.
-8. **Đánh giá concurrency:** nếu nguồn mutable có thể bị thay đổi đồng thời, cần thiết kế thread-safety và snapshot nhất quán, không trông chờ collector giải quyết.
-9. **Chạy kiểm thử đúng target:** trên Java 10–15 dùng `collect(Collectors.toUnmodifiableList())`; nếu target Java 16+ có thể cân nhắc thêm `Stream.toList()` với khác biệt null đã nêu.
-10. **Viết test đúng:** kiểm `List.equals`, `size`, `get`, `indexOf` hoặc `Collections.frequency`. Không chỉ kiểm `contains` nếu duplicate là yêu cầu quan trọng.
+1. **Identify data requirements:** does every occurrence matter or only membership? If frequency and order matter, List is the natural choice.
+2. **Check the stream source:** does it have an encounter order? With `List.stream()` or `Stream.of(...)`, yes; with unordered collections or pipelines using `unordered()`, do not assume a fixed output order.
+3. **Check intermediate operations:** `map` can create additional equal values; `filter`/`distinct`/`limit` can change element count. The collector itself merely collects what reaches it.
+4. **Choose the collector for the requirement:** `toUnmodifiableList` for an unmodifiable list retaining duplicates; `toUnmodifiableSet` for unique membership without ordering needs.
+5. **Handle null before collecting:** decide whether to filter, replace, error out, or pick an API allowing null; `toUnmodifiableList` rejects null.
+6. **Distinguish mutable from unmodifiable:** if subsequent steps must add/edit the list, `toUnmodifiableList` is unsuitable; consider `toCollection(ArrayList::new)`.
+7. **Evaluate element data:** an unmodifiable list can still hold mutable objects or point to the same instance multiple times. If a deeply immutable contract is needed, handle it separately.
+8. **Evaluate concurrency:** if a mutable source can be modified concurrently, design thread-safety and consistent snapshots rather than expecting the collector to handle it.
+9. **Test against the right target:** on Java 10–15 use `collect(Collectors.toUnmodifiableList())`; if targeting Java 16+ you may also consider `Stream.toList()` with the null differences noted.
+10. **Write proper tests:** assert `List.equals`, `size`, `get`, `indexOf`, or `Collections.frequency`. Do not check only `contains` if duplicates are an important requirement.
 
-### Tự đánh giá
+### Self-Check
 
-**Câu 1.** `Stream.of("A","A","B").collect(Collectors.toUnmodifiableList())` có `size()` bằng bao nhiêu?
+**Question 1.** What is `Stream.of("A","A","B").collect(Collectors.toUnmodifiableList())`'s `size()`?
 
-**Đáp án:** `3`, dữ liệu `[A, A, B]`; duplicate không bị xóa.
+**Answer:** `3`, with data `[A, A, B]`; duplicates are not removed.
 
-**Câu 2.** Cùng stream nhưng dùng `toUnmodifiableSet()` thì `size()` bằng bao nhiêu?
+**Question 2.** With the same stream using `toUnmodifiableSet()`, what is `size()`?
 
-**Đáp án:** `2`. Set giữ hai giá trị phân biệt; iteration order không được bảo đảm.
+**Answer:** `2`. The Set retains two distinct values; iteration order is not guaranteed.
 
-**Câu 3.** `Stream.of("a","A").map(String::toUpperCase).collect(Collectors.toUnmodifiableList())` trả gì?
+**Question 3.** What does `Stream.of("a","A").map(String::toUpperCase).collect(Collectors.toUnmodifiableList())` return?
 
-**Đáp án:** `[A, A]`; `map` tạo hai phần tử bằng nhau nhưng collector vẫn giữ cả hai.
+**Answer:** `[A, A]`; `map` produces two equal elements, and the collector keeps both.
 
-**Câu 4.** `Stream.of("A",null,"A").collect(Collectors.toUnmodifiableList())` trả list có null không?
+**Question 4.** Does `Stream.of("A",null,"A").collect(Collectors.toUnmodifiableList())` return a list containing null?
 
-**Đáp án:** Không. Thao tác kết thúc ném `NullPointerException` do collector từ chối null.
+**Answer:** No. The terminal operation throws `NullPointerException` because the collector rejects null.
 
-**Câu 5.** Có phải kết quả của `toUnmodifiableList` luôn theo thứ tự phần tử được tạo ra trong quá trình chạy parallel?
+**Question 5.** Is the result of `toUnmodifiableList` always in the order elements were produced during parallel execution?
 
-**Đáp án:** Không nên suy từ thứ tự thời điểm xử lý. Kết quả theo **encounter order nếu stream có order**, còn việc xử lý trung gian trong parallel có thể diễn ra đồng thời và không theo thứ tự ấy.
+**Answer:** Do not infer from processing-time order. The result follows **encounter order if the stream is ordered**, while intermediate processing in parallel may run concurrently out of that order.
 
-**Câu 6.** Muốn list không sửa được nhưng chỉ giữ một `"A"` trong `[A,B,A]`, cần viết gì?
+**Question 6.** If you want an unmodifiable list keeping only one `"A"` from `[A,B,A]`, what should you write?
 
-**Đáp án:** Dùng `source.stream().distinct().collect(Collectors.toUnmodifiableList())` với nguồn ordered; kết quả `[A,B]`. Chính `distinct` loại trùng.
+**Answer:** Use `source.stream().distinct().collect(Collectors.toUnmodifiableList())` with an ordered source; the result is `[A,B]`. `distinct` itself removes duplicates.
 
-**Câu 7.** Khi nguồn mutable được sửa sau khi `collect` hoàn thành, list kết quả tự cập nhật không?
+**Question 7.** When a mutable source is modified after `collect` finishes, does the resulting list update automatically?
 
-**Đáp án:** Không đối với thay đổi cấu trúc nguồn. Tuy nhiên object phần tử mutable được tham chiếu có thể tiếp tục thay đổi trạng thái.
+**Answer:** Not for structural changes to the source. However, referenced mutable element objects can continue changing state.
 
-**Câu 8.** `var result = source.stream().collect(Collectors.toUnmodifiableList());` có thể được gọi là immutable sâu không?
+**Question 8.** Can `var result = source.stream().collect(Collectors.toUnmodifiableList());` be called deeply immutable?
 
-**Đáp án:** Không. `var` chỉ là suy luận kiểu biến cục bộ, collector tạo unmodifiable List, nhưng không tự deep-copy các object phần tử.
+**Answer:** No. `var` is only local-variable type inference; the collector produces an unmodifiable List, but does not automatically deep-copy element objects.
 
-## 13. Tài liệu chuẩn vẫn áp dụng hiện nay
+## 13. Standard Documentation Still Applicable Today
 
-- [Oracle Java SE 25 — Collectors API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toUnmodifiableList()` thu các phần tử theo encounter order, trả List unmodifiable, từ chối null, có `Since: 10`; `toUnmodifiableSet()` loại duplicate và là UNORDERED collector.
-- [Oracle Java SE 26 — Collectors API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): xác nhận những hợp đồng collector trên tiếp tục áp dụng ở JDK mới.
-- [Oracle JDK 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): cách dùng collectors `toUnmodifiableList`/`toUnmodifiableSet`, giới hạn phần tử mutable và iteration order của Set.
-- [Oracle Java SE 25 — List API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): List là ordered collection và cho phép duplicate; các kết quả unmodifiable không tự biến object phần tử thành immutable.
-- [Oracle Java SE 25 — Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `Stream.toList()` có từ Java 16, tạo list không sửa được theo encounter order nếu có; tham khảo sự khác nhau với collector.
-- [Oracle Java SE 25 — Collections.frequency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#frequency(java.util.Collection,java.lang.Object)): đếm số lần một phần tử xuất hiện trong collection, hữu ích khi kiểm thử duplicate.
+- [Oracle Java SE 25 — Collectors API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toUnmodifiableList()` collects elements in encounter order, returns an unmodifiable List, rejects null, has `Since: 10`; `toUnmodifiableSet()` drops duplicates and is an UNORDERED collector.
+- [Oracle Java SE 26 — Collectors API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): confirms these collector contracts continue to apply in newer JDKs.
+- [Oracle JDK 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): how to use `toUnmodifiableList`/`toUnmodifiableSet` collectors, mutable element limitations, and Set iteration order.
+- [Oracle Java SE 25 — List API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): List is an ordered collection allowing duplicates; unmodifiable results do not automatically make element objects immutable.
+- [Oracle Java SE 25 — Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `Stream.toList()` since Java 16 creates an unmodifiable list in encounter order if present; see differences with the collector.
+- [Oracle Java SE 25 — Collections.frequency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#frequency(java.util.Collection,java.lang.Object)): counts how many times an element appears in a collection, useful when testing duplicates.
 
-**Điều cần nhớ:** `Collectors.toUnmodifiableList()` **giữ tất cả các lần xuất hiện trùng**, bảo toàn encounter order của stream nếu có và trả list không sửa được. Muốn loại trùng, bạn phải làm **có chủ đích** bằng `distinct()` hoặc chuyển sang Set (đồng thời chấp nhận thay đổi hợp đồng thứ tự và số lượng). Không nhầm tính unmodifiable với tính duy nhất của phần tử.
+**Key takeaway:** `Collectors.toUnmodifiableList()` **keeps all duplicate occurrences**, preserves the stream's encounter order if present, and returns an unmodifiable list. To remove duplicates, you must do so **intentionally** with `distinct()` or switch to a Set (while accepting changes to ordering and count contracts). Do not confuse unmodifiability with element uniqueness.

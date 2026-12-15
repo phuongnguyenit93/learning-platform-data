@@ -1,49 +1,49 @@
-# Kiểm tra null, miền giá trị và quan hệ giữa các component
+# Validating Nulls, Value Ranges, and Inter-Component Relationships
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn còn áp dụng trong Java hiện đại, đặc biệt là `record`. Bài này hướng dẫn thiết lập bất biến dữ liệu ngay tại constructor để mọi đối tượng record được tạo thành công đều thỏa các điều kiện của miền nghiệp vụ.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still applicable in modern Java, especially `record`. This lesson guides you through establishing data invariants right in the constructor so that every successfully created record instance satisfies domain constraints.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao record không tự động bảo đảm component khác null hoặc nằm trong miền giá trị hợp lệ.
-- Kiểm tra giá trị null bằng `Objects.requireNonNull` và chọn ngoại lệ phù hợp.
-- Xác thực miền giá trị như số dương, giới hạn min/max, chuỗi không rỗng và tập giá trị cho phép.
-- Kiểm tra quan hệ giữa nhiều component, chẳng hạn ngày bắt đầu không sau ngày kết thúc.
-- Tổ chức thứ tự kiểm tra để tránh lỗi phụ và thông báo khó hiểu.
-- Viết compact constructor hoặc canonical constructor đầy đủ để bảo vệ bất biến của record.
-- Thiết kế test cho giá trị hợp lệ, biên hợp lệ và dữ liệu không hợp lệ.
+- Explain why records do not automatically guarantee that components are non-null or within valid value ranges.
+- Check for null values using `Objects.requireNonNull` and choose appropriate exception types.
+- Validate value ranges such as positive numbers, min/max bounds, non-empty strings, and allowed sets of values.
+- Check relationships between multiple components, such as a start date not being after an end date.
+- Organize validation order to avoid secondary errors and confusing error messages.
+- Write compact constructors or full canonical constructors to protect record invariants.
+- Design tests for valid values, valid boundaries, and invalid inputs.
 
-## 1. Record không tự xác thực dữ liệu
+## 1. Records Do Not Validate Data Automatically
 
-Record tạo ra một kiểu dữ liệu gắn với các component được khai báo trong header:
+A record defines a data type tied to the components declared in its header:
 
 ```java
 public record Customer(String name, int age) {}
 ```
 
-Java cung cấp field component, accessor, `equals()`, `hashCode()`, `toString()` và canonical constructor. Tuy nhiên, các thành phần được sinh tự động **không tự áp đặt quy tắc nghiệp vụ** lên dữ liệu đầu vào.
+Java provides component fields, accessors, `equals()`, `hashCode()`, `toString()`, and a canonical constructor. However, the automatically generated members **do not enforce domain rules** on input data by themselves.
 
-Vì vậy, đoạn mã sau vẫn có thể tạo đối tượng:
+Thus, the following code can still construct objects:
 
 ```java
 Customer a = new Customer(null, -10);
 Customer b = new Customer("", 250);
 ```
 
-Nếu ứng dụng yêu cầu tên phải có nội dung và tuổi phải nằm trong một khoảng cụ thể, những đối tượng trên có trạng thái không hợp lệ theo nghiệp vụ dù Java vẫn cho phép khởi tạo.
+If the application requires a name to have content and an age to fall within a specific range, those instances are in a domain-invalid state even though Java permits constructing them.
 
-Cách giải quyết là kiểm tra dữ liệu trong **canonical constructor**. Mọi lời gọi constructor chuẩn đều đi qua các kiểm tra này, bất kể đối tượng được tạo trực tiếp hay thông qua một constructor nạp chồng ủy quyền đến canonical constructor.
+The solution is to validate data inside the **canonical constructor**. Every call to the canonical constructor goes through these checks, whether the object is created directly or through an overloaded constructor delegating to the canonical constructor.
 
-## 2. Chọn loại ngoại lệ phù hợp
+## 2. Choosing the Right Exception Type
 
-Hai nhóm lỗi đầu vào thường gặp:
+Two common input error categories:
 
-- **Giá trị bắt buộc bị null:** thường dùng `NullPointerException`, có thể phát sinh thuận tiện từ `Objects.requireNonNull`.
-- **Giá trị có mặt nhưng vi phạm quy tắc nghiệp vụ:** thường dùng `IllegalArgumentException`.
+- **A required value is null:** typically uses `NullPointerException`, conveniently thrown by `Objects.requireNonNull`.
+- **A value is present but violates a domain rule:** typically uses `IllegalArgumentException`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -63,7 +63,7 @@ public record Customer(String name, int age) {
 }
 ```
 
-Kết quả:
+Result:
 
 ```java
 Customer customer = new Customer("  Minh  ", 30);
@@ -76,13 +76,13 @@ System.out.println(customer.age());  // 30
 // new Customer("Minh", -1); // IllegalArgumentException
 ```
 
-`Objects.requireNonNull(value, "name")` trả lại chính giá trị nếu không null; nếu null, nó ném `NullPointerException` với thông điệp được cung cấp. Vì thế, ta có thể kết hợp kiểm tra null và chuẩn hóa trong một biểu thức.
+`Objects.requireNonNull(value, "name")` returns the value itself if non-null; if null, it throws `NullPointerException` with the supplied message. This lets us combine null checking and normalization in one expression.
 
-Thông điệp ngoại lệ nên nêu rõ component hoặc điều kiện bị vi phạm. Điều này giúp người gọi nhanh chóng xác định đầu vào nào cần sửa.
+Exception messages should clearly state which component or condition was violated. This helps callers quickly identify which input needs fixing.
 
-## 3. Kiểm tra miền giá trị (range validation)
+## 3. Range Validation
 
-Một component có thể không null nhưng vẫn nằm ngoài miền giá trị được chấp nhận. Ví dụ, số lượng hàng phải lớn hơn 0, tỷ lệ phần trăm nằm trong một khoảng, hoặc cổng mạng phải thuộc miền cho phép.
+A component may be non-null yet still fall outside the accepted range. For example, item quantities must be greater than 0, percentages lie within an interval, or network ports belong to an allowed range.
 
 ```java
 public record Quantity(int value) {
@@ -96,7 +96,7 @@ public record Quantity(int value) {
 }
 ```
 
-Giá trị hợp lệ:
+Valid values:
 
 ```java
 Quantity one = new Quantity(1);
@@ -106,18 +106,18 @@ Quantity many = new Quantity(25);
 // new Quantity(-1); // IllegalArgumentException
 ```
 
-### Miền đóng và miền mở
+### Closed and open ranges
 
-Khi xác thực giới hạn, hãy xác định rõ có chấp nhận giá trị tại biên hay không.
+When validating bounds, clearly determine whether boundary values are accepted.
 
-| Quy tắc | Điều kiện | Giá trị biên |
+| Rule | Condition | Boundary values |
 | --- | --- | --- |
-| Từ 1 đến 100, bao gồm cả hai đầu | `value >= 1 && value <= 100` | 1 và 100 hợp lệ |
-| Lớn hơn 0 | `value > 0` | 0 không hợp lệ |
-| Từ 0 đến dưới 1 | `value >= 0 && value < 1` | 0 hợp lệ, 1 không hợp lệ |
-| Không âm | `value >= 0` | 0 hợp lệ |
+| From 1 to 100, inclusive | `value >= 1 && value <= 100` | 1 and 100 are valid |
+| Greater than 0 | `value > 0` | 0 is invalid |
+| From 0 up to but not including 1 | `value >= 0 && value < 1` | 0 is valid, 1 is invalid |
+| Non-negative | `value >= 0` | 0 is valid |
 
-Ví dụ tỷ lệ phần trăm:
+Percentage example:
 
 ```java
 public record DiscountRate(int percent) {
@@ -131,13 +131,13 @@ public record DiscountRate(int percent) {
 }
 ```
 
-Ở đây 0 và 100 đều hợp lệ. Không nên viết điều kiện `percent <= 0 || percent >= 100` nếu nghiệp vụ cho phép hai giá trị biên đó.
+Here both 0 and 100 are valid. Do not write `percent <= 0 || percent >= 100` if the domain allows those two boundary values.
 
-### Kiểm tra số thực và giá trị đặc biệt
+### Validating floating-point numbers and special values
 
-Với `double` hoặc `float`, cần cân nhắc cả `NaN` và vô cực. Các phép so sánh thông thường không xử lý `NaN` giống số hữu hạn; ví dụ `NaN < 0` và `NaN > 0` đều là false.
+With `double` or `float`, you must also account for `NaN` and infinity. Ordinary comparisons do not treat `NaN` like finite numbers; for example, both `NaN < 0` and `NaN > 0` evaluate to false.
 
-Nếu component phải là số hữu hạn và không âm:
+If a component must be finite and non-negative:
 
 ```java
 public record Measurement(double value) {
@@ -151,18 +151,18 @@ public record Measurement(double value) {
 }
 ```
 
-`Double.isFinite` loại cả `NaN` lẫn dương/âm vô cực. Sau đó phép so sánh đảm bảo giá trị không âm. Nếu nghiệp vụ phân biệt `-0.0` và `+0.0`, cần xác định chính sách riêng; phép so sánh `value < 0.0` xem cả hai là không âm.
+`Double.isFinite` rejects both `NaN` and positive/negative infinity. Then the comparison ensures the value is non-negative. If the domain distinguishes `-0.0` from `+0.0`, define a separate policy; `value < 0.0` treats both as non-negative.
 
-## 4. Kiểm tra chuỗi: null, rỗng và định dạng
+## 4. Validating Strings: Null, Empty, and Format
 
-Chuỗi cần được kiểm tra theo hợp đồng cụ thể. Các trường hợp thường không tương đương:
+Strings must be validated according to the specific contract. These cases are usually not equivalent:
 
-- `null`: không có đối tượng chuỗi.
-- `""`: chuỗi có độ dài bằng 0.
-- Chuỗi chỉ có khoảng trắng: không rỗng nhưng có thể không mang nội dung hữu ích.
-- Chuỗi có nội dung nhưng sai định dạng hoặc vượt giới hạn.
+- `null`: no string object.
+- `""`: zero-length string.
+- Whitespace-only string: not empty, yet may carry no useful content.
+- String with content but wrong format or exceeding length limits.
 
-Ví dụ mã định danh:
+Identifier example:
 
 ```java
 import java.util.Objects;
@@ -186,7 +186,7 @@ public record ProductCode(String value) {
 }
 ```
 
-Một số ví dụ:
+Examples:
 
 ```java
 ProductCode code = new ProductCode(" ab-1234 ");
@@ -198,20 +198,20 @@ System.out.println(code.value()); // AB-1234
 // new ProductCode("AB-12X4");  // IllegalArgumentException
 ```
 
-Ở đây constructor chuẩn hóa khoảng trắng và chữ hoa trước khi kiểm tra định dạng. Quyết định chuẩn hóa hay từ chối đầu vào phụ thuộc hợp đồng API. Nếu chữ hoa/thường có ý nghĩa phân biệt, không được tự ý chuyển đổi.
+Here the constructor normalizes whitespace and uppercase before checking the format. Whether to normalize or reject input depends on the API contract. If case is significant, do not convert it automatically.
 
-`Pattern` được khai báo là static field vì đây là dữ liệu dùng chung để kiểm tra, không phải trạng thái riêng của từng đối tượng record.
+`Pattern` is declared as a static field because it is shared validation data, not per-instance state of each record.
 
-## 5. Kiểm tra null an toàn trước khi sử dụng component
+## 5. Safe Null Checks Before Using a Component
 
-Khi một component có thể null, hãy xác thực trước khi gọi phương thức trên nó.
+When a component may be null, validate it before calling methods on it.
 
-Sai thứ tự:
+Wrong order:
 
 ```java
 public record Customer(String name) {
     public Customer {
-        name = name.strip(); // Có thể ném NPE mà không có thông điệp rõ ràng.
+        name = name.strip(); // May throw NPE without a clear message.
         if (name == null) {
             throw new IllegalArgumentException("name is required");
         }
@@ -219,9 +219,9 @@ public record Customer(String name) {
 }
 ```
 
-Điều kiện `name == null` không bao giờ được kiểm tra nếu dòng `strip()` đã ném ngoại lệ trước đó.
+The condition `name == null` will never be reached if `strip()` has already thrown an exception earlier.
 
-Cách viết rõ ràng:
+Clear approach:
 
 ```java
 import java.util.Objects;
@@ -237,7 +237,7 @@ public record Customer(String name) {
 }
 ```
 
-Hoặc tách từng bước để thông điệp lỗi thể hiện đúng chính sách:
+Or separate the steps so error messages reflect the policy:
 
 ```java
 import java.util.Objects;
@@ -256,13 +256,13 @@ public record Customer(String name) {
 }
 ```
 
-Cả hai cách đều kiểm tra null trước khi gọi phương thức trên chuỗi. Chọn cách nào tùy theo độ phức tạp của quy tắc xác thực và mức độ dễ đọc.
+Both approaches check for null before calling methods on the string. Which to choose depends on the complexity of the validation rules and readability.
 
-## 6. Kiểm tra quan hệ giữa các component
+## 6. Validating Inter-Component Relationships
 
-Không phải quy tắc hợp lệ nào cũng có thể kiểm tra riêng từng component. Nhiều bất biến phụ thuộc vào **quan hệ giữa hai hoặc nhiều component**.
+Not every validity rule can be checked on each component in isolation. Many invariants depend on **relationships between two or more components**.
 
-Ví dụ, một khoảng ngày có ngày bắt đầu không được sau ngày kết thúc:
+For example, a date range whose start date must not be after its end date:
 
 ```java
 import java.time.LocalDate;
@@ -282,7 +282,7 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 DateRange valid = new DateRange(
@@ -290,7 +290,7 @@ DateRange valid = new DateRange(
         LocalDate.of(2026, 1, 31)
 );
 
-// Khoảng một ngày vẫn hợp lệ nếu nghiệp vụ cho phép start == end.
+// A single-day range is still valid if the domain permits start == end.
 DateRange oneDay = new DateRange(
         LocalDate.of(2026, 1, 1),
         LocalDate.of(2026, 1, 1)
@@ -302,14 +302,14 @@ DateRange oneDay = new DateRange(
 // ); // IllegalArgumentException
 ```
 
-Ta kiểm tra null của cả hai component trước, rồi mới gọi `start.isAfter(end)`. Nhờ đó, phép so sánh không bị lỗi null ngoài dự kiến.
+We check both components for null first, and only then call `start.isAfter(end)`. As a result, the comparison cannot fail unexpectedly on null.
 
-Nếu nghiệp vụ yêu cầu ngày bắt đầu phải **trước hẳn** ngày kết thúc, hãy dùng điều kiện từ chối phù hợp:
+If the domain requires the start date to be **strictly before** the end date, use the appropriate rejection condition:
 
-- `start.isAfter(end)`: từ chối trường hợp `start > end`, do đó vẫn cho phép `start == end`.
-- `!start.isBefore(end)`: từ chối trường hợp `start >= end`, do đó chỉ chấp nhận `start < end`.
+- `start.isAfter(end)`: rejects `start > end`, thus still allowing `start == end`.
+- `!start.isBefore(end)`: rejects `start >= end`, thus accepting only `start < end`.
 
-Một cách viết rõ ràng:
+Clear way to write it:
 
 ```java
 if (!start.isBefore(end)) {
@@ -319,11 +319,11 @@ if (!start.isBefore(end)) {
 }
 ```
 
-Điểm quan trọng là diễn đạt đúng điều kiện biên của nghiệp vụ, đặc biệt khi component có cùng giá trị.
+The key is to express the domain's boundary condition accurately, especially when components have equal values.
 
-## 7. Ví dụ quan hệ nhiều component: giá trị và đơn vị tiền
+## 7. Multi-Component Relationship Example: Monetary Amount and Currency
 
-Giả sử một khoản tiền gồm số tiền và mã tiền tệ. Ta có thể yêu cầu số tiền không âm và mã tiền tệ phải thuộc tập định dạng được hỗ trợ.
+Suppose a monetary amount consists of a numeric amount and a currency code. We may require a non-negative amount and a currency code belonging to a supported set.
 
 ```java
 import java.math.BigDecimal;
@@ -364,27 +364,27 @@ public record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Ví dụ này minh họa ba tầng kiểm tra:
+This example illustrates three layers of validation:
 
-1. **Null:** `amount` và `currency` đều bắt buộc.
-2. **Miền giá trị:** `amount` không âm; `currency` phải nằm trong tập hỗ trợ.
-3. **Quan hệ theo chính sách:** khi `currency` là VND, số tiền không được có phần lẻ khác 0.
+1. **Null:** both `amount` and `currency` are required.
+2. **Value range:** `amount` is non-negative; `currency` must be in the supported set.
+3. **Policy-based relationship:** when `currency` is VND, the amount must not have a non-zero fractional part.
 
-Chính sách số lẻ là quy tắc minh họa cho hệ thống cụ thể, không phải khẳng định rằng mọi hệ thống tiền tệ đều phải xử lý giống nhau. Trong ứng dụng thực tế, quy tắc scale, làm tròn và độ chính xác cần theo hợp đồng nghiệp vụ và đơn vị tiền được hỗ trợ.
+The fractional-part policy is an illustrative rule for a specific system, not an assertion that every currency system must behave the same way. In real applications, scale, rounding, and precision rules must follow the business contract and supported currencies.
 
-Cũng nên phân biệt `BigDecimal` với `double` khi biểu diễn tiền. `BigDecimal` cho phép kiểm soát độ chính xác thập phân; tuy nhiên, ứng dụng vẫn cần định nghĩa rõ cách tạo, so sánh và làm tròn giá trị.
+Also distinguish `BigDecimal` from `double` when representing money. `BigDecimal` gives control over decimal precision; however, the application still needs to clearly define how values are created, compared, and rounded.
 
-## 8. Tổ chức thứ tự kiểm tra
+## 8. Organizing Validation Order
 
-Một thứ tự kiểm tra tốt giúp tránh lỗi phụ và làm cho thông báo lỗi có ý nghĩa:
+A sound validation order helps avoid secondary errors and keeps error messages meaningful:
 
-1. **Kiểm tra null** cho các component tham chiếu bắt buộc.
-2. **Chuẩn hóa** dữ liệu nếu hợp đồng cho phép, chẳng hạn trim khoảng trắng hoặc chuẩn hóa mã.
-3. **Kiểm tra miền giá trị** của từng component độc lập.
-4. **Kiểm tra quan hệ** giữa nhiều component sau khi tất cả giá trị liên quan đã hợp lệ.
-5. **Gán lại tham số** trong compact constructor để compiler lưu giá trị cuối cùng vào field.
+1. **Null checks** for required reference components.
+2. **Normalization** if permitted by the contract, such as trimming whitespace or normalizing codes.
+3. **Range checks** on each independent component.
+4. **Relationship checks** across multiple components after all involved values are valid.
+5. **Reassigning parameters** in a compact constructor so the compiler stores the final values into fields.
 
-Ví dụ tổng hợp:
+Combined example:
 
 ```java
 import java.time.LocalDate;
@@ -423,13 +423,13 @@ public record Subscription(
 }
 ```
 
-Sau khi thân compact constructor kết thúc bình thường, compiler gán bốn tham số cuối cùng vào các component field theo thứ tự trong header. Nếu một kiểm tra thất bại, constructor ném ngoại lệ và không tạo đối tượng hợp lệ.
+After the compact constructor body completes normally, the compiler assigns the four final parameters to the component fields in header order. If any check fails, the constructor throws an exception and does not produce a valid instance.
 
-Thứ tự trên là một mẫu tổ chức hữu ích, không phải yêu cầu mọi constructor phải có đúng số bước này. Với dữ liệu phức tạp, hãy chia logic thành các hàm kiểm tra private static để thân constructor dễ đọc hơn.
+This ordering is a helpful organizational pattern, not a requirement that every constructor have this exact number of steps. For complex data, split logic into private static helper methods so the constructor body stays easy to read.
 
-## 9. Dùng hàm kiểm tra riêng khi quy tắc phức tạp
+## 9. Using Helper Methods When Rules Are Complex
 
-Không nên để compact constructor trở thành một khối mã quá dài. Có thể tách logic kiểm tra thành các phương thức trợ giúp:
+Do not let a compact constructor turn into an overly long block of code. You can extract validation logic into helper methods:
 
 ```java
 public record Coordinate(double latitude, double longitude) {
@@ -458,15 +458,15 @@ public record Coordinate(double latitude, double longitude) {
 }
 ```
 
-Trong ví dụ này, hai component là kiểu primitive nên không có null. Phương thức `validate` kiểm tra từng miền giá trị độc lập. Nếu hệ thống còn quy tắc quan hệ giữa latitude và longitude, có thể bổ sung tại đây.
+In this example, both components are primitive types so there is no null. The `validate` method checks each value range independently. If the system also has a relational rule between latitude and longitude, it can be added here.
 
-Phương thức trợ giúp dùng `static` vì nó chỉ cần các tham số đầu vào, không cần truy cập trạng thái instance. Trong compact constructor, không cần và cũng không nên dựa vào component field như thể compiler đã gán chúng.
+The helper method is `static` because it only needs the input parameters and does not need to access instance state. Inside a compact constructor, you do not need to—and should not—rely on component fields as if the compiler had already assigned them.
 
-## 10. Canonical constructor đầy đủ cũng áp dụng cùng quy tắc
+## 10. Full Canonical Constructors Follow the Same Rules
 
-Kiểm tra dữ liệu không phụ thuộc vào việc chọn compact hay dạng đầy đủ. Cả hai đều là canonical constructor, và đều là nơi phù hợp để bảo vệ bất biến của record.
+Data validation does not depend on choosing the compact or full form. Both are canonical constructors, and both are the proper place to enforce record invariants.
 
-Ví dụ dạng đầy đủ:
+Full-form example:
 
 ```java
 import java.time.LocalDate;
@@ -490,13 +490,13 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Trong dạng đầy đủ, bạn tự gán tất cả component field bằng `this.start = start` và `this.end = end`. Mỗi field `final` phải được gán đúng một lần trên mọi đường thực thi kết thúc bình thường.
+In the full form, you manually assign all component fields using `this.start = start` and `this.end = end`. Each `final` field must be assigned exactly once on every execution path that completes normally.
 
-Trong compact constructor, bạn gán lại tham số nếu cần và compiler tự gán field ở cuối. Không khai báo cả hai canonical constructor trong cùng một record.
+In the compact form, you reassign parameters if needed and the compiler assigns the fields at the end. Do not declare both canonical constructors in the same record.
 
-## 11. Constructor nạp chồng phải đi qua canonical validation
+## 11. Overloaded Constructors Must Go Through Canonical Validation
 
-Một record có thể có constructor nạp chồng với chữ ký khác. Constructor nạp chồng phải ủy quyền qua `this(...)`; nhờ đó mọi đường khởi tạo cuối cùng vẫn đi qua canonical constructor và các quy tắc xác thực.
+A record can have overloaded constructors with different signatures. Overloaded constructors must delegate via `this(...)`; as a result, every instantiation path ultimately passes through the canonical constructor and its validation rules.
 
 ```java
 public record UserName(String value) {
@@ -515,23 +515,23 @@ public record UserName(String value) {
 }
 ```
 
-Lời gọi `new UserName()` sẽ gọi constructor nạp chồng, sau đó ủy quyền đến canonical constructor `UserName(String value)`. Vì thế, giá trị `"guest"` cũng được kiểm tra và chuẩn hóa.
+Calling `new UserName()` invokes the overloaded constructor, which delegates to the canonical constructor `UserName(String value)`. Hence, the value `"guest"` is also validated and normalized.
 
-Không nên lặp lại toàn bộ quy tắc xác thực trong mỗi overload. Hãy tập trung bất biến ở canonical constructor để tránh các đường khởi tạo có hành vi khác nhau.
+Avoid duplicating all validation rules in every overload. Centralize invariants in the canonical constructor so different construction paths do not diverge in behavior.
 
-## 12. Kiểm thử các bất biến
+## 12. Testing Invariants
 
-Khi viết test cho record, đừng chỉ kiểm tra một trường hợp hợp lệ. Hãy bao phủ ít nhất:
+When writing tests for a record, do not test only one happy-path case. Cover at least:
 
-- Giá trị hợp lệ thông thường.
-- Giá trị tại biên dưới và biên trên.
-- Giá trị ngay ngoài biên.
-- Component bắt buộc là null.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng.
-- Quan hệ giữa các component đúng và sai.
-- Trường hợp constructor nạp chồng ủy quyền đến canonical constructor.
+- Typical valid values.
+- Lower and upper boundary values.
+- Values immediately outside the boundaries.
+- Required components being null.
+- Empty or whitespace-only strings.
+- Valid and invalid inter-component relationships.
+- Overloaded constructors delegating to the canonical constructor.
 
-Ví dụ với `DiscountRate`:
+Example with `DiscountRate`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -561,41 +561,41 @@ class DiscountRateTest {
 }
 ```
 
-Đây là ví dụ dùng JUnit Jupiter. Các assertion giúp kiểm tra hợp đồng constructor từ góc nhìn người gọi. Nếu dự án dùng framework test khác, hãy chuyển cùng các trường hợp biên sang framework đó.
+This example uses JUnit Jupiter. The assertions verify the constructor's contract from the caller's perspective. If the project uses another test framework, translate the same boundary cases to that framework.
 
-Với `DateRange`, cần kiểm tra cả ba trường hợp quan hệ:
+For `DateRange`, test all three relational cases:
 
-| Trường hợp | Kỳ vọng nếu cho phép khoảng một ngày |
+| Case | Expectation if single-day range is allowed |
 | --- | --- |
-| `start < end` | Hợp lệ |
-| `start == end` | Hợp lệ |
-| `start > end` | Ném `IllegalArgumentException` |
+| `start < end` | Valid |
+| `start == end` | Valid |
+| `start > end` | Throws `IllegalArgumentException` |
 
-Test phải phản ánh đúng quy tắc nghiệp vụ đã chọn, đặc biệt là các giá trị bằng nhau ở biên.
+Tests must accurately reflect the chosen business rules, especially equal values at boundaries.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `strip()` trước khi kiểm tra null | Ném NPE tại thao tác chuỗi, không theo thông điệp mong muốn. | Dùng `Objects.requireNonNull` trước. |
-| Chỉ kiểm tra null, không kiểm tra miền giá trị | Giá trị như số âm hoặc chuỗi rỗng vẫn được lưu. | Thêm điều kiện nghiệp vụ rõ ràng. |
-| Dùng `<=` thay vì `<` hoặc ngược lại | Có thể từ chối nhầm hoặc chấp nhận nhầm giá trị biên. | Xác định miền đóng/mở trước khi viết điều kiện. |
-| Kiểm tra quan hệ trước khi kiểm tra null | Có thể ném NPE ngoài dự kiến khi so sánh. | Kiểm tra các component tham chiếu trước. |
-| Kiểm tra từng component nhưng bỏ quan hệ liên component | Record có thể chứa tổ hợp giá trị mâu thuẫn. | Xác thực bất biến tổng thể sau kiểm tra độc lập. |
-| Lặp validation trong từng constructor overload | Các đường khởi tạo có thể lệch quy tắc. | Ủy quyền overload đến canonical constructor. |
-| Chỉ test giá trị thông thường | Bỏ sót lỗi ở biên và dữ liệu sai. | Test null, biên, ngoài biên và quan hệ. |
-| Cho rằng record tự động bất biến sâu | Component tham chiếu mutable vẫn có thể đổi trạng thái. | Dùng defensive copy và thiết kế kiểu phần tử phù hợp. |
+| Calling `strip()` before checking null | Throws NPE inside string operation without desired message. | Use `Objects.requireNonNull` first. |
+| Checking null only, without range validation | Values like negative numbers or empty strings are still stored. | Add explicit domain conditions. |
+| Using `<=` instead of `<` or vice versa | May mistakenly reject or accept boundary values. | Decide open/closed bounds before writing conditions. |
+| Checking relationships before checking null | May throw unexpected NPE during comparison. | Validate reference components first. |
+| Validating components individually while omitting inter-component rules | The record can hold contradictory combinations of values. | Validate overall invariants after independent checks. |
+| Duplicating validation in every overloaded constructor | Construction paths can drift in rules. | Delegate overloads to the canonical constructor. |
+| Testing only typical values | Misses bugs at boundaries and invalid inputs. | Test null, boundaries, out-of-bounds, and relationships. |
+| Assuming records are automatically deeply immutable | Mutable reference components can still change state. | Use defensive copies and appropriate element types. |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài 1: Kiểm tra null và miền giá trị
+### Exercise 1: Null and range validation
 
-Viết record `PageRequest(int page, int size)` với quy tắc:
+Write a record `PageRequest(int page, int size)` with these rules:
 
-- `page` bắt đầu từ 1.
-- `size` nằm trong khoảng từ 1 đến 100, bao gồm cả hai đầu.
+- `page` starts at 1.
+- `size` is between 1 and 100, inclusive.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 public record PageRequest(int page, int size) {
@@ -610,15 +610,15 @@ public record PageRequest(int page, int size) {
 }
 ```
 
-### Bài 2: Kiểm tra quan hệ component
+### Exercise 2: Component relationship validation
 
-Viết record `PriceRange(BigDecimal min, BigDecimal max)` với quy tắc:
+Write a record `PriceRange(BigDecimal min, BigDecimal max)` with these rules:
 
-- Hai giá trị không null.
-- Hai giá trị không âm.
-- `min` không được lớn hơn `max`.
+- Neither value is null.
+- Both values are non-negative.
+- `min` must not exceed `max`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 import java.math.BigDecimal;
@@ -639,35 +639,35 @@ public record PriceRange(BigDecimal min, BigDecimal max) {
 }
 ```
 
-Dùng `compareTo` để so sánh giá trị số của `BigDecimal`. Không dùng `equals` cho mục đích so sánh thứ tự số học vì `equals` còn xét scale.
+Use `compareTo` to compare numeric values of `BigDecimal`. Do not use `equals` for numeric ordering because `equals` also considers scale.
 
-### Bài 3: Chọn điều kiện biên đúng
+### Exercise 3: Choose the right boundary condition
 
-Một khoảng thời gian yêu cầu `start` phải **trước hẳn** `end`. Điều kiện nào đúng?
+A time interval requires `start` to be **strictly before** `end`. Which rejection condition is right?
 
 - A. `start.isAfter(end)`
 - B. `!start.isBefore(end)`
 - C. `!start.isAfter(end)`
 
-**Đáp án:** B là điều kiện để từ chối trường hợp start bằng hoặc sau end. Nếu cần kiểm tra điều kiện hợp lệ trực tiếp, dùng `start.isBefore(end)`.
+**Answer:** B is the condition to reject cases where start is equal to or after end. If testing the valid condition directly, use `start.isBefore(end)`.
 
-### Bài 4: Phân biệt null với giá trị không hợp lệ
+### Exercise 4: Distinguish null from invalid values
 
-Với component `String email`, hãy chọn loại ngoại lệ phù hợp:
+For component `String email`, choose the appropriate exception type:
 
 - `email == null`.
 - `email = " "`.
 - `email = "not-an-email"`.
 
-**Đáp án tham khảo:** Dùng `NullPointerException` cho giá trị null bắt buộc (ví dụ `Objects.requireNonNull`), và `IllegalArgumentException` cho chuỗi rỗng hoặc sai định dạng theo hợp đồng email của ứng dụng.
+**Reference answer:** Use `NullPointerException` for required null values (e.g., `Objects.requireNonNull`), and `IllegalArgumentException` for blank strings or invalid formats per the application's email contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-Record không tự đảm bảo dữ liệu đúng nghiệp vụ. Hãy đặt bất biến trong canonical constructor: kiểm tra null trước khi sử dụng component, chuẩn hóa nếu hợp đồng cho phép, kiểm tra miền giá trị và cuối cùng xác thực quan hệ giữa các component. Dùng thông điệp ngoại lệ rõ ràng, xác định chính xác việc có chấp nhận giá trị biên hay không, và kiểm thử cả trường hợp hợp lệ lẫn không hợp lệ. Khi mọi constructor nạp chồng ủy quyền đến canonical constructor, các đường khởi tạo đều đi qua cùng một chính sách xác thực.
+Records do not automatically ensure domain-valid data. Place invariants in the canonical constructor: check for null before using components, normalize if the contract permits, validate value ranges, and finally validate relationships across components. Use clear exception messages, accurately define whether boundary values are accepted, and test both valid and invalid cases. When all overloaded constructors delegate to the canonical constructor, every instantiation path follows the same validation policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — `8.10.4, Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4).
 - [Java API — Objects.requireNonNull](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)).
 - [Java API — Double.isFinite](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#isFinite(double)).
-- [JEP 395 — Records (được hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

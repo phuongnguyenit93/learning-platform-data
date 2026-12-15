@@ -1,65 +1,65 @@
-# Ảnh hưởng của kiểu tải, tần suất ghi và dung lượng heap
+# Impact of Workload Type, Write Frequency, and Heap Capacity
 
-Cải tiến G1 trong JDK 26 có lợi rõ nhất khi ứng dụng thường xuyên ghi các tham chiếu đối tượng vào heap. JEP 522 thay đổi cách G1 phối hợp giữa application thread và các thread tối ưu card table: thay vì cùng tranh chấp một bảng, G1 dùng hai card table để tách vùng ghi của ứng dụng khỏi vùng đang được xử lý nền. Kết quả benchmark được công bố cho thấy throughput tăng khoảng 5–15% với workload cập nhật tham chiếu nhiều; workload cập nhật tham chiếu nhẹ cũng có thể tăng tới khoảng 5%. Đổi lại, G1 dùng thêm native memory xấp xỉ 0,2% dung lượng heap.
+G1 improvements in JDK 26 benefit applications most clearly when they frequently write object references into the heap. JEP 522 changes how G1 coordinates between application threads and card-table optimization threads: instead of contending over a single table, G1 uses two card tables to separate the application's write area from the area being processed in the background. Published benchmark results show throughput gains of about 5–15% on heavy reference-update workloads; light reference-update workloads can also gain up to about 5%. In return, G1 uses additional native memory of approximately 0.2% of heap capacity.
 
-Mức cải thiện phụ thuộc vào kiểu tải thực tế. Một ứng dụng tạo nhiều object ngắn hạn nhưng ít thay đổi reference có thể không nhận được lợi ích lớn từ JEP 522. Ứng dụng thường xuyên cập nhật graph đối tượng, cache, index hoặc quan hệ giữa các entity có khả năng hưởng lợi rõ hơn. Dung lượng heap lại tác động đến số card cần quản lý, thời gian G1 có để hoàn tất marking, tần suất collection và bộ nhớ native cần dành cho JVM.
+The degree of improvement depends on the actual workload type. An application creating many short-lived objects with few reference modifications may not receive major benefits from JEP 522. Applications frequently updating object graphs, caches, indexes, or relationships between entities are more likely to see clear gains. Meanwhile, heap capacity affects the number of cards to manage, the time G1 has to complete marking, collection frequency, and the native memory needed for the JVM.
 
-Bài này giúp phân loại workload, hiểu mối quan hệ giữa reference writes, allocation rate và heap size, sau đó thiết kế phép đo để xác định thay đổi có cải thiện throughput và latency trên môi trường đích hay không.
+This lesson helps classify workloads, understand the relationship between reference writes, allocation rate, and heap size, and design measurements to determine whether the change improves throughput and latency in the target environment.
 
-## 1. G1 theo dõi những thay đổi nào trong heap?
+## 1. Which Changes Does G1 Track in the Heap?
 
-G1 chia Java heap thành các region. Mỗi region có thể thuộc young generation hoặc old generation. Khi một collection chọn một nhóm region để thu hồi, G1 phải biết những object nằm ngoài nhóm đó có tham chiếu vào object bên trong hay không. Thông tin này được lưu qua remembered set.
+G1 divides the Java heap into regions. Each region can belong to the young generation or the old generation. When a collection selects a group of regions to reclaim, G1 must know whether objects outside that group hold references to objects inside. This information is stored via remembered sets.
 
-G1 dùng card table để ghi nhận các vùng heap có thể chứa reference cần được xem xét. Một card đại diện cho một vùng bộ nhớ nhỏ; kích thước card mặc định là 512 byte. Khi code Java ghi một reference vào field hoặc phần tử array, write barrier do JVM chèn vào có thể đánh dấu card tương ứng là dirty. G1 refinement thread xử lý các card đã dirty để cập nhật remembered set.
+G1 uses a card table to record heap areas that may contain references needing examination. A card represents a small memory area; the default card size is 512 bytes. When Java code writes a reference to a field or array element, a write barrier inserted by the JVM may mark the corresponding card dirty. G1 refinement threads process dirty cards to update remembered-set information.
 
-Luồng khái quát:
+Overview flow:
 
-1. Application thread ghi reference vào heap.
-2. Write barrier đánh dấu card chứa vị trí được ghi.
-3. G1 refinement thread đọc card đã dirty và cập nhật thông tin remembered set.
-4. Khi collection xảy ra, G1 dùng remembered set để tìm các reference đi vào collection set.
-5. G1 quét root, di chuyển object còn sống và thu hồi region.
+1. An application thread writes a reference into the heap.
+2. The write barrier marks the card containing the written location.
+3. G1 refinement threads read dirty cards and update remembered-set information.
+4. When a collection occurs, G1 uses remembered sets to find references entering the collection set.
+5. G1 scans roots, moves live objects, and reclaims regions.
 
-Card table không lưu từng reference như một danh sách đầy đủ. Nó đánh dấu vùng có khả năng chứa reference cần xử lý, giúp giảm bộ nhớ và chi phí quét.
+The card table does not store every reference as a complete list. It marks areas likely to contain references needing processing, helping reduce memory and scanning cost.
 
-## 2. JEP 522 thay đổi gì trong JDK 26?
+## 2. What Does JEP 522 Change in JDK 26?
 
-Trước cải tiến JEP 522, application thread và công việc tối ưu card table nền phải phối hợp trên cùng card table. Khi workload cập nhật reference dày đặc, hoạt động ghi và refinement có thể tạo ra tranh chấp đồng bộ. Chi phí này nằm trên đường chạy của application thread, nên có thể làm giảm throughput và ảnh hưởng latency.
+Before the JEP 522 improvement, application threads and background card-table optimization work had to coordinate on the same card table. When workloads update references densely, write and refinement activities can create synchronization contention. This overhead lies on the application threads' execution path, so it can reduce throughput and affect latency.
 
-JDK 26 bổ sung card table thứ hai:
+JDK 26 adds a second card table:
 
-- Application thread luôn ghi vào card table đang active, không cần đồng bộ với thread tối ưu bảng còn lại.
-- Refinement thread làm việc trên card table kia, ban đầu là bảng rỗng.
-- Khi G1 dự đoán việc quét active table có thể vượt mục tiêu pause, JVM hoán đổi vai trò hai bảng bằng thao tác atomic.
-- Bảng vừa được application thread sử dụng trở thành bảng để refinement xử lý; bảng còn lại trở thành active table mới.
+- Application threads always write to the currently active card table, without synchronizing with threads optimizing the other table.
+- Refinement threads work on the other card table, initially an empty table.
+- When G1 predicts scanning the active table may exceed the pause goal, the JVM swaps the roles of the two tables using an atomic operation.
+- The table just used by application threads becomes the table for refinement to process; the other table becomes the new active table.
 
-Mô hình này tách hoạt động ghi của mutator khỏi công việc xử lý card nền. G1 vẫn duy trì remembered set và quy trình collection như trước; thay đổi chủ yếu nằm trong cách phối hợp card table và write barrier.
+This model separates mutator write activity from background card-processing work. G1 still maintains remembered sets and collection workflows as before; the change primarily lies in card-table coordination and the write barrier.
 
-JEP 522 là cải tiến nội bộ của G1 trong JDK 26. Không có API Java mới và không cần cờ bật riêng. Nếu JVM thực sự đang chạy G1 trên JDK 26, cải tiến được áp dụng tự động. Nếu ứng dụng dùng ZGC, Parallel GC hoặc Serial GC thì JEP 522 không tác động đến collector đó.
+JEP 522 is an internal improvement to G1 in JDK 26. There are no new Java APIs and no separate enable flags required. If the JVM is actually running G1 on JDK 26, the improvement applies automatically. If the application uses ZGC, Parallel GC, or Serial GC, JEP 522 does not affect that collector.
 
-### 2.1. Mức cải thiện đã được công bố
+### 2.1. Published Improvement Levels
 
-Các kết quả benchmark được nêu trong tài liệu JEP 522 và bài tổng hợp hiệu năng JDK 26:
+Benchmark results cited in JEP 522 documentation and the JDK 26 performance summary:
 
-| Kiểu workload | Kết quả được báo cáo |
+| Workload type | Reported result |
 |---|---:|
-| Cập nhật reference nhiều | Throughput tăng khoảng 5–15% |
-| Cập nhật reference nhẹ trên x64 | Có thể tăng tới khoảng 5% |
-| Write barrier trên x64 trong trường hợp được đo | Số instruction giảm từ khoảng 50 xuống khoảng 12 |
-| Chi phí bộ nhớ bổ sung | Khoảng 0,2% heap, tương đương khoảng 2 MB native cho mỗi 1 GB heap |
+| Heavy reference updates | Throughput increased ~5–15% |
+| Light reference updates on x64 | Can increase up to ~5% |
+| Write barrier on x64 in measured case | Instruction count reduced from ~50 to ~12 |
+| Additional memory cost | ~0.2% of heap, equivalent to ~2 MB native per 1 GB heap |
 
-Đây là kết quả của workload và nền tảng benchmark cụ thể, không phải cam kết cho mọi ứng dụng. Tỷ lệ cải thiện có thể thấp hơn hoặc không đáng kể nếu bottleneck nằm ở allocation, I/O, lock ứng dụng, CPU computation hoặc memory bandwidth.
+These are results from specific benchmark workloads and platforms, not guarantees for every application. Improvement rates may be lower or negligible if the bottleneck lies in allocation, I/O, application locks, CPU computation, or memory bandwidth.
 
-## 3. Phân biệt tần suất ghi reference với allocation rate
+## 3. Distinguishing Reference Write Rate from Allocation Rate
 
-Hai chỉ số này thường tăng cùng nhau trong một số ứng dụng nhưng mô tả hai loại công việc khác nhau.
+These two metrics often rise together in some applications, but describe two different kinds of work.
 
-- **Allocation rate** là tốc độ tạo object mới, thường đo bằng byte/giây hoặc object/giây.
-- **Reference write rate** là tần suất ghi hoặc thay thế tham chiếu trong field và array của object.
-- **Promotion rate** là tốc độ object chuyển từ young generation sang old generation.
-- **Live set** là lượng object còn sống tại một thời điểm hoặc sau collection.
+- **Allocation rate** is the speed of creating new objects, usually measured in bytes/second or objects/second.
+- **Reference write rate** is the frequency of writing or replacing references in object fields and arrays.
+- **Promotion rate** is the speed at which objects move from the young generation to the old generation.
+- **Live set** is the amount of live objects at a point in time or after a collection.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class Account {
@@ -70,33 +70,33 @@ final class Account {
 
 Account account = new Account();
 
-// Ghi primitive: không phải reference store.
+// Primitive write: not a reference store.
 account.requestCount++;
 
-// Ghi reference: write barrier có thể đánh dấu card.
+// Reference write: write barrier may mark a card.
 account.currentSession = new Object();
 ~~~
 
-Tăng requestCount chỉ cập nhật một giá trị primitive. Gán currentSession thay đổi reference trong heap và đi qua cơ chế write barrier của G1.
+Incrementing `requestCount` only updates a primitive value. Assigning `currentSession` modifies a reference in the heap and goes through G1's write-barrier mechanism.
 
-Một workload có thể tạo hàng triệu object nhưng chỉ ghi reference lúc khởi tạo; workload khác có thể tạo ít object mới nhưng liên tục thay reference trong các object tồn tại lâu. Hai workload này tạo áp lực khác nhau lên G1.
+One workload may create millions of objects while only writing references at initialization; another workload may create few new objects while continuously replacing references in long-lived objects. These two workloads place different pressures on G1.
 
-| Kiểu hoạt động | Áp lực chính | JEP 522 có liên quan trực tiếp? |
+| Activity type | Primary pressure | Is JEP 522 directly relevant? |
 |---|---|---|
-| Tạo nhiều object ngắn hạn | Eden allocation và young GC | Không phải mục tiêu chính |
-| Tạo nhiều object sống lâu, promotion cao | Old generation occupancy và concurrent marking | Có thể có lợi nếu đồng thời ghi nhiều reference |
-| Liên tục thay reference trong object graph | Write barrier và card refinement | Có, đây là nhóm phù hợp |
-| Ghi nhiều primitive vào mảng số | CPU và memory bandwidth | Ít liên quan |
-| Đọc reference nhiều nhưng hiếm khi ghi | Memory access và cache locality | Không phải mục tiêu chính |
-| Ghi reference vào nhiều vùng heap khác nhau | Dirty-card và remembered-set update | Có khả năng hưởng lợi |
+| Creating many short-lived objects | Eden allocation and young GC | Not the primary target |
+| Creating many long-lived objects, high promotion | Old generation occupancy and concurrent marking | May benefit if concurrently writing many references |
+| Continuously replacing references in object graphs | Write barriers and card refinement | Yes, this is the matching group |
+| Writing many primitives into numeric arrays | CPU and memory bandwidth | Less relevant |
+| Reading references heavily but rarely writing | Memory access and cache locality | Not the primary target |
+| Writing references across many different heap regions | Dirty-card and remembered-set updates | Likely to benefit |
 
-Không dùng số lần gán reference thô làm dự báo duy nhất. G1 đánh dấu card, không tạo một record riêng cho mỗi phép gán. Nhiều lần ghi trên cùng card trước khi card được xử lý có thể được gộp thành một vùng dirty. Phân bố ghi trên heap, số card bị dirty, quan hệ giữa region và tốc độ refinement đều ảnh hưởng đến chi phí thực tế.
+Do not use raw reference assignment counts as the sole predictor. G1 marks cards, not a separate record per assignment. Multiple writes to the same card before it is processed can be coalesced into a single dirty area. Write distribution across the heap, number of dirtied cards, inter-region relationships, and refinement speed all affect actual overhead.
 
-## 4. Kiểu workload nào có thể hưởng lợi nhiều hơn?
+## 4. Which Workload Types Can Benefit More?
 
-### 4.1. Cache và index thường xuyên thay thế reference
+### 4.1. Caches and Indexes Frequently Replacing References
 
-Một cache có thể liên tục thay giá trị gắn với key:
+A cache may continuously replace values associated with keys:
 
 ~~~java
 final class CacheSlot {
@@ -105,17 +105,17 @@ final class CacheSlot {
 
 CacheSlot[] slots = new CacheSlot[100_000];
 
-// Trong luồng xử lý request:
+// Inside request-processing threads:
 slots[index].value = result;
 ~~~
 
-Nếu các slot tồn tại lâu và được nhiều thread cập nhật liên tục, reference writes có thể tạo áp lực lên card table. JEP 522 giảm đồng bộ giữa đường ghi của ứng dụng và refinement nền.
+If slots are long-lived and updated continuously by multiple threads, reference writes can put pressure on the card table. JEP 522 reduces synchronization between the application's write path and background refinement.
 
-Kết quả thực tế vẫn phụ thuộc vào cách phân bố slot, object lifetime, số thread và số card bị dirty. Một cache có lock toàn cục hoặc contention ở tầng ứng dụng có thể bị giới hạn bởi lock trước khi card-table overhead trở thành bottleneck.
+Actual results still depend on slot distribution, object lifetimes, thread count, and the number of dirtied cards. A cache with a global lock or application-layer contention may be bottlenecked by locks before card-table overhead becomes the bottleneck.
 
-### 4.2. Object graph và quan hệ entity thay đổi thường xuyên
+### 4.2. Object Graphs and Entity Relationships Changing Frequently
 
-Ứng dụng quản lý graph đối tượng, session, entity relationship hoặc cấu trúc cây có thể thường xuyên cập nhật các reference:
+Applications managing object graphs, sessions, entity relationships, or tree structures may frequently update references:
 
 ~~~java
 node.left = replacementLeft;
@@ -124,48 +124,48 @@ parent.child = newChild;
 entity.owner = newOwner;
 ~~~
 
-Nếu các object cha sống lâu và liên tục trỏ đến object mới hoặc object ở region khác, write barrier và remembered-set refinement có thể trở thành một phần đáng kể của CPU time. Đây là loại workload đáng đưa vào benchmark khi nâng cấp lên JDK 26.
+If parent objects are long-lived and continuously point to new objects or objects in other regions, write barriers and remembered-set refinement can become a substantial fraction of CPU time. This is the type of workload worth including in benchmarks when upgrading to JDK 26.
 
-Không phải mọi thay đổi graph đều tạo cùng chi phí. Nếu object được tạo và liên kết hoàn toàn trong young generation rồi chết sớm, áp lực có thể khác với việc ghi reference từ object sống lâu ở old generation sang object ở region khác.
+Not all graph modifications create equal cost. If objects are created and linked entirely inside the young generation and die early, pressure can differ from writing references from long-lived objects in the old generation to objects in other regions.
 
-### 4.3. Workload allocation-heavy nhưng ít mutation
+### 4.3. Allocation-Heavy Workloads with Little Mutation
 
-Một parser hoặc pipeline chuyển đổi dữ liệu có thể tạo rất nhiều object tạm thời, nhưng sau khi tạo xong thì ít thay đổi reference. Bottleneck chính có thể là tốc độ allocation, số young collection và lượng object sống sót sau mỗi collection.
+A parser or data transformation pipeline may create many temporary objects, yet modify few references after creation. The main bottleneck may be allocation speed, young collection count, and object survival volume after each collection.
 
-JEP 522 không làm giảm số byte ứng dụng yêu cầu cấp phát và cũng không làm object chết sớm hơn. Với kiểu workload này, hãy đo allocation rate, object survival, promotion và pause của young collection trước khi kỳ vọng cải thiện lớn từ JEP 522.
+JEP 522 does not reduce the bytes an application asks to allocate and does not make objects die sooner. For this workload type, measure allocation rate, object survival, promotion, and young collection pauses before expecting large improvements from JEP 522.
 
-### 4.4. Workload số học trên primitive array
+### 4.4. Arithmetic Workloads on Primitive Arrays
 
-Một phép tính trên int[], long[], float[] hoặc double[] chủ yếu đọc và ghi primitive values. G1 không cần ghi nhận các primitive value như một heap reference. Vì vậy, cải tiến card-table write barrier không phải lý do chính để kỳ vọng throughput của vòng lặp số học tăng.
+A computation on `int[]`, `long[]`, `float[]`, or `double[]` mainly reads and writes primitive values. G1 does not need to track primitive values as heap references. Therefore, card-table write-barrier improvements are not the primary reason to expect arithmetic loop throughput to increase.
 
-Nếu workload này chậm, hãy kiểm tra JIT compilation, vectorization, memory bandwidth, cache locality và khả năng sử dụng Vector API; không quy mọi thay đổi hiệu năng của JDK 26 cho JEP 522.
+If this workload is slow, check JIT compilation, vectorization, memory bandwidth, cache locality, and potential use of the Vector API; do not attribute every JDK 26 performance change to JEP 522.
 
-## 5. Tần suất ghi và phân bố ghi quan trọng như thế nào?
+## 5. How Important Are Write Frequency and Write Distribution?
 
-Hai ứng dụng có cùng số lần ghi reference mỗi giây vẫn có thể tạo chi phí card refinement khác nhau.
+Two applications with the same number of reference writes per second can still generate different card-refinement costs.
 
-| Mẫu ghi | Đặc điểm | Cần quan sát |
+| Write pattern | Characteristics | What to observe |
 |---|---|---|
-| Nhiều lần ghi lặp vào một số ít object/card | Có thể nhiều lần ghi được gộp ở mức card | Số pending cards và thời gian refinement |
-| Ghi phân tán trên nhiều card | Nhiều vùng heap cần được xử lý | Scan Heap Roots và chi phí remembered set |
-| Nhiều thread ghi đồng thời | Có thể tăng cạnh tranh trên đường write barrier và cache coherence | CPU application, throughput và latency |
-| Ghi reference từ object sống lâu sang object mới | Có thể tạo liên kết qua generation/region | Promotion, dirty cards và refinement backlog |
-| Ghi reference trong object ngắn hạn rồi object sớm chết | Tác động có thể thấp hơn nếu object không tồn tại qua collection | Young GC và object survival |
-| Đọc nhiều, ghi ít | Ít tạo dirty card mới | Cache miss và memory bandwidth |
+| Many repeated writes to a few objects/cards | Multiple writes may coalesce at card level | Pending cards and refinement time |
+| Writes scattered across many cards | Many heap areas need processing | Scan Heap Roots and remembered-set cost |
+| Multiple threads writing concurrently | May increase write-barrier path and cache-coherence contention | Application CPU, throughput, and latency |
+| Writing references from long-lived objects to new objects | May create cross-generation/cross-region links | Promotion, dirty cards, and refinement backlog |
+| Writing references inside short-lived objects that die early | Impact may be lower if objects do not survive collection | Young GC and object survival |
+| Heavy reads, rare writes | Few new dirty cards created | Cache misses and memory bandwidth |
 
-Không nên suy ra rằng mọi phép gán reference đều gây một lần refinement ngay lập tức. Write barrier đánh dấu card; refinement thường diễn ra bất đồng bộ. Nếu ứng dụng ghi nhanh hơn khả năng xử lý nền, số pending cards có thể tăng và G1 có thể phải xử lý thêm công việc trong pause.
+Do not assume every reference assignment triggers an immediate refinement pass. The write barrier marks a card; refinement usually runs asynchronously. If the application writes faster than background processing can keep up, pending cards can grow and G1 may have to handle extra work during pauses.
 
-JEP 522 giảm đồng bộ trên đường ghi, nhưng không loại bỏ công việc cần thiết để duy trì remembered set. Nếu heap có nhiều reference chéo region, G1 vẫn cần quét và hợp nhất thông tin đó khi collection.
+JEP 522 reduces synchronization on the write path, but does not eliminate the work needed to maintain remembered sets. If the heap has many cross-region references, G1 still needs to scan and merge that information during collections.
 
-## 6. Dung lượng heap ảnh hưởng đến hiệu năng ra sao?
+## 6. How Does Heap Capacity Affect Performance?
 
-Dung lượng heap ảnh hưởng cả bộ nhớ dành cho ứng dụng và cấu trúc quản lý của G1.
+Heap capacity affects both memory available to the application and G1's management structures.
 
-### 6.1. Chi phí card table tăng theo heap
+### 6.1. Card Table Cost Scales with Heap
 
-JEP 522 bổ sung một card table, với chi phí được báo cáo xấp xỉ 0,2% dung lượng heap dưới dạng native memory.
+JEP 522 adds a card table, with a reported cost of approximately 0.2% of heap capacity in native memory.
 
-| Heap capacity | Native memory bổ sung ước tính |
+| Heap capacity | Estimated additional native memory |
 |---:|---:|
 | 1 GB | 2 MB |
 | 4 GB | 8 MB |
@@ -174,38 +174,38 @@ JEP 522 bổ sung một card table, với chi phí được báo cáo xấp xỉ
 | 32 GB | 64 MB |
 | 64 GB | 128 MB |
 
-Đây là ước lượng theo tỷ lệ được công bố, không phải số đo chính xác của mọi JVM. Bộ nhớ này nằm ngoài Java heap. Khi triển khai trong container, phải tính nó cùng metaspace, code cache, thread stacks, direct buffers và các vùng native khác trong giới hạn memory của tiến trình.
+These are estimates based on the published ratio, not exact measurements for every JVM. This memory resides outside the Java heap. When deploying in containers, it must be budgeted alongside metaspace, code cache, thread stacks, direct buffers, and other native areas within the process memory limit.
 
-Không lấy -Xmx làm tổng mức RAM cần cấp cho container. Nếu container chỉ có đúng lượng RAM bằng -Xmx, phần native memory có thể làm tiến trình vượt giới hạn.
+Do not treat `-Xmx` as the total RAM required for a container. If a container only has RAM equal to `-Xmx`, native memory can push the process over the limit.
 
-### 6.2. Heap quá nhỏ tạo áp lực collection
+### 6.2. Too-Small Heap Creates Collection Pressure
 
-Khi heap nhỏ so với live set và allocation rate:
+When the heap is small relative to live set and allocation rate:
 
-- Eden nhanh đầy và young collection xuất hiện thường xuyên.
-- Old generation có thể tăng nhanh do object được promote.
-- Concurrent marking có ít thời gian hơn để hoàn tất trước khi old generation cạn vùng trống.
-- Evacuation failure hoặc Full GC có thể xuất hiện nếu G1 không có đủ vùng đích.
+- Eden fills quickly and young collections occur frequently.
+- The old generation can grow rapidly due to promoted objects.
+- Concurrent marking has less time to finish before the old generation runs out of free space.
+- Evacuation failures or Full GCs can occur if G1 lacks sufficient target regions.
 
-Tăng heap có thể tạo thêm headroom và thời gian cho concurrent marking. Tuy nhiên, tăng heap không sửa được việc ứng dụng tạo quá nhiều object sống lâu, giữ reference không cần thiết hoặc cấp phát object khổng lồ liên tục.
+Increasing the heap can provide more headroom and time for concurrent marking. However, increasing the heap does not fix applications creating too many long-lived objects, retaining unnecessary references, or continuously allocating humongous objects.
 
-### 6.3. Heap lớn không tự động nhanh hơn
+### 6.3. A Larger Heap Is Not Automatically Faster
 
-Heap lớn có thể giảm tần suất collection, nhưng cũng tăng footprint và có thể giữ nhiều live data hơn. G1 phải quản lý các region, remembered set và object sống lâu. Nếu object graph có nhiều reference chéo region, chi phí quét remembered set vẫn có thể đáng kể.
+A larger heap can reduce collection frequency, but also increases footprint and may retain more live data. G1 must manage regions, remembered sets, and long-lived objects. If the object graph has many cross-region references, remembered-set scanning cost can still be substantial.
 
-G1 tự điều chỉnh heap trong giới hạn min/max dựa trên hành vi ứng dụng và mục tiêu GC. Vì vậy, hãy bắt đầu với ergonomic defaults, chỉ đặt -Xmx hoặc -Xms khi có yêu cầu bộ nhớ hoặc kết quả đo cụ thể.
+G1 automatically sizes the heap within min/max limits based on application behavior and GC goals. Therefore, start with ergonomic defaults and only set `-Xmx` or `-Xms` when specific memory requirements or measurements dictate.
 
-### 6.4. Region size và object lớn
+### 6.4. Region Size and Large Objects
 
-G1 chia heap thành các region có kích thước được chọn tự động dựa trên heap tối đa; mục tiêu mặc định thường vào khoảng 2.048 region. Region size do JVM chọn có thể khác nhau theo -Xmx.
+G1 divides the heap into regions whose size is automatically chosen based on maximum heap; the default target is typically around 2,048 regions. The region size chosen by the JVM may vary with `-Xmx`.
 
-Object có kích thước bằng hoặc lớn hơn một nửa region được xem là humongous object. Chúng được cấp phát trong old generation qua một chuỗi region liền kề; phần dư của region cuối có thể bị lãng phí cho đến khi object được thu hồi.
+Objects sized at half a region or larger are considered humongous objects. They are allocated in the old generation across a contiguous sequence of regions; remainder space in the last region may go unused until the object is reclaimed.
 
-Nếu log cho thấy nhiều humongous regions hoặc fragmentation, có thể xem xét giảm kích thước object, thay đổi cách lưu buffer hoặc thử -XX:G1HeapRegionSize. Region lớn hơn có thể giảm số object bị phân loại humongous và giảm cross-region references, nhưng cũng có thể khiến mỗi region chứa nhiều live object hơn và tăng thời gian evacuation. Chỉ thay đổi sau khi có bằng chứng từ log.
+If logs show many humongous regions or fragmentation, consider reducing object sizes, changing how buffers are stored, or testing `-XX:G1HeapRegionSize`. Larger regions can reduce the number of objects classified as humongous and reduce cross-region references, but can also cause each region to hold more live objects and increase evacuation time. Change only after obtaining evidence from logs.
 
-## 7. Đọc log để phân biệt vấn đề reference writes, allocation và heap
+## 7. Reading Logs to Distinguish Reference Writes, Allocation, and Heap Issues
 
-Bắt đầu bằng Unified GC Logging:
+Start with Unified GC Logging:
 
 ~~~sh
 java \
@@ -214,9 +214,9 @@ java \
   -jar application.jar
 ~~~
 
-Ví dụ này cố định heap ở 4 GB để làm phép so sánh có kiểm soát. Không nhất thiết nên đặt -Xms bằng -Xmx cho mọi production workload; cấu hình cố định làm giảm biến động do heap resize nhưng tăng lượng heap được dành sẵn.
+This example fixes the heap at 4 GB for a controlled comparison. It is not always necessary to set `-Xms` equal to `-Xmx` for every production workload; a fixed configuration reduces variance from heap resizing but increases committed heap.
 
-Một số log hữu ích:
+Some useful logs:
 
 ~~~sh
 -Xlog:gc+heap=info
@@ -225,137 +225,136 @@ Một số log hữu ích:
 -Xlog:gc+ergo+cset=debug
 ~~~
 
-| Log | Câu hỏi cần trả lời |
+| Log | Question to answer |
 |---|---|
-| gc+heap=info | Heap và các generation đang dùng bao nhiêu region? Có bao nhiêu humongous regions? |
-| gc+phases=debug | Pause mất thời gian ở phase nào? Scan Heap Roots, Merge Heap Roots hay Object Copy có nổi bật không? |
-| gc+cpu=info | Thời gian pause nằm ở VM CPU, system CPU hay thời gian thực do hệ điều hành scheduling? |
-| gc+ergo+cset=debug | G1 dự đoán collection set và thời gian evacuation như thế nào? |
-| gc*=debug | Có diễn biến gì trước, trong và giữa các collection? |
+| `gc+heap=info` | How many regions are the heap and generations using? How many humongous regions exist? |
+| `gc+phases=debug` | Which phase consumes time during pauses? Are Scan Heap Roots, Merge Heap Roots, or Object Copy prominent? |
+| `gc+cpu=info` | Is pause time spent in VM CPU, system CPU, or wall-clock time due to OS scheduling? |
+| `gc+ergo+cset=debug` | How does G1 predict the collection set and evacuation time? |
+| `gc*=debug` | What happens before, during, and between collections? |
 
-Trong Scan Heap Roots, chú ý Pending Cards so với Scanned Cards. Pending Cards cao có thể cho thấy còn nhiều công việc refinement cần xử lý trong pause. Kết hợp chỉ số này với thời gian concurrent refinement, throughput ứng dụng và CPU utilization để xác định có áp lực remembered set hay không.
+Under `Scan Heap Roots`, pay attention to `Pending Cards` versus `Scanned Cards`. High `Pending Cards` can indicate significant remaining refinement work needing to be handled during pauses. Combine this metric with concurrent refinement time, application throughput, and CPU utilization to determine whether remembered-set pressure exists.
 
-Không có một dòng log đơn lẻ nào đo trực tiếp toàn bộ số reference writes trong ứng dụng. GC log giúp nhận diện công việc G1 phải xử lý; muốn quy nguyên nhân về write frequency, cần benchmark workload có kiểm soát hoặc profiler CPU.
+No single log line directly measures the total number of reference writes in an application. GC logs help identify the work G1 must process; to attribute causes to write frequency, controlled workload benchmarks or a CPU profiler are needed.
 
-## 8. Thiết kế phép đo theo kiểu tải
+## 8. Designing Measurements by Workload Type
 
-Để đánh giá JEP 522, không chỉ so sánh một lần khởi động trước và sau nâng cấp. Cần giữ các yếu tố khác ổn định và thay đổi một trục workload mỗi lần.
+To evaluate JEP 522, do not merely compare a single startup before and after upgrading. Keep other factors stable and vary one workload axis at a time.
 
-### 8.1. Tạo các nhóm workload đối chiếu
+### 8.1. Create Contrast Workload Groups
 
-| Nhóm thử nghiệm | Hành vi | Mục đích |
+| Test group | Behavior | Purpose |
 |---|---|---|
-| A — Allocation-heavy | Tạo nhiều object tạm, ít cập nhật reference vào object sống lâu | Đo tác động chủ yếu từ allocation và young GC |
-| B — Reference-write-heavy | Cập nhật liên tục field/array reference của object sống lâu | Kiểm tra nhóm workload JEP 522 nhắm tới |
-| C — Primitive-write-heavy | Ghi nhiều số nguyên hoặc số thực vào array | Làm nhóm đối chứng ít liên quan đến card-table reference writes |
-| D — Mixed | Vừa cấp phát object, vừa thay reference thường xuyên | Quan sát lợi ích khi nhiều nguồn áp lực cùng tồn tại |
-| E — Large live set | Giữ nhiều object sống lâu và quan hệ chéo region | Quan sát remembered set, marking và heap headroom |
+| A — Allocation-heavy | Creates many temporary objects, few reference updates to long-lived objects | Measure impact primarily from allocation and young GC |
+| B — Reference-write-heavy | Continuously updates reference fields/arrays of long-lived objects | Test the workload group targeted by JEP 522 |
+| C — Primitive-write-heavy | Writes many integers or floating-point numbers into arrays | Serve as a control group with little connection to card-table reference writes |
+| D — Mixed | Both allocates objects and frequently replaces references | Observe benefits when multiple pressure sources coexist |
+| E — Large live set | Retains many long-lived objects and cross-region relationships | Observe remembered sets, marking, and heap headroom |
 
-Khi xây dựng workload B, giữ các object chứa reference đủ lâu để chúng được promote; nếu chỉ tạo object mới rồi bỏ ngay, bài đo có thể chủ yếu phản ánh allocation. Khi xây dựng workload C, dùng primitive array để tách chi phí ghi dữ liệu khỏi reference write barrier.
+When building workload B, keep objects holding references alive long enough to be promoted; if objects are merely created and immediately discarded, the benchmark may primarily reflect allocation. When building workload C, use primitive arrays to separate data-write cost from reference write barriers.
 
-### 8.2. So sánh JDK trong cùng điều kiện
+### 8.2. Comparing JDKs Under Identical Conditions
 
-1. Chạy cùng ứng dụng và cùng input trên JDK trước đó và JDK 26.
-2. Giữ cùng CPU, số core được cấp, container limit, hệ điều hành và phiên bản ứng dụng.
-3. Giữ cùng -Xms, -Xmx, collector và các tùy chọn GC khác.
-4. Warmup đến khi JIT và workload ổn định.
-5. Chạy đủ lâu để quan sát nhiều chu kỳ young, mixed và concurrent marking.
-6. Lặp lại nhiều lần và so sánh median, p95/p99 thay vì chỉ chọn lần nhanh nhất.
-7. Ghi nhận throughput, request latency, GC CPU, pause distribution, allocation rate, promotion rate, heap occupancy và native memory.
-8. Chỉ thay đổi heap size sau khi đã có baseline với cùng heap capacity.
+1. Run the same application and the same input on the previous JDK and JDK 26.
+2. Keep the same CPU, allocated cores, container limits, OS, and application version.
+3. Keep the same `-Xms`, `-Xmx`, collector, and other GC options.
+4. Warm up until JIT and workload stabilize.
+5. Run long enough to observe multiple young, mixed, and concurrent marking cycles.
+6. Repeat multiple times and compare median and p95/p99 instead of picking only the fastest run.
+7. Record throughput, request latency, GC CPU, pause distribution, allocation rate, promotion rate, heap occupancy, and native memory.
+8. Only change heap size after obtaining a baseline with identical heap capacity.
 
-JEP 522 được kỳ vọng chủ yếu cải thiện throughput trên workload ghi reference. Pause có thể giảm nhẹ, nhưng không nên chỉ dùng p99 pause để kết luận. Nếu throughput tăng trong khi pause không đổi nhiều, kết quả đó vẫn phù hợp với mục tiêu của cải tiến.
+JEP 522 is expected mainly to improve throughput on reference-write workloads. Pauses may decrease slightly, but do not use p99 pause alone to draw conclusions. If throughput increases while pauses remain largely unchanged, that result still aligns with the improvement's goal.
 
-### 8.3. Dùng profiler và tải ứng dụng thực
+### 8.3. Using Profilers and Real Application Load
 
-JMH phù hợp để đo một đoạn code cô lập như vòng lặp cập nhật reference, nhưng benchmark micro không thay thế load test của dịch vụ thực. Với ứng dụng nhiều thread, cache, ORM hoặc graph mutation, cần chạy integration/load test để giữ nguyên phân bố object lifetime và quan hệ region.
+JMH is suited for measuring an isolated code snippet such as a reference-update loop, but microbenchmarks do not replace load tests of real services. For applications with multiple threads, caches, ORMs, or graph mutations, run integration/load tests to preserve object lifetime distributions and region relationships.
 
-Kết hợp:
-- JMH cho kernel hoặc thao tác nhỏ có thể cô lập.
-- Unified GC log cho hoạt động collection và remembered set.
-- JFR hoặc profiler CPU để xem thời gian ứng dụng tiêu thụ trong write barrier/refinement và các phần code khác.
-- Load test để kiểm tra throughput và latency theo concurrency gần production.
+Combine:
+- JMH for kernels or small isolatable operations.
+- Unified GC logs for collection activity and remembered sets.
+- JFR or a CPU profiler to see time spent in write barriers/refinement and other code paths.
+- Load tests to check throughput and latency at production-like concurrency.
 
-Không dùng một benchmark tạo object mới liên tục rồi kết luận JEP 522 có hoặc không có lợi cho ứng dụng reference-heavy. Workload phải tái hiện đúng nơi và cách reference được cập nhật.
+Do not use a benchmark that continuously allocates new objects and conclude whether JEP 522 benefits a reference-heavy application. The workload must accurately reproduce where and how references are updated.
 
-## 9. Tuning khi đã xác định bottleneck
+## 9. Tuning Once a Bottleneck Is Identified
 
-G1 được thiết kế để hoạt động tốt với mặc định. Chỉ thay đổi tham số sau khi log chỉ ra một vấn đề cụ thể.
+G1 is designed to work well with defaults. Only change parameters after logs point to a specific problem.
 
-### 9.1. Khi throughput là mục tiêu chính
+### 9.1. When Throughput Is the Primary Goal
 
--XX:MaxGCPauseMillis là mục tiêu mềm. Nới lỏng mục tiêu pause có thể giúp G1 tăng kích thước young generation và giảm tần suất collection, từ đó cải thiện throughput. Đổi lại, pause có thể dài hơn.
+`-XX:MaxGCPauseMillis` is a soft goal. Relaxing the pause target can allow G1 to enlarge the young generation and reduce collection frequency, thereby improving throughput. In return, pauses may be longer.
 
-Không cố định young generation bằng -Xmn hoặc -XX:NewRatio nếu vẫn muốn G1 điều chỉnh tự động theo pause target. Oracle khuyến nghị tránh các thiết lập này trong cấu hình G1 thông thường.
+Do not fix the young generation with `-Xmn` or `-XX:NewRatio` if you still want G1 to auto-adjust toward the pause target. Oracle recommends avoiding these settings in typical G1 configurations.
 
-### 9.2. Khi concurrent refinement chiếm nhiều CPU
+### 9.2. When Concurrent Refinement Consumes Significant CPU
 
--XX:G1RSetUpdatingPauseTimePercent điều khiển lượng remembered-set refinement được xử lý trong pause so với xử lý concurrent. Tăng giá trị có thể giảm lượng refinement chạy đồng thời với application thread, nhưng chuyển thêm việc vào pause. Giảm giá trị có thể tăng lượng refinement chạy concurrent.
+`-XX:G1RSetUpdatingPauseTimePercent` controls the amount of remembered-set refinement processed during pauses versus concurrently. Raising the value can reduce refinement running concurrently with application threads, at the cost of shifting more work into pauses. Lowering the value can increase concurrent refinement.
 
-Chỉ thử thay đổi khi log gc+phases=debug cho thấy pending cards và Scan Heap Roots đáng kể, đồng thời profiler cho thấy refinement đang cạnh tranh CPU với ứng dụng. Đo lại cả throughput và pause sau mỗi thay đổi.
+Only test changes when `gc+phases=debug` logs show substantial pending cards and `Scan Heap Roots`, while a profiler shows refinement competing for CPU with the application. Re-measure both throughput and pauses after every change.
 
-Không tắt concurrent refinement chỉ để tăng throughput nếu ứng dụng có yêu cầu latency thấp; chuyển toàn bộ công việc vào pause có thể làm pause tăng đáng kể.
+Do not disable concurrent refinement just to increase throughput if the application has low-latency requirements; shifting all work into pauses can lengthen pauses considerably.
 
-### 9.3. Khi Full GC xuất hiện do thiếu headroom
+### 9.3. When Full GC Occurs Due to Insufficient Headroom
 
-Kiểm tra:
-- Old generation occupancy và tốc độ promotion.
-- Thời gian concurrent marking so với tốc độ cấp phát.
-- Evacuation failure với lý do Allocation.
-- Humongous regions và fragmentation.
-- -Xmx so với giới hạn RAM thực của container/host.
+Check:
+- Old generation occupancy and promotion rate.
+- Concurrent marking duration relative to allocation rate.
+- Evacuation failures with reason `Allocation`.
+- Humongous regions and fragmentation.
+- `-Xmx` compared to the actual RAM limit of the container/host.
 
-Có thể tăng heap nếu hệ thống còn đủ RAM, cho marking thêm thời gian hoặc giảm allocation của object sống lâu. Nếu workload thay đổi nhanh, adaptive IHOP có thể cần thời gian học lại; chỉ điều chỉnh IHOP sau khi hiểu log và hành vi của ứng dụng.
+You can increase the heap if the system has sufficient RAM, give marking more time, or reduce allocation of long-lived objects. If the workload changes rapidly, adaptive IHOP may need time to re-learn; only tune IHOP after understanding logs and application behavior.
 
-### 9.4. Khi remembered-set scan chiếm nhiều thời gian
+### 9.4. When Remembered-Set Scanning Takes Significant Time
 
-Nếu Merge Heap Roots hoặc Scan Heap Roots chiếm tỷ trọng lớn trong pause, hãy kiểm tra cross-region references và số pending cards. Region lớn hơn có thể giảm số cross-region references nhưng cũng có thể làm tăng số live object phải evacuation trong một region. Đây là đánh đổi cần benchmark, không phải quy tắc luôn tăng region size.
+If `Merge Heap Roots` or `Scan Heap Roots` accounts for a large share of pauses, examine cross-region references and pending card counts. Larger regions can reduce cross-region references, but can also increase live objects needing evacuation per region. This is a trade-off to benchmark, not a rule to always increase region size.
 
-## 10. Ví dụ đọc kết quả theo tình huống
+## 10. Scenario-Based Result Interpretation Examples
 
-| Quan sát | Cách diễn giải | Bước tiếp theo |
+| Observation | Interpretation | Next step |
 |---|---|---|
-| Throughput tăng trên workload B, gần như không đổi trên A và C | Phù hợp với lợi ích giảm chi phí reference-write barrier | Giữ cấu hình và xác nhận bằng load test production-like |
-| Allocation rate cao, young GC dày, B không có lợi rõ | Bottleneck có thể nằm ở allocation/young collection thay vì card-table synchronization | Giảm object tạm, kiểm tra survival/promotion và heap |
-| Pending Cards cao, Scan Heap Roots tăng | Refinement chưa theo kịp hoặc remembered-set work lớn | Kiểm tra reference-write pattern, số cross-region references và concurrency |
-| Heap occupancy cao, concurrent marking kết thúc muộn | Headroom không đủ so với live set và allocation trong thời gian marking | Kiểm tra promotion, humongous objects, heap max và thời điểm IHOP |
-| Nhiều humongous regions | Object lớn có thể gây fragmentation hoặc chiếm nhiều region | Giảm object lớn, dùng buffer/chunk phù hợp; chỉ thử region size khi có dữ liệu |
-| CPU tăng nhưng pause giảm nhẹ | Có thể do concurrent GC/refinement cạnh tranh tài nguyên | Đối chiếu CPU của application và GC, không chỉ pause time |
-| Native memory tăng gần tỷ lệ heap | Có thể bao gồm card table thứ hai của JEP 522 | So sánh native memory trên cùng heap và kiểm tra các nguồn native khác |
+| Throughput increases on workload B, nearly unchanged on A and C | Matches the benefit of lower reference-write-barrier overhead | Keep configuration and verify with a production-like load test |
+| High allocation rate, frequent young GCs, B shows no clear gain | Bottleneck may be allocation/young collection rather than card-table synchronization | Reduce temporary objects, check survival/promotion and heap |
+| High Pending Cards, rising Scan Heap Roots | Refinement is falling behind or remembered-set work is heavy | Check reference-write patterns, cross-region reference count, and concurrency |
+| High heap occupancy, concurrent marking finishes late | Insufficient headroom relative to live set and allocation during marking | Check promotion, humongous objects, heap max, and IHOP timing |
+| Many humongous regions | Large objects may cause fragmentation or occupy many regions | Reduce large objects, use suitable buffers/chunks; only test region size with data |
+| CPU increases while pauses drop slightly | Concurrent GC/refinement may be competing for resources | Compare application and GC CPU, not pause time alone |
+| Native memory rises roughly proportionally to heap | May include JEP 522's second card table | Compare native memory at the same heap and check other native sources |
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to Avoid
 
-- JEP 522 không làm mọi phép ghi nhanh hơn; nó nhắm vào đồng bộ card table của G1 khi cập nhật reference.
-- Allocation rate và reference-write rate là hai chỉ số khác nhau.
-- Primitive writes vào int[] hoặc float[] không tạo cùng loại reference barrier như gán object reference.
-- Số lần gán reference không đồng nghĩa số card phải refinement; nhiều ghi có thể cùng nằm trong một card.
-- JEP 522 không loại bỏ remembered set, write barrier hoặc công việc scan card.
-- Heap lớn hơn không tự động làm ứng dụng nhanh hơn; cần tính live set, allocation rate, native memory và giới hạn container.
-- G1 không phải real-time collector; MaxGCPauseMillis là mục tiêu mềm, không phải cam kết cho từng pause.
-- JEP 522 không cần cờ bật riêng và không tác động nếu ứng dụng không chạy G1.
-- Tăng G1RSetUpdatingPauseTimePercent có thể giảm concurrent work nhưng tăng công việc trong pause; phải đo cả hai mặt.
-- Không thay đổi nhiều cờ GC cùng lúc vì sẽ không biết yếu tố nào tạo ra kết quả.
+- JEP 522 does not make every write faster; it targets G1 card-table synchronization when updating references.
+- Allocation rate and reference-write rate are two distinct metrics.
+- Primitive writes to `int[]` or `float[]` do not trigger the same kind of reference barrier as object reference assignments.
+- Number of reference assignments does not equal number of cards needing refinement; multiple writes can fall within the same card.
+- JEP 522 does not eliminate remembered sets, write barriers, or card scanning work.
+- A larger heap does not automatically make an application faster; live set, allocation rate, native memory, and container limits must be accounted for.
+- G1 is not a real-time collector; `MaxGCPauseMillis` is a soft goal, not a guarantee for individual pauses.
+- JEP 522 requires no separate enable flag and has no effect if the application does not run G1.
+- Increasing `G1RSetUpdatingPauseTimePercent` can reduce concurrent work but increase work inside pauses; measure both sides.
+- Do not change multiple GC flags at once, as you will not know which factor produced the result.
 
-## 12. Checklist đánh giá workload và heap
+## 12. Workload and Heap Evaluation Checklist
 
-- [ ] Xác nhận JVM thực sự dùng G1 trên JDK 26.
-- [ ] Phân loại workload: allocation-heavy, reference-write-heavy, primitive-write-heavy, mixed hoặc large live set.
-- [ ] Đo riêng allocation rate, promotion rate và live set.
-- [ ] Xác định object sống lâu nào thường xuyên thay đổi reference.
-- [ ] Xem reference writes tập trung trên ít card hay phân tán trên nhiều vùng heap.
-- [ ] Tính native-memory budget, bao gồm chi phí card table bổ sung xấp xỉ 0,2% heap.
-- [ ] Thu thập -Xlog:gc*=debug và log phase khi cần.
-- [ ] Kiểm tra Pending Cards, Scan Heap Roots, Merge Heap Roots và humongous regions.
-- [ ] So sánh JDK cũ và JDK 26 với cùng phần cứng, heap, collector, input và concurrency.
-- [ ] Đo throughput, p50/p95/p99 latency, GC CPU, pause và native memory.
-- [ ] Chỉ tuning region size, pause goal hoặc refinement sau khi có bằng chứng.
-- [ ] Kiểm tra lại bằng load test gần production trước khi áp dụng cấu hình mới.
+- [ ] Confirm the JVM actually uses G1 on JDK 26.
+- [ ] Classify the workload: allocation-heavy, reference-write-heavy, primitive-write-heavy, mixed, or large live set.
+- [ ] Measure allocation rate, promotion rate, and live set separately.
+- [ ] Identify which long-lived objects frequently modify references.
+- [ ] Check whether reference writes concentrate on few cards or scatter across many heap areas.
+- [ ] Calculate the native-memory budget, including the additional card table cost of approximately 0.2% of heap.
+- [ ] Collect `-Xlog:gc*=debug` and phase logs when needed.
+- [ ] Check Pending Cards, Scan Heap Roots, Merge Heap Roots, and humongous regions.
+- [ ] Compare the older JDK and JDK 26 with identical hardware, heap, collector, input, and concurrency.
+- [ ] Measure throughput, p50/p95/p99 latency, GC CPU, pauses, and native memory.
+- [ ] Tune region size, pause goal, or refinement only after obtaining evidence.
+- [ ] Re-verify with a production-like load test before applying new settings.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 522 — G1 GC Improves Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): thiết kế hai card table và mục tiêu giảm đồng bộ giữa mutator và refinement.
-- [Performance Improvements in JDK 26 — Inside Java](https://inside.java/2026/06/09/jdk-26-performance-improvements/): kết quả benchmark throughput, số instruction write barrier và chi phí native memory.
-- [Java SE 26 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): region, card, remembered set, heap sizing và ergonomic defaults.
-- [Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): chẩn đoán Full GC, humongous objects, throughput, pause và remembered-set refinement.
-- [Java SE 26 — Ergonomics](https://docs.oracle.com/en/java/javase/26/gctuning/ergonomics.html): cách JVM chọn collector, heap và điều chỉnh theo hành vi ứng dụng.
-
+- [JEP 522 — G1 GC Improves Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): two-card-table design and goal of reducing synchronization between mutators and refinement.
+- [Performance Improvements in JDK 26 — Inside Java](https://inside.java/2026/06/09/jdk-26-performance-improvements/): throughput benchmark results, write-barrier instruction counts, and native memory cost.
+- [Java SE 26 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): regions, cards, remembered sets, heap sizing, and ergonomic defaults.
+- [Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): diagnosing Full GC, humongous objects, throughput, pauses, and remembered-set refinement.
+- [Java SE 26 — Ergonomics](https://docs.oracle.com/en/java/javase/26/gctuning/ergonomics.html): how the JVM selects the collector, heap, and adjusts to application behavior.

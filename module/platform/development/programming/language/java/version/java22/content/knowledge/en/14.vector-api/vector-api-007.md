@@ -1,47 +1,47 @@
-# Phép toán số học, so sánh, lựa chọn phần tử và kết hợp mask
+# Arithmetic Operations, Comparisons, Element Selection, and Combining Masks
 
-## 1. Phạm vi và phiên bản sử dụng
+## 1. Scope and Version Used
 
-Trong chương **Vector API** của module `JAVA_VERSION_JAVA22`, bài này tập trung vào nhóm thao tác còn hữu ích khi viết mã SIMD trên Java hiện đại: tính toán theo lane, tạo điều kiện bằng phép so sánh, kết hợp mask và chọn giá trị đầu ra.
+Within the **Vector API** chapter of module `JAVA_VERSION_JAVA22`, this lesson focuses on operations that remain practical when writing SIMD code in modern Java: lane-wise computation, creating conditions via comparisons, combining masks, and selecting output values.
 
-Các khái niệm này đã có trong Vector API của Java 22 và tiếp tục hiện diện trong API hiện hành. Bài đối chiếu với **JDK 27**; tại mốc tài liệu này, Vector API vẫn là **incubator**, được phát triển qua JEP 537, chưa phải API chính thức của Java SE. [Javadoc Vector API Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html), [Oracle: thay đổi trong JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
+These concepts existed in Java 22's Vector API and continue to appear in current APIs. This lesson references **JDK 27**; at this documentation milestone, the Vector API remains an **incubator**, evolving under JEP 537, not yet a finalized Java SE API. [Java 22 Vector API Javadoc](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html), [Oracle: Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
 
-Vector API biểu đạt phép tính SIMD trên các lane dữ liệu. Nó không tự tạo nhiều tác vụ Java để xử lý từng phần tử. Khả năng tăng tốc phụ thuộc phần cứng, JVM và mã được sinh ra. [Javadoc: package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+The Vector API expresses SIMD computation over data lanes. It does not automatically spawn multiple Java tasks to handle elements. Actual speedup depends on hardware, JVM, and generated code. [Javadoc: package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-## 2. Ba loại giá trị cần phân biệt
+## 2. Three Value Categories to Distinguish
 
-| Thành phần | Vai trò trong ví dụ dùng `float` |
+| Component | Role in `float` examples |
 | --- | --- |
-| `FloatVector` | Chứa các giá trị số để tính toán |
-| `VectorMask<Float>` | Chứa một điều kiện boolean cho mỗi lane |
-| `VectorSpecies<Float>` | Mô tả kiểu phần tử và hình dạng vector tương thích |
+| `FloatVector` | Holds numeric values for computation |
+| `VectorMask<Float>` | Holds one boolean condition per lane |
+| `VectorSpecies<Float>` | Describes compatible element type and vector shape |
 
-Một phép so sánh vector trả về mask; một phép cộng trả về vector số. Không thể dùng trực tiếp mask như điều kiện `boolean` của câu lệnh `if`.
+A vector comparison returns a mask; a vector addition returns a numeric vector. You cannot use a mask directly as the `boolean` condition of an `if` statement.
 
-Vector và mask tham gia cùng phép toán phải tương thích về species. Dùng species ưu tiên của nền tảng và lấy số lane từ nó:
+Vectors and masks participating in the same operation must have compatible species. Use the platform's preferred species and obtain the lane count from it:
 
 ```java
 static final VectorSpecies<Float> SPECIES = FloatVector.SPECIES_PREFERRED;
 ```
 
-`SPECIES.length()` là số lane, không phải số bit. Không cố định số bước vòng lặp bằng `4`, `8` hoặc `16` khi đã chọn `SPECIES_PREFERRED`. [Javadoc: VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+`SPECIES.length()` is the lane count, not the bit count. Do not hardcode loop strides of `4`, `8`, or `16` after selecting `SPECIES_PREFERRED`. [Javadoc: VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-Các bảng bốn lane dưới đây chỉ giúp quan sát phép tính; chúng không giả định máy thực thi luôn dùng bốn lane.
+The four-lane tables below are only for illustrating computations; they do not assume the execution machine always uses four lanes.
 
-## 3. Phép toán số học hoạt động theo từng lane
+## 3. Arithmetic Operations Work Lane by Lane
 
-Với hai vector `a` và `b`, các thao tác cơ bản tương ứng với phép toán trên từng cặp phần tử:
+Given two vectors `a` and `b`, basic operations correspond to arithmetic on each pair of elements:
 
-| Biểu thức vector | Giá trị tại lane `k` |
+| Vector expression | Value at lane `k` |
 | --- | --- |
 | `a.add(b)` | `a[k] + b[k]` |
 | `a.sub(b)` | `a[k] - b[k]` |
 | `a.mul(b)` | `a[k] * b[k]` |
 | `a.div(b)` | `a[k] / b[k]` |
 
-Ví dụ tính tay:
+Worked example:
 
-| Dữ liệu hoặc phép tính | Lane 0 | Lane 1 | Lane 2 | Lane 3 |
+| Data or operation | Lane 0 | Lane 1 | Lane 2 | Lane 3 |
 | --- | ---: | ---: | ---: | ---: |
 | `a` | -2 | 0 | 3 | 8 |
 | `b` | 1 | 2 | 4 | 2 |
@@ -50,56 +50,56 @@ Ví dụ tính tay:
 | `a.mul(b)` | -2 | 0 | 12 | 16 |
 | `a.div(b)` | -2 | 0 | 0.75 | 4 |
 
-`VectorOperators` cung cấp các token như `ADD`, `SUB`, `MUL`, `DIV` cho dạng gọi `lanewise`. Chẳng hạn, `a.lanewise(VectorOperators.ADD, b)` biểu đạt phép cộng theo lane. [Javadoc: VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+`VectorOperators` provides tokens such as `ADD`, `SUB`, `MUL`, and `DIV` for `lanewise` calls. For instance, `a.lanewise(VectorOperators.ADD, b)` expresses lane-wise addition. [Javadoc: VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-### Kết hợp vector với một giá trị scalar
+### Combining a Vector with a Scalar Value
 
 ```java
 FloatVector transformed = x.mul(2.0f).add(1.0f);
 ```
 
-Đoạn trên tương ứng với `x[k] * 2.0f + 1.0f` ở mỗi lane. Các overload nhận scalar áp dụng cùng một giá trị cho các lane; có thể tạo vector hằng tường minh bằng `FloatVector.broadcast(SPECIES, value)`.
+This corresponds to `x[k] * 2.0f + 1.0f` in each lane. Scalar-accepting overloads apply the same value across lanes; you can also construct an explicit constant vector with `FloatVector.broadcast(SPECIES, value)`.
 
-`FloatVector` là bất biến. Lệnh `x.add(y)` không sửa `x`; muốn sử dụng kết quả phải giữ giá trị trả về hoặc nối tiếp phép toán. [Javadoc: FloatVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
+`FloatVector` is immutable. Calling `x.add(y)` does not modify `x`; to use the result, keep the returned value or chain further operations. [Javadoc: FloatVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
 
-## 4. So sánh tạo một điều kiện cho mỗi lane
+## 4. Comparisons Produce One Condition per Lane
 
 ```java
 VectorMask<Float> nonNegative = x.compare(VectorOperators.GE, 0.0f);
 VectorMask<Float> notTooLarge = x.compare(VectorOperators.LE, 10.0f);
 ```
 
-Các token thường dùng:
+Common comparison tokens:
 
-| Token | Điều kiện tại từng lane |
+| Token | Per-lane condition |
 | --- | --- |
-| `EQ` | Bằng nhau |
-| `NE` | Khác nhau |
-| `LT` | Nhỏ hơn |
-| `LE` | Nhỏ hơn hoặc bằng |
-| `GT` | Lớn hơn |
-| `GE` | Lớn hơn hoặc bằng |
+| `EQ` | Equal |
+| `NE` | Not equal |
+| `LT` | Less than |
+| `LE` | Less than or equal |
+| `GT` | Greater than |
+| `GE` | Greater than or equal |
 
-Có thể so sánh với một scalar hoặc với vector khác. Kết quả vẫn là mask có điều kiện ở vị trí tương ứng. [Javadoc: VectorOperators.Comparison](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.Comparison.html), [Javadoc: các token so sánh](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html#GE).
+You can compare against a scalar or against another vector. The result is still a mask holding the condition at each corresponding position. [Javadoc: VectorOperators.Comparison](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.Comparison.html), [Javadoc: comparison tokens](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html#GE).
 
-Với `x = [-2, 0, 3, 8]`:
+With `x = [-2, 0, 3, 8]`:
 
 ```text
 x >= 0       → [false, true, true, true]
 x <= 10      → [true,  true, true, true]
 ```
 
-Mỗi lane giữ quyết định riêng. Muốn biểu đạt `0 <= x[k] && x[k] <= 10`, kết hợp hai mask thay vì viết `if` cho cả vector.
+Each lane retains its own decision. To express `0 <= x[k] && x[k] <= 10`, combine the two masks instead of writing a single `if` for the whole vector.
 
-## 5. Kết hợp mask bằng logic boolean
+## 5. Combining Masks with Boolean Logic
 
 ```java
 VectorMask<Float> accepted = nonNegative.and(notTooLarge);
 ```
 
-Các phép kết hợp áp dụng theo lane:
+Combination operations apply lane by lane:
 
-| Phương thức | Biểu thức boolean tương ứng |
+| Method | Equivalent boolean expression |
 | --- | --- |
 | `a.and(b)` | `a[k] & b[k]` |
 | `a.or(b)` | `a[k] \| b[k]` |
@@ -107,9 +107,9 @@ Các phép kết hợp áp dụng theo lane:
 | `a.not()` | `!a[k]` |
 | `a.andNot(b)` | `a[k] & !b[k]` |
 
-`andNot` có thứ tự: loại khỏi `a` các lane được chọn trong `b`. Các phép này trả mask mới, không sửa các mask đầu vào. [Javadoc: VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
+`andNot` is order-sensitive: it excludes from `a` the lanes selected in `b`. These operations return a new mask without mutating the input masks. [Javadoc: VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
 
-Bảng chân trị giúp phân biệt các trường hợp:
+Truth table to clarify the cases:
 
 | A | B | A AND B | A OR B | A XOR B | A AND NOT B |
 | --- | --- | --- | --- | --- | --- |
@@ -118,40 +118,40 @@ Bảng chân trị giúp phân biệt các trường hợp:
 | true | false | false | true | true | true |
 | true | true | true | true | false | false |
 
-Ví dụ nghiệp vụ: dữ liệu được chấp nhận khi nằm trong khoảng, hoặc thuộc một nhóm được miễn điều kiện. Viết riêng mask cho từng điều kiện rồi kết hợp giúp người đọc kiểm tra được công thức.
+Business example: data is accepted when it falls within a range or belongs to an exempted group. Writing separate masks for each condition and then combining them makes the formula easy to verify.
 
-### Tóm tắt mask thành một giá trị scalar
+### Summarizing a Mask to a Scalar Value
 
-`anyTrue()` hỏi có lane nào được chọn, `allTrue()` hỏi mọi lane có được chọn không, còn `trueCount()` đếm số lane được chọn.
+`anyTrue()` asks whether any lane is selected, `allTrue()` asks whether all lanes are selected, and `trueCount()` counts how many lanes are selected.
 
 ```java
 int count = accepted.trueCount();
 ```
 
-`if (accepted.anyTrue())` chỉ chọn một nhánh cho cả khối mã. Nó không tự áp dụng phép tính riêng lên các lane đang `true`; việc đó cần masked operation hoặc `blend`.
+`if (accepted.anyTrue())` only chooses a single control-flow branch for the whole code block. It does not automatically restrict subsequent operations to only the `true` lanes; that requires masked operations or `blend`.
 
-## 6. Chọn giá trị bằng `blend`: nhớ đúng chiều
+## 6. Selecting Values with `blend`: Remember the Direction
 
-Hợp đồng quan trọng:
+Key contract:
 
 ```java
 FloatVector result = base.blend(replacement, mask);
 ```
 
-- Mask `false`: lấy lane từ `base`.
-- Mask `true`: lấy lane từ `replacement`.
+- Mask `false`: takes the lane from `base`.
+- Mask `true`: takes the lane from `replacement`.
 
-Tương ứng tại một lane là `mask[k] ? replacement[k] : base[k]`. [Javadoc: FloatVector.blend](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#blend(jdk.incubator.vector.Vector,jdk.incubator.vector.VectorMask)).
+At each lane, this corresponds to `mask[k] ? replacement[k] : base[k]`. [Javadoc: FloatVector.blend](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#blend(jdk.incubator.vector.Vector,jdk.incubator.vector.VectorMask)).
 
-Với điều kiện chấp nhận `0 <= x <= 10`, đầu ra là `2*x+1` khi chấp nhận, còn lại dùng `-1`:
+With the acceptance condition `0 <= x <= 10`, output is `2*x+1` when accepted and `-1` otherwise:
 
-| Thành phần | Lane 0 | Lane 1 | Lane 2 | Lane 3 |
+| Component | Lane 0 | Lane 1 | Lane 2 | Lane 3 |
 | --- | ---: | ---: | ---: | ---: |
 | `x` | -2 | 0 | 3 | 8 |
-| Giá trị thay thế `2*x+1` | -3 | 1 | 7 | 17 |
-| Giá trị nền | -1 | -1 | -1 | -1 |
+| Replacement value `2*x+1` | -3 | 1 | 7 | 17 |
+| Base value | -1 | -1 | -1 | -1 |
 | `accepted` | false | true | true | true |
-| Kết quả | -1 | 1 | 7 | 17 |
+| Result | -1 | 1 | 7 | 17 |
 
 ```java
 FloatVector base = FloatVector.broadcast(SPECIES, -1.0f);
@@ -159,47 +159,47 @@ FloatVector candidate = x.mul(2.0f).add(1.0f);
 FloatVector result = base.blend(candidate, accepted);
 ```
 
-Đảo vị trí `base` và `candidate` sẽ đảo ý nghĩa điều kiện. `blend` ở đây giữ nguyên vị trí lane; nó không gom các phần tử được chọn thành một mảng ngắn hơn.
+Swapping `base` and `candidate` inverts the condition's meaning. `blend` preserves lane positions here; it does not compact selected elements into a shorter array.
 
-Java vẫn đánh giá đối số trước khi gọi phương thức. Trong `base.blend(makeCandidate(), accepted)`, `makeCandidate()` vẫn được gọi dù mask không chọn lane nào. Mask của blend không biến lời gọi đó thành một nhánh scalar đánh giá có điều kiện. [JLS 27, §15.12.4.2](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.12.4.2).
+Java still evaluates arguments before invoking the method. In `base.blend(makeCandidate(), accepted)`, `makeCandidate()` is still called even if the mask selects no lanes. The mask passed to `blend` does not turn that call into a conditionally evaluated scalar branch. [JLS 27, §15.12.4.2](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.12.4.2).
 
-## 7. Lane không được chọn nhận giá trị nào?
+## 7. What Values Do Unselected Lanes Receive?
 
-Không có một quy tắc duy nhất rằng lane `false` luôn bằng zero:
+There is no single rule that `false` lanes always equal zero:
 
-| Thao tác | Tác dụng tại lane mask `false` |
+| Operation | Effect at mask `false` lane |
 | --- | --- |
-| `x.add(y, mask)` | Giữ lane từ `x` |
-| `x.compare(op, y, mask)` | Mask kết quả tại lane đó là `false` |
-| Load mảng có mask | Lane vector được điền zero |
-| Store mảng có mask | Không ghi vị trí tương ứng trong mảng |
+| `x.add(y, mask)` | Retains lane from `x` |
+| `x.compare(op, y, mask)` | Resulting mask at that lane is `false` |
+| Masked array load | Vector lane is filled with zero |
+| Masked array store | Corresponding array position is not written |
 
-Đây là các hợp đồng khác nhau của masked arithmetic, comparison, load và store. [Javadoc: masked operations](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html#masking).
+These are distinct contracts for masked arithmetic, comparisons, loads, and stores. [Javadoc: masked operations](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html#masking).
 
-Ví dụ, nếu yêu cầu ngoài khoảng phải trả `-1`, chỉ gọi `x.mul(2.0f, accepted)` là chưa đủ: các lane bị loại vẫn giữ giá trị gốc từ `x`. Cần biểu đạt rõ giá trị thay thế, chẳng hạn tạo vector nền rồi blend như mục 6.
+For instance, if out-of-range elements must return `-1`, calling `x.mul(2.0f, accepted)` alone is insufficient: excluded lanes retain their original values from `x`. You must explicitly supply the fallback value, such as creating a base vector and blending as in section 6.
 
-## 8. Mask điều kiện và mask biên mảng
+## 8. Condition Masks and Array-Bounds Masks
 
-Giả sử chỉ còn ba phần tử thật nhưng vector có bốn lane. Tạo mask biên bằng:
+Suppose only three real elements remain, while the vector has four lanes. Create the bounds mask with:
 
 ```java
 VectorMask<Float> inBounds = SPECIES.indexInRange(i, input.length);
 ```
 
-Mask chọn lane `k` khi chỉ số `i+k` hợp lệ. [Javadoc: VectorSpecies.indexInRange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#indexInRange(int,int)).
+The mask selects lane `k` when index `i+k` is valid. [Javadoc: VectorSpecies.indexInRange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#indexInRange(int,int)).
 
-Load và store phần đuôi bằng mask này:
+Load and store the tail using this mask:
 
 ```java
 FloatVector x = FloatVector.fromArray(SPECIES, input, i, inBounds);
 result.intoArray(output, i, inBounds);
 ```
 
-Những lane không load được chọn có giá trị zero. Store chỉ ghi các lane `true`, nên các chỉ số ngoài mảng không bị truy cập. [Javadoc: FloatVector load/store](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
+Unselected lanes on load receive zero. The store writes only `true` lanes, so out-of-bounds indices are never accessed. [Javadoc: FloatVector load/store](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html).
 
-### Zero ở lane đệm có thể thỏa điều kiện nghiệp vụ
+### Zero in Padded Lanes Can Satisfy a Business Condition
 
-Nếu điều kiện là `x >= 0`, lane đệm zero cũng vượt qua phép so sánh. Vì vậy, mask chọn dữ liệu thật nên được tạo thành:
+If the condition is `x >= 0`, zero-padded lanes also pass the comparison. Therefore, the mask selecting real matching data should be formed as:
 
 ```java
 VectorMask<Float> selected = inBounds
@@ -207,19 +207,19 @@ VectorMask<Float> selected = inBounds
         .and(x.compare(VectorOperators.LE, high));
 ```
 
-Nếu cần những phần tử thật không được chọn:
+If you need the real elements that did not match:
 
 ```java
 VectorMask<Float> rejected = inBounds.andNot(selected);
 ```
 
-Chỉ dùng `selected.not()` sẽ bật cả lane đệm. Sai sót này dễ lộ ra ở thao tác đếm hoặc kiểm tra toàn bộ điều kiện, ngay cả khi bước store đã có mask biên.
+Using `selected.not()` alone enables padded lanes as well. This mistake easily surfaces in counting or all-match checks, even when the store step uses a bounds mask.
 
-Một hệ quả khác: `selected.allTrue()` có thể trả `false` ở khối cuối dù mọi phần tử thật đều đạt điều kiện. Khi cần hỏi điều đó, có thể so sánh `selected.trueCount() == inBounds.trueCount()`, với điều kiện `selected` đã được giới hạn bởi `inBounds`.
+Another consequence: `selected.allTrue()` can return `false` on the last chunk even if every real element matched the condition. To ask that question, compare `selected.trueCount() == inBounds.trueCount()`, provided `selected` is already constrained by `inBounds`.
 
-## 9. Ví dụ hoàn chỉnh: biến đổi dữ liệu được chọn
+## 9. Complete Example: Transforming Selected Data
 
-Yêu cầu tại mỗi phần tử thật:
+Requirement at each real element:
 
 ```java
 output[j] = input[j] >= low && input[j] <= high
@@ -227,9 +227,9 @@ output[j] = input[j] >= low && input[j] <= high
         : fallback;
 ```
 
-Đồng thời, trả số phần tử nằm trong khoảng. Ví dụ quy định hai mảng không null, cùng độ dài; `low` và `high` hữu hạn, `low <= high`. Phép tính đầu ra tuân theo số học `float` của Java.
+Also return the count of elements falling within the interval. The example assumes both arrays are non-null and have equal length; `low` and `high` are finite with `low <= high`. Output calculations follow Java `float` arithmetic.
 
-Lưu thành `VectorMaskDemo.java`:
+Save as `VectorMaskDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -292,77 +292,77 @@ public class VectorMaskDemo {
 }
 ```
 
-Trên JDK 27 có module Vector API, biên dịch và chạy:
+On JDK 27 with the Vector API module, compile and run:
 
 ```powershell
 javac --add-modules jdk.incubator.vector -d out VectorMaskDemo.java
 java --add-modules jdk.incubator.vector -cp out VectorMaskDemo
 ```
 
-Ví dụ dùng module incubator nên cần resolve `jdk.incubator.vector` ở cả hai bước. Không cần `--enable-preview` cho riêng mã ví dụ này. [Javadoc: module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html), [Oracle: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html), [Oracle: java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Because the example uses an incubator module, `jdk.incubator.vector` must be resolved in both steps. `--enable-preview` is not needed specifically for this sample code. [Javadoc: module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html), [Oracle: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html), [Oracle: java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-Kết quả dự kiến của chương trình:
+Expected program output:
 
 ```text
 [-1.0, 1.0, 21.0, 201.0, -1.0, -1.0, -1.0, -1.0, 1.0]
 matched=4
 ```
 
-Các điểm cần đọc cùng nhau trong ví dụ:
+Points to read together in the example:
 
-1. `inBounds` bảo vệ chỉ số mảng, kể cả khối cuối chưa đủ số lane.
-2. `selected` kết hợp biên mảng với hai điều kiện số học.
-3. `candidate` tính công thức; `base.blend(...)` quyết định giá trị nào xuất hiện ở đầu ra.
-4. Store dùng `inBounds`, để mọi phần tử thật đều được ghi, bao gồm giá trị `fallback` ở phần tử bị loại.
-5. `selected.trueCount()` chỉ đếm phần tử thật đạt điều kiện.
+1. `inBounds` guards array indices, including an incomplete final chunk.
+2. `selected` intersects array bounds with the two arithmetic conditions.
+3. `candidate` computes the formula; `base.blend(...)` determines which value appears in the output.
+4. The store uses `inBounds`, so every real element is written, including `fallback` for rejected elements.
+5. `selected.trueCount()` counts only real elements satisfying the condition.
 
-Nếu store bằng `selected`, các phần tử bị loại sẽ giữ nội dung cũ của `output` thay vì nhận `fallback`. Đây là lỗi có thể bị che giấu nếu dữ liệu khởi tạo vô tình giống giá trị mong muốn.
+If the store used `selected` instead, rejected elements would retain whatever old values were in `output` rather than receiving `fallback`. This bug can stay hidden if initial array contents happen to match the desired fallback.
 
-`chunkLength` giúp chỉ số tiến theo số phần tử thật được xử lý. Khi mảng rỗng, vòng lặp không chạy và trả số đếm bằng zero.
+`chunkLength` advances the index by the number of real elements processed. When the array is empty, the loop does not execute and returns zero.
 
-## 10. Số thực: NaN, vô cực và signed zero
+## 10. Floating Point: NaN, Infinity, and Signed Zero
 
-So sánh số thực cần giữ ngữ nghĩa Java:
+Floating-point comparisons must preserve Java semantics:
 
-| Giá trị | Hệ quả cần nhớ |
+| Value | Consequence to remember |
 | --- | --- |
-| `NaN` | So sánh thứ tự và `EQ` đều cho `false`; `NE` cho `true` |
-| `+Infinity`, `-Infinity` | Có thứ tự so với số hữu hạn |
-| `+0.0f`, `-0.0f` | Bằng nhau trong so sánh số học |
+| `NaN` | Ordering comparisons and `EQ` yield `false`; `NE` yields `true` |
+| `+Infinity`, `-Infinity` | Ordered relative to finite numbers |
+| `+0.0f`, `-0.0f` | Equal in numeric comparisons |
 
-Vì vậy, không được đổi tùy ý `!(x < limit)` thành `x >= limit`: hai biểu thức khác nhau khi `x` là NaN. [JLS 27, §15.20.1 và §15.21.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.20.1).
+Therefore, do not arbitrarily rewrite `!(x < limit)` into `x >= limit`: the two expressions differ when `x` is NaN. [JLS 27, §15.20.1 and §15.21.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.20.1).
 
-Trong ví dụ, NaN không nằm trong khoảng; hai vô cực bị loại vì giới hạn hữu hạn. `-0.0f` nằm trong khoảng `[0, 100]`, nên được đếm và cho kết quả `1.0f`.
+In the example, NaN is outside the interval; both infinities are excluded because the bounds are finite. `-0.0f` falls within `[0, 100]`, so it is counted and produces `1.0f`.
 
-Khi nghiệp vụ cần điều kiện tường minh, có thể dùng:
+When business logic needs explicit checks, you can use:
 
 ```java
 VectorMask<Float> finite = inBounds.and(x.test(VectorOperators.IS_FINITE));
 VectorMask<Float> nan = inBounds.and(x.test(VectorOperators.IS_NAN));
 ```
 
-Hai token này kiểm tra tính hữu hạn và NaN theo lane. [Javadoc: VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html#IS_FINITE).
+These two tokens test finiteness and NaN per lane. [Javadoc: VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html#IS_FINITE).
 
-Mask không tự biến số học `float` thành số thực toán học có độ chính xác vô hạn. Khi thay đổi công thức hoặc yêu cầu sai số, cần đối chiếu lại kết quả scalar tương ứng.
+Masks do not turn `float` arithmetic into infinite-precision real numbers. When changing formulas or error requirements, re-verify against the corresponding scalar result.
 
-## 11. Đọc lỗi theo từng hợp đồng
+## 11. Troubleshooting by Contract
 
-| Lỗi thường gặp | Điều cần sửa |
+| Common bug | What to fix |
 | --- | --- |
-| Lane đúng điều kiện lại nhận giá trị nền | Kiểm tra chiều `base.blend(replacement, mask)` |
-| Gọi phép toán nhưng vector cũ không đổi | Giữ giá trị trả về của thao tác bất biến |
-| Số đếm lớn hơn số phần tử thật | Giao mask điều kiện với `inBounds` trước khi đếm |
-| Phủ định mask làm chọn cả lane đệm | Dùng `inBounds.andNot(selected)` |
-| Đầu ra còn giá trị từ lần chạy trước | Kiểm tra store dùng mask biên hay chỉ mask điều kiện |
-| Khối cuối vượt giới hạn mảng | Dùng load/store có mask biên |
-| `anyTrue()` khiến mọi phần tử cùng được biến đổi | Chuyển quyết định theo lane sang masked operation hoặc blend |
-| NaN đi vào nhánh ngoài dự kiến | Giữ đúng predicate số học; tránh biến đổi logic không hợp lệ với NaN |
-| Không tương thích vector và mask | Dùng cùng species cho các toán hạng liên quan |
+| Matching lanes receive the base value | Check argument order in `base.blend(replacement, mask)` |
+| Operation called yet original vector unchanged | Capture the return value of immutable operations |
+| Count exceeds actual element count | Intersect condition mask with `inBounds` before counting |
+| Negating mask selects padded lanes too | Use `inBounds.andNot(selected)` |
+| Output retains values from previous run | Check whether store uses the bounds mask or only the condition mask |
+| Last chunk exceeds array bounds | Use bounds-masked load and store |
+| `anyTrue()` causes all elements to be transformed | Move per-lane decisions to masked operations or `blend` |
+| NaN enters an unexpected branch | Keep exact numeric predicates; avoid logic rewrites invalid for NaN |
+| Incompatible vector and mask | Use the same species for related operands |
 
-Để đối chiếu một triển khai với công thức scalar, nên có dữ liệu sát hai biên, mảng rỗng, độ dài nhỏ hơn số lane, độ dài không chia hết số lane, toàn bộ đạt hoặc không đạt điều kiện, và các giá trị số thực đặc biệt. Với `L = SPECIES.length()`, các độ dài như `0`, `1`, `L-1`, `L`, `L+1` giúp quan sát các ranh giới này.
+To compare an implementation against a scalar formula, include boundary inputs, empty arrays, lengths shorter than the lane count, lengths not divisible by lane count, all-matching or none-matching inputs, and special floating-point values. With `L = SPECIES.length()`, lengths such as `0`, `1`, `L-1`, `L`, and `L+1` help expose these boundaries.
 
-## 12. Giữ rõ ý nghĩa trước khi tối ưu
+## 12. Keep Semantics Clear Before Optimizing
 
-Mẫu dùng mask ở mọi lượt giúp trình bày thống nhất việc tính toán và xử lý phần đuôi. Nó không bảo đảm là cách nhanh nhất cho mọi CPU hoặc kích thước mảng; tài liệu API cũng lưu ý chi phí của cách dùng mask xuyên suốt vòng lặp. Khi tối ưu, có thể cân nhắc vòng lặp xử lý các vector đầy đủ và phần đuôi riêng, rồi đo trên JDK và phần cứng mục tiêu. [Javadoc: ví dụ vòng lặp Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+The pattern using masks on every iteration presents computation and tail handling uniformly. It is not guaranteed to be the fastest approach for every CPU or array size; the API documentation also notes the overhead of using masks throughout a loop. When optimizing, consider splitting into a full-vector loop and a separate tail, then measure on the target JDK and hardware. [Javadoc: Vector API loop example](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-Với một biểu thức có điều kiện, hãy xác định lần lượt: công thức tính giá trị, predicate chọn lane, giá trị khi predicate sai, và miền chỉ số hợp lệ. Khi bốn phần này rõ ràng, có thể kết hợp phép toán, mask và blend mà vẫn giải thích được kết quả của từng phần tử.
+For any conditional expression, identify in order: the value formula, the lane-selection predicate, the value when the predicate is false, and the valid index range. When these four pieces are clear, you can combine arithmetic operations, masks, and `blend` while still explaining every element's result.

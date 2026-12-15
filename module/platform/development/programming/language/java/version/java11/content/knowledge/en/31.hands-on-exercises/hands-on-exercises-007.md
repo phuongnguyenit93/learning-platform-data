@@ -1,35 +1,35 @@
-# Kết nối HTTPS với cấu hình chứng chỉ kiểm chứng được (Java 11+)
+# Connecting to HTTPS with Verifiable Certificate Configuration (Java 11+)
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài này, bạn có thể: (1) kết nối đến dịch vụ HTTPS bằng `java.net.http.HttpClient` của Java 11; (2) phân biệt chứng chỉ máy chủ, chuỗi chứng chỉ, CA tin cậy, `truststore` và `keystore`; (3) cấu hình một `PKCS12 truststore` riêng cho dịch vụ dùng CA nội bộ; (4) chứng minh kết nối thành công khi chứng chỉ được tin cậy **và** tên máy khớp, đồng thời bị từ chối khi thiếu một trong hai điều kiện; (5) xử lý lỗi TLS mà không vô hiệu hóa xác thực.
+After this lesson, you will be able to: (1) connect to an HTTPS service using Java 11's `java.net.http.HttpClient`; (2) distinguish server certificate, certificate chain, trusted CA, `truststore`, and `keystore`; (3) configure a dedicated `PKCS12 truststore` for a service using an internal CA; (4) verify that a connection succeeds when the certificate is trusted **and** the hostname matches, while being rejected when either condition is missing; and (5) handle TLS errors without disabling verification.
 
-Bài sử dụng các API đang được hỗ trợ trong Java 11 trở lên: `java.net.http`, JSSE (`SSLContext`, `TrustManagerFactory`, `SSLParameters`) và công cụ `keytool`. Khi chạy Java 11 trong thực tế, sử dụng bản phân phối được cập nhật bản vá bảo mật; ví dụ cũng chạy trên các JDK LTS mới hơn.
+This lesson uses APIs supported in Java 11 and later: `java.net.http`, JSSE (`SSLContext`, `TrustManagerFactory`, `SSLParameters`), and the `keytool` utility. When running Java 11 in practice, use a distribution updated with security patches; the examples also run on newer LTS JDKs.
 
-## 1. HTTPS xác minh điều gì?
+## 1. What Does HTTPS Verify?
 
-HTTPS là HTTP qua TLS. Khi client truy cập `https://api.example.com`, chỉ thấy biểu tượng khóa hay kết nối được mã hóa là chưa đủ. Để xác thực đúng máy chủ, client cần kiểm tra:
+HTTPS is HTTP over TLS. When a client accesses `https://api.example.com`, merely seeing a lock icon or an encrypted connection is not enough. To properly authenticate the server, the client must verify:
 
-1. **Chuỗi tin cậy (certificate path):** chứng chỉ máy chủ (leaf) được ký bởi CA trung gian hoặc CA gốc dẫn tới một **trust anchor** mà client tin cậy. Java thường xây dựng và kiểm tra chuỗi theo PKIX, bao gồm chữ ký, thời hạn, ràng buộc CA/thuật toán và các quy tắc liên quan.
-2. **Định danh máy chủ (hostname verification):** tên host trong URL phải phù hợp với `subjectAltName` (SAN) của chứng chỉ. Với tên DNS, cần DNS SAN tương ứng; với IP, cần IP SAN tương ứng. Chỉ đặt `CN=localhost` không thay thế việc khai báo SAN.
-3. **Bắt tay và thông số TLS:** client và server thương lượng bộ mã hóa và phiên bản TLS có thể dùng được. Trong môi trường hiện đại, ưu tiên TLS 1.3 và chấp nhận TLS 1.2 khi cần tương thích.
-4. **Chính sách bổ sung theo yêu cầu hệ thống:** vòng đời CA/chứng chỉ, thu hồi chứng chỉ (OCSP/CRL), nhật ký, kiểm soát proxy và đồng hồ hệ thống. Đừng mặc định rằng mọi chính sách kiểm tra thu hồi đều đã được bật.
+1. **Certificate path (chain of trust):** the server (leaf) certificate is signed by an intermediate CA or root CA leading to a **trust anchor** that the client trusts. Java normally builds and validates the chain according to PKIX, including signatures, validity period, CA/algorithm constraints, and related rules.
+2. **Hostname verification:** the hostname in the URL must match the certificate's `subjectAltName` (SAN). For a DNS name, a corresponding DNS SAN is required; for an IP, a corresponding IP SAN is required. Setting `CN=localhost` alone does not replace declaring a SAN.
+3. **TLS handshake and parameters:** the client and server negotiate a mutually supported cipher suite and TLS version. In modern environments, prefer TLS 1.3 and allow TLS 1.2 when compatibility is required.
+4. **Additional policies per system requirements:** CA/certificate lifecycle, certificate revocation (OCSP/CRL), logging, proxy controls, and the system clock. Do not assume that all revocation checks are enabled by default.
 
-**Truststore** chứa các chứng chỉ gốc/CA (hoặc chứng chỉ được tin cậy trực tiếp) mà client chấp nhận. **Keystore máy chủ** chứa khóa riêng của máy chủ cùng chuỗi chứng chỉ để server chứng minh danh tính. Chúng có vai trò khác nhau. Chứng chỉ công khai không phải bí mật, nhưng một CA chỉ được thêm vào truststore sau khi đối chiếu nguồn và dấu vân tay SHA-256 qua kênh tin cậy.
+A **truststore** holds root/CA certificates (or directly trusted certificates) accepted by the client. A **server keystore** holds the server's private key along with its certificate chain so the server can prove its identity. They serve different roles. Public certificates are not secrets, yet a CA should only be added to a truststore after verifying its source and SHA-256 fingerprint over a trusted out-of-band channel.
 
-Java có kho CA mặc định của JDK (thường là `$JAVA_HOME/lib/security/cacerts`). Với website dùng CA công cộng đã được JDK tin cậy, dùng `HttpClient` mặc định là đủ. Với CA riêng của tổ chức, tạo truststore riêng và gắn vào client cụ thể để kiểm soát phạm vi tin cậy.
+Java includes a default JDK CA store (typically `$JAVA_HOME/lib/security/cacerts`). For websites using public CAs already trusted by the JDK, the default `HttpClient` suffices. For an organization's private CA, create a dedicated truststore and attach it to a specific client to scope trust.
 
-## 2. Chuẩn bị
+## 2. Preparation
 
-- JDK 11 hoặc mới hơn với `java`, `javac`, `keytool` khả dụng trong terminal; có thể kiểm tra bằng `java -version` và `javac -version`.
-- Một thư mục thực hành chứa các tệp `VerifiedHttpsClient.java` và, cho bài kiểm thử cục bộ, `LocalHttpsServer.java`.
-- Với hệ thống nội bộ thật: URL HTTPS chính xác, chứng chỉ CA được cấp bởi quản trị PKI, và dấu vân tay CA đã kiểm chứng **độc lập**. Không tải rồi tin ngay một chứng chỉ lấy từ kết nối đang báo lỗi.
+- JDK 11 or later with `java`, `javac`, and `keytool` available in your terminal; verify with `java -version` and `javac -version`.
+- A practice directory containing `VerifiedHttpsClient.java` and, for local testing, `LocalHttpsServer.java`.
+- For a real internal system: the exact HTTPS URL, the CA certificate issued by PKI administration, and an **independently** verified CA fingerprint. Never download and immediately trust a certificate taken from a failing connection.
 
-Không cần thư viện HTTP bên thứ ba. Các lệnh `keytool` phía dưới sẽ hỏi mật khẩu tương tác, vì vậy không đặt mật khẩu sản xuất trực tiếp trong dòng lệnh hoặc mã nguồn.
+No third-party HTTP libraries are needed. The `keytool` commands below prompt for passwords interactively, so do not put production passwords directly on the command line or in source code.
 
-## 3. Viết HTTPS client xác thực chứng chỉ
+## 3. Writing a Certificate-Verifying HTTPS Client
 
-Tạo tệp **`VerifiedHttpsClient.java`**:
+Create **`VerifiedHttpsClient.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -62,8 +62,8 @@ public final class VerifiedHttpsClient {
             throw new IllegalArgumentException("A valid HTTPS URL is required");
         }
 
-        // Khong co duong dan truststore: su dung CA mac dinh cua JDK.
-        // Co duong dan: chi tin cay cac anchor trong truststore do.
+        // No truststore path: use the JDK default CAs.
+        // With a path: trust only the anchors in that truststore.
         SSLContext context = args.length == 2
                 ? contextFromTruststore(Path.of(args[1]))
                 : SSLContext.getDefault();
@@ -121,30 +121,30 @@ public final class VerifiedHttpsClient {
 }
 ~~~
 
-Biên dịch và thử với một website HTTPS công cộng có chứng chỉ hợp lệ:
+Compile and test against a public HTTPS website with a valid certificate:
 
 ~~~bash
 javac VerifiedHttpsClient.java
 java VerifiedHttpsClient https://example.com/
 ~~~
 
-Nếu bắt tay TLS và request HTTP thành công, chương trình in `HTTP status: <mã HTTP>` và nội dung phản hồi. Mã HTTP do máy chủ trả về có thể thay đổi, nên **không** coi một mã nhất định là bằng chứng duy nhất của bảo mật; bằng chứng quan trọng ở bước này là Java đã hoàn thành bắt tay TLS, xác thực chuỗi chứng chỉ và hostname thay vì ném lỗi TLS.
+If the TLS handshake and HTTP request succeed, the program prints `HTTP status: <HTTP code>` and the response content. The HTTP status code returned by the server may vary, so **do not** treat a specific code as the sole proof of security; the critical proof in this step is that Java completed the TLS handshake and validated the certificate chain and hostname instead of throwing a TLS error.
 
-**Giải thích các thành phần chính:**
+**Explanation of key components:**
 
-- `SSLContext.getDefault()` sử dụng cấu hình tin cậy mặc định. `TrustManagerFactory` khởi tạo từ PKCS12 tạo bộ xác minh chứng chỉ cho **đúng truststore được truyền vào**; `context.init(null, tmf.getTrustManagers(), null)` không cấu hình chứng chỉ client, vì bài này chỉ xác thực server.
-- `setEndpointIdentificationAlgorithm("HTTPS")` nêu rõ chính sách xác thực endpoint. `HttpClient` của JDK vốn thực hiện xác thực hostname cho HTTPS; tuyệt đối không bật cơ chế hệ thống dùng để vô hiệu hóa nó.
-- `setProtocols` giới hạn bắt tay vào TLS 1.3/1.2 được JDK hỗ trợ. Để mặc các cấu hình thuật toán an toàn và danh sách cipher suite của JDK đã cập nhật, không ép bộ mã hóa yếu.
-- `connectTimeout` giới hạn thời gian thiết lập kết nối; `HttpRequest.timeout` giới hạn thời gian xử lý request. `Redirect.NEVER` giúp ví dụ không âm thầm chuyển sang host khác.
-- Client dùng truststore riêng **không tự động cộng thêm** các CA của `cacerts`. Vì vậy, nếu `client-trust.p12` chỉ chứa CA nội bộ, dùng nó để gọi website CA công cộng có thể thất bại. Có thể dùng hai `HttpClient` khác nhau theo đích đến, hoặc xây dựng truststore hợp nhất đã được rà soát khi thật sự cần.
+- `SSLContext.getDefault()` uses the default trust configuration. `TrustManagerFactory` initialized from PKCS12 creates a certificate verifier for **strictly the supplied truststore**; `context.init(null, tmf.getTrustManagers(), null)` does not configure a client certificate, because this exercise authenticates only the server.
+- `setEndpointIdentificationAlgorithm("HTTPS")` explicitly states the endpoint verification policy. The JDK `HttpClient` already performs hostname verification for HTTPS by default; never enable any system property to disable it.
+- `setProtocols` restricts the handshake to TLS 1.3/1.2 supported by the JDK. Leave the JDK's updated secure algorithm constraints and cipher suite list intact; do not force weak ciphers.
+- `connectTimeout` limits connection establishment time; `HttpRequest.timeout` limits request processing time. `Redirect.NEVER` prevents the example from silently redirecting to another host.
+- A client using a custom truststore **does not automatically include** the CAs from `cacerts`. Therefore, if `client-trust.p12` contains only an internal CA, using it to call a public-CA website can fail. You can use two separate `HttpClient` instances by destination, or build a vetted combined truststore when truly needed.
 
-## 4. Kiểm thử cục bộ: có tin cậy mới được kết nối
+## 4. Local Testing: Connect Only When Trusted
 
-Phần này chạy HTTPS server nhỏ bằng module chuẩn `jdk.httpserver` để tạo ba tình huống có thể lặp lại: **không tin cậy**, **tin cậy đúng host**, **tin cậy nhưng sai host**. Chứng chỉ tự ký chỉ dùng trong **lab**; môi trường sản xuất nên dùng CA nội bộ/quy trình PKI được quản trị.
+This section runs a small HTTPS server using the standard `jdk.httpserver` module to create three repeatable scenarios: **untrusted**, **trusted with matching host**, and **trusted with mismatched host**. Self-signed certificates are only for **lab** use; production environments should use a managed internal CA/PKI process.
 
-### Bước 4.1 — Tạo chứng chỉ thử nghiệm có SAN
+### Step 4.1 — Generate a Test Certificate with SAN
 
-Chạy trong thư mục thực hành:
+Run in the practice directory:
 
 ~~~bash
 keytool -genkeypair -alias lab-server -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -dname "CN=localhost,O=TLS-Lab" -ext "SAN=dns:localhost" -validity 30 -keystore server.p12 -storetype PKCS12
@@ -152,11 +152,11 @@ keytool -exportcert -rfc -alias lab-server -file lab-server.pem -keystore server
 keytool -printcert -v -file lab-server.pem
 ~~~
 
-`server.p12` chứa **khóa riêng** của server và chứng chỉ tự ký; hãy bảo vệ tệp này. `lab-server.pem` chỉ chứa chứng chỉ công khai. Lệnh cuối cho phép kiểm tra `SubjectAlternativeName` có `DNSName: localhost`, thời hạn và dấu vân tay SHA-256. Ghi nhớ mật khẩu `server.p12` đã nhập ở bước đầu.
+`server.p12` holds the server's **private key** and self-signed certificate; protect this file. `lab-server.pem` holds only the public certificate. The last command lets you inspect `SubjectAlternativeName` showing `DNSName: localhost`, validity dates, and the SHA-256 fingerprint. Remember the `server.p12` password entered in the first step.
 
-### Bước 4.2 — Viết HTTPS server chạy trên máy cục bộ
+### Step 4.2 — Write a Local HTTPS Server
 
-Tạo tệp **`LocalHttpsServer.java`**:
+Create **`LocalHttpsServer.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -216,136 +216,136 @@ public final class LocalHttpsServer {
 }
 ~~~
 
-Biên dịch trong một terminal:
+Compile in a terminal:
 
 ~~~bash
 javac --add-modules jdk.httpserver LocalHttpsServer.java
 ~~~
 
-Đặt biến môi trường `TLS_SERVER_KEYSTORE_PASSWORD` bằng mật khẩu của `server.p12`, sau đó chạy ở **terminal A**:
+Set the `TLS_SERVER_KEYSTORE_PASSWORD` environment variable to the password of `server.p12`, then run in **terminal A**:
 
 ~~~bash
 java --add-modules jdk.httpserver LocalHttpsServer
 ~~~
 
-Trên PowerShell, với **mật khẩu lab** có thể nhập biến môi trường tương tác bằng `$env:TLS_SERVER_KEYSTORE_PASSWORD = Read-Host 'Server keystore password'` trước khi chạy server. Trong ứng dụng thực tế, đưa mật khẩu qua cơ chế quản lý bí mật của môi trường triển khai; tránh ghi mật khẩu vào lệnh có thể lưu lịch sử. Server chỉ lắng nghe địa chỉ loopback IPv4 `127.0.0.1`, cổng `8443`. Dừng bằng `Ctrl+C` sau khi thực hành.
+In PowerShell, for a **lab password**, you can enter the environment variable interactively via `$env:TLS_SERVER_KEYSTORE_PASSWORD = Read-Host 'Server keystore password'` before starting the server. In real applications, supply the password via the deployment environment's secret manager; avoid putting passwords in commands that may be saved in shell history. The server listens only on the IPv4 loopback address `127.0.0.1`, port `8443`. Stop it with `Ctrl+C` after practicing.
 
-### Bước 4.3 — Tạo truststore cho client
+### Step 4.3 — Create the Client Truststore
 
-Đối chiếu SHA-256 fingerprint của `lab-server.pem` đã tạo trên máy của mình. Chỉ sau đó nhập nó vào truststore dùng riêng cho lab:
+Verify the SHA-256 fingerprint of `lab-server.pem` created on your machine. Only then import it into a dedicated lab truststore:
 
 ~~~bash
 keytool -importcert -alias lab-server -file lab-server.pem -keystore client-trust.p12 -storetype PKCS12
 keytool -list -v -keystore client-trust.p12 -storetype PKCS12
 ~~~
 
-Xác nhận tin cậy khi `keytool` hỏi và đặt mật khẩu mới cho `client-trust.p12`. Trong kết quả `-list -v`, mục `lab-server` là `trustedCertEntry`; đây là **chứng chỉ được tin cậy**, không phải khóa riêng. Trên **terminal B**, đặt biến môi trường `TLS_TRUSTSTORE_PASSWORD` bằng mật khẩu của `client-trust.p12` (PowerShell: `$env:TLS_TRUSTSTORE_PASSWORD = Read-Host 'Client truststore password'`).
+Confirm trust when `keytool` prompts and set a new password for `client-trust.p12`. In the `-list -v` output, the `lab-server` entry is `trustedCertEntry`; this is a **trusted certificate**, not a private key. In **terminal B**, set the `TLS_TRUSTSTORE_PASSWORD` environment variable to the password of `client-trust.p12` (PowerShell: `$env:TLS_TRUSTSTORE_PASSWORD = Read-Host 'Client truststore password'`).
 
-### Bước 4.4 — Chạy các ca kiểm thử
+### Step 4.4 — Run the Test Cases
 
-Biên dịch client trước nếu chưa biên dịch: `javac VerifiedHttpsClient.java`. Server ở terminal A phải đang chạy. Để tên `localhost` chắc chắn đi đến loopback IPv4 của ví dụ, các lệnh thử sau dùng tùy chọn JVM `-Djava.net.preferIPv4Stack=true`.
+Compile the client first if not already compiled: `javac VerifiedHttpsClient.java`. The server in terminal A must be running. To ensure `localhost` resolves to the example's IPv4 loopback address, the test commands below pass the JVM option `-Djava.net.preferIPv4Stack=true`.
 
-**Ca A — Không tin cậy chứng chỉ tự ký (phải thất bại):**
+**Case A — Self-signed certificate not trusted (must fail):**
 
 ~~~bash
 java -Djava.net.preferIPv4Stack=true VerifiedHttpsClient https://localhost:8443/
 ~~~
 
-Client dùng CA mặc định, không có chứng chỉ lab. Kỳ vọng: `SSLHandshakeException` (thường kèm `PKIX path building failed`). Đây là kết quả **đúng**, không phải lỗi cần “bỏ xác minh” để sửa.
+The client uses the default CAs, which do not include the lab certificate. Expected: `SSLHandshakeException` (typically with `PKIX path building failed`). This is the **correct** outcome, not an error to "fix" by disabling verification.
 
-**Ca B — Truststore đúng, hostname đúng (phải thành công):**
+**Case B — Correct truststore, matching hostname (must succeed):**
 
 ~~~bash
 java -Djava.net.preferIPv4Stack=true VerifiedHttpsClient https://localhost:8443/ client-trust.p12
 ~~~
 
-Kết quả mong đợi khi server chạy đúng mã ở trên:
+Expected output when the server runs the exact code above:
 
 ~~~text
 HTTP status: 200
 Body: TLS OK
 ~~~
 
-**Ca C — Truststore đúng, hostname sai (phải thất bại):**
+**Case C — Correct truststore, mismatched hostname (must fail):**
 
 ~~~bash
 java -Djava.net.preferIPv4Stack=true VerifiedHttpsClient https://127.0.0.1:8443/ client-trust.p12
 ~~~
 
-Mặc dù địa chỉ IP trỏ tới cùng server và client tin cậy chứng chỉ của nó, chứng chỉ chỉ có `DNSName: localhost`, không có `IPAddress: 127.0.0.1`. Kỳ vọng: lỗi xác thực hostname/SAN, thường được bọc trong `SSLHandshakeException`. Nếu môi trường có proxy hoặc chính sách mạng bất thường, cần kiểm tra kết nối đã tới đúng server local trước khi kết luận từ thông báo lỗi.
+Even though the IP address points to the same server and the client trusts its certificate, the certificate only has `DNSName: localhost`, not `IPAddress: 127.0.0.1`. Expected: a hostname/SAN verification failure, typically wrapped in `SSLHandshakeException`. If the environment has a proxy or unusual network policy, verify that the connection reached the local server before drawing conclusions from the error message.
 
-| Ca | Chuỗi/chứng chỉ tin cậy? | Host trong URL khớp SAN? | Kết quả mong đợi |
+| Case | Chain/certificate trusted? | URL host matches SAN? | Expected result |
 | --- | --- | --- | --- |
-| A | Không | Có | TLS từ chối |
-| B | Có | Có | HTTP 200, `TLS OK` |
-| C | Có | Không | TLS từ chối |
+| A | No | Yes | TLS rejected |
+| B | Yes | Yes | HTTP 200, `TLS OK` |
+| C | Yes | No | TLS rejected |
 
-**Điểm rút ra:** nhập một chứng chỉ vào truststore **không** có nghĩa cho phép dùng chứng chỉ đó cho mọi tên miền. Xác minh chuỗi tin cậy và xác minh hostname phải cùng đạt yêu cầu.
+**Takeaway:** importing a certificate into a truststore does **not** mean allowing that certificate for arbitrary domain names. Both trust-chain verification and hostname verification must succeed.
 
-## 5. Áp dụng vào API nội bộ có CA thực
+## 5. Applying to an Internal API with a Real CA
 
-Trong production, không khuyến khích nhập mỗi chứng chỉ leaf tự ký như lab. Dùng chứng chỉ **CA gốc/trung gian được tổ chức phê duyệt** làm trust anchor phù hợp, có quản trị phát hành, thu hồi và luân chuyển. Quy trình:
+In production, importing individual self-signed leaf certificates as in the lab is discouraged. Use an **organization-approved root/intermediate CA** certificate as the proper trust anchor, with managed issuance, revocation, and rotation. Workflow:
 
-1. Nhận `company-root-ca.pem` từ kênh phân phối PKI tin cậy, đối chiếu SHA-256 fingerprint từ kênh độc lập. Xem nội dung bằng `keytool -printcert -v -file company-root-ca.pem`; kiểm tra CA, thời hạn và nguồn phát hành.
-2. Nhập CA đã xác minh vào truststore riêng, ví dụ:
+1. Obtain `company-root-ca.pem` from a trusted PKI distribution channel and verify its SHA-256 fingerprint via an independent channel. Inspect its contents with `keytool -printcert -v -file company-root-ca.pem`; verify the CA, validity period, and issuer.
+2. Import the verified CA into a dedicated truststore, for example:
 
 ~~~bash
 keytool -importcert -alias company-root -file company-root-ca.pem -keystore company-trust.p12 -storetype PKCS12
 keytool -list -v -keystore company-trust.p12 -storetype PKCS12
 ~~~
 
-3. Đặt `TLS_TRUSTSTORE_PASSWORD` qua cơ chế bí mật của môi trường, giữ `company-trust.p12` trong nơi chỉ tài khoản ứng dụng được đọc. Gọi:
+3. Supply `TLS_TRUSTSTORE_PASSWORD` via the environment's secret mechanism, and keep `company-trust.p12` in a location readable only by the application account. Invoke:
 
 ~~~bash
 java VerifiedHttpsClient https://api.internal.example/ company-trust.p12
 ~~~
 
-4. Xác nhận chứng chỉ server có SAN cho **đúng** `api.internal.example`, chuỗi trung gian đầy đủ, thời gian hợp lệ và thuật toán được JDK cho phép. Địa chỉ URL phải là DNS name đã cấp chứng chỉ; không đổi sang IP nếu chứng chỉ không có IP SAN tương ứng.
+4. Confirm the server certificate has a SAN for **exactly** `api.internal.example`, a complete intermediate chain, valid dates, and algorithms permitted by the JDK. The URL must use the DNS name issued on the certificate; do not switch to an IP unless the certificate carries a matching IP SAN.
 
-Nếu service dùng mTLS, ngoài cấu hình `TrustManagerFactory` để **tin cậy server**, client còn cần `KeyManagerFactory` và chứng chỉ/khóa riêng **của client** do hệ thống cấp. Đây là yêu cầu bổ sung, không phải lý do bỏ kiểm tra server.
+If the service uses mTLS, in addition to configuring `TrustManagerFactory` to **trust the server**, the client also needs a `KeyManagerFactory` and a **client** certificate/private key provisioned by the system. That is an additional requirement, not a reason to skip server verification.
 
-## 6. Chẩn đoán lỗi theo nguyên nhân
+## 6. Diagnosing Errors by Root Cause
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra/cách xử lý |
+| Symptom | Common cause | Check/remediation |
 | --- | --- | --- |
-| `PKIX path building failed` / `unable to find valid certification path` | Thiếu CA đáng tin cậy, thiếu intermediate, dùng nhầm truststore hoặc proxy HTTPS đổi chứng chỉ | Kiểm tra chuỗi chứng chỉ phía server và CA được phép tin; thêm **đúng CA đã xác minh** vào truststore, không chấp nhận bừa chứng chỉ đang lỗi |
-| `No subject alternative DNS name matching...` / `No subject alternative names matching IP address...` | URL không khớp SAN | Dùng DNS/IP được ghi trong SAN hoặc cấp lại chứng chỉ có SAN đúng; không tắt hostname verification |
-| `CertificateExpiredException` / `CertificateNotYetValidException` | Chứng chỉ hết hạn/chưa hiệu lực hoặc sai đồng hồ | Kiểm tra giờ hệ thống, `Not Before`/`Not After` và cấp chứng chỉ mới |
-| `IOException` khi tải PKCS12 / sai mật khẩu | Sai đường dẫn, mật khẩu, định dạng hoặc quyền đọc | Kiểm tra `-storetype PKCS12`, `keytool -list`, đường dẫn và cách cấp secret |
-| `SSLHandshakeException`: protocol/cipher mismatch | Một phía chỉ cho TLS/thuật toán cũ hoặc cấu hình quá hạn chế | Kiểm tra TLS 1.2/1.3 và chính sách bảo mật hai đầu; sửa server/JDK, không bật lại giao thức yếu |
-| `ConnectException` / timeout | DNS, server chưa chạy, proxy, firewall, sai cổng | Kiểm tra TCP và cấu hình mạng trước; đây chưa phải kết luận về chứng chỉ |
+| `PKIX path building failed` / `unable to find valid certification path` | Missing trusted CA, missing intermediate, wrong truststore, or HTTPS proxy swapping certificates | Inspect server certificate chain and allowed CAs; add **the verified CA** to the truststore, never blindly accept the failing leaf certificate |
+| `No subject alternative DNS name matching...` / `No subject alternative names matching IP address...` | URL does not match SAN | Use the DNS/IP listed in SAN or reissue the certificate with the proper SAN; do not disable hostname verification |
+| `CertificateExpiredException` / `CertificateNotYetValidException` | Expired/not-yet-valid certificate or skewed clock | Check system clock, `Not Before`/`Not After`, and issue a fresh certificate |
+| `IOException` loading PKCS12 / wrong password | Wrong path, password, format, or read permissions | Check `-storetype PKCS12`, `keytool -list`, file path, and secret delivery |
+| `SSLHandshakeException`: protocol/cipher mismatch | One side allows only legacy TLS/algorithms or config is overly restrictive | Inspect TLS 1.2/1.3 and security policies on both ends; fix server/JDK rather than re-enabling weak protocols |
+| `ConnectException` / timeout | DNS, server not running, proxy, firewall, wrong port | Check TCP and network configuration first; this is not yet a certificate conclusion |
 
-Khi debug tại môi trường thử nghiệm, có thể bật thông tin bắt tay và đường dẫn chứng chỉ:
+When debugging in a test environment, you can enable handshake and certpath diagnostics:
 
 ~~~bash
 java -Djavax.net.debug=ssl,handshake -Djava.security.debug=certpath VerifiedHttpsClient https://api.internal.example/ company-trust.p12
 ~~~
 
-Log có thể rất dài và chứa metadata về phiên TLS/certificate; chỉ thu thập, chia sẻ theo chính sách bảo mật của hệ thống. Không kết luận “HTTPS an toàn” chỉ vì nhận được mã HTTP thành công qua client đã bị cấu hình bỏ xác minh.
+The logs can be very verbose and contain TLS session/certificate metadata; collect and share them only according to system security policy. Never conclude "HTTPS is secure" merely because you got an HTTP success status through a client configured to skip verification.
 
-## 7. Lưu ý bảo mật và vận hành
+## 7. Security and Operations Notes
 
-- **Không** viết `X509TrustManager` “trust all”, `HostnameVerifier` luôn trả `true`, hoặc bật `jdk.internal.httpclient.disableHostnameVerification`. Các cách này khiến kết nối dễ bị tấn công trung gian dù dữ liệu vẫn được mã hóa.
-- Không sửa `cacerts` dùng chung toàn máy chỉ để chữa lỗi một dịch vụ; ưu tiên `SSLContext`/truststore riêng cho ứng dụng và kiểm soát thay đổi CA. Không nhét khóa riêng server vào truststore của client.
-- Không coi việc tải chứng chỉ đang được máy chủ trả về rồi nhập ngay làm xác minh danh tính. Kẻ tấn công có thể thay thế chứng chỉ trên chính đường truyền đó; phải xác thực fingerprint/CA ngoài băng.
-- Lập lịch theo dõi hạn chứng chỉ, thay CA/chứng chỉ trước khi hết hạn, kiểm thử sau luân chuyển. Chỉ tin cậy trực tiếp leaf (như lab) có thể làm client ngừng hoạt động khi leaf được cấp lại; PKI có CA quản trị giúp xoay vòng an toàn hơn.
-- Đảm bảo JVM được vá và đồng hồ hệ thống đúng. Hạn chế TLS vào 1.2/1.3 theo yêu cầu môi trường; không bỏ thuật toán bị chặn bởi `jdk.tls.disabledAlgorithms` để kết nối hệ thống cũ.
-- Nếu chính sách yêu cầu kiểm tra thu hồi chứng chỉ, thiết kế và xác minh OCSP/CRL/PKIX revocation một cách riêng biệt. Đừng giả định chỉ dùng `TrustManagerFactory` là đã thỏa mọi chính sách revocation.
-- Nếu cần tự động chuyển hướng URL, xét từng host/đích tin cậy và không tự động gửi token sang địa chỉ ngoài dự kiến. Ví dụ đặt `Redirect.NEVER` để việc thử nghiệm minh bạch.
-- Không in nội dung phản hồi, bí mật hoặc TLS debug log nhạy cảm trong log production chỉ vì ví dụ minh họa có `System.out.println`. Áp dụng ghi log có kiểm soát.
+- **Never** write a "trust all" `X509TrustManager`, a `HostnameVerifier` that always returns `true`, or enable `jdk.internal.httpclient.disableHostnameVerification`. These leave connections vulnerable to man-in-the-middle attacks even though traffic is encrypted.
+- Do not modify the machine-wide `cacerts` just to fix one service; prefer an application-specific `SSLContext`/truststore and tightly govern CA changes. Never put the server's private key into the client's truststore.
+- Never treat downloading whatever certificate a server currently presents and importing it immediately as identity verification. An attacker can swap the certificate in transit; always verify the fingerprint/CA out-of-band.
+- Schedule certificate expiration monitoring, rotate CAs/certificates before expiry, and test after rotation. Trusting a leaf directly (as in the lab) can break the client when the leaf is reissued; a managed CA PKI enables safer rotation.
+- Keep the JVM patched and the system clock accurate. Restrict TLS to 1.2/1.3 per environment policy; do not re-enable algorithms blocked by `jdk.tls.disabledAlgorithms` to talk to legacy systems.
+- If policy requires certificate revocation checks, design and verify OCSP/CRL/PKIX revocation separately. Do not assume using `TrustManagerFactory` alone satisfies all revocation policies.
+- If automatic URL redirects are required, validate every target host/destination and avoid automatically forwarding tokens to unexpected origins. The example uses `Redirect.NEVER` to keep testing transparent.
+- Do not print response bodies, secrets, or sensitive TLS debug logs in production logs just because the illustrative example uses `System.out.println`. Apply controlled logging.
 
-## 8. Tự đánh giá sau thực hành
+## 8. Post-Practice Self-Assessment
 
-1. Giải thích vì sao ca A thất bại mặc dù server đã mã hóa HTTPS.
-2. Chỉ ra phần nào của mã quyết định CA nào được tin cậy, và phần nào yêu cầu xác minh hostname.
-3. Dự đoán điều gì xảy ra nếu gọi `https://example.com/` bằng `client-trust.p12` chỉ có chứng chỉ lab.
-4. Giải thích vì sao lỗi SAN không thể sửa bằng cách chỉ thêm CA vào truststore.
-5. Trình bày cách lấy và xác minh fingerprint CA của tổ chức trước khi nhập; liệt kê bước kiểm tra khi chứng chỉ hết hạn hoặc server thiếu intermediate.
+1. Explain why Case A fails even though the server uses HTTPS encryption.
+2. Point out which part of the code determines which CAs are trusted, and which part enforces hostname verification.
+3. Predict what happens if you call `https://example.com/` using `client-trust.p12` containing only the lab certificate.
+4. Explain why a SAN error cannot be fixed simply by adding a CA to the truststore.
+5. Describe how to obtain and verify an organization CA's fingerprint before importing it; list the checks to perform when a certificate expires or a server omits an intermediate certificate.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 11 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `sslContext`, `sslParameters`, timeout, redirect.
-- [Java SE 11 — `SSLParameters`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html): cấu hình endpoint identification và TLS protocols.
-- [Java SE 11 — `keytool`](https://docs.oracle.com/en/java/javase/11/tools/keytool.html): tạo, xuất, kiểm tra, nhập chứng chỉ và truststore.
-- [OpenJDK — Trust Management in the JDK Libraries](https://ops.java/security/trust/): trust anchor, `cacerts`, PKCS12.
-- [OpenJDK — Default TLS Versions](https://ops.java/security/articles/default-tls-versions/): TLS 1.2/1.3 trong JDK hiện đại.
+- [Java SE 11 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `sslContext`, `sslParameters`, timeouts, redirects.
+- [Java SE 11 — `SSLParameters`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html): configuring endpoint identification and TLS protocols.
+- [Java SE 11 — `keytool`](https://docs.oracle.com/en/java/javase/11/tools/keytool.html): generating, exporting, inspecting, and importing certificates and truststores.
+- [OpenJDK — Trust Management in the JDK Libraries](https://ops.java/security/trust/): trust anchors, `cacerts`, PKCS12.
+- [OpenJDK — Default TLS Versions](https://ops.java/security/articles/default-tls-versions/): TLS 1.2/1.3 in modern JDKs.

@@ -1,40 +1,40 @@
-# Không dùng bộ đếm thống kê thay cho điều kiện kiểm soát chính xác
+# Do Not Use Statistical Counters as Exact Control Conditions
 
-**Chủ đề cha:** Biến tích lũy trong lập trình đồng thời Java. **Vấn đề trọng tâm:** Vì sao `LongAdder`, `DoubleAdder` và `LongAccumulator` phù hợp để thu thập thống kê dưới tranh chấp nhưng **không được dùng kết quả tổng hợp đang thay đổi làm điều kiện quyết định chính xác** như giới hạn quota, số ghế còn lại, tồn kho, số phiên kết nối tối đa, số lần được cấp quyền hoặc kiểm tra điều kiện chỉ cho một thread đi tiếp.
+**Parent topic:** Accumulators in Java concurrency. **Core issue:** Why `LongAdder`, `DoubleAdder`, and `LongAccumulator` are suitable for collecting statistics under contention, yet **their aggregated values must not be used as exact decision conditions** such as quota limits, remaining seats, inventory, maximum active connections, granted permissions, or checks allowing only a single thread to proceed.
 
-**Phạm vi phiên bản:** Các lớp tích lũy trong `java.util.concurrent.atomic`, `AtomicLong`, `AtomicInteger`, `AtomicReference`, `Semaphore`, `CountDownLatch` và `Future` đều còn là API Java SE hiện hành. Những ví dụ có cú pháp hoàn chỉnh dùng **Java 17+**, với lệnh biên dịch/chạy và stdout xác định. Một vài code sample dùng `record` của Java 17; không khẳng định `record` thuộc Java 8.
+**Version scope:** The accumulator classes in `java.util.concurrent.atomic`, `AtomicLong`, `AtomicInteger`, `AtomicReference`, `Semaphore`, `CountDownLatch`, and `Future` are all current Java SE APIs. Examples with complete syntax use **Java 17+**, with compile/run commands and deterministic stdout. A few code samples use Java 17 `record`; it is not claimed that `record` belongs to Java 8.
 
-> **Tư tưởng:** Bộ đếm thống kê cho biết **đã quan sát bao nhiêu**; cơ chế điều phối quyết định **có được phép thực hiện hành động kế tiếp hay không**. Với thống kê, một phép `sum()` không đại diện cho snapshot nguyên tử trong lúc nhiều thread cập nhật có thể chấp nhận được. Với quyết định "không cho vượt quá 100", kiểm tra điều kiện và thay đổi trạng thái phải thuộc **cùng một thao tác đồng bộ nguyên tử**. Ngay cả khi đọc bằng `AtomicLong.get()` là nguyên tử, chuỗi `if (count.get() < limit) count.incrementAndGet()` vẫn là *check-then-act race*.
+> **Core idea:** A statistical counter reports **how much has been observed**; a coordination mechanism decides **whether the next action is permitted**. For statistics, a `sum()` call that does not represent an atomic snapshot while multiple threads update can be acceptable. For a "never exceed 100" decision, checking the condition and changing state must belong to **the same atomic synchronization operation**. Even when reading via `AtomicLong.get()` is atomic, the sequence `if (count.get() < limit) count.incrementAndGet()` is still a *check-then-act race*.
 
-## 1. Hai loại yêu cầu tưởng giống nhau nhưng hợp đồng khác nhau
+## 1. Two requirements that look similar yet have different contracts
 
-Ví dụ một ứng dụng có hai mục tiêu:
+Consider an application with two goals:
 
-1. **Thống kê:** "Đã nhận bao nhiêu request trong khoảng thời gian này?" Cần tăng nhanh dưới tải cao và xuất báo cáo định kỳ; khi đọc trong lúc ghi, một số cập nhật mới nhất có thể chưa xuất hiện trong kết quả tổng hợp.
-2. **Điều kiện kiểm soát:** "Chỉ 100 request đầu tiên được cấp một suất; request thứ 101 phải từ chối." **Không được cấp 101 suất**, kể cả hai thread đồng thời nhìn thấy 99.
+1. **Statistics:** "How many requests have been received in this interval?" It needs to increment fast under high load and export reports periodically; when read during writes, some latest updates may not yet appear in the aggregated result.
+2. **Control condition:** "Only the first 100 requests are granted a slot; the 101st request must be rejected." **Never grant 101 slots**, even if two threads simultaneously observe 99.
 
-Hai yêu cầu dùng hai ngữ nghĩa khác nhau:
+These two requirements use different semantics:
 
-| Tình huống | Dữ liệu đang đọc | Tính đúng đắn cần đạt | Công cụ phù hợp |
+| Scenario | Data being read | Correctness to achieve | Suitable tool |
 | --- | --- | --- | --- |
-| Đếm request để hiển thị dashboard | Thống kê quan sát | Tổng sau khi yên cập nhật phải đúng; đọc trực tiếp trong lúc cập nhật có thể không là snapshot | `LongAdder` |
-| Tổng hợp lượng dữ liệu đo bằng số thực | Thống kê quan sát | Chấp nhận sai số làm tròn và thứ tự cộng không cố định | `DoubleAdder` |
-| Đo max latency hoặc min sample | Giá trị tích lũy | Đọc đồng thời có thể không là snapshot, nhưng kết quả cuối sau khi dừng cập nhật đúng theo hàm tích lũy | `LongAccumulator` / `DoubleAccumulator` |
-| Cấp tối đa N lượt vĩnh viễn | State kiểm soát | Mỗi lượt chấp thuận và tăng quota phải có một điểm nguyên tử | `AtomicInteger/AtomicLong` CAS hoặc atomic update |
-| Chỉ cho N tác vụ **đồng thời** | Giấy phép đang sử dụng | Không cho số tác vụ giữ permit vượt N | `Semaphore`, release trong `finally` |
-| Đặt tối đa N món hàng theo một SKU | Trạng thái có bất biến | Không oversell, cập nhật cùng điều kiện với phép trừ hàng | CAS trên immutable state hoặc `ConcurrentHashMap.compute` |
-| Giới hạn toàn hệ thống nhiều server | State dùng chung | Không được vượt quota dù nhiều process cùng xử lý | Transaction/cơ chế nguyên tử tại shared store |
-| Hiển thị biểu đồ lỗi/thành công | Metrics độc lập | Có thể quan sát các counter ở thời điểm khác nhau | `LongAdder` thích hợp nếu không dùng chúng để cấp quyền |
+| Count requests for dashboard display | Observed statistic | Total after updates settle must be right; direct reads during updates may not be snapshots | `LongAdder` |
+| Aggregate floating-point measurements | Observed statistic | Rounding error and unfixed addition order are acceptable | `DoubleAdder` |
+| Measure max latency or min sample | Accumulated value | Concurrent reads may not be snapshots, but final post-quiescence result matches the combining function | `LongAccumulator` / `DoubleAccumulator` |
+| Grant at most N lifetime slots | Control state | Every grant and quota increment must share one atomic point | `AtomicInteger`/`AtomicLong` CAS or atomic update |
+| Allow at most N **concurrent** tasks | Permits currently in use | Never let tasks holding permits exceed N | `Semaphore`, release in `finally` |
+| Reserve at most N items per SKU | State with invariant | No overselling; update coupled with deduction condition | CAS on immutable state or `ConcurrentHashMap.compute` |
+| System-wide limit across multiple servers | Shared state | Never exceed quota even across multiple processes | Transaction/atomic mechanism at shared store |
+| Plot error/success charts | Independent metrics | Counters may be observed at different instants | `LongAdder` works if not used for admission |
 
-### 1.1. Phân biệt "chính xác sau khi dừng cập nhật" với "snapshot tức thời"
+### 1.1. Distinguishing "exact after updates stop" from "instantaneous snapshot"
 
-`LongAdder.sum()` trả tổng chính xác khi **không có cập nhật đồng thời**; ví dụ sau `Future.get()` chờ tất cả worker hoàn tất và không có thread khác tăng/reset, kết quả đúng với tổng các lần `increment()` đã diễn ra. Điều đó **không mâu thuẫn** với cảnh báo Javadoc: khi `sum()` chạy **đồng thời** với các update, nó **không tạo atomic snapshot**, và một số update xảy ra trong lúc tổng hợp có thể chưa được phản ánh.
+`LongAdder.sum()` returns the exact sum when **there are no concurrent updates**; for example, after `Future.get()` waits for all workers to finish and no other thread increments or resets, the result matches the total `increment()` calls performed. That **does not contradict** the Javadoc warning: when `sum()` runs **concurrently** with updates, it **does not create an atomic snapshot**, and some updates happening during summation may not be reflected.
 
-Dùng `LongAdder` để đo số sự kiện **không làm mất các lần increment** chỉ vì nhiều thread cùng tăng nó, nhưng lời đọc `sum` đang diễn ra không đủ làm ranh giới quyết định kiểu "còn đúng một suất".
+Using `LongAdder` to measure event counts **does not lose increments** merely because multiple threads increment it, yet an in-progress `sum` read is not strong enough to act as a decision gate like "exactly one slot left".
 
-### 1.2. Tính nguyên tử của phép đọc không đủ
+### 1.2. Read atomicity alone is not enough
 
-So sánh:
+Compare:
 
 ```java
 if (accepted.get() < limit) {
@@ -42,13 +42,13 @@ if (accepted.get() < limit) {
 }
 ```
 
-Đây là **phản ví dụ đặt trong một phương thức** với `accepted` kiểu `AtomicLong` và `limit` là một số dương. `get` nguyên tử và `incrementAndGet` nguyên tử **riêng**, nhưng toàn bộ **kiểm tra rồi tăng không nguyên tử**. Hai thread có thể cùng đọc 99, cả hai cùng tăng, kết quả 101. Thay LongAdder bằng AtomicLong **chỉ đúng khi đổi cả thuật toán**, không phải đổi tên class.
+This is a **counterexample placed inside a method** with `accepted` of type `AtomicLong` and `limit` as a positive number. `get` is atomic and `incrementAndGet` is atomic **individually**, yet the combined **check-then-increment is not atomic**. Two threads can both read 99, both increment, and produce 101. Replacing `LongAdder` with `AtomicLong` **is only correct if you change the algorithm**, not just the class name.
 
-## 2. LongAdder là gì và vì sao hợp với thống kê?
+## 2. What is LongAdder and why does it fit statistics?
 
-`LongAdder` duy trì một tổng `long` qua một hoặc nhiều biến nội bộ. Khi nhiều thread tranh chấp, implementation có thể phân tán cập nhật để giảm contention. Theo Javadoc, nó thường phù hợp hơn `AtomicLong` cho thống kê/counter được cập nhật rất thường xuyên, chứ **không** cho kiểm soát đồng bộ ở mức chi tiết.
+`LongAdder` maintains a `long` sum across one or more internal variables. When many threads contend, the implementation can distribute updates to reduce contention. According to the Javadoc, it is usually preferable to `AtomicLong` for very frequently updated statistics/counters, **not** for fine-grained synchronization control.
 
-Các API phổ biến:
+Common APIs:
 
 ```java
 LongAdder requests = new LongAdder();
@@ -60,59 +60,59 @@ requests.decrement(); // -1
 long observed = requests.sum();
 ```
 
-Đây là **mã trong phương thức**, import `java.util.concurrent.atomic.LongAdder`. Nếu không có cập nhật đồng thời, `observed` sau ba phép trên là 5. `increment()` và `decrement()` là viết gọn của `add(1)` và `add(-1)`.
+This is **code inside a method**, importing `java.util.concurrent.atomic.LongAdder`. If there are no concurrent updates, `observed` after those three operations is 5. `increment()` and `decrement()` are shorthands for `add(1)` and `add(-1)`.
 
-**Javadoc nêu rõ:** Kết quả `sum()` **không phải một atomic snapshot**. Nếu thread khác đang tăng/giảm, các thay đổi xảy ra khi phép tính tổng đang thực hiện có thể chưa được đưa vào kết quả.
+**The Javadoc states explicitly:** The result of `sum()` **is not an atomic snapshot**. If other threads are incrementing or decrementing, changes made while the sum is being computed may not be included in the result.
 
-### 2.1. `LongAdder.sum()` không phải một phiên bản mạnh hơn của AtomicLong.get()
+### 2.1. `LongAdder.sum()` is not a stronger version of `AtomicLong.get()`
 
-`AtomicLong.get()` đọc **một biến nguyên tử**, có ràng buộc bộ nhớ/linearization của một phép đọc atomic theo hợp đồng. `LongAdder.sum()` phải kết hợp các phần đóng góp từ cấu trúc tích lũy, không có điểm snapshot nguyên tử chung bảo đảm mọi cập nhật thấy cùng một thời điểm.
+`AtomicLong.get()` reads **one atomic variable**, carrying the memory/linearization guarantees of an atomic read by contract. `LongAdder.sum()` must combine contributions from its accumulation structure, lacking a single atomic snapshot point ensuring all updates see the same instant.
 
-Vì thế:
+Therefore:
 
-- `LongAdder`: rất tốt cho số request, số lỗi, số byte, sự kiện/metric "hot".
-- `AtomicLong`: phù hợp hơn khi **phép đọc, điều kiện và cập nhật phải phối hợp** thông qua CAS hoặc các phương thức update nguyên tử.
-- `Semaphore`: phù hợp khi điều kiện là số **tác vụ/connection đang chiếm chỗ**, có vòng đời lấy–trả permit.
-- Một phép kiểm tra nhiều counter/keys: cả `AtomicLong` và `Semaphore` riêng lẻ chưa đủ cho **giao dịch xuyên nhiều biến**.
+- `LongAdder`: great for request counts, error counts, byte totals, and "hot" events/metrics.
+- `AtomicLong`: better suited when **reading, checking a condition, and updating must be coordinated** via CAS or atomic update methods.
+- `Semaphore`: suited when the constraint is the number of **currently active tasks/connections**, with an acquire–release permit lifecycle.
+- A check spanning multiple counters/keys: neither `AtomicLong` nor `Semaphore` alone suffices for **multi-variable transactions**.
 
-Không có kết luận tốc độ tuyệt đối `LongAdder` luôn nhanh hơn trên mọi tải. Dưới tranh chấp ít, hiệu quả có thể gần nhau; dùng benchmark/profiler thực tế để quyết định cấu trúc.
+There is no absolute speed claim that `LongAdder` is always faster on every load. Under low contention, performance can be similar; use real benchmarks/profilers to pick the structure.
 
-### 2.2. `LongAdder.longValue()` có chính xác hơn `sum()`?
+### 2.2. Is `LongAdder.longValue()` more accurate than `sum()`?
 
-Không. Javadoc mô tả `longValue()` tương đương `sum()`. Ép LongAdder sang `Number` và gọi `longValue()` **không biến tổng thành atomic snapshot**.
+No. The Javadoc states `longValue()` is equivalent to `sum()`. Casting `LongAdder` to `Number` and calling `longValue()` **does not turn the sum into an atomic snapshot**.
 
-### 2.3. Vấn đề với `sumThenReset()` và `reset()`
+### 2.3. Problems with `sumThenReset()` and `reset()`
 
-`LongAdder.reset()` và `sumThenReset()` hữu ích cho một số thống kê ở **thời điểm quiescent**, tức biết chắc không thread nào đang cập nhật. Khi update diễn ra đồng thời, reset và sum-then-reset có thể làm kết quả thống kê bị phân phối/lỡ nhịp theo cách không phù hợp với kế toán chính xác.
+`LongAdder.reset()` and `sumThenReset()` are useful for certain statistics at **quiescent points**, i.e., when you are certain no thread is updating. When updates happen concurrently, `reset` and `sumThenReset` can split or skew statistical results in ways unsuitable for exact accounting.
 
-Do vậy không dùng:
+Thus never write:
 
 ```java
 if (adder.sumThenReset() < quota) {
-    // Cấp quyền sử dụng tài nguyên...
+    // Grant permission to use resource...
 }
 ```
 
-Đây là **phản ví dụ**, không phải bộ đếm quota an toàn. Việc reset các ô tích lũy không phải một transaction "đọc quota và cấp suất" với tất cả thread khác.
+This is a **counterexample**, not a safe quota counter. Resetting accumulation cells does not form a "read quota and grant slot" transaction with all other threads.
 
-## 3. Một lỗi có thể tái hiện: Hai thread cùng đọc 0 rồi cùng được cấp suất
+## 3. A reproducible bug: two threads both read 0 and both get admitted
 
-Giả sử yêu cầu nghiệp vụ: **limit = 1**. Người lập trình viết:
+Suppose the business requirement is: **limit = 1**. A programmer writes:
 
 ```java
 if (used.sum() < 1) {
     used.increment();
-    // Cho phép thực hiện request.
+    // Allow request execution.
 }
 ```
 
-Đây là **mã sai để minh họa**. Hai thread có thể cùng quan sát tổng bằng 0, cả hai quyết định đi tiếp, rồi mỗi thread tăng một đơn vị. Tổng thành 2 dù giới hạn là 1.
+This is **incorrect illustrative code**. Two threads can both observe a sum of 0, both decide to proceed, and each increment by one. The total reaches 2 even though the limit is 1.
 
-**Chú ý:** Sai không chỉ do `LongAdder.sum` không phải snapshot nguyên tử. **Ngay cả `AtomicLong.get` rồi `incrementAndGet`** cũng có cùng race nếu kiểm tra và tăng nằm ở hai thao tác.
+**Note:** The bug is not merely because `LongAdder.sum` is not an atomic snapshot. **Even `AtomicLong.get` followed by `incrementAndGet`** has the exact same race if the check and increment are two separate operations.
 
-### 3.1. Java 17+ runnable: Cố tình tạo race, không phụ thuộc Thread.sleep
+### 3.1. Runnable Java 17+: intentionally triggering the race without Thread.sleep
 
-Tạo file **`NaiveLimitRaceDemo.java`**:
+Create the file **`NaiveLimitRaceDemo.java`**:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -170,14 +170,14 @@ public class NaiveLimitRaceDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 17 NaiveLimitRaceDemo.java
 java NaiveLimitRaceDemo
 ```
 
-**Stdout (lỗi được tái hiện có chủ đích):**
+**Stdout (bug intentionally reproduced):**
 
 ```text
 Limit: 1
@@ -185,20 +185,20 @@ Admitted: 2
 Count: 2
 ```
 
-### 3.2. Vì sao test này xác định?
+### 3.2. Why is this test deterministic?
 
-1. Hai worker đều được gửi vào pool có **hai thread**.
-2. Mỗi worker **đọc** `used.sum()` trước, sau đó giảm `bothRead`.
-3. Cả hai worker phải **chờ `release.await()`** trước khi tăng. Thread main chỉ mở latch sau khi **cả hai đã đọc xong**.
-4. Vì chưa ai tăng trước khi latch mở, cả hai cùng giữ bản ghi cục bộ `seen == 0`.
-5. Cả hai đều đáp ứng `seen < limit` và cùng `increment()`. Sau khi cả hai `Future.get()` hoàn tất, `sum() == 2`.
-6. Test không suy đoán lịch lên thread, cũng không dựa vào `Thread.sleep`. Nó chứng minh một **interleaving hợp lệ làm sai yêu cầu**, nên thuật toán check-then-act không an toàn.
+1. Both workers are submitted to a **two-thread** pool.
+2. Each worker **reads** `used.sum()` first, then decrements `bothRead`.
+3. Both workers must **wait on `release.await()`** before incrementing. The main thread opens the latch only after **both have finished reading**.
+4. Because nobody incremented before the latch opened, both hold local `seen == 0`.
+5. Both satisfy `seen < limit` and both call `increment()`. Once both `Future.get()` calls complete, `sum() == 2`.
+6. The test makes no guesses about thread scheduling and does not rely on `Thread.sleep`. It proves a **valid interleaving violates the requirement**, so the check-then-act algorithm is unsafe.
 
-Để test không bị hiểu nhầm, tên phương thức là `incorrectlyAdmit` và output báo rõ giới hạn bị vi phạm. **Không dùng logic đó trong production.**
+To prevent misunderstanding, the method is named `incorrectlyAdmit` and stdout explicitly shows the limit violation. **Do not use this logic in production.**
 
-## 4. AtomicLong + compareAndSet: Chấp nhận và cập nhật tại một điểm nguyên tử
+## 4. AtomicLong + compareAndSet: admit and update at one atomic point
 
-Khi cần cấp tối đa N lượt **tích lũy trong một tiến trình** mà không có phép giải phóng quota, `AtomicLong` với vòng **compare-and-set (CAS)** diễn đạt điều kiện và cập nhật cùng một thao tác:
+When you need to grant at most N **cumulative slots within a single process** without releasing quota, `AtomicLong` with a **compare-and-set (CAS)** loop expresses the condition and update in one operation:
 
 ```java
 static boolean tryAccept(AtomicLong accepted, long limit) {
@@ -218,39 +218,39 @@ static boolean tryAccept(AtomicLong accepted, long limit) {
             return true;
         }
 
-        // Thread khác đã thay số đếm: đọc lại và thử tiếp.
+        // Another thread changed the count: re-read and retry.
     }
 }
 ```
 
-Đây là **method trong một class**, cần import `java.util.concurrent.atomic.AtomicLong`. Thông số `accepted` phải bắt đầu từ giá trị **không âm** và mọi update của bộ đếm quota phải tuân thủ cùng một giao thức; `limit` là số dương hợp lệ và được giữ cố định trong quy trình này.
+This is a **method inside a class**, requiring `import java.util.concurrent.atomic.AtomicLong`. The `accepted` variable must start at a **non-negative** value and all updates to the quota counter must follow the same protocol; `limit` is a valid positive number held constant during this flow.
 
-### 4.1. Chính xác điều gì là nguyên tử?
+### 4.1. What exactly is atomic?
 
-`compareAndSet(expected, update)` chỉ thay giá trị nếu giá trị hiện tại vẫn bằng expected. Với limit = 1:
+`compareAndSet(expected, update)` replaces the value only if the current value still equals `expected`. With `limit = 1`:
 
-- Thread A và B cùng đọc 0.
-- A CAS(0,1) thành công: **được cấp quyền**.
-- B CAS(0,1) thất bại vì state đã là 1, **không** cấp quyền.
-- B đọc lại 1, thấy đã đạt limit, trả false.
+- Threads A and B both read 0.
+- A succeeds with `CAS(0,1)`: **permission granted**.
+- B fails `CAS(0,1)` because state is already 1: **not** granted.
+- B re-reads 1, sees `limit` is reached, and returns `false`.
 
-Mỗi lời gọi chỉ trả true **sau khi CAS thành công**. Việc quyết định có suất và tăng counter đi kèm nhau. Hai thread không thể cùng CAS thành công từ **một giá trị cũ duy nhất**.
+Each call returns `true` only **after CAS succeeds**. Deciding availability and incrementing the counter happen together. Two threads cannot both succeed at CAS from **the same single old value**.
 
-### 4.2. Vòng CAS có thể thử lại, đừng làm side effect trong vòng
+### 4.2. The CAS loop may retry; do not perform side effects inside the loop
 
-Under contention, một lần `compareAndSet` có thể thất bại. Điều này không phải lỗi hệ thống; đó là tín hiệu đọc lại và quyết định từ state mới. **Không gửi email, ghi DB, trừ tiền, sinh đơn hàng** trước khi biết CAS đã thành công. Nếu làm side effect trên mỗi lần loop, retries có thể khiến hành động bị lặp.
+Under contention, a `compareAndSet` attempt can fail. This is not a system error; it is a signal to re-read and decide from the new state. **Never send emails, write to DB, charge money, or create orders** before knowing CAS succeeded. Performing side effects on each loop iteration can cause retries to repeat actions.
 
-Sau khi CAS thành công, nếu hành động nghiệp vụ có thể thất bại (ví dụ thanh toán/ghi DB), cần có chính sách bù, timeout và idempotency. AtomicLong chỉ bảo vệ counter trong bộ nhớ, **không** tạo transaction với các tác dụng bên ngoài.
+Once CAS succeeds, if the subsequent business action can fail (e.g., payment/DB write), you need compensation, timeouts, and idempotency policies. `AtomicLong` only protects the in-memory counter; it **does not** form a transaction with external effects.
 
-### 4.3. Cần xét overflow
+### 4.3. Account for overflow
 
-`AtomicLong.incrementAndGet()` và cộng số `long` thông thường **không tự từ chối overflow**. Trong mẫu trên, nếu `limit` là một số dương không vượt `Long.MAX_VALUE`, current không âm và nhánh `current >= limit` từ chối trước khi cộng ở giới hạn, phép `current + 1` không vượt Long.MAX_VALUE. Nhưng nếu các thread khác có thể sửa counter về số âm, reset không phối hợp hoặc giới hạn thay đổi tùy lúc, bất biến này không còn đúng.
+`AtomicLong.incrementAndGet()` and standard `long` addition **do not automatically reject overflow**. In the snippet above, if `limit` is a positive number not exceeding `Long.MAX_VALUE`, `current` is non-negative, and the `current >= limit` branch rejects before adding at the limit, then `current + 1` will not exceed `Long.MAX_VALUE`. However, if other threads can set the counter negative, reset without coordination, or change `limit` arbitrarily, this invariant no longer holds.
 
-Hãy validate giá trị khởi tạo, limit và **tập API có quyền sửa cùng counter**. Dùng `Math.addExact` khi nghiệp vụ cần phát hiện overflow cho một phép cộng tổng quát ngoài mẫu quota đơn vị này.
+Validate initial values, `limit`, and **the set of APIs permitted to mutate the same counter**. Use `Math.addExact` when business logic must detect overflow for general additions outside this unit-quota pattern.
 
-## 5. Java 17+ runnable: 4.000 yêu cầu tranh 1.000 suất
+## 5. Runnable Java 17+: 4,000 requests competing for 1,000 slots
 
-Tạo file **`AtomicQuotaDemo.java`**:
+Create the file **`AtomicQuotaDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -328,7 +328,7 @@ public class AtomicQuotaDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 AtomicQuotaDemo.java
@@ -344,20 +344,20 @@ Rejected: 3000
 Limit respected: true
 ```
 
-**Đọc kết quả đúng:**
+**Reading the results properly:**
 
-- `accepted` là **biến quyết định**; `compareAndSet` bảo đảm mỗi lần nhận suất tăng đúng 1.
-- `attempts` và `rejected` là **bộ đếm thống kê**; chúng không được tham gia điều kiện cấp suất.
-- 8 × 500 = 4.000 lần thử. Vì mỗi lần thử chỉ được chấp nhận khi chưa đủ 1.000, kết quả 1.000 được chấp nhận, 3.000 bị từ chối.
-- Main chỉ gọi `attempts.sum()` và `rejected.sum()` sau `Future.get()` cho mọi worker, khi không còn cập nhật, nên số liệu cuối là chính xác.
-- `Future.get` đưa exception từ worker về main; nếu worker lỗi, chương trình không tự in một báo cáo thành công giả.
-- `shutdownNow` trong `finally` chỉ phục vụ dọn pool demo; trong ứng dụng thật chọn `shutdown`, `awaitTermination` và chính sách ngừng nhận request có tổ chức.
+- `accepted` is the **decision variable**; `compareAndSet` ensures each admitted request increments by exactly 1.
+- `attempts` and `rejected` are **statistical counters**; they never participate in the admission condition.
+- 8 × 500 = 4,000 attempts. Since each attempt is admitted only below 1,000, the outcome is 1,000 accepted and 3,000 rejected.
+- `main` calls `attempts.sum()` and `rejected.sum()` only after `Future.get()` on all workers, when no updates remain, so the final figures are exact.
+- `Future.get` propagates worker exceptions to `main`; if a worker fails, the program does not print a false success report.
+- `shutdownNow` in `finally` merely cleans up the demo pool; in a real application choose `shutdown`, `awaitTermination`, and an orderly request-drain policy.
 
-**Giới hạn:** Mẫu này không tự áp cho cluster gồm nhiều JVM hoặc một bộ đếm bị reset cạnh tranh với các request đang chạy. Mọi thread cấp quyền phải chia sẻ **cùng một AtomicLong trong cùng tiến trình**, không ghi đè state qua con đường khác.
+**Limitation:** This pattern does not automatically extend to a multi-JVM cluster or a counter reset concurrently with active requests. Every admitting thread must share **the exact same `AtomicLong` in the same process**, without overwriting state through another path.
 
-## 6. `getAndUpdate`: Có thể viết ngắn hơn CAS loop
+## 6. `getAndUpdate`: shorter than a manual CAS loop
 
-`AtomicInteger.getAndUpdate` / `AtomicLong.getAndUpdate` nhận một hàm cập nhật và trả **giá trị cũ** tại điểm cập nhật nguyên tử. Với quota:
+`AtomicInteger.getAndUpdate` / `AtomicLong.getAndUpdate` accepts an update function and returns the **old value** at the atomic update point. For quota:
 
 ```java
 static boolean tryAccept(AtomicInteger used, int limit) {
@@ -367,23 +367,23 @@ static boolean tryAccept(AtomicInteger used, int limit) {
 }
 ```
 
-Đây là **method minh họa trong class**, import `AtomicInteger`. Nếu used=2, limit=3: hàm đổi 2 thành 3 và trả previous=2, nên quyết định true. Nếu used=3: hàm giữ 3, trả previous=3, nên false.
+This is an **illustrative method in a class**, importing `AtomicInteger`. If `used=2`, `limit=3`: the function changes 2 to 3 and returns `previous=2`, so the decision is `true`. If `used=3`: the function keeps 3 and returns `previous=3`, so `false`.
 
-**Tại sao trả previous là quan trọng?** `updateAndGet` trả **giá trị mới**. Với phép cập nhật bão hòa tại limit, kết quả mới bằng limit trong **cả** trường hợp vừa nhận suất cuối và trường hợp bị từ chối — không đủ để suy ra chính xác hành động vừa được cấp hay không. `getAndUpdate` trả giá trị trước đó, phân biệt hai tình huống.
+**Why is returning `previous` crucial?** `updateAndGet` returns the **new value**. With an update that saturates at `limit`, the new result equals `limit` in **both** the case of just taking the last slot and the case of being rejected—insufficient to tell whether this call was actually admitted. `getAndUpdate` returns the prior value, distinguishing the two cases.
 
-### 6.1. Callback của getAndUpdate phải thuần
+### 6.1. The getAndUpdate callback must be pure
 
-Javadoc nói rõ hàm update có thể được **gọi lại** khi CAS nội bộ thất bại vì cạnh tranh. Do đó callback:
+The Javadoc explicitly states the update function may be **re-invoked** when internal CAS fails due to contention. Hence the callback:
 
 ```java
 value -> value < limit ? value + 1 : value
 ```
 
-phải không có side effect. Không tăng metric, ghi DB hoặc gửi thông điệp **bên trong lambda** theo giả định nó chạy đúng một lần. Nếu cần ghi thống kê "được chấp nhận", hãy làm **sau khi phương thức trả** và quyết định true, hoặc đưa event vào transaction nghiệp vụ được kiểm soát.
+must be side-effect-free. Do not increment metrics, write to DB, or send messages **inside the lambda** assuming it executes once. If you need to record an "accepted" statistic, do so **after the method returns** and decides `true`, or include the event inside a controlled business transaction.
 
-### 6.2. Java 17+ runnable: getAndUpdate để quyết định
+### 6.2. Runnable Java 17+: getAndUpdate for decision-making
 
-Tạo file **`AtomicUpdateDemo.java`**:
+Create the file **`AtomicUpdateDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -441,7 +441,7 @@ public class AtomicUpdateDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 AtomicUpdateDemo.java
@@ -456,15 +456,15 @@ Used: 3
 Rejected: 5
 ```
 
-Lúc quyết định, `used` là state nguyên tử của quota; `acceptedStats` chỉ là dữ liệu giám sát, được đọc sau khi mọi request hoàn tất. Callback bão hòa khi đủ giới hạn và trả về **giá trị cũ**, tránh cấp suất quá hạn mức.
+At decision time, `used` is the atomic quota state; `acceptedStats` is purely monitoring data, read only after all requests complete. The callback saturates at the limit and returns the **old value**, preventing over-admission.
 
-**Lưu ý API công khai:** Trong method production nên validate `limit > 0` và trạng thái khởi tạo `used >= 0`; demo dùng hằng `limit = 3` và counter mới tạo 0. Nếu các phần khác có thể `set`/`decrement` cùng counter không theo một giao thức thống nhất, chứng minh quota có thể bị phá vỡ dù method này đúng độc lập.
+**Public API note:** In production methods, validate `limit > 0` and initial state `used >= 0`; the demo uses constant `limit = 3` and a fresh counter at `0`. If other code can `set`/`decrement` the same counter outside a unified protocol, quota guarantees can break even if this method is valid on its own.
 
-## 7. Kiểm soát số việc đang chạy: Semaphore phù hợp hơn bộ đếm sự kiện
+## 7. Controlling concurrent active work: Semaphore fits better than an event counter
 
-"Cho phép tối đa ba task **đang thực thi đồng thời**" khác "chỉ cấp ba lượt **trong cả đời ứng dụng**".
+"Allow at most three tasks **executing concurrently**" differs from "issue only three slots **over the application's lifetime**".
 
-Một `AtomicLong` tăng mãi phù hợp với quota tích lũy. Nhưng với **tài nguyên hữu hạn có thể trả lại** (connection, slot xử lý, tài nguyên mở file), `Semaphore` diễn đạt đúng ý nghĩa lấy một permit trước khi vào và trả permit sau khi rời.
+A monotonically increasing `AtomicLong` suits a cumulative quota. However, for **finite returnable resources** (connections, processing slots, open file handles), `Semaphore` expresses acquiring a permit upon entry and releasing it upon exit.
 
 ```java
 Semaphore permits = new Semaphore(3);
@@ -477,21 +477,21 @@ try {
 }
 ```
 
-Đây là **mẫu minh họa trong một phương thức**, chưa khai báo `performWork`; import `java.util.concurrent.Semaphore`. `acquire()` có thể chặn tới khi permit còn trống. `tryAcquire()` có thể từ chối ngay; overload có timeout có thể đợi có hạn.
+This is an **illustrative pattern inside a method**, where `performWork` is undeclared; import `java.util.concurrent.Semaphore`. `acquire()` can block until a permit becomes available. `tryAcquire()` can reject immediately; timed overloads can wait with a timeout.
 
-**Không sử dụng `LongAdder.sum() < 3` để quyết định vào khu vực hạn chế rồi mới tăng/giảm counter**. Hai thread có thể cùng thấy còn một suất như lỗi quota ở ví dụ trước. Ngoài ra, khi xử lý exception, quên giảm counter dễ làm state bị kẹt; `Semaphore` với `finally` làm ranh giới ownership của permit rõ ràng hơn.
+**Do not use `LongAdder.sum() < 3` to gate entry into a restricted section and then increment/decrement a counter**. Two threads can both see one slot left just like the quota bug earlier. Moreover, under exceptions, forgetting to decrement a counter easily leaves state stuck; `Semaphore` with `finally` makes permit ownership boundaries clear.
 
-### 7.1. Vì sao phải release trong finally?
+### 7.1. Why must release be in finally?
 
-Nếu một task chiếm permit, sau đó HTTP call/JDBC query ném exception và không release, số permit còn lại sẽ bị giảm vĩnh viễn cho tới khi ứng dụng reset. Cũng phải tránh `release()` nếu **chưa acquire thành công**, vì Semaphore không theo dõi "chủ sở hữu" của permit theo từng thread; release thừa làm số permit tăng quá giới hạn dự định.
+If a task acquires a permit, then an HTTP call or JDBC query throws an exception without releasing, available permits are permanently leaked until the application restarts. Also avoid calling `release()` if **`acquire` did not succeed**, because `Semaphore` does not track per-thread "permit ownership"; extra releases inflate permit counts beyond the intended cap.
 
-Chuẩn:
+Proper pattern:
 
 ```java
 boolean acquired = permits.tryAcquire();
 
 if (!acquired) {
-    // Từ chối hoặc trả quá tải.
+    // Reject or return overload response.
 } else {
     try {
         performWork();
@@ -501,17 +501,17 @@ if (!acquired) {
 }
 ```
 
-Đây là đoạn minh họa. Nếu `acquire()` bị `InterruptedException` trước khi lấy permit, không được release như thể đã lấy.
+This is an illustrative snippet. If `acquire()` throws `InterruptedException` before obtaining a permit, do not call `release()` as if a permit had been acquired.
 
-### 7.2. Semaphore không phải số lượng giao dịch đã được cấp trong lịch sử
+### 7.2. Semaphore is not a historical count of issued transactions
 
-Permit được **trả lại** khi task kết thúc, nên Semaphore đáp ứng limit đồng thời chứ không giữ quota tổng vĩnh viễn. Khi cần giới hạn "tối đa 100 đơn hàng trong chiến dịch", hãy dùng bộ đếm/cơ chế lưu số đã cấp chính xác, **không** dùng Semaphore 100 permits rồi release sau mỗi đơn hàng.
+Permits are **returned** when a task ends, so `Semaphore` enforces a concurrency limit rather than a permanent total quota. When you need "at most 100 orders in the campaign", use an exact counter or persisted quota mechanism, **not** a 100-permit `Semaphore` released after every order.
 
-Khi cần giới hạn cả **số đang chạy** và **tổng quota**, có thể cần cả Semaphore và một bộ đếm quota/transaction. Hai cơ chế cần được phối hợp với chính sách hoàn trả rõ: nếu hết quota thì release permit; nếu đã giữ quota nhưng tác vụ thất bại thì có hoàn trả lượt không, hoàn trả thế nào để không làm mất nhất quán?
+When you need to limit both **active concurrency** and **total quota**, you may need both a `Semaphore` and a quota counter/transaction. Both mechanisms must coordinate with explicit refund policies: if quota is exhausted, release the permit; if quota was reserved and the task failed, decide whether and how to refund the slot consistently.
 
-## 8. Java 17+ runnable: Tối đa ba tác vụ cùng chiếm permit
+## 8. Runnable Java 17+: at most three tasks holding permits concurrently
 
-Tạo file **`SemaphoreCapacityDemo.java`**:
+Create the file **`SemaphoreCapacityDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -548,7 +548,7 @@ public class SemaphoreCapacityDemo {
                         maxActive.accumulateAndGet(now, Math::max);
                         reachedLimit.countDown();
 
-                        // Giữ ba task đầu ở bên trong vùng bảo vệ.
+                        // Hold the first three tasks inside the guarded region.
                         release.await();
                         completed.incrementAndGet();
                     } finally {
@@ -584,7 +584,7 @@ public class SemaphoreCapacityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 SemaphoreCapacityDemo.java
@@ -601,34 +601,34 @@ Active after finish: 0
 Permits restored: 3
 ```
 
-**Tính xác định:**
+**Determinism:**
 
-1. Pool có tám worker nhưng Semaphore chỉ cấp **ba permit**.
-2. Ba task đầu tăng `active`, cập nhật `maxActive` và đợi latch `release`, khiến phép in "Active before release" chắc chắn là 3.
-3. Các task còn lại phải đợi đến khi permit được trả; ở mọi thời điểm `maxActive <= 3`.
-4. `finally` giảm biến đo `active` rồi trả permit. Sau `Future.get()` của tất cả worker, số task đã hoàn thành là 8, active=0, số permit phục hồi thành 3.
-5. `active` và `maxActive` là **biến quan sát để kiểm chứng**, không phải thứ cho phép task đi qua rào kiểm soát. **Semaphore mới là cơ chế kiểm soát.**
-6. Nếu code thật dùng `tryAcquire`, có thể trả kết quả quá tải thay vì đợi. Nếu dùng permit fairness, hãy đọc contract của các overload `tryAcquire`: không phải overload nào cũng tôn trọng chính sách công bằng theo cùng cách.
+1. The pool has eight workers, yet `Semaphore` issues only **three permits**.
+2. The first three tasks increment `active`, update `maxActive`, and wait on `release`, guaranteeing "Active before release" prints `3`.
+3. The remaining tasks must wait until permits are returned; at all times `maxActive <= 3`.
+4. `finally` decrements the measurement variable `active` and then releases the permit. After `Future.get()` on all workers, completed tasks = 8, `active = 0`, and permits are restored to 3.
+5. `active` and `maxActive` are **observation variables for verification**, not what gates tasks past the control boundary. **Semaphore is the control mechanism.**
+6. In real code using `tryAcquire`, you can return an overload response instead of waiting. If using fair permits, read the contracts of `tryAcquire` overloads: not every overload honors fairness in the same way.
 
-Đừng biến test này thành benchmark hiệu năng của Semaphore. Nó chỉ kiểm tra **bất biến số concurrent owners không vượt limit** trong một kịch bản được kiểm soát.
+Do not turn this test into a performance benchmark for `Semaphore`. It only verifies **the invariant that concurrent owners never exceed `limit`** in a controlled scenario.
 
-## 9. LongAccumulator, DoubleAdder và DoubleAccumulator: Cũng thuộc phía thống kê
+## 9. LongAccumulator, DoubleAdder, and DoubleAccumulator: also on the statistics side
 
-Nhóm "Biến tích lũy" không chỉ có `LongAdder`:
+The "Accumulators" group is not just `LongAdder`:
 
-| Loại | Phép cập nhật | Cách đọc | Phạm vi dùng phù hợp |
+| Type | Update operation | Read method | Appropriate scope |
 | --- | --- | --- | --- |
-| `LongAdder` | `add` / `increment` | `sum()` | Counter/statistics nhiều thread |
-| `DoubleAdder` | `add(double)` | `sum()` | Thống kê số thực, tổng đo lường |
-| `LongAccumulator` | `accumulate(long)` với hàm gộp | `get()` | Max/min/aggregate dạng long |
-| `DoubleAccumulator` | `accumulate(double)` với hàm gộp | `get()` | Max/min/aggregate số thực |
-| `AtomicLong` | `compareAndSet`, `getAndUpdate`, `addAndGet` | `get()` | Cần thao tác nguyên tử trên **một state** |
-| `AtomicReference<T>` | `compareAndSet` của reference | `get()` | Điều chỉnh value bất biến chứa nhiều field |
-| `Semaphore` | `acquire/tryAcquire/release` | `availablePermits()` chủ yếu quan sát | Kiểm soát số suất **đang được giữ** |
+| `LongAdder` | `add` / `increment` | `sum()` | Multi-threaded counters/statistics |
+| `DoubleAdder` | `add(double)` | `sum()` | Floating-point statistics, measurement sums |
+| `LongAccumulator` | `accumulate(long)` with combining function | `get()` | `long` max/min/aggregates |
+| `DoubleAccumulator` | `accumulate(double)` with combining function | `get()` | Floating-point max/min/aggregates |
+| `AtomicLong` | `compareAndSet`, `getAndUpdate`, `addAndGet` | `get()` | Need atomic operations on **one state** |
+| `AtomicReference<T>` | `compareAndSet` on reference | `get()` | Updating an immutable value holding multiple fields |
+| `Semaphore` | `acquire`/`tryAcquire`/`release` | `availablePermits()` mainly observational | Controlling count of **currently held** slots |
 
-### 9.1. LongAccumulator.get cũng không phải snapshot nguyên tử
+### 9.1. LongAccumulator.get is also not an atomic snapshot
 
-`LongAccumulator` tích lũy theo hàm được cấu hình, ví dụ:
+`LongAccumulator` accumulates via its configured function, for example:
 
 ```java
 LongAccumulator peak =
@@ -638,28 +638,28 @@ peak.accumulate(5);
 peak.accumulate(8);
 peak.accumulate(2);
 
-long max = peak.get(); // 8, khi không có update đồng thời
+long max = peak.get(); // 8, when there are no concurrent updates
 ```
 
-Đây là đoạn trong phương thức, import `java.util.concurrent.atomic.LongAccumulator`. `get()` không là atomic snapshot trong lúc nhiều thread gọi `accumulate()`. Nếu muốn áp dụng quy tắc "chỉ nhận giá trị khi max chưa vượt ngưỡng", đọc `get` rồi act cũng không an toàn.
+This is a snippet inside a method, importing `java.util.concurrent.atomic.LongAccumulator`. `get()` is not an atomic snapshot while multiple threads call `accumulate()`. If you try to enforce a rule "accept only while max has not crossed a threshold", reading `get` and then acting is likewise unsafe.
 
-Javadoc yêu cầu hàm accumulator **không có side effect** vì có thể được áp dụng lại dưới tranh chấp; để kết quả dự đoán được khi thứ tự tích lũy khác nhau, nên dùng hàm **kết hợp và giao hoán**, với identity phù hợp. `Long::max` có identity `Long.MIN_VALUE`.
+The Javadoc requires the accumulator function to be **side-effect-free** because it may be reapplied under contention; for predictable results when accumulation order varies, use an **associative and commutative** function with an appropriate identity. `Long::max` uses identity `Long.MIN_VALUE`.
 
-### 9.2. DoubleAdder và độ chính xác số học
+### 9.2. DoubleAdder and numerical precision
 
-`DoubleAdder.sum()` cũng không phải snapshot nguyên tử trong lúc có cập nhật. Ngoài ra, phép cộng floating point có thể phụ thuộc vào thứ tự cộng do rounding theo IEEE 754. Khi thay đổi thứ tự thread, kết quả double của tổng đo có thể khác một lượng rất nhỏ.
+`DoubleAdder.sum()` is also not an atomic snapshot during ongoing updates. Furthermore, floating-point addition can depend on addition order due to IEEE 754 rounding. When thread interleaving changes, the `double` result of a measurement sum can vary by tiny amounts.
 
-**Không dùng DoubleAdder làm sổ tiền hoặc quota tài chính chính xác.** Với giá trị tiền cần chính xác, có thể dùng đơn vị nguyên nhỏ nhất trong `long` với guard overflow, `BigDecimal` với đồng bộ/transaction phù hợp, hoặc cơ chế DB transaction theo domain. Bản thân `BigDecimal` bất biến **không làm read-check-update trên shared reference trở thành nguyên tử**; vẫn cần CAS/lock hoặc hệ thống transaction thích hợp.
+**Do not use `DoubleAdder` as a monetary ledger or exact financial quota.** For monetary values requiring exactness, use smallest integer currency units in `long` with overflow guards, `BigDecimal` with proper synchronization/transactions, or domain DB transactions. Immutable `BigDecimal` itself **does not make read-check-update on a shared reference atomic**; CAS/locks or proper transactions are still required.
 
-### 9.3. Reset thống kê trong lúc cập nhật
+### 9.3. Resetting statistics amid updates
 
-`LongAccumulator.reset` và `getThenReset` có giới hạn tương tự `LongAdder.reset` và `sumThenReset`: các lần update đồng thời có thể khiến kết quả không phải một ranh giới sự kiện chính xác. Dùng reset khi biết không có writer đang chạy, hoặc dùng mô hình metric theo cửa sổ thời gian/epoch phù hợp.
+`LongAccumulator.reset` and `getThenReset` share the same limitations as `LongAdder.reset` and `sumThenReset`: concurrent updates can cause results not to form an exact event boundary. Use `reset` when you know no writers are running, or use an appropriate time-window/epoch metric model.
 
-**Kết luận của nhóm:** Chúng giúp **giảm contention khi tích lũy thống kê**, không phải primitive admission dành cho quyết định "chỉ một request tiếp theo được phép".
+**Group conclusion:** They **reduce contention when accumulating statistics**, and are not admission primitives for "allow only one more request" decisions.
 
-## 10. Java 17+ runnable: Đo LongAdder, DoubleAdder và LongAccumulator
+## 10. Runnable Java 17+: measuring LongAdder, DoubleAdder, and LongAccumulator
 
-Tạo file **`TelemetryAccumulatorDemo.java`**:
+Create the file **`TelemetryAccumulatorDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -710,7 +710,7 @@ public class TelemetryAccumulatorDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 TelemetryAccumulatorDemo.java
@@ -725,19 +725,19 @@ Total latency units: 5000.0
 Peak sample: 16
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Có 4 × 2.500 = 10.000 sự kiện; sau khi `Future.get` hoàn tất, `LongAdder.sum()` cho 10.000.
-- Cộng 0.5 đúng 10.000 lần cho 5.000.0; số 0.5 biểu diễn chính xác ở dạng binary floating point nên không tạo khác biệt rounding trong dữ liệu demo này.
-- `i % 17` lấy các giá trị từ 0 đến 16, nên giá trị lớn nhất là 16.
-- Thứ tự lên lịch các cập nhật **không được dựa vào** trong stdout; phép tính cuối được thực hiện sau khi cả bốn worker hoàn tất.
-- Đừng suy ra từ demo rằng `DoubleAdder` bảo đảm mọi phép cộng số thực có kết quả hoàn toàn độc lập với thứ tự chạy, hay rằng `get()` có thể dùng ngay trong khi nhiều thread đang cập nhật để làm admission decision.
+- There are 4 × 2,500 = 10,000 events; after `Future.get` completes, `LongAdder.sum()` returns 10,000.
+- Adding `0.5` exactly 10,000 times yields `5000.0`; `0.5` is exact in binary floating-point, so no rounding differences arise in this demo data.
+- `i % 17` produces values from 0 to 16, so the peak value is 16.
+- Update scheduling order **is not relied upon** in stdout; final reads happen after all four workers finish.
+- Do not infer from this demo that `DoubleAdder` guarantees order-independent results for all floating-point sums, or that `get()` can be used amid concurrent updates to make admission decisions.
 
-Trong ứng dụng dashboard, bạn có thể quan sát `sum` theo chu kỳ và gắn nhãn metrics là số liệu được **lấy mẫu**, không là transaction. Nếu sản phẩm phải thanh toán chính xác cho từng request, hãy dùng state/transaction riêng.
+In a dashboard application, you can observe `sum` periodically and label metrics as **sampled** figures rather than transactions. If the product must bill accurately per request, use dedicated state and transactions.
 
-## 11. State gồm nhiều field: Một AtomicLong không đủ nếu điều kiện liên quan cả hai
+## 11. Multi-field state: one AtomicLong is insufficient if a condition spans both
 
-Một quota đôi khi có nhiều biến liên quan: `available` và `reserved`, số suất còn lại và đã giữ. Nếu dùng hai `AtomicInteger` và cập nhật từng cái một:
+A quota sometimes involves multiple coupled variables: `available` and `reserved`—remaining slots and held slots. If you use two `AtomicInteger`s and update them one by one:
 
 ```java
 if (available.get() > 0) {
@@ -746,9 +746,9 @@ if (available.get() > 0) {
 }
 ```
 
-Đây là **phản ví dụ**. Không chỉ check-then-act của available có race: hai phép update **trên hai AtomicInteger riêng** còn không tạo transaction giữ bất biến `available + reserved == initialTotal` tại mọi điểm đọc.
+This is a **counterexample**. Not only does the check-then-act on `available` have a race: two updates **on two separate `AtomicInteger`s** do not form a transaction preserving `available + reserved == initialTotal` at every read point.
 
-Một cách đúng cho **state một tiến trình** là lưu state **bất biến** vào một `AtomicReference` rồi CAS **toàn bộ reference**:
+A valid way for **single-process state** is storing **immutable** state inside an `AtomicReference` and CAS-swapping **the entire reference**:
 
 ```java
 record Stock(int available, int reserved) {}
@@ -757,17 +757,17 @@ AtomicReference<Stock> state =
         new AtomicReference<>(new Stock(3, 0));
 ```
 
-Mỗi lần reserve, đọc old Stock, tính Stock mới, CAS reference. Nếu một thread khác thắng trước thì lặp từ state mới. Như vậy, `available` và `reserved` được **công bố cùng lúc** trong một value immutable.
+On each reservation, read old `Stock`, compute new `Stock`, and CAS the reference. If another thread wins first, loop from the new state. Thus, `available` and `reserved` are **published together** in an immutable value.
 
-### 11.1. Không mutate object cũ
+### 11.1. Do not mutate the old object
 
-`AtomicReference<MutableStock>` kết hợp với thao tác `old.available--` **không đủ**. CAS chỉ so/thay **reference**, không bao vệ những field bên trong object bị sửa ngoài protocol.
+`AtomicReference<MutableStock>` combined with `old.available--` **is insufficient**. CAS only compares/swaps the **reference**, without protecting fields inside the object mutated outside the protocol.
 
-Dùng `record Stock` với các thành phần primitive (bất biến), tạo `new Stock(...)` trong mỗi lần tính, không sửa object cũ. Nếu value chứa list/map mutable, cần sao chép phòng vệ hoặc dùng cấu trúc state bất biến thực sự.
+Use `record Stock` with primitive (immutable) components, allocate `new Stock(...)` on each attempt, and never modify the old object. If the value holds mutable lists/maps, use defensive copying or truly immutable state structures.
 
-## 12. Java 17+: Giữ bất biến available + reserved bằng AtomicReference
+## 12. Java 17+: preserving available + reserved invariant with AtomicReference
 
-Tạo file **`AtomicStateDemo.java`**:
+Create the file **`AtomicStateDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -842,7 +842,7 @@ public class AtomicStateDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 AtomicStateDemo.java
@@ -858,19 +858,19 @@ Reserved: 3
 Invariant: true
 ```
 
-**Giải thích:** Có tám thread tranh ba suất. Chỉ ba CAS thành công thay một state có `available > 0`; state cuối luôn giữ `available=0`, `reserved=3`. Thống kê `successful` được tăng **sau khi quyết định** và chỉ đọc khi mọi thread đã kết thúc; nó không phải biến dùng kiểm tra còn hàng.
+**Explanation:** Eight threads compete for three slots. Only three CAS operations succeed in replacing a state with `available > 0`; the final state always preserves `available=0`, `reserved=3`. The `successful` statistic is incremented **after the decision** and read only once all threads finish; it is not the variable used to check stock availability.
 
-**Giới hạn rất quan trọng:** Đây là atomic state trong **một JVM** với một `AtomicReference` được chia sẻ. Nó không thay thế transaction hoặc khóa phân tán nếu nhiều server cùng ghi tồn kho tại database. Nếu cần lưu đơn hàng và trừ kho đồng thời, phải bảo vệ bất biến tại nơi chứa dữ liệu dùng chung, không chỉ tại bộ nhớ của một ứng dụng.
+**Very important limitation:** This is atomic state inside **a single JVM** with a shared `AtomicReference`. It does not replace database transactions or distributed locks if multiple servers write inventory to a database simultaneously. When persisting orders and deducting stock concurrently, protect invariants in the shared data store, not solely in one application instance's memory.
 
-### 12.1. Vấn đề ABA và reset state
+### 12.1. The ABA problem and resetting state
 
-Một CAS trên reference kiểm tra **cùng object reference**, không phải lịch sử mọi trạng thái đã đi qua. Nếu một thread khác thay state A→B→A theo chính cùng reference, thuật toán tổng quát có thể gặp vấn đề ABA. Với ví dụ tạo **record mới mỗi lần** và chỉ tiêu thụ một chiều trong mô hình nhỏ, đó không phải lỗi của thuật toán minh họa.
+A reference CAS checks **the same object reference**, not the history of every intermediate state visited. If another thread changes state `A→B→A` reusing the exact same reference, general algorithms can hit the ABA problem. In this small one-way consumption demo allocating **a new `record` every time**, that is not a flaw in the illustrative algorithm.
 
-Trong hệ thống có **huỷ/hoàn trả/reset**, thêm version hoặc dùng một object state bất biến chứa version để quyết định CAS theo một generation, đảm bảo request cũ không thay nhầm quota của chu kỳ mới. Không chỉ gọi `AtomicLong.set(0)` rồi giữ các request cũ vẫn chạy và mong giới hạn cửa sổ mới đúng.
+In systems supporting **cancellation/refunds/resets**, add a version or use an immutable state object carrying a version so CAS decides per generation, ensuring stale requests cannot accidentally alter a new cycle's quota. Do not simply call `AtomicLong.set(0)` while old requests are still in flight and expect the new window's cap to hold.
 
-## 13. Bộ đếm theo khóa: ConcurrentHashMap.computeIfAbsent là bước khởi tạo, không phải toàn giao dịch
+## 13. Per-key counters: ConcurrentHashMap.computeIfAbsent is initialization, not the whole transaction
 
-Có thể tạo một bộ đếm nguyên tử cho từng tenant/key:
+You can maintain an atomic counter per tenant/key:
 
 ```java
 ConcurrentHashMap<String, AtomicInteger> perTenant =
@@ -882,36 +882,36 @@ AtomicInteger counter = perTenant.computeIfAbsent(
 boolean granted = tryAccept(counter, tenantLimit);
 ```
 
-Đây là **mã trong phương thức**: `tenantId`, `tenantLimit` và `tryAccept` là tham số/helper thuộc ứng dụng. `computeIfAbsent` bảo đảm **khởi tạo mapping theo khóa** một cách nguyên tử cho CHM; `tryAccept` vẫn phải làm CAS trên AtomicInteger để cấp suất.
+This is **code inside a method**: `tenantId`, `tenantLimit`, and `tryAccept` are application parameters/helpers. `computeIfAbsent` guarantees **atomic mapping initialization per key** per `ConcurrentHashMap`'s contract; `tryAccept` must still run CAS on the `AtomicInteger` to grant slots.
 
-Nếu `AtomicInteger` được giữ cố định trong map và mọi tác vụ dùng cùng instance/limit, cách này có thể bảo vệ quota **theo một khóa trong một JVM**. Nhưng phải xét:
+If the `AtomicInteger` stays fixed in the map and all operations use the same instance/limit, this can enforce a **per-key quota within one JVM**. However, consider:
 
-1. Nếu một thread giữ `counter` rồi thread khác `perTenant.remove(tenantId)`, thread thứ nhất có thể cập nhật **counter đã bị tách khỏi map**. Counter mới cho cùng tenant có thể bắt đầu từ 0 và tạo over-admission.
-2. Nếu nhiều tenant đồng thời chia sẻ **một giới hạn tổng**, kiểm tra riêng từng per-key counter không bảo đảm tổng toàn hệ thống.
-3. Nếu limit của tenant thay đổi trong lúc đang xử lý, trạng thái giới hạn cần đi cùng version hoặc một policy cập nhật có đồng bộ.
-4. Nếu nhiều pod có những map khác nhau, không có một counter dùng chung; quota tổng không thể được bảo đảm bằng CHM cục bộ.
+1. If one thread holds `counter` while another calls `perTenant.remove(tenantId)`, the first thread can update a **counter detached from the map**. A newly created counter for the same tenant starts at 0 and can cause over-admission.
+2. If multiple tenants share **a global limit**, checking each per-key counter separately does not enforce the system-wide total.
+3. If a tenant's limit changes mid-flight, limit state must carry a version or follow a synchronized update policy.
+4. If multiple pods have separate maps, there is no shared counter; global quotas cannot be enforced with local `ConcurrentHashMap`s.
 
-Đừng thay `AtomicInteger` ở value bằng `LongAdder` rồi gọi `adder.sum()` trong điều kiện quota: lại quay về check-then-act race.
+Never replace the `AtomicInteger` value with a `LongAdder` and call `adder.sum()` inside the quota condition: that brings back the check-then-act race.
 
-### 13.1. Nếu cần atomic theo một khóa với value phức tạp
+### 13.1. When per-key atomicity is needed for a complex value
 
-`ConcurrentHashMap.compute(key, (k, old) -> newState)` có thể cập nhật **mapping của một khóa** nguyên tử theo contract CHM khi callback ngắn và không sửa chính map. Đây là công cụ phù hợp nếu state một khóa chứa quota và version. Nhưng việc quyết định kết quả request còn cần được thiết kế đúng: không làm side effect ngoài map trong callback rồi hy vọng callback/transaction tự rollback.
+`ConcurrentHashMap.compute(key, (k, old) -> newState)` can atomically update **one key's mapping** under `ConcurrentHashMap`'s contract when the callback is short and does not modify the map itself. This suits per-key state holding quota and version. Still, request decision handling must be designed cleanly: do not perform external side effects inside the callback expecting the callback/transaction to roll back automatically.
 
-Khi logic liên quan nhiều khóa, dùng transaction/điều phối thích hợp. Một lần `compute` trên khóa A và một lần trên khóa B **không tạo transaction hai khóa**.
+When logic spans multiple keys, use appropriate transactions or coordination. Calling `compute` on key A and then `compute` on key B **does not form a two-key transaction**.
 
-## 14. Cơ chế chính xác ở nhiều tiến trình: Đưa quyết định đến nguồn trạng thái dùng chung
+## 14. Exact enforcement across multiple processes: move decisions to shared state
 
-`AtomicLong` và `Semaphore` chỉ bảo vệ những thread có **cùng object trong cùng JVM**. Khi ứng dụng chạy nhiều instance hoặc Kubernetes pods, mỗi process có counter cục bộ; hai pod cùng còn một suất nếu chỉ tự đọc counter của mình.
+`AtomicLong` and `Semaphore` protect only threads sharing **the same object inside the same JVM**. When an application runs across multiple instances or Kubernetes pods, each process has a local counter; two pods will both see one slot remaining if they only read their own counters.
 
-Một số hướng triển khai **tại shared storage**:
+Approaches **at shared storage**:
 
-- **Database transaction:** đọc/kiểm tra/cập nhật quota trong một transaction có isolation/locking phù hợp, hoặc dùng câu lệnh update có điều kiện với kiểm tra số hàng bị sửa.
-- **Optimistic concurrency/versioning:** cập nhật nếu version còn đúng; nếu thất bại thì đọc lại và quyết định từ trạng thái mới.
-- **Distributed atomic operation:** nếu lưu quota ở một hệ thống key-value có primitive/scripting transaction nguyên tử theo contract, dùng primitive đó. Phép cộng rồi đọc/hoàn trả ở nhiều lệnh rời **không mặc nhiên là một giao dịch**.
-- **Reservation có định danh và idempotency:** một request có thể bị retry sau timeout; cần tránh mỗi retry cấp thêm suất cho cùng một hành động.
-- **Unique constraints/transaction trên dữ liệu nghiệp vụ:** khi mục tiêu là số ghế/tồn kho đã đặt, điều kiện và bản ghi đặt chỗ nên được bảo vệ cùng nguồn dữ liệu, không chỉ bằng metric đếm request trên app server.
+- **Database transaction:** read/check/update quota inside a transaction with appropriate isolation/locking, or use a conditional `UPDATE` checking the affected row count.
+- **Optimistic concurrency/versioning:** update only if the version still matches; on failure, re-read and decide from the fresh state.
+- **Distributed atomic operation:** if storing quota in a key-value store with contracted atomic primitives/scripting, use those primitives. Separate increment-then-read/refund commands **do not automatically form a transaction**.
+- **Identified reservations and idempotency:** a request may retry after a timeout; prevent each retry from granting an extra slot for the same action.
+- **Unique constraints/transactions on business data:** when the goal is booked seats or inventory, the condition and booking record should be protected in the same data source, not merely by a request-counting metric on app servers.
 
-Ví dụ ý tưởng SQL có điều kiện (tùy RDBMS/driver, **không phải Java chạy độc lập**):
+Conceptual conditional SQL example (depends on RDBMS/driver, **not standalone runnable Java**):
 
 ```sql
 UPDATE quotas
@@ -920,23 +920,23 @@ WHERE quota_id = ?
   AND used < quota_limit;
 ```
 
-Sau đó kiểm tra **số dòng được cập nhật**: một dòng nghĩa là có thể đã cấp suất ở bước update; không dòng có thể là quota hết hoặc ID không tồn tại, cần xử lý theo yêu cầu. Bảo đảm concurrency của phương pháp này phụ thuộc RDBMS, transaction/isolation, kiểu dữ liệu và cách thức lưu quota; trong hệ thống có thêm booking/ledger phải bảo đảm các thao tác liên quan nằm trong ranh giới transaction phù hợp.
+Then check the **affected row count**: one row means the slot may have been granted by that update; zero rows means quota is exhausted or the ID does not exist, to be handled as required. Concurrency guarantees of this approach depend on RDBMS, transaction/isolation, data types, and quota storage design; when bookings/ledgers also exist, ensure related operations sit inside an appropriate transaction boundary.
 
-### 14.1. Không lấy metrics làm source of truth
+### 14.1. Do not treat metrics as the source of truth
 
-Giả sử app gửi một `LongAdder` local đi tới Prometheus/metrics backend mỗi vài giây. Metric có độ trễ, khả năng sampling, thay đổi topology, restart hay mất một lần scrape. Nó **không thể** là nguồn duy nhất cho yêu cầu "chỉ còn đúng một suất" trong cluster.
+Suppose an app pushes a local `LongAdder` to Prometheus/a metrics backend every few seconds. Metrics have lag, sampling, topology changes, restarts, or missed scrapes. They **cannot** be the sole source of truth for "exactly one slot left" across a cluster.
 
-Metrics để **quan sát**; admission state/transaction để **quyết định**. Có thể xuất số được cấp thành công từ source of truth sang metrics sau đó, nhưng đừng suy diễn metrics có tính tuyến tính hóa.
+Metrics are for **observation**; admission state/transactions are for **decisions**. You can export granted counts from the source of truth to metrics afterward, but never assume metrics are linearizable.
 
-### 14.2. Phân biệt eventual consistency với strict bound
+### 14.2. Distinguish eventual consistency from strict bounds
 
-Một số sản phẩm cố ý chấp nhận giới hạn gần đúng: ví dụ soft rate limit nhằm giảm tải khi traffic cao, vượt 1–2% trong vài giây có thể chấp nhận được. Khi đó bộ đếm quan sát hoặc token bucket phân tán gần đúng có thể hữu ích. Nhưng nếu yêu cầu là **không bán dư một vé**, **không cho hơn N phiên**, **không vượt số tiền đã cấp phép**, thì phải thiết kế **strict invariant**, không dùng cách gần đúng vì đơn giản hơn.
+Some products intentionally accept approximate limits: for instance, soft rate limiting to shed load during traffic spikes where overshooting by 1–2% for a few seconds is acceptable. There, observational counters or approximate distributed token buckets can work well. However, if the requirement is **never oversell a single ticket**, **never allow more than N sessions**, or **never exceed an authorized budget**, you must design a **strict invariant** rather than choosing an approximate approach for simplicity.
 
-Viết rõ trong yêu cầu: "hard cap" hay "soft cap", giới hạn theo user/tenant/global, theo thời gian hoặc đồng thời, và hệ thống chấp nhận thế nào khi backend không khả dụng.
+Spell out in requirements: "hard cap" vs. "soft cap", scope by user/tenant/global, time-based vs. concurrency-based, and how the system behaves when the backend is unavailable.
 
-## 15. Đọc nhiều biến nguyên tử riêng không thành một snapshot nhất quán
+## 15. Reading multiple separate atomic variables does not form a consistent snapshot
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```java
 AtomicLong accepted = new AtomicLong();
@@ -944,7 +944,7 @@ AtomicLong rejected = new AtomicLong();
 AtomicLong attempts = new AtomicLong();
 ```
 
-Mỗi phép `get` có ngữ nghĩa atomic cho **biến riêng**, nhưng đọc liên tiếp:
+Each `get` has atomic semantics for **its own variable**, yet reading sequentially:
 
 ```java
 long a = accepted.get();
@@ -952,52 +952,52 @@ long r = rejected.get();
 long total = attempts.get();
 ```
 
-**không tạo một snapshot nguyên tử của cả ba biến**. Một thread có thể tăng attempts, sau đó quyết định accepted/rejected; phép đọc liên tiếp có thể thấy một trạng thái ở **giữa** các bước hoặc từ các thời điểm khác nhau.
+**does not create an atomic snapshot across all three variables**. A thread may increment `attempts` and then decide `accepted`/`rejected`; sequential reads can observe an intermediate state **between** steps or from different points in time.
 
-Điều này có thể hoàn toàn chấp nhận được trên dashboard. Nhưng nếu yêu cầu kiểm tra một bất biến như `accepted + rejected == attempts` ngay ở mọi thời điểm đọc, cần thiết kế một trạng thái tổng hợp có cơ chế snapshot/transaction đúng phạm vi, ví dụ một object bất biến công bố nguyên tử qua `AtomicReference` hoặc thực hiện kiểm tra tại điểm quiescent.
+This may be completely acceptable on a dashboard. However, if an invariant such as `accepted + rejected == attempts` must hold at every read instant, design an aggregated state with an appropriately scoped snapshot/transaction mechanism, such as an immutable object published atomically via `AtomicReference` or checked at a quiescent point.
 
-**Không nhầm:**
-- Một biến AtomicLong: thao tác atomic cho **một biến**.
-- Nhiều biến AtomicLong: từng biến atomic, **không có transaction nhóm**.
-- LongAdder: cập nhật thread-safe, nhưng `sum` không atomic snapshot.
-- LongAdder + `if` + `increment`: không có atomic admission.
+**Do not confuse:**
+- One `AtomicLong`: atomic operations for **one variable**.
+- Multiple `AtomicLong`s: individually atomic, **no group transaction**.
+- `LongAdder`: thread-safe updates, yet `sum` is not an atomic snapshot.
+- `LongAdder` + `if` + `increment`: no atomic admission.
 
-## 16. Những kiểu reset/quota theo cửa sổ thời gian dễ sai
+## 16. Error-prone patterns in time-windowed resets and quotas
 
-Giới hạn "1.000 lần mỗi ngày" hoặc "100 lần mỗi phút" không chỉ có một số counter; nó có **biên thời gian, chính sách refresh và request trễ**.
+Limits such as "1,000 times per day" or "100 times per minute" involve more than a counter; they involve **time boundaries, refresh policies, and delayed requests**.
 
-### 16.1. Reset về 0 trong khi request đang chạy
+### 16.1. Resetting to 0 while requests are in flight
 
-Nếu có thread đọc counter phiên bản cũ, sau đó một scheduler gọi `counter.set(0)` và thread cũ tiếp tục CAS/increment, thuật toán có thể cộng request cũ vào chu kỳ mới, hoặc cấp suất theo giới hạn cũ. Chỉ riêng AtomicLong không mô tả version cửa sổ.
+If a thread reads an old counter version, a scheduler calls `counter.set(0)`, and the old thread continues with CAS/increment, the algorithm can add an old request to the new cycle or admit using the stale limit. A bare `AtomicLong` does not represent window versions.
 
-Cách thiết kế rõ ràng hơn là state chứa **(windowId, used, limit)** và thay nguyên tử toàn state (hoặc lưu ở transactional backend), đồng thời quy định request được tính vào cửa sổ nào. Nếu có nhiều process, state phải được phối hợp ở shared store.
+A clearer design uses state containing **`(windowId, used, limit)`** and atomically swaps the whole state (or persists in a transactional backend), while defining which window each request belongs to. Across multiple processes, state must be coordinated in a shared store.
 
-### 16.2. Không dùng LongAdder.sumThenReset để "chốt kế toán"
+### 16.2. Do not use LongAdder.sumThenReset for "accounting cutoffs"
 
-`sumThenReset` chỉ hữu ích khi ứng dụng chấp nhận cách sampling/reset tương ứng và biết giới hạn dưới cập nhật đồng thời. Nó **không** thay thế một cửa sổ quota strict với reset nguyên tử và version. Đặc biệt, nếu request được chấp nhận dựa trên sum snapshot racy rồi reset song song, rất khó chứng minh không vượt giới hạn.
+`sumThenReset` is useful only when an application accepts its sampling/reset semantics and understands its limits under concurrent updates. It **does not** replace a strict quota window with atomic resets and versioning. Especially if requests are admitted using a racy `sum` snapshot while resetting concurrently, it is very hard to prove the cap is never exceeded.
 
-### 16.3. Chính xác theo khoảng thời gian vật lý hay calendar?
+### 16.3. Exact physical durations vs. calendar boundaries?
 
-Nếu yêu cầu "mỗi ngày theo giờ địa phương", ngày có thể thay đổi độ dài khi đổi DST, và ranh giới phải dựa trên `ZoneId` vùng. Nếu yêu cầu "trong 24 giờ gần nhất" hoặc sliding window, đó là một thuật toán **khác** với fixed daily quota. Đừng chỉ thêm `Thread.sleep(24h)` hoặc reset theo giờ UTC khi hợp đồng là ngày địa phương ở một vùng.
+If the requirement is "per day in local time", days can change length across DST transitions, and boundaries must rely on a regional `ZoneId`. If the requirement is "in the last 24 hours" or a sliding window, that is a **different** algorithm from a fixed daily quota. Never just add `Thread.sleep(24h)` or reset at UTC midnight when the contract specifies a regional local day.
 
-Điều này không làm `LongAdder` phù hợp hơn cho admission; nó cho thấy bản thân **định nghĩa cửa sổ và transaction** mới là phần quan trọng của quota.
+This does not make `LongAdder` better for admission; it highlights that **window definitions and transactions** are the core of quota design.
 
-## 17. Side effects và retry: Phải có đúng một ranh giới quyết định
+## 17. Side effects and retries: there must be a single decision boundary
 
-Một vấn đề khác ngoài bộ đếm là **hành động thực tế**. Giả sử ứng dụng CAS thành công, rồi gọi API thanh toán. Nếu API timeout, không rõ charge đã xảy ra hay chưa, và có thể retry.
+Another issue beyond counters is **real-world actions**. Suppose an app succeeds at CAS and then calls a payment API. If the API times out, it is unknown whether the charge happened, and retries may occur.
 
-- **AtomicLong CAS** chỉ xác nhận đã lấy một suất ở local memory. Nó không rollback charge/booking nếu request thất bại sau đó.
-- Nếu **trả quota** khi downstream báo lỗi, phải tránh trả hai lần cho cùng request; cần idempotency hoặc trạng thái reservation được theo dõi.
-- Nếu backend trả thành công nhưng client không nhận phản hồi, retry phải nhận biết request ID để không cấp suất hai lần.
-- Trong ứng dụng nhiều server, không dùng AtomicLong cục bộ để quyết định một booking được xác nhận tại database.
+- **`AtomicLong` CAS** only confirms a local in-memory slot was claimed. It does not roll back charges or bookings if the request fails later.
+- If **refunding quota** when downstream reports failure, avoid refunding twice for the same request; use idempotency or tracked reservation states.
+- If the backend succeeded yet the client missed the response, retries must recognize the request ID to avoid granting two slots.
+- In multi-server apps, never rely on a local `AtomicLong` to decide a database-confirmed booking.
 
-Đừng đặt side effect trong callback của `AtomicLong.updateAndGet` hoặc `AtomicReference.updateAndGet`: hàm có thể được đánh giá lại khi tranh chấp. Tương tự, callback `ConcurrentHashMap.compute` nên ngắn và không chứa hành vi cập nhật map đệ quy hay I/O blocking lâu.
+Never place side effects inside `AtomicLong.updateAndGet` or `AtomicReference.updateAndGet` callbacks: functions can be re-evaluated under contention. Likewise, `ConcurrentHashMap.compute` callbacks should stay short without recursive map updates or long blocking I/O.
 
-**Mẫu tư duy:** Tách "quyết định chấp nhận" (state có tính nguyên tử đúng phạm vi), "thực thi side effect" (idempotent/transaction) và "thống kê đã xử lý" (LongAdder/metrics). Ba phần có thể cần phối hợp, nhưng không thể thay thế nhau.
+**Mental model:** Separate "admission decision" (appropriately scoped atomic state), "side-effect execution" (idempotent/transactional), and "processed statistics" (`LongAdder`/metrics). The three may cooperate, yet never replace one another.
 
-## 18. Kiểm thử concurrent đúng cách
+## 18. Testing concurrency properly
 
-Một test đơn luồng:
+A single-threaded test:
 
 ```java
 LongAdder adder = new LongAdder();
@@ -1006,161 +1006,161 @@ if (adder.sum() < 1) {
     adder.increment();
 }
 
-System.out.println(adder.sum()); // 1 trong chạy đơn luồng
+System.out.println(adder.sum()); // 1 in single-threaded run
 ```
 
-không chứng minh thuật toán quota an toàn; nó chỉ cho biết một interleaving thuận lợi. Test concurrency cần xét **ít nhất hai request cùng bước qua ranh giới còn một suất**.
+does not prove a quota algorithm is safe; it shows only one favorable interleaving. Concurrency tests must exercise **at least two requests stepping across the one-slot-remaining boundary together**.
 
-### 18.1. Nên kiểm tra những bất biến nào?
+### 18.1. Which invariants should be asserted?
 
-| Yêu cầu | Bất biến / điều cần assert |
+| Requirement | Invariant / assertion |
 | --- | --- |
-| Quota tích lũy N | `accepted <= N` sau mọi execution; không có request được đánh dấu accepted khi quota đã hết |
-| Quota cuối sau 4.000 request | `accepted == min(totalAttempts,N)` khi mỗi request thử đúng một lần và không có lỗi khác |
-| Tổng thống kê sau khi dừng writer | `attempts.sum() == số lần increment thực sự` |
-| Số tác vụ đang chạy N | `active <= N` suốt thời gian test, không chỉ khi hoàn tất |
-| Semaphore cleanup | Sau tất cả tasks, `active == 0`, permits trở về capacity |
-| Value gồm nhiều field | `available >= 0`, `reserved >= 0`, `available + reserved == initial` theo mô hình |
-| Reset/rotation | Request cũ không được cấp suất ở generation mới ngoài policy |
-| Shared store nhiều process | Hard limit đúng khi nhiều instance cùng cập nhật |
-| Exception/timeout | Không bị rò permit hoặc mất/đúp reservation |
-| Metrics sampling | Đọc trong lúc update không được dùng như assertion snapshot |
+| Cumulative quota N | `accepted <= N` across all executions; no request marked accepted once quota is full |
+| Final quota after 4,000 requests | `accepted == min(totalAttempts,N)` when each request tries once with no other errors |
+| Statistical sum after writers stop | `attempts.sum() == actual increment count` |
+| Concurrent active tasks N | `active <= N` throughout the entire test, not just at the end |
+| Semaphore cleanup | After all tasks finish, `active == 0` and permits return to capacity |
+| Multi-field value | `available >= 0`, `reserved >= 0`, `available + reserved == initial` per model |
+| Reset/rotation | Old requests are not admitted into the new generation outside policy |
+| Multi-process shared store | Hard limit holds when multiple instances update concurrently |
+| Exceptions/timeouts | No leaked permits or lost/duplicated reservations |
+| Metrics sampling | Reads during updates are not asserted as exact snapshots |
 
-### 18.2. Dùng latch thay sleep
+### 18.2. Use latches instead of sleep
 
-`CountDownLatch` giúp dựng chính xác thời điểm hai thread đã đọc trước khi cùng update — như `NaiveLimitRaceDemo`. `Thread.sleep` không đủ bảo đảm thứ tự, có thể làm test flaky.
+`CountDownLatch` precisely sets up the moment two threads have both read before either updates—as in `NaiveLimitRaceDemo`. `Thread.sleep` gives no ordering guarantee and makes tests flaky.
 
-Dùng `Future.get()` trước khi đọc kết quả cuối:
+Use `Future.get()` before reading final results:
 
-- Chờ tác vụ hoàn tất.
-- Propagate exception từ worker.
-- Tạo quan hệ happens-before phù hợp để main quan sát các cập nhật đã hoàn thành.
+- Waits for task completion.
+- Propagates exceptions from workers.
+- Establishes happens-before visibility so `main` observes completed updates.
 
-Sau khi `Future.get` của tất cả task và biết không còn update/reset, tổng từ LongAdder là **kết quả cuối đáng tin**. Nếu còn một background thread tăng, kết luận này không áp dụng.
+After `Future.get` on every task and knowing no updates/resets remain, the `LongAdder` total is a **reliable final result**. If a background thread keeps incrementing, this conclusion does not apply.
 
-### 18.3. Đừng chỉ kiểm tra kết quả cuối nếu cần ngăn oversell tức thời
+### 18.3. Do not check only the final total when instantaneous oversell must be prevented
 
-Một hệ thống có thể tạm thời cho 101 request qua, rồi giảm counter về 100 sau đó. Test cuối chỉ thấy 100 nhưng **đã có hành động được phép thực hiện quá ngưỡng**. Với hard cap, phải đo **số request đã thực sự được cấp quyền và thực thi**, cùng cách quyết định/permit theo thời điểm, không chỉ counter cuối sau các phép rollback.
+A system could temporarily let 101 requests through and decrement the counter back to 100 afterward. A post-test check sees 100, yet **an action beyond the cap already executed**. For hard caps, measure **how many requests were actually granted permission and executed**, along with point-in-time decision/permit invariants, not only a final post-rollback counter.
 
-Đó là lý do mẫu `AtomicQuotaDemo` chỉ trả true sau khi CAS tăng state thành công, còn `SemaphoreCapacityDemo` bảo vệ đoạn thực thi bằng permit.
+That is why `AtomicQuotaDemo` returns `true` only after CAS successfully increments state, and `SemaphoreCapacityDemo` guards the execution block with permits.
 
-## 19. Những lỗi thường gặp cần tránh
+## 19. Common mistakes to avoid
 
-1. **Dùng `LongAdder.sum() < limit` rồi `increment()` để cấp quyền:** đọc không phải snapshot nguyên tử, và check-then-act không nguyên tử.
-2. **Thay LongAdder bằng AtomicLong nhưng giữ `if(get)<limit; increment`:** vẫn race giữa hai lời gọi atomic.
-3. **Dùng `LongAccumulator.get()` làm điều kiện quota:** get không phải atomic snapshot khi đang accumulate.
-4. **Dùng `DoubleAdder` làm sổ tiền chính xác:** float rounding và việc tổng hợp không atomic snapshot không phù hợp.
-5. **Tưởng LongAdder có thể mất increment vì contention:** các update của nó thread-safe; vấn đề là cách đọc khi đồng thời, không phải tự mất mọi cập nhật.
-6. **Đọc `LongAdder.sum()` trong lúc ghi rồi khẳng định đó là một điểm chính xác trên timeline:** Javadoc không bảo đảm snapshot.
-7. **Đọc `sum()` sau khi worker hoàn tất rồi vẫn cho là "luôn gần đúng":** khi không còn update, tổng phản ánh các cập nhật đã hoàn tất.
-8. **Dùng `sumThenReset` để chốt quota strict khi writer vẫn chạy:** reset không là transaction với các request khác.
-9. **Cho rằng `longValue()` của LongAdder là atomic hơn `sum()`:** hai method tương đương.
-10. **Dùng `AtomicLong.getAndIncrement` không kèm điều kiện quota:** tăng nguyên tử nhưng vẫn có thể vượt hạn mức nếu không kiểm tra.
-11. **Dùng `AtomicLong.getAndUpdate` với lambda có side effect:** callback có thể được áp dụng lại trong contention.
-12. **Dùng `updateAndGet` trên phép bão hòa rồi kết luận từ giá trị mới rằng lần này đã được chấp nhận:** kết quả limit có thể là vừa nhận suất cuối hoặc bị từ chối.
-13. **Trả true trước khi CAS thành công:** retry có thể đã mất quyền, khiến kết quả khác trạng thái.
-14. **Làm side effect DB trong vòng CAS:** mỗi lần retry có thể tạo hành động trùng lặp.
-15. **Không kiểm tra overflow số đếm:** AtomicLong không tự ném khi increment tràn long.
-16. **Gọi Semaphore.release khi chưa acquire thành công:** release thừa tăng permit, phá giới hạn.
-17. **Quên release trong finally sau lỗi:** rò permit, làm hệ thống bị kẹt.
-18. **Dùng Semaphore cho quota cả đời nhưng lại release sau mỗi request:** đó là giới hạn concurrent, không phải tổng số lượt.
-19. **Coi `Semaphore.availablePermits()` + if + acquire là một transaction:** nên dùng `tryAcquire`/`acquire` trực tiếp.
-20. **Đọc ba AtomicLong và nghĩ có snapshot nguyên tử cả ba:** chỉ mỗi biến có đọc riêng.
-21. **Sửa hai field mutable độc lập và nghĩ AtomicReference tự bảo vệ chúng:** CAS reference không tự đồng bộ object mutable.
-22. **Sửa `record` state mới rồi quên CAS:** tính được state mới không có nghĩa đã công bố nguyên tử.
-23. **Dùng bộ đếm cục bộ để áp limit trên nhiều pod:** mỗi pod có state riêng, không có giới hạn toàn cục.
-24. **Dùng số liệu metrics backend/scrape làm nguồn sự thật của booking:** metrics có delay, restart, sampling và không tuyến tính hóa.
-25. **Reset AtomicLong theo timer mà không version cửa sổ:** request cũ có thể cập nhật quota mới.
-26. **Coi quota trên từng khóa đồng nghĩa quota toàn map:** tổng nhiều khóa cần cơ chế khác.
-27. **Gỡ mapping `ConcurrentHashMap<K,AtomicInteger>` khi còn thread giữ reference:** update có thể diễn ra trên counter đã bị tách khỏi map.
-28. **Thêm permit khi rollback hai lần do retry:** phải theo dõi ownership/idempotency.
-29. **Đánh giá "không oversell" chỉ bằng counter cuối:** có thể đã thả quá nhiều request rồi trừ/điều chỉnh.
-30. **Benchmark bằng một lần chạy rồi kết luận LongAdder luôn nhanh hơn AtomicLong:** phụ thuộc contention và workload.
-31. **Quên phạm vi process** khi dùng AtomicLong, AtomicReference, Semaphore hoặc ConcurrentHashMap.
-32. **Cho rằng LongAccumulator dùng hàm bất kỳ đều có kết quả thứ tự xác định:** cần hàm phù hợp và không có side effects.
-33. **Gộp counter thống kê và state điều khiển thành một đối tượng rồi reset cho dashboard:** reset metrics có thể phá điều kiện admission.
-34. **Đặt callback kéo dài nhiều giây để gọi mạng trong một phép cập nhật atomic theo khóa:** có thể chặn writer khác và khó kiểm soát thời gian xử lý.
-35. **Dùng Optional/Boolean kết quả nhưng không gắn với thời điểm quyết định nguyên tử:** kết quả "accepted" có thể không còn phản ánh state thật.
+1. **Using `LongAdder.sum() < limit` then `increment()` to grant permission:** the read is not an atomic snapshot, and check-then-act is not atomic.
+2. **Replacing `LongAdder` with `AtomicLong` while keeping `if(get)<limit; increment`:** still races between the two atomic calls.
+3. **Using `LongAccumulator.get()` as a quota condition:** `get` is not an atomic snapshot while accumulating.
+4. **Using `DoubleAdder` as an exact monetary ledger:** floating-point rounding and non-atomic snapshots are unsuitable.
+5. **Thinking `LongAdder` can lose increments due to contention:** its updates are thread-safe; the issue is concurrent reading, not losing updates.
+6. **Reading `LongAdder.sum()` during writes and claiming it is an exact timeline point:** Javadoc does not guarantee a snapshot.
+7. **Reading `sum()` after workers complete and still claiming it is "always approximate":** when no updates remain, the sum reflects all completed updates.
+8. **Using `sumThenReset` to enforce strict quota cutoffs while writers still run:** reset is not a transaction with other requests.
+9. **Assuming `LongAdder.longValue()` is more atomic than `sum()`:** the two methods are equivalent.
+10. **Using `AtomicLong.getAndIncrement` without a quota condition:** increments atomically, yet still exceeds the cap if unchecked.
+11. **Using `AtomicLong.getAndUpdate` with a side-effecting lambda:** the callback may be reapplied under contention.
+12. **Using `updateAndGet` on a saturating function and concluding from the new value whether this call was admitted:** hitting `limit` could mean either taking the last slot or getting rejected.
+13. **Returning `true` before CAS succeeds:** a retry may lose the slot, making the return value contradict state.
+14. **Performing DB side effects inside a CAS loop:** each retry can create duplicate actions.
+15. **Not checking counter overflow:** `AtomicLong` does not throw when an increment wraps `long`.
+16. **Calling `Semaphore.release` without acquiring successfully:** extra releases inflate permits and break the cap.
+17. **Forgetting `release` in `finally` after an error:** leaks permits and stalls the system.
+18. **Using `Semaphore` for a lifetime quota while releasing after each request:** that limits concurrency, not total lifetime count.
+19. **Treating `Semaphore.availablePermits()` + `if` + `acquire` as a transaction:** call `tryAcquire`/`acquire` directly.
+20. **Reading three `AtomicLong`s and thinking you have an atomic snapshot of all three:** each variable is read separately.
+21. **Mutating two independent mutable fields and thinking `AtomicReference` protects them:** reference CAS does not synchronize mutable objects.
+22. **Constructing a new `record` state and forgetting CAS:** computing the new state does not publish it atomically.
+23. **Using local counters to enforce limits across multiple pods:** each pod has isolated state, with no global limit.
+24. **Using scraped/backend metrics as the booking source of truth:** metrics have lag, restarts, sampling, and no linearizability.
+25. **Resetting an `AtomicLong` on a timer without window versioning:** stale requests can update the new quota.
+26. **Treating per-key quotas as a map-wide quota:** capping the sum across keys requires another mechanism.
+27. **Removing a `ConcurrentHashMap<K,AtomicInteger>` mapping while threads hold references:** updates can happen on a detached counter.
+28. **Refunding permits twice on retry during rollback:** track ownership and idempotency.
+29. **Judging "no oversell" solely by the final counter:** excess requests may have slipped through and been decremented later.
+30. **Benchmarking with a single run and claiming `LongAdder` is always faster than `AtomicLong`:** depends on contention and workload.
+31. **Forgetting process boundaries** when using `AtomicLong`, `AtomicReference`, `Semaphore`, or `ConcurrentHashMap`.
+32. **Assuming `LongAccumulator` with any arbitrary function yields deterministic results:** requires suitable functions without side effects.
+33. **Combining statistical counters and control state into one object and resetting it for dashboards:** resetting metrics can corrupt admission conditions.
+34. **Putting multi-second network callbacks inside a per-key atomic update:** blocks other writers and makes execution time hard to control.
+35. **Returning `Optional`/`Boolean` results detached from the atomic decision instant:** an "accepted" flag may no longer reflect real state.
 
-## 20. Checklist thiết kế điều kiện kiểm soát chính xác
+## 20. Checklist for designing exact control conditions
 
-Trước khi hoàn thành một tính năng quota, rate limit, tồn kho hoặc giới hạn tác vụ:
+Before finalizing a quota, rate-limit, inventory, or concurrency-cap feature:
 
-- [ ] Yêu cầu là **thống kê** hay **hard limit**?
-- [ ] Giới hạn là **tổng lượt tích lũy**, **số đang chạy**, **theo khóa**, **theo cửa sổ thời gian** hay **toàn cluster**?
-- [ ] Giá trị đọc có phải một snapshot nguyên tử cần thiết không, hay sampling thống kê là đủ?
-- [ ] Đã tránh chuỗi `if (counter.sum()/get() < limit)` rồi cập nhật tách rời?
-- [ ] Nếu là hard cap trong JVM, có CAS loop hoặc một atomic update trả kết quả đúng hay không?
-- [ ] Callback của `getAndUpdate` / CAS có **side-effect-free** và an toàn khi retry?
-- [ ] Nếu kiểm soát tác vụ đang chạy, có dùng `Semaphore` với acquire/release trong ranh giới đúng?
-- [ ] Có tránh release thừa hoặc quên release khi exception/interrupt?
-- [ ] Nếu nhiều field phải nhất quán, có một immutable state được CAS hoặc transaction phù hợp?
-- [ ] Nếu nhiều keys/processes cùng tham gia, cơ chế thực sự có tính nguyên tử ở **shared source of truth**?
-- [ ] Có xử lý việc reset/cửa sổ quota bằng generation/version/idempotency?
-- [ ] Có tách thống kê `LongAdder` ra khỏi biến quyết định, và chỉ dùng sum để quan sát?
-- [ ] Có hiểu `sumThenReset/getThenReset` không phải transaction khi concurrent writes?
-- [ ] Có xét overflow, limit thay đổi, request bị retry và cleanup khi lỗi?
-- [ ] Có test điều kiện còn đúng một suất bằng latch, không chỉ chạy tuần tự?
-- [ ] Có assert cả số suất thật sự đã cấp và số tác vụ active cực đại, không chỉ counter cuối?
-- [ ] Có đọc kết quả thống kê cuối sau khi mọi task hoàn tất qua `Future.get()`?
-- [ ] Có benchmark/tuning riêng khi mục tiêu là throughput, không dùng thiết kế metrics để đánh đổi bất biến nghiệp vụ?
+- [ ] Is the requirement **statistics** or a **hard limit**?
+- [ ] Is the limit **cumulative lifetime turns**, **concurrent active count**, **per-key**, **time-windowed**, or **cluster-wide**?
+- [ ] Does the read value need to be an atomic snapshot, or is statistical sampling sufficient?
+- [ ] Have you avoided `if (counter.sum()/get() < limit)` followed by a separate update?
+- [ ] For an in-JVM hard cap, is there a CAS loop or a single atomic update returning the right outcome?
+- [ ] Is the `getAndUpdate` / CAS callback **side-effect-free** and safe under retry?
+- [ ] If capping concurrent tasks, are you using `Semaphore` with `acquire`/`release` inside proper boundaries?
+- [ ] Have you avoided extra releases or missed releases on exceptions/interrupts?
+- [ ] If multiple fields must stay consistent, is there a single CAS-updated immutable state or proper transaction?
+- [ ] If multiple keys or processes participate, is the mechanism actually atomic at the **shared source of truth**?
+- [ ] Are quota resets/windows handled via generations/versions/idempotency?
+- [ ] Are `LongAdder` statistics separated from decision state, using `sum` purely for observation?
+- [ ] Is it clear that `sumThenReset`/`getThenReset` are not transactions amid concurrent writes?
+- [ ] Have overflow, changing limits, retried requests, and error cleanup been accounted for?
+- [ ] Have you tested the one-slot-remaining race using latches rather than only sequential runs?
+- [ ] Have you asserted both actual granted slots and peak concurrent tasks, not just the final counter?
+- [ ] Are final statistical totals read only after all tasks finish via `Future.get()`?
+- [ ] Are benchmarks/tuning kept separate when targeting throughput, without sacrificing business invariants for metric tricks?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. `LongAdder.sum()` có bảo đảm snapshot nguyên tử khi nhiều thread đang `increment()` không?
-2. Nếu hai thread cùng thấy `sum() == 9` với giới hạn 10 rồi cùng tăng, điều gì có thể xảy ra?
-3. Thay `LongAdder` bằng `AtomicLong` và vẫn tách `get` với `incrementAndGet` có giải quyết race không?
-4. Vì sao `compareAndSet` có thể cấp đúng một suất cuối cùng cho hai thread cùng cạnh tranh?
-5. Khi CAS thất bại do contention, caller nên làm gì? Có nên đã gửi email trong vòng lặp trước khi CAS thành công?
-6. `getAndUpdate` trả giá trị trước hay sau? Vì sao hữu ích cho quyết định quota bão hòa?
-7. Vì sao lambda của `getAndUpdate` phải thuần?
-8. `LongAdder.sum()` có thể cho kết quả cuối chính xác sau khi mọi worker đã `Future.get()` không?
-9. `LongAccumulator.get()` có là snapshot nguyên tử trong lúc accumulate không?
-10. `DoubleAdder` có phù hợp để kiểm soát số tiền tối đa chính xác đến từng đơn vị nhỏ nhất không?
-11. Muốn tối đa ba HTTP call blocking đang chạy cùng lúc trong một JVM, nên dùng LongAdder hay Semaphore?
-12. Tại sao phải `release()` trong finally và chỉ sau khi lấy permit thành công?
-13. Semaphore giới hạn **đồng thời** hay **tổng số lượt trong đời ứng dụng** nếu luôn trả permit?
-14. Hai `AtomicInteger` cho `available` và `reserved` có tạo atomic snapshot của cả hai field không?
-15. `AtomicReference<ImmutableState>` giúp giữ bất biến hai field như thế nào?
-16. Vì sao counter quota trong một JVM không bảo đảm quota toàn cụm nhiều server?
-17. `LongAdder.sumThenReset()` có thể thay transaction reset quota theo cửa sổ thời gian không?
-18. Vì sao một test "kết thúc còn đúng 100 suất đã cấp" không luôn chứng minh chưa bao giờ cấp vượt rồi rollback?
-19. Nếu ứng dụng có hai quota A và B cần cấp cùng một giao dịch, một CAS trên mỗi counter riêng có bảo đảm cả hai cùng thành công/thất bại không?
-20. Metric và nguồn dữ liệu nghiệp vụ có nên bị gộp thành cùng một biến chỉ vì cùng có tên `count` không?
+1. Does `LongAdder.sum()` guarantee an atomic snapshot while multiple threads call `increment()`?
+2. If two threads both see `sum() == 9` with limit 10 and both increment, what can happen?
+3. Does replacing `LongAdder` with `AtomicLong` while keeping `get` separate from `incrementAndGet` solve the race?
+4. Why can `compareAndSet` issue the single last slot cleanly to two competing threads?
+5. When CAS fails due to contention, what should the caller do? Should an email have been sent inside the loop before CAS succeeded?
+6. Does `getAndUpdate` return the before or after value? Why is that useful for saturating quota decisions?
+7. Why must a `getAndUpdate` lambda be pure?
+8. Can `LongAdder.sum()` return an exact final total after all workers have completed `Future.get()`?
+9. Is `LongAccumulator.get()` an atomic snapshot while `accumulate` is running?
+10. Is `DoubleAdder` suitable for controlling maximum money exact to the smallest unit?
+11. To cap blocking HTTP calls running concurrently inside one JVM at three, should you use `LongAdder` or `Semaphore`?
+12. Why must `release()` sit inside `finally` and execute only after acquiring a permit?
+13. Does `Semaphore` limit **concurrency** or **total lifetime invocations** if permits are always returned?
+14. Do two `AtomicInteger`s for `available` and `reserved` form an atomic snapshot of both fields?
+15. How does `AtomicReference<ImmutableState>` preserve an invariant across two fields?
+16. Why does a quota counter inside one JVM fail to enforce a cluster-wide quota across multiple servers?
+17. Can `LongAdder.sumThenReset()` replace a transactional time-window quota reset?
+18. Why does a test checking "at most 100 slots granted at the end" not always prove overselling never occurred and rolled back?
+19. If an application must grant two quotas A and B in the same transaction, does one CAS on each separate counter guarantee both succeed or fail together?
+20. Should a metric and a business source-of-truth state be merged into one variable just because both are named `count`?
 
-**Đáp án gợi ý:**
-1. Không; `sum` không phải atomic snapshot khi đang update.
-2. Có thể cả hai được cấp, tổng tăng thành 11.
-3. Không; check-then-act vẫn là hai thao tác.
-4. Chỉ một thread có thể CAS thành công từ cùng giá trị expected; thread còn lại đọc lại và thấy hết suất.
-5. Đọc lại/retry theo state mới; không làm side effect trước khi CAS thành công.
-6. Giá trị cũ, nên phân biệt vừa nhận suất cuối với đã đầy từ trước.
-7. Hàm có thể được gọi lại khi tranh chấp.
-8. Có, nếu không còn writer/reset và toàn bộ increment đã hoàn tất.
-9. Không.
-10. Không; floating point và snapshot không phù hợp cho strict financial accounting.
-11. Semaphore.
-12. Để không rò permit hoặc làm sai số permit khi exception.
-13. Đồng thời.
-14. Không.
-15. CAS thay cả immutable value như một state duy nhất.
-16. Các JVM khác nhau không chia sẻ cùng AtomicLong/AtomicReference.
-17. Không khi writer vẫn chạy.
-18. Có thể đã cấp vượt rồi giảm state; hành động thật đã diễn ra.
-19. Không; cần transaction/coordinator phù hợp.
-20. Không; metrics để quan sát, state/transaction để quyết định.
+**Suggested answers:**
+1. No; `sum` is not an atomic snapshot during updates.
+2. Both may be admitted, increasing the total to 11.
+3. No; check-then-act remains two separate operations.
+4. Only one thread can succeed at CAS from the same `expected` value; the other re-reads and sees no slots left.
+5. Re-read and retry against the new state; perform no side effects before CAS succeeds.
+6. The old value, distinguishing just claiming the last slot from already being full.
+7. The function can be re-invoked under contention.
+8. Yes, if no writers/resets remain and all increments have completed.
+9. No.
+10. No; floating-point arithmetic and non-atomic snapshots do not suit strict financial accounting.
+11. `Semaphore`.
+12. To avoid leaking permits or corrupting permit counts upon exceptions.
+13. Concurrency.
+14. No.
+15. CAS swaps the entire immutable value as a single state.
+16. Separate JVMs do not share the same `AtomicLong`/`AtomicReference`.
+17. Not while writers continue running.
+18. It may have over-admitted and later decremented state; the real-world action already occurred.
+19. No; an appropriate transaction/coordinator is required.
+20. No; metrics are for observation, while state/transactions are for decisions.
 
-**Kết luận:** `LongAdder`, `DoubleAdder` và các `Accumulator` là công cụ rất tốt cho **thu thập thống kê đồng thời**, nhưng **không được dùng phép tổng hợp `sum/get` của chúng làm điều kiện kiểm soát chính xác**. Khi cần hard quota, kết hợp kiểm tra và cấp suất tại một atomic decision qua `AtomicLong/AtomicInteger.compareAndSet` hoặc `getAndUpdate`; khi giới hạn số tác vụ đang hoạt động, dùng `Semaphore` với quản lý permit đúng; khi nhiều field tham gia, CAS immutable state; khi nhiều process và dữ liệu nghiệp vụ tham gia, dùng transaction/primitive nguyên tử của shared store. Tách **metrics quan sát** khỏi **state cấp quyền**, kiểm thử các interleaving nguy hiểm và xác định rõ phạm vi đồng bộ để tránh oversell, vượt quota hoặc phát sinh hành động trùng.
+**Conclusion:** `LongAdder`, `DoubleAdder`, and `Accumulator` classes are excellent tools for **concurrent statistics collection**, yet **their `sum`/`get` aggregations must never be used as exact control conditions**. When a hard quota is needed, combine checking and granting into one atomic decision via `AtomicLong`/`AtomicInteger.compareAndSet` or `getAndUpdate`; when capping active concurrent tasks, use `Semaphore` with proper permit management; when multiple fields participate, CAS an immutable state; when multiple processes and persisted business data participate, use transactions or atomic primitives in the shared store. Separate **observational metrics** from **admission state**, test dangerous interleavings, and define synchronization scope explicitly to avoid overselling, exceeding quotas, or triggering duplicate actions.
 
-## Tài liệu chính thức — các API Java còn áp dụng
+## Official documentation — still-applicable Java APIs
 
-- `LongAdder` — thống kê dưới contention, `sum()` không là atomic snapshot, `sumThenReset()` và ứng dụng với `ConcurrentHashMap`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
-- `DoubleAdder` — tổng số thực và kết quả đọc khi cập nhật đồng thời: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAdder.html
-- `LongAccumulator` — hàm tích lũy, identity và giới hạn của `get()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html
-- `DoubleAccumulator` — tích lũy số thực theo hàm: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAccumulator.html
+- `LongAdder` — contended statistics, `sum()` not an atomic snapshot, `sumThenReset()`, and usage with `ConcurrentHashMap`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
+- `DoubleAdder` — floating-point sums and read behavior under concurrent updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAdder.html
+- `LongAccumulator` — accumulation function, identity, and `get()` limits: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html
+- `DoubleAccumulator` — functional floating-point accumulation: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAccumulator.html
 - `AtomicLong` — `compareAndSet`, `getAndUpdate`, `incrementAndGet`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html
-- `AtomicInteger` — giới hạn integer và update atomic: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
-- `AtomicReference` — CAS trên object reference: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html
-- `Semaphore` — permits, acquire/release và kiểm soát số tác vụ đồng thời: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html
-- `ConcurrentHashMap` — frequency map, tính nguyên tử theo khóa và giới hạn của cập nhật nhiều khóa: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
-- `CountDownLatch` / `Future` — phối hợp và đợi tác vụ trong unit test concurrency: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html
+- `AtomicInteger` — integer limits and atomic updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
+- `AtomicReference` — CAS on object references: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html
+- `Semaphore` — permits, `acquire`/`release`, and controlling concurrent task counts: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html
+- `ConcurrentHashMap` — frequency maps, per-key atomicity, and limits of multi-key updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
+- `CountDownLatch` / `Future` — coordinating and awaiting tasks in concurrency unit tests: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html

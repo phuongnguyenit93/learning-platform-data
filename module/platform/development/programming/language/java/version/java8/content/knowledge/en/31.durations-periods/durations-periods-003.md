@@ -1,56 +1,56 @@
-# between, until và ChronoUnit trong Java: đo khoảng thời gian đúng ngữ nghĩa
+# between, until, and ChronoUnit in Java: Measuring Time Intervals with the Right Semantics
 
-`ChronoUnit.between(start, end)`, `Temporal.until(end, unit)`, `Duration.between(start, end)` và `Period.between(startDate, endDate)` đều thuộc bộ API `java.time` có từ Java 8 và **vẫn được hỗ trợ trong Java hiện hành**. Chúng cùng xử lý hai mốc thời gian nhưng **trả lời những câu hỏi khác nhau**:
+`ChronoUnit.between(start, end)`, `Temporal.until(end, unit)`, `Duration.between(start, end)`, and `Period.between(startDate, endDate)` all belong to the `java.time` API introduced in Java 8 and **remain supported in modern Java**. They all process two points in time, yet **answer different questions**:
 
-- `ChronoUnit.DAYS.between(start, end)`: bao nhiêu **đơn vị ngày trọn vẹn**, theo quy tắc của kiểu mốc đầu vào?
-- `start.until(end, ChronoUnit.DAYS)`: cùng phép đo số ngày trọn vẹn, chỉ khác cách viết.
-- `Duration.between(start, end)`: độ dài được mô tả bằng **giây/nano**, phù hợp đo thời gian đã trôi qua.
-- `Period.between(startDate, endDate)`: khoảng **lịch ISO** phân rã thành năm, tháng, ngày.
+- `ChronoUnit.DAYS.between(start, end)`: how many **complete day units**, according to the rules of the input temporal type?
+- `start.until(end, ChronoUnit.DAYS)`: the same complete-days measurement, just a different call style.
+- `Duration.between(start, end)`: a length described in **seconds/nanoseconds**, suited for measuring elapsed time.
+- `Period.between(startDate, endDate)`: an **ISO calendar** interval broken down into years, months, and days.
 
-Ví dụ, hai giờ địa phương ở New York cách nhau **hai ngày trên lịch** có thể chỉ cách nhau **47 giờ thực tế** khi chuyển sang giờ mùa hè, hoặc **49 giờ** khi chuyển về giờ chuẩn. Một khoảng từ ngày 31/01 đến 29/02 có thể chứa 29 ngày nhưng chưa chứa một **tháng trọn vẹn** theo `MONTHS.between`. Đây là những lỗi thường gặp nếu chọn API theo tên thay vì theo yêu cầu nghiệp vụ.
+For example, two local times in New York **two calendar days** apart may actually be **47 real hours** apart when springing forward to daylight saving time, or **49 hours** apart when falling back to standard time. An interval from Jan 31 to Feb 29 may contain 29 days yet contain zero **complete months** according to `MONTHS.between`. These are common bugs when choosing an API by name rather than by business requirement.
 
-Bài này trình bày cách tính, thời điểm bắt đầu/kết thúc, số đơn vị trọn vẹn, kết quả âm, ngày nhuận và cuối tháng, các khác biệt giữa `Period` và `Duration`, múi giờ và DST, giới hạn unit, ví dụ Java độc lập và kiểm thử.
+This article covers calculation semantics, start/end boundaries, complete units, negative results, leap days and end-of-month, differences between `Period` and `Duration`, time zones and DST, unit constraints, standalone Java examples, and testing.
 
-## 1. Chọn đúng kiểu và đúng đơn vị trước khi tính
+## 1. Choose the Right Type and Unit Before Calculating
 
-| Câu hỏi nghiệp vụ | Kiểu đầu vào phù hợp | API thường dùng |
+| Business Question | Appropriate Input Type | Commonly Used API |
 |---|---|---|
-| Hai ngày cách nhau bao nhiêu ngày lịch? | `LocalDate` | `ChronoUnit.DAYS.between` |
-| Có bao nhiêu tháng hoặc năm trọn vẹn? | `LocalDate` | `MONTHS.between`, `YEARS.between` |
-| Khoảng lịch là mấy năm, tháng, ngày? | `LocalDate` | `Period.between` |
-| Hai sự kiện cách nhau mấy giây thực tế? | `Instant` | `Duration.between` |
-| Hai mốc theo vùng cách nhau bao nhiêu giờ đã trôi? | `ZonedDateTime` | `HOURS.between` hoặc `Duration.between` |
-| Hai mốc trong một vùng cách nhau bao nhiêu ngày lịch? | `ZonedDateTime` | `DAYS.between` |
-| Cần đo ngày làm việc, trừ cuối tuần và lễ | Ngày + lịch nghiệp vụ | Thuật toán lịch làm việc, không chỉ ChronoUnit |
-| Cần đặt lịch lúc 09:00 theo giờ địa phương | `LocalDateTime` + `ZoneId` | Quy tắc lịch và DST riêng |
+| How many calendar days apart are two dates? | `LocalDate` | `ChronoUnit.DAYS.between` |
+| How many complete months or years? | `LocalDate` | `MONTHS.between`, `YEARS.between` |
+| What is the calendar interval in years, months, days? | `LocalDate` | `Period.between` |
+| How many actual seconds apart are two events? | `Instant` | `Duration.between` |
+| How many elapsed hours between two zoned points? | `ZonedDateTime` | `HOURS.between` or `Duration.between` |
+| How many calendar days between two points in a zone? | `ZonedDateTime` | `DAYS.between` |
+| Need to count working days excluding weekends and holidays | Date + business calendar | Working-day calendar algorithm, not `ChronoUnit` alone |
+| Need to schedule at 09:00 local time | `LocalDateTime` + `ZoneId` | Calendar and explicit DST rules |
 
-**Các kiểu cần hiểu:**
+**Types to understand:**
 
-- `LocalDate` biểu diễn ngày lịch ISO, **không chứa giờ hoặc múi giờ**.
-- `LocalDateTime` chứa ngày-giờ trên đồng hồ nhưng **không có offset/ZoneId**, vì vậy không xác định duy nhất một instant.
-- `Instant` xác định một thời điểm trên trục UTC.
-- `ZonedDateTime` có ngày-giờ, vùng và quy tắc offset/DST.
-- `Duration` mô tả khoảng dài bằng giây và nanosecond.
-- `Period` mô tả khoảng **lịch** bằng năm, tháng, ngày.
+- `LocalDate` represents an ISO calendar date, **with no time of day or time zone**.
+- `LocalDateTime` holds a wall-clock date and time **without an offset/`ZoneId`**, so it does not uniquely identify an instant.
+- `Instant` identifies a point on the UTC timeline.
+- `ZonedDateTime` has date-time, region, and offset/DST rules.
+- `Duration` describes a length in seconds and nanoseconds.
+- `Period` describes a **calendar** interval in years, months, and days.
 
-Không có một cách đo “ngày” đúng cho tất cả các kiểu. `DAYS.between` trên `Instant` đếm các khối 86.400 giây trọn vẹn; trên `ZonedDateTime`, nó đếm ngày theo **local timeline** và có thể đi qua ngày dài 23/25 giờ vì DST.
+There is no single definition of "day" across all types. `DAYS.between` on `Instant` counts complete 86,400-second blocks; on `ZonedDateTime`, it counts days on the **local timeline** and can span 23- or 25-hour days due to DST.
 
-## 2. ChronoUnit là gì?
+## 2. What Is ChronoUnit?
 
-`java.time.temporal.ChronoUnit` là enum triển khai `TemporalUnit`, cung cấp các đơn vị thời gian chuẩn. Dùng nó để đo khoảng cách theo đơn vị, hoặc truyền vào `until`/`plus`/`minus` khi kiểu temporal hỗ trợ.
+`java.time.temporal.ChronoUnit` is an enum implementing `TemporalUnit` that provides standard time units. Use it to measure distance in a unit, or pass it to `until`/`plus`/`minus` when supported by the temporal type.
 
-| Đơn vị ChronoUnit | Ý nghĩa | Lưu ý |
+| ChronoUnit Value | Meaning | Notes |
 |---|---|---|
-| `NANOS`, `MICROS`, `MILLIS` | Nano-, micro-, millisecond | Đo khoảng rất nhỏ; có thể tràn long nếu khoảng cực lớn |
-| `SECONDS`, `MINUTES`, `HOURS` | Giây, phút, giờ | Time-based, hợp đo độ dài đã trôi |
-| `HALF_DAYS` | 12 giờ | Vẫn còn là API hợp lệ |
-| `DAYS`, `WEEKS` | Ngày và tuần | Date-based; trên ZonedDateTime phụ thuộc local timeline |
-| `MONTHS`, `YEARS` | Tháng và năm lịch | Không thể quy đổi chính xác bằng số ngày cố định |
-| `DECADES`, `CENTURIES`, `MILLENNIA` | 10, 100, 1.000 năm | Dùng trong lịch dài hạn |
-| `ERAS` | Kỷ nguyên của lịch | Không phải phép đo giây thông thường |
-| `FOREVER` | Đơn vị biểu tượng vô hạn | Không dùng để đếm một số đơn vị hữu hạn thông thường |
+| `NANOS`, `MICROS`, `MILLIS` | Nano-, micro-, millisecond | Measures very small intervals; can overflow `long` for huge spans |
+| `SECONDS`, `MINUTES`, `HOURS` | Second, minute, hour | Time-based; suitable for measuring elapsed length |
+| `HALF_DAYS` | 12 hours | Still a valid, supported API constant |
+| `DAYS`, `WEEKS` | Day and week | Date-based; on `ZonedDateTime` depends on the local timeline |
+| `MONTHS`, `YEARS` | Calendar month and year | Cannot be converted accurately using a fixed day count |
+| `DECADES`, `CENTURIES`, `MILLENNIA` | 10, 100, 1,000 years | Used for long-term calendars |
+| `ERAS` | Calendar era | Not a typical seconds-based measurement |
+| `FOREVER` | Symbolic infinite unit | Not used for counting finite units |
 
-Các kiểu temporal **không hỗ trợ mọi unit**. Chẳng hạn:
+Temporal types **do not support every unit**. For instance:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 28);
@@ -59,9 +59,9 @@ boolean daysSupported = date.isSupported(ChronoUnit.DAYS);   // true
 boolean hoursSupported = date.isSupported(ChronoUnit.HOURS); // false
 ~~~
 
-Mảnh code này cần `import java.time.*;` và `import java.time.temporal.*;`. `LocalDate` có ngày nhưng không có giờ; gọi `HOURS.between` với hai LocalDate sẽ ném `UnsupportedTemporalTypeException`. `Instant` đo trên UTC timeline nhưng không tự biết **tháng lịch ở vùng nào**; không dùng `MONTHS.between` cho hai Instant.
+This snippet requires `import java.time.*;` and `import java.time.temporal.*;`. `LocalDate` has a date but no time of day; calling `HOURS.between` with two `LocalDate` instances throws `UnsupportedTemporalTypeException`. `Instant` measures on the UTC timeline but does not inherently know **which region's calendar month** to use; do not call `MONTHS.between` on two `Instant` instances.
 
-### 2.1. Một ngày trong ChronoUnit có nhất thiết 24 giờ?
+### 2.1. Is a Day in ChronoUnit Always 24 Hours?
 
 ~~~java
 ChronoUnit.DAYS.isDurationEstimated();  // true
@@ -69,29 +69,29 @@ ChronoUnit.HOURS.isDurationEstimated(); // false
 ChronoUnit.DAYS.getDuration();          // PT24H
 ~~~
 
-`getDuration()` trả độ dài **danh nghĩa** của unit. Với các date-based unit như `DAYS`, độ dài có thể **được ước lượng**: ngày lịch có lúc dài 23 hoặc 25 giờ trong vùng có DST. `MONTHS` và `YEARS` càng không có số giây cố định cho mọi ngày bắt đầu.
+`getDuration()` returns the **nominal** length of the unit. For date-based units like `DAYS`, the length can be **estimated**: a calendar day can be 23 or 25 hours long in a DST region. `MONTHS` and `YEARS` even more clearly lack a fixed number of seconds across all start dates.
 
-Không lấy `ChronoUnit.MONTHS.getDuration()` rồi chia Duration cho con số ước lượng để đếm tháng lịch. Nếu cần tháng trọn vẹn theo ngày, chọn `MONTHS.between` với kiểu ngày phù hợp.
+Do not take `ChronoUnit.MONTHS.getDuration()` and divide a `Duration` by that estimated figure to count calendar months. When you need complete months between dates, use `MONTHS.between` with an appropriate date type.
 
-## 3. ChronoUnit.between: số đơn vị hoàn chỉnh
+## 3. ChronoUnit.between: Number of Complete Units
 
-Cú pháp chuẩn:
+Standard syntax:
 
 ~~~java
 long amount = ChronoUnit.DAYS.between(start, end);
 ~~~
 
-`TemporalUnit.between` có tham số `startInclusive` và `endExclusive`. Nó tính **số nguyên long đại diện cho các đơn vị hoàn chỉnh**, không trả số thực và không làm tròn lên.
+`TemporalUnit.between` takes `startInclusive` and `endExclusive`. It computes a **`long` integer representing complete units**, never returning a fractional number or rounding up.
 
-- `end` sau `start`: kết quả thường dương.
-- Hai mốc bằng nhau: kết quả 0.
-- `end` trước `start`: kết quả âm.
-- Khoảng chưa đủ một unit: kết quả có thể 0 hoặc chỉ các unit đã hoàn chỉnh.
-- Hai kiểu temporal phải tương thích; unit phải được hỗ trợ.
-- Phương thức chỉ đọc, không sửa hai đối tượng ngày giờ.
-- Có thể ném `DateTimeException`, `UnsupportedTemporalTypeException` hoặc `ArithmeticException` nếu không thể tính.
+- `end` after `start`: the result is typically positive.
+- Both points equal: the result is `0`.
+- `end` before `start`: the result is negative.
+- Interval shorter than one unit: the result can be `0` or only the completed units.
+- Both temporal types must be compatible; the unit must be supported.
+- The method is read-only and does not mutate either date-time object.
+- It can throw `DateTimeException`, `UnsupportedTemporalTypeException`, or `ArithmeticException` if it cannot be computed.
 
-### 3.1. Start-inclusive và end-exclusive không phải đếm cả hai ngày
+### 3.1. Start-Inclusive and End-Exclusive Is Not Counting Both Dates
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 3, 1);
@@ -100,11 +100,11 @@ LocalDate end = LocalDate.of(2024, 3, 2);
 long days = ChronoUnit.DAYS.between(start, end); // 1
 ~~~
 
-Kết quả 1 vì khoảng từ **đầu ngày 01/03 tới đầu ngày 02/03** có đúng một ngày. Nó **không** phải cách đếm hai nhãn ngày “01/03 và 02/03” đều thuộc danh sách.
+The result is 1 because the span from **start of Mar 1 to start of Mar 2** is exactly one day. It is **not** counting how many date labels ("Mar 1 and Mar 2") are in a list.
 
-Trong nghiệp vụ khách sạn, `DAYS.between(checkIn, checkOut)` thường là số **đêm lưu trú**. Trong báo cáo đếm cả hai đầu, có thể cần một quy tắc khác sau khi validate ngày. Không cộng 1 lên mọi kết quả `between` mà không hỏi yêu cầu.
+In hotel booking logic, `DAYS.between(checkIn, checkOut)` is typically the number of **nights stayed**. In reports counting both endpoints, a different rule may apply after validating the dates. Do not blindly add 1 to every `between` result without verifying requirements.
 
-### 3.2. Java tự biết năm nhuận
+### 3.2. Java Knows Leap Years Automatically
 
 ~~~java
 LocalDate from = LocalDate.of(2024, 2, 28);
@@ -113,9 +113,9 @@ LocalDate to = LocalDate.of(2024, 3, 1);
 long leapDays = ChronoUnit.DAYS.between(from, to); // 2
 ~~~
 
-Năm 2024 có ngày 29/02, nên từ đầu 28/02 đến đầu 01/03 là **hai ngày**. Không tự viết phép trừ ngày-tháng bằng số học hoặc coi một tháng là 30 ngày.
+2024 has Feb 29, so from the start of Feb 28 to the start of Mar 1 is **two days**. Do not hand-code day/month subtraction arithmetic or assume every month has 30 days.
 
-### 3.3. Chiều đảo và giá trị âm
+### 3.3. Reverse Direction and Negative Values
 
 ~~~java
 long forward = ChronoUnit.DAYS.between(
@@ -127,9 +127,9 @@ long backward = ChronoUnit.DAYS.between(
         LocalDate.of(2024, 2, 28)); // -2
 ~~~
 
-Một SLA hoặc hạn thanh toán cần biết đã quá hạn hay chưa thì **dấu âm/dương có ý nghĩa nghiệp vụ**. Nếu mốc kết thúc không được sớm hơn mốc đầu, nên từ chối đầu vào thay vì lấy trị tuyệt đối và che lỗi. `Math.abs(long)` cũng không luôn có giá trị dương biểu diễn được tại `Long.MIN_VALUE`.
+When an SLA or payment due date needs to know whether it is overdue, **the positive/negative sign has business meaning**. If an end point must not precede a start point, reject invalid inputs instead of taking `abs` and masking the bug. Note also that `Math.abs(long)` cannot represent a positive value for `Long.MIN_VALUE`.
 
-### 3.4. Phần đơn vị chưa trọn vẹn bị loại
+### 3.4. Incomplete Units Are Truncated
 
 ~~~java
 LocalDateTime a = LocalDateTime.of(2024, 1, 1, 11, 30);
@@ -139,11 +139,11 @@ long hours = ChronoUnit.HOURS.between(a, b);   // 1
 long minutes = ChronoUnit.MINUTES.between(a, b); // 119
 ~~~
 
-Khoảng 1 giờ 59 phút có **một giờ hoàn chỉnh**, chứ không phải 2. Tương tự, khoảng 9 ngày theo `WEEKS` chỉ có 1 tuần trọn vẹn. Nếu muốn biểu diễn 1 giờ và 59 phút, dùng `Duration.between` và tách thành phần phù hợp; không coi `HOURS.between` là kết quả đã làm tròn lên.
+A 1-hour-59-minute interval contains **one complete hour**, not 2. Similarly, a 9-day span measured in `WEEKS` contains only 1 complete week. If you need to represent 1 hour and 59 minutes, use `Duration.between` and extract appropriate components; do not treat `HOURS.between` as rounding up.
 
-### 3.5. Không trộn hai loại Temporal tùy tiện
+### 3.5. Do Not Mix Arbitrary Temporal Types
 
-Hợp đồng cho phép một số phép chuyển kiểu tương thích và có thể **chuyển mốc thứ hai theo loại mốc đầu**, nhưng không phải mọi cách phối hợp đều hợp lệ. Tốt nhất truyền **cùng loại temporal** đã được chọn theo yêu cầu:
+The contract allows some compatible conversions and may **convert the second temporal to match the type of the first**, but not every pairing is valid. Ideally, pass the **same temporal type** chosen for the requirement:
 
 ~~~java
 Instant a = Instant.parse("2024-01-01T00:00:00Z");
@@ -152,25 +152,25 @@ Instant b = Instant.parse("2024-01-02T00:00:00Z");
 long hours = ChronoUnit.HOURS.between(a, b); // 24
 ~~~
 
-Nếu một mốc là `LocalDateTime` và mốc kia là `ZonedDateTime`, phải quyết định có cần quy tắc múi giờ và DST hay không rồi chuyển cả hai về cùng mô hình. Không dựa vào conversion ngầm để đưa ra quyết định nghiệp vụ.
+If one endpoint is `LocalDateTime` and the other is `ZonedDateTime`, decide whether time-zone and DST rules apply and convert both to the same model. Do not rely on implicit conversions for business decisions.
 
-## 4. Temporal.until: cùng phép đo, cách gọi từ start
+## 4. Temporal.until: Same Measurement, Called from Start
 
-`Temporal.until(endExclusive, unit)` tính số unit trọn vẹn từ đối tượng hiện tại tới mốc cuối. Hai dòng sau **tương đương** khi hai temporal và unit tương thích:
+`Temporal.until(endExclusive, unit)` calculates the number of complete units from the target object to the end point. The following two lines are **equivalent** when both temporals and the unit are compatible:
 
 ~~~java
 long byUnit = ChronoUnit.DAYS.between(start, end);
 long byTemporal = start.until(end, ChronoUnit.DAYS);
 ~~~
 
-Khi `start` và `end` là `LocalDate`, kết quả `byUnit == byTemporal`. Chọn cách đọc rõ hơn:
+When `start` and `end` are `LocalDate`, `byUnit == byTemporal`. Choose whichever reads more clearly:
 
-- `DAYS.between(start, end)` nhấn mạnh **đơn vị**.
-- `start.until(end, DAYS)` nhấn mạnh **mốc bắt đầu**.
+- `DAYS.between(start, end)` emphasizes the **unit**.
+- `start.until(end, DAYS)` emphasizes the **start point**.
 
-Không có khác biệt ngầm như một bên tính cả mốc cuối, bên kia không. Cũng không có chuyện `until` mặc định lấy thời điểm hiện tại: chính người gọi cung cấp `end`.
+There is no hidden difference such as one including the end date while the other excludes it. Nor does `until` default to the current time: the caller always supplies `end`.
 
-### 4.1. Hai overload LocalDate.until trả kiểu khác nhau
+### 4.1. Two LocalDate.until Overloads Return Different Types
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 1, 15);
@@ -180,13 +180,13 @@ long months = start.until(end, ChronoUnit.MONTHS); // 14
 Period period = start.until(end);                  // P1Y2M3D
 ~~~
 
-`until(end, MONTHS)` trả một **long**: 14 tháng trọn vẹn. `LocalDate.until(end)` không có tham số unit lại trả **Period**: một năm, hai tháng, ba ngày. Không viết `long x = start.until(end)` vì đây là lỗi kiểu dữ liệu, và không dùng `period.getMonths()` như tổng số tháng.
+`until(end, MONTHS)` returns a **`long`**: 14 complete months. `LocalDate.until(end)` with no unit parameter returns **`Period`**: one year, two months, and three days. Do not write `long x = start.until(end)`—that is a type error—and do not use `period.getMonths()` as the total number of months.
 
-Nếu cần lấy ngày hôm nay trong code production, có thể truyền `Clock` vào service rồi lấy ngày theo ZoneId phù hợp. Khi test, ưu tiên ngày cố định thay vì `LocalDate.now()` để kết quả không thay đổi theo thời điểm chạy.
+If you need today's date in production code, pass a `Clock` into the service and obtain the date using the appropriate `ZoneId`. In tests, prefer fixed dates rather than `LocalDate.now()` so results do not change with execution time.
 
-## 5. Tháng trọn vẹn khác phép cộng một tháng
+## 5. Complete Months Differ from Adding One Month
 
-Một bẫy thường gặp với ngày cuối tháng:
+A common trap with end-of-month dates:
 
 ~~~java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -197,11 +197,11 @@ LocalDate next = jan31.plusMonths(1);                     // 2024-02-29
 Period calendar = Period.between(jan31, feb29);          // P29D
 ~~~
 
-`plusMonths(1)` điều chỉnh **31/01 thành 29/02** trong năm nhuận vì tháng 2 không có ngày 31. Nhưng `MONTHS.between(31/01,29/02)` chưa tính được một **tháng hoàn chỉnh theo quy tắc so ngày trong tháng**, nên kết quả là **0**. `Period.between` biểu diễn khoảng này là 29 ngày.
+`plusMonths(1)` clamps **Jan 31 to Feb 29** in a leap year because February has no 31st day. However, `MONTHS.between(Jan 31, Feb 29)` does not count one **complete month under day-of-month comparison rules**, so the result is **0**. `Period.between` represents this interval as 29 days.
 
-Do đó, **`plusMonths` và `MONTHS.between` không phải hai phép nghịch đảo hoàn hảo trên mọi ngày**. Với kỳ trả lương, hợp đồng gia hạn hoặc tuổi theo “tròn tháng”, phải định nghĩa rõ quy tắc ngày cuối tháng.
+Therefore, **`plusMonths` and `MONTHS.between` are not exact inverses across every date**. For payroll cycles, contract renewals, or age in "full months", explicitly define the end-of-month rule.
 
-Ví dụ khoảng dài:
+Longer-span example:
 
 ~~~java
 LocalDate from = LocalDate.of(2024, 1, 15);
@@ -211,13 +211,13 @@ long fullMonths = ChronoUnit.MONTHS.between(from, to); // 14
 Period parts = Period.between(from, to);              // P1Y2M3D
 ~~~
 
-`parts.getYears()` là 1, `getMonths()` là 2, `getDays()` là 3. **`getMonths()` không phải tổng số tháng giữa hai mốc**, cũng như `getDays()` không phải tổng số ngày giữa chúng. Khi cần tổng ngày thực tế trong lịch, dùng `ChronoUnit.DAYS.between(from,to)`.
+`parts.getYears()` is 1, `getMonths()` is 2, and `getDays()` is 3. **`getMonths()` is not the total number of months between the two points**, just as `getDays()` is not the total number of days between them. When you need the actual total calendar days, use `ChronoUnit.DAYS.between(from, to)`.
 
-**Không dùng 365 ngày làm một năm hoặc 30 ngày làm một tháng.** Năm nhuận và độ dài tháng thay đổi; `ChronoUnit.YEARS`/`MONTHS` dùng quy tắc lịch trọn vẹn chứ không phải phép chia cho số ngày trung bình.
+**Do not treat 365 days as one year or 30 days as one month.** Leap years and month lengths vary; `ChronoUnit.YEARS`/`MONTHS` use complete calendar rules rather than dividing by an average day count.
 
-## 6. Period.between: một khoảng lịch ISO
+## 6. Period.between: An ISO Calendar Interval
 
-`Period.between(LocalDate startDateInclusive, LocalDate endDateExclusive)` tính khoảng thời gian theo **năm, tháng, ngày của lịch ISO**.
+`Period.between(LocalDate startDateInclusive, LocalDate endDateExclusive)` computes the interval in **ISO calendar years, months, and days**.
 
 ~~~java
 Period p = Period.between(
@@ -227,18 +227,18 @@ Period p = Period.between(
 System.out.println(p); // P1Y2M3D
 ~~~
 
-Hai cách viết tương ứng trên `LocalDate`:
+Two equivalent ways to write this on `LocalDate`:
 
 ~~~java
 Period p1 = Period.between(startDate, endDate);
 Period p2 = startDate.until(endDate);
 ~~~
 
-Khác với `Duration`, một `Period.ofMonths(1)` **không phải số giây cố định**. Tùy ngày bắt đầu, một tháng lịch có 28/29/30/31 ngày; khi gắn với một vùng có DST, số giờ thực tế lại có thể thay đổi.
+Unlike `Duration`, `Period.ofMonths(1)` **is not a fixed number of seconds**. Depending on the start date, a calendar month has 28/29/30/31 days; when tied to a region with DST, the actual number of hours can also vary.
 
-`Period` không tự biết “ngày làm việc” hay ngày nghỉ lễ. Nếu cần tính 5 ngày làm việc, phải có lịch kinh doanh, quy tắc cuối tuần, ngày nghỉ và vùng phù hợp.
+`Period` has no built-in knowledge of "working days" or public holidays. If you need to calculate 5 working days, you need a business calendar, weekend rules, holidays, and the appropriate region.
 
-### 6.1. Cộng Period trên ZonedDateTime
+### 6.1. Adding Period on ZonedDateTime
 
 ~~~java
 ZonedDateTime meeting = ZonedDateTime.of(
@@ -249,11 +249,11 @@ ZonedDateTime plusCalendar = meeting.plus(Period.ofDays(2));
 ZonedDateTime plusElapsed = meeting.plus(Duration.ofHours(48));
 ~~~
 
-Trong khoảng đổi sang giờ mùa hè, `plusCalendar` đi tới **12:00 ngày 11/03** theo giờ địa phương, còn `plusElapsed` đi tới **13:00 ngày 11/03** vì cộng đúng 48 giờ đã trôi. Đây là hai yêu cầu lịch khác nhau. Không dùng Duration 48 giờ để thay hai ngày dân sự nếu sản phẩm cần giữ cùng giờ đồng hồ.
+Across the spring-forward transition to daylight saving time, `plusCalendar` lands on **12:00 on Mar 11** in local time, whereas `plusElapsed` lands on **13:00 on Mar 11** because it adds exactly 48 elapsed hours. These are two distinct calendar requirements. Do not use a 48-hour `Duration` in place of two civil days if the product must keep the same wall-clock time.
 
-## 7. Duration.between: thời gian dựa trên seconds và nanos
+## 7. Duration.between: Time Based on Seconds and Nanos
 
-`Duration.between(start, end)` trả một `Duration`, không trả số tháng hoặc năm. Nó hữu ích khi đo khoảng trên trục thời gian:
+`Duration.between(start, end)` returns a `Duration`, not months or years. It is useful for measuring intervals on the timeline:
 
 ~~~java
 Instant start = Instant.parse("2024-01-01T00:00:00Z");
@@ -263,9 +263,9 @@ Duration elapsed = Duration.between(start, end); // PT1H30M
 long fullHours = ChronoUnit.HOURS.between(start, end); // 1
 ~~~
 
-Một Duration có thể âm nếu end sớm hơn start. `Duration.toHours()` và `toMinutes()` cũng cung cấp **số lượng đơn vị nguyên**; nếu cần thành phần chi tiết, dùng `toHoursPart()`/`toMinutesPart()` hoặc tính phù hợp theo các thành phần giây/nano.
+A `Duration` can be negative if `end` is earlier than `start`. `Duration.toHours()` and `toMinutes()` also provide **whole unit counts**; if you need broken-down parts, use `toHoursPart()`/`toMinutesPart()` (Java 9+) or compute from the seconds/nano components.
 
-### 7.1. LocalDateTime không tự có múi giờ
+### 7.1. LocalDateTime Has No Time Zone
 
 ~~~java
 LocalDateTime a = LocalDateTime.of(2024, 1, 1, 11, 30);
@@ -274,11 +274,11 @@ LocalDateTime b = LocalDateTime.of(2024, 1, 1, 13, 29);
 Duration localDifference = Duration.between(a, b); // PT1H59M
 ~~~
 
-Đây là phép đo trên **ngày-giờ địa phương không có ZoneId**. Nó không tự biết khu vực nào đã đổi DST. Khi cần thời gian thực tế giữa hai mốc ở một thành phố, hãy chọn ZoneId và diễn giải giờ địa phương thành `ZonedDateTime`/`Instant` trước khi tính.
+This measures **local date-time without a ZoneId**. It does not know whether a region underwent a DST change. When you need actual elapsed time between two moments in a city, select a `ZoneId` and resolve local times into `ZonedDateTime`/`Instant` before measuring.
 
-### 7.2. Duration.between không dùng trực tiếp cho LocalDate
+### 7.2. Duration.between Cannot Be Used Directly on LocalDate
 
-`Duration` cần temporal hỗ trợ đơn vị giây. `LocalDate` không có seconds:
+`Duration` requires a temporal supporting second-based units. `LocalDate` has no seconds:
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 1, 1);
@@ -289,11 +289,11 @@ long days = ChronoUnit.DAYS.between(a, b); // 1
 Period p = Period.between(a, b);          // P1D
 ~~~
 
-Không thêm giả định “00:00 UTC” vào ngày thuần túy để ép tạo Duration nếu nghiệp vụ chưa quy định múi giờ. Dùng ngày lịch hoặc yêu cầu thêm thông tin thời điểm.
+Do not inject an assumed "00:00 UTC" onto plain dates just to force `Duration` creation if the domain has not specified a time zone. Use calendar dates or require time-of-day information.
 
-## 8. DST: hai ngày lịch có thể không dài 48 giờ
+## 8. DST: Two Calendar Days Might Not Be 48 Hours
 
-Với `America/New_York` năm 2024:
+In `America/New_York` in 2024:
 
 ~~~java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -308,9 +308,9 @@ long elapsedHours = ChronoUnit.HOURS.between(from, to); // 47
 Duration realElapsed = Duration.between(from, to);     // PT47H
 ~~~
 
-Tại cuối tuần đó, đồng hồ chuyển sang DST, “mất” một giờ. Từ 12:00 ngày 9 tới 12:00 ngày 11 là **hai ngày trên lịch**, nhưng chỉ **47 giờ thực tế**.
+Over that weekend, clocks sprang forward to DST, "losing" one hour. From 12:00 on the 9th to 12:00 on the 11th is **two calendar days**, yet only **47 real hours**.
 
-Ở chiều đổi từ DST về giờ chuẩn:
+In the fall transition back to standard time:
 
 ~~~java
 ZonedDateTime a = ZonedDateTime.of(
@@ -322,16 +322,16 @@ long days = ChronoUnit.DAYS.between(a, b);  // 2
 long hours = ChronoUnit.HOURS.between(a, b); // 49
 ~~~
 
-Các đoạn trên là **mảnh minh họa trong những scope riêng**, cần import `java.time.*` và `java.time.temporal.*`.
+The snippets above are **illustrative fragments in separate scopes**, requiring `import java.time.*` and `import java.time.temporal.*`.
 
-### 8.1. Vì sao cùng một API có thể trả số ngày khác?
+### 8.1. Why Can the Same API Return Different Day Counts?
 
-`ZonedDateTime.until` tính:
+`ZonedDateTime.until` computes:
 
-- **Date-based unit** như `DAYS`, `MONTHS`: theo **local timeline**, phản ánh ngày-giờ tại vùng.
-- **Time-based unit** như `HOURS`, `SECONDS`: theo **instant timeline**, phản ánh thời lượng thực tế đã trôi qua.
+- **Date-based units** like `DAYS`, `MONTHS`: on the **local timeline**, reflecting local date-time in the zone.
+- **Time-based units** like `HOURS`, `SECONDS`: on the **instant timeline**, reflecting real elapsed time.
 
-Nếu chuyển hai ZonedDateTime mùa xuân ở trên sang Instant:
+If we convert the two spring `ZonedDateTime` values above to `Instant`:
 
 ~~~java
 long daysFromZoned = ChronoUnit.DAYS.between(from, to); // 2
@@ -346,49 +346,49 @@ long hoursFromInstant = ChronoUnit.HOURS.between(
         from.toInstant(), to.toInstant()); // 47
 ~~~
 
-**Không có mâu thuẫn**. Trên Instant, `DAYS` tương ứng các khối **24 giờ**: 47 giờ chỉ chứa một khối 24 giờ hoàn chỉnh. Trên ZonedDateTime, `DAYS` là số ngày trọn vẹn của local timeline. Trên LocalDateTime, hai giờ tường cách nhau 48 giờ vì thông tin DST bị lược bỏ.
+**There is no contradiction.** On `Instant`, `DAYS` corresponds to **24-hour** blocks: 47 hours contains only one complete 24-hour block. On `ZonedDateTime`, `DAYS` is the number of complete days on the local timeline. On `LocalDateTime`, the two wall-clock times are 48 hours apart because DST information was discarded.
 
-### 8.2. Cẩn thận khi dùng hai ZonedDateTime ở vùng khác nhau
+### 8.2. Be Careful When Comparing Two ZonedDateTimes in Different Zones
 
-Theo hợp đồng `ZonedDateTime.until`, nếu mốc cuối khác zone, nó được chuẩn hóa về zone của mốc đầu trước khi tính. Nếu phải đo **giờ thực tế**, chuyển cả hai thành Instant là cách diễn đạt rõ:
+By the `ZonedDateTime.until` contract, if the end point has a different zone, it is converted to the zone of the start point before calculating. If you need to measure **real hours**, converting both to `Instant` expresses that clearly:
 
 ~~~java
 Duration elapsed = Duration.between(
         first.toInstant(), second.toInstant());
 ~~~
 
-Nếu phải đo **ngày lịch**, trước tiên hãy chọn vùng theo nghiệp vụ, rồi chuyển cả hai mốc sang cùng ZoneId bằng `withZoneSameInstant` và đo `DAYS`. Đừng để zone ngầm của máy chủ quyết định một vấn đề cần nhất quán.
+If you need to measure **calendar days**, first pick the business zone, convert both points to that same `ZoneId` via `withZoneSameInstant`, and measure `DAYS`. Do not let the server's implicit default zone decide something that needs consistency.
 
-## 9. Những trường hợp API không hỗ trợ
+## 9. Cases Not Supported by the API
 
-Không phải mọi unit đều phù hợp với mọi kiểu:
+Not every unit works with every type:
 
 ~~~java
 LocalDate from = LocalDate.of(2024, 2, 28);
 LocalDate to = LocalDate.of(2024, 3, 1);
 
-// Sai: ChronoUnit.HOURS.between(from, to);
-// Sai: Duration.between(from, to);
+// Wrong: ChronoUnit.HOURS.between(from, to);
+// Wrong: Duration.between(from, to);
 
 boolean canMeasureHours = from.isSupported(ChronoUnit.HOURS);
 // false
 ~~~
 
-Hai lời gọi sai trong comment sẽ phát sinh `UnsupportedTemporalTypeException` nếu thực thi. Nếu đầu vào không có giờ, không thể xác định tổng số giờ thực tế một cách trung thực.
+The two commented-out invalid calls would throw `UnsupportedTemporalTypeException` if executed. If inputs have no time of day, an honest total hour count cannot be determined.
 
-**Các lỗi nên chủ động kiểm:**
+**Errors you should proactively check for:**
 
-- Unit không được hỗ trợ: `UnsupportedTemporalTypeException`.
-- Hai temporal không tương thích hoặc không thể đổi kiểu: `DateTimeException`.
-- Khoảng quá lớn khi đo đơn vị nhỏ: `ArithmeticException` do overflow.
-- Input/null không hợp lệ: exception tùy API, cần validation hợp đồng trước.
-- Mốc cuối trước mốc đầu: kết quả âm có ý nghĩa, không tự động lỗi.
+- Unsupported unit: `UnsupportedTemporalTypeException`.
+- Incompatible or non-convertible temporals: `DateTimeException`.
+- Very large intervals with small units: `ArithmeticException` from overflow.
+- Invalid or null input: API-specific exceptions; validate contracts up front.
+- End before start: negative results are meaningful, not automatically errors.
 
-`ChronoUnit.between` trả `long`; không ép về int nếu dữ liệu lịch rất dài có thể vượt 2,147,483,647 đơn vị. Với nano giây, ngay cả khoảng nhỏ hơn nhiều so với năm có thể khiến long tràn ở mốc rất xa.
+`ChronoUnit.between` returns `long`; do not cast to `int` if long calendar spans could exceed 2,147,483,647 units. With nanoseconds, even ranges much shorter than years—or distant epochs—can overflow `long`.
 
-## 10. Tình huống nghiệp vụ: chọn API theo câu hỏi
+## 10. Business Scenarios: Choosing the API by the Question
 
-### 10.1. Số đêm lưu trú
+### 10.1. Nights Stayed
 
 ~~~java
 LocalDate checkIn = LocalDate.parse("2024-07-01");
@@ -397,9 +397,9 @@ LocalDate checkOut = LocalDate.parse("2024-07-04");
 long nights = ChronoUnit.DAYS.between(checkIn, checkOut); // 3
 ~~~
 
-Đây là số đêm từ ngày nhận phòng đến trước ngày trả phòng. Nếu checkout trước checkin, nên báo lỗi hơn là lấy `Math.abs` che sai thứ tự. Nếu cùng ngày, chính sách sản phẩm quyết định được hay không.
+This is the number of nights from check-in day up to before check-out day. If check-out precedes check-in, report an error rather than using `Math.abs` to hide reversed ordering. For same-day stays, product policy determines whether it is permitted.
 
-### 10.2. Tuổi tính bằng năm trọn vẹn
+### 10.2. Age in Complete Years
 
 ~~~java
 LocalDate birth = LocalDate.parse("2000-06-10");
@@ -408,9 +408,9 @@ LocalDate asOf = LocalDate.parse("2024-06-09");
 long completeYears = ChronoUnit.YEARS.between(birth, asOf); // 23
 ~~~
 
-Nếu ngày sinh 29/02, một số chính sách pháp lý có quy định ngày kỷ niệm khác nhau trong năm không nhuận; `ChronoUnit.YEARS` thể hiện phép đo lịch ISO, không thay mọi quy định địa phương.
+For a Feb 29 birth date, some legal policies specify different anniversary dates in non-leap years; `ChronoUnit.YEARS` follows ISO calendar measurement and does not replace local regulations.
 
-### 10.3. Độ trễ API và TTL
+### 10.3. API Latency and TTL
 
 ~~~java
 Instant created = Instant.parse("2024-01-01T00:00:00Z");
@@ -419,11 +419,11 @@ Instant expires = created.plus(Duration.ofMinutes(90));
 Duration ttl = Duration.between(created, expires); // PT1H30M
 ~~~
 
-Với timeout/TTL cần **90 phút thực tế**, dùng Instant và Duration. Với lịch gửi thông báo “09:00 hằng ngày tại New York”, dùng `LocalTime`/`ZoneId` và quy tắc lịch — không cố thay thế lịch hằng ngày bằng một khoảng 24 giờ cố định.
+For timeouts/TTLs needing **90 actual minutes**, use `Instant` and `Duration`. For a notification schedule like "09:00 daily in New York", use `LocalTime`/`ZoneId` and calendar rules—do not replace daily schedules with a fixed 24-hour interval.
 
-Khi cần đo **thời gian chạy bên trong một process** theo đồng hồ monotonic, có thể cân nhắc `System.nanoTime()` để tránh thay đổi wall clock; với các mốc đã lưu cần so sánh xuyên máy, dùng Instant cùng chính sách đồng bộ thời gian.
+When measuring **execution duration inside a single process** with a monotonic clock, consider `System.nanoTime()` to avoid wall-clock shifts; for stored points compared across machines, use `Instant` with an appropriate time-synchronization policy.
 
-### 10.4. Thời hạn hợp đồng cuối tháng
+### 10.4. End-of-Month Contract Terms
 
 ~~~java
 LocalDate signedAt = LocalDate.of(2024, 1, 31);
@@ -433,15 +433,15 @@ long elapsedFullMonths =
         ChronoUnit.MONTHS.between(signedAt, nextBillDate); // 0
 ~~~
 
-Đây là hai ngữ nghĩa khác nhau. Quy tắc “ngày thanh toán tiếp theo là ngày cuối tháng nếu không có ngày tương ứng” được giải quyết bằng phép cộng lịch; đo “đã qua trọn tháng theo ChronoUnit” là câu hỏi khác. Hãy lưu chính sách trong đặc tả sản phẩm và test cuối tháng/năm nhuận.
+These are two distinct semantics. The rule "next billing date is the last day of the month if the corresponding day does not exist" is solved by calendar addition; measuring "how many complete months have passed according to ChronoUnit" is a different question. Document the policy in product specs and test month-ends and leap years.
 
-### 10.5. Ngày làm việc không phải ngày lịch
+### 10.5. Working Days Are Not Calendar Days
 
-Từ thứ Sáu đến thứ Hai có ba ngày lịch theo nhiều cặp mốc nhưng không đồng nghĩa ba ngày **làm việc**. Nếu cần ngày làm việc, hãy bổ sung quy tắc cuối tuần, ngày nghỉ và ZoneId/địa điểm; `ChronoUnit.DAYS` không biết lịch nghỉ của doanh nghiệp.
+From Friday to Monday is three calendar days in many date pairs, which does not mean three **working** days. If working days are needed, incorporate weekend rules, holidays, and relevant `ZoneId`/location; `ChronoUnit.DAYS` knows nothing of company holiday calendars.
 
-## 11. Chương trình Java hoàn chỉnh đã kiểm chứng
+## 11. Complete Verified Java Program
 
-Tạo file **`BetweenUntilDemo.java`**. Chương trình dưới đây chạy trên JDK 17+ và chỉ dùng `java.time` có từ Java 8, không cần thư viện ngoài. Các mốc thời gian đều cố định nên stdout không phụ thuộc thời điểm chạy hay múi giờ mặc định của máy.
+Create file **`BetweenUntilDemo.java`**. The program below runs on JDK 17+ and uses only `java.time` APIs available since Java 8, with no external libraries. All points in time are fixed so stdout does not depend on execution time or the machine's default time zone.
 
 ~~~java
 import java.time.*;
@@ -540,14 +540,14 @@ public class BetweenUntilDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 BetweenUntilDemo.java
 java BetweenUntilDemo
 ~~~
 
-Stdout đã kiểm tra:
+Verified stdout:
 
 ~~~text
 Leap days: 2
@@ -578,43 +578,43 @@ HOURS on LocalDate rejected
 Duration on LocalDate rejected
 ~~~
 
-**Giải thích từng nhóm kết quả:**
+**Explanation of each output group:**
 
-1. `Leap days: 2`, `Until DAYS: 2` chứng minh hai phương thức trả giống nhau; đảo chiều cho `Reverse days: -2`.
-2. `Nine days in weeks: 1` đếm **một tuần trọn vẹn** trong 9 ngày.
-3. `Full months Jan31-Feb29: 0` và `One calendar month added: 2024-02-29` minh họa khác nhau giữa đo tháng trọn vẹn và cộng một tháng lịch.
-4. `Period Jan31-Feb29: P29D`; `Whole months: 14` và `Calendar period: P1Y2M3D` phân biệt tổng unit với các thành phần lịch.
-5. `Complete hours: 1`, `Complete minutes: 119` và `Duration: PT1H59M` minh họa phần dư của đơn vị.
-6. `Spring date-based DAYS: 2` khác `Spring elapsed HOURS: 47` và `Spring instant DAYS: 1` do DST. `Spring local HOURS: 48` minh họa dữ liệu LocalDateTime thiếu thông tin vùng.
-7. `Fall elapsed HOURS: 49` khi đồng hồ lùi một giờ.
-8. `DAYS estimated: true` nhưng `Nominal day duration: PT24H` vì ngày lịch có thể dài không đúng 24 giờ.
-9. `LocalDate supports HOURS: false` và hai dòng rejected minh họa kiểm unit, tránh ép LocalDate vào phép đo giây.
+1. `Leap days: 2`, `Until DAYS: 2` prove the two methods return identical values; reversing the order yields `Reverse days: -2`.
+2. `Nine days in weeks: 1` counts **one complete week** in 9 days.
+3. `Full months Jan31-Feb29: 0` and `One calendar month added: 2024-02-29` illustrate the difference between measuring complete months and adding one calendar month.
+4. `Period Jan31-Feb29: P29D`; `Whole months: 14` and `Calendar period: P1Y2M3D` distinguish total unit counts from broken-down calendar components.
+5. `Complete hours: 1`, `Complete minutes: 119`, and `Duration: PT1H59M` illustrate truncated fractional remainders.
+6. `Spring date-based DAYS: 2` differs from `Spring elapsed HOURS: 47` and `Spring instant DAYS: 1` due to DST. `Spring local HOURS: 48` illustrates `LocalDateTime` lacking zone information.
+7. `Fall elapsed HOURS: 49` occurs when clocks roll back one hour.
+8. `DAYS estimated: true` yet `Nominal day duration: PT24H` because calendar days may not be exactly 24 hours long.
+9. `LocalDate supports HOURS: false` and the two rejected lines demonstrate unit checks, avoiding forcing `LocalDate` into second-based measurements.
 
-Dữ liệu New York cố định theo những ngày chuyển DST năm 2024 để kiểm chính xác. Không suy ra quy tắc DST sẽ bất biến trong mọi năm tương lai; dữ liệu vùng có thể được cập nhật theo luật.
+The New York data fixes the 2024 DST transition dates for exact verification. Do not infer that DST rules remain immutable for all future years; regional data can be updated by law.
 
-## 12. Kiểm thử các bất biến cần thiết
+## 12. Testing Essential Invariants
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 |---|---|
-| Cùng hai ngày | `DAYS.between` trả 0 |
-| Từ trước tới sau | Kết quả dương theo số unit trọn vẹn |
-| Đảo hai mốc | Kết quả âm |
-| Đo 1 giờ 59 phút theo HOURS | Chỉ 1 giờ trọn vẹn |
-| Đo 9 ngày theo WEEKS | 1 tuần trọn vẹn |
-| Qua năm nhuận 2024 | Đếm ngày 29/02 chính xác |
-| Từ 31/01 tới 29/02/2024 | `MONTHS.between` 0; `plusMonths(1)` tới 29/02 |
-| `LocalDate.until(end)` | Trả `Period` |
-| `LocalDate.until(end, DAYS)` | Trả `long` |
-| `Duration.between` với LocalDate | Bị từ chối, không có seconds |
-| `HOURS.between` với LocalDate | `UnsupportedTemporalTypeException` |
-| Hai ngày lịch qua DST mùa xuân ở New York | `DAYS` trên ZonedDateTime = 2, `HOURS` = 47 |
-| Hai ngày lịch qua DST mùa thu ở New York | `DAYS` = 2, `HOURS` = 49 |
-| `DAYS` trên hai Instant cách nhau 47h | 1 khối 24 giờ trọn vẹn |
-| Giá trị đầu vào không cùng kiểu và không tương thích | Lỗi rõ ràng hoặc conversion được tài liệu hóa |
-| Chênh lệch rất lớn đo nano giây | Cần kiểm overflow long |
-| Yêu cầu ngày làm việc | Có lịch nghỉ/cuối tuần riêng |
+| Same two dates | `DAYS.between` returns 0 |
+| Earlier to later | Positive result equal to complete units |
+| Reversed endpoints | Negative result |
+| 1 hour 59 minutes in HOURS | Only 1 complete hour |
+| 9 days in WEEKS | 1 complete week |
+| Across 2024 leap year | Accurately counts Feb 29 |
+| From Jan 31 to Feb 29, 2024 | `MONTHS.between` is 0; `plusMonths(1)` gives Feb 29 |
+| `LocalDate.until(end)` | Returns `Period` |
+| `LocalDate.until(end, DAYS)` | Returns `long` |
+| `Duration.between` with LocalDate | Rejected; no seconds field |
+| `HOURS.between` with LocalDate | `UnsupportedTemporalTypeException` |
+| Two calendar days across spring DST in New York | `DAYS` on `ZonedDateTime` = 2, `HOURS` = 47 |
+| Two calendar days across fall DST in New York | `DAYS` = 2, `HOURS` = 49 |
+| `DAYS` on two Instants 47h apart | 1 complete 24-hour block |
+| Incompatible input types | Clear error or documented conversion |
+| Very large span measured in nanoseconds | Check for `long` overflow |
+| Working-day requirement | Dedicated holiday/weekend calendar |
 
-Một test cho tính tương đương:
+An equivalence test:
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 2, 28);
@@ -628,72 +628,72 @@ if (x != y || x != 2) {
 }
 ~~~
 
-Với test ngày giờ, dùng **mốc cố định** thay vì `LocalDate.now()` hoặc `ZoneId.systemDefault()` khi muốn output xác định. Nếu cần “bây giờ” trong production, truyền `Clock` vào service và dùng `Clock.fixed(...)` trong test.
+In date-time tests, use **fixed points** rather than `LocalDate.now()` or `ZoneId.systemDefault()` when deterministic output is desired. If production needs "now", inject `Clock` into services and pass `Clock.fixed(...)` in tests.
 
-Đối với DST, test cả **giờ trên đồng hồ** và **Instant thực tế**; chỉ nhìn một con số DAYS có thể bỏ sót sai số thời lượng. Khi kiểm thuật toán ngày làm việc, dùng bộ dữ liệu ngày nghỉ được kiểm soát bởi chính ứng dụng, không mong java.time tự hiểu lịch địa phương.
+For DST, test both **wall-clock hours** and **actual `Instant` values**; looking only at a `DAYS` count can hide duration bugs. When testing working-day algorithms, use a holiday dataset controlled by the application itself rather than expecting `java.time` to know local holiday calendars.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-**1. Cho rằng between đếm cả hai ngày đầu và cuối.** API dùng start-inclusive/end-exclusive, còn cách đếm ngày tham gia là một quy tắc nghiệp vụ riêng.
+**1. Assuming `between` counts both start and end dates.** The API uses start-inclusive/end-exclusive; inclusive day counting is a separate business rule.
 
-**2. Coi between trả phần lẻ.** Nó trả long số đơn vị trọn vẹn; 1 giờ 59 phút tính HOURS là 1.
+**2. Treating `between` as returning fractional units.** It returns a `long` count of complete units; 1 hour 59 minutes in `HOURS` is 1.
 
-**3. Nhầm hai overload của LocalDate.until.** Có unit trả long; không có unit trả Period.
+**3. Confusing the two overloads of `LocalDate.until`.** With a unit it returns `long`; without a unit it returns `Period`.
 
-**4. Dùng Duration cho hai LocalDate.** LocalDate không hỗ trợ giây; dùng DAYS hoặc Period.
+**4. Using `Duration` for two `LocalDate`s.** `LocalDate` does not support seconds; use `DAYS` or `Period`.
 
-**5. Quy đổi tháng bằng số ngày chia 30.** Số ngày mỗi tháng khác nhau, tháng theo lịch cần ChronoUnit.MONTHS/Period.
+**5. Converting months by dividing days by 30.** Month lengths vary; calendar months require `ChronoUnit.MONTHS`/`Period`.
 
-**6. Tin plusMonths là nghịch đảo tuyệt đối của MONTHS.between.** Cuối tháng có thể được điều chỉnh; 31/01 → 29/02 khác phép đo tháng trọn vẹn.
+**6. Believing `plusMonths` is an exact inverse of `MONTHS.between`.** Month-ends can be clamped; Jan 31 → Feb 29 differs from complete-month measurement.
 
-**7. Dùng Period.getMonths() như tổng mọi tháng.** P1Y2M3D có thành phần months=2, còn số tháng trọn vẹn tổng cộng có thể là 14.
+**7. Using `Period.getMonths()` as total months.** `P1Y2M3D` has component `months=2`, while total complete months may be 14.
 
-**8. Coi một ngày ZonedDateTime luôn đúng 24 giờ.** DST có thể khiến ngày lịch dài 23/25 giờ.
+**8. Assuming a `ZonedDateTime` day is always 24 hours.** DST can make calendar days 23 or 25 hours long.
 
-**9. Coi LocalDateTime là UTC instant.** Nó không có ZoneId hoặc offset, không tự phản ánh DST.
+**9. Treating `LocalDateTime` as a UTC instant.** It has no `ZoneId` or offset and does not reflect DST.
 
-**10. Đo ngày lịch bằng DAYS.between trên Instant.** Instant đếm khối 24 giờ; ZonedDateTime có thể đếm ngày lịch theo vùng.
+**10. Measuring calendar days using `DAYS.between` on `Instant`.** `Instant` counts 24-hour blocks; `ZonedDateTime` counts local calendar days in the zone.
 
-**11. Tự dùng ZoneId.systemDefault() để giải thích giờ của mọi người dùng.** Server có thể ở múi giờ khác; truyền ZoneId đúng nghiệp vụ.
+**11. Using `ZoneId.systemDefault()` to interpret every user's time.** The server may be in a different time zone; pass the domain's `ZoneId`.
 
-**12. Dùng MONTHS.between với Instant.** Instant không có lịch vùng để đo tháng.
+**12. Calling `MONTHS.between` on `Instant`.** `Instant` lacks a regional calendar to measure months.
 
-**13. Nghĩ DAYS.getDuration()=PT24H bảo đảm mọi ngày lịch 24h.** Date-based units có độ dài ước lượng.
+**13. Thinking `DAYS.getDuration() == PT24H` guarantees all calendar days are 24h.** Date-based units have estimated durations.
 
-**14. Không kiểm giá trị âm.** Với deadline, end trước start có thể là lỗi; không tự gọi abs để che sai thứ tự.
+**14. Failing to check negative values.** For deadlines, `end` before `start` can indicate an error; do not call `abs` blindly and hide inverted ordering.
 
-**15. Dùng ChronoUnit.DAYS cho ngày làm việc.** Nó không trừ cuối tuần hay lễ.
+**15. Using `ChronoUnit.DAYS` for working days.** It does not exclude weekends or holidays.
 
-**16. Trộn Period và Duration như hai kiểu cùng ý nghĩa.** Một kiểu theo lịch, một kiểu theo thời lượng giây.
+**16. Mixing `Period` and `Duration` as interchangeable.** One is calendar-based, the other is seconds-based.
 
-**17. Không kiểm unit có được hỗ trợ.** LocalDate không có HOURS, Instant không có MONTHS; phải chọn kiểu đúng.
+**17. Failing to check unit support.** `LocalDate` has no `HOURS`, `Instant` has no `MONTHS`; choose the right type.
 
-**18. Quên overflow khi trả long hoặc ép sang int.** Với khoảng rất lớn và unit rất nhỏ, ArithmeticException hoặc tràn khi ép kiểu có thể xảy ra.
+**18. Forgetting overflow when returning `long` or casting to `int`.** With huge spans and tiny units, `ArithmeticException` or cast overflow can happen.
 
-## 14. Bài tập tự luyện
+## 14. Self-Study Exercises
 
-1. `DAYS.between(2024-02-28,2024-03-01)` bằng mấy? Khi đổi thứ tự?
-2. Tại sao `HOURS.between(11:30,13:29)` bằng 1, nhưng `MINUTES.between` bằng 119?
-3. Với ngày 31/01 và 29/02/2024, `MONTHS.between` bằng mấy? `plusMonths(1)` trả ngày nào?
-4. `Period.between(2024-01-15,2025-03-18)` biểu diễn thế nào? `getMonths()` bằng tổng số tháng chưa?
-5. `start.until(end)` và `start.until(end,ChronoUnit.DAYS)` trả cùng kiểu hay khác kiểu?
-6. Vì sao `Duration.between(LocalDate,LocalDate)` không phù hợp?
-7. Tại New York, hai ngày lịch từ 12:00 ngày 09/03/2024 tới 12:00 ngày 11/03/2024 cách nhau bao nhiêu giờ thực tế?
-8. Đổi hai ZonedDateTime của câu 7 sang Instant rồi đo DAYS, được mấy?
-9. Khoảng qua DST mùa thu từ 02/11 tới 04/11/2024 tại New York, cùng giờ 12:00, bao nhiêu giờ?
-10. Khi cần đúng 48 giờ chờ, nên dùng Period 2 ngày hay Duration 48 giờ?
-11. Khi muốn luôn gửi thông báo lúc 09:00 địa phương, dùng kiểu nào?
-12. `ChronoUnit.DAYS.isDurationEstimated()` là true mà `getDuration()` là PT24H có mâu thuẫn không?
-13. Tính ngày làm việc có thể chỉ dùng `DAYS.between` không?
-14. Nêu hai phép đo unsupported với `LocalDate` hoặc `Instant`.
+1. What is `DAYS.between(2024-02-28, 2024-03-01)`? What if the order is reversed?
+2. Why does `HOURS.between(11:30, 13:29)` equal 1, while `MINUTES.between` equals 119?
+3. For 2024-01-31 and 2024-02-29, what is `MONTHS.between`? What date does `plusMonths(1)` return?
+4. How is `Period.between(2024-01-15, 2025-03-18)` represented? Does `getMonths()` equal total months?
+5. Do `start.until(end)` and `start.until(end, ChronoUnit.DAYS)` return the same type or different types?
+6. Why is `Duration.between(LocalDate, LocalDate)` inappropriate?
+7. In New York, how many real hours apart are two calendar days from 2024-03-09 12:00 to 2024-03-11 12:00?
+8. Convert the two `ZonedDateTime` values from question 7 to `Instant` and measure `DAYS`; what do you get?
+9. Across fall DST from Nov 2 to Nov 4, 2024 in New York, at 12:00, how many hours?
+10. When needing an exact 48-hour wait, should you use a 2-day `Period` or a 48-hour `Duration`?
+11. When wanting to always send a notification at 09:00 local time, which types should you use?
+12. Is there a contradiction between `ChronoUnit.DAYS.isDurationEstimated()` being `true` and `getDuration()` being `PT24H`?
+13. Can working days be calculated using only `DAYS.between`?
+14. Name two unsupported measurements for `LocalDate` or `Instant`.
 
-**Đáp án gợi ý:** (1) 2 và -2. (2) Vì chỉ đếm đơn vị hoàn chỉnh. (3) 0 và 29/02/2024. (4) P1Y2M3D, getMonths là 2, không phải 14. (5) Khác: Period và long. (6) Thiếu thông tin giây. (7) 47 giờ. (8) 1 ngày theo 24 giờ. (9) 49 giờ. (10) Duration 48h. (11) LocalTime/LocalDate + ZoneId cùng chính sách DST. (12) Không, ngày lịch có thể dài 23/25 giờ. (13) Không, cần lịch làm việc/ngày nghỉ. (14) HOURS.between(LocalDate,LocalDate), MONTHS.between(Instant,Instant) hoặc Duration.between(LocalDate,LocalDate).
+**Suggested answers:** (1) 2 and -2. (2) Because only complete units are counted. (3) 0 and 2024-02-29. (4) `P1Y2M3D`; `getMonths` is 2, not 14. (5) Different: `Period` and `long`. (6) Missing seconds information. (7) 47 hours. (8) 1 day of 24 hours. (9) 49 hours. (10) 48h `Duration`. (11) `LocalTime`/`LocalDate` + `ZoneId` with DST policies. (12) No; calendar days can be 23 or 25 hours long. (13) No; a business/holiday calendar is needed. (14) `HOURS.between(LocalDate, LocalDate)`, `MONTHS.between(Instant, Instant)`, or `Duration.between(LocalDate, LocalDate)`.
 
-## Tổng kết
+## Summary
 
-`ChronoUnit.between` và `Temporal.until(end,unit)` là hai cách tính **số unit hoàn chỉnh tương đương**. `LocalDate.until(end)` không truyền unit trả `Period`, còn `Duration.between` mô tả thời lượng theo seconds/nanos. Với ngày/tháng/năm lịch, ưu tiên `LocalDate` cùng `ChronoUnit`/`Period`. Với giây/giờ thực tế, ưu tiên `Instant`/`ZonedDateTime` cùng `Duration`. Qua DST, **ngày lịch không đồng nhất với một khoảng 24 giờ**, và tháng lịch không đồng nhất với 30 ngày. Thiết kế rõ yêu cầu, đầu vào và đơn vị rồi mới viết mã.
+`ChronoUnit.between` and `Temporal.until(end, unit)` are two **equivalent ways to compute complete unit counts**. `LocalDate.until(end)` without a unit returns `Period`, while `Duration.between` describes a length in seconds/nanos. For calendar days/months/years, prefer `LocalDate` with `ChronoUnit`/`Period`. For real seconds/hours, prefer `Instant`/`ZonedDateTime` with `Duration`. Across DST, **a calendar day is not identical to a 24-hour interval**, and a calendar month is not identical to 30 days. Design the requirements, inputs, and units clearly before writing code.
 
-### Tài liệu chính thức, còn áp dụng
+### Current Official Documentation
 
 - [Oracle Java SE 27 — ChronoUnit](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/ChronoUnit.html)
 - [Oracle Java SE 27 — TemporalUnit.between](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/TemporalUnit.html)
@@ -701,5 +701,5 @@ Với test ngày giờ, dùng **mốc cố định** thay vì `LocalDate.now()` 
 - [Oracle Java SE 27 — LocalDate.until](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html)
 - [Oracle Java SE 27 — Period](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Period.html)
 - [Oracle Java SE 27 — Duration.between](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html)
-- [Oracle Java SE 27 — ZonedDateTime.until và DST](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZonedDateTime.html)
+- [Oracle Java SE 27 — ZonedDateTime.until and DST](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZonedDateTime.html)
 - [Oracle Java SE 27 — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html)

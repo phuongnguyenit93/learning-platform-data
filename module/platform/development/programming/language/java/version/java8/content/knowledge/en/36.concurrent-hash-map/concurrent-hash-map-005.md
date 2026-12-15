@@ -1,103 +1,103 @@
-# ConcurrentHashMap.mappingCount và giới hạn quan sát kích thước
+# ConcurrentHashMap.mappingCount and Size Observation Limits
 
-## 1. Mục tiêu: đếm mapping trong một map có nhiều luồng cập nhật
+## 1. Objective: counting mappings in a map with concurrent updaters
 
-`java.util.concurrent.ConcurrentHashMap<K,V>` được dùng khi nhiều luồng cùng đọc và sửa một bảng ánh xạ khóa–giá trị. Một câu hỏi tưởng như đơn giản thường xuất hiện trong ứng dụng: **“Map hiện đang chứa bao nhiêu phần tử?”**
+`java.util.concurrent.ConcurrentHashMap<K,V>` is used when multiple threads read and modify a key–value mapping table concurrently. A seemingly simple question often arises in applications: **"How many elements does the map currently contain?"**
 
-Có hai phương thức liên quan trực tiếp:
+There are two directly related methods:
 
 ```java
 int countAsInt = map.size();
 long countAsLong = map.mappingCount();
 ```
 
-Hai phương thức đều phản ánh **số lượng ánh xạ khóa–giá trị (mapping)** trong `ConcurrentHashMap`, nhưng khác ở miền số nguyên trả về. Quan trọng hơn, trong lúc các luồng đang thêm/xóa phần tử, đây **không phải ảnh chụp nhất quán** của toàn bộ map để dùng làm điều kiện điều khiển một thay đổi khác.
+Both methods reflect the **number of key–value mappings** in `ConcurrentHashMap`, differing in the integer range returned. More importantly, while threads are adding or removing entries, this is **not a consistent snapshot** of the entire map to use as a condition gating another change.
 
-Bài này tập trung đúng chủ đề **“mappingCount và giới hạn quan sát kích thước”** thuộc mục **“ConcurrentHashMap”** của Java 8. Những API và cảnh báo sử dụng đều còn áp dụng trong JDK hiện đại; những nhận xét về cấu trúc dữ liệu bên trong sẽ được đánh dấu là **chi tiết triển khai**, không biến thành hợp đồng API.
+This lesson focuses specifically on **"mappingCount and size observation limits"** under the **"ConcurrentHashMap"** topic of Java 8. These APIs and usage warnings remain valid in modern JDKs; remarks about internal data structures will be marked as **implementation details**, not turned into API contracts.
 
-Sau bài học bạn có thể:
+After this lesson you can:
 
-1. Giải thích `mappingCount()` trả `long` còn `size()` trả `int`, và ý nghĩa của giới hạn `Integer.MAX_VALUE`.
-2. Hiểu **“mapping” là số khóa được ánh xạ**, không phải số lần `put`, số request, số sự kiện hay tổng các counter ở giá trị.
-3. Đọc đúng cảnh báo của Java API: khi có cập nhật đồng thời, `mappingCount` là **ước lượng**; các aggregate-status methods phản ánh trạng thái nhất thời.
-4. Phân biệt một phép đọc kích thước đơn lẻ với **snapshot nhất quán** và một chuỗi thao tác **check-then-act nguyên tử**.
-5. Viết được bài test đa luồng tái hiện chắc chắn lỗi kiểm tra quota bằng `mappingCount() < max` rồi `put`.
-6. Lựa chọn cách thực thi điều kiện giới hạn cardinality có phối hợp; dùng atomic per-key operations đúng phạm vi.
-7. Dùng `mappingCount` đúng cho thống kê/gauge và phân biệt với mẫu `ConcurrentHashMap<String,LongAdder>` cho histogram.
-8. Hiểu vì sao duyệt `keySet`, `entrySet` hay đếm qua stream trong lúc map thay đổi **không tự tạo snapshot chính xác**.
-9. Viết Java 17+ chạy được và đối chiếu stdout về các trạng thái ổn định, thay đổi số mapping, quota race, barrier và histogram.
-10. Đưa ra quyết định rõ ràng khi một business rule **cần đúng tuyệt đối**, thay vì mặc định số đếm “có vẻ đúng” là đủ.
+1. Explain that `mappingCount()` returns `long` while `size()` returns `int`, and the meaning of the `Integer.MAX_VALUE` cap.
+2. Understand that a **"mapping" is the number of mapped keys**, not the number of `put` calls, requests, events, or the sum of counter values.
+3. Correctly interpret the Java API warning: under concurrent updates, `mappingCount` is an **estimate**; aggregate-status methods reflect transient states.
+4. Distinguish a single size read from a **consistent snapshot** and an **atomic check-then-act** sequence.
+5. Write a multithreaded test that reliably reproduces a quota bug using `mappingCount() < max` followed by `put`.
+6. Choose how to enforce cardinality limits with coordination; use atomic per-key operations within their proper scope.
+7. Use `mappingCount` properly for metrics/gauges and distinguish it from the `ConcurrentHashMap<String,LongAdder>` histogram pattern.
+8. Understand why iterating `keySet`, `entrySet`, or counting via a stream while the map changes **does not automatically create an exact snapshot**.
+9. Write runnable Java 17+ code and verify stdout for quiescent states, mapping count changes, quota races, barriers, and histograms.
+10. Make clear decisions when a business rule **must be strictly exact**, rather than assuming a "looks right" count is enough.
 
-## 2. Định nghĩa chính thức của mappingCount
+## 2. Official definition of mappingCount
 
-Trên `ConcurrentHashMap<K,V>`, API có phương thức:
+On `ConcurrentHashMap<K,V>`, the API provides the method:
 
 ```java
 public long mappingCount()
 ```
 
-Theo Javadoc Java hiện đại, nó trả số mapping hiện có; phương thức này nên được chọn thay cho `size()` khi số mapping **có thể vượt miền `int`**. **Giá trị trả về là một ước lượng**; kết quả thực tế có thể khác nếu có các thao tác chèn/xóa diễn ra đồng thời. Phương thức được cung cấp từ **Java 8**.
+Per modern Java Javadoc, it returns the number of mappings currently present; this method should be used instead of `size()` when the number of mappings **may exceed the `int` range**. **The returned value is an estimate**; the actual count may differ if insertions or deletions occur concurrently. The method has been provided since **Java 8**.
 
-Hãy tách hai mệnh đề ra:
+Separate the two clauses:
 
-- **Miền dữ liệu:** `long` chứa được những số lớn hơn `int`, do đó có khả năng biểu diễn cardinality lớn hơn.
-- **Tính nhất quán khi quan sát:** việc trả kiểu `long` **không biến kết quả thành một snapshot nguyên tử**. Khi concurrent updates còn tiếp diễn, số đọc được vẫn chỉ là ước lượng.
+- **Numeric range:** `long` holds numbers larger than `int`, so it can represent larger cardinalities.
+- **Observation consistency:** returning `long` **does not turn the result into an atomic snapshot**. While concurrent updates continue, the number read remains only an estimate.
 
-Đây là hai thuộc tính độc lập. Một phép đếm có kiểu dữ liệu rộng **không đồng nghĩa** một phép đếm có tính chính xác thời điểm cao hơn.
+These are two independent properties. A wider numeric return type **does not imply** higher point-in-time accuracy.
 
-### 2.1. Vì sao không chỉ dùng size()?
+### 2.1. Why not just use size()?
 
-`size()` có chữ ký:
+`size()` has the signature:
 
 ```java
 public int size()
 ```
 
-Với `ConcurrentHashMap`, API quy định nếu map chứa **nhiều hơn `Integer.MAX_VALUE` mapping**, `size()` trả lại **`Integer.MAX_VALUE`**, tức `2_147_483_647`, thay vì thể hiện số thực bằng một `int` không đủ chỗ.
+For `ConcurrentHashMap`, the API specifies that if the map contains **more than `Integer.MAX_VALUE` mappings**, `size()` returns **`Integer.MAX_VALUE`**, i.e., `2_147_483_647`, rather than overflowing an `int` that cannot fit the true count.
 
-Điều này khác với `mappingCount()`, vốn trả `long`. Nhưng không có nghĩa ứng dụng nên cố tạo một map có hàng tỷ phần tử: memory, indexing và cấu trúc dữ liệu thực tế có các giới hạn khác. **Không cần cấp phát hàng tỷ phần tử để kiểm thử đặc tả này**; chỉ cần hiểu API contract.
+This differs from `mappingCount()`, which returns `long`. However, this does not mean applications should try to allocate billions of entries: memory, indexing, and practical data structures have other limits. **You do not need to allocate billions of entries to test this specification**; just understand the API contract.
 
-Bảng so sánh:
+Comparison table:
 
-| Đặc điểm | `size()` | `mappingCount()` |
+| Feature | `size()` | `mappingCount()` |
 | --- | --- | --- |
-| Kiểu trả về | `int` | `long` |
-| Nơi khai báo chính | `Map.size()` và override của `ConcurrentHashMap` | Phương thức của `ConcurrentHashMap` |
-| Giá trị khi tổng mapping vượt `Integer.MAX_VALUE` | Trả `Integer.MAX_VALUE` theo đặc tả `ConcurrentHashMap` | Có thể biểu diễn số lớn hơn dưới dạng `long` |
-| Khi không có cập nhật đồng thời | Có thể đọc số lượng mapping của map ổn định | Có thể đọc số lượng mapping của map ổn định |
-| Khi các luồng đang thêm/xóa | Có thể phản ánh trạng thái nhất thời | **Ước lượng**; có thể khác số mapping thực tại thời điểm mong muốn |
-| Có bảo đảm snapshot nhất quán của toàn map? | Không | Không |
-| Có phù hợp làm điều kiện quota check-then-put? | Không, nếu thiếu phối hợp | Không, nếu thiếu phối hợp |
-| Dùng làm gauge quan sát gần đúng? | Có, trong miền `int` | Có, thường hợp lý hơn khi cần `long` |
+| Return type | `int` | `long` |
+| Primary declaration | `Map.size()` and `ConcurrentHashMap` override | Method on `ConcurrentHashMap` |
+| Value when total mappings exceed `Integer.MAX_VALUE` | Returns `Integer.MAX_VALUE` per `ConcurrentHashMap` spec | Can represent larger counts as `long` |
+| When there are no concurrent updates | Can read the mapping count of a quiescent map | Can read the mapping count of a quiescent map |
+| While threads are adding/removing | May reflect a transient state | **Estimate**; may differ from actual mappings at the desired instant |
+| Guarantees a consistent whole-map snapshot? | No | No |
+| Suitable as a quota check-then-put condition? | No, without coordination | No, without coordination |
+| Use as an approximate monitoring gauge? | Yes, within `int` range | Yes, often more sensible when `long` is needed |
 
-**Chọn `mappingCount` không phải để “sửa race của size”** mà để dùng một API có miền số phù hợp và một lời cảnh báo nhất quán rõ ràng.
+**Choosing `mappingCount` is not to "fix size() races"**—it is to use an API with an appropriate numeric range and a clear consistency caveat.
 
-### 2.2. size() là API của Map; mappingCount() không phải
+### 2.2. size() is on Map; mappingCount() is not
 
-`Map<K,V>` và `ConcurrentMap<K,V>` khai báo `size()` nhưng **không khai báo `mappingCount()`**. Vì thế:
+`Map<K,V>` and `ConcurrentMap<K,V>` declare `size()` but **do not declare `mappingCount()`**. Therefore:
 
 ```java
 ConcurrentHashMap<String, Integer> concrete = new ConcurrentHashMap<>();
-long n = concrete.mappingCount(); // Hợp lệ.
+long n = concrete.mappingCount(); // Valid.
 ```
 
-Nhưng biến được khai báo kiểu `Map<String,Integer>` hoặc `ConcurrentMap<String,Integer>` không gọi trực tiếp được `mappingCount()` tại compile time, dù runtime implementation có thể là ConcurrentHashMap.
+However, a variable declared as `Map<String,Integer>` or `ConcurrentMap<String,Integer>` cannot call `mappingCount()` directly at compile time, even if the runtime implementation is `ConcurrentHashMap`.
 
-Nếu API của bạn thực sự cần ý nghĩa `mappingCount`, có thể dùng kiểu cụ thể khi phù hợp hoặc thiết kế một interface quan sát riêng. **Không ép kiểu `(ConcurrentHashMap<?,?>)map` tùy tiện** khi chưa có bảo đảm về implementation.
+If your API truly needs `mappingCount` semantics, use the concrete type where appropriate or design a dedicated observation interface. **Do not blindly cast `(ConcurrentHashMap<?,?>)map`** without a guarantee on the implementation.
 
-## 3. “Mapping” thực chất đếm gì?
+## 3. What does a "Mapping" actually count?
 
-`ConcurrentHashMap` lưu quan hệ **mỗi khóa tới tối đa một giá trị tại một thời điểm**. Vì thế:
+`ConcurrentHashMap` stores a relation of **at most one value per key at a time**. Thus:
 
-- `put("A",10)` vào map chưa có A: tạo **1 mapping**.
-- `put("B",20)`: thêm một khóa mới: tổng **2 mapping**.
-- `replace("A",11)`: chỉ cập nhật giá trị của khóa A: tổng vẫn **2 mapping**.
-- `put("A",12)` khi A đã tồn tại: thay value, không tạo khóa thứ hai.
-- `remove("B")`: xóa mapping của B: tổng còn **1 mapping**.
-- `putIfAbsent("A",...)` khi A đã tồn tại: không tăng cardinality.
-- `clear()` sau khi mọi writer dừng: map trống, count 0.
+- `put("A",10)` into a map without `A`: creates **1 mapping**.
+- `put("B",20)`: adds a new key: total **2 mappings**.
+- `replace("A",11)`: only updates key `A`'s value: total stays **2 mappings**.
+- `put("A",12)` when `A` already exists: replaces the value, does not create a second key.
+- `remove("B")`: removes `B`'s mapping: total drops to **1 mapping**.
+- `putIfAbsent("A",...)` when `A` already exists: does not increase cardinality.
+- `clear()` after all writers stop: empty map, count 0.
 
-Ví dụ, khi không có writer khác:
+Example, when there are no other writers:
 
 ```java
 ConcurrentHashMap<String,Integer> map = new ConcurrentHashMap<>();
@@ -107,36 +107,36 @@ map.put("B", 20);
 System.out.println(map.mappingCount()); // 2
 
 map.replace("A", 11);
-System.out.println(map.mappingCount()); // Vẫn 2.
+System.out.println(map.mappingCount()); // Still 2.
 
 map.remove("B");
 System.out.println(map.mappingCount()); // 1.
 ```
 
-Trong ví dụ này, mọi thao tác theo thứ tự trên một luồng và không có cập nhật đồng thời, nên các giá trị được dự đoán chính xác.
+In this example, all operations run sequentially on one thread with no concurrent updates, so the values are deterministic.
 
-### 3.1. Không phải số thao tác put
+### 3.1. Not the count of put operations
 
-Một map có cùng khóa bị `put` 10.000 lần vẫn có thể chỉ có **1 mapping**. `mappingCount` **không phải counter sự kiện** và không phải tổng số thao tác update từng xảy ra.
+A map where the same key receives `put` 10,000 times can still have only **1 mapping**. `mappingCount` is **not an event counter** and not the total number of update operations ever executed.
 
-Nếu bạn cần thống kê “bao nhiêu request đã đến”, “bao nhiêu lần gọi API”, hay “bao nhiêu sự kiện Kafka đã xử lý”, phải có cơ chế ghi nhận **số sự kiện** riêng; không dùng cardinality của map thay thế.
+If you need to track "how many requests arrived," "how many API calls occurred," or "how many Kafka events were processed," maintain a separate **event count** mechanism; do not use map cardinality as a substitute.
 
-### 3.2. ConcurrentHashMap không cho phép null key/value
+### 3.2. ConcurrentHashMap forbids null keys/values
 
-`ConcurrentHashMap` **không cho phép `null` làm key hoặc value**. Vì thế:
+`ConcurrentHashMap` **does not allow `null` as a key or value**. Thus:
 
 ```java
 ConcurrentHashMap<String,Integer> map = new ConcurrentHashMap<>();
 map.put("A", null);  // NullPointerException.
 ```
 
-Đây là **đoạn cố ý gây lỗi**, không phải mẫu happy path. Kết quả `get(key) == null` được dùng để chỉ việc không có mapping tương ứng tại thời điểm đọc, nhưng không bảo đảm **một luồng khác không thể thêm mapping đó ngay sau đó**.
+This is an **intentionally failing snippet**, not a happy-path pattern. `get(key) == null` indicates no mapping existed for that key at read time, but does not guarantee **another thread cannot insert that mapping immediately afterward**.
 
-Nếu cần phân biệt dữ liệu “chưa tải”, “không có”, “lỗi”, nên dùng giá trị trạng thái có cấu trúc, không nhét null vào ConcurrentHashMap.
+If you need to distinguish "not loaded," "absent," and "error," use a structured status value rather than stuffing null into `ConcurrentHashMap`.
 
-### 3.3. Một giá trị có thể là một đối tượng counter
+### 3.3. A value can itself be a counter object
 
-Với:
+With:
 
 ```java
 ConcurrentHashMap<String, LongAdder> events = new ConcurrentHashMap<>();
@@ -146,68 +146,68 @@ events.computeIfAbsent("java", k -> new LongAdder()).increment();
 events.computeIfAbsent("kotlin", k -> new LongAdder()).increment();
 ```
 
-map chứa **2 mapping** (hai khóa “java”, “kotlin”) nhưng đã đếm được **3 sự kiện**. `mappingCount() == 2`, trong khi hai giá trị `LongAdder` có tổng 2+1=3 tại lúc không có cập nhật đồng thời.
+the map holds **2 mappings** (two keys `"java"`, `"kotlin"`) yet has counted **3 events**. `mappingCount() == 2`, while the two `LongAdder` values sum to 2+1=3 when no concurrent updates are occurring.
 
-Đây là hai trục đo khác nhau:
+These are two different measurement axes:
 
 ```text
-Số mapping       = số khóa hiện đang tồn tại = 2.
-Số sự kiện java  = events.get("java").sum() = 2.
-Số sự kiện kotlin= events.get("kotlin").sum() = 1.
-Tổng sự kiện     = 3.
+Mapping count    = number of keys currently present = 2.
+java event count = events.get("java").sum()         = 2.
+kotlin events    = events.get("kotlin").sum()       = 1.
+Total events     = 3.
 ```
 
-Mẫu `ConcurrentHashMap<String,LongAdder>` còn được đề cập trong Javadoc như cách làm một bảng tần suất có khả năng cập nhật đồng thời. Nhưng lưu ý `LongAdder.sum()` **không cung cấp snapshot nguyên tử** khi các thread đang tăng counter; nó hữu ích cho thống kê chấp nhận giá trị gần đúng trong lúc cập nhật.
+The `ConcurrentHashMap<String,LongAdder>` pattern is also mentioned in the Javadoc as a way to build a concurrently updatable frequency table. Note, however, that `LongAdder.sum()` **does not provide an atomic snapshot** while threads are incrementing counters; it is useful for statistics that tolerate approximate live values during updates.
 
-## 4. ConcurrentHashMap thread-safe nhưng aggregate count không phải snapshot
+## 4. ConcurrentHashMap is thread-safe, yet aggregate count is not a snapshot
 
-Một câu dễ gây hiểu lầm là “ConcurrentHashMap thread-safe, vậy `mappingCount` chắc chắn là số phần tử chính xác trong một thời điểm”.
+A misleading statement is: "ConcurrentHashMap is thread-safe, so `mappingCount` must be the exact element count at an instant."
 
-**Thread-safe không đồng nghĩa mọi phép tổng hợp đều linearizable như một giao dịch toàn map.**
+**Thread-safety does not imply every aggregate method is linearizable like a whole-map transaction.**
 
-`ConcurrentHashMap` cung cấp cơ chế an toàn cho những thao tác trên map trong môi trường đa luồng. Những thao tác gắn với một khóa có những bảo đảm riêng; ví dụ `putIfAbsent` là một thao tác nguyên tử đối với **mapping của khóa đó**.
+`ConcurrentHashMap` provides safety guarantees for map operations in a multithreaded environment. Per-key operations have specific guarantees; for instance, `putIfAbsent` is atomic with respect to **that key's mapping**.
 
-Tuy nhiên, việc **quan sát số mapping của toàn map** là aggregate status. Javadoc lưu ý các phương thức như `size`, `isEmpty` và `containsValue` thường hữu ích nhất khi map **không đang chịu cập nhật đồng thời**. Khi đang thêm/xóa, chúng có thể phản ánh trạng thái nhất thời phù hợp để giám sát hoặc ước lượng, nhưng **không nên dùng làm logic điều khiển chương trình**.
+However, **observing the total number of mappings in the whole map** is an aggregate status. The Javadoc notes that methods such as `size`, `isEmpty`, and `containsValue` are typically useful only when the map is **not undergoing concurrent updates**. While entries are being added or removed, they reflect transient states suitable for monitoring or estimation, **not for controlling program logic**.
 
-### 4.1. Vì sao một map có thể đổi ngay sau khi đo?
+### 4.1. Why can a map change right after measurement?
 
-Hãy tưởng tượng:
+Imagine:
 
 ```text
 Thread A                            Thread B
 -----------------------------------------------------------
-đọc mappingCount() -> 100
+reads mappingCount() -> 100
                                     put("new", value)
-                                    hoàn tất cập nhật
-in "Current count=100"
+                                    completes update
+prints "Current count=100"
 -----------------------------------------------------------
-Map tại lúc in có thể chứa 101 mapping.
+Map at print time may contain 101 mappings.
 ```
 
-Ngay cả giả sử số `100` hoàn toàn chính xác **tại thời điểm Thread A đọc**, nó cũng **không còn chính xác cho một thời điểm sau đó**. Đây là vấn đề **time-of-check to time-of-use (TOCTOU)**, độc lập với cách triển khai bên trong của `mappingCount`.
+Even assuming `100` was completely exact **at the moment Thread A read it**, it is **no longer exact a moment later**. This is the **time-of-check to time-of-use (TOCTOU)** problem, independent of how `mappingCount` is implemented internally.
 
-### 4.2. Vì sao ngay trong lúc đếm cũng chỉ là ước lượng?
+### 4.2. Why is it already an estimate even while counting?
 
-Trong một hệ thống có rất nhiều writer cùng sửa các khóa khác nhau, việc đòi một snapshot toàn map “cùng một thời điểm” cần cơ chế phối hợp mạnh hơn.
+In a system where many writers concurrently modify different keys, obtaining a whole-map "same instant" snapshot requires stronger coordination.
 
-Không nên thiết kế thuật toán nghiệp vụ dựa vào giả định `mappingCount` có một **linearization point chung với mọi put/remove** hoặc cùng lúc khóa toàn map. Hợp đồng của phương thức đã gọi rõ nó là **ước lượng khi đang có chèn/xóa đồng thời**; API không hứa một biên sai số cố định, không hứa số luôn tăng nếu nhiều writer chỉ thêm/xóa tùy ý, và không cho phép quan sát một danh sách entry nhất quán cùng phép đếm.
+Do not design business algorithms assuming `mappingCount` shares a **common linearization point with every put/remove** or locks the whole map. The method's contract explicitly calls it an **estimate when concurrent insertions/deletions occur**; the API does not promise a fixed error bound, does not promise monotonicity if writers freely add/remove, and does not let you observe a consistent entry list alongside the count.
 
-**Lưu ý:** Một lần thử đơn lẻ có thể luôn trả số “trông đúng” vì scheduling ít va chạm. Điều đó **không phủ định** giới hạn được mô tả trong API. Để kiểm thử race về quota, hãy dùng điều khiển thứ tự xác định thay vì cố tạo một mismatch nội bộ bất định.
+**Note:** A single test run might always return a "looks right" number because scheduling had little contention. That **does not invalidate** the limit described in the API. To test quota races, use deterministic ordering controls rather than hoping to trigger a nondeterministic internal mismatch.
 
-### 4.3. Không nhầm “ước lượng” với “số ngẫu nhiên vô nghĩa”
+### 4.3. Do not confuse "estimate" with "meaningless random number"
 
-`mappingCount` vẫn có ích:
+`mappingCount` is still useful for:
 
-- Giao diện giám sát cho biết map có khoảng bao nhiêu khóa đang sống.
-- Metric/gauge phục vụ biểu đồ theo thời gian.
-- Ước lượng dung lượng cần dùng, phân tích load hoặc phát hiện bất thường.
-- Kiểm tra sau khi ứng dụng **biết chắc không còn concurrent mutations**, ví dụ sau khi đợi tất cả writer hoàn tất.
+- Monitoring dashboards showing roughly how many live keys the map holds.
+- Metrics/gauges for time-series charts.
+- Estimating capacity needs, analyzing load, or detecting anomalies.
+- Assertions after the application **knows for certain no concurrent mutations remain**, e.g., after awaiting all writers.
 
-Điều cần tránh là biến số gần đúng thành điều kiện quyết định **quyền truy cập, quota tuyệt đối, thanh toán hoặc bất biến không được vi phạm**.
+What to avoid is turning an approximate count into a gate for **access control, strict quotas, billing, or invariants that must never be violated**.
 
-## 5. Kiểm tra rồi cập nhật là hai hành động riêng biệt
+## 5. Check then update are two separate actions
 
-Một lỗi phổ biến khi muốn giới hạn map tối đa 1 mapping:
+A common bug when trying to cap a map at 1 mapping:
 
 ```java
 if (map.mappingCount() < 1) {
@@ -215,30 +215,30 @@ if (map.mappingCount() < 1) {
 }
 ```
 
-Đoạn mã này **không an toàn nếu nhiều luồng đồng thời thêm các khóa khác nhau**. Vì sao? Cả hai luồng có thể cùng đọc **0** rồi đều được phép gọi `put`.
+This snippet is **unsafe when multiple threads concurrently add different keys**. Why? Both threads can read **0** and both be allowed to call `put`.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Map ban đầu rỗng. Giới hạn mong muốn = 1.
+Map is initially empty. Desired limit = 1.
 
 Thread A                             Thread B
 ----------------------------------------------------------------
 mappingCount() -> 0
                                      mappingCount() -> 0
-kiểm tra 0 < 1 -> đúng
-                                     kiểm tra 0 < 1 -> đúng
+check 0 < 1 -> true
+                                     check 0 < 1 -> true
 put("A", 1)
                                      put("B", 2)
 ----------------------------------------------------------------
-Map cuối có 2 mapping, vượt quota 1.
+Final map has 2 mappings, exceeding quota 1.
 ```
 
-Điều này có thể xảy ra **ngay cả khi cả hai phép đọc `mappingCount()` lúc ấy chính xác**, vì không có mutation nào giữa hai lượt đọc. Lỗi nằm ở việc **điều kiện và hành động ghi không được phối hợp nguyên tử**.
+This can happen **even when both `mappingCount()` reads were exact at that moment**, because no mutation occurred between the two reads. The bug is that **the condition and the write are not coordinated atomically**.
 
-### 5.1. Đây không phải lỗi riêng của mappingCount
+### 5.1. This is not a bug specific to mappingCount
 
-Thay thành:
+Changing it to:
 
 ```java
 if (map.size() < 1) {
@@ -246,7 +246,7 @@ if (map.size() < 1) {
 }
 ```
 
-vẫn sai tương tự. Hoặc:
+is equally wrong. Or:
 
 ```java
 if (map.isEmpty()) {
@@ -254,28 +254,28 @@ if (map.isEmpty()) {
 }
 ```
 
-cũng không ngăn hai luồng cùng thấy rỗng rồi thêm hai khóa. `isEmpty()` không phải khóa hoặc guard độc quyền cho những thao tác tương lai.
+also fails to stop two threads from both seeing empty and adding two keys. `isEmpty()` is neither a lock nor an exclusive guard over future operations.
 
-Không có phép đọc số lượng nào tự làm cho **một phép ghi tiếp theo** trở thành một giao dịch chung.
+No count read automatically makes a **subsequent write** part of a single shared transaction.
 
-### 5.2. Atomic với một khóa chưa phải atomic với toàn map
+### 5.2. Atomic per key is not atomic across the whole map
 
-`map.putIfAbsent(key,value)` bảo đảm chỉ một giá trị được cài vào **một khóa cụ thể** trong bối cảnh cạnh tranh. Nhưng:
+`map.putIfAbsent(key,value)` ensures only one value is installed for **one specific key** under contention. However:
 
 ```java
 map.putIfAbsent("A", 1);
 map.putIfAbsent("B", 2);
 ```
 
-là hai khóa khác nhau; mỗi thao tác có thể hợp lệ đồng thời và cả hai có thể làm cardinality tăng. Không thể áp giới hạn **tổng số mapping** chỉ nhờ dùng `putIfAbsent` nếu hai writer không tranh cùng một khóa.
+touches two different keys; each operation can succeed concurrently and both can increase cardinality. You cannot enforce a **total mapping limit** merely by using `putIfAbsent` when two writers do not contend on the same key.
 
-Tương tự, `compute(key,...)` và `computeIfAbsent(key,...)` tạo điểm phối hợp nguyên tử theo **key** cho cập nhật riêng, không làm một phép kiểm tra `mappingCount` trở thành transaction toàn map.
+Similarly, `compute(key,...)` and `computeIfAbsent(key,...)` provide atomic coordination per **key** for that individual update, not a whole-map transaction around a `mappingCount` check.
 
-## 6. Giới hạn số mapping đúng cách cần phối hợp writer
+## 6. Enforcing a mapping limit properly requires coordinating writers
 
-Nếu hệ thống chỉ chạy **trong một JVM** và có một tập API ghi do bạn kiểm soát, giải pháp dễ giải thích cho quota cardinality nhỏ là **đi qua một khóa đồng bộ chung** đối với mọi thay đổi số khóa.
+If the system runs **inside a single JVM** and has a controlled set of write APIs, an easy-to-reason-about solution for a small cardinality quota is **routing every key-count change through a shared synchronization lock**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 static boolean putIfRoom(
@@ -287,54 +287,54 @@ static boolean putIfRoom(
 
     synchronized (admissionLock) {
         if (map.containsKey(key)) {
-            map.put(key, value); // Thay giá trị, cardinality không tăng.
+            map.put(key, value); // Replaces value, cardinality does not increase.
             return true;
         }
 
         if (map.mappingCount() >= max) {
-            return false;       // Từ chối thêm khóa mới.
+            return false;       // Rejects adding a new key.
         }
 
-        map.put(key, value);     // Ghi dưới cùng một lock.
+        map.put(key, value);     // Writes under the same lock.
         return true;
     }
 }
 ```
 
-Điều kiện đúng của ví dụ:
+Conditions for this example to hold:
 
-1. **Tất cả thao tác làm thay đổi cardinality** của map phải tôn trọng cùng `admissionLock` (thêm, xóa, `clear`, những thao tác mutation qua views, v.v.).
-2. Cùng một process/JVM giữ chung map và khóa.
-3. Không có một writer bí mật dùng `map.put` ngoài lock này.
-4. Khi vào vùng đồng bộ, những writer theo quy tắc trên không thể đồng thời đổi số mapping, nên việc kiểm tra và thêm khóa có một critical section rõ.
-5. Nếu phải giữ cardinality chính xác **trên nhiều máy chủ**, khóa `synchronized` trong một JVM không đủ; cần cơ chế điều phối tập trung/transaction phù hợp với hệ thống phân tán.
+1. **Every operation that changes cardinality** of the map must respect the same `admissionLock` (adds, removes, `clear`, view mutations, etc.).
+2. The same process/JVM holds the shared map and lock.
+3. No rogue writer calls `map.put` bypassing this lock.
+4. Once inside the synchronized block, compliant writers cannot concurrently alter the mapping count, giving the check and insertion a clear critical section.
+5. If exact cardinality must hold **across multiple servers**, a `synchronized` lock in one JVM is insufficient; you need a centralized coordinator/transaction suited to distributed systems.
 
-Phương pháp này có thể **giảm throughput** của các thao tác ghi cần kiểm tra quota vì tập trung vào một lock chung. Đó là trade-off có chủ đích: một **quy tắc toàn map chính xác** cần phối hợp toàn map hoặc một mô hình admission/counter có đủ bảo đảm.
+This approach can **reduce throughput** of quota-checked writes because it funnels them through a single shared lock. That is an intentional trade-off: an **exact whole-map rule** requires whole-map coordination or an admission/counter model with sufficient guarantees.
 
-### 6.1. Khi nào không nên dùng synchronized toàn map?
+### 6.1. When should you not use a whole-map synchronized lock?
 
-Nếu map có tần suất cập nhật cực cao, khóa chung có thể thành bottleneck. Hãy cân nhắc:
+If the map experiences extremely high update rates, a shared lock can become a bottleneck. Consider:
 
-- Một **bộ quản lý quota** có state riêng và thực hiện atomic reservation/release cùng mutation qua một API thống nhất.
-- Một `Semaphore` để giới hạn **số tác vụ đồng thời**; lưu ý giới hạn tác vụ concurrent **không tự bằng** giới hạn số khóa đang tồn tại.
-- Một thiết kế shard/partition có chính sách giới hạn từng partition và tính toán tổng chính xác theo nhu cầu.
-- Transaction database, unique constraints và cơ chế tính quota đúng khi dữ liệu phải thống nhất giữa nhiều JVM.
-- Hàng đợi một writer/single owner cho bảng mapping cần consistency mạnh.
-- Một cache có chính sách eviction/capacity được cung cấp bởi thư viện chuyên dụng nếu bài toán thực sự là cache bounded.
+- A **quota manager** maintaining its own state and performing atomic reservation/release alongside mutation through a unified API.
+- A `Semaphore` to cap **concurrent active tasks**; note that capping concurrent tasks **is not automatically equal** to capping total stored keys.
+- A sharded/partitioned design with per-partition caps and exact total computation as needed.
+- Database transactions, unique constraints, and proper quota accounting when data must stay consistent across multiple JVMs.
+- A single-writer/single-owner queue for mapping tables requiring strong consistency.
+- A cache with built-in eviction/capacity policies from a dedicated library if the problem is truly a bounded cache.
 
-**Không dùng riêng `LongAdder` làm “vé quota chính xác”** dưới cạnh tranh: giá trị tổng của LongAdder không phải một snapshot atomic khi cập nhật, và không tự liên kết với mutation của map.
+**Do not use `LongAdder` alone as an "exact quota ticket"** under contention: `LongAdder`'s total sum is not an atomic snapshot during updates, nor is it automatically tied to map mutations.
 
-### 6.2. Chốt quota trước khi commit và rollback thế nào?
+### 6.2. How to reserve quota before commit and roll back?
 
-Một hệ thống nghiêm ngặt cần quy định rõ thứ tự: **reserve capacity → ghi mapping → confirm**, cùng cách **release** khi xóa hoặc nếu ghi thất bại. Nếu có side effect ngoài JVM (DB, API khác), cần xử lý lỗi/rollback/idempotency ở lớp transaction. Ví dụ `synchronized` ở đây chỉ có trách nhiệm minh họa guard cho map **đơn process**, không phải giải pháp cho nghiệp vụ phân tán.
+A strict system must specify the order: **reserve capacity → write mapping → confirm**, plus **release** on removal or write failure. If there are side effects outside the JVM (DB, other APIs), error handling/rollback/idempotency must live at the transaction layer. The `synchronized` example here is solely responsible for guarding a **single-process** map, not distributed business workflows.
 
-Nếu chỉ muốn tính quota theo **số request đang xử lý**, một `Semaphore` với `tryAcquire`/`release` trong `finally` có thể hợp lý. Nhưng permit được trả lại khi request xong, không có nghĩa một key trong map đã bị xóa. Đặt tên metric/quota đúng đối tượng.
+If you only want to limit **concurrently executing requests**, a `Semaphore` with `tryAcquire`/`release` in `finally` may make sense. However, returning a permit when a request finishes does not mean a key was removed from the map. Name metrics and quotas after what they actually measure.
 
-## 7. Khi nào kết quả quan sát có thể coi là chính xác?
+## 7. When can observed counts be considered exact?
 
-Trong tình huống **quiescent** — không còn thao tác cập nhật đồng thời và bạn có cơ chế biết điều đó — số mapping có thể được đọc như cardinality của trạng thái ổn định.
+In a **quiescent** situation — when no concurrent updates remain and you have a mechanism proving it — the mapping count can be read as the cardinality of that stable state.
 
-Ví dụ:
+Example:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -354,33 +354,33 @@ for (int worker = 0; worker < 4; worker++) {
 CompletableFuture.allOf(
         tasks.toArray(new CompletableFuture[0])).join();
 
-// Giả sử không còn writer mới hay các mutation khác:
+// Assuming no new writers or other mutations:
 long n = map.mappingCount(); // 400.
 int size = map.size();       // 400.
 pool.shutdown();
 ```
 
-Đây là ví dụ trong một method với imports từ `java.util.*` và `java.util.concurrent.*`. Mỗi worker dùng 100 khóa riêng; tất cả 400 thao tác `put` thành công. `CompletableFuture.allOf(...).join()` ở thread điều phối chờ toàn bộ worker hoàn tất trước khi đọc.
+This is a method-body example with imports from `java.util.*` and `java.util.concurrent.*`. Each worker uses 100 distinct keys; all 400 `put` operations succeed. `CompletableFuture.allOf(...).join()` on the coordinator thread waits for all workers to finish before reading.
 
-**Điểm then chốt không phải “sleep đủ lâu”** mà là **đã có bảo đảm các tác vụ cập nhật xong** và không có writer khác đang sửa map.
+**The key is not "sleeping long enough"**—it is **having a guarantee that update tasks have finished** and no other writer is modifying the map.
 
-### 7.1. Vì sao `Thread.sleep` không phải barrier?
+### 7.1. Why `Thread.sleep` is not a barrier
 
-`Thread.sleep(100)` chỉ cho luồng gọi tạm dừng. Nó không chứng minh tất cả tác vụ writer đã hoàn thành hoặc không còn writer khác. Máy CI tải nặng có thể làm writer chậm hơn dự kiến.
+`Thread.sleep(100)` only pauses the calling thread. It does not prove all writer tasks finished or that no other writer remains. Heavily loaded CI machines can make writers slower than expected.
 
-Dùng `CompletableFuture.allOf(...).join()`, `CountDownLatch`, `Phaser`, `ExecutorService.awaitTermination` hoặc cơ chế phối hợp phù hợp, thay vì quyết định dựa trên thời gian ngủ tùy ý.
+Use `CompletableFuture.allOf(...).join()`, `CountDownLatch`, `Phaser`, `ExecutorService.awaitTermination`, or an appropriate coordination mechanism instead of relying on arbitrary sleep durations.
 
-### 7.2. Đừng biến một lần đo ổn định thành cam kết ổn định mãi
+### 7.2. Do not turn one quiescent reading into a permanent promise
 
-Ngay sau khi barrier hoàn tất, nếu một tác vụ khác vẫn có quyền thêm/xóa, giá trị vừa đọc có thể lỗi thời. “Đọc đúng ở thời điểm hệ thống yên lặng” không đảm bảo nó đúng suốt thời gian sau đó.
+Right after the barrier completes, if another task is still allowed to add or remove keys, the just-read value can become stale. "Reading accurately when the system is quiet" does not ensure it remains accurate afterward.
 
-Muốn làm một snapshot toàn bộ keys/values **bất biến**, cần kiến trúc snapshot/copy theo một protocol không có mutations liên quan trong khoảng snapshot hoặc cơ chế phiên bản hóa/điều phối riêng.
+To produce an **immutable snapshot** of all keys/values, you need a snapshot/copy architecture under a protocol with no concurrent relevant mutations during the snapshot, or an explicit versioning/coordination mechanism.
 
-## 8. Weakly consistent iterator không thay thế phép chụp ảnh thống nhất
+## 8. Weakly consistent iterators do not replace a consistent snapshot
 
-`ConcurrentHashMap.keySet()`, `values()`, `entrySet()` và các iterator/spliterator của những view này được thiết kế cho môi trường concurrent. Chúng có tính **weakly consistent**: việc duyệt có thể nhìn thấy các trạng thái của bảng ở những thời điểm khác nhau, và không ném `ConcurrentModificationException` chỉ vì map bị cập nhật đồng thời.
+`ConcurrentHashMap.keySet()`, `values()`, `entrySet()`, and their iterators/spliterators are designed for concurrent environments. They are **weakly consistent**: traversal may see table states from different points in time, and does not throw `ConcurrentModificationException` merely because the map is modified concurrently.
 
-Ví dụ:
+Example:
 
 ```java
 ConcurrentHashMap<String, Integer> map = new ConcurrentHashMap<>();
@@ -389,63 +389,63 @@ map.put("A", 1);
 Set<String> keys = map.keySet();
 map.put("B", 2);
 
-System.out.println(keys.contains("B")); // true trong ví dụ ổn định.
+System.out.println(keys.contains("B")); // true in this quiescent example.
 ```
 
-`keySet()` là **view được backed bởi map**, không phải một bản copy cố định tại thời điểm gọi.
+`keySet()` is a **live view backed by the map**, not a fixed copy taken at the moment of the call.
 
-### 8.1. Đếm bằng stream không tạo snapshot
+### 8.1. Counting with a stream does not create a snapshot
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 long counted = map.entrySet().stream().count();
 ```
 
-Kết quả có kiểu `long`, nhưng **không tự bảo đảm snapshot**, bởi nguồn là view concurrent có thể thay đổi trong quá trình duyệt. Việc lấy `stream().count()` cũng có thể có chi phí/chi tiết tối ưu hóa khác nhau tùy spliterator, vì vậy không được coi nó như một phương thức “tính cardinality chính xác bằng mọi giá”.
+The result has type `long`, but **does not guarantee a snapshot**, because the source is a concurrent view that can change during traversal. Calling `stream().count()` can also have varying costs/optimizations depending on the spliterator, so never treat it as an "always-exact cardinality method."
 
-Nếu nghiệp vụ đòi một danh sách các entry cùng một thời điểm, phải **ngăn các writer liên quan** hoặc dùng một mô hình snapshot riêng; stream không thay thế transaction.
+If business logic demands an entry list from a single instant, you must **block relevant writers** or use a dedicated snapshot model; streams do not replace transactions.
 
-### 8.2. Duyệt một lần và mappingCount có thể không trùng
+### 8.2. A single traversal and mappingCount may disagree
 
-Giả sử một thread duyệt keySet, một thread khác thêm/xóa liên tục. Iterator có thể phản ánh những mapping tại các thời điểm khác nhau, trong khi `mappingCount` được đọc ở một thời điểm riêng. Không có contract bảo đảm:
+Suppose one thread iterates `keySet` while another continuously adds/removes keys. The iterator may reflect mappings at different times, while `mappingCount` is read at a separate moment. No contract guarantees:
 
 ```java
 map.mappingCount() == numberOfElementsSeenDuringIteration
 ```
 
-khi concurrent mutations đang diễn ra.
+while concurrent mutations are happening.
 
-Đừng viết test “đếm stream bắt buộc luôn bằng mappingCount” dưới tải concurrent; nó có thể flaky và kiểm thử một điều API không hứa.
+Do not write tests asserting "stream count must always equal mappingCount" under concurrent load; such tests will be flaky and test something the API never promised.
 
-### 8.3. containsValue không phải điều kiện quản lý toàn map chắc chắn
+### 8.3. containsValue is not a reliable whole-map constraint check
 
-`containsValue(value)` trên ConcurrentHashMap là phép tìm trên bảng, và Javadoc cảnh báo các **aggregate status methods** gồm `containsValue` phản ánh trạng thái nhất thời khi có writer.
+`containsValue(value)` on `ConcurrentHashMap` searches across the table, and the Javadoc warns that **aggregate status methods**, including `containsValue`, reflect transient states when writers exist.
 
-Nếu bạn cần kiểm tra và thiết lập một quy tắc độc nhất theo value, mô hình map theo key có thể không đúng; hãy cân nhắc tạo một index/constraint tương ứng với value hoặc giao dịch bảo đảm uniqueness. Không dùng `containsValue` trước `put` rồi coi đó là atomic unique-value guarantee.
+If you need to check and enforce a unique-value constraint, a key-indexed map model alone may be wrong; consider maintaining a reverse index/constraint for values or using a transaction guaranteeing uniqueness. Never call `containsValue` before `put` and treat it as an atomic unique-value guarantee.
 
-## 9. Các phương thức quan sát khác và rủi ro TOCTOU
+## 9. Other observation methods and TOCTOU risks
 
-| Phương thức | Ý nghĩa | Điều không được suy ra khi có writer |
+| Method | Meaning | What must not be inferred when writers exist |
 | --- | --- | --- |
-| `mappingCount()` | Số mapping dạng `long`, ước lượng khi đang cập nhật | “Có đúng N khóa tại một instant giao dịch toàn map” |
-| `size()` | Số mapping dạng `int`, giới hạn `Integer.MAX_VALUE` | “Dùng làm quota check rồi thêm khóa là an toàn” |
-| `isEmpty()` | Kiểm tra bảng rỗng tại một lần quan sát | “Sau lời gọi này không ai có thể thêm/xóa” |
-| `containsKey(k)` | Kiểm tra mapping của **một key** | “Key còn tồn tại khi hành động tiếp theo diễn ra” |
-| `get(k)` | Đọc value cho key tại phép tra cứu | “Value sẽ không đổi đến lúc dùng nó” |
-| `containsValue(v)` | Tìm value ở đâu đó trong bảng | “Có thể áp một unique-value constraint toàn map bằng check-then-put” |
-| `keySet().iterator()` | Duyệt khóa weakly consistent | “Đây là danh sách khóa cùng một snapshot” |
-| `entrySet().size()` | Dạng size của view, liên quan map | “Nó cho một số đếm độc lập chính xác hơn mappingCount” |
+| `mappingCount()` | `long` mapping count, estimate during updates | "There are exactly N keys at a whole-map transactional instant" |
+| `size()` | `int` mapping count, capped at `Integer.MAX_VALUE` | "Safe to use as a quota check before adding a key" |
+| `isEmpty()` | Checks whether table is empty at one observation | "After this call nobody can add/remove" |
+| `containsKey(k)` | Checks mapping for **one key** | "The key will still exist when the next action runs" |
+| `get(k)` | Reads value for key at lookup time | "The value will not change before I use it" |
+| `containsValue(v)` | Searches for value somewhere in the table | "Can enforce a whole-map unique-value constraint via check-then-put" |
+| `keySet().iterator()` | Weakly consistent key traversal | "This is a list of keys from a single snapshot" |
+| `entrySet().size()` | Size of view, delegates to map | "Gives an independent count more accurate than mappingCount" |
 
-**Không phải tất cả các API này đều có cùng contract per-key.** `get(k)` và `putIfAbsent(k,v)` có những bảo đảm cho **cùng key**. Nhưng những bảo đảm per-key không hợp thành một phép check-then-act trên **toàn bộ tập khóa** nếu thiếu phối hợp.
+**Not all of these APIs share the same per-key contract.** `get(k)` and `putIfAbsent(k,v)` have guarantees for **the same key**. However, per-key guarantees do not compose into an atomic check-then-act over **the entire key set** without coordination.
 
-### 9.1. isEmpty và nghĩa của “hiện không có dữ liệu”
+### 9.1. isEmpty and the meaning of "currently no data"
 
-Khi `map.isEmpty()` trả true, một thao tác `put` từ luồng khác có thể xảy ra ngay sau đó. Khi cần chờ “mọi producer đã kết thúc và queue không còn item”, `map.isEmpty()` đơn lẻ **không đủ** làm điều kiện dừng; phải có một tín hiệu hoàn tất producer/ownership hoặc protocol shutdown rõ.
+When `map.isEmpty()` returns true, a `put` from another thread can happen immediately afterward. When waiting for "all producers finished and no items remain in the queue," `map.isEmpty()` alone is **insufficient** as a termination condition; you need a producer-completion/ownership signal or explicit shutdown protocol.
 
-### 9.2. Kiểm tra có khóa rồi thay đổi state
+### 9.2. Checking for a key before changing state
 
-Thay vì:
+Instead of:
 
 ```java
 if (!map.containsKey(key)) {
@@ -453,17 +453,17 @@ if (!map.containsKey(key)) {
 }
 ```
 
-với cùng một khóa, dùng:
+for the same key, use:
 
 ```java
 map.putIfAbsent(key, value);
 ```
 
-để thao tác cho key ấy là nguyên tử theo contract của ConcurrentMap. Còn quota toàn map, như đã giải thích, cần coordination riêng.
+so the operation for that key is atomic per `ConcurrentMap`'s contract. Whole-map quotas, as explained, require separate coordination.
 
-## 10. LongAdder và số mapping: hai phép đo không được trộn
+## 10. LongAdder and mapping count: two measurements not to mix
 
-Một ứng dụng dùng `ConcurrentHashMap<String, LongAdder>` làm histogram:
+An application uses `ConcurrentHashMap<String, LongAdder>` as a histogram:
 
 ```java
 ConcurrentHashMap<String, LongAdder> freqs =
@@ -474,52 +474,52 @@ for (String event : List.of("java", "java", "kotlin")) {
 }
 ```
 
-Sau vòng lặp không có writer khác:
+After the loop with no other writers:
 
-- `freqs.mappingCount()` = **2**: có 2 nhóm/khóa.
-- `freqs.get("java").sum()` = **2**: số lần thấy sự kiện java.
+- `freqs.mappingCount()` = **2**: there are 2 groups/keys.
+- `freqs.get("java").sum()` = **2**: times `"java"` event was seen.
 - `freqs.get("kotlin").sum()` = **1**.
-- Tổng số sự kiện đã đếm = **3**.
+- Total events counted = **3**.
 
-**Cảnh báo quan trọng:** Trong lúc thread khác vẫn gọi `increment()`, `LongAdder.sum()` không phải ảnh chụp nguyên tử của tất cả cell counter. Đối với monitor/rate statistic, một giá trị gần đúng thường chấp nhận được. Với số liệu tài chính/kiểm toán, cần nguồn dữ liệu hoặc giao dịch có bảo đảm phù hợp.
+**Important warning:** While other threads are still calling `increment()`, `LongAdder.sum()` is not an atomic snapshot across all counter cells. For monitoring/rate statistics, an approximate value is usually acceptable. For financial/audit numbers, use a data source or transaction with proper guarantees.
 
-### 10.1. “Mapping ổn định” không đồng nghĩa value bất biến
+### 10.1. "Stable mappings" does not mean immutable values
 
-Có thể `mappingCount()` giữ nguyên 2 trong khi:
+`mappingCount()` can stay at 2 while:
 
 ```java
 freqs.get("java").increment();
 freqs.get("java").increment();
 ```
 
-làm tổng tần suất java tăng từ 2 lên 4. Map **không thay cardinality**, nhưng **nội dung của object value** đã thay đổi.
+raises the `"java"` frequency from 2 to 4. The map **did not change cardinality**, yet **the contents of the value object** changed.
 
-Với map chứa object mutable bất kỳ, `mappingCount` không nói gì về tính nhất quán của các field trong object đó. Thread safety của map không tự bảo vệ mọi object mutable bên trong.
+For a map containing any mutable objects, `mappingCount` says nothing about the consistency of fields inside those objects. Map thread safety does not automatically protect mutable objects stored inside.
 
-### 10.2. computeIfAbsent không phải bộ đếm dung lượng chung
+### 10.2. computeIfAbsent is not a global capacity counter
 
-`computeIfAbsent(key, mappingFunction)` phối hợp việc tạo value cho **key tương ứng**. Nó không nhận biết và chặn tổng cardinality vượt ngưỡng. Nếu có 1.000 key khác nhau và mỗi thread thêm một key, tất cả vẫn có thể tạo thêm mapping khi không có quota policy khác.
+`computeIfAbsent(key, mappingFunction)` coordinates value creation for **that specific key**. It is unaware of and does not block total cardinality from exceeding a threshold. If 1,000 different keys arrive and each thread inserts one key, all of them can create mappings unless another quota policy governs them.
 
-Trong Java hiện đại, mapping function truyền cho `ConcurrentHashMap.computeIfAbsent` nên **ngắn gọn**, không tự tìm cách sửa các mapping khác của chính map trong quá trình tính; Javadoc có những ràng buộc và cảnh báo về thao tác trên map trong callback. Dùng nó để **tạo một value ban đầu**, không làm một transaction đa-key.
+In modern Java, a mapping function passed to `ConcurrentHashMap.computeIfAbsent` should be **short** and must not attempt to modify other mappings of the same map during computation; the Javadoc states constraints and warnings regarding map operations inside callbacks. Use it to **create an initial value**, not as a multi-key transaction.
 
-## 11. Vì sao mappingCount trả long không có nghĩa map “chứa vô hạn”
+## 11. Why mappingCount returning long does not mean the map "holds infinite entries"
 
-`long` có miền lớn hơn `int`, nhưng **giới hạn kiểu số** khác **giới hạn tài nguyên vật lý** và cấu trúc triển khai.
+`long` has a larger range than `int`, yet **numeric type limits** differ from **physical resource limits** and implementation structure.
 
-Một map có hàng tỷ mapping cần đáng kể memory cho keys, values, entry structures và capacity. Trong JVM thực, bạn còn chịu:
+A map with billions of mappings requires substantial memory for keys, values, entry structures, and capacity. In a real JVM, you are also bound by:
 
-- Giới hạn heap, garbage collector, object headers, bộ cấp phát.
-- Giới hạn dung lượng bảng, độ phân bố hash và resize.
-- Chi phí lưu key/value, phân phối khóa, contention khi cập nhật.
-- Thời gian duyệt/hủy/serialize/backup dữ liệu lớn.
-- Số lượng luồng và tốc độ tạo/xóa object.
-- Ràng buộc của nền tảng lưu trữ và các client khác.
+- Heap limits, garbage collector, object headers, allocator overhead.
+- Table capacity limits, hash distribution, and resizing.
+- Key/value storage costs, key distribution, update contention.
+- Time to traverse/destroy/serialize/back up huge datasets.
+- Thread count and object allocation/removal rates.
+- Storage platform limits and other clients' resource constraints.
 
-**Không nên tạo hàng tỷ entry để test `size()` bão hòa**. Javadoc đã quy định ý nghĩa `size()` khi vượt `Integer.MAX_VALUE`; bài kiểm thử nên tập trung vào logic, bằng test đa luồng nhỏ và có kiểm soát.
+**Do not allocate billions of entries to test `size()` saturation.** The Javadoc already defines `size()` behavior past `Integer.MAX_VALUE`; tests should focus on logic using small, controlled multithreaded tests.
 
-### 11.1. Cẩn thận với conversion trở lại int
+### 11.1. Be careful when converting back to int
 
-Nếu một thư viện hoặc giao diện UI chỉ nhận `int`:
+If a library or UI only accepts `int`:
 
 ```java
 long observed = map.mappingCount();
@@ -529,48 +529,48 @@ int shown = observed > Integer.MAX_VALUE
         : (int) observed;
 ```
 
-Đây là phép **saturating conversion** có chủ ý; chỉ phù hợp nếu UI/API muốn biểu diễn “ít nhất ngưỡng này”. Nếu yêu cầu báo số đếm chính xác trong miền lớn, hãy sửa contract để truyền `long` thay vì cắt.
+This is an intentional **saturating conversion**; appropriate only if the UI/API wants to display "at least this cap." If exact reporting in large ranges is required, update the contract to pass `long` instead of truncating.
 
-**Không ép `(int) observed` trực tiếp** khi số có thể vượt `Integer.MAX_VALUE`: phép chuyển narrowing có thể làm mất bit cao và cho kết quả sai. Cũng không nên giả sử mọi thư viện JSON/JavaScript xử lý số nguyên 64 bit chính xác: nếu truyền count rất lớn qua biên giữa ngôn ngữ, xác định serialization contract rõ.
+**Do not cast `(int) observed` directly** when the number can exceed `Integer.MAX_VALUE`: narrowing conversion drops high bits and produces wrong results. Also do not assume every JSON/JavaScript library handles 64-bit integers accurately: when passing very large counts across language boundaries, define the serialization contract clearly.
 
-## 12. Đo size cho monitoring và telemetry
+## 12. Measuring size for monitoring and telemetry
 
-Đối với **gauge** (đồ thị số mapping hiện có theo thời gian), `mappingCount()` phù hợp vì:
+For a **gauge** (time-series graph of current mappings), `mappingCount()` is well suited because:
 
-- Không đòi duyệt toàn bộ entry bằng code ứng dụng.
-- Trả `long`, tránh giới hạn giao diện `int`.
-- Được thiết kế để đưa ra một quan sát hữu ích dù đang có writer.
-- Metric không nhất thiết cần chính xác tới từng entry tại một instant.
+- It does not require iterating all entries in application code.
+- It returns `long`, avoiding the `int` interface cap.
+- It is designed to give a useful observation even when writers are active.
+- Metrics generally do not need per-entry exactness at a single instant.
 
-Ví dụ:
+Example:
 
 ```java
 long approxEntries = map.mappingCount();
 metrics.gauge("cache.entries", approxEntries);
 ```
 
-Đây là **mã minh họa**, biến `map` và `metrics` do ứng dụng cung cấp. Không nhầm số đo này với tổng request được xử lý hoặc số bản ghi lưu ở database.
+This is **illustrative code**; `map` and `metrics` are provided by the application. Do not confuse this measurement with total requests processed or records stored in a database.
 
-### 12.1. Đặt tên metric cho đúng
+### 12.1. Name the metric accurately
 
-Tên như `active_mappings_estimate` hoặc `in_memory_registry_keys` (có mô tả “approximate under concurrent updates”) tránh làm người vận hành hiểu nhầm thành giao dịch chính xác.
+Names like `active_mappings_estimate` or `in_memory_registry_keys` (documented as "approximate under concurrent updates") prevent operators from misreading it as an exact transactional figure.
 
-Nếu metric có nguy cơ bị đọc như số liệu tài chính, billing hoặc quota tuyệt đối, thêm mô tả rõ **giới hạn quan sát** và giữ nguồn dữ liệu authoritative riêng.
+If a metric risks being interpreted as financial, billing, or strict quota data, document the **observation limits** clearly and keep a separate authoritative data source.
 
-### 12.2. Gauge khác counter sự kiện
+### 12.2. Gauges vs. event counters
 
-- **Gauge cardinality:** số key đang lưu hiện tại — có thể tăng hoặc giảm.
-- **Event counter:** tổng số sự kiện đi qua — thường tăng theo sự kiện, không bị ảnh hưởng bởi việc xóa key.
-- **Histogram:** phân bố tần suất các nhãn — có thể dùng LongAdder làm value và đọc sum.
-- **Quota reservation:** số slot đã chiếm theo quy tắc admission — cần có bảo đảm tính nhất quán riêng.
+- **Cardinality gauge:** number of keys currently stored — can rise or fall.
+- **Event counter:** total events seen — normally increases monotonically with events, unaffected by key removals.
+- **Histogram:** frequency distribution across labels — can use `LongAdder` as values and read sums.
+- **Quota reservation:** occupied slots per admission rules — needs its own consistency guarantees.
 
-Không lấy `mappingCount()` rồi suy ra tốc độ request theo phép trừ hai mẫu nếu giữa hai mẫu có cả chèn/xóa; kết quả đó chỉ phản ánh **thay đổi net cardinality**, không phải số sự kiện được xử lý.
+Do not take `mappingCount()` and derive request rate by subtracting two samples if both inserts and removals occurred between samples; that difference only reflects **net cardinality change**, not events processed.
 
-## 13. Bulk operations và số lượng đọc được
+## 13. Bulk operations and observed counts
 
-`ConcurrentHashMap` có các bulk operations như `forEach`, `search`, `reduce`, và các phiên bản `reduceToLong`/`reduceEntriesToLong`. Chúng có thể phù hợp để tóm tắt dữ liệu trong map đang hoạt động, nhưng **không bảo đảm toàn bộ dữ liệu được quan sát trong cùng một snapshot atomic** nếu map còn cập nhật.
+`ConcurrentHashMap` provides bulk operations such as `forEach`, `search`, `reduce`, and `reduceToLong`/`reduceEntriesToLong`. They can be suitable for summarizing data in a live map, but **do not guarantee all data is observed in a single atomic snapshot** if the map is still updating.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 long totalValue = map.reduceValuesToLong(
@@ -580,27 +580,27 @@ long totalValue = map.reduceValuesToLong(
         Long::sum);
 ```
 
-Đoạn này yêu cầu `map` kiểu `ConcurrentHashMap<?, Integer>` và giả định giá trị không null (đúng với ConcurrentHashMap). `Long.MAX_VALUE` ở đây được dùng cho `parallelismThreshold` để ngăn parallelism của bulk operation, **không làm phép đọc trở thành snapshot nguyên tử**.
+This snippet requires `map` of type `ConcurrentHashMap<?, Integer>` and assumes non-null values (true for `ConcurrentHashMap`). `Long.MAX_VALUE` is used here for `parallelismThreshold` to disable parallelism in the bulk operation; **it does not make the read an atomic snapshot**.
 
-### 13.1. ParallelismThreshold không phải độ chính xác của mappingCount
+### 13.1. ParallelismThreshold is not mappingCount precision
 
-Bulk API dùng `parallelismThreshold` để quyết định cách chia việc xử lý, có thể dựa trên số phần tử được **ước lượng**. Điều này liên quan hiệu năng thực thi, không thay đổi contract consistency của `mappingCount()`.
+Bulk APIs use `parallelismThreshold` to decide how to split processing, which may rely on an **estimated** element count. This governs execution performance and does not alter `mappingCount()`'s consistency contract.
 
-Đừng đặt `parallelismThreshold=1` với kỳ vọng “đếm nhanh và chính xác hơn”. Một bulk reduction chạy song song cũng có thể quan sát map thay đổi giữa lúc các nhánh duyệt.
+Do not set `parallelismThreshold=1` expecting "faster and more accurate counting." A parallel bulk reduction can equally observe a map changing between traversal branches.
 
-### 13.2. Muốn snapshot chính xác cần protocol riêng
+### 13.2. Getting an exact snapshot requires an explicit protocol
 
-Có ba lựa chọn kiến trúc thường gặp, tùy workload:
+There are three common architectural choices depending on workload:
 
-1. **Quiescence:** dừng hoặc phối hợp writer, chờ các cập nhật đã bắt đầu kết thúc, rồi đọc và copy/snapshot.
-2. **Ownership:** một actor/owner hoặc transactional service quản lý writes và cung cấp trạng thái nhất quán.
-3. **Versioning/transaction:** có phiên bản nhất quán và truy vấn theo một version, ví dụ trong database có snapshot isolation phù hợp.
+1. **Quiescence:** pause or coordinate writers, wait for in-flight updates to finish, then read and copy/snapshot.
+2. **Ownership:** a single actor/owner or transactional service manages writes and serves consistent state.
+3. **Versioning/transaction:** maintain consistent versions and query against a specific version, e.g., in a database with suitable snapshot isolation.
 
-Chỉ copy `new HashMap<>(concurrentMap)` trong lúc writer còn hoạt động **không tự biến dữ liệu thành snapshot tại một thời điểm duy nhất**; việc copy có thể thu giá trị được quan sát ở nhiều thời điểm khác nhau. Nếu snapshot correctness là yêu cầu bắt buộc, phải xác định protocol kiểm soát writer hoặc hệ thống lưu trữ có transaction.
+Merely copying `new HashMap<>(concurrentMap)` while writers remain active **does not turn the data into a single-instant snapshot**; the copy can gather values observed at different times. If snapshot correctness is mandatory, define a writer-coordination protocol or use a transactional store.
 
-## 14. Phân biệt per-key atomicity và global consistency
+## 14. Distinguishing per-key atomicity from global consistency
 
-Các API như:
+APIs such as:
 
 ```java
 map.putIfAbsent(key, value);
@@ -609,20 +609,20 @@ map.replace(key, oldValue, newValue);
 map.remove(key, expectedValue);
 ```
 
-có những contract cập nhật nguyên tử **đối với mapping của key chỉ định**. Điều này rất mạnh trong bài toán cache, registry và state machine theo key.
+provide atomic update contracts **for the specified key's mapping**. This is very powerful for caches, registries, and per-key state machines.
 
-Ví dụ giảm race trên cùng một key:
+Example reducing races on the same key:
 
 ```java
 ConcurrentHashMap<String,Integer> map = new ConcurrentHashMap<>();
 Integer previous = map.putIfAbsent("A", 1);
 ```
 
-Nếu nhiều thread cùng tranh key “A”, cuối cùng tại một thời điểm map chỉ có tối đa một mapping “A”. Nhưng kết quả không nói gì về quy tắc **“toàn map tối đa 100 keys”** khi các thread tranh những key khác nhau.
+If multiple threads contend on key `"A"`, at any instant the map holds at most one `"A"` mapping. Yet this says nothing about a rule like **"at most 100 keys across the entire map"** when threads contend on different keys.
 
-### 14.1. Global quota không thể suy ra từ nhiều per-key atomics
+### 14.1. Global quotas cannot be derived from per-key atomics
 
-Một chuỗi:
+A sequence:
 
 ```text
 read global count
@@ -631,17 +631,17 @@ read global count
   -> put key
 ```
 
-không tự thành atomic toàn map chỉ vì bước cuối dùng `compute` hoặc `putIfAbsent`. Cần một shared coordinator hoặc transaction mà **mọi write path có khả năng đổi cardinality đều tuân thủ**.
+does not become whole-map atomic simply because the last step uses `compute` or `putIfAbsent`. You need a shared coordinator or transaction that **every write path capable of changing cardinality obeys**.
 
-### 14.2. Mutable value và số mapping độc lập
+### 14.2. Mutable values and mapping count are independent
 
-Nếu một value chứa object mutable, hai luồng có thể sửa object đó đồng thời dù không chạm `put`/`remove`. `ConcurrentHashMap` bảo vệ cấu trúc ánh xạ, **không tự cung cấp thread safety cho mọi field bên trong value**.
+If a value holds a mutable object, two threads can mutate that object concurrently without touching `put`/`remove`. `ConcurrentHashMap` protects the mapping structure, **not every field inside a value automatically**.
 
-Dùng immutable values, atomic fields, locks hoặc concurrent data structures khi nhiều luồng cần sửa trạng thái value.
+Use immutable values, atomic fields, locks, or concurrent data structures when multiple threads must mutate value state.
 
-## 15. Thiết kế bài test: khẳng định đúng cái mà API hứa
+## 15. Test design: assert what the API actually promises
 
-### 15.1. Test bình thường không có writer
+### 15.1. Normal test without writers
 
 ```java
 ConcurrentHashMap<String,Integer> map = new ConcurrentHashMap<>();
@@ -659,44 +659,44 @@ map.remove("B");
 assert map.mappingCount() == 1;
 ```
 
-Đây là **đoạn minh họa**; `assert` Java chỉ có hiệu lực khi JVM chạy với `-ea`. Chương trình hoàn chỉnh sẽ dùng `require(...)` ném `AssertionError` kể cả khi assertions của JVM bị tắt.
+This is an **illustrative snippet**; Java `assert` only takes effect when the JVM runs with `-ea`. A complete program uses `require(...)` throwing `AssertionError` even when JVM assertions are disabled.
 
-### 15.2. Test quota sai bằng barrier, không bằng may rủi
+### 15.2. Testing a broken quota with barriers, not luck
 
-- Map bắt đầu rỗng, quota tối đa 1.
-- Hai writer đều đọc mappingCount trước khi **bất kỳ writer nào thêm key**.
-- Dùng `CountDownLatch(2)` ghi nhận cả hai đã đọc.
-- Dùng một `CountDownLatch(1)` khác mở cửa cho hai writer cùng tiến tới `put`.
-- Chờ cả hai hoàn tất bằng `CompletableFuture.join()`.
-- Cả hai đã quan sát 0, nên cả hai thêm key riêng, final count = **2**.
+- Map starts empty, max quota 1.
+- Both writers read `mappingCount` before **either writer adds a key**.
+- Use `CountDownLatch(2)` to record both have read.
+- Use another `CountDownLatch(1)` to open the gate for both writers to proceed to `put`.
+- Wait for both to finish with `CompletableFuture.join()`.
+- Both observed 0, so both add distinct keys; final count = **2**.
 
-Test này **không phụ thuộc máy nhanh hay chậm** và không cần cố tạo trường hợp `mappingCount` nội bộ ước lượng sai. Nó chứng minh ngay cả phép đọc chính xác cũng **không đủ** thực hiện một business rule atomic.
+This test **does not depend on machine speed** and does not need to force `mappingCount`'s internal estimate to be stale. It proves that even exact reads are **insufficient** to enforce an atomic business rule.
 
-### 15.3. Test quota có guard
+### 15.3. Testing a guarded quota
 
-Với một `Object admissionLock` được dùng chung, cho hai writer cùng cố thêm hai key khi quota max=1. Cả hai đi qua `synchronized`; chỉ một thêm mới, writer kia thấy count 1 và bị từ chối.
+With a shared `Object admissionLock`, have two writers concurrently try to add two keys when max quota = 1. Both go through `synchronized`; only one adds a new key, while the other sees count 1 and is rejected.
 
-Test không cần assert “writer A phải thắng”, vì thứ tự scheduler không được đảm bảo. Chỉ assert **accepted == 1**, **mappingCount == 1**.
+The test does not need to assert "writer A must win," because scheduler order is not guaranteed. Only assert **accepted == 1** and **mappingCount == 1**.
 
-### 15.4. Test sau khi worker kết thúc
+### 15.4. Testing after workers finish
 
-Tạo 4 worker, mỗi worker chèn 100 key riêng. Sau `CompletableFuture.allOf(...).join()`, kết quả cardinality là 400. Không assert số count chính xác trong lúc các worker đang chạy, vì tài liệu không hứa snapshot. Đây cũng là cách phân biệt **giá trị cuối sau barrier** với **giá trị lúc đang cập nhật**.
+Create 4 workers, each inserting 100 distinct keys. After `CompletableFuture.allOf(...).join()`, cardinality is 400. Do not assert exact counts while workers are running, because the documentation does not promise a snapshot. This also illustrates the difference between **final post-barrier value** and **in-flight live value**.
 
-## 16. Chương trình Java 17+ hoàn chỉnh
+## 16. Complete Java 17+ program
 
-Chương trình sau bao gồm:
+The following program includes:
 
-- Quan sát `mappingCount` và `size` trong trạng thái ổn định.
-- Thay value và xóa key để xem cardinality đổi thế nào.
-- Minh họa `keySet()` là live view.
-- Tái hiện lỗi quota check-then-put với 2 writer bằng latch.
-- Khắc phục quota trong **một JVM với tất cả writers đi qua một lock**.
-- 4 writer chèn tổng 400 khóa và kiểm tra sau completion barrier.
-- Sử dụng `LongAdder` trong một bảng tần suất, phân biệt số keys và sự kiện.
-- Kiểm chứng `null` value bị từ chối.
-- Dọn `ExecutorService` ở `finally`.
+- Observing `mappingCount` and `size` in a quiescent state.
+- Replacing values and removing keys to see how cardinality changes.
+- Demonstrating `keySet()` is a live view.
+- Reproducing the check-then-put quota bug with 2 writers using latches.
+- Fixing the quota within **a single JVM with all writers going through one lock**.
+- 4 workers inserting 400 keys total and checking after a completion barrier.
+- Using `LongAdder` in a frequency table, separating key count from event count.
+- Verifying `null` values are rejected.
+- Cleaning up `ExecutorService` in `finally`.
 
-Tạo file **`MappingCountObservationDemo.java`**:
+Create the file **`MappingCountObservationDemo.java`**:
 
 ```java
 import java.util.*;
@@ -719,8 +719,8 @@ public class MappingCountObservationDemo {
         }
     }
 
-    // Demo quota trong một JVM: MỌI mutation đổi cardinality
-    // phải đi qua admissionLock này để điều kiện được bảo vệ.
+    // Single-JVM quota demo: EVERY mutation changing cardinality
+    // must pass through this admissionLock so the condition is guarded.
     static boolean putIfRoom(
             ConcurrentHashMap<String, Integer> map,
             Object admissionLock,
@@ -766,8 +766,8 @@ public class MappingCountObservationDemo {
 
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
-            // Hai writer đọc 0, rồi đều thêm key khác nhau:
-            // check-then-put KHÔNG bảo vệ quota max=1.
+            // Two writers read 0, then both add different keys:
+            // check-then-put does NOT protect max=1 quota.
             ConcurrentHashMap<String,Integer> naive =
                     new ConcurrentHashMap<>();
             CountDownLatch sampled = new CountDownLatch(2);
@@ -808,7 +808,7 @@ public class MappingCountObservationDemo {
             System.out.println("naiveLimitOneActualCount=" +
                     naive.mappingCount());
 
-            // Tất cả writer mới đi qua cùng một lock.
+            // All new writers go through the same lock.
             ConcurrentHashMap<String,Integer> admitted =
                     new ConcurrentHashMap<>();
             Object lock = new Object();
@@ -835,7 +835,7 @@ public class MappingCountObservationDemo {
             System.out.println("coordinatedCount=" +
                     admitted.mappingCount());
 
-            // Hoàn tất 4 worker, mỗi worker 100 khóa riêng.
+            // Wait for 4 workers, 100 distinct keys each.
             ConcurrentHashMap<Integer,Integer> concurrent =
                     new ConcurrentHashMap<>();
             List<CompletableFuture<Void>> tasks = new ArrayList<>();
@@ -869,7 +869,7 @@ public class MappingCountObservationDemo {
                     5, TimeUnit.SECONDS), "pool shutdown");
         }
 
-        // 2 loại sự kiện -> 2 mapping, nhưng tổng có 3 sự kiện.
+        // 2 event types -> 2 mappings, yet 3 total events.
         ConcurrentHashMap<String,LongAdder> counts =
                 new ConcurrentHashMap<>();
         for (String key : List.of("java", "java", "kotlin")) {
@@ -897,14 +897,14 @@ public class MappingCountObservationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac MappingCountObservationDemo.java
 java MappingCountObservationDemo
 ```
 
-**Stdout chính xác (đã chạy kiểm thử với JDK hiện đại, không dựa vào thứ tự thread thắng):**
+**Exact stdout (tested on a modern JDK, independent of which thread wins):**
 
 ```text
 quiescentMappingCount=2
@@ -927,275 +927,275 @@ nullValueRejected=true
 ALL CHECKS PASSED
 ```
 
-### 16.1. Đọc nhóm kết quả trạng thái ổn định
+### 16.1. Reading the quiescent state group
 
-`quiescentMappingCount=2` và `quiescentSize=2` cho thấy khi không có concurrent writer, hai API cùng biểu diễn cardinality 2. Thay giá trị A không làm tăng key count, nên `afterReplaceCount=2`. Xóa B còn một key, nên `afterRemoveCount=1`.
+`quiescentMappingCount=2` and `quiescentSize=2` show that without concurrent writers, both APIs report cardinality 2. Replacing `A`'s value does not increase key count, so `afterReplaceCount=2`. Removing `B` leaves one key, so `afterRemoveCount=1`.
 
-`liveKeySetSeesC=true` xác nhận `keySet()` là view theo map, không phải snapshot bất biến: thêm C sau khi lấy view vẫn khiến `keys.contains("C")` đúng.
+`liveKeySetSeesC=true` confirms `keySet()` is a live view backed by the map, not an immutable snapshot: adding `C` after obtaining the view still makes `keys.contains("C")` true.
 
-### 16.2. Đọc nhóm quota sai
+### 16.2. Reading the broken quota group
 
-`observedA=0` và `observedB=0` **không phải** lỗi ước lượng của mappingCount. Khi cả hai đọc, map thực sự rỗng. Vì cả hai dùng kết quả cũ sau barrier, chúng cùng thêm hai khóa khác nhau. Kết quả `naiveLimitOneActualCount=2` phá quy tắc max=1.
+`observedA=0` and `observedB=0` is **not** an estimation bug in `mappingCount`. When both read, the map truly was empty. Because both acted on the stale observation after the barrier, they both inserted two distinct keys. `naiveLimitOneActualCount=2` violates the `max=1` rule.
 
-Đây là bài học sâu nhất của chủ đề: **Ngay cả một phép đọc kích thước hoàn hảo cũng không bảo đảm check-then-act atomic.**
+This is the deepest lesson of the topic: **Even a perfectly exact size read does not make check-then-act atomic.**
 
-### 16.3. Đọc nhóm quota có phối hợp
+### 16.3. Reading the coordinated quota group
 
-`coordinatedAccepted=1` và `coordinatedCount=1` xuất hiện vì cả hai writer dùng cùng lock và không có con đường mutation lách lock. Không cần biết “one” hay “two” là writer được nhận; chương trình chỉ cần bảo đảm **cardinality tối đa 1**.
+`coordinatedAccepted=1` and `coordinatedCount=1` occur because both writers share the same lock and there is no mutation path bypassing the lock. We do not need to know whether `"one"` or `"two"` was accepted; the program only needs to enforce **cardinality at most 1**.
 
-Trong môi trường thật, nếu có writer khác gọi `admitted.put("third",3)` trực tiếp không qua lock, giả định bị phá. Vì thế kiến trúc cần giới hạn quyền ghi và cung cấp một API duy nhất cho mutation khi business có quy tắc mạnh.
+In real environments, if another writer calls `admitted.put("third",3)` directly outside the lock, the assumption breaks. Therefore architectures must restrict raw write access and provide a single mutation API when strict business rules apply.
 
-### 16.4. Đọc nhóm sau barrier
+### 16.4. Reading the post-barrier group
 
-`afterWorkersMappingCount=400` và `afterWorkersSize=400` là số sau khi cả bốn worker đã hoàn tất, mỗi worker chèn 100 khóa độc lập. Nó **không chứng minh** mappingCount luôn exact khi đang có writer; nó minh họa cách đọc count ở trạng thái quiescent đã phối hợp.
+`afterWorkersMappingCount=400` and `afterWorkersSize=400` are read after all four workers finished, each inserting 100 distinct keys. This **does not prove** `mappingCount` is always exact while writers run; it illustrates reading the count in a coordinated quiescent state.
 
-Sau `clear()` và không có writer khác, `afterClearCount=0`.
+After `clear()` with no other writers, `afterClearCount=0`.
 
-### 16.5. Đọc nhóm histogram
+### 16.5. Reading the histogram group
 
-`histogramKeys=2` vì có hai loại key. `javaEvents=2` và `kotlinEvents=1` vì có ba sự kiện được đếm. Không dùng `mappingCount()` cho tổng số sự kiện.
+`histogramKeys=2` because there are two distinct keys. `javaEvents=2` and `kotlinEvents=1` because three events were counted. Do not use `mappingCount()` for total event count.
 
-`nullValueRejected=true` nhắc lại khác biệt giữa ConcurrentHashMap và các map cho phép null: bản này không cho null keys/values.
+`nullValueRejected=true` reiterates the difference between `ConcurrentHashMap` and maps allowing nulls: this one forbids null keys/values.
 
-## 17. Một số điều không nên suy luận từ kết quả vừa đo
+## 17. Things not to infer from the measured counts
 
-### 17.1. Count hiện tại không khẳng định công việc đang chạy có bao nhiêu
+### 17.1. Current count does not tell how many tasks are running
 
-Nếu map lưu các futures hoặc task handles, `mappingCount` đếm số **key còn trong map**, không đếm số task **thực sự đang thực thi**. Một task có thể hoàn tất nhưng chưa được xóa; một task khác có thể chạy ngoài map. Muốn “tasks currently running”, phải có lifecycle state được quản lý và metric tương ứng.
+If a map stores futures or task handles, `mappingCount` counts **keys still in the map**, not **tasks actually executing**. A task may have finished without being removed yet; another task may be running outside the map. To track "tasks currently running," maintain managed lifecycle state and dedicated metrics.
 
-### 17.2. Count không phải độ dài hàng đợi
+### 17.2. Count is not queue depth
 
-`ConcurrentHashMap` là map, không phải queue. Nếu có 100 key ánh xạ tới công việc cần xử lý, không đồng nghĩa 100 task đang chờ trong `BlockingQueue`. Nếu cần queue depth, đọc API của queue và hiểu tương tự giới hạn quan sát concurrency của chính loại queue đó.
+`ConcurrentHashMap` is a map, not a queue. Having 100 keys mapped to pending work does not mean 100 tasks are queued in a `BlockingQueue`. If you need queue depth, read the queue's API and understand the concurrency observation limits of that queue type as well.
 
-### 17.3. Count không phản ánh kích thước bộ nhớ
+### 17.3. Count does not reflect memory footprint
 
-Hai map có cùng số key vẫn có thể dùng lượng RAM khác nhau vì key/value khác kích thước, khác capacity, khác phân bố hash và retention. Để giám sát memory, dùng đo heap/GC/allocation thực tế, không nhân cố định `mappingCount * số byte giả định` rồi coi đó là chính xác.
+Two maps with the same key count can consume different amounts of RAM due to key/value sizes, table capacity, hash distribution, and retention. To monitor memory, measure actual heap/GC/allocations rather than multiplying `mappingCount * assumedBytes` and treating that as exact.
 
-### 17.4. Count bằng 0 không chứng minh hệ thống đã quiescent
+### 17.4. Count of 0 does not prove the system is quiescent
 
-Nếu các producer còn có thể thêm vào map, số đếm 0 chỉ phản ánh **một quan sát**. Muốn chấm dứt pipeline an toàn, phải kết hợp tín hiệu “không còn producer”, “mọi task đang chạy đã kết thúc” và “buffer rỗng” theo một protocol được thiết kế. Riêng `isEmpty()` hay `mappingCount() == 0` không phải shutdown barrier.
+If producers can still insert into the map, a count of 0 reflects only **one observation**. To shut down a pipeline safely, combine signals for "no active producers," "all running tasks completed," and "buffers empty" under a designed protocol. `isEmpty()` or `mappingCount() == 0` alone is not a shutdown barrier.
 
-### 17.5. Count nhỏ không bảo đảm throughput sẽ tốt
+### 17.5. Low count does not guarantee good throughput
 
-Tính đúng của `equals/hashCode`, chất lượng phân phối hash, size của values, tần suất mutation, contention và hiệu ứng GC đều ảnh hưởng performance. Không tối ưu hệ thống chỉ dựa vào số mapping.
+Correctness of `equals/hashCode`, hash distribution quality, value sizes, mutation frequency, contention, and GC effects all influence performance. Never optimize a system based solely on mapping count.
 
-## 18. Ghi chú triển khai OpenJDK: đừng lập trình phụ thuộc field nội bộ
+## 18. OpenJDK implementation note: do not code against internal fields
 
-Trong một số bản triển khai OpenJDK, ConcurrentHashMap theo dõi count bằng các trường/cơ chế cộng dồn nội bộ để giảm contention khi nhiều thread cập nhật. Có thể gặp những tên như **baseCount** và cấu trúc đếm phân tán trong mã nguồn.
+In some OpenJDK implementations, `ConcurrentHashMap` tracks counts using internal fields/striped accumulation to reduce contention when many threads update concurrently. You may see names such as **`baseCount`** and striped counter structures in the source code.
 
-Đây là **chi tiết implementation**, **không phải public API contract**. Nó có thể thay đổi giữa phiên bản hoặc JVM vendor. Bài học quan trọng không phải nhớ công thức cộng cell hay field riêng, mà là:
+These are **implementation details**, **not public API contracts**. They can change across JDK versions or JVM vendors. The important takeaway is not memorizing cell-summing formulas or private fields, but knowing:
 
-- Contract `mappingCount()` trả `long`.
-- Khi có chèn/xóa đồng thời, kết quả là **ước lượng**.
-- Không có snapshot toàn map hoặc atomic check-then-act được hứa.
-- Ứng dụng phải dùng API công khai và một protocol đúng cho yêu cầu consistency.
+- `mappingCount()`'s contract returns `long`.
+- Under concurrent insertions/deletions, the result is an **estimate**.
+- No whole-map snapshot or atomic check-then-act is promised.
+- Applications must rely on public APIs and a proper protocol for consistency requirements.
 
-Đừng dùng reflection để đọc private counters, sửa field nội bộ, hoặc phân tích `mappingCount` dựa trên một phiên bản source rồi coi đó là tính chất vĩnh viễn. Việc truy cập private data có thể còn bị hạn chế bởi Java module encapsulation và không phù hợp cho production.
+Never use reflection to read private counters, mutate internal fields, or analyze `mappingCount` from one source version and treat it as a permanent guarantee. Accessing private data can also be restricted by Java module encapsulation and is inappropriate for production.
 
-## 19. Những lỗi thường gặp và cách sửa
+## 19. Common mistakes and fixes
 
-### Lỗi 1. Nghĩ mappingCount chính xác tuyệt đối vì trả long
+### Mistake 1. Thinking mappingCount is strictly exact because it returns long
 
-**Sai:** kiểu `long` không nói gì về snapshot hay linearizability. **Sửa:** coi đây là estimate khi đang update; áp coordination riêng nếu cần con số giao dịch chính xác.
+**Wrong:** type `long` says nothing about snapshots or linearizability. **Fix:** treat it as an estimate during updates; apply separate coordination if exact transactional numbers are needed.
 
-### Lỗi 2. Dùng size() vì “Map chỉ vài nghìn key”
+### Mistake 2. Using size() because "the map only has a few thousand keys"
 
-`size()` có thể phù hợp cho code thường, nhưng vẫn không biến check-then-put thành nguyên tử trong môi trường có writer. **Sửa:** chọn API theo miền kiểu và áp đúng protocol cho quota.
+`size()` may fit ordinary code, yet still does not make check-then-put atomic when writers exist. **Fix:** pick the API by numeric range and enforce a proper quota protocol.
 
-### Lỗi 3. Nghĩ mappingCount là số lượt put
+### Mistake 3. Thinking mappingCount equals the number of puts
 
-Một khóa cập nhật 100 lần vẫn chỉ là 1 mapping. **Sửa:** tách metric event counter và cardinality gauge.
+A key updated 100 times is still 1 mapping. **Fix:** separate event counter metrics from cardinality gauges.
 
-### Lỗi 4. Coi LongAdder.sum là số mapping
+### Mistake 4. Treating LongAdder.sum as mapping count
 
-`LongAdder` là value counter, không phải key count. **Sửa:** `mappingCount` đếm distinct keys, `sum()` đếm lượng value đó tích lũy và vẫn có giới hạn snapshot khi concurrent increments.
+`LongAdder` is a value counter, not a key count. **Fix:** `mappingCount` counts distinct keys, `sum()` counts that value's accumulated total and still has snapshot limits during concurrent increments.
 
-### Lỗi 5. Đọc mappingCount rồi put để enforce max
+### Mistake 5. Reading mappingCount then calling put to enforce max
 
-TOCTOU: nhiều writer cùng đọc một số cũ rồi đều thêm. **Sửa:** atomic admission guard/lock/capacity reservation theo toàn bộ mutation paths.
+TOCTOU: multiple writers read the same old count and all insert. **Fix:** atomic admission guard/lock/capacity reservation across all mutation paths.
 
-### Lỗi 6. Dùng putIfAbsent cho các key khác nhau rồi tưởng đã giữ global quota
+### Mistake 6. Using putIfAbsent on different keys thinking global quota is enforced
 
-`putIfAbsent` chỉ atomic cho **key đó**. **Sửa:** một coordinator chung hoặc storage transaction cho cardinality toàn map.
+`putIfAbsent` is only atomic for **that key**. **Fix:** a shared coordinator or storage transaction for whole-map cardinality.
 
-### Lỗi 7. Giữ synchronized lock cho một writer nhưng writer khác vẫn gọi put trực tiếp
+### Mistake 7. Holding a synchronized lock for one writer while another calls put directly
 
-Một đường viết tắt phá toàn bộ bảo đảm quota. **Sửa:** encapsulate map trong service, hạn chế quyền truy cập raw map; mọi thêm/xóa/clear phải qua cùng policy.
+A single bypass breaks the entire quota guarantee. **Fix:** encapsulate the map inside a service and restrict raw map access; every add/remove/clear must follow the same policy.
 
-### Lỗi 8. Dùng synchronized trong JVM để giới hạn dữ liệu trên nhiều server
+### Mistake 8. Using JVM synchronized to cap data across multiple servers
 
-Mỗi JVM có lock riêng nên không ngăn các server khác ghi cùng tài nguyên trung tâm. **Sửa:** dùng transaction/distributed coordinator có contract phù hợp.
+Each JVM has its own lock and cannot stop other servers from writing to a central resource. **Fix:** use a transaction/distributed coordinator with an appropriate contract.
 
-### Lỗi 9. Nghĩ keySet() trả snapshot
+### Mistake 9. Thinking keySet() returns a snapshot
 
-`keySet()` là view backed bởi map. **Sửa:** khi cần snapshot chính xác, dùng protocol quiescence/transaction và copy sau khi writer được phối hợp.
+`keySet()` is a view backed by the map. **Fix:** when an exact snapshot is needed, use a quiescence/transaction protocol and copy after coordinating writers.
 
-### Lỗi 10. Thay mappingCount bằng stream.count() để “đếm chắc hơn”
+### Mistake 10. Replacing mappingCount with stream.count() to "count more accurately"
 
-`stream()` dựa trên nguồn có tính weakly consistent. **Sửa:** không dùng bất kỳ phép duyệt nào như snapshot toàn map khi writer đang đổi dữ liệu.
+`stream()` is backed by a weakly consistent source. **Fix:** never treat any traversal as a whole-map snapshot while writers are changing data.
 
-### Lỗi 11. Assert stream.count == mappingCount trong stress test
+### Mistake 11. Asserting stream.count == mappingCount in stress tests
 
-Nếu map đang cập nhật, các quan sát có thể đến từ những thời điểm khác nhau. **Sửa:** assert bất biến thực sự của workflow và kết quả sau barrier.
+While the map is updating, the two observations can come from different points in time. **Fix:** assert genuine workflow invariants and post-barrier counts.
 
-### Lỗi 12. Dùng isEmpty() làm điều kiện dừng producer/consumer
+### Mistake 12. Using isEmpty() as a producer/consumer stop condition
 
-Empty tại một thời điểm không có nghĩa không còn công việc đến. **Sửa:** protocol dừng producer, chờ in-flight work hoàn tất rồi kiểm tra state.
+Empty at one moment does not mean no more work is arriving. **Fix:** protocol to stop producers, drain in-flight work, and then inspect state.
 
-### Lỗi 13. Dùng containsValue để enforce uniqueness
+### Mistake 13. Using containsValue to enforce uniqueness
 
-Phép đọc rồi ghi không atomic; concurrent writer có thể thêm value đó. **Sửa:** thiết kế index/constraint theo value hoặc transaction thích hợp.
+Read-then-write is not atomic; a concurrent writer can insert that value. **Fix:** design a value index/constraint or appropriate transaction.
 
-### Lỗi 14. Ép long sang int trực tiếp để đưa vào UI
+### Mistake 14. Casting long directly to int for a UI
 
-Có thể overflow/narrowing sai. **Sửa:** contract long hoặc saturating conversion có chủ đích với nhãn rõ.
+Can overflow/narrow incorrectly. **Fix:** use a `long` contract or an intentional saturating conversion with a clear label.
 
-### Lỗi 15. Cố cấp phát hàng tỷ mapping để test Integer.MAX_VALUE
+### Mistake 15. Trying to allocate billions of mappings to test Integer.MAX_VALUE
 
-Không cần thiết, dễ OOM hoặc gây ảnh hưởng môi trường. **Sửa:** kiểm tra Javadoc contract và test logic trên dữ liệu nhỏ.
+Unnecessary, risks OOM or environment disruption. **Fix:** check the Javadoc contract and test logic on small data.
 
-### Lỗi 16. Dùng Thread.sleep để đợi writer hoàn tất
+### Mistake 16. Using Thread.sleep to wait for writers to finish
 
-Thời gian ngủ không phải completion barrier. **Sửa:** latch, future completion, awaitTermination hoặc protocol tương đương.
+Sleep duration is not a completion barrier. **Fix:** latches, future completion, `awaitTermination`, or an equivalent protocol.
 
-### Lỗi 17. Dùng volatile int global và tự tăng cho exact cardinality
+### Mistake 17. Using a global volatile int incremented manually for exact cardinality
 
-`volatile` bảo đảm visibility phù hợp nhưng `count++` không atomic. **Sửa:** nếu xây counter quản lý cardinality, cần atomic update protocol đồng nhất với mọi mutation và rollback.
+`volatile` provides visibility, yet `count++` is not atomic. **Fix:** if building a cardinality counter, use an atomic update protocol aligned with every mutation and rollback.
 
-### Lỗi 18. Nghĩ ConcurrentHashMap bảo vệ mutable values
+### Mistake 18. Thinking ConcurrentHashMap protects mutable values
 
-Nó quản lý map concurrency, không biến object value thành immutable hay synchronized. **Sửa:** dùng thread-safe value, immutable records hoặc khóa phù hợp.
+It manages map concurrency, not making value objects immutable or synchronized. **Fix:** use thread-safe values, immutable records, or proper locking.
 
-### Lỗi 19. Xóa key mà không release quota reservation
+### Mistake 19. Removing a key without releasing quota reservation
 
-Nếu hệ thống dùng một counter/reservation độc lập, cardinality thực và reservation có thể lệch. **Sửa:** thiết kế tất cả đường đi insert/remove/failure trong cùng protocol và kiểm thử rollback.
+If the system uses an independent counter/reservation, actual cardinality and reservations can drift. **Fix:** design all insert/remove/failure paths within the same protocol and test rollbacks.
 
-### Lỗi 20. Dùng mappingCount như số liệu billing hoặc security
+### Mistake 20. Using mappingCount for billing or security decisions
 
-Aggregate estimate không đủ để quyết định số tiền, số giấy phép hoặc điều kiện quyền truy cập tuyệt đối. **Sửa:** hệ thống nguồn authoritative với transaction hoặc snapshot có thể audit.
+An aggregate estimate is insufficient for amounts, license seats, or strict access-control gates. **Fix:** an authoritative source of truth with transactions or auditable snapshots.
 
-### Lỗi 21. Không đo tài nguyên vì mappingCount “đang thấp”
+### Mistake 21. Ignoring resource usage because mappingCount "looks low"
 
-Map ít key nhưng chứa payload lớn có thể vẫn quá RAM. **Sửa:** đo heap/capacity/GC/retention và size thực của đối tượng.
+A map with few keys but huge payloads can still exhaust RAM. **Fix:** measure heap/capacity/GC/retention and actual object sizes.
 
-### Lỗi 22. Dựa vào private fields của OpenJDK để suy ra tính đúng
+### Mistake 22. Relying on private fields of one OpenJDK build to prove correctness
 
-Các chi tiết đếm nội bộ có thể thay đổi. **Sửa:** dựa trên public API/Javadoc và concurrency protocol được thiết kế.
+Internal counting details can change. **Fix:** rely on the public API/Javadoc and a well-designed concurrency protocol.
 
-## 20. Bài tập thực hành và đáp án
+## 20. Practice exercises and answers
 
-**Bài 1.** `mappingCount()` trả kiểu gì và từ phiên bản nào?
+**Exercise 1.** What type does `mappingCount()` return, and since which Java version?
 
-**Đáp án:** `long`; có từ **Java 8**. Đây là phương thức trên `ConcurrentHashMap`, không có trên interface `Map`.
+**Answer:** `long`; available since **Java 8**. It is a method on `ConcurrentHashMap`, not on the `Map` interface.
 
-**Bài 2.** `size()` trả gì nếu số mapping vượt `Integer.MAX_VALUE`?
+**Exercise 2.** What does `size()` return if the number of mappings exceeds `Integer.MAX_VALUE`?
 
-**Đáp án:** Theo Javadoc `ConcurrentHashMap`, trả `Integer.MAX_VALUE`, vì return type là `int`. Không cần cấp phát quá 2 tỷ key để xác minh đặc tả.
+**Answer:** Per `ConcurrentHashMap` Javadoc, it returns `Integer.MAX_VALUE`, because its return type is `int`. No need to allocate over 2 billion keys to verify the spec.
 
-**Bài 3.** Vì sao `mappingCount` có thể không khớp cardinality thực khi hai thread đang put/remove?
+**Exercise 3.** Why might `mappingCount` not match the true cardinality while two threads are putting/removing?
 
-**Đáp án:** Đây là phép quan sát aggregate trong map đang thay đổi; Javadoc nêu rõ kết quả là ước lượng và có thể khác khi có chèn/xóa đồng thời.
+**Answer:** It is an aggregate observation on a mutating map; the Javadoc explicitly states the result is an estimate and may differ when concurrent insertions/deletions occur.
 
-**Bài 4.** Nếu không có concurrent writer, hai API có thể đọc số mapping chính xác không?
+**Exercise 4.** Without concurrent writers, can both APIs read the exact mapping count?
 
-**Đáp án:** Có thể đọc cardinality của map ở trạng thái ổn định, miễn giá trị size nằm trong miền `int` với `size()`. Nhưng phải có cơ chế biết rằng không có writer khác và quan sát có thể cũ ngay khi writer mới xuất hiện.
+**Answer:** They can read the cardinality of a quiescent map, provided the size fits in `int` for `size()`. However, you must know no other writers exist, and the reading can go stale as soon as a new writer starts.
 
-**Bài 5.** Thực hiện `put("A",1)` rồi `put("A",2)` trên map ban đầu trống: mappingCount là bao nhiêu?
+**Exercise 5.** Execute `put("A",1)` then `put("A",2)` on an initially empty map: what is `mappingCount`?
 
-**Đáp án:** **1** mapping vì cùng một key A, `put` thứ hai thay value.
+**Answer:** **1** mapping, because both calls use the same key `A`; the second `put` replaces the value.
 
-**Bài 6.** Map có 2 key “java”, “kotlin” trỏ tới LongAdder có sum lần lượt 100 và 50. mappingCount là bao nhiêu?
+**Exercise 6.** A map has 2 keys `"java"`, `"kotlin"` pointing to `LongAdder`s with sums 100 and 50. What is `mappingCount`?
 
-**Đáp án:** **2**, còn tổng events theo values là 150 khi không có cập nhật đồng thời. Hai số không thể thay cho nhau.
+**Answer:** **2**, while total events across values is 150 when no concurrent updates are occurring. The two numbers are not interchangeable.
 
-**Bài 7.** Hai luồng cùng đọc `mappingCount()==0` rồi cùng thêm key khác nhau nếu count nhỏ hơn 1. Có thể cuối cùng có 2 key không?
+**Exercise 7.** Two threads both read `mappingCount()==0` and both add distinct keys if count is less than 1. Can there end up being 2 keys?
 
-**Đáp án:** Có. **Check và put không atomic**, ngay cả khi hai phép đọc ban đầu đều chính xác.
+**Answer:** Yes. **Check and put are not atomic**, even when both initial reads were exact.
 
-**Bài 8.** Đổi `mappingCount` thành `size` có sửa được race không?
+**Exercise 8.** Does switching `mappingCount` to `size` fix the race?
 
-**Đáp án:** Không. Vẫn là hai thao tác riêng; cần coordinator cho toàn bộ mutation paths.
+**Answer:** No. They are still two separate operations; a coordinator covering all mutation paths is needed.
 
-**Bài 9.** Dùng `putIfAbsent` cho các key A và B có ngăn count vượt 1 không?
+**Exercise 9.** Does using `putIfAbsent` for keys `A` and `B` prevent the count from exceeding 1?
 
-**Đáp án:** Không. `putIfAbsent` chỉ cho bảo đảm nguyên tử theo **một key**, không cho quota toàn map.
+**Answer:** No. `putIfAbsent` only gives atomic guarantees per **single key**, not for a whole-map quota.
 
-**Bài 10.** Điều kiện nào để ví dụ `putIfRoom` với `synchronized` giữ quota?
+**Exercise 10.** What condition is required for the `putIfRoom` example with `synchronized` to uphold the quota?
 
-**Đáp án:** **Mọi writer có khả năng thay đổi cardinality trong cùng JVM** phải đi qua cùng một lock, bao gồm cả các thao tác xóa/clear và thao tác qua view nếu có; không được có mutation đi vòng.
+**Answer:** **Every writer capable of changing cardinality in the same JVM** must pass through the same lock, including removals/`clear` and view operations if any; no mutation may bypass it.
 
-**Bài 11.** Có thể dùng lock JVM đó làm quota phân tán qua 3 server không?
+**Exercise 11.** Can that JVM lock enforce a distributed quota across 3 servers?
 
-**Đáp án:** Không. Mỗi JVM có lock độc lập; cần cơ chế đồng bộ ở tầng có chung nguồn dữ liệu, ví dụ transaction/constraint hoặc coordinator có bảo đảm đúng yêu cầu.
+**Answer:** No. Each JVM has an independent lock; synchronization at a shared data-source layer—such as transactions/constraints or a coordinator meeting requirements—is needed.
 
-**Bài 12.** `keySet()` trả live view hay snapshot?
+**Exercise 12.** Does `keySet()` return a live view or a snapshot?
 
-**Đáp án:** **Live view** backed bởi map. Trong ví dụ ổn định, thêm key sau khi lấy view vẫn làm `keys.contains(key)` đúng.
+**Answer:** A **live view** backed by the map. In the quiescent example, adding a key after obtaining the view still makes `keys.contains(key)` true.
 
-**Bài 13.** `entrySet().stream().count()` có luôn chính xác hơn `mappingCount()` khi đang có writer không?
+**Exercise 13.** Is `entrySet().stream().count()` guaranteed to be more accurate than `mappingCount()` while writers are active?
 
-**Đáp án:** Không. Duyệt weakly consistent không tạo snapshot toàn map; hai phép đọc cũng có thể ở những thời điểm khác nhau.
+**Answer:** No. Weakly consistent traversal does not produce a whole-map snapshot; the two reads may also occur at different instants.
 
-**Bài 14.** Tại sao `map.isEmpty()==true` chưa đủ làm điều kiện shutdown?
+**Exercise 14.** Why is `map.isEmpty()==true` insufficient as a shutdown condition?
 
-**Đáp án:** Thread khác vẫn có thể thêm mapping sau phép đọc. Cần biết producers đã dừng và in-flight work hoàn tất.
+**Answer:** Another thread can still add mappings after the check. You must know producers have stopped and in-flight work has finished.
 
-**Bài 15.** Tại sao trong test 4 worker, giá trị 400 có thể được assert sau `allOf().join()`?
+**Exercise 15.** Why can 400 be safely asserted after `allOf().join()` in the 4-worker test?
 
-**Đáp án:** Vì mỗi worker ghi vào 100 key duy nhất và tất cả worker đã hoàn thành. Không còn cập nhật liên quan sau barrier nên cardinality ổn định.
+**Answer:** Because each worker wrote 100 unique keys and all workers completed. No relevant updates remain after the barrier, so cardinality is stable.
 
-**Bài 16.** Một metric muốn đo “số request đã được xử lý”. Dùng mappingCount có đúng không?
+**Exercise 16.** A metric aims to measure "number of requests processed." Is using `mappingCount` right?
 
-**Đáp án:** Không. MappingCount là cardinality hiện thời của map. Số request cần counter sự kiện hoặc số liệu authoritative khác.
+**Answer:** No. `mappingCount` is the map's current cardinality. Request counts require an event counter or another authoritative metric.
 
-**Bài 17.** Nếu UI chỉ nhận int mà mappingCount trả long lớn, nên làm gì?
+**Exercise 17.** If a UI only accepts `int` while `mappingCount` returns a huge `long`, what should you do?
 
-**Đáp án:** Tốt nhất sửa UI contract thành long nếu cần số thật. Nếu UI chấp nhận bão hòa, dùng saturating conversion có chủ đích và nhãn rõ, không cast trực tiếp gây narrowing.
+**Answer:** Preferably update the UI contract to `long` if true counts are needed. If the UI accepts saturation, use an intentional saturating conversion with clear labeling, never a direct narrowing cast.
 
-**Bài 18.** `LongAdder.sum()` trên map tần suất có phải ảnh chụp nguyên tử của các lần tăng đồng thời không?
+**Exercise 18.** Is `LongAdder.sum()` on a frequency map an atomic snapshot of concurrent increments?
 
-**Đáp án:** Không. Nó phù hợp cho thống kê, không tự đảm bảo một snapshot linearizable của tất cả cập nhật đang diễn ra.
+**Answer:** No. It suits statistics, not guaranteeing a linearizable snapshot of all ongoing updates.
 
-**Bài 19.** Có thể lấy chính xác bao nhiêu mapping và nội dung từng mapping bằng cách gọi `mappingCount` rồi duyệt entrySet lúc map đang cập nhật không?
+**Exercise 19.** Can you obtain the exact mapping count and contents of every mapping by calling `mappingCount` and then iterating `entrySet` while the map is updating?
 
-**Đáp án:** Không có bảo đảm snapshot chung. Cần một protocol tạm ngừng/phối hợp writes hoặc hệ thống snapshot/transaction phù hợp.
+**Answer:** There is no shared snapshot guarantee. You need a protocol to pause/coordinate writes or an appropriate snapshot/transaction system.
 
-**Bài 20.** Nếu business yêu cầu “không bao giờ vượt 500 key kể cả dưới concurrent load”, hướng thiết kế đúng là gì?
+**Exercise 20.** If business logic requires "never exceed 500 keys even under concurrent load," what is the right design?
 
-**Đáp án:** Dùng một cơ chế admission/quota có atomicity trên toàn bộ mutation liên quan (ví dụ synchronized global guard cho một JVM khi mọi writers tuân thủ, hoặc transaction/coordinator ở hệ phân tán). Không dùng riêng `if (mappingCount() < 500) put(...)`.
+**Answer:** Use an admission/quota mechanism that is atomic across all relevant mutations (e.g., a global `synchronized` guard in a single JVM when all writers comply, or a transaction/coordinator in a distributed system). Never rely solely on `if (mappingCount() < 500) put(...)`.
 
-## 21. Checklist production
+## 21. Production checklist
 
-- [ ] Hiểu `ConcurrentHashMap.mappingCount()` trả `long`, và `size()` trả `int`.
-- [ ] Biết `size()` bão hòa ở `Integer.MAX_VALUE` theo đặc tả ConcurrentHashMap.
-- [ ] Không nhầm độ rộng `long` với khả năng tạo snapshot nguyên tử.
-- [ ] Có ghi chú rõ `mappingCount` là **estimate khi map đang chịu concurrent insert/remove**.
-- [ ] Dùng mappingCount như **gauge/cardinality observation**, không dùng làm nguồn sự thật cho quota/security/billing.
-- [ ] Phân biệt **mapping count** với số put/update, số event, số task đang chạy và memory consumption.
-- [ ] Biết `LongAdder.sum` không tự cho snapshot khi đang bị tăng từ nhiều luồng.
-- [ ] Không dùng `map.mappingCount() < max` rồi `put` để enforce capacity.
-- [ ] Không tin `putIfAbsent`/`computeIfAbsent` per-key có thể tự enforce global cardinality.
-- [ ] Nếu cần quota exact, đã phối hợp **tất cả** con đường ghi làm thay đổi key count.
-- [ ] Nếu nhiều JVM chia sẻ dữ liệu, quota được quản lý ở nguồn phối hợp chung, không chỉ synchronized local.
-- [ ] Không dùng `isEmpty` đơn lẻ để kết luận workflow hoàn tất.
-- [ ] Không dùng `keySet`/`entrySet`/`stream.count` làm snapshot nhất quán khi map đang thay đổi.
-- [ ] Khi cần dữ liệu chính xác sau batch, đã có completion barrier để biết writers xong.
-- [ ] Có test tái hiện TOCTOU bằng latch thay vì sleep/race may rủi.
-- [ ] Có test replace không đổi cardinality, remove giảm count, histogram tách key/event.
-- [ ] Không cấp phát hàng tỷ phần tử chỉ để test giới hạn kiểu `int`.
-- [ ] Có policy chuyển đổi `long` sang giao diện chỉ hỗ trợ int, tránh narrowing overflow.
-- [ ] Không phụ thuộc field nội bộ của một bản OpenJDK; dựa trên Javadoc và public API.
-- [ ] Có metrics về độ trễ, heap, GC, số request và cardinality theo đúng ý nghĩa từng phép đo.
+- [ ] Understand `ConcurrentHashMap.mappingCount()` returns `long`, while `size()` returns `int`.
+- [ ] Know `size()` saturates at `Integer.MAX_VALUE` per `ConcurrentHashMap` specification.
+- [ ] Do not confuse `long` bit-width with atomic snapshot capability.
+- [ ] Explicitly document `mappingCount` as an **estimate while the map undergoes concurrent inserts/removes**.
+- [ ] Use `mappingCount` as a **gauge/cardinality observation**, not as a source of truth for quotas/security/billing.
+- [ ] Distinguish **mapping count** from put/update count, event count, active task count, and memory consumption.
+- [ ] Know `LongAdder.sum` does not automatically provide a snapshot while multiple threads increment.
+- [ ] Do not use `map.mappingCount() < max` followed by `put` to enforce capacity.
+- [ ] Do not expect per-key `putIfAbsent`/`computeIfAbsent` to enforce global cardinality automatically.
+- [ ] When exact quotas are required, coordinate **all** write paths that alter key count.
+- [ ] If multiple JVMs share data, manage quotas in a shared coordinator rather than local `synchronized` only.
+- [ ] Do not use `isEmpty` alone to conclude a workflow has finished.
+- [ ] Do not treat `keySet`/`entrySet`/`stream.count` as a consistent snapshot while the map changes.
+- [ ] When exact post-batch counts are needed, use a completion barrier proving writers finished.
+- [ ] Have tests reproducing TOCTOU via latches instead of sleeps/lucky races.
+- [ ] Have tests verifying `replace` leaves cardinality unchanged, `remove` decreases count, and histograms separate keys from events.
+- [ ] Do not allocate billions of entries just to test `int` limits.
+- [ ] Have a clear policy converting `long` for `int`-only interfaces, avoiding narrowing overflow.
+- [ ] Do not rely on private fields of a specific OpenJDK build; rely on Javadoc and public APIs.
+- [ ] Track latency, heap, GC, request counts, and cardinality according to each metric's true meaning.
 
-## 22. Tài liệu chính thức còn áp dụng
+## 22. Official documentation still applicable
 
-1. [Oracle Java SE 26 — ConcurrentHashMap: mappingCount, size, cảnh báo aggregate status methods, weakly consistent iterator, null và frequency-map LongAdder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
-2. [Oracle Java SE 26 — ConcurrentMap: atomic putIfAbsent và các thao tác cập nhật per-key](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html)
-3. [Oracle Java SE 26 — LongAdder: sum không là atomic snapshot khi có cập nhật đồng thời](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
-4. [Oracle Java SE 26 — CountDownLatch: thiết kế test với tín hiệu đồng bộ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
-5. [Oracle Java SE 26 — CompletableFuture: allOf và join để đợi các worker đã hoàn tất](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-6. [Oracle Java SE 26 — ExecutorService: quản lý vòng đời thread pool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-7. [Oracle Java SE 26 — Map: interface size và contract key/value](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)
-8. [OpenJDK source — ConcurrentHashMap.java: chi tiết triển khai để tham khảo, không phải API guarantee](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/ConcurrentHashMap.java)
+1. [Oracle Java SE 26 — ConcurrentHashMap: mappingCount, size, aggregate status method warnings, weakly consistent iterators, null rules, and LongAdder frequency maps](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+2. [Oracle Java SE 26 — ConcurrentMap: atomic putIfAbsent and per-key update operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html)
+3. [Oracle Java SE 26 — LongAdder: sum is not an atomic snapshot under concurrent updates](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
+4. [Oracle Java SE 26 — CountDownLatch: designing tests with synchronization signals](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
+5. [Oracle Java SE 26 — CompletableFuture: allOf and join to await completed workers](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+6. [Oracle Java SE 26 — ExecutorService: managing thread pool lifecycle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+7. [Oracle Java SE 26 — Map: size interface and key/value contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)
+8. [OpenJDK source — ConcurrentHashMap.java: implementation details for reference, not API guarantees](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/ConcurrentHashMap.java)
 
-**Thông điệp cần nhớ:** `mappingCount()` giúp **quan sát số mapping bằng kiểu `long`**, nhưng trong lúc map có cập nhật đồng thời, nó là **ước lượng**, không phải phép chụp ảnh nguyên tử và không thể làm điều kiện quản lý quota theo kiểu **đọc trước – ghi sau**. Khi nghiệp vụ cần giới hạn hoặc thống kê nhất quán tuyệt đối, hãy thiết kế **protocol phối hợp các writer** hoặc một nguồn dữ liệu có transaction đúng yêu cầu; khi chỉ cần giám sát gần đúng, `mappingCount()` là công cụ phù hợp.
+**Key takeaway:** `mappingCount()` lets you **observe the mapping count as a `long`**, but while the map undergoes concurrent updates, it is an **estimate**, not an atomic snapshot, and cannot serve as a guard for **read-then-write** quota logic. When business rules require strict limits or exact statistics, design a **writer-coordination protocol** or a transactional data source meeting those requirements; when approximate monitoring is all you need, `mappingCount()` is the right tool.

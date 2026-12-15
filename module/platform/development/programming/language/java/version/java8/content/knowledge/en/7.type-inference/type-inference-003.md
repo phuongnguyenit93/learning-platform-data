@@ -1,116 +1,116 @@
-# Poly expression và ràng buộc generic trong suy luận kiểu Java
+# Poly Expressions and Generic Constraints in Java Type Inference
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java, không phải lúc nào trình biên dịch cũng xác định kiểu của một biểu thức chỉ bằng cách nhìn vào chính biểu thức đó. Với **poly expression**, kiểu của biểu thức có thể phụ thuộc vào **kiểu đích (target type)** của ngữ cảnh sử dụng. Từ Java 8, đặc tính này đặc biệt quan trọng với lambda, method reference, lời gọi phương thức generic, toán tử điều kiện và cú pháp diamond **<>**.
+In Java, the compiler cannot always determine the type of an expression just by looking at the expression itself. With a **poly expression**, the expression's type can depend on the **target type** of the context in which it is used. Since Java 8, this characteristic has been especially important for lambdas, method references, generic method invocations, the conditional operator, and the diamond syntax **<>**.
 
-Đồng thời, Java phải suy luận các **tham số kiểu generic** sao cho những ràng buộc từ đối số, kết quả mong đợi và khai báo **extends / wildcard** đều thỏa mãn. Hai cơ chế gắn chặt với nhau: kiểu đích có thể góp thêm ràng buộc cho generic inference; ngược lại, việc giải ràng buộc generic có thể quyết định kiểu của lambda hoặc method reference lồng bên trong.
+At the same time, Java must infer **generic type parameters** so that constraints from arguments, expected results, and **extends / wildcard** declarations are all satisfied. The two mechanisms are tightly coupled: the target type can contribute additional constraints to generic inference; conversely, solving generic constraints can determine the type of a nested lambda or method reference.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **standalone expression** và **poly expression** ở những ngữ cảnh thông dụng.
-- Biết cách tìm kiểu đích khi có phép gán, lời gọi phương thức, câu lệnh return và phép ép kiểu.
-- Hiểu vai trò của tham số kiểu **T**, ràng buộc **upper bound**, quan hệ kiểu con, wildcard và suy luận kiểu của generic method.
-- Giải thích vì sao lambda/method reference cần functional interface, và vì sao một biểu thức có thể hợp lệ ở ngữ cảnh này nhưng không hợp lệ ở ngữ cảnh khác.
-- Sử dụng **Collections.emptyList()**, **new ArrayList<>()**, **Comparator.comparingInt(...)** và các API generic hiện đại một cách đúng kiểu.
-- Nhận diện lỗi **invariance**, lỗi giới hạn kiểu, lỗi overload mơ hồ và những cách khắc phục không cần raw type hoặc ép kiểu không an toàn.
+- Distinguish **standalone expressions** from **poly expressions** in common contexts.
+- Know how to find the target type in assignments, method invocations, return statements, and casts.
+- Understand the role of type parameter **T**, **upper bound** constraints, subtyping relationships, wildcards, and generic method type inference.
+- Explain why lambdas/method references require a functional interface, and why an expression may be valid in one context yet invalid in another.
+- Use **Collections.emptyList()**, **new ArrayList<>()**, **Comparator.comparingInt(...)**, and modern generic APIs in a type-correct manner.
+- Recognize **invariance** errors, type bound errors, ambiguous overload errors, and fixes that do not require raw types or unsafe casts.
 
-Các quy tắc nền tảng dưới đây vẫn áp dụng trong Java hiện đại. Ví dụ chương trình đầy đủ sử dụng Java 8-compatible API và biên dịch trên JDK 8 trở lên, gồm JDK 17+.
+The foundational rules below still apply in modern Java. The complete example programs use Java 8-compatible APIs and compile on JDK 8 and later, including JDK 17+.
 
-## 1. Poly expression: kiểu đến từ ngữ cảnh
+## 1. Poly Expressions: Types Come from Context
 
-Hãy xét:
+Consider:
 
 ~~~java
 java.util.function.Function<String, Integer> length = String::length;
 ~~~
 
-Bên trái dấu bằng có kiểu **Function<String,Integer>**. Nhờ kiểu này, Java biết method reference **String::length** cần triển khai phương thức trừu tượng **Integer apply(String)**. Đối số String trở thành receiver gọi **length()**, kết quả nguyên thủy int được boxing thành Integer.
+On the left side of the equals sign is the type **Function<String,Integer>**. Thanks to this type, Java knows the method reference **String::length** needs to implement the abstract method **Integer apply(String)**. The `String` argument becomes the receiver calling **length()**, and the primitive `int` result is boxed into `Integer`.
 
-Nếu chỉ viết:
+If you simply write:
 
 ~~~java
-// Object value = String::length; // Không hợp lệ.
+// Object value = String::length; // Invalid.
 ~~~
 
-thì **Object không phải functional interface**, nên không cung cấp đủ hợp đồng chức năng làm kiểu đích. Bản thân method reference **không phải một đối tượng Function tự có kiểu độc lập**.
+then **Object is not a functional interface**, so it does not provide enough of a functional contract to serve as a target type. A method reference itself **is not a Function object that independently has its own type**.
 
-**Poly expression** là biểu thức được kiểm tra trong một **ngữ cảnh yêu cầu kiểu**; kiểu của nó có thể phụ thuộc vào kiểu đích trong ngữ cảnh đó. Ngược lại, một **standalone expression** có kiểu xác định theo quy tắc riêng, không cần lấy kiểu trả về từ vế trái phép gán theo cách của poly expression.
+A **poly expression** is an expression checked in a **context that expects a type**; its type can depend on the target type in that context. Conversely, a **standalone expression** has a type determined by its own rules, without taking its return type from the left-hand side of an assignment in the way a poly expression does.
 
-Ví dụ:
+Example:
 
 ~~~java
 int number = 42;
 ~~~
 
-Literal **42** có kiểu int theo quy tắc của literal. Nó không trở thành một poly expression chỉ vì có một phép gán xung quanh.
+The literal **42** has type `int` according to literal rules. It does not become a poly expression merely because there is an assignment around it.
 
-Còn:
+On the other hand:
 
 ~~~java
 java.util.List<String> empty =
     java.util.Collections.emptyList();
 ~~~
 
-là ví dụ quan trọng về **generic method invocation** ở ngữ cảnh poly: phương thức **Collections.<T>emptyList()** trả **List<T>**, và **List<String>** ở vế trái góp phần khiến T được suy luận là String.
+is an important example of a **generic method invocation** in a poly context: the method **Collections.<T>emptyList()** returns **List<T>**, and **List<String>** on the left contributes to inferring `T` as `String`.
 
-**Không phải mọi method invocation hay mọi constructor invocation đều là poly expression**. Ngôn ngữ có những điều kiện cụ thể về ngữ cảnh, dạng lời gọi, kiểu trả về, diamond và các thông tin kiểu có sẵn. Hãy dùng các nhóm điển hình trong bài để suy luận; không nên áp đặt nhận định “mọi biểu thức bên phải dấu bằng đều poly”.
+**Not every method invocation or constructor invocation is a poly expression.** The language has specific conditions on context, invocation form, return type, diamond usage, and available type information. Use the typical categories in this lesson to reason; do not force the assumption that "every expression on the right-hand side of `=` is a poly expression".
 
-## 2. Các ngữ cảnh thường cung cấp target type
+## 2. Common Contexts That Supply a Target Type
 
-Những vị trí hữu ích nhất:
+The most useful locations:
 
-| Ngữ cảnh | Ví dụ | Kiểu đích có ích |
+| Context | Example | Useful target type |
 | --- | --- | --- |
-| Khai báo/gán | **Function<String,Integer> f = String::length;** | Function<String,Integer> |
-| Truyền đối số | **words.sort(Comparator.comparingInt(String::length));** | Kiểu tham số API, được giải cùng inference |
-| Trả về từ phương thức | **return () -> "ok";** trong phương thức trả Supplier<String> | Supplier<String> |
-| Ép kiểu | **(Runnable) () -> work()** | Runnable |
-| Toán tử điều kiện dạng tham chiếu | **List<String> x = flag ? Collections.emptyList() : names;** | List<String> cho các nhánh phù hợp |
-| Khởi tạo generic bằng diamond | **List<String> x = new ArrayList<>();** | List<String> góp phần suy luận phần tử String |
+| Declaration/assignment | **Function<String,Integer> f = String::length;** | Function<String,Integer> |
+| Passing arguments | **words.sort(Comparator.comparingInt(String::length));** | API parameter type, solved together with inference |
+| Returning from a method | **return () -> "ok";** in a method returning Supplier<String> | Supplier<String> |
+| Casting | **(Runnable) () -> work()** | Runnable |
+| Reference conditional operator | **List<String> x = flag ? Collections.emptyList() : names;** | List<String> for matching branches |
+| Generic instantiation with diamond | **List<String> x = new ArrayList<>();** | List<String> contributes to inferring element `String` |
 
-Hai ví dụ trong bảng gọi **work()**, **words**, **flag**, **names** là các **đoạn minh họa**, cần các khai báo phù hợp để chạy.
+The two examples in the table calling **work()**, **words**, **flag**, and **names** are **illustrative snippets**, needing appropriate declarations to run.
 
-### Assignment context
+### Assignment Context
 
 ~~~java
-java.util.function.Supplier<String> produce = () -> "Sẵn sàng";
+java.util.function.Supplier<String> produce = () -> "Ready";
 java.util.function.Predicate<String> nonEmpty = s -> !s.isEmpty();
 ~~~
 
-Đây là hai dòng minh họa trong phương thức. Kiểu đích quyết định lambda nhận mấy tham số, kiểu tham số là gì, và kết quả phải tương thích với **get()** hoặc **test(String)**.
+These are two illustrative lines inside a method. The target type dictates how many parameters the lambda takes, what their types are, and that the result must be compatible with **get()** or **test(String)**.
 
-### Invocation context
+### Invocation Context
 
 ~~~java
 java.util.List<String> names = java.util.Arrays.asList("An", "Binh");
 names.removeIf(name -> name.length() < 3);
 ~~~
 
-**Collection.removeIf(Predicate<? super E>)** cung cấp kiểu đích cho lambda. Với danh sách String, Java suy luận tham số name tương thích với String và yêu cầu kết quả boolean. Lệnh trên xóa "An", giữ "Binh".
+**Collection.removeIf(Predicate<? super E>)** supplies the target type for the lambda. With a `String` list, Java infers parameter `name` to be compatible with `String` and requires a `boolean` result. The call above removes `"An"` and keeps `"Binh"`.
 
-### Return context
+### Return Context
 
 ~~~java
 static java.util.function.Supplier<String> messageFactory() {
-    return () -> "Xin chào";
+    return () -> "Hello";
 }
 ~~~
 
-Đây là **phương thức minh họa** cần đặt trong một lớp. Kiểu trả về của messageFactory cung cấp kiểu đích cho lambda trong câu lệnh return.
+This is an **illustrative method** that must be placed inside a class. The return type of `messageFactory` supplies the target type for the lambda in the `return` statement.
 
-### Cast context
+### Cast Context
 
 ~~~java
 java.util.function.IntUnaryOperator twice =
     (java.util.function.IntUnaryOperator) x -> x * 2;
 ~~~
 
-Đây là đoạn minh họa. Phép ép kiểu tường minh có thể dùng để chỉ rõ ý định trong những trường hợp target typing/overload phức tạp. Thông thường, khai báo biến có kiểu rõ ràng dễ đọc hơn việc rải nhiều phép ép kiểu.
+This is an illustrative snippet. An explicit cast can be used to clarify intent in complex target typing/overload situations. Usually, declaring a variable with a clear type is easier to read than scattering many casts.
 
-## 3. Lambda và method reference là poly expression
+## 3. Lambdas and Method References Are Poly Expressions
 
-Với lambda:
+With lambdas:
 
 ~~~java
 java.util.function.Function<String, Integer> a =
@@ -120,30 +120,30 @@ java.util.function.ToIntFunction<String> b =
     text -> text.length();
 ~~~
 
-Cùng cú pháp thân **text -> text.length()**, nhưng:
+The same body syntax **text -> text.length()**, yet:
 
-- **a.apply("Java")** trả một **Integer** theo hợp đồng Function<String,Integer>; kết quả int từ length() được boxing khi thích hợp.
-- **b.applyAsInt("Java")** trả **int** nguyên thủy theo hợp đồng ToIntFunction<String>.
+- **a.apply("Java")** returns an **Integer** per the `Function<String,Integer>` contract; the `int` result from `length()` is boxed as appropriate.
+- **b.applyAsInt("Java")** returns a primitive **int** per the `ToIntFunction<String>` contract.
 
-Với method reference:
+With method references:
 
 ~~~java
 java.util.function.Function<String, Integer> a = String::length;
 java.util.function.ToIntFunction<String> b = String::length;
 ~~~
 
-Tương tự, kiểu đích quyết định chữ ký SAM cần khớp. Method reference không mang một “kiểu hàm String -> int” độc lập để có thể gán cho mọi kiểu Object.
+Similarly, the target type determines the SAM signature to match. A method reference does not carry a standalone "`String -> int` function type" that can be assigned to any `Object` type.
 
-### Tham số lambda được suy luận từ SAM
+### Lambda Parameters Are Inferred from the SAM
 
 ~~~java
 java.util.Comparator<String> byLength =
     (left, right) -> Integer.compare(left.length(), right.length());
 ~~~
 
-SAM của Comparator<String> là **int compare(String,String)**. Vì vậy left/right đều được hiểu là String, và Java kiểm tra kết quả int. Nếu gán lambda này cho **Predicate<String>**, nó sẽ sai số tham số và kiểu kết quả, không phải lỗi do tên biến.
+The SAM of `Comparator<String>` is **int compare(String,String)**. Hence `left` and `right` are both understood as `String`, and Java checks the `int` result. If this lambda were assigned to **Predicate<String>**, it would fail on parameter count and result type, not because of variable names.
 
-Bạn có thể ghi rõ tham số:
+You can write the parameter types explicitly:
 
 ~~~java
 java.util.Comparator<String> byLength =
@@ -151,27 +151,27 @@ java.util.Comparator<String> byLength =
         Integer.compare(left.length(), right.length());
 ~~~
 
-Hai phiên bản là đoạn minh họa độc lập (không nên khai báo trùng tên trong cùng block). Java không cho kiểu tường minh một tham số và để tham số khác suy luận tùy tiện trong cùng một lambda khai báo kiểu truyền thống.
+The two versions are independent illustrative snippets (do not declare variables with the same name in the same block). Java does not allow explicitly typing one parameter while leaving another parameter implicitly inferred in a traditional typed lambda.
 
-### Vì sao không thể suy luận lambda từ "var"?
+### Why Can't Lambdas Be Inferred from `"var"`?
 
-Từ Java 10, **var** suy luận kiểu biến cục bộ từ initializer. Nhưng một lambda không có kiểu target độc lập đủ để viết:
+Since Java 10, **var** infers a local variable's type from its initializer. However, a lambda lacks an independent target type sufficient to write:
 
 ~~~java
-// var action = x -> x; // Không hợp lệ: thiếu target type.
+// var action = x -> x; // Invalid: missing target type.
 ~~~
 
-Hãy khai báo functional interface:
+Declare a functional interface instead:
 
 ~~~java
 java.util.function.UnaryOperator<String> action = x -> x;
 ~~~
 
-**Java 11+** cho phép dùng **var** trong khai báo tham số lambda với một số quy tắc nhất quán của danh sách tham số, ví dụ **(var x) -> x** khi đã có kiểu đích phù hợp. Điều đó **không** thay thế yêu cầu functional interface ở ngữ cảnh lambda. Nếu dự án cần biên dịch bằng JDK 8 thì không dùng hai cú pháp var này.
+**Java 11+** allows using **var** in lambda parameter declarations under parameter-list consistency rules, such as **(var x) -> x** when an appropriate target type is already present. That does **not** remove the functional interface requirement in the lambda's context. If a project must compile with JDK 8, do not use either of these `var` syntaxes.
 
-## 4. Generic type parameter và các ràng buộc
+## 4. Generic Type Parameters and Constraints
 
-Hãy xem một phương thức generic:
+Look at a generic method:
 
 ~~~java
 static <T> T choose(T first, T second) {
@@ -179,27 +179,27 @@ static <T> T choose(T first, T second) {
 }
 ~~~
 
-Đây là **phương thức minh họa** cần đặt trong một lớp. **T** là một **type variable** do phương thức khai báo. Mỗi lần gọi, compiler phải tìm một cách gán kiểu cho T sao cho cả đối số và kiểu kết quả theo ngữ cảnh cùng hợp lệ.
+This is an **illustrative method** that must be placed inside a class. **T** is a **type variable** declared by the method. At each call, the compiler must find a type assignment for `T` so that both the arguments and the contextual result type are valid together.
 
-Ví dụ:
+Example:
 
 ~~~java
 String selected = choose("A", "B");
 ~~~
 
-Cả hai đối số là String, và kiểu đích là String. Trong tình huống này, T có thể được suy luận thành String.
+Both arguments are `String`, and the target type is `String`. In this situation, `T` can be inferred as `String`.
 
-Nhưng khi các đối số khác kiểu:
+However, when the arguments have different types:
 
 ~~~java
 Object chosen = choose("A", 5);
 ~~~
 
-compiler có thể tìm một kiểu chung phù hợp các ràng buộc, ví dụ một kiểu cha hoặc một giao của các kiểu phù hợp; **không nên khẳng định luôn chọn Object** cho mọi cặp. Trong Java, việc suy luận có thể liên quan đến least upper bound và intersection types. Trên thực tế nên để IDE/javac kiểm tra chính xác kiểu suy luận của những trường hợp phức tạp.
+the compiler can find a common type satisfying the constraints, such as a supertype or an intersection of matching types; **you should not assert that it always picks `Object`** for every pair. In Java, inference can involve least upper bounds and intersection types. In practice, let the IDE/`javac` verify the exact inferred type in complex cases.
 
-### Ràng buộc từ đầu vào và đầu ra
+### Constraints from Inputs and Outputs
 
-Với:
+With:
 
 ~~~java
 static <T> java.util.List<T> single(T element) {
@@ -207,19 +207,19 @@ static <T> java.util.List<T> single(T element) {
 }
 ~~~
 
-Lời gọi:
+The call:
 
 ~~~java
 java.util.List<Number> numbers = single(7);
 ~~~
 
-**7** là literal int được boxing thành Integer khi đi vào generic method; ngữ cảnh **List<Number>** góp phần ràng buộc T, nên Java có thể suy luận một T phù hợp (Number) để phép gán hợp lệ. Không có nghĩa biến numbers trực tiếp chứa Number kiểu nguyên thủy; phần tử 7 được lưu dưới dạng đối tượng Integer tương thích Number.
+**7** is an `int` literal boxed to `Integer` when entering the generic method; the **List<Number>** context contributes a constraint on `T`, so Java can infer a suitable `T` (`Number`) making the assignment valid. This does not mean the `numbers` variable directly stores primitive `Number` values; the element `7` is stored as an `Integer` object compatible with `Number`.
 
-Nếu bỏ kiểu đích và đặt lời gọi vào một ngữ cảnh khác, suy luận có thể khác. Vì vậy khi phân tích generic method invocation, hãy xem **cả đối số lẫn nơi sử dụng kết quả**.
+If you remove the target type and place the call in a different context, inference can differ. Therefore, when analyzing a generic method invocation, inspect **both the arguments and where the result is used**.
 
-## 5. Một ví dụ hoàn chỉnh về poly expressions
+## 5. A Complete Example of Poly Expressions
 
-Tạo tệp **PolyTargetTypingDemo.java**:
+Create the file **PolyTargetTypingDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -263,14 +263,14 @@ public class PolyTargetTypingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PolyTargetTypingDemo.java
 java PolyTargetTypingDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 empty: []
@@ -281,34 +281,34 @@ selected: A
 branch: [X]
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **Collections.emptyList()** là generic method; ngữ cảnh **List<String>** góp phần suy luận T.
-2. **new ArrayList<>()** dùng diamond. Khi tạo trong assignment context, thông tin từ kiểu đích giúp suy luận đối số kiểu String.
-3. **String::length** được áp vào Function<String,Integer>; kiểu tham số và kết quả tương ứng được xác định nhờ SAM.
-4. **single(9)** hoạt động với **List<Number>**, mặc dù đối số được boxing từ int thành Integer. Compiler giải ràng buộc của T để đầu vào và đầu ra đều phù hợp.
-5. Các nhánh toán tử điều kiện trả về tham chiếu có thể sử dụng kiểu đích; với **branch**, mục tiêu là List<String>, hai nhánh generic tạo danh sách String.
-6. Kiểu đích không làm chương trình đổi nhánh khi chạy: **true/false** quyết định giá trị cụ thể ở runtime; type inference là kiểm tra tại compile time.
+1. **Collections.emptyList()** is a generic method; the **List<String>** context contributes to inferring `T`.
+2. **new ArrayList<>()** uses the diamond. When created in an assignment context, information from the target type helps infer the `String` type argument.
+3. **String::length** is applied to `Function<String,Integer>`; the corresponding parameter and result types are determined via the SAM.
+4. **single(9)** works with **List<Number>**, even though the argument is boxed from `int` to `Integer`. The compiler solves constraints on `T` so both input and output fit.
+5. Conditional operator branches returning references can use the target type; for **branch**, the target is `List<String>`, and both generic branches produce `String` lists.
+6. The target type does not make the program switch branches at runtime: **true/false** decides the concrete runtime value; type inference is a compile-time check.
 
-**Phân biệt ba việc:** suy luận kiểu của biểu thức, lựa chọn nhánh lúc chạy và dispatch phương thức không phải cùng một cơ chế.
+**Distinguish three things:** expression type inference, runtime branch selection, and method dispatch are not the same mechanism.
 
-## 6. Ba dạng ràng buộc thường gặp khi suy luận generic
+## 6. Three Common Kinds of Constraints in Generic Inference
 
-Bạn không cần thuộc toàn bộ thuật toán trong Java Language Specification để đọc mã ứng dụng, nhưng phải hiểu ba nhóm câu hỏi:
+You do not need to memorize the entire algorithm in the Java Language Specification to read application code, but you must understand three categories of questions:
 
-**(1) Kiểu bằng nhau hoặc tương ứng (equality/compatibility):** một biến kiểu được dùng ở những vị trí yêu cầu cùng kiểu hoặc kiểu có khả năng chuyển đổi tương thích. Chẳng hạn **List<T>** cần phù hợp với **List<String>**, thường ràng buộc T rất chặt vì generic class bất biến theo kiểu tham số (invariant).
+**(1) Equality or compatibility:** a type variable is used in positions requiring the same type or a compatible convertible type. For instance, **List<T>** needs to fit **List<String>**, which usually constrains `T` tightly because generic classes are invariant in their type parameter.
 
-**(2) Quan hệ kiểu con (subtyping):** nếu một vị trí yêu cầu Number mà giá trị là Integer, quan hệ **Integer <: Number** giúp giá trị hợp lệ. Tuy nhiên **List<Integer> không phải subtype của List<Number>**; phải xét generic invariance và wildcard riêng.
+**(2) Subtyping:** if a position requires `Number` and the value is `Integer`, the relationship **Integer <: Number** makes the value valid. However, **List<Integer> is not a subtype of List<Number>**; generic invariance and wildcards must be considered separately.
 
-**(3) Giới hạn kiểu (type bounds):** khai báo **<T extends Number>** yêu cầu T là Number hoặc subtype phù hợp. Mọi suy luận còn phải thỏa giới hạn này.
+**(3) Type bounds:** a declaration **<T extends Number>** requires `T` to be `Number` or a suitable subtype. Any inference must also satisfy this bound.
 
-Trình biên dịch hình thành các ràng buộc từ kiểu đối số, kiểu tham số formal, các expression lồng nhau và kiểu đích rồi giải theo quy tắc của ngôn ngữ. Khi có lambda/method reference lồng trong lời gọi generic, việc suy luận có thể trì hoãn phân tích một phần expression cho đến khi một số type variable đã được xác định đủ.
+The compiler forms constraints from argument types, formal parameter types, nested expressions, and the target type, and then solves them according to language rules. When a lambda/method reference is nested inside a generic invocation, inference can defer analyzing part of the expression until certain type variables are sufficiently determined.
 
-**Đừng hình dung compiler chỉ chạy một phép gán T = kiểu của đối số đầu tiên.** Nó có thể phải tổng hợp thông tin từ nhiều đối số, các bounds, wildcard và context ở đầu ra.
+**Do not picture the compiler as just running a simple assignment `T = type of first argument`.** It may have to combine information from multiple arguments, bounds, wildcards, and the output context.
 
-## 7. Upper bound: <T extends ...> không có nghĩa là chỉ đúng kiểu đó
+## 7. Upper Bounds: `<T extends ...>` Does Not Mean Only That Exact Type
 
-Một phương thức tìm giá trị lớn hơn có thể khai báo:
+A method finding the larger value can be declared as:
 
 ~~~java
 static <T extends Comparable<? super T>> T larger(T a, T b) {
@@ -316,19 +316,19 @@ static <T extends Comparable<? super T>> T larger(T a, T b) {
 }
 ~~~
 
-Đây là **phương thức minh họa** cần đặt trong lớp. Ràng buộc **T extends Comparable<? super T>** yêu cầu T có khả năng so sánh với T qua một loại Comparable thích hợp, kể cả trường hợp Comparable được khai báo cho một supertype.
+This is an **illustrative method** that must be placed inside a class. The constraint **T extends Comparable<? super T>** requires `T` to be comparable to `T` via an appropriate `Comparable`, including cases where `Comparable` is declared for a supertype.
 
-Ví dụ:
+Example:
 
 ~~~java
 String value = larger("cat", "dog"); // "dog"
 ~~~
 
-String đáp ứng ràng buộc so sánh; compiler có thể suy luận T phù hợp. Một kiểu do bạn tạo không thực hiện hợp đồng Comparable tương ứng **không trở nên hợp lệ chỉ vì có cùng tên phương thức**.
+`String` satisfies the comparison constraint; the compiler can infer an appropriate `T`. A type you create that does not implement the corresponding `Comparable` contract **does not become valid just by having a method with the same name**.
 
-### Nhiều giới hạn kiểu
+### Multiple Type Bounds
 
-Java cho phép nhiều bounds như:
+Java allows multiple bounds such as:
 
 ~~~java
 static <T extends Number & Comparable<T>> int compareAndCount(
@@ -337,27 +337,27 @@ static <T extends Number & Comparable<T>> int compareAndCount(
 }
 ~~~
 
-Đây là **phương thức minh họa**. T phải là subtype của Number và thực hiện Comparable<T> tương ứng. Thứ tự trong khai báo nhiều bounds quan trọng: nếu có bound là **class**, nó phải xuất hiện đầu tiên; tiếp theo có thể là interfaces.
+This is an **illustrative method**. `T` must be a subtype of `Number` and implement the corresponding `Comparable<T>`. The order in a multiple-bound declaration matters: if there is a **class** bound, it must appear first; interfaces may follow.
 
-Không thể dùng kiểu nguyên thủy trực tiếp làm type argument của generic: **List<int>** không hợp lệ; dùng **List<Integer>** hoặc API primitive chuyên biệt. Boxing có thể góp phần vào quá trình suy luận nhưng không thay đổi quy tắc generics chỉ nhận kiểu tham chiếu.
+Primitive types cannot be used directly as generic type arguments: **List<int>** is invalid; use **List<Integer>** or primitive-specialized APIs. Boxing can participate in inference, but it does not change the rule that generics only accept reference types.
 
-## 8. Generic invariance: List<Integer> không phải List<Number>
+## 8. Generic Invariance: `List<Integer>` Is Not `List<Number>`
 
-Một lỗi rất phổ biến:
+A very common mistake:
 
 ~~~java
-// List<Number> values = new ArrayList<Integer>(); // Lỗi biên dịch.
+// List<Number> values = new ArrayList<Integer>(); // Compile error.
 ~~~
 
-Dù Integer là subtype của Number, quan hệ ấy **không tự nâng** thành quan hệ List<Integer> <: List<Number>. Nếu Java cho phép điều đó, bạn có thể thêm Double vào danh sách vốn được tạo để chứa Integer, phá vỡ kiểu phần tử.
+Even though `Integer` is a subtype of `Number`, that relationship **does not automatically lift** to `List<Integer> <: List<Number>`. If Java allowed that, you could add a `Double` into a list originally created to hold `Integer`, breaking element typing.
 
-Cách đúng phụ thuộc mục đích:
+The right approach depends on intent:
 
-- Cần một danh sách chứa nhiều subtype Number và có thể thêm vào: tạo **List<Number>** ngay từ đầu.
-- Cần **đọc số** từ danh sách Number hoặc subtype Number: xem **List<? extends Number>**.
-- Cần một nơi **nhận Integer để thêm**: xem **List<? super Integer>**.
+- Need a list that holds multiple `Number` subtypes and allows adding them: create **List<Number>** from the start.
+- Need to **read numbers** from a list of `Number` or a `Number` subtype: consider **List<? extends Number>**.
+- Need a destination that **accepts `Integer` to add**: consider **List<? super Integer>**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 List<Integer> integers = java.util.Arrays.asList(2, 4);
@@ -365,9 +365,9 @@ List<? extends Number> readable = integers;
 Number first = readable.get(0); // 2
 ~~~
 
-**readable** có thể tham chiếu tới List<Integer>; không được tùy ý **readable.add(3)** vì một wildcard extends không cung cấp thông tin chính xác về kiểu phần tử cho phép thêm (ngoại trừ null theo các quy tắc liên quan). Cách này chỉ giải quyết việc đọc/tiêu thụ dữ liệu, không đổi kiểu gốc của danh sách.
+**readable** can reference a `List<Integer>`; you cannot arbitrarily call **readable.add(3)** because an `extends` wildcard does not specify the exact element type permitted for addition (aside from `null` under applicable rules). This only solves reading/consuming data, without changing the list's underlying type.
 
-Với consumer:
+For a consumer:
 
 ~~~java
 List<Number> numbers = new java.util.ArrayList<>();
@@ -375,13 +375,13 @@ List<? super Integer> destination = numbers;
 destination.add(5);
 ~~~
 
-Có thể thêm Integer vì đích được bảo đảm nhận được Integer. Nhưng khi lấy phần tử từ **destination.get(0)**, kiểu biết chắc theo khai báo wildcard super chỉ là **Object**, không mặc nhiên là Integer.
+You can add `Integer` because the target is guaranteed to accept `Integer`. However, when retrieving an element from **destination.get(0)**, the type known for certain from the `super` wildcard declaration is only **Object**, not `Integer` by default.
 
-Quy tắc dễ nhớ: **PECS — Producer Extends, Consumer Super**. Nếu collection là nguồn cung cấp giá trị kiểu T, thường dùng **? extends T**; nếu là nơi nhận thêm giá trị T, thường dùng **? super T**. Đây là mẹo thiết kế API, không thay thế việc kiểm tra toàn bộ các thao tác cần thực hiện.
+An easy rule to remember: **PECS — Producer Extends, Consumer Super**. If a collection is a source producing values of type `T`, usually use **? extends T**; if it is a destination receiving `T` values, usually use **? super T**. This is an API design heuristic, not a substitute for checking all operations that must be performed.
 
-## 9. Wildcard và generic method kết hợp
+## 9. Combining Wildcards and Generic Methods
 
-Một API copy an toàn có thể viết:
+A safe copy API can be written as:
 
 ~~~java
 static <T> void appendAll(
@@ -393,9 +393,9 @@ static <T> void appendAll(
 }
 ~~~
 
-Đoạn này cần đặt trong một lớp. **source** là producer các giá trị T nên dùng extends, còn **destination** là consumer của T nên dùng super.
+This snippet must be placed in a class. **source** is a producer of `T` values so it uses `extends`, while **destination** is a consumer of `T` so it uses `super`.
 
-Cách dùng:
+Usage:
 
 ~~~java
 java.util.List<Integer> integers =
@@ -407,19 +407,19 @@ java.util.List<Number> numbers =
 appendAll(numbers, integers);
 ~~~
 
-Compiler có thể suy luận T phù hợp và kiểm tra cả hai vị trí. **Không cần ép kiểu List<Integer> sang List<Number>**, và cũng không nên sử dụng raw List chỉ để vượt qua lỗi invariance.
+The compiler can infer an appropriate `T` and check both positions. **There is no need to cast `List<Integer>` to `List<Number>`**, nor should you use a raw `List` just to bypass invariance errors.
 
-### Capture conversion — một điểm đáng biết
+### Capture Conversion — Something Worth Knowing
 
-Với wildcard **?**, compiler có thể tạo ra một biến kiểu tạm được gọi là **capture** để suy luận và kiểm tra quan hệ giữa các phần tử bên trong những thao tác generic. Đây là cơ chế compile time, không phải đối tượng mới được tạo ở runtime.
+With the **?** wildcard, the compiler can create a temporary type variable called a **capture** to infer and check relationships among elements inside generic operations. This is a compile-time mechanism, not a new object created at runtime.
 
-Đôi khi một thao tác trên **List<?>** thất bại vì kiểu phần tử chưa xác định. Một **generic helper method** có thể giúp compiler đặt tên capture đó bằng type variable để thực hiện thao tác an toàn. Tuy nhiên, với List<?> bạn vẫn không được tùy ý thêm một giá trị Object không rõ kiểu.
+Sometimes an operation on **List<?>** fails because the element type is not yet named. A **generic helper method** can let the compiler name that capture with a type variable to perform the operation safely. However, with `List<?>` you still cannot arbitrarily add an `Object` value of unknown type.
 
-Trong bài thực tế, trước khi dùng cast không an toàn để chữa lỗi capture, hãy xét liệu phương thức nhận **List<? extends T>**, **List<? super T>** hoặc một type parameter T rõ ràng có thể diễn đạt hợp đồng chính xác hơn không.
+In real code, before using an unsafe cast to fix a capture error, consider whether a method taking **List<? extends T>**, **List<? super T>**, or an explicit type parameter `T` expresses the contract more accurately.
 
-## 10. Chương trình hoàn chỉnh: bounds, wildcard và method reference
+## 10. Complete Program: Bounds, Wildcards, and Method References
 
-Tạo tệp **GenericConstraintsDemo.java**:
+Create the file **GenericConstraintsDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -470,14 +470,14 @@ public class GenericConstraintsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericConstraintsDemo.java
 java GenericConstraintsDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 numbers: [2, 4, 6]
@@ -485,61 +485,61 @@ lengths: [4, 3]
 larger: zeta
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **appendAll(numbers, integers)** ràng buộc T thông qua **List<? super T>** và **List<? extends T>**. Java chọn được T phù hợp để nhận các Integer trong một List<Number>.
-2. **mapCopy(words, String::length)** kết hợp generic inference với target typing của method reference. Kiểu nguồn là String, kiểu kết quả R là Integer; **String.length()** trả int và được boxing phù hợp.
-3. **larger("alpha","zeta")** suy luận kiểu đủ điều kiện **Comparable**, rồi so sánh theo String.compareTo.
-4. **new ArrayList<>()** trong phần thân **mapCopy** sử dụng diamond và thông tin từ biến **List<R> result** để suy luận kiểu phần tử.
-5. Tất cả những quyết định kiểu xảy ra khi biên dịch; lúc chạy, danh sách được điền theo vòng lặp thông thường và kết quả được in đúng thứ tự thêm.
+1. **appendAll(numbers, integers)** constrains `T` via **List<? super T>** and **List<? extends T>**. Java chooses a suitable `T` to receive `Integer` values in a `List<Number>`.
+2. **mapCopy(words, String::length)** combines generic inference with target typing of the method reference. The source type is `String`, the result type `R` is `Integer`; **String.length()** returns `int` and is boxed appropriately.
+3. **larger("alpha","zeta")** infers a type meeting the **Comparable** condition, then compares via `String.compareTo`.
+4. **new ArrayList<>()** inside **mapCopy** uses the diamond and information from the **List<R> result** variable to infer the element type.
+5. All of these type decisions occur at compile time; at runtime, the lists are populated via ordinary loops and printed in insertion order.
 
-### Khi nào phương thức nhận wildcard linh hoạt hơn?
+### When Is a Method Accepting Wildcards More Flexible?
 
-So sánh:
+Compare:
 
 ~~~java
 static <T> void strictCopy(List<T> out, List<T> in) { /* ... */ }
 ~~~
 
-với:
+with:
 
 ~~~java
 static <T> void flexibleCopy(
     List<? super T> out, List<? extends T> in) { /* ... */ }
 ~~~
 
-Đây là các **khai báo minh họa**, không phải chương trình độc lập; cần khai báo import List và đặt trong một lớp. **strictCopy** yêu cầu cùng một đối số kiểu T cho cả hai List, nên không chấp nhận trực tiếp cặp **List<Number>** / **List<Integer>** theo cách bạn mong muốn. **flexibleCopy** mô tả rõ phương án “đọc T từ nguồn, ghi T vào đích” và chấp nhận tình huống subtype/supertype an toàn.
+These are **illustrative declarations**, not standalone programs; they require importing `List` and placing inside a class. **strictCopy** requires the exact same type argument `T` for both lists, so it does not directly accept a **List<Number>** / **List<Integer>** pair as you might wish. **flexibleCopy** clearly models "read `T` from source, write `T` to destination" and accepts safe subtype/supertype cases.
 
-Không nên dùng wildcard tràn lan: khi cả hai vị trí phải có **cùng kiểu chính xác**, ràng buộc List<T> có thể là đúng ý thiết kế hơn.
+Do not overuse wildcards indiscriminately: when both positions must have the **exact same type**, a `List<T>` constraint may better express the design intent.
 
-## 11. Generic method invocation nhận thông tin từ target type
+## 11. Generic Method Invocation Receiving Information from Target Type
 
-Xem phương thức chuẩn:
+Look at the standard method:
 
 ~~~java
 static <T> List<T> emptyList()
 ~~~
 
-Đây là **chữ ký lược giản** của phương thức chuẩn **Collections.emptyList()**, không phải dòng Java hoàn chỉnh để chạy độc lập. T thường được suy luận từ ngữ cảnh:
+This is an **abbreviated signature** of the standard method **Collections.emptyList()**, not a complete runnable line of Java. `T` is usually inferred from context:
 
 ~~~java
 List<String> words = Collections.emptyList();
 List<Integer> numbers = Collections.emptyList();
 ~~~
 
-Hai dòng trên là đoạn minh họa cần import List, Collections. Không phải Collections có hai overload riêng cho String/Integer; cùng một phương thức generic được chuyên biệt hóa ở compile time theo **kiểu đích**.
+These two lines are illustrative snippets requiring imports for `List` and `Collections`. It is not that `Collections` has two separate overloads for `String`/`Integer`; the same generic method is specialized at compile time according to the **target type**.
 
-Có thể truyền type argument rõ ràng:
+You can pass an explicit type argument:
 
 ~~~java
 List<String> words = Collections.<String>emptyList();
 ~~~
 
-Cú pháp **Collections.<String>emptyList()** là *explicit type witness*. Trong method reference, cách viết tương ứng là **Collections::<String>emptyList**; không được lẫn vị trí dấu chấm/dấu hai chấm.
+The syntax **Collections.<String>emptyList()** is an *explicit type witness*. In a method reference, the corresponding syntax is **Collections::<String>emptyList**; do not mix up the positions of the dot and double colon.
 
-### Suy luận không luôn lấy từ vế trái
+### Inference Does Not Always Come from the Left-Hand Side
 
-Khi dùng phương thức generic lồng trong lời gọi khác, compiler có thể nhận ràng buộc từ kiểu formal parameter của API bên ngoài:
+When a generic method is nested inside another call, the compiler can obtain constraints from the formal parameter type of the outer API:
 
 ~~~java
 static void acceptStrings(List<String> values) { /* ... */ }
@@ -547,20 +547,20 @@ static void acceptStrings(List<String> values) { /* ... */ }
 acceptStrings(Collections.emptyList());
 ~~~
 
-Đây là đoạn minh họa. Kiểu đích của đối số mà acceptStrings cần là List<String>, giúp suy luận T cho emptyList.
+This is an illustrative snippet. The target type of the argument `acceptStrings` expects is `List<String>`, which helps infer `T` for `emptyList`.
 
-Không nên tách biểu thức thành biến kiểu **Object** nếu bạn vẫn muốn giữ thông tin generic để truyền tiếp:
+Do not split the expression into an **Object** variable if you still want to keep generic type information to pass onward:
 
 ~~~java
 Object unknown = Collections.emptyList();
-// acceptStrings(unknown); // Không hợp lệ: Object không phải List<String>.
+// acceptStrings(unknown); // Invalid: Object is not List<String>.
 ~~~
 
-Bạn có thể tạo một biến với **List<String>** ngay từ đầu để giữ hợp đồng kiểu tường minh.
+You can create a variable with **List<String>** from the start to keep the type contract explicit.
 
-## 12. Ràng buộc khi suy luận lambda trong phương thức generic
+## 12. Constraints When Inferring Lambdas in Generic Methods
 
-Xét phương thức:
+Consider the method:
 
 ~~~java
 static <T, R> List<R> transform(
@@ -574,7 +574,7 @@ static <T, R> List<R> transform(
 }
 ~~~
 
-Đây là phương thức minh họa cần đặt trong một lớp, cùng import List. Khi gọi:
+This is an illustrative method that must be placed in a class, with `List` imported. When calling:
 
 ~~~java
 List<Integer> lengths = transform(
@@ -583,26 +583,26 @@ List<Integer> lengths = transform(
 );
 ~~~
 
-Compiler cần suy luận **T** và **R**. Nguồn là List<String>, nên T phù hợp String. Mapper được mong đợi hoạt động như Function từ String sang một kiểu kết quả tương thích; **word** được hiểu là String. Thân lambda trả int, kết quả có thể boxing thành Integer cho R theo ngữ cảnh **List<Integer>**.
+The compiler needs to infer **T** and **R**. The source is `List<String>`, so `T` fits `String`. The mapper is expected to act as a `Function` from `String` to a compatible result type; **word** is understood as `String`. The lambda body returns `int`, and the result can be boxed to `Integer` for `R` per the **List<Integer>** context.
 
-**Điều quan trọng:** không nên yêu cầu Java suy luận trước kiểu của **word -> word.length()** như một lambda đứng tự do. Kiểu của lambda chỉ có nghĩa khi đặt trong **functional interface target**, mà target đó lại có thể chứa các inference variable do phương thức generic cung cấp. Compiler giải hệ ràng buộc này **liên kết**, không phải hoàn toàn tuần tự.
+**Important point:** do not ask Java to first infer the type of **word -> word.length()** as a free-standing lambda. A lambda's type only makes sense inside a **functional interface target**, and that target itself can contain inference variables supplied by the generic method. The compiler solves this constraint system **jointly**, not purely sequentially.
 
-### Độ phù hợp của lambda còn phụ thuộc kiểu trả về
+### Lambda Suitability Also Depends on the Return Type
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.Predicate<String> valid =
     text -> !text.isEmpty();
 ~~~
 
-SAM yêu cầu boolean. Nếu đổi vế trái thành Function<String,Integer>, cùng lambda đó không phù hợp vì **boolean** không tự chuyển thành Integer. Việc Java cho suy luận generic không có nghĩa kiểm tra kiểu trở nên lỏng lẻo.
+The SAM requires `boolean`. If you change the left-hand side to `Function<String,Integer>`, the same lambda does not fit because **boolean** does not automatically convert to `Integer`. Allowing generic inference in Java does not mean type checking becomes loose.
 
-Khi expression body là một lời gọi có trả giá trị và SAM trả void, Java có những quy tắc **statement expression** cho phép bỏ giá trị trong các trường hợp phù hợp; đừng suy rộng rằng mọi biểu thức trả kết quả đều có thể dùng làm body cho Runnable.
+When an expression body is a value-returning call and the SAM returns `void`, Java has **statement expression** rules allowing the value to be discarded in suitable cases; do not generalize that every value-returning expression can serve as a `Runnable` body.
 
-## 13. Wildcard và ràng buộc của method reference
+## 13. Wildcards and Method Reference Constraints
 
-Một **method reference** cũng cần target type phù hợp:
+A **method reference** also needs a matching target type:
 
 ~~~java
 Function<String, Integer> size = String::length;
@@ -610,7 +610,7 @@ java.util.function.ToIntFunction<String> primitiveSize =
     String::length;
 ~~~
 
-Cùng một phương thức String.length() được ánh xạ thành hai SAM khác nhau. Cách hoạt động này giúp Java chấp nhận method reference bên trong API generic:
+The same `String.length()` method is mapped to two different SAMs. This mechanism lets Java accept method references inside generic APIs:
 
 ~~~java
 List<Integer> sizes = transform(
@@ -619,13 +619,13 @@ List<Integer> sizes = transform(
 );
 ~~~
 
-Ví dụ minh họa cần có định nghĩa transform như phần trước. Compiler xét cùng lúc kiểu generic của transform và cách method reference phù hợp Function<? super T,? extends R>.
+Illustrative example requiring the definition of `transform` from earlier. The compiler jointly evaluates the generic types of `transform` and how the method reference matches `Function<? super T,? extends R>`.
 
-Trong một số trường hợp, **method reference nhiều overload** chưa đủ thông tin để suy luận nếu kiểu đích còn chưa xác định chặt, dẫn tới lỗi ambiguous hoặc cannot infer type-variable(s). Dùng lambda tường minh hoặc khai báo target variable trung gian thường giúp tạo thêm ràng buộc rõ ràng.
+In some cases, an **overloaded method reference** lacks sufficient information for inference if the target type is not yet tightly constrained, leading to `ambiguous` or `cannot infer type-variable(s)` errors. Using an explicit lambda or declaring an intermediate target variable often helps introduce clearer constraints.
 
-### Phương thức generic được tham chiếu
+### Referencing a Generic Method
 
-Giả sử có:
+Suppose there is:
 
 ~~~java
 static <T> T normalize(T value) {
@@ -633,13 +633,13 @@ static <T> T normalize(T value) {
 }
 ~~~
 
-Chữ ký trên minh họa một generic method. Nếu đưa vào **Function<String,String>** hoặc **Function<Integer,Integer>** qua method reference tới lớp sở hữu nó, compiler có thể chuyên biệt hóa T theo target type. Tương tự, **Collections::emptyList** có thể làm **Supplier<List<String>>** vì Supplier yêu cầu List<String> và emptyList không nhận tham số.
+The signature above illustrates a generic method. If passed to **Function<String,String>** or **Function<Integer,Integer>** via a method reference on its owning class, the compiler can specialize `T` according to the target type. Similarly, **Collections::emptyList** can serve as **Supplier<List<String>>** because `Supplier` expects `List<String>` and `emptyList` takes no parameters.
 
-Điều đó không có nghĩa mọi phương thức generic đều phù hợp với mọi SAM: nếu khai báo có **<T extends Number>**, việc cần đầu vào String sẽ không thỏa type bound.
+That does not mean every generic method fits every SAM: if the declaration has **<T extends Number>**, needing a `String` input will fail the type bound.
 
-## 14. Suy luận kiểu và overload: tại sao đôi khi phải làm rõ?
+## 14. Type Inference and Overloading: Why Disambiguation Is Sometimes Needed
 
-Một method overload có thể nhận hai functional interface khác nhau:
+An overloaded method can accept two different functional interfaces:
 
 ~~~java
 static String inspect(Function<String, Integer> f) { /* ... */ }
@@ -648,9 +648,9 @@ static String inspect(java.util.function.ToIntFunction<String> f) {
 }
 ~~~
 
-Đây là **khai báo phác họa**, không phải hai phương thức chạy độc lập: mỗi phương thức cần trả một String thực tế. Khi một method reference như **String::length** có thể phù hợp với nhiều functional interface, lời gọi trực tiếp có thể trở nên khó hiểu hoặc mơ hồ theo quy tắc overload resolution.
+These are **sketch declarations**, not two independently runnable methods: each method needs to return an actual `String`. When a method reference like **String::length** can match multiple functional interfaces, a direct call can become confusing or ambiguous under overload resolution rules.
 
-Cách an toàn là đặt kiểu đích rõ ràng:
+The safe approach is to specify an explicit target type:
 
 ~~~java
 Function<String, Integer> boxed = String::length;
@@ -660,17 +660,17 @@ inspect(boxed);
 inspect(primitive);
 ~~~
 
-Việc chọn overload giờ dựa trên **kiểu khai báo của biến**, không phải phỏng đoán từ phần thân String.length(). Trong những trường hợp cần gọn, phép ép kiểu chính xác cũng có thể làm rõ overload:
+Overload selection now relies on the **declared type of the variable**, rather than guessing from the body of `String.length()`. Where conciseness is needed, an exact cast can also clarify the overload:
 
 ~~~java
 inspect((java.util.function.ToIntFunction<String>) String::length);
 ~~~
 
-**Lưu ý:** không phải cứ có nhiều overload nhận functional interface thì trình biên dịch luôn báo ambiguous. Java có các quy tắc cụ thể về tính áp dụng, tính cụ thể hơn và khả năng dùng kết quả của lambda/method reference. Hãy để javac/IDE kiểm tra trường hợp thật; mục tiêu ở đây là **cung cấp kiểu rõ ràng khi cần**.
+**Note:** having multiple overloads accepting functional interfaces does not mean the compiler always reports ambiguity. Java has specific rules on applicability, specificity, and how lambda/method reference results are used. Let `javac`/the IDE check real cases; the goal here is to **provide clear types when needed**.
 
-## 15. Chương trình chạy được: chọn overload bằng target type
+## 15. Runnable Program: Selecting Overloads Using Target Types
 
-Tạo tệp **TargetOverloadDemo.java**:
+Create the file **TargetOverloadDemo.java**:
 
 ~~~java
 import java.util.function.Function;
@@ -704,14 +704,14 @@ public class TargetOverloadDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 TargetOverloadDemo.java
 java TargetOverloadDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Function: 4
@@ -719,15 +719,15 @@ ToIntFunction: 4
 nonEmpty: true
 ~~~
 
-Hai overload cùng dùng String::length, nhưng mỗi biến trung gian đã có kiểu functional interface xác định. Với **Function<String,Integer>**, kết quả int được boxing; với **ToIntFunction<String>**, kết quả là int. **Predicate<String>** yêu cầu boolean, phù hợp phương thức **hasText(String)** trả boolean.
+Both overloads use `String::length`, but each intermediate variable already has a definite functional interface type. With **Function<String,Integer>**, the `int` result is boxed; with **ToIntFunction<String>**, the result is `int`. **Predicate<String>** requires `boolean`, matching the boolean-returning method **hasText(String)**.
 
-Trong hệ thống lớn, lạm dụng các overload chỉ khác functional interface có thể khiến mã gọi khó đọc; thiết kế tên API rõ ý nghĩa cũng là cách phòng ngừa vấn đề inference.
+In large systems, overusing overloads that differ only by functional interface can make call sites harder to read; designing meaningful API names is also a way to prevent inference issues.
 
-## 16. Toán tử điều kiện và diamond trong Java 8
+## 16. Conditional Expressions and Diamond in Java 8
 
-### Toán tử điều kiện ba ngôi
+### Ternary Conditional Operator
 
-Trong ngữ cảnh thích hợp, một **reference conditional expression** có thể nhận kiểu đích, và các nhánh được kiểm tra tương thích với kiểu đó:
+In an appropriate context, a **reference conditional expression** can receive a target type, and its branches are checked for compatibility with that type:
 
 ~~~java
 List<String> selected =
@@ -735,39 +735,39 @@ List<String> selected =
          : Collections.singletonList("ready");
 ~~~
 
-Đây là đoạn minh họa có biến boolean flag. Kiểu đích List<String> giúp phương thức generic trong hai nhánh được hiểu theo kiểu phần tử mong đợi.
+This is an illustrative snippet assuming a `boolean flag` variable. The target type `List<String>` enables the generic methods in both branches to be interpreted with the expected element type.
 
-Không nên áp quy tắc này một cách mù quáng cho mọi toán tử điều kiện: **numeric conditional expressions** và **boolean conditional expressions** có quy tắc typing riêng; **reference conditional** mới là nhóm có thể là poly expression trong các ngữ cảnh phù hợp.
+Do not apply this rule blindly to every conditional operator: **numeric conditional expressions** and **boolean conditional expressions** have their own typing rules; **reference conditionals** are the group that can be poly expressions in appropriate contexts.
 
-### Diamond operator
+### Diamond Operator
 
 ~~~java
 List<String> records = new ArrayList<>();
 ~~~
 
-Compiler dùng ngữ cảnh để suy luận type argument cho ArrayList. Không cần ghi lặp lại **new ArrayList<String>()**, nhưng điều đó không có nghĩa kiểu generic bị mất ở compile time.
+The compiler uses context to infer the type argument for `ArrayList`. There is no need to repeat **new ArrayList<String>()**, though that does not mean generic types are lost at compile time.
 
-Tránh:
+Avoid:
 
 ~~~java
-// List<String> broken = new ArrayList<Integer>(); // Không hợp lệ.
+// List<String> broken = new ArrayList<Integer>(); // Invalid.
 ~~~
 
-**new ArrayList<Integer>()** đã có type argument Integer tường minh; kiểu đích List<String> không có quyền biến Integer thành String. Chỉ có diamond **<>** cho phép compiler suy luận type arguments từ ngữ cảnh theo quy tắc tương ứng.
+**new ArrayList<Integer>()** already has an explicit `Integer` type argument; the target type `List<String>` has no authority to turn `Integer` into `String`. Only the diamond **<>** lets the compiler infer type arguments from context under the applicable rules.
 
-### Khác biệt với Java 10+ local-variable inference
+### Difference from Java 10+ Local-Variable Type Inference
 
-Trên JDK mới hơn, **var list = new ArrayList<String>()** suy luận kiểu biến dựa vào initializer. **var list = new ArrayList<>()** không có target **List<String>** bên trái để suy luận phần tử String; kiểu phần tử có thể là Object theo những ràng buộc sẵn có.
+On newer JDKs, **var list = new ArrayList<String>()** infers the variable's type from its initializer. **var list = new ArrayList<>()** lacks a **List<String>** target on the left to infer element `String`; the element type can become `Object` based on available constraints.
 
-Đây là khác biệt quan trọng giữa:
-- **Type inference của biến cục bộ var**: biến nhận kiểu suy ra từ initializer.
-- **Target typing của poly expression**: expression có thể dùng thông tin kiểu được yêu cầu từ ngữ cảnh.
+This is a key difference between:
+- **Local-variable `var` type inference**: the variable receives the type inferred from the initializer.
+- **Target typing of poly expressions**: the expression can use type information required from its context.
 
-Không nên dùng var chỉ để làm ngắn mọi khai báo generic nếu việc bỏ kiểu đích khiến mã kém rõ nghĩa.
+Do not use `var` merely to shorten every generic declaration if omitting the target type makes the code less clear.
 
-## 17. Chương trình hoàn chỉnh: generic method reference và lời gọi lồng nhau
+## 17. Complete Program: Generic Method References and Nested Calls
 
-Tạo tệp **GenericPipelineDemo.java**:
+Create the file **GenericPipelineDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -812,14 +812,14 @@ public class GenericPipelineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericPipelineDemo.java
 java GenericPipelineDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 pair: [L, R]
@@ -828,103 +828,103 @@ length: 4
 empty: []
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **pair(T,T)** là phương thức generic; kiểu đích BiFunction<String,String,List<String>> ràng buộc cả hai đầu vào là String và đầu ra List<String>.
-2. **first(T,T)** được dùng với BiFunction<String,String,String>; compiler suy luận T phù hợp.
-3. **measuredLength(T extends CharSequence)** nhận String vì String triển khai CharSequence; kết quả int được boxing cho Function<String,Integer>.
-4. **Collections::<String>emptyList** dùng type witness tường minh, cho thấy cách chỉ định tham số kiểu ngay trong method reference. Có thể bỏ **<String>** khi compiler có đủ thông tin từ Supplier<List<String>>.
-5. Mỗi method reference là biểu thức được kiểm tra ở compile time theo kiểu đích; các phương thức thật chỉ được gọi khi **apply** hoặc **get** được gọi.
+1. **pair(T,T)** is a generic method; the target type `BiFunction<String,String,List<String>>` constrains both inputs to `String` and the output to `List<String>`.
+2. **first(T,T)** is used with `BiFunction<String,String,String>`; the compiler infers an appropriate `T`.
+3. **measuredLength(T extends CharSequence)** accepts `String` because `String` implements `CharSequence`; the `int` result is boxed for `Function<String,Integer>`.
+4. **Collections::<String>emptyList** uses an explicit type witness, showing how to specify the type argument directly inside a method reference. **<String>** can be omitted when the compiler has enough information from `Supplier<List<String>>`.
+5. Each method reference is an expression checked at compile time against its target type; the actual methods are only called when **apply** or **get** is invoked.
 
-## 18. Một số lỗi biên dịch phổ biến và cách tìm nguyên nhân
+## 18. Common Compile Errors and How to Find Their Causes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| **incompatible types: Object is not a functional interface** | Lambda/method reference không có kiểu đích chức năng | Khai báo FunctionalInterface cụ thể |
-| **cannot infer type-variable(s)** | Ràng buộc generic từ đối số/kết quả/bounds không khớp hoặc thiếu thông tin | Xem toàn bộ lời gọi, thêm kiểu biến hoặc type witness |
-| **bad return type in lambda expression** | Thân lambda trả kiểu không tương thích với SAM | Đọc SAM của target interface và sửa kết quả |
-| **no suitable method found** | Không có overload đáp ứng các tham số và ràng buộc | Kiểm tra chữ ký, kiểu đối số và bounds |
-| **reference to method is ambiguous** | Nhiều overload phương thức được tham chiếu cùng áp dụng mà compiler không chọn được | Dùng lambda tường minh hoặc chỉ định kiểu mục tiêu |
-| **reference to overloaded API is ambiguous** | Nhiều overload nhận functional interface đều khả thi | Tách biến có kiểu tường minh hoặc cast đúng |
-| **List<Integer> cannot be converted to List<Number>** | Generic invariance, không tự mở rộng loại phần tử | Dùng List<Number> hoặc wildcard phù hợp |
-| **capture of ?** | Kiểu wildcard chưa xác định đủ cho thao tác đang làm | Xét helper generic hoặc ràng buộc extends/super |
-| **type argument not within bounds** | Kiểu được chọn không đáp ứng extends/Comparable... | Chọn kiểu đáp ứng bounds hoặc đổi hợp đồng |
-| **bad operand types** trong lambda | Đã suy luận sai kiểu tham số hoặc dùng phép toán không phù hợp | Kiểm tra SAM và kiểu thực tế |
-| **variable might not have been initialized** | Luật definite assignment độc lập với generic inference | Khởi tạo hợp lệ theo control flow |
-| **local variables referenced from a lambda expression must be final or effectively final** | Biến cục bộ bị gán lại khi được lambda bắt giữ | Tránh gán lại biến captured; không “lách” bằng trạng thái mutable khó kiểm soát |
+| **incompatible types: Object is not a functional interface** | Lambda/method reference has no functional target type | Declare a concrete `FunctionalInterface` |
+| **cannot infer type-variable(s)** | Generic constraints from arguments/result/bounds conflict or lack information | Inspect the whole call, add variable types or a type witness |
+| **bad return type in lambda expression** | Lambda body returns a type incompatible with the SAM | Read the target interface's SAM and fix the result |
+| **no suitable method found** | No overload satisfies the parameters and constraints | Check signature, argument types, and bounds |
+| **reference to method is ambiguous** | Multiple overloads of the referenced method apply and the compiler cannot choose | Use an explicit lambda or specify the target type |
+| **reference to overloaded API is ambiguous** | Multiple overloads taking functional interfaces are viable | Extract a variable with an explicit type or cast properly |
+| **List<Integer> cannot be converted to List<Number>** | Generic invariance; element type does not automatically widen | Use `List<Number>` or an appropriate wildcard |
+| **capture of ?** | Wildcard type is not specific enough for the operation | Consider a generic helper or `extends`/`super` bounds |
+| **type argument not within bounds** | Chosen type does not satisfy `extends`/`Comparable`... | Choose a type meeting bounds or adjust the contract |
+| **bad operand types** inside lambda | Wrong parameter type inferred or invalid operation used | Check the SAM and actual types |
+| **variable might not have been initialized** | Definite assignment rules are independent of generic inference | Initialize validly along control flow |
+| **local variables referenced from a lambda expression must be final or effectively final** | Local variable captured by lambda was reassigned | Avoid reassigning captured variables; do not "work around" with hard-to-control mutable state |
 
-### Cách đọc thông báo compiler hiệu quả
+### How to Read Compiler Messages Effectively
 
-Khi javac báo lỗi inference, hãy tìm theo trình tự:
+When `javac` reports an inference error, trace in order:
 
-1. **Phương thức nào đang được gọi?** Nó generic không? Có những type variable nào?
-2. **Kiểu các đối số thực tế là gì?** Có lambda, method reference, conditional hay lời gọi generic lồng không?
-3. **Formal parameters có wildcard/bounds không?** Những nơi nào phải cùng T, những nơi nào nhận super/subtype?
-4. **Kiểu đích là gì?** Kết quả đang gán cho biến, trả về từ phương thức hay truyền vào API khác?
-5. **Overload nào được xem xét?** Có hai functional interface gần giống nhau không?
-6. **Có thể làm rõ bằng một biến trung gian có kiểu chính xác không?** Cách này thường tốt hơn raw type hay cast không kiểm tra.
+1. **Which method is being called?** Is it generic? What are its type variables?
+2. **What are the types of the actual arguments?** Are there lambdas, method references, conditionals, or nested generic calls?
+3. **Do the formal parameters have wildcards/bounds?** Where must types match `T` exactly, and where are super/subtypes accepted?
+4. **What is the target type?** Is the result assigned to a variable, returned from a method, or passed to another API?
+5. **Which overloads are being considered?** Are there two very similar functional interfaces?
+6. **Can you clarify with a precisely typed intermediate variable?** This is usually better than raw types or unchecked casts.
 
-**Cẩn trọng:** thêm một cast có thể khiến chương trình biên dịch nhưng mất an toàn kiểu và gây **ClassCastException** khi chạy. Ưu tiên mô hình generic đúng, không dùng **@SuppressWarnings("unchecked")** để che lỗi khi chưa chứng minh được tính an toàn.
+**Caution:** adding a cast can make the program compile while losing type safety and causing **ClassCastException** at runtime. Prefer a proper generic model, and do not use **@SuppressWarnings("unchecked")** to hide errors unless safety is proven.
 
-## 19. Suy luận kiểu không phải tự động tạo generic ở runtime
+## 19. Type Inference Does Not Automatically Create Runtime Generics
 
-Java generics chủ yếu được kiểm tra tại compile time và sử dụng **type erasure** ở runtime. Khi viết **List<String>**, kiểu phần tử String có vai trò quan trọng cho type checking, nhưng JVM không giữ mọi type argument theo cách cho phép kiểm tra **instanceof List<String>** tại runtime.
+Java generics are primarily checked at compile time and use **type erasure** at runtime. When writing **List<String>**, the `String` element type is critical for type checking, yet the JVM does not retain all type arguments in a way that allows checking **instanceof List<String>** at runtime.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = new ArrayList<>();
-// if (names instanceof List<String>) { } // Không hợp lệ.
+// if (names instanceof List<String>) { } // Invalid.
 ~~~
 
-Dòng instanceof được comment lại vì Java không cho kiểm tra type argument tham số hóa như vậy. Bạn có thể kiểm tra **instanceof List<?>**, nhưng việc đó chỉ xác nhận cấu trúc là List, không xác nhận từng phần tử là String.
+The `instanceof` line is commented out because Java does not allow checking parameterized type arguments that way. You can check **instanceof List<?>**, which only confirms the structure is a `List`, not that every element is a `String`.
 
-**Poly expression cũng là vấn đề typing tại compile time**, không có nghĩa trình biên dịch tạo hàng loạt object wrapper đặc biệt ở runtime chỉ để duy trì kiểu target. Boxing thực tế có thể xảy ra ở một số điểm, nhưng không phải lúc nào cũng như nhau.
+**Poly expressions are also a compile-time typing matter**, meaning the compiler does not generate swarms of special wrapper objects at runtime just to maintain target types. Actual boxing may occur at certain points, but not uniformly everywhere.
 
-### Type safety và runtime casts
+### Type Safety and Runtime Casts
 
-Compiler có thể chèn cast thích hợp sau erasure khi cần, nhưng nếu dùng **raw type** hoặc phép cast không kiểm tra, việc phá vỡ type safety có thể chỉ bộc lộ thành lỗi khi thực thi. Do đó kỹ thuật giải inference tốt nhất là khai báo ràng buộc và kiểu đích rõ ràng, không phải tắt kiểm tra kiểu.
+The compiler can insert appropriate casts after erasure when needed, but if **raw types** or unchecked casts are used, breaking type safety may only surface as errors at execution time. Therefore, the best inference troubleshooting technique is declaring clear constraints and target types, not turning off type checks.
 
-## 20. Những nguyên tắc thiết kế API tổng quát
+## 20. General API Design Principles
 
-**Dùng wildcard đúng chỗ:** nếu một API chỉ đọc T từ một nguồn, cân nhắc **? extends T**; nếu chỉ ghi T vào một đích, cân nhắc **? super T**. Đừng làm phức tạp API bằng nhiều type variable nếu chúng không thể hiện một mối liên hệ hữu ích.
+**Use wildcards in the right places:** if an API only reads `T` from a source, consider **? extends T**; if it only writes `T` to a destination, consider **? super T**. Do not complicate APIs with extra type variables unless they express a useful relationship.
 
-**Dùng type parameter khi các vị trí cần ràng buộc với nhau:** một phương thức chuyển đổi dữ liệu phải liên kết T ở đầu vào với R ở đầu ra; một helper copy cần liên kết nguồn và đích qua T. Một chữ ký quá rộng bằng Object có thể làm mất an toàn kiểu và khiến nơi gọi phải ép kiểu.
+**Use type parameters when positions must be linked together:** a data-transforming method should link input `T` to output `R`; a copy helper should link source and destination through `T`. An overly broad signature using `Object` can lose type safety and force call sites to cast.
 
-**Đặt functional interface target cụ thể:** khi API nhận một lambda, kiểu tham số nên mô tả đúng số đối số và kiểu kết quả: Function, Predicate, Supplier, Consumer, Comparator hoặc interface riêng nếu hợp đồng đặc biệt.
+**Specify concrete functional interface targets:** when an API accepts a lambda, the parameter type should accurately describe argument count and result type: `Function`, `Predicate`, `Supplier`, `Consumer`, `Comparator`, or a custom interface if the contract is specialized.
 
-**Tránh overload phức tạp dựa hoàn toàn trên lambda:** nếu các overload nhận các SAM rất giống nhau, compiler có thể gặp mơ hồ và người đọc cũng khó đoán. Hãy cân nhắc tên phương thức khác hoặc builder API rõ hơn.
+**Avoid complex overloads based solely on lambdas:** if overloads accept very similar SAMs, the compiler may hit ambiguity and readers also struggle to guess which is chosen. Consider distinct method names or a clearer builder API.
 
-**Không lạm dụng type witness và cast:** phần lớn lời gọi generic hiện đại có thể suy luận đúng; chỉ thêm khai báo tường minh khi muốn tăng khả năng đọc hiểu hoặc giải trường hợp inference không đủ.
+**Do not overuse type witnesses and casts:** most modern generic calls can infer properly; add explicit annotations only to improve readability or solve cases where inference is insufficient.
 
-**Giữ generic contract sát ngữ nghĩa:** **<T extends Comparable<? super T>>** nói rằng phép so sánh có thể làm trên kiểu tương thích; **<T extends Number>** nói rằng T phải thuộc họ số; **List<? extends T>** nói rằng nguồn tạo các giá trị có thể được đọc như T. Đây là những lời hứa khác nhau, không nên thay nhau chỉ để mã vừa biên dịch.
+**Keep generic contracts true to semantics:** **<T extends Comparable<? super T>>** states that comparison can be done on a compatible type; **<T extends Number>** states `T` belongs to the `Number` family; **List<? extends T>** states the source produces values readable as `T`. These are distinct promises and should not be swapped merely to get code to compile.
 
-## 21. Bài tập kiểm tra kiến thức
+## 21. Knowledge-Check Exercises
 
-**Bài 1 — Poly hay standalone?** Với **int x = 10** và **Function<String,Integer> f = String::length**, đâu là trường hợp phụ thuộc vào target functional interface? Đáp án: **String::length**; literal 10 có kiểu int theo quy tắc standalone của nó.
+**Exercise 1 — Poly or standalone?** Between **int x = 10** and **Function<String,Integer> f = String::length**, which one depends on a target functional interface? Answer: **String::length**; the literal `10` has type `int` by its standalone rule.
 
-**Bài 2 — Generic return context.** Vì sao **List<String> xs = Collections.emptyList()** hợp lệ? Đáp án: Collections.emptyList là generic method trả List<T> và kiểu đích List<String> góp phần suy luận T = String.
+**Exercise 2 — Generic return context.** Why is **List<String> xs = Collections.emptyList()** valid? Answer: `Collections.emptyList` is a generic method returning `List<T>`, and the target type `List<String>` contributes to inferring `T = String`.
 
-**Bài 3 — Invariance.** Vì sao **List<Number> nums = new ArrayList<Integer>()** không hợp lệ dù Integer extends Number? Đáp án: List<Integer> không phải subtype của List<Number>; nếu phép gán ấy được phép, có thể thêm Double vào danh sách vốn chỉ chứa Integer.
+**Exercise 3 — Invariance.** Why is **List<Number> nums = new ArrayList<Integer>()** invalid even though `Integer extends Number`? Answer: `List<Integer>` is not a subtype of `List<Number>`; if that assignment were allowed, a `Double` could be added to a list that only holds `Integer`.
 
-**Bài 4 — Wildcard.** Nếu cần copy phần tử Integer từ List<Integer> vào List<Number>, nên viết tham số nguồn/đích theo hướng nào? Đáp án: **List<? extends T> source**, **List<? super T> destination** với type variable T được liên kết phù hợp.
+**Exercise 4 — Wildcards.** If you need to copy `Integer` elements from `List<Integer>` into `List<Number>`, how should the source/destination parameters be written? Answer: **List<? extends T> source**, **List<? super T> destination** with type variable `T` linked appropriately.
 
-**Bài 5 — Bounds.** Với **<T extends Comparable<? super T>> T larger(T a,T b)**, kiểu T cần đáp ứng điều gì? Đáp án: T phải so sánh được với T thông qua một Comparable thích hợp; không phải mọi Object đều đủ điều kiện.
+**Exercise 5 — Bounds.** With **<T extends Comparable<? super T>> T larger(T a,T b)**, what must type `T` satisfy? Answer: `T` must be comparable with `T` through an appropriate `Comparable`; not every `Object` qualifies.
 
-**Bài 6 — Lambda trong generic method.** Với **List<Integer> lengths = transform(words, s -> s.length())**, thông tin nào giúp xác định s là String và kết quả là Integer? Đáp án: kiểu phần tử List<String> của words, chữ ký Function<? super T,? extends R> và kiểu đích List<Integer> cùng tham gia suy luận.
+**Exercise 6 — Lambdas in generic methods.** With **List<Integer> lengths = transform(words, s -> s.length())**, what information determines that `s` is `String` and the result is `Integer`? Answer: the `List<String>` element type of `words`, the signature `Function<? super T,? extends R>`, and the target type `List<Integer>` all participate in inference.
 
-**Bài 7 — Overload.** Vì sao đặt **Function<String,Integer> f = String::length** rồi gọi overload **inspect(f)** thường rõ hơn truyền method reference trực tiếp? Đáp án: biến đã có kiểu đích rõ ràng, nên chọn overload nhất quán với hợp đồng chức năng được khai báo.
+**Exercise 7 — Overloading.** Why is declaring **Function<String,Integer> f = String::length** and then calling an overload **inspect(f)** usually clearer than passing the method reference directly? Answer: the variable already has an explicit target type, so overload selection is consistent with the declared functional contract.
 
-**Bài 8 — Diamond với var.** Trên JDK mới, **var xs = new ArrayList<>()** có tự biết xs là ArrayList<String> không? Đáp án: không có ràng buộc String từ bên trái; đừng dựa vào var để khôi phục một target type không được viết ra.
+**Exercise 8 — Diamond with `var`.** On newer JDKs, does **var xs = new ArrayList<>()** automatically know `xs` is `ArrayList<String>`? Answer: there is no `String` constraint from the left-hand side; do not rely on `var` to recover a target type that was never written.
 
-**Bài 9 — Method reference generic.** **Supplier<List<String>> s = Collections::<String>emptyList** có tác dụng gì? Đáp án: type witness <String> chỉ định tham số kiểu của generic method được tham chiếu, phù hợp kết quả List<String> mà Supplier yêu cầu.
+**Exercise 9 — Generic method references.** What does **Supplier<List<String>> s = Collections::<String>emptyList** do? Answer: the type witness `<String>` specifies the type parameter of the referenced generic method, matching the `List<String>` result required by `Supplier`.
 
-**Bài 10 — Xử lý lỗi compiler.** Nếu javac báo **cannot infer type-variable(s)**, bạn nên bắt đầu ở đâu? Đáp án: xem chữ ký generic, bounds/wildcards, kiểu thực tế của tất cả đối số và kiểu đích; khai báo một biến trung gian có kiểu chính xác để làm rõ trước khi nghĩ tới raw type/cast.
+**Exercise 10 — Handling compiler errors.** If `javac` reports **cannot infer type-variable(s)**, where should you start? Answer: examine the generic signature, bounds/wildcards, actual types of all arguments, and the target type; declare a precisely typed intermediate variable to clarify before considering raw types/casts.
 
-## Tổng kết
+## Summary
 
-**Poly expression** nhận thông tin kiểu từ một **ngữ cảnh đích**, đặc biệt quan trọng đối với lambda, method reference, lời gọi generic và diamond trong các trường hợp Java cho phép. **Generic type inference** thu thập ràng buộc từ tham số, giá trị trả về kỳ vọng, quan hệ subtype, wildcard và type bounds để tìm kiểu hợp lệ cho các type variable.
+**Poly expressions** receive type information from a **target context**, which is especially important for lambdas, method references, generic invocations, and the diamond in cases allowed by Java. **Generic type inference** gathers constraints from parameters, expected return values, subtyping relationships, wildcards, and type bounds to find valid types for type variables.
 
-Khi đọc đoạn mã Java khó suy luận kiểu, hãy hỏi bốn câu: **(1) Target type là gì? (2) Những type variable nào cần suy luận? (3) Ràng buộc đến từ input, output và bounds là gì? (4) Lambda hoặc method reference phải phù hợp SAM nào?**
+When reading Java code with tricky type inference, ask four questions: **(1) What is the target type? (2) Which type variables need to be inferred? (3) What constraints come from inputs, outputs, and bounds? (4) Which SAM must the lambda or method reference match?**
 
-Trả lời được bốn câu đó sẽ giúp bạn hiểu các API Java hiện đại, tránh raw type, dùng wildcard đúng vai trò và giải các lỗi compile-time một cách có cơ sở.
+Answering those four questions will help you understand modern Java APIs, avoid raw types, use wildcards in their proper roles, and resolve compile-time errors systematically.

@@ -1,17 +1,17 @@
-# Thiết kế compute với điều kiện dừng rõ ràng — Fork/Join trong Java
+# Designing compute with Clear Stopping Conditions — Fork/Join in Java
 
-## 1. Vì sao điều kiện dừng là phần quan trọng nhất của Fork/Join?
+## 1. Why Are Stopping Conditions the Most Important Part of Fork/Join?
 
-Fork/Join là mô hình chia một bài toán lớn thành các bài toán con độc lập, xử lý chúng trên `ForkJoinPool` và ghép kết quả. Khác với vòng `for` tuần tự, một lời gọi `compute()` có thể tạo ra thêm nhiều tác vụ con. Vì vậy, nếu thiếu điều kiện dừng hoặc phân chia không làm bài toán nhỏ đi, hệ thống có thể:
+Fork/Join is a model that divides a large problem into independent subproblems, processes them on a `ForkJoinPool`, and combines the results. Unlike a sequential `for` loop, a `compute()` call can spawn additional child tasks. Therefore, if a stopping condition is missing or splitting fails to shrink the problem, the system can:
 
-- Đệ quy mãi và phát sinh `StackOverflowError`.
-- Tạo quá nhiều `ForkJoinTask` làm tăng chi phí lập lịch, cấp phát bộ nhớ và GC.
-- Xử lý trùng hoặc bỏ sót phần tử do chia khoảng sai.
-- Chờ một tác vụ phụ thuộc vòng tròn, không bao giờ hoàn thành.
-- Trả kết quả sai vì base case không xét mảng rỗng/âm.
-- Chậm hơn chạy tuần tự nếu mỗi phần việc quá nhỏ.
+- Recurse endlessly and trigger a `StackOverflowError`.
+- Create far too many `ForkJoinTask`s, increasing scheduling overhead, memory allocation, and GC pressure.
+- Double-process or skip elements due to faulty range splitting.
+- Wait on a circular task dependency that never completes.
+- Return wrong results because the base case overlooks empty or all-negative arrays.
+- Run slower than sequential execution if each piece of work is too tiny.
 
-**Thiết kế `compute()` tốt phải chứng minh được ba điều:** (1) Khi nào **dừng chia**? (2) Nếu chưa dừng, mỗi bước có thực sự **tiến gần đến điểm dừng** không? (3) Các kết quả ở phần lá và bước ghép có **giữ nguyên ý nghĩa bài toán** không?
+**A well-designed `compute()` must prove three things:** (1) When do we **stop splitting**? (2) If not yet stopped, does every step actually **move closer to the stopping point**? (3) Do the leaf results and combine step **preserve the problem's semantics**?
 
 ~~~text
 compute([lo, hi))
@@ -19,7 +19,7 @@ compute([lo, hi))
       v
 n = hi - lo
       |
-      +-- n <= threshold --> base case --> tính trực tiếp --> return
+      +-- n <= threshold --> base case --> compute directly --> return
       |
       +-- n > threshold --> mid = lo + n / 2
                                |
@@ -31,112 +31,112 @@ n = hi - lo
                       |                 |
                       +--------+--------+
                                |
-                        kết hợp kết quả
+                        combine results
                                |
                              return
 ~~~
 
-**Ngữ cảnh phiên bản:** `ForkJoinPool`, `RecursiveTask<V>` và `RecursiveAction` có từ Java 7 và vẫn được hỗ trợ. Bài ưu tiên ví dụ **Java 17+** có thể biên dịch bằng `javac --release 17`, đối chiếu hợp đồng hiện hành tại **Oracle Java SE 26**. Không xây nội dung dựa vào API lỗi thời/legacy.
+**Version context:** `ForkJoinPool`, `RecursiveTask<V>`, and `RecursiveAction` date from Java 7 and remain supported. This lesson prioritizes **Java 17+** examples compilable with `javac --release 17`, cross-checked against current contracts in **Oracle Java SE 26**. Content is not built on deprecated or legacy APIs.
 
-**Kiểm chứng:** 13 chương trình độc lập ở dưới đã biên dịch với `javac -encoding UTF-8 --release 17` và chạy trên JDK 17. Kết quả stdout trình bày theo các giá trị đã kiểm chứng; không dùng thứ tự thread/tên worker để làm output cố định.
+**Verification:** All 13 standalone programs below compiled with `javac -encoding UTF-8 --release 17` and ran on JDK 17. Stdout outputs reflect verified values; thread order or worker names are never used to fix output.
 
-### Học xong bài này, bạn cần đạt được
+### After This Lesson, You Should Be Able To
 
-1. Phân biệt `RecursiveTask<V>` (có kết quả) và `RecursiveAction` (không trả kết quả).
-2. Viết đúng `protected V compute()` hoặc `protected void compute()`.
-3. Tạo base case cho kích thước `0`, `1` và `n <= threshold`.
-4. Dùng khoảng nửa mở `[lo, hi)` để tránh trùng/mất phần tử.
-5. Giữ bất biến tiến triển: **mỗi bài toán con nhỏ hơn bài toán cha** khi chia.
-6. Validate `threshold > 0` và ranh giới trước khi submit.
-7. Sử dụng `fork` một nhánh, `compute` nhánh còn lại, rồi `join`.
-8. Sử dụng `invokeAll` cho `RecursiveAction` khi phù hợp.
-9. Chọn kết quả base case và phép ghép đúng với tổng, đếm, cực đại, tích.
-10. Xử lý empty input mà không tự lấy `0` làm max của dãy âm.
-11. Hiểu cách threshold thay đổi số leaf tasks và overhead.
-12. Quản lý `ForkJoinPool`, ngoại lệ, blocking, shared state và shutdown.
+1. Distinguish `RecursiveTask<V>` (returns a result) from `RecursiveAction` (no return value).
+2. Write `protected V compute()` or `protected void compute()` correctly.
+3. Build base cases for size `0`, `1`, and `n <= threshold`.
+4. Use half-open intervals `[lo, hi)` to avoid duplicating or dropping elements.
+5. Maintain a progress invariant: **every subproblem is smaller than its parent** when splitting.
+6. Validate `threshold > 0` and boundaries before submitting.
+7. Use `fork` on one branch, `compute` on the other, then `join`.
+8. Use `invokeAll` for `RecursiveAction` where appropriate.
+9. Choose base-case results and combine operations matching sums, counts, maximums, and products.
+10. Handle empty inputs without defaulting to `0` as the maximum of negative numbers.
+11. Understand how threshold affects leaf task counts and overhead.
+12. Manage `ForkJoinPool`, exceptions, blocking, shared state, and shutdown.
 
-## 2. Những thành phần chính của Fork/Join
+## 2. Core Components of Fork/Join
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ForkJoinPool` | Executor dùng chiến lược **work-stealing** để xử lý nhiều ForkJoinTasks |
-| `ForkJoinTask<V>` | Lớp cơ sở cho tác vụ có thể fork, join, invoke |
-| `RecursiveTask<V>` | Viết `compute()` trả kết quả kiểu `V` |
-| `RecursiveAction` | Viết `compute()` không trả kết quả, dùng cho thao tác có side effect được kiểm soát |
-| `fork()` | Sắp lịch cho một subtask thực hiện bất đồng bộ trong pool đang chạy |
-| `join()` | Chờ subtask hoàn thành và lấy kết quả, hoặc truyền lỗi unchecked |
-| `compute()` | Phương thức **do bạn tự định nghĩa** với base case, split và combine |
-| `ForkJoinPool.invoke(task)` | Submit task gốc và chờ kết quả |
-| `ForkJoinPool.submit(task)` | Submit task gốc, nhận đối tượng Future/task để chờ sau |
-| `invokeAll(left,right)` | Sắp lịch và chờ nhiều subtasks, tiện cho `RecursiveAction` |
+| `ForkJoinPool` | Executor using a **work-stealing** strategy to process many ForkJoinTasks |
+| `ForkJoinTask<V>` | Base class for tasks that can be forked, joined, and invoked |
+| `RecursiveTask<V>` | Implement `compute()` returning a result of type `V` |
+| `RecursiveAction` | Implement `compute()` with no return value, used for controlled side-effect operations |
+| `fork()` | Schedules a subtask to execute asynchronously in the running pool |
+| `join()` | Waits for subtask completion and retrieves the result, or propagates unchecked errors |
+| `compute()` | Method **you define** containing base case, split, and combine |
+| `ForkJoinPool.invoke(task)` | Submits the root task and awaits the result |
+| `ForkJoinPool.submit(task)` | Submits the root task, returning a Future/task handle to await later |
+| `invokeAll(left,right)` | Schedules and awaits multiple subtasks, convenient for `RecursiveAction` |
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~java
 static final class MyTask extends RecursiveTask<Long> {
     @Override
     protected Long compute() {
-        // 1. Đo kích thước phần việc.
-        // 2. Base case: tính trực tiếp và return.
-        // 3. Nếu chưa dừng: chia thành 2 phần nhỏ hơn.
-        // 4. Fork một nhánh, tính nhánh còn lại, join.
-        // 5. Ghép kết quả và return.
+        // 1. Measure work size.
+        // 2. Base case: compute directly and return.
+        // 3. If not stopped: split into 2 smaller parts.
+        // 4. Fork one branch, compute the other, join.
+        // 5. Combine results and return.
         throw new UnsupportedOperationException(
-                "Đây chỉ là skeleton minh họa");
+                "This is only an illustrative skeleton");
     }
 }
 ~~~
 
-Đây là **skeleton minh họa**, không phải chương trình được khuyên chạy; ví dụ đầy đủ với code thật nằm ở các mục tiếp theo.
+This is an **illustrative skeleton**, not a runnable program; complete examples with real code follow in subsequent sections.
 
-### 2.1. Work-stealing giải quyết điều gì?
+### 2.1. What Does Work-Stealing Solve?
 
-Các worker trong `ForkJoinPool` có thể lấy việc từ queue của worker khác khi rảnh, giúp cân bằng các subtasks đã fork. Nhưng pool **không tự biết** chia mảng ở index nào, chọn threshold bao nhiêu hoặc điều kiện dừng của nghiệp vụ là gì. Tất cả là trách nhiệm của `compute()`.
+Workers in a `ForkJoinPool` can take work from another worker's queue when idle, helping balance forked subtasks. However, the pool **does not automatically know** at which index to split an array, what threshold to pick, or what the business stopping condition is. All of that is the responsibility of `compute()`.
 
-Fork/Join phù hợp nhất khi tác vụ có thể chia thành những phần tính toán tương đối độc lập. Nó **không** là lựa chọn mặc định tốt cho tác vụ blocking I/O, đợi database hoặc mạng kéo dài.
+Fork/Join is best suited when a task splits into relatively independent computational parts. It is **not** a good default choice for blocking I/O, waiting on databases, or prolonged network calls.
 
-Nguồn: [ForkJoinPool Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html), [ForkJoinTask Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html).
+Sources: [ForkJoinPool Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html), [ForkJoinTask Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html).
 
-## 3. Hợp đồng của một compute có thể dừng
+## 3. Contract of a Terminating compute
 
-Hãy mô tả một tác vụ xử lý đoạn mảng bằng:
+Let us describe an array-segment task by:
 
 ~~~text
 Task(array, lo, hi, threshold)
 
-Bất biến:
+Invariants:
     0 <= lo <= hi <= array.length
     threshold >= 1
 
-Đại lượng đo tiến triển:
+Progress measure:
     n = hi - lo
 
 Base case:
     n <= threshold
-    -> xử lý tuần tự đoạn [lo, hi)
-    -> không tạo thêm subtask
+    -> process segment [lo, hi) sequentially
+    -> create no further subtasks
 
 Recursive case:
     n > threshold
     mid = lo + n / 2
-    tạo [lo, mid) và [mid, hi)
+    create [lo, mid) and [mid, hi)
 
-Hậu điều kiện:
-    tổng hợp kết quả hai phần bằng kết quả toàn đoạn
+Postcondition:
+    combining both parts yields the result for the entire segment
 ~~~
 
-### 3.1. Vì sao nên dùng khoảng nửa mở?
+### 3.1. Why Use Half-Open Intervals?
 
-Đoạn `[lo, hi)` bao gồm các index `lo, lo+1, …, hi-1`, **không bao gồm hi**. Ưu điểm:
+The interval `[lo, hi)` includes indices `lo, lo+1, …, hi-1` and **excludes `hi`**. Advantages:
 
-- Số phần tử là `hi - lo`.
-- Mảng rỗng biểu diễn bằng `lo == hi`.
-- Toàn bộ mảng là `[0, array.length)`.
-- Tách tại `mid` thành `[lo, mid)` và `[mid, hi)`.
-- Hai đoạn không chồng lấn và không bỏ sót một phần tử nào.
-- Vòng lá viết đơn giản `for (int i = lo; i < hi; i++)`.
+- Element count is `hi - lo`.
+- An empty array is represented by `lo == hi`.
+- The whole array is `[0, array.length)`.
+- Splitting at `mid` yields `[lo, mid)` and `[mid, hi)`.
+- The two segments do not overlap and omit no element.
+- The leaf loop writes cleanly as `for (int i = lo; i < hi; i++)`.
 
-Ví dụ mảng 7 phần tử:
+Example with a 7-element array:
 
 ~~~text
 Index:        0  1  2  3  4  5  6
@@ -147,66 +147,66 @@ Root: [0,7)         n=7
     left  [0,3)     A B C
     right [3,7)     D E F G
 
-Nếu threshold=3:
-    [0,3) là lá (3 phần tử)
-    [3,7) còn 4 phần tử -> tiếp tục chia
+If threshold=3:
+    [0,3) is a leaf (3 elements)
+    [3,7) still has 4 elements -> split further
         [3,5) D E
         [5,7) F G
 ~~~
 
-Không dùng `[lo, mid]` kết hợp với `[mid, hi]` nếu cả hai đều đóng; index mid sẽ bị xử lý **hai lần**. Không gọi đệ quy lại với `[lo, hi)` nguyên vẹn, vì không giảm kích thước.
+Do not pair `[lo, mid]` with `[mid, hi]` when both are closed; index `mid` would be processed **twice**. Do not recurse on `[lo, hi)` unchanged, since size does not decrease.
 
-### 3.2. Chứng minh tiến triển
+### 3.2. Proving Progress
 
-Giả sử `threshold >= 1` và đang ở recursive case:
+Assume `threshold >= 1` and we are in the recursive case:
 
-- `n = hi - lo > threshold >= 1` nên `n >= 2`.
-- `mid = lo + n / 2` với phép chia số nguyên.
-- Vì `1 <= n/2 < n`, suy ra `lo < mid < hi`.
-- `leftLength = mid - lo` và `rightLength = hi - mid` **đều lớn hơn 0 và nhỏ hơn n**.
-- Vì kích thước là số nguyên không âm và giảm nghiêm ngặt, sau số hữu hạn lần chia sẽ đến `n <= threshold`.
+- `n = hi - lo > threshold >= 1`, so `n >= 2`.
+- `mid = lo + n / 2` using integer division.
+- Since `1 <= n/2 < n`, it follows that `lo < mid < hi`.
+- `leftLength = mid - lo` and `rightLength = hi - mid` **are both greater than 0 and strictly less than n**.
+- Because sizes are non-negative integers that strictly decrease, after finitely many splits we reach `n <= threshold`.
 
-Đây là **lập luận dừng** đơn giản và rất hữu ích khi review code. Nếu chọn `threshold=0`, khi `n=1` mà tiếp tục chia, `mid=lo`, một nhánh vẫn dài 1; không còn bảo đảm tiến triển. Vì vậy cần **validate threshold dương**, không chỉ viết một điều kiện kiểm tra cho đẹp.
+This is a simple **termination argument** that is very helpful during code review. If `threshold=0` is chosen and `n=1` continues splitting, `mid=lo`, leaving one branch still of length 1; progress is no longer guaranteed. Therefore, **validate a positive threshold** rather than writing a check just for show.
 
-### 3.3. Vì sao tính mid theo lo + n/2?
+### 3.3. Why Compute mid as lo + n/2?
 
-Ưu tiên:
+Prefer:
 
 ~~~java
 int n = hi - lo;
 int mid = lo + n / 2;
 ~~~
 
-thay vì:
+over:
 
 ~~~java
 int mid = (lo + hi) / 2;
 ~~~
 
-Với chỉ số nguyên lớn, `lo + hi` có thể vượt phạm vi `int`; cách `lo + (hi-lo)/2` tránh cộng hai số lớn trực tiếp khi đầu vào thỏa điều kiện range hợp lệ.
+For large integer indices, `lo + hi` can exceed `int` bounds; `lo + (hi-lo)/2` avoids adding two large numbers directly when the input satisfies valid range bounds.
 
-### 3.4. Base case không chỉ là một if
+### 3.4. A Base Case Is More Than a Single if
 
-Để base case đúng cần đồng thời:
+For a base case to be correct, it must simultaneously:
 
-1. Điều kiện bảo đảm dừng (**ví dụ `n <= threshold`**).
-2. Công việc tuần tự chính xác cho đoạn đó.
-3. Kết quả trung tính/biên đúng khi đoạn rỗng.
-4. `return` ngay, không vô tình chạy tiếp nhánh split.
-5. Không `fork` task con khi đã đủ nhỏ.
-6. Không dựa vào thứ tự thread và biến mutable dùng chung trừ khi đã đồng bộ.
+1. Have a condition guaranteeing termination (**e.g., `n <= threshold`**).
+2. Perform accurate sequential work for that segment.
+3. Produce the right neutral/boundary result when the segment is empty.
+4. `return` immediately without accidentally falling through into the split branch.
+5. Not `fork` child tasks once small enough.
+6. Not depend on thread ordering or shared mutable variables unless synchronized.
 
-## 4. Ví dụ 1 — Tính tổng bằng RecursiveTask với base case rõ ràng
+## 4. Example 1 — Summing with RecursiveTask and a Clear Base Case
 
-Một bài tính tổng phù hợp vì:
+A summation problem fits well because:
 
-- Có thể chia mảng thành những đoạn độc lập.
-- Tổng của đoạn bằng tổng hai đoạn con.
-- Base case cho đoạn rỗng là `0`.
-- Có thể dùng `long` để giảm nguy cơ overflow so với `int`.
-- Dễ đo số **leaf tasks** và số **split tasks**.
+- The array splits into independent segments.
+- The sum of a segment equals the sum of its two subsegments.
+- The base case for an empty segment is `0`.
+- `long` can be used to reduce overflow risk compared to `int`.
+- Counting **leaf tasks** and **split tasks** is straightforward.
 
-Tạo `SumBaseCaseDemo.java`:
+Create `SumBaseCaseDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -284,7 +284,7 @@ javac -encoding UTF-8 --release 17 SumBaseCaseDemo.java
 java SumBaseCaseDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 sum=20
@@ -293,56 +293,56 @@ splits=2
 nodes=5
 ~~~
 
-### 4.1. Giải thích cây tác vụ
+### 4.1. Explaining the Task Tree
 
-Với bảy phần tử và threshold = 3:
+With seven elements and threshold = 3:
 
 ~~~text
              [0,7)              (split #1)
              /   \
-        [0,3)     [3,7)         (split #2 ở [3,7))
+        [0,3)     [3,7)         (split #2 at [3,7))
           |        /    \
          leaf   [3,5)  [5,7)
                    |      |
                   leaf   leaf
 
-Tổng: 3 leaves, 2 splits, 5 task nodes.
+Total: 3 leaves, 2 splits, 5 task nodes.
 ~~~
 
-- `if (size <= threshold)` là **base case**, không chia dưới ngưỡng.
-- `mid` tách thành hai đoạn không giao nhau, bảo đảm progress.
-- `left.fork()` lên lịch nhánh trái trong pool.
-- `right.compute()` xử lý nhánh phải **ngay trong worker hiện tại**, không submit một Future riêng.
-- `left.join()` chờ kết quả từ nhánh trái.
-- `Math.addExact` thông báo `ArithmeticException` nếu tổng `long` overflow; không âm thầm trả kết quả bị tràn.
-- `AtomicInteger` ở đây **chỉ để đo cây tác vụ trong demo**; production có thể bỏ counters để tránh contention.
+- `if (size <= threshold)` is the **base case**, stopping splitting below the threshold.
+- `mid` partitions into two disjoint segments, ensuring progress.
+- `left.fork()` schedules the left branch in the pool.
+- `right.compute()` executes the right branch **directly on the current worker**, without submitting a separate Future.
+- `left.join()` awaits the result from the left branch.
+- `Math.addExact` signals `ArithmeticException` if the `long` sum overflows rather than silently returning an overflowed value.
+- `AtomicInteger` here is **only for measuring the task tree in the demo**; production code can omit counters to avoid contention.
 
-**Không nhầm:** `compute()` được *override* để định nghĩa công việc; `right.compute()` là một lời gọi method trực tiếp, **không phải** lời gọi `fork()`. Quy tắc thường dùng là **fork một nhánh, tự compute nhánh còn lại rồi join**.
+**Do not confuse:** `compute()` is *overridden* to define the work; `right.compute()` is a direct method call, **not** a `fork()` call. The common rule is **fork one branch, directly compute the other, then join**.
 
-### 4.2. Vì sao không fork cả hai và join ngay?
+### 4.2. Why Not Fork Both and Join Immediately?
 
-Có thể dùng `invokeAll(left,right)` hoặc fork cả hai, nhưng nếu task cha chỉ cần tính một nhánh ở chính worker, việc `left.fork(); right.compute(); left.join()` thường tránh một phần overhead tạo thêm công việc xếp hàng. Đây là một **idiom**, không phải ràng buộc bắt buộc hay bảo đảm luôn nhanh hơn.
+You could use `invokeAll(left,right)` or fork both, yet if the parent task simply needs to compute one branch on the same worker, `left.fork(); right.compute(); left.join()` often avoids some queuing overhead. This is an **idiom**, not a mandatory requirement or a guarantee of always being faster.
 
-Javadoc lưu ý các subtask có phụ thuộc `join` nên được join theo thứ tự phù hợp, tránh các chu kỳ phụ thuộc. Không viết `left.fork(); left.join(); right.compute();` một cách máy móc rồi kỳ vọng hai nhánh chắc chắn chạy song song.
+Javadoc notes that subtasks with `join` dependencies should be joined in an appropriate order, avoiding dependency cycles. Do not mechanically write `left.fork(); left.join(); right.compute();` expecting both branches to run in parallel.
 
-## 5. Base case cho dữ liệu rỗng, một phần tử và ranh giới threshold
+## 5. Base Cases for Empty Data, Single Elements, and Threshold Boundaries
 
-Một thuật toán chỉ thử mảng kích thước lớn có thể che lỗi ở các đầu vào:
+An algorithm tested only on large arrays can hide bugs at boundary inputs:
 
-| Kích thước n | Threshold = 3 | Kỳ vọng |
+| Size n | Threshold = 3 | Expectation |
 | --- | --- | --- |
-| 0 | n <= 3 | Không truy cập a[0], trả kết quả của tập rỗng |
-| 1 | n <= 3 | Xử lý duy nhất một phần tử |
-| 3 | n <= 3 | Không chia, xử lý trực tiếp |
-| 4 | n > 3 | Chia thành 2 và 2 |
-| 5 | n > 3 | Chia thành 2 và 3 |
-| 7 | n > 3 | Chia thành 3 và 4, nhánh 4 tiếp tục |
+| 0 | n <= 3 | Do not access a[0]; return the empty-set result |
+| 1 | n <= 3 | Process the single element |
+| 3 | n <= 3 | Do not split; process directly |
+| 4 | n > 3 | Split into 2 and 2 |
+| 5 | n > 3 | Split into 2 and 3 |
+| 7 | n > 3 | Split into 3 and 4; the 4-element branch splits further |
 
-Không phải mọi bài toán đều dùng kết quả tập rỗng là `0`. Tổng/đếm dùng `0`; tích dùng `1`; tìm maximum trên dãy rỗng nên dùng trạng thái **không có giá trị** thay vì lấy `0` vô điều kiện.
+Not every problem uses `0` as the empty-set result. Sum/count use `0`; product uses `1`; finding maximum on an empty sequence should represent **no value present** instead of unconditionally returning `0`.
 
-## 6. Ví dụ 2 — Kiểm thử đầy đủ các biên
+## 6. Example 2 — Thoroughly Testing Boundary Cases
 
-Tạo `RangeEdgeCasesDemo.java`:
+Create `RangeEdgeCasesDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -433,13 +433,13 @@ oddLength=15
 negatives=-11
 ~~~
 
-Đoạn mảng rỗng `[0,0)` không chạy vòng lặp; tổng rỗng là 0. Mảng lẻ vẫn được chia đều gần nhất nhờ integer division. Điều kiện `threshold < 1` được từ chối trong constructor để không có input khiến recursive case tiến triển sai.
+The empty slice `[0,0)` does not run the loop; the empty sum is 0. Odd-length arrays still split as evenly as possible via integer division. The condition `threshold < 1` is rejected in the constructor so no input can cause improper progress in the recursive case.
 
-**Ghi chú về overflow:** Ví dụ biên dùng `long` nhưng phép cộng thường. Với yêu cầu kết quả không được overflow `long`, sử dụng `Math.addExact` như ví dụ đầu và báo lỗi khi vượt phạm vi, hoặc chọn `BigInteger` nếu miền giá trị có thể rất lớn.
+**Note on overflow:** The boundary example uses `long` with regular addition. When the result must never overflow `long`, use `Math.addExact` as in the first example and fail on overflow, or choose `BigInteger` if values can be very large.
 
-## 7. Chứng minh cây đệ quy dừng bằng thống kê leaves/splits
+## 7. Proving Recursion Terminates with Leaf/Split Statistics
 
-Thêm kiểm thử invariant vào `compute()` rất hữu ích:
+Adding an invariant check inside `compute()` is very helpful:
 
 ~~~java
 if (!(lo < mid && mid < hi)) {
@@ -447,13 +447,13 @@ if (!(lo < mid && mid < hi)) {
 }
 ~~~
 
-Đây là đoạn trong nhánh **recursive case** với `mid` đã tính và `threshold > 0`. Nếu invariant bị vi phạm, đừng tiếp tục tạo children. Khi đã chứng minh được công thức và validate input, assertion là biện pháp phòng vệ/kiểm thử, không thay việc chọn thiết kế đúng.
+This snippet sits inside the **recursive case** with `mid` computed and `threshold > 0`. If the invariant is violated, do not keep creating children. Even after proving the formula and validating input, an assertion acts as a defensive/testing safeguard, not a substitute for sound design.
 
-Đối với chia đôi nhị phân đầy đủ mà mỗi internal node có đúng hai children: nếu có `L` leaf tasks thì thường có `L - 1` internal splits và `2L - 1` total tasks. Nhưng số leaf phụ thuộc kích thước dữ liệu và threshold.
+For a full binary split where every internal node has exactly two children: if there are `L` leaf tasks, there are `L - 1` internal splits and `2L - 1` total tasks. Leaf count depends on data size and threshold.
 
-### 7.1. Ví dụ 3 — Đếm số leaf/split theo n
+### 7.1. Example 3 — Counting Leaves and Splits by n
 
-Tạo `TerminationCountDemo.java`:
+Create `TerminationCountDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -533,13 +533,13 @@ n=4 leaves=2 splits=1
 n=7 leaves=4 splits=3
 ~~~
 
-**Tại sao n=0 có 1 leaf?** Ta vẫn khởi tạo **một root task** với range rỗng. Root không tạo children và tự xử lý base case, nên số *task leaf* là 1 dù không có phần tử nào. Đây là cách đếm **tasks**, không phải số phần tử dữ liệu.
+**Why does n=0 have 1 leaf?** We still instantiate **one root task** with an empty range. The root creates no children and executes the base case itself, so the *leaf task* count is 1 despite having zero elements. This counts **tasks**, not data elements.
 
-Ví dụ dùng `record Stats` (có từ Java 16, được hỗ trợ trên Java 17) để ghép các số đếm mà không cần shared mutable counters. Mỗi nhánh trả một Stats, parent combine sau join. Điều này vừa minh họa hợp đồng `RecursiveTask<V>`, vừa tránh race condition trong phần kết quả.
+The example uses `record Stats` (available since Java 16, supported on Java 17) to combine counts without shared mutable counters. Each branch returns a `Stats`, and the parent combines after joining. This demonstrates the `RecursiveTask<V>` contract while avoiding result race conditions.
 
-## 8. Chọn threshold thế nào để vừa đúng vừa có hiệu năng?
+## 8. How to Choose a Threshold That Is Both Correct and Performant?
 
-**Threshold** là ngưỡng chuyển từ chia tác vụ sang xử lý tuần tự trong một leaf:
+**Threshold** is the cutoff for switching from splitting tasks to sequential execution in a leaf:
 
 ~~~java
 if (hi - lo <= threshold) {
@@ -547,39 +547,39 @@ if (hi - lo <= threshold) {
 }
 ~~~
 
-Khi threshold quá nhỏ:
+When the threshold is too small:
 
-- Nhiều tasks, nhiều objects và nhiều lượt fork/join.
-- CPU có thể dành nhiều thời gian lập lịch hơn thời gian tính.
-- Task queue/work-stealing overhead và GC tăng.
-- Đệ quy sâu hơn và dễ tạo pressure lên memory/cache.
+- Too many tasks, objects, and fork/join cycles.
+- The CPU can spend more time scheduling than computing.
+- Task queue/work-stealing overhead and GC rise.
+- Deeper recursion adds memory and cache pressure.
 
-Khi threshold quá lớn:
+When the threshold is too large:
 
-- Có ít tasks để các workers lấy việc.
-- Những công việc lớn không được chia đều, khó cân bằng tải.
-- Một worker có thể làm quá nhiều phần trong khi các worker khác rảnh.
+- Too few tasks for workers to pick up.
+- Large chunks are not split evenly, making load balancing difficult.
+- One worker can end up doing most of the work while others sit idle.
 
-**Không có ngưỡng cố định luôn tốt** cho mọi CPU và mọi thuật toán. Nó phụ thuộc số phần tử, chi phí tính trên từng phần tử, cache locality, chi phí combine, số cores, parallelism, tần suất gọi và hoạt động của pool. Hãy đo trên dữ liệu thật.
+**There is no fixed threshold that is always best** across all CPUs and algorithms. It depends on element count, per-element cost, cache locality, combine cost, core count, parallelism, invocation frequency, and pool activity. Measure on real data.
 
-Javadoc `ForkJoinTask` gợi ý rất thô rằng một task lý tưởng thường thực hiện hơn 100 nhưng dưới 10.000 phép tính cơ bản. Đây là **heuristic**, không phải quy tắc bắt buộc hay số phần tử áp dụng cho mọi thuật toán.
+`ForkJoinTask` Javadoc very roughly suggests an ideal task performs more than 100 and fewer than 10,000 basic operations. This is a **heuristic**, not a hard rule or an element count applicable to every algorithm.
 
-### 8.1. Thứ tự tối ưu hợp lý
+### 8.1. Sensible Optimization Order
 
-1. Đảm bảo base case **đúng** và bảo đảm dừng.
-2. Kiểm tra tuần tự làm baseline.
-3. Chọn threshold ban đầu **dương** và đủ lớn để có công việc đáng kể trong leaf.
-4. Đo tổng thời gian, throughput, allocation và CPU.
-5. Thử các threshold khác nhau, cả dataset nhỏ lẫn lớn.
-6. Không benchmark bằng cách in log trong compute; I/O sẽ làm méo kết quả.
-7. Kiểm tra trên nhiều số cores và mức tải thực tế.
-8. Khi dataset rất nhỏ, cân nhắc **không chạy parallel** vì overhead có thể lớn hơn lợi ích.
+1. Ensure the base case is **correct** and guaranteed to terminate.
+2. Verify a sequential baseline.
+3. Choose a **positive** initial threshold large enough for meaningful leaf work.
+4. Measure total time, throughput, allocations, and CPU.
+5. Test different thresholds on both small and large datasets.
+6. Do not benchmark by printing logs inside `compute`; I/O skews results.
+7. Test across various core counts and realistic loads.
+8. When the dataset is very small, consider **not running in parallel** because overhead may outweigh gains.
 
-## 9. Ví dụ 4 — Threshold ảnh hưởng số lượng leaf tasks
+## 9. Example 4 — Threshold Determines Leaf Task Count
 
-Với `n=1024` và chia đôi đều, các threshold 1, 16, 128 tạo số lá rất khác nhau dù tổng không đổi.
+With `n=1024` and even halving, thresholds 1, 16, and 128 produce vastly different leaf counts even though the sum stays unchanged.
 
-Tạo `ThresholdTuningDemo.java`:
+Create `ThresholdTuningDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -661,29 +661,29 @@ threshold=16 leaves=64 sum=524800
 threshold=128 leaves=8 sum=524800
 ~~~
 
-**Điều cần thấy:** Với input và thuật toán chia này, số leaf tasks là đặc tính của cây phân rã, không phải con số do worker scheduling quyết định. Nhưng **thời gian chạy** có thể thay đổi giữa máy và lần chạy; demo không tự gắn timing cứng vào output để tuyên bố threshold nào nhanh nhất.
+**Key takeaway:** For this input and splitting algorithm, leaf count is a property of the decomposition tree, not a number determined by worker scheduling. However, **runtime duration** can vary across machines and runs; the demo intentionally omits hard timings in output so it does not claim which threshold is fastest.
 
-`AtomicInteger` được sử dụng để đo, không phải để cộng tổng. Mỗi task trả giá trị của mình, parent ghép, tránh shared counter thành điểm nghẽn của thuật toán chính.
+`AtomicInteger` is used for measurement, not for accumulating the sum. Each task returns its own value and the parent combines, keeping a shared counter from becoming the main algorithm's bottleneck.
 
-## 10. RecursiveTask: chọn phép ghép đúng với bài toán
+## 10. RecursiveTask: Choosing the Right Combine Operation for the Problem
 
-Không phải bài nào cũng cộng tổng. Khi thiết kế `compute`, hãy định nghĩa rõ:
+Not every problem sums numbers. When designing `compute`, explicitly define:
 
-| Bài toán | Base case khi đoạn rỗng | Combine hai nhánh |
+| Problem | Base Case on Empty Segment | Combine Two Branches |
 | --- | --- | --- |
-| Tổng số nguyên | `0` | `left + right` |
-| Đếm phần tử thỏa predicate | `0` | `leftCount + rightCount` |
-| Tích | `1` | `leftProduct * rightProduct` |
-| Maximum | Không có max trên tập rỗng | `max(left,right)` nếu cả hai có giá trị |
-| Minimum | Không có min trên tập rỗng | `min(left,right)` nếu cả hai có giá trị |
-| Merge sort | Đoạn rỗng/1 phần tử đã sắp xếp | Merge hai nửa đã sắp xếp |
-| Biến đổi mảng | Không cần kết quả trả về | Mỗi nhánh ghi một vùng không giao nhau |
+| Integer sum | `0` | `left + right` |
+| Count elements matching predicate | `0` | `leftCount + rightCount` |
+| Product | `1` | `leftProduct * rightProduct` |
+| Maximum | No max on empty set | `max(left,right)` if both have values |
+| Minimum | No min on empty set | `min(left,right)` if both have values |
+| Merge sort | Empty/1-element segment already sorted | Merge two sorted halves |
+| Array transformation | No return value needed | Each branch writes a disjoint region |
 
-Một lỗi phổ biến là dùng `0` làm identity của phép **max**. Nếu mảng toàn số âm, `max(0,-3)` trả 0 dù mảng không có số 0. Cần reject empty input hoặc trả `OptionalInt.empty()` cho tập rỗng.
+A common bug is using `0` as the identity for **max**. If an array contains only negative numbers, `max(0,-3)` returns 0 even though 0 is absent from the array. Either reject empty inputs or return `OptionalInt.empty()` for empty sets.
 
-## 11. Ví dụ 5 — Đếm số phần tử bằng RecursiveTask<Long>
+## 11. Example 5 — Counting Elements with RecursiveTask<Long>
 
-Tạo `CountMatchesDemo.java`:
+Create `CountMatchesDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -767,35 +767,35 @@ missing=0
 empty=0
 ~~~
 
-Base case không dựa vào thread, chỉ xét đoạn `[lo,hi)`. Các phần rời nhau, nên mỗi phần tử được xét đúng một lần. Đếm số trùng khớp sử dụng `long`; nếu có dữ liệu lớn cần kiểm tra overflow. Với những predicates tốn CPU, phân việc có thể có lợi; với một phép so sánh cực rẻ, overhead fork/join dễ vượt lợi ích trên input nhỏ.
+The base case does not rely on threads; it only inspects `[lo,hi)`. Segments are disjoint, so every element is checked exactly once. Match counts use `long`; for massive data, check overflow. With CPU-expensive predicates, distributing work can help; for a trivial comparison, fork/join overhead easily exceeds gains on small inputs.
 
-## 12. RecursiveAction: compute trả void nhưng vẫn phải có base case
+## 12. RecursiveAction: compute Returns void Yet Still Requires a Base Case
 
-`RecursiveAction` phù hợp khi một tác vụ xử lý dữ liệu **tại chỗ** và không cần trả giá trị, ví dụ:
+`RecursiveAction` fits when a task processes data **in place** without needing to return a value, for instance:
 
-- Biến đổi mỗi phần tử của một vùng mảng độc lập.
-- Chuẩn hóa các blocks dữ liệu.
-- Sắp xếp tại chỗ theo kiểu divide-and-conquer.
-- Áp dụng một thao tác chỉ ảnh hưởng vùng dữ liệu thuộc quyền sở hữu của task.
+- Transforming each element of an independent array region.
+- Normalizing data blocks.
+- In-place divide-and-conquer sorting.
+- Applying an operation affecting only the data region owned by the task.
 
-Với `RecursiveAction`, chữ ký là:
+For `RecursiveAction`, the signature is:
 
 ~~~java
 @Override
 protected void compute() {
     if (enoughSmall()) {
         performSequentialWork();
-        return;  // Base case void vẫn phải kết thúc.
+        return;  // Void base case must still return.
     }
-    // Chia công việc và phối hợp subtasks.
+    // Split work and coordinate subtasks.
 }
 ~~~
 
-Đây là skeleton mô tả; các method minh họa cần được định nghĩa trong class thật. Không chia cùng một vùng dữ liệu thành nhiều tasks ghi đè nhau. Với mảng, mỗi task nên có khoảng chỉ số **không chồng lấn**.
+This is an illustrative skeleton; placeholder methods must be defined in a real class. Never split the same data region across multiple tasks that overwrite each other. For arrays, each task should receive **non-overlapping** index intervals.
 
-## 13. Ví dụ 6 — RecursiveAction nhân đôi mỗi phần tử
+## 13. Example 6 — RecursiveAction Doubling Each Element
 
-Tạo `ActionTransformDemo.java`:
+Create `ActionTransformDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -866,30 +866,30 @@ doubled=[2, 4, 6, 8, 10, 12, 14]
 empty=[]
 ~~~
 
-**Vì sao không bị data race trong phép ghi?** Các subtasks xử lý những khoảng `[lo,mid)` và `[mid,hi)` **rời nhau**; không có hai tasks ghi cùng `a[i]`. Parent gọi `invokeAll`, đợi children hoàn tất rồi mới trả về; main chỉ in sau `pool.invoke`.
+**Why is there no write data race?** Subtasks operate on **disjoint** intervals `[lo,mid)` and `[mid,hi)`; no two tasks write the same `a[i]`. The parent calls `invokeAll`, waiting for children to complete before returning; main prints only after `pool.invoke`.
 
-**Lưu ý:** Khi phép nhân overflow, `Math.multiplyExact` có thể ném ngoại lệ, và nếu các nhánh đã sửa một phần mảng trước lỗi, dữ liệu sẽ **không tự rollback**. Fork/Join không cung cấp transaction. Nếu cần atomic update, nên tính ra buffer riêng và chỉ publish sau khi toàn bộ thành công.
+**Note:** On multiplication overflow, `Math.multiplyExact` throws an exception, and if some branches already modified part of the array before the error, data will **not roll back automatically**. Fork/Join does not provide transactions. If atomic updates are needed, write to a separate buffer and publish only after everything succeeds.
 
-## 14. Xử lý dãy rỗng đúng với bài toán maximum
+## 14. Handling Empty Sequences Properly in Maximum Problems
 
-Tổng của tập rỗng thường xác định là 0. Nhưng **maximum của tập rỗng không xác định**. Lấy `0` làm sentinel sẽ gây lỗi với mảng số âm.
+The sum of an empty set is normally defined as 0. However, the **maximum of an empty set is undefined**. Using `0` as a sentinel causes bugs on arrays of negative numbers.
 
-Cách an toàn là biểu diễn kết quả **có thể không tồn tại** bằng `OptionalInt`:
+A safe approach is representing a result that **may not exist** using `OptionalInt`:
 
 ~~~text
 [ ]                -> OptionalInt.empty()
 [-10, -3, -25]     -> OptionalInt.of(-3)
 [42]               -> OptionalInt.of(42)
 
-Ghép:
+Combine:
 empty + X -> X
 X + empty -> X
 Some(a) + Some(b) -> Some(max(a,b))
 ~~~
 
-## 15. Ví dụ 7 — Maximum với OptionalInt
+## 15. Example 7 — Maximum with OptionalInt
 
-Tạo `ParallelMaxDemo.java`:
+Create `ParallelMaxDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -984,27 +984,27 @@ emptyPresent=false
 singleton=42
 ~~~
 
-**Điểm quan trọng:** Độ lớn của bài toán chỉ quyết định **khi nào dừng**, còn **toán tử combine** quyết định tính đúng đắn. Một compute có base case dừng được nhưng combine dùng sai phần tử trung tính vẫn trả kết quả sai.
+**Key point:** Problem size only decides **when to stop**, whereas the **combine operator** determines correctness. A `compute` with a terminating base case that uses the wrong identity in combine will still return wrong results.
 
-## 16. Bài toán tích: dùng BigInteger để tránh tràn số nguyên
+## 16. Product Problem: Using BigInteger to Avoid Integer Overflow
 
-Giai thừa `n!` là tích `1 × 2 × … × n`, với `0! = 1`. Một `int` hay `long` có thể tràn nhanh. Với `BigInteger`, ta có thể chia khoảng tích và ghép bằng `multiply`.
+Factorial `n!` is the product `1 × 2 × … × n`, with `0! = 1`. Both `int` and `long` overflow quickly. With `BigInteger`, we can split the product range and combine using `multiply`.
 
 ~~~text
 factorial(10)
 = product([1,11))
 = product([1,6)) × product([6,11))
 
-Base case [lo,hi) có hi-lo <= 3:
+Base case [lo,hi) with hi-lo <= 3:
     product = BigInteger.ONE
     for i in [lo,hi): product *= i
 ~~~
 
-Dừng ở threshold 3 có nghĩa xử lý trực tiếp tối đa ba số, không có vòng đệ quy vô hạn.
+Stopping at threshold 3 means multiplying at most three numbers directly, with no infinite recursion.
 
-## 17. Ví dụ 8 — Giai thừa bằng RecursiveTask<BigInteger>
+## 17. Example 8 — Factorial with RecursiveTask<BigInteger>
 
-Tạo `FactorialProductDemo.java`:
+Create `FactorialProductDemo.java`:
 
 ~~~java
 import java.math.*;
@@ -1096,21 +1096,21 @@ factorial20=2432902008176640000
 negativeRejected=true
 ~~~
 
-**Tại sao `factorial(0)` trả 1?** Khoảng `[1,1)` rỗng, leaf khởi tạo product = `BigInteger.ONE` và vòng lặp không chạy. Đây là phần tử trung tính **đúng** của phép nhân.
+**Why does `factorial(0)` return 1?** The interval `[1,1)` is empty; the leaf initializes product = `BigInteger.ONE` and the loop does not run. This is the **proper** identity element for multiplication.
 
-**Giới hạn minh họa:** `n + 1` có thể overflow nếu `n == Integer.MAX_VALUE` và factorial rất lớn sẽ sử dụng nhiều CPU/RAM. Production phải validate ngưỡng kích thước và resource budget, không cho input bất kỳ tạo computation vô hạn thời gian hoặc làm cạn bộ nhớ.
+**Illustrative limitation:** `n + 1` can overflow if `n == Integer.MAX_VALUE`, and huge factorials consume significant CPU/RAM. Production code must validate size limits and resource budgets so arbitrary inputs cannot trigger unbounded runtime or out-of-memory errors.
 
-## 18. Merge sort: base case trả về bằng cách sắp xếp tuần tự
+## 18. Merge Sort: Base Case Returns by Sorting Sequentially
 
-Với thuật toán merge sort:
+In merge sort:
 
-1. Nếu đoạn đủ nhỏ, gọi `Arrays.sort(array,lo,hi)`.
-2. Nếu lớn, chia đôi thành hai đoạn không chồng lấn.
-3. Sắp xếp hai nửa (có thể concurrent).
-4. **Chỉ sau khi cả hai đã hoàn tất**, merge hai nửa đã sorted.
-5. Parent trả về khi cả đoạn `[lo,hi)` sorted.
+1. If the segment is small enough, call `Arrays.sort(array,lo,hi)`.
+2. If large, split into two non-overlapping halves.
+3. Sort both halves (possibly concurrently).
+4. **Only after both have finished**, merge the two sorted halves.
+5. Parent returns once the whole `[lo,hi)` segment is sorted.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 [7,2,9,1,0,-2,7,5]
@@ -1124,11 +1124,11 @@ Sơ đồ:
 [-2,0,1,2,5,7,7,9]
 ~~~
 
-Đoạn rỗng và một phần tử **đã sorted**, không cần tạo subtask.
+Empty and single-element segments are **already sorted** and require no subtasks.
 
-## 19. Ví dụ 9 — Merge sort bằng RecursiveAction
+## 19. Example 9 — Merge Sort with RecursiveAction
 
-Tạo `MergeSortBaseCaseDemo.java`:
+Create `MergeSortBaseCaseDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -1229,37 +1229,37 @@ empty=[]
 singleton=[42]
 ~~~
 
-### 19.1. Vì sao có thể chia sẻ work[]?
+### 19.1. Why Can `work[]` Be Shared?
 
-`work` là một **scratch array** dùng chung, nhưng mỗi subtask chỉ ghi vào **vùng index của chính nó** khi merge. Các child tasks cùng cấp có khoảng `[lo,mid)` và `[mid,hi)` rời nhau; sau `invokeAll`, parent mới merge toàn đoạn lớn hơn. Không có hai tasks đồng thời ghi cùng phần tử `work[k]` theo cấu trúc này.
+`work` is a shared **scratch array**, yet each subtask writes only into **its own index range** during merging. Sibling tasks at the same level have disjoint ranges `[lo,mid)` and `[mid,hi)`; only after `invokeAll` does the parent merge the larger segment. No two tasks concurrently write the same `work[k]` element under this structure.
 
-Nếu đổi logic để hai children cùng merge/ghi vào một vùng, việc dùng mảng chung sẽ thành data race. Đây không phải phép màu thread-safe của mảng; tính an toàn đến từ **partitioning và join**.
+If you changed the logic so two children merged/wrote into overlapping regions, sharing the array would become a data race. Arrays are not magically thread-safe; safety comes from **partitioning and joining**.
 
-### 19.2. Memory và hiệu năng
+### 19.2. Memory and Performance
 
-- Đoạn nhỏ dùng `Arrays.sort` để tránh tạo tasks khi không cần.
-- Cần cấp phát scratch array có kích thước mảng; đây là chi phí bộ nhớ `O(n)`.
-- Merge theo đoạn cần chờ cả hai nửa sorted; nếu merge sớm sẽ sai.
-- Threshold 2 là **để minh họa** chia cây rõ ràng, không phải tối ưu production.
-- Với mảng nguyên thủy lớn, so sánh với `Arrays.parallelSort` (API hiện hành) và benchmark trước khi tự duy trì merge sort phức tạp.
+- Small segments use `Arrays.sort` to avoid creating unnecessary tasks.
+- A scratch array of the input's length must be allocated; this is `O(n)` memory cost.
+- Merging a segment must wait until both halves are sorted; merging early produces wrong results.
+- Threshold 2 is **for clear tree-splitting demonstration**, not production optimization.
+- For large primitive arrays, compare against `Arrays.parallelSort` (a current standard API) and benchmark before maintaining a custom complex merge sort.
 
-## 20. Validate threshold và range trước khi compute
+## 20. Validate Threshold and Range Before compute
 
-Một số bug gây đệ quy vô hạn không nằm trong công thức sum, mà do input:
+Some infinite-recursion bugs stem not from the sum formula, but from bad inputs:
 
-- `threshold=0` hoặc âm.
-- `lo > hi` dẫn đến size âm nên base case có thể chạy như thể đoạn rỗng.
-- `hi > a.length` khiến leaf truy cập vượt mảng.
-- `lo < 0` hoặc tham số không cùng mảng.
+- `threshold=0` or negative.
+- `lo > hi` causing negative size so the base case might run as if empty.
+- `hi > a.length` causing leaves to access out of bounds.
+- `lo < 0` or parameters mismatched to the array.
 - `array == null`.
-- Tính `mid` sai làm một subtask giống y hệt parent.
-- Cứ `fork` cả hai tasks mà không join/propagate lỗi.
+- Wrong `mid` calculation making a subtask identical to its parent.
+- Forking both tasks without joining or propagating errors.
 
-Một constructor guard có thể xác minh trước khi đưa task vào pool, thay vì chờ worker thread phát hiện lỗi sâu trong cây.
+A constructor guard validates before submitting the task to the pool, rather than letting a worker thread discover the bug deep in the tree.
 
-## 21. Ví dụ 10 — Từ chối threshold và range sai
+## 21. Example 10 — Rejecting Invalid Thresholds and Ranges
 
-Tạo `ThresholdGuardDemo.java`:
+Create `ThresholdGuardDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -1362,13 +1362,13 @@ emptySum=0
 sum=15
 ~~~
 
-**Vì sao không cố chạy ví dụ đệ quy vô hạn để chứng minh lỗi?** Nó có thể làm cạn stack/heap và khiến worker/test khó khôi phục. Thay vào đó, dùng constructor để **ngăn đầu vào lỗi từ đầu**, rồi test exception và invariant.
+**Why not deliberately run an infinite-recursion demo to prove the bug?** It can exhaust stack/heap and make workers/tests hard to recover. Instead, use the constructor to **reject invalid inputs up front**, then test the exception and invariant.
 
-## 22. Hai mẫu compute sai thường gặp
+## 22. Two Common Faulty compute Patterns
 
-### 22.1. Không bảo đảm phần việc giảm
+### 22.1. Failing to Guarantee Work Shrinks
 
-**Mã sai có chủ ý, không chạy:**
+**Intentionally broken code, do not run:**
 
 ~~~java
 @Override
@@ -1378,7 +1378,7 @@ protected Long compute() {
         return 0L;
     }
     int mid = lo + n / 2;
-    // Với n=1, mid==lo, đoạn [mid,hi) vẫn dài 1!
+    // When n=1, mid==lo, so [mid,hi) still has length 1!
     BadTask left = new BadTask(lo, mid);
     BadTask right = new BadTask(mid, hi);
     left.fork();
@@ -1386,7 +1386,7 @@ protected Long compute() {
 }
 ~~~
 
-Code trên minh họa lỗi logic, không phải class độc lập. Nếu `n==1`, recursive branch vẫn chạy và right subproblem **không giảm**, có thể lặp mãi. Sửa bằng base case `n<=1` hoặc threshold dương:
+The code above illustrates a logic bug, not a standalone class. When `n==1`, the recursive branch still runs and the right subproblem **does not shrink**, risking an infinite loop. Fix with base case `n<=1` or a positive threshold:
 
 ~~~java
 int n = hi - lo;
@@ -1396,36 +1396,36 @@ if (n <= threshold) {
 int mid = lo + n / 2;
 ~~~
 
-`sequentialSum` ở đoạn minh họa này phải được định nghĩa trong class thật.
+`sequentialSum` in this illustrative snippet must be defined in the real class.
 
-### 22.2. Fork rồi không join trước combine
+### 22.2. Forking Without Joining Before Combine
 
-**Mã sai có chủ ý, không chạy:**
+**Intentionally broken code, do not run:**
 
 ~~~java
 left.fork();
 right.fork();
-return left.result + right.result; // Các field có thể chưa sẵn sàng.
+return left.result + right.result; // Fields may not be ready yet.
 ~~~
 
-Đoạn minh họa không độc lập: không được giả định việc gọi `fork()` tương đương hoàn tất. Phải `join`/`invokeAll` hoặc cơ chế completion hợp lệ trước khi đọc kết quả. Với `RecursiveTask<V>`, cách dễ hiểu hơn là combine kết quả trả về của `join()` và compute trực tiếp.
+Non-standalone illustration: never assume calling `fork()` means completion. You must `join`/`invokeAll` or use a valid completion mechanism before reading results. With `RecursiveTask<V>`, it is clearer to combine return values from `join()` and direct `compute()`.
 
-### 22.3. Không tạo vòng chờ
+### 22.3. Avoid Creating Wait Cycles
 
-Nếu task A chờ B nhưng B lại chờ A, không có đường hoàn tất hợp lệ. `ForkJoinTask.join()` được thiết kế cho các dependency **không tạo chu kỳ**. Một cây divide-and-conquer tự nhiên tránh vòng lặp vì mỗi parent chỉ chờ descendants, không có child nào đợi parent.
+If task A waits on B while B waits on A, there is no valid completion path. `ForkJoinTask.join()` is designed for **acyclic** dependencies. A divide-and-conquer tree naturally avoids cycles because every parent only awaits descendants and no child waits on its parent.
 
-## 23. fork, compute, join và invokeAll: sự khác nhau
+## 23. fork, compute, join, and invokeAll: Differences
 
-| Lệnh | Điều xảy ra |
+| Call | What Happens |
 | --- | --- |
-| `child.fork()` | Sắp lịch child, thường trả ngay; child có thể chạy bởi worker khác |
-| `child.compute()` | Gọi code tính của child **ngay trong thread hiện tại** |
-| `child.join()` | Chờ child hoàn tất rồi lấy kết quả/ngoại lệ unchecked |
-| `pool.invoke(root)` | Submit root bên ngoài và chờ kết quả |
-| `pool.submit(root)` | Submit root, trả `ForkJoinTask<V>`/Future để lấy kết quả sau |
-| `invokeAll(a,b)` | Fork và join các subtasks theo quy ước framework |
+| `child.fork()` | Schedules child and typically returns right away; child may run on another worker |
+| `child.compute()` | Calls the child's computation code **directly on the current thread** |
+| `child.join()` | Waits for child completion and obtains its result or unchecked exception |
+| `pool.invoke(root)` | Submits root externally and awaits the result |
+| `pool.submit(root)` | Submits root, returning `ForkJoinTask<V>`/Future to retrieve the result later |
+| `invokeAll(a,b)` | Forks and joins subtasks per framework convention |
 
-Với tree reduce, mẫu này thường rõ ràng:
+For tree reduction, this pattern is usually clear:
 
 ~~~java
 Task left = new Task(/* left range */);
@@ -1436,28 +1436,28 @@ Result leftResult = left.join();
 return combine(leftResult, rightResult);
 ~~~
 
-Đây là **mã giả dạng Java**, không phải class chạy được: `Task`, `Result`, `combine` phải được định nghĩa trong ứng dụng. Ý chính là **cho một nhánh có cơ hội chạy song song trong lúc worker hiện tại làm nhánh còn lại**, rồi join trước khi combine.
+This is **Java-like pseudocode**, not a runnable class: `Task`, `Result`, and `combine` must be defined in the application. The main point is **giving one branch a chance to run concurrently while the current worker handles the other**, then joining before combining.
 
-### 23.1. Vì sao không gọi pool.invoke cho từng child trong compute?
+### 23.1. Why Not Call pool.invoke for Every Child Inside compute?
 
-Trong một `ForkJoinTask`, ta đã chạy trong một pool. Gọi `fork()` cho child và `compute()` với child khác sử dụng cơ chế lập lịch đang hoạt động. Việc liên tục tạo `new ForkJoinPool(...)` bên trong mỗi `compute` sẽ làm nổ số lượng thread/pool và khó shutdown; **không** phải cách chia subtask đúng.
+Inside a `ForkJoinTask`, we are already running in a pool. Calling `fork()` on one child and `compute()` on the other uses the active scheduler. Repeatedly creating `new ForkJoinPool(...)` inside every `compute` explodes thread/pool counts and complicates shutdown; it is **not** the right way to split subtasks.
 
-### 23.2. Task object không phải một công việc có thể fork lại tùy ý
+### 23.2. A Task Object Is Not Arbitrarily Re-Forkable
 
-Theo Javadoc `ForkJoinTask`, fork một task **nhiều lần** là misuse nếu nó chưa hoàn tất và chưa `reinitialize`. Trong cây đệ quy thông thường, hãy tạo **task object mới cho mỗi node**, không cho nhiều parents cùng fork một instance. Việc reuse/reinitialize là API nâng cao, không cần cho design base case cơ bản.
+Per `ForkJoinTask` Javadoc, forking a task **multiple times** is misuse unless it has completed and been `reinitialize`d. In ordinary recursive trees, create a **new task object for each node**, never having multiple parents fork the same instance. Reuse/reinitialize is an advanced API unnecessary for basic base-case design.
 
-## 24. Gọi tác vụ từ bên ngoài pool: submit và Future
+## 24. Calling Tasks from Outside the Pool: submit and Future
 
-Chương trình chính có thể muốn bắt đầu một phép tính rồi làm việc khác trước khi nhận kết quả. Khi đó:
+The main program may wish to start a computation and do other work before collecting the result. In that case:
 
-- `pool.invoke(task)` thích hợp nếu muốn chờ ngay và nhận kết quả.
-- `pool.submit(task)` trả ForkJoinTask đã được submit; có thể dùng `get(timeout,unit)` và xử lý exception.
-- `task.join()` trả kết quả và ném lỗi unchecked trực tiếp khi task lỗi; `get()` theo semantics Future, có `InterruptedException`, `ExecutionException` và timeout.
-- Lệnh submit không thay đổi nghĩa của base case hoặc quy tắc split.
+- `pool.invoke(task)` fits if you want to wait immediately and get the result.
+- `pool.submit(task)` returns the submitted `ForkJoinTask`; you can use `get(timeout,unit)` and handle exceptions.
+- `task.join()` returns the result and throws unchecked errors directly on failure; `get()` follows Future semantics with `InterruptedException`, `ExecutionException`, and timeout.
+- How you submit does not alter the meaning of the base case or split rules.
 
-## 25. Ví dụ 11 — Submit root từ thread ngoài pool
+## 25. Example 11 — Submitting Root from a Thread Outside the Pool
 
-Tạo `ExternalSubmitDemo.java`:
+Create `ExternalSubmitDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1525,19 +1525,19 @@ submitResult=36
 doneAfterGet=true
 ~~~
 
-**Quan trọng:** `future.get(5,SECONDS)` có thể block thread gọi. Nếu timeout, operation có thể vẫn chạy; timeout **không** chứng minh đã hủy task. Phải có chính sách cancellation/shutdown nếu chương trình cần giới hạn thời gian xử lý.
+**Important:** `future.get(5,SECONDS)` can block the calling thread. On timeout, the operation may keep running; a timeout **does not** prove the task was cancelled. You need a cancellation/shutdown policy if the program must bound processing time.
 
-## 26. Quản lý ForkJoinPool và commonPool
+## 26. Managing ForkJoinPool and commonPool
 
-Có hai lựa chọn chính:
+There are two main choices:
 
-**Pool dùng chung:**
+**Shared pool:**
 
 ~~~java
 ForkJoinPool.commonPool();
 ~~~
 
-**Pool tùy biến:**
+**Custom pool:**
 
 ~~~java
 ForkJoinPool pool = new ForkJoinPool(2);
@@ -1548,31 +1548,31 @@ try {
 }
 ~~~
 
-Đây là đoạn minh họa. `commonPool()` là pool chia sẻ được JDK quản lý; không tự shutdown commonPool từ code nghiệp vụ. Pool riêng hữu ích khi muốn kiểm soát mức song song hoặc tách workload khỏi các thành phần khác.
+These are illustrative snippets. `commonPool()` is a shared pool managed by the JDK; do not shut down `commonPool` from business code. A private pool is useful when you want to control parallelism or isolate workloads from other components.
 
-`ForkJoinPool` dùng chiến lược work-stealing để workers chia sẻ công việc. Điều đó **không** bảo đảm tốc độ tăng tuyến tính theo số threads; nếu dữ liệu nhỏ, bộ nhớ bị tranh chấp, hoặc combine quá đắt, thêm threads có thể không giúp.
+`ForkJoinPool` uses a work-stealing strategy so workers share tasks. That **does not** guarantee linear speedup with thread count; if data is small, memory is contended, or combining is costly, more threads may not help.
 
-### 26.1. Đừng tạo pool ở mỗi lần compute
+### 26.1. Do Not Create a Pool Inside Every compute
 
-Sai:
+Wrong:
 
 ~~~java
 protected Long compute() {
     ForkJoinPool other = new ForkJoinPool(8);
-    // Submit children qua pool mới mỗi node...
+    // Submitting children via a new pool at every node...
     return 0L;
 }
 ~~~
 
-Đây là đoạn **cố ý sai về kiến trúc**, không phải chương trình mẫu. Một compute có thể sinh hàng nghìn nodes; tạo một pool mỗi node làm bùng threads và tài nguyên. Chọn pool một lần ở **boundary ứng dụng**, rồi submit root; các subtasks dùng `fork` trong pool đó.
+This snippet is **intentionally architecturally wrong**, not a sample program. One computation can spawn thousands of nodes; creating a pool per node causes thread and resource explosion. Choose the pool once at the **application boundary**, submit the root, and let subtasks `fork` within that pool.
 
-### 26.2. Common pool có thể bị chia sẻ
+### 26.2. The Common Pool May Be Shared
 
-Các cơ chế khác như một số parallel streams hoặc tác vụ CompletableFuture không có explicit Executor có thể dùng common pool theo cấu hình. Nếu bạn submit một workload nặng lên commonPool, nó có thể cạnh tranh tài nguyên với các thành phần khác. Khi cần isolation, dùng custom pool; không tùy tiện điều chỉnh parallelism toàn JVM mà không có đo đạc.
+Other mechanisms such as parallel streams or `CompletableFuture` tasks without an explicit Executor can use the common pool per configuration. Submitting a heavy workload to `commonPool` can compete for resources with other components. When isolation is needed, use a custom pool; do not arbitrarily tweak JVM-wide parallelism without measurement.
 
-## 27. Ví dụ 12 — Pool với parallelism 2 và shutdown
+## 27. Example 12 — Pool with Parallelism 2 and Shutdown
 
-Tạo `PoolLifecycleDemo.java`:
+Create `PoolLifecycleDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1642,26 +1642,26 @@ result=55
 terminated=true
 ~~~
 
-`getParallelism()` là **target parallelism** của pool, không phải số threads luôn chạy tích cực tại mọi thời điểm. `shutdown()` ngăn submissions mới và cho các tasks đã submit hoàn tất theo policy; `awaitTermination` chờ pool kết thúc. Trên Java 17, mẫu shutdown/await được dùng để tránh phụ thuộc những API vòng đời mới hơn mà bài không cần.
+`getParallelism()` is the pool's **target parallelism**, not the exact number of actively running threads at every instant. `shutdown()` rejects new submissions and lets already-submitted tasks finish per policy; `awaitTermination` waits for pool termination. On Java 17, the shutdown/await pattern is used to avoid depending on newer lifecycle APIs unnecessary for this lesson.
 
-**Lưu ý:** Nếu ứng dụng dùng pool làm service dài hạn, không tạo và shutdown cho mỗi request một cách máy móc. Pool có thể được giữ và tái sử dụng theo vòng đời service. Đừng shutdown common pool.
+**Note:** If the application uses a pool as a long-lived service, do not mechanically create and shut it down for every request. The pool can be retained and reused across the service lifecycle. Never shut down the common pool.
 
-## 28. Khi một leaf ném ngoại lệ, chuyện gì xảy ra?
+## 28. When a Leaf Throws an Exception, What Happens?
 
-Nếu `compute()` ném một `RuntimeException` hoặc `Error`:
+If `compute()` throws a `RuntimeException` or `Error`:
 
-- Task có thể hoàn tất **bất thường**.
-- `join()` thường rethrow exception unchecked.
-- `pool.invoke(root)` cũng truyền lỗi unchecked cho caller.
-- `Future.get()` dùng semantics `ExecutionException` với nguyên nhân từ task.
-- Các sibling tasks có thể còn đang chạy hoặc bị hủy tùy đường đi; đừng giả định state đã rollback.
-- Nếu leaf đã sửa shared mutable state, Fork/Join không bảo đảm tính atomic của toàn bộ job.
+- The task can complete **abnormally**.
+- `join()` normally rethrows the unchecked exception.
+- `pool.invoke(root)` also propagates the unchecked error to the caller.
+- `Future.get()` uses `ExecutionException` semantics wrapping the task's cause.
+- Sibling tasks may still be running or cancelled depending on execution path; do not assume state was rolled back.
+- If a leaf modified shared mutable state, Fork/Join does not guarantee atomicity for the overall job.
 
-Không nên bắt lỗi trong leaf rồi trả số `0` như thể task hoàn tất nếu lỗi thực sự khiến kết quả mất tin cậy; làm thế khiến caller không nhận ra dữ liệu bị thiếu.
+Do not catch errors inside a leaf and return `0` as if the task succeeded when the error actually invalidates the result; doing so hides missing data from the caller.
 
-## 29. Ví dụ 13 — Ngoại lệ từ leaf được truyền ra root
+## 29. Example 13 — Leaf Exception Propagating to Root
 
-Tạo `ExceptionPropagationDemo.java`:
+Create `ExceptionPropagationDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1743,224 +1743,224 @@ Stdout:
 badLeafPropagated=true
 ~~~
 
-**Vì sao duyệt cause chain?** Tùy task chạy ở worker nào, ngoại lệ có thể được rethrow với stack trace hoặc wrapper khác nhau. Kiểm tra đúng **nguyên nhân nghiệp vụ** thay vì so toàn bộ stack trace hoặc message ngẫu nhiên của worker. Trong code production, đừng lạm dụng bắt mọi RuntimeException rồi bỏ qua; cần log context và thông báo thất bại tới nơi submit.
+**Why walk the cause chain?** Depending on which worker ran the task, exceptions can be rethrown with different stack traces or wrappers. Check the **business cause** rather than comparing raw stack traces or arbitrary worker messages. In production code, avoid catching every `RuntimeException` and ignoring it; log context and report the failure to the submitter.
 
-## 30. Hai vấn đề an toàn hay bị bỏ sót: shared state và blocking
+## 30. Two Commonly Overlooked Safety Issues: Shared State and Blocking
 
-### 30.1. Đúng base case chưa đủ để thread-safe
+### 30.1. A Correct Base Case Is Not Enough for Thread Safety
 
-Ví dụ mỗi leaf tăng một shared `int total`:
+For example, every leaf increments a shared `int total`:
 
 ~~~java
-// Mã minh họa không an toàn nếu nhiều tasks cùng cập nhật total.
+// Unsafe illustrative code if multiple tasks concurrently update total.
 total += partialSum;
 ~~~
 
-Đây là **race condition** nếu total là biến mutable được nhiều workers ghi không đồng bộ. Có nhiều cách đúng hơn:
+This is a **race condition** if `total` is a mutable variable written by multiple workers without synchronization. Better approaches:
 
-- Để mỗi `RecursiveTask<V>` trả kết quả **riêng**, parent combine qua `join` (ưu tiên).
-- Dùng `AtomicLong`/LongAdder chỉ khi thật sự cần đo/tổng hợp dùng chung và hiểu contention.
-- Với `RecursiveAction` biến đổi mảng, chia **các ranges không chồng lấn**.
-- Tạo scratch buffer theo quy tắc vùng riêng, như merge sort.
-- Không sửa input arrays ở một thread khác trong lúc Fork/Join đang tính nếu kết quả đòi snapshot ổn định.
+- Have each `RecursiveTask<V>` return its **own** result, with the parent combining via `join` (preferred).
+- Use `AtomicLong`/`LongAdder` only when shared telemetry/aggregation is genuinely needed and contention is understood.
+- For `RecursiveAction` mutating arrays, partition into **non-overlapping ranges**.
+- Allocate scratch buffers following disjoint-region rules, as in merge sort.
+- Do not modify input arrays from another thread while Fork/Join is computing if results require a stable snapshot.
 
-### 30.2. Vì sao không nên chặn ForkJoin workers bằng I/O?
+### 30.2. Why Avoid Blocking ForkJoin Workers on I/O?
 
-Javadoc `ForkJoinTask` nêu task lý tưởng nên là tính toán CPU ngắn/vừa, hạn chế `synchronized`, blocking I/O và những wait không được pool quản lý. Nếu nhiều workers cùng chờ database/file/network, work-stealing không tự tạo thêm CPU hoặc kết thúc waits; pool có thể thiếu workers để làm việc khác.
+`ForkJoinTask` Javadoc states that ideal tasks are short-to-medium CPU computations, avoiding `synchronized`, blocking I/O, and waits unmanaged by the pool. If many workers wait on databases, files, or networks, work-stealing cannot synthesize extra CPUs or finish external waits; the pool can starve for workers to handle other tasks.
 
-Khi thật sự buộc dùng blocking synchronization, `ForkJoinPool.ManagedBlocker`/`managedBlock` có thể hỗ trợ một số tình huống bằng cơ chế bổ sung workers, nhưng đây là API nâng cao, không thay đổi nhiệm vụ tự thiết kế base case đúng.
+When blocking synchronization is truly unavoidable, `ForkJoinPool.ManagedBlocker`/`managedBlock` can assist in some cases by compensating workers, yet this is an advanced API that does not remove the responsibility to design proper base cases.
 
-Với workload I/O-bound dài, cân nhắc executor hoặc mô hình đồng thời phù hợp hơn. Với Java mới, virtual threads có thể là lựa chọn; nhưng Fork/Join vẫn hữu ích cho CPU-bound divide-and-conquer.
+For long I/O-bound workloads, consider a more suitable executor or concurrency model. On newer Java, virtual threads can be an option; meanwhile Fork/Join remains valuable for CPU-bound divide and conquer.
 
-### 30.3. Cancellation không thay điều kiện dừng
+### 30.3. Cancellation Does Not Replace the Stopping Condition
 
-Một lời gọi `ForkJoinTask.cancel(...)` đánh dấu cố gắng hủy, nhưng không nên xem nó như cách chữa thuật toán bị đệ quy vô hạn. Tác vụ CPU đang chạy có thể cần kiểm tra trạng thái hủy một cách có chủ ý; stop/cancel không bảo đảm rollback data mutation.
+Calling `ForkJoinTask.cancel(...)` flags an attempt to cancel, but must not be viewed as a fix for an infinitely recursing algorithm. Running CPU tasks may need to intentionally check cancellation state; stopping/cancelling does not guarantee rolling back data mutations.
 
-Để bảo đảm dừng, phải dùng **base case + progress invariant**, còn cancellation dùng cho yêu cầu vận hành riêng.
+To guarantee termination, use a **base case + progress invariant**, reserving cancellation for operational requests.
 
-### 30.4. Đừng giữ khóa khi join cyclic dependency
+### 30.4. Do Not Hold a Lock While Joining a Cyclic Dependency
 
-Nếu parent chờ child trong khi child cần một lock mà parent giữ, có thể gây deadlock dù cấu trúc ranges đúng. Hạn chế shared locks và blocking operations trong `compute`. Không tạo dependency graph có chu kỳ; `join` phù hợp nhất với cây/DAG không có vòng chờ.
+If a parent waits on a child while the child needs a lock held by the parent, deadlock can occur even with valid range partitions. Minimize shared locks and blocking operations inside `compute`. Never create cyclic dependency graphs; `join` fits acyclic trees/DAGs best.
 
-## 31. Sai lầm thường gặp
+## 31. Common Mistakes
 
-| Sai lầm | Hậu quả | Sửa như thế nào |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| `threshold=0` và chỉ dừng n=0 | Đoạn n=1 không tiến triển | Validate threshold >=1, base n<=threshold |
-| Không xét mảng rỗng | Truy cập a[0] gây lỗi | Base case n=0 có kết quả phù hợp |
-| Gọi lại child với cùng [lo,hi) | Đệ quy không giảm | Split với lo<mid<hi |
-| Dùng khoảng đóng sai | Trùng/mất phần tử | Dùng [lo,hi) thống nhất |
-| Tính mid bằng (lo+hi)/2 | Có thể overflow | Dùng lo+(hi-lo)/2 |
-| Base case còn gọi fork | Tạo task thừa/lỗi dừng | Return ngay từ leaf |
-| Fork quá nhiều tasks nhỏ | Overhead queue/GC lớn | Tăng threshold sau benchmark |
-| Threshold quá lớn | Khó tận dụng nhiều workers | Benchmark nhiều mức |
-| Quên join trước combine | Đọc kết quả chưa sẵn sàng | join/invokeAll đúng |
-| Fork hai nhánh rồi join nhánh đầu ngay | Có thể giảm cơ hội song song | Fork một nhánh, compute một nhánh |
-| Dùng 0 làm max của dãy âm | Sai kết quả | OptionalInt/reject empty |
-| Phép sum/product tràn số | Kết quả sai | long/BigInteger/Math.addExact |
-| Ghi chung một vùng mảng | Data race | Mỗi task vùng riêng |
-| Dùng shared mutable counter thường | Race condition | Trả kết quả hoặc atomic |
-| Tạo pool trong mỗi compute | Thread/resource explosion | Pool một lần, fork children |
-| Fork cùng instance nhiều lần | Misuse ForkJoinTask | Task mới mỗi node |
-| Task A join B, B join A | Deadlock | Dependency acyclic |
-| Blocking network/file I/O trong leaves | Starvation/hiệu năng kém | Tách I/O hoặc ManagedBlocker |
-| Dùng join/get nhưng nuốt exception | Mất lỗi, kết quả không đáng tin | Propagate và xử lý ở boundary |
-| Coi cancel như chắc chắn interrupt/rollback | Dữ liệu có thể đã thay đổi | Hủy có phối hợp |
-| Benchmark khi có println trong compute | Timing vô nghĩa | Đo compute thật, không log mỗi node |
+| `threshold=0` stopping only at n=0 | Segment n=1 makes no progress | Validate threshold >=1, base n<=threshold |
+| Ignoring empty arrays | Accessing a[0] crashes | Base case n=0 returns appropriate identity |
+| Calling child with same [lo,hi) | Recursion never shrinks | Split with lo<mid<hi |
+| Using wrong closed intervals | Duplicate/dropped elements | Use [lo,hi) consistently |
+| Computing mid via (lo+hi)/2 | Can overflow | Use lo+(hi-lo)/2 |
+| Base case still calls fork | Extra tasks / termination bug | Return immediately from leaf |
+| Forking too many tiny tasks | Heavy queue/GC overhead | Increase threshold after benchmarking |
+| Threshold too large | Hard to utilize multiple workers | Benchmark multiple levels |
+| Forgetting to join before combine | Reading unready results | Use join/invokeAll properly |
+| Forking both branches and immediately joining first | Can reduce parallelism opportunity | Fork one branch, compute the other |
+| Using 0 as max of a negative sequence | Wrong result | OptionalInt / reject empty |
+| Overflowing sum/product | Wrong result | long / BigInteger / Math.addExact |
+| Writing overlapping array regions | Data race | Separate region per task |
+| Using plain shared mutable counter | Race condition | Return results or use atomics |
+| Creating a pool inside every compute | Thread/resource explosion | One pool, fork children |
+| Forking the same instance multiple times | Misuse of ForkJoinTask | New task per node |
+| Task A joins B, B joins A | Deadlock | Acyclic dependencies |
+| Blocking network/file I/O in leaves | Starvation / poor performance | Separate I/O or ManagedBlocker |
+| Using join/get yet swallowing exceptions | Lost errors, untrustworthy results | Propagate and handle at boundary |
+| Assuming cancel guarantees interrupt/rollback | Data may already be altered | Cooperative cancellation |
+| Benchmarking with println inside compute | Meaningless timings | Measure real compute without per-node logging |
 
-## 32. Checklist review compute trước khi merge code
+## 32. Pre-Merge Code Review Checklist for compute
 
-**Đầu vào và bất biến**
+**Inputs and invariants**
 
-1. `array`/source có được validate non-null?
-2. `0 <= lo <= hi <= size` có được đảm bảo?
-3. Threshold có **dương** và được ghi rõ là số phần tử/cost hay không?
-4. Tập dữ liệu rỗng đã có định nghĩa kết quả đúng?
-5. Kiểu số/precision có đáp ứng domain, có nguy cơ overflow?
-6. Phần việc có thước đo tiến triển như `hi-lo`?
+1. Is `array`/source validated non-null?
+2. Is `0 <= lo <= hi <= size` enforced?
+3. Is threshold **positive** and documented as element count or cost?
+4. Is the empty-dataset result properly defined?
+5. Do numeric types/precision fit the domain without unaddressed overflow risk?
+6. Is there a progress measure such as `hi-lo`?
 
 **Base case**
 
-7. Base case `n <= threshold` có luôn đạt tới sau hữu hạn bước?
-8. Leaf có thực hiện **trọn vẹn công việc tuần tự** trên đoạn?
-9. Leaf có `return`, không rơi sang nhánh tạo subtasks?
-10. Với n=0,1,threshold,threshold+1,odd có test chưa?
-11. Kết quả trung tính có đúng với phép toán không?
-12. Có tránh blocking I/O và locks kéo dài trong leaf?
+7. Is the base case `n <= threshold` always reached in finitely many steps?
+8. Does the leaf perform the **complete sequential work** on its segment?
+9. Does the leaf `return` without falling through to subtask creation?
+10. Are n=0, 1, threshold, threshold+1, and odd lengths tested?
+11. Is the identity/neutral result right for the operation?
+12. Are blocking I/O and long locks avoided inside leaves?
 
 **Recursive case**
 
-13. `mid=lo+(hi-lo)/2` có không làm mất/trùng index?
-14. Khi chia, `lo<mid<hi` có luôn đúng?
-15. Hai children có nhỏ hơn cha và bao phủ toàn đoạn?
-16. Mỗi child có data/parameter ownership rõ?
-17. Có fork một nhánh và compute nhánh còn lại (hoặc invokeAll có chủ đích)?
-18. Parent có join trước khi dùng kết quả?
-19. Combine có tính toán đúng không phụ thuộc thứ tự lịch worker?
-20. Có tránh dependency cycles và lặp fork cùng một instance?
-21. Với mutation, các vùng ghi có không chồng lấn?
+13. Does `mid=lo+(hi-lo)/2` avoid dropping or duplicating indices?
+14. When splitting, does `lo<mid<hi` always hold?
+15. Are both children strictly smaller than the parent and covering the whole segment?
+16. Does each child have clear data/parameter ownership?
+17. Does it fork one branch and compute the other (or intentionally use invokeAll)?
+18. Does the parent join before using child results?
+19. Does combine compute correctly regardless of worker schedule order?
+20. Are dependency cycles and re-forking the same instance avoided?
+21. For mutations, are write regions non-overlapping?
 
-**Pool, lỗi và đo đạc**
+**Pool, errors, and measurement**
 
-22. Root có được submit vào đúng ForkJoinPool?
-23. Có tránh tạo pool bên trong compute?
-24. Pool riêng có shutdown khi hết vòng đời?
-25. Có xử lý exception ở root hoặc Future.get?
-26. Có cân nhắc failure/cancel của sibling tasks?
-27. Có giới hạn memory, số tasks và data size?
-28. Có benchmark threshold thực tế thay vì copy số từ ví dụ?
-29. Có baseline tuần tự để so sánh?
-30. Có thử ở nhiều parallelism/core counts?
-31. Có tránh in log/time nondeterministic trong stdout test?
-32. Có hiểu commonPool có thể bị workload khác chia sẻ?
+22. Is the root submitted to the proper `ForkJoinPool`?
+23. Are pool creations avoided inside `compute`?
+24. Is a private pool shut down at the end of its lifecycle?
+25. Are exceptions handled at root or via `Future.get`?
+26. Are sibling failure/cancellation states accounted for?
+27. Are memory, task counts, and data sizes bounded?
+28. Is the threshold benchmarked realistically instead of copied from demo numbers?
+29. Is there a sequential baseline for comparison?
+30. Has it been tested across multiple parallelism/core counts?
+31. Are non-deterministic logs/timings avoided in stdout tests?
+32. Is it understood that `commonPool` may be shared by other workloads?
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1.** Điều kiện dừng của compute trong ví dụ xử lý mảng là gì?  
-**Đáp án:** `hi-lo <= threshold`, với threshold dương.
+**1.** What is the stopping condition of `compute` in the array-processing examples?  
+**Answer:** `hi-lo <= threshold`, with a positive threshold.
 
-**2.** Vì sao cần threshold dương?  
-**Đáp án:** Để khi buộc chia thì n>=2, từ đó hai children giảm kích thước nghiêm ngặt.
+**2.** Why must the threshold be positive?  
+**Answer:** So that whenever splitting occurs, n>=2, ensuring both children strictly shrink in size.
 
-**3.** Độ đo tiến triển đơn giản nhất với [lo,hi) là gì?  
-**Đáp án:** `n = hi-lo`.
+**3.** What is the simplest progress measure for `[lo,hi)`?  
+**Answer:** `n = hi-lo`.
 
-**4.** Với [0,7) và threshold 3, root chia thế nào?  
-**Đáp án:** [0,3) và [3,7); đoạn 4 phần tử lại chia tiếp.
+**4.** With `[0,7)` and threshold 3, how does the root split?  
+**Answer:** `[0,3)` and `[3,7)`; the 4-element segment splits further.
 
-**5.** Vì sao dùng half-open intervals?  
-**Đáp án:** Dễ tính length, biểu diễn empty và tránh overlap/gap.
+**5.** Why use half-open intervals?  
+**Answer:** Easy length calculation, empty representation, and no overlaps or gaps.
 
-**6.** Với mảng rỗng, tổng trả gì?  
-**Đáp án:** 0.
+**6.** For an empty array, what does sum return?  
+**Answer:** 0.
 
-**7.** Với mảng rỗng, maximum trả gì?  
-**Đáp án:** Không có max; có thể dùng OptionalInt.empty.
+**7.** For an empty array, what does maximum return?  
+**Answer:** No max exists; `OptionalInt.empty` can be used.
 
-**8.** `RecursiveTask<Long>` khác `RecursiveAction` ở đâu?  
-**Đáp án:** RecursiveTask compute trả Long; RecursiveAction compute trả void.
+**8.** How does `RecursiveTask<Long>` differ from `RecursiveAction`?  
+**Answer:** RecursiveTask `compute` returns `Long`; RecursiveAction `compute` returns `void`.
 
-**9.** `child.fork()` có đồng nghĩa child đã xong?  
-**Đáp án:** Không, chỉ sắp lịch.
+**9.** Does `child.fork()` mean the child is already finished?  
+**Answer:** No, it only schedules it.
 
-**10.** `child.compute()` có tạo một Future mới?  
-**Đáp án:** Không, gọi trực tiếp method trong thread hiện tại.
+**10.** Does `child.compute()` create a new `Future`?  
+**Answer:** No, it invokes the method directly on the current thread.
 
-**11.** `child.join()` làm gì?  
-**Đáp án:** Chờ child hoàn tất, trả kết quả hoặc lỗi unchecked.
+**11.** What does `child.join()` do?  
+**Answer:** Waits for the child to complete and returns its result or unchecked error.
 
-**12.** Vì sao không fork rồi dùng kết quả ngay?  
-**Đáp án:** Child có thể chưa tính xong.
+**12.** Why not fork and immediately read the result?  
+**Answer:** The child may not have finished computing yet.
 
-**13.** Threshold=1 của 1024 phần tử tạo bao nhiêu leaf trong ví dụ chia đôi?  
-**Đáp án:** 1024 leaves.
+**13.** With `threshold=1` on 1024 elements, how many leaves does the binary split create?  
+**Answer:** 1024 leaves.
 
-**14.** Threshold=128 tạo bao nhiêu leaf với n=1024?  
-**Đáp án:** 8 leaves.
+**14.** With `threshold=128` and `n=1024`, how many leaves are created?  
+**Answer:** 8 leaves.
 
-**15.** Có một threshold luôn nhanh nhất không?  
-**Đáp án:** Không, phụ thuộc workload/CPU/pool; phải benchmark.
+**15.** Is there a single threshold that is always fastest?  
+**Answer:** No, it depends on workload/CPU/pool; you must benchmark.
 
-**16.** `Math.addExact` giúp gì?  
-**Đáp án:** Ném ArithmeticException khi phép cộng tràn kiểu.
+**16.** What does `Math.addExact` help with?  
+**Answer:** Throws `ArithmeticException` when addition overflows the type.
 
-**17.** Vì sao factorial base case tích rỗng bằng 1?  
-**Đáp án:** 1 là phần tử trung tính của phép nhân, và 0!=1.
+**17.** Why is the factorial empty-product base case 1?  
+**Answer:** 1 is the multiplicative identity, and 0!=1.
 
-**18.** Merge sort cần chờ lúc nào?  
-**Đáp án:** Chờ hai nửa sorted trước khi merge.
+**18.** When must merge sort wait?  
+**Answer:** Wait until both halves are sorted before merging.
 
-**19.** Có thể để children cùng sửa một index array không?  
-**Đáp án:** Không nếu không có đồng bộ và quy tắc ownership rõ.
+**19.** Can children concurrently modify the same array index?  
+**Answer:** Not without proper synchronization and explicit ownership rules.
 
-**20.** Tác vụ ném RuntimeException thì root luôn trả kết quả mặc định không?  
-**Đáp án:** Không, lỗi được truyền theo join/invoke/get.
+**20.** If a task throws a `RuntimeException`, does the root always return a default value?  
+**Answer:** No, the error propagates through `join`/`invoke`/`get`.
 
-**21.** ForkJoinPool có phù hợp cho blocking file/network I/O dài không?  
-**Đáp án:** Không lý tưởng, dễ làm pool thiếu workers.
+**21.** Is `ForkJoinPool` suitable for long blocking file/network I/O?  
+**Answer:** Not ideal; it easily starves the pool of workers.
 
-**22.** Có nên tạo ForkJoinPool mới ở mỗi node compute không?  
-**Đáp án:** Không; một pool quản lý nhiều subtasks.
+**22.** Should a new `ForkJoinPool` be created at every `compute` node?  
+**Answer:** No; one pool manages many subtasks.
 
-**23.** `commonPool()` có cần shutdown thủ công không?  
-**Đáp án:** Không, đó là pool dùng chung do runtime quản lý.
+**23.** Does `commonPool()` need manual shutdown?  
+**Answer:** No, it is a shared pool managed by the runtime.
 
-**24.** `Future.get(timeout)` hết hạn có tự hủy task không?  
-**Đáp án:** Không.
+**24.** Does `Future.get(timeout)` expiring automatically cancel the task?  
+**Answer:** No.
 
-**25.** Có nên dùng shared int counter để cộng kết quả nhiều worker không?  
-**Đáp án:** Không nếu không đồng bộ; ưu tiên mỗi task trả partial result.
+**25.** Should a shared `int` counter accumulate results across workers?  
+**Answer:** Not without synchronization; prefer having each task return a partial result.
 
-**26.** Điều gì quyết định số splits trên một cây phân đôi?  
-**Đáp án:** Kích thước ban đầu, threshold và quy tắc chia, không phải thứ tự scheduling.
+**26.** What determines the split count in a binary-split tree?  
+**Answer:** Initial size, threshold, and split rule — not scheduling order.
 
-**27.** Tại sao `lo+(hi-lo)/2` tốt hơn `(lo+hi)/2`?  
-**Đáp án:** Tránh nguy cơ overflow khi cộng hai indexes lớn.
+**27.** Why is `lo+(hi-lo)/2` better than `(lo+hi)/2`?  
+**Answer:** Avoids overflow risk when adding two large indices.
 
-**28.** Reuse một ForkJoinTask instance để fork nhiều lần an toàn không?  
-**Đáp án:** Không nên; cần task mới cho node mới.
+**28.** Is reusing a `ForkJoinTask` instance to fork multiple times safe?  
+**Answer:** No; create a new task per node.
 
-**29.** Chứng minh tiến triển thế nào?  
-**Đáp án:** Khi n>threshold>=1, chia thành hai lengths dương và đều nhỏ hơn n.
+**29.** How do you prove progress?  
+**Answer:** When n>threshold>=1, it splits into two positive lengths both strictly smaller than n.
 
-**30.** Ba bước cơ bản nhất của compute?  
-**Đáp án:** **Base case rõ ràng → split có tiến triển → combine đúng sau join**.
+**30.** What are the three most fundamental steps of `compute`?  
+**Answer:** **Clear base case → progressing split → proper combine after join**.
 
-## 34. Nguồn tham khảo chính thức
+## 34. Official References
 
-- [Oracle Java SE 26 — RecursiveTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): compute trả kết quả, idiom fork một nhánh/tính một nhánh/join.
-- [Oracle Java SE 26 — RecursiveAction](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): compute không trả kết quả, ví dụ divide-and-conquer trên mảng.
-- [Oracle Java SE 26 — ForkJoinTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork/join/invokeAll, exceptions, task size heuristic, tránh blocking và dependency cycles.
-- [Oracle Java SE 26 — ForkJoinPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, invoke/submit, commonPool, parallelism và shutdown.
-- [Oracle Java SE 26 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): hỗ trợ đặc biệt cho một số trường hợp blocking.
+- [Oracle Java SE 26 — RecursiveTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): result-bearing compute, fork-one/compute-one/join idiom.
+- [Oracle Java SE 26 — RecursiveAction](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): non-returning compute, divide-and-conquer array example.
+- [Oracle Java SE 26 — ForkJoinTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork/join/invokeAll, exceptions, task-size heuristic, avoiding blocking and dependency cycles.
+- [Oracle Java SE 26 — ForkJoinPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, invoke/submit, commonPool, parallelism, and shutdown.
+- [Oracle Java SE 26 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): special support for certain blocking cases.
 - [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, cancel.
-- [Oracle Java SE 26 — OptionalInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/OptionalInt.html): biểu diễn kết quả max có thể không tồn tại.
-- [Oracle Java SE 26 — AtomicInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): counters an toàn cho kiểm thử thống kê.
-- [Oracle Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): addExact/multiplyExact và kiểm tra overflow.
-- [Oracle Java SE 26 — BigInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html): phép nhân với độ lớn tùy ý.
-- [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): sort/parallelSort để cân nhắc thuật toán đã được tối ưu.
-- [Oracle Java SE 17 — RecursiveTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): đối chiếu Java 17 của các chương trình chạy thực.
-- [Oracle Java SE 17 — RecursiveAction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveAction.html): đối chiếu chữ ký compute và invokeAll.
-- [Oracle Java SE 7 — RecursiveTask](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/RecursiveTask.html): xác nhận nguồn gốc API từ Java 7, nhưng khuyến nghị hành vi hiện hành được đối chiếu bản Java mới.
+- [Oracle Java SE 26 — OptionalInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/OptionalInt.html): representing a max result that may not exist.
+- [Oracle Java SE 26 — AtomicInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): safe counters for statistical testing.
+- [Oracle Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): addExact/multiplyExact and overflow checking.
+- [Oracle Java SE 26 — BigInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html): arbitrary-precision integer multiplication.
+- [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): sort/parallelSort for considering already-optimized algorithms.
+- [Oracle Java SE 17 — RecursiveTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): Java 17 reference for runnable programs.
+- [Oracle Java SE 17 — RecursiveAction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveAction.html): reference for `compute` and `invokeAll` signatures.
+- [Oracle Java SE 7 — RecursiveTask](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/RecursiveTask.html): confirms Java 7 API origin, though current behavior should be checked against newer Java docs.
 
-**Tóm tắt trọng tâm:** `compute()` trong Fork/Join **không nên chia việc theo cảm tính**. Hãy chọn **đại lượng tiến triển** (ví dụ `hi-lo`), xác định **base case rõ** (ví dụ `n<=threshold` với threshold dương), chia thành những phần **nhỏ hơn và không chồng lấn**, làm công việc tuần tự ở leaf, rồi **join và combine đúng**. Kiểm thử mảng rỗng, một phần tử, sát threshold, dữ liệu âm, chia lẻ, lỗi và overflow; sau đó mới đo threshold/parallelism để quyết định tối ưu hiệu năng.
+**Key takeaway:** `compute()` in Fork/Join **must not split work by guesswork**. Pick a **progress metric** (such as `hi-lo`), define a **clear base case** (such as `n<=threshold` with a positive threshold), split into **smaller, non-overlapping** parts, do sequential work at the leaves, and then **join and combine properly**. Test empty arrays, single elements, near-threshold sizes, negative data, odd splits, errors, and overflow; only afterward measure threshold/parallelism to decide on performance optimizations.

@@ -1,68 +1,68 @@
-# Java 11 — `var` trong lambda: yêu cầu dấu ngoặc và các cách khai báo không hợp lệ
+# Java 11 — `var` in Lambdas: Parenthesis Requirements and Invalid Declarations
 
-## 1. `var` trong tham số lambda có ý nghĩa gì?
+## 1. What Does `var` in Lambda Parameters Mean?
 
-Từ Java 11 (JEP 323), có thể viết `var` trước **từng tham số** của một lambda để trình biên dịch suy luận kiểu của tham số từ *kiểu đích* (target type), thường là một functional interface. Ví dụ:
+Starting from Java 11 (JEP 323), you can write `var` before **each parameter** of a lambda so the compiler infers the parameter's type from the *target type*, typically a functional interface. For example:
 
 ```java
 BiFunction<Integer, Integer, Integer> sum = (var a, var b) -> a + b;
 ```
 
-Ở đây `a` và `b` đều được suy luận là `Integer` vì kiểu đích là `BiFunction<Integer, Integer, Integer>`. Viết `(a, b) -> a + b` cũng hợp lệ và có cùng ý nghĩa về kiểu. `var` **không** khiến tham số trở thành kiểu động và không tự xác định kiểu khi thiếu ngữ cảnh functional interface.
+Here both `a` and `b` are inferred as `Integer` because the target type is `BiFunction<Integer, Integer, Integer>`. Writing `(a, b) -> a + b` is also valid and has the same type semantics. `var` does **not** make parameters dynamically typed and does not determine types on its own without a functional interface context.
 
-Bài này tập trung vào hai câu hỏi thực tế: **khi nào phải có cặp ngoặc tròn `(...)` trước `->`, và những cách ghi tham số nào bị Java từ chối khi dùng `var`?** Các quy tắc này vẫn áp dụng trong Java hiện đại.
+This lesson focuses on two practical questions: **when are parentheses `(...)` required before `->`, and which parameter forms are rejected by Java when using `var`?** These rules still apply in modern Java.
 
-## 2. Quy tắc dấu ngoặc tròn
+## 2. Parenthesis Rules
 
-| Danh sách tham số trước `->` | Hợp lệ? | Lý do |
+| Parameter List Before `->` | Valid? | Reason |
 | --- | --- | --- |
-| `() -> "ready"` | Có | Lambda không tham số: cặp ngoặc rỗng bắt buộc. |
-| `name -> name.strip()` | Có | Một tham số **chỉ ghi tên**, được bỏ ngoặc. |
-| `(name) -> name.strip()` | Có | Một tên tham số suy luận kiểu; có ngoặc vẫn đúng. |
-| `(var name) -> name.strip()` | Có | Có `var` thì **bắt buộc** đặt danh sách tham số trong `(...)`. |
-| `var name -> name.strip()` | **Không** | Không được bỏ ngoặc khi có bộ khai báo `var name`. |
-| `(String name) -> name.strip()` | Có | Tham số ghi kiểu tường minh cũng cần ngoặc. |
-| `(a, b) -> a + b` | Có | Từ hai tham số trở lên luôn cần ngoặc. |
-| `(var a, var b) -> a + b` | Có | Tất cả tham số đều khai báo `var`. |
-| `(int a, int b) -> a + b` | Có | Tất cả tham số khai báo kiểu tường minh. |
+| `() -> "ready"` | Yes | Zero-parameter lambda: empty parentheses are mandatory. |
+| `name -> name.strip()` | Yes | Single parameter with **bare name only**, parentheses may be omitted. |
+| `(name) -> name.strip()` | Yes | Single implicitly typed parameter name; parentheses are still valid. |
+| `(var name) -> name.strip()` | Yes | With `var`, placing the parameter list in `(...)` is **mandatory**. |
+| `var name -> name.strip()` | **No** | Parentheses cannot be omitted when `var name` is declared. |
+| `(String name) -> name.strip()` | Yes | Explicitly typed parameters also require parentheses. |
+| `(a, b) -> a + b` | Yes | Two or more parameters always require parentheses. |
+| `(var a, var b) -> a + b` | Yes | All parameters are declared with `var`. |
+| `(int a, int b) -> a + b` | Yes | All parameters declare explicit types. |
 
-**Mẹo nhớ:** Chỉ lambda có **đúng một tham số dạng tên trần** (`x -> ...`) mới được bỏ ngoặc. Đã viết `var`, kiểu tường minh, `final` hoặc annotation thì phải dùng `(...)`. Dấu ngoặc ở đây là một phần cú pháp khai báo tham số; không phải phép nhóm biểu thức tùy ý, nên `((var x)) -> ...` cũng sai.
+**Memory tip:** Only a lambda with **a single bare-name parameter** (`x -> ...`) may omit parentheses. Once you write `var`, an explicit type, `final`, or an annotation, you must use `(...)`. The parentheses here are part of parameter declaration syntax, not arbitrary expression grouping, so `((var x)) -> ...` is also invalid.
 
-## 3. Không được trộn các kiểu khai báo tham số
+## 3. Do Not Mix Parameter Declaration Styles
 
-Với lambda nhiều tham số, chọn **một** trong ba cách cho toàn bộ danh sách:
+For multi-parameter lambdas, choose **one** of three styles for the entire list:
 
-1. **Suy luận kiểu, chỉ ghi tên:** `(a, b) -> a + b`.
-2. **Suy luận kiểu, ghi `var` cho tất cả:** `(var a, var b) -> a + b`.
-3. **Ghi kiểu tường minh cho tất cả:** `(Integer a, Integer b) -> a + b`.
+1. **Inferred type, bare names only:** `(a, b) -> a + b`.
+2. **Inferred type, `var` for all:** `(var a, var b) -> a + b`.
+3. **Explicit type for all:** `(Integer a, Integer b) -> a + b`.
 
-Không được kết hợp những cách trên trong cùng một danh sách:
+Do not combine these styles in the same list:
 
 ```java
-// Các ví dụ sau cố ý SAI; không đặt trong chương trình cần biên dịch.
-(var a, b) -> a + b           // var + tên trần
-(a, var b) -> a + b           // tên trần + var
-(var a, Integer b) -> a + b   // var + kiểu tường minh
-(Integer a, var b) -> a + b   // kiểu tường minh + var
-(a, Integer b) -> a + b       // tên trần + kiểu tường minh
+// The following examples are intentionally INVALID; do not put them in a compilable program.
+(var a, b) -> a + b           // var + bare name
+(a, var b) -> a + b           // bare name + var
+(var a, Integer b) -> a + b   // var + explicit type
+(Integer a, var b) -> a + b   // explicit type + var
+(a, Integer b) -> a + b       // bare name + explicit type
 ```
 
-Quy tắc đồng nhất áp dụng cho **cách biểu diễn kiểu của tham số**, không đòi mọi tham số phải có cùng kiểu dữ liệu. Chẳng hạn, `(String key, Integer count) -> ...` là danh sách kiểu tường minh hợp lệ nếu phù hợp với functional interface. Với `var`, mọi tham số phải có `var`, còn `final` hay annotation có thể xuất hiện ở tham số cần dùng.
+The uniformity rule applies to **how parameter types are represented**, not requiring every parameter to have the same data type. For instance, `(String key, Integer count) -> ...` is a valid explicit-type list if it matches the functional interface. With `var`, every parameter must have `var`, while `final` or annotations can appear on whichever parameters need them.
 
-## 4. `final` và annotation: lý do hữu ích để dùng `var`
+## 4. `final` and Annotations: Practical Reasons to Use `var`
 
-Tham số dạng tên trần như `name -> ...` không chấp nhận modifier. Khi cần gắn annotation áp dụng cho tham số, hoặc ghi rõ `final`, có thể viết `(@InputChecked final var name) -> ...`. Annotation phải được khai báo và có target phù hợp; `@InputChecked` dưới đây là annotation tự định nghĩa cho ví dụ, không phải annotation có sẵn trong JDK.
+Bare-name parameters such as `name -> ...` do not accept modifiers. When you need to attach parameter-applicable annotations or write `final`, you can write `(@InputChecked final var name) -> ...`. Annotations must be declared and have an appropriate target; `@InputChecked` below is a custom annotation for the example, not a built-in JDK annotation.
 
-- `(final var name) -> ...`: hợp lệ; trong thân lambda không thể gán lại `name`.
-- `(@InputChecked var name) -> ...`: hợp lệ khi `@InputChecked` có `@Target(ElementType.PARAMETER)`.
-- `(@InputChecked final var name) -> ...`: hợp lệ, kết hợp annotation và `final`.
-- `(final name) -> ...` hoặc `(@InputChecked name) -> ...`: không hợp lệ; thiếu `var` hoặc kiểu tường minh sau modifier.
+- `(final var name) -> ...`: valid; inside the lambda body, `name` cannot be reassigned.
+- `(@InputChecked var name) -> ...`: valid when `@InputChecked` has `@Target(ElementType.PARAMETER)`.
+- `(@InputChecked final var name) -> ...`: valid, combining an annotation and `final`.
+- `(final name) -> ...` or `(@InputChecked name) -> ...`: invalid; missing `var` or an explicit type after the modifier.
 
-Không cần thêm `var` vào mọi lambda: khi không dùng annotation/modifier, dạng `x -> ...` hoặc `(x, y) -> ...` thường ngắn và dễ đọc hơn.
+There is no need to add `var` to every lambda: when not using annotations or modifiers, `x -> ...` or `(x, y) -> ...` is usually shorter and easier to read.
 
-## 5. Ví dụ Java 11+ chạy được
+## 5. Runnable Java 11+ Example
 
-Lưu đoạn sau vào **`LambdaVarRulesDemo.java`**:
+Save the following into **`LambdaVarRulesDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -96,14 +96,14 @@ public class LambdaVarRulesDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 trở lên (tùy chọn `--release 11` giúp kiểm tra mã tương thích Java 11):
+Compile and run with JDK 11 or later (the `--release 11` option checks Java 11 compatibility):
 
 ```bash
 javac --release 11 LambdaVarRulesDemo.java
 java LambdaVarRulesDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 ready
@@ -114,51 +114,51 @@ safe
 left-right
 ```
 
-Giải thích: `noArgs` dùng `()`; `concise` có một tên trần nên bỏ ngoặc được; `singleVar` bắt buộc có ngoặc; `sum` dùng `var` nhất quán; `annotated` cho thấy `var` hỗ trợ modifier/annotation; `typed` cho thấy khai báo tường minh cũng hợp lệ. Phương thức `String.strip()` có trong Java 11+.
+Explanation: `noArgs` uses `()`; `concise` has a single bare name so parentheses can be omitted; `singleVar` requires parentheses; `sum` uses `var` consistently; `annotated` shows `var` supporting modifiers/annotations; `typed` shows explicit declarations are also valid. The `String.strip()` method is available in Java 11+.
 
-## 6. Các cách khai báo không hợp lệ và cách sửa
+## 6. Invalid Declarations and How to Fix Them
 
-Các dòng bên dưới là **ví dụ lỗi độc lập**, cố ý không biên dịch. Chúng giả sử đã import `java.util.function.Function` và `BiFunction`:
+The lines below are **standalone error examples**, intentionally non-compilable. They assume `java.util.function.Function` and `BiFunction` are imported:
 
-| Khai báo sai | Vì sao sai? | Cách sửa |
+| Invalid Declaration | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| `Function<String,String> f = var x -> x.strip();` | `var` thiếu cặp ngoặc tham số. | `(var x) -> x.strip()` hoặc `x -> x.strip()` |
-| `BiFunction<Integer,Integer,Integer> f = (var a, b) -> a + b;` | Trộn `var` và tên trần. | `(var a, var b) -> a + b` |
-| `BiFunction<Integer,Integer,Integer> f = (a, var b) -> a + b;` | Trộn tên trần và `var`. | `(a, b) -> a + b` |
-| `BiFunction<Integer,Integer,Integer> f = (var a, int b) -> a + b;` | Trộn suy luận và kiểu tường minh. | `(int a, int b) -> a + b` hoặc cả hai `var` |
-| `BiFunction<Integer,Integer,Integer> f = (int a, var b) -> a + b;` | Trộn kiểu tường minh và `var`. | `(int a, int b) -> a + b` hoặc cả hai `var` |
-| `Function<String,String> f = (var x,) -> x.strip();` | Dấu phẩy thừa ở cuối danh sách. | `(var x) -> x.strip()` |
-| `Function<String,String> f = ((var x)) -> x.strip();` | Thừa một lớp ngoặc quanh khai báo tham số. | `(var x) -> x.strip()` |
-| `Function<String[],Integer> f = (var values[]) -> values.length;` | Không được gắn `[]` sau tên của tham số khai báo bằng `var`. | `(var values) -> values.length` |
-| `Function<String[],Integer> f = (var... values) -> values.length;` | `var` không dùng làm kiểu của khai báo varargs. | `(String[] values) -> values.length` hoặc `(String... values) -> values.length` |
-| `Function<String,String> f = (final x) -> x.strip();` | Modifier `final` yêu cầu `var` hoặc một kiểu tường minh. | `(final var x) -> x.strip()` |
-| `BiFunction<Integer,Integer,Integer> f = (var x, var x) -> x;` | Hai tham số có cùng tên. | Đổi tên, ví dụ `(var x, var y) -> x` |
-| `var f = (var x) -> x.strip();` | Lambda cần kiểu đích để suy luận tham số; một biến `var` đơn lẻ không cung cấp kiểu đích. | `Function<String,String> f = (var x) -> x.strip();` |
+| `Function<String,String> f = var x -> x.strip();` | `var` is missing parameter parentheses. | `(var x) -> x.strip()` or `x -> x.strip()` |
+| `BiFunction<Integer,Integer,Integer> f = (var a, b) -> a + b;` | Mixes `var` and a bare name. | `(var a, var b) -> a + b` |
+| `BiFunction<Integer,Integer,Integer> f = (a, var b) -> a + b;` | Mixes a bare name and `var`. | `(a, b) -> a + b` |
+| `BiFunction<Integer,Integer,Integer> f = (var a, int b) -> a + b;` | Mixes inferred and explicit types. | `(int a, int b) -> a + b` or both `var` |
+| `BiFunction<Integer,Integer,Integer> f = (int a, var b) -> a + b;` | Mixes explicit type and `var`. | `(int a, int b) -> a + b` or both `var` |
+| `Function<String,String> f = (var x,) -> x.strip();` | Trailing comma at the end of the list. | `(var x) -> x.strip()` |
+| `Function<String,String> f = ((var x)) -> x.strip();` | Extra layer of parentheses around parameter declaration. | `(var x) -> x.strip()` |
+| `Function<String[],Integer> f = (var values[]) -> values.length;` | Cannot append `[]` after the name of a parameter declared with `var`. | `(var values) -> values.length` |
+| `Function<String[],Integer> f = (var... values) -> values.length;` | `var` cannot be used as the type of a varargs declaration. | `(String[] values) -> values.length` or `(String... values) -> values.length` |
+| `Function<String,String> f = (final x) -> x.strip();` | The `final` modifier requires `var` or an explicit type. | `(final var x) -> x.strip()` |
+| `BiFunction<Integer,Integer,Integer> f = (var x, var x) -> x;` | Two parameters have the same name. | Rename one, e.g., `(var x, var y) -> x` |
+| `var f = (var x) -> x.strip();` | A lambda needs a target type to infer parameters; a standalone `var` variable provides no target type. | `Function<String,String> f = (var x) -> x.strip();` |
 
-**Phân biệt lỗi cú pháp và lỗi kiểu:** `(var values)` vẫn hoàn toàn hợp lệ khi kiểu suy luận là mảng, ví dụ `Function<String[], Integer> size = (var values) -> values.length;`. Lỗi nằm ở việc tự viết `values[]` hoặc `var...` trong khai báo, không phải ở chuyện `var` có thể suy luận một kiểu mảng.
+**Distinguishing syntax errors from type errors:** `(var values)` is completely valid when the inferred type is an array, for example `Function<String[], Integer> size = (var values) -> values.length;`. The error lies in writing `values[]` or `var...` in the declaration, not in whether `var` can infer an array type.
 
-Kể cả cú pháp đúng, lambda vẫn phải phù hợp chữ ký của functional interface: số tham số, kiểu tham số, kiểu trả về và checked exception. Ví dụ `Function<String, Integer> length = (var s) -> s.length();` hợp lệ vì `s` được suy luận là `String` và thân trả `int` (được boxing thành `Integer`).
+Even with valid syntax, the lambda must still match the functional interface's signature: parameter count, parameter types, return type, and checked exceptions. For example, `Function<String, Integer> length = (var s) -> s.length();` is valid because `s` is inferred as `String` and the body returns `int` (boxed into `Integer`).
 
-## 7. Quy trình kiểm tra nhanh khi trình biên dịch báo lỗi
+## 7. Quick Checklist When the Compiler Reports an Error
 
-1. **Đếm tham số:** không tham số dùng `()`; một tên trần có thể bỏ ngoặc; mọi trường hợp `var` và từ hai tham số trở lên đều dùng `(...)`.
-2. **Soát cả danh sách:** nếu đã chọn `var` thì từng tham số phải có `var`; đừng trộn với tên trần hoặc kiểu tường minh.
-3. **Soát modifier:** `final` và annotation chỉ có trong cách khai báo đầy đủ (`var` hoặc kiểu cụ thể); annotation cần target đúng.
-4. **Soát cấu trúc:** không có dấu phẩy cuối, ngoặc lồng thừa, tên trùng, `var name[]` hoặc `var...`.
-5. **Soát kiểu đích:** khai báo biến bằng `Function`, `BiFunction` hay interface chức năng tương ứng; hoặc truyền lambda vào vị trí mà kiểu đích đã xác định.
-6. **Biên dịch đúng phiên bản:** tính năng `var` ở tham số lambda bắt đầu từ Java 11; các lệnh ở mục 5 dùng `--release 11` để kiểm tra tính tương thích.
+1. **Count parameters:** zero parameters use `()`; a single bare name may omit parentheses; all `var` cases and two or more parameters use `(...)`.
+2. **Check the entire list:** if `var` is chosen, every parameter must have `var`; do not mix with bare names or explicit types.
+3. **Check modifiers:** `final` and annotations belong only in full declarations (`var` or concrete types); annotations need the right target.
+4. **Check structure:** no trailing commas, extra nested parentheses, duplicate names, `var name[]`, or `var...`.
+5. **Check the target type:** declare the variable with `Function`, `BiFunction`, or the corresponding functional interface; or pass the lambda where the target type is already determined.
+6. **Compile with the right version:** `var` in lambda parameters starts in Java 11; the commands in Section 5 use `--release 11` to verify compatibility.
 
-**Lưu ý về Java mới hơn:** từ Java 22, `_` có thể được dùng làm *tham số vô danh* của lambda khi không cần gọi tên tham số. Đó là một tính năng riêng, không thay đổi quy tắc `var`/dấu ngoặc/trộn kiểu ở trên. Những ví dụ chạy được trong bài được giữ tương thích Java 11.
+**Note on newer Java versions:** starting in Java 22, `_` can be used as an *unnamed parameter* in a lambda when the parameter name does not need to be referenced. That is a separate feature and does not change the `var`/parenthesis/type-mixing rules above. The runnable examples in this lesson are kept Java 11-compatible.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- `x -> ...` là trường hợp một tham số tên trần có thể bỏ `(...)`.
-- `(var x) -> ...` mới là cách viết đúng khi dùng `var`; `var x -> ...` sai.
-- Lambda nhiều tham số: **tất cả tên trần**, **tất cả `var`**, hoặc **tất cả kiểu tường minh**.
-- `var` hỗ trợ annotation và `final` trên tham số; kiểu vẫn được suy luận từ functional interface.
-- Một khai báo lambda phải có kiểu đích hợp lệ; `var f = (var x) -> ...` không tự cung cấp kiểu đích.
+- `x -> ...` is the single bare-name parameter case where `(...)` may be omitted.
+- `(var x) -> ...` is the required syntax when using `var`; `var x -> ...` is invalid.
+- Multi-parameter lambdas: **all bare names**, **all `var`**, or **all explicit types**.
+- `var` supports annotations and `final` on parameters; types are still inferred from the functional interface.
+- A lambda declaration must have a valid target type; `var f = (var x) -> ...` does not provide a target type on its own.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
 - [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323)
 - [Java Language Specification, `15.27.1 — Lambda Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.1)

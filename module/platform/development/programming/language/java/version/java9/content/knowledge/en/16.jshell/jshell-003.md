@@ -1,28 +1,28 @@
-# Khai báo lại trong JShell và ảnh hưởng tới đoạn mã phụ thuộc
+# Redeclaration in JShell and Its Impact on Dependent Code
 
-## 1. Snippet và quan hệ phụ thuộc trong JShell
+## 1. Snippets and Dependency Relationships in JShell
 
-JShell là môi trường tương tác của JDK, cho phép nhập từng khai báo, biểu thức hoặc câu lệnh và tiếp tục sử dụng chúng trong cùng một phiên. Mỗi đơn vị nhập được quản lý như một **snippet**. Những loại snippet thường gặp gồm:
+JShell is an interactive environment in the JDK that lets you enter declarations, expressions, or statements one by one and continue using them in the same session. Each unit of input is managed as a **snippet**. Common snippet kinds include:
 
-- Khai báo biến.
-- Khai báo phương thức.
-- Khai báo lớp, interface, enum hoặc record.
-- Khai báo import.
-- Biểu thức và câu lệnh thực thi.
+- Variable declarations.
+- Method declarations.
+- Class, interface, enum, or record declarations.
+- Import declarations.
+- Executable expressions and statements.
 
-Một snippet có thể phụ thuộc vào snippet khác. Ví dụ, phương thức calculate có thể gọi phương thức missing; lớp Order có thể khai báo một trường kiểu Customer. Nếu dependency chưa tồn tại, JShell có thể giữ snippet ở trạng thái có thể khôi phục. Khi dependency được khai báo, JShell đánh giá lại những snippet bị ảnh hưởng và cập nhật trạng thái của chúng.
+One snippet can depend on another snippet. For example, a calculate method may call a missing method; an Order class may declare a field of type Customer. If a dependency does not exist yet, JShell can hold the snippet in a recoverable state. When the dependency is declared, JShell re-evaluates the affected snippets and updates their state.
 
-Cần phân biệt ba tình huống:
+Three situations must be distinguished:
 
-1. **Khai báo lại**: nhập một khai báo mới trùng với khai báo đã có để cập nhật snippet.
-2. **Thay đổi giá trị**: gán giá trị mới cho biến đã tồn tại. Đây là một thao tác thực thi, không phải lúc nào cũng là thay thế khai báo biến.
-3. **Dependency thay đổi**: khai báo mà snippet khác tham chiếu bị thay thế, bị loại bỏ hoặc được bổ sung. JShell có thể đánh giá lại snippet phụ thuộc và thay đổi trạng thái của chúng.
+1. **Redeclaration**: entering a new declaration that matches an existing declaration to update the snippet.
+2. **Value change**: assigning a new value to an existing variable. This is an execution operation, not always a replacement of the variable declaration.
+3. **Dependency change**: a declaration referenced by other snippets is replaced, dropped, or added. JShell can re-evaluate dependent snippets and change their status.
 
-## 2. Khai báo lại biến và giá trị của đoạn mã phụ thuộc
+## 2. Redeclaring Variables and the Values of Dependent Code
 
-Khi khai báo lại một biến cùng tên, JShell thay thế snippet khai báo biến cũ. Giá trị của một biến khác đã được tính từ trước không tự động được tính lại.
+When you redeclare a variable with the same name, JShell replaces the old variable declaration snippet. The value of another variable that was already computed earlier is not automatically recalculated.
 
-Ví dụ trong một phiên JShell:
+Example in a JShell session:
 
 ~~~text
 jshell> int price = 100;
@@ -38,9 +38,9 @@ jshell> total
 total ==> 200
 ~~~
 
-Sau khi khai báo lại price, giá trị hiện tại của price là 150. total vẫn là 200 vì phép nhân đã được thực hiện khi khai báo total. JShell không lưu biểu thức price * 2 như một công thức tự động cập nhật theo giá trị của price.
+After redeclaring price, the current value of price is 150. total remains 200 because the multiplication was executed when total was declared. JShell does not store the expression price * 2 as a formula that automatically updates with the value of price.
 
-Muốn tính lại total, hãy đánh giá lại biểu thức:
+To recalculate total, re-evaluate the expression:
 
 ~~~text
 jshell> int total = price * 2;
@@ -50,20 +50,20 @@ jshell> total
 total ==> 300
 ~~~
 
-Một phép gán cũng có thể cập nhật giá trị biến mà không khai báo lại kiểu:
+An assignment can also update a variable's value without redeclaring its type:
 
 ~~~text
 jshell> price = 175;
 price ==> 175
 ~~~
 
-Dù dùng phép gán hay khai báo lại, các giá trị đã được tính và lưu ở những biến khác vẫn cần được tính lại khi muốn cập nhật kết quả. Không nên nhầm dependency ở mức khai báo với một hệ thống tự động tính toán phản ứng theo dữ liệu.
+Whether using assignment or redeclaration, values already computed and stored in other variables still need to be recomputed when you want updated results. Do not confuse declaration-level dependencies with a reactive data-driven recalculation system.
 
-## 3. Khai báo lại phương thức có cùng chữ ký
+## 3. Redeclaring a Method with the Same Signature
 
-Khi nhập lại một phương thức có cùng chữ ký, JShell thay thế định nghĩa phương thức trước đó. Những phương thức gọi nó vẫn có thể sử dụng phần thân mới khi được gọi lần tiếp theo.
+When you re-enter a method with the same signature, JShell replaces the previous method definition. Methods that call it can still use the new body the next time they are called.
 
-Ví dụ:
+Example:
 
 ~~~text
 jshell> int fee(int base) {
@@ -88,15 +88,15 @@ jshell> finalPrice(100)
 $2 ==> 120
 ~~~
 
-finalPrice không cần khai báo lại. Phần thân của nó gọi fee(int), và lần gọi mới sẽ sử dụng định nghĩa fee vừa được cập nhật.
+finalPrice does not need to be redeclared. Its body calls fee(int), and the new call uses the updated fee definition.
 
-Trong Java, **method signature không bao gồm kiểu trả về**. Chữ ký phương thức được xác định bởi tên phương thức, các tham số kiểu và danh sách kiểu tham số. Kiểu trả về và danh sách throws không dùng để phân biệt overload. Vì vậy, không thể tạo hai overload chỉ bằng cách thay đổi kiểu trả về.
+In Java, **a method signature does not include the return type**. A method signature is determined by the method name, type parameters, and parameter type list. The return type and throws clause are not used to distinguish overloads. Therefore, you cannot create two overloads merely by changing the return type.
 
-Nếu muốn thay đổi phần triển khai nhưng giữ nguyên cách gọi, hãy giữ nguyên tên và kiểu tham số. Khi chữ ký giữ nguyên, các đoạn mã phụ thuộc vẫn có thể gọi phương thức theo hợp đồng cũ và nhận phần triển khai mới.
+If you want to change the implementation while keeping the calling pattern unchanged, keep the name and parameter types the same. When the signature remains unchanged, dependent code can still call the method under the old contract and receive the new implementation.
 
-## 4. Overload khác với khai báo lại
+## 4. Overloading vs. Redeclaration
 
-Hai phương thức có cùng tên nhưng khác danh sách kiểu tham số là hai overload. Thêm overload mới không đồng nghĩa với việc thay thế phương thức cũ.
+Two methods with the same name but different parameter type lists are two overloads. Adding a new overload does not mean replacing the old method.
 
 ~~~java
 int twice(int value) {
@@ -108,23 +108,23 @@ int twice(long value) {
 }
 ~~~
 
-Hai phương thức cùng tồn tại:
+Both methods coexist:
 
-- twice(3) chọn overload nhận int và trả về 6.
-- twice(3L) chọn overload nhận long và trả về 9.
+- twice(3) selects the overload taking int and returns 6.
+- twice(3L) selects the overload taking long and returns 9.
 
-Khi một phương thức phụ thuộc gọi twice(3), trình biên dịch chọn overload phù hợp với kiểu đối số. Thêm overload long không làm lời gọi đang truyền int tự chuyển sang overload long.
+When a dependent method calls twice(3), the compiler chooses the overload matching the argument type. Adding a long overload does not cause an existing call passing an int to switch to the long overload.
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Khác danh sách tham số có thể tạo overload.
-- Khác kiểu trả về nhưng cùng tên và cùng kiểu tham số không tạo overload hợp lệ.
-- Khi cập nhật phần thân của một phương thức, giữ nguyên chữ ký để thay thế đúng khai báo đang có.
-- Khi thêm overload, kiểm tra các lời gọi hiện tại để hiểu quy tắc chọn phương thức và tránh lời gọi trở nên mơ hồ.
+- Different parameter lists can create overloads.
+- A different return type with the same name and same parameter types does not create a valid overload.
+- When updating a method's body, keep the signature identical to replace the existing declaration properly.
+- When adding overloads, check existing call sites to understand overload resolution rules and avoid ambiguous calls.
 
-## 5. Khi dependency bị loại bỏ hoặc chưa được khai báo
+## 5. When a Dependency Is Dropped or Not Yet Declared
 
-Xét một phương thức gọi một phương thức khác chưa tồn tại:
+Consider a method that calls another method that does not exist yet:
 
 ~~~java
 int calculate() {
@@ -132,9 +132,9 @@ int calculate() {
 }
 ~~~
 
-JShell có thể nhận diện đây là một khai báo phương thức nhưng chưa thể sử dụng nó bình thường vì thiếu missing. Snippet có thể ở trạng thái RECOVERABLE_DEFINED.
+JShell can recognize this as a method declaration, but cannot use it normally because missing is absent. The snippet may be in the RECOVERABLE_DEFINED state.
 
-Khi khai báo dependency:
+When the dependency is declared:
 
 ~~~java
 int missing() {
@@ -142,18 +142,18 @@ int missing() {
 }
 ~~~
 
-JShell cập nhật trạng thái của calculate thành VALID. Những event được trả về khi đánh giá khai báo missing có thể chứa cả event của phương thức mới và event cho calculate được khôi phục.
+JShell updates the status of calculate to VALID. The events returned when evaluating the missing declaration can include both the event for the new method and an event for calculate being recovered.
 
-Nếu loại bỏ dependency bằng /drop, các snippet phụ thuộc có thể quay lại trạng thái có thể khôi phục. Ví dụ:
+If the dependency is removed using /drop, dependent snippets can return to a recoverable state. For example:
 
-1. Khai báo missing.
-2. Khai báo calculate gọi missing.
-3. Dùng /drop với ID của snippet missing.
-4. Kiểm tra trạng thái calculate: dependency không còn nên calculate chuyển sang RECOVERABLE_DEFINED.
-5. Khai báo lại missing với chữ ký tương thích.
-6. JShell đánh giá lại calculate và đưa nó về VALID.
+1. Declare missing.
+2. Declare calculate calling missing.
+3. Use /drop with the ID of the missing snippet.
+4. Check the status of calculate: the dependency is gone, so calculate transitions to RECOVERABLE_DEFINED.
+5. Redeclare missing with a compatible signature.
+6. JShell re-evaluates calculate and brings it back to VALID.
 
-Với dependency là kiểu dữ liệu, trạng thái có thể khác. Ví dụ:
+For a type dependency, the status may differ. For example:
 
 ~~~java
 class Order {
@@ -161,55 +161,55 @@ class Order {
 }
 ~~~
 
-Nếu Customer chưa tồn tại, khai báo Order có thể ở trạng thái RECOVERABLE_NOT_DEFINED. Khi khai báo class Customer xuất hiện, JShell có thể khôi phục Order về VALID.
+If Customer does not exist yet, the Order declaration may be in the RECOVERABLE_NOT_DEFINED state. When the class Customer declaration appears, JShell can recover Order to VALID.
 
-Điểm cần nhớ là snippet phụ thuộc được khôi phục theo khai báo mà nó cần. Việc thêm một dependency không tự động làm mọi giá trị đã tính trong phiên thay đổi.
+The key point to remember is that a dependent snippet is recovered based on the declarations it needs. Adding a dependency does not automatically cause every previously computed value in the session to change.
 
-## 6. Các trạng thái của snippet
+## 6. Snippet Statuses
 
-JShell API biểu diễn trạng thái bằng Snippet.Status. Các trạng thái thường cần nhận biết:
+The JShell API represents status using Snippet.Status. Common statuses to recognize:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| VALID | Snippet hợp lệ và có thể được sử dụng |
-| RECOVERABLE_DEFINED | Khai báo đã được nhận diện nhưng còn tham chiếu chưa giải quyết; có thể khôi phục khi dependency xuất hiện |
-| RECOVERABLE_NOT_DEFINED | Snippet chưa tạo được định nghĩa có thể sử dụng vì còn dependency chưa giải quyết |
-| REJECTED | Snippet bị từ chối do lỗi không thể khôi phục chỉ bằng cách bổ sung dependency |
-| OVERWRITTEN | Snippet cũ đã bị khai báo mới thay thế |
-| DROPPED | Snippet đã bị loại bỏ khỏi trạng thái phiên |
+| VALID | The snippet is valid and can be used |
+| RECOVERABLE_DEFINED | The declaration is recognized, but still has unresolved references; it can recover when the dependency appears |
+| RECOVERABLE_NOT_DEFINED | The snippet cannot yet produce a usable definition because of unresolved dependencies |
+| REJECTED | The snippet was rejected due to an error that cannot be recovered merely by adding dependencies |
+| OVERWRITTEN | The old snippet was replaced by a new declaration |
+| DROPPED | The snippet was removed from the session state |
 
-Hai trạng thái recoverable không có nghĩa là đoạn mã đã chạy thành công. Chúng cho biết JShell có thể đánh giá lại snippet khi dependency cần thiết được cung cấp.
+The two recoverable statuses do not mean the code ran successfully. They indicate that JShell can re-evaluate the snippet when the required dependencies are provided.
 
-OVERWRITTEN và DROPPED cũng khác nhau:
+OVERWRITTEN and DROPPED also differ:
 
-- OVERWRITTEN xuất hiện khi một khai báo mới thay thế snippet cũ, chẳng hạn khai báo lại phương thức cùng chữ ký.
-- DROPPED xuất hiện khi người dùng chủ động loại bỏ snippet bằng lệnh /drop hoặc API tương ứng.
+- OVERWRITTEN occurs when a new declaration replaces an old snippet, such as redeclaring a method with the same signature.
+- DROPPED occurs when the user explicitly removes a snippet with the /drop command or the corresponding API.
 
-Có thể dùng /list để xem các snippet hiện tại và /list -all để xem cả những snippet đã bị ghi đè hoặc loại bỏ.
+You can use /list to view current snippets and /list -all to view overwritten or dropped ones as well.
 
-## 7. Theo dõi thay đổi bằng SnippetEvent
+## 7. Tracking Changes with SnippetEvent
 
-JShell API trả về danh sách SnippetEvent từ phương thức eval và drop. Danh sách này có thể chứa snippet vừa được nhập cùng những snippet phụ thuộc có trạng thái thay đổi.
+The JShell API returns a list of SnippetEvent objects from the eval and drop methods. This list can contain the newly entered snippet as well as dependent snippets whose status changed.
 
-Các thành phần quan trọng:
+Key members:
 
-- **snippet()**: snippet mà event mô tả.
-- **previousStatus()**: trạng thái trước khi event xảy ra.
-- **status()**: trạng thái sau khi event xảy ra.
-- **isSignatureChange()**: cho biết chữ ký của snippet có thay đổi hay không.
-- **causeSnippet()**: snippet gây ra thay đổi phụ thuộc, nếu có.
-- **value()**: giá trị kết quả của snippet thực thi, nếu có.
-- **exception()**: ngoại lệ phát sinh khi đánh giá snippet, nếu có.
+- **snippet()**: the snippet that the event describes.
+- **previousStatus()**: the status before the event occurred.
+- **status()**: the status after the event occurred.
+- **isSignatureChange()**: indicates whether the snippet's signature changed.
+- **causeSnippet()**: the snippet that caused the dependency change, if any.
+- **value()**: the result value of an executable snippet, if any.
+- **exception()**: the exception thrown when evaluating the snippet, if any.
 
-Ví dụ, khi khai báo phương thức phụ thuộc vào một phương thức chưa tồn tại, event đầu tiên cho biết phương thức mới đang ở trạng thái RECOVERABLE_DEFINED. Khi dependency xuất hiện, danh sách event có thể chứa một event khác cho snippet phụ thuộc, với chuyển trạng thái RECOVERABLE_DEFINED sang VALID và causeSnippet trỏ tới khai báo dependency.
+For example, when declaring a method that depends on a nonexistent method, the first event indicates the new method is in RECOVERABLE_DEFINED status. When the dependency appears, the event list may contain another event for the dependent snippet, transitioning from RECOVERABLE_DEFINED to VALID, with causeSnippet pointing to the dependency declaration.
 
-isSignatureChange() giúp phân biệt thay đổi chữ ký với thay đổi phần triển khai. Ví dụ, khi chỉ sửa phần thân của fee(int) và giữ nguyên chữ ký, JShell thay thế snippet cũ nhưng không xem đó là thay đổi chữ ký. Khi thay đổi chữ ký của một khai báo, các snippet tham chiếu tới khai báo đó cần được kiểm tra lại.
+isSignatureChange() helps distinguish signature changes from implementation changes. For example, when changing only the body of fee(int) while keeping the signature identical, JShell replaces the old snippet without treating it as a signature change. When a declaration's signature changes, snippets referencing that declaration must be rechecked.
 
-## 8. Ví dụ hoàn chỉnh với JShell API
+## 8. Complete Example with the JShell API
 
-Chương trình sau tạo một phiên JShell, khai báo phương thức có dependency chưa tồn tại, bổ sung dependency, gọi phương thức rồi loại bỏ dependency. Chương trình in trạng thái của snippet sau từng bước.
+The following program creates a JShell session, declares a method with a missing dependency, adds the dependency, calls the method, and then drops the dependency. The program prints the snippet's status after each step.
 
-Tệp InspectDependencies.java:
+File InspectDependencies.java:
 
 ~~~java
 import jdk.jshell.JShell;
@@ -251,7 +251,7 @@ public class InspectDependencies {
 }
 ~~~
 
-Biên dịch và chạy trên JDK có module jdk.jshell:
+Compile and run on a JDK with the jdk.jshell module:
 
 ~~~bash
 javac --add-modules jdk.jshell InspectDependencies.java
@@ -267,9 +267,9 @@ calculate() = 42
 After drop: RECOVERABLE_DEFINED
 ~~~
 
-Ví dụ minh họa vòng đời của dependency: khai báo phụ thuộc được giữ ở trạng thái recoverable, chuyển sang VALID khi dependency xuất hiện, thực thi thành công, rồi trở lại trạng thái recoverable khi dependency bị loại bỏ.
+The example illustrates the dependency lifecycle: the dependent declaration is held in a recoverable state, transitions to VALID when the dependency appears, executes successfully, and then returns to a recoverable state when the dependency is dropped.
 
-Trong ứng dụng modular, cần khai báo module công cụ:
+In a modular application, declare the tool module:
 
 ~~~java
 module com.acme.jshell.inspector {
@@ -277,41 +277,41 @@ module com.acme.jshell.inspector {
 }
 ~~~
 
-Đây là API để tích hợp JShell vào chương trình Java. Nếu chỉ muốn thử nghiệm tương tác, có thể chạy lệnh jshell trực tiếp từ JDK.
+This is the API for integrating JShell into a Java program. If you only want interactive experimentation, you can run the jshell command directly from the JDK.
 
-## 9. Các lệnh JShell hữu ích khi kiểm tra dependency
+## 9. Useful JShell Commands When Inspecting Dependencies
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| /list | Liệt kê các snippet trong phiên |
-| /list -all | Liệt kê cả snippet đã bị ghi đè hoặc loại bỏ |
-| /vars | Liệt kê các biến |
-| /methods | Liệt kê các phương thức |
-| /types | Liệt kê các kiểu |
-| /drop <snippet-id> | Loại bỏ snippet theo ID |
-| /help | Xem trợ giúp |
-| /exit | Kết thúc phiên |
+| /list | List snippets in the session |
+| /list -all | List overwritten or dropped snippets as well |
+| /vars | List variables |
+| /methods | List methods |
+| /types | List types |
+| /drop <snippet-id> | Remove a snippet by ID |
+| /help | View help |
+| /exit | End the session |
 
-Một quy trình kiểm tra thực tế:
+A practical inspection workflow:
 
-1. Dùng /list để tìm snippet ID của khai báo cần sửa hoặc loại bỏ.
-2. Xác định snippet nào đang gọi phương thức hoặc tham chiếu kiểu đó.
-3. Nếu cập nhật phần thân phương thức, giữ nguyên chữ ký khi muốn các lời gọi hiện tại tiếp tục hoạt động.
-4. Nếu thêm overload, kiểm tra kiểu đối số để xác định phương thức được chọn.
-5. Nếu loại bỏ dependency, kiểm tra trạng thái các snippet phụ thuộc bằng JShell API hoặc nhập lại dependency tương thích.
-6. Đánh giá lại biểu thức đã lưu kết quả khi cần tính toán lại giá trị.
-7. Chạy lại các lời gọi quan trọng và xác nhận kết quả mới.
+1. Use /list to find the snippet ID of the declaration to modify or remove.
+2. Identify which snippets call that method or reference that type.
+3. If updating a method body, keep the signature identical when you want existing callers to continue working.
+4. If adding an overload, check argument types to determine which method is selected.
+5. If removing a dependency, check the status of dependent snippets via the JShell API or re-enter a compatible dependency.
+6. Re-evaluate expressions that stored results when values need to be recalculated.
+7. Re-run important calls and verify the new results.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Khai báo lại biến sẽ tự tính lại mọi biến phụ thuộc | Biến khác đã lưu kết quả cũ; cần đánh giá lại biểu thức nếu muốn cập nhật |
-| Sửa phần thân phương thức bắt buộc phải khai báo lại mọi phương thức gọi nó | Khi chữ ký giữ nguyên, lời gọi tiếp theo có thể dùng phần thân mới |
-| Thay kiểu trả về tạo ra overload | Kiểu trả về không thuộc method signature và không dùng để phân biệt overload |
-| Thêm phương thức cùng tên luôn thay thế phương thức cũ | Khác danh sách tham số tạo overload; phương thức cũ vẫn có thể tồn tại |
-| RECOVERABLE_DEFINED có nghĩa snippet đã chạy thành công | Snippet còn tham chiếu chưa giải quyết và chưa thể sử dụng bình thường |
-| /drop chỉ xóa một dòng khỏi lịch sử | Lệnh loại bỏ snippet khỏi trạng thái phiên và có thể ảnh hưởng tới snippet phụ thuộc |
-| Chỉ cần kiểm tra event của snippet vừa nhập | Danh sách event có thể chứa cả snippet phụ thuộc được đánh giá lại |
+| Redeclaring a variable automatically recalculates all dependent variables | Other variables already stored old results; expressions must be re-evaluated to update them |
+| Modifying a method body requires redeclaring every method that calls it | When the signature remains unchanged, subsequent calls can use the new body |
+| Changing the return type creates an overload | The return type is not part of the method signature and is not used to distinguish overloads |
+| Adding a method with the same name always replaces the old method | Different parameter lists create overloads; the old method can still exist |
+| RECOVERABLE_DEFINED means the snippet ran successfully | The snippet still has unresolved references and cannot yet be used normally |
+| /drop only deletes a line from history | The command removes the snippet from session state and can affect dependent snippets |
+| Only the event for the newly entered snippet needs checking | The event list can also contain dependent snippets that were re-evaluated |
 
-Khi khai báo lại trong JShell, hãy xác định đúng snippet cần thay đổi, phân biệt thay thế cùng chữ ký với overload, và theo dõi trạng thái những snippet phụ thuộc. JShell giúp phát hiện và khôi phục dependency ở mức khai báo; các giá trị đã tính trước vẫn cần được đánh giá lại khi muốn có kết quả mới.
+When redeclaring in JShell, identify the exact snippet to change, distinguish same-signature replacement from overloading, and monitor the status of dependent snippets. JShell helps detect and recover dependencies at the declaration level; previously computed values still need to be re-evaluated when you want new results.

@@ -1,8 +1,8 @@
-# Record lồng nhau và tính static ngầm định
+# Nested Records and Implicit Static Semantics
 
-## 1. Record có thể được khai báo bên trong kiểu khác
+## 1. Records Can Be Declared Inside Other Types
 
-Record không nhất thiết phải là kiểu top-level. Java cho phép khai báo record bên trong class, interface hoặc một record khác. Record được khai báo như thành viên của kiểu bao ngoài được gọi là *member record*.
+A record does not have to be a top-level type. Java allows declaring a record inside a class, interface, or another record. A record declared as a member of an enclosing type is called a *member record*.
 
 ~~~java
 class Order {
@@ -10,30 +10,30 @@ class Order {
 }
 ~~~
 
-Có thể dùng kiểu lồng qua tên đầy đủ:
+The nested type can be used via its qualified name:
 
 ~~~java
 Order.Item item = new Order.Item("SKU-01", 2);
 System.out.println(item.sku());
 ~~~
 
-Điểm quan trọng là member record **ngầm định là static**. Vì vậy, `Item` không gắn với một instance cụ thể của `Order`; không cần tạo `Order` trước rồi mới tạo `Item`.
+The key point is that a member record is **implicitly static**. Therefore, `Item` is not tied to a specific instance of `Order`; you do not need to create an `Order` first before creating an `Item`.
 
-Quy tắc này là phần ổn định của Java record từ Java 16. Nó cũng áp dụng cho record được khai báo bên trong record khác và cho local record được khai báo trong một block.
+This rule is a stable part of Java records since Java 16. It also applies to records declared inside another record and to local records declared inside a block.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Nhận diện member record và local record.
-- Hiểu ý nghĩa của tính static ngầm định.
-- Tạo và tham chiếu nested record qua tên kiểu bao ngoài.
-- Hiểu vì sao nested record không truy cập trực tiếp instance member của kiểu bao ngoài.
-- Tổ chức generic record lồng nhau mà không phụ thuộc type parameter của outer class.
-- Dùng record lồng nhau trong interface và mô hình thông điệp.
-- Phân biệt nested record với component chứa một record khác.
+- Identify member records and local records.
+- Understand the meaning of implicit static semantics.
+- Instantiate and reference nested records via the enclosing type name.
+- Understand why nested records cannot directly access instance members of the enclosing type.
+- Organize nested generic records without depending on an outer class's type parameters.
+- Use nested records inside interfaces and message models.
+- Distinguish nested records from a component containing another record.
 
-## 2. Member record ngầm định là static
+## 2. Member Records Are Implicitly Static
 
-Khi khai báo record bên trong một class:
+When declaring a record inside a class:
 
 ~~~java
 class Customer {
@@ -43,7 +43,7 @@ class Customer {
 }
 ~~~
 
-Java hiểu `Snapshot` là một static member type. Có thể hình dung tương đương về mặt quan hệ thành viên:
+Java treats `Snapshot` as a static member type. You can think of it as equivalent in member relationship to:
 
 ~~~java
 class Customer {
@@ -53,36 +53,36 @@ class Customer {
 }
 ~~~
 
-Từ khóa `static` không cần viết trong khai báo member record vì tính chất này đã được quy định ngầm định. Điều đó có các hệ quả:
+The `static` keyword does not need to be written in a member record declaration because this property is specified implicitly. This has the following consequences:
 
-- `Snapshot` thuộc về kiểu `Customer`, không thuộc một object `Customer` cụ thể.
-- Không có tham chiếu `Customer.this` tự động bên trong `Snapshot`.
-- Không thể đọc trực tiếp field instance `id` của một object `Customer` bao ngoài.
-- Có thể tạo `Customer.Snapshot` mà không cần tạo `Customer`.
-- Nested record có thể truy cập thành viên static của kiểu bao ngoài theo quy tắc truy cập Java.
+- `Snapshot` belongs to the `Customer` type, not to a specific `Customer` object.
+- There is no automatic `Customer.this` reference inside `Snapshot`.
+- You cannot directly read the `id` instance field of an enclosing `Customer` object.
+- You can instantiate `Customer.Snapshot` without creating a `Customer`.
+- Nested records can access static members of the enclosing type according to Java access rules.
 
-Ví dụ tạo object:
+Object creation example:
 
 ~~~java
 Customer.Snapshot snapshot =
     new Customer.Snapshot("Lan");
 ~~~
 
-Không dùng cú pháp tạo inner class thông thường:
+Do not use regular inner-class instantiation syntax:
 
 ~~~java
 Customer customer = new Customer();
 
-// Không hợp lệ: Snapshot là static member type,
-// không phải inner class gắn với instance customer.
+// Invalid: Snapshot is a static member type,
+// not an inner class tied to the customer instance.
 // Customer.Snapshot snapshot = customer.new Snapshot("Lan");
 ~~~
 
-Đây là khác biệt thực tế giữa member record và một inner class không static thông thường.
+This is the practical difference between a member record and a regular non-static inner class.
 
-## 3. Nested record không có enclosing instance
+## 3. Nested Records Have No Enclosing Instance
 
-Một inner class không static thông thường có thể truy cập instance member của object bao ngoài:
+A regular non-static inner class can access instance members of the enclosing object:
 
 ~~~java
 class Account {
@@ -100,7 +100,7 @@ class Account {
 }
 ~~~
 
-Member record không có quan hệ enclosing instance như vậy:
+A member record has no such enclosing instance relationship:
 
 ~~~java
 class Account {
@@ -111,7 +111,7 @@ class Account {
     }
 
     record View(String label) {
-        // Không hợp lệ: record View không có Account.this.
+        // Invalid: record View has no Account.this.
         // String id() {
         //     return Account.this.accountId;
         // }
@@ -119,11 +119,11 @@ class Account {
 }
 ~~~
 
-`View` chỉ biết những gì được khai báo trong component, tham số phương thức hoặc những thành viên static có thể truy cập. Đây là hệ quả của tính static ngầm định.
+`View` only knows what is declared in its components, method parameters, or accessible static members. This is a consequence of implicit static semantics.
 
-### Nếu cần dữ liệu của outer object, hãy truyền rõ ràng
+### If Data from an Outer Object Is Needed, Pass It Explicitly
 
-Có thể truyền object bao ngoài thành một component:
+You can pass the enclosing object as a component:
 
 ~~~java
 class Account {
@@ -141,7 +141,7 @@ class Account {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Account account = new Account("ACC-100");
@@ -150,13 +150,13 @@ Account.View view = new Account.View(account, "Primary");
 System.out.println(view.accountId()); // ACC-100
 ~~~
 
-Nested record vẫn không tự giữ enclosing instance. `Account` ở đây là một component tường minh, vì vậy quan hệ tham chiếu được thể hiện trong header và có thể được kiểm soát như dữ liệu của record.
+The nested record still does not automatically retain an enclosing instance. Here `Account` is an explicit component, so the reference relationship is visible in the header and can be managed as record data.
 
-Cần cân nhắc rằng component này giữ tham chiếu đến một object `Account` có thể mutable. Nếu mục tiêu là snapshot dữ liệu, thường nên truyền các giá trị cần thiết như `accountId` thay vì giữ cả object.
+Consider that this component holds a reference to an `Account` object that may be mutable. If the goal is a data snapshot, it is usually better to pass the needed values such as `accountId` rather than holding the entire object.
 
-## 4. Nested record có thể truy cập static member của outer type
+## 4. Nested Records Can Access Static Members of the Outer Type
 
-Member record không có enclosing instance, nhưng có thể sử dụng thành viên static của kiểu bao ngoài:
+Member records have no enclosing instance, yet they can use static members of the enclosing type:
 
 ~~~java
 class Order {
@@ -170,20 +170,20 @@ class Order {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Order.Item item = new Order.Item("100", 3);
 System.out.println(item.fullId()); // ORD-100
 ~~~
 
-`PREFIX` thuộc class `Order`, nên nested record có thể truy cập mà không cần một object `Order`.
+`PREFIX` belongs to the `Order` class, so the nested record can access it without an `Order` object.
 
-Ngược lại, field instance của outer class không thể được dùng trực tiếp. Nếu dữ liệu instance cần thiết cho `Item`, hãy truyền nó thành component hoặc tham số phương thức.
+Conversely, instance fields of the outer class cannot be used directly. If instance data is needed by `Item`, pass it as a component or method parameter.
 
-## 5. Nested record bên trong một record khác
+## 5. Nested Records Inside Another Record
 
-Record cũng có thể khai báo một member record bên trong body của nó:
+A record can also declare a member record inside its body:
 
 ~~~java
 record Order(String orderId, String customerId) {
@@ -193,7 +193,7 @@ record Order(String orderId, String customerId) {
 }
 ~~~
 
-Các kiểu `Customer` và `Line` là member record của `Order`, đồng thời ngầm định static. Có thể dùng chúng độc lập với một instance `Order`:
+`Customer` and `Line` are member records of `Order`, and are implicitly static. They can be used independently of any `Order` instance:
 
 ~~~java
 Order.Customer customer =
@@ -205,7 +205,7 @@ Order.Line line =
 Order order = new Order("O-100", customer.customerId());
 ~~~
 
-Việc khai báo `Order.Line` không tự thêm một component `Line` vào `Order`. Nếu muốn `Order` lưu danh sách dòng hàng, phải khai báo component rõ ràng:
+Declaring `Order.Line` does not automatically add a `Line` component to `Order`. If `Order` should store a list of line items, you must declare the component explicitly:
 
 ~~~java
 import java.util.List;
@@ -213,24 +213,24 @@ import java.util.List;
 record OrderWithLines(String orderId, List<Order.Line> lines) {}
 ~~~
 
-Ở đây, `lines` mới là component lưu dữ liệu; `Line` chỉ là kiểu lồng dùng để mô tả cấu trúc một dòng hàng.
+Here, `lines` is the component storing data; `Line` is merely a nested type used to describe the structure of a single line item.
 
-### Dùng nested record để gom nhóm kiểu liên quan
+### Using Nested Records to Group Related Types
 
-Nested record hữu ích khi một kiểu dữ liệu chỉ có ý nghĩa trong phạm vi API hoặc domain type bao ngoài:
+Nested records are useful when a data type only makes sense within the scope of an enclosing API or domain type:
 
-- `Order.Line` biểu diễn một dòng thuộc mô hình đơn hàng.
-- `Order.Customer` biểu diễn dữ liệu khách hàng dùng trong ngữ cảnh đơn hàng.
-- `HttpResponse.Header` có thể biểu diễn một header của response.
-- `Parser.Token` có thể biểu diễn một token thuộc API parser.
+- `Order.Line` represents a line belonging to the order model.
+- `Order.Customer` represents customer data used in the order context.
+- `HttpResponse.Header` can represent a header of a response.
+- `Parser.Token` can represent a token belonging to a parser API.
 
-Đặt kiểu gần nơi sử dụng giúp người đọc nhận ra mối quan hệ và tránh làm namespace package có quá nhiều kiểu top-level.
+Placing types near where they are used helps readers recognize relationships and avoids cluttering the package namespace with too many top-level types.
 
-Không nên lồng record quá sâu nếu kiểu đó được dùng rộng rãi ở nhiều module. Khi một kiểu có vai trò độc lập và được tái sử dụng nhiều nơi, khai báo top-level có thể làm API dễ tìm và dễ phụ thuộc hơn.
+Do not nest records too deeply if the type is widely used across multiple modules. When a type plays an independent role and is reused in many places, a top-level declaration can make the API easier to discover and depend on.
 
-## 6. Nested record bên trong interface
+## 6. Nested Records Inside Interfaces
 
-Các member type được khai báo trong interface vốn là public static. Vì record cũng là member type static, ta có thể đặt các kiểu record liên quan ngay trong interface:
+Member types declared inside an interface are inherently `public static`. Because records are also static member types, you can place related record types directly inside an interface:
 
 ~~~java
 interface PaymentEvent {
@@ -239,14 +239,14 @@ interface PaymentEvent {
 }
 ~~~
 
-Sử dụng qua tên interface:
+Used via the interface name:
 
 ~~~java
 PaymentEvent event =
     new PaymentEvent.Authorized("PAY-100", 250_000);
 ~~~
 
-`PaymentEvent.Authorized` và `PaymentEvent.Rejected` là các kiểu lồng có thể được tạo mà không cần instance bao ngoài. Mỗi record triển khai cùng hợp đồng `PaymentEvent`, nên code xử lý có thể nhận kiểu chung:
+`PaymentEvent.Authorized` and `PaymentEvent.Rejected` are nested types that can be instantiated without an enclosing instance. Each record implements the same `PaymentEvent` contract, so processing code can accept the common type:
 
 ~~~java
 class PaymentEventHandler {
@@ -256,11 +256,11 @@ class PaymentEventHandler {
 }
 ~~~
 
-Ví dụ này dùng interface thông thường và record, không cần sealed types hoặc switch pattern. Nó chạy theo các tính năng ổn định có từ Java 16.
+This example uses regular interfaces and records, without needing sealed types or switch patterns. It runs on stable features available since Java 16.
 
-## 7. Local record cũng ngầm định static
+## 7. Local Records Are Also Implicitly Static
 
-Ngoài member record, Java còn cho khai báo record cục bộ trong một block, ví dụ bên trong method:
+In addition to member records, Java allows declaring a record locally inside a block, such as inside a method:
 
 ~~~java
 class CsvParser {
@@ -273,14 +273,14 @@ class CsvParser {
 }
 ~~~
 
-`Row` là local record. Phạm vi tên của nó chỉ nằm trong block khai báo, nhưng nó vẫn có semantics static ngầm định: không giữ enclosing instance và không capture local variable từ method.
+`Row` is a local record. Its name is scoped solely to the declaring block, yet it still has implicit static semantics: it retains no enclosing instance and does not capture local variables from the method.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ~~~java
 class CsvParser {
     void parse(String prefix, String rawLine) {
-        // Local record không capture local variable prefix.
+        // Local records do not capture the local variable prefix.
         // record Row(String value) {
         //     String prefixed() {
         //         return prefix + value;
@@ -290,7 +290,7 @@ class CsvParser {
 }
 ~~~
 
-Nếu cần dữ liệu cục bộ đó, truyền nó vào record như component hoặc truyền vào phương thức:
+If that local data is needed, pass it to the record as a component or pass it to the method:
 
 ~~~java
 class CsvParser {
@@ -307,11 +307,11 @@ class CsvParser {
 }
 ~~~
 
-Việc truyền `prefix` vào constructor làm dữ liệu cần thiết trở thành một phần rõ ràng của giá trị `Row`. Nó không còn là biến được capture ngầm từ method bên ngoài.
+Passing `prefix` to the constructor makes the needed data an explicit part of `Row`'s value. It is no longer an implicitly captured variable from the outer method.
 
-### Local record trong instance method cũng không có this của outer class
+### Local Records in Instance Methods Also Have No Outer `this`
 
-Dù local record được khai báo trong instance method, nó vẫn không tự có tham chiếu đến instance đang gọi method. Nếu cần một giá trị từ object hiện tại, hãy truyền giá trị đó vào constructor:
+Even when a local record is declared inside an instance method, it still does not automatically have a reference to the instance invoking the method. If a value from the current object is needed, pass that value into the constructor:
 
 ~~~java
 class ReportService {
@@ -330,13 +330,13 @@ class ReportService {
 }
 ~~~
 
-`region` được đọc từ `this` trong method bên ngoài rồi truyền vào `Report`. Local record chỉ lưu hai component được truyền vào.
+`region` is read from `this` in the outer method and passed into `Report`. The local record stores only the two passed components.
 
-## 8. Generic outer type và type parameter của nested record
+## 8. Generic Outer Types and Nested Record Type Parameters
 
-Vì member record ngầm định static, nó không sử dụng trực tiếp type parameter của outer generic class. Type parameter của nested record phải được khai báo riêng nếu cần.
+Because a member record is implicitly static, it cannot directly use type parameters of an outer generic class. Type parameters for a nested record must be declared separately if needed.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Container<T> {
@@ -344,9 +344,9 @@ class Container<T> {
 }
 ~~~
 
-`Snapshot` không thể tham chiếu đến `T` của `Container`, vì nó không gắn với một `Container<T>` cụ thể. Nó khai báo type parameter riêng `U`.
+`Snapshot` cannot refer to `Container`'s `T`, because it is not tied to a specific `Container<T>`. It declares its own type parameter `U`.
 
-Sử dụng:
+Usage:
 
 ~~~java
 Container.Snapshot<String> text =
@@ -356,15 +356,15 @@ Container.Snapshot<Integer> number =
     new Container.Snapshot<>(16);
 ~~~
 
-Kiểu được viết là `Container.Snapshot<String>`, không phải `Container<String>.Snapshot<String>`, vì `Snapshot` là static member type.
+The type is written `Container.Snapshot<String>`, not `Container<String>.Snapshot<String>`, because `Snapshot` is a static member type.
 
-Nếu cần kết hợp kiểu `T` của outer class với dữ liệu nested record, hãy truyền kiểu đó thành type parameter riêng hoặc thành component. Cách đơn giản thường là dùng `Container.Snapshot<T>` từ ngữ cảnh có `T` phù hợp, hoặc truyền giá trị `T` vào constructor của một record có type parameter riêng.
+If you need to combine the outer class's type `T` with nested record data, pass that type as a separate type parameter or as a component. A simple approach is using `Container.Snapshot<T>` from a context where `T` is in scope, or passing a `T` value into the constructor of a record with its own type parameter.
 
-## 9. Nested record bên trong inner class từ Java 16
+## 9. Nested Records Inside Inner Classes Since Java 16
 
-Trước Java 16, inner class không static bị hạn chế khai báo static member, ngoại trừ một số trường hợp như constant variable. JEP 395 đã nới lỏng quy tắc này để inner class có thể khai báo các static member hợp lệ.
+Before Java 16, non-static inner classes were restricted from declaring static members, except in certain cases such as constant variables. JEP 395 relaxed this rule so inner classes can declare valid static members.
 
-Điều này quan trọng với record vì member record ngầm định static. Từ Java 16, có thể khai báo record bên trong một inner class:
+This matters for records because member records are implicitly `static`. Since Java 16, you can declare a record inside an inner class:
 
 ~~~java
 class Outer {
@@ -374,28 +374,28 @@ class Outer {
 }
 ~~~
 
-`Snapshot` là static member type của `Inner`, không gắn với một object `Inner` hoặc `Outer` cụ thể. Có thể tham chiếu qua tên lồng:
+`Snapshot` is a static member type of `Inner`, not tied to a specific `Inner` or `Outer` object. It can be referenced via the nested name:
 
 ~~~java
 Outer.Inner.Snapshot snapshot =
     new Outer.Inner.Snapshot("captured value");
 ~~~
 
-Không cần tạo `Outer` và `Inner` để tạo `Snapshot`. Đây là một thay đổi ổn định được đưa vào cùng JEP 395, giúp nested record có thể được tổ chức gần class liên quan ngay cả khi class đó là inner class.
+You do not need to create `Outer` and `Inner` to instantiate `Snapshot`. This is a stable change introduced alongside JEP 395, allowing nested records to be organized near related classes even when those classes are inner classes.
 
-Lưu ý: thay đổi này nói về việc khai báo static member trong inner class. Nó không làm inner class tự trở thành static và cũng không thay đổi quy tắc tạo instance của chính `Inner`.
+Note: this change concerns declaring static members inside an inner class. It does not make the inner class itself static and does not change instantiation rules for `Inner` itself.
 
-## 10. Phân biệt nested record, local record và record component lồng nhau
+## 10. Distinguishing Nested Records, Local Records, and Nested Record Components
 
-Các khái niệm dưới đây liên quan nhưng có ý nghĩa khác nhau:
+The concepts below are related but carry different meanings:
 
-| Khái niệm | Vị trí khai báo | Đặc điểm |
+| Concept | Declaration Location | Characteristics |
 | --- | --- | --- |
-| Member nested record | Trong body của class, interface hoặc record | Là member type; ngầm định static; dùng qua tên kiểu bao ngoài. |
-| Local record | Trong block, method hoặc constructor | Chỉ có scope cục bộ; ngầm định static; không capture local variable hoặc enclosing instance. |
-| Record component có kiểu record khác | Trong header của record bên ngoài | Là dữ liệu instance thực sự; accessor trả về record được lưu trong component. |
+| Member nested record | Inside the body of a class, interface, or record | A member type; implicitly static; used via the enclosing type name. |
+| Local record | Inside a block, method, or constructor | Has only local scope; implicitly static; does not capture local variables or enclosing instances. |
+| Record component whose type is another record | In the header of an outer record | Actual instance data; accessor returns the record stored in the component. |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 record Address(String city, String country) {}
@@ -405,15 +405,15 @@ record Customer(String id, Address address) {
 }
 ~~~
 
-- `Customer.Contact` là member nested record, ngầm định static.
-- `address` là component của `Customer`; mỗi instance `Customer` giữ một tham chiếu đến `Address`.
-- `Address` ở đây là kiểu top-level, không phải nested type của `Customer`.
+- `Customer.Contact` is a member nested record, implicitly static.
+- `address` is a component of `Customer`; each `Customer` instance holds a reference to an `Address`.
+- `Address` here is a top-level type, not a nested type of `Customer`.
 
-Không nhầm việc khai báo một kiểu bên trong body với việc lưu một object của kiểu đó trong trạng thái record. Chỉ component trong header mới tạo field instance.
+Do not confuse declaring a type inside the body with storing an object of that type in record state. Only components in the header create instance fields.
 
-## 11. Ví dụ hoàn chỉnh: mô hình sự kiện và kiểu kết quả lồng nhau
+## 11. Complete Example: Event Model and Nested Result Type
 
-Ví dụ sau dùng interface chứa các record event, cùng một record kết quả lồng trong service class:
+The following example uses an interface containing event records, along with a result record nested in a service class:
 
 ~~~java
 import java.util.Objects;
@@ -459,50 +459,50 @@ public class Demo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 16 trở lên:
+Compile and run on JDK 16 or later:
 
 ~~~bash
 javac --release 16 Demo.java
 java Demo
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `UserEvent.Registered` và `UserEvent.Suspended` là member record trong interface, được dùng mà không cần instance bao ngoài.
-2. `UserService.Result<T>` là member record static ngầm định của `UserService`.
-3. `Result<T>` khai báo type parameter riêng, không phụ thuộc một instance `UserService`.
-4. `SOURCE` là static member của `UserService`, nên có thể được dùng trong method để tạo `Result`.
-5. `Result.value` là component thực sự lưu object `UserEvent`; nested type declaration tự nó không tạo trạng thái instance.
-6. Không có record nào cần giữ tham chiếu ẩn đến instance `UserService` hoặc `UserEvent`.
+1. `UserEvent.Registered` and `UserEvent.Suspended` are member records inside an interface, usable without an enclosing instance.
+2. `UserService.Result<T>` is an implicitly static member record of `UserService`.
+3. `Result<T>` declares its own type parameter, independent of any `UserService` instance.
+4. `SOURCE` is a static member of `UserService`, so it can be used in the method to create `Result`.
+5. `Result.value` is the actual component storing the `UserEvent` object; the nested type declaration itself does not create instance state.
+6. No record needs to hold a hidden reference to a `UserService` or `UserEvent` instance.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-1. **Tạo nested record qua instance outer:** member record là static ngầm định; dùng `Outer.Nested` và `new Outer.Nested(...)`.
-2. **Truy cập `Outer.this` từ nested record:** record không có enclosing instance. Truyền outer object hoặc dữ liệu cần thiết thành component/tham số.
-3. **Cho rằng nested record tự trở thành component của outer record:** khai báo kiểu lồng không lưu dữ liệu; phải khai báo component rõ ràng.
-4. **Dùng type parameter của outer generic class:** member record là static, nên khai báo type parameter riêng cho nested record.
-5. **Local record capture biến trong method:** local record ngầm định static; truyền giá trị qua constructor hoặc tham số phương thức.
-6. **Nhầm record trong inner class với inner record có outer instance:** member record vẫn static ngầm định, kể cả khi được khai báo trong inner class.
-7. **Lồng kiểu quá sâu:** chỉ nên nested khi phạm vi và mối quan hệ thực sự rõ; kiểu được tái sử dụng rộng rãi có thể phù hợp với khai báo top-level.
-8. **Nhầm static nested type với static field:** nested record là một kiểu thành viên; nó không phải một instance hay một component của outer type.
+1. **Instantiating a nested record through an outer instance:** member records are implicitly static; use `Outer.Nested` and `new Outer.Nested(...)`.
+2. **Accessing `Outer.this` from a nested record:** records have no enclosing instance. Pass the outer object or needed data as a component/parameter.
+3. **Thinking a nested record automatically becomes a component of the outer record:** declaring a nested type does not store data; declare components explicitly.
+4. **Using an outer generic class's type parameter:** member records are static, so declare separate type parameters on the nested record.
+5. **Capturing method variables in a local record:** local records are implicitly static; pass values via constructor or method parameters.
+6. **Confusing a record inside an inner class with an inner record holding an outer instance:** member records remain implicitly static, even when declared inside an inner class.
+7. **Nesting types too deeply:** nest only when scope and relationships are genuinely clear; widely reused types may fit top-level declarations better.
+8. **Confusing a static nested type with a static field:** a nested record is a member type; it is neither an instance nor a component of the outer type.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Khai báo `class Library` có nested record `Book(String isbn, String title)`. Tạo một `Library.Book` mà không tạo object `Library`.
-2. Khai báo record `Order` có nested record `Line`. Thêm component `List<Line>` vào `Order` và phân biệt kiểu lồng với dữ liệu component.
-3. Khai báo interface `Notification` có hai nested record `EmailSent` và `SmsSent`, cùng triển khai `Notification`.
-4. Viết local record trong method để biểu diễn một dòng CSV. Truyền các giá trị cần dùng vào constructor thay vì capture biến cục bộ.
-5. Khai báo generic class `Cache<T>` có nested record `Entry<K, V>`. Giải thích vì sao `Entry` cần type parameter riêng.
-6. Khai báo nested record bên trong một inner class và giải thích vì sao có thể tạo nó mà không cần instance của inner class.
-7. Viết một nested record cần dùng dữ liệu instance của outer class. Truyền outer object thành component và phân tích ưu/nhược điểm so với chỉ truyền các giá trị cần thiết.
+1. Declare `class Library` with nested record `Book(String isbn, String title)`. Create a `Library.Book` without creating a `Library` object.
+2. Declare record `Order` with nested record `Line`. Add component `List<Line>` to `Order` and distinguish the nested type from component data.
+3. Declare interface `Notification` with two nested records `EmailSent` and `SmsSent`, both implementing `Notification`.
+4. Write a local record inside a method to represent a CSV row. Pass needed values into the constructor instead of capturing local variables.
+5. Declare generic class `Cache<T>` with nested record `Entry<K, V>`. Explain why `Entry` needs its own type parameters.
+6. Declare a nested record inside an inner class and explain why it can be instantiated without an instance of the inner class.
+7. Write a nested record that needs instance data from an outer class. Pass the outer object as a component and analyze pros/cons compared to passing only the needed values.
 
-## Ghi nhớ
+## Key Takeaways
 
-Member record được khai báo bên trong class, interface hoặc record ngầm định là static. Local record cũng ngầm định static. Vì vậy, nested record không giữ enclosing instance, không thể dùng `Outer.this` và không capture local variable của method. Có thể tạo member record qua tên kiểu bao ngoài như `Outer.Nested`, dùng static member của outer type và khai báo type parameter riêng cho nested record. Record lồng trong interface hữu ích để nhóm các kiểu thông điệp; local record hữu ích cho dữ liệu tạm trong một block. Từ Java 16, inner class cũng được phép khai báo static member, hỗ trợ đặt nested record bên trong inner class. Hãy phân biệt rõ khai báo một kiểu lồng với component thực sự lưu object kiểu đó trong trạng thái record. Các quy tắc này là phần ổn định của Java record và tiếp tục áp dụng trong Java hiện đại.
+Member records declared inside a class, interface, or record are implicitly static. Local records are also implicitly static. Therefore, nested records hold no enclosing instance, cannot use `Outer.this`, and do not capture method local variables. You can instantiate member records via the enclosing type name such as `Outer.Nested`, use static members of the outer type, and declare separate type parameters for nested records. Records nested inside interfaces are useful for grouping message types; local records are useful for temporary data within a block. Since Java 16, inner classes are also permitted to declare static members, supporting placing nested records inside inner classes. Clearly distinguish declaring a nested type from a component that actually stores an object of that type in record state. These rules are a stable part of Java records and continue to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification – Nested Classes and Inner Classes, mục 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)
-- [Java Language Specification – Local Classes, mục 14.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.3)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Nested Classes and Inner Classes, Section 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)
+- [Java Language Specification – Local Classes, Section 14.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.3)

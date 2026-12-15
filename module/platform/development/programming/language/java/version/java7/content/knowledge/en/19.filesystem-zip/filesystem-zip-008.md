@@ -1,61 +1,61 @@
-# Lỗi nhà cung cấp không khớp hoặc hệ thống tệp đã đóng trong Java NIO.2
+# Provider Mismatch or Closed File System Errors in Java NIO.2
 
-**Chủ đề:** Java 7 — FileSystem và ZIP  
-**Bài học:** Lỗi nhà cung cấp không khớp hoặc hệ thống tệp đã đóng  
-**Môi trường:** Java 17+ với NIO.2 (`java.nio.file`). Ví dụ ZIP dùng ZIP filesystem provider (`jdk.zipfs`) có trong nhiều bản phân phối JDK đầy đủ, nhưng có thể vắng mặt trong runtime tùy biến. Những API `Path`, `FileSystem`, `Files`, `FileSystems`, `ProviderMismatchException` và `ClosedFileSystemException` vẫn hiện hành.
+**Topic:** Java 7 — FileSystem and ZIP  
+**Lesson:** Provider mismatch or closed file system errors  
+**Environment:** Java 17+ with NIO.2 (`java.nio.file`). ZIP examples use the ZIP filesystem provider (`jdk.zipfs`), included in many full JDK distributions yet potentially absent in custom runtimes. The APIs `Path`, `FileSystem`, `Files`, `FileSystems`, `ProviderMismatchException`, and `ClosedFileSystemException` remain current.
 
-## 1. Hai lỗi trông giống nhau nhưng nguyên nhân hoàn toàn khác
+## 1. Two Similar-Looking Errors with Completely Different Causes
 
-Khi Java coi tệp ZIP như một filesystem, bạn có thể thao tác nội dung ZIP bằng `Path` giống như với một thư mục bình thường. Tuy nhiên, một `Path` không chỉ là tên file. Nó luôn gắn với **một `FileSystem`**, và `FileSystem` gắn với **một `FileSystemProvider`**.
+When Java treats a ZIP file as a filesystem, you can operate on ZIP contents with `Path` much like a normal directory. However, a `Path` is not just a filename. It is always bound to **one `FileSystem`**, and a `FileSystem` is bound to **one `FileSystemProvider`**.
 
-Hai lỗi trọng tâm:
+Two central errors:
 
-- **`ProviderMismatchException`:** một phương thức nhận đối tượng do **provider A** tạo ra nhưng được truyền đối số do **provider B** tạo ra, trong khi phương thức cần đối tượng thuộc provider tương thích. Ví dụ gọi `zipPath.resolve(defaultPath)` với `zipPath` thuộc ZIP filesystem và `defaultPath` thuộc filesystem mặc định.
-- **`ClosedFileSystemException`:** một thao tác cần truy cập file được gọi qua `Path` thuộc một **`FileSystem` đã đóng**. Ví dụ bạn giữ `Path` bên trong ZIP ra khỏi khối `try-with-resources` rồi mới gọi `Files.readString(path)`.
+- **`ProviderMismatchException`:** a method on an object created by **provider A** is passed an argument created by **provider B**, when the method requires an object from a compatible provider. For instance, calling `zipPath.resolve(defaultPath)` where `zipPath` belongs to a ZIP filesystem and `defaultPath` belongs to the default filesystem.
+- **`ClosedFileSystemException`:** an operation requiring file access is invoked through a `Path` belonging to a **`FileSystem` that has already closed**. For instance, returning a `Path` inside a ZIP out of a `try-with-resources` block and then calling `Files.readString(path)`.
 
-Điểm nhận diện:
+Identification guide:
 
-| Vấn đề | ProviderMismatchException | ClosedFileSystemException |
+| Aspect | `ProviderMismatchException` | `ClosedFileSystemException` |
 | --- | --- | --- |
-| Nguyên nhân trực tiếp | Phối hợp đối tượng khác provider trong operation không hỗ trợ phối hợp | Sử dụng filesystem đã đóng để thao tác file |
+| Direct cause | Mixing objects from different providers in an operation that forbids mixing | Using a closed filesystem to perform file operations |
 | Superclass | `IllegalArgumentException` | `IllegalStateException` |
-| Checked? | **Không**, runtime exception | **Không**, runtime exception |
-| Mối liên hệ với ZIP | Dễ gặp khi trộn `Path.of(...)` của default FS và `zipFs.getPath(...)` | Dễ gặp sau `zipFs.close()` hoặc sau khi ra khỏi TWR |
-| Cách sửa căn bản | Tạo đường dẫn thành phần từ **đúng `FileSystem`** | Giữ filesystem mở trong toàn bộ vòng đời I/O; hoặc mở lại và lấy **Path mới** |
-| Có nên retry mù? | Không: thường là bug truyền đối tượng | Không: cần sửa ownership/lifecycle, không dùng lại Path cũ |
+| Checked? | **No**, runtime exception | **No**, runtime exception |
+| Relation to ZIP | Common when mixing default FS `Path.of(...)` with `zipFs.getPath(...)` | Common after `zipFs.close()` or after leaving TWR |
+| Fundamental fix | Create component paths from the **right `FileSystem`** | Keep filesystem open for the entire I/O lifetime; or reopen and obtain a **fresh `Path`** |
+| Blind retry? | No: usually an object-passing bug | No: fix ownership/lifecycle; do not reuse the old `Path` |
 
-**Không phải mọi phép toán có hai `Path` khác provider đều ném `ProviderMismatchException`.** `Files.copy(source, target)` và `Files.move(source, target)` có contract hỗ trợ nguồn và đích thuộc provider khác nhau trong những giới hạn cụ thể. Ngược lại, `Path.resolve(Path)`, `relativize(Path)` và nhiều phép xử lý tên đường dẫn cần cùng provider/filesystem. Bài sẽ phân biệt bằng code chạy được.
+**Not every operation involving two `Path`s from different providers throws `ProviderMismatchException`.** `Files.copy(source, target)` and `Files.move(source, target)` have contracts supporting source and target from different providers within specific boundaries. Conversely, `Path.resolve(Path)`, `relativize(Path)`, and many path-name operations require the same provider/filesystem. This lesson distinguishes them with runnable code.
 
-Cả hai lỗi xuất hiện từ Java 7 và **vẫn được dùng** ở Java 17/21 trở lên. Không nên thay thế NIO.2 bằng một API cũ chỉ để tránh phải hiểu lifecycle.
+Both errors originated in Java 7 and **remain in use** in Java 17/21+. Do not replace NIO.2 with an older API simply to avoid understanding lifecycles.
 
-## 2. FileSystem, provider và Path tạo thành một quan hệ sở hữu
+## 2. `FileSystem`, Provider, and `Path` Form an Ownership Relationship
 
-Ba khái niệm:
+Three concepts:
 
-1. **`FileSystemProvider`:** implementation cung cấp file operations, ví dụ provider với scheme `file` cho filesystem mặc định hoặc `jar` cho ZIP/JAR filesystem.
-2. **`FileSystem`:** một đối tượng filesystem cụ thể. Một provider có thể tạo **nhiều filesystem instances**, ví dụ hai ZIP archives khác nhau.
-3. **`Path`:** đường dẫn chỉ tới một file hoặc directory **trong một filesystem cụ thể**.
+1. **`FileSystemProvider`:** implementation supplying file operations—e.g., the `file` provider for the default filesystem or `jar` for ZIP/JAR filesystems.
+2. **`FileSystem`:** a concrete filesystem object. One provider can create **multiple filesystem instances**, such as two separate ZIP archives.
+3. **`Path`:** a path pointing to a file or directory **within a specific filesystem**.
 
-Quan hệ:
+Relationship:
 
 ```text
 Java process
   ├── default provider ("file")
   │     └── default FileSystem
-  │           ├── Path: C:\data\notes.txt   (ví dụ Windows)
-  │           └── Path: /srv/data/notes.txt (ví dụ Unix)
+  │           ├── Path: C:\data\notes.txt   (Windows example)
+  │           └── Path: /srv/data/notes.txt (Unix example)
   │
-  └── ZIP provider ("jar", nếu runtime có)
-        ├── FileSystem của archive-a.zip
+  └── ZIP provider ("jar", if present in runtime)
+        ├── FileSystem of archive-a.zip
         │     ├── Path: /docs/readme.md
         │     └── Path: /config.json
-        └── FileSystem của archive-b.zip
+        └── FileSystem of archive-b.zip
               └── Path: /docs/readme.md
 ```
 
-Tên `/docs/readme.md` trong hai ZIP archives có vẻ giống nhau nhưng **không phải cùng một file**, vì chúng thuộc hai `FileSystem` khác nhau.
+The name `/docs/readme.md` in two ZIP archives looks identical, yet **is not the same file**, because each belongs to a different `FileSystem`.
 
-Các phép truy vấn không mở file:
+Non-file-opening queries:
 
 ```java
 FileSystem owner = path.getFileSystem();
@@ -64,29 +64,29 @@ String scheme = provider.getScheme();
 boolean open = owner.isOpen();
 ```
 
-Đây là snippet; cần import `Path`, `FileSystem`, `FileSystemProvider` và biến `path`. `isOpen()` là quan sát tình trạng của filesystem tại lúc hỏi, **không là khóa** bảo đảm filesystem còn mở khi thao tác I/O tiếp theo chạy trong thread khác.
+This is a snippet; import `Path`, `FileSystem`, `FileSystemProvider` with variable `path`. `isOpen()` is an observation of the filesystem's state when queried, **not a lock** guaranteeing the filesystem stays open when the next I/O operation runs on another thread.
 
-### 2.1. Đường dẫn ZIP phải được tạo từ ZIP FileSystem
+### 2.1. ZIP Paths Must Be Created from the ZIP `FileSystem`
 
-Với ZIP filesystem được mount thành công:
+With a successfully mounted ZIP filesystem:
 
 ```java
 Path insideZip = zipFs.getPath("/docs/readme.md");
 Path local = Path.of("docs", "readme.md");
 ```
 
-Hai `Path` trên là hai object của **hai filesystem khác nhau** mặc dù mô tả tên tương tự.
+These two `Path`s are objects of **two different filesystems** despite similar name descriptions.
 
-- `Path.of(...)`/`Paths.get(String, ...)` theo kiểu string thông thường dùng **default filesystem**.
-- `zipFs.getPath(...)` tạo `Path` thuộc filesystem ZIP vừa mở.
-- `insideZip.getFileSystem()` trả đối tượng ZIP filesystem đang sở hữu `insideZip`.
-- `Files.readString(insideZip)` định tuyến thao tác tới provider của `insideZip` khi filesystem còn mở.
+- Standard string-based `Path.of(...)`/`Paths.get(String, ...)` uses the **default filesystem**.
+- `zipFs.getPath(...)` creates a `Path` belonging to the newly opened ZIP filesystem.
+- `insideZip.getFileSystem()` returns the ZIP filesystem object owning `insideZip`.
+- `Files.readString(insideZip)` routes the operation to `insideZip`'s provider while the filesystem remains open.
 
-**Không chuyển `Path` của filesystem này sang filesystem kia bằng cách ép kiểu**. Nếu chỉ cần giữ tên entry, bạn có thể lấy `getFileName().toString()` rồi tạo `Path` mới với **factory của filesystem đích**, nhưng phải kiểm tra cấu trúc/tên nếu dữ liệu không đáng tin.
+**Never try to convert a `Path` from one filesystem to another by casting.** If you only need to keep an entry's name, extract `getFileName().toString()` and build a new `Path` using the **target filesystem's factory**, validating structure/names if the data is untrusted.
 
-### 2.2. Ví dụ runnable: nhận diện provider của hai Path
+### 2.2. Runnable Example: Identifying the Providers of Two `Path`s
 
-Tạo `ZipProviderIdentityDemo.java`:
+Create `ZipProviderIdentityDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -148,7 +148,7 @@ javac -encoding UTF-8 -Xlint:all ZipProviderIdentityDemo.java
 java ZipProviderIdentityDemo
 ```
 
-**stdout khi ZIP provider có sẵn:**
+**stdout when the ZIP provider is available:**
 
 ```text
 local-scheme=file
@@ -158,56 +158,56 @@ inner-text=INSIDE
 zip-open=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `FileSystems.newFileSystem(archive, Map.of("create", "true"))` yêu cầu tạo/mở một ZIP filesystem tại một pathname ZIP **chưa tồn tại**.
-- `local` thuộc provider mặc định, còn `inner` thuộc provider ZIP.
-- Cả hai đều dùng kiểu Java `Path` nhưng **không thay thế lẫn nhau** trong mọi method của `Path`.
-- `try (FileSystem zipFs = ...)` đảm bảo đóng ZIP filesystem sau khi hoàn tất.
-- Các file demo được tạo trong thư mục tạm và chỉ xóa **sau khi ZIP filesystem đã đóng**, quan trọng đặc biệt trên Windows.
+- `FileSystems.newFileSystem(archive, Map.of("create", "true"))` asks to create/open a ZIP filesystem at a **non-existent** ZIP pathname.
+- `local` belongs to the default provider, while `inner` belongs to the ZIP provider.
+- Both share the Java type `Path` yet **are not interchangeable** across all `Path` methods.
+- `try (FileSystem zipFs = ...)` ensures closing the ZIP filesystem after finishing.
+- Demo files are created inside a temporary directory and deleted **only after the ZIP filesystem closes**, which is especially important on Windows.
 
-Overload `FileSystems.newFileSystem(Path, Map)` có từ **Java 13**; hoàn toàn hợp lệ với hướng dẫn Java 17+. Java 7 đã có các factory `newFileSystem(URI, Map)`, và cả `Path`/`FileSystem`/hai exception trọng tâm đều bắt đầu từ Java 7. Không cần sử dụng syntax hoặc library lỗi thời.
+The `FileSystems.newFileSystem(Path, Map)` overload is from **Java 13**; completely valid for Java 17+ guidance. Java 7 already had the `newFileSystem(URI, Map)` factories, and `Path`/`FileSystem`/both core exceptions originated in Java 7. No outdated syntax or library is needed.
 
-**Nếu module/provider ZIP không có**, lời gọi mở có thể ném `ProviderNotFoundException`; không suy rằng mọi Java runtime đều cung cấp ZIPFS. Một bản runtime được tạo bằng `jlink` có thể bỏ module `jdk.zipfs`. Khi ZIPFS là yêu cầu chức năng, hãy kiểm tra runtime cấu hình đúng, không catch rồi giả mạo kết quả.
+**If the ZIP module/provider is absent**, opening can throw `ProviderNotFoundException`; do not assume every Java runtime supplies ZIPFS. A runtime built with `jlink` can omit the `jdk.zipfs` module. When ZIPFS is functionally required, verify the runtime is configured properly rather than catching and faking results.
 
-## 3. Khi nào ProviderMismatchException xuất hiện?
+## 3. When Does `ProviderMismatchException` Occur?
 
-Theo JavaDoc, `ProviderMismatchException` là unchecked exception ném khi **phương thức trên một đối tượng của provider này** được truyền **tham số của provider khác**, trong khi phương thức yêu cầu tham số tương thích.
+Per the Javadoc, `ProviderMismatchException` is an unchecked exception thrown when **a method on an object of one provider** is passed an **argument from another provider** while requiring a compatible parameter.
 
-Các thao tác dễ nhầm:
+Commonly confused operations:
 
 ```java
 Path zipDir = zipFs.getPath("/docs");
 Path localName = Path.of("readme.txt");
 
-// Không phù hợp: zipDir và localName thuộc provider khác.
+// Improper: zipDir and localName belong to different providers.
 Path bad = zipDir.resolve(localName);
 
-// Đúng nếu muốn child tên readme.txt trong ZIP:
+// Correct if you want a child named readme.txt inside the ZIP:
 Path good = zipDir.resolve("readme.txt");
 ```
 
-Đây là snippet minh họa với `zipFs` đã mở. `resolve(String)` tạo pathname thành phần bằng **filesystem của receiver**, vì vậy tránh nhét `Path` do default provider tạo vào `zipDir.resolve(Path)`.
+This is an illustrative snippet with an open `zipFs`. `resolve(String)` constructs the component pathname using the **receiver's filesystem**, avoiding passing a default-provider `Path` into `zipDir.resolve(Path)`.
 
-### 3.1. Các phương thức phải đánh giá riêng
+### 3.1. Methods Must Be Evaluated Individually
 
-| API | Kỳ vọng hợp lý với Path khác provider |
+| API | Reasonable Expectation with Different-Provider `Path` |
 | --- | --- |
-| `zipPath.resolve(defaultPath)` | Có thể ném `ProviderMismatchException` |
-| `zipPath.relativize(defaultPath)` | Có thể ném `ProviderMismatchException` |
-| `zipPath.compareTo(defaultPath)` | Có thể ném `ClassCastException` hoặc `ProviderMismatchException` tùy contract/implementation; không dùng để sort path khác provider |
-| `zipPath.startsWith(defaultPath)` | Với provider khác, JavaDoc cho phép **trả false**; đừng ép khẳng định mọi phép so đều ném |
-| `zipPath.endsWith(defaultPath)` | Có thể trả false, không tự tạo quan hệ cùng provider |
-| `zipPath.resolve("child.txt")` | Dùng string overload, thuộc provider của zipPath |
-| `zipFs.getPath("child.txt")` | Tạo Path đúng ZIP filesystem |
-| `Files.copy(zipPath, localPath)` | **Được thiết kế cho copy chéo provider** khi thao tác hỗ trợ |
-| `Files.move(zipPath, localPath)` | Có thể di chuyển chéo provider trong giới hạn; **không cam kết atomic move** |
+| `zipPath.resolve(defaultPath)` | May throw `ProviderMismatchException` |
+| `zipPath.relativize(defaultPath)` | May throw `ProviderMismatchException` |
+| `zipPath.compareTo(defaultPath)` | May throw `ClassCastException` or `ProviderMismatchException` depending on contract/implementation; never use to sort cross-provider paths |
+| `zipPath.startsWith(defaultPath)` | For different providers, Javadoc permits **returning `false`**; do not assert every comparison throws |
+| `zipPath.endsWith(defaultPath)` | May return `false`; does not imply same-provider relation |
+| `zipPath.resolve("child.txt")` | Uses string overload, belongs to `zipPath`'s provider |
+| `zipFs.getPath("child.txt")` | Creates a `Path` in the proper ZIP filesystem |
+| `Files.copy(zipPath, localPath)` | **Designed for cross-provider copying** when operations are supported |
+| `Files.move(zipPath, localPath)` | May move across providers within limits; **does not promise atomic move** |
 
-Không nên viết một hàm chung bắt tất cả `IllegalArgumentException` rồi tuyên bố “provider mismatch”. Loại ngoại lệ và thao tác cụ thể có ý nghĩa riêng. Nếu input là chuỗi mode/path không hợp lệ, `IllegalArgumentException` có thể đến từ hoàn cảnh khác.
+Do not write a generic catch handler for all `IllegalArgumentException`s and declare "provider mismatch." Specific exception types and operations carry distinct meanings. If an input is an invalid mode/path string, `IllegalArgumentException` may stem from another issue.
 
-### 3.2. Ví dụ runnable: so Path thuộc ZIP và default FS
+### 3.2. Runnable Example: Comparing `Path`s from ZIP and Default FS
 
-Tạo `ZipPathMismatchDemo.java`:
+Create `ZipPathMismatchDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -274,7 +274,7 @@ javac -encoding UTF-8 -Xlint:all ZipPathMismatchDemo.java
 java ZipPathMismatchDemo
 ```
 
-**stdout trên JDK ZIP provider chuẩn:**
+**stdout on the standard JDK ZIP provider:**
 
 ```text
 resolve-mismatch=true
@@ -284,13 +284,13 @@ correct-provider=true
 correct-name=child.txt
 ```
 
-Các phép gọi được test từng cái và **không làm thay đổi ZIP archive**. Chúng dùng hai provider `jar`/`file` thật. Với các provider tùy biến, chi tiết exception cho những phép so/path operations có thể khác; hãy xem contract của từng method thay vì mở rộng kết luận sang mọi provider.
+Each call is tested individually and **does not modify the ZIP archive**. They use two real providers (`jar`/`file`). With custom providers, exact exceptions for comparison/path operations can differ; consult each method's contract instead of generalizing across all providers.
 
-**Khác biệt quan trọng:** một số phép predicate như `startsWith(Path)` có thể trả `false` khi filesystem không tương thích, thay vì ném. Do đó, đừng viết test “mọi thao tác trộn Path đều phải ném `ProviderMismatchException`”. Hãy kiểm tra từng operation mà ứng dụng thật sự dùng.
+**Crucial difference:** some predicates like `startsWith(Path)` may return `false` for incompatible filesystems instead of throwing. Therefore, never write a test expecting "every mixed-`Path` operation must throw `ProviderMismatchException`." Verify the exact operations your application actually uses.
 
-## 4. Sửa lỗi: luôn tạo Path thành phần bằng đúng FileSystem
+## 4. Fix: Always Create Component `Path`s Using the Right `FileSystem`
 
-Lỗi thường phát sinh từ việc dùng mặc định `Path.of(...)` trong một utility được truyền `Path` ZIP:
+Bugs often originate from defaulting to `Path.of(...)` inside a utility handed a ZIP `Path`:
 
 ```java
 static Path faultyChild(Path parent, String name) {
@@ -298,9 +298,9 @@ static Path faultyChild(Path parent, String name) {
 }
 ```
 
-Đây là snippet. Nếu `parent` thuộc ZIPFS, còn `Path.of(name)` thuộc default FS, `resolve(Path)` có nguy cơ `ProviderMismatchException`.
+This is a snippet. If `parent` belongs to ZIPFS while `Path.of(name)` belongs to default FS, `resolve(Path)` risks `ProviderMismatchException`.
 
-Hai cách sửa:
+Two fixes:
 
 ```java
 static Path childByString(Path parent, String name) {
@@ -314,30 +314,30 @@ static Path childBySameFileSystem(
 }
 ```
 
-Đây cũng là snippets. Chúng bảo đảm pathname thành phần được tạo qua đúng filesystem của `parent`. **Tuy nhiên:** đối với tên do người dùng gửi, cần validate tên/đường dẫn và security boundary; sửa provider mismatch **không đồng nghĩa đã chặn path traversal**.
+These are also snippets. They ensure the component pathname is built via `parent`'s own filesystem. **However:** for user-submitted names, validate names/paths and security boundaries; fixing provider mismatch **does not prevent path traversal**.
 
-### 4.1. Không dùng Path.toString làm “converter” phổ quát
+### 4.1. Do Not Use `Path.toString` as a Universal "Converter"
 
-Một cách sửa có vẻ hấp dẫn:
+A tempting workaround:
 
 ```java
 Path copied = Path.of(zipEntry.toString());
 ```
 
-Nó tạo ra Path thuộc **default filesystem** với chuỗi biểu diễn của ZIP Path; `"/docs/a.txt"` giờ có thể chỉ một file trên ổ thật chứ không phải entry trong ZIP. Đây **không phải conversion đồng nhất đối tượng file**.
+This creates a `Path` belonging to the **default filesystem** with the ZIP `Path`'s string representation; `"/docs/a.txt"` can now refer to a file on the real disk rather than the ZIP entry. This is **not an identity-preserving file conversion**.
 
-Khi cần sử dụng tên từ ZIP:
+When you need to use a name from a ZIP:
 
 ```java
 String name = zipEntry.getFileName().toString();
 Path destination = trustedOutputDir.resolve(name);
 ```
 
-Đây là snippet dành cho trường hợp bạn **chủ ý** lấy **file name đơn** để tạo destination trong default filesystem. Phải kiểm soát collisions, ký tự/độ dài tên, case sensitivity, traversal, reserved names của OS, symbolic links và phần nội dung được phép xuất.
+This snippet is for when you **intentionally** take a **single filename** to construct a destination in the default filesystem. You must guard against collisions, invalid characters/length, case sensitivity, traversal, OS reserved names, symbolic links, and permitted contents.
 
-**Nếu cần giữ nguyên file:** dùng `Files.copy(source, target)` với source/destination đúng provider — không “chuyển” source Path về default provider rồi cố `Files.readString` ở path mới.
+**When you want to preserve the file:** use `Files.copy(source, target)` with source/destination on their proper providers — do not "convert" the source `Path` to the default provider and try `Files.readString` on the new path.
 
-### 4.2. Kiểm tra trước khi phối hợp Path
+### 4.2. Checking Before Combining `Path`s
 
 ```java
 if (left.getFileSystem() != right.getFileSystem()) {
@@ -346,26 +346,26 @@ if (left.getFileSystem() != right.getFileSystem()) {
 }
 ```
 
-Đây là một guard **nghiêm ngặt**, hữu ích khi API của bạn yêu cầu hai path thuộc **chính cùng một FileSystem instance**. Không phải quy tắc bắt buộc cho `Files.copy`; cũng không nhất thiết đủ để đảm bảo phép toán hợp lệ (ví dụ một absolute path và relative path không phải lúc nào `relativize` được).
+This is a **strict guard**, helpful when your API requires two paths belonging to the **exact same `FileSystem` instance**. It is not required for `Files.copy`, nor is it sufficient alone to guarantee an operation is valid (e.g., an absolute path and a relative path cannot always be passed to `relativize`).
 
-**Một provider có thể có nhiều filesystem instances.** Hai path từ hai ZIP archives có thể cùng `provider().getScheme() == "jar"` nhưng **khác FileSystem**, vì vậy so scheme `"jar"` không chứng minh chúng có thể `resolve`/`relativize` cùng nhau.
+**One provider can have multiple filesystem instances.** Two paths from two ZIP archives can both have `provider().getScheme() == "jar"` yet belong to **different `FileSystem`s**, so comparing the `"jar"` scheme does not prove they can be resolved/relativized together.
 
-## 5. Files.copy hoạt động khác Path.resolve
+## 5. `Files.copy` Behaves Differently from `Path.resolve`
 
-`Files.copy(Path source, Path target, CopyOption...)` cho phép `target` thuộc provider khác `source`. Đây là **tính năng của Files.copy**, không phải một ngoại lệ bí mật của `Path.resolve(Path)`.
+`Files.copy(Path source, Path target, CopyOption...)` permits `target` to belong to a different provider than `source`. This is a **feature of `Files.copy`**, not a secret exception in `Path.resolve(Path)`.
 
-Cơ chế copy giữa providers có thể dùng stream/transfer bên dưới, với giới hạn như:
+Cross-provider copying can use streams/transfers underneath, with caveats such as:
 
-- Không là thao tác nguyên tử tổng thể.
-- Có thể tốn bộ nhớ/I/O tùy implementation và kích thước.
-- Khi lỗi giữa chừng, destination có thể tồn tại **không hoàn chỉnh**.
-- Một số attributes không được copy đầy đủ/giữ nguyên giữa providers.
-- `REPLACE_EXISTING` cần được xét nếu destination đã tồn tại; không tùy tiện overwrite file khác.
-- ZIPFS có thể có quy tắc về directories, attributes, case sensitivity và compressed storage.
+- Not an overall atomic operation.
+- May consume memory/I/O depending on implementation and size.
+- If an error occurs midway, the destination may remain **incomplete**.
+- Some attributes may not copy completely/identically across providers.
+- `REPLACE_EXISTING` must be evaluated if the destination exists; never overwrite files casually.
+- ZIPFS may have its own rules for directories, attributes, case sensitivity, and compressed storage.
 
-### 5.1. Ví dụ runnable: copy hai chiều qua provider
+### 5.1. Runnable Example: Two-Way Copy Across Providers
 
-Tạo `ZipCrossProviderCopyDemo.java`:
+Create `ZipCrossProviderCopyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -441,21 +441,21 @@ different-provider=true
 copy-independent=true
 ```
 
-Hai chiều `Files.copy` đều hoạt động trên JDK ZIP provider mặc định, trong khi `Path.resolve(Path)` với Path khác provider ở ví dụ trước ném mismatch. Đây chính là **ranh giới API** cần nhớ.
+Both directions of `Files.copy` work on the standard JDK ZIP provider, whereas `Path.resolve(Path)` with a different-provider `Path` in the earlier demo threw mismatch. This is the exact **API boundary** to remember.
 
-**Không dùng `Files.move(..., ATOMIC_MOVE)` làm lối đi mặc định giữa ZIPFS và filesystem thật.** `Files.move` có thể hỗ trợ chuyển giữa providers, nhưng `ATOMIC_MOVE` thường không khả dụng khi phải thực hiện copy/delete và có thể ném `AtomicMoveNotSupportedException`. Nếu di chuyển không nguyên tử thất bại, trạng thái source/target có thể không xác định theo contract. Với tài liệu/backup quan trọng, nên copy ra pathname tạm, validate, sau đó publish theo chính sách filesystem đích và chỉ xóa nguồn khi đã commit hợp lệ.
+**Do not use `Files.move(..., ATOMIC_MOVE)` as a default path between ZIPFS and the real filesystem.** `Files.move` may support moving across providers, yet `ATOMIC_MOVE` is typically unavailable when copy/delete is required and throws `AtomicMoveNotSupportedException`. If a non-atomic move fails, source/target state can be indeterminate per contract. For important documents/backups, copy to a temporary pathname, validate, then publish under the destination filesystem's policy and delete the source only once validly committed.
 
-## 6. ClosedFileSystemException: Path còn nhưng FileSystem đã đóng
+## 6. `ClosedFileSystemException`: `Path` Remains, Yet `FileSystem` Closed
 
-ZIP filesystem không phải chỉ là đối tượng string; nó giữ lifecycle của archive. Khi gọi `FileSystem.close()`:
+A ZIP filesystem is not just a string object; it holds the archive's lifecycle. When `FileSystem.close()` is called:
 
-- ZIPFS kết thúc lifecycle, có thể flush các thay đổi vào archive.
-- Các thao tác I/O trên `Path` thuộc ZIPFS đã đóng sẽ không hoạt động như khi mở; có thể ném `ClosedFileSystemException`.
-- Các object `Path` cũ **không tự chuyển** sang ZIPFS mới khi archive được mở lại.
-- `FileSystem.isOpen()` trả false sau close.
-- Muốn tiếp tục đọc, hãy **mở filesystem mới và tạo Path mới từ filesystem đó**.
+- ZIPFS ends its lifecycle, potentially flushing changes into the archive.
+- I/O operations on `Path`s belonging to the closed ZIPFS no longer work as when open; they may throw `ClosedFileSystemException`.
+- Old `Path` objects **do not automatically transfer** to a new ZIPFS when the archive is reopened.
+- `FileSystem.isOpen()` returns `false` after close.
+- To continue reading, **open a new filesystem and create a fresh `Path` from that filesystem**.
 
-Mẫu lỗi:
+Error pattern:
 
 ```java
 Path retained;
@@ -465,17 +465,17 @@ try (FileSystem zipFs =
     retained = zipFs.getPath("/report.txt");
 }
 
-// ZIP filesystem đã đóng:
-String text = Files.readString(retained); // Sai lifecycle.
+// ZIP filesystem is already closed:
+String text = Files.readString(retained); // Wrong lifecycle.
 ```
 
-Đây là snippet minh họa lỗi, không phải chương trình chạy độc lập. Exception thường là `ClosedFileSystemException` theo provider ZIP.
+This is a snippet illustrating the bug, not a standalone runnable program. The exception is typically `ClosedFileSystemException` per the ZIP provider.
 
-**Cạm bẫy:** `retained != null` và `retained.toString()` vẫn có thể hoạt động sau close. Một số phép xử lý **thuần cú pháp** như `getFileName()` hoặc `resolve("child")` có thể thành công vì chúng không đụng storage. Vì vậy **đừng dùng khả năng toString/resolve như bằng chứng filesystem còn mở**.
+**Trap:** `retained != null` and `retained.toString()` can still work after close. Some **purely syntactic** operations such as `getFileName()` or `resolve("child")` may succeed because they do not touch storage. Therefore, **never use `toString`/`resolve` working as proof that the filesystem is still open**.
 
-### 6.1. Ví dụ runnable: close rồi reopen đúng cách
+### 6.1. Runnable Example: Closing and Reopening Properly
 
-Tạo `ClosedZipFileSystemDemo.java`:
+Create `ClosedZipFileSystemDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -552,60 +552,60 @@ reopened-text=HELLO
 fresh-filesystem=true
 ```
 
-Đây là ví dụ đặc biệt quan trọng: **reopen không làm Path cũ sống lại**. `reopened.getPath("/data.txt")` tạo một `Path` mới gắn với filesystem đang mở. Vì archive đã được đóng/flush trước khi reopen, nội dung `HELLO` có thể đọc lại.
+This example is especially important: **reopening does not revive the old `Path`**. `reopened.getPath("/data.txt")` creates a new `Path` bound to the open filesystem. Because the archive was closed/flushed before reopening, the `HELLO` content can be read back.
 
-**Ghi nhớ ownership:** `Path` không có phương thức `close()` riêng. Bạn phải quản lý vòng đời của **`FileSystem`** — và mọi stream, channel, reader/writer dùng filesystem đó.
+**Ownership takeaway:** `Path` has no `close()` method of its own. You must manage the lifecycle of the **`FileSystem`** — and of every stream, channel, and reader/writer using that filesystem.
 
-## 7. Default FileSystem không giống ZIP FileSystem về quyền đóng
+## 7. Default `FileSystem` Differs from ZIP `FileSystem` Regarding Closing
 
-Filesystem mặc định:
+The default filesystem:
 
 ```java
 FileSystem defaultFs = FileSystems.getDefault();
 ```
 
-Là đối tượng sống cùng default provider của JVM. Theo contract, mặc định nó không thể bị đóng như một ZIP filesystem mở riêng; gọi `defaultFs.close()` có thể ném `UnsupportedOperationException`.
+lives alongside the JVM's default provider. By contract, it cannot be closed like a separately opened ZIP filesystem; calling `defaultFs.close()` can throw `UnsupportedOperationException`.
 
-**Không viết `try (FileSystem fs = FileSystems.getDefault())` như một pattern cleanup phổ quát.** `try-with-resources` nên dùng cho filesystem mà component **thực sự tạo/mở và sở hữu**, chẳng hạn ZIPFS qua `newFileSystem`.
+**Do not write `try (FileSystem fs = FileSystems.getDefault())` as a universal cleanup pattern.** `try-with-resources` belongs on filesystems that a component **actually creates/opens and owns**, such as a ZIPFS via `newFileSystem`.
 
-ZIP filesystem riêng:
+A dedicated ZIP filesystem:
 
 ```java
 try (FileSystem zipFs =
         FileSystems.newFileSystem(zipPath, Map.of())) {
     Path entry = zipFs.getPath("/docs/file.txt");
-    // Đọc/ghi tại đây.
+    // Read/write here.
 }
 ```
 
-Khi code đóng ZIPFS, đừng trả `entry`, `Stream<Path>` hay `InputStream` phụ thuộc vào ZIPFS cho caller sử dụng sau scope. Cần **materialize kết quả độc lập** (chuỗi, bytes có kiểm soát, DTO) hoặc đưa quyền sở hữu filesystem ra một API mà caller phải `close` đúng thời điểm.
+When code closes a ZIPFS, do not return `entry`, `Stream<Path>`, or an `InputStream` dependent on that ZIPFS for callers to use outside the scope. **Materialize independent results** (strings, bounded bytes, DTOs) or expose filesystem ownership through an API where the caller must `close` at the right time.
 
-### 7.1. Khi nhiều component cùng dùng một ZIPFS
+### 7.1. When Multiple Components Share One ZIPFS
 
-Giả sử một service cache `FileSystem` để phục vụ nhiều request:
+Suppose a service caches a `FileSystem` to serve multiple requests:
 
 ```text
 ArchiveManager
-  ├── sở hữu zipFs của archive X
-  ├── Request A -> đọc /docs/a.md
-  ├── Request B -> đọc /docs/b.md
-  └── shutdown -> đóng zipFs sau khi các request đang dùng kết thúc
+  ├── owns zipFs of archive X
+  ├── Request A -> reads /docs/a.md
+  ├── Request B -> reads /docs/b.md
+  └── shutdown -> closes zipFs after active requests complete
 ```
 
-Nếu Request A gọi `zipFs.close()` trong khi Request B đang đọc, Request B có thể gặp `ClosedFileSystemException` hoặc lỗi I/O do lifecycle không hợp lệ. **Đừng để mọi request tự close một filesystem dùng chung**.
+If Request A calls `zipFs.close()` while Request B is reading, Request B may hit `ClosedFileSystemException` or invalid-lifecycle I/O errors. **Never let individual requests close a shared filesystem.**
 
-Thiết kế ownership rõ:
+Design ownership clearly:
 
-- Component tạo filesystem sở hữu việc close.
-- Nếu share, dùng lifecycle manager/ref-count/lease được thiết kế thích hợp; không chỉ share biến toàn cục.
-- Chặn task mới khi bắt đầu shutdown.
-- Chờ/cancel tasks hiện có theo policy, sau đó close.
-- Nếu tệp ZIP thay đổi ở ngoài khi filesystem đang mở, đừng giả định provider tự reload; hãy thiết kế reopen/versioning có kiểm soát.
-- Đừng dùng một `Path` cache vĩnh viễn mà không lưu ý phiên bản/lifecycle của filesystem sở hữu nó.
+- The component that creates the filesystem owns closing it.
+- If shared, use a properly designed lifecycle manager/ref-count/lease; never just share a global variable.
+- Reject new tasks when shutdown begins.
+- Await/cancel existing tasks per policy, then close.
+- If the ZIP file changes externally while the filesystem is open, do not assume the provider reloads automatically; design controlled reopening/versioning.
+- Never keep a `Path` in a permanent cache without tracking the version/lifecycle of its owning filesystem.
 
-### 7.2. isOpen() không giải quyết race đồng thời
+### 7.2. `isOpen()` Does Not Solve Concurrent Races
 
-Code sau **không phải kiểm tra atomically usable**:
+The following code **is not an atomically usable check**:
 
 ```java
 if (zipFs.isOpen()) {
@@ -613,47 +613,47 @@ if (zipFs.isOpen()) {
 }
 ```
 
-Thread khác có thể đóng `zipFs` **sau** `isOpen()` nhưng **trước** `Files.readString`. Với hệ thống đồng thời, cần ownership/lease và synchronization thích hợp, đồng thời vẫn xử lý `ClosedFileSystemException`/`IOException` tại ranh giới thao tác I/O.
+Another thread can close `zipFs` **after** `isOpen()` yet **before** `Files.readString`. In concurrent systems, use proper ownership/leases and synchronization, while still handling `ClosedFileSystemException`/`IOException` at the I/O boundary.
 
-Không catch `ClosedFileSystemException` rồi sleep/retry **trên cùng Path**: filesystem đã đóng không được hồi sinh bằng cách chờ. Hãy sửa lifecycle hoặc mở session mới, rồi lấy Path mới.
+Never catch `ClosedFileSystemException` and sleep/retry **on the same `Path`**: a closed filesystem cannot be revived by waiting. Fix the lifecycle or open a new session, then obtain a fresh `Path`.
 
-## 8. FileSystemNotFoundException và FileSystemAlreadyExistsException: hai lỗi khác nữa
+## 8. `FileSystemNotFoundException` and `FileSystemAlreadyExistsException`: Two Other Distinct Errors
 
-Hai exception liên quan việc tìm/mount `FileSystem` **không đồng nhất** với `ClosedFileSystemException`:
+Two exceptions related to finding/mounting a `FileSystem` **are not the same** as `ClosedFileSystemException`:
 
-- **`FileSystemNotFoundException`:** yêu cầu tìm một filesystem theo URI, nhưng không có instance tương ứng trong phạm vi quản lý của provider. Ví dụ gọi `FileSystems.getFileSystem(jarUri)` trước khi mount.
-- **`FileSystemAlreadyExistsException`:** cố tạo/mount lại một filesystem với URI đã có một instance đang mở theo contract của provider.
-- **`ClosedFileSystemException`:** bạn có một `Path` của một filesystem đã đóng rồi tiếp tục thao tác I/O với nó.
-- **`ProviderNotFoundException`:** không tìm được provider hỗ trợ scheme/tệp theo factory được gọi. Có thể gặp nếu runtime thiếu `jdk.zipfs`.
+- **`FileSystemNotFoundException`:** requested to look up a filesystem by URI, yet no matching instance exists within the provider's management scope. For instance, calling `FileSystems.getFileSystem(jarUri)` before mounting.
+- **`FileSystemAlreadyExistsException`:** attempted to create/mount a filesystem with a URI that already has an open instance per provider contract.
+- **`ClosedFileSystemException`:** you hold a `Path` of an already-closed filesystem and continue performing I/O with it.
+- **`ProviderNotFoundException`:** no provider found supporting the scheme/file for the invoked factory. Can occur if the runtime lacks `jdk.zipfs`.
 
-Đừng ghi log tất cả như “ZIP corrupt”. Một lỗi lifecycle/registration hoàn toàn khác lỗi archive bị hỏng hoặc thiếu quyền.
+Never log all of these as "ZIP corrupt." A lifecycle/registration error is completely different from a corrupt archive or insufficient permissions.
 
-### 8.1. URI jar và thao tác mount
+### 8.1. `jar` URIs and Mount Operations
 
-Một ZIP/JAR URI thường có dạng:
+A ZIP/JAR URI typically has the form:
 
 ```text
 jar:file:///.../archive.zip
 ```
 
-URI của một entry có thể có thêm `!/entry/path`:
+An entry's URI can append `!/entry/path`:
 
 ```text
 jar:file:///.../archive.zip!/docs/readme.md
 ```
 
-**URI** không giống `Path.of("...")`. Chọn API theo mục đích:
+A **`URI`** is not `Path.of("...")`. Choose the API for the job:
 
-- `FileSystems.newFileSystem(jarUri, env)`: tạo/mount một instance khi provider hỗ trợ.
-- `FileSystems.getFileSystem(jarUri)`: tìm một instance **đã được tạo**.
-- `Path.of(entryUri)`: yêu cầu provider xử lý URI của entry; với ZIPFS trên JDK, thường cần instance filesystem tương ứng đã tồn tại.
-- `zipFs.getPath("/docs/readme.md")`: cách trực tiếp nhất để lấy Path khi bạn đã có ZIPFS instance.
+- `FileSystems.newFileSystem(jarUri, env)`: create/mount an instance when supported by the provider.
+- `FileSystems.getFileSystem(jarUri)`: look up an **already-created** instance.
+- `Path.of(entryUri)`: asks the provider to resolve an entry URI; for ZIPFS on the JDK, the corresponding filesystem instance usually must already exist.
+- `zipFs.getPath("/docs/readme.md")`: the most direct way to obtain a `Path` when you already hold a ZIPFS instance.
 
-Cách mở bằng URI là API được giới thiệu từ Java 7; bản thân Java 17+ cũng hỗ trợ overload mở bằng `Path` thuận tiện.
+Opening via URI has been available since Java 7; Java 17+ also supports convenient `Path`-based opening overloads.
 
-### 8.2. Ví dụ runnable: chưa mount, mount trùng, rồi unmount
+### 8.2. Runnable Example: Unmounted, Duplicate Mount, and Unmounted Again
 
-Tạo `ZipUriMountDemo.java`:
+Create `ZipUriMountDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -728,7 +728,7 @@ javac -encoding UTF-8 -Xlint:all ZipUriMountDemo.java
 java ZipUriMountDemo
 ```
 
-**stdout với JDK ZIP provider chuẩn:**
+**stdout on the standard JDK ZIP provider:**
 
 ```text
 before-mount=NOT_FOUND
@@ -738,15 +738,15 @@ second-mount=ALREADY_EXISTS
 after-close=NOT_FOUND
 ```
 
-**Mục đích:** giải thích cơ chế lookup bằng URI và mount lifecycle. Vì tên ZIP trong thư mục tạm là mới, trước lần `newFileSystem` đầu tiên không có mount cùng URI. Trong khối TWR, provider quản lý một instance nên yêu cầu mount lại cùng URI báo already exists. Sau close, lookup không thấy mount nữa.
+**Purpose:** explains URI-based lookup and mount lifecycles. Because the ZIP name in the temp directory is new, before the first `newFileSystem` no mount exists for that URI. Inside the TWR block, the provider manages one instance, so attempting to mount the same URI again reports already exists. After `close`, lookup no longer finds the mount.
 
-**Không biến ví dụ này thành “mount ZIP dùng chung toàn hệ thống”**. Sự tồn tại của instance được quản lý trong runtime/provider, không có nghĩa một Java process khác sẽ nhìn thấy cùng `FileSystem` object.
+**Do not turn this example into "system-wide shared ZIP mounting."** Instance lifetime is managed within the runtime/provider; another Java process will not see the same `FileSystem` object.
 
-Một số overload `newFileSystem(Path, Map)` tạo instance theo cách **khác cách lookup bằng URI**, nên không nên giả định mọi provider map hai cách mở vào cùng khóa quản lý. Với một ứng dụng, chọn một cơ chế mount nhất quán và quản lý ownership rõ.
+Some `newFileSystem(Path, Map)` overloads create instances differently from **URI-based lookup**, so do not assume every provider maps both opening styles to the same registry key. For an application, choose one consistent mount mechanism and manage ownership clearly.
 
-## 9. Không trả Path/Stream từ một ZIPFS đã bị đóng
+## 9. Do Not Return `Path`/`Stream` from an Already-Closed ZIPFS
 
-Vấn đề thường xuất hiện khi viết helper:
+A problem that frequently appears when writing helpers:
 
 ```java
 static Path getReportPath(Path archive)
@@ -758,20 +758,20 @@ static Path getReportPath(Path archive)
 }
 ```
 
-Đây là snippet minh họa lỗi thiết kế. Khi method trả về, `fs` đã đóng; caller nhận `Path` không còn dùng được cho I/O.
+This snippet illustrates a design flaw. When the method returns, `fs` is already closed; the caller receives a `Path` unusable for I/O.
 
-**Sai tương tự:** trả `Stream<Path>` được tạo từ `Files.walk(fs.getPath("/"))` nhưng lại đóng `fs` trước khi caller thực thi terminal operation. Java streams nhiều khi **lazy** và còn có tài nguyên riêng cần close.
+**Similarly wrong:** returning a `Stream<Path>` created by `Files.walk(fs.getPath("/"))` while closing `fs` before the caller runs a terminal operation. Java streams are often **lazy** and hold their own resources that must be closed.
 
-Sửa đúng theo **trách nhiệm trả dữ liệu**:
+Fix according to **data-return responsibility**:
 
-- Nếu method trả nội dung, đọc `Files.readString`/**streaming read** bên trong TWR, rồi trả một object độc lập.
-- Nếu method trả danh sách, duyệt và materialize `List<String>` trong scope còn mở; đóng `Stream<Path>` và ZIPFS trước khi return.
-- Nếu API cần trả lazy paths/stream, phải thiết kế wrapper `AutoCloseable` có ownership rõ, và caller chịu trách nhiệm giữ filesystem sống rồi đóng.
-- Nếu caller cần update ZIPFS, nên truyền callback/function được thực thi bên trong một scope do service quản lý; không để caller giữ `Path` sau scope.
+- If the method returns content, perform `Files.readString`/**streaming read** inside TWR, then return an independent object.
+- If the method returns a listing, traverse and materialize `List<String>` while open; close `Stream<Path>` and ZIPFS before returning.
+- If an API must return lazy paths/streams, design an `AutoCloseable` wrapper with explicit ownership so the caller keeps the filesystem alive and closes it.
+- If the caller needs to update ZIPFS, accept a callback/function executed inside a service-managed scope; never let the caller keep `Path`s past that scope.
 
-### 9.1. Ví dụ runnable: materialize danh sách trước khi close ZIPFS
+### 9.1. Runnable Example: Materializing a Listing Before Closing ZIPFS
 
-Tạo `ZipScopedListingDemo.java`:
+Create `ZipScopedListingDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -848,44 +848,44 @@ count=2
 immutable=true
 ```
 
-**Vì sao đúng?** `Files.walk` tạo một `Stream<Path>` cần đóng; TWR trong `listFiles` đóng stream **trước** ZIP filesystem. `toList()` tạo một danh sách không sửa được, chứa **Strings**, không giữ `Path` cần I/O. Khi caller nhận danh sách, ZIPFS đã đóng nhưng strings vẫn độc lập.
+**Why is this right?** `Files.walk` creates a `Stream<Path>` that must be closed; the inner TWR in `listFiles` closes the stream **before** the ZIP filesystem. `toList()` creates an unmodifiable list containing **`String`s**, retaining no I/O-bound `Path`s. When the caller receives the list, the ZIPFS is closed yet the strings remain completely independent.
 
-**Cảnh báo bộ nhớ:** `toList()` materialize toàn bộ tên file. Nếu ZIP chứa hàng triệu entries, hãy dùng streaming consumer bên trong scope, pagination phù hợp hoặc giới hạn quota và số entry; không dùng `toList()` không giới hạn trên ZIP không tin cậy.
+**Memory warning:** `toList()` materializes all filenames. If a ZIP contains millions of entries, use an in-scope streaming consumer, proper pagination, or enforce entry-count quotas; never call unbounded `toList()` on untrusted ZIPs.
 
-### 9.2. Close có thể ném IOException
+### 9.2. `close` Can Throw `IOException`
 
-`FileSystem.close()` thuộc `Closeable`; provider ZIP có thể gặp lỗi I/O khi kết thúc/flush archive. `try-with-resources` đảm bảo gọi close và giữ **suppressed exceptions** theo ngữ nghĩa Java, nhưng không bảo đảm close luôn thành công.
+`FileSystem.close()` comes from `Closeable`; the ZIP provider can encounter I/O errors when finalizing/flushing the archive. `try-with-resources` guarantees calling `close` and preserves **suppressed exceptions** per Java semantics, yet does not guarantee `close` always succeeds.
 
-Nếu việc cập nhật ZIP cần độ tin cậy:
+When ZIP updates require high reliability:
 
-- Chỉ báo success sau khi TWR hoàn tất không lỗi.
-- Nếu close/flush thất bại, coi archive có thể chưa được ghi hoàn chỉnh.
-- Đừng xóa file tạm của bản backup nếu chưa xác nhận kết quả.
-- Không catch `IOException` rồi trả success chỉ vì `Files.writeString` bên trong ZIPFS đã trả về.
-- Với archive nhạy cảm, dùng staging và thao tác publish trên filesystem thật theo policy, không ghi trực tiếp đè archive production.
+- Report success only after TWR finishes without error.
+- If close/flush fails, assume the archive may be incompletely written.
+- Do not delete temporary backups until confirming the outcome.
+- Never catch `IOException` and return success simply because `Files.writeString` inside ZIPFS returned.
+- For sensitive archives, use staging and real-filesystem publishing policies rather than overwriting production archives directly.
 
-## 10. Phân loại đúng các exception liên quan ZIP filesystem
+## 10. Classifying ZIP Filesystem Exceptions Accurately
 
-| Exception | Loại | Thường xảy ra khi |
+| Exception | Kind | Usually Occurs When |
 | --- | --- | --- |
-| `ProviderMismatchException` | Unchecked, `IllegalArgumentException` | Truyền `Path` khác provider vào operation không hỗ trợ mix |
-| `ClosedFileSystemException` | Unchecked, `IllegalStateException` | Dùng file operation qua `Path` của FileSystem đã đóng |
-| `FileSystemNotFoundException` | Unchecked | Lookup filesystem/URI chưa được mount hoặc không còn registered |
-| `FileSystemAlreadyExistsException` | Unchecked | Tạo cùng FileSystem URI đang active |
-| `ProviderNotFoundException` | Unchecked | Không có provider cho scheme/file type cần mở |
-| `AtomicMoveNotSupportedException` | Checked, subclass `IOException` | Yêu cầu atomic move không thực hiện được |
-| `ReadOnlyFileSystemException` | Unchecked | Thực hiện write trên filesystem read-only |
-| `UnsupportedOperationException` | Unchecked | Provider không hỗ trợ operation/option |
-| `NoSuchFileException` | Checked, subclass `IOException` | File/entry không tìm thấy theo operation |
-| `FileAlreadyExistsException` | Checked, subclass `IOException` | Tạo target đã tồn tại |
-| `FileSystemException`/`IOException` | Checked | ZIP hỏng, permission, I/O, invalid filesystem state hoặc provider-specific failure |
-| `InvalidPathException` | Unchecked, `IllegalArgumentException` | Chuỗi path không hợp lệ theo provider |
+| `ProviderMismatchException` | Unchecked, `IllegalArgumentException` | Passing a different-provider `Path` to an operation forbidding mixing |
+| `ClosedFileSystemException` | Unchecked, `IllegalStateException` | Performing file operations via a `Path` from a closed `FileSystem` |
+| `FileSystemNotFoundException` | Unchecked | Looking up a filesystem/URI not mounted or no longer registered |
+| `FileSystemAlreadyExistsException` | Unchecked | Creating the same active `FileSystem` URI |
+| `ProviderNotFoundException` | Unchecked | No provider for the scheme/file type to open |
+| `AtomicMoveNotSupportedException` | Checked, subclass of `IOException` | Requested atomic move cannot be performed |
+| `ReadOnlyFileSystemException` | Unchecked | Attempting writes on a read-only filesystem |
+| `UnsupportedOperationException` | Unchecked | Provider does not support the operation/option |
+| `NoSuchFileException` | Checked, subclass of `IOException` | File/entry not found for operation |
+| `FileAlreadyExistsException` | Checked, subclass of `IOException` | Creating a target that already exists |
+| `FileSystemException`/`IOException` | Checked | Corrupt ZIP, permissions, I/O, invalid filesystem state, or provider-specific failure |
+| `InvalidPathException` | Unchecked, `IllegalArgumentException` | Path string invalid for the provider |
 
-**Không bắt `RuntimeException` rồi chuyển hết thành `IOException`**. `ProviderMismatchException` chỉ ra lỗi xây API/path; `ClosedFileSystemException` chỉ ra lỗi lifecycle. Nếu wrap để chuẩn hóa boundary, giữ **cause** và log rõ ngữ cảnh, không che root cause thành “file không tồn tại”.
+**Never catch `RuntimeException` and convert everything into `IOException`.** `ProviderMismatchException` indicates an API/path-construction bug; `ClosedFileSystemException` indicates a lifecycle bug. If wrapping to standardize boundaries, preserve the **cause** and log context clearly without masking the root cause as "file not found."
 
-### 10.1. Ví dụ runnable: taxonomy bằng các exception giả lập
+### 10.1. Runnable Example: Taxonomy Using Simulated Exceptions
 
-Tạo `ZipExceptionTaxonomyDemo.java`:
+Create `ZipExceptionTaxonomyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -963,60 +963,60 @@ atomic=NO_ATOMIC_MOVE
 io=IO_FAILURE
 ```
 
-Đây là **unit test taxonomy**, không thao tác filesystem. Giá trị của nó là tránh policy lỗi: không retry provider mismatch như lỗi mạng, không dùng lại Path sau khi FS đóng và không coi thiếu provider là archive “rỗng”.
+This is a **taxonomy unit test**, performing no filesystem operations. Its value lies in avoiding bad error policies: never retry provider mismatch like a network glitch, never reuse a `Path` after FS close, and never treat a missing provider as an "empty" archive.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### 11.1. Trộn Path từ utility viết cho default filesystem
+### 11.1. Mixing `Path`s from Utilities Written for the Default Filesystem
 
-Một utility nhận `Path directory` nhưng bên trong luôn làm:
+A utility takes `Path directory` yet internally always writes:
 
 ```java
 Path child = directory.resolve(Path.of("settings.json"));
 ```
 
-Đây là snippet dễ lỗi. Khi `directory` thuộc ZIPFS, `Path.of("settings.json")` do default provider tạo ra. **Sửa:** `directory.resolve("settings.json")` hoặc `directory.resolve(directory.getFileSystem().getPath("settings.json"))`.
+This is an error-prone snippet. When `directory` belongs to ZIPFS, `Path.of("settings.json")` is created by the default provider. **Fix:** `directory.resolve("settings.json")` or `directory.resolve(directory.getFileSystem().getPath("settings.json"))`.
 
-### 11.2. Dùng Path.getFileName() rồi đưa thẳng vào Path của provider khác
+### 11.2. Passing `Path.getFileName()` Directly Into Another Provider's `Path`
 
 ```java
 Path sourceName = zipEntry.getFileName();
 Path output = localDir.resolve(sourceName);
 ```
 
-Với `zipEntry` ZIPFS và `localDir` default FS, phép resolve(Path) có thể mismatch. Nếu chủ ý đặt output theo file name, validate tên rồi dùng `localDir.resolve(sourceName.toString())`; cách này tạo child thuộc **provider của localDir**.
+With `zipEntry` on ZIPFS and `localDir` on default FS, `resolve(Path)` can mismatch. If intending to place output under the filename, validate the name and use `localDir.resolve(sourceName.toString())`; that creates a child belonging to **`localDir`'s provider**.
 
-**Không dùng cách này để chuyển toàn bộ đường dẫn cây ZIP một cách mù quáng**. Với nested entries, phải kiểm tra tên, root, `..` và symlinks; phần bảo mật bên dưới.
+**Never use this trick to transfer an entire ZIP path tree blindly.** For nested entries, validate names, roots, `..`, and symlinks; see the security section below.
 
-### 11.3. Coi mọi provider có cùng tên path semantics
+### 11.3. Assuming All Providers Have Identical Path Name Semantics
 
-`Path.of("config/app.yml")` dùng cú pháp của default OS; `zipFs.getPath("/config/app.yml")` dùng syntax của ZIPFS. Một path với dấu `\` trên Windows và một path trong ZIP không có semantics giống nhau hoàn toàn.
+`Path.of("config/app.yml")` uses default OS syntax; `zipFs.getPath("/config/app.yml")` uses ZIPFS syntax. A path with `\` on Windows and a path inside a ZIP do not share completely identical semantics.
 
-Không giả định `Path.toString` là định dạng lưu trữ canonical cho mọi provider. Khi có URI tương thích, dùng provider URI contract; khi cần di chuyển bytes giữa providers, dùng `Files.copy` hoặc streaming I/O.
+Do not assume `Path.toString` is a canonical storage format across all providers. When compatible URIs exist, use provider URI contracts; when moving bytes across providers, use `Files.copy` or streaming I/O.
 
-### 11.4. Close filesystem trong helper rồi trả Path
+### 11.4. Closing the Filesystem Inside a Helper and Returning a `Path`
 
-`getEntry(Path archive)` mở ZIPFS, trả `Path` rồi close. Caller gọi `Files.readString` sau đó nhận `ClosedFileSystemException`. **Sửa:** trả content/DTO độc lập hoặc trao ownership rõ ràng cho caller.
+`getEntry(Path archive)` opens ZIPFS, returns `Path`, and closes. The caller later calls `Files.readString` and gets `ClosedFileSystemException`. **Fix:** return independent content/DTOs or pass explicit ownership to the caller.
 
-### 11.5. Đóng filesystem dùng chung quá sớm
+### 11.5. Closing a Shared Filesystem Prematurely
 
-Một request đóng shared ZIPFS mà các request khác đang dùng. **Sửa:** tập trung lifecycle vào một owner, quản lý số lượt sử dụng, shutdown và việc xử lý ZIP version theo transaction/lease. Không chỉ catch exception và hy vọng thử lại sẽ hết lỗi.
+One request closes a shared ZIPFS that other requests are still using. **Fix:** centralize lifecycle in a single owner, manage usage counts, shutdown, and ZIP version handling per transaction/lease. Do not simply catch exceptions and hope retries clear them.
 
-### 11.6. Dùng exists(Path) để kiểm tra FileSystem có mở
+### 11.6. Using `exists(Path)` to Check Whether a `FileSystem` Is Open
 
-`Files.exists(path)` là một phương thức boolean có thể trả `false` khi không xác định được trạng thái tệp; không phải một phép chẩn đoán exception đầy đủ. Để xác định lifecycle, kiểm tra `path.getFileSystem().isOpen()` kết hợp thao tác thực và lỗi được báo. **Vẫn không** dùng `isOpen()` làm synchronization chống concurrent close.
+`Files.exists(path)` is a boolean method that can return `false` when file state cannot be determined; it is not a complete exception diagnostic. To inspect lifecycle, check `path.getFileSystem().isOpen()` alongside real operations and reported errors. **Still never** use `isOpen()` as synchronization against concurrent close.
 
-### 11.7. Mở cùng ZIP URI hai lần rồi catch sai
+### 11.7. Opening the Same ZIP URI Twice and Catching Wrongly
 
-`FileSystemAlreadyExistsException` nghĩa cùng URI đã có instance theo provider — không có nghĩa ZIP file bị hỏng. Có thể lookup một filesystem đang mở nếu **quyền sở hữu và chính sách ứng dụng cho phép**, nhưng **không được close một instance do component khác sở hữu**.
+`FileSystemAlreadyExistsException` means an instance already exists for that URI per provider—not that the ZIP file is corrupt. You may look up an open filesystem if **ownership and app policy permit**, yet **never close an instance owned by another component**.
 
-### 11.8. Suy rằng Files.copy có thể xử lý mọi thứ nguyên tử
+### 11.8. Assuming `Files.copy` Handles Everything Atomically
 
-Copy chéo provider có thể hoạt động nhưng **không atomic** và không giữ toàn bộ metadata. Nếu source/destination nằm ở hai providers, hãy thiết kế staging, checksum/validation, conflict handling và cleanup, không chỉ catch IOException và tin archive nguyên vẹn.
+Cross-provider copying can work, yet it is **not atomic** and does not preserve all metadata. When source/destination lie on different providers, design staging, checksum/validation, conflict handling, and cleanup rather than merely catching `IOException` and assuming archive integrity.
 
-## 12. Kiến trúc service xử lý ZIP: quản lý session thay vì cache Path vĩnh viễn
+## 12. ZIP-Processing Service Architecture: Managing Sessions Instead of Permanent `Path` Caches
 
-Một API đơn giản, rõ ownership:
+A clean API with clear ownership:
 
 ```java
 public static String readArchiveEntry(
@@ -1029,23 +1029,23 @@ public static String readArchiveEntry(
 }
 ```
 
-Đây là method minh họa, cần imports `Path`, `IOException`, `FileSystem`, `FileSystems`, `Files`, `Map`. **Với đầu vào không đáng tin**, phải validate `entryName`, giới hạn nội dung, chỉ đọc entry cho phép và kiểm soát resource. Method trả **String** độc lập thay vì Path của một filesystem đã đóng.
+This is an illustrative method requiring imports `Path`, `IOException`, `FileSystem`, `FileSystems`, `Files`, `Map`. **For untrusted input**, validate `entryName`, limit content size, read only permitted entries, and control resources. The method returns an independent **`String`** rather than a `Path` from a closed filesystem.
 
-Với ZIP có nhiều entry, mở/đóng filesystem cho từng entry thường không hiệu quả. Có thể mở **một lần** trong một scope và xử lý hết entries trước khi close. Nếu nhiều threads cần dùng cùng archive, tạo một session/service có owner và lifetime rõ thay vì tự gọi `newFileSystem` trong từng method hoặc share một biến không đồng bộ.
+For ZIPs with many entries, opening/closing the filesystem per entry is inefficient. Open **once** within a scope and process all entries before closing. If multiple threads must share the same archive, create a session/service with clear ownership and lifetime instead of calling `newFileSystem` in every method or sharing an unsynchronized variable.
 
-### 12.1. Quyền sở hữu rõ ràng: caller hay callee?
+### 12.1. Clear Ownership: Caller or Callee?
 
-Hai kiểu API:
+Two API styles:
 
-**Service owns ZIPFS:** service nhận pathname ZIP, mở và close trong một method hoặc một transaction; caller chỉ nhận dữ liệu đã materialize.
+**Service owns ZIPFS:** the service accepts a ZIP pathname, opens and closes within a single method or transaction; the caller receives only materialized data.
 
-**Caller owns ZIPFS:** caller mở `FileSystem`, truyền `Path`/`FileSystem` cho helper, đảm bảo helpers không close resource. Caller close ở cuối tất cả operations. Type contracts cần nêu rõ resource còn mở khi gọi.
+**Caller owns ZIPFS:** the caller opens the `FileSystem`, passes `Path`/`FileSystem` to helpers, and ensures helpers never close the resource. The caller closes after all operations finish. Type contracts should document that the resource remains open during calls.
 
-**Đừng trộn hai kiểu trong cùng helper**: nếu helper tự close một filesystem do caller quản lý, sẽ gây lỗi ClosedFileSystemException ở caller.
+**Never mix both styles in one helper**: if a helper closes a filesystem managed by the caller, the caller will hit `ClosedFileSystemException`.
 
-### 12.2. Một FileSystem sống cùng nhiều workers
+### 12.2. A `FileSystem` Living Across Multiple Workers
 
-Nếu workflow async cần đọc ZIP ở workers khác nhau:
+If an async workflow must read a ZIP across different workers:
 
 ```text
 ZIP session owner
@@ -1053,71 +1053,71 @@ ZIP session owner
   ├── acquire lease -> worker B
   ├── release A
   ├── release B
-  └── close ZIP filesystem khi không còn lease và không nhận job mới
+  └── close ZIP filesystem when no leases remain and no new jobs are accepted
 ```
 
-Đây là thiết kế logic; Java NIO.2 **không tự cung cấp** hệ thống lease/ref-count. Bạn phải implement theo concurrency model. `FileSystem.isOpen()` kiểm tra trước một thao tác chưa đủ tránh race đóng resource giữa chừng.
+This is a logical design; Java NIO.2 **does not provide** a built-in lease/ref-count system. You must implement it per your concurrency model. Checking `FileSystem.isOpen()` before an operation is insufficient against mid-flight close races.
 
-Nếu chỉ cần một task đơn lẻ, giải pháp đơn giản nhất vẫn là TWR. Đừng dựng bộ quản lý phiên phức tạp nếu không có nhu cầu thực.
+If only a single task is needed, the simplest solution remains TWR. Do not build a complex session manager without a real need.
 
-## 13. Test trên nhiều providers: unit, integration và lifecycle
+## 13. Testing Across Multiple Providers: Unit, Integration, and Lifecycle
 
-**Unit tests cần kiểm tra:**
+**Unit tests should verify:**
 
-- Dùng `Path` từ hai providers trong `Path.resolve(Path)` thì nhận lỗi phù hợp trên JDK ZIPFS.
-- `resolve(String)` hoặc `getFileSystem().getPath(...)` tạo thành phần đúng provider.
-- `ProviderMismatchException` khác `ClosedFileSystemException` cả nguyên nhân và superclass.
-- Các phép predicate như `startsWith` không nhất thiết phải ném khi khác provider.
-- Classifier giữ đúng taxonomy và không biến mọi error thành một mã chung.
+- Using `Path`s from two providers in `Path.resolve(Path)` yields the expected error on JDK ZIPFS.
+- `resolve(String)` or `getFileSystem().getPath(...)` creates components in the right provider.
+- `ProviderMismatchException` differs from `ClosedFileSystemException` in both cause and superclass.
+- Predicates like `startsWith` do not necessarily throw on different providers.
+- Classifiers preserve the taxonomy without collapsing every error into one generic code.
 
-**Integration tests cần kiểm tra:**
+**Integration tests should verify:**
 
-- ZIPFS provider hiện diện trong runtime dự kiến.
-- Tạo ZIP tạm (tên chưa tồn tại), ghi nội dung, đóng, mở lại và đọc chính xác bytes.
-- `Files.copy` từ default FS vào ZIP và từ ZIP ra default FS.
-- `Files.move` với `ATOMIC_MOVE` khi source/target khác providers: xử lý failure theo contract, không assert luôn thành công.
-- Cùng URI đang mount: ứng dụng phát hiện already exists theo cơ chế mở.
-- `FileSystems.getFileSystem(jarUri)` khi chưa mount: not found.
-- `Files.readString` trên Path ZIP đã đóng: closed FS error.
-- Đường dẫn bên trong ZIP từ filesystem cũ không tự trở nên hợp lệ sau reopen.
-- `Files.walk`, `Files.list` trên ZIPFS: đóng Stream trước ZIPFS.
-- Hai ZIP archives khác nhau: không trộn các Path chỉ vì cùng scheme `jar`.
+- The ZIPFS provider is present in the expected runtime.
+- Creating a temp ZIP (non-existent name), writing contents, closing, reopening, and reading exact bytes.
+- `Files.copy` from default FS into ZIP and from ZIP out to default FS.
+- `Files.move` with `ATOMIC_MOVE` when source/target span providers: handle failure per contract without asserting success.
+- Same URI already mounted: application detects already exists per opening mechanism.
+- `FileSystems.getFileSystem(jarUri)` before mounting: not found.
+- `Files.readString` on a closed ZIP `Path`: closed FS error.
+- Internal ZIP paths from an old filesystem do not become valid again after reopening.
+- `Files.walk`, `Files.list` on ZIPFS: close `Stream` before ZIPFS.
+- Two different ZIP archives: never mix `Path`s just because both share the `jar` scheme.
 
-**Failure tests và vận hành:**
+**Failure and operational tests:**
 
-- ZIP bị corrupt/truncated: mở có thể ném `IOException`; không gộp lỗi với provider mismatch.
-- Filesystem read-only/ACL: ghi có thể ném `ReadOnlyFileSystemException`/`IOException`.
-- Thiếu module `jdk.zipfs` trong custom JRE: lỗi provider unavailable.
-- Archive được thay đổi bên ngoài khi session đang mở: policy reload/reopen rõ.
-- Close hoặc flush failure: không báo kết quả đã commit nếu chưa xác minh.
-- ZIP có rất nhiều entries hoặc kích thước giải nén lớn: giới hạn tài nguyên.
-- Dữ liệu entry có tên chứa `..`, absolute path, separators khác hệ thống: chống Zip Slip nếu extract.
-- Hai workers cùng reopen/mount shared URI: quản lý ownership và conflict.
-- Default FS nhiều volume/file stores: phân biệt **khác file store** với **khác provider**.
+- Corrupt/truncated ZIP: opening may throw `IOException`; do not lump with provider mismatch.
+- Read-only filesystem/ACL: writing may throw `ReadOnlyFileSystemException`/`IOException`.
+- Missing `jdk.zipfs` module in custom JRE: provider unavailable error.
+- Archive modified externally while session is open: explicit reload/reopen policy.
+- Close or flush failure: never report committed without verification.
+- ZIP with massive entry count or decompressed size: enforce resource limits.
+- Entry names containing `..`, absolute paths, cross-OS separators: guard against Zip Slip when extracting.
+- Two workers reopening/mounting a shared URI concurrently: manage ownership and conflicts.
+- Default FS multiple volumes/file stores: distinguish **different file stores** from **different providers**.
 
-### 13.1. Khác provider không đồng nghĩa khác FileStore
+### 13.1. Different Providers Is Not the Same as Different `FileStore`s
 
-**Provider** quyết định implementation/Path semantics; **FileStore** đại diện storage/volume do filesystem cung cấp. Hai `Path` trên hai ổ đĩa vật lý khác nhau có thể đều thuộc default provider `file`, nên không nhất thiết ném `ProviderMismatchException` khi `resolve(Path)` — nhưng việc move atomic có thể không khả dụng giữa hai file stores.
+**Provider** defines implementation/`Path` semantics; **`FileStore`** represents a storage/volume exposed by a filesystem. Two `Path`s on two physical drives can both belong to the default `file` provider, so `resolve(Path)` need not throw `ProviderMismatchException` — yet atomic moves may still be unavailable across two file stores.
 
-Ngược lại, ZIPFS và default FS có providers khác nhau ngay cả khi file ZIP được lưu **trên cùng một ổ đĩa vật lý**. Đây là sự khác biệt ở tầng abstraction, không phải chỉ khoảng cách vật lý.
+Conversely, ZIPFS and default FS have different providers even when the ZIP file is stored **on the exact same physical drive**. This is an abstraction-layer difference, not merely physical distance.
 
-### 13.2. Provider mismatch không phải vấn đề encoding của ZIP
+### 13.2. Provider Mismatch Is Not a ZIP Encoding Issue
 
-Chữ tiếng Việt hay tên file Unicode trong ZIP không tự tạo `ProviderMismatchException`. Nếu gặp lỗi encoding/entry name của một archive cụ thể, đó là vấn đề khác: chính sách charset của ZIP provider, entry metadata, input format hoặc dữ liệu hỏng. Không sửa `ProviderMismatchException` bằng cách đổi UTF-8 hay format tên nếu nguyên nhân thật là truyền một `Path` từ provider sai.
+Vietnamese characters or Unicode filenames inside a ZIP do not cause `ProviderMismatchException`. If you encounter entry-name encoding errors on a specific archive, that is a separate issue: ZIP provider charset policy, entry metadata, input format, or corrupt data. Never try to fix `ProviderMismatchException` by tweaking UTF-8 or filename formatting when the true cause is passing a `Path` from the wrong provider.
 
-## 14. Bảo mật và dữ liệu ZIP không đáng tin
+## 14. Security and Untrusted ZIP Data
 
-Một ZIP có thể chứa entries được dùng để **đọc hoặc giải nén**. Dù đã sửa đúng provider và giữ filesystem mở, vẫn cần kiểm soát dữ liệu:
+A ZIP may contain entries meant for **reading or extraction**. Even after fixing providers and keeping filesystems open, you must validate data:
 
-- **Zip Slip/path traversal:** entry name chứa `..` hoặc absolute path có thể dẫn ra ngoài thư mục extraction nếu ghép tùy tiện.
-- **Symbolic links/junctions:** kiểm tra lexical `normalize().startsWith(root)` chỉ là một lớp, không loại bỏ mọi vấn đề nếu các directory cha là links hoặc bị thay đồng thời.
-- **Resource exhaustion:** ZIP bombs, file nén nhỏ nhưng giải nén rất lớn, hàng triệu entries, zip64 hoặc nhiều lồng tầng.
-- **Data validation:** xác nhận checksum, định dạng file, content type, schema, size và tính toàn vẹn theo nhu cầu.
-- **Quyền filesystem:** chỉ ghi vào thư mục do service kiểm soát và với quyền tối thiểu.
-- **Overwrite:** dùng unique destination hoặc policy collision, không cho user đưa tên đích tùy ý đè file quan trọng.
-- **Lộ dữ liệu:** log exception có thể chứa đường dẫn ZIP/local path; kiểm soát nội dung log.
+- **Zip Slip/path traversal:** entry names with `..` or absolute paths can escape the extraction directory if joined carelessly.
+- **Symbolic links/junctions:** lexical `normalize().startsWith(root)` is only one layer and does not prevent escapes if parent directories are links or swapped concurrently.
+- **Resource exhaustion:** ZIP bombs, tiny compressed files expanding hugely, millions of entries, zip64, or deep nesting.
+- **Data validation:** verify checksums, file formats, content types, schemas, sizes, and integrity as required.
+- **Filesystem permissions:** write only into service-controlled directories with least privilege.
+- **Overwrites:** use unique destinations or collision policies; never let user-supplied names overwrite critical files.
+- **Information disclosure:** exception logs can leak ZIP/local paths; sanitize log contents.
 
-Một kiểm tra đường dẫn theo cú pháp:
+A syntactic path guard:
 
 ```java
 Path root = trustedDestination.toAbsolutePath().normalize();
@@ -1128,119 +1128,119 @@ if (!candidate.startsWith(root)) {
 }
 ```
 
-Đây là **snippet minh họa guard lexical**, **không phải sandbox hoàn chỉnh**. `entryName` đến từ nguồn không tin cậy cần được kiểm tra đúng dạng và các thao tác filesystem phải có cơ chế chống symlink/TOCTOU, quotas và chính sách overwrite riêng.
+This is an **illustrative lexical guard snippet, not a complete sandbox**. Untrusted `entryName`s must be validated structurally, and filesystem operations need symlink/TOCTOU defenses, quotas, and explicit overwrite policies.
 
-**Provider mismatch và closed FS là lỗi kỹ thuật**, còn boundary security của archive là một bài toán độc lập. Đừng coi code không ném hai exception này là bằng chứng xử lý ZIP an toàn.
+**Provider mismatch and closed FS are technical bugs**, whereas archive boundary security is an independent problem. Never treat code that avoids those two exceptions as proof of safe ZIP handling.
 
-## 15. Những lỗi phổ biến và hướng sửa
+## 15. Common Errors and Remediation Guide
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| `zipDir.resolve(Path.of("a.txt"))` ném ProviderMismatch | Path child thuộc default FS | Dùng `zipDir.resolve("a.txt")` |
-| `zipPath.relativize(localPath)` lỗi | Hai Path khác provider/filesystem | Chỉ relativize paths tương thích; đừng chuyển bằng string mù quáng |
-| `zipPath.compareTo(localPath)` lỗi | Ordering giữa providers không được định nghĩa phù hợp | Sort theo domain key/strings nếu chính sách hợp lý, không so Path trộn |
-| `zipPath.startsWith(localPath)` trả false | Hai paths không cùng provider | Kiểm tra provider và boundary riêng |
-| `Files.copy(zipPath, localPath)` thành công | API copy hỗ trợ providers khác nhau | Đây là hành vi hợp lệ, vẫn xử lý partial copy |
-| `Files.move(..., ATOMIC_MOVE)` thất bại | Khác provider/file store, không atomic | Dùng staging/publish policy hoặc fail rõ |
-| `Files.readString(inner)` sau try ném Closed FS | ZIPFS đã close nhưng caller giữ Path | Đọc trong scope hoặc reopen và lấy Path mới |
-| `inner.toString()` vẫn chạy sau close | Phép xử lý lexical không cần I/O | Không dùng để kết luận FS còn sống |
-| `FileSystems.getFileSystem(jarUri)` ném NotFound | Chưa mount hoặc không còn registered | Tạo/mount theo ownership policy |
-| `newFileSystem(jarUri,...)` ném AlreadyExists | URI đang có mount active | Reuse có kiểm soát hoặc tránh mount trùng |
-| `newFileSystem(...)` ném ProviderNotFound | Thiếu provider/module | Bổ sung ZIPFS runtime hoặc chọn xử lý ZIP khác |
-| ZIP được ghi nhưng archive rỗng/hỏng sau crash | Close/flush thất bại, write giữa chừng | Không báo commit trước close; dùng staging, verify |
-| FileSystem.close bị gọi trong worker | Sai ownership shared resource | Owner đóng sau khi workers kết thúc |
-| ZIPFS Path cache vẫn dùng sau reopen | Path thuộc instance cũ | Recreate Path từ filesystem mới |
-| Default FS `close()` lỗi | Không phải resource để đóng theo kiểu ZIPFS | Không TWR trên FileSystems.getDefault() |
-| `Path.of(zipEntry.toString())` đọc file local sai | Chuyển pathname giữa providers bằng string | Dùng original ZIP Path cho I/O, `Files.copy` để chuyển data |
-| Tên ZIP có `../` gây output ngoài root | Zip Slip | Validate entry names, root, symlinks, quotas |
-| `FileSystems.newFileSystem` mở archive đã tồn tại nhưng env create sai | Factory/provider options không phù hợp | Phân biệt tạo ZIP mới và mở ZIP hiện có |
-| Test trên JDK đầy đủ PASS nhưng custom runtime FAIL | Module `jdk.zipfs` vắng | Test module/provider ở runtime deploy |
+| `zipDir.resolve(Path.of("a.txt"))` throws ProviderMismatch | Child `Path` belongs to default FS | Use `zipDir.resolve("a.txt")` |
+| `zipPath.relativize(localPath)` fails | Two `Path`s have different providers/filesystems | Relativize only compatible paths; do not convert blindly via string |
+| `zipPath.compareTo(localPath)` fails | Ordering across providers is undefined | Sort by domain key/strings if appropriate; never mix `Path`s |
+| `zipPath.startsWith(localPath)` returns `false` | Two paths do not share a provider | Check provider and boundaries separately |
+| `Files.copy(zipPath, localPath)` succeeds | Copy API supports different providers | Valid behavior; still handle partial copies |
+| `Files.move(..., ATOMIC_MOVE)` fails | Different providers/file stores, non-atomic | Use staging/publish policy or fail explicitly |
+| `Files.readString(inner)` after `try` throws Closed FS | ZIPFS closed while caller kept `Path` | Read inside scope or reopen and get a fresh `Path` |
+| `inner.toString()` still works after close | Lexical operation needing no I/O | Never use to infer FS is alive |
+| `FileSystems.getFileSystem(jarUri)` throws NotFound | Not mounted or no longer registered | Create/mount per ownership policy |
+| `newFileSystem(jarUri,...)` throws AlreadyExists | URI already has an active mount | Reuse under control or avoid duplicate mounts |
+| `newFileSystem(...)` throws ProviderNotFound | Missing provider/module | Add ZIPFS to runtime or choose another ZIP handler |
+| ZIP written but empty/corrupt after crash | Close/flush failed, interrupted write | Never report commit before close; use staging, verify |
+| `FileSystem.close` called inside a worker | Broken shared resource ownership | Owner closes after workers finish |
+| Cached ZIPFS `Path` still used after reopen | `Path` belongs to old instance | Recreate `Path` from the new filesystem |
+| Default FS `close()` fails | Not a closeable resource like ZIPFS | Never wrap `FileSystems.getDefault()` in TWR |
+| `Path.of(zipEntry.toString())` reads wrong local file | Converted pathname across providers via string | Use original ZIP `Path` for I/O, `Files.copy` to transfer data |
+| ZIP name with `../` writes outside root | Zip Slip | Validate entry names, root, symlinks, quotas |
+| `FileSystems.newFileSystem` opens existing archive with wrong `create` env | Inappropriate factory/provider options | Distinguish creating new ZIP vs opening existing ZIP |
+| Passes on full JDK yet fails on custom runtime | `jdk.zipfs` module missing | Test module/provider in deployed runtime |
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-1. Mỗi `Path` đang thuộc `FileSystem` nào? Provider scheme là gì?
-2. Có trộn `Path.of(...)` của default provider vào `resolve(Path)` trên ZIP Path không?
-3. Nếu chỉ cần tên child, đã dùng `resolve(String)`/`getFileSystem().getPath` chưa?
-4. Nếu làm việc với hai `Path` trong một operation, contract có cho cross-provider không?
-5. Có hiểu `Files.copy` khác `Path.resolve(Path)` về cross-provider support không?
-6. Có phân biệt **cùng provider** và **cùng FileSystem instance** không?
-7. Có dùng `Path.toString` để convert file identity giữa providers sai cách không?
-8. Có xác định component nào sở hữu `FileSystem` và trách nhiệm close không?
-9. Có TWR cho ZIPFS riêng, nhưng không đóng default FileSystem không?
-10. Có đóng `Files.walk/list` stream trước khi đóng ZIPFS không?
-11. Có trả `Path`/`Stream<Path>` gắn ZIPFS sau khi ZIPFS đã đóng không?
-12. Có khả năng thread khác đóng ZIPFS trong lúc I/O đang chạy không?
-13. Có hiểu `isOpen()` là quan sát không atomic với close không?
-14. Nếu reopen ZIP, có lấy Path mới chứ không dùng Path retained không?
-15. Có phân biệt `ProviderMismatchException` với `ClosedFileSystemException` theo superclass và nguyên nhân không?
-16. Có phân biệt `FileSystemNotFoundException`, `FileSystemAlreadyExistsException` và `ProviderNotFoundException` không?
-17. Với `FileSystems.getFileSystem(jarUri)`, URI đã được mount trong runtime/provider chưa?
-18. Có xử lý thiếu `jdk.zipfs` ở custom JRE/`jlink` runtime không?
-19. Với `Files.move` chéo provider, có tránh kỳ vọng atomic không?
-20. Với `Files.copy`, có xử lý partial destination và metadata loss không?
-21. Có đợi close/flush thành công trước khi tuyên bố archive được commit không?
-22. Có tạo ZIP mới ở đường dẫn **chưa tồn tại** khi dùng create env không?
-23. Có tránh test chạm archive thật hoặc source project khi chỉ cần demo không?
-24. Có kiểm tra ZIP input không đáng tin: path traversal, symlink, zip bomb, quotas không?
-25. Có hạn chế logs chứa full paths/metadata nhạy cảm không?
-26. Có test nhiều providers/file stores/runtime modes thay vì chỉ local default FS không?
-27. Có không biến mọi runtime exception thành `IOException` chung không?
-28. Có test error conditions thực sự, không chỉ so `Path.toString` sau close không?
-29. Có check case-sensitivity và path separator semantics của từng filesystem không?
-30. Có tài liệu hóa API's lifetime contract cho caller và các background workers không?
+1. Which `FileSystem` does each `Path` belong to? What is the provider scheme?
+2. Are you mixing default-provider `Path.of(...)` into `resolve(Path)` on a ZIP `Path`?
+3. When only a child name is needed, did you use `resolve(String)`/`getFileSystem().getPath`?
+4. When operating on two `Path`s together, does the contract allow cross-provider use?
+5. Do you understand how `Files.copy` differs from `Path.resolve(Path)` regarding cross-provider support?
+6. Do you distinguish **same provider** from **same `FileSystem` instance**?
+7. Do you avoid misusing `Path.toString` to convert file identity across providers?
+8. Is it clear which component owns the `FileSystem` and is responsible for closing it?
+9. Do you use TWR for dedicated ZIPFSs while never closing the default `FileSystem`?
+10. Do you close `Files.walk/list` streams before closing ZIPFS?
+11. Do you avoid returning ZIPFS-bound `Path`/`Stream<Path>` after ZIPFS closes?
+12. Could another thread close ZIPFS while I/O is running?
+13. Do you recognize that `isOpen()` is non-atomic with respect to closing?
+14. When reopening a ZIP, do you obtain a fresh `Path` rather than using a retained `Path`?
+15. Do you distinguish `ProviderMismatchException` from `ClosedFileSystemException` by superclass and root cause?
+16. Do you distinguish `FileSystemNotFoundException`, `FileSystemAlreadyExistsException`, and `ProviderNotFoundException`?
+17. With `FileSystems.getFileSystem(jarUri)`, is the URI already mounted in the runtime/provider?
+18. Do you handle missing `jdk.zipfs` in custom JRE/`jlink` runtimes?
+19. With cross-provider `Files.move`, do you avoid expecting atomicity?
+20. With `Files.copy`, do you handle partial destinations and metadata loss?
+21. Do you wait for close/flush to succeed before declaring an archive committed?
+22. Do you create new ZIPs at **non-existent** paths when using `create` env?
+23. Do tests avoid touching real archives or project sources when only demos are needed?
+24. Do you validate untrusted ZIP inputs: path traversal, symlinks, zip bombs, quotas?
+25. Do you avoid exposing full sensitive paths/metadata in logs?
+26. Do you test across providers/file stores/runtime modes rather than only the local default FS?
+27. Do you avoid converting all runtime exceptions into generic `IOException`s?
+28. Do you test real error conditions rather than just checking `Path.toString` after close?
+29. Do you account for each filesystem's case-sensitivity and path-separator semantics?
+30. Have you documented the API's lifetime contract for callers and background workers?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Provider identity.** Chạy `ZipProviderIdentityDemo`. Viết code in `getFileSystem()`/`provider()` và lý giải vì sao `file` và `jar` là hai nguồn `Path` khác nhau.
+**Exercise 1 — Provider identity.** Run `ZipProviderIdentityDemo`. Write code printing `getFileSystem()`/`provider()` and explain why `file` and `jar` are two distinct `Path` origins.
 
-**Bài 2 — Mismatch.** Chạy `ZipPathMismatchDemo`. Thử thêm `zipPath.startsWith(defaultChild)` rồi quan sát behavior. Vì sao một method có thể trả false thay vì ném?
+**Exercise 2 — Mismatch.** Run `ZipPathMismatchDemo`. Try adding `zipPath.startsWith(defaultChild)` and observe its behavior. Why might a method return `false` instead of throwing?
 
-**Bài 3 — Sửa Path.** Viết `safeChild(Path parent, String name)` dựa trên `parent.resolve(name)`. Bổ sung validation để không nhận absolute name hoặc `..` khi root do server quản lý.
+**Exercise 3 — Fix `Path`.** Write `safeChild(Path parent, String name)` based on `parent.resolve(name)`. Add validation rejecting absolute names or `..` when the root is server-managed.
 
-**Bài 4 — Copy khác provider.** Chạy `ZipCrossProviderCopyDemo`. So sánh `Files.copy` với `zipPath.resolve(defaultPath)`. Vì sao copy hợp lệ nhưng resolve mismatch?
+**Exercise 4 — Cross-provider copy.** Run `ZipCrossProviderCopyDemo`. Compare `Files.copy` with `zipPath.resolve(defaultPath)`. Why is copy valid while resolve mismatches?
 
-**Bài 5 — Reopen.** Chạy `ClosedZipFileSystemDemo`. Giữ `Path retained` sau close, thử `getFileName()` rồi thử `Files.readString`. Giải thích sự khác nhau giữa phép xử lý lexical và I/O.
+**Exercise 5 — Reopen.** Run `ClosedZipFileSystemDemo`. Keep `Path retained` after close, try `getFileName()`, then try `Files.readString`. Explain the difference between lexical and I/O operations.
 
-**Bài 6 — URI mount.** Chạy `ZipUriMountDemo`. Dự đoán kết quả `getFileSystem(jarUri)` trước/sau mount và `newFileSystem(jarUri)` khi URI đang active.
+**Exercise 6 — URI mount.** Run `ZipUriMountDemo`. Predict the outcomes of `getFileSystem(jarUri)` before/after mounting and `newFileSystem(jarUri)` while the URI is active.
 
-**Bài 7 — Ownership.** Chạy `ZipScopedListingDemo`. Thử sửa method `listFiles` để trả `Stream<Path>` sau TWR và giải thích vì sao thiết kế đó không đúng; thiết kế lại bằng callback hoặc DTO.
+**Exercise 7 — Ownership.** Run `ZipScopedListingDemo`. Try modifying `listFiles` to return `Stream<Path>` after TWR and explain why that design is broken; redesign using a callback or DTO.
 
-**Bài 8 — Exception taxonomy.** Chạy `ZipExceptionTaxonomyDemo`. Tại sao không nên retry `ProviderMismatchException` mà không sửa source/path construction? Khi nào `ProviderNotFoundException` chỉ ra lỗi cấu hình runtime?
+**Exercise 8 — Exception taxonomy.** Run `ZipExceptionTaxonomyDemo`. Why shouldn't you retry `ProviderMismatchException` without fixing path construction? When does `ProviderNotFoundException` signal a runtime configuration error?
 
-**Bài 9 — FileSystem khác nhau cùng provider.** Tạo hai ZIP archives cùng được mở và so sánh `getFileSystem()`, scheme, Path names. Vì sao cùng `jar` không chứng minh hai paths có thể phối hợp?
+**Exercise 9 — Different `FileSystem`s, same provider.** Create two open ZIP archives and compare `getFileSystem()`, schemes, and `Path` names. Why does sharing `jar` not prove two paths can be combined?
 
-**Bài 10 — Cross-provider move.** Thử `Files.move(local, zipEntry, ATOMIC_MOVE)` trong sandbox. Xử lý `AtomicMoveNotSupportedException` và thiết kế fallback có staging/checksum/commit rõ.
+**Exercise 10 — Cross-provider move.** Try `Files.move(local, zipEntry, ATOMIC_MOVE)` in a sandbox. Handle `AtomicMoveNotSupportedException` and design a fallback with clear staging/checksum/commit.
 
-**Bài 11 — ZIP corrupt.** Tạo một tệp rỗng `bad.zip` rồi thử mở `newFileSystem(badZip, Map.of())`. Phân biệt `IOException` do ZIP hỏng với `ProviderNotFoundException`/`ClosedFileSystemException`.
+**Exercise 11 — Corrupt ZIP.** Create an empty `bad.zip` file and try opening `newFileSystem(badZip, Map.of())`. Distinguish `IOException` from a corrupt ZIP versus `ProviderNotFoundException`/`ClosedFileSystemException`.
 
-**Bài 12 — Runtime.** Dùng một JDK đầy đủ và một custom runtime phù hợp để kiểm tra module `jdk.zipfs`. Trình bày cách báo lỗi cấu hình nếu feature ZIPFS là bắt buộc.
+**Exercise 12 — Runtime.** Use a full JDK and a suitable custom runtime to test the `jdk.zipfs` module. Show how to report a configuration error if ZIPFS is required.
 
-**Bài 13 — Multi-thread.** Thiết kế manager có lease/ref count để một worker không close filesystem đang được worker khác dùng. Giải thích vì sao chỉ check `isOpen()` là chưa đủ.
+**Exercise 13 — Multi-threaded.** Design a manager with leases/ref-counts so one worker cannot close a filesystem another worker is using. Explain why checking `isOpen()` alone is insufficient.
 
-**Bài 14 — Cross-archive.** So sánh path `/docs/readme.md` trong hai ZIP khác nhau. Định nghĩa logical document ID đủ phân biệt archive identity và entry name.
+**Exercise 14 — Cross-archive.** Compare `/docs/readme.md` across two different ZIPs. Define a logical document ID distinguishing archive identity and entry name.
 
-**Bài 15 — Security.** Tạo ZIP chứa tên entry `../../escape.txt` trong môi trường thử nghiệm hợp lệ, thiết kế extraction kiểm soát root. Nêu hạn chế lexical checks khi directory đích chứa symlink.
+**Exercise 15 — Security.** Create a ZIP containing `../../escape.txt` in a valid test environment and design root-controlled extraction. Explain the limits of lexical checks when the target directory contains symlinks.
 
-## 18. Kết luận
+## 18. Conclusion
 
-- `Path` gắn với **một `FileSystem`**, không chỉ là chuỗi. `FileSystem` gắn với một **provider**; default filesystem và ZIPFS thường khác providers `file` và `jar`.
-- **`ProviderMismatchException`** là unchecked `IllegalArgumentException`, xuất hiện khi API không hỗ trợ phối hợp đối tượng khác provider. Dùng `resolve(String)`/`fs.getPath` để tạo child từ đúng filesystem.
-- **`ClosedFileSystemException`** là unchecked `IllegalStateException`, xuất hiện khi thao tác I/O qua filesystem đã đóng. Reopen ZIPFS và tạo **Path mới**, không tái dùng Path giữ từ instance cũ.
-- **Không đồng nhất mọi thao tác hai Path:** `Files.copy` có thể hoạt động giữa provider khác nhau, trong khi `Path.resolve(Path)` không tương thích. `Files.move` chéo provider không bảo đảm atomic.
-- **ZIPFS phải có lifecycle rõ:** TWR, ownership, đóng stream trước filesystem, không trả Path/Stream phụ thuộc filesystem ra ngoài scope đã đóng.
-- **`FileSystemNotFoundException`, `FileSystemAlreadyExistsException` và `ProviderNotFoundException`** phản ánh cơ chế mount/provider khác với hai lỗi trọng tâm.
-- **Default FileSystem không được đóng như ZIPFS**, còn `isOpen()` không tự giải quyết race đồng thời.
-- **Test trên ZIP provider thật**, đọc lại dữ liệu sau close/reopen, và kiểm tra runtime có `jdk.zipfs` khi chức năng yêu cầu.
-- **Bảo mật ZIP** cần chống traversal, symlinks, unbounded decompression và partial copy; sửa provider mismatch không tự giải quyết những vấn đề này.
-- Toàn bộ hướng dẫn dùng **Java 17+ và NIO.2 vẫn còn hiệu lực**, không dựa vào cách làm legacy.
+- A `Path` is bound to **one `FileSystem`**, not just a string. A `FileSystem` is bound to a **provider**; default filesystem and ZIPFS usually differ (`file` vs `jar`).
+- **`ProviderMismatchException`** is an unchecked `IllegalArgumentException`, occurring when an API forbids mixing objects from different providers. Use `resolve(String)`/`fs.getPath` to build children from the right filesystem.
+- **`ClosedFileSystemException`** is an unchecked `IllegalStateException`, occurring when performing I/O through a closed filesystem. Reopen ZIPFS and create a **fresh `Path`**, never reusing a `Path` kept from an old instance.
+- **Do not treat all two-`Path` operations alike:** `Files.copy` works across providers, while `Path.resolve(Path)` is incompatible. Cross-provider `Files.move` does not guarantee atomicity.
+- **ZIPFS must have a clear lifecycle:** TWR, ownership, closing streams before the filesystem, and never returning filesystem-bound `Path`/`Stream`s outside a closed scope.
+- **`FileSystemNotFoundException`, `FileSystemAlreadyExistsException`, and `ProviderNotFoundException`** reflect mount/provider mechanics distinct from the two central errors.
+- **The default `FileSystem` must not be closed like a ZIPFS**, and `isOpen()` does not solve concurrent races by itself.
+- **Test against a real ZIP provider**, read data back after close/reopen, and verify the runtime includes `jdk.zipfs` when required.
+- **ZIP security** requires defending against traversal, symlinks, unbounded decompression, and partial copies; fixing provider mismatch does not solve those issues.
+- All guidance uses **Java 17+ and still-current NIO.2**, without relying on legacy approaches.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [ProviderMismatchException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ProviderMismatchException.html): định nghĩa, quan hệ kế thừa.
-- [ClosedFileSystemException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): thao tác trên filesystem đã đóng.
-- [FileSystem — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html): ownership, isOpen, close và paths.
-- [FileSystems — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): newFileSystem, getFileSystem, providers và URI.
-- [Path — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): resolve, relativize, startsWith và mối liên hệ filesystem.
-- [Files — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): copy/move giữa providers, readString, walk/list và lỗi I/O.
-- [FileSystemProvider — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): provider contract, scheme và khác biệt implementations.
-- [JDK ZIP File System Provider](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jar.html): tham khảo công cụ JAR/ZIP; khi cần cấu hình ZIPFS, xem tài liệu module `jdk.zipfs` của bản phân phối JDK đang chạy.
+- [ProviderMismatchException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ProviderMismatchException.html): definition and inheritance hierarchy.
+- [ClosedFileSystemException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): operations on closed filesystems.
+- [FileSystem — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html): ownership, `isOpen`, `close`, and paths.
+- [FileSystems — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): `newFileSystem`, `getFileSystem`, providers, and URIs.
+- [Path — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `startsWith`, and filesystem association.
+- [Files — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): cross-provider copy/move, `readString`, `walk`/`list`, and I/O errors.
+- [FileSystemProvider — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): provider contract, scheme, and implementation differences.
+- [JDK ZIP File System Provider](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jar.html): JAR/ZIP tool reference; for ZIPFS configuration, consult the `jdk.zipfs` module documentation of your running JDK distribution.

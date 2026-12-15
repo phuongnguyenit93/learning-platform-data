@@ -1,81 +1,81 @@
-# Đọc Javadoc hiện hành và thông tin Since
+# Reading Current Javadoc and Since Information
 
-## Mục tiêu
+## Objectives
 
-Khi học Java 8 nhưng làm việc trong hệ sinh thái Java hiện đại, cần phân biệt ba điều: **API làm gì**, **API xuất hiện từ phiên bản nào**, và **dự án có thể sử dụng API đó trên phiên bản Java mục tiêu hay không**. Javadoc chính thức là căn cứ để kiểm tra cả ba, đồng thời cho biết điều kiện đầu vào, kết quả, ngoại lệ, khuyến nghị sử dụng và trạng thái bảo trì.
+When learning Java 8 while working in the modern Java ecosystem, you need to distinguish three things: **what an API does**, **which version introduced the API**, and **whether your project can use that API on its target Java version**. Official Javadoc is the authoritative source to verify all three, and it also specifies input conditions, outputs, exceptions, usage recommendations, and maintenance status.
 
-Sau bài này, bạn có thể tìm và đọc đúng trang Javadoc của một lớp hoặc phương thức, diễn giải `Since` tại đúng cấp độ, phân biệt tính năng xuất hiện trong Java 8 với API bổ sung ở các bản sau, và dùng trình biên dịch để xác minh khả năng tương thích.
+After this lesson, you will be able to locate and read the right Javadoc page for a class or method, interpret `Since` at the proper level, distinguish features introduced in Java 8 from APIs added in later releases, and use the compiler to verify compatibility.
 
-## 1. Javadoc hiện hành là gì?
+## 1. What Is Current Javadoc?
 
-**Javadoc** là hệ thống tài liệu API được tạo từ chú thích và khai báo trong mã Java; `javadoc` cũng là tên công cụ tạo tài liệu. Ở đây, “đọc Javadoc” nghĩa là đọc **API Specification** do nhà cung cấp JDK hoặc thư viện công bố, không chỉ đọc một ví dụ trích dẫn trên mạng.
+**Javadoc** is the API documentation system generated from comments and declarations in Java source code; `javadoc` is also the name of the tool that builds it. Here, "reading Javadoc" means reading the **API Specification** published by the JDK vendor or library maintainer, rather than relying only on a snippet quoted online.
 
-Trong Javadoc nên chú ý đồng thời:
+In Javadoc, pay attention to all of the following together:
 
-- **Tên đầy đủ, package, module:** giúp chọn đúng `java.util.Optional` hay `java.util.stream.Stream`.
-- **Khai báo và chữ ký:** kiểu trả về, generic, tham số và overload; cùng một tên phương thức có thể có nhiều chữ ký khác nhau.
-- **Description:** các bảo đảm về hành vi, thứ tự, giá trị rỗng/`null`, ngoại lệ.
-- **Parameters, Returns, Throws:** hợp đồng khi truyền vào, nhận về và gặp lỗi.
-- **Since:** mốc phiên bản API lần đầu được giới thiệu.
-- **Deprecated / Deprecated for Removal:** khuyến cáo tránh sử dụng và khả năng bị loại bỏ.
-- **API Note / Implementation Requirements / Implementation Note:** lời khuyên sử dụng, điều kiện triển khai bắt buộc, hoặc thông tin về một cách triển khai.
+- **Fully qualified name, package, module:** helps pick the right `java.util.Optional` or `java.util.stream.Stream`.
+- **Declaration and signature:** return type, generics, parameters, and overloads; the same method name can have multiple signatures.
+- **Description:** guarantees on behavior, ordering, empty/`null` values, and exceptions.
+- **Parameters, Returns, Throws:** the contract for inputs, outputs, and error conditions.
+- **Since:** the version milestone when the API element was first introduced.
+- **Deprecated / Deprecated for Removal:** advisories against use and potential future removal.
+- **API Note / Implementation Requirements / Implementation Note:** usage advice, mandatory requirements for implementations, or notes about a specific implementation.
 
-Một nguyên tắc quan trọng: **Javadoc của JDK mới nhất không đồng nghĩa mọi API trong đó đều chạy được trên Java 8**. Tài liệu hiện hành mô tả API của bản JDK bạn đang mở; từng phần tử có thể ra đời ở các phiên bản khác nhau.
+One key rule: **Javadoc from the latest JDK does not mean every API documented in it runs on Java 8**. Current documentation describes the API of the JDK release you are viewing; individual elements may have been introduced in different versions.
 
-## 2. Tìm đúng tài liệu và đúng phần tử
+## 2. Finding the Right Documentation and Element
 
-Nguồn chính thức để bắt đầu:
+Official starting points:
 
-- Tài liệu Oracle JDK 27: https://docs.oracle.com/en/java/javase/27/ (ví dụ bản JDK đã phát hành vào năm 2026; khi có bản mới hơn, chọn bản đã phát hành phù hợp).
-- API Specification JDK 27: https://docs.oracle.com/en/java/javase/27/docs/api/
-- API Java SE 8 để kiểm tra mốc Java 8: https://docs.oracle.com/javase/8/docs/api/
-- Danh sách API mới theo mốc phiên bản: https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html
-- Danh sách API deprecated: https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html
+- Oracle JDK 27 Documentation: https://docs.oracle.com/en/java/javase/27/ (for example, the JDK version released in 2026; when a newer version is available, choose the appropriate released version).
+- JDK 27 API Specification: https://docs.oracle.com/en/java/javase/27/docs/api/
+- Java SE 8 API to verify Java 8 baseline: https://docs.oracle.com/javase/8/docs/api/
+- New API list by version milestone: https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html
+- Deprecated API list: https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html
 
-Quy trình thao tác:
+Workflow:
 
-1. Xác định **tên API đầy đủ** từ import, kiểu dữ liệu hoặc code: ví dụ `java.util.Optional`. Với Java hiện đại, kiểm tra thêm module, chẳng hạn `java.base`.
-2. Trên trang API Specification của phiên bản JDK đang tham khảo, dùng **Search** tìm lớp/interface rồi xác nhận đúng package.
-3. Đọc phần đầu trang **Class / Interface Description** và `Since` của chính kiểu dữ liệu.
-4. Tìm phương thức trong **Method Summary**, mở **Method Details** theo đúng tên và danh sách tham số. Ví dụ `Optional.orElseThrow()` khác `Optional.orElseThrow(Supplier)`.
-5. Đọc mục `Since` của **phương thức cụ thể** nếu có, kèm `Returns`, `Throws`, các ghi chú và trạng thái deprecated.
-6. Đối chiếu với tài liệu JDK **thấp nhất mà dự án phải hỗ trợ**; sau đó xác minh bằng công cụ build.
+1. Identify the **fully qualified API name** from imports, types, or code: e.g., `java.util.Optional`. In modern Java, also check the module, such as `java.base`.
+2. On the API Specification site for your reference JDK version, use **Search** to find the class/interface and confirm the exact package.
+3. Read the top **Class / Interface Description** and the `Since` entry of the type itself.
+4. Locate the method in **Method Summary**, then open **Method Details** matching the exact name and parameter list. For instance, `Optional.orElseThrow()` differs from `Optional.orElseThrow(Supplier)`.
+5. Check the `Since` entry on the **specific method** if present, along with `Returns`, `Throws`, notes, and deprecation status.
+6. Cross-check against the Javadoc of the **lowest JDK your project must support**; then verify using the build tool.
 
-Dấu `/27/` trong URL cho biết **bản Javadoc đang xem**, không khẳng định toàn bộ API trong trang được giới thiệu từ Java 27.
+The `/27/` segment in the URL indicates **the Javadoc release you are viewing**, not a claim that every API on the page was introduced in Java 27.
 
-## 3. Hiểu đúng `Since`
+## 3. Interpreting `Since` Correctly
 
-Trong Javadoc JDK, `Since: 1.8` nghĩa là **Java 8**, còn `Since: 9` nghĩa là **Java 9**. Đừng nhầm `1.8` thành Java 18.
+In JDK Javadoc, `Since: 1.8` means **Java 8**, while `Since: 9` means **Java 9**. Do not confuse `1.8` with Java 18.
 
-Bảng ví dụ từ các API còn được sử dụng trong Java hiện đại:
+Example table from APIs still used in modern Java:
 
-| Phần tử API | `Since` | Ý nghĩa thực tế |
+| API Element | `Since` | Practical Meaning |
 | --- | --- | --- |
-| `java.util.Optional<T>` (lớp) | `1.8` | Lớp `Optional` có từ Java 8. |
-| `Optional.isEmpty()` | `11` | Phương thức này có từ Java 11; Java 8 không gọi được. |
-| `Optional.orElseThrow()` (không tham số) | `10` | Overload không tham số có từ Java 10. |
-| `Optional.orElseThrow(Supplier)` | Có trong Java 8 | Có thể dùng khi cần ném ngoại lệ tùy chọn trên baseline Java 8. |
-| `java.util.stream.Stream.toList()` | `16` | Phương thức này có từ Java 16. |
+| `java.util.Optional<T>` (class) | `1.8` | The `Optional` class has existed since Java 8. |
+| `Optional.isEmpty()` | `11` | This method was added in Java 11; Java 8 cannot call it. |
+| `Optional.orElseThrow()` (no-arg) | `10` | The no-argument overload was added in Java 10. |
+| `Optional.orElseThrow(Supplier)` | Present in Java 8 | Can be used to throw a custom exception on a Java 8 baseline. |
+| `java.util.stream.Stream.toList()` | `16` | This method was added in Java 16. |
 
-Điểm cần ghi nhớ: **`Since` của lớp không xác định `Since` của mọi phương thức trong lớp.** `Optional` có từ Java 8 nhưng `isEmpty()` chỉ xuất hiện từ Java 11. `Stream` có từ Java 8 nhưng `Stream.toList()` chỉ có từ Java 16. Với tên phương thức có nhiều overload, kiểm tra **đúng chữ ký** từng overload.
+Key takeaway: **A class's `Since` does not determine the `Since` of every method in that class.** `Optional` dates from Java 8, yet `isEmpty()` appeared only in Java 11. `Stream` dates from Java 8, yet `Stream.toList()` appeared only in Java 16. For overloaded method names, check the **exact signature** of each overload.
 
-Một phần tử không hiện `Since` ở vị trí bạn đang đọc **không cho phép kết luận** nó có sẵn từ ngày lớp được tạo. Phương thức có thể được kế thừa, có tài liệu nằm ở lớp/interface khai báo, hoặc cần đối chiếu Javadoc của phiên bản Java đích.
+An element without a `Since` tag where you are reading **does not let you conclude** it existed since the class was created. The method may be inherited, documented on its declaring class/interface, or require checking the target Java version's Javadoc.
 
-`Since` cho biết **thời điểm giới thiệu**, không bảo đảm API vẫn được khuyến khích dùng, không bị deprecated, không bị loại bỏ, hay giữ nguyên mọi chi tiết qua các bản phát hành. Với **thư viện bên thứ ba**, `@since` thường là số phiên bản **của thư viện**, ví dụ `2.4.0`, chứ không nhất thiết là phiên bản Java.
+`Since` indicates **when it was introduced**; it does not guarantee the API is still recommended, non-deprecated, unremoved, or identical in every detail across releases. For **third-party libraries**, `@since` usually denotes the **library version** (e.g., `2.4.0`), not necessarily a Java version.
 
-## 4. Đọc hợp đồng của API cùng với `Since`
+## 4. Reading the API Contract Alongside `Since`
 
-Ví dụ: tra `Stream.toList()` trong tài liệu hiện hành. Ngoài `Since: 16`, Javadoc cho biết kết quả là một `List` **không thể thay đổi cấu trúc** bằng các thao tác như `add` hoặc `remove`; gọi thao tác sửa đổi sẽ ném `UnsupportedOperationException`. Nếu stream có thứ tự gặp phần tử (`encounter order`), danh sách giữ thứ tự đó. Không có bảo đảm về lớp triển khai cụ thể hoặc việc đồng nhất các đối tượng danh sách.
+Example: look up `Stream.toList()` in current docs. Besides `Since: 16`, Javadoc states the result is a `List` that **cannot be structurally modified** via operations like `add` or `remove`; calling mutating operations throws `UnsupportedOperationException`. If the stream has an `encounter order`, the list preserves that order. There are no guarantees about the concrete implementation class or object identity of returned lists.
 
-Đừng tùy tiện thay `Stream.toList()` bằng `collect(Collectors.toList())` rồi cho rằng mọi hành vi giống nhau: Javadoc của `Collectors.toList()` **không bảo đảm** danh sách trả về có thể sửa được hoặc có kiểu triển khai xác định. Nếu **cần danh sách sửa được**, thể hiện chủ đích bằng `Collectors.toCollection(ArrayList::new)`.
+Do not casually swap `Stream.toList()` with `collect(Collectors.toList())` assuming identical behavior: the Javadoc of `Collectors.toList()` **makes no guarantees** about mutability or a specific implementation class. If you **need a mutable list**, state your intent explicitly with `Collectors.toCollection(ArrayList::new)`.
 
-Ví dụ thứ hai: `Optional` hiện hành ghi rõ đối tượng này chủ yếu phù hợp làm **kiểu trả về** khi có thể không có kết quả; không nên tạo biến `Optional` mang giá trị `null`. Ở `Optional.get()`, `API Note` gợi ý ưu tiên `orElseThrow()` khi phù hợp. Nhưng overload `orElseThrow()` không tham số bắt đầu từ Java 10; khi còn hỗ trợ Java 8, có thể dùng `orElseThrow(NoSuchElementException::new)` vì overload nhận `Supplier` đã có từ Java 8.
+Second example: current `Optional` Javadoc clarifies it is primarily intended as a **method return type** where a result might be absent; never assign `null` to an `Optional` variable. Under `Optional.get()`, the `API Note` recommends preferring `orElseThrow()` when appropriate. However, the no-arg `orElseThrow()` overload starts in Java 10; when Java 8 support is still required, use `orElseThrow(NoSuchElementException::new)` since the `Supplier` overload has existed since Java 8.
 
-Kết luận cần rút ra từ một trang Javadoc là **hợp đồng sử dụng + mốc phiên bản + trạng thái hiện nay**, không chỉ là tên phương thức.
+What you should extract from a Javadoc page is **usage contract + version milestone + current status**, not merely a method name.
 
-## 5. Ví dụ JDK 17+: cùng lớp Java 8 nhưng sử dụng API mới hơn
+## 5. JDK 17+ Example: Same Java 8 Classes, Newer Methods
 
-Lưu thành tệp `JavadocSinceDemo.java`:
+Save as `JavadocSinceDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -98,14 +98,14 @@ public class JavadocSinceDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac JavadocSinceDemo.java
 java JavadocSinceDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Lan
@@ -113,24 +113,24 @@ false
 [AN, BINH, CHI]
 ~~~
 
-Phân tích:
+Analysis:
 
-- `Optional.of(...)`, `Optional.orElse(...)` và các thao tác stream cơ bản có từ Java 8.
-- `Optional.isEmpty()` có từ **Java 11**.
-- `Stream.toList()` có từ **Java 16**.
-- Vì vậy chương trình này chạy trên JDK 17+, nhưng **không tương thích API Java 8**, dù `Optional` và `Stream` là các lớp/interface có từ Java 8.
+- `Optional.of(...)`, `Optional.orElse(...)`, and basic stream operations exist since Java 8.
+- `Optional.isEmpty()` was added in **Java 11**.
+- `Stream.toList()` was added in **Java 16**.
+- Therefore, this program runs on JDK 17+, yet **is not Java 8 API-compatible**, even though `Optional` and `Stream` are Java 8 types.
 
-Trên JDK hiện đại có hỗ trợ `--release 8`, thử kiểm tra baseline:
+On a modern JDK supporting `--release 8`, test the baseline:
 
 ~~~bash
 javac --release 8 JavadocSinceDemo.java
 ~~~
 
-Phép biên dịch này sẽ **thất bại** vì API đích Java 8 không chứa `Optional.isEmpty()` và `Stream.toList()`. Không dựa vào đúng từng dòng thông báo lỗi của `javac` vì cách trình bày lỗi thay đổi tùy JDK.
+This compilation **fails** because the Java 8 target API does not include `Optional.isEmpty()` or `Stream.toList()`. Do not rely on exact `javac` error message wording, as formatting varies across JDKs.
 
-## 6. Viết phương án vẫn tương thích Java 8
+## 6. Writing a Java 8–Compatible Alternative
 
-Nếu dự án bắt buộc hỗ trợ Java 8, dùng API đã có ở baseline đó. Lưu thành `Baseline8Demo.java`:
+If your project must support Java 8, use APIs present in that baseline. Save as `Baseline8Demo.java`:
 
 ~~~java
 import java.util.List;
@@ -154,14 +154,14 @@ public class Baseline8Demo {
 }
 ~~~
 
-Dùng JDK hiện đại có `--release`:
+Using a modern JDK with `--release`:
 
 ~~~bash
 javac --release 8 Baseline8Demo.java
 java Baseline8Demo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Lan
@@ -169,7 +169,7 @@ false
 [AN, BINH, CHI]
 ~~~
 
-Thay `isEmpty()` bằng `!isPresent()` vì `isPresent()` đã có từ Java 8; thay `Stream.toList()` bằng `collect(Collectors.toList())` vì collector đó đã được hỗ trợ. **Chú ý** `Collectors.toList()` không bảo đảm kết quả có thể sửa đổi. Nếu cần `ArrayList` có thể thêm phần tử, dùng cách nêu rõ kiểu:
+Replace `isEmpty()` with `!isPresent()` because `isPresent()` has existed since Java 8; replace `Stream.toList()` with `collect(Collectors.toList())` because that collector is supported. **Note** that `Collectors.toList()` does not guarantee a mutable result. If you need an `ArrayList` to append elements, specify the type explicitly:
 
 ~~~java
 List<String> mutableNames = Stream.of("an", "binh", "chi")
@@ -178,66 +178,66 @@ mutableNames.add("dung");
 System.out.println(mutableNames);
 ~~~
 
-Kết quả của đoạn bổ sung khi đặt trong một phương thức có import `List`, `Stream`, `Collectors`:
+Output of this supplemental snippet when placed in a method with `List`, `Stream`, and `Collectors` imported:
 
 ~~~text
 [an, binh, chi, dung]
 ~~~
 
-Đoạn bổ sung này là **đoạn minh họa để đặt trong một phương thức**, không phải chương trình độc lập. Hai chương trình trước có `main` và tên tệp trùng với tên lớp `public` nên có thể biên dịch/chạy trực tiếp.
+This supplemental snippet is an **illustrative fragment meant to go inside a method**, not a standalone program. The two earlier programs have `main` and filenames matching their `public` class names so they can be compiled and run directly.
 
-Lưu ý thêm: tùy chọn `--release 8` chỉ dùng được với `javac` của JDK mới có hỗ trợ; chính `javac` đi kèm Java 8 chưa có tùy chọn đó. Việc biên dịch thành công với `--release` là một bước quan trọng, nhưng không thay thế việc kiểm tra runtime và thư viện phụ thuộc thực tế.
+Additional note: `--release 8` works only with `javac` from newer JDKs that support it; the `javac` bundled with Java 8 itself does not have that flag. Compiling cleanly with `--release` is an important step, but it does not replace testing the actual runtime and external dependencies.
 
-## 7. Quy trình ra quyết định khi gặp API lạ
+## 7. Decision Workflow When Encountering an Unfamiliar API
 
-1. **Tìm đúng thành phần**: package → lớp/interface → phương thức **đúng overload**. Kiểm tra có phải phương thức kế thừa từ một interface khác hay không.
-2. **Đọc Javadoc hiện hành**: lấy mô tả hành vi, điều kiện `null`, thứ tự, bất biến, `Throws` và các ghi chú.
-3. **Đọc `Since` đúng cấp**: không lấy `Since` của lớp gán cho mọi phương thức.
-4. **Kiểm tra trạng thái bảo trì**: xem `Deprecated`, `Deprecated for Removal`, `Preview` và khuyến nghị thay thế.
-5. **Xác định phiên bản Java tối thiểu dự án hỗ trợ**: phân biệt JDK dùng để chạy compiler, cấu hình `--release`/toolchain, và JDK runtime trên máy chủ.
-6. **Đối chiếu Javadoc phiên bản đích**: API có xuất hiện với cùng chữ ký ở bản cần hỗ trợ hay không? API mới chỉ dành cho JDK mới hơn thì không dùng trong mã còn nhắm Java 8.
-7. **Biên dịch và chạy ví dụ nhỏ**: dùng `javac --release 8` nếu có yêu cầu tương thích Java 8; kiểm tra cả hành vi, không chỉ chuyện compiler chấp nhận.
-8. **Ghi lý do lựa chọn**: ví dụ “dùng `isPresent()` vì baseline Java 8, còn `isEmpty()` có từ Java 11”.
+1. **Locate the exact element**: package → class/interface → method with the **exact overload**. Check whether it is inherited from another interface.
+2. **Read the current Javadoc**: review behavior description, `null` handling, ordering, immutability, `Throws`, and notes.
+3. **Check `Since` at the right level**: never assume the class's `Since` applies to every method.
+4. **Check maintenance status**: inspect `Deprecated`, `Deprecated for Removal`, `Preview`, and replacement advice.
+5. **Confirm the project's minimum supported Java version**: distinguish the JDK running the compiler, `--release`/toolchain settings, and the server runtime JDK.
+6. **Cross-check target version Javadoc**: does the API exist with the same signature on the version you must support? Newer JDK APIs must not be used in code still targeting Java 8.
+7. **Compile and run a small example**: use `javac --release 8` when Java 8 compatibility is required; verify behavior, not just compiler acceptance.
+8. **Document the rationale**: e.g., "use `isPresent()` for Java 8 baseline, since `isEmpty()` requires Java 11."
 
-Cấu hình `source`/`target` đơn lẻ không đủ để bảo đảm mã không gọi nhầm API của JDK mới; `--release` kiểm soát cả tập API chuẩn có thể dùng ở phiên bản mục tiêu. Các dependency bên ngoài và môi trường chạy vẫn cần được kiểm chứng riêng.
+Configuring `source`/`target` alone is not enough to prevent accidentally calling newer JDK APIs; `--release` enforces the standard API surface available for the target version. External dependencies and the runtime environment must still be verified separately.
 
-## 8. Đọc thêm những nhãn quan trọng
+## 8. Reading Other Important Labels
 
-| Nhãn | Ý nghĩa | Hành động nên làm |
+| Label | Meaning | Recommended Action |
 | --- | --- | --- |
-| `Since` | Phiên bản đầu tiên giới thiệu phần tử | So với baseline của dự án |
-| `Deprecated` | API không còn được khuyến khích dùng | Đọc lý do và hướng chuyển đổi |
-| `Deprecated for Removal` | API được đánh dấu hướng tới loại bỏ | Chuẩn bị chuyển sang lựa chọn được hỗ trợ |
-| `Preview` | API/tính năng thử nghiệm theo cơ chế của JDK | Không coi là API ổn định; kiểm tra yêu cầu bật và phiên bản |
-| `API Note` | Lời khuyên, trường hợp sử dụng điển hình | Đọc trước khi áp dụng |
-| `Implementation Requirements` | Yêu cầu dành cho các triển khai | Hiểu mức bảo đảm bắt buộc |
-| `Implementation Note` | Ghi chú một cách triển khai | Không tự suy diễn là quy tắc cho mọi triển khai |
-| `Throws` | Điều kiện phát sinh ngoại lệ | Xử lý đúng đầu vào, lỗi và `null` |
-| `See Also` | Liên kết tới API liên quan | Xem lựa chọn thay thế có hợp đồng phù hợp hơn |
+| `Since` | Version when the element was first introduced | Compare against your project's baseline |
+| `Deprecated` | API is no longer recommended | Read the rationale and migration path |
+| `Deprecated for Removal` | API is marked for eventual removal | Prepare to migrate to a supported alternative |
+| `Preview` | Experimental API/feature under the JDK preview mechanism | Do not treat as stable API; check opt-in flags and version |
+| `API Note` | Advice and typical usage patterns | Read before applying |
+| `Implementation Requirements` | Mandatory requirements for implementations | Understand required guarantees |
+| `Implementation Note` | Notes about a particular implementation | Do not assume it holds for all implementations |
+| `Throws` | Conditions that trigger exceptions | Handle inputs, errors, and `null` properly |
+| `See Also` | Links to related APIs | Check alternatives with a better-fitting contract |
 
-`@since` là **thẻ trong comment Javadoc**, còn `@Deprecated` là **annotation Java**. Đừng nhầm hai khái niệm. Một API ra đời từ Java 8 vẫn có thể là lựa chọn đúng trong ứng dụng mới nếu Javadoc hiện hành tiếp tục hỗ trợ và hợp đồng phù hợp; tuổi đời một mình không khiến API trở thành legacy.
+`@since` is a **tag inside a Javadoc comment**, whereas `@Deprecated` is a **Java annotation**. Do not confuse the two. An API introduced in Java 8 can still be the right choice in new applications if current Javadoc continues to support it and its contract fits; age alone does not make an API legacy.
 
-## 9. Những sai lầm phổ biến
+## 9. Common Mistakes
 
-- **Xem Javadoc JDK mới rồi cho rằng mọi API đều dùng được trên Java 8** → tra `Since` từng thành phần và thử biên dịch ở baseline.
-- **Chỉ xem `Since 1.8` trên lớp `Optional`** → kiểm tra `Since 11` của `isEmpty()` và `Since 10` của `orElseThrow()` không tham số.
-- **Nhầm các overload cùng tên** → so sánh chữ ký đầy đủ.
-- **Chỉ đọc bảng Method Summary** → mở Method Details để biết `Throws`, `Returns` và `API Note`.
-- **Coi `Since` là lời cam kết API được bảo trì mãi** → kiểm tra deprecated, preview và việc API còn tồn tại trong phiên bản đích.
-- **Giả định `Collectors.toList()` luôn trả về danh sách sửa được** → kiểm tra hợp đồng; dùng `toCollection(ArrayList::new)` khi yêu cầu danh sách sửa được.
-- **Nhìn code biên dịch trên máy mình rồi kết luận tương thích Java 8** → kiểm tra `--release 8` và runtime mục tiêu.
-- **Diễn giải `@since` thư viện ngoài như phiên bản JDK** → xác định hệ thống phiên bản của tài liệu đang đọc.
+- **Reading recent JDK Javadoc and assuming everything works on Java 8** → check `Since` on each element and compile against the baseline.
+- **Checking only `Since 1.8` on class `Optional`** → verify `Since 11` on `isEmpty()` and `Since 10` on no-arg `orElseThrow()`.
+- **Confusing overloads with the same name** → compare full signatures.
+- **Reading only the Method Summary table** → open Method Details for `Throws`, `Returns`, and `API Note`.
+- **Treating `Since` as a promise of permanent support** → check deprecation, preview status, and presence in the target version.
+- **Assuming `Collectors.toList()` always returns a mutable list** → verify the contract; use `toCollection(ArrayList::new)` when mutability is required.
+- **Seeing code compile locally and concluding it is Java 8–compatible** → verify with `--release 8` and the target runtime.
+- **Interpreting a third-party library's `@since` as a JDK version** → identify the versioning scheme of the documentation you are reading.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Mở trang `Optional` trong Javadoc hiện hành. Ghi lại `Since` của **lớp**, của `isEmpty()` và của hai overload `orElseThrow`. Nếu hỗ trợ Java 8, chọn overload nào khi muốn ném một ngoại lệ nếu rỗng?
-2. Mở `Stream.toList()`. Chỉ ra `Since`, ý nghĩa `unmodifiable` và rủi ro khi đổi sang collector khác.
-3. Dự đoán vì sao `Optional.of("x").isEmpty()` không biên dịch với `--release 8` dù lớp `Optional` có `Since 1.8`.
-4. Với phương thức kế thừa không hiện `Since` ngay tại vị trí đang xem, bạn sẽ xác định nơi khai báo và kiểm tra API của phiên bản đích thế nào?
+1. Open the `Optional` page in current Javadoc. Record the `Since` of the **class**, of `isEmpty()`, and of both `orElseThrow` overloads. If supporting Java 8, which overload should you choose to throw an exception when empty?
+2. Open `Stream.toList()`. Identify its `Since`, what `unmodifiable` means, and the risk of switching to a different collector.
+3. Predict why `Optional.of("x").isEmpty()` fails to compile with `--release 8` even though `Optional` has `Since 1.8`.
+4. For an inherited method that does not show `Since` directly on the current page, how do you locate its declaring type and verify availability in the target version?
 
-**Tự đánh giá đạt** khi có thể dẫn lại trang Javadoc chính thức, xác định chính xác mốc Java cho một chữ ký API, giải thích hợp đồng sử dụng và chứng minh khả năng tương thích bằng compiler.
+**You have mastered this** when you can cite the official Javadoc page, pinpoint the exact Java milestone for an API signature, explain its behavioral contract, and prove compatibility using the compiler.
 
-## Tài liệu chính thức
+## Official Resources
 
 - Java SE 27 API Specification: https://docs.oracle.com/en/java/javase/27/docs/api/
 - Javadoc `Optional`: https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html
@@ -245,6 +245,6 @@ Cấu hình `source`/`target` đơn lẻ không đủ để bảo đảm mã kh�
 - Javadoc `Collectors`: https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html
 - New API List: https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html
 - Deprecated API List: https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html
-- Javadoc Java 8 để đối chiếu: https://docs.oracle.com/javase/8/docs/api/
+- Java 8 Javadoc for comparison: https://docs.oracle.com/javase/8/docs/api/
 
-Khi JDK mới ra mắt, dùng Javadoc của bản đã phát hành và kiểm tra lại trước khi áp dụng. **Không cố giữ cách dùng đã lỗi thời chỉ vì thấy trong ví dụ cũ**, cũng không bỏ API Java 8 đang được hỗ trợ chỉ vì nó ra đời sớm.
+When a new JDK releases, consult the documentation for the released version and re-verify before adopting APIs. **Do not cling to outdated idioms just because they appear in old examples**, and do not discard supported Java 8 APIs merely because they were introduced early.

@@ -1,16 +1,16 @@
-# Optional: map, flatMap và filter trong Java
+# Optional: map, flatMap, and filter in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-`Optional<T>` là một kiểu trong `java.util` biểu diễn **một giá trị kiểu T có thể có hoặc không có**, thay vì bắt mọi nơi xử lý giá trị trả về có thể là `null`. Ba phương thức `map`, `flatMap` và `filter` giúp biến đổi hoặc chọn lọc giá trị **mà không cần liên tục gọi `isPresent()` rồi `get()`**.
+`Optional<T>` is a type in `java.util` representing **a value of type T that may or may not be present**, instead of forcing every call site to handle a return value that could be `null`. The three methods `map`, `flatMap`, and `filter` transform or select values **without repeatedly calling `isPresent()` followed by `get()`**.
 
-Tư duy cần nhớ:
+Mental model to remember:
 
-- **`map`:** Có giá trị thì **biến đổi giá trị** thành một giá trị khác; rỗng thì tiếp tục rỗng. Hàm biến đổi trả `U` hoặc `null`.
-- **`flatMap`:** Có giá trị thì gọi hàm **đã trả về Optional<U>** và giữ nguyên một lớp `Optional`; rỗng thì tiếp tục rỗng.
-- **`filter`:** Có giá trị thì **kiểm tra điều kiện**; giữ lại giá trị cũ khi điều kiện đúng, đổi thành rỗng khi sai.
+- **`map`:** If a value is present, **transform the value** into another value; if empty, remain empty. The transformation function returns `U` or `null`.
+- **`flatMap`:** If a value is present, call a function that **already returns `Optional<U>`** and keep a single `Optional` layer; if empty, remain empty.
+- **`filter`:** If a value is present, **test a condition**; keep the original value when true, turn into empty when false.
 
-Ví dụ dòng xử lý dữ liệu người dùng:
+Example user data processing flow:
 
 ```text
 Optional<Account>
@@ -24,30 +24,30 @@ Optional<Profile>
 Optional<String>
       |
       | map(String::trim)             // String -> String
-      | filter(s -> !s.isBlank())     // giữ email không rỗng
+      | filter(s -> !s.isBlank())     // keep non-blank email
       v
 Optional<String>
       |
-      | orElse("not available")       // giải quyết nhánh thiếu dữ liệu
+      | orElse("not available")       // resolve missing-data branch
       v
 String
 ```
 
-`Optional` cùng ba phương thức trên đã có từ Java 8 và vẫn là API được hỗ trợ trong Java hiện đại. Những ví dụ dùng `String.isBlank()` hoặc `Optional.stream()` sẽ ghi rõ yêu cầu phiên bản; chương trình đầy đủ trong bài ưu tiên JDK 17 trở lên.
+`Optional` and these three methods have been available since Java 8 and remain supported APIs in modern Java. Examples using `String.isBlank()` or `Optional.stream()` explicitly state their version requirements; complete runnable programs in this lesson prefer JDK 17 or newer.
 
-> **Nguyên tắc:** Dùng `map` cho hàm trả **giá trị thường**; dùng `flatMap` cho hàm trả **Optional**; dùng `filter` cho một **predicate boolean** quyết định giữ hay bỏ giá trị.
+> **Principle:** Use `map` for a function returning a **regular value**; use `flatMap` for a function returning an **Optional**; use `filter` for a **boolean predicate** deciding whether to keep or discard the value.
 
-## 2. Nhắc lại Optional có và không có giá trị
+## 2. Recap: Present and Empty Optional
 
-`Optional<T>` chỉ có hai trạng thái quan sát được:
+`Optional<T>` has only two observable states:
 
-1. **Present:** chứa đúng một giá trị không `null`.
-2. **Empty:** không chứa giá trị nào.
+1. **Present:** contains exactly one non-`null` value.
+2. **Empty:** contains no value.
 
-Các cách tạo thông dụng:
+Common creation patterns:
 
 ```java
-// Đoạn minh họa, import java.util.Optional.
+// Illustrative snippet, import java.util.Optional.
 Optional<String> present = Optional.of("Java");
 Optional<String> empty = Optional.empty();
 
@@ -55,22 +55,22 @@ String possiblyNull = null;
 Optional<String> safe = Optional.ofNullable(possiblyNull);
 ```
 
-- `Optional.of(value)` yêu cầu `value != null`; truyền `null` sẽ gây `NullPointerException`.
-- `Optional.ofNullable(value)` tạo `Optional.empty()` nếu `value == null`.
-- `Optional.empty()` tạo một Optional không có giá trị.
-- **Bản thân biến Optional không nên là null**. Ví dụ `Optional<String> result = null` làm mất ý nghĩa của API và khiến các lời gọi `map`/`flatMap`/`filter` có thể bị `NullPointerException`.
+- `Optional.of(value)` requires `value != null`; passing `null` causes `NullPointerException`.
+- `Optional.ofNullable(value)` creates `Optional.empty()` if `value == null`.
+- `Optional.empty()` creates an Optional with no value.
+- **The Optional variable itself should never be null**. For example, `Optional<String> result = null` defeats the purpose of the API and exposes calls like `map`/`flatMap`/`filter` to `NullPointerException`.
 
-`Optional` được thiết kế chủ yếu cho **giá trị trả về của phương thức** khi sự vắng mặt là một kết quả hợp lệ. Đừng xem nó là một tập hợp nhiều phần tử hoặc một cơ chế bắt ngoại lệ. Nó không tự thực hiện truy vấn bất đồng bộ, không tự chạy đa luồng và không tự làm cho một phép biến đổi nguy hiểm trở nên an toàn.
+`Optional` is designed primarily for **method return values** when absence is a valid outcome. Do not treat it as a multi-element collection or an exception-catching mechanism. It does not perform asynchronous queries, does not run multithreaded on its own, and does not automatically make an unsafe transformation safe.
 
-## 3. Bảng so sánh map, flatMap và filter
+## 3. Comparison Table of map, flatMap, and filter
 
-| Phương thức | Hàm truyền vào | Khi Optional có giá trị | Khi Optional rỗng | Kiểu trả về |
+| Method | Function passed in | When Optional has a value | When Optional is empty | Return type |
 | --- | --- | --- | --- | --- |
-| `map` | `Function<T,U>` | Gọi hàm, bọc kết quả khác null thành Optional; kết quả null thành rỗng | Không gọi hàm, trả Optional rỗng | `Optional<U>` |
-| `flatMap` | `Function<T,Optional<U>>` | Gọi hàm và trả **Optional do hàm sinh ra** | Không gọi hàm, trả Optional rỗng | `Optional<U>` |
-| `filter` | `Predicate<T>` | Nếu điều kiện đúng thì giữ giá trị, sai thì rỗng | Không gọi predicate, trả Optional rỗng | `Optional<T>` |
+| `map` | `Function<T,U>` | Invokes function, wraps non-null result in Optional; null result becomes empty | Does not invoke function, returns empty Optional | `Optional<U>` |
+| `flatMap` | `Function<T,Optional<U>>` | Invokes function and returns **the Optional produced by the function** | Does not invoke function, returns empty Optional | `Optional<U>` |
+| `filter` | `Predicate<T>` | Keeps value if condition is true, empty if false | Does not invoke predicate, returns empty Optional | `Optional<T>` |
 
-Chữ ký API hiện hành, viết theo dạng tổng quát để học:
+Current API signatures, written generically for study:
 
 ```java
 <U> Optional<U> map(Function<? super T, ? extends U> mapper);
@@ -82,47 +82,47 @@ Chữ ký API hiện hành, viết theo dạng tổng quát để học:
 Optional<T> filter(Predicate<? super T> predicate);
 ```
 
-Đây là **trích yếu chữ ký từ giao diện API**, không phải ba method tự do có thể dán vào một chương trình Java độc lập. Các kiểu `Function` và `Predicate` nằm trong `java.util.function`.
+These are **signature excerpts from the API interface**, not three standalone methods you can paste into an independent Java program. The `Function` and `Predicate` types reside in `java.util.function`.
 
-Sự khác nhau **không nằm ở việc map chỉ xử lý một phần tử còn flatMap xử lý nhiều phần tử**. Đó là cách giải thích có thể dùng cho `Stream.flatMap`, nhưng với **`Optional.flatMap`**, điều quan trọng là **hàm trả về một Optional khác** và phép gọi loại bỏ lớp bọc Optional dư thừa.
+The difference **does not lie in map handling one element while flatMap handles multiple elements**. That explanation applies to `Stream.flatMap`, whereas for **`Optional.flatMap`**, what matters is that **the function returns another Optional** and the call eliminates the extra Optional wrapper layer.
 
-## 4. map: biến đổi giá trị bên trong Optional
+## 4. map: Transforming the Value Inside an Optional
 
-### 4.1. Định nghĩa
+### 4.1. Definition
 
-`Optional.map(mapper)` kiểm tra trạng thái của Optional:
+`Optional.map(mapper)` checks the state of the Optional:
 
-- Nếu **present**, áp dụng `mapper` lên giá trị `T` rồi trả `Optional<U>`. Nếu mapper trả `null`, kết quả sẽ là `Optional.empty()`, tương đương bọc mapper result bằng `Optional.ofNullable`.
-- Nếu **empty**, không chạy mapper và trả Optional rỗng.
+- If **present**, applies `mapper` to the value `T` and returns `Optional<U>`. If the mapper returns `null`, the result is `Optional.empty()`, equivalent to wrapping the mapper result with `Optional.ofNullable`.
+- If **empty**, does not run the mapper and returns an empty Optional.
 
-Ví dụ:
+Example:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 Optional<String> name = Optional.of("  java  ");
 
 Optional<String> normalized = name
     .map(String::trim)
     .map(String::toUpperCase);
 
-// normalized là Optional[JAVA].
+// normalized is Optional[JAVA].
 ```
 
-Với `String::trim`, kiểu nhận vào và trả về đều là `String`. Nhưng `map` cũng có thể **thay đổi kiểu**:
+With `String::trim`, both the input and return types are `String`. However, `map` can also **change the type**:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 Optional<Integer> length = Optional.of("Java")
     .map(String::length);
 
-// length chứa số 4 (Optional<Integer>).
+// length contains the number 4 (Optional<Integer>).
 ```
 
-Nếu không có giá trị, không cần câu lệnh `if (name != null)` ở từng bước: cả chuỗi biến đổi được **bỏ qua** theo trạng thái empty.
+When there is no value, no `if (name != null)` statement is needed at each step: the entire transformation chain is **skipped** along with the empty state.
 
-### 4.2. Ví dụ đầy đủ — OptionalMapDemo.java
+### 4.2. Complete Example — OptionalMapDemo.java
 
-Tạo file **OptionalMapDemo.java**:
+Create the file **OptionalMapDemo.java**:
 
 ```java
 import java.util.Optional;
@@ -152,14 +152,14 @@ public class OptionalMapDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OptionalMapDemo.java
 java OptionalMapDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 mapped=JAVA
@@ -168,23 +168,23 @@ empty=Optional.empty
 nullMapper=Optional.empty
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `map(String::trim)` chuyển `"  java  "` thành `"java"`; `map(String::toUpperCase)` chuyển tiếp thành `"JAVA"`.
-2. Giá trị sau trim dài 4 ký tự nên `filter(s -> s.length() >= 5)` loại bỏ nó; `orElse("MISSING")` chọn giá trị dự phòng.
-3. `Optional.empty().map(...)` không gọi mapper, không tạo một `String` giả để xử lý.
-4. Mapper trả `null` không tạo `Optional.of(null)` và không tự ném `NullPointerException`: theo hợp đồng `map`, kết quả là `Optional.empty()`.
+1. `map(String::trim)` turns `"  java  "` into `"java"`; `map(String::toUpperCase)` transforms it further to `"JAVA"`.
+2. After trimming, the value has length 4, so `filter(s -> s.length() >= 5)` drops it; `orElse("MISSING")` supplies the fallback value.
+3. `Optional.empty().map(...)` does not invoke the mapper and does not fabricate a dummy `String` to process.
+4. A mapper returning `null` does not create `Optional.of(null)` and does not throw `NullPointerException` on its own: by `map`'s contract, the result is `Optional.empty()`.
 
-**Lưu ý:** Nếu chính mapper gọi một phương thức trên đối tượng null **trong quá trình tính toán**, nó vẫn có thể ném `NullPointerException`; `map` chỉ biến **kết quả trả về null** thành Optional rỗng, chứ không tự bắt mọi ngoại lệ từ mapper.
+**Note:** If the mapper itself invokes a method on a null object **during computation**, it can still throw `NullPointerException`; `map` only turns a **null return value** into an empty Optional, rather than catching arbitrary exceptions from the mapper.
 
-## 5. flatMap: tránh Optional lồng Optional
+## 5. flatMap: Avoiding Nested Optionals
 
-### 5.1. Tại sao map chưa đủ?
+### 5.1. Why Is map Not Enough?
 
-Xét hàm đã trả về Optional:
+Consider a method that already returns Optional:
 
 ```java
-// Đoạn minh họa; phương thức có thể được đặt trong một lớp.
+// Illustrative snippet; the method can be placed inside a class.
 static Optional<String> domain(String email) {
     int at = email.indexOf("@");
     return at >= 0 && at + 1 < email.length()
@@ -193,29 +193,29 @@ static Optional<String> domain(String email) {
 }
 ```
 
-Khi viết:
+When writing:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Optional<Optional<String>> nested = Optional.of("ana@example.com")
     .map(MyClass::domain);
 ```
 
-vì `domain(...)` **đã trả `Optional<String>`**, `map` bọc nó thêm một lớp, tạo `Optional<Optional<String>>`. Biến `MyClass` ở đây biểu thị lớp chứa hàm `domain`, không phải lớp được định nghĩa trong ví dụ độc lập.
+because `domain(...)` **already returns `Optional<String>`**, `map` wraps it in another layer, producing `Optional<Optional<String>>`. Here `MyClass` denotes the class containing `domain`, not a class defined in a standalone example.
 
-Thay `map` bằng `flatMap`:
+Replace `map` with `flatMap`:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Optional<String> flat = Optional.of("ana@example.com")
     .flatMap(MyClass::domain);
 ```
 
-Ta chỉ còn **một** `Optional<String>`. Cách này rất hữu ích khi kết nối các phương thức *lookup* hoặc *truy xuất* mà mỗi bước đều có thể không tìm được kết quả.
+We are left with just **one** `Optional<String>`. This pattern is very useful when chaining *lookup* or *extraction* methods where each step may fail to find a result.
 
-### 5.2. Ví dụ đầy đủ — OptionalFlatMapDemo.java
+### 5.2. Complete Example — OptionalFlatMapDemo.java
 
-Tạo file **OptionalFlatMapDemo.java**:
+Create the file **OptionalFlatMapDemo.java**:
 
 ```java
 import java.util.Optional;
@@ -252,7 +252,7 @@ javac OptionalFlatMapDemo.java
 java OptionalFlatMapDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 nested=Optional[Optional[example.com]]
@@ -260,49 +260,49 @@ flat=Optional[example.com]
 notEmail=Optional.empty
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `nested` có hai lớp Optional. Lớp ngoài là Optional của kết quả do `domain` trả ra; lớp trong chứa `"example.com"`.
-- `flat` chỉ có một lớp vì `flatMap` trả kết quả Optional do `domain` tạo.
-- `domain("invalid")` trả `Optional.empty()` khi không thấy dấu `@`, nên `flatMap` cũng trả rỗng.
+- `nested` has two Optional layers. The outer layer is the Optional of the result returned by `domain`; the inner layer holds `"example.com"`.
+- `flat` has only one layer because `flatMap` returns the Optional produced by `domain`.
+- `domain("invalid")` returns `Optional.empty()` when no `@` sign is found, so `flatMap` also returns empty.
 
-Hàm kiểm tra domain ở đây chỉ là ví dụ đơn giản về `Optional`, **không phải bộ kiểm tra email chuẩn**. Trong ứng dụng thật, cần validation phù hợp với yêu cầu nghiệp vụ.
+The domain check here is only a simple example of `Optional`, **not a standard email validator**. In real applications, validation appropriate to business requirements is needed.
 
-### 5.3. Quy tắc quan trọng về null của flatMap
+### 5.3. Important Null Rule for flatMap
 
-`flatMap` yêu cầu mapper **trả về đối tượng Optional không null**. Nếu mapper trả `null`, nó ném `NullPointerException`. Điều này **khác `map`**.
+`flatMap` requires the mapper to **return a non-null Optional object**. If the mapper returns `null`, it throws `NullPointerException`. This **differs from `map`**.
 
-Đúng:
+Right:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 Optional<String> result = Optional.of("value")
     .flatMap(v -> Optional.empty());
 ```
 
-Sai:
+Wrong:
 
 ```java
-// SAI: mapper trả null thay vì Optional.empty().
+// WRONG: mapper returns null instead of Optional.empty().
 Optional<String> result = Optional.of("value")
     .flatMap(v -> (Optional<String>) null);
 ```
 
-Nếu phương thức hiện tại trả `U` hoặc `null` chứ **không trả Optional**, nên dùng `map`. Nếu phương thức trả `Optional<U>`, dùng `flatMap`. Trường hợp một API bên ngoài **được thiết kế sai** và trả null thay cho Optional, nên sửa contract API ở nguồn thay vì coi null là một trạng thái Optional hợp lệ.
+If an existing method returns `U` or `null` rather than **returning Optional**, use `map`. If the method returns `Optional<U>`, use `flatMap`. If an external API is **poorly designed** and returns null instead of an Optional, fix the API contract at the source instead of treating null as a valid Optional state.
 
-## 6. filter: giữ hoặc bỏ giá trị theo predicate
+## 6. filter: Keeping or Discarding a Value by Predicate
 
-`Optional.filter(predicate)` trả:
+`Optional.filter(predicate)` returns:
 
-- **Optional chứa giá trị gốc** nếu đang present và predicate trả `true`.
-- **Optional.empty()`** nếu predicate trả `false` hoặc Optional ban đầu rỗng.
+- **An Optional containing the original value** if present and the predicate returns `true`.
+- **`Optional.empty()`** if the predicate returns `false` or the initial Optional is empty.
 
-Kiểu đầu vào và đầu ra giữ nguyên `Optional<T>`. Khác `map`, `filter` **không biến đổi phần tử thành một kiểu khác**, và không trả về Optional chứa boolean.
+The input and output types remain `Optional<T>`. Unlike `map`, `filter` **does not transform the element into another type**, and does not return an Optional containing a boolean.
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Optional<Integer> score = Optional.of(85);
 
 Optional<Integer> accepted = score.filter(n -> n >= 60);
@@ -312,42 +312,42 @@ Optional<Integer> rejected = score.filter(n -> n >= 90);
 // rejected = Optional.empty
 ```
 
-Predicate `n -> n >= 60` không đưa `true` vào Optional; nó **quyết định giữ hay loại bỏ số 85**.
+The predicate `n -> n >= 60` does not put `true` inside the Optional; it **decides whether to keep or discard the number 85**.
 
-### 6.1. Điều kiện sau map
+### 6.1. Condition After map
 
-Thứ tự pipeline có thể quan trọng:
+Pipeline order can matter:
 
 ```java
-// Mã minh họa, giá trị String ban đầu có khoảng trắng.
+// Illustrative code, initial String value has whitespace.
 Optional<String> input = Optional.of("   Ana   ");
 
 Optional<String> result = input
     .map(String::trim)
     .filter(s -> s.length() >= 3)
     .map(String::toUpperCase);
-// result chứa "ANA".
+// result contains "ANA".
 ```
 
-Nếu đặt `filter(s -> s.length() >= 3)` **trước** `trim`, predicate kiểm tra cả khoảng trắng. Khi đó kết quả có thể khác nếu logic yêu cầu độ dài của tên đã chuẩn hóa. Một cách tốt là chuẩn hóa trước, xác thực sau, rồi thực hiện biến đổi cuối.
+If `filter(s -> s.length() >= 3)` were placed **before** `trim`, the predicate would inspect the whitespace as well. The result could differ if logic requires the length of the normalized name. A good approach is to normalize first, validate second, and then perform final transformations.
 
-### 6.2. Khi nào dùng filter?
+### 6.2. When to Use filter?
 
-Những ví dụ thực tế:
+Practical examples:
 
-- `filter(s -> !s.isBlank())` — bỏ chuỗi rỗng hoặc chỉ gồm khoảng trắng (Java 11+).
-- `filter(n -> n > 0)` — chỉ chấp nhận giá trị dương.
-- `filter(user -> user.isActive())` — chỉ giữ user đang hoạt động.
-- `filter(email -> email.contains("@"))` — minh họa điều kiện đơn giản, không phải validation email đầy đủ.
-- `filter(path -> Files.isRegularFile(path))` — chỉ giữ đường dẫn đang trỏ đến file thường; cần suy xét race giữa lúc kiểm tra và lúc sử dụng.
+- `filter(s -> !s.isBlank())` — discard empty or whitespace-only strings (Java 11+).
+- `filter(n -> n > 0)` — accept only positive values.
+- `filter(user -> user.isActive())` — keep only active users.
+- `filter(email -> email.contains("@"))` — illustrates a simple condition, not full email validation.
+- `filter(path -> Files.isRegularFile(path))` — keep only paths pointing to a regular file; consider races between checking and using.
 
-Không nên làm side effect bất ngờ trong predicate. Predicate có ý nghĩa là **kiểm tra và trả boolean**; việc sửa trạng thái ngoài làm code khó kiểm thử và khó giải thích.
+Avoid unexpected side effects inside predicates. A predicate's purpose is to **inspect and return a boolean**; mutating external state makes code hard to test and explain.
 
-## 7. Ví dụ nghiệp vụ — ghép flatMap, map và filter
+## 7. Business Example — Combining flatMap, map, and filter
 
-Giả sử hệ thống có tài khoản `Account`, nhưng tài khoản có thể không có `Profile`; profile có thể thiếu email hoặc email chứa khoảng trắng. Ta muốn trả một email chữ thường, đã trim, và không rỗng. Nếu ở bất cứ bước nào dữ liệu không có, trả `"not available"`.
+Suppose the system has `Account` objects, where an account may lack a `Profile`; a profile may lack an email, or the email may contain whitespace. We want to return a lowercase, trimmed, non-empty email. If data is missing at any step, return `"not available"`.
 
-Tạo file **OptionalProfileDemo.java**:
+Create the file **OptionalProfileDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -415,7 +415,7 @@ javac OptionalProfileDemo.java
 java OptionalProfileDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 a1=ana@example.com
@@ -423,26 +423,26 @@ a2=not available
 missing=not available
 ```
 
-**Diễn giải từng bước:**
+**Step-by-step walkthrough:**
 
-1. `find(id)` trả `Optional<Account>`. Nếu ID không tồn tại, trả `Optional.empty()`.
-2. `flatMap(Account::profile)` được chọn vì `profile()` đã trả về `Optional<Profile>`. Nếu tài khoản không có Profile, chuỗi chuyển thành rỗng mà không cần `get()`.
-3. `map(Profile::email)` được chọn vì `email()` trả `String`, có thể null. Nếu null, `map` chuyển thành Optional rỗng.
-4. `map(String::trim)` xóa khoảng trắng ở hai đầu; nếu Optional đang empty, mapper không chạy.
-5. `filter(s -> !s.isBlank())` bỏ email rỗng. `String.isBlank()` có từ Java 11 và vẫn dùng tốt trong Java 17+.
-6. `map(s -> s.toLowerCase(Locale.ROOT))` tạo dạng chữ thường không phụ thuộc locale mặc định của máy.
-7. `orElse("not available")` biến Optional cuối thành `String` thông thường để hiển thị.
+1. `find(id)` returns `Optional<Account>`. If the ID does not exist, it returns `Optional.empty()`.
+2. `flatMap(Account::profile)` is chosen because `profile()` already returns `Optional<Profile>`. If the account has no Profile, the chain turns empty without calling `get()`.
+3. `map(Profile::email)` is chosen because `email()` returns `String`, which may be null. If null, `map` turns it into an empty Optional.
+4. `map(String::trim)` strips leading and trailing whitespace; if the Optional is already empty, the mapper does not run.
+5. `filter(s -> !s.isBlank())` discards blank emails. `String.isBlank()` has existed since Java 11 and works cleanly in Java 17+.
+6. `map(s -> s.toLowerCase(Locale.ROOT))` produces lowercase independent of the machine's default locale.
+7. `orElse("not available")` turns the final Optional into a plain `String` for display.
 
-**Chú ý ranh giới phạm vi:** Ví dụ minh họa **chuyển đổi dữ liệu và xử lý thiếu dữ liệu**, không kiểm tra cú pháp email hoàn chỉnh, không thực hiện truy vấn database, và không khẳng định hai trạng thái “không có tài khoản” và “không có profile” phải có cùng thông báo trong mọi nghiệp vụ. Nếu cần biết nguyên nhân cụ thể, `Optional.empty()` một mình có thể không đủ; phải dùng kiểu kết quả biểu đạt thêm mã lỗi/nguyên nhân.
+**Note on scope boundaries:** The example demonstrates **data transformation and missing-data handling**; it does not perform full email syntax validation, does not query a database, and does not assert that "no account" and "no profile" must share the same message in every business flow. If the specific cause is needed, `Optional.empty()` alone may not suffice; use a result type that carries an error code/reason.
 
-## 8. Ví dụ kết hợp filter với map và Stream
+## 8. Examples Combining filter with map and Stream
 
-### 8.1. Điểm số: đỗ, không đỗ và không có điểm
+### 8.1. Scores: Pass, Fail, and No Score
 
-`filter` rất phù hợp để biểu diễn việc giá trị có đáp ứng điều kiện nhận hay không:
+`filter` is well suited to express whether a value satisfies an acceptance condition:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 String outcome = Optional.of(85)
     .filter(n -> n >= 60)
     .map(n -> "PASS:" + n)
@@ -450,18 +450,18 @@ String outcome = Optional.of(85)
 // "PASS:85"
 ```
 
-Tuy nhiên, công thức dùng `orElse("FAIL")` ở đây **gộp cả hai trường hợp “điểm thấp” và “không có điểm”** thành một chuỗi. Trong hệ thống đánh giá thật, “chưa có điểm” có thể cần trạng thái riêng thay vì `FAIL`. Một pipeline Optional thường diễn đạt rất tốt **có/không**, nhưng không tự phân biệt tất cả các lý do không có dữ liệu.
+However, using `orElse("FAIL")` here **merges both "low score" and "no score" into a single string**. In a real grading system, "no score yet" may need a separate status rather than `FAIL`. An Optional pipeline expresses **present/absent** very well, but does not automatically distinguish all reasons why data is absent.
 
-### 8.2. Optional.stream() trong Stream lớn
+### 8.2. Optional.stream() in Larger Streams
 
-Từ Java 9, `Optional.stream()` chuyển:
+Since Java 9, `Optional.stream()` converts:
 
-- `Optional.of(value)` thành Stream có **một** phần tử.
-- `Optional.empty()` thành Stream **rỗng**.
+- `Optional.of(value)` into a Stream with **one** element.
+- `Optional.empty()` into an **empty** Stream.
 
-Từ đó có thể chuyển `Stream<Optional<T>>` thành `Stream<T>` bằng `flatMap(Optional::stream)`.
+From there, `Stream<Optional<T>>` can be turned into `Stream<T>` via `flatMap(Optional::stream)`.
 
-Tạo file **OptionalStreamDemo.java**:
+Create the file **OptionalStreamDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -509,7 +509,7 @@ javac OptionalStreamDemo.java
 java OptionalStreamDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 present=[A, B]
@@ -518,20 +518,20 @@ failing=FAIL
 noScore=FAIL
 ```
 
-**Phân biệt hai flatMap khác nhau:**
+**Distinguishing the two different flatMaps:**
 
-- `Optional.flatMap(fn)` yêu cầu `fn: T -> Optional<U>` và làm phẳng **một lớp Optional**.
-- `Stream.flatMap(fn)` yêu cầu `fn: T -> Stream<U>` và hợp nhất **các Stream con** vào Stream kết quả. Ở đây mỗi Optional chuyển thành một Stream 0 hoặc 1 phần tử bằng `Optional::stream`.
+- `Optional.flatMap(fn)` requires `fn: T -> Optional<U>` and flattens **one Optional layer**.
+- `Stream.flatMap(fn)` requires `fn: T -> Stream<U>` and merges **sub-Streams** into the result Stream. Here each Optional is converted into a 0- or 1-element Stream by `Optional::stream`.
 
-Đừng nhầm `Stream.flatMap` với `Optional.flatMap` chỉ vì trùng tên. Cả hai đều thực hiện ý tưởng “làm phẳng cấu trúc chứa”, nhưng **kiểu dữ liệu và cardinality** của chúng khác nhau.
+Do not confuse `Stream.flatMap` with `Optional.flatMap` just because they share a name. Both implement the idea of "flattening a container structure", but their **data types and cardinality** differ.
 
-Với dự án bắt buộc chỉ dùng Java 8, `Optional.stream()` **chưa tồn tại** trong API Java 8; có thể dùng `filter(Optional::isPresent).map(Optional::get)` trên Stream với kiểm tra rõ ràng, hoặc dùng `flatMap(o -> o.isPresent() ? Stream.of(o.get()) : Stream.empty())`. Nhưng với Java 17+, `flatMap(Optional::stream)` ngắn gọn và rõ ràng hơn.
+For projects constrained strictly to Java 8, `Optional.stream()` **does not exist** in the Java 8 API; you can use `filter(Optional::isPresent).map(Optional::get)` on the Stream with an explicit check, or `flatMap(o -> o.isPresent() ? Stream.of(o.get()) : Stream.empty())`. On Java 17+, however, `flatMap(Optional::stream)` is more concise and clearer.
 
-## 9. Các trường hợp null, rỗng và ngoại lệ
+## 9. Null, Empty, and Exception Cases
 
-Đây là phần dễ gây lỗi nhất khi chuyển từ code dùng `null` sang Optional.
+This is the most error-prone area when migrating from `null`-based code to Optional.
 
-### 9.1. map nhận mapper trả null
+### 9.1. map Receiving a Mapper That Returns Null
 
 ```java
 Optional<String> result = Optional.of("value")
@@ -539,19 +539,19 @@ Optional<String> result = Optional.of("value")
 // Optional.empty
 ```
 
-Cách gọi này **hợp lệ** theo contract: `map` tự xử lý kết quả mapper bằng ngữ nghĩa `ofNullable`. Nhưng đừng lợi dụng `null` làm kiểu dữ liệu nghiệp vụ mặc định nếu có thể trả một giá trị rõ ràng hoặc thiết kế API trả `Optional`.
+This call is **valid** per contract: `map` automatically handles a null mapper result with `ofNullable` semantics. Still, do not exploit `null` as a default business value if you can return an explicit value or design the API to return `Optional`.
 
-### 9.2. flatMap nhận mapper trả null
+### 9.2. flatMap Receiving a Mapper That Returns Null
 
 ```java
-// SAI; đoạn minh họa này ném NullPointerException khi có giá trị.
+// WRONG; this illustrative snippet throws NullPointerException when a value is present.
 Optional<String> result = Optional.of("value")
     .flatMap(v -> (Optional<String>) null);
 ```
 
-Khi muốn chỉ ra không có kết quả, mapper của `flatMap` phải trả **`Optional.empty()`**, không trả `null`.
+When wanting to indicate no result, a `flatMap` mapper must return **`Optional.empty()`**, never `null`.
 
-### 9.3. filter có predicate false
+### 9.3. filter With a False Predicate
 
 ```java
 Optional<String> result = Optional.of("value")
@@ -559,11 +559,11 @@ Optional<String> result = Optional.of("value")
 // Optional.empty
 ```
 
-`filter` không chứa `false` trong Optional: nó **loại bỏ giá trị**. Predicate nên thực hiện kiểm tra và trả boolean, không sửa nguồn dữ liệu bất ngờ.
+`filter` does not store `false` inside the Optional: it **discards the value**. The predicate should perform a check and return a boolean without unexpectedly mutating the data source.
 
-### 9.4. Nếu Optional đầu vào rỗng
+### 9.4. If the Input Optional Is Empty
 
-`map`, `flatMap` và `filter` **không gọi hàm được truyền vào** nếu không có giá trị. Có thể ghép chúng mà không phải thêm một nhánh `if` cho mỗi lần duyệt:
+`map`, `flatMap`, and `filter` **do not invoke the passed-in function** when no value is present. They can be chained without adding an `if` branch for every step:
 
 ```java
 Optional<String> result = Optional.<String>empty()
@@ -572,11 +572,11 @@ Optional<String> result = Optional.<String>empty()
 // Optional.empty
 ```
 
-**Ngoại lệ do hàm ném ra không được Optional tự hấp thụ:** nếu mapper/predicate được chạy và ném `IllegalArgumentException`, `NullPointerException` hay ngoại lệ runtime khác, ngoại lệ được truyền lên caller. `Optional.empty()` không phải cơ chế `try/catch`.
+**Exceptions thrown by functions are not automatically absorbed by Optional:** if a mapper or predicate executes and throws `IllegalArgumentException`, `NullPointerException`, or another runtime exception, that exception propagates to the caller. `Optional.empty()` is not a `try/catch` mechanism.
 
-### 9.5. Ví dụ đầy đủ — OptionalNullContractDemo.java
+### 9.5. Complete Example — OptionalNullContractDemo.java
 
-Tạo file **OptionalNullContractDemo.java**:
+Create the file **OptionalNullContractDemo.java**:
 
 ```java
 import java.util.Optional;
@@ -610,7 +610,7 @@ javac OptionalNullContractDemo.java
 java OptionalNullContractDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 mapNull=Optional.empty
@@ -619,25 +619,25 @@ filterFalse=Optional.empty
 emptyChain=Optional.empty
 ```
 
-Qua ví dụ này, có thể phân biệt rõ:
+From this example, we can clearly distinguish:
 
-| Tình huống | Kết quả |
+| Case | Result |
 | --- | --- |
 | `Optional.of("x").map(v -> null)` | `Optional.empty()` |
-| `Optional.of("x").flatMap(v -> null)` | Ném `NullPointerException` |
+| `Optional.of("x").flatMap(v -> null)` | Throws `NullPointerException` |
 | `Optional.of("x").filter(v -> false)` | `Optional.empty()` |
-| `Optional.empty().map(...)` | Rỗng, mapper không chạy |
-| `Optional.empty().flatMap(...)` | Rỗng, mapper không chạy |
-| `Optional.empty().filter(...)` | Rỗng, predicate không chạy |
+| `Optional.empty().map(...)` | Empty, mapper does not run |
+| `Optional.empty().flatMap(...)` | Empty, mapper does not run |
+| `Optional.empty().filter(...)` | Empty, predicate does not run |
 
-**Cảnh báo:** Không dựa vào `toString()` của Optional như một định dạng trao đổi dữ liệu chính thức. Chuỗi `Optional[foo]` và `Optional.empty` trong ví dụ hữu ích để học/debug, nhưng khi thiết kế JSON/API, hãy chủ động chuyển Optional sang định dạng rõ ràng.
+**Warning:** Do not rely on Optional's `toString()` as a formal data-interchange format. Strings like `Optional[foo]` and `Optional.empty` in examples are helpful for learning/debugging, but when designing JSON/APIs, actively convert Optional into an explicit format.
 
-## 10. Chuỗi biến đổi: chọn đúng bước và thứ tự
+## 10. Transformation Chains: Choosing the Right Steps and Order
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ```java
-// Đoạn minh họa, input có kiểu Optional<String>.
+// Illustrative snippet, input has type Optional<String>.
 Optional<Integer> normalizedLength = input
     .map(String::trim)
     .filter(s -> !s.isEmpty())
@@ -645,7 +645,7 @@ Optional<Integer> normalizedLength = input
     .filter(length -> length <= 100);
 ```
 
-Sự thay đổi kiểu:
+Type progression:
 
 ```text
 Optional<String>
@@ -655,205 +655,205 @@ Optional<String>
  -> filter(length <= 100)  Optional<Integer>
 ```
 
-**Chọn `map` ở đây:** `String::length` trả `int`; do autoboxing, kết quả trong Optional là `Integer`. Không dùng `flatMap` vì `String::length` **không trả Optional<Integer>`.
+**Choosing `map` here:** `String::length` returns `int`; due to autoboxing, the value inside Optional is `Integer`. Do not use `flatMap` because `String::length` **does not return Optional<Integer>**.
 
-Nếu một phương thức trả `Optional<Integer>`, ví dụ `lookupPort(String)` có thể không tìm được cổng dịch vụ, dùng:
+If a method returns `Optional<Integer>`, e.g., `lookupPort(String)` which may not find a service port, use:
 
 ```java
-// Đoạn minh họa, trong ngữ cảnh có method:
+// Illustrative snippet, in a context having method:
 // Optional<Integer> lookupPort(String service)
 Optional<Integer> port = serviceName
     .flatMap(this::lookupPort)
     .filter(p -> p >= 1 && p <= 65535);
 ```
 
-`serviceName` được hiểu là `Optional<String>`. Nếu `lookupPort` trả Optional rỗng, chuỗi dừng về mặt kết quả ở đó. Đây là một pipeline **có thể hoàn toàn chạy tuần tự trong thread hiện tại**, không có hành vi song song tự phát.
+`serviceName` is understood as `Optional<String>`. If `lookupPort` returns an empty Optional, the chain stops producing a value there. This is a pipeline that **can run completely sequentially on the current thread**, with no spontaneous parallel behavior.
 
-### 10.1. Đặt filter trước hay sau map?
+### 10.1. Place filter Before or After map?
 
-- `filter` **trước map** khi điều kiện liên quan đến dữ liệu đầu vào: ví dụ bỏ user không active rồi mới lấy email.
-- `filter` **sau map** khi điều kiện liên quan đến giá trị đã biến đổi: ví dụ trim chuỗi rồi bỏ nếu rỗng.
-- Nếu một hàm biến đổi có chi phí lớn, lọc bỏ các trường hợp không cần thiết trước khi gọi nó thường tốt hơn.
+- `filter` **before map** when the condition pertains to input data: e.g., discard inactive users before fetching email.
+- `filter` **after map** when the condition pertains to the transformed value: e.g., trim a string then discard if empty.
+- If a transformation function is expensive, filtering out unnecessary cases before calling it is usually better.
 
-Tuy nhiên, **không tự ý đổi thứ tự** nếu hai predicate dùng hai đại diện dữ liệu khác nhau; kết quả nghiệp vụ có thể thay đổi.
+However, **do not arbitrarily reorder** if the two predicates operate on different data representations; business results could change.
 
-### 10.2. Một Optional không phải danh sách nhiều kết quả
+### 10.2. An Optional Is Not a List of Multiple Results
 
-`Optional<T>` chỉ có 0 hoặc 1 giá trị `T`. `filter` không biến nó thành danh sách; `map` không tự tạo một tập giá trị. Nếu cần xử lý nhiều item, dùng `Stream<T>` hoặc collection. `Optional` thường mô tả **kết quả có thể vắng mặt của một bước đơn lẻ**.
+`Optional<T>` holds only 0 or 1 value of `T`. `filter` does not turn it into a list; `map` does not produce a set of values. If you need to process multiple items, use `Stream<T>` or a collection. `Optional` typically describes **the potentially absent result of a single step**.
 
-## 11. Kết thúc pipeline đúng cách
+## 11. Ending the Pipeline Properly
 
-`map`, `flatMap` và `filter` đều **trả Optional**. Đến ranh giới hiển thị, trả dữ liệu ra API hoặc thực hiện một tác vụ, chương trình thường cần giải quyết giá trị absent:
+`map`, `flatMap`, and `filter` all **return Optional**. At a display boundary, API return boundary, or action execution point, the program usually needs to resolve the absent value:
 
 ### orElse
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 String name = maybeName
     .map(String::trim)
     .filter(s -> !s.isEmpty())
     .orElse("Anonymous");
 ```
 
-`orElse("Anonymous")` trả giá trị dự phòng nếu rỗng. Nếu biểu thức tạo giá trị dự phòng có side effect/chi phí, nó sẽ được đánh giá khi gọi phương thức, kể cả khi Optional có giá trị.
+`orElse("Anonymous")` returns the fallback value if empty. If the expression producing the fallback value has side effects/cost, it is evaluated when calling the method, even when the Optional has a value.
 
 ### orElseGet
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 String name = maybeName.orElseGet(
     () -> loadFallbackName()
 );
 ```
 
-`loadFallbackName()` là method giả định được khai báo trong ứng dụng. `orElseGet` chỉ gọi supplier khi Optional rỗng, nên phù hợp cho fallback tốn chi phí hoặc có side effect được kiểm soát.
+`loadFallbackName()` is a hypothetical method declared in the application. `orElseGet` invokes the supplier only when the Optional is empty, making it suitable for expensive fallbacks or controlled side effects.
 
 ### orElseThrow
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 String name = maybeName.orElseThrow(
     () -> new IllegalStateException("Name is required")
 );
 ```
 
-Phù hợp khi thiếu dữ liệu là tình huống phải báo lỗi. Đừng dùng `get()` bừa bãi vì nó ném `NoSuchElementException` khi rỗng, làm mất lợi ích của việc mô tả nhánh vắng mặt rõ ràng. `get()` vẫn tồn tại trong API; nó chỉ thường là lựa chọn kém rõ ràng hơn `orElseThrow(...)` hoặc các operation chuyên biệt.
+Suitable when missing data is an error situation. Do not use `get()` carelessly since it throws `NoSuchElementException` when empty, losing the benefit of clearly describing the absent branch. `get()` still exists in the API; it is simply a less explicit choice than `orElseThrow(...)` or specialized operations.
 
-### Giữ Optional thay vì ép về String
+### Keeping Optional Instead of Forcing a String
 
-Không bắt buộc phải `orElse(...)` ở mọi bước. Nếu hàm của bạn chủ động trả về `Optional<String>`, có thể giữ nguyên toàn bộ pipeline:
+You do not have to call `orElse(...)` at every step. If your method intentionally returns `Optional<String>`, you can keep the entire pipeline as Optional:
 
 ```java
-// Đoạn minh họa; caller tự xử lý empty theo nhu cầu.
+// Illustrative snippet; caller handles empty as needed.
 Optional<String> normalized = maybeName
     .map(String::trim)
     .filter(s -> !s.isBlank());
 ```
 
-Đây thường là cách tốt để duy trì thông tin **có hay không có giá trị** trong chữ ký của method.
+This is often a good way to preserve the **presence-or-absence** information in the method signature.
 
-## 12. Thực hành an toàn và các giới hạn của Optional
+## 12. Safe Practices and Limits of Optional
 
-### 12.1. Đừng trả null cho method khai báo Optional
+### 12.1. Do Not Return Null from a Method Declared to Return Optional
 
-Sai:
+Wrong:
 
 ```java
-// SAI: phương thức nói sẽ trả Optional nhưng thực tế trả null.
+// WRONG: method declares it returns Optional but actually returns null.
 Optional<User> findUser(String id) {
     return null;
 }
 ```
 
-Đúng:
+Right:
 
 ```java
-// Mã minh họa: User là lớp nghiệp vụ.
+// Illustrative code: User is a domain class.
 Optional<User> findUser(String id) {
-    return Optional.empty(); // Khi không tìm thấy.
+    return Optional.empty(); // When not found.
 }
 ```
 
-Nếu dữ liệu đến từ API cũ trả `User` hoặc `null`, lớp adapter có thể dùng `Optional.ofNullable(...)`. Việc này làm hợp đồng hàm có thể vắng mặt được thể hiện trong kiểu trả về.
+If data comes from a legacy API returning `User` or `null`, the adapter layer can use `Optional.ofNullable(...)`. This makes the potentially absent contract explicit in the return type.
 
-### 12.2. Optional không tự xử lý exception
+### 12.2. Optional Does Not Handle Exceptions Automatically
 
-`Optional.map` và `flatMap` không tự bắt `IOException`, lỗi database hay lỗi validation. Nếu muốn biểu diễn cả **thành công**, **không có dữ liệu** và **thất bại có lý do**, nên dùng một mô hình kết quả phù hợp hơn chỉ `Optional.empty()`. Đừng che lỗi hệ thống thành “không tìm thấy” khi đó là hai trường hợp khác nhau.
+`Optional.map` and `flatMap` do not automatically catch `IOException`, database errors, or validation failures. If you want to represent **success**, **no data**, and **failure with a reason**, use a result model more expressive than just `Optional.empty()`. Do not mask system errors as "not found" when they are two distinct cases.
 
-### 12.3. Tránh side effect trong mapper và predicate
+### 12.3. Avoid Side Effects in Mappers and Predicates
 
-`Optional` thường chỉ gọi function khi có giá trị, nhưng pipeline rõ ràng nhất khi các hàm **không thay đổi state ngoài**. Ví dụ mapper tự cập nhật database trong lúc chuẩn hóa tên khiến việc kiểm thử và tái sử dụng khó khăn. Tách việc biến đổi dữ liệu và hành động có side effect, chỉ thực hiện side effect ở ranh giới đã rõ.
+`Optional` invokes functions only when a value is present, yet pipelines are clearest when functions **do not mutate external state**. For example, a mapper that updates a database while normalizing a name makes testing and reuse difficult. Separate data transformation from side-effecting actions, performing side effects only at explicit boundaries.
 
-### 12.4. Optional không nên được so sánh bằng ==
+### 12.4. Optional Should Not Be Compared With ==
 
-`Optional` là **value-based class** theo Javadoc. Không dùng `==` để so sánh ngữ nghĩa hai giá trị Optional hoặc dùng đối tượng Optional làm khóa để đồng bộ hóa. Khi cần so sánh giá trị, dùng `equals`/các giá trị bên trong theo hợp đồng.
+`Optional` is a **value-based class** according to its Javadoc. Do not use `==` to semantically compare two Optional values or use an Optional object as a synchronization lock. When comparing values, use `equals` or the inner values per contract.
 
-### 12.5. Dữ liệu collection và Optional
+### 12.5. Collection Data and Optional
 
-`Optional<List<T>>` đôi khi có ý nghĩa để phân biệt “danh sách không tồn tại” với “danh sách tồn tại nhưng rỗng”, nhưng không phải mặc định luôn tốt hơn `List<T>`. Nếu “không có phần tử” đã được biểu diễn đầy đủ bằng danh sách rỗng, chỉ cần `List<T>`. Đặt Optional đúng ranh giới giúp API dễ dùng hơn.
+`Optional<List<T>>` occasionally makes sense to distinguish "list does not exist" from "list exists but is empty", but it is not automatically better than `List<T>`. If "no elements" is already fully represented by an empty list, simply use `List<T>`. Placing Optional at the right boundaries makes APIs easier to use.
 
-### 12.6. Kiểu primitive
+### 12.6. Primitive Types
 
-Nếu một phương thức có thể trả một số nguyên hoặc không có số nào, Java cung cấp `OptionalInt`, `OptionalLong`, `OptionalDouble`. Tuy nhiên **API của chúng không giống hoàn toàn** `Optional<T>`: đừng giả định chúng đều có `map`, `flatMap` và `filter` theo cùng chữ ký. Bài này đang nói về **`Optional<T>` kiểu tham chiếu**.
+If a method may return an integer or no number, Java provides `OptionalInt`, `OptionalLong`, and `OptionalDouble`. However, **their APIs are not identical** to `Optional<T>`: do not assume they all have `map`, `flatMap`, and `filter` with the same signatures. This lesson covers **reference-type `Optional<T>`**.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Dùng `map` cho hàm đã trả `Optional<U>`.** Kết quả trở thành `Optional<Optional<U>>` không mong muốn. Đổi sang `flatMap` nếu muốn làm phẳng một lớp.
-2. **Dùng `flatMap` cho hàm trả `String`/`Integer` thông thường.** Sai kiểu hàm; dùng `map` thay thế.
-3. **Để mapper của `flatMap` trả `null`.** Ném `NullPointerException`; khi không có giá trị phải trả `Optional.empty()`.
-4. **Nghĩ `map` bắt mọi NullPointerException.** Nó chỉ chuyển **kết quả mapper null** thành empty; nếu mapper tự ném ngoại lệ thì vẫn lỗi.
-5. **Nghĩ `filter` trả `Optional<Boolean>`.** Nó giữ lại giá trị gốc hoặc loại thành empty. Muốn tạo boolean, cần phép biến đổi phù hợp hoặc `isPresent()` khi nghiệp vụ chỉ hỏi có kết quả hay không.
-6. **Dùng `isPresent()` và `get()` ở từng bước.** Dễ gây logic lặp lại và lỗi khi empty. Hãy thử biểu diễn bằng `map`/`flatMap`/`filter` rồi xử lý absent ở cuối.
-7. **Trộn lẫn “không có dữ liệu” với “không hợp lệ”.** Sau `filter` thất bại, bạn chỉ còn empty; nếu cần chi tiết nguyên nhân, phải thiết kế kiểu kết quả giàu thông tin hơn.
-8. **Trả `null` thay cho Optional.empty().** Phá contract API và làm mọi pipeline phía gọi có nguy cơ NPE.
-9. **Gọi `Optional.stream()` rồi nghĩ có trong Java 8.** Method này được bổ sung từ Java 9; với code base Java 17+ có thể dùng bình thường.
-10. **Nhầm `Optional.flatMap` với `Stream.flatMap`.** Một bên nhận function trả `Optional<U>`, một bên nhận function trả `Stream<U>`.
-11. **Dùng `String.isBlank()` nhưng biên dịch trên Java 8.** Method này có từ Java 11. Nếu phải tương thích Java 8, có thể dùng quy tắc tương ứng theo yêu cầu như `!s.trim().isEmpty()` (khác `isBlank` ở một số khoảng trắng Unicode).
-12. **Gọi `orElse(expensive())` và tưởng chạy lazy.** Biểu thức tham số được đánh giá trước khi gọi method; nếu chỉ muốn tạo fallback khi empty, dùng `orElseGet(() -> expensive())`.
-13. **Dùng Optional như trường dữ liệu nullable, rồi kiểm tra cả Optional == null.** Tạo thêm tầng không chắc chắn; method trả Optional phải trả một instance Optional có nghĩa, không trả null.
-14. **Cho rằng Optional tự bảo đảm thread-safety của đối tượng chứa bên trong.** Optional không làm đối tượng mutable chứa trong nó trở thành thread-safe; các quy tắc về đồng thời của đối tượng vẫn áp dụng.
+1. **Using `map` for a function that already returns `Optional<U>`.** The result becomes an unwanted `Optional<Optional<U>>`. Switch to `flatMap` if you want to flatten one layer.
+2. **Using `flatMap` for a function returning a plain `String`/`Integer`.** Wrong function type; use `map` instead.
+3. **Letting a `flatMap` mapper return `null`.** Throws `NullPointerException`; when there is no value, return `Optional.empty()`.
+4. **Thinking `map` catches every NullPointerException.** It only turns a **null mapper result** into empty; if the mapper itself throws an exception, it still fails.
+5. **Thinking `filter` returns `Optional<Boolean>`.** It keeps the original value or discards it to empty. To produce a boolean, use an appropriate transformation or `isPresent()` when business logic only asks whether a result exists.
+6. **Using `isPresent()` and `get()` at every step.** Leads to repetitive logic and errors on empty. Try expressing it with `map`/`flatMap`/`filter` and handling absence at the end.
+7. **Mixing up "no data" with "invalid".** After a failed `filter`, all you have left is empty; if failure details are needed, design a richer result type.
+8. **Returning `null` instead of `Optional.empty()`.** Breaks the API contract and puts every caller pipeline at risk of NPE.
+9. **Calling `Optional.stream()` assuming it exists in Java 8.** This method was added in Java 9; in Java 17+ codebases it works normally.
+10. **Confusing `Optional.flatMap` with `Stream.flatMap`.** One takes a function returning `Optional<U>`, the other takes a function returning `Stream<U>`.
+11. **Using `String.isBlank()` while compiling on Java 8.** This method is from Java 11. If Java 8 compatibility is required, use an equivalent rule per requirements such as `!s.trim().isEmpty()` (which differs from `isBlank` on certain Unicode whitespace).
+12. **Calling `orElse(expensive())` expecting lazy execution.** The argument expression is evaluated before the method call; if the fallback should be created only when empty, use `orElseGet(() -> expensive())`.
+13. **Using Optional as a nullable field, and then also checking Optional == null.** Adds an extra layer of uncertainty; a method returning Optional must return a meaningful Optional instance, never null.
+14. **Assuming Optional automatically guarantees thread-safety of the contained object.** Optional does not make a mutable object held inside it thread-safe; the object's concurrency rules still apply.
 
-## 14. Checklist khi review một pipeline Optional
+## 14. Checklist When Reviewing an Optional Pipeline
 
-Trước khi chấp nhận code:
+Before approving code:
 
-1. Giá trị đầu tiên đã được tạo bằng `Optional.of` khi chắc chắn non-null, hoặc `Optional.ofNullable` khi nguồn có thể null?
-2. Mỗi `map` có dùng hàm trả `U` (không phải `Optional<U>`) không?
-3. Mỗi `flatMap` có dùng hàm trả **Optional không null** không?
-4. Mỗi `filter` có kiểm tra đúng trạng thái **trước hoặc sau chuẩn hóa** theo nghiệp vụ?
-5. Khi một bước trả empty, các bước sau có bỏ qua mapper/predicate đúng như dự kiến?
-6. Có xử lý trường hợp không có dữ liệu ở ranh giới bằng `orElse`, `orElseGet`, `orElseThrow` hoặc tiếp tục trả Optional?
-7. Có phân biệt lỗi hệ thống với “không có giá trị” khi nghiệp vụ cần thông tin này?
-8. Có tránh `get()` khi không chứng minh được Optional có giá trị?
-9. Có tránh side effect, dữ liệu mutable chia sẻ và phép biến đổi gây ngoại lệ bất ngờ?
-10. Các method sử dụng như `Optional.stream()` (Java 9+) và `String.isBlank()` (Java 11+) có phù hợp với JDK được dự án hỗ trợ?
+1. Was the initial value created with `Optional.of` when guaranteed non-null, or `Optional.ofNullable` when the source may be null?
+2. Does each `map` use a function returning `U` (not `Optional<U>`)?
+3. Does each `flatMap` use a function returning a **non-null Optional**?
+4. Does each `filter` check the right state **before or after normalization** according to business logic?
+5. When a step returns empty, do subsequent steps skip their mappers/predicates as expected?
+6. Is missing data handled at the boundary via `orElse`, `orElseGet`, `orElseThrow`, or by continuing to return Optional?
+7. Are system errors distinguished from "no value" when the business needs that information?
+8. Is `get()` avoided whenever the Optional cannot be proven present?
+9. Are side effects, shared mutable data, and transformations causing unexpected exceptions avoided?
+10. Are methods used—such as `Optional.stream()` (Java 9+) and `String.isBlank()` (Java 11+)—compatible with the JDK supported by the project?
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-Check Knowledge Quiz
 
-**Câu 1.** `Optional.of(" Java ").map(String::trim)` trả về kiểu và giá trị nào?
+**Question 1.** What type and value does `Optional.of(" Java ").map(String::trim)` return?
 
-**Đáp án:** `Optional<String>` chứa `"Java"`.
+**Answer:** `Optional<String>` containing `"Java"`.
 
-**Câu 2.** `Optional.of("x").map(s -> Optional.of(s.toUpperCase()))` tạo kiểu gì?
+**Question 2.** What type does `Optional.of("x").map(s -> Optional.of(s.toUpperCase()))` produce?
 
-**Đáp án:** `Optional<Optional<String>>`. Nếu mục tiêu là `Optional<String>`, dùng `flatMap(s -> Optional.of(s.toUpperCase()))`.
+**Answer:** `Optional<Optional<String>>`. If the goal is `Optional<String>`, use `flatMap(s -> Optional.of(s.toUpperCase()))`.
 
-**Câu 3.** `Optional.of(42).filter(n -> n > 100)` cho kết quả nào?
+**Question 3.** What result does `Optional.of(42).filter(n -> n > 100)` produce?
 
-**Đáp án:** `Optional.empty()`, không phải `Optional[false]`.
+**Answer:** `Optional.empty()`, not `Optional[false]`.
 
-**Câu 4.** Nếu `Optional.empty().map(...)`, mapper có được gọi không?
+**Question 4.** In `Optional.empty().map(...)`, is the mapper invoked?
 
-**Đáp án:** Không. Optional không có giá trị nên mapper được bỏ qua.
+**Answer:** No. The Optional has no value, so the mapper is skipped.
 
-**Câu 5.** `Optional.of("value").map(x -> null)` khác `flatMap(x -> null)` như thế nào?
+**Question 5.** How does `Optional.of("value").map(x -> null)` differ from `flatMap(x -> null)`?
 
-**Đáp án:** `map` trả Optional rỗng; `flatMap` ném `NullPointerException` khi mapper trả null.
+**Answer:** `map` returns an empty Optional; `flatMap` throws `NullPointerException` when the mapper returns null.
 
-**Câu 6.** Trong pipeline `find(id).flatMap(Account::profile).map(Profile::email)`, vì sao `flatMap` được dùng cho `profile()`?
+**Question 6.** In the pipeline `find(id).flatMap(Account::profile).map(Profile::email)`, why is `flatMap` used for `profile()`?
 
-**Đáp án:** Vì `profile()` trả `Optional<Profile>`, và ta không muốn có `Optional<Optional<Profile>>`.
+**Answer:** Because `profile()` returns `Optional<Profile>`, and we do not want `Optional<Optional<Profile>>`.
 
-**Câu 7.** Có thể thay `filter(s -> !s.isBlank())` bằng `map(s -> !s.isBlank())` mà giữ cùng ý nghĩa không?
+**Question 7.** Can `filter(s -> !s.isBlank())` be replaced by `map(s -> !s.isBlank())` while keeping the same meaning?
 
-**Đáp án:** Không. `filter` giữ hoặc bỏ `String`; `map` chuyển thành `Optional<Boolean>`. Hai operation có mục tiêu và kiểu kết quả khác nhau.
+**Answer:** No. `filter` keeps or discards the `String`; `map` transforms it into `Optional<Boolean>`. The two operations have different goals and result types.
 
-**Câu 8.** `Stream<Optional<String>>` thành `Stream<String>` trong Java 17+ nên viết như thế nào?
+**Question 8.** How should `Stream<Optional<String>>` be converted to `Stream<String>` in Java 17+?
 
-**Đáp án:** `stream.flatMap(Optional::stream)`.
+**Answer:** `stream.flatMap(Optional::stream)`.
 
-**Câu 9.** Nên chọn `orElse` hay `orElseGet` khi fallback cần truy vấn tốn chi phí?
+**Question 9.** Should you choose `orElse` or `orElseGet` when the fallback requires an expensive query?
 
-**Đáp án:** `orElseGet`, vì supplier chỉ được gọi khi Optional rỗng.
+**Answer:** `orElseGet`, because the supplier is invoked only when the Optional is empty.
 
-**Câu 10.** Khi cần thông báo chính xác “không tồn tại tài khoản”, “tài khoản bị khóa” và “lỗi máy chủ”, có nên dùng chỉ `Optional.empty()` cho cả ba không?
+**Question 10.** When you need to report specifically "account does not exist", "account locked", and "server error", should you use only `Optional.empty()` for all three?
 
-**Đáp án:** Không nên nếu nghiệp vụ cần phân biệt. Optional chỉ mô tả có/không có giá trị, không mang nguyên nhân chi tiết.
+**Answer:** Not if business logic needs to distinguish them. Optional only describes presence/absence of a value and carries no detailed cause.
 
-## 16. Tài liệu API chính thức đang áp dụng
+## 16. Official API Documentation Still Applicable
 
-- [Oracle Java SE 25 — Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): hợp đồng `map`, `flatMap`, `filter`, `ofNullable`, `orElse`, `orElseGet`, `stream` và các trường hợp `null`.
-- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): sự khác nhau giữa `Stream.map` và `Stream.flatMap` khi làm việc với nhiều phần tử.
-- [Oracle Java SE 25 — Function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html) và [Predicate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Predicate.html): các functional interface được `Optional` sử dụng.
+- [Oracle Java SE 25 — Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): contracts for `map`, `flatMap`, `filter`, `ofNullable`, `orElse`, `orElseGet`, `stream`, and `null` cases.
+- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): difference between `Stream.map` and `Stream.flatMap` when working with multiple elements.
+- [Oracle Java SE 25 — Function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html) and [Predicate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Predicate.html): the functional interfaces used by `Optional`.
 
-**Kết luận:** `Optional.map` biến đổi một giá trị nếu có; `Optional.flatMap` gọi một hàm đã trả Optional để tránh lồng nhiều lớp; `Optional.filter` kiểm tra và giữ hoặc loại bỏ giá trị đang có. Kết hợp chúng thành pipeline ngắn, dễ đọc và không dùng `get()` bừa bãi; xử lý trường hợp absent một cách rõ ràng ở ranh giới ứng dụng.
+**Conclusion:** `Optional.map` transforms a value if present; `Optional.flatMap` invokes a function that already returns Optional to avoid nesting layers; `Optional.filter` tests and either keeps or discards the current value. Combine them into short, readable pipelines without calling `get()` carelessly; handle the absent case explicitly at application boundaries.

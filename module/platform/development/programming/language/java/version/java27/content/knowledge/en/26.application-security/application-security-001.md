@@ -1,12 +1,12 @@
-# Ranh giới tin cậy, kiểm tra đầu vào và giới hạn dữ liệu
+# Trust Boundaries, Input Validation, and Data Limits
 
-## 1. Vì sao ứng dụng phải xác định ranh giới tin cậy?
+## 1. Why Must an Application Define Trust Boundaries?
 
-Một API Java có thể nhận cùng lúc nhiều nguồn dữ liệu: JSON body, query parameter, HTTP header, dữ liệu tải lên, kết quả từ cơ sở dữ liệu, thông điệp hàng đợi, cấu hình, tập tin và phản hồi từ dịch vụ bên ngoài. Tất cả có thể chứa giá trị bất thường, sai định dạng, không phù hợp nghiệp vụ hoặc được tạo với chủ ý khai thác hệ thống.
+A Java API can receive data from many sources simultaneously: JSON bodies, query parameters, HTTP headers, uploaded data, database results, queue messages, configuration, files, and responses from external services. All of them can contain abnormal, malformed, business-invalid values, or values crafted with the intent to exploit the system.
 
-**Ranh giới tin cậy (trust boundary)** là nơi dữ liệu đi từ một miền mà ứng dụng **không kiểm soát hoàn toàn** sang một thành phần được trao quyền xử lý nó. Việc dữ liệu đã đi qua HTTPS, từ một hệ thống nội bộ hoặc đã được lưu trong database **không tự bảo đảm** dữ liệu có dạng và quyền sử dụng phù hợp với thao tác hiện tại.
+A **trust boundary** is the point where data crosses from a domain that the application **does not fully control** into a component granted authority to process it. The fact that data came over HTTPS, from an internal system, or was already stored in a database **does not by itself guarantee** that the data has the right shape and permissions for the current operation.
 
-Ví dụ một endpoint nhận yêu cầu tạo đơn hàng:
+For example, consider an endpoint that receives an order creation request:
 
 ~~~text
 POST /orders
@@ -16,93 +16,93 @@ Content-Type: application/json
 {
   "productId": "PEN-01",
   "quantity": 2,
-  "comment": "Giao buổi sáng"
+  "comment": "Deliver in the morning"
 }
 ~~~
 
-Trước khi thực hiện nghiệp vụ, hệ thống cần biết:
+Before executing business logic, the system needs to know:
 
-- Body có nằm trong kích thước cho phép và đúng mã hóa/định dạng không?
-- Các trường có đúng kiểu, được phép xuất hiện và nằm trong giới hạn không?
-- **productId** có tồn tại và thuộc loại sản phẩm cho phép đặt không?
-- Người gửi đã được xác thực và **được phép** tạo đơn cho tài khoản được yêu cầu chưa?
-- Thao tác tạo đơn có vượt hạn mức, điều kiện tồn kho hoặc tài nguyên hệ thống không?
-- Khi hiển thị comment, ghi log hoặc lưu database, dữ liệu được xử lý đúng **ngữ cảnh đầu ra** chưa?
+- Is the body within the allowed size and in the expected encoding/format?
+- Do the fields have the right types, are they allowed to appear, and are they within limits?
+- Does **productId** exist and belong to a product type permitted for ordering?
+- Has the sender been authenticated and are they **authorized** to create an order for the requested account?
+- Does the order creation operation exceed quotas, inventory conditions, or system resources?
+- When displaying the comment, writing logs, or saving to the database, is the data handled according to the proper **output context**?
 
-Trong Java 27, các API ổn định như **java.time**, **java.nio.charset**, **java.io**, **java.net**, **java.nio.file**, **java.util.regex** và **java.sql** cung cấp nền tảng để xây các ranh giới này. Những biện pháp an ninh thực tế cần kết hợp nhiều lớp, không dựa vào một regex hay một hàm “sanitize” tổng quát.
+In Java 27, stable APIs such as **java.time**, **java.nio.charset**, **java.io**, **java.net**, **java.nio.file**, **java.util.regex**, and **java.sql** provide the foundation for building these boundaries. Practical security measures require combining multiple layers rather than relying on a single regex or a generic “sanitize” function.
 
-## 2. Sơ đồ luồng dữ liệu và điểm kiểm soát
+## 2. Data Flow and Control Points Diagram
 
 ~~~mermaid
 flowchart TD
     A["Client / service / file / message queue"] --> B["Ingress: byte limit, timeout, media type"]
-    B --> C["Decode / parse đúng định dạng"]
+    B --> C["Decode / parse in proper format"]
     C --> D["Schema + field allowlist + range/depth/count"]
-    D --> E["Chuẩn hóa theo chính sách của trường"]
-    E --> F["Bất biến nghiệp vụ"]
+    D --> E["Normalize per field policy"]
+    E --> F["Business invariants"]
     F --> G["Authentication + authorization"]
-    G --> H["Application/domain object đáng tin ở phạm vi hợp đồng"]
+    G --> H["Trusted application/domain object within contract scope"]
     H --> I["SQL / filesystem / HTTP / HTML / logs"]
     I --> J["Parameterized API / output encoding / egress limits"]
 ~~~
 
-Sơ đồ không có nghĩa mọi ứng dụng đều bắt buộc đặt **authorization sau validation** trong thứ tự tuyệt đối. Chẳng hạn, việc xác thực cần diễn ra sớm để ngăn truy cập trái phép hoặc dùng tài nguyên quá mức; kiểm tra kích thước request nên thực hiện **trước khi** phân tích body; kiểm tra quyền truy cập đối tượng phải áp dụng **trước khi** trả dữ liệu nhạy cảm.
+The diagram does not mean every application must place **authorization after validation** in a strict absolute order. For example, authentication should happen early to prevent unauthorized access or excessive resource usage; request size checks should be performed **before** parsing the body; object access permission checks must be applied **before** returning sensitive data.
 
-Điều quan trọng là **mỗi bước có hợp đồng rõ ràng**:
+What matters is that **each step has a clear contract**:
 
-1. Kiểm soát tài nguyên trước khi cấp phát lớn.
-2. Parse thành dữ liệu có cấu trúc.
-3. Kiểm tra cú pháp, kiểu, phạm vi và cấu trúc.
-4. Chuẩn hóa **chỉ khi** quy tắc nghiệp vụ cần và sau đó kiểm tra lại các giới hạn.
-5. Kiểm tra trạng thái nghiệp vụ và quyền truy cập.
-6. Sử dụng API an toàn cho từng nơi tiêu thụ dữ liệu.
+1. Control resources before making large allocations.
+2. Parse into structured data.
+3. Validate syntax, type, range, and structure.
+4. Normalize **only when** business rules require it, and then re-check limits afterward.
+5. Check business state and access permissions.
+6. Use safe APIs for each data consumer.
 
-Một dữ liệu đã được “validated” trong tầng A vẫn có thể phải được kiểm tra lại khi được dùng trong ngữ cảnh B: tên file hợp lệ cho giao diện **không tự trở thành** một filesystem path được phép; tên sản phẩm hợp lệ **không tự trở thành** một fragment SQL an toàn.
+Data that has been “validated” in layer A may still need to be checked again when used in context B: a filename that is valid for the UI **does not automatically become** an allowed filesystem path; a valid product name **does not automatically become** a safe SQL fragment.
 
-## 3. Inventory các nguồn dữ liệu không được tin cậy mặc định
+## 3. Inventory of Data Sources Untrusted by Default
 
-| Nguồn | Ví dụ | Rủi ro điển hình |
+| Source | Examples | Typical Risks |
 |---|---|---|
-| HTTP request body | JSON/XML/form | Payload lớn, sai kiểu, nesting sâu, trường thừa |
-| URL path và query | **/users/123**, **page=...** | Giá trị vượt giới hạn, canonicalization khác nhau |
-| HTTP headers | Host, Content-Type, forwarded headers | Spoofing, ký tự điều khiển, giá trị dài |
-| Webhook/callback | JSON từ nhà cung cấp | Replay, chữ ký không hợp lệ, schema thay đổi |
-| Database | Tên, mô tả, cấu hình đã lưu | Stored XSS, dữ liệu từ hệ thống cũ, thay đổi ngoài luồng |
-| File upload | Filename, MIME, file bytes | Quá dung lượng, định dạng giả, mã độc, archive bomb |
-| Message broker | Sự kiện và metadata | Producer không cùng hợp đồng, payload trùng, quá kích thước |
-| Remote HTTP | Dữ liệu JSON, ZIP, HTML | Schema giả, SSRF, dữ liệu giải nén phình lớn |
-| Environment/config | Đường dẫn, giới hạn tài nguyên | Misconfiguration, quyền chạy cao hơn dự kiến |
-| CLI arguments | Lệnh, đường dẫn, tên file | Injection, argument confusion, workload bất thường |
+| HTTP request body | JSON/XML/form | Large payload, wrong types, deep nesting, extra fields |
+| URL path and query | **/users/123**, **page=...** | Out-of-bounds values, differing canonicalization |
+| HTTP headers | Host, Content-Type, forwarded headers | Spoofing, control characters, oversized values |
+| Webhook/callback | JSON from a provider | Replay, invalid signature, schema changes |
+| Database | Stored names, descriptions, configs | Stored XSS, data from legacy systems, out-of-band modifications |
+| File upload | Filename, MIME, file bytes | Excessive size, spoofed format, malware, archive bomb |
+| Message broker | Events and metadata | Producer out of contract, duplicate payloads, oversized payloads |
+| Remote HTTP | JSON, ZIP, HTML data | Spoofed schema, SSRF, decompressed data expansion |
+| Environment/config | Paths, resource limits | Misconfiguration, higher execution privileges than expected |
+| CLI arguments | Commands, paths, filenames | Injection, argument confusion, abnormal workload |
 
-“Internal” không đồng nghĩa “trusted”. Dữ liệu ở database hoặc message queue có thể do người dùng từng nhập, phiên bản service khác ghi, hoặc bị thay đổi bởi bộ phận vận hành.
+“Internal” does not mean “trusted.” Data in a database or message queue may have been entered by a user earlier, written by another service version, or modified by operations staff.
 
-**Tin cậy là theo từng thuộc tính**, không phải tem dán lên toàn bộ object. Ví dụ sau khi xác thực token, danh tính chủ thể có thể được tin cậy trong ngữ cảnh xác thực, nhưng **quantity** do chính chủ thể đó gửi vẫn phải được kiểm tra.
+**Trust is per attribute**, not a stamp applied to an entire object. For example, after validating a token, the principal identity can be trusted in the authentication context, but **quantity** sent by that very same principal must still be validated.
 
-## 4. Viết hợp đồng chấp nhận cho từng trường
+## 4. Writing an Acceptance Contract for Each Field
 
-Một validator tốt không hỏi “chuỗi này có trông nguy hiểm không?”, mà hỏi **“giá trị nào được chấp nhận cho đúng trường này?”**.
+A good validator does not ask “does this string look dangerous?”, it asks **“what values are acceptable for this exact field?”**.
 
-Ví dụ cho endpoint tạo đơn:
+Example for the order creation endpoint:
 
-| Trường | Kiểu sau parse | Quy tắc |
+| Field | Type After Parsing | Rules |
 |---|---|---|
-| **productId** | String | Bắt buộc, dài 1–32 ký tự ASCII theo mẫu ID đã định nghĩa |
-| **quantity** | Integer | Số nguyên, từ 1 đến 100 |
-| **comment** | String/null | Không bắt buộc, tối đa 500 Unicode code points và 2 KiB UTF-8 |
-| **deliveryDate** | LocalDate | Ngày ISO, trong một khoảng cho phép |
-| **deliveryType** | Enum | Một trong **STANDARD**, **EXPRESS** |
-| **items** | List | Tối đa 50 phần tử, mỗi phần tử được kiểm tra độc lập |
-| **metadata** | Object | Chỉ cho các key đã công bố, giới hạn số lượng và độ sâu |
+| **productId** | String | Required, 1–32 ASCII characters matching the defined ID pattern |
+| **quantity** | Integer | Integer, from 1 to 100 |
+| **comment** | String/null | Optional, maximum 500 Unicode code points and 2 KiB UTF-8 |
+| **deliveryDate** | LocalDate | ISO date, within an allowed window |
+| **deliveryType** | Enum | One of **STANDARD**, **EXPRESS** |
+| **items** | List | Maximum 50 elements, each element validated independently |
+| **metadata** | Object | Only declared keys allowed, with count and depth limits |
 
-**Chính sách phải nêu rõ:** null có hợp lệ không, chuỗi trắng được xử lý như thế nào, ký tự Unicode nào được phép, khoảng thời gian nào hợp lệ và giới hạn lớn nhất ở từng lớp.
+**The policy must clearly state:** whether null is valid, how whitespace-only strings are handled, which Unicode characters are allowed, which date/time ranges are valid, and the maximum limits at each layer.
 
-Việc kiểm tra độ dài một chuỗi không có nghĩa cần cấm dấu nháy đơn, dấu ngoặc nhọn hoặc ký tự tiếng Việt. Với mô tả tự do, có thể cần hỗ trợ Unicode rộng, còn với **mã định danh kỹ thuật** có thể chọn tập ký tự nhỏ và cố định.
+Checking a string's length does not mean you need to forbid apostrophes, curly braces, or Vietnamese characters. For free-form descriptions, broad Unicode support may be needed, whereas for **technical identifiers** you can choose a small, fixed character set.
 
-## 5. Allowlist tốt hơn việc chỉ chặn chuỗi bị coi là nguy hiểm
+## 5. Allowlists Are Better Than Only Blocking Strings Considered Dangerous
 
-**Allowlist validation** định nghĩa tập đầu vào chấp nhận được. **Denylist validation** cố tìm và chặn các trường hợp không mong muốn, thường thiếu bao phủ và dễ gây lỗi khi có biến thể mới.
+**Allowlist validation** defines the set of acceptable inputs. **Denylist validation** tries to find and block unwanted cases, which usually lacks coverage and breaks easily when new variants appear.
 
-Ví dụ mã sản phẩm chỉ cho chữ Latin không dấu viết hoa, số và dấu gạch ngang:
+For example, a product code allowing only unaccented uppercase Latin letters, digits, and hyphens:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -119,43 +119,43 @@ static String requireProductId(String raw) {
 }
 ~~~
 
-**matches()** yêu cầu toàn bộ chuỗi khớp pattern, không chỉ một đoạn. Kiểm tra chiều dài **trước khi chạy regex** giúp giảm tài nguyên xử lý đầu vào cực dài.
+**matches()** requires the entire string to match the pattern, not just a substring. Checking length **before running regex** helps reduce resource consumption on extremely long inputs.
 
-Với trường tự do như **displayName** hay **comment**, một regex ASCII hạn chế sẽ loại bỏ dữ liệu hợp lệ. Hãy dùng quy tắc phù hợp về độ dài, mã hóa, ký tự điều khiển, ngữ nghĩa và chuẩn hóa Unicode khi cần.
+For free-form fields like **displayName** or **comment**, a restrictive ASCII regex will reject valid data. Use appropriate rules for length, encoding, control characters, semantics, and Unicode normalization when needed.
 
-**Validation không phải sanitizer đa năng**: chặn dấu nháy đơn trong username không thay được PreparedStatement; loại dấu **<** khỏi comment không thay được output encoding theo HTML context.
+**Validation is not a general-purpose sanitizer**: blocking single quotes in a username does not replace PreparedStatement; stripping **<** from a comment does not replace context-aware HTML output encoding.
 
-## 6. Parse, validation và authorization là ba vấn đề riêng
+## 6. Parsing, Validation, and Authorization Are Three Separate Concerns
 
-Xem xét một yêu cầu:
+Consider a request:
 
 ~~~text
 GET /accounts/8021/orders
 ~~~
 
-Có ít nhất ba loại kiểm tra khác nhau:
+There are at least three different kinds of checks:
 
-1. **Parse:** đoạn **8021** có chuyển thành mã tài khoản đúng định dạng không?
-2. **Validation:** mã tài khoản có nằm trong phạm vi và tồn tại trong dữ liệu hệ thống không?
-3. **Authorization:** principal đã xác thực **có quyền** xem đơn hàng của tài khoản 8021 không?
+1. **Parse:** can segment **8021** be converted into a properly formatted account ID?
+2. **Validation:** is the account ID within range and present in system data?
+3. **Authorization:** does the authenticated principal **have permission** to view the orders of account 8021?
 
-Ngay cả một mã tài khoản hoàn toàn hợp lệ vẫn có thể là dữ liệu của người khác. Validation **không** giải quyết bài toán **broken object-level authorization (BOLA/IDOR)**.
+Even a completely valid account ID can belong to someone else. Validation **does not** solve **broken object-level authorization (BOLA/IDOR)**.
 
 ~~~java
 long accountId = parseAccountId(rawAccountId);
 
-// accountId hợp lệ về kiểu và phạm vi.
-// Vẫn phải kiểm tra quyền theo chủ thể từ phiên xác thực:
+// accountId is valid in type and range.
+// Still must check permissions against the principal from the authenticated session:
 authorization.requireCanReadOrders(principal, accountId);
 
-// Sau đó mới truy vấn/trả dữ liệu theo phạm vi quyền.
+// Only then query/return data within the permission scope.
 ~~~
 
-Các tên **parseAccountId**, **authorization** và **principal** chỉ minh họa lớp nghiệp vụ của ứng dụng. Không lấy **userId** từ request body rồi coi là danh tính đã được xác thực.
+The names **parseAccountId**, **authorization**, and **principal** merely illustrate the application's business layer. Do not take **userId** from the request body and treat it as the authenticated identity.
 
-## 7. Kiểm tra số nguyên, số thập phân và phạm vi
+## 7. Validating Integers, Decimals, and Ranges
 
-Đừng chỉ gọi **Integer.parseInt** rồi mặc định giá trị phù hợp với nghiệp vụ. Sau khi parse thành công, số vẫn có thể âm, bằng 0 hoặc quá lớn.
+Do not just call **Integer.parseInt** and assume the value fits business requirements. After successful parsing, the number can still be negative, zero, or too large.
 
 ~~~java
 static int requireQuantity(String raw) {
@@ -173,9 +173,9 @@ static int requireQuantity(String raw) {
 }
 ~~~
 
-Ví dụ này cố ý từ chối số có dấu, chữ số không thuộc ASCII và số có số 0 ở đầu. **Đó là lựa chọn hợp đồng**, không phải quy tắc duy nhất cho mọi API.
+This example intentionally rejects signed numbers, non-ASCII digits, and numbers with leading zeros. **That is a contract choice**, not the only rule for every API.
 
-Với tiền tệ, **BigDecimal** giúp tránh lỗi biểu diễn nhị phân thường gặp của float/double:
+For currency, **BigDecimal** helps avoid binary representation errors common with float/double:
 
 ~~~java
 import java.math.BigDecimal;
@@ -195,11 +195,11 @@ static BigDecimal requirePrice(String raw) {
 }
 ~~~
 
-Một số ứng dụng cho phép dấu âm, thập phân không đủ hai chữ số hoặc định dạng số theo locale; nên điều chỉnh chính sách và loại dữ liệu thay vì sao chép regex của ví dụ một cách máy móc. Hãy kiểm tra cả **overflow**, độ lớn, precision/scale và dữ liệu parse ngoài phạm vi.
+Some applications allow negative signs, fewer than two decimal places, or locale-specific number formatting; adjust the policy and data types rather than copying the example regex mechanically. Also check for **overflow**, magnitude, precision/scale, and out-of-range parsed data.
 
-## 8. Thời gian: parse không đồng nghĩa hợp lệ theo nghiệp vụ
+## 8. Dates and Times: Successful Parsing Does Not Mean Business Validity
 
-**LocalDate.parse** kiểm tra định dạng và lịch trong trường hợp thông thường, nhưng không quyết định được ngày giao hàng có phù hợp chính sách hay không.
+**LocalDate.parse** checks format and calendar validity in common cases, but it cannot determine whether a delivery date satisfies business policy.
 
 ~~~java
 import java.time.LocalDate;
@@ -227,13 +227,13 @@ static LocalDate requireDeliveryDate(
 }
 ~~~
 
-Trong ví dụ, **today** được truyền vào để việc kiểm thử không phụ thuộc thời điểm thực. Trong service thật, có thể inject **Clock** và chọn **ZoneId** theo hợp đồng.
+In the example, **today** is passed in so testing does not depend on wall-clock time. In a real service, you can inject a **Clock** and choose a **ZoneId** according to the contract.
 
-Nếu yêu cầu là *timestamp tuyệt đối*, dùng **Instant** hoặc kiểu có offset phù hợp, không nhận LocalDateTime rồi tự đoán múi giờ hệ thống.
+If an *absolute timestamp* is required, use **Instant** or a type with an appropriate offset rather than accepting LocalDateTime and guessing the system time zone.
 
-## 9. Giới hạn chuỗi: UTF-16, code point và byte
+## 9. String Limits: UTF-16, Code Points, and Bytes
 
-Java **String.length()** trả về số **UTF-16 code units**, không phải số byte UTF-8 và cũng không luôn bằng số Unicode code points.
+Java's **String.length()** returns the number of **UTF-16 code units**, not the number of UTF-8 bytes and not always the number of Unicode code points.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -245,24 +245,24 @@ System.out.println(value.codePointCount(0, value.length())); // 3
 System.out.println(value.getBytes(StandardCharsets.UTF_8).length); // 8
 ~~~
 
-Cần chọn đúng giới hạn:
+Choose the right limit:
 
-| Loại giới hạn | Cách đo | Ví dụ dùng |
+| Limit Type | How It Is Measured | Usage Example |
 |---|---|---|
-| UTF-16 code units | **String.length()** | Ràng buộc API Java/kiểu dữ liệu cụ thể |
-| Unicode code points | **codePointCount(0, length())** | Một mức giới hạn văn bản có ý nghĩa hơn |
-| UTF-8 byte length | **getBytes(UTF_8).length** | Quota lưu trữ/giao thức tính theo byte |
-| Grapheme clusters | Thư viện phân đoạn Unicode phù hợp | Độ dài ký tự hiển thị trong giao diện |
+| UTF-16 code units | **String.length()** | Java API / specific data type constraints |
+| Unicode code points | **codePointCount(0, length())** | A more meaningful text-length limit |
+| UTF-8 byte length | **getBytes(UTF_8).length** | Byte-measured storage/protocol quotas |
+| Grapheme clusters | Suitable Unicode segmentation library | Visible character length in UI |
 
-**Code point không đồng nghĩa ký tự người dùng nhìn thấy**: một chữ có dấu có thể được tạo bởi base letter + combining mark; emoji cũng có thể gồm nhiều code points ghép thành một hình hiển thị.
+**Code points do not equal user-perceived characters**: an accented letter can be formed by a base letter + combining mark; an emoji can also consist of multiple code points combined into a single rendered glyph.
 
-Với trường text tự do, thường nên kết hợp **số code points** và **số byte**, không đặt một con số rồi kỳ vọng nó bảo vệ cả memory, database column và trải nghiệm giao diện.
+For free-form text fields, it is usually best to combine **code point count** and **byte length**, rather than setting a single number and expecting it to protect memory, database columns, and UI layout all at once.
 
-## 10. Charset và strict UTF-8 decoding
+## 10. Charsets and Strict UTF-8 Decoding
 
-Nếu byte đầu vào không phải UTF-8 hợp lệ, việc giải mã với chính sách *replacement* có thể thay byte lỗi bằng ký tự **�**; điều đó làm thay đổi dữ liệu trước khi validation.
+If input bytes are not valid UTF-8, decoding with a *replacement* policy can substitute malformed bytes with **�**; that alters the data before validation.
 
-Với giao thức yêu cầu **UTF-8 hợp lệ**, dùng **CharsetDecoder** ở chế độ báo lỗi:
+For protocols requiring **valid UTF-8**, use **CharsetDecoder** configured to report errors:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -292,13 +292,13 @@ try {
 }
 ~~~
 
-**Chỉ rõ charset ở ranh giới byte ↔ text**. Java hiện mặc định UTF-8 trong nhiều API, nhưng việc chỉ rõ **StandardCharsets.UTF_8** làm hợp đồng dễ kiểm tra, đặc biệt khi hệ thống tích hợp nguồn dữ liệu cũ hoặc một thư viện có quy tắc khác.
+**Specify the charset explicitly at the byte ↔ text boundary**. Modern Java defaults to UTF-8 in many APIs, but specifying **StandardCharsets.UTF_8** makes the contract easy to verify, especially when integrating with legacy data sources or a library with different rules.
 
-Nếu đã kiểm tra giới hạn bytes rồi mới giải mã, tránh trường hợp payload quá lớn bị đưa vào parser hoặc decoder trước khi giới hạn. Đồng thời cần lưu ý dữ liệu sau chuẩn hóa có thể đổi độ dài, nên một số giới hạn cần kiểm tra lại sau bước đó.
+If you check byte limits before decoding, you prevent oversized payloads from being passed into a parser or decoder before enforcing limits. At the same time, note that normalized data can change in length, so some limits must be re-checked after that step.
 
-## 11. Unicode normalization và canonicalization
+## 11. Unicode Normalization and Canonicalization
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có mã Unicode khác nhau:
+Two strings can look identical while having different Unicode representations:
 
 ~~~java
 String composed = "\u00E9";
@@ -307,7 +307,7 @@ String decomposed = "e\u0301";
 System.out.println(composed.equals(decomposed)); // false
 ~~~
 
-Nếu một **mã định danh hiển thị** cần so sánh nhất quán, có thể chọn chính sách **Unicode NFC**:
+If a **display identifier** needs consistent comparison, you can choose a **Unicode NFC** policy:
 
 ~~~java
 import java.text.Normalizer;
@@ -324,13 +324,13 @@ String b = normalizeDisplayName(decomposed);
 System.out.println(a.equals(b)); // true
 ~~~
 
-Nhưng **normalization không phải sanitizer**. Nó không bảo vệ SQL, HTML, shell, filesystem hoặc authorization. **NFKC** và các dạng tương thích có thể thay đổi những phân biệt có ý nghĩa; không áp dụng một cách mù quáng cho password, chữ ký số, token, hash input hoặc nội dung cần bảo toàn byte gốc.
+However, **normalization is not a sanitizer**. It does not protect SQL, HTML, shell, filesystem, or authorization. **NFKC** and compatibility forms can alter meaningful distinctions; do not apply them blindly to passwords, digital signatures, tokens, hash inputs, or content whose original bytes must be preserved.
 
-**Quy tắc:** Xác định thứ tự giải mã/canonicalization và chính sách normalization **cho từng trường**, sau đó áp dụng nhất quán ở mọi nơi so sánh, lưu trữ và lập khóa duy nhất.
+**Rule:** Define the decoding/canonicalization order and normalization policy **per field**, then apply it consistently everywhere values are compared, stored, and keyed uniquely.
 
-## 12. Vì sao phải giới hạn trước khi dùng regex?
+## 12. Why Enforce Limits Before Using Regex?
 
-Một validator chỉ dùng regex có thể bị lạm dụng khi input cực dài hoặc pattern có backtracking tốn kém. Với **java.util.regex.Pattern**, cần quan tâm cả độ phức tạp của biểu thức và kích thước dữ liệu.
+A validator that relies only on regex can be abused when given an extremely long input or a pattern with expensive backtracking. With **java.util.regex.Pattern**, you must care about both expression complexity and data size.
 
 ~~~java
 import java.util.regex.Pattern;
@@ -349,15 +349,15 @@ static String requireSlug(String raw) {
 }
 ~~~
 
-Ở ví dụ này, regex có cấu trúc đơn giản và được giới hạn trước bởi số lượng ký tự. **Không chỉ thêm timeout cho regex mà vẫn giữ các pattern nguy hiểm**; nên thiết kế pattern tránh những lựa chọn chồng lấn có thể backtrack quá mức.
+In this example, the regex has a simple structure and is pre-bounded by character count. **Do not just add a regex timeout while keeping dangerous patterns**; design patterns to avoid overlapping alternatives that can backtrack excessively.
 
-Một anti-pattern là dùng nhiều lượng tử lồng nhau trên đầu vào không giới hạn, ví dụ **(a+)+** khi kiểm tra một chuỗi rất dài gần khớp. Đây là rủi ro **Regular Expression Denial of Service (ReDoS)**.
+One anti-pattern is using nested quantifiers on unbounded input, such as **(a+)+**, when testing a very long near-matching string. This is a **Regular Expression Denial of Service (ReDoS)** risk.
 
-Không dùng regex để phân tích những ngôn ngữ phức tạp mà Java đã có parser chuẩn hoặc thư viện chuyên dụng, như **URI**, **JSON**, **HTML**, **XML** hoặc các định dạng ngày giờ.
+Do not use regex to parse complex languages for which Java already provides standard parsers or dedicated libraries, such as **URI**, **JSON**, **HTML**, **XML**, or date/time formats.
 
-## 13. Schema và giới hạn cho JSON hoặc dữ liệu có cấu trúc
+## 13. Schemas and Limits for JSON or Structured Data
 
-Một body JSON hợp lệ về cú pháp vẫn có thể sai hợp đồng:
+A syntactically valid JSON body can still violate the contract:
 
 ~~~json
 {
@@ -370,25 +370,25 @@ Một body JSON hợp lệ về cú pháp vẫn có thể sai hợp đồng:
 }
 ~~~
 
-Các kiểm tra cần xác định khi cấu hình parser hoặc lớp binding:
+Checks to define when configuring a parser or binding layer:
 
-1. **Kích thước body tối đa** trước parse.
-2. **Số cấp lồng nhau tối đa**, tránh cấu trúc sâu gây stack/memory exhaustion.
-3. **Số phần tử của array tối đa**.
-4. **Số thuộc tính của object tối đa** nếu phù hợp.
-5. **Giới hạn chiều dài key và string value**.
-6. **Danh sách field được phép**, required fields và cách xử lý unknown fields.
-7. **Kiểu dữ liệu chính xác**: số nguyên không bị chấp nhận nhầm thành chuỗi hoặc số thực.
-8. **Hành vi đối với duplicate keys** như hai thuộc tính cùng tên.
-9. **Ràng buộc chéo** giữa các trường: tổng số lượng, ngày bắt đầu/kết thúc, trạng thái.
+1. **Maximum body size** before parsing.
+2. **Maximum nesting depth**, preventing deep structures that cause stack/memory exhaustion.
+3. **Maximum number of array elements**.
+4. **Maximum number of object properties**, where appropriate.
+5. **Key and string value length limits**.
+6. **Allowed field list**, required fields, and how unknown fields are handled.
+7. **Exact data types**: integers must not be silently accepted as strings or floats.
+8. **Behavior on duplicate keys**, such as two properties with the same name.
+9. **Cross-field constraints**: total quantities, start/end dates, state.
 
-**JDK không có một JSON schema validator tích hợp phổ quát** cho các ứng dụng thông thường. Hãy chọn một thư viện parser/validator được bảo trì và thiết lập giới hạn qua API của đúng phiên bản đang dùng; đừng đoán tên method của framework.
+**The JDK does not include a universal built-in JSON schema validator** for general applications. Choose a maintained parser/validator library and configure limits through the API of the exact version in use; do not guess framework method names.
 
-**Mass assignment/overposting:** Không bind trực tiếp mọi trường người dùng gửi vào entity có những thuộc tính nhạy cảm như **role**, **ownerId**, **approved**, **priceOverride**. Chỉ tạo DTO với những trường input được phép, và cấp giá trị nhạy cảm từ server/domain.
+**Mass assignment/overposting:** Do not bind all user-submitted fields directly into an entity containing sensitive attributes such as **role**, **ownerId**, **approved**, or **priceOverride**. Create DTOs containing only permitted input fields, and assign sensitive values from the server/domain.
 
-## 14. Giới hạn dữ liệu ở tầng HTTP ingress
+## 14. Data Limits at the HTTP Ingress Layer
 
-Trước khi đọc toàn bộ request body vào RAM, hệ thống cần giới hạn kích thước đã nhận. Một số công tắc có thể nằm ở load balancer, reverse proxy, web server, servlet container hoặc HTTP framework.
+Before reading the entire request body into RAM, the system needs to cap the received size. Some switches may live in the load balancer, reverse proxy, web server, servlet container, or HTTP framework.
 
 ~~~text
 Internet
@@ -403,19 +403,19 @@ Application server: body size / parser depth / field count / concurrency
 Endpoint: schema / field value / business quota / authorization
 ~~~
 
-Những quy tắc nền tảng:
+Foundational rules:
 
-- **Content-Length là metadata do phía gửi cung cấp**: hữu ích để từ chối sớm, nhưng không thay thế việc **đếm byte thực sự được đọc**, vì có thể vắng mặt hoặc không phản ánh toàn bộ tình huống truyền dữ liệu.
-- Hạn chế **HTTP headers** cả kích thước tổng và kích thước từng trường.
-- Đặt **request-read timeout** và giới hạn kết nối, tránh client gửi dữ liệu nhỏ giọt giữ tài nguyên quá lâu.
-- Giới hạn số request đồng thời hoặc queue backlog; giới hạn byte không ngăn một số lượng request nhỏ quá lớn.
-- Trả status như **413 Content Too Large** khi phù hợp với HTTP boundary, nhưng giữ chi tiết kỹ thuật ở phía server.
+- **Content-Length is sender-supplied metadata**: useful for early rejection, but it does not replace **counting the bytes actually read**, since it may be absent or fail to reflect all transfer conditions.
+- Limit **HTTP headers** in both total size and individual header size.
+- Set **request-read timeouts** and connection limits to prevent clients from trickling data and tying up resources for too long.
+- Limit concurrent requests or queue backlogs; byte limits do not stop an overwhelming flood of small requests.
+- Return statuses such as **413 Content Too Large** where appropriate at the HTTP boundary, while keeping technical details on the server side.
 
-Một API có giới hạn field nhỏ không thể bảo vệ khỏi body 1 GB nếu framework đã đọc cả 1 GB trước khi chạy validation.
+An API with small field limits cannot protect against a 1 GB body if the framework already buffers the entire 1 GB before running validation.
 
-## 15. Đọc InputStream có giới hạn bằng Java chuẩn
+## 15. Reading an InputStream with Bounds in Standard Java
 
-Với payload nhỏ, có thể dùng **InputStream.readNBytes(n)** để đọc **tối đa n byte**, không đọc vô hạn.
+For small payloads, you can use **InputStream.readNBytes(n)** to read **at most n bytes**, rather than reading without bound.
 
 ~~~java
 import java.io.IOException;
@@ -438,19 +438,19 @@ static byte[] readBounded(InputStream input, int maxBytes)
 }
 ~~~
 
-**Vì sao đọc maxBytes + 1?** Nếu chỉ đọc đúng maxBytes, không phân biệt payload vừa chạm giới hạn với payload còn dữ liệu ở phía sau. Byte thứ **maxBytes + 1** là dấu hiệu từ chối.
+**Why read maxBytes + 1?** If you only read exactly `maxBytes`, you cannot distinguish a payload that hits the limit exactly from one that still has trailing data. The **(maxBytes + 1)**-th byte is the signal to reject.
 
-Đoạn mã trên phù hợp **giới hạn nhỏ và đã kiểm tra**, không phải giải pháp cho mọi upload lớn:
+The snippet above suits **small, checked limits**, not all large uploads:
 
-- **readNBytes** vẫn có thể chờ dữ liệu của một nguồn chậm; cần **timeout và giới hạn tốc độ đọc ở tầng mạng**.
-- Nó chỉ bảo vệ kích thước byte **trước giải nén/parse**, không bảo vệ dữ liệu nở sau giải nén.
-- Hàm không tự đóng InputStream: caller phải sở hữu và đóng stream theo hợp đồng.
-- Nếu cần ghi file lớn theo stream, phải đếm **tổng byte đã đi qua** và từ chối khi vượt quota thay vì tích lũy vào một byte[].
-- Không dùng giá trị **Integer.MAX_VALUE** do client truyền để tạo limit; mọi quota phải do server định nghĩa.
+- **readNBytes** can still block waiting for data from a slow source; **network-layer timeouts and read-rate limits** are still needed.
+- It only guards byte size **before decompression/parsing**, not data that expands after decompression.
+- The method does not close the InputStream: the caller must own and close the stream per contract.
+- If streaming large files to disk, count **total bytes passed** and reject when the quota is exceeded instead of accumulating into a single byte[].
+- Do not use a client-supplied **Integer.MAX_VALUE** to construct a limit; all quotas must be server-defined.
 
-## 16. Đếm byte khi xử lý theo luồng
+## 16. Counting Bytes When Streaming
 
-Khi không muốn giữ toàn bộ payload trong RAM, có thể dùng một vòng lặp với bộ đệm cố định:
+When you do not want to hold the entire payload in RAM, you can use a loop with a fixed buffer:
 
 ~~~java
 import java.io.IOException;
@@ -488,72 +488,72 @@ static long copyLimited(
 }
 ~~~
 
-Đoạn code kiểm tra **n > maxBytes - total** trước khi tăng để tránh một dạng overflow khi cộng tổng, với giả định **maxBytes** không âm và tổng luôn nằm trong quota.
+The code checks **n > maxBytes - total** before incrementing to avoid overflow when summing the total, assuming **maxBytes** is non-negative and `total` stays within quota.
 
-**Quan trọng về dữ liệu ghi dở:** Nếu limit bị vượt giữa chừng, một phần dữ liệu có thể đã được ghi vào target. Với file upload hoặc import dữ liệu, hãy dùng **staging file**, rồi chỉ xác nhận/di chuyển vào vị trí chính thức khi mọi kiểm tra hoàn tất. Bảo đảm cleanup và transaction tùy loại lưu trữ.
+**Important regarding partially written data:** If the limit is exceeded mid-stream, part of the data may already have been written to `target`. For file uploads or data imports, use a **staging file**, and only commit/move it to the final location once all checks succeed. Ensure cleanup and transactions appropriate to the storage type.
 
-Trong hệ thống production, cần giới hạn thêm **thời gian xử lý, số stream đồng thời, dung lượng tạm và kích thước kết quả giải nén**, không chỉ số byte đầu vào.
+In production systems, you must also limit **processing time, concurrent streams, temporary storage space, and decompressed output size**, not just input byte count.
 
-## 17. Timeout, độ sâu, số lượng và chi phí tính toán
+## 17. Timeouts, Depth, Counts, and Computational Cost
 
-Một request nhỏ về số byte vẫn có thể gây chi phí lớn do các tham số điều khiển thuật toán.
+A request that is small in byte count can still incur high cost via parameters that drive algorithmic work.
 
-| Giới hạn | Ví dụ | Điều gì được bảo vệ? |
+| Limit | Example | What Is Protected? |
 |---|---|---|
-| **Tổng byte request** | 1 MiB cho JSON | Bộ nhớ/network ingress |
-| **String length** | 500 code points | Field dài bất thường |
-| **Số item** | 50 items/order | Vòng lặp và DB operations |
-| **JSON nesting depth** | 20 cấp | Parser/stack |
-| **Page size** | 1–100 kết quả | DB/query cost, response size |
-| **Batch size** | 100 tác vụ | Queue/thread pool |
-| **Request timeout** | Theo SLO | Tài nguyên bị giữ quá lâu |
+| **Total request bytes** | 1 MiB for JSON | Memory / network ingress |
+| **String length** | 500 code points | Abnormally long fields |
+| **Item count** | 50 items/order | Loops and DB operations |
+| **JSON nesting depth** | 20 levels | Parser/stack |
+| **Page size** | 1–100 results | DB/query cost, response size |
+| **Batch size** | 100 tasks | Queue / thread pool |
+| **Request timeout** | Per SLO | Resources held for too long |
 | **Concurrency limit** | Semaphore/pool | Saturation |
-| **Decompressed bytes** | Quota riêng | Zip/gzip bomb |
-| **Archive entries** | Giới hạn số entry | CPU, metadata và file count |
-| **Rate limit** | Theo principal/tenant | Lạm dụng tài nguyên theo thời gian |
+| **Decompressed bytes** | Separate quota | Zip/gzip bomb |
+| **Archive entries** | Entry count cap | CPU, metadata, and file count |
+| **Rate limit** | Per principal/tenant | Resource abuse over time |
 
-Giới hạn này phải do hệ thống sở hữu, điều chỉnh theo đo lường thực tế. **Không lấy con số ví dụ thành chuẩn phổ quát** cho mọi sản phẩm.
+These limits must be owned by the system and tuned from real measurements. **Do not treat example numbers as universal standards** for every product.
 
-Một điểm hay bị bỏ sót: **timeout chỉ giới hạn thời gian chờ của một phía**, không tự bảo đảm công việc server đã dừng hay side effect được rollback. Cần cơ chế hủy hợp tác, transaction hoặc idempotency cho thao tác ghi.
+One commonly overlooked point: **a timeout only bounds how long one side waits**; it does not automatically ensure server work has stopped or side effects were rolled back. Cooperative cancellation, transactions, or idempotency are needed for write operations.
 
-## 18. Rate limiting và quota khác input validation
+## 18. Rate Limiting and Quotas Differ from Input Validation
 
-Validation kiểm tra một request có hợp lệ trong phạm vi đơn lẻ; quota và rate limit kiểm tra **mức sử dụng tích lũy**.
+Validation checks whether a single request is valid in isolation; quotas and rate limits check **cumulative usage**.
 
-Ví dụ: request lấy 100 kết quả là hợp lệ về page size, nhưng một client gửi 100.000 request/giây vẫn có thể gây quá tải.
+For example: a request asking for 100 results is valid in page size, yet a client sending 100,000 requests/second can still overload the system.
 
-Những giới hạn có thể áp dụng:
+Limits that can be applied:
 
-- **Per request:** số byte, số item, thời gian tối đa.
-- **Per identity/tenant:** số request/phút, tác vụ chạy đồng thời, dung lượng upload/ngày.
-- **Per resource:** số kết nối DB, số tác vụ chờ, số lần retry.
-- **Global:** bộ nhớ, disk, network bandwidth và CPU.
+- **Per request:** byte count, item count, maximum duration.
+- **Per identity/tenant:** requests/minute, concurrent jobs, daily upload volume.
+- **Per resource:** DB connections, queued tasks, retry attempts.
+- **Global:** memory, disk, network bandwidth, and CPU.
 
-Không nên tin IP address là định danh duy nhất của người dùng: proxy, NAT và môi trường chia sẻ có thể khiến nhiều người dùng chung IP; ngược lại, một actor có thể dùng nhiều IP. Các quota thường cần phối hợp **principal, tenant, API key và tín hiệu hạ tầng**.
+Do not trust an IP address as a user's unique identifier: proxies, NAT, and shared environments can place many users behind one IP; conversely, one actor can use many IPs. Quotas typically need to combine **principal, tenant, API key, and infrastructure signals**.
 
-Khi từ chối do rate limit, tầng HTTP có thể sử dụng **429 Too Many Requests** theo hợp đồng; retry/backoff phải được kiểm soát để không tạo thêm tải.
+When rejecting due to rate limits, the HTTP layer can use **429 Too Many Requests** per contract; retries/backoff must be controlled so they do not amplify load.
 
-## 19. Bảo vệ khi nhận file upload
+## 19. Protecting File Uploads
 
-Tên file, Content-Type và extension đều là **metadata đến từ phía upload** và không đủ để xác định nội dung thật.
+Filename, Content-Type, and file extension are all **metadata supplied by the uploader** and are insufficient to determine actual content.
 
-Ví dụ chính sách nhận ảnh:
+Example policy for accepting images:
 
-1. Xác thực người tải và quyền sử dụng chức năng.
-2. Giới hạn total request size và file size trước khi ghi.
-3. Allowlist kiểu file thật sự cần, không mở rộng tùy tiện.
-4. Kiểm tra cấu trúc file bằng parser/decoder phù hợp; MIME header và magic bytes chỉ là một phần.
-5. Giới hạn kích thước sau decode và chi phí xử lý ảnh.
-6. Sinh tên lưu trữ **từ server**, không dùng tên file người gửi để quyết định vị trí.
-7. Lưu trong vùng không tự động được web server thực thi hoặc public serve.
-8. Kiểm tra malware hoặc dùng cơ chế scanning/sandbox phù hợp với mức rủi ro.
-9. Phân quyền truy cập file đã lưu và đặt Content-Type khi trả nội dung.
+1. Authenticate the uploader and verify permission to use the feature.
+2. Limit total request size and file size before writing.
+3. Allowlist only genuinely required file types, rather than widening them arbitrarily.
+4. Validate file structure with an appropriate parser/decoder; MIME headers and magic bytes are only part of the check.
+5. Limit decoded dimensions and image-processing cost.
+6. Generate the storage name **on the server**, rather than using the sender's filename to determine location.
+7. Store in a location that is not automatically executed or publicly served by the web server.
+8. Scan for malware or use scanning/sandboxing mechanisms suited to the risk level.
+9. Enforce access control on stored files and set Content-Type when serving content.
 
 ~~~java
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// uploadDirectory do ứng dụng cấu hình và bảo vệ bằng quyền OS.
+// uploadDirectory is configured by the application and protected by OS permissions.
 Path target = Files.createTempFile(
     uploadDirectory,
     "upload-",
@@ -561,42 +561,42 @@ Path target = Files.createTempFile(
 );
 ~~~
 
-Tệp tạm do server tạo giúp giảm phụ thuộc vào client filename. Tuy nhiên, phải bảo vệ **thư mục đích**, kiểm soát quyền truy cập và xóa file khi validation thất bại.
+Server-created temporary files reduce reliance on the client filename. However, you must protect the **target directory**, control access permissions, and delete the file if validation fails.
 
-**Không coi phần mở rộng .jpg hoặc Content-Type: image/jpeg là bằng chứng file chắc chắn là ảnh hợp lệ.** Những file đa dạng và parser phức tạp cần lớp phòng thủ phù hợp.
+**Do not treat a .jpg extension or Content-Type: image/jpeg as proof that a file is definitely a valid image.** Polyglot files and complex parsers require appropriate defensive layers.
 
-## 20. Zip bomb, decompression bomb và XML/entity expansion
+## 20. Zip Bombs, Decompression Bombs, and XML/Entity Expansion
 
-Một payload nén vài KB có thể giải nén thành hàng trăm MB hoặc hơn. Giới hạn kích thước byte **trước giải nén** không bảo vệ đủ.
+A compressed payload of a few KB can decompress to hundreds of MB or more. Limiting byte size **before decompression** does not provide sufficient protection.
 
-Khi xử lý ZIP/gzip và các định dạng tương tự:
+When processing ZIP/gzip and similar formats:
 
-- Giới hạn **compressed input bytes**.
-- Giới hạn **tổng decompressed bytes** và **bytes mỗi entry**.
-- Giới hạn **số entries, độ sâu của cấu trúc lồng nhau, thời gian CPU**.
-- Kiểm soát **đường dẫn entry** nếu giải nén ra filesystem.
-- Từ chối dữ liệu lỗi/trùng/không phù hợp với định dạng và hợp đồng.
+- Limit **compressed input bytes**.
+- Limit **total decompressed bytes** and **bytes per entry**.
+- Limit **entry count, nesting depth, and CPU time**.
+- Control **entry paths** if extracting to a filesystem.
+- Reject malformed, duplicate, or out-of-contract data.
 
 ~~~text
-compressed bytes (giới hạn A)
+compressed bytes (limit A)
    |
    v
 decompressor / parser
    |
    v
-expanded bytes (giới hạn B) + entry count + timeout
+expanded bytes (limit B) + entry count + timeout
    |
    v
-staging storage, chỉ commit khi hợp lệ
+staging storage, commit only when valid
 ~~~
 
-Với XML, đặc biệt cần cấu hình parser ngăn **XXE (XML External Entity)** và entity expansion theo API parser cụ thể. Việc chỉ kiểm tra XML text bằng regex không thay thế cấu hình parser an toàn.
+For XML, it is especially important to configure the parser to prevent **XXE (XML External Entity)** and entity expansion via the specific parser's API. Simply inspecting XML text with regex does not replace safe parser configuration.
 
-Đừng chạy giải nén hoặc xử lý ảnh/pdf không kiểm soát ngay trên request thread với quyền hệ điều hành rộng. Với nội dung không đáng tin và công việc có rủi ro cao, cân nhắc cô lập xử lý và hạn mức tài nguyên ở hạ tầng.
+Do not run uncontrolled decompression or image/PDF processing directly on request threads with broad OS privileges. For untrusted content and high-risk work, consider isolating execution and enforcing infrastructure-level resource limits.
 
-## 21. SQL Injection: dữ liệu phải là parameter, không phải cú pháp
+## 21. SQL Injection: Data Must Be Parameters, Not Syntax
 
-Validation về chiều dài và định dạng giúp dữ liệu nhất quán, nhưng **không phải biện pháp chống SQL injection chính**. Dữ liệu được chèn vào SQL phải được truyền qua **PreparedStatement**:
+Length and format validation keeps data consistent, but **it is not the primary defense against SQL injection**. Data passed into SQL must be bound via **PreparedStatement**:
 
 ~~~java
 import java.sql.Connection;
@@ -629,9 +629,9 @@ static boolean hasOrder(
 }
 ~~~
 
-Sử dụng **account_id** lấy từ principal đã xác thực, kết hợp với kiểm tra quyền nghiệp vụ để giới hạn phạm vi dữ liệu. Dùng parameter binding cho **data values**, kể cả khi chúng đã vượt qua validation.
+Use **account_id** obtained from the authenticated principal, combined with business authorization checks to scope the data. Use parameter binding for **data values**, even when they have already passed validation.
 
-Các thành phần cấu trúc như **tên table, tên column, ASC/DESC** thường không thể được parameterize như giá trị. Nếu cần lựa chọn động, **ánh xạ từ danh sách lựa chọn cố định sang câu SQL thuộc sở hữu ứng dụng**:
+Structural parts such as **table names, column names, and ASC/DESC** generally cannot be parameterized like values. If dynamic selection is needed, **map from a fixed list of choices to application-owned SQL strings**:
 
 ~~~java
 static String sortColumn(String requested) {
@@ -643,13 +643,13 @@ static String sortColumn(String requested) {
 }
 ~~~
 
-**Không nối trực tiếp requested vào SQL**. Việc tự escape dấu nháy hoặc cấm chuỗi có từ khóa SQL không thay được parameterization.
+**Do not concatenate `requested` directly into SQL**. Manually escaping quotes or blocking strings containing SQL keywords does not replace parameterization.
 
-## 22. Path traversal và filesystem boundary
+## 22. Path Traversal and Filesystem Boundaries
 
-Một tên file do người dùng gửi có thể chứa **../**, dấu phân cách hệ điều hành hoặc các dạng encoding khác nhau. Không cho đầu vào bên ngoài quyết định đường dẫn filesystem tùy ý.
+A user-supplied filename can contain **../**, OS path separators, or various encoding forms. Never let external input dictate arbitrary filesystem paths.
 
-Cách đơn giản nhất cho upload: **server sinh tên file**. Nếu nghiệp vụ thực sự cần một **tên tệp logic**, hãy giới hạn nó thành một ID hoặc basename có grammar cố định:
+The simplest approach for uploads: **the server generates the filename**. If the business truly needs a **logical filename**, restrict it to an ID or basename with a fixed grammar:
 
 ~~~java
 import java.nio.file.Path;
@@ -674,21 +674,21 @@ static Path resolveFileKey(Path trustedDirectory, String key) {
 }
 ~~~
 
-**Đây chỉ là minh họa một tập tên rất hẹp**. Trong hệ thống thực, kiểm tra lexical bằng normalize/startsWith không bảo vệ đầy đủ trước **symbolic links, symlink races, hard links, mount points** hoặc việc thay đổi thư mục giữa kiểm tra và mở file.
+**This only illustrates a very narrow name set**. In real systems, lexical checks using `normalize`/`startsWith` do not fully protect against **symbolic links, symlink races, hard links, mount points**, or directory changes between checking and opening the file.
 
-Với thao tác nhạy cảm, cần bảo vệ thư mục bằng quyền OS, dùng API hỗ trợ kiểm soát symlink và atomic create/move phù hợp; nơi cần chống TOCTOU nghiêm ngặt có thể xem xét **SecureDirectoryStream** khi filesystem provider hỗ trợ. Không xem một kiểm tra Path đơn lẻ là sandbox bảo mật.
+For sensitive operations, protect directories with OS permissions, use APIs that control symlinks and perform appropriate atomic create/move operations; where strict TOCTOU protection is required, consider **SecureDirectoryStream** when supported by the filesystem provider. Do not treat a single `Path` check as a security sandbox.
 
-## 23. OS command và argument injection
+## 23. OS Command and Argument Injection
 
-Nếu ứng dụng phải khởi động một chương trình ngoài, **không ghép input vào chuỗi lệnh shell**.
+If the application must launch an external program, **do not concatenate input into a shell command string**.
 
 ~~~java
-// Không dùng:
+// Do not use:
 // Runtime.getRuntime().exec("sh -c 'tool " + userInput + "'");
-// hoặc tạo "cmd /c ..." với dữ liệu người dùng nối thẳng.
+// or build "cmd /c ..." with user data concatenated directly.
 ~~~
 
-Đối với chương trình có mục tiêu rõ ràng, nên truyền **danh sách đối số tách biệt** bằng ProcessBuilder và chỉ dùng executable được cấu hình tin cậy:
+For a well-defined target program, pass a **separate argument list** using `ProcessBuilder` and only invoke a reliably configured executable:
 
 ~~~java
 import java.util.List;
@@ -703,46 +703,46 @@ ProcessBuilder builder = new ProcessBuilder(
     )
 );
 
-// Không chạy trong ví dụ này.
+// Not executed in this example.
 ~~~
 
-**ProcessBuilder tránh một lớp shell tokenization khi không gọi shell**, nhưng không tự chống **argument/option injection** nếu chương trình đích diễn giải giá trị đối số như một option, path, pattern hoặc script. Hãy dùng grammar/allowlist cho từng đối số, dấu chấm dứt option **--** khi chương trình hỗ trợ và tách dữ liệu khỏi lệnh.
+**ProcessBuilder avoids a layer of shell tokenization when not invoking a shell**, but it does not by itself prevent **argument/option injection** if the target program interprets an argument value as an option, path, pattern, or script. Use a grammar/allowlist for each argument, the end-of-options marker **--** when supported by the program, and separate data from commands.
 
-Hạn chế quyền tiến trình, tài nguyên, thời gian chạy và nội dung stdout/stderr được lưu/log. Nếu có thể gọi một Java API trực tiếp, thường an toàn và dễ kiểm thử hơn việc gọi shell.
+Restrict process privileges, resources, execution time, and which stdout/stderr contents are stored/logged. When a Java API can be called directly, it is usually safer and easier to test than invoking a shell.
 
-## 24. SSRF: URL hợp lệ chưa chắc là đích được phép
+## 24. SSRF: A Valid URL Is Not Necessarily an Allowed Destination
 
-Một URI HTTPS hợp lệ về cú pháp vẫn có thể trỏ đến host không được phép hoặc bị chuyển hướng đến dịch vụ nội bộ. Khi server tải tài nguyên theo địa chỉ người dùng cung cấp, cần phòng **Server-Side Request Forgery (SSRF)**.
+A syntactically valid HTTPS URI can still point to a disallowed host or redirect to an internal service. When the server fetches resources from a user-provided address, you must guard against **Server-Side Request Forgery (SSRF)**.
 
-Những điều kiện phòng vệ quan trọng:
+Key defensive conditions:
 
-- Chỉ cho scheme cần thiết, thường **https**, và chỉ những đích có **allowlist rõ ràng** khi nghiệp vụ cho phép.
-- Kiểm tra host/port theo hợp đồng, không dùng so hậu tố thiếu ranh giới.
-- Kiểm soát các địa chỉ IPv4/IPv6 thực sự được kết nối, kể cả loopback, link-local và địa chỉ mạng riêng theo chính sách.
-- Chặn **DNS rebinding** và trường hợp kiểm tra DNS một lần nhưng HTTP client phân giải lại khi connect.
-- Không tự động theo redirect đến host/port mới mà không áp lại chính sách.
-- Đặt timeout, giới hạn response bytes và số kết nối đồng thời.
-- Duy trì kiểm tra TLS hostname/certificate; không tắt để “cho qua” lỗi.
+- Allow only necessary schemes, typically **https**, and only destinations on an **explicit allowlist** when the business allows it.
+- Validate host/port against the contract rather than using unbounded suffix matching.
+- Control the IPv4/IPv6 addresses actually connected to, including loopback, link-local, and private network addresses according to policy.
+- Prevent **DNS rebinding** and cases where DNS is checked once but the HTTP client re-resolves on connect.
+- Do not automatically follow redirects to new hosts/ports without reapplying the policy.
+- Set timeouts, response byte limits, and concurrent connection limits.
+- Maintain TLS hostname/certificate verification; never disable it to “get past” errors.
 
-**Chỉ gọi InetAddress.getAllByName trước rồi kiểm tra một IP là chưa đủ**, vì client có thể phân giải lại giữa thời điểm kiểm tra và kết nối. Với tải nội dung từ bên ngoài, nên có **egress proxy/gateway hoặc transport thực thi chính sách tới IP đích khi kết nối**.
+**Calling `InetAddress.getAllByName` beforehand and checking an IP is not enough**, because the client can re-resolve between check time and connection time. For external content fetching, use an **egress proxy/gateway or transport that enforces policy on the destination IP at connection time**.
 
-Đây là lý do validation ở tầng URI cần kết hợp **network-layer controls**. Một API riêng lẻ như **URI.create** không phải bộ lọc SSRF.
+This is why URI-layer validation must be combined with **network-layer controls**. A single API like **URI.create** is not an SSRF filter.
 
-## 25. Output encoding: dữ liệu hợp lệ vẫn có thể gây XSS
+## 25. Output Encoding: Valid Data Can Still Cause XSS
 
-Một comment hợp lệ có thể chứa dấu **<**, **>**, **&** hoặc dấu nháy vì người dùng đang viết nội dung tự nhiên. Khi hiển thị comment dưới dạng HTML, **môi trường HTML** có quy tắc diễn giải khác với Java String.
+A valid comment may contain **<**, **>**, **&**, or quotes because the user is writing natural content. When rendering the comment as HTML, the **HTML environment** has different interpretation rules than a Java String.
 
-Vì vậy, khi đưa dữ liệu không tin cậy vào trình duyệt:
+Therefore, when placing untrusted data into a browser:
 
-- HTML text node → encode theo HTML text context.
-- HTML attribute → encode theo attribute context và luôn quote attribute đúng quy tắc.
-- JavaScript string / DOM → không chèn trực tiếp input vào script; dùng JSON serialization/API DOM an toàn.
-- URL → kiểm tra scheme và encode đúng URI component.
-- CSS → không chèn input thành cấu trúc CSS tùy ý.
+- HTML text node → encode for HTML text context.
+- HTML attribute → encode for attribute context and always quote attributes properly.
+- JavaScript string / DOM → do not inject input directly into scripts; use JSON serialization / safe DOM APIs.
+- URL → validate scheme and properly encode URI components.
+- CSS → do not inject input into arbitrary CSS structures.
 
-**Không có một hàm escape duy nhất an toàn cho mọi context.** Hãy dùng template engine có auto-escaping đúng context hoặc thư viện output encoding được bảo trì.
+**There is no single escape function that is safe for all contexts.** Use a template engine with context-aware auto-escaping or a maintained output encoding library.
 
-Ví dụ minh họa **chỉ cho HTML text node**, không dùng làm một hàm XSS universal:
+Illustrative example **only for HTML text nodes**, not to be used as a universal XSS function:
 
 ~~~java
 static String escapeHtmlText(String value) {
@@ -757,18 +757,18 @@ System.out.println(escapeHtmlText("<b>Hello</b>"));
 // &lt;b&gt;Hello&lt;/b&gt;
 ~~~
 
-Không dùng hàm này cho **href, onclick, style, JSON hoặc SQL**. Nếu sản phẩm cho phép rich HTML do người dùng nhập, cần **HTML sanitizer phù hợp**, kết hợp chính sách phần tử/thuộc tính, thay vì regex loại vài tag.
+Do not use this function for **href, onclick, style, JSON, or SQL**. If the product allows user-supplied rich HTML, use an **appropriate HTML sanitizer** combined with an element/attribute policy, rather than regex stripping a few tags.
 
-## 26. Logging an toàn và tránh log injection
+## 26. Safe Logging and Avoiding Log Injection
 
-Khi validation thất bại, một sai lầm thường gặp là ghi nguyên văn input và exception message vào log. Input có thể chứa **newline, ký tự điều khiển, token hoặc thông tin cá nhân**.
+When validation fails, a common mistake is logging the raw input and exception message verbatim. Input can contain **newlines, control characters, tokens, or personal data**.
 
 ~~~java
-// Tránh ghi trực tiếp toàn bộ input:
+// Avoid logging the entire raw input directly:
 // logger.warning("Bad value: " + rawRequestBody);
 ~~~
 
-Một sự kiện log nên mang metadata có cấu trúc:
+A log event should carry structured metadata:
 
 ~~~text
 event=input_rejected
@@ -778,24 +778,24 @@ requestId=...
 receivedLength=...
 ~~~
 
-Không cần ghi lại toàn bộ **Authorization header**, session cookie, password, token hoặc dữ liệu nhận dạng nhạy cảm. Nếu thực sự phải ghi một giá trị người dùng, hãy đặt giới hạn độ dài và escape ký tự điều khiển theo định dạng log, đồng thời tuân thủ chính sách lưu trữ dữ liệu.
+There is no need to record full **Authorization headers**, session cookies, passwords, tokens, or sensitive identifying data. If you truly must log a user-provided value, enforce a length limit and escape control characters per log format, while complying with data retention policies.
 
-**Log không phải một kênh miễn phí**: request bị từ chối liên tục cũng có thể gây quá tải disk/CPU hoặc tạo quá nhiều metric labels. Cần sampling/rate limiting cho sự kiện phù hợp và theo dõi lỗi logging.
+**Logs are not a free channel**: repeatedly rejected requests can also overload disk/CPU or create excessive metric label cardinality. Use sampling/rate limiting for appropriate events and monitor logging failures.
 
-## 27. Thông điệp lỗi công khai và lỗi nội bộ
+## 27. Public Error Messages vs. Internal Errors
 
-Một hệ thống nên phân biệt:
+A system should distinguish:
 
-- **400 Bad Request:** cú pháp/kiểu/field sai theo hợp đồng nhận.
-- **413 Content Too Large:** body vượt giới hạn được áp dụng.
-- **401/403:** vấn đề xác thực hoặc phân quyền, tùy hoàn cảnh.
-- **409/422:** xung đột trạng thái hoặc vi phạm quy tắc nghiệp vụ, theo API contract.
-- **429:** vượt giới hạn tốc độ.
-- **500/503:** lỗi nội bộ hoặc dependency không sẵn sàng.
+- **400 Bad Request:** syntax/type/field mismatch against the input contract.
+- **413 Content Too Large:** body exceeds the enforced limit.
+- **401/403:** authentication or authorization failure, depending on context.
+- **409/422:** state conflict or business rule violation, per API contract.
+- **429:** rate limit exceeded.
+- **500/503:** internal error or unavailable dependency.
 
-Không được mặc định mọi IllegalArgumentException từ mọi tầng đều có nghĩa client gửi sai. Một IllegalArgumentException xảy ra trong thuật toán nội bộ cũng có thể là bug.
+Do not assume every `IllegalArgumentException` from any layer means the client sent bad input. An `IllegalArgumentException` raised inside an internal algorithm can also be a bug.
 
-Ví dụ response có cấu trúc:
+Example structured response:
 
 ~~~java
 record PublicError(
@@ -805,44 +805,44 @@ record PublicError(
 ) {}
 ~~~
 
-API có thể trả **code = INVALID_PRODUCT_ID** và câu thông báo đủ giúp sửa yêu cầu, nhưng **không trả stack trace, SQL statement, local path, secret, parser internals** cho client.
+The API can return **code = INVALID_PRODUCT_ID** and a message helpful enough to fix the request, while **not returning stack traces, SQL statements, local paths, secrets, or parser internals** to the client.
 
-Tại tầng server, giữ cause chain và metadata an toàn để điều tra. Với định dạng HTTP Problem Details được hệ thống chọn, cần giữ tính ổn định và phân loại đúng các trường công khai.
+On the server side, preserve the cause chain and safe metadata for investigation. For the HTTP Problem Details format chosen by the system, maintain stability and classify public fields properly.
 
-## 28. Không dựa vào một cờ “validated = true”
+## 28. Do Not Rely on a “validated = true” Flag
 
-Một object đã được validate ở tầng transport có thể vẫn chứa thông tin cần thêm kiểm tra trước khi dùng vào một hành động cụ thể.
+An object validated at the transport layer may still contain data requiring further checks before being used in a specific action.
 
-Ví dụ:
+For example:
 
 ~~~text
 Input: valid product ID
    |
    v
-Domain: sản phẩm có tồn tại không?
+Domain: does the product exist?
    |
    v
-Authorization: tài khoản này được phép đặt sản phẩm đó không?
+Authorization: is this account allowed to order that product?
    |
    v
-Business: có đủ hạn mức và tồn kho không?
+Business: are quota and inventory sufficient?
    |
    v
 Storage: PreparedStatement + transaction
 ~~~
 
-Hãy phân biệt các kiểu ở từng bước:
+Distinguish types at each stage:
 
-- **RawRequest**: dữ liệu do client gửi.
-- **ValidatedCommand**: đã thỏa schema và giới hạn đầu vào.
-- **AuthorizedAction**: có principal và resource scope phù hợp.
-- **DomainResult**: kết quả nghiệp vụ đã áp dụng transaction và bất biến.
+- **RawRequest**: data sent by the client.
+- **ValidatedCommand**: satisfies schema and input limits.
+- **AuthorizedAction**: has an appropriate principal and resource scope.
+- **DomainResult**: business outcome with transactions and invariants applied.
 
-Không nhất thiết phải tạo một class cho từng trạng thái trong mọi ứng dụng. Điều quan trọng là **không trộn** dữ liệu tự khai của người dùng với thông tin đáng tin cậy của server và không có một hàm validator nào được xem là cấp mọi loại quyền truy cập.
+It is not necessary to create a separate class for every state in every application. What matters is **never mixing** self-declared user data with server-trusted information and never treating any validator function as granting any kind of access permission.
 
-## 29. Thiết kế DTO chỉ nhận đúng dữ liệu cần thiết
+## 29. Designing DTOs to Accept Only Necessary Data
 
-Records cung cấp một cách diễn đạt dữ liệu yêu cầu gọn và hiện đại trong Java:
+Records provide a concise, modern way to express request data in Java:
 
 ~~~java
 import java.util.Objects;
@@ -858,17 +858,17 @@ record CreateOrderRequest(String productId, int quantity, String comment) {
 }
 ~~~
 
-Tuy nhiên, constructor ở đây **chưa đủ** để bảo đảm toàn bộ security contract: cần kiểm tra grammar productId, độ dài comment, điều kiện quyền và giới hạn body trước khi binding.
+However, the constructor here is **not enough** to guarantee the full security contract: you still need to check the `productId` grammar, `comment` length, permission conditions, and body limits before binding.
 
-Nên có những lớp riêng cho **field do server sở hữu** như user role, tenant ID hoặc trạng thái phê duyệt; không tự nhận chúng từ JSON client mà không có cơ chế mapping/authorization rõ ràng.
+Separate classes should exist for **server-owned fields** such as user role, tenant ID, or approval status; do not accept them automatically from client JSON without an explicit mapping/authorization mechanism.
 
-Với dữ liệu bất biến, nhớ rằng record chỉ **shallow immutable**. Nếu một component chứa List mutable, cần sao chép với **List.copyOf** và kiểm tra các phần tử; tránh để external code sửa danh sách sau khi validation.
+For immutable data, remember that records are only **shallowly immutable**. If a component holds a mutable `List`, copy it with **List.copyOf** and validate the elements to prevent external code from mutating the list after validation.
 
-## 30. Ví dụ hoàn chỉnh không cần mạng: bounded UTF-8 + command validation
+## 30. Complete Standalone Example Without Networking: Bounded UTF-8 + Command Validation
 
-Ví dụ dưới đây chỉ dùng API Java chuẩn và chạy độc lập với JDK 27. Nó minh họa **giới hạn byte trước decode**, **strict UTF-8**, **Unicode NFC**, **allowlist product ID**, **quantity range** và **giới hạn title sau chuẩn hóa**.
+The example below uses only standard Java APIs and runs standalone on JDK 27. It demonstrates **byte limits before decoding**, **strict UTF-8**, **Unicode NFC**, **product ID allowlist**, **quantity range**, and **title limits after normalization**.
 
-Lưu thành **InputBoundaryDemo.java**:
+Save as **InputBoundaryDemo.java**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -1013,14 +1013,14 @@ public class InputBoundaryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 InputBoundaryDemo.java
 java InputBoundaryDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PEN-01 x12: Cà phê
@@ -1030,113 +1030,113 @@ Malformed UTF-8 rejected
 Oversized body rejected
 ~~~
 
-**Giới hạn của demo:** Nó chưa triển khai một HTTP server, JSON parser, authentication, authorization, rate limiter hoặc hệ thống lưu trữ. Nó cũng chưa giới hạn thời gian đọc InputStream và chưa xử lý file streaming phức tạp. Trong ứng dụng thật, những phần đó phải được đặt ở đúng ranh giới hạ tầng và được kiểm thử tích hợp.
+**Limitations of the demo:** It does not implement an HTTP server, JSON parser, authentication, authorization, rate limiter, or storage system. It also does not bound `InputStream` read time or handle complex streaming files. In a real application, those parts must be placed at the proper infrastructure boundaries and integration-tested.
 
-## 31. Kiểm thử input boundaries theo hướng tấn công và sai sót
+## 31. Testing Input Boundaries for Attacks and Mistakes
 
-Để tránh chỉ kiểm tra happy path, nên chia test theo nhóm:
+To avoid testing only the happy path, group tests into categories:
 
-**Kích thước và cấu trúc:** body 0 byte, body đúng giới hạn, vượt 1 byte, mảng rỗng, array quá dài, object quá sâu, duplicate keys, unknown fields, trường null/missing, string cực dài, nhiều request đồng thời.
+**Size and structure:** 0-byte body, body at exact limit, 1 byte over limit, empty array, oversized array, overly deep object, duplicate keys, unknown fields, null/missing fields, extremely long strings, multiple concurrent requests.
 
-**Kiểu dữ liệu:** số âm, số 0, số vượt max, số vượt long/int, số thập phân tại trường integer, NaN/Infinity nếu parser cho phép, ngày không tồn tại, ngày ngoài phạm vi, enum không được công bố.
+**Data types:** negative numbers, zero, above-max numbers, numbers exceeding `long`/`int`, decimals in integer fields, `NaN`/`Infinity` if the parser allows them, nonexistent dates, out-of-range dates, undeclared enums.
 
-**Text/Unicode:** UTF-8 malformed, surrogate lẻ, tên có combining marks, NFC/NFD, emoji nhiều code points, newline/CR/LF, ký tự định hướng hiển thị và những giá trị hợp lệ bằng tiếng Việt.
+**Text/Unicode:** malformed UTF-8, unpaired surrogates, names with combining marks, NFC/NFD, multi-code-point emojis, newline/CR/LF, bidirectional control characters, and valid Vietnamese values.
 
-**Cross-context:** dấu nháy trong SQL value, chuỗi HTML trong comment, path có dấu phân cách, URL có redirect, argument bắt đầu bằng **-**, giá trị log có newline. Mục tiêu là bảo đảm **API an toàn ở sink**, không chỉ “validator không nhận chuỗi lạ”.
+**Cross-context:** quotes in SQL values, HTML strings in comments, paths with separators, URLs with redirects, arguments starting with **-**, log values containing newlines. The goal is to ensure **APIs are safe at the sink**, not merely that “the validator rejects weird strings.”
 
-**Resource exhaustion:** upload lớn, zip phình dữ liệu, regex đầu vào dài gần khớp, request gửi chậm, retry vô hạn, fan-out nhiều tác vụ và giới hạn disk tạm.
+**Resource exhaustion:** large uploads, expanding zips, long near-matching regex inputs, slow-drip requests, infinite retries, multi-task fan-out, and temporary disk quotas.
 
-**Authorization:** tài nguyên thuộc user/tenant khác, token thiếu quyền, trường ownerId do client tự sửa và thao tác có trạng thái không phù hợp.
+**Authorization:** resources belonging to other users/tenants, tokens lacking permissions, client-modified `ownerId` fields, and operations in invalid states.
 
-Kiểm thử nên xác nhận **cách từ chối rõ ràng**, không chỉ chờ một exception bất kỳ. Với các ranh giới nhạy cảm, có thể bổ sung property-based testing, fuzz testing và quan sát mức tiêu thụ tài nguyên trong môi trường kiểm soát.
+Tests should verify **explicit rejection behavior**, not merely expect an arbitrary exception. For sensitive boundaries, supplement with property-based testing, fuzz testing, and resource consumption observation in a controlled environment.
 
-## 32. Các anti-pattern cần tránh
+## 32. Anti-Patterns to Avoid
 
-| Anti-pattern | Tác hại | Phương án đúng hơn |
+| Anti-pattern | Harm | Better Approach |
 |---|---|---|
-| “Frontend đã validate rồi” | Client có thể bị sửa/bỏ qua | Validate ở server |
-| Tin dữ liệu nội bộ vô điều kiện | Stored malicious data, schema drift | Validate tại mỗi ranh giới tiếp nhận |
-| Regex chặn vài từ “nguy hiểm” | Thiếu bao phủ, loại dữ liệu hợp lệ | Field-specific allowlist + safe sink API |
-| Đọc toàn body rồi mới kiểm tra byte count | Memory/CPU exhaustion đã xảy ra | Limit trước parse/đọc, có streaming quota |
-| Tin Content-Length hoàn toàn | Header có thể thiếu/không đủ | Đếm byte thực nhận |
-| Chỉ kiểm tra số ký tự Java | Sai với UTF-8, emoji | Giới hạn codepoints và bytes theo mục tiêu |
-| Normalize mọi dữ liệu vô điều kiện | Đổi ý nghĩa/chữ ký/token | Chính sách Unicode theo trường |
-| Regex unbounded/backtracking phức tạp | ReDoS | Bound input và pattern đơn giản |
-| Bind request trực tiếp vào entity nhạy cảm | Overposting | DTO riêng với field allowlist |
-| SQL string concatenation sau validation | Injection khi sink diễn giải cú pháp | PreparedStatement / binding |
-| Ghép URL từ input rồi gọi HTTP | SSRF, redirect tới mạng nội bộ | Host allowlist + connection-time egress control |
-| Chỉ chuẩn hóa Path rồi coi an toàn | Symlink/race vẫn có | Server-owned name, OS permissions, safe file operations |
-| Tin filename/MIME từ upload | File format giả hoặc thực thi nguy hiểm | Server-generated name + parser/quotas |
-| Chỉ giới hạn ZIP bytes nén | Decompression bomb | Limit compressed và expanded bytes |
-| Ghi log full body khi bị từ chối | Lộ secret, log injection và DoS | Structured metadata + redaction |
-| Báo client stack trace/SQL lỗi | Rò rỉ triển khai | Stable public error code |
-| Dùng validation thay authorization | IDOR/BOLA | Object-level authorization theo principal |
-| “Đã qua validate = mọi nơi đều an toàn” | Bối cảnh đầu ra khác nhau | Contextual encoding/parameterized APIs |
-| Chỉ đặt per-request limit | Lạm dụng nhiều request nhỏ | Rate limit/concurrency/quota theo identity |
+| “The frontend already validated it” | Clients can be modified/bypassed | Validate on the server |
+| Unconditionally trusting internal data | Stored malicious data, schema drift | Validate at every ingestion boundary |
+| Regex blocking a few “dangerous” words | Incomplete coverage, rejects valid data | Field-specific allowlist + safe sink API |
+| Reading the whole body before checking byte count | Memory/CPU exhaustion already occurred | Limit before parse/read, with streaming quotas |
+| Trusting Content-Length completely | Header may be missing/insufficient | Count actual bytes received |
+| Checking only Java char count | Wrong for UTF-8, emojis | Limit code points and bytes per goal |
+| Unconditionally normalizing everything | Alters meaning/signatures/tokens | Per-field Unicode policy |
+| Unbounded/complex-backtracking regex | ReDoS | Bound input and use simple patterns |
+| Binding requests directly to sensitive entities | Overposting | Dedicated DTOs with field allowlists |
+| SQL string concatenation after validation | Injection when sink interprets syntax | PreparedStatement / binding |
+| Building URLs from input then making HTTP calls | SSRF, redirects to internal networks | Host allowlist + connection-time egress control |
+| Treating Path normalization alone as safe | Symlink/race issues remain | Server-owned names, OS permissions, safe file operations |
+| Trusting uploaded filename/MIME | Spoofed formats or dangerous execution | Server-generated names + parser/quotas |
+| Limiting only compressed ZIP bytes | Decompression bomb | Limit both compressed and expanded bytes |
+| Logging full body on rejection | Secret exposure, log injection, and DoS | Structured metadata + redaction |
+| Returning stack traces/SQL errors to clients | Implementation leakage | Stable public error codes |
+| Using validation instead of authorization | IDOR/BOLA | Object-level authorization per principal |
+| “Passed validation = safe everywhere” | Output contexts differ | Contextual encoding / parameterized APIs |
+| Setting only per-request limits | Abuse via many small requests | Rate limits / concurrency / quotas per identity |
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-**Bài tập 1 — Field contract.** Thiết kế DTO cho yêu cầu đặt hàng có 20 sản phẩm tối đa. Ghi rõ trường nào nhận từ client, trường nào do server cấp, giới hạn số item, giá trị quantity và điều kiện nghiệp vụ.
+**Exercise 1 — Field contract.** Design a DTO for an order request with at most 20 products. Specify which fields come from the client, which are server-assigned, item count limits, quantity values, and business conditions.
 
-**Bài tập 2 — Unicode.** Với chuỗi có tiếng Việt, emoji và combining marks, in **String.length()**, **codePointCount** và byte UTF-8. Đặt giới hạn phù hợp cho display name, rồi kiểm thử cả NFC và NFD.
+**Exercise 2 — Unicode.** For a string containing Vietnamese text, emojis, and combining marks, print **String.length()**, **codePointCount**, and UTF-8 bytes. Set appropriate limits for a display name, and test both NFC and NFD.
 
-**Bài tập 3 — Streaming byte limit.** Viết hàm chỉ nhận tối đa 8 KiB, từ chối payload dài hơn đúng 1 byte, rồi giải mã UTF-8 ở chế độ REPORT. Giải thích vì sao vẫn cần network read timeout.
+**Exercise 3 — Streaming byte limit.** Write a function that accepts at most 8 KiB, rejects a payload just 1 byte longer, and decodes UTF-8 in `REPORT` mode. Explain why a network read timeout is still necessary.
 
-**Bài tập 4 — JSON parser.** Với thư viện JSON mà dự án đang sử dụng, cấu hình giới hạn nesting depth, string length, number length và array size theo khả năng API của thư viện. Thêm test duplicate keys và unknown fields.
+**Exercise 4 — JSON parser.** With the JSON library your project uses, configure limits for nesting depth, string length, number length, and array size using the library's API. Add tests for duplicate keys and unknown fields.
 
-**Bài tập 5 — SQL.** Viết truy vấn lọc đơn theo account ID đã xác thực và product ID từ request bằng PreparedStatement. Cho lựa chọn sort theo hai cột cố định; tuyệt đối không nối text sort của client vào SQL.
+**Exercise 5 — SQL.** Write a query filtering orders by authenticated account ID and request product ID using `PreparedStatement`. Allow sorting by two fixed columns; never concatenate client sort text into SQL.
 
-**Bài tập 6 — File upload.** Xây workflow staging có server-generated filename, byte quota, parser định dạng và cleanup khi lỗi. Xem xét symlink, đường dẫn ngoài thư mục và quyền OS.
+**Exercise 6 — File upload.** Build a staging workflow with server-generated filenames, byte quotas, format parsing, and cleanup on failure. Consider symlinks, out-of-directory paths, and OS permissions.
 
-**Bài tập 7 — SSRF.** Thiết kế dịch vụ tải ảnh từ host được quản trị viên cấu hình. Mô tả cách xử lý DNS rebinding, IPv4/IPv6, redirects, giới hạn dung lượng, timeout và egress policies.
+**Exercise 7 — SSRF.** Design a service that downloads images from administrator-configured hosts. Describe how to handle DNS rebinding, IPv4/IPv6, redirects, size limits, timeouts, and egress policies.
 
-**Bài tập 8 — Output encoding.** Cùng một chuỗi comment, chứng minh cách xử lý khác nhau khi đặt vào HTML text, HTML attribute, JSON body, SQL parameter và log event. Không dùng một hàm escape chung.
+**Exercise 8 — Output encoding.** Using the same comment string, demonstrate different handling when placed into HTML text, an HTML attribute, a JSON body, a SQL parameter, and a log event. Do not use a single shared escape function.
 
-**Bài tập 9 — Resource quota.** Một tenant gửi 5.000 request hợp lệ mỗi giây, mỗi request chỉ 1 KiB nhưng mở 100 công việc nền. Thiết kế chính sách rate, concurrency và queue limits không khiến hệ thống phình vô hạn.
+**Exercise 9 — Resource quota.** A tenant sends 5,000 valid requests per second, each only 1 KiB but spawning 100 background jobs. Design rate, concurrency, and queue limit policies that prevent unbounded system growth.
 
-## 34. Checklist bảo mật ranh giới đầu vào cho Java 27
+## 34. Input Boundary Security Checklist for Java 27
 
-- [ ] Đã xác định đầy đủ các nguồn và **ranh giới tin cậy**.
-- [ ] Không tự coi HTTPS, internal service hoặc database là chứng chỉ dữ liệu đáng tin hoàn toàn.
-- [ ] Có hợp đồng kiểu, format, null, range, count và field allowlist cho từng input.
-- [ ] Giới hạn **request bytes trước parser/deserialize**.
-- [ ] Kiểm soát header size, body size, read timeout và concurrency.
-- [ ] Chọn chính sách charset; từ chối malformed UTF-8 khi yêu cầu chính xác.
-- [ ] Không nhầm UTF-16 length, Unicode codepoints, grapheme và byte length.
-- [ ] Có chính sách Unicode normalization rõ ràng cho từng trường nếu cần.
-- [ ] Giới hạn chiều dài trước regex và tránh cấu trúc dễ ReDoS.
-- [ ] Cấu hình parser limit cho nesting depth, array/object size và number/string length.
-- [ ] Từ chối trường không được phép, tránh mass assignment vào các entity nhạy cảm.
-- [ ] Có giới hạn tổng số task, batch size, memory, disk và tài nguyên sau giải nén.
-- [ ] Tách validation khỏi **authentication và authorization** theo principal/resource.
-- [ ] Dùng **PreparedStatement** và binding cho SQL data values.
-- [ ] Sử dụng output encoding đúng ngữ cảnh khi hiển thị nội dung người dùng.
-- [ ] Với filesystem, dùng server-owned filename, quyền OS và bảo vệ symlink/race phù hợp.
-- [ ] Với command execution, tránh shell string concatenation và kiểm soát options/arguments.
-- [ ] Với outbound HTTP, có SSRF policy tại thời điểm kết nối, revalidation redirects và timeout.
-- [ ] Không tin file extension, MIME header hoặc một magic byte là đủ để chấp nhận file.
-- [ ] Không log token, password, full request body hay dữ liệu nhạy cảm không cần thiết.
-- [ ] Có mã lỗi công khai ổn định, không trả stack trace hoặc thông tin kỹ thuật nhạy cảm.
-- [ ] Kiểm thử đúng giới hạn, vượt 1 đơn vị, dữ liệu null, Unicode bất thường và malformed input.
-- [ ] Có kiểm thử tích hợp cho tải lớn, timeout, concurrency, authorization và các sink nguy hiểm.
-- [ ] Giám sát rejection rate, memory, queue, I/O và tài nguyên được sử dụng.
+- [ ] Identified all sources and **trust boundaries**.
+- [ ] Do not assume HTTPS, internal services, or databases certify data as fully trustworthy.
+- [ ] Defined type, format, nullability, range, count, and field allowlist contracts for each input.
+- [ ] Bounded **request bytes before parsing/deserializing**.
+- [ ] Controlled header size, body size, read timeout, and concurrency.
+- [ ] Chosen charset policies; reject malformed UTF-8 when accuracy is required.
+- [ ] Do not confuse UTF-16 length, Unicode code points, graphemes, and byte length.
+- [ ] Defined explicit per-field Unicode normalization policies where needed.
+- [ ] Bounded length before regex and avoided ReDoS-prone structures.
+- [ ] Configured parser limits for nesting depth, array/object size, and number/string length.
+- [ ] Rejected disallowed fields and prevented mass assignment into sensitive entities.
+- [ ] Enforced limits on total tasks, batch size, memory, disk, and post-decompression resources.
+- [ ] Separated validation from **authentication and authorization** by principal/resource.
+- [ ] Used **PreparedStatement** and binding for SQL data values.
+- [ ] Applied context-appropriate output encoding when rendering user content.
+- [ ] For filesystems, used server-owned filenames, OS permissions, and appropriate symlink/race protections.
+- [ ] For command execution, avoided shell string concatenation and controlled options/arguments.
+- [ ] For outbound HTTP, enforced connection-time SSRF policies, redirect revalidation, and timeouts.
+- [ ] Never trusted file extensions, MIME headers, or a single magic byte check as sufficient to accept a file.
+- [ ] Avoided logging tokens, passwords, full request bodies, or unnecessary sensitive data.
+- [ ] Provided stable public error codes without leaking stack traces or sensitive technical details.
+- [ ] Tested exact limits, 1 unit over limit, null values, unusual Unicode, and malformed inputs.
+- [ ] Included integration tests for high load, timeouts, concurrency, authorization, and dangerous sinks.
+- [ ] Monitored rejection rates, memory, queues, I/O, and consumed resources.
 
-**Kết luận:** Bảo mật đầu vào trong Java 27 không phải là viết một hàm lọc ký tự nguy hiểm. Cần xác định **ai kiểm soát dữ liệu**, **thao tác nào sắp sử dụng dữ liệu đó** và **hệ thống được phép tiêu thụ bao nhiêu tài nguyên**. Validation theo từng trường, hạn mức trước parse, ranh giới xác thực/phân quyền và các API xử lý đầu ra đúng ngữ cảnh tạo nên một hệ thống phòng thủ nhiều lớp. Ngay cả khi dữ liệu hợp lệ về cú pháp, các quyết định bảo mật và giới hạn ở nơi tiêu thụ vẫn phải được thực thi.
+**Conclusion:** Input security in Java 27 is not about writing one function to strip dangerous characters. You must determine **who controls the data**, **what operation is about to consume it**, and **how many resources the system is allowed to spend**. Per-field validation, pre-parse quotas, authentication/authorization boundaries, and context-aware output APIs together form a defense-in-depth system. Even when data is syntactically valid, security decisions and limits at the point of consumption must still be enforced.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): field allowlist, syntax/semantic validation, Unicode, input limits.
-- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): request size, parser/regex complexity, timeout, rate/concurrency limits.
-- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): filename, Content-Type, storage, file type và quotas.
-- [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): parameterized queries và allowlist SQL identifiers.
-- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): output encoding theo context và HTML sanitization.
-- [OWASP — Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): allowlist, IP validation, DNS rebinding.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): logging an toàn và dữ liệu cần tránh ghi.
-- [Java SE 27 — InputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStream.html): readNBytes và streaming I/O.
-- [Java SE 27 — CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed/unmappable input và CodingErrorAction.
-- [Java SE 27 — Pattern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): regex và kiểm tra cú pháp.
-- [Java SE 27 — Normalizer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): các dạng Unicode normalization.
-- [Java SE 27 — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): binding cho SQL parameters.
-- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html), [Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): thao tác filesystem và kiểm soát ranh giới file.
-- [Java SE 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): request/response và timeout.
-- [CWE-20 — Improper Input Validation](https://cwe.mitre.org/data/definitions/20.html): định nghĩa và rủi ro kiểm tra đầu vào không đầy đủ.
+- [OWASP — Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): field allowlists, syntax/semantic validation, Unicode, input limits.
+- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): request size, parser/regex complexity, timeouts, rate/concurrency limits.
+- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): filenames, Content-Type, storage, file types, and quotas.
+- [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): parameterized queries and SQL identifier allowlists.
+- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): context-aware output encoding and HTML sanitization.
+- [OWASP — Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): allowlists, IP validation, DNS rebinding.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): safe logging and data to avoid recording.
+- [Java SE 27 — InputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStream.html): `readNBytes` and streaming I/O.
+- [Java SE 27 — CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed/unmappable input and `CodingErrorAction`.
+- [Java SE 27 — Pattern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): regex and syntax checking.
+- [Java SE 27 — Normalizer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): Unicode normalization forms.
+- [Java SE 27 — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): binding SQL parameters.
+- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html), [Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): filesystem operations and file boundary controls.
+- [Java SE 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): requests/responses and timeouts.
+- [CWE-20 — Improper Input Validation](https://cwe.mitre.org/data/definitions/20.html): definition and risks of insufficient input validation.

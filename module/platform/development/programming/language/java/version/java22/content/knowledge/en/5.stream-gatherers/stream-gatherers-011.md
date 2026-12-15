@@ -1,51 +1,51 @@
-# Đánh giá bộ nhớ cùng khả năng dừng sớm khi xử lý luồng lớn hoặc vô hạn
+# Evaluating Memory and Early Termination for Large or Infinite Streams
 
-## Vì sao cần quan tâm đến bộ nhớ và dừng sớm?
+## Why Care About Memory and Early Termination?
 
-Stream có thể đại diện cho dữ liệu rất lớn, dữ liệu được sinh liên tục hoặc một luồng vô hạn. Khi thêm `Gatherer`, ta có thể giữ trạng thái giữa các phần tử, tạo cửa sổ, tích lũy kết quả hoặc xử lý nhiều tác vụ đồng thời. Những khả năng này hữu ích, nhưng cũng làm phát sinh hai câu hỏi quan trọng:
+A Stream can represent very large datasets, continuously generated data, or an infinite stream. Adding a `Gatherer` enables maintaining state across elements, creating windows, accumulating results, or executing multiple tasks concurrently. These capabilities are useful, yet they raise two critical questions:
 
-1. Gatherer cần giữ bao nhiêu dữ liệu trong bộ nhớ khi xử lý từng phần tử?
-2. Khi downstream đã có đủ kết quả, pipeline có thể ngừng đọc upstream hay vẫn tiếp tục tiêu thụ dữ liệu?
+1. How much data does the Gatherer need to retain in memory while processing each element?
+2. Once downstream has enough results, can the pipeline stop reading upstream or will it keep consuming data?
 
-Stream Gatherers là API chính thức từ JDK 24 qua JEP 485. Các ví dụ trong bài dùng `Stream.gather`, `Gatherer` và `Gatherers` theo API ổn định hiện hành, không sử dụng cú pháp preview của Java 22 hoặc Java 23.
+Stream Gatherers became an official API in JDK 24 via JEP 485. The examples in this lesson use `Stream.gather`, `Gatherer`, and `Gatherers` according to the current stable API, without Java 22 or Java 23 preview syntax.
 
-## Phân biệt bộ nhớ của Gatherer và bộ nhớ của pipeline
+## Distinguishing Gatherer Memory from Pipeline Memory
 
-`Stream.gather(...)` là một stateful intermediate operation. Nó có thể giữ trạng thái nội bộ, nhưng bản thân pipeline vẫn lazy: intermediate operation chưa xử lý phần tử cho tới khi terminal operation bắt đầu tiêu thụ stream.
+`Stream.gather(...)` is a stateful intermediate operation. It can hold internal state, yet the pipeline itself remains lazy: intermediate operations do not process elements until a terminal operation begins consuming the stream.
 
-Khi đánh giá bộ nhớ, cần tách ít nhất bốn phần:
+When evaluating memory, separate at least four parts:
 
 ```text
-Nguồn dữ liệu
+Data source
      |
      v
 Gatherer state (A)
      |
      v
-Các phần tử được phát xuống downstream
+Elements emitted downstream
      |
      v
-Terminal operation / nơi lưu kết quả
+Terminal operation / result storage
 
-Bộ nhớ tổng còn phụ thuộc các tác vụ đang chạy,
-các kết quả chờ đúng encounter order và cấu trúc trung gian.
+Total memory also depends on in-flight tasks,
+results waiting for encounter order, and intermediate structures.
 ```
 
-Một Gatherer có trạng thái nhỏ vẫn có thể dẫn tới tiêu thụ bộ nhớ lớn nếu terminal operation lưu toàn bộ kết quả. Ngược lại, một pipeline chạy mãi trên stream vô hạn vẫn có thể giữ bộ nhớ ổn định nếu Gatherer chỉ giữ một lượng trạng thái hữu hạn và terminal operation xử lý từng kết quả rồi bỏ đi.
+A Gatherer with a tiny state can still lead to high memory consumption if the terminal operation stores every result. Conversely, a pipeline running indefinitely on an infinite stream can maintain steady memory if the Gatherer keeps only bounded state and the terminal operation processes and discards each result.
 
-Một cách ước lượng hữu ích là:
+A useful way to estimate is:
 
 \[
 M_{total} \approx M_{source} + M_{gatherer} + M_{in\text{-}flight} + M_{downstream} + M_{overhead}
 \]
 
-Đây là mô hình tư duy, không phải công thức đo chính xác. API không cam kết cách hiện thực hoặc số byte cấp phát cho từng Gatherer.
+This is a mental model, not an exact measurement formula. The API makes no guarantees about internal implementation or exact byte allocations for each Gatherer.
 
-## Chi phí bộ nhớ của các Gatherer dựng sẵn
+## Memory Cost of Built-In Gatherers
 
 ### `windowFixed(size)`
 
-`windowFixed(size)` gom các phần tử thành những cửa sổ liên tiếp, không chồng lấp. Mỗi cửa sổ có tối đa `size` phần tử; cửa sổ cuối có thể ít phần tử hơn nếu upstream kết thúc.
+`windowFixed(size)` groups elements into consecutive, non-overlapping windows. Each window contains at most `size` elements; the last window may have fewer elements if upstream finishes.
 
 ```java
 List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8)
@@ -55,13 +55,13 @@ List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8)
 // [[1, 2, 3], [4, 5, 6], [7, 8]]
 ```
 
-Ở mức thuật toán, Gatherer chỉ cần tích lũy một cửa sổ hiện tại trước khi phát nó xuống downstream. Vì vậy, trạng thái đang gom có kích thước giới hạn theo `size`. Tuy nhiên, tài liệu API lưu ý các cửa sổ có thể được cấp phát liền nhau và sớm vì lý do hiệu năng; chọn kích thước cửa sổ quá lớn cho stream nhỏ có thể gây tiêu thụ bộ nhớ đáng kể trong suốt lần đánh giá.
+Algorithmically, the Gatherer only needs to accumulate one current window before emitting it downstream. Therefore, the accumulating state is bounded by `size`. However, the API documentation notes that windows may be allocated contiguously and eagerly for performance reasons; choosing an excessively large window size for a small stream can cause significant memory consumption during evaluation.
 
-Nếu dùng `toList()`, toàn bộ các cửa sổ đã phát ra tiếp tục được giữ trong danh sách kết quả. Với `n` phần tử đầu vào và kích thước cửa sổ `k`, số cửa sổ xấp xỉ `ceil(n / k)`, còn tổng số tham chiếu phần tử trong kết quả vẫn xấp xỉ `n`. Vì vậy, Gatherer có trạng thái giới hạn không có nghĩa kết quả cuối cùng cũng có bộ nhớ giới hạn.
+If `toList()` is used, all emitted windows remain retained in the resulting list. Given `n` input elements and window size `k`, the number of windows is roughly `ceil(n / k)`, while total element references across results remain roughly `n`. Thus, a Gatherer with bounded state does not mean the final result has bounded memory.
 
 ### `windowSliding(size)`
 
-`windowSliding(size)` tạo các cửa sổ chồng lấp. Mỗi cửa sổ mới giữ lại các phần tử của cửa sổ trước, bỏ phần tử cũ nhất và thêm phần tử kế tiếp.
+`windowSliding(size)` creates overlapping windows. Each new window retains the elements of the previous window, drops the oldest element, and adds the next element.
 
 ```java
 List<List<Integer>> windows = Stream.of(10, 20, 30, 40, 50)
@@ -71,13 +71,13 @@ List<List<Integer>> windows = Stream.of(10, 20, 30, 40, 50)
 // [[10, 20, 30], [20, 30, 40], [30, 40, 50]]
 ```
 
-Gatherer cần nhớ tối đa một cửa sổ gồm `size` phần tử để tạo kết quả kế tiếp. Nếu stream có ít phần tử hơn kích thước cửa sổ, Gatherer chỉ phát ra một cửa sổ chứa tất cả phần tử hiện có; stream rỗng không tạo cửa sổ.
+The Gatherer must remember at most one window of `size` elements to build the next result. If the stream has fewer elements than the window size, the Gatherer emits only one window containing all available elements; an empty stream creates no windows.
 
-Giống `windowFixed`, tài liệu API cho phép hiện thực cấp phát cửa sổ liền nhau và sớm. Không nên dựa vào giả định rằng các danh sách kết quả dùng chung một vùng lưu trữ hoặc chỉ chiếm một bản sao dữ liệu. Nếu giữ mọi cửa sổ bằng `toList()`, cùng một phần tử đầu vào có thể xuất hiện trong nhiều cửa sổ kết quả; lượng tham chiếu đầu ra có thể tăng theo số cửa sổ nhân kích thước cửa sổ.
+Like `windowFixed`, the API documentation allows implementations to allocate windows contiguously and eagerly. Do not assume that the resulting lists share a backing buffer or occupy only one copy of the data. If all windows are retained via `toList()`, the same input element can appear in multiple result windows; output references can grow proportionally to the number of windows multiplied by the window size.
 
 ### `scan(initial, accumulator)`
 
-`scan` thực hiện prefix scan: sau mỗi phần tử, nó phát ra kết quả tích lũy mới. Trạng thái cần giữ phụ thuộc kiểu dữ liệu và logic của accumulator.
+`scan` performs a prefix scan: after each element, it emits the new accumulated result. The state retained depends on the data type and accumulator logic.
 
 ```java
 List<Long> totals = Stream.of(2L, 3L, 5L, 7L)
@@ -87,13 +87,13 @@ List<Long> totals = Stream.of(2L, 3L, 5L, 7L)
 // [2, 5, 10, 17]
 ```
 
-Với accumulator là một số `long`, Gatherer chỉ cần một giá trị tích lũy, tức trạng thái có kích thước cố định. Nếu accumulator giữ một `List` chứa mọi phần tử đã thấy, trạng thái tăng theo độ dài stream. Vì vậy, chi phí của `scan` không thể đánh giá chỉ dựa trên tên operation; phải xem cấu trúc dữ liệu mà accumulator trả về.
+When the accumulator is a `long`, the Gatherer needs only one accumulated value, meaning fixed-size state. If the accumulator retains a `List` of every seen element, state grows with stream length. Therefore, the cost of `scan` cannot be judged solely from the operation name; you must inspect the data structure returned by the accumulator.
 
-`scan` phát một kết quả cho mỗi phần tử đầu vào. Nếu downstream chỉ cần vài prefix đầu tiên, `limit` hoặc `findFirst` có thể dừng pipeline sớm. Nếu dùng `toList()` trên stream lớn, tất cả prefix được lưu lại và bộ nhớ đầu ra tăng theo số phần tử.
+`scan` emits one result per input element. If downstream only needs the first few prefixes, `limit` or `findFirst` can stop the pipeline early. Using `toList()` on a large stream saves every prefix, and output memory grows with element count.
 
 ### `fold(initial, folder)`
 
-`fold` tích lũy toàn bộ đầu vào theo thứ tự và chỉ phát ra một kết quả khi upstream hoàn tất. Nó phù hợp với phép tích lũy không có combiner phù hợp hoặc có phụ thuộc thứ tự.
+`fold` accumulates the entire input in order and emits a single result only when upstream completes. It fits accumulations lacking a suitable combiner or having order dependencies.
 
 ```java
 long total = Stream.of(2L, 3L, 5L, 7L)
@@ -104,13 +104,13 @@ long total = Stream.of(2L, 3L, 5L, 7L)
 // 17
 ```
 
-Với accumulator là `long`, trạng thái có kích thước cố định. Nhưng nếu folder liên tục thêm phần tử vào một danh sách, trạng thái tăng theo kích thước đầu vào. Ngoài ra, `fold` không phát kết quả trung gian để downstream xử lý dần.
+With a `long` accumulator, state is fixed in size. But if `folder` continuously appends elements to a list, state grows with input size. Furthermore, `fold` does not emit intermediate results for downstream to process incrementally.
 
-Điểm quan trọng với stream vô hạn: `fold` cần upstream kết thúc mới có thể phát kết quả. Vì vậy, `findFirst()` đặt sau `fold` không làm cho phép tính trên stream vô hạn kết thúc; `findFirst` đang chờ kết quả mà Gatherer chỉ tạo khi hoàn tất toàn bộ upstream.
+An essential point for infinite streams: `fold` requires upstream to finish before it can emit a result. Therefore, placing `findFirst()` after `fold` will not make an operation on an infinite stream terminate; `findFirst` is waiting for a result that the Gatherer produces only after consuming all of upstream.
 
 ### `mapConcurrent(maxConcurrency, mapper)`
 
-`mapConcurrent` thực thi mapper đồng thời bằng virtual thread và giữ encounter order của stream. Tham số `maxConcurrency` giới hạn số tác vụ được thực hiện đồng thời.
+`mapConcurrent` executes the mapper concurrently using virtual threads and preserves the stream's encounter order. The `maxConcurrency` parameter limits the number of tasks executing simultaneously.
 
 ```java
 List<String> firstNames = names.stream()
@@ -119,60 +119,60 @@ List<String> firstNames = names.stream()
         .toList();
 ```
 
-Giới hạn đồng thời giúp kiểm soát số tác vụ đang chạy, nhưng không đồng nghĩa toàn bộ pipeline có bộ nhớ cố định. Mỗi tác vụ có thể giữ input, tài nguyên I/O và kết quả riêng; kết quả hoàn tất sau có thể phải chờ kết quả trước để giữ encounter order. Nếu mapper tạo ra đối tượng lớn hoặc tự giữ dữ liệu không giới hạn, bộ nhớ vẫn có thể tăng.
+Limiting concurrency helps control the number of active tasks, but it does not mean the entire pipeline has constant memory. Each task can hold its own input, I/O resources, and result; later-finishing results may have to wait for earlier ones to maintain encounter order. If the mapper creates large objects or retains unbounded data itself, memory can still grow.
 
-Khi downstream không cần thêm phần tử, `mapConcurrent` cố gắng hủy các tác vụ đang chạy theo cơ chế best-effort. Không nên dựa vào việc mọi tác vụ sẽ bị dừng tức thời; mapper nên có hành vi an toàn khi tác vụ hoàn tất muộn hoặc không thể hủy ngay.
+When downstream needs no more elements, `mapConcurrent` attempts to cancel running tasks on a best-effort basis. Do not rely on every task stopping instantaneously; the mapper should behave safely if a task finishes late or cannot be canceled immediately.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Gatherer | Trạng thái logic cần giữ | Khi phát kết quả | Hành vi trên stream vô hạn |
+| Gatherer | Logical State Required | When Results Are Emitted | Behavior on Infinite Streams |
 |---|---|---|---|
-| `windowFixed(k)` | Tối đa một cửa sổ `k` phần tử đang gom, ngoài các kết quả downstream giữ lại. | Sau mỗi `k` phần tử; cửa sổ cuối thiếu phần tử được phát khi upstream kết thúc bình thường. | Có thể phát cửa sổ liên tục; `limit` sau Gatherer có thể dừng sau một số cửa sổ hữu hạn. |
-| `windowSliding(k)` | Một cửa sổ gồm tối đa `k` phần tử gần nhất, ngoài các kết quả downstream giữ lại. | Sau khi có đủ `k` phần tử, rồi phát sau mỗi phần tử mới. | Có thể phát cửa sổ liên tục; `limit` sau Gatherer có thể dừng sớm. |
-| `scan` | Một accumulator; kích thước phụ thuộc kiểu accumulator. | Sau mỗi phần tử. | Có thể phát kết quả liên tục; `limit` hoặc `findFirst` có thể dừng sớm. |
-| `fold` | Một accumulator; có thể cố định hoặc tăng theo đầu vào. | Chỉ khi upstream hoàn tất. | Không phát kết quả nếu upstream không bao giờ kết thúc. |
-| `mapConcurrent(c)` | Tác vụ đang chạy và kết quả chờ; số tác vụ đồng thời bị giới hạn bởi `c`. | Khi kết quả có thể được phát theo encounter order. | Có thể xử lý liên tục; downstream short-circuit yêu cầu hủy tác vụ đang chạy theo best-effort. |
+| `windowFixed(k)` | At most one accumulating window of `k` elements, aside from results retained downstream. | Every `k` elements; a partial trailing window is emitted on normal upstream completion. | Can emit windows continuously; `limit` after the Gatherer can stop after a finite number of windows. |
+| `windowSliding(k)` | One window of at most the `k` most recent elements, aside from results retained downstream. | Once `k` elements are available, then after each new element. | Can emit windows continuously; `limit` after the Gatherer can stop early. |
+| `scan` | One accumulator; size depends on accumulator type. | After each element. | Can emit results continuously; `limit` or `findFirst` can stop early. |
+| `fold` | One accumulator; can be fixed or grow with input. | Only when upstream completes. | Emits no results if upstream never ends. |
+| `mapConcurrent(c)` | In-flight tasks and waiting results; concurrent tasks bounded by `c`. | When results can be emitted in encounter order. | Can process continuously; downstream short-circuiting requests best-effort cancellation of running tasks. |
 
-Đây là mô tả trạng thái logic và hành vi quan sát được, không phải cam kết số byte hoặc cấu trúc cấp phát nội bộ. Riêng `windowFixed` và `windowSliding` có API note về việc cấp phát cửa sổ liền nhau và sớm.
+This describes logical state and observable behavior, not guarantees on byte counts or internal allocation layouts. Specifically, `windowFixed` and `windowSliding` carry an API note regarding contiguous and eager window allocation.
 
-## Short-circuit trong Stream pipeline
+## Short-Circuiting in a Stream Pipeline
 
-Short-circuit là khả năng dừng tiêu thụ upstream khi đã có đủ kết quả để hoàn tất yêu cầu. Một số operation quan trọng:
+Short-circuiting is the ability to stop consuming upstream once enough results exist to satisfy the request. Several key operations:
 
-| Operation | Điều kiện dừng |
+| Operation | Stopping Condition |
 |---|---|
-| `limit(n)` | Đã nhận đủ `n` phần tử đầu ra. |
-| `findFirst()` | Tìm được phần tử đầu tiên theo encounter order. |
-| `findAny()` | Tìm được một phần tử phù hợp. |
-| `anyMatch(predicate)` | Có ít nhất một phần tử thỏa predicate. |
-| `allMatch(predicate)` | Có một phần tử không thỏa predicate. |
-| `noneMatch(predicate)` | Có một phần tử thỏa predicate. |
+| `limit(n)` | `n` output elements have been received. |
+| `findFirst()` | The first element in encounter order is found. |
+| `findAny()` | Any matching element is found. |
+| `anyMatch(predicate)` | At least one element satisfies the predicate. |
+| `allMatch(predicate)` | One element fails the predicate. |
+| `noneMatch(predicate)` | One element satisfies the predicate. |
 
-Có operation short-circuit là điều kiện cần nhưng chưa đủ để một pipeline trên stream vô hạn kết thúc. Gatherer có thể cần tiêu thụ nhiều phần tử trước khi phát ra kết quả, hoặc operation đứng trước Gatherer có thể cần toàn bộ đầu vào.
+Having a short-circuiting operation is necessary, but not sufficient, for a pipeline over an infinite stream to terminate. A Gatherer might need to consume many elements before emitting a result, or an operation before the Gatherer might require the entire input.
 
-Ví dụ, `sorted().limit(10)` trên stream vô hạn không thể phát mười phần tử đầu tiên vì `sorted` phải biết toàn bộ đầu vào trước khi xác định thứ tự. Tương tự, `fold(...).findFirst()` không thể kết thúc trên stream vô hạn vì `fold` chỉ phát kết quả khi upstream hoàn tất.
+For example, `sorted().limit(10)` on an infinite stream cannot emit the first ten elements because `sorted` must inspect the entire input before determining order. Similarly, `fold(...).findFirst()` cannot finish on an infinite stream because `fold` emits its result only when upstream completes.
 
-## Vị trí của `limit` làm thay đổi ý nghĩa
+## `limit` Placement Changes the Meaning
 
-`limit` đặt trước hoặc sau Gatherer giới hạn hai loại dữ liệu khác nhau:
+Placing `limit` before or after a Gatherer limits two different quantities:
 
 ```java
-// Tối đa 100 phần tử ĐẦU VÀO được Gatherer nhìn thấy.
+// At most 100 INPUT elements are seen by the Gatherer.
 source.limit(100)
       .gather(Gatherers.windowFixed(10))
       .toList();
 
-// Tối đa 10 cửa sổ ĐẦU RA được giữ lại.
+// At most 10 OUTPUT windows are retained.
 source.gather(Gatherers.windowFixed(10))
       .limit(10)
       .toList();
 ```
 
-Với `windowFixed(10)`, pipeline thứ hai cần tối đa 100 phần tử đầu vào để tạo mười cửa sổ. Với Gatherer có thể phát nhiều đầu ra cho một đầu vào, số lượng đầu vào cần tiêu thụ có thể khác; không nên thay thế giới hạn đầu ra bằng giới hạn đầu vào nếu hai ý nghĩa không tương đương.
+With `windowFixed(10)`, the second pipeline needs at most 100 input elements to produce ten windows. For a Gatherer that can emit multiple outputs per input, the number of inputs consumed can differ; do not substitute an output limit with an input limit when the two meanings are not equivalent.
 
-## Ví dụ: xử lý ba cửa sổ đầu tiên của stream vô hạn
+## Example: Processing the First Three Windows of an Infinite Stream
 
-### Với cửa sổ cố định
+### With Fixed Windows
 
 ```java
 import java.util.List;
@@ -196,16 +196,16 @@ public class FixedWindowShortCircuit {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]
 Input consumed: 12
 ```
 
-Stream nguồn là vô hạn, nhưng `limit(3)` giới hạn số cửa sổ đầu ra. Mỗi cửa sổ cần bốn phần tử, nên pipeline chỉ cần tiêu thụ mười hai phần tử rồi dừng. `toList()` chỉ giữ ba cửa sổ, không tích lũy toàn bộ stream.
+The source stream is infinite, yet `limit(3)` caps the number of output windows. Each window needs four elements, so the pipeline only needs to consume twelve elements before stopping. `toList()` retains only three windows without accumulating the entire stream.
 
-### Với cửa sổ trượt
+### With Sliding Windows
 
 ```java
 import java.util.List;
@@ -229,25 +229,25 @@ public class SlidingWindowShortCircuit {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3, 4], [2, 3, 4, 5], [3, 4, 5, 6]]
 Input consumed: 6
 ```
 
-Để tạo cửa sổ đầu tiên, Gatherer cần bốn phần tử. Mỗi cửa sổ tiếp theo chỉ cần thêm một phần tử mới, nên ba cửa sổ cần tổng cộng sáu phần tử đầu vào.
+To build the first window, the Gatherer needs four elements. Each subsequent window needs only one additional element, so three windows require six input elements in total.
 
-## Dừng sớm ngay bên trong Gatherer tùy chỉnh
+## Early Termination Directly Inside a Custom Gatherer
 
-Ngoài short-circuit từ downstream như `limit` và `findFirst`, một Gatherer tự viết có thể quyết định không nhận thêm phần tử. `Gatherer.Integrator.integrate(...)` trả về:
+In addition to downstream short-circuiting like `limit` and `findFirst`, a custom Gatherer can decide not to accept further elements. `Gatherer.Integrator.integrate(...)` returns:
 
-- `true`: tiếp tục nhận phần tử đầu vào.
-- `false`: Gatherer không muốn nhận thêm phần tử và yêu cầu dừng xử lý upstream.
+- `true`: continue accepting input elements.
+- `false`: the Gatherer wants no more elements and requests stopping upstream processing.
 
-`Gatherer.Downstream.push(value)` trả về `false` khi downstream không còn nhận phần tử. Có thể truyền kết quả này trực tiếp làm kết quả của integrator để dừng khi downstream đã từ chối.
+`Gatherer.Downstream.push(value)` returns `false` when downstream no longer accepts elements. You can pass this return value directly as the integrator's result to stop once downstream is rejecting.
 
-Ví dụ sau chỉ phát ra phần tử đầu tiên đạt ngưỡng rồi yêu cầu dừng upstream:
+The following example emits only the first element reaching a threshold and then requests stopping upstream:
 
 ```java
 import java.util.Optional;
@@ -279,13 +279,13 @@ public class StopAtThreshold {
 }
 ```
 
-Kết quả là `100`. Khi integrator gặp giá trị đạt ngưỡng, nó đẩy giá trị đó xuống downstream rồi trả `false`; upstream không cần tiếp tục tạo phần tử tiếp theo.
+The result is `100`. When the integrator encounters a value meeting the threshold, it pushes that value downstream and returns `false`; upstream does not need to generate subsequent elements.
 
-`Gatherer.Downstream.isRejecting()` cho biết downstream có được biết là đang từ chối nhận thêm phần tử hay không. Đây chỉ là thông tin best-effort; có thể dùng để bỏ qua công việc tốn kém trước khi tạo output, nhưng không thay thế việc kiểm tra kết quả của `push`. Khi integrator cần khả năng dừng sớm, hãy dùng `Gatherer.Integrator` thông thường; `Gatherer.Integrator.Greedy` được định nghĩa là loại integrator tiêu thụ toàn bộ input và không thể tự short-circuit.
+`Gatherer.Downstream.isRejecting()` indicates whether downstream is known to be rejecting further elements. This is only best-effort information; it can be used to skip expensive work before constructing an output, but it does not replace checking the return value of `push`. When an integrator needs the ability to short-circuit, use a regular `Gatherer.Integrator`; `Gatherer.Integrator.Greedy` is defined as an integrator that consumes all input and cannot short-circuit on its own.
 
-## Cách xử lý kết quả mà không tích lũy toàn bộ
+## Processing Results Without Accumulating Everything
 
-Nếu mục tiêu là phân tích một luồng dài hoặc vô hạn, hãy xử lý kết quả ngay khi nhận được thay vì gom tất cả vào một collection:
+If the goal is to analyze a long or infinite stream, process each result as it arrives rather than collecting everything into a collection:
 
 ```java
 Stream.iterate(1L, n -> n + 1)
@@ -296,56 +296,56 @@ Stream.iterate(1L, n -> n + 1)
                     .average()
                     .orElse(0.0);
 
-            // Xử lý kết quả ngay rồi bỏ đi, không gom mọi cửa sổ vào List.
+            // Process and discard the result immediately without collecting every window into a List.
             System.out.println(average);
         });
 ```
 
-Đoạn này chạy liên tục với stream vô hạn nên terminal operation không trả về. Tuy nhiên, nếu `processAverage` không giữ lại mọi cửa sổ hoặc kết quả đã nhận, Gatherer chỉ cần giữ trạng thái của cửa sổ hiện tại cùng các đối tượng đang được xử lý. Trong ứng dụng thực tế, `processAverage` cũng cần có giới hạn hàng đợi và backpressure phù hợp nếu nó gửi dữ liệu sang một hệ thống chậm hơn.
+This code runs continuously on an infinite stream, so the terminal operation never returns. However, if `processAverage` does not retain all received windows or results, the Gatherer only needs to keep the current window's state along with objects currently being processed. In real applications, `processAverage` also needs appropriate queue bounds and backpressure if it sends data to a slower system.
 
-Tránh các cách sau nếu nguồn có thể rất lớn hoặc vô hạn:
+Avoid the following patterns when the source can be very large or infinite:
 
 ```java
-// Không kết thúc với stream vô hạn; cố giữ toàn bộ kết quả.
+// Does not terminate on an infinite stream; attempts to retain all results.
 List<List<Long>> allWindows = Stream.iterate(1L, n -> n + 1)
         .gather(Gatherers.windowSliding(60))
         .toList();
 
-// Cũng không kết thúc: fold chỉ phát kết quả khi upstream kết thúc.
+// Also does not terminate: fold emits a result only when upstream completes.
 Optional<Long> result = Stream.iterate(1L, n -> n + 1)
         .gather(Gatherers.fold(() -> 0L, Long::sum))
         .findFirst();
 ```
 
-Với stream vô hạn, `toList()`, `count()` hoặc `fold` chờ upstream kết thúc sẽ không hoàn tất. Một terminal operation không short-circuit có thể chạy mãi; điều đó không nhất thiết làm bộ nhớ tăng nếu không lưu kết quả, nhưng nó cũng không tạo ra một kết quả cuối cùng.
+On an infinite stream, `toList()`, `count()`, or `fold` waiting for upstream completion will never finish. A non-short-circuiting terminal operation may run forever; while that does not necessarily grow memory if results aren't retained, it never produces a final return value either.
 
-## Tác động của parallel stream
+## Impact of Parallel Streams
 
-Gatherer có thể được thiết kế để xử lý song song nếu cung cấp combiner hợp lệ. Trong quá trình xử lý song song, nhiều trạng thái trung gian có thể được tạo cho các phân vùng rồi kết hợp lại. Do đó:
+A Gatherer can be designed for parallel processing by supplying a valid combiner. During parallel execution, multiple intermediate states may be created for partitions and later merged. Consequently:
 
-- Trạng thái riêng của mỗi phân vùng làm tổng bộ nhớ có thể tăng theo số phân vùng.
-- Combiner có thể cần giữ đồng thời hai trạng thái trong khi hợp nhất.
-- Downstream short-circuit có thể không ngăn mọi tác vụ đã bắt đầu ngay lập tức; một lượng công việc dư có thể hoàn tất trước khi tín hiệu dừng lan tới tất cả phân vùng.
-- Không phải mọi Gatherer đều có thể kết hợp đúng. Không tự thêm combiner nếu chưa chứng minh được kết quả tương đương với xử lý tuần tự.
+- Per-partition state can cause total memory to scale with the number of partitions.
+- The combiner may need to hold two states simultaneously during merging.
+- Downstream short-circuiting might not halt every already-started task immediately; some extra work may complete before the stop signal reaches all partitions.
+- Not every Gatherer can be combined accurately. Do not add a combiner unless you have proven the result is equivalent to sequential processing.
 
-Với bài toán cần dừng sớm chính xác và dễ dự đoán, hãy bắt đầu bằng stream tuần tự. Chỉ chuyển sang parallel sau khi đo hiệu năng và xác minh ngữ nghĩa của combiner, thứ tự kết quả và chi phí bộ nhớ.
+For problems requiring exact and predictable early termination, start with a sequential stream. Switch to parallel only after benchmarking performance and verifying combiner semantics, result ordering, and memory overhead.
 
-## Checklist thiết kế Gatherer cho dữ liệu lớn
+## Checklist for Designing Gatherers for Large Data
 
-1. **Xác định trạng thái tối thiểu.** Chỉ giữ dữ liệu cần cho kết quả kế tiếp; ưu tiên ring buffer hoặc cấu trúc có kích thước giới hạn khi bài toán cho phép.
-2. **Đặt giới hạn đúng vị trí.** `source.limit(n)` giới hạn số input; `.gather(...).limit(n)` giới hạn số output.
-3. **Kiểm tra thời điểm phát kết quả.** `scan` phát từng prefix; `window*` cần đủ phần tử cho cửa sổ đầu; `fold` đợi upstream kết thúc.
-4. **Kiểm tra terminal operation.** `findFirst`, `anyMatch` và `limit` có thể short-circuit; `toList`, `count` và `forEach` không tự giới hạn số phần tử.
-5. **Không tích lũy vô hạn ở downstream.** Một Gatherer có trạng thái O(1) không cứu được pipeline nếu downstream lưu mọi kết quả.
-6. **Tính cả công việc đang chạy.** Với `mapConcurrent`, chọn `maxConcurrency` dựa trên tài nguyên và khả năng chịu tải của dịch vụ đích.
-7. **Xử lý cancellation.** Tác vụ đồng thời có thể chỉ bị hủy best-effort; không đặt side effect không thể đảo ngược vào mapper nếu không có cơ chế xử lý kết quả đến muộn.
-8. **Đo trên dữ liệu thực.** Dùng Java Flight Recorder, profiler hoặc benchmark để đo allocation, heap, GC pause và throughput; không suy ra số byte chỉ từ chữ ký Gatherer.
+1. **Identify minimal state.** Keep only the data needed for the next result; prefer a ring buffer or bounded structure when the problem permits.
+2. **Place limits in the right spot.** `source.limit(n)` limits input count; `.gather(...).limit(n)` limits output count.
+3. **Check emission timing.** `scan` emits each prefix; `window*` needs enough elements for the first window; `fold` waits for upstream completion.
+4. **Check the terminal operation.** `findFirst`, `anyMatch`, and `limit` can short-circuit; `toList`, `count`, and `forEach` do not automatically bound element counts.
+5. **Avoid unbounded accumulation downstream.** An O(1)-state Gatherer cannot save a pipeline if downstream stores every result.
+6. **Account for in-flight work.** With `mapConcurrent`, choose `maxConcurrency` based on resources and target service capacity.
+7. **Handle cancellation.** Concurrent tasks may only cancel on a best-effort basis; avoid irreversible side effects in a mapper without handling late-completing results.
+8. **Measure on realistic data.** Use Java Flight Recorder, a profiler, or benchmarks to measure allocation, heap, GC pauses, and throughput; never deduce byte counts solely from a Gatherer signature.
 
-## Kết luận
+## Conclusion
 
-Muốn xử lý luồng lớn hoặc vô hạn an toàn, cần thiết kế cả trạng thái Gatherer lẫn nơi tiêu thụ kết quả. `windowFixed`, `windowSliding` và `scan` có thể phát dữ liệu tăng dần; `fold` chỉ phát khi nguồn kết thúc; `mapConcurrent` giới hạn tác vụ đang chạy nhưng vẫn có chi phí cho kết quả và tác vụ chờ. Dùng `limit`, `findFirst` hoặc integrator trả `false` khi đã đủ dữ liệu, đồng thời tránh terminal operation lưu toàn bộ kết quả nếu không cần thiết.
+To process large or infinite streams safely, design both the Gatherer's state and how results are consumed. `windowFixed`, `windowSliding`, and `scan` can emit data incrementally; `fold` emits only when the source ends; `mapConcurrent` caps running tasks yet still carries overhead for waiting results and in-flight tasks. Use `limit`, `findFirst`, or an integrator returning `false` when enough data has been seen, and avoid terminal operations that store all results unnecessarily.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 485 — Stream Gatherers (JDK 24)](https://openjdk.org/jeps/485)
 - [Java SE 27 API — `Gatherers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html)

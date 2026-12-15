@@ -1,74 +1,74 @@
-# Thu thập chẩn đoán và đóng tài nguyên của công cụ nhúng trong Java 9+
+# Collecting Diagnostics and Closing Resources in Java 9+ Embedded Tools
 
-## 1. Vì sao gọi công cụ ngay trong JVM cần quản lý chẩn đoán và tài nguyên?
+## 1. Why Does Invoking Tools Inside the JVM Require Diagnostic and Resource Management?
 
-Một ứng dụng Java có thể cần **biên dịch source Java, tạo tài liệu Javadoc hoặc chạy một công cụ JDK từ chương trình**. Ví dụ, hệ thống sinh mã tự động kiểm tra source trước khi phát hành; cổng nội bộ tạo tài liệu API từ các module; IDE/CI cần nhận lỗi biên dịch theo vị trí trong source để hiển thị cho người dùng.
+A Java application may need to **compile Java sources, generate Javadoc documentation, or run a JDK tool programmatically**. For instance, an automated code generator checks sources before publishing; an internal portal builds API documentation from modules; an IDE/CI pipeline needs compile errors with source positions to display to users.
 
-Java cung cấp các API chuẩn cho những nhu cầu đó:
+Java provides standard APIs for these needs:
 
-- `javax.tools.JavaCompiler` để **biên dịch** nguồn Java ngay trong tiến trình.
-- `javax.tools.DocumentationTool` để **chạy công cụ tạo Javadoc** ngay trong tiến trình.
-- `javax.tools.DiagnosticListener` / `DiagnosticCollector` để **thu thập lỗi, cảnh báo, ghi chú** thành dữ liệu có cấu trúc.
-- `javax.tools.StandardJavaFileManager` / `JavaFileManager` để đọc source, classpath, module path và ghi output; phải quản lý các stream, tệp và tài nguyên liên quan.
-- `java.util.spi.ToolProvider` (có từ Java 9) cho cách gọi công cụ kiểu CLI từ chương trình, thu hai luồng text và mã thoát.
+- `javax.tools.JavaCompiler` to **compile** Java sources in-process.
+- `javax.tools.DocumentationTool` to **run the Javadoc tool** in-process.
+- `javax.tools.DiagnosticListener` / `DiagnosticCollector` to **collect errors, warnings, and notes** as structured data.
+- `javax.tools.StandardJavaFileManager` / `JavaFileManager` to read sources, classpaths, and module paths and write outputs; associated streams, files, and resources must be properly managed.
+- `java.util.spi.ToolProvider` (introduced in Java 9) for CLI-style tool invocation from code, capturing two text streams and an exit code.
 
-Một lời gọi biên dịch có thể mở file source, file JAR, đọc module/classpath, ghi `.class` và tạo diagnostics. Nếu chỉ xem `true/false` mà bỏ qua diagnostics, người dùng khó biết vì sao thất bại. Nếu không đóng file manager hoặc những stream do mình tạo, ứng dụng chạy lâu có thể giữ file handle, cache hoặc tệp tạm lâu hơn cần thiết.
+A single compilation call may open source files, JAR files, read modules/classpaths, write `.class` files, and emit diagnostics. If you only check `true/false` and ignore diagnostics, users have no idea why compilation failed. If you fail to close the file manager or streams you created, long-running applications can hold onto file handles, caches, or temporary files longer than necessary.
 
 ```text
-Ứng dụng Java
+Java Application
   │
-  ├─ chuẩn bị source + classpath + output
+  ├─ prepare sources + classpath + output
   │
   ├─ JavaCompiler / DocumentationTool
-  │     ├─ CompilationTask / DocumentationTask → kết quả true/false
-  │     ├─ DiagnosticListener              → ERROR / WARNING / NOTE / vị trí nguồn
-  │     └─ JavaFileManager                  → mở file, jar, module, class output
+  │     ├─ CompilationTask / DocumentationTask → true/false result
+  │     ├─ DiagnosticListener              → ERROR / WARNING / NOTE / source position
+  │     └─ JavaFileManager                  → open files, jars, modules, class output
   │
-  ├─ đọc diagnostics, tạo báo cáo rõ ràng
-  └─ close file manager + streams, xử lý exception và dọn tệp tạm
+  ├─ inspect diagnostics, produce clear report
+  └─ close file manager + streams, handle exceptions, and clean up temporary files
 ```
 
-**Phạm vi phiên bản:** Java Compiler API `javax.tools` đã tồn tại trước Java 9; từ Java 9, nó thuộc kiến trúc module qua `java.compiler` và hoạt động cùng hệ JDK module. Giao diện `java.util.spi.ToolProvider` cho gọi công cụ theo tên được bổ sung ở Java 9. Các API này vẫn là cách làm được hỗ trợ trong JDK hiện đại; bài không dựa vào classloader tìm công cụ đã bị đánh dấu deprecated hoặc API nội bộ JDK.
+**Version scope:** the `javax.tools` Java Compiler API existed prior to Java 9; from Java 9 onward, it resides in the `java.compiler` module and integrates with the JDK module system. The `java.util.spi.ToolProvider` interface for invoking tools by name was added in Java 9. These APIs remain the supported approach in modern JDKs; this guide does not rely on deprecated tool class loaders or internal JDK APIs.
 
-## 2. Phân biệt hai cơ chế gọi công cụ chuẩn
+## 2. Distinguishing the Two Standard Tool Invocation Mechanisms
 
-| Đặc điểm | Task API có cấu trúc | ToolProvider kiểu lệnh |
+| Aspect | Structured Task API | Command-Style `ToolProvider` |
 | --- | --- | --- |
-| Điểm vào | `JavaCompiler.getTask(...)`, `DocumentationTool.getTask(...)` | `java.util.spi.ToolProvider.findFirst("javac"/"javadoc")` rồi `run(...)` |
-| Đầu vào | `JavaFileObject`, `JavaFileManager`, options | Các chuỗi đối số giống CLI |
-| Chẩn đoán | `DiagnosticListener` / `DiagnosticCollector`, thông tin vị trí | `PrintWriter`/`PrintStream` cho stdout, stderr dạng văn bản |
-| Kết quả | `CompilationTask.call()` hoặc `DocumentationTask.call()` trả `Boolean` | `run(...)` trả `int`, 0 là thành công |
-| Quản lý file | Ứng dụng có thể sở hữu `StandardJavaFileManager` và đóng bằng `try-with-resources` | Công cụ quản lý phần nội bộ của lần chạy; ứng dụng quản lý stream và tệp do mình tạo |
-| Phù hợp | IDE, CI cần diagnostics có cấu trúc, quản lý source/output, tích hợp tài liệu | Chạy nhanh công cụ JDK bằng tên, giữ tương đồng CLI |
+| Entry point | `JavaCompiler.getTask(...)`, `DocumentationTool.getTask(...)` | `java.util.spi.ToolProvider.findFirst("javac"/"javadoc")` then `run(...)` |
+| Inputs | `JavaFileObject`, `JavaFileManager`, options | CLI-like argument strings |
+| Diagnostics | `DiagnosticListener` / `DiagnosticCollector`, location metadata | `PrintWriter`/`PrintStream` for text stdout and stderr |
+| Result | `CompilationTask.call()` or `DocumentationTask.call()` returns `Boolean` | `run(...)` returns `int`, with `0` meaning success |
+| File management | Application can own `StandardJavaFileManager` and close it with `try-with-resources` | Tool manages its internal run state; application manages streams and files it creates |
+| Best suited for | IDEs, CI needing structured diagnostics, source/output management, documentation integration | Quickly running JDK tools by name while preserving CLI parity |
 
-Hai lớp cùng mang tên `ToolProvider` nhưng **khác package và ý nghĩa**:
+Two types share the name `ToolProvider`, with **different packages and meanings**:
 
 - `javax.tools.ToolProvider`: static factory `getSystemJavaCompiler()`, `getSystemDocumentationTool()`.
-- `java.util.spi.ToolProvider`: interface SPI, có `findFirst(name)` và `run(...)`.
+- `java.util.spi.ToolProvider`: SPI interface with `findFirst(name)` and `run(...)`.
 
-Không import cả hai bằng tên ngắn rồi gọi nhầm. Trong phần CLI sẽ dùng **tên đầy đủ `java.util.spi.ToolProvider`**.
+Do not import both by short name or mix up their calls. In the CLI section below, we use the **fully qualified name `java.util.spi.ToolProvider`**.
 
-## 3. Các kiểu Diagnostic và điều có thể đọc được
+## 3. Diagnostic Types and What Can Be Read
 
-Một `Diagnostic<S extends JavaFileObject>` mô tả một thông điệp từ công cụ. Các thông tin hữu ích:
+A `Diagnostic<S extends JavaFileObject>` describes a message from a tool. Useful information:
 
-| Trường/API | Ý nghĩa |
+| Field/API | Meaning |
 | --- | --- |
-| `getKind()` | Mức độ: `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, `OTHER`. |
-| `getSource()` | Đối tượng nguồn liên quan, **có thể là `null`**. |
-| `getLineNumber()`, `getColumnNumber()` | Dòng/cột theo cách công cụ xác định, **có thể không biết vị trí**. |
-| `getStartPosition()`, `getEndPosition()`, `getPosition()` | Chỉ số vị trí ký tự được công cụ công bố khi có. |
-| `getCode()` | Mã chẩn đoán; **phụ thuộc công cụ/implementation**, không nên hardcode cho mọi JDK. |
-| `getMessage(Locale)` | Nội dung đọc được theo locale; cần xử lý như văn bản báo lỗi, không làm khóa kiểm thử lâu dài. |
+| `getKind()` | Severity: `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, `OTHER`. |
+| `getSource()` | Associated source object, **may be `null`**. |
+| `getLineNumber()`, `getColumnNumber()` | Line/column as determined by the tool, **position may be unknown**. |
+| `getStartPosition()`, `getEndPosition()`, `getPosition()` | Character offsets reported by the tool when available. |
+| `getCode()` | Diagnostic key; **tool/implementation-dependent**, should not be hardcoded across all JDKs. |
+| `getMessage(Locale)` | Human-readable message for a locale; treat as display text, not a stable test key. |
 
-Khi công cụ không biết vị trí, API trả hằng `Diagnostic.NOPOS` (thường là `-1`). **Không tự khẳng định mọi lỗi luôn có dòng, cột và nguồn**.
+When a tool has no position, the API returns the constant `Diagnostic.NOPOS` (typically `-1`). **Never assume every diagnostic always has a line, column, and source**.
 
-Các đối tượng source như `JavaFileObject` có `toUri()` để hiển thị đường dẫn; nhưng `getSource() == null` là tình huống hợp lệ đối với lỗi không gắn nguồn. Khi trình bày đường dẫn trong web/UI, phải cân nhắc che thư mục tuyệt đối, tên tài khoản hoặc cấu trúc nội bộ.
+Source objects like `JavaFileObject` expose `toUri()` for displaying paths, though `getSource() == null` is valid for errors not tied to a source file. When presenting paths in web/UI contexts, consider masking absolute directories, account names, or internal directory structures.
 
-Chẳng hạn, bộ phận giao diện có thể định dạng an toàn:
+For example, a UI layer can format safely:
 
 ```java
-Diagnostic<? extends JavaFileObject> d = ...;  // Đã có chẩn đoán
+Diagnostic<? extends JavaFileObject> d = ...;  // Diagnostic obtained
 String sourceName = d.getSource() == null
         ? "(no source)"
         : d.getSource().getName();
@@ -78,50 +78,50 @@ String line = d.getLineNumber() == Diagnostic.NOPOS
 String message = d.getMessage(Locale.ROOT);
 ```
 
-Đây là **đoạn mã minh họa**, không phải class chạy độc lập; cần `import javax.tools.Diagnostic;`, `JavaFileObject`, `java.util.Locale`. Nếu hiển thị cho người dùng, nên phân biệt cảnh báo với lỗi và escape văn bản khi xuất HTML/JSON.
+This is an **illustrative code snippet**, not a standalone runnable class; it requires `import javax.tools.Diagnostic;`, `JavaFileObject`, and `java.util.Locale`. When displaying to users, separate warnings from errors and escape text when rendering HTML/JSON.
 
-## 4. `DiagnosticListener` và `DiagnosticCollector` khác nhau thế nào?
+## 4. How Do `DiagnosticListener` and `DiagnosticCollector` Differ?
 
-`DiagnosticListener<S>` là interface một phương thức:
+`DiagnosticListener<S>` is a single-method interface:
 
 ```java
 void report(Diagnostic<? extends S> diagnostic);
 ```
 
-Công cụ gọi `report` để phát thông báo cho bộ lắng nghe. Bạn có thể dùng lambda để xử lý ngay, ví dụ chuyển event sang logger hay bảng lỗi. Không nên để `report` ném exception bất ngờ hoặc làm công việc chậm/chặn tiến trình khi xử lý hàng nghìn lỗi.
+The tool calls `report` to deliver messages to the listener. You can pass a lambda to process diagnostics immediately, such as forwarding events to a logger or error panel. Avoid letting `report` throw unexpected exceptions or perform slow/blocking work when thousands of errors occur.
 
-`DiagnosticCollector<S>` là implementation sẵn có của `DiagnosticListener`. Nó giữ diagnostics trong danh sách và cho đọc lại bằng:
+`DiagnosticCollector<S>` is a built-in implementation of `DiagnosticListener`. It stores diagnostics in a list for later inspection:
 
 ```java
 DiagnosticCollector<JavaFileObject> diagnostics =
         new DiagnosticCollector<>();
-// Truyền diagnostics vào getTask(...) và (khi phù hợp) getStandardFileManager(...).
-// Sau khi task chạy:
+// Pass diagnostics to getTask(...) and (when appropriate) getStandardFileManager(...).
+// After the task runs:
 for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
     System.out.println(d.getKind() + ": " + d.getMessage(Locale.ROOT));
 }
 ```
 
-Đây cũng là **trích đoạn minh họa**, cần import `javax.tools.*` và `java.util.Locale`; không phải chương trình hoàn chỉnh.
+This is also an **illustrative excerpt**, requiring `javax.tools.*` and `java.util.Locale`; it is not a complete program.
 
-**Quy tắc sử dụng:**
+**Usage rules:**
 
-1. Tạo **collector mới cho mỗi nhiệm vụ độc lập** nếu muốn báo cáo không lẫn lỗi từ các lần chạy.
-2. Truyền collector vào cả `getTask` và `getStandardFileManager` khi muốn nhận cả chẩn đoán của tool và file manager.
-3. Thường duyệt `getDiagnostics()` **sau khi `call()` kết thúc**; đừng nhầm collector với một stream log tự động ra console.
-4. `Diagnostic.Kind.ERROR` nên đếm riêng; warnings và notes là những nhóm khác.
-5. `DiagnosticCollector` giữ các đối tượng trong bộ nhớ; trên hệ thống lớn, cân nhắc giới hạn hoặc xử lý trực tiếp qua `DiagnosticListener` để tránh giữ vô hạn thông điệp.
-6. Không giả định mọi lỗi/exception đều trở thành `Diagnostic`. `IOException`, `IllegalArgumentException` hoặc lỗi từ code thành phần có thể được ném trực tiếp; một số chẩn đoán khác vẫn có thể ra kênh `Writer`.
+1. Create a **fresh collector for each independent task** so error reports from different runs do not mix.
+2. Pass the collector to both `getTask` and `getStandardFileManager` when you want diagnostics from both the tool and the file manager.
+3. Typically iterate `getDiagnostics()` **after `call()` completes**; do not mistake a collector for an automatic console logging stream.
+4. Count `Diagnostic.Kind.ERROR` separately; warnings and notes are distinct categories.
+5. `DiagnosticCollector` retains objects in memory; on large systems, consider capping collected entries or streaming directly via `DiagnosticListener` to avoid unbounded retention.
+6. Do not assume every error/exception turns into a `Diagnostic`. `IOException`, `IllegalArgumentException`, or component errors may be thrown directly; other messages may still be written to the `Writer` stream.
 
-Nếu không chỉ định listener, công cụ sẽ có cơ chế mặc định để định dạng diagnostics. Khi cần dữ liệu có cấu trúc, truyền listener một cách tường minh.
+If no listener is specified, the tool uses a default mechanism to format diagnostics. When structured data is needed, pass a listener explicitly.
 
-## 5. Quản lý tài nguyên: ai có nghĩa vụ đóng?
+## 5. Resource Management: Who Is Responsible for Closing?
 
-`StandardJavaFileManager` kế thừa `JavaFileManager` và `Closeable` / `AutoCloseable`; đây là tài nguyên quan trọng nhất khi nhúng compiler/javadoc.
+`StandardJavaFileManager` extends `JavaFileManager` and `Closeable` / `AutoCloseable`; it is the most important resource to manage when embedding the compiler or Javadoc.
 
-**Quy tắc chủ sở hữu:** thành phần **tạo/lấy một file manager mà mình quản lý** phải đóng khi hoàn tất; nếu một API nhận manager do bên gọi truyền vào, không mặc định đóng tài nguyên của bên gọi khi vẫn còn nhu cầu sử dụng.
+**Ownership rule:** whichever component **creates/obtains and manages a file manager** must close it when finished; if an API receives a caller-supplied manager, it should not close the caller's resource prematurely while the caller still needs it.
 
-Mẫu đơn giản:
+Simple pattern:
 
 ```java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -135,39 +135,39 @@ DiagnosticCollector<JavaFileObject> diagnostics =
 try (StandardJavaFileManager manager =
              compiler.getStandardFileManager(
                      diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
-    // Chọn source files, class output, options; gọi getTask(...).call().
+    // Select source files, class output, options; call getTask(...).call().
 }
-// StandardJavaFileManager.close() được gọi dù task thành công hay ném exception.
+// StandardJavaFileManager.close() is called whether the task succeeds or throws.
 ```
 
-Đây là **đoạn mẫu**, cần import `javax.tools.*`, `java.util.Locale`, `java.nio.charset.StandardCharsets`; các biến source và task được tạo trong `try` tùy ứng dụng.
+This is a **pattern snippet**, requiring `javax.tools.*`, `java.util.Locale`, and `java.nio.charset.StandardCharsets`; source and task variables are constructed inside `try` as needed.
 
-Điểm khác biệt cần ghi nhớ:
+Key distinctions to remember:
 
-- **`JavaCompiler` / `DocumentationTool`** là đối tượng công cụ, **không phải `AutoCloseable`**. Không gọi `compiler.close()`.
-- `CompilationTask` / `DocumentationTask` không phải stream để đóng. Gọi `call()` để thực thi; mỗi task được tạo để thực thi theo vòng đời một lần.
-- `StandardJavaFileManager.close()` giải phóng các tài nguyên nó mở trực tiếp hoặc gián tiếp, gồm các file/archive handles có liên quan. `flush()` chỉ đẩy các output đang chờ, **không tương đương close**.
-- `try-with-resources` đảm bảo gọi `close()` cả khi lỗi; exception từ `close` có thể là suppressed exception khi một exception khác đã xảy ra trong khối.
-- `DiagnosticCollector` chỉ chứa dữ liệu đã ghi nhận, không có lệnh `close()`; nếu lưu collector trong cache/static collection sẽ kéo dài thời gian tồn tại của diagnostics và tham chiếu tới source.
-- Nếu **ứng dụng tự mở** một `InputStream`, `OutputStream`, `Reader` hoặc `Writer` chứa file/zip, chính ứng dụng cần đóng chúng. Đừng nghĩ đóng file manager tự động đóng mọi stream **tự tạo bên ngoài**.
-- `FileManager` chuẩn có hỗ trợ việc mở lại trong một số tình huống theo hợp đồng API, nhưng với công việc chia phạm vi rõ ràng, mô hình dễ kiểm soát nhất vẫn là **manager sống trong một `try`**, kết thúc task rồi đóng.
-- Các tệp đầu ra `.class` hoặc thư mục Javadoc **không tự bị xóa** bởi `close()`; cần quy trình thu hồi/dọn tệp riêng nếu chúng chỉ là tệp tạm.
+- **`JavaCompiler` / `DocumentationTool`** are tool objects, **not `AutoCloseable`**. Never call `compiler.close()`.
+- `CompilationTask` / `DocumentationTask` are not closeable streams. Call `call()` to execute; each task is single-use.
+- `StandardJavaFileManager.close()` releases resources it opened directly or indirectly, including associated file/archive handles. `flush()` only flushes buffered output and **is not equivalent to close**.
+- `try-with-resources` ensures `close()` runs even on failure; an exception from `close()` becomes a suppressed exception if an earlier exception occurred in the block.
+- `DiagnosticCollector` merely holds recorded data and has no `close()` method; keeping collectors in caches or static collections extends the lifetime of diagnostics and source references.
+- If the **application itself opens** an `InputStream`, `OutputStream`, `Reader`, or `Writer` over a file/zip, the application itself must close them. Do not assume closing the file manager automatically closes **externally opened** streams.
+- A standard `FileManager` supports reopening in certain scenarios per the API contract, but for cleanly scoped tasks, the easiest-to-reason-about pattern remains **scoping the manager inside a `try` block**, finishing the task, and closing it.
+- Output `.class` files or Javadoc directories are **not deleted** by `close()`; a separate cleanup step is needed if they are temporary artifacts.
 
-Một hệ thống server thường cần cả **giới hạn bộ nhớ/disk**, tránh biên dịch hàng trăm nguồn khổng lồ đồng thời, giới hạn thời gian xử lý ở tầng thực thi và kiểm soát tệp tạm trên ổ đĩa.
+Server systems often also need **memory/disk limits** to avoid compiling hundreds of huge sources concurrently, execution timeouts at the orchestration layer, and strict control over temporary disk files.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: biên dịch lỗi, thu diagnostics, tạo Javadoc và đóng tài nguyên
+## 6. Complete Java 17+ Example: Failing Compile, Collecting Diagnostics, Generating Javadoc, and Closing Resources
 
-Chương trình bên dưới thể hiện trọn vòng đời **công cụ nhúng**:
+The program below demonstrates the full **embedded tools** lifecycle:
 
-1. Lấy compiler và Javadoc tool từ JDK.
-2. Tạo source Java **có lỗi cú pháp**; biên dịch và thu một lỗi bằng `DiagnosticCollector`.
-3. Sửa source; biên dịch lần nữa với collector mới.
-4. Tạo Javadoc HTML từ source hợp lệ bằng `DocumentationTool`, dùng file manager riêng.
-5. Dùng `try-with-resources` đóng từng `StandardJavaFileManager`, rồi xóa thư mục làm việc tạm ngay cả khi xảy ra lỗi.
+1. Obtain the compiler and Javadoc tool from the JDK.
+2. Create Java source **with a syntax error**; compile and collect one error via `DiagnosticCollector`.
+3. Fix the source; compile again with a new collector.
+4. Generate HTML Javadoc from the valid source using `DocumentationTool` and its own file manager.
+5. Use `try-with-resources` to close each `StandardJavaFileManager`, then delete the temporary working directory even if errors occur.
 
-Không cần database, network, dependency bên ngoài, hay nguồn file người dùng. JDK 17+ có các module tool là đủ.
+No database, network, external libraries, or user-supplied files are needed. JDK 17+ with the tool modules is sufficient.
 
-Lưu dưới tên **`EmbeddedToolsDemo.java`**:
+Save as **`EmbeddedToolsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -268,14 +268,14 @@ public class EmbeddedToolsDemo {
 }
 ```
 
-Tại thư mục trống chứa file Java:
+In an empty directory containing the Java file:
 
 ```bash
 javac --release 17 -encoding UTF-8 EmbeddedToolsDemo.java
 java EmbeddedToolsDemo
 ```
 
-**Stdout chính xác đã kiểm thử bằng OpenJDK 24**:
+**Exact stdout verified on OpenJDK 24**:
 
 ```text
 invalid successful: false
@@ -286,36 +286,36 @@ javadoc successful: true
 javadoc index exists: true
 ```
 
-Đầu ra trên phiên bản compiler khác có thể khác về số lượng hoặc cách diễn đạt một số diagnostics; ví dụ được thiết kế để có một lỗi rõ ràng trên JDK thử nghiệm. Với ứng dụng thật, kiểm thử thông qua `Kind`, vị trí và kết quả task thay vì cố định câu chữ lỗi compiler.
+Output on other compiler versions may vary in the number or wording of certain diagnostics; the example is crafted to produce one clear error on the test JDK. In real applications, assert on `Kind`, positions, and task results rather than exact compiler error strings.
 
-### Vì sao ví dụ chạy được mà không cần build tool?
+### Why Does This Example Run Without a Build Tool?
 
-- `getSystemJavaCompiler()` và `getSystemDocumentationTool()` lấy công cụ từ các module JDK hiện diện. Nếu chỉ chạy trên runtime đã rút gọn và bỏ `jdk.compiler` hoặc `jdk.javadoc`, chúng có thể trả `null`. Mã kiểm tra trước khi dùng.
-- `Files.writeString` tạo một source file mới trong thư mục tạm. Có hai phiên bản: `INVALID` có `return ;` trong method trả `int` nên biên dịch thất bại; `VALID` thay bằng `return 42;`.
-- Mỗi lần gọi helper `compile` có **collector mới, file manager mới**, nên số lỗi của lần thứ hai không bị trộn với lần thứ nhất.
-- `manager.getJavaFileObjectsFromPaths(...)` chuyển `Path` thành `JavaFileObject` dùng cho `getTask`.
-- `manager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, ...)` điều khiển output `.class`, không phụ thuộc thư mục làm việc.
-- `--release 17` yêu cầu code được biên dịch theo API và ngôn ngữ Java 17. **Chỉ đặt `--release` khi JDK tool đang chạy hỗ trợ giá trị đó.**
-- `DocumentationTool.getTask(out, fileManager, diagnosticListener, docletClass, options, compilationUnits)` được gọi với `docletClass=null` nên sử dụng Standard Doclet. `-quiet` giảm một số output và `-d` chỉ đường thư mục tài liệu HTML.
-- `Files.exists(site.resolve("index.html"))` chỉ là phép kiểm tra output tối thiểu. Trong CI nên kiểm tra số trang, liên kết và nội dung đáng mong đợi nếu cần bảo đảm tài liệu thực sự hoàn chỉnh.
-- Khối `finally` dùng `Files.walk` rồi xóa từ **đường dẫn con tới cha**. Do `paths.sorted(...).toList()` tạo danh sách trước khi xóa, không sửa cấu trúc traversal khi đang đọc stream; `try-with-resources` đóng stream duyệt file.
+- `getSystemJavaCompiler()` and `getSystemDocumentationTool()` obtain tools from the JDK modules present. On a stripped runtime lacking `jdk.compiler` or `jdk.javadoc`, they may return `null`. The code checks before using them.
+- `Files.writeString` creates a new source file in the temporary directory. There are two versions: `INVALID` has `return ;` in an `int`-returning method so compilation fails; `VALID` replaces it with `return 42;`.
+- Each call to the `compile` helper uses a **fresh collector and fresh file manager**, so errors from the first run never leak into the second.
+- `manager.getJavaFileObjectsFromPaths(...)` converts `Path` into `JavaFileObject` for `getTask`.
+- `manager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, ...)` directs `.class` output independently of the working directory.
+- `--release 17` compiles against Java 17 APIs and language rules on tools supporting that level. **Only set `--release` to versions supported by the running JDK tool.**
+- `DocumentationTool.getTask(out, fileManager, diagnosticListener, docletClass, options, compilationUnits)` is called with `docletClass=null`, selecting the Standard Doclet. `-quiet` suppresses informational output and `-d` specifies the HTML documentation directory.
+- `Files.exists(site.resolve("index.html"))` is only a minimal output check. In CI, verify page counts, links, and expected content if complete documentation output must be guaranteed.
+- The `finally` block uses `Files.walk` and deletes from **child paths up to parent**. Collecting `paths.sorted(...).toList()` first avoids mutating directory contents while reading the stream; `try-with-resources` closes the traversal stream.
 
-**Vì sao không in toàn bộ chẩn đoán?** Kết quả text chi tiết phụ thuộc JDK/compiler và locale. Bài học minh họa giá trị **có cấu trúc, ổn định hơn** là `true/false` và số `Diagnostic.Kind.ERROR`. Ứng dụng thật có thể dùng collector để hiển thị thông tin dòng/cột/đường dẫn theo nhu cầu.
+**Why not print all diagnostics?** Detailed text output varies by JDK/compiler and locale. The lesson illustrates **more stable, structured values**: `true/false` and the count of `Diagnostic.Kind.ERROR`. Real applications can use the collector to render line/column/path details as required.
 
-## 7. Phân tích dòng chẩn đoán để xây báo cáo lỗi hữu ích
+## 7. Parsing Diagnostics to Build Useful Error Reports
 
-Một diagnostic có thể được biểu diễn bằng model:
+A diagnostic can be modeled as:
 
 ```text
 kind:   ERROR
 source: Example.java
 line:   4
-column: tùy compiler
-code:   mã riêng của compiler
-text:   thông điệp theo Locale được yêu cầu
+column: compiler-dependent
+code:   compiler-specific code
+text:   message in the requested Locale
 ```
 
-Đây là **dạng dữ liệu minh họa**, không phải toàn bộ stdout cố định của chương trình ở trên. Để biến thành thông báo báo cáo:
+This is an **illustrative data representation**, not the fixed stdout of the program above. To turn it into formatted report lines:
 
 ```java
 for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
@@ -331,73 +331,73 @@ for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
 }
 ```
 
-Đây là trích đoạn cần đặt trong phạm vi có biến `diagnostics` và imports phù hợp; **không độc lập**. Nếu dữ liệu từ source không tin cậy, đường dẫn và diagnostic text cần được escape/ẩn thông tin nội bộ khi đưa lên UI. Một đường dẫn tuyệt đối có thể để lộ thư mục của máy CI/server.
+This snippet must be placed in a scope with a `diagnostics` variable and appropriate imports; it is **not standalone**. When handling untrusted inputs, paths and diagnostic text must be escaped or have internal paths stripped before displaying in a UI. Absolute paths can leak server/CI directory layouts.
 
-Khi cần **chẩn đoán ngay trong thời gian thực** thay vì giữ danh sách:
+When **real-time diagnostics** are needed instead of buffering a list:
 
 ```java
 DiagnosticListener<JavaFileObject> listener = diagnostic -> {
     if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
-        // Chuyển sự kiện sang tầng logging/reporting phù hợp.
+        // Forward event to an appropriate logging/reporting layer.
         System.err.println(diagnostic.getMessage(Locale.ROOT));
     }
 };
 ```
 
-Trích đoạn này không độc lập, cần import `DiagnosticListener` và `Locale`. Trong server/IDE, tránh block thread của compiler bằng I/O kéo dài hoặc ném unchecked exception từ listener; nếu gửi sang queue, thiết kế mức giới hạn và lưu thứ tự/scope của từng tác vụ.
+This snippet is not standalone and requires importing `DiagnosticListener` and `Locale`. In servers/IDEs, avoid blocking the compiler thread with slow I/O or throwing unchecked exceptions from a listener; if forwarding to a queue, enforce bounds and preserve task scope/ordering.
 
-## 8. Phân biệt `call()` trả thất bại với exception của công cụ
+## 8. Distinguishing `call()` Failure from Tool Exceptions
 
-Trong API:
+In the API:
 
-- `CompilationTask.call()` và `DocumentationTask.call()` là thao tác chính để thực thi task. Trên trường hợp compile/doc không đạt, kết quả có thể là `false` cùng diagnostics.
-- Nhưng tạo task với options không hợp lệ, file manager bị lỗi, component tự định nghĩa (annotation processor/doclet) ném exception hoặc lỗi I/O có thể **ném exception**, không chỉ trả `false`.
-- Vì vậy **không được đánh đồng “không có Diagnostic.Kind.ERROR” với “chắc chắn thành công”**. Kiểm tra **cả kết quả task, chẩn đoán và mọi exception**.
-- `Boolean.TRUE.equals(task.call())` hữu ích khi logic của bạn muốn xử lý giá trị an toàn; không che mất exception. Trong ví dụ `compile`, method ném `IOException` từ cấu hình/quản lý file khi cần; `main` có `throws Exception` để bài học gọn.
+- `CompilationTask.call()` and `DocumentationTask.call()` are the main execution entry points. When compilation or doc generation fails normally, they can return `false` alongside diagnostics.
+- However, invalid task options, broken file managers, exceptions thrown by custom components (annotation processors/doclets), or I/O failures can **throw exceptions**, rather than merely returning `false`.
+- Therefore, **never equate “no `Diagnostic.Kind.ERROR`” with “guaranteed success”**. Inspect **the task return value, diagnostics, and any thrown exceptions**.
+- `Boolean.TRUE.equals(task.call())` helps handle the return value safely without hiding exceptions. In the `compile` example, the method propagates `IOException` from file configuration/management as needed, while `main` declares `throws Exception` to keep the lesson concise.
 
-Tổ chức xử lý cho production:
+Production error-handling structure:
 
 ```text
 try (StandardJavaFileManager manager = ...) {
-    tạo source units + cấu hình output
-    tạo task + gọi call()
-    kiểm tra Boolean result và DiagnosticCollector
+    create source units + configure output
+    create task + invoke call()
+    inspect Boolean result and DiagnosticCollector
 } catch (IOException e) {
-    báo lỗi truy cập file / đóng manager
+    report file access / manager close error
 } catch (IllegalArgumentException e) {
-    báo lỗi options / argument không hợp lệ
+    report invalid options / arguments
 } catch (RuntimeException e) {
-    nhận diện lỗi component/provider, log an toàn rồi xử lý
+    identify component/provider failure, log safely, and handle
 } finally {
-    dọn tệp tạm do ứng dụng tạo
+    clean up temporary files created by the application
 }
 ```
 
-Đây là **pseudocode quy trình**, không phải code Java có thể biên dịch. Đừng gom mọi exception thành một chuỗi `"compilation failed"` mà mất stack trace phục vụ vận hành; đồng thời không trả nguyên đường dẫn/nội dung source bí mật cho người dùng không có quyền.
+This is **workflow pseudocode**, not compilable Java code. Do not collapse all exceptions into a generic `"compilation failed"` string that discards stack traces needed by operations; at the same time, never expose raw internal paths or confidential source content to unauthorized users.
 
-## 9. `flush`, `close` và tái sử dụng file manager
+## 9. `flush`, `close`, and Reusing the File Manager
 
-| Hành động | Ý nghĩa | Khi nào dùng |
+| Action | Meaning | When to Use |
 | --- | --- | --- |
-| `manager.flush()` | Đẩy tài nguyên output đang chờ flush; **không giải phóng toàn bộ file handle**. | Khi có lý do cụ thể cần nhìn output nhưng vẫn giữ manager cho task tiếp. |
-| `manager.close()` | Giải phóng tài nguyên được manager mở trực tiếp/gián tiếp; có thể ném `IOException`. | Khi scope sử dụng kết thúc, thông qua `try-with-resources`. |
-| `InputStream.close()`, `OutputStream.close()` | Đóng stream do ứng dụng hoặc file object mở. | Khi hoàn tất đọc/ghi; thường gói trong `try-with-resources` riêng. |
-| Xóa thư mục tạm / file đầu ra | Thu hồi dữ liệu persist trên disk sau khi không còn cần. | Do ứng dụng quyết định; việc đóng manager không tự xóa artifact. |
-| `DiagnosticCollector.getDiagnostics()` | Đọc thông báo đã thu thập; không mở/đóng file. | Sau task, hoặc theo quy trình reporting được thiết kế. |
+| `manager.flush()` | Flushes pending output buffers; **does not release all file handles**. | When you specifically need output visible while keeping the manager open for another task. |
+| `manager.close()` | Releases resources opened directly/indirectly by the manager; may throw `IOException`. | When the usage scope ends, via `try-with-resources`. |
+| `InputStream.close()`, `OutputStream.close()` | Closes streams opened by the application or a file object. | When reading/writing finishes; usually in a separate `try-with-resources`. |
+| Deleting temp directories / output files | Reclaims persisted data on disk once no longer needed. | Controlled by the application; closing the manager does not delete artifacts. |
+| `DiagnosticCollector.getDiagnostics()` | Reads collected messages; opens/closes no files. | After task execution, or per your reporting workflow. |
 
-API cho phép **reuse một `StandardJavaFileManager` qua nhiều task** để cache tệp JAR/classpath khi thích hợp. Tuy nhiên, manager có trạng thái (locations, caches, output), nên cần quản lý thời gian sống và tránh chia sẻ vô điều kiện giữa các task chạy đồng thời.
+The API allows **reusing a `StandardJavaFileManager` across multiple tasks** to cache JAR/classpath metadata where appropriate. However, the manager holds state (locations, caches, output settings), so manage its lifetime carefully and avoid sharing it blindly across concurrent tasks.
 
-Cách chọn:
+How to choose:
 
-- **Ứng dụng đơn giản hoặc cần cô lập từng lượt:** tạo manager cho mỗi task như ví dụ, đóng khi task kết thúc. Dễ tránh rò tài nguyên và lẫn cấu hình.
-- **Build service xử lý nhiều lần với classpath ổn định:** có thể nghiên cứu reuse manager để giảm overhead đọc JAR; vẫn phải có ownership rõ, cấu hình đồng bộ, đo hiệu quả và đóng cuối scope.
-- **Công cụ/framework tự cấp manager:** kiểm tra hợp đồng ownership trước khi đóng; không tùy tiện đóng manager mà framework vẫn dùng.
+- **Simple apps or strict per-run isolation:** create a manager per task as shown in the example and close it when the task ends. This easily avoids resource leaks and configuration bleed.
+- **Build services handling repeated runs with stable classpaths:** consider reusing a manager to reduce JAR-reading overhead; maintain clear ownership, consistent configuration, measure the benefit, and close at scope end.
+- **Tools/frameworks supplying their own manager:** check the ownership contract before closing; never close a manager that the framework continues using.
 
-Khi `close()` gây exception trong lúc một exception từ `call()` đang được ném, Java try-with-resources giữ exception chính và ghi exception lúc close ở `getSuppressed()`; không quên kiểm tra suppressed exceptions khi điều tra lỗi khó tái hiện.
+If `close()` throws while `call()` already threw an exception, Java's `try-with-resources` preserves the primary exception and attaches the close exception via `getSuppressed()`; remember to inspect suppressed exceptions when investigating elusive failures.
 
-## 10. Nhúng Javadoc: lấy diagnostics và đóng StandardJavaFileManager
+## 10. Embedding Javadoc: Capturing Diagnostics and Closing `StandardJavaFileManager`
 
-`DocumentationTool` có cách gọi gần compiler, nhưng phần tạo tài liệu có thêm **doclet** và options riêng:
+`DocumentationTool` follows a similar pattern to the compiler, but doc generation adds **doclets** and its own options:
 
 ```java
 DocumentationTool javadoc = ToolProvider.getSystemDocumentationTool();
@@ -415,19 +415,19 @@ try (StandardJavaFileManager manager =
     boolean ok = javadoc.getTask(
             null, manager, diagnostics, null,
             List.of("-d", "build/api-docs"), sources).call();
-    // Dùng ok + diagnostics để đánh giá kết quả.
+    // Use ok + diagnostics to evaluate the result.
 }
 ```
 
-Đây là **trích đoạn minh họa**, cần đã tồn tại file `src/Example.java`, thư mục/đường output phù hợp và imports. `null` ở tham số `docletClass` chọn **Standard Doclet**; nếu cung cấp class doclet, nó chạy như mã Java trong tiến trình tạo tài liệu.
+This is an **illustrative excerpt**, requiring an existing `src/Example.java`, valid output directory/path, and imports. Passing `null` for `docletClass` selects the **Standard Doclet**; if a custom doclet class is supplied, it runs as Java code inside the documentation process.
 
-Phần chẩn đoán của Javadoc có thể đến từ phân tích Java, doclint, phần sinh HTML và custom doclet. `DiagnosticCollector` là kênh chuẩn để thu chúng, nhưng vẫn cần kiểm tra kết quả `call()` và exception. Nếu viết **custom doclet** trong module `jdk.javadoc.doclet`, công cụ cung cấp thêm `Reporter` cho mã doclet phát note/warning/error; đó là vai trò của người **viết doclet**, còn `DocumentationTool` là API của người **gọi công cụ**.
+Javadoc diagnostics can come from Java analysis, `doclint`, HTML generation, and custom doclets. `DiagnosticCollector` is the standard channel for collecting them, though you must still check `call()` and exceptions. When writing a **custom doclet** in `jdk.javadoc.doclet`, the tool provides `Reporter` for doclet code to emit notes/warnings/errors; that is the **doclet author's** role, whereas `DocumentationTool` is the **tool caller's** API.
 
-Tách rõ **đóng file manager của JavaDoc API** với **đọc/ghi output** của doclet: file `index.html` và các tệp khác vẫn nằm trên disk sau khi manager đóng; dọn dẹp tệp tạm hoặc xuất bản tài liệu là trách nhiệm của ứng dụng.
+Separate **closing the Javadoc API's file manager** from **reading/writing doclet outputs**: `index.html` and other files remain on disk after the manager closes; cleaning up temp files or publishing documentation is the application's responsibility.
 
-## 11. Khi nào dùng `java.util.spi.ToolProvider.findFirst`?
+## 11. When to Use `java.util.spi.ToolProvider.findFirst`?
 
-Nếu chỉ muốn chạy một lệnh công cụ tương tự CLI và nhận mã thoát/text, API SPI tiện hơn:
+If you only want to run a tool command like the CLI and capture its exit code and text output, the SPI API is more convenient:
 
 ```java
 var tool = java.util.spi.ToolProvider.findFirst("javac")
@@ -448,22 +448,22 @@ System.out.println("exit: " + exit);
 System.out.println("stderr chars: " + stderr.getBuffer().length());
 ```
 
-**Đây là trích đoạn minh họa, không độc lập**: yêu cầu file `src/Example.java`, đường `build/classes` được chuẩn bị và JDK provider `javac` hiện diện. `StringWriter` lưu dữ liệu trong bộ nhớ; với output lớn nên định hướng output qua writer thích hợp hoặc kiểm soát dung lượng, và đóng writer mà ứng dụng sở hữu khi kết thúc.
+**This is an illustrative excerpt, not standalone**: it requires `src/Example.java`, a prepared `build/classes` path, and the JDK's `javac` provider. `StringWriter` buffers data in memory; for large outputs, direct output through an appropriate writer or cap buffer sizes, and close writers owned by the application when finished.
 
-`run(...)` trả **`int`**, giá trị `0` biểu thị thành công; kết quả khác 0 là lỗi theo quy ước riêng của công cụ. Tuy nhiên, **stdout/stderr ở dạng chuỗi text**, không tự cung cấp `Diagnostic.getLineNumber()` hay `Diagnostic.getSource()`. Nếu ứng dụng cần map lỗi compiler về vị trí source để IDE đánh dấu, `JavaCompiler.getTask` và collector thường phù hợp hơn.
+`run(...)` returns an **`int`**, where `0` means success and non-zero means a tool-specific error. However, **stdout/stderr are plain text strings** and do not automatically provide `Diagnostic.getLineNumber()` or `Diagnostic.getSource()`. If your application needs to map compiler errors to source locations for IDE highlighting, `JavaCompiler.getTask` with a collector is usually a better fit.
 
-Trong module JDK hiện đại:
+In modular JDKs:
 
-- `javax.tools.ToolProvider.getSystemJavaCompiler()` tìm compiler của `jdk.compiler` nếu module đó hiện diện.
-- `javax.tools.ToolProvider.getSystemDocumentationTool()` tìm Javadoc của `jdk.javadoc` nếu module đó hiện diện.
-- `java.util.spi.ToolProvider.findFirst("javac")` hoặc `findFirst("javadoc")` dùng service provider theo tên tool.
-- Một runtime tùy biến từ `jlink` có thể thiếu những module tool; **không giả định cứ có JVM là có compiler/Javadoc**.
+- `javax.tools.ToolProvider.getSystemJavaCompiler()` finds the compiler from `jdk.compiler` if that module is present.
+- `javax.tools.ToolProvider.getSystemDocumentationTool()` finds Javadoc from `jdk.javadoc` if that module is present.
+- `java.util.spi.ToolProvider.findFirst("javac")` or `findFirst("javadoc")` discovers service providers by tool name.
+- A custom runtime built with `jlink` may omit those tool modules; **never assume having a JVM implies having the compiler or Javadoc**.
 
-Không sử dụng `javax.tools.ToolProvider.getSystemToolClassLoader()`: phương thức đó đã **deprecated từ Java 9** và JDK hiện hành không cung cấp classloader cũ theo cách này.
+Do not use `javax.tools.ToolProvider.getSystemToolClassLoader()`: that method has been **deprecated since Java 9**, and modern JDKs do not provide the legacy tool class loader that way.
 
-## 12. Lưu ý module Java 9+ và môi trường triển khai
+## 12. Java 9+ Module and Deployment Notes
 
-Ứng dụng có `module-info.java` dùng compiler/documentation API cần khai báo module API:
+An application with `module-info.java` using compiler/documentation APIs must declare the API module:
 
 ```java
 module my.embedded.tools {
@@ -471,78 +471,78 @@ module my.embedded.tools {
 }
 ```
 
-`java.compiler` chứa các API `javax.tools`. Triển khai hệ thống còn cần có **provider thực thi** `jdk.compiler` cho compiler và `jdk.javadoc` cho Javadoc. Module runtime có thể tạo bằng `jlink`; chỉ thêm `java.compiler` không mặc định bảo đảm cả hai công cụ có sẵn.
+`java.compiler` contains the `javax.tools` APIs. System implementations also require the **implementation providers** `jdk.compiler` for compilation and `jdk.javadoc` for Javadoc. Runtime images can be assembled with `jlink`; requiring `java.compiler` alone does not guarantee either tool is present at runtime.
 
-Đối với Java application chạy trên classpath (như ví dụ), không cần `module-info.java`. Ví dụ yêu cầu **JDK đầy đủ**, vì runtime đã rút gọn có thể không cung cấp compiler hoặc documentation tool. Thử `ToolProvider.getSystemJavaCompiler()` và `getSystemDocumentationTool()` ngay khi khởi động tác vụ, và báo lỗi rõ nếu trả `null`.
+For Java applications running on the classpath (as in the example), no `module-info.java` is needed. The example requires a **full JDK**, because a stripped runtime may lack the compiler or documentation tool. Check `ToolProvider.getSystemJavaCompiler()` and `getSystemDocumentationTool()` up front when starting the task, and report a clear error if either returns `null`.
 
-Khi biên dịch mã ở version khác, `--release 17` giúp giới hạn API/ngôn ngữ nền tảng theo Java 17 trên tool hỗ trợ mức đó. Đừng dùng `-source`/`-target` rồi kết luận chương trình chỉ dùng API của nền tảng đích; `--release` là lựa chọn phù hợp hơn cho kiểm tra tương thích với Java runtime đích.
+When compiling for a different target version, `--release 17` restricts platform APIs and language features to Java 17 on supporting tools. Do not use `-source`/`-target` and assume the program uses only the target platform's APIs; `--release` is the right choice for verifying compatibility with a target Java runtime.
 
-## 13. Tính an toàn, hiệu năng và giới hạn của công cụ nhúng
+## 13. Safety, Performance, and Limits of Embedded Tools
 
-**Chẩn đoán tốt và đóng file manager mới giải quyết vòng đời I/O.** Công cụ nhúng vẫn có thể tiêu thụ CPU/RAM, chạy plugin và xử lý mã không đáng tin. Các vấn đề hiện hành:
+**Good diagnostics and closing the file manager only address the I/O lifecycle.** Embedded tools can still consume CPU/RAM, run plugins, and process untrusted code. Current concerns:
 
-1. **Kiểm soát mã nguồn nhập vào.** Compiler phân tích code theo Java language, nhưng các annotation processors và plugin build có thể **thực thi mã Java** trong quá trình biên dịch. Javadoc có thể chạy custom doclet. Không coi việc gọi compiler hay Javadoc trong cùng JVM là sandbox an toàn cho source/plugin độc hại.
-2. **Giảm quyền/đặt giới hạn.** Với nguồn từ người dùng bên ngoài, cân nhắc dịch vụ hoặc process bị cô lập, giới hạn file system/network, thời gian chạy, CPU, memory và số lượng tác vụ đồng thời. Các API `javax.tools` **không tự tạo sandbox**.
-3. **Tắt annotation processing nếu không cần.** Với compiler có hỗ trợ, dùng option `-proc:none` khi cần tránh chạy processors; chú ý các plugin khác và classpath/modulepath vẫn phải kiểm soát.
-4. **Không thu thập vô hạn.** Compiler có thể phát rất nhiều diagnostics; `DiagnosticCollector` lưu tất cả trong RAM. Cân nhắc giới hạn số diagnostic báo cáo, cắt gọn log và đặt ngưỡng input.
-5. **Quản lý đường dẫn.** Không cho user tùy ý chọn `-d` tới thư mục nhạy cảm; sanitize tên file/đường dẫn, dùng thư mục tạm cách ly, tránh path traversal, symlink race trong môi trường nhiều tenant.
-6. **Không làm lộ source.** Chẩn đoán có thể lộ tên file, source fragment và đường dẫn hệ thống. Phân loại quyền xem, che thông tin nhạy cảm và không gửi toàn bộ compiler output sang log công khai.
-7. **Đảm bảo cleanup.** Đóng file managers và streams; xóa file tạm khi hợp lệ; nếu cần lưu artifact, chuyển đến nơi có chính sách lưu trữ rõ ràng.
-8. **Phiên bản JDK và tái lập.** Compiler/Javadoc mỗi JDK có thể thay đổi diagnostics, doclint và định dạng HTML; khóa toolchain trong CI, test các điều kiện quan trọng qua `kind`, mã thoát và nội dung file, tránh phụ thuộc message text từng ký tự.
+1. **Control input sources.** The compiler parses code according to the Java language, yet annotation processors and build plugins can **execute Java code** during compilation. Javadoc can execute custom doclets. Never treat running the compiler or Javadoc in the same JVM as a safe sandbox for malicious sources or plugins.
+2. **Restrict privileges and set limits.** For externally submitted code, consider an isolated service or process with restricted filesystem/network access, execution timeouts, CPU/memory caps, and concurrency limits. The `javax.tools` APIs **do not create a sandbox**.
+3. **Disable annotation processing when unneeded.** On supporting compilers, pass `-proc:none` when you want to avoid running processors; note that other plugins and classpath/modulepath entries must still be controlled.
+4. **Do not buffer unbounded diagnostics.** A compiler can emit huge numbers of diagnostics; `DiagnosticCollector` keeps all of them in RAM. Consider capping reported diagnostics, truncating logs, and limiting input size.
+5. **Manage paths safely.** Do not let users arbitrarily set `-d` to sensitive directories; sanitize filenames/paths, use isolated temporary directories, and guard against path traversal and symlink races in multi-tenant environments.
+6. **Prevent source leakage.** Diagnostics can reveal filenames, source fragments, and system paths. Enforce authorization checks, redact sensitive details, and avoid dumping raw compiler output to public logs.
+7. **Ensure cleanup.** Close file managers and streams; remove temporary files appropriately; when persisting artifacts, move them to storage with clear retention policies.
+8. **JDK versions and reproducibility.** Compiler/Javadoc versions may alter diagnostics, `doclint`, and HTML output; pin toolchains in CI and test key behaviors via `kind`, exit codes, and output files rather than character-by-character message text.
 
-Nếu nhiều request trong server đồng thời dùng compiler/Javadoc, mô hình **mỗi request có collector và manager riêng** dễ cô lập dữ liệu. Chỉ reuse/caching khi hiểu rõ thread safety và hợp đồng ownership của provider.
+When multiple server requests invoke the compiler/Javadoc concurrently, **giving each request its own collector and manager** cleanly isolates state. Only reuse/cache managers when you thoroughly understand the provider's thread-safety and ownership contracts.
 
-## 14. Lỗi thường gặp và xử lý
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng/nhầm lẫn | Nguyên nhân và cách khắc phục |
+| Symptom / Misconception | Cause and Resolution |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler() == null` | Runtime thiếu `jdk.compiler` hoặc provider không hiện diện; chạy trên JDK đầy đủ hoặc cấu hình module khi xây runtime. |
-| `getSystemDocumentationTool() == null` | Thiếu `jdk.javadoc`; kiểm tra JDK/jlink image. |
-| Có `false` nhưng không có lỗi hiển thị | Chưa truyền collector/listener vào `getTask`, có diagnostic ra kênh writer khác, hoặc lỗi được báo bằng exception. |
-| Collector của lần 2 chứa lỗi từ lần 1 | Tái sử dụng collector; tạo mới cho mỗi nhiệm vụ độc lập. |
-| `getSource() == null` hay dòng `-1` | Có diagnostic không gắn source/vị trí; hiển thị placeholder an toàn thay vì dereference. |
-| Lỗi path/classpath không dễ đọc | Cấu hình file manager/locations sai, module path hoặc file đầu vào không tồn tại; in thông tin cấu hình không nhạy cảm. |
-| `IOException` khi đóng file manager | Lỗi tài nguyên I/O; kiểm tra suppressed exceptions và xử lý/ghi log, không bỏ qua. |
-| File JAR không thể xóa/di chuyển trong khi app chạy | File manager/stream có thể còn giữ handle; kiểm tra try-with-resources và scope của cache. |
-| `flush()` rồi cho rằng mọi handle đã giải phóng | `flush` không đồng nghĩa `close`. |
-| Tác vụ trả `true` nhưng báo cáo source sai | Kiểm tra file output, số artifact, vị trí class output và việc source có đúng phiên bản. |
-| `DocumentationTool` thành công nhưng không có HTML ở đường dự kiến | Sai `-d`, doclet riêng không sinh HTML, hoặc tìm sai thư mục xuất. |
-| `java.util.spi.ToolProvider.run(...)` không có lỗi dạng `Diagnostic` | SPI CLI trả mã thoát và text; muốn chẩn đoán có cấu trúc thì dùng `JavaCompiler`/`DocumentationTool` task API. |
-| Compiler chạy rất chậm/tốn RAM | Rất nhiều source/diagnostics, annotation processors, classpath lớn hoặc quá nhiều tác vụ đồng thời; giới hạn input và đo hiệu năng. |
-| Mã build chạy trên JDK này nhưng lỗi trên JDK khác | `--release` không được hỗ trợ hoặc thay đổi cấu hình tool/provider; thống nhất JDK và target release. |
+| `ToolProvider.getSystemJavaCompiler() == null` | Runtime lacks `jdk.compiler` or a provider; run on a full JDK or include the module when building the runtime image. |
+| `getSystemDocumentationTool() == null` | Missing `jdk.javadoc`; check the JDK/jlink image. |
+| `false` returned with no visible errors | Forgot to pass a collector/listener to `getTask`, diagnostics went to another writer, or failure occurred via exception. |
+| Second run's collector contains errors from the first run | Reused collector; create a fresh collector per independent task. |
+| `getSource() == null` or line `-1` | Diagnostic has no associated source/position; display a safe placeholder instead of dereferencing blindly. |
+| Cryptic path/classpath failures | Misconfigured file manager/locations, missing module path, or nonexistent input files; log non-sensitive configuration details. |
+| `IOException` when closing file manager | I/O resource error; inspect suppressed exceptions and handle/log rather than ignoring. |
+| JAR file cannot be deleted/moved while app is running | File manager/stream may still hold an open handle; verify `try-with-resources` and cache scopes. |
+| Calling `flush()` and assuming all handles are released | `flush` is not `close`. |
+| Task returns `true` but reports wrong source | Verify output files, artifact counts, class output location, and whether the right source version was compiled. |
+| `DocumentationTool` succeeds but no HTML appears at expected path | Wrong `-d`, custom doclet does not emit HTML, or checking the wrong output directory. |
+| `java.util.spi.ToolProvider.run(...)` produces no `Diagnostic` objects | CLI SPI returns an exit code and text; use `JavaCompiler`/`DocumentationTool` task APIs for structured diagnostics. |
+| Compiler runs very slowly or uses excessive RAM | Too many sources/diagnostics, annotation processors, huge classpath, or excessive concurrency; limit inputs and profile. |
+| Build passes on one JDK but fails on another | Unsupported `--release` or tool/provider changes; standardize the JDK and target release. |
 
-### Checklist vận hành
+### Operational Checklist
 
-Trước mỗi lượt gọi công cụ nhúng, kiểm tra:
+Before each embedded tool invocation, verify:
 
-- Đã nhận đúng provider (`getSystemJavaCompiler()` hoặc `getSystemDocumentationTool()` khác `null`)?
-- Mã nguồn và đường output được cho phép? Charset và `--release` có được xác định rõ?
-- Collector/listener mới được truyền vào **cả task và file manager** khi cần?
-- Đã gọi `call()`, kiểm tra kết quả cùng các diagnostics và exceptions?
-- Đã đóng `StandardJavaFileManager` và các stream của mình bằng `try-with-resources`?
-- Đã xử lý file output/temp, chính sách lưu trữ/xóa và tránh rò dữ liệu?
-- Có hạn mức CPU/memory/disk/diagnostics nếu công cụ được gọi từ API server?
+- Did you obtain a valid non-null provider (`getSystemJavaCompiler()` or `getSystemDocumentationTool()`)?
+- Are source and output paths permitted? Are charset and `--release` specified explicitly?
+- Is a fresh collector/listener passed to **both the task and the file manager** when needed?
+- Did you invoke `call()` and check the result together with diagnostics and exceptions?
+- Are `StandardJavaFileManager` and your own streams closed via `try-with-resources`?
+- Are output/temp files handled under clear retention/deletion policies without leaking sensitive data?
+- Are CPU/memory/disk/diagnostic limits enforced if the tool is triggered from a server API?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Tình huống A.** Một lượt compile trả `false` và listener ghi `ERROR` ở dòng 4. Ứng dụng nên hiển thị gì? **Kết quả thất bại cùng loại lỗi, tên source nếu có, dòng/cột nếu có và thông điệp được escape theo giao diện.** Không coi `-1` là một dòng hợp lệ.
+**Scenario A.** A compile run returns `false` and the listener records an `ERROR` on line 4. What should the application display? **The failure status along with the error kind, source name if present, line/column if available, and UI-escaped message.** Never treat `-1` as a valid line number.
 
-**Tình huống B.** Dùng `compiler.getTask(null, null, ...)` và không đóng gì có đúng không? **Có thể chạy**, nhưng bạn không sở hữu manager tường minh để quản lý vòng đời. Nếu cần quản lý tài nguyên và nhiều tác vụ, tạo `StandardJavaFileManager` có scope rõ rồi đóng bằng `try-with-resources`.
+**Scenario B.** Is calling `compiler.getTask(null, null, ...)` without closing anything valid? **It can work**, though you do not explicitly own a manager to control its lifecycle. For proper resource management and multi-task workflows, create a scoped `StandardJavaFileManager` and close it with `try-with-resources`.
 
-**Tình huống C.** Sau `fileManager.flush()`, liệu có thể kết luận JAR đã được giải phóng? **Không.** `close()` mới là phương thức giải phóng tài nguyên của manager.
+**Scenario C.** After `fileManager.flush()`, can we conclude the JAR file handle has been released? **No.** `close()` is the method that releases the manager's resources.
 
-**Tình huống D.** Custom Javadoc doclet ném exception, collector rỗng. Có nghĩa tài liệu tạo thành công? **Không.** Phải xem kết quả `call()`, exception và file output; diagnostics không bao phủ mọi lỗi.
+**Scenario D.** A custom Javadoc doclet throws an exception and the collector is empty. Did documentation generation succeed? **No.** Always check the `call()` result, exceptions, and output files; diagnostics do not cover every failure mode.
 
-**Tình huống E.** Muốn dùng công cụ `javadoc` như CLI và chỉ lấy mã thoát cùng stdout/stderr, phải viết `DocumentationTool` đầy đủ không? **Không bắt buộc.** Có thể dùng `java.util.spi.ToolProvider.findFirst("javadoc")` rồi `run` khi JDK cung cấp provider.
+**Scenario E.** To run `javadoc` like a CLI command and capture only its exit code and stdout/stderr, must you write full `DocumentationTool` boilerplate? **Not necessarily.** You can use `java.util.spi.ToolProvider.findFirst("javadoc")` and `run` when the JDK provides the provider.
 
-## Tài liệu chính thức còn hiệu lực
+## Still-Valid Official Documentation
 
-- Java SE 26 — [`javax.tools.JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, listeners, file managers, ví dụ thu diagnostics.
-- Java SE 26 — [`javax.tools.DocumentationTool`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DocumentationTool.html): nhúng Javadoc, `getTask`, diagnostics và file manager.
-- Java SE 25/26 — [`StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html) và [`JavaFileManager`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaFileManager.html): quản lý tài nguyên, `close` và `flush`.
+- Java SE 26 — [`javax.tools.JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, listeners, file managers, diagnostic collection examples.
+- Java SE 26 — [`javax.tools.DocumentationTool`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DocumentationTool.html): embedding Javadoc, `getTask`, diagnostics, and file managers.
+- Java SE 25/26 — [`StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html) and [`JavaFileManager`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaFileManager.html): resource management, `close`, and `flush`.
 - Java SE 26 — [`Diagnostic`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/Diagnostic.html), [`DiagnosticCollector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html), [`DiagnosticListener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticListener.html).
-- Java SE 25 — [`javax.tools.ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): compiler/Javadoc providers, deprecation của `getSystemToolClassLoader`.
-- Java SE 25 — [`java.util.spi.ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html): SPI công cụ theo tên, `findFirst` và `run`.
-- Java SE 25 — [Module `jdk.javadoc`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.javadoc/module-summary.html): provider cho công cụ `javadoc` và API doclet.
+- Java SE 25 — [`javax.tools.ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): compiler/Javadoc providers, deprecation of `getSystemToolClassLoader`.
+- Java SE 25 — [`java.util.spi.ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html): named tool SPI, `findFirst`, and `run`.
+- Java SE 25 — [Module `jdk.javadoc`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.javadoc/module-summary.html): provider for the `javadoc` tool and doclet API.
 
-**Ghi nhớ:** Khi nhúng công cụ JDK vào ứng dụng, tách rõ **kết quả task, chẩn đoán và vòng đời tài nguyên**. Dùng `DiagnosticCollector` khi cần lỗi có cấu trúc; dùng `try-with-resources` để đóng `StandardJavaFileManager`; kiểm tra cả `call()` và exceptions; dọn file tạm; chỉ chạy nguồn/processors/doclets trong phạm vi tin cậy và kiểm soát. Đây là các nguyên tắc vẫn áp dụng trên các JDK hiện đại.
+**Remember:** when embedding JDK tools in an application, keep **task results, diagnostics, and resource lifecycles** clearly separated. Use `DiagnosticCollector` when structured errors are needed; use `try-with-resources` to close `StandardJavaFileManager`; check both `call()` and exceptions; clean up temporary files; and run only trusted, properly constrained sources, processors, and doclets. These principles remain applicable across modern JDKs.

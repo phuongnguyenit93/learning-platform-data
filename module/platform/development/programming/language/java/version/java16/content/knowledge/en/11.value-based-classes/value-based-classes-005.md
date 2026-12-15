@@ -1,14 +1,14 @@
-# Vì sao synchronized trên wrapper hoặc đối tượng value-based không an toàn
+# Why Synchronizing on Wrappers or Value-Based Objects Is Unsafe
 
-Trong Java, câu lệnh **synchronized** khóa một object thông qua intrinsic monitor gắn với identity của object đó. Cơ chế này hoạt động tốt khi chương trình sở hữu một object khóa riêng, có identity ổn định và được các luồng cần phối hợp sử dụng thống nhất.
+In Java, the **synchronized** statement locks an object through the intrinsic monitor associated with that object's identity. This mechanism works well when the program owns a dedicated lock object that has stable identity and is used consistently by the threads needing coordination.
 
-Các lớp wrapper như **Integer**, **Long**, **Boolean** và nhiều lớp thư viện như **Optional**, **LocalDate** là value-based class. Hợp đồng của chúng tập trung vào giá trị và không bảo đảm identity riêng cho từng instance. Vì vậy, dùng một instance thuộc nhóm này làm monitor có thể khiến những đoạn code không liên quan vô tình khóa cùng object, hoặc khiến các luồng cần phối hợp lại khóa những object khác nhau.
+Wrapper classes such as **Integer**, **Long**, **Boolean** and many library classes such as **Optional** and **LocalDate** are value-based classes. Their contract focuses on value and does not guarantee a distinct identity for each instance. Therefore, using an instance from this group as a monitor can cause unrelated code to accidentally lock the same object, or cause threads that need coordination to lock different objects.
 
-JEP 390 được đưa vào JDK 16 để cảnh báo cách sử dụng này. Nguyên tắc vẫn áp dụng trong Java hiện đại: dùng object khóa chuyên biệt do chương trình kiểm soát, hoặc API đồng bộ phù hợp trong **java.util.concurrent**.
+JEP 390 was introduced in JDK 16 to warn against this usage. The same principle still applies in modern Java: use a dedicated lock object controlled by the program, or an appropriate synchronization API in **java.util.concurrent**.
 
-## 1. synchronized khóa monitor của object như thế nào?
+## 1. How Does synchronized Lock an Object's Monitor?
 
-Mỗi object trong Java gắn với một intrinsic monitor. Khi một luồng đi vào khối **synchronized**, nó phải lấy được monitor của object được chỉ định. Nếu luồng khác đang giữ monitor đó, luồng hiện tại phải chờ.
+Every object in Java is associated with an intrinsic monitor. When a thread enters a **synchronized** block, it must acquire the monitor of the specified object. If another thread currently holds that monitor, the current thread must wait.
 
 ~~~java
 private final Object lock = new Object();
@@ -21,20 +21,20 @@ public void deposit(int amount) {
 }
 ~~~
 
-Trong ví dụ, các lời gọi đồng bộ trên cùng instance sử dụng cùng object **lock**. Monitor bảo đảm chỉ một luồng tại một thời điểm thực thi đoạn code bên trong khối đó.
+In the example, synchronized calls on the same instance use the same **lock** object. The monitor ensures that only one thread at a time executes the code inside that block.
 
-Monitor cũng tạo ra quan hệ visibility trong Java Memory Model: thao tác mở khóa trên monitor xảy ra trước một lần khóa thành công tiếp theo trên cùng monitor. Nhờ vậy, các thay đổi được thực hiện trong vùng đồng bộ có thể được luồng sau quan sát theo quy tắc happens-before.
+Monitors also establish visibility relationships in the Java Memory Model: an unlock action on a monitor happens-before every subsequent successful lock on that same monitor. Thus, changes made inside the synchronized region can be observed by a later thread according to the happens-before rule.
 
-Có hai điểm cần phân biệt:
+Two points must be distinguished:
 
-- **Monitor dựa trên identity:** hai biến chỉ phối hợp qua cùng monitor khi chúng tham chiếu tới cùng một object.
-- **equals() không quyết định monitor:** hai object có thể bằng nhau theo **equals()** nhưng vẫn là hai object khác nhau và có hai monitor riêng.
+- **Monitors are identity-based:** two variables coordinate via the same monitor only when they reference the same object.
+- **equals() does not determine the monitor:** two objects may be equal according to **equals()** while still being two different objects with two separate monitors.
 
-Do đó, một lớp có **equals()** so sánh theo giá trị không làm cho monitor của các instance bằng nhau tự động trở thành một monitor chung. Câu lệnh **synchronized** không gọi **equals()** hoặc **hashCode()** để tìm khóa.
+Consequently, a class having a value-based **equals()** does not automatically make the monitors of equal instances become a shared monitor. The **synchronized** statement does not call **equals()** or **hashCode()** to find a lock.
 
-## 2. Vì sao wrapper không phải object khóa phù hợp?
+## 2. Why Are Wrappers Not Suitable Lock Objects?
 
-Wrapper biểu diễn giá trị nguyên thủy dưới dạng object. Ví dụ, **Integer** biểu diễn một giá trị **int**. Java cung cấp factory như **Integer.valueOf()** và autoboxing để tạo wrapper thuận tiện.
+Wrappers represent primitive values as objects. For example, **Integer** represents an **int** value. Java provides factories such as **Integer.valueOf()** and autoboxing to create wrappers conveniently.
 
 ~~~java
 Integer first = Integer.valueOf(10);
@@ -43,11 +43,11 @@ Integer second = Integer.valueOf(10);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai wrapper biểu diễn cùng số nguyên. Tuy nhiên, hợp đồng value-based không cho chương trình quyền giả định rằng mỗi giá trị luôn có một object riêng hoặc các lần tạo giá trị bằng nhau luôn phải dùng chung object.
+The two wrappers represent the same integer. However, the value-based contract does not grant the program the right to assume that each value always has its own object or that creations of equal values must always share an object.
 
-Một số factory có cache theo hợp đồng API. Chẳng hạn, **Integer.valueOf(int)** bảo đảm tái sử dụng instance trong phạm vi từ **-128** đến **127**, và implementation có thể cache thêm giá trị khác. Vì thế, hai đoạn code độc lập có thể nhận cùng một wrapper từ cache dù chúng không có ý định dùng chung khóa.
+Some factories have caching per the API contract. For example, **Integer.valueOf(int)** guarantees instance reuse in the range from **-128** to **127**, and implementations may cache additional values. Thus, two independent pieces of code may receive the same wrapper from the cache even though they had no intention of sharing a lock.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public class Inventory {
@@ -62,91 +62,91 @@ public class Inventory {
 }
 ~~~
 
-Trường **LOCK** có vẻ là một khóa riêng vì được khai báo **private static final**. Nhưng object được tham chiếu vẫn là một **Integer** value-based và có thể là instance được chia sẻ từ cache. Một đoạn code khác trong cùng JVM cũng có thể lấy đúng instance đó:
+The **LOCK** field looks like a private lock because it is declared **private static final**. Yet the referenced object is still a value-based **Integer** and may be an instance shared from the cache. Another piece of code in the same JVM can also obtain that exact same instance:
 
 ~~~java
 synchronized (Integer.valueOf(1)) {
-    // Một thao tác không liên quan tới Inventory
+    // An operation unrelated to Inventory
 }
 ~~~
 
-Hai đoạn code có thể vô tình tranh chấp cùng monitor. Điều này làm giảm tính độc lập giữa các thành phần và có thể gây chờ đợi ngoài dự kiến.
+Two pieces of code can unintentionally contend for the same monitor. This reduces independence between components and can cause unexpected waiting.
 
-Cách dùng sau cũng không an toàn:
+The following usage is also unsafe:
 
 ~~~java
 public void updateUser(int userId) {
     synchronized (Integer.valueOf(userId)) {
-        // Cập nhật dữ liệu của user
+        // Update user data
     }
 }
 ~~~
 
-Nếu hai lời gọi nhận cùng wrapper instance, chúng dùng chung monitor. Nếu runtime không tái sử dụng instance ở một giá trị nào đó, các lời gọi có thể dùng monitor khác nhau dù chương trình nghĩ rằng chúng đang khóa theo cùng mã người dùng. Identity của wrapper không phải cơ chế quản lý khóa theo nghiệp vụ.
+If two calls receive the same wrapper instance, they share a monitor. If the runtime does not reuse instances for a given value, the calls may use different monitors even though the program thinks it is locking by the same user ID. Wrapper identity is not a business-level lock management mechanism.
 
-## 3. Rủi ro đến từ cả cache và hợp đồng value-based
+## 3. Risks Stemming from Both Caching and the Value-Based Contract
 
-Có hai tình huống cần hiểu rõ.
+There are two situations to understand clearly.
 
-### Các giá trị khác nhau có thể dùng chung một monitor ngoài dự kiến
+### Different Places May Share a Monitor Unexpectedly
 
-Với giá trị thuộc vùng cache, các lời gọi factory hoặc boxing phù hợp có thể nhận cùng object. Nếu nhiều thành phần dùng wrapper đó làm khóa, chúng vô tình phụ thuộc vào cùng monitor.
+For values within the cached range, matching factory or boxing calls may receive the same object. If multiple components use that wrapper as a lock, they inadvertently depend on the same monitor.
 
-Hệ quả có thể là:
+Consequences may include:
 
-- Một đoạn code phải chờ một đoạn code khác vốn không liên quan.
-- Hiệu năng giảm do tranh chấp monitor.
-- Thứ tự khóa khó dự đoán khi các thành phần lồng nhau nhiều khối đồng bộ.
-- Một thư viện hoặc đoạn code mới có thể tạo ra xung đột khóa mà người viết ban đầu không dự kiến.
+- One piece of code must wait for another completely unrelated piece of code.
+- Performance degrades due to monitor contention.
+- Lock ordering becomes hard to predict when components nest multiple synchronized blocks.
+- A new library or piece of code can introduce lock conflicts that the original author did not anticipate.
 
-### Các instance bằng nhau không nhất thiết là cùng monitor
+### Equal Instances Are Not Necessarily the Same Monitor
 
-Với giá trị nằm ngoài phạm vi cache được bảo đảm, factory có thể trả về instance khác nhau. Hai instance vẫn bằng nhau theo **equals()**, nhưng mỗi instance có monitor riêng.
+For values outside the guaranteed cache range, the factory may return different instances. Two instances are still equal according to **equals()**, but each instance has its own monitor.
 
-Nếu hai luồng cần bảo vệ cùng một trạng thái mà mỗi luồng khóa một instance khác nhau, chúng không loại trừ lẫn nhau. Cả hai có thể cùng đi vào vùng code mà chương trình tưởng rằng đã được bảo vệ.
+If two threads need to protect the same state and each thread locks a different instance, they do not exclude each other. Both can enter the code region that the program assumed was protected.
 
 ~~~java
 Integer lockA = Integer.valueOf(1000);
 Integer lockB = Integer.valueOf(1000);
 
-// Không có bảo đảm lockA và lockB là cùng object
-// Hai khối synchronized có thể khóa hai monitor khác nhau.
+// No guarantee that lockA and lockB are the same object
+// Two synchronized blocks may lock two different monitors.
 ~~~
 
-Không thể sửa vấn đề bằng cách chọn một giá trị nằm trong vùng cache. Khi đó, khóa lại có thể bị chia sẻ với code khác. Điều cần thiết là một object được tạo riêng cho mục đích đồng bộ và có quyền sở hữu rõ ràng.
+You cannot fix the problem by picking a value within the cache range. Doing so causes the lock to potentially be shared with other code. What is needed is an object created specifically for synchronization with clear ownership.
 
-## 4. Value-based class không cam kết identity ổn định
+## 4. Value-Based Classes Do Not Promise Stable Identity
 
-Value-based class được thiết kế để chương trình quan tâm tới giá trị của instance. Các instance bằng nhau theo **equals()** được xem là có thể thay thế cho nhau trong những thao tác được lớp định nghĩa.
+Value-based classes are designed so that the program focuses on the instance's value. Instances equal according to **equals()** are considered interchangeable in the operations defined by the class.
 
-Hợp đồng này cho phép thư viện và JVM linh hoạt hơn trong việc tạo, tái sử dụng hoặc biểu diễn các giá trị. Chương trình không nên dựa vào:
+This contract gives libraries and the JVM greater flexibility in creating, reusing, or representing values. Programs should not rely on:
 
-- Hai lần tạo giá trị bằng nhau chắc chắn nhận hai object khác nhau.
-- Hai lần tạo giá trị bằng nhau chắc chắn nhận cùng object.
-- Identity hash code của instance là định danh duy nhất cho giá trị.
-- Monitor của instance là tài nguyên đồng bộ do riêng đoạn code hiện tại sở hữu.
+- Two creations of equal values definitely receiving two different objects.
+- Two creations of equal values definitely receiving the same object.
+- An instance's identity hash code being a unique identifier for the value.
+- An instance's monitor being a synchronization resource exclusively owned by the current code.
 
-Ngay cả khi một phiên bản JDK hiện tại vẫn cho phép khóa trên instance đó, điều này không tạo ra cam kết identity lâu dài cho ứng dụng. JDK có thể thay đổi cách biểu diễn hoặc tối ưu các value-based instance trong những phiên bản tương lai.
+Even if a current JDK version still allows locking on that instance, this does not create a long-term identity guarantee for the application. The JDK may change how value-based instances are represented or optimized in future versions.
 
-Điều này giải thích vì sao **synchronized** trên wrapper là sai về thiết kế ngay cả khi chương trình chưa quan sát thấy lỗi hoặc tranh chấp trong môi trường hiện tại.
+This explains why **synchronized** on a wrapper is a design flaw even when the program has not yet observed errors or contention in the current environment.
 
-## 5. JEP 390 giúp phát hiện cách dùng sai như thế nào?
+## 5. How Does JEP 390 Help Detect Misuse?
 
-JEP 390 được giới thiệu trong JDK 16 với tên **Warnings for Value-Based Classes**. JEP này đánh dấu các lớp value-based trong thư viện nền tảng để công cụ của JDK nhận diện và bổ sung cảnh báo khi chương trình dùng instance value-based ở nơi cần identity, đặc biệt là đồng bộ hóa.
+JEP 390 was introduced in JDK 16 under the title **Warnings for Value-Based Classes**. This JEP marks value-based classes in the platform library so JDK tools can identify them and adds warnings when a program uses a value-based instance where identity is required, especially in synchronization.
 
-Cảnh báo giúp phát hiện vấn đề trong lúc biên dịch và lúc chạy. Chúng là tín hiệu cần sửa thiết kế khóa, không phải cơ chế tự động thay thế monitor.
+Warnings help detect issues at compile time and at runtime. They are a signal to fix the lock design, not a mechanism that automatically substitutes monitors.
 
-### Cảnh báo từ javac
+### Warnings from javac
 
-Trên JDK hiện đại, có thể bật nhóm lint **identity**:
+On modern JDKs, you can enable the **identity** lint category:
 
 ~~~bash
 javac -Xlint:identity -d out src/example/Main.java
 ~~~
 
-Nhóm cảnh báo này bao gồm việc sử dụng value-based class ở nơi cần identity. Nó được bật mặc định trong cấu hình javac hiện hành; việc chỉ định rõ tùy chọn giúp thể hiện chủ đích kiểm tra trong script build hoặc cấu hình CI.
+This warning category covers using value-based classes where identity is required. It is enabled by default in current javac configurations; explicitly specifying the option shows checking intent in build scripts or CI configurations.
 
-Ví dụ có thể tạo cảnh báo:
+Example that can trigger a warning:
 
 ~~~java
 Integer lock = Integer.valueOf(1);
@@ -156,27 +156,27 @@ synchronized (lock) {
 }
 ~~~
 
-Compiler có thể phát hiện trường hợp này vì kiểu tĩnh của biểu thức khóa là **Integer**. Tuy nhiên, không phải mọi trường hợp phụ thuộc identity đều có thể được phát hiện tĩnh. Không có cảnh báo không đồng nghĩa code chắc chắn an toàn.
+The compiler can detect this case because the static type of the lock expression is **Integer**. However, not every case of identity dependence can be detected statically. The absence of warnings does not mean the code is guaranteed safe.
 
-### Chẩn đoán lúc chạy trên HotSpot
+### Runtime Diagnostics on HotSpot
 
-JEP 390 cũng bổ sung khả năng chẩn đoán đồng bộ trên value-based instance trong HotSpot. Khi kiểm tra một ứng dụng, có thể chạy với tùy chọn:
+JEP 390 also added the ability to diagnose synchronization on value-based instances in HotSpot. When testing an application, you can run with the option:
 
 ~~~bash
 java -XX:+UnlockDiagnosticVMOptions -XX:DiagnoseSyncOnValueBasedClasses=2 -jar app.jar
 ~~~
 
-Chế độ **2** yêu cầu HotSpot ghi nhận cảnh báo khi phát hiện đồng bộ trên instance value-based. Đây là tùy chọn chẩn đoán dành cho quá trình kiểm tra và di trú ứng dụng; hãy xác nhận tùy chọn trên đúng bản phân phối và phiên bản HotSpot đang dùng.
+Mode **2** instructs HotSpot to log a warning when synchronization on a value-based instance is detected. This is a diagnostic option intended for application auditing and migration; verify the option on the exact HotSpot distribution and version being used.
 
-Cảnh báo compiler và chẩn đoán runtime bổ sung cho nhau: compiler kiểm tra các trường hợp có thể nhận diện từ mã nguồn, còn runtime giúp tìm các đường chạy thực tế. Khi phát hiện cảnh báo, hãy sửa object khóa trong code thay vì chỉ tắt cảnh báo.
+Compiler warnings and runtime diagnostics complement each other: the compiler checks cases recognizable from source code, while runtime diagnostics help find actual execution paths. When a warning is found, fix the lock object in the code rather than merely disabling the warning.
 
-## 6. Cách thay thế an toàn bằng object khóa riêng
+## 6. Safe Replacement with a Dedicated Lock Object
 
-Giải pháp phổ biến là tạo một object **Object** chuyên dùng làm khóa. Không dùng wrapper hoặc một value-based class khác.
+The common solution is to create an **Object** dedicated to serving as a lock. Do not use a wrapper or another value-based class.
 
-### Khóa riêng cho từng instance
+### Dedicated Lock per Instance
 
-Nếu mỗi đối tượng quản lý trạng thái riêng, tạo khóa riêng trong instance:
+If each object manages its own state, create a private lock inside the instance:
 
 ~~~java
 public class Account {
@@ -201,13 +201,13 @@ public class Account {
 }
 ~~~
 
-Mỗi **Account** có một object khóa riêng. Các thao tác trên cùng tài khoản phối hợp qua cùng monitor; thao tác trên hai tài khoản khác nhau có thể diễn ra đồng thời.
+Each **Account** has its own lock object. Operations on the same account coordinate via the same monitor; operations on two different accounts can proceed concurrently.
 
-Giữ field khóa ở mức **private final** để code bên ngoài không thể lấy hoặc thay thế khóa. Không trả khóa qua getter và không dùng khóa này cho mục đích khác.
+Keep the lock field **private final** so external code cannot obtain or replace the lock. Do not return the lock via a getter and do not use this lock for other purposes.
 
-### Khóa chung cho trạng thái static
+### Shared Lock for Static State
 
-Nếu nhiều instance cùng bảo vệ một trạng thái static, khóa cần được chia sẻ ở cấp lớp:
+If multiple instances protect a shared static state, the lock must be shared at the class level:
 
 ~~~java
 public class GlobalCounter {
@@ -228,29 +228,29 @@ public class GlobalCounter {
 }
 ~~~
 
-Ở đây, tất cả lời gọi bảo vệ cùng biến **count** đều dùng một monitor. Chọn phạm vi khóa theo phạm vi trạng thái cần bảo vệ: trạng thái instance dùng khóa instance, trạng thái static dùng khóa static.
+Here, all calls protecting the same **count** variable use a single monitor. Match the lock scope to the scope of the state being protected: instance state uses an instance lock, static state uses a static lock.
 
-### Không dùng this hoặc Class object một cách tùy tiện
+### Do Not Use this or the Class Object Arbitrarily
 
-Phương thức instance khai báo **synchronized** khóa monitor của **this**. Phương thức static khai báo **synchronized** khóa monitor của đối tượng **Class** tương ứng.
+Instance methods declared **synchronized** lock the monitor of **this**. Static methods declared **synchronized** lock the monitor of the corresponding **Class** object.
 
 ~~~java
 public synchronized void update() {
-    // Khóa this
+    // Locks this
 }
 
 public static synchronized void updateAll() {
-    // Khóa monitor của Class
+    // Locks the Class monitor
 }
 ~~~
 
-Các cách này vẫn là cơ chế Java hợp lệ, nhưng chỉ nên dùng khi quyền sở hữu monitor rõ ràng và object không bị code bên ngoài sử dụng làm khóa ngoài ý muốn. Với thư viện hoặc lớp được chia sẻ rộng, khóa riêng **private final Object** thường giúp kiểm soát tốt hơn.
+These remain valid Java mechanisms, but should only be used when monitor ownership is clear and the object will not be used unexpectedly as a lock by external code. For libraries or widely shared classes, a private **private final Object** lock usually provides better control.
 
-## 7. Khi nào nên dùng ReentrantLock hoặc API đồng bộ khác?
+## 7. When Should ReentrantLock or Other Synchronization APIs Be Used?
 
-Intrinsic monitor với **synchronized** phù hợp cho vùng tới hạn ngắn và cấu trúc khóa đơn giản. Nếu cần khả năng điều khiển cao hơn, Java cung cấp các API hiện hành trong **java.util.concurrent**.
+Intrinsic monitors with **synchronized** are suitable for short critical sections and simple lock structures. If finer control is needed, Java provides modern APIs in **java.util.concurrent**.
 
-Ví dụ dùng **ReentrantLock**:
+Example using **ReentrantLock**:
 
 ~~~java
 import java.util.concurrent.locks.ReentrantLock;
@@ -279,41 +279,41 @@ public class JobQueue {
 }
 ~~~
 
-Luôn đặt **unlock()** trong khối **finally** để khóa được nhả kể cả khi code trong vùng tới hạn phát sinh exception.
+Always place **unlock()** in a **finally** block so the lock is released even if code inside the critical section throws an exception.
 
-Có thể cân nhắc:
+Consider the following options:
 
-| Nhu cầu | API phù hợp |
+| Need | Appropriate API |
 | --- | --- |
-| Bảo vệ một vùng code ngắn, đơn giản | **synchronized** với khóa riêng |
-| Cần thử lấy khóa, timeout hoặc khả năng interrupt khi chờ | **ReentrantLock** |
-| Đếm sự kiện đồng thời với nhiều luồng ghi | **LongAdder** |
-| Cập nhật một giá trị nguyên tử đơn giản | **AtomicInteger**, **AtomicLong** |
-| Trao đổi dữ liệu giữa các luồng | **BlockingQueue** |
-| Chờ một nhóm tác vụ hoàn thành | **CountDownLatch** hoặc **Phaser** |
+| Protecting a short, simple block of code | **synchronized** with a private lock |
+| Needing try-lock, timeout, or interruptibility while waiting | **ReentrantLock** |
+| Counting concurrent events across many writer threads | **LongAdder** |
+| Updating a single value atomically | **AtomicInteger**, **AtomicLong** |
+| Exchanging data between threads | **BlockingQueue** |
+| Waiting for a group of tasks to complete | **CountDownLatch** or **Phaser** |
 
-Chọn API dựa trên yêu cầu phối hợp luồng. Không tạo wrapper hoặc value-based instance làm khóa để mô phỏng các chức năng mà thư viện đồng thời đã cung cấp.
+Choose the API based on thread coordination requirements. Do not create wrappers or value-based instances as locks to simulate features already provided by the concurrency library.
 
-## 8. Quy trình rà soát synchronized trên wrapper trong dự án
+## 8. Process for Auditing synchronized on Wrappers in a Project
 
-Khi nâng cấp dự án lên JDK mới hoặc xử lý cảnh báo JEP 390, có thể rà soát theo các bước:
+When upgrading a project to a newer JDK or addressing JEP 390 warnings, you can audit using these steps:
 
-1. Tìm các khối **synchronized** có biểu thức khóa là wrapper như **Integer**, **Long**, **Boolean** hoặc một value-based class khác.
-2. Kiểm tra các phương thức **synchronized** và những lời gọi **wait()**, **notify()**, **notifyAll()** trên các instance value-based.
-3. Xác định trạng thái được bảo vệ thuộc về một instance, toàn lớp hay một tài nguyên dùng chung.
-4. Tạo khóa **Object** riêng ở đúng phạm vi, hoặc chuyển sang API đồng bộ trong **java.util.concurrent**.
-5. Chạy compiler với **-Xlint:identity** và kiểm tra các đường chạy quan trọng bằng chẩn đoán HotSpot nếu cần.
-6. Kiểm tra lại phạm vi khóa, thứ tự lấy khóa và quan hệ visibility sau khi thay đổi.
+1. Search for **synchronized** blocks whose lock expression is a wrapper such as **Integer**, **Long**, **Boolean**, or another value-based class.
+2. Check **synchronized** methods and calls to **wait()**, **notify()**, **notifyAll()** on value-based instances.
+3. Determine whether the protected state belongs to a single instance, the entire class, or a shared resource.
+4. Create a private **Object** lock at the right scope, or switch to a synchronization API in **java.util.concurrent**.
+5. Run the compiler with **-Xlint:identity** and inspect critical paths with HotSpot diagnostics if needed.
+6. Re-verify lock scope, lock acquisition order, and visibility relationships after making changes.
 
-Đừng chỉ đổi **Integer** thành **Long**, **Boolean**, **Optional** hoặc một lớp immutable khác. Nếu lớp đó là value-based, vấn đề identity vẫn còn. Cũng đừng chỉ tăng giá trị khóa ra ngoài vùng cache: điều đó làm hành vi phụ thuộc implementation thay vì giải quyết quyền sở hữu monitor.
+Do not simply change **Integer** to **Long**, **Boolean**, **Optional**, or another immutable class. If that class is value-based, the identity issue remains. Also do not simply bump the lock value outside the cache range: that makes behavior depend on implementation details instead of resolving monitor ownership.
 
-## 9. Kết luận
+## 9. Conclusion
 
-**synchronized** dựa trên identity của object để lấy monitor. Wrapper và value-based class biểu diễn giá trị, không cung cấp cam kết identity ổn định hoặc độc quyền cho logic đồng bộ. Cache wrapper có thể làm các đoạn code không liên quan dùng chung monitor; các instance bằng nhau nhưng khác identity cũng có thể khiến những luồng cần phối hợp khóa nhầm monitor khác nhau.
+**synchronized** relies on object identity to acquire a monitor. Wrappers and value-based classes represent values and do not provide stable or exclusive identity guarantees for synchronization logic. Wrapper caching can cause unrelated code to share a monitor; instances that are equal yet have different identities can also cause threads needing coordination to lock different monitors by mistake.
 
-JEP 390 giúp phát hiện một số cách sử dụng sai qua cảnh báo compiler và chẩn đoán HotSpot. Cách sửa bền vững là tạo khóa **Object** riêng, giữ quyền sở hữu khóa rõ ràng và chọn **ReentrantLock**, **AtomicInteger**, **BlockingQueue** hoặc API đồng thời khác khi nhu cầu phù hợp.
+JEP 390 helps detect certain misuses via compiler warnings and HotSpot diagnostics. The lasting fix is to create a private **Object** lock, keep lock ownership clear, and choose **ReentrantLock**, **AtomicInteger**, **BlockingQueue**, or other concurrency APIs when appropriate.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 390: Warnings for Value-Based Classes](https://openjdk.org/jeps/390)
 - [Value-based Classes — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/doc-files/ValueBased.html)
@@ -323,4 +323,3 @@ JEP 390 giúp phát hiện một số cách sử dụng sai qua cảnh báo comp
 - [ReentrantLock — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html)
 - [AtomicInteger — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html)
 - [BlockingQueue — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
-

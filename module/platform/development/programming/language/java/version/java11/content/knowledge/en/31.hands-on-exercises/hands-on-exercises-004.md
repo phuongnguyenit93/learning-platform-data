@@ -1,35 +1,35 @@
-# Upload và download tệp lớn bằng HTTP body streaming (Java 11)
+# Uploading and Downloading Large Files via HTTP Body Streaming (Java 11)
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of This Hands-on Exercise
 
-Khi một tệp có dung lượng hàng trăm MB hoặc vài GB, cách đọc toàn bộ tệp vào byte[] rồi mới gửi HTTP, hoặc nhận toàn bộ HTTP response vào byte[], dễ làm tăng mạnh heap và gây OutOfMemoryError. **Body streaming** xử lý tệp theo từng khối byte ngay khi dữ liệu được đọc/gửi/nhận, thay vì đợi có toàn bộ nội dung.
+When a file is hundreds of MB or several GB in size, reading the entire file into a `byte[]` before sending via HTTP, or receiving the entire HTTP response into a `byte[]`, easily spikes heap usage and causes `OutOfMemoryError`. **Body streaming** processes the file in chunks of bytes as data is read/sent/received, rather than waiting for the entire payload.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Upload file dạng raw HTTP body bằng **java.net.http.HttpClient** và **HttpRequest.BodyPublishers.ofFile(Path)** (Java 11).
-- Download file bằng **HttpResponse.BodyHandlers.ofInputStream()**, kiểm tra HTTP status trước khi ghi, rồi lưu vào tệp tạm.
-- Viết HTTP server minh họa sử dụng **HttpExchange.getRequestBody()** / **getResponseBody()** để xử lý stream ở hai chiều.
-- Xử lý đóng tài nguyên, giới hạn dung lượng, lỗi truyền dở, kiểm tra số byte/kiểm tra SHA-256 và đổi tên file khi hoàn tất.
-- Biết khi nào cần multipart/form-data, backpressure, retry/idempotency hoặc giao thức resumable.
+- Upload a file as a raw HTTP body using **java.net.http.HttpClient** and **HttpRequest.BodyPublishers.ofFile(Path)** (Java 11).
+- Download a file using **HttpResponse.BodyHandlers.ofInputStream()**, check the HTTP status before writing, and save to a temporary file.
+- Write an illustrative HTTP server using **HttpExchange.getRequestBody()** / **getResponseBody()** to stream in both directions.
+- Handle resource closing, size limits, interrupted transfers, byte-count / SHA-256 verification, and file renaming upon completion.
+- Know when you need `multipart/form-data`, backpressure, retries/idempotency, or a resumable protocol.
 
-Các API chính trong bài có mặt từ Java 11 và vẫn được sử dụng trong các bản Java hiện đại. Mã được viết để biên dịch bằng **javac --release 11**, không dùng API mới chỉ có từ Java 16/17/21.
+The primary APIs in this lesson have been available since Java 11 and are still used in modern Java versions. The code is written to compile with **javac --release 11**, without relying on APIs introduced only in Java 16/17/21.
 
-## 2. Cơ chế streaming từ client đến server
+## 2. Streaming Mechanism from Client to Server
 
 ~~~text
 UPLOAD:
-tệp nguồn -> HttpRequest.BodyPublisher -> HTTP request body
-           -> server InputStream -> tệp .part -> tệp đã upload
+source file -> HttpRequest.BodyPublisher -> HTTP request body
+            -> server InputStream -> .part file -> uploaded file
 
 DOWNLOAD:
-tệp trên server -> server OutputStream -> HTTP response body
-                 -> BodyHandler / client InputStream -> tệp .part -> file tải xong
+server file -> server OutputStream -> HTTP response body
+            -> BodyHandler / client InputStream -> .part file -> downloaded file
 ~~~
 
-Một vòng lặp đọc/ghi với bộ đệm 64 KiB không cần giữ toàn bộ file trong bộ nhớ:
+A read/write loop with a 64 KiB buffer does not need to keep the entire file in memory:
 
 ~~~java
-// Snippet dùng trong một phương thức đã có InputStream in, OutputStream out.
+// Snippet used inside a method that already has InputStream in, OutputStream out.
 byte[] buffer = new byte[64 * 1024];
 int n;
 while ((n = in.read(buffer)) != -1) {
@@ -37,31 +37,31 @@ while ((n = in.read(buffer)) != -1) {
 }
 ~~~
 
-Độ phức tạp bộ nhớ của phần sao chép do ta viết là **O(kích thước buffer)**, không tăng tỷ lệ thuận theo kích thước file. Tuy nhiên HttpClient, TCP/TLS, hệ điều hành và các kết nối đồng thời cũng có buffer và tài nguyên riêng; không thể suy rằng tổng bộ nhớ ứng dụng luôn bằng đúng 64 KiB.
+The memory complexity of the copy loop we write is **O(buffer size)**, and does not grow proportionally with file size. However, `HttpClient`, TCP/TLS, the operating system, and concurrent connections also maintain their own buffers and resources; you cannot conclude that total application memory is always exactly 64 KiB.
 
-Các thành phần Java 11 cần phân biệt:
+Java 11 components to distinguish:
 
-| Thành phần | Công dụng |
+| Component | Purpose |
 | --- | --- |
-| HttpRequest.BodyPublisher | Cung cấp byte của request body lên đường truyền. ofFile(Path) đọc file từng phần. |
-| HttpResponse.BodyHandler<T> | Chọn chiến lược tiếp nhận response theo headers/status và tạo BodySubscriber. |
-| HttpResponse.BodySubscriber<T> | Tiếp nhận các khối byte của response; implementation có thể đẩy ra file, stream hoặc tập hợp bộ nhớ. |
-| java.util.concurrent.Flow | Cơ chế Publisher/Subscriber cho nguồn streaming tùy chỉnh, yêu cầu demand (backpressure), xử lý error/cancel. |
-| InputStream / OutputStream | API blocking truyền các byte theo luồng ở client hoặc server. |
+| HttpRequest.BodyPublisher | Supplies request body bytes onto the wire. `ofFile(Path)` reads the file incrementally. |
+| HttpResponse.BodyHandler<T> | Chooses the response consumption strategy based on headers/status and creates a `BodySubscriber`. |
+| HttpResponse.BodySubscriber<T> | Receives chunks of response bytes; implementations can write to a file, stream, or in-memory collection. |
+| java.util.concurrent.Flow | Publisher/Subscriber mechanism for custom streaming sources, requesting demand (backpressure), and handling errors/cancellation. |
+| InputStream / OutputStream | Blocking APIs for streaming bytes on the client or server. |
 
-**HTTP framing:** Với HTTP/1.1, khi biết trước dung lượng body có thể dùng Content-Length; nếu không biết có thể dùng Transfer-Encoding: chunked. HTTP/2 dùng DATA frame và flow control riêng, không dùng cơ chế chunked của HTTP/1.1. Với Java HttpClient, **không tự gán Transfer-Encoding hoặc tự đóng gói chunk**; để client và protocol handler làm việc đó.
+**HTTP framing:** With HTTP/1.1, when body length is known in advance, `Content-Length` can be used; if unknown, `Transfer-Encoding: chunked` can be used. HTTP/2 uses `DATA` frames and its own flow control, without HTTP/1.1 chunked encoding. With Java `HttpClient`, **do not manually set `Transfer-Encoding` or manually chunk the payload**; let the client and protocol handler handle it.
 
-**Streaming khác multipart:** BodyPublishers.ofFile(path) gửi **raw byte** từ file, thường với Content-Type: application/octet-stream. Nó không tự tạo multipart/form-data. Nếu API yêu cầu multipart, phải tạo part header, boundary và body đúng chuẩn, dùng encoder hỗ trợ streaming; đổi mỗi Content-Type không đủ.
+**Streaming vs. multipart:** `BodyPublishers.ofFile(path)` sends **raw bytes** from the file, typically with `Content-Type: application/octet-stream`. It does not automatically construct `multipart/form-data`. If an API requires multipart, you must construct part headers, boundaries, and bodies properly using a streaming-capable encoder; changing `Content-Type` alone is not enough.
 
-## 3. Lựa chọn API Java 11
+## 3. Java 11 API Choices
 
 ### Upload
 
-- **BodyPublishers.ofFile(Path)**: thuận tiện nhất khi có tệp trên đĩa, không cần Files.readAllBytes(). Content length có thể xác định từ tệp.
-- **BodyPublishers.ofInputStream(Supplier<? extends InputStream>)**: dành cho nguồn động hoặc stream không biết trước độ dài. Supplier phải mở **InputStream mới** khi được gọi. Trình HTTP client có thể cần phát lại request do xác thực/redirect và gọi supplier nhiều lần.
-- **BodyPublishers.fromPublisher(Flow.Publisher<ByteBuffer>)**: cho nguồn reactive/tùy chỉnh. Nếu khai báo contentLength thì số byte phát phải đúng; publisher phải tuân thủ request(n), cancel và phát lỗi đúng quy tắc.
+- **BodyPublishers.ofFile(Path)**: most convenient when you have a file on disk, avoiding `Files.readAllBytes()`. Content length can be determined from the file.
+- **BodyPublishers.ofInputStream(Supplier<? extends InputStream>)**: intended for dynamic sources or streams of unknown length. The supplier must open a **fresh `InputStream`** each time it is called. An HTTP client may need to replay a request due to authentication/redirects and invoke the supplier multiple times.
+- **BodyPublishers.fromPublisher(Flow.Publisher<ByteBuffer>)**: for reactive/custom sources. If a content length is declared, the exact number of bytes must be emitted; the publisher must honor `request(n)`, cancellation, and error signaling rules.
 
-Ví dụ nguồn stream động (đây là snippet trong phương thức đã có biến Path source):
+Example of a dynamic stream source (snippet inside a method that already has `Path source`):
 
 ~~~java
 HttpRequest.BodyPublisher body =
@@ -74,22 +74,22 @@ HttpRequest.BodyPublisher body =
         });
 ~~~
 
-Không mở một stream duy nhất bên ngoài supplier rồi cố sử dụng lại stream đã đọc hết. Với file cố định, ofFile(source) ngắn gọn hơn.
+Do not open a single stream outside the supplier and try to reuse an already-exhausted stream. For a fixed file, `ofFile(source)` is more concise.
 
 ### Download
 
-- **BodyHandlers.ofFile(path)**: stream thẳng response xuống file. Lưu ý: các body handler dựng sẵn **không kiểm tra HTTP status để tự bỏ body lỗi**; nội dung trang lỗi 404/500 cũng có thể được ghi vào file.
-- **BodyHandlers.ofInputStream()**: trả về response với InputStream; khi nhận HttpResponse, headers có thể đã xong nhưng **body vẫn đang được tải**. Kiểm tra status trước khi tạo file đích, đọc stream theo khối và luôn đóng stream sau khi dùng.
-- **BodyHandlers.ofByteArray()/ofString()**: chỉ dùng khi biết response nhỏ (ví dụ JSON xác nhận), tránh nhận toàn bộ file lớn bằng các handler này.
-- **BodyHandlers.ofPublisher()**: phục vụ pipeline reactive nâng cao, cần đăng ký subscription và quản lý nó đầy đủ.
+- **BodyHandlers.ofFile(path)**: streams the response directly to a file. Note: built-in body handlers **do not inspect the HTTP status to discard error bodies**; 404/500 error page contents can also be written into the file.
+- **BodyHandlers.ofInputStream()**: returns a response wrapping an `InputStream`; when `HttpResponse` is returned, headers may be complete while **the body is still being downloaded**. Check the status before creating the target file, read the stream in chunks, and always close the stream afterward.
+- **BodyHandlers.ofByteArray()/ofString()**: use only when the response is known to be small (e.g., an acknowledgment JSON); avoid receiving large files with these handlers.
+- **BodyHandlers.ofPublisher()**: intended for advanced reactive pipelines, requiring subscription registration and full lifecycle management.
 
-## 4. Ví dụ Java 11 chạy được: server, upload, download, xác minh
+## 4. Runnable Java 11 Example: Server, Upload, Download, and Verification
 
-Để tập trung vào bản chất streaming mà không phải cài thư viện, chương trình dùng HTTP server nhẹ có trong JDK: **com.sun.net.httpserver.HttpServer**. Đây là server **thực hành trên localhost**, không phải mẫu cấu hình production.
+To focus on streaming fundamentals without installing external libraries, the program uses the lightweight HTTP server built into the JDK: **com.sun.net.httpserver.HttpServer**. This is a **localhost practice server**, not a production configuration template.
 
-Luồng thực hiện: tạo file nguồn 2 MiB theo từng khối 64 KiB; chạy server tại 127.0.0.1 với cổng ngẫu nhiên; gửi POST upload file; server đọc request theo stream vào file tạm; client GET download theo stream vào file tạm; đối chiếu số byte và SHA-256; dọn file sau thử nghiệm.
+Execution flow: generate a 2 MiB source file in 64 KiB chunks; start the server on `127.0.0.1` with an ephemeral port; send a POST upload; the server streams the request into a temporary file; the client sends a GET download and streams into a temporary file; compare byte counts and SHA-256; clean up files after the test.
 
-Tạo tệp **StreamingFileDemo.java** với **toàn bộ** mã sau:
+Create **StreamingFileDemo.java** with the **entire** code below:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -274,16 +274,16 @@ public class StreamingFileDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Yêu cầu JDK 11 trở lên:
+Requires JDK 11 or later:
 
 ~~~bash
 javac --release 11 StreamingFileDemo.java
 java StreamingFileDemo
 ~~~
 
-Kết quả đã được kiểm tra bằng biên dịch với --release 11 và chạy trên JDK tương thích:
+Verified output when compiling with `--release 11` and running on a compatible JDK:
 
 ~~~text
 Upload: HTTP 201
@@ -291,94 +291,94 @@ Download: HTTP 200, 2097152 bytes
 SHA-256 matches: true
 ~~~
 
-File 2 MiB chỉ phục vụ thử nghiệm nhanh; các phương thức copyChunks(), ofFile(), ofInputStream() hoạt động theo cùng nguyên tắc với file lớn hơn. Demo xóa thư mục tạm trong nhánh cuối để không để lại dữ liệu thử.
+The 2 MiB file is only for quick testing; `copyChunks()`, `ofFile()`, and `ofInputStream()` work by the same principles for larger files. The demo deletes the temporary directory in the `finally` block so no test data is left behind.
 
-### Phân tích từng phần
+### Step-by-Step Breakdown
 
-**Upload phía client:** BodyPublishers.ofFile(source) cho phép HTTP client đọc dần tệp từ ổ đĩa. Ứng dụng không chuyển toàn bộ tệp sang byte[]. HttpClient có thể được dùng lại cho nhiều request. BodyHandlers.discarding() không giữ response body trong heap. Sau upload, ứng dụng kiểm tra status **201 Created**.
+**Client-side upload:** `BodyPublishers.ofFile(source)` lets the HTTP client read the file incrementally from disk. The application never converts the entire file into a `byte[]`. `HttpClient` can be reused across multiple requests. `BodyHandlers.discarding()` does not retain the response body in heap. After uploading, the application verifies status **201 Created**.
 
-**Upload phía server:** InputStream từ getRequestBody() được đọc thành khối 64 KiB và ghi vào tệp incoming-*.part. Biến total kiểm tra MAX_UPLOAD_BYTES **trong lúc nhận**, vì chỉ tin header Content-Length sẽ không đủ: header có thể thiếu hoặc không đúng. Nếu quá giới hạn, server từ chối với 413; tệp tạm được xóa. Đổi tên tệp xảy ra sau khi nhận đủ dữ liệu. Server demo cố định đích stored.bin, không lấy file path tùy ý từ người gửi.
+**Server-side upload:** `InputStream` from `getRequestBody()` is read in 64 KiB chunks and written to `incoming-*.part`. `total` checks `MAX_UPLOAD_BYTES` **while receiving**, because trusting only the `Content-Length` header is insufficient: the header may be missing or inaccurate. If the limit is exceeded, the server rejects with 413; the temporary file is deleted. Renaming happens only after all data is received. The demo server hardcodes the destination `stored.bin`, rather than taking arbitrary file paths from the sender.
 
-**Download phía server:** Response được khai báo Content-Type: application/octet-stream, Content-Length qua Files.size(stored), rồi sao chép từ FileInputStream sang getResponseBody(). Server không gom nội dung vào bộ nhớ trước khi gửi.
+**Server-side download:** The response declares `Content-Type: application/octet-stream` and `Content-Length` via `Files.size(stored)`, then copies from `FileInputStream` to `getResponseBody()`. The server does not buffer the content in memory before sending.
 
-**Download phía client:** BodyHandlers.ofInputStream() đưa quyền đọc response body cho client. Trước khi ghi file, kiểm tra HTTP 200. Sau đó chép theo khối vào download-*.part trong try-with-resources. Nếu đang download mà xảy ra IOException, tệp tạm bị xóa. Nếu có Content-Length, so sánh với số byte thực nhận; khi hợp lệ mới đổi tên sang downloaded.bin. Stream response luôn được đóng kể cả HTTP status không thành công. SHA-256 của hai file được tính theo stream và đối chiếu ở cuối.
+**Client-side download:** `BodyHandlers.ofInputStream()` hands control of reading the response body to the client. Before writing the file, HTTP 200 is verified. It then copies chunk by chunk into `download-*.part` inside try-with-resources. If an `IOException` occurs during download, the temporary file is deleted. If `Content-Length` is present, it is compared against actual bytes received; only when valid is it renamed to `downloaded.bin`. The response stream is always closed even when the HTTP status is unsuccessful. The SHA-256 digests of both files are computed in streaming fashion and compared at the end.
 
-**Thư mục tạm và atomic move:** Các file .part và file đích nằm cùng thư mục để tạo điều kiện cho Files.move(..., ATOMIC_MOVE). Không phải filesystem nào cũng hỗ trợ atomic move; hàm replaceFile có fallback. Ở production cần cân nhắc tính nhất quán và chính sách thay file của ứng dụng, kể cả khi fallback không bảo đảm atomicity.
+**Temporary directory and atomic move:** The `.part` files and target files reside in the same directory to enable `Files.move(..., ATOMIC_MOVE)`. Not every filesystem supports atomic move; `replaceFile` includes a fallback. In production, consider consistency guarantees and the application's file-replacement policy, even when the fallback does not guarantee atomicity.
 
-## 5. Thực hành mở rộng với file lớn
+## 5. Extending Practice to Larger Files
 
-Trong createSample(), đổi vòng lặp tạo dữ liệu từ 32 thành 640 để sinh **40 MiB**, vẫn nằm dưới giới hạn upload 50 MiB của demo:
+In `createSample()`, change the data generation loop from 32 to 640 to produce **40 MiB**, still under the demo's 50 MiB upload limit:
 
 ~~~bash
 javac --release 11 StreamingFileDemo.java
 java -Xmx128m StreamingFileDemo
 ~~~
 
-Khi chạy thành công, dòng download hiển thị **41943040 bytes** và SHA-256 matches: true. Đây là cách kiểm chứng thực tế rằng ứng dụng không cần mảng byte[] có kích thước bằng toàn bộ tệp; peak heap vẫn có thể thay đổi theo JDK, kết nối, TLS và môi trường. Không dùng một bài thử duy nhất để khẳng định đủ tài nguyên cho production.
+When successful, the download line prints **41943040 bytes** and `SHA-256 matches: true`. This is a practical way to verify that the application does not need a `byte[]` array the size of the entire file; peak heap may still vary by JDK, connections, TLS, and environment. Do not rely on a single test run to claim sufficient resources for production.
 
-### Khi endpoint cho phép ghi thẳng vào file
+### When an Endpoint Permits Direct File Writing
 
-Có thể thay phần download bằng:
+You can replace the download section with:
 
 ~~~java
-// Snippet: cần có HttpClient client, HttpRequest request, Path destination.
+// Snippet: requires HttpClient client, HttpRequest request, Path destination.
 HttpResponse<Path> result = client.send(
         request, HttpResponse.BodyHandlers.ofFile(destination));
 if (result.statusCode() != 200) {
-    // Lưu ý: body phản hồi lỗi có thể đã được ghi vào destination.
+    // Note: an error response body may already have been written to destination.
     throw new IOException("Unexpected status: " + result.statusCode());
 }
 ~~~
 
-**Cảnh báo:** Đây là ví dụ đơn giản về API; khác với bản chính, nó không tránh được việc ghi error body vào đích trước khi kiểm tra status. Với đầu vào không tin cậy, dùng ofInputStream + kiểm tra status + file .part hoặc một BodyHandler tùy chỉnh để chọn BodySubscriber theo status. Khi body handler dạng ofFile trả về thành công, body đã được ghi xong; khi dùng ofInputStream, body có thể chưa được nhận xong.
+**Warning:** This is a simplified API example; unlike the main implementation, it does not prevent an error body from being written to the destination before checking the status. For untrusted inputs, use `ofInputStream` + status check + `.part` file, or a custom `BodyHandler` that chooses a `BodySubscriber` based on status. When an `ofFile`-style body handler returns successfully, the body has already been completely written; when using `ofInputStream`, the body may not have finished arriving yet.
 
-### Khi cần tiếp tục truyền sau đứt mạng
+### When Transfers Must Resume After Network Drops
 
-- **Download resume**: yêu cầu HTTP Range: bytes=offset- và kiểm tra server thực sự trả **206 Partial Content** cùng Content-Range đúng. Dùng ETag và If-Range để bảo đảm phần trước/sau thuộc một phiên bản. Nếu server trả **200 OK** toàn bộ file, không được append mù vào phần đã tải.
-- **Upload resume**: POST body streaming không tự lưu tiến độ cho lần nối lại. Cần API hỗ trợ offset/chunk, phiên upload, xác minh từng phần và idempotency; tránh tự retry POST gây upload trùng hoặc ghi đè không mong muốn.
-- **Kích thước không xác định**: Content-Length có thể không xuất hiện (ví dụ chunked), nên số byte thực nhận và checksum phía nguồn đáng tin cậy là căn cứ bổ sung.
-- **Đồng thời nhiều upload**: mỗi request có stream, buffer, socket và đĩa riêng. Giới hạn concurrency, dung lượng, băng thông và thời gian để tránh cạn tài nguyên.
+- **Download resume**: request `HTTP Range: bytes=offset-` and verify the server actually responds with **206 Partial Content** and a matching `Content-Range`. Use `ETag` and `If-Range` to ensure the earlier and later portions belong to the same version. If the server returns **200 OK** with the full file, never blindly append to the partial download.
+- **Upload resume**: POST body streaming does not automatically persist progress for resumption. You need an API supporting offsets/chunks, upload sessions, per-part verification, and idempotency; avoid blindly retrying POSTs, which causes duplicate uploads or unintended overwrites.
+- **Unknown size**: `Content-Length` may be absent (e.g., chunked transfer), so actual received byte count and a checksum from a trusted source serve as additional verification.
+- **Concurrent uploads**: each request holds its own stream, buffers, socket, and disk I/O. Limit concurrency, storage size, bandwidth, and duration to prevent resource exhaustion.
 
-## 6. Checklist xử lý production
+## 6. Production Checklist
 
-1. **Hợp đồng API:** xác định raw octet-stream hay multipart/form-data, method, status thành công, MIME hợp lệ, giới hạn kích thước, checksum và chính sách ghi đè.
-2. **Bảo mật:** dùng HTTPS khi truyền qua mạng, xác thực và kiểm tra quyền truy cập; không tin tên file/đường dẫn/Content-Type do client gửi; dùng thư mục đích kiểm soát, ngăn path traversal và xem xét quét file theo quy định.
-3. **Bộ nhớ/đĩa:** không dùng Files.readAllBytes hoặc BodyHandlers.ofByteArray cho file lớn; có quota, giới hạn kích thước khi stream, giới hạn số transfer đồng thời, đủ dung lượng tạm và quy trình dọn .part.
-4. **Lỗi:** xử lý HTTP status, IOException, InterruptedException trong ngữ cảnh phù hợp, kiểm tra số byte và checksum; chỉ công bố file cuối khi đã tải xong.
-5. **Timeout:** connectTimeout liên quan bước kết nối. Request timeout không thay thế toàn bộ chiến lược phát hiện stalled transfer; với ofInputStream, việc đọc body còn có thể kéo dài sau lúc nhận HttpResponse. Xây timeout/cancel theo tầng ứng dụng.
-6. **Tính toàn vẹn:** nếu có Content-Length, so byte thực nhận; so hash từ nguồn tin cậy. Hash khớp giữa hai file do cùng một ứng dụng tạo chỉ xác nhận bản sao trong bài thử, không chứng minh dữ liệu đến từ bên gửi đáng tin.
-7. **Quan sát:** log ID truyền file, bytes, thời gian, throughput, HTTP status, loại lỗi; tránh log token hoặc nội dung file. Theo dõi số kết nối, heap, GC, file descriptor và disk I/O.
-8. **Phục hồi:** với file vài GB và mạng không ổn định, xem xét giao thức upload/download resumable thay vì gửi lại toàn bộ body.
+1. **API contract:** define raw `octet-stream` vs. `multipart/form-data`, HTTP method, success statuses, allowed MIME types, size limits, checksums, and overwrite policy.
+2. **Security:** use HTTPS over the network, authenticate and authorize requests; never trust client-supplied filenames, paths, or `Content-Type`; use a controlled target directory, prevent path traversal, and consider file scanning per policy.
+3. **Memory/disk:** never use `Files.readAllBytes` or `BodyHandlers.ofByteArray` for large files; enforce quotas, streaming size limits, concurrent transfer limits, adequate temp space, and `.part` cleanup.
+4. **Errors:** handle HTTP statuses, `IOException`, and `InterruptedException` in the appropriate context, verify byte counts and checksums; expose the final file only after complete transfer.
+5. **Timeouts:** `connectTimeout` covers establishing the connection. Request timeout does not replace a full stalled-transfer detection strategy; with `ofInputStream`, reading the body can continue after `HttpResponse` is received. Implement application-level timeouts and cancellation.
+6. **Integrity:** if `Content-Length` is present, compare against actual bytes received; verify hashes against a trusted source. Matching hashes between two files generated by the same app only confirm copying within the test, not that data came from a trusted sender.
+7. **Observability:** log transfer ID, bytes, duration, throughput, HTTP status, and error category; avoid logging tokens or file contents. Monitor connection count, heap, GC, file descriptors, and disk I/O.
+8. **Recovery:** for multi-GB files over unstable networks, consider a resumable upload/download protocol rather than re-sending the entire body.
 
-## 7. Lỗi phổ biến
+## 7. Common Errors
 
-| Lỗi | Vì sao xảy ra | Hướng sửa |
+| Error | Why it happens | Fix |
 | --- | --- | --- |
-| OutOfMemoryError | Tạo byte[]/String chứa toàn bộ file | BodyPublisher/ofInputStream/ofFile và xử lý khối nhỏ. |
-| File tải về chứa nội dung lỗi 404 | BodyHandlers.ofFile() ghi response bất kể status | Kiểm tra status trước khi ghi; dùng file tạm. |
-| File được coi là hoàn tất dù bị mất mạng | Ghi trực tiếp vào đích rồi bỏ qua exception | Ghi .part, xóa khi lỗi, xác minh bytes/hash, đổi tên cuối. |
-| Server hết đĩa | Thiếu quota/giới hạn upload và cleanup | Giới hạn byte thực nhận, quota đĩa, dọn file tạm. |
-| Tệp ghi sai thư mục | Tin path/filename từ client | Dùng đích cố định hoặc ID do server cấp, validate path. |
-| POST gửi lại tạo dữ liệu trùng | Retry không có idempotency | Idempotency key hoặc upload session có offset. |
-| Treo hoặc giữ tài nguyên khi tải lỗi | Không đóng response InputStream | try-with-resources; đóng/hủy khi không tiêu thụ body. |
-| Sai định dạng multipart | Gửi raw file nhưng server chờ multipart parts | Encoder multipart streaming đúng boundary/part headers. |
-| Đặt sai Transfer-Encoding | Tự điều khiển framing HTTP | Để HttpClient tự chọn Content-Length/chunked hoặc HTTP/2 framing. |
+| `OutOfMemoryError` | Creating `byte[]`/`String` holding the entire file | Use `BodyPublisher`/`ofInputStream`/`ofFile` and process small chunks. |
+| Downloaded file contains 404 error content | `BodyHandlers.ofFile()` writes response regardless of status | Check status before writing; use a temporary file. |
+| File treated as complete despite dropped network | Writing directly to destination and ignoring exceptions | Write to `.part`, delete on error, verify bytes/hash, rename at end. |
+| Server runs out of disk space | Missing upload quotas/limits and cleanup | Limit actual bytes received, enforce disk quotas, clean temp files. |
+| File written to wrong directory | Trusting client-supplied path/filename | Use a fixed directory or server-assigned ID, validate paths. |
+| Resent POST creates duplicate data | Retrying without idempotency | Use an idempotency key or offset-based upload session. |
+| Hangs or leaks resources on failed download | Not closing response `InputStream` | Use try-with-resources; close/cancel when not consuming the body. |
+| Malformed multipart format | Sending raw file when server expects multipart parts | Use a streaming multipart encoder with proper boundary/part headers. |
+| Wrong `Transfer-Encoding` | Manually controlling HTTP framing | Let `HttpClient` choose `Content-Length`/chunked or HTTP/2 framing. |
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. Vì sao BodyPublishers.ofFile(path) không cần tải toàn bộ file vào heap?
-2. Vì sao nhận được HttpResponse<InputStream> chưa có nghĩa là đã tải xong response body?
-3. Rủi ro của BodyHandlers.ofFile(destination) nếu server trả 500 và error body là HTML?
-4. Tại sao server cần đếm byte thực nhận thay vì chỉ dựa vào Content-Length?
-5. Vì sao một request upload streaming không tự hỗ trợ resume hay retry POST an toàn?
+1. Why does `BodyPublishers.ofFile(path)` not need to load the entire file into the heap?
+2. Why does receiving `HttpResponse<InputStream>` not mean the response body has finished downloading?
+3. What is the risk of `BodyHandlers.ofFile(destination)` if the server returns 500 with an HTML error body?
+4. Why must the server count actual bytes received instead of relying solely on `Content-Length`?
+5. Why does a streaming upload request not automatically support resume or safe POST retries?
 
-**Đáp án gợi ý:** (1) đọc và phát byte tăng dần; (2) status/header có thể đến trước phần cuối của body; (3) HTML lỗi có thể được ghi đè vào file đích; (4) header thiếu/sai và cần thực thi quota; (5) resume/idempotency là hợp đồng giao thức ở tầng ứng dụng.
+**Suggested answers:** (1) It reads and emits bytes incrementally; (2) status/headers may arrive before the end of the body; (3) the error HTML may overwrite the destination file; (4) the header can be missing or inaccurate, and quotas must be enforced; (5) resume/idempotency are application-layer protocol contracts.
 
-## 9. Tài liệu đối chiếu chính thức (Java 11)
+## 9. Official Reference Documentation (Java 11)
 
 - HttpClient: https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html
 - HttpRequest.BodyPublishers: https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html
 - HttpResponse.BodyHandlers: https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html
 - HttpResponse.BodySubscribers: https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html
 
-Bài này tập trung vào các API còn áp dụng cho ứng dụng Java hiện nay; ví dụ biên dịch đúng target Java 11 để người học không vô tình phụ thuộc tính năng mới hơn.
+This lesson focuses on APIs still applicable to modern Java applications; examples compile cleanly with target Java 11 so learners do not accidentally depend on newer features.

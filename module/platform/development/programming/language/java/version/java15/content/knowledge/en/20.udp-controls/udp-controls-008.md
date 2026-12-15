@@ -1,23 +1,23 @@
-# Timeout ứng dụng, số thứ tự và xác nhận khi giao thức UDP cần — Java 15+
+# Application timeouts, sequence numbers, and acknowledgments when a UDP protocol needs them — Java 15+
 
-## 1. Mục tiêu
+## 1. Objectives
 
-UDP cung cấp cơ chế gửi và nhận **datagram độc lập**, nhưng không tự bảo đảm datagram tới đích, tới đúng thứ tự hay chỉ tới một lần. `DatagramSocket.send(...)` thành công **không phải** xác nhận của ứng dụng bên nhận. Một lần `DatagramSocket.receive(...)` hết thời gian chờ cũng **không có nghĩa** server chưa xử lý yêu cầu: gói request, gói ACK hoặc cả hai đều có thể bị mất/chậm.
+UDP provides a mechanism to send and receive **independent datagrams**, without automatically guaranteeing delivery, ordered arrival, or at-most-once arrival. A successful `DatagramSocket.send(...)` **is not** an acknowledgment from the receiving application. Likewise, a `DatagramSocket.receive(...)` timing out **does not mean** the server never processed the request: the request packet, the ACK packet, or both may have been lost or delayed.
 
-Nếu nghiệp vụ yêu cầu biết kết quả trao đổi, một giao thức ứng dụng chạy trên UDP có thể cần tự định nghĩa:
-- **Timeout cho một lần nhận**, **deadline của toàn tác vụ** và giới hạn số lần gửi.
-- **Số thứ tự / request ID** để đối chiếu ACK với đúng request, nhận biết bản sao và loại phản hồi cũ.
-- **ACK (acknowledgment)** với ngữ nghĩa được thỏa thuận: đã nhận, đã đưa vào hàng đợi, đã xử lý hay đã ghi bền vững?
-- **Retry có giới hạn, backoff và congestion control**, không bắn lại liên tục khi mạng tắc.
-- **Idempotency/deduplication** khi request có thể được nhận nhiều lần.
+If business logic needs to know the outcome of an exchange, an application protocol running over UDP may need to define:
+- **Per-receive timeout**, **overall task deadline**, and a cap on send attempts.
+- **Sequence number / request ID** to correlate ACKs with the right request, detect duplicates, and discard stale replies.
+- **ACK (acknowledgment)** with an agreed semantic: received, queued, processed, or durably committed?
+- **Bounded retries, backoff, and congestion control**, rather than blasting retries continuously during network congestion.
+- **Idempotency/deduplication** when a request can be received multiple times.
 
-Đây là kiến thức vẫn áp dụng trong Java hiện hành. Bài dùng các API `java.net.DatagramSocket`, `DatagramPacket`, `SocketTimeoutException`, `System.nanoTime()` và `ByteBuffer` mà Java 15 hỗ trợ. Khi chỉ cần kết nối tin cậy phổ biến, nên ưu tiên giao thức đã thiết kế sẵn như TCP/TLS, HTTP hoặc QUIC thích hợp; **không phải mọi ứng dụng UDP đều cần ACK và retry tự chế**.
+This knowledge remains applicable in modern Java. The lesson uses `java.net.DatagramSocket`, `DatagramPacket`, `SocketTimeoutException`, `System.nanoTime()`, and `ByteBuffer`, all supported in Java 15. When standard reliable connections suffice, prefer established protocols such as TCP/TLS, HTTP, or QUIC as appropriate; **not every UDP application needs custom ACKs and retries**.
 
-Sau bài, bạn sẽ giải thích được vì sao timeout là trạng thái **chưa biết kết quả**, xác định request ID đúng vai trò, kiểm tra ACK, tránh thao tác lặp và chạy một ví dụ Java 15 có **ACK đầu tiên bị bỏ có chủ đích** để thấy cơ chế gửi lại.
+After this lesson, you will be able to explain why a timeout represents an **unknown outcome**, identify the proper role of request IDs, validate ACKs, avoid duplicate side effects, and run a Java 15 example that **intentionally drops the first ACK** to observe retransmission.
 
-## 2. Hai mốc cần phân biệt: UDP đã gửi và ứng dụng đã xác nhận
+## 2. Two milestones to distinguish: UDP sent vs. application acknowledged
 
-Xét client gửi yêu cầu `SET:42` và muốn server cập nhật một trạng thái. Chuỗi trao đổi lý tưởng:
+Consider a client sending a `SET:42` request wanting the server to update state. Ideal sequence:
 
 ```text
 Client                                   Server
@@ -30,49 +30,49 @@ Client                                   Server
 Client reports result according to ACK contract
 ```
 
-Nhưng các chuỗi sau cũng hoàn toàn có thể xảy ra:
+Yet these sequences can also easily happen:
 
-| Tình huống | Client có thể quan sát | Server thực tế |
+| Situation | What the client observes | Actual server state |
 | --- | --- | --- |
-| DATA mất trên đường | Chờ ACK đến timeout | Chưa nhận yêu cầu |
-| DATA đến; ACK bị mất | Chờ ACK đến timeout | **Có thể đã xử lý thành công** |
-| DATA đến; server xử lý chậm | Timeout trước ACK | Có thể đang xử lý |
-| ACK đến trễ sau khi client gửi lại | Có thể nhận ACK của lần gửi đầu | Có thể đã xử lý một hoặc nhiều lần nếu không dedup |
-| DATA bị lặp do retry | Server nhận cùng request nhiều lần | Cần tránh tạo tác động nghiệp vụ nhiều lần |
-| ACK giả mạo hoặc cũ | Client có thể nhầm thành thành công | Chưa chắc server hợp lệ đã xác nhận |
+| DATA lost on the wire | Waits for ACK until timeout | Never received the request |
+| DATA arrived; ACK lost | Waits for ACK until timeout | **May have already processed successfully** |
+| DATA arrived; server slow to process | Timeout before ACK | May still be processing |
+| ACK arrives late after client retried | May receive ACK from first attempt | May have processed once or multiple times without dedup |
+| DATA duplicated by retry | Server receives same request multiple times | Must avoid applying business effect multiple times |
+| Spoofed or stale ACK | Client could mistakenly report success | Not guaranteed a valid server acknowledged it |
 
-Vì vậy, **timeout không đồng nghĩa thất bại**, cũng **không đồng nghĩa thành công**. Nó chỉ nói caller **chưa quan sát được phản hồi hợp lệ trong khoảng chờ**. Không tự động ghi trạng thái “thanh toán thất bại” hoặc “thanh toán thành công” chỉ dựa vào việc UDP timeout.
+Therefore, **a timeout does not mean failure**, nor **does it mean success**. It only tells the caller **no valid response was observed within the wait window**. Never automatically record "payment failed" or "payment succeeded" solely from a UDP timeout.
 
-Một hệ thống cần kết quả chắc chắn phải dựa vào một hợp đồng nghiệp vụ rõ ràng, ví dụ tra cứu lại trạng thái giao dịch bằng request ID, ACK sau khi commit bền vững, hoặc cơ chế đối soát. Các lựa chọn đó vượt khỏi tính năng có sẵn của `DatagramPacket`.
+A system requiring definitive outcomes must rely on a clear business contract, such as querying transaction status by request ID, ACKing after durable commit, or reconciliation mechanisms. Those choices go beyond what `DatagramPacket` provides out of the box.
 
-## 3. Socket timeout không phải application deadline
+## 3. Socket timeout is not an application deadline
 
-### 3.1. `setSoTimeout` áp dụng cho một lời gọi receive đang chặn
+### 3.1. `setSoTimeout` applies to one blocking receive call
 
-Trong Java, có thể đặt timeout nhận:
+In Java, you can set a receive timeout:
 
 ```java
 try (DatagramSocket socket = new DatagramSocket()) {
-    socket.setSoTimeout(1000); // milliseconds, áp dụng cho receive().
+    socket.setSoTimeout(1000); // milliseconds, applies to receive().
     DatagramPacket packet = new DatagramPacket(new byte[1200], 1200);
     try {
         socket.receive(packet);
-        // Chỉ xử lý sau khi đã kiểm tra packet hợp lệ.
+        // Process only after validating packet.
     } catch (java.net.SocketTimeoutException timeout) {
-        // Trong 1000 ms chờ này chưa nhận được datagram phù hợp.
+        // No matching datagram received within this 1000 ms wait.
     }
 }
 ```
 
-Đây là đoạn ví dụ trong phương thức có import `java.net.*` và khai báo/giải quyết ngoại lệ I/O. `receive()` trả khi có một datagram; `setSoTimeout(0)` nghĩa là **không giới hạn thời gian chờ theo option này**. Khi quá thời gian, `SocketTimeoutException` được ném, nhưng **socket vẫn hợp lệ** để tiếp tục nhận. Một timeout ở socket không hủy request đã gửi và không rollback tác vụ ở server.
+This is an example inside a method with `import java.net.*` and I/O exception handling. `receive()` returns when a datagram arrives; `setSoTimeout(0)` means **unlimited wait time under this option**. On timeout, `SocketTimeoutException` is thrown, yet **the socket remains valid** to keep receiving. A socket timeout neither cancels the sent request nor rolls back server work.
 
-**Không nhầm `setSoTimeout` với một deadline toàn nghiệp vụ.** Nếu ứng dụng luôn gọi `receive()` với timeout 1 giây trong vòng lặp vô hạn, mỗi lần nhận datagram sai, lỗi hoặc retry có thể lại bắt đầu một khoảng chờ mới. Tác vụ tổng thể vẫn có thể kéo dài vô hạn.
+**Do not confuse `setSoTimeout` with a full business deadline.** If an application keeps calling `receive()` with a 1-second timeout in an unbounded loop, each wrong datagram, error, or retry starts a new wait window. The overall task could still run indefinitely.
 
-### 3.2. Deadline toàn tác vụ dùng `System.nanoTime()`
+### 3.2. Overall task deadline using `System.nanoTime()`
 
-Một **application deadline** xác định hạn cuối cho **toàn bộ thao tác**, bao gồm nhiều lượt gửi, nhiều lượt chờ, xử lý ACK và thời gian backoff.
+An **application deadline** establishes a hard end time for the **entire operation**, covering multiple sends, waits, ACK validation, and backoff delays.
 
-Mẫu tính thời gian phù hợp:
+Appropriate timing pattern:
 
 ```java
 long deadlineNanos =
@@ -84,27 +84,27 @@ if (remainingNanos <= 0) {
 }
 ```
 
-Sử dụng **chênh lệch thời gian đơn điệu (elapsed time)** từ `System.nanoTime()`, không dùng `System.currentTimeMillis()` để đo các khoảng chờ nội bộ vì đồng hồ tường có thể bị điều chỉnh. Giá trị tuyệt đối của `nanoTime()` không có nghĩa là timestamp trên lịch và không truyền giữa các máy để so sánh.
+Use **monotonic elapsed time differences** from `System.nanoTime()`, not `System.currentTimeMillis()` for internal waits, because wall-clock time can jump. Absolute `nanoTime()` values have no calendar timestamp meaning and must not be sent across machines for comparison.
 
-Khi dùng `receive` đang chặn, đặt timeout hiện tại không vượt **ngân sách thời gian còn lại**, và kiểm tra deadline một lần nữa sau khi xử lý dữ liệu. Vì socket option đo bằng millisecond, cần xử lý làm tròn hợp lý (ví dụ tối thiểu 1 ms) và không đợi vượt deadline quá lâu. Nếu thư viện hoặc tầng I/O hỗ trợ deadline trực tiếp, ưu tiên cách đó thay vì tự cấu hình lại một socket được chia sẻ bởi nhiều thread.
+When using a blocking `receive`, cap the current timeout to the **remaining time budget**, and re-check the deadline after processing data. Because the socket option uses milliseconds, handle rounding sensibly (e.g., minimum 1 ms) and avoid overshooting the deadline significantly. If your library or I/O layer supports deadlines natively, prefer that over mutating timeouts on a socket shared across threads.
 
-### 3.3. Phân biệt ba giới hạn
+### 3.3. Distinguishing three bounds
 
-| Giới hạn | Ý nghĩa | Ví dụ minh họa |
+| Bound | Meaning | Illustrative example |
 | --- | --- | --- |
-| Per-receive timeout | Mỗi lần `receive` có thể chờ tối đa bao lâu | `socket.setSoTimeout(400)` |
-| Per-attempt retry timer / RTO | Chờ phản hồi của một lần gửi trước khi xét retransmit | Bắt đầu bằng RTT estimate hoặc một mức có chính sách |
-| Overall application deadline | Hạn cuối cho toàn bộ request gồm mọi lần retry | Tối đa 4 giây cho bài thử |
-| Max attempts | Giới hạn số lần phát DATA | Tối đa 2 lần trong ví dụ |
-| Retry/backoff policy | Phân phối thời điểm gửi lại, giảm tải khi tắc | RTO tăng dần, jitter, rate limit |
+| Per-receive timeout | Max time one `receive` call may wait | `socket.setSoTimeout(400)` |
+| Per-attempt retry timer / RTO | Wait for one attempt's reply before considering retransmission | Start from RTT estimate or a policy level |
+| Overall application deadline | Hard end for the entire request across all retries | Max 4 seconds in the test example |
+| Max attempts | Cap on total DATA transmissions | Max 2 attempts in the example |
+| Retry/backoff policy | Spreads retransmission timing, reduces load under congestion | Increasing RTO, jitter, rate limit |
 
-**400 ms trong chương trình ở mục 9 chỉ dùng để kiểm thử loopback** và cố ý mô phỏng một ACK bị mất. Nó **không phải timeout khuyến nghị** cho Internet. RFC 8085 khuyên ứng dụng UDP có retry phải tính đến RTT và congestion; nếu dùng timeout định sẵn do thiếu RTT estimate, mức ban đầu khoảng 1 giây là một khuyến nghị phổ biến của tài liệu đó, cùng exponential backoff và giới hạn tốc độ thích hợp.
+**400 ms in the Section 9 program is only for loopback testing** and intentionally simulates a dropped ACK. It is **not a recommended Internet timeout**. RFC 8085 advises that retrying UDP applications account for RTT and congestion; when lacking an RTT estimate and using a fixed initial timeout, roughly 1 second is a common recommendation in that document, paired with exponential backoff and appropriate rate limits.
 
-## 4. Số thứ tự (sequence number) và request ID dùng làm gì?
+## 4. What are sequence numbers and request IDs used for?
 
-Một ACK chỉ có nội dung `"OK"` là mơ hồ nếu client có nhiều yêu cầu đang chờ. Gói ACK nên chứa thông tin đủ để **liên hệ với yêu cầu chính xác**.
+An ACK containing only `"OK"` is ambiguous if a client has multiple requests in flight. An ACK packet should carry enough information to **correlate with the exact request**.
 
-Ví dụ bản tin ở mức ứng dụng:
+Application-level message example:
 
 ```text
 Request:
@@ -119,54 +119,54 @@ ACK:
   type = ACK
   session = <same-session-id>
   sequence = 42
-  status = ACCEPTED / COMMITTED / FAILED (định nghĩa cụ thể)
+  status = ACCEPTED / COMMITTED / FAILED (explicitly defined)
 ```
 
-**Phân biệt thứ tự và danh tính:**
+**Distinguishing ordering and identity:**
 
-- **Sequence number** biểu thị thứ tự logic của bản tin trong một phiên, hữu ích cho phát hiện bản sao, bỏ các ACK cũ, tái sắp thứ tự hoặc theo dõi outstanding requests.
-- **Request ID** định danh một thao tác nghiệp vụ cụ thể. Retransmission của cùng thao tác phải **giữ nguyên ID** để server deduplicate.
-- **Session ID / client identity** tách không gian sequence giữa các phiên và các client. Chỉ dùng con số `42` chung cho mọi client là không đủ.
-- **ACK correlation** tối thiểu cần đối chiếu version/type, ID/sequence, phiên và endpoint hợp lệ; ứng dụng cần bảo mật còn phải xác thực cryptographic nguồn ACK.
-- **Sequence wrap-around** có thể xảy ra khi counter hữu hạn, ví dụ 32-bit. Không dùng phép so sánh signed `a > b` một cách tùy tiện quanh điểm wrap; cần quy tắc modular ordering và epoch/session, hoặc dùng ID đủ rộng và vòng đời rõ ràng.
+- **Sequence number** represents a message's logical order within a session, useful for detecting duplicates, discarding stale ACKs, reordering, or tracking outstanding requests.
+- **Request ID** identifies a specific business operation. Retransmissions of the same operation must **keep the same ID** so the server can deduplicate.
+- **Session ID / client identity** isolates sequence spaces across sessions and clients. Using a shared `42` across all clients is insufficient.
+- **ACK correlation** must at minimum verify version/type, ID/sequence, session, and expected endpoint; security-sensitive apps must also cryptographically authenticate the ACK source.
+- **Sequence wrap-around** occurs with finite counters, e.g., 32-bit. Do not blindly compare with signed `a > b` across wrap boundaries; use modular arithmetic ordering and epochs/sessions, or wide IDs with clear lifetimes.
 
-Trong bài thực hành chỉ gửi **một thao tác, một client và một server**, nên minh họa ngắn gọn bằng `long SEQUENCE=42`; đây **không phải định dạng protocol production** đầy đủ. Hệ thống đa client cần tối thiểu một khóa nhận dạng kiểu `(authenticatedClient, session, requestId)`, không chỉ sequence number.
+The lab example sends **one operation, one client, and one server**, so it illustrates concisely with `long SEQUENCE=42`; this is **not a full production protocol format**. Multi-client systems need at least an identifying key like `(authenticatedClient, session, requestId)`, not merely a sequence number.
 
-### Retransmission phải dùng cùng ID
+### Retransmissions must reuse the same ID
 
 ```text
-Lần gửi 1: DATA(session=S, seq=42, payload=SET:42)
+Send 1:      DATA(session=S, seq=42, payload=SET:42)
 Timeout
-Lần gửi 2: DATA(session=S, seq=42, payload=SET:42)  <-- CÙNG ID
+Send 2:      DATA(session=S, seq=42, payload=SET:42)  <-- SAME ID
 
-Yêu cầu mới: DATA(session=S, seq=43, payload=SET:99) <-- ID MỚI
+New request: DATA(session=S, seq=43, payload=SET:99)  <-- NEW ID
 ```
 
-Nếu retry dùng sequence mới, server có thể nghĩ đó là **một nghiệp vụ mới** và thực hiện lại thao tác. Nếu payload thay đổi trong khi ID không đổi, server nên từ chối conflict hoặc áp dụng hợp đồng bất biến đã thiết kế, không âm thầm lấy request mới đè lên request cũ.
+If a retry uses a new sequence number, the server may treat it as **a brand-new operation** and execute it again. If the payload changes while the ID stays the same, the server should reject a conflict or enforce an explicit immutability contract rather than silently overwriting the old request with the new one.
 
-Không suy rằng việc có một sequence là đủ xác thực gói tin: kẻ tấn công có thể đoán/quan sát và tạo ACK giả nếu giao thức không có khóa xác thực hoặc kênh đã được bảo vệ.
+Do not assume having a sequence number authenticates packets: an attacker can guess/observe and forge ACKs if the protocol lacks authentication keys or a protected channel.
 
-## 5. ACK xác nhận điều gì?
+## 5. What does an ACK confirm?
 
-Một “ACK” chỉ có giá trị khi hai bên hiểu **điều kiện tạo ACK**:
+An "ACK" is meaningful only when both sides share **the condition for generating the ACK**:
 
-| Hợp đồng ACK | Server gửi ACK khi | Client được suy ra |
+| ACK contract | Server sends ACK when | Client may infer |
 | --- | --- | --- |
-| RECEIVED | Datagram được parser nhận vào bộ nhớ | Server nhận gói, **chưa chắc xử lý** |
-| ACCEPTED / QUEUED | Request đã được chấp nhận vào hàng đợi | Tác vụ được tiếp nhận, có thể chưa hoàn tất |
-| PROCESSED | Thao tác đã xử lý trong tiến trình | Server đã xử lý theo định nghĩa, nhưng có thể chưa lưu bền vững |
-| COMMITTED | Kết quả và trạng thái dedup đã được ghi bền vững | Có cơ sở mạnh hơn để khẳng định thao tác đã được commit |
-| FAILED / REJECTED | Đã từ chối sau validation/authorization | Cần mã lỗi và chính sách retry rõ ràng |
+| RECEIVED | Datagram reached the parser in memory | Server got the packet, **not necessarily processed** |
+| ACCEPTED / QUEUED | Request accepted into a queue | Task admitted, may not be finished yet |
+| PROCESSED | Operation executed in-process | Server processed per definition, possibly not durably saved |
+| COMMITTED | Result and dedup state durably persisted | Stronger basis to state the operation committed |
+| FAILED / REJECTED | Rejected after validation/authorization | Needs clear error codes and retry policy |
 
-ACK gửi trước khi trạng thái được lưu bền có thể dẫn đến “client tin là thành công nhưng server crash mất dữ liệu”. ACK sau commit giúp cải thiện điều đó, nhưng vẫn cần định nghĩa duplicate handling và phục hồi.
+Sending an ACK before state is durably saved can lead to "client believes it succeeded while server crashed and lost data". ACKing after commit improves that, though duplicate handling and recovery must still be defined.
 
-**ACK có thể bị mất.** Khi client không nhận ACK, nó có thể gửi lại cùng request. Đó là lý do server cần kết hợp **ghi nhận ID → kết quả** với nghiệp vụ, lý tưởng là cùng một transaction nếu yêu cầu tránh tác động lặp.
+**ACKs can be lost.** When the client gets no ACK, it may resend the same request. That is why the server must pair **recording ID → result** with business execution, ideally within the same transaction if duplicate effects must be prevented.
 
-**ACK không tự xác thực danh tính.** Kiểm tra source IP/port chỉ là kiểm tra endpoint dự kiến; nó không ngăn spoofing trên mọi network. Nếu ACK có thể kích hoạt hành vi nhạy cảm, cần MAC, AEAD, DTLS hoặc một giao thức có xác thực tương đương.
+**ACKs do not authenticate identity.** Checking source IP/port only verifies the expected endpoint; it does not prevent spoofing on all networks. If an ACK can trigger sensitive actions, use MAC, AEAD, DTLS, or an equivalent authenticated protocol.
 
-## 6. Luồng gửi có giới hạn: request, chờ, retransmit và dừng
+## 6. Bounded sending flow: request, wait, retransmit, and stop
 
-Một state machine đơn giản khi giao thức thật sự cần ACK:
+A simple state machine when a protocol truly requires ACKs:
 
 ```text
 START
@@ -192,74 +192,74 @@ Wait for ACK within attempt RTO and remaining deadline
                                                   reconcile/query later
 ```
 
-Khi thiết kế vòng lặp thực tế:
-1. Có **overall deadline**, không cho request chạy mãi.
-2. Có **max attempts**, giới hạn tổng số datagram request phát ra.
-3. Có timeout dựa trên ước lượng RTT hoặc cấu hình hợp lý cho đường mạng.
-4. Có retry backoff (thường exponential), jitter khi nhiều client, và congestion control theo RFC 8085.
-5. Không gọi retry dồn dập vì nhận một datagram sai; ACK không khớp phải bị loại nhưng không làm reset budget.
-6. Khi đã hết budget mà không có ACK hợp lệ, trả trạng thái **UNKNOWN / NOT CONFIRMED**, không tự ghi FAILED.
-7. Nghiệp vụ nhạy cảm cần cơ chế **status reconciliation** dựa trên request ID, hoặc chờ thông báo kết quả từ server.
+When designing an actual loop:
+1. Enforce an **overall deadline**; never let a request run forever.
+2. Enforce **max attempts**, capping total DATA datagrams transmitted.
+3. Base timeouts on RTT estimates or reasonable network configuration.
+4. Implement retry backoff (usually exponential), jitter across multiple clients, and congestion control per RFC 8085.
+5. Do not trigger tight retries upon receiving a mismatched datagram; invalid ACKs must be discarded without resetting budgets.
+6. When budget runs out without a valid ACK, return **UNKNOWN / NOT CONFIRMED**, rather than assuming FAILED.
+7. Sensitive operations need **status reconciliation** by request ID, or waiting for server-pushed outcome notifications.
 
-**Không nên tự triển khai toàn bộ reliable UDP chung chung chỉ bằng một vòng lặp**. Giao thức production cần chiến lược quản lý nhiều request, congestion, ACK loss, duplicate/replay, restart, security và đôi khi fragmentation; hãy cân nhắc QUIC hoặc transport đáng tin cậy sẵn có.
+**Do not try to build general-purpose reliable UDP with a single loop**. Production protocols need multi-request management, congestion control, ACK-loss handling, duplicate/replay defense, restarts, security, and sometimes fragmentation; consider QUIC or existing reliable transports.
 
-## 7. Server phải nhận biết duplicate và giới hạn hiệu ứng
+## 7. Server must detect duplicates and bound side effects
 
-Giả sử request tăng số dư 100 đơn vị. Nếu server xử lý lại cùng request sau ACK loss, số dư có thể tăng **hai lần**. Có hai chiến lược phổ biến:
+Suppose a request increases a balance by 100 units. If the server re-executes the same request after ACK loss, the balance might increase **twice**. Two common strategies:
 
-### 7.1. Thao tác idempotent
+### 7.1. Idempotent operations
 
-Một lệnh dạng `SET balance=42` có thể idempotent nếu thực hiện lại cùng nội dung dẫn đến cùng kết quả, dưới các điều kiện khác không đổi. Ngược lại `INCREMENT balance BY 42` thường **không idempotent**.
+A command like `SET balance=42` can be idempotent if re-executing the same payload yields the same result, other conditions unchanged. Conversely, `INCREMENT balance BY 42` is generally **not idempotent**.
 
-Tuy nhiên **idempotent không tự giải quyết mọi vấn đề**: có thể có log, email, side effect, timestamp hoặc phiên bản trạng thái thay đổi khi chạy lại. Và các thao tác gán cũng có thể xảy ra ngoài thứ tự với những request khác nếu không kiểm soát version/order.
+Yet **idempotency alone does not solve everything**: logs, emails, side effects, timestamps, or state versions might still change on re-execution. And assignment operations can arrive out of order relative to other requests without version/order control.
 
-### 7.2. Deduplication theo request ID
+### 7.2. Deduplication by request ID
 
-Server giữ registry, ví dụ:
+The server maintains a registry, e.g.:
 
 ```text
 Key:   (authenticated-client, session, request-id)
 Value: payload-hash, state(IN_PROGRESS/COMMITTED/FAILED), result/ACK
 ```
 
-Khi nhận request:
-- **ID chưa thấy:** validate; thực thi nghiệp vụ; ghi result; gửi ACK theo hợp đồng.
-- **ID đã COMMITTED, payload giống:** **không áp dụng lại**, trả ACK/result đã ghi trước đó.
-- **ID đã IN_PROGRESS:** không thực hiện lại song song; đợi, ghi nhận trạng thái hoặc phản hồi tạm theo contract.
-- **ID cũ nhưng payload khác:** từ chối conflict vì không thể coi đó là retry cùng tác vụ.
-- **Request expired/ngoài cửa sổ replay:** áp dụng chính sách phiên và xử lý lỗi rõ ràng.
+Upon receiving a request:
+- **Unseen ID:** validate; execute business logic; save result; send ACK per contract.
+- **ID already COMMITTED, identical payload:** **do not apply again**, return the previously recorded ACK/result.
+- **ID currently IN_PROGRESS:** do not run concurrently again; wait, record status, or send a provisional reply per contract.
+- **Existing ID with different payload:** reject as conflict rather than treating it as a valid retry.
+- **Expired / out-of-replay-window request:** apply session policy and return clear errors.
 
-Trong hệ thống nhiều instance, cache chỉ nằm trong RAM một server **không bảo đảm dedup sau crash hoặc khi request bị route sang instance khác**. Nếu nghiệp vụ cần đảm bảo tác động xảy ra tối đa một lần qua restart/failover, phải có khóa dedup bền vững, transaction/unique constraint và xử lý side effects thích hợp. Không quảng cáo “exactly once” chỉ vì có sequence và ACK.
+In multi-instance systems, an in-memory cache on one server **does not guarantee dedup across crashes or when requests route to another instance**. If business logic requires at-most-once effect across restarts/failover, use durable dedup keys, transactions/unique constraints, and proper side-effect management. Do not claim "exactly once" merely because you have sequence numbers and ACKs.
 
-**Giữ registry có giới hạn:** TTL, dung lượng tối đa, per-client quota, số yêu cầu đang chờ và chính sách cleanup. Nếu ID cũ được tái sử dụng sau TTL, hệ thống cần quy tắc phiên/epoch để không nhận nhầm replay.
+**Keep the registry bounded:** TTL, maximum capacity, per-client quotas, in-flight limits, and cleanup policies. If old IDs can be reused after TTL, enforce session/epoch rules so replays are not misaccepted.
 
-## 8. Định dạng datagram mẫu trong Java 15
+## 8. Sample datagram format in Java 15
 
-Chương trình ở mục 9 dùng frame rất nhỏ:
+The program in Section 9 uses a minimal frame:
 
-| Vị trí byte | Trường | Kích thước | Ý nghĩa |
+| Byte offset | Field | Size | Meaning |
 | ---: | --- | ---: | --- |
-| 0 | `version` | 1 | Giá trị 1 |
+| 0 | `version` | 1 | Value 1 |
 | 1 | `type` | 1 | 1 = REQUEST, 2 = ACK |
 | 2..9 | `sequence` | 8 | `long`, big-endian |
-| 10.. | `payload` | 0..N | Request có bytes ASCII `"SET:42"`; ACK không có payload |
+| 10.. | `payload` | 0..N | Request carries ASCII bytes `"SET:42"`; ACK has no payload |
 
-Với request:
-- 10 bytes header + 6 bytes ASCII của `"SET:42"` = **16 bytes**.
-- ACK chỉ có 10 bytes.
-- Có sẵn `InetAddress` và port từ `DatagramPacket`: không cần mã hóa lại remote IP/port trong payload để gửi ACK.
+For requests:
+- 10-byte header + 6 ASCII bytes of `"SET:42"` = **16 bytes**.
+- ACK is only 10 bytes.
+- `InetAddress` and port are already available from `DatagramPacket`: no need to encode remote IP/port inside the payload to send the ACK back.
 
-Java `ByteBuffer` mặc định big-endian; ta dùng `putLong()` và `getLong()` ở cùng byte order. Với protocol nhiều ngôn ngữ, **byte order phải ghi rõ trong đặc tả**. Khi nhận, dùng `packet.getData()`, `getOffset()` và `getLength()`, không đọc toàn bộ backing buffer.
+Java `ByteBuffer` defaults to big-endian; we use `putLong()` and `getLong()` in the same byte order. For cross-language protocols, **byte order must be explicitly specified**. On receive, use `packet.getData()`, `getOffset()`, and `getLength()`, never reading the whole backing buffer.
 
-**Đây chỉ là demo**: không có session ID, client identity, authentication tag, anti-replay hay status code. Các triển khai thật phải định nghĩa đầy đủ trước khi dùng cho dữ liệu nhạy cảm.
+**This is only a demo**: no session ID, client identity, authentication tag, anti-replay, or status code. Real implementations must define those before carrying sensitive data.
 
-## 9. Chương trình hoàn chỉnh: ACK đầu tiên bị bỏ, retry và dedup
+## 9. Complete program: first ACK dropped, retry, and dedup
 
-Chương trình minh họa trên **loopback**, sử dụng hai `DatagramSocket` trong một tiến trình và một thread server. Server **cố ý không gửi ACK cho datagram đầu** mặc dù đã nhận request. Client đợi rồi timeout, gửi lại **cùng sequence**, server nhận duplicate và không áp dụng lần thứ hai; cuối cùng trả ACK.
+The program runs on **loopback**, using two `DatagramSocket`s in one process and a server thread. The server **intentionally omits sending the ACK for the first datagram** even though it received the request. The client waits until timeout and retransmits the **same sequence**; the server detects the duplicate and does not apply it a second time, finally returning the ACK.
 
-Cách mô phỏng này giúp stdout có thể kiểm chứng mà **không phải cố làm mất gói mạng thật**, không cần công cụ mạng ngoài hoặc firewall. Số lần retry và khoảng 400 ms được chọn **chỉ cho bài kiểm thử cục bộ**, không phải cấu hình Internet.
+This simulation yields deterministic, verifiable stdout **without trying to force real network packet loss** or needing external network tools or firewalls. The retry count and 400 ms interval are chosen **solely for local testing**, not Internet tuning.
 
-Lưu đúng tên file **`UdpAckRetryDemo.java`**:
+Save with the exact filename **`UdpAckRetryDemo.java`**:
 
 ```java
 import java.net.DatagramPacket;
@@ -409,16 +409,16 @@ public final class UdpAckRetryDemo {
 }
 ```
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compile and run
 
-Dùng JDK hỗ trợ đích Java 15:
+Use a JDK supporting Java 15 target:
 
 ```bash
 javac --release 15 UdpAckRetryDemo.java
 java UdpAckRetryDemo
 ```
 
-**Stdout chính xác đã kiểm tra** khi biên dịch bằng `javac --release 15` và thực thi trên JDK hiện đại trong môi trường loopback:
+**Exact verified stdout** when compiled with `javac --release 15` and run on a modern JDK in a loopback environment:
 
 ```text
 attempt 1: timeout
@@ -429,37 +429,37 @@ client receive timeouts: 1
 acknowledged: true
 ```
 
-Chương trình có 6 dòng kết quả. Nếu một máy có loopback/network stack bị chặn, bị quá tải hoặc thời gian thực thi quá chậm, ví dụ có thể gặp lỗi mạng hoặc hết deadline; output trên là **kết quả kiểm chứng của môi trường thử**, không phải bảo đảm UDP luôn nhận đủ gói.
+The program produces 6 lines of output. If a machine has loopback/network stack blocked, overloaded, or executing too slowly, the example may hit network errors or expire the deadline; the output above is the **verified result in the test environment**, not a guarantee UDP always delivers all packets.
 
-### 9.2. Giải thích từng bước
+### 9.2. Step-by-step explanation
 
-1. Server và client bind vào loopback bằng port `0` để OS chọn cổng cục bộ còn trống. Client biết `server.getLocalPort()` trước khi gửi.
-2. Client tạo frame gồm version=1, type=REQUEST, sequence=42, body=`"SET:42"`; mỗi lần retry giữ **đúng cùng 16 bytes**.
-3. Thread server nhận lần đầu, kiểm tra frame, chuyển `processed` từ `false` sang `true` và tăng `applied` lên 1. Nó **bỏ qua bước gửi ACK có chủ đích**, dù request đã xử lý.
-4. Client không có ACK trong thời gian chờ 400 ms, nhận `SocketTimeoutException` và in `attempt 1: timeout`.
-5. Client còn ngân sách thời gian và số lượt, nên gửi lại **cùng sequence=42**.
-6. Server nhận lại, thấy `processed` đã true, tăng `duplicates` lên 1 nhưng **không tăng `applied`**; sau đó gửi ACK về `incoming.getAddress()` và `incoming.getPort()`.
-7. Client nhận ACK, kiểm tra source IP, source port, độ dài 10 bytes, version, type và sequence=42. Vì tất cả phù hợp, `acknowledged=true` và dừng retry.
-8. Thread server kết thúc; main đợi bằng `join`, kiểm tra lỗi server rồi in thống kê. `AtomicBoolean`/`AtomicInteger` giúp trạng thái dùng xuyên thread được quan sát đúng trong ví dụ.
+1. Server and client bind loopback using port `0` so the OS selects free local ports. Client learns `server.getLocalPort()` before sending.
+2. Client builds a frame with version=1, type=REQUEST, sequence=42, body=`"SET:42"`; every retry sends **the exact same 16 bytes**.
+3. Server thread receives the first packet, validates the frame, flips `processed` from `false` to `true`, and increments `applied` to 1. It **intentionally skips sending the ACK**, even though the request was processed.
+4. Client gets no ACK within the 400 ms wait window, catches `SocketTimeoutException`, and prints `attempt 1: timeout`.
+5. Client still has time budget and attempts remaining, so it resends **the same sequence=42**.
+6. Server receives it again, sees `processed` is already true, increments `duplicates` to 1 **without incrementing `applied`**, and then sends the ACK back to `incoming.getAddress()` and `incoming.getPort()`.
+7. Client receives the ACK, checks source IP, source port, 10-byte length, version, type, and sequence=42. Since all match, `acknowledged=true` and retries stop.
+8. Server thread exits; main waits via `join`, checks server errors, and prints statistics. `AtomicBoolean`/`AtomicInteger` ensure cross-thread state is properly visible in the example.
 
-### 9.3. Hạn chế cố ý của demo
+### 9.3. Intentional limitations of the demo
 
-- Server chỉ xử lý **đúng hai datagram** từ một client và có một `AtomicBoolean` cho một request. Đây không phải bản triển khai multi-client; production cần registry theo **(client/session/request ID)** với TTL và chính sách bền vững.
-- Timeout 400 ms, tối đa hai lần, deadline 4 giây là cấu hình **kiểm thử loopback**. Không copy các con số này vào hệ thống Internet như một RTO hoặc congestion control chuẩn.
-- `isExpectedAck(...)` kiểm tra source IP/port **chứ không xác thực mật mã**; attacker có thể giả mạo thông điệp trong những điều kiện mạng nhất định. Dùng protocol có bảo vệ khi cần.
-- Ví dụ chỉ cần nhận một ACK trong mỗi lần thử. Với nhiều datagrams đang chờ hoặc ACK giả/không khớp, production phải **tiếp tục nhận cho đến hết attempt deadline**, loại ACK sai mà không tự tăng attempt hoặc gia hạn toàn bộ deadline. Mã demo khi nhận một ACK sai sẽ thử lượt kế tiếp; không dùng nó làm bộ điều phối ACK tổng quát.
-- ACK trong demo chỉ phản ánh một cập nhật **trong bộ nhớ** (`applied`). Nó **không chứng minh durable commit**; mất tiến trình có thể mất trạng thái.
-- Không có backoff/jitter hoặc RTT estimator vì mục tiêu ví dụ là thấy ACK loss và dedup rõ ràng. Muốn triển khai thật, phải bổ sung congestion control đúng với tải và network.
+- The server only handles **exactly two datagrams** from one client and holds a single `AtomicBoolean` for one request. This is not a multi-client implementation; production requires a registry keyed by **(client/session/request ID)** with TTL and durability policies.
+- The 400 ms timeout, max two attempts, and 4-second deadline are **loopback test settings**. Do not copy these constants into an Internet system as standard RTO or congestion control.
+- `isExpectedAck(...)` checks source IP/port **rather than cryptographic authentication**; attackers can spoof messages under certain network conditions. Use a protected protocol when needed.
+- The example expects only one ACK per attempt. With multiple datagrams arriving or spoofed/mismatched ACKs, production must **continue receiving until the attempt deadline expires**, discarding invalid ACKs without burning attempts or extending the total deadline. The demo moves to the next attempt on a wrong ACK; do not use it as a general ACK dispatcher.
+- The ACK in the demo only reflects an **in-memory** update (`applied`). It **does not prove a durable commit**; losing the process loses state.
+- There is no backoff/jitter or RTT estimator because the example aims to clearly illustrate ACK loss and dedup. Real deployments must add congestion control matching load and network conditions.
 
-Điểm học được là **client timeout dù server đã xử lý**; một retry đúng ID cho phép server tránh lặp hiệu ứng. Đó là logic ứng dụng, không phải cơ chế tự động của UDP.
+The key takeaway is that **the client timed out even though the server already processed the request**; retrying with the same ID lets the server avoid duplicate effects. That is application logic, not an automatic UDP feature.
 
-## 10. Retry đúng: RTO, exponential backoff, jitter, rate limit
+## 10. Proper retries: RTO, exponential backoff, jitter, rate limiting
 
-Gửi lại khi timeout có vẻ hợp lý, nhưng chính **tắc nghẽn mạng** có thể gây mất datagram/ACK; càng gửi lại liên tục càng làm tình hình xấu hơn.
+Retrying on timeout seems obvious, yet **network congestion** itself can cause datagram/ACK loss; retrying aggressively makes congestion worse.
 
-Hướng dẫn IETF **RFC 8085** nhấn mạnh ứng dụng dùng UDP phải có cơ chế congestion control và cân bằng với lưu lượng khác. Nếu không có RTT estimate đáng tin và sử dụng một RTO định sẵn cho các request ít lưu lượng, hướng dẫn này khuyến nghị **mức khởi đầu khoảng 1 giây** và tăng theo exponential backoff; một số protocol cụ thể có cơ chế riêng. Đây là **định hướng**, không phải con số tuyệt đối cho mọi mạng và mọi ứng dụng.
+IETF guidance **RFC 8085** emphasizes that UDP applications must include congestion control and stay fair to other traffic. Without a reliable RTT estimate and when using a fixed RTO for low-rate requests, it recommends an **initial value around 1 second** with exponential backoff; specific protocols have their own schemes. This is **guidance**, not an absolute constant for every network or application.
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 initialRto = value based on RTT estimate / protocol
@@ -472,23 +472,23 @@ if remainingBudget <= 0 or attempts >= maxAttempts:
     return UNKNOWN_RESULT
 ```
 
-Cần kết hợp **jitter** khi nhiều client có thể retry cùng lúc, để giảm synchronized retry storms. Không nhân `long` không kiểm tra khiến overflow khi tính `2^n`; dùng phép tăng có cap. Không gửi nhiều lần ngay lập tức nếu vừa nhận một packet không hợp lệ. Rate limit riêng theo client/destination là cần thiết khi có nhiều outstanding requests.
+Combine with **jitter** when multiple clients may retry simultaneously to reduce synchronized retry storms. Do not multiply `long` unchecked and overflow when computing `2^n`; use capped growth. Do not retransmit immediately on receiving an invalid packet. Per-client/destination rate limiting is necessary when many requests are outstanding.
 
-**Đo RTT cẩn thận:** ACK cho một retransmission gây ambiguity về nó xác nhận lần gửi nào. Không suy RTT đơn giản từ thời điểm request đầu đến ACK sau retry; muốn RTO chuẩn phải theo quy tắc protocol/estimator phù hợp.
+**Measure RTT carefully:** an ACK for a retransmission creates ambiguity over which transmission it acknowledged. Do not naively compute RTT from the first request send to an ACK after retries; proper RTO estimation must follow standard protocol/estimator rules.
 
-Một số workload (telemetry thời gian thực, voice, game) **cố ý không gửi lại dữ liệu cũ** vì giá trị dữ liệu đã hết hạn. Với workload này, timeout có thể chỉ dẫn đến bỏ qua sample và chuyển sang update tiếp theo; **ACK không phải yêu cầu bắt buộc** cho mọi datagram.
+Some workloads (real-time telemetry, voice, games) **intentionally do not retry stale data** because old samples expire. For those workloads, timeouts simply drop the old sample and move to the next update; **ACKs are not mandatory** for every datagram.
 
-## 11. Kiểm tra ACK đúng request và đúng dữ liệu
+## 11. Validating ACKs against the right request and data
 
-Một ACK được nhận qua `DatagramPacket` có thể là:
-- Datagrams của một request cũ, đến muộn.
-- ACK có sequence không khớp.
-- Gói không phải ACK (DATA, ERROR hoặc bản tin khác).
-- Packet bị cắt do receive buffer quá nhỏ.
-- Packet từ một endpoint khác.
-- Packet giả mạo có đủ fields nhìn bề ngoài hợp lệ.
+An ACK received via `DatagramPacket` could be:
+- A datagram from an old request, arriving late.
+- An ACK with a mismatched sequence number.
+- A non-ACK packet (DATA, ERROR, or other message).
+- A truncated packet caused by too small a receive buffer.
+- A packet from a different endpoint.
+- A spoofed packet with superficially valid fields.
 
-Bài demo kiểm tra bằng:
+The demo checks using:
 
 ```java
 boolean sourceMatches =
@@ -496,164 +496,164 @@ boolean sourceMatches =
         && reply.getPort() == expectedPort;
 
 boolean lengthMatches = reply.getLength() == HEADER_SIZE;
-// Sau khi kiểm tra length, decode version, type và sequence.
+// After checking length, decode version, type, and sequence.
 ```
 
-Đây là đoạn **bên trong một phương thức có các biến đã được khởi tạo**, không phải chương trình độc lập. Việc đọc chỉ từ `reply.getOffset()` đến `reply.getOffset()+reply.getLength()` là bắt buộc; `getData()` trả cả backing buffer, có thể chứa bytes không thuộc datagram.
+This snippet belongs **inside a method with initialized variables**, not a standalone program. Reading only from `reply.getOffset()` to `reply.getOffset()+reply.getLength()` is mandatory; `getData()` returns the entire backing buffer, which may contain bytes outside the datagram.
 
-**Định dạng/validation cần rõ ràng:**
-- Có magic hoặc version, type, chiều dài và giới hạn payload.
-- Sequence/ID có đúng số bytes, byte order và phạm vi chưa bị wrap không?
-- Độ dài frame có khớp exact length của datagram không? Không “giải mã được 10 bytes đầu” rồi bỏ qua bytes thừa không được đặc tả.
-- ACK có đúng session/client/request ID đang chờ không, có nằm trong lifetime của request không?
-- Server status có đúng hợp đồng hay ACK chỉ nói “received”?
-- Có MAC/AEAD/tag hoặc kết nối được bảo vệ nếu dữ liệu/ACK cần xác thực không?
-- Có chống replay và xử lý ACK lặp không?
+**Format/validation should be explicit:**
+- Magic or version, type, length, and payload limits.
+- Do sequence/ID byte count, byte order, and wrap-around range check out?
+- Does the frame length match the exact datagram length? Do not "parse the first 10 bytes" and ignore trailing unspecified bytes.
+- Does the ACK match the expected session/client/request ID within the request's lifetime?
+- Does server status match the contract, or does the ACK only mean "received"?
+- Are MAC/AEAD/tags or protected connections used when data/ACK require authentication?
+- Are anti-replay and duplicate ACK handling present?
 
-**Đừng coi `getAddress()`/`getPort()` là một chứng thực cryptographic.** UDP có thể bị spoof trong một số môi trường; connected `DatagramSocket` cũng không biến nguồn packet thành danh tính đã được xác thực.
+**Do not treat `getAddress()`/`getPort()` as cryptographic authentication.** UDP can be spoofed in some environments; even a connected `DatagramSocket` does not turn packet source into an authenticated identity.
 
-## 12. Số thứ tự, reorder, wrap-around và request song song
+## 12. Sequence numbers, reordering, wrap-around, and concurrent requests
 
-### Reorder và duplicate
+### Reordering and duplicates
 
-UDP không bảo đảm thứ tự: `seq=102` có thể đến trước `seq=101`. Server cần xác định:
-- Có yêu cầu **xử lý theo thứ tự** không? Nếu có, cần buffer nhỏ có giới hạn hoặc cơ chế sequencing.
-- Hay yêu cầu **độc lập**, mỗi request được xử lý theo ID mà không cần tổng thứ tự?
-- Nếu nhận duplicate, có trả ACK cùng kết quả hay bỏ qua? Nếu client cần ACK để dừng retry, **trả lại ACK cho duplicate hợp lệ** thường rất quan trọng.
-- Nếu một ACK cũ đến sau khi request đã timeout/cancel, cần loại nó hoặc chuyển sang reconciliation theo state còn hợp lệ.
+UDP does not guarantee order: `seq=102` can arrive before `seq=101`. The server must decide:
+- Is **in-order processing** required? If so, use a small bounded reorder buffer or sequencing mechanism.
+- Or are requests **independent**, each processed by ID without global ordering?
+- On duplicate, do you return the ACK with the same result or ignore? If the client needs the ACK to stop retrying, **returning the ACK for valid duplicates** is usually critical.
+- If an old ACK arrives after the request timed out or was cancelled, discard it or hand off to reconciliation per valid state.
 
-### Wrap-around của số thứ tự
+### Sequence number wrap-around
 
-Một sequence 32-bit sẽ quay vòng sau đủ số lần tăng. Ngay cả `long` 64-bit cũng có miền hữu hạn; khi dữ liệu cũ vẫn còn tồn tại trên mạng/cache, trùng ID với phiên mới là nguy hiểm.
+A 32-bit sequence number wraps after enough increments. Even a 64-bit `long` has a finite range; while old packets remain on the network/caches, ID collisions with new sessions are hazardous.
 
-Không dùng:
+Avoid:
 ```java
-// Không đúng tổng quát khi sequence có thể wrap và có nhiều phiên:
+// Not generally valid when sequence can wrap and span multiple sessions:
 boolean newer = incomingSequence > lastSequence;
 ```
 
-Muốn so sánh thứ tự modulo cần một **cửa sổ hợp lệ** và quy tắc rõ ràng; hoặc dùng request ID đủ rộng, phân tách namespace theo session/epoch và giới hạn lifetime để tránh alias. Với hệ thống nhiều client, **không** dùng một global `int` counter không persist làm danh tính duy nhất qua restart.
+Modulo sequence comparison requires a **valid window** and explicit rules; alternatively, use wide request IDs, separate namespaces by session/epoch, and bound lifetimes to prevent aliasing. In multi-client systems, **never** use an unpersisted global `int` counter as a unique identity across restarts.
 
-### Request song song và ACK multiplexing
+### Concurrent requests and ACK multiplexing
 
-Nếu client gửi đồng thời nhiều request trên một socket, không thể có nhiều thread tùy tiện gọi `receive` rồi giả định mỗi thread nhận ACK dành cho nó. Các thread có thể lấy datagrams của nhau. Cách an toàn thường dùng:
-- Một receiver/demultiplexer đọc socket, validate packet.
-- Dựa trên session/request ID để chuyển ACK đến đúng pending request/future.
-- Giới hạn số outstanding requests, bộ nhớ và deadline.
-- Khi retry/cancel hoàn tất, cập nhật state atomically; ACK đến muộn không được đánh dấu nhầm một request mới.
+If a client sends multiple requests concurrently on one socket, multiple threads cannot arbitrarily call `receive` assuming each gets its own ACK. Threads would steal each other's datagrams. Typical safe pattern:
+- A single receiver/demultiplexer reads the socket and validates packets.
+- Dispatches each ACK to the right pending request/future based on session/request ID.
+- Caps outstanding requests, memory, and deadlines.
+- On retry/cancel completion, updates state atomically; late ACKs must never complete a newly allocated request.
 
-Tầng demultiplex và quản lý lifecycle không có sẵn chỉ nhờ `DatagramPacket`; đó là phần của protocol implementation.
+Demultiplexing and lifecycle management do not come for free from `DatagramPacket`; they are part of protocol implementation.
 
-## 13. Bảo mật, replay, spoofing và amplification
+## 13. Security, replay, spoofing, and amplification
 
-Sequence và ACK **không tự mang lại bảo mật**.
+Sequence numbers and ACKs **do not automatically provide security**.
 
-- **ACK spoofing:** attacker có thể phát ACK giả nếu ID dễ đoán và không có xác thực. Client phải tin cậy peer key/session, không chỉ trùng địa chỉ nguồn.
-- **Replay:** attacker gửi lại một DATA/ACK hợp lệ đã quan sát; nếu server không có replay window/dedup, nghiệp vụ có thể chạy lại. Nonce/sequence phải được ràng buộc cryptographically với phiên.
-- **Reflection/amplification:** UDP server trả một phản hồi lớn cho địa chỉ nguồn giả mạo có thể bị lợi dụng. Trước xác thực, cần hạn chế kích thước/khối lượng phản hồi và cân nhắc các quy tắc anti-amplification của protocol.
-- **Resource exhaustion:** kẻ tấn công gửi vô số request IDs, khiến dedup registry hoặc pending ACK map tăng vô hạn. Áp dụng quota, TTL, max entries, kích thước packet tối đa và rate limit.
-- **Authorization:** nhận packet và có signature/MAC hợp lệ cũng chưa đủ để thực thi mọi lệnh; kiểm tra quyền theo danh tính và trạng thái nghiệp vụ.
-- **Transport bảo mật:** cân nhắc DTLS, QUIC, hoặc giao thức đã được đánh giá thay vì tự phát minh cơ chế mã hóa và MAC cho UDP.
-- **Error handling:** không log private keys, tokens, toàn bộ payload nhạy cảm; tách lỗi validate, timeout, network và business status trong telemetry an toàn.
+- **ACK spoofing:** an attacker can inject fake ACKs if IDs are predictable and unauthenticated. Clients must trust peer keys/sessions, not merely source address matches.
+- **Replay:** an attacker replays an observed valid DATA/ACK; without a replay window/dedup, operations can re-run. Nonces/sequences must be cryptographically bound to the session.
+- **Reflection/amplification:** a UDP server sending large replies to spoofed source addresses can be abused. Before authentication, cap reply sizes/volumes and follow protocol anti-amplification rules.
+- **Resource exhaustion:** an attacker floods arbitrary request IDs, growing the dedup registry or pending ACK map unboundedly. Enforce quotas, TTLs, max entries, max packet sizes, and rate limits.
+- **Authorization:** receiving a packet with a valid signature/MAC is still not enough to run every command; check permissions against identity and business state.
+- **Secure transport:** consider DTLS, QUIC, or vetted protocols rather than inventing custom encryption and MACs over UDP.
+- **Error handling:** never log private keys, tokens, or full sensitive payloads; separate validation, timeout, network, and business status in safe telemetry.
 
-Một protocol có thể cần xác thực ACK **và** DATA, thêm session nonce/epoch và giữ anti-replay window. Chỉ tăng độ dài sequence từ 32 lên 64 bit **không thay thế** xác thực.
+A protocol may need to authenticate both ACK **and** DATA, add session nonces/epochs, and maintain anti-replay windows. Merely expanding a sequence field from 32 to 64 bits **does not replace** authentication.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`send()` không báo lỗi nghĩa là server đã nhận” | Chỉ chứng minh thao tác gửi được hệ thống chấp nhận, không bảo đảm delivery |
-| “`SocketTimeoutException` nghĩa là server chưa xử lý” | ACK có thể bị mất sau khi server xử lý thành công |
-| “Mỗi lần retry tạo sequence mới” | Retry **cùng nghiệp vụ** phải giữ request ID để server nhận duplicate |
-| “Thêm sequence là tự động giao hàng đúng thứ tự” | Cần logic buffering, policy về missing/reorder và cửa sổ |
-| “Có ACK nghĩa là durable commit” | Phải biết **ACK contract**, ACK RECEIVED không phải COMMITTED |
-| “Gửi lại sẽ đúng một lần” | Retry có thể khiến xử lý nhiều lần nếu thiếu dedup/idempotency |
-| “Server dedup trong RAM là exactly-once” | Crash/failover có thể làm mất trạng thái; cần thiết kế giao dịch bền vững |
-| “Timeout socket 1 giây nghĩa là toàn request 1 giây” | Mỗi receive riêng có timeout; cần deadline cho toàn request |
-| “Cứ retry nhanh nhất có thể khi mất ACK” | Có thể làm congestion nặng hơn; cần RTO/backoff/jitter/cap |
-| “ACK có đúng source IP/port là đáng tin” | Source IP/port không phải xác thực cryptographic |
-| “Khi toàn tác vụ hết deadline thì request chắc chắn thất bại” | Kết quả **chưa xác nhận**; cần reconcile |
-| “Sequence long không bao giờ trùng” | Cần session namespace/lifetime; long vẫn có miền hữu hạn |
-| “UDP client chỉ nên có một request” | Có thể nhiều request, nhưng cần ACK demultiplexer và quản lý state |
-| “Mọi datagram đều phải có ACK” | Tùy protocol; dữ liệu thời gian thực có thể bỏ cũ thay vì retry |
+| "`send()` returning without error means the server received it" | Only proves the OS accepted the send, not delivery |
+| "`SocketTimeoutException` means the server hasn't processed it" | The ACK may have been lost after the server succeeded |
+| "Generate a new sequence on every retry" | Retries of the **same operation** must keep the request ID for server dedup |
+| "Adding a sequence number automatically delivers in order" | Requires buffering logic, missing/reorder policy, and windows |
+| "Getting an ACK means a durable commit" | Know the **ACK contract**; ACK RECEIVED is not COMMITTED |
+| "Retrying runs exactly once" | Retries can cause repeated execution without dedup/idempotency |
+| "In-RAM server dedup gives exactly-once" | Crashes/failover lose state; requires durable transactional design |
+| "1-second socket timeout means 1-second total request time" | Each receive has its own timeout; need an overall request deadline |
+| "Retry as fast as possible when ACKs drop" | Worsens congestion; need RTO/backoff/jitter/caps |
+| "ACK with matching source IP/port is trustworthy" | Source IP/port is not cryptographic authentication |
+| "When the overall deadline expires, the request definitely failed" | Outcome is **unconfirmed**; reconcile |
+| "`long` sequence numbers never collide" | Requires session namespace/lifetime; `long` is still finite |
+| "A UDP client can only run one request at a time" | Can multiplex many requests, with an ACK demultiplexer and state management |
+| "Every datagram must have an ACK" | Depends on protocol; real-time streams often drop stale data instead of retrying |
 
-## 15. Kiểm thử tình huống lỗi và điều kiện biên
+## 15. Testing error scenarios and boundary conditions
 
-Bên cạnh happy path, nên có các ca:
+Beyond the happy path, include cases for:
 
-1. **Server không gửi ACK lần đầu nhưng request đến:** client timeout; retry cùng ID; server chỉ áp dụng một lần; ACK lặp được trả.
-2. **DATA mất trước khi đến server:** client timeout; lần retry sau có thể là lần đầu server thấy ID; tác vụ áp dụng một lần.
-3. **ACK đến trễ:** client vẫn liên hệ ACK với request cũ, không chấp nhận cho request mới có ID khác.
-4. **ACK sai version/type/sequence:** bị từ chối; không chấm dứt deadline và không reset retry counter.
-5. **ACK từ source endpoint khác:** không được coi là hợp lệ chỉ vì payload giống.
-6. **Đổi payload nhưng giữ request ID:** server từ chối conflict, không thực hiện thao tác mới dưới ID cũ.
-7. **Hai client dùng cùng sequence:** dedup dựa vào client/session ID, không chỉ sequence.
-8. **Reorder:** gửi seq N+1 trước seq N; hệ thống phải xử lý theo policy rõ ràng (reorder buffer hay độc lập).
-9. **Duplicate sau restart/failover:** kiểm tra trạng thái dedup bền vững nếu nghiệp vụ đòi hỏi.
-10. **TTL hết hạn:** xác định điều gì xảy ra khi ID cũ quay lại; không nhận replay ngoài cửa sổ.
-11. **Deadline vs per-receive timeout:** ACK không khớp liên tục không được gia hạn toàn request vô hạn.
-12. **Retry overload:** mô phỏng nhiều client cùng timeout để kiểm tra exponential backoff, jitter và rate limit.
-13. **Malformed/truncated packet:** dữ liệu quá ngắn, sai length/byte order/version → reject trước nghiệp vụ.
-14. **Nonce/MAC sai khi có bảo mật:** từ chối dữ liệu và không cập nhật dedup/ACK như thể đã xác thực.
-15. **Thao tác không idempotent:** duplicate không được gây side effect hai lần; đo metrics applied/duplicates riêng.
-16. **Cancellation:** nếu client đã hủy request, ACK đến trễ không được tự khôi phục trạng thái thành công mà không theo chính sách.
+1. **Server omits first ACK while request arrived:** client times out; retries same ID; server applies only once; duplicate ACK returned.
+2. **DATA lost before reaching server:** client times out; retry is the first time server sees the ID; operation applies once.
+3. **Late ACK:** client correlates ACK with the old request and does not apply it to a newer request with another ID.
+4. **ACK with wrong version/type/sequence:** rejected; does not cut short the deadline or reset retry counters.
+5. **ACK from a different source endpoint:** must not be accepted merely for matching payload.
+6. **Payload changed while keeping request ID:** server rejects conflict instead of executing the new operation under the old ID.
+7. **Two clients using the same sequence:** dedup scoped by client/session ID, not sequence alone.
+8. **Reordering:** send seq N+1 before seq N; system applies explicit policy (reorder buffer or independent processing).
+9. **Duplicate after restart/failover:** verify persistent dedup state if business requirements demand it.
+10. **TTL expiration:** define what happens when an old ID returns; reject out-of-window replays.
+11. **Deadline vs. per-receive timeout:** continuous mismatched ACKs must not extend the overall request forever.
+12. **Retry overload:** simulate many clients timing out together to verify exponential backoff, jitter, and rate limiting.
+13. **Malformed/truncated packet:** too short, wrong length/byte order/version → reject before business logic.
+14. **Invalid nonce/MAC when secured:** reject data without updating dedup/ACK as if authenticated.
+15. **Non-idempotent operations:** duplicates must not repeat side effects; track applied/duplicates metrics separately.
+16. **Cancellation:** if the client cancelled the request, a late ACK must not silently revert to success without policy.
 
-Ví dụ mục 9 kiểm thử cụ thể ca **ACK đầu bị bỏ + retransmission + dedup**. Những ca còn lại cần thêm test harness/fault injection hoặc mô phỏng ở lớp protocol; **không tuyên bố chúng đã được chạy chỉ vì demo loopback thành công**.
+Section 9 specifically tests **dropped first ACK + retransmission + dedup**. Remaining cases require additional test harnesses, fault injection, or protocol-layer simulation; **do not claim they were executed merely because the loopback demo passed**.
 
-## 16. Luyện tập có đáp án
+## 16. Practice with answers
 
-**Câu 1.** Client gửi yêu cầu chuyển tiền; `receive()` ném `SocketTimeoutException`. Có thể khẳng định chưa chuyển tiền không?
+**Question 1.** Client sends a money transfer request; `receive()` throws `SocketTimeoutException`. Can we conclude the transfer did not happen?
 
-**Đáp án:** **Không**. Server có thể đã commit nhưng ACK mất hoặc chậm. Trả trạng thái **chưa xác nhận**, tra cứu theo request ID và dùng idempotency/dedup ở server.
+**Answer:** **No**. The server may have committed while the ACK was lost or delayed. Return **unconfirmed** status, query by request ID, and use server-side idempotency/dedup.
 
-**Câu 2.** Retransmit cùng thao tác thì nên thay sequence từ 42 sang 43 không?
+**Question 2.** When retransmitting the same operation, should sequence change from 42 to 43?
 
-**Đáp án:** **Không** nếu sequence là ID của thao tác. Retry giữ cùng ID; request mới sử dụng ID mới, còn session và namespace phải được quy định.
+**Answer:** **No**, if sequence serves as the operation ID. Retries keep the same ID; new requests take new IDs, with session and namespace clearly scoped.
 
-**Câu 3.** Vì sao `setSoTimeout(500)` không bảo đảm cả tác vụ dài tối đa 500 ms?
+**Question 3.** Why does `setSoTimeout(500)` not guarantee the entire task takes at most 500 ms?
 
-**Đáp án:** Nó giới hạn **một lần `receive` đang chặn**. Nhiều lần receive/retry có thể vượt 500 ms; cần overall deadline riêng bằng `System.nanoTime()` hoặc cơ chế thời hạn của thư viện.
+**Answer:** It bounds **one blocking `receive` call**. Multiple receives/retries can exceed 500 ms; enforce a separate overall deadline using `System.nanoTime()` or library deadline support.
 
-**Câu 4.** Server đã áp dụng lệnh nhưng ACK bị mất. Khi request lặp đến, server nên làm gì?
+**Question 4.** The server applied the command, then the ACK was lost. When the duplicate request arrives, what should the server do?
 
-**Đáp án:** Kiểm tra ID và payload; nếu đó là duplicate hợp lệ thì **không áp dụng lại**, trả ACK hoặc kết quả đã lưu theo contract. Nghiệp vụ quan trọng cần lưu bền vững kết quả/dedup atomically.
+**Answer:** Check ID and payload; if it is a valid duplicate, **do not apply again**, and return the stored ACK or result per contract. Critical operations must persist result/dedup atomically.
 
-**Câu 5.** `ACK(seq=42)` đến từ địa chỉ khác nhưng có byte format hợp lệ. Có nên nhận không?
+**Question 5.** `ACK(seq=42)` arrives from a different address yet has valid byte formatting. Should it be accepted?
 
-**Đáp án:** **Không** theo chính sách endpoint đã biết; đồng thời IP/port trùng cũng **chưa đủ** nếu cần xác thực cryptographic. Dùng protocol bảo mật để chống ACK giả và replay.
+**Answer:** **No** under known-endpoint policy; furthermore, matching IP/port is **not enough** when cryptographic authentication is needed. Use a secure protocol to prevent spoofed ACKs and replays.
 
-**Câu 6.** Có thể chọn timeout 50 ms và retry vô hạn cho mọi client Internet không?
+**Question 6.** Can we pick a 50 ms timeout and infinite retries for all Internet clients?
 
-**Đáp án:** **Không**. Có thể tạo retry storm và congestion collapse. Cần RTT estimate hoặc timer phù hợp, max attempts/deadline, exponential backoff, jitter và congestion control theo RFC 8085 hoặc giao thức đã được chuẩn hóa.
+**Answer:** **No**. That can trigger retry storms and congestion collapse. Use RTT estimates or appropriate timers, max attempts/deadlines, exponential backoff, jitter, and congestion control per RFC 8085 or standardized protocols.
 
-**Câu 7.** ACK sau khi đưa request vào RAM queue có phải cam kết durable không?
+**Question 7.** Is an ACK sent after enqueueing a request in RAM a durable guarantee?
 
-**Đáp án:** **Không**. ACK có thể chỉ là ACCEPTED; nếu server crash trước khi lưu/ xử lý, tác vụ có thể mất. ACK contract phải nói rõ giai đoạn đã xác nhận.
+**Answer:** **No**. That ACK may only mean ACCEPTED; if the server crashes before persisting/processing, work can be lost. The ACK contract must specify which stage was confirmed.
 
-**Câu 8.** Hai request có sequence `42` từ hai client khác nhau có phải duplicate không?
+**Question 8.** Are two requests with sequence `42` from two different clients duplicates?
 
-**Đáp án:** **Không thể kết luận chỉ từ sequence**. Cần client/session identity tin cậy và request ID để phân biệt.
+**Answer:** **Cannot conclude from sequence alone**. Trusted client/session identity and request IDs are required to distinguish them.
 
-**Câu 9.** Server trả lời trùng ACK cho một retry, client có phải áp dụng kết quả hai lần không?
+**Question 9.** The server sends duplicate ACKs for a retry; should the client apply the outcome twice?
 
-**Đáp án:** **Không**. Client phải map ACK vào pending request và chỉ hoàn tất một lần; xử lý ACK trùng/đến trễ theo state machine.
+**Answer:** **No**. The client must map ACKs to pending requests and complete only once, handling duplicate/late ACKs in its state machine.
 
-**Câu 10.** Nếu ứng dụng phát telemetry mỗi 100 ms, có bắt buộc retry cho đủ từng sample không?
+**Question 10.** If an app emits telemetry every 100 ms, must it retry every single sample until delivered?
 
-**Đáp án:** **Không**. Dữ liệu có thể hết hạn nhanh; retransmission của sample cũ có thể gây tắc và không còn giá trị. Tùy protocol lựa chọn “latest only” hoặc một transport khác.
+**Answer:** **No**. Data can go stale quickly; retransmitting old samples wastes bandwidth and risks congestion. Choose "latest only" or another transport depending on protocol needs.
 
-**Tiêu chí hoàn thành:** bạn tự chỉ ra được ba lớp **per-receive timeout, application deadline, ACK semantics**; biết chọn request ID và retry giữ nguyên ID; lý giải dedup/idempotency, xử lý ACK sai/cũ, và không tuyên bố “exactly once” chỉ từ UDP.
+**Completion criteria:** you can identify the three layers **per-receive timeout, application deadline, ACK semantics**; pick request IDs and preserve IDs on retry; explain dedup/idempotency, invalid/stale ACK handling, and never claim "exactly once" from UDP alone.
 
-## 17. Nguồn chuẩn còn áp dụng
+## 17. Applicable official sources
 
-- [Java SE 15 – DatagramSocket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html): `send`, `receive`, `setSoTimeout`, `SocketTimeoutException` và tính chất socket UDP.
-- [Java SE 25 – DatagramSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): hợp đồng hiện hành, timeout không làm đóng socket và hạn chế của `PortUnreachableException`.
-- [Java SE 25 – DatagramPacket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html): `getData`, `getOffset`, `getLength`, `getAddress`, `getPort` và remote endpoint.
-- [Java SE 25 – System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): đo elapsed time bằng nguồn thời gian phân giải cao, không dùng như wall-clock timestamp.
-- [IETF RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP là giao thức datagram đơn giản, không có bảo đảm reliability.
-- [IETF RFC 8085 – UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): cơ chế reliability khi cần, retransmission, RTT/RTO, exponential backoff, congestion control và duplicate handling; văn bản hiện hành thay RFC 5405.
-- [IETF RFC 8899 – Datagram Packetization Layer Path MTU Discovery](https://www.rfc-editor.org/rfc/rfc8899): tránh fragmentation và cân nhắc kích thước gói khi xây protocol UDP.
-- [IETF RFC 9000 – QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): ví dụ giao thức hiện đại đã chuẩn hóa reliability, streams, congestion control và bảo mật trên UDP.
-- [IETF RFC 9002 – QUIC Loss Detection and Congestion Control](https://www.rfc-editor.org/rfc/rfc9002): tài liệu chuyên sâu về RTT, timeout, loss recovery và congestion control trong QUIC; không tự sao chép một phần thuật toán mà bỏ toàn bộ context giao thức.
+- [Java SE 15 – DatagramSocket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html): `send`, `receive`, `setSoTimeout`, `SocketTimeoutException`, and UDP socket characteristics.
+- [Java SE 25 – DatagramSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): current contract, timeout not closing socket, and `PortUnreachableException` caveats.
+- [Java SE 25 – DatagramPacket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html): `getData`, `getOffset`, `getLength`, `getAddress`, `getPort`, and remote endpoint.
+- [Java SE 25 – System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time with a high-resolution source, not as a wall-clock timestamp.
+- [IETF RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP is a simple datagram protocol with no reliability guarantees.
+- [IETF RFC 8085 – UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): reliability when needed, retransmission, RTT/RTO, exponential backoff, congestion control, and duplicate handling; current document obsoleting RFC 5405.
+- [IETF RFC 8899 – Datagram Packetization Layer Path MTU Discovery](https://www.rfc-editor.org/rfc/rfc8899): avoiding fragmentation and sizing packets when designing UDP protocols.
+- [IETF RFC 9000 – QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): example of a modern standardized protocol providing reliability, streams, congestion control, and security over UDP.
+- [IETF RFC 9002 – QUIC Loss Detection and Congestion Control](https://www.rfc-editor.org/rfc/rfc9002): in-depth reference on RTT, timeouts, loss recovery, and congestion control in QUIC; do not copy isolated algorithm pieces out of protocol context.
 
-**Ghi nhớ:** UDP không có ACK ở mức `DatagramSocket`. Khi nghiệp vụ cần, **timeout + sequence/request ID + ACK + dedup + retry có kiểm soát** là một thiết kế tầng ứng dụng. **Timeout chỉ có nghĩa chưa biết kết quả**, retry giữ **cùng ID**, còn ACK chỉ có nghĩa đã được **hợp đồng ACK** xác nhận. Với tác vụ nhạy cảm, cần xác thực peer, chống replay, lưu bền trạng thái dedup và cơ chế đối soát, hoặc chọn một protocol sẵn có phù hợp.
+**Remember:** UDP has no built-in ACK at the `DatagramSocket` level. When business logic requires it, **timeouts + sequence/request ID + ACK + dedup + controlled retries** form an application-layer design. **Timeout only means the outcome is unknown**, retries keep the **same ID**, and an ACK only confirms what the **ACK contract** defines. For sensitive tasks, add peer authentication, anti-replay, durable dedup state, and reconciliation, or choose a suitable existing protocol.

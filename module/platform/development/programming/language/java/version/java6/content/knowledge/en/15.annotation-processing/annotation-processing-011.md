@@ -1,70 +1,70 @@
-# Annotation Processing: Xung đột tệp sinh, vòng cuối và tính lặp lại của kết quả
+# Annotation Processing: Generated File Collisions, the Final Round, and Output Reproducibility
 
-## Mục tiêu
+## Objectives
 
-Khi dùng annotation processor để sinh mã trong quá trình biên dịch, chương trình cần tuân thủ hai hợp đồng: **Filer chỉ cho tạo một file/type một lần trong mỗi processing run**, và **source cần biên dịch phải được sinh trước final round**. Để build đáng tin cậy, kết quả còn phải nhất quán khi biên dịch lại cùng đầu vào.
+When using an annotation processor to generate code during compilation, the program must obey two contracts: **`Filer` allows creating each file/type only once per processing run**, and **sources requiring compilation must be generated before the final round**. For builds to be trustworthy, outputs must also remain consistent when recompiling identical inputs.
 
-Bài học này giúp bạn:
+This lesson enables you to:
 
-1. Hiểu **FilerException**: nguyên nhân trùng tên generated type/path, bao gồm xung đột trong một processor, giữa các processor và với source ban đầu.
-2. Xác định điều gì được làm trong **RoundEnvironment.processingOver() == true** và phân biệt ý nghĩa của **errorRaised()**.
-3. Thiết kế generated source theo từng annotated element và một **resource tổng hợp trong final round**.
-4. Biết cách làm kết quả **deterministic**: tên ổn định, sort dữ liệu, không đưa timestamp/UUID hoặc phụ thuộc vào thứ tự duyệt.
-5. Thực hiện **hai clean builds độc lập** và đối chiếu byte nội dung bằng SHA-256.
-6. Chẩn đoán compiler diagnostics, stale generated files và những lỗi liên quan incremental build.
+1. Understand **`FilerException`**: causes of duplicate generated type/path names, including collisions within a processor, between processors, and with initial inputs.
+2. Determine what is valid inside **`RoundEnvironment.processingOver() == true`** and distinguish the meaning of **`errorRaised()`**.
+3. Design per-element generated sources alongside an **aggregated resource in the final round**.
+4. Make outputs **deterministic**: stable names, sorted data, no timestamps/UUIDs, and no iteration-order dependence.
+5. Perform **two independent clean builds** and compare file bytes via SHA-256.
+6. Diagnose compiler diagnostics, stale generated files, and incremental-build issues.
 
-Các API thuộc **javax.annotation.processing**, **javax.lang.model** và **javax.tools** vẫn được hỗ trợ trên Java hiện đại. Ví dụ dùng **JDK 17+**, không dựa vào cơ chế ngầm hoặc công cụ lỗi thời.
+The APIs in **javax.annotation.processing**, **javax.lang.model**, and **javax.tools** remain supported in modern Java. Examples target **JDK 17+** without relying on implicit mechanisms or obsolete tools.
 
-## 1. Một lần xử lý gồm những gì?
+## 1. What Happens in a Single Processing Run?
 
-Một processor có thể được compiler gọi qua nhiều vòng (**rounds**). Những source mới được sinh ở một vòng có thể trở thành input của vòng sau:
+A processor may be invoked by the compiler across multiple **rounds**. New sources generated in one round can become inputs to the next:
 
 ~~~text
-Input ban đầu: Alpha.java, Beta.java, Main.java
+Initial inputs: Alpha.java, Beta.java, Main.java
                  │
                  ▼
              Round 1
-             ├── tạo AlphaCard.java
-             └── tạo BetaCard.java
+             ├── creates AlphaCard.java
+             └── creates BetaCard.java
                  │
                  ▼
              Round 2
-             └── duyệt source vừa sinh, không sinh source tiếp
+             └── inspects newly generated sources, creates no more sources
                  │
                  ▼
              Final round
              └── processingOver() == true
-                 └── tạo resource card-names.txt (không cần compile)
+                 └── creates card-names.txt resource (does not need compiling)
                  │
                  ▼
-       Compiler tạo các file .class
+       Compiler produces .class files
 ~~~
 
-Ba loại output cần phân biệt:
+Three output kinds to distinguish:
 
-| Output | Ví dụ | Khi nào tạo? |
+| Output | Example | When Created? |
 | --- | --- | --- |
-| **Generated Java source** | **demo.app.AlphaCard** → **AlphaCard.java** | Một non-final round để compiler có thể phân tích/biên dịch |
-| **Generated resource** | **META-INF/demo/card-names.txt** | Có thể tổng hợp trong final round nếu không cần làm compilation unit |
-| **Generated classfile** | **AlphaCard.class** | Thường do javac biên dịch generated source; processor không cần tự tạo classfile |
+| **Generated Java source** | **demo.app.AlphaCard** → **AlphaCard.java** | A non-final round so the compiler can analyze and compile it |
+| **Generated resource** | **META-INF/demo/card-names.txt** | Can be aggregated in the final round if it does not need to be compiled as a compilation unit |
+| **Generated class file** | **AlphaCard.class** | Normally compiled by `javac` from generated source; processors rarely need to emit class files directly |
 
-**Không có quy tắc** rằng mỗi SOURCE chỉ tạo đúng một CLASS hoặc mỗi annotated element chỉ được tạo đúng một output. Tên output và quyền sở hữu phải được thiết kế rõ.
+**There is no rule** stating that every `SOURCE` produces one `CLASS` or that each annotated element may produce only one output. Output naming and ownership must be designed explicitly.
 
-## 2. Filer: tạo một lần, không phải ghi đè tùy ý
+## 2. Filer: Create Once, Do Not Overwrite Arbitrarily
 
-**processingEnv.getFiler()** cung cấp:
+**processingEnv.getFiler()** provides:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| **createSourceFile(qualifiedName, origins...)** | Tạo Java source cho một qualified type name |
-| **createClassFile(qualifiedName, origins...)** | Tạo classfile nếu processor thật sự ghi bytecode hợp lệ |
-| **createResource(location, packageName, relativeName, origins...)** | Tạo file tài nguyên tại một location/path đã xác định |
-| **getResource(location, packageName, relativeName)** | Truy cập resource qua file manager |
+| **createSourceFile(qualifiedName, origins...)** | Creates Java source for a qualified type name |
+| **createClassFile(qualifiedName, origins...)** | Creates a class file when the processor genuinely writes valid bytecode |
+| **createResource(location, packageName, relativeName, origins...)** | Creates a resource file at a specified location and path |
+| **getResource(location, packageName, relativeName)** | Accesses a resource through the file manager |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh minh họa bên trong AbstractProcessor, không chạy độc lập.
+// Illustrative snippet inside AbstractProcessor, not standalone.
 JavaFileObject generated = processingEnv.getFiler()
         .createSourceFile("demo.app.AlphaCard", originatingType);
 try (Writer writer = generated.openWriter()) {
@@ -72,71 +72,71 @@ try (Writer writer = generated.openWriter()) {
 }
 ~~~
 
-Compiler/file manager sẽ quyết định thư mục vật lý dựa trên cấu hình, chẳng hạn **-s build/generated**. Tham số **demo.app.AlphaCard** là tên type, **không phải** đường dẫn tới tệp .java.
+The compiler/file manager decides the physical directory based on configuration such as **-s build/generated**. The argument **demo.app.AlphaCard** is a type name, **not** a path to a `.java` file.
 
-### 2.1. FilerException có ý nghĩa gì?
+### 2.1. What Does FilerException Mean?
 
-**javax.annotation.processing.FilerException** là subclass của **IOException**, biểu thị một thao tác tạo file vi phạm điều kiện Filer. Các trường hợp điển hình:
+**javax.annotation.processing.FilerException** is a subclass of **IOException** indicating a file creation operation violated `Filer`'s contract. Typical cases:
 
-- Cùng một processor gọi **createSourceFile("demo.app.AlphaCard")** hai lần trong **một lần processing**.
-- Hai processor cùng cố tạo **demo.app.AlphaCard** trong một compilation.
-- Processor cố tạo source/class tương ứng với **initial input** của compiler. Các input này được xem là thuộc **round 0**.
-- Processor cố tạo source và class file cho cùng một type name trái với hợp đồng Filer.
-- Hai lần **createResource** có cùng location, package và relative path.
-- Qualified name hoặc đường dẫn bất hợp lệ.
+- The same processor calls **createSourceFile("demo.app.AlphaCard")** twice within **one processing run**.
+- Two processors both attempt to create **demo.app.AlphaCard** in one compilation.
+- A processor tries to create a source or class file matching an **initial input** passed to the compiler (treated as **round 0**).
+- A processor attempts to create both a source file and a class file for the same type name against `Filer` rules.
+- Two **createResource** calls use the same location, package, and relative path.
+- An invalid qualified name or path is passed.
 
-**Quan trọng:** Một file output tồn tại từ build trước không đồng nghĩa việc tạo lại trong build mới luôn là FilerException. Filer cho phép lần tạo đầu trong **processing run mới** quản lý/thay nội dung output cũ theo contract; điều bị cấm là tạo **cùng file thêm lần nữa trong cùng run**, hoặc đụng các initial inputs/định danh không được phép.
+**Important:** An output file remaining on disk from an earlier build does not automatically make recreating it in a new build throw `FilerException`. `Filer` allows the first creation within a **new processing run** to manage/replace previous output per contract; what is forbidden is creating the **same file again within the same run**, or colliding with initial inputs or illegal identifiers.
 
-### 2.2. Lỗi tạo output bên trong vòng lặp
+### 2.2. Mistake: Creating Fixed Output Inside a Loop
 
-Ví dụ **sai về thiết kế**:
+**Design error** example:
 
 ~~~java
-// Mảnh mô tả lỗi logic; không phải chương trình biên dịch độc lập.
+// Snippet illustrating a logic bug; not a standalone compilable program.
 for (Element element : round.getElementsAnnotatedWith(GenerateCard.class)) {
     processingEnv.getFiler().createSourceFile("demo.app.SharedCard", element);
 }
 ~~~
 
-Nếu có Alpha và Beta, cả hai cùng yêu cầu Filer tạo **SharedCard**. Lần thứ hai sẽ xung đột. Việc “nội dung định tạo giống nhau” không làm thao tác hợp lệ.
+With both `Alpha` and `Beta`, both ask `Filer` to create **SharedCard**. The second call collides. "Intended contents are identical" does not make the second creation legal.
 
-Một kiểu sai khác là gọi createSourceFile một lần **mỗi round**, kể cả final round, dùng cùng tên. Vì processor có thể được gọi nhiều lần, code phải kiểm tra **round.processingOver()** và quản lý các tên đã tạo.
+Another mistake is calling `createSourceFile` once **per round**, including the final round, using the same name. Because a processor can be called multiple times, code must check **round.processingOver()** and track generated names.
 
-### 2.3. Chiến lược ownership
+### 2.3. Ownership Strategy
 
-Để tránh xung đột:
+To avoid collisions:
 
-1. Tính generated qualified name **ổn định** từ package và tên type nguồn.
-2. Dùng **Set<String>** theo processor instance để kiểm tra một generated name không bị yêu cầu hai lần.
-3. Truyền **originating Element** vào Filer khi có thể.
-4. Khi gặp FilerException, báo **Diagnostic.Kind.ERROR** gắn với source element và tên output.
-5. Nếu hai processor thực sự cùng sở hữu một artifact, thay đổi thiết kế đăng ký/ownership; không nuốt lỗi và không đổi tên ngẫu nhiên để né xung đột.
+1. Compute a **deterministic** generated qualified name from the source package and type name.
+2. Maintain a **`Set<String>`** per processor instance to prevent requesting the same generated name twice.
+3. Pass the **originating `Element`** to `Filer` whenever applicable.
+4. When catching `FilerException`, emit **`Diagnostic.Kind.ERROR`** attached to the source element and output name.
+5. If two processors genuinely claim ownership of the same artifact, fix the registration/ownership design; never swallow the error and never randomize names to dodge collisions.
 
-Set nội bộ **không thay thế** kiểm tra của Filer: xung đột với processor khác hay initial input vẫn có thể xảy ra.
+An internal `Set` **does not replace** `Filer`'s checks: collisions with other processors or initial inputs can still happen.
 
-## 3. Final round: processingOver() và errorRaised()
+## 3. The Final Round: processingOver() and errorRaised()
 
-**RoundEnvironment** cho phép processor biết bối cảnh vòng hiện tại:
+**RoundEnvironment** informs the processor of the current round's context:
 
-| API | Diễn giải |
+| API | Interpretation |
 | --- | --- |
-| **processingOver()** | True nếu các type được tạo trong vòng hiện tại sẽ không trải qua vòng annotation processing tiếp theo |
-| **errorRaised()** | True nếu một lỗi được báo trong **round trước**, không phải tổng kết mọi lỗi trong cả lần compile |
-| **getElementsAnnotatedWith(...)** | Lấy khai báo có annotation phù hợp trong round hiện tại |
-| **getRootElements()** | Lấy các root elements của round hiện tại |
+| **processingOver()** | True if types created in the current round will not undergo another annotation processing round |
+| **errorRaised()** | True if an error was raised in the **previous round**, not a summary of all errors across the compilation |
+| **getElementsAnnotatedWith(...)** | Retrieves declarations matching the annotation in the current round |
+| **getRootElements()** | Retrieves root elements of the current round |
 
-Với processor đã được gọi ở round trước, compiler có thể gọi tiếp ở vòng sau và final round ngay cả khi **annotations** rỗng. Không được giả định mỗi **process(...)** đều có element mới.
+For a processor invoked in an earlier round, the compiler may continue calling it in later rounds and the final round even when **annotations** is empty. Never assume every **process(...)** call receives new elements.
 
-### 3.1. Source sinh ở final round có dùng được ngay không?
+### 3.1. Can Source Generated in the Final Round Be Used Directly?
 
-Không nên dựa vào việc tạo một Java source **ở final round** rồi để source gốc tham chiếu type đó. Final round không cung cấp thêm một vòng xử lý tiếp theo cho generated type; compile pipeline cũng không đảm bảo dùng generated source ở thời điểm đó như source sinh đúng lúc.
+Do not rely on generating a Java source **in the final round** and having original sources reference that type. The final round offers no subsequent processing round for that generated type, and the compilation pipeline does not guarantee using it as a timely generated source.
 
-**Quy tắc:** Nếu cần compiler biên dịch và type-check source mới trong cùng task, hãy sinh nó ở **non-final round**. Dùng final round cho việc tổng kết không cần thêm Java compilation unit, ví dụ resource metadata.
+**Rule:** When the compiler must compile and type-check a new source in the same task, generate it in a **non-final round**. Reserve the final round for finalization that requires no further Java compilation units, such as summary metadata resources.
 
-Ví dụ lifecycle đúng:
+Proper lifecycle example:
 
 ~~~java
-// Mảnh minh họa, generatePerType và writeIndex là helper của ứng dụng.
+// Illustrative snippet; generatePerType and writeIndex are application helpers.
 @Override
 public boolean process(Set<? extends TypeElement> annotations,
                        RoundEnvironment round) {
@@ -154,14 +154,14 @@ public boolean process(Set<? extends TypeElement> annotations,
 }
 ~~~
 
-**errorRaised()** phản ánh lỗi được báo trong previous round. Nó hữu ích để không tạo metadata tổng hợp khi processing đã có lỗi trước đó, nhưng **không phải** dấu hiệu compiler cuối cùng chắc chắn thành công. Nếu cần quyết định phát hành artifact, hãy dùng **javac exit code** hoặc **CompilationTask.call()** và toàn bộ diagnostics.
+**errorRaised()** reflects errors raised in the previous round. It is useful for skipping summary metadata generation when processing already encountered prior errors, but it is **not** proof that the final compiler build succeeded. To decide whether to publish artifacts, rely on **javac's exit code** or **CompilationTask.call()** and all diagnostics.
 
-### 3.2. Thu thập qua nhiều vòng
+### 3.2. Collecting Across Rounds
 
-Một processor có thể lưu dữ liệu trong field của instance rồi dùng chúng ở final round:
+A processor can accumulate data in instance fields and consume it in the final round:
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 private final SortedSet<String> processedNames = new TreeSet<>();
 private boolean indexWritten;
 
@@ -169,52 +169,52 @@ private boolean indexWritten;
 public boolean process(Set<? extends TypeElement> a, RoundEnvironment round) {
     if (round.processingOver()) {
         if (!indexWritten && !processedNames.isEmpty() && !round.errorRaised()) {
-            // Sinh một resource từ processedNames đã sắp xếp.
-            // Sau khi ghi thành công: indexWritten = true.
+            // Write one resource from sorted processedNames.
+            // Only after successful write: indexWritten = true.
         }
         return true;
     }
 
-    // Thu thập tên của annotated elements trong round này.
+    // Collect names of annotated elements in this round.
     return true;
 }
 ~~~
 
-Tại final round, **processingOver() == true**. Với bài học, dùng **SortedSet** ngăn kết quả phụ thuộc vào thứ tự mà Set các elements được compiler trả về. Không dùng static global state: một lần build mới phải bắt đầu với trạng thái mới.
+In the final round, **processingOver() == true**. Using a **SortedSet** prevents output from depending on the iteration order of element `Set`s returned by the compiler. Never use static global state: each new build must start with fresh state.
 
-## 4. Tính lặp lại của kết quả: định nghĩa đúng
+## 4. Reproducibility: The Proper Definition
 
-Một processor có tính **deterministic** khi cùng source, cùng dependencies, cùng processor version và cấu hình toolchain liên quan cho ra cùng nội dung generated artifacts.
+A processor is **deterministic** when identical sources, dependencies, processor version, and relevant toolchain options produce identical generated artifact contents.
 
 ~~~text
-Nguồn + annotation + dependencies + processor version
-       + compiler options + môi trường có ý nghĩa
+Sources + annotations + dependencies + processor version
+       + compiler options + relevant environment
                              │
                              ▼
-                  Generated files ổn định
+                  Deterministic generated files
 ~~~
 
-Các yếu tố thường phá vỡ tính lặp lại:
+Factors that commonly break reproducibility:
 
-| Nguyên nhân | Ảnh hưởng | Cách giải quyết |
+| Cause | Impact | Mitigation |
 | --- | --- | --- |
-| Duyệt **HashSet/HashMap** rồi ghi trực tiếp | Thứ tự các dòng có thể thay đổi | Sắp xếp theo tên đầy đủ trước khi ghi |
-| **Instant.now()**, timestamp, số ngẫu nhiên, UUID | Output khác dù source không đổi | Không đưa dữ liệu ngẫu nhiên vào generated content |
-| Đường dẫn tuyệt đối của workspace | Build trên máy khác tạo text khác | Dùng tên tương đối/định danh ổn định |
-| Charset hoặc định dạng theo locale mặc định | Nội dung/hashes khác giữa hệ điều hành | Chỉ định UTF-8 và quy tắc format phù hợp |
-| Tên generated class phụ thuộc thứ tự elements | Cấu trúc mã thay đổi | Dùng package + qualified/simple name của source |
-| Thứ tự thực thi của nhiều processors | Output phụ thuộc lịch chạy không được đảm bảo | Phân tách ownership, tránh phụ thuộc vào thứ tự |
-| State static còn lưu từ compilation trước | Resource chứa dữ liệu stale | State theo processor instance/lần compile |
-| File cũ trong build directory | Compile thành công giả do type generated đã có | Clean build hoặc quản lý incremental output đúng |
-| Writer/OutputStream không đóng đúng | File output thiếu dữ liệu | Dùng try-with-resources và kiểm tra lỗi I/O |
+| Iterating **`HashSet`/`HashMap`** directly to output | Line order may vary | Sort by qualified name before writing |
+| **`Instant.now()`**, timestamps, random numbers, UUIDs | Output differs even when source is unchanged | Never embed random or time-varying data in generated content |
+| Absolute workspace paths | Builds on different machines emit different text | Use relative names or stable identifiers |
+| Default charset or locale formatting | Contents/hashes differ across OSes | Explicitly specify UTF-8 and deterministic formatting |
+| Generated class names depending on element order | Code structure changes | Derive names from source package + qualified/simple name |
+| Execution order of multiple processors | Output depends on unguaranteed scheduling | Separate ownership; avoid order dependence |
+| Static state persisting from prior compilation | Resources retain stale data | Keep state scoped to the processor instance / single compilation |
+| Stale files in build directory | False compile success due to leftover generated types | Run clean builds or manage incremental outputs properly |
+| Unclosed `Writer`/`OutputStream` | Truncated output files | Use `try-with-resources` and check I/O errors |
 
-**Reproducible generated source/resource** không tự động có nghĩa mọi **.class** sẽ giống hệt giữa các phiên bản JDK hoặc bộ options khác nhau. Khi kiểm thử, phải nói rõ bạn so sánh cấp độ nào: generated text, resource bytes, classfiles hay toàn bộ packaged artifact.
+**Reproducible generated sources/resources** do not automatically guarantee identical **`.class`** bytes across different JDK versions or flag sets. When testing reproducibility, state clearly what level you compare: generated text, resource bytes, class files, or packaged artifacts.
 
-## 5. Ví dụ Java 17+ chạy được: source ở non-final và resource ở final
+## 5. Runnable Java 17+ Example: Sources in Non-Final Rounds and Resource in Final Round
 
-Ví dụ có năm source files tự viết. Hai class **Alpha** và **Beta** được gắn annotation; processor tạo **AlphaCard.java** và **BetaCard.java** trong vòng đầu. Khi final round tới, nó tạo resource **META-INF/demo/card-names.txt** chứa tên của hai annotated types theo thứ tự cố định. Ứng dụng Main gọi generated classes và đọc resource này.
+The example uses five hand-written source files. Two classes, **Alpha** and **Beta**, bear the annotation; the processor generates **AlphaCard.java** and **BetaCard.java** in the first round. When the final round arrives, it writes **META-INF/demo/card-names.txt** containing both annotated type names in deterministic order. `Main` calls the generated classes and reads the resource.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ~~~text
 annotation-conflicts/
@@ -243,7 +243,7 @@ import java.lang.annotation.Target;
 public @interface GenerateCard {}
 ~~~
 
-**RetentionPolicy.SOURCE** phù hợp vì annotation được processor đọc lúc biên dịch, không yêu cầu lưu annotation ở runtime.
+**RetentionPolicy.SOURCE** is appropriate because the annotation is read by the processor at compile time and does not need to be retained at runtime.
 
 ### 5.3. Processor: src/demo/processor/CardProcessor.java
 
@@ -372,17 +372,17 @@ public final class CardProcessor extends AbstractProcessor {
 }
 ~~~
 
-**Ý nghĩa của các quyết định:**
+**Rationale behind the design choices:**
 
-- **generated** là Set tên output của processor instance, tránh lặp ngay trong code. **Filer** vẫn từ chối xung đột với output của processor khác.
-- **annotatedNames** là **TreeSet**: tên được sắp xếp trước khi ghi resource.
-- **processingOver()** tách việc tạo source khỏi việc tổng hợp resource.
-- **indexCreated** phòng tạo resource quá một lần; cờ chỉ bật sau khi Writer hoàn tất.
-- **errorRaised()** giúp không tạo resource khi round trước đã báo lỗi; không thay thế exit code của javac.
-- **@SupportedOptions("demo.forceCollision")** cho phép chạy một **negative test** cố tình gọi Filer lần hai. Không bật tùy chọn này trong build thành công hay production.
-- Mã generator chèn tên đơn giản của class vào Java string literal. Với input Alpha/Beta đây là trường hợp đã kiểm thử; một generator xử lý dữ liệu bất kỳ phải escape Java string literal, kiểm tra tên hợp lệ và giới hạn kích thước input/output.
+- **generated** is a per-processor-instance `Set` of output names, preventing duplicates directly in code. **Filer** still catches collisions with outputs from other processors.
+- **annotatedNames** is a **TreeSet**: names are sorted before writing the resource.
+- **processingOver()** separates per-type source creation from resource aggregation.
+- **indexCreated** prevents creating the resource more than once; the flag is set only after the `Writer` finishes.
+- **errorRaised()** avoids creating the resource when a prior round already raised an error; it does not replace `javac`'s exit code.
+- **@SupportedOptions("demo.forceCollision")** enables a **negative test** that intentionally calls `Filer` a second time. Never enable this option in successful or production builds.
+- The generator embeds the class simple name into a Java string literal. For inputs `Alpha`/`Beta` this is tested; a generator accepting arbitrary inputs must escape Java string literals, validate names, and bound input/output sizes.
 
-### 5.4. Hai input types
+### 5.4. Two Input Types
 
 **src/demo/app/Alpha.java**
 
@@ -406,7 +406,7 @@ import demo.annotations.GenerateCard;
 public final class Beta {}
 ~~~
 
-Một source cho mỗi annotated top-level class; tên generated khác nhau nhờ quy tắc **OriginalSimpleName + "Card"**:
+One generated source per annotated top-level class; generated names stay distinct via **OriginalSimpleName + "Card"**:
 
 ~~~text
 demo.app.Alpha → demo.app.AlphaCard
@@ -438,11 +438,11 @@ public final class Main {
 }
 ~~~
 
-Main tham chiếu **AlphaCard** và **BetaCard** trước khi các source đó xuất hiện trên đĩa. Compiler giải quyết chúng nhờ processor sinh source trong round thích hợp. Nếu không chạy processor trên một clean build, hai class này sẽ không được tạo.
+`Main` references **AlphaCard** and **BetaCard** before those sources exist on disk. The compiler resolves them because the processor generates the sources during an appropriate round. Without running the processor on a clean build, those two classes are never created.
 
-### 5.6. Lệnh build và chạy trên Bash/Linux/macOS
+### 5.6. Build and Run Commands on Bash/Linux/macOS
 
-Chạy trong thư mục **annotation-conflicts**:
+Run inside **annotation-conflicts**:
 
 ~~~bash
 mkdir -p build/processor build/one/classes build/one/generated
@@ -465,7 +465,7 @@ javac -encoding UTF-8 --release 17 \
 java -cp "build/one/classes:build/processor" demo.app.Main
 ~~~
 
-**Stdout chính xác của lệnh java:**
+**Exact stdout of the `java` command:**
 
 ~~~text
 card:Alpha
@@ -474,7 +474,7 @@ demo.app.Alpha
 demo.app.Beta
 ~~~
 
-Trên Windows PowerShell, tạo directory bằng **New-Item -ItemType Directory -Force**, viết các lệnh javac một dòng hoặc dùng cú pháp nối dòng riêng của PowerShell, và thay **:** bằng **;** trong runtime classpath:
+On Windows PowerShell, create directories with **New-Item -ItemType Directory -Force**, write each `javac` command on one line or use PowerShell's line-continuation syntax, and replace **:** with **;** in the runtime classpath:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/processor,build/one/classes,build/one/generated | Out-Null
@@ -483,9 +483,9 @@ javac -encoding UTF-8 --release 17 -cp build/processor -processorpath build/proc
 java -cp "build/one/classes;build/processor" demo.app.Main
 ~~~
 
-Stdout vẫn là bốn dòng trên. **javac** không bắt buộc in gì khi biên dịch thành công.
+Stdout remains the exact four lines above. **javac** normally prints nothing on successful compilation.
 
-### 5.7. Output quan trọng
+### 5.7. Key Outputs
 
 ~~~text
 build/
@@ -508,20 +508,20 @@ build/
         └── META-INF/demo/card-names.txt
 ~~~
 
-**-s** nhận Java source sinh bởi processor, **-d** nhận classfiles và resource tại **CLASS_OUTPUT**. **-processorpath** để javac chạy processor, còn **-cp** để source ứng dụng giải quyết annotation type. Chúng không mặc nhiên thay thế nhau.
+**-s** receives Java sources generated by the processor, while **-d** receives class files and resources under **CLASS_OUTPUT**. **-processorpath** lets `javac` execute the processor, whereas **-cp** lets application sources resolve the annotation type. They do not substitute for one another by default.
 
-Resource **card-names.txt** có đúng nội dung sau, mỗi tên kết thúc bằng newline:
+Resource **card-names.txt** has the exact content below, each name terminated by a newline:
 
 ~~~text
 demo.app.Alpha
 demo.app.Beta
 ~~~
 
-**Xác minh thực tế:** OpenJDK 24.0.2 với **--release 17** tạo đủ hai .java, hai generated .class và manifest; chương trình in đúng bốn dòng stdout.
+**Actual verification:** OpenJDK 24.0.2 with **--release 17** produced both `.java` files, both generated `.class` files, and the manifest; the program printed the exact four stdout lines.
 
-## 6. Quan sát rounds và final round
+## 6. Observing Rounds and the Final Round
 
-Biên dịch lại với **-XprintRounds** (có thể dùng output directory riêng để tránh stale file):
+Recompile with **-XprintRounds** (optionally using a separate output directory to avoid stale files):
 
 ~~~bash
 javac -encoding UTF-8 --release 17 \
@@ -536,7 +536,7 @@ javac -encoding UTF-8 --release 17 \
   src/demo/app/Main.java
 ~~~
 
-Trên OpenJDK 24, chẩn đoán rounds của ví dụ:
+On OpenJDK 24, the round diagnostics for this example are:
 
 ~~~text
 Round 1:
@@ -553,15 +553,15 @@ Round 3:
     last round: true
 ~~~
 
-Đây là output chẩn đoán của javac, **không phải stdout của Main**; căn lề, thứ tự và số vòng có thể thay đổi khi đầu vào/JDK khác. Không dựa vào “luôn có round 3” để viết processor.
+This is `javac` diagnostic output, **not `Main` stdout**; indentation, ordering, and round count can vary with different inputs or JDKs. Never write processor logic assuming "there is always a Round 3".
 
-Ở **Round 1**, processor thấy annotation và tạo hai source. **Round 2** không tạo source mới. **Round 3** có **processingOver() == true**, processor viết resource tổng hợp, không tạo Java source mới.
+In **Round 1**, the processor sees the annotation and generates two sources. **Round 2** creates no new sources. **Round 3** has **processingOver() == true**, and the processor writes the summary resource without generating new Java sources.
 
-## 7. Negative test: xung đột Filer phải làm build thất bại
+## 7. Negative Test: Filer Collision Must Fail the Build
 
-Cờ **-Ademo.forceCollision=true** của processor chỉ phục vụ bài test. Nó cố tạo cùng một **generated qualified name** lần thứ hai ngay trong processing run hiện tại, rồi báo **Diagnostic.Kind.ERROR** khi Filer phát hiện lỗi.
+The processor's **-Ademo.forceCollision=true** flag exists solely for this test. It attempts to create the same **generated qualified name** a second time within the active processing run, then emits **Diagnostic.Kind.ERROR** when `Filer` rejects it.
 
-Tạo output riêng:
+Create separate output directories:
 
 ~~~bash
 mkdir -p build/conflict/classes build/conflict/generated
@@ -578,29 +578,29 @@ javac -encoding UTF-8 --release 17 \
   src/demo/app/Main.java
 ~~~
 
-Trong PowerShell, đặt đối số **"-Ademo.forceCollision=true"** trong dấu nháy để truyền nguyên vẹn cho javac.
+In PowerShell, enclose **"-Ademo.forceCollision=true"** in quotes so it is passed intact to `javac`.
 
-**Kỳ vọng:** javac trả exit code khác 0. Diagnostics chứa một thông điệp như:
+**Expected:** `javac` exits with a non-zero exit code. Diagnostics contain a message such as:
 
 ~~~text
 Duplicate generated type: demo.app.AlphaCard
 ~~~
 
-Có thể còn lỗi tương tự cho **BetaCard**; số dòng và cách hiển thị phụ thuộc JDK, vì vậy không so khớp toàn bộ stderr chính xác. Một test Java 17+ riêng đã xác minh trên OpenJDK 24 rằng cố tạo cùng source qualified name lần hai ném **FilerException** và khiến javac kết thúc với exit code 1 khi processor báo ERROR.
+A similar error may appear for **BetaCard**; line numbers and formatting depend on the JDK, so do not perform exact matches on the entire stderr stream. A separate Java 17+ test verified on OpenJDK 24 that attempting to create the same source qualified name a second time throws **FilerException** and causes `javac` to exit with code 1 when the processor emits `ERROR`.
 
-**Không dùng artifacts của một build đã thất bại để phát hành:** generated .java có thể đã được tạo một phần trước khi lỗi được báo.
+**Never publish artifacts from a failed build:** partial `.java` outputs may already have been written before the error was reported.
 
-Phân biệt:
+Distinguish:
 
-- **Tạo lại cùng file trong cùng processing run:** lỗi Filer.
-- **Tạo output trùng initial source input:** lỗi Filer hoặc lỗi compiler do duplicate type.
-- **Một clean build độc lập tạo lại cùng output:** được phép theo contract, nếu ownership và input hợp lệ.
+- **Recreating the same file in the same processing run:** `Filer` error.
+- **Creating an output colliding with an initial source input:** `Filer` error or duplicate-type compiler error.
+- **An independent clean build regenerating the same output:** allowed by contract when ownership and inputs are valid.
 
-Không sửa lỗi bằng cách đặt tên ngẫu nhiên cho generated source; đó là cách phá vỡ tính lặp lại, không giải quyết thiết kế.
+Never "fix" collisions by giving generated sources random names; that breaks reproducibility instead of fixing the design.
 
-## 8. Kiểm tra reproducibility: hai clean builds
+## 8. Verifying Reproducibility: Two Clean Builds
 
-Ở trên output đã ở **build/one**. Hãy biên dịch một lần thứ hai trong thư mục mới, giữ nguyên processor, source, dependencies, JDK và options:
+Above, outputs went into **build/one**. Compile a second time into a fresh directory with identical processor, sources, dependencies, JDK, and options:
 
 ~~~bash
 mkdir -p build/two/classes build/two/generated
@@ -616,7 +616,7 @@ javac -encoding UTF-8 --release 17 \
   src/demo/app/Main.java
 ~~~
 
-Trên Bash/Linux/macOS, so sánh đúng những file processor sinh:
+On Bash/Linux/macOS, compare the exact files generated by the processor:
 
 ~~~bash
 cmp build/one/generated/demo/app/AlphaCard.java \
@@ -629,52 +629,52 @@ cmp build/one/classes/META-INF/demo/card-names.txt \
     build/two/classes/META-INF/demo/card-names.txt
 ~~~
 
-**Kỳ vọng:** các lệnh **cmp** không in gì và trả exit code 0. Trên Windows, dùng **Get-FileHash -Algorithm SHA256** cho từng file tương ứng rồi so sánh thuộc tính **Hash**.
+**Expected:** the **cmp** commands print nothing and return exit code 0. On Windows, run **Get-FileHash -Algorithm SHA256** on each pair of files and compare their **Hash** property.
 
-Trong kiểm thử bằng OpenJDK 24.0.2, cả hai generated .java và resource tổng hợp đều có **hash SHA-256 trùng nhau giữa hai build độc lập**, không cần phụ thuộc vào thứ tự Set của compiler.
+In tests on OpenJDK 24.0.2, both generated `.java` files and the summary resource had **identical SHA-256 hashes across two independent builds**, without relying on the compiler's `Set` ordering.
 
-Để kiểm thử chặt hơn trong CI:
+For stricter CI verification:
 
-1. So sánh **tập đường dẫn output** lẫn nội dung, không chỉ một file.
-2. Test thay đổi một annotation input, thêm/xóa một type và quan sát resource được cập nhật.
-3. Chạy clean build trong output root riêng, tránh nhận nhầm .class/.java cũ.
-4. So sánh cùng toolchain và cùng compiler options; nếu cần hỗ trợ nhiều JDK, định nghĩa kỳ vọng riêng cho mỗi toolchain.
-5. Không dùng timestamps hoặc đường dẫn workspace làm dữ liệu không cần thiết trong output.
-6. Không kết luận .class chắc chắn giống byte giữa mọi JDK chỉ từ việc generated .java giống nhau.
+1. Compare both the **set of output paths** and file contents, not just a single file.
+2. Test changing an annotation input or adding/removing a type and verify the resource updates accordingly.
+3. Run clean builds into separate output roots so stale `.class`/`.java` files cannot mask failures.
+4. Compare under the same toolchain and compiler options; if multiple JDKs are supported, define expectations per toolchain.
+5. Exclude timestamps and workspace paths from outputs.
+6. Never assume `.class` files are byte-for-byte identical across different JDKs solely because generated `.java` sources match.
 
-## 9. Khi input đến từ nhiều rounds hoặc nhiều processors
+## 9. When Inputs Arrive Across Multiple Rounds or Multiple Processors
 
-Ví dụ xử lý từng annotated type độc lập, nên generated source có thể được tạo ngay khi thấy element. **Resource aggregate** được viết ở cuối sau khi đã thu thập tên.
+This example processes each annotated type independently, so generated sources can be created as soon as elements are seen. The **aggregating resource** is written at the end once all names have been collected.
 
-Nhưng có trường hợp processor A tạo source mang annotation mà processor B quan tâm ở round sau. Khi đó:
+However, suppose processor A generates sources containing annotations consumed by processor B in a subsequent round. Then:
 
-- Nếu B tạo **mỗi source riêng** theo từng type được thấy, mỗi non-final round vẫn tạo được outputs cần thiết.
-- Nếu B muốn tạo **một Java registry class duy nhất chứa tất cả annotated types cuối cùng**, nó không thể chỉ đợi final round rồi sinh class để dùng ngay trong cùng compilation. Final round quá muộn cho việc có thêm vòng xử lý.
-- Cách khả thi là thiết kế contract một **non-final round có dữ liệu đầy đủ** nếu pipeline thực sự bảo đảm điều đó, hoặc tách thành **hai compilation stages**, hoặc dùng resource tổng hợp được viết cuối processing.
-- Không giả định thứ tự chạy giữa nhiều processors là hợp đồng bảo đảm của ngôn ngữ; cần xác lập ownership và dependency rõ.
-- Khi dùng incremental build, phân biệt generated artifacts **isolating** (phụ thuộc riêng một source) và **aggregating** (phụ thuộc nhiều sources). Originating elements có giá trị nhưng không tự bảo đảm công cụ build phân loại/cleanup đúng.
+- If B generates **one separate source per seen type**, each non-final round can still produce the required outputs.
+- If B wants to generate **a single Java registry class listing all final annotated types**, it cannot simply wait for the final round and expect that class to be usable in the same compilation. The final round is too late for another processing round.
+- Viable options include designing a contract where a **specific non-final round has complete data** if the pipeline guarantees it, splitting into **two compilation stages**, or writing an aggregated resource at the end of processing.
+- Never treat execution order among multiple processors as a language guarantee; define ownership and dependencies explicitly.
+- When using incremental builds, distinguish **isolating** generated artifacts (depending on a single source) from **aggregating** ones (depending on multiple sources). Originating elements are valuable, though they do not by themselves guarantee every build tool classifies or cleans outputs properly.
 
-## 10. Những lỗi phổ biến cần chẩn đoán
+## 10. Common Errors to Diagnose
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| **FilerException: Attempt to recreate a file for type ...** | Tạo cùng type/path lần hai hoặc đụng một input | Tra qualified name, các createSourceFile/createResource, rounds và processors khác |
-| Processor không chạy | Thiếu kích hoạt tường minh, processor path sai | **-processor**, **-processorpath**, **@SupportedAnnotationTypes**, **-XprintRounds** |
-| Generated source có nhưng không compile | Sinh quá muộn, dùng **-proc:only** hoặc source lỗi | Final round, diagnostics, **-s**, **-d** |
-| Manifest resource thiếu | Không có annotated input, final round lỗi hoặc location sai | **processingOver()**, **errorRaised()**, **CLASS_OUTPUT** |
-| Manifest còn tên class đã xóa | Build dùng output cũ hoặc incremental tracking thiếu | Clean build, output ownership và cleanup |
-| Generated text đổi giữa builds | Set iteration, timestamp, random, charset, locale | Sort, hash file, loại dữ liệu phụ thuộc môi trường |
-| Output bị trùng chỉ trong CI | Cấu hình nhiều processor/JAR khác máy local | Danh sách processor, module/classpath và build profile |
-| **errorRaised()==false** nhưng javac fail | Chỉ biết lỗi được báo ở previous round, không phải toàn task | Kiểm tra compiler exit code và mọi diagnostics |
-| **ClassNotFoundException** lúc chạy | Runtime classpath khác compile classpath | Kiểm tra các .class được biên dịch và **java -cp** |
-| Lỗi trùng xuất hiện sau lần build mới | Source input đã trở thành type có tên generated hoặc build config sai | Kiểm tra initial input, build output và đường dẫn compiler |
+| **FilerException: Attempt to recreate a file for type ...** | Creating the same type/path twice or colliding with an input | Inspect qualified names, `createSourceFile`/`createResource` calls, rounds, and other processors |
+| Processor does not run | Missing explicit activation or wrong processor path | Check **-processor**, **-processorpath**, **@SupportedAnnotationTypes**, **-XprintRounds** |
+| Generated source exists but fails to compile | Generated too late, **-proc:only** active, or invalid source | Final round check, diagnostics, **-s**, **-d** |
+| Manifest resource missing | No annotated input, error in final round, or wrong location | Check **processingOver()**, **errorRaised()**, **CLASS_OUTPUT** |
+| Manifest still lists deleted class | Build reused stale output or incremental tracking missed it | Clean build, output ownership, and cleanup |
+| Generated text changes across builds | `Set` iteration, timestamps, randomness, charset, locale | Sort outputs, hash files, remove environment-dependent data |
+| Duplicate output only in CI | Multiple processors/JARs differ from local setup | Compare processor list, module/classpath, and build profiles |
+| **errorRaised()==false** yet `javac` fails | Only reflects errors from the previous round, not the whole task | Check compiler exit code and all diagnostics |
+| **ClassNotFoundException** at runtime | Runtime classpath differs from compile classpath | Check compiled `.class` files and **java -cp** |
+| Duplicate error appears after a rebuild | Source input now has the same name as generated type, or build misconfigured | Check initial inputs, build outputs, and compiler paths |
 
-Một quy trình chẩn đoán có thứ tự: đọc lỗi đầu tiên, xác định **qualified generated name**, bật **-XprintRounds** và nếu cần **-XprintProcessorInfo**, tìm tất cả chỗ tạo cùng output, kiểm tra dữ liệu đã có từ initial inputs, sau đó clean build và xác nhận lệnh javac thành công.
+A systematic diagnostic workflow: read the first error, identify the **qualified generated name**, enable **-XprintRounds** (and **-XprintProcessorInfo** if needed), locate every call generating that output, verify initial inputs do not collide, then clean build and confirm `javac` succeeds.
 
-Mẫu báo lỗi trong processor:
+Error-reporting pattern inside a processor:
 
 ~~~java
-// Mảnh minh họa: biến generatedName và element phải được cung cấp.
+// Illustrative snippet: generatedName and element must be provided.
 try {
     processingEnv.getFiler().createSourceFile(generatedName, element);
 } catch (FilerException collision) {
@@ -691,51 +691,51 @@ try {
 }
 ~~~
 
-Đây chỉ là mảnh xử lý ngoại lệ, **không phải chương trình độc lập**: code thực tế phải ghi nội dung vào JavaFileObject và đóng Writer.
+This is only an exception-handling snippet, **not a standalone program**: actual code must write content to the `JavaFileObject` and close the `Writer`.
 
-## 11. Công cụ biên dịch hiện hành và an toàn
+## 11. Current Compiler Tooling and Security
 
-Trong ví dụ, processor được chọn **tường minh** qua **-processor demo.processor.CardProcessor**. **-processorpath** dùng để nạp processor và dependencies thực thi của nó; **-cp** dùng cho compiler phân giải annotation type và các lớp của source ứng dụng; **-s** và **-d** là hai output roots khác nhau.
+In this example, the processor is selected **explicitly** via **-processor demo.processor.CardProcessor**. **-processorpath** loads the processor and its execution dependencies; **-cp** lets the compiler resolve the annotation type and application classes; **-s** and **-d** are separate output roots.
 
-Các option còn đang được hỗ trợ: **-processor**, **-processorpath**, **--processor-module-path**, **-proc:full**, **-proc:only**, **-proc:none**, **-XprintRounds**, **-XprintProcessorInfo**. Trên các JDK hiện đại, không nên dựa vào việc một processor JAR tình cờ có trên classpath sẽ tự kích hoạt annotation processing. Nếu dùng service discovery chuẩn, đóng gói **META-INF/services/javax.annotation.processing.Processor** và cấu hình processor discovery rõ ràng.
+Currently supported options include: **-processor**, **-processorpath**, **--processor-path**, **--processor-module-path**, **-proc:full**, **-proc:only**, **-proc:none**, **-XprintRounds**, and **-XprintProcessorInfo**. On modern JDKs, never rely on a processor JAR happening to sit on the classpath to trigger annotation processing automatically. When using standard service discovery, package **META-INF/services/javax.annotation.processing.Processor** and configure processor discovery explicitly.
 
-Processor là **code thực thi trong môi trường build**. Nó có thể truy cập những tài nguyên mà process javac/build tool được cấp quyền. Do đó phải kiểm soát nguồn processor dependencies, quyền CI, network access, thông tin nhạy cảm trong diagnostics và giới hạn tài nguyên. **FilerException không phải cơ chế bảo mật**.
+A processor is **executable code in the build environment**. It can access resources permitted to the `javac`/build tool process. Therefore, vet processor dependency sources, CI permissions, network access, sensitive info in diagnostics, and resource limits. **`FilerException` is not a security mechanism**.
 
-## 12. Bài tập và checklist
+## 12. Exercises and Checklist
 
-### Bài tập tự luyện
+### Practice Exercises
 
-1. Tạo class **Gamma** có **@GenerateCard**; chạy lại và kiểm tra **GammaCard.java**, manifest có ba tên Alpha/Beta/Gamma đúng thứ tự.
-2. Sửa naming logic để cả Alpha và Beta đều muốn tạo **demo.app.SharedCard**. Quan sát FilerException và trình bày cách thiết kế owner đúng.
-3. Thử tạo Java source trong **processingOver()==true**, quan sát compiler diagnostics và giải thích vì sao không nên để source ban đầu phụ thuộc generated type đó.
-4. Bỏ **TreeSet**, ghi theo thứ tự duyệt HashSet. So sánh nhiều builds và giải thích vì sao thứ tự đó không được bảo đảm dù có lần trùng kết quả.
-5. Gỡ annotation của Alpha, clean build lại và kiểm tra resource không còn tên Alpha; so sánh với lần không dọn generated outputs.
-6. Viết automation test gồm: build chuẩn thành công, build test cố tình trùng file thất bại, hai clean builds có cùng tập generated files và cùng hashes.
+1. Create class **Gamma** annotated with **@GenerateCard**; rerun and verify **GammaCard.java** and that the manifest lists Alpha, Beta, and Gamma in sorted order.
+2. Modify the naming logic so both Alpha and Beta try to generate **demo.app.SharedCard**. Observe `FilerException` and explain how to design proper ownership.
+3. Try creating Java source inside **processingOver()==true**, observe compiler diagnostics, and explain why original sources must not depend on a type generated there.
+4. Remove **TreeSet** and write in `HashSet` iteration order. Compare across multiple builds and explain why order is not guaranteed even if some runs happen to match.
+5. Remove the annotation from Alpha, run a clean build, and verify Alpha is gone from the resource; compare against a build where generated outputs were not cleaned.
+6. Write automated tests covering: standard clean build succeeds, intentional collision build fails, and two clean builds produce identical generated file sets and hashes.
 
-### Checklist trước khi phát hành processor
+### Pre-Release Processor Checklist
 
-- [ ] Mỗi generated type/path có owner duy nhất và tên ổn định.
-- [ ] Không tạo cùng file hai lần trong một processing run.
-- [ ] Không ghi đè source/class input ban đầu của compiler.
-- [ ] Source cần compile được sinh trong non-final rounds.
-- [ ] Final round dùng để tổng kết không yêu cầu source mới được xử lý tiếp.
-- [ ] Hiểu **errorRaised()** là lỗi từ round trước, không thay cho kết quả toàn compile.
-- [ ] Ghi resource đã sắp xếp, không dùng timestamp/random/path máy không cần thiết.
-- [ ] Bắt **FilerException** và báo ERROR có tên output và source Element.
-- [ ] Đóng tất cả Writer/OutputStream, không bỏ qua IOException.
-- [ ] Test thêm/xóa annotated input, kiểm tra stale output và incremental behavior.
-- [ ] Test hai clean builds cùng toolchain, so sánh tập file và nội dung.
-- [ ] Kiểm soát processor path, JDK/version, options và quyền thực thi.
+- [ ] Every generated type/path has a single owner and deterministic name.
+- [ ] The same file is never created twice within one processing run.
+- [ ] Compiler input sources/classes are never overwritten.
+- [ ] Sources needing compilation are generated in non-final rounds.
+- [ ] Final round is used only for finalization requiring no further source processing.
+- [ ] Understand that **errorRaised()** reports prior-round errors, not overall compilation status.
+- [ ] Resources are written sorted, free of unnecessary timestamps, randomness, or machine paths.
+- [ ] Catch **FilerException** and emit `ERROR` with output name and source `Element`.
+- [ ] Close all `Writer`/`OutputStream` handles; never ignore `IOException`.
+- [ ] Test adding/removing annotated inputs, checking for stale outputs and incremental behavior.
+- [ ] Test two clean builds with the same toolchain, comparing file sets and byte hashes.
+- [ ] Govern processor path, JDK/version, options, and execution permissions.
 
-## Kết luận
+## Conclusion
 
-Một processor ổn định cần phối hợp ba quy tắc:
+A reliable processor coordinates three rules:
 
-**Filer tạo mỗi output một lần trong một processing run → sinh Java source đủ sớm ở non-final rounds → tạo output theo tên và thứ tự xác định, kiểm chứng bằng các clean builds độc lập.**
+**`Filer` creates each output once per processing run → generate Java sources early in non-final rounds → produce deterministic output names and ordering, verified across independent clean builds.**
 
-**FilerException** báo lỗi thiết kế ownership hoặc danh tính file; **processingOver()** chỉ ra final round; **errorRaised()** cho biết lỗi ở round trước. Khi kiểm thử, dùng compiler diagnostics và kết quả javac/CompilationTask thay vì suy luận từ sự tồn tại của một file output.
+**FilerException** signals an ownership or file-identity flaw; **processingOver()** identifies the final round; **errorRaised()** reports errors from a prior round. When testing, verify compiler diagnostics and `javac`/`CompilationTask` outcomes rather than inferring success from the presence of an output file.
 
-**Tài liệu JDK chính thức:**
+**Official JDK References:**
 
 - [Filer — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html)
 - [FilerException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/FilerException.html)

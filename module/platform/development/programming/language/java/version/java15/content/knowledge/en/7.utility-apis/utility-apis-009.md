@@ -1,83 +1,83 @@
-# Byte.describeConstable và Short.describeConstable trong Java 15+
+# Byte.describeConstable and Short.describeConstable in Java 15+
 
-## 1. Khái niệm và mục đích
+## 1. Concept and Purpose
 
-`java.lang.Byte` và `java.lang.Short` là hai lớp wrapper cho các kiểu nguyên thủy `byte` và `short`. Từ **Java 15**, cả hai có phương thức instance `describeConstable()`, được cung cấp nhằm **mô tả danh nghĩa (nominal description)** của giá trị wrapper để dùng trong các API liên quan đến hằng số và constant pool của Java class file.
+`java.lang.Byte` and `java.lang.Short` are the two wrapper classes for the primitive types `byte` and `short`. Since **Java 15**, both have had the instance method `describeConstable()`, provided to produce a **nominal description** of the wrapper value for use in APIs dealing with constants and the Java class-file constant pool.
 
-Một *nominal descriptor* là đối tượng mô tả cách nhận diện hoặc tái tạo một giá trị hằng, **không phải bản thân giá trị wrapper**. Khi xử lý dữ liệu số thường ngày, bạn hầu như không cần API này: toán học sử dụng `byte`/`short`, chuyển chuỗi dùng `parseByte`/`parseShort`, tạo wrapper dùng `valueOf`.
+A *nominal descriptor* is an object describing how to identify or reconstruct a constant value, **not the wrapper value itself**. In everyday numeric processing, you rarely need this API: arithmetic uses `byte`/`short`, string parsing uses `parseByte`/`parseShort`, and wrapper creation uses `valueOf`.
 
-Đây là các phương thức chính thức từ Java 15, còn được hỗ trợ trong Java hiện đại. Nội dung dưới đây dùng cú pháp phù hợp Java 17+ và chỉ đề cập đến cơ chế/API vẫn có hiệu lực.
+These are official methods since Java 15 and remain supported in modern Java. The content below uses syntax suitable for Java 17+ and refers only to mechanisms/APIs that remain valid.
 
-## 2. Phân biệt số nguyên thủy, wrapper và descriptor
+## 2. Distinguishing Primitives, Wrappers, and Descriptors
 
-| Loại | Ví dụ | Ý nghĩa |
+| Kind | Example | Meaning |
 | --- | --- | --- |
-| Primitive `byte` | `byte raw = -12;` | Giá trị số nguyên có dấu 8 bit, từ -128 đến 127 |
-| Primitive `short` | `short count = 300;` | Giá trị số nguyên có dấu 16 bit, từ -32768 đến 32767 |
-| Wrapper `Byte` | `Byte.valueOf((byte) -12)` | Đối tượng `Byte` đại diện giá trị số |
-| Wrapper `Short` | `Short.valueOf((short) 300)` | Đối tượng `Short` đại diện giá trị số |
-| Descriptor | `wrapper.describeConstable().orElseThrow()` | Đối tượng mô tả cách biểu diễn hoặc tái tạo giá trị wrapper |
+| Primitive `byte` | `byte raw = -12;` | Signed 8-bit integer value, from -128 to 127 |
+| Primitive `short` | `short count = 300;` | Signed 16-bit integer value, from -32768 to 32767 |
+| Wrapper `Byte` | `Byte.valueOf((byte) -12)` | `Byte` object representing the numeric value |
+| Wrapper `Short` | `Short.valueOf((short) 300)` | `Short` object representing the numeric value |
+| Descriptor | `wrapper.describeConstable().orElseThrow()` | Object describing how to represent or reconstruct the wrapper value |
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 byte raw = -12;
 Byte wrapped = Byte.valueOf(raw);
 
-// Đây là phương thức của đối tượng Byte, không phải của primitive byte.
+// This is a method on the Byte object, not on primitive byte.
 var descriptor = wrapped.describeConstable();
 ```
 
-`wrapped` chứa giá trị kiểu `Byte`; `descriptor` có kiểu `Optional<DynamicConstantDesc<Byte>>`. Sự khác biệt này rất quan trọng: `Optional` không chứa một `Byte` khác mà chứa **mô tả của giá trị Byte**.
+`wrapped` holds a `Byte` value; `descriptor` has type `Optional<DynamicConstantDesc<Byte>>`. This distinction is critical: the `Optional` does not hold another `Byte`, it holds **a description of the `Byte` value**.
 
-## 3. `Constable`, `ConstantDesc`, `DynamicConstantDesc`
+## 3. `Constable`, `ConstantDesc`, and `DynamicConstantDesc`
 
-### 3.1. `Constable` là hợp đồng gì?
+### 3.1. What Contract Is `Constable`?
 
-Giao diện `java.lang.constant.Constable` áp dụng cho những kiểu có instance có thể tự cung cấp một mô tả dạng `ConstantDesc`. Chữ ký tổng quát:
+The `java.lang.constant.Constable` interface applies to types whose instances can provide a description in the form of a `ConstantDesc`. General signature:
 
 ```java
 Optional<? extends ConstantDesc> describeConstable();
 ```
 
-Với một số triển khai của `Constable`, không phải instance nào cũng có mô tả danh nghĩa thích hợp, nên kết quả được bao trong `Optional`: có thể có descriptor hoặc không có descriptor. Điều này giúp các công cụ làm việc với nhiều kiểu `Constable` theo cùng một hợp đồng.
+For some `Constable` implementations, not every instance has an appropriate nominal description, so the result is wrapped in `Optional`: a descriptor may or may not be present. This lets tools work uniformly across many `Constable` types under a single contract.
 
-### 3.2. `ConstantDesc` mô tả hằng số như thế nào?
+### 3.2. How Does `ConstantDesc` Describe a Constant?
 
-`java.lang.constant.ConstantDesc` là dạng mô tả danh nghĩa của một giá trị có thể biểu diễn như hằng số. Nó giống một **công thức mô tả hằng số**, cho phép API xử lý class file giữ thông tin tượng trưng và có thể phân giải ra giá trị trong môi trường thích hợp.
+`java.lang.constant.ConstantDesc` is a nominal description of a value that can be represented as a loadable constant. It acts like a **recipe describing a constant**, allowing class-file processing APIs to retain symbolic information and resolve it to a value in an appropriate environment.
 
-Một descriptor không phải nơi lưu dữ liệu người dùng tùy ý như JSON và không có nghĩa là nội dung của nó tự động được ghi vào constant pool chỉ vì ta gọi `describeConstable()`.
+A descriptor is not a general-purpose user data format like JSON, and calling `describeConstable()` does not mean its contents are automatically written to the constant pool.
 
-### 3.3. Vì sao kết quả lại là `DynamicConstantDesc<T>`?
+### 3.3. Why Is the Result `DynamicConstantDesc<T>`?
 
-`java.lang.constant.DynamicConstantDesc<T>` là một dạng `ConstantDesc` mô tả dynamic constant, liên hệ với mục `CONSTANT_Dynamic_info` trong JVM class-file constant pool. Nó có đủ thông tin tượng trưng cần thiết để phân giải giá trị qua cơ chế bootstrap và ngữ cảnh truy cập.
+`java.lang.constant.DynamicConstantDesc<T>` is a `ConstantDesc` describing a dynamic constant, tied to the `CONSTANT_Dynamic_info` entry in the JVM class-file constant pool. It carries sufficient symbolic information to resolve the value via a bootstrap mechanism and an access context.
 
-`Byte` và `Short` là wrapper, và mô tả của chúng cần biểu diễn **đúng giá trị lẫn kiểu wrapper**. Vì thế kết quả là `DynamicConstantDesc<Byte>` hoặc `DynamicConstantDesc<Short>`, không đơn thuần là một giá trị `int` hay một chuỗi số.
+`Byte` and `Short` are wrappers, and their description must represent **both the value and the wrapper type**. Hence the result is `DynamicConstantDesc<Byte>` or `DynamicConstantDesc<Short>`, rather than a plain `int` value or numeric string.
 
-Đừng suy luận rằng mọi lớp `Constable` đều trả về `DynamicConstantDesc`: một số kiểu nền tảng có mô tả trực tiếp hơn và chữ ký trả về riêng.
+Do not infer that every `Constable` class returns `DynamicConstantDesc`: some foundational types have more direct descriptions and their own return signatures.
 
-## 4. Chữ ký và so sánh hai phương thức
+## 4. Signatures and Comparison of the Two Methods
 
-Hai phương thức không nhận tham số và đều là **instance method**:
+Both methods take no parameters and are **instance methods**:
 
 ```java
-// Trên đối tượng java.lang.Byte
+// On a java.lang.Byte object
 public Optional<DynamicConstantDesc<Byte>> describeConstable();
 
-// Trên đối tượng java.lang.Short
+// On a java.lang.Short object
 public Optional<DynamicConstantDesc<Short>> describeConstable();
 ```
 
-| Tiêu chí | `Byte.describeConstable()` | `Short.describeConstable()` |
+| Criterion | `Byte.describeConstable()` | `Short.describeConstable()` |
 | --- | --- | --- |
-| Có từ phiên bản | Java 15 | Java 15 |
-| Gọi trên đối tượng | `byteObject.describeConstable()` | `shortObject.describeConstable()` |
-| Kiểu trả về chính xác | `Optional<DynamicConstantDesc<Byte>>` | `Optional<DynamicConstantDesc<Short>>` |
-| Loại giá trị được mô tả | Wrapper `Byte` | Wrapper `Short` |
-| Phạm vi giá trị | -128 đến 127 | -32768 đến 32767 |
-| Giá trị khi phân giải đúng | `Byte` cùng giá trị | `Short` cùng giá trị |
+| Available since | Java 15 | Java 15 |
+| Called on object | `byteObject.describeConstable()` | `shortObject.describeConstable()` |
+| Exact return type | `Optional<DynamicConstantDesc<Byte>>` | `Optional<DynamicConstantDesc<Short>>` |
+| Kind of value described | `Byte` wrapper | `Short` wrapper |
+| Value range | -128 to 127 | -32768 to 32767 |
+| Value when resolved properly | `Byte` with the same value | `Short` with the same value |
 
-Ví dụ khai báo tường minh:
+Explicit declaration example:
 
 ```java
 import java.lang.constant.DynamicConstantDesc;
@@ -90,47 +90,47 @@ Optional<DynamicConstantDesc<Byte>> byteDesc = b.describeConstable();
 Optional<DynamicConstantDesc<Short>> shortDesc = s.describeConstable();
 ```
 
-Đây là **đoạn trích minh họa**; các câu lệnh đặt bên trong phương thức hoặc test đã có, còn bản có `main` đầy đủ nằm ở phần 6.
+This is an **illustrative snippet**; the statements belong inside an existing method or test, while a complete version with `main` is in Section 6.
 
-## 5. Luồng tạo mô tả và tái tạo giá trị
+## 5. Flow of Creating a Description and Reconstructing the Value
 
-Quy trình tổng quát:
+General workflow:
 
 ```text
-Byte hoặc Short đang có
+Existing Byte or Short
           |
           |  describeConstable()
           v
-Optional<DynamicConstantDesc<Byte hoặc Short>>
+Optional<DynamicConstantDesc<Byte or Short>>
           |
-          |  Kiểm tra Optional; lấy descriptor
+          |  Inspect Optional; extract descriptor
           v
-DynamicConstantDesc<Byte hoặc Short>
+DynamicConstantDesc<Byte or Short>
           |
           |  resolveConstantDesc(MethodHandles.Lookup)
           v
-Giá trị Byte hoặc Short được tái tạo
+Reconstructed Byte or Short value
 ```
 
-Sau khi lấy descriptor, có thể phân giải:
+After obtaining the descriptor, it can be resolved:
 
 ```java
 Byte restored = byteDesc.orElseThrow()
         .resolveConstantDesc(java.lang.invoke.MethodHandles.lookup());
 ```
 
-Trong đó:
+Where:
 
-- `orElseThrow()` lấy descriptor ra khỏi `Optional`; nếu rỗng thì ném `NoSuchElementException`.
-- `resolveConstantDesc(...)` dùng một `MethodHandles.Lookup` cung cấp ngữ cảnh phân giải tên lớp, phương thức và quyền truy cập.
-- Kết quả phân giải từ `DynamicConstantDesc<Byte>` có kiểu `Byte`; từ `DynamicConstantDesc<Short>` có kiểu `Short`.
-- Phân giải có thể phát sinh `ReflectiveOperationException`; ví dụ hoàn chỉnh cho phép truyền ngoại lệ qua `throws` để tập trung vào API đang học.
+- `orElseThrow()` extracts the descriptor from the `Optional`; if empty, it throws `NoSuchElementException`.
+- `resolveConstantDesc(...)` uses a `MethodHandles.Lookup` providing the context for resolving class names, methods, and access privileges.
+- Resolving `DynamicConstantDesc<Byte>` yields a `Byte`; resolving `DynamicConstantDesc<Short>` yields a `Short`.
+- Resolution can throw `ReflectiveOperationException`; the complete example propagates the exception via `throws` to stay focused on the API under study.
 
-**Đây không phải chuyển đổi chuỗi sang số.** Descriptor là một dạng biểu diễn phục vụ cơ chế hằng số của JVM; khi chỉ cần tính toán hoặc in số, dùng giá trị wrapper/primitive sẵn có.
+**This is not string-to-number conversion.** A descriptor is a representation serving the JVM constant mechanism; when you only need to compute or print numbers, use existing wrapper or primitive values.
 
-## 6. Ví dụ hoàn chỉnh: Java 17+ và kết quả kiểm chứng
+## 6. Complete Example: Java 17+ and Verified Output
 
-Tạo file `ByteShortConstableDemo.java`:
+Create the file `ByteShortConstableDemo.java`:
 
 ```java
 import java.lang.constant.DynamicConstantDesc;
@@ -171,14 +171,14 @@ public class ByteShortConstableDemo {
 }
 ```
 
-Biên dịch rồi chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac ByteShortConstableDemo.java
 java ByteShortConstableDemo
 ```
 
-Stdout chính xác, đã chạy kiểm chứng bằng JDK 24 với chế độ source Java 17:
+Exact stdout, verified on JDK 24 with Java 17 source mode:
 
 ```text
 Byte descriptor present: true
@@ -190,21 +190,21 @@ Byte bounds describable: true, true
 Short bounds describable: true, true
 ```
 
-**Cách giải thích output:**
+**How to explain the output:**
 
-1. Cả `b` và `s` có nominal descriptor, do đó hai `Optional` đều có phần tử.
-2. Hai descriptor được phân giải thành giá trị `Byte` -12 và `Short` 300. Không có chuyển đổi kiểu bất ngờ: `Byte` vẫn là `Byte`, `Short` vẫn là `Short`.
-3. `b.equals(restoredByte)` và `s.equals(restoredShort)` đều `true`, chứng minh việc tái tạo giữ đúng giá trị.
-4. Giá trị biên âm/dương của `Byte` và `Short` vẫn cho descriptor. Hai lớp biểu diễn các dải số nguyên hữu hạn nên giá trị wrapper hợp lệ có thể được mô tả.
-5. Không cần kiểm tra `==`: identity của wrapper không phải tiêu chí đánh giá tính đúng của descriptor.
+1. Both `b` and `s` have nominal descriptors, so both `Optional` instances contain a value.
+2. Both descriptors resolve to `Byte` -12 and `Short` 300. There is no unexpected type conversion: `Byte` stays `Byte`, `Short` stays `Short`.
+3. `b.equals(restoredByte)` and `s.equals(restoredShort)` are both `true`, proving reconstruction preserves the value.
+4. Negative/positive boundary values of `Byte` and `Short` still yield descriptors. Both classes represent finite integer ranges, so valid wrapper values can be described.
+5. Do not test with `==`: wrapper identity is not the criterion for verifying descriptor correctness.
 
-Việc chọn `Short` bằng 300 tránh phụ thuộc phạm vi cache wrapper phổ biến khi người học muốn thử lại trên các JVM khác nhau; chương trình vẫn kiểm tra bằng so sánh giá trị.
+Choosing `Short` equal to 300 avoids depending on common wrapper cache ranges if learners rerun the example across different JVMs; the program still checks using value equality.
 
-## 7. Vì sao kết quả bọc trong `Optional`?
+## 7. Why Is the Result Wrapped in `Optional`?
 
-Theo thiết kế của `Constable`, có những kiểu mà một số instance không thể tạo nominal descriptor phù hợp, vì thế interface trả về `Optional`. Trong khi đó, tài liệu API của `Byte` và `Short` mô tả kết quả là `Optional` **chứa descriptor cho instance**; chương trình ở trên xác minh các giá trị thông thường và cực trị.
+By the design of `Constable`, there are types for which certain instances cannot produce an appropriate nominal descriptor, so the interface returns `Optional`. Meanwhile, the `Byte` and `Short` API documentation describes the result as an `Optional` **containing a descriptor for this instance**; the program above verifies both normal and boundary values.
 
-Với hàm dùng chung cho nhiều kiểu `Constable`, đừng luôn gọi `get()` mà bỏ qua khả năng `Optional` rỗng. Có thể viết:
+In a generic method handling multiple `Constable` types, do not unconditionally call `get()` while ignoring the possibility of an empty `Optional`. You can write:
 
 ```java
 import java.lang.constant.Constable;
@@ -216,43 +216,43 @@ static Optional<? extends ConstantDesc> describe(Constable value) {
 }
 ```
 
-Đây là phương thức minh họa cần đặt trong một lớp Java. Nó giữ kiểu trả về tổng quát theo interface, phù hợp với các implementation khác nhau. Nếu xử lý riêng `Byte` hoặc `Short`, giữ đúng kiểu trả về cụ thể `Optional<DynamicConstantDesc<Byte>>` hoặc `Optional<DynamicConstantDesc<Short>>` giúp trình biên dịch kiểm tra kiểu tốt hơn.
+This is an illustrative method to place inside a Java class. It keeps the generic interface return type, suited to diverse implementations. When working specifically with `Byte` or `Short`, retaining the concrete return type `Optional<DynamicConstantDesc<Byte>>` or `Optional<DynamicConstantDesc<Short>>` enables stronger compiler type checking.
 
-Khi xử lý các descriptor thực sự được lấy ra từ `Optional`, phần mềm nên định nghĩa rõ hành vi khi không có descriptor và khi việc phân giải thất bại. Trong chương trình demo, `orElseThrow()` chỉ dùng sau khi biết dữ liệu thuộc hai lớp wrapper có mô tả tương ứng.
+When working with descriptors actually retrieved from `Optional`, software should clearly define behavior when a descriptor is absent or resolution fails. In the demo program, `orElseThrow()` is used only after knowing the data comes from the two wrapper classes that provide descriptions.
 
-## 8. Khi nào API này có giá trị thực tế?
+## 8. When Does This API Have Practical Value?
 
-Các API `java.lang.constant` được thiết kế để thao tác với **mô tả danh nghĩa của hằng số**. Một số ứng dụng hợp lý:
+The `java.lang.constant` APIs are designed for manipulating **nominal descriptions of constants**. Reasonable use cases include:
 
-- Công cụ tạo, đọc hoặc phân tích **class file** và **bytecode**.
-- Thư viện cần chuyển instance `Constable` thành `ConstantDesc` để truyền vào API xử lý constant pool.
-- Công cụ kiểm thử hoặc kiểm chứng tính nhất quán giữa một descriptor và giá trị nó phân giải.
-- Lớp trừu tượng làm việc với nhiều loại hằng số mà không muốn buộc caller phải chuyển mọi thứ sang chuỗi.
+- Tools that generate, read, or analyze **class files** and **bytecode**.
+- Libraries needing to convert a `Constable` instance into a `ConstantDesc` to pass to constant-pool APIs.
+- Testing or verification tools checking consistency between a descriptor and the value it resolves to.
+- Abstraction layers handling many kinds of constants without forcing callers to convert everything to strings.
 
-Khi các công cụ cần diễn tả một wrapper `Byte` hoặc `Short`, `describeConstable()` cung cấp cách chuẩn hóa quá trình này theo Java API hiện hành.
+When tools need to describe a `Byte` or `Short` wrapper, `describeConstable()` provides a standardized way under current Java APIs.
 
-Ngược lại, những tác vụ sau không cần nó: cộng trừ nhân chia số, chuyển số sang chuỗi, đọc số từ input, gửi JSON qua REST API, hoặc lưu cột số trong database. Dùng `describeConstable()` ở những tác vụ đó làm luồng xử lý khó hiểu hơn mà không phục vụ nhu cầu dữ liệu.
+Conversely, the following tasks do not need it: arithmetic on numbers, converting numbers to strings, reading numeric input, sending JSON over REST APIs, or storing numeric columns in a database. Using `describeConstable()` in those tasks makes the flow harder to read without serving the data need.
 
-## 9. Phân biệt với các API số nguyên thường dùng
+## 9. Distinguishing from Everyday Integer APIs
 
-| Mục đích | Cách gọi đúng | Kết quả |
+| Purpose | Proper call | Result |
 | --- | --- | --- |
-| Đọc `byte` từ văn bản | `Byte.parseByte("12")` | Primitive `byte` |
-| Đọc `short` từ văn bản | `Short.parseShort("300")` | Primitive `short` |
-| Lấy wrapper từ primitive | `Byte.valueOf((byte) 12)` | `Byte` |
-| Lấy wrapper từ primitive | `Short.valueOf((short) 300)` | `Short` |
-| Lấy primitive từ wrapper | `b.byteValue()`, `s.shortValue()` | `byte`, `short` |
-| Mô tả hằng số wrapper | `b.describeConstable()` | `Optional<DynamicConstantDesc<Byte>>` |
-| Mô tả hằng số wrapper | `s.describeConstable()` | `Optional<DynamicConstantDesc<Short>>` |
-| Phân giải lại mô tả | `descriptor.resolveConstantDesc(lookup)` | Giá trị của wrapper tương ứng |
+| Read `byte` from text | `Byte.parseByte("12")` | Primitive `byte` |
+| Read `short` from text | `Short.parseShort("300")` | Primitive `short` |
+| Get wrapper from primitive | `Byte.valueOf((byte) 12)` | `Byte` |
+| Get wrapper from primitive | `Short.valueOf((short) 300)` | `Short` |
+| Get primitive from wrapper | `b.byteValue()`, `s.shortValue()` | `byte`, `short` |
+| Describe wrapper constant | `b.describeConstable()` | `Optional<DynamicConstantDesc<Byte>>` |
+| Describe wrapper constant | `s.describeConstable()` | `Optional<DynamicConstantDesc<Short>>` |
+| Resolve description back | `descriptor.resolveConstantDesc(lookup)` | Corresponding wrapper value |
 
-Điểm cần thuộc: **`describeConstable()` không trả về `Optional<Byte>` hoặc `Optional<Short>`**. Nếu chỉ cần trả về số, không cần mô tả constant pool.
+Point to memorize: **`describeConstable()` does not return `Optional<Byte>` or `Optional<Short>`**. If you only need to return a number, you do not need a constant-pool descriptor.
 
-## 10. Giá trị số, kiểu wrapper và identity
+## 10. Numeric Values, Wrapper Types, and Identity
 
-`Byte` và `Short` là wrapper có giá trị (*value-based classes*) trong Java hiện đại. Chương trình nên đối xử với những instance bằng nhau như các giá trị tương đương; tránh dùng object identity cho điều kiện nghiệp vụ hoặc đồng bộ hóa.
+`Byte` and `Short` are *value-based classes* in modern Java. Programs should treat equal instances as equivalent values; avoid relying on object identity for business conditions or synchronization.
 
-Ví dụ:
+Example:
 
 ```java
 Byte x = Byte.valueOf((byte) 12);
@@ -260,38 +260,38 @@ Byte y = Byte.valueOf((byte) 12);
 boolean sameValue = x.equals(y); // true
 ```
 
-Không nên dùng `x == y` làm bằng chứng cho việc descriptor đã tái tạo đúng giá trị: nhiều giá trị wrapper được cache, nhưng không nên xây dựng logic dựa vào identity. Hãy so sánh bằng `equals` hay giải nén thành primitive tùy bài toán.
+Do not use `x == y` as proof that a descriptor reconstructed the value properly: many wrapper values are cached, yet logic should not depend on identity. Compare using `equals` or unbox to primitives as appropriate.
 
-Ngoài ra, `Byte.valueOf((byte) 12).equals(Short.valueOf((short) 12))` là `false`, dù cùng có trị số 12, vì hai wrapper có loại khác nhau. Descriptor giữ lại loại tương ứng và không tự chuyển `Byte` thành `Short`.
+Additionally, `Byte.valueOf((byte) 12).equals(Short.valueOf((short) 12))` is `false`, even though both represent 12, because the two wrappers have different types. Descriptors preserve the corresponding type and do not automatically convert `Byte` into `Short`.
 
-`Byte` và `Short` đều biểu diễn số nguyên có dấu. `describeConstable()` không tự chuyển một số âm thành unsigned; nếu cần unsigned, dùng các API `Byte.toUnsignedInt(byteValue)` và `Short.toUnsignedInt(shortValue)` theo mục đích riêng.
+Both `Byte` and `Short` represent signed integers. `describeConstable()` does not convert a negative number to unsigned; if unsigned semantics are needed, use `Byte.toUnsignedInt(byteValue)` and `Short.toUnsignedInt(shortValue)` for that specific purpose.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Gọi trên primitive:** `byte n = 7; n.describeConstable();` không biên dịch vì `byte` không có method; phải gọi trên đối tượng `Byte`.
-2. **Nhầm `Optional` chứa số:** kết quả là `Optional` chứa **descriptor**, không chứa wrapper gốc.
-3. **Dùng `Byte.describeConstable()` như static method:** phương thức là instance method, cần `b.describeConstable()`.
-4. **Bỏ qua `Optional.empty()` trong code tổng quát:** interface `Constable` không cam kết mọi instance của mọi loại đều mô tả được.
-5. **Bỏ qua ngữ cảnh khi phân giải:** `resolveConstantDesc` yêu cầu `Lookup` và có thể ném `ReflectiveOperationException`.
-6. **So sánh object bằng `==`:** không xác minh được cùng giá trị trong mọi điều kiện; dùng `equals`.
-7. **Lưu `descriptor.toString()` rồi dự định parse ngược:** chuỗi mô tả dành cho hiển thị/gỡ lỗi, không phải định dạng dữ liệu liên ứng dụng ổn định.
-8. **Dùng cơ chế descriptor thay cho parse/serialization:** đây là API cho constant descriptions/classfile tooling, không phải bộ chuyển đổi dữ liệu người dùng.
-9. **Sử dụng constructor wrapper cũ:** với code hiện đại, dùng `Byte.valueOf` và `Short.valueOf` thay vì constructor wrapper đã deprecated.
+1. **Calling on a primitive:** `byte n = 7; n.describeConstable();` will not compile because `byte` has no methods; call it on a `Byte` object.
+2. **Thinking the `Optional` holds a number:** the result is an `Optional` containing a **descriptor**, not the original wrapper.
+3. **Using `Byte.describeConstable()` as a static method:** it is an instance method and requires `b.describeConstable()`.
+4. **Ignoring `Optional.empty()` in generic code:** the `Constable` interface does not guarantee every instance of every type is describable.
+5. **Overlooking context during resolution:** `resolveConstantDesc` requires a `Lookup` and may throw `ReflectiveOperationException`.
+6. **Comparing objects with `==`:** does not verify equal values under all conditions; use `equals`.
+7. **Saving `descriptor.toString()` intending to parse it back:** descriptor strings are for display/debugging, not a stable cross-application data format.
+8. **Using descriptors instead of parsing/serialization:** this is an API for constant descriptions and classfile tooling, not a user-data converter.
+9. **Using old wrapper constructors:** in modern code, use `Byte.valueOf` and `Short.valueOf` instead of deprecated wrapper constructors.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- Hai phương thức `Byte.describeConstable()` và `Short.describeConstable()` được giới thiệu từ **Java 15**, vẫn còn hỗ trợ.
-- Chúng là phương thức **instance** không nhận tham số; trả về `Optional<DynamicConstantDesc<Byte>>` hoặc `Optional<DynamicConstantDesc<Short>>`.
-- Descriptor là mô tả danh nghĩa của giá trị wrapper, có thể được phân giải bằng `resolveConstantDesc(MethodHandles.Lookup)` trong ngữ cảnh thích hợp.
-- Tập trung kiểm tra **đúng loại wrapper và đúng giá trị**, dùng `equals`; hiểu cách xử lý `Optional` và ngoại lệ.
-- Chỉ dùng API này khi một phần mềm thực sự cần làm việc với **constant descriptions, JVM class files hoặc bytecode**.
+- `Byte.describeConstable()` and `Short.describeConstable()` were introduced in **Java 15** and remain supported.
+- They are **instance** methods taking no arguments, returning `Optional<DynamicConstantDesc<Byte>>` or `Optional<DynamicConstantDesc<Short>>`.
+- A descriptor is a nominal description of the wrapper value that can be resolved using `resolveConstantDesc(MethodHandles.Lookup)` in an appropriate context.
+- Focus on verifying **both the wrapper type and the value** using `equals`; understand how to handle `Optional` and exceptions.
+- Only use this API when software genuinely works with **constant descriptions, JVM class files, or bytecode**.
 
-## Tài liệu Oracle hiện hành
+## Current Oracle Documentation
 
-- [Byte — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Byte.html#describeConstable()): chữ ký của `Byte.describeConstable()`, mốc *Since: 15*.
-- [Short — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Short.html#describeConstable()): chữ ký của `Short.describeConstable()`, mốc *Since: 15*.
-- [Constable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/Constable.html): hợp đồng `Optional` và ý nghĩa nominal descriptor.
-- [DynamicConstantDesc — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/DynamicConstantDesc.html): mô tả dynamic constants.
-- [java.lang.constant — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/package-summary.html): tổng quan ConstantDesc, constant pool và quá trình phân giải.
+- [Byte — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Byte.html#describeConstable()): signature of `Byte.describeConstable()`, *Since: 15*.
+- [Short — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Short.html#describeConstable()): signature of `Short.describeConstable()`, *Since: 15*.
+- [Constable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/Constable.html): `Optional` contract and meaning of nominal descriptors.
+- [DynamicConstantDesc — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/DynamicConstantDesc.html): describing dynamic constants.
+- [java.lang.constant — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/package-summary.html): overview of `ConstantDesc`, the constant pool, and resolution.
 
-Bài học chỉ trình bày API chính thức đang được hỗ trợ, không sử dụng các cơ chế preview hoặc legacy.
+This lesson presents only officially supported APIs, without using preview or legacy mechanisms.

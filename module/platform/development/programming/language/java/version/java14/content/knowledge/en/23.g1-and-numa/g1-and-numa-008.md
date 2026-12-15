@@ -1,72 +1,72 @@
-# Đo thông lượng, độ trễ, thời gian dừng và phân bố cấp phát khi đánh giá G1 và NUMA
+# Measuring Throughput, Latency, Pause Times, and Allocation Distribution When Evaluating G1 and NUMA
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Khi đánh giá **Garbage-First Garbage Collector (G1 GC)** trên máy có **Non-Uniform Memory Access (NUMA)**, một phép đo “chạy nhanh hơn” không đủ để khẳng định cấu hình tốt hơn. Một thay đổi có thể tăng số thao tác xử lý mỗi giây nhưng làm đuôi độ trễ xấu đi; giảm số lần GC nhưng khiến một lần dừng lâu hơn; hoặc tăng lượng bộ nhớ nằm ở NUMA node cục bộ nhưng không cải thiện thời gian phản hồi của dịch vụ.
+When evaluating the **Garbage-First Garbage Collector (G1 GC)** on a machine with **Non-Uniform Memory Access (NUMA)**, a single "ran faster" measurement is not enough to claim a configuration is better. A change can raise operations completed per second while worsening tail latency; reduce GC count while making individual pauses longer; or increase memory residing on a local NUMA node without improving service response time.
 
-Bài này tập trung đúng bốn nhóm chỉ số:
+This lesson focuses squarely on four groups of metrics:
 
-1. **Thông lượng (*throughput*)**: lượng công việc hữu ích hoàn tất mỗi giây, và chi phí GC đi kèm.
-2. **Độ trễ (*latency*)**: phân bố thời gian hoàn thành một thao tác hoặc một request, đặc biệt p95/p99, không chỉ trung bình.
-3. **Thời gian dừng (*GC pause*)**: số lần, tổng thời gian, mức phân vị và đỉnh của các khoảng *stop-the-world* (STW).
-4. **Phân bố cấp phát (*allocation distribution*)**: đối tượng được cấp phát theo kích thước, lớp, call stack, thread và — khi có NUMA thật — vị trí bộ nhớ theo node.
+1. **Throughput:** the amount of useful work completed per second, along with the associated GC cost.
+2. **Latency:** the distribution of time to complete an operation or request, especially p95/p99, not just the mean.
+3. **GC pause:** the count, total time, percentiles, and peaks of *stop-the-world* (STW) pauses.
+4. **Allocation distribution:** objects allocated by size, class, call stack, thread, and—when real NUMA is present—memory placement by node.
 
-Bạn sẽ xây dựng chương trình Java 17+ đo một workload nhân tạo, thu GC log bằng **Unified Logging**, dùng **Java Flight Recorder (JFR)** để quan sát allocation, và so sánh `-XX:-UseNUMA` với `-XX:+UseNUMA` trên phần cứng phù hợp. Phần quan trọng không kém là phân biệt **chỉ số ứng dụng**, **GC statistics**, **dữ liệu lấy mẫu JFR** và **số liệu trang bộ nhớ do OS ghi nhận**.
+You will build a Java 17+ program that measures a synthetic workload, collects GC logs using **Unified Logging**, uses **Java Flight Recorder (JFR)** to observe allocations, and compares `-XX:-UseNUMA` with `-XX:+UseNUMA` on suitable hardware. Equally important is distinguishing **application metrics**, **GC statistics**, **JFR sampling data**, and **OS-reported memory page statistics**.
 
-**Special Note về tính hiện hành:** G1 và hỗ trợ cấp phát nhận biết NUMA được đưa vào G1 từ Java 14 (JEP 345) và vẫn có ý nghĩa trong các JDK hiện đại. Mã và lệnh thực hành dùng **JDK 17 trở lên**, `-Xlog`, JFR và các API đang được hỗ trợ; không dùng các cờ GC logging lỗi thời từ thế hệ JDK trước.
+**Special Note on currency:** G1 and NUMA-aware allocation support were introduced into G1 in Java 14 (JEP 345) and remain relevant in modern JDKs. The code and hands-on commands use **JDK 17 or later**, `-Xlog`, JFR, and currently supported APIs; obsolete GC logging flags from earlier JDK generations are not used.
 
-## 1. Bối cảnh: G1 quản lý bộ nhớ và NUMA ảnh hưởng điều gì?
+## 1. Context: How G1 Manages Memory and What NUMA Affects
 
-G1 chia Java heap thành các **region**, thực hiện thu gom young generation và một phần old generation theo từng nhóm region, đồng thời làm một số công việc concurrent. G1 hướng tới **cân bằng throughput với độ dài pause có thể kiểm soát**, chứ không cam kết mọi pause đều dưới một số mili-giây cố định.
+G1 divides the Java heap into **regions**, collecting the young generation and portions of the old generation by region groups while performing some concurrent work. G1 aims to **balance throughput with controllable pause durations**, rather than guaranteeing every pause stays below a fixed number of milliseconds.
 
-NUMA là kiến trúc trong đó CPU tiếp cận RAM **cùng node** thường nhanh hơn RAM **ở node khác**. Trên máy nhiều socket/nhiều NUMA node, thread ứng dụng hoặc GC thread có thể phải đọc/ghi bộ nhớ “remote”. Độ trễ truy cập và băng thông có thể phụ thuộc node, chính sách gán CPU/memory, cgroup, VM/container và hành vi của OS.
+NUMA is an architecture in which a CPU typically accesses RAM on the **same node** faster than RAM on **another node**. On multi-socket/multi-NUMA-node machines, application threads or GC threads may have to read/write "remote" memory. Access latency and bandwidth can depend on the node, CPU/memory assignment policies, cgroups, VM/container setup, and OS behavior.
 
-JEP 345 bổ sung **NUMA-aware memory allocation cho G1**. Hướng tối ưu quan trọng là cải thiện tính cục bộ cấp phát của **young generation**; không nên suy rộng rằng tất cả old/humongous regions hoặc mọi truy cập của ứng dụng đều được “ghim cứng” vào một node. Cơ chế cụ thể có thể phát triển theo phiên bản HotSpot.
+JEP 345 added **NUMA-aware memory allocation for G1**. The key optimization direction is improving allocation locality in the **young generation**; you should not generalize that all old/humongous regions or every application access is "hard-pinned" to one node. Specific mechanisms may evolve across HotSpot releases.
 
-### Khi nào NUMA có ý nghĩa?
+### When Does NUMA Matter?
 
-- **Có ý nghĩa để đo:** máy thật có ít nhất hai NUMA node có bộ nhớ khả dụng; workload đủ lớn hoặc chạy đủ song song để tạo truy cập bộ nhớ giữa các node.
-- **Ít có ý nghĩa:** laptop, VM chỉ thấy một node, container bị che topology, workload quá nhỏ hoặc phần lớn thời gian chạy dành cho I/O mà không chịu áp lực heap.
-- **Không bảo đảm lợi ích:** `-XX:+UseNUMA` là một cấu hình cần **benchmark trên hệ thống đích**, không phải “công tắc tăng tốc” tuyệt đối.
+- **Worth measuring:** a real machine with at least two NUMA nodes having usable memory; a workload large enough or parallel enough to generate cross-node memory traffic.
+- **Rarely meaningful:** laptops, VMs exposing only one node, containers masking topology, tiny workloads, or execution dominated by I/O without heap pressure.
+- **No guaranteed benefit:** `-XX:+UseNUMA` is a setting that must be **benchmarked on the target system**, not an unconditional "speedup switch."
 
-**Kiểm tra nền tảng trước khi kết luận:** Trên Linux, các tiện ích như `numactl --hardware` và `numastat` giúp xác định topology và phân bố trang bộ nhớ. Chúng **không** được phân phối như một phần Java SE. Khi chạy JVM trong container, cần kiểm tra CPU/memory binding và số node mà tiến trình thật sự nhìn thấy; đừng chỉ tin topology tổng của host.
+**Check the platform before concluding:** On Linux, utilities such as `numactl --hardware` and `numastat` help identify topology and memory page distribution. They are **not** distributed as part of Java SE. When running a JVM in a container, verify CPU/memory bindings and how many nodes the process actually sees; do not rely solely on overall host topology.
 
-## 2. Bốn nhóm chỉ số không thể thay thế nhau
+## 2. Four Metric Groups That Cannot Substitute for One Another
 
-| Chỉ số | Câu hỏi trả lời | Nguồn dữ liệu tốt | Đơn vị/nhận xét |
+| Metric | Question Answered | Good Data Source | Units/Notes |
 | --- | --- | --- | --- |
-| Throughput | Một giây xử lý bao nhiêu request/operation thành công? | Load generator hoặc metric nghiệp vụ | requests/s hoặc ops/s |
-| Latency | Mất bao lâu để một thao tác/request hoàn tất? | Timer theo request, tracing, histograms | ms; p50/p95/p99/p99.9 |
-| GC pause | JVM dừng các application threads vì GC bao lâu? | `-Xlog:gc*`, JFR GC pause events | ms; count, sum, p95/p99/max |
-| Allocation | Ứng dụng sinh ra bao nhiêu object/byte và từ đâu? | JFR allocation sample, profiler, instrumented workload | bytes/s; phân bố class/size/stack/thread |
-| Memory locality | Trang nhớ có xu hướng nằm ở NUMA node nào? | OS `numastat -p`, perf/NUMA tracing | trang/MB theo node; **không phải object allocation count** |
-| GC CPU/overhead | GC dùng CPU hoặc chiếm thời gian bao nhiêu? | GC log `gc+cpu`, OS CPU metrics | CPU time, wall time; không đồng nhất với STW pause |
+| Throughput | How many valid requests/operations succeed per second? | Load generator or business metrics | requests/s or ops/s |
+| Latency | How long does an operation/request take to finish? | Per-request timers, tracing, histograms | ms; p50/p95/p99/p99.9 |
+| GC pause | How long does the JVM pause application threads for GC? | `-Xlog:gc*`, JFR GC pause events | ms; count, sum, p95/p99/max |
+| Allocation | How many objects/bytes does the app produce and from where? | JFR allocation samples, profiler, instrumented workload | bytes/s; distribution by class/size/stack/thread |
+| Memory locality | Which NUMA node do memory pages tend to reside on? | OS `numastat -p`, perf/NUMA tracing | pages/MB per node; **not an object allocation count** |
+| GC CPU/overhead | How much CPU or time does GC consume? | GC log `gc+cpu`, OS CPU metrics | CPU time, wall time; not identical to STW pauses |
 
-**Tránh sai lầm:** GC pause không bằng request latency. Một request có thể chậm vì database, lock, mạng hoặc scheduling dù GC log không có pause dài. Ngược lại, throughput có thể ổn nhưng một số request bị đuôi p99 nặng khi dừng GC.
+**Avoid a common mistake:** GC pause does not equal request latency. A request can be slow due to databases, locks, networking, or scheduling even when the GC log has no long pauses. Conversely, throughput may look stable while some requests suffer severe p99 tails during GC pauses.
 
-## 3. Đo thông lượng — công việc hữu ích trên một đơn vị thời gian
+## 3. Measuring Throughput — Useful Work per Unit of Time
 
-Công thức cơ bản:
+Basic formula:
 
 ```text
-Throughput (ops/s) = số thao tác hoàn tất / thời gian wall-clock đo được (giây)
+Throughput (ops/s) = completed operations / measured wall-clock time (seconds)
 ```
 
-Với dịch vụ web, chỉ nên đếm **request hoàn tất hợp lệ**; ghi riêng status code, lỗi và timeout. Với benchmark CPU/memory nội bộ, đếm thao tác mà test thực sự đã thực hiện.
+For web services, count only **valid completed requests**; record status codes, errors, and timeouts separately. For internal CPU/memory benchmarks, count the operations the test actually performed.
 
-Ví dụ **số liệu minh họa, không phải đo thực tế**:
+**Illustrative numbers, not actual measurements:**
 
-- Baseline: 120.000 ops hoàn tất trong 10 giây → `12.000 ops/s`.
-- NUMA enabled: 126.000 ops trong 10 giây → `12.600 ops/s`.
-- Chênh lệch quan sát: `(12.600 / 12.000 - 1) × 100% = +5%`.
+- Baseline: 120,000 ops completed in 10 seconds → `12,000 ops/s`.
+- NUMA enabled: 126,000 ops in 10 seconds → `12,600 ops/s`.
+- Observed difference: `(12,600 / 12,000 - 1) × 100% = +5%`.
 
-Không đủ căn cứ kết luận NUMA tốt hơn từ một lần chạy: phải xem **độ biến thiên giữa các run, tải CPU, GC pauses, latency SLO và môi trường**. Chênh lệch nhỏ có thể chỉ là noise do JIT warmup, thermal throttling hoặc tiến trình khác.
+One run is not enough basis to conclude NUMA is better: inspect **variance across runs, CPU load, GC pauses, latency SLOs, and the environment**. A small difference may simply be noise from JIT warmup, thermal throttling, or other processes.
 
-**Thông lượng ứng dụng không phải `100% - GC pause share`.** G1 còn có công việc concurrent, card barrier, remembered set, copy objects và overhead bộ nhớ; throughput phụ thuộc toàn bộ chương trình.
+**Application throughput is not `100% - GC pause share`.** G1 also incurs concurrent work, card barriers, remembered sets, object copying, and memory overhead; throughput depends on the entire program.
 
-## 4. Đo độ trễ — nhìn phân bố thay vì chỉ trung bình
+## 4. Measuring Latency — Look at the Distribution Instead of Just the Mean
 
-Giả sử `tStart` và `tEnd` là hai lần đo bằng `System.nanoTime()` trên cùng JVM:
+Suppose `tStart` and `tEnd` are two timestamps taken with `System.nanoTime()` in the same JVM:
 
 ```java
 long begin = System.nanoTime();
@@ -74,32 +74,32 @@ performOneOperation();
 long elapsedNs = System.nanoTime() - begin;
 ```
 
-Đoạn này là **mã minh họa bên trong một method**, với `performOneOperation()` là phép toán thực tế của ứng dụng do người học định nghĩa.
+This snippet is **illustrative code inside a method**, where `performOneOperation()` is the real application operation defined by the learner.
 
-Phân biệt:
+Distinguish:
 
-- **Mean**: trung bình cộng, có thể che các sự kiện chậm hiếm gặp.
-- **p50**: một nửa quan sát không lớn hơn ngưỡng này (theo cách tính percentile được chọn).
-- **p95/p99**: quan trọng với SLO/tail latency; cần đủ số mẫu.
-- **Max**: giúp phát hiện spike, nhưng rất nhạy với một lần scheduling hoặc tải nền.
-- **End-to-end**: tính từ lúc hệ thống **nhận request** đến lúc có response, gồm queueing, downstream, lock, GC.
-- **Micro-operation latency**: đo một thao tác nội bộ như `new byte[]`; **không** được gắn nhãn là latency của dịch vụ web.
+- **Mean:** arithmetic average, which can mask rare slow events.
+- **p50:** half of observations are at or below this threshold (depending on the chosen percentile method).
+- **p95/p99:** critical for SLOs/tail latency; requires a sufficient sample count.
+- **Max:** helps detect spikes, though very sensitive to a single scheduling event or background load.
+- **End-to-end:** measured from when the system **receives the request** to when the response is ready, including queueing, downstream calls, locks, and GC.
+- **Micro-operation latency:** measures an internal operation like `new byte[]`; must **not** be labeled as web service latency.
 
-Khi đo thời gian rất ngắn, bản thân `System.nanoTime()` và công cụ instrumentation cũng có overhead. Cần warmup, số lượng mẫu đủ lớn, cách lấy mẫu cân bằng và báo rõ scope đo.
+When measuring very short durations, `System.nanoTime()` itself and instrumentation add overhead. Warmup, large sample counts, balanced sampling, and clear reporting of measurement scope are required.
 
-Không suy ra “G1 đã đạt p99 10 ms” chỉ từ việc đặt `-XX:MaxGCPauseMillis=10`: đây là **mục tiêu điều chỉnh GC pause, không phải hard deadline** và cũng không phải target latency của request.
+Do not deduce "G1 achieved 10 ms p99" merely from setting `-XX:MaxGCPauseMillis=10`: that is a **GC pause tuning target, not a hard deadline** and not a request latency target.
 
-## 5. Đo GC pause — phân biệt STW với thời gian GC khác
+## 5. Measuring GC Pauses — Distinguishing STW from Other GC Time
 
-G1 thực hiện các khoảng dừng STW như young/mixed pause, remark/cleanup và có thể Full GC. Một số công việc GC khác là concurrent. Vì vậy:
+G1 performs STW pauses such as young/mixed pauses, remark/cleanup, and potentially Full GCs. Other GC work is concurrent. Therefore:
 
-- **GC pause duration**: thời gian JVM dừng các thread ứng dụng tại một pause, nên phân tích từ event/log cụ thể.
-- **Total STW pause time**: tổng các khoảng STW trong cửa sổ đo; một dạng chỉ số ảnh hưởng đến khả năng phục vụ.
-- **Pause ratio**: `sum(STW pause duration) / elapsed wall-clock × 100%`, dùng như một mô tả thời gian bị dừng, không phải phép suy ra throughput.
-- **GC CPU user/sys/real**: `User` có thể lớn hơn `Real` vì các GC worker chạy song song; `Real` gần hơn với wall time của riêng hoạt động được báo nhưng không phải một chỉ số request latency.
-- **MXBean collection time**: một chỉ số tổng hợp/coarse do JVM cung cấp, **không nên coi là cùng một phép đo chính xác với tổng STW GC pauses**.
+- **GC pause duration:** how long the JVM pauses application threads in a single pause; analyze from specific events/logs.
+- **Total STW pause time:** sum of STW intervals in the measurement window; a metric reflecting service interruption.
+- **Pause ratio:** `sum(STW pause duration) / elapsed wall-clock × 100%`, used as a description of paused time, not a formula to derive throughput.
+- **GC CPU user/sys/real:** `User` can exceed `Real` because GC workers run in parallel; `Real` is closer to wall time for the reported activity, yet is not a request latency metric.
+- **MXBean collection time:** an aggregate/coarse metric provided by the JVM, which **should not be treated as identical to exact total STW GC pauses**.
 
-Đọc những dòng kiểu sau từ GC log (chỉ là **mẫu cấu trúc, số liệu thay đổi theo JVM**):
+Read lines like the following from a GC log (**structural example only; numbers vary by JVM**):
 
 ```text
 [2.123s][info][gc] GC(4) Pause Young (Normal) (G1 Evacuation Pause) ... 6.214ms
@@ -107,63 +107,63 @@ G1 thực hiện các khoảng dừng STW như young/mixed pause, remark/cleanup
 [7.102s][info][gc] GC(6) Pause Full (...) ... 134.892ms
 ```
 
-Từ `Pause` và con số duration, nhóm theo loại collection, tính count, sum, p95, p99 và max trong **đúng cửa sổ benchmark**. Không ghép lẫn những lần GC xảy ra trước warmup hay sau thời gian đo nếu mục tiêu là so sánh pha steady state.
+From `Pause` and the duration figure, group by collection type and compute count, sum, p95, p99, and max within the **exact benchmark window**. Do not mix in GCs that occurred before warmup or after the measurement period if comparing steady state.
 
-Với một mẫu nhỏ, p99 có thể gần bằng max và không ổn định. Cần đủ số pause/số run hoặc báo phân vị kèm sample count thay vì cố vẽ một kết luận có vẻ chính xác.
+With a small sample size, p99 can be close to max and unstable. Collect enough pauses/runs or report percentiles alongside sample counts instead of presenting false precision.
 
-## 6. Đo phân bố cấp phát — object size không đồng nghĩa NUMA placement
+## 6. Measuring Allocation Distribution — Object Size Is Not NUMA Placement
 
-Đây là phần rất dễ nhầm vì có nhiều nghĩa của từ **allocation distribution**.
+This area causes much confusion because **allocation distribution** has multiple meanings.
 
-### 6.1. Phân bố theo kích thước yêu cầu
+### 6.1. Distribution by Requested Size
 
-Nếu workload cố ý tạo các mảng `byte[256]`, `byte[1024]`, `byte[8192]` và `byte[16384]`, code có thể **đếm số thao tác cấp phát theo nhóm**.
+If a workload intentionally creates arrays of `byte[256]`, `byte[1024]`, `byte[8192]`, and `byte[16384]`, code can **count allocation operations per bucket**.
 
 ```text
-Nhóm          Số lần     Payload được yêu cầu
+Bucket        Count      Requested Payload
 256 bytes      70%       70 × 256
 1024 bytes     20%       20 × 1024
 8192 bytes      9%        9 × 8192
 16384 bytes     1%        1 × 16384
 ```
 
-Các tỷ lệ là **ví dụ phân phối do workload định nghĩa**. Đặc biệt, `requestedPayloadBytes = số lần × kích thước mảng` **không phải** tổng Java heap bytes cấp phát: array header, padding/alignment, TLAB, scalar replacement, JIT, JFR/profiler overhead và các object phụ trợ có thể làm số thực khác.
+These ratios are **example distributions defined by the workload**. In particular, `requestedPayloadBytes = count × array size` is **not** total allocated Java heap bytes: array headers, padding/alignment, TLABs, scalar replacement, JIT, JFR/profiler overhead, and auxiliary objects can make actual heap usage different.
 
-Đếm theo **số object** và theo **byte** thường cho ranking khác nhau: rất nhiều object nhỏ có thể có số lượng cao nhưng chiếm ít byte hơn một nhóm object lớn.
+Counting by **object count** versus **bytes** often yields different rankings: huge numbers of small objects can dominate count while accounting for fewer bytes than a smaller group of large objects.
 
-### 6.2. Phân bố theo class/call stack/thread bằng JFR
+### 6.2. Distribution by Class/Call Stack/Thread Using JFR
 
-JFR có các event/khả năng như `jdk.ObjectAllocationSample` để lấy mẫu object allocation pressure (trên các JVM hỗ trợ). Phân tích theo:
+JFR provides events/capabilities such as `jdk.ObjectAllocationSample` to sample object allocation pressure (on supporting JVMs). Analyze by:
 
-- `objectClass`: loại object được cấp phát.
-- `weight` của sample: **trọng số ước lượng**, dùng khi tổng hợp phân bố allocation pressure; không phải kích thước chính xác của object được lấy mẫu.
-- Stack trace: vị trí code làm phát sinh allocation.
-- Thread: nhóm công việc chịu trách nhiệm cấp phát.
+- `objectClass`: type of object allocated.
+- Sample `weight`: **estimated weight**, used when aggregating allocation pressure distribution; not the exact size of the sampled object.
+- Stack trace: code site producing the allocation.
+- Thread: work group responsible for allocating.
 
-**Không đếm số JFR allocation samples rồi tuyên bố đó là tổng số object đã cấp phát.** Sampling có bias và giới hạn tốc độ; so sánh phải dùng cấu hình lấy mẫu nhất quán.
+**Do not count JFR allocation samples and claim that is the total number of objects allocated.** Sampling has bias and rate limits; comparisons must use consistent sampling configurations.
 
-### 6.3. Phân bố theo NUMA node bằng OS
+### 6.3. Distribution by NUMA Node Using the OS
 
-`numastat -p <PID>` trên Linux cho thông tin **phân bố trang bộ nhớ** của tiến trình theo NUMA node; `numactl --hardware` mô tả topology. Cần phân biệt:
+`numastat -p <PID>` on Linux reports **memory page distribution** of a process by NUMA node; `numactl --hardware` describes topology. Distinguish:
 
-- Đây **không phải** số lượng Java object cấp phát trên từng node.
-- Số liệu OS có thể bao gồm Java heap, metadata, code cache, native allocations, stack và memory mappings khác.
-- “Nhiều trang ở node 0” **không tự đồng nghĩa** truy cập local tốt: phải xem thread chạy trên node nào, CPU affinity, remote accesses, page migration và chính sách của kernel.
-- Cùng tổng memory placement có thể tạo latency rất khác nếu luồng di chuyển node thường xuyên.
+- This is **not** the number of Java objects allocated per node.
+- OS numbers can include the Java heap, metadata, code cache, native allocations, stacks, and other memory mappings.
+- "Many pages on node 0" **does not automatically mean** good local access: check which node threads run on, CPU affinity, remote accesses, page migration, and kernel policies.
+- Identical total memory placement can yield very different latencies if threads migrate nodes frequently.
 
-Vì vậy muốn biết **G1/NUMA có ích không**, kết hợp app throughput/latency, GC pause, JFR allocation patterns **và** OS placement/remote-access counters phù hợp. Không dựa vào duy nhất `numastat`.
+Thus, to know **whether G1/NUMA helps**, combine app throughput/latency, GC pauses, JFR allocation patterns, **and** appropriate OS placement/remote-access counters. Do not rely solely on `numastat`.
 
-## 7. Chương trình Java 17+ độc lập: tạo tải cấp phát, đo throughput và latency mẫu
+## 7. Standalone Java 17+ Program: Generating Allocation Load, Measuring Throughput and Sampled Latency
 
-Ví dụ này tạo một workload nhỏ **để học phương pháp đo**, không phải benchmark có đủ độ tin cậy để kết luận về production NUMA. Nhiều worker thread liên tục tạo mảng theo phân bố 70% nhỏ, 20% vừa, 9% lớn, 1% rất lớn. Chương trình:
+This example creates a small workload **to learn measurement methodology**, not a benchmark reliable enough for production NUMA conclusions. Multiple worker threads continuously create arrays in a 70% small, 20% medium, 9% large, 1% very large distribution. The program:
 
-- Đếm số operation hoàn tất và tính ops/s từ thời gian wall-clock.
-- Lấy mẫu một thao tác trong mỗi 127 operation bằng `System.nanoTime()`, sau đó in p50/p95/p99 của **allocation-operation sample**, không phải request latency.
-- Thống kê `requestedPayloadBytes` theo nhóm kích thước, không tự gán thành actual allocation bytes của JVM.
-- Lấy mức chênh `GarbageCollectorMXBean` về số lần collect và collection time gần đúng; **không** tuyên bố đó là bảng phân vị STW.
-- Giới hạn input (số thread và số giây) để tránh chạy vô hạn; giữ các mảng gần đây trong một ring buffer, nhằm tạo workload có cấp phát và dữ liệu còn được sử dụng.
+- Counts completed operations and computes ops/s from wall-clock time.
+- Samples one operation in every 127 operations via `System.nanoTime()`, then prints p50/p95/p99 of the **allocation-operation samples**, not request latency.
+- Sums `requestedPayloadBytes` per size bucket without claiming it equals actual JVM allocation bytes.
+- Takes the delta of `GarbageCollectorMXBean` collection count and approximate collection time; does **not** claim this is an STW percentile table.
+- Bounds inputs (thread count and seconds) to avoid running indefinitely; retains recent arrays in a ring buffer to keep live data alongside allocations.
 
-Tạo tệp **`G1NumaMetricsDemo.java`**:
+Create file **`G1NumaMetricsDemo.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -374,49 +374,49 @@ public final class G1NumaMetricsDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Dùng JDK 17+:
+Use JDK 17+:
 
 ```bash
 javac --release 17 G1NumaMetricsDemo.java
 java -XX:+UseG1GC -Xms256m -Xmx256m G1NumaMetricsDemo 2 5
 ```
 
-**Hình dạng stdout khi chạy thành công** (các giá trị đo biến đổi theo máy):
+**Stdout shape on a successful run** (measured values vary by machine):
 
 ```text
 threads=2
 secondsRequested=5
-throughputOpsPerSecond=<số đo>
-sampleLatencyMs p50=<số đo> p95=<số đo> p99=<số đo>
-latencySamples=<số mẫu thực>
-gcCountDeltaApprox=<số đo hoặc -1>
-gcCollectionTimeDeltaMsApprox=<số đo hoặc -1>
-requestedPayloadBytes=<số byte>
+throughputOpsPerSecond=<measured value>
+sampleLatencyMs p50=<measured value> p95=<measured value> p99=<measured value>
+latencySamples=<actual sample count>
+gcCountDeltaApprox=<measured value or -1>
+gcCollectionTimeDeltaMsApprox=<measured value or -1>
+requestedPayloadBytes=<byte count>
 sizeBytes,operations,payloadBytes
-256,<số lần>,<số byte>
-1024,<số lần>,<số byte>
-8192,<số lần>,<số byte>
-16384,<số lần>,<số byte>
-checksum=<giá trị tính được>
+256,<count>,<byte count>
+1024,<count>,<byte count>
+8192,<count>,<byte count>
+16384,<count>,<byte count>
+checksum=<computed value>
 ```
 
-Các ký hiệu `<...>` ở **minh họa stdout** là ô mô tả kết quả do runtime tạo ra, không phải output literal hay số đo giả. **Không thể dự đoán chính xác** throughput, p99, GC count, sample count và checksum trước khi chạy trên phần cứng cụ thể. Hai dòng `threads=2`, `secondsRequested=5` và header CSV cố định với lệnh mẫu; các giá trị còn lại là đo thực.
+The `<...>` placeholders in the **stdout illustration** describe runtime-generated output fields, not literal output or fabricated measurements. **You cannot predict exact** throughput, p99, GC count, sample count, and checksum before running on specific hardware. The lines `threads=2`, `secondsRequested=5`, and the CSV header are fixed for the sample command; the remaining values are measured at runtime.
 
-### Giới hạn của demo
+### Limitations of the Demo
 
-- `sampleLatencyMs` là latency của **một thao tác cấp phát và cập nhật số đếm nội bộ được lấy mẫu**, không phải end-to-end request latency của ứng dụng thật. Việc lấy mẫu mỗi 127 operation giúp tránh đo mọi operation, nhưng vẫn có overhead và sampling bias.
-- `requestedPayloadBytes` chỉ cộng **kích thước payload được yêu cầu** của những mảng do demo tự tạo, **không** bao gồm header/padding và các object JVM khác. Nó không phải giá trị tương đương với số byte allocation do profiler/JFR ước lượng.
-- `gcCollectionTimeDeltaMsApprox` dựa trên `GarbageCollectorMXBean`, có thể là chỉ số gần đúng hoặc không được hỗ trợ (trả `-1`). Không lấy số này làm bảng STW pause p99; phân tích GC pause phải dựa vào GC log/JFR.
-- `System.nanoTime()` không bảo đảm một thao tác được đo không bị OS scheduler, safepoint hoặc JIT ảnh hưởng. Thời gian đo ngắn và tải nhân tạo **không thể đại diện** cho production.
-- Số thread và khoảng chạy được giới hạn nhằm tránh benchmark vô tình chiếm tài nguyên quá lâu. Với production bench, cần warmup, workload thật, nhiều lần lặp và chính sách quan sát phù hợp.
+- `sampleLatencyMs` is the latency of **one sampled allocation and internal counter update**, not end-to-end request latency of a real application. Sampling every 127 operations avoids measuring every operation, yet still introduces overhead and sampling bias.
+- `requestedPayloadBytes` sums only the **requested payload sizes** of arrays created by the demo itself, **excluding** headers/padding and other JVM objects. It does not match allocation byte counts estimated by profilers/JFR.
+- `gcCollectionTimeDeltaMsApprox` relies on `GarbageCollectorMXBean`, which can be approximate or unsupported (returning `-1`). Do not treat this number as an STW pause p99 table; GC pause analysis must use GC logs/JFR.
+- `System.nanoTime()` does not guarantee a measured operation is free from OS scheduler, safepoint, or JIT effects. Short run times and synthetic loads **cannot represent** production.
+- Thread count and run duration are capped to prevent the benchmark from accidentally consuming resources too long. Production benchmarks require warmup, real workloads, multiple repetitions, and proper observability policies.
 
-## 8. Bật GC Unified Logging để đo pause và hành vi G1
+## 8. Enabling GC Unified Logging to Measure Pauses and G1 Behavior
 
-**Không** dùng các cờ như `-XX:+PrintGCDetails` hoặc `-XX:+PrintGCTimeStamps` làm cách thu thập chính trong JDK hiện đại. Cơ chế được hỗ trợ là **Unified Logging `-Xlog`**.
+**Do not** use flags like `-XX:+PrintGCDetails` or `-XX:+PrintGCTimeStamps` as the primary collection method in modern JDKs. The supported mechanism is **Unified Logging `-Xlog`**.
 
-Ví dụ trên Linux/macOS (các tham số JVM đứng **trước** main class):
+Example on Linux/macOS (JVM arguments precede the main class):
 
 ```bash
 java -XX:+UseG1GC -Xms256m -Xmx256m \
@@ -424,39 +424,39 @@ java -XX:+UseG1GC -Xms256m -Xmx256m \
   G1NumaMetricsDemo 2 5
 ```
 
-Với Windows PowerShell, dùng **một lệnh trên một dòng**:
+On Windows PowerShell, put **one command on a single line**:
 
 ```powershell
 java -XX:+UseG1GC -Xms256m -Xmx256m '-Xlog:gc*,safepoint:file=g1-%p.log:uptime,level,tags:filecount=5,filesize=20M' G1NumaMetricsDemo 2 5
 ```
 
-Giải thích:
+Explanation:
 
-- `-XX:+UseG1GC`: chọn G1 rõ ràng để so sánh giữa các lần chạy.
-- `-Xms256m -Xmx256m`: giữ giới hạn heap thống nhất trong ví dụ; **không phải** kích thước đủ lớn để kiểm thử NUMA production.
-- `gc*`: lấy các thông tin GC, gồm subtype tags phù hợp ở mức info.
-- `safepoint`: cung cấp thông tin về safepoint, hữu ích khi tìm khoảng dừng không chỉ từ GC.
-- `file=g1-%p.log`: tên file bao gồm PID do JVM thay thế, tránh nhầm log của những lần chạy.
-- `filecount` và `filesize`: giới hạn số file và kích thước log theo cơ chế rotation.
-- `-Xlog:gc+phases=debug` có thể bật riêng khi cần phân tích pha nào của G1 chiếm nhiều thời gian; mức debug tạo thêm dữ liệu và overhead.
+- `-XX:+UseG1GC`: explicitly selects G1 for cross-run comparison.
+- `-Xms256m -Xmx256m`: keeps heap limits uniform in the example; **not** large enough for production NUMA testing.
+- `gc*`: captures GC info, including relevant subtype tags at info level.
+- `safepoint`: provides safepoint information, useful when spotting pauses not solely from GC.
+- `file=g1-%p.log`: filename includes the JVM-substituted PID to avoid mixing logs across runs.
+- `filecount` and `filesize`: bound file count and log size via rotation.
+- `-Xlog:gc+phases=debug` can be enabled separately when analyzing which G1 phase consumes the most time; debug level adds more data and overhead.
 
-Dòng `Pause Young` hoặc `Pause Full` và duration cuối dòng là nguồn để thống kê **pause frequency và distribution**. Không coi mọi dòng log chứa chữ GC là một pause riêng, vì một GC ID có thể có nhiều dòng liên quan đến phase/cpu/heap.
+`Pause Young` or `Pause Full` lines and their trailing duration are the source for **pause frequency and distribution** statistics. Do not treat every log line containing GC as a separate pause, because one GC ID can emit multiple lines for phases/cpu/heap.
 
-### Khuyến nghị khi phân tích log
+### Recommendations When Analyzing Logs
 
-1. Ghi nhận timestamp bắt đầu/kết thúc **cửa sổ workload**; bỏ qua các pause ở giai đoạn warmup nếu đang đo steady state.
-2. Chỉ lấy các dòng **mô tả STW pause**; phân biệt young/mixed/remark/cleanup/full.
-3. Tính count, total, mean, p50, p95, p99, max theo kiểu pause và toàn bộ pause.
-4. Kiểm tra `gc+cpu` với `User`, `Sys`, `Real` để phân biệt CPU sử dụng, OS stalls và thời gian thực.
-5. Kiểm tra `gc+heap` (eden/survivor/old/humongous regions) và G1 region sizing để tìm áp lực heap.
-6. Không nhầm thời gian các pha concurrent với STW pauses; nên dùng tên event/tag rõ ràng.
-7. Không so sánh log giữa các JDK version bằng một regex quá cứng; format có thể thay đổi. Đối với phân tích tự động dài hạn, dùng parser hoặc JFR event metadata tương thích với bản JDK.
+1. Record start/end timestamps of the **workload window**; exclude warmup pauses when measuring steady state.
+2. Extract only lines **describing STW pauses**; separate young/mixed/remark/cleanup/full.
+3. Compute count, total, mean, p50, p95, p99, and max per pause type and across all pauses.
+4. Inspect `gc+cpu` with `User`, `Sys`, and `Real` to distinguish CPU consumption, OS stalls, and wall time.
+5. Inspect `gc+heap` (eden/survivor/old/humongous regions) and G1 region sizing to detect heap pressure.
+6. Do not confuse concurrent phase durations with STW pauses; use explicit event/tag names.
+7. Do not compare logs across JDK versions with overly brittle regexes; formats can change. For long-term automated analysis, use a parser or JFR event metadata compatible with your JDK version.
 
-## 9. Bật JFR để xem phân bố cấp phát theo class và call stack
+## 9. Enabling JFR to Inspect Allocation Distribution by Class and Call Stack
 
-JFR là công cụ chính thức của JDK phù hợp để lấy mẫu event về hoạt động JVM mà không cần sửa toàn bộ code nghiệp vụ.
+JFR is the official JDK tool suited for sampling JVM activity events without modifying all business code.
 
-Chạy một thử nghiệm có JFR:
+Run a test with JFR:
 
 ```bash
 java -XX:+UseG1GC -Xms256m -Xmx256m \
@@ -464,48 +464,48 @@ java -XX:+UseG1GC -Xms256m -Xmx256m \
   G1NumaMetricsDemo 2 5
 ```
 
-Nếu dùng Windows PowerShell, viết tham số trên một dòng; cách quote khác nhau theo shell, nhưng nội dung JVM option không thay đổi.
+On Windows PowerShell, place the arguments on a single line; quoting differs by shell, while JVM option contents stay the same.
 
-Sau khi JVM kết thúc và file JFR được tạo, có thể kiểm tra metadata/event:
+After the JVM exits and the JFR file is created, inspect metadata/events:
 
 ```bash
 jfr summary g1-profile.jfr
 jfr print --events jdk.ObjectAllocationSample g1-profile.jfr
 ```
 
-Những lệnh này có trong các JDK hiện đại hỗ trợ JFR. Nếu file chưa tồn tại, không tự giả định event bị lỗi: xem liệu recording thực sự đã được khởi động/đóng/dump và kiểm tra quyền ghi. `settings=profile` **không phải** lời hứa mọi event đều được bật giống nhau ở mọi vendor/version; nên kiểm tra `jfr summary` và cấu hình JFR của runtime.
+These commands are included in modern JDKs supporting JFR. If the file does not exist, do not assume events are broken: check whether the recording actually started/closed/dumped and check write permissions. `settings=profile` is **not** a promise that every event is enabled identically across all vendors/versions; check `jfr summary` and your runtime's JFR configuration.
 
-Với `jdk.ObjectAllocationSample`, các field như `objectClass` và `weight` giúp phân tích **allocation pressure ước lượng**. Phân loại theo class và stack trace (nếu được ghi). **Không lấy số event = số object** hoặc gộp các `weight` rồi tuyên bố độ chính xác tuyệt đối, vì đây là dữ liệu sampling.
+With `jdk.ObjectAllocationSample`, fields like `objectClass` and `weight` help analyze **estimated allocation pressure**. Group by class and stack trace (if recorded). **Do not equate event count with object count** or sum `weight` and claim absolute precision, as this is sampled data.
 
-Đối với workload thực, [JDK Mission Control (JMC)](https://www.oracle.com/java/technologies/jdk-mission-control.html) giúp nhìn flame graph, allocation hot spots, GC pauses và timeline. Công cụ phân tích khác có thể thay thế nếu hiểu được metadata JFR. **JFR không trực tiếp báo “mỗi object nằm ở NUMA node X”** trong mọi JVM; cần kết hợp OS placement metrics.
+For real workloads, [JDK Mission Control (JMC)](https://www.oracle.com/java/technologies/jdk-mission-control.html) helps visualize flame graphs, allocation hot spots, GC pauses, and timelines. Other analysis tools can substitute if they understand JFR metadata. **JFR does not directly report "each object resides on NUMA node X"** in every JVM; combine it with OS placement metrics.
 
-## 10. Đo phân bố bộ nhớ theo NUMA node trên máy Linux
+## 10. Measuring Memory Distribution by NUMA Node on Linux
 
-Trên một hệ thống Linux hỗ trợ NUMA, kiểm tra topology:
+On a Linux system supporting NUMA, check topology:
 
 ```bash
 numactl --hardware
 ```
 
-Nếu chỉ có **một NUMA node khả dụng**, không có cơ sở cho một A/B test locality nhiều node tương ứng. Có thể chạy workload để học GC nhưng không tuyên bố một cải thiện NUMA.
+If only **one usable NUMA node** exists, there is no basis for a corresponding multi-node locality A/B test. You can run the workload to study GC, but do not claim a NUMA improvement.
 
-Với tiến trình Java đang sống đủ lâu (ví dụ chạy benchmark 60 giây thay cho 5 giây), dùng một terminal khác:
+With a Java process running long enough (for instance, running the benchmark for 60 seconds instead of 5 seconds), in another terminal:
 
 ```bash
 numastat -p <PID>
 ```
 
-Thay `<PID>` bằng PID thật. `numastat` có thể hiển thị phân bố RAM của tiến trình theo node. Đây là dữ liệu **page residency** ở cấp OS, không phải chính xác số object được tạo từ từng câu lệnh `new`.
+Replace `<PID>` with the real PID. `numastat` can display the process's per-node RAM distribution. This is **page residency** data at the OS level, not the exact count of objects created by each `new` statement.
 
-Nếu cần thêm thông tin remote accesses hoặc CPU affinity, dùng công cụ chuyên biệt của Linux/perf/hardware counters theo quyền và cấu hình cho phép; một node có nhiều MB không tự chứng minh thấp hay cao về latency. Trường hợp dùng `numactl --cpunodebind` hoặc `--membind`, phải hiểu rằng **đang thay đổi chính sách OS** và có thể làm nhiễu kết quả so sánh bật/tắt NUMA-aware G1.
+If you need remote access or CPU affinity details, use specialized Linux/perf/hardware-counter tools where permissions and configuration allow; having many MB on a node does not by itself prove low or high latency. If using `numactl --cpunodebind` or `--membind`, recognize that **you are changing OS policy**, which can confound comparisons of enabling/disabling NUMA-aware G1.
 
-Cần lưu ý **JEP 345**: tối ưu NUMA-aware G1 tập trung vào cấp phát young region và placement gần node của thread; old/humongous behavior có cơ chế phân bổ riêng và thay đổi theo HotSpot version. Không giả định `-XX:+UseNUMA` sẽ đưa **mọi byte** của một tiến trình vào đúng một node.
+Remember **JEP 345**: G1's NUMA-aware optimization focuses on young region allocation and placement near the thread's node; old/humongous behavior uses separate distribution strategies and evolves across HotSpot versions. Do not assume `-XX:+UseNUMA` puts **every byte** of a process onto one specific node.
 
-## 11. A/B test NUMA với G1: thiết kế để kết luận có căn cứ
+## 11. NUMA A/B Testing with G1: Designing for Evidence-Based Conclusions
 
-**Trước tiên kiểm tra hỗ trợ trên JDK/runtime đang sử dụng**. Oracle documentation cho thấy mặc định `-XX:+UseNUMA` có thể phụ thuộc collector và phiên bản; đừng giả định giá trị mặc định là cố định trên mọi JDK, và đừng suy từ tên option rằng NUMA có tác dụng khi topology chỉ có một node.
+**First verify support on the JDK/runtime being used.** Oracle documentation notes that the `-XX:+UseNUMA` default can depend on the collector and version; do not assume a fixed default across all JDKs, and do not infer from the option name that NUMA works when topology has only one node.
 
-Để có baseline rõ ràng, chủ động tắt NUMA optimization của JVM:
+For a clear baseline, explicitly disable JVM NUMA optimization:
 
 ```bash
 java -XX:+UseG1GC -XX:-UseNUMA -Xms256m -Xmx256m \
@@ -513,7 +513,7 @@ java -XX:+UseG1GC -XX:-UseNUMA -Xms256m -Xmx256m \
   G1NumaMetricsDemo 2 5
 ```
 
-Và cấu hình so sánh (chỉ khi hệ thống/JVM hỗ trợ NUMA thực sự):
+And the comparison configuration (only when the system/JVM genuinely supports NUMA):
 
 ```bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xms256m -Xmx256m \
@@ -521,142 +521,142 @@ java -XX:+UseG1GC -XX:+UseNUMA -Xms256m -Xmx256m \
   G1NumaMetricsDemo 2 5
 ```
 
-Dạng trên dùng cú pháp dòng nối của **shell POSIX**. Windows PowerShell đặt cả lệnh trên một dòng hoặc sử dụng cách xuống dòng phù hợp của PowerShell. Với GC logging NUMA, xác nhận tag/level thực tế bằng `java -Xlog:help` trên JDK cụ thể. Nếu JVM không nhận một tag/flag, điều đó là **điểm cần xử lý trong môi trường**, không được âm thầm bỏ log và vẫn kết luận NUMA đã hoạt động.
+The examples above use **POSIX shell** line continuation syntax. In Windows PowerShell, put the entire command on one line or use PowerShell's line continuation. For NUMA GC logging, verify actual tags/levels with `java -Xlog:help` on the specific JDK. If the JVM rejects a tag/flag, that is **an environment issue to resolve**, not something to silently drop while still claiming NUMA is active.
 
-Đây chỉ là **thí nghiệm thực hành nhỏ**: heap 256 MiB, hai threads, năm giây có thể không tạo khác biệt NUMA đo được. Một benchmark production phải dùng kích thước heap, số threads, load generator và thời lượng **thực của ứng dụng trên phần cứng NUMA**.
+This is only a **small hands-on experiment**: a 256 MiB heap, two threads, and five seconds may not yield a measurable NUMA difference. A production benchmark must use the **real application's** heap size, thread count, load generator, and duration on NUMA hardware.
 
-### Biến cần giữ bất biến
+### Variables to Hold Invariant
 
-| Nhóm | Điều phải giữ giữa baseline và NUMA-enabled |
+| Group | What Must Stay Identical Between Baseline and NUMA-Enabled |
 | --- | --- |
-| Máy | Cùng CPU sockets, NUMA topology, RAM, kernel, BIOS, power governor |
-| JVM | Cùng JDK build, vendor, GC, CPU/thread limits, heap, JIT, log/JFR settings |
-| Ứng dụng | Cùng binary, input data, dependency, batch size, allocation pattern |
-| Tải | Cùng lượng request đến, concurrency, mix request và tỷ lệ lỗi |
-| Môi trường | Cùng CPU affinity/cgroup/memory policy; hạn chế tiến trình nền |
-| Đo | Cùng warmup, steady-state, duration, sampling rate, histograms và clock |
-| Phân tích | Cùng cách loại warmup, loại pause, phân vị, đơn vị và số run |
+| Machine | Same CPU sockets, NUMA topology, RAM, kernel, BIOS, power governor |
+| JVM | Same JDK build, vendor, GC, CPU/thread limits, heap, JIT, log/JFR settings |
+| Application | Same binary, input data, dependencies, batch size, allocation pattern |
+| Load | Same incoming request rate, concurrency, request mix, and error rate |
+| Environment | Same CPU affinity/cgroup/memory policy; minimize background processes |
+| Measurement | Same warmup, steady-state, duration, sampling rate, histograms, and clock |
+| Analysis | Same warmup exclusion, pause categorization, percentiles, units, and run count |
 
-Trong hai lệnh minh họa ở trên, cấu hình logging **khác** ở chi tiết `numa*=debug` để quan sát NUMA. Khi đo throughput/latency chính thức, nên dùng **cùng mức logging** ở cả hai nhánh hoặc thực hiện lượt diagnostic riêng để tránh overhead logging tạo sai lệch.
+In the two illustrative commands above, logging configuration **differs** in `numa*=debug` so NUMA behavior can be observed. When formally measuring throughput/latency, use **the same logging level** in both branches or run a separate diagnostic pass so logging overhead does not skew results.
 
-### Tối thiểu một quy trình đáng tin
+### Minimum Credible Procedure
 
-1. Xác nhận phần cứng có nhiều NUMA node và phiên bản JVM hỗ trợ option.
-2. Dùng cấu hình mặc định G1 tương đối ổn, chỉ đặt `-Xmx` và những giới hạn thật sự cần. Không tùy ý ép `-Xmn` hoặc `-XX:NewRatio` làm mất tính thích ứng young-gen trước khi đo.
-3. Warmup đủ cho class loading và JIT; đặt steady-state benchmark sau warmup.
-4. Chạy **ít nhất vài lần lặp** mỗi cấu hình, đổi thứ tự thử nghiệm (ví dụ A–B–B–A) để giảm bias do thời gian/thermal drift.
-5. Thu app throughput, p50/p95/p99 end-to-end, lỗi/timeout, GC pause distribution, GC CPU, JFR allocation, OS NUMA placement.
-6. Báo median/trung bình giữa các run và **độ phân tán**, không chỉ một con số tốt nhất.
-7. Nếu NUMA cải thiện throughput nhưng làm p99 request latency vượt SLO, đánh giá theo mục tiêu kinh doanh thật.
-8. Nếu chỉ thay đổi vài phần trăm mà noise lớn hơn thay đổi, báo **chưa đủ bằng chứng**; không công bố thắng cuộc.
+1. Verify hardware has multiple NUMA nodes and the JVM version supports the option.
+2. Keep G1 defaults relatively standard, setting only `-Xmx` and genuinely needed limits. Do not arbitrarily force `-Xmn` or `-XX:NewRatio`, which disables young-gen adaptiveness before measuring.
+3. Warm up sufficiently for class loading and JIT; place the steady-state benchmark after warmup.
+4. Run **at least several repetitions** of each configuration, alternating trial order (e.g., A–B–B–A) to reduce time/thermal drift bias.
+5. Collect app throughput, end-to-end p50/p95/p99, errors/timeouts, GC pause distribution, GC CPU, JFR allocations, and OS NUMA placement.
+6. Report medians/means across runs and **dispersion**, not just a single best number.
+7. If NUMA improves throughput yet pushes p99 request latency past the SLO, evaluate against real business goals.
+8. If a change is only a few percent while noise exceeds the change, report **insufficient evidence**; do not declare a winner.
 
-## 12. Cách diễn giải khi các chỉ số xung đột
+## 12. How to Interpret Conflicting Metrics
 
-| Tình huống quan sát | Giải thích khả dĩ | Hành động kiểm tra tiếp |
+| Observed Situation | Possible Explanation | Next Verification Step |
 | --- | --- | --- |
-| Throughput tăng, p99 xấu đi | GC CPU, contention, queueing hoặc đuôi GC nặng | Phân tích latency theo phase và GC pause timeline |
-| GC count giảm, max pause tăng | Mỗi lần thu gom làm nhiều việc hơn | So p95/p99/max và loại pause, không chỉ count |
-| Throughput giảm, pause giảm | Collector đổi throughput lấy latency hoặc workload khác | Xem throughput SLO và CPU/memory budget |
-| JFR sample nhiều ở byte[] | Workload/tầng xử lý cấp phát nhiều byte arrays | Nhóm theo `weight`, stack trace và thời gian |
-| `numastat` phân bố RAM đều | OS interleave hoặc placement theo policy | Kiểm tra CPU binding, truy cập remote, topology |
-| NUMA enabled không đổi hiệu năng | Một node, heap nhỏ, CPU cache/locality đủ tốt hoặc workload không memory-bound | Xác minh option đã active và hardware |
-| GC log xuất hiện Full GC | Heap pressure, evacuation failure, humongous regions hoặc nguyên nhân khác | Đọc GC cause, occupancy, allocation pattern |
-| App latency spike nhưng GC không pause | OS scheduling, lock, I/O, network hoặc downstream | Tracing, thread dump, OS metrics |
+| Throughput rises, p99 worsens | GC CPU, contention, queueing, or heavier GC tail | Analyze latency by phase and GC pause timeline |
+| GC count drops, max pause rises | Each collection does more work | Compare p95/p99/max and pause types, not count alone |
+| Throughput drops, pauses drop | Collector trades throughput for latency or workload shifted | Check throughput SLO and CPU/memory budget |
+| High JFR samples on `byte[]` | Workload/layer allocates many byte arrays | Group by `weight`, stack trace, and time |
+| `numastat` spreads RAM evenly | OS interleaving or policy-driven placement | Check CPU binding, remote accesses, topology |
+| NUMA enabled does not change performance | Single node, small heap, CPU cache/locality already good, or non-memory-bound workload | Verify option is active and check hardware |
+| GC log shows Full GC | Heap pressure, evacuation failure, humongous regions, or other causes | Read GC cause, occupancy, allocation pattern |
+| App latency spikes without GC pauses | OS scheduling, locks, I/O, network, or downstream | Tracing, thread dumps, OS metrics |
 
-Các nguyên nhân trong bảng là **giả thuyết cần kiểm tra**, không phải quy luật một-một.
+The causes in this table are **hypotheses to test**, not strict one-to-one rules.
 
-## 13. Cẩn thận khi chỉnh tham số G1
+## 13. Be Careful When Tuning G1 Parameters
 
-Sau khi có baseline đáng tin, nếu phát hiện nguyên nhân liên quan GC, bạn mới cân nhắc tuning. Các lựa chọn thường gặp:
+Only after establishing a reliable baseline, if a GC-related cause is identified, should you consider tuning. Common options:
 
-- `-XX:MaxGCPauseMillis=N`: mục tiêu thời gian dừng **mềm**, không phải SLA. Đặt quá thấp có thể làm G1 thu gom thường xuyên hơn hoặc ảnh hưởng throughput.
-- `-Xmx`: giới hạn tối đa Java heap, cần tính cùng container memory limit và native memory.
-- `-Xms`: mức heap khởi tạo; đặt bằng `-Xmx` có thể giảm resize ở một số workload, nhưng thay đổi footprint/commit behavior và cần đo tác động.
-- `-XX:+AlwaysPreTouch`: chạm trước heap pages khi khởi động, có thể thay startup time, NUMA placement và page fault pattern; chỉ thử có chủ đích, không coi là bắt buộc.
-- `-XX:G1HeapRegionSize`: kiểm tra nếu workload có **humongous objects** và fragmentation; không chọn giá trị theo cảm tính, vì region size ảnh hưởng nhiều heuristic.
-- `-Xmn` và `-XX:NewRatio`: **tránh ép cứng** young generation khi đang sử dụng G1 pause prediction, vì nó làm giảm khả năng tự điều chỉnh theo mục tiêu pause.
-- `-XX:+UseNUMA`: chỉ là một yếu tố trong cả hệ thống; so sánh trên topology thật với cùng CPU/memory policy.
+- `-XX:MaxGCPauseMillis=N`: a **soft** pause-time goal, not an SLA. Setting it too low can make G1 collect more frequently or hurt throughput.
+- `-Xmx`: maximum Java heap limit, which must be sized alongside container memory limits and native memory.
+- `-Xms`: initial heap level; setting it equal to `-Xmx` can reduce resizing in some workloads, but changes footprint/commit behavior and must be measured.
+- `-XX:+AlwaysPreTouch`: pre-touches heap pages at startup, which can alter startup time, NUMA placement, and page fault patterns; test intentionally rather than treating as mandatory.
+- `-XX:G1HeapRegionSize`: examine if the workload has **humongous objects** and fragmentation; do not pick a value by guesswork, as region size affects many heuristics.
+- `-Xmn` and `-XX:NewRatio`: **avoid hard-fixing** the young generation when relying on G1 pause prediction, as doing so reduces G1's ability to adapt to pause goals.
+- `-XX:+UseNUMA`: only one factor in the whole system; compare on real topology with identical CPU/memory policies.
 
-JDK mới có thể thay đổi default và heuristic; đọc **G1 Tuning Guide của phiên bản đang triển khai**, thay vì sao chép một bộ tuning flag của Java 8/11 rồi coi là tối ưu cho Java hiện tại.
+Newer JDKs may change defaults and heuristics; consult the **G1 Tuning Guide for your deployed version** instead of copying a set of Java 8/11 tuning flags and assuming they are optimal for modern Java.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-**Sai lầm 1 — Đo GC “throughput” rồi suy ra service throughput.** GC runtime không biết request thành công; cần bộ đếm request/operation ở tầng ứng dụng và load generator.
+**Mistake 1 — Measuring GC "throughput" and inferring service throughput.** The GC runtime does not know about successful requests; you need application-level request/operation counters and a load generator.
 
-**Sai lầm 2 — Báo mean latency nhưng không xem p99.** Một đuôi chậm có thể ảnh hưởng người dùng dù trung bình tốt. Cần histogram và đủ mẫu, đặc biệt khi tỷ lệ lỗi/timeout thay đổi.
+**Mistake 2 — Reporting mean latency without checking p99.** A slow tail can affect users even when the average looks good. Use histograms and enough samples, especially when error/timeout rates change.
 
-**Sai lầm 3 — Dùng `MaxGCPauseMillis` như giới hạn cứng.** G1 cố đạt mục tiêu theo xác suất, không phải real-time GC, không đảm bảo mọi STW pause dưới cấu hình.
+**Mistake 3 — Treating `MaxGCPauseMillis` as a hard limit.** G1 pursues the goal probabilistically, not as a real-time GC, and does not guarantee every STW pause stays below the setting.
 
-**Sai lầm 4 — Tưởng `GarbageCollectorMXBean.getCollectionTime()` là tổng STW pause tuyệt đối chính xác.** MXBean cung cấp số liệu tổng hợp do JVM định nghĩa, có giới hạn độ chính xác; dùng GC log/JFR event để phân tích pause distribution.
+**Mistake 4 — Thinking `GarbageCollectorMXBean.getCollectionTime()` is exact total STW pause time.** MXBeans provide JVM-defined aggregate counters with precision limits; use GC logs/JFR events for pause distribution analysis.
 
-**Sai lầm 5 — Cộng số JFR samples rồi gọi đó là tổng object cấp phát.** Allocation sampling không ghi mọi allocation. Dùng metadata/trọng số thích hợp, xem đây là ước lượng.
+**Mistake 5 — Counting JFR samples and calling that total allocated objects.** Allocation sampling does not record every allocation. Use appropriate metadata/weights and treat it as an estimate.
 
-**Sai lầm 6 — Coi `requestedPayloadBytes` trong ví dụ là bytes JVM đã cấp phát.** Mảng có header/padding, JIT có thể tối ưu; đo thực cần profiler/counter đúng scope.
+**Mistake 6 — Treating `requestedPayloadBytes` in the demo as bytes allocated by the JVM.** Arrays have headers/padding and JIT can optimize; real measurement requires appropriately scoped profilers/counters.
 
-**Sai lầm 7 — Coi `numastat -p` là thống kê object theo class và node.** Đây là số liệu OS page placement, không phân giải đến object Java.
+**Mistake 7 — Treating `numastat -p` as per-class and per-node object statistics.** It is OS page placement data, not resolved down to Java objects.
 
-**Sai lầm 8 — Bật `UseNUMA` trên máy chỉ có một node rồi báo lợi ích.** Kiểm tra topology và hỗ trợ runtime, cả khi chạy trong container.
+**Mistake 8 — Enabling `UseNUMA` on a single-node machine and reporting gains.** Verify topology and runtime support, including inside containers.
 
-**Sai lầm 9 — Thay nhiều biến một lúc.** Nếu đổi collector, heap, thread count và NUMA cùng lượt thì không thể quy kết nguyên nhân.
+**Mistake 9 — Changing multiple variables at once.** Changing collector, heap, thread count, and NUMA together makes root-cause attribution impossible.
 
-**Sai lầm 10 — Benchmark một lần, không warmup.** JIT, class loading, filesystem cache, CPU temperature và background load có thể tạo khác biệt giả.
+**Mistake 10 — Benchmarking once without warmup.** JIT, class loading, filesystem caches, CPU thermals, and background load can create false differences.
 
-**Sai lầm 11 — Dùng GC logging flag cũ không còn được khuyến nghị.** Dùng Unified Logging `-Xlog` và JFR được hỗ trợ trên JDK 17+, không ép các cờ chẩn đoán legacy.
+**Mistake 11 — Using deprecated legacy GC logging flags.** Use Unified Logging `-Xlog` and JFR supported on JDK 17+, not legacy diagnostic flags.
 
-**Sai lầm 12 — Cho rằng nhiều local pages nghĩa là request latency thấp.** NUMA performance còn phụ thuộc threads chạy ở CPU nào, bộ nhớ nào được truy cập nhiều, cache locality và băng thông.
+**Mistake 12 — Assuming many local pages means low request latency.** NUMA performance also depends on which CPUs threads run on, which memory is accessed frequently, cache locality, and bandwidth.
 
-## 15. Checklist nghiệm thu và bài tập
+## 15. Verification Checklist and Exercises
 
-### Checklist benchmark
+### Benchmark Checklist
 
-- [ ] Xác minh `java -version`/build và collector đang dùng.
-- [ ] Xác minh NUMA topology bằng OS và số node khả dụng trong process/container.
-- [ ] Định nghĩa workload hữu ích, thời gian warmup và steady-state.
-- [ ] Thu throughput và error rate thực tế của app.
-- [ ] Thu end-to-end p50/p95/p99, không chỉ average.
-- [ ] Thu GC pause count/sum/p95/p99/max từ GC log/JFR.
-- [ ] Thu JFR allocation sample có trọng số hoặc profiler có phương pháp rõ.
-- [ ] Thu OS memory placement/remote access nếu mục tiêu là NUMA.
-- [ ] Giữ heap, OS, load, tool overhead và logging giống nhau.
-- [ ] Chạy nhiều lần, báo biến thiên và không bỏ những run xấu không có lý do.
-- [ ] Không kết luận tối ưu nếu khác biệt nằm trong noise.
-- [ ] Ghi rõ những chỉ số **không thể suy ra trực tiếp** từ demo.
+- [ ] Verified `java -version`/build and active collector.
+- [ ] Verified NUMA topology via OS and node count usable inside the process/container.
+- [ ] Defined useful workload, warmup duration, and steady state.
+- [ ] Collected real application throughput and error rate.
+- [ ] Collected end-to-end p50/p95/p99, not just averages.
+- [ ] Collected GC pause count/sum/p95/p99/max from GC logs/JFR.
+- [ ] Collected weighted JFR allocation samples or profiler data with a clear methodology.
+- [ ] Collected OS memory placement/remote accesses if NUMA is the target.
+- [ ] Kept heap, OS, load, tool overhead, and logging identical.
+- [ ] Ran multiple trials, reported variance, and did not discard bad runs without cause.
+- [ ] Did not claim an optimization if the difference lies within noise.
+- [ ] Clearly documented metrics that **cannot be inferred directly** from the demo.
 
-### Bài 1 — Chạy chương trình
+### Exercise 1 — Run the Program
 
-Biên dịch `G1NumaMetricsDemo.java` và chạy `G1NumaMetricsDemo 2 5`. Ghi lại throughput, sample p50/p95/p99 và bảng CSV requested payload. Giải thích vì sao số lượng theo group có tỷ lệ gần 70/20/9/1 nhưng **byte distribution** không giống tỷ lệ đó.
+Compile `G1NumaMetricsDemo.java` and run `G1NumaMetricsDemo 2 5`. Record throughput, sample p50/p95/p99, and the requested-payload CSV table. Explain why group counts follow roughly a 70/20/9/1 ratio while **byte distribution** does not follow that same ratio.
 
-### Bài 2 — Đo pause thật
+### Exercise 2 — Measure Real Pauses
 
-Chạy lại với `-Xlog:gc*,safepoint`. Lấy đúng các dòng `Pause` trong cửa sổ steady-state và tính count/sum/max; khi có đủ dữ liệu, bổ sung p95/p99. So sánh với `gcCollectionTimeDeltaMsApprox` trong stdout và giải thích vì sao chúng **không bắt buộc trùng nhau**.
+Run again with `-Xlog:gc*,safepoint`. Extract the `Pause` lines in the steady-state window and compute count/sum/max; if enough data exists, add p95/p99. Compare with `gcCollectionTimeDeltaMsApprox` in stdout and explain why they **do not have to match**.
 
-### Bài 3 — JFR allocation
+### Exercise 3 — JFR Allocations
 
-Bật `settings=profile` và phân tích `jdk.ObjectAllocationSample`. Tìm class/call stack có nhiều allocation pressure. So sánh với histogram do demo tự đếm; ghi rõ **một bên là sampled JVM allocation, một bên là requested payload của workload**.
+Enable `settings=profile` and analyze `jdk.ObjectAllocationSample`. Find the class/call stack with the highest allocation pressure. Compare with the demo's self-counted histogram; explicitly note that **one is sampled JVM allocation and the other is the workload's requested payload**.
 
-### Bài 4 — NUMA A/B
+### Exercise 4 — NUMA A/B
 
-Trên Linux có ít nhất hai NUMA node, chạy `-XX:-UseNUMA` và `-XX:+UseNUMA` với cùng runtime, heap và tải. Mỗi cấu hình lặp lại ít nhất ba lần; báo bảng throughput, latency p99, tổng GC pause và `numastat`. Nếu môi trường chỉ có một node, ghi **không đủ điều kiện để đánh giá locality NUMA**, thay vì cố tạo kết luận.
+On Linux with at least two NUMA nodes, run `-XX:-UseNUMA` and `-XX:+UseNUMA` with the same runtime, heap, and load. Repeat each configuration at least three times; report a table of throughput, p99 latency, total GC pause, and `numastat`. If the environment has only one node, record **insufficient conditions to evaluate NUMA locality** instead of forcing a conclusion.
 
-### Bài 5 — Phân tích xung đột
+### Exercise 5 — Analyzing Conflicts
 
-Nếu B tăng throughput 3% nhưng p99 xấu 25%, bạn có chọn B không? Trả lời bằng **SLO và độ tin cậy của mẫu**, không dựa vào một metric. Nêu thêm loại dữ liệu cần thu (thread scheduling, GC pause timeline, allocation hotspots).
+If B increases throughput by 3% while p99 worsens by 25%, would you choose B? Answer using **SLOs and sample reliability**, not a single metric. List additional data to collect (thread scheduling, GC pause timeline, allocation hotspots).
 
-### Bài 6 — Thử một tham số G1
+### Exercise 6 — Testing One G1 Parameter
 
-Chỉ khi có GC pause bottleneck đã được xác minh, thử thay **một** tham số như `-XX:MaxGCPauseMillis`, giữ các yếu tố khác, so sánh nhiều run và xem tác động tới cả throughput lẫn p99. Không dùng một magic flag để “sửa mọi vấn đề”.
+Only when a GC pause bottleneck has been verified, test changing **one** parameter such as `-XX:MaxGCPauseMillis`, holding other factors constant, comparing across multiple runs and checking effects on both throughput and p99. Do not treat a single flag as a magic fix for "every problem."
 
-**Tiêu chí hoàn thành:** Người học đo và phân biệt được bốn nhóm chỉ số; báo scope/nguồn/đơn vị rõ ràng; không lẫn operation latency với request latency, không lẫn JFR samples với số cấp phát thật, không lẫn page placement với object distribution và thiết kế được một A/B test NUMA có kiểm soát.
+**Completion criteria:** Learners can measure and distinguish the four metric groups; clearly report scope/source/units; never confuse operation latency with request latency, JFR samples with exact allocation counts, or page placement with object distribution; and design a controlled NUMA A/B test.
 
-## 16. Tài liệu chính thức và hiện hành
+## 16. Official and Currently Applicable Documentation
 
-- [Oracle Java SE 26 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): cơ chế region, young/old generations, pause targets và công việc concurrent.
-- [Oracle Java SE 26 — G1 GC Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): throughput/latency trade-off, GC pause phases và hướng tuning hiện hành.
+- [Oracle Java SE 26 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): region mechanics, young/old generations, pause targets, and concurrent work.
+- [Oracle Java SE 26 — G1 GC Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): throughput/latency trade-offs, GC pause phases, and current tuning guidance.
 - [Oracle Java SE 26 — `java` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): Unified Logging `-Xlog`, collector flags, heap/NUMA options.
-- [Oracle Java SE 17 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): `getCollectionCount`, `getCollectionTime` và giới hạn dữ liệu.
-- [Oracle Java SE 17 — JFR](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr summary`, `jfr print` và phân tích recording.
-- [OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): nền tảng NUMA-aware G1 từ Java 14.
-- [OpenJDK JFR event metadata](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml): `jdk.ObjectAllocationSample`, `objectClass` và `weight`; cần kiểm tra metadata trên runtime đang chạy.
-- [Oracle Java SE 26 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/26/jfapi/): thu thập event hỗ trợ chẩn đoán.
+- [Oracle Java SE 17 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): `getCollectionCount`, `getCollectionTime`, and data limitations.
+- [Oracle Java SE 17 — JFR](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr summary`, `jfr print`, and recording analysis.
+- [OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): foundation of NUMA-aware G1 since Java 14.
+- [OpenJDK JFR event metadata](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml): `jdk.ObjectAllocationSample`, `objectClass`, and `weight`; check metadata on your running runtime.
+- [Oracle Java SE 26 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/26/jfapi/): event collection for diagnostics.
 
-**Ghi nhớ:** Trong **G1 và NUMA**, không có một con số duy nhất quyết định hiệu năng. Hãy đo **thông lượng thật**, **độ trễ theo phân vị**, **STW pause distribution**, **allocation pressure**, và **NUMA locality** theo đúng nguồn dữ liệu; chỉ bật/tối ưu NUMA khi phần cứng phù hợp và phép so sánh thực tế cho thấy lợi ích đủ lớn để vượt độ nhiễu.
+**Key takeaway:** In **G1 and NUMA**, no single number determines performance. Measure **real throughput**, **percentile latency**, **STW pause distribution**, **allocation pressure**, and **NUMA locality** using the proper data sources; enable/tune NUMA only when hardware qualifies and real comparisons show gains large enough to exceed noise.

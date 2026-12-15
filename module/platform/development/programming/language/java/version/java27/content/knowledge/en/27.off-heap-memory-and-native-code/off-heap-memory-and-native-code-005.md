@@ -1,63 +1,63 @@
-# Linker, SymbolLookup và gọi hàm native
+# Linker, SymbolLookup, and Calling Native Functions
 
-Khi ứng dụng Java cần gọi thư viện C để xử lý hình ảnh, giao tiếp phần cứng, dùng SDK chuyên ngành hoặc tích hợp một hàm hệ điều hành, có thể sử dụng **Foreign Function & Memory API (FFM API)**. Trong Java 27, API chính thức ở package `java.lang.foreign` cho phép Java **tìm địa chỉ một hàm native**, **mô tả chữ ký C**, **tạo một `MethodHandle`** và gọi hàm đó với dữ liệu nằm trong vùng bộ nhớ phù hợp.
+When a Java application needs to call a C library for image processing, hardware communication, specialized SDKs, or OS function integration, the **Foreign Function & Memory API (FFM API)** can be used. In Java 27, the official API in package `java.lang.foreign` enables Java to **locate the address of a native function**, **describe the C signature**, **create a `MethodHandle`**, and invoke that function with data residing in an appropriate memory region.
 
-Ba thành phần trung tâm:
+Three central components:
 
-- **`SymbolLookup`:** tìm một symbol (tên hàm hoặc biến toàn cục) trong thư viện và trả về địa chỉ dưới dạng `MemorySegment`.
-- **`FunctionDescriptor`:** mô tả cách tham số và kết quả native được biểu diễn trong bộ nhớ theo ABI của nền tảng.
-- **`Linker`:** biến địa chỉ và chữ ký native thành `MethodHandle` để Java gọi hàm (downcall), hoặc tạo hàm callback cho native gọi ngược vào Java (upcall).
+- **`SymbolLookup`:** locates a symbol (a function name or global variable) in a library and returns its address as a `MemorySegment`.
+- **`FunctionDescriptor`:** describes how native arguments and return values are represented in memory according to the platform's ABI.
+- **`Linker`:** turns a native address and signature into a `MethodHandle` for Java to call native code (downcall), or creates a callback stub for native code to call back into Java (upcall).
 
-Bài thuộc chương **Bộ nhớ ngoài heap và mã native**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. FFM API đã chính thức từ **JDK 22 (JEP 454)** và tiếp tục được hỗ trợ trong Java 27. Các ví dụ không cần preview; tuy nhiên, những thao tác FFM có khả năng chạy mã native phải được **cấp quyền native access** theo cơ chế hiện hành. Nội dung tránh dựa vào các API incubator/preview đời cũ hoặc cách thao tác địa chỉ bộ nhớ thiếu kiểm soát.
+This lesson belongs to the **Off-Heap Memory and Native Code** chapter, module **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. The FFM API has been official since **JDK 22 (JEP 454)** and continues to be supported in Java 27. The examples do not require preview; however, FFM operations capable of executing native code must be **granted native access permission** under the current mechanism. Content avoids relying on legacy incubator/preview APIs or unchecked memory address manipulation.
 
-## 1. Khi nào thực sự cần gọi native?
+## 1. When Is Calling Native Code Actually Necessary?
 
-Trước khi dùng FFM, hãy kiểm tra Java đã có API phù hợp hay chưa:
+Before using FFM, check whether Java already provides a suitable API:
 
-| Nhu cầu | Ưu tiên khi đã có Java API | Lúc nào cân nhắc FFM? |
+| Need | Prefer Existing Java API When Available | When to Consider FFM? |
 |---|---|---|
-| Xử lý chuỗi hoặc tính độ dài | `String.length()`, `codePointCount`, UTF-8 API | Thư viện C bắt buộc cung cấp API `char*` |
-| Tệp, thư mục, networking | `java.nio.file`, `java.net` | Cần chức năng nền tảng chưa có trong Java |
-| Hash, ký số, mã hóa | JCA/JCE | Phải tích hợp thư viện mật mã chuyên dụng đã được kiểm chứng |
-| Thư viện C/C++ từ nhà cung cấp | Không có wrapper Java thích hợp | Native SDK là giao diện chính thức |
-| Tính toán chuyên sâu qua C ABI | Java API hoặc thư viện Java có sẵn | Có lợi ích rõ ràng và đo được từ native library |
+| String processing or length calculation | `String.length()`, `codePointCount`, UTF-8 API | A C library mandates a `char*` API |
+| Files, directories, networking | `java.nio.file`, `java.net` | Platform functionality not present in Java is needed |
+| Hashing, digital signatures, encryption | JCA/JCE | Must integrate a vetted specialized cryptographic library |
+| Vendor-supplied C/C++ library | No suitable Java wrapper exists | The native SDK is the official interface |
+| Specialized computation over a C ABI | Existing Java APIs or Java libraries | Clear, measured benefit from the native library |
 
-FFM giúp tránh phải viết lớp cầu nối JNI bằng C cho **một số** kịch bản, nhưng **không làm mã native trở nên an toàn như mã Java thuần**. Hàm C có thể đọc/ghi sai địa chỉ, dùng con trỏ đã hết hiệu lực hoặc gây crash JVM nếu descriptor, quyền sở hữu bộ nhớ hoặc API contract bị khai báo sai.
+FFM eliminates having to write a JNI C bridge layer for **some** scenarios, yet **does not make native code as safe as pure Java code**. C functions can read/write invalid addresses, use expired pointers, or crash the JVM if descriptors, memory ownership, or API contracts are misdeclared.
 
-## 2. Luồng gọi từ Java đến hàm C
+## 2. Call Flow from Java to a C Function
 
-Xét khai báo C:
+Consider the C declaration:
 
 ```c
 size_t strlen(const char *s);
 ```
 
-Hàm `strlen` đọc các byte liên tiếp cho tới byte NUL đầu tiên (`0x00`) và trả về số byte trước NUL. Java không thể gọi hàm này trực tiếp bằng một biến `String` như cách gọi phương thức Java.
+The `strlen` function reads consecutive bytes up to the first NUL byte (`0x00`) and returns the number of bytes preceding NUL. Java cannot invoke this function directly with a `String` variable the way it invokes a Java method.
 
-Quy trình:
+Workflow:
 
 ```mermaid
 flowchart LR
-    A["Chương trình Java"] --> B["Linker.nativeLinker()"]
+    A["Java Program"] --> B["Linker.nativeLinker()"]
     B --> C["SymbolLookup.find('strlen')"]
-    C --> D["MemorySegment: địa chỉ hàm"]
+    C --> D["MemorySegment: function address"]
     A --> E["FunctionDescriptor: size_t (char*)"]
     D --> F["Linker.downcallHandle(...)"]
     E --> F
-    A --> G["Arena: vùng native chứa C string"]
+    A --> G["Arena: native region holding C string"]
     F --> H["MethodHandle.invokeExact(...)"]
     G --> H
-    H --> I["Hàm C chạy theo ABI nền tảng"]
-    I --> J["Kết quả trả về Java"]
+    H --> I["C function runs per platform ABI"]
+    I --> J["Result returned to Java"]
 ```
 
-Quy trình này gọi là **downcall** (Java gọi native). Chiều ngược lại, native gọi Java qua function pointer do `Linker.upcallStub(...)` tạo, gọi là **upcall**.
+This flow is called a **downcall** (Java calling native). In the reverse direction, native calling Java via a function pointer created by `Linker.upcallStub(...)` is called an **upcall**.
 
-Không đồng nhất **tìm thấy tên symbol** với **đảm bảo chữ ký đúng**: địa chỉ symbol thông thường không kèm thông tin đủ để `Linker` xác minh số tham số, kiểu trả về và calling convention của hàm C.
+Do not equate **finding a symbol name** with **guaranteeing the signature is right**: a bare symbol address does not carry enough metadata for `Linker` to verify the C function's parameter count, return type, and calling convention.
 
-## 3. `Linker.nativeLinker()` và khái niệm ABI
+## 3. `Linker.nativeLinker()` and the ABI Concept
 
-`Linker.nativeLinker()` trả về linker cho **OS và kiến trúc CPU hiện tại**:
+`Linker.nativeLinker()` returns a linker for the **current OS and CPU architecture**:
 
 ```java
 import java.lang.foreign.Linker;
@@ -66,43 +66,43 @@ Linker linker = Linker.nativeLinker();
 System.out.println(linker.canonicalLayouts().keySet());
 ```
 
-**ABI (Application Binary Interface)** xác định các quy tắc như:
+The **ABI (Application Binary Interface)** defines rules such as:
 
-- Cách truyền đối số qua thanh ghi và stack.
-- Cách trả kết quả, căn chỉnh và bố trí giá trị/struct trong bộ nhớ.
-- Kích thước và cách ánh xạ các kiểu C như `int`, `long`, `size_t`, `void*`.
-- Calling convention và cách biểu diễn hàm có tham số biến thiên.
+- How arguments are passed via registers and the stack.
+- How return values are passed, plus alignment and layout of values/structs in memory.
+- Sizes and mappings of C types such as `int`, `long`, `size_t`, and `void*`.
+- Calling conventions and how variadic-argument functions are represented.
 
-Ví dụ rất quan trọng:
+Critical examples:
 
-| Kiểu C | Có phải lúc nào cũng khớp một kiểu Java? | Lưu ý |
+| C Type | Always Matches One Java Type? | Notes |
 |---|---|---|
-| `int` | Thường ánh xạ sang `ValueLayout.JAVA_INT` trên ABI thông dụng | Kiểm tra hợp đồng ABI đích |
-| `size_t` | **Không** | Thường 64 bit ở nền tảng 64 bit, 32 bit ở nền tảng 32 bit |
-| `long` | **Không** | Có thể 32 bit trên Windows 64 bit, 64 bit trên Linux 64 bit |
-| `double` | Thường dùng `ValueLayout.JAVA_DOUBLE` | Vẫn cần ABI/calling convention phù hợp |
-| `void*` / `char*` | `ValueLayout.ADDRESS` | Java carrier tương ứng là `MemorySegment` |
+| `int` | Typically maps to `ValueLayout.JAVA_INT` on common ABIs | Verify target ABI contract |
+| `size_t` | **No** | Usually 64-bit on 64-bit platforms, 32-bit on 32-bit platforms |
+| `long` | **No** | Can be 32-bit on 64-bit Windows, 64-bit on 64-bit Linux |
+| `double` | Usually uses `ValueLayout.JAVA_DOUBLE` | Still requires matching ABI/calling convention |
+| `void*` / `char*` | `ValueLayout.ADDRESS` | Corresponding Java carrier is `MemorySegment` |
 
-`linker.canonicalLayouts()` cung cấp các layout chính tắc của những kiểu C do linker hỗ trợ. **Tập tên và mapping có thể khác theo nền tảng**; đừng giả định mọi linker đều xuất cùng một danh sách tên hoặc ép mọi kiểu C thành `JAVA_LONG`.
+`linker.canonicalLayouts()` provides canonical layouts for C types supported by the linker. **The set of names and mappings can differ by platform**; do not assume every linker exposes the same list of names or force every C type to `JAVA_LONG`.
 
-Một ứng dụng sản xuất phải ràng buộc với **header/ABI thực tế của thư viện đích**, không suy kiểu từ tên symbol hay từ suy đoán trên máy phát triển.
+A production application must bind against the **actual headers/ABI of the target library**, not infer types from symbol names or assumptions from a developer workstation.
 
-## 4. Quyền native access trong Java 27
+## 4. Native Access Permissions in Java 27
 
-Tạo `Linker` hoặc dùng `SymbolLookup.find(...)` để tìm symbol không phải mọi lúc đều là thao tác restricted. Tuy nhiên, các thao tác có thể đưa JVM tới mã native không đáng tin — điển hình:
+Creating a `Linker` or calling `SymbolLookup.find(...)` to look up symbols is not always a restricted operation. However, operations that can lead the JVM into untrusted native code — notably:
 
 - `Linker.downcallHandle(...)`.
 - `Linker.upcallStub(...)`.
 - `SymbolLookup.libraryLookup(...)`.
-- Một số thao tác bộ nhớ nguy hiểm như `MemorySegment.reinterpret(...)`.
+- Certain dangerous memory operations such as `MemorySegment.reinterpret(...)`.
 
-Những phương thức trên được đánh dấu **restricted**. Khi chạy mã native từ **class path/unnamed module**, cấp quyền tường minh:
+These methods are marked **restricted**. When running native code from the **class path / unnamed module**, grant permission explicitly:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED NativeStrlenDemo.java
 ```
 
-Nếu mã gọi restricted method nằm trong **named module** `com.example.nativebridge`:
+If code invoking restricted methods resides in a **named module** `com.example.nativebridge`:
 
 ```bash
 java --enable-native-access=com.example.nativebridge \
@@ -110,15 +110,15 @@ java --enable-native-access=com.example.nativebridge \
      --module com.example.nativebridge/com.example.nativebridge.Main
 ```
 
-Lệnh nhiều dòng phía trên minh họa cú pháp shell Unix; trong PowerShell có thể viết trên **một dòng** để tránh khác biệt ký tự nối dòng.
+The multi-line command above illustrates Unix shell syntax; in PowerShell, write it on **one line** to avoid line-continuation differences.
 
-**Điểm quan trọng của JDK 27:** theo tài liệu Oracle, khi chưa bật quyền, chế độ mặc định `--illegal-native-access=warn` **vẫn cho phép lời gọi đi tiếp nhưng phát cảnh báo**. Có thể dùng `--illegal-native-access=deny` để từ chối bằng `IllegalCallerException`; Oracle dự kiến sẽ dùng chế độ từ chối làm mặc định ở một phiên bản tương lai. Vì vậy, **luôn cấp quyền tường minh cho mã FFM cần gọi native**, không dựa vào việc cảnh báo hiện tại vẫn cho phép chạy.
+**Important point for JDK 27:** per Oracle documentation, when permission is not enabled, the default `--illegal-native-access=warn` mode **still permits the call to proceed while emitting a warning**. You can use `--illegal-native-access=deny` to reject it with `IllegalCallerException`; Oracle plans to make deny the default in a future release. Therefore, **always grant permission explicitly for FFM code that invokes native functions**, without relying on warnings currently allowing execution.
 
-`--enable-native-access=ALL-UNNAMED` cấp quyền cho **mọi mã trong unnamed modules**. Khi triển khai ứng dụng có module riêng, nên cấp quyền hẹp cho đúng module thực hiện downcall. Đây là chính sách **quyền chạy mã native**, không phải giải pháp ngăn native library gây crash hoặc tự kiểm tra thư viện có độc hại hay không.
+`--enable-native-access=ALL-UNNAMED` grants permission to **all code in unnamed modules**. When deploying an application with its own modules, grant narrow permission to the exact module performing downcalls. This is a **native execution permission policy**, not a mechanism to prevent a native library from crashing or to verify whether a library is malicious.
 
-## 5. `SymbolLookup`: tìm symbol ở đâu?
+## 5. `SymbolLookup`: Where to Find Symbols?
 
-`SymbolLookup` là một functional interface có phương thức chính `find(String)`:
+`SymbolLookup` is a functional interface whose primary method is `find(String)`:
 
 ```java
 import java.lang.foreign.Linker;
@@ -133,19 +133,19 @@ Optional<MemorySegment> address = lookup.find("strlen");
 System.out.println(address.isPresent());
 ```
 
-`find` trả về `Optional<MemorySegment>`. Nếu biết chắc symbol phải tồn tại và muốn thất bại ngay với thông báo rõ ràng, có thể dùng `findOrThrow("strlen")`, nhưng không biến điều đó thành lời hứa symbol tồn tại trên mọi hệ điều hành.
+`find` returns an `Optional<MemorySegment>`. If you know a symbol must exist and want to fail fast with a clear message, use `findOrThrow("strlen")`, without turning that into a promise that the symbol exists on every operating system.
 
-**Địa chỉ function symbol** được biểu diễn dưới dạng **native `MemorySegment` có kích thước 0**. Đó là **địa chỉ để truyền vào linker**, không phải một vùng dữ liệu kích thước tùy ý để `getString()` hoặc đọc byte trực tiếp.
+A **function symbol address** is represented as a **native `MemorySegment` of size 0**. It is an **address to pass to the linker**, not an arbitrarily sized data region on which to call `getString()` or read bytes directly.
 
-### 5.1. Ba nguồn symbol chính
+### 5.1. Three Main Symbol Sources
 
-| API | Tìm ở đâu? | Vòng đời / đặc điểm |
+| API | Where Does It Search? | Lifecycle / Characteristics |
 |---|---|---|
-| `linker.defaultLookup()` | Các thư viện phổ biến được linker cung cấp, thường có C runtime | Phụ thuộc OS/CPU, không hứa mọi symbol |
-| `SymbolLookup.libraryLookup(nameOrPath, arena)` | Thư viện native được nạp theo tên/đường dẫn | Thư viện và symbol liên quan tới **scope của arena**; restricted |
-| `SymbolLookup.loaderLookup()` | Các thư viện được nạp bằng JNI `System.load`/`loadLibrary` cho caller's class loader | Không tự thấy thư viện chỉ được nạp qua `libraryLookup` |
+| `linker.defaultLookup()` | Common libraries provided by the linker, typically including the C runtime | OS/CPU-dependent; does not guarantee every symbol |
+| `SymbolLookup.libraryLookup(nameOrPath, arena)` | Native library loaded by name or path | Library and symbols are bound to the **arena's scope**; restricted |
+| `SymbolLookup.loaderLookup()` | Libraries loaded via JNI `System.load`/`loadLibrary` for the caller's class loader | Does not automatically see libraries loaded solely via `libraryLookup` |
 
-Ví dụ **riêng cho nhiều hệ Linux dùng glibc** (không phải tên thư viện portable):
+Example **specific to many Linux systems using glibc** (not a portable library name):
 
 ```java
 import java.lang.foreign.Arena;
@@ -155,16 +155,16 @@ try (Arena libraryArena = Arena.ofConfined()) {
     SymbolLookup libc = SymbolLookup.libraryLookup(
             "libc.so.6", libraryArena);
     var strlenAddress = libc.findOrThrow("strlen");
-    // Chỉ sử dụng strlenAddress và các handle gắn với
-    // thư viện này khi libraryArena còn sống.
+    // Only use strlenAddress and handles tied to this
+    // library while libraryArena remains alive.
 }
 ```
 
-Trên macOS hoặc Windows, tên, đường dẫn và cách nạp C runtime **khác**. Không hard-code `libc.so.6` trong một thư viện tuyên bố hỗ trợ đa nền tảng. Việc nạp DLL/shared library còn có thể chạy mã khởi tạo native; chỉ nạp thư viện từ vị trí và nhà phát hành đáng tin, kiểm soát đường dẫn tìm kiếm để tránh **DLL/shared-library hijacking**.
+On macOS or Windows, the names, paths, and loading mechanisms for the C runtime **differ**. Do not hardcode `libc.so.6` in a library claiming cross-platform support. Loading a DLL/shared library can also execute native initialization code; only load libraries from trusted locations and publishers, and control search paths to prevent **DLL/shared-library hijacking**.
 
-### 5.2. Ghép lookup theo thứ tự ưu tiên
+### 5.2. Chaining Lookups by Priority
 
-`SymbolLookup.or(other)` tìm ở lookup bên trái trước, rồi thử lookup còn lại:
+`SymbolLookup.or(other)` searches the left lookup first, then falls back to the other lookup:
 
 ```java
 SymbolLookup primary = linker.defaultLookup();
@@ -174,37 +174,37 @@ SymbolLookup combined = primary.or(fallback);
 var function = combined.find("some_function");
 ```
 
-Nếu hai nguồn có cùng tên symbol, **nguồn đầu tiên được ưu tiên**. Hãy có chính sách rõ ràng: việc ghép mọi lookup tùy tiện dễ lấy nhầm hàm của thư viện khác, nhất là khi nhiều phiên bản native library cùng tồn tại.
+If both sources contain a symbol with the same name, **the first source takes precedence**. Maintain a clear policy: chaining lookups indiscriminately can accidentally pick up a function from a different library, especially when multiple native library versions coexist.
 
-## 6. `FunctionDescriptor`: chuyển chữ ký C thành layout
+## 6. `FunctionDescriptor`: Translating a C Signature into Layouts
 
-Khai báo C:
+C declaration:
 
 ```c
 size_t strlen(const char *s);
 ```
 
-Trên **Linux/x64 hoặc ABI 64 bit phù hợp** mà `size_t` là 64 bit, có thể mô tả:
+On **Linux/x64 or a matching 64-bit ABI** where `size_t` is 64 bits, it can be described as:
 
 ```java
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.ValueLayout;
 
 FunctionDescriptor strlenDescriptor = FunctionDescriptor.of(
-        ValueLayout.JAVA_LONG,  // size_t trả về 64 bit trên ABI này.
+        ValueLayout.JAVA_LONG,  // 64-bit size_t return on this ABI.
         ValueLayout.ADDRESS     // const char *s.
 );
 ```
 
-Tham số **đầu tiên** của `FunctionDescriptor.of(returnLayout, args...)` là layout **trả về**. Các tham số tiếp theo lần lượt mô tả đối số của hàm native. Nếu hàm trả về `void`, dùng `FunctionDescriptor.ofVoid(...)`.
+The **first** parameter of `FunctionDescriptor.of(returnLayout, args...)` is the **return** layout. Subsequent parameters describe the native function's arguments in order. If the function returns `void`, use `FunctionDescriptor.ofVoid(...)`.
 
-Ví dụ một hàm C khác:
+Another C function example:
 
 ```c
 void consume_data(const void *data, int count);
 ```
 
-Descriptor minh họa:
+Illustrative descriptor:
 
 ```java
 FunctionDescriptor desc = FunctionDescriptor.ofVoid(
@@ -212,18 +212,18 @@ FunctionDescriptor desc = FunctionDescriptor.ofVoid(
 );
 ```
 
-Đây **chỉ là descriptor**, không chứa địa chỉ hàm hay tự gọi một thư viện bất kỳ. `Linker` phải được dùng để liên kết descriptor với **địa chỉ thật**.
+This is **only a descriptor**; it neither holds a function address nor invokes any library on its own. `Linker` must be used to bind the descriptor to an **actual address**.
 
-**Cảnh báo cao nhất:** descriptor sai không giống mismatch kiểu của một method Java thông thường. Nó có thể khiến native đọc sai thanh ghi/stack, truy cập vùng nhớ sai, làm hỏng dữ liệu hoặc crash JVM. Trước khi gọi:
+**Highest warning:** a wrong descriptor is not like a typical Java method type mismatch. It can cause native code to read the wrong registers/stack, access invalid memory, corrupt data, or crash the JVM. Before invoking:
 
-1. Đọc header C chính thức cùng phiên bản thư viện đang nạp.
-2. Xác định ABI, kích thước kiểu, alignment và calling convention.
-3. Kiểm tra pointer, constness, hợp đồng buffer, độ dài và người sở hữu bộ nhớ.
-4. Xác minh quy tắc trả lỗi và lifetime của kết quả.
+1. Read the official C header matching the exact version of the loaded library.
+2. Determine the ABI, type sizes, alignment, and calling convention.
+3. Check pointers, constness, buffer contracts, lengths, and memory ownership.
+4. Verify error-reporting rules and result lifetimes.
 
-## 7. `Linker.downcallHandle(...)` và `MethodHandle`
+## 7. `Linker.downcallHandle(...)` and `MethodHandle`
 
-Sau khi có symbol address và descriptor:
+Once you have the symbol address and descriptor:
 
 ```java
 import java.lang.foreign.*;
@@ -239,16 +239,16 @@ MethodHandle strlen = linker.downcallHandle(
                               ValueLayout.ADDRESS));
 ```
 
-Tạo `downcallHandle` là **restricted operation**, không phải một phép kiểm tra mã C đã an toàn. Khi liên kết thành công, method handle đã **gắn địa chỉ hàm** và có chữ ký Java tương ứng với layout đã khai báo.
+Creating a `downcallHandle` is a **restricted operation**, not a verification that the C code is safe. Once linked successfully, the method handle is **bound to the function address** and has a Java signature matching the declared layouts.
 
-Đối với `size_t strlen(char*)` trên ABI ví dụ:
+For `size_t strlen(char*)` on the example ABI:
 
 ```text
 C:     size_t strlen(const char *);
 Java:  (MemorySegment)long
 ```
 
-Gọi với `invokeExact`:
+Calling with `invokeExact`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -258,13 +258,13 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`MethodHandle.invokeExact` kiểm tra **chính xác** kiểu đối số và kiểu trả về tại call site: ở đây phải truyền `MemorySegment` và nhận `long`. Nếu sai kiểu, có thể gặp `WrongMethodTypeException` hoặc lỗi liên quan tới chữ ký method handle. Việc đúng kiểu ở phía Java **không** chứng minh descriptor ABI phía C đúng.
+`MethodHandle.invokeExact` checks the **exact** argument and return types at the call site: here you must pass `MemorySegment` and receive `long`. A type mismatch can cause `WrongMethodTypeException` or method-handle signature errors. Getting the types right on the Java side **does not** prove the C-side ABI descriptor is right.
 
-`invokeExact` có khai báo `throws Throwable`, vì vậy phương thức bao ngoài phải xử lý hoặc khai báo phù hợp. Đừng nuốt mọi `Throwable` như thể chỉ là lỗi nghiệp vụ bình thường; một số lỗi là dấu hiệu integration sai nghiêm trọng.
+`invokeExact` declares `throws Throwable`, so the enclosing method must handle or declare it appropriately. Do not swallow every `Throwable` as if it were an ordinary business error; some failures signal severe integration mistakes.
 
-## 8. Ví dụ hoàn chỉnh: gọi `strlen` trên JDK 27
+## 8. Complete Example: Calling `strlen` on JDK 27
 
-Tạo tệp `NativeStrlenDemo.java` (một tệp độc lập):
+Create `NativeStrlenDemo.java` (a standalone single file):
 
 ```java
 import java.lang.foreign.Arena;
@@ -278,8 +278,8 @@ import java.nio.charset.StandardCharsets;
 
 public class NativeStrlenDemo {
 
-    // Demo giả định C size_t có độ rộng 64 bit.
-    // Phải đối chiếu ABI và symbol availability của nền tảng chạy.
+    // Demo assumes C size_t is 64 bits wide.
+    // Must verify ABI and symbol availability on the target platform.
     static MethodHandle createStrlenHandle() {
         Linker linker = Linker.nativeLinker();
         SymbolLookup symbols = linker.defaultLookup();
@@ -318,14 +318,14 @@ public class NativeStrlenDemo {
 }
 ```
 
-Chạy trên hệ **64 bit** có C runtime mà `defaultLookup()` công khai `strlen` và `size_t` có layout 64 bit (ví dụ Linux/x64 phổ biến):
+Run on a **64-bit** system whose C runtime exposes `strlen` via `defaultLookup()` and where `size_t` has a 64-bit layout (such as common Linux/x64):
 
 ```bash
 java --version
 java --enable-native-access=ALL-UNNAMED NativeStrlenDemo.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 C strlen(Hello): 5
@@ -334,15 +334,15 @@ Java String.length(Café): 4
 UTF-8 bytes(Café): 5
 ```
 
-Kết quả thể hiện `strlen` đếm **byte trước NUL**, trong khi `String.length()` đếm **UTF-16 code units**. Với `Café`, ký tự `é` là 2 byte trong UTF-8 nên C trả về 5, Java `String.length()` trả về 4.
+The output shows that `strlen` counts **bytes before NUL**, whereas `String.length()` counts **UTF-16 code units**. For `Café`, the character `é` takes 2 bytes in UTF-8, so C returns 5 while Java `String.length()` returns 4.
 
-**Phạm vi ví dụ:** không tuyên bố chạy nguyên xi trên 32-bit ABI hoặc mọi hệ thống không xuất `strlen` qua default lookup. Nếu `size_t` 32 bit, descriptor trả về phải thích hợp với kích thước và carrier của kiểu đó; dùng `linker.canonicalLayouts()` cùng tài liệu ABI trước khi sửa. Nếu symbol không có, `findOrThrow` sẽ báo không tìm thấy; không cố gọi một địa chỉ `NULL`.
+**Example scope:** does not claim to run unchanged on 32-bit ABIs or systems that do not export `strlen` via default lookup. If `size_t` is 32 bits, the return descriptor must match that type's size and carrier; consult `linker.canonicalLayouts()` and ABI documentation before modifying. If the symbol is missing, `findOrThrow` reports not found; never attempt to invoke a `NULL` address.
 
-Không cần `--enable-preview` cho FFM API chính thức. Nếu ứng dụng chạy trong **named module**, thay `ALL-UNNAMED` bằng đúng tên module được cấp quyền.
+`--enable-preview` is not needed for the official FFM API. If the application runs inside a **named module**, replace `ALL-UNNAMED` with the exact permitted module name.
 
-## 9. Dữ liệu C string và các bẫy encoding
+## 9. C String Data and Encoding Pitfalls
 
-`arena.allocateFrom(String)` cấp phát native memory, mã hóa Java `String` thành **UTF-8** và thêm **NUL terminator** theo hợp đồng API.
+`arena.allocateFrom(String)` allocates native memory, encodes the Java `String` into **UTF-8**, and appends a **NUL terminator** per the API contract.
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -351,28 +351,28 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Một số chú ý:
+Several caveats:
 
-- C string kết thúc ở **byte NUL đầu tiên**. Nếu Java string chứa `'\0'` giữa chuỗi, `strlen` kết thúc tại đó chứ không đếm hết chuỗi Java.
-- Không phải thư viện C nào cũng nhận UTF-8. Một hàm có thể yêu cầu ASCII, UTF-16 trên Windows hoặc encoding riêng. Phải tuân theo API native, không đoán.
-- Không truyền `String` Java thẳng vào `ADDRESS`; hãy cấp phát/copy ra vùng native khi hàm yêu cầu con trỏ C.
-- Không dùng `strlen` để đo kích thước một **binary buffer** có thể chứa `0x00`; cần giao thức truyền **địa chỉ + độ dài**.
-- Nếu hàm C giữ lại con trỏ sau khi lời gọi kết thúc, không được đóng arena cấp phát dữ liệu trong khi thư viện vẫn sử dụng nó.
+- A C string ends at the **first NUL byte**. If a Java string contains `'\0'` in the middle, `strlen` stops there rather than counting the entire Java string.
+- Not every C library expects UTF-8. A function might require ASCII, UTF-16 on Windows, or a proprietary encoding. Follow the native API specification; never guess.
+- Do not pass a Java `String` directly for `ADDRESS`; allocate/copy into native memory when a function expects a C pointer.
+- Do not use `strlen` to measure the size of a **binary buffer** that may contain `0x00`; use an **address + length** passing convention.
+- If a C function retains the pointer after returning, do not close the arena holding the data while the library is still using it.
 
-`MemorySegment` còn có `getString(offset)` để đọc một C string từ vùng nhớ hợp lệ, nhưng **không gọi `getString` trên một function symbol segment kích thước 0** hoặc một con trỏ chưa được xác nhận vùng nhớ và thời gian sống. Nếu nhận một pointer từ C, cần hiểu hợp đồng ownership và giới hạn dữ liệu trước khi dereference.
+`MemorySegment` also provides `getString(offset)` to read a C string from valid memory, but **do not call `getString` on a 0-byte function symbol segment** or a pointer whose region size and lifetime have not been verified. When receiving a pointer from C, understand ownership and data bounds before dereferencing.
 
-## 10. Vòng đời bộ nhớ: `Arena` và con trỏ native
+## 10. Memory Lifetime: `Arena` and Native Pointers
 
-`Arena` kiểm soát **lifetime** và **quyền truy cập theo thread** của native memory segment do nó cấp phát:
+`Arena` controls the **lifetime** and **thread-access permissions** of native memory segments it allocates:
 
-| Arena | Có đóng thủ công? | Truy cập nhiều thread? | Trường hợp phù hợp |
+| Arena | Manually Closeable? | Multi-Thread Access? | Suitable Scenario |
 |---|---|---|---|
-| `Arena.ofConfined()` | Có, đúng owner thread | Không | Buffer ngắn hạn của một tác vụ |
-| `Arena.ofShared()` | Có, phối hợp nhiều thread | Có | Shared native memory với quản lý đồng bộ |
-| `Arena.ofAuto()` | Không; GC quyết định giải phóng | Có | Khi không cần thời điểm cleanup xác định |
-| `Arena.global()` | Không; bộ nhớ tồn tại lâu dài | Có | Vùng cố ý sống tới hết tiến trình |
+| `Arena.ofConfined()` | Yes, by owner thread | No | Short-lived buffer for a single task |
+| `Arena.ofShared()` | Yes, coordinated across threads | Yes | Shared native memory with managed synchronization |
+| `Arena.ofAuto()` | No; GC decides release | Yes | When deterministic cleanup timing is unnecessary |
+| `Arena.global()` | No; memory persists long-term | Yes | Regions intentionally living for the entire process |
 
-Với `Arena.ofConfined()`:
+With `Arena.ofConfined()`:
 
 ```java
 MemorySegment expired;
@@ -382,67 +382,67 @@ try (Arena arena = Arena.ofConfined()) {
     System.out.println(expired.get(ValueLayout.JAVA_INT, 0)); // 42.
 }
 
-// Ở đây arena đã đóng, việc truy cập vùng expired sẽ ném
-// IllegalStateException trong thao tác MemorySegment được kiểm tra:
+// Here the arena is closed; accessing the expired region throws
+// IllegalStateException in checked MemorySegment operations:
 // expired.get(ValueLayout.JAVA_INT, 0);
 ```
 
-Java API kiểm tra lifetime/bounds khi **Java truy cập segment theo hợp đồng MemorySegment**. Nhưng nếu một hàm native nhận con trỏ rồi tiếp tục sử dụng sau khi arena đã đóng, JVM không thể tự biết mọi truy cập của mã C. Đây là lỗi **use-after-free** phía native và có thể dẫn đến crash/memory corruption.
+The Java API checks lifetime/bounds when **Java accesses the segment under the MemorySegment contract**. However, if a native function receives a pointer and continues using it after the arena closes, the JVM cannot track every access made by C code. That is a native **use-after-free** bug and can lead to crashes or memory corruption.
 
-Khi `SymbolLookup.libraryLookup(name, arena)` nạp một thư viện gắn với arena, symbol và downcall handle sử dụng mã trong thư viện đó cũng phải tôn trọng **vòng đời thư viện**. Không lưu một handle vào cache sống dài hơn arena giữ thư viện.
+When `SymbolLookup.libraryLookup(name, arena)` loads a library bound to an arena, symbols and downcall handles using code from that library must also respect **the library's lifetime**. Do not cache a handle beyond the lifetime of the arena keeping the library loaded.
 
-### 10.1. Shared arena không tự tạo thread safety
+### 10.1. A Shared Arena Does Not Create Thread Safety Automatically
 
-`Arena.ofShared()` cho phép nhiều thread truy cập segment, nhưng **không** làm các thao tác đọc–sửa–ghi cùng địa chỉ tự nguyên tử, cũng không làm native library trở thành thread-safe. Nếu hai thread cùng gọi một thư viện C có global mutable state, cần tuân thủ tài liệu thread-safety của chính thư viện.
+`Arena.ofShared()` permits multiple threads to access a segment, yet **does not** make read-modify-write operations at the same address atomic, nor does it make a native library thread-safe. If two threads concurrently call a C library with global mutable state, adhere to the library's own thread-safety documentation.
 
-Khi native code và Java cùng sửa một vùng nhớ, cần mô hình đồng bộ phù hợp với giao thức và nền tảng; không giả định chỉ dùng `volatile` Java là đủ để áp dụng mọi bảo đảm JMM cho memory do C quản lý.
+When native code and Java mutate the same memory region, use a synchronization model matching the protocol and platform; do not assume Java `volatile` alone enforces all JMM guarantees on C-managed memory.
 
-## 11. Truyền con trỏ: `MemorySegment` không phải vùng nhớ vô hạn
+## 11. Passing Pointers: `MemorySegment` Is Not Unbounded Memory
 
-Trong FFM:
+In FFM:
 
-- Một tham số `ValueLayout.ADDRESS` thường được biểu diễn bằng `MemorySegment`.
-- Địa chỉ native trả về từ lookup chỉ mang thông tin **symbol address**, không cấp sẵn quyền đọc dữ liệu tại đó.
-- Một con trỏ C trả về từ hàm native có thể được mô hình hóa thành **segment kích thước 0**, bởi Java không tự biết số byte và lifetime của vùng được trỏ tới.
-- `MemorySegment.NULL` biểu diễn con trỏ null; phải kiểm tra theo hợp đồng hàm.
+- A `ValueLayout.ADDRESS` parameter is typically represented by `MemorySegment`.
+- A native address returned by a lookup carries only **symbol address** information, without granting permission to read data there.
+- A C pointer returned by a native function can be modeled as a **0-byte segment**, because Java does not automatically know the byte size or lifetime of the pointed-to region.
+- `MemorySegment.NULL` represents a null pointer; check for it per the function contract.
 
-Ví dụ **không an toàn** cần tránh:
+**Unsafe** pattern to avoid:
 
 ```java
-// Không được coi pointer trả về là buffer 1 GiB:
+// Never treat a returned pointer as a 1 GiB buffer:
 // MemorySegment pointer = (MemorySegment) someHandle.invokeExact(...);
 // MemorySegment unsafe = pointer.reinterpret(1_000_000_000L);
 // unsafe.get(ValueLayout.JAVA_BYTE, 0);
 ```
 
-`reinterpret(...)` là **restricted** vì cho phép thay đổi bounds/lifetime của segment theo khai báo của người gọi, trong khi JVM không có bằng chứng vùng native thật sự có kích thước ấy.
+`reinterpret(...)` is **restricted** because it lets the caller declare new bounds/lifetime on a segment without the JVM having proof that the native region actually has that size.
 
-Với API native trả về pointer, phải biết rõ:
+For native APIs returning pointers, establish clearly:
 
-1. Ai cấp phát vùng nhớ và ai phải gọi hàm giải phóng?
-2. Buffer dài bao nhiêu byte; có chứa NUL hay có một trường length riêng?
-3. Pointer còn sống tới khi nào?
-4. Có được phép sửa dữ liệu không?
-5. Buffer có thể bị thread khác hoặc callback thay đổi trong lúc đọc không?
+1. Who allocated the memory and who must call the free function?
+2. How many bytes long is the buffer; is it NUL-terminated or accompanied by a separate length field?
+3. Until when does the pointer remain alive?
+4. Is mutating the data allowed?
+5. Can another thread or callback modify the buffer while it is being read?
 
-Chỉ dùng `reinterpret` khi có contract native đáng tin và xử lý đúng ownership/cleanup. Nếu Java có thể tự cấp phát bằng `Arena` rồi chuyển pointer cho C xử lý **đồng bộ trong một lời gọi**, cách này thường dễ quản lý hơn.
+Only use `reinterpret` when backed by a reliable native contract with proper ownership/cleanup handling. If Java can allocate via `Arena` and pass the pointer to C for **synchronous processing within a single call**, that approach is usually far easier to manage.
 
-## 12. Downcall có địa chỉ gắn sẵn và downcall không gắn địa chỉ
+## 12. Address-Bound Downcalls vs. Unbound Downcalls
 
-`Linker` có hai dạng cơ bản:
+`Linker` provides two basic forms:
 
 ```java
-// 1. Handle gắn sẵn địa chỉ một hàm cụ thể:
+// 1. Handle bound to a specific function address:
 MethodHandle fixed = linker.downcallHandle(
         address,
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
 
-// 2. Handle chưa gắn địa chỉ, nhận địa chỉ như tham số đầu khi gọi:
+// 2. Unbound handle taking the address as its first argument when invoked:
 MethodHandle unbound = linker.downcallHandle(
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
 ```
 
-Với ví dụ `strlen` trên ABI 64 bit:
+Using the 64-bit `strlen` ABI example:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -453,19 +453,19 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Hai overload `downcallHandle` đều là **restricted methods**. Với handle không gắn sẵn địa chỉ, **người gọi chịu trách nhiệm** bảo đảm địa chỉ hàm đúng và còn sống tại thời điểm invoke; truyền pointer tùy ý là rủi ro crash JVM.
+Both `downcallHandle` overloads are **restricted methods**. With an unbound handle, **the caller is responsible** for ensuring the function address is valid and live at invocation time; passing an arbitrary pointer risks crashing the JVM.
 
-Trong ứng dụng thông thường, nếu thư viện có tập hàm cố định, tạo và tái sử dụng các `MethodHandle` đã gắn địa chỉ theo lifecycle thư viện thường dễ kiểm soát hơn.
+In typical applications, if a library exposes a fixed set of functions, creating and reusing address-bound `MethodHandle` instances scoped to the library's lifecycle is easier to control.
 
-## 13. Native library cụ thể: `libraryLookup` và thời gian sống
+## 13. Specific Native Libraries: `libraryLookup` and Lifetime
 
-Trong hệ thống thực tế, symbol có thể không có trong `defaultLookup()` mà nằm trong một **shared library riêng** của vendor. Khi đó:
+In production systems, a symbol may not exist in `defaultLookup()` and instead live in a vendor's **dedicated shared library**. In that case:
 
 ```java
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 
-// Ví dụ chỉ dành cho Linux dùng glibc.
+// Example specific to Linux with glibc.
 try (Arena libraryArena = Arena.ofConfined()) {
     SymbolLookup libc =
             SymbolLookup.libraryLookup("libc.so.6", libraryArena);
@@ -476,52 +476,52 @@ try (Arena libraryArena = Arena.ofConfined()) {
             FunctionDescriptor.of(ValueLayout.JAVA_LONG,
                                   ValueLayout.ADDRESS));
 
-    // Arena cấp phát input được lồng phía trong lifetime thư viện.
+    // Input allocation arena is nested inside the library's lifetime.
     try (Arena inputArena = Arena.ofConfined()) {
         MemorySegment cString = inputArena.allocateFrom("Hello");
         long count = (long) strlen.invokeExact(cString);
         System.out.println(count);
     }
-} // Không dùng handle trỏ vào thư viện này sau khi libraryArena đóng.
+} // Do not use handles pointing into this library after libraryArena closes.
 ```
 
-Trong ví dụ, mã được đặt bên trong phương thức khai báo `throws Throwable` vì lời gọi `invokeExact` có thể ném `Throwable`.
+In this snippet, the code sits inside a method declaring `throws Throwable` because `invokeExact` can throw `Throwable`.
 
-Để tránh lỗi lifetime, hãy thiết kế **module native adapter** giữ quyền sở hữu:
+To avoid lifetime bugs, design a **native adapter module** that holds ownership:
 
 ```mermaid
 flowchart TD
-    A["NativeAdapter mở library arena"] --> B["libraryLookup + create downcall handles"]
-    B --> C["Mỗi request mở input arena riêng"]
-    C --> D["Downcall đồng bộ"]
-    D --> E["Đóng input arena sau khi native trả về"]
-    E --> F["Nhiều request khác khi adapter còn sống"]
-    F --> G["Dừng gọi native, chờ tác vụ hoàn tất"]
-    G --> H["Đóng library arena"]
+    A["NativeAdapter opens library arena"] --> B["libraryLookup + create downcall handles"]
+    B --> C["Each request opens its own input arena"]
+    C --> D["Synchronous downcall"]
+    D --> E["Close input arena after native returns"]
+    E --> F["Subsequent requests while adapter lives"]
+    F --> G["Stop native calls, wait for tasks to finish"]
+    G --> H["Close library arena"]
 ```
 
-Nếu thư viện lưu callback/function pointer để gọi về sau, hoặc spawn thread native chạy nền, việc đóng library arena đòi hỏi thêm bước **unregister callback/stop worker**. Không coi `close()` là giải pháp tự động cho mọi đối tượng native được thư viện quản lý.
+If the library stores callbacks/function pointers for later invocation, or spawns background native threads, closing the library arena requires additional steps to **unregister callbacks / stop workers**. Do not treat `close()` as an automatic cleanup mechanism for every native object managed by the library.
 
-## 14. Gọi ngược từ C về Java: `upcallStub`
+## 14. Calling Back from C into Java: `upcallStub`
 
-Ngoài downcall, `Linker.upcallStub(target, descriptor, arena)` cho phép tạo một địa chỉ function pointer native trỏ tới mã Java được biểu diễn bằng `MethodHandle`. Ví dụ một thư viện C yêu cầu callback so sánh hai phần tử khi sắp xếp.
+Beyond downcalls, `Linker.upcallStub(target, descriptor, arena)` creates a native function pointer targeting Java code represented by a `MethodHandle`—for instance, a C library requiring a comparator callback for sorting.
 
-Trình tự khái quát:
+General sequence:
 
-1. Viết phương thức Java tương ứng với chữ ký callback C.
-2. Tạo `MethodHandle` bằng `MethodHandles.lookup().findStatic(...)` hoặc phương thức tương đương.
-3. Tạo `FunctionDescriptor` đúng ABI callback.
-4. Gọi `linker.upcallStub(...)` để nhận `MemorySegment` chỉ function pointer.
-5. Truyền pointer đó vào một downcall hoặc hàm đăng ký callback.
-6. Bảo đảm **arena chứa upcall stub còn sống** cho tới khi mã native không thể gọi callback nữa.
+1. Write a Java method matching the C callback signature.
+2. Obtain a `MethodHandle` via `MethodHandles.lookup().findStatic(...)` or equivalent.
+3. Build a `FunctionDescriptor` matching the callback ABI.
+4. Call `linker.upcallStub(...)` to receive a `MemorySegment` representing the function pointer.
+5. Pass that pointer to a downcall or callback-registration function.
+6. Ensure the **arena holding the upcall stub stays alive** until native code can no longer invoke the callback.
 
-`upcallStub` cũng là **restricted operation**. Callback chạy từ native có các rủi ro về exception, thread, reentrancy và lifetime; không để một exception Java tùy ý vượt qua ranh giới native mà chưa có chính sách xử lý rõ ràng. Khi cần callback, ưu tiên tài liệu và binding generator phù hợp với SDK đang sử dụng.
+`upcallStub` is also a **restricted operation**. Callbacks invoked from native code carry risks around exceptions, threads, reentrancy, and lifetimes; never let an arbitrary Java exception propagate across the native boundary without an explicit handling policy. When callbacks are needed, consult official documentation and an appropriate binding generator for your SDK.
 
-## 15. Các trường hợp ABI phức tạp: `struct`, variadic và native errors
+## 15. Complex ABI Cases: `struct`, Variadic Functions, and Native Errors
 
-### 15.1. C struct và alignment
+### 15.1. C Structs and Alignment
 
-Không phải một C struct với `int` và `long` luôn được mô tả đơn giản bằng tổng kích thước của hai kiểu. ABI có thể chèn **padding** để căn chỉnh.
+A C struct containing `int` and `long` is not always described simply by summing the sizes of the two types. The ABI may insert **padding** for alignment.
 
 ```c
 struct Sample {
@@ -530,137 +530,137 @@ struct Sample {
 };
 ```
 
-Trong FFM, `MemoryLayout.structLayout(...)` và `MemoryLayout.paddingLayout(...)` giúp mô tả layout khi cần, nhưng phải đối chiếu compiler/ABI của thư viện native. Không giả định layout giống nhau trên Linux/x64, Windows/x64 và ARM chỉ vì khai báo C trông tương tự.
+In FFM, `MemoryLayout.structLayout(...)` and `MemoryLayout.paddingLayout(...)` describe layouts when required, but must be verified against the native library's compiler/ABI. Do not assume layouts are identical across Linux/x64, Windows/x64, and ARM merely because the C declaration looks similar.
 
-### 15.2. Hàm variadic
+### 15.2. Variadic Functions
 
-Hàm kiểu `printf(const char *fmt, ...)` cần descriptor cho **dạng chuyên biệt** và `Linker.Option.firstVariadicArg(index)` chỉ ra tham số biến thiên đầu tiên. Chỉ đưa các layout vào descriptor mà không khai báo vị trí variadic có thể sai ABI.
+Functions like `printf(const char *fmt, ...)` require a descriptor for a **specialized call shape** and `Linker.Option.firstVariadicArg(index)` indicating the first variadic argument. Merely listing layouts in a descriptor without declaring the variadic boundary can violate the ABI.
 
-Đối với tích hợp sản phẩm, nên ưu tiên native API có **chữ ký cố định** và rõ ràng thay vì buộc Java gọi trực tiếp các hàm variadic có quy tắc ABI phức tạp.
+For production integrations, prefer native APIs with **fixed, explicit signatures** rather than forcing Java to invoke variadic functions with complex ABI rules directly.
 
-### 15.3. Native errors không tự thành Java exception
+### 15.3. Native Errors Do Not Automatically Become Java Exceptions
 
-Hàm C có thể trả mã lỗi, trả `NULL` hoặc thiết lập `errno`. Một lời gọi native hoàn thành bình thường ở mức `MethodHandle` **không** có nghĩa chức năng C thành công.
+A C function can return an error code, return `NULL`, or set `errno`. A native call completing normally at the `MethodHandle` level **does not** mean the C operation succeeded.
 
-FFM cung cấp `Linker.Option.captureCallState("errno")` cùng layout captured-state thích hợp để đọc `errno` của lời gọi native cần theo dõi. Cần kiểm tra contract riêng của hàm — nhiều hàm **không** dùng `errno` hoặc chỉ đặt nó trong một số tình huống lỗi.
+FFM provides `Linker.Option.captureCallState("errno")` alongside an appropriate captured-state layout to read `errno` for monitored native calls. Check each function's specific contract — many functions **do not** use `errno` or only set it in specific failure cases.
 
-Nếu dùng `captureCallState(...)`, chữ ký Java của downcall handle có thêm đối số vùng nhớ lưu captured state theo tài liệu API. Không tự lấy `errno` từ thread khác hoặc một lời gọi khác rồi giả định đó là lỗi của thao tác vừa thực hiện.
+When using `captureCallState(...)`, the downcall handle's Java signature gains an extra memory-segment argument to store the captured state per the API documentation. Never read `errno` from a different thread or subsequent call assuming it still holds the error of the earlier operation.
 
-## 16. Bảo mật, quyền và giới hạn FFM
+## 16. Security, Permissions, and Limits of FFM
 
-FFM cho phép thao tác mạnh bên ngoài heap, vì vậy cần xác định **ranh giới tin cậy**:
+FFM enables powerful operations outside the heap, so establish a clear **trust boundary**:
 
-| Nguy cơ | Biểu hiện | Phòng vệ |
+| Risk | Manifestation | Mitigation |
 |---|---|---|
-| **Sai ABI/signature** | Stack/register bị đọc sai, crash JVM | Đối chiếu C header, ABI, version library |
-| **Load nhầm native library** | Mã độc chạy lúc load thư viện | Nguồn/đường dẫn tin cậy, kiểm tra artifact, quy trình cung ứng |
-| **Buffer overflow từ native** | Native ghi ngoài giới hạn đã cấp phát | Kiểm tra hợp đồng pointer + length; fuzz/native tests |
-| **Use-after-free** | Native giữ pointer sau khi arena đóng | Thiết kế lifetime, ownership, unregister |
-| **Tùy tiện reinterpret** | Java tin vào bounds không có thật | Chỉ dùng khi nắm kích thước/lifetime được bảo đảm |
-| **Data race ngoài heap** | Nhiều thread đọc/ghi native state không đồng bộ | Đồng bộ theo cả Java lẫn native contract |
-| **Đọc thông tin nhạy cảm** | Dữ liệu secret còn ở native buffer | Chính sách dọn/xóa dữ liệu phù hợp, quản lý quyền truy cập |
-| **Quyền quá rộng** | Toàn bộ classpath được phép gọi restricted native API | Dùng named module và cấp native access hẹp hơn |
-| **Lỗi cấp phát ngoài heap** | Hết native memory dù heap còn trống | Quota, giới hạn size, metrics, xử lý lỗi |
+| **ABI/signature mismatch** | Misread stack/registers, JVM crash | Verify against C headers, ABI, library version |
+| **Loading wrong native library** | Malicious code executes at library load | Trusted sources/paths, artifact verification, supply-chain checks |
+| **Native buffer overflow** | Native writes beyond allocated bounds | Enforce pointer + length contracts; fuzz/native tests |
+| **Use-after-free** | Native retains pointer after arena closes | Design lifetime, ownership, and unregister flows |
+| **Arbitrary reinterpret** | Java trusts non-existent bounds | Use only when size/lifetime are guaranteed |
+| **Off-heap data race** | Concurrent unsynchronized native reads/writes | Synchronize per both Java and native contracts |
+| **Sensitive data exposure** | Secrets lingering in native buffers | Appropriate clearing/zeroing policies, access control |
+| **Overly broad permissions** | Entire classpath allowed to call restricted native APIs | Use named modules and grant narrower native access |
+| **Off-heap allocation failure** | Native memory exhausted while heap is free | Quotas, size limits, metrics, error handling |
 
-**MemorySegment có kiểm tra bounds/lifetime cho thao tác Java**, nhưng không thể áp đặt kiểm tra đó lên **mọi thao tác con trỏ tự do do C thực hiện**. Native code vẫn có thể làm hỏng tiến trình JVM.
+**MemorySegment checks bounds/lifetimes for Java operations**, yet cannot enforce those checks on **arbitrary pointer operations performed inside C**. Native code can still corrupt the JVM process.
 
-Không nạp thư viện native không tin cậy chỉ để “đọc dữ liệu” bằng FFM. Nếu phải chạy mã của bên thứ ba có rủi ro, cân nhắc cô lập trong một **process** riêng với quyền OS/sandbox thích hợp.
+Never load an untrusted native library just to "parse data" via FFM. If you must run risky third-party native code, consider isolating it in a separate **process** with appropriate OS permissions/sandboxing.
 
-## 17. Hiệu năng và thiết kế tích hợp
+## 17. Performance and Integration Design
 
-FFM tránh một số lớp glue code của JNI, nhưng **không có bảo đảm mọi downcall đều nhanh hơn Java thuần**. Chi phí có thể bao gồm:
+FFM avoids some JNI glue layers, yet there is **no guarantee every downcall is faster than pure Java**. Costs can include:
 
-- Lookup/linkage ban đầu và việc tạo `MethodHandle`.
-- Marshalling/unmarshalling giữa giá trị Java và C layouts.
-- Cấp phát/copy dữ liệu từ `String`, `byte[]` sang native memory.
-- Ranh giới chuyển từ Java sang C ở mỗi lần gọi.
-- Đồng bộ, lifetime và callback nếu thư viện yêu cầu.
+- Initial lookup/linkage and creating `MethodHandle` instances.
+- Marshalling/unmarshalling between Java values and C layouts.
+- Allocating/copying data from `String` or `byte[]` into native memory.
+- Crossing the Java-to-C boundary on each call.
+- Synchronization, lifetime management, and callbacks if required by the library.
 
-Các hướng tối ưu có chủ đích:
+Deliberate optimization guidelines:
 
-1. Tạo `Linker`, lookup và `MethodHandle` một lần **theo vòng đời thư viện**, tái sử dụng khi hợp lệ.
-2. Cấp phát buffer trong arena có phạm vi phù hợp; không đưa `Arena.global()` vào mọi lời gọi dẫn đến giữ bộ nhớ không giới hạn.
-3. Với dữ liệu lớn, tránh lặp lại copy qua ranh giới một cách vô ích; xem xét API native có thể xử lý theo chunk hoặc một batch.
-4. Đừng tối ưu nhờ `Linker.Option.critical(...)` khi chưa hiểu rõ giới hạn thời gian thực thi và callback — các native call dài/chặn có thể ảnh hưởng JVM.
-5. Dùng benchmark nghiêm túc và theo dõi **native memory, crashes, throughput, GC và độ trễ đầu-cuối**.
+1. Create the `Linker`, lookups, and `MethodHandle` instances once **for the library's lifecycle**, reusing them where valid.
+2. Allocate buffers in appropriately scoped arenas; do not put `Arena.global()` into every call, which causes unbounded memory retention.
+3. For large data, avoid redundant cross-boundary copies; look for native APIs that process chunks or batches.
+4. Do not optimize with `Linker.Option.critical(...)` without thoroughly understanding execution-time and callback constraints — long or blocking native calls can impact the JVM.
+5. Run rigorous benchmarks and monitor **native memory, crashes, throughput, GC, and end-to-end latency**.
 
-FFM phù hợp khi thư viện native có giá trị thực sự hoặc khi ABI cần tích hợp. Để tính độ dài một `String` Java thông thường, không nên gọi C `strlen`; ví dụ ở mục 8 chỉ nhằm minh họa kiến trúc FFM.
+FFM is appropriate when a native library delivers genuine value or ABI integration is required. To compute the length of an ordinary Java `String`, never call C `strlen`; the example in Section 8 exists purely to illustrate FFM architecture.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Kết quả có thể xảy ra | Cách xử lý |
+| Mistake | Possible Outcome | Fix |
 |---|---|---|
-| Dùng API FFM preview/incubator cũ thay cho `java.lang.foreign` hiện hành | API không còn khớp Java 27 | Dùng FFM chính thức từ JDK 22 trở đi |
-| Không cấp `--enable-native-access` và coi warning là vô hại mãi mãi | Tùy cấu hình có warning hoặc `IllegalCallerException` | Cấp quyền native access tường minh, đúng module |
-| Gọi `strlen` với descriptor trả `JAVA_LONG` trên ABI có `size_t` 32 bit | Sai ABI, có thể lỗi nghiêm trọng | Kiểm tra `canonicalLayouts` và header |
-| Nghĩ `findOrThrow` xác minh kiểu của hàm | Symbol có tên đúng nhưng signature sai | Tự xác minh descriptor từ contract C |
-| Dùng `getString` trên symbol address (0 byte) | Không có vùng nhớ dữ liệu hợp lệ | Chỉ truyền symbol cho linker |
-| Dùng `String.length()` để dự đoán độ dài `strlen` của UTF-8 | Sai với Unicode đa byte hoặc NUL | Phân biệt UTF-16 code unit, UTF-8 byte, NUL |
-| Dùng `MemorySegment.ofArray(bytes)` làm C pointer cho mọi downcall | Heap segment không mặc nhiên chấp nhận như native pointer | Cấp phát native memory và copy phù hợp |
-| Đóng arena trước khi native xử lý xong | Native dùng con trỏ hết hạn | Thiết kế ownership và lifetime, chờ task hoàn tất |
-| Giữ handle từ `libraryLookup` sau khi library arena đóng | Function pointer tới mã có thể không còn hợp lệ | Bảo đảm lifetime của handle không vượt lifetime thư viện |
-| Nghĩ `Arena.ofShared()` làm native library thread-safe | Data race/native crash vẫn có thể xảy ra | Đồng bộ theo native contract |
-| Bỏ qua mã lỗi/`errno` hoặc pointer NULL | Dùng dữ liệu không hợp lệ | Kiểm tra lỗi theo contract |
-| Đo performance bằng một lần gọi native | Kết luận nhiễu hoặc bỏ qua copy/marshalling | Benchmark workload thực tế |
+| Using legacy preview/incubator FFM APIs instead of current `java.lang.foreign` | API no longer matches Java 27 | Use official FFM from JDK 22 onward |
+| Omitting `--enable-native-access` and treating warnings as permanently harmless | Warnings or `IllegalCallerException` depending on configuration | Grant native access explicitly to the right module |
+| Calling `strlen` with a `JAVA_LONG` return descriptor on a 32-bit `size_t` ABI | ABI mismatch, potential severe failure | Inspect `canonicalLayouts` and headers |
+| Assuming `findOrThrow` verifies a function's type | Symbol name exists, yet signature is wrong | Verify descriptor independently from C contract |
+| Calling `getString` on a 0-byte symbol address | No valid data region | Only pass symbol addresses to the linker |
+| Using `String.length()` to predict UTF-8 `strlen` length | Wrong for multi-byte Unicode or embedded NUL | Distinguish UTF-16 code units, UTF-8 bytes, and NUL |
+| Passing `MemorySegment.ofArray(bytes)` as a C pointer to every downcall | Heap segments are not accepted as native pointers by default | Allocate native memory and copy appropriately |
+| Closing the arena before native finishes processing | Native uses an expired pointer | Design ownership and lifetime; await task completion |
+| Retaining a handle from `libraryLookup` after the library arena closes | Function pointer to code may become invalid | Ensure handle lifetime does not exceed library lifetime |
+| Assuming `Arena.ofShared()` makes a native library thread-safe | Data races / native crashes can still occur | Synchronize per the native contract |
+| Ignoring error codes/`errno` or NULL pointers | Consuming invalid data | Check errors per contract |
+| Measuring performance via a single native call | Noisy conclusions or ignoring copy/marshalling costs | Benchmark realistic workloads |
 
-## 19. Bài tập và kiểm tra hiểu bài
+## 19. Exercises and Comprehension Checks
 
-**Bài 1 — Phân tích ABI.** Viết C prototype của `strlen`, cho biết vì sao `size_t` không mặc nhiên là Java `long` trên mọi nền tảng. Trình bày cách dùng `Linker.canonicalLayouts()` và tài liệu ABI để chọn descriptor phù hợp.
+**Exercise 1 — ABI Analysis.** Write the C prototype of `strlen` and explain why `size_t` is not automatically Java `long` on every platform. Explain how to use `Linker.canonicalLayouts()` and ABI documentation to pick an accurate descriptor.
 
-**Bài 2 — Lookup.** Viết chương trình tìm `strlen` bằng `linker.defaultLookup().find(...)` và xử lý trường hợp `Optional.empty()` bằng thông báo rõ ràng. Vì sao không được lấy một địa chỉ khác không liên quan làm fallback?
+**Exercise 2 — Lookup.** Write a program that looks up `strlen` using `linker.defaultLookup().find(...)` and handles `Optional.empty()` with a clear message. Why must you never pick an unrelated address as a fallback?
 
-**Bài 3 — Unicode và NUL.** Dự đoán kết quả `strlen("Café")` khi dùng `arena.allocateFrom(...)` trên UTF-8, so sánh với `String.length()`. Sau đó thử chuỗi có NUL ở giữa: tại sao `strlen` chỉ đếm tới byte NUL đầu tiên?
+**Exercise 3 — Unicode and NUL.** Predict the result of `strlen("Café")` when using `arena.allocateFrom(...)` with UTF-8, compared against `String.length()`. Then test a string containing an embedded NUL: why does `strlen` only count up to the first NUL byte?
 
-**Bài 4 — Lifetime.** Một thư viện C lưu pointer nhận được từ Java để xử lý ở background thread. Điều gì xảy ra nếu Java tạo buffer bằng `Arena.ofConfined()` rồi đóng arena ngay sau downcall? Đề xuất cách đảm bảo native hoàn tất trước khi đóng hoặc tách ownership được quản lý rõ ràng.
+**Exercise 4 — Lifetime.** A C library stores a pointer received from Java to process on a background thread. What happens if Java allocates the buffer using `Arena.ofConfined()` and closes the arena right after the downcall? Propose a way to ensure native finishes before closing or to separate ownership cleanly.
 
-**Bài 5 — Native access.** Nêu lệnh chạy một chương trình FFM thuộc unnamed module và một lệnh khác cấp quyền cho named module `com.example.nativebridge`. Giải thích vì sao bật quyền không làm việc nạp thư viện tùy ý trở nên an toàn.
+**Exercise 5 — Native Access.** Show the command to run an FFM program in an unnamed module and another command granting access to the named module `com.example.nativebridge`. Explain why enabling permission does not make loading arbitrary libraries safe.
 
-**Bài 6 — Refactor adapter.** Tạo một adapter có một phương thức public Java nhận `String` và trả `long`; bên trong adapter chịu trách nhiệm về lookup, descriptor, arena và lỗi khi symbol không tồn tại. Code bên ngoài không được thấy `MemorySegment` hay chi tiết ABI.
+**Exercise 6 — Refactor Adapter.** Create an adapter with a public Java method taking a `String` and returning `long`; internally the adapter handles lookup, descriptor, arena, and missing-symbol errors. External callers must not see `MemorySegment` or ABI details.
 
-### Ma trận kiểm thử gợi ý
+### Suggested Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| `strlen("Hello")` trên ABI được hỗ trợ | Trả 5 |
-| `strlen("Café")` với UTF-8 | Trả số byte, không phải số ký tự |
-| Symbol không tồn tại | Lookup trả empty hoặc báo thiếu symbol |
-| Tắt native access với chế độ deny | Restricted method bị từ chối |
-| Arena đã đóng, Java truy cập segment của nó | Bị từ chối theo kiểm tra lifetime |
-| Thread khác dùng segment confined | Bị từ chối do thread confinement |
-| Native code muốn giữ pointer qua scope | Phải thay đổi thiết kế ownership trước khi gọi |
-| Thay phiên bản shared library | Kiểm tra lại ABI và symbol availability |
-| C library trả mã lỗi hoặc NULL | Adapter chuyển thành kết quả/lỗi Java rõ ràng |
-| Thực thi song song | Tuân thủ cả thread safety của arena lẫn native library |
+| `strlen("Hello")` on a supported ABI | Returns 5 |
+| `strlen("Café")` with UTF-8 | Returns byte count, not character count |
+| Symbol does not exist | Lookup returns empty or reports missing symbol |
+| Native access disabled in deny mode | Restricted method rejected |
+| Arena closed, Java accesses its segment | Rejected by lifetime check |
+| Another thread uses a confined segment | Rejected by thread confinement |
+| Native code wants to retain pointer beyond scope | Ownership design must change before calling |
+| Shared library version changes | Re-verify ABI and symbol availability |
+| C library returns error code or NULL | Adapter translates into clear Java result/error |
+| Concurrent execution | Respects thread safety of both arena and native library |
 
-## 20. Checklist thiết kế lớp gọi native cho Java 27
+## 20. Checklist for Designing a Native Call Layer in Java 27
 
-1. Có thật sự cần native code, hay Java API tương đương đã đáp ứng mục tiêu?
-2. Thư viện có **C ABI** phù hợp và phiên bản/header đáng tin cậy không?
-3. Đã xác định rõ tên symbol, source lookup, OS/CPU và khả năng tìm symbol?
-4. `FunctionDescriptor` có đúng **kích thước, alignment, return type, các arguments, variadic rules**?
-5. Có sử dụng `--enable-native-access` cho đúng module, không dựa vào warning mặc định?
-6. Có giới hạn nguồn và đường dẫn nạp native library để tránh library hijacking?
-7. Native input có đúng encoding, NUL termination, buffer size và alignment?
-8. Ai sở hữu memory segment/pointer? Arena nào được đóng, khi nào và bởi thread nào?
-9. Có callback hoặc background native task giữ pointer/handle sau khi lời gọi kết thúc không?
-10. Khi nhận pointer từ native, có kiểm tra null, size và lifetime trước mọi thao tác đọc không?
-11. Có xử lý mã lỗi và quy ước `errno`/return code của thư viện không?
-12. Có kiểm thử với các ABI nền tảng mục tiêu, kể cả lỗi và dữ liệu biên?
-13. Có giám sát native memory, latency, lỗi thư viện và quy trình graceful shutdown?
-14. Adapter có che được chi tiết native để phần còn lại của ứng dụng tiếp tục dùng API Java rõ ràng không?
+1. Is native code truly necessary, or does a Java API already meet the goal?
+2. Does the library have a suitable **C ABI** and trustworthy version/headers?
+3. Are symbol names, lookup sources, OS/CPU, and symbol availability clearly verified?
+4. Does `FunctionDescriptor` match exact **sizes, alignment, return type, arguments, and variadic rules**?
+5. Is `--enable-native-access` applied to the exact right module without relying on default warnings?
+6. Are native library sources and load paths restricted to prevent library hijacking?
+7. Do native inputs match required encoding, NUL termination, buffer size, and alignment?
+8. Who owns each memory segment/pointer? Which arena closes, when, and by which thread?
+9. Are callbacks or background native tasks retaining pointers/handles after calls return?
+10. When receiving a pointer from native code, are null, size, and lifetime checked before reading?
+11. Are error codes and library `errno`/return conventions handled?
+12. Have tests run across target platform ABIs, including error and boundary cases?
+13. Are native memory, latency, library failures, and graceful shutdown monitored?
+14. Does the adapter hide native details so the rest of the application uses a clean Java API?
 
-**Kết luận:** `SymbolLookup` tìm **địa chỉ symbol**, `FunctionDescriptor` mô tả **chữ ký native theo ABI**, và `Linker` tạo **MethodHandle** để gọi C từ Java hoặc upcall từ C vào Java. Trong Java 27, đây là hướng tích hợp native chính thức và còn phù hợp, nhưng trách nhiệm chính vẫn thuộc về người thiết kế adapter: **đúng ABI, đúng byte layout, đúng lifetime, quyền native access được kiểm soát và thư viện được tin cậy**. API giúp làm rõ ranh giới, không thể loại bỏ mọi nguy cơ từ mã native.
+**Conclusion:** `SymbolLookup` finds **symbol addresses**, `FunctionDescriptor` describes **native ABI signatures**, and `Linker` creates **MethodHandle** instances to call C from Java or upcall from C into Java. In Java 27, this is the official and current native integration path, yet primary responsibility still rests with the adapter designer: **accurate ABI, accurate byte layout, sound lifetimes, controlled native access permissions, and trusted libraries**. The API clarifies the boundary; it cannot eliminate all risks from native code.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Java SE 27 — Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/27/core/foreign-function-and-memory-api.html): tổng quan FFM và các thành phần stable.
-- [Java SE 27 — Linker API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): `nativeLinker`, `defaultLookup`, `downcallHandle`, `upcallStub`, canonical layouts và ABI.
-- [Java SE 27 — SymbolLookup API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/SymbolLookup.html): `find`, `findOrThrow`, `libraryLookup`, `loaderLookup` và `or`.
-- [Java SE 27 — FunctionDescriptor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/FunctionDescriptor.html): `of`, `ofVoid`, argument/return layouts và Java method types.
-- [Java SE 27 — Arena API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): memory scopes, confined/shared/auto/global arenas và vòng đời.
-- [Java SE 27 — MemorySegment API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): native pointers, bounds, lifetime và restricted reinterpret.
-- [Java SE 27 — Gọi hàm C bằng FFM](https://docs.oracle.com/en/java/javase/27/core/calling-c-library-function-foreign-function-and-memory-api.html): ví dụ `strlen` chính thức từ Oracle.
-- [Java SE 27 — Restricted Methods và native access](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): danh sách restricted calls, launcher flags, chính sách warn/deny.
-- [Java SE 27 — Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/27/core/memory-segments-and-arenas.html): quản lý tài nguyên ngoài heap.
-- [Java SE 27 — Checking Native Errors Using errno](https://docs.oracle.com/en/java/javase/27/core/checking-native-errors-using-errno.html): `Linker.Option.captureCallState` và cách báo lỗi C.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): bối cảnh chuẩn hóa FFM ở JDK 22.
+- [Java SE 27 — Foreign Function & Memory API](https://docs.oracle.com/en/java/javase/27/core/foreign-function-and-memory-api.html): FFM overview and stable components.
+- [Java SE 27 — Linker API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): `nativeLinker`, `defaultLookup`, `downcallHandle`, `upcallStub`, canonical layouts, and ABI.
+- [Java SE 27 — SymbolLookup API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/SymbolLookup.html): `find`, `findOrThrow`, `libraryLookup`, `loaderLookup`, and `or`.
+- [Java SE 27 — FunctionDescriptor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/FunctionDescriptor.html): `of`, `ofVoid`, argument/return layouts, and Java method types.
+- [Java SE 27 — Arena API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): memory scopes, confined/shared/auto/global arenas, and lifecycles.
+- [Java SE 27 — MemorySegment API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): native pointers, bounds, lifetime, and restricted reinterpret.
+- [Java SE 27 — Calling a C Library Function with FFM](https://docs.oracle.com/en/java/javase/27/core/calling-c-library-function-foreign-function-and-memory-api.html): official `strlen` example from Oracle.
+- [Java SE 27 — Restricted Methods and Native Access](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): list of restricted calls, launcher flags, warn/deny policies.
+- [Java SE 27 — Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/27/core/memory-segments-and-arenas.html): managing off-heap resources.
+- [Java SE 27 — Checking Native Errors Using errno](https://docs.oracle.com/en/java/javase/27/core/checking-native-errors-using-errno.html): `Linker.Option.captureCallState` and C error reporting.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): context on standardizing FFM in JDK 22.

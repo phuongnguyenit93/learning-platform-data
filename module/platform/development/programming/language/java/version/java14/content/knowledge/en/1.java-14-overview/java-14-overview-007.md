@@ -1,53 +1,53 @@
-# Kiểm chứng hành vi bằng ví dụ nhỏ và dữ liệu biên (Java 14)
+# Verifying Behavior with Minimal Examples and Boundary Data (Java 14)
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể: (1) chuyển một mô tả hành vi thành các kết quả mong đợi kiểm chứng được; (2) tạo ví dụ Java ngắn, chạy độc lập để phân biệt hành vi đúng và sai; (3) chọn dữ liệu thông thường, sát biên và ngoài miền hợp lệ; (4) kiểm tra cả giá trị trả về lẫn ngoại lệ; (5) lưu bằng chứng đủ rõ để tái hiện và sửa lỗi.
+After this lesson, you will be able to: (1) translate a behavioral description into verifiable expected outcomes; (2) write short, standalone Java examples to distinguish correct and incorrect behavior; (3) choose typical, boundary, and out-of-domain inputs; (4) verify both return values and exceptions; (5) record clear enough evidence to reproduce and fix bugs.
 
-Đây là kỹ năng áp dụng lâu dài cho Java. Ví dụ chính dùng **switch expression**, cú pháp được chuẩn hóa trong Java 14 và vẫn được hỗ trợ trên các JDK hiện đại. Bài không phụ thuộc tính năng preview hay API đã lỗi thời.
+This is a lasting Java skill. The main example uses a **switch expression**, syntax standardized in Java 14 and still supported on modern JDKs. The lesson does not rely on preview features or obsolete APIs.
 
-## 1. Kiểm chứng hành vi là kiểm chứng điều gì?
+## 1. What does verifying behavior actually verify?
 
-**Hành vi quan sát được** là những gì chương trình cam kết với đầu vào và trạng thái cụ thể: giá trị trả về, ngoại lệ, thay đổi dữ liệu, đầu ra hoặc tác dụng phụ. Khi kiểm chứng, cần tách ba thứ:
+**Observable behavior** is what a program commits to for specific inputs and state: return values, exceptions, data mutations, outputs, or side effects. When verifying, separate three things:
 
-- **Quy tắc mong đợi (contract):** do yêu cầu bài toán hoặc đặc tả API xác định, không suy ra bằng cách chép lại thuật toán đang kiểm tra.
-- **Đầu vào và điều kiện chạy:** giá trị, kiểu dữ liệu, trạng thái trước khi gọi, phiên bản JDK và các phụ thuộc có liên quan.
-- **Kết quả thực tế:** giá trị, kiểu ngoại lệ, thông điệp (nếu là một phần của contract), trạng thái sau khi gọi và bằng chứng chạy.
+- **Expected rule (contract):** defined by problem requirements or API specifications, not derived by copying the algorithm under test.
+- **Inputs and execution conditions:** values, data types, pre-call state, JDK version, and relevant dependencies.
+- **Actual result:** value, exception type, message (if part of the contract), post-call state, and execution evidence.
 
-Một chương trình in ra kết quả trông hợp lý chưa đủ chứng minh đúng. Kiểm chứng hữu ích phải trả lời: **Với đầu vào X, kết quả nào được mong đợi, vì sao, và điều gì sẽ làm phép kiểm chứng thất bại?**
+A program printing plausible-looking output is not enough to prove correctness. Useful verification must answer: **For input X, what result is expected, why, and what would cause the check to fail?**
 
-Ví dụ: hàm nhận thứ trong tuần theo quy ước ISO từ 1 (thứ Hai) đến 7 (Chủ nhật). Hợp đồng của ta quy định 1–5 là ngày làm việc, 6–7 là cuối tuần, còn số ngoài 1–7 phải ném `IllegalArgumentException`. Kết quả “0 là ngày làm việc” là lỗi ngay cả khi hàm vẫn chạy không có ngoại lệ.
+Example: a function takes an ISO day of the week from 1 (Monday) to 7 (Sunday). Our contract specifies 1–5 as workday, 6–7 as weekend, and numbers outside 1–7 must throw `IllegalArgumentException`. Returning "0 is a workday" is a bug even if the function runs without throwing an exception.
 
-## 2. Cách thiết kế một phép kiểm chứng nhỏ, có sức phát hiện lỗi
+## 2. How to design a small, bug-catching check
 
-1. **Viết contract trước.** Nêu miền giá trị hợp lệ, đầu ra/ngoại lệ tương ứng, quy tắc với giá trị không hợp lệ và liệu hàm có được thay đổi đầu vào hay trạng thái hay không. Nếu đặc tả chưa rõ (ví dụ ngày 0 được chuẩn hóa hay bị từ chối), làm rõ trước khi chọn expected.
-2. **Chia đầu vào thành nhóm tương đương.** Các giá trị dự kiến đi qua cùng quy tắc có thể lấy vài đại diện, nhưng phải giữ các điểm chuyển nhánh. Với ngày ISO: 1–5, 6–7, nhỏ hơn 1 và lớn hơn 7.
-3. **Chọn sát biên.** Với miền nguyên đóng [min, max], ưu tiên `min − 1`, `min`, `min + 1`, `max − 1`, `max`, `max + 1` *khi các giá trị đó biểu diễn được bằng kiểu đang dùng*. Điểm đổi nhóm nội bộ cũng là biên: 5/6 trong ví dụ ngày.
-4. **Tạo ví dụ tối thiểu có thể chạy.** Một lớp, một hàm cần thử, vài dữ liệu cố định và phép đối chiếu rõ ràng thường đủ để tái hiện một vấn đề. Loại bỏ nhập bàn phím, mạng, cơ sở dữ liệu, thời gian thực hoặc trạng thái ngẫu nhiên nếu không phải đối tượng kiểm chứng.
-5. **Đặt expected độc lập với actual.** Không gọi lại chính hàm đang kiểm tra để tính expected. Khi kết quả sai, phép kiểm chứng phải thất bại rõ ràng, ví dụ ném `AssertionError`.
-6. **Chạy, đối chiếu và tái hiện.** Ghi lệnh chạy, phiên bản JDK khi cần, đầu vào gây lỗi, expected, actual hoặc stack trace. Sau khi sửa, chạy lại cả dữ liệu vừa gây lỗi và các dữ liệu đại diện đã đúng trước đó.
+1. **Write the contract first.** State the valid input domain, corresponding outputs/exceptions, rules for invalid values, and whether the function may mutate inputs or state. If the specification is unclear (for example, whether day 0 is normalized or rejected), clarify it before choosing expected results.
+2. **Partition inputs into equivalence classes.** Values expected to follow the same rule can be represented by a few samples, while keeping branch transition points. For ISO days: 1–5, 6–7, less than 1, and greater than 7.
+3. **Pick boundary values.** For a closed integer range [min, max], prioritize `min − 1`, `min`, `min + 1`, `max − 1`, `max`, `max + 1` *when those values are representable in the type used*. Internal group transition points are boundaries too: 5/6 in the day example.
+4. **Build a minimal runnable example.** One class, one method under test, a few fixed inputs, and a clear comparison are usually enough to reproduce an issue. Remove keyboard input, networking, databases, wall-clock time, or random state unless those are what you are testing.
+5. **Keep expected independent from actual.** Never call the function under test to compute the expected value. When the result is wrong, the check must fail loudly, for example by throwing `AssertionError`.
+6. **Run, compare, and reproduce.** Record the command used, JDK version when relevant, failing input, expected, actual, or stack trace. After fixing, re-run both the previously failing input and the previously passing representative inputs.
 
-Cần **ít ví dụ nhưng có chủ đích**, chứ không phải chỉ một đầu vào “đẹp”. Các ca kiểm chứng ở đường biên thường phát hiện lỗi so sánh `<`/`<=`, đảo nhóm, bỏ sót `default`, xử lý ngoại lệ hoặc tràn số.
+You need **a few purposeful examples**, not just one "happy-path" input. Boundary test cases frequently catch `<`/`<=` bugs, swapped categories, missing `default` branches, exception-handling errors, or integer overflow.
 
-## 3. Ví dụ hoàn chỉnh: kiểm chứng switch expression của Java 14
+## 3. Complete example: verifying a Java 14 switch expression
 
-### Hợp đồng và bộ ca
+### Contract and test cases
 
-Xây dựng phương thức `classifyIsoDay(int day)`:
+Build the method `classifyIsoDay(int day)`:
 
-| Đầu vào | Kết quả mong đợi | Vai trò |
+| Input | Expected result | Role |
 | --- | --- | --- |
-| `1` | `WORKDAY` | Biên dưới hợp lệ |
-| `5` | `WORKDAY` | Ngay trước ranh giới đổi nhóm |
-| `6` | `WEEKEND` | Ngay sau ranh giới đổi nhóm |
-| `7` | `WEEKEND` | Biên trên hợp lệ |
-| `0` | `IllegalArgumentException` | Ngay dưới miền hợp lệ |
-| `8` | `IllegalArgumentException` | Ngay trên miền hợp lệ |
-| `-1` | `IllegalArgumentException` | Một đầu vào âm khác |
+| `1` | `WORKDAY` | Valid lower bound |
+| `5` | `WORKDAY` | Immediately before group boundary |
+| `6` | `WEEKEND` | Immediately after group boundary |
+| `7` | `WEEKEND` | Valid upper bound |
+| `0` | `IllegalArgumentException` | Immediately below valid range |
+| `8` | `IllegalArgumentException` | Immediately above valid range |
+| `-1` | `IllegalArgumentException` | Another negative input |
 
-Ví dụ này kiểm chứng giá trị trả về và **chủ động xác nhận ngoại lệ mong đợi**; ngoại lệ đúng loại trong một ca không hợp lệ là PASS. Thông điệp ngoại lệ cũng được đối chiếu vì *contract của ví dụ này* quy định nó; với API khác, chỉ bắt buộc kiểm tra thông điệp nếu đặc tả thực sự cam kết.
+This example checks return values and **explicitly verifies expected exceptions**; an exception of the right type on an invalid case is a PASS. The exception message is also checked because *this example's contract* specifies it; for other APIs, check the message only if the specification truly commits to it.
 
-Tạo tệp **`BoundaryChecks.java`**:
+Create the file **`BoundaryChecks.java`**:
 
 ```java
 public final class BoundaryChecks {
@@ -104,16 +104,16 @@ public final class BoundaryChecks {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp, với **JDK 17+**:
+Compile and run from the directory containing the file, with **JDK 17+**:
 
 ```bash
 javac --release 14 BoundaryChecks.java
 java BoundaryChecks
 ```
 
-Lệnh `--release 14` yêu cầu trình biên dịch dùng mức ngôn ngữ và tập API tương thích Java 14 cho ví dụ này. Nó **không thay thế** việc chạy thực tế trên JDK 14 nếu bạn đang nghiên cứu khác biệt runtime giữa các phiên bản. Nếu đang sử dụng trực tiếp JDK 14, có thể chạy `javac BoundaryChecks.java` rồi `java BoundaryChecks`.
+The `--release 14` flag instructs the compiler to use the Java 14-compatible language level and API set for this example. It **does not replace** actually running on JDK 14 if you are investigating runtime differences between versions. If using JDK 14 directly, you can run `javac BoundaryChecks.java` followed by `java BoundaryChecks`.
 
-**Stdout mong đợi:**
+**Expected stdout:**
 
 ```text
 PASS day=1 -> WORKDAY
@@ -126,87 +126,87 @@ PASS day=-1 -> IllegalArgumentException
 ALL 7 CHECKS PASSED
 ```
 
-### Vì sao ví dụ chứng minh được điều cần kiểm tra?
+### Why does this example prove what needs to be tested?
 
-- `switch` **trả về giá trị**; các nhánh mũi tên `->` không bị rơi xuyên qua nhánh tiếp theo (fall-through). Đây là hành vi ổn định của switch expression từ Java 14.
-- `5` và `6` nằm hai phía điểm đổi nhóm; chỉ thử `2` và `7` sẽ dễ bỏ sót lỗi phân loại tại ranh giới.
-- `0` và `8` sát hai đầu miền được phép; thêm `-1` giúp kiểm tra cả nhóm số âm.
-- `expectType` dùng chuỗi expected cố định, không lấy expected bằng cách gọi lại `classifyIsoDay`. Sai khác sẽ dừng chương trình bằng `AssertionError`.
-- `expectInvalid` sẽ thất bại nếu hàm *không ném* ngoại lệ hoặc ném ngoại lệ có thông điệp khác quy định. Một loại ngoại lệ không đúng cũng làm phép kiểm chứng thất bại thay vì được coi là PASS.
-- Dòng `ALL 7 CHECKS PASSED` chỉ được thực thi sau khi cả bảy ca hoàn tất. Đây là bằng chứng chạy của **bảy ca đã định nghĩa**, không phải bằng chứng rằng mọi đầu vào khả dĩ đều đã được kiểm tra.
+- `switch` **returns a value**; the `->` arrow branches do not fall through to the next branch. This is the stable behavior of switch expressions since Java 14.
+- `5` and `6` sit on opposite sides of the category change; testing only `2` and `7` would easily miss a boundary classification error.
+- `0` and `8` sit right outside both ends of the allowed range; adding `-1` also checks the negative-number group.
+- `expectType` uses fixed expected strings rather than computing expected by calling `classifyIsoDay`. A mismatch halts the program with `AssertionError`.
+- `expectInvalid` fails if the method *does not throw* an exception or throws one with a different message than specified. A wrong exception type also causes the check to fail rather than being counted as a PASS.
+- The line `ALL 7 CHECKS PASSED` executes only after all seven cases finish. This is runtime evidence for **the seven defined cases**, not proof that every possible input has been tested.
 
-**Thử cố ý gây lỗi:** đổi `case 6, 7` thành chỉ `case 7`, và để `6` rơi vào `default`. Chạy lại; ca `expectType(6, "WEEKEND")` sẽ thất bại. Khôi phục mã đúng sau thí nghiệm. Một phép kiểm chứng tốt phải phát hiện được lỗi mà nó tuyên bố bảo vệ.
+**Try introducing an intentional bug:** change `case 6, 7` to just `case 7`, letting `6` fall into `default`. Re-run; the `expectType(6, "WEEKEND")` check will fail. Restore the correct code after the experiment. A good verification check must catch the bug it claims to guard against.
 
-## 4. Chọn dữ liệu biên theo từng kiểu bài toán
+## 4. Choosing boundary data by problem category
 
-Không áp dụng cùng một bảng dữ liệu cho mọi API. Biên có thể là giới hạn số học, thay đổi điều kiện, độ dài, trạng thái hay một trường hợp đặc biệt của kiểu dữ liệu.
+Do not apply the same input table to every API. Boundaries can be numeric limits, condition transitions, lengths, states, or special cases of a data type.
 
-| Kiểu dữ liệu / hành vi | Ca tiêu biểu | Điều cần xác nhận |
+| Data type / behavior | Representative cases | What to confirm |
 | --- | --- | --- |
-| Số nguyên giới hạn `0..100` | `-1, 0, 1, 99, 100, 101` | Điều kiện biên bao gồm hay loại trừ đầu mút; quy định với giá trị ngoài miền |
-| Tràn số nguyên | `Integer.MAX_VALUE + 1` | Phép cộng `int` có thể tràn và quay vòng; nếu contract yêu cầu phát hiện tràn, dùng `Math.addExact` và kiểm tra `ArithmeticException` |
-| Số nguyên nhỏ nhất | `Integer.MIN_VALUE` | `Math.abs(Integer.MIN_VALUE)` vẫn âm vì trị tuyệt đối toán học không biểu diễn được trong `int`; cân nhắc mở rộng sang `long` trước khi lấy trị tuyệt đối |
-| Chuỗi | `null`, `""`, `" "`, một ký tự, Unicode | Phân biệt không có đối tượng, chuỗi rỗng và chuỗi chỉ chứa khoảng trắng; `isEmpty()` khác `isBlank()` |
-| Tập hợp / mảng | Rỗng, 1 phần tử, nhiều phần tử, chỉ số `-1` hoặc `size` | Hành vi tìm kiếm, truy cập sai chỉ số, cập nhật dữ liệu, thứ tự phần tử |
-| Kiểu thực | `0.0`, `-0.0`, `NaN`, vô cực, số gần ngưỡng | Không so sánh gần bằng bằng `==` trong phép tính có sai số; `NaN == NaN` là `false` |
-| Ngày / thời gian | Cuối tháng, năm nhuận, thời điểm chuyển ngày hoặc múi giờ | Dùng `java.time`; xác định rõ zone và quy tắc hợp lệ, không phụ thuộc đồng hồ máy khi không cần |
-| Tham số đối tượng | `null` và đối tượng hợp lệ | API cho phép `null` hay ném ngoại lệ? Đừng tự suy đoán; xem contract |
-| Dữ liệu bất biến | Danh sách tạo bởi `List.of(...)` | Không cho sửa cấu trúc, không nhận phần tử `null`; kiểm tra ngoại lệ nếu đó là yêu cầu của bài toán |
-| Trạng thái / thứ tự thao tác | Gọi một lần, lặp lại, gọi sai thứ tự | Kết quả có phụ thuộc trạng thái ban đầu, thay đổi ngoài ý muốn hoặc dữ liệu dùng chung không? |
+| Bounded integer `0..100` | `-1, 0, 1, 99, 100, 101` | Whether boundary conditions include or exclude endpoints; rules for out-of-range values |
+| Integer overflow | `Integer.MAX_VALUE + 1` | `int` addition can overflow and wrap around; if the contract requires overflow detection, use `Math.addExact` and assert `ArithmeticException` |
+| Minimum integer | `Integer.MIN_VALUE` | `Math.abs(Integer.MIN_VALUE)` stays negative because the mathematical absolute value does not fit in `int`; consider widening to `long` before taking the absolute value |
+| Strings | `null`, `""`, `" "`, single char, Unicode | Distinguish absent object, empty string, and whitespace-only string; `isEmpty()` differs from `isBlank()` |
+| Collections / arrays | Empty, 1 element, multiple elements, index `-1` or `size` | Search behavior, out-of-bounds access, updates, element ordering |
+| Floating-point | `0.0`, `-0.0`, `NaN`, infinity, values near threshold | Do not compare approximate values with `==` when rounding error exists; `NaN == NaN` is `false` |
+| Date / time | End of month, leap year, day or timezone transitions | Use `java.time`; specify zone and validity rules explicitly, avoiding unnecessary dependence on the system clock |
+| Object parameters | `null` and valid objects | Does the API allow `null` or throw an exception? Do not guess; read the contract |
+| Immutable data | Lists created with `List.of(...)` | Disallows structural mutation and `null` elements; verify exceptions if part of requirements |
+| State / operation order | Single call, repeated calls, out-of-order calls | Whether results depend on initial state, unintended mutations, or shared data |
 
-Hai ví dụ rất nhỏ về biên số nguyên (API này vẫn hiện hành):
+Two tiny examples of integer boundaries (these APIs remain current):
 
 ```java
 int wrapped = Integer.MAX_VALUE + 1;
-// wrapped == Integer.MIN_VALUE (tràn số của int)
+// wrapped == Integer.MIN_VALUE (int overflow)
 
 long safe = Math.abs((long) Integer.MIN_VALUE);
 // safe == 2147483648L
 
 // Math.addExact(Integer.MAX_VALUE, 1)
-// sẽ ném ArithmeticException thay vì im lặng tràn.
+// will throw ArithmeticException instead of silently overflowing.
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình Java độc lập: có thể đặt vào một phương thức nếu muốn thử. Chú ý ép sang `long` **trước** khi gọi `Math.abs`; nếu gọi `Math.abs(int)` trước rồi mới ép kiểu, giá trị đã sai từ bước trước.
+This is an **illustrative snippet**, not a standalone Java program: you can place it inside a method to experiment. Note the cast to `long` **before** calling `Math.abs`; if you call `Math.abs(int)` first and cast afterward, the value is already wrong from the previous step.
 
-Với biên số học, đừng tính `max + 1` bằng chính kiểu dữ liệu mà nó không biểu diễn được nếu mục tiêu là xây dựng giá trị mong đợi. Hãy dùng kiểu rộng hơn (khi đủ sức chứa), `BigInteger`, hoặc xác nhận ngoại lệ theo contract.
+For arithmetic boundaries, do not compute `max + 1` using the very type that cannot represent it when building an expected value. Use a wider type (when it has enough capacity), `BigInteger`, or assert the exception per the contract.
 
-## 5. Từ ví dụ tái hiện đến kiểm thử đáng tin
+## 5. From minimal reproducers to reliable tests
 
-**Ví dụ nhỏ để tái hiện lỗi (minimal reproducer)** nên chỉ chứa dữ liệu gây lỗi, lời gọi đang xét và phép kiểm tra có thể thất bại. Khi mã thực tế có nhiều lớp, hãy rút gọn từng phần nhưng giữ nguyên điều kiện cần để lỗi xuất hiện. Ghi giá trị đầu vào thật, thay vì chỉ ghi “thỉnh thoảng lỗi”.
+**A minimal reproducer** should contain only the failing input, the call under investigation, and a check that can fail. When real code spans multiple layers, trim parts away while keeping the exact condition needed for the bug to surface. Record actual input values rather than just noting "fails occasionally."
 
-**Đối chiếu không chỉ bằng mắt:** `System.out.println` giúp quan sát, nhưng không thay thế assert. Từ khóa Java `assert` bị tắt theo mặc định nếu không chạy với `-ea`. Vì thế mã ví dụ chủ động ném `AssertionError`; nó kiểm tra được khi chạy bằng lệnh `java BoundaryChecks` như hướng dẫn. Trong dự án thực tế, có thể chuyển cùng contract và bảng dữ liệu sang JUnit Jupiter bằng parameterized tests và `assertThrows`; khi dùng framework cần khai báo dependency và chạy bằng test runner của dự án.
+**Compare programmatically, not just by eye:** `System.out.println` helps observation, but does not replace assertions. Java's `assert` keyword is disabled by default unless run with `-ea`. That is why the example explicitly throws `AssertionError`; it verifies directly when run with `java BoundaryChecks` as instructed. In real projects, you can translate the same contract and data table to JUnit Jupiter using parameterized tests and `assertThrows`; when using a framework, declare the dependency and run it with the project's test runner.
 
-**Phân loại lỗi sau khi kiểm tra:** nếu actual khác expected, tìm xem sai ở đặc tả, dữ liệu thử, phép so sánh hay mã cần kiểm tra. Không sửa expected chỉ để phép kiểm tra có màu xanh. Với ngoại lệ, đọc cả loại ngoại lệ và vị trí phát sinh trong stack trace; đôi khi lỗi xuất hiện ở bước chuẩn bị dữ liệu chứ không phải nhánh đang xét.
+**Triage failures after a check:** if actual differs from expected, investigate whether the mistake is in the specification, test data, comparison logic, or code under test. Do not change expected values just to make a check pass. For exceptions, check both the exception type and the origin in the stack trace; sometimes the failure happens during test-data setup rather than in the branch under examination.
 
-**Kiểm tra tính tái hiện:** ghi `java -version`, lệnh biên dịch/chạy, một tệp nguồn ngắn và kết quả thực tế. Khi phụ thuộc phiên bản JDK, hãy kiểm tra riêng ở đúng runtime cần hỗ trợ. Thử trên nhiều phiên bản chỉ có ý nghĩa nếu hành vi hoặc khả năng tương thích là một phần của yêu cầu.
+**Verify reproducibility:** record `java -version`, compile/run commands, a short source file, and the actual output. When behavior depends on the JDK version, test separately on the exact supported runtime. Testing across multiple versions is meaningful only when runtime behavior or compatibility is part of the requirement.
 
-**Bổ sung sau khi đã có kiểm tra nhỏ:** tích hợp vào bộ kiểm thử tự động, thêm regression test cho lỗi vừa sửa, chạy kiểm thử với các nhóm dữ liệu khác và kiểm chứng tác dụng phụ nếu có. Ví dụ nhỏ không thay được kiểm thử tích hợp, kiểm thử đồng thời, hiệu năng hay bảo mật khi các thuộc tính ấy nằm trong yêu cầu.
+**Follow up after the minimal check:** integrate into the automated test suite, add a regression test for the fixed bug, test additional input partitions, and verify side effects if applicable. Minimal examples do not replace integration, concurrency, performance, or security testing when those properties are required.
 
-## 6. Những sai lầm thường gặp và cách tránh
+## 6. Common mistakes and how to avoid them
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| Chỉ thử một giá trị bình thường | Bỏ sót điều kiện `<=`/`<`, phân nhánh sát biên | Thử ngay dưới, đúng tại và ngay trên biên |
-| Không xác định expected trước khi chạy | Dễ coi kết quả bất kỳ là “đúng” | Viết contract và bảng expected độc lập |
-| Bắt `Exception` quá rộng rồi coi là PASS | Có thể che giấu lỗi khác bản chất | Kiểm tra đúng kiểu ngoại lệ và thông tin contract yêu cầu |
-| Chỉ in kết quả ra console | Không tự động báo lỗi khi expected khác actual | Dùng phép so sánh và assert hoạt động chắc chắn |
-| Lẫn `null` với `""` hoặc chuỗi trắng | Dễ gây `NullPointerException` hoặc phân loại sai | Tách rõ các nhóm theo hợp đồng của API |
-| Phụ thuộc thời gian, locale hoặc dữ liệu ngẫu nhiên | Kết quả không lặp lại ổn định | Cố định đầu vào; cấp `Clock`/`ZoneId` khi cần |
-| Khẳng định tương thích JDK chỉ nhờ biên dịch | Biên dịch không xác nhận hành vi runtime | Chạy trên runtime thực tế cần hỗ trợ khi có yêu cầu |
-| Sao chép output mong đợi từ output thực tế | Kiểm tra không có khả năng bắt lỗi | Tính expected từ quy tắc nghiệp vụ/đặc tả độc lập |
-| Chỉnh nhiều thứ trước khi chạy lại | Khó xác định sửa đổi nào làm thay đổi kết quả | Sửa nhỏ, chạy lại ca gây lỗi và bộ ca đại diện |
+| Testing only a normal value | Misses `<=`/`<` conditions and branching near boundaries | Test just below, right at, and just above boundaries |
+| Not defining expected before running | Easy to treat arbitrary output as "correct" | Write the contract and expected table independently |
+| Catching `Exception` too broadly and treating as PASS | Can mask an unrelated failure | Verify the exact exception type and contract-mandated details |
+| Only printing results to console | Does not fail automatically when expected differs from actual | Use comparisons and assertions that always execute |
+| Mixing up `null` with `""` or blank strings | Easily causes `NullPointerException` or misclassification | Separate groups clearly per the API contract |
+| Depending on wall-clock time, locale, or random data | Results are not reliably repeatable | Fix inputs; supply `Clock`/`ZoneId` when needed |
+| Claiming JDK compatibility from compilation alone | Compiling does not confirm runtime behavior | Run on the actual target runtime when required |
+| Copying expected output from actual output | The check has no bug-detection power | Compute expected from business rules/specs independently |
+| Changing multiple things before re-running | Hard to tell which edit changed the outcome | Make small edits, re-run the failing case and representative suite |
 
-## 7. Bài tự luyện và tiêu chí hoàn thành
+## 7. Self-practice and completion criteria
 
-Hãy tự viết hàm `shippingFee(int itemCount)` theo contract ví dụ: số lượng `< 0` ném `IllegalArgumentException`; `0` trả về `0`; `1..4` trả về `20_000`; từ `5` trở lên trả về `0`. Soạn bảng expected **trước** khi code và kiểm chứng ít nhất các ca `-1, 0, 1, 4, 5, 6`. Nếu người dùng có thể truyền số lượng rất lớn, hãy kiểm tra thêm `Integer.MAX_VALUE`; tránh thao tác số học không cần thiết có thể tràn. Đây là bài thực hành đặt contract và kiểm tra đúng ngưỡng, không phải quy tắc phí vận chuyển ngoài đời.
+Write a function `shippingFee(int itemCount)` following a sample contract: quantity `< 0` throws `IllegalArgumentException`; `0` returns `0`; `1..4` returns `20_000`; `5` or more returns `0`. Draft the expected table **before** coding and verify at least the cases `-1, 0, 1, 4, 5, 6`. If users can pass very large quantities, also test `Integer.MAX_VALUE`; avoid unnecessary arithmetic that could overflow. This is an exercise in defining contracts and checking exact thresholds, not a real-world shipping fee rule.
 
-Một bài kiểm chứng đạt yêu cầu khi có đủ:
+A verification exercise is complete when it includes:
 
-- Contract nói rõ đầu vào hợp lệ/không hợp lệ, kết quả và ngoại lệ mong đợi.
-- Ít nhất một ca bình thường, các ca sát mọi biên quan trọng và ca sai đầu vào phù hợp với kiểu dữ liệu.
-- Mã ngắn có thể biên dịch/chạy, phép đối chiếu tự báo thất bại và stdout hoặc kết quả test tái hiện được.
-- Expected độc lập với phần đang kiểm tra; khi cố ý đưa một lỗi vào nhánh biên, test liên quan phải phát hiện.
-- Nếu thay đổi mã, chạy lại ca gây lỗi và các ca đã đúng; nếu yêu cầu phụ thuộc runtime, ghi và kiểm tra phiên bản JDK cần hỗ trợ.
+- A contract clearly stating valid/invalid inputs, expected results, and exceptions.
+- At least one typical case, cases adjacent to every important boundary, and invalid inputs suited to the data type.
+- Short compilable/runnable code, a check that reports failures automatically, and reproducible stdout or test results.
+- Expected values independent of the code under test; when an intentional bug is injected into a boundary branch, the corresponding test must detect it.
+- Whenever code changes, re-run the failing case and previously passing cases; if requirements depend on runtime, record and test the required JDK version.
 
-Tư duy cốt lõi: **mỗi ví dụ nhỏ phải trả lời một câu hỏi rõ ràng; mỗi dữ liệu biên phải nhắm đến một giả định dễ sai; mỗi PASS phải có phép đối chiếu thực sự.**
+Core mindset: **every minimal example must answer a clear question; every boundary input must target an error-prone assumption; every PASS must come from a real check.**

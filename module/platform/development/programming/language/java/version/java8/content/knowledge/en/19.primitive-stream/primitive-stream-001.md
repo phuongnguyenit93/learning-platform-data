@@ -1,51 +1,51 @@
-# IntStream, LongStream và DoubleStream trong Java
+# IntStream, LongStream, and DoubleStream in Java
 
-**Chủ đề cha:** Primitive Stream. Bài viết giải thích ba primitive stream còn được hỗ trợ đầy đủ trong Java hiện đại: `IntStream`, `LongStream` và `DoubleStream`. Chúng xuất hiện từ Java 8; các ví dụ Java chạy được với JDK 17 trở lên. Các phương thức bổ sung ở phiên bản sau được ghi rõ để không nhầm với API Java 8.
+**Parent topic:** Primitive Stream. This article explains the three primitive streams still fully supported in modern Java: `IntStream`, `LongStream`, and `DoubleStream`. They were introduced in Java 8; the Java examples run on JDK 17 and later. Methods added in later versions are explicitly noted so they are not confused with the Java 8 API.
 
-## 1. Primitive Stream là gì và vì sao cần thiết?
+## 1. What Is a Primitive Stream and Why Is It Needed?
 
-`Stream<T>` là luồng tham chiếu tới các đối tượng thuộc kiểu `T`. Generic không thể nhận kiểu nguyên thủy như `int`, `long` hay `double`; vì vậy `Stream<Integer>` không phải `IntStream`. Java có ba specialization giúp làm việc trực tiếp với số nguyên thủy:
+`Stream<T>` is a stream of references to objects of type `T`. Generics cannot accept primitive types such as `int`, `long`, or `double`; therefore, `Stream<Integer>` is not `IntStream`. Java has three specializations that work directly with primitive numbers:
 
-| Luồng | Kiểu phần tử | Kiểu wrapper tương ứng | Sử dụng điển hình |
+| Stream | Element type | Corresponding wrapper type | Typical use |
 | --- | --- | --- | --- |
-| `IntStream` | `int` | `Integer` | Điểm số, số lượng, chỉ số phần tử |
-| `LongStream` | `long` | `Long` | Số lượng lớn, timestamp số nguyên, tổng vượt miền `int` |
-| `DoubleStream` | `double` | `Double` | Giá trị đo, thống kê số thực, trung bình |
+| `IntStream` | `int` | `Integer` | Scores, counts, element indices |
+| `LongStream` | `long` | `Long` | Large counts, integer timestamps, sums exceeding the `int` range |
+| `DoubleStream` | `double` | `Double` | Measurements, floating-point statistics, averages |
 
-Cả ba đều nằm trong `java.util.stream`, kế thừa `BaseStream` và giữ mô hình pipeline của Stream API: **source → intermediate operations → terminal operation**. Các phương thức như `filter`, `map`, `sorted`, `limit` thường lazy; chúng thực hiện công việc khi có terminal operation như `sum`, `average`, `count` hoặc `toArray`.
+All three reside in `java.util.stream`, extend `BaseStream`, and preserve the Stream API pipeline model: **source → intermediate operations → terminal operation**. Methods such as `filter`, `map`, `sorted`, and `limit` are typically lazy; they perform work when a terminal operation such as `sum`, `average`, `count`, or `toArray` is invoked.
 
-**Lợi ích:** giảm nhu cầu boxing (`int` → `Integer`) và unboxing (`Integer` → `int`) trong pipeline số học; có sẵn các terminal operation chuyên biệt như `sum()`, `average()`, `summaryStatistics()`. Tuy nhiên hiệu năng thực tế còn tùy dữ liệu và JVM/JIT; đừng kết luận primitive stream luôn nhanh hơn vòng `for` khi chưa benchmark.
+**Benefits:** reduces the need for boxing (`int` → `Integer`) and unboxing (`Integer` → `int`) in numeric pipelines; provides built-in specialized terminal operations such as `sum()`, `average()`, and `summaryStatistics()`. However, actual performance depends on data and the JVM/JIT; do not conclude that primitive streams are always faster than a `for` loop without benchmarking.
 
-Không có `FloatStream`, `ByteStream` hoặc `BooleanStream` trong Java Stream API. Với `byte`, `short`, `char`, nhiều thao tác số học có thể dùng `IntStream`; với `float` có thể mở rộng thành `double` nếu nghiệp vụ chấp nhận, hoặc dùng các cấu trúc khác khi cần bảo toàn kiểu/độ chính xác.
+There is no `FloatStream`, `ByteStream`, or `BooleanStream` in the Java Stream API. For `byte`, `short`, and `char`, many arithmetic operations can use `IntStream`; `float` can be widened to `double` if business requirements allow it, or other structures can be used when type/precision must be preserved.
 
-**Quy tắc vòng đời:** giống object stream, một primitive stream được tiêu thụ **chỉ một lần**. Gọi `sum()` rồi `average()` trên cùng một đối tượng stream là không hợp lệ; muốn tính hai phép độc lập, tạo lại stream từ nguồn hoặc dùng `summaryStatistics()` trong một lượt.
+**Lifecycle rule:** like object streams, a primitive stream is consumed **only once**. Calling `sum()` and then `average()` on the same stream instance is invalid; to compute two independent operations, recreate the stream from the source or use `summaryStatistics()` in a single pass.
 
-## 2. Tạo các primitive stream
+## 2. Creating Primitive Streams
 
-### 2.1. Nguồn thường gặp
+### 2.1. Common Sources
 
-| Cách tạo | `IntStream` | `LongStream` | `DoubleStream` |
+| Creation method | `IntStream` | `LongStream` | `DoubleStream` |
 | --- | --- | --- | --- |
-| Các giá trị có sẵn | `IntStream.of(1, 2, 3)` | `LongStream.of(1L, 2L)` | `DoubleStream.of(1.5, 2.5)` |
-| Rỗng | `IntStream.empty()` | `LongStream.empty()` | `DoubleStream.empty()` |
-| Mảng nguyên thủy | `Arrays.stream(int[])` | `Arrays.stream(long[])` | `Arrays.stream(double[])` |
+| Known values | `IntStream.of(1, 2, 3)` | `LongStream.of(1L, 2L)` | `DoubleStream.of(1.5, 2.5)` |
+| Empty | `IntStream.empty()` | `LongStream.empty()` | `DoubleStream.empty()` |
+| Primitive array | `Arrays.stream(int[])` | `Arrays.stream(long[])` | `Arrays.stream(double[])` |
 | Builder | `IntStream.builder()` | `LongStream.builder()` | `DoubleStream.builder()` |
-| Lặp từ seed | `IntStream.iterate(seed, op)` | `LongStream.iterate(seed, op)` | `DoubleStream.iterate(seed, op)` |
-| Từ supplier | `IntStream.generate(supplier)` | `LongStream.generate(supplier)` | `DoubleStream.generate(supplier)` |
+| Iterate from seed | `IntStream.iterate(seed, op)` | `LongStream.iterate(seed, op)` | `DoubleStream.iterate(seed, op)` |
+| From supplier | `IntStream.generate(supplier)` | `LongStream.generate(supplier)` | `DoubleStream.generate(supplier)` |
 
-Ví dụ `IntStream.generate(() -> 1).limit(3)` sinh ba số 1. `iterate(seed, next)` và `generate(...)` có thể tạo luồng vô hạn; trước `sum`, `toArray` hoặc `forEach` yêu cầu duyệt hết, phải có giới hạn/điều kiện dừng thích hợp.
+For example, `IntStream.generate(() -> 1).limit(3)` generates three 1s. `iterate(seed, next)` and `generate(...)` can produce infinite streams; before `sum`, `toArray`, or `forEach` that require traversing all elements, an appropriate limit or stopping condition must be applied.
 
-Từ Java 9 có thêm `iterate(seed, hasNext, next)` để tạo dãy hữu hạn theo điều kiện; `takeWhile` và `dropWhile` cũng có từ Java 9. Đây là các API vẫn áp dụng hôm nay, nhưng không có trong bản Java 8 ban đầu.
+Since Java 9, `iterate(seed, hasNext, next)` was added to create finite sequences by condition; `takeWhile` and `dropWhile` also exist since Java 9. These are APIs still applicable today, though they were not in the original Java 8 release.
 
-### 2.2. Khoảng số nguyên: `range` và `rangeClosed`
+### 2.2. Integer Ranges: `range` and `rangeClosed`
 
-`IntStream` và `LongStream` hỗ trợ:
+`IntStream` and `LongStream` support:
 
-- `range(startInclusive, endExclusive)`: lấy từ start **đến trước** end.
-- `rangeClosed(startInclusive, endInclusive)`: lấy **cả** start và end khi start không lớn hơn end.
-- `DoubleStream` **không có** hai factory `range` này. Khi cần dãy số thực theo bước, có thể tạo dãy chỉ số từ `IntStream.range(...)` và ánh xạ sang `double`, đồng thời xét sai số tính toán.
+- `range(startInclusive, endExclusive)`: includes from start **up to before** end.
+- `rangeClosed(startInclusive, endInclusive)`: includes **both** start and end when start is not greater than end.
+- `DoubleStream` **does not have** these two `range` factories. When a stepped sequence of floating-point numbers is needed, you can generate an index sequence with `IntStream.range(...)` and map it to `double`, while accounting for rounding errors.
 
-Ví dụ:
+Example:
 
 ```java
 IntStream.range(2, 6).toArray();       // [2, 3, 4, 5]
@@ -53,33 +53,33 @@ IntStream.rangeClosed(2, 6).toArray(); // [2, 3, 4, 5, 6]
 LongStream.range(0L, 3L).toArray();    // [0, 1, 2]
 ```
 
-Ba dòng trên là **đoạn mã minh họa bên trong phương thức**, cần import `IntStream` và `LongStream`. Kết quả chú thích mô tả các mảng trả về. Nếu chỉ cần tổng/đếm một khoảng rất lớn, đừng gọi `toArray()` để đưa mọi phần tử vào bộ nhớ.
+The three lines above are **illustrative snippets inside a method**, requiring imports for `IntStream` and `LongStream`. The comment results describe the returned arrays. If you only need the sum or count of a very large range, do not call `toArray()` to load every element into memory.
 
-### 2.3. Primitive stream từ đối tượng
+### 2.3. Primitive Streams from Objects
 
-Khi nguồn là `List<Order>`, dùng `mapToInt(Order::quantity)`, `mapToLong(Order::amount)` hoặc `mapToDouble(Order::weight)` sau `list.stream()`. Phương thức `String.chars()` và `String.codePoints()` cũng trả `IntStream`, nhưng chúng khác nhau ở Unicode: `chars()` là đơn vị mã UTF-16, trong khi `codePoints()` là điểm mã Unicode. Một ký tự bổ sung ngoài BMP chiếm hai đơn vị UTF-16 nên số phần tử có thể khác nhau.
+When the source is a `List<Order>`, use `mapToInt(Order::quantity)`, `mapToLong(Order::amount)`, or `mapToDouble(Order::weight)` after `list.stream()`. The methods `String.chars()` and `String.codePoints()` also return an `IntStream`, but they differ in Unicode handling: `chars()` produces UTF-16 code units, whereas `codePoints()` produces Unicode code points. A supplementary character outside the BMP occupies two UTF-16 units, so element counts can differ.
 
-## 3. Intermediate operation: gần giống nhau nhưng có kiểu hàm chuyên biệt
+## 3. Intermediate Operations: Similar Pattern with Specialized Functional Interfaces
 
-| Tác vụ | `IntStream` | Ghi chú |
+| Task | `IntStream` | Notes |
 | --- | --- | --- |
-| Lọc phần tử | `filter(n -> n % 2 == 0)` | Nhận `IntPredicate` |
-| Biến đổi cùng kiểu | `map(n -> n * 2)` | Nhận `IntUnaryOperator`, trả `IntStream` |
-| Một thành nhiều | `flatMap(n -> IntStream.of(n, -n))` | Hàm sinh `IntStream` |
-| Loại trùng | `distinct()` | Giữ các giá trị phân biệt |
-| Sắp xếp | `sorted()` | Theo thứ tự tự nhiên của kiểu số |
-| Lấy/bỏ giới hạn | `limit(10)`, `skip(10)` | Phục vụ phân đoạn |
-| Xử lý tiền tố | `takeWhile(...)`, `dropWhile(...)` | Có từ Java 9 |
-| Biến thành đối tượng | `mapToObj(n -> "id-" + n)` | Trả `Stream<String>` |
-| Boxing | `boxed()` | Trả `Stream<Integer>` |
+| Filter elements | `filter(n -> n % 2 == 0)` | Accepts `IntPredicate` |
+| Transform same type | `map(n -> n * 2)` | Accepts `IntUnaryOperator`, returns `IntStream` |
+| One to many | `flatMap(n -> IntStream.of(n, -n))` | Function produces `IntStream` |
+| Remove duplicates | `distinct()` | Keeps distinct values |
+| Sort | `sorted()` | In natural numeric order |
+| Limit/skip | `limit(10)`, `skip(10)` | Used for slicing |
+| Prefix handling | `takeWhile(...)`, `dropWhile(...)` | Available since Java 9 |
+| Map to object | `mapToObj(n -> "id-" + n)` | Returns `Stream<String>` |
+| Boxing | `boxed()` | Returns `Stream<Integer>` |
 
-`LongStream` và `DoubleStream` có các thao tác tương tự với `LongPredicate`, `DoublePredicate`, `LongUnaryOperator`, `DoubleUnaryOperator`, `LongConsumer`, `DoubleConsumer`. Không nhầm `IntStream.map` với `Stream<T>.map`: phương thức `IntStream.map` **chỉ** trả `IntStream`; khi muốn tạo object hãy gọi `mapToObj`, khi muốn đổi sang kiểu số nguyên thủy khác hãy gọi `mapToLong` hoặc `mapToDouble`.
+`LongStream` and `DoubleStream` have corresponding operations using `LongPredicate`, `DoublePredicate`, `LongUnaryOperator`, `DoubleUnaryOperator`, `LongConsumer`, and `DoubleConsumer`. Do not confuse `IntStream.map` with `Stream<T>.map`: `IntStream.map` **only** returns `IntStream`; when you want to produce objects, call `mapToObj`, and when you want to convert to another primitive numeric type, call `mapToLong` or `mapToDouble`.
 
-Các lambda thông thường nên **stateless** và **non-interfering**: đừng sửa source collection đang duyệt và tránh side effect trên trạng thái dùng chung. `peek` chủ yếu hữu ích để quan sát khi debug, không phải cơ chế chạy logic nghiệp vụ chắc chắn trên mọi phần tử.
+Typical lambdas should be **stateless** and **non-interfering**: do not modify the source collection being traversed and avoid side effects on shared state. `peek` is primarily useful for debugging observation, not as a mechanism guaranteed to execute business logic on every element.
 
-## 4. Terminal operation và kiểu trả về
+## 4. Terminal Operations and Return Types
 
-| Phương thức | `IntStream` | `LongStream` | `DoubleStream` |
+| Method | `IntStream` | `LongStream` | `DoubleStream` |
 | --- | --- | --- | --- |
 | `sum()` | `int` | `long` | `double` |
 | `average()` | `OptionalDouble` | `OptionalDouble` | `OptionalDouble` |
@@ -89,15 +89,15 @@ Các lambda thông thường nên **stateless** và **non-interfering**: đừng
 | `summaryStatistics()` | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
 | `toArray()` | `int[]` | `long[]` | `double[]` |
 
-`sum()` trên stream rỗng trả số 0 của kiểu tương ứng, nhưng `average()`, `min()`, `max()` và `findFirst()` trả Optional rỗng khi không có kết quả. Sử dụng `isPresent`, `ifPresent`, `orElse` hoặc `orElseThrow` tùy chính sách nghiệp vụ. Không coi “không có giá trị” và “giá trị hợp lệ bằng 0” là một.
+`sum()` on an empty stream returns the zero of the corresponding type, whereas `average()`, `min()`, `max()`, and `findFirst()` return an empty Optional when there is no result. Use `isPresent`, `ifPresent`, `orElse`, or `orElseThrow` depending on business policy. Do not conflate "no value" with "a valid value equal to 0".
 
-`summaryStatistics()` giúp tính count, min, max, sum và average trong một lượt duyệt. Khi cần nhiều số liệu của cùng nguồn, đây thường là lựa chọn rõ ràng hơn gọi `sum()` rồi `average()` trên một stream đã bị tiêu thụ.
+`summaryStatistics()` computes count, min, max, sum, and average in a single pass. When multiple metrics from the same source are needed, this is usually clearer than calling `sum()` and then `average()` on a stream that has already been consumed.
 
-Ngoài các hàm số học, cả ba hỗ trợ `reduce`, `anyMatch`, `allMatch`, `noneMatch`, `forEach` và `forEachOrdered`. Phương thức `collect(supplier, accumulator, combiner)` của primitive stream sử dụng dạng tham số chuyên biệt; **không** gọi `IntStream.collect(Collectors.toList())` trực tiếp. Nếu cần generic `Collector`, hãy dùng `boxed()` hoặc `mapToObj(...)` để nhận `Stream<T>`.
+In addition to numeric operations, all three support `reduce`, `anyMatch`, `allMatch`, `noneMatch`, `forEach`, and `forEachOrdered`. The `collect(supplier, accumulator, combiner)` method on primitive streams uses specialized parameter types; **do not** call `IntStream.collect(Collectors.toList())` directly. If you need a generic `Collector`, use `boxed()` or `mapToObj(...)` to obtain a `Stream<T>`.
 
-## 5. Ví dụ Java đầy đủ: số nguyên, số nguyên lớn và số thực
+## 5. Complete Java Example: Integers, Large Integers, and Floating-Point Numbers
 
-Tạo file **`PrimitiveStreamsDemo.java`**:
+Create the file **`PrimitiveStreamsDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -150,14 +150,14 @@ public class PrimitiveStreamsDemo {
 }
 ```
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac --release 17 PrimitiveStreamsDemo.java
 java PrimitiveStreamsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Odd sum: 20
@@ -170,18 +170,18 @@ Double average: 2.0
 Labels: id-1, id-2, id-3
 ```
 
-Giải thích:
+Explanation:
 
-1. Mỗi phép tính từ `scores` tạo một stream mới bằng `Arrays.stream(scores)`. Không gọi hai terminal operations lên cùng đối tượng stream.
-2. Lọc số lẻ trong `12, 8, 17, 3, 8` chỉ còn 17 và 3, tổng bằng 20; `distinct().sorted()` cho `3, 8, 12, 17`.
-3. Trung bình các điểm bằng 48/5 = 9.6; `average()` trả `OptionalDouble` nên ở ví dụ nguồn không rỗng có thể dùng `orElseThrow()`.
-4. `IntStream.range(2,6)` bỏ mốc 6; `rangeClosed(2,6)` bao gồm 6.
-5. Hai số 3 tỷ và 4 tỷ nằm trong `long` và tổng vượt miền `int`; đặt hậu tố `L` cho literal số lớn.
-6. `mapToObj` chuyển primitive `int` thành `String` để sử dụng collector `joining`.
+1. Each computation from `scores` creates a new stream via `Arrays.stream(scores)`. Do not invoke two terminal operations on the same stream instance.
+2. Filtering odd numbers in `12, 8, 17, 3, 8` leaves only 17 and 3, summing to 20; `distinct().sorted()` produces `3, 8, 12, 17`.
+3. The average of the scores is 48/5 = 9.6; `average()` returns `OptionalDouble`, so in this non-empty source example `orElseThrow()` can be used.
+4. `IntStream.range(2,6)` excludes bound 6; `rangeClosed(2,6)` includes 6.
+5. Both 3 billion and 4 billion fit in `long`, and their sum exceeds the `int` range; include the `L` suffix for large numeric literals.
+6. `mapToObj` converts primitive `int` values to `String` so the `joining` collector can be used.
 
-## 6. Chuyển đổi giữa primitive streams và object streams
+## 6. Converting Between Primitive Streams and Object Streams
 
-| Từ | Sang | Phương thức |
+| From | To | Method |
 | --- | --- | --- |
 | `Stream<T>` | `IntStream` | `mapToInt(ToIntFunction<T>)` |
 | `Stream<T>` | `LongStream` | `mapToLong(ToLongFunction<T>)` |
@@ -191,14 +191,14 @@ Giải thích:
 | `DoubleStream` | `Stream<Double>` | `boxed()` |
 | `IntStream` | `Stream<R>` | `mapToObj(IntFunction<R>)` |
 | `LongStream`/`DoubleStream` | `Stream<R>` | `mapToObj(...)` |
-| `IntStream` | `LongStream` | `asLongStream()` hoặc `mapToLong(...)` |
-| `IntStream` | `DoubleStream` | `asDoubleStream()` hoặc `mapToDouble(...)` |
-| `LongStream` | `DoubleStream` | `asDoubleStream()` hoặc `mapToDouble(...)` |
-| `LongStream`/`DoubleStream` | `IntStream` | `mapToInt(...)` và quy tắc chuyển kiểu phù hợp |
+| `IntStream` | `LongStream` | `asLongStream()` or `mapToLong(...)` |
+| `IntStream` | `DoubleStream` | `asDoubleStream()` or `mapToDouble(...)` |
+| `LongStream` | `DoubleStream` | `asDoubleStream()` or `mapToDouble(...)` |
+| `LongStream`/`DoubleStream` | `IntStream` | `mapToInt(...)` with an appropriate conversion rule |
 
-`Stream<Integer>.map(i -> i)` vẫn trả `Stream<Integer>`. Để tính tổng bằng `IntStream`, dùng `mapToInt(Integer::intValue)`. Khi dữ liệu thực tế chứa `null`, phép unboxing qua `Integer::intValue` phát sinh `NullPointerException`; phải xử lý dữ liệu thiếu trước khi chuyển.
+`Stream<Integer>.map(i -> i)` still returns `Stream<Integer>`. To sum using `IntStream`, use `mapToInt(Integer::intValue)`. When real data contains `null`, unboxing via `Integer::intValue` throws `NullPointerException`; handle missing data before converting.
 
-Tạo file **`PrimitiveConversionsDemo.java`**:
+Create the file **`PrimitiveConversionsDemo.java`**:
 
 ```java
 import java.util.List;
@@ -222,28 +222,28 @@ public class PrimitiveConversionsDemo {
 }
 ```
 
-Chạy `javac --release 17 PrimitiveConversionsDemo.java` và `java PrimitiveConversionsDemo`:
+Run `javac --release 17 PrimitiveConversionsDemo.java` and `java PrimitiveConversionsDemo`:
 
 ```text
 Unboxed sum: 12
 Boxed list: [1, 2, 3]
 ```
 
-`boxed()` tạo wrapper `Integer` ở ranh giới cần dùng object collection. `Stream.toList()` có từ Java 16, trả danh sách không sửa được; muốn một `ArrayList` mutable, có thể dùng `boxed().collect(Collectors.toCollection(ArrayList::new))` với import thích hợp.
+`boxed()` creates `Integer` wrappers at the boundary where an object collection is needed. `Stream.toList()` exists since Java 16 and returns an unmodifiable list; if you need a mutable `ArrayList`, use `boxed().collect(Collectors.toCollection(ArrayList::new))` with appropriate imports.
 
-### 6.1. Đổi kiểu số không phải lúc nào cũng bảo toàn dữ liệu
+### 6.1. Numeric Conversions Do Not Always Preserve Data
 
-- `IntStream.asLongStream()` mở rộng `int` sang `long`, giữ nguyên mọi giá trị.
-- `IntStream.asDoubleStream()` giữ chính xác mọi giá trị `int` trong `double`.
-- `LongStream.asDoubleStream()` có thể mất độ chính xác khi `long` lớn (vượt miền các số nguyên liên tiếp được biểu diễn chính xác trong `double`, khoảng `2^53`). Không dùng phép đổi này cho ID/giá trị cần khớp bit tuyệt đối.
-- `DoubleStream.mapToInt(x -> (int) x)` không phải phép làm tròn: ép kiểu Java cắt phần thập phân về 0, giá trị `NaN` chuyển 0, giá trị hữu hạn vượt miền `int` bị chặn về biên. Chọn chính sách làm tròn/từ chối dữ liệu rõ ràng khi cần.
-- Chuyển số liệu tài chính yêu cầu thập phân chính xác sang `double` có thể gây sai số; cân nhắc `BigDecimal` hoặc đơn vị nhỏ nhất bằng integer kết hợp kiểm tra overflow.
+- `IntStream.asLongStream()` widens `int` to `long`, preserving every value.
+- `IntStream.asDoubleStream()` represents every `int` value exactly in `double`.
+- `LongStream.asDoubleStream()` can lose precision when `long` is large (beyond the range of consecutive integers exactly representable in `double`, around `2^53`). Do not use this conversion for IDs or values requiring exact bit-level fidelity.
+- `DoubleStream.mapToInt(x -> (int) x)` is not rounding: Java casting truncates the fractional part toward 0, converts `NaN` to 0, and saturates finite values outside the `int` range to the bounds. Choose an explicit rounding/rejection policy when needed.
+- Converting financial figures that require exact decimal precision to `double` can introduce errors; consider `BigDecimal` or integer minor units combined with overflow checks.
 
-## 7. Ví dụ nghiệp vụ: tổng số lượng, doanh thu và khối lượng trung bình
+## 7. Business Example: Total Units, Revenue, and Average Weight
 
-Primitive streams thường hữu ích với danh sách record/entity và các phép cộng/đo lường.
+Primitive streams are frequently useful with lists of records/entities and summation/measurement operations.
 
-Tạo file **`PrimitiveBusinessDemo.java`**:
+Create the file **`PrimitiveBusinessDemo.java`**:
 
 ```java
 import java.util.List;
@@ -277,7 +277,7 @@ public class PrimitiveBusinessDemo {
 }
 ```
 
-Chạy `javac --release 17 PrimitiveBusinessDemo.java` và `java PrimitiveBusinessDemo`:
+Run `javac --release 17 PrimitiveBusinessDemo.java` and `java PrimitiveBusinessDemo`:
 
 ```text
 Units: 5
@@ -285,17 +285,17 @@ Revenue cents: 8500
 Average weight: 1.5
 ```
 
-`mapToInt` lấy số lượng `int`, `mapToLong` tính doanh thu `long`, `mapToDouble` lấy các giá trị đo thực. `quantity() * unitPriceCents()` được nâng lên `long` do có toán hạng `long`; dù vậy cả nhân lẫn cộng `long` vẫn có khả năng overflow nếu dữ liệu rất lớn. Khi cần an toàn overflow tuyệt đối, dùng `Math.multiplyExact`/`Math.addExact` hoặc thiết kế phép tính có kiểm soát.
+`mapToInt` extracts the `int` quantity, `mapToLong` computes `long` revenue, and `mapToDouble` extracts the floating-point measurements. `quantity() * unitPriceCents()` is promoted to `long` because one operand is `long`; even so, both `long` multiplication and addition can still overflow if values are very large. When strict overflow safety is required, use `Math.multiplyExact`/`Math.addExact` or design controlled arithmetic.
 
-Mỗi kết quả lấy từ `lines.stream()` mới vì stream không thể được sử dụng lại.
+Each result is computed from a fresh `lines.stream()` because a stream cannot be reused.
 
-## 8. Các trường hợp biên quan trọng
+## 8. Important Edge Cases
 
-### 8.1. Tổng `int` bị overflow; nâng kiểu trước khi cộng
+### 8.1. `int` Sum Overflow; Widen Before Adding
 
-`IntStream.sum()` trả `int` và không tự nâng lên `long`. Nếu tổng `int` vượt phạm vi, kết quả bị overflow theo phép toán số nguyên Java. `LongStream.sum()` cũng có giới hạn `long`; chỉ tăng miền giá trị chứ không triệt tiêu overflow.
+`IntStream.sum()` returns `int` and does not automatically widen to `long`. If an `int` sum exceeds the range, the result overflows according to Java integer arithmetic. `LongStream.sum()` also has the `long` limit; it only expands the value range rather than eliminating overflow.
 
-Tạo file **`PrimitiveEdgeCasesDemo.java`**:
+Create the file **`PrimitiveEdgeCasesDemo.java`**:
 
 ```java
 import java.util.stream.IntStream;
@@ -327,7 +327,7 @@ public class PrimitiveEdgeCasesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 PrimitiveEdgeCasesDemo.java
@@ -343,83 +343,83 @@ Empty average present: false
 Long precision kept: false
 ```
 
-Hai tổng dùng hai stream độc lập; `asLongStream()` mở rộng **trước** khi cộng. `OptionalDouble.empty()` phân biệt tập rỗng với trung bình thực sự bằng 0. So sánh cuối cho thấy khi số nguyên `long` lớn hơn `2^53`, ép sang `double` có thể làm mất bit chính xác và không lấy lại được khi ép ngược.
+The two sums use two independent streams; `asLongStream()` widens **before** summing. `OptionalDouble.empty()` distinguishes an empty set from an actual average of 0. The final comparison demonstrates that when a `long` integer exceeds `2^53`, converting to `double` can lose precision bits that cannot be recovered by casting back.
 
-### 8.2. `double`, NaN và số 0 có dấu
+### 8.2. `double`, NaN, and Signed Zeros
 
-`DoubleStream` dựa trên kiểu `double` IEEE 754:
+`DoubleStream` is based on IEEE 754 `double`:
 
-- Phần lớn phân số thập phân không được lưu chính xác trong biểu diễn nhị phân; phép cộng có thể cho giá trị gần đúng. `DoubleStream.sum()` có thể dùng kỹ thuật cải thiện độ chính xác nhưng vẫn chịu quy tắc floating point; không mặc định so sánh mọi kết quả số thực bằng `==`.
-- Thứ tự cộng có thể ảnh hưởng kết quả. Với xử lý song song, phép gộp floating-point có thể cho các sai khác ở những bit thấp; cần chọn mức dung sai hoặc thuật toán chính xác phù hợp với nghiệp vụ.
-- `DoubleStream.min()` và `max()` trả `NaN` nếu có bất kỳ `NaN` theo hợp đồng API; chúng xem `-0.0` nhỏ hơn `+0.0`.
-- `DoubleStream.distinct()` coi các giá trị `NaN` là tương đương khi lọc trùng, còn `-0.0` và `+0.0` là hai giá trị phân biệt theo `Double.compare`.
-- Dữ liệu có `Infinity`, `-Infinity` hoặc `NaN` cần kiểm tra rõ trước khi thu thập số liệu; `average()` hay `summaryStatistics()` không thay thế việc xác định chính sách dữ liệu thiếu.
-- Tiền tệ/giá trị cần quy tắc làm tròn thập phân chính xác nên dùng `BigDecimal` hoặc minor units dạng integer thay vì `double` thông thường.
+- Most decimal fractions cannot be stored exactly in binary representation; addition can yield approximate values. `DoubleStream.sum()` may use techniques to improve accuracy, but it is still governed by floating-point rules; do not assume all floating-point results can be compared with `==`.
+- Summation order can affect the result. With parallel processing, floating-point reductions may produce slight differences in low-order bits; choose a tolerance or exact algorithm suitable for the business domain.
+- `DoubleStream.min()` and `max()` return `NaN` if any `NaN` is present per the API contract; they treat `-0.0` as less than `+0.0`.
+- `DoubleStream.distinct()` treats `NaN` values as equal when deduplicating, whereas `-0.0` and `+0.0` are two distinct values according to `Double.compare`.
+- Data containing `Infinity`, `-Infinity`, or `NaN` must be explicitly checked before aggregating metrics; `average()` or `summaryStatistics()` is no substitute for defining a missing/invalid-data policy.
+- Monetary/currency values requiring exact decimal rounding rules should use `BigDecimal` or integer minor units rather than ordinary `double`.
 
-### 8.3. Empty stream và các Optional chuyên biệt
+### 8.3. Empty Streams and Specialized Optionals
 
-`IntStream.empty().sum()` trả 0, nhưng `IntStream.empty().average()` trả `OptionalDouble.empty()`. `IntStream.empty().findFirst()` trả `OptionalInt.empty()`; `LongStream.empty().max()` là `OptionalLong.empty()`. Không gọi `getAsInt/getAsLong/getAsDouble` khi Optional rỗng. `orElse(0)` đơn giản nhưng có thể che mất tình huống nguồn không có dữ liệu; hãy chọn default tùy nghiệp vụ.
+`IntStream.empty().sum()` returns 0, whereas `IntStream.empty().average()` returns `OptionalDouble.empty()`. `IntStream.empty().findFirst()` returns `OptionalInt.empty()`; `LongStream.empty().max()` is `OptionalLong.empty()`. Do not call `getAsInt/getAsLong/getAsDouble` when the Optional is empty. `orElse(0)` is simple, but it can mask the case where the source has no data; choose defaults according to business logic.
 
-## 9. Chọn đúng công cụ theo yêu cầu
+## 9. Choosing the Right Tool for the Requirement
 
-| Nhu cầu | Nên cân nhắc | Lưu ý |
+| Requirement | Consider | Notes |
 | --- | --- | --- |
-| Điểm số, đếm/tính với miền `int` | `IntStream` | `sum()` vẫn có thể overflow |
-| Tính tổng `int` lớn hơn giới hạn int | `IntStream.asLongStream().sum()` | Mở rộng từng phần tử trước terminal |
-| Đếm dữ liệu lớn, tính trên số nguyên `long` | `LongStream` | Cần kiểm tra overflow `long` |
-| Giá trị đo và trung bình số thực | `DoubleStream` | Xem xét sai số, NaN, Infinity |
-| Tạo dãy số nguyên có index | `IntStream.range` hoặc `LongStream.range` | Phân biệt end-exclusive/end-inclusive |
-| Tạo `List<Integer>` từ số nguyên | `IntStream.boxed()` rồi `toList/collect` | Boxing ở điểm cần object |
-| Tạo entity/chuỗi từ số nguyên | `mapToObj(...)` | Trả `Stream<R>` |
-| Cần nhiều số liệu cùng nguồn | `summaryStatistics()` | Một lần tiêu thụ |
-| Tính tiền yêu cầu độ chính xác thập phân | `BigDecimal` hoặc integer minor units | Không dựa vào `double` để bảo đảm chính xác |
+| Scores, counting/computing within `int` range | `IntStream` | `sum()` can still overflow |
+| Summing `int` values exceeding the `int` limit | `IntStream.asLongStream().sum()` | Widen each element before the terminal operation |
+| Large counts, arithmetic on `long` integers | `LongStream` | Check for `long` overflow |
+| Measurements and floating-point averages | `DoubleStream` | Account for rounding error, NaN, Infinity |
+| Generating an integer index sequence | `IntStream.range` or `LongStream.range` | Distinguish end-exclusive vs. end-inclusive |
+| Creating `List<Integer>` from integers | `IntStream.boxed()` then `toList/collect` | Box at the point where objects are needed |
+| Creating entities/strings from integers | `mapToObj(...)` | Returns `Stream<R>` |
+| Multiple metrics from the same source | `summaryStatistics()` | Single consumption pass |
+| Monetary calculations requiring decimal precision | `BigDecimal` or integer minor units | Do not rely on `double` for exactness |
 
-`IntStream.average()` và `LongStream.average()` đều trả `OptionalDouble` nên **không cần** chuyển toàn bộ sang `DoubleStream` chỉ để tính trung bình.
+`IntStream.average()` and `LongStream.average()` both return `OptionalDouble`, so there is **no need** to convert the entire stream to `DoubleStream` solely to compute an average.
 
-## 10. Thứ tự, song song và hiệu năng
+## 10. Ordering, Parallelism, and Performance
 
-- `parallel()` có thể phân chia công việc, nhưng không bảo đảm nhanh hơn; nguồn nhỏ, phép toán rẻ hoặc chi phí phối hợp cao có thể khiến parallel chậm hơn sequential. Benchmark với dữ liệu thực tế.
-- Với stream có encounter order, `forEachOrdered` duy trì thứ tự theo quy tắc API; `forEach` trong parallel không bảo đảm thứ tự xuất ra. Điều này áp dụng cho cả primitive và object streams.
-- Lambda trong `map`, `filter` và các phép giảm nên stateless/non-interfering. Không cập nhật `ArrayList` hoặc biến đếm thường dùng chung trong `parallel().forEach(...)` vì có thể tạo race.
-- `boxed()` chuyển sang object stream, tạo wrapper; thường nên trì hoãn chuyển đổi tới khi API tiếp theo thật sự cần object.
-- Primitive stream không phải “array tự động vector hóa” và không có bảo đảm hiệu năng cụ thể; JDK có thể tối ưu tùy pipeline. Với logic đơn giản hoặc truy cập nhiều vị trí theo index, vòng lặp truyền thống đôi khi dễ hiểu và phù hợp hơn.
+- `parallel()` can split work, but it is not guaranteed to be faster; small sources, cheap operations, or high coordination overhead can make parallel slower than sequential. Benchmark with realistic data.
+- For streams with an encounter order, `forEachOrdered` preserves order per the API contract; `forEach` in parallel does not guarantee output order. This applies to both primitive and object streams.
+- Lambdas in `map`, `filter`, and reduction operations should be stateless and non-interfering. Do not mutate an `ArrayList` or shared plain counter inside `parallel().forEach(...)`, as this can introduce data races.
+- `boxed()` converts to an object stream and creates wrappers; generally delay conversion until the downstream API actually requires objects.
+- A primitive stream is not an "automatically vectorized array" and comes with no specific performance guarantees; the JDK may optimize depending on the pipeline. For simple logic or multi-index random access, a traditional loop is sometimes clearer and more appropriate.
 
-## 11. Lỗi phổ biến và cách tránh
+## 11. Common Mistakes and How to Avoid Them
 
-1. **Dùng `Stream<Integer>.sum()`:** không có phương thức đó; dùng `mapToInt(Integer::intValue).sum()` hoặc collector số học thích hợp.
-2. **Giả định `Stream<Integer>` = `IntStream`:** wrapper khác primitive, và chữ ký hàm/terminal operation khác nhau.
-3. **Gọi `IntStream.map(...)` để tạo `String`:** `map` giữ kiểu `int`; dùng `mapToObj`.
-4. **Quên hậu tố `L` của literal lớn:** số nguyên vượt miền `int` cần biểu thức/literal `long` hợp lệ.
-5. **Nhầm `range` với `rangeClosed`:** một phương thức loại bỏ end, một phương thức bao gồm end.
-6. **Tái sử dụng stream:** sau `sum` hoặc `average`, tạo stream mới nếu cần kết quả khác.
-7. **Tạo stream vô hạn rồi gọi terminal duyệt hết:** dùng `limit` hoặc dãy lặp hữu hạn.
-8. **Nhầm `sum` tự chống overflow:** mở rộng `int` sang `long` trước khi cộng, đồng thời kiểm tra trường hợp có thể vượt `long`.
-9. **Không xử lý Optional rỗng:** `average`, `min`, `max`, `findFirst` có thể không có kết quả.
-10. **Nhầm ép `double` sang `int` với làm tròn:** phép ép kiểu cắt phần thập phân về 0 và có quy tắc riêng cho NaN/giá trị ngoài miền.
-11. **Dùng `asDoubleStream` để truyền giá trị `long` cần chính xác:** có thể mất precision; không phù hợp cho khóa định danh lớn.
-12. **Dùng `DoubleStream` cho phép tính thập phân kế toán:** áp dụng mô hình `BigDecimal` hoặc integer minor units khi yêu cầu chính xác.
-13. **Dùng `Collectors.toList()` trực tiếp trên `IntStream`:** phải `boxed()`/`mapToObj` trước, hoặc dùng `toArray()` nếu cần mảng primitive.
-14. **Giả định `forEach` giữ thứ tự trong parallel:** chọn `forEachOrdered` khi thực sự cần, hoặc để terminal reduction quyết định thứ tự an toàn.
-15. **Giả định primitive stream luôn nhanh hơn:** đo bằng benchmark phù hợp; tránh boxing thừa nhưng không tối ưu theo cảm giác.
+1. **Calling `Stream<Integer>.sum()`:** no such method exists; use `mapToInt(Integer::intValue).sum()` or an appropriate numeric collector.
+2. **Assuming `Stream<Integer>` equals `IntStream`:** wrappers differ from primitives, and method signatures/terminal operations differ.
+3. **Calling `IntStream.map(...)` to create `String`:** `map` preserves the `int` type; use `mapToObj`.
+4. **Forgetting the `L` suffix on large literals:** integer values exceeding the `int` range require valid `long` literals or expressions.
+5. **Confusing `range` with `rangeClosed`:** one excludes the end bound, the other includes it.
+6. **Reusing a stream:** after `sum` or `average`, create a new stream if another result is needed.
+7. **Creating an infinite stream then calling a full-traversal terminal operation:** use `limit` or a bounded iterative sequence.
+8. **Assuming `sum` automatically prevents overflow:** widen `int` to `long` before summing, and check cases that might exceed `long`.
+9. **Not handling empty Optionals:** `average`, `min`, `max`, and `findFirst` may have no result.
+10. **Confusing casting `double` to `int` with rounding:** casting truncates the fractional part toward 0 and has specific rules for NaN and out-of-range values.
+11. **Using `asDoubleStream` to pass `long` values requiring exactness:** this can lose precision; unsuitable for large identifiers.
+12. **Using `DoubleStream` for accounting decimal calculations:** adopt `BigDecimal` or integer minor units when exactness is required.
+13. **Passing `Collectors.toList()` directly to `IntStream`:** use `boxed()`/`mapToObj` first, or use `toArray()` if a primitive array is needed.
+14. **Assuming `forEach` preserves order in parallel:** choose `forEachOrdered` when strictly needed, or let terminal reductions manage ordering safely.
+15. **Assuming primitive streams are always faster:** measure with appropriate benchmarks; avoid unnecessary boxing, but do not optimize on guesswork.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `IntStream.range(3, 7)` có các phần tử nào? `rangeClosed(3, 7)` khác thế nào?
-2. Tại sao `IntStream.of(Integer.MAX_VALUE, 1).sum()` không trả kết quả nguyên dương 2147483648?
-3. Một `List<Employee>` cần trung bình mức lương kiểu `long`: nên dùng `mapToLong(Employee::salary).average()` hay `map(Employee::salary).average()`? Vì sao?
-4. `IntStream.empty().sum()` và `IntStream.empty().average()` có kết quả thuộc loại nào và tại sao cần phân biệt?
-5. Khi cần `List<Integer>` để trả API, `boxed()` nên xuất hiện ở phần nào của pipeline?
-6. Vì sao không nên chuyển ID `long` rất lớn sang `double` rồi chuyển ngược?
+1. What elements does `IntStream.range(3, 7)` contain? How does `rangeClosed(3, 7)` differ?
+2. Why does `IntStream.of(Integer.MAX_VALUE, 1).sum()` not return the positive integer 2147483648?
+3. Given a `List<Employee>` needing the average of `long` salaries: should you use `mapToLong(Employee::salary).average()` or `map(Employee::salary).average()`? Why?
+4. What return types do `IntStream.empty().sum()` and `IntStream.empty().average()` produce, and why must they be distinguished?
+5. When a `List<Integer>` is needed as an API return value, where in the pipeline should `boxed()` appear?
+6. Why should very large `long` IDs not be converted to `double` and back?
 
-**Đáp án gợi ý:** (1) 3–6 so với 3–7; (2) overflow `int`, dùng `asLongStream().sum()`; (3) `mapToLong` trả `LongStream` có `average`; (4) 0 so với `OptionalDouble.empty`; (5) khi cần object ở cuối; (6) `double` không biểu diễn chính xác tất cả `long`.
+**Suggested answers:** (1) 3–6 vs. 3–7; (2) `int` overflow, use `asLongStream().sum()`; (3) `mapToLong` returns `LongStream`, which has `average`; (4) 0 vs. `OptionalDouble.empty`; (5) at the end when objects are needed; (6) `double` does not represent all `long` values exactly.
 
-**Ghi nhớ:** `IntStream`, `LongStream` và `DoubleStream` là ba chuyên biệt cho số nguyên thủy, giúp biểu đạt pipeline số học rõ ràng và tránh boxing không cần thiết. Chúng vẫn tuân theo vòng đời Stream: lazy ở intermediate, terminal tiêu thụ một lần; việc chọn kiểu số và cách xử lý overflow, empty result, độ chính xác `double` phải dựa trên yêu cầu nghiệp vụ.
+**Key takeaway:** `IntStream`, `LongStream`, and `DoubleStream` are three specializations for primitive numbers that express numeric pipelines clearly and avoid unnecessary boxing. They still follow the Stream lifecycle: lazy at intermediate operations and single-use at terminal operations; choosing numeric types and handling overflow, empty results, and `double` precision must be driven by business requirements.
 
-## Tài liệu API chính thức còn áp dụng
+## Official API References Still Applicable
 
 - `IntStream`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
 - `LongStream`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/LongStream.html
 - `DoubleStream`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html
-- `Stream<T>` và `mapToInt`/`mapToLong`/`mapToDouble`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
+- `Stream<T>` and `mapToInt`/`mapToLong`/`mapToDouble`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
 - `BaseStream`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/BaseStream.html
 - `IntSummaryStatistics`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IntSummaryStatistics.html

@@ -1,32 +1,32 @@
-# `MemorySegment` và `Arena` của FFM chính thức từ Java 22
+# `MemorySegment` and `Arena` of FFM Finalized in Java 22
 
-Foreign Function & Memory API (FFM) cho phép Java truy cập vùng nhớ ngoài heap và tương tác với dữ liệu hoặc hàm nằm ngoài JVM. Hai khái niệm cốt lõi của phần memory access là **`MemorySegment`**, mô tả một vùng nhớ liên tục có giới hạn, và **`Arena`**, quản lý vòng đời của vùng nhớ native được cấp phát.
+The Foreign Function & Memory API (FFM) enables Java to access off-heap memory regions and interact with data or functions outside the JVM. The two core concepts on the memory access side are **`MemorySegment`**, describing a bounded contiguous memory region, and **`Arena`**, managing the lifecycle of allocated native memory.
 
-FFM API đã trở thành API chính thức từ **Java 22 theo JEP 454**. Trên Java 22 trở lên, dùng package `java.lang.foreign`; không cần bật preview. Bài này tập trung vào API ổn định hiện hành, cách chọn Arena, đọc/ghi dữ liệu an toàn, layout, slicing và các giới hạn quan trọng khi làm việc với native memory.
+The FFM API became an official API in **Java 22 under JEP 454**. On Java 22 and later, use the `java.lang.foreign` package; no preview flag is needed. This article focuses on the current stable API, how to choose an Arena, safe data reading/writing, layouts, slicing, and important limitations when working with native memory.
 
-## 1. Trạng thái theo phiên bản Java
+## 1. Status Across Java Versions
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
 | Java 19 | JEP 424 | Incubator API. |
-| Java 20 | JEP 434 | Incubator API lần hai. |
-| Java 21 | JEP 442 | Preview lần ba. |
-| Java 22 | JEP 454 | FFM API chính thức, không còn preview. |
-| Java 23 trở lên | `java.lang.foreign` | Dùng API chuẩn; không cần `--enable-preview`. |
+| Java 20 | JEP 434 | Second Incubator API. |
+| Java 21 | JEP 442 | Third Preview. |
+| Java 22 | JEP 454 | Final FFM API, no longer preview. |
+| Java 23 and later | `java.lang.foreign` | Use standard API; `--enable-preview` not needed. |
 
-Khi đọc mã cũ, có thể gặp package `jdk.incubator.foreign` cùng các tên `ResourceScope`, `MemoryAddress`, `MemoryAccess` hoặc `CLinker`. Đây là các tên từ những giai đoạn incubator/preview trước khi API được hoàn thiện. Mã mới nên dùng `MemorySegment`, `Arena`, `Linker`, `AddressLayout` và các kiểu trong `java.lang.foreign`.
+When reading legacy code, you may encounter the `jdk.incubator.foreign` package along with names like `ResourceScope`, `MemoryAddress`, `MemoryAccess`, or `CLinker`. These are names from incubator/preview stages before the API was finalized. New code should use `MemorySegment`, `Arena`, `Linker`, `AddressLayout`, and the types in `java.lang.foreign`.
 
-## 2. `MemorySegment` là gì?
+## 2. What Is `MemorySegment`?
 
-`MemorySegment` mô tả một vùng nhớ liên tục với địa chỉ, kích thước và scope. Segment có thể đại diện cho dữ liệu nằm trong Java heap hoặc ngoài heap:
+`MemorySegment` describes a contiguous memory region with an address, size, and scope. A segment can represent data located on the Java heap or off-heap:
 
-| Loại segment | Nơi lưu dữ liệu | Cách tạo thường gặp | Vòng đời |
+| Segment Type | Where Data Resides | Common Creation | Lifecycle |
 | --- | --- | --- | --- |
-| Heap segment | Trong Java heap | `MemorySegment.ofArray(...)` | Gắn với vùng nhớ của array; được GC quản lý. |
-| Native segment | Ngoài Java heap | `arena.allocate(...)` | Do Arena kiểm soát; phụ thuộc scope của Arena. |
-| Mapped segment | Vùng file được ánh xạ vào bộ nhớ | `FileChannel.map(..., arena)` | Scope gắn với Arena dùng khi map. |
+| Heap segment | On the Java heap | `MemorySegment.ofArray(...)` | Tied to the array's memory; managed by GC. |
+| Native segment | Outside the Java heap | `arena.allocate(...)` | Controlled by the Arena; depends on the Arena's scope. |
+| Mapped segment | File region mapped into memory | `FileChannel.map(..., arena)` | Scope tied to the Arena used when mapping. |
 
-Ví dụ tạo heap segment từ một mảng `int`:
+Example creating a heap segment from an `int` array:
 
 ```java
 import java.lang.foreign.MemorySegment;
@@ -42,34 +42,34 @@ System.out.println(third);    // 30
 System.out.println(values[1]); // 99
 ```
 
-Heap segment truy cập trực tiếp vùng nhớ backing array. Thay đổi qua segment được phản ánh trong array và ngược lại. Heap segment không cần Arena để quản lý native memory.
+A heap segment directly accesses the backing array's memory. Changes through the segment are reflected in the array and vice versa. Heap segments do not need an Arena to manage native memory.
 
-## 3. Ba lớp bảo vệ của `MemorySegment`
+## 3. Three Layers of Protection of `MemorySegment`
 
-MemorySegment giúp giảm rủi ro khi truy cập bộ nhớ bằng các kiểm tra được thực hiện ở thời điểm truy cập:
+MemorySegment reduces memory-access risks through checks performed at access time:
 
-1. **Spatial safety – giới hạn không gian:** thao tác đọc/ghi không được vượt khỏi kích thước segment.
-2. **Temporal safety – giới hạn thời gian:** thao tác không được thực hiện sau khi scope của segment đã hết hiệu lực, ví dụ Arena đã đóng.
-3. **Thread-access checks – giới hạn thread:** native segment phải được truy cập phù hợp với loại Arena tạo ra nó.
+1. **Spatial safety – spatial bounds:** read/write operations cannot exceed the segment's size.
+2. **Temporal safety – temporal bounds:** operations cannot be performed after the segment's scope has expired, for instance after the Arena has closed.
+3. **Thread-access checks – thread bounds:** native segments must be accessed in accordance with the type of Arena that created them.
 
-Vì vậy, một lần truy cập hợp lệ phải nằm trong giới hạn của segment, diễn ra khi scope còn sống và từ thread được phép truy cập. Các kiểm tra này giúp ngăn lỗi out-of-bounds và use-after-free thường gặp khi làm việc với con trỏ native.
+Thus, a valid access must lie within the segment's bounds, occur while the scope is still alive, and come from a thread permitted to access it. These checks help prevent out-of-bounds and use-after-free bugs common when working with native pointers.
 
-`MemorySegment` không tự đồng bộ dữ liệu. Segment được truy cập từ nhiều thread vẫn có thể xảy ra data race nếu các thread đọc/ghi cùng vùng nhớ mà không có cơ chế phối hợp.
+`MemorySegment` does not automatically synchronize data. A segment accessed from multiple threads can still suffer data races if threads read/write the same memory region without coordination.
 
-## 4. `Arena` quản lý vòng đời native memory
+## 4. `Arena` Manages Native Memory Lifecycles
 
-Native memory không được GC quản lý như object Java thông thường. `Arena` gom các allocation vào một scope và xác định khi nào vùng nhớ được giải phóng. Arena cũng xác định các thread nào có thể truy cập segment được cấp phát từ nó.
+Native memory is not managed by GC like ordinary Java objects. `Arena` groups allocations into a scope and determines when the memory is freed. An Arena also specifies which threads can access segments allocated from it.
 
-Có bốn cách tạo Arena chính:
+There are four main ways to create an Arena:
 
-| Arena | Vòng đời | Đóng thủ công | Truy cập đa thread | Trường hợp phù hợp |
+| Arena | Lifecycle | Manual Close | Multithreaded Access | Suitable Cases |
 | --- | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Có giới hạn | Có | Không; chỉ owner thread | Mặc định tốt cho công việc đồng bộ trong một thread. |
-| `Arena.ofShared()` | Có giới hạn | Có | Có | Khi nhiều thread cần truy cập cùng segment. |
-| `Arena.ofAuto()` | Có giới hạn, GC quản lý | Không | Có | Khi không thể xác định điểm đóng rõ ràng; giải phóng không xác định thời điểm. |
-| `Arena.global()` | Không giới hạn | Không | Có | Dữ liệu cần sống suốt thời gian chạy; phải chấp nhận không giải phóng native memory. |
+| `Arena.ofConfined()` | Bounded | Yes | No; owner thread only | Good default for synchronous work in a single thread. |
+| `Arena.ofShared()` | Bounded | Yes | Yes | When multiple threads need to access the same segment. |
+| `Arena.ofAuto()` | Bounded, GC-managed | No | Yes | When an explicit close point cannot be determined; non-deterministic deallocation timing. |
+| `Arena.global()` | Unbounded | No | Yes | Data needing to live for the entire runtime; must accept never freeing native memory. |
 
-Với allocation có phạm vi rõ ràng, ưu tiên `Arena.ofConfined()` cùng try-with-resources:
+For allocations with a clear scope, prefer `Arena.ofConfined()` with try-with-resources:
 
 ```java
 import java.lang.foreign.Arena;
@@ -85,63 +85,63 @@ try (Arena arena = Arena.ofConfined()) {
     segment.setAtIndex(ValueLayout.JAVA_INT, 3, 400);
 
     System.out.println(segment.getAtIndex(ValueLayout.JAVA_INT, 2)); // 300
-} // Arena đóng và native memory được giải phóng tại đây.
+} // Arena closes and native memory is freed here.
 ```
 
-Khi Arena đóng thành công, scope của nó hết hiệu lực và mọi segment được cấp phát từ Arena đó không thể truy cập nữa. Nếu cố đọc/ghi sau thời điểm đóng, API ném `IllegalStateException`.
+When the Arena closes successfully, its scope expires and all segments allocated from that Arena can no longer be accessed. Attempting to read/write after closing throws `IllegalStateException`.
 
-Không giữ segment ra ngoài phạm vi sở hữu của Arena nếu mã bên ngoài có thể sử dụng nó sau khi Arena đã đóng. Quyền sở hữu vòng đời nên rõ ràng: nơi tạo Arena chịu trách nhiệm đóng nó sau khi mọi thao tác dùng segment hoàn tất.
+Do not retain a segment outside the Arena's ownership scope if external code might use it after the Arena has closed. Lifecycle ownership should be clear: the place that creates the Arena is responsible for closing it after all operations using the segments have completed.
 
-## 5. Chọn đúng loại Arena
+## 5. Choosing the Right Arena Type
 
-### Confined: lựa chọn mặc định cho một thread
+### Confined: Default Choice for a Single Thread
 
-`Arena.ofConfined()` gắn Arena với thread tạo ra nó. Chỉ owner thread được cấp phát, truy cập segment và đóng Arena. Nếu thread khác truy cập hoặc đóng, API ném `WrongThreadException`.
+`Arena.ofConfined()` binds the Arena to the thread that created it. Only the owner thread can allocate, access segments, and close the Arena. If another thread accesses or closes it, the API throws `WrongThreadException`.
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment segment = arena.allocate(128);
-    // Sử dụng segment trong thread hiện tại.
+    // Use segment in the current thread.
 }
 ```
 
-Thread confinement giúp kiểm soát quyền truy cập đơn giản và tránh đồng bộ không cần thiết. Dùng nó khi toàn bộ công việc native memory diễn ra trong một luồng xử lý.
+Thread confinement keeps access control simple and avoids unnecessary synchronization. Use it when all native memory work takes place within a single processing thread.
 
-### Shared: khi nhiều thread cần cùng vùng nhớ
+### Shared: When Multiple Threads Need the Same Region
 
-`Arena.ofShared()` không có owner thread. Các thread có thể truy cập segment được cấp phát từ Arena và bất kỳ thread nào cũng có thể đóng Arena. Việc đóng được bảo vệ để không tạo truy cập hợp lệ sau khi scope đã hết hiệu lực.
+`Arena.ofShared()` has no owner thread. Multiple threads can access segments allocated from the Arena and any thread can close the Arena. Closing is guarded so no valid access occurs after the scope has expired.
 
 ```java
 try (Arena arena = Arena.ofShared()) {
     MemorySegment segment = arena.allocate(1024);
-    // Có thể chuyển segment cho các thread khác trong thời gian Arena còn mở.
-    // Ứng dụng vẫn phải đồng bộ nếu các thread cùng đọc/ghi vùng nhớ giao nhau.
+    // Segment can be passed to other threads while the Arena remains open.
+    // The application must still synchronize if threads concurrently read/write overlapping regions.
 }
 ```
 
-Shared chỉ giải quyết quyền truy cập theo thread và vòng đời; nó không tự biến dữ liệu thành thread-safe. Nếu các thread làm việc trên những slice không chồng lấn, việc phối hợp thường đơn giản hơn. Nếu cùng sửa một vùng, cần lock, atomic/VarHandle phù hợp hoặc một giao thức đồng bộ khác.
+Shared solves only thread accessibility and lifecycle; it does not automatically make data thread-safe. If threads work on non-overlapping slices, coordination is usually simpler. If they modify the same region concurrently, locks, appropriate atomic/VarHandle operations, or another synchronization protocol are required.
 
-### Auto và global: chỉ dùng khi vòng đời thủ công không phù hợp
+### Auto and Global: Use Only When Manual Lifecycle Is Unsuitable
 
-`Arena.ofAuto()` cho phép segment được truy cập từ nhiều thread và để GC quyết định thời điểm giải phóng khi Arena cùng các segment không còn reachable. Thời điểm giải phóng không xác định; không dùng nó khi cần giải phóng tài nguyên ngay sau một thao tác.
+`Arena.ofAuto()` allows segments to be accessed from multiple threads and lets GC decide when to free memory once the Arena and its segments are no longer reachable. Deallocation timing is non-deterministic; do not use it when resources must be freed immediately after an operation.
 
-`Arena.global()` có vòng đời không giới hạn và không thể đóng. Mọi segment được cấp phát từ global Arena tồn tại đến hết vòng đời process. Tránh dùng global cho allocation lớn, lặp lại hoặc gắn với request vì native memory sẽ không được thu hồi trong thời gian chạy.
+`Arena.global()` has an unbounded lifecycle and cannot be closed. Every segment allocated from the global Arena lives for the entire lifetime of the process. Avoid using global for large, repeated, or request-scoped allocations because native memory will not be reclaimed during execution.
 
-## 6. `MemoryLayout` mô tả cấu trúc dữ liệu
+## 6. `MemoryLayout` Describes Data Structures
 
-Khi chỉ cần một dãy byte, có thể cấp phát theo số byte. Nhưng với dữ liệu có cấu trúc, `MemoryLayout` mô tả kích thước, alignment, byte order và quan hệ giữa các thành phần.
+When you only need a sequence of bytes, you can allocate by byte count. But for structured data, `MemoryLayout` describes size, alignment, byte order, and relationships between components.
 
-Các layout phổ biến:
+Common layouts:
 
-| Layout | Ý nghĩa |
+| Layout | Meaning |
 | --- | --- |
-| `ValueLayout` | Một giá trị đơn như `JAVA_INT`, `JAVA_LONG`, `JAVA_DOUBLE`. |
-| `SequenceLayout` | Một dãy phần tử cùng layout. |
-| `StructLayout` | Các trường được đặt tuần tự theo layout. |
-| `UnionLayout` | Nhiều trường dùng chung một vùng nhớ. |
-| `PaddingLayout` | Vùng đệm phục vụ alignment hoặc biểu diễn ABI. |
+| `ValueLayout` | A single value such as `JAVA_INT`, `JAVA_LONG`, `JAVA_DOUBLE`. |
+| `SequenceLayout` | A sequence of elements sharing the same layout. |
+| `StructLayout` | Fields placed sequentially according to the layout. |
+| `UnionLayout` | Multiple fields sharing the same memory region. |
+| `PaddingLayout` | Padding regions for alignment or ABI representation. |
 
-Ví dụ cấp phát một mảng 10 số nguyên bằng sequence layout:
+Example allocating an array of 10 integers using a sequence layout:
 
 ```java
 import java.lang.foreign.Arena;
@@ -165,11 +165,11 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`arena.allocate(numbersLayout)` tự lấy kích thước và alignment từ layout. Đây là cách ít lỗi hơn so với tự tính số byte và offset bằng các hằng số rải rác.
+`arena.allocate(numbersLayout)` automatically obtains the size and alignment from the layout. This is less error-prone than calculating byte counts and offsets manually with scattered constants.
 
-## 7. Đọc/ghi một struct bằng `VarHandle`
+## 7. Reading/Writing a Struct with `VarHandle`
 
-Một struct native thường chứa nhiều trường với offset và alignment cụ thể. Có thể mô tả cấu trúc bằng `structLayout`, đặt tên trường rồi tạo `VarHandle` theo layout path:
+A native struct typically contains multiple fields with specific offsets and alignments. You can describe the structure with `structLayout`, name the fields, and then create a `VarHandle` via layout paths:
 
 ```java
 import java.lang.foreign.Arena;
@@ -202,13 +202,13 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Với layout path trỏ vào trường trong struct, VarHandle nhận segment và base offset; kiểu giá trị được kiểm tra theo layout. Khi làm việc với struct của C, phải mô tả đúng padding, alignment, byte order và quy tắc ABI của nền tảng. Không giả định layout Java mặc định tự động khớp mọi struct C.
+With a layout path pointing to a field in a struct, the VarHandle accepts the segment and a base offset; value types are checked against the layout. When working with C structs, you must accurately describe padding, alignment, byte order, and platform ABI rules. Do not assume default Java layouts automatically match every C struct.
 
-## 8. Alignment và byte order
+## 8. Alignment and Byte Order
 
-Một access operation cần layout tương thích với địa chỉ và alignment của vùng nhớ. `ValueLayout.JAVA_INT` mô tả một `int` với kích thước và alignment phù hợp với Java primitive, đồng thời sử dụng native byte order.
+An access operation requires a layout compatible with the address and alignment of the memory region. `ValueLayout.JAVA_INT` describes an `int` with size and alignment matching the Java primitive, while using native byte order.
 
-Nếu dữ liệu được ghi theo một byte order xác định, chỉ định rõ order:
+If data is written in a specific byte order, specify the order explicitly:
 
 ```java
 import java.lang.foreign.ValueLayout;
@@ -218,13 +218,13 @@ var bigEndianInt = ValueLayout.JAVA_INT.withOrder(ByteOrder.BIG_ENDIAN);
 int value = segment.get(bigEndianInt, 0);
 ```
 
-Khi đọc file format hoặc network protocol, không nên mặc định byte order của dữ liệu giống byte order của máy đang chạy. Hãy dùng layout có byte order theo đặc tả định dạng.
+When reading file formats or network protocols, do not assume the data's byte order matches the byte order of the host machine. Use a layout with the byte order specified by the format specification.
 
-Alignment không đúng có thể khiến access operation thất bại. Nếu dữ liệu có bố cục packed hoặc unaligned, hãy mô tả alignment phù hợp bằng layout được điều chỉnh, thay vì giả định mọi trường đều căn hàng tự nhiên.
+Incorrect alignment can cause access operations to fail. If data has a packed or unaligned layout, describe the appropriate alignment with an adjusted layout instead of assuming every field is naturally aligned.
 
-## 9. Slice: chia vùng nhớ thành các phần có giới hạn chặt hơn
+## 9. Slice: Dividing Memory into Tighter-Bounded Parts
 
-`asSlice(offset, size)` tạo segment mới dùng chung vùng nhớ backing với segment gốc nhưng có spatial bounds nhỏ hơn:
+`asSlice(offset, size)` creates a new segment sharing backing memory with the original segment, but with smaller spatial bounds:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -243,13 +243,13 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Slice không copy dữ liệu. Ghi vào slice làm thay đổi vùng nhớ tương ứng trong segment gốc. Slice kế thừa scope của segment gốc, vì vậy khi Arena đóng, cả segment gốc và mọi slice đều mất hiệu lực.
+A slice does not copy data. Writing to a slice modifies the corresponding memory in the original segment. A slice inherits the scope of the original segment, so when the Arena closes, both the original segment and all slices become invalid.
 
-Slice hữu ích khi chia buffer cho các thành phần hoặc thread xử lý các vùng riêng biệt. Luôn xác định offset và size bằng đơn vị byte; khi thao tác theo phần tử, nhân chỉ số với `layout.byteSize()` hoặc dùng `getAtIndex`/`setAtIndex` để tránh nhầm đơn vị.
+Slices are useful when dividing a buffer among components or threads processing separate regions. Always specify offset and size in bytes; when operating by element, multiply the index by `layout.byteSize()` or use `getAtIndex`/`setAtIndex` to avoid unit mix-ups.
 
-## 10. Copy dữ liệu và chuyển đổi giữa heap/off-heap
+## 10. Copying Data and Converting Between Heap/Off-Heap
 
-Không phải mọi dữ liệu đều cần off-heap. Nếu dữ liệu chỉ phục vụ tính toán Java, array hoặc collection thường đơn giản hơn. `MemorySegment` có thể bao bọc array hiện có khi cần dùng cùng một API access:
+Not all data belongs off-heap. If data is solely for Java computation, arrays or collections are usually simpler. `MemorySegment` can wrap an existing array when you need to use the same access API:
 
 ```java
 int[] heapValues = {1, 2, 3, 4};
@@ -263,11 +263,11 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Ở đây native segment chứa bản sao dữ liệu. Thay đổi một bên không tự cập nhật bên còn lại. Hãy phân biệt rõ segment nào là nguồn, segment nào là bản sao và bên nào sở hữu vòng đời.
+Here, the native segment holds a copy of the data. Modifying one side does not automatically update the other. Clearly distinguish which segment is the source, which is the copy, and who owns the lifecycle.
 
-## 11. Ánh xạ một vùng file thành `MemorySegment`
+## 11. Mapping a File Region as a `MemorySegment`
 
-Với dữ liệu file lớn hoặc định dạng có cấu trúc, `FileChannel.map(..., arena)` có thể ánh xạ một vùng file thành memory segment. Scope của segment gắn với Arena truyền vào:
+For large files or structured formats, `FileChannel.map(..., arena)` can map a file region into a memory segment. The segment's scope is tied to the passed Arena:
 
 ```java
 import java.lang.foreign.Arena;
@@ -292,21 +292,21 @@ try (FileChannel channel = FileChannel.open(
 }
 ```
 
-Mapped segment vẫn có bounds và lifetime. Khi Arena đóng, segment không còn truy cập được. Với file có thể bị thay đổi đồng thời bởi tiến trình khác, ứng dụng phải xác định rõ chính sách đồng bộ và tính nhất quán của dữ liệu.
+A mapped segment still has bounds and a lifetime. When the Arena closes, the segment can no longer be accessed. For files that may be modified concurrently by other processes, the application must clearly define synchronization policies and data consistency.
 
-## 12. Các lỗi thường gặp và cách tránh
+## 12. Common Errors and How to Avoid Them
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| `IndexOutOfBoundsException` | Offset hoặc index vượt khỏi segment. | Kiểm tra `byteSize()`, dùng layout và slice có kích thước rõ ràng. |
-| `IllegalStateException` | Truy cập segment sau khi Arena đóng. | Giữ thao tác trong phạm vi sở hữu Arena; không trả segment ra ngoài lifetime. |
-| `WrongThreadException` | Thread khác truy cập confined segment hoặc đóng confined Arena. | Dùng cùng owner thread hoặc chọn shared Arena khi thật sự cần đa thread. |
-| `IllegalArgumentException` do alignment | Layout yêu cầu alignment không phù hợp offset/địa chỉ. | Mô tả alignment đúng với dữ liệu hoặc dùng layout unaligned khi định dạng cho phép. |
-| Native memory tăng liên tục | Dùng global/auto Arena cho allocation có vòng đời ngắn hoặc quên đóng Arena. | Dùng confined/shared Arena có `try`-with-resources. |
-| Data race | Nhiều thread cùng sửa vùng nhớ mà không phối hợp. | Chia slice không chồng lấn hoặc dùng cơ chế đồng bộ phù hợp. |
-| Sai dữ liệu struct | Layout không khớp padding, alignment hoặc byte order của ABI/file. | Đối chiếu đặc tả native và mô tả layout đầy đủ. |
+| `IndexOutOfBoundsException` | Offset or index exceeds the segment. | Check `byteSize()`, use layouts and slices with explicit sizes. |
+| `IllegalStateException` | Accessing segment after Arena closes. | Keep operations within the Arena's ownership scope; do not return segments outside their lifetime. |
+| `WrongThreadException` | Another thread accesses a confined segment or closes a confined Arena. | Use the same owner thread or choose a shared Arena when multithreading is genuinely needed. |
+| `IllegalArgumentException` due to alignment | Layout requires alignment incompatible with the offset/address. | Describe alignment matching the data or use an unaligned layout when the format allows. |
+| Continuously growing native memory | Using global/auto Arena for short-lived allocations or forgetting to close Arena. | Use confined/shared Arena with `try`-with-resources. |
+| Data race | Multiple threads modify memory without coordination. | Split into non-overlapping slices or use an appropriate synchronization mechanism. |
+| Wrong struct data | Layout does not match ABI/file padding, alignment, or byte order. | Check native specification and describe the layout completely. |
 
-### Không giữ segment sau khi đóng Arena
+### Do Not Retain a Segment After Closing the Arena
 
 ```java
 MemorySegment escaped;
@@ -314,53 +314,53 @@ try (Arena arena = Arena.ofConfined()) {
     escaped = arena.allocate(8);
 }
 
-// Sai: scope đã đóng, segment không còn truy cập được.
+// Wrong: scope is closed, segment can no longer be accessed.
 // escaped.get(ValueLayout.JAVA_BYTE, 0);
 ```
 
-Hãy trả dữ liệu Java đã copy ra khỏi phạm vi Arena nếu caller cần giữ lâu hơn, hoặc chuyển quyền sở hữu Arena/segment theo một hợp đồng lifetime rõ ràng.
+Return copied Java data out of the Arena scope if the caller needs to retain it longer, or transfer Arena/segment ownership under an explicit lifetime contract.
 
-## 13. Restricted methods và native access
+## 13. Restricted Methods and Native Access
 
-FFM có một số restricted methods thao tác với địa chỉ native không đủ thông tin về kích thước hoặc lifetime. Ví dụ, `MemorySegment.reinterpret(...)` có thể gắn bounds và scope do caller cung cấp vào một địa chỉ; nếu thông tin sai, thao tác có thể dẫn đến memory corruption hoặc crash JVM.
+FFM includes some restricted methods that operate on native addresses lacking sufficient size or lifetime information. For example, `MemorySegment.reinterpret(...)` can attach caller-supplied bounds and scope to an address; if the information is wrong, the operation can lead to memory corruption or JVM crashes.
 
-Không dùng `reinterpret`, địa chỉ thô hoặc thao tác pointer không có bounds như một cách tiện lợi để bỏ qua mô hình an toàn của segment. Chỉ dùng restricted methods khi đang triển khai lớp tích hợp native cấp thấp, đã xác minh hợp đồng ownership, kích thước, alignment và lifetime từ phía native.
+Do not use `reinterpret`, raw addresses, or unbounded pointer operations as a convenient way to bypass the segment safety model. Use restricted methods only when implementing a low-level native integration layer, after verifying the ownership, size, alignment, and lifetime contracts from the native side.
 
-Các restricted methods và lời gọi foreign function chịu chính sách native access của JDK. Khi module thực sự cần các thao tác đó, bật native access cho đúng module (hoặc `ALL-UNNAMED` với ứng dụng classpath) theo hướng dẫn của JDK đang triển khai, ví dụ:
+Restricted methods and foreign function calls are subject to the JDK's native access policy. When a module genuinely needs those operations, enable native access for the exact module (or `ALL-UNNAMED` for classpath applications) according to the deployed JDK's instructions, for example:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp out com.example.NativeApp
 ```
 
-Không cần cờ này chỉ để dùng các thao tác MemorySegment/Arena thông thường như cấp phát, đọc, ghi và slicing. Hạn chế quyền native access ở phạm vi nhỏ nhất cần thiết; không bật toàn cục cho ứng dụng nếu chỉ một module thực hiện tích hợp native.
+This flag is not needed simply to use ordinary MemorySegment/Arena operations such as allocation, reading, writing, and slicing. Restrict native access to the smallest scope necessary; do not enable it globally for the application if only one module performs native integration.
 
-## 14. Khi nào nên dùng FFM thay cho giải pháp khác?
+## 14. When Should FFM Be Used Over Other Solutions?
 
-- Dùng **array/collection Java** khi dữ liệu nhỏ, thuộc vòng đời Java thông thường và không cần chia sẻ với native code. Đây thường là lựa chọn đơn giản nhất.
-- Dùng **`MemorySegment` và `Arena`** khi cần vùng nhớ ngoài heap có bounds, lifetime và thread-access checks rõ ràng; hoặc khi cần biểu diễn dữ liệu native/file mapping.
-- Dùng **MemoryLayout/VarHandle** khi cần đọc/ghi struct, sequence hoặc dữ liệu theo ABI mà không tự rải offset và phép tính byte.
-- Dùng **FFM Linker** khi cần gọi hàm native hoặc tạo upcall stub. Đây là phần foreign-function của FFM; cần tuân thủ native-access policy và ABI của thư viện.
-- Tránh đưa raw address hoặc segment có lifetime không rõ ràng vào API công khai. Nếu cần trả dữ liệu cho caller, cân nhắc copy sang object Java hoặc thiết kế một đối tượng sở hữu Arena và đóng được rõ ràng.
+- Use **Java arrays/collections** when data is small, belongs to a normal Java lifecycle, and does not need to be shared with native code. This is usually the simplest choice.
+- Use **`MemorySegment` and `Arena`** when off-heap memory with explicit bounds, lifetime, and thread-access checks is needed; or when representing native/file-mapped data.
+- Use **MemoryLayout/VarHandle** when reading/writing structs, sequences, or ABI-governed data without scattering manual offsets and byte calculations.
+- Use **FFM Linker** when calling native functions or creating upcall stubs. This is the foreign-function part of FFM; native-access policies and library ABIs must be followed.
+- Avoid exposing raw addresses or segments with unclear lifetimes in public APIs. If data must be returned to callers, consider copying to Java objects or designing an object that owns the Arena and is explicitly closeable.
 
-## 15. Checklist khi làm việc với native memory
+## 15. Checklist When Working with Native Memory
 
-- [ ] Chọn heap segment nếu dữ liệu vẫn thuộc vòng đời array/object Java.
-- [ ] Chọn Arena có vòng đời ngắn và xác định được điểm đóng.
-- [ ] Ưu tiên `Arena.ofConfined()` nếu chỉ một thread truy cập.
-- [ ] Chỉ dùng `Arena.ofShared()` khi có nhu cầu truy cập đa thread thực sự.
-- [ ] Không dùng `Arena.global()` cho allocation cần thu hồi.
-- [ ] Dùng `MemoryLayout` để mô tả kích thước, alignment, byte order và cấu trúc dữ liệu.
-- [ ] Kiểm tra lifetime trước khi chia sẻ segment ra ngoài phạm vi Arena.
-- [ ] Đồng bộ các thao tác đọc/ghi dùng chung; thread-safe Arena không đồng nghĩa dữ liệu tự thread-safe.
-- [ ] Tránh restricted methods nếu API an toàn thông thường đã đáp ứng nhu cầu.
-- [ ] Kiểm thử với ABI và nền tảng native thực tế mà ứng dụng hỗ trợ.
+- [ ] Choose a heap segment if the data still belongs to a Java array/object lifecycle.
+- [ ] Choose an Arena with a short lifecycle and an identifiable close point.
+- [ ] Prefer `Arena.ofConfined()` if only one thread accesses it.
+- [ ] Use `Arena.ofShared()` only when there is a genuine multithreaded access requirement.
+- [ ] Do not use `Arena.global()` for allocations that need to be reclaimed.
+- [ ] Use `MemoryLayout` to describe size, alignment, byte order, and data structure.
+- [ ] Check lifetime before sharing a segment outside the Arena's scope.
+- [ ] Synchronize shared read/write operations; a thread-safe Arena does not mean data itself is thread-safe.
+- [ ] Avoid restricted methods if ordinary safe APIs already meet the need.
+- [ ] Test against the actual native ABI and platforms supported by the application.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 454 – Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API chính thức trong Java 22.
-- [Java SE 25 API – `MemorySegment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): heap/native/mapped segments, bounds, access, slicing và restricted methods.
-- [Java SE 25 API – `Arena`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Arena.html): vòng đời, confined/shared/auto/global arenas và quản lý native memory.
-- [Java SE 25 API – `MemoryLayout`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemoryLayout.html): value, sequence, struct, union, alignment và layout paths.
-- [Oracle Java 25 – Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html): hướng dẫn sử dụng segment và arena.
-- [Oracle Java 25 – Memory Layouts and Structured Access](https://docs.oracle.com/en/java/javase/25/core/memory-layouts-and-structured-access.html): struct layout, sequence layout và VarHandle.
-- [Oracle Java 25 – Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/core/foreign-function-and-memory-api.html): tổng quan FFM, memory access, native calls, mapped files và restricted methods.
+- [JEP 454 – Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API finalized in Java 22.
+- [Java SE 25 API – `MemorySegment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): heap/native/mapped segments, bounds, access, slicing, and restricted methods.
+- [Java SE 25 API – `Arena`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Arena.html): lifecycle, confined/shared/auto/global arenas, and native memory management.
+- [Java SE 25 API – `MemoryLayout`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemoryLayout.html): value, sequence, struct, union, alignment, and layout paths.
+- [Oracle Java 25 – Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html): guide to using segments and arenas.
+- [Oracle Java 25 – Memory Layouts and Structured Access](https://docs.oracle.com/en/java/javase/25/core/memory-layouts-and-structured-access.html): struct layouts, sequence layouts, and VarHandle.
+- [Oracle Java 25 – Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/core/foreign-function-and-memory-api.html): overview of FFM, memory access, native calls, mapped files, and restricted methods.

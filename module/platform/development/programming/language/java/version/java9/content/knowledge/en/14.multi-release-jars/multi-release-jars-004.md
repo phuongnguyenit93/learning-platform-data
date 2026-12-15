@@ -1,14 +1,14 @@
-# Giữ hợp đồng API nhất quán giữa các phần triển khai
+# Keeping the API Contract Consistent Across Implementations
 
-Multi-release JAR (MR-JAR) cho phép một thư viện đóng gói **một implementation cơ sở** cùng các implementation thay thế dành cho những phiên bản Java mới hơn. Khi chạy, JVM chọn class phù hợp với phiên bản runtime. Vì vậy, cùng một thư viện có thể thực thi bằng những bytecode khác nhau trên các JDK khác nhau.
+A multi-release JAR (MR-JAR) allows a library to package **a base implementation** together with alternative implementations for newer Java versions. At runtime, the JVM selects the class matching the runtime version. Consequently, the same library can execute with different bytecode on different JDKs.
 
-Dù implementation thay đổi, **hợp đồng API mà consumer nhìn thấy cần nhất quán giữa các phiên bản**. Một ứng dụng đã biên dịch với API cơ sở phải tiếp tục liên kết và nhận được hành vi đã cam kết khi chạy trên JDK chọn implementation trong `META-INF/versions/N`.
+Even when the implementation changes, **the API contract seen by consumers must remain consistent across versions**. An application compiled against the base API must continue to link and observe the promised behavior when running on a JDK that selects an implementation in `META-INF/versions/N`.
 
-Điều này không có nghĩa các implementation phải dùng cùng thuật toán. Implementation mới có thể tận dụng API JDK mới, tối ưu hiệu năng hoặc thay đổi cách xử lý nội bộ, miễn là giữ nguyên chữ ký và hành vi mà thư viện công bố.
+This does not mean implementations must use the same algorithm. A newer implementation can leverage newer JDK APIs, optimize performance, or alter internal processing, provided it preserves the published signatures and behavior of the library.
 
-## 1. Multi-release JAR chọn implementation như thế nào?
+## 1. How Does a Multi-Release JAR Select an Implementation?
 
-Một MR-JAR có thể chứa class ở thư mục gốc và các bản thay thế theo phiên bản Java:
+An MR-JAR can contain classes in the root directory along with alternatives per Java version:
 
 ~~~text
 codec.jar
@@ -25,126 +25,126 @@ codec.jar
             └── MessageCodec.class
 ~~~
 
-Manifest phải khai báo:
+The manifest must declare:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Quy tắc chọn class:
+Class selection rules:
 
-- JAR phải có thuộc tính manifest `Multi-Release: true`.
-- Thư mục phiên bản nằm dưới `META-INF/versions/N`, trong đó `N` là số phiên bản Java từ 9 trở lên.
-- Khi runtime cần một class, Java chọn entry versioned có số phiên bản cao nhất nhưng không vượt quá phiên bản runtime.
-- Nếu không có entry phù hợp, Java dùng class ở thư mục gốc.
-- Runtime không hỗ trợ cơ chế multi-release sẽ dùng class ở thư mục gốc và không xem các entry trong `META-INF/versions` là class thay thế.
+- The JAR must have the manifest attribute `Multi-Release: true`.
+- Version directories reside under `META-INF/versions/N`, where `N` is a Java version number of 9 or higher.
+- When the runtime needs a class, Java selects the versioned entry with the highest version number not exceeding the runtime version.
+- If no matching entry exists, Java uses the class in the root directory.
+- Runtimes that do not support multi-release use the class in the root directory and do not treat entries in `META-INF/versions` as replacement classes.
 
-Ví dụ nếu JAR có base, `versions/9` và `versions/21`:
+For example, if the JAR has base, `versions/9`, and `versions/21`:
 
-| Runtime | Implementation được chọn |
+| Runtime | Selected implementation |
 |---|---|
-| Java 9 đến 20 | `META-INF/versions/9` |
-| Java 21 trở lên | `META-INF/versions/21` |
+| Java 9 to 20 | `META-INF/versions/9` |
+| Java 21 and later | `META-INF/versions/21` |
 
-Nếu có thêm `versions/25`, runtime Java 25 trở lên sẽ ưu tiên bản 25. Các entry versioned phải tương ứng với đường dẫn logic của entry cơ sở mà chúng thay thế.
+If `versions/25` is added, Java 25 and later runtimes prefer version 25. Versioned entries must correspond to the logical path of the base entry they replace.
 
-Nếu thiếu `Multi-Release: true`, thư mục `META-INF/versions` không được diễn giải như các implementation thay thế theo phiên bản.
+If `Multi-Release: true` is missing, the `META-INF/versions` directory is not interpreted as versioned alternative implementations.
 
-## 2. Hợp đồng API cần giữ nhất quán gồm những gì?
+## 2. What Does Keeping an API Contract Consistent Include?
 
-Một hợp đồng API không chỉ là tên method. Consumer có thể phụ thuộc vào cấu trúc kiểu, quy tắc gọi và kết quả quan sát được.
+An API contract is more than method names. Consumers may depend on type structure, invocation rules, and observable results.
 
 ### Binary compatibility
 
-Bytecode đã biên dịch liên kết với tên class, tên method và descriptor của thành viên. Giữa base và versioned implementation, cần giữ ổn định:
+Compiled bytecode links against class names, method names, and member descriptors. Between base and versioned implementations, keep the following stable:
 
-- Tên đầy đủ và binary name của class/interface.
-- Kiểu cha và các interface được triển khai.
-- Constructor, method và field public/protected mà consumer được phép dùng.
-- Tên method, kiểu tham số, kiểu trả về và descriptor JVM.
-- Mức truy cập và các quan hệ kế thừa cần thiết.
+- Fully qualified and binary name of the class/interface.
+- Supertype and implemented interfaces.
+- Public/protected constructors, methods, and fields that consumers are allowed to use.
+- Method names, parameter types, return types, and JVM descriptors.
+- Access levels and required inheritance relationships.
 
-Thay đổi method từ `public String encode(byte[] input)` thành `public byte[] encode(String input)` là thay đổi hợp đồng. Consumer cũ có thể gặp `NoSuchMethodError` hoặc lỗi liên kết tương tự khi runtime chọn class versioned không còn method mà bytecode đang gọi.
+Changing a method from `public String encode(byte[] input)` to `public byte[] encode(String input)` breaks the contract. Existing consumers may encounter `NoSuchMethodError` or similar linkage errors when the runtime selects a versioned class that no longer has the method the bytecode calls.
 
-Giữ nguyên tên method nhưng thay đổi kiểu trả về cũng có thể làm thay đổi descriptor. Không coi việc hai method có tên giống nhau là đủ để bảo đảm tương thích nhị phân.
+Keeping the same method name while changing the return type can also change the descriptor. Do not assume matching method names alone are enough to guarantee binary compatibility.
 
 ### Source compatibility
 
-Consumer biên dịch lại còn phụ thuộc vào:
+Recompiling consumers also depends on:
 
-- Generic type, type bounds và kiểu trả về.
-- Checked exception được khai báo.
-- Visibility, overload và cách compiler chọn method.
-- Annotation có ý nghĩa với compiler, framework hoặc công cụ sinh mã.
-- Các kiểu public xuất hiện trong chữ ký API.
+- Generic types, type bounds, and return types.
+- Declared checked exceptions.
+- Visibility, overloads, and how the compiler resolves method calls.
+- Annotations significant to the compiler, frameworks, or code generators.
+- Public types appearing in API signatures.
 
-Một API có thể vẫn liên kết với bytecode cũ nhưng khiến mã nguồn consumer không biên dịch được sau khi nâng cấp. Vì vậy, kiểm tra binary compatibility chưa thay thế hoàn toàn kiểm tra source compatibility.
+An API might still link with existing bytecode while breaking consumer source compilation after an upgrade. Therefore, binary compatibility checks do not completely replace source compatibility checks.
 
 ### Behavioral compatibility
 
-Các implementation cần tuân theo cùng một hành vi đã công bố:
+Implementations must adhere to the same published behavior:
 
-- Điều kiện đầu vào và điều kiện đầu ra.
-- Cách xử lý `null`, dữ liệu rỗng và dữ liệu biên.
-- Loại exception và điều kiện phát sinh exception.
-- Thứ tự kết quả, quy tắc so sánh, encoding và chuẩn hóa dữ liệu.
-- Mutability, thread-safety và side effect.
-- Quyền sở hữu, đóng và giải phóng tài nguyên.
-- Quy tắc locale, timezone hoặc charset nếu API có liên quan.
+- Preconditions on inputs and postconditions on outputs.
+- Handling of `null`, empty inputs, and boundary values.
+- Exception types and conditions under which exceptions are thrown.
+- Result ordering, comparison rules, encoding, and data normalization.
+- Mutability, thread-safety, and side effects.
+- Resource ownership, closing, and release semantics.
+- Locale, timezone, or charset rules when relevant to the API.
 
-Ví dụ, nếu API cam kết ném `NullPointerException` khi nhận `null`, implementation Java 21 không nên âm thầm trả về `false` chỉ vì dùng một API JDK mới có cách xử lý khác.
+For example, if an API promises to throw `NullPointerException` when given `null`, a Java 21 implementation must not silently return `false` simply because a newer JDK API behaves differently.
 
-### Module và service contract
+### Module and service contracts
 
-Với modular JAR, hợp đồng còn có thể bao gồm:
+For modular JARs, the contract may also include:
 
-- Tên module.
-- Các package được `exports`.
-- Các dependency `requires` cần thiết.
-- Các service được khai báo bằng `uses` và `provides`.
-- Package được mở cho reflection khi framework cần truy cập sâu.
+- Module name.
+- Exported packages (`exports`).
+- Required dependencies (`requires`).
+- Services declared with `uses` and `provides`.
+- Packages opened for reflection when frameworks require deep access.
 
-Một `module-info.class` versioned có thể được đặt trong `META-INF/versions/9`. Nếu descriptor thay đổi giữa các runtime, consumer có thể đọc được package hoặc service khác nhau. Chỉ thay đổi descriptor theo phiên bản khi đó là chủ đích và được kiểm thử như một phần của hợp đồng phân phối.
+A versioned `module-info.class` can be placed in `META-INF/versions/9`. If the descriptor changes across runtimes, consumers may observe different packages or services. Change descriptors per version only when intentional and tested as part of the distribution contract.
 
-## 3. Điều gì được phép khác nhau giữa các implementation?
+## 3. What Is Allowed to Differ Between Implementations?
 
-Implementation có thể thay đổi nội bộ mà không làm consumer phải sửa mã:
+Implementations may vary internally without forcing consumers to change code:
 
-- Thuật toán, cấu trúc dữ liệu hoặc cách cache.
-- Sử dụng API JDK mới hơn trong class versioned.
-- Cách tối ưu vòng lặp, xử lý chuỗi hoặc I/O.
-- Cách tổ chức helper private/package-private.
-- Chiến lược đồng bộ nội bộ, miễn vẫn giữ cam kết thread-safety.
-- Tối ưu bộ nhớ hoặc hiệu năng mà không đổi kết quả được cam kết.
+- Algorithms, data structures, or caching strategies.
+- Use of newer JDK APIs inside versioned classes.
+- Loop optimizations, string handling, or I/O strategies.
+- Organization of private or package-private helpers.
+- Internal synchronization strategies, provided thread-safety guarantees are preserved.
+- Memory or performance optimizations without changing promised results.
 
-Không nên để implementation mới:
+Avoid letting newer implementations:
 
-- Xóa hoặc đổi chữ ký public/protected mà consumer cũ sử dụng.
-- Thay đổi kiểu dữ liệu xuất hiện trong public API thành kiểu chỉ có trên JDK mới.
-- Đổi quy tắc `null`, exception, encoding hoặc kết quả.
-- Làm khác thứ tự, mutability hay side effect đã được công bố.
-- Yêu cầu dependency mới nhưng lại để dependency đó xuất hiện trong đường chạy base.
-- Tạo ra API công khai chỉ có ở runtime mới mà không mô tả rõ tính phụ thuộc phiên bản.
+- Remove or change public/protected signatures used by existing consumers.
+- Change types appearing in the public API to types that exist only on newer JDKs.
+- Alter `null` handling, exceptions, encoding, or return values.
+- Break published ordering, mutability, or side effects.
+- Require new dependencies while letting those dependencies leak into the base execution path.
+- Expose public APIs that exist only on newer runtimes without clearly documenting the version dependency.
 
-Nếu một API thực sự chỉ có trên Java 21 trở lên, hãy coi đó là API phụ thuộc runtime có chủ đích và ghi rõ yêu cầu phiên bản. Với thư viện cần một hợp đồng chung cho mọi runtime được hỗ trợ, giữ public API giống nhau ở tất cả các implementation.
+If an API genuinely exists only on Java 21 and later, treat it as an intentional runtime-dependent API and clearly document the version requirement. For libraries needing a single shared contract across all supported runtimes, keep the public API identical in every implementation.
 
-## 4. Ví dụ: giữ cùng API giữa base Java 17 và Java 21
+## 4. Example: Keeping the Same API Between Java 17 Base and Java 21
 
-Ví dụ dùng class `MessageCodec` với một method public:
+This example uses a `MessageCodec` class with one public method:
 
 ~~~java
 public static boolean isBlank(String input)
 ~~~
 
-Hợp đồng được công bố:
+Published contract:
 
-- `input` không được là `null`; nếu là `null`, method ném `NullPointerException`.
-- Trả về `true` khi chuỗi rỗng hoặc mọi code point đều thỏa `Character.isWhitespace` trên JDK đang chạy.
-- Trả về `false` khi có ít nhất một code point không phải whitespace.
-- Không thay đổi chuỗi đầu vào.
+- `input` must not be `null`; if `null`, the method throws `NullPointerException`.
+- Returns `true` when the string is empty or all code points satisfy `Character.isWhitespace` on the running JDK.
+- Returns `false` when at least one code point is not whitespace.
+- Does not mutate the input string.
 
-Base implementation được biên dịch cho Java 17 và duyệt từng code point:
+The base implementation is compiled for Java 17 and iterates over code points:
 
 ~~~java
 // src/base/com/example/codec/MessageCodec.java
@@ -172,15 +172,15 @@ public final class MessageCodec {
         return true;
     }
 
-    // Chỉ phục vụ ví dụ để nhận diện implementation đang được chọn.
-    // Đây không phải public API.
+    // For example purposes only to identify which implementation is selected.
+    // Not part of the public API.
     static String implementationId() {
         return "base-java17";
     }
 }
 ~~~
 
-Implementation dành cho Java 21 dùng `String.isBlank()`, một API có từ Java 11:
+The Java 21 implementation uses `String.isBlank()`, an API available since Java 11:
 
 ~~~java
 // src/java21/com/example/codec/MessageCodec.java
@@ -197,22 +197,22 @@ public final class MessageCodec {
         return input.isBlank();
     }
 
-    // Chữ ký package-private giữ nguyên; nội dung chỉ để kiểm tra demo.
+    // Package-private signature kept identical; body only for demo verification.
     static String implementationId() {
         return "java21";
     }
 }
 ~~~
 
-Hai implementation dùng cách viết khác nhau nhưng giữ cùng public method, cùng quy tắc null và cùng định nghĩa whitespace theo `Character.isWhitespace` của runtime. Cả hai đều trả về cùng kết quả cho cùng đầu vào trên cùng một JDK.
+Both implementations are written differently yet preserve the same public method, null rule, and whitespace definition per the runtime's `Character.isWhitespace`. Both return identical results for the same input on the same JDK.
 
-Vì hợp đồng này dựa trên bảng ký tự Unicode của JDK, nếu thư viện cần kết quả cố định tuyệt đối giữa các thế hệ Unicode, hãy định nghĩa rõ tập code point trong hợp đồng và dùng cùng predicate đó ở mọi implementation.
+Because this contract relies on the JDK's Unicode character tables, if a library needs strictly invariant results across Unicode generations, define the exact set of code points in the contract and use the same predicate in every implementation.
 
-Method `implementationId()` chỉ để minh họa runtime đã chọn class nào. Nó là package-private và không thuộc public API mà consumer bên ngoài sử dụng.
+The `implementationId()` method only illustrates which class the runtime selected. It is package-private and not part of the public API used by external consumers.
 
-## 5. Đóng gói thành multi-release JAR
+## 5. Packaging into a Multi-Release JAR
 
-Cấu trúc source và output:
+Source and output layout:
 
 ~~~text
 project/
@@ -230,7 +230,7 @@ project/
     └── MANIFEST.MF
 ~~~
 
-Class `Main` được biên dịch cùng base implementation. Nó gọi public API và method chẩn đoán package-private để in ra implementation đang được dùng:
+The `Main` class is compiled alongside the base implementation. It calls the public API and the package-private diagnostic method to print the active implementation:
 
 ~~~java
 // src/main/com/example/codec/Main.java
@@ -257,39 +257,39 @@ public final class Main {
 }
 ~~~
 
-Biên dịch base class và main class với release 17:
+Compile the base class and main class with release 17:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/classes/base, build/classes/java21 | Out-Null
 javac --release 17 -d build/classes/base src/base/com/example/codec/MessageCodec.java src/main/com/example/codec/Main.java
 ~~~
 
-Biên dịch implementation Java 21 riêng:
+Compile the Java 21 implementation separately:
 
 ~~~powershell
 javac --release 21 -d build/classes/java21 src/java21/com/example/codec/MessageCodec.java
 ~~~
 
-Tạo file `build/MANIFEST.MF` với nội dung:
+Create `build/MANIFEST.MF` with content:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Đóng gói base class ở gốc JAR và thêm implementation Java 21 vào đúng thư mục versioned:
+Package the base classes at the JAR root and add the Java 21 implementation to the versioned directory:
 
 ~~~powershell
 jar --create --file build/codec.jar --manifest build/MANIFEST.MF -C build/classes/base . --release 21 -C build/classes/java21 .
 ~~~
 
-Kiểm tra cấu trúc:
+Inspect the structure:
 
 ~~~powershell
 jar --list --file build/codec.jar
 ~~~
 
-Các entry quan trọng:
+Key entries:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -298,23 +298,23 @@ com/example/codec/Main.class
 META-INF/versions/21/com/example/codec/MessageCodec.class
 ~~~
 
-Trên JDK có hỗ trợ lệnh kiểm tra MR-JAR, có thể chạy:
+On JDKs supporting the MR-JAR validation command, you can run:
 
 ~~~powershell
 jar --validate --file build/codec.jar
 ~~~
 
-Lệnh này giúp phát hiện một số lỗi cấu trúc của multi-release JAR. Nó không thay thế kiểm thử API và hành vi giữa các implementation.
+This command helps catch certain structural errors in a multi-release JAR. It does not replace API and behavioral testing across implementations.
 
-## 6. Chạy và xác nhận implementation được chọn
+## 6. Running and Verifying the Selected Implementation
 
-Chạy trên Java 21 trở lên:
+Run on Java 21 or later:
 
 ~~~powershell
 java -cp build/codec.jar com.example.codec.Main
 ~~~
 
-Runtime chọn class tại `META-INF/versions/21`. Stdout:
+The runtime selects the class at `META-INF/versions/21`. Stdout:
 
 ~~~text
 implementation=java21
@@ -325,16 +325,16 @@ text=false
 null-contract=NullPointerException
 ~~~
 
-Trên Java 17 đến 20, JAR không có entry versioned phù hợp nên runtime dùng base implementation.
+On Java 17 through 20, the JAR has no matching versioned entry, so the runtime uses the base implementation.
 
-Để kiểm tra base implementation độc lập, tạo một JAR chỉ chứa base class và manifest thông thường, không có `Multi-Release: true`:
+To test the base implementation independently, create a JAR containing only the base classes and a regular manifest without `Multi-Release: true`:
 
 ~~~powershell
 jar --create --file build/codec-base.jar -C build/classes/base .
 java -cp build/codec-base.jar com.example.codec.Main
 ~~~
 
-Stdout của base-only JAR:
+Stdout of the base-only JAR:
 
 ~~~text
 implementation=base-java17
@@ -345,18 +345,18 @@ text=false
 null-contract=NullPointerException
 ~~~
 
-Hai dòng `implementation` khác nhau vì runtime chọn implementation khác nhau. Các kết quả public API còn lại giống nhau. Đây là điều cần đạt: consumer quan sát được cùng hợp đồng dù bytecode thực thi khác nhau.
+The two `implementation` lines differ because the runtime selects different implementations. All remaining public API results are identical. This is the target outcome: consumers observe the same contract even though different bytecode executes.
 
-## 7. So sánh public API của các class versioned
+## 7. Comparing Public APIs of Versioned Classes
 
-Có thể dùng `javap -public` để xem public surface của base và implementation mới:
+You can use `javap -public` to inspect the public surface of the base and newer implementations:
 
 ~~~powershell
 javap -public -classpath build/classes/base com.example.codec.MessageCodec
 javap -public -classpath build/classes/java21 com.example.codec.MessageCodec
 ~~~
 
-Cả hai phải cho cùng chữ ký public:
+Both must produce the same public signature:
 
 ~~~text
 public final class com.example.codec.MessageCodec {
@@ -364,63 +364,63 @@ public final class com.example.codec.MessageCodec {
 }
 ~~~
 
-`javap -public` là phép kiểm tra nhanh. Với thư viện phát hành cho nhiều consumer, nên bổ sung công cụ kiểm tra binary API compatibility như japicmp hoặc Revapi và lưu kết quả trong CI.
+`javap -public` is a quick check. For libraries published to many consumers, add a binary API compatibility tool such as japicmp or Revapi and store its results in CI.
 
-Không chỉ so sánh tên method. Cần kiểm tra cả descriptor, kiểu trả về, visibility, generic signature, hierarchy, checked exception và các thành viên public/protected được công bố.
+Do not compare method names alone. Check descriptors, return types, visibility, generic signatures, class hierarchies, checked exceptions, and all published public/protected members.
 
-## 8. Kiểm thử cùng một contract suite trên mọi implementation
+## 8. Running the Same Contract Suite Against Every Implementation
 
-Một bộ contract test nên được dùng lại cho base và tất cả implementation versioned. Không tạo test riêng chỉ kiểm tra code path của một phiên bản rồi bỏ qua các bản còn lại.
+A single contract test suite should be reused for the base and all versioned implementations. Do not write separate tests that exercise only one version's code path while skipping the others.
 
-Với ví dụ `isBlank`, test tối thiểu nên xác nhận:
+For the `isBlank` example, tests should at minimum verify:
 
-| Trường hợp | Kết quả theo hợp đồng |
+| Case | Contracted result |
 |---|---|
-| Chuỗi rỗng | `true` |
-| Chỉ có space/tab/newline | `true` |
-| Chứa chữ hoặc số | `false` |
-| Chứa non-breaking space U+00A0 | `false` theo `Character.isWhitespace` |
-| Đầu vào `null` | `NullPointerException` |
+| Empty string | `true` |
+| Spaces/tabs/newlines only | `true` |
+| Contains letters or digits | `false` |
+| Contains non-breaking space U+00A0 | `false` per `Character.isWhitespace` |
+| `null` input | `NullPointerException` |
 
-Trong CI, chạy cùng test suite với:
+In CI, run the same test suite against:
 
-- JAR base-only để kiểm tra implementation cơ sở.
-- MR-JAR trên phiên bản Java thấp nhất được hỗ trợ.
-- MR-JAR trên từng runtime có versioned implementation, đặc biệt tại các mốc thư mục `META-INF/versions/N`.
-- JDK mới nhất mà dự án tuyên bố hỗ trợ.
+- The base-only JAR to verify the base implementation.
+- The MR-JAR on the lowest supported Java version.
+- The MR-JAR on each runtime that has a versioned implementation, especially at `META-INF/versions/N` boundaries.
+- The newest JDK that the project claims to support.
 
-Khi thêm một implementation mới ở `versions/25`, cần chạy lại contract suite trên Java 25 trở lên để xác nhận bản 25 không làm thay đổi kết quả đã cam kết.
+When adding a new implementation in `versions/25`, re-run the contract suite on Java 25 and later to verify that version 25 does not alter promised results.
 
-Ngoài test giá trị trả về, kiểm tra thêm exception, null, edge case, thứ tự, thread-safety, mutability, resource lifecycle, service loading và reflection nếu chúng thuộc hợp đồng thư viện.
+Beyond return values, also test exceptions, nulls, edge cases, ordering, thread-safety, mutability, resource lifecycles, service loading, and reflection if they belong to the library contract.
 
-## 9. Những lỗi thường gặp khi giữ API giữa các version
+## 9. Common Mistakes When Maintaining APIs Across Versions
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Base có method public nhưng versioned class xóa method đó | Consumer đã biên dịch có thể gặp lỗi liên kết | Giữ cùng public/protected signature ở mọi class thay thế |
-| Versioned class đổi kiểu tham số hoặc trả về | Binary descriptor không còn khớp | Kiểm tra descriptor và API diff trước khi đóng gói |
-| Implementation mới xử lý `null` khác base | Cùng API nhưng hành vi khác theo JDK | Định nghĩa rõ null contract và chạy cùng test suite |
-| Base và versioned khác loại exception | Consumer phải xử lý khác nhau tùy runtime | Giữ loại exception và điều kiện ném như hợp đồng |
-| Versioned class đưa kiểu JDK mới vào public signature | Consumer hoặc runtime cũ không thể dùng API đó | Giữ kiểu mới trong implementation nội bộ hoặc công bố rõ yêu cầu runtime |
-| Chỉ test trên JDK mới nhất | Bỏ sót lỗi ở base hoặc version boundary | Test base-only và từng runtime được hỗ trợ |
-| Quên `Multi-Release: true` | Runtime không chọn versioned class | Kiểm tra manifest và entry trong JAR |
-| Đặt class sai thư mục version | Runtime không tìm thấy implementation thay thế | Dùng `META-INF/versions/N` với N từ 9 trở lên và đúng đường dẫn package |
-| Versioned module descriptor đổi exports/service ngoài ý muốn | Khả năng đọc hoặc service discovery thay đổi giữa runtime | Kiểm tra module descriptor theo từng phiên bản |
-| Chỉ so sánh public method name | Bỏ sót descriptor, generic, exception hoặc hierarchy | Dùng API diff tool và contract tests |
+| Base has a public method that the versioned class removes | Compiled consumers may fail with linkage errors | Keep identical public/protected signatures in all replacement classes |
+| Versioned class changes a parameter or return type | Binary descriptors no longer match | Check descriptors and API diffs before packaging |
+| New implementation handles `null` differently from base | Same API behaves differently across JDKs | Define the null contract clearly and run the same test suite |
+| Base and versioned classes throw different exception types | Consumers must handle different exceptions per runtime | Keep exception types and throw conditions per contract |
+| Versioned class exposes a newer JDK type in a public signature | Consumers or older runtimes cannot use that API | Keep newer types inside internal implementation or document runtime requirements clearly |
+| Testing only on the newest JDK | Bugs in the base or at version boundaries go unnoticed | Test base-only and each supported runtime |
+| Forgetting `Multi-Release: true` | Runtime does not select versioned classes | Inspect the manifest and JAR entries |
+| Placing classes in the wrong version directory | Runtime cannot find the alternative implementation | Use `META-INF/versions/N` with N >= 9 and exact package paths |
+| Versioned module descriptor unexpectedly changes exports/services | Readability or service discovery changes across runtimes | Inspect the module descriptor for each version |
+| Comparing only public method names | Misses descriptor, generic, exception, or hierarchy changes | Use API diff tools and contract tests |
 
-## 10. Quy trình duy trì hợp đồng API
+## 10. Process for Maintaining an API Contract
 
-Khi thêm hoặc sửa implementation versioned, thực hiện theo trình tự:
+When adding or modifying a versioned implementation, follow this sequence:
 
-1. Viết rõ public contract trước khi tối ưu implementation: chữ ký, input, output, exception, null, thread-safety và side effect.
-2. Giữ base implementation tương thích với runtime thấp nhất được hỗ trợ.
-3. Chỉ thêm class versioned khi có lý do sử dụng API hoặc tối ưu của JDK mới.
-4. Giữ cùng binary name và public API giữa base và versioned class thay thế.
-5. Không để public signature của bản mới phụ thuộc vào kiểu chỉ tồn tại ở runtime cao hơn, trừ khi chủ đích công bố API riêng theo phiên bản.
-6. Chạy cùng contract suite với base-only JAR và MR-JAR trên các runtime mục tiêu.
-7. So sánh API bằng `javap` hoặc công cụ binary compatibility.
-8. Kiểm tra manifest, đường dẫn versioned và cấu trúc JAR.
-9. Kiểm tra module descriptor và service contract nếu JAR là modular.
-10. Phát hành artifact sau khi mọi runtime được hỗ trợ đều đáp ứng cùng hợp đồng đã công bố.
+1. Document the public contract clearly before optimizing implementations: signatures, inputs, outputs, exceptions, nulls, thread-safety, and side effects.
+2. Keep the base implementation compatible with the lowest supported runtime.
+3. Add a versioned class only when there is a reason to use a newer JDK API or optimization.
+4. Keep the same binary name and public API between the base and replacement versioned classes.
+5. Do not let public signatures of a newer variant depend on types that exist only on higher runtimes, unless intentionally publishing a version-specific API.
+6. Run the same contract suite against the base-only JAR and MR-JAR on target runtimes.
+7. Compare APIs using `javap` or binary compatibility tools.
+8. Inspect the manifest, versioned paths, and JAR structure.
+9. Inspect module descriptors and service contracts if the JAR is modular.
+10. Release the artifact once all supported runtimes satisfy the same published contract.
 
-Multi-release JAR cho phép một thư viện thay đổi implementation theo JDK mà không bắt consumer phải thay đổi cách sử dụng. Giữ chữ ký, module contract và hành vi công khai nhất quán giúp các bản implementation khác nhau vẫn là những cách thực thi của cùng một API.
+Multi-release JARs allow a library to vary its implementation by JDK without forcing consumers to change how they use it. Keeping signatures, module contracts, and public behavior consistent ensures different implementations remain executions of the exact same API.

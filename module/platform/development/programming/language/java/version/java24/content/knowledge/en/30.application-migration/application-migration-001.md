@@ -1,110 +1,110 @@
-# Lập ma trận tương thích source, binary và hành vi từ Java 21 hoặc Java 23
+# Building a Source, Binary, and Behavioral Compatibility Matrix from Java 21 or Java 23
 
-> **Chương: Nâng cấp ứng dụng lên Java 24.** Khi chuyển một ứng dụng từ **Java 21 (LTS)** hoặc **Java 23 (non-LTS)** lên **Java 24**, không thể kết luận “tương thích” chỉ vì `javac` thành công hoặc JVM khởi động được. Cần kiểm tra ít nhất **ba trục độc lập**: **source compatibility** (mã nguồn biên dịch bằng JDK mới), **binary compatibility** (JAR/class files và dependencies liên kết, nạp và chạy được) và **behavioral compatibility** (chức năng, bảo mật, hiệu năng và vận hành không bị thay đổi ngoài ý muốn). Java 24 phát hành **03/2025**, là bản **non-LTS**; tại **29/11/2026**, kế hoạch production lâu dài nên chọn một JDK **còn được bảo trì**, ví dụ **Java 25 LTS**, nhưng ma trận Java 21/23 → 24 vẫn là bước phân tích có ích cho mọi lộ trình 21 → 25/27. Chỉ nên áp dụng những hướng di trú **còn hữu hiệu trên JDK hiện hành**, không giữ cờ tương thích đã lỗi thời làm giải pháp lâu dài.
+> **Chapter: Upgrading Applications to Java 24.** When migrating an application from **Java 21 (LTS)** or **Java 23 (non-LTS)** to **Java 24**, you cannot conclude "compatibility" just because `javac` succeeds or the JVM starts up. You must verify at least **three independent axes**: **source compatibility** (source code compiles with the new JDK), **binary compatibility** (JAR/class files and dependencies link, load, and run), and **behavioral compatibility** (functionality, security, performance, and operations remain free of unintended changes). Java 24 was released in **03/2025** as a **non-LTS** release; as of **29/11/2026**, long-term production plans should choose a JDK **that is still maintained**, such as **Java 25 LTS**, though the Java 21/23 → 24 matrix remains a useful analysis step for any 21 → 25/27 path. Only apply migration paths **that are still valid on current JDKs**, and do not keep obsolete compatibility flags as a long-term solution.
 
-## 1. Hiểu đúng ba lớp tương thích
+## 1. Understanding the Three Compatibility Layers
 
-| Lớp | Câu hỏi phải trả lời | Dữ liệu cần kiểm tra | Dấu hiệu không tương thích |
+| Layer | Question to Answer | Data to Inspect | Incompatibility Symptoms |
 | --- | --- | --- | --- |
-| **Source** | Mã `.java` hiện tại có biên dịch với `javac` JDK 24, đúng Java language level và APIs mục tiêu? | Compiler errors/warnings, annotation processors, `--release`, dependencies dùng để biên dịch | `cannot find symbol`, signature thay đổi, API bị xóa, bộ xử lý annotation không chạy |
-| **Binary / linkage** | JAR/class file **đã biên dịch** trên 21/23 có chạy được với JVM 24 và các dependencies mới không? | Class-file major/minor, module graph, classloader, libraries, SPI/JNI/agents | `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError`, native loading errors |
-| **Behavioral / operational** | Với cùng dữ liệu, dịch vụ có giữ **kết quả nghiệp vụ, mức bảo mật, SLA và tài nguyên** chấp nhận được? | Integration/contract tests, TLS handshake, locale/time zone, GC/JIT, monitoring và performance | Thay đổi định dạng ngày tiền, TLS fail, code phụ thuộc Security Manager bị hỏng, p99 tăng, memory pressure |
+| **Source** | Does existing `.java` code compile with JDK 24 `javac`, targeting the intended Java language level and APIs? | Compiler errors/warnings, annotation processors, `--release`, compile dependencies | `cannot find symbol`, changed signatures, removed APIs, annotation processors not running |
+| **Binary / linkage** | Do JAR/class files **already compiled** on 21/23 run with JVM 24 and new dependencies? | Class-file major/minor, module graph, classloader, libraries, SPI/JNI/agents | `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError`, native loading errors |
+| **Behavioral / operational** | Given the same data, does the service maintain acceptable **business results, security level, SLA, and resource usage**? | Integration/contract tests, TLS handshake, locale/time zone, GC/JIT, monitoring, and performance | Changed date/currency formatting, TLS failures, Security Manager-dependent code breaking, p99 increases, memory pressure |
 
-Các trục này **có liên quan nhưng không suy ra nhau**:
+These axes **are related, yet do not imply one another**:
 
-- **Source PASS, binary FAIL:** mã mới biên dịch thành công trên JDK 24 nhưng production vô tình chạy **JVM 21**, hoặc trộn JAR có ABI/API khác phiên bản.
-- **Binary PASS, behavior FAIL:** class files Java 21 vẫn được JVM 24 load, nhưng **TLS_RSA cipher suites bị disable**, khiến kết nối tới một peer cũ thất bại.
-- **Source FAIL, binary vẫn có thể PASS:** mã nguồn dùng API đã thay đổi có thể không biên dịch lại, trong khi **JAR cũ** vẫn chạy được ở một số đường thực thi.
-- **Mọi unit test PASS, production vẫn có thể FAIL:** một nhánh JNI/TLS, annotation-generated code hoặc native launcher chỉ xuất hiện trong deployment thực.
+- **Source PASS, binary FAIL:** new code compiles successfully on JDK 24, but production accidentally runs **JVM 21**, or mixes JARs with different ABI/API versions.
+- **Binary PASS, behavior FAIL:** Java 21 class files still load on JVM 24, but **TLS_RSA cipher suites are disabled**, causing connections to a legacy peer to fail.
+- **Source FAIL, binary can still PASS:** source code using a changed API may fail to recompile, while an **old JAR** can still run along certain execution paths.
+- **All unit tests PASS, production can still FAIL:** a JNI/TLS branch, annotation-generated code, or native launcher issue only surfaces in real deployment.
 
 ```mermaid
 flowchart TD
-    A["Artifact và baseline JDK 21/23"] --> B["Binary: chạy artifact cũ trên JVM 24"]
-    A --> C["Source: biên dịch lại bằng javac 24"]
-    B --> D["Runtime: liên kết module, classloader, native deps"]
+    A["Artifact and JDK 21/23 baseline"] --> B["Binary: run old artifact on JVM 24"]
+    A --> C["Source: recompile with javac 24"]
+    B --> D["Runtime: module linkage, classloader, native deps"]
     C --> D
-    D --> E["Behavior: nghiệp vụ, TLS, locale, GC, latency"]
-    E --> F{"Tất cả gate đạt?"}
-    F -->|Có| G["Canary / staged rollout và monitor"]
-    F -->|Không| H["Phân loại lỗi + sửa + lặp lại test"]
+    D --> E["Behavior: business logic, TLS, locale, GC, latency"]
+    E --> F{"All gates pass?"}
+    F -->|Yes| G["Canary / staged rollout and monitor"]
+    F -->|No| H["Classify error + fix + repeat tests"]
     H --> B
 ```
 
-**Mục tiêu của ma trận** là xác định *mình đang kiểm tra điều gì, bằng bằng chứng nào*, tránh thay đổi code và JDK đồng thời rồi không xác định được nguyên nhân regression.
+**The goal of the matrix** is to identify *what you are testing and with what evidence*, avoiding changing code and JDK simultaneously and then being unable to isolate the cause of a regression.
 
-## 2. Điểm xuất phát Java 21 và Java 23 khác nhau ra sao?
+## 2. How Starting Points Differ Between Java 21 and Java 23
 
-| Yếu tố | **Từ Java 21 → Java 24** | **Từ Java 23 → Java 24** |
+| Factor | **From Java 21 → Java 24** | **From Java 23 → Java 24** |
 | --- | --- | --- |
-| Vòng đời release | 21 là **LTS**, nhiều hệ thống sản xuất tiếp tục nhận vá theo vendor | 23 là **non-LTS**, thường là bước nâng theo chu kỳ sáu tháng |
-| Số release đã bỏ qua | **22, 23 và 24** — phải rà thay đổi cả 3 | **24** — tập trung delta một release |
-| Virtual threads | **JEP 444 final ngay từ 21**; JDK 24 JEP 491 giảm carrier pinning do `synchronized` | Virtual threads đã có; quan sát khác biệt monitor pinning |
-| Foreign Function & Memory | **JEP 454 final ở JDK 22** — khác hẳn FFM preview trong JDK 21 | FFM API final đã hiện diện từ 22 |
-| Annotation processing mặc định | **Thay đổi ở JDK 23:** `javac` không chạy processor từ classpath nếu không yêu cầu/cấu hình rõ | Chính sách này **đã tồn tại** ở JDK 23, thường không phải delta mới |
-| Locale data | **COMPAT locale provider bị bỏ ở JDK 23**; cần chuyển sang CLDR và test i18n | Thay đổi đó đã xảy ra khi đến 23 |
-| Security Manager | Từ 21 API bị deprecated for removal nhưng một số cách dùng còn chạy; **JDK 24 vô hiệu hóa vĩnh viễn** | JDK 23 còn giai đoạn trước JEP 486; sang 24 bị disable |
-| ZGC | 21 có lựa chọn non-generational/generational; 23 generational mặc định; **24 bỏ non-generational** | 23 generational mặc định nhưng còn mode cũ; 24 chỉ còn mode generational |
-| Internal Unsafe | JDK 23 đánh dấu memory-access methods **for removal**; JDK 24 bắt đầu cảnh báo runtime | JDK 23 có compile warning, sang 24 thêm runtime warning |
-| TLS static RSA | Chỉ disabled theo danh sách/config cũ | **JDK 24 SunJSSE thêm `TLS_RSA_*` vào mặc định disabled** trong cả hai lộ trình |
-| Windows x86-32 | Windows 32-bit port đã deprecated trong 21; bị **xóa ở 24** | Bị xóa ở 24 |
-| New APIs | Có thêm Stream Gatherers, Class-File API, ML-KEM, ML-DSA... | Các API được final/triển khai trong 24 cũng là phần mới |
-| Preview từ bản cũ | Preview bytecode Java 21 **không chạy nguyên trên 24** | Preview bytecode Java 23 **không chạy nguyên trên 24** |
+| Release lifecycle | 21 is **LTS**, with many production systems continuing to receive vendor patches | 23 is **non-LTS**, typically an upgrade step in a six-month cadence |
+| Skipped releases | **22, 23, and 24** — must review changes across all 3 | **24** — focus on a single release delta |
+| Virtual threads | **JEP 444 final since 21**; JDK 24 JEP 491 reduces carrier pinning from `synchronized` | Virtual threads already present; observe differences in monitor pinning |
+| Foreign Function & Memory | **JEP 454 final in JDK 22** — quite different from FFM preview in JDK 21 | Final FFM API already present since 22 |
+| Default annotation processing | **Changed in JDK 23:** `javac` does not run processors from the classpath unless explicitly requested/configured | This policy **already existed** in JDK 23, usually not a new delta |
+| Locale data | **COMPAT locale provider removed in JDK 23**; must move to CLDR and test i18n | That change already occurred upon reaching 23 |
+| Security Manager | Deprecated for removal since 21, though some usages still ran; **permanently disabled in JDK 24** | JDK 23 was still pre-JEP 486; disabled in 24 |
+| ZGC | 21 had non-generational/generational options; 23 made generational default; **24 removes non-generational** | 23 defaulted to generational while keeping old mode; 24 keeps only generational mode |
+| Internal Unsafe | JDK 23 marked memory-access methods **for removal**; JDK 24 starts runtime warnings | JDK 23 had compile warnings; 24 adds runtime warnings |
+| TLS static RSA | Only disabled per legacy list/config | **JDK 24 SunJSSE adds `TLS_RSA_*` to disabled-by-default** in both paths |
+| Windows x86-32 | Windows 32-bit port was deprecated in 21; **removed in 24** | Removed in 24 |
+| New APIs | Adds Stream Gatherers, Class-File API, ML-KEM, ML-DSA, etc. | APIs finalized/implemented in 24 are also new additions |
+| Preview from older versions | Java 21 preview bytecode **does not run as-is on 24** | Java 23 preview bytecode **does not run as-is on 24** |
 
-**Không được rút gọn Java 21 → 24 thành chỉ các JEP phát hành ở 24.** Ngoài delta 24, cần kiểm tra các thay đổi Java 22/23, ví dụ FFM chuyển từ preview thành final, mặc định annotation processing và COMPAT locale provider.
+**Do not reduce Java 21 → 24 to only the JEPs released in 24.** Beyond the 24 delta, you must check Java 22/23 changes, such as FFM moving from preview to final, annotation processing defaults, and the COMPAT locale provider.
 
-### Không nhất thiết phải qua 22 rồi 23
+### Going Through 22 Then 23 Is Not Required
 
-Không có yêu cầu phải triển khai Java 22, sau đó 23, mới lên 24. Có thể **nâng thẳng JDK 21 → 24**, nhưng **phải kiểm kê các thay đổi tích lũy và dependencies** trong những release trung gian. Với production cuối 2026, **21 LTS → 25 LTS** thường có ý nghĩa vận hành hơn triển khai Java 24 non-LTS như đích lâu dài.
+There is no requirement to deploy Java 22, then 23, before moving to 24. You can **upgrade directly from JDK 21 → 24**, but **you must inventory the cumulative changes and dependencies** across intermediate releases. For production in late 2026, **21 LTS → 25 LTS** generally makes more operational sense than deploying non-LTS Java 24 as a long-term target.
 
-## 3. Ma trận SOURCE compatibility — biên dịch mã cũ bằng JDK mới
+## 3. SOURCE Compatibility Matrix — Compiling Old Code with the New JDK
 
-**Source compatibility** xét khả năng mã hiện có **được phân tích và biên dịch bởi compiler đích** dưới một mức Java language/API đã chọn.
+**Source compatibility** examines whether existing code **can be parsed and compiled by the target compiler** under a chosen Java language/API level.
 
-| Hạng mục source | Java 21 → 24 | Java 23 → 24 | Việc cần làm |
+| Source item | Java 21 → 24 | Java 23 → 24 | Action needed |
 | --- | --- | --- | --- |
-| Mã chỉ dùng Java SE ổn định và target 21/23 | Thường biên dịch lại được | Thường biên dịch lại được | Dùng `javac --release 21` hoặc `--release 23` cho contract tương ứng |
-| API bị xóa giữa các release | **Kiểm tra JDK 22, 23, 24** | Kiểm tra JDK 24 | Xem migration guides; không cố che lỗi compiler |
-| Annotation processor tự được dò trên classpath | **Không còn chạy ngầm từ javac JDK 23** | Đã thay ở JDK 23 | Cấu hình processor path/class và chính sách `-proc:full` rõ ràng |
-| Preview source Java 21 | Phải cập nhật code sang cú pháp/API tương ứng JDK 24 hoặc final API | — | Không dùng `--enable-preview --release 21` trên compiler JDK 24 |
-| Preview source Java 23 | — | Phải cập nhật/biên dịch lại với preview của **JDK 24** | Bám JEP tương ứng, không chỉ bật flag |
-| API JDK internal | Có thể mất khả năng truy cập/đã bị deprecate | Tương tự | `jdeps --jdk-internals`; thay bằng supported APIs |
-| Lombok, MapStruct, processors, bytecode tooling | Cần bản công cụ hiểu compiler JDK 24 | Tương tự | Cập nhật thư viện/compiler plugin trước, verify generated sources |
-| Dependencies Java 24-only | Không tồn tại trong contract 21 | Không tồn tại trong contract 23 | Dùng `--release 24` và xác nhận chấp nhận bỏ khả năng chạy runtime cũ |
+| Code using only stable Java SE and target 21/23 | Usually recompiles | Usually recompiles | Use `javac --release 21` or `--release 23` for the corresponding contract |
+| APIs removed between releases | **Check JDK 22, 23, 24** | Check JDK 24 | Review migration guides; do not try to suppress compiler errors |
+| Annotation processors auto-discovered on classpath | **No longer run implicitly since JDK 23 javac** | Already changed in JDK 23 | Configure explicit processor path/class and `-proc:full` policy |
+| Java 21 preview source | Must update code to corresponding JDK 24 syntax/API or final API | — | Do not use `--enable-preview --release 21` on the JDK 24 compiler |
+| Java 23 preview source | — | Must update/recompile with **JDK 24** preview | Follow the corresponding JEP, do not just flip a flag |
+| JDK internal APIs | May lose access / already deprecated | Same | `jdeps --jdk-internals`; replace with supported APIs |
+| Lombok, MapStruct, processors, bytecode tooling | Need tool versions that understand the JDK 24 compiler | Same | Upgrade libraries/compiler plugins first, verify generated sources |
+| Java 24-only dependencies | Do not exist in the 21 contract | Do not exist in the 23 contract | Use `--release 24` and confirm acceptance of dropping old runtime support |
 
-### 3.1. Dùng `--release`, không chỉ `-source`/`-target`
+### 3.1. Use `--release`, Not Just `-source`/`-target`
 
-Trên **JDK 24**, các lệnh sau có mục đích khác nhau:
+On **JDK 24**, the following commands serve different purposes:
 
 ```sh
-# Giữ Java language/API contract Java 21:
+# Keep the Java 21 language/API contract:
 javac --release 21 -d out-21 src/com/example/Main.java
 
-# Giữ Java language/API contract Java 23:
+# Keep the Java 23 language/API contract:
 javac --release 23 -d out-23 src/com/example/Main.java
 
-# Chủ động chọn Java 24 APIs và class-file target:
+# Actively choose Java 24 APIs and class-file target:
 javac --release 24 -d out-24 src/com/example/Main.java
 ```
 
-**`--release N`** đồng thời kiểm tra **cú pháp, standard library APIs và bytecode target** phù hợp release N. Đây là lựa chọn đúng hơn `-source N -target N` nếu cần tránh code vô tình dùng API chỉ xuất hiện ở JDK mới.
+**`--release N`** simultaneously checks **syntax, standard library APIs, and bytecode target** matching release N. It is the right choice over `-source N -target N` when you need to prevent code from accidentally using APIs introduced only in newer JDKs.
 
-**Quan trọng:**
+**Important:**
 
-- `--release 21` không có nghĩa ứng dụng “chạy như JVM 21” về GC, TLS, locale, JIT hoặc defaults.
-- `--release 21` không bảo đảm thư viện bên thứ ba cũng đã biên dịch cho 21.
-- `--release 24` tạo class files **không chạy được trên JVM 21/23**.
-- `--release` phải là **giá trị compiler được hỗ trợ**; một JDK sau này có thể ngừng hỗ trợ biên dịch cho release quá cũ. Kiểm tra `javac --help` của đúng JDK.
-- **Preview features** chỉ dành cho **release của `javac` đang chạy**; compiler JDK 24 không dùng `--enable-preview --release 23` để biên dịch lại source preview 23.
+- `--release 21` does not mean the application "runs like JVM 21" with respect to GC, TLS, locale, JIT, or defaults.
+- `--release 21` does not guarantee that third-party libraries were also compiled for 21.
+- `--release 24` produces class files **that cannot run on JVM 21/23**.
+- `--release` must be a **compiler-supported value**; a later JDK may drop compilation support for overly old releases. Check `javac --help` on the exact JDK.
+- **Preview features** apply only to **the release of the running `javac`**; the JDK 24 compiler does not use `--enable-preview --release 23` to recompile 23 preview source.
 
-### 3.2. Annotation processing: thay đổi đã xảy ra ở JDK 23
+### 3.2. Annotation Processing: The Change Happened in JDK 23
 
-Kể từ **JDK 23 (JDK-8321314)**, `javac` **không mặc định tự chạy annotation processors** chỉ vì chúng xuất hiện trên classpath. Một dự án chuyển thẳng từ JDK 21 sang 24 có thể gặp:
+Since **JDK 23 (JDK-8321314)**, `javac` **no longer runs annotation processors automatically by default** just because they appear on the classpath. A project jumping directly from JDK 21 to 24 may encounter:
 
-- Không tạo được generated sources / implementation classes.
-- Các lớp kiểu `GeneratedMapper`, `Dagger...`, factory/serialization adapters không có.
-- Build qua unit tests đơn giản nhưng packaged code thiếu những tệp được sinh.
+- Generated sources / implementation classes fail to be created.
+- Classes such as `GeneratedMapper`, `Dagger...`, or factory/serialization adapters are missing.
+- Builds pass simple unit tests, yet packaged code is missing generated files.
 
-Cấu hình compiler rõ ràng, ví dụ **chỉ minh họa `javac` với đường dẫn placeholder**:
+Configure the compiler explicitly; for example, **demonstrating `javac` only with placeholder paths**:
 
 ```sh
 javac --release 21 -proc:full \
@@ -114,41 +114,41 @@ javac --release 21 -proc:full \
   src/com/example/Main.java
 ```
 
-Trong dự án Maven/Gradle, cập nhật compiler plugin và khai báo **annotation processor dependencies/path** theo tài liệu phiên bản đang dùng. **Không khuyên quay lại tự động thực thi bất kỳ processor nào được nhét lên classpath**: cấu hình rõ processor và nguồn dependencies an toàn hơn.
+In Maven/Gradle projects, update the compiler plugin and declare **annotation processor dependencies/path** according to the version's documentation. **Reverting to automatic execution of any processor dropped onto the classpath is not recommended**: explicitly configuring processors and dependency sources is safer.
 
-### 3.3. API thực sự đã bị xóa
+### 3.3. Actually Removed APIs
 
-Oracle JDK 24 Migration Guide liệt kê:
+The Oracle JDK 24 Migration Guide lists:
 
-| Release xóa | Ví dụ Java SE API | Lộ trình bị ảnh hưởng |
+| Release removed | Example Java SE API | Affected path |
 | --- | --- | --- |
 | **JDK 22** | `Thread.countStackFrames()` | 21 → 24 |
-| **JDK 23** | `Thread.suspend()`, `Thread.resume()`, một số `ThreadGroup` APIs; một số `javax.management.loading.MLet*` types | 21 → 24 |
-| **JDK 24** | `java.awt.Window.warningString`, `javax.naming.Context.APPLET` | **Cả 21 → 24 và 23 → 24** |
+| **JDK 23** | `Thread.suspend()`, `Thread.resume()`, certain `ThreadGroup` APIs; certain `javax.management.loading.MLet*` types | 21 → 24 |
+| **JDK 24** | `java.awt.Window.warningString`, `javax.naming.Context.APPLET` | **Both 21 → 24 and 23 → 24** |
 
-Đây là **danh sách ví dụ dựa theo migration guide**, không phải mọi thay đổi ở thư viện và JDK internals. Những API **đã removed thật** có thể gây compiler error với source và binary-link error với class files cũ. **Không nhầm với `@Deprecated(forRemoval=true)`**: nhiều API bị đánh dấu để loại bỏ **vẫn tồn tại** ở JDK 24.
+This is an **example list based on the migration guide**, not every change across libraries and JDK internals. APIs that are **actually removed** can cause compiler errors for source and binary-link errors for old class files. **Do not confuse with `@Deprecated(forRemoval=true)`**: many APIs marked for removal **still exist** in JDK 24.
 
-## 4. Ma trận BINARY compatibility — JAR/class files và linkage
+## 4. BINARY Compatibility Matrix — JAR/Class Files and Linkage
 
-**Binary compatibility** là khả năng code đã biên dịch tiếp tục **nạp class và giải quyết các liên kết** với JVM và các libraries khi chạy. Java SE thường duy trì khả năng chạy class files không dùng preview từ những release cũ, **nhưng điều đó không là cam kết rằng mọi application binary hay JNI library đều hoạt động nguyên trạng**.
+**Binary compatibility** is the ability of already-compiled code to continue **loading classes and resolving links** against the JVM and libraries at runtime. Java SE generally maintains the ability to run non-preview class files from older releases, **but that is not a guarantee that every application binary or JNI library will work unchanged**.
 
-| Artifact / thành phần | JVM 21 | JVM 23 | JVM 24 | Điều kiện |
+| Artifact / component | JVM 21 | JVM 23 | JVM 24 | Conditions |
 | --- | --- | --- | --- | --- |
-| Class file **Java 21, major 65.0** không preview | **Hỗ trợ** | **Hỗ trợ** | **Hỗ trợ** | Nếu dependencies, APIs, access và behavior tương thích |
-| Class file **Java 23, major 67.0** không preview | **Không hỗ trợ** | **Hỗ trợ** | **Hỗ trợ** | JVM 21 chưa biết major 67 |
-| Class file **Java 24, major 68.0** không preview | **Không hỗ trợ** | **Không hỗ trợ** | **Hỗ trợ** | Không chạy JVM cũ hơn 24 |
-| Class file **Java 21 preview, major 65.65535** | Chỉ **JDK 21 có `--enable-preview`** | **Không** | **Không** | Preview bytecode bị ràng buộc release |
-| Class file **Java 23 preview, major 67.65535** | **Không** | Chỉ **JDK 23 có `--enable-preview`** | **Không** | Phải biên dịch lại theo quy tắc release mới |
-| Class file **Java 24 preview, major 68.65535** | **Không** | **Không** | Chỉ **JDK 24 có `--enable-preview`** | Không nên giữ làm artifact lâu dài |
-| JAR từ 21/23 chỉ dùng API có trong 24 | Theo target | Theo target | **Có khả năng chạy** | Cần kiểm thử linkage và runtime behavior |
-| JAR có lời gọi API đã **removed** ở 24 | Tùy JDK cũ | Tùy JDK cũ | **Có thể lỗi khi gọi** | Ví dụ `NoSuchMethodError` hoặc `NoSuchFieldError` |
-| JNI DLL / native agent | Theo OS/ABI JVM | Theo OS/ABI JVM | Theo OS/ABI JVM | **Không** được nhầm Java class-file compatibility với native binary compatibility |
+| Non-preview **Java 21 class file, major 65.0** | **Supported** | **Supported** | **Supported** | Provided dependencies, APIs, access, and behavior are compatible |
+| Non-preview **Java 23 class file, major 67.0** | **Not supported** | **Supported** | **Supported** | JVM 21 does not recognize major 67 |
+| Non-preview **Java 24 class file, major 68.0** | **Not supported** | **Not supported** | **Supported** | Cannot run on JVMs older than 24 |
+| **Java 21 preview class file, major 65.65535** | Only **JDK 21 with `--enable-preview`** | **No** | **No** | Preview bytecode is release-bound |
+| **Java 23 preview class file, major 67.65535** | **No** | Only **JDK 23 with `--enable-preview`** | **No** | Must recompile under the new release rules |
+| **Java 24 preview class file, major 68.65535** | **No** | **No** | Only **JDK 24 with `--enable-preview`** | Should not be kept as a long-term artifact |
+| JAR from 21/23 using only APIs present in 24 | Per target | Per target | **Likely to run** | Requires testing linkage and runtime behavior |
+| JAR calling APIs **removed** in 24 | Depends on old JDK | Depends on old JDK | **May fail when invoked** | e.g., `NoSuchMethodError` or `NoSuchFieldError` |
+| JNI DLL / native agent | Per OS/JVM ABI | Per OS/JVM ABI | Per OS/JVM ABI | **Do not** confuse Java class-file compatibility with native binary compatibility |
 
-**Đây là tương thích class-file, không phải kiểm thử sản phẩm.** Một class file 65.0 có thể được JVM 24 load, nhưng code phụ thuộc `SecurityManager` hoặc một TLS peer lỗi thời vẫn thay đổi hành vi.
+**This is class-file compatibility, not product testing.** A 65.0 class file can be loaded by JVM 24, yet code relying on `SecurityManager` or an outdated TLS peer will still change behavior.
 
-### 4.1. Preview bytecode không mang sang release tiếp theo
+### 4.1. Preview Bytecode Does Not Carry Over to the Next Release
 
-JVM đánh dấu những class files phụ thuộc preview bằng **minor version 65535**, ví dụ:
+The JVM marks preview-dependent class files with **minor version 65535**, for example:
 
 ```text
 Java 21: 65.0      (normal), 65.65535      (preview)
@@ -156,185 +156,185 @@ Java 23: 67.0      (normal), 67.65535      (preview)
 Java 24: 68.0      (normal), 68.65535      (preview)
 ```
 
-**Quy tắc:** class file `65.65535` chỉ được JVM **Java 21** chấp nhận khi bật preview của chính Java 21; JVM Java 24 không chạy được nó **ngay cả khi có `--enable-preview`**. Tương tự với `67.65535`. Khi một JEP preview chuyển trạng thái/đổi API, cần **sửa mã nguồn, biên dịch lại trên target release và kiểm thử**.
+**Rule:** a `65.65535` class file is only accepted by a **Java 21** JVM with Java 21's own preview enabled; JVM 24 cannot run it **even with `--enable-preview`**. The same applies to `67.65535`. When a preview JEP changes state or API, you must **update source code, recompile on the target release, and test**.
 
-Để kiểm tra một class file:
+To inspect a class file:
 
 ```sh
-# Ví dụ, lớp được build ở out-21:
+# Example, class built in out-21:
 javap -verbose -classpath out-21 com.example.Main
 ```
 
-Tìm hai dòng **`major version`** và **`minor version`**. Trong các JAR lớn, cần khảo sát **nhiều classes và dependencies**, không kết luận cả artifact chỉ từ class `Main`.
+Look for the two lines **`major version`** and **`minor version`**. In large JARs, inspect **multiple classes and dependencies**, rather than concluding about the whole artifact from the `Main` class alone.
 
-### 4.2. Binary-link errors và nguyên nhân
+### 4.2. Binary-Link Errors and Their Causes
 
-| Lỗi | Ý nghĩa thường gặp | Kiểm tra trước |
+| Error | Common meaning | Check first |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Class file có major mới hơn JVM, hoặc preview bytecode không phù hợp | `java --version`, `javap -verbose`, compiler `--release` |
-| `NoSuchMethodError` | Bytecode gọi method **không có signature tương ứng** ở runtime | Dependency versions, API đã removed, mixed JAR |
-| `NoSuchFieldError` | Trường được tham chiếu không có/đã thay descriptor | API removals, dependency/classpath conflict |
-| `NoClassDefFoundError` | JVM không thể định nghĩa/nạp class cần thiết | Dependencies, module graph, initialization failure |
-| `ClassNotFoundException` | Classloader chủ động tìm nhưng không thấy class | Classpath, modules, generated classes, SPI |
-| `IllegalAccessError` | Binary truy cập member/package/module không còn được phép | JPMS, access modifiers, runtime libraries |
-| `InaccessibleObjectException` | Deep reflection tới phần tử không mở cho code gọi | Reflection/JPMS opens; không dựa vào lách quyền |
-| `ServiceConfigurationError` | ServiceLoader không tìm hoặc không thể tạo provider | `META-INF/services`, module `provides/uses`, runtime image |
-| `UnsatisfiedLinkError` | DLL/SO/JNI library thiếu, sai ABI hoặc không tải được | Native architecture, loader path, transitive libs |
-| `VerifyError` / `ClassFormatError` | Instrumentation, generated bytecode hoặc class-file format không hợp lệ | ASM/Byte Buddy/agent/plugin version cho class major 68 |
+| `UnsupportedClassVersionError` | Class file has a newer major version than the JVM, or mismatched preview bytecode | `java --version`, `javap -verbose`, compiler `--release` |
+| `NoSuchMethodError` | Bytecode invokes a method **without a matching signature** at runtime | Dependency versions, removed APIs, mixed JARs |
+| `NoSuchFieldError` | Referenced field is missing or changed descriptor | API removals, dependency/classpath conflicts |
+| `NoClassDefFoundError` | JVM cannot define/load a required class | Dependencies, module graph, initialization failure |
+| `ClassNotFoundException` | Classloader actively searched but could not find the class | Classpath, modules, generated classes, SPI |
+| `IllegalAccessError` | Binary accesses a member/package/module that is no longer permitted | JPMS, access modifiers, runtime libraries |
+| `InaccessibleObjectException` | Deep reflection into an element not opened to the caller | Reflection/JPMS opens; do not rely on bypassing access |
+| `ServiceConfigurationError` | ServiceLoader cannot find or instantiate a provider | `META-INF/services`, module `provides/uses`, runtime image |
+| `UnsatisfiedLinkError` | DLL/SO/JNI library missing, wrong ABI, or fails to load | Native architecture, loader path, transitive libs |
+| `VerifyError` / `ClassFormatError` | Invalid instrumentation, generated bytecode, or class-file format | ASM/Byte Buddy/agent/plugin version for class major 68 |
 
-**Không chọn workaround chỉ từ tên exception.** `NoClassDefFoundError` có thể xuất phát từ lỗi **static initializer** trước đó; một `UnsatisfiedLinkError` có thể do **transitive native DLL** chứ không phải chỉ missing file.
+**Do not pick a workaround based solely on the exception name.** `NoClassDefFoundError` can originate from an earlier **static initializer** failure; an `UnsatisfiedLinkError` can be caused by a **transitive native DLL** rather than just a missing file.
 
-### 4.3. Chạy artifact cũ trước khi compile lại
+### 4.3. Run the Old Artifact Before Recompiling
 
-Oracle khuyên **thử chạy application cũ trên JDK đích trước khi biên dịch lại**. Điều này giúp tách:
+Oracle recommends **trying to run the existing application on the target JDK before recompiling**. This separates:
 
-- **Runtime incompatibility**: class cũ không chạy vì API/module/security/native environment.
-- **Compile-tool incompatibility**: compiler/plugin/annotation processors hoặc source syntax không tương thích JDK mới.
+- **Runtime incompatibility**: old classes fail to run due to API/module/security/native environment issues.
+- **Compile-tool incompatibility**: compiler/plugin/annotation processors or source syntax are incompatible with the new JDK.
 
-Ví dụ có một JAR **đã build trên JDK 21** và main class `com.example.Main`:
+For example, given a JAR **built on JDK 21** with main class `com.example.Main`:
 
 ```sh
-# Không rebuild trước bước baseline runtime:
+# Do not rebuild before the runtime baseline step:
 java --version
 java -cp dist/app-21.jar com.example.Main
 ```
 
-Dùng đúng JDK 24 cho lần chạy target, còn baseline thực hiện riêng trên JDK 21 hoặc JDK 23. Nếu JAR có manifest `Main-Class` phù hợp, có thể dùng `java -jar dist/app-21.jar`.
+Use the actual JDK 24 for the target run, while running the baseline separately on JDK 21 or JDK 23. If the JAR has an appropriate `Main-Class` manifest entry, you can use `java -jar dist/app-21.jar`.
 
-**Không dùng chính một JDK 24 binary rồi đổi tên thư mục để giả vờ có JDK 21/23**: test matrix cần **runtime thật**, có vendor/patch và artifact checksum rõ ràng.
+**Do not take a single JDK 24 binary and rename directories to fake having JDK 21/23**: a test matrix requires **real runtimes**, with clear vendor/patch and artifact checksums.
 
-### 4.4. Các công cụ quan sát static dependencies
+### 4.4. Tools for Observing Static Dependencies
 
 ```sh
-# JDK 24: tìm module cần bởi JAR.
+# JDK 24: find modules required by a JAR.
 jdeps --print-module-deps --class-path "libs/*" dist/app.jar
 
-# Phát hiện phụ thuộc JDK internal APIs.
+# Detect dependencies on JDK internal APIs.
 jdeps --jdk-internals --recursive --class-path "libs/*" dist/app.jar
 
-# Báo cáo references tới APIs deprecated for removal.
+# Report references to APIs deprecated for removal.
 jdeprscan --release 24 --for-removal --class-path "libs/*" dist/app.jar
 
-# Xem module descriptor của modular JAR.
+# View the module descriptor of a modular JAR.
 jar --describe-module --file dist/app.jar
 ```
 
-**Cần chuẩn bị các dependencies ở đúng đường dẫn**. `jdeps` là **phân tích tĩnh**: reflection, dynamic class loading, native calls, runtime-generated classes và cấu hình ServiceLoader có thể không được xác định hết. `jdeprscan` chỉ giúp phát hiện APIs được đánh dấu deprecated; nó không thay thế việc đối chiếu **removed API list** hay chạy ứng dụng.
+**Dependencies must be prepared at the proper path**. `jdeps` is **static analysis**: reflection, dynamic class loading, native calls, runtime-generated classes, and ServiceLoader configurations may not be fully identified. `jdeprscan` only helps detect APIs marked deprecated; it does not replace checking the **removed API list** or running the application.
 
-**Đừng chỉ dùng `jdeps --ignore-missing-deps`** rồi coi kết quả là “hết lỗi”: tùy chọn đó có thể che mất phần chính bạn đang cần điều tra.
+**Do not simply run `jdeps --ignore-missing-deps`** and treat the result as "error-free": that option can hide the exact issue you need to investigate.
 
-### 4.5. Multi-release JAR, modules và Java agents
+### 4.5. Multi-Release JARs, Modules, and Java Agents
 
-Khi một JAR có thư mục `META-INF/versions/`, JVM có thể chọn class file khác nhau theo runtime feature version. Hãy kiểm tra **tất cả variants quan trọng** bằng `jar tf` và `jdeps --multi-release 24` khi thích hợp.
+When a JAR contains a `META-INF/versions/` directory, the JVM may select different class files depending on the runtime feature version. Inspect **all important variants** using `jar tf` and `jdeps --multi-release 24` when appropriate.
 
-Nếu dùng module system:
+If using the module system:
 
-- Kiểm tra `module-info.class`, `requires/exports/opens/uses/provides`.
-- Kiểm tra `ServiceLoader` và provider modules được đóng vào runtime image.
-- Không dùng `--add-opens` bừa bãi làm phương pháp nâng cấp lâu dài; chỉ là workaround có kiểm soát cho dependencies chưa được sửa.
-- Cập nhật Java agents, instrumentation và bytecode frameworks để hiểu **class file major 68** của JDK 24.
-- Với `jlink`, phải giữ **module graph thực sự cần tại runtime**, đặc biệt phần dịch vụ, timezone/charset hoặc các modules phụ thuộc.
+- Inspect `module-info.class`, `requires/exports/opens/uses/provides`.
+- Verify `ServiceLoader` and provider modules packaged into the runtime image.
+- Do not scatter `--add-opens` indiscriminately as a long-term upgrade strategy; use it only as a controlled workaround for unfixed dependencies.
+- Update Java agents, instrumentation, and bytecode frameworks to understand JDK 24 **class file major 68**.
+- With `jlink`, retain the **module graph actually needed at runtime**, especially service modules, timezone/charset data, or dependent modules.
 
-## 5. Ma trận BEHAVIOR compatibility — những điểm Java 24 dễ gây thay đổi
+## 5. BEHAVIOR Compatibility Matrix — Areas Where Java 24 Commonly Introduces Changes
 
-| Vùng ảnh hưởng | **Java 21 → 24** | **Java 23 → 24** | Gate kiểm thử |
+| Affected area | **Java 21 → 24** | **Java 23 → 24** | Test gate |
 | --- | --- | --- | --- |
-| **Security Manager** | Từ cơ chế đã deprecated → **vĩnh viễn disable** theo JEP 486 | **Disable** ở JDK 24 | Startup, authorization path, sandbox/permission assumptions |
-| **TLS cipher suite policy** | `TLS_RSA_*` mặc định disabled theo policy JDK 24 | Tương tự | TLS 1.2/1.3 handshake, mTLS, certificate/hostname validation |
-| **sun.misc.Unsafe** | Có thêm JEP 471 (terminal deprecation) rồi JEP 498 (runtime warnings) | JEP 498 thêm runtime warnings | Startup/logs, `=debug`, `=deny` trong CI |
-| **JNI/FFM restricted access** | JEP 472 chuẩn bị siết native access; FFM final từ 22 | JEP 472 warnings | Native library loads, logs, proper `--enable-native-access` |
-| **ZGC** | Từ lựa chọn mode 21 → chỉ còn **generational** | Non-generational bị xóa trong 24 | GC init logs, stalls, live set, latency |
-| **Virtual threads/synchronized** | JEP 491 giảm pinning khi virtual thread bị chặn do Java monitors | Tương tự | Concurrency, deadlock/starvation, throughput/p99 |
-| **Default/locale/time zones** | COMPAT provider đã bỏ từ JDK 23; CLDR/tzdata updates | CLDR/tzdata/locale updates | Golden tests định dạng date/number/currency, timezone |
-| **GC/JIT** | G1 JEP 475 và nhiều thay đổi VM 22–24 | JEP 475 | CPU/heap/GC logs/JFR, p95/p99, startup |
-| **Platform port** | Windows x86-32 deprecated từ 21 → **removed** 24 | Windows x86-32 removed 24 | OS/CPU/JVM, JNI binary, installers |
-| **Annotation processing** | Default khác từ 23 (ảnh hưởng **build behavior**) | Đã đổi ở 23 | Generated sources, processor outputs, build reproducibility |
-| **Providers & crypto** | ML-KEM/ML-DSA được thêm trong 24 | Tương tự | `Security.getProviders()`, key formats, interop |
-| **AOT/packaging** | JEP 483/493 thêm cơ chế tối ưu/build | Tương tự | Training cache phù hợp artifact, `jlink` module/runtime correctness |
+| **Security Manager** | From deprecated mechanism → **permanently disabled** per JEP 486 | **Disabled** in JDK 24 | Startup, authorization path, sandbox/permission assumptions |
+| **TLS cipher suite policy** | `TLS_RSA_*` disabled by default per JDK 24 policy | Same | TLS 1.2/1.3 handshake, mTLS, certificate/hostname validation |
+| **sun.misc.Unsafe** | Adds JEP 471 (terminal deprecation) then JEP 498 (runtime warnings) | JEP 498 adds runtime warnings | Startup/logs, `=debug`, `=deny` in CI |
+| **JNI/FFM restricted access** | JEP 472 prepares native access restrictions; FFM final since 22 | JEP 472 warnings | Native library loads, logs, proper `--enable-native-access` |
+| **ZGC** | From mode choice in 21 → **generational only** | Non-generational removed in 24 | GC init logs, stalls, live set, latency |
+| **Virtual threads/`synchronized`** | JEP 491 reduces pinning when a virtual thread blocks on Java monitors | Same | Concurrency, deadlock/starvation, throughput/p99 |
+| **Default/locale/time zones** | COMPAT provider removed since JDK 23; CLDR/tzdata updates | CLDR/tzdata/locale updates | Golden tests for date/number/currency formatting, timezone |
+| **GC/JIT** | G1 JEP 475 and many VM changes across 22–24 | JEP 475 | CPU/heap/GC logs/JFR, p95/p99, startup |
+| **Platform port** | Windows x86-32 deprecated since 21 → **removed** in 24 | Windows x86-32 removed in 24 | OS/CPU/JVM, JNI binary, installers |
+| **Annotation processing** | Different default since 23 (affects **build behavior**) | Already changed in 23 | Generated sources, processor outputs, build reproducibility |
+| **Providers & crypto** | ML-KEM/ML-DSA added in 24 | Same | `Security.getProviders()`, key formats, interop |
+| **AOT/packaging** | JEP 483/493 add optimization/build mechanisms | Same | Training cache matching artifact, `jlink` module/runtime correctness |
 
-**Không có con số hiệu năng JEP nào là cam kết throughput cho dịch vụ.** Ngay cả khi code không đổi, JIT/GC/CPU quotas, thread scheduling, object layouts và container setup có thể làm kết quả khác nhau.
+**No JEP performance figure is a throughput guarantee for your service.** Even with unchanged code, JIT/GC/CPU quotas, thread scheduling, object layouts, and container setup can yield different results.
 
-### 5.1. Security Manager — khác biệt hành vi quan trọng
+### 5.1. Security Manager — A Critical Behavioral Difference
 
-**JEP 486** của JDK 24 **vô hiệu hóa vĩnh viễn Security Manager**. Những ứng dụng từng dựa vào `System.setSecurityManager(...)`, security policy files hoặc sandbox theo quyền `Permission` **cần thay đổi kiến trúc bảo mật**, không chỉ thay runtime flag.
+JDK 24 **JEP 486** **permanently disables the Security Manager**. Applications that previously relied on `System.setSecurityManager(...)`, security policy files, or `Permission`-based sandboxing **need a security architecture change**, not just a runtime flag tweak.
 
-Hướng tiếp tục áp dụng hiện nay:
+Viable approaches today:
 
-- Dùng **isolation ở OS/container/process**, policies ở service boundary và kiểm soát quyền truy cập phù hợp.
-- Không dùng một `-Djava.security.manager=...` lỗi thời để “phục hồi” sandbox Java.
-- Test các đường logic **đã từng giả định Security Manager chặn truy cập** — một số ứng dụng có thể chạy mà *không còn cơ chế bảo vệ ban đầu*.
-- Với plugin system không tin cậy, thiết kế **process isolation, resource limits, authentication và serialization boundary** thay cho trust vào Security Manager.
+- Use **OS/container/process isolation**, service-boundary policies, and appropriate access controls.
+- Do not use an obsolete `-Djava.security.manager=...` to "restore" the Java sandbox.
+- Test logic paths **that previously assumed the Security Manager would block access** — some applications may keep running while *having lost their original protection*.
+- For untrusted plugin systems, design **process isolation, resource limits, authentication, and serialization boundaries** instead of trusting the Security Manager.
 
-### 5.2. TLS security defaults — handshake có thể đổi dù JAR không đổi
+### 5.2. TLS Security Defaults — Handshakes Can Change Even If the JAR Does Not
 
-**JDK 24** mặc định thêm `TLS_RSA_*` vào **`jdk.tls.disabledAlgorithms`**. Các TLS 1.2 suites dùng **static RSA key exchange** không có forward secrecy và bị disabled mặc định. Điều này **khác** các TLS 1.2 suites dùng **ECDHE_RSA authentication** và các TLS 1.3 suites.
+**JDK 24** adds `TLS_RSA_*` by default to **`jdk.tls.disabledAlgorithms`**. TLS 1.2 suites using **static RSA key exchange** lack forward secrecy and are disabled by default. This **differs** from TLS 1.2 suites using **ECDHE_RSA authentication** and TLS 1.3 suites.
 
-Ví dụ:
+For example:
 
 ```text
-TLS_RSA_WITH_AES_128_GCM_SHA256       # Static RSA KEX: default disabled
-TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 # ECDHE KEX + RSA signature: không khớp TLS_RSA_*
+TLS_RSA_WITH_AES_128_GCM_SHA256       # Static RSA KEX: disabled by default
+TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 # ECDHE KEX + RSA signature: does not match TLS_RSA_*
 TLS_AES_128_GCM_SHA256                # TLS 1.3 suite
 ```
 
-Nếu app không còn bắt tay được với server cũ:
+If the app can no longer complete a handshake with an old server:
 
-1. Thu thập `javax.net.debug=ssl,handshake` trong môi trường test.
-2. Xem **ServerHello** đã chọn gì hoặc nơi handshake bị từ chối.
-3. Xác định TLS version, cipher, chứng chỉ, named groups và truststore.
-4. Nâng cấp peer sang ECDHE+AEAD/TLS 1.3 thay vì gỡ restriction mặc định.
-5. Không sử dụng `TrustManager` “trust all” để “test nhanh” khi lỗi bắt tay.
+1. Capture `javax.net.debug=ssl,handshake` in a test environment.
+2. Check what **ServerHello** selected or where the handshake was rejected.
+3. Identify the TLS version, cipher, certificate, named groups, and truststore.
+4. Upgrade the peer to ECDHE+AEAD/TLS 1.3 instead of removing default restrictions.
+5. Do not use a "trust all" `TrustManager` for a "quick test" when handshakes fail.
 
-**Không ghi đè toàn bộ `jdk.tls.disabledAlgorithms` bằng danh sách cũ**: có thể vô tình cho phép lại thuật toán mà JDK mới cố ý chặn.
+**Do not overwrite the entire `jdk.tls.disabledAlgorithms` property with an old list**: you might inadvertently re-enable algorithms that the new JDK intentionally blocks.
 
-### 5.3. Locale / i18n và dữ liệu thời gian
+### 5.3. Locale / i18n and Time Data
 
-Chuyển **21 → 24** đã qua bước **COMPAT locale provider bị bỏ trong JDK 23**. Tránh cấu hình `java.locale.providers=COMPAT` cũ; kiểm tra các ứng dụng phụ thuộc vào cách viết tháng, dấu phân cách số, biểu diễn tiền tệ, tên ngôn ngữ và dữ liệu CLDR/tzdata.
+Moving **21 → 24** crosses the **removal of the COMPAT locale provider in JDK 23**. Avoid legacy `java.locale.providers=COMPAT` configuration; check applications that depend on month names, numeric separators, currency formatting, language names, and CLDR/tzdata data.
 
-**Đừng so sánh trực tiếp chuỗi định dạng phụ thuộc default locale** nếu môi trường test dùng locale/time zone khác production. Ghi rõ `Locale`/`ZoneId` trong code nghiệp vụ, dùng golden tests theo ngữ cảnh và bảo toàn data contracts đã công bố.
+**Do not directly compare formatted strings that depend on the default locale** if test environments use a different locale/time zone than production. Specify `Locale`/`ZoneId` explicitly in business code, use context-aware golden tests, and preserve published data contracts.
 
-## 6. Ma trận tính năng Java 24: standard, preview, incubator, experimental và VM change
+## 6. Java 24 Feature Matrix: Standard, Preview, Incubator, Experimental, and VM Changes
 
-Sau khi ứng dụng **đã tương thích**, nhóm mới nên quyết định có dùng tính năng Java 24 hay không. **Không nên gộp mọi JEP thành một nhóm “Java 24 APIs đã ổn định”.**
+Only after the application **is compatible** should the team decide whether to adopt Java 24 features. **Do not lump every JEP into a single "stable Java 24 APIs" bucket.**
 
-| JEP / khả năng | Trạng thái **trong Java 24** | Tác động đến source/binary/hành vi | Hướng dùng còn phù hợp trên JDK mới |
+| JEP / capability | Status **in Java 24** | Impact on source/binary/behavior | Guidance still valid on newer JDKs |
 | --- | --- | --- | --- |
-| **JEP 484 — Class-File API** | **Final / standard API** | Dành cho tool đọc/sinh/transform class files, có thể thay phụ thuộc internal ASM | Ưu tiên API chuẩn khi xây bytecode tooling |
-| **JEP 485 — Stream Gatherers** | **Final / standard API** | Thêm `Stream.gather(...)` và `Gatherer` cho custom intermediate operation | Có thể dùng trên runtime có API; không phù hợp `--release 21` |
-| **JEP 491 — Virtual Threads without Pinning under `synchronized`** | **VM improvement đã phát hành** | Không có syntax/API mới; thay đổi scheduling/scalability | Dùng virtual threads chuẩn, đo pinning còn lại ở native/FFM paths |
-| **JEP 475 — Late Barrier Expansion for G1** | **HotSpot C2 implementation** | Giảm overhead compiler cho G1, không đổi semantics Java | Đo JIT/GC trên tải thật, không thêm “enable JEP475” flag |
-| **JEP 483 — AOT Class Loading & Linking** | **Production capability, cần quy trình AOT cache** | Có thể giảm startup khi cache phù hợp | Tạo/training/cache artifact tương ứng, không bật “AOT” mù quáng |
-| **JEP 493 — Linking Runtime Images without JMODs** | **Khả năng build/link runtime image** | Ảnh hưởng toolchain `jlink` và cách build JDK | Kiểm tra JDK build capabilities, không đồng nhất với JAR compatibility |
-| **JEP 490 — ZGC generational-only** | **VM removal / behavior** | Cờ chọn non-generational không còn tác dụng | `-XX:+UseZGC`; kiểm tra GC logs/latency |
-| **JEP 496 — ML-KEM** | **JCA/JCE implementation chuẩn** | Key encapsulation hậu lượng tử qua `KEM` provider | Dùng protocol đã chuẩn hóa, không suy TLS tự dùng hybrid |
-| **JEP 497 — ML-DSA** | **JCA implementation chuẩn** | Ký số hậu lượng tử; kiểm thử key/certificate interop | Phân biệt signature và KEM, dùng đúng provider/suite |
-| **JEP 487 — Scoped Values** | **Fourth Preview** | API preview JDK 24; code có thể thay giữa releases | **JDK 25 JEP 506 đã final**; viết code lâu dài theo API final |
-| **JEP 499 — Structured Concurrency** | **Fourth Preview** | API + lifecycle của `StructuredTaskScope` thay đổi giữa preview rounds | Kiểm tra API chính xác JDK đích; **JDK 27 vẫn preview** |
-| **JEP 478 — KDF API** | **Preview** | `javax.crypto.KDF` preview JDK 24 | **JDK 25 JEP 510 final**; ưu tiên API final hoặc provider thích hợp |
-| **JEP 492 — Flexible Constructor Bodies** | **Third Preview** | Java syntax preview tại 24 | **JDK 25 JEP 513 final**; nên dùng bản final |
-| **JEP 494 — Module Import Declarations** | **Second Preview** | Syntax preview tại 24 | **JDK 25 JEP 511 final**; cân nhắc Java minimum version |
-| **JEP 495 — Simple Source Files and Instance Main Methods** | **Fourth Preview** | Syntax preview JDK 24 | **JDK 25 JEP 512 final**; không dùng source preview cũ nguyên trạng |
-| **JEP 488 — Primitive Types in Patterns...** | **Second Preview** | Java language preview, có thể thay | Kiểm tra preview/final status của release đích trước khi đưa vào hệ thống |
-| **JEP 489 — Vector API** | **Ninth Incubator** | `jdk.incubator.vector` cần add-module; API chưa là Java SE standard | Chỉ dùng có chủ đích cùng module/runtime đóng gói phù hợp |
-| **JEP 450 — Compact Object Headers** | **Experimental HotSpot feature** | Không phải mặc định Java 24; flag experimental và thay đổi layout | Benchmark với đúng JDK/flags, không dùng làm baseline tự động |
-| **JEP 486 — Disable Security Manager** | **Removal/behavior** | Sandbox cũ không hoạt động như trước | Loại bỏ thiết kế phụ thuộc Security Manager |
-| **JEP 472/498 — Native/Unsafe warnings** | **Warnings / preparation for restrictions** | Log và chính sách runtime có thể đổi | Migrate FFM/VarHandle, kiểm thử `=deny` |
+| **JEP 484 — Class-File API** | **Final / standard API** | For tools reading/generating/transforming class files, can replace internal ASM dependencies | Prefer the standard API when building bytecode tooling |
+| **JEP 485 — Stream Gatherers** | **Final / standard API** | Adds `Stream.gather(...)` and `Gatherer` for custom intermediate operations | Usable on runtimes with the API; not suitable for `--release 21` |
+| **JEP 491 — Virtual Threads without Pinning under `synchronized`** | **Released VM improvement** | No new syntax/API; changes scheduling/scalability | Use standard virtual threads, measure remaining pinning in native/FFM paths |
+| **JEP 475 — Late Barrier Expansion for G1** | **HotSpot C2 implementation** | Reduces compiler overhead for G1, does not change Java semantics | Measure JIT/GC under real load, do not add an "enable JEP475" flag |
+| **JEP 483 — AOT Class Loading & Linking** | **Production capability, requires AOT cache workflow** | Can reduce startup when cache matches | Create/train/cache the matching artifact, do not enable "AOT" blindly |
+| **JEP 493 — Linking Runtime Images without JMODs** | **Runtime image build/link capability** | Affects `jlink` toolchain and how JDKs are built | Check JDK build capabilities, do not equate with JAR compatibility |
+| **JEP 490 — ZGC generational-only** | **VM removal / behavior** | Flags selecting non-generational mode no longer have effect | `-XX:+UseZGC`; inspect GC logs/latency |
+| **JEP 496 — ML-KEM** | **Standard JCA/JCE implementation** | Post-quantum key encapsulation via `KEM` provider | Use standardized protocols, do not infer TLS automatically uses hybrid |
+| **JEP 497 — ML-DSA** | **Standard JCA implementation** | Post-quantum digital signatures; test key/certificate interop | Distinguish signature from KEM, use the proper provider/suite |
+| **JEP 487 — Scoped Values** | **Fourth Preview** | JDK 24 preview API; code may change across releases | **Finalized in JDK 25 JEP 506**; write long-term code against the final API |
+| **JEP 499 — Structured Concurrency** | **Fourth Preview** | API + lifecycle of `StructuredTaskScope` change across preview rounds | Check the exact API of target JDK; **still preview in JDK 27** |
+| **JEP 478 — KDF API** | **Preview** | `javax.crypto.KDF` preview in JDK 24 | **Finalized in JDK 25 JEP 510**; prefer the final API or appropriate provider |
+| **JEP 492 — Flexible Constructor Bodies** | **Third Preview** | Java preview syntax in 24 | **Finalized in JDK 25 JEP 513**; prefer the final version |
+| **JEP 494 — Module Import Declarations** | **Second Preview** | Preview syntax in 24 | **Finalized in JDK 25 JEP 511**; consider minimum Java version |
+| **JEP 495 — Simple Source Files and Instance Main Methods** | **Fourth Preview** | JDK 24 preview syntax | **Finalized in JDK 25 JEP 512**; do not keep old preview source as-is |
+| **JEP 488 — Primitive Types in Patterns...** | **Second Preview** | Java language preview, subject to change | Check preview/final status of target release before adopting |
+| **JEP 489 — Vector API** | **Ninth Incubator** | `jdk.incubator.vector` requires adding module; API is not yet Java SE standard | Use only intentionally with proper module/runtime packaging |
+| **JEP 450 — Compact Object Headers** | **Experimental HotSpot feature** | Not default in Java 24; experimental flag and layout change | Benchmark with the exact JDK/flags, do not assume as automatic baseline |
+| **JEP 486 — Disable Security Manager** | **Removal/behavior** | Legacy sandbox no longer operates as before | Eliminate designs dependent on Security Manager |
+| **JEP 472/498 — Native/Unsafe warnings** | **Warnings / preparation for restrictions** | Logs and runtime policies can change | Migrate to FFM/VarHandle, test with `=deny` |
 
-**Ba nguyên tắc quan trọng:**
+**Three key principles:**
 
-1. **Final/standard** nghĩa API có hợp đồng Java SE ổn định **trong release nó được phát hành**, nhưng nếu bạn dùng API mới với `--release 21` thì compiler vẫn phải từ chối.
-2. **Preview** chỉ chạy trên **đúng release**, thường cần `--enable-preview` cho source/VM; không đưa artifacts preview JDK 24 vào JVM 25/27 rồi kỳ vọng tương thích.
-3. **Incubator** và **experimental** là những cơ chế khác preview, với module/flags/khả năng thay đổi riêng. Không dùng một cờ `--enable-preview` để cố bật mọi tính năng.
+1. **Final/standard** means the API has a stable Java SE contract **in the release it shipped**, but if you use the new API with `--release 21`, the compiler must still reject it.
+2. **Preview** only runs on **that exact release**, typically requiring `--enable-preview` for source/VM; do not put JDK 24 preview artifacts onto JVM 25/27 and expect compatibility.
+3. **Incubator** and **experimental** are distinct mechanisms from preview, with their own modules/flags/mutability. Do not use a single `--enable-preview` flag to try to turn everything on.
 
-### Bài toán chọn đích giữa 2025 và cuối 2026
+### Choosing a Target Between 2025 and Late 2026
 
-Nếu **mục tiêu kiến thức** là Java 24: dùng JDK 24 trong lab/CI riêng để tái hiện behavior và kiểm tra source/binary. Nếu **mục tiêu production hiện nay**: cân nhắc JDK 25 LTS/vendor được bảo trì, đối chiếu lại tính năng **đã final ở 25** và các tính năng **còn preview ở 27**.
+If the **learning target** is Java 24: use JDK 24 in a dedicated lab/CI to reproduce behavior and verify source/binary. If the **current production target** is the goal: consider maintained JDK 25 LTS/vendor builds, cross-check features **finalized in 25** and features **still in preview in 27**.
 
-**Không suy từ “JDK 24 có ML-KEM” thành “SunJSSE JDK 24 tự đàm phán TLS 1.3 hybrid ML-KEM”.** Việc tích hợp TLS hybrid là chủ đề riêng (JEP 527 trong JDK 27 và một số bản vá LTS theo vendor).
+**Do not infer from "JDK 24 has ML-KEM" that "JDK 24 SunJSSE automatically negotiates hybrid ML-KEM TLS 1.3".** Hybrid TLS integration is a separate topic (JEP 527 in JDK 27 and certain vendor LTS backports).
 
-## 7. Ví dụ Java tự chứa: chụp baseline hành vi trên JVM 21, 23 và 24
+## 7. Self-Contained Java Example: Capturing Behavioral Baselines on JVM 21, 23, and 24
 
-Tạo file **`src/com/example/MigrationProbe.java`**. Chương trình dùng **chỉ các API Java 21 đã ổn định**, nên có thể biên dịch với `--release 21` rồi chạy **cùng một class artifact** trên ba JVM.
+Create the file **`src/com/example/MigrationProbe.java`**. The program uses **only stable Java 21 APIs**, so it can be compiled with `--release 21` and the **exact same class artifact** can be run on all three JVMs.
 
 ```java
 package com.example;
@@ -398,97 +398,97 @@ public final class MigrationProbe {
 }
 ```
 
-### Biên dịch một lần theo Java 21
+### Compile Once Targeting Java 21
 
 ```sh
-# Trên JDK 24, chỉ dùng API và bytecode target Java 21.
+# On JDK 24, use only Java 21 APIs and bytecode target.
 mkdir -p out-21
 javac --release 21 -d out-21 src/com/example/MigrationProbe.java
 
-# Xem major version; Java 21 class bình thường là 65.0.
+# Inspect major version; a normal Java 21 class is 65.0.
 javap -verbose -classpath out-21 com.example.MigrationProbe
 ```
 
-### Chạy **cùng thư mục `out-21`** trên các JVM
+### Run the **Same `out-21` Directory** Across JVMs
 
 ```sh
-# Mỗi lệnh sau phải chạy bằng JDK binary đúng version:
+# Each of the following commands must run with the exact version's JDK binary:
 java -cp out-21 com.example.MigrationProbe
 
-# Khi cần log GC của JVM target:
+# When GC logs of the target JVM are needed:
 java -Xlog:gc*=info -cp out-21 com.example.MigrationProbe
 ```
 
-Trong một CI matrix thật, **JDK 21/23/24 là ba runtime executables khác nhau**. Thu thập stdout thành những artifacts có tên theo JDK/vendor/patch, sau đó so sánh.
+In a real CI matrix, **JDK 21/23/24 are three distinct runtime executables**. Collect stdout into artifacts named by JDK/vendor/patch, then compare them.
 
-| Dòng output | Diễn giải đúng |
+| Output line | Proper interpretation |
 | --- | --- |
-| `java.version`, `java.vendor`, `os.arch` | Chứng minh runtime thực tế; không dùng làm business result |
-| `viDate`/`viNumber` | Phát hiện thay đổi CLDR/localization có thể ảnh hưởng UI hoặc data export |
-| `TLS policy` | Security property của **JDK hiện tại**, khác system property |
-| `TLS_RSA enabled-by-default count` | Tín hiệu chính sách, **không thay cho TLS handshake** |
-| `GC bean` | Collector JVM hiện có; tên có thể thay theo phiên bản |
-| `charset`/`defaultLocale`/`defaultZone` | Environment inputs cần cố định để test có thể tái lập |
+| `java.version`, `java.vendor`, `os.arch` | Proves actual runtime; do not use as business result |
+| `viDate`/`viNumber` | Detects CLDR/localization changes that may affect UI or data exports |
+| `TLS policy` | Security property of the **current JDK**, distinct from system properties |
+| `TLS_RSA enabled-by-default count` | Policy signal, **does not substitute for a TLS handshake** |
+| `GC bean` | Collector present in the JVM; name may vary by version |
+| `charset`/`defaultLocale`/`defaultZone` | Environment inputs to pin so tests are reproducible |
 
-**Không viết test assert cứng** rằng mọi runtime phải in cùng `TLS policy` hoặc cùng `GC bean`: những giá trị đó **có lý do để thay đổi** theo version/vendor/config. Gate cần kiểm tra **chức năng và constraints mong muốn**, đồng thời lưu khác biệt để phân tích.
+**Do not write rigid assertions** expecting every runtime to print the same `TLS policy` or `GC bean`: those values **have valid reasons to change** across versions/vendors/configs. Gates should verify **desired functionality and constraints**, while recording differences for analysis.
 
-### Mở rộng thành golden tests cho nghiệp vụ
+### Extending into Business Golden Tests
 
-- Với dữ liệu ngày hoặc số trên wire/API: dùng formatter **explicit locale/format** theo contract, không phụ thuộc default locale trong JVM.
-- Với tỷ lệ tiền: dùng `BigDecimal` và rounding mode rõ ràng, không dùng `double` nếu yêu cầu chính xác tiền tệ.
-- Với log timestamps: dùng `Instant`/UTC hoặc zone theo policy; phân biệt display với persistent storage.
-- Với TLS: kiểm tra **kết nối thật** tới test peer, cipher/protocol đã negotiate và certificate validation.
-- Với service/API: snapshot **JSON schema, error responses, ordering, pagination, timestamps, encoding và Unicode**; không chỉ so các dòng diagnostic.
+- For dates or numbers on the wire/API: use **explicit locale/format** formatters per contract, without relying on JVM default locale.
+- For monetary amounts: use `BigDecimal` with explicit rounding mode, not `double` when currency precision is required.
+- For log timestamps: use `Instant`/UTC or a policy-defined zone; separate display from persistent storage.
+- For TLS: test **real connections** to a test peer, verifying negotiated cipher/protocol and certificate validation.
+- For services/APIs: snapshot **JSON schemas, error responses, ordering, pagination, timestamps, encoding, and Unicode**; do not just compare diagnostic lines.
 
-## 8. CI matrix: kiểm tra compile target và runtime target độc lập
+## 8. CI Matrix: Testing Compile Target and Runtime Target Independently
 
-Một CI test đúng phải tách **compile JDK**, **`--release` target**, **runtime JDK** và **artifact**.
+A proper CI test must separate **compile JDK**, **`--release` target**, **runtime JDK**, and **artifact**.
 
-| Job | Compile JDK | Compiler target | Runtime JDK | Ý nghĩa |
+| Job | Compile JDK | Compiler target | Runtime JDK | Purpose |
 | --- | --- | --- | --- | --- |
-| A — Baseline 21 | 21 | 21 | 21 | Xác nhận hành vi và artifacts trước nâng cấp |
-| B — Binary 21→24 | **Không compile lại** | 21 từ job A | **24** | Kiểm tra JAR cũ chạy trên JVM mới |
-| C — Recompile-target-21 | 24 | `--release 21` | 21 và 24 | Xác nhận source dùng được API 21, artifact còn backward-compatible |
-| D — Baseline 23 | 23 | 23 | 23 | Xác nhận hành vi trước nâng cấp từ 23 |
-| E — Binary 23→24 | **Không compile lại** | 23 từ job D | **24** | Kiểm tra binary/linked behavior |
-| F — Recompile-target-23 | 24 | `--release 23` | 23 và 24 | Kiểm tra source/bytecode tương thích 23 |
-| G — Use-JDK24-APIs | 24 | `--release 24` | **Chỉ 24+** | Chủ động chấp nhận Java 24 làm minimum runtime |
-| H — Future production | 25 LTS hoặc JDK được bảo trì | Theo minimum support policy | 25 LTS/target | Kiểm tra các feature final và security patch hiện hành |
+| A — Baseline 21 | 21 | 21 | 21 | Confirm behavior and artifacts before upgrade |
+| B — Binary 21→24 | **No recompile** | 21 from job A | **24** | Verify old JAR running on the new JVM |
+| C — Recompile-target-21 | 24 | `--release 21` | 21 and 24 | Confirm source uses 21 APIs and artifact stays backward-compatible |
+| D — Baseline 23 | 23 | 23 | 23 | Confirm behavior before upgrading from 23 |
+| E — Binary 23→24 | **No recompile** | 23 from job D | **24** | Verify binary/linked behavior |
+| F — Recompile-target-23 | 24 | `--release 23` | 23 and 24 | Verify source/bytecode compatibility with 23 |
+| G — Use-JDK24-APIs | 24 | `--release 24` | **24+ only** | Explicitly accept Java 24 as minimum runtime |
+| H — Future production | 25 LTS or maintained JDK | Per minimum support policy | 25 LTS/target | Verify finalized features and current security patches |
 
-**Không chạy Job B/E bằng artifact vừa được rebuild trong Job C/F**: sẽ mất mục tiêu quan trọng là đo **tương thích binary của sản phẩm hiện tại**.
+**Do not run Job B/E using an artifact rebuilt in Job C/F**: you would lose the critical goal of measuring **binary compatibility of the existing product**.
 
-### Lựa chọn minimum runtime cho dependencies
+### Choosing Minimum Runtime for Dependencies
 
-Nếu sản phẩm vẫn phải hỗ trợ Java 21:
+If the product must still support Java 21:
 
-- Compile phần Java SE ổn định với `--release 21`.
-- Pin dependencies còn tương thích JVM 21, đặc biệt bytecode tooling.
-- Test runtime **21** và **24/25** thực sự, không chỉ một runtime 24.
-- Không đưa các classes dùng Java 24-only APIs (như `java.lang.classfile.ClassFile`) trực tiếp vào đường code bắt buộc của Java 21, trừ khi thiết kế version-specific module/multi-release JAR có kiểm thử riêng.
+- Compile stable Java SE code with `--release 21`.
+- Pin dependencies that remain JVM 21-compatible, especially bytecode tooling.
+- Test actual **21** and **24/25** runtimes, not just a single 24 runtime.
+- Do not put classes using Java 24-only APIs (such as `java.lang.classfile.ClassFile`) directly into mandatory Java 21 code paths, unless designing a separately tested version-specific module/multi-release JAR.
 
-Nếu chấp nhận minimum Java 24 trở lên, cập nhật manifest/build tool/README, Java agents và deployment images đồng nhất. Đối với production hiện nay, hãy xác định **minimum runtime 25 LTS** khi đó là target đã chọn, thay vì lấy Java 24 non-LTS làm default.
+If Java 24 or higher is accepted as the minimum, update manifests/build tools/README, Java agents, and deployment images consistently. For current production, set **minimum runtime 25 LTS** when that is the chosen target, instead of defaulting to non-LTS Java 24.
 
-## 9. Đường nâng cấp theo giai đoạn: inventory → baseline → validation → rollout
+## 9. Phased Upgrade Path: Inventory → Baseline → Validation → Rollout
 
-Hãy coi nâng JDK là **thay đổi nền tảng chạy ứng dụng** với các gate cụ thể, không phải chỉ đổi `FROM eclipse-temurin:21` thành `:24` trong Dockerfile.
+Treat a JDK upgrade as an **application runtime platform change** with concrete gates, not merely changing `FROM eclipse-temurin:21` to `:24` in a Dockerfile.
 
-### Giai đoạn 0 — Chốt mục tiêu và phạm vi hỗ trợ
+### Phase 0 — Lock Scope and Support Targets
 
-Ghi rõ:
+Document clearly:
 
-- **JDK xuất phát**: 21 LTS hay 23 non-LTS, vendor/patch cụ thể.
-- **JDK đích cần đánh giá**: 24 để học delta, hoặc 25 LTS/JDK còn bảo trì cho production.
-- **Minimum runtime** của sản phẩm: vẫn phải chạy Java 21, hay được phép nâng lên 24/25?
-- **JDK dùng để build**, **`--release` target** và **JDK dùng để chạy** có thể khác nhau.
-- **Operating systems và CPU architectures** cần hỗ trợ; Windows x86 32-bit đã bị loại khỏi upstream JDK 24.
-- **SLO và security contract**: startup, p99, throughput, TLS protocol/cipher, certificate validation, heap/RSS, image size.
-- **Điều kiện rollback**: quay lại artifact/runtime nào có hỗ trợ; không giữ JDK đã hết bản vá vô thời hạn.
+- **Starting JDK**: 21 LTS or 23 non-LTS, specific vendor/patch.
+- **Target JDK to evaluate**: 24 to learn the delta, or 25 LTS/maintained JDK for production.
+- **Minimum runtime** of the product: must it still run on Java 21, or is upgrading to 24/25 permitted?
+- **Build JDK**, **`--release` target**, and **runtime JDK** may differ.
+- **Operating systems and CPU architectures** to support; Windows x86 32-bit has been removed from upstream JDK 24.
+- **SLO and security contract**: startup, p99, throughput, TLS protocol/cipher, certificate validation, heap/RSS, image size.
+- **Rollback conditions**: which supported artifact/runtime to revert to; do not keep unpatched end-of-life JDKs indefinitely.
 
-### Giai đoạn 1 — Inventory phiên bản và dependencies
+### Phase 1 — Version and Dependency Inventory
 
-Các nguồn cần kiểm kê: launcher, container image, `JAVA_HOME`, `PATH`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, JARs, JVM agents, annotation processors, JNI/JNA/FFM, TLS providers, database clients và application servers.
+Sources to inventory: launchers, container images, `JAVA_HOME`, `PATH`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, JARs, JVM agents, annotation processors, JNI/JNA/FFM, TLS providers, database clients, and application servers.
 
-Lệnh trên môi trường kiểm thử:
+Commands in the test environment:
 
 ```sh
 java --version
@@ -497,298 +497,298 @@ java -XshowSettings:properties -version
 java -XX:+PrintFlagsFinal -version
 ```
 
-`PrintFlagsFinal` có thể tạo output lớn và tiết lộ chi tiết runtime; dùng có chủ đích, không công khai nguyên config production.
+`PrintFlagsFinal` can produce large output and expose runtime details; use intentionally, and do not publish raw production configs publicly.
 
-Tổng hợp thành **BOM/SBOM** gồm thư viện, version, license, artifact checksum và native dependencies. Với các frameworks như Spring/Hibernate/Netty, theo **ma trận tương thích chính thức của bản framework đang dùng**; không giả định các bản cũ đều hỗ trợ JDK 24.
+Compile into a **BOM/SBOM** listing libraries, versions, licenses, artifact checksums, and native dependencies. For frameworks such as Spring/Hibernate/Netty, follow the **official compatibility matrix of the framework version in use**; do not assume older versions support JDK 24.
 
-### Giai đoạn 2 — Baseline ứng dụng cũ
+### Phase 2 — Baseline the Old Application
 
-Trên JDK đang dùng:
+On the current JDK:
 
-- Chạy unit/integration/contract tests và lưu kết quả.
-- Đo p50/p95/p99, throughput, CPU, heap/RSS, GC logs/JFR khi có.
-- Ghi lại input, CPU/OS, JVM flags, heap limit, time zone, locale, environment variables.
-- Snapshot hợp đồng JSON, database schema, file exports, chữ ký, serialized representation.
-- Test các TLS handshake scenarios: certificate validation, negotiated cipher, mTLS nếu được dùng.
-- Tách **cold startup, warm-up và steady-state** khi lấy số liệu.
+- Run unit/integration/contract tests and save results.
+- Measure p50/p95/p99, throughput, CPU, heap/RSS, GC logs/JFR where available.
+- Record inputs, CPU/OS, JVM flags, heap limits, time zone, locale, and environment variables.
+- Snapshot JSON contracts, database schemas, file exports, signatures, and serialized representations.
+- Test TLS handshake scenarios: certificate validation, negotiated cipher, mTLS if used.
+- Separate **cold startup, warm-up, and steady-state** when collecting metrics.
 
-### Giai đoạn 3 — Thử binary cũ trên runtime mới
+### Phase 3 — Test Old Binaries on the New Runtime
 
-Chạy **cùng artifact checksum** trên JDK 24:
+Run the **same artifact checksum** on JDK 24:
 
 ```sh
-# Thay bằng artifact thật đã build trên JDK 21 hoặc 23:
+# Replace with the actual artifact built on JDK 21 or 23:
 java -jar dist/service-baseline.jar
 ```
 
-Nếu lỗi, phân loại thành **source/binary/behavior**, giữ stack trace và JVM config. Không bắt đầu bằng việc bật hàng loạt `--add-opens` hoặc gỡ TLS restrictions: chúng có thể che lỗi thực và giảm bảo mật.
+On failure, classify into **source/binary/behavior**, preserving stack traces and JVM config. Do not start by enabling sweeping `--add-opens` or disabling TLS restrictions: they can mask real errors and weaken security.
 
-### Giai đoạn 4 — Cập nhật dependencies và biên dịch lại
+### Phase 4 — Update Dependencies and Recompile
 
-- Cập nhật compiler/build plugins để hiểu `javac` và class files JDK 24.
-- Khai báo annotation processors rõ ràng, xác nhận generated sources/metadata.
-- Chuyển JDK-internal APIs sang API chuẩn như `VarHandle`, FFM và Class-File API khi phù hợp.
-- Chốt `--release 21`/`23`/`24` theo minimum runtime.
-- Không đưa preview/incubator API vào production chỉ vì JDK 24 có phiên bản thử nghiệm.
-- Kiểm tra JPMS, ServiceLoader, Java agents và native dependencies.
-- Nếu từng dùng source preview 21/23, phải cập nhật theo JEP mới và **biên dịch lại**.
+- Update compiler/build plugins to understand JDK 24 `javac` and class files.
+- Declare annotation processors explicitly and verify generated sources/metadata.
+- Migrate JDK-internal APIs to standard APIs like `VarHandle`, FFM, and Class-File API where appropriate.
+- Lock `--release 21`/`23`/`24` according to minimum runtime.
+- Do not ship preview/incubator APIs to production merely because JDK 24 includes experimental versions.
+- Verify JPMS, ServiceLoader, Java agents, and native dependencies.
+- If 21/23 preview source was used, update to the new JEP and **recompile**.
 
-### Giai đoạn 5 — Đo behavioral differences và tối ưu sau khi đã đúng
+### Phase 5 — Measure Behavioral Differences and Optimize Only After Correctness
 
-**Thứ tự hợp lý:** chức năng và security → binary/runtime compatibility → ổn định → performance.
+**Proper order:** functionality and security → binary/runtime compatibility → stability → performance.
 
-Khi phát hiện regression, cố gắng cô lập từng thay đổi:
+When a regression is detected, isolate one change at a time:
 
-- So **JDK khác nhau, cùng artifact** để hiểu binary/runtime migration.
-- So **dependency versions, cùng JDK** để hiểu dependency migration.
-- So **`--release` targets, cùng compiler** để hiểu source migration.
-- So **collector/AOT/GC flags, cùng JDK và workload** để hiểu tối ưu hiệu năng.
-- Đọc JFR/GC logs để giải thích chênh lệch, không gán mọi cải thiện cho một JEP.
+- Compare **different JDKs, same artifact** to understand binary/runtime migration.
+- Compare **dependency versions, same JDK** to understand dependency migration.
+- Compare **`--release` targets, same compiler** to understand source migration.
+- Compare **collector/AOT/GC flags, same JDK and workload** to understand performance tuning.
+- Inspect JFR/GC logs to explain differences rather than attributing every improvement to a single JEP.
 
-### Giai đoạn 6 — Release gate và canary
+### Phase 6 — Release Gates and Canary
 
 ```mermaid
 flowchart TD
-    A["Inventory và baseline"] --> B["Chạy binary cũ trên JDK mới"]
-    B --> C["Recompile theo --release đã chốt"]
+    A["Inventory and baseline"] --> B["Run old binary on new JDK"]
+    B --> C["Recompile with locked --release"]
     C --> D["Functional + contract tests"]
     D --> E["TLS + security + native + packaging tests"]
-    E --> F["Load/soak tests và JFR/GC metrics"]
-    F --> G{"Tất cả tiêu chí đạt?"}
-    G -->|Có| H["Canary / staged rollout"]
-    G -->|Không| I["Block release, tìm nguyên nhân"]
+    E --> F["Load/soak tests and JFR/GC metrics"]
+    F --> G{"All criteria met?"}
+    G -->|Yes| H["Canary / staged rollout"]
+    G -->|No| I["Block release, find root cause"]
     I --> B
-    H --> J["Theo dõi p99, errors, CPU, RAM và rollback triggers"]
+    H --> J["Monitor p99, errors, CPU, RAM, and rollback triggers"]
 ```
 
-Mọi gate nên có **owner và bằng chứng**. Một khác biệt hợp lệ (ví dụ tên GC bean, security policy chặt hơn) có thể được chấp nhận có ghi nhận, chứ không cần ép output giống byte-for-byte.
+Every gate should have an **owner and evidence**. A valid difference (e.g., GC bean name, stricter security policy) can be accepted with documentation rather than forcing byte-for-byte identical output.
 
-## 10. Bảng kiểm thử tối thiểu theo ba trục
+## 10. Minimum Test Matrix Across Three Axes
 
-| ID | Trục | Test thực hiện | Gate/bằng chứng |
+| ID | Axis | Test performed | Gate/evidence |
 | --- | --- | --- | --- |
-| **SRC-01** | Source | Compile source bằng `javac` JDK 24 `--release 21` | Không dùng API/feature vượt runtime 21 |
-| **SRC-02** | Source | Compile với `--release 23` | Khi minimum runtime 23 được chấp nhận |
-| **SRC-03** | Source | Annotation processors tạo code/metadata trong đúng phases | Generated classes/files có mặt và được test |
-| **SRC-04** | Source | `-Xlint:deprecation,removal`, scan internal APIs | Không còn nợ API unsupported chưa được phê duyệt |
-| **BIN-01** | Binary | JAR cũ 21 chạy JVM 24 không rebuild | Startup và flows chính đạt |
-| **BIN-02** | Binary | JAR cũ 23 chạy JVM 24 không rebuild | Startup và flows chính đạt |
-| **BIN-03** | Binary | Kiểm tra major/minor class files | 65/67/68 đúng target; không có preview cũ |
-| **BIN-04** | Binary | Kiểm tra classpath/modules và ServiceLoader | Không linkage/SPI errors |
-| **BIN-05** | Binary | Java agents/bytecode frameworks | Không unsupported major, verify errors |
-| **BIN-06** | Binary | JNI DLL/SO, FFM native libraries | Đúng OS/ABI, test cả đường lỗi |
-| **BEH-01** | Behavior | Golden tests number/date/time zone/locale | Data contracts không đổi ngoài chủ đích |
-| **BEH-02** | Behavior | TLS 1.2/1.3, mTLS/cert chain | Không phải mở lại static RSA/bỏ xác minh hostname |
-| **BEH-03** | Behavior | Authorization/sandbox sau Security Manager | Không còn phụ thuộc sandbox đã disable |
-| **BEH-04** | Behavior | Unsafe `=debug` và `=deny` trong test | Biết legacy callers và failure paths |
-| **BEH-05** | Behavior | Native access warning JEP 472 | Chỉ bật native access có kiểm soát |
-| **BEH-06** | Behavior | G1/ZGC logs, memory headroom | Không stalls/Full GC/OOME ngoài ngưỡng |
-| **BEH-07** | Behavior | Virtual threads + `synchronized` + I/O | Không starvation/deadlock; có baseline p99 |
-| **BEH-08** | Behavior | Cold startup, warm-up, throughput, p99 | Đạt SLO và resource budgets |
-| **OPS-01** | Operational | `jlink`/`jpackage` image | Đủ modules, đúng native architecture |
-| **OPS-02** | Operational | CI runner vendor/patch và dependencies | Build reproducible; artifact provenance |
-| **OPS-03** | Operational | Canary, health checks và telemetry | Rõ owner/rollback triggers |
-| **OPS-04** | Operational | Chọn JDK còn nhận security updates | Không khóa sản phẩm vào JDK 24 non-LTS |
+| **SRC-01** | Source | Compile source with JDK 24 `javac --release 21` | No APIs/features exceeding runtime 21 |
+| **SRC-02** | Source | Compile with `--release 23` | When minimum runtime 23 is accepted |
+| **SRC-03** | Source | Annotation processors generate code/metadata in proper phases | Generated classes/files present and tested |
+| **SRC-04** | Source | `-Xlint:deprecation,removal`, scan internal APIs | No unapproved unsupported API debt remaining |
+| **BIN-01** | Binary | Old 21 JAR runs on JVM 24 without rebuild | Startup and main flows pass |
+| **BIN-02** | Binary | Old 23 JAR runs on JVM 24 without rebuild | Startup and main flows pass |
+| **BIN-03** | Binary | Inspect major/minor class files | 65/67/68 match target; no old preview classes |
+| **BIN-04** | Binary | Check classpath/modules and ServiceLoader | No linkage/SPI errors |
+| **BIN-05** | Binary | Java agents/bytecode frameworks | No unsupported major or verify errors |
+| **BIN-06** | Binary | JNI DLL/SO, FFM native libraries | Matching OS/ABI, including failure paths |
+| **BEH-01** | Behavior | Golden tests for number/date/time zone/locale | Data contracts do not change unintentionally |
+| **BEH-02** | Behavior | TLS 1.2/1.3, mTLS/cert chain | No re-enabling static RSA or disabling hostname verification |
+| **BEH-03** | Behavior | Authorization/sandbox after Security Manager | No remaining reliance on disabled sandbox |
+| **BEH-04** | Behavior | Unsafe `=debug` and `=deny` in tests | Legacy callers and failure paths identified |
+| **BEH-05** | Behavior | Native access warnings JEP 472 | Controlled native access only |
+| **BEH-06** | Behavior | G1/ZGC logs, memory headroom | No stalls/Full GC/OOME beyond thresholds |
+| **BEH-07** | Behavior | Virtual threads + `synchronized` + I/O | No starvation/deadlock; p99 baseline established |
+| **BEH-08** | Behavior | Cold startup, warm-up, throughput, p99 | Meets SLOs and resource budgets |
+| **OPS-01** | Operational | `jlink`/`jpackage` image | Sufficient modules, matching native architecture |
+| **OPS-02** | Operational | CI runner vendor/patch and dependencies | Reproducible build; artifact provenance |
+| **OPS-03** | Operational | Canary, health checks, and telemetry | Clear owners/rollback triggers |
+| **OPS-04** | Operational | Select a JDK still receiving security updates | Do not lock product onto non-LTS JDK 24 |
 
-**Nguyên tắc:** dòng **PASS** phải kèm log/artifact/test evidence. Nếu tạm chấp nhận warning, hãy lưu **owner, risk level và hạn xử lý**.
+**Rule:** a **PASS** row must be accompanied by logs/artifacts/test evidence. If a warning is temporarily accepted, record **owner, risk level, and remediation deadline**.
 
-### Ví dụ thu thập GC và JFR trong staging
+### Example GC and JFR Collection in Staging
 
 ```sh
-# GC log (heap 512m chỉ là ví dụ test).
+# GC log (512m heap is just a test example).
 java -Xms512m -Xmx512m \
   -Xlog:gc*:file=gc-upgrade.log:time,uptime,level,tags \
   -jar dist/service.jar
 
-# JFR cho JDK target.
+# JFR for the target JDK.
 java -Xms512m -Xmx512m \
   -XX:StartFlightRecording=filename=upgrade.jfr,settings=profile,dumponexit=true \
   -jar dist/service.jar
 
-# Đọc recording với JDK đầy đủ có jfr.
+# Read recording with a full JDK containing jfr.
 jfr summary upgrade.jfr
 ```
 
-**Không so kết quả từ hai JVM có heap/CPU quota và input khác nhau** rồi kết luận do Java 24.
+**Do not compare results from two JVMs with different heap/CPU quotas and inputs** and attribute the difference to Java 24.
 
-### Chẩn đoán Unsafe và native warnings
+### Diagnosing Unsafe and Native Warnings
 
 ```sh
-# Tìm memory-access paths còn phụ thuộc sun.misc.Unsafe.
+# Find memory-access paths still relying on sun.misc.Unsafe.
 java --sun-misc-unsafe-memory-access=debug -jar dist/service.jar
 
-# Gate compatibility: chặn những method Unsafe thuộc diện này.
+# Compatibility gate: block Unsafe methods covered by this policy.
 java --sun-misc-unsafe-memory-access=deny -jar dist/service.jar
 
-# Chỉ nếu đã review restricted JNI/FFM của classpath code:
+# Only if restricted JNI/FFM in classpath code has been reviewed:
 java --enable-native-access=ALL-UNNAMED -jar dist/service.jar
 ```
 
-`--enable-native-access` **không cấp quyền quản lý OS**, không sửa JNI DLL sai architecture và không thay thế process isolation. Với named modules nên cấp quyền chính xác cho module cần dùng, không mở rộng `ALL-UNNAMED` mặc định.
+`--enable-native-access` **does not grant OS administrative privileges**, does not fix a wrong-architecture JNI DLL, and does not replace process isolation. For named modules, grant permission precisely to the module that needs it rather than defaulting to `ALL-UNNAMED`.
 
-## 11. Hai chiến lược di trú nên phối hợp
+## 11. Two Migration Strategies That Should Work Together
 
-### Chiến lược A — Đổi runtime trước, giữ artifact
+### Strategy A — Swap Runtime First, Keep the Artifact
 
-**Mục tiêu:** đo rủi ro binary/runtime/behavior **trước khi thay source và dependencies**.
+**Goal:** measure binary/runtime/behavioral risk **before changing source and dependencies**.
 
-1. Build bản ổn định bằng JDK cũ; ghi checksum.
-2. Chạy cùng artifact trên JDK 24, cùng tập dữ liệu và cấu hình nghiệp vụ.
-3. Phân loại lỗi do JVM, TLS, GC, Security Manager, dependencies hoặc native environment.
-4. Chỉ sau khi có baseline runtime mới, chuyển sang nâng compiler/dependencies.
+1. Build a stable version with the old JDK; record checksums.
+2. Run the same artifact on JDK 24, with the same dataset and business configuration.
+3. Classify errors by JVM, TLS, GC, Security Manager, dependencies, or native environment.
+4. Only after establishing the new runtime baseline, proceed to upgrading compiler/dependencies.
 
-**Lợi ích:** dễ phân biệt behavior changes của JDK với những thay đổi trong source hoặc compiler plugins. **Giới hạn:** thư viện quá cũ và JAR chứa preview bytecode cũ có thể không chạy được.
+**Benefit:** easy to distinguish JDK behavior changes from changes in source or compiler plugins. **Limitation:** very old libraries and JARs containing old preview bytecode may not run.
 
-### Chiến lược B — Đổi compiler, giữ minimum runtime
+### Strategy B — Upgrade Compiler, Keep Minimum Runtime
 
-**Mục tiêu:** dùng toolchain mới nhưng **vẫn hỗ trợ JVM 21 hoặc 23**.
+**Goal:** adopt the new toolchain while **still supporting JVM 21 or 23**.
 
-1. Biên dịch bằng JDK 24 với `--release 21` hoặc `--release 23`.
-2. Kiểm tra annotation processors, generated code và mọi dependencies không vượt mức class-file target.
-3. Chạy tests trên **runtime cũ và runtime mới**, không chỉ trên build machine.
-4. Nếu cần API chỉ có ở 24+, tách modules có chiến lược hoặc quyết định **nâng minimum runtime**.
+1. Compile on JDK 24 with `--release 21` or `--release 23`.
+2. Verify annotation processors, generated code, and all dependencies do not exceed the class-file target.
+3. Run tests on **both the old and new runtimes**, not just the build machine.
+4. If APIs available only in 24+ are required, split modules strategically or decide to **raise the minimum runtime**.
 
-**Lợi ích:** dùng compiler/tooling mới mà chưa buộc toàn bộ clients nâng runtime. **Giới hạn:** `--release 21` không tự làm JAR dependencies tương thích Java 21.
+**Benefit:** use the new compiler/tooling without forcing all clients to upgrade runtimes immediately. **Limitation:** `--release 21` does not automatically make dependency JARs Java 21-compatible.
 
-### Khi nào phải đổi cả artifact lẫn runtime?
+### When Must Both Artifact and Runtime Change?
 
-Nếu sản phẩm thực sự cần **Stream Gatherers, Class-File API hoặc ML-KEM/ML-DSA provider** xuất hiện ở JDK 24, hay **KDF/ScopedValue API final ở JDK 25**, cần nâng **minimum runtime** đến phiên bản có khả năng này.
+If the product genuinely requires **Stream Gatherers, Class-File API, or ML-KEM/ML-DSA providers** introduced in JDK 24, or **finalized KDF/ScopedValue APIs in JDK 25**, you must raise the **minimum runtime** to a version providing those capabilities.
 
-Đó là quyết định **product compatibility**, không chỉ một compiler switch. Không nên đưa preview source JDK 24 vào bản build dài hạn rồi kỳ vọng JVM 25/27 tự chạy nó.
+That is a **product compatibility** decision, not merely a compiler switch. Do not put JDK 24 preview source into a long-term build expecting JVM 25/27 to run it automatically.
 
-## 12. Ba case study: xác định đúng trục khi có sự cố
+## 12. Three Case Studies: Pinpointing the Right Axis on Failure
 
-### Case A — Compile Java 21 thành công trước đây, Java 24 thiếu generated class
+### Case A — Java 21 Compiled Previously, Java 24 Is Missing Generated Classes
 
-**Triệu chứng:** repository có annotation processor trên classpath; `javac` 21 từng tạo các adapter/mapper, nhưng `javac` 24 không tự chạy processor, dẫn đến `cannot find symbol` hoặc `ClassNotFoundException` ở generated classes.
+**Symptom:** repository had an annotation processor on the classpath; `javac` 21 previously generated adapters/mappers, whereas `javac` 24 does not run processors automatically, causing `cannot find symbol` or `ClassNotFoundException` on generated classes.
 
-**Phân loại:** **source/build behavior compatibility**, liên quan thay đổi mặc định `javac` từ JDK 23. Đây **không** phải bằng chứng Java 24 bỏ cú pháp annotation.
+**Classification:** **source/build behavior compatibility**, tied to the `javac` default change in JDK 23. This is **not** evidence that Java 24 dropped annotation syntax.
 
-**Cách xử lý:** cấu hình `--processor-path` và policy processor rõ ràng, cập nhật compiler plugins, kiểm tra generated source outputs trong CI. Không dựa vào processor bất kỳ xuất hiện ngẫu nhiên trên classpath.
+**Resolution:** configure `--processor-path` and explicit processor policy, update compiler plugins, and check generated source outputs in CI. Do not rely on arbitrary processors happening to sit on the classpath.
 
-### Case B — JAR Java 23 chạy được nhưng gọi HTTPS legacy bị lỗi khi chuyển JVM 24
+### Case B — Java 23 JAR Starts Up, Legacy HTTPS Call Fails on JVM 24
 
-**Triệu chứng:** ứng dụng load được class, vào nghiệp vụ, nhưng TLS handshake báo `SSLHandshakeException` khi kết nối tới server TLS 1.2 chỉ hỗ trợ static RSA key exchange.
+**Symptom:** application loads classes and runs business logic, but TLS handshakes throw `SSLHandshakeException` when connecting to a TLS 1.2 server supporting only static RSA key exchange.
 
-**Phân loại:** **binary PASS, behavior/security FAIL**. JDK 24 đưa `TLS_RSA_*` vào `jdk.tls.disabledAlgorithms` mặc định; JAR không cần compile lại mới bị ảnh hưởng.
+**Classification:** **binary PASS, behavior/security FAIL**. JDK 24 adds `TLS_RSA_*` to default `jdk.tls.disabledAlgorithms`; the JAR is affected without recompiling.
 
-**Cách xử lý:** xác nhận lỗi bằng JSSE logs, negotiated capabilities và certificate validation; nâng server/peer sang ECDHE + AEAD hoặc TLS 1.3. Không tắt certificate validation, không tự gỡ bảo vệ TLS trên toàn JVM chỉ để nhận “test xanh”.
+**Resolution:** confirm via JSSE logs, negotiated capabilities, and certificate validation; upgrade the server/peer to ECDHE + AEAD or TLS 1.3. Do not disable certificate validation or strip JVM-wide TLS protections just to get "green tests".
 
-### Case C — Ứng dụng dùng ZGC hoặc Security Manager khi nâng từ Java 21
+### Case C — Application Using ZGC or Security Manager Upgrading from Java 21
 
-**Triệu chứng 1:** startup script cũ còn `-XX:-ZGenerational` để cố chọn ZGC non-generational. **JEP 490** trong JDK 24 đã xóa mode đó; tùy bản build JDK, flag cũ có thể được bỏ qua kèm warning hoặc sau này trở thành unknown option.
+**Symptom 1:** old startup script still contains `-XX:-ZGenerational` to select non-generational ZGC. **JEP 490** in JDK 24 removed that mode; depending on the JDK build, the old flag may be ignored with a warning or later become an unknown option.
 
-**Cách xử lý:** dùng **`-XX:+UseZGC`** và đánh giá Generational ZGC theo memory headroom, allocation stalls và p99; gỡ flag chọn mode cũ.
+**Resolution:** use **`-XX:+UseZGC`** and evaluate Generational ZGC on memory headroom, allocation stalls, and p99; remove the old mode selection flag.
 
-**Triệu chứng 2:** ứng dụng cũ dựa trên Security Manager để giới hạn quyền plugin. JVM JDK 24 chạy mà **sandbox không còn hoạt động như đã thiết kế**, hoặc lời gọi thao tác Security Manager bị từ chối.
+**Symptom 2:** legacy application relied on the Security Manager to restrict plugin permissions. JDK 24 JVM runs, yet **the sandbox no longer operates as designed**, or Security Manager calls are rejected.
 
-**Cách xử lý:** đánh giá rủi ro security và chuyển sang **OS/container/process isolation** và những cơ chế quyền phù hợp. Không tìm lại cờ bật Security Manager đã bị disable.
+**Resolution:** assess security risk and migrate to **OS/container/process isolation** and appropriate authorization mechanisms. Do not look for flags to re-enable a disabled Security Manager.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Common Misconceptions to Avoid
 
-| Nhận định | Kết luận đúng |
+| Claim | Accurate conclusion |
 | --- | --- |
-| “Source compile PASS nghĩa là binary/runtime cũng PASS.” | **Sai**: còn runtime major, dependencies, native ABI và behavior |
-| “Java 21 class file sẽ không chạy trên Java 24 vì khác major.” | **Sai với class 65.0 bình thường**: JVM 24 hỗ trợ class files cũ |
-| “Class file preview Java 23 chạy trên Java 24 nếu bật `--enable-preview`.” | **Sai**: preview class 67.65535 chỉ được load trên JVM 23 có preview |
-| “`--release 21` làm TLS/GC/locale của JVM 24 giống JVM 21.” | **Sai**: flag kiểm soát compile-time language/API/bytecode |
-| “Từ Java 21 lên 24 chỉ phải xem Java 24 release notes.” | **Sai**: cần rà những thay đổi 22 và 23 |
-| “Annotation processors trên classpath tự chạy trên JDK 24 như JDK 21.” | **Sai**: JDK 23 thay default policy |
-| “JDK 24 xóa toàn bộ `sun.misc.Unsafe`.” | **Sai**: JEP 498 đưa runtime warning cho memory-access methods |
-| “`ZGenerational` cũ vẫn chọn non-generational ZGC ở JDK 24.” | **Sai**: mode đó đã bị xóa |
-| “Security Manager chỉ bị deprecated nên còn sandbox trong JDK 24.” | **Sai**: JEP 486 vô hiệu hóa vĩnh viễn |
-| “Java 24 có ML-KEM thì mọi TLS 1.3 handshake đều là post-quantum.” | **Sai**: primitive provider khác TLS hybrid protocol integration |
-| “Stream Gatherers và Scoped Values đều final từ JDK 24.” | **Sai**: Gatherers final ở 24; Scoped Values còn preview ở 24 và final ở 25 |
-| “Structured Concurrency final từ JDK 24.” | **Sai**: ở 24 fourth preview; tiếp tục kiểm tra bản JDK đích |
-| “Compact Object Headers là default của mọi JDK 24.” | **Sai**: JEP 450 ở JDK 24 là experimental |
-| “`jdeps` không in lỗi nghĩa là không có reflection/JNI.” | **Sai**: phân tích tĩnh không phủ hết đường code dynamic |
-| “TLS_RSA_* bị disabled nghĩa chứng chỉ RSA hết dùng được.” | **Sai**: static RSA KEX khác RSA authentication với ECDHE/TLS 1.3 |
-| “JDK 24 là bước đích dài hạn bắt buộc để dùng tính năng Java 24.” | **Sai**: nhiều tính năng vẫn có trong JDK 25 LTS/27; chọn dòng còn bảo trì |
-| “Có thể bỏ qua vendor/patch nếu cùng major Java.” | **Sai**: security policies, bugfixes, backports và platform support khác nhau |
+| "Source compile PASS means binary/runtime also PASS." | **False**: runtime major version, dependencies, native ABI, and behavior still matter |
+| "Java 21 class files will not run on Java 24 due to different major version." | **False for normal 65.0 classes**: JVM 24 supports older class files |
+| "Java 23 preview class files run on Java 24 if `--enable-preview` is enabled." | **False**: preview class `67.65535` only loads on JVM 23 with preview |
+| "`--release 21` makes JVM 24's TLS/GC/locale behave like JVM 21." | **False**: the flag controls compile-time language/API/bytecode |
+| "Moving from Java 21 to 24 only requires reading Java 24 release notes." | **False**: changes in 22 and 23 must also be reviewed |
+| "Annotation processors on the classpath run automatically on JDK 24 like JDK 21." | **False**: JDK 23 changed the default policy |
+| "JDK 24 removes all of `sun.misc.Unsafe`." | **False**: JEP 498 introduces runtime warnings for memory-access methods |
+| "Old `ZGenerational` still selects non-generational ZGC on JDK 24." | **False**: that mode has been removed |
+| "Security Manager is only deprecated so the sandbox still works in JDK 24." | **False**: JEP 486 permanently disables it |
+| "Java 24 having ML-KEM means every TLS 1.3 handshake is post-quantum." | **False**: primitive providers differ from hybrid TLS protocol integration |
+| "Stream Gatherers and Scoped Values are both final since JDK 24." | **False**: Gatherers is final in 24; Scoped Values was preview in 24 and final in 25 |
+| "Structured Concurrency is final since JDK 24." | **False**: fourth preview in 24; verify against the target JDK |
+| "Compact Object Headers is default on all JDK 24." | **False**: JEP 450 in JDK 24 is experimental |
+| "`jdeps` printing no errors means there is no reflection/JNI." | **False**: static analysis does not cover all dynamic code paths |
+| "`TLS_RSA_*` disabled means RSA certificates can no longer be used." | **False**: static RSA KEX differs from RSA authentication with ECDHE/TLS 1.3 |
+| "JDK 24 is a mandatory long-term target to use Java 24 features." | **False**: many features remain available in JDK 25 LTS/27; choose a maintained line |
+| "Vendor/patch can be ignored if the Java major version is the same." | **False**: security policies, bugfixes, backports, and platform support differ |
 
-## 14. Câu hỏi ôn tập và lời giải
+## 14. Review Questions and Answers
 
-**Câu 1.** Tại sao cần kiểm tra source, binary và behavior riêng rẽ?
+**Question 1.** Why must source, binary, and behavioral compatibility be tested separately?
 
-Bởi source có thể compile trên compiler mới nhưng class files mới không chạy JVM cũ; ngược lại JAR cũ có thể load trên JVM mới nhưng TLS, GC hoặc locale thay đổi. **Không có một phép thử đơn lẻ** bao phủ toàn bộ ba trục.
+Because source may compile on a new compiler while new class files fail to run on older JVMs; conversely, an old JAR may load on the new JVM while TLS, GC, or locale changes. **No single test** covers all three axes.
 
-**Câu 2.** Java 21 class 65.0 có chạy trên JVM 24 không?
+**Question 2.** Do Java 21 `65.0` classes run on JVM 24?
 
-Thông thường **có**, nếu không dựa vào API/implementation đã thay đổi, dependencies/JPMS/native code không xung đột và runtime behavior hợp lệ. Nhưng Java 21 **preview class 65.65535 không chạy JVM 24**.
+Typically **yes**, provided they do not depend on changed APIs/implementations, have no conflicting dependencies/JPMS/native code, and runtime behavior remains valid. However, Java 21 **preview classes `65.65535` do not run on JVM 24**.
 
-**Câu 3.** Lệnh `javac --release 21` có xác nhận các thư viện third-party cũng Java 21 compatible không?
+**Question 3.** Does `javac --release 21` confirm that third-party libraries are also Java 21 compatible?
 
-Không. Nó kiểm soát **mã nguồn đang biên dịch và các Java SE APIs của release 21**, còn JAR dependencies có thể chứa class file major mới hơn hoặc có minimum runtime cao hơn. Phải kiểm tra dependency versions và chạy trên JVM 21.
+No. It controls **the source being compiled and release 21 Java SE APIs**, whereas dependency JARs may contain newer major class file versions or require a higher minimum runtime. You must inspect dependency versions and run on JVM 21.
 
-**Câu 4.** Từ Java 21 sang Java 24, thay đổi build nào hay bị bỏ sót?
+**Question 4.** From Java 21 to Java 24, what build change is commonly overlooked?
 
-**Annotation processing không còn mặc định tự chạy** với `javac` kể từ JDK 23. Cần khai báo processor path, toolchain/plugin và test generated sources.
+**Annotation processing no longer runs automatically by default** with `javac` since JDK 23. You must declare processor paths, toolchain/plugins, and test generated sources.
 
-**Câu 5.** Khi có `SSLHandshakeException` sau nâng JDK, nên làm gì?
+**Question 5.** When encountering `SSLHandshakeException` after a JDK upgrade, what should you do?
 
-Xem JSSE debug, TLS version, cipher, certificate chain và named group; kiểm tra `TLS_RSA_*` disabled cùng các chính sách security. Ưu tiên **sửa peer/negotiation** thay vì gỡ bảo vệ hoặc dùng trust-all.
+Inspect JSSE debug logs, TLS version, cipher, certificate chain, and named group; check `TLS_RSA_*` disablement and security policies. Prefer **fixing peer/negotiation** instead of stripping protections or using trust-all.
 
-**Câu 6.** Preview API Java 24 có phải API sản xuất ổn định không?
+**Question 6.** Are Java 24 preview APIs stable production APIs?
 
-Không. Ví dụ `ScopedValue` và `StructuredTaskScope` là preview tại Java 24; về sau `ScopedValue` final ở Java 25, nhưng Structured Concurrency còn preview ở JDK 27. Phải dùng **đúng API của phiên bản đích**.
+No. For example, `ScopedValue` and `StructuredTaskScope` were preview in Java 24; later `ScopedValue` became final in Java 25, while Structured Concurrency remains preview in JDK 27. You must use **the exact API of the target version**.
 
-**Câu 7.** Có nên đợi lên JDK 25 LTS rồi mới làm compatibility matrix?
+**Question 7.** Should you wait until moving to JDK 25 LTS before building a compatibility matrix?
 
-Nếu production đích là 25, **ma trận đích phải là 25**; nhưng phân tích các delta 21/23 → 24 vẫn giúp nhận ra nguyên nhân lỗi. Không cần triển khai 24 production để có kiến thức về JEP 24.
+If the production target is 25, **the target matrix must be 25**; however, analyzing 21/23 → 24 deltas still helps identify root causes. You do not need to deploy 24 to production to understand the Java 24 JEPs.
 
-## 15. Checklist thực tế trước khi tuyên bố đã tương thích
+## 15. Practical Checklist Before Declaring Compatibility
 
-- [ ] Biết rõ **source JDK**, **build JDK**, **`--release` target** và **runtime JDK**.
-- [ ] Đã baseline application **trước khi thay runtime** và giữ artifact checksum.
-- [ ] Chạy **JAR cũ trên JVM 24** trước khi rebuild để tách binary/behavior issues.
-- [ ] Nếu nâng từ 21, đã rà thay đổi ở **22 và 23**, không chỉ 24.
-- [ ] Không có Java 21/23 **preview class files** được cố chạy trực tiếp trên JVM 24.
-- [ ] Cấu hình annotation processors rõ, generated sources đầy đủ.
-- [ ] `jdeps` và `jdeprscan` không còn vấn đề chưa được phân loại; nhớ giới hạn static analysis.
-- [ ] Bytecode tools/agents hỗ trợ class major 68, module graph không thiếu dịch vụ.
-- [ ] Các JNI/native libraries có ABI đúng với JVM và OS đích.
-- [ ] Không tiếp tục dựa vào Security Manager để sandbox.
-- [ ] Đã xử lý Unsupported Unsafe calls/JNI warnings trong CI thích hợp.
-- [ ] Không giữ `-XX:-ZGenerational` để chọn mode ZGC đã bị xóa.
-- [ ] TLS 1.2/1.3, mTLS, truststore và certificate validation có test thực tế.
-- [ ] Locale/time zone/number/date formats được kiểm tra theo contract.
-- [ ] GC/JIT/virtual thread/AOT regressions được đo trên input/cấu hình có thể so sánh.
-- [ ] Không dùng `--enable-preview` hoặc incubator module khi không chủ động chấp nhận API chưa ổn định.
-- [ ] Nếu dùng Java 24-only APIs, đã nâng minimum runtime tương ứng và thông báo cho consumers.
-- [ ] Custom runtime images/installer có module graph và native architecture chính xác.
-- [ ] CI có **source / binary / behavior / operations** gates riêng và báo cáo reproducible.
-- [ ] Production đích còn nhận security patches; không giữ JDK 24 non-LTS làm default.
-- [ ] Có canary, telemetry, rollback triggers và người chịu trách nhiệm phê duyệt.
+- [ ] Know the exact **source JDK**, **build JDK**, **`--release` target**, and **runtime JDK**.
+- [ ] Baselined the application **before changing the runtime** and preserved artifact checksums.
+- [ ] Ran the **old JAR on JVM 24** before rebuilding to separate binary/behavior issues.
+- [ ] If upgrading from 21, reviewed changes across **22 and 23**, not only 24.
+- [ ] No Java 21/23 **preview class files** are being run directly on JVM 24.
+- [ ] Explicit annotation processor configuration, with complete generated sources.
+- [ ] `jdeps` and `jdeprscan` have no unclassified issues; static analysis limits are understood.
+- [ ] Bytecode tools/agents support class major 68, and the module graph has no missing services.
+- [ ] JNI/native libraries match the ABI of the target JVM and OS.
+- [ ] No continued reliance on Security Manager for sandboxing.
+- [ ] Unsupported Unsafe calls/JNI warnings addressed in appropriate CI jobs.
+- [ ] No `-XX:-ZGenerational` kept to select a removed ZGC mode.
+- [ ] TLS 1.2/1.3, mTLS, truststores, and certificate validation have real tests.
+- [ ] Locale/time zone/number/date formats tested against contracts.
+- [ ] GC/JIT/virtual thread/AOT regressions measured on comparable inputs/configs.
+- [ ] Not using `--enable-preview` or incubator modules without explicitly accepting unstable APIs.
+- [ ] If using Java 24-only APIs, raised minimum runtime accordingly and notified consumers.
+- [ ] Custom runtime images/installers have accurate module graphs and native architecture.
+- [ ] CI has separate **source / binary / behavior / operations** gates and reproducible reports.
+- [ ] Production target still receives security patches; non-LTS JDK 24 is not kept as default.
+- [ ] Canary, telemetry, rollback triggers, and approver ownership are in place.
 
-**Kết luận:** **Ma trận tương thích Java 21 hoặc Java 23 → Java 24 là công cụ ra quyết định**, không phải chỉ một danh sách JEP. **Source compatibility** trả lời liệu code còn biên dịch với ngôn ngữ/API mục tiêu; **binary compatibility** trả lời class files, JARs và native libraries còn link/load được; **behavioral compatibility** trả lời service còn đúng nghiệp vụ, bảo mật và SLA. Một quy trình hiệu quả là **chạy artifact cũ trên JDK mới → sửa dependencies/compiler → kiểm tra ba trục → test hiệu năng/security → rollout có kiểm soát**. Với dự án ở cuối 2026, áp dụng cùng phương pháp cho **JDK 25 LTS hoặc target còn bảo trì**, không coi Java 24 là đích dài hạn chỉ vì nó là trọng tâm bài học.
+**Conclusion:** **The Java 21 or Java 23 → Java 24 compatibility matrix is a decision-making tool**, not merely a JEP checklist. **Source compatibility** answers whether code still compiles against the target language/API; **binary compatibility** answers whether class files, JARs, and native libraries still link and load; **behavioral compatibility** answers whether the service remains correct in business logic, security, and SLAs. An effective workflow is **run old artifact on new JDK → update dependencies/compiler → check all three axes → test performance/security → controlled rollout**. For projects in late 2026, apply the same method to **JDK 25 LTS or a maintained target**, rather than treating Java 24 as a long-term destination merely because it is the focus of this lesson.
 
-## Nguồn tham khảo
+## References
 
-- [Oracle JDK 24 — Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html) — các nhóm thay đổi, compatibility và hướng chuẩn bị nâng cấp.
-- [Oracle JDK 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html) — **chạy app trước khi compile lại**, dependencies, `--release`, `jdeps` và locale.
-- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — nguồn trạng thái JEP của Java 24.
-- [Oracle JDK 24 — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) — các API đã bị xóa giữa Java 21 và 24.
-- [Oracle JDK 24 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-components.html) — các thay đổi VM/toolchain/platform không phải API.
-- [Oracle JDK 24 — Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) — security policies và TLS changes.
-- [Oracle JDK 24 — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--release`, `--enable-preview`, annotation processing và cảnh báo.
-- [Oracle JDK 24 — jdeps](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — phân tích modules và JDK internal APIs.
-- [Oracle JDK 24 — jdeprscan](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) — tìm APIs deprecated/for-removal.
-- [Oracle JDK 24 — JAR Tool](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — thao tác JAR và module descriptor.
-- [Java SE 24 — JVM Specification, Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) — major/minor version và quy tắc preview class files.
-- [JEP 12 — Preview Features](https://openjdk.org/jeps/12) — preview ràng buộc theo release.
-- [OpenJDK JDK 24](https://openjdk.org/projects/jdk/24/) — danh sách features/JEPs và release.
-- [Oracle JDK 23 — Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — JDK-8321314 đổi mặc định annotation processing.
-- [Inside Java — JDK 23 Annotation Processing Change](https://inside.java/2024/06/18/quality-heads-up/) — `-proc:full` và explicit processors.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — final từ JDK 22.
-- [JEP 484 — Class-File API](https://openjdk.org/jeps/484) — final Java 24.
-- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485) — final Java 24.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — behavioral/security delta Java 24.
+- [Oracle JDK 24 — Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html) — change categories, compatibility, and upgrade preparation guidance.
+- [Oracle JDK 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html) — **running apps before recompiling**, dependencies, `--release`, `jdeps`, and locale.
+- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — Java 24 JEP status reference.
+- [Oracle JDK 24 — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) — APIs removed between Java 21 and 24.
+- [Oracle JDK 24 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-components.html) — non-API VM/toolchain/platform changes.
+- [Oracle JDK 24 — Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) — security policies and TLS changes.
+- [Oracle JDK 24 — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--release`, `--enable-preview`, annotation processing, and warnings.
+- [Oracle JDK 24 — jdeps](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — module and JDK internal API analysis.
+- [Oracle JDK 24 — jdeprscan](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) — scanning for deprecated/for-removal APIs.
+- [Oracle JDK 24 — JAR Tool](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — JAR manipulation and module descriptors.
+- [Java SE 24 — JVM Specification, Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) — major/minor versions and preview class file rules.
+- [JEP 12 — Preview Features](https://openjdk.org/jeps/12) — release-bound preview rules.
+- [OpenJDK JDK 24](https://openjdk.org/projects/jdk/24/) — feature/JEP list and release details.
+- [Oracle JDK 23 — Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — JDK-8321314 changing annotation processing defaults.
+- [Inside Java — JDK 23 Annotation Processing Change](https://inside.java/2024/06/18/quality-heads-up/) — `-proc:full` and explicit processors.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — final since JDK 22.
+- [JEP 484 — Class-File API](https://openjdk.org/jeps/484) — final in Java 24.
+- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485) — final in Java 24.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — Java 24 behavioral/security delta.
 - [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — ZGC generational-only.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — cải thiện JVM từ JDK 24.
-- [JEP 498 — Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — runtime warnings JDK 24.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — JVM improvement since JDK 24.
+- [JEP 498 — Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — JDK 24 runtime warnings.
 - [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) — native access warnings.
-- [JEP 496 — ML-KEM](https://openjdk.org/jeps/496) và [JEP 497 — ML-DSA](https://openjdk.org/jeps/497) — post-quantum cryptographic providers từ Java 24.
-- [Oracle Java 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html) — các tính năng preview Java 24 trở thành final Java 25.
-- [Oracle Java 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — `ScopedValue` và KDF final, Structured Concurrency còn preview.
-- [Oracle JDK 27 — Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — đối chiếu thay đổi mới hơn.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — chọn dòng JDK còn hỗ trợ.
+- [JEP 496 — ML-KEM](https://openjdk.org/jeps/496) and [JEP 497 — ML-DSA](https://openjdk.org/jeps/497) — post-quantum cryptographic providers since Java 24.
+- [Oracle Java 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html) — Java 24 preview features finalized in Java 25.
+- [Oracle Java 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — `ScopedValue` and KDF final, Structured Concurrency still preview.
+- [Oracle JDK 27 — Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — cross-reference for newer changes.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — selecting a supported JDK line.

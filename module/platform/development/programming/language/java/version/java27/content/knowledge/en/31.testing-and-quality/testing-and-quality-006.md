@@ -1,63 +1,63 @@
-# Kiểm thử thời gian, cancellation và hành vi đồng thời có thể tái lập
+# Testing Time, Cancellation, and Reproducible Concurrency
 
-Các lỗi liên quan thời gian và lập trình đồng thời thường không xuất hiện theo một thứ tự cố định. Một test có thể chạy tốt trên máy cá nhân nhưng thất bại ngẫu nhiên trong CI vì scheduler thay đổi thứ tự thực thi, thời gian chờ quá ngắn, đồng hồ hệ thống được điều chỉnh, tác vụ đã bị đánh dấu hủy nhưng vẫn tiếp tục chạy, hoặc test quên giải phóng thread.
+Time-related and concurrency defects rarely occur in a fixed order. A test might pass consistently on a developer's laptop yet fail intermittently in CI because the scheduler alters execution order, a wait duration is too short, the system clock jumps, a task marked cancelled keeps running, or the test forgets to clean up threads.
 
-Bài học trong chương **Kiểm thử và chất lượng** của module **Java 27 và các kiến thức liên quan** tập trung vào ba năng lực:
+This lesson in the **Testing and Quality** chapter of the **Java 27 and Related Knowledge** module focuses on three capabilities:
 
-1. **Kiểm thử thời gian**: kiểm tra deadline, TTL, retry, debounce và các mốc thời gian mà không phụ thuộc vào việc đồng hồ ngoài đời đã chạy bao lâu.
-2. **Kiểm thử cancellation**: phân biệt *request cancel*, *trạng thái Future bị cancel*, *tín hiệu interrupt* và *tác vụ thực sự dừng, giải phóng tài nguyên*.
-3. **Kiểm thử đồng thời có thể tái lập**: điều khiển các điểm đồng bộ bằng latch, barrier, future hoặc scheduler giả; kiểm tra điều kiện đúng thay vì đoán thứ tự chạy dựa trên `Thread.sleep()`.
+1. **Testing time**: verifying deadlines, TTLs, retries, debouncing, and timestamps without depending on how long the real-world clock runs.
+2. **Testing cancellation**: distinguishing *a cancel request*, *a cancelled Future state*, *an interrupt signal*, and *a task actually stopping and releasing resources*.
+3. **Reproducible concurrency testing**: controlling synchronization points with latches, barriers, futures, or fake schedulers; asserting correctness conditions rather than guessing execution order with `Thread.sleep()`.
 
-Các API Java SE 27 như `Clock`, `Instant`, `Duration`, `System.nanoTime()`, `ExecutorService`, `Future`, `CompletableFuture`, `CountDownLatch`, `CyclicBarrier`, `Phaser`, `Thread.ofVirtual()` và `ScheduledExecutorService` vẫn phù hợp. Các ví dụ unit test dùng **JUnit Jupiter 6.x**, là thư viện kiểm thử bên ngoài JDK; cần khai báo dependency bằng build tool của dự án. Không yêu cầu Java Preview.
+Java SE 27 APIs such as `Clock`, `Instant`, `Duration`, `System.nanoTime()`, `ExecutorService`, `Future`, `CompletableFuture`, `CountDownLatch`, `CyclicBarrier`, `Phaser`, `Thread.ofVirtual()`, and `ScheduledExecutorService` remain applicable. The unit test examples use **JUnit Jupiter 6.x**, an external testing library outside the JDK whose dependency must be declared in the project's build tool. No Java preview features are required.
 
-> **Mục tiêu quan trọng:** giảm nguồn ngẫu nhiên trong unit test, đồng thời giữ một lớp integration/stress tests để kiểm tra những lỗi thực sự phụ thuộc scheduling. “Có thể tái lập” không có nghĩa luôn tái tạo được mọi race condition bằng cách chạy một lần.
+> **Key goal:** eliminate sources of randomness in unit tests while maintaining a layer of integration/stress tests for genuine scheduling-dependent bugs. "Reproducible" does not mean every race condition can always be reproduced in a single run.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **wall-clock time**, **elapsed time**, **scheduler delay** và **test timeout**.
-- Tiêm `Clock` hoặc `InstantSource` vào business logic và kiểm tra đúng tại ranh giới hết hạn.
-- Kiểm thử tác vụ được hẹn giờ bằng một **manual/virtual scheduler** có thể chủ động tiến thời gian.
-- Biết khi nào `System.nanoTime()` là lựa chọn phù hợp hơn `Instant.now()`.
-- Dùng `@Timeout`, `assertTimeout` và `assertTimeoutPreemptively` có ý thức về thread mode và cleanup.
-- Phân biệt `Future.cancel(true)`, `CompletableFuture.cancel(true)` và `Thread.interrupt()`.
-- Kiểm tra tác vụ hủy có thực sự kết thúc và các resource đã được đóng.
-- Dùng `CountDownLatch` để buộc một thread đạt tới điểm xác định trước khi phát tín hiệu cho thread khác.
-- Dùng `CyclicBarrier` / `Phaser` khi cần đồng bộ theo nhiều lượt, thay vì tái sử dụng latch đã mở.
-- Không đồng nhất kiểm thử tính đúng đắn đồng thời với benchmark hiệu năng hoặc stress test.
-- Thiết kế teardown có deadline và thu thập thông tin chẩn đoán khi một test bị treo.
-- Viết những test hiện hành cho virtual threads mà không phụ thuộc carrier-thread identity hay thứ tự scheduling.
+- Distinguish **wall-clock time**, **elapsed time**, **scheduler delay**, and **test timeout**.
+- Inject `Clock` or `InstantSource` into business logic and test expiration boundaries accurately.
+- Test scheduled tasks using a **manual/virtual scheduler** whose time can be advanced explicitly.
+- Know when `System.nanoTime()` is a better choice than `Instant.now()`.
+- Use `@Timeout`, `assertTimeout`, and `assertTimeoutPreemptively` while accounting for thread modes and cleanup.
+- Distinguish `Future.cancel(true)`, `CompletableFuture.cancel(true)`, and `Thread.interrupt()`.
+- Verify that a cancelled task actually terminates and closes its resources.
+- Use `CountDownLatch` to force one thread to reach a specific checkpoint before signaling another.
+- Use `CyclicBarrier` / `Phaser` for multi-round synchronization instead of reusing an already-opened latch.
+- Avoid conflating concurrency correctness testing with performance benchmarking or stress testing.
+- Design bounded teardown and collect diagnostic data when a test hangs.
+- Write modern tests for virtual threads without relying on carrier-thread identity or scheduling order.
 
-## 2. Bốn ý nghĩa của “thời gian” trong kiểm thử
+## 2. Four Meanings of "Time" in Testing
 
-### 2.1. Bảng phân biệt
+### 2.1. Comparison Table
 
-| Loại thời gian | Ví dụ | Nguồn Java điển hình | Cách kiểm thử |
+| Kind of Time | Example | Typical Java Source | How to Test |
 |---|---|---|---|
-| **Wall clock** | Phiên đăng nhập hết hạn lúc 09:00 UTC | `Instant.now(clock)`, `Clock` | Dùng `Clock.fixed` / `Clock.offset` |
-| **Elapsed time** | Một thao tác đã chờ 250 ms | `System.nanoTime()` | Tiêm time source đơn điệu giả hoặc test bounded wait |
-| **Scheduler delay** | Gửi reminder sau 5 phút | `ScheduledExecutorService.schedule` | Tiêm scheduler có `advanceBy` |
-| **Test timeout** | Không cho test treo quá 10 giây | JUnit `@Timeout` / `Future.get(timeout)` | Dùng guard ngoài, không dùng làm logic nghiệp vụ |
+| **Wall clock** | Login session expires at 09:00 UTC | `Instant.now(clock)`, `Clock` | Use `Clock.fixed` / `Clock.offset` |
+| **Elapsed time** | An operation waited 250 ms | `System.nanoTime()` | Inject a fake monotonic time source or test bounded waits |
+| **Scheduler delay** | Send a reminder after 5 minutes | `ScheduledExecutorService.schedule` | Inject a scheduler with `advanceBy` |
+| **Test timeout** | Prevent a test from hanging over 10 seconds | JUnit `@Timeout` / `Future.get(timeout)` | Use as an outer guard, never as business logic |
 
-Những mục tiêu này không thể thay thế nhau. Tiêm một `Clock.fixed` giúp business logic thấy một `Instant` cố định, nhưng **không làm cho `ScheduledExecutorService` tự chạy công việc sau 5 phút ảo**. Ngược lại, `Future.get(1, SECONDS)` chỉ giới hạn thời gian caller chờ kết quả, không sửa mốc hết hạn của một token.
+These mechanisms cannot substitute for one another. Injecting `Clock.fixed` lets business logic observe a fixed `Instant`, yet **does not make `ScheduledExecutorService` execute a task after 5 virtual minutes**. Conversely, `Future.get(1, SECONDS)` only caps how long a caller waits for a result; it does not alter a token's expiration timestamp.
 
-### 2.2. Không dùng Thread.sleep làm điều kiện đúng của test
+### 2.2. Do Not Use Thread.sleep as a Test Correctness Condition
 
 ~~~java
-// Dễ flaky: phụ thuộc scheduler và tải CI.
+// Prone to flakiness: depends on scheduler and CI load.
 startAsyncWork();
 Thread.sleep(100);
 assertEquals("DONE", service.status());
 ~~~
 
-Nếu công việc cần 120 ms do máy CI chậm, test thất bại dù chức năng đúng. Nếu test chạy nhanh, nó cũng có thể âm thầm che lỗi race khi tình cờ thread đã hoàn tất.
+If the work takes 120 ms on a busy CI runner, the test fails even though the feature works. When the test runs fast, it can also silently mask a race condition whenever the worker happens to finish in time.
 
-Thay bằng **tín hiệu có quan hệ nhân quả**:
+Replace with a **causal signal**:
 
 ~~~java
-// Hàm minh họa: worker gọi done.countDown()
-// sau khi cập nhật xong trạng thái.
+// Illustrative helper: worker calls done.countDown()
+// after updating status.
 CountDownLatch done = new CountDownLatch(1);
 startAsyncWork(done);
 
@@ -65,15 +65,15 @@ assertTrue(done.await(5, TimeUnit.SECONDS));
 assertEquals("DONE", service.status());
 ~~~
 
-Đoạn này là mẫu cấu trúc; `startAsyncWork` và `service` được định nghĩa trong ứng dụng. Timeout 5 giây đóng vai trò **giới hạn bảo vệ khi lỗi**; sự kiện `countDown` mới xác lập rằng công việc đã đạt mốc cần kiểm tra.
+This is a structural pattern; `startAsyncWork` and `service` are defined by the application. The 5-second timeout serves as a **safety cap on failure**; the `countDown` event is what establishes that work reached the checkpoint to assert.
 
-### 2.3. Phân biệt “không ngủ” với “không block”
+### 2.3. Distinguishing "Not Sleeping" from "Not Blocking"
 
-Một test dùng `CountDownLatch.await` vẫn **block có chủ đích** để đợi tín hiệu. Điều này phù hợp nếu có deadline và thread khác thật sự phát tín hiệu. Mục tiêu không phải xóa mọi thao tác chờ; mục tiêu là đợi **đúng điều kiện** thay vì đợi một khoảng thời gian ngẫu nhiên rồi hy vọng điều kiện đã đúng.
+A test calling `CountDownLatch.await` still **blocks intentionally** while waiting for a signal. That is fine when bounded by a deadline and signaled reliably by another thread. The goal is not eliminating all waiting; the goal is waiting for the **right condition** rather than sleeping an arbitrary duration and hoping the condition became true.
 
-## 3. Clock và InstantSource: kiểm tra deadline bằng thời gian giả
+## 3. Clock and InstantSource: Testing Deadlines with Simulated Time
 
-### 3.1. Tránh gọi thời gian hệ thống trực tiếp trong business logic
+### 3.1. Avoid Calling System Time Directly in Business Logic
 
 ~~~java
 final class ExpirationPolicy {
@@ -83,7 +83,7 @@ final class ExpirationPolicy {
 }
 ~~~
 
-Mã trên khó test tại ranh giới nano-giây vì `Instant.now()` luôn thay đổi. Dùng dependency injection với `Clock`:
+The code above is hard to test at nanosecond boundaries because `Instant.now()` keeps advancing. Use dependency injection with `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -105,17 +105,17 @@ final class PermitPolicy {
 }
 ~~~
 
-Với policy này:
+Under this policy:
 
-- Trước `expiresAt` → permit còn hiệu lực.
-- Đúng bằng `expiresAt` → hết hiệu lực.
-- Sau `expiresAt` → hết hiệu lực.
+- Before `expiresAt` → permit is active.
+- Exactly at `expiresAt` → expired.
+- After `expiresAt` → expired.
 
-Quyết định dùng `isBefore` thay vì `!isAfter` là quyết định **nghiệp vụ**; test phải phản ánh contract đó.
+Choosing `isBefore` rather than `!isAfter` is a **business decision**; tests must reflect that contract.
 
-### 3.2. JUnit kiểm tra ba mốc ranh giới
+### 3.2. JUnit Testing the Three Boundary Points
 
-Lưu class production `PermitPolicy` và record `Permit` như ở trên. Test `PermitPolicyTest.java`:
+Save production class `PermitPolicy` and record `Permit` as above. Test `PermitPolicyTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -147,17 +147,17 @@ class PermitPolicyTest {
 }
 ~~~
 
-Test không cần `Thread.sleep` và không phụ thuộc múi giờ của máy CI vì sử dụng `Instant` UTC. Mọi lần chạy đều quan sát các mốc như nhau, miễn implementation theo đúng contract.
+The test requires no `Thread.sleep` and does not depend on the CI runner's timezone because it uses UTC `Instant`s. Every run observes identical timestamps as long as the implementation honors the contract.
 
-### 3.3. Clock là nguồn wall-clock, không phải scheduler
+### 3.3. Clock Is a Wall-Clock Source, Not a Scheduler
 
-Các phương thức phù hợp gồm `Clock.fixed(instant, zone)`, `Clock.offset(base, duration)` và `Clock.systemUTC()`. Với use case chỉ cần thời điểm chứ không cần zone, `InstantSource` cũng là abstraction hiện hành nhẹ hơn `Clock`.
+Appropriate factory methods include `Clock.fixed(instant, zone)`, `Clock.offset(base, duration)`, and `Clock.systemUTC()`. For use cases needing only an instant without a zone, `InstantSource` is an even lighter current abstraction than `Clock`.
 
-Không nhầm `Clock.offset` với tua nhanh thời gian của tất cả thread trong JVM. Nó chỉ thay kết quả khi code gọi **instance Clock cụ thể đó**. Những API gọi trực tiếp `Instant.now()` hoặc timer thật không bị ảnh hưởng.
+Do not confuse `Clock.offset` with fast-forwarding time across every thread in the JVM. It only changes readings when code queries **that specific `Clock` instance**. Code calling `Instant.now()` directly or real timers is unaffected.
 
-### 3.4. Testing múi giờ và DST
+### 3.4. Testing Timezones and DST
 
-Nếu nghiệp vụ là “ngày cuối cùng của tháng tại múi giờ người dùng” thì `LocalDate`, `ZonedDateTime` và `ZoneId` có thể quan trọng hơn chỉ một `Instant`.
+If the business rule says "the last day of the month in the user's timezone," then `LocalDate`, `ZonedDateTime`, and `ZoneId` can matter more than a bare `Instant`.
 
 ~~~java
 import java.time.Clock;
@@ -172,13 +172,13 @@ Clock fixed = Clock.fixed(
 LocalDate businessDate = LocalDate.now(fixed);
 ~~~
 
-Với nghiệp vụ ở vùng có Daylight Saving Time, cần thêm test những thời điểm đồng hồ địa phương bị lặp hoặc nhảy qua giờ. Đừng chỉ đổi timezone máy bằng `TimeZone.setDefault` trong test chạy song song: đó là global state có thể gây nhiễu test khác.
+For domains in Daylight Saving Time regions, add tests covering moments where local clocks repeat or skip an hour. Never mutate machine-wide timezones via `TimeZone.setDefault` in parallel tests: that is global state that can interfere with other tests.
 
-## 4. Elapsed time: System.nanoTime không phải Instant.now
+## 4. Elapsed Time: System.nanoTime Is Not Instant.now
 
-### 4.1. Vì sao dùng nanoTime cho khoảng thời gian?
+### 4.1. Why Use nanoTime for Durations?
 
-`System.nanoTime()` được thiết kế để đo thời gian trôi qua, không đại diện cho một thời điểm lịch cụ thể. Hai kết quả chỉ có ý nghĩa khi lấy **hiệu** giữa chúng trong cùng hệ đo.
+`System.nanoTime()` is designed to measure elapsed time and does not represent a calendar timestamp. Two readings are meaningful only when taking their **difference** from the same time source.
 
 ~~~java
 long started = System.nanoTime();
@@ -186,13 +186,13 @@ performWork();
 long elapsed = System.nanoTime() - started;
 ~~~
 
-`started` không phải epoch timestamp; không chuyển trực tiếp nó thành `Instant`. Độ chính xác timer và scheduling thực tế vẫn phụ thuộc runtime/OS.
+`started` is not an epoch timestamp; never convert it directly into an `Instant`. Actual timer granularity and scheduling still depend on the runtime and OS.
 
-Wall clock có thể thay đổi do đồng bộ đồng hồ hoặc quản trị hệ thống. Vì vậy, khi tính **timeout theo thời gian trôi qua**, nguồn đơn điệu như `nanoTime` thường phù hợp hơn việc trừ hai lần `System.currentTimeMillis`.
+The wall clock can jump due to clock synchronization or system administration. Therefore, for **elapsed-time timeouts**, a monotonic source like `nanoTime` is generally preferable to subtracting two `System.currentTimeMillis` readings.
 
-### 4.2. Tạo Ticker có thể giả lập
+### 4.2. Building a Mockable Ticker
 
-`Clock` thường dùng cho business instants; nếu kiểm tra elapsed-time logic, có thể tiêm một `LongSupplier` cho time source:
+`Clock` serves business instants; when testing elapsed-time logic, you can inject a `LongSupplier` as a ticker source:
 
 ~~~java
 import java.time.Duration;
@@ -222,7 +222,7 @@ final class ElapsedDeadline {
 }
 ~~~
 
-Production tạo bằng `new ElapsedDeadline(System::nanoTime, duration)`. Test có thể điều khiển con số:
+Production instantiates `new ElapsedDeadline(System::nanoTime, duration)`. Tests can drive the numbers directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -251,27 +251,27 @@ class ElapsedDeadlineTest {
 }
 ~~~
 
-Ở đây test **không chờ 50 ms thật**. Đây là một đơn vị logic có thể kiểm chứng chính xác.
+Here the test **does not wait 50 real milliseconds**. It is a precisely verifiable unit of logic.
 
-### 4.3. Lưu ý về tràn số và contract
+### 4.3. Notes on Overflow and Contracts
 
-`Duration.toNanos()` có thể ném `ArithmeticException` nếu duration quá lớn; ví dụ trên giả định timeout hữu hạn trong giới hạn `long`. Khi dùng `nanoTime()`, mẫu hiệu số hoạt động như một phép đo elapsed-time trong khoảng thời gian hợp lý; không thiết kế deadline kéo dài hàng thế kỷ dựa trên nó.
+`Duration.toNanos()` can throw `ArithmeticException` if the duration is too large; the example assumes finite timeouts fitting in `long`. With `nanoTime()`, difference comparisons work reliably across reasonable elapsed durations; do not design century-long deadlines around it.
 
-Nếu nhiều thread cùng đọc/ghi `AtomicLong` giả, việc tăng giá trị sẽ thread-safe, nhưng **không** khiến code chạy theo một scheduling order xác định. Đó là hai tính chất khác nhau.
+If multiple threads read/write a fake `AtomicLong`, incrementing the counter is thread-safe, yet **does not** make code execute in a deterministic scheduling order. Those are two separate properties.
 
-## 5. Scheduler giả để kiểm thử timer mà không chờ thật
+## 5. Fake Scheduler for Testing Timers Without Real Waiting
 
-### 5.1. Vì sao Clock.fixed không đủ cho delayed task?
+### 5.1. Why Clock.fixed Is Not Enough for Delayed Tasks
 
-Mã như:
+Code like:
 
 ~~~java
 scheduler.schedule(task, 5, TimeUnit.MINUTES);
 ~~~
 
-phụ thuộc **scheduler**. Tiêm `Clock.fixed` vào business logic không làm scheduler thật thực hiện callback tức thì. Muốn test retry/backoff/reminder, nên tiêm một interface hẹn giờ.
+depends on a **scheduler**. Injecting `Clock.fixed` into business logic will not cause a real scheduler to fire callbacks immediately. To test retry, backoff, or reminders, inject a scheduling interface.
 
-### 5.2. Abstraction nhỏ cho ứng dụng
+### 5.2. A Small Application Abstraction
 
 ~~~java
 import java.time.Duration;
@@ -282,7 +282,7 @@ interface TimerScheduler {
 }
 ~~~
 
-Production adapter có thể ủy quyền cho `ScheduledExecutorService`:
+The production adapter can delegate to `ScheduledExecutorService`:
 
 ~~~java
 import java.util.concurrent.ScheduledExecutorService;
@@ -302,11 +302,11 @@ record ExecutorTimerScheduler(
 }
 ~~~
 
-Lưu ý: adapter trên bỏ qua `ScheduledFuture<?>` của việc schedule. Với nghiệp vụ yêu cầu **hủy một timer**, interface nên trả lại handle cancellation để test được logic đó, thay vì bỏ qua. Ví dụ kế tiếp chỉ kiểm tra thời điểm chạy, không kiểm thử việc cancel timer.
+Note: the adapter above discards the `ScheduledFuture<?>` returned by scheduling. When business logic needs to **cancel a timer**, the interface should return a cancellation handle so that behavior can be tested rather than discarding it. The next example tests only execution timing, not timer cancellation.
 
-### 5.3. Ví dụ đầy đủ: manual scheduler trong JUnit
+### 5.3. Complete Example: Manual Scheduler in JUnit
 
-Lưu `ManualSchedulerTest.java`:
+Save `ManualSchedulerTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -411,29 +411,29 @@ class ManualSchedulerTest {
 }
 ~~~
 
-Test này không khởi động thread hoặc timer thật. `ManualScheduler` định nghĩa thứ tự hai công việc có cùng thời điểm bằng `sequence`. Nếu một callback lại schedule thêm một công việc trong cùng khoảng `advanceBy`, scheduler sẽ tiếp tục xử lý theo thứ tự đã khai báo.
+This test starts no threads or real timers. `ManualScheduler` breaks ties between two jobs due at the same timestamp using `sequence`. If a callback schedules another job within the same `advanceBy` window, the scheduler continues processing jobs in that defined order.
 
-**Giới hạn có chủ đích:** manual scheduler này chỉ dành cho test **đơn luồng**. Nó không mô phỏng race giữa các callback, không kiểm chứng thread safety của `ScheduledThreadPoolExecutor`, không có chính sách hủy hoặc fixed-rate scheduling. Đó là nội dung của integration/concurrency tests khác.
+**Intentional limitation:** this manual scheduler is strictly for **single-threaded** tests. It does not simulate races across callbacks, verify thread safety of `ScheduledThreadPoolExecutor`, or support cancellation or fixed-rate scheduling. Those belong to separate integration and concurrency tests.
 
-### 5.4. Test một retry/backoff policy bằng scheduler
+### 5.4. Testing a Retry/Backoff Policy with a Scheduler
 
-Có thể dùng cùng interface cho quy trình:
+The same interface can drive a flow like:
 
 ~~~text
-Attempt 1 --thất bại--> schedule +100 ms
-Attempt 2 --thất bại--> schedule +200 ms
-Attempt 3 --thành công--> không schedule nữa
+Attempt 1 --fails--> schedule +100 ms
+Attempt 2 --fails--> schedule +200 ms
+Attempt 3 --succeeds--> schedule no more
 ~~~
 
-Thay vì đợi 300 ms thật, test gọi `advanceBy(99 ms)`, `advanceBy(1 ms)` rồi kiểm tra số lần attempt; tương tự cho mốc 200 ms. Đây là **logic-time testing**, thích hợp cho retry budget, debounce và TTL refresh.
+Instead of waiting 300 real milliseconds, the test calls `advanceBy(99 ms)` and `advanceBy(1 ms)` and checks attempt counts; similarly at 200 ms. This is **logical-time testing**, ideal for retry budgets, debouncing, and TTL refresh.
 
-Các điều kiện như retry tối đa, jitter seed, idempotency và cancellation phải được thiết kế rõ. Nếu ứng dụng sử dụng exponential backoff với random jitter, nên tiêm nguồn random có seed/sequence kiểm soát được vào test, không phụ thuộc vào một chuỗi random thực.
+Rules such as maximum retries, jitter seeds, idempotency, and cancellation must be designed explicitly. If an application uses exponential backoff with random jitter, inject a controllable seeded/sequenced random source in tests rather than relying on live randomness.
 
-## 6. JUnit timeout: assertTimeout, preemptive và @Timeout
+## 6. JUnit Timeouts: assertTimeout, Preemptive Timeouts, and @Timeout
 
-### 6.1. JUnit Jupiter là thư viện ngoài JDK
+### 6.1. JUnit Jupiter Is External to the JDK
 
-Những annotation/assertions dưới đây đến từ `org.junit.jupiter.api`. Cần có phiên bản JUnit Jupiter 6.x tương thích với build system; Java SE không tự chứa JUnit.
+The annotations and assertions below come from `org.junit.jupiter.api`. A compatible JUnit Jupiter 6.x version is needed in your build system; Java SE does not bundle JUnit.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -451,13 +451,13 @@ class TimeoutExamples {
 }
 ~~~
 
-### 6.2. assertTimeout không ngắt preemptive
+### 6.2. assertTimeout Does Not Preemptively Interrupt
 
-`assertTimeout(duration, executable)` thực thi trên **thread gọi assertion**, rồi đánh giá giới hạn thời gian. Nếu executable bị kẹt trong một lời gọi không bao giờ kết thúc, `assertTimeout` không có khả năng tự dừng nó ở đúng deadline.
+`assertTimeout(duration, executable)` runs on the **calling thread**, then evaluates elapsed time. If the executable gets stuck in a call that never returns, `assertTimeout` cannot stop it at the deadline.
 
-Nó hợp với phép tính hữu hạn có thể đo; không phải **watchdog có khả năng giải phóng tài nguyên** cho một deadlock.
+It fits finite computations whose duration you want to check; it is not a **watchdog capable of reclaiming resources** from a deadlock.
 
-### 6.3. assertTimeoutPreemptively dùng thread khác
+### 6.3. assertTimeoutPreemptively Uses Another Thread
 
 ~~~java
 assertTimeoutPreemptively(
@@ -465,13 +465,13 @@ assertTimeoutPreemptively(
         () -> potentiallyBlockingOperation());
 ~~~
 
-`assertTimeoutPreemptively` chạy executable trong **thread khác** và có thể báo thất bại sớm khi vượt timeout. Tuy nhiên, việc yêu cầu interrupt **không bảo đảm** công việc đang chạy thực sự dừng ngay.
+`assertTimeoutPreemptively` runs the executable on **another thread** and can fail early once the timeout expires. However, requesting interruption **does not guarantee** the running task actually stops right away.
 
-Đặc biệt, với các framework sử dụng `ThreadLocal` cho transaction, security context hoặc request context, code chạy trong thread khác có thể **không nằm trong cùng transaction** với thread test. Ví dụ một test dựa vào rollback tự động của framework có thể vô tình ghi dữ liệu thật dù assertion bị timeout.
+In particular, with frameworks using `ThreadLocal` for transactions, security contexts, or request contexts, code running on another thread may **no longer share the transaction** of the test thread. For example, a test relying on framework-managed rollback could accidentally commit real data even after the assertion times out.
 
-Vì thế, **không thay mọi `assertTimeout` bằng `assertTimeoutPreemptively`**. Ưu tiên API có deadline/cancellation chủ động, test không block vô hạn và ranh giới test-runner bảo vệ khi có lỗi.
+Therefore, **do not replace every `assertTimeout` with `assertTimeoutPreemptively`**. Prefer APIs with active deadlines/cancellation, non-hanging tests, and runner-level guards on failure.
 
-### 6.4. @Timeout và ThreadMode
+### 6.4. @Timeout and ThreadMode
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -485,39 +485,39 @@ class BoundedConcurrencyTest {
             unit = TimeUnit.SECONDS,
             threadMode = Timeout.ThreadMode.SAME_THREAD)
     void finishesWithinGuard() {
-        // Test đồng thời phải có timeout ở từng await/get
-        // và dọn tài nguyên trong finally.
+        // Concurrent tests must bound every await/get
+        // and clean up resources in finally.
     }
 }
 ~~~
 
-`@Timeout` áp dụng cho test/lifecycle methods theo scope của annotation. Thread modes gồm `SAME_THREAD`, `SEPARATE_THREAD`, `INFERRED`. Với `SAME_THREAD`, test chạy trên thread test và khi hết hạn framework cố gửi interrupt. Với `SEPARATE_THREAD`, test chạy ở một thread khác và có các lưu ý `ThreadLocal` tương tự preemptive timeout. `INFERRED` theo cấu hình JUnit.
+`@Timeout` applies to test/lifecycle methods per the annotation's scope. Thread modes include `SAME_THREAD`, `SEPARATE_THREAD`, and `INFERRED`. Under `SAME_THREAD`, the test runs on the test thread and the framework attempts to interrupt it on expiration. Under `SEPARATE_THREAD`, it runs on another thread with the same `ThreadLocal` caveats as preemptive timeouts. `INFERRED` follows JUnit configuration.
 
-**Đặt timeout có khoảng dự phòng hợp lý.** Giới hạn quá thấp so với tải CI sẽ khiến test flaky. Timeout chỉ là lớp bảo vệ chống treo, không nên là điều kiện thành công duy nhất.
+**Configure timeouts with reasonable headroom.** Limits set too close to CI load cause flaky failures. Timeouts are only a hang-protection guard, never the sole condition for success.
 
-### 6.5. Timeout nhiều lớp
+### 6.5. Layered Timeouts
 
 ~~~text
-Business deadline:     500 ms (ngữ nghĩa ứng dụng)
-Future.get(timeout):   2 s   (giới hạn caller chờ)
-JUnit @Timeout:        10 s  (guard khi test lỗi)
-CI job timeout:        lớn hơn (chống treo toàn process)
+Business deadline:     500 ms (application semantics)
+Future.get(timeout):   2 s   (caller wait limit)
+JUnit @Timeout:        10 s  (guard when test malfunctions)
+CI job timeout:        longer (guards the entire process)
 ~~~
 
-Những con số trên chỉ là ví dụ phân tầng; giá trị thực phụ thuộc test suite. Một test không nên đợi hết JUnit timeout mới quyết định cleanup vì thread con có thể còn chạy sau đó.
+These numbers are only examples of layering; real values depend on the suite. A test should not wait for JUnit's outer timeout before running cleanup, because child threads might keep running afterward.
 
-## 7. Cancellation: bốn sự kiện khác nhau
+## 7. Cancellation: Four Distinct Events
 
-### 7.1. Cancel không phải kill thread
+### 7.1. Cancelling Is Not Killing a Thread
 
-Khi gọi `future.cancel(true)`, phải phân biệt:
+When calling `future.cancel(true)`, distinguish:
 
-1. Caller **yêu cầu hủy**.
-2. Future có thể chuyển sang trạng thái **cancelled**.
-3. Implementation có thể **interrupt thread** đang chạy để yêu cầu nó ngừng.
-4. **Task thật sự kết thúc** và giải phóng tài nguyên.
+1. Caller **requests cancellation**.
+2. Future may transition to the **cancelled** state.
+3. Implementation may **interrupt the running thread** to ask it to stop.
+4. **The task actually finishes** and releases resources.
 
-Bốn sự kiện này không nhất thiết xảy ra tức thời hoặc đồng thời.
+These four events do not necessarily occur instantaneously or together.
 
 ~~~mermaid
 flowchart TD
@@ -525,22 +525,22 @@ flowchart TD
     B --> C[Future marked cancelled]
     B --> D[May interrupt running thread]
     D --> E{Task cooperates?}
-    E -->|Có| F[Task exits and cleans up]
-    E -->|Không| G[Task may keep running]
+    E -->|Yes| F[Task exits and cleans up]
+    E -->|No| G[Task may keep running]
     C --> H[Caller observes CancellationException]
 ~~~
 
-Một assertion như `assertTrue(future.isCancelled())` **không chứng minh** công việc đã dừng và không còn giữ connection, lock hoặc file.
+An assertion like `assertTrue(future.isCancelled())` **does not prove** the work stopped or released its connections, locks, or files.
 
-### 7.2. Future.cancel(true) là cơ chế hợp tác
+### 7.2. Future.cancel(true) Is Cooperative
 
-Theo `Future`, flag `mayInterruptIfRunning` cho phép implementation cố interrupt khi biết thread đang thực thi. Không có bảo đảm tổng quát rằng mọi implementation hoặc mọi loại I/O sẽ phản ứng lập tức.
+Per the `Future` contract, `mayInterruptIfRunning` lets the implementation attempt an interrupt if it knows the executing thread. There is no universal guarantee that every implementation or every kind of I/O will react immediately.
 
-`cancel(false)` thường muốn tránh ngắt một task đã chạy; nó có thể ngăn task chưa bắt đầu. Nhưng ngay cả `cancel(true)` cũng không bảo đảm thread exit nếu code không hợp tác.
+`cancel(false)` generally avoids interrupting an already-running task while preventing unstarted ones from starting. Even `cancel(true)` cannot guarantee thread exit if the task code does not cooperate.
 
-### 7.3. Task phải xử lý InterruptedException
+### 7.3. Tasks Must Handle InterruptedException
 
-Một worker chờ trong `CountDownLatch.await()`, `BlockingQueue.take()` hoặc `Thread.sleep()` có thể nhận `InterruptedException`. Thông thường, nếu method không thể truyền exception lên caller, hãy khôi phục interrupt status và **thoát**:
+A worker blocked in `CountDownLatch.await()`, `BlockingQueue.take()`, or `Thread.sleep()` can receive `InterruptedException`. Typically, when a method cannot propagate the exception to its caller, restore the interrupt status and **exit**:
 
 ~~~java
 void runWorker(BlockingQueue<String> queue) {
@@ -557,22 +557,22 @@ void runWorker(BlockingQueue<String> queue) {
 }
 ~~~
 
-Ở snippet này, `process` và `closeWorkerResources` là hàm giả định của ứng dụng. Nếu `process` chặn vô hạn ở một API không hỗ trợ interruption, yêu cầu cancel vẫn có thể không giúp task thoát. Cần thiết kế timeout/cancel trực tiếp ở lớp I/O và đóng tài nguyên theo hợp đồng.
+In this snippet, `process` and `closeWorkerResources` are hypothetical application methods. If `process` blocks indefinitely inside an API that ignores interruption, a cancel request still cannot make the task exit. Design explicit timeouts/cancellation at the I/O layer and close resources per contract.
 
-Không catch `InterruptedException` rồi lặp lại công việc vô hạn như thể không có tín hiệu dừng.
+Never catch `InterruptedException` and loop forever as if no stop signal arrived.
 
-### 7.4. Thread.interrupted() và isInterrupted()
+### 7.4. Thread.interrupted() vs. isInterrupted()
 
-- `Thread.currentThread().isInterrupted()` **đọc** trạng thái interrupt.
-- `Thread.interrupted()` kiểm tra **và xóa** interrupted status của thread hiện tại.
+- `Thread.currentThread().isInterrupted()` **reads** the interrupt flag.
+- `Thread.interrupted()` checks **and clears** the current thread's interrupted status.
 
-Việc vô ý dùng `Thread.interrupted()` trong vòng kiểm tra có thể tiêu thụ tín hiệu rồi làm cancellation logic sai. Khi bắt `InterruptedException`, nhiều blocking methods đã xóa trạng thái interrupt; nếu không propagate exception, khôi phục trạng thái bằng `Thread.currentThread().interrupt()` thường phù hợp.
+Accidentally calling `Thread.interrupted()` in a loop condition can consume the flag and break cancellation logic. When catching `InterruptedException`, many blocking methods have already cleared the flag; if you do not propagate the exception, restoring it with `Thread.currentThread().interrupt()` is usually appropriate.
 
-## 8. Ví dụ JUnit đầy đủ: kiểm thử Future cancellation
+## 8. Complete JUnit Example: Testing Future Cancellation
 
-Test sau cố định điểm worker **đã bắt đầu** trước khi yêu cầu cancel. Không dùng sleep để đoán worker đã chạy chưa.
+The test below pins the checkpoint that the worker **has started** before requesting cancellation. It avoids sleeping to guess whether the worker is running.
 
-Lưu `CancellationTest.java`:
+Save `CancellationTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -620,7 +620,7 @@ class CancellationTest {
             assertTrue(observedInterrupt.await(3, TimeUnit.SECONDS),
                     "The worker should observe interruption");
         } finally {
-            // Cleanup ngay cả khi một assertion thất bại.
+            // Clean up even if an assertion fails.
             neverRelease.countDown();
             executor.shutdownNow();
             assertTrue(executor.awaitTermination(
@@ -630,31 +630,31 @@ class CancellationTest {
 }
 ~~~
 
-### 8.1. Các assertion kiểm tra điều gì?
+### 8.1. What Do the Assertions Verify?
 
-- `entered.await(...)` xác nhận worker **đã đi đến** mốc `countDown()`.
-- `work.cancel(true)` yêu cầu hủy một `Future` do `ExecutorService.submit` tạo.
-- `isCancelled()` và `CancellationException` xác minh **trạng thái future**.
-- `observedInterrupt.await(...)` xác minh **worker đã xử lý InterruptedException**.
-- `awaitTermination(...)` xác minh executor không còn task đang chạy sau cleanup.
+- `entered.await(...)` confirms the worker **reached** `countDown()`.
+- `work.cancel(true)` requests cancellation of a `Future` created by `ExecutorService.submit`.
+- `isCancelled()` and `CancellationException` verify the **future's state**.
+- `observedInterrupt.await(...)` verifies the **worker handled `InterruptedException`**.
+- `awaitTermination(...)` verifies no tasks remain running in the executor after cleanup.
 
-Đây là test dựa trên behavior của executor chuẩn cụ thể, **không phải bằng chứng mọi `Future` implementation trên thế giới luôn interrupt**. Nếu tác vụ không hợp tác, test sẽ thất bại ở assertion chờ interrupt/termination thay vì đợi vô hạn.
+This test relies on the behavior of this specific standard executor, **not a proof that every `Future` implementation everywhere interrupts**. If a task refuses to cooperate, the test fails at the interrupt/termination assertions rather than hanging forever.
 
-### 8.2. Tại sao dùng hai latch khác nhau?
+### 8.2. Why Use Separate Latches?
 
-`entered` là mốc “task đã bắt đầu”; `neverRelease` giữ task ở một blocking point; `observedInterrupt` là bằng chứng quan sát được rằng task đã phản ứng với cancellation.
+`entered` marks "task started"; `neverRelease` parks the task at a blocking point; `observedInterrupt` provides observable evidence that the task reacted to cancellation.
 
-Chỉ có `entered` không đảm bảo worker đang ở `await()` tại microsecond caller gọi cancel, nhưng vì code chờ ngay sau `countDown`, interruption xảy ra trước hoặc trong `await` đều dẫn đến `InterruptedException` được xử lý.
+Having only `entered` does not guarantee the worker is already inside `await()` during the exact microsecond the caller invokes cancel, yet because the next statement is `await`, an interrupt arriving right before or during `await` still results in handling `InterruptedException`.
 
-### 8.3. Teardown không nên che mất lỗi chính
+### 8.3. Teardown Must Not Mask Primary Failures
 
-Ví dụ ưu tiên ngắn gọn nên đặt assertion `awaitTermination` trong `finally`. Trong dự án lớn, exception phát sinh ở cleanup có thể **che lỗi assertion gốc**. Nên dùng test fixture hoặc pattern ghi lại lỗi cleanup như suppressed, đồng thời thu thập thông tin task còn chạy để chẩn đoán. Quan trọng nhất là **không bỏ cleanup**.
+For brevity, the example asserts `awaitTermination` inside `finally`. In larger projects, an exception thrown during cleanup can **mask the original assertion failure**. Use a test fixture or pattern that attaches cleanup errors as suppressed exceptions while capturing details of still-running tasks for diagnostics. Above all, **never skip cleanup**.
 
-## 9. CompletableFuture.cancel khác Future của ExecutorService
+## 9. CompletableFuture.cancel Differs from ExecutorService Futures
 
-### 9.1. Không giả định mayInterruptIfRunning thực sự có tác dụng
+### 9.1. Do Not Assume mayInterruptIfRunning Interrupts Work
 
-Với `CompletableFuture`, cancellation được xem như một dạng **exceptional completion**. Theo contract của Java SE 27, `cancel(mayInterruptIfRunning)` **không dùng tham số này để điều khiển interruption** của computation ở lớp dưới.
+In `CompletableFuture`, cancellation is treated as a form of **exceptional completion**. Per the Java SE 27 contract, `cancel(mayInterruptIfRunning)` **does not use that parameter to interrupt** an underlying computation.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -677,9 +677,9 @@ class CompletableFutureCancellationTest {
 }
 ~~~
 
-Test chứng minh future bị hủy và `join` phản ánh trạng thái đó. Nó **không** chứng minh có một thread thực tế bị interrupt.
+The test proves the future is cancelled and `join` reflects that state. It does **not** prove any underlying thread was interrupted.
 
-### 9.2. Timeout của CompletableFuture cũng là completion
+### 9.2. CompletableFuture Timeouts Are Also Completions
 
 ~~~java
 CompletableFuture<String> result = fetchAsync();
@@ -688,23 +688,23 @@ CompletableFuture<String> timed =
         result.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-`orTimeout` hoàn tất **chính `CompletableFuture` được gọi** một cách bất thường với `TimeoutException` nếu chưa xong đúng hạn. Nó trả **this**, không phải một future độc lập. `completeOnTimeout` tương tự nhưng đặt giá trị fallback khi timeout.
+`orTimeout` completes **the target `CompletableFuture` itself** exceptionally with `TimeoutException` if not finished in time. It returns **this**, not an independent future. `completeOnTimeout` behaves similarly, completing with a fallback value on timeout.
 
-Vì vậy, nếu `result` được chia sẻ, timeout đặt lên nó có thể ảnh hưởng những caller khác. Và dù future hoàn tất bởi timeout, request HTTP/SQL hoặc computation phía dưới có thể vẫn đang chạy.
+Consequently, if `result` is shared, applying a timeout to it affects other callers too. And even when the future completes due to timeout, the underlying HTTP/SQL request or computation may still keep running.
 
-### 9.3. Future.get(timeout) không có nghĩa cancel
+### 9.3. Future.get(timeout) Does Not Mean Cancel
 
 ~~~java
 try {
     String value = future.get(500, TimeUnit.MILLISECONDS);
 } catch (java.util.concurrent.TimeoutException timeout) {
-    // Caller ngừng chờ; task vẫn có thể tiếp tục chạy.
+    // Caller stopped waiting; task may still continue running.
 }
 ~~~
 
-`get(timeout)` chỉ giới hạn **thời gian caller chờ**. Nếu hợp đồng yêu cầu bỏ công việc, hãy có thao tác cancellation và cleanup thích hợp sau đó; không tự hiểu `TimeoutException` đồng nghĩa task bị hủy.
+`get(timeout)` bounds only **how long the caller waits**. If the contract requires aborting the work, perform explicit cancellation and cleanup afterward; never equate `TimeoutException` with task cancellation.
 
-### 9.4. Test completion trực tiếp: không cần executor thật
+### 9.4. Testing Completion Directly Without a Real Executor
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -728,15 +728,15 @@ class CompletionStageTest {
 }
 ~~~
 
-Đây là **kiểm thử propagation trạng thái**. Nó không test scheduling, không cần thread hay sleep, và rất phù hợp cho business pipeline không cần tính đồng thời thật trong unit test.
+This tests **state propagation**. It avoids scheduling, threads, and sleeps, making it ideal for business pipelines that do not require real concurrency in unit tests.
 
-Nếu cần test callback scheduling, hãy tiêm một `Executor` kiểm soát được. Đừng mặc định `thenApplyAsync` luôn chạy trên thread mới: callback được executor quyết định; một direct executor có thể chạy ngay trong thread caller.
+When you need to test callback scheduling, inject a controllable `Executor`. Never assume `thenApplyAsync` always runs on a new thread: execution depends on the supplied executor, and a direct executor runs right on the caller thread.
 
-## 10. Kiểm thử đồng thời có thể tái lập bằng CountDownLatch
+## 10. Reproducible Concurrency Testing with CountDownLatch
 
-### 10.1. Phân biệt causal order và scheduler order
+### 10.1. Causal Order vs. Scheduler Order
 
-Hãy xác định điều kiện cần thiết:
+Define the required checkpoints:
 
 ~~~text
 Worker starts
@@ -752,41 +752,41 @@ Test releases worker ---------- worker continues
 Worker reports completion
 ~~~
 
-Một test **điều khiển mốc đồng bộ** thường ổn định hơn test viết:
+A test that **controls synchronization checkpoints** is far more reliable than:
 
 ~~~java
-// Không đáng tin cậy:
+// Unreliable:
 Thread.sleep(200);
 assertTrue(workerProbablyStarted);
 ~~~
 
-### 10.2. CountDownLatch là one-shot gate
+### 10.2. CountDownLatch Is a One-Shot Gate
 
 ~~~java
 CountDownLatch ready = new CountDownLatch(1);
 CountDownLatch go = new CountDownLatch(1);
 ~~~
 
-`ready.countDown()` phát tín hiệu; `ready.await()` đợi cho đến khi count bằng zero. Sau khi latch đã mở, nó không thể quay lại trạng thái đóng. Nếu cần nhiều giai đoạn, dùng `CyclicBarrier`, `Phaser` hoặc một giao thức stage/future có hợp đồng rõ ràng.
+`ready.countDown()` signals; `ready.await()` blocks until the count reaches zero. Once opened, a latch cannot be reset to closed. For multi-phase coordination, use `CyclicBarrier`, `Phaser`, or an explicit stage/future protocol.
 
-### 10.3. Happens-before và visibility
+### 10.3. Happens-Before and Memory Visibility
 
-Theo contract `CountDownLatch`, các hành động của một thread **trước `countDown`** happens-before các hành động sau một `await` thành công ở thread khác.
+Per the `CountDownLatch` contract, actions in a thread **before `countDown`** happen-before actions following a successful `await` in another thread.
 
-Điều này giúp test đọc trạng thái được công bố trước tín hiệu một cách đúng đắn. Nhưng nó không cấp quyền đọc/ghi tùy tiện mọi object shared trước và sau đó: code vẫn phải bảo vệ invariant bằng atomic, lock, volatile hoặc mô hình publish phù hợp.
+This lets tests safely read state published before the signal. It does not grant blanket safety to arbitrarily read/write shared objects before and after; production code must still protect invariants with atomics, locks, `volatile`, or safe publication.
 
-### 10.4. Khi đợi một latch có timeout
+### 10.4. Bounded Latch Waits
 
 ~~~java
 assertTrue(ready.await(5, TimeUnit.SECONDS),
         "The worker did not reach the expected state");
 ~~~
 
-Deadline có thể thất bại do CI quá tải. Chọn giá trị có headroom, ghi đủ ngữ cảnh vào failure message, và không dùng vài mili-giây làm giới hạn mặc định cho scheduling có OS threads thật.
+Deadlines can still expire under heavy CI load. Pick timeouts with sufficient headroom, include context in failure messages, and avoid tiny millisecond budgets when OS thread scheduling is involved.
 
-## 11. Ví dụ JUnit đầy đủ: nhiều thread bắt đầu có kiểm soát
+## 11. Complete JUnit Example: Controlled Start of Multiple Threads
 
-Lưu `ConcurrentCounterTest.java`:
+Save `ConcurrentCounterTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -854,40 +854,40 @@ class ConcurrentCounterTest {
 }
 ~~~
 
-### 11.1. Vì sao số worker trong pool quan trọng?
+### 11.1. Why Does Pool Size Matter?
 
-Nếu đặt `workers = 8` nhưng dùng pool chỉ có 4 thread, rồi chờ latch `ready` đạt 0 trước khi mở `start`, 4 task đầu chiếm hết 4 worker và đợi gate; 4 task tiếp chưa được chạy để count down. Kết quả là **deadlock trong chính test harness**.
+If you set `workers = 8` on a 4-thread pool and wait for `ready` to reach 0 before opening `start`, the first 4 tasks occupy all 4 worker threads waiting at the gate, and the remaining 4 tasks never start to count down. The result is a **deadlock inside the test harness itself**.
 
-Trong ví dụ, pool size bằng số task chờ ở gate. Không dùng common pool mặc định mà không biết mức parallelism khi cần tất cả các task phải đến điểm barrier.
+In the example, pool size matches the number of tasks awaiting the gate. Never rely on the default common pool with unknown parallelism when all tasks must arrive at a barrier concurrently.
 
-### 11.2. Test này chứng minh điều gì?
+### 11.2. What Does This Test Prove?
 
-Với `AtomicInteger`, kết quả cuối phải bằng `4 × 10.000` nếu cả bốn task hoàn tất bình thường. `Future.get` cũng mang quan hệ memory consistency giúp caller quan sát kết quả sau task.
+With `AtomicInteger`, the final sum must equal `4 × 10,000` if all four tasks finish normally. `Future.get` also establishes memory consistency so the caller observes results written by the tasks.
 
-Nhưng **không** nên kết luận rằng chạy thành công một lần chứng minh một implementation counter tự viết bằng `value++` luôn đúng. Race có thể không xuất hiện trong một lịch chạy cụ thể. Stress repetition làm tăng cơ hội tìm lỗi, còn correctness của thuật toán phải dựa thêm vào thiết kế đồng bộ/JMM và các kiểm thử chuyên biệt.
+However, do **not** conclude that passing once proves a hand-rolled `value++` counter is always right. Races may simply not trigger on one particular schedule. Stress repetition improves bug exposure, while correctness must rely on proper synchronization/JMM design and specialized concurrency tests.
 
-### 11.3. Nếu test thất bại
+### 11.3. When the Test Fails
 
-Khi một `Future.get` ném `ExecutionException`, cần kiểm tra `getCause()` để phân biệt lỗi code bên trong với timeout/cancellation. Không ghi log rồi bỏ qua exception khiến test báo xanh.
+When `Future.get` throws `ExecutionException`, inspect `getCause()` to separate internal worker failures from timeouts or cancellations. Never log and swallow exceptions to let a test pass.
 
-Với task chưa hoàn tất, `get(timeout)` giúp test thất bại có giới hạn; `shutdownNow` cố yêu cầu dừng, nhưng vẫn cần thiết kế task phản ứng với interrupt để teardown không kẹt.
+For unfinished tasks, `get(timeout)` ensures bounded failure; `shutdownNow` requests interruption, so tasks must still cooperate with interrupts to avoid stalling teardown.
 
-## 12. CyclicBarrier và Phaser: kiểm tra nhiều pha
+## 12. CyclicBarrier and Phaser: Multi-Phase Coordination
 
-### 12.1. Chọn primitive đúng mục đích
+### 12.1. Choosing the Right Primitive
 
-| Công cụ | Đặc điểm | Hữu ích khi |
+| Primitive | Characteristic | Useful When |
 |---|---|---|
-| `CountDownLatch` | One-shot, giảm count đến zero | Worker đã sẵn sàng, hoàn tất hoặc test mở gate một lần |
-| `CyclicBarrier` | Nhóm số lượng cố định rendezvous rồi tái dùng | Các thread phải gặp nhau ở mỗi vòng |
-| `Phaser` | Nhiều phase, đăng ký/hủy participant linh hoạt | Pipeline đồng thời có nhiều lượt hoặc participants động |
-| `CompletableFuture` | Stage kết quả/ngoại lệ và dependency | Thử nghiệm pipeline bất đồng bộ theo kết quả |
-| `BlockingQueue` | Trao đổi dữ liệu có backpressure | Producer–consumer, xác minh handoff |
-| `Semaphore` | Giới hạn số quyền truy cập | Kiểm tra max concurrent permits |
+| `CountDownLatch` | One-shot, counts down to zero | Workers are ready, finished, or test opens a single gate |
+| `CyclicBarrier` | Fixed party count rendezvous, reusable | Threads must meet at each round |
+| `Phaser` | Multi-phase, dynamic participant registration/deregistration | Concurrent pipelines with multiple rounds or dynamic participants |
+| `CompletableFuture` | Result/exception stages and dependencies | Testing async pipelines by outcome |
+| `BlockingQueue` | Data exchange with backpressure | Producer–consumer, verifying handoffs |
+| `Semaphore` | Caps concurrent permits | Verifying max concurrent permits |
 
-Không có primitive nào làm scheduler của OS hoàn toàn deterministic. Chúng cho phép xây dựng **một phần thứ tự bắt buộc** cần thiết cho test.
+No primitive makes the OS scheduler completely deterministic. They establish the **partial causal ordering** required by the test.
 
-### 12.2. Ví dụ hai thread gặp nhau bằng CyclicBarrier
+### 12.2. Example: Two Threads Rendezvous via CyclicBarrier
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -921,30 +921,30 @@ class BarrierTest {
 }
 ~~~
 
-Đây là ví dụ ngắn để giới thiệu primitive. **Lỗi xảy ra trong thread con** có thể không tự làm test JUnit thất bại nếu test không thu nhận exception đó. Với production-quality tests, nên dùng `Future`, `CompletableFuture` hoặc một `AtomicReference<Throwable>` để truyền exception từ worker về test và assert.
+This short example introduces the primitive. **Uncaught exceptions in a child thread** do not automatically fail a JUnit test unless captured. In production-quality tests, use `Future`, `CompletableFuture`, or an `AtomicReference<Throwable>` to propagate worker exceptions back to the test thread and assert on them.
 
-### 12.3. Thận trọng khi barrier bị phá vỡ
+### 12.3. Caution When a Barrier Breaks
 
-Nếu một participant timeout hoặc bị interrupt, `CyclicBarrier` có thể ở trạng thái broken và các thread khác nhận `BrokenBarrierException`. Test phải coi đó là tín hiệu lỗi thật và dọn worker; không catch rồi giả vờ thành công.
+If any participant times out or is interrupted, `CyclicBarrier` enters the broken state and other waiting threads receive `BrokenBarrierException`. Tests must treat that as a real failure signal and clean up workers; never catch it and pretend the run succeeded.
 
-`Phaser` thích hợp khi participants đăng ký/hủy theo thời gian. Trong mã test nên dùng timeout của `awaitAdvanceInterruptibly(phase, timeout, unit)` hoặc guard ngoài; `arriveAndAwaitAdvance` không tự có timeout để test khỏi treo khi participant thiếu.
+`Phaser` fits scenarios where participants register/deregister dynamically. In tests, prefer bounded `awaitAdvanceInterruptibly(phase, timeout, unit)` or an outer guard; `arriveAndAwaitAdvance` has no built-in timeout and can hang if a participant is missing.
 
-## 13. Virtual threads: kiểm tra đúng hành vi, không kiểm tra carrier
+## 13. Virtual Threads: Test Behavior, Not Carrier Threads
 
-### 13.1. Test cùng các contract đồng thời
+### 13.1. Testing Under Standard Concurrency Contracts
 
-Java 27 hỗ trợ virtual threads ổn định. `Thread.ofVirtual()` và `Executors.newVirtualThreadPerTaskExecutor()` phù hợp cho I/O concurrency, nhưng **không** làm data race hoặc deadlock tự biến mất.
+Java 27 provides stable virtual threads. `Thread.ofVirtual()` and `Executors.newVirtualThreadPerTaskExecutor()` fit I/O concurrency well, yet **do not** automatically eliminate data races or deadlocks.
 
 ~~~java
 Thread worker = Thread.ofVirtual().start(() -> {
-    // Công việc có thể chờ I/O theo contract.
+    // Work that may wait on I/O per contract.
 });
 worker.join();
 ~~~
 
-Trong test, nên dùng `join(Duration)` hoặc cơ chế wait bounded phù hợp, và có cleanup. Không viết assertion bắt buộc virtual thread phải chạy trên một carrier thread hoặc OS thread nhất định; scheduler có thể thay đổi.
+In tests, prefer `join(Duration)` or bounded waits with proper cleanup. Never assert that a virtual thread runs on a particular carrier thread or OS thread; scheduling can change freely.
 
-### 13.2. Cancellation vẫn là hợp tác
+### 13.2. Cancellation Remains Cooperative
 
 ~~~java
 Thread worker = Thread.ofVirtual().start(() -> {
@@ -956,13 +956,13 @@ Thread worker = Thread.ofVirtual().start(() -> {
 });
 ~~~
 
-Ví dụ này giả định `blockingOperation` khai báo `InterruptedException`. Cách tác vụ phản ứng với interruption vẫn là vấn đề contract; virtual thread không biến mọi loại I/O thành cancellable.
+This snippet assumes `blockingOperation` declares `InterruptedException`. How a task responds to interruption remains a contract matter; virtual threads do not automatically make every form of I/O cancellable.
 
-### 13.3. ExecutorService.close có thể chờ
+### 13.3. ExecutorService.close Can Wait
 
-`ExecutorService` hiện hành triển khai `AutoCloseable` và `close()` đợi task kết thúc. Với code application bình thường, `try`-with-resources thường hợp lý.
+Modern `ExecutorService` implements `AutoCloseable`, and `close()` awaits task termination. In normal application code, `try`-with-resources is usually appropriate.
 
-**Nhưng trong test hủy tác vụ bị treo**, chỉ viết:
+**However, when testing cancellation of hung tasks**, simply writing:
 
 ~~~java
 try (var executor =
@@ -971,59 +971,59 @@ try (var executor =
 }
 ~~~
 
-có thể khiến test **kẹt khi close** nếu task không bao giờ kết thúc. Đây là snippet tình huống xấu, không phải mẫu nên sao chép; `waitWithoutCancellation` là hàm giả định.
+can cause the test to **hang inside `close()`** if the task never exits. That snippet illustrates a failure mode, not a pattern to copy; `waitWithoutCancellation` is hypothetical.
 
-Hãy thiết kế task có stop signal, cleanup và timeout riêng. Khi kiểm thử hủy, việc chờ teardown nên được giới hạn; `shutdownNow` chỉ yêu cầu ngắt và không cam kết mọi task tự động dừng.
+Design tasks with explicit stop signals, cleanup, and timeouts. When testing cancellation, bound teardown waits; `shutdownNow` only requests interruption and cannot guarantee arbitrary tasks exit on their own.
 
-### 13.4. ThreadLocal và preemptive test timeout
+### 13.4. ThreadLocal and Preemptive Test Timeouts
 
-Nếu đang test transaction framework hoặc code dùng `ThreadLocal`, JUnit `SEPARATE_THREAD` / `assertTimeoutPreemptively` có thể làm ngữ cảnh thực thi khác production. Không bỏ qua test behavior chỉ vì một preemptive timeout làm test “nhanh và xanh”.
+When testing transaction frameworks or `ThreadLocal`-based code, JUnit's `SEPARATE_THREAD` / `assertTimeoutPreemptively` alters execution context relative to production. Do not bypass behavioral accuracy just because a preemptive timeout makes a test "fast and green."
 
-## 14. Những race condition cần thử ở ranh giới
+## 14. Boundary Race Conditions Worth Testing
 
-### 14.1. Cancellation xảy ra cùng lúc với completion
+### 14.1. Cancellation Racing with Completion
 
-Một task có thể hoàn tất gần như đồng thời khi caller yêu cầu hủy. Theo `CompletableFuture`, khi cạnh tranh giữa `complete`, `completeExceptionally` và `cancel`, chỉ một thay đổi terminal state giành thắng.
+A task can finish almost simultaneously with a cancel request. Under `CompletableFuture`, when `complete`, `completeExceptionally`, and `cancel` race, only one terminal transition wins.
 
-Vì vậy, test không nên cứng nhắc rằng `cancel` **phải** thắng trong mọi lịch:
+Therefore, tests should not rigidly assume `cancel` **must** win under every schedule:
 
 ~~~java
 CompletableFuture<String> future = new CompletableFuture<>();
 
-// Nếu hai thread đồng thời complete("ok") và cancel(true),
-// test phải chấp nhận một trạng thái terminal hợp lệ,
-// không áp đặt winner nếu không có thứ tự nhân quả bắt buộc.
+// If two threads concurrently call complete("ok") and cancel(true),
+// the test must accept any valid terminal state,
+// not force one winner without enforced causal ordering.
 ~~~
 
-Nếu business rule yêu cầu “cancel đã được chấp nhận thì callback không còn phát side effect”, cần có trạng thái/cancellation token do ứng dụng quản lý và test đúng contract đó, không chỉ dựa `isCancelled`.
+If a business rule mandates "once cancellation is accepted, callbacks must produce no further side effects," introduce an application-managed state/cancellation token and test that contract directly rather than relying solely on `isCancelled`.
 
-### 14.2. Timeout tới đúng khi kết quả đã sẵn sàng
+### 14.2. Timeout Arriving Right as Result Becomes Ready
 
-Kiểm thử các trường hợp:
+Test scenarios such as:
 
-- Result sẵn trước deadline.
-- Result hoàn tất **đúng** deadline.
-- Timeout xảy ra trước rồi result đến sau.
-- Cancellation xảy ra trước rồi callback attempt completion.
-- Task ném exception khi đang được cancel.
-- Cleanup gặp lỗi sau khi task đã chuyển terminal state.
+- Result arrives before deadline.
+- Result completes **exactly** at deadline.
+- Timeout triggers first, followed by a late result.
+- Cancellation occurs first, followed by a callback attempting completion.
+- Task throws an exception while being cancelled.
+- Cleanup fails after the task has already entered a terminal state.
 
-Thứ tự xử lý chính xác cần được định nghĩa. Với deadline theo `Instant`, có thể assert ranh giới bằng `Clock.fixed`. Với deadline do scheduler thực thi, manual scheduler có thể sắp xếp events cùng timestamp bằng sequence số thứ tự; test nên nêu rõ policy tie-break này.
+Exact precedence must be specified. For `Instant` deadlines, assert boundaries with `Clock.fixed`. For scheduler deadlines, a manual scheduler can order same-timestamp events using sequence numbers; tests should explicitly document that tie-breaking policy.
 
-### 14.3. Chạy task sau khi future đã cancelled
+### 14.3. Task Continuing After Future Cancellation
 
-Ở một số thiết kế, cancellation của `CompletableFuture` không ngắt computation đang chạy. Vì vậy callback nguồn hoặc side effect có thể vẫn xảy ra sau khi consumer quan sát future đã cancel.
+In some designs, cancelling a `CompletableFuture` does not stop the running computation. Upstream callbacks or side effects may still fire after the consumer observes cancellation.
 
-Test nên phân biệt hai khẳng định:
+Tests should separate two claims:
 
-1. “Future không trả kết quả cho người chờ nữa.”
-2. “Không còn side effect nào chạy trong hệ thống.”
+1. "The future no longer delivers a result to waiters."
+2. "No further side effects execute in the system."
 
-Khẳng định thứ hai cần cơ chế quản lý lifetime/cancellation thực tế; nó mạnh hơn rất nhiều so với `future.isCancelled()`.
+The second claim requires real lifetime/cancellation management; it is far stronger than `future.isCancelled()`.
 
-## 15. Thu thập lỗi từ thread con và tránh false green
+## 15. Propagating Child-Thread Errors and Avoiding False Greens
 
-### 15.1. Exception trong thread không tự làm JUnit test fail
+### 15.1. Exceptions in Threads Do Not Automatically Fail JUnit Tests
 
 ~~~java
 Thread worker = Thread.ofVirtual().start(() -> {
@@ -1033,9 +1033,9 @@ Thread worker = Thread.ofVirtual().start(() -> {
 worker.join();
 ~~~
 
-Một exception không bắt trong worker có thể được báo qua uncaught-exception handler, nhưng `join()` không ném lại exception đó cho test. Nếu chỉ gọi `join` rồi kết thúc test, có nguy cơ **test xanh giả**.
+An uncaught exception in a worker may go to an uncaught-exception handler, yet `join()` does not rethrow it to the test. Simply calling `join` and ending the test risks a **false green test**.
 
-### 15.2. Ưu tiên Future.get để propagate lỗi
+### 15.2. Prefer Future.get to Propagate Failures
 
 ~~~java
 try (var executor =
@@ -1051,9 +1051,9 @@ try (var executor =
 }
 ~~~
 
-Ở ví dụ này, task không treo và `get` có deadline. Trong test cần xác định **cause** nếu muốn kiểm tra đúng ngoại lệ nghiệp vụ.
+In this example, the task does not hang and `get` has a deadline. In tests, inspect **cause** when verifying the specific domain exception.
 
-### 15.3. Kiểm tra cause chính xác
+### 15.3. Verifying the Exact Cause
 
 ~~~java
 ExecutionException failure = assertThrows(
@@ -1064,9 +1064,9 @@ assertInstanceOf(IllegalStateException.class,
         failure.getCause());
 ~~~
 
-Đây là snippet trong class có `task` và imports tương ứng. Không dùng `assertThrows(Exception.class, ...)` quá rộng rồi coi tất cả lỗi worker đều là mong đợi. `TimeoutException`, `CancellationException` và `ExecutionException` mang ý nghĩa khác nhau.
+This snippet belongs inside a class with `task` and matching imports. Avoid overly broad `assertThrows(Exception.class, ...)` that treats every worker failure as expected. `TimeoutException`, `CancellationException`, and `ExecutionException` carry distinct meanings.
 
-### 15.4. Thu thập exception bằng CompletableFuture
+### 15.4. Capturing Exceptions with CompletableFuture
 
 ~~~java
 CompletableFuture<String> response = new CompletableFuture<>();
@@ -1081,59 +1081,59 @@ assertInstanceOf(IllegalArgumentException.class,
         failure.getCause());
 ~~~
 
-Khi dùng `join`, exception hoàn tất bất thường có thể được bọc trong `CompletionException` (trừ những trường hợp như `CancellationException`). Điều cần test là contract lỗi và cause, không phải thông điệp stack trace phụ thuộc implementation.
+With `join`, exceptional completion is typically wrapped in `CompletionException` (with exceptions such as `CancellationException`). Test the error contract and cause, not implementation-dependent stack-trace formatting.
 
-## 16. Mức độ deterministic và công cụ chuyên sâu
+## 16. Levels of Determinism and Specialized Tools
 
-### 16.1. Ba tầng test có vai trò khác nhau
+### 16.1. Three Complementary Test Tiers
 
-| Tầng | Kỹ thuật | Đặc tính |
+| Tier | Techniques | Characteristics |
 |---|---|---|
-| **Unit logic** | Clock giả, scheduler giả, future hoàn tất chủ động | Rất tái lập; test ranh giới business |
-| **Concurrency integration** | Latch/barrier, bounded executor, real threads, I/O fake | Kiểm tra thread interaction trong những schedule đã dựng |
-| **Stress / concurrency correctness research** | Repeat, randomized scheduling, jcstress, fault injection | Tăng độ bao phủ interleavings nhưng không đảm bảo duyệt hết |
+| **Unit logic** | Fake clock, fake scheduler, explicitly completed futures | Highly reproducible; tests business boundaries |
+| **Concurrency integration** | Latches/barriers, bounded executors, real threads, fake I/O | Verifies thread interactions across constructed schedules |
+| **Stress / concurrency correctness research** | Repetition, randomized scheduling, jcstress, fault injection | Broadens interleaving coverage without guaranteeing exhaustiveness |
 
-Đối với thuật toán lock-free, atomic field và quy tắc Java Memory Model phức tạp, một JUnit test “chạy đúng 1000 lần” vẫn chưa chứng minh thuật toán đúng. **jcstress** là dự án của OpenJDK chuyên hỗ trợ nghiên cứu outcome concurrency và JMM; phù hợp bổ sung khi cần kiểm chứng những tình huống nhiều interleavings.
+For lock-free algorithms, atomics, and subtle Java Memory Model rules, a JUnit test passing "1,000 times" still does not prove correctness. **jcstress** is an OpenJDK project built specifically to study concurrency outcomes under the JMM; it is a useful complement when validating heavy interleaving scenarios.
 
-### 16.2. RepeatedTest không phải chứng minh correctness
+### 16.2. RepeatedTest Does Not Prove Correctness
 
 ~~~java
 @org.junit.jupiter.api.RepeatedTest(100)
 void repeatedConcurrencyScenario() {
-    // Mỗi invocation vẫn phải có setup/teardown độc lập.
+    // Each invocation still needs independent setup/teardown.
 }
 ~~~
 
-Repeat có thể giúp lộ lỗi hiếm, nhưng vẫn phụ thuộc scheduler của máy chạy. Nếu một race chỉ lộ trên architecture khác hoặc khi JIT tối ưu khác, 100 lượt trên cùng laptop không đủ đảm bảo.
+Repetition can expose rare failures, yet remains tied to the host machine's scheduler. If a race only surfaces on a different architecture or JIT optimization, 100 local runs are no guarantee.
 
-### 16.3. Khi nào cần fault injection?
+### 16.3. When Is Fault Injection Needed?
 
-Nên thêm test có kiểm soát cho:
+Add controlled tests for:
 
-- Worker ném exception **trước** khi countDown.
-- Cancellation đến khi task đang chờ lock hoặc I/O.
-- Executor từ chối task vì đã shutdown.
-- Timeout đến khi hệ thống đang flush/commit.
-- Một trong nhiều nhánh async thất bại trong khi nhánh còn lại vẫn chạy.
-- Retry callback chạy hai lần do event duplicate hoặc giao thức at-least-once.
+- A worker throwing an exception **before** calling `countDown`.
+- Cancellation arriving while a task awaits a lock or I/O.
+- An executor rejecting tasks after shutdown.
+- Timeout expiring while the system is flushing or committing.
+- One of several async branches failing while siblings continue.
+- Retry callbacks firing twice due to duplicate events or at-least-once delivery.
 
-Fault injection chủ động tạo điều kiện hiếm; nó đáng tin hơn việc đợi scheduler tình cờ tạo ra lỗi tương tự.
+Fault injection actively forces rare conditions; it is far more reliable than hoping the OS scheduler triggers them by chance.
 
-## 17. Thiết kế fixture và teardown an toàn
+## 17. Designing Safe Fixtures and Teardown
 
-### 17.1. Mỗi test sở hữu resource của mình
+### 17.1. Each Test Owns Its Resources
 
-Một test concurrency nên xác định:
+A concurrency test should clearly define:
 
-- Ai tạo executor, thread, socket, temporary file?
-- Ai mở khóa/latch khi assertion thất bại?
-- Ai đóng tài nguyên?
-- Bao lâu thì cleanup bị xem là không thành công?
-- Test khác có thể nhìn thấy state còn lại không?
+- Who creates executors, threads, sockets, and temporary files?
+- Who opens gates/latches if an assertion fails?
+- Who closes resources?
+- How long until cleanup is considered failed?
+- Can another test observe leftover state?
 
-Đặc biệt, đừng dùng **một static executor** bị chia sẻ giữa các test nếu mỗi test tùy ý `shutdownNow` nó. Điều này tạo phụ thuộc thứ tự test.
+In particular, never share **one static executor** across tests if any test calls `shutdownNow` on it. That creates order dependencies across tests.
 
-### 17.2. Dùng try/finally quanh giao thức chặn
+### 17.2. Wrap Blocking Protocols in try/finally
 
 ~~~java
 CountDownLatch release = new CountDownLatch(1);
@@ -1145,7 +1145,7 @@ try {
         return null;
     });
 
-    // Các bước test có thể ném AssertionError.
+    // Test steps that may throw AssertionError.
 } finally {
     release.countDown();
     executor.shutdownNow();
@@ -1155,151 +1155,151 @@ try {
 }
 ~~~
 
-Snippet dùng trong method `throws Exception`; không phải class đầy đủ. `release.countDown()` quan trọng vì nó bảo đảm worker có đường thoát nếu logic chính fail.
+This snippet sits inside a method declaring `throws Exception`; it is not a full class. `release.countDown()` is vital because it gives the worker an exit path even when main assertions fail.
 
-### 17.3. Không dùng busy-wait vô hạn
+### 17.3. Never Busy-Wait Indefinitely
 
 ~~~java
-// Tránh:
+// Avoid:
 while (!state.isReady()) {
-    // burn CPU; không timeout
+    // burns CPU; no timeout
 }
 ~~~
 
-Nếu ứng dụng phải polling state vì không có tín hiệu, dùng bounded polling với deadline đơn điệu và backoff phù hợp; nhưng cho unit test, nên cải thiện API để expose `Future`/latch/event khi có thể.
+If application code must poll state because no event exists, use bounded polling with a monotonic deadline and backoff; for unit tests, prefer improving the API to expose a `Future`, latch, or event whenever feasible.
 
-### 17.4. Kiểm soát parallel test execution
+### 17.4. Controlling Parallel Test Execution
 
-JUnit có thể chạy test song song khi dự án bật cấu hình parallel execution. Các test dùng global locale/timezone, static singleton hoặc shared database state có thể tác động lẫn nhau.
+JUnit can run tests in parallel when enabled in project config. Tests touching global locale/timezone, static singletons, or shared database state can interfere with one another.
 
-Ưu tiên test fixtures riêng, dependency injection và scope resource độc lập. Nếu bắt buộc sử dụng global state, cần áp dụng cơ chế isolation/serialization phù hợp với JUnit; không giải quyết bằng việc chèn thêm `Thread.sleep`.
+Prefer isolated test fixtures, dependency injection, and scoped resources. If global state is unavoidable, apply JUnit isolation/serialization controls rather than inserting `Thread.sleep`.
 
-## 18. Diagnostics khi concurrency test bị treo hoặc flaky
+## 18. Diagnostics When Concurrency Tests Hang or Flake
 
-### 18.1. Thu thập thông tin hữu ích
+### 18.1. Gathering Useful Information
 
-Khi một test treo trong CI, trước khi chỉ tăng timeout:
+When a test hangs in CI, before blindly raising timeouts:
 
-1. Ghi **JDK vendor/build**, OS, CPU quota, số workers và test seed (nếu có).
-2. Ghi trạng thái latch/phaser, active threads và executor queue nếu API hỗ trợ.
-3. Thu thread dump của JVM khi test còn đang treo.
-4. Xem có worker đợi một lock hoặc signal mà không thread nào còn khả năng phát không.
-5. Xem exception trong thread con có bị nuốt.
-6. Kiểm tra teardown còn giữ một executor hoặc resource không thể đóng.
+1. Record **JDK vendor/build**, OS, CPU quota, worker count, and any test seed.
+2. Log latch/phaser state, active threads, and executor queues if exposed.
+3. Capture a JVM thread dump while the test is still hung.
+4. Check whether a worker awaits a lock or signal no remaining thread can send.
+5. Check whether child-thread exceptions were swallowed.
+6. Verify teardown is not stuck on an uncloseable executor or resource.
 
-### 18.2. jcmd và ThreadMXBean
+### 18.2. jcmd and ThreadMXBean
 
-HotSpot JDK có các diagnostic commands trong `jcmd` để quan sát thread dump; hỗ trợ cụ thể khác nhau theo bản JDK.
+HotSpot JDKs provide `jcmd` diagnostic commands to inspect thread dumps; exact support varies by JDK distribution.
 
 ~~~bash
 jcmd -l
 jcmd <pid> Thread.print
 ~~~
 
-Đây là lệnh chẩn đoán, không chạy trong mọi unit test bình thường. Trong môi trường container/CI, attach permissions có thể bị hạn chế và command có thể khác ở các VM implementations khác HotSpot.
+These are diagnostic commands, not something to run inside normal unit tests. In containers or CI, attach permissions may be restricted and commands can vary across non-HotSpot JVMs.
 
-`ThreadMXBean` của `java.lang.management` cũng hỗ trợ quan sát thông tin thread và deadlock với một số loại lock. Không mặc định rằng mọi dạng deadlock logic (chờ socket, latch không bao giờ mở, queue thiếu producer) sẽ hiện ra như monitor deadlock do `findDeadlockedThreads` phát hiện.
+`ThreadMXBean` in `java.lang.management` also lets you inspect threads and certain lock deadlocks. Do not assume every logical deadlock (waiting on a socket, unopened latch, or producer-less queue) shows up as a monitor deadlock detected by `findDeadlockedThreads`.
 
-### 18.3. Phân biệt timeout test và deadlock thực
+### 18.3. Distinguishing Test Timeouts from Real Deadlocks
 
-Một test timeout do CI bị pause 5 giây không nhất thiết có deadlock. Một hệ thống bị treo do tương tác lock có thể diễn ra ngay cả khi CPU gần 0%.
+A test timing out due to a 5-second CI pause does not necessarily have a deadlock. Conversely, a true lock-interaction hang can persist even at nearly 0% CPU.
 
-Cần kết hợp thread states, stack traces, lock owner, latches và các dependency bên ngoài. Không xem việc tăng timeout từ 5 giây lên 60 giây là cách sửa root cause khi nhiều test đều treo tại cùng một điểm.
+Inspect thread states, stack traces, lock owners, latches, and external dependencies together. Never treat raising a timeout from 5 seconds to 60 seconds as a root-cause fix when tests consistently hang at the same spot.
 
-## 19. Những lỗi phổ biến và cách sửa
+## 19. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `Thread.sleep(100)` để đợi event | Test flaky theo máy/CI | Dùng latch, future, callback signal |
-| Gọi `Instant.now()` trực tiếp trong logic TTL | Khó test biên hết hạn | Inject `Clock` hoặc `InstantSource` |
-| Tưởng `Clock.fixed` khiến timer chạy | Scheduler thật vẫn chờ | Inject scheduler giả, `advanceBy` |
-| Dùng `currentTimeMillis` để đo thời gian trôi qua | Wall clock có thể bị điều chỉnh | Dùng `System.nanoTime` hoặc ticker |
-| Dùng `System.nanoTime` như epoch timestamp | Sai ý nghĩa | Chỉ dùng hiệu hai mẫu |
-| Dùng `assertTimeout` như hard stop | Code có thể vẫn treo | API deadline + outer watchdog |
-| Dùng `assertTimeoutPreemptively` cho test transaction | Sai thread-local transaction context | Chọn thread mode cẩn trọng |
-| Timeout JUnit cực ngắn | CI tải cao báo lỗi giả | Timeout bảo vệ có headroom |
-| Gọi `Future.get(timeout)` rồi nghĩ đã cancel | Worker vẫn có thể chạy | Cancel/cleanup riêng khi cần |
-| Gọi `CompletableFuture.cancel(true)` rồi đợi interrupt | CF không dùng flag để interrupt công việc | Cancellation token/I/O cancel thật |
-| Chỉ assert `future.isCancelled()` | Chưa chứng minh worker dừng | Theo dõi interruption/termination |
-| Nuốt `InterruptedException` | Task bỏ qua yêu cầu dừng | Propagate hoặc restore + exit |
-| Dùng `Thread.interrupted()` tưởng chỉ đọc flag | Vô tình xóa flag | Cân nhắc `isInterrupted()` |
-| Worker ném exception nhưng test chỉ `join()` thread | Test xanh giả | `Future.get`/outcome channel |
-| Pool nhỏ hơn số task đang chờ start barrier | Deadlock trong test | Pool đủ workers hoặc thiết kế gate khác |
-| Không mở release latch trong `finally` | Worker treo sau assertion fail | Cleanup trong `finally` |
-| Dùng `ExecutorService.close` với task không hợp tác | Test có thể chờ mãi | Thiết kế stop signal + bounded teardown |
-| Assert thứ tự scheduling tùy ý | Test flaky | Assert causal ordering, không scheduler order |
-| Manual scheduler bị dùng làm test race | Không có concurrency thực | Bổ sung integration/stress tests |
-| Dùng `@RepeatedTest` như bằng chứng không có data race | Không bao phủ mọi interleaving | Lý luận JMM + jcstress khi cần |
-| Chia sẻ static executor/clock mutable giữa tests | Phụ thuộc thứ tự chạy | Fixture riêng, isolation |
-| Chỉ tăng timeout khi test treo | Giấu root cause | Thu thread dump/diagnostics |
+| Using `Thread.sleep(100)` to await an event | Flaky across machines/CI | Use latches, futures, callback signals |
+| Calling `Instant.now()` directly in TTL logic | Hard to test expiration boundaries | Inject `Clock` or `InstantSource` |
+| Assuming `Clock.fixed` advances timers | Real scheduler still waits | Inject a fake scheduler with `advanceBy` |
+| Using `currentTimeMillis` to measure elapsed time | Wall clock can jump | Use `System.nanoTime` or a ticker |
+| Treating `System.nanoTime` as an epoch timestamp | Wrong semantics | Use only differences between readings |
+| Treating `assertTimeout` as a hard stop | Code can keep hanging | API deadlines + outer watchdog |
+| Using `assertTimeoutPreemptively` for transaction tests | Breaks thread-local transaction context | Choose thread mode carefully |
+| Extremely tight JUnit timeouts | False failures under CI load | Guard timeouts with headroom |
+| Calling `Future.get(timeout)` and assuming cancellation | Worker may keep running | Explicitly cancel and clean up as needed |
+| Calling `CompletableFuture.cancel(true)` expecting thread interrupt | CF ignores flag for interrupting tasks | Cancellation tokens / real I/O cancellation |
+| Asserting only `future.isCancelled()` | Does not prove worker stopped | Observe interruption/termination |
+| Swallowing `InterruptedException` | Task ignores stop signal | Propagate or restore flag + exit |
+| Using `Thread.interrupted()` thinking it only reads | Accidentally clears flag | Prefer `isInterrupted()` |
+| Worker throws yet test only calls `thread.join()` | False green test | `Future.get` / outcome channel |
+| Pool smaller than tasks awaiting start barrier | Deadlock in test harness | Size pool adequately or redesign gate |
+| Not releasing latch in `finally` | Worker hangs after assertion fail | Always release/clean up in `finally` |
+| Using `ExecutorService.close` with uncooperative tasks | Test can hang forever | Stop signal + bounded teardown |
+| Asserting arbitrary scheduling order | Flaky tests | Assert causal order, not scheduler order |
+| Using a manual scheduler to test races | No real concurrency exercised | Add concurrency integration/stress tests |
+| Using `@RepeatedTest` as proof of race freedom | Does not cover all interleavings | JMM reasoning + jcstress when needed |
+| Sharing mutable static executors/clocks across tests | Order-dependent tests | Per-test fixtures and isolation |
+| Only increasing timeouts on hung tests | Hides root causes | Capture thread dumps and diagnostics |
 
-## 20. Checklist thiết kế một concurrency test đáng tin
+## 20. Checklist for Designing a Reliable Concurrency Test
 
-1. **Contract:** test xác minh giá trị cuối, ordering, cancellation, cleanup hay deadline?
-2. **Clock:** logic wall-clock có thể tiêm `Clock`/`InstantSource` thay thời gian thật không?
-3. **Elapsed:** logic đo thời lượng có dùng một time source monotonic có thể fake không?
-4. **Scheduler:** tác vụ hẹn giờ có thể tiến thời gian chủ động không?
-5. **Causal synchronization:** dùng latch/barrier/future signal thay `sleep` chưa?
-6. **Điều kiện chờ:** mọi `await`/`get` có timeout bảo vệ phù hợp?
-7. **Pool capacity:** số worker đủ để những task phải đến barrier có thể thực sự chạy?
-8. **Data visibility:** latch, lock, atomic và publication đúng Java Memory Model?
-9. **Cancellation:** test state của future **và** việc worker giải phóng resource, không đánh đồng?
-10. **Interrupt:** code bắt `InterruptedException` có propagate hoặc restore-and-exit?
-11. **Terminal races:** outcome khi completion tranh với timeout/cancel có được đặc tả?
-12. **Error propagation:** exception ở worker có trở về test qua `Future.get`/completion stage?
-13. **Virtual threads:** test không phụ thuộc carrier identity?
-14. **Cleanup:** kể cả assertion fail, latch được mở và executor/task được shutdown?
-15. **No global leaks:** không giữ static mutable state, zone/time hoặc active threads qua test khác?
-16. **JUnit thread mode:** preemptive timeout có thể thay đổi ThreadLocal/transaction không?
-17. **Stress tier:** đã phân biệt deterministic unit, integration và JMM stress?
-18. **Diagnostics:** có đủ log/seed/thread dump khi CI fail?
-19. **Measurement:** test timing có so sánh đúng clock, tránh ngưỡng độ trễ quá sát?
-20. **Dependency status:** ví dụ chỉ dùng JDK stable + JUnit Jupiter hiện hành, không vô tình dùng preview/legacy API?
+1. **Contract:** does the test verify final values, ordering, cancellation, cleanup, or deadlines?
+2. **Clock:** can wall-clock logic accept an injected `Clock`/`InstantSource` instead of real time?
+3. **Elapsed:** does duration logic use a mockable monotonic time source?
+4. **Scheduler:** can scheduled tasks advance logical time explicitly?
+5. **Causal synchronization:** are latches/barriers/future signals used instead of `sleep`?
+6. **Wait bounds:** does every `await`/`get` have an appropriate guard timeout?
+7. **Pool capacity:** are there enough workers for all tasks that must reach a barrier?
+8. **Data visibility:** do latches, locks, atomics, and publication satisfy the Java Memory Model?
+9. **Cancellation:** are both future state **and** worker resource release tested rather than equated?
+10. **Interrupts:** does code catching `InterruptedException` propagate or restore-and-exit?
+11. **Terminal races:** is the outcome specified when completion races with timeout/cancel?
+12. **Error propagation:** do worker exceptions reach the test via `Future.get`/completion stages?
+13. **Virtual threads:** does the test avoid asserting carrier identity?
+14. **Cleanup:** even when assertions fail, are latches released and executors/tasks shut down?
+15. **No global leaks:** is no static mutable state, timezone, or active thread leaked to subsequent tests?
+16. **JUnit thread mode:** could preemptive timeouts disrupt `ThreadLocal`/transactions?
+17. **Stress tier:** are deterministic unit, integration, and JMM stress tests clearly separated?
+18. **Diagnostics:** are logs/seeds/thread dumps sufficient when CI fails?
+19. **Measurement:** do timing checks compare the right clocks and avoid razor-thin latency thresholds?
+20. **Dependency status:** do examples use only stable JDK + current JUnit Jupiter APIs without preview/legacy dependencies?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao `Thread.sleep(100)` không chứng minh một task đã hoàn tất?
-2. `Clock.fixed` kiểm soát được những lời gọi API nào và không kiểm soát được scheduler nào?
-3. Nếu permit hết hạn đúng tại `Instant deadline`, test nên xét mấy trường hợp ranh giới?
-4. Khi nào nên chọn `System.nanoTime` thay `Instant.now`?
-5. Vì sao một giá trị `nanoTime()` không thể được xem như Unix epoch nanoseconds?
-6. Lợi ích của `LongSupplier`/ticker trong unit test thời gian trôi qua là gì?
-7. Manual scheduler có thể phát hiện data race giữa hai executor worker thực không?
-8. Khác nhau giữa `assertTimeout` và `assertTimeoutPreemptively` về thread và khả năng dừng?
-9. Vì sao `@Timeout(threadMode = SEPARATE_THREAD)` có thể nguy hiểm với transaction dựa vào `ThreadLocal`?
-10. `Future.get(timeout)` có tự động gọi `cancel` khi quá hạn không?
-11. `Future.cancel(true)` có bảo đảm mọi code native/I/O dừng ngay không?
-12. `CompletableFuture.cancel(true)` có bảo đảm interrupt một task đang chạy không?
-13. Vì sao test cancellation cần một latch ghi nhận worker đã phản ứng với interrupt?
-14. `CountDownLatch` khác `CyclicBarrier` về khả năng tái sử dụng?
-15. Vì sao pool bốn thread với tám task chờ ở start gate có thể deadlock test?
-16. Sau `CountDownLatch.countDown` và `await` thành công có quan hệ happens-before nào?
-17. Vì sao chỉ `Thread.join` không bảo đảm JUnit nhìn thấy exception ở worker?
-18. `ExecutorService.close()` có thể là vấn đề khi task không hợp tác cancellation như thế nào?
-19. Với cuộc đua giữa `complete` và `cancel`, test nên assert winner hay assert một tập outcome hợp lệ?
-20. Tại sao 1000 lần `@RepeatedTest` pass vẫn không chứng minh một thuật toán lock-free đúng?
-21. Khi một concurrency test treo trong CI, những dữ liệu nào nên thu trước khi tăng timeout?
-22. Virtual threads làm thay đổi những quy tắc nào về thread scheduling và **không** làm thay đổi những quy tắc nào về data race/cancellation?
+1. Why does `Thread.sleep(100)` fail to prove a task completed?
+2. Which API calls does `Clock.fixed` control, and which schedulers does it not control?
+3. If a permit expires exactly at `Instant deadline`, how many boundary cases should tests cover?
+4. When should you prefer `System.nanoTime` over `Instant.now`?
+5. Why can a `nanoTime()` reading never be treated as Unix epoch nanoseconds?
+6. What is the benefit of a `LongSupplier`/ticker in unit tests for elapsed time?
+7. Can a manual scheduler detect a data race between two real executor workers?
+8. How do `assertTimeout` and `assertTimeoutPreemptively` differ in thread execution and stopping behavior?
+9. Why can `@Timeout(threadMode = SEPARATE_THREAD)` be dangerous with `ThreadLocal`-based transactions?
+10. Does `Future.get(timeout)` automatically call `cancel` on timeout?
+11. Does `Future.cancel(true)` guarantee that all native/I/O code stops immediately?
+12. Does `CompletableFuture.cancel(true)` guarantee interrupting a running task?
+13. Why does a cancellation test need a latch confirming the worker reacted to interruption?
+14. How do `CountDownLatch` and `CyclicBarrier` differ in reusability?
+15. Why can a four-thread pool with eight tasks awaiting a start gate deadlock a test?
+16. What happens-before relationship exists after `CountDownLatch.countDown` and a successful `await`?
+17. Why does calling only `Thread.join` fail to guarantee JUnit observes worker exceptions?
+18. How can `ExecutorService.close()` become a problem when tasks ignore cancellation?
+19. In a race between `complete` and `cancel`, should a test assert one winner or accept the valid terminal outcome set?
+20. Why does passing 1,000 `@RepeatedTest` iterations still fail to prove a lock-free algorithm correct?
+21. When a concurrency test hangs in CI, what diagnostics should be collected before raising the timeout?
+22. Which thread-scheduling rules do virtual threads change, and which rules about data races and cancellation do they **not** change?
 
-## 22. Tài liệu tham khảo chính thức và hiện hành
+## 22. Official Current References
 
-- [Java SE 27 API — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): injecting clock, `fixed`, `offset` và unit test phụ thuộc ngày giờ.
-- [Java SE 27 API — InstantSource](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/InstantSource.html): nguồn instant có thể được tiêm độc lập với timezone.
-- [Java SE 27 API — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): ranh giới thời điểm và so sánh chính xác.
-- [Java SE 27 API — Duration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html): biểu diễn timeout/delay với đơn vị rõ ràng.
-- [Java SE 27 API — System](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): `nanoTime()` và `currentTimeMillis()`.
-- [Java SE 27 API — Future](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): `cancel`, `get(timeout)`, trạng thái cancellation và memory consistency.
-- [Java SE 27 API — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): cancellation là exceptional completion, timeout và dependent actions.
-- [Java SE 27 API — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, `shutdownNow`, `awaitTermination`, lifecycle và `close`.
-- [Java SE 27 API — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): scheduling delay và `ScheduledFuture`.
+- [Java SE 27 API — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): injecting clocks, `fixed`, `offset`, and deterministic date/time unit tests.
+- [Java SE 27 API — InstantSource](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/InstantSource.html): timezone-independent injectable instant source.
+- [Java SE 27 API — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): timestamp boundaries and exact comparisons.
+- [Java SE 27 API — Duration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html): expressing timeouts/delays with explicit units.
+- [Java SE 27 API — System](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): `nanoTime()` and `currentTimeMillis()`.
+- [Java SE 27 API — Future](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): `cancel`, `get(timeout)`, cancellation state, and memory consistency.
+- [Java SE 27 API — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): cancellation as exceptional completion, timeouts, and dependent actions.
+- [Java SE 27 API — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, `shutdownNow`, `awaitTermination`, lifecycle, and `close`.
+- [Java SE 27 API — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): delayed scheduling and `ScheduledFuture`.
 - [Java SE 27 API — CountDownLatch](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html): one-shot barrier, memory effects, bounded await.
-- [Java SE 27 API — CyclicBarrier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): rendezvous giữa các thread, broken barrier.
-- [Java SE 27 API — Phaser](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Phaser.html): nhiều pha với participants linh hoạt.
-- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): interruption, virtual threads và bounded join.
-- [Java SE 27 API — ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): thread diagnostics và deadlock inspection.
-- [Java SE 27 JLS — Chapter 17, Threads and Locks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-17.html): Java Memory Model, happens-before và data races.
-- [JUnit Jupiter 6.1.3 — Timeouts](https://docs.junit.org/6.1.3/writing-tests/timeouts.html): `@Timeout`, `ThreadMode`, test lifecycle và cấu hình timeout.
-- [JUnit Jupiter 6.1.3 — Assertions](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html): `assertTimeout`, `assertTimeoutPreemptively`, `assertThrows` và `assertInstanceOf`.
-- [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/): bộ công cụ concurrency stress tests cho các outcome theo Java Memory Model.
+- [Java SE 27 API — CyclicBarrier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): thread rendezvous and broken barriers.
+- [Java SE 27 API — Phaser](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Phaser.html): multi-phase synchronization with dynamic participants.
+- [Java SE 27 API — Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): interruption, virtual threads, and bounded joins.
+- [Java SE 27 API — ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): thread diagnostics and deadlock inspection.
+- [Java SE 27 JLS — Chapter 17, Threads and Locks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-17.html): Java Memory Model, happens-before, and data races.
+- [JUnit Jupiter 6.1.3 — Timeouts](https://docs.junit.org/6.1.3/writing-tests/timeouts.html): `@Timeout`, `ThreadMode`, test lifecycle, and timeout configuration.
+- [JUnit Jupiter 6.1.3 — Assertions](https://docs.junit.org/6.1.3/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html): `assertTimeout`, `assertTimeoutPreemptively`, `assertThrows`, and `assertInstanceOf`.
+- [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/): concurrency stress-testing harness for Java Memory Model outcomes.
 
-**Ghi chú phạm vi:** các ví dụ minh họa cơ chế, chưa phải bộ test đã chạy trên ứng dụng thật. Chúng chỉ dựa trên API Java SE 27 ổn định và JUnit Jupiter 6.x; một số snippet chỉ là cấu trúc cần đặt trong class có import thích hợp, còn các class test được nêu rõ có thể được đưa vào dự án đã khai báo JUnit để kiểm thử. Không sử dụng Structured Concurrency preview hoặc những API đã bị loại bỏ.
+**Scope note:** these examples illustrate mechanics rather than representing a test suite executed against a real application. They rely strictly on stable Java SE 27 APIs and JUnit Jupiter 6.x; some snippets are structural fragments meant to be placed in a class with proper imports, while complete test classes can be placed into a JUnit-configured project to execute. No Structured Concurrency preview or removed APIs are used.

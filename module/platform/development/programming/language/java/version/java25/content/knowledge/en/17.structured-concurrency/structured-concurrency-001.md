@@ -1,28 +1,28 @@
-# Phạm vi và trạng thái preview lần thứ năm của Structured Concurrency trong JDK 25
+# Scope and Fifth Preview Status of Structured Concurrency in JDK 25
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một request trong ứng dụng server thường cần gọi nhiều dịch vụ hoặc đọc nhiều nguồn dữ liệu cùng lúc. Nếu mỗi tác vụ được khởi chạy độc lập bằng thread, executor hoặc future, code phải tự quản lý thời điểm chờ, hủy tác vụ còn lại, truyền lỗi và bảo đảm không còn tác vụ chạy sau khi request cha đã kết thúc. Khi một nhánh lỗi, các nhánh khác có thể vẫn tiếp tục làm việc dù kết quả của chúng không còn được sử dụng.
+A request in a server application often needs to call multiple services or read from multiple data sources simultaneously. If each task is launched independently using threads, executors, or futures, the code must manually manage when to wait, cancel remaining tasks, propagate errors, and ensure no tasks continue running after the parent request has ended. When one branch fails, other branches may keep running even though their results are no longer used.
 
-**Structured Concurrency** tổ chức các tác vụ đồng thời thành một cây có quan hệ cha–con và vòng đời rõ ràng. Một tác vụ cha mở một **scope**, khởi chạy các **subtask**, đợi kết quả theo một chính sách, xử lý outcome rồi đóng scope. Scope không hoàn tất cho tới khi các thread con đã kết thúc. Cách tổ chức này giúp cancellation, lỗi và quan sát thread có cùng ranh giới với đơn vị công việc nghiệp vụ.
+**Structured Concurrency** organizes concurrent tasks into a tree with a parent–child relationship and a clear lifecycle. A parent task opens a **scope**, launches **subtasks**, waits for results according to a policy, handles the outcome, and then closes the scope. The scope does not complete until the child threads have finished. This organization aligns cancellation, error handling, and thread observability with the boundaries of the business unit of work.
 
-Trong **Java 25**, Structured Concurrency được đề xuất qua **JEP 505 – Structured Concurrency (Fifth Preview)**. API nằm trong **java.util.concurrent** dưới tên **StructuredTaskScope**. Đây là **preview API**, không phải API Java SE ổn định trong JDK 25.
+In **Java 25**, Structured Concurrency is proposed via **JEP 505 – Structured Concurrency (Fifth Preview)**. The API resides in **java.util.concurrent** under the name **StructuredTaskScope**. This is a **preview API**, not a stable Java SE API in JDK 25.
 
-Bài **Phạm vi và trạng thái preview lần thứ năm của Structured Concurrency trong JDK 25**, thuộc chương **Structured Concurrency** của lộ trình **JAVA_VERSION_JAVA25**, tập trung vào:
+The article **Scope and Fifth Preview Status of Structured Concurrency in JDK 25**, part of the **Structured Concurrency** chapter of the **JAVA_VERSION_JAVA25** track, focuses on:
 
-1. Mô hình task/subtask, scope, fork, join và close.
-2. Phạm vi thay đổi của JEP 505 so với preview lần thứ tư trong JDK 24.
-3. Chính sách hoàn thành và hủy tác vụ thông qua Joiner.
-4. Cấu hình timeout, thread factory và tên scope.
-5. Quy tắc xử lý lỗi, interruption và giới hạn của cancellation.
-6. Tương tác với virtual threads và ScopedValue.
-7. Cách biên dịch/chạy preview đúng JDK 25 và trạng thái API trong các JDK mới hơn.
+1. The task/subtask, scope, fork, join, and close model.
+2. The scope of changes in JEP 505 compared to the fourth preview in JDK 24.
+3. Completion and task cancellation policies via Joiner.
+4. Configuring timeout, thread factory, and scope name.
+5. Error handling rules, interruption, and the limits of cancellation.
+6. Interaction with virtual threads and ScopedValue.
+7. How to compile/run preview code properly on JDK 25 and the API status in newer JDKs.
 
-**Lưu ý về phạm vi:** các ví dụ mã trong bài được viết đúng theo API **JDK 25, JEP 505** để người học hiểu lần preview thứ năm. Đây là ví dụ theo phiên bản, không phải khuyến nghị đưa preview API vào hệ thống production cần tương thích lâu dài. Tình trạng hiện hành của tính năng được cập nhật ở mục 4.
+**Scope note:** the code examples in this article are written strictly according to the **JDK 25, JEP 505** API so learners understand the fifth preview. These are version-specific examples, not a recommendation to put a preview API into production systems that require long-term compatibility. The current status of the feature is updated in section 4.
 
-## 2. Structured Concurrency giải quyết vấn đề gì?
+## 2. What Problem Does Structured Concurrency Solve?
 
-Giả sử một endpoint cần lấy thông tin hồ sơ, đơn hàng gần đây và điểm thành viên. Ba nguồn dữ liệu độc lập nên có thể được gọi đồng thời:
+Suppose an endpoint needs to retrieve profile information, recent orders, and loyalty points. The three data sources are independent and can therefore be called concurrently:
 
 ~~~text
 HTTP request
@@ -36,9 +36,9 @@ HTTP request
     +-- combine results
 ~~~
 
-Nếu dùng các tác vụ không có quan hệ vòng đời, code cha phải tự ghi nhớ mọi handle, chờ từng future, hủy những future còn lại khi có lỗi và xử lý tình huống request bị timeout. Một nhánh có thể tiếp tục chạy sau khi request đã trả lỗi.
+If tasks with no lifecycle relationship are used, the parent code must manually track every handle, wait on each future, cancel the remaining futures on error, and handle the case where the request times out. A branch may continue running after the request has already returned an error.
 
-Structured Concurrency xem ba lời gọi trên là **một đơn vị công việc**:
+Structured Concurrency treats the three calls above as **a single unit of work**:
 
 ~~~mermaid
 flowchart TD
@@ -53,19 +53,19 @@ flowchart TD
     G --> H["Close scope; all child threads finish"]
 ~~~
 
-Mục tiêu chính:
+Main goals:
 
-- **Vòng đời có cấu trúc:** subtask được tạo trong scope và phải kết thúc trước khi luồng điều khiển rời scope.
-- **Cancellation có quan hệ:** khi chính sách yêu cầu hủy, scope ngăn fork thêm và interrupt các subtask chưa hoàn tất.
-- **Xử lý lỗi tập trung:** outcome của nhóm subtask được xử lý tại join().
-- **Quan sát tốt hơn:** quan hệ cha–con giữa các tác vụ có thể được thể hiện trong thread dump.
-- **Tích hợp virtual threads:** scope mặc định tạo một virtual thread cho mỗi subtask được fork.
+- **Structured lifecycle:** subtasks are created inside a scope and must finish before control flow leaves the scope.
+- **Correlated cancellation:** when the policy requires cancellation, the scope prevents further forking and interrupts incomplete subtasks.
+- **Centralized error handling:** the outcome of the subtask group is handled at join().
+- **Better observability:** the parent–child relationship between tasks can be represented in thread dumps.
+- **Virtual threads integration:** by default, the scope creates one virtual thread for each forked subtask.
 
-Structured Concurrency không thay thế mọi executor, queue hoặc cơ chế xử lý message. Nó phù hợp khi một tác vụ có thể chia thành các công việc con có quan hệ vòng đời và phải hoàn tất trước khi tác vụ cha tiếp tục.
+Structured Concurrency does not replace every executor, queue, or message-processing mechanism. It is appropriate when a task can be split into subtasks that share a lifecycle relationship and must complete before the parent task proceeds.
 
-## 3. Mô hình scope: open → fork → join → process → close
+## 3. The Scope Model: open → fork → join → process → close
 
-API JDK 25 sử dụng StructuredTaskScope trong try-with-resources:
+The JDK 25 API uses StructuredTaskScope in try-with-resources:
 
 ~~~java
 try (var scope = StructuredTaskScope.open()) {
@@ -78,80 +78,80 @@ try (var scope = StructuredTaskScope.open()) {
 }
 ~~~
 
-| Bước | API | Ý nghĩa |
+| Step | API | Meaning |
 | --- | --- | --- |
-| Mở scope | StructuredTaskScope.open(...) | Tạo scope do thread hiện tại sở hữu. |
-| Tạo subtask | scope.fork(Callable) hoặc scope.fork(Runnable) | Khởi chạy một thread mới trong scope, mặc định là virtual thread. |
-| Chờ outcome | scope.join() | Đợi theo chính sách của Joiner đã chọn. |
-| Đọc kết quả | subtask.get() hoặc kết quả do Joiner trả về | Chỉ đọc sau khi join() hoàn tất và subtask đã thành công. |
-| Đóng scope | close() do try-with-resources gọi | Hủy scope nếu cần và đợi mọi thread con kết thúc. |
+| Open scope | StructuredTaskScope.open(...) | Creates a scope owned by the current thread. |
+| Create subtask | scope.fork(Callable) or scope.fork(Runnable) | Starts a new thread in the scope, a virtual thread by default. |
+| Wait for outcome | scope.join() | Waits according to the selected Joiner's policy. |
+| Read result | subtask.get() or the result returned by Joiner | Only read after join() completes and the subtask succeeded. |
+| Close scope | close() invoked by try-with-resources | Cancels the scope if needed and waits for all child threads to finish. |
 
-**Owner thread** là thread đã mở scope. Chỉ owner được gọi fork, join và close. Không chuyển scope sang thread khác để thread đó fork hoặc join thay owner.
+The **owner thread** is the thread that opened the scope. Only the owner may call fork, join, and close. Do not pass the scope to another thread so that thread calls fork or join on behalf of the owner.
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Phải gọi join() sau khi đã fork các subtask và trước khi scope đóng. Nếu owner fork subtask rồi đóng scope mà chưa join, close() báo lỗi sau khi đóng scope.
-- Chỉ gọi join() một lần.
-- Không gọi fork() sau khi đã gọi join().
-- Chỉ lấy kết quả Subtask.get() sau khi join() đã hoàn tất và subtask thành công.
-- Scope đóng sẽ chờ các thread con kết thúc; việc rời block không làm các thread con tự chạy độc lập bên ngoài scope.
+- Must call join() after forking subtasks and before the scope closes. If the owner forks subtasks and closes the scope without joining, close() reports an error after closing the scope.
+- Only call join() once.
+- Do not call fork() after calling join().
+- Only retrieve Subtask.get() after join() has completed and the subtask succeeded.
+- Closing the scope waits for child threads to finish; leaving the block does not allow child threads to run independently outside the scope.
 
-Trong JDK 25, StructuredTaskScope là một **sealed interface** và được tạo qua static factory open(...), không tạo bằng constructor công khai.
+In JDK 25, StructuredTaskScope is a **sealed interface** and is created via the static factory open(...), not via a public constructor.
 
-## 4. Trạng thái preview: JDK 25 và các phiên bản tiếp theo
+## 4. Preview Status: JDK 25 and Subsequent Releases
 
-Structured Concurrency đã trải qua nhiều vòng thiết kế và preview. Cần phân biệt **trạng thái của API trong JDK 25** với trạng thái mới nhất của tính năng trong các bản JDK sau.
+Structured Concurrency has gone through multiple rounds of design and preview. It is necessary to distinguish **the status of the API in JDK 25** from the latest status of the feature in later JDK releases.
 
-| JDK | JEP | Trạng thái | Điểm cần nhớ |
+| JDK | JEP | Status | Key Point |
 | --- | --- | --- | --- |
-| JDK 19 | JEP 428 | Incubator lần đầu | API thử nghiệm trong module incubator. |
-| JDK 20 | JEP 437 | Incubator lần hai | Tiếp tục phát triển trước khi đưa vào preview. |
-| JDK 21 | JEP 453 | Preview lần đầu | API xuất hiện trong java.util.concurrent. |
-| JDK 22 | JEP 462 | Preview lần hai | Tiếp tục lấy phản hồi. |
-| JDK 23 | JEP 480 | Preview lần ba | Tiếp tục lấy phản hồi. |
-| JDK 24 | JEP 499 | Preview lần bốn | Phiên bản ngay trước API JDK 25. |
-| **JDK 25** | **JEP 505** | **Preview lần năm** | open(...) factory và Joiner thay đổi cấu trúc API. |
-| JDK 26 | JEP 525 | Preview lần sáu | Tiếp tục điều chỉnh tên/kiểu kết quả Joiner và cấu hình. |
-| JDK 27 | JEP 533 | Preview lần bảy | Bổ sung kiểu ngoại lệ cho join() và thay đổi API liên quan. |
-| JDK 28 | JEP 543 | API final đã được tích hợp vào Early Access, không thay đổi chữ ký so với preview lần bảy | Không còn preview marker trong JDK 28 EA; JDK 28 chưa GA tại ngày 27/11/2026. |
+| JDK 19 | JEP 428 | First Incubator | Experimental API in an incubator module. |
+| JDK 20 | JEP 437 | Second Incubator | Continued development before moving to preview. |
+| JDK 21 | JEP 453 | First Preview | API appeared in java.util.concurrent. |
+| JDK 22 | JEP 462 | Second Preview | Continued gathering feedback. |
+| JDK 23 | JEP 480 | Third Preview | Continued gathering feedback. |
+| JDK 24 | JEP 499 | Fourth Preview | Version immediately preceding the JDK 25 API. |
+| **JDK 25** | **JEP 505** | **Fifth Preview** | open(...) factory and Joiner changed the API structure. |
+| JDK 26 | JEP 525 | Sixth Preview | Continued adjusting Joiner names/result types and configuration. |
+| JDK 27 | JEP 533 | Seventh Preview | Added exception type parameter to join() and related API changes. |
+| JDK 28 | JEP 543 | Final API integrated into Early Access, unchanged signatures from Seventh Preview | Preview marker removed in JDK 28 EA; JDK 28 not yet GA as of 27/11/2026. |
 
-### Tình trạng hiện hành tính đến ngày 27/11/2026
+### Current Status as of 27/11/2026
 
-- **JDK 25:** Structured Concurrency vẫn là preview lần thứ năm. Phải bật preview ở cả bước biên dịch và chạy.
-- **JDK 26:** tính năng vẫn ở preview lần thứ sáu.
-- **JDK 27:** bản GA đã phát hành với preview lần thứ bảy; vẫn cần --enable-preview.
-- **JDK 28 Early Access:** JEP 543 đã được tích hợp để hoàn thiện API sau bảy vòng preview. Tài liệu Early Access không còn đánh dấu StructuredTaskScope là preview. JDK 28 chưa phải bản GA tại thời điểm của bài.
+- **JDK 25:** Structured Concurrency remains in its fifth preview. Preview must be enabled at both compile time and runtime.
+- **JDK 26:** the feature remains in its sixth preview.
+- **JDK 27:** GA release shipped with the seventh preview; `--enable-preview` is still required.
+- **JDK 28 Early Access:** JEP 543 has been integrated to finalize the API after seven preview rounds. Early Access documentation no longer marks StructuredTaskScope as preview. JDK 28 is not yet a GA release at the time of this article.
 
-Do đó, **JEP 505 là một mốc lịch sử/API quan trọng của Java 25**, còn Structured Concurrency vẫn là hướng phát triển hiện hành. Khi chọn JDK cho một ứng dụng, phải dùng API đúng phiên bản JDK đang chạy; không lấy mã preview Java 25 rồi mặc định nó tương thích nguyên trạng với Java 26/27.
+Therefore, **JEP 505 is an important historical/API milestone of Java 25**, while Structured Concurrency remains the ongoing direction. When choosing a JDK for an application, you must use the API matching the running JDK version; do not take Java 25 preview code and assume it is compatible as-is with Java 26/27.
 
-## 5. JEP 505 đã thay đổi gì so với JDK 24?
+## 5. What Did JEP 505 Change Compared to JDK 24?
 
-Thay đổi lớn của preview lần thứ năm là cách tạo scope và cách chọn chính sách xử lý subtask.
+The major change of the fifth preview is how scopes are created and how subtask processing policies are chosen.
 
-| Trước JDK 25 | API JDK 25 – JEP 505 |
+| Before JDK 25 | JDK 25 API – JEP 505 |
 | --- | --- |
-| Tạo scope bằng constructor. | Tạo scope qua StructuredTaskScope.open(...). |
-| Chọn chính sách qua các lớp con như ShutdownOnFailure và ShutdownOnSuccess. | Chọn chính sách qua StructuredTaskScope.Joiner. |
-| Kết quả và lỗi được truy vấn qua các API riêng của lớp con. | join() trả outcome do Joiner tạo hoặc ném FailedException nếu Joiner báo lỗi. |
-| Timeout gắn với thao tác join theo API cũ. | Timeout được cấu hình ở scope khi gọi open(...). |
-| Cấu hình được truyền qua constructor. | Dùng function cấu hình áp dụng lên Configuration mặc định. |
+| Created scope with a constructor. | Created scope via StructuredTaskScope.open(...). |
+| Chose policy via subclasses such as ShutdownOnFailure and ShutdownOnSuccess. | Chose policy via StructuredTaskScope.Joiner. |
+| Results and errors were queried through subclass-specific APIs. | join() returns the outcome produced by Joiner or throws FailedException if Joiner reports failure. |
+| Timeout was attached to the join operation in the old API. | Timeout is configured on the scope when calling open(...). |
+| Configuration was passed via constructor. | Uses a configuration function applied to the default Configuration. |
 
-Mục đích của thay đổi là tách **cơ chế quản lý scope** khỏi **chính sách tổng hợp kết quả**. StructuredTaskScope quản lý vòng đời và thực thi subtask; Joiner quyết định khi nào scope đạt outcome và kết quả của join() có kiểu gì.
+The purpose of this change is to separate **scope management** from **result aggregation policy**. StructuredTaskScope manages subtask lifecycle and execution; Joiner decides when the scope reaches an outcome and what type join() returns.
 
-### Không dùng mẫu API từ các preview cũ
+### Do Not Use API Patterns from Older Previews
 
-Khi viết code theo JDK 25, không sao chép ví dụ cũ sử dụng constructor hoặc các lớp con ShutdownOnFailure/ShutdownOnSuccess, API throwIfFailed(), hay joinUntil() theo thiết kế preview cũ. Những dạng này thuộc các phiên bản preview trước và không phải cách dùng JEP 505 trong JDK 25. Dùng open(...), Joiner, join() và cấu hình timeout theo scope.
+When writing code for JDK 25, do not copy old examples that use constructors or the ShutdownOnFailure/ShutdownOnSuccess subclasses, the throwIfFailed() API, or joinUntil() from older preview designs. Those forms belong to earlier preview versions and are not how JEP 505 is used in JDK 25. Use open(...), Joiner, join(), and scope-level timeout configuration.
 
-## 6. Chính sách mặc định của open()
+## 6. Default Policy of open()
 
-StructuredTaskScope.open() mở scope với chính sách mặc định:
+StructuredTaskScope.open() opens a scope with the default policy:
 
-- Chờ tất cả subtask hoàn thành thành công.
-- Nếu một subtask thất bại, scope bị hủy và các subtask chưa hoàn tất bị interrupt.
-- join() trả null nếu tất cả thành công.
-- Nếu một subtask thất bại, join() ném StructuredTaskScope.FailedException; exception gốc là cause.
+- Waits for all subtasks to complete successfully.
+- If one subtask fails, the scope is cancelled and incomplete subtasks are interrupted.
+- join() returns null if all succeed.
+- If one subtask fails, join() throws StructuredTaskScope.FailedException; the original exception is the cause.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.StructuredTaskScope;
@@ -167,13 +167,13 @@ public class CustomerDashboardService {
             var profile = scope.fork(() -> loadProfile(customerId));
             var orders = scope.fork(() -> loadRecentOrders(customerId));
 
-            // Chờ cả hai nhánh thành công; lỗi ở một nhánh sẽ hủy nhánh còn lại.
+            // Wait for both branches to succeed; failure in one branch cancels the other.
             scope.join();
 
             return new Dashboard(profile.get(), orders.get());
         } catch (StructuredTaskScope.FailedException e) {
             throw new IllegalStateException(
-                    "Không thể tải đầy đủ dữ liệu dashboard", e.getCause());
+                    "Unable to load complete dashboard data", e.getCause());
         }
     }
 
@@ -187,24 +187,24 @@ public class CustomerDashboardService {
 }
 ~~~
 
-Hai lời gọi độc lập chạy đồng thời. Thread owner chỉ kết hợp dữ liệu sau khi join() hoàn tất. Nếu một nhánh lỗi, nhánh còn lại được yêu cầu dừng bằng interrupt.
+The two independent calls run concurrently. The owner thread only combines data after join() completes. If one branch fails, the other branch is requested to stop via interrupt.
 
-FailedException là exception của scope, còn exception gốc nằm trong getCause(). Có thể phân loại cause để ánh xạ sang lỗi nghiệp vụ phù hợp, nhưng không nên bỏ mất nguyên nhân gốc khi ghi log hoặc chuyển lỗi lên tầng trên.
+FailedException is the scope's exception, while the original exception lies in getCause(). You can classify the cause to map it to an appropriate business error, but you should not lose the root cause when logging or propagating the error to upper layers.
 
-## 7. Joiner: chọn chính sách hoàn thành cho nhóm subtask
+## 7. Joiner: Choosing the Completion Policy for a Subtask Group
 
-StructuredTaskScope.Joiner<T,R> là thành phần xác định outcome của join(). JDK 25 cung cấp các Joiner thường dùng:
+StructuredTaskScope.Joiner<T,R> is the component that determines the outcome of join(). JDK 25 provides commonly used Joiners:
 
-| Joiner JDK 25 | Khi nào join() hoàn tất? | Kết quả |
+| JDK 25 Joiner | When does join() complete? | Result |
 | --- | --- | --- |
-| allSuccessfulOrThrow() | Tất cả thành công; hủy scope nếu có một nhánh thất bại. | Stream<Subtask<T>> theo thứ tự fork. |
-| anySuccessfulResultOrThrow() | Khi có một subtask thành công; hủy các nhánh còn lại. | Kết quả của subtask thành công đầu tiên. |
-| awaitAllSuccessfulOrThrow() | Tất cả thành công; hủy scope nếu có một nhánh thất bại. | null. |
-| awaitAll() | Tất cả subtask kết thúc, kể cả khi có lỗi. | null; không tự hủy scope chỉ vì một subtask lỗi. |
+| allSuccessfulOrThrow() | All succeed; cancels the scope if one branch fails. | Stream<Subtask<T>> in fork order. |
+| anySuccessfulResultOrThrow() | When one subtask succeeds; cancels the remaining branches. | Result of the first successful subtask. |
+| awaitAllSuccessfulOrThrow() | All succeed; cancels the scope if one branch fails. | null. |
+| awaitAll() | All subtasks finish, even if there are errors. | null; does not automatically cancel the scope just because a subtask fails. |
 
 ### 7.1. allSuccessfulOrThrow()
 
-Dùng khi tất cả nhánh phải thành công và trả về cùng một kiểu dữ liệu:
+Use when all branches must succeed and return the same data type:
 
 ~~~java
 import java.util.List;
@@ -231,11 +231,11 @@ static String searchIndex(String term) {
 }
 ~~~
 
-Kết quả của join() là stream các Subtask thành công theo thứ tự chúng được fork. Có thể lấy kết quả bằng Subtask.get() sau khi join. Nếu một nhánh thất bại, Joiner hủy scope và join() ném FailedException.
+The result of join() is a stream of successful Subtasks in the order they were forked. Results can be retrieved via Subtask.get() after joining. If one branch fails, Joiner cancels the scope and join() throws FailedException.
 
 ### 7.2. anySuccessfulResultOrThrow()
 
-Dùng khi có nhiều nguồn dự phòng và chỉ cần kết quả thành công đầu tiên:
+Use when there are multiple fallback sources and only the first successful result is needed:
 
 ~~~java
 import java.util.concurrent.StructuredTaskScope;
@@ -250,8 +250,8 @@ static String fetchFromAnyReplica()
         scope.fork(() -> fetchReplicaA());
         scope.fork(() -> fetchReplicaB());
 
-        // Trả kết quả của nhánh đầu tiên thành công.
-        // Các nhánh còn lại được hủy khi không còn cần thiết.
+        // Returns the result of the first branch to succeed.
+        // Remaining branches are cancelled when no longer needed.
         return scope.join();
     }
 }
@@ -261,11 +261,11 @@ static String fetchReplicaA() { return "replica-a"; }
 static String fetchReplicaB() { return "replica-b"; }
 ~~~
 
-Nếu tất cả nhánh đều thất bại, join() ném FailedException. Chính sách này phù hợp với các nguồn dự phòng độc lập; không dùng nó khi kết quả phải được tổng hợp từ tất cả nguồn.
+If all branches fail, join() throws FailedException. This policy fits independent fallback sources; do not use it when results must be aggregated from all sources.
 
 ### 7.3. awaitAllSuccessfulOrThrow()
 
-Dùng khi các subtask trả về kiểu khác nhau và owner cần đọc từng handle sau khi join:
+Use when subtasks return different types and the owner needs to read each handle after joining:
 
 ~~~java
 try (var scope = StructuredTaskScope.open(
@@ -284,25 +284,25 @@ try (var scope = StructuredTaskScope.open(
 }
 ~~~
 
-Joiner chờ tất cả nhánh thành công và trả null. Nếu có nhánh thất bại, scope bị hủy và join() ném FailedException.
+The Joiner waits for all branches to succeed and returns null. If any branch fails, the scope is cancelled and join() throws FailedException.
 
 ### 7.4. awaitAll()
 
-awaitAll() chờ mọi subtask kết thúc nhưng không tự hủy scope khi một subtask lỗi. Joiner trả null; nếu cần kiểm tra kết quả riêng lẻ, dùng Subtask.state() và Subtask.exception() sau khi join.
+awaitAll() waits for all subtasks to finish without automatically cancelling the scope when a subtask fails. The Joiner returns null; if you need to inspect individual outcomes, use Subtask.state() and Subtask.exception() after joining.
 
-Chính sách này phù hợp khi các nhánh có side effect độc lập và ứng dụng muốn thu thập trạng thái tất cả nhánh. Cần xử lý lỗi từng nhánh rõ ràng vì việc một nhánh thất bại không tự làm join() thất bại theo chính sách này.
+This policy is suitable when branches have independent side effects and the application wants to collect the status of all branches. Error handling for each branch must be explicit because a single branch failure does not cause join() to fail under this policy.
 
-## 8. Tự định nghĩa Joiner khi chính sách mặc định chưa đủ
+## 8. Defining a Custom Joiner When Built-in Policies Are Insufficient
 
-Joiner cho phép triển khai chính sách hoàn thành riêng. Trong JDK 25, các callback chính gồm:
+Joiner allows implementing custom completion policies. In JDK 25, the primary callbacks include:
 
-- onFork(Subtask) được gọi khi một subtask được fork.
-- onComplete(Subtask) được gọi khi subtask hoàn thành thành công hoặc thất bại.
-- result() tạo kết quả cuối hoặc ném exception cho join().
+- onFork(Subtask) is called when a subtask is forked.
+- onComplete(Subtask) is called when a subtask completes successfully or fails.
+- result() produces the final result or throws an exception for join().
 
-onFork và onComplete có thể trả true để yêu cầu hủy scope. Đặc biệt, onComplete có thể được gọi đồng thời bởi nhiều thread; implementation Joiner phải thread-safe.
+onFork and onComplete can return true to request scope cancellation. In particular, onComplete can be called concurrently by multiple threads; a Joiner implementation must be thread-safe.
 
-Ví dụ rút gọn: thu thập các Subtask thành công trong callback, sau đó đọc kết quả ở result() khi joiner được gọi bởi owner:
+Concise example: collecting successful Subtasks in the callback, then reading results in result() when the joiner is called by the owner:
 
 ~~~java
 import java.util.ArrayList;
@@ -337,7 +337,7 @@ final class CollectSuccessful<T>
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 try (var scope = StructuredTaskScope.open(new CollectSuccessful<String>())) {
@@ -349,19 +349,19 @@ try (var scope = StructuredTaskScope.open(new CollectSuccessful<String>())) {
 }
 ~~~
 
-Trong ví dụ, callback onComplete chỉ lưu handle vào concurrent queue. result() được gọi khi owner đang thực hiện join và đọc kết quả sau khi các subtask đã hoàn tất. Không gọi Subtask.get() từ callback onComplete đang chạy trên thread con; API quy định owner chỉ đọc kết quả sau khi join.
+In the example, the onComplete callback only stores handles into a concurrent queue. result() is invoked when the owner performs join and reads results after the subtasks have completed. Do not call Subtask.get() from the onComplete callback running on a child thread; the API specifies that the owner only reads results after joining.
 
-Đây là ví dụ về cơ chế Joiner, không phải nơi để đặt toàn bộ nghiệp vụ. Joiner nên tập trung vào chính sách hoàn thành, thu thập kết quả và quyết định cancellation; xử lý nghiệp vụ nên nằm ở code gọi join().
+This is an example of the Joiner mechanism, not a place to put all business logic. Joiner should focus on completion policy, result collection, and cancellation decisions; business processing should live in the code calling join().
 
-## 9. Cấu hình timeout, thread factory và tên scope
+## 9. Configuring Timeout, Thread Factory, and Scope Name
 
-JDK 25 cung cấp StructuredTaskScope.Configuration. Khi gọi open(Joiner, configFunction), function nhận cấu hình mặc định và trả về cấu hình mới. Có thể thiết lập:
+JDK 25 provides StructuredTaskScope.Configuration. When calling open(Joiner, configFunction), the function receives the default configuration and returns a new configuration. You can configure:
 
-- **ThreadFactory:** tạo thread thực thi subtask; mặc định là virtual thread không có tên.
-- **Timeout:** giới hạn thời gian của toàn scope; timeout bắt đầu khi scope được mở.
-- **Name:** tên scope phục vụ giám sát và quản lý.
+- **ThreadFactory:** creates threads to execute subtasks; defaults to unnamed virtual threads.
+- **Timeout:** time limit for the entire scope; the timeout starts when the scope is opened.
+- **Name:** scope name for monitoring and management.
 
-Ví dụ timeout 2 giây:
+Example with a 2-second timeout:
 
 ~~~java
 import java.time.Duration;
@@ -380,16 +380,16 @@ static List<String> fetchWithTimeout() throws InterruptedException {
                 .map(StructuredTaskScope.Subtask::get)
                 .toList();
     } catch (StructuredTaskScope.TimeoutException e) {
-        throw new IllegalStateException("Các subtask vượt quá deadline", e);
+        throw new IllegalStateException("Subtasks exceeded deadline", e);
     }
 }
 ~~~
 
-Khi timeout hết hạn trước hoặc trong lúc join() chờ, scope bị hủy; các subtask chưa hoàn tất bị interrupt và join() ném StructuredTaskScope.TimeoutException trong API JDK 25. close() vẫn đợi các thread con kết thúc.
+When the timeout expires before or while join() is waiting, the scope is cancelled; incomplete subtasks are interrupted and join() throws StructuredTaskScope.TimeoutException in the JDK 25 API. close() still waits for child threads to finish.
 
-Timeout của scope là một deadline chung cho nhóm tác vụ, không phải timeout riêng cho từng fork. Nếu từng dịch vụ bên ngoài có timeout riêng, hãy cấu hình timeout của HTTP/database client tương ứng để cancellation có thể kết thúc nhanh.
+The scope's timeout is a shared deadline for the group of tasks, not a separate timeout for each fork. If individual external services have their own timeouts, configure the timeout on the corresponding HTTP/database client so cancellation can finish quickly.
 
-### Đặt tên virtual thread cho mục đích quan sát
+### Naming Virtual Threads for Observability
 
 ~~~java
 import java.util.concurrent.ThreadFactory;
@@ -409,21 +409,21 @@ try (var scope = StructuredTaskScope.open(
 }
 ~~~
 
-Đặt tên có ích khi đọc thread dump hoặc log chẩn đoán. Không cần tạo thread factory riêng nếu tên thread không có giá trị cho hệ thống; mặc định của scope đã tạo virtual thread.
+Naming is useful when reading thread dumps or diagnostic logs. There is no need to create a custom thread factory if thread names provide no value to the system; by default the scope already creates virtual threads.
 
-## 10. Cancellation và khả năng phản hồi interrupt
+## 10. Cancellation and Interrupt Responsiveness
 
-Khi Joiner hủy scope, JVM gửi interrupt tới thread đang chạy các subtask chưa hoàn tất. **Interrupt là tín hiệu yêu cầu dừng**, không phải lệnh cưỡng bức kết thúc thread ngay lập tức.
+When Joiner cancels the scope, the JVM sends an interrupt to threads running incomplete subtasks. **An interrupt is a signal requesting a stop**, not a command that forcibly terminates the thread immediately.
 
-Subtask nên:
+Subtasks should:
 
-- Gọi API có khả năng phản hồi interruption khi chờ.
-- Không nuốt InterruptedException.
-- Nếu bắt exception để cleanup, hoàn tất cleanup rồi ném lại hoặc khôi phục interrupt status theo hợp đồng của method.
-- Đóng resource trong try-with-resources.
-- Dùng timeout của client cho I/O có thể không phản hồi interrupt.
+- Call interrupt-responsive APIs when waiting.
+- Not swallow InterruptedException.
+- If catching the exception for cleanup, finish cleanup and then rethrow or restore the interrupt status according to the method's contract.
+- Close resources in try-with-resources.
+- Use client timeouts for I/O that may not respond to interrupts.
 
-Ví dụ task chờ có thể bị hủy:
+Example of a cancellable waiting task:
 
 ~~~java
 static String slowLookup() throws InterruptedException {
@@ -432,28 +432,28 @@ static String slowLookup() throws InterruptedException {
 }
 ~~~
 
-Khi thread bị interrupt, Thread.sleep ném InterruptedException và subtask kết thúc nếu exception được truyền ra ngoài.
+When the thread is interrupted, Thread.sleep throws InterruptedException and the subtask terminates if the exception propagates out.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
 static String badLookup() {
     try {
         Thread.sleep(10_000);
     } catch (InterruptedException ignored) {
-        // Bỏ qua interrupt khiến scope khó kết thúc đúng hạn.
+        // Ignoring interrupt makes it difficult for the scope to finish on time.
     }
     return "completed";
 }
 ~~~
 
-Nếu subtask bỏ qua interrupt hoặc bị kẹt trong API không thể interrupt, close() có thể phải chờ rất lâu, thậm chí vô thời hạn. Structured Concurrency không thể cưỡng bức dừng một thread đang không phản hồi.
+If a subtask ignores interrupts or gets stuck in an uninterruptible API, close() can end up waiting a very long time, or even indefinitely. Structured Concurrency cannot forcibly stop an unresponsive thread.
 
-## 11. Xử lý interruption ở thread owner
+## 11. Handling Interruption on the Owner Thread
 
-join() có thể ném InterruptedException nếu owner bị interrupt trong lúc chờ. Khi đó scope sẽ được đóng và các subtask được hủy. Nếu bắt exception tại tầng trên, cần bảo toàn chính sách interruption của ứng dụng.
+join() can throw InterruptedException if the owner is interrupted while waiting. When that happens, the scope will be closed and subtasks will be cancelled. If caught at an upper layer, the application's interruption policy must be preserved.
 
-Ví dụ khi không thể khai báo throws InterruptedException:
+Example when throws InterruptedException cannot be declared:
 
 ~~~java
 static Dashboard loadSafely(String customerId) {
@@ -462,18 +462,18 @@ static Dashboard loadSafely(String customerId) {
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(
-                "Request bị interrupt khi chờ các subtask", e);
+                "Request interrupted while waiting for subtasks", e);
     }
 }
 ~~~
 
-Không chuyển InterruptedException thành lỗi nghiệp vụ thông thường rồi tiếp tục xử lý như chưa có cancellation. Interruption thường biểu thị owner hoặc tầng quản lý đang yêu cầu dừng công việc.
+Do not convert InterruptedException into a normal business error and continue processing as if no cancellation occurred. Interruption typically indicates that the owner or management layer is requesting the work to stop.
 
-## 12. Tích hợp ScopedValue trong cây subtask
+## 12. ScopedValue Integration in the Subtask Tree
 
-Java 25 có **ScopedValue** là API chính thức. Khi scope được mở trong một phạm vi ScopedValue đang được bind, các thread được tạo để chạy subtask kế thừa binding tại thời điểm mở scope.
+Java 25 includes **ScopedValue** as a final API. When a scope is opened within a bound ScopedValue scope, threads created to run subtasks inherit the bindings at the time the scope is opened.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.StructuredTaskScope;
@@ -498,185 +498,185 @@ final class RequestContextService {
 }
 ~~~
 
-Các subtask có thể đọc cùng REQUEST_ID mà không cần truyền tham số qua mọi tầng gọi. Scope ghi nhận binding khi được mở; các binding tại thời điểm fork phải tương ứng với binding đã được capture khi mở scope. Cơ chế này giúp tránh việc scope con giữ một binding đã bị hoàn nguyên ở thread cha trong khi subtask vẫn đang chạy.
+Subtasks can read the same REQUEST_ID without passing parameters through every call layer. The scope captures bindings when opened; bindings at the time of fork must match the bindings captured when opening the scope. This mechanism prevents a child scope from retaining a binding that has already been reverted on the parent thread while a subtask is still running.
 
-Giá trị chia sẻ giữa các thread nên là immutable object; nếu object mutable thì mọi truy cập phải được đồng bộ phù hợp. ScopedValue không tự biến một object mutable thành thread-safe.
+Values shared across threads should be immutable objects; if an object is mutable, all accesses must be properly synchronized. ScopedValue does not automatically make a mutable object thread-safe.
 
-## 13. Structured Concurrency và virtual threads
+## 13. Structured Concurrency and Virtual Threads
 
-Structured Concurrency và virtual threads là hai cơ chế liên quan nhưng có mục tiêu khác nhau:
+Structured Concurrency and virtual threads are two related mechanisms with different goals:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| **Virtual threads (JEP 444)** | Cho phép tạo nhiều thread nhẹ, thuận tiện cho tác vụ blocking I/O. |
-| **Structured Concurrency (JEP 505)** | Quản lý quan hệ, vòng đời, cancellation và kết quả của nhóm tác vụ con. |
+| **Virtual threads (JEP 444)** | Enables creating many lightweight threads, convenient for blocking I/O tasks. |
+| **Structured Concurrency (JEP 505)** | Manages relationships, lifecycle, cancellation, and outcomes of a group of subtasks. |
 
-Trong JDK 25, StructuredTaskScope mặc định dùng thread factory tạo virtual thread cho mỗi subtask. Có thể thay factory nếu cần cách tạo thread khác.
+In JDK 25, StructuredTaskScope defaults to using a thread factory that creates a virtual thread for each subtask. You can replace the factory if you need a different thread creation strategy.
 
-Structured Concurrency không làm một tác vụ CPU-bound tự chạy nhanh hơn số core vật lý. Với tính toán CPU nặng, cần giới hạn mức song song phù hợp với CPU và workload. Virtual thread hữu ích nhất khi nhiều tác vụ chờ I/O độc lập; scope giúp quản lý vòng đời nhóm tác vụ đó.
+Structured Concurrency does not make a CPU-bound task run faster than the number of physical cores. For heavy computation, concurrency must be bounded appropriately for the CPU and workload. Virtual threads are most useful when many tasks wait on independent I/O; the scope helps manage the lifecycle of that task group.
 
-## 14. Structured Concurrency khác ExecutorService và CompletableFuture ở đâu?
+## 14. How Does Structured Concurrency Differ from ExecutorService and CompletableFuture?
 
-Các API này có thể cùng xuất hiện trong một ứng dụng, nhưng biểu đạt những hợp đồng khác nhau:
+These APIs can coexist in an application, but they express different contracts:
 
-| Tiêu chí | StructuredTaskScope (preview trong JDK 25) | ExecutorService | CompletableFuture |
+| Criterion | StructuredTaskScope (preview in JDK 25) | ExecutorService | CompletableFuture |
 | --- | --- | --- | --- |
-| Quan hệ vòng đời cha–con | Có, qua scope lồng nhau. | Ứng dụng tự quản lý. | Phụ thuộc chuỗi stage được tạo. |
-| Chờ nhóm tác vụ | join() theo Joiner. | invokeAll, Future.get hoặc cơ chế khác. | allOf, anyOf và composition. |
-| Cancellation khi lỗi | Joiner có thể hủy các subtask còn lại. | Cần tự quản lý Future/cancel. | Cancellation propagation cần thiết kế rõ. |
-| Quan sát quan hệ thread | Có cấu trúc scope trong thread dump. | Thường thấy executor/thread pool. | Không tự biểu diễn đầy đủ quan hệ thread như scope. |
-| Trạng thái API JDK 25 | Preview, cần bật preview. | API ổn định. | API ổn định. |
+| Parent–child lifecycle relationship | Yes, via nested scopes. | Managed manually by the application. | Depends on the created chain of stages. |
+| Waiting for task group | join() according to Joiner. | invokeAll, Future.get, or other mechanisms. | allOf, anyOf, and composition. |
+| Cancellation on failure | Joiner can cancel remaining subtasks. | Must manage Future/cancel manually. | Cancellation propagation requires explicit design. |
+| Observing thread relationships | Scope structure appears in thread dumps. | Usually shows executor/thread pool. | Does not fully represent thread relationships like a scope. |
+| JDK 25 API status | Preview, requires enabling preview. | Stable API. | Stable API. |
 
-Nếu hệ thống phải chạy trên JDK 25 mà không thể chấp nhận preview API, tiếp tục dùng API ổn định như ExecutorService hoặc CompletableFuture theo hợp đồng hiện tại. Nếu ứng dụng chấp nhận preview để thử nghiệm, Structured Concurrency cung cấp mô hình vòng đời nhóm tác vụ rõ ràng hơn.
+If a system must run on JDK 25 and cannot accept preview APIs, continue using stable APIs like ExecutorService or CompletableFuture according to current contracts. If the application accepts preview features for evaluation, Structured Concurrency provides a clearer task-group lifecycle model.
 
-## 15. Quan sát cấu trúc scope và thread dump
+## 15. Observing Scope Structure and Thread Dumps
 
-Một lợi ích của Structured Concurrency là quan hệ cha–con có thể được quan sát qua thread dump. Khi điều tra một request chậm, thread dump dạng JSON có thể giúp nhận diện scope và các thread thực thi subtask.
+One benefit of Structured Concurrency is that parent–child relationships can be observed via thread dumps. When investigating a slow request, a JSON thread dump can help identify the scope and the threads executing subtasks.
 
-Trong môi trường kiểm thử, dùng jcmd để tạo thread dump:
+In a test environment, use jcmd to generate a thread dump:
 
 ~~~bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ~~~
 
-Thay <pid> bằng PID của JVM. Đọc kết quả để quan sát virtual thread và quan hệ cấu trúc được runtime ghi nhận. Thread dump là ảnh chụp tại một thời điểm; để điều tra latency đầy đủ, kết hợp thêm JFR, log và metric của request.
+Replace <pid> with the JVM's PID. Inspect the output to observe virtual threads and the structural relationships recorded by the runtime. A thread dump is a point-in-time snapshot; to thoroughly investigate latency, combine it with JFR, logs, and request metrics.
 
-Không nên đặt tên thread hoặc scope chứa token, dữ liệu khách hàng hay thông tin bí mật. Tên scope/thread có thể xuất hiện trong công cụ chẩn đoán và log.
+Do not put tokens, customer data, or confidential information in thread or scope names. Scope/thread names may appear in diagnostic tools and logs.
 
-## 16. Biên dịch và chạy preview đúng JDK 25
+## 16. Compiling and Running Preview Code Properly on JDK 25
 
-Vì StructuredTaskScope và các kiểu liên quan là preview API trong Java 25, cần dùng JDK 25 ở cả bước biên dịch và chạy.
+Because StructuredTaskScope and related types are preview APIs in Java 25, JDK 25 must be used at both compile time and runtime.
 
 ~~~bash
-# Xác nhận đúng JDK
+# Verify the right JDK
 java --version
 javac --version
 
-# Biên dịch mã dùng preview API Java 25
+# Compile code using Java 25 preview API
 javac --enable-preview --release 25 StructuredExample.java
 
-# Chạy bằng JDK 25 và bật preview
+# Run with JDK 25 and preview enabled
 java --enable-preview StructuredExample
 ~~~
 
-Trong Maven/Gradle, cấu hình compiler và test/runtime JVM phải bật preview cho đúng release 25. Chỉ bật cờ ở compiler mà không bật ở runtime vẫn có thể dẫn tới lỗi khi chạy class file preview.
+In Maven/Gradle, compiler and test/runtime JVM configurations must enable preview for release 25. Enabling the flag only in the compiler without enabling it at runtime can still cause errors when running preview class files.
 
-**Preview gắn với phiên bản phát hành.** Class file được biên dịch bằng preview API Java 25 không phải artifact có thể mang nguyên sang JDK 26 hoặc JDK 27. Khi nâng JDK, phải biên dịch lại bằng API preview của release đích và đọc tài liệu release tương ứng. Không dùng --release 25 để biến preview API thành API ổn định.
+**Preview is tied to the release version.** Class files compiled with the Java 25 preview API are not artifacts that can be carried over as-is to JDK 26 or JDK 27. When upgrading the JDK, you must recompile with the target release's preview API and read the corresponding release documentation. Do not use --release 25 to turn a preview API into a stable API.
 
-### API Java 25 không đồng nhất với API JDK 26/27
+### Java 25 API Is Not Identical to JDK 26/27 APIs
 
-| Mốc | Thay đổi đáng chú ý sau JDK 25 |
+| Milestone | Notable Changes After JDK 25 |
 | --- | --- |
-| **JDK 26 – JEP 525** | allSuccessfulOrThrow() trả danh sách kết quả; anySuccessfulResultOrThrow() đổi tên thành anySuccessfulOrThrow(); Joiner bổ sung callback timeout; cấu hình open chuyển sang UnaryOperator. |
-| **JDK 27 – JEP 533** | StructuredTaskScope có thêm tham số kiểu ngoại lệ R_X; join() mặc định dùng ExecutionException; có overload open(UnaryOperator); Joiner và timeout tiếp tục được điều chỉnh. |
-| **JDK 28 EA – JEP 543** | API final được tích hợp, không còn preview marker; JDK 28 chưa GA tại ngày 27/11/2026. |
+| **JDK 26 – JEP 525** | allSuccessfulOrThrow() returns a list of results; anySuccessfulResultOrThrow() renamed to anySuccessfulOrThrow(); Joiner adds timeout callback; open configuration switches to UnaryOperator. |
+| **JDK 27 – JEP 533** | StructuredTaskScope adds exception type parameter R_X; default join() uses ExecutionException; adds open(UnaryOperator) overload; Joiner and timeout continue to be adjusted. |
+| **JDK 28 EA – JEP 543** | Final API integrated, preview marker removed; JDK 28 not yet GA as of 27/11/2026. |
 
-Không lấy tên Joiner, kiểu kết quả hoặc exception của JDK 26/27 ghép vào source code JDK 25. Hãy dùng tài liệu API đúng release và biên dịch lại trong CI.
+Do not mix JDK 26/27 Joiner names, result types, or exceptions into JDK 25 source code. Use the API docs for the exact release and recompile in CI.
 
-## 17. Giới hạn và lỗi thường gặp
+## 17. Limitations and Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| StructuredTaskScope is a preview API | Chưa bật preview khi biên dịch. | Dùng javac --enable-preview --release 25. |
-| Runtime từ chối class file preview | Chưa bật preview hoặc chạy bằng JDK khác release đã biên dịch. | Chạy bằng JDK 25 với java --enable-preview. |
-| Không tìm thấy ShutdownOnFailure | Đang dùng ví dụ API trước JEP 505. | Chuyển sang StructuredTaskScope.open(...) và Joiner. |
-| Không tìm thấy anySuccessfulOrThrow() | Đã lấy tên API từ JDK 26/27. | Trong JDK 25 dùng anySuccessfulResultOrThrow(). |
-| Subtask.get() ném lỗi trạng thái | Gọi trước join, subtask chưa thành công hoặc scope đã bị hủy. | Gọi sau join và kiểm tra chính sách/outcome. |
-| Scope đóng nhưng request vẫn chờ | Subtask không phản hồi interrupt hoặc đang block trong API không interruptible. | Dùng timeout ở client, đóng resource và thiết kế cancellation cooperative. |
-| join() ném FailedException | Joiner tạo outcome lỗi khi subtask thất bại. | Kiểm tra getCause() và xử lý exception gốc. |
-| join() ném TimeoutException | Timeout cấu hình cho scope đã hết hạn. | Xem deadline, thời gian từng dependency và cancellation. |
-| fork() hoặc join() báo sai owner thread | Thread khác owner đang gọi thao tác quản lý scope. | Chỉ owner được fork, join và close. |
-| Không thể fork sau join | Scope đã chuyển sang giai đoạn chờ/kết quả. | Hoàn tất danh sách fork trước khi gọi join. |
-| Scope close chờ vô hạn | Subtask bỏ qua interrupt hoặc I/O không có timeout. | Làm subtask phản hồi interrupt và đặt timeout cho I/O. |
-| ScopedValue không được kế thừa như mong đợi | Scope được mở ngoài binding mong muốn hoặc binding thay đổi giữa open và fork. | Bind context trước khi open; giữ binding nhất quán trong vòng đời scope. |
+| StructuredTaskScope is a preview API | Preview not enabled during compilation. | Use javac --enable-preview --release 25. |
+| Runtime rejects preview class file | Preview not enabled or running on a different JDK release than compiled. | Run with JDK 25 using java --enable-preview. |
+| Cannot find ShutdownOnFailure | Using pre-JEP 505 API examples. | Switch to StructuredTaskScope.open(...) and Joiner. |
+| Cannot find anySuccessfulOrThrow() | Took the API name from JDK 26/27. | In JDK 25, use anySuccessfulResultOrThrow(). |
+| Subtask.get() throws state error | Called before join, subtask did not succeed, or scope was cancelled. | Call after join and check policy/outcome. |
+| Scope closed but request still waits | Subtask does not respond to interrupt or is blocked in an uninterruptible API. | Use client timeouts, close resources, and design cooperative cancellation. |
+| join() throws FailedException | Joiner produced a failure outcome when a subtask failed. | Inspect getCause() and handle the original exception. |
+| join() throws TimeoutException | Configured timeout for the scope expired. | Check the deadline, individual dependency durations, and cancellation. |
+| fork() or join() reports wrong owner thread | A thread other than the owner is calling scope management operations. | Only the owner may fork, join, and close. |
+| Cannot fork after join | Scope has transitioned to the waiting/result phase. | Finish all fork calls before calling join. |
+| Scope close waits indefinitely | Subtask ignores interrupt or I/O has no timeout. | Make subtask responsive to interrupts and set I/O timeouts. |
+| ScopedValue not inherited as expected | Scope opened outside the expected binding or binding changed between open and fork. | Bind context before open; keep bindings consistent throughout the scope lifecycle. |
 
-### Checklist trước khi dùng trong ứng dụng
+### Pre-Application Checklist
 
-1. Xác nhận JDK release và preview status.
-2. Xác định các subtask thực sự độc lập và có thể chạy đồng thời.
-3. Chọn Joiner phù hợp với chính sách kết quả.
-4. Đặt timeout cho scope và cho từng dependency I/O nếu cần.
-5. Đảm bảo subtask phản hồi interruption.
-6. Chỉ owner thread gọi fork/join/close.
-7. Đọc kết quả subtask sau join.
-8. Dùng dữ liệu context immutable khi chia sẻ qua ScopedValue.
-9. Đánh giá khả năng thay đổi API trước khi đưa preview vào đường chạy quan trọng.
+1. Verify JDK release and preview status.
+2. Confirm subtasks are genuinely independent and can run concurrently.
+3. Choose a Joiner matching the result policy.
+4. Set timeouts for the scope and for each I/O dependency if needed.
+5. Ensure subtasks respond to interruption.
+6. Only the owner thread calls fork/join/close.
+7. Read subtask results after join.
+8. Use immutable context data when sharing via ScopedValue.
+9. Evaluate potential API changes before putting preview features on critical paths.
 
-## 18. Bài tập thực hành
+## 18. Hands-on Exercises
 
-### Bài A — Chạy hai subtask có kiểu kết quả khác nhau
+### Exercise A — Run Two Subtasks with Different Result Types
 
-Viết một service lấy hồ sơ và đơn hàng đồng thời bằng StructuredTaskScope.open(). Gọi join() rồi ghép hai kết quả.
+Write a service that fetches profile and orders concurrently using StructuredTaskScope.open(). Call join() and then combine the two results.
 
-**Đạt:** hiểu thứ tự open/fork/join/get/close và xử lý FailedException.
+**Pass criteria:** understand the open/fork/join/get/close order and handle FailedException.
 
-### Bài B — So sánh hai chính sách Joiner
+### Exercise B — Compare Two Joiner Policies
 
-Chạy ba tác vụ cùng kiểu dữ liệu với allSuccessfulOrThrow(); sau đó thay bằng anySuccessfulResultOrThrow(). Cho một tác vụ hoàn thành nhanh và hai tác vụ chậm.
+Run three tasks of the same data type with allSuccessfulOrThrow(); then replace it with anySuccessfulResultOrThrow(). Make one task finish quickly and two tasks slow.
 
-**Đạt:** giải thích được khi nào scope chờ tất cả, khi nào scope hủy các nhánh còn lại.
+**Pass criteria:** explain when the scope waits for all and when it cancels the remaining branches.
 
-### Bài C — Kiểm tra cancellation
+### Exercise C — Verify Cancellation
 
-Tạo một subtask ném exception và một subtask đang Thread.sleep. Quan sát nhánh còn lại nhận interrupt và scope đóng sau khi thread kết thúc.
+Create one subtask that throws an exception and one subtask currently in Thread.sleep. Observe the remaining branch receiving an interrupt and the scope closing after the thread finishes.
 
-**Đạt:** giải thích vì sao interruption là tín hiệu cooperative và vì sao task không phản hồi interrupt có thể làm close chờ lâu.
+**Pass criteria:** explain why interruption is a cooperative signal and why a task not responding to interrupts can make close wait a long time.
 
-### Bài D — Cấu hình timeout
+### Exercise D — Configure Timeout
 
-Mở scope với timeout 1 giây. Một subtask mất 200 ms, một subtask mất 5 giây. Ghi nhận exception và thời gian đóng scope.
+Open a scope with a 1-second timeout. One subtask takes 200 ms, another takes 5 seconds. Record the exception and scope close duration.
 
-**Đạt:** phân biệt timeout của scope với timeout của HTTP/database client.
+**Pass criteria:** distinguish scope timeout from HTTP/database client timeouts.
 
-### Bài E — Truyền request context
+### Exercise E — Propagate Request Context
 
-Bind request ID bằng ScopedValue trước khi mở scope. Fork hai subtask đọc request ID trong service/repository.
+Bind a request ID with ScopedValue before opening the scope. Fork two subtasks that read the request ID in the service/repository.
 
-**Đạt:** giải thích binding được capture lúc mở scope và yêu cầu object chia sẻ phải immutable hoặc được đồng bộ.
+**Pass criteria:** explain that bindings are captured when opening the scope and why shared objects must be immutable or synchronized.
 
-### Bài F — Quan sát thread dump
+### Exercise F — Observe Thread Dumps
 
-Đặt tên virtual thread bằng ThreadFactory, chạy các subtask trong thời gian đủ dài rồi tạo thread dump JSON bằng jcmd.
+Name virtual threads using a ThreadFactory, run subtasks long enough, then generate a JSON thread dump with jcmd.
 
-**Đạt:** nhận diện được owner, subtask và quan hệ scope trong dữ liệu quan sát.
+**Pass criteria:** identify the owner, subtasks, and scope relationship in the observed output.
 
-### Bài G — So sánh API theo release
+### Exercise G — Compare APIs Across Releases
 
-Biên dịch ví dụ JDK 25 với --enable-preview --release 25. Đọc API docs JDK 26, 27 và JDK 28 Early Access để liệt kê thay đổi của Joiner, exception và preview status.
+Compile the JDK 25 example with --enable-preview --release 25. Read the JDK 26, 27, and JDK 28 Early Access API docs to list changes to Joiner, exceptions, and preview status.
 
-**Đạt:** không dùng source code JDK 25 preview như thể là API ổn định hoặc tương thích nguyên trạng với release mới hơn.
+**Pass criteria:** do not treat JDK 25 preview source code as a stable API or compatible as-is with newer releases.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Structured Concurrency tổ chức quan hệ giữa task và subtask như thế nào?
-2. Vì sao StructuredTaskScope được dùng trong try-with-resources?
-3. Thread nào là owner và những thao tác nào chỉ owner được gọi?
-4. fork() khác việc gọi một method tuần tự ở điểm nào?
-5. join() mặc định xử lý khi một subtask thất bại ra sao?
-6. Joiner quyết định điều gì và có những chính sách dựng sẵn nào trong JDK 25?
-7. anySuccessfulResultOrThrow() phù hợp với tình huống nào?
-8. Vì sao Subtask.get() chỉ được gọi sau khi join thành công?
-9. Timeout của scope khác timeout của HTTP client ở điểm nào?
-10. Vì sao close() vẫn có thể chờ lâu sau khi scope đã bị hủy?
-11. ScopedValue được kế thừa vào subtask trong điều kiện nào?
-12. Vì sao code preview Java 25 cần bật preview ở cả compiler và runtime?
-13. JEP 505 thay đổi gì so với API preview lần thứ tư?
-14. Trạng thái của Structured Concurrency trong JDK 27 và JDK 28 Early Access tại ngày 27/11/2026 là gì?
+1. How does Structured Concurrency organize the relationship between a task and its subtasks?
+2. Why is StructuredTaskScope used in try-with-resources?
+3. Which thread is the owner and which operations may only the owner invoke?
+4. How does fork() differ from calling a method sequentially?
+5. How does the default join() behave when a subtask fails?
+6. What does Joiner decide and what built-in policies exist in JDK 25?
+7. In what scenarios is anySuccessfulResultOrThrow() appropriate?
+8. Why may Subtask.get() only be called after join succeeds?
+9. How does a scope timeout differ from an HTTP client timeout?
+10. Why can close() still wait a long time after the scope has been cancelled?
+11. Under what conditions is ScopedValue inherited into subtasks?
+12. Why does Java 25 preview code require enabling preview at both compiler and runtime?
+13. What did JEP 505 change compared to the fourth preview API?
+14. What is the status of Structured Concurrency in JDK 27 and JDK 28 Early Access as of 27/11/2026?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): mục tiêu và thay đổi API trong JDK 25.
-- [StructuredTaskScope — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): open, fork, join, timeout, cancellation và ScopedValue inheritance.
-- [StructuredTaskScope.Joiner — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): chính sách hoàn thành dựng sẵn và Joiner tùy chỉnh.
-- [Structured Concurrency — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html): khái niệm, quy trình dùng scope, Joiner và cấu hình.
-- [Preview Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): cách biên dịch/chạy preview và giới hạn tương thích giữa các release.
-- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): thay đổi trong JDK 26.
-- [JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): thay đổi trong JDK 27.
-- [JDK 27 StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): API preview của JDK 27 và kiểu ngoại lệ R_X.
-- [JEP 543 — Structured Concurrency](https://openjdk.org/jeps/543): hoàn thiện API sau bảy vòng preview trong JDK 28.
-- [JDK 28 Early Access StructuredTaskScope API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): tài liệu API final trong JDK 28 EA, chưa phải bản GA.
-- [OpenJDK review — Implement JEP 543](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html): thay đổi tích hợp để bỏ preview marker và cập nhật @since cho JDK 28.
+- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): goals and API changes in JDK 25.
+- [StructuredTaskScope — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): open, fork, join, timeout, cancellation, and ScopedValue inheritance.
+- [StructuredTaskScope.Joiner — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): built-in completion policies and custom Joiners.
+- [Structured Concurrency — Java 25 Core Libraries Guide](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html): concepts, scope workflow, Joiner, and configuration.
+- [Preview Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): how to compile/run preview features and compatibility limits across releases.
+- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): changes in JDK 26.
+- [JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): changes in JDK 27.
+- [JDK 27 StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): JDK 27 preview API and R_X exception type.
+- [JEP 543 — Structured Concurrency](https://openjdk.org/jeps/543): finalizing the API after seven preview rounds in JDK 28.
+- [JDK 28 Early Access StructuredTaskScope API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): final API documentation in JDK 28 EA, not yet a GA release.
+- [OpenJDK review — Implement JEP 543](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html): integration changes to remove preview markers and update @since for JDK 28.
 
-**Ghi chú tính hiện hành:** Structured Concurrency là hướng API hiện hành của Java và đã được hoàn thiện trong mã nguồn JDK 28 Early Access theo JEP 543. Tuy nhiên, JDK 25 vẫn chỉ cung cấp preview lần thứ năm (JEP 505); JDK 27 GA vẫn là preview lần thứ bảy. Hãy dùng mã và cờ compiler/runtime đúng phiên bản JDK, không lấy API từ các vòng preview cũ hoặc trộn signature của JDK 26/27 vào source JDK 25.
+**Currency note:** Structured Concurrency is Java's current API direction and has been finalized in JDK 28 Early Access source code under JEP 543. However, JDK 25 still only provides the fifth preview (JEP 505); JDK 27 GA remains the seventh preview. Use code and compiler/runtime flags matching the JDK version; do not take APIs from older preview rounds or mix JDK 26/27 signatures into JDK 25 source code.
 
-**Kết quả cần nộp:** một chương trình Java 25 dùng StructuredTaskScope.open(), nhiều subtask, một Joiner phù hợp, xử lý lỗi/cancellation, cấu hình timeout, kết quả chạy với preview flags và bảng đối chiếu trạng thái JDK 25/26/27/28. Kết quả cần thể hiện bạn hiểu phạm vi của preview lần thứ năm và biết đánh giá mức độ ổn định của API trước khi sử dụng trong ứng dụng.
+**Deliverable:** a Java 25 program using StructuredTaskScope.open(), multiple subtasks, an appropriate Joiner, error/cancellation handling, timeout configuration, execution output with preview flags, and a comparison table of JDK 25/26/27/28 status. The deliverable must demonstrate your understanding of the fifth preview's scope and your ability to assess API stability before adopting it in an application.

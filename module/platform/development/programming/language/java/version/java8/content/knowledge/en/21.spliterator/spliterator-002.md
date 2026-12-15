@@ -1,147 +1,147 @@
-# tryAdvance và forEachRemaining trong Java Spliterator
+# tryAdvance and forEachRemaining in Java Spliterator
 
-## 1. Mục tiêu và ý tưởng chính
+## 1. Objectives and Main Idea
 
-`Spliterator<T>` là giao diện trong `java.util` dùng để **duyệt và có thể phân chia** tập phần tử của một nguồn dữ liệu. Nó xuất hiện từ Java 8, vẫn là thành phần hiện hành của Java Collections/Stream API. Tên *Spliterator* ghép từ ý tưởng **split** (phân chia) và **iterator** (duyệt).
+`Spliterator<T>` is an interface in `java.util` used to **traverse and optionally partition** elements of a data source. Introduced in Java 8, it remains a current component of the Java Collections/Stream API. The name *Spliterator* combines the ideas of **split** and **iterator**.
 
-Hai phương thức quan trọng nhất khi trực tiếp duyệt một Spliterator:
+The two most important methods when directly traversing a Spliterator:
 
-- **`tryAdvance(action)`**: thử lấy **tối đa một phần tử kế tiếp** và đưa phần tử đó vào `action`. Trả `true` nếu có phần tử được xử lý; trả `false` nếu đã hết.
-- **`forEachRemaining(action)`**: xử lý **toàn bộ các phần tử còn lại** của spliterator, từ vị trí hiện tại, rồi kết thúc. Trả `void`, không trả trạng thái từng bước.
+- **`tryAdvance(action)`**: attempts to take **at most one next element** and pass it to `action`. Returns `true` if an element was processed; returns `false` if exhausted.
+- **`forEachRemaining(action)`**: processes **all remaining elements** of the spliterator, starting from the current position, and then finishes. Returns `void`, without per-step status.
 
-Ví dụ có nguồn `["An", "Binh", "Chi", "Dung"]`:
+For example, given the source `["An", "Binh", "Chi", "Dung"]`:
 
 ```text
-Ban đầu: An | Binh | Chi | Dung
+Initially: An | Binh | Chi | Dung
 
-tryAdvance(action)    -> xử lý "An";   trả true
-tryAdvance(action)    -> xử lý "Binh"; trả true
-forEachRemaining(...) -> xử lý "Chi", "Dung"; trả void
+tryAdvance(action)    -> processes "An";   returns true
+tryAdvance(action)    -> processes "Binh"; returns true
+forEachRemaining(...) -> processes "Chi", "Dung"; returns void
 
-tryAdvance(action)    -> không xử lý gì; trả false
+tryAdvance(action)    -> processes nothing; returns false
 ```
 
-**Điểm mấu chốt:** Hai phương thức thao tác trên **cùng vị trí duyệt** của đối tượng `Spliterator`. Khi một phần tử đã được xử lý, nó không tự xuất hiện lại trong lần duyệt tiếp theo. Muốn duyệt lại từ đầu, thông thường hãy lấy một spliterator mới từ nguồn (nếu nguồn còn có thể duyệt và vẫn phù hợp), không cố “reset” spliterator cũ.
+**Key takeaway:** Both methods operate on **the same traversal position** of the `Spliterator` object. Once an element has been processed, it does not reappear in subsequent calls. To traverse from the beginning again, normally obtain a new spliterator from the source (if the source is still traversable and appropriate), rather than trying to “reset” the old spliterator.
 
-Trong bài này, ví dụ Java đầy đủ được viết theo Java 17+, đồng thời sử dụng các API cốt lõi vẫn áp dụng trong Java hiện đại. Các kiến thức về `tryAdvance`, `forEachRemaining` và `Spliterator` không phải kỹ thuật đã bị thay thế hay bị loại bỏ.
+In this lesson, full Java examples are written for Java 17+, while using core APIs that still apply in modern Java. Knowledge of `tryAdvance`, `forEachRemaining`, and `Spliterator` is neither deprecated nor obsolete.
 
-## 2. Spliterator khác gì Iterator và Stream?
+## 2. How is Spliterator different from Iterator and Stream?
 
-Cả ba khái niệm có liên quan nhưng không đồng nghĩa:
+All three concepts are related, though not synonymous:
 
-| Khái niệm | Vai trò | Giao diện thường thấy |
+| Concept | Role | Common interface |
 | --- | --- | --- |
-| `Iterator<T>` | Duyệt các phần tử bằng `hasNext()` và `next()`, chủ yếu theo một luồng duyệt. | `Iterator<T>` |
-| `Spliterator<T>` | Duyệt qua `tryAdvance`/`forEachRemaining` và **có thể** tách nguồn bằng `trySplit` để tạo các phần xử lý độc lập. | `Spliterator<T>` |
-| `Stream<T>` | Mô tả một pipeline `filter`, `map`, `collect`, `reduce`...; có thể dùng spliterator phía dưới để duyệt và phân chia nguồn. | `Stream<T>` |
+| `Iterator<T>` | Traverses elements using `hasNext()` and `next()`, primarily along a single traversal stream. | `Iterator<T>` |
+| `Spliterator<T>` | Traverses via `tryAdvance`/`forEachRemaining` and **may** split the source via `trySplit` to create independent processing parts. | `Spliterator<T>` |
+| `Stream<T>` | Describes a pipeline of `filter`, `map`, `collect`, `reduce`...; may use an underlying spliterator to traverse and split the source. | `Stream<T>` |
 
-Ví dụ lấy Spliterator từ `List`:
+Example of obtaining a Spliterator from a `List`:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh có import java.util.*.
+// Illustrative snippet in a context with import java.util.*.
 List<String> names = Arrays.asList("An", "Binh", "Chi");
 Spliterator<String> cursor = names.spliterator();
 ```
 
-`cursor` ở đây **chưa duyệt** toàn bộ phần tử; nó mới đại diện cho công việc duyệt có thể thực hiện. Khi gọi `tryAdvance` hoặc `forEachRemaining`, trạng thái duyệt tiến về phía trước.
+Here `cursor` **has not traversed** all elements yet; it merely represents the traversal work that can be performed. Calling `tryAdvance` or `forEachRemaining` advances the traversal state forward.
 
-`Spliterator` khác `Iterator` ở việc nó có `trySplit()` và các đặc tính mô tả nguồn như `ORDERED`, `SIZED`, `DISTINCT`, `SORTED`. Tuy nhiên **không phải Spliterator nào cũng phân chia được**: `trySplit()` có thể trả `null`.
+`Spliterator` differs from `Iterator` by having `trySplit()` and characteristics describing the source such as `ORDERED`, `SIZED`, `DISTINCT`, `SORTED`. However, **not every Spliterator can split**: `trySplit()` may return `null`.
 
-**Đừng nhầm với `Stream.forEach(...)`:** `spliterator.forEachRemaining(...)` là phương thức duyệt **phần tử còn lại của chính spliterator**. `stream.forEach(...)` là terminal operation của stream và có những quy tắc riêng khi chạy parallel. Chúng không phải một API duy nhất.
+**Do not confuse with `Stream.forEach(...)`:** `spliterator.forEachRemaining(...)` is a method that traverses **the remaining elements of the spliterator itself**. `stream.forEach(...)` is a stream terminal operation with its own rules when running in parallel. They are not the same API.
 
-## 3. Hợp đồng chính xác của tryAdvance
+## 3. Exact contract of tryAdvance
 
-Chữ ký khái niệm:
+Conceptual signature:
 
 ```java
 boolean tryAdvance(Consumer<? super T> action);
 ```
 
-Đây là **chữ ký phương thức của API**; không phải chương trình Java độc lập.
+This is an **API method signature**, not a standalone Java program.
 
-Trong một lần gọi, nếu còn phần tử:
+In a single call, if an element remains:
 
-1. Spliterator chọn phần tử kế tiếp theo cách duyệt của nó.
-2. Thực hiện `action.accept(element)` **đúng một lần** cho phần tử đó.
-3. Trả `true`.
+1. The Spliterator selects the next element according to its traversal order.
+2. Executes `action.accept(element)` **exactly once** for that element.
+3. Returns `true`.
 
-Nếu **không còn phần tử**:
+If **no elements remain**:
 
-1. Không gọi `action.accept(...)`.
-2. Trả `false`.
+1. Does not invoke `action.accept(...)`.
+2. Returns `false`.
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa: cursor được tạo từ List<String>.
+// Illustrative snippet: cursor was created from List<String>.
 boolean advanced = cursor.tryAdvance(
     name -> System.out.println("name=" + name)
 );
 ```
 
-Giá trị `advanced` cho biết **có phần tử được duyệt hay không**, không phải kết quả tính toán trong lambda. Bản thân `action` có kiểu `Consumer` và không trả giá trị.
+The `advanced` value indicates **whether an element was traversed**, not the computation result inside the lambda. `action` itself has type `Consumer` and returns no value.
 
-### 3.1. Với nguồn có thứ tự
+### 3.1. With an ordered source
 
-Nếu Spliterator có đặc tính `ORDERED`, phần tử được đưa vào action theo **encounter order** của nguồn. Với một `List` thông thường, đó là thứ tự các vị trí trong danh sách. Nếu nguồn **không có encounter order được bảo đảm** (ví dụ một số tập hợp), đừng áp đặt giả định rằng lần duyệt luôn có cùng thứ tự như khi in hoặc quan sát ở một lần chạy.
+If the Spliterator has the `ORDERED` characteristic, the element is passed to the action in the source's **encounter order**. For a normal `List`, that is the positional order in the list. If the source **has no guaranteed encounter order** (e.g., certain sets), do not assume traversal will always follow the same order observed when printing or running once.
 
-### 3.2. Giá trị null không phải tín hiệu kết thúc
+### 3.2. A null value is not an end-of-stream signal
 
-`tryAdvance` trả `true/false` để thông báo có phần tử, **không dựa vào phần tử có bằng null hay không**. Nếu nguồn được phép chứa `null` thì một lần gọi action với `null` vẫn là đã xử lý **một phần tử**, và `tryAdvance` trả `true`. Hãy dùng boolean trả về, không dùng kiểm tra `element == null` làm tín hiệu kết thúc duyệt chung.
+`tryAdvance` returns `true/false` to indicate whether an element existed, **not based on whether the element is null**. If the source is permitted to contain `null`, invoking the action with `null` still counts as processing **one element**, and `tryAdvance` returns `true`. Use the boolean return value, not `element == null`, as the general end-of-traversal check.
 
-### 3.3. Ngoại lệ và action null
+### 3.3. Exceptions and null actions
 
-- `tryAdvance(null)` ném `NullPointerException` theo hợp đồng API.
-- Ngoại lệ do action ném ra sẽ được truyền lại cho code gọi.
-- Nếu action ném ngoại lệ, hành vi tiếp theo của Spliterator **không được API bảo đảm**; không nên coi đây là cách an toàn để tạm dừng rồi tiếp tục duyệt chính xác vị trí cũ.
+- `tryAdvance(null)` throws `NullPointerException` per the API contract.
+- Any exception thrown by the action is relayed to the caller.
+- If the action throws an exception, subsequent Spliterator behavior **is not guaranteed by the API**; do not treat this as a safe way to pause and resume traversal at the exact same position.
 
-## 4. Hợp đồng chính xác của forEachRemaining
+## 4. Exact contract of forEachRemaining
 
-Chữ ký khái niệm:
+Conceptual signature:
 
 ```java
 default void forEachRemaining(Consumer<? super T> action);
 ```
 
-Phương thức này gọi action cho **từng phần tử còn lại**, theo một chuỗi duyệt trong thread hiện tại, cho đến khi:
+This method invokes the action for **each remaining element**, sequentially in the current thread, until:
 
-- Không còn phần tử; hoặc
-- Action ném ngoại lệ và việc duyệt bị gián đoạn.
+- No elements remain; or
+- The action throws an exception and traversal is aborted.
 
-Nếu Spliterator có `ORDERED`, các action được thực hiện theo encounter order.
+If the Spliterator has `ORDERED`, actions are executed in encounter order.
 
-Đặc biệt, `forEachRemaining` **không bắt đầu lại từ đầu**. Nếu bạn đã gọi `tryAdvance` hai lần, nó chỉ duyệt những phần tử **chưa được lấy ra**.
+In particular, `forEachRemaining` **does not restart from the beginning**. If you have already called `tryAdvance` twice, it only traverses the elements **not yet consumed**.
 
-### 4.1. Default implementation tương đương điều gì?
+### 4.1. What is the default implementation equivalent to?
 
-Theo hợp đồng `Spliterator`, cách triển khai mặc định tương đương việc lặp `tryAdvance(action)` cho đến khi nó trả `false`:
+According to the `Spliterator` contract, the default implementation is equivalent to looping `tryAdvance(action)` until it returns `false`:
 
 ```java
-// Pseudocode minh họa (không phải chương trình Java độc lập).
+// Illustrative pseudocode (not a standalone Java program).
 while (spliterator.tryAdvance(action)) {
-    // Không cần thêm logic.
+    // No extra logic needed.
 }
 ```
 
-Điều này giải thích tại sao `forEachRemaining` có thể xử lý hết phần còn lại, mà không cần code tự viết vòng `while`. Implementation cụ thể **có thể override** `forEachRemaining` để tối ưu duyệt hàng loạt, nhưng phải giữ đúng ý nghĩa API.
+This explains why `forEachRemaining` can process everything left without writing a manual `while` loop. Concrete implementations **may override** `forEachRemaining` to optimize bulk traversal, while preserving the API's semantics.
 
-### 4.2. Có thể dừng sớm không?
+### 4.2. Can it stop early?
 
-`forEachRemaining` trả `void` và không có cơ chế trả `false` để yêu cầu dừng sau một phần tử cụ thể. Nếu cần **giới hạn số phần tử** hoặc **kiểm tra sau từng bước**, dùng `tryAdvance` kết hợp vòng lặp và điều kiện dừng.
+`forEachRemaining` returns `void` and has no mechanism to return `false` to stop after a specific element. If you need to **limit the number of elements** or **check after each step**, use `tryAdvance` combined with a loop and stopping condition.
 
-Đừng dùng thủ thuật ném ngoại lệ trong action để giả lập `break`; hành vi Spliterator sau ngoại lệ không được bảo đảm. Nếu đang giải quyết bài toán tìm kiếm hoặc giới hạn trên pipeline Stream, các operation như `findFirst`, `limit` hoặc `takeWhile` (Java 9+) thường diễn đạt mục tiêu tốt hơn.
+Do not use the trick of throwing an exception inside the action to simulate `break`; Spliterator behavior after an exception is unspecified. If solving a search or limit problem on a Stream pipeline, operations like `findFirst`, `limit`, or `takeWhile` (Java 9+) usually express the intent better.
 
-### 4.3. Sau khi đã duyệt hết
+### 4.3. After traversal completes
 
-Khi `forEachRemaining` hoàn tất bình thường:
+Once `forEachRemaining` completes normally:
 
-- `tryAdvance` sẽ trả `false` trong lần gọi tiếp theo.
-- Gọi `forEachRemaining` lần nữa không còn phần tử để đưa vào action.
-- Spliterator thông thường không có `reset()` hoặc `rewind()` để bắt đầu lại.
+- `tryAdvance` will return `false` on subsequent calls.
+- Calling `forEachRemaining` again has no elements left to pass to the action.
+- Standard Spliterators do not have `reset()` or `rewind()` to start over.
 
-## 5. Ví dụ 1 — kết hợp hai phương thức trên cùng cursor
+## 5. Example 1 — combining both methods on the same cursor
 
-Tạo file **BasicTraversalDemo.java**:
+Create file **BasicTraversalDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -180,14 +180,14 @@ public class BasicTraversalDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac BasicTraversalDemo.java
 java BasicTraversalDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 first=An
@@ -198,21 +198,21 @@ remaining=Dung
 hasMore=false
 ```
 
-Tại sao không xuất hiện các dòng `unexpected=...` hay `unexpectedRest=...`?
+Why do `unexpected=...` and `unexpectedRest=...` not appear?
 
-1. Lần `tryAdvance` thứ nhất đã xử lý `An` và trả `true`.
-2. Lần `tryAdvance` thứ hai đã xử lý `Binh` và trả `true`.
-3. `forEachRemaining` chỉ còn `Chi` và `Dung` để xử lý.
-4. Khi hết dữ liệu, `tryAdvance` trả `false` mà không chạy lambda.
-5. Lần `forEachRemaining` cuối cùng cũng không còn việc gì, nên không có dòng in mới.
+1. The first `tryAdvance` processed `An` and returned `true`.
+2. The second `tryAdvance` processed `Binh` and returned `true`.
+3. `forEachRemaining` only had `Chi` and `Dung` left to process.
+4. Once exhausted, `tryAdvance` returned `false` without running the lambda.
+5. The final `forEachRemaining` also had nothing left to do, so nothing new was printed.
 
-Bài này làm rõ **cùng một cursor bị tiêu thụ dần**. Đừng lấy `forEachRemaining` làm “xử lý tất cả phần tử của collection” nếu trước đó Spliterator đã được duyệt một phần; nó chỉ xử lý các phần tử **remaining**.
+This example demonstrates **the same cursor being progressively consumed**. Do not treat `forEachRemaining` as “process every element of the collection” if the Spliterator has already been partially traversed; it only processes **remaining** elements.
 
-## 6. Ví dụ 2 — dùng tryAdvance để chủ động điều khiển vòng lặp
+## 6. Example 2 — using tryAdvance to actively control a loop
 
-`tryAdvance` đặc biệt hữu ích khi code cần biết **có phần tử vừa xử lý hay không** và quyết định có tiếp tục.
+`tryAdvance` is especially useful when code needs to know **whether an element was just processed** and decide whether to continue.
 
-Tạo file **LoopTraversalDemo.java**:
+Create file **LoopTraversalDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -229,7 +229,7 @@ public class LoopTraversalDemo {
             System.out.println("value=" + value);
             calls[0]++;
         })) {
-            // Mỗi vòng vừa xử lý đúng một phần tử.
+            // Each iteration processed exactly one element.
         }
 
         System.out.println("processed=" + calls[0]);
@@ -246,7 +246,7 @@ javac LoopTraversalDemo.java
 java LoopTraversalDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 value=3
@@ -256,60 +256,60 @@ processed=3
 end=false
 ```
 
-Trong ví dụ nhỏ này, `int[] calls` được dùng làm holder vì biến local bị lambda capture phải *final/effectively final*. Không nên bê cách thay đổi holder dùng chung này sang một tác vụ `parallelStream()` rồi coi là thread-safe. Ở đây ta **đang trực tiếp duyệt một Spliterator tuần tự trong một thread**.
+In this small example, `int[] calls` is used as a holder because local variables captured by a lambda must be *final/effectively final*. Do not carry this shared mutable holder pattern into a `parallelStream()` task and consider it thread-safe. Here we are **directly traversing a Spliterator sequentially in a single thread**.
 
-### 6.1. Chỉ lấy tối đa k phần tử
+### 6.1. Taking at most k elements
 
-Giả sử cần xử lý **tối đa 2 phần tử** từ một spliterator đã có:
+Suppose you need to process **at most 2 elements** from an existing spliterator:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh đã có Spliterator<String> cursor.
+// Illustrative snippet in a context with an existing Spliterator<String> cursor.
 int taken = 0;
 while (taken < 2 && cursor.tryAdvance(System.out::println)) {
     taken++;
 }
 ```
 
-Vòng lặp sẽ không gọi `tryAdvance` quá hai lần thành công. Nó có thể kết thúc sớm hơn nếu hết dữ liệu. Những phần tử **chưa lấy** vẫn còn trên chính cursor nếu code sẽ duyệt tiếp sau đó.
+The loop will not succeed with `tryAdvance` more than twice. It may finish earlier if the data runs out. Any **unconsumed** elements remain on the same cursor if subsequent code continues traversing.
 
-Cách viết có điều kiện `taken < 2` ở **bên ngoài** `tryAdvance` quan trọng: nếu đưa điều kiện vào lambda mà vẫn liên tục gọi `tryAdvance`, bạn có thể âm thầm **tiêu thụ** phần tử dù không thực hiện xử lý mong muốn.
+Placing the condition `taken < 2` **outside** `tryAdvance` matters: if you put the check inside the lambda while continuing to call `tryAdvance`, you can silently **consume** elements even when you skip processing them.
 
-### 6.2. Dùng cho page/chunk hay backpressure?
+### 6.2. For paging/chunking or backpressure?
 
-`tryAdvance` cho phép code ở phía nhận dữ liệu duyệt từng bước với số lượng có thể kiểm soát. Đây là một cơ chế thấp hơn Stream pipeline, có thể hữu ích cho adapter, parser hay nguồn dữ liệu tự định nghĩa. Tuy nhiên, `Spliterator` **không tự cung cấp** giao thức backpressure bất đồng bộ như một thư viện reactive-streams; nó chỉ có các lời gọi duyệt/trả boolean. Không nên đánh đồng hai khái niệm.
+`tryAdvance` allows consuming code to step through elements in controlled quantities. It is a lower-level mechanism than a Stream pipeline, useful for adapters, parsers, or custom data sources. However, `Spliterator` **does not provide** an asynchronous backpressure protocol like a reactive-streams library; it only offers traversal calls returning a boolean. Do not conflate the two concepts.
 
-## 7. forEachRemaining và việc duyệt phần còn lại
+## 7. forEachRemaining and traversing the remainder
 
-Nếu không cần quyết định sau mỗi phần tử, `forEachRemaining` thường đơn giản hơn một vòng `while(tryAdvance(...))` tự viết:
+If you do not need to make a decision after every element, `forEachRemaining` is usually simpler than a hand-written `while(tryAdvance(...))` loop:
 
 ```java
-// Hai đoạn sau tương đương về ý nghĩa duyệt phần tử còn lại.
-// Mã minh họa: mỗi đoạn cần một spliterator riêng.
+// The following two snippets are equivalent for traversing remaining elements.
+// Illustrative code: each snippet needs its own spliterator.
 
 spliteratorA.forEachRemaining(System.out::println);
 
 while (spliteratorB.tryAdvance(System.out::println)) {
-    // Tiêu thụ cho đến khi hết.
+    // Consume until exhausted.
 }
 ```
 
-Với cùng loại Spliterator và action không có tác động ngoài mong muốn, hai đoạn xử lý phần còn lại theo thứ tự tương ứng. Không chạy cả hai đoạn **trên cùng cursor** rồi kỳ vọng phần tử được in hai lần.
+With the same Spliterator type and side-effect-free actions, both snippets process the remaining elements in the corresponding order. Do not run both snippets **on the same cursor** expecting elements to be printed twice.
 
-**Hiệu năng:** Một số implementation override `forEachRemaining` để giảm overhead khi duyệt nhiều phần tử. Nhưng không có bảo đảm phổ quát rằng nó luôn nhanh hơn `while(tryAdvance(...))`: hiệu năng tùy nguồn, implementation, action và bộ tối ưu JIT. Ưu tiên ý nghĩa và độ rõ ràng trước; chỉ đo benchmark nếu cần tối ưu.
+**Performance:** Some implementations override `forEachRemaining` to reduce overhead when traversing many elements. However, there is no universal guarantee that it is always faster than `while(tryAdvance(...))`: performance depends on the source, implementation, action, and JIT optimizer. Prioritize clarity and semantics first; benchmark only when optimization is needed.
 
-**Action có side effect:** In ra console hoặc thêm vào danh sách là tác động bên ngoài và có thể phù hợp trong ví dụ duyệt trực tiếp tuần tự. Nhưng khi xử lý song song, hành động ghi chung vào một `ArrayList` hoặc biến đếm không đồng bộ sẽ gây nguy cơ race. Muốn xử lý dữ liệu trong Stream, thường nên để pipeline tạo **kết quả** bằng `map`/`filter`/`collect` thay vì phụ thuộc vào side effect của `forEach`.
+**Actions with side effects:** Printing to the console or adding to a list is a side effect and can be appropriate in direct sequential traversal examples. When processing in parallel, however, writing to a shared `ArrayList` or unsynchronized counter introduces race hazards. To process data in a Stream, it is usually better to let the pipeline produce **results** using `map`/`filter`/`collect` rather than relying on `forEach` side effects.
 
-## 8. Spliterator.trySplit và phần còn lại sau khi tách
+## 8. Spliterator.trySplit and the remainder after splitting
 
-`trySplit()` là phương thức khác với hai phương thức chính nhưng có mối liên hệ quan trọng: nó cho phép tạo một Spliterator khác quản lý **một phần** công việc còn lại. Nếu tách thành công, phần tử do spliterator mới quản lý sẽ **không còn thuộc** phần công việc của spliterator gốc.
+`trySplit()` is distinct from the two primary traversal methods but closely related: it allows creating another Spliterator that manages **a portion** of the remaining work. If splitting succeeds, elements managed by the new spliterator **no longer belong** to the original spliterator's work.
 
-Với Spliterator mang đặc tính `ORDERED`, đối tượng trả về từ `trySplit()` đại diện cho một **tiền tố** (prefix) của phần tử còn lại; đối tượng gốc sau đó quản lý phần **hậu tố** (suffix) tương ứng.
+For a Spliterator with the `ORDERED` characteristic, the object returned by `trySplit()` represents a **prefix** of the remaining elements; the original object then manages the corresponding **suffix**.
 
-`trySplit()` có thể trả `null` nếu implementation không hỗ trợ tách hoặc không tách được tại thời điểm đó. API **không bảo đảm** độ dài mỗi phần tách hoặc chính xác số lần tách. Vì thế không viết ứng dụng dựa vào giả định một `List` sẽ luôn được chia đúng đôi.
+`trySplit()` may return `null` if the implementation does not support splitting or cannot split at that moment. The API **does not guarantee** the length of each split or the exact number of splits. Therefore, never write application logic assuming a `List` will always split evenly in half.
 
-### Ví dụ 3 — duyệt prefix và suffix đúng cách
+### Example 3 — traversing prefix and suffix properly
 
-Tạo file **SplitRemainingDemo.java**:
+Create file **SplitRemainingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -344,40 +344,40 @@ javac SplitRemainingDemo.java
 java SplitRemainingDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 reconstructed=[A, B, C, D, E, F]
 count=6
 ```
 
-**Tại sao kết quả ổn định dù số phần tử của prefix không được bảo đảm?**
+**Why is the result stable even though the prefix element count is not guaranteed?**
 
-- Nguồn `Arrays.asList(...)` là danh sách có encounter order.
-- Nếu tách thành công, `prefix` là phần **đầu**, `suffix` là phần **sau** của công việc chưa duyệt.
-- Code duyệt **toàn bộ prefix trước** rồi **toàn bộ suffix**, nên xây lại đủ sáu phần tử theo thứ tự.
-- Nếu `trySplit()` trả `null`, `suffix` vẫn quản lý toàn bộ phần tử; kết quả vẫn đủ sáu phần tử.
+- The source `Arrays.asList(...)` is a list with an encounter order.
+- If splitting succeeds, `prefix` is the **front** portion and `suffix` is the **back** portion of the untraversed work.
+- The code traverses **the entire prefix first**, then **the entire suffix**, reconstructing all six elements in order.
+- If `trySplit()` returns `null`, `suffix` still manages all elements; the result still contains all six elements.
 
-Ví dụ này xử lý hai spliterator **lần lượt trong một thread** để stdout xác định. Khi muốn xử lý hai phần **song song**, cần giao mỗi spliterator cho một worker phù hợp, tránh nhiều thread cùng thao tác trên **một Spliterator** không được thiết kế hỗ trợ truy cập đồng thời, và tránh ghi đồng thời vào một `ArrayList` chung không có đồng bộ.
+This example processes the two spliterators **sequentially in a single thread** for deterministic stdout. When processing the two parts **in parallel**, assign each spliterator to an appropriate worker, avoid having multiple threads operate on **a single Spliterator** not designed for concurrent access, and avoid concurrent unsynchronized writes to a shared `ArrayList`.
 
-### 8.1. Chú ý sau khi đã gọi tryAdvance
+### 8.1. Note after calling tryAdvance
 
-Nếu bạn đã xử lý trước một số phần tử bằng `tryAdvance` rồi mới gọi `trySplit()`, việc tách chỉ áp dụng cho **phần còn lại**. Các phần tử đã được action xử lý **không được tạo lại** trong prefix/suffix mới.
+If you have already processed some elements via `tryAdvance` and then call `trySplit()`, splitting applies only to **the remaining elements**. Elements already processed by the action **are not recreated** in the new prefix/suffix.
 
-## 9. Primitive Spliterator: OfInt, OfLong, OfDouble
+## 9. Primitive Spliterators: OfInt, OfLong, OfDouble
 
-Ngoài `Spliterator<T>` cho kiểu tham chiếu, Java còn có các biến thể primitive:
+In addition to `Spliterator<T>` for reference types, Java provides primitive variants:
 
-- `Spliterator.OfInt`, dùng `IntConsumer`.
-- `Spliterator.OfLong`, dùng `LongConsumer`.
-- `Spliterator.OfDouble`, dùng `DoubleConsumer`.
+- `Spliterator.OfInt`, using `IntConsumer`.
+- `Spliterator.OfLong`, using `LongConsumer`.
+- `Spliterator.OfDouble`, using `DoubleConsumer`.
 
-Các biến thể này giúp xử lý trực tiếp `int`, `long`, `double` mà không cần boxing mỗi giá trị thành wrapper như `Integer`/`Long`/`Double`.
+These variants allow direct processing of `int`, `long`, `double` without boxing each value into wrappers like `Integer`/`Long`/`Double`.
 
-Ví dụ chữ ký chuyên biệt:
+Example specialized signatures:
 
 ```java
-// Chữ ký minh họa, không phải đoạn chương trình chạy độc lập.
+// Illustrative signatures, not a standalone runnable program.
 boolean tryAdvance(IntConsumer action);
 void forEachRemaining(IntConsumer action);
 
@@ -388,11 +388,11 @@ boolean tryAdvance(DoubleConsumer action);
 void forEachRemaining(DoubleConsumer action);
 ```
 
-Một điểm dễ nhầm là các chuyên biệt primitive còn có overload nhận `Consumer<? super Integer>` hoặc tương đương do kế thừa giao diện chung; dùng đúng `IntConsumer`, `LongConsumer`, `DoubleConsumer` tránh boxing không cần thiết. Khi lambda có thể bị overload gây khó đọc, nên khai báo biến consumer với kiểu nguyên thủy một cách rõ ràng.
+A common pitfall is that the primitive specializations also inherit overloads taking `Consumer<? super Integer>` or equivalent from the superinterface; use the proper `IntConsumer`, `LongConsumer`, `DoubleConsumer` to avoid unnecessary boxing. When a lambda causes ambiguous overload readability, explicitly declare the consumer variable with the primitive type.
 
-### Ví dụ 4 — duyệt primitive không boxing
+### Example 4 — traversing primitives without boxing
 
-Tạo file **PrimitiveTraversalDemo.java**:
+Create file **PrimitiveTraversalDemo.java**:
 
 ```java
 import java.util.Spliterator;
@@ -439,7 +439,7 @@ javac PrimitiveTraversalDemo.java
 java PrimitiveTraversalDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 intFirst=1
@@ -452,19 +452,19 @@ double=0.5
 double=1.5
 ```
 
-**Giải thích:** `ints.tryAdvance(first)` xử lý số `1`, sau đó `ints.forEachRemaining(rest)` chỉ còn `2` và `3`. Hai spliterator primitive khác xử lý tất cả phần tử tương ứng vì chưa bị tiêu thụ. Việc ghi rõ `LongConsumer`/`DoubleConsumer` cho biết cần dùng overload primitive; trong ví dụ nhỏ lợi ích hiệu năng không đáng kể, nhưng khi duyệt dữ liệu lớn việc giảm boxing có thể hữu ích.
+**Explanation:** `ints.tryAdvance(first)` processes `1`, then `ints.forEachRemaining(rest)` only has `2` and `3` left. The other two primitive spliterators process all their elements because they were unconsumed. Explicitly casting/typing `LongConsumer`/`DoubleConsumer` selects the primitive overload; in small examples the performance difference is negligible, but over large datasets reducing boxing can be worthwhile.
 
-Lưu ý: gọi `spliterator()` từ một Stream là thao tác lấy nguồn duyệt cho lần tiêu thụ đó; **không cố dùng lại cùng Stream** cho terminal operation khác. Nếu cần xử lý bằng API Stream thông thường, hãy tạo pipeline Stream mới từ dữ liệu gốc.
+Note: calling `spliterator()` on a Stream is a way of extracting the traversal source for that consumption; **do not try to reuse the same Stream** for another terminal operation. If you need to process with the regular Stream API, build a new Stream pipeline from the original data.
 
-## 10. Viết Spliterator tùy biến: tryAdvance là nền tảng
+## 10. Writing a custom Spliterator: tryAdvance is the foundation
 
-Khi viết một Spliterator riêng, bạn cần hiểu cách các phương thức phối hợp. Một implementation có thể khai báo `tryAdvance` để lấy phần tử kế tiếp. `forEachRemaining` là **default method**, nên có thể kế thừa nếu vòng lặp qua `tryAdvance` đã đáp ứng yêu cầu; override khi cần tối ưu có cơ sở.
+When writing your own Spliterator, you need to understand how the methods cooperate. An implementation can define `tryAdvance` to fetch the next element. `forEachRemaining` is a **default method**, so it can be inherited if looping via `tryAdvance` suffices; override it when you have a justified optimization.
 
-Ví dụ sau tạo một Spliterator sinh số đếm lùi từ `start` về `1`, **không hỗ trợ chia nhánh** (trả `null` ở `trySplit`). Nó có `estimateSize` phản ánh số phần tử còn lại.
+The next example builds a Spliterator that counts down from `start` to `1`, **without supporting splitting** (returning `null` in `trySplit`). Its `estimateSize` reflects the remaining element count.
 
-### Ví dụ 5 — Countdown Spliterator
+### Example 5 — Countdown Spliterator
 
-Tạo file **CustomTraversalDemo.java**:
+Create file **CustomTraversalDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -493,7 +493,7 @@ public class CustomTraversalDemo {
 
         @Override
         public Spliterator<Integer> trySplit() {
-            return null; // Không hỗ trợ tách.
+            return null; // Splitting is not supported.
         }
 
         @Override
@@ -506,7 +506,7 @@ public class CustomTraversalDemo {
             return ORDERED | SIZED | SUBSIZED | NONNULL | IMMUTABLE;
         }
 
-        // forEachRemaining được kế thừa từ Spliterator.
+        // forEachRemaining is inherited from Spliterator.
     }
 
     public static void main(String[] args) {
@@ -533,7 +533,7 @@ javac CustomTraversalDemo.java
 java CustomTraversalDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 initialSize=4
@@ -546,235 +546,235 @@ afterSize=0
 lastCall=false
 ```
 
-**Các quyết định thiết kế trong ví dụ:**
+**Design decisions in the example:**
 
-1. `Countdown` giữ trạng thái `current`. Khi có phần tử, `tryAdvance` gửi giá trị hiện tại vào action rồi giảm `current`; khi `current <= 0`, nó trả `false`.
-2. `forEachRemaining` không cần override: default method tiếp tục gọi `tryAdvance` cho `3,2,1` đến khi nó trả `false`.
-3. `trySplit()` trả `null` vì ví dụ chọn cách duyệt tuần tự. Một Spliterator hợp lệ **không bắt buộc** phải chia được.
-4. `estimateSize()` trả số lượng phần tử còn lại. `SIZED`/`SUBSIZED` là lời cam kết về độ lớn; việc báo `current` đang giảm giúp thông tin phù hợp khi duyệt.
-5. `ORDERED` phù hợp vì thứ tự `4,3,2,1` là cố định. `NONNULL` phù hợp vì mọi phần tử đều là số nguyên, không null. `IMMUTABLE` mô tả nguồn sinh số không bị chỉnh sửa cấu trúc bên ngoài.
-6. `action` được kiểm tra `Objects.requireNonNull` để tuân thủ hợp đồng. Nếu action ném ngoại lệ, không dựa vào trạng thái sau đó để duyệt tiếp vì API không bảo đảm hành vi trong trường hợp này.
+1. `Countdown` holds state `current`. When elements remain, `tryAdvance` passes the current value to the action and decrements `current`; when `current <= 0`, it returns `false`.
+2. `forEachRemaining` does not need overriding: the default method keeps calling `tryAdvance` for `3,2,1` until it returns `false`.
+3. `trySplit()` returns `null` because the example chooses sequential traversal. A valid Spliterator is **not required** to split.
+4. `estimateSize()` returns the count of remaining elements. `SIZED`/`SUBSIZED` is a promise about size; reporting the decrementing `current` keeps the info accurate during traversal.
+5. `ORDERED` fits because the sequence `4,3,2,1` is fixed. `NONNULL` fits because every element is a non-null integer. `IMMUTABLE` describes the number-generating source as not being externally structurally modified.
+6. `action` is checked with `Objects.requireNonNull` to honor the contract. If the action throws an exception, do not rely on subsequent state to resume traversal because the API does not guarantee behavior in that case.
 
-Ví dụ tạo nguồn ở phạm vi `int` nhỏ; nếu nghiệp vụ cần số rất lớn, thêm điều kiện biên, giải pháp chia song song, hay hỗ trợ `long`, cần thiết kế riêng và kiểm thử đầy đủ.
+The example creates a source in a small `int` range; if business logic requires very large numbers, boundary conditions, parallel splitting, or `long` support, design and test it thoroughly.
 
-**Không thêm `CONCURRENT` tùy tiện:** Việc một Spliterator hỗ trợ `trySplit` không có nghĩa nhiều thread được quyền gọi `tryAdvance` đồng thời trên **cùng một đối tượng**. Cơ chế parallel stream thường chia nguồn thành nhiều spliterator và giao cho các phần xử lý riêng, không mặc nhiên chia sẻ cursor duy nhất giữa threads.
+**Do not add `CONCURRENT` arbitrarily:** Even if a Spliterator supports `trySplit`, that does not mean multiple threads may concurrently invoke `tryAdvance` on **the same object**. Parallel stream mechanisms typically split the source into separate spliterators and assign them to distinct tasks, rather than sharing one cursor across threads by default.
 
-## 11. Encounter order, đặc tính và ước lượng số phần tử
+## 11. Encounter order, characteristics, and size estimation
 
 ### 11.1. ORDERED
 
-Khi có đặc tính `Spliterator.ORDERED`, action do `tryAdvance` hoặc `forEachRemaining` thực hiện theo encounter order của các phần tử thuộc spliterator đó. Với `List` thông thường, thứ tự là thứ tự danh sách.
+When the `Spliterator.ORDERED` characteristic is present, actions invoked by `tryAdvance` or `forEachRemaining` follow the encounter order of that spliterator's elements. For a normal `List`, the order is the list order.
 
-Với nguồn không ordered, **không có thứ tự encounter được cam kết**. Một lần chạy có thể tình cờ trông ổn định, nhưng không được biến quan sát đó thành giả định nghiệp vụ.
+For an unordered source, **no encounter order is promised**. A single run might happen to look stable, but you must not turn that observation into a business assumption.
 
-### 11.2. SIZED và estimateSize
+### 11.2. SIZED and estimateSize
 
-`estimateSize()` cho một ước lượng về số phần tử **còn lại**. Khi Spliterator có `SIZED` và nguồn không bị sửa theo cách làm thay đổi contract, kích thước là chính xác theo quy tắc của đặc tính. Nếu không có `SIZED`, đây có thể chỉ là ước lượng.
+`estimateSize()` gives an estimate of the **remaining** element count. When a Spliterator has `SIZED` and the source has not been modified in a way that alters the contract, the size is exact per the characteristic's rules. Without `SIZED`, it may only be an estimate.
 
-- `getExactSizeIfKnown()` trả kích thước chính xác khi `SIZED` phù hợp; nếu không biết, thường trả `-1`.
-- Không dựa vào `estimateSize()` như một điều kiện thay thế `tryAdvance` cho mọi Spliterator: estimate có thể không chính xác hoặc có thể là `Long.MAX_VALUE` khi không biết.
-- Khi một số phần tử đã duyệt, giá trị ước lượng/kích thước có thể thay đổi.
+- `getExactSizeIfKnown()` returns the exact size when `SIZED` applies; if unknown, it typically returns `-1`.
+- Do not rely on `estimateSize()` as a substitute for `tryAdvance` on arbitrary Spliterators: the estimate may be inaccurate or `Long.MAX_VALUE` when unknown.
+- Once some elements are traversed, the estimated/exact size may change.
 
-Đối với câu hỏi “còn phần tử thực sự không?”, câu trả lời đáng tin trực tiếp là **boolean của `tryAdvance`**, không phải đoán bằng estimate.
+To answer “are there actually elements remaining?”, the directly reliable answer is the **boolean returned by `tryAdvance`**, not guessing from the estimate.
 
-### 11.3. Đừng nhầm trySplit với tryAdvance
+### 11.3. Do not confuse trySplit with tryAdvance
 
-| API | Tác động | Trả về |
+| API | Effect | Return value |
 | --- | --- | --- |
-| `tryAdvance(action)` | Tiêu thụ tối đa **một phần tử** và chạy action | `boolean` |
-| `forEachRemaining(action)` | Tiêu thụ **mọi phần tử còn lại** | `void` |
-| `trySplit()` | Thử tách **một phần công việc còn lại** sang spliterator khác | `Spliterator<T>` hoặc `null` |
-| `estimateSize()` | Cung cấp ước lượng số phần tử còn lại | `long` |
+| `tryAdvance(action)` | Consumes at most **one element** and runs action | `boolean` |
+| `forEachRemaining(action)` | Consumes **all remaining elements** | `void` |
+| `trySplit()` | Attempts to split **part of the remaining work** into another spliterator | `Spliterator<T>` or `null` |
+| `estimateSize()` | Provides an estimate of remaining elements | `long` |
 
-**Không gọi `trySplit` để “chuyển tới phần tử tiếp theo”**. Nó không phải một bước duyệt thay thế `tryAdvance` mà là thao tác phân chia nguồn.
+**Never call `trySplit` to “advance to the next element”**. It is not a traversal step replacing `tryAdvance`, but a source-splitting operation.
 
-## 12. An toàn khi duyệt và thay đổi nguồn
+## 12. Safety during traversal and source modification
 
-Spliterator có các chính sách phụ thuộc từng nguồn: có nguồn **late-binding**, có nguồn **early-binding**, có nguồn **fail-fast**, và có nguồn được thiết kế **concurrent**. Không có một quy tắc duy nhất áp dụng cho mọi collection.
+Spliterators have source-dependent policies: some are **late-binding**, some **early-binding**, some **fail-fast**, and some designed as **concurrent**. There is no single rule that applies to every collection.
 
-Một nguyên tắc thực hành an toàn:
+A safe practical rule:
 
-> Trong khi đang duyệt một nguồn không hỗ trợ sửa đồng thời, **không thêm/xóa phần tử khỏi cấu trúc nguồn ngay trong action** của `tryAdvance` hoặc `forEachRemaining`.
+> While traversing a source that does not support concurrent modification, **do not add or remove elements from the source structure inside the action** of `tryAdvance` or `forEachRemaining`.
 
-Ví dụ dưới đây **cố ý minh họa thiết kế sai**:
+The snippet below **intentionally illustrates bad design**:
 
 ```java
-// KHÔNG CHẠY: mẫu nguy hiểm khi sửa List đang được duyệt.
+// DO NOT RUN: dangerous pattern modifying a List while it is being traversed.
 List<String> names = new ArrayList<>(List.of("A", "B", "C"));
 Spliterator<String> spl = names.spliterator();
 spl.forEachRemaining(name -> names.add(name + "!"));
 ```
 
-Với spliterator của `ArrayList`, thay đổi cấu trúc trong khi duyệt có thể gây `ConcurrentModificationException`. Nhưng fail-fast chỉ là cơ chế phát hiện theo khả năng thực thi, **không phải bảo đảm** ứng dụng luôn nhận exception một cách chắc chắn khi có sửa sai. Hành vi cụ thể phụ thuộc implementation và timing.
+With an `ArrayList` spliterator, structural modification during traversal can trigger `ConcurrentModificationException`. However, fail-fast is only a best-effort detection mechanism, **not a guarantee** that an application will reliably receive an exception whenever an invalid modification occurs. Exact behavior depends on implementation and timing.
 
-Thay vào đó, thu thập kết quả **riêng**, rồi mới quyết định có cập nhật nguồn hay không:
+Instead, collect results **separately**, and only then decide whether to update the source:
 
 ```java
-// Mã minh họa đầy đủ trong ngữ cảnh có import java.util.*.
+// Complete illustrative snippet in a context with import java.util.*.
 List<String> names = new ArrayList<>(List.of("A", "B", "C"));
 List<String> transformed = new ArrayList<>();
 
 names.spliterator().forEachRemaining(
     name -> transformed.add(name + "!")
 );
-// names giữ nguyên; transformed chứa [A!, B!, C!].
+// names stays unchanged; transformed contains [A!, B!, C!].
 ```
 
-Ở ví dụ này, action thêm vào **một danh sách khác** trong cùng thread. Nếu muốn xử lý qua parallel stream, thường nên dùng pipeline `map` và `toList`/`collect` thay vì nhiều thread cùng sửa `transformed`.
+In this example, the action appends to **a different list** within the same thread. If processing via a parallel stream, prefer a `map` and `toList`/`collect` pipeline rather than having multiple threads mutate `transformed`.
 
-### 12.1. Thread safety không tự có
+### 12.1. Thread safety is not automatic
 
-Đừng giao **cùng một Spliterator** cho hai thread rồi cùng gọi `tryAdvance` mà không có bảo đảm rõ ràng từ implementation. Phần lớn spliterator không được thiết kế để cùng nhiều thread thao tác trên một cursor.
+Do not pass **the same Spliterator** to two threads and call `tryAdvance` concurrently without explicit guarantees from the implementation. Most spliterators are not designed for multiple threads to operate on one cursor simultaneously.
 
-Nếu cần xử lý đồng thời, `trySplit` cho phép tạo các vùng công việc khác nhau (khi hỗ trợ), nhưng vẫn phải quản lý việc gộp kết quả và tránh race ở action. Trong phần lớn ứng dụng thông thường, `parallelStream()` hoặc `StreamSupport.stream(...)` quản lý chia công việc sẽ ít lỗi hơn tự điều phối threads.
+If concurrent processing is needed, `trySplit` allows creating separate work partitions (when supported), though you must still manage merging results and avoid races in the action. In most regular applications, `parallelStream()` or `StreamSupport.stream(...)` managing task splitting is less error-prone than coordinating threads manually.
 
-### 12.2. Action ném exception
+### 12.2. Action throws an exception
 
-Cả `tryAdvance` lẫn `forEachRemaining` đều truyền exception do action ném ra về phía caller. Sau đó, trạng thái duyệt **không có bảo đảm để tiếp tục chính xác** theo hợp đồng API. Nếu cần nghiệp vụ khôi phục/đọc lại, hãy xây dựng cơ chế checkpoint trên **nguồn dữ liệu** hoặc tạo lượt duyệt mới, thay vì phụ thuộc vào vị trí của spliterator đã lỗi.
+Both `tryAdvance` and `forEachRemaining` propagate exceptions thrown by the action to the caller. Afterward, traversal state **has no guarantee of continuing accurately** per the API contract. If recovery or re-reading is needed, build checkpointing on the **data source** or start a new traversal pass rather than relying on the position of a faulted spliterator.
 
-## 13. Khi nào dùng hai phương thức này thay vì Stream?
+## 13. When to use these two methods instead of Stream?
 
-`Spliterator` là API mức thấp hơn pipeline `Stream`. Nó rất hữu ích khi:
+`Spliterator` is a lower-level API than a `Stream` pipeline. It is very useful when:
 
-- Bạn đang xây dựng một **nguồn Stream tùy biến** và cần triển khai logic “phần tử tiếp theo”.
-- Bạn cần tự đọc **một số lượng phần tử có kiểm soát** và giữ cursor để dùng tiếp.
-- Bạn xây dựng adapter sang một API có mô hình callback/tiêu thụ riêng.
-- Bạn muốn hiểu hoặc kiểm tra cách một nguồn hỗ trợ duyệt và tách cho xử lý song song.
+- You are building a **custom Stream source** and need to implement “next element” logic.
+- You need to manually read **a controlled number of elements** and keep the cursor for later use.
+- You are building an adapter for an API with its own callback/consumption model.
+- You want to understand or inspect how a source supports traversal and splitting for parallel processing.
 
-Với các tác vụ đơn giản như “lọc danh sách”, “map rồi collect”, “tìm phần tử đầu tiên thỏa điều kiện” hoặc “đếm/tính tổng”, Stream API thường rõ ràng và ít lỗi hơn:
+For straightforward tasks such as “filter a list”, “map then collect”, “find the first matching element”, or “count/sum”, the Stream API is usually clearer and less error-prone:
 
 ```java
-// Đoạn minh họa: không cần trực tiếp quản lý spliterator.
+// Illustrative snippet: no need to manage the spliterator directly.
 List<String> result = names.stream()
     .filter(name -> name.length() >= 2)
     .map(String::toUpperCase)
     .toList();  // Java 16+
 ```
 
-`names` ở đây là một `List<String>` đã được khai báo. `Stream.toList()` trả danh sách không chỉnh sửa được theo hợp đồng hiện hành.
+Here `names` is an already-declared `List<String>`. `Stream.toList()` returns an unmodifiable list per the current contract.
 
-Nếu cần tạo Stream từ Spliterator tùy biến:
+If you need to create a Stream from a custom Spliterator:
 
 ```java
-// Đoạn minh họa; spliterator đã được tạo từ một nguồn phù hợp.
+// Illustrative snippet; spliterator was created from an appropriate source.
 Stream<T> stream = StreamSupport.stream(spliterator, false);
 ```
 
-`false` chỉ định pipeline tuần tự; `true` yêu cầu pipeline parallel. **Chọn parallel không bảo đảm nhanh hơn** và không làm một `trySplit` vốn luôn trả `null` tự nhiên chia được. Cần cân nhắc đặc tính `SIZED`, `ORDERED`, chi phí xử lý và khả năng phân chia thực tế của nguồn.
+`false` specifies a sequential pipeline; `true` requests a parallel pipeline. **Choosing parallel does not guarantee better speed** and does not make a `trySplit` that always returns `null` suddenly splittable. Consider `SIZED`, `ORDERED`, processing cost, and the source's actual splitting capability.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-### Lỗi 1. Nhầm `tryAdvance` trả phần tử thay vì boolean
+### Mistake 1. Thinking tryAdvance returns the element instead of a boolean
 
-`tryAdvance` **không trả phần tử**; nó đưa phần tử vào `Consumer` rồi trả `boolean`. Nếu cần lưu giá trị, có thể dùng holder trong duyệt tuần tự hoặc xem xét API `Iterator`/`Stream.findFirst` phù hợp.
+`tryAdvance` **does not return the element**; it passes the element to a `Consumer` and returns a `boolean`. If you need to store the value, use a holder in sequential traversal or consider `Iterator`/`Stream.findFirst`.
 
-### Lỗi 2. Nghĩ mỗi lần `tryAdvance` lấy cả tập còn lại
+### Mistake 2. Thinking each tryAdvance consumes the entire remainder
 
-Mỗi lần thành công chỉ xử lý **một** phần tử. Muốn duyệt tất cả, dùng vòng `while(tryAdvance(...))` hoặc `forEachRemaining`.
+Each successful call processes **one** element. To traverse everything, use a `while(tryAdvance(...))` loop or `forEachRemaining`.
 
-### Lỗi 3. Gọi `forEachRemaining` sau hai lần tryAdvance nhưng kỳ vọng vẫn xử lý từ đầu
+### Mistake 3. Calling forEachRemaining after two tryAdvance calls expecting it to start from the beginning
 
-Nó bắt đầu từ **vị trí hiện tại**, không reset. Kết quả phụ thuộc các phần tử đã duyệt trước đó.
+It starts from the **current position**, without resetting. The result depends on elements already traversed earlier.
 
-### Lỗi 4. Gọi `forEachRemaining` nhưng cố `break` bằng return trong lambda
+### Mistake 4. Calling forEachRemaining and trying to `break` via `return` inside the lambda
 
-`return` trong một lambda `Consumer` chỉ kết thúc lần xử lý **phần tử hiện tại**; nó không dừng vòng duyệt do `forEachRemaining` điều khiển. Nếu cần dừng sớm, chuyển sang `tryAdvance` kèm điều kiện vòng lặp, hoặc dùng Stream operation hỗ trợ giới hạn/tìm kiếm.
+A `return` inside a `Consumer` lambda only finishes processing the **current element**; it does not stop the traversal loop driven by `forEachRemaining`. If early termination is needed, switch to `tryAdvance` with a loop condition, or use a Stream operation supporting limits/searching.
 
-### Lỗi 5. Dùng exception để giả lập break
+### Mistake 5. Throwing an exception to simulate break
 
-Sau khi action ném exception, hành vi spliterator tiếp theo không được bảo đảm. Không dùng cơ chế này để duyệt theo trang rồi tiếp tục.
+After an action throws an exception, subsequent spliterator behavior is unspecified. Do not use this mechanism to paginate and resume.
 
-### Lỗi 6. Quên xử lý `trySplit() == null`
+### Mistake 6. Forgetting to handle `trySplit() == null`
 
-Tách có thể thất bại hợp lệ; không được gọi `prefix.forEachRemaining` khi `prefix` là `null`. Kiểm tra trước khi dùng.
+Splitting may validly fail; never call `prefix.forEachRemaining` when `prefix` is `null`. Check before using.
 
-### Lỗi 7. Duyệt prefix/suffix rồi làm mất thứ tự nguồn
+### Mistake 7. Traversing prefix/suffix in a way that loses source order
 
-Với nguồn `ORDERED`, prefix đứng trước suffix. Nếu nghiệp vụ yêu cầu kết quả theo đúng thứ tự, phải thiết kế cách gộp kết quả phù hợp; không tùy ý nối hậu tố trước tiền tố.
+For an `ORDERED` source, the prefix precedes the suffix. If business logic requires ordered results, design result merging properly; do not arbitrarily append the suffix before the prefix.
 
-### Lỗi 8. Coi forEachRemaining tự chạy parallel
+### Mistake 8. Assuming forEachRemaining runs in parallel automatically
 
-Phương thức này duyệt các phần tử còn lại của **một spliterator** theo hợp đồng, không tự tạo nhiều task. Muốn xử lý phân chia song song, cần `trySplit` và cơ chế thực thi tương ứng hoặc dùng parallel Stream.
+This method traverses the remaining elements of **one spliterator** per contract, without spawning tasks on its own. To process splits in parallel, `trySplit` and a suitable execution mechanism—or a parallel Stream—are needed.
 
-### Lỗi 9. Dùng Consumer boxed cho primitive spliterator khi không cần
+### Mistake 9. Using a boxed Consumer on a primitive spliterator unnecessarily
 
-`OfInt`, `OfLong`, `OfDouble` có các phương thức nhận consumer nguyên thủy, giúp tránh boxing không cần thiết. Ưu tiên `IntConsumer`, `LongConsumer`, `DoubleConsumer` khi làm việc với nguồn primitive lớn.
+`OfInt`, `OfLong`, and `OfDouble` have methods accepting primitive consumers, avoiding unnecessary boxing. Prefer `IntConsumer`, `LongConsumer`, `DoubleConsumer` when working with large primitive sources.
 
-### Lỗi 10. Sửa collection nguồn trong action
+### Mistake 10. Mutating the source collection inside the action
 
-Có thể gây `ConcurrentModificationException` hoặc hành vi không dự đoán được. Tách nguồn và kết quả; không phụ thuộc vào fail-fast như một cơ chế đồng bộ hóa.
+This can cause `ConcurrentModificationException` or unpredictable behavior. Separate source and output; do not rely on fail-fast as a synchronization mechanism.
 
-### Lỗi 11. Chia sẻ cùng cursor cho nhiều threads
+### Mistake 11. Sharing the same cursor across multiple threads
 
-Spliterator thông thường không có cam kết truy cập đồng thời trên một đối tượng. Nên phân chia công việc đúng cách hoặc để Stream API quản lý parallel.
+Standard spliterators make no guarantee for concurrent access on a single object. Partition work properly or let the Stream API manage parallelism.
 
-### Lỗi 12. Tự triển khai tryAdvance không tiến cursor
+### Mistake 12. Implementing a custom tryAdvance without advancing the cursor
 
-Nếu `tryAdvance` trả `true` mà không làm tiến trạng thái, default `forEachRemaining` có thể chạy vô hạn trên cùng phần tử. Mỗi lần xử lý thành công phải đưa spliterator tiến tới vị trí tiếp theo, hoặc có quy tắc kết thúc đúng đắn.
+If `tryAdvance` returns `true` without advancing state, the default `forEachRemaining` can loop infinitely on the same element. Every successful step must advance the spliterator to the next position or maintain a proper termination rule.
 
-### Lỗi 13. Báo sai `SIZED` hoặc estimateSize
+### Mistake 13. Reporting SIZED or estimateSize inaccurately
 
-Nếu gắn `SIZED` mà ước lượng không phản ánh đúng số lượng phần tử còn lại, các thuật toán tiêu thụ Spliterator có thể dựa vào thông tin sai. Khi tự triển khai, chỉ công bố characteristic mà mình thực sự bảo đảm.
+If `SIZED` is declared while the estimate does not reflect the true remaining element count, algorithms consuming the Spliterator may rely on false assumptions. When implementing your own, declare only characteristics you genuinely guarantee.
 
-## 15. Checklist review và luyện tập
+## 15. Review checklist and practice
 
-### Checklist dành cho code review
+### Code review checklist
 
-1. `tryAdvance` có thực sự xử lý **tối đa một phần tử** và trả đúng `true/false` không?
-2. Khi thành công, cursor có tiến tới phần tử kế tiếp không?
-3. `forEachRemaining` chỉ duyệt phần **chưa được tiêu thụ**, không xử lý trùng?
-4. Với nguồn `ORDERED`, action có được thực hiện theo encounter order?
-5. Nếu `trySplit()` hoạt động, prefix/suffix có bao phủ đúng các phần tử còn lại mà không mất/trùng?
-6. Nếu dùng primitive Spliterator, có chọn đúng `IntConsumer/LongConsumer/DoubleConsumer`?
-7. Có tránh sửa nguồn, tránh dùng state mutable chia sẻ và tránh gọi đồng thời trên cùng cursor?
-8. Nếu action ném exception, code có tránh tiếp tục dựa vào trạng thái không được bảo đảm?
-9. Các đặc tính `SIZED`/`ORDERED`/`IMMUTABLE` có phản ánh đúng nguồn thực tế?
-10. Với yêu cầu nghiệp vụ ở mức cao, việc dùng trực tiếp Spliterator có đơn giản hơn dùng Stream pipeline không?
+1. Does `tryAdvance` actually process **at most one element** and return the right `true/false`?
+2. On success, does the cursor advance to the next element?
+3. Does `forEachRemaining` traverse only **unconsumed** elements without duplicates?
+4. For an `ORDERED` source, are actions executed in encounter order?
+5. If `trySplit()` works, do prefix/suffix cover all remaining elements without loss or duplication?
+6. If using a primitive Spliterator, are `IntConsumer/LongConsumer/DoubleConsumer` properly chosen?
+7. Does the code avoid mutating the source, avoid shared mutable state, and avoid concurrent calls on the same cursor?
+8. If the action throws an exception, does the code avoid continuing on unguaranteed state?
+9. Do `SIZED`/`ORDERED`/`IMMUTABLE` characteristics accurately reflect the real source?
+10. For high-level business needs, is using a Stream pipeline simpler than using Spliterator directly?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Với `["A", "B", "C"]`, gọi `tryAdvance(print)` một lần rồi `forEachRemaining(print)`. Có những phần tử nào được in?
+**Question 1.** Given `["A", "B", "C"]`, call `tryAdvance(print)` once and then `forEachRemaining(print)`. Which elements are printed?
 
-**Đáp án:** `"A"` được in ở lần gọi đầu, sau đó `"B"` và `"C"`. Mỗi phần tử được xử lý đúng một lần nếu không có hành vi can thiệp.
+**Answer:** `"A"` is printed on the first call, followed by `"B"` and `"C"`. Each element is processed exactly once if there is no interference.
 
-**Câu 2.** Nếu `tryAdvance` trả `false`, action có được gọi không?
+**Question 2.** If `tryAdvance` returns `false`, is the action called?
 
-**Đáp án:** Không, vì không còn phần tử nào để xử lý trong lần gọi đó.
+**Answer:** No, because no elements remain to process on that call.
 
-**Câu 3.** `forEachRemaining` trả kiểu gì? Nó có cho phép `break` bằng boolean không?
+**Question 3.** What type does `forEachRemaining` return? Does it allow `break` via a boolean?
 
-**Đáp án:** Trả `void`; không cung cấp boolean để dừng. Dùng `tryAdvance` nếu cần kiểm soát từng bước.
+**Answer:** Returns `void`; does not provide a boolean to stop. Use `tryAdvance` if step-by-step control is needed.
 
-**Câu 4.** Nếu `trySplit()` trả `null`, spliterator có bị xem là sai không?
+**Question 4.** If `trySplit()` returns `null`, is the spliterator considered buggy?
 
-**Đáp án:** Không. Nó có thể không hỗ trợ tách hoặc không thể tách tại thời điểm hiện tại.
+**Answer:** No. It may not support splitting or may be unable to split at the current moment.
 
-**Câu 5.** Duyệt `Spliterator.OfInt` nên ưu tiên consumer nào?
+**Question 5.** When traversing `Spliterator.OfInt`, which consumer should be preferred?
 
-**Đáp án:** `IntConsumer`, vì là API chuyên biệt primitive, giúp tránh boxing khi không cần.
+**Answer:** `IntConsumer`, because it is the primitive-specialized API and avoids unnecessary boxing.
 
-**Câu 6.** Khi thực thi một `Consumer` ném exception, ta có thể chắc chắn tiếp tục từ phần tử kế tiếp bằng cùng Spliterator không?
+**Question 6.** When executing a `Consumer` that throws an exception, can you reliably continue from the next element using the same Spliterator?
 
-**Đáp án:** Không. Javadoc không bảo đảm hành vi tiếp theo của spliterator sau exception do action ném ra.
+**Answer:** No. The Javadoc does not guarantee subsequent spliterator behavior after an exception thrown by an action.
 
-**Câu 7.** Có phải `forEachRemaining` tự chia việc ra nhiều thread?
+**Question 7.** Does `forEachRemaining` automatically split work across multiple threads?
 
-**Đáp án:** Không. Nó duyệt toàn bộ phần còn lại của spliterator theo hợp đồng, không phải công cụ khởi chạy các task parallel.
+**Answer:** No. It traverses all remaining elements of the spliterator per contract, and is not a tool for launching parallel tasks.
 
-**Câu 8.** Vì sao mã `while (spliterator.tryAdvance(action)) {}` có thể không bao giờ kết thúc khi viết custom Spliterator sai?
+**Question 8.** Why can `while (spliterator.tryAdvance(action)) {}` never terminate when a custom Spliterator is implemented incorrectly?
 
-**Đáp án:** Nếu `tryAdvance` không làm tiến trạng thái nhưng cứ trả `true`, vòng lặp sẽ xử lý lại cùng dữ liệu vô hạn.
+**Answer:** If `tryAdvance` fails to advance state yet keeps returning `true`, the loop will process the same data indefinitely.
 
-**Câu 9.** Lấy một phần tử trước, rồi gọi `trySplit`: phần tử vừa lấy có nằm trong prefix mới không?
+**Question 9.** Take one element first, then call `trySplit`: will the element just taken be included in the new prefix?
 
-**Đáp án:** Không. Việc tách chỉ áp dụng cho các phần tử **chưa bị tiêu thụ** của spliterator tại thời điểm gọi.
+**Answer:** No. Splitting applies only to the **unconsumed** elements of the spliterator at the time of the call.
 
-## 16. Tài liệu tham khảo API hiện hành
+## 16. Current API references
 
-- [Oracle Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html): mô tả `tryAdvance`, `forEachRemaining`, `trySplit`, `ORDERED`, `SIZED` và hợp đồng truy cập nguồn.
-- [Oracle Java SE 26 — Spliterator.OfPrimitive](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.OfPrimitive.html): phương thức primitive và default `forEachRemaining`.
-- [Oracle Java SE 26 — Spliterator.OfInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.OfInt.html): overload nhận `IntConsumer`, `Consumer` và lưu ý tránh boxing.
-- [Oracle Java SE 26 — Spliterators](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterators.html): tiện ích và lớp trợ giúp cho implementation của Spliterator.
-- [Oracle Java SE 26 — StreamSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/StreamSupport.html): cách tạo Stream từ Spliterator khi cần.
+- [Oracle Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html): describes `tryAdvance`, `forEachRemaining`, `trySplit`, `ORDERED`, `SIZED`, and source access contracts.
+- [Oracle Java SE 26 — Spliterator.OfPrimitive](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.OfPrimitive.html): primitive methods and default `forEachRemaining`.
+- [Oracle Java SE 26 — Spliterator.OfInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.OfInt.html): overloads accepting `IntConsumer`, `Consumer`, and notes on avoiding boxing.
+- [Oracle Java SE 26 — Spliterators](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterators.html): utilities and helper classes for Spliterator implementations.
+- [Oracle Java SE 26 — StreamSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/StreamSupport.html): how to create a Stream from a Spliterator when needed.
 
-**Kết luận:** `tryAdvance` là công cụ tiến **một bước** và báo `boolean`; `forEachRemaining` duyệt **tất cả bước còn lại** và không trả trạng thái. Cả hai dùng chung cursor và phải tôn trọng encounter order nếu `ORDERED`. Khi cần phân chia nguồn, `trySplit` tách phần việc còn lại; khi cần duyệt số nguyên thủy, chọn phương thức chuyên biệt `OfInt/OfLong/OfDouble`. Hiểu đúng sự tiêu thụ từng bước sẽ giúp tránh xử lý trùng, bỏ sót phần tử và lỗi khi viết Spliterator tùy biến.
+**Conclusion:** `tryAdvance` is a tool to advance **one step** and report a `boolean`; `forEachRemaining` traverses **all remaining steps** without returning a status. Both share the same cursor and must respect encounter order if `ORDERED`. When source splitting is needed, `trySplit` separates remaining work; when traversing primitives, choose the specialized `OfInt/OfLong/OfDouble` methods. Understanding step-by-step consumption helps prevent duplicate processing, dropped elements, and bugs when writing custom Spliterators.

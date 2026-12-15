@@ -1,15 +1,15 @@
-# Ghép nhiều lời gọi I/O bằng CompletableFuture và executor riêng
+# Combining Multiple I/O Calls with CompletableFuture and a Dedicated Executor
 
-Đây là bài thực hành trong nhóm **Thực hành**: kết hợp các lời gọi I/O độc lập, quản lý executor và tổng hợp kết quả bằng các API hiện hành của Java.
+This is a hands-on lab in the **Practice** group: combining independent I/O calls, managing executors, and aggregating results using current Java APIs.
 
-## 1. Bài toán: gọi nhiều dịch vụ độc lập rồi tổng hợp kết quả
+## 1. Problem: Calling Multiple Independent Services and Aggregating Results
 
-Một màn hình tổng quan có thể cần ba nguồn dữ liệu: hồ sơ người dùng, danh sách đơn hàng và cấu hình tính năng. Nếu lần lượt gọi từng dịch vụ và đợi xong mới gọi dịch vụ tiếp theo, tổng thời gian chờ gần bằng tổng thời gian của cả ba lời gọi.
+An overview dashboard may require three data sources: user profile, order list, and feature flags. If you call each service sequentially and wait for one to finish before starting the next, total latency is roughly the sum of all three calls.
 
-Nếu các lời gọi độc lập, có thể **khởi chạy tất cả trước, sau đó ghép các kết quả**. Đây là mô hình fan-out/fan-in:
+When calls are independent, you can **launch all of them first, then combine the results**. This is the fan-out/fan-in pattern:
 
 ~~~text
-                    Request tổng hợp
+                   Aggregate Request
                            |
                +-----------+-----------+
                |           |           |
@@ -20,92 +20,92 @@ Nếu các lời gọi độc lập, có thể **khởi chạy tất cả trư�
                +-----------+-----------+
                            |
                            v
-                   Tổng hợp Dashboard
+                  Dashboard Aggregation
                            |
                            v
                        Response
 ~~~
 
-**CompletableFuture** biểu diễn kết quả sẽ hoàn tất trong tương lai và cho phép nối các bước xử lý khi kết quả sẵn sàng. **Executor riêng** xác định nơi chạy những tác vụ bất đồng bộ/dependent task cần được điều phối, giúp ứng dụng kiểm soát tài nguyên và tránh vô tình đưa workload vào common pool mặc định.
+**CompletableFuture** represents a result that will complete in the future and lets you chain processing steps once values become available. **A dedicated executor** controls where asynchronous and dependent tasks run, helping the application manage resources and avoid accidentally dumping workloads onto the default common pool.
 
-Bài tập trung vào cách gọi nhiều I/O độc lập, đặt timeout, ghép kết quả, xử lý lỗi, giới hạn tải và quản lý lifecycle. Các API được chọn còn được hỗ trợ trong Java hiện hành.
+This lesson focuses on issuing multiple independent I/O calls, setting timeouts, combining results, handling failures, bounding load, and managing lifecycles. All selected APIs remain supported in modern Java.
 
-## 2. Xác định dependency trước khi ghép future
+## 2. Identify Dependencies Before Chaining Futures
 
-Không phải mọi lời gọi đều có thể chạy song song. Trước tiên, vẽ dependency giữa chúng:
+Not every call can run concurrently. First, map out the dependencies between them:
 
-| Tình huống | Cách ghép |
+| Situation | How to Compose |
 | --- | --- |
-| Lấy profile, orders và flags độc lập | Khởi chạy cả ba rồi dùng **allOf** |
-| Lấy profile, sau đó dùng profile ID để gọi detail | Dùng **thenCompose** |
-| Hai nguồn độc lập, sau đó kết hợp hai giá trị | Dùng **thenCombine** |
-| Chỉ cần kết quả đầu tiên hoàn tất | Cân nhắc **anyOf** hoặc **applyToEither** |
-| Một nguồn tùy chọn có thể thiếu | Xử lý lỗi riêng bằng **handle** hoặc **exceptionally** trước khi tổng hợp |
+| Fetch profile, orders, and flags independently | Launch all three, then use **`allOf`** |
+| Fetch profile, then use profile ID to fetch details | Use **`thenCompose`** |
+| Two independent sources, then combine two values | Use **`thenCombine`** |
+| Only need the first result to complete | Consider **`anyOf`** or **`applyToEither`** |
+| An optional source may fail | Handle errors locally with **`handle`** or **`exceptionally`** before aggregating |
 
-Ví dụ phụ thuộc:
+Dependency example:
 
 ~~~text
 GET /profile
       |
       v
-đọc profile.id
+read profile.id
       |
       v
 GET /profile/{id}/preferences
 ~~~
 
-Lời gọi thứ hai cần kết quả của lời gọi thứ nhất nên không thể bắt đầu trước khi có ID. Dùng thenCompose để nối hai stage mà không tạo CompletableFuture lồng nhau.
+The second call needs the result of the first and therefore cannot start until the ID is available. Use `thenCompose` to chain the two stages without creating nested `CompletableFuture`s.
 
-Ngược lại, nếu orders không phụ thuộc profile, hãy bắt đầu hai request ngay khi có đủ input. **Chỉ song song hóa phần thật sự độc lập**; việc chạy đồng thời các bước có dependency sẽ dẫn đến dữ liệu thiếu hoặc logic sai.
+Conversely, if `orders` does not depend on `profile`, start both requests as soon as their inputs are ready. **Parallelize only what is genuinely independent**; running dependent steps concurrently leads to missing data or broken logic.
 
-## 3. Phân biệt CompletableFuture, HttpClient và Executor
+## 3. Distinguishing `CompletableFuture`, `HttpClient`, and `Executor`
 
-Ba thành phần có vai trò khác nhau:
+These three components play distinct roles:
 
-- **CompletableFuture<T>:** biểu diễn kết quả bất đồng bộ kiểu T, hỗ trợ thenApply, thenCompose, allOf, handle và các stage khác.
-- **HttpClient:** gửi HTTP request đồng bộ bằng send hoặc bất đồng bộ bằng sendAsync. sendAsync trả về CompletableFuture của HttpResponse.
-- **Executor:** điều phối các tác vụ chạy bất đồng bộ; executor có thể là pool riêng, executor do ứng dụng quản lý hoặc executor được truyền trực tiếp cho một stage.
+- **`CompletableFuture<T>`:** represents an asynchronous result of type `T`, supporting `thenApply`, `thenCompose`, `allOf`, `handle`, and other stages.
+- **`HttpClient`:** sends HTTP requests synchronously via `send` or asynchronously via `sendAsync`. `sendAsync` returns a `CompletableFuture` of `HttpResponse`.
+- **`Executor`:** dispatches tasks executed asynchronously; an executor can be a dedicated pool, an application-managed executor, or an executor passed directly to a stage.
 
-**CompletableFuture có từ Java 8 (Since 1.8).** Các API thenApplyAsync, thenComposeAsync, allOf và supplyAsync với Executor đều có trong Java 8.
+**`CompletableFuture` has existed since Java 8 (Since 1.8).** `thenApplyAsync`, `thenComposeAsync`, `allOf`, and `supplyAsync` with an `Executor` are all available in Java 8.
 
-**java.net.http.HttpClient có từ Java 11.** Vì vậy, chương trình HTTP hoàn chỉnh ở bài này chạy trên Java 17+. Nếu ứng dụng vẫn chạy Java 8, vẫn có thể dùng CompletableFuture với một client/DAO tương thích Java 8 và đưa các lời gọi blocking vào executor riêng. Phần cuối có chương trình Java 8 kiểm chứng chính mẫu fan-out/fan-in bằng file I/O.
+**`java.net.http.HttpClient` was added in Java 11.** Therefore, the full HTTP demo in this lesson runs on Java 17+. If your application still runs on Java 8, you can still use `CompletableFuture` with a Java 8-compatible client/DAO and run blocking calls on a dedicated executor. Near the end is a Java 8 program verifying the same fan-out/fan-in pattern using file I/O.
 
-## 4. Vì sao không để mọi async task chạy trên common pool?
+## 4. Why Not Run Every Async Task on the Common Pool?
 
-Theo hợp đồng của CompletableFuture, các phương thức async **không truyền Executor** thường dùng ForkJoinPool.commonPool(). Ví dụ:
+By `CompletableFuture`'s contract, async methods **without an explicit `Executor`** generally use `ForkJoinPool.commonPool()`. For example:
 
 ~~~java
 CompletableFuture.supplyAsync(() -> loadProfile());
 ~~~
 
-Và:
+And:
 
 ~~~java
 future.thenApplyAsync(this::parseResponse);
 ~~~
 
-Cả hai ví dụ trên không chỉ định executor. Chúng có thể chia sẻ common pool với những công việc không liên quan khác trong cùng JVM.
+Neither example specifies an executor. Both may share the common pool with unrelated tasks elsewhere in the same JVM.
 
-Với ứng dụng gọi nhiều dịch vụ I/O, nên xác định rõ:
+For applications issuing many I/O calls, define pools explicitly:
 
 ~~~java
 ExecutorService ioExecutor = Executors.newFixedThreadPool(8);
 ExecutorService cpuExecutor = Executors.newFixedThreadPool(2);
 ~~~
 
-- **ioExecutor:** dành cho các tác vụ I/O blocking hoặc executor được cấu hình cho HttpClient.
-- **cpuExecutor:** dành cho parse/transform CPU-intensive nếu việc xử lý response đáng kể.
-- **Không dùng chung một pool nhỏ cho mọi việc** nếu có nguy cơ các task chờ lẫn nhau hoặc chiếm hết worker.
+- **`ioExecutor`:** for blocking I/O tasks or configured as `HttpClient`'s executor.
+- **`cpuExecutor`:** for CPU-intensive parsing/transformation when response processing is non-trivial.
+- **Do not share one small pool for everything** if tasks risk waiting on each other or exhausting workers.
 
-Với HttpClient, cấu hình executor qua HttpClient.Builder.executor(...). Javadoc mô tả executor này được dùng cho asynchronous và dependent tasks. Nó không phải lời hứa rằng mọi thao tác socket đều chạy trực tiếp trên thread của pool, cũng không phải giới hạn số request đang bay tới server.
+For `HttpClient`, configure the executor via `HttpClient.Builder.executor(...)`. The Javadoc describes this executor as used for asynchronous and dependent tasks. It is not a guarantee that every socket operation executes directly on pool threads, nor does it cap in-flight requests to a server.
 
-## 5. Tái sử dụng một HttpClient theo lifecycle
+## 5. Reusing One `HttpClient` Across Its Lifecycle
 
-HttpClient là đối tượng immutable sau khi được tạo và được thiết kế để gửi nhiều request. Một client thường quản lý connection pool riêng để tái sử dụng kết nối.
+`HttpClient` is immutable once built and designed to send multiple requests. A single client typically manages its own connection pool to reuse connections.
 
-**Không tạo HttpClient mới cho từng request.** Việc đó có thể làm mất lợi ích tái sử dụng connection và tăng chi phí thiết lập kết nối.
+**Do not create a new `HttpClient` per request.** Doing so forfeits connection reuse and increases connection setup cost.
 
-Tạo một client dùng chung cho service/component:
+Create a shared client per service/component:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -114,15 +114,15 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ~~~
 
-**connectTimeout** giới hạn thời gian thiết lập kết nối mới. Nó không thay thế timeout cho toàn bộ request/response.
+**`connectTimeout`** limits the time allowed to establish a new connection. It does not replace a timeout for the full request/response exchange.
 
-HttpClient.Builder.executor nhận Executor dùng cho các tác vụ bất đồng bộ và dependent tasks. Truyền executor do ứng dụng sở hữu giúp xác định rõ nơi thực hiện các tác vụ đó.
+`HttpClient.Builder.executor` takes the `Executor` used for asynchronous and dependent tasks. Passing an application-owned executor makes clear where those tasks run.
 
-Với Java 11–20, HttpClient chưa implement AutoCloseable; phải quản lý executor bên ngoài và đợi các request hoàn tất trước khi shutdown executor. Từ Java 21, HttpClient implement AutoCloseable và có close()/shutdown()/awaitTermination() để đóng client theo lifecycle. Không đóng client khi vẫn còn request đang cần hoàn tất.
+On Java 11–20, `HttpClient` does not implement `AutoCloseable`; manage the executor externally and wait for in-flight requests to complete before shutting down the executor. Starting in Java 21, `HttpClient` implements `AutoCloseable` and provides `close()`/`shutdown()`/`awaitTermination()` to close the client cleanly. Do not close the client while requests still need to finish.
 
-## 6. Khởi chạy request bất đồng bộ bằng sendAsync
+## 6. Launching Asynchronous Requests with `sendAsync`
 
-Một HTTP request cơ bản:
+A basic HTTP request:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder()
@@ -133,26 +133,26 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ~~~
 
-Gửi bất đồng bộ:
+Sending asynchronously:
 
 ~~~java
 CompletableFuture<HttpResponse<String>> responseFuture =
         client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-sendAsync trả về ngay một CompletableFuture; khi response sẵn sàng, future hoàn tất. Ứng dụng có thể kết hợp nó với các future khác mà không cần block thread điều phối tại thời điểm gửi.
+`sendAsync` returns a `CompletableFuture` immediately; when the response arrives, the future completes. The application can compose it with other futures without blocking the coordinating thread at send time.
 
-**Đừng gọi get() sau từng sendAsync** rồi mới gửi request kế tiếp. Cách đó lại biến fan-out thành tuần tự:
+**Do not call `get()`/`join()` right after each `sendAsync`** before sending the next request. That turns fan-out back into sequential execution:
 
 ~~~java
-// Không nên: đợi request đầu xong mới gửi request sau.
+// Avoid: waiting for the first request before sending the second.
 HttpResponse<String> profile =
         client.sendAsync(profileRequest, handler).join();
 HttpResponse<String> orders =
         client.sendAsync(ordersRequest, handler).join();
 ~~~
 
-Hãy tạo cả ba future trước:
+Launch all three futures first:
 
 ~~~java
 CompletableFuture<HttpResponse<String>> profile =
@@ -163,18 +163,18 @@ CompletableFuture<HttpResponse<String>> flags =
         client.sendAsync(flagsRequest, handler);
 ~~~
 
-Đến đây, các request độc lập đã được khởi chạy. Chỉ chờ kết quả tại điểm fan-in hoặc ở boundary đồng bộ của ứng dụng.
+At this point, all independent requests are in flight. Wait for results only at the fan-in point or at the application's synchronous boundary.
 
-## 7. Ghép các request bằng allOf
+## 7. Combining Requests with `allOf`
 
-**CompletableFuture.allOf(...)** tạo một future hoàn tất khi tất cả future truyền vào hoàn tất:
+**`CompletableFuture.allOf(...)`** returns a future that completes when all supplied futures complete:
 
 ~~~java
 CompletableFuture<Void> all =
         CompletableFuture.allOf(profile, orders, flags);
 ~~~
 
-allOf trả về CompletableFuture<Void>, **không trả về List kết quả**. Sau khi all hoàn tất bình thường, đọc từng future:
+`allOf` returns `CompletableFuture<Void>`, **not a `List` of results**. Once `all` completes normally, read each future:
 
 ~~~java
 CompletableFuture<Dashboard> dashboard =
@@ -187,29 +187,29 @@ CompletableFuture<Dashboard> dashboard =
                         cpuExecutor);
 ~~~
 
-Trong ví dụ này, các join chạy sau khi allOf đã hoàn tất bình thường nên không phải chờ I/O lần nữa. Nếu một future thất bại, allOf cũng hoàn tất exceptional; callback thenApplyAsync không chạy như một bước thành công.
+Here, the `join()` calls run after `allOf` has already completed normally, so they do not block waiting on I/O again. If any future fails, `allOf` also completes exceptionally; the `thenApplyAsync` success callback does not run.
 
-**Không dùng allOf rồi giả định nó tự thu thập kết quả.** Nếu muốn một list, tự tạo list từ các future sau khi allOf hoàn tất hoặc dùng một cấu trúc kết quả có kiểu rõ ràng.
+**Do not use `allOf` assuming it collects values automatically.** If you need a list, assemble it from the futures after `allOf` completes or construct a strongly typed result object.
 
-## 8. Chọn đúng method trong CompletionStage
+## 8. Choosing the Right `CompletionStage` Method
 
-| Method | Khi nào dùng |
+| Method | When to Use |
 | --- | --- |
-| **thenApply / thenApplyAsync** | Biến đổi một kết quả T thành U |
-| **thenCompose / thenComposeAsync** | Hàm tiếp theo cũng trả CompletionStage; nối stage phụ thuộc |
-| **thenCombine / thenCombineAsync** | Ghép kết quả của hai stage độc lập |
-| **allOf** | Chờ nhiều future hoàn tất |
-| **anyOf** | Hoàn tất khi một future bất kỳ hoàn tất |
-| **thenAccept** | Nhận kết quả nhưng không tạo giá trị trả về |
-| **thenRun** | Chạy hành động không cần nhận kết quả trước |
-| **handle / handleAsync** | Xử lý cả kết quả lẫn exception |
-| **whenComplete / whenCompleteAsync** | Quan sát kết quả/lỗi, thường dùng logging/metrics mà giữ nguyên trạng thái hoàn tất |
+| **`thenApply` / `thenApplyAsync`** | Transform one result `T` into `U` |
+| **`thenCompose` / `thenComposeAsync`** | Next function also returns a `CompletionStage`; chain dependent stages |
+| **`thenCombine` / `thenCombineAsync`** | Combine results of two independent stages |
+| **`allOf`** | Wait for multiple futures to complete |
+| **`anyOf`** | Complete when any one future completes |
+| **`thenAccept`** | Consume result without producing a return value |
+| **`thenRun`** | Run an action that does not need the prior result |
+| **`handle` / `handleAsync`** | Handle both result and exception |
+| **`whenComplete` / `whenCompleteAsync`** | Observe result/error, typically for logging/metrics, while preserving completion state |
 
-**thenApply** không tự biến một lời gọi blocking thành async. Nó chỉ nối phép biến đổi sau khi stage trước hoàn tất.
+**`thenApply`** does not turn a blocking call into an asynchronous one. It merely attaches a transformation after the prior stage finishes.
 
-**thenApplyAsync** điều phối callback trên executor mặc định hoặc executor được truyền vào. Nếu callback parse JSON lớn, transform nhiều dữ liệu hoặc chạy logic CPU-intensive, truyền cpuExecutor tách biệt.
+**`thenApplyAsync`** dispatches the callback on the default executor or the supplied executor. If the callback parses large JSON, transforms substantial data, or runs CPU-intensive logic, pass a separate `cpuExecutor`.
 
-**thenCompose** phù hợp với lời gọi phụ thuộc:
+**`thenCompose`** fits dependent calls:
 
 ~~~java
 CompletableFuture<Preferences> preferences =
@@ -218,37 +218,37 @@ CompletableFuture<Preferences> preferences =
                         fetchPreferences(profile.id()));
 ~~~
 
-Nếu dùng thenApply ở đây, kết quả sẽ là CompletableFuture<CompletableFuture<Preferences>>; thenCompose làm phẳng stage lồng nhau.
+Using `thenApply` here would produce `CompletableFuture<CompletableFuture<Preferences>>`; `thenCompose` flattens the nested stage.
 
-## 9. Luôn chỉ định executor cho callback async quan trọng
+## 9. Always Specify an Executor for Important Async Callbacks
 
-Các callback non-async như thenApply có thể chạy trên thread hoàn tất future trước đó hoặc thread gọi completion. Vì vậy, callback phải ngắn và không block.
+Non-async callbacks like `thenApply` may run on whichever thread completed the previous future or the thread invoking the composition. Therefore, keep them short and non-blocking.
 
-Các callback async không truyền Executor dùng default async executor, thường là ForkJoinPool.commonPool():
+Async callbacks without an `Executor` use the default async executor, typically `ForkJoinPool.commonPool()`:
 
 ~~~java
 responseFuture.thenApplyAsync(this::parseJson);
 ~~~
 
-Để kiểm soát rõ:
+For explicit control:
 
 ~~~java
 responseFuture.thenApplyAsync(this::parseJson, cpuExecutor);
 ~~~
 
-Với HttpClient, executor được truyền vào builder phục vụ async/dependent tasks của client. Tuy nhiên, callback ứng dụng có thể chỉ định một executor khác cho parse hoặc aggregate.
+With `HttpClient`, the executor passed to the builder serves the client's async/dependent tasks. Application callbacks can still specify a separate executor for parsing or aggregation.
 
-**Không gọi blocking database/network trong callback chạy trên common pool** nếu có thể tránh. Nếu buộc phải gọi API blocking, chuyển nó sang executor chuyên dụng với giới hạn worker/queue rõ ràng.
+**Never perform blocking database/network calls inside a callback running on the common pool** if avoidable. If a blocking API must be called, move it to a dedicated executor with explicit worker and queue bounds.
 
-## 10. Phân biệt timeout kết nối, timeout request và deadline tổng
+## 10. Distinguishing Connect Timeout, Request Timeout, and Overall Deadline
 
-Có ba mức timeout thường cần:
+Three timeout levels are commonly needed:
 
-1. **Connect timeout:** giới hạn thời gian thiết lập kết nối mới.
-2. **Request timeout:** giới hạn thời gian thực hiện một HTTP request/response.
-3. **Overall deadline:** giới hạn thời gian toàn bộ fan-out/fan-in được phép tiêu tốn.
+1. **Connect timeout:** caps time spent establishing a new connection.
+2. **Request timeout:** caps time spent executing a single HTTP request/response.
+3. **Overall deadline:** caps total time the entire fan-out/fan-in is allowed to spend.
 
-Ví dụ HttpClient:
+`HttpClient` example:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -262,23 +262,23 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ~~~
 
-Nếu một request không nhận được response trong khoảng request timeout, sendAsync hoàn tất exceptional với HttpTimeoutException.
+If a request fails to receive its response within the request timeout, `sendAsync` completes exceptionally with `HttpTimeoutException`.
 
-Để đặt deadline cho aggregate, có thể chờ có giới hạn:
+To enforce an aggregate deadline, use a timed wait:
 
 ~~~java
 Dashboard result = dashboardFuture.get(6, TimeUnit.SECONDS);
 ~~~
 
-Đây là cách tương thích Java 8. Từ Java 9, CompletableFuture có **orTimeout** và **completeOnTimeout**; chúng không thuộc Java 8.
+This works in Java 8. Starting in Java 9, `CompletableFuture` adds **`orTimeout`** and **`completeOnTimeout`**; those are not in Java 8.
 
-**Timeout ở thread gọi get() không tự động dừng các request con.** Nếu deadline tổng hết hạn, ứng dụng cần áp dụng policy cancel/cleanup cho các future còn chạy.
+**Timing out in the thread calling `get()` does not automatically stop child requests.** When the overall deadline expires, the application should apply a cancel/cleanup policy to any still-running futures.
 
-## 11. HTTP status 4xx/5xx không tự động làm future thất bại
+## 11. HTTP 4xx/5xx Statuses Do Not Automatically Fail the Future
 
-sendAsync có thể hoàn tất bình thường với HttpResponse ngay cả khi server trả HTTP 404, 429 hoặc 503. Đây là response HTTP hợp lệ ở tầng transport.
+`sendAsync` can complete normally with an `HttpResponse` even when the server returns HTTP 404, 429, or 503. At the transport layer, those are valid HTTP responses.
 
-Do đó, phải kiểm tra status:
+Therefore, check the status code explicitly:
 
 ~~~java
 static String requireSuccess(HttpResponse<String> response) {
@@ -291,7 +291,7 @@ static String requireSuccess(HttpResponse<String> response) {
 }
 ~~~
 
-Nối bước kiểm tra:
+Chain the check:
 
 ~~~java
 CompletableFuture<String> body =
@@ -301,17 +301,17 @@ CompletableFuture<String> body =
                         parseExecutor);
 ~~~
 
-Nếu muốn trả 404 như một kết quả nghiệp vụ (ví dụ profile chưa tồn tại), hãy mô hình hóa nó bằng kiểu kết quả rõ ràng thay vì biến mọi status thành exception.
+If 404 should be treated as a business outcome (e.g., profile does not exist yet), model it with an explicit result type rather than turning every status into an exception.
 
-**Tách transport error và business outcome:**
+**Separate transport errors from business outcomes:**
 
-- DNS/connect/timeout/IO failure: request không lấy được response như mong đợi.
-- HTTP 4xx/5xx: server đã trả response, nhưng status không thuộc nhóm success theo policy.
-- Domain result như "không tìm thấy": có thể là trạng thái hợp lệ tùy API.
+- DNS/connect/timeout/IO failure: the request could not retrieve an expected response.
+- HTTP 4xx/5xx: the server returned a response, but the status is outside the policy's success range.
+- Domain results such as "not found": may be a valid state depending on the API.
 
-## 12. allOf và lỗi: required dependency khác optional dependency
+## 12. `allOf` and Errors: Required vs. Optional Dependencies
 
-Nếu cả ba nguồn đều bắt buộc, để lỗi truyền ra ngoài:
+If all three sources are required, let errors propagate out:
 
 ~~~java
 CompletableFuture<Dashboard> required =
@@ -323,9 +323,9 @@ CompletableFuture<Dashboard> required =
                                 flags.join()));
 ~~~
 
-Nếu một stage thất bại, aggregate sẽ exceptional. Không được trả một Dashboard thiếu dữ liệu rồi coi như thành công nếu nghiệp vụ yêu cầu đủ ba nguồn.
+If one stage fails, the aggregate fails exceptionally. Never return a `Dashboard` missing data and mark it successful if business rules require all three sources.
 
-Nếu flags chỉ là nguồn tùy chọn, xử lý lỗi ngay ở stage đó:
+If `flags` is strictly optional, handle errors directly on that stage:
 
 ~~~java
 CompletableFuture<Optional<String>> optionalFlags =
@@ -339,13 +339,13 @@ CompletableFuture<Optional<String>> optionalFlags =
                 }, parseExecutor);
 ~~~
 
-Sau đó ghép profile/orders bắt buộc với optionalFlags. Kiểu Optional phân biệt rõ "không có giá trị" với chuỗi rỗng.
+Then combine the required `profile`/`orders` with `optionalFlags`. `Optional` clearly distinguishes "no value" from an empty string.
 
-**Không dùng exceptionally(error -> null) một cách vô thức.** Null có thể biến lỗi hạ tầng thành dữ liệu hợp lệ giả và khiến lỗi chỉ xuất hiện ở bước sau.
+**Never use `exceptionally(error -> null)` thoughtlessly.** Returning `null` can disguise an infrastructure failure as valid-looking data and push the error to a later step.
 
-## 13. Thu thập kết quả từng phần khi có nguồn tùy chọn
+## 13. Collecting Partial Results When Optional Sources Exist
 
-Nếu cần hiển thị dữ liệu còn lại dù một nguồn tùy chọn lỗi, tạo một kiểu kết quả có cả value và error:
+If remaining data should still be displayed when an optional source fails, create a result type holding both value and error:
 
 ~~~java
 final class Outcome<T> {
@@ -363,7 +363,7 @@ final class Outcome<T> {
 }
 ~~~
 
-Tạo outcome:
+Build the outcome:
 
 ~~~java
 CompletableFuture<Outcome<String>> flags =
@@ -373,20 +373,20 @@ CompletableFuture<Outcome<String>> flags =
                         error == null ? null : unwrap(error)));
 ~~~
 
-Khi tất cả outcome hoàn tất, aggregate có thể quyết định hiển thị cảnh báo, bỏ phần flags hoặc dùng fallback đã được nghiệp vụ phê duyệt.
+Once all outcomes complete, the aggregate can decide whether to display a warning, omit the flags section, or apply an approved business fallback.
 
-**Giữ lại thông tin lỗi để quan sát.** Một fallback hợp lệ nên có metric/log cho biết nguồn nào đang lỗi và trong bao lâu; đừng che lỗi vĩnh viễn bằng một giá trị mặc định.
+**Keep error visibility.** A valid fallback should emit metrics/logs indicating which source is failing and for how long; never mask persistent outages behind a default value.
 
-Với nguồn bắt buộc, không chuyển exception thành Outcome success trừ khi tầng nghiệp vụ đã có một policy rõ ràng để xử lý kết quả thiếu.
+For required sources, do not turn an exception into a successful `Outcome` unless the business layer defines an explicit policy for missing results.
 
-## 14. whenComplete, handle và exceptionally khác nhau
+## 14. Differences Between `whenComplete`, `handle`, and `exceptionally`
 
-- **whenComplete:** quan sát kết quả/error; thường dùng metrics hoặc logging; stage trả về vẫn giữ kết quả/lỗi ban đầu, trừ khi callback tự ném lỗi.
-- **handle:** luôn nhận cả value và error, rồi tạo kết quả mới. Dùng khi thật sự cần chuyển đổi cả hai trường hợp.
-- **exceptionally:** chỉ chạy khi stage thất bại và có thể cung cấp fallback value.
-- **exceptionallyCompose:** có từ Java 12, dùng khi recovery cần trả một stage khác; không dùng nếu target Java 8.
+- **`whenComplete`:** observes result/error; commonly used for metrics or logging; the returned stage preserves the original result/error unless the callback itself throws.
+- **`handle`:** always receives both value and error and produces a new result. Use when transforming both outcomes.
+- **`exceptionally`:** runs only when the stage fails and can supply a fallback value.
+- **`exceptionallyCompose`:** introduced in Java 12, used when recovery must return another stage; do not use if targeting Java 8.
 
-Ví dụ logging:
+Logging example:
 
 ~~~java
 CompletableFuture<String> observed =
@@ -397,13 +397,13 @@ CompletableFuture<String> observed =
         });
 ~~~
 
-Nếu recordFailure có thể block hoặc ghi log chậm, cân nhắc callback async với executor riêng. Không để một callback metrics chậm chiếm thread hoàn tất response.
+If `recordFailure` can block or log slowly, consider an async callback on a separate executor. Never let a slow metrics callback stall the thread completing the response.
 
-**Đừng log token, header Authorization, dữ liệu cá nhân hoặc toàn bộ response nhạy cảm.** Log correlation ID, endpoint category, status, duration và loại lỗi đủ để chẩn đoán.
+**Never log tokens, `Authorization` headers, personal data, or full sensitive payloads.** Log correlation ID, endpoint category, status, duration, and error class for diagnosis.
 
-## 15. Cancellation là best effort, không phải rollback
+## 15. Cancellation Is Best Effort, Not a Rollback
 
-Nếu deadline tổng hết hạn hoặc một dependency bắt buộc thất bại, có thể yêu cầu hủy các request còn lại:
+If the overall deadline expires or a required dependency fails, you can request cancellation of remaining requests:
 
 ~~~java
 profile.cancel(true);
@@ -411,48 +411,48 @@ orders.cancel(true);
 flags.cancel(true);
 ~~~
 
-Với CompletableFuture nói chung, cancel được biểu diễn như exceptional completion; nó không có quyền điều khiển trực tiếp mọi computation phía sau.
+For `CompletableFuture` in general, `cancel` is represented as exceptional completion; it does not directly control arbitrary underlying computations.
 
-Với future do HttpClient.sendAsync trả về, implementation JDK có thể cố gắng hủy HTTP exchange khi gọi cancel(true), nhưng **không bảo đảm server chưa nhận hoặc chưa xử lý request**. Tài nguyên cũng có thể được giải phóng bất đồng bộ.
+For futures returned by `HttpClient.sendAsync`, the JDK implementation may attempt to cancel the HTTP exchange when `cancel(true)` is called, yet **there is no guarantee the server has not already received or processed the request**. Underlying resources may also be released asynchronously.
 
-Vì vậy:
+Therefore:
 
-- Không coi cancel là rollback giao dịch phía server.
-- Không retry POST/payment/create chỉ vì caller đã timeout.
-- Dùng idempotency key hoặc operation ID khi nghiệp vụ cần retry an toàn.
-- Phân biệt "caller không còn chờ" với "remote side effect đã dừng".
-- Đặt timeout ở cả client và service/dependency nếu có thể.
+- Never treat `cancel` as a server-side transaction rollback.
+- Never retry `POST`/payment/create requests merely because the caller timed out.
+- Use idempotency keys or operation IDs when safe retries are required.
+- Distinguish "caller stopped waiting" from "remote side effect stopped."
+- Set timeouts on both client and service/dependency sides when possible.
 
-Nếu cần hủy toàn bộ fan-out khi một request bắt buộc lỗi, đăng ký policy rõ ràng bằng whenComplete và cancel các future còn lại. Nếu muốn partial result, đừng hủy các nguồn còn lại quá sớm.
+If the entire fan-out must cancel when a required request fails, register an explicit `whenComplete` policy to cancel the remaining futures. If partial results are desired, do not cancel remaining sources prematurely.
 
-## 16. Không chặn executor bằng get/join lồng nhau
+## 16. Do Not Block Executor Threads with Nested `get`/`join`
 
-Lỗi dễ gặp:
+Common pitfall:
 
 ~~~java
 CompletableFuture<Result> result =
         CompletableFuture.supplyAsync(() -> {
-            // Không tốt: block một worker trong lúc chờ task khác.
+            // Bad: blocks a worker thread while waiting on another task.
             return anotherFuture.join();
         }, smallExecutor);
 ~~~
 
-Nếu task đang chờ được submit vào chính pool nhỏ đó, toàn bộ worker có thể bị block và task cần thiết không có cơ hội chạy. Đây là một dạng thread starvation/deadlock.
+If the awaited task is submitted to that same small pool, all workers can block while the awaited task never gets a thread to run. This is a form of thread starvation/deadlock.
 
-Ưu tiên nối stage:
+Prefer stage composition:
 
 ~~~java
 CompletableFuture<Result> result =
         firstFuture.thenCompose(this::loadNextAsync);
 ~~~
 
-**join sau allOf** trong bước aggregate là một trường hợp khác: khi allOf đã hoàn tất bình thường, các future con đã hoàn tất nên join không còn phải chờ I/O. Dù vậy, có thể giữ code gọn bằng cách đọc các giá trị trong callback đó.
+**`join` after `allOf`** inside the aggregation callback is different: once `allOf` completes normally, all child futures are already done, so `join` does not wait on I/O again. Keeping the reads inside that callback remains clean.
 
-Boundary đồng bộ ở main/request thread có thể dùng get(timeout), nhưng không nên block một worker của executor đang phải thực hiện chính future mà nó chờ.
+Synchronous boundaries on a main/request thread can use `get(timeout)`, but never block an executor worker that may be needed to execute the very future it is waiting on.
 
-## 17. Executor riêng và queue có giới hạn
+## 17. Dedicated Executor and Bounded Queue
 
-Một ví dụ ThreadPoolExecutor cho tác vụ async/dependent:
+An example `ThreadPoolExecutor` for async/dependent tasks:
 
 ~~~java
 ThreadPoolExecutor ioExecutor = new ThreadPoolExecutor(
@@ -465,22 +465,22 @@ ThreadPoolExecutor ioExecutor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-Các thông số cần quyết định theo workload:
+Parameters to tune based on workload:
 
-- **Core/max workers:** số task có thể được executor thực thi đồng thời.
-- **Queue capacity:** số task có thể chờ trước khi hệ thống bão hòa.
-- **ThreadFactory:** tên thread, daemon policy và context cần thiết.
-- **RejectedExecutionHandler:** ứng xử khi queue đầy hoặc executor đã shutdown.
+- **Core/max workers:** how many tasks the executor can execute concurrently.
+- **Queue capacity:** how many tasks can wait before saturation.
+- **ThreadFactory:** thread names, daemon policy, and needed context.
+- **RejectedExecutionHandler:** behavior when the queue is full or the executor is shut down.
 
-**newFixedThreadPool(n)** dùng số worker cố định nhưng shared queue không giới hạn dung lượng. Nếu submit nhanh hơn tốc độ xử lý, queue có thể tăng và tiêu thụ heap.
+**`newFixedThreadPool(n)`** uses a fixed worker count but an unbounded shared queue. If submissions outpace execution, the queue can grow and consume heap.
 
-Bounded queue giúp giới hạn backlog. AbortPolicy ném RejectedExecutionException để caller nhận biết hệ thống không nhận thêm task. CallerRunsPolicy có thể tạo backpressure bằng cách cho thread submit chạy task; chỉ chọn nếu việc làm chậm caller là an toàn.
+A bounded queue caps backlog. `AbortPolicy` throws `RejectedExecutionException` so callers immediately observe overload. `CallerRunsPolicy` applies backpressure by running the task on the submitting thread; choose it only if slowing the caller thread is safe.
 
-**Executor queue không đồng nghĩa giới hạn số HTTP request đang in-flight.** HttpClient có transport/connection management riêng. Nếu API ngoài chỉ cho phép tối đa N request đồng thời, hãy giới hạn ở boundary dependency bằng Semaphore, rate limiter hoặc bulkhead phù hợp.
+**Executor queue capacity does not equal a cap on in-flight HTTP requests.** `HttpClient` manages transport and connections separately. If a downstream API permits at most `N` concurrent requests, enforce that at the dependency boundary with a `Semaphore`, rate limiter, or bulkhead.
 
-## 18. Semaphore giới hạn số lời gọi tới dependency
+## 18. Using `Semaphore` to Limit Calls to a Dependency
 
-Một ví dụ admission control không block thread chờ permit:
+A non-blocking admission-control example:
 
 ~~~java
 Semaphore permits = new Semaphore(20);
@@ -503,84 +503,84 @@ try {
 response.whenComplete((value, error) -> permits.release());
 ~~~
 
-Đoạn này là snippet cần client, request và Semaphore được tạo trong scope quản lý. Permit được giữ đến khi future response hoàn tất và được giải phóng trong cả trường hợp thành công/lỗi.
+This snippet assumes `client`, `request`, and `Semaphore` exist in the managed scope. The permit is held until the response future completes and is released on both success and failure.
 
-Nếu dùng streaming body handler, cần xác định thời điểm body thực sự được đọc/đóng trước khi giải phóng permit; future có thể hoàn tất khi stream đã được trao cho caller nhưng caller vẫn còn đọc body.
+When using streaming body handlers, define when the body is actually consumed/closed before releasing the permit; the response future may complete as soon as the stream is handed to the caller while the caller is still reading the body.
 
-Giới hạn concurrency phải theo quota/connection/downstream capacity. Không đặt 20 chỉ vì ví dụ dùng 20; đo và cấu hình theo dependency thực tế.
+Concurrency limits must match downstream quotas, connections, and capacity. Do not set 20 just because the example uses 20; measure and tune against the real dependency.
 
-## 19. Giữ mỗi request độc lập và tránh shared mutable state
+## 19. Keep Requests Independent and Avoid Shared Mutable State
 
-Nhiều callback có thể chạy trên nhiều thread. Không sửa chung một ArrayList/HashMap hoặc object mutable không thread-safe từ các stage.
+Multiple callbacks can run on different threads. Never mutate a shared non-thread-safe `ArrayList`, `HashMap`, or mutable object across stages.
 
-Ưu tiên:
+Prefer:
 
-- Truyền immutable request context qua tham số/stage.
-- Mỗi request dùng dữ liệu riêng.
-- Tổng hợp kết quả ở một stage cuối.
-- Dùng concurrent collection/atomic primitive chỉ khi thật sự cần shared state.
-- Không chia sẻ JDBC Connection đang được dùng đồng thời; lấy connection riêng từ DataSource/pool cho mỗi tác vụ và đóng đúng lifecycle.
+- Passing immutable request context via parameters/stages.
+- Giving each request isolated data.
+- Aggregating results in a single final stage.
+- Using concurrent collections or atomic primitives only when shared state is genuinely required.
+- Never sharing a single JDBC `Connection` across concurrent futures; acquire and close a separate connection from the `DataSource`/pool per task.
 
-**Đừng dựa vào ThreadLocal như thể mọi stage sẽ chạy cùng một thread.** Async continuation có thể chạy trên executor khác. Với tracing/security context, dùng cơ chế context propagation của framework hoặc truyền context tường minh; không sao chép secret vào log.
+**Do not rely on `ThreadLocal` as if every stage runs on the same thread.** Async continuations can hop to another executor thread. For tracing/security context, use framework context propagation or pass context explicitly; never copy secrets into logs.
 
-## 20. BodyHandler và kích thước response
+## 20. `BodyHandler` and Response Size
 
-Ví dụ trong bài dùng:
+Examples here use:
 
 ~~~java
 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
 ~~~
 
-Cách này tiện khi response body vừa phải và cần xử lý như String. Body được đọc vào bộ nhớ; nhiều response lớn cùng lúc có thể làm heap tăng mạnh.
+This is convenient when response bodies are moderate and needed as a `String`. The body is buffered in memory; many large responses concurrently can spike heap usage.
 
-Với body lớn:
+For large bodies:
 
-- Dùng BodyHandlers.ofFile để ghi response ra file.
-- Dùng BodyHandlers.ofInputStream khi muốn tự quản lý streaming; luôn đóng stream.
-- Dùng custom BodySubscriber nếu cần flow control/stream processing cụ thể.
-- Đặt giới hạn kích thước response theo nghiệp vụ.
-- Không giữ tất cả response body trong memory chỉ để chờ allOf nếu có thể xử lý/ghi từng phần an toàn.
+- Use `BodyHandlers.ofFile` to stream the response to disk.
+- Use `BodyHandlers.ofInputStream` when managing streaming manually; always close the stream.
+- Use a custom `BodySubscriber` when custom flow control or stream processing is required.
+- Enforce response size limits per business rules.
+- Avoid buffering all response bodies in memory merely to wait for `allOf` if safe incremental processing/writing is possible.
 
-Nếu dùng BodyHandlers.ofInputStream, phải đóng hoặc đọc stream đến hết để request/body resource hoàn tất. Không bỏ quên stream khi future đã trả response.
+When using `BodyHandlers.ofInputStream`, close or fully drain the stream so request/body resources are released. Never abandon the stream once the future returns the response.
 
-## 21. Retry và backoff khi nhiều dịch vụ cùng lỗi
+## 21. Retries and Backoff When Multiple Services Fail Together
 
-Nếu nhiều dependency timeout cùng lúc, retry đồng loạt có thể tạo thêm một đợt tải lớn vào hệ thống đang quá tải.
+If multiple dependencies time out simultaneously, immediate synchronized retries can send another wave of traffic into an already overloaded system.
 
-Retry nên có:
+Retries should include:
 
-- Số lần tối đa nhỏ và được cấu hình.
-- Exponential backoff và jitter.
-- Tổng deadline không vượt SLA của request cha.
-- Phân loại lỗi retryable/non-retryable.
-- Idempotency key cho operation có side effect.
-- Circuit breaker/rate limit nếu dependency suy giảm kéo dài.
-- Metric cho retry count và retry success.
+- A small, configurable max attempt count.
+- Exponential backoff and jitter.
+- Overall deadline not exceeding the parent request SLA.
+- Classification of retryable vs. non-retryable errors.
+- Idempotency keys for side-effecting operations.
+- Circuit breakers or rate limits during prolonged degradation.
+- Metrics for retry counts and retry success.
 
-Không dùng Thread.sleep trong callback trên I/O executor để chờ backoff. Dùng scheduler/delayed execution hoặc resilience library đã được kiểm chứng. CompletableFuture.delayedExecutor và orTimeout có từ Java 9; target Java 8 cần ScheduledExecutorService hoặc thư viện tương thích.
+Never call `Thread.sleep` inside an I/O executor callback to wait for backoff. Use a scheduler/delayed execution or a proven resilience library. `CompletableFuture.delayedExecutor` and `orTimeout` were added in Java 9; Java 8 targets need `ScheduledExecutorService` or a compatible library.
 
-**Không retry HTTP 400/validation error một cách máy móc.** Không retry một lệnh ghi tiền/đặt hàng nếu chưa có idempotency contract.
+**Never blindly retry HTTP 400/validation errors.** Never retry payment or order-creation writes without an idempotency contract.
 
-## 22. Lifecycle: ai sở hữu client và executor?
+## 22. Lifecycle: Who Owns the Client and Executor?
 
-Một service nên có lifecycle rõ ràng:
+A service should define a clear lifecycle:
 
-1. Tạo HttpClient một lần cho phạm vi service/application.
-2. Tạo hoặc nhận executor được quản lý bởi application/container.
-3. Mỗi request tạo các CompletableFuture mới, không tạo pool mới.
-4. Khi shutdown, ngừng nhận request mới.
-5. Đợi/cancel các request đang chạy theo policy.
-6. Đóng body stream nếu có.
-7. Đóng HttpClient trên Java 21+; trên Java 11–20, đợi request hoàn tất và quản lý executor được cung cấp.
-8. Shutdown executor mà service sở hữu và await termination.
+1. Create `HttpClient` once per service/application scope.
+2. Create or receive an application/container-managed executor.
+3. Create new `CompletableFuture`s per request, never a new pool per request.
+4. On shutdown, stop accepting new requests.
+5. Wait for or cancel in-flight requests per policy.
+6. Close any open body streams.
+7. Close `HttpClient` on Java 21+; on Java 11–20, wait for requests to finish and manage the supplied executor.
+8. Shut down executors owned by the service and await termination.
 
-**Không shutdown executor ngay sau khi submit request.** Client vẫn có thể cần executor để chạy callback hoặc hoàn tất future.
+**Never shut down an executor immediately after submitting a request.** The client may still need the executor to run callbacks or complete futures.
 
-Không shutdown executor được inject từ framework hoặc chia sẻ với component khác; chỉ owner mới chịu trách nhiệm đóng resource.
+Never shut down an executor injected by a framework or shared with other components; only the owner is responsible for closing resources.
 
-## 23. Java 21+: virtual threads là một lựa chọn cho blocking I/O
+## 23. Java 21+: Virtual Threads as an Option for Blocking I/O
 
-Java 21+ có virtual threads, phù hợp cho nhiều tác vụ dành phần lớn thời gian chờ I/O. Có thể viết blocking code theo thread-per-task:
+Java 21+ provides virtual threads, well suited for tasks that spend most of their time waiting on I/O. You can write blocking code in a thread-per-task style:
 
 ~~~java
 try (ExecutorService executor =
@@ -595,24 +595,24 @@ try (ExecutorService executor =
 }
 ~~~
 
-Virtual threads giúp tăng khả năng scale concurrency cho blocking I/O; **không làm CPU code chạy nhanh hơn** và không làm downstream tăng quota/connection. Không pool virtual threads như platform thread pool; mỗi task có thể có virtual thread riêng, còn giới hạn dependency dùng Semaphore/connection pool.
+Virtual threads improve concurrency scalability for blocking I/O; **they do not make CPU code faster** and do not increase downstream quotas or connection limits. Do not pool virtual threads like platform thread pools; each task can get its own virtual thread while downstream limits use `Semaphore`s or connection pools.
 
-Nếu ứng dụng đã dùng HttpClient.sendAsync và CompletionStage, tiếp tục async pipeline là hợp lý. Tránh trộn một framework async với blocking code tùy tiện. Nếu blocking code đơn giản hơn và runtime Java 21+, virtual threads có thể là phương án dễ đọc hơn.
+If an application already uses `HttpClient.sendAsync` and `CompletionStage`, continuing the async pipeline is sensible. Avoid haphazardly mixing an async framework with blocking calls. When simpler blocking code is preferable and the runtime is Java 21+, virtual threads can be a more readable option.
 
-## 24. Chương trình Java 17+ hoàn chỉnh: fan-out HTTP, fan-in, lỗi và timeout
+## 24. Complete Java 17+ Program: HTTP Fan-Out, Fan-In, Errors, and Timeouts
 
-Chương trình dưới đây tạo HTTP server cục bộ trong cùng JVM, nên không cần Internet hoặc API key. Ba endpoint profile/orders/flags chờ nhau cùng được gọi, giúp xác minh các request được khởi chạy chồng lấp.
+The program below launches a local HTTP server inside the same JVM, requiring no Internet access or API keys. The three endpoints `profile`/`orders`/`flags` wait for each other to arrive concurrently, proving the requests overlap.
 
-Chương trình dùng:
+The program uses:
 
-- **HttpClient.sendAsync** để gửi ba request độc lập.
-- **ThreadPoolExecutor** riêng cho tác vụ async/dependent của HttpClient, queue giới hạn 32.
-- **parseExecutor** riêng cho kiểm tra status và tổng hợp response.
-- **CompletableFuture.allOf** để fan-in.
-- Timeout từng request, kiểm tra HTTP 503 và fallback cho nguồn tùy chọn.
-- Shutdown/await cho executor và local server.
+- **`HttpClient.sendAsync`** to launch three independent requests.
+- A dedicated **`ThreadPoolExecutor`** for `HttpClient`'s async/dependent tasks, with a bounded queue of 32.
+- A dedicated **`parseExecutor`** for status checks and response aggregation.
+- **`CompletableFuture.allOf`** for fan-in.
+- Per-request timeouts, HTTP 503 validation, and optional-source fallback.
+- Clean shutdown/await for executors and the local server.
 
-Lưu tệp **CompletableFutureIoDemo.java**:
+Save file **`CompletableFutureIoDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -847,14 +847,14 @@ public class CompletableFutureIoDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac --release 17 --add-modules jdk.httpserver CompletableFutureIoDemo.java
 java --add-modules jdk.httpserver CompletableFutureIoDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 dashboard: profile=ada | orders=3 | flags=beta
@@ -867,17 +867,17 @@ request timeout observed: true
 executors terminated: true
 ~~~
 
-Ba endpoint chính dùng CountDownLatch: mỗi handler đợi đến khi cả ba request tới server. Dòng **all three requests overlapped: true** chứng minh chương trình đã khởi chạy ba request trước khi chờ kết quả.
+The three primary endpoints use a `CountDownLatch`: each handler waits until all three requests have arrived at the server. The line **`all three requests overlapped: true`** proves the program launched all three requests before waiting for results.
 
-Ví dụ này kiểm chứng fan-out/fan-in, status handling, timeout và executor lifecycle trong môi trường local. Nó không đo tốc độ mạng production và không khẳng định số worker/queue 4/32 là cấu hình tối ưu cho mọi hệ thống.
+This example verifies fan-out/fan-in, status handling, timeouts, and executor lifecycle in a local environment. It does not measure production network speed and does not claim a 4/32 worker/queue configuration is optimal for all systems.
 
-## 25. Ví dụ Java 8: CompletableFuture với executor riêng cho nhiều I/O
+## 25. Java 8 Example: `CompletableFuture` with a Dedicated Executor for Multiple I/O Calls
 
-Java 8 chưa có java.net.http.HttpClient. Tuy nhiên, CompletableFuture.supplyAsync, allOf và ExecutorService đã có từ Java 8. Mẫu phù hợp là đưa các lời gọi blocking của client/DAO hiện có vào executor riêng.
+Java 8 does not include `java.net.http.HttpClient`. However, `CompletableFuture.supplyAsync`, `allOf`, and `ExecutorService` have been available since Java 8. The right pattern is to submit blocking calls of an existing client/DAO to a dedicated executor.
 
-Chương trình sau dùng ba file local để kiểm chứng API và cách ghép kết quả, hoàn toàn tương thích Java 8. Trong ứng dụng thật, hàm read có thể được thay bằng lời gọi JDBC hoặc HTTP client blocking đã cấu hình timeout.
+The program below uses three local files to verify the API and result aggregation, fully compatible with Java 8. In a real application, `read` can be replaced with JDBC calls or a blocking HTTP client configured with timeouts.
 
-Lưu tệp **CompletableFutureJava8FileDemo.java**:
+Save file **`CompletableFutureJava8FileDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -956,16 +956,16 @@ public class CompletableFutureJava8FileDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK mới ở target Java 8:
+Compile/run with a modern JDK targeting Java 8:
 
 ~~~bash
 javac --release 8 CompletableFutureJava8FileDemo.java
 java CompletableFutureJava8FileDemo
 ~~~
 
-Trên chính JDK 8, dùng javac/java trực tiếp vì tùy chọn --release được bổ sung ở JDK sau.
+On JDK 8 itself, invoke `javac`/`java` directly since `--release` was added in a later JDK.
 
-**Stdout đã kiểm chứng với javac --release 8:**
+**Verified stdout with `javac --release 8`:**
 
 ~~~text
 Java 8 I/O result: profile=ada | orders=3 | flags=beta
@@ -973,7 +973,7 @@ all futures complete: true
 Java 8 executor terminated: true
 ~~~
 
-Khi thay file I/O bằng JDBC hoặc HTTP client blocking:
+When replacing file I/O with JDBC or a blocking HTTP client:
 
 ~~~java
 CompletableFuture<User> user =
@@ -987,187 +987,187 @@ CompletableFuture<List<Order>> orders =
                 ioExecutor);
 ~~~
 
-Đây là snippet cần repository và executor được cấu hình. Mỗi repository call phải quản lý connection/resource đúng cách; không chia sẻ một JDBC Connection đang được dùng đồng thời giữa nhiều future. Với HTTP client blocking, thiết lập connect/read timeout ở client đó trước khi đưa vào executor.
+This snippet assumes configured repositories and an executor. Each repository call must manage its connection/resources properly; never share a JDBC `Connection` concurrently across multiple futures. For a blocking HTTP client, configure connect/read timeouts on that client before submitting to the executor.
 
-## 26. Java 8 và Java 11+ khác nhau ở đâu?
+## 26. How Do Java 8 and Java 11+ Differ Here?
 
-| Khả năng | Java 8 | Java 11+ |
+| Capability | Java 8 | Java 11+ |
 | --- | --- | --- |
-| CompletableFuture / CompletionStage | Có | Có |
-| supplyAsync với Executor | Có | Có |
-| allOf / anyOf | Có | Có |
-| thenCompose / thenCombine / handle | Có | Có |
-| HttpClient trong JDK | Chưa có | Có từ Java 11 |
-| HttpClient.sendAsync | Chưa có | Có từ Java 11 |
-| HttpRequest.timeout | Chưa có | Có từ Java 11 |
-| CompletableFuture.orTimeout | Chưa có | Có từ Java 9 |
-| HttpClient.close / AutoCloseable | Chưa có | Có từ Java 21 |
+| `CompletableFuture` / `CompletionStage` | Yes | Yes |
+| `supplyAsync` with `Executor` | Yes | Yes |
+| `allOf` / `anyOf` | Yes | Yes |
+| `thenCompose` / `thenCombine` / `handle` | Yes | Yes |
+| Built-in JDK `HttpClient` | Not present | Since Java 11 |
+| `HttpClient.sendAsync` | Not present | Since Java 11 |
+| `HttpRequest.timeout` | Not present | Since Java 11 |
+| `CompletableFuture.orTimeout` | Not present | Since Java 9 |
+| `HttpClient.close` / `AutoCloseable` | Not present | Since Java 21 |
 
-Nếu runtime là Java 8, chọn client/driver được hỗ trợ trên Java 8 và chạy blocking call trên executor riêng có giới hạn. Nếu runtime Java 11+, HttpClient.sendAsync cung cấp HTTP asynchronous API tích hợp JDK.
+If your runtime is Java 8, select a client/driver supported on Java 8 and run blocking calls on a dedicated bounded executor. On Java 11+, `HttpClient.sendAsync` provides a JDK-native asynchronous HTTP API.
 
-**Không biên dịch code HttpClient rồi kỳ vọng chạy trên Java 8.** Tách module/source set theo target JDK hoặc dùng abstraction transport để code orchestration không phụ thuộc vào một HTTP API cụ thể.
+**Never compile `HttpClient` code and expect it to run on Java 8.** Separate modules/source sets per target JDK or use a transport abstraction so orchestration code does not depend on one specific HTTP API.
 
-## 27. Context propagation, tracing và logging
+## 27. Context Propagation, Tracing, and Logging
 
-Một request tổng hợp thường có correlation ID, trace/span, tenant ID và deadline. Khi tạo nhiều future, cần bảo đảm context đi theo các stage:
+An aggregated request often carries a correlation ID, trace/span, tenant ID, and deadline. When launching multiple futures, ensure context flows across stages:
 
-- Gắn trace context vào HTTP headers của từng request.
-- Dùng context propagation do framework hỗ trợ khi callback chuyển thread.
-- Truyền request-scoped data qua object immutable hoặc tham số.
-- Ghi metric cho từng dependency và cho aggregate.
-- Không phụ thuộc vào ThreadLocal nếu framework không bảo đảm context propagation.
-- Không ghi token, cookie, secret hoặc payload nhạy cảm vào log.
+- Attach trace context to HTTP headers on each outgoing request.
+- Use framework-supported context propagation when callbacks switch threads.
+- Pass request-scoped data via immutable objects or method parameters.
+- Record metrics per dependency and for the aggregate.
+- Never rely on `ThreadLocal` unless the framework guarantees context propagation.
+- Never write tokens, cookies, secrets, or sensitive payloads to logs.
 
-Nên phân biệt metric theo endpoint/dependency: request count/status, request latency/timeout, retry/cancellation, queue depth/active workers, tổng thời gian fan-out/fan-in và số aggregate thành công/thất bại/partial result.
+Track metrics per endpoint/dependency: request count/status, request latency/timeouts, retries/cancellations, queue depth/active workers, total fan-out/fan-in duration, and aggregate success/failure/partial-result counts.
 
-Một dashboard tổng thể có thể nhanh hơn nhưng vẫn che một dependency thường xuyên chậm. Ghi latency riêng từng future giúp biết nguồn nào chi phối tail latency.
+An overall dashboard average may look fast while hiding one consistently slow dependency. Recording per-future latency reveals which source dominates tail latency.
 
-## 28. Test đúng và test hiệu năng
+## 28. Correctness Testing and Performance Testing
 
-**Correctness test:**
+**Correctness tests:**
 
-- Tất cả endpoint trả thành công.
-- Một endpoint trả 404/503.
-- Một endpoint timeout.
-- Nguồn optional lỗi nhưng aggregate vẫn có fallback hợp lệ.
-- Nhiều future hoàn tất theo thứ tự khác nhau.
-- Response rỗng, body lớn hoặc JSON không hợp lệ.
-- Cancellation xảy ra khi request đang chạy.
-- Executor queue đầy hoặc executor đã shutdown.
-- Tổng hợp không làm mất hoặc trộn dữ liệu giữa user/tenant.
+- All endpoints succeed.
+- One endpoint returns 404/503.
+- One endpoint times out.
+- An optional source fails while the aggregate returns a valid fallback.
+- Multiple futures complete in different orders.
+- Empty responses, large bodies, or invalid JSON.
+- Cancellation occurs while requests are in flight.
+- Executor queue is full or executor has shut down.
+- Aggregation never drops or mixes data across users/tenants.
 
-**Test concurrency:** có thể dùng local HTTP server, barrier/latch hoặc stub để xác minh các lời gọi độc lập được khởi chạy chồng lấp. Không chỉ kiểm tra thời gian wall-clock của một lần chạy.
+**Concurrency testing:** use a local HTTP server, barriers/latches, or stubs to prove independent calls overlap in flight. Do not rely solely on wall-clock timing of a single run.
 
-**Test hiệu năng:** so sánh tuần tự với fan-out/fan-in dưới cùng input, cùng server/dependency, cùng timeout và cùng tải. Đo p50/p95/p99, throughput, error rate, queue depth và memory. Một chương trình local chứng minh cơ chế hoạt động không phải benchmark production.
+**Performance testing:** compare sequential vs. fan-out/fan-in using the same input, server/dependencies, timeouts, and load. Measure p50/p95/p99, throughput, error rate, queue depth, and memory. A local demo proving concurrency mechanics is not a production benchmark.
 
-## 29. Các lỗi phổ biến khi ghép nhiều I/O
+## 29. Common Mistakes When Combining Multiple I/O Calls
 
-1. **Gọi get/join sau mỗi sendAsync.** Làm request chạy tuần tự.
-2. **Dùng common pool cho mọi callback async.** Workload không liên quan có thể tranh chấp.
-3. **Không truyền executor cho thenApplyAsync/thenComposeAsync quan trọng.** Callback rơi về default async executor.
-4. **Tạo HttpClient mới cho từng request.** Mất lợi ích connection reuse.
-5. **Tạo ExecutorService mới cho mỗi request.** Tăng thread và làm khó lifecycle.
-6. **Shutdown executor ngay sau submit.** Các callback còn cần executor để hoàn tất.
-7. **Dùng queue không giới hạn cho producer nhanh.** Backlog có thể làm heap tăng.
-8. **Cho rằng bounded queue tự giới hạn HTTP in-flight.** Cần limiter/semaphore ở boundary downstream.
-9. **Không đặt request timeout.** Một dependency treo có thể giữ aggregate rất lâu.
-10. **Nhầm connectTimeout với request timeout.** Hai phạm vi khác nhau.
-11. **Không kiểm tra statusCode.** HTTP 503 vẫn có thể là response hoàn tất bình thường.
-12. **Nghĩ allOf trả list kết quả.** Nó chỉ trả CompletableFuture<Void>.
-13. **Nghĩ allOf tự cancel sibling khi một future lỗi.** Cần policy cancel rõ ràng.
-14. **Dùng exceptionally trả null cho mọi lỗi.** Che lỗi và tạo dữ liệu không rõ nghĩa.
-15. **Block trong callback đang chạy trên I/O executor.** Làm nghẽn worker.
-16. **Block chờ task con trên cùng pool nhỏ.** Có thể gây starvation/deadlock.
-17. **Chia sẻ mutable collection giữa callbacks.** Có thể race hoặc sai dữ liệu.
-18. **Không kiểm tra response size.** Nhiều body lớn cùng lúc gây heap pressure.
-19. **Không đóng streaming response body.** Resource có thể bị giữ lại.
-20. **Retry vô hạn hoặc không có jitter.** Làm dependency quá tải hơn.
-21. **Coi cancel là remote operation đã dừng.** Server có thể đã xử lý request.
-22. **Retry lệnh ghi không idempotent.** Có thể tạo side effect trùng.
-23. **Dựa vào ThreadLocal qua nhiều async stage.** Context có thể mất hoặc trộn.
-24. **Log toàn bộ request/response.** Có nguy cơ lộ credential hoặc dữ liệu nhạy cảm.
-25. **Chỉ test happy path.** Lỗi một dependency có thể làm aggregate hỏng.
-26. **Dùng CompletableFuture chỉ để bọc một method đơn giản.** Tăng độ phức tạp mà không có lợi ích.
-27. **Không đo tail latency từng dependency.** Một nguồn chậm có thể chi phối cả dashboard.
+1. **Calling `get`/`join` after every `sendAsync`.** Serializes requests.
+2. **Using the common pool for all async callbacks.** Unrelated workloads can contend.
+3. **Omitting the executor on critical `thenApplyAsync`/`thenComposeAsync`.** Callbacks fall back to the default async executor.
+4. **Creating a new `HttpClient` per request.** Loses connection reuse benefits.
+5. **Creating a new `ExecutorService` per request.** Spawns threads and complicates lifecycle management.
+6. **Shutting down the executor right after submission.** Callbacks still need the executor to complete.
+7. **Using an unbounded queue with fast producers.** Backlog can grow and exhaust heap.
+8. **Assuming a bounded executor queue limits in-flight HTTP requests.** Use a limiter/semaphore at the downstream boundary.
+9. **Not setting a request timeout.** A hung dependency can stall the aggregate indefinitely.
+10. **Confusing `connectTimeout` with request timeout.** They cover different scopes.
+11. **Ignoring `statusCode`.** HTTP 503 can still complete normally at the transport level.
+12. **Thinking `allOf` returns a list of results.** It returns `CompletableFuture<Void>`.
+13. **Thinking `allOf` cancels siblings when one future fails.** Define an explicit cancellation policy.
+14. **Using `exceptionally` returning `null` for all errors.** Masks failures and produces ambiguous data.
+15. **Blocking inside callbacks on an I/O executor.** Starves workers.
+16. **Blocking on child tasks inside the same small pool.** Can cause starvation/deadlock.
+17. **Sharing mutable collections across callbacks.** Causes races or corrupted results.
+18. **Unchecked response sizes.** Many large bodies in parallel create heap pressure.
+19. **Failing to close streaming response bodies.** Leaks resources.
+20. **Unbounded retries or retries without jitter.** Overwhelms degraded dependencies further.
+21. **Assuming `cancel` stops remote server processing.** The server may already have processed the request.
+22. **Retrying non-idempotent writes.** Can create duplicate side effects.
+23. **Relying on `ThreadLocal` across async stages.** Context can be lost or mixed.
+24. **Logging full requests/responses.** Risks leaking credentials or sensitive data.
+25. **Testing only the happy path.** One failing dependency can break the aggregate.
+26. **Using `CompletableFuture` just to wrap a trivial method.** Adds complexity with no benefit.
+27. **Not measuring per-dependency tail latency.** One slow source can dominate dashboard latency.
 
-## 30. Quy trình triển khai có thể lặp lại
+## 30. Repeatable Implementation Workflow
 
-1. Liệt kê các nguồn I/O và dependency giữa chúng.
-2. Xác định nguồn bắt buộc và nguồn tùy chọn.
-3. Tạo baseline tuần tự để xác nhận kết quả nghiệp vụ.
-4. Chọn transport API đúng phiên bản JDK.
-5. Tạo HttpClient tái sử dụng và executor được quản lý theo lifecycle.
-6. Giới hạn queue, downstream concurrency, request timeout và overall deadline.
-7. Khởi chạy các request độc lập trước khi chờ.
-8. Dùng thenCompose cho dependency chain, allOf/thenCombine cho fan-in.
-9. Kiểm tra HTTP status, parse response trên executor phù hợp.
-10. Xử lý required/optional failure theo policy.
-11. Định nghĩa cancellation, retry, idempotency và partial result.
-12. Test happy path, timeout, 4xx/5xx, queue full và shutdown.
-13. Đo latency từng dependency và latency aggregate dưới tải.
-14. Chỉ tăng worker/queue khi metric chứng minh cấu hình hiện tại là bottleneck.
+1. List all I/O sources and the dependencies between them.
+2. Separate required sources from optional ones.
+3. Establish a sequential baseline to verify business output.
+4. Choose transport APIs matching the JDK version.
+5. Create a reusable `HttpClient` and lifecycle-managed executors.
+6. Bound queue capacity, downstream concurrency, request timeouts, and overall deadline.
+7. Launch independent requests before waiting.
+8. Use `thenCompose` for dependent chains and `allOf`/`thenCombine` for fan-in.
+9. Check HTTP statuses and parse responses on an appropriate executor.
+10. Handle required/optional failures according to policy.
+11. Define cancellation, retry, idempotency, and partial-result rules.
+12. Test happy path, timeouts, 4xx/5xx, queue saturation, and shutdown.
+13. Measure per-dependency and aggregate latency under load.
+14. Increase worker/queue sizes only when metrics prove current bounds are the bottleneck.
 
-## 31. Checklist trước khi đưa vào production
+## 31. Pre-Production Checklist
 
-**Dependency:** những request nào thực sự độc lập? Có bước nào cần kết quả của bước trước?
+**Dependencies:** which requests are truly independent? Which steps depend on an earlier result?
 
-**Executor:** ai sở hữu executor? Có truyền rõ executor cho callback async? Worker/queue có giới hạn và rejection policy?
+**Executors:** who owns the executor? Is an executor explicitly passed to async callbacks? Are worker/queue bounds and rejection policies configured?
 
-**Downstream:** connection pool, rate limit, quota và concurrency limit có được tôn trọng? Có Semaphore/bulkhead nếu cần?
+**Downstream:** are connection pools, rate limits, quotas, and concurrency limits respected? Are `Semaphore`s/bulkheads used where needed?
 
-**Timeout:** connect timeout, request timeout và overall deadline đã có? Timeout có kích hoạt cleanup/cancel đúng policy?
+**Timeouts:** are connect timeout, request timeout, and overall deadline set? Do timeouts trigger cleanup/cancellation per policy?
 
-**Failure:** status 4xx/5xx được phân loại? Required/optional dependency khác nhau? Error cause có được quan sát?
+**Failures:** are 4xx/5xx statuses classified? Are required and optional dependencies handled differently? Are error causes observable?
 
-**Cancellation/retry:** cancel có được hiểu là best effort? Side effect có idempotent? Retry có backoff/jitter/maximum attempts?
+**Cancellation/Retries:** is cancellation understood as best-effort? Are side effects idempotent? Do retries use backoff, jitter, and max attempts?
 
-**Resources:** body stream được đóng? Client/executor được đóng theo owner? Không shutdown resource còn được future sử dụng?
+**Resources:** are body streams closed? Are clients/executors closed by their owners? Are resources kept open until futures finish?
 
-**Thread safety:** context được truyền đúng? Không có shared mutable state hoặc JDBC Connection dùng đồng thời?
+**Thread safety:** is context propagated properly? Is there any shared mutable state or concurrent use of a JDBC `Connection`?
 
-**Observability:** có latency từng endpoint, aggregate latency, queue/rejection, timeout/retry/cancel metrics?
+**Observability:** are per-endpoint latency, aggregate latency, queue/rejection, and timeout/retry/cancel metrics collected?
 
-**Testing:** có test partial failure, status error, timeout, concurrency, overload và shutdown?
+**Testing:** are partial failures, error statuses, timeouts, concurrency overlap, overload, and shutdown tested?
 
-## 32. Bài tập và đáp án
+## 32. Exercises and Answers
 
-**1.** CompletableFuture có từ Java nào?  
-**Đáp án:** Java 8.
+**1.** Which Java version introduced `CompletableFuture`?  
+**Answer:** Java 8.
 
-**2.** JDK HttpClient có từ Java nào?  
-**Đáp án:** Java 11.
+**2.** Which Java version introduced JDK `HttpClient`?  
+**Answer:** Java 11.
 
-**3.** sendAsync trả về kiểu gì?  
-**Đáp án:** CompletableFuture<HttpResponse<T>>.
+**3.** What type does `sendAsync` return?  
+**Answer:** `CompletableFuture<HttpResponse<T>>`.
 
-**4.** Vì sao tạo cả ba future trước khi gọi get?  
-**Đáp án:** Để khởi chạy các request độc lập chồng lấp thay vì tuần tự.
+**4.** Why create all three futures before calling `get`?  
+**Answer:** To run independent requests concurrently instead of sequentially.
 
-**5.** allOf có trả về List kết quả không?  
-**Đáp án:** Không; nó trả CompletableFuture<Void>. Đọc từng future sau khi allOf hoàn tất.
+**5.** Does `allOf` return a `List` of results?  
+**Answer:** No; it returns `CompletableFuture<Void>`. Read each future after `allOf` completes.
 
-**6.** Khi nào dùng thenCompose?  
-**Đáp án:** Khi bước sau phụ thuộc kết quả bước trước và bản thân bước sau trả một stage/future khác.
+**6.** When should you use `thenCompose`?  
+**Answer:** When the next step depends on the prior result and itself returns another stage/future.
 
-**7.** Async method không truyền Executor thường dùng pool nào?  
-**Đáp án:** ForkJoinPool.commonPool.
+**7.** Which pool do async methods without an `Executor` normally use?  
+**Answer:** `ForkJoinPool.commonPool`.
 
-**8.** thenApply có luôn chạy trên executor được cấu hình cho HttpClient không?  
-**Đáp án:** Không; callback non-async có thể chạy trên thread hoàn tất stage trước hoặc caller thread.
+**8.** Does `thenApply` always run on `HttpClient`'s configured executor?  
+**Answer:** No; non-async callbacks may run on whichever thread completed the prior stage or on the caller thread.
 
-**9.** HTTP 503 có làm sendAsync exceptional tự động không?  
-**Đáp án:** Không nhất thiết; kiểm tra statusCode và áp dụng policy.
+**9.** Does HTTP 503 automatically cause `sendAsync` to fail exceptionally?  
+**Answer:** Not necessarily; inspect `statusCode` and apply policy.
 
-**10.** allOf có tự cancel các future còn lại khi một future lỗi không?  
-**Đáp án:** Không; phải xây dựng policy cancel nếu cần.
+**10.** Does `allOf` automatically cancel sibling futures when one fails?  
+**Answer:** No; implement an explicit cancellation policy if needed.
 
-**11.** CompletableFuture.cancel(true) có đảm bảo remote server ngừng xử lý không?  
-**Đáp án:** Không; cancellation của HttpClient là best effort.
+**11.** Does `CompletableFuture.cancel(true)` guarantee the remote server stops processing?  
+**Answer:** No; `HttpClient` cancellation is best effort.
 
-**12.** connectTimeout và HttpRequest.timeout khác nhau thế nào?  
-**Đáp án:** Một cái giới hạn thiết lập kết nối, cái còn lại giới hạn request/response.
+**12.** How do `connectTimeout` and `HttpRequest.timeout` differ?  
+**Answer:** One bounds connection establishment; the other bounds the request/response exchange.
 
-**13.** Vì sao không dùng queue không giới hạn?  
-**Đáp án:** Backlog có thể tăng liên tục và tiêu thụ heap khi producer nhanh hơn consumer.
+**13.** Why avoid unbounded queues?  
+**Answer:** Backlogs can grow indefinitely and exhaust heap when producers outpace consumers.
 
-**14.** Bounded executor queue có giới hạn số HTTP request in-flight không?  
-**Đáp án:** Không trực tiếp; dùng Semaphore/rate limiter nếu cần giới hạn downstream concurrency.
+**14.** Does a bounded executor queue limit in-flight HTTP requests?  
+**Answer:** Not directly; use a `Semaphore`/rate limiter to cap downstream concurrency.
 
-**15.** Có thể dùng HttpClient JDK trên Java 8 không?  
-**Đáp án:** Không; HttpClient tích hợp JDK có từ Java 11. CompletableFuture vẫn có thể kết hợp blocking client tương thích Java 8.
+**15.** Can JDK `HttpClient` be used on Java 8?  
+**Answer:** No; built-in `HttpClient` starts in Java 11. `CompletableFuture` can still pair with a Java 8-compatible blocking client.
 
-## 33. Tài liệu Java hiện hành
+## 33. Current Java Documentation
 
-- **CompletableFuture (Java SE 26):** allOf/anyOf, default executor, cancellation, completion policies và async methods: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html
-- **CompletableFuture (Java SE 8):** API nền tảng tương thích Java 8: https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html
-- **HttpClient (Java SE 26):** sendAsync, connection reuse, body handlers, cancellation và lifecycle: https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html
-- **HttpClient.Builder (Java SE 26):** executor và connectTimeout: https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html
+- **CompletableFuture (Java SE 26):** `allOf`/`anyOf`, default executor, cancellation, completion policies, and async methods: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html
+- **CompletableFuture (Java SE 8):** baseline API compatible with Java 8: https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html
+- **HttpClient (Java SE 26):** `sendAsync`, connection reuse, body handlers, cancellation, and lifecycle: https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html
+- **HttpClient.Builder (Java SE 26):** `executor` and `connectTimeout`: https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html
 - **HttpRequest.Builder (Java SE 26):** request timeout: https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html
-- **ExecutorService (Java SE 26):** submit, shutdown, awaitTermination và quản lý task: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
-- **ThreadPoolExecutor (Java SE 26):** worker bounds, bounded/unbounded queue và rejection policy: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
-- **Semaphore (Java SE 26):** giới hạn số tác vụ đồng thời: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html
-- **Virtual Threads (Java SE 26):** blocking I/O, throughput và giới hạn CPU-bound: https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html
+- **ExecutorService (Java SE 26):** `submit`, `shutdown`, `awaitTermination`, and task management: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- **ThreadPoolExecutor (Java SE 26):** worker bounds, bounded/unbounded queues, and rejection policies: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
+- **Semaphore (Java SE 26):** limiting concurrent operations: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html
+- **Virtual Threads (Java SE 26):** blocking I/O, throughput, and CPU-bound limits: https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html
 
-**Phiên bản và mức kiểm chứng:** chương trình HTTP dùng API HttpClient từ Java 11 và đã biên dịch/chạy bằng target Java 17. Chương trình Java 8 dùng CompletableFuture/ExecutorService với file I/O và đã biên dịch/chạy bằng javac --release 8. Các kết quả trong stdout là output thực tế của local test, không phải benchmark production. Executor size, queue capacity, timeout và concurrency limit trong ví dụ là cấu hình minh họa; cần đo và điều chỉnh theo downstream thật.
+**Versions and verification scope:** the HTTP program uses `HttpClient` from Java 11 and was compiled/run targeting Java 17. The Java 8 program uses `CompletableFuture`/`ExecutorService` with file I/O and was compiled/run with `javac --release 8`. Stdout outputs reflect actual local test execution, not production benchmarks. Executor sizes, queue capacities, timeouts, and concurrency limits in the examples are illustrative defaults; measure and tune against your real downstream services.
 
-**Kết luận:** khởi chạy các lời gọi I/O độc lập bằng sendAsync hoặc supplyAsync với executor được chỉ định, sau đó ghép bằng allOf/thenCombine và nối dependency bằng thenCompose. Đặt timeout, giới hạn tải, phân loại lỗi và quản lý lifecycle ngay từ đầu để fan-out/fan-in có thể vận hành an toàn dưới tải thực tế.
+**Conclusion:** Launch independent I/O calls using `sendAsync` or `supplyAsync` with an explicit executor, combine them with `allOf`/`thenCombine`, and chain dependent steps with `thenCompose`. Set timeouts, bound load, classify errors, and manage lifecycles from the start so fan-out/fan-in operates safely under real traffic.

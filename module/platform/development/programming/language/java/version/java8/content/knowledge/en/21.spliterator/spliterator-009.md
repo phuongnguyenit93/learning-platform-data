@@ -1,23 +1,23 @@
-# Late-binding, fail-fast và nguồn đồng thời trong Spliterator (Java 8)
+# Late-Binding, Fail-Fast, and Concurrent Sources in Spliterator (Java 8)
 
-> **Phạm vi:** `java.util.Spliterator`, thời điểm liên kết với nguồn (*binding*), phát hiện thay đổi cấu trúc (*fail-fast*) và cách duyệt các nguồn được thiết kế cho truy cập đồng thời (*concurrent sources*). Các khái niệm và API sau đây xuất hiện từ Java 8 và **vẫn còn áp dụng trên JDK hiện đại**. Cần đọc theo đúng hợp đồng của từng loại nguồn; không dựa vào kết quả “chạy thử thấy đúng” của một tình huống đua dữ liệu.
+> **Scope:** `java.util.Spliterator`, source *binding* timing, structural modification detection (*fail-fast*), and traversing sources designed for concurrent access (*concurrent sources*). The following concepts and APIs originated in Java 8 and **remain applicable in modern JDKs**. Read according to each source type's contract; never rely on “it worked when I tried it” in a data race scenario.
 
-## 1. Mục tiêu của bài
+## 1. Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `Spliterator` có hai nhiệm vụ: **traversal** (duyệt) và **partitioning** (chia nguồn) phục vụ Stream/parallel Stream.
-2. Phân biệt **late-binding** với early-binding, nêu đúng các hành động có thể khiến Spliterator bắt đầu gắn với nguồn.
-3. Hiểu đúng **fail-fast là cơ chế phát hiện lỗi theo best-effort**, không phải một hợp đồng đồng bộ hóa hay bảo đảm ném exception.
-4. So sánh `ArrayList`, `CopyOnWriteArrayList` và `ConcurrentHashMap` về thời điểm chụp dữ liệu, khả năng thay đổi nguồn, tính nhất quán và các characteristic.
-5. Chọn được cách duyệt an toàn theo yêu cầu: dữ liệu **ổn định và có thứ tự**, **snapshot**, hoặc **được phép thay đổi đồng thời**.
-6. Viết kiểm thử không phụ thuộc thứ tự/số lượng phần tử được quan sát khi concurrent update đang diễn ra.
+1. Explain why `Spliterator` has two jobs: **traversal** and **partitioning** for Streams/parallel Streams.
+2. Distinguish **late-binding** from early-binding, and state the actions that can cause a Spliterator to bind to its source.
+3. Understand **fail-fast as a best-effort bug-detection mechanism**, not a synchronization contract or guarantee to throw an exception.
+4. Compare `ArrayList`, `CopyOnWriteArrayList`, and `ConcurrentHashMap` in terms of data capture timing, source mutability, consistency, and characteristics.
+5. Choose a safe traversal strategy per requirements: **stable and ordered** data, **snapshot**, or **concurrently modifiable**.
+6. Write tests that do not depend on observed element order or counts while concurrent updates are in progress.
 
-## 2. Spliterator là gì, khác Iterator ở điểm nào?
+## 2. What is Spliterator, and how does it differ from Iterator?
 
-`Spliterator<T>` là giao diện duyệt phần tử được thiết kế thêm khả năng **chia việc**. Tên của nó ghép từ *split* và *iterator*. Java Stream có thể dùng Spliterator của nguồn để chia công việc thành các phần cho nhiều worker.
+`Spliterator<T>` is an element traversal interface designed with added **work-splitting** capability. Its name combines *split* and *iterator*. Java Streams can use a source's Spliterator to divide work across multiple workers.
 
-Ba phương thức cơ bản:
+Three fundamental methods:
 
 ```java
 boolean tryAdvance(Consumer<? super T> action);
@@ -27,11 +27,11 @@ void forEachRemaining(Consumer<? super T> action);
 Spliterator<T> trySplit();
 ```
 
-- `tryAdvance(action)` cố gắng chuyển **một** phần tử còn lại cho action, trả `true` khi có phần tử, `false` khi hết.
-- `forEachRemaining(action)` duyệt các phần tử còn lại; có thể tận dụng cách duyệt nhanh hơn kiểm tra từng bước một.
-- `trySplit()` cố tách một phần nguồn thành Spliterator mới để xử lý độc lập; có thể trả `null` nếu không thể/không nên chia.
+- `tryAdvance(action)` attempts to pass **one** remaining element to the action, returning `true` if one existed and `false` when exhausted.
+- `forEachRemaining(action)` traverses remaining elements; it may take advantage of faster bulk traversal than stepping one by one.
+- `trySplit()` attempts to split off part of the source into a new Spliterator for independent processing; it may return `null` if unable/unwilling to split.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 List<Integer> input = Arrays.asList(10, 20, 30, 40);
@@ -43,134 +43,134 @@ if (prefix != null) {
     prefix.forEachRemaining(result::add);
 }
 remainder.forEachRemaining(result::add);
-// Khi nguồn ORDERED, split trả một strict prefix nếu split thành công.
-// result chứa đủ 4 phần tử đúng encounter order trong ví dụ này.
+// When ORDERED, split returns a strict prefix if splitting succeeds.
+// result contains all 4 elements in encounter order in this example.
 ```
 
-Không phải Spliterator nào cũng chia được đều; `trySplit()` được phép trả `null`. Một Spliterator thường chỉ được dùng cho **một phép duyệt/tính toán**: đừng mong gọi lại sau khi đã tiêu thụ mà nhận lại dữ liệu ban đầu.
+Not every Spliterator splits evenly; `trySplit()` is allowed to return `null`. A Spliterator is normally used for **a single traversal/computation**: never expect to call it again after consumption and retrieve the initial data.
 
-**Quan trọng:** Spliterator nhìn chung **không được bảo đảm thread-safe với chính đối tượng Spliterator đó**. Một chương trình song song nên giao mỗi phần được tách cho một worker tại một thời điểm; không cho hai thread đồng thời gọi `tryAdvance`/`trySplit` trên cùng một instance nếu không có hợp đồng riêng.
+**Important:** Spliterators are generally **not guaranteed to be thread-safe on the Spliterator object itself**. A parallel program should hand each split-off part to one worker at a time; never let two threads call `tryAdvance`/`trySplit` concurrently on the same instance without an explicit contract.
 
-## 3. Binding: Spliterator gắn với nguồn vào lúc nào?
+## 3. Binding: when does a Spliterator attach to its source?
 
-**Binding** là thời điểm Spliterator xác định phạm vi/phần tử của nguồn mà nó sẽ duyệt (theo chính sách của implementation). Không đồng nghĩa với sao chép toàn bộ dữ liệu.
+**Binding** is the moment a Spliterator fixes the scope/elements of the source it will traverse (per the implementation's policy). It is not synonymous with copying all the data.
 
 ### 3.1. Late-binding
 
-Một Spliterator **late-binding** trì hoãn việc gắn với nguồn đến **một trong các thời điểm**:
+A **late-binding** Spliterator defers binding to the source until **one of these moments**:
 
-- bắt đầu duyệt, ví dụ `tryAdvance` hoặc `forEachRemaining`;
-- lần đầu tách bằng `trySplit`;
-- lần đầu truy vấn **ước lượng số phần tử**, ví dụ `estimateSize()` hoặc phương thức có thể dựa trên ước lượng đó.
+- starting traversal, e.g., `tryAdvance` or `forEachRemaining`;
+- the first split via `trySplit`;
+- the first query of **estimated element count**, e.g., `estimateSize()` or a method that may rely on that estimate.
 
-Trước khi binding, những thay đổi hợp lệ ở nguồn có thể được phản ánh trong phép duyệt tiếp theo. Sau khi đã binding, thay đổi cấu trúc đối với nguồn không-concurrent thường trở thành **structural interference**, có thể dẫn tới `ConcurrentModificationException` hoặc kết quả không được bảo đảm.
+Before binding, valid modifications to the source can be reflected in subsequent traversal. After binding, structural modifications on a non-concurrent source normally become **structural interference**, potentially causing `ConcurrentModificationException` or undefined results.
 
-Ví dụ đặc trưng: **`ArrayList.spliterator()` là late-binding và fail-fast** theo JavaDoc.
+Classic example: **`ArrayList.spliterator()` is late-binding and fail-fast** per Javadoc.
 
 ```java
 List<String> values = new ArrayList<>(Arrays.asList("A", "B"));
 
 Spliterator<String> spliterator = values.spliterator();
-values.add("C"); // Sửa nguồn TRƯỚC lần duyệt/split/ước lượng size.
+values.add("C"); // Modify source BEFORE first traversal/split/size estimate.
 
 List<String> seen = new ArrayList<>();
 spliterator.forEachRemaining(seen::add);
 
-// Với ArrayList: seen = [A, B, C].
+// With ArrayList: seen = [A, B, C].
 ```
 
-Sửa nguồn **trước khi bắt đầu binding** ở ví dụ trên là lý do `C` được thấy. Không được lấy kết quả này để suy ra có thể sửa `ArrayList` **trong khi** đang duyệt.
+Modifying the source **before binding starts** in the example above is why `C` is observed. Never take this result to imply you can mutate an `ArrayList` **while** traversing it.
 
-### 3.2. Khi nào việc tưởng là “chưa duyệt” đã có thể bind?
+### 3.2. When can something that looks “untraversed” already bind?
 
-`estimateSize()` không chỉ là phép xem metadata vô hại cho mọi Spliterator late-binding. Tài liệu `Spliterator` quy định **truy vấn ước lượng kích thước đầu tiên** có thể chính là thời điểm binding.
+`estimateSize()` is not merely a harmless metadata read on every late-binding Spliterator. The `Spliterator` documentation states that **the first query of estimated size** can itself be the point of binding.
 
 ```java
 List<String> values = new ArrayList<>(Arrays.asList("A", "B"));
 Spliterator<String> spliterator = values.spliterator();
 
-long size = spliterator.estimateSize(); // Có thể chốt thời điểm binding.
-// Đừng thêm/bớt phần tử rồi mong spliterator phản ánh danh sách mới.
+long size = spliterator.estimateSize(); // May lock in the binding point.
+// Do not add/remove elements and expect the spliterator to reflect the new list.
 ```
 
-Với `ArrayList`, câu lệnh `estimateSize` lấy fence/kích thước cần thiết; nếu sau đó `values.add("C")` rồi duyệt tiếp, đó là thay đổi cấu trúc sau binding. **Không viết test kỳ vọng duyệt đủ 3 phần tử** trong trường hợp này.
+For `ArrayList`, calling `estimateSize` captures the required fence/size; if you subsequently call `values.add("C")` and traverse, that is structural modification after binding. **Do not write tests expecting all 3 elements to be traversed** in this case.
 
-Không nên định nghĩa một danh sách phương thức binding duy nhất cho mọi Spliterator: những implementation không late-binding có chính sách khác; hãy đọc JavaDoc của **nguồn cụ thể**.
+Do not assume a single fixed list of binding methods for every Spliterator: non-late-binding implementations follow different policies; read the Javadoc of **the specific source**.
 
-### 3.3. Early-binding / không late-binding
+### 3.3. Early-binding / non-late-binding
 
-Spliterator **không late-binding** liên kết nguồn khi được tạo hoặc trong lần gọi phương thức đầu tiên, tùy hợp đồng. Nó có thể không phản ánh các thay đổi được thực hiện giữa lúc tạo Spliterator và lúc bắt đầu duyệt.
+A **non-late-binding** Spliterator binds to the source upon creation or on its first method call, depending on its contract. It may not reflect modifications made between Spliterator creation and the start of traversal.
 
-Hai ví dụ khác nhau cần phân biệt:
+Two distinct examples to differentiate:
 
-- `CopyOnWriteArrayList.spliterator()` cung cấp **snapshot tại lúc tạo Spliterator**. Đây không phải live view của các cập nhật sau đó.
-- Các factory trong `Spliterators` nhận **Iterator đã tạo trước**, chẳng hạn `Spliterators.spliterator(iterator, size, flags)`, được mô tả là **không late-binding**. Iterator có thể tự mang chính sách fail-fast riêng.
+- `CopyOnWriteArrayList.spliterator()` provides a **snapshot at Spliterator creation time**. It is not a live view of later updates.
+- Factories in `Spliterators` taking a **pre-existing Iterator**, such as `Spliterators.spliterator(iterator, size, flags)`, are documented as **not late-binding**. The Iterator may carry its own fail-fast policy.
 
-**Không đánh đồng early-binding với fail-fast**: hai khái niệm độc lập. Early-binding nói về **lúc xác lập nguồn**, còn fail-fast nói về **khả năng phát hiện thay đổi cấu trúc**.
+**Do not equate early-binding with fail-fast**: they are independent concepts. Early-binding concerns **when the source is fixed**, whereas fail-fast concerns **detecting structural modification**.
 
-## 4. Fail-fast: phát hiện lỗi chứ không bảo vệ dữ liệu
+## 4. Fail-fast: error detection, not data protection
 
-Một Spliterator **fail-fast** cố gắng nhận biết nguồn đã bị **structurally modified** sau thời điểm binding và ném `ConcurrentModificationException`.
+A **fail-fast** Spliterator attempts to detect that the source has been **structurally modified** after binding and throw `ConcurrentModificationException`.
 
-Với `ArrayList`, thay đổi cấu trúc thường là `add`, `remove`, các thao tác thay kích thước/cấu trúc. Việc `set(index, value)` thông thường không phải thay đổi cấu trúc, nhưng vẫn không nên cho các thread đua nhau sửa nội dung phần tử mà không có đồng bộ hóa.
+For `ArrayList`, structural modifications are typically `add`, `remove`, and operations changing size/structure. Calling `set(index, value)` is ordinarily not a structural modification, though threads still must not race updating element contents without synchronization.
 
-### 4.1. Vì sao gọi là *best-effort*?
+### 4.1. Why is it called *best-effort*?
 
-- Cơ chế phát hiện phụ thuộc implementation và không thể biến mọi cuộc đua dữ liệu không đồng bộ thành exception xác định.
-- `forEachRemaining` có thể kiểm tra thay đổi cấu trúc **sau khi đã gọi action trên nhiều phần tử** thay vì kiểm tra sau từng phần tử.
-- Có thể quan sát exception, không có exception, hoặc những kết quả không mong muốn khi chương trình vi phạm quy tắc không can thiệp nguồn.
-- `ConcurrentModificationException` **không thay thế lock, snapshot, dữ liệu concurrent hoặc các hàng rào bộ nhớ cần thiết**.
+- Detection depends on implementation and cannot turn every unsynchronized data race into a deterministic exception.
+- `forEachRemaining` may check for structural modification **after invoking the action on multiple elements** rather than after each element.
+- You might observe an exception, no exception, or unexpected results when a program violates non-interference.
+- `ConcurrentModificationException` **does not replace locks, snapshots, concurrent collections, or required memory barriers**.
 
-Bởi vậy, câu sau là **sai**: “Nếu chạy `stream().forEach(...)` mà không thấy `ConcurrentModificationException` thì chắc chắn không có lỗi đồng thời.”
+Consequently, the following claim is **false**: “If `stream().forEach(...)` runs without throwing `ConcurrentModificationException`, there is definitely no concurrency bug.”
 
-### 4.2. Thử nghiệm minh họa có chủ đích gây interference
+### 4.2. Experiment intentionally illustrating interference
 
-Đoạn sau **chỉ dùng để quan sát trong môi trường thử nghiệm**, không phải mẫu xử lý nguồn trong ứng dụng:
+The snippet below is **for observation in a test environment only**, not a pattern for handling sources in applications:
 
 ```java
 List<String> values = new ArrayList<>(Arrays.asList("A", "B"));
 Spliterator<String> sp = values.spliterator();
 
-sp.estimateSize(); // Bắt đầu binding với ArrayList.
-values.add("C");   // Sửa cấu trúc sau binding: KHÔNG HỢP LỆ để dựa vào kết quả.
+sp.estimateSize(); // Triggers binding on ArrayList.
+values.add("C");   // Structural edit after binding: INVALID to rely on outcome.
 
 try {
     sp.forEachRemaining(s -> {
-        // Chỉ quan sát; không thực hiện side effect nghiệp vụ.
+        // Observation only; perform no business side effects.
     });
-    System.out.println("Không quan sát thấy CME lần này");
+    System.out.println("Did not observe CME this time");
 } catch (ConcurrentModificationException ex) {
-    System.out.println("Quan sát thấy CME lần này");
+    System.out.println("Observed CME this time");
 }
 ```
 
-**Không có stdout bắt buộc** cho ví dụ này. Với `ArrayList` của một JDK cụ thể có thể thấy `CME`, nhưng **không được lấy điều đó làm đảm bảo chung**. Không dùng cách “thử bắt CME rồi tiếp tục sử dụng dữ liệu vừa đọc” để bảo đảm tính toàn vẹn.
+**There is no guaranteed stdout** for this example. On a specific JDK's `ArrayList`, `CME` may be seen, yet **never treat that as a general guarantee**. Never use “try catching CME and then keep using the read data” to ensure integrity.
 
-### 4.3. Non-interference trong Stream
+### 4.3. Non-interference in Streams
 
-Theo hợp đồng Stream, các lambda chạy trên nguồn không-concurrent phải **không can thiệp** vào collection nguồn, kể cả pipeline tuần tự:
+Per the Stream contract, lambdas running on non-concurrent sources must be **non-interfering** with the source collection, even in sequential pipelines:
 
 ```java
 List<Integer> numbers = new ArrayList<>(Arrays.asList(1, 2, 3));
 
-// SAI: sửa collection đang làm nguồn của chính stream.
+// WRONG: mutating the collection acting as the stream's own source.
 numbers.parallelStream().forEach(numbers::remove);
 ```
 
-Ngoài rủi ro data race, đoạn minh họa còn phụ thuộc overload của `remove` và là thiết kế sai. Cách đúng là tạo kết quả mới hoặc thay đổi collection **sau khi** terminal operation đã hoàn thành:
+Besides data-race risk, this snippet depends on `remove` overload resolution and is broken design. The right way is creating a new result or mutating the collection **after** the terminal operation finishes:
 
 ```java
 List<Integer> filtered = numbers.stream()
         .filter(n -> n != 2)
         .collect(Collectors.toList());
-// numbers vẫn là [1, 2, 3]; filtered là [1, 3].
+// numbers remains [1, 2, 3]; filtered is [1, 3].
 ```
 
-Nếu cần xóa phần tử khỏi danh sách đang dùng, dùng API collection phù hợp **ngoài quá trình duyệt stream** (ví dụ `removeIf` khi đã kiểm soát quyền truy cập), không sửa dữ liệu nguồn từ lambda của chính pipeline.
+If elements must be removed from a live list, use an appropriate collection API **outside stream traversal** (such as `removeIf` under controlled access), never mutate the source from inside the pipeline's own lambdas.
 
-## 5. Characteristic giúp hiểu khả năng của nguồn
+## 5. Characteristics help explain source capabilities
 
-`Spliterator.characteristics()` là bit set chứa các thuộc tính, có thể kiểm tra bằng `hasCharacteristics(flags)`.
+`Spliterator.characteristics()` is a bit set of properties, checkable via `hasCharacteristics(flags)`.
 
 ```java
 Spliterator<String> sp = list.spliterator();
@@ -181,37 +181,37 @@ boolean concurrent = sp.hasCharacteristics(Spliterator.CONCURRENT);
 boolean immutable = sp.hasCharacteristics(Spliterator.IMMUTABLE);
 ```
 
-| Flag | Ý nghĩa thực tế |
+| Flag | Practical meaning |
 | --- | --- |
-| `ORDERED` | Có thứ tự gặp phần tử xác định; `trySplit` (nếu thành công) trả strict prefix |
-| `DISTINCT` | Các phần tử đã gặp không trùng nhau theo `equals` |
-| `SORTED` | Phần tử theo thứ tự so sánh tương ứng, khi có comparator hợp lệ |
-| `SIZED` | `estimateSize` biểu thị kích thước chính xác trong các điều kiện mà hợp đồng quy định |
-| `SUBSIZED` | Các phần tách tiếp cũng thỏa `SIZED` |
-| `NONNULL` | Nguồn không cung cấp phần tử `null` |
-| `IMMUTABLE` | Nguồn của traversal không thể bị sửa cấu trúc trong suốt phép duyệt |
-| `CONCURRENT` | Nguồn có thể được sửa an toàn bởi nhiều thread mà không cần đồng bộ hóa ngoài, theo chính sách của nguồn |
+| `ORDERED` | Has a defined encounter order; `trySplit` (if successful) returns a strict prefix |
+| `DISTINCT` | Encountered elements are unique by `equals` |
+| `SORTED` | Elements follow a defined comparison order, with a valid comparator |
+| `SIZED` | `estimateSize` gives exact size under conditions specified by the contract |
+| `SUBSIZED` | Further split parts also satisfy `SIZED` |
+| `NONNULL` | Source yields no `null` elements |
+| `IMMUTABLE` | Traversal source cannot be structurally modified during traversal |
+| `CONCURRENT` | Source can be safely modified by multiple threads without external synchronization, per source policy |
 
-**Không có flag chuẩn tên `LATE_BINDING` hay `FAIL_FAST`.** Cần tra JavaDoc của implementation để biết thời điểm binding và cách phát hiện interference; không thể suy ra đầy đủ chỉ từ `characteristics()`.
+**There are no standard flags named `LATE_BINDING` or `FAIL_FAST`.** Check the implementation's Javadoc to learn binding timing and interference detection; these cannot be fully inferred from `characteristics()` alone.
 
-**Đặc biệt quan trọng:**
+**Especially important:**
 
-- `CONCURRENT` nói về **nguồn** được phép thay đổi đồng thời; **không** có nghĩa cùng một instance `Spliterator` trở nên an toàn để nhiều thread gọi traversal method cùng lúc.
-- `IMMUTABLE` của Spliterator không nhất thiết đồng nghĩa đối tượng Collection công khai bị cấm gọi `add`; với `CopyOnWriteArrayList`, snapshot mà Spliterator duyệt không đổi, trong khi collection vẫn hỗ trợ `add` tạo phiên bản mảng mới.
-- `IMMUTABLE` là về **cấu trúc phần tử trong nguồn traversal**, không phải các object được tham chiếu hoàn toàn deep-immutable. Nếu phần tử là object mutable, giá trị các field của nó có thể thay đổi theo cơ chế đồng thời khác.
-- Một top-level Spliterator không nên đồng thời báo `CONCURRENT` với `IMMUTABLE` hoặc `CONCURRENT` với `SIZED`; đó là các kết hợp không nhất quán theo đặc tả chung. Một số sub-spliterator có ngoại lệ được mô tả trong JavaDoc.
+- `CONCURRENT` describes a **source** allowing concurrent edits; it **does not** make a single `Spliterator` instance safe for multiple threads to call traversal methods on simultaneously.
+- A Spliterator's `IMMUTABLE` does not necessarily forbid calling `add` on the public Collection object; for `CopyOnWriteArrayList`, the snapshot traversed by the Spliterator never changes, while the collection still supports `add` by creating a new array version.
+- `IMMUTABLE` applies to the **structure of elements in the traversal source**, not making referenced objects deeply immutable. If elements are mutable objects, their fields can still change via other concurrent mechanisms.
+- A top-level Spliterator should not report both `CONCURRENT` and `IMMUTABLE`, or both `CONCURRENT` and `SIZED`; those are inconsistent combinations per the general specification. Exceptions for certain sub-spliterators are documented in Javadoc.
 
-## 6. So sánh ba nguồn phổ biến
+## 6. Comparing three common sources
 
-| Nguồn | Chính sách cơ bản | Characteristic liên quan | Cập nhật trong lúc duyệt |
+| Source | Core policy | Relevant characteristics | Updates during traversal |
 | --- | --- | --- | --- |
-| `ArrayList` | **Late-binding, fail-fast best-effort** | `ORDERED`, `SIZED`, `SUBSIZED` | Không được tự ý sửa cấu trúc khi traversal; không dựa vào CME để giữ đúng |
-| `CopyOnWriteArrayList` | **Snapshot lúc tạo Spliterator** | `IMMUTABLE`, `ORDERED`, `SIZED`, `SUBSIZED` | Có thể cập nhật collection; Spliterator cũ thấy snapshot, không thấy các thay đổi mới |
-| `ConcurrentHashMap.keySet()` | **Weakly consistent** | `CONCURRENT`, `DISTINCT`, `NONNULL` | Cho phép cập nhật đồng thời; traversal có thể thấy một phần cập nhật, không đảm bảo snapshot nhất quán |
+| `ArrayList` | **Late-binding, best-effort fail-fast** | `ORDERED`, `SIZED`, `SUBSIZED` | Must not arbitrarily modify structure during traversal; do not rely on CME for correctness |
+| `CopyOnWriteArrayList` | **Snapshot at Spliterator creation** | `IMMUTABLE`, `ORDERED`, `SIZED`, `SUBSIZED` | Collection can be updated; old Spliterator sees snapshot, not new changes |
+| `ConcurrentHashMap.keySet()` | **Weakly consistent** | `CONCURRENT`, `DISTINCT`, `NONNULL` | Concurrent updates allowed; traversal may observe partial updates, no consistent snapshot guarantee |
 
-### 6.1. ArrayList: kết quả ổn định khi không có writer đồng thời
+### 6.1. ArrayList: stable results when no concurrent writers exist
 
-Với dữ liệu không bị chỉnh sửa trong khi Stream thực thi, hoàn toàn có thể dùng:
+As long as data is not modified while the Stream executes, it is completely valid to use:
 
 ```java
 List<Integer> numbers = new ArrayList<>(Arrays.asList(1, 2, 3, 4));
@@ -219,14 +219,14 @@ List<Integer> numbers = new ArrayList<>(Arrays.asList(1, 2, 3, 4));
 int total = numbers.parallelStream()
         .mapToInt(Integer::intValue)
         .sum();
-// total == 10; nguồn không thay đổi trong lúc xử lý.
+// total == 10; source is unmodified during processing.
 ```
 
-**Parallel stream không có nghĩa rằng ArrayList phải là concurrent collection.** Điều kiện là không để bên khác sửa nguồn trong khoảng terminal operation đang chạy, và các hàm xử lý phải stateless/non-interfering.
+**Parallel streams do not require ArrayList to be a concurrent collection.** The requirement is that no other code modifies the source while the terminal operation runs, and processing functions are stateless/non-interfering.
 
 ### 6.2. CopyOnWriteArrayList: snapshot view
 
-`CopyOnWriteArrayList` dùng kỹ thuật sao chép mảng khi thay đổi cấu trúc. Spliterator/iterator của nó nhìn thấy snapshot đã tồn tại tại thời điểm được tạo:
+`CopyOnWriteArrayList` copies its backing array on structural edits. Its Spliterator/iterator sees the snapshot existing at creation time:
 
 ```java
 CopyOnWriteArrayList<String> names = new CopyOnWriteArrayList<>(
@@ -239,16 +239,16 @@ List<String> seen = new ArrayList<>();
 snapshot.forEachRemaining(seen::add);
 
 // seen = [A, B].
-// names hiện tại = [A, B, C].
+// names is currently = [A, B, C].
 ```
 
-Snapshot thích hợp cho dữ liệu được đọc nhiều, cập nhật ít hoặc yêu cầu một khung nhìn ổn định tại thời điểm tạo Spliterator. Nhưng **mỗi lần ghi có thể tốn chi phí sao chép**, nên không phải thay thế tối ưu cho mọi danh sách bị ghi liên tục.
+Snapshots suit read-heavy, write-rare workloads or cases needing a stable view at Spliterator creation time. However, **each write can incur a copy cost**, so it is not an optimal replacement for frequently written lists.
 
-**Lưu ý:** Snapshot là một **bản chụp của mảng tham chiếu**, không tự sao chép sâu các object; nếu object bên trong mutable, vẫn cần thiết kế thread-safety riêng cho trạng thái của object.
+**Note:** The snapshot is a **copy of the reference array**, not a deep copy of objects; if inner objects are mutable, separate thread-safety design is still required for object state.
 
 ### 6.3. ConcurrentHashMap: weak consistency
 
-`ConcurrentHashMap` cho phép thao tác `put`, `remove` và truy vấn từ nhiều thread theo hợp đồng concurrent của nó. Spliterator lấy từ `keySet()` có `CONCURRENT`, `DISTINCT`, `NONNULL` và là **weakly consistent**.
+`ConcurrentHashMap` permits `put`, `remove`, and queries from multiple threads per its concurrent contract. The Spliterator obtained from `keySet()` has `CONCURRENT`, `DISTINCT`, `NONNULL` and is **weakly consistent**.
 
 ```java
 ConcurrentHashMap<String, Integer> counters =
@@ -262,28 +262,28 @@ boolean concurrent = keys.hasCharacteristics(Spliterator.CONCURRENT);
 // true
 ```
 
-Giả sử thread khác gọi `put("C", 3)` hoặc `remove("A")` **trong lúc traversal**:
+Suppose another thread calls `put("C", 3)` or `remove("A")` **during traversal**:
 
-- Spliterator có thể tiếp tục duyệt mà không ném `ConcurrentModificationException`.
-- Kết quả **có thể thấy hoặc không thấy** một số cập nhật đồng thời.
-- Không được hiểu kết quả duyệt là ảnh chụp nguyên tử của **toàn bộ Map tại đúng một thời điểm**.
-- Một phép tổng/đếm từ stream có thể phản ánh một trạng thái hỗn hợp nếu các giá trị thay đổi song song.
+- The Spliterator can continue traversing without throwing `ConcurrentModificationException`.
+- Results **may or may not reflect** some concurrent updates.
+- Never interpret traversal output as an atomic snapshot of the **entire Map at one exact instant**.
+- A stream sum/count may reflect a mixed state if values change concurrently.
 
-Đây là sự khác biệt quan trọng giữa **thread-safe traversal** và **transactional snapshot**. Một phép báo cáo cần số liệu nhất quán toàn cục phải dùng phương án nhất quán phù hợp (quiescence/khóa/snapshot dưới phối hợp, đồng bộ version, hoặc cơ chế transaction của hệ thống lưu trữ) thay vì coi `ConcurrentHashMap.parallelStream()` tự bảo đảm snapshot.
+This is the key difference between **thread-safe traversal** and **transactional snapshot**. A report needing globally consistent totals must use an appropriate consistency approach (quiescence/locking/coordinated snapshot, versioned sync, or storage transactions) instead of assuming `ConcurrentHashMap.parallelStream()` guarantees a snapshot.
 
-**Cảnh báo tên gọi:** Trong tài liệu không nên dùng từ “fail-safe iterator” như một đặc tính chuẩn của API. Hai cách mô tả rõ ràng hơn là **snapshot traversal** (`CopyOnWriteArrayList`) và **weakly consistent traversal** (`ConcurrentHashMap`); đây là hai mô hình khác nhau.
+**Terminology warning:** Documentation should avoid using “fail-safe iterator” as a standard API term. Two clearer descriptions are **snapshot traversal** (`CopyOnWriteArrayList`) and **weakly consistent traversal** (`ConcurrentHashMap`); these are distinct models.
 
-## 7. Chương trình đầy đủ, biên dịch và chạy được
+## 7. Complete compilable and runnable program
 
-Ví dụ này minh họa ba cơ chế **không cần tạo race thực sự** để có stdout cố định:
+This example illustrates all three mechanisms **without creating an actual race**, ensuring deterministic stdout:
 
-1. `ArrayList`: tạo Spliterator, thêm phần tử **trước binding**, rồi duyệt thấy phần tử mới.
-2. `CopyOnWriteArrayList`: tạo Spliterator snapshot, cập nhật collection rồi duyệt **ảnh chụp cũ**.
-3. `ConcurrentHashMap`: kiểm tra đặc tính `CONCURRENT`, duyệt keys khi **không có writer**, và so sánh phép tổng song song.
+1. `ArrayList`: create Spliterator, add an element **before binding**, then traverse and see the new element.
+2. `CopyOnWriteArrayList`: create snapshot Spliterator, update the collection, then traverse the **old snapshot**.
+3. `ConcurrentHashMap`: check the `CONCURRENT` characteristic, traverse keys with **no writers**, and compare a parallel sum.
 
-Để đầu ra xác định, khóa Map được sắp bằng `Collections.sort` **sau khi** duyệt; điều này không có nghĩa `ConcurrentHashMap` tự bảo đảm thứ tự duyệt keys.
+For deterministic output, Map keys are sorted via `Collections.sort` **after** traversal; this does not mean `ConcurrentHashMap` guarantees key traversal order.
 
-**Tạo tệp `SpliteratorSourcesDemo.java`**:
+**Create file `SpliteratorSourcesDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -299,9 +299,9 @@ public class SpliteratorSourcesDemo {
         ArrayList<String> arrayList = new ArrayList<>(
                 Arrays.asList("A", "B"));
 
-        // Late-binding: chưa traversal, split hay hỏi estimateSize.
+        // Late-binding: no traversal, split, or estimateSize call yet.
         Spliterator<String> late = arrayList.spliterator();
-        arrayList.add("C"); // Thay đổi hợp lệ trước khi Spliterator bind.
+        arrayList.add("C"); // Valid modification before Spliterator binds.
 
         List<String> lateSeen = new ArrayList<>();
         late.forEachRemaining(lateSeen::add);
@@ -309,7 +309,7 @@ public class SpliteratorSourcesDemo {
         CopyOnWriteArrayList<String> cow = new CopyOnWriteArrayList<>(
                 Arrays.asList("A", "B"));
 
-        // Snapshot được chụp khi tạo Spliterator.
+        // Snapshot is captured when the Spliterator is created.
         Spliterator<String> snapshot = cow.spliterator();
         cow.add("C");
 
@@ -325,7 +325,7 @@ public class SpliteratorSourcesDemo {
         List<String> keysSeen = new ArrayList<>();
         concurrent.forEachRemaining(keysSeen::add);
 
-        // Chỉ sắp xếp để đầu ra dễ so sánh.
+        // Sorted solely for reproducible output comparison.
         Collections.sort(keysSeen);
 
         boolean arrayListOrdered = arrayList.spliterator()
@@ -335,7 +335,7 @@ public class SpliteratorSourcesDemo {
         boolean mapConcurrent = map.keySet().spliterator()
                 .hasCharacteristics(Spliterator.CONCURRENT);
 
-        // Không có writer đồng thời ở ví dụ này nên phép tổng ổn định.
+        // No concurrent writers in this example, so sum is stable.
         int parallelSum = map.values().parallelStream()
                 .mapToInt(Integer::intValue)
                 .sum();
@@ -362,14 +362,14 @@ public class SpliteratorSourcesDemo {
 }
 ```
 
-Chạy trên JDK 17+; `--release 8` bảo đảm mã không dùng cú pháp/API chỉ mới xuất hiện từ Java 9 trở đi:
+Run on JDK 17+; `--release 8` ensures no syntax/APIs introduced in Java 9+ are used:
 
 ```bash
 javac --release 8 SpliteratorSourcesDemo.java
 java SpliteratorSourcesDemo
 ```
 
-**Stdout (đã kiểm tra bằng OpenJDK 24):**
+**Stdout (verified on OpenJDK 24):**
 
 ```text
 ArrayList before binding: [A, B, C]
@@ -383,172 +383,172 @@ ConcurrentMap sum (no writers): 3
 Checks passed.
 ```
 
-**Tại sao ví dụ không chủ động sửa ConcurrentHashMap khi đang duyệt?** Vì điều đó khiến danh sách keys quan sát được không xác định; không có một stdout cố định đúng cho mọi lịch trình thread. Bài dùng `hasCharacteristics` để kiểm tra chính sách nguồn và duyệt không cạnh tranh để minh họa tính chất, còn tình huống có writer được giải thích ở phần trước.
+**Why didn't the example actively mutate ConcurrentHashMap during traversal?** Because doing so makes the observed key list nondeterministic; there would be no single fixed stdout across thread schedules. The lesson uses `hasCharacteristics` to verify source policy and uncontended traversal to demonstrate properties, while writer contention was explained earlier.
 
-## 8. Ba trạng thái dữ liệu dễ nhầm lẫn
+## 8. Three easily confused data states
 
-### 8.1. Sửa trước khi terminal stream bắt đầu
+### 8.1. Modifying before a terminal stream operation begins
 
-Với Stream tạo từ `ArrayList` tiêu chuẩn (nguồn well-behaved, late-binding), việc sửa danh sách **trước** terminal operation thường được phản ánh khi stream bắt đầu xử lý:
+With a Stream created from a standard `ArrayList` (well-behaved, late-binding source), modifying the list **before** the terminal operation is normally reflected when the stream begins processing:
 
 ```java
 List<String> values = new ArrayList<>(Arrays.asList("A", "B"));
 Stream<String> pipeline = values.stream().map(String::toLowerCase);
 
-values.add("C"); // Trước terminal operation.
+values.add("C"); // Before terminal operation.
 List<String> result = pipeline.collect(Collectors.toList());
 // result = [a, b, c]
 ```
 
-Điều này không xung đột với nguyên tắc non-interference: sửa nguồn diễn ra **trước khi** stream bắt đầu tính toán terminal. Với **custom Spliterator** có chính sách binding khác hoặc khi đã gọi `spliterator()` trên chính stream, cần xét lại hợp đồng cụ thể.
+This does not conflict with non-interference: the source edit occurred **before** the stream began terminal execution. For **custom Spliterators** with different binding policies or after calling `spliterator()` on the stream itself, check the specific contract.
 
-### 8.2. Sửa sau khi bắt đầu duyệt nguồn không-concurrent
+### 8.2. Modifying after starting traversal of a non-concurrent source
 
 ```java
 List<String> values = new ArrayList<>(Arrays.asList("A", "B"));
 
 values.parallelStream().forEach(value -> {
-    // Không sửa chính values tại đây.
+    // Do not modify values itself here.
 });
 ```
 
-Nếu có writer khác hoặc action sửa `values` giữa lúc terminal đang chạy, bạn đã tạo structural interference. Không được tin vào kết quả, dù cuối cùng không quan sát thấy CME.
+If another writer or an action modifies `values` while the terminal operation runs, you have created structural interference. Never trust the outcome, even if no CME is observed.
 
-### 8.3. Sửa trong khi đang duyệt nguồn concurrent
+### 8.3. Modifying while traversing a concurrent source
 
 ```java
 ConcurrentHashMap<String, Integer> map = new ConcurrentHashMap<>();
 map.put("A", 1);
 
-// Nguồn cho phép traversal đồng thời với các thao tác update hợp lệ.
-// Nhưng kết quả aggregate trong lúc update không phải snapshot nguyên tử.
+// Source permits traversal concurrently with valid update operations.
+// However, an aggregate result during updates is not an atomic snapshot.
 int observed = map.values().parallelStream()
         .mapToInt(Integer::intValue)
         .sum();
 ```
 
-Bản thân việc duyệt từ `ConcurrentHashMap` trong sự hiện diện của writer là được thiết kế để an toàn theo chính sách nguồn; **độ nhất quán nghiệp vụ của phép tổng** vẫn do yêu cầu ứng dụng quyết định. Hãy phân biệt “không corrupt cấu trúc collection” với “tổng phản ánh một thời điểm duy nhất”.
+Traversing `ConcurrentHashMap` in the presence of writers is designed to be safe per the source's policy; **business consistency of the sum** still depends on application requirements. Distinguish “no structural corruption of the collection” from “sum reflecting a single point in time”.
 
-## 9. Thiết kế ứng dụng: chọn nguồn phù hợp
+## 9. Application design: choosing the right source
 
-| Yêu cầu | Cách thiết kế nên cân nhắc | Điều không được giả định |
+| Requirement | Design option to consider | What must NOT be assumed |
 | --- | --- | --- |
-| Duyệt `ArrayList` một lần, không có writer trong khoảng tính toán | Dùng `stream()`/`parallelStream()`; không sửa nguồn trong terminal | “Parallel” tự động bảo vệ nguồn |
-| Muốn snapshot nhỏ/độc lập trước khi duyệt | Tạo bản sao dưới cơ chế phối hợp thích hợp, rồi duyệt bản sao | `new ArrayList<>(sharedList)` luôn an toàn khi writer không đồng bộ |
-| Nhiều lượt đọc, ít lượt ghi; muốn snapshot traversal | `CopyOnWriteArrayList` khi hợp workload | Snapshot tự động cập nhật sau khi đã tạo |
-| Nhiều cập nhật Map đồng thời, chỉ cần quan sát gần hiện tại | `ConcurrentHashMap` và weakly consistent traversal | Toàn bộ kết quả là một bản chụp nguyên tử |
-| Báo cáo tài chính/kiểm kê cần một ảnh chụp nhất quán | Dùng snapshot/transaction/khóa/version có thiết kế rõ ràng | `ConcurrentHashMap` hoặc `parallelStream` đủ để đảm bảo chính xác |
-| Nguồn custom dùng Stream | Cung cấp Spliterator có chính sách binding/interference rõ ràng; hoặc Supplier tạo Spliterator khi terminal bắt đầu | Mọi custom Spliterator đều late-binding/fail-fast |
+| Single-pass `ArrayList` traversal, no writers during computation | Use `stream()`/`parallelStream()`; do not mutate source in terminal op | “Parallel” automatically protects the source |
+| Need a small/independent snapshot prior to traversal | Copy under appropriate coordination, then traverse the copy | `new ArrayList<>(sharedList)` is always safe with unsynchronized writers |
+| Many reads, few writes; want snapshot traversal | `CopyOnWriteArrayList` when workload fits | Snapshot auto-updates after creation |
+| Many concurrent Map updates, only need near-current observation | `ConcurrentHashMap` and weakly consistent traversal | Entire result is an atomic snapshot |
+| Financial/inventory reports needing a consistent snapshot | Use properly designed snapshot/transaction/lock/versioning | `ConcurrentHashMap` or `parallelStream` suffices for exactness |
+| Custom source used with Stream | Provide Spliterator with clear binding/interference policy; or Supplier creating Spliterator at terminal start | Every custom Spliterator is late-binding/fail-fast |
 
-**Gợi ý thực tế:** Với phần lớn công việc thuần đọc, dễ kiểm soát nhất là tạo/ổn định nguồn trước khi mở terminal, chỉ sử dụng lambda stateless và thu thập kết quả mới thay vì mutating source. Chỉ cần chuyển sang concurrent collection khi **có nhu cầu cập nhật đồng thời thật sự**, không phải vì nhìn thấy `parallelStream()`.
+**Practical suggestion:** For most read-only work, the easiest-to-control approach is preparing/stabilizing the source before opening a terminal operation, using only stateless lambdas, and collecting new results instead of mutating the source. Switch to concurrent collections only when **genuine concurrent updates exist**, not merely because `parallelStream()` is used.
 
-### 9.1. Tại sao “unmodifiable view” chưa chắc là snapshot?
+### 9.1. Why isn't an “unmodifiable view” necessarily a snapshot?
 
-`Collections.unmodifiableList(backing)` chặn sửa đổi qua **view**, nhưng không nhất thiết chặn một đối tượng khác đang giữ `backing` khỏi gọi `add`/`remove`. Vì vậy view không tự đảm bảo nguồn không thay đổi trong lúc duyệt.
+`Collections.unmodifiableList(backing)` blocks modifications through the **view**, yet does not stop another holder of `backing` from calling `add`/`remove`. Therefore the view does not guarantee the source stays unchanged during traversal.
 
 ```java
 List<String> backing = new ArrayList<>(Arrays.asList("A", "B"));
 List<String> view = Collections.unmodifiableList(backing);
 
 backing.add("C");
-// view cũng phản ánh "C", vì nó bao quanh backing chứ không sao chép.
+// view also reflects "C", because it wraps backing rather than copying.
 ```
 
-Nếu cần bản sao độc lập, phải thiết kế thời điểm chụp nguồn và đồng bộ với writer cho đúng; “chỉ dùng API read-only” không thay thế sự ổn định cấu trúc dữ liệu.
+If an independent copy is needed, design the capture moment and writer synchronization properly; “just using a read-only API” does not replace structural data stability.
 
-### 9.2. Có thể xử lý concurrent source bằng parallel Stream không?
+### 9.2. Can concurrent sources be processed with parallel Streams?
 
-**Có**, nhưng điều kiện cần đồng thời bao gồm:
+**Yes**, provided all of the following hold simultaneously:
 
-- Nguồn/iterator/spliterator hỗ trợ đúng chính sách cập nhật đồng thời.
-- Lambda trong pipeline phải stateless và an toàn với trạng thái chia sẻ mà nó thật sự sử dụng.
-- Phép reduction/collector cần thỏa quy tắc của nó (associativity/identity và tính thread-safety nếu collector concurrent).
-- Chấp nhận mức nhất quán mà nguồn cung cấp. Nếu nghiệp vụ yêu cầu một “điểm ảnh chụp” toàn cục, không dùng kết quả weakly consistent làm số liệu quyết toán.
+- The source/iterator/spliterator supports the appropriate concurrent update policy.
+- Lambdas in the pipeline are stateless and safe with any shared state they actually touch.
+- Reductions/collectors satisfy their rules (associativity/identity and thread safety if a concurrent collector).
+- You accept the consistency level the source offers. If business requirements demand a global “snapshot point”, do not use weakly consistent outputs as settlement numbers.
 
-**CONCURRENT Spliterator không đồng nghĩa CONCURRENT Collector.** Hai khái niệm khác nhau: một thuộc **nguồn** (cho phép nguồn thay đổi khi duyệt), một thuộc **cơ chế gộp kết quả** (các worker có thể cộng dồn vào result container theo hợp đồng collector). Không đánh đồng chúng.
+**A CONCURRENT Spliterator is not a CONCURRENT Collector.** They are two different concepts: one belongs to the **source** (allowing source edits during traversal), while the other belongs to the **result-merging mechanism** (workers can accumulate into the result container per collector contract). Do not conflate them.
 
-## 10. Khi tự triển khai Spliterator
+## 10. When implementing a custom Spliterator
 
-Hầu hết mã ứng dụng nên dùng `collection.spliterator()`, `Arrays.spliterator(...)`, Stream từ collection hoặc các API thư viện đã có. Chỉ triển khai trực tiếp Spliterator nếu đang xây dựng **một nguồn dữ liệu/cấu trúc tùy chỉnh**.
+Most application code should use `collection.spliterator()`, `Arrays.spliterator(...)`, Streams from collections, or existing library APIs. Implement Spliterator directly only when building **a custom data source/structure**.
 
-Những việc quan trọng:
+Important tasks:
 
-1. Xác định rành mạch **binding policy**: snapshot/early-binding, late-binding hay concurrent source.
-2. Mô tả và xử lý **structural interference** nếu không báo `IMMUTABLE` hay `CONCURRENT`.
-3. Chỉ báo flag mà thực sự đáp ứng: không gắn `SIZED` khi không thể hứa số phần tử theo hợp đồng.
-4. Bảo đảm `trySplit()` không để hai Spliterator con duyệt trùng một phần tử nếu loại nguồn không cho phép.
-5. Nếu `ORDERED`, phần tách phải đại diện cho **strict prefix**.
-6. Không cho hai thread cùng thao tác một instance Spliterator trừ khi implementation có đồng bộ hóa rõ ràng.
-7. Kiểm thử các điều kiện rỗng, phần tử đơn, nhiều phần tử, split không cân đối, exception từ action và mutation theo chính sách đã ghi.
+1. Clearly define **binding policy**: snapshot/early-binding, late-binding, or concurrent source.
+2. Document and handle **structural interference** unless declaring `IMMUTABLE` or `CONCURRENT`.
+3. Declare only flags genuinely satisfied: never attach `SIZED` when you cannot promise element count per contract.
+4. Ensure `trySplit()` never lets two child Spliterators traverse the same element twice unless the source type allows it.
+5. If `ORDERED`, the split-off part must represent a **strict prefix**.
+6. Never let two threads operate on the same Spliterator instance unless the implementation explicitly provides synchronization.
+7. Test empty, single-element, multi-element, unbalanced splits, action exceptions, and mutations per documented policy.
 
-Với factory của `Spliterators`:
+Regarding `Spliterators` factories:
 
-- `Spliterators.spliterator(collection, characteristics)` là helper **late-binding** dựa trên collection.
-- `Spliterators.spliterator(iterator, size, characteristics)` dùng một Iterator **đã tồn tại**, là helper **không late-binding** và kế thừa fail-fast nếu Iterator có.
-- `Spliterators.spliteratorUnknownSize(iterator, characteristics)` không có size estimate xác định; không nên tự gắn `SIZED` vô căn cứ.
+- `Spliterators.spliterator(collection, characteristics)` is a **late-binding** helper backed by a collection.
+- `Spliterators.spliterator(iterator, size, characteristics)` wraps an **already existing** Iterator, is **not late-binding**, and inherits fail-fast if the Iterator has it.
+- `Spliterators.spliteratorUnknownSize(iterator, characteristics)` has no fixed size estimate; never attach `SIZED` without basis.
 
-Những điều trên giải thích vì sao không thể đọc flag rồi mặc định “mọi Spliterator lấy từ Iterator đều late-binding”. Factory và loại đối số quan trọng.
+This explains why you cannot inspect flags and assume “every Spliterator from an Iterator is late-binding”. The factory and argument type matter.
 
-**Với `StreamSupport.stream(...)`:** Khi Spliterator tự triển khai không có `IMMUTABLE`, `CONCURRENT` hoặc late-binding, cân nhắc overload nhận **`Supplier<? extends Spliterator<T>>`**, để nguồn được tạo gần thời điểm terminal operation bắt đầu. Cần truyền `characteristics` đúng với Spliterator mà supplier tạo; không khai báo sai đặc tính để “tăng tốc”.
+**With `StreamSupport.stream(...)`:** When a custom Spliterator is neither `IMMUTABLE`, `CONCURRENT`, nor late-binding, consider the overload taking **`Supplier<? extends Spliterator<T>>`**, so the source is created close to when the terminal operation starts. Pass `characteristics` matching the Spliterator the supplier creates; never misdeclare characteristics to “speed up”.
 
-## 11. Lỗi phổ biến cần tránh
+## 11. Common mistakes to avoid
 
-| Nhận định/việc làm | Vì sao sai? | Thay bằng |
+| Claim / practice | Why is it wrong? | Replace with |
 | --- | --- | --- |
-| “Tạo Spliterator xong là chốt dữ liệu” | Late-binding có thể chưa gắn với nguồn | Kiểm tra thời điểm binding từng implementation |
-| “Gọi `estimateSize()` trước duyệt không ảnh hưởng” | Có thể kích hoạt binding | Không truy vấn size nếu muốn còn thời gian sửa nguồn trước binding |
-| “Fail-fast luôn ném CME khi có race” | Chỉ phát hiện best-effort | Dùng đồng bộ hóa hoặc nguồn concurrent/snapshot |
-| “Không thấy CME tức là an toàn” | Không có bằng chứng về memory visibility hoặc kết quả | Xác định chính sách non-interference và data-race freedom |
-| “CME ngắt ngay trước mọi side effect” | `forEachRemaining` có thể kiểm tra sau khi action đã chạy | Không đặt giao dịch/side effect không thể hoàn tác dựa vào CME |
-| “ConcurrentMap traversal là ảnh chụp toàn Map” | Weak consistency có thể thấy tập cập nhật khác nhau | Snapshot/transaction/coordination nếu cần nhất quán |
-| “CopyOnWriteArrayList là collection immutable” | Collection vẫn cho phép thêm/xóa; Spliterator cũ giữ snapshot | Phân biệt immutable traversal và mutable container |
-| “CONCURRENT cho phép hai thread dùng chung Spliterator” | Flag mô tả nguồn, không mô tả thread-safety instance | Chia Spliterator rồi giao cho từng worker |
-| “ArrayList.parallelStream() luôn không an toàn” | Không có writer thì parallel traversal hợp lệ | Giữ nguồn ổn định trong suốt terminal |
-| “Chỉ gọi `unmodifiableList` là chống race” | View có thể phản ánh backing list bị sửa ở nơi khác | Chụp bản sao có phối hợp hoặc khóa |
-| “Dùng `forEach(list::add)` lên chính list nguồn” | Structural interference và có thể đua dữ liệu | Tạo collection kết quả bằng collector |
-| “Concurrent collection đồng nghĩa phép cộng song song chính xác tại một thời điểm” | Nguồn không cung cấp atomic snapshot | Thiết kế tiêu chí nhất quán riêng |
+| “Once Spliterator is created, data is locked” | Late-binding may not have bound to source yet | Check binding timing per implementation |
+| “Calling `estimateSize()` before traversal has no effect” | Can trigger binding | Do not query size if you still want time to modify source pre-binding |
+| “Fail-fast always throws CME on a race” | Detection is best-effort only | Use synchronization or concurrent/snapshot sources |
+| “No CME means it is safe” | Not proof of memory visibility or valid results | Establish non-interference and data-race freedom |
+| “CME aborts before any side effects” | `forEachRemaining` may check after actions already ran | Never gate irreversible transactions/side effects on CME |
+| “ConcurrentMap traversal is a full-Map snapshot” | Weak consistency may see a mixed set of updates | Snapshot/transaction/coordination if consistency is needed |
+| “CopyOnWriteArrayList is an immutable collection” | Collection still allows add/remove; old Spliterator holds snapshot | Distinguish immutable traversal from mutable container |
+| “CONCURRENT lets two threads share one Spliterator” | Flag describes source, not instance thread safety | Split Spliterators and hand to individual workers |
+| “ArrayList.parallelStream() is always unsafe” | With no writers, parallel traversal is valid | Keep source stable throughout terminal op |
+| “Just calling `unmodifiableList` prevents races” | View can still reflect backing list mutated elsewhere | Capture coordinated copy or lock |
+| “Using `forEach(list::add)` on the source list itself” | Structural interference and potential data race | Build result collection via collector |
+| “Concurrent collection means exact parallel sum at one instant” | Source provides no atomic snapshot | Design explicit consistency criteria |
 
-## 12. Kiểm thử thế nào mới đúng?
+## 12. How to test properly?
 
-### 12.1. Kiểm thử hành vi xác định
+### 12.1. Testing deterministic behavior
 
-Với `ArrayList`, kiểm tra thay đổi **trước binding** được phản ánh và không mutate sau khi duyệt bắt đầu.
+For `ArrayList`, verify edits **before binding** are reflected and avoid mutating once traversal begins.
 
-Với `CopyOnWriteArrayList`, kiểm tra Spliterator tạo trước update vẫn thấy snapshot cũ, còn collection hiện tại chứa dữ liệu mới.
+For `CopyOnWriteArrayList`, verify a Spliterator created prior to an update still sees the old snapshot while the current collection contains the new data.
 
-Với `ConcurrentHashMap`, kiểm tra `CONCURRENT` characteristic và các tính chất hợp đồng (ví dụ keys không `null`). Nếu **không có writer đồng thời**, việc xác nhận giá trị kết quả ổn định vẫn phù hợp.
+For `ConcurrentHashMap`, verify the `CONCURRENT` characteristic and contracted properties (e.g., non-`null` keys). With **no concurrent writers**, asserting stable output values remains appropriate.
 
-### 12.2. Kiểm thử trong lúc concurrent update
+### 12.2. Testing during concurrent updates
 
-Nếu cố ý có nhiều writer và reader trong test, **không assert một danh sách cụ thể được quan sát** hoặc số phần tử bằng đúng một mốc đang thay đổi; đó không phải điều weak consistency cam kết. Thay vào đó:
+If intentionally running multiple writers and readers in a test, **do not assert a specific observed list** or an exact count matching a changing milestone; weak consistency does not promise that. Instead:
 
-- Kiểm tra không có structural corruption và các invariant mà nguồn có cam kết.
-- Kiểm tra các thao tác đọc/ghi concurrent theo contract của collection.
-- Nếu cần kết quả chính xác tại một mốc, cho các writer dừng hoặc lấy snapshot bằng cơ chế phối hợp đã thiết kế rồi kiểm tra snapshot.
-- Dùng stress test để tìm race, nhưng **không** lấy “chạy 1000 lần không lỗi” làm chứng minh thread-safety.
+- Verify absence of structural corruption and invariants promised by the source.
+- Verify concurrent read/write operations obey the collection's contract.
+- If an exact milestone result is required, quiesce writers or capture a snapshot via a designed coordination mechanism and assert on the snapshot.
+- Use stress tests to uncover races, yet **never** treat “1000 runs without errors” as proof of thread safety.
 
-**Đừng viết unit test yêu cầu `ConcurrentModificationException` xuất hiện sau mọi lần thay đổi cấu trúc.** Fail-fast là best-effort; chức năng đúng của ứng dụng không được dựa vào việc một exception có xuất hiện trong điều kiện đua dữ liệu hay không.
+**Never write unit tests requiring `ConcurrentModificationException` after every structural modification.** Fail-fast is best-effort; application correctness must not depend on whether an exception fires under a data race.
 
-## 13. Câu hỏi tự luyện
+## 13. Self-practice questions
 
-1. `ArrayList.spliterator()` có được gắn với nguồn ngay lúc gọi `spliterator()` không? — **Không nhất thiết**; đây là Spliterator late-binding.
-2. Ba tác nhân thường khiến một Spliterator late-binding bắt đầu bind là gì? — **Duyệt, split hoặc truy vấn ước lượng size đầu tiên**.
-3. Có thể dùng `ArrayList.parallelStream()` khi không thread nào sửa nguồn trong khi terminal operation chạy không? — **Có**, nếu các lambda không can thiệp nguồn và các phần state chia sẻ khác cũng an toàn.
-4. Nếu sau `estimateSize()` ta gọi `list.add(...)` rồi duyệt, vì sao không được khẳng định mọi phần tử mới sẽ được thấy? — Vì truy vấn size có thể **đã bind** nguồn và việc sửa sau đó thành structural interference.
-5. Vì sao `ConcurrentModificationException` không phải công cụ đồng bộ? — Vì fail-fast **best-effort**, không bảo đảm thời điểm phát hiện và không thiết lập chính sách nhất quán dữ liệu.
-6. `CopyOnWriteArrayList` được thêm `C` sau khi Spliterator đã tạo; Spliterator cũ có thấy `C` không? — **Không**, nó duyệt snapshot tại lúc tạo.
-7. `ConcurrentHashMap.keySet().spliterator()` có characteristic nào nói rằng có thể duyệt trong sự hiện diện của writer? — **`CONCURRENT`**.
-8. `CONCURRENT` có cho phép hai thread gọi `tryAdvance` trên cùng một instance không? — **Không**; không mặc nhiên đảm bảo thread-safety của instance Spliterator.
-9. Vì sao tổng các giá trị của `ConcurrentHashMap` trong lúc writer đang thay đổi dữ liệu có thể không là tổng tại một thời điểm nhất quán? — Vì traversal **weakly consistent**, không phải snapshot nguyên tử.
-10. Khi nào nên chọn snapshot thay vì weakly consistent traversal? — Khi yêu cầu nghiệp vụ đòi **một tập dữ liệu ổn định** cho toàn bộ phép tính.
+1. Does `ArrayList.spliterator()` bind to the source immediately when `spliterator()` is called? — **Not necessarily**; it is a late-binding Spliterator.
+2. What are three triggers that typically cause a late-binding Spliterator to bind? — **Traversal, splitting, or the first size estimate query**.
+3. Can `ArrayList.parallelStream()` be used when no thread modifies the source while the terminal operation runs? — **Yes**, if lambdas do not interfere with the source and any other shared state is safe.
+4. If after `estimateSize()` you call `list.add(...)` and then traverse, why must you not assert all new elements will be seen? — Because querying size may **have already bound** the source, making subsequent edits structural interference.
+5. Why is `ConcurrentModificationException` not a synchronization tool? — Because fail-fast is **best-effort**, offers no detection-timing guarantee, and establishes no data consistency policy.
+6. `CopyOnWriteArrayList` has `C` added after a Spliterator was created; will the old Spliterator see `C`? — **No**, it traverses the snapshot from creation time.
+7. Which characteristic on `ConcurrentHashMap.keySet().spliterator()` indicates traversal is allowed in the presence of writers? — **`CONCURRENT`**.
+8. Does `CONCURRENT` allow two threads to call `tryAdvance` on the same instance? — **No**; it does not make the Spliterator instance itself thread-safe.
+9. Why might summing values of a `ConcurrentHashMap` while writers are updating data not match the sum at any single consistent instant? — Because traversal is **weakly consistent**, not an atomic snapshot.
+10. When should you prefer a snapshot over weakly consistent traversal? — When business requirements demand **one stable dataset** for the entire computation.
 
-## Tài liệu chuẩn (vẫn còn áp dụng)
+## Standard references (still applicable)
 
-- [Oracle Java SE 25 — `Spliterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): binding, structural interference, fail-fast best-effort, các characteristic và thread confinement.
-- [Oracle Java SE 25 — `ArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): `spliterator()` late-binding/fail-fast và giới hạn sửa nguồn.
-- [Oracle Java SE 25 — `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot và `IMMUTABLE`.
-- [Oracle Java SE 25 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): weakly consistent spliterator của keySet/values/entrySet và `CONCURRENT`.
-- [Oracle Java SE 25 — `java.util.stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): non-interference, terminal operations, parallel stream và nguồn concurrent.
-- [Oracle Java SE 25 — `Spliterators`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html): phân biệt factory từ Collection và từ Iterator về binding.
+- [Oracle Java SE 25 — `Spliterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): binding, structural interference, best-effort fail-fast, characteristics, and thread confinement.
+- [Oracle Java SE 25 — `ArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): late-binding/fail-fast `spliterator()` and source modification constraints.
+- [Oracle Java SE 25 — `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshots and `IMMUTABLE`.
+- [Oracle Java SE 25 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): weakly consistent spliterators of keySet/values/entrySet and `CONCURRENT`.
+- [Oracle Java SE 25 — `java.util.stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): non-interference, terminal operations, parallel streams, and concurrent sources.
+- [Oracle Java SE 25 — `Spliterators`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html): distinguishing Collection-backed vs. Iterator-backed factories regarding binding.
 
-**Kết luận:** **Late-binding** cho phép trì hoãn phạm vi nguồn đến lúc cần duyệt; **fail-fast** chỉ phát hiện interference **theo best-effort**; **concurrent source** cho phép cập nhật đồng thời theo một mô hình nhất quán cụ thể; và **snapshot** giữ một ảnh chụp ổn định. Muốn một chương trình Stream/Spliterator đúng, cần xác định **thời điểm binding, mức nhất quán dữ liệu và quyền thay đổi nguồn** trước khi nghĩ đến song song hóa hay tối ưu hiệu năng.
+**Conclusion:** **Late-binding** defers fixing source bounds until traversal is needed; **fail-fast** detects interference only **best-effort**; **concurrent sources** permit concurrent updates under a specific consistency model; and **snapshots** preserve a stable point-in-time capture. For a correct Stream/Spliterator program, establish **binding timing, data consistency guarantees, and source mutation rules** before thinking about parallelization or performance tuning.

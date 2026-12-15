@@ -1,27 +1,27 @@
-# Liên kết lại khi kiểu hoặc giả định thay đổi
+# Relinking When Types or Assumptions Change
 
-Trong một hệ thống dùng `MethodHandle` và `invokedynamic`, một call site có thể được tối ưu theo kiểu đầu vào hoặc một giả định về trạng thái chương trình. Ví dụ, một lời gọi ban đầu thường nhận `String`, một receiver luôn thuộc cùng một lớp, hoặc một cấu hình hiện tại chọn một implementation cụ thể. Khi kiểu thực tế hay giả định đó thay đổi, target cũ có thể không còn phù hợp. Khi ấy runtime cần chuyển sang đường fallback, tạo target phù hợp mới và cập nhật call site.
+In a system using `MethodHandle` and `invokedynamic`, a call site can be optimized for an input type or an assumption about program state. For example, a call might initially receive a `String`, a receiver might always belong to the same class, or the current configuration might select a specific implementation. When the actual type or that assumption changes, the old target may no longer be appropriate. The runtime must then take a fallback path, construct a new appropriate target, and update the call site.
 
-Java cung cấp các building block cho việc này trong `java.lang.invoke`: `CallSite`, `MutableCallSite`, `VolatileCallSite`, `MethodHandle.asType()`, `SwitchPoint` và các combinator như `guardWithTest()`. Những API này không tự đoán logic relink của ứng dụng. Người thiết kế call site phải xác định giả định nào đang được cache, cách phát hiện giả định mất hiệu lực và cách xây dựng target mới.
+Java provides the building blocks for this in `java.lang.invoke`: `CallSite`, `MutableCallSite`, `VolatileCallSite`, `MethodHandle.asType()`, `SwitchPoint`, and combinators such as `guardWithTest()`. These APIs do not guess the application's relinking logic on their own. The call site designer must determine which assumption is being cached, how to detect invalidation of that assumption, and how to construct the new target.
 
-## 1. CallSite lưu target có kiểu cố định
+## 1. CallSite Stores a Target with a Fixed Type
 
-`CallSite` kết hợp một `MethodHandle` target với một `MethodType`. Kiểu của call site được xác định khi tạo site và không thể đổi sau đó:
+`CallSite` pairs a target `MethodHandle` with a `MethodType`. The type of the call site is determined when the site is created and cannot be changed afterward:
 
 ```java
 MethodType type = MethodType.methodType(String.class, String.class);
 MutableCallSite site = new MutableCallSite(type);
 ```
 
-Trong ví dụ, site nhận một `String` và trả về `String`. Mọi target được gắn vào site phải có đúng `MethodType` này. `setTarget()` không thay đổi chữ ký của site; nếu target có kiểu khác, việc gắn target thất bại với `WrongMethodTypeException`.
+In this example, the site accepts a `String` and returns a `String`. Every target installed into the site must have this exact `MethodType`. `setTarget()` does not alter the site's signature; if a target has a different type, setting the target fails with `WrongMethodTypeException`.
 
-Đây là điểm cần phân biệt khi nói “kiểu thay đổi”: kiểu runtime của receiver hoặc dữ liệu có thể thay đổi trong khi chữ ký của call site vẫn ổn định. Nếu descriptor của chính call site cần thay đổi, phải tạo một site mới với `MethodType` mới. Một `CallSite` hiện hữu không thể đổi `type()`.
+This is an important distinction when talking about "types changing": the runtime type of the receiver or data can change while the call site's signature remains stable. If the descriptor of the call site itself must change, a new site with the new `MethodType` must be created. An existing `CallSite` cannot change its `type()`.
 
-## 2. Thích nghi target bằng `MethodHandle.asType()`
+## 2. Adapting a Target with `MethodHandle.asType()`
 
-Nếu site có một chữ ký ổn định nhưng implementation mới có kiểu hẹp hơn hoặc khác kiểu tham số/kết quả, có thể thử chuyển target sang đúng kiểu site bằng `asType()`.
+If the site has a stable signature, but a new implementation has a narrower type or different parameter/return types, you can try adapting the target to the site's exact type using `asType()`.
 
-Ví dụ, target có kiểu `(String)String`, còn site dùng chữ ký tổng quát `(Object)Object`:
+For example, the target has type `(String)String`, while the site uses the general signature `(Object)Object`:
 
 ```java
 MethodType typedType =
@@ -34,68 +34,68 @@ MethodHandle typedTarget = lookup.findStatic(
 MethodHandle siteTarget = typedTarget.asType(siteType);
 ```
 
-`asType()` tạo một handle thích nghi với chữ ký đích khi các chuyển đổi được MethodHandle hỗ trợ. Trong ví dụ, đối số `Object` được ép về `String` khi gọi và kết quả `String` được mở rộng thành `Object`. Nếu caller truyền một object không phải `String`, lời gọi có thể ném `ClassCastException` tại adapter.
+`asType()` creates a handle adapted to the target signature when the conversions are supported by `MethodHandle`. In this example, the `Object` argument is cast to `String` on invocation, and the `String` result is widened to `Object`. If the caller passes an object that is not a `String`, the call may throw a `ClassCastException` in the adapter.
 
-`asType()` không biến mọi kiểu thành mọi kiểu khác và không thay thế kiểm tra kiểu nghiệp vụ. Nếu kiểu thực tế có nhiều dạng, hãy đặt một guard theo kiểu hoặc dùng target tổng quát có kiểm tra rõ ràng. Nếu không có chuyển đổi hợp lệ, việc tạo adapter có thể thất bại bằng `WrongMethodTypeException`.
+`asType()` does not convert every type into every other type and does not replace business type checks. If the runtime type can take multiple forms, place a type guard or use a general target with explicit checks. If no valid conversion exists, creating the adapter can fail with `WrongMethodTypeException`.
 
-### Chữ ký `invokedynamic` có descriptor riêng
+### `invokedynamic` Signatures Have Their Own Descriptor
 
-Với bytecode `invokedynamic`, descriptor trong constant pool là chữ ký của instruction đó. Bootstrap method tạo một `CallSite` có kiểu khớp descriptor; JVM kiểm tra hợp đồng này khi liên kết. Nếu logic cần xử lý nhiều kiểu runtime, thường giữ descriptor tổng quát ổn định rồi phân nhánh/adapt target bên trong. Khi thực sự cần descriptor khác, đó là một linkage site khác, không phải đổi kiểu của site đang tồn tại.
+For the `invokedynamic` bytecode instruction, the descriptor in the constant pool is the signature of that instruction. The bootstrap method produces a `CallSite` whose type matches the descriptor; the JVM enforces this contract during linking. If the logic must handle multiple runtime types, a general descriptor is usually kept stable while branching/adapting targets internally. When a genuinely different descriptor is needed, that is a different linkage site, not changing the type of an existing site.
 
-## 3. Ba loại CallSite và cách chọn
+## 3. Three Types of CallSite and How to Choose
 
-| Loại | Target có thay đổi được không? | Cách nhìn về cập nhật |
+| Type | Can target change? | How updates are observed |
 | --- | --- | --- |
-| `ConstantCallSite` | Không | Target cố định sau khi tạo |
-| `MutableCallSite` | Có, qua `setTarget()` | Thread khác có thể chưa thấy target mới ngay; dùng `syncAll()` để đồng bộ việc công bố |
-| `VolatileCallSite` | Có, qua `setTarget()` | Truy cập target có volatile semantics; thay đổi được công bố theo quy tắc volatile |
+| `ConstantCallSite` | No | Target is fixed after creation |
+| `MutableCallSite` | Yes, via `setTarget()` | Other threads may not see the new target immediately; use `syncAll()` to synchronize publication |
+| `VolatileCallSite` | Yes, via `setTarget()` | Target accesses have volatile semantics; changes are published under volatile rules |
 
-`ConstantCallSite` phù hợp khi target không đổi trong vòng đời site. `MutableCallSite` phù hợp khi target có thể đổi nhưng cập nhật tương đối hiếm và ứng dụng chủ động đồng bộ việc công bố. `VolatileCallSite` phù hợp khi các thread cần quan sát target mới theo semantics volatile mà không gọi `syncAll()` sau mỗi lần cập nhật.
+`ConstantCallSite` is suitable when the target never changes during the site's lifetime. `MutableCallSite` is suitable when the target can change, updates are relatively infrequent, and the application explicitly synchronizes publication. `VolatileCallSite` is suitable when threads need to observe the new target under volatile semantics without calling `syncAll()` after each update.
 
-Không chọn `MutableCallSite` rồi giả định mọi thread sẽ lập tức chạy target mới ngay sau `setTarget()`. Nếu nhiều thread có thể gọi site, hãy dùng `MutableCallSite.syncAll()` sau khi thay đổi target để công bố thay đổi theo hợp đồng API. Việc đồng bộ target không làm một lời gọi đang chạy giữa chừng bị chuyển sang implementation mới; các invocation đã bắt đầu vẫn có thể hoàn tất bằng target cũ.
+Do not choose `MutableCallSite` and assume every thread will immediately execute the new target right after `setTarget()`. If multiple threads can invoke the site, use `MutableCallSite.syncAll()` after changing the target to publish the update per the API contract. Synchronizing the target does not switch an already in-progress call to the new implementation; invocations that have already begun may still finish with the old target.
 
-## 4. Invalidating giả định bằng SwitchPoint
+## 4. Invalidating Assumptions with SwitchPoint
 
-`SwitchPoint` biểu diễn một giả định có thể còn đúng hoặc đã bị vô hiệu hóa. Nó thường được dùng để bảo vệ một fast path được xây dựng dựa trên một điều kiện như:
+`SwitchPoint` represents an assumption that is either still valid or has been invalidated. It is commonly used to guard a fast path built on a condition such as:
 
-- Một lớp cụ thể vẫn là implementation được chọn.
-- Cấu trúc kế thừa hoặc quy tắc dispatch chưa thay đổi.
-- Một cấu hình hoặc phiên bản schema vẫn còn hiệu lực.
-- Một cache entry hoặc liên kết tới implementation chưa bị thay thế.
+- A specific class remains the selected implementation.
+- An inheritance hierarchy or dispatch rule has not changed.
+- A configuration or schema version is still valid.
+- A cache entry or linkage to an implementation has not been replaced.
 
-`switchPoint.guardWithTest(target, fallback)` tạo một method handle có cùng kiểu với hai handle đầu vào. Khi switch point còn hợp lệ, lời gọi đi vào `target`; sau khi switch point bị invalidated, lời gọi đi vào `fallback`.
+`switchPoint.guardWithTest(target, fallback)` creates a method handle with the same type as the two input handles. While the switch point remains valid, calls go to `target`; after the switch point is invalidated, calls go to `fallback`.
 
 ```java
 MethodHandle guarded = switchPoint.guardWithTest(fastTarget, fallbackTarget);
 ```
 
-Khi giả định không còn đúng, gọi:
+When the assumption no longer holds, call:
 
 ```java
 SwitchPoint.invalidateAll(new SwitchPoint[] { switchPoint });
 ```
 
-Việc invalidation là một chiều: switch point đã invalidated sẽ không trở lại trạng thái hợp lệ. Fallback có thể kiểm tra kiểu/trạng thái hiện tại, xây dựng target mới và cập nhật `MutableCallSite` để các invocation tiếp theo đi thẳng vào target mới.
+Invalidation is one-way: an invalidated switch point never returns to the valid state. The fallback can inspect the current type/state, build a new target, and update the `MutableCallSite` so subsequent invocations go straight to the new target.
 
-## 5. Quy trình relink thường dùng
+## 5. Common Relinking Workflow
 
-Một call site có thể tổ chức việc relink theo chu trình:
+A call site can organize relinking in a cycle:
 
-1. Bootstrap hoặc khởi tạo site, xác định `MethodType` ổn định và target ban đầu.
-2. Tạo guard cho giả định đang dùng, ví dụ receiver thuộc một lớp hoặc switch point còn hợp lệ.
-3. Khi giả định thay đổi, invalidation làm guard chuyển sang fallback.
-4. Fallback quan sát kiểu/trạng thái hiện tại và tạo target phù hợp.
-5. Fallback gọi `setTarget()` để thay target của `MutableCallSite`.
-6. Gọi `MutableCallSite.syncAll()` nếu các thread khác cần thấy cập nhật.
-7. Các invocation sau dùng target mới; nếu giả định lại thay đổi, hệ thống có thể cài guard hoặc switch point mới.
+1. Bootstrap or initialize the site, establishing a stable `MethodType` and initial target.
+2. Create a guard for the current assumption, such as the receiver belonging to a class or a switch point still being valid.
+3. When the assumption changes, invalidation causes the guard to route to the fallback.
+4. The fallback observes the current type/state and builds an appropriate target.
+5. The fallback calls `setTarget()` to replace the target of the `MutableCallSite`.
+6. Call `MutableCallSite.syncAll()` if other threads need to observe the update.
+7. Subsequent invocations use the new target; if the assumption changes again, the system can install a new guard or switch point.
 
-Fallback cần có chiến lược cho trường hợp nhiều thread cùng đi vào relink. Nếu việc xây dựng target có chi phí cao hoặc không idempotent, hãy điều phối bằng lock, atomic state hoặc một cơ chế publish duy nhất. Nếu mọi thread đều có thể cài target cùng lúc, cần bảo đảm các target được tạo từ cùng một trạng thái hợp lệ và không ghi đè nhầm một phiên bản mới hơn.
+The fallback needs a strategy for when multiple threads enter relinking concurrently. If constructing the target is expensive or not idempotent, coordinate using a lock, atomic state, or a single publication mechanism. If any thread can install a target simultaneously, ensure targets are built from consistent valid state and do not accidentally overwrite a newer version.
 
-## 6. Ví dụ hoàn chỉnh: invalidation rồi relink MutableCallSite
+## 6. Complete Example: Invalidation Followed by Relinking a MutableCallSite
 
-Chương trình sau tạo một site có chữ ký `(String)String`. Ban đầu, site dùng fast path. Khi switch point bị invalidated, guard chuyển invocation đầu tiên sang fallback. Fallback cài target mới vào site và gọi `syncAll()`. Những invocation sau đi thẳng vào target mới.
+The following program creates a site with signature `(String)String`. Initially, the site uses a fast path. When the switch point is invalidated, the guard routes the first subsequent invocation to the fallback. The fallback installs a new target into the site and calls `syncAll()`. Later invocations go directly to the new target.
 
-Tạo tệp `DynamicRelinkDemo.java`:
+Create the file `DynamicRelinkDemo.java`:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -159,14 +159,14 @@ public class DynamicRelinkDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all DynamicRelinkDemo.java
 java DynamicRelinkDemo
 ```
 
-Kết quả stdout:
+Stdout result:
 
 ```text
 Before invalidation: fast:item
@@ -174,85 +174,85 @@ First call after invalidation: new:item
 Next call after relinking: new:item
 ```
 
-Lần đầu, switch point còn hợp lệ nên `FAST` được gọi. Sau `invalidateAll()`, guard chuyển sang `RELINK`. Fallback thay target của site bằng `REPLACEMENT` và gọi `syncAll()`. Invocation tiếp theo dùng target mới, không cần đi qua fallback lần nữa.
+At first, the switch point is still valid so `FAST` is called. After `invalidateAll()`, the guard routes to `RELINK`. The fallback replaces the site's target with `REPLACEMENT` and calls `syncAll()`. The next invocation uses the new target without going through the fallback again.
 
-Ví dụ cố ý dùng một thread để làm rõ chu trình. Trong hệ thống nhiều thread, nhiều invocation có thể cùng chạm fallback gần thời điểm invalidation; fallback cần được thiết kế an toàn khi chạy đồng thời. Nếu target mới phụ thuộc vào trạng thái có thể tiếp tục thay đổi, hãy kiểm tra phiên bản/assumption trước khi publish target để tránh cài một target đã lỗi thời.
+The example intentionally uses a single thread to make the cycle clear. In a multi-threaded system, multiple invocations may hit the fallback near the time of invalidation; the fallback must be designed to run safely under concurrency. If the new target depends on state that can continue to change, verify the version/assumption before publishing the target to avoid installing a stale target.
 
-## 7. `MutableCallSite.syncAll()` và `VolatileCallSite`
+## 7. `MutableCallSite.syncAll()` and `VolatileCallSite`
 
 ### MutableCallSite
 
-`setTarget()` cập nhật target của `MutableCallSite`, nhưng các thread khác có thể tiếp tục dùng target đã cache. Sau khi cập nhật một hoặc nhiều site, gọi:
+`setTarget()` updates the target of a `MutableCallSite`, but other threads may continue using cached targets. After updating one or more sites, call:
 
 ```java
 MutableCallSite.syncAll(new MutableCallSite[] { siteA, siteB });
 ```
 
-Điều này tạo cơ chế đồng bộ để công bố target mới cho các thread theo hợp đồng của `MutableCallSite`. Có thể gom nhiều site vào một lần `syncAll()` sau khi cập nhật batch. Không cần gọi sau từng lệnh nếu các cập nhật có thể được gom lại trước khi công bố.
+This creates a synchronization mechanism to publish the new targets to other threads according to the `MutableCallSite` contract. Multiple sites can be batched into a single `syncAll()` call after batch updates. There is no need to call it after every statement if updates can be grouped before publication.
 
-`syncAll()` không phải cơ chế hủy invocation đang chạy và không làm target cũ biến mất khỏi stack frame đã bắt đầu. Nó giải quyết visibility của target mới cho các invocation sau khi đồng bộ.
+`syncAll()` is not a mechanism to cancel in-flight invocations and does not remove old targets from stack frames that have already started. It addresses visibility of the new target for invocations occurring after synchronization.
 
 ### VolatileCallSite
 
-Nếu target cần được công bố với volatile semantics mỗi khi thay đổi, có thể dùng `VolatileCallSite`:
+If the target must be published with volatile semantics whenever it changes, you can use `VolatileCallSite`:
 
 ```java
 VolatileCallSite site = new VolatileCallSite(type);
 site.setTarget(newTarget);
 ```
 
-Target của `VolatileCallSite` được đọc/ghi theo semantics volatile. Điều này thuận tiện khi nhiều thread cần quan sát target mới ngay theo quy tắc volatile, nhưng có thể tốn chi phí đồng bộ hơn so với `MutableCallSite` được cập nhật theo batch. Đo workload thực tế trước khi chọn chỉ dựa trên giả định hiệu năng.
+A `VolatileCallSite`'s target is read/written with volatile semantics. This is convenient when multiple threads must observe the new target immediately under volatile rules, though it can have higher synchronization overhead than a batch-updated `MutableCallSite`. Measure your actual workload rather than choosing solely on performance assumptions.
 
-## 8. Relink khi kiểu runtime thay đổi
+## 8. Relinking When Runtime Types Change
 
-Giả sử một site tổng quát nhận `Object`, nhưng có fast path riêng cho `String`. Có thể giữ `MethodType` ổn định `(Object)Object`, dùng guard để kiểm tra kiểu receiver/argument, rồi gọi target chuyên biệt khi phù hợp và fallback khi kiểu khác xuất hiện.
+Suppose a general site takes `Object`, but has a specialized fast path for `String`. You can keep a stable `MethodType` `(Object)Object`, use a guard to check the receiver/argument type, invoke the specialized target when matched, and fall back when another type appears.
 
-Về nguyên tắc:
+In principle:
 
 ```java
 MethodType siteType =
         MethodType.methodType(Object.class, Object.class);
-MethodHandle stringTarget = /* handle có kiểu (String)String */;
+MethodHandle stringTarget = /* handle of type (String)String */;
 MethodHandle adapted = stringTarget.asType(siteType);
 ```
 
-Adapter đáp ứng chữ ký call site, nhưng nó vẫn có thể ném `ClassCastException` nếu caller truyền object không tương thích. Trong một hệ thống đa kiểu, fallback nên phân loại kiểu thực tế và chọn target đúng thay vì chỉ ép tất cả về target chuyên biệt.
+The adapter satisfies the call site signature, but it can still throw `ClassCastException` if the caller passes an incompatible object. In a multi-type system, the fallback should classify the actual type and choose the right target instead of blindly casting everything to the specialized target.
 
-Nếu kiểu runtime thay đổi từ lớp A sang lớp B, một chiến lược thường dùng là guard target cho A và fallback tổng quát. Khi fallback nhận B, nó tạo target cho B và cập nhật call site. Nếu hệ thống cần hỗ trợ nhiều kiểu luân phiên, có thể xây dựng chuỗi guard hoặc cache dispatch theo kiểu; cần giới hạn kích thước cache và có chính sách invalidation.
+If the runtime type changes from class A to class B, a common strategy is to guard a target for A and fall back to a general handler. When the fallback receives B, it builds a target for B and updates the call site. If the system needs to support multiple alternating types, you can build a chain of guards or a type-keyed dispatch cache; be sure to bound cache size and establish an invalidation policy.
 
-Không nhầm kiểu runtime với `MethodType` của site. Kiểu runtime có thể thay đổi giữa các lần gọi trong khi site giữ chữ ký tổng quát ổn định. Chữ ký của site chỉ đổi khi tạo một site khác.
+Do not confuse runtime types with the site's `MethodType`. Runtime types can change between calls while the site maintains a stable general signature. A site's signature only changes when creating a different site.
 
-## 9. Bootstrap method và invokedynamic
+## 9. Bootstrap Methods and invokedynamic
 
-Với `invokedynamic`, JVM gọi bootstrap method để liên kết instruction lần đầu. Bootstrap method trả về một `CallSite`; kiểu của site phải tương thích chính xác với descriptor của instruction. `CallSite.dynamicInvoker()` cung cấp method handle để thực thi target hiện tại của site.
+With `invokedynamic`, the JVM calls the bootstrap method to link the instruction the first time. The bootstrap method returns a `CallSite`; the site's type must match the instruction's descriptor exactly. `CallSite.dynamicInvoker()` provides a method handle to invoke the site's current target.
 
-Bootstrap có thể tạo `ConstantCallSite` nếu liên kết không đổi, `MutableCallSite` nếu runtime cần thay target, hoặc `VolatileCallSite` nếu cần visibility volatile cho cập nhật. Một bootstrap method thường chuẩn bị guard, cache hoặc fallback ngay trong lần liên kết ban đầu.
+The bootstrap can create a `ConstantCallSite` if the linkage never changes, a `MutableCallSite` if the runtime needs to change targets, or a `VolatileCallSite` if volatile visibility is needed for updates. A bootstrap method often prepares guards, caches, or fallbacks right during initial linking.
 
-Việc thay target của `MutableCallSite` là relink ở cấp call site do ứng dụng quản lý. Nó không có nghĩa bootstrap method được gọi lại tự động mỗi khi target thay đổi. Bootstrap method được dùng để thiết lập linkage ban đầu; logic fallback tự xây dựng và publish target mới theo thiết kế.
+Changing the target of a `MutableCallSite` is application-managed relinking at the call site level. It does not mean the bootstrap method is automatically invoked again every time the target changes. The bootstrap method is used to establish initial linkage; fallback logic builds and publishes new targets by design.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-- **Cố đổi `CallSite.type()`:** kiểu site cố định từ constructor; tạo site mới nếu descriptor thực sự khác.
-- **Gắn target sai kiểu:** target của `setTarget()` phải có `MethodType` đúng bằng kiểu site; dùng `asType()` khi chuyển đổi hợp lệ.
-- **Cho rằng `asType()` xử lý mọi kiểu:** adapter chỉ thực hiện các chuyển đổi được MethodHandle hỗ trợ; ép kiểu runtime có thể ném `ClassCastException`.
-- **Quên `syncAll()` với MutableCallSite:** thread khác có thể chưa thấy target mới; công bố sau khi cập nhật.
-- **Dùng SwitchPoint như công tắc có thể bật lại:** invalidation là một chiều; tạo switch point mới cho assumption generation tiếp theo.
-- **Cho rằng invalidation tự thay target:** switch point chỉ làm guard chọn fallback; fallback phải tự xây dựng và cài target mới nếu muốn relink.
-- **Fallback không an toàn khi nhiều thread cùng chạy:** điều phối việc xây dựng/publish target hoặc làm fallback idempotent.
-- **Không kiểm tra giả định trước khi publish:** target mới có thể đã lỗi thời nếu trạng thái thay đổi trong lúc relink.
-- **Nhầm relink với dừng lời gọi cũ:** invocation đã bắt đầu bằng target cũ vẫn có thể hoàn tất.
-- **Chọn VolatileCallSite hoặc MutableCallSite theo cảm tính:** quyết định theo yêu cầu visibility và đo hiệu năng thực tế.
+- **Trying to change `CallSite.type()`:** the site type is fixed from the constructor; create a new site if the descriptor genuinely differs.
+- **Installing a target with the wrong type:** the target of `setTarget()` must have a `MethodType` exactly equal to the site's type; use `asType()` when conversion is valid.
+- **Assuming `asType()` handles every type:** adapters only perform conversions supported by `MethodHandle`; runtime casts can throw `ClassCastException`.
+- **Forgetting `syncAll()` with MutableCallSite:** other threads may not see the new target yet; publish after updating.
+- **Treating SwitchPoint like a re-enableable toggle:** invalidation is one-way; create a new switch point for the next assumption generation.
+- **Assuming invalidation updates the target automatically:** a switch point only makes the guard choose the fallback; the fallback must construct and install the new target itself if relinking is desired.
+- **Thread-unsafe fallback under concurrent execution:** coordinate target construction/publication or make the fallback idempotent.
+- **Not checking assumptions before publishing:** a new target can already be stale if state changed during relinking.
+- **Confusing relinking with halting in-flight calls:** invocations already started with the old target can still complete.
+- **Choosing VolatileCallSite or MutableCallSite by intuition:** decide based on visibility requirements and actual performance measurements.
 
-## 11. Quy trình thiết kế relinking
+## 11. Relinking Design Workflow
 
-1. Chọn `MethodType` ổn định cho call site; xác định kiểu runtime nào cần chuyên biệt hóa.
-2. Liệt kê assumption mà fast path phụ thuộc: receiver class, class hierarchy, cấu hình, phiên bản hoặc cache entry.
-3. Chọn `ConstantCallSite`, `MutableCallSite` hoặc `VolatileCallSite` theo tần suất cập nhật và yêu cầu visibility.
-4. Tạo target và guard có cùng `MethodType` với site; dùng `asType()` khi adapter có ý nghĩa và an toàn.
-5. Xây dựng fallback có khả năng xác định assumption hiện tại và tạo target phù hợp.
-6. Khi assumption mất hiệu lực, invalidate SwitchPoint hoặc kích hoạt guard/fallback tương ứng.
-7. Publish target mới bằng `setTarget()`; gọi `MutableCallSite.syncAll()` khi dùng mutable site và cần công bố cho các thread khác.
-8. Điều phối nhiều fallback đồng thời và bảo vệ khỏi publish target cũ hơn trạng thái hiện tại.
-9. Kiểm thử kiểu tương thích, invalidation, invocation đồng thời và việc target cũ/new target cùng tồn tại trong các invocation đang chạy.
+1. Choose a stable `MethodType` for the call site; identify which runtime types need specialization.
+2. List the assumptions that the fast path depends on: receiver class, class hierarchy, configuration, version, or cache entry.
+3. Choose `ConstantCallSite`, `MutableCallSite`, or `VolatileCallSite` based on update frequency and visibility requirements.
+4. Create targets and guards matching the site's `MethodType`; use `asType()` when adaptation is meaningful and safe.
+5. Build a fallback capable of inspecting current assumptions and creating an appropriate target.
+6. When an assumption becomes invalid, invalidate the `SwitchPoint` or trigger the corresponding guard/fallback.
+7. Publish the new target via `setTarget()`; call `MutableCallSite.syncAll()` when using a mutable site and needing to publish to other threads.
+8. Coordinate concurrent fallbacks and guard against publishing a target older than the current state.
+9. Test type compatibility, invalidation, concurrent invocations, and coexistence of old and new targets in active invocations.
 
-Liên kết lại là quá trình quản lý target theo kiểu và assumption hiện tại. `CallSite` giữ chữ ký cố định; `asType()` thích nghi target khi có chuyển đổi hợp lệ; `SwitchPoint` đưa lời gọi sang fallback khi assumption bị invalidated; `MutableCallSite` hoặc `VolatileCallSite` công bố target mới theo memory semantics tương ứng. Thiết kế rõ các bước này giúp dynamic dispatch thích nghi với kiểu hoặc trạng thái thay đổi mà vẫn giữ đúng hợp đồng kiểu và visibility giữa các thread.
+Relinking is the process of managing targets according to current types and assumptions. `CallSite` holds a fixed signature; `asType()` adapts targets when valid conversions exist; `SwitchPoint` routes calls to fallback when assumptions are invalidated; `MutableCallSite` or `VolatileCallSite` publishes new targets under their respective memory semantics. Designing these steps clearly enables dynamic dispatch to adapt to changing types or states while maintaining the type contract and cross-thread visibility.

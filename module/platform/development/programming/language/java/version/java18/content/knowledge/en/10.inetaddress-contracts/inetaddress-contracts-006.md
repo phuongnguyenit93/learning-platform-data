@@ -1,25 +1,25 @@
-# InetAddress.getByAddress(): tạo đối tượng từ byte địa chỉ mà không tra cứu tên
+# InetAddress.getByAddress(): Creating Address Objects from Bytes Without Name Lookup
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học tập trung vào `InetAddress.getByAddress(byte[])` và overload `getByAddress(String, byte[])`, hai API đã có từ lâu và vẫn hữu ích trên JDK hiện đại. Ví dụ biên dịch từ **Java 18**; phần mở rộng IPv6 có scope cũng dùng API đã có từ Java 18.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson focuses on `InetAddress.getByAddress(byte[])` and the `getByAddress(String, byte[])` overload, two long-standing APIs that remain useful on modern JDKs. Examples compile from **Java 18**; the scoped IPv6 section also uses APIs available since Java 18.
 
-Khi dữ liệu IP đã có ở dạng byte — chẳng hạn đọc từ giao thức nhị phân, cấu hình mạng hoặc một cấu trúc dữ liệu đã được phân tích — bạn không cần chuyển nó thành chuỗi hostname rồi gọi resolver. `InetAddress.getByAddress` tạo đối tượng địa chỉ trực tiếp từ **4 byte IPv4** hoặc **16 byte IPv6**. Phương thức không thực hiện reverse lookup và không kiểm tra địa chỉ đó có thể truy cập được hay không.
+When IP data is already available as bytes—for instance, read from a binary protocol, network configuration, or an already parsed data structure—you do not need to turn it into a hostname string and call the resolver. `InetAddress.getByAddress` creates an address object directly from **4 IPv4 bytes** or **16 IPv6 bytes**. The method performs no reverse lookup and does not check whether that address is reachable.
 
-Đây là hợp đồng khác với `getByName`: `getByName` nhận hostname hoặc IP literal ở dạng chuỗi; `getByAddress` nhận byte địa chỉ thô. Chọn đúng API giúp tránh lookup không cần thiết, xử lý đúng thứ tự byte và giữ ranh giới rõ ràng giữa phân tích dữ liệu với hoạt động mạng.
+This is a different contract from `getByName`: `getByName` accepts a hostname or IP literal as a string; `getByAddress` accepts raw address bytes. Choosing the right API avoids unnecessary lookups, handles byte ordering properly, and maintains a clear boundary between data parsing and network operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích hợp đồng của `getByAddress(byte[])` và `getByAddress(String, byte[])`.
-2. Xác định đúng độ dài byte của IPv4/IPv6 và ý nghĩa **network byte order**.
-3. Chuyển các octet IPv4 lớn hơn 127 sang Java `byte` mà không làm mất bit.
-4. Phân biệt việc tạo `InetAddress` với phân giải hostname, reverse lookup và kết nối socket.
-5. Xử lý dữ liệu đầu vào có kiểm tra độ dài, null và bản sao byte an toàn.
-6. Biết khi nào cần scope ID/interface cho IPv6 link-local và API phù hợp để tạo địa chỉ scoped.
+1. Explain the contracts of `getByAddress(byte[])` and `getByAddress(String, byte[])`.
+2. Identify the correct byte lengths for IPv4/IPv6 and the meaning of **network byte order**.
+3. Convert IPv4 octets greater than 127 to Java `byte` without losing bits.
+4. Distinguish creating an `InetAddress` from hostname resolution, reverse lookup, and socket connection.
+5. Handle input data with length checks, null checks, and defensive byte copying.
+6. Know when a scope ID/interface is needed for link-local IPv6 and the proper API to construct scoped addresses.
 
-## 2. Hai overload và hợp đồng chính
+## 2. Two Overloads and Main Contract
 
-`InetAddress` cung cấp hai overload:
+`InetAddress` provides two overloads:
 
 ```java
 public static InetAddress getByAddress(byte[] addr)
@@ -29,31 +29,31 @@ public static InetAddress getByAddress(String host, byte[] addr)
         throws UnknownHostException;
 ```
 
-| Tiêu chí | `getByAddress(byte[])` | `getByAddress(String, byte[])` |
+| Criterion | `getByAddress(byte[])` | `getByAddress(String, byte[])` |
 |---|---|---|
-| Đầu vào | Byte IP thô | Tên host do ứng dụng cung cấp và byte IP thô |
-| Độ dài hợp lệ | 4 byte (IPv4), 16 byte (IPv6) | 4 byte (IPv4), 16 byte (IPv6) |
-| Resolver hệ thống | Không cần | Không dùng resolver để xác minh địa chỉ hoặc hostname |
-| Kiểm tra hostname | Không có hostname đầu vào | **Không kiểm tra tính hợp lệ của hostname** |
-| Kết quả | `InetAddress` tương ứng với họ địa chỉ | `InetAddress` có địa chỉ và tên host được gắn |
-| Lỗi chính | `UnknownHostException` nếu độ dài địa chỉ không hợp lệ | `UnknownHostException` nếu độ dài địa chỉ không hợp lệ |
-| Tác dụng mạng | Không mở socket, không kiểm tra khả năng truy cập | Không mở socket, không kiểm tra khả năng truy cập |
+| Input | Raw IP bytes | Application-supplied hostname and raw IP bytes |
+| Valid length | 4 bytes (IPv4), 16 bytes (IPv6) | 4 bytes (IPv4), 16 bytes (IPv6) |
+| System resolver | Not needed | Does not use resolver to verify address or hostname |
+| Hostname validation | No hostname input | **Does not check hostname validity** |
+| Result | `InetAddress` matching the address family | `InetAddress` with address and attached hostname |
+| Primary error | `UnknownHostException` if address length is invalid | `UnknownHostException` if address length is invalid |
+| Network effect | Does not open a socket, does not check reachability | Does not open a socket, does not check reachability |
 
-Phương thức đầu tiên phù hợp khi chỉ cần một đối tượng biểu diễn IP. Overload thứ hai hữu ích khi chương trình **đã biết** tên logic gắn với địa chỉ và muốn giữ tên đó trên đối tượng; tên được truyền vào không được tra cứu để xác minh mối liên hệ với IP.
+The first method is appropriate when only an object representing the IP is needed. The second overload is useful when the program **already knows** the logical name associated with the address and wants to retain that name on the object; the passed name is not looked up to verify its relationship to the IP.
 
-## 3. Byte IP ở network byte order
+## 3. IP Bytes in Network Byte Order
 
-Tài liệu API quy định byte được truyền theo **network byte order**: byte có trọng số cao nhất đứng đầu mảng. Với IPv4, bốn byte lần lượt tương ứng bốn octet từ trái sang phải.
+The API documentation specifies that bytes are passed in **network byte order**: the highest-order byte comes first in the array. For IPv4, the four bytes correspond to the four octets from left to right.
 
-Ví dụ địa chỉ tài liệu `192.0.2.10`:
+Example with documentation address `192.0.2.10`:
 
 ```text
-Địa chỉ: 192.0.2.10
-Byte:    C0 00 02 0A
-Thập phân: 192, 0, 2, 10
+Address: 192.0.2.10
+Bytes:   C0 00 02 0A
+Decimal: 192, 0, 2, 10
 ```
 
-Trong Java, `byte` là số nguyên có dấu 8 bit, miền giá trị từ -128 đến 127. Vì vậy, octet 192 phải được viết `(byte) 192`; các bit vẫn được giữ nguyên dù khi in trực tiếp giá trị có thể là số âm.
+In Java, `byte` is a signed 8-bit integer ranging from -128 to 127. Therefore, octet 192 must be written `(byte) 192`; all bits are preserved even though printing it directly shows a negative number.
 
 ```java
 byte[] ipv4 = {
@@ -64,9 +64,9 @@ InetAddress address = InetAddress.getByAddress(ipv4);
 System.out.println(address.getHostAddress()); // 192.0.2.10
 ```
 
-### 3.1. Đọc octet không dấu
+### 3.1. Reading Unsigned Octets
 
-Để hiển thị từng byte như octet IPv4, dùng `Byte.toUnsignedInt`:
+To display each byte as an IPv4 octet, use `Byte.toUnsignedInt`:
 
 ```java
 import java.net.InetAddress;
@@ -83,11 +83,11 @@ for (byte value : bytes) {
 // 10
 ```
 
-Ví dụ trên tạo địa chỉ từ byte rồi đọc lại byte của đối tượng. Nếu dữ liệu byte đã có, hãy dùng trực tiếp `getByAddress` để không cần phân tích chuỗi.
+The example creates an address from bytes and reads the object's bytes back. If byte data is already available, use `getByAddress` directly to avoid parsing strings.
 
-### 3.2. Tạo byte IPv4 từ một số nguyên
+### 3.2. Producing IPv4 Bytes from an Integer
 
-Khi một giao thức lưu IPv4 trong 32 bit, có thể tách byte theo thứ tự network byte order. `ByteBuffer` mặc định dùng big-endian, nhưng nên ghi rõ để người đọc hiểu hợp đồng:
+When a protocol stores IPv4 in 32 bits, bytes can be extracted in network byte order. `ByteBuffer` defaults to big-endian, though specifying it explicitly makes the contract clear to readers:
 
 ```java
 import java.net.InetAddress;
@@ -109,11 +109,11 @@ public class AddressFromInt {
 }
 ```
 
-Đừng đổi sang little-endian khi byte nguồn là định dạng mạng. Nếu dữ liệu được ghi theo thứ tự byte riêng của một định dạng file hoặc giao thức nội bộ, hãy giải mã đúng định dạng đó trước khi gọi `getByAddress`.
+Do not switch to little-endian when the source bytes are in network format. If data is written in a custom byte order of a file format or internal protocol, decode that format properly before calling `getByAddress`.
 
-## 4. Tạo địa chỉ IPv4 và IPv6
+## 4. Creating IPv4 and IPv6 Addresses
 
-### 4.1. Ví dụ IPv4
+### 4.1. IPv4 Example
 
 ```java
 import java.net.Inet4Address;
@@ -135,11 +135,11 @@ public class CreateIpv4 {
 }
 ```
 
-`203.0.113.0/24` là dải IPv4 dành cho tài liệu. Địa chỉ ví dụ giúp minh họa octet đầu lớn hơn 127; không dùng nó như máy chủ Internet có thể kết nối.
+`203.0.113.0/24` is an IPv4 range reserved for documentation. The example address illustrates a first octet greater than 127; do not use it as a reachable Internet server.
 
-### 4.2. Ví dụ IPv6
+### 4.2. IPv6 Example
 
-IPv6 có độ dài 128 bit, tức 16 byte. Ví dụ `2001:db8::10` được biểu diễn bằng:
+IPv6 is 128 bits long, i.e., 16 bytes. For example, `2001:db8::10` is represented by:
 
 ```text
 20 01 0D B8 00 00 00 00 00 00 00 00 00 00 00 10
@@ -164,21 +164,21 @@ public class CreateIpv6 {
 }
 ```
 
-Kết quả văn bản có thể dùng cách rút gọn IPv6 khác nhau theo formatter, nhưng địa chỉ vẫn biểu diễn cùng 16 byte. Đừng so sánh chuỗi IPv6 bằng phép so sánh văn bản để kiểm tra hai địa chỉ có bằng nhau hay không; dùng `InetAddress.equals` hoặc so sánh byte.
+Text output may use different IPv6 compression styles depending on the formatter, yet the address still represents the same 16 bytes. Do not compare IPv6 strings via text equality to check whether two addresses are equal; use `InetAddress.equals` or byte comparison.
 
-### 4.3. Họ địa chỉ được xác định từ độ dài
+### 4.3. Address Family Is Determined from Length
 
-| Độ dài mảng | Loại đối tượng được tạo | Ý nghĩa |
+| Array length | Object type created | Meaning |
 |---:|---|---|
 | 4 | `Inet4Address` | IPv4 |
 | 16 | `Inet6Address` | IPv6 |
-| 0, 3, 5, 15, 17... | Không tạo được | `UnknownHostException` |
+| 0, 3, 5, 15, 17... | Cannot be created | `UnknownHostException` |
 
-`getByAddress` không nhận CIDR như `192.0.2.0/24`, không nhận cổng như `192.0.2.10:443` và không tự tách subnet mask. Đầu vào phải là **đúng các byte của một địa chỉ IP**, không phải chuỗi hay cấu trúc endpoint.
+`getByAddress` does not accept CIDR notation like `192.0.2.0/24`, does not accept ports like `192.0.2.10:443`, and does not strip subnet masks. The input must be **the exact bytes of a single IP address**, not a string or endpoint structure.
 
-## 5. Overload có hostname: gắn tên, không xác minh tên
+## 5. The Hostname Overload: Attaching a Name, Not Verifying a Name
 
-`getByAddress(String host, byte[] addr)` tạo địa chỉ từ byte và lưu tên được truyền vào:
+`getByAddress(String host, byte[] addr)` creates an address from bytes and stores the passed name:
 
 ```java
 byte[] raw = {(byte) 192, 0, 2, 10};
@@ -190,14 +190,14 @@ System.out.println(address.getHostAddress()); // 192.0.2.10
 System.out.println(address.getHostName());    // api.example.test
 ```
 
-Hợp đồng Javadoc nêu rõ:
+The Javadoc contract explicitly states:
 
-- Resolver hệ thống **không được gọi để kiểm tra tính hợp lệ của địa chỉ**.
-- Tên host cũng **không được kiểm tra tính hợp lệ**.
-- Nếu byte là IPv4 thì trả `Inet4Address`; nếu là IPv6 thì trả `Inet6Address`.
-- Mảng phải có 4 hoặc 16 byte.
+- The system resolver **is not called to check the validity of the address**.
+- Neither is the hostname **checked for validity**.
+- If the bytes are IPv4, it returns `Inet4Address`; if IPv6, it returns `Inet6Address`.
+- The array must be 4 or 16 bytes.
 
-Điều này có nghĩa ứng dụng có thể gắn một tên tùy ý vào một IP bất kỳ:
+This means an application can attach an arbitrary name to any IP:
 
 ```java
 InetAddress labelled = InetAddress.getByAddress(
@@ -205,37 +205,37 @@ InetAddress labelled = InetAddress.getByAddress(
         new byte[] {(byte) 192, 0, 2, 10});
 ```
 
-Lời gọi trên **không chứng minh** `trusted-api.example.test` thật sự ánh xạ tới `192.0.2.10`. Không dùng overload này để xác thực DNS, chứng minh quyền sở hữu hostname hoặc tạo niềm tin bảo mật từ tên được truyền vào. Chỉ truyền hostname đã được ứng dụng xác định từ nguồn đáng tin cậy nếu cần giữ tên trên đối tượng.
+That call **does not prove** `trusted-api.example.test` actually maps to `192.0.2.10`. Do not use this overload to authenticate DNS, prove hostname ownership, or establish security trust from the passed name. Only pass a hostname already determined by the application from a trusted source if you need to keep the name on the object.
 
-### 5.1. Tên được gắn và reverse lookup về sau
+### 5.1. Attached Name and Later Reverse Lookups
 
-Ba phương thức sau có hợp đồng khác nhau:
+The following three methods have different contracts:
 
-| API | Hành vi |
+| API | Behavior |
 |---|---|
-| `getHostAddress()` | Trả chuỗi IP; không reverse lookup. |
-| `getHostName()` | Nếu đối tượng được tạo với hostname, trả hostname đã ghi nhớ; nếu không có tên, có thể thực hiện reverse lookup. |
-| `getCanonicalHostName()` | Dùng resolver hệ thống để thử reverse lookup; nếu không tìm được tên đầy đủ thì trả chuỗi IP. |
+| `getHostAddress()` | Returns IP string; no reverse lookup. |
+| `getHostName()` | If the object was created with a hostname, returns the remembered hostname; if no name is present, may perform a reverse lookup. |
+| `getCanonicalHostName()` | Uses the system resolver to attempt a reverse lookup; if no fully qualified name is found, returns the IP string. |
 
-Ví dụ với đối tượng được tạo bằng overload có host:
+Example with an object created using the host overload:
 
 ```java
 InetAddress named = InetAddress.getByAddress(
         "api.example.test",
         new byte[] {(byte) 192, 0, 2, 10});
 
-System.out.println(named.getHostName()); // Tên đã gắn
+System.out.println(named.getHostName()); // Attached name
 System.out.println(named.getHostAddress()); // IP
-// getCanonicalHostName() vẫn có thể thực hiện reverse lookup.
+// getCanonicalHostName() can still perform a reverse lookup.
 ```
 
-Với `getByAddress(byte[])`, không có hostname được gắn. Bản thân thao tác tạo đối tượng không block và không reverse lookup; nếu sau đó gọi `getHostName` hoặc `getCanonicalHostName` thì lookup ngược có thể xảy ra. Vì thế, khi muốn quan sát IP mà không phát sinh lookup, hãy dùng `getHostAddress`.
+With `getByAddress(byte[])`, no hostname is attached. Creating the object itself does not block and does not perform a reverse lookup; if `getHostName` or `getCanonicalHostName` is called later, a reverse lookup may occur. Therefore, when you want to observe the IP without triggering lookups, use `getHostAddress`.
 
-## 6. Dữ liệu đầu vào và xử lý lỗi
+## 6. Input Data and Error Handling
 
-### 6.1. Kiểm tra null và độ dài trước khi tạo
+### 6.1. Null and Length Validation Before Creation
 
-API ném `UnknownHostException` nếu byte array có độ dài không hợp lệ. Ở tầng ứng dụng, nên kiểm tra đầu vào trước để thông báo lỗi gần với nguồn dữ liệu:
+The API throws `UnknownHostException` if the byte array has an invalid length. At the application layer, validate inputs early to report errors close to the data source:
 
 ```java
 import java.net.InetAddress;
@@ -249,46 +249,46 @@ public class RawAddressFactory {
 
         if (input.length != 4 && input.length != 16) {
             throw new IllegalArgumentException(
-                    "Địa chỉ IP phải có 4 byte hoặc 16 byte");
+                    "IP address must be 4 bytes or 16 bytes");
         }
 
-        // Sao chép nếu dữ liệu đến từ buffer/mảng mutable có thể được tái sử dụng.
+        // Copy if data comes from a mutable buffer/array that may be reused.
         byte[] stableBytes = input.clone();
         return InetAddress.getByAddress(stableBytes);
     }
 }
 ```
 
-`Objects.requireNonNull` báo lỗi rõ ràng nếu bên gọi truyền `null`. Ví dụ chủ động sao chép byte đầu vào để tách vòng đời của địa chỉ khỏi buffer mutable mà bên gọi có thể tái sử dụng. Đây là biện pháp bảo vệ dữ liệu ở ranh giới ứng dụng, đặc biệt hữu ích khi đọc từ packet buffer hoặc vùng nhớ dùng chung.
+`Objects.requireNonNull` fails clearly if the caller passes `null`. The example proactively clones the input bytes to decouple the address lifecycle from a mutable buffer the caller might reuse. This is defensive data protection at application boundaries, especially useful when reading from packet buffers or shared memory.
 
-### 6.2. Phân biệt lỗi định dạng với lỗi mạng
+### 6.2. Distinguishing Format Errors from Network Errors
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 |---|---|
-| Mảng có 4 byte | Tạo đối tượng IPv4 |
-| Mảng có 16 byte | Tạo đối tượng IPv6 |
-| Mảng có độ dài khác | `UnknownHostException` từ API (hoặc lỗi validation riêng nếu ứng dụng kiểm tra trước) |
-| Đầu vào `null` | Cần kiểm tra trước; ví dụ dùng `Objects.requireNonNull` |
-| IP chưa được gán hoặc không có route | `getByAddress` vẫn tạo đối tượng; lỗi chỉ có thể xuất hiện ở thao tác mạng sau đó |
-| IP bị firewall chặn | Không ảnh hưởng việc tạo đối tượng; kết nối có thể thất bại |
+| 4-byte array | Creates IPv4 object |
+| 16-byte array | Creates IPv6 object |
+| Array of another length | `UnknownHostException` from API (or custom validation error if application checks first) |
+| `null` input | Should be checked beforehand; e.g., using `Objects.requireNonNull` |
+| Unassigned or unroutable IP | `getByAddress` still creates the object; errors can only occur in subsequent network operations |
+| IP blocked by firewall | Does not affect object creation; connections may fail |
 
-`UnknownHostException` trong trường hợp này nói về **độ dài byte không hợp lệ**, không phải DNS không tìm thấy hostname. Đây là điểm khác biệt quan trọng so với `getByName`.
+`UnknownHostException` in this case refers to an **invalid byte length**, not DNS failing to find a hostname. This is an important difference from `getByName`.
 
-## 7. IPv6 link-local và scope interface
+## 7. Link-Local IPv6 and Interface Scope
 
-Một địa chỉ IPv6 link-local (thường thuộc dải `fe80::/10`) chỉ có ý nghĩa trên một liên kết mạng cụ thể. Cùng chuỗi địa chỉ có thể tồn tại trên nhiều interface, vì vậy khi tạo địa chỉ link-local để sử dụng, đôi khi cần chỉ rõ interface hoặc scope ID.
+A link-local IPv6 address (typically in `fe80::/10`) is only meaningful on a specific network link. The same address string can exist on multiple interfaces, so when creating a link-local address for use, you sometimes must specify the interface or scope ID.
 
-`InetAddress.getByAddress(byte[])` chỉ nhận byte địa chỉ, không nhận tham số scope; đối tượng IPv6 tạo theo cách này không mang scope interface. Với IPv6 link-local cần scope, dùng các overload của `Inet6Address`:
+`InetAddress.getByAddress(byte[])` accepts only address bytes, not a scope parameter; an IPv6 object created this way carries no interface scope. For link-local IPv6 requiring a scope, use the overloads on `Inet6Address`:
 
 ```java
 import java.net.Inet6Address;
 import java.net.NetworkInterface;
 
-// interface phải là interface cục bộ phù hợp và có scope ID hợp lệ.
+// interface must be an appropriate local interface with a valid scope ID.
 NetworkInterface networkInterface =
         NetworkInterface.getByName("eth0");
 if (networkInterface == null) {
-    throw new IllegalStateException("Không tìm thấy interface eth0");
+    throw new IllegalStateException("Interface eth0 not found");
 }
 
 byte[] linkLocal = {
@@ -300,34 +300,34 @@ Inet6Address scoped = Inet6Address.getByAddress(
         null, linkLocal, networkInterface);
 ```
 
-Tên interface `eth0` chỉ là ví dụ phổ biến trên Linux; tên thật khác nhau theo hệ điều hành và máy. Hãy kiểm tra interface tồn tại trước khi gọi. Overload nhận `NetworkInterface` ném `UnknownHostException` nếu interface không có scope ID phù hợp cho loại địa chỉ đó. Overload nhận số nguyên scope ID cũng tồn tại, nhưng số scope phải phù hợp với máy đang chạy; không sao chép một scope ID từ máy khác.
+The interface name `eth0` is only a common Linux example; actual names vary by OS and machine. Verify the interface exists before calling. The overload accepting `NetworkInterface` throws `UnknownHostException` if the interface has no valid scope ID for that address type. An overload taking an integer scope ID also exists, but the scope number must match the running machine; never copy a scope ID from another machine.
 
-Địa chỉ IPv6 global thường không cần scope interface. Không thêm scope một cách tùy tiện cho mọi IPv6 address.
+Global IPv6 addresses generally do not need an interface scope. Do not arbitrarily attach a scope to every IPv6 address.
 
-## 8. Tạo InetAddress không có nghĩa là kết nối thành công
+## 8. Creating an InetAddress Does Not Mean a Connection Succeeds
 
-`getByAddress` chỉ tạo **giá trị địa chỉ**:
+`getByAddress` only creates an **address value**:
 
 ```mermaid
 flowchart TD
-    A["Byte array từ dữ liệu đầu vào"] --> B["Kiểm tra 4 hoặc 16 byte"]
+    A["Byte array from input data"] --> B["Check 4 or 16 bytes"]
     B --> C["InetAddress.getByAddress"]
-    C --> D["Đối tượng Inet4Address hoặc Inet6Address"]
-    D --> E["Ứng dụng có thể kiểm tra/ghi log địa chỉ"]
+    C --> D["Inet4Address or Inet6Address object"]
+    D --> E["Application can inspect/log address"]
     D --> F["Socket / DatagramSocket / HTTP client"]
-    F --> G["Kết nối hoặc gửi packet qua mạng"]
+    F --> G["Connect or send packets over the network"]
 ```
 
-Tạo đối tượng không:
+Creating the object does not:
 
-- Gửi truy vấn DNS hoặc reverse DNS.
-- Mở TCP connection.
-- Gửi UDP packet.
-- Kiểm tra IP có được cấp phát cho một host hay không.
-- Kiểm tra firewall, route, cổng, TLS hoặc trạng thái dịch vụ.
-- Xác thực hostname gắn kèm trong overload có host.
+- Send a DNS or reverse DNS query.
+- Open a TCP connection.
+- Send a UDP packet.
+- Check whether the IP is assigned to a host.
+- Check firewalls, routes, ports, TLS, or service health.
+- Authenticate the hostname attached via the host overload.
 
-Nếu cần kết nối TCP, phải dùng socket với địa chỉ và cổng:
+To make a TCP connection, you must use a socket with an address and port:
 
 ```java
 InetAddress address = InetAddress.getByAddress(
@@ -339,37 +339,37 @@ try (java.net.Socket socket = new java.net.Socket()) {
 }
 ```
 
-Ví dụ này chỉ minh họa bước kết nối; dải `192.0.2.0/24` dành cho tài liệu nên không mong đợi kết nối Internet thành công. Với HTTPS, ứng dụng còn phải thiết lập TLS và xác thực hostname theo URL/certificate; không lấy tên được gắn bằng `getByAddress(host, bytes)` làm bằng chứng xác thực.
+This example only illustrates the connection step; `192.0.2.0/24` is reserved for documentation, so do not expect a live Internet connection to succeed. For HTTPS, the application must also establish TLS and verify the hostname against the URL/certificate; do not use the name attached via `getByAddress(host, bytes)` as authentication evidence.
 
-## 9. Khi nào nên dùng getByAddress?
+## 9. When Should You Use getByAddress?
 
-| Tình huống | API phù hợp | Lý do |
+| Scenario | Appropriate API | Reason |
 |---|---|---|
-| Byte IPv4/IPv6 đã được parse từ giao thức nhị phân | `InetAddress.getByAddress(byte[])` | Tạo đối tượng trực tiếp, không hostname lookup |
-| Cần giữ hostname đã được xác định từ nguồn đáng tin | `InetAddress.getByAddress(host, byte[])` | Gắn tên lên đối tượng; không xác minh quan hệ tên/IP |
-| Chỉ có hostname, cần tìm IP | `InetAddress.getByName` / `getAllByName` | Đây là nhiệm vụ phân giải tên |
-| Chỉ có chuỗi literal và baseline Java 22+ | `InetAddress.ofLiteral` | Parse chuỗi IP literal mà không tra cứu hostname |
-| Cần IPv6 link-local với interface | `Inet6Address.getByAddress(host, bytes, networkInterface)` | Gắn scope ID tương ứng interface |
-| Cần kiểm tra TCP/TLS/HTTP | `Socket` / `HttpClient` hoặc client giao thức tương ứng | `InetAddress` chỉ là địa chỉ, không phải kết nối |
+| IPv4/IPv6 bytes already parsed from a binary protocol | `InetAddress.getByAddress(byte[])` | Creates object directly, no hostname lookup |
+| Need to preserve a hostname determined from a trusted source | `InetAddress.getByAddress(host, byte[])` | Attaches name to object; does not verify name/IP relationship |
+| Only have a hostname and need to find its IP | `InetAddress.getByName` / `getAllByName` | That is the task of name resolution |
+| Only have a literal string and Java 22+ baseline | `InetAddress.ofLiteral` | Parses IP literal string without hostname lookup |
+| Need link-local IPv6 with an interface | `Inet6Address.getByAddress(host, bytes, networkInterface)` | Attaches scope ID matching the interface |
+| Need to test TCP/TLS/HTTP | `Socket` / `HttpClient` or protocol-appropriate client | `InetAddress` is only an address, not a connection |
 
-Đừng dùng `getByAddress` để thay cho parser chuỗi IP nếu dữ liệu vẫn là văn bản; đừng dùng `getByName` nếu đã có byte IP chính xác và không cần hostname lookup.
+Do not use `getByAddress` as a replacement for an IP string parser if data is still text; do not use `getByName` if you already have exact IP bytes and do not need a hostname lookup.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Vì sao `InetAddress.getByAddress(byte[])` yêu cầu 4 hoặc 16 byte?
-2. Network byte order đặt byte có trọng số cao nhất ở vị trí nào?
-3. Vì sao octet IPv4 203 phải viết thành `(byte) 203` trong mảng Java?
-4. `getByAddress("api.example.test", bytes)` có xác minh hostname ánh xạ tới byte đã truyền không?
-5. `getByAddress(byte[])` có thực hiện reverse lookup ngay lúc tạo không? Phương thức nào có thể làm reverse lookup về sau?
-6. Tại sao `UnknownHostException` ở đây không nhất thiết liên quan tới DNS?
-7. Vì sao một IPv6 link-local có thể cần scope interface?
-8. Sau khi tạo `InetAddress` thành công, còn những bước nào cần thực hiện để kết nối HTTPS tới dịch vụ?
+1. Why does `InetAddress.getByAddress(byte[])` require 4 or 16 bytes?
+2. Where does network byte order place the most significant byte?
+3. Why must IPv4 octet 203 be written as `(byte) 203` in a Java array?
+4. Does `getByAddress("api.example.test", bytes)` verify that the hostname maps to the passed bytes?
+5. Does `getByAddress(byte[])` perform a reverse lookup at creation time? Which methods may trigger a reverse lookup later?
+6. Why does `UnknownHostException` here not necessarily relate to DNS?
+7. Why might a link-local IPv6 address need an interface scope?
+8. After creating an `InetAddress` successfully, what remaining steps are required to establish an HTTPS connection to a service?
 
-**Tiêu chí hoàn thành:** Bạn có thể lấy byte từ một cấu trúc dữ liệu, kiểm tra độ dài và byte order, tạo đúng `Inet4Address`/`Inet6Address`, giải thích việc gắn hostname không xác minh DNS, và tách biệt tạo đối tượng địa chỉ khỏi hoạt động kết nối mạng.
+**Completion criteria:** You can extract bytes from a data structure, verify length and byte order, construct the right `Inet4Address`/`Inet6Address`, explain why attaching a hostname does not verify DNS, and separate address object creation from network connection activity.
 
-## 11. Tài liệu chuẩn
+## 11. Authoritative References
 
-- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng `getByAddress(byte[])`, overload có hostname, network byte order và reverse lookup.
-- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): xác nhận các overload `getByAddress` đã có trong baseline Java 18.
-- [Inet6Address — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/Inet6Address.html): tạo IPv6 scoped theo `NetworkInterface` hoặc scope ID.
-- [OpenJDK InetAddress source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/net/InetAddress.java): đối chiếu cách triển khai hiện hành và các ghi chú về hostname gốc.
+- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): `getByAddress(byte[])` contract, hostname overload, network byte order, and reverse lookup.
+- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): confirms `getByAddress` overloads exist in the Java 18 baseline.
+- [Inet6Address — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/Inet6Address.html): creating scoped IPv6 addresses by `NetworkInterface` or scope ID.
+- [OpenJDK InetAddress source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/net/InetAddress.java): verify current implementation and notes regarding the original hostname.

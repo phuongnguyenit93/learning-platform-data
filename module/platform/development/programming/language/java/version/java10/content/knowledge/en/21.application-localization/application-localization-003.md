@@ -1,45 +1,45 @@
-# WeekFields.of(Locale) và phần mở rộng fw
+# `WeekFields.of(Locale)` and the `fw` extension
 
-## 1. Bài toán: cùng một ngày, các ứng dụng có thể bắt đầu tuần khác nhau
+## 1. Problem: for the same date, applications may start weeks on different days
 
-Trong nhiều ứng dụng, lịch tuần không chỉ là một dãy bảy ngày. Giao diện lịch, báo cáo doanh thu theo tuần, phân ca làm việc, biểu đồ “tuần hiện tại” hoặc số tuần của một năm có thể tuân theo quy ước địa phương hoặc cấu hình của người dùng.
+In many applications, a weekly calendar is more than a sequence of seven days. Calendar UIs, weekly revenue reports, shift scheduling, "current week" charts, or week-of-year numbers may follow regional conventions or user settings.
 
-Ví dụ:
+For example:
 
-- Một lịch được cấu hình tuần bắt đầu **thứ Hai**.
-- Một lịch khác hiển thị **Chủ nhật** ở cột đầu tiên.
-- Một người dùng muốn xem lịch bằng tiếng Anh nhưng đặt **thứ Bảy** làm ngày đầu tuần.
-- Bộ phận kế toán dùng chuẩn **ISO-8601**, trong đó tuần bắt đầu thứ Hai và tuần đầu năm phải có tối thiểu bốn ngày thuộc năm đó.
+- One calendar is configured with weeks starting on **Monday**.
+- Another calendar shows **Sunday** in the first column.
+- A user wants to view an English calendar while setting **Saturday** as the first day of the week.
+- An accounting department follows **ISO-8601**, where the week starts on Monday and the first week of the year must contain at least four days of that year.
 
-Java cung cấp `java.time.temporal.WeekFields` để mô tả **hai tham số**:
+Java provides `java.time.temporal.WeekFields` to describe **two parameters**:
 
-1. **Ngày đầu tuần**: `DayOfWeek` từ `MONDAY` đến `SUNDAY`.
-2. **Số ngày tối thiểu của tuần thứ nhất** trong tháng/năm: số nguyên từ `1` đến `7`.
+1. **First day of week**: `DayOfWeek` from `MONDAY` to `SUNDAY`.
+2. **Minimal days in the first week** of the month/year: an integer from `1` to `7`.
 
-`WeekFields.of(Locale)` lấy các quy tắc tuần theo dữ liệu bản địa hóa của `Locale`. Từ **Java 10**, các thư viện liên quan nhận biết thêm Unicode locale extension **`fw`** (*first day of week*) để một Locale có thể **ghi đè ngày đầu tuần**.
+`WeekFields.of(Locale)` retrieves week rules from the `Locale`'s localization data. Starting in **Java 10**, the relevant libraries additionally recognize the Unicode locale extension **`fw`** (*first day of week*) so that a `Locale` can **override the first day of the week**.
 
 ~~~java
-// Ví dụ Java 17+, trong một method có các import tương ứng.
+// Java 17+ example, inside a method with corresponding imports.
 Locale mondayFirst = Locale.forLanguageTag("en-US-u-fw-mon");
 WeekFields fields = WeekFields.of(mondayFirst);
 
 System.out.println(fields.getFirstDayOfWeek()); // MONDAY
 ~~~
 
-Đây là cách đặt **ngày đầu tuần theo lựa chọn của người dùng mà không bắt buộc thay đổi ngôn ngữ hoặc quốc gia của Locale**.
+This allows setting the **first day of the week according to user preference without forcing a change to the Locale's language or country**.
 
-**Điểm cần nhớ:** `fw` tác động đến ngày đầu tuần, **không tự đặt số ngày tối thiểu thành 4**, không tự biến quy tắc tuần thành ISO, không đổi múi giờ và không xác định ngày nghỉ cuối tuần.
+**Key point to remember:** `fw` affects the first day of the week; it **does not automatically set minimal days to 4**, does not automatically turn week rules into ISO, does not change the time zone, and does not define weekend holidays.
 
-## 2. Những API đang được hỗ trợ
+## 2. Supported APIs
 
-### WeekFields đã tồn tại trước Java 10; hỗ trợ fw là phần mở rộng của Java 10
+### `WeekFields` existed before Java 10; `fw` support is the Java 10 enhancement
 
-`WeekFields` thuộc `java.time.temporal` và xuất hiện từ **Java 8**. Java 10 không phát minh lại lớp này, mà mở rộng hỗ trợ các keyword Unicode locale để `WeekFields.of(Locale)` có thể nhận quy tắc bổ sung từ tag.
+`WeekFields` belongs to `java.time.temporal` and has been available since **Java 8**. Java 10 did not reinvent this class; instead, it expanded support for Unicode locale keywords so `WeekFields.of(Locale)` can accept additional rules from tags.
 
-Các phương thức quan trọng:
+Key methods:
 
 ~~~java
-// Các chữ ký API để đọc, không phải khai báo ở đầu chương trình.
+// API signatures for reading, not declarations at the top of a program.
 static WeekFields of(Locale locale);
 static WeekFields of(DayOfWeek firstDayOfWeek,
                      int minimalDaysInFirstWeek);
@@ -54,14 +54,14 @@ TemporalField weekOfWeekBasedYear();
 TemporalField weekBasedYear();
 ~~~
 
-Hai overload `of` phục vụ các mục tiêu khác nhau:
+The two `of` overloads serve different purposes:
 
-- `WeekFields.of(locale)`: lấy định nghĩa tuần theo **Locale**, có tính đến `fw` và `rg` khi được hỗ trợ.
-- `WeekFields.of(DayOfWeek.MONDAY, 4)`: lấy định nghĩa **tường minh** với thứ Hai và tối thiểu bốn ngày, không cần phụ thuộc locale data.
+- `WeekFields.of(locale)`: retrieves week definitions by **Locale**, taking `fw` and `rg` into account when supported.
+- `WeekFields.of(DayOfWeek.MONDAY, 4)`: retrieves an **explicit** definition with Monday and a minimum of four days, without depending on locale data.
 
-`WeekFields` là một lớp bất biến và an toàn khi chia sẻ giữa các luồng. Các instance có cùng cặp tham số được tái sử dụng theo hợp đồng; ứng dụng nên so sánh quy tắc qua giá trị/`equals`, không xây logic nghiệp vụ quanh identity.
+`WeekFields` is an immutable class and thread-safe to share. Instances with the same pair of parameters are reused by contract; applications should compare rules by value/`equals` rather than building business logic around identity.
 
-### Hai hằng số cần phân biệt
+### Two constants to distinguish
 
 ~~~java
 WeekFields iso = WeekFields.ISO;
@@ -74,19 +74,19 @@ System.out.println(sundayStart.getFirstDayOfWeek()); // SUNDAY
 System.out.println(sundayStart.getMinimalDaysInFirstWeek()); // 1
 ~~~
 
-`WeekFields.ISO` có đúng cặp `(MONDAY,4)`. `WeekFields.SUNDAY_START` có cặp `(SUNDAY,1)`. Không mặc định rằng mọi Locale có thứ Hai làm ngày đầu tuần đều phải có `minimalDays=4`.
+`WeekFields.ISO` has the exact pair `(MONDAY,4)`. `WeekFields.SUNDAY_START` has the pair `(SUNDAY,1)`. Do not assume that every Locale starting the week on Monday must have `minimalDays=4`.
 
-## 3. Unicode locale extension fw được viết thế nào?
+## 3. How is the Unicode locale extension `fw` written?
 
-Java sử dụng `Locale` với thẻ ngôn ngữ theo BCP 47. Một Unicode extension bắt đầu bằng `-u-` và gồm các cặp keyword–type.
+Java uses `Locale` with BCP 47 language tags. A Unicode extension begins with `-u-` and consists of keyword–type pairs.
 
-Mẫu thường dùng:
+Common pattern:
 
 ~~~text
 language-REGION-u-fw-day
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 en-US-u-fw-mon
@@ -95,17 +95,17 @@ en-US-u-fw-sat
 vi-VN-u-fw-mon
 ~~~
 
-Giải thích `en-US-u-fw-mon`:
+Breakdown of `en-US-u-fw-mon`:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `en` | Ngôn ngữ tiếng Anh |
-| `US` | Vùng/quốc gia Hoa Kỳ |
-| `u` | Đoạn Unicode locale extension |
-| `fw` | Keyword *first day of week* |
-| `mon` | Chọn Monday, tức thứ Hai, làm ngày đầu tuần |
+| `en` | English language |
+| `US` | United States region/country |
+| `u` | Unicode locale extension segment |
+| `fw` | *First day of week* keyword |
+| `mon` | Selects Monday as the first day of the week |
 
-Các giá trị `fw` theo ngày trong tuần:
+`fw` values by day of the week:
 
 | Type | DayOfWeek |
 | --- | --- |
@@ -117,9 +117,9 @@ Các giá trị `fw` theo ngày trong tuần:
 | `sat` | `SATURDAY` |
 | `sun` | `SUNDAY` |
 
-`fw` là giá trị cấu hình **ngày đầu tuần**. Nó không tương đương từ khóa “ngày làm việc đầu tiên”, không mặc định thứ Hai luôn là ngày đi làm và không trực tiếp mô tả thứ Bảy/Chủ nhật là ngày nghỉ.
+`fw` is a configuration value for **the first day of the week**. It is not equivalent to "first working day," does not assume Monday is always a workday, and does not directly specify Saturday/Sunday as non-working days.
 
-### Tạo Locale từ thẻ ngôn ngữ
+### Creating a Locale from a language tag
 
 ~~~java
 // Java 17+.
@@ -135,11 +135,11 @@ System.out.println(
 ); // SATURDAY
 ~~~
 
-`Locale.getUnicodeLocaleType("fw")` dùng để **đọc keyword**. `WeekFields.of(Locale)` mới áp dụng dữ liệu locale và keyword vào quy tắc tuần.
+`Locale.getUnicodeLocaleType("fw")` **reads the keyword**. `WeekFields.of(Locale)` is what applies the locale data and keyword to week rules.
 
-Không nhầm `locale.getCountry()` với giá trị `fw`: country vẫn có thể là `US`, nhưng ngày đầu tuần được ghi đè thành thứ Hai hoặc thứ Bảy.
+Do not confuse `locale.getCountry()` with the `fw` value: the country can still be `US`, while the first day of the week is overridden to Monday or Saturday.
 
-### Tạo Locale bằng Builder
+### Creating a Locale with Builder
 
 ~~~java
 Locale mondayFirst = new Locale.Builder()
@@ -153,24 +153,24 @@ System.out.println(
 ); // MONDAY
 ~~~
 
-`Locale.Builder` kiểm tra cú pháp BCP 47 tốt hơn cách đoán/ghép chuỗi thủ công. Khi chương trình có nhiều tùy chọn locale, nó giúp gắn các keyword một cách rõ ràng. Lưu ý: Builder kiểm tra **cú pháp**, không bảo đảm mọi giá trị keyword đều có ý nghĩa được provider hỗ trợ; ứng dụng vẫn phải validate yêu cầu nghiệp vụ.
+`Locale.Builder` validates BCP 47 syntax better than guessing or manually concatenating strings. When a program has multiple locale preferences, it attaches keywords cleanly. Note: the Builder validates **syntax**, not that every keyword value has meaning supported by the provider; the application still needs to validate business requirements.
 
-## 4. WeekFields.of(Locale) lấy quy tắc từ đâu?
+## 4. Where does `WeekFields.of(Locale)` get its rules?
 
 ~~~java
 WeekFields fields = WeekFields.of(locale);
 ~~~
 
-Phương thức hỏi **locale data provider** của JDK để lấy quy tắc tuần thích hợp. Không có một bảng ngày đầu tuần do code ứng dụng hard-code sẵn cho mọi nước.
+This method queries the JDK's **locale data provider** for the appropriate week rules. Application code does not rely on a single hardcoded table of first days for every country.
 
-Với một Locale thông thường **không có `fw`**, ngày đầu tuần được quyết định từ dữ liệu bản địa hóa tương ứng, có thể theo vùng/quốc gia hoặc các quy tắc override khác. Theo Javadoc hiện hành:
+For a normal Locale **without `fw`**, the first day of the week is determined from the corresponding localization data, which may follow the region/country or other override rules. Per current Javadoc:
 
-- Nếu Locale có Unicode extension `fw` hợp lệ, giá trị này quyết định **ngày đầu tuần**.
-- Nếu Locale có extension `rg` (*region override*), dữ liệu vùng được ghi đè có thể ảnh hưởng quy tắc tuần.
-- Nếu **cả `fw` và `rg`** đều được cung cấp, `fw` **ưu tiên** so với giá trị ngày đầu tuần ngầm định từ `rg`.
-- `getMinimalDaysInFirstWeek()` là thuộc tính riêng, lấy từ định nghĩa tuần phù hợp của locale data. Đừng coi nó mặc nhiên bằng `4` khi `fw=mon`.
+- If the Locale has a valid `fw` Unicode extension, that value determines the **first day of the week**.
+- If the Locale has an `rg` (*region override*) extension, the overridden region's data can influence week rules.
+- If **both `fw` and `rg`** are provided, `fw` **takes precedence** over the first day of the week implied by `rg`.
+- `getMinimalDaysInFirstWeek()` is a separate property obtained from the appropriate week definition in locale data. Do not assume it defaults to `4` when `fw=mon`.
 
-Một ví dụ có cả hai extension:
+An example with both extensions:
 
 ~~~java
 Locale mixed = Locale.forLanguageTag(
@@ -183,17 +183,17 @@ WeekFields fields = WeekFields.of(mixed);
 System.out.println(fields.getFirstDayOfWeek()); // SATURDAY
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Ngôn ngữ/vùng cơ sở vẫn là `en-US`.
-- `rg-gbzzzz` yêu cầu dùng vùng GB làm region override cho các quy tắc locale-sensitive tương ứng.
-- `fw-sat` đặt rõ ngày đầu tuần là **thứ Bảy**, và **thắng** ngày đầu tuần ngầm định theo vùng `GB`.
+- Base language/region remains `en-US`.
+- `rg-gbzzzz` requests using the GB region as a region override for relevant locale-sensitive rules.
+- `fw-sat` explicitly sets the first day of the week to **Saturday**, and **wins** over the first day implied by region `GB`.
 
-**Chú ý:** `rg` có cú pháp vùng kèm `zzzz` trong ví dụ này; không được viết `rg-gb` rồi mặc định có cùng nghĩa. Khi phải nhận locale tag từ ngoài ứng dụng, hãy validate cả cấu trúc lẫn các giá trị được hỗ trợ.
+**Note:** `rg` uses the region syntax with `zzzz` in this example; do not write `rg-gb` and assume it means the same thing. When accepting locale tags from outside the application, validate both structure and supported values.
 
-### Không hard-code minimalDays theo locale trong unit test chung
+### Do not hardcode `minimalDays` by locale in general unit tests
 
-Ví dụ:
+Example:
 
 ~~~java
 WeekFields fields = WeekFields.of(
@@ -202,34 +202,34 @@ WeekFields fields = WeekFields.of(
 System.out.println(fields.getFirstDayOfWeek()); // MONDAY
 
 int minDays = fields.getMinimalDaysInFirstWeek();
-// Nên kiểm tra minDays nằm trong [1,7].
-// Không tự assert minDays == 4 chỉ vì fw=mon.
+// Assert minDays is within [1,7].
+// Do not automatically assert minDays == 4 just because fw=mon.
 ~~~
 
-Giá trị `minDays` có thể chịu ảnh hưởng từ locale/provider data. Bản JDK, dữ liệu CLDR và cấu hình runtime là bối cảnh liên quan. Nếu nghiệp vụ **bắt buộc** dùng đúng quy tắc thứ Hai/bốn ngày, hãy yêu cầu:
+The value of `minDays` can be influenced by locale/provider data. The JDK version, CLDR data, and runtime configuration all form part of the context. If business logic **requires** exact Monday / four-day rules, request them explicitly:
 
 ~~~java
 WeekFields rules = WeekFields.of(DayOfWeek.MONDAY, 4);
-// Hoặc dùng hằng WeekFields.ISO.
+// Or use the WeekFields.ISO constant.
 ~~~
 
-Đừng dùng `WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon"))` rồi gọi đó là ISO nếu chưa xác định đúng cả hai tham số.
+Do not call `WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon"))` and treat it as ISO without verifying both parameters.
 
-## 5. Hai tham số của tuần: first day và minimal days
+## 5. Two parameters of a week: first day and minimal days
 
-### Ngày đầu tuần: firstDayOfWeek
+### First day of week: `firstDayOfWeek`
 
-Thứ Hai hay Chủ nhật ở vị trí đầu ảnh hưởng:
+Having Monday vs. Sunday first affects:
 
-- Thứ tự bảy cột trên giao diện lịch.
-- Tuần mà một ngày nằm trong đó.
-- Giá trị **ngày trong tuần được đánh số theo địa phương**.
-- Biên của từng tuần khi thống kê hoặc tính lịch theo tuần.
-- Có thể ảnh hưởng tuần dựa trên năm ở gần ranh giới năm mới.
+- The order of the seven columns in a calendar UI.
+- Which week a given date falls into.
+- The **locally numbered day of the week**.
+- Week boundaries when aggregating statistics or computing weekly schedules.
+- Potentially the week-based year near New Year boundaries.
 
-Với ISO, thứ Hai là ngày đầu và số ngày trong tuần lần lượt là `1..7` từ Monday đến Sunday.
+In ISO, Monday is first and days of the week are numbered `1..7` from Monday through Sunday.
 
-Với quy tắc bắt đầu Chủ nhật, **Chủ nhật** mới là ngày `1` nếu đọc qua `WeekFields.dayOfWeek()`.
+Under Sunday-start rules, **Sunday** is day `1` when read through `WeekFields.dayOfWeek()`.
 
 ~~~java
 LocalDate sunday = LocalDate.of(2021, 1, 3);
@@ -242,15 +242,15 @@ System.out.println(isoNumber);         // 7
 System.out.println(sundayStartNumber); // 1
 ~~~
 
-Điều này **không đổi enum `DayOfWeek.SUNDAY`** và không đổi `ChronoField.DAY_OF_WEEK`. Chỉ có field **localized day-of-week** của `WeekFields` dùng cách đánh số bắt đầu tại ngày được cấu hình.
+This **does not change the `DayOfWeek.SUNDAY` enum** and does not change `ChronoField.DAY_OF_WEEK`. Only `WeekFields`'s **localized day-of-week** field numbers days starting from the configured first day.
 
-### Số ngày tối thiểu: minimalDaysInFirstWeek
+### Minimal days: `minimalDaysInFirstWeek`
 
-Giá trị từ 1 đến 7 quyết định tuần nào được tính là **tuần 1** của tháng/năm.
+A value from 1 to 7 determines which week counts as **week 1** of the month/year.
 
-- Nếu là `1`, chỉ cần ít nhất một ngày thuộc tháng/năm mới.
-- Nếu là `4`, một tuần chỉ được xem là tuần đầu khi có ít nhất bốn ngày thuộc tháng/năm mới.
-- Nếu là `7`, tuần đầu phải chứa đủ bảy ngày thuộc tháng/năm mới.
+- If `1`, at least one day in the new month/year suffices.
+- If `4`, a week counts as the first week only when it has at least four days in the new month/year.
+- If `7`, the first week must contain all seven days in the new month/year.
 
 ~~~java
 WeekFields iso = WeekFields.of(DayOfWeek.MONDAY, 4);
@@ -259,12 +259,12 @@ System.out.println(iso.getFirstDayOfWeek());        // MONDAY
 System.out.println(iso.getMinimalDaysInFirstWeek()); // 4
 ~~~
 
-Hai thông số độc lập. Ví dụ `WeekFields.of(DayOfWeek.SATURDAY, 4)` hợp lệ, dù không phải chuẩn ISO. `fw=sat` đặt ngày đầu tuần; nó **không trực tiếp cho biết** minimalDays.
+The two parameters are independent. For instance, `WeekFields.of(DayOfWeek.SATURDAY, 4)` is valid, though not ISO standard. `fw=sat` sets the first day of the week; it **does not directly specify** `minimalDays`.
 
-### Giá trị minimalDays nằm ngoài [1,7]
+### `minimalDays` outside `[1,7]`
 
 ~~~java
-// Đoạn minh họa lỗi được bắt.
+// Illustration of catching the error.
 try {
     WeekFields.of(DayOfWeek.MONDAY, 0);
 } catch (IllegalArgumentException expected) {
@@ -272,21 +272,21 @@ try {
 }
 ~~~
 
-`WeekFields.of(DayOfWeek, int)` ném `IllegalArgumentException` khi số ngày tối thiểu không thuộc `1..7`. Đây là kiểm tra input khác với cấu hình Unicode `fw`.
+`WeekFields.of(DayOfWeek, int)` throws `IllegalArgumentException` when minimal days is not in `1..7`. This is an input validation distinct from Unicode `fw` configuration.
 
-## 6. Dùng WeekFields để đọc các trường của LocalDate
+## 6. Using `WeekFields` to read fields of `LocalDate`
 
-`WeekFields` cung cấp các `TemporalField` chuyên về tuần.
+`WeekFields` provides week-specific `TemporalField`s.
 
-| Field | Ý nghĩa chính | Lưu ý |
+| Field | Core meaning | Notes |
 | --- | --- | --- |
-| `dayOfWeek()` | Ngày trong tuần, đánh số 1..7 theo firstDay | Khác cách đánh số cố định ISO nếu tuần không bắt đầu Monday |
-| `weekOfMonth()` | Số tuần trong tháng, các tuần không vượt ranh giới tháng | Có thể có tuần 0 |
-| `weekOfYear()` | Số tuần thuộc **năm dương lịch** | Có thể có tuần 0 gần đầu năm |
-| `weekOfWeekBasedYear()` | Số tuần trong **năm tính theo tuần** | Thường 1..52 hoặc 53 |
-| `weekBasedYear()` | Năm tính theo tuần | Có thể khác `LocalDate.getYear()` gần ranh giới năm mới |
+| `dayOfWeek()` | Day of week, numbered 1..7 from firstDay | Differs from fixed ISO numbering unless week starts on Monday |
+| `weekOfMonth()` | Week number in the month; weeks do not cross month boundaries | May have week 0 |
+| `weekOfYear()` | Week number in the **calendar year** | May have week 0 near start of year |
+| `weekOfWeekBasedYear()` | Week number in the **week-based year** | Typically 1..52 or 53 |
+| `weekBasedYear()` | Week-based year | Can differ from `LocalDate.getYear()` near New Year boundaries |
 
-Ví dụ đọc field:
+Example reading fields:
 
 ~~~java
 LocalDate date = LocalDate.of(2021, 1, 1);
@@ -302,11 +302,11 @@ System.out.println(weekYear);     // 2020
 System.out.println(weekNumber);   // 53
 ~~~
 
-Ngày **2021-01-01** là thứ Sáu. Theo ISO, tuần thứ nhất của 2021 bắt đầu thứ Hai **2021-01-04** vì đây là tuần đầu có đủ ít nhất bốn ngày thuộc năm 2021. Do đó, 1/1 vẫn thuộc **tuần 53 của week-based-year 2020**.
+**2021-01-01** is a Friday. Under ISO, the first week of 2021 begins on Monday **2021-01-04**, because that is the first week with at least four days in 2021. Consequently, Jan 1 still belongs to **week 53 of week-based-year 2020**.
 
-### weekOfYear khác weekOfWeekBasedYear
+### `weekOfYear` vs. `weekOfWeekBasedYear`
 
-Với quy tắc ISO:
+Under ISO rules:
 
 ~~~java
 LocalDate date = LocalDate.of(2021, 1, 1);
@@ -316,9 +316,9 @@ System.out.println(date.get(iso.weekOfYear())); // 0
 System.out.println(date.get(iso.weekOfWeekBasedYear())); // 53
 ~~~
 
-`weekOfYear()` thuộc **năm dương lịch của ngày đó**: phần đầu năm chưa được tính là tuần 1 sẽ thuộc tuần 0. `weekOfWeekBasedYear()` thuộc **hệ năm theo tuần** và có thể trả tuần của năm theo tuần trước. Đây không phải lỗi.
+`weekOfYear()` belongs to the **calendar year of that date**: days at the start of the year before week 1 belong to week 0. `weekOfWeekBasedYear()` belongs to the **week-based-year system** and can return a week of the previous week-based year. This is not a bug.
 
-### Quy tắc bắt đầu Chủ nhật và minimalDays=1
+### Sunday-start rule with `minimalDays=1`
 
 ~~~java
 LocalDate date = LocalDate.of(2021, 1, 1);
@@ -328,31 +328,31 @@ System.out.println(date.get(sunday.weekBasedYear())); // 2021
 System.out.println(date.get(sunday.weekOfWeekBasedYear())); // 1
 ~~~
 
-Cùng một `LocalDate`, khi thay cặp quy tắc tuần, năm/tuần thu được khác. Vì vậy, **mã tuần dùng trong báo cáo phải đi kèm định nghĩa tuần**. Không nên lưu một con số `week=1` rồi giả định mọi khách hàng hiểu đó là cùng kỳ thời gian.
+For the same `LocalDate`, changing the pair of week rules produces a different year/week. Therefore, **week codes used in reports must accompany the week definition**. You should not store a bare `week=1` and assume every consumer interprets it as the same time period.
 
-## 7. WeekFields.of(Locale) và định dạng ngày theo tuần
+## 7. `WeekFields.of(Locale)` and week-based date formatting
 
-Ứng dụng có thể muốn hiển thị:
+An application may want to display:
 
 ~~~text
 2020-W53-5
 ~~~
 
-Đó là biểu diễn theo **week-based-year / week number / localized day-of-week**, không phải chuỗi ngày dương lịch.
+This is a representation by **week-based-year / week number / localized day-of-week**, not a calendar date string.
 
-### DateTimeFormatter có ký hiệu cần chú ý
+### Pattern letters to watch in `DateTimeFormatter`
 
-Trong `DateTimeFormatter`:
+In `DateTimeFormatter`:
 
-- `u`: năm theo lịch (proleptic year), ví dụ `uuuu-MM-dd`.
-- `y`: year-of-era, thường tương ứng năm dương lịch hiện đại nhưng có ngữ nghĩa era.
-- `Y`: **week-based-year theo locale**, có thể khác năm của ngày.
-- `w`: số tuần trong week-based-year theo locale.
-- `W`: số tuần trong tháng.
-- `e`: ngày trong tuần đánh số theo locale.
-- `E`: tên thứ trong tuần theo kiểu văn bản.
+- `u`: calendar year (proleptic year), e.g., `uuuu-MM-dd`.
+- `y`: year-of-era, usually matching the modern calendar year but carrying era semantics.
+- `Y`: **locale-based week-based-year**, which may differ from the date's calendar year.
+- `w`: week number within the locale-based week-based-year.
+- `W`: week number within the month.
+- `e`: localized numeric day of the week.
+- `E`: textual day-of-week name.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("en-US-u-fw-mon");
@@ -361,14 +361,14 @@ DateTimeFormatter localizedWeek = DateTimeFormatter.ofPattern(
         "YYYY-'W'ww-e", locale);
 
 String rendered = localizedWeek.format(LocalDate.of(2021, 1, 1));
-// Nội dung phụ thuộc đầy đủ quy tắc tuần của locale, không chỉ fw.
+// Output depends on the locale's full week rules, not just fw.
 ~~~
 
-Ở đây formatter nhận Locale có `fw` để dùng quy tắc tuần tương ứng. **Không khẳng định** kết quả trên là `2020-W53-5` nếu chưa kiểm soát `minimalDaysInFirstWeek`; riêng việc `fw=mon` không đảm bảo dùng ISO.
+Here the formatter receives a Locale with `fw` to use the corresponding week rules. **Do not claim** the result above is `2020-W53-5` without controlling `minimalDaysInFirstWeek`; `fw=mon` alone does not guarantee ISO.
 
-### Khi cần ISO chính xác
+### When exact ISO is needed
 
-Dùng `WeekFields.ISO` và `DateTimeFormatterBuilder` để chọn đúng các field, tránh phụ thuộc locale data:
+Use `WeekFields.ISO` and `DateTimeFormatterBuilder` to select the exact fields and avoid locale-data dependencies:
 
 ~~~java
 WeekFields iso = WeekFields.ISO;
@@ -386,31 +386,31 @@ System.out.println(
 ); // 2020-W53-5
 ~~~
 
-`LocalDate.of(2021,1,1)` là thứ Sáu (ISO day-of-week `5`), thuộc ISO week 53 / week-based-year 2020.
+`LocalDate.of(2021,1,1)` is a Friday (ISO day-of-week `5`), belonging to ISO week 53 / week-based-year 2020.
 
-### Bẫy ký hiệu YYYY trong định dạng ngày thông thường
+### Pitfall of `YYYY` in regular date formatting
 
 ~~~java
-// Phản mẫu nếu mục tiêu là ngày theo lịch:
+// Anti-pattern if the goal is a calendar date:
 DateTimeFormatter wrong = DateTimeFormatter.ofPattern(
         "YYYY-MM-dd", Locale.US);
 ~~~
 
-`YYYY` là **week-based-year**, không phải năm lịch. Gần đầu/cuối năm, nó có thể không trùng năm của tháng/ngày đang in. Khi biểu diễn một ngày theo lịch bình thường, ưu tiên mẫu như:
+`YYYY` is **week-based-year**, not calendar year. Near the start/end of a year, it may disagree with the year of the month/day being printed. When formatting a normal calendar date, prefer a pattern such as:
 
 ~~~java
 DateTimeFormatter calendarDate = DateTimeFormatter.ofPattern(
         "uuuu-MM-dd", Locale.ROOT);
 ~~~
 
-Nếu muốn số tuần theo locale, dùng formatter/field tuần có chủ đích, không vô tình áp `Y` vào một chuỗi ngày lịch.
+If you want locale week numbers, use week fields/formatters deliberately rather than accidentally putting `Y` in a calendar date pattern.
 
-## 8. Tính khoảng tuần trong giao diện và báo cáo
+## 8. Computing week ranges in UIs and reports
 
-Để tạo giao diện bảy cột, thường cần lấy **ngày đầu của tuần chứa một LocalDate**. Không nên tự mặc định thứ Hai khi Locale có `fw`.
+To render a seven-column UI, you often need the **first day of the week containing a `LocalDate`**. Do not hardcode Monday when the Locale has `fw`.
 
 ~~~java
-LocalDate date = LocalDate.of(2021, 1, 3); // Chủ nhật.
+LocalDate date = LocalDate.of(2021, 1, 3); // Sunday.
 Locale custom = Locale.forLanguageTag("en-US-u-fw-sat");
 WeekFields fields = WeekFields.of(custom);
 
@@ -424,18 +424,18 @@ System.out.println(first); // 2021-01-02
 System.out.println(last);  // 2021-01-08
 ~~~
 
-`previousOrSame` đưa ngày về thứ Bảy gần nhất không sau ngày đang xét; cộng sáu ngày được đúng khoảng 7 ngày.
+`previousOrSame` moves to the nearest Saturday on or before the target date; adding six days gives the exact 7-day range.
 
-Đoạn code tạo **khoảng các ngày trên lịch**, chưa phải khoảng thời gian tức thời trên UTC. Nếu cần truy vấn bản ghi với `Instant` / `ZonedDateTime`, hãy:
+This code constructs a **calendar-date range**, not a UTC instant interval. If you need to query records with `Instant` / `ZonedDateTime`, you should:
 
-1. Xác định `ZoneId` của đơn vị nghiệp vụ/người dùng.
-2. Xác định ngày đầu tuần bằng `LocalDate` và `WeekFields`.
-3. Chuyển **start-of-day tại ZoneId** thành `Instant` cho biên đầu.
-4. Tạo biên cuối bằng `first.plusDays(7).atStartOfDay(zone)`, lấy khoảng **[start, end)**.
+1. Determine the business unit's or user's `ZoneId`.
+2. Determine the start of the week using `LocalDate` and `WeekFields`.
+3. Convert **start-of-day at `ZoneId`** to an `Instant` for the start boundary.
+4. Compute the exclusive end boundary with `first.plusDays(7).atStartOfDay(zone)`, forming the half-open interval **[start, end)**.
 
-Không lấy một thời điểm rồi cộng cố định `7 × 24` giờ để đại diện mọi tuần địa phương, vì chuyển đổi DST có thể làm độ dài thời gian thực thay đổi. `fw` chọn ngày đầu tuần; nó **không mang theo múi giờ**.
+Do not take a timestamp and blindly add `7 × 24` hours to represent every local week, because DST transitions can change the actual elapsed duration. `fw` selects the first day of the week; it **does not carry a time zone**.
 
-### Tạo bảy cột lịch
+### Building seven calendar columns
 
 ~~~java
 LocalDate first = LocalDate.of(2021, 1, 3)
@@ -446,27 +446,27 @@ LocalDate first = LocalDate.of(2021, 1, 3)
 
 for (int i = 0; i < 7; i++) {
     LocalDate cell = first.plusDays(i);
-    // Render cell bằng formatter của locale giao diện.
+    // Render cell using the UI locale's formatter.
 }
 ~~~
 
-Với `fw=sat`, cột đầu là thứ Bảy. Đừng suy ra ngày này là ngày bắt đầu tuần làm việc hoặc ngày nghỉ: cấu hình hiển thị tuần và lịch làm việc/holiday là hai khái niệm khác nhau.
+With `fw=sat`, the first column is Saturday. Do not infer that this day is the start of the workweek or a non-working day: week display configuration and work/holiday calendars are separate concepts.
 
-## 9. Thứ tự ưu tiên fw và rg: những tình huống cần thử
+## 9. Precedence order of `fw` and `rg`: scenarios to test
 
-Một số ứng dụng cho phép chọn quốc gia/region khác cho định dạng, đồng thời vẫn giữ sở thích riêng về ngày đầu tuần. Locale extension `rg` đóng vai trò ghi đè vùng; `fw` là lựa chọn ngày đầu tuần tường minh.
+Some applications let users choose a different country/region for formatting while keeping a separate preference for the first day of the week. The locale extension `rg` acts as a region override; `fw` is an explicit first-day-of-week choice.
 
-| Cấu hình Locale | Ý nghĩa ưu tiên |
+| Locale configuration | Precedence meaning |
 | --- | --- |
-| `en-US` | Theo locale data của US, không ép bằng một giá trị trong code |
-| `en-US-u-fw-mon` | Ngày đầu tuần là thứ Hai |
-| `en-US-u-fw-sat` | Ngày đầu tuần là thứ Bảy |
-| `en-US-u-rg-gbzzzz` | Áp dụng region override GB cho dữ liệu có liên quan, gồm quy tắc tuần |
-| `en-US-u-fw-sat-rg-gbzzzz` | `fw=sat` thắng ngày đầu tuần ngầm định từ `rg` |
+| `en-US` | Follows US locale data, not forced by a hardcoded value |
+| `en-US-u-fw-mon` | First day of week is Monday |
+| `en-US-u-fw-sat` | First day of week is Saturday |
+| `en-US-u-rg-gbzzzz` | Applies GB region override for relevant data, including week rules |
+| `en-US-u-fw-sat-rg-gbzzzz` | `fw=sat` wins over the first day implied by `rg` |
 
-Tính ưu tiên được Javadoc `WeekFields.of(Locale)` nêu rõ. Nếu cả hai key cùng tồn tại, **ngày bắt đầu tuần** là của `fw`. Tuy nhiên, **minimalDays** vẫn cần được đọc từ `getMinimalDaysInFirstWeek()` nếu dùng lựa chọn theo locale.
+Precedence is documented in the `WeekFields.of(Locale)` Javadoc. If both keys are present, the **first day of the week** comes from `fw`. However, **`minimalDays`** still must be read from `getMinimalDaysInFirstWeek()` when using locale-based rules.
 
-Ví dụ dùng Builder thay vì ghép chuỗi tag:
+Example using Builder instead of manual tag concatenation:
 
 ~~~java
 Locale settings = new Locale.Builder()
@@ -481,22 +481,22 @@ System.out.println(
 ); // SATURDAY
 ~~~
 
-Nếu một quy tắc kinh doanh cần chuẩn cố định `(MONDAY,4)`, ưu tiên `WeekFields.ISO`; không cần mang các keyword địa phương vào phép tính chuẩn hóa đó.
+If a business rule requires the fixed standard `(MONDAY,4)`, prefer `WeekFields.ISO`; there is no need to pass local extensions into that standardized calculation.
 
-## 10. Chương trình Java 17+ hoàn chỉnh và stdout ổn định
+## 10. Complete Java 17+ program with stable stdout
 
-Mục tiêu của chương trình:
+Program goals:
 
-- Xác nhận `fw=mon`, `fw=sat`, `fw=tue` áp dụng được.
-- Chứng minh `fw` ưu tiên `rg` đối với ngày đầu tuần.
-- Đọc keyword bằng `Locale.getUnicodeLocaleType`.
-- Kiểm tra `minimalDays` chỉ thuộc `1..7`, không hard-code giá trị theo CLDR của một bản JDK.
-- Phân biệt localized `dayOfWeek` và ISO day-of-week.
-- Tính năm và số tuần ở ranh giới 2021 bằng hai quy tắc **tường minh**.
-- Tính tuần bắt đầu thứ Bảy từ một ngày Chủ nhật.
-- Kiểm tra input `minimalDays=0` và một giá trị `fw` không được ứng dụng hỗ trợ.
+- Verify that `fw=mon`, `fw=sat`, `fw=tue` take effect.
+- Prove that `fw` takes precedence over `rg` for the first day of the week.
+- Read keywords with `Locale.getUnicodeLocaleType`.
+- Assert `minimalDays` is within `1..7`, without hardcoding a single JDK's CLDR value.
+- Distinguish localized `dayOfWeek` from ISO day-of-week.
+- Compute year and week numbers at the 2021 boundary using two **explicit** rule sets.
+- Compute a Saturday-starting week from a Sunday date.
+- Test `minimalDays=0` and an application-unsupported `fw` value.
 
-Lưu file **`WeekFieldsFwDemo.java`** với nội dung sau:
+Save file **`WeekFieldsFwDemo.java`** with the following contents:
 
 ~~~java
 import java.time.DayOfWeek;
@@ -620,14 +620,14 @@ public class WeekFieldsFwDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 hoặc mới hơn có hỗ trợ `--release 17`**:
+Compile/run with **JDK 17 or newer supporting `--release 17`**:
 
 ~~~bash
 javac --release 17 WeekFieldsFwDemo.java
 java WeekFieldsFwDemo
 ~~~
 
-**Stdout chính xác theo hợp đồng ngày đầu tuần và hai bộ quy tắc cố định ISO/SUNDAY_START:**
+**Exact stdout per the first-day-of-week contract and the two fixed rule sets ISO/SUNDAY_START:**
 
 ~~~text
 fwTag=mon
@@ -655,31 +655,31 @@ minDaysRejected=true
 unsupportedFwRejected=true
 ~~~
 
-### Kiểm tra các kết quả quan trọng
+### Reviewing important results
 
-**`fwMonday=true` và `fwSaturday=true`:** Unicode locale keyword `fw` của hai Locale được Java 10+ áp dụng vào `WeekFields.of`. Không cần thay `Locale.US` thành Locale khác để có ngày đầu tuần tùy chọn.
+**`fwMonday=true` and `fwSaturday=true`:** the Unicode locale keyword `fw` in both Locales is applied by Java 10+ in `WeekFields.of`. There is no need to replace `Locale.US` with a different Locale to customize the first day of the week.
 
-**`rgTag=gbzzzz` và `fwOverridesRg=true`:** `rg` còn tồn tại trong Locale, nhưng `fw=sat` được ưu tiên khi xác định ngày đầu tuần. Đây là kiểm thử đúng đặc tính nổi bật của hỗ trợ Java 10.
+**`rgTag=gbzzzz` and `fwOverridesRg=true`:** `rg` remains present in the Locale, but `fw=sat` takes precedence when determining the first day of the week. This tests the exact highlight feature of Java 10's support.
 
-**`minDaysRange=true`:** chương trình kiểm **phạm vi hợp lệ** thay vì đòi `en-US-u-fw-mon` có một số ngày tối thiểu cố định. Do locale data của JDK có thể được cập nhật, bài không tạo expected stdout phụ thuộc một chi tiết CLDR tùy cấu hình.
+**`minDaysRange=true`:** the program checks the **valid range** instead of asserting `en-US-u-fw-mon` has a fixed minimal days count. Since JDK locale data can be updated, this lesson avoids expected stdout that depends on a configuration-dependent CLDR detail.
 
-**`isoDayOfSunday=7` so với `sundayLocalDayOfSunday=1`:** cùng ngày Chủ nhật nhưng hai cách đánh số theo quy tắc khác nhau. Enum `DayOfWeek.SUNDAY` và `ChronoField.DAY_OF_WEEK` theo ISO không thay đổi.
+**`isoDayOfSunday=7` vs. `sundayLocalDayOfSunday=1`:** the same Sunday receives two different numbering values under different rules. The `DayOfWeek.SUNDAY` enum and ISO `ChronoField.DAY_OF_WEEK` do not change.
 
-**`calendarYear=2021` nhưng `isoWeekYear=2020` / `isoWeek=53`:** ngày 2021-01-01 nằm trong tuần cuối của ISO week-based-year 2020. `isoWeekOfCalendarYear=0` thể hiện phương pháp `weekOfYear` không giống `weekOfWeekBasedYear`.
+**`calendarYear=2021` yet `isoWeekYear=2020` / `isoWeek=53`:** `2021-01-01` lies in the last week of ISO week-based-year 2020. `isoWeekOfCalendarYear=0` shows how `weekOfYear` differs from `weekOfWeekBasedYear`.
 
-**`sundayWeekYear=2021` / `sundayWeek=1`:** với quy tắc bắt đầu Chủ nhật và minimalDays=1, ngày 2021-01-01 được tính là tuần thứ nhất của week-based-year 2021.
+**`sundayWeekYear=2021` / `sundayWeek=1`:** under Sunday-start rules with `minimalDays=1`, `2021-01-01` counts as week 1 of week-based-year 2021.
 
-**`satWeekStart=2021-01-02` và `satWeekEnd=2021-01-08`:** tuần chứa Chủ nhật 3/1/2021 bắt đầu thứ Bảy 2/1 nếu `fw=sat`. `TemporalAdjusters.previousOrSame` và cộng sáu ngày tạo ranh giới theo ngày.
+**`satWeekStart=2021-01-02` and `satWeekEnd=2021-01-08`:** the week containing Sunday Jan 3, 2021 starts on Saturday Jan 2 when `fw=sat`. `TemporalAdjusters.previousOrSame` and adding six days produce the date boundaries.
 
-**Hai dòng `Rejected=true`:** thứ nhất xác nhận `minimalDays` phải thuộc `1..7`; thứ hai cho thấy cách ứng dụng có thể tự validate type `fw` đã nhận. Không mặc định `Locale.Builder` sẽ biết tất cả giá trị keyword có được ứng dụng hỗ trợ về ngữ nghĩa hay không.
+**Two `Rejected=true` lines:** the first confirms `minimalDays` must lie in `1..7`; the second shows how the application can validate the received `fw` type itself. Do not assume `Locale.Builder` knows whether every keyword value is semantically supported by your application.
 
-## 11. Những điểm cần kiểm tra khi nhận Locale từ người dùng
+## 11. What to check when receiving a Locale from users
 
-### Cần kiểm cú pháp và ý nghĩa keyword
+### Validate both syntax and keyword meaning
 
-`Locale.forLanguageTag(String)` phù hợp khi đọc tag BCP 47 có sẵn. Tuy nhiên việc tạo được một đối tượng `Locale` **không có nghĩa** mọi giá trị Unicode keyword được runtime hiểu và áp dụng theo cách mong muốn. `Locale.Builder` có thể kiểm tra dạng cú pháp, nhưng **không kiểm hết tính hợp lệ ngữ nghĩa** của keyword–type đăng ký.
+`Locale.forLanguageTag(String)` is well suited for reading existing BCP 47 tags. However, successfully constructing a `Locale` object **does not mean** every Unicode keyword value is understood by the runtime and applied as intended. `Locale.Builder` can verify syntactic form, but **does not fully validate semantic validity** of registered keyword–types.
 
-Ví dụ nghiệp vụ chỉ chấp nhận một trong bảy type `fw`:
+For example, business logic accepts only one of the seven `fw` types:
 
 ~~~java
 static boolean isSupportedFw(String fw) {
@@ -693,129 +693,129 @@ static boolean isSupportedFw(String fw) {
 }
 ~~~
 
-Hàm này dùng cho một **chuỗi type đã được chuẩn hóa chữ thường** như `Locale.getUnicodeLocaleType("fw")`. Nếu nhận text tự do trực tiếp từ người dùng, nên chuẩn hóa theo `Locale.ROOT` hoặc chuyển qua cấu trúc lựa chọn định sẵn, đồng thời xử lý `null` và chuỗi không hợp lệ.
+This function expects a **lowercase-normalized type string** such as from `Locale.getUnicodeLocaleType("fw")`. If accepting free-form text directly from users, normalize using `Locale.ROOT` or use a predefined selection structure, while handling `null` and invalid strings.
 
-**Không nên suy ra rằng `fw=xyz` là một ngày hợp lệ chỉ vì tag có thể được parse.** Khi ứng dụng có dropdown ngày đầu tuần, kiểm một trong bảy giá trị rồi mới lưu.
+**Do not assume `fw=xyz` is a valid day simply because the tag parses.** When an application has a first-day-of-week dropdown, verify it matches one of the seven values before saving.
 
-### Không phụ thuộc Locale.getDefault() khi quy tắc kinh doanh phải ổn định
+### Do not depend on `Locale.getDefault()` when business rules must be stable
 
 ~~~java
-// Phù hợp khi quy tắc hiển thị thật sự theo môi trường:
+// Suitable when display rules genuinely follow the environment:
 WeekFields environmentRules = WeekFields.of(
         Locale.getDefault(Locale.Category.FORMAT));
 ~~~
 
-Locale mặc định có thể thay đổi theo thiết lập môi trường, JVM, user hoặc runtime. Không dùng nó cho mã hóa kỳ kế toán hoặc định danh tuần ổn định qua các server nếu hệ thống đã công bố một quy tắc doanh nghiệp.
+The default locale can change based on environment, JVM, user, or runtime settings. Do not use it to encode accounting periods or stable week identifiers across servers when the system specifies an enterprise rule.
 
-Giải pháp phụ thuộc nhu cầu:
+Choice based on need:
 
-- **Giao diện theo người dùng:** lấy Locale từ cài đặt user/request có kiểm tra, sử dụng `WeekFields.of(locale)`.
-- **Quy tắc kế toán ISO:** sử dụng `WeekFields.ISO`.
-- **Quy tắc sản phẩm riêng:** sử dụng `WeekFields.of(firstDay, minimalDays)`.
-- **Báo cáo dùng chung nhiều vùng:** lưu rõ cả quy tắc tuần trong metadata hoặc query, không chỉ lưu week number.
+- **Per-user UI:** obtain a validated Locale from user/request settings and use `WeekFields.of(locale)`.
+- **ISO accounting rules:** use `WeekFields.ISO`.
+- **Custom product rules:** use `WeekFields.of(firstDay, minimalDays)`.
+- **Reports shared across regions:** store the week definition explicitly in metadata or queries, not just a week number.
 
-### Dữ liệu CLDR có thể thay đổi khi nâng JDK
+### CLDR data can change when upgrading the JDK
 
-`WeekFields.of(Locale)` sử dụng locale data provider của runtime. Các bản JDK có thể mang dữ liệu CLDR ở phiên bản khác, hoặc ứng dụng có runtime image chỉ chứa tập locale data đã chọn. Vì vậy:
+`WeekFields.of(Locale)` relies on the runtime's locale data provider. Different JDK releases may bundle different CLDR versions, or an application's custom runtime image may include only a subset of locale data. Therefore:
 
-- Kiểm thử `fw=mon` → `MONDAY` theo hợp đồng là hợp lý.
-- Không nên viết test chung đòi mọi locale/provider luôn có minimalDays một con số quan sát được trên một máy.
-- Nếu kết quả tuần phải bất biến trong dữ liệu lưu trữ, chọn cặp quy tắc cụ thể và lưu kèm phiên bản/chính sách khi cần.
-- Khi nâng JDK hoặc thay runtime image, chạy lại integration tests địa phương hóa để phát hiện thay đổi ảnh hưởng hành vi ứng dụng.
+- Testing `fw=mon` → `MONDAY` per contract is sound.
+- Avoid writing generic tests requiring every locale/provider to always return a specific `minimalDays` value observed on one machine.
+- If week results must remain invariant in stored data, choose a concrete rule pair and store the policy/version alongside it if needed.
+- When upgrading the JDK or changing the runtime image, rerun localization integration tests to detect changes affecting application behavior.
 
-Đừng phỏng đoán một quốc gia có ngày bắt đầu tuần cố định suốt mọi thời điểm. Nguồn quy định là bộ locale data đang được dùng hoặc chính sách sản phẩm.
+Do not assume a country keeps a fixed week-start rule forever. The authoritative source is the active locale data set or product policy.
 
-## 12. Các lỗi phổ biến và cách sửa
+## 12. Common mistakes and how to fix them
 
-| Giả định sai | Vì sao sai? | Cách làm đúng |
+| False assumption | Why is it wrong? | Correct practice |
 | --- | --- | --- |
-| `WeekFields.of(Locale)` có từ Java 10 | `WeekFields` đã có từ Java 8; Java 10 mở rộng hỗ trợ keyword `fw`/`rg` | Phân biệt tuổi API với mốc hỗ trợ extension |
-| `fw=mon` luôn đồng nghĩa `WeekFields.ISO` | `fw` chỉ đặt ngày đầu tuần, không bắt buộc minimalDays=4 | Dùng `WeekFields.ISO` hoặc `of(MONDAY,4)` khi cần ISO |
-| Mọi Locale bắt đầu tuần vào thứ Hai | Dữ liệu locale khác nhau | Lấy `getFirstDayOfWeek()` hoặc đặt quy tắc tường minh |
-| `fw` và `rg` cùng có thì `rg` luôn thắng | Javadoc quy định `fw` ưu tiên cho first day | Dùng `fw` cho lựa chọn ngày đầu tuần rõ ràng |
-| `fw` xác định ngày nghỉ cuối tuần | Nó chỉ cho biết cột đầu của tuần | Dùng dữ liệu lịch làm việc/holiday riêng |
-| `fw` điều khiển múi giờ | Locale week definition độc lập `ZoneId` | Xử lý timezone riêng khi đổi LocalDate thành Instant |
-| `DayOfWeek.SUNDAY.getValue()` thay đổi khi `fw=sun` | Enum DayOfWeek vẫn theo ISO: Sunday=7 | Dùng `date.get(fields.dayOfWeek())` để đọc số thứ địa phương |
-| `weekOfYear()` luôn giống `weekOfWeekBasedYear()` | Trường năm lịch có thể có tuần 0; năm theo tuần có thể lệch | Đọc đúng field và ghi rõ định nghĩa |
-| `YYYY-MM-dd` luôn là ngày lịch | `Y` là week-based-year theo locale | Dùng `uuuu-MM-dd` cho ngày lịch |
-| `Locale.forLanguageTag` luôn validate ý nghĩa type `fw` | Nó chủ yếu diễn giải cú pháp locale tag | Kiểm type thuộc bảy giá trị đã hỗ trợ |
-| Assert số tuần của locale theo CLDR cụ thể trên mọi JDK | Locale data/version/config có thể thay đổi | Test theo hợp đồng hoặc dùng WeekFields tường minh |
-| Chỉ lưu số `week=1` để tra báo cáo toàn cầu | Không có firstDay/minDays và weekBasedYear | Lưu đủ định danh kỳ hoặc khoảng ngày |
-| Thêm `7 × 24` giờ để có tuần tiếp theo | DST có thể làm ngày địa phương không đúng số giờ cố định | Tính trên LocalDate và ZoneId |
-| Dùng java.util.Calendar cho thiết kế mới dù đã có java.time | Không tận dụng mô hình API thời gian hiện đại | Ưu tiên `WeekFields`, `LocalDate`, `ZoneId`, `DateTimeFormatter` |
+| `WeekFields.of(Locale)` was introduced in Java 10 | `WeekFields` has existed since Java 8; Java 10 expanded `fw`/`rg` keyword support | Distinguish API age from extension support milestone |
+| `fw=mon` always equals `WeekFields.ISO` | `fw` sets only the first day, not `minimalDays=4` | Use `WeekFields.ISO` or `of(MONDAY,4)` when ISO is needed |
+| Every Locale starts the week on Monday | Locale data differs across regions | Read `getFirstDayOfWeek()` or specify explicit rules |
+| When both `fw` and `rg` exist, `rg` always wins | Javadoc specifies `fw` takes precedence for first day | Use `fw` for explicit first-day selection |
+| `fw` defines weekend holidays | It only determines the first column of the week | Use dedicated work-calendar/holiday data |
+| `fw` controls the time zone | Locale week definitions are independent of `ZoneId` | Handle time zones separately when converting `LocalDate` to `Instant` |
+| `DayOfWeek.SUNDAY.getValue()` becomes `1` when `fw=sun` | The `DayOfWeek` enum remains ISO: Sunday=7 | Use `date.get(fields.dayOfWeek())` for localized day numbers |
+| `weekOfYear()` is always identical to `weekOfWeekBasedYear()` | Calendar-year weeks can have week 0; week-based years can shift | Read the right field and document its definition |
+| `YYYY-MM-dd` is always a calendar date | `Y` is the locale's week-based year | Use `uuuu-MM-dd` for calendar dates |
+| `Locale.forLanguageTag` always validates `fw` type semantics | It primarily parses locale tag syntax | Verify the type is one of the seven supported values |
+| Assert a specific CLDR locale week number across all JDKs | Locale data/versions/configs can change | Test the contract or use explicit `WeekFields` |
+| Store only `week=1` to query global reports | Missing `firstDay`/`minDays` and `weekBasedYear` | Store full period identifiers or date ranges |
+| Add `7 × 24` hours to reach the next week | DST can make local weeks differ from a fixed hour count | Compute using `LocalDate` and `ZoneId` |
+| Use `java.util.Calendar` for new designs despite `java.time` | Misses the modern date-time API model | Prefer `WeekFields`, `LocalDate`, `ZoneId`, `DateTimeFormatter` |
 
-## 13. Checklist thiết kế và kiểm thử
+## 13. Design and testing checklist
 
-### Checklist trước khi triển khai
+### Pre-implementation checklist
 
-1. Đã xác định mục tiêu là **hiển thị lịch theo locale**, hay **tính số tuần nghiệp vụ cố định**?
-2. Nếu theo người dùng, Locale có thể chứa `fw` không? Đã parse và validate bảy type ngày chưa?
-3. Có cần extension `rg` không, và đã kiểm trường hợp cả `fw`/`rg` cùng tồn tại?
-4. Có đang hiểu `fw` chỉ ảnh hưởng ngày đầu tuần, không tự đặt minimalDays hay weekend?
-5. Đã chọn đúng `WeekFields.of(locale)`, `WeekFields.ISO` hoặc `WeekFields.of(day,minDays)`?
-6. UI có dùng `fields.getFirstDayOfWeek()` để xác định thứ tự cột lịch và ngày đầu kỳ?
-7. Tính số tuần có dùng đúng `weekOfWeekBasedYear` với `weekBasedYear` khi báo cáo theo week-based-year?
-8. Biểu diễn ngày lịch có tránh nhầm `Y` của formatter với `u`/`y`?
-9. Biên ngày đầu tuần khi truy vấn timestamp có kết hợp `ZoneId` chính xác?
-10. Test có dữ liệu ranh giới đầu/cuối năm, ví dụ `2021-01-01`?
-11. Các kết quả phải ổn định lâu dài có dùng cặp quy tắc tường minh thay vì phụ thuộc mặc định/JDK locale data không?
-12. Khi cập nhật JDK/CLDR, đã kiểm tra lại integration tests i18n?
-13. Nếu dùng thông tin week trong cache key, DB key hoặc báo cáo, đã bao gồm cả week-based-year và định nghĩa tuần?
-14. Có tránh dùng một con số week để suy ra “tuần quốc tế” khi người dùng có thể đặt `fw` tùy chọn?
+1. Have you decided whether the goal is **locale-based calendar display** or **fixed business week numbering**?
+2. If per-user, can the Locale contain `fw`? Are the seven day types parsed and validated?
+3. Is the `rg` extension needed, and is the case where both `fw`/`rg` appear tested?
+4. Is it clear that `fw` affects only the first day of the week and does not set `minimalDays` or weekends?
+5. Did you pick the right choice among `WeekFields.of(locale)`, `WeekFields.ISO`, or `WeekFields.of(day,minDays)`?
+6. Does the UI use `fields.getFirstDayOfWeek()` to determine calendar column order and period starts?
+7. When computing week numbers, is `weekOfWeekBasedYear` paired properly with `weekBasedYear` for week-based-year reports?
+8. Does calendar date formatting avoid confusing formatter `Y` with `u`/`y`?
+9. Are week-start boundaries combined accurately with `ZoneId` when querying timestamps?
+10. Do tests include year-start/year-end boundary data such as `2021-01-01`?
+11. Do results requiring long-term stability use explicit rule pairs rather than depending on defaults or JDK locale data?
+12. When updating JDK/CLDR, are i18n integration tests re-verified?
+13. If week info is used in cache keys, DB keys, or reports, are both `weekBasedYear` and the week definition included?
+14. Have you avoided using a bare week number to imply an "international week" when users can set custom `fw`?
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**Câu 1.** `WeekFields.of(Locale)` được tạo từ Java 10 đúng không?
+**Question 1.** Was `WeekFields.of(Locale)` created in Java 10?
 
-**Đáp án:** Không. `WeekFields`/`of(Locale)` có từ Java 8. Java 10 bổ sung hỗ trợ các Unicode locale keyword như `fw` trong hành vi locale-sensitive liên quan.
+**Answer:** No. `WeekFields`/`of(Locale)` has existed since Java 8. Java 10 added support for Unicode locale keywords such as `fw` in relevant locale-sensitive behaviors.
 
-**Câu 2.** `Locale.forLanguageTag("en-US-u-fw-mon")` ảnh hưởng điều gì?
+**Question 2.** What does `Locale.forLanguageTag("en-US-u-fw-mon")` affect?
 
-**Đáp án:** `WeekFields.of(locale).getFirstDayOfWeek()` trả `MONDAY` trên Java 10+, dù locale cơ sở là en-US.
+**Answer:** `WeekFields.of(locale).getFirstDayOfWeek()` returns `MONDAY` on Java 10+, even though the base locale is `en-US`.
 
-**Câu 3.** Nếu `fw=mon` thì minimalDays luôn là 4?
+**Question 3.** If `fw=mon`, is `minimalDays` always 4?
 
-**Đáp án:** Không. `fw` là *first day of week*. Minimal days là tham số độc lập từ locale data; muốn ISO phải chọn `WeekFields.ISO` hoặc `of(MONDAY,4)`.
+**Answer:** No. `fw` is *first day of week*. Minimal days is an independent parameter from locale data; for ISO, use `WeekFields.ISO` or `of(MONDAY,4)`.
 
-**Câu 4.** `en-US-u-fw-sat-rg-gbzzzz` bắt đầu tuần theo ngày nào?
+**Question 4.** Which day starts the week for `en-US-u-fw-sat-rg-gbzzzz`?
 
-**Đáp án:** `SATURDAY`, vì `fw` tường minh ưu tiên hơn ngày đầu tuần ngầm định của `rg`.
+**Answer:** `SATURDAY`, because an explicit `fw` takes precedence over the first day of the week implied by `rg`.
 
-**Câu 5.** `Sunday.getValue()` trong enum `DayOfWeek` có thành `1` khi dùng `fw=sun`?
+**Question 5.** Does `DayOfWeek.SUNDAY.getValue()` become `1` when using `fw=sun`?
 
-**Đáp án:** Không. Enum Java cố định Sunday=7. Muốn số thứ địa phương, lấy `date.get(fields.dayOfWeek())`; với Sunday-first, Chủ nhật có giá trị 1.
+**Answer:** No. Java's enum fixes Sunday=7. For the localized day number, read `date.get(fields.dayOfWeek())`; with Sunday-first, Sunday has value 1.
 
-**Câu 6.** Tại sao `2021-01-01` có thể thuộc tuần cuối năm 2020?
+**Question 6.** Why can `2021-01-01` belong to the last week of 2020?
 
-**Đáp án:** Theo ISO (Monday, minimalDays=4), ngày đó nằm trong tuần 53 của **week-based-year 2020** dù năm dương lịch là 2021.
+**Answer:** Under ISO (Monday, `minimalDays=4`), that date falls in week 53 of **week-based-year 2020**, even though the calendar year is 2021.
 
-**Câu 7.** `weekOfYear()` có thể là 0 không?
+**Question 7.** Can `weekOfYear()` ever be 0?
 
-**Đáp án:** Có. Những ngày đầu năm nằm trước tuần 1 theo quy tắc minimal days có thể thuộc tuần 0 của **năm lịch**.
+**Answer:** Yes. Days at the start of a year falling before week 1 according to the `minimalDays` rule can belong to week 0 of the **calendar year**.
 
-**Câu 8.** Để lưu kỳ báo cáo ISO ổn định nên dùng gì?
+**Question 8.** What should be used to store stable ISO reporting periods?
 
-**Đáp án:** `WeekFields.ISO` (Monday/4) và lưu cả week-based-year lẫn week-of-week-based-year; hoặc lưu chính xác khoảng LocalDate của kỳ theo quy tắc nghiệp vụ.
+**Answer:** `WeekFields.ISO` (Monday/4), storing both `weekBasedYear` and `weekOfWeekBasedYear`, or storing the exact `LocalDate` range of the period per business rules.
 
-**Câu 9.** `fw` có giúp xác định cuối tuần hoặc timezone không?
+**Question 9.** Does `fw` help determine weekends or time zones?
 
-**Đáp án:** Không. Đây là thiết lập đầu tuần; ngày nghỉ và múi giờ là những cấu hình khác.
+**Answer:** No. It is a first-day-of-week setting; holidays and time zones are separate configurations.
 
-**Câu 10.** `Locale.Builder.setUnicodeLocaleKeyword("fw","xyz")` có tự bảo đảm đó là ngày hợp lệ không?
+**Question 10.** Does `Locale.Builder.setUnicodeLocaleKeyword("fw","xyz")` guarantee that `"xyz"` is a valid day?
 
-**Đáp án:** Không nên dựa vào Builder cho validation ngữ nghĩa của mọi Unicode key/type. App cần kiểm rằng `fw` thuộc `mon,tue,wed,thu,fri,sat,sun`.
+**Answer:** Do not rely on the Builder for semantic validation of every Unicode key/type. The app must check that `fw` is one of `mon,tue,wed,thu,fri,sat,sun`.
 
-## 14. Nguồn chính thức còn áp dụng hiện nay
+## 14. Current official sources
 
-- [Oracle Java SE 17 — WeekFields](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/temporal/WeekFields.html): đặc tả `WeekFields.of(Locale)`, hai tham số của tuần, `fw`/`rg` và thứ tự ưu tiên, các TemporalField.
-- [Oracle Java SE 25 — WeekFields](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): xác nhận API/Unicode extension vẫn được hỗ trợ ở các JDK mới.
-- [Oracle JDK 10 — Internationalization Enhancements](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): hỗ trợ bổ sung `fw`, `rg` và những extension khác từ Java 10.
-- [OpenJDK JEP 314 — Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): mốc và mục tiêu mở rộng các keyword Unicode locale trong Java 10.
-- [Oracle Java SE 17 — Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): BCP 47, `forLanguageTag`, `getUnicodeLocaleType` và sự khác nhau giữa cú pháp với hỗ trợ ngữ nghĩa.
-- [Oracle Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): `setUnicodeLocaleKeyword` và quy tắc tạo Locale.
-- [Oracle Java SE 17 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): ký hiệu `Y`, `w`, `e`, `u`, `y` và cách định dạng ngày/tuần.
-- [Oracle Java SE 17 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): xây formatter với `TemporalField` cụ thể.
-- [Oracle Java SE 17 — TemporalAdjusters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/temporal/TemporalAdjusters.html): `previousOrSame` cho ngày đầu tuần.
-- [Unicode CLDR / UTS #35 — Dates, first-day overrides](https://www.unicode.org/reports/tr35/tr35-dates.html): quy tắc locale tuần và các override `fw` / `rg`.
+- [Oracle Java SE 17 — WeekFields](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/temporal/WeekFields.html): specification of `WeekFields.of(Locale)`, the two week parameters, `fw`/`rg` and precedence, and `TemporalField`s.
+- [Oracle Java SE 25 — WeekFields](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): confirms the API/Unicode extension remains supported in recent JDKs.
+- [Oracle JDK 10 — Internationalization Enhancements](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): added support for `fw`, `rg`, and other extensions starting in Java 10.
+- [OpenJDK JEP 314 — Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): milestone and goals for expanding Unicode locale keywords in Java 10.
+- [Oracle Java SE 17 — Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): BCP 47, `forLanguageTag`, `getUnicodeLocaleType`, and the difference between syntax and semantic support.
+- [Oracle Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): `setUnicodeLocaleKeyword` and Locale construction rules.
+- [Oracle Java SE 17 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern symbols `Y`, `w`, `e`, `u`, `y` and date/week formatting.
+- [Oracle Java SE 17 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): building formatters with specific `TemporalField`s.
+- [Oracle Java SE 17 — TemporalAdjusters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/temporal/TemporalAdjusters.html): `previousOrSame` for week start dates.
+- [Unicode CLDR / UTS #35 — Dates, first-day overrides](https://www.unicode.org/reports/tr35/tr35-dates.html): locale week rules and `fw` / `rg` overrides.
 
-**Ghi nhớ:** `WeekFields.of(Locale)` lấy định nghĩa tuần từ Locale. Từ Java 10, Unicode extension `fw` cho phép ghi đè **ngày đầu tuần** như `en-US-u-fw-mon`, và `fw` ưu tiên hơn `rg` khi cả hai cùng có mặt. **Không đồng nhất `fw=mon` với ISO**: ngày đầu tuần và số ngày tối thiểu ở tuần thứ nhất là **hai tham số riêng**. Hãy dùng `WeekFields.ISO` cho chuẩn ISO cố định, dùng `WeekFields.of(locale)` cho giao diện theo người dùng, và kiểm thử ranh giới đầu/cuối năm khi tính số tuần.
+**Remember:** `WeekFields.of(Locale)` retrieves week definitions from a Locale. Starting in Java 10, the Unicode extension `fw` allows overriding the **first day of the week** as in `en-US-u-fw-mon`, and `fw` takes precedence over `rg` when both are present. **Do not equate `fw=mon` with ISO**: first day of week and minimal days in the first week are **two separate parameters**. Use `WeekFields.ISO` for fixed ISO standards, use `WeekFields.of(locale)` for per-user UI display, and test year-start/year-end boundaries when computing week numbers.

@@ -1,81 +1,81 @@
-# Tạo bộ cài và kiểm thử nâng cấp trên máy sạch
+# Building Installers and Testing Upgrades on a Clean Machine
 
-> **Chương:** Thực hành tổng hợp  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến Java 16 còn hữu ích trong Java hiện đại, bao gồm đóng gói JDK, đóng gói ứng dụng và các thay đổi JVM. Bài thực hành tập trung vào việc tạo native installer bằng `jpackage`, quản lý định danh và phiên bản qua các bản phát hành, rồi kiểm tra cài mới, nâng cấp và gỡ cài đặt trên máy sạch.  
-> **Phạm vi:** Chỉ sử dụng quy trình và tùy chọn đóng gói còn áp dụng. `jpackage` được hoàn thiện trong Java 16 qua JEP 392 và vẫn là công cụ đóng gói tiêu chuẩn của JDK.
+> **Chapter:** Integrated Practice  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring Java 16 improvements that remain valuable in modern Java, including JDK packaging, application packaging, and JVM changes. This practice focuses on creating native installers with `jpackage`, managing product identities and versions across releases, and testing fresh installs, upgrades, and uninstalls on a clean machine.  
+> **Scope:** Uses only currently applicable packaging workflows and options. `jpackage` was finalized in Java 16 via JEP 392 and remains the standard JDK packaging tool.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn bị application image có runtime riêng bằng `jpackage`.
-- Tạo bộ cài native phù hợp với Windows, Linux hoặc macOS.
-- Giữ định danh sản phẩm ổn định và tăng version đúng cách giữa các lần phát hành.
-- Hiểu vai trò của `--app-version`, `--win-upgrade-uuid`, `--linux-package-name`, `--linux-app-release` và `--mac-package-identifier`.
-- Cài bản đầu tiên, tạo dữ liệu người dùng thử nghiệm rồi nâng cấp lên bản mới.
-- Kiểm tra dữ liệu, cấu hình, shortcut, file association và runtime sau nâng cấp.
-- Kiểm thử trên máy sạch không có JDK hoặc dependency phát triển được cài sẵn.
-- Phân biệt lỗi ứng dụng, lỗi package manager và lỗi môi trường hệ điều hành.
-- Kiểm tra gỡ cài đặt, cài lại, downgrade và khả năng khôi phục dữ liệu.
-- Lập checklist phát hành có thể lặp lại trên từng hệ điều hành và kiến trúc.
+- Prepare an application image with a bundled runtime using `jpackage`.
+- Create native installers suited for Windows, Linux, or macOS.
+- Keep product identifiers stable and increment versions properly across releases.
+- Understand the roles of `--app-version`, `--win-upgrade-uuid`, `--linux-package-name`, `--linux-app-release`, and `--mac-package-identifier`.
+- Install the first release, generate sample user data, and then upgrade to the new release.
+- Verify user data, configuration, shortcuts, file associations, and runtime after upgrading.
+- Test on a clean machine without a preinstalled JDK or development dependencies.
+- Distinguish application errors, package manager errors, and OS environment errors.
+- Test uninstall, reinstall, downgrade, and data recovery scenarios.
+- Establish a repeatable release checklist for each OS and architecture.
 
-## 1. Bài toán: phát hành hai phiên bản của một ứng dụng
+## 1. Problem Statement: Releasing Two Versions of an Application
 
-Giả sử nhóm phát triển có ứng dụng desktop tên `ReportDesk`. Phiên bản `1.0.0` đã được cài trên máy người dùng. Nhóm chuẩn bị phát hành `1.1.0` với các thay đổi:
+Suppose a development team maintains a desktop application named `ReportDesk`. Version `1.0.0` is already installed on user machines. The team is preparing release `1.1.0` with the following changes:
 
-- Cập nhật logic báo cáo và một số thư viện.
-- Bổ sung một trường vào file cấu hình người dùng.
-- Thêm một bước chuyển đổi dữ liệu từ schema 1 sang schema 2.
-- Giữ nguyên tên ứng dụng, shortcut và vị trí dữ liệu người dùng.
-- Cập nhật runtime Java đi kèm nếu cần.
+- Updated reporting logic and several libraries.
+- An added field in the user configuration file.
+- A data migration step from schema 1 to schema 2.
+- Preserved application name, shortcuts, and user data location.
+- Updated bundled Java runtime if needed.
 
-Mục tiêu là người dùng cài bản `1.1.0` và tiếp tục sử dụng dữ liệu đã tạo bằng bản `1.0.0`. Bài thực hành sẽ tạo hai bộ cài và kiểm thử theo trình tự:
+The goal is for users to install `1.1.0` and continue using data created in `1.0.0`. This practice builds two installers and tests them in sequence:
 
 ```mermaid
 flowchart TD
-    A["Build ứng dụng và dependency"] --> B["Tạo application image v1"]
-    B --> C["Đóng gói installer v1"]
-    C --> D["Cài v1 trên máy sạch"]
-    D --> E["Chạy ứng dụng và tạo dữ liệu thử"]
-    E --> F["Chụp snapshot hoặc sao lưu dữ liệu"]
+    A["Build application and dependencies"] --> B["Create application image v1"]
+    B --> C["Package installer v1"]
+    C --> D["Install v1 on a clean machine"]
+    D --> E["Run app and create sample data"]
+    E --> F["Take snapshot or back up data"]
     F --> G["Build application image v2"]
-    G --> H["Đóng gói installer v2 với identity ổn định"]
-    H --> I["Cài nâng cấp trên máy đang có v1"]
-    I --> J["Kiểm tra version, launcher và dữ liệu"]
-    J --> K["Kiểm tra gỡ cài đặt và cài lại"]
-    K --> L["Ghi nhận kết quả và phát hành"]
+    G --> H["Package installer v2 with stable identity"]
+    H --> I["Install upgrade on machine with v1"]
+    I --> J["Verify version, launcher, and data"]
+    J --> K["Test uninstall and reinstall"]
+    K --> L["Record results and release"]
 ```
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. **Bộ cài có được tạo đúng không?** Kiểm tra package format, metadata, runtime image, signing và công cụ native.
-2. **Bản mới có nâng cấp đúng bản cũ không?** Kiểm tra định danh sản phẩm, version, package manager, dữ liệu người dùng, migration và rollback.
+1. **Was the installer built properly?** Check package format, metadata, runtime image, signing, and native tooling.
+2. **Does the new version properly upgrade the old version?** Check product identity, version, package manager behavior, user data, migration, and rollback.
 
-Việc jpackage tạo được file MSI, DEB, RPM hoặc PKG chỉ chứng minh bước đóng gói đã hoàn tất. Nó không chứng minh quá trình nâng cấp và dữ liệu người dùng hoạt động đúng.
+Having jpackage produce an MSI, DEB, RPM, or PKG file only proves the packaging step completed. It does not prove upgrades and user data handling work properly.
 
-## 2. Hiểu vai trò của jpackage và native installer
+## 2. Understanding the Role of jpackage and Native Installers
 
-`jpackage` nhận ứng dụng Java và runtime image, tạo application image rồi có thể tạo package native phù hợp với nền tảng. Runtime image thường được tạo bằng `jlink` nếu không cung cấp runtime có sẵn. Nhờ đó người dùng có thể chạy ứng dụng mà không phải tự cài JDK đầy đủ.
+`jpackage` takes a Java application and a runtime image, produces an application image, and can then build a platform-native package. The runtime image is typically produced with `jlink` if a prebuilt runtime is not supplied. This allows users to run the application without installing a full JDK themselves.
 
-Các loại package phổ biến:
+Common package formats:
 
-| Hệ điều hành | Package native | Cách phân phối thường gặp |
+| Operating System | Native Package | Common Distribution Mechanism |
 | --- | --- | --- |
-| Windows | `msi`, `exe` | Trình cài đặt Windows |
-| Linux | `deb`, `rpm` | Package manager của bản phân phối |
-| macOS | `pkg`, `dmg` | Installer package hoặc disk image chứa ứng dụng |
+| Windows | `msi`, `exe` | Windows Installer |
+| Linux | `deb`, `rpm` | Distribution package manager |
+| macOS | `pkg`, `dmg` | Installer package or disk image containing the app |
 
-Application image có thể được kiểm tra độc lập trước khi tạo installer. Quy trình này giúp xác định lỗi thuộc launcher/runtime hay thuộc package native.
+The application image can be verified independently before building an installer. This helps isolate whether a failure belongs to the launcher/runtime or to the native package.
 
-`jpackage` không cung cấp máy chủ cập nhật, cơ chế tự tải bản mới hoặc lịch kiểm tra update. Công cụ tạo package; việc phân phối bản mới và kích hoạt nâng cấp do kênh phát hành, installer và package manager của hệ điều hành đảm nhiệm.
+`jpackage` does not provide an update server, auto-download mechanism, or update schedule. The tool produces packages; distributing new releases and triggering upgrades are handled by your release channel, installer, and OS package manager.
 
-Package native phải được tạo trên nền tảng đích. Muốn phát hành cho Windows, Linux và macOS, cần pipeline hoặc máy build tương ứng cho từng hệ điều hành và kiến trúc được hỗ trợ.
+Native packages must be built on the target platform. To ship on Windows, Linux, and macOS, you need corresponding pipelines or build hosts for each supported OS and architecture.
 
-## 3. Chuẩn bị input và tạo application image
+## 3. Preparing Inputs and Building an Application Image
 
-Trước khi đóng gói, cần có JAR hoặc module đã build, các dependency, tài nguyên runtime và thông tin launcher.
+Before packaging, you need the built JAR or modules, dependencies, runtime resources, and launcher metadata.
 
-Ví dụ thư mục đầu vào:
+Sample input directory:
 
 ```text
 release/
@@ -90,105 +90,106 @@ release/
     reportdesk.png
 ```
 
-Với ứng dụng classpath, `--input` trỏ đến thư mục chứa các file cần đóng gói; `--main-jar` xác định JAR chính và `--main-class` xác định entry point. Với ứng dụng modular, dùng `--module-path` và `--module`.
+For classpath applications, `--input` points to the directory containing files to bundle; `--main-jar` specifies the main JAR and `--main-class` specifies the entry point. For modular applications, use `--module-path` and `--module`.
 
-Tạo application image phiên bản 1:
+Create application image version 1:
 
 ```bash
 jpackage --type app-image --input release/input --name ReportDesk --app-version 1.0.0 --main-jar report-desk.jar --main-class com.example.report.Main --dest build/image-v1
 ```
 
-Kiểm tra image trước khi tạo installer:
+Verify the image before creating an installer:
 
-- Launcher tồn tại và khởi động được.
-- Các JAR dependency có mặt và classpath được cấu hình đúng.
-- Runtime image có đủ module JDK.
-- Tài nguyên được tìm thấy khi chạy từ shortcut và từ terminal.
-- Ứng dụng không phụ thuộc JDK cài ngoài.
-- Log, cấu hình và dữ liệu người dùng được ghi vào thư mục có quyền phù hợp.
+- The launcher exists and starts up.
+- Dependency JARs are present and the classpath is configured properly.
+- The runtime image contains the required JDK modules.
+- Resources are found whether launched from a shortcut or from a terminal.
+- The app does not depend on an externally installed JDK.
+- Logs, configuration, and user data are written to directories with proper permissions.
 
-Nếu ứng dụng modular dùng service provider modules, hãy kiểm tra runtime image theo JDK đang dùng. Từ JDK 25, jpackage không tự bao gồm service bindings trong runtime image; nếu ứng dụng cần các provider module được liên kết, truyền `--bind-services` qua `--jlink-options`.
+If a modular application uses service provider modules, verify the runtime image against the JDK in use. Starting in JDK 25, jpackage does not automatically include service bindings in the runtime image; if the app needs provider modules linked, pass `--bind-services` via `--jlink-options`.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage --type app-image --module-path mods --module com.example.report/com.example.report.Main --jlink-options --bind-services --dest build/image-v1
 ```
 
-Chỉ thêm tùy chọn này khi ứng dụng modular thực sự cần service binding. Đối chiếu `jpackage --help` và tài liệu đúng phiên bản JDK của pipeline.
+Add this option only when a modular application genuinely needs service binding. Check `jpackage --help` and the documentation for your pipeline's exact JDK version.
 
-## 4. Định danh và version phải ổn định qua các bản phát hành
+## 4. Keeping Identifiers and Versions Stable Across Releases
 
-Installer cần nhận biết bản mới thuộc cùng một sản phẩm. Không thay định danh một cách tùy tiện giữa các release.
+The installer needs to recognize that a new release belongs to the same product. Do not change product identifiers arbitrarily between releases.
 
-| Nền tảng | Định danh cần giữ ổn định | Thông tin cần tăng khi phát hành |
+| Platform | Identifier to Keep Stable | Information to Increment on Release |
 | --- | --- | --- |
 | Windows MSI/EXE | `--win-upgrade-uuid` | `--app-version` |
-| Linux DEB/RPM | `--linux-package-name` | `--app-version` và khi cần `--linux-app-release` |
+| Linux DEB/RPM | `--linux-package-name` | `--app-version` and when needed `--linux-app-release` |
 | macOS PKG/DMG | `--mac-package-identifier` | `--app-version` |
 
-### 4.1. Windows: giữ Upgrade UUID
+### 4.1. Windows: Keeping the Upgrade UUID
 
-`--win-upgrade-uuid` là UUID liên kết các phiên bản package thuộc cùng nhóm nâng cấp. Hãy tạo một UUID cho sản phẩm và giữ nguyên giá trị đó qua các bản phát hành.
+`--win-upgrade-uuid` is the UUID tying together package versions belonging to the same upgrade family. Generate one UUID for the product and keep that exact value across releases.
 
-Ví dụ UUID minh họa:
+Illustrative UUID example:
 
 ```text
 8d1c3b20-4e56-4a70-9b11-62a5d3e8c401
 ```
 
-Không tạo UUID mới cho từng bản cập nhật, vì installer có thể không nhận ra package mới là bản nâng cấp của sản phẩm đang cài. Cũng không dùng chung UUID cho hai ứng dụng độc lập.
+Do not generate a new UUID for each update, or the installer may fail to recognize the new package as an upgrade to the installed product. Also never share the same UUID across two independent applications.
 
-Tăng `--app-version` khi phát hành bản mới. Dùng định dạng version tương thích với package Windows; chuỗi ba thành phần số như `1.0.0` và `1.1.0` là lựa chọn dễ kiểm soát.
+Increment `--app-version` when releasing a new version. Use a version format compatible with Windows packages; a three-part numeric string like `1.0.0` and `1.1.0` is easy to manage.
 
-Phạm vi cài đặt per-user hoặc per-machine cần được lựa chọn rõ ràng. Nếu phát hành sử dụng `--win-per-user-install`, hãy kiểm thử upgrade trong cùng ngữ cảnh user và không đổi scope tùy tiện giữa các release.
+Installation scope (per-user or per-machine) must be chosen explicitly. If releasing with `--win-per-user-install`, test upgrades within the same user context and do not change scope arbitrarily across releases.
 
-### 4.2. Linux: giữ package name và tăng version/release
+### 4.2. Linux: Keeping Package Name and Incrementing Version/Release
 
-Package manager nhận diện package theo tên và metadata version. Giữ `--linux-package-name` ổn định, ví dụ `reportdesk`.
+Package managers identify packages by name and version metadata. Keep `--linux-package-name` stable, such as `reportdesk`.
 
-`--app-version` cung cấp version ứng dụng/package. `--linux-app-release` là release của RPM hoặc Debian revision của DEB. Khi build lại cùng application version nhưng thay đổi package, tăng release theo quy ước của bản phân phối.
+`--app-version` supplies the application/package version. `--linux-app-release` is the RPM release or DEB Debian revision. When rebuilding the same application version due to packaging changes, increment the release according to distribution conventions.
 
-Ví dụ:
+Example:
 
 | Release | App version | Package release |
 | --- | --- | --- |
-| Bản đầu | `1.0.0` | `1` |
-| Bản tính năng | `1.1.0` | `1` |
-| Build sửa package nhưng giữ app version | `1.1.0` | `2` |
+| Initial release | `1.0.0` | `1` |
+| Feature release | `1.1.0` | `1` |
+| Packaging fix keeping same app version | `1.1.0` | `2` |
 
-Không đổi package name chỉ để biểu diễn version mới. Package manager cần nhận ra đây là cùng một package với version mới hơn.
+Do not rename the package just to represent a new version. The package manager must recognize it as the same package with a newer version.
 
-### 4.3. macOS: giữ package identifier
+### 4.3. macOS: Keeping the Package Identifier
 
-`--mac-package-identifier` xác định ứng dụng trên macOS. Giữ định danh ổn định, ví dụ `com.example.reportdesk`, qua các bản phát hành. Tăng `--app-version` khi có release mới.
+`--mac-package-identifier` identifies the application on macOS. Keep this identifier stable, such as `com.example.reportdesk`, across releases. Increment `--app-version` for each new release.
 
-Với `pkg`, kiểm thử cài bản mới trên bản cũ bằng installer. Với `dmg`, cần kiểm thử quy trình mount disk image và thay ứng dụng trong thư mục Applications; DMG là disk image phân phối ứng dụng, không có cùng semantics nâng cấp của package manager như DEB/RPM.
+For `pkg`, test installing the new version over the old one via the installer. For `dmg`, test mounting the disk image and replacing the app in the Applications folder; a DMG is a disk image for distributing an app and does not have the same package-manager upgrade semantics as DEB/RPM.
 
-Nếu phân phối ra ngoài môi trường kiểm soát, cần ký bundle/package và thực hiện quy trình notarization phù hợp với chính sách phân phối macOS hiện hành. `jpackage` hỗ trợ ký bằng các tùy chọn macOS; quy trình phát hành vẫn phải xác minh trạng thái chữ ký và khả năng mở trên máy sạch.
-## 5. Tạo installer cho từng nền tảng
+If distributing outside controlled environments, sign the bundle/package and follow notarization procedures matching current macOS distribution policies. `jpackage` supports signing via macOS options; the release process must still verify signature status and launchability on a clean machine.
 
-Các lệnh dưới đây dùng application image đã tạo ở phần trước. Thay đường dẫn và thông tin vendor bằng dữ liệu của sản phẩm thực tế.
+## 5. Building Installers for Each Platform
+
+The commands below use the application image created earlier. Replace paths and vendor info with your actual product metadata.
 
 ### 5.1. Windows MSI
 
-Chạy trên Windows với JDK và toolchain đóng gói phù hợp:
+Run on Windows with the JDK and appropriate packaging toolchain:
 
 ```powershell
 jpackage --type msi --name ReportDesk --app-version 1.0.0 --vendor "Example Company" --app-image build/image-v1/ReportDesk --win-upgrade-uuid 8d1c3b20-4e56-4a70-9b11-62a5d3e8c401 --win-menu --win-shortcut --dest dist/windows
 ```
 
-Kiểm tra:
+Verify:
 
-- MSI có version và vendor đúng.
-- Upgrade UUID giống với bản phát hành trước.
-- Shortcut và Start Menu entry dùng đúng tên.
-- Scope cài đặt nhất quán.
-- Package cài được trên Windows sạch theo quyền user dự kiến.
+- The MSI has the right version and vendor.
+- The Upgrade UUID matches previous releases.
+- Shortcuts and Start Menu entries use the right name.
+- Installation scope is consistent.
+- The package installs on a clean Windows machine under the expected user privileges.
 
-### 5.2. Linux DEB hoặc RPM
+### 5.2. Linux DEB or RPM
 
-Trên Linux, tạo package theo loại bản phân phối:
+On Linux, create the package format matching the target distribution:
 
 ```bash
 jpackage \
@@ -203,7 +204,7 @@ jpackage \
   --dest dist/linux
 ```
 
-Với RPM, thay loại package và giữ package name ổn định:
+For RPM, change the package type while keeping the package name stable:
 
 ```bash
 jpackage \
@@ -218,11 +219,11 @@ jpackage \
   --dest dist/linux
 ```
 
-Kiểm tra metadata package, dependency hệ điều hành, launcher desktop và version/release. Trên các bản phân phối khác nhau, dùng package manager tương ứng để cài và nâng cấp.
+Verify package metadata, OS dependencies, desktop launchers, and version/release numbers. Across distributions, use the native package manager to install and upgrade.
 
 ### 5.3. macOS PKG
 
-Chạy trên macOS:
+Run on macOS:
 
 ```bash
 jpackage \
@@ -235,19 +236,19 @@ jpackage \
   --dest dist/macos
 ```
 
-Khi cần ký package, dùng tùy chọn ký và identity được quản lý trong môi trường release. Không đưa private signing key vào source repository hoặc artifact công khai.
+When signing is required, use signing options and an identity managed in the release environment. Never commit private signing keys into source repositories or public artifacts.
 
-Nếu chọn `dmg`, tạo disk image và kiểm thử thao tác mount/copy/replace ứng dụng theo hướng dẫn phát hành của sản phẩm.
+If choosing `dmg`, build the disk image and test mounting, copying, and replacing the application following product release instructions.
 
-## 6. Tạo phiên bản 2 mà vẫn giữ định danh sản phẩm
+## 6. Building Version 2 While Preserving Product Identity
 
-Sau khi cập nhật ứng dụng, build lại application image với version mới:
+After updating the application, rebuild the application image with the new version:
 
 ```bash
 jpackage --type app-image --input release-v2/input --name ReportDesk --app-version 1.1.0 --main-jar report-desk.jar --main-class com.example.report.Main --dest build/image-v2
 ```
 
-Tạo package phiên bản 2 với các định danh ổn định:
+Build version 2 packages using the stable identifiers:
 
 **Windows:**
 
@@ -283,28 +284,28 @@ jpackage \
   --dest dist/macos
 ```
 
-Đối chiếu v1 và v2:
+Compare v1 and v2:
 
-- Tên sản phẩm không đổi.
-- Định danh nâng cấp/package không đổi.
-- Version tăng từ `1.0.0` lên `1.1.0`.
-- Package mới chứa application image và runtime đúng.
-- Metadata, shortcut và file association vẫn theo chính sách sản phẩm.
-- Không vô tình đóng gói file cấu hình hoặc dữ liệu người dùng vào thư mục cài đặt.
+- Product name is unchanged.
+- Upgrade/package identifier is unchanged.
+- Version increases from `1.0.0` to `1.1.0`.
+- New package contains the proper application image and runtime.
+- Metadata, shortcuts, and file associations follow product policy.
+- User config or data files are not accidentally bundled into the installation directory.
 
-## 7. Dữ liệu người dùng phải tách khỏi thư mục cài đặt
+## 7. User Data Must Be Separate from the Installation Directory
 
-Installer có thể thay thế hoặc xóa file trong thư mục cài đặt khi nâng cấp hoặc gỡ cài đặt. Vì vậy, không lưu dữ liệu cần giữ của người dùng trong thư mục chứa launcher, JAR hoặc runtime image.
+Installers may replace or remove files inside the installation directory during upgrades or uninstalls. Therefore, do not store persistent user data inside the directory holding the launcher, JARs, or runtime image.
 
-Có thể dùng vị trí dữ liệu theo hệ điều hành:
+Use OS-appropriate user data locations:
 
-| Hệ điều hành | Vị trí dữ liệu ứng dụng thường dùng |
+| Operating System | Typical Application Data Location |
 | --- | --- |
-| Windows | Thư mục dưới `LOCALAPPDATA` hoặc `APPDATA` |
+| Windows | Directory under `LOCALAPPDATA` or `APPDATA` |
 | macOS | `~/Library/Application Support/ReportDesk` |
-| Linux | `XDG_DATA_HOME/reportdesk` hoặc `~/.local/share/reportdesk` |
+| Linux | `XDG_DATA_HOME/reportdesk` or `~/.local/share/reportdesk` |
 
-Ví dụ helper Java 16:
+Java 16 helper example:
 
 ```java
 import java.io.IOException;
@@ -351,353 +352,356 @@ final class UserData {
 }
 ```
 
-Helper tạo thư mục dữ liệu nếu chưa có. Ứng dụng có thể lưu database cục bộ, cấu hình và log ở đây theo chính sách riêng.
+The helper creates the data directory if it does not yet exist. The application can store its local database, config, and logs there per its own policy.
 
-Không mặc định xóa thư mục dữ liệu người dùng khi uninstall. Nếu sản phẩm cần tính năng xóa sạch dữ liệu, phải yêu cầu xác nhận rõ ràng và thông báo hậu quả. Installer chỉ nên quản lý file thuộc sản phẩm trong phạm vi cài đặt đã khai báo.
+Do not delete the user data directory by default on uninstall. If the product offers a clean-wipe option, require explicit confirmation and clearly warn of the consequences. The installer should only manage product files within the declared installation scope.
 
-## 8. Thiết kế migration dữ liệu cho bản nâng cấp
+## 8. Designing Data Migration for Upgrades
 
-Một bản mới có thể thay đổi schema database hoặc cấu trúc file cấu hình. Việc cài đặt thành công không bảo đảm dữ liệu cũ đọc được.
+A new version may change the database schema or config file structure. Successful installation does not guarantee old data can be read.
 
-Ví dụ:
+Example:
 
-| Schema | Cấu trúc |
+| Schema | Structure |
 | --- | --- |
 | 1 | `reports(id, title, created_at)` |
-| 2 | Thêm cột `format` và bảng `report_preferences` |
+| 2 | Add `format` column and `report_preferences` table |
 
-Khi bản `1.1.0` chạy lần đầu:
+When `1.1.0` runs for the first time:
 
-1. Đọc schema version hiện tại.
-2. Nếu schema cũ hơn version ứng dụng hỗ trợ, tạo backup trước migration.
-3. Chạy từng bước migration theo thứ tự.
-4. Ghi schema version mới chỉ sau khi migration thành công.
-5. Nếu migration thất bại, giữ backup và đưa ra thông báo có thể khôi phục.
-6. Chạy lại ứng dụng để xác nhận migration không thực hiện lặp sai dữ liệu.
+1. Read the current schema version.
+2. If the schema is older than the version supported by the app, take a backup before migrating.
+3. Run migration steps in order.
+4. Record the new schema version only after migration succeeds.
+5. If migration fails, preserve the backup and display a recoverable error message.
+6. Restart the application to confirm migration does not re-run and corrupt or duplicate data.
 
-Migration nên có tính idempotent hoặc có bảng lịch sử migration để tránh chạy lại một bước đã hoàn tất. Với database, dùng transaction khi engine và thay đổi schema cho phép; với file, ghi file mới rồi thay thế nguyên tử khi phù hợp.
+Migrations should be idempotent or backed by a migration history table to avoid re-applying completed steps. For databases, use transactions when the engine and DDL changes allow; for files, write a new file and perform an atomic replace where appropriate.
 
-Không ghi đè cấu hình người dùng bằng file mặc định của bản mới. Hãy merge các giá trị mặc định mới vào cấu hình hiện tại theo quy tắc rõ ràng, giữ lại giá trị người dùng đã tùy chỉnh và xử lý key đã bị loại bỏ.
-## 9. Chuẩn bị máy sạch để kiểm thử
+Do not overwrite user configuration with the new release's default file. Merge new defaults into the existing configuration according to explicit rules, preserving user customizations and handling removed keys.
 
-Máy sạch là môi trường mô phỏng người dùng mới cài ứng dụng. Có thể dùng virtual machine hoặc máy thử nghiệm có snapshot để khôi phục giữa các lượt.
+## 9. Preparing a Clean Machine for Testing
 
-Một máy kiểm thử tốt nên:
+A clean machine simulates a new user installing the application. You can use a virtual machine or test host with snapshots to restore between runs.
 
-- Cài đúng phiên bản hệ điều hành và kiến trúc CPU được hỗ trợ.
-- Không cài JDK/JRE phát triển bên ngoài application image.
-- Không có dependency vô tình được cài sẵn từ IDE hoặc build tool.
-- Có user tiêu chuẩn với quyền giống người dùng thực tế.
-- Có thể kiểm thử thêm tài khoản admin nếu installer yêu cầu quyền nâng cao.
-- Có trạng thái mạng tắt để phát hiện dependency bị tải ngầm.
-- Có đường dẫn home/profile mới và không có dữ liệu ứng dụng cũ.
-- Dùng locale, timezone và định dạng ngày/tiền tệ đại diện cho thị trường phát hành.
+A good test machine should have:
 
-Tạo snapshot trước khi cài. Sau mỗi kịch bản, khôi phục snapshot hoặc dùng VM mới để tránh kết quả bị ảnh hưởng bởi file và registry còn sót từ lần thử trước.
+- A supported OS version and CPU architecture.
+- No development JDK/JRE installed outside the application image.
+- No dependencies accidentally preinstalled by IDEs or build tools.
+- A standard user account with privileges matching real users.
+- Optional testing with an admin account if the installer requires elevated privileges.
+- Network disabled after setup to catch hidden dependency downloads.
+- A fresh home/profile directory with no leftover app data.
+- Locales, timezones, and date/currency formats representative of release markets.
 
-Máy sạch không chỉ là máy không có JDK. Cần loại bỏ cả biến môi trường, PATH, native runtime hoặc file cấu hình mà máy build có thể cung cấp nhưng package không mang theo.
+Take a snapshot before installing. After each scenario, revert the snapshot or use a fresh VM so leftover files and registry entries from earlier runs do not skew results.
 
-## 10. Kịch bản A: cài mới phiên bản 1
+A clean machine means more than simply lacking a JDK. Eliminate environment variables, PATH entries, native runtimes, or config files that the build host might have provided but the package does not bundle.
 
-Trên snapshot sạch:
+## 10. Scenario A: Fresh Install of Version 1
 
-1. Ghi lại OS, version, architecture và tài khoản đang dùng.
-2. Xác minh máy không có JDK/JRE bên ngoài cần cho ứng dụng.
-3. Cài package `1.0.0`.
-4. Kiểm tra installer hoàn tất và package manager ghi nhận sản phẩm.
-5. Mở ứng dụng từ shortcut/menu và từ launcher trực tiếp.
-6. Tạo một báo cáo, cấu hình tùy chỉnh và dữ liệu mẫu.
-7. Đóng ứng dụng đúng cách.
-8. Xác minh dữ liệu nằm trong thư mục user data, không nằm trong installation directory.
-9. Khởi động lại ứng dụng và xác nhận dữ liệu còn nguyên.
+On a clean snapshot:
 
-Ghi nhận:
+1. Record the OS, version, architecture, and active user account.
+2. Verify the machine has no external JDK/JRE required by the app.
+3. Install package `1.0.0`.
+4. Confirm the installer completes and the package manager registers the product.
+5. Launch the app from the shortcut/menu and directly from the launcher.
+6. Create a report, custom settings, and sample data.
+7. Close the application cleanly.
+8. Verify data resides in the user data directory, not in the installation directory.
+9. Relaunch the application and verify the data remains intact.
 
-- Thời gian cài đặt và thông báo lỗi.
-- Version hiển thị trong ứng dụng.
-- Đường dẫn cài đặt và runtime đi kèm.
-- Shortcut/menu và file association.
-- Vị trí database, cấu hình, log.
-- Exit code hoặc log nếu launcher thất bại.
+Record:
 
-## 11. Kịch bản B: nâng cấp từ phiên bản 1 lên phiên bản 2
+- Install duration and any error messages.
+- Version displayed inside the application.
+- Installation path and bundled runtime path.
+- Shortcuts/menu entries and file associations.
+- Locations of database, configuration, and logs.
+- Exit codes or logs if the launcher fails.
 
-Không gỡ bản cũ trước khi cài bản mới. Mục tiêu là kiểm tra đúng luồng upgrade mà người dùng sẽ thực hiện.
+## 11. Scenario B: Upgrading from Version 1 to Version 2
 
-Trình tự:
+Do not uninstall the old version before installing the new one. The goal is to test the exact upgrade path users will take.
 
-1. Cài `1.0.0` trên máy thử nghiệm.
-2. Tạo dữ liệu người dùng và tùy chỉnh cấu hình.
-3. Sao lưu thư mục dữ liệu hoặc database để có điểm khôi phục.
-4. Đóng ứng dụng và mọi process liên quan.
-5. Cài package `1.1.0` bằng cơ chế upgrade của nền tảng.
-6. Mở ứng dụng sau nâng cấp.
-7. Xác minh version hiển thị là `1.1.0`.
-8. Xác minh dữ liệu cũ vẫn tồn tại.
-9. Xác minh migration schema hoàn tất và không tạo bản ghi trùng.
-10. Kiểm tra shortcut, file association, runtime và log.
-11. Khởi động lại máy hoặc user session nếu sản phẩm yêu cầu, rồi kiểm thử lại.
+Sequence:
 
-Không dùng thao tác uninstall v1 rồi install v2 để thay thế bài kiểm thử upgrade. Cách đó bỏ qua cơ chế nâng cấp của installer và có thể che lỗi định danh package hoặc dữ liệu bị xóa.
+1. Install `1.0.0` on the test machine.
+2. Create user data and customize settings.
+3. Back up the user data directory or database as a recovery checkpoint.
+4. Close the application and any related processes.
+5. Install package `1.1.0` via the platform's upgrade mechanism.
+6. Launch the application after upgrading.
+7. Verify the displayed version is `1.1.0`.
+8. Verify old data still exists.
+9. Verify schema migration completed without duplicate records.
+10. Check shortcuts, file associations, runtime, and logs.
+11. Reboot or restart the user session if the product requires it, then re-test.
 
-## 12. Thực hiện upgrade theo hệ điều hành
+Do not substitute uninstalling v1 and installing v2 for an upgrade test. That bypasses the installer's upgrade logic and can hide package-identity bugs or data deletion.
+
+## 12. Performing Upgrades by Operating System
 
 ### 12.1. Windows MSI
 
-Cài v1 bằng installer MSI, sau đó chạy MSI v2 với cùng `--win-upgrade-uuid` và version mới.
+Install v1 via the MSI installer, then run the v2 MSI built with the same `--win-upgrade-uuid` and new version.
 
-Ví dụ:
+Example:
 
 ```powershell
 msiexec /i dist/windows/ReportDesk-1.0.0.msi
 ```
 
-Sau khi kiểm tra dữ liệu, nâng cấp bằng package v2:
+After verifying data, upgrade with the v2 package:
 
 ```powershell
 msiexec /i dist/windows/ReportDesk-1.1.0.msi
 ```
 
-Tên file sinh ra phụ thuộc cấu hình package; thay bằng tên artifact thực tế.
+Generated filenames depend on package configuration; substitute your actual artifact names.
 
-Kiểm tra:
+Verify:
 
-- Windows nhận diện package mới là release của cùng sản phẩm.
-- Bản cũ được nâng cấp theo thiết kế installer.
-- Shortcut không bị nhân đôi hoặc trỏ đến đường dẫn cũ.
-- App version và file thực thi đúng bản mới.
-- Dữ liệu user không bị xóa.
-- Phạm vi per-user/per-machine và quyền cài đặt nhất quán.
+- Windows recognizes the new package as a release of the same product.
+- The old version is upgraded per installer design.
+- Shortcuts are not duplicated or left pointing to old paths.
+- App version and binaries reflect the new release.
+- User data is not deleted.
+- Per-user/per-machine scope and install permissions stay consistent.
 
-Có thể xem log chi tiết của Windows Installer khi cần chẩn đoán:
+Capture detailed Windows Installer logs when diagnosing issues:
 
 ```powershell
 msiexec /i dist/windows/ReportDesk-1.1.0.msi /L*V upgrade.log
 ```
 
-Không chỉ dựa vào thông báo installer thành công. Hãy mở ứng dụng và xác minh trạng thái dữ liệu sau khi cài.
+Do not rely solely on the installer reporting success. Launch the app and verify data state after installation.
 
 ### 12.2. Linux DEB
 
-Cài package v1 bằng package manager của Debian/Ubuntu:
+Install v1 using the Debian/Ubuntu package manager:
 
 ```bash
 sudo apt install ./reportdesk_1.0.0-1_amd64.deb
 ```
 
-Sau khi tạo dữ liệu và kiểm thử bản v1, nâng cấp bằng package v2 có cùng package name và version mới hơn:
+After generating data and testing v1, upgrade with the v2 package sharing the same package name and a higher version:
 
 ```bash
 sudo apt install ./reportdesk_1.1.0-1_amd64.deb
 ```
 
-Tên file artifact có thể khác theo output thực tế. Dùng `apt` để cài package local và giải quyết dependency theo môi trường test.
+Artifact filenames may vary based on actual output. Use `apt` to install local packages and resolve dependencies in the test environment.
 
-Kiểm tra package manager ghi nhận version mới, launcher desktop hoạt động, dữ liệu user còn nguyên và không có dependency hệ điều hành bị thiếu.
+Verify the package manager records the new version, desktop launchers work, user data remains intact, and no OS dependencies are missing.
 
 ### 12.3. Linux RPM
 
-Cài bản đầu bằng DNF:
+Install the initial version with DNF:
 
 ```bash
 sudo dnf install ./reportdesk-1.0.0-1.x86_64.rpm
 ```
 
-Nâng cấp bằng package có version/release mới:
+Upgrade with the package carrying the new version/release:
 
 ```bash
 sudo dnf upgrade ./reportdesk-1.1.0-1.x86_64.rpm
 ```
 
-Kiểm tra package name ổn định, version/release tăng đúng, script package (nếu có) không xóa dữ liệu người dùng và ứng dụng chạy sau nâng cấp.
+Verify the package name stayed stable, version/release incremented properly, package scripts (if any) did not delete user data, and the application runs after upgrading.
 
-Cú pháp và tên package manager có thể khác giữa các distro; dùng công cụ được hỗ trợ bởi bản Linux mục tiêu.
+Package manager commands and syntax vary across distributions; use the tool supported by the target Linux distro.
 
 ### 12.4. macOS PKG
 
-Cài v1:
+Install v1:
 
 ```bash
 sudo installer -pkg ReportDesk-1.0.0.pkg -target /
 ```
 
-Sau khi tạo dữ liệu, cài v2 với cùng `--mac-package-identifier`:
+After generating data, install v2 with the same `--mac-package-identifier`:
 
 ```bash
 sudo installer -pkg ReportDesk-1.1.0.pkg -target /
 ```
 
-Kiểm tra ứng dụng trong thư mục Applications, version bundle, chữ ký, quyền chạy và dữ liệu người dùng.
+Check the app in Applications, bundle version, code signature, execution permissions, and user data.
 
-Với DMG, kiểm thử riêng quy trình mount, kéo ứng dụng vào Applications, thay thế phiên bản cũ và mở ứng dụng. Không xem DMG là cơ chế upgrade có cùng hành vi với MSI, DEB, RPM hoặc PKG.
-## 13. Kiểm tra trên máy không có JDK và dependency phát triển
+For DMG, separately test mounting, dragging the app into Applications, replacing the old version, and launching the app. Do not treat DMG as having the same upgrade semantics as MSI, DEB, RPM, or PKG.
 
-Application image do jpackage tạo thường chứa Java runtime cần thiết. Vì vậy, kiểm thử quan trọng là chạy trên máy không cài JDK/JRE bên ngoài.
+## 13. Testing on a Machine Without a JDK or Dev Dependencies
 
-Các bước:
+A jpackage application image usually embeds the required Java runtime. Therefore, a key test is running on a machine with no external JDK/JRE installed.
 
-- Tắt mạng sau khi package đã được đưa vào VM.
-- Không cài IDE, build tool hoặc JDK phát triển.
-- Cài installer từ thư mục local.
-- Khởi chạy ứng dụng bằng shortcut và launcher.
-- Thực hiện các chức năng cần truy cập database, file, TLS, font, printer hoặc native library nếu sản phẩm sử dụng.
-- Kiểm tra các thư viện native của hệ điều hành có sẵn theo đúng yêu cầu package.
-- Ghi log nếu ứng dụng không khởi động.
+Steps:
 
-Runtime đi kèm không tự bao gồm mọi dependency hệ điều hành. Ví dụ native library, driver, database service, font hoặc executable bên ngoài vẫn cần được đóng gói hoặc khai báo dependency theo nền tảng.
+- Disable networking once the package has been copied to the VM.
+- Do not install IDEs, build tools, or development JDKs.
+- Install the package from a local folder.
+- Launch the app using shortcuts and the launcher.
+- Exercise features touching databases, files, TLS, fonts, printers, or native libraries if used by the product.
+- Verify required OS native libraries are present per package prerequisites.
+- Capture logs if the app fails to start.
 
-Nếu ứng dụng dùng native code, kiểm thử đúng kiến trúc CPU và OS. Package x64 không thay thế package ARM64; không giả định một artifact có thể chạy trên mọi kiến trúc.
+The bundled runtime does not automatically include every OS dependency. Native libraries, drivers, database services, fonts, or external executables still need to be packaged or declared as platform dependencies.
 
-## 14. Kịch bản C: gỡ cài đặt và cài lại
+If the app uses native code, test the exact CPU architecture and OS. An x64 package does not substitute for an ARM64 package; never assume one artifact runs across all architectures.
 
-Sau khi kiểm thử upgrade:
+## 14. Scenario C: Uninstalling and Reinstalling
 
-1. Đóng ứng dụng.
-2. Gỡ cài đặt bằng cơ chế của hệ điều hành.
-3. Kiểm tra launcher, shortcut, file association và package metadata đã được gỡ theo thiết kế.
-4. Kiểm tra thư mục cài đặt không còn file thuộc release đã gỡ.
-5. Kiểm tra dữ liệu user được giữ lại hoặc xóa theo chính sách đã công bố.
-6. Cài lại bản mới.
-7. Mở ứng dụng và xác minh dữ liệu được nhận diện đúng.
+After testing the upgrade:
 
-Gỡ cài đặt cần có hợp đồng rõ ràng:
+1. Close the application.
+2. Uninstall using the OS mechanism.
+3. Verify launchers, shortcuts, file associations, and package metadata were removed as designed.
+4. Verify the installation directory no longer contains files from the uninstalled release.
+5. Verify user data was preserved or deleted according to published policy.
+6. Reinstall the new version.
+7. Launch the application and confirm existing data is recognized properly.
 
-- File thuộc application image và runtime do installer quản lý.
-- File dữ liệu người dùng được quản lý riêng.
-- File do người dùng tự tạo không bị xóa ngoài dự kiến.
-- Service, shortcut, association và registry/desktop entry được xử lý theo package.
+Uninstallation needs an explicit contract:
 
-Không để logic cleanup xóa toàn bộ thư mục user data một cách âm thầm. Nếu có lựa chọn xóa dữ liệu, hiển thị rõ và kiểm thử riêng.
+- Application image and runtime files are managed by the installer.
+- User data files are managed separately.
+- User-created files are not deleted unexpectedly.
+- Services, shortcuts, associations, and registry/desktop entries are cleaned up per package design.
 
-## 15. Kiểm thử downgrade và rollback
+Never let cleanup logic silently delete the entire user data directory. If offering a data-purge option, prompt clearly and test it separately.
 
-Nâng cấp có thể thất bại do migration, dependency hoặc lỗi ứng dụng. Cần có phương án phục hồi.
+## 15. Testing Downgrade and Rollback
 
-Các trường hợp nên kiểm thử:
+Upgrades can fail due to migrations, dependencies, or application bugs. A recovery path is essential.
 
-| Tình huống | Điều cần xác nhận |
+Scenarios to test:
+
+| Scenario | What to Verify |
 | --- | --- |
-| Cài v2 thất bại giữa chừng | Bản đang cài và dữ liệu ở trạng thái có thể khôi phục |
-| Migration thất bại | Backup còn nguyên và lỗi được ghi nhận |
-| Cài lại v1 sau v2 | Chính sách downgrade được hiểu rõ; dữ liệu schema mới không bị mất âm thầm |
-| Cài v2 lần thứ hai | Không tạo thêm shortcut, service hoặc dữ liệu trùng |
-| Máy mất điện hoặc process installer bị dừng | Package manager và ứng dụng không ở trạng thái hỏng không thể sửa |
-| User không có quyền ghi thư mục cài đặt | Installer báo lỗi rõ hoặc yêu cầu quyền phù hợp |
+| v2 installation fails mid-way | Installed version and data remain in a recoverable state |
+| Migration fails | Backup remains intact and the error is logged clearly |
+| Reinstalling v1 after v2 | Downgrade policy is explicit; new-schema data is not silently lost |
+| Installing v2 a second time | Does not duplicate shortcuts, services, or data |
+| Power loss or killed installer process | Package manager and app are not left in an unrecoverable broken state |
+| User lacks write permission to install dir | Installer reports a clear error or prompts for appropriate privileges |
 
-Không giả định installer tự rollback mọi thay đổi dữ liệu do ứng dụng thực hiện. Package manager có thể quản lý file package, nhưng migration database hoặc file user data là trách nhiệm của ứng dụng.
+Do not assume the installer automatically rolls back data changes performed by the application. Package managers manage package files, while database or user-file migrations are the application's responsibility.
 
-Nếu v2 chuyển schema dữ liệu theo cách v1 không thể đọc lại, không thể rollback đơn giản bằng cách cài lại v1. Cần backup trước migration, chiến lược tương thích ngược hoặc quy trình restore dữ liệu đã kiểm thử.
+If v2 migrates the data schema in a way v1 cannot read, you cannot roll back simply by reinstalling v1. You need pre-migration backups, a backward-compatibility strategy, or a tested data restore procedure.
 
-## 16. Ma trận kiểm thử máy sạch
+## 16. Clean-Machine Test Matrix
 
-Có thể dùng ma trận sau làm bộ kiểm thử phát hành tối thiểu:
+Use the following matrix as a minimum release test suite:
 
-| Nhóm | Trạng thái | Kết quả mong đợi |
+| Category | State | Expected Outcome |
 | --- | --- | --- |
-| Cài mới | Máy sạch, user thường | Cài và chạy không cần JDK ngoài |
-| Cài mới | Máy có JDK khác version | Ứng dụng vẫn dùng runtime đi kèm |
-| Cài mới | Máy offline | Chức năng cốt lõi hoạt động nếu không cần dịch vụ mạng |
-| Nâng cấp | v1 có dữ liệu sang v2 | Dữ liệu được giữ và migration thành công |
-| Nâng cấp | v1 có cấu hình tùy chỉnh | Giá trị tùy chỉnh được giữ theo chính sách |
-| Nâng cấp | v1 đang chạy | Installer yêu cầu đóng app hoặc xử lý process theo thiết kế |
-| Nâng cấp | Cài v2 lần thứ hai | Không tạo bản cài hoặc dữ liệu trùng |
-| Downgrade | v2 về v1 | Hành vi bị chặn hoặc khôi phục theo chính sách rõ ràng |
-| Gỡ cài đặt | Có dữ liệu user | Dữ liệu được giữ/xóa đúng chính sách |
-| Cài lại | Còn dữ liệu từ lần trước | Ứng dụng đọc được hoặc yêu cầu migration phù hợp |
-| Hệ điều hành | Mỗi OS/version được hỗ trợ | Launcher, runtime và package hoạt động |
-| Kiến trúc | Mỗi CPU architecture được hỗ trợ | Native dependency tương thích |
+| Fresh install | Clean machine, standard user | Installs and runs without external JDK |
+| Fresh install | Machine with different JDK version | App still uses its bundled runtime |
+| Fresh install | Offline machine | Core features work if network services are unneeded |
+| Upgrade | v1 with existing data to v2 | Data preserved and migration succeeds |
+| Upgrade | v1 with custom configuration | Custom values preserved per policy |
+| Upgrade | v1 currently running | Installer prompts to close app or handles process as designed |
+| Upgrade | Installing v2 a second time | No duplicate installs or duplicated data |
+| Downgrade | v2 back to v1 | Blocked or restored per explicit policy |
+| Uninstall | With user data present | Data retained/deleted per policy |
+| Reinstall | Previous data remains | App reads it or prompts for proper migration |
+| Operating system | Each supported OS/version | Launcher, runtime, and package work |
+| Architecture | Each supported CPU architecture | Native dependencies are compatible |
 
-Ngoài ra, kiểm thử path có khoảng trắng và ký tự Unicode, tên user dài, quyền thư mục hạn chế, locale khác nhau, timezone, độ phân giải màn hình và cấu hình đa màn hình nếu ứng dụng có UI.
+Also test paths with spaces and Unicode characters, long usernames, restricted folder permissions, different locales, timezones, screen resolutions, and multi-monitor setups if the app has a UI.
 
-## 17. Thu thập log và bằng chứng khi upgrade thất bại
+## 17. Collecting Logs and Evidence When Upgrades Fail
 
-Mỗi lần chạy nên ghi nhận:
+Each test run should capture:
 
-- Tên package, version, release và checksum.
-- OS, build number, architecture và tài khoản cài đặt.
-- Phiên bản JDK dùng để tạo package.
-- Loại package và định danh sản phẩm.
-- Lệnh jpackage hoặc cấu hình build tương ứng.
-- Log installer/package manager và exit code.
-- Log khởi động ứng dụng.
-- Version database/schema trước và sau migration.
-- Đường dẫn dữ liệu user và kết quả backup.
-- Các bước tái hiện lỗi.
+- Package name, version, release, and checksum.
+- OS, build number, architecture, and installing user account.
+- JDK version used to build the package.
+- Package type and product identifier.
+- Exact jpackage command or build configuration.
+- Installer/package manager logs and exit code.
+- Application startup logs.
+- Database/schema version before and after migration.
+- User data path and backup results.
+- Steps to reproduce the failure.
 
-Với Windows MSI, dùng log của Windows Installer như ví dụ ở trên. Với Linux, kiểm tra output của package manager và package metadata. Với macOS, lưu output của installer, kiểm tra bundle và chữ ký.
+For Windows MSI, use Windows Installer logs as shown earlier. On Linux, inspect package manager output and package metadata. On macOS, save installer output and inspect the bundle and signature.
 
-Trước khi chia sẻ log, che username, đường dẫn riêng tư, token, thông tin kết nối và dữ liệu cá nhân. Không đưa private signing key hoặc credential vào artifact debug.
+Before sharing logs, redact usernames, private paths, tokens, connection strings, and personal data. Never place private signing keys or credentials into debug artifacts.
 
-## 18. Các lỗi thường gặp
+## 18. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Bản mới cài song song với bản cũ trên Windows | Upgrade UUID thay đổi hoặc package identity không nhất quán | Giữ `--win-upgrade-uuid`, kiểm tra version và scope cài đặt |
-| Windows từ chối cài version mới | Version package không hợp lệ hoặc installer không nhận dạng upgrade | Kiểm tra `--app-version`, UUID và log MSI |
-| Linux xem bản mới là package khác | `--linux-package-name` thay đổi | Giữ package name và tăng version/release |
-| Package manager không chọn bản mới | Version/release không cao hơn bản đã cài | Kiểm tra thứ tự version theo distro |
-| macOS xuất hiện hai ứng dụng | Bundle identifier hoặc đường dẫn ứng dụng thay đổi | Giữ `--mac-package-identifier` và kiểm tra cách cài PKG/DMG |
-| Ứng dụng mất cấu hình sau upgrade | Lưu dữ liệu trong installation directory hoặc installer ghi đè file user | Chuyển dữ liệu sang thư mục user data và kiểm thử migration |
-| Ứng dụng yêu cầu cài Java | Runtime image không được đưa vào application image hoặc launcher sai | Kiểm tra `--runtime-image`, jlink và cấu trúc image |
-| Chạy được trên máy build nhưng lỗi trên VM | Máy build có dependency ngoài package | Kiểm thử offline trên máy sạch và đóng gói dependency cần thiết |
-| Shortcut mở phiên bản cũ | Shortcut hoặc đường dẫn launcher không được cập nhật | Kiểm tra package identity, shortcut và installation path |
-| Migration tạo dữ liệu trùng | Migration không idempotent hoặc version marker ghi sai | Dùng migration history và transaction/backup |
-| Uninstall xóa dữ liệu ngoài dự kiến | Cleanup trộn dữ liệu user với file cài đặt | Tách user data và định nghĩa rõ chính sách uninstall |
-| Rollback không đọc được database | Schema đã chuyển theo hướng không tương thích ngược | Backup trước migration và kiểm thử restore |
-## 19. Bài tập tự luyện
+| New version installs side-by-side on Windows | Upgrade UUID changed or package identity inconsistent | Keep `--win-upgrade-uuid`, verify version and install scope |
+| Windows refuses to install new version | Invalid package version or upgrade not recognized | Check `--app-version`, UUID, and MSI logs |
+| Linux treats new release as a different package | `--linux-package-name` changed | Keep package name stable and increment version/release |
+| Package manager does not select new version | Version/release is not higher than installed version | Check distro version ordering rules |
+| Two apps appear on macOS | Bundle identifier or install path changed | Keep `--mac-package-identifier` stable and check PKG/DMG install flow |
+| App loses settings after upgrade | Data saved in install directory or installer overwrote user file | Move data to user data directory and test migration |
+| App asks to install Java | Runtime image missing from application image or broken launcher | Check `--runtime-image`, jlink, and image layout |
+| Works on build machine but fails on VM | Build machine provided external dependencies | Test offline on a clean machine and bundle needed dependencies |
+| Shortcut launches old version | Shortcut or launcher path was not updated | Check package identity, shortcuts, and install path |
+| Migration creates duplicate data | Non-idempotent migration or wrong version marker | Use migration history and transactions/backups |
+| Uninstall deletes unexpected data | Cleanup mixes user data with install files | Separate user data and define explicit uninstall policy |
+| Rollback cannot read database | Schema migrated incompatibly backward | Back up before migration and test restore |
 
-### Bài 1: Giữ định danh Windows
+## 19. Practice Exercises
 
-Bạn phát hành MSI v1 và MSI v2. Nhóm thay đổi `--win-upgrade-uuid` ở bản v2 vì nghĩ UUID là version. Điều gì có thể xảy ra và phải sửa thế nào?
+### Exercise 1: Keeping Windows Identity
 
-**Đáp án:** Installer có thể không nhận diện v2 là bản nâng cấp của v1. Hãy giữ cùng Upgrade UUID cho các phiên bản của một sản phẩm và tăng `--app-version`.
+You release MSI v1 and MSI v2. The team changes `--win-upgrade-uuid` in v2 thinking the UUID represents the version. What can happen and how should it be fixed?
 
-### Bài 2: Package Linux không nâng cấp
+**Answer:** The installer may not recognize v2 as an upgrade of v1. Keep the same Upgrade UUID across all versions of a product and increment `--app-version`.
 
-Bản DEB mới được tạo nhưng package manager nhận diện như một package khác. Nguyên nhân nào cần kiểm tra đầu tiên?
+### Exercise 2: Linux Package Does Not Upgrade
 
-**Đáp án:** Kiểm tra `--linux-package-name`. Tên package cần ổn định; version và Debian revision được dùng để phân biệt bản phát hành.
+A new DEB package is built, but the package manager treats it as a separate package. What should be checked first?
 
-### Bài 3: Cấu hình biến mất sau nâng cấp
+**Answer:** Check `--linux-package-name`. The package name must remain stable; version and Debian revision distinguish releases.
 
-Ứng dụng lưu `settings.json` trong thư mục cài đặt. Sau khi nâng cấp, file bị thay thế bằng cấu hình mặc định. Thiết kế lại thế nào?
+### Exercise 3: Settings Disappear After Upgrade
 
-**Đáp án:** Lưu cấu hình người dùng trong thư mục dữ liệu/config của user. File mặc định thuộc application image; khi khởi động, ứng dụng tạo cấu hình ban đầu hoặc merge giá trị mặc định mà không ghi đè tùy chỉnh hiện có.
+An application stores `settings.json` inside the installation directory. After upgrading, the file is overwritten with default settings. How should it be redesigned?
 
-### Bài 4: Kiểm thử máy sạch
+**Answer:** Store user settings inside the user data/config directory. Default files belong to the application image; on startup, the app creates initial config or merges new defaults without overwriting existing user customizations.
 
-Ứng dụng chạy tốt trên máy phát triển nhưng lỗi trên VM không có JDK. Nêu các bước kiểm tra.
+### Exercise 4: Clean-Machine Testing
 
-**Đáp án:** Kiểm tra application image có runtime đi kèm, dependency JAR/module, native library và tài nguyên; chạy launcher từ terminal để lấy log; xác nhận package đúng OS/architecture; kiểm thử offline để phát hiện dependency bị tải ngầm.
+The app works on a developer machine but fails on a VM without a JDK. List the diagnostic checks.
 
-### Bài 5: Migration thất bại
+**Answer:** Verify the application image includes its bundled runtime, dependency JARs/modules, native libraries, and resources; run the launcher from a terminal to capture logs; confirm the package matches the OS/architecture; test offline to detect hidden downloaded dependencies.
 
-Bản v2 thay đổi schema database. Migration dừng giữa chừng và người dùng muốn cài lại v1. Cần chuẩn bị gì trước khi phát hành?
+### Exercise 5: Failed Migration
 
-**Đáp án:** Có backup trước migration, version schema rõ ràng, migration theo bước và phương án restore. Nếu schema mới không tương thích với v1, phải chặn downgrade hoặc khôi phục backup; không giả định chỉ cài lại binary cũ là đủ.
+Version 2 changes the database schema. Migration fails halfway through and the user wants to reinstall v1. What must be prepared before release?
 
-## 20. Checklist trước khi phát hành
+**Answer:** Pre-migration backups, explicit schema versioning, step-by-step migrations, and a restore procedure. If the new schema is incompatible with v1, block downgrades or restore the backup; never assume reinstalling the old binary is enough.
 
-- [ ] Application image v1 và v2 đã được chạy thử độc lập.
-- [ ] Package được build trên đúng OS và kiến trúc đích.
-- [ ] `--app-version` tăng đúng giữa các release.
-- [ ] Windows giữ nguyên `--win-upgrade-uuid`.
-- [ ] Linux giữ nguyên `--linux-package-name` và tăng version/release đúng.
-- [ ] macOS giữ nguyên `--mac-package-identifier`.
-- [ ] Package metadata, vendor, shortcut và file association đúng.
-- [ ] Signing và xác minh chữ ký được thực hiện theo chính sách phân phối.
-- [ ] Máy sạch không có JDK ngoài đã cài và chạy được ứng dụng.
-- [ ] Nâng cấp v1 → v2 giữ dữ liệu và cấu hình người dùng.
-- [ ] Migration có backup và có thể phục hồi.
-- [ ] Cài lại, uninstall và downgrade đã được kiểm thử.
-- [ ] Không xóa dữ liệu người dùng ngoài chính sách đã công bố.
-- [ ] Log, checksum và thông tin build được lưu cùng release artifact.
+## 20. Pre-Release Checklist
 
-## Ghi nhớ
+- [ ] Application images v1 and v2 tested independently.
+- [ ] Packages built on the exact target OS and architecture.
+- [ ] `--app-version` incremented properly across releases.
+- [ ] Windows preserves `--win-upgrade-uuid`.
+- [ ] Linux preserves `--linux-package-name` and increments version/release properly.
+- [ ] macOS preserves `--mac-package-identifier`.
+- [ ] Package metadata, vendor, shortcuts, and file associations are accurate.
+- [ ] Signing and signature verification completed per distribution policy.
+- [ ] Clean machine with no external JDK installs and runs the application.
+- [ ] Upgrading v1 → v2 preserves user data and configuration.
+- [ ] Migration has backups and verified recovery.
+- [ ] Reinstall, uninstall, and downgrade scenarios tested.
+- [ ] User data is not deleted outside published policy.
+- [ ] Logs, checksums, and build info archived with release artifacts.
 
-`jpackage` tạo application image và native installer; installer/package manager của hệ điều hành quyết định cách cài và nâng cấp package. Muốn nâng cấp đúng, phải giữ định danh sản phẩm ổn định và tăng version theo quy tắc nền tảng: Windows dùng cùng `--win-upgrade-uuid`, Linux giữ `--linux-package-name` và quản lý version/release, macOS giữ `--mac-package-identifier`. Kiểm tra application image trước, sau đó cài v1 trên máy sạch, tạo dữ liệu, cài nâng cấp v2 và xác minh migration. Lưu dữ liệu người dùng ngoài installation directory, có backup trước thay đổi schema và kiểm thử uninstall/rollback. Máy sạch phải đại diện cho OS, kiến trúc, quyền và dependency của người dùng thực tế; một lần tạo package thành công chưa đủ để kết luận bản phát hành đã sẵn sàng.
+## Key Takeaways
 
-## Tài liệu tham khảo
+`jpackage` creates application images and native installers; the OS installer/package manager governs how packages install and upgrade. For upgrades to work properly, keep product identifiers stable and increment versions per platform rules: Windows uses the same `--win-upgrade-uuid`, Linux keeps `--linux-package-name` and manages version/release, and macOS keeps `--mac-package-identifier`. Verify the application image first, then install v1 on a clean machine, create data, install the v2 upgrade, and verify migration. Store user data outside the installation directory, back up before schema changes, and test uninstall/rollback. A clean machine must reflect the real user's OS, architecture, permissions, and dependencies; one successful package build is never enough to declare a release ready.
+
+## References
 
 - [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392).
 - [The jpackage Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html).
@@ -706,7 +710,3 @@ Bản v2 thay đổi schema database. Migration dừng giữa chừng và ngư�
 - [Basic Packaging — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/basic-packaging.html).
 - [Manage the Installation of Your Application — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/manage-installation.html).
 - [Packaging Tool User's Guide — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/index.html).
-
-
-
-

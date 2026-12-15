@@ -1,14 +1,14 @@
-# Tránh identityHashCode và IdentityHashMap với dữ liệu có ngữ nghĩa giá trị
+# Avoiding identityHashCode and IdentityHashMap for Data with Value Semantics
 
-Trong Java, có hai cách nhìn một object: xem nó là một giá trị và xem nó là một thực thể có danh tính riêng. Với dữ liệu có ngữ nghĩa giá trị, chương trình quan tâm nội dung mà object biểu diễn. Với dữ liệu có ngữ nghĩa identity, chương trình cần phân biệt từng object cụ thể, kể cả khi hai object có nội dung giống nhau.
+In Java, there are two ways to view an object: as a value and as an entity with a distinct identity. For data with value semantics, the program cares about the content the object represents. For data with identity semantics, the program needs to distinguish each specific object, even when two objects have the same content.
 
-**System.identityHashCode()** và **IdentityHashMap** phục vụ các thao tác dựa trên identity. Chúng có chỗ dùng hợp lý, chẳng hạn theo dõi từng node riêng biệt trong một đồ thị object. Tuy nhiên, chúng không phù hợp để so sánh, định danh hoặc lưu trữ các instance của value-based class như **Integer**, **Optional** và nhiều kiểu trong **java.time**. Hợp đồng của những lớp này bảo đảm ý nghĩa giá trị, không bảo đảm identity ổn định của từng instance.
+**System.identityHashCode()** and **IdentityHashMap** serve identity-based operations. They have legitimate uses, such as tracking individual nodes in an object graph. However, they are unsuitable for comparing, identifying, or storing instances of value-based classes such as **Integer**, **Optional**, and many types in **java.time**. The contract of those classes guarantees value meaning, not stable identity of individual instances.
 
-Bài học này phân biệt hash code theo giá trị với identity hash code, giải thích cách **IdentityHashMap** so sánh khóa, chỉ ra các bẫy thường gặp và hướng dẫn chọn collection phù hợp trong Java hiện đại.
+This lesson distinguishes value-based hash codes from identity hash codes, explains how **IdentityHashMap** compares keys, points out common traps, and guides choosing the right collection in modern Java.
 
-## 1. Giá trị và identity là hai khái niệm khác nhau
+## 1. Value and Identity Are Two Different Concepts
 
-Hai object có thể biểu diễn cùng một giá trị nhưng vẫn là hai object khác nhau:
+Two objects can represent the same value while still being two different objects:
 
 ~~~java
 String first = new String("Java");
@@ -18,10 +18,10 @@ System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 ~~~
 
-- **equals()** kiểm tra hai object có bằng nhau theo hợp đồng của lớp hay không.
-- **==** khi áp dụng cho hai reference kiểm tra chúng có trỏ tới cùng một object hay không.
+- **equals()** checks whether two objects are equal according to the class's contract.
+- **==** when applied to two references checks whether they point to the same object.
 
-Với value-based class, chương trình cần dựa trên giá trị. Ví dụ, hai instance **Integer** có cùng số nguyên cần được xem là có thể thay thế cho nhau trong những thao tác mà API định nghĩa:
+For value-based classes, the program must rely on value. For example, two **Integer** instances with the same integer must be treated as interchangeable in operations defined by the API:
 
 ~~~java
 Integer first = Integer.valueOf(1000);
@@ -30,17 +30,17 @@ Integer second = Integer.valueOf(1000);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Không có cam kết rằng hai biến phải cùng tham chiếu hoặc phải tham chiếu tới hai object riêng biệt. Factory và runtime có thể tái sử dụng instance khi hợp đồng API cho phép.
+There is no guarantee that two variables must share the same reference or must reference two separate objects. Factories and the runtime may reuse instances when the API contract permits.
 
-Tài liệu Java SE mô tả rõ rằng các thao tác nhạy cảm với identity trên value-based instance cần được tránh. Ví dụ được nêu gồm so sánh reference bằng **==**, identity hash code và đồng bộ hóa trên instance.
+Java SE documentation explicitly states that identity-sensitive operations on value-based instances should be avoided. Examples cited include reference comparison with **==**, identity hash codes, and synchronization on instances.
 
-## 2. hashCode() và System.identityHashCode() khác nhau thế nào?
+## 2. How Do hashCode() and System.identityHashCode() Differ?
 
-Cả hai đều trả về một giá trị kiểu **int**, nhưng chúng có mục đích khác nhau.
+Both return an **int** value, but they serve different purposes.
 
-### hashCode() theo hợp đồng của lớp
+### hashCode() per the Class's Contract
 
-**object.hashCode()** là phương thức thông thường của object. Lớp có thể ghi đè phương thức này để tính hash code từ dữ liệu tham gia vào **equals()**.
+**object.hashCode()** is the ordinary method of an object. A class may override this method to compute a hash code from the data participating in **equals()**.
 
 ~~~java
 String first = new String("Java");
@@ -50,11 +50,11 @@ System.out.println(first.equals(second)); // true
 System.out.println(first.hashCode() == second.hashCode()); // true
 ~~~
 
-Vì hai chuỗi bằng nhau theo **String.equals()**, chúng phải có cùng **hashCode()**. Đây là yêu cầu của hợp đồng **Object.hashCode()** và là điều kiện để các collection như **HashMap** và **HashSet** hoạt động đúng.
+Because the two strings are equal according to **String.equals()**, they must have the same **hashCode()**. This is a requirement of the **Object.hashCode()** contract and a condition for collections such as **HashMap** and **HashSet** to work properly.
 
-### System.identityHashCode() bỏ qua override hashCode()
+### System.identityHashCode() Bypasses the hashCode() Override
 
-**System.identityHashCode(object)** trả về identity hash code của object, tức giá trị như phương thức **Object.hashCode()** mặc định sẽ cung cấp, kể cả khi lớp đã ghi đè **hashCode()**.
+**System.identityHashCode(object)** returns the object's identity hash code, that is, the value that the default **Object.hashCode()** method would provide, even if the class has overridden **hashCode()**.
 
 ~~~java
 String value = new String("Java");
@@ -63,14 +63,14 @@ int valueHash = value.hashCode();
 int identityHash = System.identityHashCode(value);
 ~~~
 
-- **valueHash** được tính theo nội dung chuỗi vì **String** ghi đè **hashCode()**.
-- **identityHash** không sử dụng implementation **String.hashCode()**; nó đại diện cho hash code theo identity của object.
+- **valueHash** is computed from the string content because **String** overrides **hashCode()**.
+- **identityHash** does not use the **String.hashCode()** implementation; it represents the hash code by object identity.
 
-Hai giá trị có thể tình cờ bằng nhau. Không thể dựa vào việc chúng phải khác nhau.
+The two values may happen to be equal. You cannot rely on them being different.
 
-### Identity hash code không phải định danh duy nhất
+### Identity Hash Code Is Not a Unique Identifier
 
-Một identity hash code là số nguyên, không phải địa chỉ bộ nhớ và không phải mã định danh duy nhất. Hai object khác nhau có thể nhận cùng identity hash code. Vì vậy, không dùng nó làm khóa duy nhất, ID nghiệp vụ hoặc căn cứ để kết luận hai reference có cùng identity.
+An identity hash code is an integer, not a memory address and not a unique identifier. Two distinct objects can receive the same identity hash code. Therefore, do not use it as a unique key, business ID, or basis to conclude that two references share the same identity.
 
 ~~~java
 Object first = new Object();
@@ -79,18 +79,18 @@ Object second = new Object();
 int firstIdHash = System.identityHashCode(first);
 int secondIdHash = System.identityHashCode(second);
 
-// Không thể kết luận first == second chỉ từ hai số hash này.
+// You cannot conclude first == second from these two hash numbers alone.
 ~~~
 
-Nếu hai số hash khác nhau, hai object chắc chắn không thể là cùng object trong cùng lần chạy. Nhưng nếu hai số bằng nhau, chúng vẫn có thể là hai object khác nhau do hash collision.
+If the two hash numbers differ, the two objects definitely cannot be the same object during the same run. But if the two numbers are equal, they may still be two different objects due to hash collision.
 
-Đối với **null**, **System.identityHashCode(null)** trả về **0**. Điều này cũng cho thấy kết quả của phương thức không phải một ID duy nhất cho mọi object.
+For **null**, **System.identityHashCode(null)** returns **0**. This also shows that the method's result is not a unique ID for every object.
 
-## 3. Vì sao không dùng identity hash code cho value-based class?
+## 3. Why Not Use Identity Hash Codes for Value-Based Classes?
 
-Value-based class định nghĩa equality theo giá trị. **hashCode()** thông thường của lớp được thiết kế để tương thích với **equals()**. Ngược lại, **System.identityHashCode()** cố ý bỏ qua hợp đồng giá trị để phản ánh identity của object.
+Value-based classes define equality by value. The class's ordinary **hashCode()** is designed to be compatible with **equals()**. Conversely, **System.identityHashCode()** deliberately bypasses the value contract to reflect object identity.
 
-Ví dụ:
+For example:
 
 ~~~java
 Integer first = Integer.valueOf(500);
@@ -101,25 +101,25 @@ int firstIdentityHash = System.identityHashCode(first);
 int secondIdentityHash = System.identityHashCode(second);
 ~~~
 
-**sameValue** là kết quả phù hợp để kiểm tra hai giá trị số. Hai identity hash code không cho biết hai số có bằng nhau hay không. Chúng có thể bằng hoặc khác nhau tùy identity của instance; hash collision cũng có thể xảy ra.
+**sameValue** is the appropriate result to check whether two numeric values are equal. The two identity hash codes do not indicate whether the two numbers are equal. They may be equal or different depending on instance identity; hash collisions can also occur.
 
-Một số cách dùng cần tránh:
+Some usages to avoid:
 
-- Dùng **System.identityHashCode(value)** để tạo mã nhận diện cho một **Integer**, **Optional** hoặc **LocalDate**.
-- Dùng identity hash code để nhóm các instance có cùng giá trị.
-- Dùng identity hash code làm khóa trong một **HashMap<Integer, ...>** với giả định mỗi object có một số hash riêng.
-- Dùng kết quả identity hash code để suy ra object có được cache hoặc tái sử dụng hay không.
-- Lưu identity hash code vào dữ liệu bền vững rồi dùng lại sau khi ứng dụng khởi động lại.
+- Using **System.identityHashCode(value)** to generate an identifier for an **Integer**, **Optional**, or **LocalDate**.
+- Using identity hash codes to group instances with the same value.
+- Using identity hash codes as keys in a **HashMap<Integer, ...>** assuming each object has a distinct hash number.
+- Using the identity hash code result to infer whether an object is cached or reused.
+- Storing identity hash codes in persistent data and reusing them after the application restarts.
 
-Nếu nghiệp vụ cần một định danh ổn định, hãy tạo định danh rõ ràng như **UUID**, mã đơn hàng hoặc khóa nghiệp vụ. Nếu cần hash để lưu trữ theo giá trị, dùng **hashCode()** theo hợp đồng của lớp.
+If the business logic needs a stable identifier, create an explicit identifier such as a **UUID**, order code, or business key. If you need a hash for value-based storage, use **hashCode()** per the class's contract.
 
-## 4. IdentityHashMap hoạt động khác HashMap
+## 4. IdentityHashMap Behaves Differently from HashMap
 
-**HashMap** dùng equality theo hợp đồng **equals()** và **hashCode()**. Hai khóa bằng nhau theo **equals()** được xem là cùng một khóa logic.
+**HashMap** uses equality according to the **equals()** and **hashCode()** contract. Two keys equal according to **equals()** are treated as the same logical key.
 
-**IdentityHashMap** thay thế phép so sánh khóa bằng reference equality. Nó phân biệt hai object theo việc chúng có cùng identity hay không, kể cả khi **equals()** trả về **true**.
+**IdentityHashMap** replaces key comparison with reference equality. It distinguishes two objects by whether they share the same identity, even when **equals()** returns **true**.
 
-Ví dụ với **HashMap**:
+Example with **HashMap**:
 
 ~~~java
 import java.util.HashMap;
@@ -134,9 +134,9 @@ System.out.println(byValue.size()); // 1
 System.out.println(byValue.get("Java")); // 2
 ~~~
 
-Hai chuỗi có nội dung bằng nhau nên lần put thứ hai cập nhật giá trị của cùng một khóa logic.
+The two strings have equal content, so the second put updates the value of the same logical key.
 
-Cùng ví dụ với **IdentityHashMap**:
+Same example with **IdentityHashMap**:
 
 ~~~java
 import java.util.IdentityHashMap;
@@ -150,19 +150,19 @@ byIdentity.put(new String("Java"), 2);
 System.out.println(byIdentity.size()); // 2
 ~~~
 
-Hai chuỗi được tạo thành hai object khác nhau. Vì **IdentityHashMap** so sánh khóa bằng **==**, chúng được xem là hai khóa khác nhau dù **String.equals()** trả về **true**.
+The two strings were created as two distinct objects. Because **IdentityHashMap** compares keys using **==**, they are treated as two different keys even though **String.equals()** returns **true**.
 
-### IdentityHashMap so sánh cả giá trị theo identity
+### IdentityHashMap Also Compares Values by Identity
 
-Theo hợp đồng API, **IdentityHashMap** sử dụng reference equality thay cho object equality khi so sánh cả khóa và giá trị. Đây là điểm khác biệt quan trọng với các implementation **Map** thông thường.
+According to the API contract, **IdentityHashMap** uses reference equality instead of object equality when comparing both keys and values. This is an important difference from ordinary **Map** implementations.
 
-Collection này cố ý không tuân theo đầy đủ hợp đồng equality thông thường của **Map**, vốn dựa trên **equals()**. Vì vậy, không dùng **IdentityHashMap** như một phiên bản **HashMap** có hiệu năng khác hoặc như một collection mặc định cho dữ liệu ứng dụng.
+This collection intentionally violates the general **Map** equality contract, which is based on **equals()**. Therefore, do not use **IdentityHashMap** as a differently performing version of **HashMap** or as a default collection for application data.
 
-## 5. Vì sao IdentityHashMap không phù hợp với value-based class?
+## 5. Why Is IdentityHashMap Unsuitable for Value-Based Classes?
 
-Value-based class có thể có nhiều instance biểu diễn cùng một giá trị. Hợp đồng API không bảo đảm identity riêng cho từng instance, cũng không yêu cầu runtime luôn tái sử dụng cùng một instance.
+A value-based class can have multiple instances representing the same value. The API contract neither guarantees a separate identity for each instance nor requires the runtime to always reuse the same instance.
 
-Nếu dùng các instance đó làm khóa trong **IdentityHashMap**, kết quả lưu trữ sẽ phụ thuộc identity thực tế của object:
+If those instances are used as keys in **IdentityHashMap**, the stored result depends on the actual identity of the objects:
 
 ~~~java
 import java.util.IdentityHashMap;
@@ -174,15 +174,15 @@ Map<Optional<Integer>, String> labels = new IdentityHashMap<>();
 Optional<Integer> first = Optional.of(10);
 Optional<Integer> second = Optional.of(10);
 
-labels.put(first, "Giá trị thứ nhất");
-labels.put(second, "Giá trị thứ hai");
+labels.put(first, "First value");
+labels.put(second, "Second value");
 
-// Không dựa vào identity của hai Optional để dự đoán số khóa.
+// Do not rely on the identity of the two Optionals to predict the number of keys.
 ~~~
 
-Hai Optional bằng nhau theo **equals()** vì chúng chứa cùng giá trị, nhưng không có cam kết rằng hai factory call phải trả về cùng reference. Vì vậy, **IdentityHashMap** có thể coi chúng là hai khóa riêng hoặc cùng một khóa nếu runtime trả về cùng instance. Cả hai hành vi đều không thích hợp làm quy tắc equality của dữ liệu.
+The two Optionals are equal according to **equals()** because they contain the same value, yet there is no guarantee that two factory calls must return the same reference. Thus, **IdentityHashMap** might treat them as two separate keys, or as the same key if the runtime returns the same instance. Neither behavior is suitable as a data equality rule.
 
-Với dữ liệu có ngữ nghĩa giá trị, dùng **HashMap**:
+For data with value semantics, use **HashMap**:
 
 ~~~java
 import java.util.HashMap;
@@ -191,26 +191,26 @@ import java.util.Optional;
 
 Map<Optional<Integer>, String> labels = new HashMap<>();
 
-labels.put(Optional.of(10), "Giá trị");
-System.out.println(labels.get(Optional.of(10))); // "Giá trị"
+labels.put(Optional.of(10), "Value");
+System.out.println(labels.get(Optional.of(10))); // "Value"
 ~~~
 
-**HashMap** dùng **equals()** và **hashCode()** của Optional, nên việc tìm kiếm dựa trên giá trị mà container biểu diễn.
+**HashMap** uses Optional's **equals()** and **hashCode()**, so lookups are based on the value represented by the container.
 
-Trong code thực tế, với khóa có thể vắng mặt, thường nên cân nhắc dùng kiểu khóa nghiệp vụ rõ ràng thay vì dùng **Optional** làm khóa. Ví dụ, có thể dùng một record chứa các field nghiệp vụ hoặc một mã định danh đã được chuẩn hóa.
+In real-world code, for a key that may be absent, it is usually worth considering an explicit business key type instead of using **Optional** as a key. For instance, you can use a record holding business fields or a normalized identifier.
 
-## 6. Khi nào IdentityHashMap có mục đích sử dụng hợp lý?
+## 6. When Does IdentityHashMap Have a Legitimate Use Case?
 
-**IdentityHashMap** không phải collection xấu. Nó giải quyết một bài toán khác: cần theo dõi từng object cụ thể, không gộp các object chỉ vì chúng bằng nhau theo **equals()**.
+**IdentityHashMap** is not a bad collection. It solves a different problem: tracking individual specific objects rather than merging objects merely because they are equal according to **equals()**.
 
-Một số trường hợp phù hợp:
+Some suitable cases:
 
-- Sao chép đồ thị object nhưng cần giữ nguyên quan hệ tham chiếu giữa các node.
-- Phát hiện object đã được duyệt trong một đồ thị có chu trình.
-- Lưu metadata gắn với từng instance cụ thể.
-- Xây dựng công cụ phân tích object graph, serializer hoặc framework cần phân biệt identity.
+- Copying an object graph while preserving reference relationships between nodes.
+- Detecting objects already visited in a cyclic graph.
+- Storing metadata attached to individual specific instances.
+- Building object graph analyzers, serializers, or frameworks that need to distinguish identity.
 
-Ví dụ, khi sao chép đồ thị object, một node có thể được tham chiếu từ nhiều nơi. Bản sao cần bảo đảm các tham chiếu tới cùng node gốc cùng trỏ tới một node bản sao, thay vì tạo nhiều bản sao khác nhau.
+For example, when copying an object graph, one node may be referenced from multiple places. The copy must ensure that references to the same original node all point to one copied node, instead of creating multiple separate copies.
 
 ~~~java
 import java.util.IdentityHashMap;
@@ -228,56 +228,56 @@ class Node {
 Map<Node, Node> copies = new IdentityHashMap<>();
 ~~~
 
-Map **copies** có thể ánh xạ từng node gốc sang đúng một node bản sao. Nếu hai node khác nhau có cùng nội dung hoặc được một lớp định nghĩa là bằng nhau theo **equals()**, chúng vẫn cần có hai bản sao riêng khi identity của node gốc cần được bảo toàn.
+The **copies** map can map each original node to its single copied node. If two different nodes have the same content or are defined by a class as equal according to **equals()**, they still need two separate copies when the original node's identity must be preserved.
 
-Đây là bài toán identity thực sự. Các node ở đây là object có vòng đời và quan hệ tham chiếu riêng, không phải value-based instance đại diện cho dữ liệu có thể thay thế theo giá trị.
+This is a genuine identity problem. Here the nodes are objects with distinct lifecycles and reference relationships, not value-based instances representing interchangeable data by value.
 
-## 7. Chọn collection theo ngữ nghĩa dữ liệu
+## 7. Choosing a Collection by Data Semantics
 
-Có thể dùng bảng sau để chọn công cụ:
+You can use the following table to choose the right tool:
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Tìm kiếm khóa theo giá trị | **HashMap** |
-| Lưu tập hợp giá trị không trùng theo **equals()** | **HashSet** |
-| Duy trì thứ tự sắp xếp theo comparator | **TreeMap**, **TreeSet** |
-| Phân biệt object theo reference identity | **IdentityHashMap** |
-| Cần định danh nghiệp vụ ổn định | **UUID**, String ID hoặc record khóa |
-| Cần hash code theo hợp đồng của lớp | **hashCode()** |
-| Cần identity hash code cho chẩn đoán kỹ thuật | **System.identityHashCode()**, nhưng không dùng làm ID duy nhất |
+| Looking up keys by value | **HashMap** |
+| Storing a set of unique values per **equals()** | **HashSet** |
+| Maintaining sorted order via comparator | **TreeMap**, **TreeSet** |
+| Distinguishing objects by reference identity | **IdentityHashMap** |
+| Needing a stable business identifier | **UUID**, String ID, or key record |
+| Needing a hash code per the class's contract | **hashCode()** |
+| Needing an identity hash code for technical diagnostics | **System.identityHashCode()**, but never as a unique ID |
 
-Khi thiết kế collection, hãy tự hỏi: hai instance bằng nhau theo **equals()** có cần được xem là cùng một khóa logic không?
+When designing a collection, ask yourself: should two instances equal according to **equals()** be treated as the same logical key?
 
-- Nếu có, chọn **HashMap** hoặc collection dựa trên equality theo giá trị.
-- Nếu không, và từng instance thực sự có ý nghĩa riêng, có thể cân nhắc **IdentityHashMap**.
-- Nếu cần một ID bền vững qua lần chạy, tạo ID rõ ràng thay vì dùng hash code.
+- If yes, choose **HashMap** or a collection based on value equality.
+- If no, and each individual instance truly has distinct meaning, **IdentityHashMap** can be considered.
+- If an ID durable across runs is needed, generate an explicit ID rather than using a hash code.
 
-## 8. Quy trình rà soát identity-sensitive operations
+## 8. Process for Reviewing Identity-Sensitive Operations
 
-Khi review code có value-based class, hãy kiểm tra:
+When reviewing code with value-based classes, check:
 
-1. Có dùng **==** để so sánh hai instance theo giá trị hay không.
-2. Có gọi **System.identityHashCode()** để định danh instance hay không.
-3. Có đưa value-based instance vào **IdentityHashMap** hay collection dựa trên identity hay không.
-4. Có dùng instance làm monitor cho **synchronized**, **wait()** hoặc **notify()** hay không.
-5. Có lưu identity hash code thành khóa dữ liệu lâu dài hoặc truyền sang hệ thống khác hay không.
-6. Có thể thay bằng **equals()**, **Objects.equals()**, **hashCode()**, **HashMap**, **HashSet** hoặc ID nghiệp vụ hay không.
+1. Is **==** used to compare two instances by value?
+2. Is **System.identityHashCode()** called to identify instances?
+3. Are value-based instances placed into **IdentityHashMap** or identity-based collections?
+4. Is an instance used as a monitor for **synchronized**, **wait()**, or **notify()**?
+5. Are identity hash codes stored as long-lived data keys or sent to other systems?
+6. Can they be replaced with **equals()**, **Objects.equals()**, **hashCode()**, **HashMap**, **HashSet**, or a business ID?
 
-Có thể bật lint category **identity** của **javac** để hỗ trợ phát hiện một số cách dùng value-based class nhạy cảm với identity:
+You can enable **javac**'s **identity** lint category to help detect certain identity-sensitive usages of value-based classes:
 
 ~~~bash
 javac -Xlint:identity -d out src/example/Main.java
 ~~~
 
-Cảnh báo của compiler là một lớp kiểm tra bổ sung. Không phải mọi cách sử dụng gián tiếp qua helper, thư viện hoặc collection đều nhất thiết được phát hiện từ mã nguồn tại vị trí gọi. Hãy xem lại ngữ nghĩa của thao tác và hợp đồng API, không chỉ dựa vào việc build có cảnh báo hay không.
+Compiler warnings serve as an extra check layer. Not every indirect usage through helpers, libraries, or collections is necessarily detected from source code at the call site. Review the operation's semantics and API contract rather than relying solely on whether the build emits warnings.
 
-## 9. Kết luận
+## 9. Conclusion
 
-**System.identityHashCode()** và **IdentityHashMap** phục vụ các thao tác dựa trên identity của object. Identity hash code không phải ID duy nhất; **IdentityHashMap** cố ý so sánh khóa và giá trị theo reference thay vì equality theo nội dung.
+**System.identityHashCode()** and **IdentityHashMap** serve operations based on object identity. An identity hash code is not a unique ID; **IdentityHashMap** intentionally compares keys and values by reference rather than content equality.
 
-Với value-based class, hãy dùng **equals()** và **hashCode()** theo hợp đồng giá trị, lưu trữ bằng **HashMap** hoặc **HashSet**, và tạo ID nghiệp vụ riêng khi cần định danh ổn định. Chỉ chọn **IdentityHashMap** khi thuật toán thực sự cần phân biệt từng object cụ thể, chẳng hạn khi duyệt hoặc sao chép đồ thị object.
+For value-based classes, use **equals()** and **hashCode()** according to the value contract, store with **HashMap** or **HashSet**, and create dedicated business IDs when stable identification is needed. Choose **IdentityHashMap** only when the algorithm truly needs to distinguish specific individual objects, such as when traversing or copying an object graph.
 
-## Tài liệu tham khảo
+## References
 
 - [Value-based Classes — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/doc-files/ValueBased.html)
 - [System.identityHashCode() — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object))
@@ -287,4 +287,3 @@ Với value-based class, hãy dùng **equals()** và **hashCode()** theo hợp �
 - [HashMap — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html)
 - [JEP 390: Warnings for Value-Based Classes](https://openjdk.org/jeps/390)
 - [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
-

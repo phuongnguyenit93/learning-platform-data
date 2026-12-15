@@ -1,127 +1,127 @@
-# Lựa chọn kiểu tường minh khi kiểu của lời gọi không rõ trong Java 10+
+# Choosing Explicit Types When a Call's Return Type Is Unclear in Java 10+
 
-## 1. Vấn đề: `var` hợp lệ nhưng người đọc khó nhận ra kiểu nào?
+## 1. The Problem: `var` Is Valid, Yet Readers Struggle to Tell the Type
 
-Từ Java 10, `var` cho phép **suy luận kiểu của biến cục bộ** từ biểu thức khởi tạo. Đây là kiểm tra kiểu tại **thời điểm biên dịch**: biến vẫn có một kiểu tĩnh cụ thể và Java vẫn báo lỗi nếu gán giá trị không phù hợp.
+Since Java 10, `var` enables **local variable type inference** from the initializer expression. This is type checking at **compile time**: the variable still has a concrete static type and Java still reports an error if an incompatible value is assigned.
 
 ```java
-var result = service.findById(id); // Kiểu của result là gì?
+var result = service.findById(id); // What is the type of result?
 ```
 
-Dòng trên có thể biên dịch hoàn toàn chính xác, nhưng **không đủ thông tin ngay tại chỗ** để người đọc biết `result` là `Customer`, `Optional<Customer>`, `CompletableFuture<Customer>` hay một kiểu khác. Muốn biết, họ phải mở khai báo của `service.findById` hoặc dựa vào công cụ IDE.
+The line above can compile completely fine, yet it **lacks sufficient local context** for a reader to tell whether `result` is `Customer`, `Optional<Customer>`, `CompletableFuture<Customer>`, or something else. To find out, they have to open the declaration of `service.findById` or rely on IDE tooling.
 
-Nếu chữ ký trả về là `Optional<Customer>`, khai báo tường minh nói rõ điều đó:
+If the return signature is `Optional<Customer>`, an explicit declaration states that clearly:
 
 ```java
 Optional<Customer> result = service.findById(id);
 ```
 
-Hai ví dụ này là **đoạn minh họa**, giả sử lớp `Customer`, biến `service`, `id` và phương thức `findById` đã được định nghĩa. Điều quan trọng là lựa chọn **cách thể hiện thông tin kiểu**, không phải `var` khiến Java suy luận sai: nếu lời gọi thực sự trả về `Optional<Customer>` thì biến `var` cũng nhận đúng kiểu đó.
+These two examples are **illustrative snippets**, assuming the `Customer` class, variables `service` and `id`, and method `findById` are already defined. The key point is choosing **how to present type information**, not that `var` causes Java to infer wrongly: if the call actually returns `Optional<Customer>`, the `var` variable gets that exact same type.
 
-**Nguyên tắc thực hành:** Khi một lời gọi phương thức, factory hoặc chuỗi lời gọi che khuất kiểu kết quả, khai báo kiểu tường minh thường giúp đọc và bảo trì mã tốt hơn. Khi kiểu đã hiện rõ trong biểu thức, `var` có thể làm mã gọn mà vẫn dễ hiểu.
+**Practical principle:** When a method call, factory, or call chain obscures the result type, an explicit type declaration often improves readability and maintainability. When the type is already visible in the expression, `var` can keep code concise while remaining easy to understand.
 
-## 2. Kiểu của `var` dựa vào chữ ký phương thức, không dựa vào tên hay dữ liệu runtime
+## 2. The Type of `var` Comes from the Method Signature, Not Names or Runtime Data
 
-Giả sử một API có chữ ký:
+Suppose an API has the signature:
 
 ```java
 static Map<String, List<Integer>> loadScores() {
-    // ... tạo và trả về Map<String, List<Integer>>
+    // ... build and return Map<String, List<Integer>>
 }
 ```
 
-Đây là **mã rút gọn để nêu chữ ký**, chưa phải phương thức biên dịch độc lập. Trong một phương thức khác:
+This is **abbreviated code to show a signature**, not a standalone compilable method. Inside another method:
 
 ```java
 var scores = loadScores();
 ```
 
-Kiểu tĩnh của `scores` là **`Map<String, List<Integer>>`**, do đó là kiểu được khai báo sau khi phân giải lời gọi `loadScores()`. Không quan trọng implementation thực tế trả về `LinkedHashMap` hoặc `HashMap`: `var` không dùng `getClass()` để quyết định kiểu.
+The static type of `scores` is **`Map<String, List<Integer>>`**, because that is the declared type after resolving the call `loadScores()`. It does not matter whether the actual runtime implementation returns a `LinkedHashMap` or `HashMap`: `var` does not use `getClass()` to determine the type.
 
-Cách viết tường minh:
+Explicit form:
 
 ```java
 Map<String, List<Integer>> scores = loadScores();
 ```
 
-Khi biểu thức khởi tạo đã có kiểu cụ thể, khai báo tường minh **thường không thay đổi giá trị và hành vi runtime**; nó làm rõ **hợp đồng tĩnh** của biến ngay tại vị trí sử dụng. Với các lời gọi generic phụ thuộc vào kiểu đích, kiểu tường minh **còn có thể ảnh hưởng kết quả suy luận type argument**; trường hợp đó được trình bày ở phần 5.
+When the initializer expression already has a specific type, an explicit declaration **generally does not change the runtime value or behavior**; it clarifies the **static contract** of the variable right at its usage site. For generic calls that depend on a target type, an explicit type **can also affect type-argument inference**; that case is covered in Section 5.
 
-Tên phương thức chỉ là gợi ý, không thay thế chữ ký:
+Method names are only hints, not substitutes for signatures:
 
-- `getItems()` có thể trả về `List<Item>`, `Stream<Item>` hoặc `Iterable<Item>`.
-- `findItem()` có thể trả về `Item`, `Optional<Item>` hoặc một wrapper nghiệp vụ.
-- `load()` có thể trả về một đối tượng, một collection, một kiểu tham số generic hoặc kết quả bất đồng bộ.
+- `getItems()` might return `List<Item>`, `Stream<Item>`, or `Iterable<Item>`.
+- `findItem()` might return `Item`, `Optional<Item>`, or a business wrapper.
+- `load()` might return a single object, a collection, a parameterized generic type, or an asynchronous result.
 
-**Không suy diễn kiểu chỉ từ tên phương thức.** Khi cần tính chính xác, xem chữ ký, Javadoc hoặc thông tin kiểu do IDE hiển thị.
+**Do not deduce types from method names alone.** When accuracy is needed, inspect the signature, Javadoc, or type info shown by the IDE.
 
-## 3. Khi nào nên chọn kiểu tường minh?
+## 3. When Should You Choose an Explicit Type?
 
-### 3.1. Tên phương thức không nói rõ cấu trúc kết quả
+### 3.1. Method Name Does Not Clearly Indicate the Result Structure
 
 ```java
-// Giả định API có các chữ ký tương ứng:
+// Assuming the API has corresponding signatures:
 Map<String, List<Order>> grouped = repository.loadGrouped();
 Optional<Customer> customer = repository.findCustomer(customerId);
 CompletableFuture<List<Order>> orders = client.fetchOrders();
 ```
 
-Đây là **đoạn minh họa**, cần định nghĩa `Order`, `Customer`, `repository`, `client`, `customerId` và các import để chạy. Kiểu được viết bên trái cho biết người đọc phải xử lý kết quả như thế nào: map theo nhóm, giá trị tùy chọn, hay tác vụ trả về danh sách trong tương lai.
+These are **illustrative snippets**, requiring `Order`, `Customer`, `repository`, `client`, `customerId`, and imports to run. The type written on the left tells the reader how to handle the result: a grouped map, an optional value, or a future task yielding a list.
 
-Với `var grouped = repository.loadGrouped();`, thông tin ấy nằm ở nơi khác. Người đọc khó phân biệt **cấu trúc dữ liệu** với **hành vi của lời gọi** nếu chỉ nhìn dòng khai báo.
+With `var grouped = repository.loadGrouped();`, that information lives elsewhere. Readers struggle to distinguish **data structure** from **call behavior** when looking only at the declaration line.
 
-### 3.2. Kiểu generic nhiều tầng ảnh hưởng cách xử lý
+### 3.2. Multi-Level Generic Types Affect How the Result Is Handled
 
 ```java
 Optional<List<String>> names = findNames();
 ```
 
-Người đọc biết ngay kết quả có thể vắng mặt (`Optional`) và, nếu có, chứa một `List<String>`. Khi đổi sang `var names = findNames();`, mã vẫn type-safe nhưng cần xem khai báo `findNames()` mới nhận ra cả hai tầng kiểu.
+The reader immediately knows the result may be absent (`Optional`) and, if present, contains a `List<String>`. Switching to `var names = findNames();` remains type-safe, but requires checking `findNames()` to see both type layers.
 
-Không nhất thiết phải kéo dài kiểu vô hạn. Nếu kiểu lặp lại nhiều lần hoặc tên API đã cực kỳ rõ, có thể chọn `var`. Tiêu chí là người đọc có hiểu nhanh **kiểu và ý nghĩa của dữ liệu** ở ngữ cảnh hiện tại không.
+There is no need to spell out endlessly long types everywhere. If a type repeats many times or the API name is crystal clear, `var` can still be chosen. The criterion is whether the reader can quickly grasp **the type and meaning of the data** in the current context.
 
-### 3.3. Muốn thể hiện abstraction mà biến phải tuân theo
+### 3.3. Expressing the Abstraction a Variable Must Conform To
 
-Ví dụ:
+Example:
 
 ```java
 List<String> names = new ArrayList<>();
-names = new LinkedList<>(); // hợp lệ: cả hai triển khai List<String>
+names = new LinkedList<>(); // valid: both implement List<String>
 ```
 
-Ngược lại:
+Conversely:
 
 ```java
-var names = new ArrayList<String>(); // kiểu tĩnh: ArrayList<String>
-// names = new LinkedList<String>(); // lỗi: LinkedList<String> không phải ArrayList<String>
+var names = new ArrayList<String>(); // static type: ArrayList<String>
+// names = new LinkedList<String>(); // error: LinkedList<String> is not ArrayList<String>
 ```
 
-Điểm khác biệt xuất phát từ **kiểu tĩnh**: Java suy luận `ArrayList<String>` khi thấy biểu thức `new ArrayList<String>()`. Nó không tự chọn `List<String>` chỉ vì người lập trình muốn phụ thuộc vào interface.
+The difference stems from **static typing**: Java infers `ArrayList<String>` upon seeing `new ArrayList<String>()`. It does not automatically pick `List<String>` just because the developer intends to depend on an interface.
 
-Nếu hợp đồng bạn muốn bảo toàn là `List`, `Map`, `Collection` hoặc một interface nghiệp vụ, kiểu tường minh có thể diễn đạt chủ ý thiết kế. Nếu cần các phương thức riêng của implementation, kiểu cụ thể cũng có thể là lựa chọn đúng.
+If the contract you want to preserve is `List`, `Map`, `Collection`, or a business interface, an explicit type expresses that design intent. If implementation-specific methods are needed, the concrete type can also be the right choice.
 
-### 3.4. Khi khai báo là ranh giới mà người khác sẽ đọc hoặc sửa
+### 3.4. When a Declaration Is a Boundary Others Will Read or Modify
 
-Ở đầu phương thức, ngay sau một lời gọi service/repository/client, kiểu tường minh có thể tiết kiệm thời gian truy tìm chữ ký. Ví dụ:
+At the start of a method, right after a service/repository/client call, an explicit type can save time looking up signatures. For example:
 
 ```java
 Map<String, List<Integer>> groupedIds = loadScores();
 ```
 
-Khi bảo trì, kiểu tường minh giúp dễ nhận ra rằng mỗi khóa ánh xạ đến **một danh sách số nguyên**, tránh các giả định mơ hồ như “đây là một map có giá trị đơn”. Viết tường minh là lựa chọn về khả năng đọc mã, không phải yêu cầu bắt buộc của compiler đối với lời gọi trên.
+During maintenance, the explicit type makes it immediately obvious that each key maps to **a list of integers**, preventing vague assumptions like "this is a single-valued map." Writing it explicitly is a readability choice, not a compiler requirement for that call.
 
-## 4. Khi nào `var` vẫn là lựa chọn rõ ràng?
+## 4. When Does `var` Remain a Clear Choice?
 
-Không phải lời gọi nào cũng cần kiểu tường minh. Xét các biểu thức đủ tự mô tả:
+Not every call needs an explicit type. Consider self-describing expressions:
 
 ```java
-var ids = new ArrayList<Integer>();           // ArrayList<Integer> hiện rõ
-var byName = new HashMap<String, Long>();      // HashMap<String, Long> hiện rõ
-var names = List.of("An", "Bình");             // List<String> dễ suy ra từ các giá trị
-var count = 10;                                // int rõ ràng
-var message = "Ready";                         // String rõ ràng
+var ids = new ArrayList<Integer>();           // ArrayList<Integer> is clear
+var byName = new HashMap<String, Long>();      // HashMap<String, Long> is clear
+var names = List.of("An", "Bình");             // List<String> is easy to infer from values
+var count = 10;                                // int is obvious
+var message = "Ready";                         // String is obvious
 ```
 
-Đặc biệt, khi kiểu dài bị lặp nguyên vẹn giữa hai vế, `var` loại bỏ trùng lặp:
+Especially when a long type is repeated verbatim on both sides, `var` removes duplication:
 
 ```java
 HashMap<String, List<Integer>> groups =
@@ -130,19 +130,19 @@ HashMap<String, List<Integer>> groups =
 var groups2 = new HashMap<String, List<Integer>>();
 ```
 
-Dòng thứ hai ngắn hơn mà vẫn thể hiện đầy đủ kiểu tại nơi khai báo. Tuy nhiên, nếu việc công khai interface `Map<String, List<Integer>>` là quan trọng, có thể ưu tiên:
+The second line is shorter while still showing the full type at the declaration site. However, if exposing the `Map<String, List<Integer>>` interface is important, you may prefer:
 
 ```java
 Map<String, List<Integer>> groups = new HashMap<>();
 ```
 
-Đừng biến “dùng `var` cho mọi chỗ hợp lệ” hoặc “không bao giờ dùng `var`” thành luật cứng. Mục tiêu là **diễn đạt đúng ý nghĩa và giúp người đọc hiểu dữ liệu nhanh**.
+Do not turn "use `var` everywhere it is valid" or "never use `var`" into rigid laws. The goal is to **express intent accurately and help readers understand the data quickly**.
 
-## 5. Trường hợp đặc biệt: kiểu tường minh có thể ảnh hưởng suy luận generic
+## 5. Special Case: Explicit Types Can Affect Generic Type Inference
 
-Đây là điểm kỹ thuật rất đáng lưu ý. Với một số lời gọi generic, **kiểu đích** ở bên trái dấu `=` là một phần ngữ cảnh suy luận. Khi dùng `var`, biểu thức khởi tạo không nhận target type từ kiểu khai báo bên trái.
+This is an important technical point. For some generic calls, the **target type** on the left side of `=` is part of the inference context. When using `var`, the initializer expression receives no target type from a left-hand declared type.
 
-### 5.1. Phương thức factory rỗng
+### 5.1. Empty Factory Methods
 
 ```java
 List<String> names = Collections.emptyList();   // List<String>
@@ -150,15 +150,15 @@ var unknownNames = Collections.emptyList();     // List<Object>
 var explicitNames = Collections.<String>emptyList(); // List<String>
 ```
 
-Các dòng này cần `import java.util.Collections;` và `import java.util.List;`.
+These lines require `import java.util.Collections;` and `import java.util.List;`.
 
-- Dòng 1: `List<String>` làm kiểu đích, nên lời gọi generic có thể suy luận tham số kiểu `T = String`.
-- Dòng 2: Không có đối số phần tử và không có kiểu đích cho biểu thức, nên lời gọi suy luận `T = Object`; biến có kiểu `List<Object>`.
-- Dòng 3: Type witness `<String>` cung cấp kiểu trực tiếp cho lời gọi; `var` suy luận `List<String>`.
+- Line 1: `List<String>` serves as the target type, so the generic call can infer type argument `T = String`.
+- Line 2: With no element arguments and no target type for the expression, the call infers `T = Object`; the variable gets type `List<Object>`.
+- Line 3: The type witness `<String>` supplies the type directly to the call; `var` infers `List<String>`.
 
-Cả ba giá trị đều là danh sách rỗng, nhưng **kiểu tĩnh** khác nhau. `Collections.emptyList()` trả về danh sách không thể thêm phần tử; dùng type witness không thay đổi hợp đồng đó.
+All three values are empty lists, yet their **static types** differ. `Collections.emptyList()` returns a list to which elements cannot be added; using a type witness does not change that contract.
 
-Tương tự:
+Similarly:
 
 ```java
 Optional<String> a = Optional.empty(); // Optional<String>
@@ -170,9 +170,9 @@ var y = List.of();                     // List<Object>
 var z = List.<Integer>of();            // List<Integer>
 ```
 
-Với lời gọi không có thông tin đủ để suy luận, kiểu tường minh hoặc type witness giúp tránh `Object` ngoài ý muốn.
+For calls lacking enough information for inference, an explicit type or type witness prevents unintended `Object` types.
 
-### 5.2. Diamond `<>` khi khởi tạo collection
+### 5.2. Diamond `<>` When Instantiating Collections
 
 ```java
 List<String> words = new ArrayList<>(); // List<String>
@@ -180,36 +180,36 @@ var unknownWords = new ArrayList<>();   // ArrayList<Object>
 var knownWords = new ArrayList<String>(); // ArrayList<String>
 ```
 
-Trong `List<String> words = new ArrayList<>()`, kiểu đích giúp constructor suy luận phần tử là `String`. Với `var unknownWords = new ArrayList<>()`, không có ngữ cảnh nào chọn `String`, nên suy luận `Object`.
+In `List<String> words = new ArrayList<>()`, the target type helps the constructor infer element type `String`. With `var unknownWords = new ArrayList<>()`, there is no context selecting `String`, so `Object` is inferred.
 
 ```java
 var unknownWords = new ArrayList<>();
 unknownWords.add("A");
-unknownWords.add(123); // hợp lệ vì kiểu phần tử đã là Object
+unknownWords.add(123); // valid because the element type is Object
 ```
 
-Lệnh `add("A")` không khiến compiler quay lại sửa kiểu từ `Object` thành `String`. Kiểu của biến được chốt tại khai báo.
+Calling `add("A")` does not cause the compiler to go back and change the type from `Object` to `String`. The variable's type is locked at declaration.
 
-Tuy vậy, diamond **không phải lúc nào** cũng suy ra `Object`:
+However, diamond does **not always** infer `Object`:
 
 ```java
 var copy = new ArrayList<>(List.of("A", "B")); // ArrayList<String>
 ```
 
-Ở đây, đối số constructor cung cấp thông tin `String`. Cần xét **toàn bộ lời gọi và chữ ký API**, không kết luận chỉ từ việc có diamond.
+Here, the constructor argument supplies `String` information. You must inspect **the full call and API signature**, rather than concluding from the presence of a diamond alone.
 
-### 5.3. Khi viết kiểu tường minh mà lời gọi không tương thích
+### 5.3. Writing an Explicit Type When the Call Is Incompatible
 
 ```java
-// List<String> bad = Collections.<Integer>emptyList(); // lỗi kiểu
-List<String> good = Collections.<String>emptyList();   // hợp lệ
+// List<String> bad = Collections.<Integer>emptyList(); // type error
+List<String> good = Collections.<String>emptyList();   // valid
 ```
 
-Kiểu tường minh không phải phép ép kiểu tùy ý. Trình biên dịch vẫn bắt lỗi khi type argument của kết quả không thể gán cho biến. Mọi ràng buộc generic và tính invariant của `List<T>` vẫn được áp dụng.
+An explicit type is not an arbitrary cast. The compiler still rejects code when the result's type argument is not assignable to the variable. All generic bounds and the invariance of `List<T>` still apply.
 
-## 6. Không nhầm kiểu biểu thức với lớp đối tượng ở runtime
+## 6. Do Not Confuse Expression Type with Runtime Object Class
 
-Giả sử API trả về một kiểu tổng quát:
+Suppose an API returns a general type:
 
 ```java
 static Number readNumber() {
@@ -217,25 +217,25 @@ static Number readNumber() {
 }
 ```
 
-Trong một phương thức:
+Inside a method:
 
 ```java
-var number = readNumber(); // kiểu tĩnh: Number
-Number alsoNumber = readNumber(); // cũng là Number
+var number = readNumber(); // static type: Number
+Number alsoNumber = readNumber(); // also Number
 
-var concrete = Integer.valueOf(7); // kiểu tĩnh: Integer
+var concrete = Integer.valueOf(7); // static type: Integer
 ```
 
-Đối tượng thực tế ở dòng đầu có thể là `Integer`, nhưng kiểu của lời gọi `readNumber()` theo chữ ký là `Number`. Vì thế `var number` và `Number alsoNumber` đều được kiểm tra theo `Number`.
+The actual runtime object on the first line may be an `Integer`, but the type of the call `readNumber()` per its signature is `Number`. Therefore both `var number` and `Number alsoNumber` are checked as `Number`.
 
-Nếu có hai overload:
+If there are two overloads:
 
 ```java
 static String describe(Number x) { return "Number"; }
 static String describe(Integer x) { return "Integer"; }
 ```
 
-Thì:
+Then:
 
 ```java
 var number = readNumber();       // Number
@@ -244,13 +244,13 @@ System.out.println(describe(number));   // Number
 System.out.println(describe(concrete)); // Integer
 ```
 
-Đây là các đoạn minh họa cần đặt trong một lớp/phương thức thích hợp. Chọn overload dựa trên **kiểu tĩnh ở compile time**, không dựa vào lớp runtime của đối tượng.
+These illustrative snippets must be placed in an appropriate class/method. Overload selection depends on the **static type at compile time**, not on the runtime class of the object.
 
-Tương tự, nếu lời gọi API trả về `Map<String, List<Integer>>`, dù implementation đang là `LinkedHashMap`, `var result = loadScores()` vẫn có kiểu `Map<String, List<Integer>>`. Khi chọn kiểu tường minh, hãy ghi **kiểu đúng theo hợp đồng API**; đừng đoán kiểu từ đối tượng cụ thể.
+Similarly, if an API call returns `Map<String, List<Integer>>`, even if the runtime implementation is `LinkedHashMap`, `var result = loadScores()` still has type `Map<String, List<Integer>>`. When choosing an explicit type, write **the type matching the API contract**; do not guess the type from a concrete runtime object.
 
-## 7. Chuỗi lời gọi dài, tên biến và độ rõ ràng
+## 7. Long Call Chains, Variable Names, and Clarity
 
-Một chain có nhiều bước có thể che khuất kiểu kết quả:
+A multi-step chain can obscure the result type:
 
 ```java
 var grouped = items.stream()
@@ -258,9 +258,9 @@ var grouped = items.stream()
         .collect(Collectors.groupingBy(Item::category));
 ```
 
-Giả sử `Item` có các phương thức tương ứng và `items` là một collection thích hợp. Đoạn trên minh họa, chưa phải chương trình độc lập.
+Assume `Item` has the corresponding methods and `items` is an appropriate collection. This snippet is illustrative, not a standalone program.
 
-Nếu cấu trúc kết quả quan trọng cho logic bên dưới, khai báo kiểu đích có thể làm rõ:
+If the result structure matters for the logic below, declaring a target type can clarify it:
 
 ```java
 Map<String, List<Item>> grouped = items.stream()
@@ -268,36 +268,36 @@ Map<String, List<Item>> grouped = items.stream()
         .collect(Collectors.groupingBy(Item::category));
 ```
 
-Trong ví dụ này giả sử `category()` trả về `String`. Ngoài việc giúp người đọc, kiểu đích còn có thể tham gia vào suy luận generic cho biểu thức phía phải.
+This example assumes `category()` returns `String`. Beyond helping the reader, the target type can also participate in generic inference for the right-hand expression.
 
-Ngược lại, nếu ý nghĩa của tên biến rất rõ và kiểu cụ thể chỉ là chi tiết tạm thời, `var` vẫn phù hợp. Mức độ rõ ràng phải được đánh giá trong bối cảnh: lời gọi có dễ tra chữ ký không, kiểu có quan trọng cho logic không, và có nhiều kiểu kết quả khác nhau dễ nhầm hay không.
+Conversely, if the variable name's meaning is very clear and the exact type is an incidental detail, `var` remains appropriate. Clarity must be judged in context: is the call signature easy to look up, does the type matter for downstream logic, and could multiple different result types easily be confused?
 
-Một cách cải thiện khác là **đặt tên phương thức/biến chính xác**. Kiểu tường minh và tên tốt bổ sung cho nhau; thay `get()` bằng tên như `loadGroupedOrders()` thường giúp ngay cả khi giữ `var`.
+Another improvement is **precise method and variable naming**. Explicit types and good names complement each other; replacing `get()` with a name like `loadGroupedOrders()` often helps even when keeping `var`.
 
-## 8. Các biểu thức cần kiểu đích: tường minh là bắt buộc hoặc hữu ích
+## 8. Expressions Requiring a Target Type: Explicit Is Mandatory or Useful
 
-Bên cạnh lời gọi generic, một số biểu thức Java cần target type để được kiểm tra kiểu đúng:
+Besides generic calls, certain Java expressions require a target type to be properly type-checked:
 
 ```java
 Runnable task = () -> System.out.println("Done");
-// var task = () -> System.out.println("Done"); // không biên dịch
+// var task = () -> System.out.println("Done"); // does not compile
 
 Comparator<String> order = String::compareTo;
-// var order = String::compareTo; // không biên dịch
+// var order = String::compareTo; // does not compile
 
 String missing = null;
-// var missing = null; // không biên dịch: không suy luận được kiểu từ null
+// var missing = null; // does not compile: cannot infer type from null
 ```
 
-Các dòng trên cần `import java.util.Comparator;`. `Runnable` thuộc `java.lang`.
+These lines require `import java.util.Comparator;`. `Runnable` is in `java.lang`.
 
-Đây là các trường hợp khác với `var result = someMethod()`. Lời gọi phương thức có thể đã có kiểu trả về, còn lambda, method reference hoặc literal `null` đơn lẻ không cung cấp đủ kiểu độc lập cho `var`.
+These cases differ from `var result = someMethod()`. A method call already has a return type, whereas a standalone lambda, method reference, or `null` literal does not provide enough independent type info for `var`.
 
-Cũng cần nhớ rằng **`var` chỉ dùng ở những vị trí ngôn ngữ cho phép**, như biến cục bộ có khởi tạo, enhanced `for` và một số tham số lambda từ Java 11; không thể dùng để thay kiểu trả về phương thức hoặc kiểu trường của lớp. Nếu cần khai báo kiểu trong API công khai, viết kiểu tường minh.
+Also remember that **`var` can only be used in language-permitted positions**, such as initialized local variables, enhanced `for`, and lambda parameters starting in Java 11; it cannot replace method return types or class field types. When declaring types in public APIs, write explicit types.
 
-## 9. Ví dụ Java 17+ đầy đủ, chạy được
+## 9. Complete Runnable Java 17+ Example
 
-Lưu thành tệp `ClearTypesDemo.java`:
+Save as **`ClearTypesDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -335,8 +335,8 @@ public class ClearTypesDemo {
         Map<String, List<Integer>> scores = loadScores();
         Optional<List<String>> names = findNames();
 
-        var inferredScores = loadScores(); // cũng là Map<String, List<Integer>>
-        var number = readNumber();         // Number, không phải Integer
+        var inferredScores = loadScores(); // also Map<String, List<Integer>>
+        var number = readNumber();         // Number, not Integer
 
         var rawEmpty = Collections.emptyList();        // List<Object>
         List<String> typedEmpty = Collections.emptyList(); // List<String>
@@ -360,14 +360,14 @@ public class ClearTypesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ClearTypesDemo.java
 java ClearTypesDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 scores={core=[10, 20]}
@@ -378,43 +378,43 @@ empty sizes=0,0,0
 noHint=[Java, 10], withTarget=[Java]
 ```
 
-**Giải thích chương trình:**
+**Program explanation:**
 
-- `scores` và `names` dùng kiểu tường minh để công khai cấu trúc kết quả của các phương thức có tên tương đối ngắn.
-- `inferredScores` dùng `var` nhưng có cùng kiểu `Map<String, List<Integer>>` với `scores` do `loadScores()` trả về kiểu đó.
-- `number` có kiểu `Number` và chọn overload `describe(Number)`. Giá trị runtime là một `Integer` không làm thay đổi điều này.
-- `rawEmpty` được suy ra là `List<Object>`, trong khi `typedEmpty` và `hintedEmpty` có kiểu `List<String>`.
-- `noHint` có kiểu `ArrayList<Object>` nên chứa được cả chuỗi và số nguyên; `withTarget` là `List<String>` nhờ kiểu đích tường minh.
-- `loadScores()` dùng `LinkedHashMap` để thứ tự in kết quả ổn định theo thứ tự thêm khóa, giúp đối chiếu stdout dễ dàng.
+- `scores` and `names` use explicit types to expose the result structure of methods with relatively short names.
+- `inferredScores` uses `var` yet has the same `Map<String, List<Integer>>` type as `scores` because `loadScores()` returns that type.
+- `number` has type `Number` and selects the `describe(Number)` overload. Its runtime value being an `Integer` does not change this.
+- `rawEmpty` is inferred as `List<Object>`, whereas `typedEmpty` and `hintedEmpty` have type `List<String>`.
+- `noHint` has type `ArrayList<Object>`, allowing both strings and integers; `withTarget` is `List<String>` thanks to the explicit target type.
+- `loadScores()` uses `LinkedHashMap` so print order stays stable by key insertion order, making stdout easy to verify.
 
-## 10. Checklist chọn kiểu cho một dòng khai báo
+## 10. Checklist for Choosing a Declaration Type
 
-Trước khi quyết định viết `var`, có thể tự hỏi:
+Before deciding to write `var`, ask yourself:
 
-1. **Chỉ nhìn biểu thức bên phải có biết được kiểu quan trọng không?** `new ArrayList<String>()` khá rõ, nhưng `client.fetch()` hoặc `repository.find()` thường không.
-2. **Kiểu generic có nhiều tầng hoặc có ý nghĩa nghiệp vụ không?** Nếu có, viết `Optional<List<Order>>` hoặc `Map<Key, List<Value>>` có thể tiết kiệm công tra cứu.
-3. **Có cần bộc lộ interface/supertype thay cho implementation không?** Nếu có, dùng `List<T>`, `Map<K,V>` hoặc interface nghiệp vụ tường minh.
-4. **Lời gọi generic có dựa vào target type để suy luận không?** Với `Collections.emptyList()` hoặc `new ArrayList<>()` không có thông tin khác, kiểu tường minh giúp tránh suy luận `Object` ngoài ý muốn.
-5. **Có biểu thức nào cần target type về mặt cú pháp không?** Lambda, method reference, literal `null` là những trường hợp tiêu biểu.
-6. **Người bảo trì có cần mở định nghĩa API để đoán kiểu ở dòng này không?** Nếu có, cân nhắc làm rõ ngay tại nơi khai báo.
+1. **Can the important type be recognized just by looking at the right-hand side?** `new ArrayList<String>()` is fairly clear, whereas `client.fetch()` or `repository.find()` usually is not.
+2. **Is the generic type multi-layered or domain-significant?** If so, writing `Optional<List<Order>>` or `Map<Key, List<Value>>` can save lookup effort.
+3. **Do you need to expose an interface/supertype instead of an implementation?** If so, use explicit `List<T>`, `Map<K,V>`, or a domain interface.
+4. **Does the generic call rely on a target type for inference?** With `Collections.emptyList()` or `new ArrayList<>()` lacking other info, an explicit type prevents unintended `Object` inference.
+5. **Is the expression one that syntactically requires a target type?** Lambdas, method references, and standalone `null` literals are typical examples.
+6. **Will a maintainer have to open the API definition to guess the type on this line?** If so, consider making it clear right at the declaration.
 
-Tránh dùng kiểu tường minh như một thói quen máy móc khi biểu thức đã thể hiện rõ kiểu và phần lặp chỉ làm dòng dài thêm. Cũng tránh lạm dụng `var` chỉ để giảm số ký tự trong các dòng gọi API khó hiểu.
+Avoid writing explicit types out of mechanical habit when the expression already makes the type obvious and repetition only lengthens the line. Also avoid overusing `var` merely to shave characters off cryptic API calls.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách hiểu hoặc cách viết | Vấn đề | Cách xử lý |
+| Misconception or Coding Pattern | Problem | How to Fix |
 | --- | --- | --- |
-| `var data = service.load();` rồi đoán `data` là `List<String>` | Tên phương thức không xác định kiểu. | Xem chữ ký; khai báo `List<String> data` nếu đúng API và giúp làm rõ. |
-| Nghĩ `var` là kiểu động | Sai: `var` là suy luận kiểu tĩnh lúc biên dịch. | Kiểm tra kiểu thực của biểu thức khởi tạo. |
-| Nghĩ `var result = loadScores()` suy ra `LinkedHashMap` từ implementation | Kiểu lời gọi theo chữ ký là `Map<String, List<Integer>>`. | Dựa vào kiểu trả về khai báo của phương thức. |
-| `var empty = Collections.emptyList();` rồi coi là `List<String>` | Thiếu target type và đối số cụ thể. | `List<String> empty = Collections.emptyList();` hoặc `var empty = Collections.<String>emptyList();`. |
-| `var names = new ArrayList<>();` rồi mong `names.add("An")` chọn `String` | Generic đã suy ra `Object` ở khai báo. | `var names = new ArrayList<String>();` hoặc `List<String> names = new ArrayList<>();`. |
-| `var a = new ArrayList<String>();` rồi muốn gán `LinkedList<String>` | Biến có kiểu cụ thể `ArrayList<String>`. | Khai báo interface `List<String> a = new ArrayList<>();`. |
-| `var action = () -> ...` | Lambda cần target type là functional interface. | Khai báo `Runnable action = () -> ...;` hoặc interface phù hợp. |
+| `var data = service.load();` and guessing `data` is `List<String>` | Method name does not determine the type. | Check the signature; declare `List<String> data` if accurate and clearer. |
+| Thinking `var` is dynamic typing | Wrong: `var` is static type inference at compile time. | Check the actual type of the initializer expression. |
+| Thinking `var result = loadScores()` infers `LinkedHashMap` from the implementation | The call's type per signature is `Map<String, List<Integer>>`. | Rely on the method's declared return type. |
+| `var empty = Collections.emptyList();` and assuming `List<String>` | Lacks a target type and concrete arguments. | `List<String> empty = Collections.emptyList();` or `var empty = Collections.<String>emptyList();`. |
+| `var names = new ArrayList<>();` and expecting `names.add("An")` to choose `String` | Generics already inferred `Object` at declaration. | `var names = new ArrayList<String>();` or `List<String> names = new ArrayList<>();`. |
+| `var a = new ArrayList<String>();` and wanting to assign `LinkedList<String>` | The variable has concrete type `ArrayList<String>`. | Declare interface `List<String> a = new ArrayList<>();`. |
+| `var action = () -> ...` | Lambdas require a functional interface target type. | Declare `Runnable action = () -> ...;` or an appropriate interface. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-Cho các phương thức (đã khai báo và biên dịch hợp lệ) sau:
+Given the following methods (declared and compiling validly):
 
 ```java
 static Map<String, List<Integer>> getIndex() { /* implementation */ return Map.of(); }
@@ -422,7 +422,7 @@ static Optional<String> findTitle() { /* implementation */ return Optional.empty
 static Number read() { return Integer.valueOf(5); }
 ```
 
-Trong một phương thức có `import java.util.*;`, xét:
+Inside a method with `import java.util.*;`, consider:
 
 ```java
 var a = getIndex();
@@ -433,21 +433,21 @@ List<String> e = Collections.emptyList();
 var f = new ArrayList<>();
 ```
 
-**Câu hỏi:** Kiểu tĩnh của các biến là gì? Những dòng nào nên cân nhắc viết tường minh để người đọc hiểu nhanh hợp đồng dữ liệu?
+**Questions:** What are the static types of the variables? Which lines should be considered for explicit typing so readers quickly grasp the data contracts?
 
-**Đáp án:**
+**Answers:**
 
-- `a`: `Map<String, List<Integer>>`; `b`: `Optional<String>`; `c`: `Number`. Ba biến đều đúng về kiểu, nhưng kiểu tường minh giúp người đọc nhận ra cấu trúc hoặc abstraction nếu tên phương thức chưa đủ rõ.
-- `d`: `List<Object>`; `e`: `List<String>`. Với danh sách rỗng, kiểu đích tường minh ở `e` còn tác động đến suy luận generic.
-- `f`: `ArrayList<Object>`. Nếu cần danh sách chuỗi, nên viết `List<String> f = new ArrayList<>();` hoặc `var f = new ArrayList<String>();`.
+- `a`: `Map<String, List<Integer>>`; `b`: `Optional<String>`; `c`: `Number`. All three are validly typed, yet explicit types help readers recognize the structure or abstraction if method names are not clear enough.
+- `d`: `List<Object>`; `e`: `List<String>`. For empty lists, the explicit target type on `e` also drives generic inference.
+- `f`: `ArrayList<Object>`. If a list of strings is needed, write `List<String> f = new ArrayList<>();` or `var f = new ArrayList<String>();`.
 
-Lưu ý: các phương thức trong câu hỏi là đoạn minh họa cần đặt trong một lớp và import kiểu liên quan; dấu `return Map.of()` và `return Optional.empty()` hợp lệ nhờ kiểu trả về tường minh làm target type cho factory generic.
+Note: the methods in the question are illustrative snippets that must be placed inside a class with relevant imports; `return Map.of()` and `return Optional.empty()` are valid because the explicit return types serve as target types for the generic factories.
 
-**Ghi nhớ:** `var` hoạt động theo **kiểu thật của biểu thức**, còn kiểu tường minh là công cụ diễn đạt hợp đồng và, trong một số lời gọi generic, cung cấp **ngữ cảnh suy luận**. Khi tên lời gọi không cho biết rõ loại kết quả, việc hiện kiểu tại vị trí khai báo giúp người đọc hiểu và sửa mã tự tin hơn.
+**Key Takeaway:** `var` follows **the actual type of the expression**, while an explicit type is a tool for expressing contracts and, in some generic calls, supplying **inference context**. When a call's name does not clearly indicate the result kind, showing the type at the declaration helps readers understand and modify code with confidence.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): thiết kế và phạm vi sử dụng `var`, bao gồm suy luận từ biểu thức khởi tạo.
-- [Java Language Specification, `14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): khai báo biến cục bộ có `var`.
-- [Java Language Specification, `15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): kiểu của lời gọi phương thức và generic inference.
-- [Java Language Specification, `15.9 — Class Instance Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9): biểu thức `new` và diamond.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): design and usage scope of `var`, including inference from initializers.
+- [Java Language Specification, `14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): local variable declarations with `var`.
+- [Java Language Specification, `15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): method invocation types and generic inference.
+- [Java Language Specification, `15.9 — Class Instance Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9): `new` expressions and diamond.

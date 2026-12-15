@@ -1,35 +1,35 @@
-# Điều tiết theo nhu cầu và kiểm soát áp lực ngược với `Flow`
+# Demand Throttling and Backpressure Control with `Flow`
 
-Java 9 giới thiệu `java.util.concurrent.Flow`, bộ giao diện chuẩn để mô tả luồng dữ liệu bất đồng bộ theo mô hình Reactive Streams. Điểm cốt lõi là **subscriber chủ động báo lượng dữ liệu mình sẵn sàng nhận** thông qua `Subscription.request(n)`. Publisher phải tôn trọng lượng nhu cầu đó, nhờ vậy một consumer xử lý chậm có thể điều tiết tốc độ phát dữ liệu và hạn chế việc hàng đợi tăng vô hạn.
+Java 9 introduces `java.util.concurrent.Flow`, a standard set of interfaces for describing asynchronous data streams following the Reactive Streams model. The core principle is that **the subscriber proactively signals how much data it is ready to receive** via `Subscription.request(n)`. The publisher must respect that demand, enabling a slow consumer to throttle the data emission rate and prevent queues from growing unboundedly.
 
-Cơ chế này được gọi là *backpressure* (áp lực ngược). Nó tạo một giao thức phối hợp giữa bên sản xuất và bên tiêu thụ: subscriber báo nhu cầu, publisher phát trong giới hạn nhu cầu, subscriber xử lý rồi yêu cầu thêm khi sẵn sàng.
+This mechanism is called *backpressure*. It establishes a coordination protocol between producer and consumer: the subscriber signals demand, the publisher emits within the demand limit, and the subscriber processes items and requests more when ready.
 
-## 1. Vì sao cần backpressure?
+## 1. Why Is Backpressure Needed?
 
-Giả sử một publisher đọc hàng triệu bản ghi từ nguồn dữ liệu và gửi chúng đến subscriber để ghi vào cơ sở dữ liệu. Nếu publisher phát nhanh hơn khả năng ghi của subscriber, dữ liệu chờ xử lý sẽ tích tụ. Một hàng đợi không giới hạn có thể tiêu thụ hết heap; hàng đợi có giới hạn nhưng không có chính sách đầy hàng đợi có thể làm mất dữ liệu hoặc khiến producer bị treo.
+Suppose a publisher reads millions of records from a data source and sends them to a subscriber to write to a database. If the publisher emits faster than the subscriber can write, pending data will accumulate. An unbounded queue can exhaust the heap; a bounded queue without an overflow policy can lose data or hang the producer.
 
-Backpressure cho phép consumer kiểm soát tốc độ phát. Thay vì publisher tự đẩy dữ liệu liên tục, subscriber chỉ yêu cầu số phần tử mà nó có thể xử lý:
+Backpressure lets the consumer control the emission rate. Instead of the publisher pushing data continuously, the subscriber requests only the number of items it can process:
 
 ```java
 subscription.request(10);
 ```
 
-Lời gọi trên báo rằng subscriber muốn nhận thêm tối đa 10 phần tử. Khi xử lý xong và có khả năng nhận tiếp, subscriber có thể gọi `request` lần nữa.
+This call indicates that the subscriber wants to receive up to 10 more items. Once processing completes and it is ready for more, the subscriber can call `request` again.
 
-Backpressure không tự làm cho một tác vụ xử lý nhanh hơn. Nó điều phối tốc độ và lượng dữ liệu đang chờ, giúp hệ thống duy trì giới hạn tài nguyên khi producer và consumer có tốc độ khác nhau.
+Backpressure does not make a task run faster by itself. It coordinates speed and the amount of pending data, helping the system maintain resource limits when producer and consumer operate at different speeds.
 
-## 2. Bốn giao diện trong `java.util.concurrent.Flow`
+## 2. Four Interfaces in `java.util.concurrent.Flow`
 
-`Flow` cung cấp bốn giao diện chính:
+`Flow` provides four main interfaces:
 
-| Giao diện | Vai trò |
+| Interface | Role |
 | --- | --- |
-| `Flow.Publisher<T>` | Nguồn phát các phần tử kiểu `T` đến subscriber đã đăng ký. |
-| `Flow.Subscriber<T>` | Consumer nhận tín hiệu đăng ký, dữ liệu, lỗi hoặc hoàn tất. |
-| `Flow.Subscription` | Kênh điều khiển giữa publisher và subscriber: yêu cầu dữ liệu hoặc hủy đăng ký. |
-| `Flow.Processor<T, R>` | Thành phần vừa là subscriber của `T`, vừa là publisher của `R`; thường dùng để biến đổi hoặc trung gian luồng dữ liệu. |
+| `Flow.Publisher<T>` | Source emitting items of type `T` to registered subscribers. |
+| `Flow.Subscriber<T>` | Consumer receiving subscription, data, error, or completion signals. |
+| `Flow.Subscription` | Control channel between publisher and subscriber: request data or cancel subscription. |
+| `Flow.Processor<T, R>` | Component that is both a subscriber of `T` and a publisher of `R`; commonly used to transform or intermediate a data stream. |
 
-Quan hệ cơ bản:
+Basic relationship:
 
 ```text
 Publisher<T>
@@ -45,26 +45,26 @@ Subscription
 Publisher<T>
 ```
 
-Publisher tạo subscription riêng cho mỗi subscriber. Vì vậy mỗi subscriber có thể có lượng demand và tốc độ tiêu thụ riêng.
+Publisher creates a separate subscription for each subscriber. Thus each subscriber can have its own demand and consumption rate.
 
-## 3. Vòng đời tín hiệu của một subscriber
+## 3. Signal Lifecycle of a Subscriber
 
-Một subscription thông thường có trình tự:
+A typical subscription follows this sequence:
 
-1. Subscriber gọi `publisher.subscribe(subscriber)`.
-2. Publisher gọi `subscriber.onSubscribe(subscription)` để cung cấp kênh điều khiển.
-3. Subscriber lưu subscription và gọi `request(n)` với `n > 0` khi sẵn sàng nhận dữ liệu.
-4. Publisher gọi `onNext(item)` tối đa theo lượng demand còn lại.
-5. Subscriber xử lý dữ liệu rồi yêu cầu thêm, hoặc gọi `cancel()` nếu không còn cần dữ liệu.
-6. Khi nguồn kết thúc bình thường, publisher gọi `onComplete()`; khi có lỗi, publisher gọi `onError(error)`.
+1. Subscriber calls `publisher.subscribe(subscriber)`.
+2. Publisher calls `subscriber.onSubscribe(subscription)` to provide the control channel.
+3. Subscriber stores the subscription and calls `request(n)` with `n > 0` when ready to receive data.
+4. Publisher calls `onNext(item)` up to the remaining demand.
+5. Subscriber processes data and requests more, or calls `cancel()` if it no longer needs data.
+6. When the source completes normally, publisher calls `onComplete()`; on error, publisher calls `onError(error)`.
 
-`onSubscribe` phải đến trước các tín hiệu dữ liệu hoặc tín hiệu kết thúc. `onError` và `onComplete` là tín hiệu kết thúc: một subscription không tiếp tục phát `onNext` sau khi đã gửi tín hiệu kết thúc.
+`onSubscribe` must arrive before data or terminal signals. `onError` and `onComplete` are terminal signals: a subscription does not continue emitting `onNext` after sending a terminal signal.
 
-`onNext` là tín hiệu dữ liệu. Các lời gọi tín hiệu của một subscription phải được tuần tự hóa theo hợp đồng Flow; subscriber không nên phải xử lý nhiều `onNext` đồng thời cho cùng một subscription.
+`onNext` is a data signal. Signal calls for a subscription must be serialized under the Flow contract; a subscriber should not have to process multiple concurrent `onNext` calls for the same subscription.
 
-## 4. `request(n)` điều tiết nhu cầu như thế nào?
+## 4. How Does `request(n)` Throttle Demand?
 
-`Flow.Subscription` có hai phương thức:
+`Flow.Subscription` has two methods:
 
 ```java
 public interface Subscription {
@@ -73,15 +73,15 @@ public interface Subscription {
 }
 ```
 
-`request(n)` yêu cầu publisher phát thêm tối đa `n` phần tử theo nhu cầu tích lũy của subscription.
+`request(n)` asks the publisher to emit up to `n` additional items according to the subscription's accumulated demand.
 
-- `n` phải là số dương.
-- Các lần gọi `request` cộng dồn nhu cầu còn lại.
-- Publisher không được phát `onNext` vượt quá nhu cầu đã được yêu cầu.
-- `Long.MAX_VALUE` có thể được dùng để biểu thị nhu cầu không giới hạn.
-- Yêu cầu `0` hoặc số âm vi phạm giao thức; publisher tuân thủ Flow báo lỗi bằng `IllegalArgumentException` qua `onError`.
+- `n` must be positive.
+- Calls to `request` accumulate onto remaining demand.
+- Publisher must not emit `onNext` beyond requested demand.
+- `Long.MAX_VALUE` can be used to signify unbounded demand.
+- Requesting `0` or a negative number violates the protocol; a Flow-compliant publisher reports an error with `IllegalArgumentException` via `onError`.
 
-Ví dụ subscriber yêu cầu một phần tử mỗi lần:
+Example of a subscriber requesting one item at a time:
 
 ```java
 public void onSubscribe(Flow.Subscription subscription) {
@@ -95,11 +95,11 @@ public void onNext(Item item) {
 }
 ```
 
-Subscriber chỉ yêu cầu phần tử tiếp theo sau khi xử lý phần tử hiện tại. Cách này dễ kiểm soát lượng công việc đang được giao, nhưng tạo nhiều lần gọi `request` nếu throughput cao.
+Subscriber only requests the next item after processing the current item. This makes it easy to control in-flight work, but produces many `request` calls if throughput is high.
 
-### Yêu cầu theo lô
+### Batched Requests
 
-Với dữ liệu cần throughput cao, subscriber có thể yêu cầu theo batch:
+For data requiring high throughput, the subscriber can request in batches:
 
 ```java
 private static final int BATCH_SIZE = 64;
@@ -119,66 +119,66 @@ public void onNext(Item item) {
 }
 ```
 
-Subscriber yêu cầu trước 64 phần tử và bổ sung thêm 64 sau khi xử lý hết batch. Cách này giảm số lần gọi `request`, nhưng cho phép publisher có tối đa một batch demand đang chờ.
+The subscriber pre-requests 64 items and replenishes another 64 after finishing the batch. This reduces the number of `request` calls, while allowing the publisher to have up to one batch of pending demand.
 
-Chọn batch theo khả năng xử lý và giới hạn bộ nhớ. Batch quá lớn có thể làm tăng lượng dữ liệu đang chờ; batch quá nhỏ có thể tăng chi phí điều phối.
+Choose batch size based on processing capacity and memory limits. Too large a batch can increase pending data; too small a batch can increase coordination overhead.
 
-## 5. Demand không đồng nghĩa với số byte
+## 5. Demand Does Not Mean Byte Count
 
-Flow đếm nhu cầu theo **số phần tử** được phát, không phải số byte hay dung lượng bộ nhớ. Một phần tử có thể nhỏ hoặc rất lớn.
+Flow counts demand by the **number of items** emitted, not by byte count or memory size. An item can be tiny or huge.
 
-Ví dụ, `request(100)` cho phép nhận tối đa 100 object; nếu mỗi object giữ một ảnh 20 MB, lượng dữ liệu được yêu cầu vẫn có thể rất lớn. Với phần tử có kích thước biến đổi, ứng dụng cần thêm giới hạn về kích thước, buffer hoặc số byte đang xử lý.
+For instance, `request(100)` allows receiving up to 100 objects; if each object holds a 20 MB image, the requested data volume can still be enormous. For variable-sized items, the application needs additional limits on item size, buffers, or in-flight bytes.
 
-Để bảo vệ bộ nhớ, có thể kết hợp:
+To protect memory, you can combine:
 
-- Giới hạn số phần tử đang được yêu cầu.
-- Giới hạn kích thước mỗi phần tử.
-- Giới hạn số byte trong buffer hoặc hàng đợi nội bộ.
-- Không giữ tham chiếu đến các phần tử đã xử lý.
-- Giải phóng tài nguyên gắn với phần tử sau khi xử lý xong.
+- Limiting the number of requested items.
+- Limiting the size of each item.
+- Limiting the number of bytes in internal buffers or queues.
+- Not retaining references to processed items.
+- Releasing resources attached to an item after processing completes.
 
-Backpressure ở cấp phần tử là một phần của kiểm soát tải; nó không thay thế việc thiết kế giới hạn bộ nhớ.
+Item-level backpressure is one part of load control; it does not replace designing memory bounds.
 
-## 6. `cancel()` và kết thúc subscription
+## 6. `cancel()` and Ending a Subscription
 
-`cancel()` báo cho publisher rằng subscriber không muốn nhận thêm dữ liệu:
+`cancel()` tells the publisher that the subscriber does not want to receive more data:
 
 ```java
 subscription.cancel();
 ```
 
-Publisher nên ngừng phát dữ liệu cho subscription đã bị hủy và giải phóng tài nguyên liên quan khi có thể. Subscriber thường hủy khi:
+Publisher should stop emitting data for the canceled subscription and release related resources where possible. Subscribers typically cancel when:
 
-- Người dùng rời khỏi màn hình hoặc đóng phiên.
-- Đã nhận đủ số phần tử cần thiết.
-- Không thể tiếp tục xử lý.
-- Một bước xử lý nội bộ thất bại và luồng không thể phục hồi.
+- The user leaves the screen or closes a session.
+- The needed number of items has been received.
+- Processing cannot continue.
+- An internal processing step fails and the stream cannot recover.
 
-`cancel()` không phải cơ chế hoàn tác các tác dụng phụ đã xảy ra. Dữ liệu đã được xử lý hoặc ghi xuống hệ thống trước khi hủy vẫn tồn tại. Trong môi trường bất đồng bộ, một tín hiệu đang được xử lý tại thời điểm hủy cũng cần được tính đến trong thiết kế.
+`cancel()` is not an undo mechanism for side effects that have already occurred. Data processed or written downstream prior to cancellation remains. In an asynchronous environment, a signal already in flight at cancellation time must also be accounted for in the design.
 
-`onComplete()` biểu thị publisher đã phát xong bình thường; `onError()` biểu thị luồng kết thúc do lỗi. Subscriber nên giải phóng tài nguyên ở cả hai nhánh.
+`onComplete()` indicates the publisher has finished emitting normally; `onError()` indicates the stream terminated due to an error. Subscriber should release resources in both branches.
 
-## 7. Publisher phải tôn trọng demand
+## 7. Publisher Must Respect Demand
 
-Publisher có trách nhiệm theo dõi lượng demand và chỉ phát `onNext` khi có demand còn lại. Nếu publisher phát nhiều hơn số phần tử subscriber yêu cầu, publisher vi phạm giao thức.
+Publisher is responsible for tracking demand and only emitting `onNext` when demand remains. If a publisher emits more items than the subscriber requested, the publisher violates the protocol.
 
-Trong publisher tự cài đặt, cần xử lý cẩn thận:
+In a custom publisher implementation, handle carefully:
 
-1. Demand có thể được yêu cầu nhiều lần và phải cộng dồn.
-2. Phép cộng demand phải tránh tràn `long`; khi vượt giới hạn, có thể bão hòa ở `Long.MAX_VALUE`.
-3. Nhiều lời gọi `request` có thể đến từ các thread khác nhau.
-4. Không phát `onNext` đồng thời cho cùng một subscriber.
-5. `cancel` phải ngăn các lần phát tiếp theo khi có thể.
-6. `onError` hoặc `onComplete` chỉ được gửi một lần và kết thúc subscription.
-7. Không gọi callback subscriber trong vùng khóa có thể gây deadlock hoặc chặn các thao tác điều khiển.
+1. Demand can be requested multiple times and must accumulate.
+2. Adding demand must avoid `long` overflow; when exceeding the limit, it can saturate at `Long.MAX_VALUE`.
+3. Multiple `request` calls can arrive from different threads.
+4. Do not emit `onNext` concurrently to the same subscriber.
+5. `cancel` must prevent further emissions when possible.
+6. `onError` or `onComplete` must be sent only once and terminate the subscription.
+7. Do not invoke subscriber callbacks inside locks that could cause deadlock or block control operations.
 
-Publisher đơn giản có thể dùng một bộ đếm demand nguyên tử, hàng đợi có giới hạn và một vòng lặp drain được tuần tự hóa. Publisher production cần đặc biệt chú ý race giữa `request`, `cancel`, phát dữ liệu và tín hiệu kết thúc.
+A simple publisher can use an atomic demand counter, a bounded queue, and a serialized drain loop. Production publishers must pay special attention to races between `request`, `cancel`, emission, and terminal signals.
 
-## 8. `SubmissionPublisher` — publisher có sẵn trong JDK
+## 8. `SubmissionPublisher` — Built-in Publisher in the JDK
 
-Java 9 cung cấp `SubmissionPublisher<T>`, một implementation của `Flow.Publisher<T>`. Nó phát dữ liệu bất đồng bộ thông qua một `Executor` và duy trì buffer riêng cho từng subscriber.
+Java 9 provides `SubmissionPublisher<T>`, an implementation of `Flow.Publisher<T>`. It emits data asynchronously through an `Executor` and maintains a separate buffer for each subscriber.
 
-Ví dụ tạo publisher với executor riêng và buffer capacity được yêu cầu là 16:
+Example creating a publisher with a custom executor and a requested buffer capacity of 16:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -186,58 +186,58 @@ SubmissionPublisher<String> publisher =
     new SubmissionPublisher<>(executor, 16);
 ```
 
-Subscriber vẫn kiểm soát lượng dữ liệu nhận bằng `request(n)`. Buffer cho phép publisher tạm thời giữ các phần tử đã submit trong khi subscriber chưa yêu cầu hoặc chưa xử lý kịp.
+Subscriber still controls the received data volume with `request(n)`. Buffers allow the publisher to temporarily hold submitted items while the subscriber has not yet requested or cannot keep up.
 
-### `submit` và `offer`
+### `submit` and `offer`
 
-`submit(item)` phát một phần tử đến các subscriber hiện tại. Nếu buffer của subscriber bị đầy, `submit` có thể chờ cho đến khi có chỗ trống. Vì vậy, producer có thể bị chặn khi consumer xử lý chậm.
+`submit(item)` emits an item to current subscribers. If a subscriber's buffer is full, `submit` may wait until space is available. Therefore, the producer may block when a consumer processes slowly.
 
-`offer(...)` cung cấp cách phát không chờ theo cùng kiểu đó và cho phép xác định cách xử lý khi subscriber không nhận được phần tử, chẳng hạn bỏ phần tử qua drop handler. Khi dùng chính sách bỏ dữ liệu, ứng dụng phải ghi nhận và chấp nhận rõ ràng khả năng mất dữ liệu.
+`offer(...)` provides a non-blocking-style emission attempt and lets you define how to handle cases where a subscriber cannot accept an item, such as dropping the item via a drop handler. When using a drop policy, the application must explicitly document and accept the possibility of data loss.
 
-Chọn cách phát theo yêu cầu của hệ thống:
+Choose emission mode based on system requirements:
 
-| Cách phát | Hành vi khi subscriber chậm | Phù hợp khi |
+| Method | Behavior When Subscriber Is Slow | Appropriate When |
 | --- | --- | --- |
-| `submit` | Có thể chặn producer khi buffer đầy | Cần giữ dữ liệu và producer có thể chờ |
-| `offer` với drop handler | Có thể bỏ phần tử khi không có chỗ, theo chính sách handler | Dữ liệu có thể mất có kiểm soát, như telemetry hoặc cập nhật trạng thái mới nhất |
+| `submit` | May block producer when buffer is full | Data must be kept and producer can wait |
+| `offer` with drop handler | May drop item when no space, per handler policy | Controlled data loss is acceptable, such as telemetry or latest-state updates |
 
-Không gọi `submit` trên chính thread executor duy nhất đang cần chạy subscriber để giải phóng buffer. Nếu producer chặn thread đó trong khi subscriber không thể được lập lịch, ứng dụng có thể deadlock. Tách thread producer và executor xử lý subscriber khi dùng publisher có buffer giới hạn.
+Do not call `submit` on the sole executor thread needed to run the subscriber to drain the buffer. If the producer blocks that thread while the subscriber cannot be scheduled, the application can deadlock. Separate producer threads from the subscriber-processing executor when using a bounded-buffer publisher.
 
-### Nhiều subscriber
+### Multiple Subscribers
 
-Mỗi subscriber có buffer và demand riêng. Một subscriber nhanh có thể nhận dữ liệu đều trong khi subscriber khác yêu cầu chậm. Tuy nhiên, khi dùng `submit`, subscriber chậm có thể làm producer phải chờ vì publisher cần có chỗ cho các subscriber hiện tại.
+Each subscriber has its own buffer and demand. A fast subscriber can receive data steadily while another requests slowly. However, when using `submit`, a slow subscriber can force the producer to wait because the publisher needs space for existing subscribers.
 
-`estimateMaximumLag()` và `estimateMinimumDemand()` cung cấp số liệu ước lượng hữu ích để quan sát tải. Đây là số liệu ước lượng, không nên dùng như một phép đồng bộ chính xác hoặc điều kiện bảo đảm không có race.
+`estimateMaximumLag()` and `estimateMinimumDemand()` provide useful estimation metrics for observing load. These are estimates and should not be used as exact synchronization primitives or race-free guarantees.
 
-## 9. Các chiến lược xử lý áp lực ngược
+## 9. Backpressure Handling Strategies
 
-Flow định nghĩa giao thức demand, nhưng không áp đặt một chính sách buffer duy nhất. Ứng dụng cần chọn chiến lược phù hợp với ý nghĩa dữ liệu:
+Flow defines the demand protocol, without enforcing a single buffering policy. Applications must choose a strategy suited to the meaning of their data:
 
-### Làm chậm producer
+### Slowing Down the Producer
 
-Subscriber yêu cầu theo lô nhỏ hoặc publisher chỉ đọc nguồn tiếp theo khi còn demand. Phù hợp với nguồn có thể tạm dừng như đọc tệp, truy vấn phân trang hoặc tạo công việc theo yêu cầu.
+Subscriber requests in small batches or publisher only reads the next source item when demand remains. Suitable for pausable sources such as file reading, paginated queries, or on-demand work generation.
 
-### Buffer có giới hạn
+### Bounded Buffer
 
-Publisher giữ một lượng dữ liệu tối đa. Khi buffer đầy, producer chờ, tạm dừng đọc hoặc báo lỗi. Đây là lựa chọn phù hợp khi cần giữ dữ liệu và có thể điều tiết nguồn.
+Publisher holds a maximum amount of data. When the buffer is full, producer blocks, pauses reading, or signals an error. Good choice when data must be retained and the source can be throttled.
 
-### Bỏ dữ liệu có chính sách
+### Policy-Based Dropping
 
-Với telemetry hoặc trạng thái cập nhật liên tục, có thể bỏ dữ liệu cũ, bỏ dữ liệu mới hoặc chỉ giữ giá trị gần nhất. Chính sách phải phù hợp nghiệp vụ; không áp dụng cho giao dịch hoặc sự kiện không được phép mất.
+For telemetry or continuous status updates, old data or new data can be dropped, or only the most recent value retained. The policy must match business semantics; do not apply to transactions or events that must not be lost.
 
-### Gộp hoặc lấy mẫu
+### Coalescing or Sampling
 
-Nhiều sự kiện có thể được gộp thành một bản cập nhật tổng hợp, hoặc chỉ lấy mẫu theo chu kỳ. Cách này giảm tải nhưng thay đổi độ chi tiết của dữ liệu.
+Multiple events can be merged into an aggregated update, or sampled periodically. This reduces load but changes data granularity.
 
-### Lưu trữ tạm
+### Temporary Storage
 
-Nếu producer không thể dừng và dữ liệu không được phép mất, có thể ghi vào log hoặc hàng đợi bền vững rồi tiêu thụ dần. Cần tính đến dung lượng lưu trữ, retry, thứ tự và cơ chế xác nhận.
+If the producer cannot stop and data must not be lost, write to a log or durable queue and consume gradually. Storage capacity, retries, ordering, and acknowledgment mechanisms must be accounted for.
 
-Không có một chiến lược đúng cho mọi luồng. Hãy quyết định rõ hệ thống ưu tiên giữ đủ dữ liệu, độ trễ thấp, tính mới của trạng thái hay khả năng tiếp tục khi consumer chậm.
+No single strategy fits every stream. Decide clearly whether the system prioritizes keeping all data, low latency, state freshness, or continuing when consumers are slow.
 
-## 10. `Processor` và backpressure qua nhiều bước
+## 10. `Processor` and Multi-Stage Backpressure
 
-`Flow.Processor<T, R>` vừa nhận dữ liệu kiểu `T`, vừa phát dữ liệu kiểu `R`. Ví dụ một processor có thể lọc, chuyển đổi, xác thực hoặc gom nhóm dữ liệu.
+`Flow.Processor<T, R>` both receives data of type `T` and emits data of type `R`. For example, a processor can filter, transform, validate, or group data.
 
 ```text
 Source Publisher
@@ -249,21 +249,21 @@ Transform Processor
 Final Subscriber
 ```
 
-Backpressure cần được truyền qua cả chuỗi. Khi subscriber cuối yêu cầu ít dữ liệu, processor không nên tiếp tục lấy vô hạn dữ liệu từ publisher đầu vào. Processor phải cân đối demand của downstream với lượng công việc đang chờ và khả năng xử lý của chính nó.
+Backpressure must propagate through the entire chain. When the final subscriber requests little data, the processor should not continue pulling unbounded data from the input publisher. The processor must balance downstream demand with pending work and its own processing capacity.
 
-Một processor có buffer nội bộ phải giới hạn buffer đó. Nếu chỉ chuyển demand không giới hạn lên upstream, áp lực ngược có thể bị mất ngay tại processor và hàng đợi vẫn tăng vô hạn.
+A processor with an internal buffer must bound that buffer. Forwarding unbounded demand upstream loses backpressure right at the processor and allows queues to grow without bound.
 
-Với pipeline nhiều bước, hãy xác định rõ:
+For multi-stage pipelines, clearly define:
 
-- Bước nào phát demand ngược về upstream.
-- Bước nào có buffer và dung lượng tối đa bao nhiêu.
-- Bước nào có thể tạm dừng producer.
-- Khi buffer đầy thì chờ, bỏ, gộp hay báo lỗi.
-- Khi subscriber cuối cancel hoặc lỗi, các subscription upstream được hủy như thế nào.
+- Which stage propagates demand back upstream.
+- Which stage has buffers and their maximum capacity.
+- Which stage can pause the producer.
+- When buffers are full, whether to wait, drop, coalesce, or fail.
+- When the final subscriber cancels or errors, how upstream subscriptions are canceled.
 
-## 11. Ví dụ hoàn chỉnh: subscriber yêu cầu từng phần tử
+## 11. Complete Example: Subscriber Requesting One Item at a Time
 
-Chương trình sau dùng `SubmissionPublisher<Integer>` với buffer capacity 1 và một executor riêng. Subscriber chỉ yêu cầu một phần tử trong `onSubscribe`, xử lý phần tử đó trong `onNext`, rồi mới yêu cầu phần tử tiếp theo.
+The following program uses `SubmissionPublisher<Integer>` with buffer capacity 1 and a dedicated executor. The subscriber requests only one item in `onSubscribe`, processes it in `onNext`, and then requests the next item.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -339,14 +339,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy với JDK 17 trở lên:
+Save as `Main.java`, compile, and run with JDK 17 or higher:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 received: 1
@@ -357,50 +357,50 @@ received: 5
 completed: 5
 ```
 
-Subscriber chỉ yêu cầu một phần tử tại một thời điểm. Publisher phát bất đồng bộ trên `flow-worker`; khi buffer đầy, lời gọi `submit` từ thread `main` có thể phải chờ cho đến khi subscriber xử lý và tạo thêm chỗ trống. Khi publisher được đóng, subscriber nhận `onComplete` sau khi các phần tử đã submit được xử lý.
+Subscriber requests only one item at a time. Publisher emits asynchronously on `flow-worker`; when the buffer is full, `submit` calls from the `main` thread may wait until the subscriber processes an item and frees space. When the publisher closes, the subscriber receives `onComplete` after submitted items have been processed.
 
-Ví dụ minh họa cách phối hợp demand và buffer của `SubmissionPublisher`. Trong ứng dụng thực tế, callback `onNext` nên xử lý nhanh hoặc chuyển công việc sang một cơ chế có giới hạn; không đưa tác vụ blocking dài vào executor dispatch nếu điều đó làm chậm mọi subscriber dùng chung executor.
+The example demonstrates how `SubmissionPublisher` coordinates demand and buffering. In real applications, the `onNext` callback should process quickly or offload work to a bounded mechanism; do not place long blocking tasks on the dispatch executor if doing so slows down all subscribers sharing that executor.
 
-## 12. Kiểm thử và quan sát backpressure
+## 12. Testing and Observing Backpressure
 
-Để kiểm thử publisher/subscriber, nên quan sát cả số phần tử được phát, demand và lượng dữ liệu đang chờ:
+To test a publisher/subscriber, observe emitted item counts, demand, and pending data volume:
 
-1. Subscriber không request: xác nhận publisher không phát `onNext`.
-2. Subscriber request `1`: xác nhận chỉ có tối đa một phần tử được phát trước khi có request tiếp theo.
-3. Subscriber request theo batch: xác nhận tổng số phần tử không vượt tổng demand.
-4. Subscriber request `Long.MAX_VALUE`: xác nhận luồng có thể tiêu thụ liên tục cho đến khi hoàn tất.
-5. Subscriber gọi `cancel`: xác nhận publisher dừng phát các phần tử tiếp theo.
-6. Subscriber request `0` hoặc số âm: xác nhận lỗi giao thức được báo qua `onError`.
-7. Subscriber xử lý chậm: xác nhận buffer không vượt giới hạn và producer áp dụng đúng chính sách chờ/bỏ/lỗi.
-8. Nhiều subscriber có tốc độ khác nhau: xác nhận demand và buffer của từng subscriber được xử lý độc lập.
-9. Publisher hoàn tất hoặc lỗi: xác nhận chỉ một tín hiệu terminal được gửi và tài nguyên được giải phóng.
+1. Subscriber makes no request: verify publisher emits no `onNext`.
+2. Subscriber requests `1`: verify at most one item is emitted before the next request.
+3. Subscriber requests in batches: verify total items do not exceed total demand.
+4. Subscriber requests `Long.MAX_VALUE`: verify the stream can consume continuously until completion.
+5. Subscriber calls `cancel`: verify publisher stops emitting subsequent items.
+6. Subscriber requests `0` or a negative number: verify protocol error is reported via `onError`.
+7. Slow subscriber: verify buffer does not exceed its bound and producer applies the correct block/drop/error policy.
+8. Multiple subscribers at different speeds: verify each subscriber's demand and buffer are handled independently.
+9. Publisher completes or errors: verify only one terminal signal is sent and resources are released.
 
-Với `SubmissionPublisher`, có thể dùng các phương thức ước lượng lag/demand để theo dõi tải, nhưng cần kết hợp metric của ứng dụng như thời gian xử lý `onNext`, số lần producer phải chờ, số phần tử bị drop và số lần subscriber cancel.
+With `SubmissionPublisher`, lag/demand estimation methods can help monitor load, combined with application metrics like `onNext` processing duration, producer wait counts, dropped item counts, and subscriber cancellations.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-1. **Không gọi `request`.** Subscriber đã đăng ký nhưng không yêu cầu dữ liệu, nên publisher không có demand để phát `onNext`.
-2. **Gọi `request` với số 0 hoặc âm.** Đây là yêu cầu không hợp lệ và phải dẫn đến lỗi theo giao thức Flow.
-3. **Yêu cầu `Long.MAX_VALUE` theo thói quen.** Điều này gần như loại bỏ giới hạn demand của subscriber; chỉ dùng khi consumer thực sự có thể tiếp nhận toàn bộ tốc độ nguồn.
-4. **Cho rằng `request(10)` có nghĩa là nhận đúng 10 phần tử ngay lập tức.** Đây là nhu cầu tối đa được cấp thêm; publisher có thể phát bất đồng bộ và nguồn có thể kết thúc sớm.
-5. **Nhầm demand với dung lượng byte.** Flow đếm phần tử; ứng dụng vẫn cần giới hạn kích thước phần tử và tổng bộ nhớ.
-6. **Dùng hàng đợi không giới hạn phía sau subscriber.** Backpressure upstream không giúp ích nếu callback lại đẩy mọi phần tử vào một queue không giới hạn.
-7. **Block lâu trong `onNext`.** Callback chậm có thể làm chậm executor dispatch và các subscriber khác dùng chung executor.
-8. **Dùng `submit` trên thread duy nhất cần tiêu thụ buffer.** Producer có thể chặn chính thread cần chạy subscriber, gây deadlock.
-9. **Bỏ dữ liệu mà không ghi nhận.** Chính sách drop phải được thể hiện bằng metric, log hoặc trạng thái phù hợp để ứng dụng biết dữ liệu đã mất.
-10. **Quên cancel upstream trong processor.** Subscriber cuối dừng nhưng processor vẫn yêu cầu dữ liệu, khiến nguồn tiếp tục tạo công việc không cần thiết.
-11. **Coi `onComplete` và `onError` là tín hiệu cần demand.** Tín hiệu kết thúc không phải phần tử `onNext` và có thể được gửi khi demand bằng 0.
-12. **Dùng số liệu lag ước lượng như giá trị đồng bộ chính xác.** Các giá trị quan sát của `SubmissionPublisher` có thể thay đổi ngay sau khi đọc.
+1. **Not calling `request`.** Subscriber registered without requesting data, leaving publisher with zero demand to emit `onNext`.
+2. **Calling `request` with 0 or negative numbers.** This is invalid and must trigger an error per the Flow protocol.
+3. **Requesting `Long.MAX_VALUE` out of habit.** This effectively removes subscriber demand throttling; use only when the consumer can truly absorb the full source rate.
+4. **Assuming `request(10)` means receiving 10 items immediately.** It is maximum additional demand granted; publisher may emit asynchronously and the source may end early.
+5. **Confusing demand with byte capacity.** Flow counts items; the application still needs item-size and total-memory bounds.
+6. **Using an unbounded queue behind a subscriber.** Upstream backpressure does not help if the callback pushes every item into an unbounded queue.
+7. **Blocking long in `onNext`.** Slow callbacks can stall the dispatch executor and other subscribers sharing that executor.
+8. **Calling `submit` on the sole thread needed to drain the buffer.** Producer can block the very thread needed to run the subscriber, causing deadlock.
+9. **Dropping data without logging.** Drop policies must be surfaced via metrics, logs, or appropriate state so the application knows data was lost.
+10. **Forgetting to cancel upstream in a processor.** Final subscriber stops, yet processor keeps requesting data, causing unnecessary upstream work.
+11. **Treating `onComplete` and `onError` as requiring demand.** Terminal signals are not `onNext` items and can be sent when demand is 0.
+12. **Using estimated lag metrics as exact synchronization values.** Observation values from `SubmissionPublisher` can change immediately after reading.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-1. `Flow` được giới thiệu trong Java 9 để chuẩn hóa giao tiếp publisher/subscriber có demand.
-2. Subscriber nhận `Subscription` trong `onSubscribe` và gọi `request(n)` để yêu cầu phần tử.
-3. Publisher không được phát nhiều `onNext` hơn lượng demand còn lại.
-4. Demand được cộng dồn; `Long.MAX_VALUE` có thể biểu thị nhu cầu không giới hạn.
-5. `cancel()` yêu cầu publisher dừng phát dữ liệu cho subscriber.
-6. `onError` và `onComplete` là tín hiệu kết thúc, không tiêu thụ demand.
-7. `SubmissionPublisher` cung cấp buffer theo subscriber; `submit` có thể chờ khi buffer đầy, còn `offer` cho phép áp dụng chính sách không chờ và drop.
-8. Backpressure theo số phần tử không thay thế giới hạn byte hoặc bộ nhớ.
-9. Với pipeline nhiều bước, processor phải truyền demand ngược và giới hạn buffer nội bộ.
-10. Chọn rõ chính sách khi consumer chậm: giảm tốc producer, buffer giới hạn, bỏ/gộp dữ liệu hoặc lưu trữ bền vững.
+1. `Flow` was introduced in Java 9 to standardize demand-aware publisher/subscriber communication.
+2. Subscriber receives `Subscription` in `onSubscribe` and calls `request(n)` to demand items.
+3. Publisher must not emit more `onNext` calls than remaining demand.
+4. Demand accumulates; `Long.MAX_VALUE` can signify unbounded demand.
+5. `cancel()` asks the publisher to stop emitting data for the subscriber.
+6. `onError` and `onComplete` are terminal signals and do not consume demand.
+7. `SubmissionPublisher` provides per-subscriber buffers; `submit` can block when full, while `offer` supports non-blocking attempts and drop policies.
+8. Item-count backpressure does not replace byte or memory bounds.
+9. In multi-stage pipelines, processors must propagate demand upstream and bound internal buffers.
+10. Explicitly choose the policy for slow consumers: slow producer, bounded buffer, drop/coalesce data, or durable storage.

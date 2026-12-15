@@ -1,56 +1,56 @@
-# Từ JEP 464 trong Java 22 tới Scoped Values chính thức từ JDK 25
+# From JEP 464 in Java 22 to Final Scoped Values in JDK 25
 
-`ScopedValue` là API trong `java.lang` dùng để truyền dữ liệu theo một chiều từ nơi bắt đầu xử lý tới các phương thức được gọi trong cùng luồng thực thi. Dữ liệu chỉ được gắn với một phạm vi thực thi có giới hạn; khi phạm vi kết thúc, binding tự động được khôi phục hoặc được gỡ bỏ. Cách làm này phù hợp với những ngữ cảnh như mã yêu cầu, người dùng hiện tại, tenant, locale và thông tin truy vết.
+`ScopedValue` is an API in `java.lang` used to pass data unidirectionally from the point where processing begins to methods called within the same execution flow. The data is bound only for a bounded execution scope; when the scope ends, the binding is automatically restored or removed. This approach fits contexts such as request IDs, current user, tenant, locale, and tracing information.
 
-JEP 464 đưa Scoped Values vào Java 22 ở vòng preview thứ hai. Sau các vòng preview tiếp theo, JEP 506 hoàn thiện API trong JDK 25. Vì vậy, khi viết ứng dụng Java hiện đại, hãy dùng API đã hoàn thiện trong JDK 25 trở lên làm chuẩn. Các ví dụ dưới đây sử dụng API chính thức, không yêu cầu bật preview.
+JEP 464 introduced Scoped Values into Java 22 in its second preview. After subsequent preview rounds, JEP 506 finalized the API in JDK 25. Therefore, when writing modern Java applications, use the finalized API in JDK 25 and later as the standard. The examples below use the final API and do not require enabling preview.
 
-## 1. Vấn đề Scoped Values giải quyết
+## 1. The Problem Scoped Values Solve
 
-Thông thường, dữ liệu được truyền qua tham số phương thức. Cách này rõ ràng và nên được ưu tiên khi các phương thức thực sự cần biết dữ liệu đó. Tuy nhiên, trong một chuỗi gọi sâu, có thể chỉ phương thức ở đầu và một callback ở cuối cần thông tin; các phương thức trung gian phải nhận rồi chuyển tiếp tham số dù không sử dụng nó.
+Normally, data is passed through method parameters. This approach is explicit and should be preferred when methods actually need to know that data. However, in a deep call chain, perhaps only the method at the top and a callback at the bottom need the information; intermediate methods must accept and forward the parameter even though they do not use it.
 
-Ví dụ, một yêu cầu HTTP đi qua controller, service, repository và cuối cùng gọi một thư viện ghi log. Thông tin `requestId` có ích ở nhiều điểm, nhưng việc thêm tham số `requestId` vào mọi phương thức trung gian làm chữ ký phương thức phình to và buộc nhiều lớp phụ thuộc vào chi tiết của ngữ cảnh yêu cầu.
+For example, an HTTP request passes through a controller, service, repository, and finally calls a logging library. The `requestId` information is useful at several points, but adding a `requestId` parameter to every intermediate method bloats method signatures and forces many layers to depend on request context details.
 
-`ThreadLocal` thường được dùng để giải quyết tình huống này bằng cách gắn dữ liệu với từng thread. Cách đó có thể phù hợp với trạng thái thực sự thuộc về thread, nhưng có một số điểm cần quản lý:
+`ThreadLocal` is often used to solve this situation by associating data with each thread. That approach can suit state that genuinely belongs to a thread, but it has several points that require management:
 
-- Giá trị có thể tồn tại sau khi tác vụ kết thúc nếu mã không gọi `remove()` đúng lúc. Điều này đặc biệt dễ gây rò rỉ ngữ cảnh khi thread được tái sử dụng trong thread pool.
-- Mã ở bất kỳ vị trí nào có quyền truy cập `ThreadLocal` đều có thể thay đổi giá trị, dù mục đích ban đầu chỉ là truyền thông tin từ caller xuống callee.
-- Việc kế thừa trạng thái thread-local khi tạo thread con có chi phí sao chép dữ liệu.
+- Values can persist after a task finishes if the code does not call `remove()` in time. This is especially prone to context leaks when threads are reused in a thread pool.
+- Code at any location with access to the `ThreadLocal` can modify the value, even when the original intent was only to pass information from caller to callee.
+- Inheriting thread-local state when creating child threads incurs data copying overhead.
 
-Scoped Values hướng tới trường hợp truyền dữ liệu một chiều, có phạm vi và thường không thay đổi. Caller thiết lập binding trước khi gọi một tác vụ; các phương thức được gọi bên trong có thể đọc binding mà không cần nhận thêm tham số. Khi tác vụ kết thúc, kể cả khi có exception, binding tự động trở về trạng thái trước đó.
+Scoped Values target unidirectional, scoped, and typically immutable data sharing. The caller establishes a binding before invoking a task; methods called inside can read the binding without accepting extra parameters. When the task ends, even if an exception occurs, the binding automatically reverts to its previous state.
 
-## 2. Từ JEP 464 đến API chính thức
+## 2. From JEP 464 to the Final API
 
-Scoped Values được phát triển qua nhiều giai đoạn để hoàn thiện thiết kế và API:
+Scoped Values were developed across multiple stages to finalize their design and API:
 
-| Phiên bản JDK | JEP | Trạng thái |
+| JDK Version | JEP | Status |
 | --- | --- | --- |
-| JDK 22 | JEP 464 | Preview lần thứ hai; đây là mốc của bài học này. |
-| JDK 23 | JEP 481 | Preview lần thứ ba. |
-| JDK 24 | JEP 487 | Preview lần thứ tư. |
-| JDK 25 | JEP 506 | API được hoàn thiện và trở thành tính năng chính thức. |
+| JDK 22 | JEP 464 | Second preview; this is the milestone for this lesson. |
+| JDK 23 | JEP 481 | Third preview. |
+| JDK 24 | JEP 487 | Fourth preview. |
+| JDK 25 | JEP 506 | The API is finalized and becomes a permanent feature. |
 
-Điểm quan trọng khi đọc tài liệu cũ là phân biệt mã preview của JDK 22–24 với API đã hoàn thiện trong JDK 25. Các ví dụ trong bài này chỉ dùng API JDK 25. Với JDK 25 trở lên, `ScopedValue` là API chuẩn và không cần tùy chọn `--enable-preview` để sử dụng riêng tính năng này.
+An important point when reading older documentation is distinguishing JDK 22–24 preview code from the finalized API in JDK 25. The examples in this article use only the JDK 25 API. On JDK 25 and later, `ScopedValue` is a standard API and does not require the `--enable-preview` option to use this feature on its own.
 
-## 3. Các thành phần chính của API
+## 3. Main API Components
 
-`ScopedValue<T>` đại diện cho một khóa có kiểu `T`. Khóa được tạo bằng `ScopedValue.newInstance()` và ban đầu chưa được bind ở bất kỳ thread nào. Trong thực tế, khóa thường được khai báo là `private static final` để giới hạn nơi có thể truy cập nó.
+`ScopedValue<T>` represents a key of type `T`. A key is created with `ScopedValue.newInstance()` and is initially unbound on any thread. In practice, keys are usually declared `private static final` to restrict where they can be accessed.
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `ScopedValue.newInstance()` | Tạo một khóa Scoped Value mới, ban đầu chưa được bind. |
-| `ScopedValue.where(key, value)` | Tạo một `ScopedValue.Carrier` chứa binding giữa khóa và giá trị. |
-| `Carrier.run(Runnable)` | Chạy một tác vụ không trả về kết quả trong phạm vi binding. |
-| `Carrier.call(ScopedValue.CallableOp)` | Chạy một tác vụ có trả về kết quả trong phạm vi binding. |
-| `ScopedValue.get()` | Đọc giá trị đang được bind cho thread hiện tại. |
-| `ScopedValue.isBound()` | Kiểm tra khóa có đang được bind trong thread hiện tại hay không. |
-| `ScopedValue.orElse(value)` | Đọc giá trị nếu đã bind, nếu chưa thì trả về giá trị mặc định. |
-| `ScopedValue.orElseThrow(supplier)` | Đọc giá trị nếu đã bind, nếu chưa thì ném exception do supplier tạo ra. |
+| `ScopedValue.newInstance()` | Creates a new Scoped Value key, initially unbound. |
+| `ScopedValue.where(key, value)` | Creates a `ScopedValue.Carrier` containing a binding between the key and value. |
+| `Carrier.run(Runnable)` | Runs a task that does not return a result within the binding scope. |
+| `Carrier.call(ScopedValue.CallableOp)` | Runs a task that returns a result within the binding scope. |
+| `ScopedValue.get()` | Reads the value currently bound for the current thread. |
+| `ScopedValue.isBound()` | Checks whether the key is currently bound on the current thread. |
+| `ScopedValue.orElse(value)` | Reads the value if bound; otherwise returns the default value. |
+| `ScopedValue.orElseThrow(supplier)` | Reads the value if bound; otherwise throws the exception created by the supplier. |
 
-`where` trả về `Carrier`, không trực tiếp thực thi tác vụ. `Carrier` là một ánh xạ bất biến và an toàn khi dùng đồng thời. Có thể gọi tiếp `where` trên carrier để thêm binding trước khi chạy tác vụ. Phương thức `run` và `call` xác định ranh giới của phạm vi động.
+`where` returns a `Carrier` rather than directly executing a task. `Carrier` is an immutable and thread-safe mapping. You can chain `where` calls on a carrier to add bindings before running a task. The `run` and `call` methods define the boundaries of the dynamic scope.
 
-### Ví dụ: truyền request context qua chuỗi gọi
+### Example: Passing Request Context Across a Call Chain
 
-Ví dụ sau dùng một `record` bất biến để gom các thông tin liên quan đến request vào cùng một giá trị:
+The following example uses an immutable `record` to group request-related information into a single value:
 
 ```java
 public final class RequestExample {
@@ -78,13 +78,13 @@ public final class RequestExample {
 }
 ```
 
-`main` bind `CURRENT_REQUEST` với context rồi gọi `handleRequest`. `handleRequest` không cần nhận hay chuyển tiếp context nhưng `loadOrder` vẫn đọc được giá trị qua `CURRENT_REQUEST.get()`. Khóa được khai báo `private`, nên chỉ mã nằm trong phạm vi truy cập phù hợp mới có thể đọc nó.
+`main` binds `CURRENT_REQUEST` to the context and calls `handleRequest`. `handleRequest` does not need to accept or forward the context, yet `loadOrder` still reads the value via `CURRENT_REQUEST.get()`. The key is declared `private`, so only code within the appropriate access scope can read it.
 
-`ScopedValue` thuộc package `java.lang`, vì vậy không cần câu lệnh `import` riêng. Ví dụ có thể biên dịch và chạy bằng JDK 25 trở lên.
+`ScopedValue` belongs to the `java.lang` package, so no separate `import` statement is needed. The example can be compiled and run with JDK 25 or later.
 
-### Nhiều binding trong cùng một phạm vi
+### Multiple Bindings in the Same Scope
 
-Khi cần truyền một vài giá trị độc lập, có thể nối nhiều lời gọi `where`:
+When you need to pass a few independent values, you can chain multiple `where` calls:
 
 ```java
 public final class MultiBindingExample {
@@ -103,15 +103,15 @@ public final class MultiBindingExample {
 }
 ```
 
-Trong `handleRequest` và các phương thức được gọi bên trong, cả hai khóa đều có thể được đọc bằng `get()`. Mỗi lời gọi `where` tạo ra một carrier mới với ánh xạ được bổ sung; carrier trước đó không bị thay đổi.
+Inside `handleRequest` and methods called within it, both keys can be read with `get()`. Each `where` call creates a new carrier with the added mapping; the previous carrier is not modified.
 
-Nếu ngữ cảnh có nhiều trường liên quan, nên gom chúng vào một kiểu dữ liệu bất biến, chẳng hạn `record RequestContext`, rồi bind một Scoped Value duy nhất. Cách này giúp mã dễ đọc và phù hợp với thiết kế cache nội bộ của Scoped Values, vốn được tối ưu cho số lượng khóa tương đối nhỏ.
+If a context has multiple related fields, group them into an immutable data type such as `record RequestContext` and bind a single Scoped Value. This keeps the code readable and aligns with the internal caching design of Scoped Values, which is optimized for a relatively small number of keys.
 
-## 4. Phạm vi động và binding lồng nhau
+## 4. Dynamic Scope and Nested Bindings
 
-Binding tồn tại trong suốt thời gian tác vụ được thực thi bởi `run` hoặc `call`. Khi tác vụ kết thúc bình thường hoặc ném exception, binding được gỡ bỏ; nếu khóa đã có binding ở phạm vi bên ngoài thì giá trị trước đó được khôi phục.
+A binding exists for the duration of the task executed by `run` or `call`. When the task finishes normally or throws an exception, the binding is removed; if the key already had a binding in an outer scope, the previous value is restored.
 
-Việc bind lại cùng một khóa trong một phạm vi lồng nhau được gọi là *rebinding*:
+Binding the same key again in a nested scope is called *rebinding*:
 
 ```java
 public final class RebindingExample {
@@ -124,7 +124,7 @@ public final class RebindingExample {
             ScopedValue.where(TENANT, "tenant-B")
                     .run(() -> printTenant()); // tenant-B
 
-            printTenant(); // tenant-A được khôi phục
+            printTenant(); // tenant-A is restored
         });
     }
 
@@ -134,11 +134,11 @@ public final class RebindingExample {
 }
 ```
 
-Phạm vi bên trong tạm thời nhìn thấy `tenant-B`. Khi phạm vi đó kết thúc, phạm vi bên ngoài tiếp tục nhìn thấy `tenant-A`. Không cần tự lưu giá trị cũ hoặc gọi thao tác dọn dẹp.
+The inner scope temporarily sees `tenant-B`. When that scope ends, the outer scope continues to see `tenant-A`. There is no need to manually save the old value or call a cleanup operation.
 
-Nếu gọi `get()` khi khóa chưa được bind trong thread hiện tại, Java ném `NoSuchElementException`. Khi việc không có binding là một trạng thái hợp lệ, hãy kiểm tra `isBound()` hoặc dùng `orElse()`; nếu binding bắt buộc phải tồn tại, `get()` giúp phát hiện lỗi sớm.
+If `get()` is called when the key is not bound on the current thread, Java throws `NoSuchElementException`. When the absence of a binding is a valid state, check `isBound()` or use `orElse()`; if the binding is required to exist, `get()` helps detect errors early.
 
-`call` dùng khi tác vụ cần trả về kết quả:
+`call` is used when a task needs to return a result:
 
 ```java
 public final class CallExample {
@@ -152,47 +152,47 @@ public final class CallExample {
 }
 ```
 
-`call` trả về kết quả của tác vụ và vẫn khôi phục binding khi tác vụ hoàn tất. Kiểu hàm `ScopedValue.CallableOp` cho phép tác vụ ném exception; exception được truyền trở lại caller.
+`call` returns the result of the task and still restores the binding when the task completes. The functional interface `ScopedValue.CallableOp` allows the task to throw an exception; the exception is propagated back to the caller.
 
-## 5. Scoped Values và đa luồng
+## 5. Scoped Values and Multithreading
 
-Binding của Scoped Value là theo từng thread. Hai thread có thể cùng dùng một khóa nhưng nhìn thấy các giá trị được bind riêng trong từng thread.
+A Scoped Value binding is per-thread. Two threads can share the same key while seeing values bound separately on each thread.
 
-Scoped Values cũng hỗ trợ chia sẻ ngữ cảnh trong mô hình đa luồng có cấu trúc. Khi tạo `StructuredTaskScope` bên trong một phạm vi Scoped Value, các binding tại thời điểm tạo scope được capture và kế thừa bởi những thread con được khởi chạy bằng `fork`. Các thread con có thể đọc cùng ngữ cảnh mà không phải truyền từng giá trị qua tham số.
+Scoped Values also support sharing context in structured concurrency. When a `StructuredTaskScope` is created inside a Scoped Value scope, the bindings at the time the scope is created are captured and inherited by child threads launched with `fork`. Child threads can read the same context without passing each value as a parameter.
 
-Có một điểm cần phân biệt theo phiên bản: trong JDK 25, Scoped Values đã là API chính thức, còn Structured Concurrency vẫn là preview theo JEP 505. Vì vậy, việc dùng riêng `ScopedValue` không cần bật preview; phần mã sử dụng `StructuredTaskScope` vẫn chịu yêu cầu preview của Structured Concurrency trong JDK 25. Không nên giả định binding tự động truyền sang mọi thread được tạo tùy ý hoặc mọi tác vụ gửi vào executor.
+There is a version distinction to keep in mind: in JDK 25, Scoped Values are already a final API, while Structured Concurrency is still a preview feature under JEP 505. Therefore, using `ScopedValue` alone does not require enabling preview; code using `StructuredTaskScope` is still subject to the preview requirement of Structured Concurrency in JDK 25. Do not assume that bindings automatically propagate to every arbitrarily created thread or every task submitted to an executor.
 
-Việc bind một giá trị không làm cho đối tượng được bind trở thành bất biến. Nếu giá trị được chia sẻ giữa nhiều thread, hãy dùng đối tượng bất biến hoặc bảo vệ mọi thao tác truy cập bằng cơ chế đồng bộ phù hợp. `record` với các thành phần bất biến là lựa chọn thuận tiện cho các context thường gặp.
+Binding a value does not make the bound object immutable. If the value is shared across multiple threads, use an immutable object or guard every access with appropriate synchronization. A `record` with immutable components is a convenient choice for common contexts.
 
-## 6. So sánh ScopedValue với ThreadLocal
+## 6. Comparing ScopedValue with ThreadLocal
 
-| Khía cạnh | `ScopedValue` | `ThreadLocal` |
+| Aspect | `ScopedValue` | `ThreadLocal` |
 | --- | --- | --- |
-| Vòng đời | Gắn với phạm vi thực thi `run`/`call`; tự khôi phục khi thoát phạm vi. | Gắn với thread; cần quản lý vòng đời và thường phải gọi `remove()` khi dùng thread pool. |
-| Hướng truyền dữ liệu | Phù hợp truyền một chiều từ caller xuống callee. | Có thể đọc và thay đổi từ nhiều vị trí có quyền truy cập. |
-| Thay đổi binding | Được thiết lập qua `where`; phạm vi lồng nhau có thể bind lại và tự khôi phục. | Có thể thay đổi bằng `set()` và xóa bằng `remove()`. |
-| Chia sẻ với thread con | Hỗ trợ trong các cấu trúc có phạm vi rõ ràng như `StructuredTaskScope`. | `ThreadLocal` thông thường không tự kế thừa; `InheritableThreadLocal` có cơ chế riêng. |
-| Trường hợp phù hợp | Ngữ cảnh bất biến, chỉ cần truyền xuống các lời gọi sâu. | Trạng thái thực sự thuộc về thread và cần thay đổi trong suốt vòng đời của thread. |
+| Lifecycle | Tied to the `run`/`call` execution scope; automatically restored on scope exit. | Tied to the thread; requires lifecycle management and typically calling `remove()` when using thread pools. |
+| Data flow direction | Suited for unidirectional passing from caller to callee. | Can be read and modified from any location with access. |
+| Changing the binding | Set via `where`; nested scopes can rebind and automatically restore. | Can be changed with `set()` and cleared with `remove()`. |
+| Sharing with child threads | Supported in clearly scoped constructs such as `StructuredTaskScope`. | Regular `ThreadLocal` does not inherit automatically; `InheritableThreadLocal` has its own mechanism. |
+| Suitable use cases | Immutable context that only needs to be passed down deep call chains. | State that truly belongs to a thread and needs to change throughout the thread's lifetime. |
 
-Scoped Values không phải lựa chọn thay thế cho mọi `ThreadLocal`. Hãy chọn theo mục đích: nếu cần truyền context một chiều trong một tác vụ có ranh giới rõ ràng, ưu tiên Scoped Values; nếu cần trạng thái mutable gắn với thread, `ThreadLocal` vẫn có thể phù hợp khi quản lý vòng đời cẩn thận.
+Scoped Values are not a replacement for every `ThreadLocal`. Choose based on purpose: if you need to pass context unidirectionally within a clearly bounded task, prefer Scoped Values; if you need mutable state tied to a thread, `ThreadLocal` can still be appropriate when its lifecycle is managed carefully.
 
-## 7. Nguyên tắc sử dụng trong ứng dụng hiện đại
+## 7. Principles for Use in Modern Applications
 
-1. **Bind ở ranh giới xử lý.** Thiết lập context khi bắt đầu xử lý request hoặc tác vụ, sau đó để các phương thức bên trong đọc khi cần.
-2. **Giữ khóa ở phạm vi truy cập hẹp.** Khai báo khóa `private static final` khi có thể. Đối tượng `ScopedValue` đóng vai trò như một capability: ai có tham chiếu tới khóa mới có thể đọc binding của khóa đó.
-3. **Ưu tiên giá trị bất biến.** Scoped Values giới hạn vòng đời của binding, nhưng không ngăn đối tượng được bind bị sửa đổi.
-4. **Gom context hợp lý.** Nếu nhiều trường luôn đi cùng nhau, tạo một `record` hoặc kiểu dữ liệu bất biến tương đương và bind một khóa thay vì tạo quá nhiều khóa riêng lẻ.
-5. **Không đọc ngoài phạm vi.** Dùng `get()` khi binding là điều kiện bắt buộc; dùng `isBound()` hoặc `orElse()` khi chương trình chấp nhận trường hợp chưa có binding.
-6. **Kiểm tra ranh giới khi xử lý lỗi và chạy đồng thời.** Bảo đảm tác vụ luôn đi qua `run`/`call`; nếu chia sẻ context qua thread con, chỉ dựa vào cơ chế kế thừa được hỗ trợ và giữ dữ liệu an toàn khi truy cập đồng thời.
+1. **Bind at processing boundaries.** Establish the context when starting to handle a request or task, then let inner methods read it when needed.
+2. **Keep key visibility narrow.** Declare keys `private static final` when possible. A `ScopedValue` object acts like a capability: only code with a reference to the key can read its binding.
+3. **Prefer immutable values.** Scoped Values limit the lifetime of the binding, but do not prevent the bound object from being mutated.
+4. **Group context sensibly.** If multiple fields always travel together, create a `record` or equivalent immutable data type and bind one key instead of creating too many separate keys.
+5. **Do not read outside the scope.** Use `get()` when the binding is mandatory; use `isBound()` or `orElse()` when the program accepts an unbound state.
+6. **Check boundaries for error handling and concurrency.** Ensure tasks always go through `run`/`call`; if sharing context across child threads, rely only on supported inheritance mechanisms and keep data safe under concurrent access.
 
-Scoped Values đặc biệt hữu ích cho request ID, principal bảo mật, tenant ID, locale và dữ liệu tracing. Chúng giúp giảm việc chuyển tiếp tham số qua các lớp trung gian, đồng thời làm cho thời điểm bắt đầu và kết thúc của ngữ cảnh trở nên rõ ràng trong mã nguồn.
+Scoped Values are especially useful for request IDs, security principals, tenant IDs, locales, and tracing data. They reduce parameter forwarding across intermediate layers while making the start and end of a context explicit in the source code.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 464: Scoped Values (Second Preview)](https://openjdk.org/jeps/464) — trạng thái của tính năng trong JDK 22.
-- [JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481) — vòng preview trong JDK 23.
-- [JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487) — vòng preview trong JDK 24.
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — hoàn thiện tính năng trong JDK 25.
-- [ScopedValue, Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — API và ngữ nghĩa binding.
-- [ScopedValue.Carrier, Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — `where`, `run` và `call`.
-- [JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505) — trạng thái preview của Structured Concurrency trong JDK 25.
+- [JEP 464: Scoped Values (Second Preview)](https://openjdk.org/jeps/464) — feature status in JDK 22.
+- [JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481) — preview round in JDK 23.
+- [JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487) — preview round in JDK 24.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — feature finalization in JDK 25.
+- [ScopedValue, Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — API and binding semantics.
+- [ScopedValue.Carrier, Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — `where`, `run`, and `call`.
+- [JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505) — preview status of Structured Concurrency in JDK 25.

@@ -1,8 +1,8 @@
-# Phủ định pattern và viết guard clause bằng return hoặc throw
+# Negating patterns and writing guard clauses with return or throw
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Cú pháp `value instanceof String text` vừa kiểm tra kiểu runtime, vừa tạo biến pattern `text` có kiểu tĩnh là `String`. Compiler cho phép dùng biến ở những vị trí mà luồng điều khiển chứng minh phép kiểm tra đã khớp.
+Pattern matching for `instanceof` was finalized in Java 16. The syntax `value instanceof String text` both checks the runtime type and creates a pattern variable `text` with static type `String`. The compiler allows using the variable in places where control flow proves the check has matched.
 
-Một cách viết rất hữu ích là phủ định pattern trong điều kiện `if`, sau đó kết thúc sớm nhánh không hợp lệ bằng `return` hoặc `throw`:
+A very useful idiom is negating the pattern inside an `if` condition, then exiting the invalid branch early with `return` or `throw`:
 
 ```java
 if (!(value instanceof String text)) {
@@ -12,41 +12,41 @@ if (!(value instanceof String text)) {
 System.out.println(text.strip());
 ```
 
-Khi chương trình đi đến câu lệnh sau `if`, điều kiện phủ định chắc chắn sai. Vì vậy pattern gốc đã khớp và `text` được phép sử dụng. Cách tổ chức này thường được gọi là **guard clause**: kiểm tra điều kiện đầu vào ở đầu phương thức, xử lý trường hợp không đạt yêu cầu ngay, rồi giữ phần xử lý chính thẳng và dễ đọc.
+When execution reaches the statement after `if`, the negated condition is guaranteed to be false. Therefore, the original pattern matched and `text` is allowed to be used. This organization is commonly called a **guard clause**: check input preconditions at the start of a method, handle non-conforming cases immediately, and keep the main processing straight and easy to read.
 
-Trong module Java 16, pattern matching cho `instanceof` là một cải tiến ngôn ngữ vẫn hữu ích bên cạnh `record` và các API Stream. Bài này tập trung vào phủ định pattern, phạm vi biến sau guard clause và cách chọn `return` hay `throw`. Các ví dụ dùng cú pháp Java đã chuẩn hóa, không dựa vào tính năng thử nghiệm hoặc đã lỗi thời.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful alongside `record` and the Stream APIs. This lesson focuses on pattern negation, variable scope after a guard clause, and choosing between `return` and `throw`. The examples use standardized Java syntax and do not rely on experimental or deprecated features.
 
-## 1. Hiểu điều kiện phủ định pattern
+## 1. Understanding the negated pattern condition
 
-Xét biểu thức:
+Consider the expression:
 
 ```java
 !(value instanceof String text)
 ```
 
-Phép `instanceof` trả về `true` khi `value` là một `String` khác `null`, đồng thời pattern `text` được khớp. Dấu `!` đảo kết quả:
+The `instanceof` check returns `true` when `value` is a non-`null` `String`, while binding the pattern `text`. The `!` operator inverts the result:
 
-- Điều kiện phủ định đúng: `value` không phải `String` hoặc là `null`; pattern chưa khớp.
-- Điều kiện phủ định sai: `value` là `String`; pattern đã khớp và `text` có thể sử dụng ở các vị trí được flow scoping cho phép.
+- Negated condition is true: `value` is not a `String` or is `null`; the pattern did not match.
+- Negated condition is false: `value` is a `String`; the pattern matched and `text` can be used in places permitted by flow scoping.
 
-Ví dụ dùng cả hai nhánh:
+Example using both branches:
 
 ```java
 static void describe(Object value) {
     if (!(value instanceof String text)) {
-        System.out.println("Giá trị không phải chuỗi");
+        System.out.println("Value is not a string");
     } else {
-        // Nhánh else chạy khi pattern gốc đã khớp.
-        System.out.println("Chuỗi: " + text);
+        // The else branch runs when the original pattern matched.
+        System.out.println("String: " + text);
     }
 }
 ```
 
-Biến `text` có mặt trong nhánh `else`, vì nhánh này chỉ chạy khi điều kiện phủ định sai. Nhánh `if` không thể dùng `text`, vì chính nhánh đó biểu thị pattern chưa khớp.
+The variable `text` is present in the `else` branch because that branch runs only when the negated condition is false. The `if` branch cannot use `text` because that branch itself represents the pattern not matching.
 
-## 2. Dùng `return` để kết thúc sớm trường hợp không phù hợp
+## 2. Using `return` to exit early for non-matching cases
 
-Nếu giá trị không phải chuỗi thì phương thức không cần làm gì thêm, có thể dùng `return`:
+If a non-string value means the method has nothing further to do, you can use `return`:
 
 ```java
 static void printNormalized(Object value) {
@@ -54,76 +54,76 @@ static void printNormalized(Object value) {
         return;
     }
 
-    // Đến đây, text chắc chắn là String.
+    // Here, text is definitely a String.
     System.out.println(text.strip());
 }
 ```
 
-Compiler phân tích hai đường đi:
+The compiler analyzes two paths:
 
-1. Nếu pattern không khớp, điều kiện phủ định đúng và `return` kết thúc phương thức.
-2. Nếu chương trình đi tiếp sau câu lệnh `if`, điều kiện phủ định phải sai; do đó `value instanceof String text` đã đúng.
+1. If the pattern does not match, the negated condition is true and `return` exits the method.
+2. If execution continues past the `if` statement, the negated condition must be false; hence `value instanceof String text` was true.
 
-Vì mọi đường đi mà pattern chưa khớp đều đã kết thúc, `text` nằm trong phạm vi ở phần còn lại của phương thức.
+Because every path where the pattern did not match has terminated, `text` is in scope for the remainder of the method.
 
-Có thể trả về một giá trị thay thế nếu đó là hợp đồng rõ ràng của phương thức:
+You can return a fallback value if that is the explicit contract of the method:
 
 ```java
 static String displayText(Object value) {
     if (!(value instanceof String text)) {
-        return "(không có nội dung dạng chuỗi)";
+        return "(no string content)";
     }
 
     return text.strip();
 }
 ```
 
-`return` có thể trả về giá trị hoặc không, tùy kiểu trả về của phương thức. Điều quan trọng với flow scoping là nhánh pattern chưa khớp không thể tiếp tục đến câu lệnh sử dụng `text`.
+`return` may return a value or nothing, depending on the method's return type. What matters for flow scoping is that the non-matching branch cannot continue to the statement using `text`.
 
-## 3. Dùng `throw` khi đầu vào vi phạm hợp đồng
+## 3. Using `throw` when input violates the contract
 
-Nếu phương thức yêu cầu bắt buộc một giá trị có kiểu `String`, trường hợp không khớp có thể được xem là lỗi đầu vào. Dùng `throw` để ném ngoại lệ:
+If a method strictly requires a `String` value, a non-matching case can be treated as an input error. Use `throw` to throw an exception:
 
 ```java
 static String normalizeName(Object value) {
     if (!(value instanceof String name)) {
-        throw new IllegalArgumentException("name phải là String");
+        throw new IllegalArgumentException("name must be a String");
     }
 
     String normalized = name.strip();
     if (normalized.isEmpty()) {
-        throw new IllegalArgumentException("name không được để trống");
+        throw new IllegalArgumentException("name must not be empty");
     }
 
     return normalized;
 }
 ```
 
-Khi pattern không khớp, `throw` kết thúc luồng thực thi tại nhánh đó bằng cách ném ngoại lệ. Nếu chương trình đi đến `name.strip()`, phép kiểm tra kiểu đã thành công. Sau guard đầu tiên, `name` tiếp tục nằm trong phạm vi ở các câu lệnh sau, kể cả guard kiểm tra chuỗi rỗng.
+When the pattern does not match, `throw` terminates execution in that branch by throwing an exception. If execution reaches `name.strip()`, the type check succeeded. After the first guard, `name` remains in scope in subsequent statements, including the empty-string guard.
 
-`IllegalArgumentException` phù hợp khi đối số không đáp ứng điều kiện mà phương thức yêu cầu. Loại ngoại lệ cụ thể nên phản ánh hợp đồng API và cách ứng dụng xử lý lỗi.
+`IllegalArgumentException` is appropriate when an argument does not meet the requirements of the method. The specific exception type should reflect the API contract and how the application handles errors.
 
-## 4. Vì sao phải kết thúc nhánh bằng `return` hoặc `throw`?
+## 4. Why must the branch end with `return` or `throw`?
 
-Compiler chỉ cho phép dùng pattern variable sau `if` nếu mọi đường đi có thể đến vị trí đó đều chứng minh pattern đã khớp. Chỉ ghi log hoặc gọi một phương thức thông báo lỗi không tạo ra bảo đảm này:
+The compiler only allows using a pattern variable after `if` if every path capable of reaching that location proves the pattern has matched. Merely logging or calling an error-reporting method does not provide this guarantee:
 
 ```java
 static void reject(Object value) {
-    System.err.println("Giá trị không hợp lệ: " + value);
+    System.err.println("Invalid value: " + value);
 }
 
 static void process(Object value) {
     if (!(value instanceof String text)) {
         reject(value);
-        // reject có thể kết thúc bình thường, nên luồng vẫn có thể đi tiếp.
+        // reject can complete normally, so flow can still continue.
     }
 
-    // Lỗi biên dịch: compiler không thể chứng minh text đã khớp.
+    // Compile error: compiler cannot prove text matched.
     System.out.println(text.toUpperCase());
 }
 ```
 
-Dù người viết biết mục đích của `reject`, compiler không suy luận rằng một phương thức tùy ý luôn ném ngoại lệ hoặc luôn kết thúc chương trình. Chữ ký `void` cho phép phương thức trả về bình thường. Hãy viết hành động kết thúc luồng trực tiếp tại nhánh cần loại bỏ:
+Even if the author knows the intent of `reject`, the compiler does not infer that an arbitrary method always throws an exception or terminates the program. A `void` signature permits the method to return normally. Write the flow-terminating statement directly in the branch to be rejected:
 
 ```java
 static void process(Object value) {
@@ -136,11 +136,11 @@ static void process(Object value) {
 }
 ```
 
-Ở ví dụ này, `reject` chỉ ghi nhận lỗi; `return` mới là câu lệnh đảm bảo phương thức không tiếp tục khi pattern chưa khớp.
+In this example, `reject` only records the error; `return` is the statement that ensures the method does not continue when the pattern has not matched.
 
-## 5. Phủ định pattern với nhiều điều kiện
+## 5. Pattern negation with multiple conditions
 
-Guard clause có thể kiểm tra thêm các điều kiện nghiệp vụ. Khi dùng `||`, nếu vế trái là phủ định pattern thì vế phải chỉ được đánh giá khi pattern gốc đã khớp:
+A guard clause can check additional business conditions. When using `||`, if the left-hand side is a negated pattern, the right-hand side is evaluated only when the original pattern matched:
 
 ```java
 static void printCommand(Object value) {
@@ -150,24 +150,24 @@ static void printCommand(Object value) {
         return;
     }
 
-    // command là chuỗi không blank và có tiền tố run:.
+    // command is a non-blank string with prefix run:.
     System.out.println(command.strip());
 }
 ```
 
-Thứ tự đánh giá:
+Evaluation order:
 
-1. Nếu `value` không phải `String` hoặc là `null`, biểu thức phủ định đúng. Java bỏ qua các vế còn lại và thực hiện `return`.
-2. Nếu `value` là `String`, vế phủ định sai. Java mới đánh giá `command.isBlank()`.
-3. Nếu chuỗi blank, vế thứ hai đúng; các vế còn lại bị bỏ qua và phương thức kết thúc.
-4. Nếu chuỗi không blank, Java kiểm tra tiền tố `run:`. Nếu tiền tố không đúng, phương thức cũng kết thúc.
-5. Chỉ khi toàn bộ biểu thức OR sai, chương trình mới đi tiếp sau `if`. Khi đó `command` chắc chắn là một chuỗi hợp lệ theo các điều kiện đã kiểm tra.
+1. If `value` is not a `String` or is `null`, the negated expression is true. Java skips the remaining operands and executes `return`.
+2. If `value` is a `String`, the negated operand is false. Java then evaluates `command.isBlank()`.
+3. If the string is blank, the second operand is true; the remaining operands are skipped and the method returns.
+4. If the string is not blank, Java checks the prefix `run:`. If the prefix is wrong, the method also returns.
+5. Only when the entire OR expression is false does execution continue after `if`. At that point `command` is guaranteed to be a valid string satisfying the checked conditions.
 
-Trong biểu thức này, `command` dùng được ở các vế phải sau pattern và sau câu lệnh `if`. Nó không được bảo đảm trong thân `if`, bởi thân đó cũng chạy khi pattern chưa khớp.
+In this expression, `command` is usable in the right-hand operands after the pattern and after the `if` statement. It is not guaranteed inside the `if` body, because that body also runs when the pattern has not matched.
 
-## 6. Xử lý `null` bằng guard clause
+## 6. Handling `null` with a guard clause
 
-`instanceof` trả về `false` khi toán hạng là `null`. Do đó, guard clause kiểm tra pattern cũng loại được `null`:
+`instanceof` returns `false` when its operand is `null`. Therefore, a pattern-checking guard clause also rejects `null`:
 
 ```java
 static int lengthOfText(Object value) {
@@ -179,46 +179,46 @@ static int lengthOfText(Object value) {
 }
 ```
 
-Nếu `value` là `null`, phương thức trả về `0` trước khi gọi bất kỳ phương thức nào trên `text`. Nếu ứng dụng cần phân biệt `null` với một đối tượng sai kiểu, có thể kiểm tra `null` riêng và đưa ra thông báo phù hợp:
+If `value` is `null`, the method returns `0` before calling any method on `text`. If the application needs to distinguish `null` from a wrong-type object, you can check `null` separately and give an appropriate message:
 
 ```java
 static String requireText(Object value) {
     if (value == null) {
-        throw new IllegalArgumentException("text không được null");
+        throw new IllegalArgumentException("text must not be null");
     }
 
     if (!(value instanceof String text)) {
-        throw new IllegalArgumentException("text phải là String");
+        throw new IllegalArgumentException("text must be a String");
     }
 
     return text.strip();
 }
 ```
 
-Sau guard `null`, pattern vẫn cần thiết để chứng minh kiểu của đối tượng. Khi guard thứ hai ném ngoại lệ nếu pattern không khớp, `text` có thể được dùng ở câu lệnh `return`.
+After the `null` guard, the pattern is still needed to prove the object's type. Because the second guard throws an exception if the pattern does not match, `text` can be used in the `return` statement.
 
-## 7. Guard clause so với xử lý trong `else`
+## 7. Guard clause versus handling in `else`
 
-Hai cách viết dưới đây có thể thể hiện cùng một quy tắc nghiệp vụ:
+The two styles below can express the same business rule:
 
-**Dùng `else`:**
+**Using `else`:**
 
 ```java
 static void printText(Object value) {
     if (!(value instanceof String text)) {
-        System.out.println("Bỏ qua giá trị không phải chuỗi");
+        System.out.println("Ignoring non-string value");
     } else {
         System.out.println(text.strip());
     }
 }
 ```
 
-**Dùng guard clause:**
+**Using a guard clause:**
 
 ```java
 static void printText(Object value) {
     if (!(value instanceof String text)) {
-        System.out.println("Bỏ qua giá trị không phải chuỗi");
+        System.out.println("Ignoring non-string value");
         return;
     }
 
@@ -226,32 +226,32 @@ static void printText(Object value) {
 }
 ```
 
-Guard clause hữu ích khi phần xử lý chính dài hoặc có nhiều bước: trường hợp không hợp lệ được giải quyết ngay đầu phương thức, giảm mức lồng nhau và làm luồng thành công dễ theo dõi. Nếu nhánh sai chỉ có một hành động ngắn và phần còn lại gọn, `else` cũng là lựa chọn dễ đọc.
+Guard clauses are useful when the main processing is long or has multiple steps: invalid cases are resolved right at the start of the method, reducing nesting and making the success path easy to follow. If the false branch has only one short action and the rest is concise, `else` is also a readable choice.
 
-## 8. Chọn `return` hay `throw`?
+## 8. Choosing `return` or `throw`?
 
-| Tình huống | Cách kết thúc phù hợp | Ví dụ |
+| Situation | Appropriate termination | Example |
 |---|---|---|
-| Giá trị sai kiểu là trường hợp có thể bỏ qua | `return;` | Bỏ qua một sự kiện không phải chuỗi trong bộ xử lý tùy chọn. |
-| Phương thức có giá trị mặc định được quy định | `return value;` | Trả về chuỗi thông báo hoặc kết quả mặc định theo hợp đồng. |
-| Đối số sai kiểu vi phạm điều kiện gọi phương thức | `throw` | Ném `IllegalArgumentException` khi API yêu cầu `String`. |
-| Trạng thái không thể tiếp tục theo quy tắc nghiệp vụ | `throw` loại phù hợp | Báo lỗi xác thực hoặc trạng thái không hợp lệ. |
+| Wrong-type value is an ignorable case | `return;` | Ignore a non-string event in an optional handler. |
+| Method has a specified default return value | `return value;` | Return a fallback message or default result per contract. |
+| Wrong-type argument violates the method call contract | `throw` | Throw `IllegalArgumentException` when the API requires a `String`. |
+| State cannot proceed per business rules | `throw` appropriate type | Report a validation failure or illegal state. |
 
-Không nên dùng giá trị trả về giả định nếu nó khiến bên gọi không phân biệt được dữ liệu hợp lệ và dữ liệu bị từ chối. Ngược lại, cũng không nên ném ngoại lệ cho một trường hợp bình thường mà hợp đồng phương thức cho phép bỏ qua.
+Do not use an arbitrary sentinel return value if it prevents callers from distinguishing valid data from rejected data. Conversely, do not throw an exception for a normal case that the method contract allows ignoring.
 
-## 9. Các lỗi thường gặp
+## 9. Common mistakes
 
-**Quên dấu phủ định:**
+**Forgetting the negation sign:**
 
 ```java
 if (value instanceof String text) {
     return;
 }
 
-// Không thể dùng text ở đây: luồng tiếp tục là trường hợp pattern sai.
+// Cannot use text here: the continuing path is the false-pattern case.
 ```
 
-Để dùng biến sau `if` theo guard clause, nhánh kết thúc sớm phải là nhánh pattern không khớp:
+To use the variable after `if` via a guard clause, the early-exit branch must be the non-matching branch:
 
 ```java
 if (!(value instanceof String text)) {
@@ -260,13 +260,13 @@ if (!(value instanceof String text)) {
 System.out.println(text);
 ```
 
-**Chỉ gọi phương thức báo lỗi mà không kết thúc luồng:** compiler không thể biết phương thức đó luôn ném ngoại lệ. Thêm `return` hoặc `throw` trực tiếp trong nhánh.
+**Only calling an error-reporting method without terminating flow:** the compiler cannot know that the method always throws an exception. Add `return` or `throw` directly in the branch.
 
-**Dùng biến trong thân guard:** với `if (!(value instanceof String text))`, thân `if` chính là nhánh pattern không khớp nên không được dùng `text` ở đó. Biến dùng được ở nhánh `else` hoặc sau câu lệnh `if` khi nhánh không khớp đã kết thúc.
+**Using the variable inside the guard body:** with `if (!(value instanceof String text))`, the `if` body is the non-matching branch, so `text` cannot be used there. The variable is usable in the `else` branch or after the `if` statement when the non-matching branch terminates.
 
-**Cho rằng `instanceof` cần kiểm tra `null` riêng:** pattern không khớp với `null`, vì vậy guard pattern đã xử lý trường hợp này. Chỉ tách kiểm tra `null` khi nghiệp vụ cần thông báo hoặc hành vi khác nhau.
+**Assuming `instanceof` needs a separate `null` check:** the pattern does not match `null`, so a pattern guard already handles this case. Only separate the `null` check when business requirements demand a different message or behavior.
 
-## 10. Ví dụ hoàn chỉnh
+## 10. Complete example
 
 ```java
 public class PatternGuardDemo {
@@ -285,12 +285,12 @@ public class PatternGuardDemo {
 
     static String requireIdentifier(Object value) {
         if (!(value instanceof String identifier)) {
-            throw new IllegalArgumentException("identifier phải là String");
+            throw new IllegalArgumentException("identifier must be a String");
         }
 
         String normalized = identifier.strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("identifier không được để trống");
+            throw new IllegalArgumentException("identifier must not be empty");
         }
 
         return normalized;
@@ -307,19 +307,19 @@ public class PatternGuardDemo {
 }
 ```
 
-Có thể biên dịch bằng JDK 16 trở lên. Khi dùng JDK mới và muốn kiểm tra mã theo mức ngôn ngữ Java 16:
+This can be compiled with JDK 16 or later. When using a newer JDK and wanting to check code at the Java 16 language level:
 
 ```bash
 javac --release 16 PatternGuardDemo.java
 java PatternGuardDemo
 ```
 
-## 11. Cách áp dụng trong mã Java hiện đại
+## 11. How to apply this in modern Java code
 
-- Đặt điều kiện phủ định `!(value instanceof Type variable)` ở đầu phương thức khi cần từ chối sớm giá trị sai kiểu.
-- Kết thúc nhánh không khớp bằng `return` nếu có thể bỏ qua hoặc trả kết quả mặc định; dùng `throw` nếu đầu vào vi phạm hợp đồng.
-- Sau guard clause, sử dụng trực tiếp biến pattern đã được compiler xác nhận, không ép kiểu lại.
-- Với nhiều điều kiện, đặt pattern ở đầu chuỗi kiểm tra và tận dụng short-circuit để chỉ đánh giá các điều kiện phụ khi biến đã được khởi tạo.
-- Giữ thông báo lỗi, kiểu ngoại lệ và giá trị mặc định nhất quán với hợp đồng của phương thức.
+- Place a negated `!(value instanceof Type variable)` check at the start of a method when you need to reject wrong-type values early.
+- End the non-matching branch with `return` if it can be ignored or has a default result; use `throw` if the input violates the contract.
+- After the guard clause, use the compiler-verified pattern variable directly without casting again.
+- With multiple conditions, put the pattern at the start of the check chain and leverage short-circuiting so secondary conditions evaluate only after the variable is initialized.
+- Keep error messages, exception types, and default values consistent with the method's contract.
 
-Phủ định pattern kết hợp với `return` hoặc `throw` giúp thể hiện rõ trường hợp không hợp lệ và tạo một luồng xử lý chính ít lồng nhau. Cơ chế flow scoping bảo đảm biến pattern chỉ được dùng sau khi mọi đường đi chưa khớp đã kết thúc. Đây là cách viết ổn định, tiếp tục áp dụng trong Java hiện đại.
+Negating a pattern combined with `return` or `throw` makes invalid cases explicit and produces a main processing flow with less nesting. Flow scoping ensures the pattern variable is used only after all non-matching paths have terminated. This is a stable idiom that continues to apply in modern Java.

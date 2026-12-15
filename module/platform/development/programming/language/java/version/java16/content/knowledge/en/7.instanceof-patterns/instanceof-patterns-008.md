@@ -1,8 +1,8 @@
-# Pattern với generic và giới hạn do type erasure
+# Patterns with generics and limitations due to type erasure
 
-## 1. Vì sao generic cần cách kiểm tra riêng?
+## 1. Why do generics require a separate way of checking?
 
-Pattern matching for `instanceof` cho phép kiểm tra kiểu và khai báo biến trong cùng một biểu thức. Với kiểu thông thường, ta có thể viết:
+Pattern matching for `instanceof` allows checking a type and declaring a variable in the same expression. For ordinary types, we can write:
 
 ~~~java
 Object value = "Java";
@@ -12,13 +12,13 @@ if (value instanceof String text) {
 }
 ~~~
 
-Nhưng với generic, không thể mặc định rằng mọi tham số kiểu đều còn tồn tại để JVM kiểm tra lúc chạy. Java dùng cơ chế *type erasure* (xóa thông tin tham số kiểu): trình biên dịch kiểm tra generic trong mã nguồn, sau đó xóa hoặc thay thế thông tin tham số kiểu theo quy tắc của ngôn ngữ khi tạo bytecode.
+However, with generics, you cannot assume that all type arguments still exist for the JVM to inspect at runtime. Java uses *type erasure*: the compiler checks generics in source code, then erases or replaces type argument information according to language rules when generating bytecode.
 
-Vì vậy, từ Java 16, type pattern của `instanceof` phải dùng kiểu có thể kiểm tra lúc chạy (*reifiable type*). Quy tắc này vẫn áp dụng trong Java hiện đại.
+Therefore, starting in Java 16, an `instanceof` type pattern must use a runtime-checkable type (*reifiable type*). This rule still applies in modern Java.
 
-## 2. Dùng `List<?>` để kiểm tra một danh sách
+## 2. Using `List<?>` to check a list
 
-Khi chỉ biết một giá trị có thể là danh sách nhưng chưa biết kiểu phần tử, hãy dùng pattern `List<?>`:
+When you only know a value may be a list but do not yet know the element type, use the `List<?>` pattern:
 
 ~~~java
 import java.util.List;
@@ -26,15 +26,15 @@ import java.util.List;
 class GenericPatternInspection {
     static void inspect(Object value) {
         if (value instanceof List<?> items) {
-            System.out.println("Số phần tử: " + items.size());
+            System.out.println("Element count: " + items.size());
         }
     }
 }
 ~~~
 
-Pattern `List<?> items` xác nhận đối tượng là một `List`. Dấu hỏi có nghĩa kiểu phần tử chưa được biết cụ thể. Biến `items` có kiểu tĩnh `List<?>`.
+The pattern `List<?> items` confirms that the object is a `List`. The question mark means the element type is not yet specifically known. The variable `items` has static type `List<?>`.
 
-Khi đọc phần tử, kiểu tĩnh nhận được là `Object`:
+When reading elements, the resulting static type is `Object`:
 
 ~~~java
 if (value instanceof List<?> items) {
@@ -44,7 +44,7 @@ if (value instanceof List<?> items) {
 }
 ~~~
 
-Trình biên dịch không cho phép sử dụng một phần tử như `String` chỉ vì danh sách hiện tại có vẻ chứa chuỗi. Cần kiểm tra từng phần tử trước khi gọi phương thức riêng của kiểu đó:
+The compiler does not allow using an element as a `String` merely because the current list appears to hold strings. You must check each element before calling methods specific to that type:
 
 ~~~java
 if (value instanceof List<?> items) {
@@ -56,18 +56,18 @@ if (value instanceof List<?> items) {
 }
 ~~~
 
-Trong vòng lặp, pattern `String text` xác nhận từng phần tử. Những phần tử không phải chuỗi và phần tử `null` không đi vào nhánh này.
+Inside the loop, the pattern `String text` verifies each element. Non-string elements and `null` elements do not enter this branch.
 
-## 3. Vì sao `List<String>` không dùng được trong type pattern?
+## 3. Why can't `List<String>` be used in a type pattern?
 
-Đoạn sau không biên dịch:
+The following snippet does not compile:
 
 ~~~java
 import java.util.List;
 
 class InvalidGenericPattern {
     static void inspect(Object value) {
-        // Lỗi biên dịch: List<String> không phải kiểu reifiable.
+        // Compile-time error: List<String> is not a reifiable type.
         // if (value instanceof List<String> names) {
         //     System.out.println(names.get(0));
         // }
@@ -75,9 +75,9 @@ class InvalidGenericPattern {
 }
 ~~~
 
-Ở thời điểm chạy, JVM có thể xác định đối tượng là một `List`, nhưng không thể xác nhận đối tượng đó là `List<String>` thay vì `List<Integer>`. Thông tin tham số kiểu `String` đã bị xóa theo cơ chế type erasure.
+At runtime, the JVM can determine that the object is a `List`, but it cannot confirm that the object is a `List<String>` rather than a `List<Integer>`. The type argument information `String` has been erased by type erasure.
 
-Hãy dùng `List<?>` để kiểm tra danh sách, sau đó xác nhận kiểu phần tử:
+Use `List<?>` to check the list, then confirm the element type:
 
 ~~~java
 import java.util.List;
@@ -95,28 +95,28 @@ class InspectStringElements {
 }
 ~~~
 
-Điểm quan trọng: `List<?>` không khẳng định danh sách chỉ chứa chuỗi. Nó chỉ nói rằng đây là một danh sách với kiểu phần tử chưa biết.
+Key point: `List<?>` does not assert that the list contains only strings. It only states that this is a list with an unknown element type.
 
-## 4. Reifiable type và các kiểu generic được phép
+## 4. Reifiable types and permitted generic types
 
-Một kiểu *reifiable* là kiểu mà thông tin cần thiết để kiểm tra kiểu vẫn có thể xác định được ở runtime. Với generic, các dạng thường gặp có thể dùng trong type pattern gồm:
+A *reifiable* type is a type whose information needed for type checking can still be determined at runtime. With generics, common forms usable in type patterns include:
 
-- Kiểu lớp hoặc giao diện không có tham số kiểu, ví dụ `String`, `Number`, `List`.
-- Kiểu tham số hóa mà mọi đối số kiểu đều là wildcard không có bound, ví dụ `List<?>` hoặc `Map<?, ?>`.
-- Kiểu raw như `List`. Kiểu raw vẫn tồn tại vì tương thích với mã Java cũ, nhưng nên ưu tiên wildcard để giữ an toàn kiểu.
-- Mảng có kiểu phần tử reifiable, ví dụ `String[]`, `int[]` hoặc `List<?>[]`.
+- Class or interface types without type parameters, such as `String`, `Number`, `List`.
+- Parameterized types where all type arguments are unbounded wildcards, such as `List<?>` or `Map<?, ?>`.
+- Raw types such as `List`. Raw types still exist for compatibility with legacy Java code, but wildcards should be preferred to preserve type safety.
+- Arrays with reifiable element types, such as `String[]`, `int[]`, or `List<?>[]`.
 
-Các kiểu tham số hóa có wildcard giới hạn không phải reifiable:
+Parameterized types with bounded wildcards are not reifiable:
 
 ~~~java
 import java.util.List;
 
 class BoundedWildcardPattern {
     static void inspect(Object value) {
-        // Không hợp lệ: List<? extends Number> không phải reifiable.
+        // Invalid: List<? extends Number> is not reifiable.
         // if (value instanceof List<? extends Number> numbers) { ... }
 
-        // Hợp lệ: wildcard không có bound.
+        // Valid: unbounded wildcard.
         if (value instanceof List<?> items) {
             System.out.println(items.size());
         }
@@ -124,11 +124,11 @@ class BoundedWildcardPattern {
 }
 ~~~
 
-`List<? extends Number>` mô tả một tập kiểu phần tử cụ thể hơn, nhưng runtime không giữ đủ thông tin để kiểm tra bound đó qua một đối tượng `Object`. Dùng `List<?>` trong pattern rồi kiểm tra từng phần tử nếu cần xác nhận chúng là số.
+`List<? extends Number>` describes a more specific set of element types, yet runtime does not retain enough information to check that bound through an `Object`. Use `List<?>` in the pattern and then check each element if you need to confirm they are numbers.
 
-### 4.1. Type variable cũng không phải kiểu pattern reifiable
+### 4.1. A type variable is also not a reifiable pattern type
 
-Một tham số kiểu như `T` được xác định khi biên dịch và bị xóa theo type erasure. Vì vậy, không thể dùng trực tiếp type variable làm kiểu pattern:
+A type parameter such as `T` is resolved at compile time and erased by type erasure. Therefore, you cannot directly use a type variable as a pattern type:
 
 ~~~java
 class TypeVariablePatternDemo {
@@ -136,18 +136,18 @@ class TypeVariablePatternDemo {
         return value instanceof String text;
     }
 
-    // Không hợp lệ: T không phải kiểu reifiable.
+    // Invalid: T is not a reifiable type.
     // static <T> boolean matchesT(Object value) {
     //     return value instanceof T item;
     // }
 }
 ~~~
 
-Phương thức `containsString` hợp lệ vì nó kiểm tra một kiểu cụ thể có thể xác định lúc chạy là `String`. Ngược lại, JVM không thể kiểm tra `T` là kiểu gì ở runtime. Nếu cần xác nhận một lớp do caller chọn, có thể truyền `Class<T>` và dùng `isInstance`; cách này chỉ kiểm tra lớp có thể biểu diễn bằng đối tượng `Class`, không xác nhận tham số generic như `List<String>`.
+The `containsString` method is valid because it checks a concrete runtime-identifiable type, `String`. Conversely, the JVM cannot check what type `T` is at runtime. If you need to confirm a class chosen by the caller, you can pass `Class<T>` and use `isInstance`; this only checks classes representable by a `Class` object, not generic type arguments such as `List<String>`.
 
-## 5. Type erasure: điều gì còn lại khi chạy?
+## 5. Type erasure: what remains at runtime?
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -163,11 +163,11 @@ class TypeErasureDemo {
 }
 ~~~
 
-Hai biến có kiểu generic khác nhau trong mã nguồn, nhưng đều tạo đối tượng có lớp runtime là `ArrayList`. JVM không có hai lớp runtime riêng là `ArrayList<String>` và `ArrayList<Integer>`.
+The two variables have different generic types in source code, yet both create objects whose runtime class is `ArrayList`. The JVM does not have two separate runtime classes `ArrayList<String>` and `ArrayList<Integer>`.
 
-Trình biên dịch vẫn dùng thông tin generic để kiểm tra an toàn kiểu khi biên dịch. Khi cần, nó chèn các phép ép kiểu phù hợp tại nơi đọc giá trị. Tuy nhiên, thông tin tham số kiểu không trở thành điều kiện để `instanceof` kiểm tra một đối tượng lúc chạy.
+The compiler still uses generic information to enforce type safety at compile time. When needed, it inserts appropriate casts where values are read. However, type argument information does not become a condition for `instanceof` to check an object at runtime.
 
-Ví dụ sau vì thế không thể dùng để xác nhận kiểu phần tử:
+The following example therefore cannot be used to confirm the element type:
 
 ~~~java
 import java.util.ArrayList;
@@ -178,7 +178,7 @@ class ReadUnknownList {
         Object value = new ArrayList<Integer>();
 
         if (value instanceof List<?> items) {
-            // Chỉ biết đây là List; không thể kết luận List<Integer>.
+            // Only know this is a List; cannot conclude List<Integer>.
             Object first = items.isEmpty() ? null : items.get(0);
             System.out.println(first);
         }
@@ -186,9 +186,9 @@ class ReadUnknownList {
 }
 ~~~
 
-## 6. `List<?>` giữ an toàn kiểu khi chưa biết phần tử
+## 6. `List<?>` preserves type safety when elements are unknown
 
-Khi dùng `List<?>`, có thể đọc phần tử dưới kiểu `Object`, nhưng không thể thêm một giá trị tùy ý như chuỗi vào danh sách:
+When using `List<?>`, you can read elements as `Object`, but you cannot add an arbitrary value such as a string to the list:
 
 ~~~java
 import java.util.List;
@@ -197,15 +197,15 @@ class UnknownElementType {
     static void inspect(List<?> items) {
         Object first = items.isEmpty() ? null : items.get(0);
 
-        // Lỗi biên dịch: kiểu phần tử thực tế chưa được biết.
+        // Compile-time error: the actual element type is unknown.
         // items.add("Java");
     }
 }
 ~~~
 
-Đây là cơ chế bảo vệ kiểu. Nếu danh sách thực tế là `List<Integer>`, cho phép thêm một `String` sẽ làm hỏng giả định kiểu của nơi đang sử dụng danh sách.
+This is a type-protection mechanism. If the actual list is a `List<Integer>`, allowing a `String` to be added would break the type assumptions of callers using that list.
 
-Không nhầm `List<?>` với `List<Object>`:
+Do not confuse `List<?>` with `List<Object>`:
 
 ~~~java
 import java.util.List;
@@ -222,17 +222,17 @@ class WildcardVsObjectList {
     static void demo() {
         List<String> names = List.of("An", "Bình");
 
-        acceptAnyList(names); // Hợp lệ
-        // acceptObjectList(names); // Không hợp lệ
+        acceptAnyList(names); // Valid
+        // acceptObjectList(names); // Invalid
     }
 }
 ~~~
 
-Generic trong Java là bất biến (*invariant*): `List<String>` không phải subtype của `List<Object>`. Tuy nhiên, `List<String>` có thể truyền cho tham số `List<?>` vì wildcard chấp nhận danh sách với kiểu phần tử chưa biết.
+Generics in Java are *invariant*: `List<String>` is not a subtype of `List<Object>`. However, `List<String>` can be passed to a `List<?>` parameter because the wildcard accepts a list with an unknown element type.
 
-## 7. Xác thực từng phần tử và tạo `List<String>` an toàn
+## 7. Validating each element and creating a `List<String>` safely
 
-Nếu ứng dụng cần một danh sách chuỗi đã được xác nhận, hãy tạo danh sách mới từ các phần tử đã kiểm tra. Không ép kiểu toàn bộ `List<?>` sang `List<String>`:
+If the application needs a verified list of strings, create a new list from the checked elements. Do not cast the entire `List<?>` to `List<String>`:
 
 ~~~java
 import java.util.ArrayList;
@@ -241,7 +241,7 @@ import java.util.List;
 class GenericInputValidator {
     static List<String> requireStrings(Object value) {
         if (!(value instanceof List<?> items)) {
-            throw new IllegalArgumentException("Giá trị phải là một danh sách");
+            throw new IllegalArgumentException("Value must be a list");
         }
 
         List<String> result = new ArrayList<>();
@@ -249,7 +249,7 @@ class GenericInputValidator {
         for (Object item : items) {
             if (!(item instanceof String text)) {
                 throw new IllegalArgumentException(
-                        "Mọi phần tử phải là chuỗi và không được null");
+                        "Every element must be a non-null string");
             }
             result.add(text);
         }
@@ -273,24 +273,24 @@ class GenericInputValidator {
 }
 ~~~
 
-Hai phương thức trong `GenericInputValidator` minh họa hai chính sách khác nhau:
+The two methods in `GenericInputValidator` illustrate two different policies:
 
-- `requireStrings` xác nhận giá trị là danh sách, kiểm tra từng phần tử bằng `instanceof String text` và báo lỗi nếu có phần tử sai kiểu hoặc `null`.
-- `onlyStrings` chỉ giữ phần tử khớp với `String`, bỏ qua phần tử sai kiểu và `null`.
+- `requireStrings` confirms the value is a list, checks each element with `instanceof String text`, and throws an error if any element has the wrong type or is `null`.
+- `onlyStrings` keeps only elements matching `String`, skipping wrong-type and `null` elements.
 
-Cả hai tạo một `List<String>` mới rồi trả về bản sao không thể sửa đổi bằng `List.copyOf`. API này có từ Java 10 và tiếp tục được hỗ trợ trong Java hiện đại. Danh sách mới cũng tránh phụ thuộc vào một danh sách bên ngoài có thể tiếp tục bị thay đổi sau khi kiểm tra.
+Both create a new `List<String>` and return an unmodifiable copy using `List.copyOf`. This API has existed since Java 10 and continues to be supported in modern Java. The new list also avoids depending on an external list that might continue to be mutated after validation.
 
-## 8. Khi nào nên dùng wildcard và khi nào nên kiểm tra từng phần tử?
+## 8. When should you use wildcards vs. per-element checks?
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 | --- | --- |
-| Chỉ cần biết giá trị là một danh sách | `value instanceof List<?> items` |
-| Chỉ cần duyệt và đọc phần tử | Duyệt `List<?>` với biến phần tử kiểu `Object` |
-| Cần xử lý riêng phần tử chuỗi | Kiểm tra từng phần tử bằng `item instanceof String text` |
-| Cần xác nhận mọi phần tử là chuỗi | Duyệt, kiểm tra và từ chối nếu có phần tử không đúng kiểu |
-| Cần lấy danh sách chuỗi đã xác thực | Tạo `List<String>` mới từ các phần tử đã kiểm tra |
-| Muốn kiểm tra trực tiếp `List<String>` ở runtime | Không thể dựa vào type pattern vì tham số kiểu đã bị xóa |
+| Only need to know a value is a list | `value instanceof List<?> items` |
+| Only need to iterate and read elements | Iterate `List<?>` with element variable of type `Object` |
+| Need to handle string elements specifically | Check each element with `item instanceof String text` |
+| Need to confirm every element is a string | Iterate, check, and reject if any element has the wrong type |
+| Need a validated list of strings | Create a new `List<String>` from the checked elements |
+| Want to check `List<String>` directly at runtime | Cannot rely on a type pattern because type arguments are erased |
 
-Không nên dùng raw type hoặc ép kiểu không kiểm tra để né giới hạn của type erasure. Những cách đó có thể đưa lỗi kiểu đến thời điểm sử dụng phần tử, nơi lỗi khó tìm hơn. Dùng `List<?>` và xác thực phần tử giúp ranh giới dữ liệu rõ ràng, giữ được kiểm tra kiểu của trình biên dịch.
+Do not use raw types or unchecked casts to bypass the limits of type erasure. Those approaches can defer type errors until the point where elements are used, where bugs are harder to track down. Using `List<?>` and validating elements keeps data boundaries clear and preserves compiler type checking.
 
-**Ghi nhớ:** Generic type arguments không được giữ đầy đủ ở runtime. Vì vậy, pattern nên kiểm tra `List<?>` để xác nhận cấu trúc danh sách, rồi kiểm tra từng phần tử khi cần kiểu cụ thể. Đây là cách tương thích với type erasure và vẫn an toàn kiểu trong Java hiện đại.
+**Remember:** Generic type arguments are not fully preserved at runtime. Therefore, patterns should check `List<?>` to confirm the list structure, then check each element individually when a concrete type is needed. This is compatible with type erasure while remaining type-safe in modern Java.

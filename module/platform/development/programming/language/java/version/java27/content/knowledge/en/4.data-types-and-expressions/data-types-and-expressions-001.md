@@ -1,33 +1,33 @@
-# Biến, phạm vi, khởi tạo và ràng buộc gán của final
+# Variables, Scope, Initialization, and final Assignment Constraints
 
-Trong Java 27, biến là tên gắn với một giá trị có kiểu xác định. Khi khai báo biến, chương trình xác định kiểu và phạm vi sử dụng của biến; khi khởi tạo hoặc gán, chương trình cung cấp giá trị cho biến đó. Từ khóa **final** đặt thêm ràng buộc rằng một biến chỉ được gán một lần.
+In Java 27, a variable is a name associated with a value of a defined type. When declaring a variable, the program determines the variable's type and scope of use; when initializing or assigning, the program provides a value for that variable. The **final** keyword places an additional constraint that a variable may be assigned only once.
 
-Hiểu rõ cách khai báo, phạm vi, khởi tạo và gán biến giúp tránh lỗi biên dịch, kiểm soát trạng thái của đối tượng và viết mã dễ đọc hơn. Các quy tắc dưới đây là quy tắc ngôn ngữ Java đang áp dụng trong JDK 27.
+Understanding how to declare, scope, initialize, and assign variables helps avoid compilation errors, control object state, and write more readable code. The rules below are the Java language rules currently in effect in JDK 27.
 
-## 1. Khai báo và sử dụng biến
+## 1. Declaring and using variables
 
-Một khai báo biến cục bộ thường có dạng:
+A local variable declaration typically takes the form:
 
 ~~~java
 int age = 27;
 String language = "Java";
 ~~~
 
-Trong đó:
+Where:
 
-- **int** và **String** là kiểu của biến.
-- **age** và **language** là tên biến.
-- Phần bên phải dấu bằng cung cấp giá trị khởi tạo.
+- **int** and **String** are the types of the variables.
+- **age** and **language** are the variable names.
+- The part to the right of the equals sign provides the initial value.
 
-Java là ngôn ngữ định kiểu tĩnh: kiểu của biến được xác định khi biên dịch. Một biến đã khai báo với kiểu **int** không thể được gán một đối tượng **String**.
+Java is a statically typed language: a variable's type is determined at compile time. A variable declared with type **int** cannot be assigned a **String** object.
 
 ~~~java
 int count = 10;
-count = 12;       // Hợp lệ: giá trị mới vẫn có kiểu int
-// count = "twelve"; // Lỗi biên dịch: String không phải int
+count = 12;       // Valid: the new value still has type int
+// count = "twelve"; // Compilation error: String is not int
 ~~~
 
-Có thể khai báo biến trước rồi khởi tạo sau, miễn là biến được gán giá trị trước khi chương trình đọc nó:
+You can declare a variable first and initialize it later, provided the variable is assigned a value before the program reads it:
 
 ~~~java
 int result;
@@ -35,28 +35,28 @@ result = 42;
 System.out.println(result);
 ~~~
 
-Cần phân biệt ba thao tác:
+It is important to distinguish three operations:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Khai báo (declaration) | Giới thiệu tên và kiểu biến | **int score;** |
-| Khởi tạo (initialization) | Gán giá trị đầu tiên cho biến | **int score = 10;** |
-| Gán lại (reassignment) | Thay giá trị của biến đã được khởi tạo | **score = 15;** |
+| Declaration | Introduces the variable name and type | **int score;** |
+| Initialization | Assigns the first value to the variable | **int score = 10;** |
+| Reassignment | Changes the value of an already initialized variable | **score = 15;** |
 
-### Suy luận kiểu với var
+### Type inference with var
 
-Với biến cục bộ, Java hỗ trợ từ khóa **var** để trình biên dịch suy luận kiểu từ biểu thức khởi tạo:
+For local variables, Java supports the **var** keyword so the compiler infers the type from the initializer expression:
 
 ~~~java
 var message = "Hello, Java";
 var total = 27;
 ~~~
 
-Ở đây, **message** có kiểu **String**, còn **total** có kiểu **int**. **var** không làm Java trở thành ngôn ngữ định kiểu động; kiểu vẫn được xác định tại thời điểm biên dịch.
+Here, **message** has type **String**, and **total** has type **int**. **var** does not make Java a dynamically typed language; the type is still determined at compile time.
 
-**var** chỉ dùng trong các ngữ cảnh khai báo biến cục bộ được ngôn ngữ cho phép. Với khai báo biến cục bộ thông thường, cần có biểu thức khởi tạo để suy luận kiểu. **var** cũng được dùng cho biến của vòng lặp **enhanced for** và biến tài nguyên trong **try-with-resources**, theo quy tắc suy luận kiểu của từng ngữ cảnh. Không dùng **var** để khai báo field, tham số phương thức hoặc kiểu trả về.
+**var** is only used in local variable declaration contexts permitted by the language. For a regular local variable declaration, an initializer expression is required to infer the type. **var** is also used for **enhanced for** loop variables and resource variables in **try-with-resources**, according to the type inference rules of each context. Do not use **var** to declare fields, method parameters, or return types.
 
-Ví dụ với vòng lặp **enhanced for**:
+Example with an **enhanced for** loop:
 
 ~~~java
 for (var language : java.util.List.of("Java", "Kotlin")) {
@@ -64,45 +64,45 @@ for (var language : java.util.List.of("Java", "Kotlin")) {
 }
 ~~~
 
-Có thể kết hợp **var** với **final**:
+You can combine **var** with **final**:
 
 ~~~java
 final var language = "Java";
 ~~~
 
-Biến **language** được suy luận là **String** và không thể được gán lại.
+The **language** variable is inferred as **String** and cannot be reassigned.
 
-## 2. Các loại biến và phạm vi sử dụng
+## 2. Variable kinds and scope
 
-Java có các nhóm biến thường gặp sau:
+Java has the following common variable kinds:
 
-- **Biến cục bộ (local variable):** được khai báo trong thân phương thức, constructor, block hoặc một cấu trúc điều khiển.
-- **Tham số (parameter):** nhận giá trị truyền vào khi gọi phương thức, constructor hoặc lambda.
-- **Biến instance (instance field):** thuộc về một đối tượng; mỗi đối tượng có trạng thái field riêng.
-- **Biến static (static field):** thuộc về lớp; các đối tượng của lớp dùng chung một field static.
+- **Local variable:** declared inside a method body, constructor, block, or a control structure.
+- **Parameter:** receives the value passed in when calling a method, constructor, or lambda.
+- **Instance field:** belongs to an object; each object has its own field state.
+- **Static field:** belongs to the class; instances of the class share a single static field.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Counter {
     private int value;                 // Instance field
     private static int createdCount;   // Static field
 
-    Counter(int initialValue) {        // initialValue là parameter
+    Counter(int initialValue) {        // initialValue is a parameter
         value = initialValue;
         createdCount++;
     }
 
-    void increment(int amount) {       // amount là parameter
+    void increment(int amount) {       // amount is a parameter
         int nextValue = value + amount; // Local variable
         value = nextValue;
     }
 }
 ~~~
 
-### Phạm vi của biến cục bộ
+### Scope of a local variable
 
-Phạm vi (scope) là vùng mã nguồn mà tên biến có thể được sử dụng trực tiếp. Với biến cục bộ được khai báo trong một block, phạm vi bắt đầu tại khai báo và kéo dài đến hết block đó.
+Scope is the region of source code in which a variable name can be used directly. For a local variable declared in a block, the scope begins at the declaration and extends to the end of that block.
 
 ~~~java
 void calculate() {
@@ -114,37 +114,37 @@ void calculate() {
         System.out.println(result);
     }
 
-    // base vẫn nằm trong phạm vi ở đây.
-    // bonus và result đã ra khỏi phạm vi.
+    // base is still in scope here.
+    // bonus and result are out of scope.
 }
 ~~~
 
-Một cặp dấu ngoặc nhọn tạo ra block mới. Biến khai báo trong block bên trong không thể được sử dụng sau khi block kết thúc.
+A pair of curly braces creates a new block. A variable declared in an inner block cannot be used after the block ends.
 
-Biến khai báo trong phần khởi tạo của vòng lặp **for** chỉ có phạm vi trong câu lệnh **for** đó:
+A variable declared in the initialization part of a **for** loop is in scope only within that **for** statement:
 
 ~~~java
 for (int index = 0; index < 3; index++) {
     System.out.println(index);
 }
 
-// index không còn trong phạm vi tại đây.
+// index is no longer in scope here.
 ~~~
 
-Tham số phương thức có phạm vi trong thân phương thức hoặc constructor tương ứng. Tham số lambda có phạm vi trong thân lambda:
+A method parameter has scope within the corresponding method or constructor body. A lambda parameter has scope within the lambda body:
 
 ~~~java
 java.util.function.IntUnaryOperator doubleValue =
         number -> number * 2;
 ~~~
 
-Tham số **number** chỉ được sử dụng trong biểu thức lambda này.
+The **number** parameter can only be used within this lambda expression.
 
-Biến khai báo trong khối **catch** chỉ được sử dụng trong khối catch tương ứng. Tương tự, biến tài nguyên được khai báo trong phần tài nguyên của **try-with-resources** có phạm vi trong phần khai báo tài nguyên và thân **try** tương ứng.
+A variable declared in a **catch** block can only be used within the corresponding catch block. Similarly, a resource variable declared in the resource specification of **try-with-resources** is in scope within the resource declaration list and the corresponding **try** body.
 
-### Phạm vi của field
+### Scope of a field
 
-Field được khai báo trong thân lớp và có thể được sử dụng trong các phương thức hoặc constructor của lớp theo quy tắc truy cập của Java.
+A field is declared in the class body and can be used in the class's methods or constructors according to Java's access rules.
 
 ~~~java
 class Account {
@@ -160,7 +160,7 @@ class Account {
 }
 ~~~
 
-Field **balance** là trạng thái của từng đối tượng **Account**. Mỗi đối tượng có giá trị riêng. Nếu field được khai báo **static**, field thuộc về lớp và được dùng chung:
+The **balance** field is the state of each **Account** object. Each object has its own value. If a field is declared **static**, the field belongs to the class and is shared:
 
 ~~~java
 class Account {
@@ -168,11 +168,11 @@ class Account {
 }
 ~~~
 
-Phạm vi tên và quyền truy cập là hai khái niệm khác nhau. Phạm vi xác định tên có thể xuất hiện ở đâu trong mã nguồn; các modifier như **private**, **protected** và **public** xác định mã nào được phép truy cập thành viên theo quy tắc truy cập của Java.
+Name scope and access control are two different concepts. Scope determines where a name can appear in source code; modifiers such as **private**, **protected**, and **public** determine which code is permitted to access a member under Java's access rules.
 
-### Che khuất tên biến (shadowing)
+### Variable shadowing
 
-Một biến cục bộ hoặc tham số có thể trùng tên với field. Khi đó, tên không định danh trong phương thức sẽ tham chiếu tới biến cục bộ hoặc tham số gần nhất. Dùng **this** để chỉ rõ field của đối tượng hiện tại:
+A local variable or parameter may have the same name as a field. In that case, an unqualified name inside the method refers to the nearest local variable or parameter. Use **this** to explicitly refer to the current object's field:
 
 ~~~java
 class Person {
@@ -188,27 +188,27 @@ class Person {
 }
 ~~~
 
-Trong constructor và phương thức trên, **name** là tham số; **this.name** là field.
+In the constructor and method above, **name** is the parameter; **this.name** is the field.
 
-Java không cho phép khai báo lại một biến cục bộ bằng cùng tên với biến cục bộ hoặc tham số đang nằm trong phạm vi bao quanh. Quy tắc này giúp tránh nhập nhằng giữa các biến có cùng tên trong những block lồng nhau.
+Java does not allow redeclaring a local variable with the same name as a local variable or parameter that is already in an enclosing scope. This rule helps avoid ambiguity between variables of the same name in nested blocks.
 
-## 3. Khởi tạo biến và giá trị mặc định
+## 3. Variable initialization and default values
 
-Cách khởi tạo phụ thuộc vào loại biến.
+How initialization works depends on the kind of variable.
 
-### Field được gán giá trị mặc định
+### Fields are assigned default values
 
-Khi một đối tượng được tạo hoặc một lớp được khởi tạo, các field nhận giá trị mặc định theo kiểu trước khi các giá trị khởi tạo tường minh và constructor hoàn tất quá trình khởi tạo.
+When an object is created or a class is initialized, fields receive default values according to their type before explicit initializers and constructors complete initialization.
 
-| Kiểu field | Giá trị mặc định |
+| Field type | Default value |
 |---|---|
-| **byte**, **short**, **int**, **long** | Số 0 tương ứng với kiểu |
-| **float**, **double** | 0.0 tương ứng với kiểu |
-| **char** | Ký tự NUL, mã Unicode 0 |
+| **byte**, **short**, **int**, **long** | 0 of the corresponding type |
+| **float**, **double** | 0.0 of the corresponding type |
+| **char** | NUL character, Unicode code 0 |
 | **boolean** | **false** |
-| Kiểu tham chiếu như **String**, mảng hoặc đối tượng | **null** |
+| Reference types such as **String**, arrays, or objects | **null** |
 
-Ví dụ:
+Example:
 
 ~~~java
 class Defaults {
@@ -226,30 +226,30 @@ class Defaults {
 }
 ~~~
 
-Các phần tử của mảng cũng được khởi tạo bằng giá trị mặc định tương ứng với kiểu phần tử:
+Array elements are also initialized with the default value corresponding to the element type:
 
 ~~~java
 int[] values = new int[3];
-// Các phần tử ban đầu đều bằng 0.
+// All elements initially equal 0.
 ~~~
 
-### Biến cục bộ phải được khởi tạo trước khi đọc
+### Local variables must be initialized before being read
 
-Biến cục bộ không tự nhận giá trị mặc định. Trình biên dịch yêu cầu chứng minh rằng biến đã được gán trên mọi đường đi có thể dẫn tới vị trí đọc biến.
+Local variables do not automatically receive default values. The compiler requires proof that the variable has been assigned on every path that can reach the point where the variable is read.
 
 ~~~java
 void printValue() {
     int value;
-    // System.out.println(value); // Lỗi biên dịch: value chưa được khởi tạo
+    // System.out.println(value); // Compilation error: value has not been initialized
 
     value = 100;
-    System.out.println(value);   // Hợp lệ
+    System.out.println(value);   // Valid
 }
 ~~~
 
-Quy tắc này được gọi là **definite assignment** (xác định chắc chắn đã được gán). Đây là kiểm tra tại thời điểm biên dịch, giúp phát hiện việc đọc biến cục bộ chưa có giá trị.
+This rule is called **definite assignment**. It is a compile-time check that detects reading a local variable that does not yet have a value.
 
-Ví dụ, khi gán trong các nhánh điều kiện, mọi nhánh có thể đi tới câu lệnh đọc đều phải cung cấp giá trị:
+For example, when assigning in conditional branches, every branch that can reach the read statement must provide a value:
 
 ~~~java
 void printTimeout(boolean useFastMode) {
@@ -265,11 +265,11 @@ void printTimeout(boolean useFastMode) {
 }
 ~~~
 
-Nếu bỏ nhánh **else**, trình biên dịch không thể chứng minh **timeout** đã được gán trong mọi trường hợp trước khi in ra, nên chương trình không biên dịch được.
+If the **else** branch is omitted, the compiler cannot prove that **timeout** is assigned in all cases before printing, so the program will not compile.
 
-### Khởi tạo field tường minh
+### Explicit field initialization
 
-Có thể gán giá trị cho field ngay tại nơi khai báo:
+You can assign a value to a field directly at its declaration:
 
 ~~~java
 class UserPreferences {
@@ -278,7 +278,7 @@ class UserPreferences {
 }
 ~~~
 
-Hoặc gán trong constructor:
+Or assign it in a constructor:
 
 ~~~java
 class User {
@@ -290,22 +290,22 @@ class User {
 }
 ~~~
 
-Khởi tạo ngay tại khai báo phù hợp với giá trị mặc định chung cho mọi đối tượng. Constructor phù hợp khi giá trị phụ thuộc vào dữ liệu truyền vào lúc tạo đối tượng.
+Initializing directly at the declaration is suitable for default values shared across all objects. A constructor is suitable when the value depends on data passed in at object creation time.
 
-## 4. Ràng buộc gán của final
+## 4. Assignment constraints of final
 
-Từ khóa **final** có thể áp dụng cho biến cục bộ, tham số và field. Khi một biến được khai báo **final**, biến đó chỉ được gán một lần. Sau khi đã được khởi tạo hoặc gán giá trị, không thể gán lại biến.
+The **final** keyword can be applied to local variables, parameters, and fields. When a variable is declared **final**, that variable can be assigned only once. Once initialized or assigned a value, the variable cannot be reassigned.
 
-### final với biến cục bộ
+### final with local variables
 
-Có thể khởi tạo ngay khi khai báo:
+You can initialize it directly at declaration:
 
 ~~~java
 final int maxAttempts = 3;
-// maxAttempts = 5; // Lỗi biên dịch: không thể gán lại biến final
+// maxAttempts = 5; // Compilation error: cannot reassign a final variable
 ~~~
 
-Cũng có thể khai báo một biến **final** trước rồi gán đúng một lần sau đó:
+You can also declare a **final** variable first and assign it exactly once later:
 
 ~~~java
 final int port;
@@ -314,9 +314,9 @@ port = 8080;
 System.out.println(port);
 ~~~
 
-Trình biên dịch áp dụng quy tắc xác định chắc chắn đã được gán cho biến **final**. Nếu biến được đọc, Java phải chứng minh nó đã được gán trên mọi đường đi có thể tới vị trí đọc; đồng thời không được có đường đi gán biến lần thứ hai.
+The compiler applies definite assignment rules to **final** variables. If the variable is read, Java must prove it has been assigned on every path that can reach the read; at the same time, there must not be any path that assigns the variable a second time.
 
-Ví dụ sau hợp lệ vì mỗi nhánh gán đúng một lần:
+The following example is valid because each branch assigns exactly once:
 
 ~~~java
 final int retryLimit;
@@ -330,16 +330,16 @@ if (isProduction()) {
 System.out.println(retryLimit);
 ~~~
 
-Ví dụ sau không hợp lệ vì biến có thể được gán lần thứ hai:
+The following example is invalid because the variable could be assigned a second time:
 
 ~~~java
 final int retryLimit = 3;
-// retryLimit = 5; // Lỗi biên dịch
+// retryLimit = 5; // Compilation error
 ~~~
 
-### final với field
+### final with fields
 
-Field **final** thường được dùng khi một giá trị phải được thiết lập trong quá trình tạo đối tượng và không thay đổi tham chiếu hoặc giá trị field sau đó.
+**final** fields are commonly used when a value must be set during object creation and the reference or field value must not change afterward.
 
 ~~~java
 class ServerConfig {
@@ -353,9 +353,9 @@ class ServerConfig {
 }
 ~~~
 
-Các field **final** ở trên là blank final field: chúng được khai báo mà chưa khởi tạo tại chỗ. Mỗi constructor phải bảo đảm các field instance final được gán trước khi constructor kết thúc bình thường. Nếu có nhiều constructor, mỗi đường khởi tạo phải đáp ứng yêu cầu này; constructor có thể gọi constructor khác bằng **this(...)** để dùng chung logic khởi tạo.
+The **final** fields above are blank final fields: they are declared without being initialized in place. Every constructor must ensure that final instance fields are assigned before the constructor completes normally. If there are multiple constructors, every initialization path must satisfy this requirement; a constructor can call another constructor using **this(...)** to share initialization logic.
 
-Có thể khởi tạo field **final** ngay tại khai báo:
+You can initialize a **final** field directly at declaration:
 
 ~~~java
 class ApplicationInfo {
@@ -363,7 +363,7 @@ class ApplicationInfo {
 }
 ~~~
 
-Field **static final** có thể được khởi tạo tại nơi khai báo hoặc trong static initializer:
+A **static final** field can be initialized at its declaration or in a static initializer:
 
 ~~~java
 class NetworkDefaults {
@@ -377,24 +377,24 @@ class NetworkDefaults {
 }
 ~~~
 
-Một blank static final field phải được gán trong static initializer trước khi quá trình khởi tạo lớp hoàn tất. Không thể gán lại field sau khi đã được khởi tạo.
+A blank static final field must be assigned in a static initializer before class initialization completes. The field cannot be reassigned after it has been initialized.
 
-### final với tham số
+### final with parameters
 
-Tham số được khai báo **final** không thể bị gán lại bên trong phương thức hoặc constructor:
+A parameter declared **final** cannot be reassigned inside the method or constructor:
 
 ~~~java
 void send(final String message) {
     System.out.println(message);
-    // message = "Changed"; // Lỗi biên dịch
+    // message = "Changed"; // Compilation error
 }
 ~~~
 
-Điều này giúp bảo vệ liên kết giữa tên tham số và giá trị đầu vào trong phạm vi thân phương thức.
+This protects the binding between the parameter name and the input value within the scope of the method body.
 
-### final không làm đối tượng trở nên bất biến
+### final does not make an object immutable
 
-Khi biến **final** chứa một tham chiếu, **final** khóa việc gán lại tham chiếu đó. Nó không tự động làm cho trạng thái của đối tượng được tham chiếu trở thành bất biến.
+When a **final** variable holds a reference, **final** prevents reassigning that reference. It does not automatically make the state of the referenced object immutable.
 
 ~~~java
 import java.util.ArrayList;
@@ -404,19 +404,19 @@ class Example {
     void run() {
         final List<String> names = new ArrayList<>();
 
-        names.add("An");       // Hợp lệ: thay đổi trạng thái đối tượng
-        names.add("Binh");     // Hợp lệ
+        names.add("An");       // Valid: modifies object state
+        names.add("Binh");     // Valid
 
-        // names = new ArrayList<>(); // Lỗi: gán lại tham chiếu final
+        // names = new ArrayList<>(); // Error: reassigning a final reference
     }
 }
 ~~~
 
-Trong ví dụ, biến **names** luôn tham chiếu tới cùng một đối tượng danh sách, nhưng nội dung danh sách vẫn có thể thay đổi. Muốn có một đối tượng bất biến, cần dùng kiểu dữ liệu và thiết kế API bảo đảm trạng thái của đối tượng không bị thay đổi; chỉ thêm **final** vào biến tham chiếu là chưa đủ.
+In the example, the **names** variable always references the same list object, but the contents of the list can still change. To have an immutable object, you need to use data types and API designs that guarantee the object's state cannot be modified; simply adding **final** to a reference variable is not enough.
 
-## 5. Biến effectively final và lambda
+## 5. Effectively final variables and lambdas
 
-Một biến cục bộ hoặc tham số được gọi là **effectively final** nếu nó không được khai báo bằng từ khóa **final**, nhưng sau khi khởi tạo không bị gán lại. Khái niệm này cho phép lambda và lớp cục bộ sử dụng biến mà không cần viết **final** tường minh.
+A local variable or parameter is called **effectively final** if it is not declared with the **final** keyword, yet after initialization it is never reassigned. This concept allows lambdas and local classes to use the variable without explicitly writing **final**.
 
 ~~~java
 int multiplier = 2;
@@ -427,9 +427,9 @@ java.util.function.IntUnaryOperator scale =
 System.out.println(scale.applyAsInt(5)); // 10
 ~~~
 
-**multiplier** là effectively final vì sau khi khởi tạo bằng 2, chương trình không gán lại biến này.
+**multiplier** is effectively final because after being initialized to 2, the program does not reassign this variable.
 
-Nếu thêm phép gán lại:
+If a reassignment is added:
 
 ~~~java
 int multiplier = 2;
@@ -439,13 +439,13 @@ java.util.function.IntUnaryOperator scale =
         value -> value * multiplier;
 ~~~
 
-Mã trên không biên dịch được vì **multiplier** đã bị gán lại và không còn effectively final. Biến cục bộ hoặc tham số được lambda sử dụng phải là **final** hoặc **effectively final**.
+The code above does not compile because **multiplier** was reassigned and is no longer effectively final. A local variable or parameter used by a lambda must be **final** or **effectively final**.
 
-Quy tắc này áp dụng cho biến cục bộ và tham số được capture. Lambda vẫn có thể truy cập và thay đổi field thông qua đối tượng phù hợp; quy tắc effectively final của biến cục bộ không biến mọi field thành bất biến.
+This rule applies to captured local variables and parameters. A lambda can still access and mutate fields through an appropriate object; the effectively final rule for local variables does not make all fields immutable.
 
-## 6. Biến hằng và static final
+## 6. Constant variables and static final
 
-Một cách khai báo phổ biến cho giá trị cấu hình dùng chung là:
+A common declaration for shared configuration values is:
 
 ~~~java
 class Limits {
@@ -453,55 +453,55 @@ class Limits {
 }
 ~~~
 
-**static** cho biết field thuộc về lớp; **final** giới hạn việc gán field ở một lần khởi tạo. Theo quy ước đặt tên Java, các hằng thường được viết bằng chữ in hoa và phân tách từ bằng dấu gạch dưới.
+**static** indicates the field belongs to the class; **final** restricts field assignment to a single initialization. By Java naming conventions, constants are usually written in uppercase letters with words separated by underscores.
 
-Cần phân biệt field **static final** với *compile-time constant* (hằng số thời điểm biên dịch). Một biến chỉ là constant variable theo định nghĩa của Java khi nó là biến **final** có kiểu nguyên thủy hoặc **String**, được khởi tạo bằng biểu thức hằng tại thời điểm biên dịch.
+You should distinguish a **static final** field from a *compile-time constant*. A variable is a constant variable as defined by Java only when it is a **final** variable of primitive type or **String**, initialized with a compile-time constant expression.
 
-Ví dụ:
+Example:
 
 ~~~java
 static final int MAX_USERS = 500;
 static final String DEFAULT_LANGUAGE = "vi";
 ~~~
 
-Ngược lại, field **static final** có kiểu tham chiếu như **List** không phải hằng số thời điểm biên dịch chỉ vì có hai modifier này. Nó vẫn là một tham chiếu được khởi tạo một lần; đối tượng được tham chiếu có thể vẫn thay đổi nếu kiểu đối tượng cho phép.
+Conversely, a **static final** field of a reference type such as **List** is not a compile-time constant merely because it has these two modifiers. It is still a reference initialized once; the referenced object may remain mutable if its type allows it.
 
-## 7. Phân biệt phạm vi, thời gian tồn tại và quyền truy cập
+## 7. Distinguishing scope, lifetime, and accessibility
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Phạm vi (scope) | Tên biến được sử dụng ở vùng mã nguồn nào? | Biến cục bộ trong block **if** chỉ dùng trong block đó |
-| Thời gian tồn tại (lifetime) | Giá trị hoặc trạng thái biến tồn tại trong thời gian nào khi chương trình chạy? | Instance field gắn với vòng đời của đối tượng |
-| Quyền truy cập (accessibility) | Mã nguồn nào được phép truy cập thành viên? | Field **private** được truy cập trực tiếp trong phạm vi được Java cho phép |
+| Scope | In which region of source code can the variable name be used? | A local variable in an **if** block is only usable inside that block |
+| Lifetime | During what period does the variable's value or state exist while the program runs? | An instance field is tied to the lifecycle of the object |
+| Accessibility | Which source code is permitted to access the member? | A **private** field is accessed directly within the scope permitted by Java |
 
-Phạm vi là quy tắc của ngôn ngữ và được kiểm tra khi biên dịch. Thời gian tồn tại liên quan tới quá trình thực thi và quản lý bộ nhớ. Không nên suy luận rằng mọi biến cục bộ nhất thiết tương ứng với một ô nhớ cố định trên stack; trình biên dịch và JVM có thể tối ưu cách lưu trữ miễn giữ nguyên hành vi quan sát được của chương trình.
+Scope is a language rule and is checked at compile time. Lifetime relates to execution and memory management. You should not assume that every local variable necessarily corresponds to a fixed slot on the stack; the compiler and JVM may optimize storage as long as observable program behavior is preserved.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to handle |
 |---|---|---|
-| Đọc biến cục bộ trước khi gán | Biến cục bộ không có giá trị mặc định | Khởi tạo tại khai báo hoặc bảo đảm mọi nhánh đều gán trước khi đọc |
-| Gán lại biến **final** | Biến đã được khởi tạo hoặc gán trước đó | Chỉ gán một lần; nếu cần thay đổi giá trị, bỏ **final** |
-| Field có giá trị **null** ngoài dự kiến | Field tham chiếu nhận mặc định **null** nếu chưa được khởi tạo tường minh | Khởi tạo field hoặc kiểm tra dữ liệu trước khi sử dụng |
-| Không truy cập được biến sau block | Biến đã ra khỏi phạm vi khai báo | Khai báo biến ở block bao quanh nếu cần dùng ở phạm vi rộng hơn |
-| Dùng nhầm field thay cho tham số | Tham số hoặc biến cục bộ che khuất tên field | Dùng **this.fieldName** để tham chiếu field |
-| Lambda báo biến phải final hoặc effectively final | Biến cục bộ bị gán lại sau khi khởi tạo | Tạo giá trị ổn định để capture hoặc thiết kế lại phép tính |
-| Nghĩ rằng danh sách không thể thay đổi vì tham chiếu là final | **final** chỉ ngăn gán lại biến tham chiếu | Dùng kiểu hoặc API bất biến nếu cần bảo vệ nội dung đối tượng |
+| Reading a local variable before assignment | Local variables do not have default values | Initialize at declaration or ensure every branch assigns before reading |
+| Reassigning a **final** variable | The variable was already initialized or assigned earlier | Assign only once; if the value needs to change, remove **final** |
+| Unexpected **null** field value | Reference fields default to **null** if not explicitly initialized | Initialize the field or validate data before use |
+| Unable to access a variable after a block | The variable is out of its declaration scope | Declare the variable in an enclosing block if needed in a wider scope |
+| Mistakenly using a field instead of a parameter | A parameter or local variable shadows the field name | Use **this.fieldName** to reference the field |
+| Lambda reports variable must be final or effectively final | The local variable was reassigned after initialization | Create a stable value to capture or redesign the computation |
+| Assuming a list cannot change because its reference is final | **final** only prevents reassigning the reference variable | Use an immutable type or API if you need to protect the object's contents |
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Khởi tạo biến cục bộ gần nơi sử dụng để người đọc dễ xác định nguồn gốc giá trị.
-- Dùng phạm vi nhỏ nhất phù hợp với mục đích của biến để giảm trạng thái có thể bị thay đổi.
-- Dùng **final** khi một biến chỉ nên nhận một giá trị trong suốt phạm vi của nó; điều này thể hiện rõ ý định và giúp trình biên dịch kiểm tra.
-- Dùng **private final** cho field cần được thiết lập khi tạo đối tượng và không cần gán lại sau đó.
-- Phân biệt tham chiếu final với đối tượng bất biến khi thiết kế dữ liệu.
-- Khi một biến được lambda sử dụng, giữ nó effectively final nếu giá trị cần được capture ổn định.
+- Initialize local variables close to where they are used so readers can easily trace where the value comes from.
+- Use the smallest scope appropriate for the variable's purpose to reduce mutable state.
+- Use **final** when a variable should receive only one value throughout its scope; this expresses intent clearly and enables compiler checking.
+- Use **private final** for fields that must be set upon object creation and do not need reassignment afterward.
+- Distinguish final references from immutable objects when designing data.
+- When a variable is used by a lambda, keep it effectively final if the value needs to be stably captured.
 
-## 9. Ví dụ tổng hợp
+## 9. Comprehensive example
 
-Ví dụ sau kết hợp field, tham số, biến cục bộ, phạm vi block và **final**:
+The following example combines fields, parameters, local variables, block scope, and **final**:
 
 ~~~java
 class Order {
@@ -537,13 +537,13 @@ class Order {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **orderId** và **itemCount** là instance field **final**, được khởi tạo trong constructor.
-- **MAX_ITEMS** là field **static final** dùng chung cho lớp.
-- **orderId** và **itemCount** trong constructor là tham số; **this.orderId** và **this.itemCount** chỉ field.
-- **baseUnits** là biến cục bộ **final**, được gán một lần.
-- **totalUnits** là biến cục bộ có thể được gán lại khi cần giới hạn số lượng.
-- **excess** chỉ có phạm vi trong block **if** và không thể được sử dụng sau khi block kết thúc.
+- **orderId** and **itemCount** are **final** instance fields, initialized in the constructor.
+- **MAX_ITEMS** is a **static final** field shared by the class.
+- **orderId** and **itemCount** in the constructor are parameters; **this.orderId** and **this.itemCount** refer to the fields.
+- **baseUnits** is a **final** local variable, assigned once.
+- **totalUnits** is a local variable that can be reassigned when clamping the quantity.
+- **excess** is only in scope inside the **if** block and cannot be used after the block ends.
 
-Khi đọc hoặc viết mã Java, hãy xác định biến thuộc loại nào, tên của nó có phạm vi ở đâu, nó được khởi tạo khi nào và có được phép gán lại hay không. Với **final**, kiểm tra cả thời điểm gán ban đầu và mọi đường đi có thể gán biến để bảo đảm chương trình tuân thủ quy tắc của trình biên dịch Java 27.
+When reading or writing Java code, identify what kind of variable it is, where its name is in scope, when it is initialized, and whether it is allowed to be reassigned. With **final**, check both the initial assignment point and every possible assignment path to ensure the program complies with Java 27 compiler rules.

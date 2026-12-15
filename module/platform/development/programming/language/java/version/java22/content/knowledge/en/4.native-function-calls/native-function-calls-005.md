@@ -1,38 +1,38 @@
-# Truyền số nguyên, số thực, con trỏ và cấu trúc giữa Java với C
+# Passing Integers, Floats, Pointers, and Structs Between Java and C
 
-## Mục tiêu
+## Objective
 
-Khi Java cần gọi một hàm trong thư viện C, hai phía phải thống nhất cách biểu diễn tham số, giá trị trả về và địa chỉ bộ nhớ. Ví dụ, Java `int` phải được ánh xạ tới kiểu số nguyên C phù hợp; một con trỏ C phải được truyền như địa chỉ vùng nhớ; còn một `struct` phải được mô tả đúng kích thước, căn chỉnh và padding theo ABI của thư viện.
+When Java needs to call a function in a C library, both sides must agree on how parameters, return values, and memory addresses are represented. For example, a Java `int` must map to the appropriate C integer type; a C pointer must be passed as a memory address; and a `struct` must be described with the exact size, alignment, and padding required by the library's ABI.
 
-Foreign Function & Memory API (FFM) cung cấp các thành phần để thực hiện việc này:
+The Foreign Function & Memory API (FFM) provides the components to accomplish this:
 
-- `Linker`: kết nối Java với hàm native theo ABI của nền tảng.
-- `SymbolLookup`: tìm địa chỉ hàm trong thư viện native.
-- `FunctionDescriptor`: mô tả kiểu tham số và kiểu trả về của hàm C.
-- `ValueLayout`, `AddressLayout` và `StructLayout`: mô tả dữ liệu được truyền.
-- `MemorySegment` và `Arena`: biểu diễn, cấp phát và quản lý vùng nhớ.
+- `Linker`: connects Java to native functions according to the platform ABI.
+- `SymbolLookup`: looks up function addresses in a native library.
+- `FunctionDescriptor`: describes the parameter types and return type of a C function.
+- `ValueLayout`, `AddressLayout`, and `StructLayout`: describe the data being passed.
+- `MemorySegment` and `Arena`: represent, allocate, and manage memory regions.
 
-FFM API được hoàn thiện trong JDK 22 theo JEP 454 và vẫn là API chuẩn trong các JDK hiện đại. Bài học sử dụng API ổn định từ JDK 22 trở lên, với tài liệu Java SE 27 làm mốc tham chiếu hiện hành. Không cần bật preview.
+The FFM API was finalized in JDK 22 under JEP 454 and remains the standard API in modern JDKs. This lesson uses the stable API from JDK 22 onward, with the Java SE 27 documentation as the current reference baseline. No preview flags are needed.
 
-## Luồng gọi hàm C từ Java
+## Flow of Calling a C Function from Java
 
-Khi Java gọi một hàm native, thao tác này được gọi là *downcall*. Quy trình thường gồm các bước:
+When Java calls a native function, the operation is called a *downcall*. The workflow typically includes these steps:
 
-1. Lấy native linker phù hợp với hệ điều hành và kiến trúc đang chạy.
-2. Tìm địa chỉ hàm C trong thư viện.
-3. Mô tả chữ ký C bằng `FunctionDescriptor`.
-4. Tạo `MethodHandle` bằng `Linker.downcallHandle(...)`.
-5. Chuẩn bị vùng nhớ và tham số.
-6. Gọi `MethodHandle` với kiểu Java khớp chính xác với descriptor.
+1. Obtain the native linker matching the running operating system and architecture.
+2. Find the C function's address in the library.
+3. Describe the C signature using `FunctionDescriptor`.
+4. Create a `MethodHandle` via `Linker.downcallHandle(...)`.
+5. Prepare memory regions and arguments.
+6. Invoke the `MethodHandle` with Java types matching the descriptor exactly.
 
-Sơ đồ tổng quát:
+General diagram:
 
 ~~~text
 Java code
    |
    | Linker.nativeLinker()
    v
-Native Linker ---- SymbolLookup ----> địa chỉ hàm C
+Native Linker ---- SymbolLookup ----> C function address
    |
    | FunctionDescriptor
    v
@@ -40,31 +40,31 @@ Downcall MethodHandle
    |
    | primitive / MemorySegment
    v
-C function theo ABI của nền tảng
+C function per platform ABI
 ~~~
 
-Linker chịu trách nhiệm chuyển các giá trị Java sang quy ước gọi hàm native của nền tảng, chẳng hạn System V ABI trên Linux/x64 hoặc ABI tương ứng trên Windows. Mã Java vẫn phải mô tả đúng chữ ký của hàm C; linker không thể tự suy ra chữ ký chỉ từ tên symbol.
+The linker is responsible for translating Java values into the platform's native calling convention, such as the System V ABI on Linux/x64 or the corresponding ABI on Windows. Java code must still describe the C function's signature accurately; the linker cannot infer the signature from the symbol name alone.
 
-## Ánh xạ kiểu dữ liệu giữa C và Java
+## Mapping Data Types Between C and Java
 
-### Số nguyên và số thực
+### Integers and Floating-Point Numbers
 
-Các kiểu C cơ bản thường được ánh xạ qua `ValueLayout`:
+Fundamental C types are commonly mapped via `ValueLayout`:
 
-| Kiểu C | Layout thường dùng | Carrier Java |
+| C Type | Common Layout | Java Carrier |
 |---|---|---|
 | `_Bool` / `bool` | `ValueLayout.JAVA_BOOLEAN` | `boolean` |
 | `int8_t`, `char` | `ValueLayout.JAVA_BYTE` | `byte` |
 | `int16_t`, `short` | `ValueLayout.JAVA_SHORT` | `short` |
-| `int32_t`, `int` trên ABI có int 32 bit | `ValueLayout.JAVA_INT` | `int` |
-| `int64_t`, `long long` trên ABI có long long 64 bit | `ValueLayout.JAVA_LONG` | `long` |
+| `int32_t`, `int` on ABIs with 32-bit int | `ValueLayout.JAVA_INT` | `int` |
+| `int64_t`, `long long` on ABIs with 64-bit long long | `ValueLayout.JAVA_LONG` | `long` |
 | `float` | `ValueLayout.JAVA_FLOAT` | `float` |
 | `double` | `ValueLayout.JAVA_DOUBLE` | `double` |
-| Con trỏ như `char *`, `Point *` | `ValueLayout.ADDRESS` | `MemorySegment` |
+| Pointers such as `char *`, `Point *` | `ValueLayout.ADDRESS` | `MemorySegment` |
 
-Bảng trên mô tả các ánh xạ thường gặp. Khi làm việc với kiểu C phụ thuộc nền tảng như `long`, `size_t` hoặc `wchar_t`, không nên tự giả định kích thước. Hãy lấy layout chuẩn từ linker:
+The table above shows common mappings. When working with platform-dependent C types such as `long`, `size_t`, or `wchar_t`, do not assume their sizes. Retrieve canonical layouts from the linker:
 
-`int8_t` luôn là số nguyên có dấu 8 bit. Kiểu `char` của C cũng chiếm một byte, nhưng việc `char` là signed hay unsigned phụ thuộc implementation; nếu hợp đồng cần độ rộng và dấu rõ ràng, hãy dùng `int8_t` hoặc `uint8_t` trong header C.
+`int8_t` is always an 8-bit signed integer. C's `char` type also occupies one byte, but whether `char` is signed or unsigned is implementation-defined; if a contract requires an explicit width and signedness, use `int8_t` or `uint8_t` in the C header.
 
 ~~~java
 Linker linker = Linker.nativeLinker();
@@ -73,34 +73,34 @@ MemoryLayout cLong = linker.canonicalLayouts().get("long");
 MemoryLayout sizeT = linker.canonicalLayouts().get("size_t");
 ~~~
 
-Ví dụ, trên Linux/x64, C `long` và `size_t` thường có kích thước 8 byte; trên Windows/x64, C `long` thường có kích thước 4 byte trong khi `size_t` có kích thước 8 byte. Java `long` luôn có kích thước 8 byte, nên không thể dùng nó để thay thế mọi kiểu C `long` trên mọi nền tảng.
+For example, on Linux/x64, C `long` and `size_t` are typically 8 bytes; on Windows/x64, C `long` is typically 4 bytes while `size_t` is 8 bytes. Java `long` is always 8 bytes, so it cannot be used to substitute for C `long` across all platforms.
 
-Với các kiểu có độ rộng cố định như `int32_t`, `int64_t`, `float` và `double`, ánh xạ sẽ dễ dự đoán hơn. Các ví dụ chính trong bài dùng `int32_t` để tránh phụ thuộc vào kích thước của C `long`.
+With fixed-width types such as `int32_t`, `int64_t`, `float`, and `double`, mapping is more predictable. The main examples in this lesson use `int32_t` to avoid depending on the size of C `long`.
 
-### Kiểu unsigned
+### Unsigned Types
 
-C có các kiểu unsigned như `uint8_t`, `uint16_t`, `uint32_t` và `uint64_t`. Linker thường dùng cùng layout có độ rộng tương ứng với kiểu signed; Java carrier vẫn là `byte`, `short`, `int` hoặc `long`.
+C has unsigned types such as `uint8_t`, `uint16_t`, `uint32_t`, and `uint64_t`. The linker generally uses the same layout with the corresponding width as the signed type; the Java carrier remains `byte`, `short`, `int`, or `long`.
 
-Ví dụ, nếu đọc `uint32_t` qua `JAVA_INT`, giá trị bit được giữ nguyên nhưng một số giá trị lớn hơn `Integer.MAX_VALUE` sẽ xuất hiện dưới dạng số âm khi diễn giải như `int`. Có thể đổi cách diễn giải:
+For example, when reading a `uint32_t` via `JAVA_INT`, the bit pattern is preserved, though values greater than `Integer.MAX_VALUE` appear as negative numbers when interpreted as `int`. You can change the interpretation:
 
 ~~~java
 int raw = segment.get(ValueLayout.JAVA_INT, 0);
 long unsignedValue = Integer.toUnsignedLong(raw);
 ~~~
 
-Với `uint8_t` và `uint16_t`, dùng `Byte.toUnsignedInt` và `Short.toUnsignedInt`. Với `uint64_t`, `long` giữ nguyên 64 bit; nếu cần biểu diễn số dương vượt quá `Long.MAX_VALUE`, dùng phép toán unsigned của `Long` hoặc `BigInteger`.
+For `uint8_t` and `uint16_t`, use `Byte.toUnsignedInt` and `Short.toUnsignedInt`. For `uint64_t`, `long` preserves all 64 bits; if you need to represent positive numbers exceeding `Long.MAX_VALUE`, use `Long`'s unsigned operations or `BigInteger`.
 
-## Con trỏ C được biểu diễn bằng MemorySegment
+## C Pointers Are Represented by MemorySegment
 
-Một con trỏ C là địa chỉ vùng nhớ. Trong FFM, `ValueLayout.ADDRESS` mô tả giá trị địa chỉ và carrier Java tương ứng là `MemorySegment`.
+A C pointer is a memory address. In FFM, `ValueLayout.ADDRESS` describes an address value, and the corresponding Java carrier is `MemorySegment`.
 
-Ví dụ, hàm C nhận một con trỏ tới mảng số thực:
+For example, a C function taking a pointer to a floating-point array:
 
 ~~~c
 void scale_values(float *values, int32_t length, float factor);
 ~~~
 
-Trong Java, vùng dữ liệu được cấp phát bằng `Arena`; `MemorySegment` được truyền vào vị trí con trỏ:
+In Java, the data region is allocated with an `Arena`; the `MemorySegment` is passed into the pointer slot:
 
 ~~~java
 try (Arena arena = Arena.ofConfined()) {
@@ -112,11 +112,11 @@ try (Arena arena = Arena.ofConfined()) {
     values.set(ValueLayout.JAVA_FLOAT, 4, 2.5f);
     values.set(ValueLayout.JAVA_FLOAT, 8, 3.5f);
 
-    // values được truyền vào hàm C có tham số float*.
+    // values is passed to a C function with a float* parameter.
 }
 ~~~
 
-Có thể gắn layout đích vào address layout khi biết kiểu và kích thước vùng nhớ mà con trỏ trỏ tới:
+You can attach a target layout to an address layout when the type and size of the memory region pointed to are known:
 
 ~~~java
 AddressLayout floatArrayPointer = ValueLayout.ADDRESS.withTargetLayout(
@@ -124,22 +124,22 @@ AddressLayout floatArrayPointer = ValueLayout.ADDRESS.withTargetLayout(
 );
 ~~~
 
-Layout đích giúp mô tả dữ liệu mà con trỏ tham chiếu. Nó không cấp phát vùng nhớ và cũng không chứng minh rằng địa chỉ native thực sự hợp lệ; lập trình viên vẫn phải bảo đảm segment đủ lớn và còn sống trong suốt thời gian gọi.
+The target layout helps describe the data referenced by the pointer. It does not allocate memory, nor does it prove that the native address is actually valid; the developer must still ensure the segment is large enough and stays alive throughout the call.
 
-Nếu con trỏ là con trỏ tới một struct, dùng target layout là struct tương ứng:
+If the pointer points to a struct, use the corresponding struct as the target layout:
 
 ~~~java
 AddressLayout pointPointer =
     ValueLayout.ADDRESS.withTargetLayout(POINT_LAYOUT);
 ~~~
 
-Khi C nhận một con trỏ có thể là null, Java có thể truyền `MemorySegment.NULL` nếu hợp đồng hàm cho phép. Không truyền null cho hàm yêu cầu con trỏ hợp lệ.
+When C accepts a nullable pointer, Java can pass `MemorySegment.NULL` if the function contract permits it. Do not pass null to functions requiring a valid pointer.
 
-## StructLayout mô tả struct C
+## StructLayout Describes C Structs
 
-Các kiểu dữ liệu tổng hợp như `struct` trong C được mô tả bằng `StructLayout`, một dạng `GroupLayout`. Mỗi trường là một layout thành viên. Các trường phải xuất hiện đúng thứ tự, kích thước, căn chỉnh và padding giống cấu trúc C đã biên dịch.
+Composite data types like `struct` in C are described using `StructLayout`, a form of `GroupLayout`. Each field is a member layout. Fields must appear in the exact order, sizes, alignment, and padding as the compiled C struct.
 
-Ví dụ C:
+C example:
 
 ~~~c
 #include <stdint.h>
@@ -156,7 +156,7 @@ typedef struct Point {
 } Point;
 ~~~
 
-Layout tương ứng trong Java:
+Corresponding layout in Java:
 
 ~~~java
 static final StructLayout POINT_LAYOUT = MemoryLayout.structLayout(
@@ -165,7 +165,7 @@ static final StructLayout POINT_LAYOUT = MemoryLayout.structLayout(
 ).withName("Point");
 ~~~
 
-Cấu trúc này có kích thước 8 byte và căn chỉnh 4 byte trên ABI thông thường. Hai trường nằm tại offset 0 và 4. Có thể truy cập theo tên thay vì hard-code offset:
+This structure is 8 bytes in size and 4-byte aligned on common ABIs. The two fields reside at offsets 0 and 4. You can access them by name rather than hard-coding offsets:
 
 ~~~java
 static final VarHandle POINT_X =
@@ -180,9 +180,9 @@ static void setPoint(MemorySegment point, int x, int y) {
 }
 ~~~
 
-### Padding phải khớp với ABI
+### Padding Must Match the ABI
 
-Không được giả định `structLayout(...)` tự chèn padding như compiler C. Ví dụ:
+Do not assume `structLayout(...)` automatically inserts padding like a C compiler. For example:
 
 ~~~c
 struct Sample {
@@ -191,7 +191,7 @@ struct Sample {
 };
 ~~~
 
-Trên ABI phổ biến, `value` cần căn chỉnh 4 byte nên có 3 byte đệm sau `kind`. Layout phải mô tả khoảng đệm đó:
+On common ABIs, `value` requires 4-byte alignment, so there are 3 bytes of padding after `kind`. The layout must describe that padding:
 
 ~~~java
 static final StructLayout SAMPLE_LAYOUT = MemoryLayout.structLayout(
@@ -201,31 +201,31 @@ static final StructLayout SAMPLE_LAYOUT = MemoryLayout.structLayout(
 ).withName("Sample");
 ~~~
 
-Vị trí trường:
+Field positions:
 
-| Thành phần | Offset | Kích thước |
+| Member | Offset | Size |
 |---|---:|---:|
 | `kind` | 0 | 1 byte |
-| Padding | 1 | 3 byte |
-| `value` | 4 | 4 byte |
+| Padding | 1 | 3 bytes |
+| `value` | 4 | 4 bytes |
 
-Struct có kích thước 8 byte và căn chỉnh 4 byte. Với cấu trúc phức tạp hơn, có thể cần padding giữa các trường và padding ở cuối để kích thước của mỗi phần tử trong mảng là bội số của căn chỉnh struct.
+The struct is 8 bytes in size and 4-byte aligned. For more complex structures, padding between fields and trailing padding may be required so that the size of each element in an array is a multiple of the struct's alignment.
 
-Hãy đối chiếu header C, compiler, kiến trúc và ABI thực tế. Ví dụ về padding chỉ đúng với các giả định nền tảng đã nêu; không sao chép layout của một nền tảng sang nền tảng khác nếu chưa xác minh.
+Cross-check the actual C header, compiler, architecture, and ABI. Padding examples are only accurate under the stated platform assumptions; do not copy one platform's layout to another without verification.
 
-## Truyền struct bằng con trỏ và truyền struct theo giá trị
+## Passing Structs by Pointer vs. Passing Structs by Value
 
-C có thể nhận struct theo hai cách:
+C can accept a struct in two ways:
 
 ~~~c
 void move_point(Point *point, int32_t dx, int32_t dy);
 int32_t point_manhattan(Point point);
 ~~~
 
-- `Point *point`: hàm nhận địa chỉ và có thể sửa trực tiếp vùng nhớ của struct.
-- `Point point`: hàm nhận một bản sao struct theo quy ước gọi hàm C.
+- `Point *point`: the function receives an address and can modify the struct's memory directly.
+- `Point point`: the function receives a copy of the struct according to C calling conventions.
 
-Cả hai đều có thể được mô tả bằng FFM. Trường hợp con trỏ dùng `ADDRESS` với target layout; trường hợp truyền theo giá trị dùng trực tiếp `POINT_LAYOUT` trong `FunctionDescriptor`.
+Both can be described with FFM. The pointer case uses `ADDRESS` with a target layout; the pass-by-value case uses `POINT_LAYOUT` directly in `FunctionDescriptor`.
 
 ~~~java
 FunctionDescriptor movePointDescriptor = FunctionDescriptor.ofVoid(
@@ -240,11 +240,11 @@ FunctionDescriptor manhattanDescriptor = FunctionDescriptor.of(
 );
 ~~~
 
-Với group layout làm tham số, carrier Java là `MemorySegment`. Với group layout làm giá trị trả về, downcall handle cần thêm một tham số `SegmentAllocator` ở đầu để cấp phát vùng nhớ chứa struct kết quả. Không phải mọi hình dạng struct đều được mọi ABI hỗ trợ; linker có thể từ chối layout không phù hợp quy tắc gọi hàm của nền tảng.
+With a group layout as a parameter, the Java carrier is `MemorySegment`. With a group layout as a return value, the downcall handle requires an additional leading `SegmentAllocator` parameter to allocate memory holding the resulting struct. Not all struct shapes are supported by all ABIs; the linker may reject layouts that do not conform to the platform's calling rules.
 
-## Ví dụ hoàn chỉnh: Java gọi thư viện C
+## Complete Example: Java Calling a C Library
 
-Ví dụ gồm số nguyên, số thực, mảng con trỏ và struct. Mã C:
+The example covers integers, floating-point numbers, pointer arrays, and structs. C code:
 
 ~~~c
 #include <stdint.h>
@@ -289,7 +289,7 @@ NATIVE_API Point translate_point(Point point, int32_t dx, int32_t dy) {
 }
 ~~~
 
-Mã Java:
+Java code:
 
 ~~~java
 import java.lang.foreign.AddressLayout;
@@ -336,7 +336,7 @@ public class NativeCallExample {
     public static void main(String[] args) throws Throwable {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Truyền đường dẫn tới thư viện native làm đối số đầu tiên"
+                "Pass the path to the native library as the first argument"
             );
         }
 
@@ -413,10 +413,10 @@ public class NativeCallExample {
             int x = (int) POINT_X.get(point, 0L);
             int y = (int) POINT_Y.get(point, 0L);
 
-            // Tham số struct được truyền theo giá trị.
+            // Struct parameter passed by value.
             int manhattan = (int) pointManhattan.invokeExact(point);
 
-            // Struct trả về theo giá trị cần SegmentAllocator ở đầu.
+            // Struct returned by value requires a leading SegmentAllocator.
             MemorySegment translated = (MemorySegment)
                 translatePoint.invokeExact(
                     (SegmentAllocator) arena,
@@ -444,7 +444,7 @@ public class NativeCallExample {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 add_i32 = 42
@@ -456,9 +456,9 @@ point_manhattan = 29
 translated point = (16, 25)
 ~~~
 
-Ví dụ thể hiện các kiểu truyền dữ liệu:
+The example demonstrates the data passing styles:
 
-| Hàm C | Kiểu tham số / trả về | Biểu diễn trong Java |
+| C Function | Parameter / Return Types | Java Representation |
 |---|---|---|
 | `add_i32` | `int32_t, int32_t -> int32_t` | `int, int -> int` |
 | `multiply_f32` | `float, float -> float` | `float, float -> float` |
@@ -468,9 +468,9 @@ Ví dụ thể hiện các kiểu truyền dữ liệu:
 | `point_manhattan` | `Point -> int32_t` | `MemorySegment -> int` |
 | `translate_point` | `Point, int32_t, int32_t -> Point` | `SegmentAllocator, MemorySegment, int, int -> MemorySegment` |
 
-## Biên dịch thư viện C và chạy Java
+## Compiling the C Library and Running Java
 
-Lưu mã C thành `native_demo.c`. Tạo thư viện dùng chung theo hệ điều hành:
+Save the C code as `native_demo.c`. Build a shared library for your operating system:
 
 ~~~bash
 # Linux
@@ -479,17 +479,17 @@ cc -std=c11 -fPIC -shared -o libnative_demo.so native_demo.c
 # macOS
 cc -std=c11 -dynamiclib -o libnative_demo.dylib native_demo.c
 
-# Windows (Developer Command Prompt của Visual Studio)
+# Windows (Visual Studio Developer Command Prompt)
 cl /LD native_demo.c /link /OUT:native_demo.dll
 ~~~
 
-Lưu mã Java thành `NativeCallExample.java`, sau đó biên dịch bằng JDK 22 trở lên:
+Save the Java code as `NativeCallExample.java`, then compile with JDK 22 or later:
 
 ~~~bash
 javac NativeCallExample.java
 ~~~
 
-Chạy với đường dẫn tới thư viện vừa tạo:
+Run with the path to the generated library:
 
 ~~~bash
 # Windows
@@ -502,50 +502,50 @@ java --enable-native-access=ALL-UNNAMED NativeCallExample ./libnative_demo.so
 java --enable-native-access=ALL-UNNAMED NativeCallExample ./libnative_demo.dylib
 ~~~
 
-`--enable-native-access=ALL-UNNAMED` bật native access cho mã chạy trên classpath. Nếu ứng dụng chạy trên module path, hãy bật native access cho đúng tên module, ví dụ `--enable-native-access=com.example.app`.
+`--enable-native-access=ALL-UNNAMED` enables native access for code running on the classpath. If the application runs on the module path, enable native access for the exact module name, such as `--enable-native-access=com.example.app`.
 
-## Quy tắc quan trọng về ABI và an toàn
+## Important Rules on ABI and Safety
 
-### FunctionDescriptor phải khớp tuyệt đối với hàm C
+### FunctionDescriptor Must Match the C Function Exactly
 
-`FunctionDescriptor` mô tả số lượng, thứ tự, kích thước và kiểu của mọi tham số cũng như giá trị trả về. Linker không đọc được prototype từ symbol để tự kiểm tra descriptor. Nếu khai báo sai kiểu, sai thứ tự hoặc sai ABI, lời gọi có thể gây hành vi không xác định, hỏng bộ nhớ hoặc làm JVM dừng đột ngột.
+`FunctionDescriptor` describes the count, order, size, and type of every parameter as well as the return value. The linker cannot read the prototype from the symbol to validate the descriptor automatically. If you declare the wrong type, wrong order, or wrong ABI, the call can cause undefined behavior, memory corruption, or abrupt JVM termination.
 
-Hãy đối chiếu prototype trong header C và layout thực tế. Không dùng `JAVA_LONG` thay cho C `long` trên mọi nền tảng; dùng `Linker.canonicalLayouts()` cho các kiểu ABI phụ thuộc nền tảng.
+Verify the prototype in the C header and the actual layout. Do not use `JAVA_LONG` in place of C `long` across all platforms; use `Linker.canonicalLayouts()` for platform-dependent ABI types.
 
-### Con trỏ và vòng đời bộ nhớ
+### Pointers and Memory Lifetime
 
-- Vùng nhớ truyền qua con trỏ phải còn sống trong suốt lời gọi native.
-- Không đóng arena khi hàm C còn đang sử dụng segment.
-- Nếu C lưu con trỏ để sử dụng sau khi hàm trả về, vùng nhớ Java phải có vòng đời đủ dài; không dùng confined arena ngắn hạn.
-- Khi hàm C trả về con trỏ, Java thường nhận một segment có kích thước 0 và không tự biết vùng nhớ dài bao nhiêu hoặc ai chịu trách nhiệm giải phóng. Chỉ tạo segment có kích thước lớn hơn khi đã biết chắc kích thước và vòng đời từ hợp đồng native.
-- Nếu descriptor của giá trị trả về dùng `ADDRESS.withTargetLayout(layout)`, segment kết quả được gán kích thước theo `layout.byteSize()`. Layout đích vẫn phải đúng với vùng nhớ thật.
-- Nếu C cấp phát bằng `malloc`, phải giải phóng bằng hàm giải phóng tương ứng của thư viện, chẳng hạn `free`; không để Java tự đóng một vùng nhớ mà C đang sở hữu.
-- Dùng `MemorySegment.NULL` chỉ khi API C cho phép con trỏ null.
+- Memory passed via a pointer must remain alive throughout the native call.
+- Do not close the arena while the C function is still using the segment.
+- If C stores a pointer for use after returning, the Java memory must have a sufficiently long lifetime; do not use a short-lived confined arena.
+- When a C function returns a pointer, Java typically receives a segment of size 0 and does not automatically know how long the memory region is or who is responsible for freeing it. Only create a larger segment when the exact size and lifetime are known from the native contract.
+- If the return value's descriptor uses `ADDRESS.withTargetLayout(layout)`, the resulting segment is assigned a size according to `layout.byteSize()`. The target layout must still match the real memory region.
+- If C allocates with `malloc`, it must be freed using the library's corresponding deallocation function, such as `free`; do not let Java close a memory region owned by C.
+- Use `MemorySegment.NULL` only when the C API allows null pointers.
 
-### Native access là quyền cần bật
+### Native Access Permission Must Be Enabled
 
-Một số thao tác FFM là restricted methods, trong đó có `Linker.downcallHandle`, `Linker.upcallStub`, `SymbolLookup.libraryLookup` và `AddressLayout.withTargetLayout`. Chúng có thể làm JVM crash hoặc gây memory corruption nếu chữ ký, địa chỉ hoặc layout đích không chính xác.
+Several FFM operations are restricted methods, including `Linker.downcallHandle`, `Linker.upcallStub`, `SymbolLookup.libraryLookup`, and `AddressLayout.withTargetLayout`. They can crash the JVM or cause memory corruption if the signature, address, or target layout is inaccurate.
 
-Từ JDK 24, mặc định runtime cảnh báo khi module thực hiện native access mà chưa được bật quyền. Tài liệu hiện hành khuyến nghị bật quyền tường minh bằng `--enable-native-access`; trong các phiên bản tương lai, truy cập native không được bật sẽ bị từ chối theo mặc định. Hãy chỉ cấp quyền cho module thực sự cần gọi native.
+Starting in JDK 24, the runtime warns by default when a module performs native access without permission enabled. Current documentation recommends explicitly enabling permission via `--enable-native-access`; in future releases, ungranted native access will be denied by default. Grant permission only to modules that actually need to call native code.
 
-### Hàm C có số lượng tham số biến đổi
+### Variadic C Functions
 
-Các hàm variadic như `printf(const char *format, ...)` có quy tắc gọi hàm đặc biệt. FFM yêu cầu mô tả dạng lời gọi đã chuyên biệt hóa và cung cấp `Linker.Option.firstVariadicArg(index)`. Các tham số variadic cũng chịu default argument promotions của C; ví dụ `float` được nâng thành `double`. Không dùng descriptor của hàm variadic như thể đó là hàm có chữ ký cố định.
+Variadic functions like `printf(const char *format, ...)` have special calling rules. FFM requires describing a specialized call form and supplying `Linker.Option.firstVariadicArg(index)`. Variadic arguments are also subject to C's default argument promotions; for example, `float` is promoted to `double`. Do not use a variadic function's descriptor as if it were a fixed-signature function.
 
-## Chọn cách truyền dữ liệu
+## Choosing How to Pass Data
 
-| Nhu cầu | C | Java / FFM |
+| Need | C | Java / FFM |
 |---|---|---|
-| Truyền số nguyên 32 bit | `int32_t` | `JAVA_INT`, carrier `int` |
-| Truyền số thực 32 bit | `float` | `JAVA_FLOAT`, carrier `float` |
-| Truyền số thực 64 bit | `double` | `JAVA_DOUBLE`, carrier `double` |
-| Truyền con trỏ tới mảng | `float *` | `ADDRESS` và `MemorySegment` |
-| Truyền con trỏ tới struct | `Point *` | `ADDRESS.withTargetLayout(POINT_LAYOUT)` |
-| Truyền struct theo giá trị | `Point` | `StructLayout` trong `FunctionDescriptor` |
-| Trả về struct theo giá trị | `Point` | Group layout và `SegmentAllocator` |
-| Truyền kiểu phụ thuộc ABI | `long`, `size_t` | `Linker.canonicalLayouts()` |
+| Pass 32-bit integer | `int32_t` | `JAVA_INT`, carrier `int` |
+| Pass 32-bit float | `float` | `JAVA_FLOAT`, carrier `float` |
+| Pass 64-bit float | `double` | `JAVA_DOUBLE`, carrier `double` |
+| Pass pointer to array | `float *` | `ADDRESS` and `MemorySegment` |
+| Pass pointer to struct | `Point *` | `ADDRESS.withTargetLayout(POINT_LAYOUT)` |
+| Pass struct by value | `Point` | `StructLayout` in `FunctionDescriptor` |
+| Return struct by value | `Point` | Group layout and `SegmentAllocator` |
+| Pass ABI-dependent type | `long`, `size_t` | `Linker.canonicalLayouts()` |
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454 – Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [Foreign Function and Memory API – Oracle Java SE 27](https://docs.oracle.com/en/java/javase/27/core/foreign-function-and-memory-api.html)
@@ -555,4 +555,3 @@ Các hàm variadic như `printf(const char *format, ...)` có quy tắc gọi h�
 - [SymbolLookup – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/SymbolLookup.html)
 - [ValueLayout – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/ValueLayout.html)
 - [Restricted Methods – Oracle Java SE 27](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html)
-

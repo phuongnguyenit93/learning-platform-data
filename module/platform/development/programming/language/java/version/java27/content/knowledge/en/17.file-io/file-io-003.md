@@ -1,37 +1,37 @@
-# Duyệt cây thư mục và đóng stream tài nguyên đúng cách trong Java 27
+# Traversing Directory Trees and Properly Closing Resource Streams in Java 27
 
-Khi ứng dụng Java cần tìm tệp theo phần mở rộng, thống kê dung lượng một thư mục, quét cấu trúc dự án hoặc xử lý nhiều tệp nhật ký, ta phải giải quyết **hai vấn đề độc lập**:
+When a Java application needs to find files by extension, calculate the size of a directory, scan a project structure, or process multiple log files, two **independent problems** must be solved:
 
-1. Duyệt đúng phạm vi tệp/thư mục và xử lý các điều kiện của hệ thống tệp: cấp con, độ sâu, quyền truy cập, liên kết tượng trưng (*symbolic link*) và lỗi I/O.
-2. Quản lý vòng đời của những tài nguyên mở trong lúc duyệt. Một `Stream<Path>` lấy từ `Files.walk(...)` không chỉ là chuỗi phần tử trong bộ nhớ: nó có thể đang giữ các **directory handle** cần đóng.
+1. Traversing the exact scope of files/directories and handling file system conditions: subdirectories, depth, access permissions, *symbolic links*, and I/O errors.
+2. Managing the lifecycle of resources opened during traversal. A `Stream<Path>` obtained from `Files.walk(...)` is not merely an in-memory sequence of elements: it may hold **directory handles** that must be closed.
 
-Trong **Java 27**, API `java.nio.file`, `Files.list`, `Files.walk`, `Files.find`, `Files.walkFileTree` và `DirectoryStream` là những lựa chọn Java SE chính thức. Bài này tập trung vào API còn áp dụng hiện nay, không dựa vào những cơ chế duyệt tệp cũ hoặc tính năng preview.
+In **Java 27**, the `java.nio.file` APIs—`Files.list`, `Files.walk`, `Files.find`, `Files.walkFileTree`, and `DirectoryStream`—are the official Java SE choices. This article focuses on currently applicable APIs without relying on legacy file-traversal mechanisms or preview features.
 
-## 1. Bản đồ các API: chọn đúng công cụ
+## 1. API Map: Choosing the Right Tool
 
-| Nhu cầu | API | Duyệt bao nhiêu cấp? | Có tài nguyên cần đóng? |
+| Need | API | How many levels traversed? | Are there resources to close? |
 | --- | --- | --- | --- |
-| Xem các mục ngay bên trong một thư mục | `Files.list(dir)` | Một cấp; **không** bao gồm chính `dir` | **Có**: `Stream<Path>`, dùng try-with-resources |
-| Duyệt thư mục có bộ lọc glob đơn giản | `Files.newDirectoryStream(dir, "*.csv")` | Một cấp | **Có**: `DirectoryStream<Path>` |
-| Duyệt thư mục con và kết hợp Stream operations | `Files.walk(root)` | Đệ quy, bao gồm `root` | **Có**: `Stream<Path>` |
-| Giới hạn mức duyệt | `Files.walk(root, maxDepth)` | Từ `0` đến `maxDepth` | **Có**: `Stream<Path>` |
-| Tìm tệp khi muốn dùng cả thuộc tính đã đọc trong lúc duyệt | `Files.find(root, maxDepth, matcher)` | Đệ quy, lọc theo `Path` và `BasicFileAttributes` | **Có**: `Stream<Path>` |
-| Duyệt điều khiển từng thư mục, xử lý lỗi, có callback trước/sau thư mục | `Files.walkFileTree(root, visitor)` | Đệ quy; có overload giới hạn độ sâu | **Không có Stream trả về**: API tự quản lý việc đóng thư mục trong traversal |
-| Đọc từng dòng của một tệp dưới dạng Stream | `Files.lines(path, charset)` | Đọc nội dung **một tệp**, không phải duyệt cây | **Có**: `Stream<String>` giữ tài nguyên tệp |
+| View items directly inside a directory | `Files.list(dir)` | One level; **excludes** `dir` itself | **Yes**: `Stream<Path>`, use try-with-resources |
+| Traverse a directory with simple glob filtering | `Files.newDirectoryStream(dir, "*.csv")` | One level | **Yes**: `DirectoryStream<Path>` |
+| Traverse subdirectories and combine Stream operations | `Files.walk(root)` | Recursive, includes `root` | **Yes**: `Stream<Path>` |
+| Limit traversal depth | `Files.walk(root, maxDepth)` | From `0` to `maxDepth` | **Yes**: `Stream<Path>` |
+| Find files using attributes already read during traversal | `Files.find(root, maxDepth, matcher)` | Recursive, filters by `Path` and `BasicFileAttributes` | **Yes**: `Stream<Path>` |
+| Control per-directory traversal, error handling, pre/post callbacks | `Files.walkFileTree(root, visitor)` | Recursive; has a depth-limited overload | **No Stream returned**: the API manages closing directories during traversal |
+| Read lines of a single file as a Stream | `Files.lines(path, charset)` | Reads content of **one file**, not tree traversal | **Yes**: `Stream<String>` holding a file resource |
 
-`Path` (trong `java.nio.file`) biểu diễn đường dẫn, không mặc nhiên đảm bảo mục tiêu còn tồn tại hoặc có thể đọc tại thời điểm sử dụng. `Files` là lớp cung cấp thao tác tệp/thư mục tương ứng. Thứ tự các mục trả về trong một thư mục **không được API cam kết là thứ tự tên**; hãy sắp xếp tường minh khi bài toán cần kết quả ổn định.
+`Path` (in `java.nio.file`) represents a path; it does not implicitly guarantee that the target still exists or is readable at the time of use. `Files` is the class providing the corresponding file/directory operations. The order of entries returned within a directory is **not guaranteed by the API to be alphabetical**; sort explicitly when your problem requires stable output.
 
-## 2. Vì sao Stream từ hệ thống tệp phải được đóng?
+## 2. Why Must Streams from the File System Be Closed?
 
-`java.util.stream.Stream` kế thừa `AutoCloseable` thông qua `BaseStream`. Tuy nhiên, không phải **mọi** Stream đều gắn với tài nguyên ngoài JVM.
+`java.util.stream.Stream` extends `AutoCloseable` through `BaseStream`. However, not **every** Stream is tied to an external resource outside the JVM.
 
-- `List.of(1, 2).stream()` hoặc `Stream.of(...)` thường không sở hữu file descriptor/directory handle; việc gọi `close()` sau một terminal operation không phải yêu cầu quản lý file handle.
-- `Files.list(...)`, `Files.walk(...)` và `Files.find(...)` có thể giữ **directory handle** trong quá trình duyệt.
-- `Files.lines(...)` giữ tài nguyên để đọc tệp theo kiểu lazy.
+- `List.of(1, 2).stream()` or `Stream.of(...)` generally do not own file descriptors or directory handles; calling `close()` after a terminal operation is not a file-handle management requirement.
+- `Files.list(...)`, `Files.walk(...)`, and `Files.find(...)` may hold open **directory handles** during traversal.
+- `Files.lines(...)` holds a file resource to read lines lazily.
 
-**Lệnh terminal như `count()`, `toList()`, `findFirst()`, `forEach()` không tự đảm bảo gọi `close()`.** Ngay cả khi đã dùng hết phần tử, không nên chờ garbage collector giải phóng tài nguyên này.
+**Terminal operations such as `count()`, `toList()`, `findFirst()`, and `forEach()` do not guarantee calling `close()`.** Even after all elements are consumed, do not wait for the garbage collector to release these resources.
 
-### 2.1. Mẫu chuẩn: try-with-resources
+### 2.1. Standard Pattern: try-with-resources
 
 ```java
 import java.io.IOException;
@@ -45,20 +45,20 @@ public class DirectoryCountDemo {
 
         try (Stream<Path> entries = Files.list(dir)) {
             long count = entries.count();
-            System.out.println("Số mục trực tiếp: " + count);
-        } // entries.close() được gọi tự động
+            System.out.println("Direct entries: " + count);
+        } // entries.close() is called automatically
     }
 }
 ```
 
-**Cách chạy** (từ thư mục có file nguồn): biên dịch bằng JDK 27, rồi chạy `java DirectoryCountDemo` hoặc truyền một đường dẫn thư mục làm đối số. `Files.list` đếm **các mục trực tiếp** trong thư mục; không tính các mục nằm sâu ở các thư mục con.
+**How to run** (from the directory containing the source file): compile with JDK 27, then run `java DirectoryCountDemo` or pass a directory path as an argument. `Files.list` counts **direct entries** in the directory; it does not count items deeper in subdirectories.
 
-Vì `Stream` là `AutoCloseable`, cú pháp `try (...)` bảo đảm gọi `close()` sau khi khối kết thúc bình thường, sau `return` hoặc khi có exception. Với Stream từ `Files.walk` và `Files.find`, đây cũng là mẫu bắt buộc nên ưu tiên.
+Because `Stream` is `AutoCloseable`, the `try (...)` syntax guarantees `close()` is invoked after the block completes normally, after a `return`, or when an exception is thrown. For Streams from `Files.walk` and `Files.find`, this is also the mandatory pattern to prefer.
 
-### 2.2. Ví dụ rò rỉ tài nguyên cần tránh
+### 2.2. Resource Leak Example to Avoid
 
 ```java
-// KHÔNG NÊN: không quản lý việc đóng Stream do Files.walk mở.
+// AVOID: does not manage closing the Stream opened by Files.walk.
 static long countFilesUnsafe(Path root) throws IOException {
     return Files.walk(root)
             .filter(Files::isRegularFile)
@@ -66,7 +66,7 @@ static long countFilesUnsafe(Path root) throws IOException {
 }
 ```
 
-Dù `count()` tiêu thụ hết Stream, cách viết trên không xác nhận việc đóng các directory handle. Phiên bản an toàn:
+Even though `count()` consumes the entire Stream, this code does not ensure directory handles are closed. Safe version:
 
 ```java
 static long countFiles(Path root) throws IOException {
@@ -76,9 +76,9 @@ static long countFiles(Path root) throws IOException {
 }
 ```
 
-Tên method `countFilesUnsafe` ở đây chỉ dùng để minh họa **mẫu sai cần tránh**, không phải mẫu khuyến khích sử dụng.
+The method name `countFilesUnsafe` here is only used to illustrate the **bad pattern to avoid**, not a recommended pattern.
 
-### 2.3. Kết thúc sớm vẫn phải đóng
+### 2.3. Early Termination Still Requires Closing
 
 ```java
 static java.util.Optional<Path> firstLog(Path root) throws IOException {
@@ -92,13 +92,13 @@ static java.util.Optional<Path> firstLog(Path root) throws IOException {
 }
 ```
 
-`findFirst()` có thể dừng duyệt ngay khi gặp một tệp khớp, trong khi vẫn còn thư mục chưa duyệt. Khối `try` đóng tài nguyên kể cả khi pipeline dừng sớm. Kết quả trả về là một `Optional<Path>` độc lập với Stream đã đóng; nó không phải là nội dung tệp và **không bảo đảm tệp còn tồn tại** khi caller sử dụng `Path` sau đó.
+`findFirst()` can stop traversal as soon as a matching file is found, while other directories remain unvisited. The `try` block closes the resource even when the pipeline stops early. The return value is an `Optional<Path>` independent of the closed Stream; it is not the file's contents and **does not guarantee the file still exists** when the caller later uses the `Path`.
 
-## 3. Files.list: duyệt một cấp, không đệ quy
+## 3. Files.list: Single-Level, Non-Recursive Traversal
 
-`Files.list(dir)` trả một `Stream<Path>` chứa các mục **nằm ngay bên trong** `dir`, bao gồm tệp và thư mục con; nó không tự đi sâu và không trả `dir` như một phần tử.
+`Files.list(dir)` returns a `Stream<Path>` containing entries **directly inside** `dir`, including files and subdirectories; it does not descend further and does not emit `dir` itself as an element.
 
-Ví dụ chỉ hiển thị các tệp thông thường nằm trực tiếp trong một thư mục:
+Example showing only regular files directly inside a directory:
 
 ```java
 // File: ListFilesDemo.java
@@ -125,17 +125,17 @@ public class ListFilesDemo {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)` chỉ nhận **tệp thông thường**, không xử lý link dẫn tới tệp như chính tệp đích.
-- `sorted(...)` sắp theo tên nhằm cho đầu ra dễ đọc; quá trình sắp xếp phải giữ các mục để sắp xếp nên có chi phí bộ nhớ.
-- `toAbsolutePath().normalize()` giúp cách hiển thị/ghép đường dẫn nhất quán hơn, nhưng **không** tạo ra một biên giới bảo mật và không ngăn được các vấn đề symbolic link hoặc race condition.
+- `Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)` accepts only **regular files**, without treating links to files as their targets.
+- `sorted(...)` sorts by name for readable output; sorting must retain entries to sort them, which carries a memory cost.
+- `toAbsolutePath().normalize()` makes path display/joining more consistent, but **does not** create a security boundary and does not prevent symbolic link or race condition issues.
 
-Nếu chỉ cần liệt kê vài mục gần nhất với thư mục nguồn, `Files.list` gọn hơn việc duyệt toàn bộ cây bằng `Files.walk`.
+If you only need to list immediate entries in a directory, `Files.list` is cleaner than traversing an entire tree with `Files.walk`.
 
-### 3.1. Files.newDirectoryStream cho việc duyệt từng mục
+### 3.1. Files.newDirectoryStream for Entry-by-Entry Iteration
 
-`DirectoryStream` là một `Iterable<Path>` có tài nguyên bên ngoài, thích hợp cho vòng lặp `for-each` và lọc glob ở một cấp:
+`DirectoryStream` is an `Iterable<Path>` backed by an external resource, suitable for `for-each` loops and single-level glob filtering:
 
 ```java
 import java.io.IOException;
@@ -153,9 +153,9 @@ static void printCsvFiles(Path dir) throws IOException {
 }
 ```
 
-`"*.csv"` là glob kiểm tra tên mục, không có nghĩa là duyệt xuống mọi thư mục con. `DirectoryStream` **không phải** `java.util.stream.Stream`, dù có chữ “Stream” trong tên; nó hỗ trợ duyệt qua iterator và phải đóng bằng `try-with-resources`.
+`"*.csv"` is a glob matching entry names; it does not descend into subdirectories. `DirectoryStream` is **not** a `java.util.stream.Stream` despite having "Stream" in its name; it supports iteration via an iterator and must be closed with `try-with-resources`.
 
-Mỗi `DirectoryStream` thông thường chỉ cấp **một iterator**; không tái sử dụng như collection trong bộ nhớ. Lỗi I/O xảy ra **giữa lúc duyệt** có thể được đóng gói thành `DirectoryIteratorException`, có nguyên nhân là `IOException`. Khi cần chuyển tiếp lỗi trong method khai báo `throws IOException`:
+Each `DirectoryStream` normally provides **only one iterator**; do not reuse it like an in-memory collection. I/O errors occurring **mid-iteration** may be wrapped in `DirectoryIteratorException`, whose cause is an `IOException`. When propagating the error from a method declaring `throws IOException`:
 
 ```java
 static void printCsvSafely(Path dir) throws IOException {
@@ -170,20 +170,20 @@ static void printCsvSafely(Path dir) throws IOException {
 }
 ```
 
-Khi cần truy xuất sâu, xác định giới hạn `maxDepth` hoặc callback để xử lý lỗi từng nhánh, hãy chuyển sang API ở các phần tiếp theo.
+When you need deep traversal, a `maxDepth` limit, or callbacks to handle errors per branch, move to the APIs in the following sections.
 
-## 4. Files.walk: duyệt đệ quy bằng Stream<Path>
+## 4. Files.walk: Recursive Traversal with Stream<Path>
 
-`Files.walk(root)` trả một `Stream<Path>` được tạo **lazily** khi duyệt cây theo chiều sâu (*depth-first traversal*). Theo Javadoc Java SE 27:
+`Files.walk(root)` returns a `Stream<Path>` populated **lazily** via depth-first traversal (*depth-first traversal*). Per the Java SE 27 Javadoc:
 
-- **Có** phần tử `root` trong Stream, kể cả khi `root` là tệp.
-- Thư mục được phát ra **trước** các mục con (*preorder*).
-- Không cam kết thứ tự các mục cùng cấp.
-- Mặc định **không đi theo symbolic link** khi duyệt.
-- `Files.walk(root, maxDepth)` giới hạn số cấp tương đối so với gốc: `root` là cấp `0`, con trực tiếp là cấp `1`, v.v.
-- `maxDepth < 0` gây `IllegalArgumentException`. Không giới hạn bằng một giá trị hữu hạn có thể quét cây rất lớn, nên chỉ định giới hạn phù hợp với phạm vi nghiệp vụ.
+- **Includes** `root` in the Stream, even when `root` is a file.
+- Directories are emitted **before** their children (*preorder*).
+- No ordering guarantee among sibling entries.
+- By default, **does not follow symbolic links** during traversal.
+- `Files.walk(root, maxDepth)` limits levels relative to the root: `root` is depth `0`, direct children are depth `1`, etc.
+- `maxDepth < 0` throws `IllegalArgumentException`. Omitting a finite bound can scan very large trees, so specify a limit matching your business scope.
 
-Sơ đồ:
+Diagram:
 
 ```text
 data/                         depth 0
@@ -196,14 +196,14 @@ data/                         depth 0
     └── old.log                depth 2
 ```
 
-- `Files.list(data)` chỉ đưa ra `report.csv`, `logs` và `archive`.
-- `Files.walk(data, 1)` bao gồm `data` và ba mục con cấp `1`.
-- `Files.walk(data, 2)` còn thấy `app.log`, `2026` và `old.log`.
-- `Files.walk(data)` không giới hạn độ sâu, đi qua toàn bộ cây trong ví dụ.
+- `Files.list(data)` only yields `report.csv`, `logs`, and `archive`.
+- `Files.walk(data, 1)` includes `data` and its three depth-`1` children.
+- `Files.walk(data, 2)` also visits `app.log`, `2026`, and `old.log`.
+- `Files.walk(data)` has no depth limit and traverses the entire example tree.
 
-### 4.1. Tìm tệp theo phần mở rộng trong tối đa ba cấp
+### 4.1. Finding Files by Extension Within Up to Three Levels
 
-Chương trình độc lập:
+Standalone program:
 
 ```java
 // File: SearchTextFiles.java
@@ -240,11 +240,11 @@ public class SearchTextFiles {
 }
 ```
 
-`root.relativize(p)` tạo đường dẫn tương đối để hiển thị, không làm thao tác I/O. `sorted(...)` tạo thứ tự hiển thị rõ ràng theo biểu diễn chuỗi của `Path`; do đó kết quả có chi phí sắp xếp và tích lũy toàn bộ danh sách. Nếu xử lý hàng triệu file, nên xét thuật toán duyệt streaming thay vì `toList()` mọi đường dẫn.
+`root.relativize(p)` constructs a relative path for display without performing I/O. `sorted(...)` produces a deterministic display order by string representation of `Path`; therefore, the result incurs sorting overhead and accumulates the full list. If processing millions of files, consider streaming traversal instead of calling `toList()` on all paths.
 
-Đầu ra thực tế phụ thuộc hoàn toàn vào thư mục được truyền và hệ điều hành; không nên giả định một danh sách cố định.
+Actual output depends entirely on the directory passed and the operating system; do not assume a fixed list.
 
-### 4.2. Chỉ đếm, không cần giữ các Path
+### 4.2. Counting Only, Without Retaining Paths
 
 ```java
 static long countJavaFiles(Path root) throws IOException {
@@ -257,17 +257,17 @@ static long countJavaFiles(Path root) throws IOException {
 }
 ```
 
-`count()` trả một số và không cần tích lũy tất cả `Path` vào `List`. Tuy nhiên, vẫn phải đóng Stream khi thao tác hoàn thành.
+`count()` returns a number without accumulating all `Path` instances in a `List`. However, the Stream must still be closed when the operation finishes.
 
-### 4.3. Khi không nên dùng Files.walk
+### 4.3. When Not to Use Files.walk
 
-`Files.walk` tiện cho pipeline lọc, map và count; nhưng nó không có callback riêng để chọn **bỏ qua một nhánh thư mục** hay xử lý một lỗi cụ thể tại từng bước như `walkFileTree`. Dùng `Files.walk(root).filter(...)` **không** bảo đảm ngừng truy cập các nhánh không mong muốn: bộ lọc áp dụng trên các phần tử đã được traversal phát ra.
+`Files.walk` is convenient for filter, map, and count pipelines, but it has no callback to **skip an entire directory branch** or handle a specific error at each step like `walkFileTree`. Calling `Files.walk(root).filter(...)` **does not** prevent descending into unwanted branches: the filter applies only after elements have already been emitted by traversal.
 
-Nếu cần bỏ qua hoàn toàn cây `node_modules`, kiểm soát một thư mục không có quyền truy cập, thu thập kết quả theo pre/post-order hoặc kết thúc traversal theo chính sách, `Files.walkFileTree` thường phù hợp hơn.
+If you need to skip an entire `node_modules` tree, handle an inaccessible directory, collect results in pre/post-order, or terminate traversal based on policy, `Files.walkFileTree` is usually a better fit.
 
-## 5. Files.find: dùng cả Path và BasicFileAttributes
+## 5. Files.find: Using Both Path and BasicFileAttributes
 
-`Files.find(root, maxDepth, matcher)` duyệt cây gần giống `Files.walk`, nhưng nhận một `BiPredicate<Path, BasicFileAttributes>`. Thuộc tính cơ bản đã được đọc trong traversal có thể dùng ngay để lọc mà không cần gọi `Files.readAttributes(...)` lại trong predicate.
+`Files.find(root, maxDepth, matcher)` traverses the tree similarly to `Files.walk`, but accepts a `BiPredicate<Path, BasicFileAttributes>`. Basic attributes already read during traversal can be used immediately for filtering without calling `Files.readAttributes(...)` again inside the predicate.
 
 ```java
 // File: FindLogsDemo.java
@@ -286,41 +286,41 @@ public class FindLogsDemo {
                 (path, attrs) -> attrs.isRegularFile()
                     && path.getFileName().toString().endsWith(".log"))) {
 
-            System.out.println("Số log: " + logs.count());
+            System.out.println("Log count: " + logs.count());
         }
     }
 }
 ```
 
-Ưu điểm: `attrs.isRegularFile()` và `attrs.size()` sử dụng dữ liệu metadata do traversal cung cấp, có thể tránh đọc thuộc tính thừa so với việc kết hợp `Files.walk(...).filter(p -> Files.isRegularFile(p))` trong nhiều trường hợp. Dù vậy, thứ tự duyệt vẫn không cam kết và kết quả không phải snapshot: file có thể bị đổi hoặc xóa ngay sau khi metadata được đọc.
+Advantage: `attrs.isRegularFile()` and `attrs.size()` use metadata provided by traversal, which can avoid redundant attribute lookups compared to `Files.walk(...).filter(p -> Files.isRegularFile(p))` in many cases. Even so, traversal order is still not guaranteed and results are not a snapshot: files can be modified or deleted right after metadata is read.
 
-**Bắt buộc đóng Stream** trả về từ `Files.find` như với `Files.walk`. Nếu mở được gốc nhưng xảy ra I/O error giữa lúc duyệt, lỗi thường phát sinh dưới dạng `UncheckedIOException` ở terminal operation.
+**You must close the Stream** returned by `Files.find` just like `Files.walk`. If the root opens successfully but an I/O error occurs mid-traversal, the error typically surfaces as `UncheckedIOException` during the terminal operation.
 
-## 6. Files.walkFileTree: duyệt cây với FileVisitor
+## 6. Files.walkFileTree: Tree Traversal with FileVisitor
 
-`Files.walkFileTree` cung cấp một cách duyệt theo callback cho các tình huống cần **kiểm soát luồng traversal**. Phương thức này trả lại `Path` gốc sau khi hoàn thành (hoặc ném lỗi), **không trả về Stream để caller phải đóng**. Cơ chế traversal chịu trách nhiệm đóng directory handle khi hoàn tất từng thư mục.
+`Files.walkFileTree` provides a callback-based traversal for scenarios requiring **control over the traversal flow**. It returns the starting `Path` upon completion (or throws an error) and **does not return a Stream for the caller to close**. The traversal engine itself is responsible for closing each directory handle once finished with that directory.
 
-`SimpleFileVisitor<Path>` cung cấp hành vi mặc định; ta override các callback cần thiết:
+`SimpleFileVisitor<Path>` provides default behavior; override only the callbacks you need:
 
-| Callback | Được gọi khi | Công việc thường làm |
+| Callback | Invoked when | Typical work |
 | --- | --- | --- |
-| `preVisitDirectory(dir, attrs)` | Trước khi vào một thư mục | Kiểm tra điều kiện và chọn đi sâu/bỏ qua |
-| `visitFile(file, attrs)` | Khi gặp mục không phải thư mục được đi sâu | Xử lý tệp, đọc kích thước, ghi nhận kết quả |
-| `visitFileFailed(file, exc)` | Không thể truy cập một mục, hoặc gặp vòng liên kết khi theo link | Ghi nhận/tiếp tục hoặc ném lỗi |
-| `postVisitDirectory(dir, exc)` | Sau khi duyệt xong một thư mục; `exc` có thể đại diện lỗi trong quá trình duyệt | Tổng hợp sau thứ tự con, xử lý lỗi |
+| `preVisitDirectory(dir, attrs)` | Before entering a directory | Check conditions and choose to descend or skip |
+| `visitFile(file, attrs)` | Upon encountering an entry not descended into as a directory | Process file, read size, record result |
+| `visitFileFailed(file, exc)` | An entry cannot be accessed, or a symlink cycle is encountered when following links | Log/continue or throw error |
+| `postVisitDirectory(dir, exc)` | After finishing a directory; `exc` may represent an error during traversal | Aggregate after child order, handle errors |
 
-### 6.1. Ý nghĩa FileVisitResult
+### 6.1. Meaning of FileVisitResult
 
-| Kết quả trả về | Ý nghĩa |
+| Return value | Meaning |
 | --- | --- |
-| `CONTINUE` | Tiếp tục traversal |
-| `SKIP_SUBTREE` | Bỏ qua con của **thư mục hiện tại** khi trả từ `preVisitDirectory` |
-| `SKIP_SIBLINGS` | Bỏ qua các mục cùng cấp còn lại; trong `preVisitDirectory` nó cũng không đi vào thư mục hiện tại |
-| `TERMINATE` | Dừng traversal sớm |
+| `CONTINUE` | Continue traversal |
+| `SKIP_SUBTREE` | Skip children of the **current directory** when returned from `preVisitDirectory` |
+| `SKIP_SIBLINGS` | Skip remaining sibling entries; from `preVisitDirectory`, also skips entering the current directory |
+| `TERMINATE` | Stop traversal early |
 
-`SKIP_SUBTREE` chỉ có hiệu lực đặc biệt khi callback `preVisitDirectory` trả nó; đừng dùng `filter` của `Files.walk` rồi cho rằng traversal tự bỏ qua toàn bộ nhánh. Việc trả `TERMINATE` là cách hợp lệ để dừng traversal do visitor, không phải một Exception.
+`SKIP_SUBTREE` only has its special subtree-skipping effect when returned by `preVisitDirectory`; do not use `Files.walk`'s `filter` expecting traversal to skip an entire branch. Returning `TERMINATE` is the valid visitor mechanism to stop traversal, not an Exception.
 
-### 6.2. Ví dụ có thể chạy: thống kê tệp và kích thước
+### 6.2. Runnable Example: File Count and Total Size Statistics
 
 ```java
 // File: TreeStatsDemo.java
@@ -356,7 +356,7 @@ public class TreeStatsDemo {
             @Override
             public FileVisitResult visitFileFailed(
                     Path file, IOException exc) throws IOException {
-                throw new IOException("Không thể đọc: " + file, exc);
+                throw new IOException("Cannot read: " + file, exc);
             }
 
             @Override
@@ -375,23 +375,23 @@ public class TreeStatsDemo {
     public static void main(String[] args) throws IOException {
         Path root = args.length == 0 ? Path.of(".") : Path.of(args[0]);
         Stats stats = scan(root);
-        System.out.println("Tệp thường: " + stats.regularFiles());
-        System.out.println("Tổng byte: " + stats.bytes());
+        System.out.println("Regular files: " + stats.regularFiles());
+        System.out.println("Total bytes: " + stats.bytes());
     }
 }
 ```
 
-Cơ chế:
+How it works:
 
-1. `Files.walkFileTree` mở và duyệt mỗi thư mục dưới `root` theo chiều sâu.
-2. `visitFile` nhận `BasicFileAttributes` đã đọc; với mục là tệp thông thường, tích lũy số lượng và `attrs.size()`.
-3. Khi không đọc được một mục, ví dụ này **ném lỗi và dừng**, thay vì âm thầm đưa ra tổng thiếu dữ liệu.
-4. `postVisitDirectory` tiếp tục hoặc chuyển tiếp lỗi I/O phát sinh khi duyệt thư mục.
-5. Không có `Stream<Path>` bị để mở sau khi method trả về.
+1. `Files.walkFileTree` opens and traverses each directory under `root` depth-first.
+2. `visitFile` receives the already-read `BasicFileAttributes`; for regular files, it accumulates the count and `attrs.size()`.
+3. When an entry cannot be read, this example **throws an error and stops**, rather than silently returning an incomplete total.
+4. `postVisitDirectory` continues or propagates any I/O error encountered while traversing the directory.
+5. No `Stream<Path>` is left open after the method returns.
 
-`Math.addExact(...)` ném `ArithmeticException` nếu tổng `long` vượt phạm vi. Đây là một lựa chọn bảo vệ dữ liệu báo cáo. Tổng dung lượng chỉ có ý nghĩa tại thời điểm traversal; file có thể bị ghi/xóa đồng thời, nên phép cộng không phải một ảnh chụp nguyên tử của hệ thống tệp.
+`Math.addExact(...)` throws `ArithmeticException` if the `long` sum overflows. This is a data-integrity safeguard for reports. Total size reflects only the moment of traversal; files may be written or deleted concurrently, so the sum is not an atomic snapshot of the file system.
 
-### 6.3. Bỏ qua thư mục có tên nhất định
+### 6.3. Skipping Directories with a Specific Name
 
 ```java
 Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
@@ -415,41 +415,41 @@ Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
 });
 ```
 
-`preVisitDirectory` quyết định **trước khi đi sâu**, vì vậy nhánh `node_modules` được bỏ qua. Khi áp dụng thực tế, cần xem liệu có muốn bỏ qua chính `root` nếu nó mang tên này; có thể thêm điều kiện `!dir.equals(root)`.
+`preVisitDirectory` decides **before descending**, so the `node_modules` branch is skipped. In real usage, consider whether you want to skip `root` itself if it happens to have this name; you can add `!dir.equals(root)`.
 
-### 6.4. Chính sách lỗi: fail-fast hay bỏ qua có ghi nhận?
+### 6.4. Error Policy: Fail-Fast or Best-Effort with Reporting?
 
-`SimpleFileVisitor` mặc định **ném lại** nhiều lỗi I/O. Nếu ứng dụng cần quét “best effort” (cố gắng lấy phần đọc được) và đánh dấu kết quả **không đầy đủ**, có thể override:
+`SimpleFileVisitor` by default **rethrows** many I/O errors. If an application needs a "best effort" scan (gathering what is readable) and marking the result as **incomplete**, you can override:
 
 ```java
 @Override
 public FileVisitResult visitFileFailed(Path file, IOException exc) {
-    System.err.println("Bỏ qua " + file + ": " + exc.getMessage());
+    System.err.println("Skipping " + file + ": " + exc.getMessage());
     return FileVisitResult.CONTINUE;
 }
 ```
 
-Đây là **một phần của visitor**, không phải method đứng riêng trong một class bất kỳ. Không nên âm thầm trả `CONTINUE` mà không thông báo: kết quả thống kê sẽ thiếu một số file. Tương tự, khi `postVisitDirectory(dir, exc)` nhận `exc != null`, ứng dụng phải có chính sách ghi nhận và tiếp tục hoặc ném lỗi nhất quán.
+This is **part of a visitor**, not a standalone method in an arbitrary class. Never silently return `CONTINUE` without reporting: the statistics will be missing some files. Similarly, when `postVisitDirectory(dir, exc)` receives `exc != null`, the application must consistently log and continue or throw the error.
 
-**Lưu ý:** nếu traversal kết thúc bằng IOException hoặc RuntimeException không được xử lý, `walkFileTree` dừng và không đảm bảo một báo cáo hoàn chỉnh được trả về.
+**Note:** if traversal ends with an unhandled `IOException` or `RuntimeException`, `walkFileTree` stops and does not guarantee returning a complete report.
 
-## 7. Symbolic link, độ sâu và vòng lặp
+## 7. Symbolic Links, Depth, and Cycles
 
-### 7.1. Mặc định không duyệt theo liên kết tượng trưng
+### 7.1. Not Following Symbolic Links by Default
 
-`Files.walk`, `Files.find` và `Files.walkFileTree` theo mặc định **không theo symbolic link khi quyết định mở thư mục con**. Điều này giúp tránh bất ngờ duyệt sang vị trí khác chỉ vì một entry là link. Tuy nhiên, một symbolic link vẫn có thể xuất hiện trong những mục được liệt kê/viếng thăm.
+`Files.walk`, `Files.find`, and `Files.walkFileTree` by default **do not follow symbolic links when deciding to open subdirectories**. This prevents unexpectedly wandering into another location just because an entry is a link. However, a symbolic link can still appear among the listed or visited entries.
 
-Phân biệt:
+Distinguish:
 
-- `Files.isRegularFile(path)` **mặc định có thể theo link** để kiểm tra tệp đích.
-- `Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)` kiểm tra entry không đi theo link.
-- Trong `Files.find(..., matcher)` hoặc `FileVisitor.visitFile(..., attrs)`, `attrs` được cung cấp theo chính cách traversal đọc thuộc tính, tránh các phép kiểm tra dư thừa.
+- `Files.isRegularFile(path)` **may follow links by default** to check the target file.
+- `Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)` checks the entry itself without following the link.
+- In `Files.find(..., matcher)` or `FileVisitor.visitFile(..., attrs)`, `attrs` is supplied using the traversal's own attribute-reading policy, avoiding redundant checks.
 
-Khi cần tuyệt đối không duyệt qua liên kết do người dùng có thể sửa, cần thiết kế thêm ranh giới quyền truy cập. Chỉ dùng `normalize()` hoặc `startsWith(root)` **không đủ** để chống toàn bộ trường hợp symbolic-link traversal hay race condition.
+When you must strictly avoid traversing through user-modifiable links, design additional access boundaries. Simply calling `normalize()` or `startsWith(root)` is **not enough** to prevent all symbolic-link traversal or race-condition cases.
 
-### 7.2. FOLLOW_LINKS là lựa chọn có chủ đích
+### 7.2. FOLLOW_LINKS Is an Intentional Choice
 
-Có thể yêu cầu traversal theo symbolic links:
+You can ask traversal to follow symbolic links:
 
 ```java
 import java.nio.file.FileVisitOption;
@@ -461,21 +461,21 @@ try (Stream<Path> paths = Files.walk(
 }
 ```
 
-Khi theo link, traversal có thể đi ra ngoài cây thư mục ban đầu theo nghĩa vật lý, gặp mục trùng qua nhiều đường dẫn hoặc tạo vòng lặp. JDK theo dõi các thư mục tổ tiên để phát hiện vòng; khi phát hiện sẽ nêu `FileSystemLoopException`:
+When following links, traversal can leave the physical root directory tree, visit duplicate targets via multiple paths, or encounter cycles. The JDK tracks ancestor directories to detect cycles; upon finding one, it reports `FileSystemLoopException`:
 
-- Với `walkFileTree`, lỗi có thể được báo đến `visitFileFailed` để visitor quyết định.
-- Với `Files.walk`/`Files.find`, lỗi trong quá trình tiêu thụ có thể được chuyển thành `UncheckedIOException`.
+- With `walkFileTree`, the error can be delivered to `visitFileFailed` for the visitor to decide.
+- With `Files.walk`/`Files.find`, the error during consumption may be wrapped in `UncheckedIOException`.
 
-Chỉ bật `FOLLOW_LINKS` khi nghiệp vụ thực sự cần và đã xác định chính sách về quyền truy cập, giới hạn độ sâu, vòng lặp và dữ liệu bị đếm trùng. Một giới hạn độ sâu hữu hạn giúp giới hạn số tầng duyệt, **không bảo đảm** không đi sang đường dẫn nhạy cảm hoặc giải quyết mọi vấn đề bảo mật.
+Enable `FOLLOW_LINKS` only when business requirements genuinely call for it and you have established policies for permissions, depth limits, cycles, and duplicate counting. A finite depth limit bounds the number of traversal levels, but **does not guarantee** avoiding sensitive paths or solve all security issues.
 
-## 8. Xử lý IOException và UncheckedIOException
+## 8. Handling IOException and UncheckedIOException
 
-Với các phương thức trả Stream từ `Files`, có hai thời điểm phát sinh lỗi:
+For Stream-returning methods on `Files`, errors can arise at two points:
 
-1. **Mở ban đầu:** `Files.list(dir)`, `Files.walk(root)`, `Files.find(...)` và `Files.lines(path)` có thể ném `IOException` trước khi trả về Stream.
-2. **Trong lúc tiêu thụ Stream:** truy cập thư mục/tệp có thể thất bại sau khi method đã trả về. Javadoc quy định lỗi I/O này được đóng gói vào `UncheckedIOException`, một runtime exception; ngay cả khi pipeline có `filter` hay `count` vẫn có thể gặp.
+1. **Initial open:** `Files.list(dir)`, `Files.walk(root)`, `Files.find(...)`, and `Files.lines(path)` can throw `IOException` before returning the Stream.
+2. **During Stream consumption:** accessing a directory or file can fail after the method has returned. The Javadoc specifies that this I/O error is wrapped in `UncheckedIOException`, a runtime exception; even pipelines with `filter` or `count` can encounter it.
 
-Ví dụ chuyển tiếp nguyên nhân I/O về dạng checked trong một API của ứng dụng:
+Example rethrowing the underlying I/O cause as a checked exception in an application API:
 
 ```java
 import java.io.IOException;
@@ -493,11 +493,11 @@ static long countEntries(Path dir) throws IOException {
 }
 ```
 
-Khối `try-with-resources` vẫn chạy logic đóng tài nguyên trước khi exception được đưa ra ngoài. `UncheckedIOException.getCause()` cung cấp `IOException` gốc để tầng gọi có thể xử lý nhất quán. Đừng bắt mọi `RuntimeException` rồi trả về danh sách rỗng: điều đó có thể che giấu lỗi quyền, lỗi đĩa hoặc lỗi giải mã ký tự.
+The `try-with-resources` block still runs resource cleanup before propagating the exception. `UncheckedIOException.getCause()` supplies the original `IOException` so callers can handle it consistently. Do not catch all `RuntimeException` instances and return an empty list: that can mask permission errors, disk failures, or character decoding errors.
 
-### 8.1. try-with-resources và suppressed exception
+### 8.1. try-with-resources and Suppressed Exceptions
 
-Khi khối `try` ném một exception, đồng thời lời gọi `close()` cũng ném exception, Java giữ exception từ **thân khối** làm lỗi chính; exception từ đóng tài nguyên được gắn vào `getSuppressed()` của lỗi chính.
+When the `try` block throws an exception and `close()` also throws an exception, Java preserves the exception from the **block body** as the primary error; the exception from closing the resource is attached to `getSuppressed()` on the primary error.
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -505,20 +505,20 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Nếu phát sinh lỗi, hãy xem nguyên nhân và `getSuppressed()` khi cần điều tra lỗi đóng tài nguyên. Đóng Stream khi xong **không** có nghĩa là đã xử lý mọi lỗi I/O; try-with-resources chịu trách nhiệm *giải phóng tài nguyên*, còn nghiệp vụ chịu trách nhiệm *xử lý lỗi*.
+If an error occurs, inspect both the cause and `getSuppressed()` when investigating resource-closing failures. Closing the Stream when done **does not** mean all I/O errors have been handled; try-with-resources is responsible for *releasing resources*, while business logic is responsible for *error handling*.
 
-### 8.2. Không trả Stream còn gắn với directory handle ra ngoài vô tư
+### 8.2. Do Not Return Open Directory-Backed Streams Carelessly
 
-Thiết kế có rủi ro:
+Risky design:
 
 ```java
-// Caller phải biết và nhớ đóng tài nguyên.
+// Caller must know and remember to close the resource.
 static Stream<Path> openPaths(Path root) throws IOException {
     return Files.walk(root);
 }
 ```
 
-Method trên **có thể hợp lệ** nếu hợp đồng API ghi rõ caller sở hữu và phải đóng Stream. Nhưng một API báo cáo thường an toàn hơn khi **tự tiêu thụ và đóng** Stream trong cùng method:
+This method **can be valid** if the API contract explicitly states that the caller owns and must close the Stream. However, a reporting API is usually safer when it **consumes and closes** the Stream within the same method:
 
 ```java
 static long countRegularFiles(Path root) throws IOException {
@@ -528,13 +528,13 @@ static long countRegularFiles(Path root) throws IOException {
 }
 ```
 
-Khi buộc phải trả một Stream lười để giảm bộ nhớ, hãy ghi rõ điều kiện ownership và luôn sử dụng `try-with-resources` tại nơi nhận Stream.
+When you must return a lazy Stream to reduce memory footprint, clearly document ownership requirements and always use `try-with-resources` at the call site.
 
-## 9. Kết hợp Files.walk với Files.lines: hai cấp tài nguyên
+## 9. Combining Files.walk with Files.lines: Two Resource Levels
 
-`Files.lines(path, charset)` cũng trả `Stream<String>` cần đóng. Nếu duyệt nhiều tệp và đọc từng tệp, cần quản lý vòng đời của **cả traversal Stream lẫn file-content Stream**.
+`Files.lines(path, charset)` also returns a `Stream<String>` that must be closed. If you traverse many files and read each one, you must manage the lifecycle of **both the traversal Stream and each file-content Stream**.
 
-Một cách dễ hiểu (đổi lại, có tạo danh sách tên file trung gian):
+A clear approach (at the cost of creating an intermediate list of file paths):
 
 ```java
 // File: CountErrorsDemo.java
@@ -550,7 +550,7 @@ public class CountErrorsDemo {
     static long countErrors(Path dir) throws IOException {
         List<Path> logFiles;
 
-        // 1. Lấy tên tệp trực tiếp và đóng Directory Stream trước.
+        // 1. Collect direct file names and close the Directory Stream first.
         try (Stream<Path> entries = Files.list(dir)) {
             logFiles = entries
                 .filter(p -> Files.isRegularFile(
@@ -561,7 +561,7 @@ public class CountErrorsDemo {
         }
 
         long total = 0;
-        // 2. Đọc tuần tự từng file, mỗi file được đóng ngay sau khi đếm.
+        // 2. Read each file sequentially, closing each right after counting.
         for (Path file : logFiles) {
             try (Stream<String> lines =
                     Files.lines(file, StandardCharsets.UTF_8)) {
@@ -579,104 +579,104 @@ public class CountErrorsDemo {
 }
 ```
 
-Ở ví dụ:
+In this example:
 
-- `Files.list` liệt kê tệp **một cấp**, không tự lấy file dưới thư mục con.
-- `Files.lines` đọc lần lượt các dòng được giải mã UTF-8, có `Stream` đọc tệp phải đóng.
-- `Math.addExact` phát hiện tràn số `long`.
-- `List<Path>` trung gian giúp đóng directory handle **trước** khi mở từng file. Nếu số tên file quá lớn, hãy chọn giải pháp visitor/streaming thay vì tích lũy toàn bộ vào `List`.
+- `Files.list` lists **one level** of files and does not automatically descend into subdirectories.
+- `Files.lines` reads lines decoded as UTF-8, producing a file-reading `Stream` that must be closed.
+- `Math.addExact` detects `long` overflow.
+- The intermediate `List<Path>` closes the directory handle **before** opening individual files. If the file count is huge, use a visitor/streaming approach instead of accumulating everything into a `List`.
 
-Với dữ liệu văn bản không dùng UTF-8, truyền đúng `Charset` theo định dạng file. Đọc byte lỗi encoding hoặc lỗi I/O phát sinh trong quá trình tiêu thụ `lines` có thể trở thành `UncheckedIOException`; cần xử lý theo chính sách của ứng dụng.
+For text data not encoded in UTF-8, pass the right `Charset` for the file format. Encoding errors or I/O errors occurring while consuming `lines` can surface as `UncheckedIOException`; handle them according to application policy.
 
-**Không nên** mở hàng nghìn `Files.lines` rồi giữ tất cả Stream trong một Collection chờ xử lý về sau; việc này có thể làm cạn file descriptor và tài nguyên hệ thống.
+**Do not** open thousands of `Files.lines` streams and store all the Streams in a Collection for later processing; doing so can exhaust file descriptors and system resources.
 
-## 10. Hiệu năng, tài nguyên và an toàn vận hành
+## 10. Performance, Resources, and Operational Safety
 
-### 10.1. Lazy không đồng nghĩa “không tốn tài nguyên”
+### 10.1. Lazy Does Not Mean "Zero Resource Cost"
 
-`Files.walk` và `Files.find` tạo Stream lazily: traversal thực hiện dần khi có terminal operation. Nhưng traversal vẫn có thể giữ các directory handle đang mở, đọc metadata và tạo nhiều `Path`. Với cây sâu/lớn, cần chú ý:
+`Files.walk` and `Files.find` create Streams lazily: traversal happens incrementally during a terminal operation. Still, traversal can hold open directory handles, read metadata, and allocate many `Path` objects. For deep/large trees, pay attention to:
 
-- Giới hạn độ sâu hợp lý khi nghiệp vụ cho phép.
-- Dùng `count`/tổng hợp streaming thay vì giữ toàn bộ `Path` trong `List` nếu chỉ cần thống kê.
-- Tránh `sorted()` trên tập rất lớn nếu không thực sự cần sắp xếp; thao tác này phải xử lý dữ liệu của toàn bộ Stream.
-- Với nhu cầu bỏ qua nhánh, dùng `walkFileTree` thay vì lọc hậu kỳ.
-- Chỉ bật `FOLLOW_LINKS` nếu đã đánh giá vòng lặp và phạm vi đường dẫn.
+- Bounding depth reasonably whenever business requirements permit.
+- Using `count`/streaming aggregation instead of collecting every `Path` into a `List` if only statistics are needed.
+- Avoiding `sorted()` on very large sets unless sorting is genuinely required; sorting must buffer the entire Stream's data.
+- Using `walkFileTree` instead of post-filtering when branches need to be skipped.
+- Enabling `FOLLOW_LINKS` only after evaluating cycles and path boundaries.
 
-### 10.2. Duyệt cây không tạo snapshot nguyên tử
+### 10.2. Tree Traversal Does Not Create an Atomic Snapshot
 
-Các API duyệt thư mục là **weakly consistent**: cấu trúc cây có thể thay đổi bởi tiến trình khác trong lúc traversal đang chạy. Có thể xảy ra:
+Directory traversal APIs are **weakly consistent**: the tree structure can be altered by other processes while traversal is running. Possible occurrences:
 
-- Tệp tồn tại khi liệt kê nhưng biến mất trước khi mở đọc.
-- Kích thước tệp thay đổi sau khi `BasicFileAttributes` được đọc.
-- Mục vừa tạo có thể xuất hiện hoặc không xuất hiện trong cùng một lượt quét.
-- Việc quét không đảm bảo một bản chụp hệ thống tệp tại một thời điểm cố định.
+- A file exists when listed but disappears before being opened for reading.
+- A file's size changes after `BasicFileAttributes` was read.
+- A newly created entry may or may not appear in the same scan.
+- Scanning does not guarantee a point-in-time snapshot of the file system.
 
-Với nghiệp vụ yêu cầu nhất quán mạnh (ví dụ sao lưu dữ liệu sống), phải có chiến lược snapshot/lock/giao thức nhất quán bên ngoài API duyệt, không chỉ dựa vào một Stream.
+For business workflows requiring strong consistency (such as backing up live data), you need an external snapshot, locking, or consistency protocol outside the traversal API, rather than relying solely on a Stream.
 
-### 10.3. Đường dẫn do người dùng cung cấp cần thêm ranh giới bảo vệ
+### 10.3. User-Supplied Paths Need Additional Safeguards
 
-Không tự ghép một đường dẫn do người dùng nhập rồi giả định `normalize()` làm nó an toàn. Các yếu tố cần xem xét tùy ứng dụng:
+Do not blindly join a user-entered path and assume `normalize()` makes it safe. Factors to consider depending on the application:
 
-- Giới hạn root được phép quét theo quyền truy cập và chính sách của hệ thống.
-- Kiểm soát symbolic links và các file system mount point khi thích hợp.
-- Xem xét race condition giữa kiểm tra đường dẫn và mở tệp (*time-of-check/time-of-use*).
-- Không tự xóa hoặc chỉnh sửa tệp chỉ vì một traversal tìm thấy nó.
+- Restricting allowed scan roots via system permissions and policy.
+- Controlling symbolic links and file system mount points where appropriate.
+- Accounting for race conditions between path checking and opening (*time-of-check/time-of-use*).
+- Never automatically deleting or modifying files merely because a traversal found them.
 
-Trên các file system provider hỗ trợ, `SecureDirectoryStream` có thể hỗ trợ một số thao tác tương đối với directory handle nhằm giảm rủi ro race condition; cần kiểm tra hỗ trợ và xây giải pháp theo yêu cầu bảo mật thực tế. Đây là chủ đề mở rộng, không phải thuộc tính bảo mật mặc định của `Files.walk`.
+On supported file system providers, `SecureDirectoryStream` can provide operations relative to a directory handle to reduce race-condition risks; verify provider support and design solutions around actual security requirements. This is an advanced topic, not a default security property of `Files.walk`.
 
-### 10.4. Khi nào chọn Visitor thay cho Stream?
+### 10.4. When to Choose Visitor over Stream?
 
-Chọn `Files.walkFileTree` khi cần:
+Choose `Files.walkFileTree` when you need to:
 
-- Dừng sớm, bỏ qua nhánh có chủ đích hoặc giới hạn quyền truy cập theo callback.
-- Phân biệt lỗi từng file/thư mục và quyết định fail-fast hay tiếp tục có ghi nhận.
-- Thu thập thống kê mà không giữ danh sách `Path` lớn.
-- Xử lý thư mục theo **postorder** (ví dụ khi cần lập kế hoạch thao tác phụ thuộc con trước cha).
+- Stop early, intentionally skip branches, or limit access per callback.
+- Distinguish errors per file/directory and decide between fail-fast or logged continuation.
+- Gather statistics without keeping a large list of `Path`s.
+- Process directories in **postorder** (for example, when planning operations that depend on children before parents).
 
-Chọn `Files.walk`/`find` khi cần các pipeline `filter`/`map`/`count` tự nhiên và việc đóng Stream tại cùng scope là rõ ràng.
+Choose `Files.walk`/`find` when natural `filter`/`map`/`count` pipelines fit well and closing the Stream in the same scope is straightforward.
 
-## 11. Các lỗi hay gặp và cách sửa
+## 11. Common Errors and Fixes
 
-| Lỗi hoặc triệu chứng | Nguyên nhân | Cách khắc phục |
+| Error or symptom | Cause | How to fix |
 | --- | --- | --- |
-| File descriptor tăng, chương trình không giải phóng directory handle | Không đóng `Files.list/walk/find` hoặc `Files.lines` | Luôn dùng `try (Stream<?> s = Files....) { ... }` hoặc cấu trúc đóng tương đương |
-| Nghĩ `count()` hoặc `findFirst()` đã đóng Stream | Terminal operation chỉ tiêu thụ pipeline, không tự quản lý close | Đóng trong `finally`/try-with-resources ngay cả khi kết thúc sớm |
-| `Files.list(dir)` không thấy tệp trong thư mục con | `list` chỉ duyệt một cấp | Dùng `walk`, `find` hoặc `walkFileTree` |
-| `Files.walk(root, 0)` có một phần tử | `root` nằm ở cấp `0` và được đưa vào Stream | Hiểu độ sâu: 0=gốc, 1=con trực tiếp |
-| Lọc `node_modules` bằng `Files.walk(...).filter(...)` vẫn tốn thời gian duyệt | Stream filter chỉ chạy khi traversal đã phát ra Path | Dùng `preVisitDirectory` và `SKIP_SUBTREE` |
-| Kết quả quét thay đổi thứ tự giữa các lần chạy | Không có cam kết về thứ tự các mục cùng cấp | Sắp xếp nếu cần thứ tự xác định |
-| Lỗi `UncheckedIOException` khi gọi `toList()`/`count()` | I/O error xảy ra **sau khi** method trả Stream | Xử lý nguyên nhân `getCause()` và đảm bảo đóng Stream |
-| `DirectoryIteratorException` khi duyệt for-each | Lỗi I/O phát sinh lúc lặp `DirectoryStream` | Xử lý `getCause()`, đóng bằng try-with-resources |
-| Đếm sai khi có symbolic link | `Files.isRegularFile` mặc định có thể theo link dù traversal không theo thư mục link | Quyết định chính sách rõ ràng; dùng `NOFOLLOW_LINKS` nếu phù hợp |
-| `FileSystemLoopException` khi bật FOLLOW_LINKS | Symbolic links tạo vòng tổ tiên | Mặc định không follow; nếu cần, xử lý vòng và chính sách bỏ qua |
-| `visitFileFailed` bị bỏ qua khiến báo cáo thiếu file | Callback trả `CONTINUE` mà không ghi nhận | Ghi log/đánh dấu incomplete hoặc ném lỗi để fail-fast |
-| `Files.lines` báo lỗi ký tự hoặc dữ liệu không đọc được | Charset không đúng hoặc I/O error trong quá trình đọc | Dùng `Charset` đúng, xử lý `UncheckedIOException` |
-| OOM khi gọi `Files.walk(...).toList()` với cây quá lớn | Gom mọi đường dẫn vào bộ nhớ | Dùng tổng hợp streaming/visitor; hạn chế độ sâu |
-| Quét từ một thư mục nhưng tệp bị thay đổi giữa chừng | Traversal không tạo snapshot nguyên tử | Thiết kế nhất quán ở tầng filesystem/ứng dụng |
+| Rising file descriptors, program fails to release directory handles | Not closing `Files.list/walk/find` or `Files.lines` | Always use `try (Stream<?> s = Files....) { ... }` or equivalent closing construct |
+| Assuming `count()` or `findFirst()` closed the Stream | Terminal operations only consume the pipeline; they do not manage closing | Close in `finally`/try-with-resources even on early termination |
+| `Files.list(dir)` does not see files in subdirectories | `list` traverses only one level | Use `walk`, `find`, or `walkFileTree` |
+| `Files.walk(root, 0)` yields one element | `root` is at depth `0` and is emitted into the Stream | Understand depth: 0=root, 1=direct children |
+| Filtering out `node_modules` with `Files.walk(...).filter(...)` still takes long traversal time | Stream filter runs only after traversal emits the Path | Use `preVisitDirectory` and `SKIP_SUBTREE` |
+| Scan results change order across runs | No ordering guarantee for sibling entries | Sort if deterministic order is needed |
+| `UncheckedIOException` when calling `toList()`/`count()` | I/O error occurred **after** the method returned the Stream | Handle `getCause()` and ensure the Stream is closed |
+| `DirectoryIteratorException` during for-each iteration | I/O error occurred while iterating `DirectoryStream` | Handle `getCause()` and close with try-with-resources |
+| Inaccurate counts when symbolic links exist | `Files.isRegularFile` may follow links by default even when traversal does not follow link directories | Decide an explicit policy; use `NOFOLLOW_LINKS` if appropriate |
+| `FileSystemLoopException` when FOLLOW_LINKS is enabled | Symbolic links form an ancestor cycle | Do not follow by default; if needed, handle cycles and skip policies |
+| Ignored `visitFileFailed` causes missing files in reports | Callback returns `CONTINUE` without recording | Log/mark incomplete or throw to fail-fast |
+| `Files.lines` reports character errors or unreadable data | Wrong charset or I/O error during reading | Use the right `Charset` and handle `UncheckedIOException` |
+| OOM when calling `Files.walk(...).toList()` on huge trees | Collecting all paths in memory | Use streaming/visitor aggregation; bound depth |
+| Scanning a directory while files change concurrently | Traversal does not produce an atomic snapshot | Design consistency at the filesystem/application level |
 
-## 12. Checklist thực hành với Java 27
+## 12. Practice Checklist for Java 27
 
-Trước khi đưa một chức năng duyệt tệp vào production, hãy xác nhận:
+Before deploying a file-traversal feature to production, verify:
 
-1. **Phạm vi duyệt:** một cấp hay đệ quy; cần root trong kết quả hay chỉ các phần tử con; giới hạn `maxDepth` là bao nhiêu.
-2. **Đóng tài nguyên:** mọi `Files.list`/`walk`/`find`/`lines` đều nằm trong try-with-resources, kể cả `findFirst` và `limit`.
-3. **Tách loại dữ liệu:** phân biệt tệp thường, thư mục, symbolic link; quyết định có `NOFOLLOW_LINKS` hay `FOLLOW_LINKS` hay không.
-4. **Chính sách lỗi:** lỗi tại lúc mở và khi đang duyệt/đọc có thể khác loại (`IOException` so với `UncheckedIOException`).
-5. **Thứ tự:** không giả định thứ tự trong một thư mục là alphabetical; chỉ `sorted()` khi nghiệp vụ cần.
-6. **Bộ nhớ:** không gọi `toList()` toàn cây nếu chỉ cần đếm; cân nhắc `walkFileTree` cho cây lớn hoặc skip branch.
-7. **Tính nhất quán:** chấp nhận rằng tệp có thể bị đổi/xóa trong quá trình quét, hoặc thiết kế snapshot nếu cần.
-8. **Đường dẫn đầu vào:** giới hạn quyền và root theo chính sách bảo mật, không xem `normalize` là cơ chế chặn symlink.
-9. **Số cấp tài nguyên:** nếu traversal đồng thời mở nhiều file nội dung, phải đóng từng file kịp thời, tránh tích lũy hàng loạt handle.
-10. **Đầu ra trung thực:** nếu bỏ qua lỗi để tiếp tục, ghi nhận danh sách file lỗi hoặc đánh dấu kết quả không đầy đủ.
-11. **Kiểm tra thực tế:** thử thư mục rỗng, thư mục sâu, tệp quyền hạn chế, symbolic link, traversal dừng sớm và file thay đổi trong lúc quét.
+1. **Traversal scope:** single-level or recursive; whether `root` is needed in results or only descendants; what `maxDepth` limit applies.
+2. **Resource closing:** every `Files.list`/`walk`/`find`/`lines` is inside try-with-resources, including with `findFirst` and `limit`.
+3. **Entry type handling:** distinguish regular files, directories, and symbolic links; decide on `NOFOLLOW_LINKS` or `FOLLOW_LINKS`.
+4. **Error policy:** errors at open time vs. during traversal/reading may have different types (`IOException` vs. `UncheckedIOException`).
+5. **Ordering:** do not assume alphabetical order within a directory; call `sorted()` only when business logic requires it.
+6. **Memory:** do not call `toList()` on an entire tree if only counting; consider `walkFileTree` for large trees or branch skipping.
+7. **Consistency:** accept that files may be modified/deleted during scanning, or design snapshots if required.
+8. **Input paths:** enforce permissions and root boundaries per security policy; do not treat `normalize` as a symlink-blocking mechanism.
+9. **Resource nesting:** if traversal opens multiple file contents, close each file promptly instead of accumulating open handles.
+10. **Honest output:** if skipping errors to continue, record failed files or mark the result incomplete.
+11. **Real testing:** test empty directories, deep trees, restricted-permission files, symbolic links, early-stopping traversals, and files modified mid-scan.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [`Files` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `list`, `walk`, `find`, `walkFileTree`, `lines`, `newDirectoryStream` và quy tắc đóng tài nguyên.
-- [`DirectoryStream<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/DirectoryStream.html) — iterator, việc đóng directory stream và `DirectoryIteratorException`.
-- [`SimpleFileVisitor<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SimpleFileVisitor.html) — hành vi visitor mặc định và callback khi lỗi.
+- [`Files` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `list`, `walk`, `find`, `walkFileTree`, `lines`, `newDirectoryStream`, and resource-closing rules.
+- [`DirectoryStream<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/DirectoryStream.html) — iterator, closing directory streams, and `DirectoryIteratorException`.
+- [`SimpleFileVisitor<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SimpleFileVisitor.html) — default visitor behavior and error callbacks.
 - [`FileVisitResult` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileVisitResult.html) — `CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`.
-- [`FileVisitOption` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileVisitOption.html) — cấu hình `FOLLOW_LINKS`.
-- [`BasicFileAttributes` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html) — thông tin loại tệp, kích thước và thuộc tính khi duyệt.
-- [`BaseStream` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/BaseStream.html) — `AutoCloseable`, `close` và `onClose`.
-- [`UncheckedIOException` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html) — biểu diễn lỗi I/O phát sinh trong xử lý lazy Stream.
+- [`FileVisitOption` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/FileVisitOption.html) — `FOLLOW_LINKS` configuration.
+- [`BasicFileAttributes` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html) — file type, size, and attribute info during traversal.
+- [`BaseStream` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/BaseStream.html) — `AutoCloseable`, `close`, and `onClose`.
+- [`UncheckedIOException` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html) — representation of I/O errors occurring during lazy Stream processing.

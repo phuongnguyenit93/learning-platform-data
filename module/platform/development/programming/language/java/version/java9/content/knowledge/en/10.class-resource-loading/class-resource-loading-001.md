@@ -1,12 +1,12 @@
-# Vai trò bootstrap, platform và application class loader
+# Roles of Bootstrap, Platform, and Application Class Loaders
 
-Trong Java hiện đại, ba class loader dựng sẵn tạo thành hệ thống phân cấp chính để nạp lớp của JVM và ứng dụng: **bootstrap**, **platform** và **application**. Mỗi loader có phạm vi trách nhiệm riêng, đồng thời ủy quyền cho loader cha theo cơ chế delegation mặc định.
+In modern Java, three built-in class loaders form the primary hierarchy for loading JVM and application classes: **bootstrap**, **platform**, and **application**. Each loader has its own scope of responsibility while delegating to its parent loader under the default delegation mechanism.
 
-Hiểu đúng vai trò của chúng giúp xác định một class được nạp từ đâu, xử lý lỗi không tìm thấy class, cấu hình thư viện trên classpath/module path và tích hợp framework hoặc plugin. Từ Java 9, platform class loader đảm nhiệm vai trò nền tảng trong kiến trúc mới; các hướng dẫn dựa vào extension loader và thư mục extension cũ không còn phù hợp.
+Understanding their roles accurately helps determine where a class is loaded from, troubleshoot class-not-found errors, configure libraries on the classpath/module path, and integrate frameworks or plugins. Since Java 9, the platform class loader has taken on the platform role in the new architecture; older guides relying on the extension loader and the legacy extension directory are no longer appropriate.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Với cấu hình mặc định của Java launcher, quan hệ cha-con của các built-in class loader là:
+With the default Java launcher configuration, the parent-child relationship of the built-in class loaders is:
 
 ~~~text
 Bootstrap Class Loader
@@ -18,24 +18,24 @@ Platform Class Loader
 Application (System) Class Loader
         |
         v
-Các class loader tùy chỉnh của ứng dụng (nếu có)
+Custom application class loaders (if any)
 ~~~
 
-Đọc sơ đồ từ dưới lên để hiểu chiều delegation: application loader thường hỏi platform loader trước; platform loader có thể hỏi bootstrap loader. Bootstrap loader là gốc của chuỗi và được JVM xử lý đặc biệt.
+Read the diagram from bottom to top to understand the delegation direction: the application loader typically asks the platform loader first; the platform loader can ask the bootstrap loader. The bootstrap loader is the root of the chain and is handled specially by the JVM.
 
-| Class loader | Vai trò chính | Ví dụ class thường được nạp |
+| Class loader | Primary role | Example classes typically loaded |
 |---|---|---|
-| **Bootstrap** | Nạp các lớp lõi của runtime, đặc biệt các lớp thuộc **java.base** | **java.lang.String**, **java.util.List** |
-| **Platform** | Nạp các lớp nền tảng Java nằm ngoài phần lõi do bootstrap nạp | **java.sql.Driver**, **javax.xml.parsers.DocumentBuilder** |
-| **Application/System** | Nạp class và resource của ứng dụng từ classpath; thường cũng nạp các application module trên module path | **Main**, class trong thư viện ứng dụng |
+| **Bootstrap** | Loads core runtime classes, especially classes belonging to **java.base** | **java.lang.String**, **java.util.List** |
+| **Platform** | Loads Java platform classes outside the core set loaded by bootstrap | **java.sql.Driver**, **javax.xml.parsers.DocumentBuilder** |
+| **Application/System** | Loads application classes and resources from the classpath; usually also loads application modules on the module path | **Main**, classes in application libraries |
 
-Đây là cách phân chia điển hình của runtime mặc định. Ứng dụng có thể tạo class loader riêng hoặc dùng system class loader tùy chỉnh, nên khi chẩn đoán một tiến trình cụ thể hãy kiểm tra loader thực tế thay vì chỉ suy luận từ tên class.
+This is the typical division of the default runtime. An application can create its own class loaders or use a custom system class loader, so when diagnosing a specific process, inspect the actual loader rather than inferring solely from the class name.
 
 ## 2. Bootstrap Class Loader
 
-Bootstrap class loader là loader gốc, do JVM/runtime triển khai. Nó nạp các lớp thiết yếu để Java có thể khởi động và thực thi, trong đó có phần lớn lớp thuộc module lõi **java.base**.
+The bootstrap class loader is the root loader, implemented by the JVM/runtime. It loads the essential classes required for Java to start and execute, including most classes belonging to the core **java.base** module.
 
-Ví dụ quen thuộc:
+Familiar examples:
 
 - **java.lang.Object**
 - **java.lang.String**
@@ -43,21 +43,21 @@ Ví dụ quen thuộc:
 - **java.util.List**
 - **java.io.InputStream**
 
-Có thể kiểm tra loader định nghĩa một class bằng:
+You can check the loader that defined a class with:
 
 ~~~java
 System.out.println(String.class.getClassLoader());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 null
 ~~~
 
-Giá trị **null** có ý nghĩa đặc biệt: class được định nghĩa bởi bootstrap loader. Nó **không** có nghĩa class không được nạp bởi class loader. Bootstrap loader không được biểu diễn như một đối tượng **ClassLoader** Java thông thường, vì vậy API trả về **null** cho trường hợp này.
+The value **null** has a special meaning: the class was defined by the bootstrap loader. It does **not** mean the class was not loaded by a class loader. The bootstrap loader is not represented as a regular Java **ClassLoader** object, so the API returns **null** in this case.
 
-Không nên gọi phương thức trên kết quả **getClassLoader()** mà không kiểm tra **null**. Nếu cần hiển thị tên loader, hãy xử lý bootstrap riêng:
+You should not call methods on the result of **getClassLoader()** without checking for **null**. If you need to display the loader name, handle bootstrap separately:
 
 ~~~java
 static String loaderName(ClassLoader loader) {
@@ -65,105 +65,105 @@ static String loaderName(ClassLoader loader) {
 }
 ~~~
 
-Bootstrap loader là cha của platform loader. Khi **platform.getParent()** trả về **null**, điều đó biểu thị parent là bootstrap loader; không phải platform loader bị tách khỏi hệ thống phân cấp.
+The bootstrap loader is the parent of the platform loader. When **platform.getParent()** returns **null**, that indicates the parent is the bootstrap loader; it does not mean the platform loader is detached from the hierarchy.
 
 ## 3. Platform Class Loader
 
-Platform class loader được cung cấp từ Java 9. Nó nạp các lớp thuộc nền tảng Java mà không do bootstrap loader nạp, ví dụ các lớp trong một số module Java SE như **java.sql** và **java.xml**.
+The platform class loader has been provided since Java 9. It loads Java platform classes that are not loaded by the bootstrap loader, such as classes in certain Java SE modules like **java.sql** and **java.xml**.
 
-Có thể lấy loader này bằng API:
+You can obtain this loader via the API:
 
 ~~~java
 ClassLoader platform = ClassLoader.getPlatformClassLoader();
 ~~~
 
-Ví dụ, trên runtime mặc định, **java.sql.Driver** được định nghĩa bởi platform loader:
+For example, on the default runtime, **java.sql.Driver** is defined by the platform loader:
 
 ~~~java
 System.out.println(java.sql.Driver.class.getClassLoader().getName());
 ~~~
 
-Kết quả trên JDK được dùng để kiểm tra bài này:
+Output on the JDK used to verify this article:
 
 ~~~text
 platform
 ~~~
 
-Platform loader nằm giữa bootstrap và application loader. Nó cho phép ứng dụng phụ thuộc vào các API nền tảng theo module graph của runtime mà không cần đưa các lớp Java platform vào classpath ứng dụng.
+The platform loader sits between the bootstrap and application loaders. It allows applications to depend on platform APIs according to the runtime's module graph without putting Java platform classes on the application classpath.
 
-Một điểm quan trọng: platform loader không phải loader dành cho thư viện bên thứ ba nói chung. Thư viện ứng dụng thường được nạp bởi application loader nếu nằm trên classpath hoặc thuộc application module được giao cho loader này.
+An important point: the platform loader is not a loader for general third-party libraries. Application libraries are normally loaded by the application loader if placed on the classpath or belonging to an application module assigned to this loader.
 
-Trong Java 9, platform loader thay thế vai trò của extension class loader trong cấu trúc built-in. Khi cấu hình ứng dụng hiện nay, hãy dùng classpath, module path hoặc class loader tùy chỉnh có chủ đích; không dựa vào thư mục extension cũ hay thuộc tính **java.ext.dirs**.
+In Java 9, the platform loader replaces the role of the extension class loader in the built-in structure. When configuring modern applications, use the classpath, module path, or intentional custom class loaders; do not rely on the legacy extension directory or the **java.ext.dirs** property.
 
-## 4. Application Class Loader và System Class Loader
+## 4. Application Class Loader and System Class Loader
 
-Application class loader là loader mặc định dành cho mã ứng dụng. API chuẩn lấy loader này là:
+The application class loader is the default loader for application code. The standard API to obtain this loader is:
 
 ~~~java
 ClassLoader application = ClassLoader.getSystemClassLoader();
 ~~~
 
-Trong cấu hình Java launcher mặc định, system class loader chính là application class loader. Nó thường nạp:
+In the default Java launcher configuration, the system class loader is the application class loader. It typically loads:
 
-- Class của ứng dụng được đặt trên classpath (**-cp** hoặc **--class-path**).
-- Thư viện ứng dụng trên classpath.
-- Application module được runtime giao cho system/application loader khi khởi động bằng module path.
+- Application classes placed on the classpath (**-cp** or **--class-path**).
+- Application libraries on the classpath.
+- Application modules assigned by the runtime to the system/application loader when launched with the module path.
 
-Ví dụ, nếu **Main** là class đang chạy từ thư mục output trên classpath:
+For example, if **Main** is a class running from an output directory on the classpath:
 
 ~~~java
 System.out.println(Main.class.getClassLoader().getName());
 ~~~
 
-Kết quả trên JDK được dùng để kiểm tra:
+Output on the JDK used for verification:
 
 ~~~text
 app
 ~~~
 
-Tên **app** là tên loader mặc định trong runtime đã kiểm tra. Trong ứng dụng có custom system class loader, tên và hành vi có thể khác.
+The name **app** is the default loader name in the tested runtime. In an application with a custom system class loader, the name and behavior may differ.
 
-**ClassLoader.getSystemClassLoader()** là API lấy system loader, không phải API để lấy mọi loader đang tồn tại. Nếu ứng dụng tạo plugin loader, loader đó cần được giữ và quản lý riêng.
+**ClassLoader.getSystemClassLoader()** is an API to obtain the system loader, not an API to obtain every loader that exists. If an application creates a plugin loader, that loader must be held and managed separately.
 
-## 5. Delegation: class loader ủy quyền cho parent
+## 5. Delegation: Class Loaders Delegate to Their Parent
 
-Cơ chế delegation mặc định giúp tránh nạp trùng các lớp lõi và giữ một định nghĩa class thống nhất trong chuỗi loader.
+The default delegation mechanism helps avoid duplicate loading of core classes and maintains a single consistent class definition across the loader chain.
 
-Khi một loader nhận yêu cầu nạp class, quy trình chuẩn của **ClassLoader.loadClass** về cơ bản là:
+When a loader receives a request to load a class, the standard workflow of **ClassLoader.loadClass** is essentially:
 
-1. Kiểm tra class đã được loader đó nạp trước đó chưa.
-2. Nếu có parent, yêu cầu parent nạp class trước.
-3. Nếu parent không tìm thấy class, loader hiện tại mới tìm class bằng cơ chế **findClass**.
-4. Nếu vẫn không tìm thấy, ném **ClassNotFoundException**.
+1. Check whether the class has already been loaded by that loader.
+2. If there is a parent, ask the parent to load the class first.
+3. If the parent cannot find the class, the current loader searches for the class via **findClass**.
+4. If it is still not found, throw **ClassNotFoundException**.
 
-Ví dụ, application loader cần class **java.lang.String**. Nó ủy quyền lên platform loader; platform loader tiếp tục ủy quyền lên bootstrap loader. Bootstrap loader tìm thấy class lõi và kết quả được dùng trong toàn bộ chuỗi.
+For example, the application loader needs the class **java.lang.String**. It delegates up to the platform loader; the platform loader continues delegating up to the bootstrap loader. The bootstrap loader finds the core class, and that result is used throughout the entire chain.
 
-Cách làm này thường được gọi là **parent-first delegation**. Nó giảm nguy cơ thư viện ứng dụng vô tình thay thế các class nền tảng có cùng tên.
+This approach is commonly called **parent-first delegation**. It reduces the risk of application libraries accidentally replacing platform classes with the same name.
 
-Lớp **ClassLoader** cung cấp các điểm mở rộng như **findClass** và **findResource**. Khi xây dựng loader riêng, thường nên tùy chỉnh việc tìm class trong **findClass** và giữ cơ chế parent delegation mặc định. Chỉ override **loadClass** khi thực sự cần chính sách khác, chẳng hạn child-first cho một plugin cô lập; thay đổi thứ tự có thể gây xung đột kiểu hoặc nạp nhầm phiên bản thư viện.
+The **ClassLoader** class provides extension points such as **findClass** and **findResource**. When building a custom loader, you should usually customize class lookup in **findClass** and preserve the default parent delegation mechanism. Only override **loadClass** when you genuinely need a different policy, such as child-first for an isolated plugin; changing the order can cause type conflicts or load the wrong library version.
 
-## 6. Kiểm tra class loader tại runtime
+## 6. Inspecting Class Loaders at Runtime
 
-Một số API thường dùng:
+Some commonly used APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| **Class.getClassLoader()** | Loader đã định nghĩa class đó; trả về **null** nếu là bootstrap |
-| **ClassLoader.getPlatformClassLoader()** | Lấy platform loader |
-| **ClassLoader.getSystemClassLoader()** | Lấy system/application loader mặc định |
-| **ClassLoader.getParent()** | Lấy parent; **null** biểu thị bootstrap loader |
-| **ClassLoader.getName()** | Lấy tên loader nếu có |
-| **ClassLoader.loadClass(name)** | Yêu cầu loader nạp class theo tên |
-| **Class.forName(name, initialize, loader)** | Tìm class bằng loader chỉ định và quyết định có khởi tạo class hay không |
-| **Class.getModule()** | Xem module chứa class, giúp phân biệt module với loader |
+| **Class.getClassLoader()** | The loader that defined that class; returns **null** if it is bootstrap |
+| **ClassLoader.getPlatformClassLoader()** | Gets the platform loader |
+| **ClassLoader.getSystemClassLoader()** | Gets the default system/application loader |
+| **ClassLoader.getParent()** | Gets the parent; **null** indicates the bootstrap loader |
+| **ClassLoader.getName()** | Gets the loader name if available |
+| **ClassLoader.loadClass(name)** | Requests the loader to load a class by name |
+| **Class.forName(name, initialize, loader)** | Finds a class using the specified loader and decides whether to initialize the class |
+| **Class.getModule()** | Inspects the module containing the class, helping distinguish module from loader |
 
-Không nhầm **Class.getClassLoader()** với **Thread.currentThread().getContextClassLoader()**. API đầu tiên trả về loader đã định nghĩa class; API thứ hai trả về context loader của thread, thường được framework sử dụng để tìm class hoặc service theo ngữ cảnh của ứng dụng.
+Do not confuse **Class.getClassLoader()** with **Thread.currentThread().getContextClassLoader()**. The first API returns the loader that defined the class; the second returns the thread's context loader, often used by frameworks to locate classes or services according to the application's context.
 
-## 7. Ví dụ hoàn chỉnh: quan sát ba built-in class loader
+## 7. Complete Example: Observing the Three Built-in Class Loaders
 
-Ví dụ sau dùng ba class đại diện: **String** thuộc phần lõi, **Driver** thuộc module nền tảng **java.sql**, và **Main** thuộc ứng dụng. Chương trình cũng kiểm tra quan hệ parent của platform và application loader.
+The following example uses three representative classes: **String** from the core, **Driver** from the **java.sql** platform module, and **Main** from the application. The program also checks the parent relationships of the platform and application loaders.
 
-**Tệp Main.java:**
+**File Main.java:**
 
 ~~~java
 import java.sql.Driver;
@@ -186,14 +186,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -d out Main.java
 java -cp out Main
 ~~~
 
-Kết quả trên JDK 24:
+Output on JDK 24:
 
 ~~~text
 String: bootstrap
@@ -203,22 +203,22 @@ Platform parent is bootstrap: true
 Application parent is platform: true
 ~~~
 
-Các tên loader và quan hệ parent trên tương ứng với built-in loader của Java launcher mặc định. Nếu ứng dụng dùng custom system loader hoặc môi trường khởi chạy đặc biệt, hãy đọc kết quả runtime thực tế.
+The loader names and parent relationships above correspond to the built-in loaders of the default Java launcher. If the application uses a custom system loader or a special launch environment, read the actual runtime output.
 
-## 8. Class loader và Java Module System là hai khái niệm khác nhau
+## 8. Class Loaders and the Java Module System Are Distinct Concepts
 
-Class loader và module có liên hệ nhưng không đồng nhất:
+Class loaders and modules are related but not identical:
 
-- **Class loader** chịu trách nhiệm tìm, nạp và định nghĩa class/resource.
-- **Module** gom package, khai báo dependency và xác định package nào được export hoặc mở cho reflection.
-- Một class đã được nạp có thể được kiểm tra module qua **SomeClass.class.getModule()**.
-- Một class loader có thể định nghĩa nhiều module; module không nhất thiết tương ứng một class loader riêng.
+- A **class loader** is responsible for finding, loading, and defining classes/resources.
+- A **module** groups packages, declares dependencies, and determines which packages are exported or opened for reflection.
+- A loaded class can have its module inspected via **SomeClass.class.getModule()**.
+- One class loader can define multiple modules; a module does not necessarily correspond to a separate class loader.
 
-Ví dụ, một named module có thể được nạp bởi application loader nhưng vẫn giữ package không export. Việc class đã được nạp thành công không có nghĩa mọi module khác đều được phép truy cập kiểu trong package đó. Quy tắc readability, exports và opens của JPMS vẫn áp dụng.
+For example, a named module can be loaded by the application loader while still keeping packages unexported. A class being successfully loaded does not mean all other modules are permitted to access types in that package. JPMS readability, exports, and opens rules still apply.
 
-Mỗi class loader cũng có unnamed module riêng cho các class không thuộc named module do loader đó định nghĩa. Vì vậy, không nên suy luận rằng mọi class trên classpath của mọi loader đều thuộc cùng một unnamed module.
+Each class loader also has its own unnamed module for classes not belonging to a named module defined by that loader. Therefore, you should not infer that every class on the classpath across every loader belongs to the same unnamed module.
 
-Khi debug, có thể in cả loader và module:
+When debugging, you can print both the loader and the module:
 
 ~~~java
 Class<?> type = Main.class;
@@ -226,19 +226,19 @@ System.out.println("Loader: " + type.getClassLoader());
 System.out.println("Module: " + type.getModule());
 ~~~
 
-Điều này giúp phân biệt lỗi do không tìm thấy class với lỗi do module không đọc module khác hoặc package chưa được export.
+This helps distinguish errors caused by a class not being found from errors caused by a module not reading another module or a package not being exported.
 
-## 9. Context Class Loader và framework
+## 9. Context Class Loader and Frameworks
 
-Một số framework cần nạp class do ứng dụng hoặc plugin cung cấp, trong khi chính framework có thể được nạp bởi loader khác. Để hỗ trợ tình huống này, Java có **thread context class loader (TCCL)**.
+Some frameworks need to load classes provided by an application or plugin, while the framework itself may be loaded by a different loader. To support this scenario, Java provides the **thread context class loader (TCCL)**.
 
-Lấy context loader hiện tại:
+Getting the current context loader:
 
 ~~~java
 ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
 ~~~
 
-Đặt context loader khi có lý do rõ ràng:
+Setting the context loader when there is a clear reason:
 
 ~~~java
 Thread thread = Thread.currentThread();
@@ -246,62 +246,62 @@ ClassLoader previous = thread.getContextClassLoader();
 
 try {
     thread.setContextClassLoader(pluginLoader);
-    // Thực hiện thao tác mà framework cần tìm class/service qua context loader.
+    // Perform operations where the framework needs to locate classes/services via the context loader.
 } finally {
     thread.setContextClassLoader(previous);
 }
 ~~~
 
-TCCL không thay đổi loader đã định nghĩa class hiện tại. Nó là một tham chiếu theo thread để API hoặc framework có thể dùng loader phù hợp với ngữ cảnh gọi.
+The TCCL does not change the loader that defined the current class. It is a per-thread reference so that APIs or frameworks can use a loader appropriate to the calling context.
 
-**ServiceLoader.load(Service.class)** thường sử dụng context class loader của thread hiện tại. Khi chạy trong môi trường plugin, application server hoặc module layer riêng, hãy xác định loader/layer cần dùng và cân nhắc overload tường minh của **ServiceLoader** để tránh phụ thuộc nhầm context loader.
+**ServiceLoader.load(Service.class)** typically uses the current thread's context class loader. When running in a plugin environment, application server, or custom module layer, determine the required loader/layer and consider explicit **ServiceLoader** overloads to avoid accidentally relying on the context loader.
 
-Nếu thay đổi TCCL, hãy khôi phục giá trị cũ trong **finally**; nếu không, thread được tái sử dụng trong thread pool có thể mang context loader của tác vụ trước và gây rò rỉ class loader hoặc nạp nhầm service.
+If you change the TCCL, restore the old value in a **finally** block; otherwise, a thread reused in a thread pool may carry over the previous task's context loader and cause a class loader leak or load the wrong service.
 
-## 10. Class identity, plugin và lỗi thường gặp
+## 10. Class Identity, Plugins, and Common Errors
 
-Trong JVM, identity của một class không chỉ dựa vào tên đầy đủ. Class được xác định bởi **binary name và defining class loader**. Hai loader khác nhau có thể định nghĩa hai class cùng tên nhưng JVM xem chúng là hai kiểu khác nhau.
+In the JVM, a class's identity is not based solely on its fully qualified name. A class is identified by its **binary name and defining class loader**. Two different loaders can define two classes with the same name, yet the JVM treats them as two distinct types.
 
-Điều này giải thích một số lỗi thường gặp khi dùng plugin:
+This explains several common errors when using plugins:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| **ClassNotFoundException** | Loader được yêu cầu không tìm thấy tên class | Kiểm tra classpath/module path và loader thực sự dùng để tìm class |
-| **NoClassDefFoundError** | Class cần thiết không có sẵn lúc liên kết/khởi tạo, hoặc lần nạp trước thất bại | Kiểm tra nguyên nhân gốc, dependency và log khởi tạo |
-| **ClassCastException** dù hai class có cùng tên | Hai bản class được định nghĩa bởi hai loader khác nhau | Chia sẻ API type qua loader cha chung; tránh đóng gói trùng API trong plugin |
-| **LinkageError** | Xung đột phiên bản, class trùng tên hoặc chữ ký không tương thích giữa các loader | Kiểm tra thứ tự delegation và nguồn class được nạp |
-| Framework không tìm thấy service/plugin | Context loader hoặc module layer không đúng | Kiểm tra TCCL, **ServiceLoader** overload và module layer |
-| Class nền tảng bị nạp từ thư viện ứng dụng | Loader tùy chỉnh dùng delegation khác thường hoặc đóng gói class thuộc JDK | Không đóng gói class Java platform; giữ parent delegation mặc định |
+| **ClassNotFoundException** | The requested loader cannot find the class name | Check the classpath/module path and the actual loader used to search for the class |
+| **NoClassDefFoundError** | A required class is unavailable at linking/initialization time, or a previous load failed | Check the root cause, dependencies, and initialization logs |
+| **ClassCastException** even though both classes have the same name | Two versions of the class were defined by two different loaders | Share the API type through a common parent loader; avoid packaging duplicate APIs in plugins |
+| **LinkageError** | Version conflict, duplicate class names, or incompatible signatures across loaders | Check delegation order and the source from which classes are loaded |
+| Framework cannot find service/plugin | Incorrect context loader or module layer | Check TCCL, **ServiceLoader** overloads, and module layers |
+| Platform class loaded from an application library | Custom loader uses unusual delegation or packages JDK classes | Do not package Java platform classes; keep default parent delegation |
 
-Khi thiết kế plugin, hãy xác định rõ API nào được chia sẻ từ parent loader và dependency nào được cô lập trong plugin loader. Nếu mỗi plugin tự nạp một bản riêng của interface dùng để trao đổi object, cast giữa hai phía có thể thất bại dù tên interface giống nhau.
+When designing plugins, clearly determine which APIs are shared from the parent loader and which dependencies are isolated in the plugin loader. If each plugin loads its own copy of an interface used to exchange objects, casting between the two sides can fail even when the interface names are identical.
 
-Class loader không tự tạo ra ranh giới bảo mật hoàn chỉnh. Không nên dùng việc tách loader như cơ chế duy nhất để chạy mã không tin cậy; hãy dùng ranh giới tiến trình và cơ chế cô lập phù hợp với yêu cầu bảo mật.
+Class loaders do not by themselves establish a complete security boundary. You should not use loader separation as the sole mechanism for running untrusted code; use process boundaries and isolation mechanisms suited to your security requirements.
 
-## 11. Lưu ý khi phát triển và vận hành trên JDK hiện đại
+## 11. Notes for Developing and Operating on Modern JDKs
 
-- **Dùng đúng classpath/module path:** classpath thường được system/application loader xử lý; named module được resolve từ module path và gắn với loader theo cấu hình module layer.
-- **Không dựa vào extension directory cũ:** từ Java 9, platform loader đảm nhiệm vai trò nền tảng trong kiến trúc mới. Cấu hình **jre/lib/ext** và **java.ext.dirs** không phải cách triển khai thư viện hiện hành.
-- **Không giả định mọi class Java đều do bootstrap nạp:** một số module Java platform được platform loader nạp. Hãy kiểm tra **getClassLoader()** khi cần biết chính xác.
-- **Không giả định mọi class ứng dụng đều do application loader nạp:** custom loader, plugin framework và module layer riêng có thể định nghĩa class bằng loader khác.
-- **Giữ một nguồn API chung:** với plugin, interface trao đổi giữa host và plugin nên được nạp bởi loader cha chung để tránh lỗi identity.
-- **Quản lý vòng đời loader:** tham chiếu tĩnh, thread, TCCL, thread local hoặc cache giữ class từ plugin có thể ngăn loader được thu hồi sau khi plugin dừng.
-- **Chỉ khởi tạo class khi cần:** **loadClass** và **Class.forName** có overload với hành vi khởi tạo khác nhau. Không nên nhầm việc nạp/định nghĩa class với chạy static initializer.
-- **Ghi lại bằng chứng runtime:** khi chẩn đoán, in tên class, **getClassLoader()** và **getModule()** để xác định nguồn định nghĩa thay vì chỉ nhìn tên JAR.
+- **Use the right classpath/module path:** the classpath is typically handled by the system/application loader; named modules are resolved from the module path and bound to loaders according to the module layer configuration.
+- **Do not rely on the legacy extension directory:** since Java 9, the platform loader takes on the platform role in the new architecture. **jre/lib/ext** and **java.ext.dirs** configurations are not current library deployment practices.
+- **Do not assume every Java class is loaded by bootstrap:** some Java platform modules are loaded by the platform loader. Check **getClassLoader()** when you need to know for sure.
+- **Do not assume every application class is loaded by the application loader:** custom loaders, plugin frameworks, and custom module layers can define classes with different loaders.
+- **Keep a single shared API source:** for plugins, interfaces exchanged between the host and plugins should be loaded by a common parent loader to avoid identity errors.
+- **Manage loader lifecycles:** static references, threads, TCCL, thread locals, or caches holding classes from a plugin can prevent the loader from being reclaimed after the plugin stops.
+- **Initialize classes only when needed:** **loadClass** and **Class.forName** have overloads with different initialization behavior. Do not confuse loading/defining a class with running its static initializer.
+- **Record runtime evidence:** when diagnosing, print the class name, **getClassLoader()**, and **getModule()** to determine the defining source rather than just looking at JAR names.
 
-## 12. Checklist khi chẩn đoán class loader
+## 12. Class Loader Diagnostic Checklist
 
-- [ ] Đã xác định class đang lỗi và binary name chính xác.
-- [ ] Đã kiểm tra loader định nghĩa class bằng **Class.getClassLoader()**.
-- [ ] Đã xử lý **null** như dấu hiệu bootstrap loader.
-- [ ] Đã kiểm tra parent chain qua **getParent()**.
-- [ ] Đã phân biệt system/application loader với platform loader.
-- [ ] Đã kiểm tra class nằm trên classpath hay module path.
-- [ ] Đã kiểm tra module bằng **Class.getModule()** nếu lỗi liên quan JPMS.
-- [ ] Đã kiểm tra context class loader nếu framework hoặc ServiceLoader không tìm thấy plugin.
-- [ ] Đã kiểm tra class trùng tên được định nghĩa bởi nhiều loader.
-- [ ] Đã khôi phục TCCL và giải phóng tham chiếu tới plugin loader khi tác vụ kết thúc.
+- [ ] Identified the failing class and its exact binary name.
+- [ ] Checked the defining loader using **Class.getClassLoader()**.
+- [ ] Handled **null** as an indicator of the bootstrap loader.
+- [ ] Checked the parent chain via **getParent()**.
+- [ ] Distinguished the system/application loader from the platform loader.
+- [ ] Checked whether the class is on the classpath or the module path.
+- [ ] Checked the module via **Class.getModule()** if the error relates to JPMS.
+- [ ] Checked the context class loader if a framework or ServiceLoader cannot find a plugin.
+- [ ] Checked for same-named classes defined by multiple loaders.
+- [ ] Restored the TCCL and released references to the plugin loader when the task finishes.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Java SE 25 API — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html)
 - [Java SE 25 API — Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)

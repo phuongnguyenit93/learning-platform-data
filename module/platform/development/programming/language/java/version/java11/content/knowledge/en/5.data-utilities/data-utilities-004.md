@@ -1,44 +1,44 @@
-# `isEmpty()` của `OptionalInt`, `OptionalLong` và `OptionalDouble` trong Java 11
+# `isEmpty()` on `OptionalInt`, `OptionalLong`, and `OptionalDouble` in Java 11
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi tính toán, tra cứu hoặc xử lý dữ liệu số, một kết quả có thể **không tồn tại**: tìm giá trị lớn nhất trong danh sách rỗng, tìm bản ghi theo ID nhưng không thấy, hoặc tính trung bình của tập không có phần tử. Trả về `0`, `-1` hoặc `NaN` để biểu diễn “không có kết quả” thường không an toàn, vì những giá trị đó có thể là dữ liệu thật hoặc có ý nghĩa riêng.
+When computing, looking up, or processing numeric data, a result may **not exist**: finding the maximum in an empty list, looking up a record by ID without finding it, or computing the average of a set with no elements. Returning `0`, `-1`, or `NaN` to represent "no result" is often unsafe because those values can be real data or carry their own meaning.
 
-Java cung cấp ba kiểu chứa giá trị nguyên thủy có thể vắng mặt:
+Java provides three container types for potentially absent primitive values:
 
-- `java.util.OptionalInt`: chứa **một `int`** hoặc không chứa giá trị.
-- `java.util.OptionalLong`: chứa **một `long`** hoặc không chứa giá trị.
-- `java.util.OptionalDouble`: chứa **một `double`** hoặc không chứa giá trị.
+- `java.util.OptionalInt`: holds **an `int`** or holds no value.
+- `java.util.OptionalLong`: holds **a `long`** or holds no value.
+- `java.util.OptionalDouble`: holds **a `double`** or holds no value.
 
-Từ **Java 11**, cả ba có thêm phương thức **`boolean isEmpty()`** để hỏi trực tiếp **“có phải không có giá trị không?”**. Phương thức này vẫn được hỗ trợ trên các bản JDK hiện đại, nên là kiến thức hữu ích cho dự án Java hiện nay. Các đoạn mã trong bài dùng API tương thích Java 11.
+Since **Java 11**, all three include **`boolean isEmpty()`** to ask directly **"is no value present?"**. This method continues to be supported on modern JDKs, making it useful knowledge for current Java projects. The code snippets in this lesson use Java 11-compatible APIs.
 
-Sau khi học, bạn có thể: phân biệt “vắng mặt” và “giá trị bằng 0”; dùng `isEmpty()` đúng trên ba lớp; chọn `orElse`, `orElseGet`, `orElseThrow` hoặc `ifPresentOrElse` khi cần; đọc kết quả từ primitive streams; và tránh lỗi phổ biến khi xử lý `Optional`.
+After this lesson, you will be able to: distinguish "absent" from "value equal to 0"; use `isEmpty()` properly on all three classes; choose `orElse`, `orElseGet`, `orElseThrow`, or `ifPresentOrElse` as appropriate; read results from primitive streams; and avoid common pitfalls when handling `Optional`.
 
-## 2. Hiểu chính xác `isEmpty()`
+## 2. Understanding `isEmpty()` Precisely
 
-Cả ba lớp đều có hai trạng thái:
+All three classes have two states:
 
-1. **Present**: đối tượng đang chứa một giá trị nguyên thủy thuộc kiểu tương ứng, kể cả `0`, số âm hoặc `Double.NaN`.
-2. **Empty**: đối tượng không chứa giá trị nào.
+1. **Present**: the object holds a primitive value of the corresponding type, including `0`, negative numbers, or `Double.NaN`.
+2. **Empty**: the object holds no value at all.
 
-`isEmpty()` trả về `true` **chỉ khi trạng thái là empty**; nếu có giá trị, nó trả về `false`. Nó **không** đánh giá số đang chứa là “hợp lệ”, “dương”, “khác 0” hay “không phải NaN”.
+`isEmpty()` returns `true` **only when the state is empty**; if a value is present, it returns `false`. It **does not** judge whether the contained number is "valid", "positive", "non-zero", or "not NaN".
 
-| Biểu thức Java | `isEmpty()` | Lý do |
+| Java Expression | `isEmpty()` | Reason |
 | --- | --- | --- |
-| `OptionalInt.empty()` | `true` | Không chứa `int` |
-| `OptionalInt.of(0)` | `false` | Số `0` vẫn là một giá trị |
-| `OptionalInt.of(-1)` | `false` | Số âm vẫn hiện diện |
-| `OptionalLong.empty()` | `true` | Không chứa `long` |
-| `OptionalLong.of(0L)` | `false` | Giá trị `0L` vẫn hiện diện |
-| `OptionalLong.of(Long.MIN_VALUE)` | `false` | Không có chuyện “giá trị cực tiểu” tự thành empty |
-| `OptionalDouble.empty()` | `true` | Không chứa `double` |
-| `OptionalDouble.of(0.0)` | `false` | `0.0` vẫn có mặt |
-| `OptionalDouble.of(Double.NaN)` | `false` | NaN là giá trị `double`, không phải trạng thái empty |
-| `OptionalDouble.of(Double.POSITIVE_INFINITY)` | `false` | Vô cực vẫn là giá trị `double` |
+| `OptionalInt.empty()` | `true` | Contains no `int` |
+| `OptionalInt.of(0)` | `false` | The number `0` is still a value |
+| `OptionalInt.of(-1)` | `false` | A negative number is still present |
+| `OptionalLong.empty()` | `true` | Contains no `long` |
+| `OptionalLong.of(0L)` | `false` | The value `0L` is still present |
+| `OptionalLong.of(Long.MIN_VALUE)` | `false` | A "minimum value" does not automatically become empty |
+| `OptionalDouble.empty()` | `true` | Contains no `double` |
+| `OptionalDouble.of(0.0)` | `false` | `0.0` is still present |
+| `OptionalDouble.of(Double.NaN)` | `false` | NaN is a `double` value, not the empty state |
+| `OptionalDouble.of(Double.POSITIVE_INFINITY)` | `false` | Infinity is still a `double` value |
 
-Tạo giá trị rỗng bằng `OptionalInt.empty()`, `OptionalLong.empty()` hoặc `OptionalDouble.empty()`. Tạo giá trị hiện diện bằng `OptionalInt.of(int)`, `OptionalLong.of(long)` hoặc `OptionalDouble.of(double)`.
+Create empty values with `OptionalInt.empty()`, `OptionalLong.empty()`, or `OptionalDouble.empty()`. Create present values with `OptionalInt.of(int)`, `OptionalLong.of(long)`, or `OptionalDouble.of(double)`.
 
-Ví dụ:
+Example:
 
 ```java
 OptionalInt missingCount = OptionalInt.empty();
@@ -48,49 +48,49 @@ System.out.println(missingCount.isEmpty()); // true
 System.out.println(actualZero.isEmpty());    // false
 ```
 
-Đây là **trích đoạn đặt trong một phương thức** và cần `import java.util.OptionalInt;`. Việc phân biệt empty với `0` rất quan trọng: “chưa có số lượng” và “số lượng chính xác bằng 0” không phải một dữ liệu.
+This is a **snippet placed inside a method** and requires `import java.util.OptionalInt;`. Distinguishing empty from `0` is crucial: "count not yet available" and "count is exactly 0" are not the same data.
 
-### Quan hệ với `isPresent()`
+### Relationship with `isPresent()`
 
-Ba lớp đều có:
+All three classes have:
 
-- `isPresent()`: `true` nếu **có** giá trị.
-- `isEmpty()`: `true` nếu **không có** giá trị.
+- `isPresent()`: `true` if a value **is** present.
+- `isEmpty()`: `true` if **no** value is present.
 
-Vì thế, với một đối tượng `x` không null:
+Therefore, for any non-null object `x`:
 
 ```java
 x.isEmpty() == !x.isPresent()
 ```
 
-Dòng trên là **biểu thức mô tả quan hệ logic**, trong đó `x` phải có kiểu `OptionalInt`, `OptionalLong` hoặc `OptionalDouble`. Trong điều kiện kiểm tra trường hợp thiếu dữ liệu, `if (value.isEmpty())` thể hiện ý định trực tiếp, đọc tự nhiên hơn việc phủ định `isPresent()`.
+The line above is an **expression describing the logical relationship**, where `x` has type `OptionalInt`, `OptionalLong`, or `OptionalDouble`. In conditions checking for missing data, `if (value.isEmpty())` expresses intent directly and reads more naturally than negating `isPresent()`.
 
-`isEmpty()` **được bổ sung trong Java 11** cho các kiểu trên. Nếu mã nguồn bắt buộc được biên dịch cho JDK cũ hơn, lời gọi này không tồn tại; bài này tập trung vào Java 11 và các API hiện vẫn dùng được trên những bản JDK mới.
+`isEmpty()` **was added in Java 11** for these types. If source code must be compiled for an older JDK, this method does not exist; this lesson focuses on Java 11 and APIs still used on newer JDKs.
 
-## 3. Ba kiểu `Optional` nguyên thủy: giống nhau ở điểm nào?
+## 3. Three Primitive `Optional` Types: How Are They Alike?
 
-| Thành phần | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
+| Aspect | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
 | --- | --- | --- | --- |
-| Kiểu giá trị | `int` | `long` | `double` |
-| Tạo rỗng | `OptionalInt.empty()` | `OptionalLong.empty()` | `OptionalDouble.empty()` |
-| Tạo có giá trị | `OptionalInt.of(12)` | `OptionalLong.of(12L)` | `OptionalDouble.of(12.5)` |
-| Kiểm tra thiếu | `isEmpty()` | `isEmpty()` | `isEmpty()` |
-| Kiểm tra có | `isPresent()` | `isPresent()` | `isPresent()` |
-| Lấy giá trị trực tiếp | `getAsInt()` | `getAsLong()` | `getAsDouble()` |
-| Có mặc định | `orElse(int)` | `orElse(long)` | `orElse(double)` |
-| Tính mặc định khi cần | `orElseGet(IntSupplier)` | `orElseGet(LongSupplier)` | `orElseGet(DoubleSupplier)` |
-| Thiếu thì báo lỗi | `orElseThrow(...)` | `orElseThrow(...)` | `orElseThrow(...)` |
-| Đưa vào primitive stream | `IntStream stream()` | `LongStream stream()` | `DoubleStream stream()` |
+| Value type | `int` | `long` | `double` |
+| Create empty | `OptionalInt.empty()` | `OptionalLong.empty()` | `OptionalDouble.empty()` |
+| Create with value | `OptionalInt.of(12)` | `OptionalLong.of(12L)` | `OptionalDouble.of(12.5)` |
+| Check absence | `isEmpty()` | `isEmpty()` | `isEmpty()` |
+| Check presence | `isPresent()` | `isPresent()` | `isPresent()` |
+| Direct value retrieval | `getAsInt()` | `getAsLong()` | `getAsDouble()` |
+| With default | `orElse(int)` | `orElse(long)` | `orElse(double)` |
+| Compute default lazily | `orElseGet(IntSupplier)` | `orElseGet(LongSupplier)` | `orElseGet(DoubleSupplier)` |
+| Throw if absent | `orElseThrow(...)` | `orElseThrow(...)` | `orElseThrow(...)` |
+| Convert to primitive stream | `IntStream stream()` | `LongStream stream()` | `DoubleStream stream()` |
 
-Đây là các **lớp riêng biệt**, không phải lớp con của `Optional<T>`. Ví dụ, `OptionalInt` không phải là `Optional<Integer>`; bạn không thể gán hai kiểu này cho nhau mà không chuyển đổi. Các lớp primitive optional tránh phải bọc mỗi giá trị `int`, `long` hoặc `double` trong `Integer`, `Long`, `Double` khi API chỉ cần kết quả số đơn giản, đặc biệt khi làm việc với `IntStream`, `LongStream`, `DoubleStream`.
+These are **separate classes**, not subclasses of `Optional<T>`. For example, `OptionalInt` is not an `Optional<Integer>`; you cannot assign one to the other without converting. The primitive optional classes avoid wrapping each `int`, `long`, or `double` in `Integer`, `Long`, or `Double` when an API only needs a simple numeric result, especially when working with `IntStream`, `LongStream`, and `DoubleStream`.
 
-Tuy nhiên, **không mặc định primitive optional luôn nhanh hơn trong mọi hệ thống**. Hãy chọn theo kiểu dữ liệu và giao diện công khai, rồi benchmark nếu hiệu năng thực sự là yêu cầu quan trọng.
+However, **do not assume primitive optionals are always faster in every system**. Choose based on data type and public API design, and benchmark if performance is a real requirement.
 
-Cả ba là **value-based classes**. Không dùng `==` để so sánh trạng thái của hai instance, không khóa đồng bộ `synchronized` trên chúng, và không giả định `empty()` trả về đúng một instance toàn cục. Sử dụng `isEmpty()`/`isPresent()` để hỏi trạng thái và `equals()` nếu cần so sánh nội dung theo ngữ nghĩa của lớp.
+All three are **value-based classes**. Do not use `==` to compare the state of two instances, do not use `synchronized` locks on them, and do not assume `empty()` returns a single global instance. Use `isEmpty()`/`isPresent()` to query state and `equals()` when comparing content per the class semantics.
 
-## 4. Chương trình Java 11 hoàn chỉnh minh họa cả ba kiểu
+## 4. Complete Java 11 Program Demonstrating All Three Types
 
-Tạo tệp **`PrimitiveOptionalIsEmptyDemo.java`**:
+Create the file **`PrimitiveOptionalIsEmptyDemo.java`**:
 
 ```java
 import java.util.OptionalDouble;
@@ -129,14 +129,14 @@ public class PrimitiveOptionalIsEmptyDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 11** (hoặc JDK mới hơn có hỗ trợ biên dịch `--release 11`):
+Compile and run with **JDK 11** (or a newer JDK supporting `--release 11`):
 
 ```bash
 javac --release 11 -encoding UTF-8 PrimitiveOptionalIsEmptyDemo.java
 java PrimitiveOptionalIsEmptyDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 int empty: true
@@ -151,21 +151,21 @@ zero fallback: 0
 zero stream size: 1
 ```
 
-Giải thích:
+Explanation:
 
-1. `OptionalInt.empty()`, kết quả `LongStream.empty().max()` và `DoubleStream.empty().average()` đều không có phần tử, nên `isEmpty()` là `true`.
-2. `OptionalInt.of(0)`, `OptionalLong.of(-1L)` và `OptionalDouble.of(Double.NaN)` đều được tạo bằng `of(...)`, nên `isEmpty()` là `false`. Chúng có thể mang giá trị không phù hợp với một nghiệp vụ cụ thể, nhưng không bị coi là vắng mặt.
-3. `IntStream.of(3, 7, 4).max()` tạo `OptionalInt` chứa số lớn nhất `7`; `orElseThrow()` lấy `7` vì giá trị có mặt.
-4. `missingCount.orElse(99)` trả `99` do thiếu dữ liệu; `zeroCount.orElse(99)` vẫn trả `0` vì `0` là dữ liệu thật.
-5. `zeroCount.stream().count()` là `1`: primitive optional hiện diện chuyển thành stream **một** phần tử. Nếu dùng `missingCount.stream().count()`, kết quả sẽ bằng `0`.
+1. `OptionalInt.empty()`, the result of `LongStream.empty().max()`, and `DoubleStream.empty().average()` all have no elements, so `isEmpty()` is `true`.
+2. `OptionalInt.of(0)`, `OptionalLong.of(-1L)`, and `OptionalDouble.of(Double.NaN)` are all created via `of(...)`, so `isEmpty()` is `false`. They may hold values invalid for a particular business rule, but they are not considered absent.
+3. `IntStream.of(3, 7, 4).max()` produces an `OptionalInt` containing the maximum `7`; `orElseThrow()` retrieves `7` because the value is present.
+4. `missingCount.orElse(99)` returns `99` due to missing data; `zeroCount.orElse(99)` still returns `0` because `0` is real data.
+5. `zeroCount.stream().count()` is `1`: a present primitive optional converts into a **one**-element stream. Calling `missingCount.stream().count()` would yield `0`.
 
-Chương trình dùng duy nhất `java.base` và không yêu cầu mạng, database hay thư viện bên ngoài.
+The program uses only `java.base` and requires no network, database, or external libraries.
 
-## 5. Khi nào nên dùng `isEmpty()` trong xử lý nghiệp vụ?
+## 5. When Should `isEmpty()` Be Used in Business Logic?
 
-### 5.1. Trả về “không tìm thấy số” một cách rõ ràng
+### 5.1. Explicitly Returning "No Number Found"
 
-Ví dụ cần tìm số dương đầu tiên trong một mảng. Vì `0` cũng có thể là phần tử trong mảng, không nên dùng `0` để mô tả trường hợp không tìm thấy số dương.
+Suppose we need to find the first positive number in an array. Because `0` could also be an element of the array, `0` should not be used to indicate that no positive number was found.
 
 ```java
 static OptionalInt firstPositive(int[] values) {
@@ -175,7 +175,7 @@ static OptionalInt firstPositive(int[] values) {
 }
 ```
 
-Đây là **phương thức minh họa đặt trong một lớp**, cần import `java.util.OptionalInt`. Lời gọi:
+This is an **illustrative method placed inside a class**, requiring `import java.util.OptionalInt`. Invocation:
 
 ```java
 OptionalInt found = firstPositive(new int[] {-3, 0, -1});
@@ -186,19 +186,19 @@ if (found.isEmpty()) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Khong tim thay so duong
 ```
 
-Sự vắng mặt được biểu diễn bằng trạng thái `empty`, không bị gán nhầm cho `0` hoặc `-1`. Khi có giá trị, nhánh `else` có thể sử dụng `orElseThrow()` để lấy giá trị, vì điều kiện ngay trước đó đã xác nhận nó có mặt.
+Absence is represented by the `empty` state rather than being overloaded onto `0` or `-1`. When a value is present, the `else` branch can call `orElseThrow()` to extract it because the preceding condition already confirmed presence.
 
-### 5.2. Kết quả thống kê trên tập dữ liệu rỗng
+### 5.2. Statistical Results on an Empty Dataset
 
-Nhiều phép toán cuối của primitive stream trả về optional:
+Many terminal operations on primitive streams return an optional:
 
-| Phép toán | Kiểu trả về | Ví dụ tập nguồn rỗng |
+| Operation | Return Type | Empty Source Example |
 | --- | --- | --- |
 | `IntStream.max()` | `OptionalInt` | `OptionalInt.empty()` |
 | `IntStream.min()` | `OptionalInt` | `OptionalInt.empty()` |
@@ -210,7 +210,7 @@ Nhiều phép toán cuối của primitive stream trả về optional:
 | `LongStream.average()` | `OptionalDouble` | `OptionalDouble.empty()` |
 | `DoubleStream.average()` | `OptionalDouble` | `OptionalDouble.empty()` |
 
-Chú ý: `IntStream.average()` trả về **`OptionalDouble`**, không phải `OptionalInt`, bởi trung bình cộng có thể là số thực.
+Note: `IntStream.average()` returns **`OptionalDouble`**, not `OptionalInt`, because an arithmetic mean can be a floating-point number.
 
 ```java
 OptionalDouble average = java.util.stream.IntStream.empty().average();
@@ -220,17 +220,17 @@ if (average.isEmpty()) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Khong the tinh trung binh: khong co phan tu
 ```
 
-**Phân biệt với `sum()` và `count()`:** `IntStream.empty().sum()` trả số `0`, `IntStream.empty().count()` trả số `0L`, nhưng chúng **không** trả `Optional`. Lựa chọn API tùy mục đích: tổng của tập rỗng có phần tử trung hòa là `0`; giá trị cực đại hoặc trung bình của tập rỗng không có giá trị xác định theo cùng cách.
+**Distinguish from `sum()` and `count()`:** `IntStream.empty().sum()` returns `0`, and `IntStream.empty().count()` returns `0L`, **neither** returning an `Optional`. Choose the API for the purpose: the sum of an empty set has an identity element of `0`; the maximum or average of an empty set does not have a defined value in the same way.
 
-### 5.3. Không dùng `isEmpty()` để xác minh tính hợp lệ của số
+### 5.3. Do Not Use `isEmpty()` to Validate Numeric Validity
 
-Ví dụ `OptionalDouble.of(Double.NaN).isEmpty()` là `false`. Nếu yêu cầu nghiệp vụ cấm NaN hoặc vô cực, bạn phải **xác thực thêm giá trị sau khi biết nó hiện diện**:
+For example, `OptionalDouble.of(Double.NaN).isEmpty()` is `false`. If business rules forbid NaN or infinity, you must **validate the value after confirming it is present**:
 
 ```java
 OptionalDouble rate = OptionalDouble.of(Double.NaN);
@@ -247,19 +247,19 @@ if (rate.isEmpty()) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Rate invalid
 ```
 
-`Double.isFinite` trả `false` cho NaN và vô cực; API này vẫn có trên Java 11. Nếu chỉ cấm NaN nhưng cho phép vô cực, sử dụng chính sách khác; không tự mặc định mọi dữ liệu `double` phải finite.
+`Double.isFinite` returns `false` for NaN and infinities; this API is also available on Java 11. If only NaN is forbidden while infinity is permitted, apply a different policy; do not assume every `double` value must be finite.
 
-## 6. Sau khi `isEmpty()`, xử lý thế nào?
+## 6. After `isEmpty()`, How Do You Handle It?
 
-### 6.1. `orElse(...)`: trả giá trị dự phòng
+### 6.1. `orElse(...)`: Return a Fallback Value
 
-`orElse` nhận một giá trị primitive cùng kiểu:
+`orElse` takes a primitive value of the same type:
 
 ```java
 int count = OptionalInt.empty().orElse(0);
@@ -267,11 +267,11 @@ long timeoutMillis = OptionalLong.empty().orElse(5000L);
 double ratio = OptionalDouble.empty().orElse(1.0);
 ```
 
-Đoạn trên là **trích đoạn** cần import ba lớp. Dùng giá trị mặc định **chỉ khi nghiệp vụ quy định rõ**; nếu `0` có thể làm mất thông tin “chưa có số liệu”, nên hiển thị trạng thái “chưa có dữ liệu” hoặc truyền tiếp `Optional` thay vì tự gán mặc định.
+This is a **snippet** requiring imports for the three classes. Use a default value **only when business rules explicitly specify one**; if `0` could lose the distinction of "data not yet available", display a "no data" status or propagate the `Optional` instead of silently assigning a default.
 
-### 6.2. `orElseGet(...)`: chỉ tính dự phòng khi thiếu
+### 6.2. `orElseGet(...)`: Compute the Fallback Only When Absent
 
-`orElseGet` nhận supplier primitive: `IntSupplier`, `LongSupplier` hoặc `DoubleSupplier`. Supplier được gọi khi optional rỗng; nếu đã có giá trị, phần tính dự phòng không chạy.
+`orElseGet` accepts a primitive supplier: `IntSupplier`, `LongSupplier`, or `DoubleSupplier`. The supplier is called when the optional is empty; if a value is already present, the fallback computation does not run.
 
 ```java
 OptionalInt existing = OptionalInt.of(12);
@@ -282,20 +282,20 @@ int result = existing.orElseGet(() -> {
 System.out.println(result);
 ```
 
-Kết quả:
+Output:
 
 ```text
 12
 ```
 
-Không có dòng “Tinh gia tri du phong” vì `existing` có giá trị. Với `OptionalInt.empty().orElseGet(...)`, supplier mới được thực thi. Cơ chế lazy này hữu ích khi giá trị dự phòng phải truy vấn, tính toán hoặc lấy từ nguồn khác, nhưng nên giữ supplier đơn giản và có kiểm soát tác dụng phụ.
+There is no `"Tinh gia tri du phong"` line because `existing` holds a value. With `OptionalInt.empty().orElseGet(...)`, the supplier executes. This lazy mechanism is useful when the fallback must query, compute, or fetch from another source, though the supplier should stay simple with controlled side effects.
 
-### 6.3. `orElseThrow(...)`: vắng mặt là lỗi
+### 6.3. `orElseThrow(...)`: Absence Is an Error
 
-Có hai biến thể hữu ích:
+There are two useful variants:
 
-- `orElseThrow()`: trả giá trị nếu có, nếu rỗng thì ném `NoSuchElementException`.
-- `orElseThrow(() -> new IllegalStateException(...))`: trả giá trị nếu có, nếu rỗng ném lỗi do bạn xác định.
+- `orElseThrow()`: returns the value if present, or throws `NoSuchElementException` if empty.
+- `orElseThrow(() -> new IllegalStateException(...))`: returns the value if present, or throws the exception you specify if empty.
 
 ```java
 OptionalLong orderId = OptionalLong.empty();
@@ -309,17 +309,17 @@ try {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Missing order id
 ```
 
-Đây là trích đoạn cần import `java.util.OptionalLong`. Trong code thực tế, chọn loại exception hoặc kiểu trả về phù hợp hợp đồng API; đừng biến “không tìm thấy” vốn là tình huống bình thường thành lỗi hệ thống một cách tùy tiện.
+This is a snippet requiring `import java.util.OptionalLong`. In real code, pick an exception type or return type matching the API contract; do not arbitrarily turn a normal "not found" scenario into a system error.
 
-### 6.4. `ifPresentOrElse(...)`: thực thi một trong hai nhánh
+### 6.4. `ifPresentOrElse(...)`: Execute One of Two Branches
 
-Khi mục tiêu là **hành động** thay vì cần một giá trị trả về, `ifPresentOrElse` thường rõ ràng:
+When the goal is an **action** rather than a return value, `ifPresentOrElse` is often clearer:
 
 ```java
 OptionalDouble temperature = OptionalDouble.empty();
@@ -329,17 +329,17 @@ temperature.ifPresentOrElse(
         () -> System.out.println("No reading"));
 ```
 
-Kết quả:
+Output:
 
 ```text
 No reading
 ```
 
-`ifPresentOrElse` có từ Java 9 và sử dụng được trên Java 11. `ifPresent` chỉ chạy hành động khi có giá trị, không có nhánh empty. Không cần thêm điều kiện `isEmpty()` trước `ifPresentOrElse` nếu chính hành động này đã diễn đạt đầy đủ hai trường hợp.
+`ifPresentOrElse` has been available since Java 9 and works on Java 11. `ifPresent` only runs an action when a value is present and has no empty branch. There is no need to add an `isEmpty()` check before `ifPresentOrElse` when it already expresses both cases completely.
 
-### 6.5. `stream()`: tích hợp vào luồng xử lý nguyên thủy
+### 6.5. `stream()`: Integrating into Primitive Streams
 
-`stream()` của `OptionalInt`, `OptionalLong` và `OptionalDouble` lần lượt trả về `IntStream`, `LongStream`, `DoubleStream`; mỗi stream có **0 hoặc 1 phần tử**. API này có từ Java 9 và vẫn hữu ích trên JDK hiện đại.
+`stream()` on `OptionalInt`, `OptionalLong`, and `OptionalDouble` returns `IntStream`, `LongStream`, and `DoubleStream` respectively; each stream contains **0 or 1 element**. This API was added in Java 9 and remains useful on modern JDKs.
 
 ```java
 long count = java.util.stream.Stream.of(
@@ -351,17 +351,17 @@ long count = java.util.stream.Stream.of(
 System.out.println(count);
 ```
 
-Kết quả:
+Output:
 
 ```text
 2
 ```
 
-Cả `5` và `0` đều là phần tử hợp lệ; chỉ optional empty bị bỏ qua. Cách này hữu ích khi gộp nhiều kết quả optional thành một stream primitive; với một giá trị đơn lẻ, gọi `ifPresent`, `orElse` hoặc `isEmpty` thường dễ đọc hơn.
+Both `5` and `0` are valid elements; only the empty optional is skipped. This is useful when merging multiple optional results into a primitive stream; for a single value, calling `ifPresent`, `orElse`, or `isEmpty` is usually easier to read.
 
-## 7. Thiết kế API: khi nào nên trả về primitive optional?
+## 7. API Design: When Should a Method Return a Primitive Optional?
 
-**Phù hợp:** phương thức trả về đúng **một kết quả số có thể không tồn tại**; ví dụ tìm ID số trong nguồn dữ liệu, tìm lần đo cuối cùng, tìm cực đại/cực tiểu, lấy thống kê từ tập có thể rỗng.
+**Appropriate:** a method returns exactly **one numeric result that may not exist**; for example, looking up a numeric ID in a data source, finding the last measurement, finding a min/max, or computing statistics over a potentially empty set.
 
 ```java
 static OptionalLong lastEventId(long[] ids) {
@@ -369,72 +369,72 @@ static OptionalLong lastEventId(long[] ids) {
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp, cần import `java.util.OptionalLong`. Nếu `ids` là mảng rỗng, kết quả là `OptionalLong.empty()`; nếu chứa ID, kết quả là `OptionalLong` có giá trị cực đại. Tên `lastEventId` chỉ đúng nếu hợp đồng quy định ID lớn nhất đồng nghĩa sự kiện gần nhất; nếu không, nên đặt tên `maxEventId`. Với nghiệp vụ cần “sự kiện cuối trong thứ tự”, phải tìm theo thứ tự thay vì dùng `max()`.
+This is an illustrative method placed in a class, requiring `import java.util.OptionalLong`. If `ids` is an empty array, the result is `OptionalLong.empty()`; if it contains IDs, the result is an `OptionalLong` holding the maximum value. The name `lastEventId` is only accurate if the contract specifies that the largest ID means the most recent event; otherwise, name it `maxEventId`. When business logic requires "the last event in sequence order", locate it by order rather than calling `max()`.
 
-**Không phù hợp nếu:** cần phân biệt nhiều lý do thất bại (timeout, bị từ chối, dữ liệu sai, không tìm thấy), cần thông tin lỗi đầy đủ hoặc cần biểu diễn một tập kết quả. Một `OptionalInt.empty()` chỉ nói **không có giá trị**, không mang mã lỗi hay thông điệp. Trường hợp ấy cần exception phù hợp hoặc kiểu kết quả nghiệp vụ riêng.
+**Not appropriate if:** you need to distinguish multiple failure reasons (timeout, rejected, invalid data, not found), carry detailed error info, or represent a collection of results. An `OptionalInt.empty()` only says **no value**, carrying no error code or message. In those cases, use an appropriate exception or a dedicated domain result type.
 
-**Không tự ý sử dụng làm tham số hoặc trường trong mô hình lưu trữ:** các Optional được thiết kế chủ yếu cho kiểu trả về. Nếu muốn dùng `OptionalInt` làm field trên entity, DTO hoặc đối tượng được serialize, hãy kiểm tra hỗ trợ của ORM/JSON mapper và hợp đồng dữ liệu; nhiều hệ thống xử lý dữ liệu thiếu giá trị bằng thiết kế nullable hoặc mô hình riêng tại biên. Đối với phương thức nhận tham số, thường đơn giản hơn nếu đối số cần thiết là `int` và sự vắng mặt được mô tả bằng một overload hoặc kiểu có ý nghĩa rõ ràng.
+**Do not arbitrarily use as parameters or fields in persistence models:** Optionals are designed primarily for return types. If you consider using `OptionalInt` as a field in an entity, DTO, or serializable object, check ORM/JSON mapper support and the data contract; many systems model missing data using nullable types or dedicated boundary models. For method parameters, it is usually simpler to take a required `int` and express absence via an overload or a clearly typed parameter.
 
-**Không truyền `null` thay cho một Optional:** một biến kiểu `OptionalInt`, `OptionalLong` hoặc `OptionalDouble` nên luôn trỏ tới một instance thực sự; dùng `empty()` để biểu diễn không có số. Gọi `isEmpty()` trên tham chiếu `null` sẽ ném `NullPointerException`.
+**Never pass `null` in place of an Optional:** a variable of type `OptionalInt`, `OptionalLong`, or `OptionalDouble` should always refer to an actual instance; use `empty()` to represent no number. Calling `isEmpty()` on a `null` reference throws `NullPointerException`.
 
-## 8. `OptionalInt` so với `Optional<Integer>`
+## 8. `OptionalInt` vs. `Optional<Integer>`
 
-Cả hai đều có `isEmpty()` trên Java 11, nhưng không tương đương về kiểu:
+Both have `isEmpty()` in Java 11, but their types are not equivalent:
 
-| Chủ đề | Primitive optional | Generic optional |
+| Topic | Primitive Optional | Generic Optional |
 | --- | --- | --- |
-| Ví dụ | `OptionalInt` | `Optional<Integer>` |
-| Dữ liệu | `int` nguyên thủy | `Integer` được bọc |
-| Giá trị rỗng | `OptionalInt.empty()` | `Optional.empty()` |
-| Lấy giá trị | `orElseThrow()` cho `int` | `orElseThrow()` cho `Integer` |
-| Supplier dự phòng | `IntSupplier` | `Supplier<Integer>` |
+| Example | `OptionalInt` | `Optional<Integer>` |
+| Data | Primitive `int` | Boxed `Integer` |
+| Empty value | `OptionalInt.empty()` | `Optional.empty()` |
+| Retrieve value | `orElseThrow()` returning `int` | `orElseThrow()` returning `Integer` |
+| Fallback supplier | `IntSupplier` | `Supplier<Integer>` |
 | Stream | `IntStream` | `Stream<Integer>` |
-| Các phép biến đổi kiểu `map/filter/flatMap` | **Không có** trực tiếp như `Optional<T>` | Có theo API `Optional<T>` |
+| Transformations like `map/filter/flatMap` | **Not available** directly like `Optional<T>` | Available per `Optional<T>` API |
 
-Nếu mục tiêu là chỉ nhận hoặc không nhận một giá trị `int`, `OptionalInt` thường diễn đạt rõ ràng và tránh boxing của giá trị. Nếu cần chuỗi phép biến đổi đối tượng hoặc tích hợp API dùng generic `Optional<T>`, chọn kiểu tương ứng và cân nhắc chuyển đổi rõ ràng.
+If the goal is simply to hold or not hold an `int` value, `OptionalInt` usually expresses that clearly and avoids boxing the value. If you need a chain of object transformations or integration with APIs expecting generic `Optional<T>`, choose the appropriate type and consider explicit conversion.
 
-Chẳng hạn, biến `OptionalInt value` không có phương thức `value.map(...)` tương ứng với `Optional<Integer>.map(...)`. Bạn có thể sử dụng `value.stream().map(...).findFirst()` khi phù hợp với loại phép biến đổi, hoặc viết điều kiện thông thường. Không suy ra rằng mọi phương thức của `Optional<T>` đều xuất hiện trên ba loại primitive optional.
+For example, an `OptionalInt value` variable does not have a `value.map(...)` method corresponding to `Optional<Integer>.map(...)`. You can use `value.stream().map(...).findFirst()` when appropriate for the transformation, or write a normal conditional. Do not infer that every method of `Optional<T>` exists on the three primitive optional types.
 
-## 9. Lỗi phổ biến cần tránh
+## 9. Common Mistakes to Avoid
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Coi `OptionalInt.of(0)` là empty | Phân biệt sai “0 thật” và “chưa có dữ liệu” | `isEmpty()` kiểm tra trạng thái container |
-| Coi `Double.NaN` là empty | Lọc sai dữ liệu số chưa hợp lệ | Kiểm tra `Double.isNaN` hoặc `Double.isFinite` độc lập |
-| Gọi `getAsInt()` khi optional rỗng | `NoSuchElementException` | Dùng `orElse`/`orElseThrow` hoặc kiểm tra trạng thái trước |
-| Gán mặc định `0` cho mọi trường hợp thiếu | Có thể làm méo thống kê và quyết định nghiệp vụ | Xác định rõ chính sách cho giá trị thiếu |
-| So sánh `OptionalLong.empty() == another` | Phụ thuộc identity không được đảm bảo | Dùng `isEmpty()` hoặc `equals` |
-| Dùng `null` làm Optional | Gọi `isEmpty()` gây `NullPointerException` | Trả về `empty()` |
-| Tưởng `OptionalInt` hỗ trợ `map` như generic `Optional<T>` | Code không biên dịch | Dùng stream thích hợp hoặc thao tác rõ ràng |
-| Tưởng `IntStream.average()` trả `OptionalInt` | Sai kiểu dữ liệu | `average()` trả `OptionalDouble` |
-| Dùng primitive optional để chứa thông tin lỗi chi tiết | Không biết vì sao thiếu dữ liệu | Dùng result type hoặc exception phù hợp |
-| Dùng `isEmpty()` nhưng yêu cầu biên dịch Java 8 | Method không tồn tại ở source/API mục tiêu | Dùng Java 11+ hoặc giải pháp theo yêu cầu runtime |
-| Gọi `orElseThrow()` không có phương án xử lý empty | Exception ngoài dự kiến | Thiết kế nhánh empty hoặc hợp đồng ném lỗi rõ |
-| Tối ưu chỉ dựa vào chữ “primitive” | Lựa chọn API thiếu căn cứ | Đo benchmark thực tế nếu cần tối ưu hiệu năng |
+| Treating `OptionalInt.of(0)` as empty | Confuses "real 0" with "no data" | `isEmpty()` checks container state |
+| Treating `Double.NaN` as empty | Incorrectly filters invalid numeric data | Check `Double.isNaN` or `Double.isFinite` separately |
+| Calling `getAsInt()` on an empty optional | `NoSuchElementException` | Use `orElse`/`orElseThrow` or check state first |
+| Defaulting every missing case to `0` | Can skew statistics and business decisions | Define an explicit policy for missing values |
+| Comparing `OptionalLong.empty() == another` | Relies on unguaranteed object identity | Use `isEmpty()` or `equals` |
+| Using `null` as an Optional | Calling `isEmpty()` causes `NullPointerException` | Return `empty()` |
+| Assuming `OptionalInt` supports `map` like `Optional<T>` | Code fails to compile | Use an appropriate stream or explicit operations |
+| Assuming `IntStream.average()` returns `OptionalInt` | Wrong data type | `average()` returns `OptionalDouble` |
+| Using primitive optional to convey detailed error info | Cannot tell why data is missing | Use an appropriate result type or exception |
+| Using `isEmpty()` when required to compile for Java 8 | Method does not exist in target source/API | Use Java 11+ or a solution matching the runtime requirement |
+| Calling `orElseThrow()` with no empty-handling plan | Unexpected exception | Design an empty branch or an explicit throw contract |
+| Optimizing solely based on the word "primitive" | Unsubstantiated API choice | Benchmark on real workloads if performance optimization is needed |
 
-### Không lạm dụng việc lấy giá trị trực tiếp
+### Do Not Overuse Direct Value Extraction
 
-Các phương thức `getAsInt()`, `getAsLong()` và `getAsDouble()` trả về dữ liệu khi có, nhưng ném `NoSuchElementException` khi optional rỗng. Với code cần báo lỗi khi thiếu, `orElseThrow()` biểu thị ý định rõ hơn; với code đã kiểm tra bằng `isEmpty()`, cả hai đều lấy được giá trị theo hợp đồng nhưng không cần tạo thói quen gọi `getAs...()` mà không biết trạng thái.
+`getAsInt()`, `getAsLong()`, and `getAsDouble()` return the value when present, but throw `NoSuchElementException` when empty. In code that needs to fail when absent, `orElseThrow()` expresses intent more clearly; in code that has already checked `isEmpty()`, both retrieve the value per contract, though you should avoid making a habit of calling `getAs...()` without knowing the state.
 
-### Không nhầm `isEmpty()` với các API khác
+### Do Not Confuse `isEmpty()` with Other APIs
 
-`String.isEmpty()` hỏi chuỗi có độ dài bằng 0; `Collection.isEmpty()` hỏi tập hợp có 0 phần tử; `OptionalInt.isEmpty()` hỏi **container có vắng giá trị số hay không**. Các phương thức trùng tên nhưng áp dụng cho **loại dữ liệu khác nhau**. Một chuỗi `"0"` có ký tự nên không rỗng; một `OptionalInt.of(0)` có giá trị nên cũng không rỗng, nhưng lý do là khác nhau.
+`String.isEmpty()` asks whether a string has length 0; `Collection.isEmpty()` asks whether a collection has 0 elements; `OptionalInt.isEmpty()` asks **whether the container lacks a numeric value**. Methods share the same name but apply to **different data types**. The string `"0"` has a character and is not empty; `OptionalInt.of(0)` holds a value and is also not empty, for a different reason.
 
-## 10. Checklist xử lý giá trị số có thể vắng mặt
+## 10. Checklist for Handling Potentially Absent Numbers
 
-Khi thiết kế một phương thức trả về số tùy chọn, hãy trả lời:
+When designing a method that returns an optional number, answer:
 
-1. Có thật sự xảy ra trạng thái “không có số”, hay `0` là giá trị mặc định có ý nghĩa nghiệp vụ?
-2. Nếu không có số, người gọi nên biết là thiếu (`isEmpty()`), được nhận số dự phòng (`orElse`), hay phải xử lý lỗi (`orElseThrow`)?
-3. Đúng kiểu là `int`, `long` hay `double`? Kết quả trung bình thường cần `double`.
-4. Nếu số có mặt, có cần kiểm tra thêm như `value >= 0`, `Double.isFinite(value)` hoặc ràng buộc phạm vi không?
-5. Có đang giữ sự khác biệt giữa **giá trị không có** với **giá trị không hợp lệ** và **lỗi truy vấn** không?
-6. Có test cả trường hợp nguồn rỗng, giá trị `0`, giá trị âm, `NaN` và giá trị hợp lệ bình thường chưa?
-7. Có tránh trả `null` cho chính Optional và tránh so sánh identity của Optional không?
+1. Can the "no number" state genuinely occur, or is `0` a meaningful business default?
+2. If there is no number, should the caller know it is absent (`isEmpty()`), receive a fallback number (`orElse`), or handle an error (`orElseThrow`)?
+3. Is the right type `int`, `long`, or `double`? Averages usually require `double`.
+4. If a number is present, are additional checks needed such as `value >= 0`, `Double.isFinite(value)`, or range constraints?
+5. Are you preserving the distinction between **absent value**, **invalid value**, and **query failure**?
+6. Have you tested empty sources, `0`, negative values, `NaN`, and normal valid values?
+7. Have you avoided returning `null` for the Optional itself and avoided identity comparisons on Optionals?
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Hãy dự đoán kết quả của các biểu thức sau khi chạy trên Java 11:
+Predict the output of the following expressions when run on Java 11:
 
 1. `OptionalInt.of(0).isEmpty()`
 2. `OptionalLong.empty().isEmpty()`
@@ -445,21 +445,21 @@ Hãy dự đoán kết quả của các biểu thức sau khi chạy trên Java 
 7. `OptionalInt.of(-1).stream().count()`
 8. `OptionalDouble.empty().orElse(0.0)`
 
-**Đáp án:** (1) `false` — số 0 hiện diện; (2) `true` — rỗng; (3) `false` — NaN vẫn hiện diện; (4) `true` — không tính được trung bình từ tập rỗng; (5) `0` — max có giá trị 0; (6) `0` — stream không phần tử; (7) `1` — số -1 là phần tử hiện diện; (8) `0.0` — lấy giá trị dự phòng.
+**Answers:** (1) `false` — 0 is present; (2) `true` — empty; (3) `false` — NaN is still present; (4) `true` — cannot compute average of an empty set; (5) `0` — max has value 0; (6) `0` — empty stream; (7) `1` — -1 is a present element; (8) `0.0` — takes the fallback value.
 
-## 12. Ghi nhớ và tài liệu tham khảo còn áp dụng
+## 12. Key Takeaways and Ongoing References
 
-- **`isEmpty()`** của `OptionalInt`, `OptionalLong` và `OptionalDouble` trả về `true` khi không có giá trị; phương thức được thêm từ **Java 11**.
-- **`0`, số âm, `NaN` và vô cực vẫn là giá trị có mặt** khi tạo bằng `of(...)`.
-- Chọn `orElse` khi giá trị dự phòng đã rõ, `orElseGet` khi cần tính dự phòng theo yêu cầu, `orElseThrow` khi thiếu dữ liệu là lỗi, `ifPresentOrElse` khi cần thực thi một trong hai hành động.
-- Primitive streams có thể tạo `OptionalInt`, `OptionalLong` hoặc `OptionalDouble` theo phép toán; **`average()` trả `OptionalDouble`**.
-- `Optional` không thay thế validation, không mang chi tiết lỗi, không nên là `null` và không nên so sánh bằng identity.
-- Ba kiểu primitive optional và `isEmpty()` tiếp tục được sử dụng trên JDK hiện đại; hãy kiểm tra mục tiêu JDK thực tế của dự án khi biên dịch.
+- **`isEmpty()`** on `OptionalInt`, `OptionalLong`, and `OptionalDouble` returns `true` when no value is present; the method was added in **Java 11**.
+- **`0`, negative numbers, `NaN`, and infinity are still present values** when created with `of(...)`.
+- Choose `orElse` when the fallback value is fixed, `orElseGet` when the fallback should be computed on demand, `orElseThrow` when missing data is an error, and `ifPresentOrElse` when executing one of two actions.
+- Primitive streams can produce `OptionalInt`, `OptionalLong`, or `OptionalDouble` depending on the operation; **`average()` returns `OptionalDouble`**.
+- `Optional` does not replace validation, does not carry error details, should not be `null`, and should not be compared by identity.
+- All three primitive optional types and `isEmpty()` continue to be used on modern JDKs; check your project's actual JDK target when compiling.
 
-Tài liệu API chính thức:
+Official API documentation:
 
 - [`OptionalInt`, Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/OptionalInt.html).
 - [`OptionalLong`, Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/OptionalLong.html).
 - [`OptionalDouble`, Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/OptionalDouble.html).
 - [`Optional<T>`, Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Optional.html).
-- [`OptionalInt`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html) để đối chiếu API trên JDK mới hơn.
+- [`OptionalInt`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html) for comparing APIs on newer JDKs.

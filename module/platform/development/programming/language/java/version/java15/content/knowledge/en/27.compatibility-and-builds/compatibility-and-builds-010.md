@@ -1,26 +1,26 @@
-# Đọc thay đổi hành vi trong tài liệu của JDK đang sử dụng
+# Reading Behavioral Changes in the Documentation of Your Active JDK
 
-## 1. Vì sao phải đọc tài liệu theo đúng phiên bản JDK?
+## 1. Why read documentation for the exact JDK version?
 
-Java có cam kết tương thích mạnh, nhưng **biên dịch thành công không có nghĩa hành vi lúc chạy hoàn toàn giống giữa các JDK**. Khi đổi JDK để build, chạy ứng dụng, kiểm thử hoặc triển khai, một số thay đổi có thể tác động đến giá trị mặc định, bảo mật, bộ thư viện chuẩn, phản chiếu (*reflection*), cấu hình JVM, kết quả đọc/ghi dữ liệu và phần mềm phụ thuộc.
+Java carries a strong compatibility commitment, yet **compiling successfully does not guarantee identical runtime behavior across JDKs**. When switching JDKs for building, running, testing, or deploying, changes can affect defaults, security, standard libraries, *reflection*, JVM configuration, I/O encoding/decoding results, and dependent software.
 
-Ví dụ: ứng dụng biên dịch hợp lệ với API Java 15 vẫn có thể chạy khác trên JDK 17 hoặc JDK 21 vì môi trường thực thi đã đổi. Muốn xác định chính xác ảnh hưởng, phải đọc **tài liệu của JDK nguồn, các bản phát hành đi qua và JDK đích thực sự được dùng**, rồi kiểm tra trên môi trường chạy thật.
+For example, an application that compiles cleanly against Java 15 APIs can behave differently on JDK 17 or JDK 21 because the execution environment changed. To determine exact impact, read **the documentation for the source JDK, every intervening release, and the actual target JDK in use**, then verify in the real runtime environment.
 
-Mục tiêu của bài này là hình thành quy trình trả lời được năm câu hỏi:
+This lesson builds a workflow to answer five questions:
 
-1. Chương trình **đang được build và chạy bởi bản JDK nào** (major, update, vendor, cấu hình)?
-2. Thông tin nào trong tài liệu là **tính năng mới**, **thay đổi hành vi**, **cảnh báo**, **API bị ngừng khuyến nghị**, **API bị xóa** hay **thay đổi bảo mật**?
-3. Thay đổi đó tác động đến **mã nguồn, file `.class`, lúc chạy, công cụ build, thư viện thứ ba hay hệ thống triển khai**?
-4. Những điều kiện nào kích hoạt thay đổi; đã có bằng chứng chương trình của mình phụ thuộc vào hành vi cũ chưa?
-5. Cần sửa và kiểm thử thế nào, tiêu chí nào xác nhận phiên bản JDK mới hoạt động đúng?
+1. **Which JDK build** is compiling and running the program (major, update, vendor, configuration)?
+2. Which entries in the docs are **new features**, **behavioral changes**, **warnings**, **deprecated APIs**, **removed APIs**, or **security changes**?
+3. Does the change impact **source code, `.class` files, runtime execution, build tools, third-party libraries, or deployment systems**?
+4. What conditions trigger the change; is there evidence our program relies on the old behavior?
+5. What must be changed and tested, and what criteria confirm the new JDK works properly?
 
-Đây là kỹ năng dùng được với Java 15 cũng như các JDK hiện nay. Không coi tài liệu của một JDK bất kỳ là mô tả mặc định cho mọi JDK khác.
+This skill applies to Java 15 as well as modern JDKs. Never treat any single JDK's documentation as the default description for all other JDKs.
 
-## 2. Xác định chính xác “JDK đang sử dụng”
+## 2. Identifying the exact "JDK in use"
 
-Một dự án có thể đồng thời dùng: JDK chạy IDE, JDK chạy Maven/Gradle, JDK mà compiler dùng để tạo `.class`, và JDK trong container/server production. **Bốn nơi có thể khác nhau.**
+A project may simultaneously involve: the JDK running the IDE, the JDK running Maven/Gradle, the JDK used by the compiler to produce `.class` files, and the JDK in the production container/server. **All four can differ.**
 
-Tại terminal dùng để build hoặc chạy, kiểm tra:
+In the terminal used to build or run, inspect:
 
 ```bash
 java --version
@@ -28,111 +28,111 @@ javac --version
 java -XshowSettings:properties -version
 ```
 
-`java --version` cho biết runtime do lệnh `java` hiện tại gọi; `javac --version` cho biết compiler hiện tại. Lệnh thứ ba cho biết các system properties như `java.home`, `java.version`, `java.vendor`, `file.encoding` và `java.class.path` nếu có. Một số thông tin của `-XshowSettings` được in ra standard error.
+`java --version` identifies the runtime invoked by `java`; `javac --version` identifies the active compiler. The third command prints system properties such as `java.home`, `java.version`, `java.vendor`, `file.encoding`, and `java.class.path` if set. Parts of `-XshowSettings` print to standard error.
 
-Trong dự án dùng công cụ build, kiểm tra chính công cụ đó:
+In projects using build tools, check the tool itself:
 
 ```bash
 mvn --version
 ```
 
-hoặc, với dự án Gradle có wrapper:
+or, for Gradle projects with a wrapper:
 
 ```bash
 ./gradlew --version
 ```
 
-Trên Windows PowerShell, thường dùng `.\gradlew.bat --version`. Cần xem thêm cấu hình **Maven Toolchains** hoặc **Gradle Java Toolchains** nếu dự án có dùng, vì JDK chạy công cụ build và JDK được chọn để biên dịch/test có thể khác nhau. Khi chạy trong Docker/CI, thực hiện kiểm tra **bên trong container hoặc job**; kết quả trên máy cá nhân không đại diện cho môi trường triển khai.
+On Windows PowerShell, typically run `.\gradlew.bat --version`. Also check **Maven Toolchains** or **Gradle Java Toolchains** if configured, because the JDK running the build tool and the JDK chosen for compiling/testing may differ. In Docker/CI, run checks **inside the container or job**; personal workstation results do not represent deployment environments.
 
-Ghi lại tối thiểu:
+Record at minimum:
 
-| Thông tin | Dùng để xác định |
+| Information | Used to identify |
 | --- | --- |
-| JDK major/update/build | Mốc tài liệu, lỗi đã được sửa trong các bản vá, mức hỗ trợ. |
-| Vendor/distribution | Release notes và bản vá phụ thuộc nhà cung cấp, nếu có. |
-| JDK dùng cho compile | Cú pháp, API được compiler kiểm tra và dạng class file sinh ra. |
-| `--release` hoặc cấu hình target | Phiên bản Java tối thiểu mà binary hướng tới. |
-| JDK chạy unit/integration test | Hành vi thực tế mà test đã quan sát. |
-| JDK chạy production | Hành vi đang ảnh hưởng người dùng. |
-| OS, locale, charset, múi giờ, JVM flags | Những biến môi trường có thể tạo khác biệt giữa hai lần chạy. |
+| JDK major/update/build | Documentation milestone, bugs fixed in patch updates, support status. |
+| Vendor/distribution | Vendor-specific release notes and patches, if any. |
+| Compiler JDK | Syntax, APIs checked by the compiler, and generated class-file format. |
+| `--release` or target configuration | Minimum Java version targeted by binaries. |
+| Unit/integration test JDK | Actual runtime behavior observed by tests. |
+| Production JDK | Behavior currently affecting users. |
+| OS, locale, charset, time zone, JVM flags | Environmental variables that can cause differences between runs. |
 
-**Chú ý `javac --release`:** `javac --release 15` (nếu compiler đó còn hỗ trợ release 15) yêu cầu cú pháp, dạng class file và **API công khai được hỗ trợ** theo Java 15. Nó không tái tạo các mặc định hoặc cách xử lý runtime của JDK 15 khi ứng dụng chạy trên JDK mới. `--release` khác với chỉ đặt `-source`/`-target`; xem danh sách release được compiler hỗ trợ bằng `javac --help`.
+**Note on `javac --release`:** `javac --release 15` (if that compiler still supports release 15) enforces syntax, class-file format, and **supported public APIs** of Java 15. It does not recreate JDK 15 runtime defaults or runtime behavior when running on a newer JDK. `--release` differs from setting only `-source`/`-target`; view supported compiler releases with `javac --help`.
 
-## 3. Chọn đúng nguồn tài liệu chính thức
+## 3. Selecting the right official documentation sources
 
-Khi gặp từ “behavior change”, **đừng chỉ đọc danh sách tính năng mới**. Nhiều thay đổi gây hỏng ứng dụng nằm trong migration guide, release notes, security notes hoặc phần cảnh báo của một API.
+When looking for "behavior changes," **do not read only the "New Features" list**. Many application-breaking changes live in migration guides, release notes, security notes, or API warnings.
 
-| Nguồn | Trả lời câu hỏi nào? | Cần đọc phần nào? |
+| Source | Which question does it answer? | What sections to read? |
 | --- | --- | --- |
-| **JDK Release Notes** của từng phiên bản và bản vá | Bản phát hành này thay đổi hoặc sửa gì? | Compatibility, behavioral changes, noteworthy issues, known issues, security, removed/deprecated options. |
-| **JDK Migration Guide** của JDK đích | Cần làm gì khi nâng JDK? | Significant Changes, Removed APIs/Tools, Security Updates, Preparing for Migration. |
-| **Java API Documentation** đúng phiên bản | Phương thức/lớp có contract gì? | Mô tả hành vi, parameter, exception, `@since`, `@Deprecated`, `forRemoval`, liên kết `See Also`. |
-| **JDK Tool Specifications** | Flag của `java`, `javac`, `jar`, `jdeps`, `jdeprscan` hoạt động thế nào? | Option semantics, mặc định, tương tác giữa tùy chọn, lỗi khi dùng sai. |
-| **OpenJDK JEP** | Lý do thiết kế, phạm vi và các điểm đổi lớn là gì? | Summary, Goals, Non-Goals, Motivation, Description, Compatibility/Risks, phiên bản phát hành. |
-| **JDK bug tracker / change record** khi cần | Một lỗi cụ thể đã được sửa hoặc đưa vào bản vá nào? | Issue ID, affected/fix versions, mô tả và điều kiện tái hiện; kiểm tra lại với release notes của bản đang chạy. |
-| **Release notes của vendor và thư viện/framework** | Bản phân phối hoặc thư viện hiện tại có thay đổi riêng gì? | Phiên bản tương thích, yêu cầu tối thiểu, cấu hình được hỗ trợ, các bản vá. |
+| **JDK Release Notes** per release and patch | What did this release or update change or fix? | Compatibility, behavioral changes, noteworthy issues, known issues, security, removed/deprecated options. |
+| **JDK Migration Guide** of the target JDK | What must be done when upgrading JDKs? | Significant Changes, Removed APIs/Tools, Security Updates, Preparing for Migration. |
+| **Java API Documentation** for the exact version | What contract does a method/class have? | Behavioral spec, parameters, exceptions, `@since`, `@Deprecated`, `forRemoval`, `See Also` links. |
+| **JDK Tool Specifications** | How do `java`, `javac`, `jar`, `jdeps`, `jdeprscan` flags work? | Option semantics, defaults, flag interactions, misuse errors. |
+| **OpenJDK JEPs** | What are the design rationale, scope, and major shifts? | Summary, Goals, Non-Goals, Motivation, Description, Compatibility/Risks, release version. |
+| **JDK bug tracker / change records** when needed | Which patch fixed or introduced a specific issue? | Issue ID, affected/fix versions, description, and reproduction conditions; cross-check against release notes of your running build. |
+| **Vendor and library/framework release notes** | What specific changes apply to this distribution or library? | Compatible versions, minimum requirements, supported configs, patches. |
 
-Cách truy cập đáng tin cậy là mở [trang tài liệu Java SE theo phiên bản](https://docs.oracle.com/en/java/javase/index.html), chọn **đúng phiên bản mục tiêu**, rồi đi đến **Release Notes**, **Migration Guide**, **API Specification** hoặc **Tool Specifications**. Với JDK 27 có thể bắt đầu tại [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/) và [JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html). Khi dự án vẫn chạy JDK 17 hay 21, phải mở tài liệu của phiên bản đó và các bản cập nhật liên quan, không mặc định lấy JDK 27 thay thế.
+A reliable entry point is the [Java SE versioned documentation index](https://docs.oracle.com/en/java/javase/index.html): pick **the exact target version**, then open **Release Notes**, **Migration Guide**, **API Specification**, or **Tool Specifications**. For JDK 27, start at [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/) and [JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html). When a project still runs JDK 17 or 21, open docs for that exact version and its updates rather than substituting JDK 27 by default.
 
-Một thay đổi chuyển từ JDK 15 sang JDK 21 có thể xuất hiện ở JDK 16, 17, 18, 19, 20 hoặc 21. **Đọc cả các mốc nằm giữa**; chỉ so hai trang “What's New” đầu và cuối dễ bỏ sót một thay đổi runtime.
+Moving from JDK 15 to JDK 21 can involve changes introduced in JDK 16, 17, 18, 19, 20, or 21. **Read all intermediate milestones**; comparing only the starting and ending "What's New" pages easily misses runtime changes.
 
-### Đọc một entry theo sáu trường
+### Reading an entry using six fields
 
-Đối với mỗi mục nghi vấn, ghi ra:
+For each suspect item, write down:
 
-1. **Version/scope:** thay đổi xuất hiện ở JDK major nào hoặc update nào; áp dụng cho OS, kiến trúc, module, provider, cấu hình nào?
-2. **Before:** trước đây chương trình được tài liệu mô tả hoạt động thế nào?
-3. **After:** hành vi mới là gì? Có thay đổi default, exception, thứ tự, dữ liệu, lỗi hay log không?
-4. **Trigger:** điều kiện kích hoạt là gì? Có cần gọi API cũ, phản chiếu sâu, format đặc biệt, certificate hoặc JVM flag cụ thể không?
-5. **Impact:** ứng dụng của mình có phụ thuộc trực tiếp/gián tiếp không; kết quả đúng kỳ vọng của nghiệp vụ có đổi không?
-6. **Action/evidence:** sửa ở đâu; cần chạy test gì; log, kết quả thử nghiệm hoặc link nào chứng minh đã xử lý?
+1. **Version/scope:** which JDK major or update introduced the change; which OS, architecture, modules, providers, or configs are affected?
+2. **Before:** how did the documentation describe behavior previously?
+3. **After:** what is the new behavior? Did defaults, exceptions, ordering, data, errors, or logs change?
+4. **Trigger:** what condition activates it? Does it require calling a legacy API, deep reflection, a special format, certificates, or a specific JVM flag?
+5. **Impact:** does our app depend on it directly/indirectly; does expected business output change?
+6. **Action/evidence:** where to fix; what tests to run; which logs, test results, or links prove it was addressed?
 
-**Đừng suy ra hành vi từ tiêu đề JEP.** Một JEP có thể giới thiệu preview/incubator API, đổi chi tiết implementation hoặc chỉ chuẩn bị cho hạn chế ở tương lai. Cần đọc trạng thái của tính năng, thời điểm tích hợp vào JDK và nội dung giải thích. Tương tự, chữ “deprecated” không đồng nghĩa “đã bị xóa”; “deprecated for removal” nghĩa là có dự định xóa ở bản tương lai nhưng phải xác nhận tình trạng thực tế tại phiên bản đích.
+**Never infer behavior from a JEP title alone.** A JEP may introduce a preview/incubator API, adjust implementation details, or merely prepare for future restrictions. Read the feature status, integration JDK version, and explanatory text. Likewise, "deprecated" does not mean "removed"; "deprecated for removal" signals intent to remove in a future release, yet you must check actual status in the target version.
 
-## 4. Phân loại loại thay đổi để khỏi sửa sai chỗ
+## 4. Classifying change types so fixes target the right cause
 
-| Loại | Dấu hiệu và ví dụ | Kiểm tra phù hợp |
+| Category | Symptoms and examples | Appropriate verification |
 | --- | --- | --- |
-| **Source compatibility** | Cú pháp/kiểm tra compiler/API công khai đổi, mã nguồn không còn biên dịch. | Build lại bằng compiler/cấu hình thực dùng; kiểm tra diagnostics. |
-| **Binary compatibility** | `.class`/JAR đã build gặp `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError` hoặc `IllegalAccessError`. | Chạy chính artifact đã đóng gói trên JDK đích, kiểm tra classpath/module path và thư viện. |
-| **Behavioral compatibility** | Cùng API nhưng kết quả, default encoding, locale, exception, ordering hoặc timeout khác. | Test cùng input trên JDK cũ và mới, ghi rõ biến môi trường. |
-| **Access/encapsulation** | Thư viện dùng reflection vào phần không công khai của JDK và gặp `InaccessibleObjectException`. | Xác định code/library gây truy cập; cập nhật thư viện hoặc chuyển sang API hỗ trợ. |
-| **Security compatibility** | TLS, truststore, certificate, algorithm constraints, signature/provider đổi. | Integration test thực với peer, certificate, security properties và runtime đích. |
-| **Tool/packaging** | Lệnh/flag JVM không còn được chấp nhận; build plugin/annotation processor không tương thích. | Chạy CI build, packaging, startup script trên chính toolchain đích. |
-| **Performance/resource** | GC, JIT, memory, CPU, latency hoặc cấu hình mặc định thay đổi. | Benchmark/quan sát có tải đại diện, tách khỏi khác biệt phần cứng. |
+| **Source compatibility** | Syntax/compiler checks/public APIs change; source stops compiling. | Rebuild with actual compiler/config; inspect diagnostics. |
+| **Binary compatibility** | Built `.class`/JAR hits `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError`, or `IllegalAccessError`. | Run the exact packaged artifact on the target JDK; check classpath/module path and libraries. |
+| **Behavioral compatibility** | Same API produces different results, default encoding, locale, exceptions, ordering, or timeouts. | Test identical inputs on old and new JDKs, recording environment variables explicitly. |
+| **Access/encapsulation** | Library reflects into non-public JDK internals and hits `InaccessibleObjectException`. | Identify the code/library making the access; upgrade library or move to supported APIs. |
+| **Security compatibility** | TLS, truststore, certificates, algorithm constraints, signatures/providers change. | Real integration tests against peers, certificates, security properties, and target runtime. |
+| **Tool/packaging** | JVM commands/flags no longer accepted; build plugins/annotation processors incompatible. | Run CI build, packaging, and startup scripts on the exact target toolchain. |
+| **Performance/resource** | GC, JIT, memory, CPU, latency, or default settings change. | Benchmark/observe under representative load, isolating hardware differences. |
 
-Không vội áp dụng cách sửa như `--add-opens`, đổi JVM flags hoặc khóa encoding khi chưa biết **trigger**. Một workaround có thể chỉ che dấu lỗi thực sự và khiến nâng cấp sau khó hơn.
+Never rush into workarounds like `--add-opens`, JVM flag tweaks, or hardcoded encoding overrides before identifying the **trigger**. A workaround can mask the real bug and make future upgrades harder.
 
-## 5. Ví dụ đọc tài liệu: thay đổi default charset từ JDK 18
+## 5. Documentation reading example: default charset change in JDK 18
 
-Đây là ví dụ điển hình của **thay đổi hành vi**, không nhất thiết là lỗi compile.
+This is a classic **behavioral change**, not necessarily a compile error.
 
-- **Nguồn:** [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) và phần Default Charset trong [Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
-- **Trước JDK 18:** charset mặc định có thể phụ thuộc hệ điều hành và locale. Ví dụ trên một số máy Windows trước đây có thể là Windows code page thay vì UTF-8.
-- **Từ JDK 18:** default charset của các API Java SE liên quan được chuẩn hóa là UTF-8. Có các tùy chọn tương thích được tài liệu mô tả, chẳng hạn `-Dfile.encoding=COMPAT`, nên không được bỏ qua cấu hình lúc chạy.
-- **Trigger:** dùng API đọc/ghi text mà không chỉ định charset; hành vi sẽ lộ rõ khi dữ liệu chứa ký tự ngoài ASCII, khi máy cũ có charset mặc định khác UTF-8.
-- **Hệ quả:** cùng một file có thể được giải mã/ghi khác khi chạy ứng dụng trên các JDK hoặc hệ điều hành khác nhau.
-- **Cách xử lý lâu dài:** ghi rõ encoding tại ranh giới dữ liệu, ví dụ `StandardCharsets.UTF_8`, và kiểm thử file/network payload có tiếng Việt.
+- **Sources:** [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) and the Default Charset section in [Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
+- **Before JDK 18:** the default charset could depend on the OS and locale. For instance, on some Windows machines previously it could be a Windows code page rather than UTF-8.
+- **Since JDK 18:** the default charset of relevant Java SE APIs is standardized to UTF-8. Documented compatibility options exist, such as `-Dfile.encoding=COMPAT`, so runtime configuration must not be overlooked.
+- **Trigger:** using text read/write APIs without specifying a charset; the behavior surfaces when data contains non-ASCII characters on older machines whose default charset was not UTF-8.
+- **Consequence:** the same file can be decoded/written differently when running the application across different JDKs or operating systems.
+- **Long-term fix:** specify encoding explicitly at data boundaries, such as `StandardCharsets.UTF_8`, and test file/network payloads containing Vietnamese text.
 
-Lưu ý: **không được khẳng định “trên JDK 15 luôn dùng Windows-1252”**. JDK 15 trên máy đang dùng UTF-8 có thể đã cho cùng kết quả với JDK 18+. Phải đo `Charset.defaultCharset()` trên môi trường thực.
+Note: **never claim "JDK 15 always uses Windows-1252."** JDK 15 on a machine already defaulting to UTF-8 can produce the same output as JDK 18+. Measure `Charset.defaultCharset()` on the real environment.
 
-## 6. Ví dụ đọc tài liệu: strong encapsulation từ JDK 17
+## 6. Documentation reading example: strong encapsulation in JDK 17
 
-Đây là thay đổi liên quan **quyền truy cập**, thường ảnh hưởng thư viện dùng reflection.
+This is an **access control** change commonly affecting libraries that use reflection.
 
-- **Nguồn:** [Oracle JDK Migration Guide — Strong Encapsulation](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html) và [OpenJDK JEP 403](https://openjdk.org/jeps/403).
-- **Thay đổi:** JDK 17 áp dụng strong encapsulation với nhiều phần nội bộ của JDK. Mã cố mở field/method không công khai của module JDK qua deep reflection có thể nhận `java.lang.reflect.InaccessibleObjectException` thay vì hoạt động với cảnh báo như ở một số bản trước đó.
-- **Trigger:** một thư viện serialization, bytecode, test hoặc chính mã ứng dụng dùng reflection đến thành phần không được `opens` cho module gọi.
-- **Cách đọc stack trace:** tìm tên module/package bị từ chối và code gọi `setAccessible(...)`, rồi truy ra phiên bản thư viện.
-- **Hành động:** cập nhật thư viện sang bản tương thích và dùng API công khai. `--add-opens` cho một package cụ thể có thể là biện pháp chuyển tiếp trong tình huống được kiểm soát, nhưng không biến API nội bộ thành API có contract được hỗ trợ.
+- **Sources:** [Oracle JDK Migration Guide — Strong Encapsulation](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html) and [OpenJDK JEP 403](https://openjdk.org/jeps/403).
+- **Change:** JDK 17 enforces strong encapsulation over many JDK internals. Code attempting to open non-public fields/methods of JDK modules via deep reflection can receive `java.lang.reflect.InaccessibleObjectException` instead of succeeding with a warning as in some earlier releases.
+- **Trigger:** a serialization, bytecode, testing library, or application code reflects into a member not `opens`ed to the calling module.
+- **Reading the stack trace:** find the denied module/package name and the code calling `setAccessible(...)`, then trace it to the library version.
+- **Action:** upgrade the library to a compatible version and use public APIs. `--add-opens` for a specific package can serve as a controlled transitional measure, yet never turns an internal API into a supported contract.
 
-Đừng đánh đồng thay đổi ở JDK 17 với “mọi reflection đều hỏng”: reflection trên API công khai và module mở phù hợp vẫn hoạt động. Cần xác định chính xác thành phần bị truy cập.
+Do not equate the JDK 17 change with "all reflection is broken": reflection on public APIs and properly opened modules continues to work. Pinpoint the exact member being accessed.
 
-## 7. Thực hành: lập bằng chứng hành vi trên JDK thực tế
+## 7. Hands-on: gathering behavioral evidence on an actual JDK
 
-Ví dụ Java bên dưới cố ý in **thông tin runtime** và thực hiện hai cách giải mã cùng một dãy byte: theo default charset, và theo UTF-8 chỉ định tường minh. Kết quả sẽ giúp phát hiện liệu môi trường có phụ thuộc charset không được khai báo hay không.
+The Java example below deliberately prints **runtime information** and decodes the same byte sequence in two ways: using the default charset, and using explicit UTF-8. The output helps reveal whether an environment depends on an undeclared charset.
 
-Lưu thành tệp **`JdkBehaviorProbe.java`**:
+Save as **`JdkBehaviorProbe.java`**:
 
 ```java
 import java.nio.charset.Charset;
@@ -168,171 +168,171 @@ public class JdkBehaviorProbe {
 }
 ```
 
-`new String(euroUtf8)` là **trường hợp cần phát hiện**, không phải cách được khuyên dùng trong code production. `new String(euroUtf8, StandardCharsets.UTF_8)` thể hiện lựa chọn encoding rõ ràng, ổn định qua các JDK có hỗ trợ UTF-8.
+`new String(euroUtf8)` is the **anti-pattern to detect**, not recommended for production code. `new String(euroUtf8, StandardCharsets.UTF_8)` demonstrates an explicit encoding choice stable across JDKs supporting UTF-8.
 
-Biên dịch và chạy trên JDK 17+ với terminal đặt ở thư mục chứa file:
+Compile and run on JDK 17+ from the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 JdkBehaviorProbe.java
 java JdkBehaviorProbe
 ```
 
-Kết quả gồm các dòng dạng:
+Output lines take the form:
 
 ```text
-Runtime feature: <số major của JDK đang chạy>
-Runtime version: <chuỗi phiên bản đầy đủ>
-Vendor: <nhà cung cấp runtime>
-Default charset: <charset thực tế>
-Default locale: <locale thực tế>
-Default time zone: <múi giờ thực tế>
-Implicit equals UTF-8: <true hoặc false>
+Runtime feature: <major number of running JDK>
+Runtime version: <full version string>
+Vendor: <runtime vendor>
+Default charset: <actual charset>
+Default locale: <actual locale>
+Default time zone: <actual time zone>
+Implicit equals UTF-8: <true or false>
 UTF-8 bytes: [-30, -126, -84]
 ```
 
-Các giá trị trong dấu ngoặc nhọn **mô tả trường phụ thuộc môi trường**, không phải stdout cố định. Dòng `UTF-8 bytes: [-30, -126, -84]` là kết quả cố định của chuỗi `€` khi mã hóa bằng UTF-8. Khi `Charset.defaultCharset()` là UTF-8, dòng `Implicit equals UTF-8: true`; nếu mặc định khác và giải mã dãy byte thành ký tự khác, kết quả sẽ là `false`.
+Values in angle brackets **describe environment-dependent fields**, not fixed stdout. `UTF-8 bytes: [-30, -126, -84]` is fixed for `€` encoded in UTF-8. When `Charset.defaultCharset()` is UTF-8, `Implicit equals UTF-8: true`; when the default differs and decodes those bytes into another character, the result is `false`.
 
-Để so sánh đúng, chạy **cùng mã nguồn, input và test** trên các JDK được kiểm thử (ví dụ JDK 17 và 21 hoặc JDK 21 và 27), lưu đầu ra từng lần kèm `java --version`. Nếu chỉ thay đổi máy mà không cố định locale, timezone, OS và charset, chưa thể kết luận nguyên nhân thuộc JDK.
+For an accurate comparison, run **identical source, inputs, and tests** on each JDK under test (e.g., JDK 17 vs. 21 or JDK 21 vs. 27), saving each run's output alongside `java --version`. If you change machines without holding locale, timezone, OS, and charset constant, you cannot conclude the JDK caused the difference.
 
-Với ứng dụng thực, hãy thêm integration test đọc một tệp UTF-8 có tiếng Việt, rồi ghi lại và so byte đầu ra; kiểm tra đồng thời kết quả nghiệp vụ, không chỉ dòng `java --version`.
+In real applications, add an integration test that reads a UTF-8 file containing Vietnamese text, writes it back, and compares output bytes; verify business results alongside `java --version`.
 
-### Cách viết kết luận đúng từ kết quả
+### Writing an accurate conclusion from the evidence
 
-- **Tài liệu:** “JDK 18 chuyển default charset sang UTF-8.”
-- **Điều kiện:** “Mã hiện dùng constructor chuỗi không truyền `Charset` và dữ liệu chứa byte ngoài ASCII.”
-- **Bằng chứng:** “Máy A/JDK cũ cho `Charset.defaultCharset()` khác UTF-8, máy B/JDK mới cho UTF-8; test giải mã cùng input tạo chuỗi khác.”
-- **Kết luận:** “Ứng dụng đang phụ thuộc default charset; chuyển sang UTF-8 tường minh và kiểm thử ngược dữ liệu đã lưu.”
-- **Không kết luận:** “Mọi ứng dụng Java 15 sẽ hỏng encoding khi nâng JDK.”
+- **Docs:** "JDK 18 switched the default charset to UTF-8."
+- **Condition:** "Code uses a String constructor without `Charset` and data contains non-ASCII bytes."
+- **Evidence:** "Machine A/older JDK has non-UTF-8 `Charset.defaultCharset()`, machine B/newer JDK has UTF-8; test decoding identical input produces different strings."
+- **Conclusion:** "The app depends on the default charset; switch to explicit UTF-8 and regression-test stored data."
+- **Do not conclude:** "Every Java 15 app breaks encoding upon upgrading JDKs."
 
-## 8. Dùng công cụ hỗ trợ rà soát tương thích
+## 8. Using tools to assist compatibility scanning
 
-Tài liệu cho biết **có thể thay đổi điều gì**; công cụ phân tích cho biết **mã và binary của mình có dấu hiệu phụ thuộc vào đâu**. Đây là công cụ hỗ trợ, không thay thế chạy test.
+Documentation tells you **what may change**; analysis tools reveal **where your code and binaries show signs of depending on it**. They are aids, not replacements for running tests.
 
-### `javac --release` và compiler warnings
+### `javac --release` and compiler warnings
 
-Kiểm tra compiler và những release mà nó hỗ trợ:
+Check the compiler and the releases it supports:
 
 ```bash
 javac --version
 javac --help
 ```
 
-Với source của ví dụ trên:
+On the example source above:
 
 ```bash
 javac --release 17 -Xlint:deprecation -encoding UTF-8 JdkBehaviorProbe.java
 ```
 
-`--release` kiểm tra API/cú pháp mục tiêu; `-Xlint:deprecation` cảnh báo các API đánh dấu deprecated trong mã được biên dịch. **Không kỳ vọng** compiler phát hiện mọi thay đổi runtime hay dependency được nạp động.
+`--release` checks target APIs/syntax; `-Xlint:deprecation` warns on deprecated APIs in compiled code. **Do not expect** the compiler to catch every runtime change or dynamically loaded dependency.
 
-### `jdeps` — phát hiện dùng JDK-internal APIs
+### `jdeps` — detecting JDK-internal API usage
 
-Với một JAR ứng dụng giả định tên `application.jar` đã được build:
+Given a built JAR hypothetically named `application.jar`:
 
 ```bash
 jdeps --jdk-internals application.jar
 ```
 
-Lệnh phân tích quan hệ phụ thuộc ở bytecode tới internal APIs của JDK. Nếu chưa tìm thấy các dependency khác, cần cung cấp classpath/module path phù hợp rồi chạy lại. `jdeps` không thấy chắc chắn các đường gọi hình thành qua `Class.forName(...)`, reflection chuỗi hay code chỉ được nạp khi runtime; vì vậy **không có kết quả không đồng nghĩa an toàn tuyệt đối**.
+The command analyzes bytecode dependencies on JDK internal APIs. If other dependencies are unresolved, supply the matching classpath/module path and rerun. `jdeps` cannot reliably see call paths formed via `Class.forName(...)`, string reflection, or runtime-loaded code; thus **zero findings do not guarantee total safety**.
 
-### `jdeprscan` — rà soát API deprecated
+### `jdeprscan` — scanning deprecated APIs
 
 ```bash
 jdeprscan --for-removal application.jar
 ```
 
-Lệnh kiểm tra tham chiếu đến API Java SE đã đánh dấu deprecated for removal theo dữ liệu của tool, giúp tìm việc cần ưu tiên di chuyển. Sử dụng `jdeprscan --help` trên JDK đang chạy để xem tùy chọn và phiên bản `--release` thực sự hỗ trợ. Nó không thay thế danh sách **Removed APIs** của Migration Guide, vì API đã xóa hoặc dependency thiếu có thể tạo vấn đề khác.
+The command checks references to Java SE APIs marked deprecated for removal according to the tool's database, helping prioritize migrations. Run `jdeprscan --help` on your active JDK to see options and actually supported `--release` versions. It does not replace the Migration Guide's **Removed APIs** list, since already-removed APIs or missing dependencies raise separate issues.
 
-### Binary và runtime thực
+### Binaries and real runtime
 
-Sau khi đóng gói artifact, chạy **chính JAR/container image được dùng triển khai** với JDK mục tiêu. Ghi lại startup logs, warnings, exception, HTTP/TLS integration, đọc/ghi dữ liệu và các test hành vi. Đừng xem `javac --release 17` là bằng chứng artifact đã chạy thành công trên JDK 17.
+After packaging the artifact, run **the exact JAR/container image used for deployment** on the target JDK. Capture startup logs, warnings, exceptions, HTTP/TLS integrations, data I/O, and behavioral tests. Never treat `javac --release 17` as proof that the artifact runs cleanly on JDK 17.
 
-## 9. Quy trình đánh giá nâng JDK trong dự án thật
+## 9. Process for evaluating a JDK upgrade in real projects
 
-### Bước 1 — Chốt hai mốc và môi trường
+### Step 1 — Lock down both milestones and environments
 
-Ghi rõ JDK hiện tại và JDK muốn chuyển tới, gồm major/update/vendor và JDK của CI/production. Xác nhận toolchain build, IDE, test và JVM chạy production. Chọn một artifact cố định để đo.
+Record the current JDK and target JDK, including major/update/vendor as well as CI/production JDKs. Confirm build toolchains, IDE, test runner, and production JVM. Pick a fixed artifact to measure.
 
-### Bước 2 — Đọc changelog qua toàn bộ các mốc liên quan
+### Step 2 — Read changelogs across every intervening milestone
 
-Mở tài liệu phiên bản đích và lần lượt đọc Release Notes/Migration Guide của các major/update đi qua. Ưu tiên **behavior change, security, removed/deprecated APIs, JVM flags và tool compatibility**. Đọc JEP/API docs khi cần hiểu chi tiết. Xác định change ID và link chính thức cho từng rủi ro.
+Open target-version docs and read Release Notes/Migration Guides sequentially across every intervening major/update release. Prioritize **behavioral changes, security, removed/deprecated APIs, JVM flags, and tool compatibility**. Consult JEPs/API docs when detail is needed. Record official change IDs and links for each risk.
 
-### Bước 3 — Lọc theo mức độ ảnh hưởng
+### Step 3 — Filter by impact
 
-Lập bảng đơn giản:
+Create a concise table:
 
-| Change | Điều kiện chạm | Evidence hiện có | Action |
+| Change | Trigger condition | Existing evidence | Action |
 | --- | --- | --- | --- |
-| Default charset (JDK 18) | File/text không chỉ định encoding | Probe + test tiếng Việt | Thêm charset tường minh, test byte. |
-| Strong encapsulation (JDK 17) | Thư viện dùng deep reflection vào JDK | Stack trace + bản thư viện | Update thư viện, dùng API hỗ trợ. |
-| TLS/certificate/security policy | Kết nối đến peer có cấu hình cũ | TLS handshake, cert chain, log | Sửa cấu hình/certificate ở bên phù hợp, test lại. |
-| JVM options/GC defaults | Script truyền flag hoặc đặt giới hạn tài nguyên | Startup output, flags, telemetry | Bỏ/sửa flag đã đổi, chạy performance test. |
+| Default charset (JDK 18) | File/text lacks explicit encoding | Probe + Vietnamese text test | Add explicit charset, test bytes. |
+| Strong encapsulation (JDK 17) | Library uses deep reflection into JDK | Stack trace + library version | Upgrade library, use supported APIs. |
+| TLS/certificate/security policy | Connects to peer with legacy config | TLS handshake, cert chain, logs | Fix config/certificates on appropriate side, re-test. |
+| JVM options/GC defaults | Scripts pass flags or cap resources | Startup output, flags, telemetry | Remove/adjust changed flags, run performance tests. |
 
-Đây là **mẫu cách điều tra**, không phải kết luận tất cả thay đổi đều ảnh hưởng mọi chương trình.
+This is an **investigation template**, not a claim that all these changes affect every program.
 
-### Bước 4 — Tái hiện bằng cùng một phép thử
+### Step 4 — Reproduce with identical inputs
 
-Dùng cùng input, dependency, classpath/module path và cấu hình ứng dụng; thay duy nhất JDK khi có thể. Chạy unit test, integration test, kiểm tra packaging và khởi động. Với lỗi có tính môi trường, cố định locale, timezone, encoding, OS và JVM flags hoặc ghi rõ phần nào không giữ được giống nhau.
+Hold inputs, dependencies, classpath/module path, and app config constant; vary only the JDK when possible. Run unit tests, integration tests, packaging checks, and startup. For environment-sensitive bugs, pin locale, timezone, encoding, OS, and JVM flags, or note what could not be held constant.
 
-Để đánh giá bản vá JDK cùng major, cũng đọc release notes **đúng số update**: bản vá bảo mật hoặc bug fix có thể thay đổi cách kiểm tra dữ liệu, xác thực hoặc lỗi trả về dù API không đổi.
+When evaluating a JDK patch update within the same major version, also read the release notes for that **exact update number**: security patches or bug fixes can change validation, authentication, or error responses without changing API signatures.
 
-### Bước 5 — Sửa nguyên nhân và xác nhận
+### Step 5 — Fix root cause and verify
 
-- Cập nhật dependency hoặc dùng API công khai khi JDK thay đổi quyền truy cập.
-- Chỉ định charset, locale hoặc timezone rõ ràng ở ranh giới dữ liệu nếu hợp đồng ứng dụng cần kết quả cố định.
-- Kiểm thử end-to-end cho TLS, serialization, database driver, file encoding và native integration có dùng.
-- Chỉnh các JVM flags theo tool spec của JDK đích; tránh giữ workaround không còn cần.
-- Thử nghiệm hiệu năng/tiêu thụ bộ nhớ trên tải đại diện sau khi kiểm tra correctness.
-- Ghi nhận test đã PASS/FAIL trên JDK đích, bao gồm đường dẫn tài liệu đã đọc.
+- Upgrade dependencies or move to public APIs when JDK access rules change.
+- Specify charset, locale, or timezone explicitly at data boundaries when application contracts require deterministic results.
+- Run end-to-end tests for TLS, serialization, database drivers, file encoding, and native integrations in use.
+- Update JVM flags per the target JDK's tool specification; remove obsolete workarounds.
+- Test performance/memory under representative load after verifying correctness.
+- Record PASS/FAIL tests on the target JDK, including links to the documentation consulted.
 
-**Nguyên tắc:** tài liệu mô tả hợp đồng/hành vi theo điều kiện; test trên JDK mục tiêu xác nhận chương trình của mình thực sự gặp hay không gặp điều kiện đó.
+**Principle:** documentation describes contracts and conditional behavior; tests on the target JDK confirm whether your program actually triggers those conditions.
 
-## 10. Phân biệt các cảnh báo thường bị hiểu nhầm
+## 10. Distinguishing commonly misunderstood warnings
 
-**“Release notes nói đã sửa lỗi” không đồng nghĩa “ứng dụng sẽ đổi hành vi”.** Phải đối chiếu điều kiện gây lỗi, phiên bản thực dùng, mức bản vá và đường code của mình. Một bug fix có thể làm test cũ sai nếu test dựa trên lỗi cũ.
+**"Release notes say a bug was fixed" does not mean "the app's behavior will change."** Cross-check the bug trigger, your exact version/patch level, and your code paths. Conversely, a bug fix can break old tests if those tests relied on the old buggy behavior.
 
-**“API vẫn hiện trong JavaDoc” không đồng nghĩa “nên tiếp tục phụ thuộc”.** Xem mô tả deprecation/forRemoval và giải pháp thay thế. Ngược lại, tính năng chỉ “preview” tại một bản JDK không tự động trở thành API ổn định của các bản sau.
+**"The API is still in JavaDoc" does not mean "keep depending on it."** Check deprecation/`forRemoval` status and replacements. Conversely, a feature marked "preview" in one JDK does not automatically become a stable API in subsequent releases.
 
-**“Compile thành công” không đồng nghĩa “runtime tương thích”.** Có những thay đổi về quyền truy cập module, charset, TLS, default locale, GC hoặc native libraries chỉ biểu hiện khi chạy.
+**"Compilation succeeded" does not mean "runtime compatible."** Changes in module access, charsets, TLS, default locales, GC, or native libraries often appear only at runtime.
 
-**“Không có warning” không đồng nghĩa “không bị ảnh hưởng”.** Runtime behavior changes nhiều khi không sinh compiler warning. Có thay đổi phụ thuộc dữ liệu đặc biệt hoặc cấu hình ít được test.
+**"Zero warnings" does not mean "unaffected."** Runtime behavioral changes frequently produce no compiler warnings. Some depend on edge-case inputs or rarely tested configurations.
 
-**“Vẫn chạy khi thêm `--add-opens`” không đồng nghĩa “đã sửa xong”.** Phải xác định thư viện hoặc reflection path đang phụ thuộc internal API và kế hoạch bỏ workaround.
+**"Still runs with `--add-opens`" does not mean "fixed."** Identify which library or reflection path depends on internal APIs and plan how to remove the workaround.
 
-**“JDK và Java language version giống nhau” không đồng nghĩa “đúng một runtime”.** Compiler target xác định cú pháp/API và class-file; JDK runtime còn có các lựa chọn implementation, security providers, resource policy, cài đặt OS và bản cập nhật riêng.
+**"Same JDK and Java language version" does not mean "identical runtime."** Compiler targets govern syntax/APIs and class files; JDK runtimes also have distinct implementation choices, security providers, resource policies, OS settings, and patch updates.
 
-**“Lỗi trên JDK mới” không mặc nhiên là lỗi JDK.** Dependency đã quá cũ, cấu hình JVM khác, container base image khác hoặc test không kiểm soát locale cũng có thể là nguyên nhân.
+**"Fails on the new JDK" is not automatically a JDK bug.** Outdated dependencies, different JVM configs, different container base images, or uncontrolled test locales can also be responsible.
 
-## 11. Mẫu ghi chú điều tra có thể dùng lại
+## 11. Reusable investigation note template
 
 ```text
-Thay đổi cần kiểm tra: Default charset JDK 18 (JEP 400)
-JDK nguồn/đích: <major, update, vendor được xác nhận>
-Tài liệu: <link Release Notes/Migration Guide/JEP/API đúng bản>
-Điều kiện: API đọc text không chỉ định Charset; dữ liệu ngoài ASCII
-Giả thuyết: Đọc byte UTF-8 khác trên JDK cũ có default charset khác UTF-8
-Bằng chứng: Charset.defaultCharset(), input bytes, output và test logs
-Tác động: Kết quả decode/encode và dữ liệu ghi ra file
-Sửa: Dùng StandardCharsets.UTF_8 tại input/output boundary
-Xác nhận: Test cùng fixture và so byte trên cả JDK nguồn lẫn JDK đích
-Kết luận: PASS/FAIL kèm đường dẫn log/test và phiên bản JVM thực chạy
+Change under review: JDK 18 default charset (JEP 400)
+Source/Target JDK: <confirmed major, update, vendor>
+Documentation: <exact Release Notes/Migration Guide/JEP/API link>
+Condition: Text-reading API without Charset; non-ASCII data
+Hypothesis: UTF-8 bytes read differently on older JDK with non-UTF-8 default charset
+Evidence: Charset.defaultCharset(), input bytes, output, and test logs
+Impact: Decode/encode results and written file data
+Fix: Use StandardCharsets.UTF_8 at input/output boundaries
+Verification: Test identical fixtures and compare bytes on both source and target JDKs
+Conclusion: PASS/FAIL with log/test links and actual running JVM version
 ```
 
-Trong một báo cáo thật, **thay** các trường mô tả bằng bằng chứng cụ thể; đừng giữ những mục chưa đo thành một kết luận. Nếu bài test không tái hiện, ghi “chưa tái hiện trên môi trường X” và các giới hạn, thay vì khẳng định rủi ro không tồn tại.
+In a real report, **replace** placeholder descriptions with concrete evidence; never present unmeasured items as conclusions. If a test does not reproduce an issue, record "not reproduced on environment X" along with its limits, rather than asserting zero risk.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao một ứng dụng build với `javac --release 15` vẫn có thể hoạt động khác trên JDK 21 so với JDK 15?
-2. Khi nâng JDK từ 15 lên 21, cần đọc những mốc tài liệu nào để không bỏ sót thay đổi tại JDK 17 và 18?
-3. Nếu ứng dụng chỉ lỗi với text tiếng Việt trên một máy Windows cũ, cần ghi lại những thuộc tính/byte nào trước khi kết luận JDK mới gây lỗi?
-4. `jdeps --jdk-internals` có chứng minh mã không dùng reflection vào internal API không? Vì sao?
-5. `@Deprecated(forRemoval = true)` khác thế nào với API đã bị xóa ở JDK đích?
-6. Khi thấy `InaccessibleObjectException` sau nâng JDK, nên dùng bằng chứng nào để tìm nguyên nhân và hướng sửa lâu dài?
-7. Vì sao release notes của một **JDK update** và release notes của một **JDK major** đều quan trọng?
+1. Why can an application built with `javac --release 15` behave differently on JDK 21 than on JDK 15?
+2. When upgrading from JDK 15 to JDK 21, which documentation milestones must be read so JDK 17 and 18 changes are not missed?
+3. If an app fails only on Vietnamese text on an older Windows machine, which properties/bytes should be recorded before blaming a newer JDK?
+4. Does `jdeps --jdk-internals` prove code does not reflect into internal APIs? Why or why not?
+5. How does `@Deprecated(forRemoval = true)` differ from an API already removed in the target JDK?
+6. Upon seeing `InaccessibleObjectException` after a JDK upgrade, what evidence identifies the root cause and long-term fix?
+7. Why are release notes for both a **JDK update** and a **JDK major release** important?
 
-## Nguồn tra cứu chính thức
+## Official reference sources
 
-- [Oracle Java SE Documentation — chọn phiên bản đang dùng](https://docs.oracle.com/en/java/javase/index.html).
+- [Oracle Java SE Documentation — choose your active version](https://docs.oracle.com/en/java/javase/index.html).
 - [Oracle JDK 27 Documentation — Release Notes, Migration Guide, API, Tools](https://docs.oracle.com/en/java/javase/27/).
 - [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html).
 - [Oracle JDK Migration Guide — Behavioral/Internationalization/Encapsulation (JDK 26)](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
@@ -342,4 +342,4 @@ Trong một báo cáo thật, **thay** các trường mô tả bằng bằng ch�
 - [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400).
 - [OpenJDK JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403).
 
-**Điều cần nắm:** đọc tài liệu theo *JDK thật đang build/chạy*, tìm đúng phần **behavior/compatibility**, xác định trigger và mốc version, rồi kiểm chứng bằng test trên artifact/môi trường đích. Chỉ khi nối được **tài liệu → điều kiện tác động → bằng chứng → cách sửa → test xác nhận**, ta mới có một kết luận tương thích đáng tin cậy.
+**Key takeaway:** read documentation for the *actual JDK building and running your code*, locate the **behavior/compatibility** sections, identify triggers and version milestones, and verify through tests on the target artifact/environment. Only by linking **documentation → trigger condition → evidence → fix → verification test** do you reach a trustworthy compatibility conclusion.

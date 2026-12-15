@@ -1,119 +1,119 @@
-# Dung lượng ban đầu và quá trình mở rộng của ArrayDeque
+# ArrayDeque Initial Capacity and Resizing Process
 
-## 1. Thêm vượt số đã truyền vào constructor có được không?
+## 1. Can you add beyond the number passed to the constructor?
 
-Có. Với:
+Yes. With:
 
 ```java
 ArrayDeque<String> jobs = new ArrayDeque<>(2);
 ```
 
-Số `2` là yêu cầu về **dung lượng ban đầu**, không phải giới hạn tối đa hai phần tử. Deque mới vẫn rỗng, có `size() == 0`; khi cần chứa thêm dữ liệu, ArrayDeque có thể mở rộng vùng lưu trữ.
+The number `2` is a request for **initial capacity**, not a maximum cap of two elements. The new deque is still empty, with `size() == 0`; when more data needs to be held, ArrayDeque can expand its storage.
 
-Cần phân biệt ba đại lượng:
+Three quantities must be distinguished:
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 |---|---|
-| Kích thước hiện tại — size | Số phần tử thực sự đang nằm trong Deque |
-| Dung lượng ban đầu yêu cầu | Mức chứa ban đầu mà constructor được yêu cầu chuẩn bị |
-| Dung lượng lưu trữ nội bộ | Số vị trí trong mảng triển khai; không có phương thức capacity() công khai để đọc |
+| Current size — size | The number of elements actually inside the Deque |
+| Requested initial capacity | The initial storage capacity the constructor is asked to prepare |
+| Internal storage capacity | The number of slots in the implementation array; there is no public capacity() method to read it |
 
-Nhầm ba đại lượng này dễ dẫn tới hai lỗi: coi constructor là giới hạn hàng đợi, hoặc dùng `size()` để suy ra số ô mảng đã cấp phát.
+Confusing these three quantities easily leads to two mistakes: treating the constructor argument as a queue limit, or using `size()` to infer how many array slots have been allocated.
 
-Bài này dùng Java 17+. Các đoạn ngắn là trích đoạn minh họa; chương trình hoàn chỉnh nằm ở phần 6. Chi tiết triển khai được ghi rõ khi tham chiếu mã nguồn OpenJDK 25, để không biến một cách cài đặt thành hợp đồng cho mọi JDK.
+This lesson uses Java 17+. Short snippets are illustrative excerpts; the complete program is in section 6. Implementation details are explicitly noted when referencing OpenJDK 25 source code so as not to turn a specific implementation into a contract for every JDK.
 
-## 2. Hợp đồng của các constructor
+## 2. Constructor contracts
 
-| Cách tạo | Trạng thái dữ liệu ban đầu | Điều cần hiểu |
+| Creation form | Initial data state | What to understand |
 |---|---|---|
-| new ArrayDeque<>() | Rỗng | Dung lượng ban đầu đủ chứa 16 phần tử theo tài liệu API |
-| new ArrayDeque<>(n) | Rỗng | Với n không âm trong ví dụ thông thường, yêu cầu dung lượng ban đầu đủ chứa ít nhất n phần tử |
-| new ArrayDeque<>(collection) | Chứa các phần tử từ collection | Thứ tự ban đầu theo thứ tự bộ duyệt của collection |
+| new ArrayDeque<>() | Empty | Initial capacity sufficient to hold 16 elements per API documentation |
+| new ArrayDeque<>(n) | Empty | For non-negative n in typical examples, requests initial capacity sufficient to hold at least n elements |
+| new ArrayDeque<>(collection) | Contains elements from the collection | Initial order follows the collection's iterator order |
 
-Tham số `numElements` là cận dưới của dung lượng ban đầu, không công bố chính xác độ dài mảng bên trong. ArrayDeque không có giới hạn số phần tử do constructor đặt ra; nó tăng vùng chứa khi cần. [Hợp đồng ArrayDeque và constructor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+The `numElements` parameter is a lower bound for the initial capacity and does not publish the exact internal array length. ArrayDeque imposes no element-count limit set by the constructor; it grows its container as needed. [ArrayDeque and Constructor Contracts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Điều này tạo ra các hệ quả trực tiếp:
+This leads to direct consequences:
 
-- `new ArrayDeque<>(100)` không chèn sẵn 100 phần tử.
-- Thêm phần tử thứ 101 không phải vi phạm một giới hạn 100 do constructor áp đặt.
-- Hai đối tượng cùng `size() == 10` có thể đã trải qua các mức sử dụng và cấp phát khác nhau.
-- Không thể tính dung lượng nội bộ bằng `deque.toArray().length`; đó là độ dài mảng kết quả chứa các phần tử, không phải cửa sổ xem mảng riêng của Deque.
+- `new ArrayDeque<>(100)` does not pre-insert 100 elements.
+- Adding the 101st element does not violate a limit of 100 imposed by the constructor.
+- Two objects both having `size() == 10` may have gone through different usage and allocation histories.
+- Internal capacity cannot be computed via `deque.toArray().length`; that is the length of the resulting array containing the elements, not a view into the Deque's private array.
 
-Nếu cần hàng đợi tối đa 100 công việc, phải chọn một cấu trúc có hợp đồng giới hạn hoặc một chính sách giới hạn được thực hiện đúng tại tầng ứng dụng. Dung lượng khởi tạo không thay thế giới hạn tải.
+If a queue of at most 100 jobs is needed, you must choose a structure with a bounded contract or enforce a limit policy properly at the application layer. Initial capacity does not substitute for a load limit.
 
-## 3. Mảng vòng giúp dùng lại chỗ trống thế nào?
+## 3. How does a circular array reuse free slots?
 
-### Thứ tự logic và vị trí vật lý
+### Logical order and physical positions
 
-Về mặt sử dụng, Deque là một dãy đầu → cuối. Trong triển khai OpenJDK được tham chiếu, ArrayDeque lưu các tham chiếu trong một mảng vòng, với chỉ số đầu và vị trí thêm ở cuối. Khi chỉ số tới cuối mảng, nó có thể quay về đầu.
+From a usage standpoint, a Deque is a head → tail sequence. In the referenced OpenJDK implementation, ArrayDeque stores references in a circular array with a head index and a tail insertion position. When an index reaches the end of the array, it can wrap back to the front.
 
-Ví dụ **khái niệm**, các ô trống ký hiệu bằng dấu chấm:
+A **conceptual** example, with empty slots marked by dots:
 
 ```text
-chỉ số vật lý:   0   1   2   3   4   5
-mảng minh họa:  [E] [F] [.] [.] [C] [D]
-                                ↑
-                              đầu = C
+physical index:    0   1   2   3   4   5
+sample array:     [E] [F] [.] [.] [C] [D]
+                                  ↑
+                                head = C
 
-thứ tự logic:   C → D → E → F
+logical order:    C → D → E → F
 ```
 
-Dữ liệu có thể nằm thành hai đoạn trong mảng nhưng vẫn tạo thành một dãy logic liên tục. Sơ đồ dùng số ô tùy ý để giải thích mảng vòng; nó không khẳng định một constructor cụ thể sẽ cấp đúng sáu ô.
+Data can span two segments in the array while still forming a single contiguous logical sequence. The diagram uses an arbitrary slot count to explain a circular array; it does not claim that a specific constructor allocates exactly six slots.
 
-Lấy phần tử đầu thường chỉ cần đọc tham chiếu, bỏ tham chiếu tại ô đó và dịch chỉ số đầu. Không cần dồn toàn bộ phần tử còn lại về chỉ số 0 sau mỗi lần lấy.
+Removing the head element typically only requires reading the reference, clearing the reference in that slot, and advancing the head index. There is no need to shift all remaining elements back to index 0 after every removal.
 
-Điều này giải thích vì sao một chuỗi “thêm ở cuối, lấy ở đầu” có thể tái sử dụng chỗ trống do các phần tử đã lấy ra, thay vì luôn cần mảng mới.
+This explains why a sequence of "add at tail, remove at head" can reuse slots vacated by removed elements instead of constantly needing a new array.
 
-### Khi phải mở rộng
+### When resizing is required
 
-Khi cần thêm vùng chứa, triển khai có thể cấp mảng lớn hơn, sao chép hoặc sắp xếp lại các đoạn tham chiếu, rồi cập nhật vị trí quản lý. Thứ tự đầu → cuối và các đối tượng phần tử được giữ nguyên; việc mở rộng không có nghĩa tạo bản sao sâu của từng đối tượng.
+When more storage is needed, the implementation can allocate a larger array, copy or rearrange the reference segments, and update the tracking positions. The head → tail order and element objects are preserved; resizing does not mean creating a deep copy of each object.
 
-Mã nguồn OpenJDK 25 thể hiện các thành phần `elements`, `head`, `tail` và hàm `grow`. Hệ số tăng, số ô dành riêng và bố trí sau sao chép là chi tiết triển khai. [Mã nguồn ArrayDeque của OpenJDK 25](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java).
+OpenJDK 25 source code shows the `elements`, `head`, and `tail` members and the `grow` method. Growth factors, reserved slots, and post-copy layout are implementation details. [OpenJDK 25 ArrayDeque Source](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java).
 
-Đừng xây dựng logic ứng dụng dựa trên giả định “mỗi lần luôn tăng gấp đôi”, “độ dài luôn là lũy thừa hai” hoặc “phần tử đầu luôn ở ô số 0”. Hợp đồng API cần dùng ở đây là có thể tăng vùng chứa và bảo toàn hành vi của Deque.
+Do not build application logic on assumptions such as "it always doubles each time," "length is always a power of two," or "the head element is always at slot 0." The API contract to rely on here is that it can grow its storage and preserve Deque behavior.
 
-## 4. Vì sao chi phí được gọi là O(1) khấu hao?
+## 4. Why is the cost called amortized O(1)?
 
-Một thao tác thêm không cần mở rộng thường chỉ cập nhật một vài ô và chỉ số. Một thao tác phải cấp mảng lớn hơn và sao chép nhiều tham chiếu có thể tốn O(n) ở thời điểm đó, với n tương ứng quy mô dữ liệu cần chuyển.
+An insertion that does not require resizing typically updates only a few slots and indices. An insertion that must allocate a larger array and copy many references can take O(n) at that moment, with n corresponding to the amount of data that needs to be moved.
 
-**O(1) khấu hao** không nói rằng mọi lần thêm đều có thời gian bằng nhau. Nó nói chi phí trung bình khi phân bổ tổng chi phí trên cả một chuỗi thao tác.
+**Amortized O(1)** does not say that every insertion takes the same amount of time. It describes the average cost when spreading the total cost across an entire sequence of operations.
 
-Mô hình minh họa đơn giản: giả sử một cấu trúc mảng tăng theo cấp số nhân, với các lần chuyển dữ liệu cỡ:
+A simple illustrative model: suppose an array structure grows geometrically, with data transfer sizes of:
 
 ```text
 1, 2, 4, 8, ... , 2^k
 ```
 
-Tổng số tham chiếu được chuyển trong mô hình là:
+The total number of references transferred in the model is:
 
 ```text
 1 + 2 + 4 + ... + 2^k = 2^(k+1) - 1
 ```
 
-Tổng này tăng cùng bậc với lượng dữ liệu đã thêm tới quy mô đó, nên chi phí sao chép có thể phân bổ thành hằng số trung bình cho mỗi phần tử. Đây là mô hình giải thích phân tích khấu hao, không phải công thức tăng chính xác của ArrayDeque trên JDK đang chạy.
+This sum grows at the same order as the amount of data added up to that scale, so copying costs can be amortized into an average constant per element. This is an explanatory model for amortized analysis, not the exact growth formula of ArrayDeque on the running JDK.
 
-Tài liệu ArrayDeque công bố phần lớn thao tác có thời gian hằng số khấu hao; tìm phần tử hoặc xóa theo giá trị có thể tốn tuyến tính. [Đặc tính hiệu năng ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+ArrayDeque documentation states that most operations run in amortized constant time; searching for elements or removing by value can take linear time. [ArrayDeque Performance Characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Hệ quả khi sử dụng:
+Usage implications:
 
-- Chuỗi thao tác dài có thể có chi phí tốt, trong khi một lần thêm riêng lẻ vẫn bị tăng độ trễ do mở rộng.
-- Tạo với dung lượng ước lượng phù hợp có thể giảm số lần cấp phát/mở rộng ban đầu.
-- Dung lượng lớn hơn không làm tìm kiếm theo giá trị trở thành O(1).
-- Không nên suy ra hiệu năng thực tế chỉ từ một phép đo thời gian cho một lời gọi.
+- Long sequences of operations can have good overall cost, while a single individual insertion still experiences increased latency due to resizing.
+- Creating with an appropriate estimated capacity can reduce initial allocations/resizes.
+- A larger capacity does not make value-based lookup O(1).
+- Real-world performance should not be inferred from timing just a single call.
 
-## 5. Mở rộng vẫn chịu giới hạn bộ nhớ
+## 5. Resizing is still subject to memory limits
 
-“Không đặt giới hạn dung lượng” không có nghĩa “bộ nhớ vô hạn”. Mảng nội bộ, các đối tượng phần tử và phần còn lại của ứng dụng đều sử dụng tài nguyên của JVM.
+"No capacity limit" does not mean "infinite memory." The internal array, element objects, and the rest of the application all consume JVM resources.
 
-Khi mở rộng, việc cấp mảng mới có thể làm nhu cầu bộ nhớ tăng trong giai đoạn chuyển dữ liệu. Nếu không thể cấp phát, JVM có thể báo `OutOfMemoryError`. Đây không phải trạng thái hàng đợi “đầy theo giới hạn nghiệp vụ” được báo bằng `offer(...) == false`. [OutOfMemoryError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/OutOfMemoryError.html).
+During resizing, allocating the new array can increase memory demand while transferring data. If allocation fails, the JVM may throw `OutOfMemoryError`. This is not a "full according to business limit" queue state signaled by `offer(...) == false`. [OutOfMemoryError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/OutOfMemoryError.html).
 
-Với ArrayDeque, không nên viết vòng lặp nạp dữ liệu vô hạn rồi chờ `offerLast` trả false để dừng. Hãy xác định điều kiện dừng, giới hạn lượng công việc hoặc cơ chế điều tiết từ yêu cầu của ứng dụng.
+With ArrayDeque, do not write an infinite ingestion loop waiting for `offerLast` to return false to stop. Define stopping conditions, workload limits, or throttling mechanisms from application requirements.
 
-Ngược lại, yêu cầu dung lượng ban đầu quá lớn chỉ để tránh mọi lần mở rộng có thể làm nhiều Deque sống cùng lúc giữ vùng lưu trữ không cần thiết. Bài toán tối ưu là cân bằng mức sử dụng dự kiến và tài nguyên, không phải chọn con số lớn nhất có thể.
+Conversely, requesting a huge initial capacity solely to avoid every resize can cause many simultaneously live Deques to hold unnecessary storage. The optimization problem is balancing expected usage against resources, not picking the largest possible number.
 
-## 6. Chương trình kiểm chứng hành vi công khai
+## 6. Program verifying public behavior
 
-Lưu thành `ArrayDequeGrowthLab.java`:
+Save as `ArrayDequeGrowthLab.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -185,7 +185,7 @@ public final class ArrayDequeGrowthLab {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```shell
 javac -Xlint:all -Werror ArrayDequeGrowthLab.java
@@ -210,77 +210,77 @@ after clear size=0
 after reuse=restart
 ```
 
-### Các kết luận thực sự rút ra từ ví dụ
+### Actual conclusions drawn from the example
 
-**Dung lượng yêu cầu khác size:** sau constructor với 2, kích thước bằng 0. Thêm 8 phần tử thành công chứng minh số 2 không phải giới hạn tối đa.
+**Requested capacity differs from size:** after constructing with 2, size equals 0. Successfully adding 8 elements proves that 2 is not a maximum limit.
 
-**Thứ tự được giữ:** lấy 0, 1, 2 rồi thêm 8 tới 15 cho dãy 3 tới 15. Vòng lặp lấy hết kiểm tra từng giá trị kỳ vọng; nếu thứ tự sai, chương trình phát sinh `AssertionError`. Tổng của 13 giá trị này là 117.
+**Order is preserved:** removing 0, 1, 2 and then adding 8 through 15 yields the sequence 3 through 15. The drain loop checks each expected value; if the order were wrong, the program throws `AssertionError`. The sum of these 13 values is 117.
 
-**toArray phản ánh dữ liệu:** độ dài mảng trả về là 8 khi đang có 8 phần tử. Không có dòng nào cho biết độ dài mảng nội bộ. [ArrayDeque.toArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html#toArray()).
+**toArray reflects data:** the returned array length is 8 when 8 elements are present. No line reveals the internal array length. [ArrayDeque.toArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html#toArray()).
 
-**Tham chiếu phần tử không tự đổi:** `items.getFirst() == anchor` kiểm tra cùng đối tượng, sau khi đã thêm nhiều phần tử. Việc vùng chứa thay đổi không tự sao chép đối tượng `Item` thành một đối tượng khác.
+**Element references do not change on their own:** `items.getFirst() == anchor` checks identity of the same object after adding many elements. Changing the container does not automatically copy an `Item` object into a different object.
 
-**Có thể tái sử dụng sau clear:** clear xóa các phần tử khỏi Deque, rồi có thể thêm dữ liệu mới. Kết quả `size == 0` chỉ chứng minh đã hết phần tử, không chứng minh vùng chứa nội bộ đã nhỏ lại.
+**Reusable after clear:** clear removes elements from the Deque, after which new data can be added. `size == 0` only proves there are no elements left, not that internal storage has shrunk.
 
-Chương trình không đo số lần cấp phát, số lần mở rộng hoặc dung lượng vật lý sau từng thao tác. Cách bố trí vật lý là phần nội bộ; đầu ra công khai không đủ để suy ra các con số đó.
+The program does not measure allocation counts, resize counts, or physical capacity after each operation. Physical layout is internal; public output is not enough to infer those numbers.
 
-## 7. Lấy hết hoặc clear có tự thu nhỏ không?
+## 7. Does draining or calling clear automatically shrink storage?
 
-Cần tách **bỏ tham chiếu tới phần tử** khỏi **thay mảng lưu trữ bằng mảng nhỏ hơn**.
+Separate **clearing references to elements** from **replacing the backing array with a smaller array**.
 
-Trong OpenJDK 25 được tham chiếu, `clear()` xóa các tham chiếu phần tử và đặt lại chỉ số, giữ lại mảng lưu trữ hiện có. Vì vậy, một Deque từng chứa rất nhiều dữ liệu có thể tiếp tục giữ mảng lớn sau khi size về 0. Đây là quan sát về triển khai; API clear chỉ yêu cầu xóa phần tử. [Mã nguồn clear của ArrayDeque](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java), [Hợp đồng clear](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html#clear()).
+In the referenced OpenJDK 25, `clear()` clears element references and resets indices while retaining the existing backing array. Thus, a Deque that once held a huge amount of data can continue holding a large array after size returns to 0. This is an implementation observation; the clear API only requires removing the elements. [ArrayDeque clear Source](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java), [clear Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html#clear()).
 
-Điều đó có thể có lợi nếu ngay sau đó cấu trúc lại được nạp tới mức cũ: vùng chứa có sẵn giúp tránh chuẩn bị lại từ đầu. Nhưng nếu một đợt dữ liệu rất lớn chỉ xảy ra một lần, giữ đối tượng đó lâu dài có thể giữ mức cấp phát không còn phù hợp.
+This can be beneficial if the structure is soon refilled to its previous level: the existing storage avoids re-allocating from scratch. However, if a very large burst of data happens only once, keeping that object around long-term may retain an allocation size that is no longer appropriate.
 
-Một lựa chọn ở ranh giới kết thúc một đợt xử lý là thay đối tượng bằng một ArrayDeque mới với ước lượng phù hợp, nếu thiết kế cho phép:
+One option at the boundary where a processing batch ends is to replace the object with a new ArrayDeque sized with an appropriate estimate, if the design allows:
 
 ```java
 Deque<String> pending = new ArrayDeque<>(expectedForNextBatch);
 ```
 
-Đây là trích đoạn tạo vùng chứa cho đợt mới; `expectedForNextBatch` phải là ước lượng đã được xác thực của ứng dụng. Nếu đang thay một Deque cũ, cần xử lý xong dữ liệu còn lại và bảo đảm không có nơi khác tiếp tục giữ hoặc sử dụng cấu trúc cũ theo một hợp đồng khác.
+This is a snippet creating storage for a new batch; `expectedForNextBatch` must be a validated application estimate. If replacing an old Deque, finish processing any remaining data and ensure no other part of the code still holds or uses the old structure under a different contract.
 
-Việc bỏ tham chiếu không buộc JVM thu gom rác ngay. Các phần tử còn được tham chiếu từ nơi khác vẫn còn sống; mảng cũ cũng chỉ có thể được thu hồi khi không còn được sử dụng qua các tham chiếu liên quan.
+Clearing references does not force the JVM to run garbage collection immediately. Elements still referenced elsewhere remain alive; the old array can only be reclaimed when no relevant references keep it reachable.
 
-Không có phương thức công khai `trimToSize()` hay `ensureCapacity()` trên ArrayDeque để điều khiển trực tiếp vùng chứa như một số cấu trúc mảng khác. Chọn dung lượng lúc tạo và quản lý vòng đời là hai công cụ thông thường ở tầng sử dụng.
+There are no public `trimToSize()` or `ensureCapacity()` methods on ArrayDeque to directly manage storage like some other array-backed structures. Choosing capacity at creation and managing lifecycle are the two standard tools at the usage layer.
 
-## 8. Chọn dung lượng ban đầu theo tình huống
+## 8. Choosing initial capacity by scenario
 
-### Biết khá rõ quy mô một đợt
+### Batch scale is fairly well known
 
-Nếu mỗi đợt thường có khoảng 2.000 công việc và chỉ vài Deque sống cùng lúc, một dung lượng khởi tạo phù hợp có thể giảm việc mở rộng trong giai đoạn nạp. Cần đo trên tải đại diện để biết lợi ích có đáng với vùng nhớ chuẩn bị trước hay không.
+If each batch typically has around 2,000 jobs and only a few Deques are live at once, an appropriate initial capacity can reduce resizing during the loading phase. Measure on a representative workload to see whether the benefit is worth the pre-allocated memory.
 
-### Không biết trước hoặc có nhiều Deque nhỏ
+### Unknown scale or many small Deques
 
-Dùng constructor mặc định hoặc một ước lượng vừa phải thường dễ quản lý hơn việc chuẩn bị dung lượng rất lớn cho từng đối tượng. Quan sát mức sử dụng thực tế rồi điều chỉnh khi có bằng chứng.
+Using the default constructor or a modest estimate is usually easier to manage than pre-allocating a very large capacity for every object. Observe actual usage and adjust when evidence warrants it.
 
-### Quy mô bùng lên bất thường
+### Abnormal bursts in scale
 
-Dung lượng ban đầu không giải quyết được tốc độ nạp liên tục vượt tốc độ xử lý. Cần một chính sách về lượng công việc đang chờ, điều tiết đầu vào hoặc lựa chọn cấu trúc có giới hạn. ArrayDeque chỉ quản lý vùng lưu trữ; nó không tự áp dụng chính sách tải.
+Initial capacity does not solve an ingestion rate that continuously exceeds processing speed. You need a policy on pending work volume, input throttling, or a bounded structure choice. ArrayDeque only manages storage; it does not enforce load policies itself.
 
-### Cần dự đoán độ trễ chặt
+### Tight latency predictability is needed
 
-O(1) khấu hao chưa đủ để cam kết thời gian tối đa cho từng lời gọi. Cấp phát, mở rộng và hoạt động của JVM đều cần được đánh giá trong bối cảnh thực tế. Tránh coi việc đã chuẩn bị dung lượng ban đầu là một chứng minh rằng không còn mọi nguồn biến động thời gian.
+Amortized O(1) is not sufficient to guarantee a maximum time per individual call. Allocations, resizing, and JVM activity must all be evaluated in the real context. Avoid treating pre-allocated initial capacity as proof that all sources of timing variance are eliminated.
 
-## 9. Lỗi thường gặp và bài tập
+## 9. Common mistakes and exercises
 
-| Nhầm lẫn | Điều cần kiểm tra lại |
+| Misconception | What to re-check |
 |---|---|
-| ArrayDeque(10) chứa sẵn 10 phần tử | Constructor theo dung lượng tạo Deque rỗng |
-| Phần tử thứ 11 làm offer trả false | Tham số 10 không đặt giới hạn tối đa |
-| size là dung lượng mảng | size đếm phần tử hiện có |
-| toArray cho thấy mảng bên trong | toArray tạo mảng kết quả từ dữ liệu hiện có |
-| Mở rộng làm đổi đối tượng phần tử | Vùng chứa lưu/sao chép tham chiếu; không tự tạo bản sao sâu |
-| O(1) khấu hao nghĩa là mọi lần thêm đều O(1) | Một lần mở rộng có thể phải chuyển nhiều tham chiếu |
-| clear chắc chắn trả dung lượng về mức ban đầu | Không có cam kết thu nhỏ như vậy từ API |
-| Ghi nhớ một hệ số tăng sẽ đúng cho mọi JDK | Dựa vào hợp đồng công khai, kiểm tra mã nguồn đúng phiên bản khi nghiên cứu nội bộ |
+| ArrayDeque(10) already contains 10 elements | The capacity constructor creates an empty Deque |
+| The 11th element makes offer return false | The parameter 10 does not set a maximum limit |
+| size is the array capacity | size counts existing elements |
+| toArray shows the internal array | toArray creates a result array from current data |
+| Resizing changes element objects | The container stores/copies references; it does not deep-copy |
+| Amortized O(1) means every add is O(1) | A resize operation may have to move many references |
+| clear definitely resets capacity to the initial level | There is no such shrinking guarantee from the API |
+| Memorizing one growth factor holds across all JDKs | Rely on the public contract; inspect exact-version source when studying internals |
 
-Thực hành:
+Practice:
 
-1. Đổi `requestedInitialCapacity` thành 0, 1 và 64; giữ nguyên dữ liệu. Kiểm tra size và thứ tự đầu ra có thay đổi không. Không suy ra dung lượng vật lý chỉ từ kết quả này.
-2. Thêm 10.000 phần tử rồi lấy ra một nửa, sau đó thêm 5.000 phần tử khác. Viết kiểm tra thứ tự của toàn bộ phần tử còn lại.
-3. Tạo một phần tử có thuộc tính thay đổi được, thêm vào Deque rồi đổi thuộc tính qua một tham chiếu khác. Giải thích vì sao mở rộng vùng chứa không tạo ra một bản chụp độc lập của phần tử.
-4. Với một hệ thống có 10.000 Deque thường chỉ chứa 0–3 phần tử, đánh giá hệ quả của việc cấp dung lượng yêu cầu 100.000 cho từng Deque.
-5. Phân loại điều cần kiểm tra bằng chương trình và điều cần đọc từ hợp đồng/mã nguồn: thứ tự FIFO, size, số lần mở rộng, hệ số tăng, tác động của clear.
+1. Change `requestedInitialCapacity` to 0, 1, and 64; keep the data unchanged. Check whether size and output order change. Do not infer physical capacity from this result alone.
+2. Add 10,000 elements, remove half of them, then add another 5,000 elements. Write a check verifying the order of all remaining elements.
+3. Create an element with a mutable field, add it to the Deque, then change the field via another reference. Explain why growing the container does not produce an independent snapshot of the element.
+4. For a system with 10,000 Deques that normally hold 0–3 elements each, evaluate the consequence of requesting capacity 100,000 for each Deque.
+5. Classify what should be verified via a program versus read from the contract/source code: FIFO order, size, resize count, growth factor, effect of clear.
 
-Khi dùng ArrayDeque, hãy chọn dung lượng ban đầu như một **ước lượng chuẩn bị vùng lưu trữ**. Độ đúng của chương trình vẫn nên dựa vào phần tử và thứ tự, còn giới hạn tải và vòng đời bộ nhớ cần quyết định rõ ở tầng ứng dụng.
+When using ArrayDeque, treat initial capacity as a **storage preparation estimate**. Program correctness should still rest on elements and order, while load limits and memory lifecycle should be decided explicitly at the application layer.

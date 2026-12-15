@@ -1,10 +1,10 @@
-# `BodySubscribers.mapping` và biến đổi kết quả HTTP Response (Java 11+)
+# `BodySubscribers.mapping` and Transforming HTTP Response Results (Java 11+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong HTTP Client chuẩn của Java 11 (`java.net.http`), máy khách nhận dữ liệu phản hồi dưới dạng byte. `HttpResponse.BodySubscriber<T>` chịu trách nhiệm tiếp nhận dòng byte của response và cung cấp kết quả dạng `T`, chẳng hạn `String`, `byte[]`, `InputStream` hoặc một đối tượng do ứng dụng định nghĩa.
+In Java 11's standard HTTP Client (`java.net.http`), the client receives response data as bytes. `HttpResponse.BodySubscriber<T>` is responsible for receiving the response byte stream and providing a result of type `T`, such as `String`, `byte[]`, `InputStream`, or an application-defined object.
 
-Từ **Java 11**, phương thức:
+Since **Java 11**, the method:
 
 ```java
 static <T, U> HttpResponse.BodySubscriber<U> mapping(
@@ -12,19 +12,19 @@ static <T, U> HttpResponse.BodySubscriber<U> mapping(
         Function<? super T, ? extends U> mapper)
 ```
 
-cho phép **biến đổi kết quả body** mà một `BodySubscriber<T>` khác tạo ra thành giá trị `U`. Ví dụ: tiếp nhận response text `"10,20,30"` dưới dạng `String` rồi chuyển thành số nguyên `60`; hoặc nhận `"red,green,blue"` rồi trả `List<String>` thay vì trả chuỗi gốc.
+allows **transforming the body result** produced by another `BodySubscriber<T>` into a value of type `U`. For example: receiving text response `"10,20,30"` as a `String` and converting it into integer `60`; or receiving `"red,green,blue"` and returning `List<String>` instead of the raw string.
 
-Ba đối tượng phải phân biệt:
+Three types must be distinguished:
 
-- **`BodyHandler<T>`:** quyết định tạo `BodySubscriber<T>` nào sau khi nhận metadata phản hồi (status code và headers). Nó là đối số được truyền cho `HttpClient.send(...)` hoặc `sendAsync(...)`.
-- **`BodySubscriber<T>`:** nhận body bytes và sinh kết quả kiểu `T` thông qua cơ chế reactive streams (`Flow.Subscriber`, `getBody()` trả `CompletionStage<T>`).
-- **`BodySubscribers.mapping(upstream, mapper)`:** **bọc** subscriber có sẵn, áp dụng hàm chuyển đổi cho giá trị body mà subscriber đó tạo ra, để kết quả cuối có kiểu `U`.
+- **`BodyHandler<T>`:** decides which `BodySubscriber<T>` to create after receiving response metadata (status code and headers). It is the argument passed to `HttpClient.send(...)` or `sendAsync(...)`.
+- **`BodySubscriber<T>`:** receives body bytes and produces a result of type `T` via reactive streams (`Flow.Subscriber`, `getBody()` returning `CompletionStage<T>`).
+- **`BodySubscribers.mapping(upstream, mapper)`:** **wraps** an existing subscriber and applies a transformation function to the body value it produces, so the final result has type `U`.
 
-Đây là API **vẫn áp dụng trên các JDK hiện đại**, không phải cách làm legacy. Bài tập tập trung vào Java 11 và các lưu ý quan trọng còn có ý nghĩa hiện nay, đặc biệt là hiệu năng, việc xử lý lỗi và tài nguyên của `InputStream`.
+This API **still applies on modern JDKs** and is not a legacy approach. The exercises focus on Java 11 and important considerations that remain relevant today, especially performance, error handling, and `InputStream` resource management.
 
-## 2. Cơ chế hoạt động và chữ ký generic
+## 2. How it works and generic signature
 
-Xét biểu thức:
+Consider the expression:
 
 ```java
 HttpResponse.BodySubscriber<Integer> subscriber =
@@ -33,50 +33,50 @@ HttpResponse.BodySubscriber<Integer> subscriber =
                 String::length);
 ```
 
-Giải thích:
+Explanation:
 
-1. `BodySubscribers.ofString(UTF_8)` tạo `BodySubscriber<String>`, tích lũy byte phản hồi và giải mã sang văn bản UTF-8.
-2. `String::length` là `Function<String, Integer>`: nhận chuỗi, trả độ dài `int` được boxing thành `Integer`.
-3. `mapping(...)` tạo một **`BodySubscriber<Integer>`** mới. Nhờ generic, kiểu body cuối cùng có thể khác kiểu của subscriber ban đầu.
-4. `mapping` không tự thực hiện request HTTP, cũng không làm thay đổi byte trên mạng. Nó thay đổi **giá trị `HttpResponse.body()`** nhận được bởi chương trình.
+1. `BodySubscribers.ofString(UTF_8)` creates a `BodySubscriber<String>`, accumulates response bytes, and decodes them as UTF-8 text.
+2. `String::length` is a `Function<String, Integer>`: takes a string, returns its `int` length boxed as `Integer`.
+3. `mapping(...)` creates a new **`BodySubscriber<Integer>`**. Thanks to generics, the final body type can differ from the underlying subscriber's type.
+4. `mapping` does not perform the HTTP request itself and does not modify bytes on the network. It transforms **the value of `HttpResponse.body()`** received by the program.
 
-Minh họa dòng dữ liệu:
+Data flow illustration:
 
 ```text
-HTTP response body (byte)
+HTTP response body (bytes)
           |
           v
 upstream BodySubscriber<String>
           |
-          | ofString(UTF_8): giải mã toàn bộ byte thành String
+          | ofString(UTF_8): decode all bytes into String
           v
-      "10,20,30"       (kiểu T = String)
+      "10,20,30"       (type T = String)
           |
           | mapper: s -> parse/sum
           v
-           60          (kiểu U = Integer)
+           60          (type U = Integer)
           |
           v
 HttpResponse<Integer>.body()
 ```
 
-**Quan trọng:** `mapping` biến đổi **đối tượng kết quả body**, không phải hàm tự động xử lý từng mảnh `ByteBuffer` trong callback `onNext`. Khi upstream là `ofString(UTF_8)`, toàn bộ text được gom thành `String` rồi mới có thể map. Với upstream khác như `ofInputStream()`, thời điểm body object sẵn sàng có thể sớm hơn lúc toàn bộ byte đã tới, vì `InputStream` là đối tượng đọc dữ liệu theo luồng.
+**Important:** `mapping` transforms the **body result object**, not a function automatically processing each `ByteBuffer` chunk inside `onNext` callbacks. When the upstream is `ofString(UTF_8)`, the full text is collected into a `String` before mapping can run. With another upstream such as `ofInputStream()`, the body object can become ready earlier than when all bytes arrive, because `InputStream` is a stream-reading object.
 
-### 2.1. Ý nghĩa của `<T, U>`
+### 2.1. Meaning of `<T, U>`
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `T` | Kiểu body của upstream subscriber | `String` |
-| `U` | Kiểu body muốn nhận sau chuyển đổi | `List<String>`, `Integer`, `MyDto` |
-| `upstream` | Subscriber đang biết cách nhận body bytes và tạo `T` | `BodySubscribers.ofString(UTF_8)` |
-| `mapper` | Hàm chuyển `T` thành `U` | `String::length`, `csv -> parse(csv)` |
-| `mapping(...)` | Subscriber bọc, giữ chức năng nhận bytes nhưng đổi giá trị kết quả | `BodySubscriber<List<String>>` |
+| `T` | Body type of the upstream subscriber | `String` |
+| `U` | Desired body type after transformation | `List<String>`, `Integer`, `MyDto` |
+| `upstream` | Subscriber that knows how to receive body bytes and produce `T` | `BodySubscribers.ofString(UTF_8)` |
+| `mapper` | Function converting `T` into `U` | `String::length`, `csv -> parse(csv)` |
+| `mapping(...)` | Wrapper subscriber preserving byte receipt while changing result value | `BodySubscriber<List<String>>` |
 
-Kiểu `T` và `U` có thể giống nhau. Ví dụ `String::trim` chuyển `String` thành `String` đã xóa whitespace đầu/cuối. Tuy nhiên, điểm mạnh của `mapping` là có thể tạo **kết quả mới có kiểu chính xác**, giảm việc phải xử lý chuỗi thủ công sau mỗi lần gửi.
+Types `T` and `U` may be the same. For example, `String::trim` turns a `String` into a `String` with leading/trailing whitespace removed. However, `mapping`'s strength lies in producing **a new strongly typed result**, reducing manual string post-processing after each send.
 
-## 3. Tích hợp với `HttpClient.send` và `BodyHandler`
+## 3. Integrating with `HttpClient.send` and `BodyHandler`
 
-`HttpClient` nhận một `BodyHandler<U>`, không nhận trực tiếp một `BodySubscriber<U>` ở tham số thứ hai của `send`. Vì vậy cách dùng phổ biến là tạo subscriber **trong lambda handler**:
+`HttpClient` expects a `BodyHandler<U>`, not a `BodySubscriber<U>` directly as the second parameter of `send`. Thus, common usage constructs the subscriber **inside a handler lambda**:
 
 ```java
 HttpResponse<List<String>> response = client.send(request, info ->
@@ -89,15 +89,15 @@ HttpResponse<List<String>> response = client.send(request, info ->
 List<String> values = response.body();
 ```
 
-**Mã minh họa không độc lập:** cần khai báo `client`, `request`, import `HttpResponse`, `StandardCharsets`, `Arrays`, `Collectors`, `List`, và xử lý `IOException`/`InterruptedException`. Một chương trình chạy độc lập, không cần Internet, nằm ở mục 6.
+**Non-standalone illustrative code:** requires declaring `client`, `request`, importing `HttpResponse`, `StandardCharsets`, `Arrays`, `Collectors`, `List`, and handling `IOException`/`InterruptedException`. A complete, offline-runnable program appears in section 6.
 
-Diễn giải:
+Interpretation:
 
-- `info` là `HttpResponse.ResponseInfo`, cung cấp status code, headers, phiên bản HTTP. Nếu không dùng tới metadata, có thể đặt tên `ignored` cho rõ.
-- `BodySubscribers.mapping(...)` trả `BodySubscriber<List<String>>`, đúng kiểu yêu cầu bởi `BodyHandler<List<String>>`.
-- Sau khi `client.send(...)` hoàn thành thành công, `response.body()` là `List<String>`, **không phải `String`**.
+- `info` is `HttpResponse.ResponseInfo`, providing status code, headers, and HTTP version. If metadata is unused, you may name it `ignored` for clarity.
+- `BodySubscribers.mapping(...)` returns `BodySubscriber<List<String>>`, matching the type required by `BodyHandler<List<String>>`.
+- After `client.send(...)` succeeds, `response.body()` is `List<String>`, **not `String`**.
 
-Nếu cần tái sử dụng logic, đặt handler vào biến:
+If you need to reuse the logic, store the handler in a variable:
 
 ```java
 HttpResponse.BodyHandler<Integer> lengthHandler = info ->
@@ -105,16 +105,16 @@ HttpResponse.BodyHandler<Integer> lengthHandler = info ->
                 HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8),
                 String::length);
 
-// Có thể dùng với send hoặc sendAsync.
+// Can be used with send or sendAsync.
 ```
 
-Mỗi lần `HttpClient` xử lý một response, handler sẽ được gọi để tạo subscriber phù hợp với response đó. Không lưu một subscriber có trạng thái nhận body rồi tái sử dụng cho nhiều response; hãy tạo subscriber mới cho mỗi lần.
+Each time `HttpClient` handles a response, the handler is invoked to create a subscriber for that response. Never store a stateful body-receiving subscriber instance and reuse it across multiple responses; create a fresh subscriber each time.
 
-## 4. Những kiểu biến đổi kết quả phù hợp
+## 4. Suitable kinds of result transformations
 
-### 4.1. Chuỗi → đối tượng đơn giản
+### 4.1. String → simple object
 
-Ví dụ response body là một số nguyên dưới dạng văn bản:
+For example, a response body containing a plain-text integer:
 
 ```java
 HttpResponse.BodyHandler<Integer> numberHandler = info ->
@@ -123,9 +123,9 @@ HttpResponse.BodyHandler<Integer> numberHandler = info ->
                 text -> Integer.parseInt(text.trim()));
 ```
 
-Nếu body là `" 42 "` thì `response.body()` là số nguyên `42`. Nếu body không phải số nguyên hợp lệ, `Integer.parseInt` ném `NumberFormatException`, khiến thao tác map thất bại; xem mục 8.
+If the body is `" 42 "`, `response.body()` is integer `42`. If the body is not a valid integer, `Integer.parseInt` throws `NumberFormatException`, causing mapping to fail; see section 8.
 
-### 4.2. Chuỗi → danh sách phần tử
+### 4.2. String → list of elements
 
 ```java
 HttpResponse.BodyHandler<List<String>> csvHandler = info ->
@@ -137,9 +137,9 @@ HttpResponse.BodyHandler<List<String>> csvHandler = info ->
                         .collect(Collectors.toList()));
 ```
 
-Đây chỉ là ví dụ cho **danh sách phân tách dấu phẩy không có escaping/quoting**. Nó **không phải parser CSV chuẩn RFC 4180**: trường có dấu phẩy trong dấu ngoặc kép, ký tự xuống dòng hoặc escape phức tạp phải được xử lý bằng thư viện/parser CSV đáng tin cậy. Tương tự, nếu response là JSON thật, dùng thư viện JSON (ví dụ Jackson hoặc JSON-B tùy stack) để parse, thay vì dùng `split(",")` hay substring tùy tiện.
+This is only an example for **comma-separated lists without escaping or quoting**. It is **not an RFC 4180 CSV parser**: fields containing commas inside quotes, newlines, or complex escapes must be handled by a reliable CSV parser/library. Similarly, if the response is real JSON, use a JSON library (such as Jackson or JSON-B depending on your stack) to parse it rather than `split(",")` or ad-hoc substrings.
 
-### 4.3. Mảng byte → kết quả tùy biến
+### 4.3. Byte array → custom result
 
 ```java
 HttpResponse.BodyHandler<Integer> byteCount = info ->
@@ -148,28 +148,28 @@ HttpResponse.BodyHandler<Integer> byteCount = info ->
                 bytes -> bytes.length);
 ```
 
-Kết quả `Integer` là số **byte body** mà subscriber nhận được. Cách này có thể phù hợp với payload nhỏ; tuy nhiên `ofByteArray()` vẫn gom toàn bộ dữ liệu vào bộ nhớ. Với body lớn, ưu tiên xử lý streaming có giới hạn thay vì tích lũy mảng khổng lồ chỉ để tính kích thước.
+The `Integer` result is the number of **body bytes** received by the subscriber. This can work for small payloads; however, `ofByteArray()` still buffers all data in memory. For large bodies, prefer bounded streaming rather than accumulating huge arrays just to compute a size.
 
-### 4.4. Chuỗi → DTO
+### 4.4. String → DTO
 
-Về kiến trúc, một handler chuyển text JSON thành DTO có thể theo dạng:
+Architecturally, a handler converting JSON text into a DTO can look like:
 
 ```java
-// MÃ MINH HỌA: giả định đã định nghĩa lớp Product,
-// đã có một JSON mapper thực tế trong ứng dụng.
+// ILLUSTRATIVE CODE: assumes class Product is defined
+// and a real JSON mapper exists in the application.
 HttpResponse.BodyHandler<Product> productHandler = info ->
         HttpResponse.BodySubscribers.mapping(
                 HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8),
                 json -> jsonMapper.readValue(json, Product.class));
 ```
 
-Mã này **không chạy độc lập** nếu chưa có `Product`, `jsonMapper` và thư viện tương ứng; nếu `readValue` ném checked exception, lambda phải bọc hoặc xử lý ngoại lệ theo cách hợp lệ. Java 11 **không có sẵn một JSON object mapper đa năng trong `java.net.http`**. Ví dụ chạy hoàn chỉnh bên dưới sử dụng định dạng text đơn giản để không thêm dependency.
+This code **is not standalone** without `Product`, `jsonMapper`, and the corresponding library; if `readValue` throws a checked exception, the lambda must wrap or handle it appropriately. Java 11 **does not include a general-purpose JSON object mapper in `java.net.http`**. The complete runnable example below uses simple text formats to avoid adding dependencies.
 
-## 5. Mapping và metadata HTTP là hai tầng độc lập
+## 5. Mapping and HTTP metadata are two independent layers
 
-`BodySubscribers.mapping` chỉ chuyển **body value**; nó không sửa `statusCode()`, response headers, URI hay phiên bản HTTP. Một response mang mã lỗi HTTP như **503** vẫn có thể được subscriber gom và map body thành `String`, `Integer` hoặc đối tượng khác.
+`BodySubscribers.mapping` only transforms the **body value**; it does not alter `statusCode()`, response headers, URI, or HTTP version. A response carrying an HTTP error code such as **503** can still have its body collected and mapped into a `String`, `Integer`, or another object.
 
-Ví dụ chọn cách xử lý dựa trên status:
+Example selecting how to handle based on status:
 
 ```java
 HttpResponse.BodyHandler<String> checkedHandler = info -> {
@@ -184,17 +184,17 @@ HttpResponse.BodyHandler<String> checkedHandler = info -> {
 };
 ```
 
-Đây là mã minh họa **chọn subscriber theo status**, không tự biến HTTP lỗi thành Java exception. Tùy ứng dụng, có thể trả một kiểu kết quả thống nhất (ví dụ `ApiResult<T>`) hoặc để tầng xử lý response kiểm tra `statusCode()` rồi quyết định ném lỗi. Không mặc định rằng `client.send(...)` ném exception khi server trả 4xx/5xx: HTTP status lỗi thông thường vẫn là một **HTTP response hợp lệ**.
+This is illustrative code for **selecting a subscriber by status**; it does not automatically turn HTTP errors into Java exceptions. Depending on the application, you can return a unified result type (such as `ApiResult<T>`) or have the response-handling layer check `statusCode()` and decide whether to throw. Do not assume `client.send(...)` throws an exception on 4xx/5xx: error HTTP statuses are normally still **valid HTTP responses**.
 
-Nếu parser chỉ hiểu body thành công, hãy kiểm tra `ResponseInfo.statusCode()` hoặc tách rõ đường xử lý lỗi. Đừng cố parse một trang HTML lỗi 500 như JSON chỉ vì request bình thường mong JSON.
+If a parser only understands success bodies, check `ResponseInfo.statusCode()` or separate the error-handling path explicitly. Do not try to parse a 500 HTML error page as JSON just because a normal request expects JSON.
 
-## 6. Chương trình Java 11 hoàn chỉnh: HTTP cục bộ + mapping nhiều kiểu
+## 6. Complete Java 11 program: local HTTP + multi-type mapping
 
-Ví dụ dùng một HTTP server nhỏ **trên địa chỉ loopback 127.0.0.1**, nên **không cần Internet hay API bên ngoài**. Đây là phần minh họa end-to-end: `HttpClient` thực sự gửi HTTP đến server đang chạy cùng máy, `BodyHandler` tạo subscriber mapping và `HttpResponse.body()` mang kiểu đã chuyển đổi.
+The example uses a small HTTP server **on loopback address 127.0.0.1**, so **it needs no Internet or external APIs**. This is an end-to-end demonstration: `HttpClient` sends real HTTP requests to a server running in the same process, `BodyHandler` constructs mapping subscribers, and `HttpResponse.body()` carries the converted types.
 
-Để dựng server kiểm thử, ví dụ sử dụng module **`jdk.httpserver`** có trong JDK 11 thông dụng. Đây là module thuộc JDK, không phải yêu cầu phải dùng máy chủ này trong ứng dụng production. Nếu chạy trên custom runtime image không chứa `jdk.httpserver`, cần bổ sung module hoặc chọn một server thử nghiệm khác.
+To spin up the test server, the example uses the **`jdk.httpserver`** module present in standard JDK 11 distributions. This is a JDK module, not a requirement to use this server in production applications. If running on a custom runtime image without `jdk.httpserver`, add the module or choose another test server.
 
-Tạo tệp **`BodyMappingDemo.java`**:
+Create the file **`BodyMappingDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -327,14 +327,14 @@ public class BodyMappingDemo {
 }
 ```
 
-**Biên dịch và chạy với JDK 11+** (bao gồm module `jdk.httpserver` dùng cho server thử nghiệm):
+**Compile and run with JDK 11+** (including the `jdk.httpserver` module used for the test server):
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 BodyMappingDemo.java
 java --add-modules jdk.httpserver BodyMappingDemo
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Exact tested output:**
 
 ```text
 colors status: 200
@@ -347,35 +347,35 @@ deferred text: red, green , blue
 bad mapping cause: NumberFormatException
 ```
 
-### Phân tích kết quả
+### Result analysis
 
-1. `/colors` trả văn bản có dấu cách `" red, green , blue "`. Subscriber `ofString(UTF_8)` tạo `String`; mapper `split + trim + filter` biến thành `List<String>` gồm ba phần tử. Vì vậy `first.body()` có kiểu `List<String>` và khi in là `[red, green, blue]`.
-2. `/numbers` trả `"10,20,30"`; mapper chuyển từng phần bằng `Integer.parseInt` rồi tính tổng, cho `60`. Đây là chuyển đổi **`String → Integer`**, không phải phép biến đổi HTTP status.
-3. `sendAsync(...)` dùng handler tương tự; mapper `String::length` chuyển body `"10,20,30"` thành `Integer 8`, và `join()` lấy `HttpResponse<Integer>` sau khi tác vụ hoàn tất.
-4. `/error` trả **HTTP 503**; mapper vẫn chuyển chữ thường sang chữ hoa để body là `"TEMPORARILY UNAVAILABLE"`. Giá trị `statusCode() == 503` **không bị mapping thay đổi**, và Java không tự coi 503 là lỗi parse.
-5. `ofInputStream()` kết hợp `mapping` trả về **`Supplier<String>`** thay vì đọc hết stream ngay trong hàm mapping. `deferredResponse.body().get()` mới đọc dữ liệu và tự đóng stream bằng `try-with-resources`. `trim()` bỏ khoảng trắng hai đầu chuỗi nhưng không thay đổi khoảng trắng quanh dấu phẩy ở bên trong, nên kết quả là `"red, green , blue"`.
-6. `/bad` trả `"not-an-integer"`; mapper `Integer::parseInt` ném `NumberFormatException`, và `CompletableFuture.join()` ném `CompletionException`. Đoạn kiểm thử duyệt chuỗi `getCause()` để in loại **nguyên nhân gốc**.
-7. Server chỉ lắng nghe trên **loopback**, cổng ngẫu nhiên (`0` khi bind), và được dừng trong `finally`, tránh phụ thuộc Internet.
+1. `/colors` returns spaced text `" red, green , blue "`. The `ofString(UTF_8)` subscriber produces `String`; the `split + trim + filter` mapper turns it into a three-element `List<String>`. Therefore `first.body()` has type `List<String>` and prints `[red, green, blue]`.
+2. `/numbers` returns `"10,20,30"`; the mapper parses each item with `Integer.parseInt` and sums them, yielding `60`. This is a **`String → Integer`** conversion, not an HTTP status transformation.
+3. `sendAsync(...)` uses a similar handler; the `String::length` mapper turns body `"10,20,30"` into `Integer 8`, and `join()` obtains `HttpResponse<Integer>` once completed.
+4. `/error` returns **HTTP 503**; the mapper still uppercases the text so the body is `"TEMPORARILY UNAVAILABLE"`. `statusCode() == 503` **is not altered by mapping**, and Java does not automatically treat 503 as a parse error.
+5. `ofInputStream()` combined with `mapping` returns **`Supplier<String>`** instead of reading the entire stream inside the mapping function. `deferredResponse.body().get()` then reads the data and closes the stream with `try-with-resources`. `trim()` removes leading/trailing whitespace without altering spaces around inner commas, yielding `"red, green , blue"`.
+6. `/bad` returns `"not-an-integer"`; `Integer::parseInt` in the mapper throws `NumberFormatException`, and `CompletableFuture.join()` throws `CompletionException`. The test code walks `getCause()` to print the **root cause** class name.
+7. The server listens only on **loopback**, on a random port (`0` when binding), and stops in `finally`, avoiding any Internet dependency.
 
-**Giới hạn của demo:** đoạn `deferred` gọi `get()` đúng một lần, đọc hết rồi đóng `InputStream`. Khi thiết kế API thực tế, phải quy định rõ ai sở hữu và đóng stream; nếu tạo supplier nhưng không bao giờ gọi `get()` và cũng không đóng luồng, tài nguyên response có thể không được giải phóng đúng cách.
+**Demo limitations:** the `deferred` snippet calls `get()` exactly once, reads everything, and closes the `InputStream`. In real API design, clearly specify who owns and closes the stream; if you create a supplier and never call `get()` nor close the stream, response resources may not be released properly.
 
-## 7. Ánh xạ theo chuỗi hoàn tất, không phải đọc từng byte riêng lẻ
+## 7. Mapping on completion values, not individual byte reads
 
-`BodySubscriber<T>` là một `Flow.Subscriber<List<ByteBuffer>>`. Nó có thể nhận nhiều lượt `onNext` và tạo kết quả thông qua `getBody()`, vốn trả về `CompletionStage<T>`. `mapping` xây dựng một subscriber mới và biến đổi giá trị body của upstream khi giá trị đó sẵn sàng.
+`BodySubscriber<T>` is a `Flow.Subscriber<List<ByteBuffer>>`. It can receive multiple `onNext` notifications and produces its result via `getBody()`, which returns a `CompletionStage<T>`. `mapping` builds a new subscriber and transforms the upstream's body value once that value is ready.
 
-Điều này có vài hệ quả:
+This has several consequences:
 
-- **`ofString` hoặc `ofByteArray`:** phải tích lũy toàn bộ body thành `String`/`byte[]`; sau đó mapper mới làm việc trên đối tượng đầy đủ. Phù hợp với dữ liệu nhỏ/vừa và logic xử lý đơn giản.
-- **`ofInputStream`:** có thể cung cấp `InputStream` trước khi toàn bộ body đã được nhận; mapping có thể trả `Supplier<T>` sớm, sau đó caller đọc stream khi cần. Đây là mẫu cần hiểu khi tránh block executor.
-- **`ofPublisher`:** cung cấp `Flow.Publisher<List<ByteBuffer>>` cho hướng xử lý streaming có kiểm soát; dùng mapping trực tiếp sang một object từ publisher không có nghĩa đã tiêu thụ các byte hay đóng subscription.
+- **`ofString` or `ofByteArray`:** must accumulate the entire body into a `String`/`byte[]`; only then does the mapper run on the complete object. Suitable for small/medium data and simple processing logic.
+- **`ofInputStream`:** can provide the `InputStream` before the full body arrives; `mapping` can return a `Supplier<T>` early so the caller reads the stream as needed. This is an essential pattern for avoiding blocking the executor.
+- **`ofPublisher`:** provides `Flow.Publisher<List<ByteBuffer>>` for controlled streaming consumption; mapping directly to an object from a publisher does not mean bytes have been consumed or the subscription closed.
 
-Nếu yêu cầu cần **parse gia tăng từng chunk**, kiểm soát backpressure, tải file lớn hoặc xử lý streaming không lưu toàn bộ body, cân nhắc một `BodySubscriber`/`Flow.Subscriber` có thiết kế phù hợp hoặc một stream API, thay vì mặc định dùng `ofString` rồi map kết quả lớn.
+If requirements demand **incremental chunk-by-chunk parsing**, backpressure control, large file downloads, or streaming without holding the whole body, consider a properly designed `BodySubscriber`/`Flow.Subscriber` or streaming API instead of defaulting to `ofString` and mapping large results.
 
-### 7.1. Vì sao không nên xử lý nặng ngay trong mapper?
+### 7.1. Why shouldn't heavy work happen directly inside the mapper?
 
-Theo Javadoc của `BodySubscribers.mapping`, mapper được chạy bằng **executor của `HttpClient`**. Do đó có thể làm việc với body kiểu `InputStream`, nhưng một phép đọc/parse **blocking** có thể chiếm thread của executor trong khoảng thời gian khó dự đoán. Tài liệu JDK hiện đại khuyến nghị, khi việc mapping có khả năng block, **trả về `Supplier<U>` để hoãn thao tác blocking tới thread do caller điều khiển**.
+According to the Javadoc of `BodySubscribers.mapping`, the mapper runs on **`HttpClient`'s executor**. Thus it can accept an `InputStream` body, yet a **blocking** read/parse can occupy an executor thread for an unpredictable duration. Modern JDK documentation recommends, when mapping may block, **returning a `Supplier<U>` to defer the blocking operation to a caller-controlled thread**.
 
-Ví dụ minh họa gọn (mẫu thực tế đã được kiểm thử ở mục 6):
+Concise illustrative example (a real pattern tested in section 6):
 
 ```java
 BodyHandler<Supplier<String>> handler = info ->
@@ -391,24 +391,24 @@ BodyHandler<Supplier<String>> handler = info ->
                 });
 ```
 
-Khi sử dụng:
+When used:
 
 ```java
 HttpResponse<Supplier<String>> response = client.send(request, handler);
-String text = response.body().get(); // Có thể block tại đây; stream được đóng.
+String text = response.body().get(); // May block here; stream is closed.
 ```
 
-Các đoạn trong mục này **không độc lập** nếu tách khỏi class có đủ import và các biến `client`, `request`. Một `Supplier` đóng stream sau khi thực hiện `get()` không mặc nhiên hỗ trợ gọi `get()` nhiều lần; trong ví dụ chỉ gọi **một lần**, và phải có chính sách giải phóng khi không sử dụng supplier.
+The snippets in this section are **not standalone** if separated from a class with required imports and `client`/`request` variables. A `Supplier` that closes the stream upon `get()` does not inherently support calling `get()` multiple times; in the example it is called **once**, and a release policy is needed if the supplier goes unused.
 
-**Không suy luận mapper chạy trên main thread** hay giả định luôn cùng thread với lời gọi `send`. Tránh mutable shared state không đồng bộ hoặc cập nhật giao diện người dùng trực tiếp từ callback.
+**Do not assume the mapper runs on the main thread** or always on the same thread as the `send` call. Avoid unsynchronized mutable shared state or updating UI elements directly from callbacks.
 
-### 7.2. Hàm mapping có nên có side effect?
+### 7.2. Should the mapping function have side effects?
 
-Nên ưu tiên mapper **thuần, dễ kiểm thử**: nhận giá trị body, trả kết quả mới. Không dùng mapper để tự gửi thêm HTTP request, ghi dữ liệu không idempotent hoặc sửa biến toàn cục khi không có phối hợp luồng. Nếu gửi lại request, mỗi response có quá trình nhận body riêng, nên logic có side effect trong mapper có thể chạy nhiều lần.
+Prefer **pure, easily testable** mappers: take the body value, return a new result. Do not use the mapper to trigger additional HTTP requests, perform non-idempotent writes, or mutate global variables without thread coordination. If requests are retried, each response has its own body-receiving pass, so side-effecting logic in a mapper can execute multiple times.
 
-## 8. Lỗi parse, ngoại lệ và HTTP status code
+## 8. Parse errors, exceptions, and HTTP status codes
 
-Khi mapper thất bại:
+When a mapper fails:
 
 ```java
 BodyHandler<Integer> parseInteger = info ->
@@ -417,39 +417,39 @@ BodyHandler<Integer> parseInteger = info ->
                 Integer::parseInt);
 ```
 
-Nếu server trả chuỗi không phải số, `Integer.parseInt` ném `NumberFormatException`. Kết quả cuối **không có giá trị body hợp lệ** để trả về; luồng hoàn tất phản hồi có thể thất bại vì mapper.
+If the server returns a non-numeric string, `Integer.parseInt` throws `NumberFormatException`. The final result **has no valid body value** to return; the response completion pipeline can fail because of the mapper.
 
-- Với **`sendAsync`**, `CompletableFuture<HttpResponse<U>>` có thể hoàn thành **exceptionally**; `join()` phát sinh `CompletionException` mang nguyên nhân phù hợp. Mã mục 6 chứng minh nguyên nhân gốc là `NumberFormatException`.
-- Với **`send`**, exception từ quá trình nhận body/map có thể được phản ánh qua lỗi thực thi `send`, thường có cause. Không dựa vào việc `send` luôn ném đúng cùng lớp exception gốc mà không có wrapper; kiểm tra và xử lý chuỗi nguyên nhân theo hợp đồng API và triển khai.
-- **HTTP status 4xx/5xx** không tự làm mapper thất bại. Nếu trả về body dạng text nhưng mapper trông đợi JSON/number, việc parse lỗi là **lỗi chuyển đổi dữ liệu**, độc lập với status HTTP.
+- With **`sendAsync`**, `CompletableFuture<HttpResponse<U>>` can complete **exceptionally**; `join()` raises `CompletionException` carrying the corresponding cause. The code in section 6 proves the root cause is `NumberFormatException`.
+- With **`send`**, exceptions from body receipt/mapping can surface through `send`'s execution failure, often with a cause. Do not rely on `send` always throwing the exact unwrapped original exception class; inspect and handle the cause chain per the API and implementation contract.
+- **HTTP 4xx/5xx statuses** do not automatically cause a mapper to fail. If a text body is returned while the mapper expects JSON/numbers, the parse failure is a **data conversion error**, independent of HTTP status.
 
-Quy trình xử lý vững chắc:
+A robust processing flow:
 
-1. **Kiểm tra status** với `ResponseInfo.statusCode()` trong handler nếu cần chọn cách đọc body, hoặc kiểm tra `HttpResponse.statusCode()` sau gửi nếu handler phù hợp cho cả hai.
-2. **Kiểm tra media type** `Content-Type` trước khi parse định dạng nhạy cảm nếu API có khả năng trả nhiều loại response; dùng charset có chủ đích (ví dụ UTF-8).
-3. **Giới hạn kích thước** dữ liệu đã nhận trước khi parse để tránh quá tải bộ nhớ; `BodySubscribers.mapping` tự nó **không giới hạn số byte nhận**.
-4. **Xử lý lỗi parse** trong application boundary, không lẫn với lỗi DNS, TLS, timeout hay HTTP status.
-5. **Đảm bảo giải phóng tài nguyên** của stream/subscription khi mapper dùng đối tượng cần đóng.
+1. **Check status** via `ResponseInfo.statusCode()` inside the handler if branching body-reading strategies, or check `HttpResponse.statusCode()` after sending if the handler applies to both.
+2. **Check media type** `Content-Type` before parsing sensitive formats if the API can return multiple response kinds; choose an explicit charset (e.g., UTF-8).
+3. **Bound the size** of received data before parsing to avoid memory overload; `BodySubscribers.mapping` itself **does not limit received bytes**.
+4. **Handle parse errors** at the application boundary, without conflating them with DNS, TLS, timeout, or HTTP status errors.
+5. **Ensure resources are released** for streams/subscriptions when the mapper wraps closeable objects.
 
-### 8.1. Không nhầm mapping với việc xử lý response status
+### 8.1. Do not confuse mapping with handling response status
 
-`HttpResponse<Integer>` nghĩa là **body() có kiểu Integer**, không có nghĩa `statusCode()` thay thành Integer hay HTTP chuyển thành kiểu dữ liệu khác. `statusCode()` luôn là mã trạng thái HTTP dạng `int` theo phản hồi thật.
+`HttpResponse<Integer>` means **`body()` has type `Integer`**, not that `statusCode()` turned into `Integer` or that HTTP changed into another data type. `statusCode()` is always the HTTP status code as an `int` from the actual response.
 
-Với API có error body và success body khác schema, hãy xây một kiểu kết quả rõ ràng (ví dụ sealed result nếu đang dùng Java mới hoặc class bình thường trong Java 11) thay vì dùng cùng một mapper chỉ parse success JSON cho mọi status.
+For APIs where error bodies and success bodies have different schemas, define a clear result type (for instance, a sealed result in newer Java or a regular class in Java 11) rather than running the same success-JSON mapper across all statuses.
 
-## 9. So sánh `BodySubscribers.mapping`, `thenApply` và các `BodyHandlers` có sẵn
+## 9. Comparing `BodySubscribers.mapping`, `thenApply`, and built-in `BodyHandlers`
 
-| Cách | Biến đổi xảy ra ở đâu? | Kiểu kết quả | Khi nào phù hợp? |
+| Approach | Where does transformation occur? | Result type | When appropriate? |
 | --- | --- | --- | --- |
-| `BodyHandlers.ofString(UTF_8)` | Body handler tạo subscriber decode thành text | `HttpResponse<String>` | Chỉ cần nguyên chuỗi response |
-| `BodySubscribers.mapping(ofString(UTF_8), mapper)` | Tại subscriber xử lý kết quả body | `HttpResponse<U>` | Muốn response.body() sẵn sàng có kiểu U |
-| `sendAsync(...).thenApply(resp -> ...)` | Sau khi tương lai của response hoàn tất | `CompletableFuture<V>` | Muốn xử lý cả metadata, status, headers hoặc giữ trách nhiệm biến đổi ở tầng ứng dụng |
-| `client.send(...); map(response.body())` | Sau lời gọi gửi đồng bộ | Kiểu do code tự quyết định | Tác vụ đơn giản, dễ tách lỗi mạng với lỗi parse |
-| `BodyHandlers.ofFile(path)` / `ofInputStream()` | Xử lý body trực tiếp thành file/stream | `HttpResponse<Path>` / `HttpResponse<InputStream>` | Body lớn hoặc muốn kiểm soát việc đọc/đóng |
+| `BodyHandlers.ofString(UTF_8)` | Body handler creates subscriber decoding to text | `HttpResponse<String>` | Only the raw response string is needed |
+| `BodySubscribers.mapping(ofString(UTF_8), mapper)` | In the subscriber producing the body result | `HttpResponse<U>` | Want `response.body()` directly typed as `U` |
+| `sendAsync(...).thenApply(resp -> ...)` | After the response future completes | `CompletableFuture<V>` | Want to inspect metadata, status, headers, or keep transformation at the app layer |
+| `client.send(...); map(response.body())` | After synchronous send call | Code-defined type | Simple tasks, easy separation of network errors and parse errors |
+| `BodyHandlers.ofFile(path)` / `ofInputStream()` | Handles body directly as file/stream | `HttpResponse<Path>` / `HttpResponse<InputStream>` | Large bodies or when read/close control is needed |
 
-Không có phương án “luôn nhanh hơn” cho mọi trường hợp. `mapping` có lợi khi muốn **đóng gói cách đọc và chuyển đổi body thành một BodyHandler có thể tái sử dụng**. `thenApply` linh hoạt hơn nếu logic kết hợp cả `HttpResponse.statusCode()`, request URI, headers hoặc nhiều bước bất đồng bộ.
+No single option is "always faster" in all cases. `mapping` shines when you want to **package reading and converting a body into a reusable `BodyHandler`**. `thenApply` is more flexible if logic combines `HttpResponse.statusCode()`, request URI, headers, or multiple async steps.
 
-Ví dụ dùng `thenApply` (mã minh họa, cần có `client` và `request`):
+Example using `thenApply` (illustrative snippet needing `client` and `request`):
 
 ```java
 CompletableFuture<Integer> countFuture = client
@@ -464,68 +464,68 @@ CompletableFuture<Integer> countFuture = client
         });
 ```
 
-Ở đây `countFuture` chỉ mang giá trị `Integer`, **không còn là `HttpResponse<Integer>`**. Ngược lại, `BodySubscribers.mapping` thường giữ nguyên đối tượng `HttpResponse<U>` chứa cả status và headers cùng body mới.
+Here `countFuture` holds only an `Integer`, **no longer an `HttpResponse<Integer>`**. By contrast, `BodySubscribers.mapping` normally preserves the `HttpResponse<U>` wrapper containing both status and headers alongside the mapped body.
 
-## 10. Bảo mật, tài nguyên và hiệu năng
+## 10. Security, resources, and performance
 
-- **Body lớn:** `BodySubscribers.ofString(UTF_8)` và `ofByteArray()` tích lũy nội dung. Không dùng chúng để parse body không có giới hạn từ nguồn không đáng tin; yêu cầu giới hạn byte và memory phù hợp. Nếu có proxy/server gateway, giới hạn response cũng nên cấu hình tại đó.
-- **Body độc hại hoặc sai định dạng:** parser phải validate schema và dữ liệu. Với JSON nên sử dụng parser được duy trì, không tự tạo code regex/split cho JSON phức tạp.
-- **Encoding:** truyền `StandardCharsets.UTF_8` tường minh khi endpoint dùng UTF-8. Không nhầm `String.length()` với số byte trên mạng; không dựa vào default charset của hệ điều hành.
-- **Blocking:** theo tài liệu hiện hành, tránh block lâu trên executor của HttpClient. Với `ofInputStream`, chuyển việc parse có thể block sang thread của caller qua `Supplier` hoặc một cơ chế điều phối riêng.
-- **Tài nguyên:** `InputStream`, `Stream` hoặc publisher do subscriber trả ra có thể cần đọc hết, đóng hoặc hủy subscription đúng cách; không bỏ mặc body chưa tiêu thụ.
-- **Thread safety:** mapper có thể chạy bất đồng bộ; không cập nhật biến dùng chung mà không đồng bộ hóa; không coi `HttpClient` callback là main thread.
-- **Bảo mật thông tin:** không in nguyên dữ liệu nhạy cảm, cookies, tokens trong body, headers hoặc exception message vào log production.
-- **Kiểu dữ liệu:** nếu parser có thể thất bại, xác định rõ exception policy và error result; không tự động thay mọi lỗi bằng `null` vì sẽ che giấu nguyên nhân.
-- **Version tương thích:** `mapping` đã có từ Java 11. Một số phương thức mới hơn của `BodySubscribers` có thể được bổ sung ở các JDK sau; không giả định mọi API trong Javadoc của JDK mới đều chạy được trên `--release 11`.
+- **Large bodies:** `BodySubscribers.ofString(UTF_8)` and `ofByteArray()` buffer contents. Never use them to parse unbounded bodies from untrusted sources; enforce appropriate byte and memory caps. If a proxy/API gateway exists, configure response limits there as well.
+- **Malicious or malformed bodies:** parsers must validate schema and values. For JSON, use a maintained parser rather than hand-rolled regex/splits for complex JSON.
+- **Encoding:** pass `StandardCharsets.UTF_8` explicitly when the endpoint uses UTF-8. Do not confuse `String.length()` with network byte count; do not rely on the OS default charset.
+- **Blocking:** per current documentation, avoid blocking the `HttpClient` executor for long durations. With `ofInputStream`, offload potentially blocking parsing to a caller thread via `Supplier` or a dedicated coordination mechanism.
+- **Resources:** `InputStream`, `Stream`, or publishers returned by subscribers may need to be drained, closed, or have their subscriptions canceled properly; do not leave unconsumed bodies dangling.
+- **Thread safety:** mappers can execute asynchronously; do not update shared variables without synchronization; never assume `HttpClient` callbacks run on the main thread.
+- **Information security:** do not print raw sensitive data, cookies, or tokens from bodies, headers, or exception messages into production logs.
+- **Data types:** when a parser can fail, define an explicit exception policy and error result; do not silently turn all errors into `null`, which hides root causes.
+- **Version compatibility:** `mapping` has existed since Java 11. Some newer `BodySubscribers` methods were added in later JDKs; do not assume every API in a newer JDK's Javadoc works on `--release 11`.
 
-## 11. Lỗi phổ biến và cách sửa
+## 11. Common errors and fixes
 
-| Nhầm lẫn/lỗi | Hành vi đúng |
+| Misconception / error | Correct behavior |
 | --- | --- |
-| “Truyền `BodySubscriber` trực tiếp cho `HttpClient.send`” | `send` nhận `BodyHandler<T>`. Tạo subscriber trong handler, ví dụ `info -> BodySubscribers.mapping(...)` |
-| “`mapping` thay đổi status code hoặc headers” | Chỉ biến đổi body value; status và headers vẫn do server trả |
-| “`mapping` luôn xử lý từng chunk byte riêng lẻ” | Mapper nhận **đối tượng T** từ upstream; nếu upstream dùng `ofString` thì cần có String đầy đủ |
-| “`ofString` có thể parse JSON tự động” | Nó chỉ decode văn bản theo charset; muốn DTO phải dùng parser phù hợp |
-| “Có `String::length` thì kết quả là số byte response” | `String.length()` đếm UTF-16 code units, không phải số byte HTTP |
-| “`sendAsync` thất bại khi status 503” | HTTP 503 thường vẫn cho một `HttpResponse` hợp lệ; mapper có thể chạy bình thường |
-| “Mapper ném NumberFormatException thì body vẫn được trả” | Nếu map thất bại, thao tác nhận kết quả có thể hoàn thành exceptionally |
-| “Mapping InputStream trực tiếp thì không thể block executor” | Mapper chạy trên executor; thao tác đọc stream có thể block. Trả `Supplier` để hoãn xử lý khi thích hợp |
-| “Trả Supplier nhưng không gọi/đóng stream cũng an toàn” | Stream có thể giữ tài nguyên. Caller phải tiêu thụ và đóng hoặc hủy đúng quy trình |
-| “Mapping tự giới hạn số byte body” | Không; phải có chiến lược giới hạn dữ liệu phù hợp |
-| “Dùng `Integer::parseInt` cho bất kỳ error response” | Chọn logic xử lý theo status/media type, không parse nhầm error body |
-| “`thenApply` và `mapping` hoàn toàn giống nhau” | `thenApply` chuyển toàn response/future ở tầng ngoài; `mapping` thay kiểu body qua subscriber |
-| “Dùng một instance subscriber cho nhiều response” | Subscriber có trạng thái nhận dòng dữ liệu; tạo instance mới khi handler được gọi cho response mới |
+| "Pass `BodySubscriber` directly to `HttpClient.send`" | `send` takes a `BodyHandler<T>`. Create the subscriber inside the handler, e.g., `info -> BodySubscribers.mapping(...)` |
+| "`mapping` modifies status code or headers" | It transforms only the body value; status and headers still come from the server |
+| "`mapping` always processes each byte chunk individually" | Mapper receives **object `T`** from upstream; if upstream uses `ofString`, the full `String` must be built |
+| "`ofString` automatically parses JSON" | It only decodes text by charset; for DTOs, use an appropriate parser |
+| "With `String::length`, the result is the response byte count" | `String.length()` counts UTF-16 code units, not HTTP bytes |
+| "`sendAsync` fails on status 503" | HTTP 503 usually still yields a valid `HttpResponse`; the mapper can run normally |
+| "Mapper throws `NumberFormatException` yet the body is still returned" | If mapping fails, receiving the result can complete exceptionally |
+| "Mapping `InputStream` directly cannot block the executor" | Mapper runs on the executor; stream reads can block. Return `Supplier` to defer work when appropriate |
+| "Returning a `Supplier` and never calling/closing the stream is safe" | The stream may hold resources. Callers must consume and close or cancel properly |
+| "`mapping` automatically bounds body byte count" | No; you need an explicit data-limiting strategy |
+| "Using `Integer::parseInt` on any error response" | Branch logic by status/media type instead of misparsing error bodies |
+| "`thenApply` and `mapping` are completely identical" | `thenApply` transforms the outer response/future; `mapping` transforms body type inside the subscriber |
+| "Reuse one subscriber instance across multiple responses" | Subscribers hold state for one data stream; create a new instance when the handler runs for each response |
 
-## 12. Ôn tập nhanh
+## 12. Quick review
 
-**Câu 1:** `BodySubscribers.mapping(BodySubscribers.ofString(UTF_8), String::length)` sinh kiểu nào?  
-**Đáp án:** `BodySubscriber<Integer>`. Sau `client.send(request, info -> ...)`, response có thể là `HttpResponse<Integer>`.
+**Question 1:** What type does `BodySubscribers.mapping(BodySubscribers.ofString(UTF_8), String::length)` produce?  
+**Answer:** `BodySubscriber<Integer>`. After `client.send(request, info -> ...)`, the response can be `HttpResponse<Integer>`.
 
-**Câu 2:** Body là `"10,20,30"`, mapper sum các phần tử số nguyên. `response.body()` là gì?  
-**Đáp án:** `60`, với kiểu `Integer`; HTTP status code vẫn không bị thay đổi.
+**Question 2:** The body is `"10,20,30"`, and the mapper sums the integer items. What is `response.body()`?  
+**Answer:** `60`, with type `Integer`; the HTTP status code remains unchanged.
 
-**Câu 3:** HTTP 503 có bắt buộc làm `BodySubscribers.mapping` ném lỗi không?  
-**Đáp án:** Không. Mapping độc lập với status; mapper có thể đọc/chuyển error body. Cần xử lý status theo contract ứng dụng.
+**Question 3:** Does HTTP 503 necessarily make `BodySubscribers.mapping` throw an error?  
+**Answer:** No. Mapping is independent of status; the mapper can read/transform error bodies. Handle status per the application contract.
 
-**Câu 4:** Vì sao `ofString(UTF_8)` không phù hợp với body cực lớn?  
-**Đáp án:** Nó tích lũy toàn bộ byte và giải mã thành một `String` trước khi mapping, có thể gây áp lực bộ nhớ.
+**Question 4:** Why is `ofString(UTF_8)` unsuitable for huge bodies?  
+**Answer:** It buffers all bytes and decodes them into one `String` before mapping, which can cause memory pressure.
 
-**Câu 5:** Nếu mapper cần đọc `InputStream` blocking, nên lưu ý gì?  
-**Đáp án:** Mapper dùng executor của HttpClient; nên cân nhắc trả `Supplier<U>` và đọc/đóng stream có kiểm soát ở thread caller.
+**Question 5:** If a mapper needs to perform blocking `InputStream` reads, what should you keep in mind?  
+**Answer:** The mapper runs on `HttpClient`'s executor; consider returning a `Supplier<U>` and reading/closing the stream safely on a caller thread.
 
-**Câu 6:** `sendAsync(...).thenApply(resp -> resp.body().length())` khác `mapping(..., String::length)` thế nào?  
-**Đáp án:** Cách `thenApply` tạo future của giá trị mới; mapping tạo subscriber để `HttpResponse.body()` mang kiểu đích, giữ metadata response.
+**Question 6:** How does `sendAsync(...).thenApply(resp -> resp.body().length())` differ from `mapping(..., String::length)`?  
+**Answer:** `thenApply` produces a future of the new value; `mapping` builds a subscriber so `HttpResponse.body()` holds the target type while retaining response metadata.
 
-**Câu 7:** Khi `Integer.parseInt` trong mapper gặp `"not-an-integer"` thì sao?  
-**Đáp án:** Mapper ném `NumberFormatException`, thao tác nhận body thất bại; với `sendAsync(...).join()` trong ví dụ xuất hiện `CompletionException` với nguyên nhân gốc `NumberFormatException`.
+**Question 7:** What happens when `Integer.parseInt` in a mapper encounters `"not-an-integer"`?  
+**Answer:** The mapper throws `NumberFormatException`, and body receipt fails; with `sendAsync(...).join()` in the example, `CompletionException` is thrown with root cause `NumberFormatException`.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **`BodySubscribers.mapping(upstream, mapper)`** là API Java 11+ đang được hỗ trợ để **biến đổi kết quả response body từ `T` sang `U`**.
-- Dùng trong `BodyHandler`: `info -> BodySubscribers.mapping(BodySubscribers.ofString(UTF_8), mapper)`.
-- Khi thành công, **`HttpResponse<U>.body()` mang kiểu đã chuyển**; status code, headers và URI không đổi.
-- `ofString` và `ofByteArray` thường gom toàn bộ body; không mặc định phù hợp dữ liệu lớn. `mapping` **không tự parse JSON**, không áp giới hạn kích thước.
-- Mapper chạy trên **executor của HttpClient**. Với phép đọc/parse có thể block trên `InputStream`, cân nhắc trả **`Supplier<U>`** để dời việc đó sang thread caller; giải phóng stream có trách nhiệm.
-- Phân biệt **HTTP status lỗi**, **lỗi I/O** và **lỗi chuyển đổi của mapper**. Để xử lý cả response metadata, `thenApply` trên future đôi khi thích hợp hơn.
+- **`BodySubscribers.mapping(upstream, mapper)`** is a supported Java 11+ API for **transforming a response body result from `T` to `U`**.
+- Use inside a `BodyHandler`: `info -> BodySubscribers.mapping(BodySubscribers.ofString(UTF_8), mapper)`.
+- On success, **`HttpResponse<U>.body()` carries the converted type**; status code, headers, and URI do not change.
+- `ofString` and `ofByteArray` buffer the entire body; they are not automatically suitable for large data. `mapping` **does not parse JSON automatically** and enforces no size limit.
+- Mappers run on **`HttpClient`'s executor**. For potentially blocking reads/parses on `InputStream`, consider returning **`Supplier<U>`** to move that work to the caller thread, and release the stream responsibly.
+- Separate **HTTP status errors**, **I/O errors**, and **mapper conversion errors**. When needing to inspect all response metadata, `thenApply` on the future is sometimes a better fit.
 
-**Tài liệu chính thức:** [Oracle Java 11 — BodySubscribers.mapping](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#mapping(java.net.http.HttpResponse.BodySubscriber,java.util.function.Function)); [Oracle Java 11 — BodySubscriber và getBody](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html); [Oracle Java 11 — BodyHandler/BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html); [Oracle Java 26 — BodySubscribers.mapping và khuyến cáo tránh blocking executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#mapping(java.net.http.HttpResponse.BodySubscriber,java.util.function.Function)); [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321).
+**Official documentation:** [Oracle Java 11 — BodySubscribers.mapping](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#mapping(java.net.http.HttpResponse.BodySubscriber,java.util.function.Function)); [Oracle Java 11 — BodySubscriber and getBody](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html); [Oracle Java 11 — BodyHandler/BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html); [Oracle Java 26 — BodySubscribers.mapping and guidance to avoid blocking the executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html#mapping(java.net.http.HttpResponse.BodySubscriber,java.util.function.Function)); [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321).

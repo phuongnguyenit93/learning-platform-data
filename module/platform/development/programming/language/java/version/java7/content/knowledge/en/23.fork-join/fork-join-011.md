@@ -1,43 +1,43 @@
-# Java 7 — Fork/Join: Quản lý pool theo quyền sở hữu
+# Java 7 — Fork/Join: Managing Pools by Ownership
 
-## 1. Phạm vi và mục tiêu
+## 1. Scope and Objectives
 
-`ForkJoinPool` là một `ExecutorService` dùng cơ chế work-stealing, xuất hiện từ Java 7 và **vẫn là API hiện hành trên Java 17+**. Khó khăn trong một hệ thống thật không chỉ là chia tác vụ bằng `fork()/join()`, mà còn là câu hỏi: **Ai sở hữu pool, ai được quyền gửi việc, ai được quyền shutdown, và khi nào mới được giải phóng tài nguyên?**
+`ForkJoinPool` is an `ExecutorService` using a work-stealing mechanism, introduced in Java 7 and **still a current API in Java 17+**. The challenge in a real system is not just splitting tasks with `fork()/join()`, but also answering: **Who owns the pool, who is allowed to submit work, who has the authority to shut it down, and when can resources be released?**
 
-Bài này tập trung vào **quản lý pool theo quyền sở hữu (resource ownership)**, không lặp lại toàn bộ bài toán work-stealing.
+This lesson focuses on **managing pools by resource ownership**, without repeating the entire work-stealing tutorial.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **owned/private pool**, **borrowed/injected pool**, **application-shared pool** và **JVM common pool**.
-2. Giao trách nhiệm khởi tạo, submit, dừng nhận việc, theo dõi tác vụ và giải phóng pool cho đúng cấp.
-3. Không shutdown pool được truyền từ nơi khác, pool dùng chung hoặc `ForkJoinPool.commonPool()`.
-4. Dùng `shutdown()`, `shutdownNow()`, `awaitTermination()`, `isShutdown()`, `isTerminated()` đúng ngữ nghĩa trên Java 17.
-5. Phân biệt **kết thúc một task**, **kết thúc một client/service**, **pool quiescent** và **pool terminated**.
-6. Xử lý submit-vs-close race, `RejectedExecutionException`, pending tasks, exceptions, interruption và timeout.
-7. Biết vì sao một Java 17 `ForkJoinPool` **không** được đặt trực tiếp trong `try-with-resources` như một `AutoCloseable`; cách dùng phù hợp là tạo wrapper riêng hoặc gọi shutdown/await.
-8. Hiểu sự khác nhau của `ForkJoinPool.shutdownNow()` với contract chung của một số executors: trong ForkJoinPool, **danh sách trả về luôn rỗng**.
-9. Quản lý `CompletableFuture` có explicit executor và không lẫn việc hoàn tất future với lifecycle của pool.
-10. Kiểm thử 10 chương trình Java 17 với stdout rõ, tách invariants ổn định khỏi metrics của scheduler.
+1. Identify an **owned/private pool**, **borrowed/injected pool**, **application-shared pool**, and **JVM common pool**.
+2. Assign responsibility for creation, submission, stopping intake, tracking tasks, and releasing the pool to the proper layer.
+3. Avoid shutting down a pool passed from elsewhere, a shared pool, or `ForkJoinPool.commonPool()`.
+4. Use `shutdown()`, `shutdownNow()`, `awaitTermination()`, `isShutdown()`, and `isTerminated()` with accurate Java 17 semantics.
+5. Distinguish **task completion**, **client/service completion**, **pool quiescence**, and **pool termination**.
+6. Handle submit-vs-close races, `RejectedExecutionException`, pending tasks, exceptions, interruption, and timeouts.
+7. Explain why a Java 17 `ForkJoinPool` **cannot** be placed directly in `try-with-resources` as an `AutoCloseable`; the proper approach is writing a custom wrapper or calling shutdown/await.
+8. Understand how `ForkJoinPool.shutdownNow()` differs from the general contract of some other executors: in `ForkJoinPool`, **the returned list is always empty**.
+9. Manage `CompletableFuture` with an explicit executor and avoid confusing future completion with pool lifecycle.
+10. Verify 10 Java 17 programs with deterministic stdout, separating stable invariants from scheduler metrics.
 
-**Ngữ cảnh trực tiếp:** Chủ đề cha `Fork/Join`, đề bài `Quản lý pool theo quyền sở hữu`. Chỉ dùng kiến thức còn phù hợp hiện nay; phân biệt chính xác API có trong Java 17 và API bổ sung từ Java 19 trở đi.
+**Direct context:** Parent topic `Fork/Join`, direct topic `Managing Pools by Ownership`. Use only knowledge that remains valid today; accurately distinguish APIs present in Java 17 from APIs added in Java 19 onward.
 
-## 2. “Quyền sở hữu” nghĩa là gì?
+## 2. What Does "Ownership" Mean?
 
-Một pool chứa **worker threads, hàng đợi và công việc còn chờ**. Pool là tài nguyên sống lâu hơn một method call thông thường. Quyền sở hữu trả lời ba câu hỏi:
+A pool contains **worker threads, queues, and pending work**. A pool is a resource that outlives an ordinary method call. Ownership answers three questions:
 
-- **Ai tạo?** Thành phần nào quyết định cấu hình `parallelism`, worker factory, lifecycle.
-- **Ai dùng?** Những thành phần nào được submit task và giữ handle Future.
-- **Ai hủy/đóng?** Thành phần nào có quyền `shutdown()/shutdownNow()`, và khi nào nó phải đợi các việc đã gửi hoàn tất.
+- **Who creates it?** Which component decides `parallelism`, worker factory, and lifecycle.
+- **Who uses it?** Which components may submit tasks and hold Future handles.
+- **Who cancels/closes it?** Which component has authority to call `shutdown()/shutdownNow()`, and when must it await submitted work to finish.
 
-Không nhất thiết “người gọi `submit`” là owner. Một HTTP handler có thể submit work vào pool ứng dụng nhưng **không có quyền đóng pool đó** ở cuối request.
+The "caller of `submit`" is not necessarily the owner. An HTTP handler may submit work to an application pool, yet **has no right to close that pool** at the end of a request.
 
-### 2.1. Quy tắc ngắn gọn
+### 2.1. Short Rule
 
-**Thành phần tạo và chịu trách nhiệm toàn bộ lifecycle của pool mới được quyền shutdown nó.** Thành phần chỉ **mượn** pool thì trả quyền quản lý lại owner, không “dọn dẹp” pool thay owner.
+**Only the component that creates and owns the pool's entire lifecycle has the right to shut it down.** A component that only **borrows** the pool leaves management to the owner and never "cleans up" the pool on the owner's behalf.
 
-Đây là **nguyên tắc thiết kế ứng dụng**, không phải cơ chế Java tự cấp quyền. `ForkJoinPool` là đối tượng có method shutdown public; Java type system không tự ngăn borrower gọi nhầm. API/service contract phải hạn chế việc đó.
+This is an **application design principle**, not a permission check enforced by Java itself. `ForkJoinPool` exposes public shutdown methods; Java's type system does not stop a borrower from calling them by mistake. API and service contracts must constrain that.
 
-### 2.2. Mô hình ba cấp
+### 2.2. Three-Tier Model
 
 ```text
 APPLICATION ROOT / COMPOSITION ROOT  <-- OWNER
@@ -55,86 +55,86 @@ APPLICATION ROOT / COMPOSITION ROOT  <-- OWNER
        +-- release application resources
 ```
 
-Cấp ứng dụng điều phối thời điểm shutdown. Module A kết thúc trước không được shutdown pool vì Module B còn dùng. Owner không nên tắt pool trong khi modules vẫn có thể submit tùy ý.
+The application root coordinates shutdown timing. Module A finishing first must not shut down the pool because Module B still uses it. The owner must not close the pool while modules can still submit arbitrarily.
 
-## 3. Bốn kiểu sử dụng pool
+## 3. Four Pool Usage Patterns
 
-| Loại | Ai tạo? | Ai có quyền shutdown? | Khi nào phù hợp? |
+| Category | Who Creates It? | Who May Shut It Down? | When Is It Appropriate? |
 | --- | --- | --- | --- |
-| **Owned private pool** | Component/service tạo riêng | Chính component/service owner | Cần isolation, config và lifecycle riêng |
-| **Borrowed/injected pool** | Caller/DI container/owner bên ngoài | **Owner bên ngoài**, không phải borrower | Library/module cần chạy tác vụ trong executor có sẵn |
-| **Application-shared pool** | Application root tạo một lần | Application root khi toàn hệ thống dừng | Nhiều modules chia sẻ CPU budget |
-| **`ForkJoinPool.commonPool()`** | JVM/JDK quản lý | **Không shutdown từ ứng dụng/library** | CPU work ngắn, phù hợp shared pool và defaults |
+| **Owned private pool** | Component/service creates its own | That owning component/service | Needs isolation, custom config, and independent lifecycle |
+| **Borrowed/injected pool** | Caller/DI container/external owner | **External owner**, never the borrower | Library/module needing to run tasks on an existing executor |
+| **Application-shared pool** | Application root creates once | Application root when whole system stops | Multiple modules sharing a CPU budget |
+| **`ForkJoinPool.commonPool()`** | Managed by JVM/JDK | **Never shut down from app/library** | Short CPU work fitting shared pool and defaults |
 
-### 3.1. “Shared” không đồng nghĩa “không ai sở hữu”
+### 3.1. "Shared" Does Not Mean "Unowned"
 
-Một custom pool có thể được nhiều services sử dụng. Pool đó **vẫn có một owner** là application root. Không phải cứ shared là mọi thành phần đều vô quyền: owner vẫn chịu trách nhiệm cấu hình, số lượng, stop/drain và báo sự cố.
+A custom pool may be used by several services. That pool **still has an owner**—the application root. Being shared does not leave everyone unaccountable: the owner remains responsible for configuration, sizing, stopping/draining, and incident handling.
 
-### 3.2. “Borrowed” không nhất thiết gọi được shutdown
+### 3.2. "Borrowed" Need Not Expose shutdown
 
-Một constructor nhận `Executor` thay vì `ForkJoinPool` có thể làm rõ contract: người dùng chỉ có thể `execute`, không nhìn thấy `shutdown` qua reference kiểu `Executor`. Nếu cần `submit`/Future, có thể dùng interface application tự định nghĩa hoặc `ExecutorService` với **cam kết không shutdown** ở borrower. Java không tự thực thi cam kết đó.
+A constructor accepting `Executor` rather than `ForkJoinPool` clarifies the contract: callers can only invoke `execute`, never seeing `shutdown` via an `Executor` reference. If `submit`/Future is needed, use a custom application interface or `ExecutorService` with a **non-shutdown commitment** on the borrower. Java does not enforce that commitment automatically.
 
-### 3.3. Common pool là loại đặc biệt
+### 3.3. The Common Pool Is a Special Case
 
-`ForkJoinPool.commonPool()` là pool JVM-wide, dùng chung với một số thư viện/cơ chế xử lý song song. Nó **không thuộc quyền đóng** của từng caller. Java 17 Javadoc nói `shutdown()` và `shutdownNow()` không thay đổi trạng thái chạy của common pool. Tuy chúng có thể không làm gì, vẫn **không nên gọi** như một thao tác cleanup trong library.
+`ForkJoinPool.commonPool()` is a JVM-wide pool shared with various libraries and parallel mechanisms. It **cannot be closed by individual callers**. Java 17 Javadoc specifies that `shutdown()` and `shutdownNow()` do not change the run state of the common pool. Even if they are no-ops, **do not call them** as cleanup in a library.
 
-## 4. Ownership khác task completion
+## 4. Ownership Differs from Task Completion
 
-Một task hoàn tất không chứng minh pool nên đóng. Một module đã gửi xong task không chứng minh những modules khác cũng xong.
+One task finishing does not prove the pool should close. One module finishing its submissions does not prove other modules are finished.
 
 ```text
-Task A completed     -> Future A đã có outcome
-Task B completed     -> Future B đã có outcome
-Module A finished    -> Module A không gửi thêm công việc
-Module B finished    -> Module B không gửi thêm công việc
-Pool.shutdown()      -> Owner ngừng nhận thêm submissions
-Pool terminated      -> Không còn task chạy hoặc chờ
-Application stopped  -> Các dependent resources đã giải phóng
+Task A completed     -> Future A has an outcome
+Task B completed     -> Future B has an outcome
+Module A finished    -> Module A submits no more work
+Module B finished    -> Module B submits no more work
+Pool.shutdown()      -> Owner stops accepting new submissions
+Pool terminated      -> No tasks remain running or queued
+Application stopped  -> Dependent resources have been released
 ```
 
-Đó là những **sự kiện riêng biệt**.
+These are **distinct events**.
 
-### 4.1. Hai loại tác vụ trong pool
+### 4.1. Two Kinds of Tasks in a Pool
 
-- **Business tasks:** phép tính/job do ứng dụng yêu cầu; có result, deadline và yêu cầu correctness.
-- **Infrastructure/lifecycle tasks:** callback/cleanup/monitoring cần chạy để đóng một service.
+- **Business tasks:** application-requested computations/jobs with results, deadlines, and correctness rules.
+- **Infrastructure/lifecycle tasks:** callbacks/cleanup/monitoring needed to tear down a service.
 
-Owner phải tính cả hai loại. Nếu đóng pool quá sớm trước khi dependent modules kịp submit cleanup task, logic có thể nhận `RejectedExecutionException` và bỏ dở việc cần thiết.
+The owner must account for both. Closing the pool too early before dependent modules finish submitting cleanup tasks can trigger `RejectedExecutionException` and leave cleanup incomplete.
 
-### 4.2. Drain trước khi đóng
+### 4.2. Drain Before Closing
 
-Một workflow shutdown thường là:
+A typical shutdown workflow:
 
-1. Dừng nhận **business requests mới** ở lớp trên.
-2. Bảo đảm producer/services không còn có thể submit vào pool.
-3. Đợi hoặc hủy theo chính sách các business tasks cần thiết.
-4. Owner gọi `shutdown()`.
-5. Owner `awaitTermination` với deadline.
-6. Nếu không dừng đúng hạn, xác định escalation/cancellation policy và báo lỗi nếu tasks vẫn không thoát.
+1. Stop accepting **new business requests** at the upper layer.
+2. Ensure producers/services can no longer submit into the pool.
+3. Await or cancel required business tasks per policy.
+4. Owner calls `shutdown()`.
+5. Owner calls `awaitTermination` with a deadline.
+6. If it does not stop on time, apply an escalation/cancellation policy and report an error if tasks still fail to exit.
 
-**Không đảo ngược thứ tự** bằng cách shutdown pool trước rồi yêu cầu các modules làm cleanup trên pool ấy.
+**Never reverse the order** by shutting down the pool first and then asking modules to run cleanup tasks on that pool.
 
-## 5. Java 17: không đặt ForkJoinPool trực tiếp trong try-with-resources
+## 5. Java 17: Do Not Place ForkJoinPool Directly in try-with-resources
 
-Trong **Java 17**, `ExecutorService` có khai báo:
+In **Java 17**, `ExecutorService` is declared as:
 
 ```java
 public interface ExecutorService extends Executor
 ```
 
-Đây là phần chữ ký **minh họa** từ API, không phải chương trình standalone. `ExecutorService` **chưa** extends `AutoCloseable` ở Java 17. Method `ExecutorService.close()` và quan hệ `AutoCloseable` được bổ sung **từ Java 19**.
+This is an **illustrative** API excerpt, not a standalone program. `ExecutorService` does **not** yet extend `AutoCloseable` in Java 17. `ExecutorService.close()` and `AutoCloseable` inheritance were added **starting in Java 19**.
 
-Vì vậy, đoạn sau **không biên dịch với `javac --release 17`**:
+Consequently, the following **does not compile with `javac --release 17`**:
 
 ```java
 try (ForkJoinPool pool = new ForkJoinPool(2)) {
-    // Khong co AutoCloseable cho ForkJoinPool theo Java 17.
+    // No AutoCloseable on ForkJoinPool in Java 17.
 }
 ```
 
-Đây là ví dụ **sai có chủ đích**; không chạy độc lập. `ForkJoinPool` chỉ được dùng trực tiếp trong try-with-resources khi compile target/API hỗ trợ như Java 19+, và ngay cả khi đó **chỉ đóng pool mà bạn thực sự sở hữu**.
+This is an **intentionally invalid** example; do not run it standalone. `ForkJoinPool` can only be used directly in try-with-resources when targeting Java 19+ APIs, and even then **only close a pool you truly own**.
 
-### 5.1. Mẫu Java 17 đúng
+### 5.1. Correct Java 17 Pattern
 
 ```java
 ForkJoinPool pool = new ForkJoinPool(2);
@@ -148,24 +148,24 @@ try {
 }
 ```
 
-Đây là mảnh minh họa; cần imports và quản lý `InterruptedException`. Chương trình `OwnedLifecycleDemo` dưới đây chạy độc lập và thể hiện đầy đủ lifecycle.
+This is an illustrative snippet requiring imports and `InterruptedException` management. `OwnedLifecycleDemo` below runs standalone and demonstrates the full lifecycle.
 
-### 5.2. Wrapper AutoCloseable do bạn tự định nghĩa
+### 5.2. Defining Your Own AutoCloseable Wrapper
 
-Bạn **có thể** tự tạo class `OwnedService implements AutoCloseable` trên Java 17 rồi cho method `close()` của class đó gọi shutdown/await. Đây là **API wrapper do ứng dụng viết**, không phải nói Java 17 đã có `ForkJoinPool.close()`. Xem chương trình `AutoCloseableOwnerDemo` ở phần sau.
+You **can** create a class `OwnedService implements AutoCloseable` on Java 17 whose `close()` method invokes shutdown/await. This is an **application-authored API wrapper**, not saying Java 17 already has `ForkJoinPool.close()`. See `AutoCloseableOwnerDemo` in a later section.
 
-## 6. Các trạng thái lifecycle của private pool
+## 6. Lifecycle States of a Private Pool
 
-`ForkJoinPool` kế thừa `ExecutorService` và cung cấp:
+`ForkJoinPool` extends `ExecutorService` and offers:
 
-- `shutdown()`: bắt đầu orderly shutdown; không nhận submissions mới, các tasks đã nhận có cơ hội hoàn tất.
-- `isShutdown()`: shutdown đã được yêu cầu, **không đồng nghĩa mọi task xong**.
-- `isTerminating()`: pool đang trong quá trình kết thúc nhưng chưa terminated.
-- `isTerminated()`: sau shutdown, các worker/tasks đã kết thúc.
-- `awaitTermination(timeout,unit)`: chờ pool termination hoặc timeout/interruption.
-- `shutdownNow()`: cố gắng hủy/dừng tasks để kết thúc nhanh hơn; **không hứa mọi computation đều ngừng ngay**.
+- `shutdown()`: initiates orderly shutdown; rejects new submissions while giving accepted tasks a chance to complete.
+- `isShutdown()`: shutdown has been requested; **does not mean all tasks finished**.
+- `isTerminating()`: pool is in the process of terminating but not yet terminated.
+- `isTerminated()`: after shutdown, all workers and tasks have finished.
+- `awaitTermination(timeout,unit)`: waits for pool termination, or times out / gets interrupted.
+- `shutdownNow()`: attempts to cancel/stop tasks for faster termination; **does not guarantee all computations stop immediately**.
 
-### 6.1. Trình tự trạng thái thường gặp
+### 6.1. Common State Transitions
 
 ```text
 RUNNING
@@ -183,23 +183,23 @@ RUNNING
                               TERMINATED (when no tasks left)
 ```
 
-Đây là **sơ đồ khái niệm**, không phải public state enum của Java. Đọc `isShutdown/isTerminated` thay vì tự dựng state từ tên worker threads.
+This is a **conceptual diagram**, not a public Java state enum. Inspect `isShutdown/isTerminated` rather than inferring state from worker thread names.
 
-### 6.2. shutdown là một bước, không phải chờ
+### 6.2. shutdown Is a Request, Not a Wait
 
-`pool.shutdown()` **trả về ngay**, không tự đợi mọi tác vụ. Nếu thành phần gọi shutdown rồi lập tức dùng result chưa hoàn tất hoặc đóng các resources mà tasks còn cần, có thể lỗi.
+`pool.shutdown()` **returns immediately** without waiting for tasks. Calling shutdown and immediately reading unfinished results or closing resources still needed by tasks will cause errors.
 
-### 6.3. awaitTermination chỉ hợp lệ sau khi yêu cầu shutdown
+### 6.3. awaitTermination Only Applies After Requesting Shutdown
 
-`awaitTermination` chờ pool kết thúc sau shutdown; nếu pool chưa shutdown thì nó không tự khởi tạo shutdown. Đừng dùng nó thay `Future.get` để chờ một business result cụ thể trong lúc pool vẫn hoạt động.
+`awaitTermination` waits for termination after shutdown; if the pool has not been shut down, it does not initiate shutdown itself. Do not use it in place of `Future.get` to await a specific business result while the pool remains open.
 
-### 6.4. isTerminated khác isQuiescent
+### 6.4. isTerminated Differs from isQuiescent
 
-`isQuiescent()` nói pool hiện không có việc đang chạy/đang được tìm thấy theo trạng thái runtime. Pool **có thể quiescent nhưng vẫn mở để nhận thêm việc**. `isTerminated()` chỉ true sau khi shutdown và toàn bộ tasks/worker lifecycle đã kết thúc.
+`isQuiescent()` indicates the pool currently has no active/pending work visible per runtime state. A pool **can be quiescent yet still open to accept new work**. `isTerminated()` becomes true only after shutdown and once all tasks and worker lifecycles have finished.
 
-## 7. Chương trình A — Owner tạo, sử dụng và đóng private pool
+## 7. Program A — Owner Creates, Uses, and Closes a Private Pool
 
-Lưu **`OwnedLifecycleDemo.java`**:
+Save **`OwnedLifecycleDemo.java`**:
 
 ```java
 import java.util.concurrent.*;
@@ -233,14 +233,14 @@ public final class OwnedLifecycleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 OwnedLifecycleDemo.java
 java OwnedLifecycleDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 result=42
@@ -249,27 +249,27 @@ terminated=true
 rejectNew=true
 ```
 
-Giải thích:
+Explanation:
 
-1. Owner tạo `new ForkJoinPool(2)`; không gọi `commonPool()`.
-2. Owner submit một task và chờ `Future.get` để biết business result.
-3. Trong `finally`, owner thực hiện `shutdown` và `awaitTermination`.
-4. Sau termination, submit task mới bị từ chối bằng `RejectedExecutionException`.
-5. Không có module khác mượn pool này, nên thời điểm shutdown không ảnh hưởng consumer bên ngoài.
+1. The owner creates `new ForkJoinPool(2)`, not `commonPool()`.
+2. The owner submits a task and calls `Future.get` for the business result.
+3. Inside `finally`, the owner executes `shutdown` and `awaitTermination`.
+4. After termination, submitting a new task is rejected with `RejectedExecutionException`.
+5. No other module borrows this pool, so shutdown timing affects no external consumers.
 
-### 7.1. Không nhầm số 2 với số tasks
+### 7.1. Do Not Confuse 2 with Task Count
 
-`new ForkJoinPool(2)` cấu hình target parallelism 2. Nó không có nghĩa có đúng hai `ForkJoinTask` hoặc luôn có hai workers đang hoạt động. Worker threads thường được tạo/lập lịch theo nhu cầu.
+`new ForkJoinPool(2)` sets target parallelism 2. It does not mean there are only two `ForkJoinTask`s or always two live workers. Worker threads are created and scheduled on demand.
 
-### 7.2. Vì sao catch RejectedExecutionException?
+### 7.2. Why Catch RejectedExecutionException?
 
-Sau shutdown, yêu cầu submit mới **không được chấp nhận**. Đây là lifecycle contract, không phải phép tính 7 sai. Trong production, phải báo người gọi rằng service đang dừng, không nuốt lỗi rồi tuyên bố request hoàn tất.
+After shutdown, new submissions **are rejected**. That is a lifecycle contract, not that computing `7` failed. In production, inform the caller that the service is stopping rather than swallowing the error and claiming the request succeeded.
 
-## 8. Borrowed pool: borrower không shutdown tài nguyên mượn
+## 8. Borrowed Pool: A Borrower Never Shuts Down Borrowed Resources
 
-Ví dụ một library `ReportService` nhận `ForkJoinPool` từ caller. Library có quyền submit công việc nhưng **không có quyền shutdown**. Nếu library tự đóng pool trong `ReportService.close()`, mọi consumer khác có thể nhận `RejectedExecutionException`, kể cả khi application chưa dừng.
+Suppose a `ReportService` library receives a `ForkJoinPool` from its caller. The library may submit tasks, yet **has no authority to shut it down**. If the library closes the pool inside `ReportService.close()`, all other consumers can start hitting `RejectedExecutionException` even though the application is still running.
 
-### 8.1. Thiết kế ownership contract
+### 8.1. Designing the Ownership Contract
 
 ```text
 Application owns pool
@@ -281,20 +281,20 @@ Application owns pool
    |
    +-- still uses pool
    |
-   +-- application shutdowns pool
+   +-- application shuts down pool
 ```
 
-Những điều borrower có thể sở hữu riêng:
+What a borrower may own itself:
 
-- Trạng thái nội bộ của service.
-- Đăng ký listeners/callbacks do service tạo.
-- Futures của riêng service và cơ chế theo dõi completion.
-- Bộ nhớ/đầu vào/đầu ra riêng của service.
-- Cờ không nhận yêu cầu mới.
+- The service's internal state.
+- Listeners/callbacks registered by the service.
+- The service's own Futures and completion tracking.
+- The service's private buffers/inputs/outputs.
+- A flag stopping acceptance of new requests.
 
-Borrower **không sở hữu** chính worker threads hoặc lifecycle của pool được tiêm vào.
+The borrower **does not own** the worker threads or the lifecycle of the injected pool.
 
-## 9. Chương trình B — BorrowedPoolDemo.java
+## 9. Program B — BorrowedPoolDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -347,14 +347,14 @@ public final class BorrowedPoolDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BorrowedPoolDemo.java
 java BorrowedPoolDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 square=36
@@ -363,37 +363,37 @@ ownerFollowup=7
 ownerPoolTerminated=true
 ```
 
-### 9.1. Phân tích ownership
+### 9.1. Ownership Analysis
 
-Borrower dùng pool để tính `6²=36`, rồi tự close **trạng thái borrower**. Pool vẫn nhận `ownerFollowup=7` từ owner. Chỉ owner trong `finally` mới shutdown và await pool.
+The borrower uses the pool to compute `6²=36`, then closes only **borrower state**. The pool still accepts `ownerFollowup=7` from its owner. Only the owner in `finally` shuts down and awaits the pool.
 
-### 9.2. Chú ý thread safety
+### 9.2. Thread Safety Note
 
-Cờ `closed` đơn giản trong demo chỉ chạy tuần tự trên main thread. Nếu `calculate` và `close` có thể chạy đồng thời từ nhiều threads, phải dùng synchronization/`AtomicBoolean` và quyết định cách xử lý in-flight tasks. Không sao chép Boolean field không đồng bộ vào production concurrent service rồi coi đó là cơ chế đóng thread-safe.
+The simple `closed` flag in the demo only runs sequentially on the main thread. If `calculate` and `close` can run concurrently across threads, use synchronization/`AtomicBoolean` and decide how in-flight tasks are handled. Never copy an unsynchronized boolean field into a concurrent production service assuming it provides thread-safe closing.
 
-### 9.3. Borrower close không nhất thiết chờ tất cả tasks
+### 9.3. Borrower Close Does Not Have to Await All Pool Tasks
 
-Một service có thể cần **drain các Futures của riêng nó** trước khi báo “đã đóng”. Việc chờ đó vẫn không phải `pool.shutdown()`. Cụ thể, borrower có thể ngừng nhận requests mới, đợi các Futures đang chạy, rồi hoàn tất close mà pool vẫn phục vụ modules khác.
+A service may need to **drain its own Futures** before reporting "closed." Waiting for its own tasks is still not `pool.shutdown()`. Specifically, the borrower stops accepting new requests, awaits its in-flight Futures, and finishes closing while the pool keeps serving other modules.
 
-## 10. Pool dùng chung cho nhiều modules
+## 10. Shared Pool Across Multiple Modules
 
-Nếu Module A và Module B dùng cùng một pool thuộc application root, A **không được đóng pool khi nó khởi động lại** hoặc khi request A hoàn tất.
+If Module A and Module B share an application-root pool, A **must not close the pool when A restarts** or finishes a request.
 
-Lợi ích của một pool chia sẻ có owner:
+Benefits of a shared pool with a single owner:
 
-- Hạn chế số workers/CPU budget so với mỗi module tạo pool riêng tùy tiện.
-- Quản lý tài nguyên tại một chỗ.
-- Dễ theo dõi và tắt có điều phối.
+- Caps total workers/CPU budget compared to each module spawning pools arbitrarily.
+- Centralizes resource management.
+- Simplifies monitoring and coordinated shutdown.
 
-Rủi ro:
+Risks:
 
-- Module tạo rất nhiều CPU tasks hoặc blocking tasks có thể ảnh hưởng modules khác.
-- Một caller làm shutdown nhầm có thể phá service.
-- Nếu owner không có protocol stop/drain, race xảy ra giữa producers và shutdown.
+- A module submitting heavy CPU tasks or blocking tasks can impact other modules.
+- One caller mistakenly calling shutdown breaks other services.
+- If the owner lacks a stop/drain protocol, races occur between producers and shutdown.
 
-**Ownership rõ không đồng nghĩa isolation.** Khi cần isolation theo SLA hoặc security, owner có thể tạo **nhiều pools**, mỗi pool có giới hạn/lifecycle riêng.
+**Clear ownership does not equal isolation.** When SLA or security isolation is needed, the owner can create **multiple pools**, each with its own bounds and lifecycle.
 
-## 11. Chương trình C — SharedPoolCoordinatorDemo.java
+## 11. Program C — SharedPoolCoordinatorDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -440,14 +440,14 @@ public final class SharedPoolCoordinatorDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SharedPoolCoordinatorDemo.java
 java SharedPoolCoordinatorDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 sum=23
@@ -456,47 +456,47 @@ stillOpenBeforeOwnerShutdown=true
 ownerTerminated=true
 ```
 
-Hai modules gửi tasks 11 và 12 vào cùng pool. Cả hai lấy kết quả. Owner quan sát pool còn mở, sau đó mới shutdown. **Module.close** không được dùng để đóng pool chung, trừ khi module đó đồng thời được xác định rõ là **owner duy nhất**.
+Two modules submit tasks yielding 11 and 12 to the same pool. Both collect their results. The owner verifies the pool is still open, then shuts it down. **`Module.close` must never close a shared pool**, unless that module is explicitly designated the **sole owner**.
 
-## 12. Quản lý lifecycle theo service/application scope
+## 12. Managing Lifecycle by Service/Application Scope
 
-Một quy tắc rất hữu ích: **phạm vi sống (lifetime) của pool phải đủ dài để bao tất cả jobs và dependents đang dùng nó.**
+A very helpful rule: **a pool's lifetime must span all jobs and dependents using it.**
 
-| Scope | Pool owner thường phù hợp | Rủi ro cần tránh |
+| Scope | Appropriate Pool Owner | Risk to Avoid |
 | --- | --- | --- |
-| Một algorithm call có workload lớn | Call scope thực sự tạo pool riêng, không borrower | Overhead cao nếu call liên tục |
-| Một service instance | Service tạo riêng và quản lý shutdown | Service đóng khi requests còn chạy |
-| Nhiều services trong app | Application/DI container | Child service shutdown pool mượn |
-| JVM common pool | JVM runtime | Library cố shutdown/đổi global state |
-| Một job batch có deadline | Job coordinator tạo pool | Job timeout nhưng tasks vẫn chạy |
-| Library nhận Executor | Caller/host | Library tự giả định có quyền shutdown |
-| Request handler | Thường là borrower từ app | Mỗi request tạo pool không shutdown |
+| Single algorithm call with large workload | Call scope truly creates and owns private pool, not a borrower | High overhead if called constantly |
+| Single service instance | Service creates privately and manages shutdown | Service closes while requests are still running |
+| Multiple services in an app | Application / DI container | Child service shuts down borrowed pool |
+| JVM common pool | JVM runtime | Library tries to shut down or alter global state |
+| Batch job with deadline | Job coordinator creates pool | Job times out yet tasks keep running |
+| Library accepting Executor | Caller/host | Library assumes authority to shut down |
+| Request handler | Usually a borrower from app | Spawning a pool per request without shutdown |
 
-### 12.1. Một pool mới cho từng request là dấu hiệu cần cân nhắc
+### 12.1. Creating a New Pool Per Request Is a Red Flag
 
-Tạo `new ForkJoinPool(8)` cho mỗi HTTP request, rồi request kết thúc không shutdown, tạo leak. Kể cả có shutdown, chi phí tạo workers/pools có thể lớn. Hãy dùng owner theo service/application scope khi nhu cầu đa số requests tương tự nhau và có budget rõ.
+Spawning `new ForkJoinPool(8)` per HTTP request and omitting shutdown leaks resources. Even with shutdown, creating workers and pools incurs heavy cost. Use a service/application-scoped owner when requests share similar needs and a common budget.
 
-### 12.2. Scope trong dependency injection
+### 12.2. Scope in Dependency Injection
 
-Nếu DI container tạo singleton pool, hãy gắn lifecycle shutdown vào container/application stop hook, **không đặt trong service dùng pool**.
+If a DI container creates a singleton pool, attach shutdown to the container/application stop hook, **not inside a consumer service**.
 
-Nếu framework tạo pool theo từng component instance, component ấy phải có shutdown hook riêng. Phụ thuộc framework, method hủy resource có thể khác; tài liệu này tập trung vào contract Java, không giả định một framework cụ thể.
+If a framework creates a pool per component instance, that component must have its own teardown hook. Depending on the framework, teardown methods vary; this lesson focuses on the Java contract without assuming a specific framework.
 
-### 12.3. Dependency order
+### 12.3. Dependency Order
 
-Nếu Service A cần pool trong lúc đóng để flush/finish work, hãy **đóng A trước**, đợi A xong, rồi đóng pool. Dừng executor trước A là thứ tự sai.
+If Service A needs the pool during teardown to flush/finish work, **close A first**, wait for A to finish, and only then close the pool. Stopping the executor before A is the wrong order.
 
-## 13. Shutdown protocol: graceful → deadline → escalation
+## 13. Shutdown Protocol: Graceful → Deadline → Escalation
 
-Java 17 `ExecutorService` Javadoc đưa ra mẫu shutdown hai giai đoạn:
+Java 17 `ExecutorService` Javadoc presents a two-phase shutdown pattern:
 
-1. `shutdown()` — ngừng nhận việc mới.
-2. `awaitTermination(...)` — chờ tasks cũ hoàn tất.
-3. Nếu timeout — `shutdownNow()` — best effort cancel/stop.
-4. `awaitTermination(...)` lần nữa để biết còn task nào chưa dừng.
-5. Nếu thread chờ bị interrupt — xử lý interruption/cancellation, **khôi phục interrupt flag**.
+1. `shutdown()` — stop accepting new work.
+2. `awaitTermination(...)` — wait for existing tasks to finish.
+3. On timeout — `shutdownNow()` — best-effort cancel/stop.
+4. `awaitTermination(...)` again to detect tasks that still did not stop.
+5. If the waiting thread is interrupted — handle interruption/cancellation and **restore the interrupt flag**.
 
-### 13.1. Mẫu helper Java 17
+### 13.1. Java 17 Helper Pattern
 
 ```java
 static boolean stopOwnedPool(
@@ -521,29 +521,29 @@ static boolean stopOwnedPool(
 }
 ```
 
-Đây là **helper minh họa**, cần imports `ForkJoinPool` và `TimeUnit`; chỉ gọi trên **pool mà caller thực sự sở hữu**. Trả false không có nghĩa pool đã terminated; owner phải báo/ghi log và xử lý policy tiếp theo.
+This is an **illustrative helper**, requiring `ForkJoinPool` and `TimeUnit` imports; call it only on a **pool the caller truly owns**. Returning false means the pool has not terminated; the owner must log/alert and execute follow-up policy.
 
-### 13.2. Vì sao không chờ vô hạn?
+### 13.2. Why Not Wait Forever?
 
-Một task có thể chặn I/O hoặc gặp dependency cycle. Nếu owner chờ mãi, shutdown toàn ứng dụng có thể treo. Deadline phải đến từ application requirements. Không coi thời gian demo `5 seconds` là chính sách dùng được cho mọi job.
+A task might block on I/O or hit a dependency cycle. If the owner waits forever, application shutdown can hang. Deadlines must come from application requirements. Do not treat the demo's `5 seconds` as a universal policy for every job.
 
-### 13.3. Nếu timeout, kết quả công việc ra sao?
+### 13.3. If It Times Out, What Happens to Work State?
 
-Shutdown force là **best effort**, không rollback side effects. Nếu jobs đã ghi vào DB/disk hoặc gửi network requests, application phải có consistency/idempotency handling. Owner phải bảo vệ correctness, không chỉ cố làm `isTerminated=true`.
+Forced shutdown is **best effort** and does not roll back side effects. If jobs wrote to a DB/disk or sent network requests, the application needs consistency/idempotency handling. The owner must protect correctness, not merely chase `isTerminated=true`.
 
-## 14. awaitTermination không hủy nhiệm vụ đang chờ
+## 14. awaitTermination Does Not Cancel Waiting Tasks
 
-`awaitTermination(timeout,unit)` trả:
+`awaitTermination(timeout,unit)` returns:
 
-- `true` nếu pool đã terminated trong thời hạn.
-- `false` nếu hết hạn mà chưa terminated.
-- Ném `InterruptedException` nếu thread gọi bị interrupt.
+- `true` if the pool terminated within the deadline.
+- `false` if the deadline elapsed before termination.
+- Throws `InterruptedException` if the calling thread is interrupted.
 
-Phương thức **không tự gọi `shutdown()`, không cancel pending tasks và không đưa kết quả một business Future cụ thể**.
+The method **does not call `shutdown()`, does not cancel pending tasks, and does not return a specific business Future's result**.
 
-### 14.1. Chương trình D — AwaitTerminationDemo.java
+### 14.1. Program D — AwaitTerminationDemo.java
 
-Ví dụ một worker đang chờ latch do main thread quản lý. Owner yêu cầu orderly shutdown, kiểm pool **chưa** terminated khi task chưa được giải phóng; sau khi release, task kết thúc và pool terminated.
+Example of a worker waiting on a latch managed by the main thread. The owner requests orderly shutdown and verifies the pool is **not** terminated while the task remains blocked; once released, the task completes and the pool terminates.
 
 ```java
 import java.util.concurrent.*;
@@ -590,14 +590,14 @@ public final class AwaitTerminationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AwaitTerminationDemo.java
 java AwaitTerminationDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 shutdown=true
@@ -606,36 +606,36 @@ value=42
 finishedAfterRelease=true
 ```
 
-### 14.2. Phân tích
+### 14.2. Analysis
 
-- Pool có target parallelism 1; task đợi latch.
-- `entered.await` đảm bảo task đã vào vùng chờ trước khi main gọi shutdown.
-- Khi `release` chưa được count down, task chưa thể kết thúc, nên `awaitTermination(40ms)` trả false.
-- Sau khi main giải phóng latch, `Future.get` trả 42, `awaitTermination` trả true.
-- Cuối chương trình, finally đảm bảo latch không còn giữ worker nếu gặp exception.
+- The pool has target parallelism 1; the task awaits the latch.
+- `entered.await` ensures the task entered the wait before main calls shutdown.
+- While `release` is not counted down, the task cannot finish, so `awaitTermination(40ms)` returns false.
+- After main releases the latch, `Future.get` returns 42 and `awaitTermination` returns true.
+- Finally ensures the latch cannot strand the worker if an exception occurs.
 
-Đây là test **chủ động điều khiển dependency**, không dựa vào random delays để hy vọng thấy task còn chạy.
+This test **actively controls the dependency**, rather than relying on random delays hoping to catch a task still running.
 
-### 14.3. Blocking trong demo không phải lời khuyên CPU tuning
+### 14.3. Blocking in the Demo Is Not CPU Tuning Advice
 
-Task chờ latch được dùng để quan sát lifecycle. Work-stealing không tự giải quyết mọi loại blocking; trong workload thật, tránh chặn nhiều workers lâu hoặc dùng `ManagedBlocker`/I/O executor khi phù hợp.
+Latch waiting is used to observe lifecycle. Work-stealing does not resolve arbitrary blocking; in real workloads, avoid tying up many workers for long periods or use `ManagedBlocker`/an I/O executor when fitting.
 
-## 15. shutdownNow của ForkJoinPool: danh sách rỗng!
+## 15. ForkJoinPool.shutdownNow: Empty List!
 
-Một điểm khác biệt cần ghi nhớ khi code gọi qua `ExecutorService`:
+A critical difference to keep in mind when calling through `ExecutorService`:
 
-- `ExecutorService.shutdownNow()` nói chung cố trả một danh sách tasks chưa bắt đầu; implementation khác nhau.
-- **`ForkJoinPool.shutdownNow()` theo Java 17 Javadoc luôn trả danh sách rỗng**, vì pool cố cancel cả tasks đang chạy và chưa chạy để hỗ trợ termination khi có task dependencies.
-- Empty list **không chứng minh trước đó không có queued tasks**.
-- Không lấy empty list làm danh sách work items cần retry.
-- Không khẳng định mọi task đã thực sự ngừng chỉ vì `shutdownNow` trả về.
-- Những tasks không đáp ứng cancellation hoặc đang làm I/O/blocking có thể kéo dài termination.
+- `ExecutorService.shutdownNow()` in general attempts to return a list of unstarted tasks; implementations vary.
+- **`ForkJoinPool.shutdownNow()` per Java 17 Javadoc always returns an empty list**, because the pool attempts to cancel both active and unstarted tasks to support termination amid task dependencies.
+- An empty list **does not prove there were no queued tasks**.
+- Never use the empty list as a list of work items to retry.
+- Never assume every task actually stopped just because `shutdownNow` returned.
+- Tasks unresponsive to cancellation or performing blocking I/O can delay termination.
 
-### 15.1. Điều phải theo dõi thay vì danh sách trả về
+### 15.1. What to Track Instead of the Return List
 
-Owner nên giữ **handles/Futures cho jobs quan trọng**, application job IDs và outcome tracking ở tầng business. Nếu cần retry, phải thiết kế dữ liệu work queue/job store riêng; không trông chờ `shutdownNow` cung cấp đủ công việc chưa xử lý.
+The owner should maintain **handles/Futures for critical jobs**, application job IDs, and business-level outcome tracking. If retries are required, maintain a separate work queue/job store; do not expect `shutdownNow` to hand back unstarted work.
 
-## 16. Chương trình E — ShutdownNowContractDemo.java
+## 16. Program E — ShutdownNowContractDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -682,14 +682,14 @@ public final class ShutdownNowContractDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ShutdownNowContractDemo.java
 java ShutdownNowContractDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 returnedListEmpty=true
@@ -699,32 +699,32 @@ activeDone=true
 queuedDone=true
 ```
 
-### 16.1. isDone không có nghĩa task thành công
+### 16.1. isDone Does Not Mean Task Success
 
-Sau `shutdownNow()`, một `ForkJoinTask` có thể hoàn tất bình thường, **bị cancel** hoặc hoàn tất bất thường. `isDone()==true` là một **trạng thái kết thúc**, không xác nhận task đã tạo kết quả business. Muốn biết, dùng `isCompletedNormally()/isCancelled()/getException()` hoặc `Future.get` thích hợp.
+After `shutdownNow()`, a `ForkJoinTask` may have completed normally, **been cancelled**, or completed abnormally. `isDone()==true` is a **terminal state**, not confirmation of a business result. To inspect outcomes, use `isCompletedNormally()/isCancelled()/getException()` or `Future.get` as appropriate.
 
-### 16.2. Không bắt buộc returnedListEmpty là “không còn work”
+### 16.2. Do Not Treat returnedListEmpty as "No Work Remained"
 
-Khi shutdownNow trả empty, vẫn có thể đã có active/queued tasks trước đó. Test này cố ý tạo active task chờ latch và một queued task. `returnedListEmpty=true` là API behavior của ForkJoinPool, không là một phép đếm tasks.
+When `shutdownNow` returns empty, there may well have been active and queued tasks beforehand. This test deliberately creates an active task waiting on a latch plus a queued task. `returnedListEmpty=true` is `ForkJoinPool`'s API behavior, not a task count.
 
-### 16.3. Vì sao cần giải phóng latch ở finally?
+### 16.3. Why Release the Latch in finally?
 
-Ngay cả khi cancellation không đánh thức một worker đang chờ theo cách mong đợi, main vẫn count down để tránh giữ thread. Chương trình test **không dùng forced shutdown làm cơ chế rollback hoặc proof-of-interrupt**.
+Even if cancellation does not wake a waiting worker the way one expects, main still counts down to avoid stranding the thread. The test **does not treat forced shutdown as a rollback mechanism or proof of interruption**.
 
-## 17. Task thất bại không mặc nhiên làm pool chết
+## 17. A Failing Task Does Not Kill the Pool
 
-Một `Callable` hoặc `RecursiveTask` có thể ném exception. Outcome của task thất bại phải được truyền về caller; **pool thường vẫn có thể xử lý các submissions tiếp theo**.
+A `Callable` or `RecursiveTask` can throw an exception. The failure outcome must be delivered to the caller; **the pool can normally still process subsequent submissions**.
 
-- `Future.get()`: có thể ném `ExecutionException` với `getCause()` là lỗi gốc.
-- `ForkJoinTask.join()`: thường truyền unchecked exception/Error, không bọc cùng cách với `get`.
-- `isDone()` có thể true cả khi task failed.
-- Owner phải quyết định service-level fail-fast, retry hoặc tiếp tục; đó là business policy, không phải để pool tự shutdown mỗi khi một task lỗi.
+- `Future.get()`: throws `ExecutionException` with `getCause()` as the original error.
+- `ForkJoinTask.join()`: typically throws unchecked exception/Error directly rather than wrapping like `get`.
+- `isDone()` is true even when a task fails.
+- The owner decides service-level fail-fast, retry, or continuation; that is a business policy, not letting the pool shut itself down on any task error.
 
-### 17.1. Pool ownership khác retry policy
+### 17.1. Pool Ownership Differs from Retry Policy
 
-Owner có thể để pool còn sống sau một task exception, trong khi caller quyết định retry/job failed. Đừng gọi `pool.shutdown()` trong catch của mỗi business task lỗi; nếu pool shared, sẽ phá tasks khác.
+The owner can keep the pool alive after a task exception while the caller decides on retry or job failure. Never call `pool.shutdown()` inside the `catch` block of a failing business task; on a shared pool, that breaks other tasks.
 
-## 18. Chương trình F — FailureIsolationDemo.java
+## 18. Program F — FailureIsolationDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -762,14 +762,14 @@ public final class FailureIsolationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FailureIsolationDemo.java
 java FailureIsolationDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 failurePropagated=true
@@ -777,43 +777,43 @@ poolStillRunning=true
 followupResult=42
 ```
 
-Task đầu thất bại, nhưng owner chưa shutdown nên vẫn submit task thứ hai. `ExecutionException.getCause()` cho phép phân loại lỗi riêng; pool không tự biến thành failed service trong trường hợp này.
+The first task failed, yet the owner had not shut down the pool, so the second task succeeded. `ExecutionException.getCause()` allows independent failure classification; the pool does not turn into a failed service here.
 
-### 18.1. Khi nào owner nên stop pool do một task lỗi?
+### 18.1. When Should the Owner Stop the Pool Because of a Task Error?
 
-Khi lỗi chứng tỏ **shared state/cấu hình không còn an toàn**, chẳng hạn một bất biến hệ thống bị phá. Khi đó owner quyết định dừng cả workload. Không dùng quy tắc “task nào ném RuntimeException là đóng toàn pool” cho mọi ứng dụng.
+When an error indicates **shared state or configuration is no longer safe**, such as a broken system invariant. Then the owner decides to stop the workload. Avoid a blanket rule "shut down the whole pool whenever any task throws RuntimeException."
 
-## 19. Common pool: mượn từ JVM, không sở hữu
+## 19. Common Pool: Borrowed from the JVM, Not Owned
 
-`ForkJoinPool.commonPool()` được tạo và quản lý bởi runtime. Nó có thể được sử dụng bởi:
+`ForkJoinPool.commonPool()` is created and managed by the runtime. It may be used by:
 
-- Các `ForkJoinTask` fork ngoài custom pool.
-- Một số hoạt động parallel stream trong JDK.
-- `CompletableFuture` async methods không truyền Executor (trong điều kiện JDK quy định).
-- Code thư viện hoặc ứng dụng khác.
+- `ForkJoinTask`s forked outside a custom pool.
+- Certain parallel stream operations in the JDK.
+- `CompletableFuture` async methods without an Executor argument (under JDK-defined conditions).
+- Library or other application code.
 
-Vì là global/shared resource, module **không được giả định** những tác vụ khác đã kết thúc khi module mình xong.
+Because it is a global/shared resource, a module **must not assume** other tasks finished just because its own work did.
 
-### 19.1. Vì sao không shutdown common pool?
+### 19.1. Why Not Shut Down the Common Pool?
 
-JDK 17 quy định:
+JDK 17 specifies:
 
-- `commonPool().shutdown()` và `shutdownNow()` **không đổi trạng thái chạy** như private pool.
-- `awaitTermination(...)` đối với common pool có hành vi liên hệ tới `awaitQuiescence` nhưng **luôn trả false** vì common pool không terminate cho tới program shutdown.
-- `awaitQuiescence(...)` là sự chờ pool tạm thời không còn hoạt động, **không phải shutdown**.
-- Tasks async chạy trên common pool có thể không hoàn tất trước khi JVM kết thúc nếu main thoát; ứng dụng phải chờ tasks quan trọng một cách rõ.
+- `commonPool().shutdown()` and `shutdownNow()` **do not alter run state** the way they do on private pools.
+- `awaitTermination(...)` on the common pool behaves similarly to `awaitQuiescence` yet **always returns false** because the common pool does not terminate until program shutdown.
+- `awaitQuiescence(...)` awaits temporary inactivity of the pool, **not shutdown**.
+- Async tasks running on the common pool may fail to finish before JVM exit if main exits; the application must explicitly await critical tasks.
 
-Do đó, borrower chỉ chờ **Futures của mình**, không gọi shutdown/awaitTermination với ý định “dọn sạch common pool”.
+Hence, borrowers await **their own Futures**, never calling shutdown/awaitTermination intending to "clean up the common pool."
 
-### 19.2. Parallelism của common pool không cố định
+### 19.2. Common Pool Parallelism Is Not Fixed
 
-Cấu hình có thể chịu ảnh hưởng `java.util.concurrent.ForkJoinPool.common.parallelism`, khả năng CPU, runtime và container. Không hardcode parallelism hay thread names vào kết quả test.
+Configuration can be affected by `java.util.concurrent.ForkJoinPool.common.parallelism`, CPU capacity, runtime, and containers. Never hardcode parallelism or thread names into test expectations.
 
-### 19.3. Common pool không luôn hợp yêu cầu isolation
+### 19.3. The Common Pool Does Not Always Satisfy Isolation Needs
 
-Nếu tác vụ của ứng dụng làm CPU nặng lâu hoặc chặn I/O, có thể ảnh hưởng library khác đang dùng common pool. Khi cần bounded queue/CPU budget/SLA, owner có thể tạo private executor và truyền tường minh.
+If your application's tasks are long CPU-heavy computations or blocking I/O, they can degrade other libraries using the common pool. When bounded queues, CPU budgets, or SLAs are needed, the owner can create a private executor and pass it explicitly.
 
-## 20. Chương trình G — CommonPoolBorrowingDemo.java
+## 20. Program G — CommonPoolBorrowingDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -837,14 +837,14 @@ public final class CommonPoolBorrowingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CommonPoolBorrowingDemo.java
 java CommonPoolBorrowingDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 sameCommonPool=true
@@ -853,11 +853,11 @@ commonNotShutdown=true
 parallelismPositive=true
 ```
 
-Ví dụ **không gọi shutdown** vì caller chỉ dùng pool chung. Khi result đã nhận, module xong; các users khác vẫn có thể submit vào common pool. Không sử dụng chính con số common parallelism làm expected output.
+The example **does not call shutdown** because the caller only borrows the shared pool. Once the result is received, the module is done; other users can still submit to the common pool. Never use the exact common parallelism value as expected output.
 
-## 21. CompletableFuture và quyền sở hữu executor
+## 21. CompletableFuture and Executor Ownership
 
-`CompletableFuture.supplyAsync(...)`, `thenApplyAsync(...)` có overload **truyền `Executor`**:
+`CompletableFuture.supplyAsync(...)` and `thenApplyAsync(...)` have overloads **accepting an `Executor`**:
 
 ```java
 CompletableFuture<Integer> future =
@@ -865,30 +865,30 @@ CompletableFuture<Integer> future =
         .thenApplyAsync(x -> x + 22, executor);
 ```
 
-Đây là mảnh minh họa. Các stage **sử dụng** executor; `CompletableFuture` hoàn tất không có nghĩa executor phải tự dừng.
+This is an illustrative snippet. Stages **use** the executor; `CompletableFuture` completing does not mean the executor stops itself.
 
-### 21.1. Default executor
+### 21.1. Default Executor
 
-Theo Java 17 `CompletableFuture` docs:
+Per Java 17 `CompletableFuture` docs:
 
-- Async methods **không truyền executor** thường dùng `ForkJoinPool.commonPool()` khi nó hỗ trợ parallelism ít nhất 2.
-- Nếu không, có fallback thread mới cho mỗi async task theo chính sách JDK; subclasses có thể override default executor.
-- Không được cho rằng mọi async stage trên mọi runtime đều chắc chắn dùng một pool do module sở hữu.
+- Async methods **without an executor** normally use `ForkJoinPool.commonPool()` when it supports parallelism of at least 2.
+- Otherwise, a fallback creates a new thread per async task per JDK policy; subclasses may override the default executor.
+- Never assume all async stages across all runtimes run on a module-owned pool.
 
-### 21.2. Explicit executor rõ quyền sở hữu hơn
+### 21.2. Explicit Executor Clarifies Ownership
 
-Khi module nhận `Executor` từ application root, truyền nó vào mọi async stage cần kiểm soát. Root vẫn quản lý lifetime. Module phải **đợi những stage quan trọng** trước khi trả trạng thái completed hoặc để root stop pool.
+When a module receives an `Executor` from the application root, pass it to every async stage needing control. The root still manages lifetime. The module must **await critical stages** before reporting completion or letting the root stop the pool.
 
-### 21.3. Quên executor ở stage thứ hai là bug isolation
+### 21.3. Forgetting the Executor on the Second Stage Is an Isolation Bug
 
 ```java
 CompletableFuture.supplyAsync(() -> expensive(), ownedPool)
     .thenApplyAsync(x -> transform(x));
 ```
 
-Đây là mảnh minh họa; `expensive()/transform()` chưa được định nghĩa. Stage đầu truyền `ownedPool`, stage thứ hai **không truyền executor** nên có thể chạy theo default executor khác. Nếu bạn muốn toàn bộ chain dùng một pool cụ thể, chỉ rõ executor ở các async stages tương ứng.
+This is an illustrative snippet; `expensive()/transform()` are undefined. The first stage passes `ownedPool`, while the second stage **omits the executor** and may run on a different default executor. If the whole chain must stay on one pool, pass the executor explicitly to each corresponding async stage.
 
-## 22. Chương trình H — ExplicitCompletableFutureDemo.java
+## 22. Program H — ExplicitCompletableFutureDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -918,14 +918,14 @@ public final class ExplicitCompletableFutureDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ExplicitCompletableFutureDemo.java
 java ExplicitCompletableFutureDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 pipeline=42
@@ -933,30 +933,30 @@ poolStillOpenAfterFuture=true
 ownerTerminated=true
 ```
 
-`poolStillOpenAfterFuture=true` là điểm cốt lõi: pipeline hoàn tất nhưng **executor vẫn mở** cho đến khi owner shutdown. Đây là tách bạch giữa scope của một async computation và scope của pool.
+`poolStillOpenAfterFuture=true` is the core point: the pipeline completed, yet **the executor stays open** until the owner shuts it down. This separates the scope of one async computation from the scope of the pool.
 
-## 23. Wrapper AutoCloseable có quyền sở hữu thật sự
+## 23. AutoCloseable Wrapper with Genuine Ownership
 
-Nếu cần try-with-resources trên Java 17, hãy gói pool **do class tự tạo và sở hữu** trong một wrapper `AutoCloseable`:
+If you want try-with-resources on Java 17, wrap a pool **created and owned by the class itself** inside an `AutoCloseable` wrapper:
 
-- Constructor tạo `new ForkJoinPool(...)`.
-- `submit/calculate` chỉ hoạt động khi service còn open.
-- `close` chuyển service sang đóng, gọi `shutdown` và `awaitTermination`.
-- Nếu không thể kết thúc đúng hạn, cân nhắc `shutdownNow` theo policy.
-- Không expose pool thô cho những callers không được phép shutdown.
-- Không “auto-close” pool được inject từ bên ngoài.
+- Constructor creates `new ForkJoinPool(...)`.
+- `submit/calculate` works only while the service is open.
+- `close` transitions the service to closed, calling `shutdown` and `awaitTermination`.
+- If it fails to terminate on time, consider `shutdownNow` per policy.
+- Do not expose the raw pool to callers who must not shut it down.
+- Never "auto-close" an externally injected pool.
 
-### 23.1. Thread-safe close vs service state
+### 23.1. Thread-Safe Close vs. Service State
 
-Một `AtomicBoolean` có thể bảo đảm đoạn shutdown do wrapper chỉ chạy một lần, nhưng **không tự loại bỏ race giữa submit và close**. Một submit vừa qua cờ kiểm tra vẫn có thể bị pool từ chối vì shutdown xảy ra ngay sau đó. Caller phải được phép nhận `RejectedExecutionException`.
+An `AtomicBoolean` can ensure the wrapper's shutdown block runs only once, yet **cannot by itself eliminate the race between `submit` and `close`**. A submission passing the flag check can still be rejected by the pool if shutdown begins right afterward. Callers must tolerate `RejectedExecutionException`.
 
-### 23.2. Vì sao wrapper tốt hơn đặt try-with-resources trên pool mượn?
+### 23.2. Why Is a Wrapper Better Than try-with-resources on a Borrowed Pool?
 
-Wrapper thể hiện **ownership rõ ràng**: nó tạo resource nên được quyền dọn. Borrower có thể có AutoCloseable wrapper để dọn state riêng, nhưng **không được hiểu close là shutdown pool** nếu không có ownership.
+The wrapper expresses **explicit ownership**: it created the resource, so it has the authority to clean it up. A borrower may have an `AutoCloseable` wrapper to clean up its own state, yet **must not treat close as pool shutdown** without ownership.
 
-## 24. Chương trình I — AutoCloseableOwnerDemo.java
+## 24. Program I — AutoCloseableOwnerDemo.java
 
-Lưu **`AutoCloseableOwnerDemo.java`**. Đây là custom wrapper hoạt động với Java 17:
+Save **`AutoCloseableOwnerDemo.java`**. This custom wrapper works with Java 17:
 
 ```java
 import java.util.concurrent.*;
@@ -1017,14 +1017,14 @@ public final class AutoCloseableOwnerDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AutoCloseableOwnerDemo.java
 java AutoCloseableOwnerDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 result=49
@@ -1033,47 +1033,47 @@ rejectAfterClose=true
 idempotentClose=true
 ```
 
-### 24.1. Điểm cốt lõi
+### 24.1. Key Points
 
-`OwnedService` tự tạo pool, vì vậy chính nó được quyền shutdown. `try(owner)` hợp lệ trên Java 17 vì **OwnedService implements AutoCloseable**, không phải vì `ForkJoinPool` đã có `close()`.
+`OwnedService` created the pool itself, so it has authority to shut it down. `try(owner)` compiles on Java 17 because **`OwnedService` implements `AutoCloseable`**, not because `ForkJoinPool` has `close()`.
 
-### 24.2. Vì sao close được gọi hai lần?
+### 24.2. Why Is close Called Twice?
 
-`AtomicBoolean.compareAndSet(false,true)` chỉ cho đoạn dọn tài nguyên chạy một lần. Gọi `close` lần nữa không shutdown lại pool. Tuy nhiên, wrapper **không phải một production lifecycle framework** đầy đủ: concurrent close/submit, interruption, task deadlines và quá hạn dừng cần policy chi tiết hơn.
+`AtomicBoolean.compareAndSet(false,true)` ensures the cleanup block executes once. Calling `close` again does not re-shut down the pool. Still, the wrapper **is not a full production lifecycle framework**: concurrent close/submit, interruption, task deadlines, and termination timeouts need finer-grained policies.
 
-### 24.3. Interruption khi wrapper đang close
+### 24.3. Interruption While the Wrapper Closes
 
-`close()` trong demo khai báo `throws InterruptedException`. Nếu caller bị interrupt, try-with-resources sẽ propagate lỗi tới caller; ứng dụng cấp cao hơn cần quyết định việc force cancel và giữ interrupt flag. Với production owner, có thể dùng mẫu hai giai đoạn đã trình bày và chịu trách nhiệm cleanup/exception reporting rõ.
+`close()` in the demo declares `throws InterruptedException`. If the caller is interrupted, try-with-resources propagates the error to the caller; higher application layers must decide on forced cancellation and preserving the interrupt flag. Production owners can use the two-phase pattern shown earlier with clear cleanup/error reporting.
 
-### 24.4. Không close pool từ chính worker đang chạy của pool
+### 24.4. Never Close a Pool from a Running Worker of That Same Pool
 
-Nếu task trên pool gọi wrapper.close() rồi chờ pool terminate, nó đang chờ **chính thread/task còn đang chạy** kết thúc; có thể tự chờ đến timeout hoặc dẫn đến deadlock logic. Chỉ thực hiện pool shutdown từ lifecycle controller **bên ngoài các tasks mà pool cần đợi**.
+If a task on the pool calls `wrapper.close()` and waits for the pool to terminate, it waits for **its own running thread/task** to finish, potentially waiting until timeout or deadlocking logically. Only trigger pool shutdown from a lifecycle controller **outside the tasks the pool must wait for**.
 
-## 25. Cancellation thuộc task, shutdown thuộc pool
+## 25. Cancellation Belongs to the Task; Shutdown Belongs to the Pool
 
-**Cancellation của một task không giống shutdown toàn pool.**
+**Cancelling a single task is not the same as shutting down the entire pool.**
 
-`ForkJoinTask.cancel(true)` làm task chuyển sang trạng thái hủy theo contract, nhưng không cam kết ngắt tức thì mọi computation đang chạy. Hành vi interrupt trong ForkJoinTask không giống cách người dùng thường tưởng ở một `FutureTask` blocking.
+`ForkJoinTask.cancel(true)` transitions the task to cancelled per contract, yet does not guarantee interrupting running computations immediately. Interrupt behavior in `ForkJoinTask` differs from what users often expect from blocking `FutureTask`s.
 
-Một caller có thể hủy job **của mình** mà pool vẫn phục vụ jobs khác. Không vì một request timeout mà shutdown executor dùng chung.
+A caller can cancel **its own** job while the pool keeps serving other jobs. Never shut down a shared executor just because one request timed out.
 
-### 25.1. Các trạng thái cần phân biệt
+### 25.1. States to Distinguish
 
-| Trạng thái | Tác động lên ai? |
+| State | Who Is Affected? |
 | --- | --- |
-| `task.cancel(true)` | Một task handle |
-| `future.get(timeout)` hết hạn | Caller chưa nhận result đúng hạn; task có thể tiếp tục |
-| `pool.shutdown()` | Toàn pool, từ chối new submissions |
-| `pool.shutdownNow()` | Toàn pool, best-effort cancellation/termination |
-| `pool.isTerminated()` | Toàn pool đã dừng |
-| `Borrower.close()` | Trạng thái borrower; **không tự đóng pool mượn** |
-| `commonPool().awaitQuiescence(...)` | Chờ quiescence; **không shutdown common pool** |
+| `task.cancel(true)` | One task handle |
+| `future.get(timeout)` expires | Caller did not receive result in time; task may keep running |
+| `pool.shutdown()` | Entire pool, rejects new submissions |
+| `pool.shutdownNow()` | Entire pool, best-effort cancellation/termination |
+| `pool.isTerminated()` | Entire pool has stopped |
+| `Borrower.close()` | Borrower state; **does not auto-close the borrowed pool** |
+| `commonPool().awaitQuiescence(...)` | Awaits quiescence; **does not shut down common pool** |
 
-### 25.2. Cancellation và side effects
+### 25.2. Cancellation and Side Effects
 
-Nếu task đã ghi database, upload một phần file hoặc gửi HTTP request, cancel không làm rollback. Owner phải dùng idempotency, transaction boundary hoặc compensation khi nghiệp vụ cần.
+If a task already wrote to a database, partially uploaded a file, or sent an HTTP request, cancelling does not roll back. The owner must use idempotency, transaction boundaries, or compensation when business logic requires it.
 
-## 26. Chương trình J — CancellationOwnershipDemo.java
+## 26. Program J — CancellationOwnershipDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -1114,14 +1114,14 @@ public final class CancellationOwnershipDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CancellationOwnershipDemo.java
 java CancellationOwnershipDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 cancelSucceeded=true
@@ -1130,13 +1130,13 @@ joinThrowsCancellation=true
 poolStillOwnedAndOpen=true
 ```
 
-### 26.1. Giới hạn bài test
+### 26.1. Test Limitation
 
-Task `neverSubmitted` chưa hề chạy; cancel đặt trạng thái hủy, `join` ném `CancellationException`. Vì vậy **không thể** dùng demo này để kết luận `cancel(true)` ngắt một CPU task đang chạy. Nó chỉ xác minh **hủy task không làm shutdown pool**.
+`neverSubmitted` never ran; `cancel` sets cancelled status and `join` throws `CancellationException`. Thus you **cannot** use this demo to conclude `cancel(true)` interrupts a running CPU task. It only proves **cancelling a task does not shut down the pool**.
 
-## 27. Submit song song với shutdown: race hợp lệ
+## 27. Submitting Concurrently with Shutdown: A Legitimate Race
 
-Một ứng dụng nhiều threads có thể có lịch:
+A multithreaded application can experience this timeline:
 
 ```text
 Thread A (request)             Thread B (owner)
@@ -1148,40 +1148,40 @@ calls pool.submit(...)               |
 RejectedExecutionException          |
 ```
 
-Ngay cả khi request kiểm `!pool.isShutdown()` trước submit, trạng thái có thể đổi giữa hai lệnh. Đây là **TOCTOU race**; không thể chỉ dùng một check Boolean trước đó để bảo đảm submit luôn được chấp nhận.
+Even if the request checks `!pool.isShutdown()` before submitting, state can flip between those two instructions. This is a **TOCTOU race**; a prior boolean check alone cannot guarantee submission succeeds.
 
-### 27.1. Protocol đóng an toàn
+### 27.1. Safe Closing Protocol
 
-Một thiết kế tốt thường có:
+A solid design usually follows:
 
-1. Owner chuyển service state sang `STOPPING`, ngừng nhận requests mới.
-2. Các producers/schedulers dừng gửi tasks.
-3. Owner đợi các submissions đã chấp nhận/in-flight tasks theo policy.
-4. Owner shutdown pool.
-5. API submit vẫn sẵn sàng báo `RejectedExecutionException` nếu race xảy ra.
+1. Owner shifts service state to `STOPPING`, halting new requests.
+2. Producers/schedulers stop submitting tasks.
+3. Owner awaits accepted/in-flight submissions per policy.
+4. Owner shuts down the pool.
+5. Submission paths remain prepared to handle `RejectedExecutionException` if a race occurs.
 
-Có thể dùng lock, atomic state và ref-count/phaser/structured lifecycle để điều phối, nhưng cần tránh giữ lock trong lúc chờ task cũng cần lock đó.
+Locks, atomic state, and ref-counts/phasers/structured lifecycles can coordinate this, while avoiding holding a lock across waits for tasks needing that lock.
 
-### 27.2. Borrower không được tự mở lại pool đã shutdown
+### 27.2. Borrowers Cannot Reopen a Shut-Down Pool
 
-`ForkJoinPool` không có API reset trạng thái lifecycle để biến một pool terminated thành running. Nếu owner cần restart service, tạo **pool instance mới**, cập nhật dependencies dưới một cơ chế handoff an toàn.
+`ForkJoinPool` has no lifecycle reset API to turn a terminated pool back into a running one. If the owner must restart a service, create a **new pool instance** and swap dependencies via safe handoff.
 
-### 27.3. Không nuốt RejectedExecutionException
+### 27.3. Never Swallow RejectedExecutionException
 
-Một task không được nhận vào pool **không có Future thành công**. Caller phải báo service unavailable, retry khi có owner mới hoặc chuyển workload theo business policy; không ghi log rồi trả response thành công giả.
+A task rejected by the pool **has no successful Future**. The caller must report service unavailable, retry against a new owner, or reroute the workload per business policy — never log it and return a fake success response.
 
-## 28. Khi một module sở hữu task nhưng không sở hữu pool
+## 28. When a Module Owns Tasks Yet Does Not Own the Pool
 
-Một module có thể chịu trách nhiệm outcome của chính các Futures của nó:
+A module can still own the outcomes of its own Futures:
 
-- Gán ID cho jobs, lưu result handles.
-- Không tạo thêm jobs sau khi module stop.
-- Đợi jobs bắt buộc hoàn tất hoặc cancel theo policy.
-- Đóng/giải phóng input/output riêng của module sau khi jobs không còn sử dụng chúng.
-- Không gọi `pool.shutdown` trên injected executor.
-- Báo owner nếu module chưa drain được trước deadline.
+- Assign IDs to jobs and retain result handles.
+- Stop creating jobs after the module stops.
+- Wait for mandatory jobs to finish or cancel per policy.
+- Close/release the module's own inputs/outputs only after its jobs stop using them.
+- Never call `pool.shutdown` on an injected executor.
+- Alert the owner if the module fails to drain before the deadline.
 
-### 28.1. Mô hình tách hai quyền
+### 28.1. Two-Authority Separation Model
 
 ```text
 Borrower controls:
@@ -1198,101 +1198,101 @@ Owner controls:
    replacement pool on restart
 ```
 
-Điều này đặc biệt quan trọng khi modules có lifecycle khác nhau nhưng cùng một pool.
+This is vital when modules have differing lifecycles while sharing one pool.
 
-### 28.2. Không đưa pool trực tiếp vào public API nếu không cần
+### 28.2. Do Not Expose the Raw Pool in Public APIs Unnecessarily
 
-Nếu module chỉ cần chạy `Runnable`, nhận `Executor`. Nếu cần trả `Future` có thể tiêm một interface ứng dụng riêng (`TaskScheduler` với method `submit`), giới hạn người dùng không gọi shutdown. Đừng expose `ForkJoinPool` nguyên đối tượng ra mọi tầng một cách tùy tiện.
+If a module only needs to run `Runnable`s, accept `Executor`. If it needs `Future`s, consider injecting a custom application interface (`TaskScheduler` with `submit`), preventing callers from calling shutdown. Avoid exposing the raw `ForkJoinPool` object everywhere arbitrarily.
 
-## 29. Blocking workloads và trách nhiệm của owner
+## 29. Blocking Workloads and Owner Responsibilities
 
-Work-stealing giúp workers rảnh lấy tasks khác, nhưng **không làm mọi blocking operation trở nên non-blocking**. Nếu nhiều tasks chờ network/database, pool có thể thiếu workers để xử lý CPU tasks khác.
+Work-stealing lets idle workers pick up other tasks, yet **does not make blocking operations non-blocking**. If many tasks wait on network/database calls, the pool can starve for workers to run CPU tasks.
 
-### 29.1. Chọn pool theo workload
+### 29.1. Choosing Pools by Workload
 
-- CPU-bound fork/join decomposition: `ForkJoinPool` thường phù hợp.
-- Blocking I/O có concurrency lớn: nên cân nhắc executor được quản lý riêng hoặc async I/O framework.
-- Workload pha trộn: owner có thể cần pools riêng để tránh một nhóm jobs ảnh hưởng nhóm khác.
-- Một vài blocking operations có thể dùng `ForkJoinPool.ManagedBlocker` để thông báo việc chờ; cơ chế bù workers không được đảm bảo cho mọi tình huống.
+- CPU-bound fork/join decomposition: `ForkJoinPool` usually fits.
+- High-concurrency blocking I/O: consider a separately managed executor or async I/O framework.
+- Mixed workloads: the owner may need separate pools so one job group does not starve another.
+- Some blocking operations can use `ForkJoinPool.ManagedBlocker` to declare waits; worker compensation is not guaranteed in all situations.
 
-### 29.2. Owner phải tính tổng tài nguyên
+### 29.2. The Owner Must Account for Total Resources
 
-Nếu mỗi module tạo riêng pool parallelism=16 trên máy 8 cores, các workers có thể cạnh tranh CPU, tăng scheduling/cache overhead. Ownership tập trung cho phép kiểm CPU budget, số tasks đang chờ và khả năng quan sát.
+If each module creates its own pool with parallelism=16 on an 8-core host, workers compete for CPUs, raising scheduling and cache overhead. Centralized ownership enables CPU budgeting, queue capping, and observability.
 
-### 29.3. Không dùng pool để che deadlocks
+### 29.3. Never Use a Pool to Hide Deadlocks
 
-Nếu một task giữ lock rồi chờ `join` vào task cần cùng lock, pool không thể sửa dependency cycle bằng steals. Cần sửa dependency graph. ShutdownNow cũng không phải cơ chế sửa một deadlock logic đáng tin.
+If a task holds a lock and calls `join` on a task needing that lock, the pool cannot break the dependency cycle via steals. Fix the dependency graph. `shutdownNow` is likewise not a reliable way to fix a logic deadlock.
 
-## 30. Metrics dành cho owner, không phải sự thật bất biến
+## 30. Metrics Are for the Owner, Not Immutable Truths
 
-`ForkJoinPool` cung cấp nhiều chỉ số phục vụ giám sát:
+`ForkJoinPool` offers several monitoring metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
 | `getParallelism()` | Target parallelism |
-| `getPoolSize()` | Số workers đã được tạo và chưa kết thúc |
-| `getActiveThreadCount()` | Ước lượng số workers active |
-| `getRunningThreadCount()` | Ước lượng số workers đang chạy, không bị chặn theo định nghĩa |
-| `getQueuedTaskCount()` | Ước lượng tasks trong local queues |
-| `getQueuedSubmissionCount()` | Ước lượng external submissions chờ |
-| `getStealCount()` | Ước lượng số tasks được worker khác thực thi |
-| `isShutdown()` | Pool đã được yêu cầu shutdown |
-| `isTerminating()` | Đang chuyển trạng thái kết thúc |
-| `isTerminated()` | Pool đã kết thúc |
+| `getPoolSize()` | Workers created and not yet terminated |
+| `getActiveThreadCount()` | Estimated active workers |
+| `getRunningThreadCount()` | Estimated running workers not blocked per definition |
+| `getQueuedTaskCount()` | Estimated tasks in local queues |
+| `getQueuedSubmissionCount()` | Estimated pending external submissions |
+| `getStealCount()` | Estimated tasks executed by another worker |
+| `isShutdown()` | Shutdown has been requested on the pool |
+| `isTerminating()` | Currently transitioning to termination |
+| `isTerminated()` | Pool has terminated |
 
-Các số đếm **thay đổi theo thời điểm đo** và là estimates; owner dùng chúng để quan sát, không ép exact counts vào CI hay logic phân quyền. Pool termination phải dựa `isTerminated/awaitTermination`, không dựa `getPoolSize()==0` do một phép đo thoáng qua.
+Counts **change dynamically at read time** and are estimates; the owner uses them for observation rather than locking exact numbers into CI or authorization logic. Pool termination must rely on `isTerminated/awaitTermination`, never a transient `getPoolSize()==0` reading.
 
-### 30.1. Không đoán số steals
+### 30.1. Do Not Predict Steal Counts
 
-Cùng một workload có thể không steal task nào trên một lần chạy và steal vài tasks lần khác. Không dùng `getStealCount()>0` để tuyên bố pool healthy.
+The same workload may record zero steals on one run and several on another. Never use `getStealCount()>0` to declare a pool healthy.
 
-### 30.2. Monitor shutdown stalled
+### 30.2. Monitoring Stalled Shutdowns
 
-Nếu `isTerminating()` còn true rất lâu sau shutdown, có thể tasks không phản ứng với interrupt, đang chặn I/O hoặc dependency deadlock. Owner cần logs, thread dumps và cơ chế điều phối cleanup; không tăng parallelism vô điều kiện để che vấn đề.
+If `isTerminating()` stays true long after shutdown, tasks may be ignoring interrupts, blocking on I/O, or deadlocked on dependencies. The owner needs logs, thread dumps, and cleanup coordination — not blindly raising parallelism to mask the issue.
 
-## 31. Parallel streams và hidden use of commonPool
+## 31. Parallel Streams and Hidden Use of commonPool
 
-`parallelStream()` hoặc `stream().parallel()` thường dùng cơ chế Fork/Join trong JDK. Library không nên tự shutdown common pool chỉ vì nó đã chạy một parallel stream.
+`parallelStream()` or `stream().parallel()` normally uses Fork/Join inside the JDK. A library must never shut down the common pool simply because it executed a parallel stream.
 
-Một số rủi ro:
+Risks:
 
-- Hidden CPU load ảnh hưởng các modules khác chia sẻ commonPool.
-- Blocking actions bên trong parallel stream có thể gây starvation.
-- Đặt code parallel stream bên trong custom ForkJoinPool không nên được coi là cam kết API portable rằng mọi stage luôn chạy trong pool ấy theo ý muốn ứng dụng.
-- Side effects dùng chung và thứ tự xử lý cần được thiết kế thread-safe.
+- Hidden CPU load affecting other modules sharing `commonPool`.
+- Blocking actions inside parallel streams causing starvation.
+- Placing parallel stream code inside a custom `ForkJoinPool` must not be treated as a portable API guarantee that every stage always runs in that pool as the app intends.
+- Shared side effects and ordering must be designed thread-safely.
 
-Với nhu cầu **explicit ownership**, dùng `ForkJoinTask`/`RecursiveTask` trong owned pool hoặc API hỗ trợ explicit Executor; không dựa vào tác dụng phụ của thread-local scheduling.
+When **explicit ownership** is required, use `ForkJoinTask`/`RecursiveTask` in an owned pool or an API accepting an explicit `Executor`, rather than relying on thread-local scheduling side effects.
 
-## 32. Khi nào không nên tạo ForkJoinPool mới?
+## 32. When Should You NOT Create a New ForkJoinPool?
 
-Đừng tạo private pool chỉ vì code đang gọi `CompletableFuture` hoặc muốn “async” cho một tác vụ nhỏ. Hãy cân nhắc:
+Do not create a private pool merely because code calls `CompletableFuture` or wants "async" for a tiny operation. Weigh:
 
-- Workload CPU có đủ lớn để chia?
-- Có cần isolation/SLA?
-- Shared pool hiện tại có đủ budget?
-- Ai sẽ shutdown pool?
-- Bao nhiêu instances service có thể được tạo?
-- Nếu request bị cancel, ai xử lý in-flight tasks?
-- Cần monitoring, metrics, config và owner readiness?
-- Nếu pool không đóng được, ứng dụng có báo failure đúng không?
+- Is the CPU workload large enough to split?
+- Is isolation/SLA required?
+- Does the existing shared pool have sufficient budget?
+- Who will shut down the pool?
+- How many service instances may be created?
+- If a request is cancelled, who handles in-flight tasks?
+- Are monitoring, metrics, configuration, and owner readiness in place?
+- If the pool fails to close, does the application report the failure cleanly?
 
-Ví dụ CPU loop nhỏ có thể chạy tuần tự nhanh hơn. Tạo pool cho từng request có thể gây resource overhead còn lớn hơn tác vụ.
+For instance, a tiny CPU loop may run faster sequentially. Creating a pool per request can add far more resource overhead than the task itself.
 
-### 32.1. Thời gian sống quá ngắn
+### 32.1. Too Short a Lifetime
 
-Nếu tạo pool, submit một phép tính 2ms rồi shutdown ngay, chi phí tạo/dọn workers có thể không đáng. Có thể dùng pool theo service/application scope hoặc lời gọi tuần tự.
+Creating a pool, submitting one 2ms computation, and shutting it down immediately wastes thread startup/teardown cost. Use a service/application-scoped pool or a sequential call.
 
-### 32.2. Thời gian sống quá dài
+### 32.2. Too Long a Lifetime
 
-Nếu một private pool vẫn sống sau khi toàn component đã dừng, đó có thể là leak. Owner phải có cleanup hook, test lifecycle và logs.
+If a private pool stays alive after its owning component stops, that is a leak. Owners need cleanup hooks, lifecycle tests, and logging.
 
-### 32.3. Dùng chung quá mức
+### 32.3. Excessive Sharing
 
-Một pool JVM-wide cho mọi tác vụ CPU/I/O không chắc phù hợp nếu workload khác biệt. Quyền sở hữu tập trung phải đi kèm phân loại workload và capacity planning.
+One JVM-wide pool for every CPU and I/O task is unlikely to fit well when workloads vary. Centralized ownership must come with workload classification and capacity planning.
 
-## 33. Xử lý interruption của owner thread
+## 33. Handling Interruption of the Owner Thread
 
-`awaitTermination` ném `InterruptedException` khi caller bị interrupt. Nếu phương thức dọn dẹp muốn trả về mà không ném exception, một pattern phổ biến:
+`awaitTermination` throws `InterruptedException` if the caller is interrupted. If a cleanup method must return without throwing:
 
 ```java
 try {
@@ -1306,237 +1306,237 @@ try {
 }
 ```
 
-Đây là mảnh minh họa. Nó **không** đợi lần thứ hai sau forced shutdown; production shutdown policy cần theo dõi termination và báo trạng thái không hoàn tất. Việc khôi phục interrupt flag bảo vệ tín hiệu hủy của caller.
+This is an illustrative snippet. It **does not** wait a second time after forced shutdown; production shutdown policies should track termination and report incomplete stops. Restoring the interrupt flag preserves the caller's cancellation signal.
 
-### 33.1. Không nuốt interrupt
+### 33.1. Never Swallow Interrupts
 
-`catch (InterruptedException e) { }` làm mất yêu cầu hủy, có thể khiến ứng dụng không kết thúc đúng hạn. Nếu không propagate, ít nhất phải khôi phục interrupt status và thực thi cancellation policy.
+`catch (InterruptedException e) { }` drops the cancellation signal and can keep the application from exiting on time. When not propagating, at least restore interrupt status and execute the cancellation policy.
 
-### 33.2. Không giải phóng tài nguyên phụ thuộc quá sớm
+### 33.2. Never Release Dependent Resources Too Early
 
-Nếu tasks còn đang dùng file handle/database session/byte buffer, owner không thể đóng các tài nguyên này một cách tùy tiện ngay khi gọi `shutdownNow()`. Cần cân nhắc tính nhất quán và thứ tự cleanup.
+If tasks still use file handles, database sessions, or byte buffers, the owner cannot arbitrarily close those resources right after calling `shutdownNow()`. Consider consistency and cleanup order.
 
-### 33.3. Exception từ cleanup cần được báo
+### 33.3. Cleanup Exceptions Must Be Reported
 
-Nếu `awaitTermination` không kết thúc, đừng tự ghi “shutdown successful”. Có thể ghi trạng thái partial shutdown, cảnh báo và giữ diagnostic data. Trường hợp thực tế có thể cần orchestration/hard stop của cả process, tùy nghiệp vụ.
+If `awaitTermination` fails to finish, never log "shutdown successful." Record partial shutdown state, alert, and preserve diagnostic data. Real incidents may require process-level orchestration/hard stop depending on business rules.
 
-## 34. Failure và cancellation trong một shared pool
+## 34. Failures and Cancellation Inside a Shared Pool
 
-Một service có thể thất bại, nhưng pool vẫn phục vụ service khác. Hãy phân biệt:
+One service may fail while the pool keeps serving another. Distinguish:
 
-- **Task failure:** một Future exceptional, xử lý ở job level.
-- **Service failure:** service ngừng nhận jobs, báo owner; pool có thể còn.
-- **Pool failure/lifecycle stop:** owner chủ động shutdown pool, các producers phải dừng.
-- **Application stop:** các modules, network, scheduler và pool dừng theo dependency order.
-- **Process failure:** JVM crash; không có bảo đảm shutdown hooks luôn chạy.
+- **Task failure:** one exceptional Future, handled at the job level.
+- **Service failure:** service stops accepting jobs and notifies owner; pool may stay alive.
+- **Pool failure/lifecycle stop:** owner proactively shuts down pool; producers must stop.
+- **Application stop:** modules, networking, schedulers, and pools stop in dependency order.
+- **Process failure:** JVM crash; shutdown hooks are not guaranteed to run.
 
-### 34.1. Không làm global recovery trong một task
+### 34.1. Do Not Perform Global Recovery Inside One Task
 
-Một task catching exception không nên gọi `ForkJoinPool.commonPool().shutdownNow()` hoặc đóng shared pool. Nó không sở hữu các resources đó.
+A task catching an exception must never call `ForkJoinPool.commonPool().shutdownNow()` or close a shared pool. It does not own those resources.
 
-### 34.2. Yêu cầu idempotency khi retry
+### 34.2. Require Idempotency on Retries
 
-Nếu task nửa chừng đã ghi state rồi bị cancel hoặc executor shutdown, retry có thể lặp side effects. Owner/caller phải thiết kế idempotency keys, transaction boundaries hoặc compensation.
+If a task partially wrote state before being cancelled or the executor shut down, retrying can duplicate side effects. Owners/callers must design idempotency keys, transaction boundaries, or compensation.
 
-### 34.3. Không xem cancel(true) là ngắt tức thì
+### 34.3. Do Not Treat cancel(true) as Immediate Interruption
 
-`ForkJoinTask.cancel` không bảo đảm CPU task đang chạy bị interrupt giống mọi implementation của `FutureTask`. Đừng xây correctness trên việc chắc chắn không còn side effects sau `cancel(true)`.
+`ForkJoinTask.cancel` does not guarantee interrupting a running CPU task like every `FutureTask` implementation. Never base correctness on assuming zero side effects remain after `cancel(true)`.
 
-## 35. CommonPool và application startup/shutdown
+## 35. CommonPool and Application Startup/Shutdown
 
-Trong một ứng dụng lớn, shared common pool là resource global JVM-level. Bạn có thể dùng nó cho việc phù hợp, nhưng không điều khiển lifecycle tùy ý.
+In a large application, the shared common pool is a JVM-level global resource. You can use it for appropriate work, yet cannot dictate its lifecycle arbitrarily.
 
-**Khuyến nghị:**
+**Recommendations:**
 
-- Với thư viện, nhận `Executor` từ caller nếu cần isolation.
-- Nếu dùng commonPool mặc định, nói rõ vào API contract.
-- Không gọi `shutdown` hoặc `shutdownNow` từ library.
-- Chờ Futures của mình khi chúng quan trọng trước khi ứng dụng exit.
-- Quan sát common parallelism từ runtime nếu cần, không hardcode.
-- Tránh blocking lâu và code không phản ứng interruption trong common pool.
-- Không dùng `awaitTermination` của common pool như một cách đóng nó.
+- For libraries, accept an `Executor` from callers when isolation is needed.
+- If defaulting to `commonPool`, document it clearly in the API contract.
+- Never call `shutdown` or `shutdownNow` from a library.
+- Await your own critical Futures before the application exits.
+- Read common parallelism from runtime if needed rather than hardcoding.
+- Avoid long blocking and interrupt-insensitive code in the common pool.
+- Never use `awaitTermination` on the common pool as a way to close it.
 
-### 35.1. awaitQuiescence không chuyển quyền sở hữu
+### 35.1. awaitQuiescence Does Not Transfer Ownership
 
-`commonPool().awaitQuiescence(timeout,unit)` có thể giúp chờ trạng thái rảnh, nhưng không làm pool trở thành owned/private. Các modules khác có thể submit sau đó. Chờ “rảnh” không thay thế chờ **những Futures thuộc về module mình**.
+`commonPool().awaitQuiescence(timeout,unit)` helps await an idle state, yet does not make the pool private/owned. Other modules can submit right afterward. Waiting for "idle" is no substitute for awaiting **your module's own Futures**.
 
-### 35.2. ForkJoinPool.commonPool không nên là single point of truth cho mọi job
+### 35.2. ForkJoinPool.commonPool Should Not Be the Single Source of Truth for Jobs
 
-Nếu cần audit/business tracking, lưu job IDs và outcomes ở tầng application. Pool metrics/task queues không phải persisted job scheduler đáng tin.
+When auditing or business tracking is required, store job IDs and outcomes at the application layer. Pool metrics and task queues are not a reliable persisted job scheduler.
 
-## 36. Bảng kiểm tra Java 17: 10 chương trình đã chạy
+## 36. Java 17 Verification Table: 10 Executed Programs
 
-| Chương trình | Contract kiểm tra | Kết quả đáng chú ý |
+| Program | Contract Verified | Key Outcome |
 | --- | --- | --- |
-| `OwnedLifecycleDemo` | Owner gọi shutdown + await | result42, terminated=true, rejectNew=true |
-| `BorrowedPoolDemo` | Borrower.close không shutdown pool | square36, ownerFollowup7 |
-| `SharedPoolCoordinatorDemo` | Hai modules dùng pool ứng dụng | sum23, sharedInstance=true |
-| `AwaitTerminationDemo` | Task chưa xong làm await false | false trước release, true sau |
-| `ShutdownNowContractDemo` | FJP shutdownNow trả empty list | returnedListEmpty=true, task handles done |
-| `FailureIsolationDemo` | Task fail không tự giết pool | cause true, followup42 |
-| `CommonPoolBorrowingDemo` | Mượn common pool, không shutdown | answer42, commonNotShutdown=true |
-| `ExplicitCompletableFutureDemo` | CF stages dùng explicit owner pool | pipeline42, pool sống đến owner close |
-| `AutoCloseableOwnerDemo` | Java17 app wrapper sở hữu và close | result49, idempotent close |
-| `CancellationOwnershipDemo` | Cancel task khác shutdown pool | cancelled true, pool still open |
+| `OwnedLifecycleDemo` | Owner calls shutdown + await | result42, terminated=true, rejectNew=true |
+| `BorrowedPoolDemo` | Borrower.close does not shut down pool | square36, ownerFollowup7 |
+| `SharedPoolCoordinatorDemo` | Two modules share application pool | sum23, sharedInstance=true |
+| `AwaitTerminationDemo` | Unfinished task causes await false | false before release, true after |
+| `ShutdownNowContractDemo` | FJP shutdownNow returns empty list | returnedListEmpty=true, task handles done |
+| `FailureIsolationDemo` | Failed task does not kill pool | cause true, followup42 |
+| `CommonPoolBorrowingDemo` | Borrow common pool without shutdown | answer42, commonNotShutdown=true |
+| `ExplicitCompletableFutureDemo` | CF stages use explicit owner pool | pipeline42, pool lives until owner closes |
+| `AutoCloseableOwnerDemo` | Java 17 app wrapper owns and closes | result49, idempotent close |
+| `CancellationOwnershipDemo` | Cancelling task differs from shutting down pool | cancelled true, pool still open |
 
-Các ví dụ được biên dịch bằng `javac --release 17 -encoding UTF-8` và chạy trên JDK hiện đại, không cần Internet, không sửa tài nguyên hệ thống khác. Với lifecycle, mọi deadline là **giới hạn minh họa cho kiểm thử**, không phải yêu cầu các hệ thống production đều phải chờ 5 giây.
+Examples were compiled with `javac --release 17 -encoding UTF-8` and run on a modern JDK without Internet access or touching external system resources. For lifecycles, all deadlines are **illustrative test bounds**, not a rule that every production system should wait 5 seconds.
 
-### 36.1. Vì sao không assert exact worker count?
+### 36.1. Why Not Assert Exact Worker Counts?
 
-Number of worker threads, steal counts, actual schedules và task execution order có thể thay đổi theo OS, machine/JVM. Bài kiểm tra assertion **ownership và results**, không giả định scheduler tạo đủ workers cụ thể.
+Number of worker threads, steal counts, actual schedules, and task execution order vary by OS, hardware, and JVM. Tests assert **ownership and results**, without assuming the scheduler spawns a specific worker count.
 
-## 37. Những anti-pattern cần tránh
+## 37. Anti-Patterns to Avoid
 
-1. **Service chỉ nhận pool từ constructor mà gọi shutdown trong close.** Nó không sở hữu pool.
-2. **HTTP request tạo pool mới nhưng không shutdown.** Leak.
-3. **Một module ngừng hoạt động nên shutdown commonPool.** Sai scope ownership.
-4. **Chỉ đợi Future rồi nghĩ pool đã terminated.** Future completion khác pool lifecycle.
-5. **Gọi shutdown rồi tiếp tục submit cleanup tasks.** Submit bị từ chối.
-6. **Gọi shutdownNow để rollback side effects.** Cancellation không rollback.
-7. **Dùng danh sách trả về của ForkJoinPool.shutdownNow làm danh sách pending jobs.** API trả empty list.
-8. **Giả định cancel(true) chắc chắn interrupt worker.** Không có bảo đảm tổng quát.
-9. **Coi isDone=true là task thành công.** Cancel/failed cũng done.
-10. **Coi isShutdown=true nghĩa mọi workers xong.** Cần isTerminated/awaitTermination.
-11. **Coi isQuiescent=true nghĩa pool đóng.** Pool có thể vẫn accept tasks.
-12. **Gọi awaitTermination trước shutdown để chờ một Future.** Sai mục đích.
-13. **Không kiểm kết quả awaitTermination.** Có thể không dừng đúng hạn.
-14. **Nuốt InterruptedException.** Mất tín hiệu hủy.
-15. **Không điều phối submit-vs-shutdown.** Race và RejectedExecutionException.
-16. **Mở private pool per request cho CPU task cực nhỏ.** Overhead.
-17. **Mỗi module cấu hình parallelism bằng số cores rồi chạy đồng thời.** Oversubscription.
-18. **Cho blocking network/database workloads vào FJP CPU shared.** Starvation.
-19. **Giữ lock trong khi join task cần lock.** Deadlock.
-20. **Dùng thread names để xác định quyền ownership.** Không hợp lệ.
-21. **Quên await business Futures khi app exit.** Có thể mất kết quả.
-22. **Đóng file/DB resources trước khi tasks ngừng dùng.** Race dữ liệu.
-23. **Đặt ForkJoinPool trực tiếp vào try-with-resources với --release17.** Không có AutoCloseable ở Java17.
-24. **Dùng wrapper AutoCloseable rồi close cả injected pool.** Vẫn vi phạm ownership.
-25. **Gọi close wrapper từ chính worker pool cần đợi.** Có thể tự chờ/deadlock.
-26. **Assume CompletableFuture completed thì executor tự shutdown.** Không.
-27. **Quên truyền executor ở một async stage khi muốn isolation.** Stage dùng default.
-28. **Coi common pool parallelism là hằng số cố định.** JVM/env configurable.
-29. **Dựa vào metrics getStealCount để đếm job đã commit.** Chỉ metric ước lượng.
-30. **Kết luận force shutdown thành công dù awaitTermination trả false.** Chưa hoàn tất.
+1. **A service receiving a pool via constructor calls shutdown in close.** It does not own the pool.
+2. **An HTTP request creates a new pool without shutting it down.** Leak.
+3. **One module shuts down, so it shuts down `commonPool`.** Wrong ownership scope.
+4. **Waiting for a Future and assuming the pool terminated.** Future completion differs from pool lifecycle.
+5. **Calling shutdown and then submitting cleanup tasks.** Submissions get rejected.
+6. **Calling `shutdownNow` to roll back side effects.** Cancellation does not roll back.
+7. **Treating `ForkJoinPool.shutdownNow`'s return list as pending jobs.** The API returns an empty list.
+8. **Assuming `cancel(true)` definitely interrupts workers.** No general guarantee.
+9. **Treating `isDone=true` as task success.** Cancelled/failed tasks are also done.
+10. **Treating `isShutdown=true` as all workers done.** Check `isTerminated`/`awaitTermination`.
+11. **Treating `isQuiescent=true` as pool closed.** The pool may still accept tasks.
+12. **Calling `awaitTermination` before shutdown to wait for a Future.** Wrong tool.
+13. **Ignoring `awaitTermination`'s return value.** It may not have stopped on time.
+14. **Swallowing `InterruptedException`.** Loses the cancellation signal.
+15. **Not coordinating submit-vs-shutdown.** Races and `RejectedExecutionException`.
+16. **Opening a private pool per request for tiny CPU tasks.** Overhead.
+17. **Every module setting parallelism equal to core count and running concurrently.** Oversubscription.
+18. **Putting blocking network/DB workloads into shared CPU FJP.** Starvation.
+19. **Holding a lock while joining a task needing that lock.** Deadlock.
+20. **Using thread names to determine ownership.** Invalid.
+21. **Forgetting to await business Futures at app exit.** Results can be lost.
+22. **Closing file/DB resources before tasks stop using them.** Data race.
+23. **Putting `ForkJoinPool` directly in try-with-resources with `--release 17`.** No `AutoCloseable` in Java 17.
+24. **Using an `AutoCloseable` wrapper to close an externally injected pool.** Still violates ownership.
+25. **Calling wrapper close from a worker of the pool being awaited.** Self-wait/deadlock risk.
+26. **Assuming `CompletableFuture` completion auto-shuts down its executor.** No.
+27. **Omitting executor on one async stage when isolation is desired.** Stage falls back to default.
+28. **Treating common pool parallelism as a fixed constant.** JVM/environment-configurable.
+29. **Using `getStealCount` to count committed jobs.** Only an estimate metric.
+30. **Declaring forced shutdown succeeded despite `awaitTermination` returning false.** Incomplete.
 
-## 38. Bài tập và đáp án gợi ý
+## 38. Exercises and Suggested Answers
 
-**Bài 1.** Một module nhận `ForkJoinPool` từ DI container. Ai shutdown? **Container/application owner**, không phải module.
+**Exercise 1.** A module receives a `ForkJoinPool` from a DI container. Who shuts it down? **Container/application owner**, not the module.
 
-**Bài 2.** Một service tự tạo private pool trong constructor. Ai shutdown? **Service** khi lifecycle kết thúc.
+**Exercise 2.** A service creates its own private pool in its constructor. Who shuts it down? **The service** when its lifecycle ends.
 
-**Bài 3.** Hai modules A và B dùng một pool. A đã xong, B còn task. A được gọi shutdown không? **Không**.
+**Exercise 3.** Modules A and B share one pool. A finishes while B still has tasks. Can A call shutdown? **No**.
 
-**Bài 4.** Common pool có ai sở hữu? **JVM runtime**; library không shutdown.
+**Exercise 4.** Who owns the common pool? **The JVM runtime**; libraries never shut it down.
 
-**Bài 5.** `pool.shutdown()` có block cho đến khi tasks xong? **Không**, dùng awaitTermination/Futures.
+**Exercise 5.** Does `pool.shutdown()` block until tasks finish? **No**, use `awaitTermination`/Futures.
 
-**Bài 6.** `pool.isShutdown() == true` có chứng minh tasks hoàn tất? **Không**.
+**Exercise 6.** Does `pool.isShutdown() == true` prove tasks completed? **No**.
 
-**Bài 7.** `pool.isTerminated() == true` có thể xảy ra trước shutdown không? **Không**, cần shutdown trước.
+**Exercise 7.** Can `pool.isTerminated() == true` happen before shutdown? **No**, shutdown is required first.
 
-**Bài 8.** `pool.isQuiescent()==true` có thể vẫn nhận task mới? **Có**, nếu pool chưa shutdown.
+**Exercise 8.** Can `pool.isQuiescent()==true` still accept new tasks? **Yes**, if the pool has not been shut down.
 
-**Bài 9.** `awaitTermination(10,SECONDS)` trả false nghĩa là gì? **Chưa terminated trước deadline**.
+**Exercise 9.** What does `awaitTermination(10,SECONDS)` returning false mean? **Not yet terminated before the deadline**.
 
-**Bài 10.** `shutdownNow()` của ForkJoinPool trả list rỗng, nghĩa là trước đó không có queued jobs? **Không**.
+**Exercise 10.** `ForkJoinPool.shutdownNow()` returns an empty list — does that mean there were no queued jobs? **No**.
 
-**Bài 11.** Một task failed với RuntimeException, owner bắt buộc shutdown cả pool? **Không**, tùy business policy.
+**Exercise 11.** One task fails with a `RuntimeException` — must the owner shut down the entire pool? **No**, depends on business policy.
 
-**Bài 12.** Module đang dùng pool shared nhận `RejectedExecutionException` khi shutdown? **Báo service stopping/cancel theo policy**, không giả success.
+**Exercise 12.** A module using a shared pool receives `RejectedExecutionException` during shutdown — what should it do? **Report service stopping/cancelled per policy**, never fake success.
 
-**Bài 13.** Vì sao precheck `!isShutdown()` không đảm bảo submit thành công? **Race giữa check và submit**.
+**Exercise 13.** Why does pre-checking `!isShutdown()` not guarantee submission succeeds? **Race between the check and submit**.
 
-**Bài 14.** Sau pool shutdown, muốn tiếp tục dùng cho đợt jobs mới, gọi restart() được không? **Không**, tạo pool instance mới.
+**Exercise 14.** After pool shutdown, to keep running new job batches, can you call `restart()`? **No**, create a new pool instance.
 
-**Bài 15.** Request bị timeout, có nên shutdown pool ứng dụng? **Không**, quản lý task handle và job cancellation.
+**Exercise 15.** A request times out — should you shut down the application pool? **No**, manage the task handle and job cancellation.
 
-**Bài 16.** Task `cancel(true)` có chắc chắn ngừng ngay mọi side effects? **Không**.
+**Exercise 16.** Does `task.cancel(true)` guarantee immediately stopping all side effects? **No**.
 
-**Bài 17.** ForkJoinTask isDone==true có luôn success? **Không**, có cancelled/exception.
+**Exercise 17.** Does `ForkJoinTask` `isDone==true` always mean success? **No**, could be cancelled or failed.
 
-**Bài 18.** CompletableFuture stage xong có tự đóng executor được truyền vào không? **Không**.
+**Exercise 18.** Does a completed `CompletableFuture` stage automatically close the passed executor? **No**.
 
-**Bài 19.** CompletableFuture chain có stage không truyền executor, có chắc mọi stage đều vào private pool ban đầu? **Không**.
+**Exercise 19.** A `CompletableFuture` chain omits the executor on one stage — is every stage guaranteed to run on the initial private pool? **No**.
 
-**Bài 20.** Một library chỉ cần execute(Runnable), nên nhận kiểu gì để hạn chế quyền? **Executor** hoặc interface tối thiểu.
+**Exercise 20.** A library only needs `execute(Runnable)` — what type should it accept to restrict authority? **`Executor`** or a minimal interface.
 
-**Bài 21.** `try(ForkJoinPool p = new ForkJoinPool(2))` có dùng được với --release17? **Không**.
+**Exercise 21.** Does `try(ForkJoinPool p = new ForkJoinPool(2))` work with `--release 17`? **No**.
 
-**Bài 22.** `try(OwnedService owner = ...)` khi OwnedService tự implements AutoCloseable có dùng được ở Java17? **Có**.
+**Exercise 22.** Does `try(OwnedService owner = ...)` work in Java 17 when `OwnedService` implements `AutoCloseable`? **Yes**.
 
-**Bài 23.** AutoCloseable wrapper có thể đóng pool được inject từ ngoài không? **Không**, trừ khi ownership được chuyển giao rõ ràng và độc quyền.
+**Exercise 23.** Can an `AutoCloseable` wrapper close an externally injected pool? **No**, unless ownership was explicitly and exclusively transferred.
 
-**Bài 24.** Khi wrapper.close bị gọi hai lần, muốn bảo đảm cleanup chạy một lần dùng gì? **AtomicBoolean/CAS hoặc đồng bộ lifecycle**.
+**Exercise 24.** When `wrapper.close` is called twice, what ensures cleanup runs only once? **`AtomicBoolean`/CAS or lifecycle synchronization**.
 
-**Bài 25.** AtomicBoolean đủ loại bỏ race giữa submit và close không? **Không**; phải chấp nhận/có protocol cho RejectedExecutionException.
+**Exercise 25.** Is `AtomicBoolean` enough to eliminate the race between `submit` and `close`? **No**; you must still accept/handle `RejectedExecutionException`.
 
-**Bài 26.** Có nên close pool từ một task đang chạy trên chính pool đó? **Không**, có thể chờ chính nó.
+**Exercise 26.** Should you close a pool from a task running on that same pool? **No**, it may wait on itself.
 
-**Bài 27.** Vì sao không lấy `getStealCount` làm số jobs hoàn tất? **Chỉ đo work-stealing, là estimate**.
+**Exercise 27.** Why not use `getStealCount` as completed job count? **It only measures work-stealing and is an estimate**.
 
-**Bài 28.** Common pool awaitTermination có thể dùng để đợi nó terminate trước JVM exit? **Không**, common pool không terminate thông thường; method trả false.
+**Exercise 28.** Can common pool `awaitTermination` wait for it to terminate before JVM exit? **No**, the common pool does not terminate normally; the method returns false.
 
-**Bài 29.** Dùng commonPool cho blocking I/O trong thư viện có thể ảnh hưởng ai? **Những users khác của common pool**.
+**Exercise 29.** Using `commonPool` for blocking I/O in a library can impact whom? **All other users of the common pool**.
 
-**Bài 30.** Vòng đời shutdown hợp lý cho server là gì? **Stop ingress → stop producers → drain tasks → owner shutdown → await → escalate nếu cần**.
+**Exercise 30.** What is a sensible shutdown lifecycle for a server? **Stop ingress → stop producers → drain tasks → owner shutdown → await → escalate if needed**.
 
-**Bài 31.** Nếu worker vẫn đang giữ file handle, có nên force-close file ngay sau shutdownNow không? **Không nếu cần correctness**; phải quản lý outstanding task và resource order.
+**Exercise 31.** If a worker still holds a file handle, should you force-close the file immediately after `shutdownNow`? **Not if correctness matters**; manage outstanding tasks and resource order.
 
-**Bài 32.** Một component có quyền hủy Future của chính nó nhưng không quyền shutdown pool, có mâu thuẫn không? **Không**, hai scope khác nhau.
+**Exercise 32.** A component can cancel its own Future yet cannot shut down the pool — is that contradictory? **No**, those are two different scopes.
 
-**Bài 33.** Vì sao pool per-request không phải mặc định tốt? **Worker startup/GC/resource overhead, khó lifecycle, có nguy cơ leak**.
+**Exercise 33.** Why is a per-request pool rarely a good default? **Worker startup/GC/resource overhead, hard lifecycle, leak risk**.
 
-**Bài 34.** Cần xác nhận business result của task thất bại, nhìn gì? **Future.get cause/isCompletedNormally/getException hoặc outcome app**, không chỉ pool metrics.
+**Exercise 34.** To verify a failed task's business result, what should you inspect? **`Future.get` cause / `isCompletedNormally` / `getException` or app outcome**, not just pool metrics.
 
-**Bài 35.** Java 19 có ExecutorService.close có nghĩa nên tự động đóng commonPool? **Không**, ownership vẫn quyết định quyền dọn.**
+**Exercise 35.** Java 19 adding `ExecutorService.close` means `commonPool` should be closed automatically? **No**, ownership still dictates cleanup authority.
 
-## 39. Checklist triển khai
+## 39. Implementation Checklist
 
-- [ ] Biết pool là owned/private, borrowed/injected, application-shared hay common.
-- [ ] Có một owner chịu trách nhiệm lifecycle cho private/shared custom pool.
-- [ ] Borrowers không shutdown pool nhận từ bên ngoài.
-- [ ] Common pool không bị application/library shutdown.
-- [ ] Pool lifetime bao trùm tất cả dependent services và jobs.
-- [ ] Có cơ chế dừng nhận requests mới trước khi shutdown.
-- [ ] Có protocol dừng producers trước khi pool không nhận submissions.
-- [ ] Tracked futures/jobs có outcome rõ và deadline.
-- [ ] Coi RejectedExecutionException là lifecycle error hợp lệ.
-- [ ] Không sử dụng precheck isShutdown làm bảo đảm submit atomic.
-- [ ] Private pool gọi shutdown rồi awaitTermination.
-- [ ] Kết quả awaitTermination false được báo/giải quyết đúng.
-- [ ] Có bounded escalation/cancellation policy nếu tasks không dừng.
-- [ ] Không hiểu shutdownNow trả empty list là không có work.
-- [ ] Không dùng shutdownNow làm rollback business side effects.
-- [ ] Không close resource mà tasks còn dùng trước khi tasks xong.
-- [ ] Không close pool từ trong task của chính pool.
-- [ ] Không nhầm isShutdown, isTerminated, isQuiescent.
-- [ ] Không coi Future completion là pool terminated.
-- [ ] Không coi isDone là result success.
-- [ ] Task cancellation không bị hiểu là shutdown pool.
-- [ ] Tôn trọng InterruptedException và khôi phục flag khi policy cần.
-- [ ] Tác vụ blocking không làm nghẽn shared CPU pool.
-- [ ] Không tạo pool per request nếu không thực sự cần.
-- [ ] Config parallelism dựa trên tổng CPU budget và workload.
-- [ ] CompletableFuture async stages truyền executor rõ khi cần isolation.
-- [ ] Metrics dùng để quan sát, không làm business ground truth.
-- [ ] Nếu dùng AutoCloseable ở Java17, đó là **owner wrapper tự định nghĩa**.
-- [ ] Không viết code dựa vào ExecutorService.close khi target --release17.
-- [ ] Có tests cho owner close, borrower close, shared modules và failure.
-- [ ] Có tests deterministic về pending task khi shutdown/await.
-- [ ] Tài liệu API giữ đúng Java 17+ và phân biệt Java 19 enhancement.
+- [ ] Identify whether the pool is owned/private, borrowed/injected, application-shared, or common.
+- [ ] Assign one clear lifecycle owner for private/shared custom pools.
+- [ ] Borrowers never shut down externally provided pools.
+- [ ] Common pool is never shut down by an application or library.
+- [ ] Pool lifetime spans all dependent services and jobs.
+- [ ] Mechanism exists to stop accepting new requests prior to shutdown.
+- [ ] Protocol stops producers before the pool stops accepting submissions.
+- [ ] Tracked futures/jobs have clear outcomes and deadlines.
+- [ ] `RejectedExecutionException` is handled as a legitimate lifecycle error.
+- [ ] Pre-checking `isShutdown` is not treated as an atomic submission guarantee.
+- [ ] Private pools call `shutdown` followed by `awaitTermination`.
+- [ ] `awaitTermination` returning false is reported/handled properly.
+- [ ] Bounded escalation/cancellation policy exists when tasks fail to stop.
+- [ ] `shutdownNow` returning an empty list is never mistaken for no work remaining.
+- [ ] `shutdownNow` is never treated as rolling back business side effects.
+- [ ] Resources used by tasks are not closed before tasks finish.
+- [ ] Pool is never closed from inside one of its own tasks.
+- [ ] `isShutdown`, `isTerminated`, and `isQuiescent` are clearly distinguished.
+- [ ] Future completion is not confused with pool termination.
+- [ ] `isDone` is not mistaken for result success.
+- [ ] Task cancellation is not confused with shutting down the pool.
+- [ ] `InterruptedException` is respected and the flag restored when policy requires.
+- [ ] Blocking tasks do not stall a shared CPU pool.
+- [ ] Pools are not created per request unless genuinely justified.
+- [ ] Parallelism is configured against total CPU budget and workload.
+- [ ] `CompletableFuture` async stages pass an explicit executor when isolation is needed.
+- [ ] Metrics are used for observation, not as business ground truth.
+- [ ] If using `AutoCloseable` on Java 17, it is a **custom owner wrapper**.
+- [ ] Code targeting `--release 17` does not rely on `ExecutorService.close`.
+- [ ] Tests cover owner close, borrower close, shared modules, and failures.
+- [ ] Deterministic tests exist for pending tasks during shutdown/await.
+- [ ] API documentation stays accurate for Java 17+ and distinguishes Java 19 enhancements.
 
-## 40. Tài liệu chuẩn và nguồn đối chiếu
+## 40. Standard Documentation and References
 
-- [Java 17 `ForkJoinPool`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, common pool, shutdown/shutdownNow, awaitTermination, metrics và trạng thái.
-- [Java 17 `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): task submission, shutdown hai giai đoạn, awaitTermination và memory consistency.
-- [Java 19 `ExecutorService`](https://docs.oracle.com/en/java/javase/19/docs/api/java.base/java/util/concurrent/ExecutorService.html): `AutoCloseable`/`close()` bổ sung từ Java 19, để **phân biệt phiên bản**, không dùng nhầm với Java17.
+- [Java 17 `ForkJoinPool`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, common pool, shutdown/shutdownNow, awaitTermination, metrics, and states.
+- [Java 17 `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): task submission, two-phase shutdown, awaitTermination, and memory consistency.
+- [Java 19 `ExecutorService`](https://docs.oracle.com/en/java/javase/19/docs/api/java.base/java/util/concurrent/ExecutorService.html): `AutoCloseable`/`close()` added in Java 19, for **version distinction** rather than assuming availability in Java 17.
 - [Java 17 `ForkJoinTask`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): cancellation, join, task outcome.
 - [Java 17 `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, cancellation.
 - [Java 17 `CompletableFuture`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): default executor, explicit executor, async stages.
-- [Java 17 `RecursiveTask`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): fork/join tasks with result.
-- [Java 17 `ForkJoinPool.ManagedBlocker`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): managed blocking trong worker pool.
-- [Java 17 `RejectedExecutionException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RejectedExecutionException.html): submit bị từ chối sau shutdown hoặc do executor.
-- [Java 17 `AtomicBoolean`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): đóng wrapper theo hướng idempotent.
-- [Java 17 `TimeUnit`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): deadlines/awaitTermination.
+- [Java 17 `RecursiveTask`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): fork/join tasks with results.
+- [Java 17 `ForkJoinPool.ManagedBlocker`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): managed blocking inside a worker pool.
+- [Java 17 `RejectedExecutionException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RejectedExecutionException.html): submissions rejected after shutdown or by executor.
+- [Java 17 `AtomicBoolean`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): idempotent wrapper closing.
+- [Java 17 `TimeUnit`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): deadlines and `awaitTermination`.
 
-**Kết luận:** Với ForkJoinPool, **quyền sở hữu quyết định quyền shutdown**. Pool do component tự tạo thì component chịu trách nhiệm dừng producers, đợi futures, gọi `shutdown/awaitTermination` và xử lý tác vụ không kết thúc. Pool được mượn hoặc được chia sẻ thì borrower **không đóng**; `commonPool()` là tài nguyên JVM dùng chung. Trên Java 17, đừng nhầm `ForkJoinPool` với `AutoCloseable` từ các bản Java mới: nếu cần try-with-resources, hãy tự viết owner wrapper. Phân biệt hủy **một task** với shutdown **toàn pool**, xử lý race/rejection đúng và không dùng `shutdownNow` như rollback hoặc nguồn danh sách jobs chưa chạy.
+**Conclusion:** With `ForkJoinPool`, **ownership dictates shutdown authority**. When a component creates its own pool, that component is responsible for stopping producers, awaiting futures, calling `shutdown/awaitTermination`, and handling unfinished tasks. Borrowed or shared pools **must not be closed** by borrowers; `commonPool()` is a shared JVM resource. On Java 17, do not mistake `ForkJoinPool` for `AutoCloseable` from newer Java versions: if try-with-resources is desired, write an owner wrapper. Distinguish cancelling **a single task** from shutting down **the entire pool**, handle races/rejections properly, and never treat `shutdownNow` as rollback or as a source of unstarted job lists.

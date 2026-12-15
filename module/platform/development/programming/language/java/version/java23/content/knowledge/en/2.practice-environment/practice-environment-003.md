@@ -1,81 +1,81 @@
-# Chọn --release phù hợp với ngôn ngữ và API đích
+# Choosing the Right --release for Target Language and APIs
 
-> **Chương:** Môi trường thực hành — **JAVA_VERSION_JAVA23**. Bài học hướng dẫn dùng tùy chọn **`javac --release`** để chọn chính xác mức **ngôn ngữ, bytecode và Java platform API** mà chương trình được phép sử dụng. Trọng tâm là học Java 23 trên một JDK phù hợp, đồng thời xây dựng mã có khả năng biên dịch và chạy trên các JDK hiện hành mà không vô tình gọi API mới hơn môi trường triển khai.
+> **Chapter:** Practice Environment — **JAVA_VERSION_JAVA23**. This lesson shows how to use **`javac --release`** to select the exact **language level, bytecode version, and Java platform APIs** a program is allowed to use. The focus is learning Java 23 on an appropriate JDK while writing code that can compile and run on current JDKs without accidentally calling APIs newer than your deployment environment.
 
-**Cập nhật đến tháng 11/2026:** `--release` vẫn là cách **được Oracle khuyến nghị** để biên dịch cho những bản Java trước phiên bản compiler đang chạy; tài liệu `javac` của JDK 23 và JDK 27 tiếp tục mô tả rõ điều này. `--release 23` bảo vệ trước việc vô tình dùng API sau Java 23. Ngược lại, **JDK 23 không phải JDK mới nhất và không phải bản LTS hiện hành**: Oracle hiện có JDK 27, trong khi JDK 25 là bản LTS mới nhất. Khi chọn môi trường production cần chú ý chính sách hỗ trợ của vendor; chỉ target `23` khi yêu cầu tương thích thực sự cần Java 23. Nếu mức tối thiểu là JDK 21, nên biên dịch `--release 21`; nếu ứng dụng chỉ chạy trên JDK 25 hoặc 27, có thể đặt mức target tương ứng.
+**Updated through November 2026:** `--release` remains **Oracle's recommended way** to compile for Java versions older than the running compiler; both the JDK 23 and JDK 27 `javac` manuals describe this clearly. `--release 23` guards against accidentally calling post-Java 23 APIs. Conversely, **JDK 23 is neither the newest JDK nor the current LTS release**: Oracle now offers JDK 27, while JDK 25 is the latest LTS release. When choosing a production environment, verify vendor support policies; target `23` only when compatibility genuinely requires Java 23. If the minimum floor is JDK 21, compile with `--release 21`; if the application runs solely on JDK 25 or 27, set the matching target.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `--release N` kiểm soát **ba lớp**: quy tắc cú pháp, phiên bản class file và **API nền tảng** của Java N.
-2. Chọn `N` theo **JDK chạy tối thiểu** mà ứng dụng bắt buộc hỗ trợ, chứ không chỉ dựa vào JDK đang cài trên máy.
-3. Phân biệt `--release 23` với `--source 23 --target 23`, hiểu rủi ro **`NoSuchMethodError`** dù class file có major version hợp lệ.
-4. Biết `javac` của JDK quá cũ **không thể target release trong tương lai**.
-5. Dùng `javac --help` để kiểm tra dải release được hỗ trợ, thay vì giả định mọi JDK mới có thể nhắm mọi JDK cũ.
-6. Biên dịch và chạy một chương trình Java 23 dùng **những API đã ổn định**; kiểm tra bằng `javap -verbose`.
-7. Chủ động viết **negative test** chứng minh API `Process.waitFor(Duration)` mới ở JDK 24 không hợp lệ khi target Java 23.
-8. Biết giới hạn của `--release` đối với dependencies, reflection, native libraries, annotation processors và các hành vi runtime.
-9. Phân biệt tính năng **chuẩn** Java 23, Javadoc Markdown từ **JEP 467**, với tính năng **preview** cần toolchain/flag riêng.
-10. Thiết lập `maven.compiler.release` hoặc `options.release` trong Gradle và kiểm tra CI bằng nhiều JDK.
-11. Xử lý các thông báo `invalid target release`, `release version not supported`, `UnsupportedClassVersionError` và lỗi API không tồn tại.
-12. Thiết kế ma trận tương thích theo vòng đời support thực tế để tránh giữ Java runtime cũ chỉ vì một bài thực hành.
+1. Explain how `--release N` controls **three layers**: syntax rules, class-file version, and Java N's **platform APIs**.
+2. Choose `N` based on the **minimum runtime JDK** your application must support, rather than merely whatever JDK happens to be installed locally.
+3. Distinguish `--release 23` from `--source 23 --target 23`, and understand the risk of **`NoSuchMethodError`** even when the class file has a valid major version.
+4. Know why an older `javac` **cannot target a future release**.
+5. Use `javac --help` to inspect the supported release range instead of assuming every newer JDK supports every historical release.
+6. Compile and run a Java 23 program using **stabilized APIs** and inspect it with `javap -verbose`.
+7. Deliberately write a **negative test** proving `Process.waitFor(Duration)` introduced in JDK 24 is rejected when targeting Java 23.
+8. Know the limits of `--release` regarding dependencies, reflection, native libraries, annotation processors, and runtime behaviors.
+9. Distinguish **standard** Java 23 features, such as Markdown Javadoc from **JEP 467**, from **preview** features requiring dedicated toolchains and flags.
+10. Configure `maven.compiler.release` or `options.release` in Gradle and verify CI across multiple JDKs.
+11. Troubleshoot `invalid target release`, `release version not supported`, `UnsupportedClassVersionError`, and missing-API errors.
+12. Design a compatibility matrix aligned with actual support lifecycles to avoid retaining an obsolete Java runtime just for a lab exercise.
 
-**Điều kiện:** Có quyền sử dụng `javac`, `java`, `javap` từ một JDK. Để minh họa `--release 23`, dùng **JDK 23 hoặc JDK mới hơn có hỗ trợ target 23**; JDK 25/27 thường là lựa chọn phù hợp cho quá trình học và kiểm thử hiện nay. Không cần thư viện ngoài, Gradle hoặc Maven để chạy ví dụ cơ bản.
+**Prerequisites:** Access to `javac`, `java`, and `javap` from a JDK. To demonstrate `--release 23`, use **JDK 23 or a newer JDK supporting target 23**; JDK 25/27 are typically suitable choices for learning and testing today. No external libraries, Gradle, or Maven are needed for the core examples.
 
-## 2. Phân biệt bốn phiên bản thường bị nhầm
+## 2. Four Versions That Are Frequently Confused
 
-Khi phát triển Java, cùng một máy có thể liên quan đến **bốn** phiên bản khác nhau:
+When developing Java, a single machine may involve **four** distinct versions:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Compiler JDK** | `javac 27` | Công cụ thực sự biên dịch source; quyết định tập `--release` mà compiler nhận |
-| **Source/language level** | `23` | Quy tắc cú pháp Java được chấp nhận |
-| **Platform API level** | `23` | Các lớp/phương thức/constructor Java SE và JDK API **được công bố ở bản 23** mà source được phép gọi |
-| **Runtime JDK** | `java 23`, `java 25` hoặc `java 27` | JVM thực sự chạy bytecode và cung cấp thư viện ở thời điểm triển khai |
+| **Compiler JDK** | `javac 27` | Tool actually compiling the source; determines the set of `--release` values accepted |
+| **Source/language level** | `23` | Java syntax rules accepted |
+| **Platform API level** | `23` | Java SE and JDK classes/methods/constructors **published in release 23** that source code may call |
+| **Runtime JDK** | `java 23`, `java 25`, or `java 27` | JVM actually executing bytecode and providing libraries at deployment time |
 
-**Điều cần tránh:** Trên máy cài JDK 27, viết `javac MyApp.java` rồi cho rằng ứng dụng chắc chắn chạy được trên Java 23. Mặc định compiler thường nhắm **phiên bản hiện tại** khi không có `--release`.
+**Common pitfall:** Running `javac MyApp.java` on a machine with JDK 27 and assuming the result will run on Java 23. Without `--release`, the compiler typically defaults to the **current release**.
 
 ~~~mermaid
 flowchart TD
-    A["JDK dùng để biên dịch<br/>ví dụ javac 27"] --> B["javac --release 23"]
-    B --> C["Cú pháp Java <= 23"]
-    B --> D["API nền tảng tồn tại trong Java 23"]
-    B --> E["Class file target Java 23<br/>major version 67"]
+    A["JDK used for compilation<br/>e.g. javac 27"] --> B["javac --release 23"]
+    B --> C["Java <= 23 syntax"]
+    B --> D["Platform APIs present in Java 23"]
+    B --> E["Java 23 class-file target<br/>major version 67"]
     C --> F["Artifact"]
     D --> F
     E --> F
-    F --> G["Test trên JDK tối thiểu 23"]
-    G --> H["Test tiếp trên JDK triển khai hiện hành"]
+    F --> G["Test on minimum JDK 23"]
+    G --> H["Test on current deployment JDK"]
 ~~~
 
-Sơ đồ là mô hình lựa chọn **mức tương thích biên dịch**; nó không có nghĩa một binary dùng Java 23 API sẽ **tự động** hoạt động trong mọi JDK mới hơn mà không kiểm thử, đặc biệt khi có APIs bị loại, modules, native libraries hoặc dependencies.
+This diagram illustrates selecting a **compilation compatibility level**; it does not mean a binary using Java 23 APIs will **automatically** work on every newer JDK without testing, especially when removed APIs, modules, native libraries, or dependencies are involved.
 
-### Khi nào chọn release 23?
+### When Should You Choose Release 23?
 
-- Bạn cần **hỗ trợ chạy trên runtime JDK 23** và muốn ngăn source vô tình sử dụng API Java 24+.
-- Bạn đang xây tài liệu/thư viện mô tả API **Java 23 đã chuẩn hóa**, không muốn ví dụ phụ thuộc JDK mới hơn.
-- Bạn muốn **so sánh bài học Java 23 và Java 24** bằng các ca compile âm/dương có thể tái lập.
+- You need to **support running on a JDK 23 runtime** and want to prevent source code from accidentally calling Java 24+ APIs.
+- You are building documentation or a library describing **standardized Java 23 APIs** and do not want examples depending on newer JDKs.
+- You want to **compare Java 23 and Java 24 lessons** using reproducible positive and negative compilation cases.
 
-Nếu ứng dụng bắt buộc chạy trên **JDK 21**, chọn `--release 21` thay vì `23`. Nếu ứng dụng triển khai mới trên JDK 25 LTS, không cần đặt `--release 23` chỉ vì dự án đã từng học Java 23.
+If your application must run on **JDK 21**, choose `--release 21` instead of `23`. If a new application deploys on JDK 25 LTS, do not force `--release 23` just because the project previously studied Java 23.
 
-## 3. Hợp đồng của javac --release
+## 3. Contract of javac --release
 
-Cú pháp:
+Syntax:
 
 ~~~shell
 javac --release 23 Example.java
 ~~~
 
-Theo Oracle `javac` manual, `--release N` thực hiện **ba việc cùng lúc**:
+Per the Oracle `javac` manual, `--release N` performs **three things together**:
 
-1. Biên dịch theo **Java language rules** của bản N, không cho sử dụng cấu trúc cú pháp chỉ xuất hiện sau bản N.
-2. Tạo `.class` nhắm **class-file version** của Java N.
-3. Kiểm tra source dựa trên **API Java SE và JDK đã được xuất/công bố cho bản N**, không tự sử dụng API mới của compiler JDK.
+1. Compiles according to the **Java language rules** of release N, disallowing syntax introduced after N.
+2. Produces `.class` files targeting Java N's **class-file version**.
+3. Checks source code against the **publicly exported Java SE and JDK APIs for release N**, rather than the compiler JDK's newer APIs.
 
-Đây là khác biệt chính so với cách chỉ đặt `-source` và `-target`.
+This is the key difference from setting only `-source` and `-target`.
 
-### Kiểm tra phiên bản hỗ trợ
+### Checking Supported Releases
 
 ~~~shell
 java --version
@@ -83,89 +83,89 @@ javac --version
 javac --help
 ~~~
 
-Phần trợ giúp của `javac` mô tả `--release` và **những version target thực sự được compiler hỗ trợ**. Một compiler JDK 23 **không thể** dùng `--release 24` hoặc `--release 27`. Compiler mới thường hỗ trợ một số bản trước đó, **không phải vô hạn mọi phiên bản trong lịch sử**: đừng hard-code giả định `--release 8` luôn còn được hỗ trợ trong mọi JDK tương lai.
+The `javac` help output documents `--release` and the **target versions actually supported by that compiler**. A JDK 23 compiler **cannot** use `--release 24` or `--release 27`. Newer compilers support a range of earlier releases, **not every historical version indefinitely**: do not hardcode an assumption that `--release 8` will remain supported in all future JDKs.
 
-**Không kết hợp `--release` với `--source` hoặc `--target` trong cùng lời gọi**: tài liệu `javac` quy định hai cách cấu hình đó không được dùng cùng nhau.
+**Do not combine `--release` with `--source` or `--target` in the same invocation**: the `javac` manual specifies that these two configuration styles cannot be used together.
 
-### API nền tảng không đồng nghĩa mọi dependency
+### Platform APIs Do Not Guarantee All Dependencies
 
-`--release 23` kiểm soát **API nền tảng Java**, không tự xác minh toàn bộ các thư viện bên thứ ba bạn có trong `-classpath` hoặc `--module-path`. Một JAR từ thư viện có thể:
+`--release 23` restricts the **Java platform APIs**, not third-party libraries on your `-classpath` or `--module-path`. A library JAR can still:
 
-- Được biên dịch với class-file target quá mới.
-- Dùng Java 24+ API ở trong implementation.
-- Dựa vào native libraries hoặc reflection không tồn tại trên runtime đích.
-- Phụ thuộc optional JDK modules không có trong image `jlink` của production.
+- Be compiled with an overly new class-file target.
+- Call Java 24+ APIs inside its own implementation.
+- Rely on native libraries or reflection absent from the target runtime.
+- Depend on optional JDK modules omitted from a production `jlink` image.
 
-Vì vậy, `--release` là **điều kiện cần**, không phải kiểm thử tương thích runtime đầy đủ.
+Therefore, `--release` is a **necessary condition**, not complete runtime compatibility testing.
 
-## 4. --release khác --source và --target như thế nào?
+## 4. How --release Differs from --source and --target
 
-| Option | Kiểm tra cú pháp | Chọn class-file target | Giới hạn API JDK đúng release |
+| Option | Checks syntax | Sets class-file target | Constrains JDK APIs to exact release |
 |---|---|---|---|
-| **`--release 23`** | **Có** | **Có** | **Có** |
-| `--source 23` | Có | Không tự bảo đảm target mong muốn khi dùng độc lập | **Không** |
-| `--target 23` | Không tự giới hạn source như mong muốn khi dùng độc lập | Có | **Không** |
-| `--source 23 --target 23` | Có | Có | **Không** |
-| Không có cờ | Theo compiler JDK hiện hành | Theo compiler JDK hiện hành | Dùng API của compiler JDK hiện hành |
+| **`--release 23`** | **Yes** | **Yes** | **Yes** |
+| `--source 23` | Yes | Does not guarantee desired target on its own | **No** |
+| `--target 23` | Does not restrict source as expected on its own | Yes | **No** |
+| `--source 23 --target 23` | Yes | Yes | **No** |
+| No flags | Current compiler JDK | Current compiler JDK | Uses current compiler JDK APIs |
 
-Trước khi có `--release`, người dùng phải kết hợp `-source`, `-target` và **bootclasspath/system modules** đúng bản JDK đích. Cấu hình sai rất dễ tạo class có bytecode cũ nhưng gọi method mới. Với Java 23/25/27 hiện nay, lựa chọn trực tiếp và đáng tin cậy hơn là **`--release N`**.
+Before `--release`, developers had to combine `-source`, `-target`, and a matching **bootclasspath/system modules** for the target JDK. Misconfiguration easily produced classes with older bytecode calling newer methods. On Java 23/25/27 today, the direct and reliable option is **`--release N`**.
 
-### Ví dụ: lỗi bị che giấu bởi source/target
+### Example: Bug Masked by source/target
 
-Một compiler **JDK 24 trở lên** biết API `Process.waitFor(Duration)`, vốn mới được thêm vào **Java 24**. Nếu bạn biên dịch:
+A **JDK 24 or newer** compiler knows about `Process.waitFor(Duration)`, which was added in **Java 24**. If you compile:
 
 ~~~shell
-# Chạy bằng javac từ JDK 24+:
+# Run with javac from JDK 24+:
 javac --source 23 --target 23 ProcessApiTrap.java
 ~~~
 
-compiler có thể chấp nhận phương thức mới này vì nó đang **liên kết với API của JDK 24+**, nhưng file `.class` vẫn nhắm major **67** (Java 23). Khi chạy thực sự trên JDK 23 và gọi method, mã có thể lỗi **`NoSuchMethodError`**.
+the compiler can accept this new method because it **links against JDK 24+ APIs**, yet the `.class` file still targets major **67** (Java 23). When actually run on JDK 23 and invoking that method, the code can fail with **`NoSuchMethodError`**.
 
-Trong khi đó:
+By contrast:
 
 ~~~shell
-# Cũng chạy bằng javac từ JDK 24+:
+# Also run with javac from JDK 24+:
 javac --release 23 ProcessApiTrap.java
 ~~~
 
-phải **từ chối ngay ở compile time**, vì JDK 23 chưa có overload `Process.waitFor(Duration)`. Phần thực hành ở mục 7 trình bày source cụ thể.
+must **reject it at compile time**, because JDK 23 lacks the `Process.waitFor(Duration)` overload. Section 7 presents the concrete source code for this exercise.
 
-**Nguyên tắc:** Nếu triển khai trên JDK 23, hãy dùng `--release 23`; **không** chỉ thay `--release` bằng `--source 23 --target 23` vì thấy class file vẫn có major đúng.
+**Rule:** If deploying on JDK 23, use `--release 23`; **never** replace `--release` with `--source 23 --target 23` merely because the resulting class file has the right major version.
 
-## 5. Bảng quyết định theo runtime tối thiểu
+## 5. Decision Table by Minimum Runtime
 
-| Hỗ trợ runtime tối thiểu | Compiler nên dùng | `--release` | Gợi ý |
+| Minimum supported runtime | Recommended compiler | `--release` | Guidance |
 |---|---|---|---|
-| Java 17 | JDK hiện hành hỗ trợ target 17 | `17` | Không dùng API/feature thêm sau Java 17 |
-| Java 21 | JDK 21/25/27 có hỗ trợ target 21 | `21` | Sử dụng các API ổn định đã có ở 21, ví dụ virtual threads |
-| **Java 23** | **JDK 23+ có hỗ trợ target 23** | **`23`** | Khóa API/cú pháp ở Java 23; tránh preview trong sản phẩm |
-| Java 24 | JDK 24+ có hỗ trợ target 24 | `24` | Dùng Stream Gatherers chuẩn và `Process.waitFor(Duration)` |
-| Java 25 | JDK 25+ có hỗ trợ target 25 | `25` | Phù hợp những ứng dụng chỉ chạy trên bản LTS Java 25 |
-| Java 27 | JDK 27 | `27` | Dùng API mới nhất khi sản phẩm chấp nhận vòng đời hỗ trợ của bản này |
+| Java 17 | Current JDK supporting target 17 | `17` | Avoid APIs/features added after Java 17 |
+| Java 21 | JDK 21/25/27 supporting target 21 | `21` | Use stable APIs available in 21, e.g. virtual threads |
+| **Java 23** | **JDK 23+ supporting target 23** | **`23`** | Lock APIs/syntax to Java 23; avoid preview in products |
+| Java 24 | JDK 24+ supporting target 24 | `24` | Use standard Stream Gatherers and `Process.waitFor(Duration)` |
+| Java 25 | JDK 25+ supporting target 25 | `25` | Suitable for apps running only on Java 25 LTS |
+| Java 27 | JDK 27 | `27` | Use latest APIs when the product accepts its support lifecycle |
 
-Các ví dụ compiler JDK là **gợi ý**, không là danh sách mọi toolchain. Kiểm tra phiên bản `javac` và `javac --help` trước khi chọn.
+These compiler JDK examples are **suggestions**, not an exhaustive list of toolchains. Check `javac --version` and `javac --help` before choosing.
 
-### Quy tắc ưu tiên thực tế
+### Practical Priority Rules
 
-1. Xác định **runtime thấp nhất sẽ thực sự được hỗ trợ**.
-2. Xác nhận dependency, framework và build plugins chạy được trên runtime đó.
-3. Chọn `--release` bằng **runtime thấp nhất**, không bằng ngày xuất hiện tài liệu.
-4. Chỉ nâng `--release` khi công ty **chủ động ngừng hỗ trợ runtime cũ** và đã cập nhật kiểm thử/triển khai.
-5. Nếu chỉ cần chạy trên JDK 25 LTS mà không cần 23, đừng giữ API floor 23 vô thời hạn.
+1. Identify the **lowest runtime that will actually be supported**.
+2. Confirm that dependencies, frameworks, and build plugins run on that runtime.
+3. Set `--release` to the **lowest supported runtime**, not the publication date of a tutorial.
+4. Raise `--release` only when your organization **deliberately drops support for the older runtime** and updates testing/deployment.
+5. If you only need to run on JDK 25 LTS and not 23, do not retain an artificial API floor of 23 indefinitely.
 
-**JDK 23 chỉ là một mốc học tập quan trọng**, nhất là Javadoc Markdown; không có lý do bảo mật hoặc vận hành để triển khai một JDK ngừng nhận update thông thường chỉ để giữ số 23.
+**JDK 23 is an important learning milestone**, especially for Markdown Javadoc; there is no security or operational reason to deploy an out-of-support JDK just to keep the number 23.
 
-## 6. Thực hành A: chương trình dùng API ổn định có trước Java 23
+## 6. Lab A: Program Using Stable APIs from Java 23 and Earlier
 
-Tạo **`ReleaseFloorDemo.java`**:
+Create **`ReleaseFloorDemo.java`**:
 
 ~~~java
 import java.util.List;
 
-/// Minh họa chọn mức API Java khi biên dịch.
+/// Demonstrates choosing the Java API level at compile time.
 ///
-/// Nội dung dùng **Markdown Javadoc**: công cụ javadoc JDK 23+
-/// hỗ trợ chuỗi bình luận bắt đầu bằng ba dấu gạch chéo.
+/// Uses **Markdown Javadoc**: the JDK 23+ javadoc tool
+/// supports documentation comments starting with three slashes.
 public class ReleaseFloorDemo {
 
     record Job(String name, int priority) { }
@@ -177,10 +177,10 @@ public class ReleaseFloorDemo {
                 new Job("deploy", 1)
         );
 
-        // List.getFirst() có từ Java 21.
+        // List.getFirst() exists since Java 21.
         Job first = jobs.getFirst();
 
-        // Switch expression đã chuẩn trước Java 23.
+        // Switch expressions were standardized before Java 23.
         String priorityLabel = switch (first.priority()) {
             case 1 -> "low";
             case 2 -> "medium";
@@ -194,14 +194,14 @@ public class ReleaseFloorDemo {
 }
 ~~~
 
-**Những yếu tố nào được sử dụng?**
+**Which elements are used?**
 
-- `record` đã chuẩn hóa từ Java 16.
-- `switch expression` đã chuẩn hóa từ Java 14.
-- `List.getFirst()` (qua Sequenced Collections) xuất hiện từ Java 21.
-- **`///` Markdown documentation comments** được `javadoc` hỗ trợ từ **Java 23 (JEP 467)**. Đây là thay đổi **công cụ tài liệu**, không phải một phương thức Java API được gọi khi chạy.
+- `record` was standardized in Java 16.
+- `switch` expressions were standardized in Java 14.
+- `List.getFirst()` (via Sequenced Collections) appeared in Java 21.
+- **`///` Markdown documentation comments** are supported by `javadoc` since **Java 23 (JEP 467)**. This is a **documentation tool** change, not a Java runtime API call.
 
-### Biên dịch và chạy với release 23
+### Compiling and Running with Release 23
 
 ~~~shell
 java --version
@@ -210,7 +210,7 @@ javac --release 23 -encoding UTF-8 ReleaseFloorDemo.java
 java ReleaseFloorDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 first=build
@@ -218,42 +218,42 @@ priority=medium
 count=3
 ~~~
 
-**Vì sao không cần bật preview?** Mọi API/cú pháp sử dụng trong `ReleaseFloorDemo` đều đã ổn định ở thời điểm Java 23. Phần comment `///` được xử lý bởi công cụ Javadoc hiện hành.
+**Why is preview not needed?** Every API and syntax construct used in `ReleaseFloorDemo` was already final by Java 23. The `///` comments are handled by the current Javadoc tool.
 
-### Hạ mục tiêu xuống 21
+### Lowering the Target to 21
 
-Trên compiler có hỗ trợ Java 21:
+On a compiler supporting Java 21:
 
 ~~~shell
 javac --release 21 -encoding UTF-8 ReleaseFloorDemo.java
 java ReleaseFloorDemo
 ~~~
 
-**Mã chương trình này vẫn hợp lệ ở Java 21**, vì `List.getFirst` đã có từ Java 21. Điều đó minh họa rằng **tên chương “Java 23” không bắt buộc chương trình phải nhắm release 23** nếu tính năng cốt lõi đã có từ trước.
+**This program is still valid on Java 21**, because `List.getFirst` was added in Java 21. This illustrates that **the chapter title "Java 23" does not force a program to target release 23** when its core features existed earlier.
 
-Lưu ý riêng: `///` là **comment** đối với `javac`; việc Javadoc Markdown được render như tài liệu Markdown là chức năng của **javadoc tool JDK 23+**, **không có nghĩa `--release 21` biến doclet mới thành doclet Java 21**. Nếu sản phẩm cần tạo Javadoc giống một bản JDK cụ thể, hãy kiểm thử với **chính javadoc tool** được dùng để xuất bản.
+Separate note: `///` is simply a **comment** to `javac`; rendering Markdown Javadoc as Markdown documentation is performed by the **JDK 23+ `javadoc` tool**, **and `--release 21` does not turn a newer doclet into a Java 21 doclet**. If your product must generate Javadoc identical to a specific JDK release, test with **the exact `javadoc` tool** used for publishing.
 
-### Hạ xuống 17 để thấy giới hạn API
+### Lowering to 17 to See API Enforcement
 
 ~~~shell
 # Negative compile test:
 javac --release 17 ReleaseFloorDemo.java
 ~~~
 
-Source sử dụng `List.getFirst()` — API mới ở Java 21 — nên `--release 17` phải báo lỗi dạng **không tìm thấy phương thức `getFirst()`**. Đây là hành vi kiểm soát API mong muốn, không phải lỗi compiler.
+The source calls `List.getFirst()`—an API added in Java 21—so `--release 17` must report an error such as **cannot find symbol `getFirst()`**. This is the intended API enforcement, not a compiler bug.
 
-Để dự án hỗ trợ Java 17 thật, phải sửa logic, ví dụ dùng `jobs.get(0)` **sau khi đã kiểm tra danh sách không rỗng**. `getFirst` cũng ném ngoại lệ trên danh sách rỗng, nên thay thế phải tôn trọng hợp đồng lỗi của ứng dụng.
+To genuinely support Java 17, rewrite the logic—for instance using `jobs.get(0)` **after checking that the list is non-empty**. `getFirst` also throws an exception on an empty list, so any replacement must preserve the application's error contract.
 
-## 7. Thực hành B: bắt lỗi API Java 24 khi target Java 23
+## 7. Lab B: Catching a Java 24 API When Targeting Java 23
 
-Bây giờ tạo **`ProcessApiTrap.java`**:
+Now create **`ProcessApiTrap.java`**:
 
 ~~~java
 import java.time.Duration;
 
 public class ProcessApiTrap {
 
-    // Chỉ dùng kiểm tra compile; chưa cần tạo process thật.
+    // Used only for compile checking; no need to spawn an actual process.
     static boolean waitUpToOneSecond(Process process)
             throws InterruptedException {
         return process.waitFor(Duration.ofSeconds(1));
@@ -261,56 +261,56 @@ public class ProcessApiTrap {
 }
 ~~~
 
-Phương thức `Process.waitFor(Duration)` được bổ sung **ở Java 24** (JDK-8336479). `Duration` thì đã có từ lâu: **sự tồn tại của kiểu tham số không có nghĩa overload đã tồn tại ở Java 23**.
+The method `Process.waitFor(Duration)` was added **in Java 24** (JDK-8336479). `Duration` itself has existed much longer: **the presence of the parameter type does not mean the overload existed in Java 23**.
 
-### Test bằng javac JDK 24 hoặc mới hơn
+### Testing with JDK 24 or Newer javac
 
 ~~~shell
-# Compile âm: API không tồn tại ở target 23.
+# Negative compile: API does not exist in target 23.
 javac --release 23 ProcessApiTrap.java
 ~~~
 
-Kỳ vọng: compiler **không tìm thấy overload** của `Process.waitFor` nhận `Duration`. Một thông báo có thể là:
+Expected: the compiler **cannot find an overload** of `Process.waitFor` taking `Duration`. A typical message looks like:
 
 ~~~text
 error: no suitable method found for waitFor(Duration)
 ~~~
 
-Câu chữ có thể khác giữa các bản compiler. Test nên kiểm tra **exit code khác 0** và lỗi tại việc gọi method, không bắt buộc match nguyên văn output.
+Exact wording may vary across compiler releases. Tests should check for a **non-zero exit code** and an error on the method call, rather than matching exact diagnostic text.
 
-### Test target 24
+### Testing Target 24
 
 ~~~shell
 javac --release 24 ProcessApiTrap.java
 ~~~
 
-Kỳ vọng: **biên dịch thành công** trên compiler hỗ trợ release 24. Không cần preview vì `Process.waitFor(Duration)` là API chuẩn.
+Expected: **compiles cleanly** on a compiler supporting release 24. No preview flag is required because `Process.waitFor(Duration)` is a standard API.
 
-### Test source/target: cái bẫy
+### Testing source/target: The Trap
 
 ~~~shell
-# Dùng javac JDK 24+:
+# Using JDK 24+ javac:
 javac --source 23 --target 23 ProcessApiTrap.java
 ~~~
 
-Kỳ vọng: đoạn mã này có thể **biên dịch thành công**, dù overload không có ở JDK 23, vì `--source`/`--target` không khóa library API của compiler đang chạy.
+Expected: this snippet may **compile without error**, even though the overload is absent in JDK 23, because `--source`/`--target` do not restrict the library APIs of the running compiler.
 
-Nếu chạy một phương thức như `waitUpToOneSecond` trên JDK 23, khi chạm lời gọi đó JVM có thể ném **`NoSuchMethodError`**. Lỗi được trì hoãn từ lúc compile sang lúc chạy — chính là lý do nên dùng `--release`.
+If a method like `waitUpToOneSecond` runs on JDK 23, reaching that call can cause the JVM to throw **`NoSuchMethodError`**. Delaying a compile-time error until runtime is precisely why `--release` should be used.
 
-**Không chạy demo này trên JDK 23 rồi kết luận rằng JDK 23 bị lỗi:** Source là **negative example** dùng một API tương lai. Nếu muốn sản phẩm thật hỗ trợ 23, sửa sang overload đã có từ trước:
+**Do not run this demo on JDK 23 and conclude JDK 23 is broken:** This source is a **negative example** calling a future API. If your product genuinely targets 23, switch to the pre-existing overload:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
 
-// Trong một method đang có Process process:
+// Inside a method that has a Process process:
 boolean exited = process.waitFor(1, TimeUnit.SECONDS);
 ~~~
 
-`waitFor(long, TimeUnit)` là API chuẩn còn được hỗ trợ ở JDK 23–27. Không gọi nó là legacy đã bị xóa.
+`waitFor(long, TimeUnit)` is a standard API still supported across JDK 23–27. Do not call it removed legacy API.
 
-## 8. Kiểm tra class file version bằng javap
+## 8. Checking Class-File Version with javap
 
-`--release` còn tác động lên class file được tạo. Bảng major version thường dùng:
+`--release` also determines the generated class-file version. Common major versions:
 
 | Java target | Class-file major version |
 |---|---:|
@@ -321,90 +321,90 @@ boolean exited = process.waitFor(1, TimeUnit.SECONDS);
 | Java 25 | **69** |
 | Java 27 | **71** |
 
-Trên một JDK có `javap`:
+On a JDK with `javap`:
 
 ~~~shell
 javac --release 23 ReleaseFloorDemo.java
 javap -verbose ReleaseFloorDemo
 ~~~
 
-Trong output tìm:
+In the output, find:
 
 ~~~text
 major version: 67
 ~~~
 
-Tương tự, biên dịch `--release 21` sẽ tạo class file major **65** nếu source/API hợp lệ.
+Similarly, compiling with `--release 21` generates class-file major **65** when sources and APIs are valid for 21.
 
-### Class version nói được gì và không nói được gì?
+### What Class Version Tells You—and What It Does Not
 
-- **Có:** Mức bytecode tối thiểu mà JVM cần hiểu để load class.
-- **Không:** Chứng minh mọi Java API được gọi thực sự tồn tại trên runtime đích, **nếu** bạn dùng `--source/--target` thay vì `--release`.
-- **Không:** Xác nhận dependencies có class version phù hợp.
-- **Không:** Chứng minh cấu hình module, certificate providers, native library, serialization hoặc OS tương thích.
+- **Yes:** The minimum bytecode format version a JVM must understand to load the class.
+- **No:** Proof that every Java API called actually exists on the target runtime, **if** you used `--source/--target` instead of `--release`.
+- **No:** Verification that dependencies have compatible class versions.
+- **No:** Proof that module configuration, certificate providers, native libraries, serialization, or OS dependencies are compatible.
 
-Với class target `23` không dùng preview, chạy trên JVM Java **23 trở lên** là hướng tương thích dự kiến, nhưng vẫn cần thử trên **runtime thấp nhất** và trên bản runtime sản phẩm thực sự sử dụng.
+For non-preview target `23` classes, running on a Java **23 or newer** JVM follows the expected compatibility path, yet you must still test on the **lowest supported runtime** and on the exact production runtime.
 
-### Lỗi class file quá mới
+### Bytecode Too New Error
 
-Nếu biên dịch bằng compiler JDK 27 **không có `--release`** rồi chạy class đó trên Java 23, có thể gặp:
+If you compile with JDK 27 **without `--release`** and run that class on Java 23, you can encounter:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
   ... has been compiled by a more recent version of the Java Runtime
 ~~~
 
-Đó là **bytecode incompatibility**. Nó **khác** `NoSuchMethodError` (class load được nhưng method được gọi không có ở runtime).
+That is **bytecode incompatibility**. It is **different** from `NoSuchMethodError` (where the class loads, but the called method is missing at runtime).
 
-## 9. Quy tắc đặc biệt đối với preview của Java 23
+## 9. Special Rules for Java 23 Preview Features
 
-Java 23 giới thiệu/thử nghiệm một số feature chưa final. **Preview không phải một “mức --release” độc lập**.
+Java 23 introduced or iterated on several non-final features. **Preview is not an independent `--release` target.**
 
-Trên đúng **JDK 23**, nếu source thật sự dùng một **preview language/VM feature được cung cấp trong release 23**, phải biên dịch và chạy:
+On an actual **JDK 23**, if source code genuinely uses a **preview language/VM feature provided in release 23**, you must compile and run with:
 
 ~~~shell
-# Chỉ cho source sử dụng preview của chính JDK 23:
+# Only for sources using JDK 23's own previews:
 javac --enable-preview --release 23 PreviewExample.java
 java --enable-preview PreviewExample
 ~~~
 
-`PreviewExample.java` ở đây là **placeholder**, không phải file được tạo trong bài này. Chỉ sử dụng lệnh này cho feature preview có **JEP của JDK 23** mà dự án đang cố ý thử nghiệm, không dùng cho `ReleaseFloorDemo` hoặc API đã chuẩn.
+`PreviewExample.java` here is a **placeholder**, not a file created in this lesson. Use this command only for preview features belonging to a **JDK 23 JEP** you intentionally want to test, not for `ReleaseFloorDemo` or finalized APIs.
 
-### Không thể “mở lại preview 23” trên JDK 27
+### You Cannot "Re-enable Preview 23" on JDK 27
 
-Một lệnh như sau **không phải đường nâng cấp được hỗ trợ**:
+A command like the following **is not a supported upgrade path**:
 
 ~~~shell
-# Lệnh sai mục đích trên JDK 27:
+# Misguided command on JDK 27:
 javac --enable-preview --release 23 PreviewExample.java
 ~~~
 
-Flag `--enable-preview` của javac **chỉ áp dụng cho preview của chính compiler release đang dùng**. Muốn thử preview **Java 23**, dùng đúng toolchain **JDK 23** trong môi trường được cô lập, có kiểm soát; muốn nâng sản phẩm lên 25/27, phải đọc JEP mới và **migrate sang API/cú pháp hiện hành**, không giữ các preview binaries cũ.
+`javac`'s `--enable-preview` flag **applies only to previews of the running compiler's own release**. To test **Java 23** previews, use a real **JDK 23** toolchain in an isolated, controlled environment; to upgrade a product to 25/27, read the newer JEPs and **migrate to the current APIs/syntax** rather than retaining old preview binaries.
 
-### Bytecode preview gắn chặt với phiên bản
+### Preview Bytecode Is Strictly Release-Bound
 
-Class dùng preview Java 23 có thể được đánh dấu:
+Classes using a Java 23 preview may be marked:
 
 ~~~text
 major version: 67
 minor version: 65535
 ~~~
 
-Theo JVM Specification, class file preview của Java 23 **không thể load trên JDK khác**, kể cả khi JDK khác được bật `--enable-preview`. Điều này khác class file Java 23 **thông thường** có minor version `0`, vốn được thiết kế để chạy trên các runtime mới hơn theo quy tắc tương thích chung.
+Per the JVM Specification, a Java 23 preview class file **cannot be loaded on any other JDK**, even when `--enable-preview` is enabled on that other JDK. This differs from **standard** Java 23 class files with minor version `0`, which are designed to run on newer runtimes under general compatibility rules.
 
-**Lựa chọn lâu dài:** Không phát hành một library cho nhiều JVM bằng preview class files của JDK 23. Đến 2026, ưu tiên dùng **phiên bản final còn hỗ trợ** của tính năng — ví dụ Stream Gatherers đã final trong **JDK 24 (JEP 485)**, thay vì giữ `JEP 473` preview của JDK 23.
+**Long-term choice:** Do not ship a multi-JVM library containing JDK 23 preview class files. By 2026, prefer the **supported final version** of a feature—for example, Stream Gatherers finalized in **JDK 24 (JEP 485)**, instead of keeping JDK 23's preview `JEP 473`.
 
-## 10. Ví dụ riêng về Javadoc Markdown của Java 23
+## 10. Separate Example for Java 23 Markdown Javadoc
 
-**JEP 467 — Markdown Documentation Comments** đã được chuẩn hóa trong **JDK 23**. Một class có thể có:
+**JEP 467 — Markdown Documentation Comments** was standardized in **JDK 23**. A class may look like:
 
 ~~~java
-/// **Bộ lọc** dùng để chuẩn hóa tên.
+/// **Filter** used to normalize names.
 ///
-/// - Nhận chuỗi đầu vào.
-/// - Trả về chuỗi không có khoảng trắng ở đầu/cuối.
+/// - Accepts an input string.
+/// - Returns the string without leading/trailing whitespace.
 ///
-/// @param name tên cần chuẩn hóa
+/// @param name the name to normalize
 public record NormalizedName(String name) {
 
     public NormalizedName {
@@ -413,26 +413,26 @@ public record NormalizedName(String name) {
 }
 ~~~
 
-Tạo file `NormalizedName.java` và thử tạo tài liệu bằng công cụ **Javadoc JDK 23+**:
+Create `NormalizedName.java` and generate docs with a **JDK 23+ Javadoc** tool:
 
 ~~~shell
 javadoc -d docs NormalizedName.java
 ~~~
 
-`///` là **Javadoc comment syntax** được doclet mới hiểu theo CommonMark, không cần `--enable-preview`. Ví dụ này **không sử dụng API Java 24+**.
+`///` is **Javadoc comment syntax** parsed as CommonMark by the newer doclet, requiring no `--enable-preview`. This example **uses no Java 24+ APIs**.
 
-### Vì sao --release không thay thế việc chọn tool cho Javadoc?
+### Why --release Does Not Replace Choosing the Javadoc Tool
 
-- `javac --release 23` kiểm soát **language classfile/API** của source được biên dịch.
-- `javadoc` là **công cụ sinh tài liệu**: khả năng render `///` phụ thuộc phiên bản doclet.
-- `--release` không tự cài đặt JDK 23, và không làm mọi build tool dùng đúng `javadoc` bạn dự kiến.
-- Khi publish tài liệu từ một dự án multi-JDK, kiểm tra **JDK toolchain cho Javadoc task** riêng.
+- `javac --release 23` controls the **language, classfile, and APIs** of compiled sources.
+- `javadoc` is a **documentation generator**: rendering `///` depends on the doclet version.
+- `--release` does not install JDK 23, nor does it force every build tool to run the `javadoc` version you assume.
+- When publishing documentation in a multi-JDK project, verify the **JDK toolchain for the Javadoc task** separately.
 
-Đây là một cách phân biệt **công cụ của JDK 23 đã ổn định** với **API runtime của Java 23** mà người học dễ bỏ qua.
+This is a distinction between a **stabilized JDK 23 tool** and **Java 23 runtime APIs** that learners often overlook.
 
-## 11. Đọc version của java và javac đúng cách
+## 11. Reading java and javac Versions Correctly
 
-Có thể cài nhiều JDK trên cùng máy. Một lỗi rất phổ biến là `java --version` in một bản, còn `javac --version` in bản khác.
+Multiple JDKs can be installed on the same machine. A very common pitfall is `java --version` printing one release while `javac --version` prints another.
 
 ~~~shell
 java --version
@@ -440,7 +440,7 @@ javac --version
 javac --help
 ~~~
 
-Trên Bash/Linux/macOS:
+On Bash/Linux/macOS:
 
 ~~~bash
 command -v java
@@ -448,7 +448,7 @@ command -v javac
 printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Command java
@@ -456,27 +456,27 @@ Get-Command javac
 Write-Output "JAVA_HOME=$env:JAVA_HOME"
 ~~~
 
-**Không suy ra đường dẫn `JAVA_HOME` luôn quyết định cả `java` và `javac`**: thứ tự `PATH`, IDE, build daemon, wrapper và containers có thể chọn toolchain khác.
+**Do not assume `JAVA_HOME` always determines both `java` and `javac`**: `PATH` ordering, IDEs, build daemons, wrappers, and containers can pick different toolchains.
 
-### Nguyên tắc xác minh
+### Verification Principles
 
-| Câu hỏi | Cách kiểm |
+| Question | How to verify |
 |---|---|
-| Compiler là bản nào? | `javac --version` |
-| Runtime là bản nào? | `java --version` |
-| Compiler hỗ trợ target N? | `javac --help` |
-| Class file có major nào? | `javap -verbose MyClass` |
-| Build tool dùng compiler nào? | Build tool toolchain report / build logs |
-| Container production chạy JDK nào? | Chạy `java --version` **trong đúng image/container** |
-| Test JDK thấp nhất có chạy không? | Thực thi artifact/integration suite trên chính runtime đó |
+| Which compiler version is this? | `javac --version` |
+| Which runtime version is this? | `java --version` |
+| Does the compiler support target N? | `javac --help` |
+| What major version does the class file have? | `javap -verbose MyClass` |
+| Which compiler does the build tool use? | Build tool toolchain report / build logs |
+| Which JDK runs the production container? | Run `java --version` **inside that exact image/container** |
+| Does it run on the lowest supported JDK? | Execute the artifact/integration suite on that exact runtime |
 
-**Đừng dựa vào tên folder hoặc tag Docker image chung chung** nếu yêu cầu tái lập nghiêm ngặt: ghi rõ vendor, full version, architecture và image digest khi cần.
+**Do not rely on folder names or generic Docker image tags** when strict reproducibility is required: record the vendor, full version, architecture, and image digest when needed.
 
-## 12. Maven: cấu hình mức API được hỗ trợ
+## 12. Maven: Configuring the Supported API Floor
 
-Khi dùng Maven Compiler Plugin, dự án thường khai báo target qua **`maven.compiler.release`**.
+When using the Maven Compiler Plugin, projects typically declare the target using **`maven.compiler.release`**.
 
-Ví dụ một phần file `pom.xml`:
+Example partial `pom.xml`:
 
 ~~~xml
 <project>
@@ -492,28 +492,28 @@ Ví dụ một phần file `pom.xml`:
 </project>
 ~~~
 
-**Đây là mẫu cấu hình**, không phải một Maven project đầy đủ đã qua kiểm thử. Tùy phiên bản plugin và Maven đang dùng, bạn có thể cần thêm cấu hình dependency/plugin versions và JDK toolchain.
+**This is a configuration template**, not a complete tested Maven project. Depending on your Maven and plugin versions, you may also need dependency/plugin versions and a JDK toolchain configuration.
 
-### Vì sao không chỉ đặt source/target?
+### Why Not Set Only source and target?
 
 ~~~xml
-<!-- Không ưu tiên cho dự án cần khóa API Java 23: -->
+<!-- Not preferred for projects that must lock Java 23 APIs: -->
 <maven.compiler.source>23</maven.compiler.source>
 <maven.compiler.target>23</maven.compiler.target>
 ~~~
 
-Hai property này tương ứng `--source/--target`, **không khóa Java platform API** giống `maven.compiler.release`. Với compiler JDK 27, dự án có thể vô tình biên dịch mã gọi Java 24+ API dưới class version 23.
+These two properties map to `--source`/`--target`, **which do not lock Java platform APIs** like `maven.compiler.release`. With a JDK 27 compiler, the project could accidentally compile calls to Java 24+ APIs into class version 23.
 
-### Hai yếu tố phải xác minh
+### Two Factors You Must Verify
 
-1. Maven/Compiler Plugin đang thực sự dùng `javac` từ JDK nào? `JAVA_HOME`, toolchains.xml, Maven daemon/IDE có thể ảnh hưởng.
-2. Test runner chạy bằng **JDK nào**? Test pass trên JDK 27 chưa chứng minh artifact dùng được trên JDK 23.
+1. Which JDK's `javac` is Maven / Compiler Plugin actually using? `JAVA_HOME`, `toolchains.xml`, Maven daemon, or the IDE can affect it.
+2. Which **JDK runs the test runner**? Tests passing on JDK 27 do not prove the artifact works on JDK 23.
 
-**Không tự coi Maven compiler release là một runtime switch**: Nó không hạ JVM đang chạy Maven hay tự tải mọi runtime để test.
+**Do not treat Maven compiler release as a runtime switch**: it neither downgrades the JVM running Maven nor downloads runtimes for tests.
 
-## 13. Gradle: toolchain và options.release là hai khái niệm
+## 13. Gradle: Toolchain and options.release Are Separate Concepts
 
-Ví dụ `build.gradle.kts` của một dự án Java:
+Example `build.gradle.kts` for a Java project:
 
 ~~~kotlin
 plugins {
@@ -532,63 +532,63 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ví dụ minh họa **compiler toolchain JDK 27**, nhưng **source/API/class target Java 23**. Chúng không mâu thuẫn: compiler mới có thể dùng `--release` để tạo artifact cho runtime cũ nếu bản compiler hỗ trợ target đó.
+This illustrates a **JDK 27 compiler toolchain**, while targeting **Java 23 source/API/class files**. There is no conflict: a newer compiler can use `--release` to produce artifacts for an older runtime if that compiler supports the target.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `java.toolchain.languageVersion`: chọn **JDK dùng để biên dịch và các công cụ theo build configuration**.
-- `options.release`: chọn **source/API/bytecode level** của `JavaCompile` task.
-- JVM chạy Gradle daemon, JVM chạy tests và JVM chạy production là những cấu hình **khác nhau**, cần xác minh riêng.
+- `java.toolchain.languageVersion`: selects the **JDK used for compilation and configured build tools**.
+- `options.release`: selects the **source/API/bytecode level** of the `JavaCompile` task.
+- The JVM running the Gradle daemon, the JVM running tests, and the production JVM are **distinct settings** that must be verified separately.
 
-Nếu chỉ hỗ trợ JDK 25 LTS, hãy đặt `options.release.set(25)`; nếu bắt buộc hỗ trợ Java 21, đặt `21`. Không giữ `23` chỉ vì copy ví dụ.
+If you only support JDK 25 LTS, set `options.release.set(25)`; if you must support Java 21, set `21`. Do not keep `23` merely from copying an example.
 
-### Đừng chỉ nhìn build xanh
+### Do Not Rely Only on a Green Build
 
-Một Gradle build pass với toolchain 27 và release 23 **không chứng minh** các dependencies bên thứ ba đã hỗ trợ Java 23. Hãy chạy `test`/integration suite trên runtime tối thiểu, hoặc cấu hình test matrix với các JDK tương ứng.
+A Gradle build passing with toolchain 27 and release 23 **does not prove** third-party dependencies support Java 23. Run `test` and integration suites on the minimum runtime, or configure a test matrix covering the corresponding JDKs.
 
-## 14. Kiểm thử trên runtime tối thiểu và runtime mới
+## 14. Testing on Both the Minimum Runtime and Newer Runtimes
 
-Một build tốt có thể phân biệt:
+A solid build distinguishes:
 
-- **Compile floor**: mã không được dùng API mới hơn target.
-- **Runtime floor**: artifact và dependencies thực sự chạy trên JVM tối thiểu.
-- **Runtime current**: cùng artifact hoạt động trên JVM đang dùng để triển khai/vận hành.
-- **Preview policy**: artifact production không chứa class files phụ thuộc preview cũ.
+- **Compile floor**: source code cannot call APIs newer than the target.
+- **Runtime floor**: the artifact and dependencies actually run on the minimum JVM.
+- **Runtime current**: the same artifact works on the JVM used in active deployment/operations.
+- **Preview policy**: production artifacts contain no class files tied to old previews.
 
 ~~~mermaid
 flowchart TD
-    A["Quy định minimum supported Java"] --> B["Chọn javac hiện hành"]
+    A["Define minimum supported Java"] --> B["Select current javac"]
     B --> C["javac --release N"]
-    C --> D{"Compile thành công?"}
-    D -->|"Không"| E["Sửa cú pháp/API mới hơn N<br/>hoặc nâng minimum runtime có chủ đích"]
-    D -->|"Có"| F["Kiểm classfile major / dependencies"]
-    F --> G["Chạy test trên runtime thấp nhất"]
-    G --> H{"Đạt functional/integration tests?"}
-    H -->|"Không"| I["Sửa dependency, module, native<br/>hoặc runtime assumptions"]
-    H -->|"Có"| J["Chạy tiếp trên JDK triển khai hiện hành"]
-    J --> K["Cập nhật kết quả CI và phát hành"]
+    C --> D{"Compile succeeded?"}
+    D -->|"No"| E["Fix syntax/APIs newer than N<br/>or intentionally raise minimum runtime"]
+    D -->|"Yes"| F["Verify classfile major / dependencies"]
+    F --> G["Run tests on lowest runtime"]
+    G --> H{"Functional/integration tests pass?"}
+    H -->|"No"| I["Fix dependency, module, native,<br/>or runtime assumptions"]
+    H -->|"Yes"| J["Run next on current deployment JDK"]
+    J --> K["Record CI results and release"]
 ~~~
 
-### Ma trận ví dụ
+### Example Matrix
 
-| Build/Runtime | Dự kiến | Ý nghĩa |
+| Build/Runtime | Expected | Meaning |
 |---|---|---|
-| JDK 27 compiler, `--release 23`, source ổn định | Compile thành công | Đã khóa ngôn ngữ/API nền tảng đến 23 |
-| JDK 23 runtime, artifact ổn định target 23 | Chạy được nếu phụ thuộc và cấu hình tương thích | Xác minh runtime floor |
-| JDK 27 runtime, artifact target 23 | Thường chạy được; vẫn phải test | Kiểm soát regression khi nâng VM |
-| JDK 27 compiler, `--release 21`, mã dùng `List.getFirst` | Compile thành công | API có từ Java 21 |
-| JDK 27 compiler, `--release 17`, mã dùng `List.getFirst` | Compile thất bại | API không có ở 17 |
-| JDK 27 compiler, `--release 23`, mã gọi `Process.waitFor(Duration)` | Compile thất bại | API chỉ có từ 24 |
-| JDK 27 compiler, `--release 24`, mã gọi `Process.waitFor(Duration)` | Compile thành công | API nền tảng đã có ở 24 |
-| JDK 23 compiler, `--release 24` | Compile thất bại | Compiler không biết release tương lai |
+| JDK 27 compiler, `--release 23`, stable source | Compiles successfully | Language/platform APIs locked to 23 |
+| JDK 23 runtime, stable target 23 artifact | Runs if dependencies and config are compatible | Verifies runtime floor |
+| JDK 27 runtime, target 23 artifact | Usually runs; still must test | Catches regressions on VM upgrade |
+| JDK 27 compiler, `--release 21`, code uses `List.getFirst` | Compiles successfully | API available since Java 21 |
+| JDK 27 compiler, `--release 17`, code uses `List.getFirst` | Compile fails | API absent in 17 |
+| JDK 27 compiler, `--release 23`, code calls `Process.waitFor(Duration)` | Compile fails | API added in 24 |
+| JDK 27 compiler, `--release 24`, code calls `Process.waitFor(Duration)` | Compiles successfully | Platform API present in 24 |
+| JDK 23 compiler, `--release 24` | Compile fails | Compiler unaware of future release |
 
-**Lưu ý nguồn hỗ trợ:** JDK 23 là release trong quá khứ; nếu không có runtime JDK 23 được nhà cung cấp hỗ trợ, hãy dùng test môi trường phù hợp hoặc cân nhắc **nâng minimum runtime**. Không tự cài một JDK không được vá lỗ hổng vào sản phẩm chỉ để tick ô trong bảng.
+**Support source note:** JDK 23 is a past release; if no vendor-supported JDK 23 runtime is available, use an appropriate test environment or consider **raising the minimum runtime**. Never deploy an unpatched JDK into production just to tick a box in a table.
 
-## 15. Kiểm thử command line trên Bash và PowerShell
+## 15. Command-Line Testing in Bash and PowerShell
 
 ### 15.1. Bash (Linux/macOS)
 
-Đặt các tệp Java ví dụ trong một thư mục thực hành:
+Place the example Java files in a practice directory:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -597,12 +597,12 @@ set -euo pipefail
 java --version
 javac --version
 
-# Test dương.
+# Positive test.
 javac --release 23 -encoding UTF-8 ReleaseFloorDemo.java
 java ReleaseFloorDemo
 
-# Test âm: JDK 24+ phải từ chối API được thêm từ Java 24
-# khi target là 23.
+# Negative test: JDK 24+ must reject an API added in Java 24
+# when targeting 23.
 if javac --release 23 ProcessApiTrap.java; then
     echo "ERROR: release 23 accepted API introduced in Java 24"
     exit 1
@@ -611,9 +611,9 @@ else
 fi
 ~~~
 
-**Điều kiện:** Script này dùng compiler **JDK 24 trở lên có hỗ trợ release 23**. Nếu dùng compiler JDK 23, test âm cũng fail vì API chưa có ở compiler, nhưng không minh họa sự khác biệt `--source/--target` khi compiler mới hơn.
+**Precondition:** This script uses a **JDK 24 or newer compiler supporting release 23**. With a JDK 23 compiler, the negative test also fails because the API does not exist in the compiler, though it will not demonstrate the `--source/--target` difference of a newer compiler.
 
-Nếu có tests riêng chạy trên JDK 23, thực hiện trong **một job/container test riêng** theo chính sách hỗ trợ, không trộn runtime cũ vào production host.
+If you have separate tests running on JDK 23, execute them in an **isolated test job/container** per support policy without mixing legacy runtimes onto production hosts.
 
 ### 15.2. Windows PowerShell
 
@@ -639,145 +639,145 @@ if ($LASTEXITCODE -eq 0) {
 Write-Output "PASS: Java 24 API rejected for target 23"
 ~~~
 
-**Các lệnh âm cố ý làm compiler trả nonzero**; không được gắn chúng vào production startup. Nếu dùng PowerShell phiên bản khác, vẫn nên kiểm tra `$LASTEXITCODE` của external program thay vì chỉ dựa vào `$?`.
+**The negative command intentionally produces a non-zero exit status**; never attach it to production startup scripts. Across PowerShell versions, check `$LASTEXITCODE` for external programs rather than relying solely on `$?`.
 
-## 16. Nguyên tắc xử lý preview khi nâng Java 23 → 25/27
+## 16. Rules for Handling Previews When Upgrading Java 23 → 25/27
 
-### Các feature theo phiên bản
+### Features by Version
 
-| Ví dụ | Trạng thái tại Java 23 | Trạng thái hiện hành cần biết |
+| Example | Status in Java 23 | Current Status to Know |
 |---|---|---|
-| **Javadoc Markdown `///` (JEP 467)** | **Final/standard** từ JDK 23 | Tiếp tục hỗ trợ trên JDK 25–27, không cần preview |
-| **Stream Gatherers** | **Second Preview — JEP 473** | **Final trong JDK 24 — JEP 485** |
-| **Các preview feature khác của JDK 23** | Chỉ dùng với JDK 23 và `--enable-preview` khi đúng JEP | Đọc JEP/release notes hiện hành; có thể đã đổi hoặc bị rút |
-| **Records, pattern matching for switch, virtual threads** | Đã chuẩn hóa từ các JDK trước 23 | Có thể dùng mà không cần preview nếu `--release` đủ cao |
+| **Markdown Javadoc `///` (JEP 467)** | **Final/standard** since JDK 23 | Still supported on JDK 25–27, no preview needed |
+| **Stream Gatherers** | **Second Preview — JEP 473** | **Final in JDK 24 — JEP 485** |
+| **Other JDK 23 preview features** | Usable only with JDK 23 and `--enable-preview` for matching JEPs | Consult current JEP/release notes; may have changed or been withdrawn |
+| **Records, pattern matching for switch, virtual threads** | Standardized before JDK 23 | Usable without preview if `--release` is high enough |
 
-### Nguyên tắc chọn phiên bản
+### Version Selection Rules
 
-1. Dùng **API đã final** nếu đang xây ứng dụng mới.
-2. Không giữ JVM/compiler flags `--enable-preview` trong bản phát hành chỉ vì một hướng dẫn Java 23 cũ yêu cầu chúng.
-3. Nếu có mã preview JDK 23, **migrate source** sang trạng thái API được hỗ trợ ở JDK đích rồi biên dịch lại.
-4. Xác nhận các công cụ `javadoc`, IDE language level và annotation processors phù hợp, không chỉ `javac`.
-5. Không dựa vào preview class files chạy cross-release: chúng bị ràng buộc chặt với Java release đã tạo ra.
+1. Use **finalized APIs** when building new applications.
+2. Do not leave `--enable-preview` JVM/compiler flags in releases merely because an older Java 23 guide required them.
+3. If you have JDK 23 preview code, **migrate the source** to the supported API status of the target JDK and recompile.
+4. Confirm `javadoc`, IDE language levels, and annotation processors match, not just `javac`.
+5. Never rely on running preview class files cross-release: they are strictly bound to the Java release that compiled them.
 
-**Không suy diễn từ `--release 23` rằng có thể tự động dùng mọi preview từng có trong Java 23**. Với công việc production năm 2026, nên bám API stable và toolchain được bảo trì.
+**Do not extrapolate from `--release 23` that every preview ever present in Java 23 can be enabled automatically.** For production work in 2026, stick to stable APIs and maintained toolchains.
 
-## 17. Những điều --release KHÔNG bảo đảm
+## 17. What --release Does NOT Guarantee
 
-| Điều `--release` làm được | Điều cần kiểm thử riêng |
+| What `--release` does | What requires separate testing |
 |---|---|
-| Giới hạn cú pháp Java | Hành vi runtime, performance, GC, CPU quota |
-| Giới hạn class-file target | JAR bên thứ ba có bytecode vượt version không |
-| Giới hạn API Java nền tảng | Reflection, JNI/FFM, native libs và provider |
-| Ngăn code gọi API được thêm sau target tại compile time | Thư viện runtime có dùng API mới trong implementation không |
-| Cung cấp API signatures mục tiêu | Runtime image `jlink` có đủ modules không |
-| Giúp phát hiện Java 24-only methods khi target 23 | Container/OS có đủ file, network, charset, certificates không |
-| Xác định target của những source đang biên dịch | Plugin/annotation processor có tự chạy trên compiler JDK không |
-| Đảm bảo code mới không dùng syntax future release | Mức hỗ trợ bảo mật của một bản JDK đã hết vòng đời update |
+| Restricts Java syntax | Runtime behavior, performance, GC, CPU quotas |
+| Constrains class-file target | Whether third-party JARs contain newer bytecode |
+| Constrains platform Java APIs | Reflection, JNI/FFM, native libs, and providers |
+| Prevents code from calling post-target APIs at compile time | Whether runtime libraries use newer APIs internally |
+| Supplies target API signatures | Whether a `jlink` runtime image contains all needed modules |
+| Helps catch Java 24-only methods under target 23 | Whether container/OS has required files, network, charsets, certificates |
+| Sets the target for compiled sources | Whether plugins/annotation processors run on the compiler JDK |
+| Prevents new code from using future syntax | Security support status of an end-of-life JDK release |
 
-### Đặc biệt với dependencies
+### Specifically for Dependencies
 
-Một JAR có classfile major `67` vẫn có thể:
+A JAR with classfile major `67` can still:
 
-- Dùng reflection để tìm một method chỉ tồn tại ở Java 24.
-- Phụ thuộc native library không có trên máy khách.
-- Dùng một JDK-specific module không có trong runtime tùy biến.
-- Cố tải một implementation class được tạo bởi bản JDK mới hơn.
-- Thực hiện ký/giải mã với provider hoặc thuật toán mà runtime JDK 23 không hỗ trợ.
+- Use reflection to look up a method that exists only in Java 24.
+- Depend on a native library missing from the target machine.
+- Use a JDK-specific module absent from a custom runtime.
+- Attempt to load an implementation class built for a newer JDK.
+- Sign/encrypt using a provider or algorithm unsupported by a JDK 23 runtime.
 
-**Không dùng `--release` làm chứng nhận rằng toàn bộ ứng dụng đã tương thích; nó chỉ kiểm tra phần của compiler dưới hợp đồng được công bố.**
+**Never treat `--release` as certification that an entire application is compatible; it verifies only the compiler side under published contracts.**
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common Errors and Diagnostics
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `error: release version 23 not supported` | `javac` từ JDK cũ hơn 23 hoặc compiler không hỗ trợ target 23 | Kiểm tra `javac --version`/`--help`, chọn JDK toolchain phù hợp |
-| `invalid target release: 23` | Toolchain/plugin gọi compiler quá cũ hoặc cấu hình build sai | Chọn compiler có hỗ trợ target, kiểm tra Maven/Gradle JVM |
-| `no suitable method found for waitFor(Duration)` với `--release 23` | Đúng: method chỉ có từ JDK 24 | Dùng `waitFor(long, TimeUnit)` hoặc nâng minimum target |
-| `--release 23` kết hợp `--source 23` bị lỗi | Hai cấu hình không được dùng cùng nhau | Chỉ giữ `--release 23` |
-| `UnsupportedClassVersionError` trên Java 23 | Class được tạo bằng target mới hơn 23 | Biên dịch lại với `--release 23`, kiểm dependencies |
-| `NoSuchMethodError` trên Java 23 nhưng bytecode major 67 | `--source/--target` không khóa Java platform API, hoặc dependency mismatched | Dùng `--release`, test runtime floor |
-| `NoClassDefFoundError` trên JDK nhỏ | Missing dependency/module, runtime tùy biến | Kiểm tra classpath/module path, `jlink` image |
-| `package sun.* is not visible` | Dùng JDK internals trái hợp đồng | Sửa sang API public; không dùng `--add-exports` để phá `--release` |
-| Preview code của JDK 23 không compile trên JDK 27 | Preview đã đổi/mất và không thể bật preview cũ | Migrate source sang feature final ở JDK mới |
-| `UnsupportedClassVersionError` dù bật `--enable-preview` | Preview class file gắn release khác | Biên dịch lại trên JDK đích, không reuse binary |
-| Javadoc Markdown không hiển thị | `javadoc` tool quá cũ hoặc build task dùng doclet khác | Dùng javadoc JDK 23+, kiểm config |
-| Mã `List.getFirst()` lỗi với `--release 17` | API mới từ JDK 21 | Dùng API tương thích 17 hoặc nâng floor |
-| Build Maven/Gradle xanh, production fail | Test chạy JDK cao hơn minimum hoặc dependencies không tương thích | CI matrix chạy trên runtime tối thiểu |
-| `javap` in major 67 nhưng runtime vẫn lỗi | Major chỉ kiểm bytecode format, không kiểm mọi method/dependency | Kiểm Java API links, runtime logs và jars |
-| `java --version` và `javac --version` không khớp | PATH/JAVA_HOME/toolchain khác nhau | Chỉ định JDK tools và runtime image rõ ràng |
-| `--release 23` fail trên JDK tương lai | Compiler đã thôi hỗ trợ bản target cũ | Dùng toolchain bảo trì có hỗ trợ target hoặc nâng runtime floor |
+| `error: release version 23 not supported` | `javac` from an older JDK than 23 or compiler does not support target 23 | Check `javac --version`/`--help`; select an appropriate JDK toolchain |
+| `invalid target release: 23` | Toolchain/plugin invokes too old a compiler or misconfigured build | Choose a compiler supporting the target; check Maven/Gradle JVM |
+| `no suitable method found for waitFor(Duration)` with `--release 23` | Expected: method exists only since JDK 24 | Use `waitFor(long, TimeUnit)` or raise the minimum target |
+| `--release 23` combined with `--source 23` fails | The two options cannot be combined | Keep only `--release 23` |
+| `UnsupportedClassVersionError` on Java 23 | Class compiled for a target newer than 23 | Recompile with `--release 23`; inspect dependencies |
+| `NoSuchMethodError` on Java 23 despite major 67 bytecode | `--source/--target` did not lock Java platform APIs, or dependency mismatch | Use `--release` and test the runtime floor |
+| `NoClassDefFoundError` on smaller JDK | Missing dependency/module, custom runtime | Check classpath/module path and `jlink` image |
+| `package sun.* is not visible` | Calling JDK internals outside contract | Refactor to public APIs; do not bypass `--release` with `--add-exports` |
+| JDK 23 preview code fails to compile on JDK 27 | Preview changed/removed and old previews cannot be enabled | Migrate source to final features on the newer JDK |
+| `UnsupportedClassVersionError` despite `--enable-preview` | Preview class file belongs to another release | Recompile on the target JDK; do not reuse binaries |
+| Markdown Javadoc fails to render | `javadoc` too old or build task uses a different doclet | Use JDK 23+ `javadoc`; inspect configuration |
+| `List.getFirst()` fails with `--release 17` | API added in JDK 21 | Use a Java 17-compatible API or raise the floor |
+| Maven/Gradle build passes, production fails | Tests ran on a higher JDK than minimum, or incompatible dependencies | Configure CI matrix to run on the minimum runtime |
+| `javap` reports major 67 yet runtime still fails | Major checks bytecode format only, not all methods/dependencies | Check Java API links, runtime logs, and JARs |
+| `java --version` and `javac --version` disagree | Different PATH/JAVA_HOME/toolchains | Specify JDK tools and runtime image explicitly |
+| `--release 23` fails on a future JDK | Compiler dropped support for older target release | Use a maintained toolchain supporting the target or raise runtime floor |
 
-## 19. Checklist chọn release cho dự án thực tế
+## 19. Release Selection Checklist for Real Projects
 
-### Trước khi biên dịch
+### Before Compiling
 
-- [ ] Xác nhận **runtime tối thiểu thực sự** phải hỗ trợ.
-- [ ] Kiểm tra **JDK vendor/build** của `javac`, không chỉ `java`.
-- [ ] Dùng `javac --help` để chắc rằng compiler nhận target release.
-- [ ] Chọn **`--release N`** thay vì chỉ `--source N --target N`.
-- [ ] Không bật preview nếu ứng dụng không dùng feature preview còn hiệu lực.
-- [ ] Kiểm dependency versions, bytecode level và requirements của plugins.
-- [ ] Với `javadoc`, dùng tool hỗ trợ Markdown `///` khi tài liệu cần tính năng đó.
+- [ ] Confirmed the **actual minimum runtime** that must be supported.
+- [ ] Checked **JDK vendor/build** of `javac`, not only `java`.
+- [ ] Ran `javac --help` to confirm the compiler accepts the target release.
+- [ ] Chose **`--release N`** instead of only `--source N --target N`.
+- [ ] Did not enable preview unless the app uses an active preview feature.
+- [ ] Checked dependency versions, bytecode levels, and plugin requirements.
+- [ ] For `javadoc`, selected a tool supporting `///` Markdown when documentation uses that feature.
 
-### Sau khi biên dịch
+### After Compiling
 
-- [ ] Dùng `javap -verbose` xác nhận major version với module/class đại diện.
-- [ ] Chạy **unit/integration tests trên runtime thấp nhất** theo chính sách support.
-- [ ] Chạy tiếp trên JDK hiện hành sẽ được triển khai để phát hiện regression.
-- [ ] Kiểm tra reflection, native libs, JDK-specific modules và security providers.
-- [ ] Chạy negative compile tests cho các API mới hơn floor (ví dụ `Process.waitFor(Duration)`).
-- [ ] Với preview, xác minh không có preview class files trong artifacts hỗ trợ nhiều runtime.
-- [ ] Ghi kết quả CI theo **vendor/JDK full build**, classfile target, test matrix.
+- [ ] Used `javap -verbose` to verify major version on representative modules/classes.
+- [ ] Ran **unit/integration tests on the lowest runtime** required by support policy.
+- [ ] Also ran tests on the current deployment JDK to catch regressions.
+- [ ] Verified reflection, native libs, JDK-specific modules, and security providers.
+- [ ] Ran negative compile tests for APIs newer than the floor (e.g., `Process.waitFor(Duration)`).
+- [ ] For previews, verified no preview class files exist in multi-runtime artifacts.
+- [ ] Recorded CI results including **vendor/full JDK build**, classfile target, and test matrix.
 
-### Trước khi phát hành
+### Before Releasing
 
-- [ ] Không hứa “hỗ trợ Java 23” nếu không có khả năng kiểm thử/duy trì runtime đó.
-- [ ] Có kế hoạch nâng minimum JDK khi phiên bản cũ hết support.
-- [ ] Phân biệt **JDK chọn để build** với **JDK sẽ chạy sản phẩm**.
-- [ ] Không dùng `--release` để che một dependency runtime không tương thích.
-- [ ] Đánh giá SLO và bảo mật trên runtime triển khai cuối cùng.
+- [ ] Do not promise "Java 23 support" without the ability to test and maintain that runtime.
+- [ ] Have a plan to raise the minimum JDK when older releases go out of support.
+- [ ] Distinguish the **JDK used to build** from the **JDK running the product**.
+- [ ] Never use `--release` to mask an incompatible runtime dependency.
+- [ ] Evaluate SLOs and security on the final deployment runtime.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-1. **Ba lớp kiểm soát:** Viết bằng lời vì sao `--release 23` chặt chẽ hơn `--source 23 --target 23`.
-2. **Baseline:** Chạy `ReleaseFloorDemo.java` với `--release 23`. Ghi lại output.
-3. **Target 21:** Biên dịch cùng code với `--release 21`. Vì sao vẫn hợp lệ?
-4. **Target 17:** Chạy negative compile với `--release 17`. Tìm method bị compiler từ chối và bản Java giới thiệu nó.
-5. **API trap:** Biên dịch `ProcessApiTrap.java` bằng `--release 23` trên JDK 24+. Giải thích nguyên nhân lỗi.
-6. **Đổi target:** Chạy `--release 24` với `ProcessApiTrap.java`. Mốc API nào đã thay đổi?
-7. **Source/target trap:** Dùng `--source 23 --target 23` với `ProcessApiTrap.java`. Tại sao biên dịch thành công có thể tạo lỗi runtime trên JDK 23?
-8. **Classfile:** Dùng `javap -verbose` để so major 65 và 67 cho cùng source hợp lệ ở hai targets.
-9. **Preview:** Giải thích vì sao `--enable-preview --release 23` hợp lệ chỉ khi dùng đúng JDK 23 và không nên chuyển nguyên binary sang JDK 27.
-10. **Javadoc:** Tạo HTML docs từ `///` bằng javadoc JDK 23+; phân biệt thay đổi tool với Java platform API.
-11. **Toolchain:** Trên máy có nhiều JDK, kiểm tra `java`, `javac`, `JAVA_HOME` và path. Vì sao có thể không trùng?
-12. **Maven:** Cấu hình `maven.compiler.release=23` và xác minh test JVM có đúng bản thấp nhất.
-13. **Gradle:** Cấu hình toolchain JDK 27 nhưng `options.release=23`. Giải thích ý nghĩa của từng mục.
-14. **Dependency:** Một thư viện có bytecode major 71. Ứng dụng target 23 có dùng được trên JDK 23 không? Cần thay thư viện thế nào?
-15. **Reflection:** Một thư viện dùng `Class.forName` để gọi Java 24 API. Vì sao `--release 23` có thể không phát hiện?
-16. **CI:** Thiết kế build matrix với một compiler JDK mới và ít nhất hai runtime JDK hợp lệ. Ghi trường hợp compile âm.
-17. **Nâng floor:** Một sản phẩm không còn hỗ trợ runtime Java 23 và đã chuyển sang JDK 25. Bạn có nên giữ `--release 23`? Nêu lợi/hại.
-18. **Rà soát tính cập nhật:** Phân loại `///` Javadoc, Stream Gatherers và các preview của Java 23 theo trạng thái năm 2026.
+1. **Three control layers:** Explain in your own words why `--release 23` is stricter than `--source 23 --target 23`.
+2. **Baseline:** Run `ReleaseFloorDemo.java` with `--release 23`. Record the output.
+3. **Target 21:** Compile the same code with `--release 21`. Why is it still valid?
+4. **Target 17:** Run a negative compile with `--release 17`. Identify the rejected method and the Java version that introduced it.
+5. **API trap:** Compile `ProcessApiTrap.java` with `--release 23` on JDK 24+. Explain the cause of the error.
+6. **Switching target:** Run `--release 24` on `ProcessApiTrap.java`. Which API milestone changed?
+7. **Source/target trap:** Use `--source 23 --target 23` on `ProcessApiTrap.java`. Why can successful compilation cause a runtime error on JDK 23?
+8. **Classfile:** Use `javap -verbose` to compare majors 65 and 67 for the same source valid on both targets.
+9. **Preview:** Explain why `--enable-preview --release 23` is valid only on JDK 23 and why binaries should not be carried directly to JDK 27.
+10. **Javadoc:** Generate HTML docs from `///` using JDK 23+ `javadoc`; distinguish a tool change from a Java platform API.
+11. **Toolchain:** On a machine with multiple JDKs, inspect `java`, `javac`, `JAVA_HOME`, and PATH. Why might they disagree?
+12. **Maven:** Configure `maven.compiler.release=23` and verify whether the test JVM matches the lowest target.
+13. **Gradle:** Configure a JDK 27 toolchain with `options.release=23`. Explain what each setting controls.
+14. **Dependency:** A library has bytecode major 71. Can a target 23 app use it on JDK 23? How must the library be changed?
+15. **Reflection:** A library uses `Class.forName` to invoke a Java 24 API. Why might `--release 23` miss it?
+16. **CI:** Design a build matrix with one newer compiler JDK and at least two valid runtime JDKs. Include a negative compile test.
+17. **Raising the floor:** A product no longer supports Java 23 runtime and has moved to JDK 25. Should you keep `--release 23`? List pros and cons.
+18. **Currency review:** Classify `///` Javadoc, Stream Gatherers, and Java 23 previews according to their status in 2026.
 
-**Tiêu chí hoàn thành:** Bạn chọn được **`--release` theo JDK chạy tối thiểu**, giải thích ràng buộc syntax/classfile/API, chứng minh `--release 23` ngăn gọi `Process.waitFor(Duration)` (API Java 24), phân biệt preview Java 23 với API chuẩn và thiết lập được kiểm thử **compile + runtime**.
+**Completion criteria:** You can select **`--release` based on the minimum runtime JDK**, explain syntax/classfile/API constraints, prove `--release 23` blocks `Process.waitFor(Duration)` (a Java 24 API), distinguish Java 23 previews from standard APIs, and set up **compile + runtime** verification.
 
-## 21. Tài liệu tham khảo chính thức và còn áp dụng
+## 21. Official and Valid References
 
-1. Oracle, [`javac` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release`, `--source`, `--target`, hạn chế API và dải target được hỗ trợ.
-2. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release` vẫn được khuyến nghị; giao diện compiler hiện hành.
-3. Oracle, [Preparing for Migration — JDK 23](https://docs.oracle.com/en/java/javase/23/migrate/preparing-migration.html) — ưu tiên `--release` thay vì `-source/-target`.
-4. Oracle, [Preparing for Migration — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — cách chọn toolchain và rà soát khi nâng cấp.
-5. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — nền tảng kỹ thuật của `--release`.
-6. Oracle, [Preview Features — Java 23](https://docs.oracle.com/en/java/javase/23/language/preview-language-and-vm-features.html) — preview phải dùng đúng JDK tại compile và runtime.
-7. Oracle, [Preview Features — Java 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — quy tắc preview còn áp dụng.
-8. Oracle, [Java Virtual Machine Specification `1.5.1 — Java 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html) — classfile preview minor 65535 và ràng buộc runtime release.
-9. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — Javadoc Markdown đã final ở JDK 23.
-10. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — cú pháp `///` và Markdown Javadoc.
-11. Oracle, [`Process` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Process.html) — `waitFor(Duration)` có `Since: 24`.
-12. OpenJDK, [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — API gatherers final từ JDK 24, không cần preview.
-13. Oracle, [Java Downloads](https://www.oracle.com/java/technologies/downloads/) — xác minh JDK hiện hành và bản LTS đang được cung cấp.
-14. Oracle, [`javap` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javap.html) — đọc class-file metadata với `-verbose`.
-15. Oracle, [`List` — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — `getFirst()` trong `SequencedCollection` từ Java 21.
-16. Oracle, [`java` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — cách chạy class, source-file mode và preview.
+1. Oracle, [`javac` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release`, `--source`, `--target`, API restrictions, and supported target range.
+2. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release` still recommended; current compiler interface.
+3. Oracle, [Preparing for Migration — JDK 23](https://docs.oracle.com/en/java/javase/23/migrate/preparing-migration.html) — preferring `--release` over `-source/-target`.
+4. Oracle, [Preparing for Migration — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — choosing toolchains and auditing upgrades.
+5. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — technical basis of `--release`.
+6. Oracle, [Preview Features — Java 23](https://docs.oracle.com/en/java/javase/23/language/preview-language-and-vm-features.html) — previews require matching JDK at compile and runtime.
+7. Oracle, [Preview Features — Java 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — current preview rules.
+8. Oracle, [Java Virtual Machine Specification §1.5.1 — Java 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html) — preview classfile minor 65535 and runtime release binding.
+9. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — Markdown Javadoc finalized in JDK 23.
+10. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — `///` syntax and Markdown Javadoc.
+11. Oracle, [`Process` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Process.html) — `waitFor(Duration)` marked `Since: 24`.
+12. OpenJDK, [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — gatherers API finalized in JDK 24, no preview needed.
+13. Oracle, [Java Downloads](https://www.oracle.com/java/technologies/downloads/) — verifying current JDKs and available LTS releases.
+14. Oracle, [`javap` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javap.html) — inspecting class-file metadata with `-verbose`.
+15. Oracle, [`List` — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — `getFirst()` in `SequencedCollection` since Java 21.
+16. Oracle, [`java` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html) — running classes, source-file mode, and preview.
 
-> **Ghi nhớ:** `javac --release N` kiểm soát **cú pháp Java N + classfile target N + API nền tảng Java N**, nên phù hợp hơn `--source N --target N` khi xây artifact chạy trên JVM cũ. Với bài Java 23, **`--release 23`** giúp phát hiện Java 24-only API ngay tại compile time; nhưng nếu sản phẩm tối thiểu chỉ cần Java 21 hoặc đã nâng lên Java 25, hãy chọn đúng floor đó. **Javadoc Markdown từ Java 23 là tính năng chuẩn; preview của Java 23 không được giữ nguyên binary cho JDK mới.**
+> **Remember:** `javac --release N` enforces **Java N syntax + Java N classfile target + Java N platform APIs**, making it safer than `--source N --target N` when building artifacts for older JVMs. For Java 23 lessons, **`--release 23`** catches Java 24-only APIs at compile time; however, if your product only needs Java 21 at minimum or has already moved to Java 25, set that exact floor. **Markdown Javadoc from Java 23 is a standard feature; Java 23 preview binaries cannot be carried unchanged to newer JDKs.**

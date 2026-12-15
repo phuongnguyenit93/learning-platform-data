@@ -1,49 +1,49 @@
-# Tham gia nhóm bằng MulticastChannel trong Java NIO.2
+# Joining a Group with MulticastChannel in Java NIO.2
 
-> **Mục tiêu:** Hiểu đúng cách dùng `MulticastChannel.join(...)` để đăng ký nhận UDP multicast, lựa chọn `NetworkInterface`, tạo `DatagramChannel` theo IPv4/IPv6, cấu hình socket trước khi bind, theo dõi và rời nhóm bằng `MembershipKey`, lọc nguồn với source-specific membership hoặc `block/unblock` khi nền tảng hỗ trợ, và gửi/nhận thử trong phạm vi máy cục bộ. Đây là API từ Java 7 **vẫn còn áp dụng trong Java 17+**, không phải kỹ thuật đã legacy. Chín chương trình Java 17 độc lập bên dưới đã được biên dịch và chạy. Những kết quả phụ thuộc hệ điều hành/mạng sẽ được ghi rõ thay vì hứa hẹn kết quả cố định ở mọi môi trường.
+> **Goal:** Properly understand how to use `MulticastChannel.join(...)` to subscribe to UDP multicast, select a `NetworkInterface`, create a `DatagramChannel` for IPv4/IPv6, configure the socket before binding, track and leave groups via `MembershipKey`, filter sources with source-specific membership or `block`/`unblock` when supported by the platform, and test sending/receiving locally on the same host. This API has existed since Java 7 and **still applies in Java 17+**, not a legacy technique. All nine standalone Java 17 programs below were compiled and executed. OS/network-dependent outcomes are noted explicitly rather than promising identical output in every environment.
 
-## 1. Multicast là gì và vì sao có “join group”?
+## 1. What Is Multicast and Why Do We "Join a Group"?
 
-UDP thông thường gửi một datagram từ nguồn đến một địa chỉ đích đơn lẻ (unicast) hoặc có thể broadcast theo phạm vi mạng. **IP multicast** cho phép một sender gửi datagrams tới **địa chỉ nhóm**. Hệ điều hành/mạng phân phối các datagram tới các hosts/interfaces đã đăng ký tham gia nhóm đó, theo khả năng triển khai multicast.
+Ordinary UDP sends a datagram from a source to a single destination address (unicast) or broadcasts within a network scope. **IP multicast** lets a sender transmit datagrams to a **group address**. The OS/network delivers datagrams to hosts/interfaces that have registered to join that group, subject to multicast deployment capabilities.
 
 ```text
              UDP sender
                  |
-                 | Datagram tới 239.255.42.99:5000
+                 | Datagram to 239.255.42.99:5000
                  v
           IP multicast group
             /      |       \
            /       |        \
    Host A:5000  Host B:5000  Host C:5000
-   join on NIC1 join on NIC2  chưa join
-   có thể nhận  có thể nhận  không tự động nhận như thành viên
+   join on NIC1 join on NIC2  not joined
+   can receive  can receive   does not automatically receive as member
 ```
 
-**Nhóm multicast không phải kết nối TCP.** Không có session connect/accept, không tự bảo đảm gửi thành công, đúng thứ tự, không lặp, và không bắt buộc mọi thành viên đều nhận được mỗi packet. UDP có thể mất gói, bị firewall/router/container chặn, bị host OS bỏ hoặc vượt receive buffer.
+**A multicast group is not a TCP connection.** There is no connect/accept session, no built-in guarantee of delivery, ordering, deduplication, or that every member receives every packet. UDP packets may be lost, blocked by firewalls/routers/containers, dropped by the host OS, or overflow the receive buffer.
 
-### 1.1. Bốn khái niệm riêng
+### 1.1. Four Distinct Concepts
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Địa chỉ nhóm** | `239.255.42.99` | IP multicast destination chung |
-| **Cổng UDP** | `5000` | Port nơi receiver bind và sender gửi tới |
-| **NetworkInterface** | Card mạng Ethernet, Wi-Fi hay loopback | Interface host dùng để tham gia nhóm |
-| **MembershipKey** | Kết quả `channel.join(group, nic)` | Token quản lý đúng membership trên đúng channel/group/interface |
+| **Group address** | `239.255.42.99` | Shared IP multicast destination |
+| **UDP port** | `5000` | Port the receiver binds and the sender sends to |
+| **NetworkInterface** | Ethernet, Wi-Fi, or loopback NIC | Interface the host uses to join the group |
+| **MembershipKey** | Result of `channel.join(group, nic)` | Token managing the exact membership on that channel/group/interface |
 
-Khi thay một trong các yếu tố này, hành vi nhận có thể khác. Hai processes cùng join **group** nhưng bind các **port** khác nhau không tự nhận cùng một UDP datagram. Hai interfaces khác nhau có thể thuộc các segment/vùng mạng riêng. Một sender không nhất thiết cần join group để **gửi**, trong khi một receiver thường phải join đúng group trên đúng interface để nhận multicast.
+Changing any one of these factors can change reception behavior. Two processes joining the same **group** but binding different **ports** do not automatically receive the same UDP datagram. Different interfaces may belong to separate network segments/zones. A sender does not necessarily need to join a group to **send**, whereas a receiver generally must join the right group on the right interface to receive multicast.
 
-### 1.2. Địa chỉ IPv4 và IPv6 multicast
+### 1.2. IPv4 and IPv6 Multicast Addresses
 
-- IPv4 multicast thuộc `224.0.0.0/4`. Các ví dụ dùng `239.255.42.x`, một phần không gian administratively scoped; chúng phục vụ lab, **không phải quyền độc chiếm** của một ứng dụng.
-- IPv6 multicast dùng địa chỉ bắt đầu bằng `ff00::/8`, với các scope/hạn chế riêng; ví dụ `ff02::1` là nhóm IPv6 multicast link-local.
-- Dùng `InetAddress.isMulticastAddress()` để xác minh **tính multicast của địa chỉ**, không phải để xác minh network provider sẽ cho join.
-- `NetworkInterface` phải tương thích với address family và môi trường chạy. IPv6 link-local có yêu cầu scope/interface cần được cấu hình đúng.
+- IPv4 multicast falls within `224.0.0.0/4`. Examples use `239.255.42.x`, part of the administratively scoped space; these are for lab use, **not an exclusive reservation** for one application.
+- IPv6 multicast uses addresses starting with `ff00::/8`, with specific scopes/constraints; for example, `ff02::1` is a link-local IPv6 multicast group.
+- Use `InetAddress.isMulticastAddress()` to verify **whether an address is multicast**, not to verify that the network provider will permit joining.
+- `NetworkInterface` must be compatible with the address family and runtime environment. IPv6 link-local addresses have scope/interface requirements that must be configured properly.
 
-Tránh tự suy rằng một IPv4 multicast group sẽ join được trên `DatagramChannel.open(INET6)`; Javadoc khuyên chọn `ProtocolFamily` phù hợp loại địa chỉ.
+Avoid assuming an IPv4 multicast group can be joined on `DatagramChannel.open(INET6)`; the Javadoc advises selecting a `ProtocolFamily` matching the address type.
 
-## 2. `MulticastChannel` là interface, không phải class để gọi open()
+## 2. `MulticastChannel` Is an Interface, Not a Class with `open()`
 
-`java.nio.channels.MulticastChannel` là **interface** kế thừa `NetworkChannel`. Implementation NIO.2 thông dụng được Java cung cấp là `DatagramChannel`.
+`java.nio.channels.MulticastChannel` is an **interface** extending `NetworkChannel`. The standard NIO.2 implementation provided by Java is `DatagramChannel`.
 
 ```java
 DatagramChannel channel =
@@ -51,9 +51,9 @@ DatagramChannel channel =
 MulticastChannel membershipApi = channel;
 ```
 
-Đây là snippet, cần import `java.nio.channels.DatagramChannel`, `MulticastChannel` và `java.net.StandardProtocolFamily`, và một method xử lý IOException. `DatagramChannel` được dùng khi cần cả `send/receive`; `MulticastChannel` là abstraction có `join` và chức năng quản lý socket.
+This is a snippet requiring imports `java.nio.channels.DatagramChannel`, `MulticastChannel`, and `java.net.StandardProtocolFamily`, inside a method handling `IOException`. `DatagramChannel` is used when both `send`/`receive` are needed; `MulticastChannel` is the abstraction providing `join` and socket management.
 
-### 2.1. Hai overload join
+### 2.1. Two `join` Overloads
 
 ```java
 MembershipKey anySource = channel.join(group, networkInterface);
@@ -62,29 +62,29 @@ MembershipKey oneSource =
         channel.join(group, networkInterface, sourceAddress);
 ```
 
-Đây là snippet, **không gọi cả hai dòng cho cùng group/interface trên cùng channel**: chúng minh họa **hai chế độ thay thế**. Nếu đã có any-source membership, việc tạo source-specific membership trên cùng group/interface sẽ ném `IllegalStateException` và ngược lại.
+This is a snippet—**do not call both lines for the same group/interface on the same channel**: they illustrate **two alternative modes**. If an any-source membership already exists, creating a source-specific membership on the same group/interface throws `IllegalStateException`, and vice versa.
 
-- `join(group,ni)`: **Any-Source Multicast (ASM)** — nhận datagrams từ các nguồn gửi đến nhóm (subject to OS/network delivery).
-- `join(group,ni,source)`: **Source-Specific Multicast (SSM)** — chỉ đăng ký nhận datagrams có địa chỉ nguồn phù hợp. Cần OS hỗ trợ source filtering; có thể ném `UnsupportedOperationException`.
+- `join(group,ni)`: **Any-Source Multicast (ASM)** — receives datagrams from any source sending to the group (subject to OS/network delivery).
+- `join(group,ni,source)`: **Source-Specific Multicast (SSM)** — subscribes only to datagrams with a matching source address. Requires OS support for source filtering; may throw `UnsupportedOperationException`.
 
-`join` trả `MembershipKey` để quản lý group membership. **Không** gán ý nghĩa của token đó là một socket mới hoặc một datagram: channel vẫn là channel cũ, key chỉ quản lý trạng thái tham gia.
+`join` returns a `MembershipKey` to manage group membership. **Do not** interpret that token as a new socket or a datagram: the channel remains the same channel, and the key only manages membership state.
 
-### 2.2. Có nhiều groups hoặc interfaces được không?
+### 2.2. Can You Join Multiple Groups or Interfaces?
 
-Có. Theo Javadoc, một channel có thể join nhiều groups và cùng group trên nhiều interfaces. Tuy nhiên implementation có thể giới hạn số memberships. Khi ứng dụng có nhiều interfaces, nên lưu token và mô tả rõ mỗi {channel,group,interface,source} được sở hữu bởi thành phần nào.
+Yes. Per the Javadoc, one channel can join multiple groups and the same group on multiple interfaces. However, implementations may limit the number of memberships. When an application uses multiple interfaces, store the tokens and clearly document which component owns each `{channel, group, interface, source}`.
 
-## 3. Chuẩn bị NetworkInterface phù hợp
+## 3. Preparing a Suitable `NetworkInterface`
 
-Một tên interface hard-code như `eth0`, `wlan0` hoặc `en0` không portable giữa Windows, Linux, macOS, container hay CI. Có thể:
-1. Nhận tên interface từ cấu hình deployment;
-2. `NetworkInterface.getByName(configuredName)`, kiểm tra khác null;
-3. Kiểm tra `isUp()`, `supportsMulticast()` và có địa chỉ cùng IP family;
-4. Nếu nhiều NIC: chọn đúng NIC thuộc segment muốn nhận, tránh “lấy NIC đầu tiên” trong ứng dụng thực;
-5. Nếu không có NIC phù hợp hoặc OS ngăn join: fail rõ, không lén join NIC khác rồi nhận dữ liệu sai mạng.
+A hardcoded interface name like `eth0`, `wlan0`, or `en0` is not portable across Windows, Linux, macOS, containers, or CI. You can:
+1. Read the interface name from deployment configuration;
+2. Call `NetworkInterface.getByName(configuredName)` and check for non-null;
+3. Check `isUp()`, `supportsMulticast()`, and an address of the matching IP family;
+4. With multiple NICs: select the exact NIC belonging to the desired segment, avoiding "pick the first NIC" in real applications;
+5. If no suitable NIC exists or the OS prevents joining: fail clearly rather than silently joining another NIC and receiving traffic from the wrong network.
 
-### 3.1. Chương trình 1 — phân biệt multicast address, IPv4 và IPv6
+### 3.1. Program 1 — Distinguishing Multicast Addresses, IPv4, and IPv6
 
-Lưu `MulticastAddressKindsDemo.java`:
+Save `MulticastAddressKindsDemo.java`:
 
 ```java
 import java.net.InetAddress;
@@ -105,14 +105,14 @@ public class MulticastAddressKindsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17:
+Compile and run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 MulticastAddressKindsDemo.java
 java MulticastAddressKindsDemo
 ```
 
-Stdout đã chạy:
+Observed stdout:
 
 ```text
 v4Group=true
@@ -122,11 +122,11 @@ v6Group=true
 v6Type=true
 ```
 
-`192.0.2.11` là địa chỉ unicast tài liệu TEST-NET, không phải group. `isMulticastAddress()` chỉ kiểm tra lớp địa chỉ, chưa xác nhận group có route hoặc interface hỗ trợ.
+`192.0.2.11` is a TEST-NET documentation unicast address, not a group. `isMulticastAddress()` only checks the address class; it does not confirm the group is routed or supported by an interface.
 
-### 3.2. Chương trình 2 — tìm IPv4-capable multicast interface
+### 3.2. Program 2 — Finding an IPv4-Capable Multicast Interface
 
-Lưu `MulticastInterfaceSelectionDemo.java`:
+Save `MulticastInterfaceSelectionDemo.java`:
 
 ```java
 import java.net.Inet4Address;
@@ -168,7 +168,7 @@ javac -encoding UTF-8 --release 17 MulticastInterfaceSelectionDemo.java
 java MulticastInterfaceSelectionDemo
 ```
 
-Stdout **thực tế trên máy kiểm thử**:
+**Actual stdout on the test machine:**
 
 ```text
 ipv4MulticastInterfaceFound=true
@@ -177,16 +177,16 @@ supportsMulticast=true
 hasIPv4=true
 ```
 
-**Kết quả phụ thuộc môi trường:** trên runtime không có NIC multicast hoạt động, dòng đầu có thể là `ipv4MulticastInterfaceFound=false` và không có ba dòng kế tiếp. Đây không phải lỗi biên dịch Java. `supportsMulticast()` là dấu hiệu capability của interface, **không bảo đảm firewall, router, cloud hay container cho phép nhận gói**.
+**Environment-dependent result:** on a runtime with no active multicast NIC, the first line may be `ipv4MulticastInterfaceFound=false` with none of the next three lines. That is not a Java compilation error. `supportsMulticast()` is an interface capability indicator; **it does not guarantee firewalls, routers, cloud fabrics, or containers allow packet reception**.
 
-Trong production, nên ưu tiên tên NIC từ cấu hình được kiểm tra, thay vì tùy ý chọn interface đầu tiên khi host có VPN, Ethernet, Wi-Fi và loopback cùng tồn tại.
+In production, prefer a verified configured NIC name rather than arbitrarily picking the first interface when VPN, Ethernet, Wi-Fi, and loopback coexist on the host.
 
-## 4. Cấu hình DatagramChannel trước khi join
+## 4. Configuring `DatagramChannel` Before Joining
 
-Một receiver IPv4 thông dụng:
+A typical IPv4 receiver:
 
 ```java
-NetworkInterface ni = ...;  // NIC đã kiểm tra và phù hợp
+NetworkInterface ni = ...;  // Verified, suitable NIC
 InetAddress group = InetAddress.getByName("239.255.42.99");
 int port = 5000;
 
@@ -197,36 +197,36 @@ try (DatagramChannel receiver =
     MembershipKey key = receiver.join(group, ni);
 
     try {
-        // receive bằng DatagramChannel; đóng khi hoàn tất.
+        // receive via DatagramChannel; close when done.
     } finally {
         key.drop();
     }
 }
 ```
 
-Đây là **snippet**, không phải class chạy riêng. Cần imports từ `java.net` và `java.nio.channels`, cùng method xử lý IOException. `ni` phải được chọn theo deployment, không để `null`.
+This is a **snippet**, not a standalone runnable class. Imports from `java.net` and `java.nio.channels` are needed, inside a method handling `IOException`. `ni` must be chosen per deployment, not `null`.
 
-### 4.1. Vì sao phải chỉ định `INET` hoặc `INET6`?
+### 4.1. Why Explicitly Specify `INET` or `INET6`?
 
-`DatagramChannel.open(StandardProtocolFamily.INET)` tạo socket theo IPv4; `INET6` theo IPv6 khi được hỗ trợ. Javadoc khuyên dùng protocol family **cùng kiểu** địa chỉ group vì behavior khi mix IPv4/IPv6 phụ thuộc platform. Không dựa vào dual-stack implicit mà bỏ kiểm tra.
+`DatagramChannel.open(StandardProtocolFamily.INET)` creates an IPv4 socket; `INET6` creates IPv6 when supported. The Javadoc advises using a protocol family **of the same type** as the group address because mixing IPv4/IPv6 has platform-dependent behavior. Do not rely on implicit dual-stack and skip verification.
 
-### 4.2. Vì sao bind wildcard?
+### 4.2. Why Bind to Wildcard?
 
-`new InetSocketAddress(port)` dùng wildcard address. Theo MulticastChannel Javadoc, receiver nên bind wildcard; nếu bind tới địa chỉ host cụ thể thì việc nhận multicast **phụ thuộc implementation**. Đừng vô tình bind vào IP unicast cụ thể rồi cho rằng mọi group datagrams phải đến.
+`new InetSocketAddress(port)` uses the wildcard address. Per the `MulticastChannel` Javadoc, a receiver should bind wildcard; binding to a specific host address makes multicast reception **implementation-dependent**. Do not accidentally bind to a specific unicast IP and assume all group datagrams must arrive.
 
-Port `0` là ephemeral port thường hợp cho **bài kiểm thử**, còn ứng dụng group receiver cần cấu hình **port đã thống nhất với sender**. Join group tự nó **không chọn port cho sender**.
+Port `0` is an ephemeral port often suitable for **tests**, whereas real group receiver applications must configure the **port agreed upon with the sender**. Joining a group by itself **does not select the sender's port**.
 
-### 4.3. `SO_REUSEADDR` phải đặt trước `bind`
+### 4.3. `SO_REUSEADDR` Must Be Set Before `bind`
 
-`setOption(StandardSocketOptions.SO_REUSEADDR,true)` trước bind cho phép nhiều thành viên/processes cùng bind địa chỉ/cổng theo semantics OS. Javadoc nói nên bật trước bind để nhiều thành viên có thể dùng cùng địa chỉ. Từng OS vẫn có quyền, quy tắc reuse và khả năng multicast delivery riêng; đừng xem option này là cam kết tất cả processes đều nhận cùng một datagram.
+`setOption(StandardSocketOptions.SO_REUSEADDR,true)` before bind allows multiple members/processes to bind the same address/port per OS semantics. The Javadoc notes enabling it before bind so multiple members can share the same address. Each OS still enforces its own permissions, reuse rules, and multicast delivery behavior; do not treat this option as a guarantee that all processes receive the same datagram.
 
-### 4.4. `join` không thay thế `bind` hoặc `receive`
+### 4.4. `join` Does Not Replace `bind` or `receive`
 
-`join(group,ni)` đăng ký membership ở tầng mạng. Nó **không tự nhận gói vào ByteBuffer** và không trả thread listener. `DatagramChannel.receive(ByteBuffer)` mới đọc datagrams từ socket. Không có cơ chế “join thành công = đã nhận packet”.
+`join(group,ni)` registers membership at the network layer. It **does not automatically read packets into a `ByteBuffer`** and does not spawn a listener thread. `DatagramChannel.receive(ByteBuffer)` is what reads datagrams from the socket. There is no "join succeeded = packet already received" mechanism.
 
-## 5. MembershipKey: kết quả quan trọng của join
+## 5. `MembershipKey`: The Important Return Value of `join`
 
-Khi join thành công:
+When `join` succeeds:
 
 ```java
 MembershipKey key = channel.join(group, ni);
@@ -238,28 +238,28 @@ InetAddress chosenSource = key.sourceAddress();
 MulticastChannel owner = key.channel();
 ```
 
-Đây là snippet với channel/group/ni đã có. `MembershipKey` chứa:
-- `isValid()`: membership còn hợp lệ không.
-- `group()`: địa chỉ group.
-- `networkInterface()`: NIC được chỉ định.
-- `channel()`: channel sở hữu membership.
-- `sourceAddress()`: `null` cho any-source; địa chỉ nguồn cho source-specific.
-- `drop()`: rời membership, key mất hiệu lực.
-- `block(source)` / `unblock(source)`: lọc/khôi phục nguồn trên any-source membership khi OS hỗ trợ.
+This is a snippet with existing `channel`/`group`/`ni`. `MembershipKey` exposes:
+- `isValid()`: whether membership is still valid.
+- `group()`: group address.
+- `networkInterface()`: assigned NIC.
+- `channel()`: channel owning the membership.
+- `sourceAddress()`: `null` for any-source; source address for source-specific.
+- `drop()`: leaves membership; key becomes invalid.
+- `block(source)` / `unblock(source)`: filters/restores a source on an any-source membership when supported by the OS.
 
-Key **không phải `AutoCloseable`**, không dùng `try (MembershipKey key = ...)`. Đặt `key.drop()` trong finally; đồng thời đóng channel bằng try-with-resources sẽ tự drop tất cả memberships còn lại của channel.
+The key **is not `AutoCloseable`**; do not use `try (MembershipKey key = ...)`. Place `key.drop()` in `finally`; closing the channel with `try-with-resources` also drops all remaining memberships on that channel.
 
-### 5.1. Một membership không nhất thiết biến mất cùng datagram đang buffered
+### 5.1. A Dropped Membership Does Not Necessarily Flush Buffered Datagrams
 
-Javadoc `MembershipKey.drop()` nêu rằng sau khi drop, vẫn có thể nhận những datagrams **đã nằm trong socket receive buffer**. Vì vậy đừng xem `drop()` là cách xóa sạch dữ liệu mạng đang chờ hoặc đảm bảo không còn packet cũ. Nếu cần trạng thái giao thức mới, xử lý buffer, epoch/session IDs và khả năng packet trễ.
+The `MembershipKey.drop()` Javadoc states that after dropping, datagrams **already in the socket receive buffer** may still be received. Therefore, do not treat `drop()` as a way to wipe pending network data or guarantee no stale packets remain. If a clean protocol state is needed, handle buffering, epoch/session IDs, and late packets.
 
-### 5.2. Join lặp cùng group/interface
+### 5.2. Repeated Joins on the Same Group/Interface
 
-Nếu channel đã tham gia group trên interface với **any-source membership**, gọi lại `join(group,ni)` sẽ trả **membership key đang có** thay vì mặc nhiên tạo duplicate membership. Sau `drop()`, key cũ vĩnh viễn invalid; join lại có thể tạo **key mới**.
+If a channel already holds a valid **any-source membership** for the **same group and NIC**, calling `join(group,ni)` again returns **the existing membership key** rather than creating duplicate memberships. After `drop()`, the old key is permanently invalid; rejoining can create a **new key**.
 
-### 5.3. Chương trình 3 — join/drop/rejoin/close
+### 5.3. Program 3 — Join / Drop / Rejoin / Close
 
-Lưu `MulticastJoinDropDemo.java`:
+Save `MulticastJoinDropDemo.java`:
 
 ```java
 import java.net.*;
@@ -321,7 +321,7 @@ javac -encoding UTF-8 --release 17 MulticastJoinDropDemo.java
 java MulticastJoinDropDemo
 ```
 
-Stdout **đã chạy trên JDK 17 có NIC hỗ trợ multicast**:
+Stdout **verified on JDK 17 with a multicast-capable NIC**:
 
 ```text
 membership=JOINED
@@ -336,26 +336,26 @@ validAfterRejoin=true
 validAfterClose=false
 ```
 
-**Giải thích lần lượt:**
-1. `join` thành công và key đang valid.
-2. `sourceAddress()==null` cho biết **any-source membership**.
-3. `group()`, `networkInterface()` và `channel()` liên hệ key với đúng group/NIC/channel.
-4. Join lặp trả cùng key khi membership vẫn active.
-5. `drop` làm key invalid; gọi `drop` thêm lần nữa không làm hỏng state.
-6. Join lại được key valid mới.
-7. `channel.close` tự làm membership cuối invalid.
+**Step-by-step explanation:**
+1. `join` succeeds and the key is valid.
+2. `sourceAddress()==null` indicates an **any-source membership**.
+3. `group()`, `networkInterface()`, and `channel()` tie the key to the right group/NIC/channel.
+4. Repeated join returns the same key while membership is active.
+5. `drop` invalidates the key; calling `drop` again does not corrupt state.
+6. Rejoining yields a new valid key.
+7. `channel.close` automatically invalidates the final membership.
 
-**Nếu môi trường không có NIC multicast**, chương trình chỉ in `membership=SKIPPED_NO_MULTICAST_INTERFACE`. Nếu OS/firewall/container không cho phép join, nhánh catch in `membership=SKIPPED_PLATFORM_OR_NETWORK`. **Không gọi SKIPPED là PASS cho hành vi join**; cần một môi trường tích hợp hỗ trợ multicast để test đường thành công.
+**If the environment has no multicast NIC**, the program prints `membership=SKIPPED_NO_MULTICAST_INTERFACE`. If OS/firewall/container forbids joining, the catch branch prints `membership=SKIPPED_PLATFORM_OR_NETWORK`. **Do not treat SKIPPED as a PASS for join behavior**; an integration environment supporting multicast is required to test the success path.
 
-## 6. Khi đóng DatagramChannel thì MembershipKey thế nào?
+## 6. What Happens to `MembershipKey` When `DatagramChannel` Closes?
 
-`MulticastChannel.close()` đóng socket và tự drop memberships đang hoạt động. Theo hợp đồng Java, khi close trả về thì mọi MembershipKeys gắn với channel trở nên invalid. Điều này khác với việc chỉ `key.drop()`:
-- `key.drop()` rời **một membership**; channel vẫn có thể mở để gửi/nhận khác.
-- `channel.close()` dừng **toàn bộ channel**; mọi membership keys của nó không còn valid.
+`MulticastChannel.close()` closes the socket and automatically drops active memberships. Per the Java contract, once close returns, all `MembershipKey`s associated with the channel become invalid. This differs from calling just `key.drop()`:
+- `key.drop()` leaves **one membership**; the channel can remain open for other sends/receives.
+- `channel.close()` stops **the entire channel**; all of its membership keys become invalid.
 
-### 6.1. Chương trình 4 — close tự invalid key
+### 6.1. Program 4 — `close` Automatically Invalidates Keys
 
-Lưu `MulticastKeyCloseDemo.java`:
+Save `MulticastKeyCloseDemo.java`:
 
 ```java
 import java.net.*;
@@ -404,29 +404,29 @@ javac -encoding UTF-8 --release 17 MulticastKeyCloseDemo.java
 java MulticastKeyCloseDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 keyValidBeforeClose=true
 keyValidAfterClose=false
 ```
 
-Khi channel được đóng, key mất hiệu lực ngay cả khi không gọi `key.drop()` tường minh. Với một channel được chia sẻ nhiều groups, đóng channel sẽ tác động **mọi membership trên nó**, nên phải xác định resource ownership trước khi close.
+When the channel is closed, the key becomes invalid even without an explicit `key.drop()`. When a channel is shared across multiple groups, closing the channel affects **every membership on it**, so resource ownership must be clear before closing.
 
-## 7. Validate group và source trước join
+## 7. Validating Group and Source Before Joining
 
-Javadoc `MulticastChannel` phân biệt:
-- `IllegalArgumentException` nếu `group` không phải multicast hoặc sai address family so với channel.
-- Với source-specific join, source phải là **unicast** và cùng address type với group.
-- `IllegalStateException` nếu trộn any-source và source-specific memberships trên cùng group/interface trong một channel.
-- `UnsupportedOperationException` khi platform không hỗ trợ IP multicast/source filtering.
-- `ClosedChannelException` nếu join trên channel đã đóng.
-- `IOException` khi native join thất bại.
-- `SecurityException` có thể xảy ra dưới cơ chế kiểm soát truy cập đặc thù của runtime.
+The `MulticastChannel` Javadoc distinguishes:
+- `IllegalArgumentException` if `group` is not multicast or has the wrong address family for the channel.
+- For source-specific join, `source` must be **unicast** and share the same address type as `group`.
+- `IllegalStateException` if mixing any-source and source-specific memberships on the same group/interface within one channel.
+- `UnsupportedOperationException` when the platform lacks IP multicast/source filtering support.
+- `ClosedChannelException` if joining on a closed channel.
+- `IOException` when native join fails.
+- `SecurityException` may occur under runtime-specific access control mechanisms.
 
-### 7.1. Chương trình 5 — từ chối group unicast và source multicast
+### 7.1. Program 5 — Rejecting Unicast Group and Multicast Source
 
-Lưu `MulticastInvalidGroupDemo.java`:
+Save `MulticastInvalidGroupDemo.java`:
 
 ```java
 import java.net.*;
@@ -465,33 +465,33 @@ javac -encoding UTF-8 --release 17 MulticastInvalidGroupDemo.java
 java MulticastInvalidGroupDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 unicastJoin=IllegalArgumentException
 multicastSource=IllegalArgumentException
 ```
 
-Chương trình cố ý dùng một địa chỉ TEST-NET unicast làm group, rồi thử dùng chính một địa chỉ multicast làm **source filter**; cả hai đều không hợp lệ. Đây là **kiểm tra tham số API**, không phải thử gửi traffic trên mạng. Nếu runtime hoàn toàn không có NetworkInterface để kiểm tra, chương trình báo `interface=UNAVAILABLE` thay vì đoán một NIC.
+The program intentionally uses a TEST-NET unicast address as a group, and then tries using a multicast address as a **source filter**; both are invalid. This is an **API parameter check**, not sending network traffic. If the runtime has no `NetworkInterface` at all to check, the program reports `interface=UNAVAILABLE` rather than guessing a NIC.
 
-## 8. Source-Specific Multicast: chỉ đăng ký nguồn nhất định
+## 8. Source-Specific Multicast: Subscribing Only to a Specific Source
 
-Với `join(group,ni,source)`, membership nhận datagrams từ địa chỉ `source` cụ thể gửi tới `group` (nếu OS/underlying network hỗ trợ). Đây là cơ chế **lọc địa chỉ nguồn**, không phải xác thực người gửi và không bảo đảm mạng chống spoofing.
+With `join(group,ni,source)`, the membership receives datagrams from the specific `source` address sent to `group` (if supported by the OS/underlying network). This is a **source-address filter**, not sender authentication and not a guarantee against network spoofing.
 
-Điều kiện:
+Conditions:
 - `group.isMulticastAddress()==true`.
-- `source` là **unicast**, không phải group/broadcast;
-- source và group cùng address family (IPv4/IPv4 hoặc IPv6/IPv6);
-- channel protocol family phù hợp;
-- interface hỗ trợ multicast;
-- nền tảng hỗ trợ source filtering cho join variant;
-- không đang có any-source membership cho cùng group/interface trên channel.
+- `source` is **unicast**, not a group/broadcast address;
+- `source` and `group` share the same address family (IPv4/IPv4 or IPv6/IPv6);
+- channel protocol family matches;
+- interface supports multicast;
+- platform supports source filtering for this join variant;
+- no active any-source membership exists for the same group/interface on the channel.
 
-Một channel có thể có nhiều source-specific memberships cho các source khác nhau cùng group/interface. Javadoc gọi memberships này là **cumulative**, và mỗi returned key quản lý nguồn đã đăng ký tương ứng.
+One channel can hold multiple source-specific memberships for different sources on the same group/interface. The Javadoc describes these memberships as **cumulative**, and each returned key manages its corresponding registered source.
 
-### 8.1. Chương trình 6 — tạo source-specific membership
+### 8.1. Program 6 — Creating a Source-Specific Membership
 
-Lưu `MulticastSourceFilterDemo.java`:
+Save `MulticastSourceFilterDemo.java`:
 
 ```java
 import java.net.*;
@@ -543,7 +543,7 @@ javac -encoding UTF-8 --release 17 MulticastSourceFilterDemo.java
 java MulticastSourceFilterDemo
 ```
 
-Stdout đã chạy trên môi trường kiểm thử:
+Stdout on the test environment:
 
 ```text
 sourceFilter=JOINED
@@ -552,22 +552,22 @@ valid=true
 validAfterDrop=false
 ```
 
-**Giới hạn của bài test:** `192.0.2.1` là địa chỉ TEST-NET chỉ dùng làm giá trị bộ lọc. Test này **không** tạo sender có địa chỉ đó và **không** chứng minh datagrams từ địa chỉ đó được phân phối thật. Nó kiểm tra API join/token state. Ở máy thiếu source filtering, in `sourceFilter=SKIPPED_PLATFORM_OR_NETWORK`. Không đưa một source thật vào production mà chưa xác định topology và trust.
+**Test limitation:** `192.0.2.1` is a TEST-NET address used solely as a filter value. This test **does not** create a sender with that address and **does not** prove datagrams from that address are actually delivered. It checks the join API/token state. On machines lacking source filtering, it prints `sourceFilter=SKIPPED_PLATFORM_OR_NETWORK`. Do not put a real source into production without verifying topology and trust.
 
-## 9. `block(source)` / `unblock(source)` trên any-source membership
+## 9. `block(source)` / `unblock(source)` on Any-Source Membership
 
-Nếu ứng dụng đã join any-source bằng `join(group,ni)` và OS hỗ trợ **source filtering**, key có thể:
-- `key.block(source)`: yêu cầu không nhận datagrams từ source đó.
-- `key.unblock(source)`: gỡ filter đã block, cho phép nhận lại.
-- `key.isValid()` vẫn true khi chỉ block/unblock; chỉ `drop/close` làm invalid.
+If an application joined any-source via `join(group,ni)` and the OS supports **source filtering**, the key can:
+- `key.block(source)`: request not to receive datagrams from that source.
+- `key.unblock(source)`: remove the block filter, allowing reception again.
+- `key.isValid()` stays `true` during block/unblock; only `drop`/`close` invalidates it.
 
-`block` và `unblock` **không dành cho source-specific key**, vì với source-specific membership nguồn đã cố định. `block` trên invalid key hoặc source-specific key có thể ném `IllegalStateException`. `unblock` khi nguồn chưa bị block cũng ném IllegalStateException theo contract.
+`block` and `unblock` **are not for source-specific keys**, because the source is already fixed for a source-specific membership. Calling `block` on an invalid key or a source-specific key throws `IllegalStateException`. Calling `unblock` when the source is not currently blocked also throws `IllegalStateException` per contract.
 
-Quan trọng: Javadoc cho phép vẫn nhận datagrams đã **buffered trước khi block**. Vậy block không phải một biện pháp security zero-leak, và lọc theo IP không thay authentication/integrity verification.
+Important: the Javadoc allows datagrams **buffered before blocking** to still be received. Thus `block` is not a zero-leak security boundary, and IP filtering does not replace authentication/integrity verification.
 
-### 9.1. Chương trình 7 — block rồi unblock
+### 9.1. Program 7 — Block Then Unblock
 
-Lưu `MulticastBlockUnblockDemo.java`:
+Save `MulticastBlockUnblockDemo.java`:
 
 ```java
 import java.net.*;
@@ -625,7 +625,7 @@ javac -encoding UTF-8 --release 17 MulticastBlockUnblockDemo.java
 java MulticastBlockUnblockDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 blockSupported=true
@@ -633,20 +633,20 @@ blockSameKey=true
 unblockSameKey=true
 ```
 
-`block`/`unblock` trả chính membership key. Nếu OS không hỗ trợ source filtering cho key ASM, nhánh tương ứng có thể in `blockSupported=false`. Nếu join thất bại, in `block=SKIPPED_PLATFORM_OR_NETWORK`. Đừng coi việc **có method** là chứng cứ mọi interface thật đều hỗ trợ. Các lệnh trên không kiểm thử data plane delivery từ IP đã block.
+`block`/`unblock` return the same membership key. If the OS lacks source filtering for ASM keys, the corresponding branch prints `blockSupported=false`. If join fails, it prints `block=SKIPPED_PLATFORM_OR_NETWORK`. Do not treat **method existence** as proof every real interface supports it. These commands do not test data-plane delivery from the blocked IP.
 
-## 10. Trộn Any-Source và Source-Specific trên cùng membership
+## 10. Mixing Any-Source and Source-Specific on the Same Membership
 
-Chế độ any-source và source-specific **không thể cùng tồn tại** trên cùng channel/group/interface theo hợp đồng. Muốn chuyển chế độ:
-1. Lưu key của membership cũ;
-2. `key.drop()` để rời group/filter;
-3. Kiểm tra `!key.isValid()`;
-4. `join` lại bằng overload phù hợp;
-5. Đảm bảo không có các nguồn khác vẫn còn membership không tương thích.
+Any-source and source-specific modes **cannot coexist** on the same channel/group/interface per the contract. To switch modes:
+1. Keep the old membership key;
+2. Call `key.drop()` to leave the group/filter;
+3. Verify `!key.isValid()`;
+4. Re-`join` using the appropriate overload;
+5. Ensure no other sources still hold an incompatible membership.
 
-### 10.1. Chương trình 8 — IllegalStateException do conflict
+### 10.1. Program 8 — `IllegalStateException` from Conflict
 
-Lưu `MulticastConflictingMembershipDemo.java`:
+Save `MulticastConflictingMembershipDemo.java`:
 
 ```java
 import java.net.*;
@@ -701,53 +701,53 @@ javac -encoding UTF-8 --release 17 MulticastConflictingMembershipDemo.java
 java MulticastConflictingMembershipDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 mixedMembership=IllegalStateException
 ```
 
-Kết quả là **lỗi trạng thái membership có chủ đích**, không phải lỗi IP packet hoặc thiếu dữ liệu trong socket. Nếu một chương trình cần lọc theo source trên một group đã join any-source, đừng tiếp tục join nguồn khác ở chế độ SSM mà chưa drop membership ASM.
+This outcome is an **intentional membership state error**, not an IP packet failure or missing socket data. If a program needs source filtering on a group already joined any-source, do not call SSM `join` for another source without first dropping the ASM membership.
 
-## 11. Gửi/nhận UDP multicast không đồng nhất với việc join
+## 11. Sending/Receiving UDP Multicast Is Distinct from Joining
 
-Một receiver cần:
-1. Mở `DatagramChannel` đúng address family;
-2. Set `SO_REUSEADDR` trước `bind` nếu có nhiều listeners/đúng policy;
-3. Bind **wildcard** tới cổng dự kiến nhận;
-4. Join group với đúng `NetworkInterface`, giữ `MembershipKey`;
-5. Sử dụng `receive(ByteBuffer)` (blocking hoặc nonblocking) để lấy datagram và nguồn gửi;
-6. Xử lý payload, giới hạn kích thước, validate sender/protocol;
-7. Drop membership/close channel khi dừng.
+A receiver must:
+1. Open a `DatagramChannel` with the right address family;
+2. Set `SO_REUSEADDR` before `bind` if multiple listeners/policy require it;
+3. Bind **wildcard** to the expected receive port;
+4. Join the group with the right `NetworkInterface` and keep the `MembershipKey`;
+5. Use `receive(ByteBuffer)` (blocking or nonblocking) to get datagrams and sender source;
+6. Handle payload, enforce size limits, and validate sender/protocol;
+7. Drop membership/close the channel when stopping.
 
-Sender cần:
-1. Mở DatagramChannel đúng protocol family;
-2. Chọn **outgoing** interface qua `IP_MULTICAST_IF`;
-3. Cân nhắc `IP_MULTICAST_TTL` và `IP_MULTICAST_LOOP`;
-4. `send(buffer, new InetSocketAddress(group, port))`;
-5. Kiểm tra bytes đã gửi/trạng thái lỗi;
-6. Không cần join group chỉ để gửi.
+A sender must:
+1. Open a `DatagramChannel` with the right protocol family;
+2. Select the **outgoing** interface via `IP_MULTICAST_IF`;
+3. Consider `IP_MULTICAST_TTL` and `IP_MULTICAST_LOOP`;
+4. Call `send(buffer, new InetSocketAddress(group, port))`;
+5. Check bytes sent/error status;
+6. It does not need to join the group just to send.
 
-### 11.1. Ba socket options dễ nhầm
+### 11.1. Three Easily Confused Socket Options
 
-| Option | Kiểu | Vai trò | Lưu ý |
+| Option | Type | Role | Note |
 | --- | --- | --- | --- |
-| `SO_REUSEADDR` | Boolean | Cho nhiều sockets bind cùng địa chỉ/port theo OS policy | Bật **trước bind** |
-| `IP_MULTICAST_IF` | NetworkInterface | Interface **gửi multicast** | Không tự thay tham số `join(group,ni)` của receiver |
-| `IP_MULTICAST_TTL` | Integer 0..255 | IPv4 TTL / IPv6 hop-limit theo provider | `0` thường ngăn gửi ra mạng nhưng có thể nhận local; **không phải security boundary** |
-| `IP_MULTICAST_LOOP` | Boolean | Cho phép loopback multicast trên hệ thống hỗ trợ | Semantics chi tiết phụ thuộc OS |
+| `SO_REUSEADDR` | `Boolean` | Allows multiple sockets to bind same address/port per OS policy | Enable **before bind** |
+| `IP_MULTICAST_IF` | `NetworkInterface` | Interface **sending multicast** | Does not replace receiver's `join(group,ni)` argument |
+| `IP_MULTICAST_TTL` | `Integer` `0..255` | IPv4 TTL / IPv6 hop-limit per provider | `0` usually prevents sending onto network but may allow local receive; **not a security boundary** |
+| `IP_MULTICAST_LOOP` | `Boolean` | Enables multicast loopback on supporting systems | Detailed semantics depend on OS |
 
-Đừng nhầm `IP_MULTICAST_IF` với “join trên mọi NIC”; nó chủ yếu cấu hình đường đi của **datagrams gửi ra**. Trong code receiver, đúng `NetworkInterface` phải được truyền vào `join`.
+Do not confuse `IP_MULTICAST_IF` with "joining on every NIC"; it primarily configures the path of **outgoing datagrams**. In receiver code, the proper `NetworkInterface` must be passed to `join`.
 
-### 11.2. Gửi một datagram không bảo đảm receiver nhận
+### 11.2. Sending a Datagrams Does Not Guarantee Receiver Reception
 
-`DatagramChannel.send` có thể trả số bytes được gửi tới hạ tầng local, nhưng **không xác nhận một hay nhiều receivers đã nhận/đọc**. UDP không có ACK/ordering/retransmission mặc định. Mạng multicast thực tế phụ thuộc switch multicast snooping, router/IGMP hoặc IPv6 MLD, firewall, routing, container capabilities và NIC. Thiết kế protocol cần sequence numbers, replay policy, idempotency hoặc ACK ở tầng ứng dụng khi cần độ tin cậy.
+`DatagramChannel.send` can return the number of bytes handed to the local stack, but **does not confirm one or more receivers received/read it**. UDP has no built-in ACK/ordering/retransmission. Real multicast networks depend on switch multicast snooping, routers/IGMP or IPv6 MLD, firewalls, routing, container capabilities, and NICs. Protocol design needs sequence numbers, replay policy, idempotency, or application-layer ACKs when reliability is required.
 
-### 11.3. Chương trình 9 — join + gửi và nhận trong loopback
+### 11.3. Program 9 — Join + Send and Receive on Loopback
 
-Đây là bài lab cố gắng giới hạn phạm vi **chỉ trong máy cục bộ** bằng cách chọn IPv4 loopback interface `127.0.0.1` và `IP_MULTICAST_TTL=0`. Chương trình có thời hạn chờ ngắn, nhận nonblocking và có nhánh SKIPPED khi OS không cho multicast loopback.
+This lab attempts to restrict scope **strictly to the local machine** by choosing the IPv4 loopback interface `127.0.0.1` and `IP_MULTICAST_TTL=0`. The program has a short deadline, uses nonblocking receive, and has a SKIPPED branch when the OS disallows multicast loopback.
 
-Lưu `MulticastLoopbackDemo.java`:
+Save `MulticastLoopbackDemo.java`:
 
 ```java
 import java.net.*;
@@ -810,7 +810,7 @@ javac -encoding UTF-8 --release 17 MulticastLoopbackDemo.java
 java MulticastLoopbackDemo
 ```
 
-Stdout **thực tế tại môi trường test**:
+**Actual stdout in the test environment:**
 
 ```text
 join=SUCCESS
@@ -818,17 +818,17 @@ sentBytes=4
 delivery=RECEIVED
 ```
 
-**Tính phụ thuộc môi trường:** nếu loopback interface không hỗ trợ multicast, máy có thể in `loopbackTest=SKIPPED_INTERFACE_UNSUPPORTED`; nếu thao tác socket bị chặn, in `loopbackTest=SKIPPED_PLATFORM_OR_NETWORK`; nếu join/send thành công nhưng gói không đến trong thời hạn test, in `delivery=NOT_OBSERVED`. Không suy rằng một lần thử loopback thành công bảo đảm multicast hoạt động qua các hosts/subnets trên mạng production.
+**Environment dependency:** if the loopback interface does not support multicast, the machine may print `loopbackTest=SKIPPED_INTERFACE_UNSUPPORTED`; if socket operations are blocked, it prints `loopbackTest=SKIPPED_PLATFORM_OR_NETWORK`; if join/send succeed but the packet does not arrive within the test deadline, it prints `delivery=NOT_OBSERVED`. Do not infer that a successful loopback test guarantees multicast works across hosts/subnets on a production network.
 
-**Vì sao `IP_MULTICAST_TTL=0`?** Đây là lab chỉ muốn gửi local; TTL=0 không phát ra network theo ý nghĩa IP multicast thông dụng, nhưng hành vi loopback có thể khác giữa OS. Nó **không phải ranh giới bảo mật**. Không dùng lab này để chứng minh bảo mật mạng hoặc đo packet delivery SLA. Trong mạng thật, chọn TTL/hop limit theo topology và network policy.
+**Why `IP_MULTICAST_TTL=0`?** This lab intends local-only sending; `TTL=0` does not emit onto the network in typical IP multicast semantics, though loopback behavior can differ by OS. It **is not a security boundary**. Do not use this lab to prove network security or measure packet-delivery SLAs. On real networks, choose TTL/hop limit based on topology and network policy.
 
-### 11.4. Blocking và nonblocking receive
+### 11.4. Blocking and Nonblocking Receive
 
-`DatagramChannel` mặc định có thể block khi `receive` trong blocking mode. Trong demo, `receiver.configureBlocking(false)` cho phép `receive` trả null nếu chưa có datagram, và vòng lặp dùng `System.nanoTime` để có deadline. Ứng dụng thực nên dùng `Selector`/event loop hoặc mô hình quản lý I/O có deadline thay vì polling `Thread.sleep(10)` liên tục. Đừng viết receive blocking vô hạn nếu cần shutdown sạch.
+`DatagramChannel` can block by default on `receive` in blocking mode. In the demo, `receiver.configureBlocking(false)` lets `receive` return `null` when no datagram is available, and the loop uses `System.nanoTime` for a deadline. Real applications should use a `Selector`/event loop or deadline-aware I/O model instead of continuous `Thread.sleep(10)` polling. Do not write unbounded blocking `receive` calls when clean shutdown is required.
 
-## 12. MulticastChannel và MembershipKey trong code production
+## 12. `MulticastChannel` and `MembershipKey` in Production Code
 
-Một receiver thực tế có thể gồm các bước sau:
+A real receiver can follow these steps:
 
 ```text
 Config group + port + interface name
@@ -840,7 +840,7 @@ Validate group address/family + interface isUp/supportsMulticast
 DatagramChannel.open(INET/INET6)
      |
      v
-SO_REUSEADDR=true (trước bind) -> bind(wildcard, port)
+SO_REUSEADDR=true (before bind) -> bind(wildcard, port)
      |
      v
 join(group, NetworkInterface) -> MembershipKey
@@ -852,249 +852,249 @@ receive loop / Selector + protocol validation
 stop signal -> key.drop() -> channel.close()
 ```
 
-### 12.1. Vòng đời nên rõ owner
+### 12.1. Lifecycle Ownership Should Be Explicit
 
-- Component **tạo** channel là owner mặc định của channel và cleanup.
-- `MembershipKey` nên được giữ trong một field/context sống đủ lâu, không tạo rồi bỏ tham chiếu nếu cần chủ động `drop`.
-- Drop membership không tự đóng DatagramChannel; có thể channel vẫn join các nhóm khác.
-- Close DatagramChannel làm **tất cả** keys gắn với nó invalid.
-- Khi reconfigure group/interface, drop key cũ trước khi join lại theo chế độ khác; không tái sử dụng key invalid.
-- Không đóng channel được chia sẻ với module khác khi chỉ muốn bỏ một group.
-- Exception từ `join` cần được phân loại và không coi là thành công.
-- Khi khởi tạo dở: try-with-resources đảm bảo socket được đóng, tránh rò rỉ port/file descriptor.
+- The component that **creates** the channel is the default owner for the channel and its cleanup.
+- `MembershipKey` should be held in a sufficiently long-lived field/context, not created and discarded if active `drop` is needed.
+- Dropping a membership does not close the `DatagramChannel`; the channel may still join other groups.
+- Closing the `DatagramChannel` invalidates **all** keys attached to it.
+- When reconfiguring group/interface, drop the old key before rejoining in another mode; never reuse an invalid key.
+- Do not close a channel shared with another module when you only want to leave one group.
+- Exceptions from `join` should be classified and never treated as success.
+- On partial initialization failure: `try-with-resources` ensures the socket is closed, avoiding port/file-descriptor leaks.
 
-### 12.2. Không “join” ngay sau mỗi lần nhận packet
+### 12.2. Do Not Re-"join" After Every Packet
 
-Group membership thường sống cùng listener/service. Không cần gọi `join` lại cho từng datagram, và join lặp có thể cùng key. Application phải duy trì membership cho đến khi cấu hình thay đổi hoặc receiver dừng.
+Group membership typically lives as long as the listener/service. There is no need to call `join` for every datagram, and repeated ASM joins yield the same key. The application should maintain membership until configuration changes or the receiver stops.
 
-### 12.3. Nhiều groups trên một channel
+### 12.3. Multiple Groups on One Channel
 
-Có thể join nhóm A và B trên cùng DatagramChannel, nhưng các datagrams vẫn tới **cùng receive socket/port**; application muốn biết gói thuộc logical group nào cần dựa trên metadata/transport design và protocol framing, không mặc định `receive` trả group destination như một field trong mọi implementation. Tham số `receive` trả **địa chỉ sender** (`SocketAddress`), không phải tự trả MembershipKey tương ứng.
+You can join groups A and B on the same `DatagramChannel`, yet datagrams still arrive at **the same receive socket/port**; an application needing to know which logical group a packet belongs to must rely on metadata/transport design and protocol framing, rather than assuming `receive` returns the destination group as a field across implementations. The `receive` call returns the **sender address** (`SocketAddress`), not the matching `MembershipKey`.
 
-### 12.4. Multi-homed hosts và IPv6
+### 12.4. Multi-Homed Hosts and IPv6
 
-Một server có Ethernet, Wi-Fi, VPN, Docker bridge và loopback có thể có nhiều interfaces báo multicast-capable. Chọn interface theo mạng nghiệp vụ, không theo thứ tự enumeration. Với IPv6 multicast scope-aware, cần kiểm tra interface zone và address scope; không hard-code `ff02::1` rồi giả định mọi NIC đều cùng link.
+A server with Ethernet, Wi-Fi, VPN, Docker bridge, and loopback may have multiple interfaces reporting multicast-capable. Choose the interface matching the business network, not by enumeration order. For scope-aware IPv6 multicast, verify interface zone and address scope; do not hardcode `ff02::1` and assume all NICs share the same link.
 
-## 13. Những điều MulticastChannel KHÔNG hứa
+## 13. What `MulticastChannel` Does NOT Promise
 
-1. **Không hứa reliable delivery:** UDP multicast có packet loss, duplicate, reorder, congestion.
-2. **Không hứa routing:** IGMP/MLD/multicast routing phụ thuộc hạ tầng; Internet công cộng thường không forward multicast tùy ý.
-3. **Không hứa bảo mật:** IP multicast không mã hóa, không tự authenticate, membership filter theo IP không phải chứng thực.
-4. **Không hứa cùng group là cùng port:** Port bind phải khớp nơi sender gửi.
-5. **Không hứa same-port reuse ở mọi OS:** `SO_REUSEADDR` có khác biệt platform.
-6. **Không hứa bind vào unicast IP vẫn nhận group:** nên bind wildcard.
-7. **Không hứa cross-family join:** dùng INET cho IPv4, INET6 cho IPv6.
-8. **Không hứa IP_MULTICAST_LOOP/TTL giống hệt trên mọi OS:** kiểm thử tại target environment.
-9. **Không hứa drop xóa hết receive buffer:** datagrams cũ có thể còn.
-10. **Không hứa block/unblock luôn hỗ trợ:** source filtering optional.
-11. **Không hứa join thành công là sender có traffic:** phải có sender hợp lệ, route và event loop.
-12. **Không hứa datagram lớn an toàn:** MTU/fragmentation, truncated buffer, payload quotas.
-13. **Không hứa NetworkInterface.supportsMulticast là bằng chứng firewall cho phép:** chỉ là capability signal.
-14. **Không hứa người gửi không bị giả mạo IP:** bảo vệ integrity/replay ở tầng ứng dụng.
-15. **Không hứa close rời group ngay trên mọi router:** OS/IGMP/MLD có thời gian phản ánh trạng thái mạng riêng.
+1. **Does not promise reliable delivery:** UDP multicast has packet loss, duplicates, reordering, congestion.
+2. **Does not promise routing:** IGMP/MLD/multicast routing depend on infrastructure; the public Internet usually does not forward arbitrary multicast.
+3. **Does not promise security:** IP multicast is unencrypted, unauthenticated, and IP-based membership filtering is not proof of identity.
+4. **Does not promise same group means same port:** Bind port must match where the sender sends.
+5. **Does not promise same-port reuse on every OS:** `SO_REUSEADDR` has platform differences.
+6. **Does not promise binding a unicast IP receives the group:** bind wildcard.
+7. **Does not promise cross-family join:** use `INET` for IPv4, `INET6` for IPv6.
+8. **Does not promise identical `IP_MULTICAST_LOOP`/TTL across OSes:** test on target environment.
+9. **Does not promise `drop` clears the receive buffer:** old datagrams may remain.
+10. **Does not promise `block`/`unblock` is always supported:** source filtering is optional.
+11. **Does not promise successful `join` means sender traffic exists:** you need an active sender, route, and event loop.
+12. **Does not promise large datagrams are safe:** MTU/fragmentation, truncated buffers, payload quotas.
+13. **Does not promise `NetworkInterface.supportsMulticast` proves firewalls permit traffic:** it is only a capability signal.
+14. **Does not promise senders cannot spoof IPs:** protect integrity/replay at the application layer.
+15. **Does not promise `close` immediately leaves the group on every router:** OS/IGMP/MLD have their own propagation timings.
 
-### 13.1. Đừng tin địa chỉ nguồn để xác thực
+### 13.1. Do Not Trust Source Address for Authentication
 
-`MembershipKey.sourceAddress` và `block/unblock` lọc theo IP source, nhưng chúng không chứng minh người gửi là đối tác hợp lệ. Một mạng multicast nhạy cảm cần segmentation, ACL phù hợp, kiểm tra message format, authentication/signature/MAC khi áp dụng, replay detection, rate limits và quản lý secrets ngoài payload logs.
+`MembershipKey.sourceAddress` and `block`/`unblock` filter by source IP, but they do not prove the sender is a legitimate partner. A sensitive multicast network needs segmentation, proper ACLs, message-format validation, authentication/signatures/MACs where applicable, replay detection, rate limits, and keeping secrets out of payload logs.
 
-### 13.2. Đừng coi TTL như access control
+### 13.2. Do Not Treat TTL as Access Control
 
-`IP_MULTICAST_TTL` giới hạn scope truyền đi theo hops, không bảo vệ nội dung bằng cryptography. Một máy cùng segment vẫn có thể nghe multicast nếu môi trường cho phép. Muốn bảo mật phải thiết kế ở network/application layer.
+`IP_MULTICAST_TTL` limits propagation scope by hops, not cryptographically protecting content. Another machine on the same segment can still listen to multicast if the environment allows it. Security must be designed at the network/application layer.
 
-### 13.3. Không gửi packet tùy ý ra production chỉ để “test join”
+### 13.3. Do Not Arbitrarily Send Packets onto Production Just to "Test Join"
 
-Thử ở loopback hoặc test VLAN riêng trước. Dùng group/port đã thống nhất, không sử dụng dải multicast mang ý nghĩa control-plane hay route protocol của hệ thống. Fixture ở đây dùng `239.255.42.x` cho lab và TTL=0, tránh yêu cầu router hoặc host khác.
+Test on loopback or a dedicated test VLAN first. Use agreed group/ports, avoiding multicast ranges reserved for control-plane or routing protocols. The fixture here uses `239.255.42.x` for lab use and `TTL=0`, avoiding dependence on routers or other hosts.
 
-## 14. Xử lý lỗi thường gặp
+## 14. Common Error Handling
 
-| Exception / dấu hiệu | Lý do thường gặp | Cách xử lý |
+| Exception / Symptom | Common Reason | How to Handle |
 | --- | --- | --- |
-| `IllegalArgumentException` | group không multicast; source không unicast; sai address family | Validate tham số trước join |
-| `IllegalStateException` | Trộn ASM/SSM cho cùng group/interface; block invalid key | Drop đúng membership hoặc đổi mode |
-| `UnsupportedOperationException` | OS/provider thiếu multicast/source filtering | Phát hiện capability, có fallback hoặc fail |
-| `ClosedChannelException` | Join trên DatagramChannel đã đóng | Tạo channel mới theo ownership |
-| `IOException` | Native join/bind hoặc network lỗi | Kiểm tra NIC, quyền, firewall, OS logs |
-| `SecurityException` | Chính sách bảo mật runtime/môi trường chặn network | Không tự bypass |
-| `BindException` | Port đã dùng hoặc reuse không được phép | Chọn port/reuse policy phù hợp |
-| `NullPointerException` | Truyền group/interface null khi API yêu cầu | Validate config |
-| `NetworkInterface` null | Tên interface không tồn tại | Báo lỗi cấu hình, không chọn ngẫu nhiên |
-| `supportsMulticast()==false` | NIC không có capability multicast | Dùng NIC phù hợp hoặc báo unsupported |
-| `receive` null ở nonblocking mode | Chưa có packet vào socket | Dùng Selector/deadline, không coi null là lỗi |
-| `receive` block mãi | Chưa có packet và blocking mode | Nonblocking/event loop/shutdown control |
-| `key.isValid()==false` | Đã drop hoặc channel closed | Không reuse key, join mới nếu cần |
-| Packet không đến | Sai group/port/NIC, TTL/loop, firewall/router hoặc loss | Diagnostics theo các tầng |
-| Packet đến nhưng dữ liệu thiếu | ByteBuffer quá nhỏ/truncation hoặc fragmentation loss | Bound size, protocol framing, kiểm tra packet lengths |
+| `IllegalArgumentException` | Group not multicast; source not unicast; wrong address family | Validate parameters before `join` |
+| `IllegalStateException` | Mixing ASM/SSM on same group/interface; blocking invalid key | Drop proper membership or switch mode |
+| `UnsupportedOperationException` | OS/provider lacks multicast/source filtering | Detect capability, fall back or fail |
+| `ClosedChannelException` | Joining on a closed `DatagramChannel` | Create new channel per ownership |
+| `IOException` | Native join/bind or network failure | Check NIC, permissions, firewall, OS logs |
+| `SecurityException` | Runtime/environment security policy blocks network | Do not bypass |
+| `BindException` | Port already in use or reuse disallowed | Choose appropriate port/reuse policy |
+| `NullPointerException` | Passing null group/interface when API forbids | Validate config |
+| `NetworkInterface` is `null` | Interface name does not exist | Report config error; do not pick randomly |
+| `supportsMulticast()==false` | NIC lacks multicast capability | Use suitable NIC or report unsupported |
+| `receive` returns `null` in nonblocking mode | No packet in socket yet | Use `Selector`/deadline; do not treat `null` as error |
+| `receive` blocks forever | No packet and blocking mode | Nonblocking/event loop/shutdown control |
+| `key.isValid()==false` | Dropped or channel closed | Do not reuse key; rejoin if needed |
+| Packets do not arrive | Wrong group/port/NIC, TTL/loop, firewall/router, or loss | Layer-by-layer diagnostics |
+| Packets arrive truncated | `ByteBuffer` too small or fragmentation loss | Bound sizes, protocol framing, check packet lengths |
 
-### 14.1. Chẩn đoán theo thứ tự
+### 14.1. Diagnose in Order
 
-Khi receiver “đã join nhưng không nhận”:
-1. In group address, protocol family, port, **interface name**, socket bind address.
-2. `InetAddress.isMulticastAddress()` và NIC `isUp()/supportsMulticast()`.
-3. Receiver bind wildcard và `SO_REUSEADDR` trước bind?
-4. Sender gửi đúng group **và đúng UDP port**?
-5. `IP_MULTICAST_IF` của sender trỏ đúng interface/network?
-6. `IP_MULTICAST_TTL`, scope và loopback hợp lý?
-7. OS/container/firewall/router/IGMP/MLD có cho phép packet không?
-8. Receiver đang blocking, nonblocking, hay mất gói vì buffer nhỏ?
-9. `MembershipKey.isValid()` còn true?
-10. Nếu SSM, source address có trùng IP của datagram sender thật không?
-11. App có block nguồn bằng `MembershipKey.block` hay filter ở tầng application?
-12. Nếu mọi thông số đúng, thử trên test VLAN hoặc loopback được kiểm soát và ghi nhận environment-specific limitations.
+When a receiver has "joined yet receives nothing":
+1. Log group address, protocol family, port, **interface name**, socket bind address.
+2. Check `InetAddress.isMulticastAddress()` and NIC `isUp()/supportsMulticast()`.
+3. Is the receiver bound wildcard, with `SO_REUSEADDR` set before bind?
+4. Is the sender transmitting to the exact group **and exact UDP port**?
+5. Does the sender's `IP_MULTICAST_IF` point to the right interface/network?
+6. Are `IP_MULTICAST_TTL`, scope, and loopback reasonable?
+7. Do OS/container/firewall/router/IGMP/MLD permit the packet?
+8. Is the receiver blocking, nonblocking, or dropping packets due to a small buffer?
+9. Is `MembershipKey.isValid()` still `true`?
+10. If SSM, does `sourceAddress` match the actual datagram sender's IP?
+11. Is the app blocking the source via `MembershipKey.block` or filtering at the application layer?
+12. If everything checks out, test on a controlled test VLAN or loopback and document environment-specific limitations.
 
-## 15. Checklist code review
+## 15. Code Review Checklist
 
-1. Dùng `DatagramChannel` triển khai `MulticastChannel` đúng API?
-2. Có chọn `StandardProtocolFamily.INET` hay `INET6` phù hợp?
-3. Có validate `group.isMulticastAddress()`?
-4. Có cấu hình group/port/NIC từ deployment thay vì hard-code production?
-5. NIC có `isUp()`, `supportsMulticast()` và family thích hợp?
-6. Có tránh lấy NIC đầu tiên trên multi-homed server nếu không đúng network?
-7. Có bật `SO_REUSEADDR` trước bind khi nhiều receiver share port?
-8. Receiver có bind wildcard thay vì một unicast IP cụ thể?
-9. Port receiver có trùng nơi sender gửi?
-10. Có gọi `channel.join(group, ni)` ở đúng interface?
-11. Có lưu `MembershipKey` và kiểm tra `isValid()`?
-12. Khi không còn cần group, có `drop()` hoặc close đúng owner?
-13. Có hiểu `drop` không nhất thiết xóa socket receive buffer?
-14. Có hiểu `close` invalid tất cả keys của channel?
-15. Có tránh join lại sau mỗi packet?
-16. Có tránh trộn ASM và SSM cho cùng group/interface?
-17. Source-specific address có unicast và cùng address family?
-18. Có xử lý `UnsupportedOperationException` nếu source filtering thiếu?
-19. Có hiểu block/unblock không phải security barrier?
-20. Sender có dùng `IP_MULTICAST_IF` đúng interface?
-21. TTL/hop-limit có đúng scope và không dùng làm ACL?
-22. `IP_MULTICAST_LOOP` có được kiểm thử theo OS?
-23. Có sử dụng `DatagramChannel.receive` đúng blocking/nonblocking mode?
-24. Có deadline/Selector để không treo vô hạn?
-25. Có giới hạn payload, xử lý datagram loss/duplicate/reorder?
-26. Có protocol-level authentication, replay protection nếu dữ liệu nhạy cảm?
-27. Có phân loại lỗi IllegalArgument/IllegalState/IO/Unsupported/Closed?
-28. Có dọn DatagramChannel và MembershipKey trong mọi nhánh lỗi?
-29. Có test trên target OS/container/NIC đúng topology?
-30. Có chỉ dùng Java APIs còn hiện hành, không dựa vào legacy multicast calls chưa rõ interface?
+1. Is `DatagramChannel` implementing `MulticastChannel` used per the API?
+2. Is `StandardProtocolFamily.INET` or `INET6` chosen appropriately?
+3. Is `group.isMulticastAddress()` validated?
+4. Are group/port/NIC configured from deployment rather than hardcoded for production?
+5. Is the NIC `isUp()`, `supportsMulticast()`, and matching the address family?
+6. Did you avoid picking the first NIC on a multi-homed server if it may be the wrong network?
+7. Is `SO_REUSEADDR` enabled before bind when multiple receivers share a port?
+8. Does the receiver bind wildcard rather than a specific unicast IP?
+9. Does the receiver port match where the sender sends?
+10. Is `channel.join(group, ni)` called on the right interface?
+11. Is the `MembershipKey` stored and `isValid()` checked?
+12. When the group is no longer needed, is `drop()` or owner-driven `close()` called?
+13. Is it understood that `drop` does not necessarily clear the socket receive buffer?
+14. Is it understood that `close` invalidates all keys of the channel?
+15. Did you avoid rejoining after every packet?
+16. Did you avoid mixing ASM and SSM for the same group/interface?
+17. Is the source-specific address unicast and the same address family?
+18. Is `UnsupportedOperationException` handled if source filtering is unavailable?
+19. Is it understood that `block`/`unblock` is not a security barrier?
+20. Does the sender set `IP_MULTICAST_IF` to the right interface?
+21. Are TTL/hop-limit scoped properly and not used as an ACL?
+22. Is `IP_MULTICAST_LOOP` tested per OS?
+23. Is `DatagramChannel.receive` used properly for blocking/nonblocking mode?
+24. Is there a deadline/`Selector` so it never hangs forever?
+25. Are payloads bounded and datagram loss/duplication/reordering handled?
+26. Are protocol-level authentication and replay protection present if data is sensitive?
+27. Are `IllegalArgument`/`IllegalState`/`IO`/`Unsupported`/`Closed` errors classified?
+28. Are `DatagramChannel` and `MembershipKey` cleaned up on all error branches?
+29. Has it been tested on target OS/container/NIC matching the topology?
+30. Are only current Java APIs used, avoiding ambiguous legacy multicast calls?
 
-## 16. Câu hỏi tự kiểm tra có đáp án
+## 16. Self-Check Questions with Answers
 
-**1.** `MulticastChannel` là class tự tạo bằng `open`?  
-**Đáp án:** Không, nó là interface; `DatagramChannel` là implementation thông dụng.
+**1.** Is `MulticastChannel` a class instantiated via `open`?  
+**Answer:** No, it is an interface; `DatagramChannel` is the standard implementation.
 
-**2.** Sender cần join group trước khi gửi multicast?  
-**Đáp án:** Không bắt buộc, sender có thể `send` tới group/port.
+**2.** Must a sender join a group before sending multicast?  
+**Answer:** Not required; a sender can `send` to the group/port.
 
-**3.** Receiver join group có tự nhận vào ByteBuffer?  
-**Đáp án:** Không; vẫn cần `receive`/I/O event loop.
+**3.** Does a receiver joining a group automatically read into a `ByteBuffer`?  
+**Answer:** No; `receive`/an I/O event loop is still needed.
 
-**4.** `join(group,ni)` trả gì?  
-**Đáp án:** `MembershipKey` any-source membership.
+**4.** What does `join(group,ni)` return?  
+**Answer:** An any-source `MembershipKey`.
 
-**5.** `MembershipKey.sourceAddress()==null` nghĩa gì?  
-**Đáp án:** Any-source membership, không giới hạn một nguồn cố định.
+**5.** What does `MembershipKey.sourceAddress()==null` mean?  
+**Answer:** An any-source membership, not restricted to a fixed source.
 
-**6.** `key.drop()` làm gì?  
-**Đáp án:** Rời membership; key invalid, channel có thể vẫn mở.
+**6.** What does `key.drop()` do?  
+**Answer:** Leaves the membership; the key becomes invalid, while the channel may stay open.
 
-**7.** `channel.close()` ảnh hưởng keys ra sao?  
-**Đáp án:** Mọi membership keys của channel invalid.
+**7.** How does `channel.close()` affect keys?  
+**Answer:** All membership keys of the channel become invalid.
 
-**8.** Join cùng group/interface lần hai khi key còn active tạo key khác?  
-**Đáp án:** Với any-source membership hiện có, trả lại key đại diện membership đó.
+**8.** Does joining the same group/interface a second time while the key is active create a different key?  
+**Answer:** For an existing any-source membership, it returns the key representing that membership.
 
-**9.** `SO_REUSEADDR` nên set khi nào?  
-**Đáp án:** Trước `bind` nếu cần cùng port cho nhiều listeners.
+**9.** When should `SO_REUSEADDR` be set?  
+**Answer:** Before `bind` if multiple listeners need the same port.
 
-**10.** Receiver nên bind vào đâu?  
-**Đáp án:** Wildcard address với port nhận.
+**10.** What should a receiver bind to?  
+**Answer:** Wildcard address with the receive port.
 
-**11.** `IP_MULTICAST_IF` tác động phía nào?  
-**Đáp án:** Chọn interface gửi multicast, không thay `join(group,ni)`.
+**11.** Which side does `IP_MULTICAST_IF` affect?  
+**Answer:** Selects the outgoing multicast interface; it does not replace `join(group,ni)`.
 
-**12.** `IP_MULTICAST_TTL=0` có làm message private?  
-**Đáp án:** Không; đó là cơ chế scope/hop, không phải security.
+**12.** Does `IP_MULTICAST_TTL=0` make messages private?  
+**Answer:** No; it is a scope/hop mechanism, not security.
 
-**13.** `join(group,ni,source)` cần source kiểu gì?  
-**Đáp án:** Địa chỉ unicast cùng family với group và OS hỗ trợ filtering.
+**13.** What kind of source does `join(group,ni,source)` require?  
+**Answer:** A unicast address of the same family as the group, with OS filtering support.
 
-**14.** Có thể vừa join ASM vừa SSM trên cùng group/ni/channel?  
-**Đáp án:** Không, có thể `IllegalStateException`.
+**14.** Can both ASM and SSM be joined on the same group/ni/channel?  
+**Answer:** No; it can throw `IllegalStateException`.
 
-**15.** `key.block(source)` có luôn khả dụng?  
-**Đáp án:** Không; phụ thuộc OS source filtering.
+**15.** Is `key.block(source)` always available?  
+**Answer:** No; it depends on OS source filtering support.
 
-**16.** Sau `drop` có thể nhận packet cũ?  
-**Đáp án:** Có thể nếu datagram đã nằm trong receive buffer.
+**16.** Can old packets still be received after `drop`?  
+**Answer:** Yes, if datagrams were already in the receive buffer.
 
-**17.** `supportsMulticast()==true` có chứng minh routing/firewall đúng?  
-**Đáp án:** Không.
+**17.** Does `supportsMulticast()==true` prove routing/firewalls are configured properly?  
+**Answer:** No.
 
-**18.** Cần gì để chạy IPv6 multicast?  
-**Đáp án:** INET6 channel, IPv6 multicast group đúng scope, NIC phù hợp và OS/network support.
+**18.** What is needed to run IPv6 multicast?  
+**Answer:** An `INET6` channel, properly scoped IPv6 multicast group, suitable NIC, and OS/network support.
 
-**19.** UDP multicast có bảo đảm mỗi packet được giao đúng một lần?  
-**Đáp án:** Không, có thể mất/lặp/sai thứ tự.
+**19.** Does UDP multicast guarantee each packet is delivered exactly once?  
+**Answer:** No; packets can be lost, duplicated, or reordered.
 
-**20.** `receive(ByteBuffer)` trả địa chỉ gì?  
-**Đáp án:** Địa chỉ nguồn sender, không tự trả MembershipKey/group mà packet thuộc về.
+**20.** What address does `receive(ByteBuffer)` return?  
+**Answer:** The sender's source address; it does not automatically return the `MembershipKey`/group the packet belonged to.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### A. Xác minh multicast address
+### A. Verify Multicast Addresses
 
-Chạy `MulticastAddressKindsDemo`, thay IPv4 group bằng một unicast khác và dự đoán `isMulticastAddress()`.
+Run `MulticastAddressKindsDemo`, replace the IPv4 group with another unicast address, and predict `isMulticastAddress()`.
 
-### B. Liệt kê NIC phù hợp
+### B. List Qualifying NICs
 
-Chạy `MulticastInterfaceSelectionDemo` trên host và container; so sánh `supportsMulticast` và các loại địa chỉ IPv4/IPv6. Không hard-code NIC đầu tiên cho production.
+Run `MulticastInterfaceSelectionDemo` on host and container; compare `supportsMulticast` and IPv4/IPv6 address types. Do not hardcode the first NIC for production.
 
-### C. Chu trình join/drop/rejoin
+### C. Join/Drop/Rejoin Cycle
 
-Chạy `MulticastJoinDropDemo`, ghi lại key validity, sameKeyForRepeat và effect của close. Khi SKIPPED, ghi điều kiện môi trường chưa đáp ứng.
+Run `MulticastJoinDropDemo`, record key validity, `sameKeyForRepeat`, and the effect of close. When SKIPPED, record which environment condition was not met.
 
-### D. Channel close invalid key
+### D. Channel Close Invalidates Key
 
-Chạy `MulticastKeyCloseDemo`. Giải thích tại sao không cần `key.drop()` khi channel đã close và vì sao close có thể ảnh hưởng nhiều groups.
+Run `MulticastKeyCloseDemo`. Explain why `key.drop()` is unnecessary when the channel closes and why close can affect multiple groups.
 
-### E. Tham số không hợp lệ
+### E. Invalid Arguments
 
-Chạy `MulticastInvalidGroupDemo` và giải thích hai trường hợp IllegalArgumentException.
+Run `MulticastInvalidGroupDemo` and explain the two `IllegalArgumentException` cases.
 
-### F. SSM và source filtering
+### F. SSM and Source Filtering
 
-Chạy `MulticastSourceFilterDemo` với source TEST-NET; phân biệt API acceptance và data-plane delivery. Thiết kế test sender có IP nguồn thực chỉ trong test VLAN.
+Run `MulticastSourceFilterDemo` with a TEST-NET source; distinguish API acceptance from data-plane delivery. Design a sender test with a real source IP only within a test VLAN.
 
-### G. block/unblock
+### G. `block`/`unblock`
 
-Chạy `MulticastBlockUnblockDemo`, so sánh branch supported và unsupported; giải thích vì sao block không đảm bảo loại bỏ datagrams đã buffered.
+Run `MulticastBlockUnblockDemo`, compare the supported and unsupported branches, and explain why `block` does not guarantee removing already-buffered datagrams.
 
-### H. Trộn ASM/SSM
+### H. Mixing ASM/SSM
 
-Chạy `MulticastConflictingMembershipDemo`, sau đó đổi thứ tự: SSM trước rồi thử ASM. Dự đoán lỗi IllegalStateException và xử lý bằng drop đúng key.
+Run `MulticastConflictingMembershipDemo`, then reverse the order: SSM first, then try ASM. Predict `IllegalStateException` and resolve it by dropping the right key.
 
-### I. Loopback test
+### I. Loopback Test
 
-Chạy `MulticastLoopbackDemo`, quan sát RECEIVED/NOT_OBSERVED/SKIPPED; không ép mọi OS phải có cùng output. Giải thích vai trò của TTL=0 và loopback NIC.
+Run `MulticastLoopbackDemo` and observe `RECEIVED`/`NOT_OBSERVED`/`SKIPPED`; do not force every OS to have the same output. Explain the role of `TTL=0` and the loopback NIC.
 
-### J. Hai receivers cùng port
+### J. Two Receivers on the Same Port
 
-Trong test environment riêng, tạo hai DatagramChannels, bật `SO_REUSEADDR` trước bind cùng port rồi join cùng group. Kiểm tra packet được phân phối thế nào trên OS đó; không kết luận mọi hệ thống giống nhau.
+In an isolated test environment, create two `DatagramChannel`s, enable `SO_REUSEADDR` before binding the same port, and join the same group. Observe how packets are distributed on that OS; do not conclude every system behaves identically.
 
-### K. Nonblocking receive + Selector
+### K. Nonblocking Receive + Selector
 
-Thay polling sleep của demo bằng `Selector`, giữ deadline và cleanup để JVM không treo khi không có packet.
+Replace the demo's sleep polling with a `Selector`, keeping a deadline and cleanup so the JVM does not hang when no packets arrive.
 
-### L. Multicast protocol layer
+### L. Multicast Protocol Layer
 
-Thiết kế message format có version, senderId, sequenceNumber, bounded payload và authentication tag; xử lý datagram duplicate/loss/reorder, không tin IP source là identity.
+Design a message format with version, `senderId`, `sequenceNumber`, bounded payload, and authentication tag; handle datagram duplication/loss/reordering without trusting source IP as identity.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Java SE 17 — MulticastChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): `join`, platform dependencies, protocol family, wildcard bind và `SO_REUSEADDR`.
+- [Java SE 17 — MulticastChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): `join`, platform dependencies, protocol family, wildcard bind, and `SO_REUSEADDR`.
 - [Java SE 17 — DatagramChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open`, `bind`, `send`, `receive`, multicast socket options.
-- [Java SE 17 — MembershipKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MembershipKey.html): group, sourceAddress, interface, channel, isValid, drop, block, unblock.
-- [Java SE 17 — NetworkInterface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getByName`, `getNetworkInterfaces`, `isUp`, `supportsMulticast`, địa chỉ.
+- [Java SE 17 — MembershipKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MembershipKey.html): `group`, `sourceAddress`, `interface`, `channel`, `isValid`, `drop`, `block`, `unblock`.
+- [Java SE 17 — NetworkInterface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getByName`, `getNetworkInterfaces`, `isUp`, `supportsMulticast`, addresses.
 - [Java SE 17 — StandardSocketOptions](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardSocketOptions.html): `SO_REUSEADDR`, `IP_MULTICAST_IF`, `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP`.
-- [Java SE 17 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` và `INET6`.
+- [Java SE 17 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` and `INET6`.
 - [Java SE 17 — InetAddress](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InetAddress.html): `isMulticastAddress`.
-- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): buffer position/limit trong `send/receive`.
+- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): buffer position/limit in `send`/`receive`.
 
-**Ghi nhớ:** `MulticastChannel` là API **tham gia nhóm**, `DatagramChannel` là kênh UDP thực thi gửi/nhận, `NetworkInterface` xác định nơi join, `MembershipKey` quản lý membership và `drop` để rời nhóm. Dùng đúng address family, đặt `SO_REUSEADDR` trước bind wildcard, cấu hình `IP_MULTICAST_IF` khi gửi, phân biệt ASM với SSM, xử lý khả năng thiếu source filtering và luôn đóng resources theo ownership. Multicast có tính **best effort**, phụ thuộc môi trường mạng và không cung cấp authentication/delivery guarantee tự động.
+**Remember:** `MulticastChannel` is the **group-joining** API, `DatagramChannel` is the UDP channel executing send/receive, `NetworkInterface` specifies where to join, `MembershipKey` manages membership, and `drop` leaves the group. Use the right address family, set `SO_REUSEADDR` before wildcard bind, configure `IP_MULTICAST_IF` when sending, distinguish ASM from SSM, handle missing source filtering, and always close resources by ownership. Multicast is **best effort**, depends on the network environment, and provides no automatic authentication or delivery guarantee.

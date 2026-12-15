@@ -1,26 +1,26 @@
-# Theo dõi lớp ẩn trong thread dump và stack trace phù hợp (Java 15+)
+# Tracking Hidden Classes in Thread Dumps and Stack Traces Appropriately (Java 15+)
 
-## 1. Bối cảnh: hidden class có thể tồn tại dù stack trace thông thường không hiện nó
+## 1. Context: A Hidden Class Can Execute Even When Ordinary Stack Traces Hide It
 
-**Hidden class (lớp ẩn)** được chuẩn hóa trong **Java 15** qua **JEP 371 — Hidden Classes**. Nó phục vụ các framework hoặc runtime cần định nghĩa lớp động làm **chi tiết triển khai**, ví dụ cơ chế sinh mã khi thực thi. Java cung cấp API chính thức `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` để định nghĩa lớp từ bytecode, và `Class.isHidden()` để kiểm tra.
+**Hidden classes** were standardized in **Java 15** via **JEP 371 — Hidden Classes**. They serve frameworks or runtimes that dynamically define classes as **implementation details**, such as runtime code generation. Java provides the official API `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` to define a class from bytecode, and `Class.isHidden()` to inspect it.
 
-Trong khắc phục lỗi, ta có thể gặp một tình huống tưởng như mâu thuẫn:
+When troubleshooting, you can encounter an apparently contradictory situation:
 
-- Framework thực sự chạy mã trong một **hidden class**.
-- Một exception có `Throwable.getStackTrace()` nhưng không hiện frame của hidden class.
-- `StackWalker` mặc định có thể bỏ các **hidden frames**.
-- `StackWalker` với `SHOW_HIDDEN_FRAMES` có thể tìm lại frame tương ứng **trên chính thread đang chạy**.
-- Một thread dump hoặc `ThreadMXBean` có thể hiển thị cấu trúc khác; **không nên giả định mọi API tạo ra cùng một stack trace**.
+- A framework actually executes code inside a **hidden class**.
+- An exception's `Throwable.getStackTrace()` does not show the hidden class frame.
+- Default `StackWalker` omits **hidden frames**.
+- `StackWalker` with `SHOW_HIDDEN_FRAMES` finds the matching frame **on the currently running thread**.
+- A thread dump or `ThreadMXBean` may display a different structure; **do not assume every API returns the exact same stack trace**.
 
-Bài này thuộc nhóm **Chẩn đoán lỗi** của module **Java 15**. Trọng tâm là **chọn đúng nguồn quan sát** để điều tra mã lớp ẩn, phân biệt hidden class với hidden frame, hiểu cách đọc tên class động, và biết giới hạn của thread dump, stack trace, `StackWalker`, JFR và `jcmd`. Mã thực hành dùng **Java 17+** và API hiện hành, không dựa vào `sun.misc.Unsafe.defineAnonymousClass` hoặc các API nội bộ/legacy.
+This article belongs to the **Error Diagnostics** section of the **Java 15** module. The focus is **choosing the right observation source** to investigate hidden-class code, distinguishing hidden classes from hidden frames, reading dynamic class names, and understanding the limits of thread dumps, stack traces, `StackWalker`, JFR, and `jcmd`. Hands-on code uses **Java 17+** and current APIs, without relying on `sun.misc.Unsafe.defineAnonymousClass` or internal/legacy APIs.
 
-> **Điểm quan trọng:** *Hidden class* là một đặc tính của **đối tượng `Class<?>`**; *hidden frame* là một **khung gọi trên stack** được công cụ stack walking mặc định lọc theo quy tắc của JVM. Hai khái niệm liên quan nhưng **không được đánh đồng**.
+> **Key point:** *Hidden class* is a property of a **`Class<?>` object**; *hidden frame* is a **call frame on the stack** filtered by default stack-walking tools under JVM rules. The two concepts are related, yet **must not be equated**.
 
-## 2. Hidden class là gì và có thể nhận diện ra sao?
+## 2. What Is a Hidden Class and How Can It Be Identified?
 
-### 2.1. Cách tạo và nhận diện theo API hiện hành
+### 2.1. Defining and Identifying via Current APIs
 
-Một `MethodHandles.Lookup` có đủ quyền có thể định nghĩa hidden class từ một mảng byte chứa class file hợp lệ:
+A sufficiently privileged `MethodHandles.Lookup` can define a hidden class from a byte array containing a valid class file:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -31,53 +31,53 @@ boolean hidden = hiddenClass.isHidden();
 String dynamicName = hiddenClass.getName();
 ~~~
 
-Đây là **đoạn minh họa**, trong đó `classBytes` là bytecode hợp lệ, cùng runtime package với lookup class; `defineHiddenClass` có yêu cầu quyền truy cập của `Lookup` và có thể ném lỗi nếu bytes/điều kiện access không hợp lệ. Mục 7 có chương trình **hoàn chỉnh** lấy bytes từ một class được biên dịch bằng `javac`, không cần thư viện sinh bytecode ngoài.
+This is an **illustrative snippet**, where `classBytes` is valid bytecode in the same runtime package as the lookup class; `defineHiddenClass` enforces `Lookup` access privileges and throws if bytes or access conditions are invalid. Section 7 provides a **complete** program reading bytes from a `javac`-compiled class without external bytecode libraries.
 
-Các tính chất chính:
+Key properties:
 
-| Thuộc tính | Hidden class |
+| Property | Hidden Class |
 | --- | --- |
-| `Class.isHidden()` | Trả `true` với lớp được định nghĩa theo cơ chế hidden class. |
-| Tên `Class.getName()` | Có dạng nội bộ với một phần hậu tố được phân tách bằng **`/`**, ví dụ `pkg.Generated/0x...` trên HotSpot; **không phải binary name** hợp lệ theo Java Language Specification. |
-| `Class.forName(dynamicName)` | **Không dùng để tìm lại hidden class**. Hidden class không được khám phá bằng cách lookup theo binary name. |
-| `ClassLoader.loadClass(dynamicName)` | Cũng không có hợp đồng tìm lại hidden class bằng tên động đó. |
-| `Lookup.lookupClass()` | Có thể trả về `Class<?>` của hidden class ngay sau khi `defineHiddenClass`. |
-| `MethodHandle` | Có thể giữ đường gọi trực tiếp đến phương thức của hidden class đã được định nghĩa. |
-| `ClassOption.NESTMATE` | Cho phép hidden class trở thành nestmate trong bối cảnh phù hợp; quyền private của nest cần tuân thủ access checks. |
-| `ClassOption.STRONG` | Gắn vòng đời lớp ẩn mạnh hơn với class loader; mặc định hidden class có thể unload khi không còn references phù hợp. |
+| `Class.isHidden()` | Returns `true` for classes defined via the hidden-class mechanism. |
+| `Class.getName()` | Has an internal form with a suffix separated by **`/`**, e.g., `pkg.Generated/0x...` on HotSpot; **not a valid binary name** under the Java Language Specification. |
+| `Class.forName(dynamicName)` | **Cannot be used to look up a hidden class again.** Hidden classes are not discoverable by binary-name lookup. |
+| `ClassLoader.loadClass(dynamicName)` | Likewise has no contract to retrieve a hidden class by that dynamic name. |
+| `Lookup.lookupClass()` | Returns the hidden class's `Class<?>` right after `defineHiddenClass`. |
+| `MethodHandle` | Can hold a direct invocation handle to a method on the defined hidden class. |
+| `ClassOption.NESTMATE` | Allows the hidden class to join the appropriate nest as a nestmate; private nest access must still obey access checks. |
+| `ClassOption.STRONG` | Binds the hidden class's lifecycle more strongly to its class loader; by default hidden classes can unload when no longer suitably referenced. |
 
-**Không nên coi tên `.../0x...` là tên ổn định để triển khai quy tắc nghiệp vụ.** Hậu tố định danh thay đổi giữa lượt chạy và giữa các lần định nghĩa lớp. Khi cần log danh tính của code được sinh, ghi thêm **framework/job ID, handler ID, source mapping, bytecode fingerprint hoặc version code generator** ở tầng ứng dụng, không dựa vào việc hậu tố mang giá trị cố định.
+**Do not treat `.../0x...` names as stable identifiers for business rules.** The identity suffix varies across runs and across class definitions. When logging the identity of generated code, also record an application-level **framework/job ID, handler ID, source mapping, bytecode fingerprint, or code-generator version**, rather than relying on the suffix holding a fixed value.
 
-### 2.2. Hidden class không nhất thiết có file .java tương ứng
+### 2.2. Hidden Classes Do Not Necessarily Have a `.java` File
 
-Lớp ẩn thường được framework sinh bằng bytecode. Frame trong stack trace có thể thiếu `SourceFile`, `LineNumberTable`, hoặc có tên file gốc của một template dùng để tạo lớp. Vì vậy:
+Hidden classes are often generated as bytecode by frameworks. Stack trace frames may lack `SourceFile` or `LineNumberTable`, or carry the source file name of a template used to generate the class. Therefore:
 
-- `StackTraceElement.getFileName()` có thể trả `null`.
-- `getLineNumber()` có thể trả giá trị âm (không có thông tin dòng).
-- Tên phương thức có thể là mã sinh, không ánh xạ trực tiếp tới Java source của ứng dụng.
-- Một framework tốt nên bảo tồn thông tin **đầu vào/biểu thức/quy tắc sinh code** để chẩn đoán.
+- `StackTraceElement.getFileName()` may return `null`.
+- `getLineNumber()` may return a negative value (no line information).
+- Method names may be generated, without mapping directly to application Java source.
+- A well-designed framework should preserve **inputs, expressions, or code-generation rules** for diagnostics.
 
-Đừng diễn giải `Unknown Source` thành “JVM không tạo frame”; nó thường là **thiếu metadata nguồn**. Ngược lại, việc có tên file và line number trong frame cũng không chứng minh đây là lớp Java bình thường, vì bytecode lớp ẩn vẫn có thể mang debug metadata.
+Do not interpret `Unknown Source` as "the JVM did not create a frame"; it usually means **missing source metadata**. Conversely, seeing a file name and line number in a frame does not prove the class is an ordinary Java class, because hidden-class bytecode can still include debug metadata.
 
-### 2.3. Nhầm lẫn với anonymous/local classes và lambda
+### 2.3. Confusion with Anonymous/Local Classes and Lambdas
 
-- `new Object() {}` là một **anonymous class theo ngôn ngữ Java**; việc tên chứa `$1` không tự chứng minh `isHidden()==true`.
-- `static class Inner` là **nested class**, không mặc nhiên là hidden class.
-- Một lambda có thể được hiện thực bằng kỹ thuật sinh lớp ẩn ở một JDK; **chi tiết triển khai của LambdaMetafactory có thể đổi theo runtime**. Không dựa vào chuỗi tên `$$Lambda` hay một suffix cụ thể để kết luận type chính xác.
-- Hãy kiểm tra bằng **`Class.isHidden()`** khi thực sự có `Class<?>`, thay vì đoán từ chuỗi log.
+- `new Object() {}` is an **anonymous class in the Java language**; `$1` in its name does not prove `isHidden() == true`.
+- `static class Inner` is a **nested class**, not automatically a hidden class.
+- A lambda may be implemented using hidden-class generation on a given JDK; **`LambdaMetafactory` implementation details can change across runtimes**. Do not rely on `$$Lambda` substrings or a specific suffix to deduce the exact type.
+- Check **`Class.isHidden()`** when you actually have a `Class<?>`, rather than guessing from log strings.
 
-## 3. Phân biệt bốn nguồn stack trace phổ biến
+## 3. Distinguishing Four Common Stack Trace Sources
 
-| Nguồn | Nó quan sát gì? | Có thể thấy hidden class/frame không? | Hạn chế quan trọng |
+| Source | What Does It Observe? | Can It Show Hidden Classes/Frames? | Key Limitations |
 | --- | --- | --- | --- |
-| `Throwable.getStackTrace()` / `printStackTrace()` | Snapshot khi Throwable được tạo/stack trace được điền, và định dạng exception chain | Có thể **lọc một số hidden frames**; trên HotSpot JDK 24 kiểm thử, frame hidden class không hiện trong `new Exception().getStackTrace()` | Không phải snapshot của mọi thread; có thể bị wrap, cắt, thay đổi bằng `setStackTrace` hoặc trình bày khác bởi logger. |
-| `Thread.currentThread().getStackTrace()` và `otherThread.getStackTrace()` | Stack snapshot theo `Thread` | Kết quả cụ thể phụ thuộc JVM; bản thử JDK 24 đã **không hiện** frame hidden class với API này | Lấy ở thời điểm gọi, có race và có thể khác stack lúc exception xảy ra. |
-| `StackWalker.getInstance(...)` | Đi qua stack **của thread đang gọi** | Mặc định **lọc hidden frames**; dùng `SHOW_HIDDEN_FRAMES` để hiển thị đầy đủ các hidden frames theo JVM | **Không walk từ thread A sang thread B** bằng StackWalker của thread A. |
-| `ThreadMXBean.getThreadInfo(...)` / `jcmd Thread.print` | Thread diagnostic snapshot, thường có trạng thái, stack và thông tin locks | Có thể có những frame mà các API khác lọc; bản JDK 24 kiểm thử cho thấy `ThreadMXBean` có frame hidden class | Phụ thuộc công cụ/runtime, thời điểm lấy mẫu và kiểu thread; `ThreadMXBean` chỉ quản lý platform threads trên Java hiện đại. |
+| `Throwable.getStackTrace()` / `printStackTrace()` | Snapshot captured when `Throwable` is constructed/populated, plus formatted exception chain | May **filter out certain hidden frames**; on tested HotSpot JDK 24, the hidden-class frame did not appear in `new Exception().getStackTrace()` | Not a snapshot of all threads; can be wrapped, truncated, altered via `setStackTrace`, or formatted differently by loggers. |
+| `Thread.currentThread().getStackTrace()` and `otherThread.getStackTrace()` | Per-`Thread` stack snapshot | Exact behavior depends on the JVM; tested JDK 24 **did not show** the hidden-class frame with this API | Taken at call time; races are possible and it can differ from the stack at exception time. |
+| `StackWalker.getInstance(...)` | Walks the stack **of the calling thread** | Filters hidden frames by default; use `SHOW_HIDDEN_FRAMES` to reveal all hidden frames per JVM rules | **Cannot walk from thread A to thread B** using thread A's `StackWalker`. |
+| `ThreadMXBean.getThreadInfo(...)` / `jcmd Thread.print` | Thread diagnostic snapshot, typically including state, stack, and lock info | Can include frames filtered by other APIs; tested JDK 24 showed the hidden-class frame in `ThreadMXBean` | Depends on tool/runtime, sampling instant, and thread type; `ThreadMXBean` covers only platform threads in modern Java. |
 
-**Đừng viết một parser giả định `Throwable`, `Thread.getStackTrace`, `ThreadMXBean` và `jcmd` luôn chứa cùng số frame/tên frame.** Chúng phục vụ mục đích khác nhau và có thể áp dụng các quy tắc lọc/định dạng khác nhau.
+**Do not write a parser assuming `Throwable`, `Thread.getStackTrace`, `ThreadMXBean`, and `jcmd` always contain the same frame count or frame names.** They serve different purposes and apply different filtering/formatting rules.
 
-### 3.1. Throwable không nhất thiết giữ toàn bộ đường gọi
+### 3.1. `Throwable` Does Not Necessarily Retain the Entire Call Path
 
 ~~~java
 try {
@@ -87,13 +87,13 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa** với `executeFrameworkCode()` do ứng dụng cung cấp. `Throwable` thường ghi stack tại thời điểm được tạo hoặc khi `fillInStackTrace`; nó **không ghi lịch sử mọi thread**. Nếu lỗi đi qua `MethodHandle`, proxy, reflection hay generated class, các frame triển khai có thể bị ẩn theo quy tắc runtime. Nếu framework wrap exception, còn cần xem **`getCause()`**, `getSuppressed()` và exception gốc.
+This is an **illustrative snippet** with an application-provided `executeFrameworkCode()`. A `Throwable` normally captures the stack when constructed or via `fillInStackTrace`; it **does not record the history of all threads**. If a failure passes through a `MethodHandle`, proxy, reflection, or generated class, implementation frames may be hidden under runtime rules. When a framework wraps exceptions, also inspect **`getCause()`**, `getSuppressed()`, and the root exception.
 
-Dòng `... N more` trong `Throwable.printStackTrace()` thường là cách định dạng **bớt các frame chung** của exception cause với phần cha, không tự chứng minh có hidden class. Dòng log bị rút gọn theo cấu hình logger hoặc stack trace depth limit cũng là lý do riêng khác với cơ chế hidden frames.
+The `... N more` line in `Throwable.printStackTrace()` is normally formatting that **elides shared frames** between a cause and its enclosing exception; it does not prove hidden classes exist. Truncated stack lines from logger configs or stack-depth limits are a separate mechanism from hidden frames.
 
-Không giả định cứ thêm `SHOW_HIDDEN_FRAMES` cho một `StackWalker` mới sẽ **sửa ngược** stack trace đã được `Throwable` chụp; đó là hai API độc lập.
+Never assume that adding `SHOW_HIDDEN_FRAMES` to a new `StackWalker` will **retroactively restore** frames into an already-captured `Throwable` stack trace; they are independent APIs.
 
-### 3.2. StackWalker: lựa chọn đúng khi cần soi đường gọi hiện tại
+### 3.2. `StackWalker`: The Right Tool for Inspecting the Current Call Path
 
 ~~~java
 StackWalker walker = StackWalker.getInstance(
@@ -104,23 +104,23 @@ boolean hasHiddenClass = walker.walk(frames ->
         frames.anyMatch(frame -> frame.getDeclaringClass().isHidden()));
 ~~~
 
-Đây là đoạn minh họa, cần import `java.lang.StackWalker` và `java.util.Set`; chạy **ngay trong thread cần chẩn đoán**.
+This is an illustrative snippet requiring `java.lang.StackWalker` and `java.util.Set` imports; run it **inside the exact thread being diagnosed**.
 
-- `SHOW_HIDDEN_FRAMES`: yêu cầu StackWalker hiển thị các hidden frames, bao gồm reflection frames và các frame triển khai khác theo runtime.
-- `RETAIN_CLASS_REFERENCE`: cho phép gọi `StackFrame.getDeclaringClass()`; nếu không có tùy chọn này, API có thể ném `UnsupportedOperationException` khi truy cập `getDeclaringClass()`.
-- `StackFrame.getClassName()` và `getMethodName()` cho biết thông tin mô tả; đối với lớp ẩn, **đừng giả định chuỗi class name là binary name có thể nạp bằng Class.forName**.
-- `StackWalker.getInstance()` mặc định bỏ qua hidden frames.
-- `StackWalker.getCallerClass()` có quy tắc lọc đặc biệt và **vẫn bỏ reflection/MethodHandle/hidden frames**, ngay cả nếu walker được cấp `SHOW_HIDDEN_FRAMES`; không dùng nó để “lấy hidden caller” một cách máy móc.
+- `SHOW_HIDDEN_FRAMES`: asks `StackWalker` to reveal hidden frames, including reflection frames and other runtime implementation frames.
+- `RETAIN_CLASS_REFERENCE`: allows calling `StackFrame.getDeclaringClass()`; without this option, accessing `getDeclaringClass()` throws `UnsupportedOperationException`.
+- `StackFrame.getClassName()` and `getMethodName()` provide descriptive info; for hidden classes, **do not assume the class name string is a binary name loadable via `Class.forName`**.
+- `StackWalker.getInstance()` skips hidden frames by default.
+- `StackWalker.getCallerClass()` follows special filtering rules and **still skips reflection/`MethodHandle`/hidden frames**, even if the walker was configured with `SHOW_HIDDEN_FRAMES`; do not use it blindly to "grab a hidden caller".
 
-**Quan trọng:** luồng `Stream<StackFrame>` chỉ hợp lệ bên trong callback `walk(...)`; nó sẽ bị đóng khi callback kết thúc. Không trả stream ra ngoài rồi dùng lại. Nếu cần lưu thông tin chẩn đoán, **materialize** kết quả thành một list/record trong callback. Với hệ thống latency-sensitive, tránh log nguyên stack liên tục trong hot path.
+**Important:** the `Stream<StackFrame>` is valid only inside the `walk(...)` callback; it closes once the callback returns. Never return the stream outside and reuse it later. If diagnostic info must be retained, **materialize** the result into a list or record inside the callback. In latency-sensitive systems, avoid walking full stacks continuously on hot paths.
 
-## 4. Thread dump và StackWalker không thay thế cho nhau
+## 4. Thread Dumps and `StackWalker` Do Not Replace Each Other
 
-### 4.1. Khi nào nên lấy thread dump?
+### 4.1. When Should You Take a Thread Dump?
 
-Thread dump hợp lý để chẩn đoán **thread bị treo, deadlock, lock contention, blocking I/O, thread starvation hoặc CPU cao**. Nó cho một **ảnh chụp tại thời điểm quan sát**. Nếu lỗi xảy ra nhanh rồi hết, dump sau khi lỗi qua đi có thể không còn frame của đoạn mã gây lỗi.
+A thread dump is appropriate for diagnosing **hung threads, deadlocks, lock contention, blocking I/O, thread starvation, or high CPU**. It provides a **point-in-time snapshot**. If a failure flashes past quickly and finishes, a dump taken afterward may no longer contain the offending frames.
 
-Một quy trình chẩn đoán JVM process Java thông thường:
+A typical JVM process diagnostic sequence:
 
 ~~~bash
 jcmd -l
@@ -128,40 +128,40 @@ jcmd <PID> VM.command_line
 jcmd <PID> Thread.print -l
 ~~~
 
-`<PID>` là **PID thật** của tiến trình Java cần điều tra; đây là cú pháp placeholder trong bài hướng dẫn, không phải giá trị đưa nguyên vào shell. `jcmd -l` giúp liệt kê JVM process; `Thread.print -l` yêu cầu thread dump và thông tin locks của `java.util.concurrent` khi runtime hỗ trợ. Cần chạy với user/quyền phù hợp, trên máy hoặc môi trường có khả năng attach đến JVM đích.
+`<PID>` is the **actual PID** of the target Java process; this is placeholder syntax in the guide, not a literal shell argument. `jcmd -l` lists JVM processes; `Thread.print -l` requests a thread dump plus `java.util.concurrent` lock details when supported by the runtime. Run with an appropriate user/permissions on a host or environment permitted to attach to the target JVM.
 
-Nếu dùng **JDK 21+** có `Thread.dump_to_file`, có thể lấy snapshot thích hợp cho ứng dụng dùng virtual threads:
+On **JDK 21+** with `Thread.dump_to_file`, you can capture snapshots suitable for applications using virtual threads:
 
 ~~~bash
 jcmd <PID> Thread.dump_to_file -format=json /tmp/threads-<PID>.json
 ~~~
 
-Trên Linux, hãy thay `<PID>` ở cả hai vị trí bằng PID thật, và đảm bảo đường dẫn file được phép ghi; đường dẫn/option cụ thể có thể khác giữa hệ điều hành, phiên bản JDK và công cụ triển khai. Tài liệu `jcmd` của JDK 24/25 dùng option `-format=json`. Với virtual threads (Java 21+), `Thread.dump_to_file` được thiết kế để cung cấp góc nhìn bao gồm virtual threads; **`ThreadMXBean` không bao gồm virtual thread IDs**. Không dùng kết quả `ThreadMXBean.dumpAllThreads` để khẳng định không có vấn đề ở virtual threads.
+On Linux, replace `<PID>` in both places with the real PID and ensure the output path is writable; exact paths/options can vary across operating systems, JDK versions, and deployment tools. JDK 24/25 `jcmd` docs use `-format=json`. For virtual threads (Java 21+), `Thread.dump_to_file` is designed to provide a view including virtual threads; **`ThreadMXBean` does not include virtual thread IDs**. Never use `ThreadMXBean.dumpAllThreads` results to claim there are no issues in virtual threads.
 
-**Lưu ý:** `jcmd Thread.print` và `Thread.dump_to_file` có mục đích/cách lấy snapshot khác nhau; có thể cung cấp lượng lock/thread information khác nhau theo JDK. Đừng bắt một trong hai có đúng “N khung của lớp ẩn” rồi coi công cụ khác sai.
+**Note:** `jcmd Thread.print` and `Thread.dump_to_file` have different snapshot mechanisms and goals; they may surface different amounts of lock/thread detail depending on the JDK. Do not insist one tool must show exactly "N hidden-class frames" and treat the other tool as broken.
 
-### 4.2. Chọn đúng thời điểm và đọc tên class động
+### 4.2. Timing Capture Properly and Reading Dynamic Class Names
 
-Nếu dump có frame tên kiểu:
+If a dump includes a frame such as:
 
 ~~~text
 at example.GeneratedHandler/0x0000000800123400.execute(GeneratedHandler.java:42)
 ~~~
 
-Đây là **ví dụ định dạng minh họa**, không phải tên một hidden class cố định. Phần `/0x...` có thể là hậu tố của lớp động. Không xem `/` ở **tên hidden class** như ký tự phân cách module/class loader một cách đơn giản: `StackTraceElement.toString()` có thể thêm cả **module name / class loader name** theo định dạng riêng.
+This is an **illustrative format example**, not a fixed hidden class name. The `/0x...` portion can be the dynamic class suffix. Do not naively treat `/` inside a **hidden class name** as a module/class-loader separator: `StackTraceElement.toString()` may also prepend **module name / class loader name** under its own formatting rules.
 
-Cách chắc chắn hơn khi có quyền sửa/quan sát code framework là ghi:
+A more reliable approach when you can modify or instrument framework code is logging:
 
 - `classRef.isHidden()`;
-- `classRef.getName()` (chỉ phục vụ log ở đúng lượt JVM, không làm cache key lâu dài);
+- `classRef.getName()` (for logs within that JVM run only, never as a durable cache key);
 - handler ID, operation name, framework-generated source mapping, **template/source version**;
-- `thread.getName()` và **thread ID**, request/job correlation ID;
-- stack frame method name và source line (nếu metadata tồn tại);
-- module, class loader, phiên bản JDK và trace ID khi cần.
+- `thread.getName()` and **thread ID**, request/job correlation ID;
+- stack frame method name and source line (if metadata exists);
+- module, class loader, JDK version, and trace ID as needed.
 
-Nếu chỉ có một chuỗi frame từ remote dump, **không thể gọi `Class.isHidden()`** vì chưa có `Class<?>` tương ứng. Regex theo hậu tố tên có thể hỗ trợ điều tra **một JDK cụ thể**, nhưng không phải thay thế cho API kiểm tra trực tiếp.
+When you have only a frame string from a remote dump, **you cannot call `Class.isHidden()`** because you have no `Class<?>` object. Suffix-based regexes can assist investigation on a **specific JDK**, but cannot replace direct API checks.
 
-### 4.3. ThreadMXBean: lấy stack của platform thread khác
+### 4.3. `ThreadMXBean`: Reading Another Platform Thread's Stack
 
 ~~~java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
@@ -173,37 +173,37 @@ if (info != null) {
 }
 ~~~
 
-Đây là **đoạn minh họa**; cần import `java.lang.management.ManagementFactory`, `ThreadMXBean`, `ThreadInfo`, và có biến `platformThread` đã được tạo/đang sống. `getThreadInfo(id, 100)` giới hạn tối đa **100 stack frames**. `info==null` có thể nghĩa là thread đã kết thúc/không tồn tại hoặc đó là virtual thread trên JDK hiện đại.
+This is an **illustrative snippet**; it requires importing `java.lang.management.ManagementFactory`, `ThreadMXBean`, and `ThreadInfo`, and assumes an active `platformThread` variable. `getThreadInfo(id, 100)` caps output at **100 stack frames**. `info == null` can mean the thread finished, does not exist, or is a virtual thread on modern JDKs.
 
-Không lấy snapshot một lần để kết luận thread không bao giờ vào hidden class. Cần lấy đúng thời điểm khi work đang chạy, hoặc thêm **in-process diagnostics**/JFR events để theo dõi trạng thái có diễn biến nhanh.
+Do not take a single snapshot and conclude a thread never enters a hidden class. Capture while work is actively executing, or add **in-process diagnostics** / JFR events to track fast-moving state.
 
-## 5. Thực nghiệm quan trọng: API có thể khác nhau trên cùng JDK
+## 5. Key Experiment: APIs Can Differ on the Same JDK
 
-Trong một lượt kiểm thử với **JDK 24**, một lớp động được định nghĩa bằng `Lookup.defineHiddenClass(..., NESTMATE)` và một thread đứng chờ trong phương thức của lớp đó. Kết quả quan sát:
+In a test run on **JDK 24**, a dynamic class was defined via `Lookup.defineHiddenClass(..., NESTMATE)` and a thread waited inside a method of that class. Observed results:
 
-| Cách lấy stack | Có frame hidden class ở lần thử? |
+| Stack Inspection Method | Hidden-Class Frame Present in Test Run? |
 | --- | --- |
-| `StackWalker` mặc định trong method của hidden class | **Không** |
-| `StackWalker` với `SHOW_HIDDEN_FRAMES` và `RETAIN_CLASS_REFERENCE` | **Có** |
-| `new Exception().getStackTrace()` tạo trong hidden method | **Không** |
-| `Thread.currentThread().getStackTrace()` trong hidden method | **Không** |
-| `otherThread.getStackTrace()` khi hidden method đang chờ | **Không** |
-| `ThreadMXBean.getThreadInfo(workerId, 100).getStackTrace()` | **Có** |
+| Default `StackWalker` inside the hidden class's method | **No** |
+| `StackWalker` with `SHOW_HIDDEN_FRAMES` and `RETAIN_CLASS_REFERENCE` | **Yes** |
+| `new Exception().getStackTrace()` created inside the hidden method | **No** |
+| `Thread.currentThread().getStackTrace()` inside the hidden method | **No** |
+| `otherThread.getStackTrace()` while the hidden method is waiting | **No** |
+| `ThreadMXBean.getThreadInfo(workerId, 100).getStackTrace()` | **Yes** |
 
-**Các dòng “Có/Không” trong bảng là dữ liệu đã đo trên HotSpot JDK 24**, không phải một hợp đồng bắt buộc cho tất cả JDK/vendor, công cụ dump hoặc cách tối ưu JIT. **Không nên viết assertion cố định trên số frame/tên suffix trong production**. Điều cần giữ là: chọn API phù hợp với mục đích quan sát, xác nhận version/runtime và diễn giải sự vắng mặt của frame một cách thận trọng.
+**"Yes/No" entries in this table are measurements from HotSpot JDK 24**, not a mandatory contract across all JDKs/vendors, dump tools, or JIT optimizations. **Do not write rigid production assertions against frame counts or suffix formats.** The takeaway is to pick the API suited to your observation goal, verify the runtime/version, and interpret missing frames cautiously.
 
-Một số hidden frames có thể là reflection/MethodHandle implementation frames **ngay cả khi class khai báo frame không phải hidden class**. Ngược lại, một hidden class có thể đang được tham chiếu nhưng không có frame đang chạy tại thời điểm dump. **Không tìm thấy tên `/0x...` trong một thread dump không chứng minh hidden class không tồn tại**.
+Some hidden frames may be reflection/`MethodHandle` implementation frames **even when the declaring class is not a hidden class**. Conversely, a hidden class may be referenced in memory without having an active frame at dump time. **Finding no `/0x...` name in a thread dump does not prove a hidden class does not exist.**
 
-## 6. Bài thực hành có thể chạy độc lập: dựng hidden class, kiểm tra StackWalker và ThreadMXBean
+## 6. Standalone Runnable Lab: Defining a Hidden Class, Checking `StackWalker` and `ThreadMXBean`
 
-Ta biên dịch một file Java chứa cả:
+Compile a single Java file containing both:
 
-- **`HiddenTraceDiagnostics`:** lớp thường chịu trách nhiệm đọc bytecode, tạo hidden class, khởi chạy worker và lấy snapshot thread.
-- **`GeneratedBody`:** nested class đóng vai trò **template bytecode**; trình biên dịch tạo file `HiddenTraceDiagnostics$GeneratedBody.class`. Chương trình đọc bytes từ classpath, rồi `defineHiddenClass` để JVM tạo **một lớp ẩn khác** dựa trên bytes đó.
+- **`HiddenTraceDiagnostics`:** regular class reading bytecode, defining the hidden class, starting the worker, and capturing thread snapshots.
+- **`GeneratedBody`:** nested class serving as a **bytecode template**; `javac` produces `HiddenTraceDiagnostics$GeneratedBody.class`. The program reads those bytes from the classpath and calls `defineHiddenClass` so the JVM creates **a separate hidden class** from those bytes.
 
-Dùng `ClassOption.NESTMATE` để lớp ẩn có thể truy cập những thành phần private của outer class theo quan hệ nest. Khi worker chạy hidden method, nó thử hai `StackWalker`: mặc định và mở rộng. Sau khi worker báo đã vào method, main dùng `Thread.getStackTrace()` và `ThreadMXBean` lấy snapshot cùng worker đang đợi trên latch. Có `finally` để giải phóng worker kể cả khi assertion thất bại.
+`ClassOption.NESTMATE` lets the hidden class access private members of the outer class via the nest relationship. Inside the hidden method, the worker runs two `StackWalker` instances: default and expanded. Once the worker signals entry, `main` uses `Thread.getStackTrace()` and `ThreadMXBean` to snapshot the worker while it waits on a latch. A `finally` block releases the worker even if an assertion fails.
 
-### 6.1. Mã hoàn chỉnh: HiddenTraceDiagnostics.java
+### 6.1. Full Code: `HiddenTraceDiagnostics.java`
 
 ~~~java
 import java.io.InputStream;
@@ -319,18 +319,18 @@ public class HiddenTraceDiagnostics {
 }
 ~~~
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compile and Run
 
-Lưu file bằng UTF-8 tại một thư mục riêng:
+Save the file as UTF-8 in a dedicated directory:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -g HiddenTraceDiagnostics.java
 java HiddenTraceDiagnostics
 ~~~
 
-**Không dùng source-file launcher `java HiddenTraceDiagnostics.java` để thay thế quy trình này:** ví dụ cần file **`HiddenTraceDiagnostics$GeneratedBody.class`** đã được tạo bởi `javac` và tìm thấy trên classpath. Lệnh ở trên chạy đúng khi đứng trong thư mục chứa cả hai file `.class` và file nguồn, hoặc đặt `-cp` về thư mục biên dịch.
+**Do not substitute the single-file source launcher `java HiddenTraceDiagnostics.java` for this workflow:** the example requires **`HiddenTraceDiagnostics$GeneratedBody.class`** emitted by `javac` and available on the classpath. The commands above work when run in the directory containing both `.class` files and the source, or with `-cp` pointing to the compilation output directory.
 
-**Stdout đã kiểm tra trên HotSpot JDK 24**, với tổng **9 phép kiểm tra bắt buộc** và bốn kết quả quan sát:
+**Verified stdout on HotSpot JDK 24**, with **9 mandatory checks** and four observation lines:
 
 ~~~text
 classIsHidden=PASS
@@ -349,48 +349,48 @@ workerFailureAbsent=PASS
 TOTAL_PASS=9
 ~~~
 
-**Các dòng `OBS_*` là kết quả quan sát trên JDK 24**, không phải assertion bắt buộc cho mọi runtime. Chương trình không cố định hậu tố tên lớp ẩn, line number, số frame hay trạng thái thread cụ thể ngoài các điều kiện kiểm tra thiết yếu.
+**The `OBS_*` lines are observations on JDK 24**, not mandatory assertions across every runtime. The program does not hard-code hidden class suffixes, line numbers, frame counts, or specific thread states beyond the essential checks.
 
-### 6.3. Đọc từng phép kiểm tra
+### 6.3. Reading Each Check
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `classIsHidden=PASS` | `Class.isHidden()` xác nhận lớp được định nghĩa là hidden class thật. |
-| `nameHasSlashSuffix=PASS` | Tên hidden class chứa ký tự `/` theo cơ chế tên không-binary. |
-| `hiddenIsNestmate=PASS` | `ClassOption.NESTMATE` tạo quan hệ nestmate trong bài thực nghiệm. |
-| `classForNameRejected=PASS` | Không tra cứu được hidden class bằng `Class.forName(dynamicName)`. |
-| `workerEnteredHiddenMethod=PASS` | Worker đã thực thi phương thức từ hidden class, tránh “lấy snapshot quá sớm”. |
-| `ordinaryWalkerFiltersHidden=PASS` | `StackWalker` không có `SHOW_HIDDEN_FRAMES` không phát hiện hidden class frame ở lượt thử. |
-| `expandedWalkerSeesHidden=PASS` | Bật `SHOW_HIDDEN_FRAMES` + `RETAIN_CLASS_REFERENCE` cho phép nhận diện frame có `getDeclaringClass().isHidden()==true`. |
-| `OBS_THROWABLE_HIDDEN=false` | `Throwable.getStackTrace()` trong hidden method không báo khung lớp ẩn trong lượt thử. |
-| `OBS_CURRENT_THREAD_HIDDEN=false` | Thread stack trace mặc định trong hidden method không báo khung lớp ẩn ở lượt thử. |
-| `OBS_REMOTE_THREAD_HIDDEN=false` | `worker.getStackTrace()` từ main không báo khung lớp ẩn trong lượt thử. |
-| `OBS_THREAD_MXBEAN_HIDDEN=true` | `ThreadMXBean.getThreadInfo` cho thấy khung tên lớp ẩn trong lượt thử. |
-| `workerTerminated=PASS` | Worker rời latch và kết thúc sau cleanup. |
-| `workerFailureAbsent=PASS` | Không có exception bất ngờ trong hidden method. |
+| `classIsHidden=PASS` | `Class.isHidden()` confirms the class was truly defined as a hidden class. |
+| `nameHasSlashSuffix=PASS` | The hidden class's name contains `/` per its non-binary naming scheme. |
+| `hiddenIsNestmate=PASS` | `ClassOption.NESTMATE` established nestmate membership in the experiment. |
+| `classForNameRejected=PASS` | Hidden class cannot be looked up with `Class.forName(dynamicName)`. |
+| `workerEnteredHiddenMethod=PASS` | The worker actively executed the hidden-class method, avoiding a "too-early snapshot". |
+| `ordinaryWalkerFiltersHidden=PASS` | `StackWalker` without `SHOW_HIDDEN_FRAMES` did not report the hidden class frame in this run. |
+| `expandedWalkerSeesHidden=PASS` | Enabling `SHOW_HIDDEN_FRAMES` + `RETAIN_CLASS_REFERENCE` revealed a frame with `getDeclaringClass().isHidden() == true`. |
+| `OBS_THROWABLE_HIDDEN=false` | `Throwable.getStackTrace()` inside the hidden method did not report the hidden-class frame in this run. |
+| `OBS_CURRENT_THREAD_HIDDEN=false` | Default thread stack trace inside the hidden method did not report the hidden-class frame in this run. |
+| `OBS_REMOTE_THREAD_HIDDEN=false` | `worker.getStackTrace()` from `main` did not report the hidden-class frame in this run. |
+| `OBS_THREAD_MXBEAN_HIDDEN=true` | `ThreadMXBean.getThreadInfo` showed the hidden-class name frame in this run. |
+| `workerTerminated=PASS` | The worker exited the latch and terminated after cleanup. |
+| `workerFailureAbsent=PASS` | No unexpected exception occurred in the hidden method. |
 
-**Tại sao code chỉ tìm `"/0x"` trong bốn kết quả OBS?** Đây là một **dấu hiệu định dạng của HotSpot JDK được thử**, dùng cho việc quan sát, không phải API xác định mọi hidden class. Những assertion thực sự về lớp ẩn dựa trên `Class.isHidden()` và `StackWalker.StackFrame.getDeclaringClass().isHidden()`. Ứng dụng production không nên viết chính sách bảo mật hoặc khôi phục lớp bằng cách phân tích suffix này.
+**Why does the code search for `"/0x"` in the four `OBS_*` lines?** That is a **formatting indicator observed on the tested HotSpot JDK**, used for observation rather than as a universal API to detect hidden classes. The actual assertions about hidden classes rely on `Class.isHidden()` and `StackWalker.StackFrame.getDeclaringClass().isHidden()`. Production applications should never build security policies or class recovery logic by parsing this suffix.
 
-## 7. Quy trình chẩn đoán lớp ẩn ở môi trường thực tế
+## 7. Real-World Workflow for Diagnosing Hidden Classes
 
-### Bước 1: xác minh phiên bản và nguồn mã sinh
+### Step 1: Verify Versions and Code-Generation Source
 
-Ghi lại JDK vendor/build, framework/agent version, source/mapping version, module/class loader, và cách tạo mã động (MethodHandle, proxy, bytecode generation). Nếu đây là một framework thay vì ứng dụng tự sinh mã, kiểm tra tài liệu chẩn đoán của framework về cách bật log/mapping của generated code.
+Record the JDK vendor/build, framework/agent version, source/mapping version, module/class loader, and how dynamic code is produced (`MethodHandle`, proxy, bytecode generation). If a framework generates the code rather than your own application, check the framework's diagnostics documentation for enabling generated-code logging or mappings.
 
-**Không dùng các API nội bộ đã lỗi thời để định nghĩa hidden classes:** dùng `MethodHandles.Lookup.defineHiddenClass` và `Class.isHidden` khi cần can thiệp vào code Java hiện đại.
+**Do not use deprecated internal APIs to define hidden classes:** use `MethodHandles.Lookup.defineHiddenClass` and `Class.isHidden` when interacting with modern Java code.
 
-### Bước 2: xác định loại sự cố
+### Step 2: Identify the Incident Type
 
-- **Exception tại thời điểm thực thi:** ưu tiên Throwable, cause/suppressed, request trace và thông tin generated-code mapping; thêm in-process `StackWalker` tại boundary quan trọng nếu cần.
-- **Thread bị treo/lock:** lấy **nhiều thread dumps theo thời gian**, không chỉ một snapshot; xem `WAITING/BLOCKED/RUNNABLE`, stack, monitors, thread name/ID, CPU.
-- **Sự kiện ngắn/tần suất cao:** xem JFR/profiling và application instrumentation vì thread dump có thể luôn bỏ lỡ thời điểm có frame.
-- **Vấn đề class loading/metaspace:** xem class load/unload logs, JFR class events và mapping của code generator; một thread dump không chứng minh toàn bộ lớp còn sống hoặc đã unload.
+- **Runtime exception:** prioritize `Throwable`, causes/suppressed exceptions, request traces, and generated-code mappings; add in-process `StackWalker` at critical boundaries if needed.
+- **Hung thread / lock:** capture **multiple thread dumps over time**, not a single snapshot; inspect `WAITING/BLOCKED/RUNNABLE`, stacks, monitors, thread names/IDs, and CPU.
+- **Brief / high-frequency events:** check JFR/profiling and application instrumentation, since thread dumps can repeatedly miss the frame's execution window.
+- **Class-loading / metaspace issues:** check class load/unload logs, JFR class events, and code-generator mappings; a single thread dump does not prove all classes remain live or were unloaded.
 
-### Bước 3: nếu có quyền sửa code, đặt StackWalker ở điểm thích hợp
+### Step 3: If You Can Edit Code, Place `StackWalker` at the Right Point
 
-Bật `SHOW_HIDDEN_FRAMES` và `RETAIN_CLASS_REFERENCE` **trong chính đường gọi cần chẩn đoán**, lấy danh sách frame giới hạn độ sâu, ghi method/source/line và `isHidden`. Đừng dùng StackWalker ở thread A để cố xem call stack của thread B; hãy dùng `ThreadMXBean`/thread dump/JFR cho nhu cầu quan sát thread khác.
+Enable `SHOW_HIDDEN_FRAMES` and `RETAIN_CLASS_REFERENCE` **inside the exact call path under diagnosis**, bound the frame depth, and log method/source/line plus `isHidden`. Never use `StackWalker` on thread A to try reading thread B's call stack; use `ThreadMXBean`, thread dumps, or JFR when inspecting other threads.
 
-Một đoạn minh họa lưu snapshot gọn:
+Illustrative snippet storing a compact snapshot:
 
 ~~~java
 StackWalker detailed = StackWalker.getInstance(Set.of(
@@ -405,73 +405,73 @@ List<String> frames = detailed.walk(stream ->
               .toList());
 ~~~
 
-Đây là đoạn **không độc lập**, cần import `StackWalker`, `Set` và `List`. `stream.limit(30)` chỉ quan sát 30 frame đầu, tránh ghi log toàn bộ stack vô hạn trong hot path. Khi phân tích mismatch, thông tin **`true/false` từ `isHidden()`** đáng tin hơn đoán hidden class bằng suffix.
+This is a **non-standalone snippet** requiring `StackWalker`, `Set`, and `List` imports. `stream.limit(30)` inspects only the top 30 frames, avoiding unbounded stack logging on hot paths. When analyzing mismatches, **`true/false` from `isHidden()`** is far more reliable than guessing hidden classes from suffixes.
 
-### Bước 4: nếu không sửa được code, lấy thread dump và correlate
+### Step 4: If You Cannot Edit Code, Take Thread Dumps and Correlate
 
-Dùng `jcmd <PID> Thread.print -l` ở đúng JVM, lấy ít nhất vài snapshot khi tình trạng còn xảy ra. Với Java 21+ và virtual threads, cân nhắc thêm `Thread.dump_to_file`. So sánh theo **thread name/ID, state, blocking call và request ID**, không chỉ tìm một tên class có hậu tố `/0x`.
+Run `jcmd <PID> Thread.print -l` against the exact JVM, capturing at least several snapshots while the symptom persists. On Java 21+ with virtual threads, consider `Thread.dump_to_file` as well. Correlate by **thread name/ID, state, blocking call, and request ID**, rather than searching solely for a class name ending in `/0x`.
 
-`ThreadMXBean.getThreadInfo` là một hướng đọc stack của **platform thread** khác, nhưng **không phải API toàn diện cho virtual threads**. Nếu tool chỉ báo Java application thread frames và bỏ implementation-specific frames, kết luận nên là **“công cụ này không hiện frame”**, không phải **“hidden class không được thực thi”**.
+`ThreadMXBean.getThreadInfo` can read another **platform thread's** stack, yet it is **not a comprehensive API for virtual threads**. If a tool reports only Java application thread frames and omits implementation-specific frames, conclude **"this tool does not display the frame"**, not **"the hidden class did not run"**.
 
-### Bước 5: đặt ranh giới an toàn cho logging
+### Step 5: Set Security Boundaries for Logging
 
-Thread dumps/stack traces có thể tiết lộ **tên class, đường dẫn source, lược đồ nghiệp vụ, lock object, request context và cấu trúc hệ thống**. Chúng có thể rất lớn và có chi phí khi thu thập ở production. Cần có:
+Thread dumps and stack traces can expose **class names, source paths, business schemas, lock objects, request context, and system architecture**. They can also be large and expensive to collect in production. Enforce:
 
-- phân quyền collect, lưu và xem thread dumps/JFR;
-- thời hạn lưu, dung lượng, giám sát overhead;
-- loại bỏ/ẩn danh request payload/token/secrets khỏi logging hoặc correlations;
-- hạn chế sampling, kích thước stack, tần suất snapshot;
-- chỉ bật class-loading debug logs mức chi tiết cần thiết khi điều tra.
+- access control over collecting, storing, and viewing thread dumps/JFR;
+- retention limits, size quotas, and overhead monitoring;
+- stripping/anonymizing request payloads, tokens, and secrets from logs or correlation attributes;
+- bounded sampling, stack depth, and snapshot frequency;
+- enabling detailed class-loading debug logs only while actively investigating.
 
-Không in bytecode hoặc toàn bộ nội dung lớp sinh động ra log ứng dụng nếu không có nhu cầu và kiểm soát truy cập. Việc “hidden” trong **hidden class** **không phải tính năng bảo mật để giấu mã độc hoặc che giấu hành vi**.
+Never dump bytecode or entire dynamically generated classes into application logs without clear justification and access controls. The word "hidden" in **hidden class** **is not a security feature to conceal malicious code or hide behavior**.
 
-## 8. Các lỗi phổ biến
+## 8. Common Mistakes
 
-| Nhầm lẫn | Điều đúng / cách xử lý |
+| Mistake | Fact / Proper Handling |
 | --- | --- |
-| Không thấy `/0x...` trong Throwable nên chắc không có hidden class | JVM có thể lọc hidden frames. Dùng `StackWalker SHOW_HIDDEN_FRAMES` trong thread liên quan hoặc công cụ quan sát phù hợp. |
-| `SHOW_HIDDEN_FRAMES` và `Class.isHidden()` là một chức năng | Một bên là option hiển thị **stack frames**, bên kia kiểm tra loại **Class<?>`. |
-| `StackWalker` mặc định đã hiển thị mọi frame | Mặc định lọc các hidden frames/implementation frames. |
-| Gọi `getDeclaringClass()` trên StackWalker không có `RETAIN_CLASS_REFERENCE` | Có thể ném `UnsupportedOperationException`; thêm option khi cần Class object. |
-| Tên `Generated/0x...` đưa vào `Class.forName` sẽ tải lại lớp | Hidden class không có binary name có thể tra cứu kiểu đó. |
-| Dùng suffix `/0x...` làm ID bền vững | Hậu tố động và không phù hợp làm database key/correlation ID lâu dài. |
-| StackWalker từ thread main sẽ thấy stack của worker | Không. StackWalker quan sát **current thread**; dùng thread diagnostics cho worker. |
-| `ThreadMXBean.dumpAllThreads` chắc chứa virtual threads trên JDK 21+ | Không. ThreadMXBean quản lý platform threads; dùng dump dành cho virtual threads theo JDK. |
-| Thread dump không hiện hidden class nghĩa là lớp đã unload | Thread dump chỉ là snapshot một thời điểm, có thể lọc frame; không kết luận vòng đời class. |
-| `Unknown Source` nghĩa là không có code chạy | Bytecode lớp động có thể không chứa `SourceFile/LineNumberTable`. |
-| `... N more` của stack trace nghĩa là JVM giấu hidden frames | Nó thường là cách formatter rút gọn các khung chung của nested causes. |
-| Chụp stack sau sự cố rồi cho rằng đó là stack lúc lỗi | Thread có thể đã chạy tiếp; dùng exception trace, JFR, application correlation và snapshot đúng thời điểm. |
-| Dùng API `Unsafe.defineAnonymousClass` cũ vì nghe “anonymous” | Đây là kỹ thuật nội bộ/lỗi thời, không phải API được khuyến nghị cho Java 15+. Dùng `Lookup.defineHiddenClass`. |
-| Thu liên tục full dump để chắc chắn không bỏ sót | Dễ tạo overhead và rủi ro dữ liệu; dùng sampling/JFR và instrumentation theo nhu cầu. |
+| No `/0x...` in `Throwable`, so no hidden class ran | The JVM can filter hidden frames. Use `StackWalker` with `SHOW_HIDDEN_FRAMES` in the target thread or a suitable diagnostic tool. |
+| `SHOW_HIDDEN_FRAMES` and `Class.isHidden()` do the same thing | One controls visibility of **stack frames**; the other tests the kind of **`Class<?>`**. |
+| Default `StackWalker` already shows every frame | It filters hidden/implementation frames by default. |
+| Calling `getDeclaringClass()` on `StackWalker` without `RETAIN_CLASS_REFERENCE` | Throws `UnsupportedOperationException`; include the option when `Class` objects are needed. |
+| Passing `Generated/0x...` to `Class.forName` reloads the class | Hidden classes have no binary name usable by such lookups. |
+| Using `/0x...` suffixes as persistent IDs | Suffixes are dynamic and unsuitable as database keys or durable correlation IDs. |
+| Calling `StackWalker` from `main` shows the worker's stack | No. `StackWalker` walks the **current thread**; use thread diagnostics for workers. |
+| `ThreadMXBean.dumpAllThreads` definitely includes virtual threads on JDK 21+ | No. `ThreadMXBean` manages platform threads; use JDK-supported dumps for virtual threads. |
+| Hidden class absent from thread dump means it was unloaded | A thread dump is a point-in-time snapshot that may filter frames; it does not determine class lifecycle. |
+| `Unknown Source` means no code executed | Generated bytecode may lack `SourceFile`/`LineNumberTable`. |
+| `... N more` in a stack trace means the JVM hid hidden frames | It normally elides shared frames of nested causes. |
+| Capturing a stack after the incident and assuming it matches failure time | The thread may have moved on; use exception traces, JFR, app correlation, and timely snapshots. |
+| Using legacy `Unsafe.defineAnonymousClass` because it sounds "anonymous" | That is internal/deprecated, not recommended for Java 15+. Use `Lookup.defineHiddenClass`. |
+| Continuously collecting full dumps so nothing is missed | Causes heavy overhead and data-exposure risk; use targeted sampling/JFR and instrumentation. |
 
-## 9. Checklist thực hành và tài liệu chuẩn
+## 9. Practical Checklist and Official References
 
-Trước khi kết luận nguyên nhân lỗi có liên quan đến hidden class:
+Before concluding a failure involves a hidden class:
 
-1. Xác định JVM version, framework/generator và bối cảnh vì sao lớp được sinh động.
-2. Nếu có `Class<?>`, kiểm tra **`isHidden()`** thay vì regex tên.
-3. Không giả định tên `Class.getName()` của hidden class là binary name.
-4. Phân biệt **exception stack**, **current-thread StackWalker**, **cross-thread dump** và **JFR events**.
-5. Khi cần hidden frames trong current thread, bật `SHOW_HIDDEN_FRAMES`; khi cần `getDeclaringClass()`, bật `RETAIN_CLASS_REFERENCE`.
-6. Kiểm tra cause/suppressed của Throwable và cấu hình formatter/logger.
-7. Khi điều tra thread khác, dùng `ThreadMXBean` hoặc `jcmd`, chụp đúng thời điểm/số lần thích hợp.
-8. Với virtual threads trên JDK 21+, dùng công cụ dump hỗ trợ chúng, không chỉ `ThreadMXBean`.
-9. Ghi request/job correlation, generated-handler ID và source mapping; đừng dựa vào hậu tố tên động.
-10. Xác minh các khác biệt giữa công cụ trên đúng JDK build đang triển khai.
-11. Không xem sự **vắng mặt của frame** như bằng chứng **không có hidden class**.
-12. Giới hạn overhead, bảo vệ dữ liệu nhạy cảm và phạm vi lưu trữ dump/log.
+1. Identify the JVM version, framework/generator, and why classes are dynamically generated.
+2. When a `Class<?>` is available, test **`isHidden()`** instead of name regexes.
+3. Do not assume `Class.getName()` of a hidden class is a binary name.
+4. Distinguish **exception stacks**, **current-thread `StackWalker`**, **cross-thread dumps**, and **JFR events**.
+5. When hidden frames in the current thread are needed, enable `SHOW_HIDDEN_FRAMES`; when `getDeclaringClass()` is needed, enable `RETAIN_CLASS_REFERENCE`.
+6. Inspect `Throwable` causes/suppressed exceptions and formatter/logger configurations.
+7. When investigating other threads, use `ThreadMXBean` or `jcmd`, capturing at appropriate times and counts.
+8. With virtual threads on JDK 21+, use dump tools supporting them, not just `ThreadMXBean`.
+9. Log request/job correlation, generated-handler IDs, and source mappings; avoid relying on dynamic name suffixes.
+10. Verify tool behavior differences on the exact deployed JDK build.
+11. Never treat the **absence of a frame** as proof of the **absence of a hidden class**.
+12. Limit overhead, protect sensitive data, and bound dump/log retention.
 
-### Tài liệu chính thức còn áp dụng
+### Current Official Documentation
 
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): hidden classes chính thức từ Java 15.
-- [Java SE 26 — Class, mục Hidden Classes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `Class.isHidden` và tên lớp ẩn không phải binary name.
-- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, `ClassOption.NESTMATE` và `STRONG`.
-- [Java SE 26 — StackWalker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StackWalker.html): stack walking và giới hạn current thread.
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): hidden classes standardized in Java 15.
+- [Java SE 26 — Class, Hidden Classes section](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `Class.isHidden` and non-binary hidden class names.
+- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, `ClassOption.NESTMATE`, and `STRONG`.
+- [Java SE 26 — StackWalker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StackWalker.html): stack walking and current-thread scope.
 - [Java SE 26 — StackWalker.Option](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StackWalker.Option.html): `SHOW_HIDDEN_FRAMES`, `RETAIN_CLASS_REFERENCE`.
-- [Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): thread info và phạm vi platform threads.
+- [Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): thread info and platform-thread scope.
 - [Java SE 25 — jcmd Utility](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `Thread.print`, `Thread.dump_to_file`.
-- [Java SE 26 — Virtual Threads and Diagnostics](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dump bao gồm virtual threads ở runtime hỗ trợ.
-- [Java SE 26 — StackTraceElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StackTraceElement.html): tên lớp, file nguồn, số dòng và module/class loader.
-- [Oracle JDK 15 Release Notes — JEP 371](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): hành vi `Class.getName()` của hidden class chứa dấu `/`.
+- [Java SE 26 — Virtual Threads and Diagnostics](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dumps including virtual threads on supported runtimes.
+- [Java SE 26 — StackTraceElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/StackTraceElement.html): class name, source file, line number, and module/class loader.
+- [Oracle JDK 15 Release Notes — JEP 371](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): `Class.getName()` behavior containing `/` for hidden classes.
 
-**Kết luận:** hidden class trong Java 15+ có thể bị **lọc khỏi một số stack trace thông thường**. Để chẩn đoán chính xác, xác nhận lớp bằng **`Class.isHidden()`**, dùng **`StackWalker.SHOW_HIDDEN_FRAMES`** và `RETAIN_CLASS_REFERENCE` trong đường gọi cần quan sát, kết hợp **thread dumps/ThreadMXBean/JFR** theo loại thread và phiên bản JVM. Không suy ra lớp ẩn “không tồn tại” chỉ vì một công cụ không hiển thị frame.
+**Conclusion:** hidden classes in Java 15+ can be **filtered from ordinary stack traces**. To diagnose accurately, verify the class via **`Class.isHidden()`**, use **`StackWalker.SHOW_HIDDEN_FRAMES`** and `RETAIN_CLASS_REFERENCE` inside the call path under observation, and combine **thread dumps/`ThreadMXBean`/JFR** according to thread type and JVM version. Never infer that a hidden class "does not exist" simply because one tool hides its frame.

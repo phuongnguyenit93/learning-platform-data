@@ -1,96 +1,96 @@
-# Đọc JEP, mục Since và đặc tả API để xác định đúng phạm vi Java 16
+# Reading JEPs, Since Tags, and API Specifications to Scope Java 16 Accurately
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Phương pháp tìm bằng chứng về thời điểm một tính năng hoặc API xuất hiện, khi nào trở thành chính thức và liệu còn nên áp dụng trên Java hiện đại. Đây là kỹ năng tra cứu dành cho module **JAVA_VERSION_JAVA16**, không phải danh sách để học lại các API thử nghiệm của Java 16.
+> **Chapter:** Java 16 Overview  
+> **Scope:** A method for finding evidence of when a feature or API appeared, when it became finalized, and whether it should still be used in modern Java. This is a lookup skill for the **JAVA_VERSION_JAVA16** module, not a checklist for re-learning experimental Java 16 APIs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Đọc đúng các trường **Status**, **Target** và phần mô tả phạm vi của một JEP.
-2. Tìm mục **Since** ở cấp **phương thức**, **lớp** hoặc **module** trong Javadoc, rồi đọc hợp đồng API thay vì chỉ nhìn số phiên bản.
-3. Dùng **Java Language Specification (JLS)**, tài liệu công cụ và release notes khi chủ đề không phải một phương thức Java.
-4. Phân biệt **lần đầu được thử nghiệm**, **lần đầu có thể sử dụng**, **lần đầu chính thức** và **còn phù hợp trong JDK mục tiêu**.
-5. Tự kiểm chứng một khẳng định về Java 16 bằng nguồn chính thức và một phép biên dịch có kiểm soát.
+1. Read the **Status**, **Target**, and scope description of a JEP accurately.
+2. Locate the **Since** tag at the **method**, **class**, or **module** level in Javadoc, then read the API contract instead of looking only at the version number.
+3. Use the **Java Language Specification (JLS)**, tool documentation, and release notes when a topic is not a Java method.
+4. Distinguish **first previewed/incubated**, **first available**, **first finalized**, and **still appropriate in the target JDK**.
+5. Independently verify a claim about Java 16 using official sources and a controlled compilation check.
 
-## 1. Vì sao cần kiểm tra phạm vi thay vì ghi nhớ tên tính năng?
+## 1. Why Verify Scope Instead of Memorizing Feature Names?
 
-Câu “tính năng X có từ Java 16” có thể mang nhiều nghĩa:
+The statement "feature X has been around since Java 16" can mean several different things:
 
-- X **được đề xuất hoặc có bản preview/incubator** trong Java 16.
-- X **trở thành tính năng chính thức** ở Java 16 dù từng có bản preview từ trước.
-- Một **phương thức mới** được bổ sung vào thư viện chuẩn kể từ Java 16.
-- Một **công cụ** hoặc hành vi JVM có thay đổi ở Java 16, dù công cụ/công nghệ gốc đã tồn tại trước đó.
-- X **vẫn chạy** trên Java 16 nhưng thực ra xuất hiện từ Java 9, 11, 14 hoặc 15.
+- X **was proposed or present as a preview/incubator** in Java 16.
+- X **became a finalized feature** in Java 16 after earlier preview releases.
+- A **new method** was added to the standard library as of Java 16.
+- A **tool** or JVM behavior changed in Java 16, even though the underlying tool or technology existed earlier.
+- X **still runs** on Java 16, but actually originated in Java 9, 11, 14, or 15.
 
-Những ý nghĩa này không tương đương. Ví dụ, `record` đã xuất hiện dưới dạng preview trong Java 14 nhưng chỉ trở thành tính năng ngôn ngữ chính thức ở **Java 16**. Ngược lại, `sealed` có mặt ở Java 16 dưới dạng preview và trở thành chính thức ở **Java 17**. Cả hai đều liên quan Java 16, nhưng chỉ `record` thỏa tiêu chí “ổn định ngay từ Java 16”.
+These meanings are not equivalent. For example, `record` appeared as a preview feature in Java 14 but only became a finalized language feature in **Java 16**. Conversely, `sealed` was present in Java 16 as a preview feature and became finalized in **Java 17**. Both relate to Java 16, yet only `record` meets the criterion "stable as of Java 16."
 
-Để giữ nội dung hữu ích với các JDK đang được hỗ trợ, hãy chứng minh **hai điều riêng biệt**:
+To keep your knowledge useful on supported JDKs, prove **two separate facts**:
 
-1. **Nguồn gốc:** Tính năng/API thuộc bản Java nào và ở trạng thái gì tại thời điểm đó?
-2. **Giá trị hiện tại:** Nó còn có trong JDK mục tiêu, còn được hỗ trợ và còn là cách dùng được khuyến nghị hay không?
+1. **Origin:** Which Java release introduced the feature or API, and what was its status at that time?
+2. **Current relevance:** Does it still exist in your target JDK, is it still supported, and is it still the recommended approach?
 
-Không lấy cú pháp preview cũ làm ví dụ mẫu cho dự án mới chỉ vì một JEP từng nhắm tới Java 16.
+Do not treat old preview syntax as a template for new projects simply because a JEP once targeted Java 16.
 
-## 2. Chọn đúng nguồn cho từng loại khẳng định
+## 2. Choosing the Right Source for Each Kind of Claim
 
-| Cần kiểm tra | Nguồn nên mở trước | Điều nguồn đó trả lời |
+| What Needs Verification | Source to Open First | What That Source Answers |
 | --- | --- | --- |
-| Một thay đổi lớn của ngôn ngữ/JDK có thuộc Java 16 không? | **JEP** + bảng thay đổi theo phiên bản | Mục tiêu, mức hoàn thiện, nội dung thay đổi |
-| Một phương thức như `Stream.toList()` có từ bản nào? | **Javadoc API**, xem `Since` ngay tại phương thức | Phiên bản giới thiệu API đó; chữ ký, hợp đồng và ngoại lệ |
-| Cú pháp `record` hoặc `instanceof` hoạt động chính xác thế nào? | **JLS** của đúng phiên bản | Quy tắc ngữ pháp, kiểm tra kiểu, phạm vi biến, lỗi biên dịch |
-| `jpackage` hay một tùy chọn của `javac`/`java` hoạt động thế nào? | Hướng dẫn công cụ và **release notes** | Cách dùng, giới hạn hệ điều hành, thay đổi hành vi |
-| GC, metaspace, module encapsulation đổi ra sao? | JEP, release notes, tài liệu JVM/vận hành | Hành vi ở cấp runtime; tùy chọn và tác động có thể quan sát |
-| Một API có còn phù hợp trên Java 21/25 hoặc JDK mục tiêu không? | **Javadoc và release notes của JDK đích** | Trạng thái hiện tại, deprecated/removed, thay đổi hợp đồng |
+| Does a major language/JDK change belong to Java 16? | **JEP** + per-version change summary | Goals, maturity level, and what changed |
+| Which version introduced a method like `Stream.toList()`? | **API Javadoc**, checking `Since` on the method itself | Version that introduced the API; signature, contract, and exceptions |
+| How does `record` or `instanceof` syntax behave exactly? | **JLS** for the exact version | Grammar rules, type checking, variable scoping, compile errors |
+| How do `jpackage` or `javac`/`java` options behave? | Tool guide and **release notes** | Usage, OS limitations, behavioral changes |
+| How did GC, metaspace, or module encapsulation change? | JEPs, release notes, JVM/operations docs | Runtime-level behavior; options and observable impact |
+| Is an API still appropriate on Java 21/25 or the target JDK? | **Javadoc and release notes of the target JDK** | Current status, deprecated/removed markers, contract changes |
 
-**Thứ tự ưu tiên khi có mâu thuẫn:** Lấy **đặc tả và Javadoc của phiên bản đang xét** làm căn cứ cho cú pháp/hợp đồng API; dùng JEP để hiểu lý do, phạm vi và lịch sử đưa vào JDK; dùng release notes để kiểm tra điều thực sự được phát hành, các giới hạn và thay đổi triển khai. JEP là tài liệu đề xuất/cải tiến, **không thay thế hợp đồng API hay JLS**.
+**Order of precedence when sources seem to conflict:** Treat the **specification and Javadoc of the version under review** as authoritative for syntax and API contracts; use JEPs to understand motivation, scope, and JDK integration history; and use release notes to verify what actually shipped, along with known limitations and implementation changes. A JEP is an enhancement proposal document, **not a substitute for the API contract or the JLS**.
 
-### Bốn câu hỏi cần hỏi trước khi đọc tài liệu
+### Four Questions to Ask Before Reading Documentation
 
-1. **Đối tượng là gì?** Cú pháp ngôn ngữ, phương thức API, công cụ, tính năng JVM hay module?
-2. **Đang hỏi phiên bản nào?** Phiên bản xuất hiện đầu tiên, phiên bản chính thức đầu tiên hay phiên bản hiện tại?
-3. **Cần loại bằng chứng nào?** JEP, `Since`, JLS, hướng dẫn công cụ hoặc release notes?
-4. **Có yêu cầu ổn định không?** Nếu có, loại preview/incubator trong phiên bản nguồn khỏi tập tính năng “chính thức”.
+1. **What kind of subject is it?** Language syntax, API method, tool, JVM feature, or module?
+2. **Which version milestone is being asked about?** First appearance, first finalized release, or current version?
+3. **What evidence is needed?** JEP, `Since` tag, JLS, tool manual, or release notes?
+4. **Is stability required?** If so, exclude preview/incubator items in the source release from the "finalized" set.
 
-## 3. Cách đọc một JEP mà không kết luận nhầm
+## 3. How to Read a JEP Without Drawing Wrong Conclusions
 
-Một JEP (*JDK Enhancement Proposal*) thường mô tả đề xuất thay đổi cho OpenJDK. Ví dụ:
+A JEP (*JDK Enhancement Proposal*) describes a proposed change for OpenJDK. For example:
 
 - [JEP 395 — Records](https://openjdk.org/jeps/395).
 - [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394).
 - [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392).
 - [JEP 397 — Sealed Classes (Second Preview)](https://openjdk.org/jeps/397).
 
-Khi đọc một JEP, hãy ghi các mục sau:
+When reading a JEP, note the following sections:
 
-| Thành phần của JEP | Nên đọc như thế nào? | Lỗi suy luận cần tránh |
+| JEP Section | How to Read It | Reasoning Error to Avoid |
 | --- | --- | --- |
-| **Title / Summary** | Vấn đề mà thay đổi giải quyết, phạm vi thực tế | Suy từ tiêu đề rằng toàn bộ tính năng đã ổn định |
-| **Status** | Tiến độ xử lý JEP, ví dụ được giao/đã hoàn thành | Coi `Delivered` là đồng nghĩa với “không còn preview” |
-| **Target** | Bản JDK mà JEP hướng tới/được giao | Coi “được nhắm tới” là bằng chứng duy nhất rằng API có trong bản phát hành |
-| **Preview / Incubator** trong tiêu đề/nội dung | Mức thử nghiệm khi được phát hành | Học cú pháp thử nghiệm ấy như cú pháp chuẩn hiện tại |
-| **Goals / Non-Goals / Description** | Chính xác có gì được bổ sung và điều gì nằm ngoài phạm vi | Gán cho JEP những khả năng không nêu trong mục tiêu |
-| **Compatibility / Risks / Alternatives** | Hạn chế và vấn đề khi nâng cấp | Bỏ qua rủi ro tương thích vì tính năng có vẻ ngắn gọn |
+| **Title / Summary** | The problem the change solves and its actual scope | Inferring from the title that the whole feature is already stable |
+| **Status** | Processing state of the JEP, e.g., delivered/completed | Treating `Delivered` as synonymous with "no longer preview" |
+| **Target** | The JDK release the JEP targets or was delivered in | Treating "targeted" as sole proof that the API shipped in the release |
+| **Preview / Incubator** in title/body | Experimental maturity at release time | Learning that experimental syntax as current standard syntax |
+| **Goals / Non-Goals / Description** | Exactly what is added and what is out of scope | Attributing capabilities to the JEP not stated in its goals |
+| **Compatibility / Risks / Alternatives** | Limitations and upgrade considerations | Ignoring compatibility risks because the feature looks concise |
 
-**Quan trọng:** Một JEP ở trạng thái đã phát hành vẫn có thể là **preview** hoặc **incubator**. JEP 397 được phát hành cho Java 16 nhưng chính tiêu đề xác định `sealed` đang ở **second preview**. Trạng thái thực sự của **tính năng** cần được đọc cùng tiêu đề, phần mô tả và tài liệu phát hành, thay vì chỉ dựa vào `Status` của **đề xuất**.
+**Important:** A JEP in delivered status can still be **preview** or **incubator**. JEP 397 was delivered for Java 16, yet its very title states that `sealed` was in its **second preview**. The actual status of the **feature** must be read from the title, description, and release documentation together, rather than relying only on the `Status` of the **proposal**.
 
-### Ví dụ 1 — Tìm mốc chính thức của `record`
+### Example 1 — Finding the Finalization Milestone for `record`
 
-Lần theo lịch sử:
+Tracing the history:
 
-| Phiên bản | JEP | Trạng thái của `record` |
+| Version | JEP | Status of `record` |
 | --- | --- | --- |
-| Java 14 | [JEP 359](https://openjdk.org/jeps/359) | Preview lần đầu |
-| Java 15 | [JEP 384](https://openjdk.org/jeps/384) | Preview lần hai |
-| **Java 16** | **[JEP 395](https://openjdk.org/jeps/395)** | **Chính thức / permanent** |
+| Java 14 | [JEP 359](https://openjdk.org/jeps/359) | First preview |
+| Java 15 | [JEP 384](https://openjdk.org/jeps/384) | Second preview |
+| **Java 16** | **[JEP 395](https://openjdk.org/jeps/395)** | **Final / permanent** |
 
-Đối chiếu thêm tài liệu [Java Language Changes — Java SE 16](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): `record` là tính năng chính thức và không cần `--enable-preview` khi biên dịch cho Java 16.
+Cross-check [Java Language Changes — Java SE 16](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): `record` is a finalized feature and does not require `--enable-preview` when compiling for Java 16.
 
-**Kết luận chính xác:** “`record` trở thành tính năng ngôn ngữ chính thức ở Java 16; đã có các bản preview trước đó.” Không viết “`record` được phát minh lần đầu trong Java 16”.
+**Accurate conclusion:** "`record` became a finalized language feature in Java 16, following earlier preview releases." Do not write "`record` was first invented in Java 16."
 
-### Ví dụ 2 — `instanceof` pattern matching không phải tính năng mới hoàn toàn ở Java 16
+### Example 2 — `instanceof` Pattern Matching Was Not Brand-New in Java 16
 
-Lịch sử tương tự: [JEP 305](https://openjdk.org/jeps/305) (preview ở Java 14), [JEP 375](https://openjdk.org/jeps/375) (preview lần hai ở Java 15), rồi [JEP 394](https://openjdk.org/jeps/394) (chính thức ở **Java 16**). Đây là cú pháp ổn định:
+Similar history: [JEP 305](https://openjdk.org/jeps/305) (preview in Java 14), [JEP 375](https://openjdk.org/jeps/375) (second preview in Java 15), and then [JEP 394](https://openjdk.org/jeps/394) (final in **Java 16**). This is stable syntax:
 
 ```java
 Object input = "hello";
@@ -99,118 +99,118 @@ if (input instanceof String text) {
 }
 ```
 
-Nếu muốn biết vì sao biến `text` chỉ có thể được dùng ở một số vị trí, hãy đọc quy tắc về *pattern variables* và phạm vi dựa trên luồng điều khiển trong **JLS**, không chỉ dựa vào ví dụ trong JEP.
+To understand why the variable `text` can only be used in certain positions, read the rules on *pattern variables* and control-flow-based scoping in the **JLS**, not just the examples in the JEP.
 
-### Ví dụ 3 — Đọc “đã phát hành” nhưng chưa “chính thức”
+### Example 3 — Reading "Delivered" vs. "Finalized"
 
-- [JEP 397](https://openjdk.org/jeps/397): `sealed` ở Java 16 là **preview lần hai**.
-- [JEP 409](https://openjdk.org/jeps/409): `sealed` trở thành **chính thức trong Java 17**.
-- [JEP 338](https://openjdk.org/jeps/338): Vector API là **incubator trong Java 16**. Khi cần dùng vector API, phải kiểm tra API và mức hỗ trợ trong JDK mục tiêu.
-- [JEP 393](https://openjdk.org/jeps/393): Foreign-Memory Access API là **third incubator** trong Java 16; các API truy cập native về sau đã có những vòng thiết kế khác. Nếu cần chức năng này trên JDK hiện đại, tìm hiểu [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454), chính thức từ Java 22, thay vì sao chép mã incubator của Java 16.
+- [JEP 397](https://openjdk.org/jeps/397): `sealed` in Java 16 was **second preview**.
+- [JEP 409](https://openjdk.org/jeps/409): `sealed` became **final in Java 17**.
+- [JEP 338](https://openjdk.org/jeps/338): The Vector API was an **incubator in Java 16**. When you need a vector API, check the API and support status in your target JDK.
+- [JEP 393](https://openjdk.org/jeps/393): The Foreign-Memory Access API was in its **third incubator** in Java 16; native-access APIs later went through additional design iterations. If you need this capability on a modern JDK, study [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454), finalized in Java 22, rather than copying Java 16 incubator code.
 
-Tư duy cần giữ: **bản thử nghiệm và phiên bản API chính thức không nhất thiết có cùng tên gói, chữ ký hoặc cách sử dụng.**
+Key mindset to keep: **an experimental version and the finalized API version do not necessarily share the same package name, signatures, or usage.**
 
-## 4. Cách tìm và hiểu mục `Since` trong Javadoc
+## 4. How to Find and Interpret `Since` in Javadoc
 
-Truy cập [Java SE 16 API Documentation](https://docs.oracle.com/en/java/javase/16/docs/api/index.html), chọn module, package, lớp/interface và **cuộn đến phần Method Details** của phương thức muốn tra.
+Open the [Java SE 16 API Documentation](https://docs.oracle.com/en/java/javase/16/docs/api/index.html), choose the module, package, and class/interface, and **scroll to the Method Details** section for the method you are checking.
 
-Ví dụ mở [`java.util.stream.Stream` (Java SE 16)](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html):
+For example, open [`java.util.stream.Stream` (Java SE 16)](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html):
 
-1. Tìm đúng mục phương thức **`toList()`**, thay vì chỉ đọc phần mở đầu của interface `Stream`.
-2. Ghi nhận chữ ký: `default List<T> toList()`.
-3. Đọc **Since: 16** trong **Method Details**. Đó là bằng chứng phương thức này có từ Java 16.
-4. Đọc hợp đồng: danh sách trả về **unmodifiable**; thao tác sửa sẽ gây `UnsupportedOperationException`.
-5. Kiểm tra cùng phương thức trên Javadoc của **JDK đích**, nhất là khi xây dựng mã cho nhiều phiên bản.
+1. Locate the exact **`toList()`** method entry rather than reading only the top of the `Stream` interface page.
+2. Note the signature: `default List<T> toList()`.
+3. Read **Since: 16** under **Method Details**. That is the evidence this method has existed since Java 16.
+4. Read the contract: the returned list is **unmodifiable**; attempting to modify it throws `UnsupportedOperationException`.
+5. Check the same method in the Javadoc of your **target JDK**, especially when building code across multiple versions.
 
-Làm tương tự với **`mapMulti(...)`**: mục **Since: 16** xuất hiện trong mô tả phương thức. Javadoc còn mô tả nó phát **0 đến nhiều** phần tử cho mỗi phần tử đầu vào, chỉ ra những trường hợp phù hợp so với `flatMap`, cũng như yêu cầu đối với callback.
+Do the same for **`mapMulti(...)`**: **Since: 16** appears in the method description. The Javadoc also explains that it emits **zero to many** elements per input element, notes cases where it fits better than `flatMap`, and states the requirements for the callback.
 
-### `Since` không phải là nhãn chung cho cả trang
+### `Since` Is Not a Blanket Label for the Whole Page
 
-Một interface có thể được thêm từ rất lâu, nhưng phương thức cụ thể được bổ sung sau:
+An interface may have been added long ago while a specific method was added later:
 
-| Phạm vi tra cứu | Kết quả | Kết luận đúng |
+| Lookup Scope | Result | Correct Conclusion |
 | --- | --- | --- |
-| Interface `Stream` | `Since: 1.8` (Java 8) | Stream API tồn tại từ Java 8 |
-| `Stream.toList()` | `Since: 16` | Phương thức `toList()` có từ Java 16 |
-| `Stream.mapMulti(...)` | `Since: 16` | Phương thức `mapMulti` có từ Java 16 |
-| `Stream.takeWhile(...)` | `Since: 9` | Không phải API mới của Java 16 |
+| Interface `Stream` | `Since: 1.8` (Java 8) | The Stream API has existed since Java 8 |
+| `Stream.toList()` | `Since: 16` | The `toList()` method has existed since Java 16 |
+| `Stream.mapMulti(...)` | `Since: 16` | The `mapMulti` method has existed since Java 16 |
+| `Stream.takeWhile(...)` | `Since: 9` | Not a new Java 16 API |
 
-**Điều dễ mắc lỗi:** Thấy tên `Stream` xuất hiện từ Java 8 rồi kết luận `stream.toList()` dùng được trên Java 8; hoặc thấy phương thức nằm trong tài liệu Java 16 rồi kết luận nó được thêm **ở** Java 16. Cả hai cách đều sai vì cần xem `Since` của **đúng thành viên**.
+**Common mistake:** Seeing `Stream` marked Java 8 and concluding `stream.toList()` works on Java 8; or seeing a method in the Java 16 documentation and concluding it was added **in** Java 16. Both are wrong because you must check the `Since` tag on the **exact member**.
 
-Nếu một thành viên không hiển thị `Since`, **đừng tự suy ra** phiên bản đầu tiên. Hãy xem Javadoc của các phiên bản liên tiếp, phần **New API**/**API changes**, release notes và lịch sử thay đổi nguồn nếu cần. Đôi khi cần phân biệt phương thức overload cụ thể với các overload đã tồn tại.
+If a member does not display a `Since` tag, **do not guess** its first version. Inspect Javadoc from consecutive releases, **New API**/**API changes** listings, release notes, and source history if needed. Sometimes you also need to distinguish a specific overload from existing overloads.
 
-### `Since` cho biết thời điểm ra đời, còn mô tả API cho biết cách dùng
+### `Since` Tells You When It Appeared; the API Description Tells You How to Use It
 
-Không dừng ở số `16`. Đối với một API, hãy đọc:
+Do not stop at the number `16`. For any API, read:
 
-- **Signature, type parameters, Parameters, Returns:** kiểu dữ liệu và lời hứa của API.
-- **Throws:** ngoại lệ được đặc tả.
-- **API Note / Implementation Requirements:** lời giải thích về cách dùng hoặc yêu cầu triển khai, khi có.
-- **Since:** phiên bản bắt đầu có API.
-- **Deprecated / forRemoval:** cảnh báo nếu API đã không còn được khuyến nghị.
+- **Signature, type parameters, Parameters, Returns:** data types and what the API promises.
+- **Throws:** specified exceptions.
+- **API Note / Implementation Requirements:** usage notes or implementation requirements, where present.
+- **Since:** the version in which the API first appeared.
+- **Deprecated / forRemoval:** warnings if the API is no longer recommended.
 
-Chẳng hạn, cả `stream.toList()` và `stream.collect(Collectors.toList())` đều tạo danh sách. Tuy nhiên, **`Stream.toList()` cam kết danh sách không thể sửa**, còn `Collectors.toList()` **không cam kết** một kiểu danh sách hoặc khả năng sửa cụ thể. Đó là khác biệt về **hợp đồng**, không thể biết chỉ bằng `Since`.
+For example, both `stream.toList()` and `stream.collect(Collectors.toList())` produce a list. However, **`Stream.toList()` guarantees an unmodifiable list**, whereas `Collectors.toList()` **makes no guarantee** about a specific list type or mutability. That is a difference in **contract**, which you cannot learn from `Since` alone.
 
-> Trong Javadoc, `Since` là thông tin được tạo từ tài liệu nguồn; bản thân nó không cam kết thư viện bên thứ ba, Android hoặc mọi JDK tùy biến đều có hành vi giống Java SE chuẩn. Kiểm tra nền tảng thực tế mà ứng dụng triển khai.
+> In Javadoc, `Since` comes from the source documentation; by itself, it does not guarantee that third-party libraries, Android, or custom JDKs behave identically to standard Java SE. Always verify against the actual deployment platform.
 
-## 5. Khi không có `Since`: đọc đặc tả ngôn ngữ hoặc tài liệu công cụ
+## 5. When There Is No `Since`: Reading Language Specs or Tool Docs
 
-### 5.1. Với cú pháp Java: tra JLS theo phiên bản
+### 5.1. For Java Syntax: Check the JLS for the Version
 
-`record` và `instanceof String text` là **cú pháp ngôn ngữ**. Không có “phương thức `record()`” để mở Javadoc và tìm `Since`. Cần dùng:
+`record` and `instanceof String text` are **language syntax**. There is no "`record()` method" to look up in Javadoc for a `Since` tag. Use:
 
-- [JLS Java SE 16 — Chapter 8: Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html), trong đó có quy định về *record classes*.
-- [JLS Java SE 16 — Chapter 15: Expressions](https://docs.oracle.com/javase/specs/jls/se16/html/jls-15.html), trong đó có quy tắc của biểu thức `instanceof`.
-- [Java Language Changes (Java SE 16)](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html) để xác định mốc chính thức của cú pháp.
+- [JLS Java SE 16 — Chapter 8: Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html), which defines *record classes*.
+- [JLS Java SE 16 — Chapter 15: Expressions](https://docs.oracle.com/javase/specs/jls/se16/html/jls-15.html), which specifies the rules for `instanceof` expressions.
+- [Java Language Changes (Java SE 16)](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html) to confirm when the syntax became finalized.
 
-**JEP trả lời “tại sao và vào bản nào”; JLS trả lời “được phép viết những gì, ngữ nghĩa và giới hạn là gì”.** Khi gặp câu hỏi sâu như biến pattern được dùng ở nhánh nào, một lời giải đáng tin phải dựa vào JLS hoặc tài liệu ngôn ngữ đúng phiên bản.
+**JEPs answer "why and in which release"; the JLS answers "what syntax is allowed, its semantics, and its constraints."** When facing subtle questions such as which branches can access a pattern variable, a reliable answer must come from the JLS or version-specific language documentation.
 
-### 5.2. Với `jpackage`: tra hướng dẫn công cụ và release notes
+### 5.2. For `jpackage`: Check Tool Guides and Release Notes
 
-`jpackage` là **công cụ đóng gói**, không phải một phương thức trong `java.base`. Vì vậy đừng chỉ tra Javadoc của lớp Java.
+`jpackage` is a **packaging tool**, not a method in `java.base`. Do not look only in Java class Javadoc.
 
-Nguồn thích hợp:
+Appropriate sources:
 
 - [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392).
 - [JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html).
-- Hướng dẫn `jpackage` dành cho **JDK dùng để đóng gói**.
+- The `jpackage` manual for the **JDK used to perform packaging**.
 
-Release notes cho biết `jpackage` từng là incubating tool từ Java 14/15 và **trở thành công cụ chính thức ở Java 16**; đồng thời tên module được chuyển từ `jdk.incubator.jpackage` sang `jdk.jpackage`. Đây chính là kiểu khác biệt không thể xác minh bằng cách nhìn một số `Since` của API.
+The release notes state that `jpackage` was an incubating tool in Java 14/15 and **became an official tool in Java 16**, while its module name moved from `jdk.incubator.jpackage` to `jdk.jpackage`. That is exactly the kind of distinction you cannot verify by looking at an API `Since` tag.
 
-Với dự án hiện đại, hãy dùng cú pháp và yêu cầu đóng gói của **JDK đang build**. Các định dạng cài đặt, công cụ hệ điều hành và phương án ký ứng dụng có thể khác nhau theo nền tảng.
+For modern projects, follow the syntax and packaging requirements of the **JDK performing the build**. Installer formats, OS tools, and application signing options vary by platform.
 
-### 5.3. Với hành vi JVM: tra JEP, release notes và tài liệu runtime
+### 5.3. For JVM Behavior: Check JEPs, Release Notes, and Runtime Docs
 
-Ví dụ:
+For example:
 
-- [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387): cải tiến việc quản lý và hoàn trả bộ nhớ Metaspace ở JDK 16.
-- [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376): chuyển một phần xử lý ngăn xếp luồng của ZGC sang thực hiện đồng thời.
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396): thay đổi **mặc định** đóng gói API nội bộ trong Java 16; [JEP 403](https://openjdk.org/jeps/403) tiếp tục thay đổi chính sách từ Java 17.
+- [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387): improves Metaspace memory management and reclamation in JDK 16.
+- [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376): moves part of ZGC's thread-stack processing to run concurrently.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396): changes the **default** encapsulation of internal APIs in Java 16; [JEP 403](https://openjdk.org/jeps/403) tightened the policy further starting in Java 17.
 
-Các JEP này nói về **hành vi hoặc chính sách nền tảng**. Không thể suy mức giảm bộ nhớ, thời gian GC hay khả năng chạy một thư viện chỉ từ trạng thái Delivered hoặc một nhãn `Since`; cần thử nghiệm ứng dụng và kiểm tra trên JDK đích.
+These JEPs describe **platform behavior or policy**. You cannot infer memory savings, GC pause times, or whether a library will run merely from a `Delivered` status or a `Since` tag; you must test the application and verify on the target JDK.
 
-## 6. Ma trận xác minh những chủ đề dễ nhầm với Java 16
+## 6. Verification Matrix for Frequently Confused Java 16 Topics
 
-| Chủ đề | Mốc cần ghi nhận | Bằng chứng phù hợp | Có nên xem là tính năng **ổn định từ Java 16**? |
+| Topic | Milestone to Note | Appropriate Evidence | Should It Be Considered **Stable as of Java 16**? |
 | --- | --- | --- | --- |
-| `record` | Preview Java 14/15; **final Java 16** | JEP 395 + bảng thay đổi ngôn ngữ + JLS 16 | **Có** |
-| Pattern matching cho `instanceof` | Preview Java 14/15; **final Java 16** | JEP 394 + JLS 16 | **Có** |
-| `Stream.toList()` | **Since: 16** | Javadoc tại phương thức | **Có** |
-| `Stream.mapMulti(...)` | **Since: 16** | Javadoc tại phương thức | **Có** |
-| `jpackage` | Incubator Java 14/15; **production-ready Java 16** | JEP 392 + release notes | **Có**, công cụ đóng gói |
-| Unix-domain socket channels | Bổ sung vào Java 16 | JEP 380 + tài liệu NIO/API | **Có**, khi nền tảng hỗ trợ |
-| Strong encapsulation của JDK | Mặc định được siết ở Java 16, tiếp tục ở Java 17 | JEP 396 + JEP 403 | **Có**, như một thay đổi cần lưu ý khi nâng cấp |
-| `sealed` | **Preview Java 16**, final Java 17 | JEP 397 + JEP 409 | **Không**, nếu tiêu chí là final trong Java 16 |
-| Vector API | **Incubator Java 16** | JEP 338 + trạng thái trong JDK đích | **Không** thuộc nhóm API chính thức từ 16 |
-| Foreign-memory incubator | Thử nghiệm trong Java 16; API chính thức về sau | JEP 393 + JEP 454 | **Không** học bản incubator như API hiện đại |
-| `jlink` | Được giới thiệu từ **Java 9** | Tài liệu công cụ/module system | **Không** phải tính năng mới của Java 16 |
-| Text blocks | **Final Java 15** | JEP 378 + bảng thay đổi ngôn ngữ | **Không** phải tính năng mới của Java 16 |
+| `record` | Preview Java 14/15; **final Java 16** | JEP 395 + language changes doc + JLS 16 | **Yes** |
+| Pattern matching for `instanceof` | Preview Java 14/15; **final Java 16** | JEP 394 + JLS 16 | **Yes** |
+| `Stream.toList()` | **Since: 16** | Method Javadoc | **Yes** |
+| `Stream.mapMulti(...)` | **Since: 16** | Method Javadoc | **Yes** |
+| `jpackage` | Incubator Java 14/15; **production-ready Java 16** | JEP 392 + release notes | **Yes**, packaging tool |
+| Unix-domain socket channels | Added in Java 16 | JEP 380 + NIO/API docs | **Yes**, where supported by platform |
+| Strong encapsulation of JDK internals | Default tightened in Java 16, continued in Java 17 | JEP 396 + JEP 403 | **Yes**, as an upgrade-impacting change to note |
+| `sealed` | **Preview Java 16**, final Java 17 | JEP 397 + JEP 409 | **No**, if the criterion is final in Java 16 |
+| Vector API | **Incubator Java 16** | JEP 338 + status in target JDK | **No**, not an official API as of 16 |
+| Foreign-memory incubator | Experimental in Java 16; finalized API later | JEP 393 + JEP 454 | **No**, do not learn the incubator version as modern API |
+| `jlink` | Introduced in **Java 9** | Tool docs / module system | **No**, not a new Java 16 feature |
+| Text blocks | **Final Java 15** | JEP 378 + language changes doc | **No**, not a new Java 16 feature |
 
-Lưu ý: “Có” ở cột cuối chỉ kết luận về **thời điểm ổn định hoặc thay đổi trong Java 16**. Để biết cách triển khai trên Java hiện nay, vẫn phải đọc tài liệu của JDK mục tiêu và đánh giá tính phù hợp với hệ thống.
+Note: "Yes" in the final column only concludes **the stabilization or change milestone in Java 16**. To know how to implement it in modern Java, you still need to read the target JDK's documentation and evaluate fit for your system.
 
-## 7. Tự kiểm chứng bằng `javac --release`
+## 7. Self-Verifying with `javac --release`
 
-Đặc tả và tài liệu là nguồn chính, nhưng một phép biên dịch đơn giản giúp phát hiện lỗi gán mốc phiên bản. Tạo tệp `ApiSinceCheck.java`:
+Specifications and documentation are the primary sources, yet a quick compilation check helps catch version-milestone mistakes. Create `ApiSinceCheck.java`:
 
 ```java
 import java.util.List;
@@ -226,7 +226,7 @@ public class ApiSinceCheck {
 }
 ```
 
-Trên một JDK đủ mới và còn hỗ trợ đích biên dịch 15/16, chạy:
+On a sufficiently recent JDK that still supports compilation targets 15 and 16, run:
 
 ```bash
 javac -version
@@ -234,123 +234,123 @@ javac --release 16 ApiSinceCheck.java
 java ApiSinceCheck
 ```
 
-Kết quả chương trình là `[ALPHA, BETA]`. Tiếp theo, thử:
+The program prints `[ALPHA, BETA]`. Next, try:
 
 ```bash
 javac --release 15 ApiSinceCheck.java
 ```
 
-Lần biên dịch thứ hai phải báo lỗi do **`Stream.toList()` chưa thuộc Java SE 15 API**. Phép đối chiếu nhất quán với Javadoc `Since: 16`. Nếu tên JDK hoặc đích `--release` không được công cụ hỗ trợ, hãy chọn bản JDK có hỗ trợ các đích cần so sánh.
+The second compilation must fail because **`Stream.toList()` was not part of the Java SE 15 API**. This check aligns with Javadoc `Since: 16`. If a JDK or `--release` target is not supported by your installed tool, use a JDK build that supports the targets you need to compare.
 
-### `--release` kiểm tra được điều gì?
+### What Does `--release` Verify?
 
-Khi biên dịch, `javac --release 16` giới hạn cú pháp và API Java SE công khai tương ứng với đích 16, đồng thời tạo bytecode tương thích với mức class file đó. Nó hữu ích hơn việc chỉ cài JDK mới rồi biên dịch mặc định và suy rằng mã sẽ chạy trên Java 16.
+When compiling, `javac --release 16` constrains syntax and public Java SE APIs to target 16, and generates bytecode compatible with that class file level. It is far more reliable than installing a newer JDK, compiling with default flags, and assuming the code will run on Java 16.
 
-Tuy nhiên, `--release` **không bảo đảm**:
+However, `--release` **does not guarantee** that:
 
-- Mọi phụ thuộc bên thứ ba đều tương thích với JDK đích.
-- Tất cả nhánh logic và các hoạt động reflection/runtime đều chạy đúng.
-- Các dịch vụ, thư viện native, module JVM hoặc công cụ vận hành tồn tại trên mọi hệ điều hành.
-- Một tính năng preview của **bản Java cũ** có thể được bật lại trên một `javac` hiện đại. `--enable-preview` phải được xét theo các quy tắc của phiên bản trình biên dịch đang dùng.
+- All third-party dependencies are compatible with the target JDK.
+- All runtime branches, reflection calls, and dynamic operations work properly.
+- Services, native libraries, JVM modules, or operational tools exist on every OS.
+- A preview feature from an **older Java version** can be re-enabled on a modern `javac`. `--enable-preview` must follow the rules of the compiler version you are running.
 
-Với `record` hoặc `instanceof` pattern, hãy đọc JLS/release notes cùng JEP trước; không dùng kết quả biên dịch trên một JDK duy nhất thay cho phân tích lịch sử preview.
+For `record` or `instanceof` patterns, read the JLS/release notes and JEPs first; do not use a compilation result on a single JDK as a substitute for analyzing preview history.
 
-## 8. Phân biệt “có trong JDK 16” với “nên dùng trong dự án hiện đại”
+## 8. Distinguishing "Present in JDK 16" from "Recommended for Modern Projects"
 
-Giả sử bạn đọc tài liệu cũ nói về một module bắt đầu bằng `jdk.incubator.` hoặc một tùy chọn `--illegal-access`. Đây là dấu hiệu cần **tra lại JDK mục tiêu**. Một API thử nghiệm có thể đổi tên hoặc đổi thiết kế; một cơ chế mở quyền chuyển tiếp có thể mất tác dụng ở phiên bản sau.
+Suppose you read older documentation mentioning a module starting with `jdk.incubator.` or an `--illegal-access` flag. That is a cue to **re-check your target JDK**. An experimental API may have been renamed or redesigned; a transitional access flag may no longer work in later releases.
 
-Áp dụng quy trình ngắn sau:
+Apply this short workflow:
 
 ```mermaid
 flowchart TD
-    A["Tìm một tính năng/API gắn với Java 16"] --> B{"Đó là cú pháp, API, công cụ hay JVM?"}
-    B --> C["Mở JEP và release notes Java 16"]
-    B --> D["Mở Javadoc Since hoặc JLS/tài liệu công cụ"]
-    C --> E{"Ở Java 16 đã final/production-ready?"}
+    A["Find a feature/API associated with Java 16"] --> B{"Is it syntax, API, tool, or JVM?"}
+    B --> C["Open Java 16 JEP and release notes"]
+    B --> D["Open Javadoc Since or JLS/tool docs"]
+    C --> E{"Final/production-ready in Java 16?"}
     D --> E
-    E -->|Có| F["Kiểm tra hợp đồng trên JDK mục tiêu"]
-    E -->|Preview/incubator| G["Tìm mốc chính thức và API hiện hành"]
+    E -->|Yes| F["Check contract on target JDK"]
+    E -->|Preview/incubator| G["Find finalization milestone and current API"]
     G --> F
-    F --> H{"Còn được hỗ trợ và phù hợp?"}
-    H -->|Có| I["Đưa vào hướng dẫn và dự án"]
-    H -->|Không| J["Ghi nhận lịch sử, chọn giải pháp hiện hành"]
+    F --> H{"Still supported and appropriate?"}
+    H -->|Yes| I["Include in guidance and project"]
+    H -->|No| J["Note history, choose current solution"]
 ```
 
-Ví dụ với **Vector API**: việc có JEP ở Java 16 chỉ khẳng định dự án Vector API đã có phiên bản incubator trong bản phát hành đó. Bạn cần xem API và trạng thái trong **JDK đang triển khai** trước khi dùng. Với **Foreign Function & Memory API**, tham khảo phiên bản chính thức ở Java 22 trở lên thay vì ví dụ incubator của Java 16. Với **`record`**, có thể dùng cú pháp chính thức trên những JDK hiện đại có hỗ trợ.
+For example, with the **Vector API**: having a JEP in Java 16 only confirms the Vector API project had an incubator release there. You must check the API and status in your **deployment JDK** before using it. For the **Foreign Function & Memory API**, refer to the finalized version in Java 22 or later instead of Java 16 incubator examples. For **`record`**, you can use the finalized syntax on supported modern JDKs.
 
-## 9. Ghi kết quả xác minh sao cho người khác kiểm tra được
+## 9. Recording Verification Results So Others Can Audit Them
 
-Một ghi chú tốt phải tách **khẳng định**, **bằng chứng**, **kết luận** và **phạm vi áp dụng**. Ví dụ:
+A good verification note separates **claim**, **evidence**, **conclusion**, and **applicability scope**. For example:
 
-| Trường ghi chú | Giá trị mẫu |
+| Note Field | Sample Value |
 | --- | --- |
-| Đối tượng | `Stream.toList()` |
-| Kiểu thay đổi | Bổ sung phương thức vào Java SE API |
-| Mốc được chứng minh | Java 16 |
-| Nguồn chính | Javadoc `Stream`, Method Details → `toList()` → `Since: 16` |
-| Hợp đồng quan trọng | Trả `List` không thể sửa |
-| Kiểm chứng phụ | Biên dịch với `--release 16` thành công, `--release 15` thất bại |
-| Phạm vi kết luận | API tiêu chuẩn; kiểm tra JDK khi build/chạy thực tế |
+| Subject | `Stream.toList()` |
+| Change type | Method added to Java SE API |
+| Proven milestone | Java 16 |
+| Primary source | Javadoc `Stream`, Method Details → `toList()` → `Since: 16` |
+| Key contract | Returns an unmodifiable `List` |
+| Secondary check | Compiles with `--release 16`, fails with `--release 15` |
+| Conclusion scope | Standard API; verify actual build/runtime JDK |
 
-Với cú pháp `record`, thay “Javadoc Since” bằng “JEP 395 + Java Language Changes + JLS 16”. Với `jpackage`, thay bằng “JEP 392 + release notes + hướng dẫn công cụ trên JDK đích”. Mục tiêu không phải thu càng nhiều đường dẫn càng tốt; mục tiêu là **mỗi khẳng định có đúng nguồn chứng minh**.
+For `record` syntax, replace "Javadoc Since" with "JEP 395 + Java Language Changes + JLS 16." For `jpackage`, replace it with "JEP 392 + release notes + tool documentation on the target JDK." The goal is not to collect as many links as possible; the goal is for **each claim to be backed by the right authoritative source**.
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-1. **“JEP Target 16 nên đã ổn định ở 16.”** Sai: cần phân biệt preview/incubator với final và kiểm tra bản phát hành thực tế.
-2. **“Trang tài liệu Java 16 có lớp này nên lớp được thêm vào Java 16.”** Sai: xem `Since` hoặc lịch sử API.
-3. **“Interface `Stream` ra đời từ Java 8 nên `toList()` có từ Java 8.”** Sai: xem `Since` tại phương thức.
-4. **“Có `--enable-preview` là mã preview từ Java 16 chạy được trên mọi JDK mới.”** Sai: preview phụ thuộc phiên bản và có thể thay đổi hoặc bị loại bỏ.
-5. **“API có `Since: 16` nên chắc chắn nên dùng ở mọi dự án mới.”** Sai: còn phải kiểm tra deprecated/removed, ràng buộc runtime và yêu cầu của hệ thống.
-6. **“Đọc mỗi JEP là đủ để hiểu `instanceof` hoặc `record`.”** Sai: khi cần quy tắc cú pháp chính xác, phải đọc JLS.
+1. **"JEP Target is 16, so it was stable in 16."** Wrong: distinguish preview/incubator from final and verify what actually shipped.
+2. **"This class appears in the Java 16 docs, so the class was added in Java 16."** Wrong: check `Since` or API history.
+3. **"The `Stream` interface appeared in Java 8, so `toList()` has existed since Java 8."** Wrong: check `Since` on the specific method.
+4. **"With `--enable-preview`, Java 16 preview code runs on every newer JDK."** Wrong: preview features are tied to a specific release and may change or be removed.
+5. **"This API has `Since: 16`, so it should definitely be used in every new project."** Wrong: you also need to check for deprecated/removed status, runtime constraints, and system requirements.
+6. **"Reading only the JEP is enough to understand `instanceof` or `record`."** Wrong: when exact syntax rules matter, you must read the JLS.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Chọn đúng nguồn
+### Exercise 1 — Choose the Right Source
 
-Với mỗi câu hỏi, nêu **nguồn chính** bạn sẽ dùng và lý do:
+For each question, name the **primary source** you would use and explain why:
 
-a. “`Stream.mapMulti(...)` được thêm ở Java nào?”  
-b. “Pattern variable của `instanceof` có thể dùng trong nhánh `else` hay không?”  
-c. “`jpackage` ở Java 16 đã là công cụ chính thức chưa?”  
-d. “ZGC giảm thời gian tạm dừng bao nhiêu phần trăm trong ứng dụng của tôi?”
+a. "Which Java version added `Stream.mapMulti(...)`?"  
+b. "Can an `instanceof` pattern variable be used in the `else` branch?"  
+c. "Was `jpackage` an official tool in Java 16?"  
+d. "By what percentage does ZGC reduce pause times in my application?"
 
-**Gợi ý đối chiếu:** (a) Javadoc `Since` của phương thức; (b) JLS; (c) JEP 392 và release notes; (d) đo tải thực của hệ thống, dùng tài liệu GC để diễn giải kết quả.
+**Reference answers:** (a) Javadoc `Since` on the method; (b) JLS; (c) JEP 392 and release notes; (d) measure under your system's real workload, using GC documentation to interpret results.
 
-### Bài 2 — Kiểm tra một kết luận sai
+### Exercise 2 — Fact-Check an Incorrect Claim
 
-Một bài viết ghi: “Java 16 thêm `sealed class` dưới dạng tính năng ổn định, nên có thể dùng như `record` mà không cần preview.”
+An article states: "Java 16 added `sealed class` as a stable feature, so it can be used like `record` without preview."
 
-Hãy:
+Do the following:
 
-1. Đọc JEP 397 và bảng thay đổi ngôn ngữ Java 16.
-2. Tìm phiên bản chính thức từ JEP 409.
-3. Viết lại nhận định bằng đúng **hai mốc**: preview ở Java 16, chính thức ở Java 17.
+1. Read JEP 397 and the Java 16 Java Language Changes document.
+2. Find the finalization release from JEP 409.
+3. Rewrite the statement using the exact **two milestones**: preview in Java 16, final in Java 17.
 
-### Bài 3 — Kiểm tra mốc API
+### Exercise 3 — Verify API Milestones
 
-Tra `Since` của `Stream.toList()`, `Stream.mapMulti(...)` và `Stream.takeWhile(...)`. Sau đó giải thích vì sao một chương trình dùng `takeWhile` có thể biên dịch với `--release 11`, còn `toList()` thì không.
+Look up the `Since` tags of `Stream.toList()`, `Stream.mapMulti(...)`, and `Stream.takeWhile(...)`. Then explain why a program using `takeWhile` compiles with `--release 11`, whereas one using `toList()` does not.
 
-### Bài 4 — Tạo hồ sơ bằng chứng
+### Exercise 4 — Create an Evidence Record
 
-Chọn **một** trong `record`, `instanceof` pattern, `jpackage` hoặc Unix-domain socket channels. Ghi:
+Pick **one** of: `record`, `instanceof` pattern, `jpackage`, or Unix-domain socket channels. Record:
 
-- Tính năng thuộc nhóm nào.
-- Nguồn chính chứng minh mốc Java 16.
-- Nó ở trạng thái nào tại Java 16.
-- Nếu API/công cụ đã thay đổi sau đó, nguồn nào giúp chọn cách dùng trên JDK hiện tại.
-- Một giới hạn thực tế cần kiểm tra trước khi áp dụng.
+- Which category the feature belongs to.
+- The primary source proving its Java 16 milestone.
+- Its status in Java 16.
+- If the API/tool evolved later, which source helps determine how to use it on your current JDK.
+- One practical limitation to check before adopting it.
 
-## 11. Danh mục tài liệu chính thức nên lưu
+## Official Documentation to Bookmark
 
-| Tài liệu | Khi nào cần |
+| Document | When You Need It |
 | --- | --- |
-| [Java SE 16 — API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) | Tìm `Since`, chữ ký phương thức và hợp đồng API của Java 16 |
-| [`Stream` API, Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) | Đối chiếu `toList()`, `mapMulti()`, `takeWhile()` |
-| [Java Language Changes — Java SE 16](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html) | Mốc preview/final của records, pattern matching và sealed classes |
-| [JLS Java SE 16](https://docs.oracle.com/javase/specs/jls/se16/html/index.html) | Quy tắc chính xác của cú pháp và ngữ nghĩa ngôn ngữ |
-| [JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html) | Những thay đổi thực sự phát hành, công cụ và JVM |
-| [JEP 394](https://openjdk.org/jeps/394), [JEP 395](https://openjdk.org/jeps/395), [JEP 392](https://openjdk.org/jeps/392), [JEP 396](https://openjdk.org/jeps/396) | Tra mốc và phạm vi của những tính năng ổn định/tác động lâu dài |
-| [JEP 397](https://openjdk.org/jeps/397), [JEP 409](https://openjdk.org/jeps/409), [JEP 454](https://openjdk.org/jeps/454) | Phân biệt preview/incubator của Java 16 với mốc chính thức về sau |
-| [New API list — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/new-list.html) | Tra thêm danh sách API mới theo phiên bản; vẫn đối chiếu Javadoc phương thức cụ thể |
+| [Java SE 16 — API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) | Check `Since`, method signatures, and Java 16 API contracts |
+| [`Stream` API, Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) | Compare `toList()`, `mapMulti()`, `takeWhile()` |
+| [Java Language Changes — Java SE 16](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html) | Preview/final milestones for records, pattern matching, and sealed classes |
+| [JLS Java SE 16](https://docs.oracle.com/javase/specs/jls/se16/html/index.html) | Exact syntax rules and language semantics |
+| [JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html) | What actually shipped, tools, and JVM changes |
+| [JEP 394](https://openjdk.org/jeps/394), [JEP 395](https://openjdk.org/jeps/395), [JEP 392](https://openjdk.org/jeps/392), [JEP 396](https://openjdk.org/jeps/396) | Check milestones and scope of stable / long-term-impact features |
+| [JEP 397](https://openjdk.org/jeps/397), [JEP 409](https://openjdk.org/jeps/409), [JEP 454](https://openjdk.org/jeps/454) | Distinguish Java 16 preview/incubator from later finalized milestones |
+| [New API list — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/new-list.html) | Cross-check new APIs by version; still verify each method's Javadoc |
 
-**Nguyên tắc ghi nhớ:** Với Java 16, dùng **JEP + release notes** để xác định mốc phát hành, dùng **`Since`** để xác định mốc của từng API, dùng **JLS/đặc tả** để hiểu quy tắc và dùng **tài liệu JDK đích** để quyết định có nên áp dụng hiện nay. Cách tra cứu này giúp giữ lại kiến thức ổn định và tránh phụ thuộc vào các kỹ thuật thử nghiệm đã lỗi thời.
+**Rule of thumb:** For Java 16, use **JEPs + release notes** to establish release milestones, use **`Since`** to verify each API's milestone, use the **JLS/specifications** to understand exact rules, and use **target JDK documentation** to decide whether to adopt it today. This lookup habit preserves stable knowledge and prevents reliance on outdated experimental techniques.

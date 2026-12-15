@@ -1,41 +1,41 @@
-# Giữ kiểm tra danh tính máy chủ trong HTTPS (Java 11+)
+# Preserving Server Identity Checks in HTTPS (Java 11+)
 
-**Chủ đề cha: Cấu hình HTTP.** Khi gọi `https://api.example.com` từ Java, không đủ để kết nối được mã hóa. Ứng dụng còn phải bảo đảm rằng bên nhận **thực sự là máy chủ mà URL định danh**, thay vì một máy chủ khác có chứng chỉ không phù hợp. Bảo vệ này gọi là **hostname verification** hay **HTTPS endpoint identification**.
+**Parent topic: HTTP Configuration.** When calling `https://api.example.com` from Java, having an encrypted connection is not enough. The application must also ensure that the peer **is actually the server identified by the URL**, rather than another server presenting a mismatched certificate. This safeguard is called **hostname verification** or **HTTPS endpoint identification**.
 
-Với `java.net.http.HttpClient` chuẩn từ Java 11, hãy **giữ nguyên cơ chế xác minh mặc định**, sử dụng chứng chỉ TLS hợp lệ có tên/IP phù hợp và truststore được quản lý đúng cách. Không tắt kiểm tra tên máy chủ hoặc dùng trust manager chấp nhận mọi chứng chỉ để né lỗi kết nối. Kiến thức và các API trong bài vẫn còn áp dụng ở Java hiện đại; những ví dụ bên dưới ưu tiên chạy bằng JDK 11 trở lên.
+With the standard `java.net.http.HttpClient` from Java 11, **keep the default verification mechanism enabled**, use valid TLS certificates with matching names/IPs, and use properly managed truststores. Never disable hostname checks or install a trust manager that accepts all certificates just to bypass connection errors. The knowledge and APIs in this lesson remain applicable in modern Java; the examples below target JDK 11 or later.
 
-## 1. HTTPS an toàn cần hai câu trả lời, không chỉ một
+## 1. Secure HTTPS needs two answers, not just one
 
-Khi gọi tới:
+When calling:
 
 ```text
 https://api.example.com/v1/orders
         ^^^^^^^^^^^^^^^
-        tên máy chủ (hostname) trong URI
+        hostname in URI
 ```
 
-TLS phải giải quyết ít nhất hai câu hỏi liên quan nhưng **khác nhau**:
+TLS must answer at least two related but **distinct** questions:
 
-1. **Chuỗi chứng chỉ được tin cậy không?** Chứng chỉ do máy chủ cung cấp có tạo được đường xác thực hợp lệ đến trust anchor mà phía client tin, còn hiệu lực, và đáp ứng các kiểm tra thuật toán/chính sách áp dụng không? Việc này thường do `TrustManagerFactory` / X.509 trust manager và JSSE thực hiện.
-2. **Chứng chỉ đó có nhận diện đúng máy chủ được yêu cầu không?** Tên trong URI phải khớp thông tin danh tính của chứng chỉ máy chủ theo quy tắc HTTPS, chủ yếu là các mục `Subject Alternative Name` (SAN). Việc này gọi là **endpoint identification**.
+1. **Is the certificate chain trusted?** Does the server-presented certificate form a valid certification path to a client-trusted trust anchor, remain within its validity window, and satisfy applicable algorithm/policy checks? This is normally handled by `TrustManagerFactory` / X.509 trust managers and JSSE.
+2. **Does that certificate identify the requested server?** The name in the URI must match the server certificate's identity information per HTTPS rules, primarily the `Subject Alternative Name` (SAN) entries. This is **endpoint identification**.
 
-Một chứng chỉ có thể được ký bởi CA đáng tin cậy nhưng **được cấp cho máy chủ khác**. Vì vậy, chỉ kiểm tra trust chain mà bỏ kiểm tra hostname vẫn không đủ bảo vệ khỏi việc bị đưa sang đích sai hoặc tấn công giả mạo máy chủ.
+A certificate can be signed by a trusted CA yet **issued for a different server**. Therefore, checking only the trust chain while skipping hostname checks still fails to protect against misrouting or server impersonation attacks.
 
-Ngược lại, một chứng chỉ tự ký có SAN đúng tên vẫn **không được mặc nhiên tin cậy** nếu public key hoặc CA của nó chưa nằm trong truststore hợp lệ. Cần cả hai điều kiện.
+Conversely, a self-signed certificate with a matching SAN is still **not trusted by default** if its public key or CA is not in a valid truststore. Both conditions are required.
 
-| Tình huống | Chuỗi cert được trust? | Danh tính URL khớp? | Kết quả mong muốn |
+| Scenario | Cert chain trusted? | URL identity matches? | Expected outcome |
 | --- | :---: | :---: | --- |
-| Cert hợp lệ của `api.example.com` | Có | Có | TLS có thể tiếp tục, nếu các kiểm tra TLS khác cũng đạt |
-| Cert hợp lệ nhưng dành cho `other.example.com` | Có | Không | **Từ chối** |
-| Cert tự ký chưa được tin cậy, dù SAN đúng | Không | Có | **Từ chối** |
-| Cert không được tin cậy và SAN cũng sai | Không | Không | **Từ chối** |
-| Cert hết hạn, thuật toán không được chấp nhận | Có thể | Có thể | **Từ chối** theo các kiểm tra chứng chỉ còn lại |
+| Valid cert for `api.example.com` | Yes | Yes | TLS can proceed, provided other TLS checks also pass |
+| Valid cert, but issued for `other.example.com` | Yes | No | **Reject** |
+| Untrusted self-signed cert, even with matching SAN | No | Yes | **Reject** |
+| Untrusted cert and wrong SAN | No | No | **Reject** |
+| Expired cert or disallowed algorithm | Possibly | Possibly | **Reject** per remaining certificate checks |
 
-Bảng này giải thích logic bảo vệ; nó không dự đoán chính xác **loại exception nào xuất hiện đầu tiên** nếu một kết nối vi phạm nhiều điều kiện cùng lúc.
+This table explains the protection logic; it does not predict **which exception type surfaces first** if a connection violates multiple conditions simultaneously.
 
-## 2. Java 11 HttpClient: dùng mặc định an toàn
+## 2. Java 11 HttpClient: using the secure default
 
-`java.net.http.HttpClient` xuất hiện chính thức ở Java 11 và có thể tự thực hiện HTTPS qua JSSE. Mẫu cấu hình thông thường:
+`java.net.http.HttpClient` became standard in Java 11 and handles HTTPS via JSSE. Typical configuration pattern:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -43,88 +43,88 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là đoạn minh họa, cần import `java.net.http.HttpClient` và `java.time.Duration`. Khi không cấu hình `sslContext(...)`, builder sử dụng **SSLContext mặc định** của môi trường; đây thường là lựa chọn phù hợp với ứng dụng kết nối tới server có chứng chỉ được CA thông thường tin cậy.
+This is an illustrative snippet requiring imports for `java.net.http.HttpClient` and `java.time.Duration`. When `sslContext(...)` is omitted, the builder uses the environment's **default SSLContext**; this is usually the right choice when connecting to servers with certificates trusted by standard CAs.
 
-**Điểm mấu chốt:** Java HttpClient chuẩn **thực hiện kiểm tra HTTPS endpoint identity trong quá trình bắt tay TLS** ở cấu hình thông thường. Không cần tự cài một callback để trả `true`. Trên JDK, việc xác minh này là cơ chế cần **giữ bật**, không phải một bước tùy chọn nên tắt khi gặp lỗi.
+**Key point:** the standard Java HttpClient **performs HTTPS endpoint identity verification during the TLS handshake** in its normal configuration. There is no need to install a callback returning `true`. In the JDK, this verification is a safeguard to **keep enabled**, not an optional check to turn off when errors occur.
 
-Phân biệt những khái niệm dễ nhầm:
+Distinguish commonly confused concepts:
 
-- `HttpClient.Builder.sslContext(...)` dùng để cung cấp chính sách tin cậy và khóa TLS cụ thể của một client. Nó **không có nghĩa tắt hostname verification**.
-- `HttpClient.Builder.sslParameters(...)` cho phép cấu hình một số tham số TLS. Javadoc cảnh báo một số tham số HTTP client tự dùng có thể bị bỏ qua. Không dùng nó để tìm cách tắt kiểm tra danh tính.
-- `HttpsURLConnection.setHostnameVerifier(...)` thuộc **API `HttpsURLConnection`**, không phải phương thức của `HttpClient.Builder` trong Java 11. Đừng chuyển ví dụ cấu hình verifier của API cũ sang HttpClient mới rồi tưởng hai đối tượng dùng chung một chính sách.
-- `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` là API JSSE cấp thấp hữu ích khi bạn **tự quản lý `SSLSocket`/`SSLEngine`**; HttpClient đã đảm nhiệm lớp HTTPS này ở cấu hình mặc định.
+- `HttpClient.Builder.sslContext(...)` supplies a specific client trust policy and TLS keys. It **does not mean disabling hostname verification**.
+- `HttpClient.Builder.sslParameters(...)` lets you configure certain TLS parameters. The Javadoc warns that parameters managed internally by the HTTP client may be ignored. Never use it to look for ways to disable identity checking.
+- `HttpsURLConnection.setHostnameVerifier(...)` belongs to the **`HttpsURLConnection` API**, not `HttpClient.Builder` in Java 11. Do not carry verifier snippets from the legacy API over to the new HttpClient or assume both share one policy.
+- `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` is a low-level JSSE API useful when you **manually manage `SSLSocket`/`SSLEngine`**; HttpClient already handles this HTTPS layer in its default configuration.
 
-## 3. URL và Subject Alternative Name (SAN) phải tương ứng
+## 3. The URL and Subject Alternative Name (SAN) must correspond
 
-Trong chứng chỉ X.509, extension `Subject Alternative Name` chứa các danh tính mà máy chủ được phép đại diện. Với ứng dụng HTTPS hiện đại, nên đặt danh tính ở SAN thay vì chỉ dựa vào trường `Common Name (CN)` của Subject.
+In an X.509 certificate, the `Subject Alternative Name` extension lists the identities the server is authorized to represent. For modern HTTPS applications, identities must reside in SAN rather than relying only on the Subject's `Common Name (CN)` field.
 
-### Khi URI dùng tên DNS
+### When the URI uses a DNS name
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.com/data
 ```
 
-Certificate phải có danh tính DNS phù hợp, ví dụ:
+The certificate must contain a matching DNS identity, e.g.:
 
 ```text
 X509v3 Subject Alternative Name:
     DNS:api.example.com
 ```
 
-Nếu cert chỉ có `DNS:files.example.com`, việc cùng thuộc công ty hoặc cùng trỏ về một IP **không** làm nó hợp lệ cho `api.example.com`.
+If the certificate only contains `DNS:files.example.com`, belonging to the same company or resolving to the same IP **does not** make it valid for `api.example.com`.
 
-### Khi URI dùng địa chỉ IP trực tiếp
+### When the URI uses an IP address directly
 
-Ví dụ:
+Example:
 
 ```text
 https://192.0.2.10/api
 ```
 
-Cert nên chứa **IP address SAN** đúng IP đó, ví dụ:
+The certificate should contain an **IP address SAN** matching that exact IP, e.g.:
 
 ```text
 X509v3 Subject Alternative Name:
     IP Address:192.0.2.10
 ```
 
-Một mục `DNS:api.example.com` không tự cho phép truy cập `https://192.0.2.10`. Dù DNS tra tên `api.example.com` ra đúng địa chỉ `192.0.2.10`, danh tính mà client cần xác minh vẫn là **host được sử dụng trong URI**.
+A `DNS:api.example.com` entry does not automatically authorize accessing `https://192.0.2.10`. Even if DNS resolves `api.example.com` to `192.0.2.10`, the identity the client must verify is still **the host used in the URI**.
 
-Do đó:
+Accordingly:
 
-| URL được gọi | SAN trong cert | Diễn giải |
+| Called URL | SAN in cert | Interpretation |
 | --- | --- | --- |
-| `https://api.example.com` | `DNS:api.example.com` | Phù hợp |
-| `https://api.example.com` | `DNS:other.example.com` | Không phù hợp |
-| `https://127.0.0.1` | `IP:127.0.0.1` | Phù hợp trong môi trường test |
-| `https://127.0.0.1` | `DNS:localhost` mà không có IP SAN | Không đủ để xác minh IP literal |
-| `https://localhost` | `DNS:localhost` | Phù hợp trong môi trường test |
+| `https://api.example.com` | `DNS:api.example.com` | Matches |
+| `https://api.example.com` | `DNS:other.example.com` | Does not match |
+| `https://127.0.0.1` | `IP:127.0.0.1` | Matches in test environment |
+| `https://127.0.0.1` | `DNS:localhost` with no IP SAN | Insufficient to verify an IP literal |
+| `https://localhost` | `DNS:localhost` | Matches in test environment |
 
-Một chứng chỉ có thể chứa **nhiều SAN** nếu dịch vụ thật sự cần được gọi bằng nhiều tên. Nên dùng tên DNS ổn định và chứng chỉ phù hợp, thay vì thay hostname trong URL thành IP để né việc cấu hình DNS.
+A single certificate can carry **multiple SANs** if a service genuinely needs to be reached by multiple names. Use stable DNS names and matching certificates rather than replacing hostnames in URLs with IP addresses to bypass DNS setup.
 
-**Về wildcard:** Chứng chỉ wildcard có quy tắc khớp tên riêng, không có nghĩa `*.example.com` hợp lệ với mọi độ sâu như `a.b.example.com` hay tên gốc `example.com`. Không tự viết phép khớp `contains`, `endsWith` hoặc regex đơn giản thay cho bộ kiểm tra danh tính của JSSE.
+**On wildcards:** Wildcard certificates follow strict matching rules; `*.example.com` does not match multi-level names like `a.b.example.com` or the apex `example.com`. Never write naive `contains`, `endsWith`, or custom regex checks in place of JSSE's identity verifier.
 
-## 4. Vì sao tắt hostname verification là một lỗi bảo mật?
+## 4. Why is disabling hostname verification a security bug?
 
-Giả sử client muốn truy cập `payments.example.com`, nhưng bị đưa đến một endpoint khác thông qua DNS, proxy hay lỗi cấu hình. Nếu phía client chỉ tin chứng chỉ do một CA được phép cấp mà **không so tên host**, endpoint khác có thể vượt qua phần kiểm tra chuỗi chứng chỉ dù không phải `payments.example.com`.
+Suppose a client intends to reach `payments.example.com`, but is directed to a different endpoint via DNS, a proxy, or misconfiguration. If the client trusts any certificate signed by an accepted CA **without matching the hostname**, another endpoint can pass chain validation despite not being `payments.example.com`.
 
-Bảo vệ còn quan trọng khi kết nối được mã hóa: một kết nối TLS mã hóa dữ liệu đến **sai người nhận** vẫn không đạt mục tiêu xác thực máy chủ.
+This protection remains essential even when the connection is encrypted: a TLS connection encrypting traffic to the **wrong recipient** still fails server authentication.
 
-**Không dùng các giải pháp vượt bảo vệ sau:**
+**Never use any of the following bypasses:**
 
-- Trust manager tùy chỉnh kiểu “trust all”, bỏ qua mọi lỗi `checkServerTrusted`.
-- Hostname verifier luôn trả `true` ở một thư viện khác.
-- Thuộc tính nội bộ của JDK nhằm **vô hiệu hóa hostname verification**; tài liệu Oracle nói rõ cơ chế này phục vụ test, không phải cấu hình bảo mật production. Đừng dựa vào thuộc tính nội bộ để sửa lỗi kết nối.
-- Tạm sửa mã rồi quên bật lại khi lên production.
-- Bỏ kiểm tra chứng chỉ chỉ vì đang ở staging, môi trường container hoặc sau một reverse proxy.
+- A custom "trust-all" trust manager leaving `checkServerTrusted` empty.
+- A hostname verifier always returning `true` in another library.
+- An internal JDK property to **disable hostname verification**; Oracle documentation explicitly states such mechanisms exist for testing, not production security. Never rely on internal properties to fix connection errors.
+- Temporary code workarounds that get forgotten before production.
+- Skipping certificate checks simply because code runs in staging, inside containers, or behind a reverse proxy.
 
-Thay vì thế, tìm **nguyên nhân gốc**: URL có đúng không? Cert có SAN phù hợp không? Truststore có đúng CA không? Proxy hoặc load balancer đang trình bày chứng chỉ nào? Thời gian hệ thống, DNS, SNI và certificate chain có đúng không?
+Instead, find the **root cause**: Is the URL right? Does the cert have the right SAN? Does the truststore have the right CA? Which certificate is the proxy or load balancer presenting? Are system time, DNS, SNI, and the certificate chain all valid?
 
-## 5. Ví dụ cơ bản: gọi HTTPS bằng HttpClient an toàn
+## 5. Basic example: calling HTTPS safely with HttpClient
 
-Tệp **`SafeHttpsClient.java`**:
+File **`SafeHttpsClient.java`**:
 
 ```java
 import java.io.IOException;
@@ -167,17 +167,17 @@ javac --release 11 -encoding UTF-8 SafeHttpsClient.java
 java SafeHttpsClient
 ```
 
-Đây là **chương trình hoàn chỉnh**, nhưng cần DNS, mạng và truststore hoạt động; **stdout không cố định** vì response HTTP và trạng thái mạng có thể thay đổi. Nếu server trình bày cert không được tin hoặc tên không khớp, thao tác có thể thất bại trong TLS handshake (thường là `SSLHandshakeException`, thuộc họ `IOException`). Không viết test cố định với status 200 cho một website bên ngoài.
+This is a **complete program**, though it requires working DNS, network, and truststore; **stdout is not fixed** because HTTP responses and network state can vary. If the server presents an untrusted certificate or a mismatched name, the call can fail during the TLS handshake (typically throwing `SSLHandshakeException`, a subclass of `IOException`). Do not write brittle tests asserting status 200 against external websites.
 
-Chương trình cố tình không thêm bất kỳ công tắc nào để tắt hostname verification. `connectTimeout` và `HttpRequest.timeout` là giới hạn thời gian, **không thay thế xác thực chứng chỉ**.
+The program intentionally adds no switch to turn off hostname verification. `connectTimeout` and `HttpRequest.timeout` are time limits, **not substitutes for certificate validation**.
 
-## 6. Truststore đúng: giải quyết CA mà không bỏ kiểm tra tên
+## 6. Proper truststore: trusting a CA without dropping name checks
 
-Nhiều hệ thống nội bộ dùng private CA. Khi cert máy chủ hợp lệ về tên nhưng chưa được môi trường Java tin cậy, hướng giải quyết là **cấp và phân phối CA/trust anchor một cách có kiểm soát**, không thay bằng trust manager chấp nhận mọi chứng chỉ.
+Many internal systems use a private CA. When a server certificate has the right hostname yet is not trusted by the Java runtime, the proper fix is **distributing and configuring the CA/trust anchor in a controlled way**, not swapping in a trust-all manager.
 
-Trong Java 11, ta có thể cấu hình `TrustManagerFactory` dựa trên một `KeyStore` riêng, khởi tạo `SSLContext`, rồi chuyển cho `HttpClient.Builder.sslContext(...)`.
+In Java 11, you can configure `TrustManagerFactory` from a dedicated `KeyStore`, initialize an `SSLContext`, and pass it to `HttpClient.Builder.sslContext(...)`.
 
-### Chương trình độc lập: `TrustedHttpsClient.java`
+### Standalone program: `TrustedHttpsClient.java`
 
 ```java
 import java.io.InputStream;
@@ -211,7 +211,7 @@ public class TrustedHttpsClient {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ dùng thông tin này như fixture demo, không lưu mật khẩu thật trong mã.
+        // Use this only as a demo fixture; never store real passwords in code.
         char[] password = "changeit".toCharArray();
         SSLContext context = tlsContext(Path.of("trust.p12"), password);
 
@@ -238,25 +238,25 @@ javac --release 11 -encoding UTF-8 TrustedHttpsClient.java
 java TrustedHttpsClient
 ```
 
-**Điều kiện chạy:** phải có `trust.p12` được quản trị hợp lệ và một HTTPS server thật trên `localhost:8443` với chứng chỉ có SAN đúng, chain tin cậy và TLS hợp lệ. Vì phụ thuộc môi trường, không có stdout cố định. `Path.of` và các API trên đều có trong Java 11.
+**Run prerequisites:** requires a properly provisioned `trust.p12` and a real HTTPS server on `localhost:8443` with a matching SAN certificate, trusted chain, and valid TLS. Because it depends on the environment, there is no fixed stdout. `Path.of` and all APIs above exist in Java 11.
 
-Điểm bảo mật: chỉ thay **nguồn trust được phép**, không đưa vào một `X509TrustManager` bỏ qua `checkServerTrusted`. `HttpClient` vẫn xác minh danh tính của máy chủ theo HTTPS. Trong production, mật khẩu truststore/keystore phải lấy từ cơ chế secret management phù hợp; không hard-code, commit hoặc log.
+Security point: only the **authorized trust source** changes, without introducing an `X509TrustManager` that skips `checkServerTrusted`. `HttpClient` still verifies the server's HTTPS identity. In production, truststore/keystore passwords must come from proper secret management—never hard-coded, committed, or logged.
 
-**Chính sách truststore cần cân nhắc:** cấu hình một truststore riêng như trên thường **thay thế tập anchor mặc định đối với SSLContext đó**, không tự động gộp với hệ thống. Nếu cần tin cả private CA lẫn public CA, hãy thiết kế tập trust được quản trị rõ và kiểm thử các endpoint thực sự cần gọi. Không sao chép toàn bộ chứng chỉ không rõ nguồn vào truststore cho tiện.
+**Truststore policy consideration:** configuring a custom truststore like this **replaces the default anchor set for that SSLContext**, rather than automatically merging with the system store. If you must trust both private CAs and public CAs, design an explicitly governed trust set and test the endpoints actually called. Never copy unverified certificates into a truststore out of convenience.
 
-## 7. Thí nghiệm HTTPS local: cert được trust nhưng SAN sai vẫn bị từ chối
+## 7. Local HTTPS experiment: a trusted cert with the wrong SAN is still rejected
 
-Để chứng minh **trust chain** và **hostname verification** là hai điều độc lập, ta tạo hai chứng chỉ tự ký chỉ phục vụ test. Cả hai được import vào cùng một truststore:
+To prove **trust chain** and **hostname verification** are independent checks, we generate two test-only self-signed certificates and import both into the same truststore:
 
-- `good.p12` có SAN `IP:127.0.0.1`, khớp URL `https://127.0.0.1:<port>`.
-- `bad.p12` có SAN `IP:127.0.0.2`, **không khớp** URL `https://127.0.0.1:<port>`.
-- Cả hai chứng chỉ được **tin cậy** bởi client trong bài test. Vì vậy kết nối thứ hai thất bại do **danh tính máy chủ**, không chỉ vì thiếu CA.
+- `good.p12` has SAN `IP:127.0.0.1`, matching `https://127.0.0.1:<port>`.
+- `bad.p12` has SAN `IP:127.0.0.2`, **not matching** `https://127.0.0.1:<port>`.
+- Both certificates are **trusted** by the client in this test. Thus the second connection fails due to **server identity**, not a missing CA.
 
-Đây là test tích hợp **chỉ trên loopback**, không phụ thuộc Internet. Không sử dụng chứng chỉ, mật khẩu hoặc khóa cá nhân từ demo này trong môi trường thật.
+This is a **loopback-only** integration test with no Internet dependency. Never use demo certificates, passwords, or private keys in real environments.
 
-### Bước 1 — Tạo key pair và chứng chỉ SAN với keytool
+### Step 1 — Generate key pairs and SAN certificates with keytool
 
-Mỗi lệnh là **một dòng**, chạy trong thư mục thực hành sạch bằng `keytool` đi kèm JDK 11+. `changeit` ở đây chỉ là **mật khẩu test**, không phải mật khẩu triển khai thật.
+Each command is a **single line**, run in a clean practice directory using `keytool` bundled with JDK 11+. `changeit` here is solely a **test password**, not a real deployment password.
 
 ```bash
 keytool -genkeypair -alias good -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 30 -storetype PKCS12 -keystore good.p12 -storepass changeit -keypass changeit -dname "CN=local-good, O=Training" -ext "SAN=IP:127.0.0.1"
@@ -267,20 +267,20 @@ keytool -importcert -alias good -file good.pem -keystore trust.p12 -storetype PK
 keytool -importcert -alias bad -file bad.pem -keystore trust.p12 -storetype PKCS12 -storepass changeit -noprompt
 ```
 
-Lưu ý: hãy dùng các tệp mới, chưa tồn tại, trong một thư mục test riêng. Các lệnh tạo private key trong `good.p12` và `bad.p12`; không được publish những tệp này. Hai lệnh `-importcert` đưa **public certificate** vào truststore test, không đưa private key vào truststore.
+Note: use fresh, non-existent files in a dedicated test directory. These commands create private keys in `good.p12` and `bad.p12`; never publish those files. The two `-importcert` commands add **public certificates** to the test truststore, not private keys.
 
-### Bước 2 — Xem SAN đã được tạo
+### Step 2 — Inspect the generated SANs
 
 ```bash
 keytool -list -v -keystore good.p12 -storepass changeit -alias good
 keytool -list -v -keystore bad.p12 -storepass changeit -alias bad
 ```
 
-Tìm trường `SubjectAlternativeName`. Tên tốt phải có IP 127.0.0.1; tên sai chỉ có IP 127.0.0.2. Chỉ khi cấu hình chứng chỉ được xác nhận như vậy mới diễn giải đúng kết quả negative test.
+Locate the `SubjectAlternativeName` field. The good entry must show IP `127.0.0.1`; the bad entry must show only IP `127.0.0.2`. Only after confirming the certificate setup can the negative test result be interpreted accurately.
 
-### Bước 3 — Java local HTTPS server + HttpClient
+### Step 3 — Java local HTTPS server + HttpClient
 
-Tệp **`HttpsIdentityLocalTest.java`**:
+File **`HttpsIdentityLocalTest.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -408,7 +408,7 @@ public class HttpsIdentityLocalTest {
                         HttpResponse.BodyHandlers.ofString());
             } catch (IOException error) {
                 if (!hasHandshakeFailure(error)) {
-                    throw error; // Không đánh đồng lỗi network khác với TLS.
+                    throw error; // Do not conflate other network errors with TLS.
                 }
                 rejected = true;
             }
@@ -426,36 +426,36 @@ public class HttpsIdentityLocalTest {
 }
 ```
 
-Lệnh biên dịch/chạy:
+Compile and run commands:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 HttpsIdentityLocalTest.java
 java --add-modules jdk.httpserver HttpsIdentityLocalTest
 ```
 
-Stdout **mong đợi khi chạy thành công trên JDK 11+ trong môi trường cho phép socket loopback**:
+**Expected stdout when running successfully on JDK 11+ in an environment allowing loopback sockets:**
 
 ```text
 matching SAN: 200/ok
 wrong IP SAN rejected: true
 ```
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-1. Hai `HttpsServer` lắng nghe trên `127.0.0.1` nhưng dùng **cặp khóa/chứng chỉ khác nhau**, vì vậy mỗi bên được cấp một cổng loopback động riêng.
-2. `TrustManagerFactory` đọc từ `trust.p12`, chứa cả hai public certificates của demo. Do đó test không dựa vào một “trust all manager”.
-3. `HttpClient` dùng `sslContext(clientTls(...))` **nhưng không vô hiệu hóa** kiểm tra hostname. Request thứ nhất gọi URI bằng IP `127.0.0.1` và cert tốt có SAN IP phù hợp.
-4. Request thứ hai cũng gọi IP `127.0.0.1` nhưng cert server sai có SAN IP `127.0.0.2`. Endpoint identification phải từ chối **dù chuỗi chứng chỉ đã được trust**.
-5. Kiểm tra `hasHandshakeFailure` yêu cầu lỗi thuộc chuỗi nguyên nhân TLS handshake; code **không** coi một lỗi I/O chung nào cũng là bằng chứng xác minh danh tính.
-6. Nếu môi trường không cho mở socket trên loopback hoặc không hỗ trợ bộ thuật toán đã chọn, chương trình có thể thất bại trước bài kiểm tra; đó là giới hạn triển khai/môi trường, không nên quy ngay thành “hostname validation thất bại”.
+1. Both `HttpsServer` instances listen on `127.0.0.1` using **different keypair/certificate files**, so each is assigned its own dynamic loopback port.
+2. `TrustManagerFactory` reads from `trust.p12`, containing both demo public certificates. Thus the test does not rely on a "trust-all manager".
+3. `HttpClient` uses `sslContext(clientTls(...))` **without disabling** hostname checking. The first request calls URI IP `127.0.0.1` and the good cert has a matching IP SAN.
+4. The second request also calls IP `127.0.0.1`, but the wrong server cert has IP SAN `127.0.0.2`. Endpoint identification must reject it **even though the certificate chain is trusted**.
+5. `hasHandshakeFailure` requires an `SSLHandshakeException` in the cause chain; the code **does not** treat an arbitrary I/O error as proof of identity verification.
+6. If the environment disallows loopback sockets or does not support the chosen algorithm suite, the program may fail before the check; that is an environmental/deployment limitation, not a "hostname validation failure".
 
-**Quan trọng:** Chỉ nên nhập chứng chỉ test vào `trust.p12` test. Trong hệ thống thật, không tự động “tin tất cả leaf certificates nhận được” để sửa lỗi. Nên cấp chứng chỉ server từ CA mà ứng dụng được phép trust và quản trị trust anchors theo chính sách.
+**Important:** Only test certificates should be imported into test `trust.p12`. In real systems, never automatically "trust every leaf certificate received" to fix errors. Issue server certificates from CAs the application is authorized to trust and govern trust anchors by policy.
 
-## 8. Java SSLParameters: kiểm tra endpoint ở tầng JSSE cấp thấp
+## 8. Java SSLParameters: endpoint checking at the low-level JSSE layer
 
-Nếu trực tiếp làm việc với `SSLSocket` hoặc `SSLEngine`, **không** giả định hai lớp cấp thấp tự xác minh host theo URL. Tài liệu JSSE cảnh báo rằng ứng dụng tự dùng raw socket/engine phải cấu hình endpoint identification.
+If working directly with `SSLSocket` or `SSLEngine`, **do not** assume those low-level classes automatically verify hosts against URLs. JSSE documentation warns that applications directly using raw sockets/engines must configure endpoint identification.
 
-Ví dụ **đoạn minh họa** cho một `SSLSocket` do ứng dụng tự tạo:
+**Illustrative snippet** for an application-created `SSLSocket`:
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -464,43 +464,43 @@ socket.setSSLParameters(parameters);
 socket.startHandshake();
 ```
 
-Ở đây `socket` phải là `javax.net.ssl.SSLSocket` đã được tạo với peer host chính xác, và bạn phải thiết kế trust managers/TLS đúng trước khi handshake. `"HTTPS"` là tên thuật toán endpoint identification chuẩn. Đoạn này không phải lời khuyên tự viết lại HttpClient; **hãy để HttpClient xử lý HTTPS** nếu ứng dụng đang dùng `java.net.http.HttpClient`.
+Here `socket` must be a `javax.net.ssl.SSLSocket` created with the exact peer host, and you must configure trust managers/TLS properly before calling `startHandshake()`. `"HTTPS"` is the standard endpoint identification algorithm name. This snippet is not advice to reimplement HttpClient; **let HttpClient handle HTTPS** when your application uses `java.net.http.HttpClient`.
 
-**Không đánh đồng:**
+**Do not equate:**
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| `SSLContext` | Cung cấp key/trust managers và cấu hình bảo mật chung |
-| `TrustManagerFactory` | Tạo trust managers từ các trust anchors thích hợp |
-| `SSLParameters` | Tập tham số TLS, gồm thuật toán endpoint identification ở JSSE |
-| `SSLSocket` / `SSLEngine` | Kết nối/động cơ TLS cấp thấp cần cấu hình hợp đồng phù hợp |
-| `HttpClient` của `java.net.http` | Client HTTP(S) mức cao, thực hiện TLS và hostname verification trong cấu hình thông thường |
-| `HttpsURLConnection.HostnameVerifier` / `HostnameVerifier` | Callback của cơ chế HTTPS URLConnection, **không** phải setter trên HttpClient mới |
+| `SSLContext` | Supplies key/trust managers and overall security configuration |
+| `TrustManagerFactory` | Builds trust managers from appropriate trust anchors |
+| `SSLParameters` | TLS parameter bundle, including JSSE endpoint identification algorithm |
+| `SSLSocket` / `SSLEngine` | Low-level TLS connections/engines needing proper contract setup |
+| `java.net.http`'s `HttpClient` | High-level HTTP(S) client performing TLS and hostname verification in normal configuration |
+| `HttpsURLConnection.HostnameVerifier` / `HostnameVerifier` | Callback of the HTTPS URLConnection mechanism, **not** a setter on the new HttpClient |
 
-Khi sử dụng `HttpClient.Builder.sslParameters(...)`, Javadoc còn lưu ý một số tham số do HTTP client tự quản lý có thể bị bỏ qua hoặc xử lý nội bộ. Không phụ thuộc vào việc set một tham số rồi đọc lại `client.sslParameters()` để **chứng minh** rằng một kết nối HTTPS cụ thể đã được xác minh đúng: kiểm chứng tích hợp cần một tình huống SAN đúng/sai như bài local test.
+When using `HttpClient.Builder.sslParameters(...)`, the Javadoc also notes that parameters managed internally by the HTTP client may be ignored or handled internally. Do not rely on setting a parameter and reading back `client.sslParameters()` to **prove** a specific HTTPS connection was verified properly: integration testing requires a valid/mismatched SAN test like the local test above.
 
-## 9. Phân biệt các lỗi TLS thường gặp
+## 9. Distinguishing common TLS errors
 
-Có nhiều lý do khiến HTTPS không kết nối được. Không phải lỗi nào cũng là hostname mismatch.
+There are many reasons HTTPS can fail to connect. Not every failure is a hostname mismatch.
 
-| Dấu hiệu | Nhóm nguyên nhân thường gặp | Hướng kiểm tra an toàn |
+| Symptom | Common cause category | Safe troubleshooting direction |
 | --- | --- | --- |
-| `PKIX path building failed` | Không xây được chain đến trust anchor phù hợp | Cấp/kiểm tra CA chain, truststore |
-| `No subject alternative names matching ...` | URL host/IP không khớp SAN | Sửa URI hoặc cấp cert đúng SAN |
-| `Certificate expired / not yet valid` | Thời gian hệ thống hoặc hạn chứng chỉ | Kiểm tra clock, gia hạn cert |
-| `SSLHandshakeException` | Nhóm lỗi bắt tay TLS khá rộng | Xem `getCause()`, thông điệp và log kiểm soát |
-| `SSLPeerUnverifiedException` | Peer identity/certificate không được xác minh trong ngữ cảnh cụ thể | Xem cơ chế và nguyên nhân TLS |
-| `ConnectException` | Không kết nối được TCP/port/đường mạng | Kiểm tra DNS, địa chỉ, firewall |
-| `HttpTimeoutException` | Vượt giới hạn thời gian | Kiểm tra timeout/mạng/tải |
-| HTTP `403` hoặc `500` | Server **đã trả HTTP response** | Debug logic ứng dụng, không mặc định là TLS lỗi |
+| `PKIX path building failed` | Cannot build chain to a suitable trust anchor | Provide/check CA chain, truststore |
+| `No subject alternative names matching ...` | URL host/IP does not match SAN | Fix URI or issue cert with proper SAN |
+| `Certificate expired / not yet valid` | System clock or certificate validity dates | Check clock, renew cert |
+| `SSLHandshakeException` | Broad TLS handshake error family | Inspect `getCause()`, message, and controlled logs |
+| `SSLPeerUnverifiedException` | Peer identity/certificate unverified in a given context | Inspect mechanism and TLS cause |
+| `ConnectException` | Cannot connect TCP/port/network path | Check DNS, address, firewall |
+| `HttpTimeoutException` | Exceeded time limit | Check timeouts/network/load |
+| HTTP `403` or `500` | Server **already returned an HTTP response** | Debug application logic; do not assume TLS failed |
 
-Thông điệp chi tiết có thể khác giữa JDK và provider. Đừng viết production logic chỉ phụ thuộc substring của thông điệp `SSLHandshakeException`. Khi nghiên cứu, có thể bật log JSSE theo chính sách chẩn đoán của tổ chức, nhưng cần tránh log thông tin mật, và tắt mức debug chi tiết sau khi xử lý xong.
+Detailed error messages can differ across JDKs and providers. Never build production logic relying solely on substrings of `SSLHandshakeException` messages. During investigation, JSSE logging may be enabled per organizational diagnostic policy, avoiding secrets in logs and turning verbose debug off once resolved.
 
 ### Async sendAsync
 
-Với `sendAsync(...)`, lỗi có thể làm `CompletableFuture` hoàn tất *exceptionally* và được bọc trong `CompletionException` khi gọi `join()`. Cần duyệt chuỗi `getCause()` để tìm nguyên nhân TLS; không bắt tất cả lỗi rồi coi như response rỗng hoặc chuyển hướng sang HTTP không mã hóa.
+With `sendAsync(...)`, errors can complete the `CompletableFuture` *exceptionally* and be wrapped in `CompletionException` upon `join()`. Traverse the `getCause()` chain to identify TLS causes; never catch all errors and treat them as empty responses or fall back to unencrypted HTTP.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -508,60 +508,60 @@ CompletableFuture<HttpResponse<String>> future = client.sendAsync(
 
 future.whenComplete((response, failure) -> {
     if (failure != null) {
-        // Ghi nhận lỗi phù hợp, phân tích cause và không bỏ qua TLS failure.
+        // Record error appropriately, inspect cause, and never ignore TLS failure.
     } else {
-        // Xử lý status/body theo hợp đồng nghiệp vụ.
+        // Handle status/body per business contract.
     }
 });
 ```
 
-Đoạn này không phải chương trình độc lập; cần `client`, `request` và import `CompletableFuture`. `sendAsync` không làm hostname verification trở thành một bước có thể bỏ qua.
+This snippet is not a standalone program; it requires `client`, `request`, and `CompletableFuture` import. `sendAsync` does not make hostname verification an optional step.
 
-## 10. Cấu hình reverse proxy, gateway, SNI và môi trường nội bộ
+## 10. Reverse proxies, gateways, SNI, and internal environments
 
-Trong hệ thống thật, đường đi có thể là:
+In real systems, the path may look like:
 
 ```text
 Java HttpClient --> DNS / proxy / load balancer --> TLS endpoint --> backend
          |
-         +-- URI host cần khớp chứng chỉ TLS của endpoint mà client gặp
+         +-- URI host must match the TLS certificate of the endpoint the client meets
 ```
 
-Một số lỗi thường gặp:
+Common pitfalls:
 
-- **Gọi IP thay vì DNS name**: chứng chỉ có `DNS:api.internal.example` nhưng URL lại là `https://10.0.0.12`. Hướng đúng là dùng DNS name mà cert bao phủ hoặc phát hành cert có IP SAN nếu thực sự cần gọi IP.
-- **Reverse proxy trình bày sai cert**: ingress/nginx/load balancer có nhiều virtual hosts nhưng route TLS/SNI không trỏ đúng. Kiểm tra cấu hình listener và server certificate.
-- **Đổi host nhưng giữ chứng chỉ cũ**: migration sang `new-api.example.com` cần cert có SAN phù hợp với tên mới trước khi chuyển traffic.
-- **Private CA chưa được trust**: cấp/triển khai trust anchors đúng, không viết trust-all.
-- **TLS inspection proxy của tổ chức**: nếu có thiết bị TLS termination theo chính sách, chuỗi chứng chỉ phía client nhìn thấy phải được quản trị tin cậy và **tên endpoint vẫn phải khớp**.
-- **Chuyển từ staging sang production**: không dùng chung thủ thuật bỏ xác minh cho tiện; môi trường test cũng nên dùng chứng chỉ đúng SAN để bắt lỗi cấu hình sớm.
+- **Calling an IP instead of the DNS name**: certificate contains `DNS:api.internal.example` while URL is `https://10.0.0.12`. The proper fix is using the DNS name covered by the cert, or issuing a cert with an IP SAN if calling by IP is genuinely required.
+- **Reverse proxy presenting the wrong cert**: ingress/nginx/load balancer hosts multiple virtual hosts, yet TLS/SNI routing points to the wrong one. Check listener configuration and server certificates.
+- **Changing hostname while keeping the old cert**: migrating to `new-api.example.com` requires a certificate with a SAN matching the new name before switching traffic.
+- **Untrusted private CA**: provision/deploy proper trust anchors instead of writing a trust-all manager.
+- **Corporate TLS inspection proxy**: when a policy-mandated TLS termination appliance sits in between, the certificate chain visible to the client must be explicitly trusted by administration and **the endpoint name must still match**.
+- **Moving from staging to production**: never reuse verification-skipping shortcuts for convenience; test environments should also use valid SAN certificates to catch configuration errors early.
 
-**SNI** (Server Name Indication) giúp server chọn đúng virtual host/chứng chỉ trong TLS handshake; **hostname verification** là bước phía client kiểm tra danh tính sau khi server đưa chứng chỉ. Chúng liên quan nhưng **không thay thế nhau**. Tự đặt một SNI name không làm cert sai SAN trở nên hợp lệ cho host thực trong URI.
+**SNI** (Server Name Indication) helps the server choose the right virtual-host certificate during the TLS handshake; **hostname verification** is the client's step verifying the identity after the server presents the certificate. They are related, yet **do not replace each other**. Setting a custom SNI name does not make a cert with the wrong SAN valid for the actual host in the URI.
 
-Nếu application dùng URI từ cấu hình bên ngoài hoặc từ người dùng, cần thêm kiểm soát SSRF/destination policy riêng. Hostname verification bảo vệ danh tính TLS, nhưng không thay thế allowlist đích, hạn chế mạng nội bộ hoặc kiểm soát redirect.
+If the application accepts URIs from external configuration or users, add separate SSRF/destination controls. Hostname verification protects TLS identity, but does not replace destination allowlists, internal-network blocks, or redirect controls.
 
-## 11. Khi nào cần kiểm tra chứng chỉ và URL?
+## 11. When should you check certificates and URLs?
 
-Hãy kiểm tra theo thứ tự:
+Inspect in order:
 
-1. **URI chuẩn**: scheme `https`, hostname đúng, không vô tình dùng IP/alias khác tên trong cert.
-2. **DNS và định tuyến**: host có phân giải và kết nối tới đúng endpoint không? Proxy nào đang chặn hoặc kết thúc TLS?
-3. **Certificate SAN**: danh tính DNS/IP tương ứng với host trong URI không? Xem certificate đang thực sự được server/proxy trình bày.
-4. **Trust chain**: root/intermediate CA đúng, truststore đúng, cert còn hiệu lực và không vi phạm chính sách.
-5. **Time/algorithm policy**: đồng hồ hệ thống, thuật toán/chữ ký, protocol và cipher suites được JDK hỗ trợ.
-6. **JDK properties và JSSE**: không có cấu hình bỏ qua hostname verification hoặc trust validation đã được dùng để “sửa” nhanh trước đó.
-7. **Test âm tính**: một cert **được trust nhưng có SAN sai** phải bị từ chối. Test dương tính với SAN đúng phải thành công, như bài local test.
-8. **Triển khai đồng nhất**: cùng chính sách bảo vệ cho localhost, staging, container, production, client đồng bộ và bất đồng bộ.
+1. **Normalized URI**: `https` scheme, exact hostname, not accidentally using an IP or alias absent from the cert.
+2. **DNS and routing**: does the host resolve and connect to the expected endpoint? Is a proxy intercepting or terminating TLS?
+3. **Certificate SAN**: does the DNS/IP identity match the host in the URI? Inspect the certificate actually presented by the server/proxy.
+4. **Trust chain**: right root/intermediate CAs, right truststore, valid dates, no policy violations.
+5. **Time/algorithm policy**: system clock, signature/key algorithms, TLS protocols, and cipher suites supported by the JDK.
+6. **JDK properties and JSSE**: confirm no hostname-verification or trust-validation bypass properties were left behind as a quick "fix".
+7. **Negative test**: a **trusted cert with a mismatched SAN** must be rejected. A positive test with a matching SAN must succeed, as in the local test.
+8. **Consistent deployment**: apply the same verification policy across localhost, staging, containers, production, and both sync and async clients.
 
-Nếu lỗi chỉ xuất hiện trên một hostname nhưng không xuất hiện trên host khác cùng IP, hãy nghi vấn **SAN hoặc SNI**, không kết luận vội rằng TLS “đã hỏng”. Nếu lỗi là thiếu CA, sửa CA; nếu lỗi là SAN sai, sửa chứng chỉ/URL. Không thay lỗi này bằng việc tắt bảo vệ khác.
+If failures occur on one hostname yet succeed on another sharing the same IP, suspect **SAN or SNI**, rather than assuming TLS is "broken". If a CA is missing, fix the CA; if the SAN is wrong, fix the cert/URL. Never mask one error by disabling another safeguard.
 
-## 12. Kiểm thử hồi quy và policy cho code review
+## 12. Regression testing and code-review policies
 
-Dù unit test trên chuỗi/URI không thể tự xác thực một handshake, nó vẫn có ích để kiểm tra **policy đầu vào** trước khi gọi network.
+While string/URI unit tests cannot validate a TLS handshake by themselves, they are valuable for enforcing **input policies** before making network calls.
 
-### Ví dụ độc lập: `HttpsUriPolicy.java`
+### Standalone example: `HttpsUriPolicy.java`
 
-Lớp này kiểm tra một yêu cầu nghiệp vụ đơn giản: **chỉ cho phép URI HTTPS** với host cụ thể trong danh sách cho phép. Đây là kiểm soát **bổ sung**, không thay thế xác minh chứng chỉ TLS.
+This class enforces a simple business rule: **only allow HTTPS URIs** targeting specific hosts on an allowlist. This is an **additional** control and does not replace TLS certificate verification.
 
 ```java
 import java.net.URI;
@@ -605,67 +605,67 @@ false
 true
 ```
 
-Cần hiểu rõ giới hạn của lớp: `allowed(uri)` mới chỉ là một **ràng buộc URL ở tầng ứng dụng**, không xác minh certificate chain, SAN, redirect đích, DNS rebind hay IP routing. Cần thực thi thêm policy nếu ứng dụng nhận URI không tin cậy; HttpClient/JSSE vẫn phải giữ hostname verification.
+Understand the limits of this class: `allowed(uri)` is solely an **application-layer URL constraint**; it does not verify the certificate chain, SANs, redirect targets, DNS rebinding, or IP routing. Enforce additional policies if the application accepts untrusted URIs; HttpClient/JSSE must still keep hostname verification enabled.
 
-### Test matrix cho HTTPS
+### Test matrix for HTTPS
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Chain đáng tin, SAN đúng host | Có thể thiết lập HTTPS |
-| Chain đáng tin, SAN sai host | **Handshake bị từ chối** |
-| Chain không đáng tin, SAN đúng host | **Handshake bị từ chối** |
-| Chứng chỉ hết hạn | **Handshake bị từ chối** |
-| DNS name khác IP literal, cert chỉ có DNS SAN | IP URL **không** tự được chấp nhận |
-| HTTP URL trên endpoint cần HTTPS | Bị policy ứng dụng từ chối |
-| HTTPS qua proxy/ingress có cert đúng | Vẫn xác minh host của URI |
-| `sendAsync` với cert sai SAN | Future hoàn tất exceptional, không trả response giả |
-| Truststore chứa private CA đúng | Không bỏ endpoint identification |
-| TLS error trong production | Quan sát và sửa nguyên nhân, không tự fallback sang HTTP |
+| Trusted chain, matching SAN | HTTPS can be established |
+| Trusted chain, mismatched SAN | **Handshake rejected** |
+| Untrusted chain, matching SAN | **Handshake rejected** |
+| Expired certificate | **Handshake rejected** |
+| DNS name differs from IP literal, cert has only DNS SAN | IP URL is **not** accepted automatically |
+| HTTP URL for an endpoint requiring HTTPS | Rejected by application policy |
+| HTTPS through proxy/ingress with valid cert | URI host is still verified |
+| `sendAsync` with wrong-SAN cert | Future completes exceptionally, no fake response |
+| Truststore containing valid private CA | Endpoint identification is not dropped |
+| TLS error in production | Observe and fix root cause; never fall back to HTTP |
 
-Các trường hợp trust/mismatch thật nên dùng integration test với server và chứng chỉ chủ động cấu hình. Chỉ inspect cert bằng `keytool` hay kiểm tra URI chuỗi **không thể thay thế** thực nghiệm bắt tay TLS khi muốn xác nhận runtime đang bảo vệ.
+Real trust/mismatch scenarios require integration tests against servers and intentionally configured certificates. Merely inspecting certs with `keytool` or checking URI strings **cannot substitute** for actual TLS handshake tests when verifying runtime protection.
 
-## 13. Câu hỏi tự luyện
+## 13. Self-practice questions
 
-**Câu 1.** Nếu Java trust được một chứng chỉ nhưng SAN chỉ chứa `DNS:other.example.com`, có nên chấp nhận khi URL là `https://api.example.com` không?
+**Q1.** If Java trusts a certificate, yet its SAN only contains `DNS:other.example.com`, should it be accepted when the URL is `https://api.example.com`?
 
-**Câu 2.** Cert có SAN `DNS:localhost`. Khi gọi `https://127.0.0.1`, tên DNS `localhost` có tự thay thế IP SAN không?
+**Q2.** A cert has SAN `DNS:localhost`. When calling `https://127.0.0.1`, does the DNS name `localhost` substitute for an IP SAN?
 
-**Câu 3.** Trong Java 11 `HttpClient`, có cần gắn `HostnameVerifier` luôn trả `true` để kết nối đến server dùng private CA không?
+**Q3.** In Java 11 `HttpClient`, do you need to attach a `HostnameVerifier` returning `true` to connect to a server using a private CA?
 
-**Câu 4.** Khi bị lỗi `PKIX path building failed`, giải pháp đúng là gì?
+**Q4.** When encountering `PKIX path building failed`, what is the right solution?
 
-**Câu 5.** Đặt `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` thường áp dụng ở cấp nào nếu bạn tự tạo kết nối TLS?
+**Q5.** At what layer does setting `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` normally apply when you construct TLS connections manually?
 
-**Câu 6.** `SSLContext` có được cấu hình từ truststore riêng thì hostname verification có nên bị bỏ đi không?
+**Q6.** If `SSLContext` is configured from a custom truststore, should hostname verification be skipped?
 
-**Câu 7.** Khi `sendAsync` gặp certificate mismatch, điều gì xảy ra với `CompletableFuture`?
+**Q7.** When `sendAsync` encounters a certificate mismatch, what happens to the `CompletableFuture`?
 
-**Đáp án:**
+**Answers:**
 
-1. **Không.** Trust chain không thay thế bước so danh tính máy chủ; cần cert có SAN phù hợp URL.
-2. **Không.** IP literal cần IP SAN tương ứng theo quy tắc xác minh danh tính.
-3. **Không.** Hãy tin đúng CA/trust anchor và phát hành cert có SAN đúng; HttpClient giữ HTTPS validation.
-4. **Kiểm tra issuer/CA chain, truststore, hiệu lực và chính sách chứng chỉ**, bổ sung trust anchor chính đáng nếu cần; không dùng trust-all.
-5. **JSSE cấp thấp** như `SSLSocket`/`SSLEngine` khi chương trình tự quản lý TLS.
-6. **Không.** Cả chain và hostname identity vẫn cần được xác minh.
-7. Future hoàn tất **exceptionally**; caller cần xử lý nguyên nhân, không tự biến lỗi TLS thành response thành công.
+1. **No.** A trusted chain does not replace server identity matching; a cert with a SAN matching the URL is required.
+2. **No.** An IP literal requires a matching IP SAN under identity verification rules.
+3. **No.** Trust the proper CA/trust anchor and issue a cert with the right SAN; HttpClient retains HTTPS validation.
+4. **Check the issuer/CA chain, truststore, validity, and certificate policy**, adding the legitimate trust anchor if needed; never use trust-all.
+5. **Low-level JSSE** such as `SSLSocket`/`SSLEngine` when the program manages TLS itself.
+6. **No.** Both the chain and hostname identity must still be verified.
+7. The Future completes **exceptionally**; the caller must handle the cause rather than turning TLS failures into success responses.
 
-## 14. Tóm tắt thực hành
+## 14. Practical summary
 
-- Dùng `HttpClient.newBuilder().build()` / `newHttpClient()` với mặc định HTTPS xác thực phù hợp.
-- Đặt URL bằng **host thật sự cần truy cập** và phát hành chứng chỉ có SAN DNS/IP tương ứng.
-- Khi cần private CA, cấu hình truststore/SSLContext đúng, chỉ trust những CA/cert được xác thực nguồn gốc; **không** vô hiệu hóa hostname verification.
-- Không sử dụng các công tắc nội bộ, callback always-true hay trust-all để bỏ qua TLS failures.
-- Kiểm tra đúng nguyên nhân lỗi: chain, SAN, hạn cert, proxy, SNI, clock hoặc TLS policy.
-- Dùng integration test có **cert tin cậy nhưng SAN sai** để bảo đảm client thực sự từ chối danh tính không phù hợp.
-- Xem hostname verification là **bảo vệ bắt buộc**, song song với auth, giới hạn destination/SSRF, redirect policy và quản trị secret.
+- Use `HttpClient.newBuilder().build()` / `newHttpClient()` with appropriate default HTTPS verification.
+- Construct URLs with the **actual host to be reached** and issue certificates with matching DNS/IP SANs.
+- When a private CA is required, configure a proper truststore/`SSLContext`, trusting only source-verified CAs/certs; **never** disable hostname verification.
+- Never use internal switches, always-true callbacks, or trust-all managers to ignore TLS failures.
+- Diagnose the exact cause of failure: chain, SAN, certificate expiry, proxy, SNI, clock, or TLS policy.
+- Use integration tests with a **trusted cert having the wrong SAN** to prove the client actively rejects mismatched identities.
+- Treat hostname verification as **mandatory protection**, alongside auth, destination/SSRF limits, redirect policies, and secret management.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 11 — HttpClient: SSLContext, SSLParameters và sử dụng HTTPS](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
-- [Java SE 11 — HttpClient.Builder: sslContext(), sslParameters() và cấu hình TLS](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
-- [Java SE 11 — X509ExtendedTrustManager: kiểm tra chain và endpoint identity](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html).
+- [Java SE 11 — HttpClient: SSLContext, SSLParameters, and HTTPS usage](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 11 — HttpClient.Builder: sslContext(), sslParameters(), and TLS configuration](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+- [Java SE 11 — X509ExtendedTrustManager: chain and endpoint identity checks](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html).
 - [Java SE 11 — SSLParameters: endpoint identification algorithm](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/javax/net/ssl/SSLParameters.html).
 - [Java SE 11 — Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/11/security/java-secure-socket-extension-jsse-reference-guide.html).
-- [Java SE 11 — keytool: -genkeypair, SAN extension, -exportcert và -importcert](https://docs.oracle.com/en/java/javase/11/tools/keytool.html).
-- [Java SE 22 — Core Libraries: hostname verification property chỉ dành cho testing](https://docs.oracle.com/en/java/javase/22/core/java-core-libraries-developer-guide.pdf).
+- [Java SE 11 — keytool: -genkeypair, SAN extension, -exportcert, and -importcert](https://docs.oracle.com/en/java/javase/11/tools/keytool.html).
+- [Java SE 22 — Core Libraries: hostname verification property for testing only](https://docs.oracle.com/en/java/javase/22/core/java-core-libraries-developer-guide.pdf).

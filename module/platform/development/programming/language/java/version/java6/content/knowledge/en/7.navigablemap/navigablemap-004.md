@@ -1,8 +1,8 @@
-# firstEntry, lastEntry và các thao tác poll trong NavigableMap
+# firstEntry, lastEntry, and Poll Operations in NavigableMap
 
-## 1. Xem một đầu hay lấy nó ra khỏi map?
+## 1. Peek at an Endpoint or Remove It from the Map?
 
-Giả sử một `NavigableMap<Integer, String>` giữ các công việc theo khóa ưu tiên:
+Suppose a `NavigableMap<Integer, String>` holds jobs keyed by priority:
 
 ```text
 10 -> urgent
@@ -10,83 +10,83 @@ Giả sử một `NavigableMap<Integer, String>` giữ các công việc theo kh
 30 -> archive
 ```
 
-Trong ví dụ, khóa số nhỏ hơn nghĩa là ưu tiên cao hơn. Ta có hai nhu cầu khác nhau:
+In this example, a smaller numeric key means higher priority. We have two distinct needs:
 
-- **Xem** công việc ưu tiên cao nhất nhưng vẫn giữ trong map.
-- **Lấy và xóa** công việc ấy để xử lý.
+- **View** the highest-priority job while keeping it in the map.
+- **Retrieve and remove** that job to process it.
 
-`firstEntry()` và `lastEntry()` phục vụ việc xem hai đầu. `pollFirstEntry()` và `pollLastEntry()` lấy ánh xạ ở một đầu rồi xóa nó.
+`firstEntry()` and `lastEntry()` serve to view the two endpoints. `pollFirstEntry()` and `pollLastEntry()` retrieve the mapping at an endpoint and then remove it.
 
-| Phương thức | Ánh xạ được chọn | Có xóa khỏi map? | Khi map rỗng |
+| Method | Selected mapping | Removes from map? | When map is empty |
 | --- | --- | --- | --- |
-| `firstEntry()` | Ánh xạ đầu theo thứ tự khóa | Không | `null` |
-| `lastEntry()` | Ánh xạ cuối theo thứ tự khóa | Không | `null` |
-| `pollFirstEntry()` | Ánh xạ đầu theo thứ tự khóa | Có | `null` |
-| `pollLastEntry()` | Ánh xạ cuối theo thứ tự khóa | Có | `null` |
+| `firstEntry()` | First mapping in key order | No | `null` |
+| `lastEntry()` | Last mapping in key order | No | `null` |
+| `pollFirstEntry()` | First mapping in key order | Yes | `null` |
+| `pollLastEntry()` | Last mapping in key order | Yes | `null` |
 
-Cả bốn trả `Map.Entry<K, V>`, chứa cả khóa và giá trị. Đây là hợp đồng hiện hành của [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+All four return `Map.Entry<K, V>`, containing both key and value. This is the current contract of [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Các ví dụ dưới đây chạy bằng Java 17 trở lên và dùng `TreeMap` làm cách cài đặt cụ thể.
+The examples below run on Java 17 or later and use `TreeMap` as the concrete implementation.
 
-## 2. “Đầu” và “cuối” do thứ tự khóa quyết định
+## 2. "First" and "Last" Are Determined by Key Order
 
-### 2.1. Không phải thứ tự thêm vào
+### 2.1. Not Insertion Order
 
-Với `TreeMap` theo khóa số tăng dần, thêm lần lượt 30, 10, 20 vẫn tạo thứ tự `[10, 20, 30]`.
+With a `TreeMap` ordered by ascending numeric keys, inserting 30, 10, 20 in sequence still produces the order `[10, 20, 30]`.
 
 ```text
 firstEntry() -> 10=urgent
 lastEntry()  -> 30=archive
 ```
 
-`firstEntry` không có nghĩa “ánh xạ được thêm sớm nhất”. `lastEntry` không có nghĩa “ánh xạ vừa được cập nhật”. Giá trị `urgent`, `index`, `archive` cũng không tham gia xác định hai đầu.
+`firstEntry` does not mean "the earliest inserted mapping". `lastEntry` does not mean "the most recently updated mapping". The values `urgent`, `index`, and `archive` also do not participate in determining the endpoints.
 
-Nếu V chứa độ ưu tiên nhưng K chỉ là mã công việc không liên quan, `firstEntry()` sẽ chọn theo mã. Muốn dùng các thao tác đầu/cuối để xử lý theo ưu tiên, khóa phải thể hiện đúng quy tắc ưu tiên mong muốn.
+If V holds the priority while K is merely an unrelated job ID, `firstEntry()` will select by ID. To use endpoint operations for priority-based processing, the key must represent the desired priority rule.
 
-### 2.2. Comparator có thể đảo hai đầu
+### 2.2. A Comparator Can Swap the Two Endpoints
 
-Một map dùng `Comparator.reverseOrder()` có thứ tự khóa số giảm dần. Khi ấy ánh xạ đầu có khóa số lớn nhất, còn ánh xạ cuối có khóa số nhỏ nhất.
+A map using `Comparator.reverseOrder()` has descending numeric key order. Then the first mapping has the numerically largest key, while the last mapping has the numerically smallest key.
 
-Quy tắc tổng quát: đầu là vị trí nhỏ nhất **theo comparator của map**, không nhất thiết theo giá trị số tự nhiên.
+General rule: first is the least position **according to the map's comparator**, not necessarily by natural numeric value.
 
-Không sửa các trường tham gia so sánh của một khóa đang nằm trong `TreeMap`. Cây không tự dời khóa sau khi đối tượng bị đổi, nên cả việc tìm kiếm lẫn chọn hai đầu có thể mất ý nghĩa đúng đắn. Ưu tiên khóa bất biến.
+Do not mutate fields involved in comparison of a key currently inside a `TreeMap`. The tree does not automatically relocate keys after an object changes, so both searching and endpoint selection can lose valid meaning. Prefer immutable keys.
 
-## 3. Xem ánh xạ: dữ liệu còn trong map
+## 3. Viewing a Mapping: Data Remains in the Map
 
-### 3.1. firstEntry và lastEntry không làm giảm kích thước
+### 3.1. firstEntry and lastEntry Do Not Reduce Size
 
-Gọi nhiều lần trên map không thay đổi sẽ tiếp tục nhận ánh xạ cùng đầu:
+Calling them multiple times on an unchanged map continues to return the same endpoint mapping:
 
 ```text
-Map ban đầu: {10=urgent, 20=index, 30=archive}
+Initial map: {10=urgent, 20=index, 30=archive}
 
 firstEntry() -> 10=urgent
 firstEntry() -> 10=urgent
 
-Map vẫn có 3 ánh xạ.
+Map still has 3 mappings.
 ```
 
-Điều này phù hợp cho hiển thị công việc tiếp theo, kiểm tra một điều kiện trước khi quyết định hoặc đọc phạm vi khóa hiện tại.
+This is suitable for displaying the next job, checking a condition before deciding, or reading the current key span.
 
-Nhưng nếu viết vòng lặp gọi `firstEntry()` mà không xóa hoặc thay đổi dữ liệu, vòng lặp có thể xử lý mãi cùng ánh xạ. Hàm không lưu vị trí duyệt và không tự chuyển sang phần tử tiếp theo.
+However, if you write a loop calling `firstEntry()` without removing or modifying data, the loop can process the same mapping forever. The method does not store traversal position and does not automatically advance to the next element.
 
-### 3.2. Khác với firstKey và lastKey khi rỗng
+### 3.2. Difference from firstKey and lastKey When Empty
 
-`firstKey()` và `lastKey()` chỉ trả khóa, nhưng trên map rỗng chúng ném `NoSuchElementException`.
+`firstKey()` and `lastKey()` return only the key, and on an empty map they throw `NoSuchElementException`.
 
-`firstEntry()` và `lastEntry()` trả null trên map rỗng. Vì vậy, khi cần cả dữ liệu và muốn xử lý trạng thái rỗng bằng nhánh điều kiện, dạng Entry thường diễn đạt thuận tiện hơn.
+`firstEntry()` and `lastEntry()` return null on an empty map. Therefore, when you need the data as well and want to handle the empty state with a conditional branch, the Entry form is often more convenient to express.
 
-Không viết:
+Do not write:
 
 ```java
-// Đoạn minh họa lỗi nếu jobs có thể rỗng.
+// Illustrative snippet of a bug if jobs can be empty.
 String value = jobs.firstEntry().getValue();
 ```
 
-Hãy giữ kết quả và kiểm tra:
+Hold the result and check it:
 
 ```java
-// Đoạn minh họa, jobs có kiểu NavigableMap<Integer, String>.
+// Illustrative snippet; jobs has type NavigableMap<Integer, String>.
 Map.Entry<Integer, String> next = jobs.firstEntry();
 if (next == null) {
     System.out.println("Khong con cong viec");
@@ -95,152 +95,152 @@ if (next == null) {
 }
 ```
 
-### 3.3. Null entry khác value null
+### 3.3. Null Entry Differs from Null Value
 
-`TreeMap` cho phép giá trị V là null. Khi đó:
+`TreeMap` allows the value V to be null. Thus:
 
-- `entry == null`: không có ánh xạ ở đầu vì map đang rỗng.
-- `entry != null` nhưng `entry.getValue() == null`: có ánh xạ, chỉ là giá trị của nó đang null.
+- `entry == null`: no mapping at the endpoint because the map is empty.
+- `entry != null` but `entry.getValue() == null`: a mapping exists, its value just happens to be null.
 
-Không dùng `getValue() != null` làm điều kiện duy nhất để nhận biết còn ánh xạ. Khóa null là một chính sách riêng của thứ tự khóa; bài này không dùng khóa null, và `TreeMap` theo thứ tự tự nhiên không chấp nhận chúng.
+Do not use `getValue() != null` as the sole condition to detect whether a mapping remains. Null keys are a separate policy of key ordering; this article does not use null keys, and `TreeMap` with natural ordering does not accept them.
 
-## 4. Poll: trả kết quả và loại ánh xạ
+## 4. Poll: Returning the Result and Removing the Mapping
 
-### 4.1. Chuyển trạng thái của map
+### 4.1. State Transitions of the Map
 
-Với map ban đầu:
+With the initial map:
 
 ```text
 {10=urgent, 20=index, 30=archive}
 ```
 
-Gọi:
+Calling:
 
 ```text
 pollFirstEntry() -> 10=urgent
-Map sau đó       -> {20=index, 30=archive}
+Map afterward    -> {20=index, 30=archive}
 
 pollLastEntry()  -> 30=archive
-Map sau đó       -> {20=index}
+Map afterward    -> {20=index}
 ```
 
-Mỗi lần poll có kết quả khác null xóa đúng một ánh xạ ở đầu tương ứng. Nếu chỉ có một ánh xạ, first và last cùng trỏ vào ánh xạ ấy; poll ở bất cứ đầu nào cũng làm map rỗng.
+Each non-null poll removes exactly one mapping at the corresponding end. If there is only one mapping, first and last point to that same mapping; polling from either end leaves the map empty.
 
-Kết quả trả về vẫn giữ khóa và giá trị của ánh xạ vừa lấy, dù ánh xạ đó không còn nằm trong map.
+The returned result still retains the key and value of the retrieved mapping, even though that mapping is no longer in the map.
 
-### 4.2. Poll không chờ dữ liệu
+### 4.2. Poll Does Not Wait for Data
 
-Map rỗng thì poll trả null; nó không đợi một producer thêm công việc. Đây không phải thao tác lấy có chờ của một hàng đợi chặn.
+When the map is empty, poll returns null; it does not wait for a producer to add a job. This is not a blocking queue's waiting take operation.
 
-Trên map hoặc góc nhìn không cho sửa, thao tác xóa có thể không được hỗ trợ và ném `UnsupportedOperationException`. Cần biết khả năng sửa của đối tượng cụ thể, không chỉ nhìn kiểu giao diện `NavigableMap`.
+On an unmodifiable map or view, removal operations may be unsupported and throw `UnsupportedOperationException`. You must know the mutability of the concrete object, not just look at the `NavigableMap` interface type.
 
-### 4.3. Xử lý cho đến khi rỗng
+### 4.3. Processing Until Empty
 
-Trong một luồng sở hữu map, có thể lấy lần lượt đầu nhỏ nhất:
+In a single thread owning the map, you can drain from the smallest end one by one:
 
 ```java
-// Đoạn minh họa, jobs có kiểu NavigableMap<Integer, String>.
+// Illustrative snippet; jobs has type NavigableMap<Integer, String>.
 Map.Entry<Integer, String> job;
 while ((job = jobs.pollFirstEntry()) != null) {
     System.out.println(job.getKey() + ": " + job.getValue());
 }
 ```
 
-Bất biến của vòng lặp: mỗi lần thân vòng lặp chạy, một ánh xạ đã được lấy ra khỏi map; với dữ liệu hữu hạn không được thêm mới, số ánh xạ giảm dần tới 0.
+Loop invariant: each time the loop body runs, one mapping has been removed from the map; with finite data and no new additions, the number of mappings decreases toward 0.
 
-Cách này **tiêu thụ dữ liệu**. Nếu chỉ muốn in báo cáo hoặc duyệt mà không xóa, dùng vòng lặp trên `entrySet()`.
+This approach **consumes data**. If you only want to print a report or iterate without deleting, loop over `entrySet()`.
 
-Không cần thêm một lần `isEmpty()` trước mỗi poll chỉ để biết có kết quả hay không. Việc kiểm tra kết quả trả về phản ánh trực tiếp lần lấy đã thực hiện. Tuy nhiên, điều đó không biến `TreeMap` thành cấu trúc an toàn khi nhiều luồng cùng sửa.
+There is no need to add an `isEmpty()` check before each poll just to know whether a result exists. Checking the return value directly reflects the retrieval that was performed. However, that does not turn `TreeMap` into a thread-safe structure when multiple threads modify it concurrently.
 
-### 4.4. Xóa trước xử lý có hệ quả nghiệp vụ
+### 4.4. Removing Before Processing Has Business Consequences
 
-Trong vòng lặp trên, job đã bị xóa **trước khi** bước xử lý bên trong hoàn tất. Nếu bước xử lý ném lỗi, công việc không tự quay lại map.
+In the loop above, `job` has already been removed **before** the processing step inside completes. If the processing step throws an error, the job does not automatically return to the map.
 
-Do đó, ví dụ phù hợp để hiểu chuyển trạng thái trong bộ nhớ; nó không tự cung cấp cơ chế hàng đợi bền vững, xác nhận hoàn thành hoặc thử lại. Nếu yêu cầu không được mất công việc khi xử lý thất bại, cần thiết kế trạng thái đang xử lý, chiến lược phục hồi hoặc một cơ chế lưu trữ/hàng đợi thích hợp.
+Therefore, the example is suited for understanding in-memory state transitions; it does not by itself provide a durable queue, completion acknowledgment, or retry mechanism. If the requirement is never to lose a job when processing fails, you must design an in-progress state, a recovery strategy, or an appropriate storage/queue mechanism.
 
-Tương tự, poll trả được một job không có nghĩa một tác động bên ngoài như ghi tệp hoặc gọi dịch vụ sẽ tự thành công đúng một lần.
+Likewise, poll returning a job does not mean an external side effect such as writing a file or calling a service will automatically succeed exactly once.
 
-## 5. Entry trả về là ảnh chụp, không phải tay nắm cập nhật
+## 5. Returned Entries Are Snapshots, Not Update Handles
 
-### 5.1. Thay ánh xạ không làm entry cũ đổi theo
+### 5.1. Replacing a Mapping Does Not Change an Old Entry
 
-Giả sử:
+Suppose:
 
 ```text
 saved = firstEntry() -> 10=urgent
 put(10, "urgent-updated")
 ```
 
-Entry đã giữ vẫn biểu diễn `10=urgent`, còn một lần `firstEntry()` mới trả `10=urgent-updated`.
+The held entry still represents `10=urgent`, while a new `firstEntry()` call returns `10=urgent-updated`.
 
-Các entry trả về từ các phương thức đang học đại diện cho ánh xạ ở thời điểm gọi. Trên `TreeMap`, chúng không hỗ trợ `setValue`. Muốn thay giá trị hiện tại, thực hiện thao tác trên map phù hợp như `put`, thay vì gọi `setValue` trên entry cũ. Đặc điểm này được nêu trong [TreeMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+Entries returned from the methods studied here represent the mapping at the time of the call. On `TreeMap`, they do not support `setValue`. To replace the current value, perform an appropriate map operation such as `put`, rather than calling `setValue` on the old entry. This characteristic is noted in the [TreeMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Entry lấy qua một API khác không nhất thiết có cùng hợp đồng; không tổng quát rằng mọi `Map.Entry` trong Java đều không sửa được.
+Entries obtained via another API do not necessarily share the same contract; do not generalize that every `Map.Entry` in Java is unmodifiable.
 
-### 5.2. Ảnh chụp nông không đóng băng đối tượng value
+### 5.2. A Shallow Snapshot Does Not Freeze the Value Object
 
-Nếu V là `String`, nó bất biến nên ví dụ entry cũ dễ hiểu. Nếu V là `StringBuilder`:
+If V is `String`, it is immutable, so the old-entry example is easy to see. If V is `StringBuilder`:
 
 ```text
-Map giữ: 1 -> một StringBuilder có nội dung "a"
+Map holds: 1 -> a StringBuilder with content "a"
 saved = firstEntry()
-Sửa chính StringBuilder đó bằng append("b")
-saved.getValue() quan sát được "ab"
+Mutate that same StringBuilder with append("b")
+saved.getValue() observes "ab"
 ```
 
-Entry không cho thay tham chiếu value bằng `setValue`, nhưng tham chiếu nó đang giữ vẫn có thể trỏ tới một đối tượng mutable.
+The entry does not allow replacing the value reference via `setValue`, but the reference it holds may still point to a mutable object.
 
-Phân biệt:
+Distinguish:
 
-- `map.put(key, newValue)`: thay tham chiếu trong ánh xạ hiện tại.
-- Sửa chính đối tượng V đang được chia sẻ: các tham chiếu cùng trỏ tới nó đều có thể quan sát thay đổi.
+- `map.put(key, newValue)`: replaces the reference in the current mapping.
+- Mutating the shared object V itself: all references pointing to it can observe the change.
 
-Muốn một bản chụp dữ liệu bất biến, phải thiết kế V bất biến hoặc sao chép dữ liệu đủ sâu theo nhu cầu.
+To obtain an immutable snapshot of the data, V must be designed as immutable or the data must be copied deeply enough as needed.
 
-## 6. Tác động khi dùng góc nhìn đảo hoặc có giới hạn
+## 6. Effects When Using a Reversed or Bounded View
 
-### 6.1. descendingMap đảo đầu và cuối
+### 6.1. descendingMap Swaps First and Last
 
-Map gốc:
+Backing map:
 
 ```text
 {1=one, 2=two, 3=three}
 ```
 
-Góc nhìn `descendingMap()` có thứ tự:
+The `descendingMap()` view has order:
 
 ```text
 {3=three, 2=two, 1=one}
 ```
 
-Vì vậy:
+Therefore:
 
-| Thao tác trên góc nhìn đảo | Kết quả | Ảnh hưởng tập gốc |
+| Operation on reversed view | Result | Effect on backing map |
 | --- | --- | --- |
-| `firstEntry()` | `3=three` | Không sửa |
-| `lastEntry()` | `1=one` | Không sửa |
-| `pollFirstEntry()` | Lấy `3=three` | Xóa khóa lớn nhất của map gốc |
-| `pollLastEntry()` | Lấy `1=one` | Xóa khóa nhỏ nhất của map gốc |
+| `firstEntry()` | `3=three` | Does not modify |
+| `lastEntry()` | `1=one` | Does not modify |
+| `pollFirstEntry()` | Retrieves `3=three` | Removes the largest key of the backing map |
+| `pollLastEntry()` | Retrieves `1=one` | Removes the smallest key of the backing map |
 
-Góc nhìn đảo liên kết với cùng dữ liệu. Nó không phải một map sao chép riêng để có thể thoải mái tiêu thụ mà giữ nguyên map gốc.
+The reversed view is backed by the same data. It is not a separate copied map that you can freely consume while leaving the backing map untouched.
 
-### 6.2. subMap chỉ xét và xóa trong phạm vi nhìn thấy
+### 6.2. subMap Only Examines and Removes Within the Visible Range
 
-Với map `{1=one, 2=two, 3=three, 4=four}`, tạo:
+With map `{1=one, 2=two, 3=three, 4=four}`, create:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 NavigableMap<Integer, String> window =
         ranged.subMap(2, true, 4, false);
 ```
 
-Window chứa `{2=two, 3=three}`. Đầu là 2, cuối là 3. `window.pollLastEntry()` lấy và xóa khóa 3 khỏi map gốc; các khóa 1 và 4 không bị lấy vì nằm ngoài cửa sổ.
+`window` contains `{2=two, 3=three}`. First is 2, last is 3. `window.pollLastEntry()` retrieves and removes key 3 from the backing map; keys 1 and 4 are not taken because they lie outside the window.
 
-Một góc nhìn có thể rỗng trong khi map gốc không rỗng. Khi ấy `firstEntry`, `lastEntry` và các poll trên góc nhìn trả null. Null phải được hiểu theo **phạm vi đang thao tác**, không nhất thiết theo toàn bộ map gốc.
+A view can be empty while the backing map is non-empty. Then `firstEntry`, `lastEntry`, and the poll methods on the view return null. Null must be interpreted relative to the **scope being operated on**, not necessarily the entire backing map.
 
-## 7. Chương trình hoàn chỉnh
+## 7. Complete Program
 
-Lưu thành **NavigableMapEnds.java**. Chương trình minh họa riêng việc xem, lấy/xóa, trạng thái rỗng, góc nhìn đảo, cửa sổ và ảnh chụp nông của value.
+Save as **NavigableMapEnds.java**. The program separately demonstrates peeking, polling, empty state, reversed view, window view, and shallow value snapshots.
 
 ```java
 import java.util.Map;
@@ -319,14 +319,14 @@ public class NavigableMapEnds {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 NavigableMapEnds.java
 java NavigableMapEnds
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 First: 10=urgent
@@ -355,60 +355,60 @@ Base after window poll: {1=one, 2=two, 4=four}
 Shallow snapshot value: ab
 ```
 
-Các dòng sau poll cho thấy dữ liệu thực sự bị loại. Dòng `Size after peek` chứng minh xem hai đầu không tiêu thụ dữ liệu. Dòng cuối chứng minh “entry không hỗ trợ setValue” không đồng nghĩa “mọi đối tượng được tham chiếu đều bất biến”.
+The lines after poll show that the data is actually removed. The `Size after peek` line proves that viewing the endpoints does not consume data. The last line proves that "an entry does not support setValue" does not mean "every referenced object is immutable".
 
-## 8. Khi nào cách tổ chức này hữu ích?
+## 8. When Is This Organization Useful?
 
-### 8.1. Công việc theo khóa ưu tiên hoặc thời hạn
+### 8.1. Jobs by Priority Key or Deadline
 
-Nếu khóa là mức ưu tiên duy nhất hoặc thời điểm thực hiện duy nhất, đầu map có thể biểu diễn công việc cần xem trước. Nhưng một map chỉ có một giá trị cho mỗi khóa tương đương theo comparator.
+If the key is a unique priority level or unique execution timestamp, the first entry of the map can represent the job to look at first. However, a map has only one value per equivalent key according to its comparator.
 
-Hai job cùng mức ưu tiên không tự trở thành hai ánh xạ. `put` lần thứ hai có thể thay giá trị của lần thứ nhất. Nếu cần giữ tất cả, phải có mô hình phù hợp, chẳng hạn khóa ghép gồm ưu tiên và mã phân biệt, hoặc mỗi mức ưu tiên ánh xạ tới một nhóm công việc.
+Two jobs with the same priority level do not automatically become two mappings. The second `put` can replace the value of the first. If all must be kept, an appropriate model is needed, such as a composite key consisting of priority and a distinguishing ID, or each priority level mapping to a group of jobs.
 
-Nếu cần thứ tự FIFO giữa các job cùng mức ưu tiên, khóa hoặc cấu trúc bên trong nhóm phải thể hiện quy tắc ấy. `TreeMap` không tự giữ thứ tự đến giữa các value bị ghi lên cùng khóa.
+If FIFO ordering is needed among jobs with the same priority, the key or the inner structure of the group must express that rule. `TreeMap` does not automatically preserve arrival order across values overwritten on the same key.
 
-### 8.2. Loại dữ liệu quá cũ
+### 8.2. Evicting Overly Old Data
 
-Nếu khóa là thời gian tăng dần, `firstEntry()` giúp xem mốc cũ nhất. Chỉ khi mốc đó vượt điều kiện hết hạn mới quyết định poll nó. Bài toán này cần phân biệt “xem để kiểm tra” và “xóa”.
+If the key is an ascending timestamp, `firstEntry()` lets you inspect the oldest timestamp. Only when that timestamp exceeds the expiration condition do you decide to poll it. This problem requires distinguishing "peek to check" from "remove".
 
-Trong môi trường một luồng sở hữu dữ liệu, có thể phối hợp hai bước theo quy tắc ứng dụng. Với nhiều luồng sửa dữ liệu, ánh xạ đầu có thể đổi giữa lúc xem và lúc poll; không mặc định hai bước chọn cùng một công việc.
+In a single-threaded environment owning the data, the two steps can be coordinated by application rules. With multiple threads modifying the data, the first mapping can change between peeking and polling; do not assume both steps pick the same job.
 
-### 8.3. Giới hạn dung lượng theo thứ tự
+### 8.3. Order-Based Capacity Limit
 
-Một bộ lưu nhỏ có thể thêm dữ liệu rồi loại đầu nhỏ nhất hoặc lớn nhất khi vượt dung lượng. Tuy nhiên, đó là chính sách loại theo **khóa**, không phải tự động là LRU hoặc loại theo thời gian dùng gần nhất. Muốn LRU, dữ liệu phải có mô hình theo dõi lần truy cập phù hợp.
+A small store can add data and then evict the smallest or largest end when capacity is exceeded. However, that is an eviction policy by **key**, not automatically LRU or eviction by most recent use. To get LRU, the data must have a model that tracks accesses appropriately.
 
-## 9. Chi phí và phối hợp thao tác
+## 9. Cost and Operation Coordination
 
-Với `TreeMap` dựa trên cây cân bằng, tìm các đầu và xóa một đầu có chi phí O(log n) trong trường hợp xấu nhất. Lặp poll cho đến khi xóa n ánh xạ có chi phí O(n log n). Nếu mục tiêu chỉ đọc hết theo thứ tự, duyệt iterator trên cây có thời gian O(n) và không xóa dữ liệu.
+With a balanced-tree-based `TreeMap`, finding the endpoints and removing an endpoint cost O(log n) in the worst case. Repeatedly polling until n mappings are removed costs O(n log n). If the goal is merely to read everything in order, iterating with a tree iterator takes O(n) time and does not delete data.
 
-`NavigableMap` là giao diện, không áp đặt một cấu trúc bên trong hay cùng mức hiệu năng cho mọi cách cài đặt. Chi phí comparator cũng có thể ảnh hưởng thời gian thực tế.
+`NavigableMap` is an interface and does not impose one internal structure or identical performance across all implementations. Comparator cost can also affect actual running time.
 
-`TreeMap` không tự đồng bộ truy cập nhiều luồng. Một lời gọi có tên “lấy và xóa” không biến mọi cách cài đặt `NavigableMap` thành một hàng đợi đồng thời an toàn. Nếu có nhiều bên truy cập, cần chọn cấu trúc và hợp đồng đồng thời phù hợp, hoặc bảo vệ toàn bộ chuỗi thao tác cần nhất quán.
+`TreeMap` does not synchronize multi-threaded access. A method named "get and remove" does not turn every `NavigableMap` implementation into a safe concurrent queue. If multiple parties access it, you need an appropriate structure and concurrency contract, or to guard the entire sequence of operations that must remain consistent.
 
-Không dùng `ConcurrentModificationException` như cơ chế phối hợp. Fail-fast của iterator phục vụ phát hiện lỗi theo nỗ lực tốt nhất, không chứng minh rằng một lần poll hoặc một chuỗi xử lý là an toàn.
+Do not use `ConcurrentModificationException` as a coordination mechanism. Iterator fail-fast behavior serves best-effort bug detection; it does not prove that a poll or a processing sequence is safe.
 
-## 10. Lỗi thường gặp và thực hành
+## 10. Common Mistakes and Practice
 
-| Lỗi | Hậu quả hoặc cách sửa |
+| Mistake | Consequence or fix |
 | --- | --- |
-| Gọi `pollFirstEntry` chỉ để xem | Vô tình mất ánh xạ; dùng `firstEntry` |
-| Gọi `firstEntry` liên tục để tiêu thụ | Lặp lại mãi một ánh xạ |
-| Đọc `getValue` trước khi kiểm tra null | Lỗi khi map hoặc góc nhìn rỗng |
-| Coi value null là map rỗng | Kiểm tra chính entry |
-| Nghĩ đầu là phần tử thêm sớm nhất | Đọc thứ tự comparator của khóa |
-| Coi entry là tay nắm cập nhật | Cập nhật qua map theo hợp đồng |
-| Coi ảnh chụp entry là sao chép sâu | Đối tượng V mutable vẫn có thể được chia sẻ |
-| Poll trên góc nhìn và nghĩ map gốc giữ nguyên | Các góc nhìn liên kết cùng dữ liệu |
-| Dùng mức ưu tiên làm khóa duy nhất cho nhiều job | Một lần put có thể thay job trước |
-| Cho rằng poll xong là xử lý đã thành công | Phân biệt lấy khỏi bộ nhớ và hoàn tất nghiệp vụ |
+| Calling `pollFirstEntry` just to peek | Accidentally loses the mapping; use `firstEntry` |
+| Calling `firstEntry` in a loop to consume | Loops over the same mapping forever |
+| Reading `getValue` before null check | Errors when the map or view is empty |
+| Treating a null value as an empty map | Check the entry itself |
+| Thinking first is the earliest inserted element | Check the key comparator order |
+| Treating an entry as an update handle | Update through the map per its contract |
+| Treating an entry snapshot as a deep copy | Mutable V objects can still be shared |
+| Polling on a view and thinking the backing map stays unchanged | Views share the same backing data |
+| Using priority as the sole key for multiple jobs | One put can replace the previous job |
+| Assuming polling means processing succeeded | Distinguish removing from memory from completing business work |
 
-Bài tập tự kiểm chứng:
+Self-check exercises:
 
-1. Tạo map `{2=A, 5=B}`. Gọi first/last nhiều lần và kiểm tra kích thước vẫn là 2. Sau một `pollFirstEntry`, chỉ còn khóa 5.
-2. Với map một ánh xạ, gọi `pollLastEntry`, rồi gọi cả bốn phương thức. Sau lần poll đầu, mọi kết quả Entry phải là null.
-3. Tạo góc nhìn đảo của map `{1=A, 2=B, 3=C}`, poll đầu góc nhìn. Khóa bị xóa khỏi map gốc phải là 3.
-4. Tạo cửa sổ nhận đoạn `[2, 4)` trên map có các khóa 1, 2, 3, 4. Poll cửa sổ đến rỗng; map gốc phải còn 1 và 4.
-5. Lưu entry đầu, thay value tại khóa đó bằng `put`, rồi so entry cũ với entry mới. Thử riêng V là một đối tượng mutable và giải thích khác biệt.
-6. Thử thêm hai job cùng khóa ưu tiên. Xác minh dữ liệu bị thay, rồi đề xuất khóa ghép hoặc cách nhóm dữ liệu để giữ đủ job.
+1. Create map `{2=A, 5=B}`. Call first/last multiple times and check that size remains 2. After one `pollFirstEntry`, only key 5 should remain.
+2. With a single-mapping map, call `pollLastEntry`, then call all four methods. After the first poll, every Entry result must be null.
+3. Create a reversed view of `{1=A, 2=B, 3=C}` and poll the first entry of the view. The key removed from the backing map must be 3.
+4. Create a window accepting `[2, 4)` on a map with keys 1, 2, 3, 4. Poll the window until empty; the backing map must still contain 1 and 4.
+5. Save the first entry, replace the value at that key with `put`, then compare the old entry with the new entry. Separately try V as a mutable object and explain the difference.
+6. Try inserting two jobs with the same priority key. Verify that data is replaced, then propose a composite key or a grouping approach to keep all jobs.
 
-Trước khi gọi các phương thức ở hai đầu, hãy chốt thứ tự khóa, phạm vi góc nhìn và việc chỉ xem hay thực sự tiêu thụ dữ liệu. Đó là ba quyết định làm rõ ý nghĩa của `firstEntry`, `lastEntry` và các thao tác poll.
+Before calling the endpoint methods, confirm the key ordering, the view scope, and whether you are only peeking or actually consuming data. Those are the three decisions that clarify the meaning of `firstEntry`, `lastEntry`, and poll operations.

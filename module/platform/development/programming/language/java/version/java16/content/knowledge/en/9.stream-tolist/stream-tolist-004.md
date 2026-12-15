@@ -1,33 +1,33 @@
-# Phần tử mutable vẫn có thể thay đổi bên trong danh sách unmodifiable
+# Mutable Elements Can Still Change Inside an Unmodifiable List
 
-`Stream.toList()` trả về một `List` không sửa đổi được (*unmodifiable list*), nhưng điều đó chỉ bảo vệ cấu trúc của danh sách. Nếu phần tử là object mutable, trạng thái bên trong object vẫn có thể thay đổi thông qua tham chiếu lấy từ danh sách hoặc một tham chiếu khác đang trỏ tới cùng object.
+`Stream.toList()` returns an *unmodifiable list*, but that only protects the structure of the list. If an element is a mutable object, the internal state of that object can still be changed through a reference retrieved from the list or another reference pointing to the same object.
 
-Vì vậy, cần phân biệt hai việc: thay đổi danh sách, chẳng hạn thêm hoặc thay phần tử, và thay đổi object đang được danh sách tham chiếu. `toList()` ngăn việc thứ nhất; nó không tự thực hiện deep copy hoặc biến các phần tử thành immutable.
+Therefore, distinguish between two things: modifying the list—such as adding or replacing elements—and modifying an object referenced by the list. `toList()` prevents the former; it does not automatically perform a deep copy or turn elements into immutable objects.
 
-## 1. Danh sách không sửa đổi được không làm phần tử bất biến
+## 1. An unmodifiable list does not make elements immutable
 
-Ví dụ đơn giản với `StringBuilder`:
+A simple example with `StringBuilder`:
 
 ```java
 import java.util.List;
 import java.util.stream.Stream;
 
-StringBuilder message = new StringBuilder("Xin chào");
+StringBuilder message = new StringBuilder("Hello");
 List<StringBuilder> messages = Stream.of(message).toList();
 
 messages.get(0).append(" Java");
-System.out.println(messages.get(0)); // Xin chào Java
+System.out.println(messages.get(0)); // Hello Java
 
-messages.add(new StringBuilder("Khác")); // UnsupportedOperationException
+messages.add(new StringBuilder("Other")); // UnsupportedOperationException
 ```
 
-Lời gọi `append()` thay đổi object `StringBuilder` mà phần tử số 0 đang tham chiếu tới. Danh sách vẫn chứa đúng một phần tử, ở đúng vị trí cũ. Ngược lại, `add()` cố thay đổi cấu trúc danh sách nên bị từ chối.
+Calling `append()` modifies the `StringBuilder` object referenced by element 0. The list still contains the exact same single element in the exact same position. In contrast, `add()` attempts to change the list structure and is rejected.
 
-Có thể hiểu đây là tính không sửa đổi ở mức cấu trúc (*shallow unmodifiable*): danh sách không cho phép thay đổi các tham chiếu phần tử được lưu trong nó, nhưng không kiểm soát mọi trạng thái có thể truy cập từ các tham chiếu ấy.
+You can think of this as structural unmodifiability (*shallow unmodifiable*): the list prevents changing the element references stored inside it, but it does not control any state reachable through those references.
 
-## 2. Thay đổi qua tham chiếu bên ngoài (aliasing)
+## 2. Modification via an external reference (aliasing)
 
-Một object có thể được tham chiếu từ nhiều biến. `toList()` không tự nhân bản object khi thu thập stream; nếu pipeline phát ra một tham chiếu tới object, danh sách kết quả giữ phần tử đó. Các đoạn mã dùng cùng tham chiếu sẽ quan sát được trạng thái đã sửa trong cùng luồng thực thi; giữa nhiều luồng còn phải bảo đảm visibility và đồng bộ hóa phù hợp.
+An object can be referenced by multiple variables. `toList()` does not automatically clone objects when collecting a stream; if the pipeline emits a reference to an object, the resulting list holds that element. Code sharing the same reference will observe the modified state within the same thread of execution; across multiple threads, proper visibility and synchronization must also be ensured.
 
 ```java
 import java.util.List;
@@ -41,22 +41,22 @@ status.replace(0, status.length(), "Completed");
 System.out.println(result.get(0)); // Completed
 ```
 
-Thay đổi được thực hiện qua biến `status`, nhưng có thể quan sát qua `result.get(0)` vì cả hai cùng trỏ tới một object.
+The modification is made through the `status` variable, yet it is observable via `result.get(0)` because both point to the same object.
 
-Điều ngược lại cũng đúng: nếu lấy phần tử từ danh sách rồi sửa object, biến bên ngoài cũng nhìn thấy thay đổi:
+The reverse is also true: if you retrieve an element from the list and modify the object, the external variable also sees the change:
 
 ```java
 result.get(0).append("!");
 System.out.println(status); // Completed!
 ```
 
-Đây là hành vi bình thường của mô hình tham chiếu trong Java. Tính unmodifiable của collection không thay đổi quy tắc aliasing này.
+This is normal behavior of Java's reference model. A collection being unmodifiable does not alter these aliasing rules.
 
-## 3. Mảng và collection lồng nhau cũng có thể mutable
+## 3. Nested arrays and collections can also be mutable
 
-Phần tử không nhất thiết phải là một class có setter. Mảng và collection đều có thể thay đổi trạng thái sau khi được đưa vào danh sách.
+An element does not have to be a class with setters. Arrays and collections can both change state after being placed into the list.
 
-**Mảng:**
+**Arrays:**
 
 ```java
 import java.util.List;
@@ -65,15 +65,15 @@ import java.util.stream.Stream;
 byte[] payload = { 10, 20, 30 };
 List<byte[]> packets = Stream.of(payload).toList();
 
-packets.get(0)[1] = 99; // Hợp lệ: sửa nội dung mảng
+packets.get(0)[1] = 99; // Valid: modifies array contents
 System.out.println(packets.get(0)[1]); // 99
 
 packets.set(0, new byte[] { 1, 2 }); // UnsupportedOperationException
 ```
 
-Danh sách không cho thay mảng được lưu tại vị trí 0, nhưng không ngăn ghi vào một ô của chính mảng đó.
+The list prevents replacing the array stored at index 0, but it does not prevent writing to a slot inside that array.
 
-**Collection lồng nhau:**
+**Nested collections:**
 
 ```java
 import java.util.ArrayList;
@@ -83,19 +83,19 @@ import java.util.stream.Stream;
 List<String> tags = new ArrayList<>(List.of("java", "stream"));
 List<List<String>> groups = Stream.of(tags).toList();
 
-groups.get(0).add("java16"); // Hợp lệ: List bên trong mutable
+groups.get(0).add("java16"); // Valid: inner List is mutable
 System.out.println(groups); // [[java, stream, java16]]
 
 groups.add(new ArrayList<>()); // UnsupportedOperationException
 ```
 
-Ở đây có hai lớp cấu trúc: danh sách ngoài không sửa đổi được, còn `tags` là `ArrayList` mutable. Nếu phần tử của collection ngoài là một collection khác, phải xác định riêng hợp đồng của từng lớp lồng nhau.
+Here there are two structural layers: the outer list is unmodifiable, while `tags` is a mutable `ArrayList`. If elements of an outer collection are themselves collections, you must determine the contract for each nested layer separately.
 
-## 4. Record cũng chỉ bất biến nông
+## 4. Records are also only shallowly immutable
 
-Record rất hữu ích để biểu diễn dữ liệu, nhưng các component của record không tự được deep copy. Trường được sinh ra là `final`, nghĩa là không thể gán lại tham chiếu component sau khi khởi tạo; object mà tham chiếu đó trỏ tới vẫn có thể mutable.
+Records are very useful for representing data, but record components are not automatically deep-copied. The generated fields are `final`, meaning the component reference cannot be reassigned after construction; the object that reference points to can still be mutable.
 
-Ví dụ, record sau chứa một `List` mutable:
+For example, the following record contains a mutable `List`:
 
 ```java
 import java.util.ArrayList;
@@ -108,17 +108,17 @@ List<String> members = new ArrayList<>(List.of("An", "Bình"));
 Team team = new Team("Platform", members);
 List<Team> teams = Stream.of(team).toList();
 
-teams.get(0).members().add("Chi"); // Hợp lệ
+teams.get(0).members().add("Chi"); // Valid
 System.out.println(teams.get(0).members()); // [An, Bình, Chi]
 
 teams.set(0, new Team("Other", List.of())); // UnsupportedOperationException
 ```
 
-`teams` không cho thay record ở vị trí 0. Tuy nhiên, accessor `members()` trả về chính tham chiếu tới danh sách mutable được truyền vào constructor, nên người gọi có thể sửa danh sách component.
+`teams` does not allow replacing the record at index 0. However, the `members()` accessor returns the exact reference to the mutable list passed into the constructor, so callers can modify the component list.
 
-### Bảo vệ component collection bằng defensive copy
+### Protecting collection components with a defensive copy
 
-Nếu component chỉ cần chứa các giá trị immutable như `String`, record có thể sao chép collection đầu vào thành một danh sách không sửa đổi được trong compact constructor:
+If a component only needs to hold immutable values such as `String`, the record can copy the input collection into an unmodifiable list in its compact constructor:
 
 ```java
 import java.util.List;
@@ -130,20 +130,20 @@ record Team(String name, List<String> members) {
 }
 ```
 
-`List.copyOf()` trả về một danh sách không sửa đổi được và từ chối phần tử `null`; implementation có thể tái sử dụng một danh sách đã không sửa đổi được. Vì `String` là immutable, ví dụ này bảo vệ cả cấu trúc component lẫn các giá trị tên thành viên. Nếu component chứa object mutable, `List.copyOf()` chỉ bảo vệ cấu trúc danh sách; các object bên trong vẫn cần được sao chép hoặc thiết kế immutable riêng.
+`List.copyOf()` returns an unmodifiable list and rejects `null` elements; the implementation may reuse an already unmodifiable list. Since `String` is immutable, this example protects both the component's structure and the member name values. If the component contains mutable objects, `List.copyOf()` only protects the list structure; the objects inside still need to be copied or designed as immutable separately.
 
-## 5. Phân biệt sao chép nông và sao chép sâu
+## 5. Distinguishing shallow copy and deep copy
 
-Khi cần tách kết quả khỏi dữ liệu nguồn, hãy xác định cần sao chép đến mức nào:
+When you need to decouple results from source data, determine how deep the copy needs to be:
 
-| Cách làm | Cấu trúc danh sách mới | Object phần tử | Khi phù hợp |
+| Approach | New list structure | Element objects | When appropriate |
 | --- | --- | --- | --- |
-| `stream.toList()` | Kết quả không sửa đổi được | Giữ các object mà stream phát ra; không deep copy | Khi cần kết quả danh sách để đọc. |
-| `new ArrayList<>(result)` | Mutable và độc lập về cấu trúc | Vẫn dùng các tham chiếu phần tử cũ | Khi chỉ cần thêm, xóa hoặc sắp xếp danh sách. |
-| `List.copyOf(result)` | Không sửa đổi được | Vẫn dùng các tham chiếu phần tử cũ | Khi cần một cấu trúc danh sách không sửa đổi được từ collection đầu vào. |
-| Sao chép từng phần tử | Tùy collection được tạo | Tạo object khác theo logic sao chép | Khi cần tách trạng thái mutable của phần tử khỏi nguồn. |
+| `stream.toList()` | Unmodifiable result | Keeps the objects emitted by the stream; no deep copy | When you need a list result for reading. |
+| `new ArrayList<>(result)` | Mutable and structurally independent | Still uses the existing element references | When you only need to add, remove, or sort the list. |
+| `List.copyOf(result)` | Unmodifiable | Still uses the existing element references | When you need an unmodifiable list structure from an input collection. |
+| Copying each element | Depends on the created collection | Creates distinct objects according to copying logic | When you need to isolate mutable element state from the source. |
 
-Ví dụ, tạo snapshot chỉ chứa giá trị immutable thay vì chia sẻ object mutable:
+For example, creating snapshots containing only immutable values instead of sharing mutable objects:
 
 ```java
 import java.math.BigDecimal;
@@ -174,11 +174,11 @@ class SnapshotExample {
 }
 ```
 
-`ProductSnapshot` chỉ giữ `String` và `BigDecimal`, đều là kiểu immutable. Danh sách kết quả không sửa đổi được, và snapshot không chia sẻ object `MutableProduct` với nguồn. Nếu dùng một kiểu phần tử mutable khác, cần viết logic sao chép phù hợp thay vì chỉ sao chép collection.
+`ProductSnapshot` holds only `String` and `BigDecimal`, both of which are immutable types. The resulting list is unmodifiable, and the snapshot does not share `MutableProduct` objects with the source. If another mutable element type is used, you must write appropriate copying logic instead of merely copying the collection.
 
-## 6. Tạo kết quả có cấu trúc lồng nhau không sửa đổi được
+## 6. Creating results with nested unmodifiable structures
 
-Nếu dữ liệu gồm nhiều danh sách con và các phần tử là immutable, có thể bảo vệ từng cấp bằng cách sao chép mỗi danh sách con trước, rồi thu danh sách ngoài bằng `toList()`:
+If the data consists of multiple sublists and the elements are immutable, you can protect each level by copying each sublist first, then collecting the outer list with `toList()`:
 
 ```java
 import java.util.List;
@@ -194,9 +194,9 @@ List<List<String>> groupedValues = source.values().stream()
     .toList();
 ```
 
-Trong ví dụ này, các giá trị phần tử là `String` immutable, danh sách con từ `List.copyOf()` không sửa đổi được và danh sách ngoài từ `toList()` cũng không sửa đổi được. Nếu các phần tử con là object mutable, phải sao chép hoặc chuyển đổi chúng thành giá trị immutable ở bước `map`.
+In this example, the element values are immutable `String` instances, the sublists from `List.copyOf()` are unmodifiable, and the outer list from `toList()` is also unmodifiable. If the inner elements are mutable objects, you must copy or transform them into immutable values in the `map` step.
 
-Với mảng, cần clone nội dung nếu muốn tách mảng khỏi nguồn:
+With arrays, you need to clone the contents if you want to isolate the array from the source:
 
 ```java
 import java.util.List;
@@ -211,11 +211,11 @@ List<byte[]> copiedPackets = sourcePackets.stream()
     .toList();
 ```
 
-`clone()` ở đây tạo mảng `byte[]` mới và sao chép các giá trị byte. Nếu mảng chứa tham chiếu tới object mutable, clone mảng vẫn chỉ là sao chép nông các phần tử bên trong.
+Here `clone()` creates a new `byte[]` array and copies the byte values. If the array contains references to mutable objects, cloning the array is still only a shallow copy of the elements inside.
 
-## 7. Rủi ro khi chia sẻ danh sách giữa nhiều luồng
+## 7. Risks when sharing lists across multiple threads
 
-Một danh sách unmodifiable không tự động làm cho các object bên trong thread-safe. Nếu nhiều luồng cùng truy cập một phần tử mutable, vẫn có thể xảy ra race condition khi một luồng ghi và luồng khác đọc hoặc ghi đồng thời.
+An unmodifiable list does not automatically make the objects inside it thread-safe. If multiple threads access a mutable element simultaneously, race conditions can still occur when one thread writes while another reads or writes concurrently.
 
 ```java
 import java.util.List;
@@ -225,24 +225,24 @@ import java.util.stream.Stream;
 AtomicInteger counter = new AtomicInteger(0);
 List<AtomicInteger> counters = Stream.of(counter).toList();
 
-counters.get(0).incrementAndGet(); // Hợp lệ; AtomicInteger hỗ trợ cập nhật nguyên tử
+counters.get(0).incrementAndGet(); // Valid; AtomicInteger supports atomic updates
 ```
 
-`AtomicInteger` được dùng ở đây vì bản thân nó cung cấp thao tác cập nhật nguyên tử. Nếu thay bằng một object mutable thông thường, cần đồng bộ hóa hoặc dùng cơ chế concurrency phù hợp cho object đó. Việc danh sách không sửa đổi được chỉ bảo vệ quan hệ phần tử của list, không thay thế thiết kế thread-safety.
+`AtomicInteger` is used here because it provides atomic update operations itself. If replaced by an ordinary mutable object, you need synchronization or an appropriate concurrency mechanism for that object. The list being unmodifiable only protects the list's element structure; it does not replace thread-safety design.
 
-## 8. Checklist khi thiết kế danh sách kết quả
+## 8. Checklist when designing list results
 
-- Xác định phần tử là immutable hay mutable; đừng suy ra từ việc list unmodifiable.
-- Kiểm tra có tham chiếu bên ngoài nào cùng trỏ tới object phần tử không.
-- Với mảng hoặc collection lồng nhau, xác định hợp đồng sửa đổi ở từng cấp.
-- Record có component mutable cần defensive copy hoặc chuyển component thành kiểu immutable.
-- Dùng `List.copyOf()` để bảo vệ cấu trúc component khi các phần tử phù hợp; nhớ đây là shallow copy.
-- Nếu cần snapshot độc lập, tạo object phần tử mới hoặc sao chép sâu theo đúng mô hình dữ liệu.
-- Khi chia sẻ giữa nhiều thread, đánh giá thread-safety của object phần tử riêng biệt.
+- Determine whether elements are immutable or mutable; do not infer this from the list being unmodifiable.
+- Check whether any external references also point to the element objects.
+- For nested arrays or collections, determine the mutability contract at each level.
+- Records with mutable components need defensive copies or conversion of components to immutable types.
+- Use `List.copyOf()` to protect component structure when elements are suitable; remember this is a shallow copy.
+- If an independent snapshot is needed, create new element objects or deep-copy according to the data model.
+- When sharing across multiple threads, evaluate the thread-safety of element objects separately.
 
-`Stream.toList()` bảo vệ cấu trúc danh sách kết quả. Muốn dữ liệu thực sự ổn định, cần thiết kế cả object phần tử, component lồng nhau và quyền chia sẻ tham chiếu. Hãy quyết định rõ cần một danh sách không sửa đổi được, một snapshot độc lập hay một mô hình dữ liệu immutable sâu; mỗi mục tiêu cần cách xây dựng khác nhau.
+`Stream.toList()` protects the structure of the resulting list. For data to be genuinely stable, you must design the element objects, nested components, and reference-sharing rules as well. Decide clearly whether you need an unmodifiable list, an independent snapshot, or a deeply immutable data model; each goal requires a different construction approach.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [List.copyOf() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection))

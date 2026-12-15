@@ -1,31 +1,31 @@
-# StAX nâng cao: XMLOutputFactory, XMLStreamWriter và XMLEventWriter
+# Advanced StAX: XMLOutputFactory, XMLStreamWriter, and XMLEventWriter
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **StAX (Streaming API for XML)**, chúng ta có thể đọc XML theo cơ chế kéo (pull) bằng `XMLStreamReader` hoặc `XMLEventReader`. Ở chiều ngược lại, ứng dụng có thể **tạo XML theo luồng** bằng hai mô hình ghi:
+In **StAX (Streaming API for XML)**, we can read XML via a pull mechanism using `XMLStreamReader` or `XMLEventReader`. In the reverse direction, an application can **stream XML output** using two writing models:
 
-- **`XMLStreamWriter`**: writer dạng **cursor**. Gọi lần lượt `writeStartDocument`, `writeStartElement`, `writeAttribute`, `writeCharacters`, `writeEndElement`, `writeEndDocument` để sinh XML.
-- **`XMLEventWriter`**: writer dạng **event**. Tạo những đối tượng sự kiện XML bằng `XMLEventFactory`, sau đó gửi từng sự kiện vào writer qua `add(XMLEvent)` hoặc copy một `XMLEventReader` bằng `add(XMLEventReader)`.
-- **`XMLOutputFactory`**: factory tạo **cả hai loại writer**, lựa chọn đích `OutputStream`, `Writer` hoặc một số kiểu JAXP `Result` được triển khai hỗ trợ, đồng thời cấu hình **namespace repairing**.
+- **`XMLStreamWriter`**: a **cursor**-based writer. Call `writeStartDocument`, `writeStartElement`, `writeAttribute`, `writeCharacters`, `writeEndElement`, and `writeEndDocument` sequentially to generate XML.
+- **`XMLEventWriter`**: an **event**-based writer. Construct XML event objects using `XMLEventFactory`, then push each event into the writer via `add(XMLEvent)` or copy an `XMLEventReader` via `add(XMLEventReader)`.
+- **`XMLOutputFactory`**: the factory that creates **both writer types**, selects the destination `OutputStream`, `Writer`, or supported JAXP `Result` types, and configures **namespace repairing**.
 
-Bài này thuộc nhóm **StAX nâng cao**, đi sâu vào cách sinh XML **đúng cấu trúc, namespace, escaping, encoding và vòng đời tài nguyên**. Sau khi học, bạn có thể:
+This article belongs to **Advanced StAX**, diving deep into generating XML with **proper structure, namespaces, escaping, encoding, and resource lifecycle**. After studying it, you will be able to:
 
-1. Giải thích vai trò của `XMLOutputFactory`, `XMLStreamWriter`, `XMLEventWriter`, `XMLEventFactory` và phân biệt chúng với parser `XMLInputFactory`.
-2. Tạo XML bằng cursor writer từ đầu đến cuối, với **XML declaration, root, child elements, attributes, text, empty elements và end tags**.
-3. Tạo cùng thông tin bằng event writer, hiểu **event objects, `add`, `flush`, `close`** và việc copy event stream.
-4. Cấu hình **`XMLOutputFactory.IS_REPAIRING_NAMESPACES`**, nắm rõ giá trị mặc định và cách khai báo prefix/URI tường minh.
-5. Phân biệt **escape character data**, **escape attribute value**, **CDATA**, **XML comments**, **processing instructions** và những trường hợp writer không tự kiểm tra XML well-formedness.
-6. Chọn `OutputStream` hay `Writer` để **XML declaration encoding khớp bytes thực tế**.
-7. Không nhầm **`flush()`** với **`close()`**, không dựa vào `close()` của writer để đóng luôn stream do caller sở hữu.
-8. Biết rằng **việc writer escape text không đồng nghĩa parser XML của bạn an toàn trước XXE**; cấu hình an toàn ở phía input.
-9. Chạy một chương trình **Java 17+ độc lập**, so sánh kết quả semantic của cả hai writers bằng `XMLStreamReader`, kiểm tra namespace repair và dữ liệu tiếng Việt/emoji.
-10. Thiết kế ứng dụng streaming XML có **giới hạn tài nguyên, atomic file output, exception handling và integration tests**.
+1. Explain the roles of `XMLOutputFactory`, `XMLStreamWriter`, `XMLEventWriter`, and `XMLEventFactory`, and distinguish them from the `XMLInputFactory` parser.
+2. Build XML from start to finish with a cursor writer, including **XML declaration, root, child elements, attributes, text, empty elements, and end tags**.
+3. Build the same data with an event writer, understanding **event objects, `add`, `flush`, `close`**, and copying an event stream.
+4. Configure **`XMLOutputFactory.IS_REPAIRING_NAMESPACES`**, understanding its default value and explicit prefix/URI declarations.
+5. Distinguish **character data escaping**, **attribute value escaping**, **CDATA**, **XML comments**, **processing instructions**, and cases where the writer does not automatically verify XML well-formedness.
+6. Choose between `OutputStream` and `Writer` so that the **XML declaration encoding matches the actual bytes**.
+7. Avoid confusing **`flush()`** with **`close()`**, and avoid relying on the writer's `close()` to close a caller-owned stream.
+8. Recognize that **writer text escaping does not mean your XML parser is safe against XXE**; configure security on the input side.
+9. Run a **standalone Java 17+** program that compares the semantic output of both writers using `XMLStreamReader`, verifying namespace repair as well as Vietnamese/emoji data.
+10. Design streaming XML applications with **resource limits, atomic file output, exception handling, and integration tests**.
 
-**Giới hạn phiên bản:** Những API này thuộc module chuẩn `java.xml`, hiện vẫn được hỗ trợ trong **Java 17** và **Java SE 26**. Ví dụ hoàn chỉnh được **biên dịch với `javac --release 17` và chạy trên OpenJDK 24.0.2**. Chỉ sử dụng kiến thức còn áp dụng hiện nay.
+**Version scope:** These APIs belong to the standard `java.xml` module, still supported in **Java 17** and **Java SE 26**. The complete example was **compiled with `javac --release 17` and executed on OpenJDK 24.0.2**. Only currently applicable knowledge is used.
 
-## 1. Kiến trúc đầu ra của StAX
+## 1. StAX Output Architecture
 
-Một luồng dữ liệu Java có thể được serialize thành tài liệu XML theo hai cách:
+A stream of Java data can be serialized into an XML document in two ways:
 
 ~~~text
                          XMLOutputFactory
@@ -37,7 +37,7 @@ Một luồng dữ liệu Java có thể được serialize thành tài liệu X
        (cursor-based)                        (event-based)
                 │                                   ▲
   writeStartElement, writeCharacters,       XMLEventFactory
-  writeAttribute, writeEndElement           tạo StartElement,
+  writeAttribute, writeEndElement           creates StartElement,
                 │                           Characters, EndElement...
                 │                                   │
                 └─────────────────┬─────────────────┘
@@ -48,44 +48,44 @@ Một luồng dữ liệu Java có thể được serialize thành tài liệu X
                           XML serialized output
 ~~~
 
-Điều quan trọng là `XMLOutputFactory` **không tự tạo XML document khi bạn khởi tạo factory**. Bạn phải gọi phương thức `createXMLStreamWriter(...)` hoặc `createXMLEventWriter(...)`, sau đó **chủ động ghi đúng chuỗi các sự kiện/thẻ**.
+Crucially, `XMLOutputFactory` **does not automatically create an XML document when you instantiate the factory**. You must call `createXMLStreamWriter(...)` or `createXMLEventWriter(...)` and then **explicitly write the proper sequence of events/tags**.
 
-Phần lớn StAX writers **không thực hiện đầy đủ kiểm tra XML well-formedness cho input API**. Việc một đoạn code không ném exception khi gọi `writeStartElement` không chứng minh tài liệu thành phẩm hợp lệ. Cần xây dựng cấu trúc đúng và, với XML quan trọng, **parse lại đầu ra trong test**.
+Most StAX writers **do not perform full XML well-formedness checks on API inputs**. Just because calling `writeStartElement` does not throw an exception does not prove the resulting document is valid. You must construct valid structure and, for important XML, **re-parse the output in tests**.
 
-### 1.1. Những classes cần nhớ
+### 1.1. Classes to Remember
 
-| API | Package | Trách nhiệm |
+| API | Package | Responsibility |
 | --- | --- | --- |
-| `XMLOutputFactory` | `javax.xml.stream` | Tạo và cấu hình XML output writers |
-| `XMLStreamWriter` | `javax.xml.stream` | Ghi XML theo từng lệnh cursor |
-| `XMLEventWriter` | `javax.xml.stream` | Ghi XML bằng các đối tượng event |
-| `XMLEventFactory` | `javax.xml.stream` | Tạo `StartElement`, `EndElement`, `Characters`, `Attribute`, `Namespace`... |
-| `XMLEvent` | `javax.xml.stream.events` | Interface gốc của XML event |
-| `QName` | `javax.xml.namespace` | Tên mở rộng `namespace URI + local name + prefix` |
-| `XMLInputFactory` | `javax.xml.stream` | Tạo readers để parse/đọc XML |
-| `XMLStreamReader` | `javax.xml.stream` | Đọc XML bằng cursor, hữu ích để kiểm thử output |
-| `XMLEventReader` | `javax.xml.stream` | Đọc XML theo event objects, có thể feed sang XMLEventWriter |
+| `XMLOutputFactory` | `javax.xml.stream` | Creates and configures XML output writers |
+| `XMLStreamWriter` | `javax.xml.stream` | Writes XML via cursor commands |
+| `XMLEventWriter` | `javax.xml.stream` | Writes XML via event objects |
+| `XMLEventFactory` | `javax.xml.stream` | Creates `StartElement`, `EndElement`, `Characters`, `Attribute`, `Namespace`, etc. |
+| `XMLEvent` | `javax.xml.stream.events` | Root interface of XML events |
+| `QName` | `javax.xml.namespace` | Expanded name `namespace URI + local name + prefix` |
+| `XMLInputFactory` | `javax.xml.stream` | Creates readers to parse/read XML |
+| `XMLStreamReader` | `javax.xml.stream` | Reads XML via cursor, useful for testing output |
+| `XMLEventReader` | `javax.xml.stream` | Reads XML as event objects, can feed into `XMLEventWriter` |
 
-**Đừng nhầm `XMLOutputFactory` với `XMLInputFactory`**: output factory quyết định cách **ghi**; input factory kiểm soát cách **parse**, bao gồm những thiết lập quan trọng về DTD/external entities.
+**Do not confuse `XMLOutputFactory` with `XMLInputFactory`**: the output factory controls how XML is **written**; the input factory controls how XML is **parsed**, including critical settings for DTDs/external entities.
 
-### 1.2. Chọn cursor hay event writer?
+### 1.2. Choosing Cursor or Event Writer?
 
-| Nhu cầu | `XMLStreamWriter` | `XMLEventWriter` |
+| Need | `XMLStreamWriter` | `XMLEventWriter` |
 | --- | --- | --- |
-| Tạo XML từ dữ liệu ứng dụng | Rất trực tiếp, ít object events | Tường minh các event types |
-| Ghi root/child/attribute/text | Các methods `write...` | `XMLEventFactory` rồi `add(...)` |
-| Pipeline đã có `XMLEventReader` | Phải tự chuyển event thành lệnh phù hợp | Có `add(XMLEventReader)` |
-| Tùy biến/chèn/xóa events | Duyệt và tự điều khiển | Hợp với event transformations |
-| Bảo đảm well-formedness tuyệt đối | Không | Không |
-| Namespace handling | Factory repairing hoặc khai báo thủ công | Namespace events/context và factory policy |
-| Quản lý tài nguyên | `flush()` và `close()` | `flush()` và `close()` |
-| Đầu ra byte stream/file | Qua factory | Qua factory |
+| Generating XML from application data | Very direct, fewer event objects | Explicit event types |
+| Writing root/child/attribute/text | `write...` methods | `XMLEventFactory` then `add(...)` |
+| Pipeline already having `XMLEventReader` | Must manually translate events into calls | Provides `add(XMLEventReader)` |
+| Customizing/inserting/removing events | Iterate and control manually | Suits event transformations |
+| Guaranteeing absolute well-formedness | No | No |
+| Namespace handling | Factory repairing or manual declarations | Namespace events/context and factory policy |
+| Resource management | `flush()` and `close()` | `flush()` and `close()` |
+| Outputting to byte stream/file | Via factory | Via factory |
 
-Không nên khẳng định một cách luôn **nhanh hơn** hoặc dùng **ít RAM hơn** trên mọi provider. Cursor writer thường ít phải tạo event objects ở application code, nhưng performance thực tế còn phụ thuộc factory implementation, serializer, output sink, XML kích thước và cách ứng dụng buffer.
+Do not claim one is always **faster** or uses **less RAM** across every provider. A cursor writer typically creates fewer event objects in application code, but real-world performance also depends on the factory implementation, serializer, output sink, XML size, and application buffering.
 
-## 2. Tạo XMLOutputFactory
+## 2. Creating XMLOutputFactory
 
-Cách hiện hành:
+Current approach:
 
 ~~~java
 import javax.xml.stream.XMLOutputFactory;
@@ -93,46 +93,46 @@ import javax.xml.stream.XMLOutputFactory;
 XMLOutputFactory factory = XMLOutputFactory.newFactory();
 ~~~
 
-`newFactory()` dùng **JAXP provider lookup mechanism**, nên ứng dụng có thể dùng provider khác nhau theo runtime/classpath/module configuration. `newDefaultFactory()` là cách chọn **implementation mặc định được tích hợp trong JDK**, hữu ích khi bạn muốn tránh lựa chọn provider qua lookup.
+`newFactory()` uses the **JAXP provider lookup mechanism**, so the application may pick up different providers based on runtime/classpath/module configuration. `newDefaultFactory()` selects the **default implementation built into the JDK**, useful when you want to avoid lookup-based provider selection.
 
-Không cần tự dùng những overload **deprecated** của `newInstance(String, ClassLoader)`; hãy dùng `newFactory()` hoặc overload tương ứng hiện hành khi thật sự cần.
+There is no need to use the **deprecated** overloads of `newInstance(String, ClassLoader)`; use `newFactory()` or the corresponding current overload when genuinely needed.
 
-### 2.1. Các cách tạo writer
+### 2.1. Ways to Create Writers
 
 ~~~java
-// Mảnh minh họa: writerSink là java.io.Writer.
+// Illustrative snippet: writerSink is a java.io.Writer.
 XMLStreamWriter cursor = factory.createXMLStreamWriter(writerSink);
 XMLEventWriter events = factory.createXMLEventWriter(writerSink);
 ~~~
 
-Khi ghi bytes, có các overload nhận `OutputStream` và có thể nhận `encoding`:
+When writing bytes, overloads exist that accept an `OutputStream` and optionally an `encoding`:
 
 ~~~java
-// Mảnh minh họa, OutputStream output đã mở.
+// Illustrative snippet, OutputStream output is already open.
 XMLStreamWriter cursor = factory.createXMLStreamWriter(output, "UTF-8");
 
-// Hoặc:
+// Or:
 XMLEventWriter eventWriter = factory.createXMLEventWriter(output, "UTF-8");
 ~~~
 
-**Đừng tạo đồng thời cả hai writers trên cùng một OutputStream rồi ghi xen kẽ**, trừ khi đã có một thiết kế phối hợp rất rõ; hai serializers có state riêng và dễ tạo XML hỏng. Nếu muốn so sánh, ghi **hai tài liệu độc lập vào hai sinks riêng** như demo.
+**Do not create both writers on the same `OutputStream` and write interleaved output**, unless there is a very explicit coordination design; two serializers maintain independent state and easily produce corrupted XML. To compare them, write **two independent documents to two separate sinks** as shown in the demo.
 
-Các overload dùng **JAXP `Result`** như `StreamResult` có thể **không được provider hỗ trợ**. Tài liệu `XMLOutputFactory` đánh dấu các overload tạo writer từ `Result` là tùy chọn; có thể ném `UnsupportedOperationException`.
+Overloads accepting **JAXP `Result`** such as `StreamResult` may **not be supported by a provider**. The `XMLOutputFactory` documentation marks `Result`-based writer creation overloads as optional; they may throw `UnsupportedOperationException`.
 
-### 2.2. Vì sao cấu hình factory trước khi tạo writer?
+### 2.2. Why Configure the Factory Before Creating a Writer?
 
-Factory giữ properties được dùng để tạo các writer tiếp theo. Cấu hình namespace repairing **trước khi gọi `createXMLStreamWriter` hoặc `createXMLEventWriter`**, không kỳ vọng thay đổi property trên factory sẽ retroactively sửa một writer đã tạo.
+The factory holds properties used when creating subsequent writers. Configure namespace repairing **before calling `createXMLStreamWriter` or `createXMLEventWriter`**; do not expect changing a property on the factory to retroactively alter an already-created writer.
 
-`XMLOutputFactory.newFactory()` có thể ném `FactoryConfigurationError` nếu provider không thể khởi tạo. Tùy ứng dụng, đây là lỗi cấu hình/runtime cần báo rõ, không mặc định retry tạo factory vô hạn.
+`XMLOutputFactory.newFactory()` can throw `FactoryConfigurationError` if the provider cannot be initialized. Depending on the application, this is a configuration/runtime error to report clearly, not something to retry creating in an infinite loop.
 
-## 3. XMLStreamWriter: ghi XML theo thứ tự
+## 3. XMLStreamWriter: Writing XML in Order
 
-`XMLStreamWriter` là một **stateful writer**. Bạn phải cân bằng các thẻ mở/đóng, thêm attributes/namespaces đúng thời điểm và kết thúc tài liệu.
+`XMLStreamWriter` is a **stateful writer**. You must balance open/close tags, add attributes/namespaces at the right moment, and properly end the document.
 
-### 3.1. Ví dụ đơn giản
+### 3.1. Simple Example
 
 ~~~java
-// Mảnh minh họa với XMLStreamWriter writer đã tạo.
+// Illustrative snippet with an already-created XMLStreamWriter writer.
 writer.writeStartDocument("UTF-8", "1.0");
 writer.writeStartElement("user");
 writer.writeAttribute("id", "42");
@@ -144,40 +144,40 @@ writer.writeEndDocument();
 writer.flush();
 ~~~
 
-Một dạng output hợp lệ:
+One valid output form:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <user id="42"><name>Đặng &amp; Lan</name></user>
 ~~~
 
-**Output minh họa không cam kết ký tự whitespace, quote style hoặc XML declaration formatting giống mọi provider.** Điều quan trọng là tài liệu XML tương đương về cấu trúc và content.
+**Illustrative output does not guarantee identical whitespace, quote style, or XML declaration formatting across every provider.** What matters is that the XML document is equivalent in structure and content.
 
-### 3.2. Quy tắc thực thi
+### 3.2. Execution Rules
 
-1. **`writeStartDocument(...)`** nếu muốn XML declaration, trước root element.
-2. **`writeStartElement(...)`** để mở root/child.
-3. Ngay sau thẻ mở, có thể **`writeNamespace(...)`** và **`writeAttribute(...)`** khi start tag còn ở trạng thái nhận metadata.
-4. **`writeCharacters(...)`** để ghi **text content**, không phải markup.
-5. Mỗi start element cần end element tương ứng; dùng **`writeEndElement()`**.
-6. Dùng **`writeEmptyElement(...)`** để tạo phần tử rỗng như `<empty/>`.
-7. **`writeEndDocument()`** sau khi document hoàn tất; `flush()` để đẩy buffer.
-8. Luôn **`close()` trong `finally`**, đồng thời đóng underlying stream/Writer ở scope sở hữu tương ứng.
+1. **`writeStartDocument(...)`** if an XML declaration is desired, before the root element.
+2. **`writeStartElement(...)`** to open the root/child.
+3. Immediately after the opening tag, you may call **`writeNamespace(...)`** and **`writeAttribute(...)`** while the start tag is still accepting metadata.
+4. **`writeCharacters(...)`** to write **text content**, not markup.
+5. Every start element needs a matching end element; use **`writeEndElement()`**.
+6. Use **`writeEmptyElement(...)`** to create an empty element like `<empty/>`.
+7. **`writeEndDocument()`** once the document is complete; `flush()` to push buffered data.
+8. Always **`close()` in `finally`**, while also closing the underlying stream/`Writer` in its owning scope.
 
-`writeEndElement()` đóng **phần tử gần nhất trong stack của writer**. Nó không nhận name nên phải đảm bảo thứ tự đúng. `writeEndDocument()` có thể đóng những start tags còn đang mở theo contract, nhưng **đừng dùng nó để che một lỗi ghép thẻ**. Hãy chủ động cân bằng root/children và parse lại tài liệu trong test.
+`writeEndElement()` closes the **most recently opened element on the writer's stack**. It takes no name argument, so proper ordering must be maintained. `writeEndDocument()` may close remaining open start tags per contract, but **never use it to mask a tag-matching bug**. Balance root/children proactively and re-parse the document in tests.
 
-### 3.3. `writeEmptyElement` không phải `writeEndElement`
+### 3.3. `writeEmptyElement` Is Not `writeEndElement`
 
 ~~~java
-// Mảnh minh họa, writer đang ở bên trong root.
+// Illustrative snippet, writer is inside root.
 writer.writeEmptyElement("empty");
-// Tạo một empty element.
-// Không tiếp tục gọi writeEndElement() chỉ để đóng empty một lần nữa.
+// Creates an empty element.
+// Do not follow with writeEndElement() thinking it closes the empty element again.
 ~~~
 
-Nếu gọi thêm `writeEndElement()` với suy nghĩ nó đóng empty element vừa ghi, bạn có thể đóng nhầm **parent**. Empty element không được đưa vào stack mở như một `writeStartElement` chưa đóng.
+If you also call `writeEndElement()` thinking it closes the empty element you just wrote, you may accidentally close the **parent**. An empty element is not pushed onto the open-element stack like an unclosed `writeStartElement`.
 
-### 3.4. Attributes phải được ghi ở đúng trạng thái
+### 3.4. Attributes Must Be Written in the Right State
 
 ~~~java
 writer.writeStartElement("account");
@@ -186,73 +186,73 @@ writer.writeCharacters("Nội dung");
 writer.writeEndElement();
 ~~~
 
-Nếu ghi characters trước rồi cố thêm attribute sau, start tag đã hoàn thành; writer có thể ném `IllegalStateException` hoặc `XMLStreamException` tùy điều kiện/provider. Attribute luôn phải nằm trong **start tag** của phần tử, không phải trong text.
+If you write characters first and then try to add an attribute afterwards, the start tag is already finalized; the writer may throw `IllegalStateException` or `XMLStreamException` depending on the condition/provider. Attributes always belong inside the element's **start tag**, never inside text.
 
-`writeAttribute(localName, value)` là attribute **không có prefix**. Với namespaced attribute, cần đúng overload có namespace và một prefix binding hợp lệ hoặc bật repairing namespaces.
+`writeAttribute(localName, value)` writes an **unprefixed** attribute. For a namespaced attribute, use the appropriate overload taking a namespace alongside a valid prefix binding or enabled repairing namespaces.
 
-## 4. Escaping: tránh tạo XML không hợp lệ và injection
+## 4. Escaping: Preventing Invalid XML and Injection
 
-Một lý do quan trọng để dùng writer thay vì tự ghép chuỗi XML là **các phương thức dành riêng cho character data/attribute value có escaping theo contract**.
+A major reason to use a writer instead of string concatenation is that **the methods for character data and attribute values escape according to contract**.
 
-### 4.1. Character data
+### 4.1. Character Data
 
 ~~~java
 writer.writeCharacters("Xin <chào> & Đặng");
 ~~~
 
-Dữ liệu được biểu diễn trong XML serialized output với những ký tự đặc biệt được escaped, ví dụ:
+The data is represented in serialized XML output with special characters escaped, for example:
 
 ~~~xml
 Xin &lt;chào&gt; &amp; Đặng
 ~~~
 
-`XMLStreamWriter.writeCharacters` phải escape **`&`, `<`, `>`** theo interface contract, không coi input là markup. Khi parse lại, XML reader sẽ trả **`Xin <chào> & Đặng`** như data.
+`XMLStreamWriter.writeCharacters` must escape **`&`, `<`, `>`** per the interface contract rather than treating input as markup. When parsed back, the XML reader returns **`Xin <chào> & Đặng`** as data.
 
-### 4.2. Attribute values
+### 4.2. Attribute Values
 
 ~~~java
 writer.writeAttribute("code", "A&B");
 ~~~
 
-Kết quả có thể là:
+The result can be:
 
 ~~~xml
 code="A&amp;B"
 ~~~
 
-`writeAttribute` thực hiện escaping thích hợp cho attribute (bao gồm double quote khi cần). Không cần tự gọi một hàm replace `&` sang `&amp;` trước khi truyền data vào writer: làm vậy dễ **double escape** và khiến nội dung khác ban đầu.
+`writeAttribute` performs context-appropriate escaping for attributes (including double quotes when needed). Do not manually run a replace of `&` to `&amp;` before passing data to the writer: doing so easily causes **double escaping** and alters the original content.
 
-### 4.3. Escaping không phải validation toàn bộ XML
+### 4.3. Escaping Is Not Full XML Validation
 
-Theo Oracle Javadoc, **`XMLStreamWriter` không thực hiện kiểm tra well-formedness đầy đủ trên input**; `XMLEventWriter` cũng **không bắt buộc phải validate form của XML**. Tên element/attribute, event ordering, comment data, CDATA và những ký tự không hợp lệ trong XML vẫn cần được kiểm soát.
+Per the Oracle Javadoc, **`XMLStreamWriter` does not perform full well-formedness checking on inputs**; `XMLEventWriter` also **is not required to validate XML form**. Element/attribute names, event ordering, comment data, CDATA, and illegal XML characters still require validation.
 
-**Không đưa giá trị người dùng vào `writeStartElement` như một XML name chưa validate.** `writeCharacters` bảo vệ text content, không biến một XML name tùy ý thành name hợp lệ. Với document/schema có business constraints, hãy validate đầu vào và parse output trong test.
+**Never pass unvalidated user input directly as an XML name into `writeStartElement`.** `writeCharacters` protects text content; it does not turn an arbitrary string into a valid XML name. For documents/schemas with business constraints, validate inputs and parse outputs in tests.
 
-### 4.4. CDATA là lựa chọn biểu diễn, không phải “escape thần kỳ”
+### 4.4. CDATA Is a Representation Choice, Not a "Magic Escape"
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 writer.writeCData("A < B");
 ~~~
 
-Thông thường sẽ tạo một CDATA section. Tuy nhiên CDATA **không thể chứa literal chuỗi `]]>` nguyên vẹn trong một section**. `writeCData` không phải cách để thoát mọi tình huống. Với text từ client không kiểm soát, ưu tiên **`writeCharacters`** và chỉ dùng CDATA khi sản phẩm có yêu cầu serialization cụ thể, với xử lý tách CDATA an toàn nếu cần.
+Normally this produces a CDATA section. However, CDATA **cannot contain the literal sequence `]]>` intact inside a single section**. `writeCData` is not an escape hatch for every situation. For uncontrolled client text, prefer **`writeCharacters`** and use CDATA only when a product has specific serialization requirements, with safe CDATA splitting if needed.
 
-### 4.5. Comments và processing instructions
+### 4.5. Comments and Processing Instructions
 
 ~~~java
 writer.writeComment("generated document");
 writer.writeProcessingInstruction("mode", "fast");
 ~~~
 
-XML comments không được chứa những chuỗi không hợp lệ như **`--`** bên trong; processing instruction có quy tắc riêng cho target/data. Không nhét raw untrusted text vào các API này rồi mặc định serializer sẽ làm sạch. Chỉ sử dụng giá trị được kiểm soát hoặc validate theo XML grammar.
+XML comments must not contain invalid sequences such as **`--`** inside them; processing instructions have their own rules for targets and data. Do not pass raw untrusted text into these APIs assuming the serializer will sanitize it. Use only controlled values or validate against the XML grammar.
 
-Không gọi `writeDTD` trên arbitrary user input. Với XML do ứng dụng tạo, nếu không cần DTD thì **đừng sinh DTD**. Bảo mật XXE chủ yếu liên quan **đọc/parsing XML**, nhưng không tạo ra external entity references ngoài ý muốn cũng là một chính sách hợp lý.
+Never call `writeDTD` on arbitrary user input. For application-generated XML, if DTDs are not needed, **do not emit a DTD**. XXE security primarily concerns **reading/parsing XML**, yet avoiding unintended external entity references on output is also sound policy.
 
-## 5. XML namespace và `IS_REPAIRING_NAMESPACES`
+## 5. XML Namespaces and `IS_REPAIRING_NAMESPACES`
 
-XML namespace tách **prefix hiển thị** khỏi **namespace URI thực sự**. Một tên XML được hiểu theo **namespace URI + local name**, còn prefix như `p` là nhãn có thể khác nhau giữa serializations.
+XML namespaces separate the **display prefix** from the **actual namespace URI**. An XML name is defined by **namespace URI + local name**, while a prefix like `p` is a shorthand label that can differ across serializations.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <p:catalog xmlns:p="urn:demo">
@@ -260,11 +260,11 @@ Ví dụ:
 </p:catalog>
 ~~~
 
-`p` là prefix; `urn:demo` là namespace URI. Một serializer khác có thể dùng `n1` thay `p` mà cùng semantics nếu các binding URI/name tương đương.
+`p` is the prefix; `urn:demo` is the namespace URI. Another serializer could use `n1` instead of `p` with identical semantics as long as URI/name bindings match.
 
-### 5.1. Mặc định: namespace repairing tắt
+### 5.1. Default: Namespace Repairing Disabled
 
-Property chuẩn:
+Standard property:
 
 ~~~java
 XMLOutputFactory factory = XMLOutputFactory.newFactory();
@@ -272,9 +272,9 @@ factory.setProperty(
         XMLOutputFactory.IS_REPAIRING_NAMESPACES, Boolean.FALSE);
 ~~~
 
-Theo Javadoc, **mặc định là `false`**, và property `javax.xml.stream.isRepairingNamespaces` có mức hỗ trợ **required** theo bảng cấu hình.
+Per the Javadoc, **the default is `false`**, and the `javax.xml.stream.isRepairingNamespaces` property has **required** support in the configuration table.
 
-Ở chế độ này, **ứng dụng chịu trách nhiệm khai báo namespace binding hợp lệ**. Khi cần tên có prefix, có thể dùng:
+In this mode, **the application is responsible for declaring valid namespace bindings**. When a prefixed name is needed, you can use:
 
 ~~~java
 writer.writeStartElement("p", "catalog", "urn:demo");
@@ -285,11 +285,11 @@ writer.writeEndElement();
 writer.writeEndElement();
 ~~~
 
-Đừng tưởng `setPrefix("p", "urn:demo")` ở writer luôn tự viết **`xmlns:p`** ra output khi repairing=false. Prefix mapping trong writer và **namespace declaration được serialize** là hai khái niệm cần hiểu đúng; hãy khai báo rõ bằng `writeNamespace` hoặc `writeDefaultNamespace` nơi cần, rồi parse output để xác minh.
+Do not assume calling `setPrefix("p", "urn:demo")` on the writer automatically writes **`xmlns:p`** to the output when repairing is `false`. Prefix mappings in the writer and **serialized namespace declarations** are distinct concepts to understand; declare explicitly with `writeNamespace` or `writeDefaultNamespace` where needed, then parse the output to verify.
 
-Nếu gọi một overload yêu cầu `namespaceURI` đã được bind nhưng binding không tồn tại khi **repairing=false**, API có thể báo `XMLStreamException`.
+Calling an overload requiring a bound `namespaceURI` when no binding exists while **repairing=false** may throw `XMLStreamException`.
 
-### 5.2. Khi repairing=true
+### 5.2. When repairing=true
 
 ~~~java
 XMLOutputFactory factory = XMLOutputFactory.newFactory();
@@ -297,50 +297,50 @@ factory.setProperty(
         XMLOutputFactory.IS_REPAIRING_NAMESPACES, Boolean.TRUE);
 ~~~
 
-Khi đó writer có thể **tự thêm namespace declarations, gán prefix phù hợp hoặc sửa prefix xung đột** theo thuật toán mà Javadoc mô tả.
+The writer can then **automatically add namespace declarations, assign suitable prefixes, or resolve prefix conflicts** per the algorithm described in the Javadoc.
 
 ~~~java
-// Mảnh minh họa: writer được tạo từ factory repairing=true.
+// Illustrative snippet: writer created from a factory with repairing=true.
 writer.writeStartElement("urn:repair", "root");
 writer.writeAttribute("urn:repair", "id", "7");
 writer.writeEndElement();
 ~~~
 
-Với API này, writer có thể tạo prefix tự động cho namespaced attribute. **Không hardcode kỳ vọng prefix cụ thể**, vì provider có thể chọn các tên khác nhau, như `zdef...`, `ns...` hay dùng default namespace phù hợp.
+With this API, the writer can auto-generate a prefix for the namespaced attribute. **Do not hardcode expectations for specific prefixes**, because providers may choose different names, such as `zdef...`, `ns...`, or use a default namespace where appropriate.
 
-### 5.3. Attribute và default namespace không giống element
+### 5.3. Attributes and Default Namespaces Differ from Elements
 
-Theo quy tắc XML Namespaces, **unprefixed attribute không tự thuộc default namespace của element**. Vì vậy:
+Per XML Namespaces rules, **an unprefixed attribute does not automatically belong to the element's default namespace**. Therefore:
 
 ~~~xml
 <item xmlns="urn:items" code="A"/>
 ~~~
 
-element `item` có namespace `urn:items`, nhưng attribute `code` **không có namespace**. Nếu nghiệp vụ cần attribute có namespace riêng, phải có prefix phù hợp:
+the `item` element has namespace `urn:items`, but the `code` attribute **has no namespace**. If business rules require the attribute to have its own namespace, an explicit prefix is required:
 
 ~~~xml
 <item xmlns="urn:items" xmlns:m="urn:meta" m:code="A"/>
 ~~~
 
-Khi bật namespace repairing, thư viện có thể bổ sung prefix/declaration cần thiết cho attribute. Nhưng bạn vẫn phải truyền **đúng namespace URI** khi gọi API.
+With namespace repairing enabled, the library can add the required prefix/declaration for the attribute. Still, you must pass the **correct namespace URI** when calling the API.
 
-### 5.4. Không so sánh serialization bằng raw string khi chỉ cần XML semantics
+### 5.4. Do Not Compare Serializations by Raw String When Only XML Semantics Matter
 
-Hai tài liệu có thể biểu diễn cùng XML content nhưng khác:
+Two documents can represent identical XML content while differing in:
 
-- Prefix được tạo (`p` so với `ns1`).
-- Quote style của attributes.
-- Cách viết empty elements (`<e/>` và `<e></e>`).
+- Generated prefixes (`p` vs. `ns1`).
+- Attribute quote styles.
+- Empty-element syntax (`<e/>` vs. `<e></e>`).
 - Whitespace/formatting.
-- XML declaration style và thứ tự namespace/attribute declarations.
+- XML declaration style and ordering of namespace/attribute declarations.
 
-Nếu chỉ kiểm tra nghiệp vụ, hãy **parse output rồi so sánh structure/namespace URI/attribute/text**. Nếu ứng dụng cần exact byte-for-byte XML (chữ ký số hoặc hash), phải có **canonicalization và charset policy** riêng; StAX không tự bảo đảm canonical XML.
+When verifying business data, **parse the output and compare structure/namespace URIs/attributes/text**. If the application requires byte-for-byte identical XML (digital signatures or hashes), you need dedicated **canonicalization and charset policies**; StAX does not guarantee canonical XML.
 
-## 6. XMLEventWriter và XMLEventFactory
+## 6. XMLEventWriter and XMLEventFactory
 
-`XMLEventWriter` nhận những event objects thuộc `javax.xml.stream.events`. Nó phù hợp khi ứng dụng đã đọc/biến đổi XML ở mức event hoặc muốn tạo sự kiện độc lập với thứ tự gọi nhiều phương thức `write...`.
+`XMLEventWriter` accepts event objects from `javax.xml.stream.events`. It fits well when the application already reads/transforms XML at the event level or wants to construct events independently of calling numerous `write...` methods in order.
 
-### 6.1. Tạo event writer
+### 6.1. Creating an Event Writer
 
 ~~~java
 XMLOutputFactory output = XMLOutputFactory.newFactory();
@@ -348,12 +348,12 @@ XMLEventFactory events = XMLEventFactory.newFactory();
 XMLEventWriter writer = output.createXMLEventWriter(target);
 ~~~
 
-`target` có thể là `Writer` do ứng dụng sở hữu. `XMLEventFactory.newFactory()` tạo các đối tượng `StartDocument`, `StartElement`, `EndElement`, `Characters`, `Attribute`, `Namespace`...
+`target` can be an application-owned `Writer`. `XMLEventFactory.newFactory()` creates `StartDocument`, `StartElement`, `EndElement`, `Characters`, `Attribute`, `Namespace`, etc.
 
-### 6.2. Ghi tuần tự bằng add
+### 6.2. Writing Sequentially with add
 
 ~~~java
-// Mảnh minh họa, writer và events đã được tạo.
+// Illustrative snippet, writer and events already created.
 writer.add(events.createStartDocument("UTF-8", "1.0"));
 writer.add(events.createStartElement("", "", "user"));
 writer.add(events.createStartElement("", "", "name"));
@@ -364,11 +364,11 @@ writer.add(events.createEndDocument());
 writer.flush();
 ~~~
 
-Các event tạo ra **một cấu trúc XML tương đương** với ví dụ cursor writer. `createCharacters` mang text data và output writer serialize thành text XML escaped thích hợp, nhưng không vì vậy mà event writer bảo đảm kiểm tra cấu trúc/nesting đầy đủ.
+These events produce **an XML structure equivalent** to the cursor writer example. `createCharacters` carries text data and the output writer serializes it into properly XML-escaped text, though that does not guarantee the event writer enforces full structure/nesting validation.
 
-### 6.3. Attributes và namespaces trong StartElement event
+### 6.3. Attributes and Namespaces in a StartElement Event
 
-`XMLEventFactory` có overload `createStartElement` nhận **iterators của attributes và namespaces**:
+`XMLEventFactory` has a `createStartElement` overload accepting **iterators of attributes and namespaces**:
 
 ~~~java
 writer.add(events.createStartElement(
@@ -379,18 +379,18 @@ writer.add(events.createStartElement(
                 events.createNamespace("p", "urn:demo")).iterator()));
 ~~~
 
-Ví dụ trên đặt **namespace declaration cùng StartElement event**. Khi writer ở repairing=false, cách này giúp XML serialized output có binding hợp lệ.
+This example places the **namespace declaration directly on the `StartElement` event**. When the writer has `repairing=false`, this ensures the serialized XML output has a valid binding.
 
-**Không lẫn thứ tự tham số:** `XMLStreamWriter.writeStartElement(prefix, localName, namespaceURI)` khác với `XMLEventFactory.createStartElement(prefix, namespaceURI, localName)`. Đây là một lỗi thường gặp khi chuyển từ cursor writer sang event writer.
+**Do not mix up parameter order:** `XMLStreamWriter.writeStartElement(prefix, localName, namespaceURI)` differs from `XMLEventFactory.createStartElement(prefix, namespaceURI, localName)`. This is a common mistake when switching from the cursor writer to the event writer.
 
-### 6.4. Các event cần thiết
+### 6.4. Essential Events
 
-| XMLEventFactory method | Event |
+| XMLEventFactory Method | Event |
 | --- | --- |
 | `createStartDocument(...)` | XML declaration / document start |
-| `createEndDocument()` | Kết thúc document |
-| `createStartElement(...)` | Thẻ mở, kèm attributes/namespaces nếu cần |
-| `createEndElement(...)` | Thẻ đóng |
+| `createEndDocument()` | Document end |
+| `createStartElement(...)` | Opening tag, with attributes/namespaces if needed |
+| `createEndElement(...)` | Closing tag |
 | `createCharacters(...)` | Text |
 | `createSpace(...)` | Whitespace event |
 | `createAttribute(...)` | Attribute object |
@@ -399,12 +399,12 @@ Ví dụ trên đặt **namespace declaration cùng StartElement event**. Khi wr
 | `createProcessingInstruction(...)` | Processing instruction |
 | `createCData(...)` | CDATA content event |
 
-`XMLEventWriter` cung cấp **`add(XMLEvent)`** và **`add(XMLEventReader)`**. Với overload nhận reader, implementation sẽ consume events từ input đến khi `hasNext()` false và thêm từng event vào writer; đây là một tiện ích stream copy, không phải một bộ lọc tự động xóa DTD hoặc sanitization.
+`XMLEventWriter` provides **`add(XMLEvent)`** and **`add(XMLEventReader)`**. With the reader overload, the implementation consumes events from the input until `hasNext()` is `false` and adds each event to the writer; this is a stream-copy utility, not a filter that automatically strips DTDs or sanitizes input.
 
-### 6.5. Copy event reader qua event writer
+### 6.5. Copying an Event Reader to an Event Writer
 
 ~~~java
-// Mảnh minh họa khi XMLEventReader eventReader đã được tạo an toàn.
+// Illustrative snippet when XMLEventReader eventReader was created securely.
 XMLEventWriter out = XMLOutputFactory.newFactory()
         .createXMLEventWriter(output);
 try {
@@ -415,20 +415,20 @@ try {
 }
 ~~~
 
-**Đầu vào phải được parse bằng XMLInputFactory có policy bảo mật**, đồng thời cần áp size/depth/event quotas phù hợp. `add(eventReader)` không tự biến một document nguy hiểm hoặc invalid thành hợp lệ.
+**The input must be parsed by an `XMLInputFactory` configured with security policies**, alongside appropriate size/depth/event quotas. `add(eventReader)` does not automatically make a dangerous or invalid document valid.
 
-Việc copy cũng không đảm bảo output **byte-for-byte giống input**: parser/serializer có thể thay đổi CDATA/text splitting, prefix, whitespace hoặc XML declaration. Nếu cần giữ chữ ký byte chính xác, không nên dựa vào generic parse-and-reserialize.
+Copying also does not guarantee **byte-for-byte identical** output: the parser/serializer may alter CDATA/text splitting, prefixes, whitespace, or the XML declaration. If exact byte signatures must be preserved, do not rely on generic parse-and-reserialize.
 
-## 7. Encoding: declaration khác bytes thực tế
+## 7. Encoding: Declaration Differing from Actual Bytes
 
-Một trong những lỗi output phổ biến là ghi XML declaration có **`encoding="UTF-8"`** nhưng ghi bytes bằng một charset khác.
+One of the most common output bugs is writing an XML declaration with **`encoding="UTF-8"`** while actually writing bytes in a different charset.
 
-`XMLStreamWriter.writeStartDocument(encoding, version)` **chỉ mô tả encoding trong XML declaration**; theo Javadoc, phương thức này **không tự đặt charset cho underlying output**. Encoding thực tế phải được xác định khi tạo writer/sink.
+`XMLStreamWriter.writeStartDocument(encoding, version)` **only describes the encoding in the XML declaration**; per the Javadoc, this method **does not set the charset on the underlying output**. The actual encoding must be established when creating the writer/sink.
 
-### 7.1. Cách rõ ràng với OutputStream
+### 7.1. Clear Approach with OutputStream
 
 ~~~java
-// Mảnh minh họa: Path destination đã được ứng dụng kiểm soát.
+// Illustrative snippet: Path destination is application-controlled.
 try (java.io.OutputStream bytes =
         java.nio.file.Files.newOutputStream(destination)) {
     XMLOutputFactory output = XMLOutputFactory.newFactory();
@@ -446,12 +446,12 @@ try (java.io.OutputStream bytes =
 }
 ~~~
 
-**Trong đoạn minh họa**, OutputStream do try-with-resources của application sở hữu. XMLStreamWriter được đóng trong finally và không thay việc đóng OutputStream.
+**In this illustrative snippet**, the `OutputStream` is owned by the application's try-with-resources block. `XMLStreamWriter` is closed in `finally` and does not substitute for closing the `OutputStream`.
 
-### 7.2. Dùng Writer với charset cụ thể
+### 7.2. Using Writer with an Explicit Charset
 
 ~~~java
-// Mảnh minh họa với Path destination.
+// Illustrative snippet with Path destination.
 try (java.io.Writer sink =
         java.nio.file.Files.newBufferedWriter(
                 destination, java.nio.charset.StandardCharsets.UTF_8)) {
@@ -470,27 +470,27 @@ try (java.io.Writer sink =
 }
 ~~~
 
-Ở đây charset thật được quyết định bởi **Files.newBufferedWriter(..., UTF_8)**. Với một `StringWriter` trong memory, dữ liệu là Java characters; chỉ khi serialize String thành bytes sau đó mới có một charset cụ thể. Nếu ghi XML declaration UTF-8 rồi sau đó tự chuyển String thành bytes bằng charset khác, contract sẽ sai.
+Here the actual charset is determined by **`Files.newBufferedWriter(..., UTF_8)`**. With an in-memory `StringWriter`, data is Java characters; only when the `String` is later serialized to bytes does a concrete charset apply. If you write a UTF-8 XML declaration and later convert the `String` to bytes using a different charset, the contract breaks.
 
-### 7.3. Tại sao không dùng platform default?
+### 7.3. Why Not Use the Platform Default?
 
-Nếu bạn chuyển String XML thành bytes bằng **`getBytes()` không chỉ rõ charset**, output có thể phụ thuộc môi trường hoặc không đồng bộ với giao thức. Dùng **StandardCharsets.UTF_8** hoặc encoding được specification của ứng dụng quy định.
+If you convert an XML `String` to bytes using **`getBytes()` without specifying a charset**, output may depend on the environment or fall out of sync with the protocol. Use **`StandardCharsets.UTF_8`** or the encoding required by the application specification.
 
-Khi truyền XML qua HTTP/gRPC/file, cần nhất quán giữa **actual bytes**, **XML declaration** và **Content-Type charset** nếu giao thức áp dụng. Không chỉ sửa phần declaration mà quên encoding ở sink.
+When sending XML over HTTP/gRPC/files, keep **actual bytes**, **XML declaration**, and **Content-Type charset** consistent where the protocol applies. Never update only the declaration while forgetting the sink's encoding.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: cursor writer, event writer và namespace repair
+## 8. Complete Java 17+ Example: Cursor Writer, Event Writer, and Namespace Repair
 
-Chương trình **StaxOutputDemo.java** bên dưới chạy độc lập bằng JDK, không cần DBMS hoặc thư viện bên ngoài. Nó tạo hai XML documents có cùng semantics:
+The program **`StaxOutputDemo.java`** below runs standalone on the JDK without a DBMS or external libraries. It creates two XML documents with identical semantics:
 
-- `streamDocument()`: dùng `XMLStreamWriter`, tự khai báo namespace `p` khi repairing=false, ghi attribute và text có ký tự đặc biệt, một empty element.
-- `eventDocument()`: dùng `XMLEventFactory` + `XMLEventWriter` để tạo StartElement/EndElement/Characters events với cùng nội dung và namespace.
-- `inspect(...)`: parse lại bằng **XMLStreamReader cấu hình an toàn** rồi trích root, namespace URI, item text, attribute và empty-element count.
-- `repairedDocument()`: bật **IS_REPAIRING_NAMESPACES=true**, không tự chọn prefix và để writer tạo binding cho root/attribute namespaced.
-- `main()`: đối chiếu escaping của text/attribute, semantic equality và namespace repairing, không dựa vào prefix tự sinh.
+- `streamDocument()`: uses `XMLStreamWriter`, manually declares namespace `p` with `repairing=false`, writes attributes and text with special characters, and writes an empty element.
+- `eventDocument()`: uses `XMLEventFactory` + `XMLEventWriter` to create `StartElement`/`EndElement`/`Characters` events with the same content and namespace.
+- `inspect(...)`: re-parses with a **securely configured `XMLStreamReader`** and extracts root, namespace URI, item text, attributes, and empty-element count.
+- `repairedDocument()`: enables **`IS_REPAIRING_NAMESPACES=true`**, omits explicit prefixes, and lets the writer generate bindings for namespaced root and attribute.
+- `main()`: verifies text/attribute escaping, semantic equality, and namespace repairing without relying on generated prefixes.
 
-**Lưu ý về stdout:** Dòng `differentSerialization=true` là kết quả trên **OpenJDK 24.0.2** do hai writers có thể serialize empty element khác nhau. Đó **không phải contract portability**; provider khác hoàn toàn có thể cho raw XML strings giống nhau dù semantics vẫn đúng. Trong integration test đa provider, nên assert `sameSemantics=true`, không assert raw serialization luôn khác.
+**Note on stdout:** The line `differentSerialization=true` is the result on **OpenJDK 24.0.2** because the two writers serialize empty elements differently. That **is not a portability contract**; another provider can easily produce identical raw XML strings while semantics remain valid. In cross-provider integration tests, assert `sameSemantics=true`, not that raw serializations always differ.
 
-### 8.1. File duy nhất: StaxOutputDemo.java
+### 8.1. Single File: StaxOutputDemo.java
 
 ~~~java
 import java.io.StringReader;
@@ -665,18 +665,18 @@ public final class StaxOutputDemo {
 }
 ~~~
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and Running
 
-Lưu file chính xác tên **StaxOutputDemo.java**. Từ thư mục chứa file, dùng JDK 17 hoặc mới hơn:
+Save the file with the exact name **`StaxOutputDemo.java`**. From the directory containing the file, using JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StaxOutputDemo.java
 java StaxOutputDemo
 ~~~
 
-Các lệnh này cũng dùng được trong Windows PowerShell. Không cần Maven, Gradle, JDBC driver hay thư viện bên ngoài JDK.
+These commands also work in Windows PowerShell. No Maven, Gradle, JDBC driver, or libraries outside the JDK are needed.
 
-### 8.3. Stdout chính xác đã kiểm chứng
+### 8.3. Exact Verified Stdout
 
 ~~~text
 cursorEscapesText=true
@@ -695,137 +695,137 @@ repairAttribute=7
 differentSerialization=true
 ~~~
 
-Đã **biên dịch/chạy trên OpenJDK 24.0.2 với `--release 17`**, so khớp chính xác **14 dòng stdout**. `differentSerialization=true` phụ thuộc implementation, không phải điều kiện phải đúng ở mọi provider.
+**Compiled/executed on OpenJDK 24.0.2 with `--release 17`**, matching all **14 stdout lines** verbatim. `differentSerialization=true` is implementation-dependent, not a requirement across every provider.
 
-### 8.4. Giải thích các phép kiểm tra
+### 8.4. Explaining the Checks
 
-- **`cursorEscapesText=true`** và **`eventEscapesText=true`**: text đầu vào có `<`, `>` và `&` được xuất thành XML-escaped text thích hợp.
-- **`cursorEscapesAttribute=true`** và **`eventEscapesAttribute=true`**: attribute value chứa `&` đã được serialize với `&amp;`.
-- **`sameSemantics=true`**: parse lại hai outputs cho cùng một record `Report` với root, item text, attribute, namespace và count. Đây là kiểm tra semantics, không phải so raw strings.
-- **`root=catalog`**, **`namespace=urn:demo`**: cả hai writers đều tạo root theo cùng expanded name.
-- **`item=Xin <chào> & Đặng 😀`**: parser decode entity escaping và giữ Unicode tiếng Việt/emoji.
-- **`code=A&B`**: attribute được trả ở dạng giá trị gốc, không có chuỗi escaped trong Java value.
-- **`version=1`**: metadata attribute đúng.
-- **`emptyCount=1`**: cả hai outputs có đúng một empty element theo semantics, dù serialized text có thể là `<p:empty/>` hoặc `<p:empty></p:empty>`.
-- **`repairNamespace=urn:repair`**: writer repairing đã tạo element thuộc namespace URI đúng.
-- **`repairAttribute=7`**: attribute trong `urn:repair` có thể được truy xuất bằng namespace URI + local name, không cần biết prefix được tạo.
-- **`differentSerialization=true`**: chỉ cho thấy các writers trên JDK được kiểm thử có text output khác nhau. **Không dùng dòng này làm invariant đa provider**.
+- **`cursorEscapesText=true`** and **`eventEscapesText=true`**: input text containing `<`, `>`, and `&` is output as properly XML-escaped text.
+- **`cursorEscapesAttribute=true`** and **`eventEscapesAttribute=true`**: attribute value containing `&` was serialized with `&amp;`.
+- **`sameSemantics=true`**: re-parsing both outputs produces identical `Report` records with matching root, item text, attributes, namespace, and count. This checks semantics, not raw strings.
+- **`root=catalog`**, **`namespace=urn:demo`**: both writers create the root with the same expanded name.
+- **`item=Xin <chào> & Đặng 😀`**: the parser decodes entity escaping and preserves Vietnamese Unicode/emoji.
+- **`code=A&B`**: the attribute is returned in its original value, with no escaped sequence remaining in the Java value.
+- **`version=1`**: metadata attribute is correct.
+- **`emptyCount=1`**: both outputs contain one semantic empty element, even though serialized text may be `<p:empty/>` or `<p:empty></p:empty>`.
+- **`repairNamespace=urn:repair`**: the repairing writer created the element in the correct namespace URI.
+- **`repairAttribute=7`**: the attribute in `urn:repair` can be retrieved by namespace URI + local name without knowing the generated prefix.
+- **`differentSerialization=true`**: only indicates that the writers on the tested JDK produced different text output. **Do not treat this line as a cross-provider invariant.**
 
-### 8.5. Vì sao inspect dùng XMLStreamReader?
+### 8.5. Why Does inspect Use XMLStreamReader?
 
-`inspect(...)` kiểm tra XML bằng cách parse lại từ **StringReader**. Nó không chỉ tìm chuỗi literal trong output, mà còn đọc **root, namespace, attributes, leaf text và số phần tử rỗng**. Đây là một pattern hữu ích khi viết **unit/integration test cho XML serializers**.
+`inspect(...)` verifies XML by parsing it back from **`StringReader`**. Rather than just searching for literal substrings in the output, it reads **root, namespace, attributes, leaf text, and empty-element count**. This is a useful pattern when writing **unit/integration tests for XML serializers**.
 
-Input factory của test bật những biện pháp chính để chặn **DTD/external entities**. Đối với production, cần kiểm soát kích thước XML, độ sâu element, schema và security behavior của provider thật. Hàm inspect trong demo không đặt quota vì input rất nhỏ, do chính chương trình tạo.
+The test's input factory enables key protections to block **DTDs/external entities**. In production, also enforce XML size, element depth, schema validation, and security behavior of the real provider. The demo's `inspect` function omits quotas because the input is tiny and program-generated.
 
-### 8.6. Test đã chứng minh điều gì và chưa chứng minh điều gì?
+### 8.6. What Did the Test Prove and Not Prove?
 
-**Đã chứng minh trên JDK 24.0.2:**
+**Proven on JDK 24.0.2:**
 
-- Code dùng những Java APIs có sẵn ở target `--release 17`.
-- Cursor/event output tạo cùng XML semantics với input tự tạo.
-- Text/attributes có escape cần thiết.
-- Namespace repairing tạo đúng expanded names.
-- Các writer được đóng rõ ràng trong `finally`, không còn tài nguyên do app quản lý trong ví dụ in-memory.
+- The code uses Java APIs available at target `--release 17`.
+- Cursor and event outputs produce identical XML semantics for self-constructed input.
+- Text and attributes perform required escaping.
+- Namespace repairing creates valid expanded names.
+- Writers are explicitly closed in `finally`, leaving no app-managed resources open in the in-memory example.
 
-**Chưa chứng minh:**
+**Not proven:**
 
-- Mọi provider khác serialize giống hệt byte-for-byte.
-- Writer tự validate mọi XML name, comment, CDATA, control character.
-- Lưu file/network với mọi charset hoặc I/O failure đều an toàn.
-- Parser input không đáng tin trên mọi runtime/provider đều có cùng settings.
-- XMLEventWriter luôn có hiệu năng tốt hơn/kém hơn XMLStreamWriter.
-- Một output lớn luôn dùng O(1) RAM khi ứng dụng chọn `StringWriter`.
+- That every other provider serializes identically byte-for-byte.
+- That writers automatically validate all XML names, comments, CDATA, or control characters.
+- That file/network storage across all charsets or I/O failures is safe.
+- That parsing untrusted input across every runtime/provider shares identical settings.
+- That `XMLEventWriter` always performs better or worse than `XMLStreamWriter`.
+- That large output uses O(1) RAM if the application chooses `StringWriter`.
 
-`StringWriter` trong demo cố tình giữ toàn bộ XML trong memory để so sánh ngắn; production tạo XML lớn cần ghi vào OutputStream/Writer streaming thực, kèm giới hạn và chính sách file atomicity.
+`StringWriter` in the demo intentionally holds the entire XML in memory for short comparisons; production code generating large XML must write to a genuinely streaming `OutputStream`/`Writer`, with limits and file-atomicity policies.
 
-## 9. `flush()`, `close()` và underlying output ownership
+## 9. `flush()`, `close()`, and Underlying Output Ownership
 
-Cả `XMLStreamWriter` và `XMLEventWriter` đều có:
+Both `XMLStreamWriter` and `XMLEventWriter` provide:
 
 ~~~java
 writer.flush();
 writer.close();
 ~~~
 
-**`flush()`** đẩy dữ liệu đang buffer xuống output mechanism. Nó **không kết thúc XML document**, không đóng writer và không bảo đảm durable storage trên disk.
+**`flush()`** pushes buffered data down to the output mechanism. It **does not end the XML document**, does not close the writer, and does not guarantee durable storage on disk.
 
-**`close()`** giải phóng tài nguyên writer. Với `XMLStreamWriter`, Javadoc quy định `close()` **không được đóng underlying output stream**. Với `XMLEventWriter`, contract nói free resources associated with writer; vì vậy ứng dụng vẫn nên **quản lý underlying Writer/OutputStream theo ownership của riêng nó**, không dựa vào implementation-specific side effects.
+**`close()`** frees writer resources. For `XMLStreamWriter`, the Javadoc specifies that `close()` **must not close the underlying output stream**. For `XMLEventWriter`, the contract states it frees resources associated with the writer; thus the application should **manage the underlying `Writer`/`OutputStream` according to its own ownership**, without relying on implementation-specific side effects.
 
-### 9.1. Writer interfaces trên Java 17
+### 9.1. Writer Interfaces on Java 17
 
-Trong **Java 17**, `XMLStreamWriter` và `XMLEventWriter` có phương thức `close()` nhưng **không phải AutoCloseable để dùng trực tiếp như `try (XMLStreamWriter w = ...)`**. Vì thế ví dụ chính dùng:
+In **Java 17**, `XMLStreamWriter` and `XMLEventWriter` have a `close()` method but **are not `AutoCloseable` for direct use like `try (XMLStreamWriter w = ...)`**. Therefore, the main example uses:
 
 ~~~java
 XMLStreamWriter xml = factory.createXMLStreamWriter(sink);
 try {
-    // Ghi tài liệu.
+    // Write the document.
 } finally {
     xml.close();
 }
 ~~~
 
-Underlying `Writer` hoặc `OutputStream` của Java là AutoCloseable, nên có thể dùng try-with-resources **bên ngoài**.
+Java's underlying `Writer` or `OutputStream` is `AutoCloseable`, so an **outer** `try-with-resources` block can be used.
 
-Lưu ý khi `xml.close()` cũng ném `XMLStreamException` trong finally, nó có thể che exception trước đó nếu không có exception policy. Với ứng dụng quan trọng, giữ **primary failure** và gắn cleanup failure dưới dạng **suppressed exception** hoặc báo riêng theo kiến trúc.
+Note that if `xml.close()` also throws `XMLStreamException` in `finally`, it can mask an earlier exception unless an exception policy is in place. For critical applications, preserve the **primary failure** and attach cleanup failures as **suppressed exceptions** or report them separately per architecture.
 
-### 9.2. Mở file và xuất an toàn
+### 9.2. Opening Files and Exporting Safely
 
-Một luồng file hợp lý:
+A sensible file flow:
 
 ~~~text
-Validate destination và quota
+Validate destination and quota
        │
        ▼
-Tạo temporary file trong thư mục được phép
+Create temporary file in an allowed directory
        │
        ▼
-Mở OutputStream/Writer với charset rõ
+Open OutputStream/Writer with explicit charset
        │
        ▼
-XMLOutputFactory → XMLStreamWriter hoặc XMLEventWriter
+XMLOutputFactory → XMLStreamWriter or XMLEventWriter
        │
        ▼
-Ghi XML hoàn chỉnh, flush, close writer
+Write complete XML, flush, close writer
        │
        ▼
-Đóng underlying stream
+Close underlying stream
        │
        ▼
-Validate thành phẩm nếu nghiệp vụ yêu cầu
+Validate artifact if required by business rules
        │
        ▼
-Atomic move/publish khi filesystem hỗ trợ
+Atomic move/publish when supported by filesystem
        │
        ▼
-Dọn temp file khi lỗi
+Clean up temp file on error
 ~~~
 
-Đừng ghi file đến path do user tự cung cấp mà không kiểm tra, đừng giữ temporary files chứa dữ liệu nhạy cảm mãi sau request lỗi. Nếu output được gửi qua network, kiểm soát backpressure, timeout/cancellation và client disconnect.
+Do not write files to paths supplied arbitrarily by users without validation, and do not leave temporary files containing sensitive data behind after failed requests. When output is sent over the network, manage backpressure, timeouts/cancellation, and client disconnects.
 
-### 9.3. Streaming không tự có giới hạn memory
+### 9.3. Streaming Does Not Automatically Bound Memory
 
-Khi writer ghi vào `StringWriter`, toàn bộ output vẫn nằm trong heap. Khi ghi vào `OutputStream` hoặc buffered `Writer` trực tiếp tới file/socket, ứng dụng **có thể** giảm việc materialize toàn document, nhưng provider vẫn có buffer và các structures riêng. Đo memory với payload thật, không suy từ tên API.
+When a writer writes to a `StringWriter`, the entire output remains on the heap. When writing directly to a file/socket `OutputStream` or buffered `Writer`, the application **can** avoid materializing the whole document, though providers still maintain buffers and internal structures. Measure memory with real payloads rather than inferring it from API names.
 
-Nếu một ứng dụng cần tạo XML nhiều GB, hãy lấy input theo streaming batches, serialize incremental, không gom toàn bộ objects thành List hoặc String lớn trước, áp quota và xử lý lỗi giữa chừng.
+If an application must generate multi-GB XML, pull input in streaming batches, serialize incrementally, avoid collecting all objects into a large `List` or `String` beforehand, enforce quotas, and handle mid-stream errors.
 
-## 10. Bảo mật XML ở chiều ghi và chiều đọc
+## 10. XML Security on Both Write and Read Sides
 
-### 10.1. Chiều ghi: output encoding và cấu trúc
+### 10.1. Write Side: Output Encoding and Structure
 
-- **Không tự ghép XML string** từ user-supplied data khi có serializer hỗ trợ.
-- Dùng `writeCharacters` hoặc `createCharacters` cho **text**, `writeAttribute`/`createAttribute` cho **attribute value**.
-- Validate **element/attribute name, namespace URI** theo application schema.
-- Không đưa chuỗi chưa kiểm tra vào `writeCData`, `writeComment`, `writeProcessingInstruction`, `writeDTD` hoặc entity reference.
-- Đảm bảo **XML well-formedness, nesting, exactly one root**, và parse lại khi cần.
-- Giới hạn output size và content depth, tránh denial of service do input làm tăng output bất thường.
-- Bảo mật file paths/temp files/logging; không log toàn bộ XML chứa secrets/PII.
+- **Do not manually concatenate XML strings** from user-supplied data when a serializer is available.
+- Use `writeCharacters` or `createCharacters` for **text**, and `writeAttribute`/`createAttribute` for **attribute values**.
+- Validate **element/attribute names and namespace URIs** against the application schema.
+- Do not pass unvalidated strings into `writeCData`, `writeComment`, `writeProcessingInstruction`, `writeDTD`, or entity references.
+- Ensure **XML well-formedness, proper nesting, and exactly one root**, re-parsing when necessary.
+- Cap output size and content depth to prevent denial of service from inputs that amplify output disproportionately.
+- Secure file paths/temp files/logging; do not log full XML containing secrets/PII.
 
-### 10.2. Chiều đọc: XXE và XML bombs
+### 10.2. Read Side: XXE and XML Bombs
 
-Nếu có `XMLEventReader` hoặc `XMLStreamReader` đọc XML từ nguồn không đáng tin để sau đó đưa vào writer:
+If `XMLEventReader` or `XMLStreamReader` reads XML from an untrusted source before feeding it to a writer:
 
 ~~~java
-// Mảnh minh họa factory đầu vào với chính sách chặn external access.
+// Illustrative input factory snippet blocking external access.
 XMLInputFactory input = XMLInputFactory.newFactory();
 input.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 input.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -835,153 +835,153 @@ input.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-**Không im lặng bỏ qua lỗi setProperty** nếu provider không hỗ trợ một chính sách bắt buộc. Một ứng dụng nhạy cảm cần fail closed và test bằng XML có DOCTYPE/internal/external entities trong môi trường an toàn. Đồng thời, áp giới hạn bytes, element depth, entity expansion và processing time khi thích hợp.
+**Do not silently ignore `setProperty` failures** if the provider does not support a required policy. Sensitive applications must fail closed and test with XML containing `DOCTYPE`/internal/external entities in a safe environment. Also enforce byte limits, element depth, entity expansion, and processing time limits as appropriate.
 
-**Escaping đầu ra không tự ngăn XXE ở đầu vào.** Một event writer chỉ ghi các events nó nhận; nếu parser đầu vào đã mở external entities, thiệt hại có thể xảy ra **trước khi writer xuất dữ liệu**.
+**Output escaping does not prevent XXE on input.** An event writer merely writes the events it receives; if the input parser has already opened external entities, the damage can occur **before the writer ever emits data**.
 
-### 10.3. Không coi event copy là sanitizer
+### 10.3. Do Not Treat Event Copy as a Sanitizer
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 out.add(eventReader);
 ~~~
 
-Overload này chỉ tiện để copy event stream. Nó không thay chính sách **validate/sanitize/whitelist** XML. Nếu pipeline có yêu cầu chỉ giữ một số elements/attributes, hãy xây bộ lọc ở tầng event parsing/transform, kiểm tra names/values và output đúng schema.
+This overload is merely a convenience to copy an event stream. It does not replace an XML **validation/sanitization/whitelisting** policy. If a pipeline must keep only certain elements/attributes, build a filter at the event parsing/transform layer, validate names/values, and emit valid schema-compliant output.
 
-## 11. Debug lỗi khi ghi XML
+## 11. Debugging Errors When Writing XML
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `XMLStreamException` vì prefix chưa bind | Repairing=false nhưng namespace URI chưa có binding | `writeNamespace`/`writeDefaultNamespace` hoặc repairing=true |
-| Element đúng tên nhưng sai namespace | Prefix/URI mapping không đúng | Parse lại và so expanded name |
-| `IllegalStateException` khi ghi attribute | Ghi attribute sau khi đã ghi text/child | Viết attribute khi start tag còn mở |
-| XML output không well-formed | Thứ tự event hoặc end tags sai | Cân bằng cấu trúc; parse output |
-| Text chứa `&amp;amp;` | Đã escape thủ công rồi writer escape thêm | Truyền raw text vào writeCharacters |
-| Attribute chứa ký tự lạ | Dùng raw markup hoặc code escape không đúng | Dùng writeAttribute, validate tên |
-| CDATA làm XML hỏng | Text chứa chuỗi `]]>` | Dùng writeCharacters hoặc xử lý split CDATA |
-| Namespace prefix ngẫu nhiên | Repairing=true có thể sinh prefix | So URI/local name, không hardcode raw output |
-| Output chỉ có một phần | Chưa flush/close hoặc I/O lỗi | Ghi end document, flush/close, xử lý IOException |
-| XML declaration encoding sai | Charset sink khác declaration | Tạo writer với UTF-8 thật, ghi declaration phù hợp |
-| Ghi ra StringWriter rồi OOM | Giữ toàn bộ output trong RAM | OutputStream/Writer streaming và quota |
-| SAX/DOM/JAXP Result chưa hỗ trợ | Optional provider feature | Dùng supported Writer/OutputStream overload |
-| Event writer tạo XML khác cursor | Khác lexical serialization | So semantics sau parse |
-| Event copy chứa DTD độc hại | Input factory insecure hoặc thiếu validation | Khóa DTD/entities, kiểm tra events |
-| Writer close che lỗi write trước | finally cleanup exception | Giữ primary, add suppressed theo policy |
-| Gửi XML tới path sai/quá quyền | Không validate output destination | Allowlist path, temp file/atomic publish |
-| Provider mới cho output khác | JAXP service-provider resolution | Integration test trên JDK/provider deployed |
+| `XMLStreamException` due to unbound prefix | `Repairing=false` yet namespace URI lacks a binding | `writeNamespace`/`writeDefaultNamespace` or `repairing=true` |
+| Right element name but wrong namespace | Incorrect prefix/URI mapping | Re-parse and compare expanded names |
+| `IllegalStateException` when writing attribute | Attribute written after text/child was written | Write attributes while the start tag is still open |
+| XML output not well-formed | Wrong event order or unbalanced end tags | Balance structure; parse output |
+| Text contains `&amp;amp;` | Manually escaped beforehand and escaped again by writer | Pass raw text into `writeCharacters` |
+| Attribute contains strange characters | Raw markup used or improper manual escaping | Use `writeAttribute`, validate names |
+| CDATA breaks XML | Text contains the `]]>` sequence | Use `writeCharacters` or split CDATA safely |
+| Random namespace prefix | `Repairing=true` may auto-generate prefixes | Compare URI/local name, do not hardcode raw output |
+| Partial output only | Missing `flush`/`close` or I/O error | Write end document, `flush`/`close`, handle `IOException` |
+| Wrong XML declaration encoding | Sink charset differs from declaration | Create writer with real UTF-8 and write matching declaration |
+| Writing to `StringWriter` causes OOM | Keeping entire output in RAM | Stream via `OutputStream`/`Writer` with quotas |
+| SAX/DOM/JAXP `Result` unsupported | Optional provider feature | Use supported `Writer`/`OutputStream` overloads |
+| Event writer produces different XML than cursor | Different lexical serialization | Compare semantics after parsing |
+| Event copy contains malicious DTD | Insecure input factory or missing validation | Disable DTD/entities, inspect events |
+| Writer `close` masks prior write error | `finally` cleanup exception | Preserve primary, add suppressed per policy |
+| XML written to wrong/over-privileged path | Output destination unvalidated | Allowlist path, use temp file/atomic publish |
+| New provider produces different output | JAXP service-provider resolution | Integration test on deployed JDK/provider |
 
-### 11.1. Debug theo trình tự
+### 11.1. Debugging in Order
 
-1. Xác định writer thực tế là **XMLStreamWriter** hay **XMLEventWriter** và provider nào từ factory.
-2. Kiểm tra `IS_REPAIRING_NAMESPACES` cùng thời điểm cấu hình.
-3. Kiểm tra mỗi element được mở/đóng đúng.
-4. Kiểm tra attributes/namespaces được ghi trước character content.
-5. Kiểm tra namespace URI và localName bằng một parser, không chỉ nhìn prefix.
-6. Kiểm tra text/attribute escaping và encoding của sink.
-7. Kiểm tra đã gọi writeEndDocument/createEndDocument rồi flush/close đúng.
-8. Kiểm tra underlying output stream có được chủ sở hữu đóng không.
-9. Nếu đọc XML đầu vào, kiểm tra XMLInputFactory DTD/XXE security.
-10. Nếu lỗi chỉ xuất hiện với XML lớn, đo buffering, output quota, I/O timeouts.
-11. Nếu lỗi khác nhau theo môi trường, so sánh provider/JDK versions và input/output encoding.
-12. Nếu parser validation fail, giữ diagnostics an toàn, không log raw PII document.
+1. Identify whether the actual writer is **`XMLStreamWriter`** or **`XMLEventWriter`** and which provider came from the factory.
+2. Check `IS_REPAIRING_NAMESPACES` and when it was configured.
+3. Verify each element is properly opened and closed.
+4. Verify attributes/namespaces are written before character content.
+5. Inspect namespace URI and `localName` using a parser rather than eyeballing prefixes.
+6. Verify text/attribute escaping and sink encoding.
+7. Verify `writeEndDocument`/`createEndDocument` was called followed by proper `flush`/`close`.
+8. Check whether the underlying output stream is closed by its owner.
+9. If reading input XML, verify `XMLInputFactory` DTD/XXE security.
+10. If errors occur only on large XML, measure buffering, output quotas, and I/O timeouts.
+11. If errors vary by environment, compare provider/JDK versions and input/output encodings.
+12. If parser validation fails, retain safe diagnostics without logging raw PII documents.
 
-## 12. Thiết kế test cho các XML writers
+## 12. Designing Tests for XML Writers
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Cursor writer cơ bản | Có XML declaration, root, child và end tags hợp lệ |
-| Event writer cơ bản | Same XML semantics sau parse |
-| Text có `<`, `>` và `&` | Escape khi serialize, roundtrip text gốc |
-| Attribute chứa `&`/quote | Escape đúng, getAttributeValue trả giá trị gốc |
-| Tiếng Việt và emoji | Không mất Unicode với UTF-8 |
-| Empty element | Đếm đúng và parse được với 2 lexical forms |
-| Prefix thủ công | `xmlns:p` hợp lệ khi repairing=false |
-| Repairing namespaces=true | Expanded name đúng, không phụ thuộc generated prefix |
-| Namespaced attribute | Đọc lại bằng URI/local name |
-| Factory provider khác | Không assume raw serialization giống hệt |
-| `writeCharacters` cho input chứa markup | Input được coi là text, không thành XML tags |
-| Invalid element name | Policy validate hoặc parse lại bắt lỗi |
-| CDATA chứa `]]>` | Application kiểm soát/từ chối/tách đúng |
-| Comment `--` | Input validation chặn comment không hợp lệ |
-| Encoding mismatch | Test phát hiện XML declaration khác bytes thật |
-| `flush`/`close` | Output đầy đủ và underlying stream ownership đúng |
-| I/O write fail giữa chừng | Dọn file dở, primary exception còn |
-| Big payload | Memory/throughput phù hợp quota |
-| EventReader→EventWriter pipeline | Copy event đúng và không mở XXE |
-| Multiple threads | Không chia sẻ một mutable writer không được bảo đảm thread-safe |
-| JAXP Result overload | Không assume provider bắt buộc hỗ trợ |
+| Basic cursor writer | Valid XML declaration, root, children, and end tags |
+| Basic event writer | Identical XML semantics after parsing |
+| Text with `<`, `>`, and `&` | Escaped on serialization, round-trips to original text |
+| Attribute with `&`/quotes | Properly escaped, `getAttributeValue` returns original value |
+| Vietnamese and emoji | No Unicode corruption with UTF-8 |
+| Empty element | Counted accurately and parsed across both lexical forms |
+| Manual prefix | Valid `xmlns:p` when `repairing=false` |
+| `Repairing namespaces=true` | Correct expanded names, independent of generated prefix |
+| Namespaced attribute | Read back by URI/local name |
+| Different factory provider | Does not assume identical raw serialization |
+| `writeCharacters` on input containing markup | Input treated as text, not XML tags |
+| Invalid element name | Rejected by validation policy or caught by re-parse |
+| CDATA containing `]]>` | Application controls/rejects/splits cleanly |
+| Comment `--` | Input validation blocks invalid comments |
+| Encoding mismatch | Test catches XML declaration differing from actual bytes |
+| `flush`/`close` | Output complete and underlying stream ownership respected |
+| Mid-write I/O failure | Incomplete file cleaned up, primary exception preserved |
+| Large payload | Memory/throughput within quota |
+| `EventReader`→`EventWriter` pipeline | Events copied accurately without opening XXE |
+| Multiple threads | Does not share a mutable writer lacking thread-safety guarantees |
+| JAXP `Result` overload | Does not assume providers must support it |
 
-### 12.1. Kiểm thử semantic thay vì raw bytes
+### 12.1. Testing Semantics Instead of Raw Bytes
 
-Khi nghiệp vụ quan tâm XML document data, hãy kiểm tra:
+When business logic cares about XML document data, verify:
 
-- Root localName + namespaceURI.
-- Các child elements theo thứ tự có ý nghĩa.
-- Attributes theo QName/namespace.
-- Character text sau khi decode XML escaping.
-- Số lượng elements và empty-element semantics.
-- Whitespace khi schema có ý nghĩa.
-- XML declaration/encoding contract, nếu quan trọng.
-- Không chứa DTD/external entity theo policy.
+- Root `localName` + `namespaceURI`.
+- Child elements in meaningful order.
+- Attributes by `QName`/namespace.
+- Character text after decoding XML escaping.
+- Element counts and empty-element semantics.
+- Whitespace where schema-significant.
+- XML declaration/encoding contract, if important.
+- Absence of DTDs/external entities per policy.
 
-Nếu cần **canonical byte representation** cho XML signature/hashing, chỉ parse-and-reserialize bằng StAX là không đủ. Phải định nghĩa XML canonicalization và chữ ký đúng chuẩn.
+If a **canonical byte representation** is needed for XML signatures/hashing, parsing and re-serializing with StAX alone is insufficient. Standard XML canonicalization and signing must be defined explicitly.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-1. Chạy chương trình, giải thích vì sao `sameSemantics=true` nhưng `differentSerialization=true` trên JDK đã thử.
-2. Thêm `<p:price currency="VND">100</p:price>` bằng cả cursor và event writers rồi so sánh sau parse.
-3. Thay TEXT bằng `Đặng & Lan <Tốt>`; xác minh escaping và roundtrip.
-4. Thêm attribute value chứa double quote; kiểm tra `writeAttribute` escape.
-5. Tắt repairing và cố ghi một namespaced attribute với URI chưa bind; ghi nhận XMLStreamException theo provider.
-6. Bật repairing và so sánh **namespace URIs**, không dựa vào prefix được sinh.
-7. Thử `writeEmptyElement` và một cặp `writeStartElement`/`writeEndElement`, so parse result.
-8. Dùng `XMLEventFactory.createComment` và `createProcessingInstruction` với dữ liệu hợp lệ.
-9. Tạo một event reader từ XML an toàn rồi dùng `XMLEventWriter.add(eventReader)`, parse lại output.
-10. Thử `writeCharacters("<admin>true</admin>")` và xác minh không trở thành element admin.
-11. Dùng OutputStream/Writer UTF-8 để ghi document ra temp file, so roundtrip với emoji.
-12. Cố tình chọn một charset không khớp XML declaration rồi test parser báo lỗi hoặc nhận sai nội dung; không dùng dữ liệu production.
-13. Gọi attribute method sau character data, quan sát exception trên provider được dùng.
-14. Thiết kế một helper `writeXmlSafely(OutputStream, Consumer<XMLStreamWriter>)` có owner rõ ràng cho sink và xử lý cleanup failures.
-15. Tạo document có nested elements, áp giới hạn độ sâu và số nodes được xuất.
-16. Tạo một XML schema validation test riêng cho document output; nhớ writer không validate toàn bộ grammar.
-17. Xử lý output file bằng temp rồi atomic rename khi filesystem hỗ trợ.
-18. Dùng profiler so StringWriter với BufferedOutputStream cho XML lớn, ghi nhớ provider buffering.
-19. Thử một JAXP provider khác và so semantics; không coi generated namespace prefix là cố định.
-20. Viết unit test chống XXE cho input factory trước khi dùng event copy pipeline.
+1. Run the program and explain why `sameSemantics=true` while `differentSerialization=true` on the tested JDK.
+2. Add `<p:price currency="VND">100</p:price>` using both cursor and event writers and compare after parsing.
+3. Change `TEXT` to `Đặng & Lan <Tốt>`; verify escaping and round-trip.
+4. Add an attribute value containing double quotes; verify `writeAttribute` escaping.
+5. Disable repairing and attempt to write a namespaced attribute with an unbound URI; observe the `XMLStreamException` on your provider.
+6. Enable repairing and compare **namespace URIs** without relying on generated prefixes.
+7. Compare `writeEmptyElement` with a `writeStartElement`/`writeEndElement` pair in parse results.
+8. Use `XMLEventFactory.createComment` and `createProcessingInstruction` with valid data.
+9. Create an event reader from safe XML, pass it to `XMLEventWriter.add(eventReader)`, and re-parse the output.
+10. Test `writeCharacters("<admin>true</admin>")` and verify it does not become an `admin` element.
+11. Use a UTF-8 `OutputStream`/`Writer` to write a document to a temp file and verify emoji round-trip.
+12. Intentionally choose a charset mismatching the XML declaration and test that the parser reports an error or reads corrupted content; never use production data.
+13. Call an attribute method after character data and observe the exception on the provider in use.
+14. Design a helper `writeXmlSafely(OutputStream, Consumer<XMLStreamWriter>)` with clear sink ownership and cleanup failure handling.
+15. Generate a document with nested elements and enforce depth and node-count limits.
+16. Create a separate XML schema validation test for output documents; remember writers do not validate the full grammar.
+17. Write output files via a temp file followed by atomic rename when supported by the filesystem.
+18. Profile `StringWriter` vs. `BufferedOutputStream` for large XML, keeping provider buffering in mind.
+19. Try another JAXP provider and compare semantics; do not treat generated namespace prefixes as fixed.
+20. Write a unit test against XXE for the input factory before using an event-copy pipeline.
 
-## 14. Checklist đưa vào production
+## 14. Production Readiness Checklist
 
-- [ ] Sử dụng `XMLOutputFactory.newFactory()` hoặc `newDefaultFactory()` theo provider policy rõ ràng.
-- [ ] Chọn XMLStreamWriter cho cursor-style; XMLEventWriter + XMLEventFactory cho event-style.
-- [ ] Không sử dụng overload deprecated để tìm provider khi API hiện hành có thay thế.
-- [ ] Cấu hình `IS_REPAIRING_NAMESPACES` trước khi tạo writer.
-- [ ] Hiểu mặc định repairing=false và phải khai báo bindings hợp lệ.
-- [ ] Kiểm tra namespace bằng URI + localName, không phụ thuộc raw prefix.
-- [ ] Với attribute có namespace, dùng overload và prefix/repairing đúng.
-- [ ] Cân bằng start/end elements, xử lý empty element đúng.
-- [ ] Ghi attributes/namespaces trong start tag trước khi chuyển sang body.
-- [ ] Ghi user text bằng `writeCharacters`/`createCharacters`, không nối XML raw.
-- [ ] Không double-escape ký tự & hoặc markup characters.
-- [ ] Validate XML names, comments, CDATA và processing instructions chưa được writer kiểm chứng đầy đủ.
-- [ ] XML declaration encoding khớp charset sink thực tế.
-- [ ] Đóng writer bằng close và flush khi cần; đóng underlying stream riêng.
-- [ ] Không coi flush là fsync/durable storage hoặc close là commit.
-- [ ] Xử lý I/O failure, cleanup failures và partial output.
-- [ ] Có size/depth/attribute/event quotas và cancellation.
-- [ ] Ghi file/response vào vùng được phép, dọn temp output khi lỗi.
-- [ ] Nếu nhận input XML, khóa DTD/external entities và test security provider.
-- [ ] Không dùng XMLEventWriter.add(XMLEventReader) như một sanitizer.
-- [ ] Unit/integration test roundtrip semantic và exact bytes khi contract yêu cầu.
-- [ ] Không suy performance hoặc serialization từ một provider sang mọi provider.
-- [ ] Chỉ dựa vào kiến thức/API vẫn được hỗ trợ ở JDK hiện hành.
+- [ ] Use `XMLOutputFactory.newFactory()` or `newDefaultFactory()` per an explicit provider policy.
+- [ ] Choose `XMLStreamWriter` for cursor-style; `XMLEventWriter` + `XMLEventFactory` for event-style.
+- [ ] Do not use deprecated overloads for provider lookup when current APIs exist.
+- [ ] Configure `IS_REPAIRING_NAMESPACES` before creating the writer.
+- [ ] Understand that `repairing=false` is the default and valid bindings must be declared.
+- [ ] Check namespaces by URI + localName, never raw prefix.
+- [ ] For namespaced attributes, use the right overload and prefix/repairing.
+- [ ] Balance start/end elements and handle empty elements properly.
+- [ ] Write attributes/namespaces inside the start tag before moving to the body.
+- [ ] Write user text with `writeCharacters`/`createCharacters`, never raw XML concatenation.
+- [ ] Never double-escape `&` or markup characters.
+- [ ] Validate XML names, comments, CDATA, and processing instructions not fully checked by the writer.
+- [ ] Match XML declaration encoding with the actual sink charset.
+- [ ] Close writers with `close` and `flush` as needed; close the underlying stream separately.
+- [ ] Do not treat `flush` as `fsync`/durable storage or `close` as a commit.
+- [ ] Handle I/O failures, cleanup failures, and partial output.
+- [ ] Enforce size/depth/attribute/event quotas and cancellation.
+- [ ] Write files/responses to approved locations and clean up temp output on error.
+- [ ] When accepting XML input, lock down DTD/external entities and test provider security.
+- [ ] Do not treat `XMLEventWriter.add(XMLEventReader)` as a sanitizer.
+- [ ] Unit/integration test semantic round-trips, plus exact bytes where required by contract.
+- [ ] Do not extrapolate performance or serialization details from one provider to all providers.
+- [ ] Rely only on knowledge and APIs still supported in current JDKs.
 
-## Kết luận
+## Conclusion
 
-**`XMLOutputFactory`** là entrypoint để cấu hình và tạo hai loại output writers của StAX. **`XMLStreamWriter`** ghi XML bằng các phương thức `write...` theo trạng thái con trỏ, thích hợp khi ứng dụng tự xây tài liệu. **`XMLEventWriter`** ghi bằng các `XMLEvent` từ `XMLEventFactory`, thích hợp cho event-oriented transformations và pipelines.
+**`XMLOutputFactory`** is the entry point for configuring and creating StAX's two output writers. **`XMLStreamWriter`** writes XML via cursor-state `write...` methods, fitting cases where the application builds documents directly. **`XMLEventWriter`** writes via `XMLEvent` objects from `XMLEventFactory`, fitting event-oriented transformations and pipelines.
 
-Cả hai đều cần **cấu trúc đúng, namespace bindings, escaping và encoding phù hợp**, đồng thời phải **flush/close đúng ownership**. Bật **`IS_REPAIRING_NAMESPACES`** giúp writer bổ sung/sửa namespace prefixes/declarations, nhưng không thay thế yêu cầu xác định đúng namespace URI/local names. Với dữ liệu ngoài đáng tin cậy, áp parser security trên chiều đọc; với dữ liệu xuất, kiểm tra XML bằng **roundtrip parse tests**.
+Both require **valid structure, namespace bindings, escaping, and matching encoding**, along with **`flush`/`close` respecting ownership**. Enabling **`IS_REPAIRING_NAMESPACES`** helps the writer add or repair namespace prefixes/declarations, but does not remove the need to supply accurate namespace URIs and local names. For untrusted external data, enforce parser security on the read side; for generated data, verify XML using **round-trip parse tests**.
 
-**Tài liệu tham khảo chính thức, còn áp dụng:**
+**Current, valid official references:**
 
 - [XMLOutputFactory — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html)
 - [XMLOutputFactory — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html)

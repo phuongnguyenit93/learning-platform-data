@@ -1,82 +1,82 @@
-# Phân biệt vùng heap đối tượng với bộ nhớ ngoài heap khi đặt Java heap trên thiết bị bộ nhớ (Java 10+)
+# Distinguishing the Object Heap from Off-Heap Memory When Placing the Java Heap on a Memory Device (Java 10+)
 
-## 1. Câu hỏi trọng tâm: Java heap nằm trên thiết bị khác có trở thành “off-heap” không?
+## 1. Core question: does a Java heap on another device become "off-heap"?
 
-**Không.** Trong HotSpot, **Java object heap** được hiểu theo **vai trò quản lý bộ nhớ**: nơi lưu phần lớn đối tượng Java do JVM quản lý bằng garbage collector (GC). Việc chuyển **vị trí vật lý của vùng heap ấy** sang một loại thiết bị bộ nhớ khác không đổi nó thành bộ nhớ “off-heap”.
+**No.** In HotSpot, the **Java object heap** is defined by its **memory management role**: the place holding most Java objects managed by the JVM's garbage collector (GC). Moving the **physical location of that heap** to another type of memory device does not convert it into "off-heap" memory.
 
-Đó là điều cốt lõi để hiểu **JEP 316 — Heap Allocation on Alternative Memory Devices**, được triển khai trong **Java 10**. Với tùy chọn HotSpot `-XX:AllocateHeapAt=<path>`, JVM có thể dùng cơ chế memory mapping đặt **Java object heap** lên một thiết bị bộ nhớ được hệ điều hành trình bày thông qua filesystem, ví dụ một vùng **NV-DIMM** hỗ trợ truy cập kiểu bộ nhớ.
+That is the key to understanding **JEP 316 — Heap Allocation on Alternative Memory Devices**, implemented in **Java 10**. With the HotSpot option `-XX:AllocateHeapAt=<path>`, the JVM can use memory mapping to place the **Java object heap** on a memory device exposed by the operating system through a filesystem, such as an **NV-DIMM** region supporting memory-style access.
 
-Điều đó **không** có nghĩa:
+That does **not** mean:
 
-- mọi vùng bộ nhớ của JVM cùng chuyển sang thiết bị ấy;
-- Java objects trở thành những bytes do lập trình viên tự giải phóng;
-- bộ thu gom rác bị bỏ qua;
-- `new` tự động cấp phát off-heap theo nghĩa `ByteBuffer.allocateDirect`;
-- dữ liệu đối tượng có thể được khôi phục trực tiếp sau restart như database;
-- `-Xmx` không còn giới hạn object heap.
+- every JVM memory region moves to that device together;
+- Java objects become raw bytes manually freed by the developer;
+- the garbage collector is bypassed;
+- `new` automatically allocates off-heap in the sense of `ByteBuffer.allocateDirect`;
+- object data can be directly recovered after a restart like a database;
+- `-Xmx` stops limiting the object heap.
 
-Ngược lại, **bộ nhớ ngoài Java heap** (*off-heap* theo ngữ cảnh ứng dụng) thường là những vùng byte/native allocations **không nằm trong Java object heap**, chẳng hạn nội dung của direct NIO buffers, bộ nhớ được cấp qua Foreign Function & Memory API hoặc vùng ánh xạ file. Đây là trục phân loại **khác** với trục “DRAM hay thiết bị bộ nhớ khác”.
+Conversely, **off-heap memory** (*off-heap* in application architecture terms) generally refers to byte/native allocations **outside the Java object heap**, such as the backing contents of direct NIO buffers, memory allocated via the Foreign Function & Memory API, or file-mapped regions. This is a **different classification axis** from "DRAM vs. alternative memory device".
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Java object heap**, **JVM non-heap memory**, **native/off-heap memory** và **memory-mapped files**.
-2. Giải thích chính xác JEP 316 chuyển **vị trí của object heap** nhưng vẫn giữ nguyên GC/`-Xmx`.
-3. Biết phần nào của JVM **vẫn nằm ngoài object heap**, ví dụ metaspace, code cache, thread stacks.
-4. Phân tích sự khác biệt giữa `byte[]`, `ByteBuffer.allocate`, `ByteBuffer.allocateDirect` và `MappedByteBuffer`.
-5. Không nhầm `MemoryMXBean.getNonHeapMemoryUsage()` với **toàn bộ native memory**.
-6. Dùng `BufferPoolMXBean`, `jcmd VM.native_memory`, GC logs và số liệu RSS/container để chẩn đoán.
-7. Hiểu vòng đời, khả năng thu hồi, quota, lỗi OOME và giới hạn của việc dùng bộ nhớ ngoài heap.
-8. Chạy ví dụ Java 17+ bằng API chuẩn, không cần phần cứng NV-DIMM thật.
-9. Tránh API hoặc mẹo lỗi thời theo Special Note; chỉ dùng các cơ chế vẫn còn hiện hành.
+1. Distinguish **Java object heap**, **JVM non-heap memory**, **native/off-heap memory**, and **memory-mapped files**.
+2. Explain accurately that JEP 316 changes **where the object heap is placed** while preserving GC and `-Xmx`.
+3. Know which parts of the JVM **remain outside the object heap**, such as metaspace, code cache, and thread stacks.
+4. Analyze the differences among `byte[]`, `ByteBuffer.allocate`, `ByteBuffer.allocateDirect`, and `MappedByteBuffer`.
+5. Avoid confusing `MemoryMXBean.getNonHeapMemoryUsage()` with **all native memory**.
+6. Use `BufferPoolMXBean`, `jcmd VM.native_memory`, GC logs, and RSS/container metrics for diagnosis.
+7. Understand lifecycle, reclamation, quotas, OOME errors, and limits of using off-heap memory.
+8. Run a Java 17+ example using standard APIs without needing real NV-DIMM hardware.
+9. Avoid deprecated APIs or outdated tricks per the Special Note; use only still-current mechanisms.
 
-## 2. Hai trục phân loại bộ nhớ phải tách nhau
+## 2. Two classification axes that must be kept separate
 
-### Trục A: **Ai quản lý vùng nhớ và bằng cơ chế nào?**
+### Axis A: **Who manages the memory region and by what mechanism?**
 
-- **Java object heap (GC-managed):** JVM cấp phát đối tượng và giải phóng các đối tượng không còn reachable theo thuật toán GC.
-- **JVM non-heap memory:** vùng cần cho thực thi VM nhưng không phải object heap, điển hình là **metaspace/class metadata** và **code cache/JIT-compiled code**.
-- **Off-heap/native memory:** những vùng được cấp phát bên ngoài Java object heap, ví dụ phần dữ liệu của direct buffers hoặc allocations do thư viện native quản lý.
-- **Mapped file memory:** vùng địa chỉ ảo ánh xạ file; chính sách residency và đồng bộ xuống file có quy tắc OS/file mapping riêng.
+- **Java object heap (GC-managed):** The JVM allocates objects and frees unreachable objects according to the GC algorithm.
+- **JVM non-heap memory:** Regions needed for VM execution that are not the object heap, typically **metaspace/class metadata** and **code cache/JIT-compiled code**.
+- **Off-heap/native memory:** Regions allocated outside the Java object heap, such as data backing direct buffers or allocations managed by native libraries.
+- **Mapped file memory:** Virtual address regions mapping files; residency and file-sync rules follow OS/file-mapping semantics.
 
-### Trục B: **Dữ liệu vật lý được đặt ở đâu?**
+### Axis B: **Where is the physical data placed?**
 
-- DRAM thông thường.
-- Một loại **alternative memory device** có semantic cần thiết để dùng như memory.
-- Vùng file mapping qua filesystem đặc biệt, chẳng hạn thiết bị có **DAX** (*direct access*) khi được hỗ trợ.
-- Những pages được OS phân phối/swap/map theo chính sách của hệ thống.
+- Regular DRAM.
+- An **alternative memory device** with the semantics needed to act as memory.
+- A file-mapped region via a special filesystem, such as a device with **DAX** (*direct access*) when supported.
+- Pages distributed/swapped/mapped by the OS according to system policy.
 
-**JEP 316 thay đổi chủ yếu trục B của Java object heap**, không định nghĩa lại trục A. Một đối tượng `Customer` được tạo bằng `new Customer(...)` vẫn là **đối tượng Java do GC quản lý**, kể cả khi những trang vật lý backing heap được ánh xạ tới thiết bị memory khác.
+**JEP 316 primarily changes Axis B for the Java object heap**, without redefining Axis A. A `Customer` object created with `new Customer(...)` remains a **GC-managed Java object**, even when the physical pages backing the heap are mapped to an alternative memory device.
 
-### Sơ đồ khái niệm
+### Conceptual diagram
 
 ```text
-                      Một tiến trình HotSpot JVM
+                      A HotSpot JVM process
 +--------------------------------------------------------------+
 | Java object heap                                             |
 |   new Order(...)  /  new byte[...]  /  String / wrapper...   |
-|   GC theo dõi và thu hồi                                     |
-|   Có thể được đặt trên alternative memory device (JEP 316)   |
+|   Tracked and reclaimed by GC                                |
+|   Can be placed on alternative memory device (JEP 316)       |
 +--------------------------------------------------------------+
 | JVM non-heap structures                                      |
 |   class metadata / metaspace, code heap, runtime metadata    |
-|   Không tự chuyển sang device chỉ vì AllocateHeapAt          |
+|   Do NOT automatically move to device via AllocateHeapAt     |
 +--------------------------------------------------------------+
 | Native and other process memory                              |
 |   native stacks, JNI/native allocations, direct-buffer data  |
 |   mapped files, allocator overhead, VM internal data         |
-|   Không tự thuộc Java object heap                            |
+|   Do NOT automatically belong to Java object heap            |
 +--------------------------------------------------------------+
                 Linux/OS virtual memory mappings
                   DRAM / file backing / device
 ```
 
-Sơ đồ chỉ phân tách **vai trò**, không thể hiện chính xác mọi mapping nội bộ. Những nhóm đo của Native Memory Tracking, OS process memory và Java Management API **không nhất thiết chia cùng ranh giới hoặc cộng trực tiếp**.
+The diagram only separates **roles** and does not represent every internal mapping accurately. Metrics from Native Memory Tracking, OS process memory, and the Java Management API **do not necessarily share the same boundaries or add up directly**.
 
-## 3. Java object heap là gì?
+## 3. What is the Java object heap?
 
-Java object heap là vùng phục vụ **cấp phát các đối tượng Java** và được JVM/GC quản lý. Những ví dụ thường liên quan:
+The Java object heap is the region serving **Java object allocations** and managed by the JVM/GC. Typical related examples:
 
 ```java
 record Item(String name, int quantity) {}
@@ -86,290 +86,290 @@ byte[] bytes = new byte[1024];
 String text = "Java";
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Các đối tượng Java tương ứng được quản lý theo ngữ nghĩa của Java heap. JVM có thể áp dụng escape analysis, scalar replacement hoặc các tối ưu khác làm một đối tượng không cần cấp phát vật lý theo hình thức mà ta tưởng tượng; điều đó không biến semantics của Java reference thành raw off-heap pointer.
+This is an **illustrative snippet**, not a standalone program. The corresponding Java objects are managed under Java heap semantics. The JVM may apply escape analysis, scalar replacement, or other optimizations so an object is not physically allocated the way one might imagine; that does not change Java reference semantics into raw off-heap pointers.
 
-### 3.1. Đặc điểm quản lý
+### 3.1. Management characteristics
 
-- Các đối tượng được truy cập qua **Java references**, không phải các địa chỉ native do code Java thông thường tự cộng/trừ.
-- **GC** xác định object graph còn reachable và tái sử dụng vùng của đối tượng không còn cần thiết.
-- GC có thể **di chuyển hoặc compact** các đối tượng, tùy collector và phase.
-- Không có API chuẩn bắt lập trình viên gọi `free(Object)` để giải phóng đối tượng Java.
-- **Giới hạn heap** liên quan `-Xmx`/`-XX:MaxHeapSize`; heap size không bao gồm mọi chi phí native của tiến trình.
+- Objects are accessed through **Java references**, not native addresses that ordinary Java code increments/decrements manually.
+- **GC** identifies the reachable object graph and reuses space from objects no longer needed.
+- GC may **move or compact** objects, depending on collector and phase.
+- There is no standard API requiring developers to call `free(Object)` to release Java objects.
+- **Heap limits** relate to `-Xmx`/`-XX:MaxHeapSize`; heap size does not include all native costs of the process.
 
-### 3.2. `-Xmx` giới hạn gì?
+### 3.2. What does `-Xmx` limit?
 
 ```bash
 java -Xms64m -Xmx512m MyApplication
 ```
 
-`MyApplication` ở đây là tên main class **minh họa**. Ý nghĩa:
+`MyApplication` here is an **illustrative** main class name. Meaning:
 
-- `-Xms64m`: chỉ định kích thước heap ban đầu/tối thiểu theo hợp đồng launcher tương ứng.
-- `-Xmx512m`: đặt giới hạn tối đa của **Java object heap** khoảng 512 MiB.
-- Các vùng **metaspace, code cache, native stacks, direct-buffer contents** không cùng là đối tượng tiêu thụ của giới hạn `-Xmx`.
+- `-Xms64m`: specifies the initial/minimum heap size per the launcher contract.
+- `-Xmx512m`: sets the maximum limit of the **Java object heap** at around 512 MiB.
+- **Metaspace, code cache, native stacks, and direct-buffer contents** do not consume from the `-Xmx` limit.
 
-Không kết luận “`-Xmx512m` nghĩa process RSS không thể vượt 512 MiB”. Tiến trình JVM còn nhiều vùng bộ nhớ, mapping và overhead.
+Do not conclude "`-Xmx512m` means process RSS cannot exceed 512 MiB". A JVM process has many other memory regions, mappings, and overhead.
 
-### 3.3. Khi đặt object heap trên thiết bị khác
+### 3.3. When placing the object heap on another device
 
-Với `-XX:AllocateHeapAt`, `-Xmx` và các cờ GC thông thường **tiếp tục có ý nghĩa** đối với object heap. Collector vẫn xác định đối tượng sống/chết và dùng các vùng heap như Java heap thông thường; thay đổi vị trí backing memory **không trao quyền truy cập bộ nhớ thô cho các class Java**.
+With `-XX:AllocateHeapAt`, `-Xmx` and conventional GC flags **continue to apply** to the object heap. The collector still determines live/dead objects and uses heap regions just like a regular Java heap; changing where backing memory resides **does not grant Java classes raw memory access**.
 
-Nếu GC báo `java.lang.OutOfMemoryError: Java heap space`, không nên coi việc tăng kích thước **native direct memory** là cách sửa trực tiếp, vì hai vùng có giới hạn và cơ chế quản lý khác nhau.
+If GC reports `java.lang.OutOfMemoryError: Java heap space`, increasing **native direct memory** should not be viewed as a direct fix, because the two regions have separate limits and management mechanisms.
 
-## 4. JEP 316 (Java 10): object heap trên alternative memory device
+## 4. JEP 316 (Java 10): object heap on an alternative memory device
 
-### 4.1. Mục đích và cơ chế
+### 4.1. Purpose and mechanism
 
-**JEP 316 — Heap Allocation on Alternative Memory Devices** giúp HotSpot có khả năng phân bổ **Java object heap** trên một thiết bị bộ nhớ do người vận hành chọn, ví dụ NV-DIMM khi đáp ứng yêu cầu của bộ nhớ truy cập trực tiếp.
+**JEP 316 — Heap Allocation on Alternative Memory Devices** gives HotSpot the ability to allocate the **Java object heap** on a memory device chosen by the operator, such as an NV-DIMM when it meets the requirements of directly accessible memory.
 
-Flag trong tài liệu launcher JDK hiện hành vẫn tồn tại:
+The flag in current JDK launcher documentation still exists:
 
 ```text
 -XX:AllocateHeapAt=<path>
 ```
 
-Nó nhận **đường dẫn filesystem** mà JVM sử dụng để tạo memory mapping cho object heap trên thiết bị thích hợp. Một số filesystem expose non-DRAM memory với **DAX** để memory mapping có thể truy cập thiết bị trực tiếp và tránh đi qua page cache theo cơ chế thông thường.
+It accepts a **filesystem path** that the JVM uses to create a memory mapping for the object heap on a suitable device. Some filesystems expose non-DRAM memory with **DAX** so memory mappings can access the device directly and avoid passing through the conventional page cache.
 
-**Điều kiện nền tảng:** thiết bị memory phải cung cấp các semantic như DRAM cần cho object heap, gồm thao tác nguyên tử (*atomic operations*) và memory access phù hợp. Đây **không** chỉ là câu chuyện có một ổ đĩa nhanh hoặc một thư mục ghi được.
+**Foundational requirement:** the memory device must provide DRAM-like semantics needed for the object heap, including *atomic operations* and appropriate memory access. This is **not** merely a matter of having a fast disk or a writable directory.
 
-### 4.2. Tùy chọn này còn được hỗ trợ chứ?
+### 4.2. Is this option still supported?
 
-Tài liệu **Oracle Java SE 27 — The java Command** vẫn mô tả `-XX:AllocateHeapAt=path`, ý nghĩa mapping heap trên alternative memory device, và nhấn mạnh những cấu trúc như code heap, metaspace và thread stacks vẫn ở DRAM.
+**Oracle Java SE 27 — The java Command** documentation still describes `-XX:AllocateHeapAt=path`, its meaning of mapping the heap onto an alternative memory device, and emphasizes that structures such as code heap, metaspace, and thread stacks remain in DRAM.
 
-Vì vậy, về kiến thức **vẫn áp dụng**, phải phân biệt:
+Therefore, since the knowledge **still applies**, distinguish:
 
-- **Cơ chế/flag hiện hành:** tài liệu launcher vẫn mô tả.
-- **Tính khả dụng ở máy cụ thể:** phụ thuộc OS, HotSpot build, filesystem, DAX/device, quyền và triển khai.
-- **Giá trị sử dụng thực tế:** cần benchmark latency/bandwidth/GC trên phần cứng mục tiêu; không mặc định tốt hơn DRAM.
-- **Vòng đời sản phẩm phần cứng:** không nên học JEP 316 bằng cách yêu cầu mua một dòng NV-DIMM cũ nếu hạ tầng không hỗ trợ.
+- **Current mechanism/flag:** launcher documentation still describes it.
+- **Availability on a specific machine:** depends on OS, HotSpot build, filesystem, DAX/device, permissions, and deployment.
+- **Practical utility:** requires benchmarking latency/bandwidth/GC on target hardware; do not assume it is better than DRAM by default.
+- **Hardware product lifecycle:** do not teach JEP 316 by telling readers to buy an old NV-DIMM line if their infrastructure does not support it.
 
-### 4.3. Điều gì vẫn ở DRAM?
+### 4.3. What remains in DRAM?
 
-Tài liệu launcher nêu rõ: khi chuyển **object heap** sang thiết bị thay thế, các cấu trúc còn lại như:
+Launcher documentation states explicitly: when moving the **object heap** to an alternative device, remaining structures such as:
 
 - **code heap / JIT code cache**;
 - **metaspace / class metadata**;
 - **thread stacks**;
 
-vẫn ở DRAM trong mô hình được mô tả. Ngoài ra còn có các vùng native/VM khác. Flag **không chuyển toàn bộ tiến trình JVM** sang device.
+remain in DRAM in the described model. There are also other native/VM regions. The flag **does not move the entire JVM process** onto the device.
 
-Đây là chỗ dễ hiểu sai nhất: chữ “heap” trong `AllocateHeapAt` nghĩa **Java object heap**, không phải một công tắc “mọi thứ gọi là heap của native allocators”.
+This is the most common source of confusion: the word "heap" in `AllocateHeapAt` means the **Java object heap**, not a switch for "everything called a heap by native allocators".
 
-### 4.4. Không nhầm alternative heap với heap persistence
+### 4.4. Do not confuse an alternative heap with heap persistence
 
-Ngay cả khi **NV-DIMM là công nghệ non-volatile**, HotSpot không tự biến các đối tượng Java thành database persistent:
+Even though **NV-DIMM is non-volatile technology**, HotSpot does not automatically turn Java objects into a persistent database:
 
-- Object graph có headers, references và cấu trúc GC phụ thuộc một phiên JVM đang chạy.
-- Các Java references không được thiết kế như địa chỉ bền vững có thể khôi phục tùy ý sau restart.
-- Memory mapping của heap phục vụ **runtime allocation**, không phải hợp đồng transaction/serialization/consistency.
-- Một JVM mới không được mặc định “gắn lại” object heap cũ như một Java heap hợp lệ.
-- Xử lý crash recovery, transaction log, persistence schema, flush/ordering và security retention là bài toán **khác**.
+- The object graph has headers, references, and GC structures tied to a running JVM session.
+- Java references are not designed as durable addresses that can be arbitrarily restored after a restart.
+- Heap memory mapping serves **runtime allocation**, not a transaction/serialization/consistency contract.
+- A new JVM cannot by default "reattach" an old object heap as a valid Java heap.
+- Handling crash recovery, transaction logs, persistence schemas, flush/ordering, and retention security are **separate problems**.
 
-**Không dùng `-XX:AllocateHeapAt` để thay database, object serialization hay một hệ thống persistent-memory data structure chuyên dụng.**
+**Do not use `-XX:AllocateHeapAt` to replace a database, object serialization, or a dedicated persistent-memory data structure system.**
 
-### 4.5. Không thử trên thư mục thông thường để giả làm NV-DIMM
+### 4.5. Do not test on a regular directory pretending it is NV-DIMM
 
-Cú pháp mang tính cấu hình trên hạ tầng đã được chuẩn bị:
+Configuration syntax on already-prepared infrastructure:
 
 ```bash
 java -Xms2g -Xmx2g -XX:AllocateHeapAt=/mnt/pmem \
      -XX:+UseG1GC com.example.Main
 ```
 
-Đây là **lệnh minh họa**, chỉ phù hợp khi `/mnt/pmem` thực sự là điểm mount của một thiết bị/file system được HotSpot và OS hỗ trợ, đủ dung lượng/quyền truy cập. Không chạy nguyên lệnh trên máy học có ổ đĩa thường rồi cho rằng nó đã kiểm thử NV-DIMM; cũng không tạo file/thư mục bừa trên host để thay thiết bị thật.
+This is an **illustrative command**, valid only when `/mnt/pmem` is genuinely the mount point of a HotSpot- and OS-supported device/filesystem with sufficient capacity and permissions. Do not run the exact command on a learning machine with a regular disk and claim you tested NV-DIMM; nor create files/directories recklessly on a host in place of real hardware.
 
-Cờ `-Xms`, `-Xmx` và `-XX:+UseG1GC` vẫn có ý nghĩa; **thay đổi memory backing** không xóa GC.
+The `-Xms`, `-Xmx`, and `-XX:+UseG1GC` flags remain meaningful; **changing memory backing** does not eliminate GC.
 
-### 4.6. Những gì cần kiểm tra trước khi triển khai JEP 316
+### 4.6. What to check before deploying JEP 316
 
-1. Có hardware/alternative memory device thật phù hợp không?
-2. Kernel/filesystem/DAX mode có hỗ trợ đúng semantic về memory mapping/atomic operation không?
-3. HotSpot JDK vendor/version/architecture có hỗ trợ flag trên OS đó không?
-4. Đường dẫn thực sự trỏ đến mount đúng, có dung lượng và quyền phù hợp không?
-5. Có container mount namespace/SELinux/AppArmor policy tác động không?
-6. Heap `-Xmx` cần bao nhiêu vùng backing memory; có đủ headroom không?
-7. Nếu device có băng thông/độ trễ khác DRAM, GC pause, allocation latency và application throughput thay đổi ra sao?
-8. Có chính sách cleanup, kiểm soát truy cập, bảo mật dữ liệu trên thiết bị sau shutdown/crash không?
-9. Có cơ chế fallback/rollout/rollback rõ nếu mapping không khả dụng không?
-10. Những native structures vẫn ở DRAM có đủ memory budget không?
+1. Is there genuinely suitable hardware/an alternative memory device?
+2. Does the kernel/filesystem/DAX mode support the right memory mapping/atomic operation semantics?
+3. Does the HotSpot JDK vendor/version/architecture support the flag on that OS?
+4. Does the path genuinely point to the right mount, with sufficient capacity and permissions?
+5. Are there container mount namespace/SELinux/AppArmor policies involved?
+6. How much backing memory does the `-Xmx` heap need; is there enough headroom?
+7. If the device has different bandwidth/latency from DRAM, how do GC pauses, allocation latency, and application throughput change?
+8. Are there policies for cleanup, access control, and data security on the device after shutdown/crash?
+9. Is there a clear fallback/rollout/rollback plan if the mapping is unavailable?
+10. Do native structures remaining in DRAM have sufficient memory budget?
 
-Không viết một benchmark kết luận “NV-DIMM luôn nhanh hơn DRAM” khi chưa chạy trên phần cứng thật. Trong nhiều workload, chuyển object heap sang memory chậm hơn có thể **làm xấu latency**.
+Do not write a benchmark concluding "NV-DIMM is always faster than DRAM" without running on real hardware. In many workloads, moving the object heap to slower memory can **worsen latency**.
 
-## 5. “Off-heap” trong Java thực tế bao gồm những gì?
+## 5. What does "off-heap" actually encompass in Java?
 
-Thuật ngữ **off-heap** thường được dùng trong kiến trúc ứng dụng để chỉ bộ nhớ **ngoài vùng Java object heap**. Nhưng nó không phải một vùng đơn nhất có một allocator hay một garbage collector duy nhất.
+The term **off-heap** is commonly used in application architecture to refer to memory **outside the Java object heap**. However, it is not a single region with a single allocator or garbage collector.
 
-### 5.1. Bảng so sánh những vùng thường gặp
+### 5.1. Comparison table of common regions
 
-| Vùng / tài nguyên | Có thuộc Java object heap không? | Ai quản lý? | Cách quan sát nổi bật |
+| Region / resource | Belongs to Java object heap? | Who manages it? | Prominent observation method |
 | --- | --- | --- | --- |
-| `new byte[SIZE]` | **Có**, về semantics Java | JVM/GC | Heap MXBean, GC/heap dump |
-| `new Order(...)`, `String` | **Có**, về semantics Java | JVM/GC | Heap profiling, MemoryMXBean |
-| `ByteBuffer.allocate(SIZE)` | **Non-direct**; thường backed bởi mảng heap | JVM/GC | `isDirect=false`, heap metrics |
-| **Nội dung** `ByteBuffer.allocateDirect(SIZE)` | Thường **ngoài object heap** | HotSpot native allocator; lifecycle gắn với buffer/cleaner | `BufferPoolMXBean("direct")`, native metrics |
-| Object wrapper của một **direct ByteBuffer** | **Có**, là Java object | JVM/GC | Heap profiling |
-| `FileChannel.map` / `MappedByteBuffer` | File mapping **ngoài object heap** | OS mapping; vòng đời gắn với buffer/mapping | `BufferPoolMXBean("mapped")`, OS mapping |
-| **Metaspace/class metadata** | **Không** | VM/native memory allocator | Non-heap MXBean, NMT `Class` |
-| **JIT code cache** | **Không** | VM/native code cache | Non-heap/code-cache pool, NMT `Code` |
-| **Java thread native stacks** | **Không** | OS/JVM thread stacks | NMT `Thread`, OS thread count |
-| **JNI/native library allocations** | **Không** | Native code và allocator tương ứng | OS tools, native profiler, NMT một phần |
-| **FFM `Arena` / `MemorySegment`** (JDK 22+) | Native segment có thể ngoài heap | Arena/lifetime scope theo API | API scope, native/process metrics |
-| Java object heap trên **`AllocateHeapAt` device** | **Có**, vẫn là **Java heap** | JVM/GC | Heap MXBean, GC logs, OS mappings |
+| `new byte[SIZE]` | **Yes**, in Java semantics | JVM/GC | Heap MXBean, GC/heap dump |
+| `new Order(...)`, `String` | **Yes**, in Java semantics | JVM/GC | Heap profiling, MemoryMXBean |
+| `ByteBuffer.allocate(SIZE)` | **Non-direct**; usually backed by heap array | JVM/GC | `isDirect=false`, heap metrics |
+| **Contents** of `ByteBuffer.allocateDirect(SIZE)` | Usually **outside object heap** | HotSpot native allocator; lifecycle tied to buffer/cleaner | `BufferPoolMXBean("direct")`, native metrics |
+| Wrapper object of a **direct ByteBuffer** | **Yes**, it is a Java object | JVM/GC | Heap profiling |
+| `FileChannel.map` / `MappedByteBuffer` | File mapping **outside object heap** | OS mapping; lifecycle tied to buffer/mapping | `BufferPoolMXBean("mapped")`, OS mapping |
+| **Metaspace/class metadata** | **No** | VM/native memory allocator | Non-heap MXBean, NMT `Class` |
+| **JIT code cache** | **No** | VM/native code cache | Non-heap/code-cache pool, NMT `Code` |
+| **Java thread native stacks** | **No** | OS/JVM thread stacks | NMT `Thread`, OS thread count |
+| **JNI/native library allocations** | **No** | Native code and its allocator | OS tools, native profiler, partial NMT |
+| **FFM `Arena` / `MemorySegment`** (JDK 22+) | Native segment can be off-heap | Arena/lifetime scope per API | API scope, native/process metrics |
+| Java object heap on **`AllocateHeapAt` device** | **Yes**, still the **Java heap** | JVM/GC | Heap MXBean, GC logs, OS mappings |
 
-Một object **ByteBuffer wrapper** và **vùng bytes mà nó đại diện** có thể thuộc **hai vùng quản lý khác nhau**. Đây là ví dụ rõ nhất cho việc không nên gán nhãn toàn bộ object chỉ theo vị trí backing content.
+A **ByteBuffer wrapper object** and the **byte region it represents** can belong to **two different management regions**. This is the clearest example of why you should not label an entire object solely by where its backing content resides.
 
-### 5.2. JVM “non-heap” khác với “tất cả off-heap”
+### 5.2. JVM "non-heap" differs from "all off-heap"
 
-`ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage()` thống kê những **non-heap memory pools** do Java management API expose, chẳng hạn vùng liên quan tới class metadata và code cache.
+`ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage()` aggregates the **non-heap memory pools** exposed by the Java management API, such as regions related to class metadata and code cache.
 
-**Nó không phải** một phép cộng toàn bộ:
+**It is not** a sum of all of:
 
 ```text
 direct buffers + JNI malloc + thread stacks + mmap + allocator overhead
 ```
 
-Có những vùng native nằm ngoài các MXBean non-heap pools. Vì thế:
+There are native regions outside the MXBean non-heap pools. Therefore:
 
-> “nonHeapMXBean.used chỉ 60 MiB, nên toàn bộ native/off-heap của tiến trình chỉ 60 MiB”
+> "`nonHeapMXBean.used` is only 60 MiB, so total native/off-heap memory of the process is only 60 MiB"
 
-là kết luận **sai**.
+is a **false** conclusion.
 
-Để xác định nguồn tăng resident memory, cần kết hợp **nhiều lớp quan sát** thay vì dùng duy nhất `MemoryMXBean`.
+To pinpoint the source of growing resident memory, combine **multiple observation layers** instead of relying solely on `MemoryMXBean`.
 
-## 6. `ByteBuffer.allocate` so với `ByteBuffer.allocateDirect`
+## 6. `ByteBuffer.allocate` vs. `ByteBuffer.allocateDirect`
 
-### 6.1. Non-direct buffer thường dựa trên heap array
+### 6.1. Non-direct buffers are usually based on a heap array
 
 ```java
 byte[] bytes = new byte[1024];
 ByteBuffer heapBuffer = ByteBuffer.wrap(bytes);
 ```
 
-Cả `byte[]` và `ByteBuffer` wrapper là các đối tượng Java. `ByteBuffer.wrap` tạo non-direct buffer backed bởi mảng Java đã cung cấp.
+Both `byte[]` and the `ByteBuffer` wrapper are Java objects. `ByteBuffer.wrap` creates a non-direct buffer backed by the provided Java array.
 
 ```java
 System.out.println(heapBuffer.isDirect()); // false
 System.out.println(heapBuffer.hasArray());  // true
 ```
 
-Trong ví dụ này, `hasArray()` đúng vì buffer đang backed bởi array truy cập được. **Không xem `hasArray()` là định nghĩa tuyệt đối của “on heap” trong mọi biến thể ByteBuffer**, vì read-only buffer hoặc subclass có thể hạn chế truy cập backing array.
+In this example, `hasArray()` is true because the buffer is backed by an accessible array. **Do not treat `hasArray()` as the absolute definition of "on heap" across all `ByteBuffer` variants**, as read-only buffers or subclasses may restrict backing array access.
 
-### 6.2. Direct buffer dùng backing native memory
+### 6.2. Direct buffers use native backing memory
 
 ```java
 ByteBuffer direct = ByteBuffer.allocateDirect(1024);
 System.out.println(direct.isDirect()); // true
-System.out.println(direct.hasArray()); // false trên HotSpot thông thường
+System.out.println(direct.hasArray()); // false on typical HotSpot
 ```
 
-Javadoc của `ByteBuffer` giải thích direct buffers có thể giúp native I/O tránh copy trung gian, nhưng allocation/deallocation có thể tốn chi phí hơn và bộ nhớ content **có thể nằm ngoài normal GC heap**, khiến footprint không hiển thị trực quan trong heap metrics.
+The `ByteBuffer` Javadoc explains that direct buffers can help native I/O avoid intermediate copies, though allocation/deallocation can be more expensive and the content memory **may reside outside the normal GC heap**, making the footprint less obvious in heap metrics.
 
-**Điểm phân biệt:**
+**Key distinctions:**
 
-- `direct` **là một Java object reference**; object wrapper được GC quản lý.
-- **Dữ liệu byte** phía sau wrapper trên HotSpot thường nằm ở native memory ngoài Java heap.
-- JVM/cleaner có thể giải phóng backing memory khi không còn sử dụng, **nhưng thời điểm thu hồi phụ thuộc lifecycle/GC**; không nên giả định lập tức giải phóng khi biến local ra scope.
-- `-Xmx` không phải một bộ giới hạn tổng native memory; `-XX:MaxDirectMemorySize` có ý nghĩa riêng cho NIO direct-buffer allocations.
+- `direct` **is a Java object reference**; the wrapper object is managed by GC.
+- The **byte data** behind the wrapper on HotSpot typically resides in native memory outside the Java heap.
+- The JVM/cleaner can free backing memory when no longer in use, **but reclamation timing depends on lifecycle/GC**; do not assume immediate release when a local variable leaves scope.
+- `-Xmx` is not a cap on total native memory; `-XX:MaxDirectMemorySize` has its own meaning for NIO direct-buffer allocations.
 
-### 6.3. `-XX:MaxDirectMemorySize` giới hạn cái gì?
+### 6.3. What does `-XX:MaxDirectMemorySize` limit?
 
 ```bash
 java -Xmx256m -XX:MaxDirectMemorySize=64m MyApp
 ```
 
-Cờ `MaxDirectMemorySize` giới hạn **các cấp phát NIO direct buffer thuộc phạm vi HotSpot theo option này**, không phải tổng chi phí native của toàn JVM.
+The `MaxDirectMemorySize` flag limits **HotSpot's NIO direct-buffer allocations governed by this option**, not the total native cost of the entire JVM.
 
-Không kết luận rằng với `-Xmx256m` và `MaxDirectMemorySize=64m` thì process không thể vượt 320 MiB. Metaspace, code cache, stacks, native libraries và nhiều mapping khác vẫn tiêu thụ bộ nhớ.
+Do not conclude that with `-Xmx256m` and `MaxDirectMemorySize=64m`, the process cannot exceed 320 MiB. Metaspace, code cache, stacks, native libraries, and many other mappings also consume memory.
 
-### 6.4. Direct buffer không tự là persistent memory
+### 6.4. Direct buffers are not automatically persistent memory
 
-`ByteBuffer.allocateDirect` cấp phát vùng memory native thông thường, **không** có nghĩa:
+`ByteBuffer.allocateDirect` allocates a conventional native memory region; it does **not** mean:
 
-- luôn dùng NV-DIMM;
-- bytes sống qua restart;
-- thực hiện transaction hoặc fsync;
-- cấp phát từ device do `-XX:AllocateHeapAt` chỉ định.
+- NV-DIMM is always used;
+- bytes survive across restarts;
+- transactions or fsync are performed;
+- allocation comes from the device specified by `-XX:AllocateHeapAt`.
 
-Cũng vậy, bật `AllocateHeapAt` không tự chuyển các direct-buffer allocations sang device của Java heap. Hai lựa chọn thuộc **hai phạm vi cấp phát khác nhau**.
+Likewise, enabling `AllocateHeapAt` does not automatically move direct-buffer allocations to the Java heap's device. The two options belong to **two separate allocation scopes**.
 
-### 6.5. Quyền sở hữu và lifecycle
+### 6.5. Ownership and lifecycle
 
-Một lỗi dễ gặp khi dùng direct buffer là giữ tham chiếu tới buffer hoặc view lâu hơn dự tính. Khi đó:
+A common bug when using direct buffers is retaining references to a buffer or view longer than intended. When that happens:
 
-- backing native memory vẫn bị giữ;
-- heap usage có thể khá thấp;
-- tiến trình vẫn tăng RSS hoặc chạm giới hạn native;
-- pool direct capacity tăng dù heap GC không thấy “đầy”.
+- backing native memory stays held;
+- heap usage may appear quite low;
+- process RSS keeps growing or hits native limits;
+- the direct pool capacity grows even though heap GC does not look "full".
 
-Với direct buffers, hãy giới hạn tổng số buffers, tái sử dụng khi có lợi và thiết kế lifecycle rõ. **Không dùng `System.gc()` như cơ chế trả direct memory có bảo đảm**, và không dựa vào `sun.misc.Unsafe` hoặc các cleaner nội bộ không có hợp đồng ổn định cho code ứng dụng mới.
+With direct buffers, bound the total number of buffers, reuse them where beneficial, and design a clear lifecycle. **Do not use `System.gc()` as a guaranteed direct-memory release mechanism**, and do not rely on `sun.misc.Unsafe` or internal cleaners without a stable contract in new application code.
 
-## 7. File-backed mapping: `MappedByteBuffer` khác Java object heap
+## 7. File-backed mapping: `MappedByteBuffer` differs from the Java object heap
 
-`FileChannel.map` tạo một `MappedByteBuffer` đại diện cho một vùng file được ánh xạ vào memory:
+`FileChannel.map` creates a `MappedByteBuffer` representing a file region mapped into memory:
 
 ```java
-// Minh họa trong phương thức đã mở FileChannel đúng mode.
+// Illustration inside a method with FileChannel opened in the proper mode.
 MappedByteBuffer mapped = channel.map(
         FileChannel.MapMode.READ_WRITE, 0, 4096);
 mapped.put(0, (byte) 7);
 mapped.force();
 ```
 
-Đây **không phải chương trình độc lập**: cần khai báo/khởi tạo `channel` và import đúng. `MappedByteBuffer` là một loại **direct buffer** nhưng backing nằm ở **file mapping** thay vì đơn thuần là direct allocation như `allocateDirect`.
+This **is not a standalone program**: `channel` must be declared/initialized and proper imports added. `MappedByteBuffer` is a type of **direct buffer**, but its backing resides in a **file mapping** rather than simply a direct allocation like `allocateDirect`.
 
-### 7.1. Vòng đời và thay đổi nội dung
+### 7.1. Lifecycle and content modification
 
-Javadoc hiện hành nói vùng mapping gắn với lifetime của mapped buffer, và file có thể bị thay đổi/truncate trong khi mapping còn tồn tại. Truy cập vùng file bị truncate có thể gây lỗi không xác định về thời điểm/loại; việc một thread khác sửa file có thể ảnh hưởng nội dung đang đọc.
+Current Javadoc states that the mapped region is tied to the lifetime of the mapped buffer, and the file may be modified/truncated while the mapping remains active. Accessing a truncated file region can trigger errors of unspecified timing/type; another thread modifying the file can affect contents being read.
 
-Không đồng nhất `mapped.force()` với “biến mọi đối tượng Java trên heap thành dữ liệu persistent”. `force()` áp dụng cho **file mapping ấy** theo các bảo đảm riêng của API và OS.
+Do not equate `mapped.force()` with "making every Java object on the heap persistent data". `force()` applies to **that file mapping** under the specific guarantees of the API and OS.
 
-### 7.2. `MappedByteBuffer` không phải `-XX:AllocateHeapAt`
+### 7.2. `MappedByteBuffer` is not `-XX:AllocateHeapAt`
 
-Hai cơ chế đều liên quan đến **memory mapping**, nhưng scope khác:
+Both mechanisms involve **memory mapping**, but their scopes differ:
 
-| Khía cạnh | `MappedByteBuffer` | `-XX:AllocateHeapAt` |
+| Aspect | `MappedByteBuffer` | `-XX:AllocateHeapAt` |
 | --- | --- | --- |
-| Ai chọn file/region? | Code Java qua `FileChannel.map` | JVM theo flag lúc startup |
-| Nội dung ánh xạ | Bytes của file được mapping | **Toàn bộ vùng Java object heap** của VM |
-| GC quản lý content bytes như Java objects? | **Không** | **Có**: vẫn là object heap |
-| Có API `force` cho vùng tương ứng? | `MappedByteBuffer.force` | Không có API biến object heap thành file database |
-| Có thay đổi ý nghĩa `new Object()`? | Không | Không; chỉ đổi backing location của heap |
-| Cần thiết bị bộ nhớ đặc biệt? | Không nhất thiết | Cần nền tảng/thiết bị phù hợp với yêu cầu của flag |
+| Who chooses the file/region? | Java code via `FileChannel.map` | JVM via startup flag |
+| Mapped contents | Bytes of the mapped file | **The entire Java object heap** of the VM |
+| Does GC manage content bytes as Java objects? | **No** | **Yes**: remains the object heap |
+| Is there a `force` API for the region? | `MappedByteBuffer.force` | No API turning the object heap into a file database |
+| Does it change the meaning of `new Object()`? | No | No; only changes the heap's backing location |
+| Requires a special memory device? | Not necessarily | Requires platform/device meeting the flag's requirements |
 
-Điểm dễ nhớ: **“đều dùng mmap” không có nghĩa hai vùng nhớ có cùng ngữ nghĩa sở hữu, persistence hoặc GC**.
+Key takeaway: **"both use mmap" does not mean the two memory regions share the same ownership, persistence, or GC semantics**.
 
-## 8. Metaspace, code heap và thread stacks
+## 8. Metaspace, code heap, and thread stacks
 
 ### 8.1. Metaspace
 
-Metaspace lưu **class metadata** cần cho class loading và runtime. Nó không phải nơi chứa các đối tượng Java thông thường, dù code Java có thể tham chiếu `Class<?>` objects biểu diễn class ở mức API.
+Metaspace stores **class metadata** required for class loading and runtime execution. It is not where regular Java objects live, even though Java code can reference `Class<?>` objects representing classes at the API level.
 
-- Metaspace nằm ngoài Java object heap.
-- `-Xmx` không trực tiếp bao trùm toàn bộ metaspace.
-- Có thể quản lý/đo bằng **non-heap MemoryPoolMXBeans**, Native Memory Tracking và tools tương ứng.
-- `-XX:MaxMetaspaceSize` là cờ còn được tài liệu JVM mô tả nhưng chỉ nên điều chỉnh theo nhu cầu thực.
+- Metaspace resides outside the Java object heap.
+- `-Xmx` does not directly cover all of metaspace.
+- It can be managed/measured using **non-heap `MemoryPoolMXBean`s**, Native Memory Tracking, and related tools.
+- `-XX:MaxMetaspaceSize` is a flag still documented by the JVM, though it should only be tuned when truly needed.
 
-**Không dùng cách gọi “PermGen” như thiết kế memory hiện hành của HotSpot**: vùng PermGen đã bị thay thế từ Java 8, và không phù hợp với Special Note.
+**Do not refer to "PermGen" as part of HotSpot's current memory design**: PermGen was replaced in Java 8 and does not align with the Special Note.
 
 ### 8.2. Code cache / code heap
 
-JIT compiler có thể tạo **native machine code** và lưu trong các code heaps/code cache. Đây không phải heap chứa objects như `new byte[]`, dù tên có từ “heap”.
+The JIT compiler can generate **native machine code** and store it in code heaps/code cache. This is not a heap holding objects like `new byte[]`, despite having "heap" in the name.
 
-**Không nhầm chữ “code heap” với Java object heap** và không mong `AllocateHeapAt` tự chuyển JIT code sang thiết bị alternative memory.
+**Do not confuse "code heap" with the Java object heap**, and do not expect `AllocateHeapAt` to automatically move JIT code to an alternative memory device.
 
 ### 8.3. Thread stacks
 
-Mỗi platform thread thường sử dụng stack/native thread resources do OS/JVM quản lý. Java local references có thể nằm trong stack frames, nhưng các **objects được tham chiếu** vẫn có semantics cấp phát trên Java heap nếu không được tối ưu theo cách khác.
+Each platform thread typically uses a native stack/thread resources managed by the OS/JVM. Java local references may live in stack frames, while the **referenced objects** retain Java heap allocation semantics unless optimized away otherwise.
 
-`-Xss` liên quan cấu hình stack cho thread; **không giới hạn toàn bộ native memory** và không có nghĩa mọi thread đều luôn commit đủ `Xss` bytes theo một phép cộng đơn giản.
+`-Xss` relates to thread stack size configuration; it **does not cap all native memory** and does not mean every thread always commits the full `Xss` bytes in a simple additive sum.
 
-Với workload có rất nhiều platform threads, native stacks có thể đóng góp đáng kể vào memory footprint; `AllocateHeapAt` không tự đưa chúng sang device của object heap.
+For workloads with many platform threads, native stacks can contribute significantly to memory footprint; `AllocateHeapAt` does not automatically put them on the object heap's device.
 
-## 9. Java heap, JVM non-heap, off-heap và tổng bộ nhớ process
+## 9. Java heap, JVM non-heap, off-heap, and total process memory
 
-### 9.1. Không lấy `-Xmx` làm giới hạn tổng RSS
+### 9.1. Do not use `-Xmx` as a total RSS limit
 
-Một JVM có thể dùng:
+A JVM can use:
 
 ```text
 Java object heap committed
@@ -381,36 +381,36 @@ Java object heap committed
 + other OS mappings and shared libraries
 ```
 
-Danh sách trên mang tính **phân loại nguyên nhân**, không phải phương trình cộng chính xác do những số liệu khác nhau có thể chồng lắp, dùng đơn vị virtual/reserved/committed/resident khác nhau.
+The list above is a **breakdown of contributors**, not an exact additive equation because different metrics can overlap and use different units (virtual/reserved/committed/resident).
 
-**RSS** là lượng pages resident được OS tính cho tiến trình; **virtual memory size** gồm cả mappings chưa resident. **Heap used** là dung lượng đối tượng mà JVM báo đang dùng, khác với **heap committed**, và càng không bằng tổng memory footprint process.
+**RSS** is the amount of resident pages charged to the process by the OS; **virtual memory size** includes non-resident mappings as well. **Heap used** is the object memory the JVM reports as in use, which differs from **heap committed**, and is even farther from total process memory footprint.
 
 ### 9.2. Container memory limits
 
-Trong Linux container, `memory.max` (cgroups v2) hoặc controller tương ứng ở v1 có thể giới hạn memory chung của cgroup. Tiến trình có thể bị **OOM-killed** bởi kernel/container runtime ngay cả khi Java heap vẫn còn trống nếu tổng footprint tiến gần hard limit.
+Inside a Linux container, `memory.max` (cgroups v2) or the corresponding v1 controller can limit overall cgroup memory. A process can be **OOM-killed** by the kernel/container runtime even when the Java heap still has free space if total footprint nears the hard limit.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 Container memory limit:      512 MiB
 Java -Xmx:                  384 MiB
 Native + stacks + metadata:  150 MiB
-Tổng nhu cầu:                >512 MiB
+Total demand:                >512 MiB
 ```
 
-Các con số chỉ minh họa rằng `-Xmx` không dành sẵn headroom cho các vùng native. Quyết định thực tế cần dựa trên heap committed, direct/mapped buffers, native categories, OS page accounting, file cache và behavior cụ thể.
+These numbers only illustrate that `-Xmx` does not reserve headroom for native regions. Actual decisions must account for committed heap, direct/mapped buffers, native categories, OS page accounting, file cache, and specific runtime behavior.
 
-**Không khuyên** đặt `-Xmx` đúng 100% container memory limit mà bỏ qua các vùng khác.
+**Do not advise** setting `-Xmx` to 100% of the container memory limit while ignoring other regions.
 
-### 9.3. Đặt Java object heap trên device khác có làm mất chi phí native không?
+### 9.3. Does placing the Java object heap on another device eliminate native costs?
 
-Không. Với JEP 316, dù object heap được đặt trên alternative memory, các vùng **metaspace, code heap, stacks và native allocations** vẫn là một phần footprint của tiến trình. Có thể chúng được cấp trong DRAM theo JDK/OS được mô tả, nhưng chưa chắc các phép đo OS “dùng ít RAM” sẽ đơn giản giảm đúng bằng dung lượng heap do page mapping và chính sách hạ tầng.
+No. Under JEP 316, even if the object heap is placed on alternative memory, **metaspace, code heap, stacks, and native allocations** remain part of the process footprint. They may be allocated in DRAM per the documented JDK/OS model, yet OS measurements of "less RAM used" will not necessarily drop by exactly the heap size due to page mappings and infrastructure policies.
 
-Phải kiểm tra **cả memory device usage lẫn DRAM/RSS/cgroup metrics**, không chỉ nhìn `MemoryMXBean`.
+You must inspect **both memory device usage and DRAM/RSS/cgroup metrics**, not `MemoryMXBean` alone.
 
-## 10. Dùng `MemoryMXBean` cho số liệu Java heap và non-heap
+## 10. Using `MemoryMXBean` for Java heap and non-heap metrics
 
-API quản lý trong `java.management`:
+Management API in `java.management`:
 
 ```java
 MemoryMXBean mx = ManagementFactory.getMemoryMXBean();
@@ -419,76 +419,76 @@ MemoryUsage heap = mx.getHeapMemoryUsage();
 MemoryUsage nonHeap = mx.getNonHeapMemoryUsage();
 ```
 
-Đây là code minh họa **trong một phương thức**, cần imports tương ứng.
+This is illustrative code **inside a method**, requiring corresponding imports.
 
-Một `MemoryUsage` có bốn giá trị:
+A `MemoryUsage` has four values:
 
-- `init`: kích thước khởi tạo được yêu cầu; có thể `-1` khi không xác định.
-- `used`: dung lượng đang được các pools báo sử dụng.
-- `committed`: dung lượng đã được JVM commit/sẵn sàng để dùng theo nghĩa API.
-- `max`: giới hạn khả dụng nếu biết; có thể `-1`.
+- `init`: requested initial size; may be `-1` if undefined.
+- `used`: capacity currently reported as used by the pools.
+- `committed`: capacity committed/ready for use by the JVM in the API sense.
+- `max`: available limit if known; may be `-1`.
 
 ### 10.1. `getHeapMemoryUsage()`
 
-Phản ánh Java heap pools của JVM để cấp phát objects. Khi chuyển object heap lên device khác qua JEP 316, **semantics vẫn là Java heap**, do đó tiếp tục dùng nhóm số liệu **heap** để theo dõi GC-managed objects.
+Reflects the JVM's Java heap pools for object allocations. When moving the object heap to another device via JEP 316, **semantics remain Java heap**, so continue using the **heap** metric group to monitor GC-managed objects.
 
-Nó **không** nói chính xác thiết bị vật lý nào đang backing mỗi page; phải thêm metrics của OS/device.
+It **does not** tell you which exact physical device backs each page; OS/device metrics must be added.
 
 ### 10.2. `getNonHeapMemoryUsage()`
 
-Phản ánh các **non-heap memory pools của VM**. **Không đồng nghĩa tổng native allocations**; direct buffers, JNI allocations và thread stacks có thể không được tổng hợp đầy đủ trong số này.
+Reflects the VM's **non-heap memory pools**. **Not synonymous with total native allocations**; direct buffers, JNI allocations, and thread stacks may not be fully accounted for in this figure.
 
-Đây là khác biệt quan trọng khi xử lý sự cố:
+This is a key distinction when troubleshooting:
 
-> Heap used ổn định, non-heap used ổn định, nhưng RSS tăng.
+> Heap used is stable, non-heap used is stable, yet RSS grows.
 
-Không thể loại trừ memory leak: cần điều tra direct buffers, native libraries, mappings và OS accounting.
+You cannot rule out a memory leak: investigate direct buffers, native libraries, mappings, and OS accounting.
 
-### 10.3. Số liệu có tính thời điểm
+### 10.3. Metrics are point-in-time
 
-Memory usage thay đổi do GC, class loading, compilation, caching và những thread khác. Đừng viết test kỳ vọng `heap.used == 1048576` sau `new byte[1048576]`:
+Memory usage changes due to GC, class loading, compilation, caching, and other threads. Do not write tests expecting `heap.used == 1048576` right after `new byte[1048576]`:
 
-- có object headers/alignment;
-- có allocations nền;
-- GC có thể chạy;
-- JVM có thể tối ưu các allocations;
-- committed size khác used size.
+- object headers/alignment exist;
+- background allocations occur;
+- GC may run;
+- the JVM may optimize allocations;
+- committed size differs from used size.
 
-Hãy dùng **dữ liệu định tính và xu hướng đo**, hoặc assertion đủ rộng cho mục tiêu cụ thể.
+Use **qualitative data and measured trends**, or assertions wide enough for the specific objective.
 
-## 11. `BufferPoolMXBean` cho NIO direct/mapped buffers
+## 11. `BufferPoolMXBean` for NIO direct/mapped buffers
 
-Để quan sát pool của NIO buffers, Java có API chuẩn:
+To observe NIO buffer pools, Java provides a standard API:
 
 ```java
 List<BufferPoolMXBean> pools =
     ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class);
 ```
 
-Các thông số:
+Metrics:
 
-- `getName()`: thường gặp `direct` và `mapped` trên HotSpot;
-- `getCount()`: ước lượng số buffers trong pool;
-- `getTotalCapacity()`: ước lượng tổng capacity của buffers;
-- `getMemoryUsed()`: ước lượng memory mà VM dùng, **có thể khác total capacity** do alignment/allocator overhead hoặc là `-1` nếu không ước lượng được.
+- `getName()`: typically `direct` and `mapped` on HotSpot;
+- `getCount()`: estimated number of buffers in the pool;
+- `getTotalCapacity()`: estimated total capacity of the buffers;
+- `getMemoryUsed()`: estimated memory used by the VM, which **can differ from total capacity** due to alignment/allocator overhead or be `-1` if an estimate is unavailable.
 
-**Cảnh báo:** `BufferPoolMXBean` không cho phép đo mọi allocation do JNI, native library hay Foreign Memory API tạo. Nó theo dõi các pools mà JVM expose qua giao diện này.
+**Warning:** `BufferPoolMXBean` does not measure every allocation made by JNI, native libraries, or the Foreign Memory API. It tracks pools exposed by the JVM through this interface.
 
-### 11.1. Không cộng buffer pool stats vào `MemoryMXBean.nonHeap` một cách mù quáng
+### 11.1. Do not blindly add buffer pool stats to `MemoryMXBean.nonHeap`
 
-Các phép đo đến từ những **giao diện đo khác phạm vi**. Nếu cộng tất cả số liệu như cùng một hệ quy chiếu, có thể thiếu hoặc trùng những thành phần native. `getMemoryUsed()` cũng là ước lượng, không phải RSS.
+The measurements come from **different measurement interfaces with different scopes**. Adding all figures as if they shared one reference frame can omit or double-count native components. `getMemoryUsed()` is also an estimate, not RSS.
 
-### 11.2. Phân biệt capacity với memory used
+### 11.2. Distinguish capacity from memory used
 
-Một direct buffer có `capacity=2 MiB` không chứng minh physical allocation chính xác 2 MiB, vì alignment/memory allocator overhead và page residency. BufferPoolMXBean có hai số liệu riêng để tránh đánh đồng hai khái niệm.
+A direct buffer with `capacity=2 MiB` does not prove exact physical allocation of 2 MiB, due to alignment/memory allocator overhead and page residency. `BufferPoolMXBean` exposes two separate metrics to avoid conflating the two concepts.
 
-Không dùng `bufferPool.getTotalCapacity()` làm phép đo chính xác lượng DRAM đang resident.
+Do not use `bufferPool.getTotalCapacity()` as an exact measure of resident DRAM.
 
-## 12. Java 17+ runnable: heap-backed buffer và direct off-heap data
+## 12. Runnable Java 17+: heap-backed buffer and direct off-heap data
 
-Ví dụ dùng Java SE API ổn định, **không cần NV-DIMM/DAX**. Nó so sánh một `byte[]` backed heap buffer với direct buffer, đồng thời kiểm tra sự tồn tại của heap/non-heap MXBeans và direct buffer pool.
+The example uses stable Java SE APIs and **does not require NV-DIMM/DAX**. It compares a `byte[]`-backed heap buffer with a direct buffer, while checking the presence of heap/non-heap MXBeans and the direct buffer pool.
 
-**Lưu file `HeapAndOffHeap373.java`:**
+**Save file `HeapAndOffHeap373.java`:**
 
 ```java
 import java.lang.management.BufferPoolMXBean;
@@ -533,19 +533,19 @@ public final class HeapAndOffHeap373 {
 }
 ```
 
-### 12.1. Biên dịch
+### 12.1. Compile
 
 ```bash
 javac --release 17 -encoding UTF-8 HeapAndOffHeap373.java
 ```
 
-### 12.2. Chạy với giới hạn minh họa
+### 12.2. Run with illustrative limits
 
 ```bash
 java -Xms32m -Xmx128m -XX:MaxDirectMemorySize=16m HeapAndOffHeap373
 ```
 
-**Stdout chính xác đã kiểm thử trên OpenJDK 24.0.2:**
+**Exact stdout verified on OpenJDK 24.0.2:**
 
 ```text
 heapViewDirect=false
@@ -562,351 +562,351 @@ directPoolDetected=true
 java17OrNewer=true
 ```
 
-### 12.3. Diễn giải
+### 12.3. Interpretation
 
-- `heapViewDirect=false`: buffer backed bởi `payload` là **non-direct**, nội dung do Java array lưu giữ.
-- `heapViewHasArray=true`: trong ví dụ này có một backing array truy cập được.
-- `directViewDirect=true`: `allocateDirect` cấp direct buffer; trên HotSpot, backing content thường là native memory.
-- `directViewHasArray=false`: buffer direct không expose Java backing array qua `array()`.
-- `heapValue` và `directValue` cho thấy hai loại buffer đều cho phép đọc/ghi dữ liệu kiểu số.
-- `heapPayloadMiB=1` và `directCapacityMiB=2` là **kích thước dữ liệu yêu cầu**, không phải heap used hay RSS đo được.
-- `heapMXBeanValid`, `nonHeapMXBeanValid` chỉ kiểm tra management API trả những giá trị không âm, **không chứng minh 1 MiB và 2 MiB nằm ở đúng thiết bị vật lý nào**.
-- `directPoolDetected=true`: HotSpot JDK 24.0.2 expose pool tên `direct` với capacity ít nhất 2 MiB. Tên/tập pool có thể phụ thuộc implementation; không ép toàn bộ Java VM phải in true.
-- `java17OrNewer=true` khi chạy đúng môi trường Java 17+.
+- `heapViewDirect=false`: the buffer backed by `payload` is **non-direct**, with contents held by a Java array.
+- `heapViewHasArray=true`: in this example there is an accessible backing array.
+- `directViewDirect=true`: `allocateDirect` allocates a direct buffer; on HotSpot, backing content is usually native memory.
+- `directViewHasArray=false`: direct buffers do not expose a Java backing array via `array()`.
+- `heapValue` and `directValue` show both buffer types support reading/writing numeric data.
+- `heapPayloadMiB=1` and `directCapacityMiB=2` are **requested data sizes**, not measured heap used or RSS.
+- `heapMXBeanValid`, `nonHeapMXBeanValid` only verify that the management API returns non-negative values, **not which exact physical device holds the 1 MiB and 2 MiB**.
+- `directPoolDetected=true`: HotSpot JDK 24.0.2 exposes a pool named `direct` with capacity of at least 2 MiB. Pool names/sets can depend on implementation; do not require every Java VM to print true.
+- `java17OrNewer=true` when running on a Java 17+ environment.
 
-**Quan trọng:** không lấy output của demo để tuyên bố `AllocateHeapAt` đã được thử. Nó **chưa được bật** và không có alternative device thật; demo chỉ kiểm chứng sự khác nhau giữa **heap-backed vs direct buffer** và management categories.
+**Important:** do not take the demo's output to claim `AllocateHeapAt` was tested. It **was not enabled** and there is no real alternative device; the demo only verifies the difference between **heap-backed vs. direct buffers** and management categories.
 
-### 12.4. Vì sao không in số heap used “chính xác”?
+### 12.4. Why not print "exact" heap used numbers?
 
-Bởi vì `heap.used` và `nonHeap.used` biến đổi theo startup/JIT/class loading/GC, và kích thước object không chỉ gồm byte payload. Dùng output cố định trong bài có thể dạy người học hiểu sai. Với monitoring, xem **số liệu thực tại thời điểm chạy**, không coi `new byte[1 MiB]` đồng nghĩa heap usage tăng đúng 1 MiB.
+Because `heap.used` and `nonHeap.used` vary with startup/JIT/class loading/GC, and object size includes more than just payload bytes. Using hardcoded figures in a lesson can mislead learners. For monitoring, inspect **actual metrics at runtime**, and do not equate `new byte[1 MiB]` with heap usage rising by exactly 1 MiB.
 
-### 12.5. Thực hành thay `MaxDirectMemorySize`
+### 12.5. Practicing with `MaxDirectMemorySize`
 
-Có thể nghiên cứu ảnh hưởng khi tạo nhiều direct buffers dưới một direct-memory limit nhỏ trong **lab có kiểm soát**. Không hướng dẫn tạo OOM/kill container production để “thấy lỗi cho rõ”; trước hết dùng BufferPoolMXBean và thử nghiệm có bộ nhớ giới hạn an toàn.
+You can study the effect of creating multiple direct buffers under a small direct-memory limit in a **controlled lab**. We do not instruct causing OOMs/killing production containers "just to see the error clearly"; first use `BufferPoolMXBean` and test under safe bounded memory.
 
-Nếu direct allocation vượt giới hạn phù hợp, HotSpot có thể ném `OutOfMemoryError` với thông báo liên quan `Direct buffer memory`. Đó là **loại áp lực khác** với `Java heap space`; phải phân loại trước khi chỉnh flags.
+If direct allocations exceed the applicable limit, HotSpot may throw `OutOfMemoryError` with a message related to `Direct buffer memory`. That is a **different type of pressure** from `Java heap space`; classify it before adjusting flags.
 
-## 13. Native Memory Tracking và `jcmd`
+## 13. Native Memory Tracking and `jcmd`
 
-HotSpot hỗ trợ **Native Memory Tracking (NMT)** để thấy các nhóm sử dụng native memory của VM.
+HotSpot supports **Native Memory Tracking (NMT)** to show native memory usage categories of the VM.
 
-Bật ở **JVM startup**:
+Enable at **JVM startup**:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -Xmx512m com.example.Main
 ```
 
-`com.example.Main` là class minh họa, cần thay bằng main class thật. Sau khi JVM chạy, dùng một process được cấp quyền tương ứng:
+`com.example.Main` is an illustrative class; replace it with the actual main class. Once the JVM is running, from an appropriately privileged process:
 
 ```bash
 jcmd <pid> VM.native_memory summary
 ```
 
-`<pid>` là PID minh họa. Để thấy thay đổi giữa hai thời điểm:
+`<pid>` is an illustrative PID. To see changes between two points in time:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
-# Chạy workload đại diện và đo sau một khoảng thời gian.
+# Run a representative workload and measure after an interval.
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-NMT chia các categories như Java Heap, Class, Thread, Code, GC, Compiler, Internal... tùy JDK.
+NMT breaks down categories such as Java Heap, Class, Thread, Code, GC, Compiler, Internal, etc., depending on the JDK.
 
-### 13.1. Reserved, committed và resident khác nhau
+### 13.1. Reserved, committed, and resident differ
 
-- **Reserved virtual memory:** vùng địa chỉ ảo được dành trước; **không nhất thiết đã có physical pages**.
-- **Committed memory:** vùng VM đã commit để sử dụng theo cơ chế quản lý của nó; không nên mặc định bằng RSS.
-- **Resident memory (RSS):** trang bộ nhớ thực đang resident mà OS tính cho tiến trình.
-- **Heap used:** lượng bộ nhớ đối tượng mà JVM báo đang dùng, bao gồm cả objects chưa được GC thu hồi.
+- **Reserved virtual memory:** virtual address space set aside in advance; **does not necessarily have physical pages**.
+- **Committed memory:** memory committed by the VM for use per its management mechanism; should not be equated by default with RSS.
+- **Resident memory (RSS):** physical memory pages currently resident that the OS charges to the process.
+- **Heap used:** object memory reported by the JVM as used, including objects not yet reclaimed by GC.
 
-Một output NMT nói `reserved=4 GiB` không chứng minh OS đã sử dụng 4 GiB DRAM. Cần phân biệt các đơn vị và cách đo.
+An NMT output saying `reserved=4 GiB` does not prove the OS has used 4 GiB of DRAM. Distinguish the units and measurement methods.
 
-### 13.2. Giới hạn của NMT
+### 13.2. Limits of NMT
 
-NMT **không phải bộ theo dõi mọi byte từ mọi native library**. Nó theo dõi những đường cấp phát mà HotSpot/NMT instrument, với mức `summary` hoặc `detail`; vùng do thư viện bên ngoài quản lý có thể không xuất hiện đầy đủ.
+NMT **does not track every byte from every native library**. It tracks allocation paths instrumented by HotSpot/NMT at `summary` or `detail` level; memory managed by external libraries may not fully appear.
 
-Ngoài ra, NMT có overhead về CPU/memory/tracking. Không bật `detail` mặc định trên mọi production JVM chỉ vì muốn nhiều số liệu hơn. Bật có mục tiêu khi điều tra, và phối hợp với OS/native profilers khi cần.
+Additionally, NMT incurs CPU/memory/tracking overhead. Do not enable `detail` by default on every production JVM just for extra numbers. Enable it purposefully during investigations and pair with OS/native profilers when needed.
 
-### 13.3. Chọn công cụ đo theo câu hỏi
+### 13.3. Choosing the right measurement tool for the question
 
-| Câu hỏi | Công cụ thường phù hợp |
+| Question | Usually suitable tools |
 | --- | --- |
-| Java heap dùng bao nhiêu? | `MemoryMXBean.getHeapMemoryUsage()`, GC logs, `jcmd GC.heap_info` |
-| Non-heap VM pools ra sao? | `MemoryMXBean.getNonHeapMemoryUsage()`, `MemoryPoolMXBean` |
-| Direct/mapped NIO buffers có tăng không? | `BufferPoolMXBean` |
-| Native memory của các subsystem HotSpot tăng ở đâu? | NMT `VM.native_memory summary/diff` |
-| Process thực sự resident bao nhiêu? | OS process RSS/PSS, `/proc/<pid>/smaps` trên Linux |
-| Container đạt memory limit không? | cgroup `memory.current`/`memory.max`, runtime metrics |
-| Thiết bị alternative memory có thực được dùng không? | JVM startup/logs, OS mappings, device/DAX metrics |
-| Có object leak trong Java heap không? | Heap dump/JFR/profiler, GC roots |
-| Có native/JNI leak không? | NMT phù hợp, native profiler và allocator tools |
+| How much Java heap is used? | `MemoryMXBean.getHeapMemoryUsage()`, GC logs, `jcmd GC.heap_info` |
+| What about VM non-heap pools? | `MemoryMXBean.getNonHeapMemoryUsage()`, `MemoryPoolMXBean` |
+| Are direct/mapped NIO buffers growing? | `BufferPoolMXBean` |
+| Where is native memory of HotSpot subsystems growing? | NMT `VM.native_memory summary/diff` |
+| How much is the process actually resident? | OS process RSS/PSS, `/proc/<pid>/smaps` on Linux |
+| Is the container hitting its memory limit? | cgroup `memory.current`/`memory.max`, runtime metrics |
+| Is the alternative memory device actually used? | JVM startup/logs, OS mappings, device/DAX metrics |
+| Is there an object leak in the Java heap? | Heap dump/JFR/profiler, GC roots |
+| Is there a native/JNI leak? | Appropriate NMT, native profilers, and allocator tools |
 
-**Không có một công cụ duy nhất thay thế được tất cả.**
+**No single tool replaces all the others.**
 
-## 14. Lỗi bộ nhớ: phân biệt trước khi “tăng `-Xmx`”
+## 14. Memory errors: classify before "increasing `-Xmx`"
 
 ### 14.1. `OutOfMemoryError: Java heap space`
 
-Đây thường gợi ý object heap không đủ cho object graph hiện tại/nhu cầu cấp phát. Hãy xem heap size, GC, memory retention, allocations và có thật là leak hay chỉ workload tăng đột biến.
+This usually indicates the object heap is insufficient for the current object graph/allocation demand. Inspect heap size, GC, memory retention, allocations, and whether it is truly a leak or a workload spike.
 
-Giới hạn `MaxDirectMemorySize` **không** trực tiếp mở rộng Java heap. Nếu đã dùng `AllocateHeapAt`, heap trên device vẫn có `-Xmx` và GC, nên cách chẩn đoán heap pressure vẫn tương tự về ngữ nghĩa.
+`MaxDirectMemorySize` **does not** directly expand the Java heap. If `AllocateHeapAt` is used, the heap on the device still has `-Xmx` and GC, so diagnosing heap pressure remains semantically similar.
 
 ### 14.2. `OutOfMemoryError: Direct buffer memory`
 
-Đây là dấu hiệu về NIO direct-buffer allocation không đủ tài nguyên hoặc vượt direct memory limit. Hướng điều tra:
+This indicates NIO direct-buffer allocation ran out of resources or exceeded the direct memory limit. Investigation steps:
 
-- số direct buffers và tổng capacity;
-- có giữ ByteBuffer references quá lâu không;
-- có quá nhiều per-request direct allocations không;
-- pool reuse/lifecycle đã phù hợp chưa;
-- `MaxDirectMemorySize` có phản ánh workload không;
-- OS/container memory có đủ headroom không.
+- count of direct buffers and total capacity;
+- whether `ByteBuffer` references are retained too long;
+- whether there are too many per-request direct allocations;
+- whether pool reuse/lifecycle is appropriate;
+- whether `MaxDirectMemorySize` reflects the workload;
+- whether OS/container memory has enough headroom.
 
-**Không** chỉ tăng `-Xmx` vì Java heap usage đang thấp; cần xem direct/native memory.
+Do **not** blindly increase `-Xmx` just because Java heap usage is low; inspect direct/native memory.
 
 ### 14.3. `OutOfMemoryError: Metaspace`
 
-Có thể do quá nhiều class metadata/classloaders, hot deployment/classloader retention hoặc giới hạn metaspace. Xem class loader metrics, metaspace usage, class loading/unloading behavior và ứng dụng có tạo quá nhiều class loader không.
+May be caused by too many class metadata/classloaders, hot deployment/classloader retention, or a metaspace limit. Inspect classloader metrics, metaspace usage, class loading/unloading behavior, and whether the app creates excessive classloaders.
 
-**Không** nhầm với Java heap exhausted, và không nói lỗi Metaspace được chữa bằng tăng `MaxDirectMemorySize`.
+Do **not** confuse this with Java heap exhaustion, and do not claim a Metaspace error is fixed by increasing `MaxDirectMemorySize`.
 
-### 14.4. Không tạo được native thread
+### 14.4. Unable to create native thread
 
-Một `OutOfMemoryError` liên quan tạo native thread có thể xuất phát từ OS thread/process limits, native stack memory, address space hoặc container constraints. Nó **không bắt buộc** do Java object heap đầy.
+An `OutOfMemoryError` related to creating native threads can stem from OS thread/process limits, native stack memory, address space, or container constraints. It is **not necessarily** caused by a full Java object heap.
 
-Dùng thread dump/OS process limits và native memory metrics. Đừng tự tăng heap nếu nguyên nhân là quá nhiều platform threads.
+Use thread dumps, OS process limits, and native memory metrics. Do not automatically raise the heap if the cause is too many platform threads.
 
 ### 14.5. Kernel/container OOM kill
 
-Container có thể bị kernel kill khi memory limit vượt ngưỡng, **không nhất thiết JVM kịp ném Java OOME hay tạo heap dump**. Điều tra cgroup OOM counters, container exit reason, kernel logs và process memory trends.
+A container can be killed by the kernel when memory limits are breached, **without the JVM necessarily having time to throw a Java OOME or write a heap dump**. Investigate cgroup OOM counters, container exit reasons, kernel logs, and process memory trends.
 
-Không suy rằng “không có Java OOME” nghĩa bộ nhớ không có vấn đề.
+Do not assume "no Java OOME" means there is no memory problem.
 
-## 15. Vòng đời bộ nhớ và an toàn truy cập
+## 15. Memory lifecycle and access safety
 
-### 15.1. Java heap: GC và reachability
+### 15.1. Java heap: GC and reachability
 
-Java objects được GC quản lý. Khi không còn reachable, đối tượng **có thể** được reclaim vào một thời điểm do collector quyết định. Không gọi `free` trên Java object.
+Java objects are managed by GC. Once no longer reachable, an object **may** be reclaimed at a time chosen by the collector. You do not call `free` on Java objects.
 
-Một reference local ra khỏi block **không** là cam kết vùng heap được thu hồi ngay. GC có thể giữ heap committed để tái sử dụng và không trả RSS lập tức về OS.
+A local reference leaving a block **is not** a guarantee that heap memory is immediately reclaimed. GC may keep heap committed for reuse and not immediately return RSS to the OS.
 
-### 15.2. Direct buffer: wrapper vs backing memory
+### 15.2. Direct buffer: wrapper vs. backing memory
 
-Direct buffer có wrapper Java và backing native content. Vòng đời reclaim thường gắn với reachability/Cleaner của buffer và triển khai JVM, không phải một lệnh `close()` public tổng quát trên mọi `ByteBuffer`.
+A direct buffer has a Java wrapper and native backing content. Reclamation lifecycle is typically tied to buffer reachability/Cleaner and the JVM implementation, rather than a universal public `close()` method on every `ByteBuffer`.
 
-Đừng:
+Do not:
 
-- dựa vào `finalize()` hay `System.runFinalization()` (deprecated/removed trong JDK mới);
-- gọi `sun.misc.Unsafe` hoặc cleaner nội bộ để ép unmap/free mà không có hợp đồng ổn định;
-- giả định object wrapper bị GC là native content lập tức biến mất trong cùng mili-giây;
-- giữ reference/view/slice quá lâu mà quên backing allocation vẫn bị giữ.
+- rely on `finalize()` or `System.runFinalization()` (deprecated/removed in newer JDKs);
+- call `sun.misc.Unsafe` or internal cleaners to force unmap/free without a stable contract;
+- assume native content vanishes within the same millisecond the wrapper object is GC'd;
+- retain references/views/slices too long while forgetting the backing allocation stays held.
 
-**Với code mới**, ưu tiên API quản lý lifecycle rõ ràng khi cần deterministic allocation/free.
+**For new code**, prefer APIs with explicit lifecycle management when deterministic allocation/freeing is needed.
 
-### 15.3. Java 22+: Foreign Function & Memory API có lifetime rõ ràng
+### 15.3. Java 22+: Foreign Function & Memory API has explicit lifetime
 
-**JEP 454** chuẩn hóa **Foreign Function & Memory (FFM) API** trong **JDK 22**. Trong các trường hợp phù hợp, `Arena` và `MemorySegment` giúp cấp phát native memory với phạm vi vòng đời explicit:
+**JEP 454** standardized the **Foreign Function & Memory (FFM) API** in **JDK 22**. Where appropriate, `Arena` and `MemorySegment` enable allocating native memory with an explicit lifecycle scope:
 
 ```java
-// Đoạn minh họa JDK 22+, KHÔNG thuộc chương trình Java 17+ phía trên.
+// JDK 22+ illustrative snippet, NOT part of the Java 17+ program above.
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment nativeBlock = arena.allocate(1024);
-    // Truy cập qua các API MemorySegment phù hợp.
-} // arena.close(): kết thúc lifetime của các segments trong arena.
+    // Access through appropriate MemorySegment APIs.
+} // arena.close(): ends the lifetime of segments in the arena.
 ```
 
-Đây là một lựa chọn hiện hành cho việc quản lý vùng native memory có phạm vi rõ ràng. Nhưng **không phải mọi ứng dụng cần chuyển từ direct ByteBuffer sang FFM**; lựa chọn phụ thuộc I/O, JNI/native integration, hiệu năng và yêu cầu lifecycle.
+This is a current option for managing native memory regions with clear scope. However, **not every application needs to migrate from direct ByteBuffers to FFM**; the choice depends on I/O, JNI/native integration, performance, and lifecycle needs.
 
-**Không nhầm** native `MemorySegment` với toàn bộ Java object heap, và **không** dùng các package `jdk.incubator.foreign` cũ cho code Java mới: API chuẩn đã có ở `java.lang.foreign` từ Java 22.
+**Do not confuse** a native `MemorySegment` with the entire Java object heap, and **do not** use legacy `jdk.incubator.foreign` packages in new Java code: the standard API has been in `java.lang.foreign` since Java 22.
 
-### 15.4. Alternative heap device và dữ liệu nhạy cảm
+### 15.4. Alternative heap devices and sensitive data
 
-Dữ liệu trong Java object heap có thể chứa tokens, keys, PII hoặc dữ liệu nghiệp vụ. Nếu backing memory là thiết bị có đặc tính giữ dữ liệu khác DRAM, đội vận hành cần đánh giá:
+Data on the Java object heap can contain tokens, keys, PII, or business data. If backing memory is a device with different data-retention characteristics from DRAM, operations teams must evaluate:
 
-- kiểm soát truy cập filesystem/device;
-- xóa/cleanup mapping và file remnants theo chính sách;
-- thu hồi bộ nhớ sau crash/restart;
-- tính toàn vẹn và khả năng rò rỉ dữ liệu trên thiết bị;
-- encryption, isolation và data retention requirements.
+- filesystem/device access controls;
+- clearing/cleaning up mappings and leftover files per policy;
+- memory cleanup after crashes/restarts;
+- integrity and potential data leakage on the device;
+- encryption, isolation, and data retention requirements.
 
-**Không** mặc định việc GC reclaim hay JVM exit đồng nghĩa “xóa an toàn mọi bytes ở tầng thiết bị”. Đây là chính sách bảo mật dữ liệu/OS/hardware độc lập với Java GC semantics.
+Do **not** assume GC reclamation or JVM exit means "securely wiping all bytes at the device layer". That is a data/OS/hardware security policy independent of Java GC semantics.
 
-## 16. Checklist QA cho hệ thống dùng nhiều loại bộ nhớ
+## 16. QA checklist for systems using multiple memory types
 
-**Nhóm A — Object heap**
+**Group A — Object heap**
 
-- Xác định `-Xms`, `-Xmx` và GC collector.
-- Đo heap `used/committed/max` và old-gen/live set.
-- Phân tích heap dumps khi nghi retention/leak.
-- Nếu dùng `AllocateHeapAt`, kiểm tra đúng memory device và throughput/latency của GC.
+- Identify `-Xms`, `-Xmx`, and the GC collector.
+- Measure heap `used/committed/max` and old-gen/live set.
+- Analyze heap dumps when retention/leaks are suspected.
+- If using `AllocateHeapAt`, verify the exact memory device and GC throughput/latency.
 
-**Nhóm B — JVM non-heap**
+**Group B — JVM non-heap**
 
-- Xem metaspace/class metadata và classloader behavior.
-- Xem code cache, JIT và thread stacks.
-- Kiểm tra `-XX:MaxMetaspaceSize` chỉ nếu thật cần.
-- Nhớ rằng `MemoryMXBean.nonHeap` **không phải tổng native memory**.
+- Inspect metaspace/class metadata and classloader behavior.
+- Inspect code cache, JIT, and thread stacks.
+- Check `-XX:MaxMetaspaceSize` only if genuinely needed.
+- Remember that `MemoryMXBean.nonHeap` **is not total native memory**.
 
-**Nhóm C — Off-heap/native**
+**Group C — Off-heap/native**
 
-- Thu `BufferPoolMXBean` cho direct/mapped buffers.
-- Xem `MaxDirectMemorySize` và số buffer giữ lâu.
-- Bật NMT có mục tiêu để xem native categories.
-- Điều tra JNI/native libs bằng tool phù hợp nếu NMT không bao trùm.
-- Xem OS RSS/PSS và cgroup memory utilization.
+- Collect `BufferPoolMXBean` for direct/mapped buffers.
+- Check `MaxDirectMemorySize` and long-lived buffer counts.
+- Enable NMT purposefully to view native categories.
+- Investigate JNI/native libs with suitable tools if NMT does not cover them.
+- Inspect OS RSS/PSS and cgroup memory utilization.
 
-**Nhóm D — Alternative memory device**
+**Group D — Alternative memory device**
 
-- Xác nhận hardware/mount/DAX semantics và đúng JDK build.
-- Đặt heap chỉ trên thiết bị được hỗ trợ, không giả bằng thư mục bất kỳ.
-- Kiểm tra mapping, permission, capacity và crash behavior.
-- Benchmark trên workload đại diện, gồm allocation, GC pause và latency tail.
-- Định nghĩa cleanup/data-retention/security policy, không giả định object persistence.
+- Confirm hardware/mount/DAX semantics and the exact JDK build.
+- Place the heap only on supported devices, not simulated with an arbitrary directory.
+- Verify mapping, permissions, capacity, and crash behavior.
+- Benchmark on representative workloads, including allocations, GC pauses, and tail latency.
+- Define cleanup/data-retention/security policies without assuming object persistence.
 
-**Nhóm E — Release/monitoring**
+**Group E — Release/monitoring**
 
-- Lưu JDK version, VM flags, container image digest và OS/kernel version.
-- Phân biệt virtual/reserved/committed/resident metrics.
-- Thu baseline trước khi đổi cấu hình và so sau deploy.
-- Không so “heap used” của một phiên JVM với “RSS” của phiên khác rồi kết luận off-heap leak.
+- Record JDK version, VM flags, container image digest, and OS/kernel version.
+- Distinguish virtual/reserved/committed/resident metrics.
+- Collect a baseline before changing configurations and compare after deployment.
+- Do not compare "heap used" of one JVM session against "RSS" of another and conclude an off-heap leak.
 
-## 17. Những ngộ nhận phổ biến
+## 17. Common misconceptions
 
-**Ngộ nhận 1 — “Heap nằm trên NV-DIMM nghĩa objects đã off-heap.”**  
-Sai. `AllocateHeapAt` đổi backing location nhưng dữ liệu vẫn là **Java object heap** do GC quản lý.
+**Misconception 1 — "Heap on NV-DIMM means objects are now off-heap."**  
+False. `AllocateHeapAt` changes the backing location, but the data remains the GC-managed **Java object heap**.
 
-**Ngộ nhận 2 — “Mọi thứ của JVM đều chuyển sang device khi dùng `AllocateHeapAt`.”**  
-Sai. Metaspace, code heap, thread stacks và các native structures khác không tự chuyển theo.
+**Misconception 2 — "Everything in the JVM moves to the device when using `AllocateHeapAt`."**  
+False. Metaspace, code heap, thread stacks, and other native structures do not automatically move along.
 
-**Ngộ nhận 3 — “NV-DIMM non-volatile nên Java objects tự phục hồi sau crash.”**  
-Sai. JEP 316 không biến object graph thành persistent transactional store.
+**Misconception 3 — "NV-DIMM is non-volatile, so Java objects automatically recover after a crash."**  
+False. JEP 316 does not turn the object graph into a persistent transactional store.
 
-**Ngộ nhận 4 — “`-Xmx` giới hạn toàn bộ bộ nhớ của process.”**  
-Sai. Nó giới hạn Java object heap; native allocations, stacks, metaspace và mappings còn tồn tại.
+**Misconception 4 — "`-Xmx` limits total process memory."**  
+False. It limits the Java object heap; native allocations, stacks, metaspace, and mappings still exist.
 
-**Ngộ nhận 5 — “`MemoryMXBean.nonHeap` đo tổng mọi off-heap.”**  
-Sai. Đây là thống kê **non-heap memory pools** của JVM, không bao trùm mọi native allocation.
+**Misconception 5 — "`MemoryMXBean.nonHeap` measures all off-heap memory."**  
+False. It aggregates the JVM's **non-heap memory pools**, not all native allocations.
 
-**Ngộ nhận 6 — “Direct ByteBuffer hoàn toàn nằm off-heap.”**  
-Không chính xác: wrapper là Java object, backing content thường ở native memory.
+**Misconception 6 — "A direct ByteBuffer resides completely off-heap."**  
+Inaccurate: the wrapper is a Java object, while backing content usually resides in native memory.
 
-**Ngộ nhận 7 — “`MaxDirectMemorySize` giới hạn toàn bộ native memory.”**  
-Sai. Nó áp dụng cho phạm vi direct-buffer allocations của JVM, không bao trùm JNI/mapped files/stacks.
+**Misconception 7 — "`MaxDirectMemorySize` caps all native memory."**  
+False. It applies to the JVM's direct-buffer allocation scope, not JNI/mapped files/stacks.
 
-**Ngộ nhận 8 — “`getHeapMemoryUsage().used` phải tăng đúng bằng số bytes mảng mới cấp.”**  
-Sai. Object headers, GC, nền runtime và các tối ưu làm số đo không đơn giản như vậy.
+**Misconception 8 — "`getHeapMemoryUsage().used` must increase by the exact byte count of a newly allocated array."**  
+False. Object headers, GC, runtime background activity, and optimizations mean measurements are not that simple.
 
-**Ngộ nhận 9 — “`ByteBuffer.hasArray()==false` nghĩa chắc chắn mọi dữ liệu ở off-heap.”**  
-Sai. Read-only/access restrictions cũng có thể khiến không truy cập được backing array; dùng `isDirect` để xác định thuộc tính direct theo API.
+**Misconception 9 — "`ByteBuffer.hasArray() == false` proves all data is off-heap."**  
+False. Read-only/access restrictions can also prevent backing array access; use `isDirect` to determine directness per the API.
 
-**Ngộ nhận 10 — “Memory mapping file bằng `MappedByteBuffer` giống cấp phát toàn Java heap trên device.”**  
-Sai. Một cơ chế mapping bytes của một file, cơ chế kia thay backing của JVM object heap.
+**Misconception 10 — "Memory-mapping a file with `MappedByteBuffer` is the same as allocating the entire Java heap on a device."**  
+False. One maps bytes of a single file; the other changes the backing of the JVM object heap.
 
-**Ngộ nhận 11 — “Chỉ cần chọn `AllocateHeapAt=/tmp` là đã benchmark NVM.”**  
-Sai. Thư mục thường không chứng minh đúng hardware/file system có DAX semantics.
+**Misconception 11 — "Just setting `AllocateHeapAt=/tmp` benchmarks NVM."**  
+False. An ordinary directory does not prove hardware/filesystem DAX semantics.
 
-**Ngộ nhận 12 — “Java object hết reachability thì RSS lập tức giảm.”**  
-Sai. GC có thể giữ heap committed và OS có cơ chế memory mappings/page residency riêng.
+**Misconception 12 — "Once a Java object loses reachability, RSS drops immediately."**  
+False. GC may keep the heap committed, and the OS has its own memory mapping/page residency mechanisms.
 
-**Ngộ nhận 13 — “NMT theo dõi toàn bộ native allocations của mọi thư viện.”**  
-Không. NMT chủ yếu theo dõi những allocations do HotSpot instrument; cần tool bổ sung cho JNI/native libs.
+**Misconception 13 — "NMT tracks all native allocations of every library."**  
+No. NMT primarily tracks allocations instrumented by HotSpot; additional tools are needed for JNI/native libs.
 
-**Ngộ nhận 14 — “Có thể dùng finalize() để giải phóng direct memory kịp thời.”**  
-Sai và lỗi thời. Finalization không còn là chiến lược lifecycle đúng cho ứng dụng mới.
+**Misconception 14 — "`finalize()` can be used to free direct memory promptly."**  
+False and outdated. Finalization is no longer a sound lifecycle strategy for new applications.
 
-**Ngộ nhận 15 — “PermGen vẫn là non-heap vùng chính trong HotSpot JDK 27.”**  
-Sai. Dùng khái niệm metaspace hiện hành.
+**Misconception 15 — "PermGen is still the main non-heap area in HotSpot JDK 27."**  
+False. Use the current metaspace concept.
 
-**Ngộ nhận 16 — “Heap đã ở thiết bị khác nên GC không cần chạy nữa.”**  
-Sai. GC quản lý object reachability theo Java heap semantics, bất kể backing device.
+**Misconception 16 — "Since the heap is on another device, GC no longer needs to run."**  
+False. GC manages object reachability per Java heap semantics, regardless of backing device.
 
-**Ngộ nhận 17 — “Không có Java OutOfMemoryError thì container chưa thể hết bộ nhớ.”**  
-Sai. Kernel/cgroup OOM kill có thể xảy ra trước khi JVM in lỗi.
+**Misconception 17 — "Without a Java `OutOfMemoryError`, the container cannot run out of memory."**  
+False. A kernel/cgroup OOM kill can occur before the JVM prints an error.
 
-**Ngộ nhận 18 — “Off-heap luôn nhanh hơn on-heap.”**  
-Sai. Native allocations có overhead, access patterns, page faults và CPU/GC trade-offs; benchmark trên workload thật.
+**Misconception 18 — "Off-heap is always faster than on-heap."**  
+False. Native allocations have overhead, access patterns, page faults, and CPU/GC trade-offs; benchmark on real workloads.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** `-XX:AllocateHeapAt` làm gì?  
-**Đáp án:** Cho HotSpot dùng memory mapping để đặt **Java object heap** lên alternative memory device được chỉ định khi nền tảng hỗ trợ.
+**Question 1.** What does `-XX:AllocateHeapAt` do?  
+**Answer:** Instructs HotSpot to use memory mapping to place the **Java object heap** on a specified alternative memory device when supported by the platform.
 
-**Câu 2.** Java objects trên heap của JEP 316 có còn được GC quản lý không?  
-**Đáp án:** Có. Thay backing memory không đổi cơ chế quản lý đối tượng.
+**Question 2.** Are Java objects on a JEP 316 heap still managed by GC?  
+**Answer:** Yes. Changing backing memory does not change the object management mechanism.
 
-**Câu 3.** Khi heap được đặt trên NV-DIMM, code heap/metaspace/stacks có tự chuyển sang device không?  
-**Đáp án:** Không. Tài liệu launcher nêu các cấu trúc này vẫn ở DRAM trong mô hình hỗ trợ.
+**Question 3.** When the heap is placed on NV-DIMM, do code heap/metaspace/stacks automatically move to the device?  
+**Answer:** No. Launcher documentation states these structures remain in DRAM under the supported model.
 
-**Câu 4.** Có thể dùng JEP 316 như object database tự khôi phục sau restart không?  
-**Đáp án:** Không. Không có hợp đồng persistence/transaction/recovery cho Java object graph.
+**Question 4.** Can JEP 316 be used as an object database that automatically recovers after a restart?  
+**Answer:** No. There is no persistence/transaction/recovery contract for the Java object graph.
 
-**Câu 5.** `ByteBuffer.wrap(new byte[1024]).isDirect()` trả gì?  
-**Đáp án:** `false`, vì đó là non-direct buffer backed bởi heap array.
+**Question 5.** What does `ByteBuffer.wrap(new byte[1024]).isDirect()` return?  
+**Answer:** `false`, because it is a non-direct buffer backed by a heap array.
 
-**Câu 6.** `ByteBuffer.allocateDirect(1024).isDirect()` trả gì?  
-**Đáp án:** `true`. Trên HotSpot, backing bytes thường ở native memory ngoài normal Java heap.
+**Question 6.** What does `ByteBuffer.allocateDirect(1024).isDirect()` return?  
+**Answer:** `true`. On HotSpot, backing bytes usually reside in native memory outside the normal Java heap.
 
-**Câu 7.** Vì sao direct buffer vẫn có Java heap usage?  
-**Đáp án:** Vì wrapper/metadata Java object vẫn do GC quản lý, dù backing content nằm ngoài object heap.
+**Question 7.** Why do direct buffers still incur Java heap usage?  
+**Answer:** Because the Java wrapper/metadata object is still managed by GC, even though the backing content lies outside the object heap.
 
-**Câu 8.** `MemoryMXBean.getNonHeapMemoryUsage()` có tính mọi JNI allocation không?  
-**Đáp án:** Không. Nó thống kê non-heap pools do Java management API expose.
+**Question 8.** Does `MemoryMXBean.getNonHeapMemoryUsage()` count every JNI allocation?  
+**Answer:** No. It reports non-heap pools exposed through the Java management API.
 
-**Câu 9.** Dùng API chuẩn nào để xem lượng direct/mapped buffer?  
-**Đáp án:** `BufferPoolMXBean` qua `ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)`.
+**Question 9.** Which standard API shows the amount of direct/mapped buffers?  
+**Answer:** `BufferPoolMXBean` via `ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)`.
 
-**Câu 10.** `BufferPoolMXBean.getMemoryUsed()` có luôn bằng `getTotalCapacity()` không?  
-**Đáp án:** Không. Alignment/allocator overhead và implementation có thể làm khác nhau; giá trị memoryUsed cũng có thể là `-1`.
+**Question 10.** Does `BufferPoolMXBean.getMemoryUsed()` always equal `getTotalCapacity()`?  
+**Answer:** No. Alignment/allocator overhead and implementation can cause them to differ; `memoryUsed` can also be `-1`.
 
-**Câu 11.** `-Xmx512m` có chặn process RSS ở 512 MiB không?  
-**Đáp án:** Không. Native stacks, metaspace, direct buffers, code cache và các vùng khác vẫn tốn bộ nhớ.
+**Question 11.** Does `-Xmx512m` cap process RSS at 512 MiB?  
+**Answer:** No. Native stacks, metaspace, direct buffers, code cache, and other regions still consume memory.
 
-**Câu 12.** `-XX:MaxDirectMemorySize=64m` có chặn JNI malloc ở 64 MiB không?  
-**Đáp án:** Không. Đó không phải native memory cap chung.
+**Question 12.** Does `-XX:MaxDirectMemorySize=64m` cap JNI `malloc` at 64 MiB?  
+**Answer:** No. It is not a general native memory cap.
 
-**Câu 13.** Dùng `System.gc()` có bảo đảm direct memory được giải phóng lập tức không?  
-**Đáp án:** Không. Không nên dùng explicit GC làm chiến lược lifecycle.
+**Question 13.** Does calling `System.gc()` guarantee direct memory is freed immediately?  
+**Answer:** No. Explicit GC should not be used as a lifecycle strategy.
 
-**Câu 14.** Công cụ nào giúp xem native memory của HotSpot theo categories?  
-**Đáp án:** Bật `-XX:NativeMemoryTracking=summary` rồi dùng `jcmd <pid> VM.native_memory summary`.
+**Question 14.** Which tool shows HotSpot native memory by category?  
+**Answer:** Enable `-XX:NativeMemoryTracking=summary` and run `jcmd <pid> VM.native_memory summary`.
 
-**Câu 15.** Vì sao RSS tăng khi heap used ổn định?  
-**Đáp án:** Có thể vì direct/native buffers, stacks, class metadata, mappings, JNI hoặc OS accounting; cần thêm dữ liệu, không kết luận vội.
+**Question 15.** Why does RSS grow when heap used is stable?  
+**Answer:** Possibly due to direct/native buffers, stacks, class metadata, mappings, JNI, or OS accounting; more data is needed before jumping to conclusions.
 
-**Câu 16.** Khi nâng JDK/OS/memory device, có nên giả định `AllocateHeapAt` cho kết quả như cũ không?  
-**Đáp án:** Không. Phải xác minh khả năng hỗ trợ, mapping và benchmark lại.
+**Question 16.** When upgrading JDK/OS/memory devices, should you assume `AllocateHeapAt` behaves identically?  
+**Answer:** No. Re-verify support, mapping, and re-benchmark.
 
-**Câu 17.** API quản lý native memory có lifecycle explicit được chuẩn hóa từ JDK 22 là gì?  
-**Đáp án:** Foreign Function & Memory API với `Arena` và `MemorySegment`.
+**Question 17.** Which explicit-lifecycle native memory management API was standardized in JDK 22?  
+**Answer:** The Foreign Function & Memory API with `Arena` and `MemorySegment`.
 
-**Câu 18.** Tại sao demo Java 17+ của bài không chứng minh NV-DIMM support?  
-**Đáp án:** Nó chỉ tạo heap-backed và direct buffers; không bật `AllocateHeapAt` và không có device DAX thật.
+**Question 18.** Why does the lesson's Java 17+ demo not prove NV-DIMM support?  
+**Answer:** It only creates heap-backed and direct buffers; it neither enables `AllocateHeapAt` nor uses a real DAX device.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-1. **“Java object heap” là khái niệm về ngữ nghĩa đối tượng/GC**, không đồng nghĩa “chỉ được nằm trong DRAM”.
-2. **Java 10/JEP 316** cho phép HotSpot đặt object heap trên alternative memory device với `-XX:AllocateHeapAt` khi nền tảng hỗ trợ; **heap vẫn do GC quản lý**.
-3. **Metaspace, code heap và thread stacks** không tự chuyển sang alternative device chỉ vì object heap chuyển vị trí.
-4. **Native/off-heap memory** là nhóm khái niệm khác: direct buffers, mapped files, native libraries, stacks và các vùng JVM ngoài object heap.
-5. **Direct ByteBuffer wrapper là Java object**, backing data có thể nằm trong native memory. `ByteBuffer.isDirect` cho biết thuộc tính direct.
-6. `-Xmx` quản lý giới hạn **object heap**, `-XX:MaxDirectMemorySize` liên quan direct-buffer allocations; **không cờ nào là giới hạn tổng RSS**.
-7. `MemoryMXBean.getNonHeapMemoryUsage()` đo VM non-heap pools, **không phải tổng off-heap/native memory**.
-8. Dùng `BufferPoolMXBean`, NMT, `jcmd` và OS/cgroup metrics để chẩn đoán bộ nhớ **đa vùng**.
-9. **Không nhầm DAX/mmap với persistence tự động của Java objects**; crash recovery và data-retention là bài toán riêng.
-10. Với code mới, dùng API chuẩn còn được hỗ trợ; **không khuyến nghị PermGen, finalizers, Unsafe/cleaner nội bộ hoặc incubator FFM đã lỗi thời**.
+1. **"Java object heap" is an object/GC semantics concept**, not synonymous with "must reside only in DRAM".
+2. **Java 10/JEP 316** lets HotSpot place the object heap on an alternative memory device with `-XX:AllocateHeapAt` when platform-supported; **the heap remains GC-managed**.
+3. **Metaspace, code heap, and thread stacks** do not automatically move to the alternative device merely because the object heap moves.
+4. **Native/off-heap memory** is a different set of concepts: direct buffers, mapped files, native libraries, stacks, and JVM regions outside the object heap.
+5. **A direct `ByteBuffer` wrapper is a Java object**, while backing data may reside in native memory. `ByteBuffer.isDirect` indicates the direct property.
+6. `-Xmx` governs the **object heap** limit, and `-XX:MaxDirectMemorySize` relates to direct-buffer allocations; **neither flag caps total RSS**.
+7. `MemoryMXBean.getNonHeapMemoryUsage()` measures VM non-heap pools, **not total off-heap/native memory**.
+8. Use `BufferPoolMXBean`, NMT, `jcmd`, and OS/cgroup metrics for **multi-region** memory diagnostics.
+9. **Do not confuse DAX/mmap with automatic persistence of Java objects**; crash recovery and data retention are separate problems.
+10. For new code, use supported standard APIs; **do not recommend PermGen, finalizers, internal Unsafe/cleaners, or the outdated incubator FFM API**.
 
-## Tài liệu chính thức còn áp dụng
+## Still-applicable official documentation
 
 - **OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices**, delivered in JDK 10: https://openjdk.org/jeps/316
-- **Oracle Java SE 27 — The java Command**, option `-XX:AllocateHeapAt`, `-Xmx`, `MaxDirectMemorySize`, `NativeMemoryTracking`: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- **Java SE 26 API — `ByteBuffer`**, direct và non-direct buffers: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html
-- **Java SE 26 API — `MappedByteBuffer`**, mapping và `force`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/MappedByteBuffer.html
+- **Oracle Java SE 27 — The java Command**, options `-XX:AllocateHeapAt`, `-Xmx`, `MaxDirectMemorySize`, `NativeMemoryTracking`: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- **Java SE 26 API — `ByteBuffer`**, direct and non-direct buffers: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html
+- **Java SE 26 API — `MappedByteBuffer`**, mapping and `force`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/MappedByteBuffer.html
 - **Java SE 26 API — `MemoryMXBean`**: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html
 - **Java SE 26 API — `BufferPoolMXBean`**: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/BufferPoolMXBean.html
 - **Java SE 26 API — `MemoryUsage`**, `used/committed/max`: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryUsage.html
-- **Oracle Java SE 27 — jcmd command**, `VM.native_memory` và GC diagnostics: https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html
+- **Oracle Java SE 27 — jcmd command**, `VM.native_memory` and GC diagnostics: https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html
 - **OpenJDK JEP 454 — Foreign Function & Memory API**, finalized in JDK 22: https://openjdk.org/jeps/454
-- **Oracle Java SE 26 — Foreign Function & Memory API**, `Arena` và `MemorySegment`: https://docs.oracle.com/en/java/javase/26/core/foreign-function-and-memory-api.html
+- **Oracle Java SE 26 — Foreign Function & Memory API**, `Arena` and `MemorySegment`: https://docs.oracle.com/en/java/javase/26/core/foreign-function-and-memory-api.html

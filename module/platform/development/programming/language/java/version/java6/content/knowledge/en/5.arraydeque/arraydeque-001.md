@@ -1,176 +1,176 @@
-# Cấu trúc mảng mở rộng và hiệu quả thao tác hai đầu
+# Resizable Array Structure and Two-Ended Operation Efficiency
 
-## 1. ArrayDeque giải quyết bài toán gì?
+## 1. What problem does ArrayDeque solve?
 
-Một hàng đợi hai đầu cần thêm và lấy phần tử ở cả đầu trước lẫn đầu sau. Nếu dùng một mảng theo cách luôn đặt phần tử đầu tại chỉ số 0, mỗi lần xóa đầu có thể phải dời hàng loạt phần tử sang trái.
+A double-ended queue needs to add and remove elements at both the front and the back. If an array is used in a way that always places the first element at index 0, each removal from the front may require shifting a large number of elements to the left.
 
-`ArrayDeque<E>` giải quyết nhu cầu này bằng một bộ chứa dựa trên mảng có thể mở rộng, kết hợp việc quản lý hai đầu theo vòng. Thao tác ở đầu trước không bắt buộc phải dồn toàn bộ dữ liệu về chỉ số 0 sau mỗi lần lấy.
+`ArrayDeque<E>` solves this need with a resizable array-based container, combined with circular management of both ends. Operations at the front do not require shifting all data back to index 0 after every removal.
 
-Ý tưởng quan trọng gồm hai phần:
+The key idea consists of two parts:
 
-- **Mảng vòng:** tái sử dụng các vị trí trống khi đầu hoặc cuối đi tới ranh giới mảng.
-- **Mảng mở rộng:** cấp thêm vùng chứa khi không còn đủ chỗ để thêm phần tử.
+- **Circular array:** reuses empty slots when the head or tail reaches the array boundary.
+- **Resizable array:** allocates additional storage when there is no longer enough room to add elements.
 
-Nhờ vậy, `ArrayDeque` phù hợp với hàng đợi FIFO hoặc ngăn xếp LIFO trong nhiều thuật toán cục bộ. Tuy nhiên, “mở rộng được” không đồng nghĩa bộ nhớ vô hạn, còn “hiệu quả ở hai đầu” không đồng nghĩa mọi thao tác đều có cùng chi phí.
+As a result, `ArrayDeque` is well suited for FIFO queues or LIFO stacks in many local algorithms. However, "resizable" does not mean infinite memory, and "efficient at both ends" does not mean every operation has the same cost.
 
-Bài sử dụng Java 17 trở lên. Các hình bên dưới là mô hình giải thích cơ chế, không phải lời cam kết rằng mọi JDK dùng đúng số ô, vị trí hoặc hệ số tăng trưởng như hình.
+This lesson uses Java 17 or later. The diagrams below are conceptual models explaining the mechanism, not a guarantee that every JDK uses the exact same slot counts, indices, or growth factors shown.
 
-## 2. Tách thứ tự logic khỏi vị trí trong mảng
+## 2. Separating logical order from array positions
 
-Giả sử deque có thứ tự logic từ First đến Last là:
+Suppose a deque has the logical order from First to Last as:
 
 ```text
 First -> A, B, C, D <- Last
 ```
 
-Một hình minh họa mảng vòng có thể đặt dữ liệu như sau:
+A circular array illustration might place the data as follows:
 
 ```text
-Chỉ số mảng:       0     1     2     3     4     5
-Nội dung:        [ C ] [ D ] [ . ] [ . ] [ A ] [ B ]
-                                          ^
-                                          |
-                                 vị trí phần tử đầu
+Array index:       0     1     2     3     4     5
+Contents:        [ C ] [ D ] [ . ] [ . ] [ A ] [ B ]
+                                           ^
+                                           |
+                                  head element position
 
-Thứ tự logic:     A -> B -> C -> D
+Logical order:    A -> B -> C -> D
 ```
 
-Dấu `.` biểu diễn ô không chứa phần tử trong hình. Đọc từ vị trí A, ta đi sang phải tới B, rồi quay về đầu mảng để đọc C và D.
+The `.` character represents an unoccupied slot in the diagram. Reading from A's position, we move right to B, then wrap around to the beginning of the array to read C and D.
 
-Vì vậy:
+Therefore:
 
-- Thứ tự deque không nhất thiết trùng với thứ tự chỉ số mảng tăng từ 0.
-- Dữ liệu đang có có thể nằm ở hai đoạn của mảng.
-- Việc đi qua ranh giới cuối mảng không có nghĩa phải cấp mảng mới.
+- Deque order does not necessarily match increasing array indices starting from 0.
+- Existing data can reside in two separate segments of the array.
+- Crossing the end boundary of the array does not mean a new array must be allocated.
 
-Từ trạng thái trên, lấy đầu A có thể chỉ cần bỏ tham chiếu A và chuyển vị trí đầu sang B. Thêm cuối E có thể sử dụng một ô trống sau D theo vòng.
+From the state above, removing A from the front may only require clearing the reference to A and advancing the head position to B. Adding E at the back can use an empty slot after D by wrapping around.
 
 ```text
-Sau khi lấy A, thêm E:
+After removing A and adding E:
 
-Chỉ số mảng:       0     1     2     3     4     5
-Nội dung:        [ C ] [ D ] [ E ] [ . ] [ . ] [ B ]
+Array index:       0     1     2     3     4     5
+Contents:        [ C ] [ D ] [ E ] [ . ] [ . ] [ B ]
 
-Thứ tự logic:     B -> C -> D -> E
+Logical order:    B -> C -> D -> E
 ```
 
-Không cần dời B, C, D chỉ để đưa B về chỉ số 0.
+There is no need to shift B, C, and D just to move B to index 0.
 
-Đây là khác biệt nền tảng giữa “dữ liệu được đọc theo một thứ tự” và “dữ liệu phải luôn nằm liền từ đầu mảng”. Người dùng API quan sát thứ tự logic; lớp triển khai quản lý vị trí lưu bên trong.
+This is the fundamental difference between "data is read in a given order" and "data must always lie contiguously from the start of the array." API users observe the logical order; the implementation manages internal storage positions.
 
-## 3. Hai đầu được quản lý như thế nào?
+## 3. How are both ends managed?
 
-Một mô hình thường dùng có:
+A common model has:
 
-- Một mảng chứa tham chiếu đến phần tử.
-- Vị trí của phần tử đầu.
-- Vị trí dùng cho bước thêm tiếp theo ở phía cuối.
-- Quy tắc đi tiếp hoặc lùi lại khi chạm ranh giới.
+- An array holding references to elements.
+- The position of the head element.
+- The position used for the next insertion at the tail.
+- A rule for advancing or stepping back when hitting a boundary.
 
-Trong mã OpenJDK 25 được đối chiếu, `ArrayDeque` dùng mảng `elements` cùng các vị trí `head` và `tail`; các ô không dùng có giá trị `null`. Đây là chi tiết triển khai đã kiểm tra ở một phiên bản cụ thể, không phải các trường mà ứng dụng được phép truy cập như API công khai. [Mã nguồn ArrayDeque của OpenJDK 25](https://raw.githubusercontent.com/openjdk/jdk/jdk-25%2B36/src/java.base/share/classes/java/util/ArrayDeque.java)
+In the referenced OpenJDK 25 source code, `ArrayDeque` uses an `elements` array along with `head` and `tail` positions; unused slots hold `null`. This is an implementation detail verified in a specific version, not fields that an application is permitted to access as public API. [OpenJDK 25 ArrayDeque Source](https://raw.githubusercontent.com/openjdk/jdk/jdk-25%2B36/src/java.base/share/classes/java/util/ArrayDeque.java)
 
-Có thể hiểu thao tác hai đầu ở mức khái niệm:
+Operations at both ends can be understood conceptually:
 
-| Thao tác | Công việc thông thường khi không phải mở rộng |
+| Operation | Typical work when not resizing |
 | --- | --- |
-| Thêm cuối | Đặt tham chiếu vào phía cuối rồi tiến vị trí cuối |
-| Thêm đầu | Lùi vị trí đầu rồi đặt tham chiếu mới |
-| Lấy đầu | Đọc phần tử đầu, bỏ tham chiếu ở ô đó rồi tiến đầu |
-| Lấy cuối | Lùi vị trí cuối, đọc phần tử và bỏ tham chiếu ở ô đó |
-| Xem đầu hoặc cuối | Đọc vị trí biên phù hợp mà không xóa |
+| Add at tail | Place reference at the tail and advance the tail position |
+| Add at head | Step back the head position and place the new reference |
+| Remove at head | Read the head element, clear the reference at that slot, and advance the head |
+| Remove at tail | Step back the tail position, read the element, and clear the reference at that slot |
+| Peek head or tail | Read the appropriate boundary position without removing |
 
-Quy tắc “đi theo vòng” có thể được minh họa bằng phép chuyển chỉ số trở về đầu khi tới hết mảng. Không nên từ hình vẽ suy ra ứng dụng phải tự dùng phép chia dư hoặc một phép toán bit cụ thể: các công thức nội bộ có thể thay đổi giữa các JDK.
+The "wrap around" rule can be illustrated by wrapping the index back to the start when reaching the end of the array. One should not infer from the diagram that an application must use modulo arithmetic or a specific bitwise operation itself: internal formulas may change across JDKs.
 
-### Mảng giữ tham chiếu, không sao chép toàn bộ đối tượng
+### The array holds references, not full copies of objects
 
-Với `ArrayDeque<Person>`, ô mảng giữ tham chiếu đến một `Person`. Thêm phần tử không tự sao chép toàn bộ đối tượng.
+With `ArrayDeque<Person>`, an array slot holds a reference to a `Person`. Adding an element does not automatically copy the entire object.
 
-Tương tự, khi mở rộng bộ chứa, việc di chuyển dữ liệu chủ yếu liên quan đến các tham chiếu trong mảng, không phải tạo một bản sao sâu của mọi đối tượng được tham chiếu.
+Similarly, when growing the container, moving data mainly involves copying the references in the array, not creating a deep copy of every referenced object.
 
-Sau khi xóa phần tử khỏi deque, bỏ tham chiếu tại ô đã dùng giúp bộ chứa không tiếp tục giữ đối tượng đó chỉ vì dữ liệu cũ còn trong mảng. Đối tượng chỉ có thể được thu hồi khi không còn tham chiếu có thể truy cập khác; xóa khỏi deque không bảo đảm bộ thu gom rác sẽ thu hồi ngay lập tức.
+After removing an element from the deque, clearing the reference in the used slot prevents the container from retaining that object solely because stale data remains in the array. An object can only be reclaimed when no other reachable references remain; removing from the deque does not guarantee immediate collection by the garbage collector.
 
-## 4. Mở rộng khác với quay vòng
+## 4. Resizing differs from wrapping around
 
-Hai tình huống dễ bị nhầm:
+Two situations are easily confused:
 
-**Quay vòng:** còn chỗ trong mảng đang dùng, nhưng vị trí tiếp theo nằm ở đầu mảng sau khi đi qua cuối mảng.
+**Wrapping around:** there is still room in the current array, but the next position lies at the start of the array after passing the end of the array.
 
-**Mở rộng:** bộ chứa cần thêm không gian để đáp ứng lần thêm; lớp phải có một mảng lớn hơn và tổ chức lại dữ liệu cần giữ.
+**Resizing:** the container needs more space to fulfill an insertion; the class must obtain a larger array and reorganize the retained data.
 
-Ví dụ minh họa việc mở rộng:
+An example illustrating resizing:
 
 ```text
-Trước:
-  Thứ tự logic A, B, C, D nằm qua ranh giới mảng cũ.
+Before:
+  Logical order A, B, C, D spans across the old array boundary.
 
-Khi cần thêm không gian:
-  Cấp mảng lớn hơn.
-  Chuyển các tham chiếu và điều chỉnh vị trí hai đầu.
-  Giữ nguyên thứ tự logic A, B, C, D.
-  Tiếp tục thêm phần tử mới.
+When more space is needed:
+  Allocate a larger array.
+  Transfer the references and adjust both end positions.
+  Preserve the logical order A, B, C, D.
+  Proceed with adding the new element.
 ```
 
-Một hình giải thích có thể vẽ dữ liệu được đưa về đoạn đầu của mảng mới để dễ nhìn. Không nên coi cách bố trí minh họa đó là quy tắc bắt buộc của mã triển khai.
+An explanatory diagram may draw the data relocated to the beginning segment of the new array for clarity. Do not treat that illustrative layout as a mandatory rule of the implementation code.
 
-Những gì ứng dụng cần dựa vào là thứ tự deque được giữ đúng và bộ chứa có thể tăng theo nhu cầu, trong giới hạn tài nguyên. Không nên phụ thuộc vào:
+What applications should rely on is that deque order is preserved and the container can grow as needed, within resource limits. Do not rely on:
 
-- Mảng luôn có kích thước là lũy thừa của hai.
-- Mọi lần tăng đều nhân đôi đúng kích thước.
-- Chỉ số đầu luôn trở về 0 sau mở rộng.
-- Hàm tạo cấp chính xác bằng số ô mà người gọi truyền vào.
-- Việc xóa dữ liệu luôn thu nhỏ ngay mảng bên trong.
+- The array always having a power-of-two size.
+- Every growth step always doubling the exact size.
+- The head index always resetting to 0 after resizing.
+- A constructor allocating the exact number of slots passed by the caller.
+- Removing elements always shrinking the internal array immediately.
 
-Các giả định này thuộc cách cài đặt, không phải lý do để viết thuật toán nghiệp vụ.
+These assumptions belong to implementation details, not reasons to write business algorithms around them.
 
-## 5. Vì sao thao tác hai đầu có chi phí hằng số khấu hao?
+## 5. Why do two-ended operations have amortized constant cost?
 
-Nếu không cần mở rộng, thao tác thêm hoặc lấy ở một đầu chỉ làm việc với một số ít vị trí biên. Nó không phải tìm phần tử trên toàn bộ deque hoặc dời cả dãy sau mỗi lần thao tác.
+When no resizing is needed, adding or removing at an end only works with a small number of boundary positions. It does not search through the entire deque or shift the whole sequence after each operation.
 
-Nhưng đôi khi một lần thêm phải mở rộng và chuyển nhiều tham chiếu. Vì vậy cần phân biệt:
+However, occasionally an insertion must resize and transfer many references. Therefore, we must distinguish:
 
-- **Chi phí một lần cụ thể:** có thể tăng khi xảy ra mở rộng.
-- **Chi phí khấu hao trên một chuỗi thao tác:** chi phí những lần tốn kém được phân bổ cho nhiều lần thao tác thông thường.
+- **Cost of a specific single call:** can spike when resizing occurs.
+- **Amortized cost over a sequence of operations:** the cost of expensive operations is spread across many ordinary operations.
 
-Đó là ý nghĩa của nhận định hằng số khấu hao đối với các thao tác phù hợp của `ArrayDeque`. Nó không phải cam kết mỗi lời gọi đều hoàn thành trong cùng số nano giây hoặc không bao giờ phải cấp phát.
+That is the meaning of the amortized constant-time claim for the appropriate `ArrayDeque` operations. It is not a promise that every call finishes in the same number of nanoseconds or never allocates.
 
-Hãy xét một mô hình mảng động tăng theo cấp số nhân. Sau mỗi lần tăng, có thêm một khoảng không gian để nhiều lần thêm tiếp theo không cần chuyển dữ liệu. Khi cộng chi phí chuyển tham chiếu qua cả chuỗi tăng trưởng, tổng vẫn tăng cùng bậc với số lần thêm. Đây là mô hình phân tích để hiểu khấu hao, không phải khẳng định một hệ số tăng trưởng cụ thể của mọi JDK.
+Consider a dynamic array model growing geometrically. After each growth step, additional room becomes available so that many subsequent insertions require no data movement. Summing the reference-transfer costs across the entire growth sequence, the total still grows at the same order as the number of insertions. This is an analytical model for understanding amortization, not an assertion of a specific growth factor across all JDKs.
 
-### Những thao tác không nên coi là hằng số
+### Operations that should not be assumed constant-time
 
-| Thao tác | Điều phải làm | Nhận xét về chi phí |
+| Operation | What it must do | Cost note |
 | --- | --- | --- |
-| Thêm ở hai đầu | Cập nhật biên, đôi khi mở rộng | Hằng số khấu hao |
-| Lấy hoặc xem ở hai đầu | Dùng vị trí biên | Không cần tìm theo giá trị |
-| `contains(value)` | Tìm phần tử phù hợp | Có thể duyệt toàn bộ |
-| `remove(Object)` | Tìm theo giá trị rồi xóa | Có thể tốn thời gian tuyến tính |
-| `removeFirstOccurrence`, `removeLastOccurrence` | Tìm lần xuất hiện theo hướng đã chọn | Có thể tốn thời gian tuyến tính |
-| Duyệt toàn bộ hoặc `clear()` | Làm việc trên nhiều phần tử | Chi phí tăng theo lượng dữ liệu |
+| Add at either end | Update boundary, occasionally resize | Amortized constant |
+| Remove or peek at either end | Use boundary position | No value-based search needed |
+| `contains(value)` | Search for a matching element | May scan the entire deque |
+| `remove(Object)` | Search by value, then remove | Can take linear time |
+| `removeFirstOccurrence`, `removeLastOccurrence` | Search for the occurrence in the chosen direction | Can take linear time |
+| Full iteration or `clear()` | Work across many elements | Cost grows with the amount of data |
 
-Tài liệu API phân biệt phần lớn thao tác hằng số khấu hao với các ngoại lệ tuyến tính như tìm kiếm, xóa theo giá trị và các thao tác hàng loạt. [Đặc điểm chi phí của ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
+The API documentation distinguishes most amortized constant-time operations from linear-time exceptions such as searching, value-based removal, and bulk operations. [ArrayDeque Cost Characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
-Tên phương thức phải được đọc cùng chữ ký: `remove()` không đối số lấy đầu, còn `remove(Object)` tìm và xóa theo giá trị. Hai thao tác có nhu cầu xử lý khác nhau dù dùng cùng tên.
+Method names must be read together with their signatures: `remove()` with no arguments removes the head, whereas `remove(Object)` searches and removes by value. The two operations have different processing requirements despite sharing the same name.
 
-## 6. Dung lượng khởi tạo không phải sức chứa tối đa
+## 6. Initial capacity is not maximum capacity
 
-Đoạn sau không tạo một deque chỉ được phép chứa hai phần tử:
+The following snippet does not create a deque limited to holding only two elements:
 
 ```java
 Deque<Integer> values = new ArrayDeque<>(2);
 ```
 
-Số 2 cung cấp nhu cầu dung lượng ban đầu. `ArrayDeque` có thể mở rộng khi thêm nhiều hơn. API cũng không cung cấp một phương thức công khai để đọc chính xác độ dài mảng nội bộ.
+The number `2` provides an initial capacity hint. `ArrayDeque` can grow when more elements are added. Nor does the API provide a public method to read the exact internal array length.
 
-Có thể chọn dung lượng ban đầu hợp lý nếu ước lượng được số phần tử thường có cùng lúc. Điều này có thể giảm việc tăng trưởng trong giai đoạn nạp dữ liệu, nhưng không tự bảo đảm độ trễ hay mức dùng bộ nhớ cụ thể.
+Choosing a reasonable initial capacity can be helpful if you can estimate how many elements are typically present at once. This can reduce growth steps during initial loading, though it does not by itself guarantee specific latency or memory usage.
 
-Tránh cấp trước theo một con số rất lớn chỉ để “khỏi phải tăng”. Bộ nhớ dự trữ cũng có chi phí, còn nhu cầu thực tế có thể nhỏ hơn rất nhiều.
+Avoid pre-allocating a huge number just to "never have to grow." Reserved memory also has a cost, while actual demand may be much smaller.
 
-Nếu yêu cầu nghiệp vụ là “chỉ nhận tối đa N việc đang chờ”, hãy dùng một cơ chế có giới hạn sức chứa và chính sách tiếp nhận phù hợp. Đừng dùng đối số hàm tạo của `ArrayDeque` làm hàng rào giới hạn.
+If the business requirement is "accept at most N pending jobs," use a mechanism with a bounded capacity and an appropriate admission policy. Do not use `ArrayDeque`'s constructor argument as a bounding fence.
 
-## 7. Chương trình hoàn chỉnh: quan sát thứ tự ở hai đầu
+## 7. Complete program: observing order at both ends
 
-Ví dụ chỉ kiểm chứng hành vi API. Nó không dùng phản chiếu để đọc trường riêng và không suy ra thời điểm mở rộng chính xác từ stdout.
+This example verifies API behavior only. It does not use reflection to read private fields and does not infer exact resize points from stdout.
 
-Lưu tệp `ArrayDequeEndsDemo.java`:
+Save the file as `ArrayDequeEndsDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -211,7 +211,7 @@ public class ArrayDequeEndsDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```shell
 javac --release 17 ArrayDequeEndsDemo.java
@@ -234,141 +234,141 @@ emptyPoll=null
 nullRejected=NullPointerException
 ```
 
-### Những gì có thể kết luận từ chương trình
+### What can be concluded from the program
 
-**Bộ chứa nhận nhiều hơn dung lượng khởi tạo:** ban đầu yêu cầu 2 nhưng chương trình thêm 6 phần tử. Vì thế số truyền vào không phải giới hạn số phần tử được nhận.
+**The container accepts more than its initial capacity:** 2 was initially requested, yet the program added 6 elements. Thus, the passed number is not a limit on the number of elements accepted.
 
-**Lấy đầu không làm sai thứ tự phần còn lại:** sau khi lấy 1 và 2, các phần tử còn lại theo thứ tự 3, 4, 5, 6.
+**Removing from the front does not break the order of remaining elements:** after removing 1 and 2, the remaining elements follow the order 3, 4, 5, 6.
 
-**Hai đầu hoạt động độc lập theo hợp đồng:** thêm 7, 8 ở cuối và 0 ở đầu tạo 0, 3, 4, 5, 6, 7, 8. Xem đầu và cuối trả 0 và 8 mà không xóa dữ liệu.
+**Both ends operate independently according to contract:** adding 7 and 8 at the back and 0 at the front yields 0, 3, 4, 5, 6, 7, 8. Peeking at the front and back returns 0 and 8 without removing data.
 
-**Xóa theo giá trị khác xóa ở đầu:** `remove(Integer.valueOf(4))` chọn giá trị 4 trong dãy, không phải phần tử thứ tư và không phải đầu hiện tại.
+**Value-based removal differs from head removal:** `remove(Integer.valueOf(4))` selects the value 4 in the sequence, not the fourth element and not the current head.
 
-**Bản sao là bộ chứa riêng:** sau khi tạo `copy`, `clear()` trên nguồn không làm rỗng bản sao. Với phần tử có thể thay đổi, vẫn cần nhớ hàm tạo từ collection không tự sao chép sâu từng đối tượng.
+**The copy is a separate container:** after creating `copy`, calling `clear()` on the source does not empty the copy. For mutable elements, keep in mind that the collection constructor does not deep-copy individual objects.
 
-**Rỗng và đầu vào không hợp lệ có cách báo khác nhau:** `pollFirst()` trên rỗng trả `null`; thử thêm `null` bị từ chối bằng ngoại lệ.
+**Empty state and invalid input are signaled differently:** `pollFirst()` on an empty deque returns `null`; attempting to add `null` is rejected with an exception.
 
-### Những gì không thể kết luận từ stdout
+### What cannot be concluded from stdout
 
-Chương trình không cho biết mảng nội bộ đang dài bao nhiêu, lúc nào có cấp mảng mới, hay đầu đang ở chỉ số nào.
+The program does not reveal how long the internal array is, when a new array is allocated, or what index the head currently occupies.
 
-Nó cũng không chứng minh một thao tác nhanh hơn một cấu trúc khác. Đúng thứ tự và đúng giá trị trả về là bằng chứng về chức năng, không phải kết quả đo hiệu năng.
+Nor does it prove that one operation is faster than another data structure. Correct ordering and return values are evidence of functionality, not benchmark results.
 
-## 8. Vì sao thường phù hợp cho FIFO và LIFO cục bộ?
+## 8. Why is it often suitable for local FIFO and LIFO?
 
-Với FIFO, dùng thêm cuối và lấy đầu:
+For FIFO, use tail insertion and head removal:
 
 ```java
-// Minh họa trong phương thức; jobs là Deque<String>.
+// Method-body illustration; jobs is a Deque<String>.
 jobs.offerLast("A");
 jobs.offerLast("B");
 String next = jobs.pollFirst(); // A
 ```
 
-Với LIFO, dùng thêm đầu và lấy đầu thông qua các tên ngăn xếp:
+For LIFO, use head insertion and head removal via the stack-named methods:
 
 ```java
-// Minh họa trong phương thức; history là Deque<String>.
+// Method-body illustration; history is a Deque<String>.
 history.push("A");
 history.push("B");
 String latest = history.pop(); // B
 ```
 
-Cả hai cách chủ yếu thao tác ở biên, đúng với điểm mạnh của cấu trúc mảng vòng. Chúng không cần tìm kiếm tùy ý trong phần giữa.
+Both patterns operate primarily at the boundaries, matching the strength of a circular array structure. They do not need arbitrary searches in the middle.
 
-Một danh sách liên kết đôi như `LinkedList` cũng hỗ trợ hai đầu, nhưng quản lý các nút liên kết thay vì một mảng tham chiếu mở rộng. Do cấu trúc lưu trữ khác nhau, chi phí cấp phát và cách truy cập bộ nhớ cũng khác. Không nên chỉ dựa vào việc cả hai cùng có thao tác hai đầu để cho rằng chúng tương đương về hiệu năng. [Cấu trúc LinkedList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedList.html)
+A doubly linked list such as `LinkedList` also supports both ends, but manages linked nodes rather than a resizable reference array. Because the storage structures differ, allocation costs and memory access patterns also differ. Do not assume they have equivalent performance solely because both offer two-ended operations. [LinkedList Structure](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedList.html)
 
-Lựa chọn vẫn phụ thuộc nhu cầu:
+The choice still depends on requirements:
 
-- Cần chủ yếu hai đầu trong một luồng: `ArrayDeque` là ứng viên trực tiếp.
-- Cần truy cập theo chỉ số: `Deque` không cung cấp `get(index)`; nên xét một hợp đồng cấu trúc phù hợp hơn.
-- Cần nhiều luồng cùng thao tác: phải chọn hoặc thiết kế cơ chế đồng thời.
-- Cần sức chứa cố định hay chờ khi đầy/rỗng: cần thêm hợp đồng tương ứng.
-- Cần dữ liệu bền vững: một deque cục bộ trong bộ nhớ chưa đáp ứng yêu cầu.
+- Mainly need both ends in a single thread: `ArrayDeque` is a direct candidate.
+- Need indexed access: `Deque` does not provide `get(index)`; consider a more suitable structural contract.
+- Need multiple threads operating concurrently: you must choose or design a concurrency mechanism.
+- Need fixed capacity or waiting when full/empty: corresponding contract semantics are required.
+- Need persistent data: a local in-memory deque does not meet that requirement.
 
-Không cần thay một cấu trúc đang phù hợp chỉ vì nghe nói cấu trúc kia “luôn nhanh hơn”. Hãy xét loại thao tác, lượng dữ liệu đang giữ, cách truy cập và điều kiện chạy.
+There is no need to replace a structure that already fits just because you heard another structure is "always faster." Consider the operation mix, volume of data held, access patterns, and runtime conditions.
 
-## 9. Giới hạn và ngộ nhận cần tránh
+## 9. Limitations and misconceptions to avoid
 
-### Mảng vòng không phải hàng đợi giới hạn tự ghi đè
+### A circular array is not a self-overwriting ring buffer
 
-Quay vòng chỉ mô tả cách sử dụng các vị trí mảng. `ArrayDeque` không có chính sách tự ghi đè phần tử cũ nhất khi tới ranh giới mảng.
+Wrapping around only describes how array slots are used. `ArrayDeque` has no policy for automatically overwriting the oldest element when reaching the array boundary.
 
-Nếu ứng dụng cần bộ đệm chỉ giữ N sự kiện gần nhất, phải định nghĩa rõ khi nào bỏ phần tử cũ. Không được suy ra hành vi ấy từ từ “vòng”.
+If an application needs a buffer holding only the N most recent events, you must explicitly define when to discard old elements. Do not infer that behavior from the word "circular."
 
-### Mở rộng không có nghĩa không bao giờ thất bại
+### Resizing does not mean it can never fail
 
-Bộ nhớ và giới hạn mảng của môi trường vẫn tồn tại. Một chương trình tiếp nhận dữ liệu không giới hạn có thể cạn tài nguyên. Cần kiểm soát quy mô dữ liệu từ thiết kế, không đợi vấn đề bộ nhớ xuất hiện.
+Environment memory and array limits still exist. A program accepting unbounded data can exhaust resources. Data scale must be controlled by design, rather than waiting for memory issues to surface.
 
-### clear không đồng nghĩa trả ngay toàn bộ vùng nhớ cho hệ thống
+### clear does not mean immediately returning all memory to the system
 
-`clear()` làm deque không còn phần tử theo hợp đồng API. Đừng dựa vào nó như một cam kết thu nhỏ ngay mảng nội bộ hoặc giải phóng ngay bộ nhớ cho hệ điều hành.
+`clear()` leaves the deque with zero elements per the API contract. Do not rely on it as a guarantee of immediately shrinking the internal array or releasing memory back to the OS.
 
-Nếu cần quản lý một đợt dữ liệu rất lớn rồi quay về mức nhỏ, phải xem xét vòng đời của bộ chứa và các tham chiếu đang giữ nó. Không có bảo đảm thu hồi tức thì chỉ từ một lời gọi xóa.
+If you need to handle a very large burst of data and then return to a small footprint, consider the container's lifecycle and the references holding it. There is no guarantee of instant reclamation from a single clear call.
 
-### Hiệu quả hai đầu không làm tìm kiếm ở giữa trở thành miễn phí
+### Two-ended efficiency does not make middle searches free
 
-Nếu thuật toán liên tục tìm rồi xóa theo giá trị trong một deque lớn, chi phí có thể tăng đáng kể. Hãy đánh giá đúng tần suất thao tác cần duyệt thay vì chỉ nhìn tên lớp có chữ “Array”.
+If an algorithm repeatedly searches for and removes elements by value in a large deque, cost can rise significantly. Assess the frequency of traversal-based operations accurately rather than judging merely by the word "Array" in the class name.
 
-### Cấu trúc nội bộ không tạo an toàn đa luồng
+### Internal structure does not create thread safety
 
-Mảng vòng vẫn cần một giao thức đúng khi nhiều bên truy cập. `ArrayDeque` không tự an toàn đa luồng; việc hai luồng dùng hai đầu khác nhau không làm chúng tự động độc lập.
+A circular array still requires a proper protocol when accessed by multiple parties. `ArrayDeque` is not inherently thread-safe; having two threads use opposite ends does not automatically make them independent.
 
-Các iterator có cơ chế hỗ trợ phát hiện thay đổi không phù hợp, nhưng không được dùng việc có hoặc không có ngoại lệ làm bằng chứng đồng bộ đúng.
+Iterators have best-effort support for detecting improper modifications, but the presence or absence of an exception must never be used as proof of correct synchronization.
 
-## 10. Cách kiểm chứng hiệu quả mà không suy luận quá mức
+## 10. How to verify efficiency without over-inferring
 
-Trước khi đo thời gian, cần xác định một chuỗi thao tác phản ánh đúng nhu cầu:
+Before timing anything, define an operation sequence that accurately reflects real needs:
 
-- Tỷ lệ thêm, lấy, xem và tìm theo giá trị là bao nhiêu?
-- Số phần tử đồng thời trong deque thường là bao nhiêu?
-- Có đợt tăng đột biến hay không?
-- Có cần đo riêng lần mở rộng với trạng thái ổn định?
-- Dữ liệu phần tử có gây cấp phát hoặc công việc khác che lấp chi phí bộ chứa không?
+- What are the ratios of adds, removes, peeks, and value-based searches?
+- How many elements are concurrently in the deque typically?
+- Are there sudden spikes?
+- Is there a need to measure resize events separately from steady state?
+- Does element data trigger allocations or other work that overshadows container cost?
 
-Một lần chạy ngắn bằng đồng hồ không đủ để khẳng định cấu trúc luôn nhanh hơn cấu trúc khác. Máy ảo cần thời gian tối ưu mã, các lần cấp phát và thu gom rác có thể ảnh hưởng kết quả, còn việc in ra màn hình thường không đại diện cho chi phí thao tác deque.
+A brief wall-clock run is insufficient to claim one structure is always faster than another. The VM needs time to optimize code, allocations and garbage collection can skew results, and printing to the console rarely represents deque operation cost.
 
-Đối với việc học trong bài này, bằng chứng cần tách thành hai loại:
+For learning in this lesson, evidence should be separated into two categories:
 
-1. **Kiểm chứng chức năng:** thứ tự, kết quả trả về, trạng thái rỗng và việc thêm quá dung lượng khởi tạo.
-2. **Lập luận cấu trúc:** vì sao cập nhật vị trí biên tránh dồn cả dãy trong các thao tác thông thường, và vì sao mở rộng tạo ra những lần tốn kém hơn.
+1. **Functional verification:** order, return values, empty state, and adding past initial capacity.
+2. **Structural reasoning:** why updating boundary positions avoids shifting the whole sequence in normal operations, and why resizing produces more expensive steps.
 
-Một phép đo có kiểm soát có thể bổ sung cho quyết định thực tế, nhưng không thay thế việc hiểu hợp đồng và loại thao tác.
+Controlled measurement can supplement practical decisions, but does not replace understanding the contract and operation types.
 
-## 11. Thực hành để củng cố mô hình
+## 11. Practice to reinforce the model
 
-### Bài 1: Phân biệt quay vòng và mở rộng
+### Exercise 1: Distinguish wrapping around from resizing
 
-Trong hình mảng 6 ô, dữ liệu ở vị trí 4, 5, 0, 1. Hỏi có phải cứ đi từ 5 về 0 là phải tăng mảng không?
+In a 6-slot array diagram, data sits at positions 4, 5, 0, 1. Does going from 5 back to 0 always mean the array had to grow?
 
-Không. Đó là đi theo vòng trong cùng mảng. Chỉ khi không đủ không gian theo quy tắc triển khai mới cần mở rộng.
+No. That is wrapping around within the same array. Growth is only needed when there is insufficient space according to the implementation's rules.
 
-### Bài 2: Dự đoán thứ tự logic
+### Exercise 2: Predict the logical order
 
-Bắt đầu với deque rỗng, lần lượt thêm cuối A, B, C; lấy đầu một lần; thêm đầu X; thêm cuối D.
+Starting with an empty deque, append A, B, C at the tail; remove once from the head; add X at the head; add D at the tail.
 
-Thứ tự từ First đến Last là X, B, C, D. Kết quả không phụ thuộc việc các tham chiếu nằm ở những chỉ số nội bộ nào.
+The order from First to Last is X, B, C, D. The result does not depend on which internal indices hold the references.
 
-### Bài 3: Đọc đúng chữ ký remove
+### Exercise 3: Read the remove signature accurately
 
-So sánh:
+Compare:
 
 ```java
-deque.remove();                   // Lấy đầu.
-deque.remove(Integer.valueOf(4)); // Tìm và xóa giá trị 4.
+deque.remove();                   // Removes the head.
+deque.remove(Integer.valueOf(4)); // Searches for and removes value 4.
 ```
 
-Hãy giải thích vì sao thao tác thứ hai có thể cần duyệt nhiều phần tử dù thao tác thứ nhất chỉ cần vị trí biên.
+Explain why the second operation may need to traverse many elements even though the first only needs a boundary position.
 
-### Bài 4: Chọn giả định ổn định
+### Exercise 4: Choose stable assumptions
 
-Với một thuật toán dùng `ArrayDeque`, hãy đánh dấu những điều có thể dựa vào:
+For an algorithm using `ArrayDeque`, mark which things can be relied upon:
 
-- Thứ tự thao tác hai đầu theo hợp đồng: có.
-- Luôn nhân đôi đúng kích thước mảng: không.
-- Dung lượng khởi tạo là giới hạn tối đa: không.
-- `pollFirst()` trả `null` khi rỗng: có.
-- Tất cả thao tác đều có thời gian như nhau: không.
-- Bản thân bộ chứa tự bảo đảm truy cập nhiều luồng: không.
+- Two-ended operation ordering per contract: yes.
+- Always doubling the exact array size: no.
+- Initial capacity is the maximum limit: no.
+- `pollFirst()` returns `null` when empty: yes.
+- All operations take the same amount of time: no.
+- The container itself guarantees safe multi-threaded access: no.
 
-Mục tiêu là dùng mô hình mảng vòng để giải thích hiệu quả, đồng thời viết mã dựa vào API công khai. Khi nắm được sự tách biệt đó, ta có thể chọn thao tác đúng mà không gắn chương trình vào các chi tiết dễ thay đổi của một phiên bản JDK.
+The goal is to use the circular array model to explain efficiency while writing code against the public API. Once you grasp that separation, you can select the right operations without coupling your program to details that easily vary across JDK versions.

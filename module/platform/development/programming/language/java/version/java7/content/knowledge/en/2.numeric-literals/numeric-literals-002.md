@@ -1,12 +1,12 @@
-# Tiền tố `0b`, `0B` và các kiểu số nguyên trong Java
+# The `0b`, `0B` Prefixes and Integer Types in Java
 
-## 1. Mục đích và phạm vi
+## 1. Purpose and Scope
 
-Trong mã Java, chúng ta thường ghi số ở hệ thập phân (`10`, `255`) hoặc hệ thập lục phân (`0xFF`). Khi làm việc với bit, cờ trạng thái (flags), mặt nạ bit (bit mask) hay cấu trúc dữ liệu có từng bit mang ý nghĩa riêng, việc nhìn trực tiếp các chữ số `0` và `1` thường dễ kiểm tra hơn.
+In Java code, we usually write numbers in decimal (`10`, `255`) or hexadecimal (`0xFF`). When working with bits, status flags, bit masks, or data structures where individual bits carry specific meaning, seeing the digits `0` and `1` directly is often easier to verify.
 
-Java hỗ trợ **hằng số nguyên viết ở hệ nhị phân (binary integer literal)** bằng tiền tố `0b` hoặc `0B`. Cú pháp này được bổ sung từ Java 7 và **vẫn dùng bình thường trong Java hiện đại**. Nó là cách *viết một giá trị nguyên trong mã nguồn*, không tạo ra một kiểu dữ liệu nhị phân mới và không thay đổi cách `int` hay `long` được lưu trong bộ nhớ.
+Java supports **binary integer literals** using the `0b` or `0B` prefix. This syntax was added in Java 7 and **continues to work normally in modern Java**. It is a way of *writing an integer value in source code*; it does not create a new binary data type and does not change how `int` or `long` is stored in memory.
 
-Ví dụ, ba biểu thức sau cùng có giá trị số học là 10:
+For example, the following three expressions all have the numeric value 10:
 
 ```java
 int decimal = 10;
@@ -14,24 +14,24 @@ int binary  = 0b1010;
 int hex     = 0xA;
 ```
 
-Khác biệt là **cách viết**, không phải phép tính hay kiểu lưu trữ. Khi lựa chọn cách viết, hãy ưu tiên biểu diễn nào giúp người đọc hiểu ý nghĩa của số.
+The difference is **notation**, not computation or storage type. When choosing a notation, prefer whichever representation helps the reader understand the number's meaning.
 
-## 2. Cú pháp của `0b` và `0B`
+## 2. Syntax of `0b` and `0B`
 
-Dạng tổng quát:
+General form:
 
 ```text
-0b<chuỗi gồm các chữ số 0 và 1>
-0B<chuỗi gồm các chữ số 0 và 1>
+0b<sequence of 0 and 1 digits>
+0B<sequence of 0 and 1 digits>
 ```
 
-- `0` đứng đầu là chữ số không; `b` hoặc `B` ngay sau báo cho trình biên dịch biết đây là hằng nguyên hệ cơ số 2. Hai tiền tố **hoàn toàn tương đương**.
-- Sau tiền tố phải có ít nhất một chữ số `0` hoặc `1`. Không được dùng các chữ số `2` đến `9`.
-- Có thể chèn dấu gạch dưới `_` **giữa các chữ số** để nhóm bit cho dễ đọc. `_` không làm đổi giá trị; không đặt ngay sau `0b`/`0B`, ở cuối dãy chữ số hoặc sát hậu tố `L`.
-- Hằng nguyên nhị phân **không có hậu tố** thuộc kiểu `int`; thêm `L` hoặc `l` thì thuộc kiểu `long`. Nên viết `L` hoa để không nhầm với chữ số `1`.
-- Dấu âm trong `-0b1010` là toán tử âm đơn ngôi tác động lên hằng số 10, nên biểu thức có giá trị -10.
+- The leading `0` is the zero digit; `b` or `B` immediately following tells the compiler this is a base-2 integer literal. The two prefixes are **completely equivalent**.
+- After the prefix, there must be at least one `0` or `1` digit. Digits `2` through `9` are not allowed.
+- You can insert underscores `_` **between digits** to group bits for readability. `_` does not change the value; do not place it immediately after `0b`/`0B`, at the end of the digit sequence, or right next to the `L` suffix.
+- A binary integer literal **without a suffix** has type `int`; adding `L` or `l` gives it type `long`. Prefer uppercase `L` so it is not confused with the digit `1`.
+- The minus sign in `-0b1010` is the unary negation operator acting on the literal 10, so the expression has the value -10.
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ```java
 int one       = 0b1;
@@ -42,70 +42,70 @@ long withL    = 0b1010L;           // 10L
 int negative  = -0b1010;           // -10
 ```
 
-Những dòng sau *không biên dịch được*, chỉ để nhận diện lỗi cú pháp:
+The following lines *do not compile* and are shown only to recognize syntax errors:
 
 ```java
-// int a = 0b;        // Thiếu chữ số nhị phân
-// int b = 0b102;     // Có chữ số 2, không hợp lệ ở cơ số 2
-// int c = 0b_1010;   // Dấu _ nằm ngay sau tiền tố
-// int d = 0b1010_;   // Dấu _ nằm cuối literal
-// long e = 0b1_L;    // Dấu _ nằm ngay trước hậu tố L
+// int a = 0b;        // Missing binary digits
+// int b = 0b102;     // Contains digit 2, invalid in base 2
+// int c = 0b_1010;   // _ placed immediately after prefix
+// int d = 0b1010_;   // _ placed at the end of the literal
+// long e = 0b1_L;    // _ placed immediately before the L suffix
 ```
 
-**Đừng nhầm `0b1010` với `010`:** một hằng số nguyên bắt đầu bằng `0` rồi có thêm chữ số mà không có `b`/`B`/`x`/`X` thuộc dạng bát phân (cơ số 8), vì vậy `010` bằng **8**, không phải 10. Khi không chủ ý dùng hệ bát phân, hãy tránh số nguyên có số `0` đứng đầu.
+**Do not confuse `0b1010` with `010`:** an integer literal starting with `0` followed by more digits without `b`/`B`/`x`/`X` is octal (base 8), so `010` equals **8**, not 10. Unless you intentionally want octal, avoid integer literals with a leading `0`.
 
-## 3. Hằng nhị phân liên quan thế nào đến các kiểu số nguyên?
+## 3. How Do Binary Literals Relate to Integer Types?
 
-Java có các kiểu nguyên nguyên thủy sau:
+Java has the following primitive integral types:
 
-| Kiểu | Số bit | Miền giá trị | Điểm cần nhớ |
+| Type | Bit Width | Value Range | Key Point |
 | --- | ---: | --- | --- |
-| `byte` | 8 | -128 đến 127 | Có dấu |
-| `short` | 16 | -32.768 đến 32.767 | Có dấu |
-| `int` | 32 | -2.147.483.648 đến 2.147.483.647 | Kiểu của literal nhị phân khi không có `L` |
-| `long` | 64 | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 | Dùng hậu tố `L` cho literal kiểu `long` |
-| `char` | 16 | 0 đến 65.535 | Không dấu; lưu **một đơn vị mã UTF-16**, không đảm bảo biểu diễn được toàn bộ một ký tự Unicode |
+| `byte` | 8 | -128 to 127 | Signed |
+| `short` | 16 | -32,768 to 32,767 | Signed |
+| `int` | 32 | -2,147,483,648 to 2,147,483,647 | Type of a binary literal without `L` |
+| `long` | 64 | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 | Use the `L` suffix for `long` literals |
+| `char` | 16 | 0 to 65,535 | Unsigned; stores **one UTF-16 code unit**, not guaranteed to represent an entire Unicode character |
 
-`char` cũng thuộc nhóm *integral types* trong ngôn ngữ Java, dù mục đích sử dụng thường là biểu diễn đơn vị mã ký tự. `float` và `double` là kiểu dấu phẩy động, không dùng hằng nhị phân có tiền tố `0b`. `boolean` không phải kiểu số nguyên.
+`char` also belongs to the *integral types* in the Java language, even though its typical use is representing character code units. `float` and `double` are floating-point types and do not use binary literals with the `0b` prefix. `boolean` is not an integral type.
 
-**Điểm quan trọng:** cách viết `0b` **không tự tạo literal kiểu `byte`, `short` hoặc `char`**. Trình biên dịch áp dụng các quy tắc gán và chuyển đổi kiểu số nguyên thông thường:
+**Key point:** the `0b` notation **does not automatically create a `byte`, `short`, or `char` literal**. The compiler applies the usual integer assignment and conversion rules:
 
 ```java
-byte maxByte     = 0b0111_1111;   // 127: nằm trong miền byte
-short shortValue = 0b1_0000_0000; // 256: nằm trong miền short
-char letter      = 0b0100_0001;   // 65, tức 'A' theo UTF-16
-long widened     = 0b1010;        // Literal int 10 được mở rộng sang long
+byte maxByte     = 0b0111_1111;   // 127: within byte range
+short shortValue = 0b1_0000_0000; // 256: within short range
+char letter      = 0b0100_0001;   // 65, i.e. 'A' in UTF-16
+long widened     = 0b1010;        // int literal 10 is widened to long
 long big         = 0b1_0000_0000_0000_0000_0000_0000_0000_0000L; // 2^32
 ```
 
-Trường hợp `byte`, `short`, `char` ở trên được phép vì vế phải là **biểu thức hằng kiểu `int` với giá trị nằm trong miền của kiểu đích**. Quy tắc rút hẹp hằng số này không áp dụng tùy tiện cho một biến `int`:
+The `byte`, `short`, and `char` cases above are allowed because the right-hand side is a **constant expression of type `int` whose value fits within the target type's range**. This constant narrowing rule does not apply arbitrarily to an `int` variable:
 
 ```java
 int value = 100;
-// byte b = value;   // Lỗi biên dịch: không tự rút hẹp biến int sang byte
-byte b = (byte) value; // Có ép kiểu tường minh; ở đây b bằng 100
+// byte b = value;   // Compile error: does not automatically narrow an int variable to byte
+byte b = (byte) value; // Explicit cast; here b equals 100
 ```
 
-Một literal nhị phân có 33 bit cần được viết bằng literal kiểu `long`, kể cả khi biến nhận vốn là `long`. Việc gán sang biến `long` không cứu được một **literal `int` đã không hợp lệ**:
+A 33-bit binary literal must be written as a `long` literal, even when the receiving variable is already `long`. Assigning to a `long` variable cannot rescue an **already invalid `int` literal**:
 
 ```java
-// long bad = 0b1_0000_0000_0000_0000_0000_0000_0000_0000; // 33 bit, thiếu L
+// long bad = 0b1_0000_0000_0000_0000_0000_0000_0000_0000; // 33 bits, missing L
 long good = 0b1_0000_0000_0000_0000_0000_0000_0000_0000L;  // 4294967296
 ```
 
-## 4. Bit dấu, độ rộng và bù hai
+## 4. Sign Bit, Width, and Two's Complement
 
-`int` là kiểu nguyên **có dấu 32 bit**, `long` có dấu 64 bit; giá trị âm được biểu diễn bằng **bù hai (two's complement)**. Với hằng nhị phân không có `L`, tối đa 32 chữ số nhị phân có ý nghĩa có thể tạo nên một literal `int`, kể cả khi bit cao nhất là 1. Với `long` dùng `L`, giới hạn tương ứng là 64 bit.
+`int` is a **32-bit signed** integer type and `long` is 64-bit signed; negative values are represented using **two's complement**. For a binary literal without `L`, up to 32 significant binary digits can form an `int` literal, even when the highest bit is 1. For `long` with `L`, the corresponding limit is 64 bits.
 
-Điều này giải thích các kết quả dễ gây nhầm:
+This explains outcomes that easily cause confusion:
 
 ```java
-int eightOnes = 0b1111_1111; // 255: chỉ ghi tám bit 1
+int eightOnes = 0b1111_1111; // 255: only eight 1 bits written
 int allOnes   = 0b1111_1111_1111_1111_1111_1111_1111_1111; // -1
 int minInt    = 0b1000_0000_0000_0000_0000_0000_0000_0000; // Integer.MIN_VALUE
 ```
 
-Không nên suy luận rằng `0b1111_1111` luôn là -1 chỉ vì thấy tám bit đều bằng 1: **kiểu đích và độ rộng biểu diễn quyết định cách hiểu**. Hằng `int` ở đây là 255; nếu ép xuống `byte`, tám bit thấp được giữ lại và được diễn giải là số có dấu:
+Do not assume that `0b1111_1111` is always -1 just because all eight bits are 1: **the target type and representation width determine the interpretation**. The `int` literal here is 255; if cast down to `byte`, the low eight bits are retained and interpreted as a signed number:
 
 ```java
 int bits = 0b1111_1111;             // 255
@@ -113,15 +113,15 @@ byte signedByte = (byte) bits;      // -1
 int unsignedView = Byte.toUnsignedInt(signedByte); // 255
 ```
 
-Dòng `byte signedByte = 0b1111_1111;` sẽ bị lỗi biên dịch do **255 vượt miền của `byte`**. Java không có kiểu nguyên thủy `unsigned byte` hoặc `unsigned int` riêng, nhưng có các hàm hỗ trợ thao tác với cách nhìn không dấu như `Byte.toUnsignedInt` và `Integer.toUnsignedString`.
+The line `byte signedByte = 0b1111_1111;` will fail to compile because **255 exceeds the `byte` range**. Java does not have separate primitive `unsigned byte` or `unsigned int` types, though it provides helper methods for working with unsigned views such as `Byte.toUnsignedInt` and `Integer.toUnsignedString`.
 
-Khi xử lý mặt nạ bit, hãy làm rõ bạn đang quan tâm **giá trị số học có dấu**, **mẫu bit** hay **cách hiển thị không dấu**. Đây là ba việc có liên hệ nhưng không hoàn toàn giống nhau.
+When working with bit masks, be clear about whether you care about the **signed numeric value**, the **bit pattern**, or the **unsigned display**. These three are related but not identical.
 
-## 5. Ví dụ Java chạy độc lập: chuyển đổi giá trị và phân quyền bằng bit
+## 5. Standalone Java Example: Value Conversion and Bit-Based Permissions
 
-Mỗi bit trong một mặt nạ có thể biểu thị một quyền. Ví dụ dưới đây dùng ba bit thấp: bit 0 cho quyền đọc, bit 1 cho quyền ghi, bit 2 cho quyền thực thi. Các phép `|`, `&` và `~` lần lượt kết hợp cờ, kiểm tra cờ và hỗ trợ xóa cờ.
+Each bit in a mask can represent a permission. The example below uses the low three bits: bit 0 for read permission, bit 1 for write permission, and bit 2 for execute permission. The `|`, `&`, and `~` operators combine flags, check flags, and support clearing flags respectively.
 
-Tạo tệp **`BinaryLiteralDemo.java`**:
+Create **`BinaryLiteralDemo.java`**:
 
 ```java
 public class BinaryLiteralDemo {
@@ -157,14 +157,14 @@ public class BinaryLiteralDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK hiện đại, chẳng hạn Java 17 trở lên:
+Compile and run with a modern JDK, such as Java 17 or later:
 
 ```bash
 javac BinaryLiteralDemo.java
 java BinaryLiteralDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 ten = 10
@@ -179,53 +179,53 @@ hasExecute = false
 hasWriteAfterRemove = false
 ```
 
-**Vì sao ra kết quả này?**
+**Why does it produce this output?**
 
-- `0b1010` và `0B1010` đều bằng 10; chữ `b` viết hoa hay thường không ảnh hưởng.
-- `large` có bit thứ 32 (đếm từ bit 0) bằng 1 nên có giá trị `2^32 = 4294967296`; hậu tố `L` giúp literal thuộc kiểu `long`.
-- `maxByte` bằng 127, `shortValue` bằng 256; `letter` có đơn vị mã 65 nên khi in dưới dạng `char` sẽ hiển thị `A`.
-- `allOnes` gồm 32 bit `1`, biểu diễn số `-1` kiểu `int` theo bù hai.
-- Ban đầu `permissions = READ | WRITE = 0b0011`. Vì thế kiểm tra `READ` khác 0, còn kiểm tra `EXECUTE` bằng 0. Biểu thức `permissions &= ~WRITE` xóa bit ghi; kiểm tra `WRITE` sau đó trả `false`.
+- `0b1010` and `0B1010` both equal 10; uppercase or lowercase `b` makes no difference.
+- `large` has bit 32 (counting from bit 0) set to 1, giving the value `2^32 = 4294967296`; the `L` suffix makes the literal of type `long`.
+- `maxByte` is 127 and `shortValue` is 256; `letter` has code unit 65 so printing it as a `char` displays `A`.
+- `allOnes` consists of 32 `1` bits, representing `-1` of type `int` in two's complement.
+- Initially `permissions = READ | WRITE = 0b0011`. Thus checking `READ` is non-zero, while checking `EXECUTE` is 0. `permissions &= ~WRITE` clears the write bit; checking `WRITE` afterward returns `false`.
 
-Trong chương trình thực tế, hãy đặt tên cho các cờ như `READ`, `WRITE` để tránh những số nhị phân không giải thích được ở nhiều nơi. Nếu số bit/quyền rất lớn hoặc quyền cần được diễn đạt theo đối tượng miền nghiệp vụ, có thể dùng `EnumSet` thay cho bitmask tự quản lý.
+In real programs, name flags such as `READ` and `WRITE` to avoid unexplained binary numbers scattered in many places. If the number of bits/permissions is very large or permissions should be expressed as domain objects, consider using `EnumSet` instead of manually managed bitmasks.
 
-## 6. Hằng nhị phân khác chuỗi chứa chữ số nhị phân
+## 6. Binary Literals Differ from Strings Containing Binary Digits
 
-`0b1010` là **literal trong mã nguồn**, được trình biên dịch hiểu khi biên dịch. Còn `"1010"` hay `"0b1010"` là **`String`** nhận được lúc chạy; Java không tự chuyển chuỗi có tiền tố thành số.
+`0b1010` is a **literal in source code**, understood by the compiler at compile time. By contrast, `"1010"` or `"0b1010"` is a **`String`** received at runtime; Java does not automatically convert a prefixed string into a number.
 
 ```java
 int parsed = Integer.parseInt("1010", 2); // 10
 String binaryText = Integer.toBinaryString(10); // "1010"
 ```
 
-`Integer.parseInt("0b1010", 2)` **ném `NumberFormatException`**: khi có tham số cơ số 2, phương thức nhận các chữ số nhị phân, không nhận tiền tố `0b`. Nếu chuỗi đầu vào được xác nhận có tiền tố `0b` hoặc `0B`, phải bỏ tiền tố trước khi phân tích, ví dụ:
+`Integer.parseInt("0b1010", 2)` **throws `NumberFormatException`**: when given radix 2, the method accepts binary digits, not the `0b` prefix. If an input string is verified to have a `0b` or `0B` prefix, you must remove the prefix before parsing, for example:
 
 ```java
 String input = "0B1010";
 int value = Integer.parseInt(input.substring(2), 2); // 10
 ```
 
-Với đầu vào bên ngoài, cần kiểm tra định dạng và xử lý lỗi để không tùy tiện gọi `substring(2)` trên chuỗi quá ngắn hoặc sai tiền tố. `Integer.toBinaryString` cũng không tự thêm các số 0 ở đầu để đủ 32 bit; nó trả cách viết nhị phân ngắn gọn của giá trị không âm.
+For external input, validate the format and handle errors so you do not blindly call `substring(2)` on a string that is too short or has the wrong prefix. `Integer.toBinaryString` also does not automatically pad leading zeros to 32 bits; it returns a compact binary representation of a non-negative value.
 
-## 7. Lỗi thường gặp và cách chọn biểu diễn
+## 7. Common Mistakes and Choosing a Representation
 
-| Tình huống | Nguyên nhân và cách xử lý |
+| Situation | Cause and How to Handle |
 | --- | --- |
-| `0b102`, `0b_1010`, `0b1010_` | Sai chữ số hoặc vị trí dấu `_`; chỉ dùng `0`/`1` và nhóm dấu `_` giữa các chữ số |
-| `byte b = 0b1000_0000;` | 128 vượt mức 127 của `byte`; cần kiểu rộng hơn hoặc ép kiểu có chủ ý và hiểu kết quả -128 |
-| Literal nhị phân dài hơn 32 bit nhưng quên `L` | Literal không hậu tố vẫn thuộc `int`; thêm `L` và đảm bảo không vượt 64 bit |
-| Thấy tám bit `1` rồi mặc định giá trị là -1 | `0b1111_1111` ở kiểu `int` có giá trị 255; ép về `byte` mới ra -1 |
-| Viết `0b...` cho mọi số trong logic nghiệp vụ | Khó đọc khi chỉ quan tâm lượng đếm/tiền/tổng; ưu tiên thập phân cho đại lượng thông thường |
-| Nhầm `0b...` với chuỗi đọc từ JSON/config/API | Tiền tố là cú pháp Java, không có nghĩa mọi bộ phân tích chuỗi hay định dạng dữ liệu khác đều chấp nhận |
+| `0b102`, `0b_1010`, `0b1010_` | Invalid digit or `_` placement; use only `0`/`1` and group `_` between digits |
+| `byte b = 0b1000_0000;` | 128 exceeds `byte`'s limit of 127; use a wider type or cast intentionally knowing the result is -128 |
+| Binary literal longer than 32 bits missing `L` | A literal without a suffix remains `int`; add `L` and ensure it does not exceed 64 bits |
+| Seeing eight `1` bits and assuming the value is -1 | `0b1111_1111` as `int` has value 255; only casting to `byte` yields -1 |
+| Writing `0b...` for every number in business logic | Hard to read when you only care about counts/money/totals; prefer decimal for ordinary quantities |
+| Confusing `0b...` with strings read from JSON/config/API | The prefix is Java syntax, which does not mean other string parsers or data formats accept it |
 
-**Nên chọn cách ghi nào?** Dùng **thập phân** cho đại lượng số học thông thường (`42`, `1000`); dùng **nhị phân** khi cần quan sát vị trí bit (`0b0001_0000`); dùng **thập lục phân** khi nhiều bit cần biểu diễn gọn theo nhóm 4 bit (`0xFF`, `0xA0`). Đây là lựa chọn về tính rõ ràng của mã nguồn, không phải lựa chọn về hiệu năng hay kiểu lưu trữ.
+**Which notation should you choose?** Use **decimal** for ordinary numeric quantities (`42`, `1000`); use **binary** when you need to observe bit positions (`0b0001_0000`); use **hexadecimal** when many bits need a compact representation in 4-bit groups (`0xFF`, `0xA0`). This is a choice about source code clarity, not about performance or storage type.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. `0B1011_0100` có giá trị thập phân bao nhiêu? Điều kiện `(value & 0b0000_0100) != 0` đúng hay sai?
-2. Tại sao `byte b = 0b1000_0000;` không biên dịch được, trong khi `byte b = (byte) 0b1000_0000;` lại hợp lệ?
-3. Literal `0b1_0000_0000_0000_0000_0000_0000_0000_0000L` có giá trị bao nhiêu? Nếu bỏ `L` thì sao?
+1. What is the decimal value of `0B1011_0100`? Is `(value & 0b0000_0100) != 0` true or false?
+2. Why does `byte b = 0b1000_0000;` fail to compile, whereas `byte b = (byte) 0b1000_0000;` is valid?
+3. What is the value of the literal `0b1_0000_0000_0000_0000_0000_0000_0000_0000L`? What happens if `L` is omitted?
 
-**Đáp án:** (1) 180 và đúng vì bit thứ 2 bằng 1. (2) 128 nằm ngoài miền `byte`; ép kiểu tường minh giữ tám bit thấp và cho -128. (3) 4.294.967.296 (`2^32`); không có `L`, literal dài 33 bit không hợp lệ ở kiểu `int`.
+**Answers:** (1) 180, and true because bit 2 is 1. (2) 128 is outside the `byte` range; the explicit cast retains the low eight bits and produces -128. (3) 4,294,967,296 (`2^32`); without `L`, a 33-bit literal is invalid for type `int`.
 
-**Ghi nhớ:** `0b`/`0B` vẫn là cú pháp Java hợp lệ; **kiểu `int`/`long`, độ rộng bit, bit dấu và quy tắc chuyển kiểu** mới quyết định cách Java hiểu và sử dụng giá trị.
+**Key Takeaway:** `0b`/`0B` remains valid Java syntax; **the `int`/`long` type, bit width, sign bit, and type conversion rules** are what govern how Java understands and uses the value.

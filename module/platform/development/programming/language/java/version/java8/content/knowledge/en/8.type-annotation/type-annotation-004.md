@@ -1,13 +1,13 @@
-# Annotation trên kiểu trả về, tham số và `throws` trong Java
+# Annotations on Return Types, Parameters, and `throws` in Java
 
-## 1. Hiểu đúng: annotation của khai báo và annotation của vị trí sử dụng kiểu
+## 1. Getting It Right: Declaration Annotations vs. Type-Use Annotations
 
-Java 8 mở rộng annotation để đặt metadata trên **nơi kiểu được sử dụng** (*type-use annotation*, thường gắn với JSR 308), không chỉ trên lớp, phương thức, field hoặc tham số như một **khai báo**. Khác biệt này đặc biệt đáng chú ý ở ba vị trí: **kiểu trả về**, **kiểu của tham số**, và **kiểu ngoại lệ trong mệnh đề `throws`**.
+Java 8 extended annotations to place metadata on **where a type is used** (*type-use annotation*, often associated with JSR 308), not only on a class, method, field, or parameter as a **declaration**. This distinction is especially notable in three places: **return types**, **parameter types**, and **exception types in `throws` clauses**.
 
-Ví dụ một method có thể mô tả ba vị trí kiểu riêng:
+For example, a method can describe three separate type positions:
 
 ~~~java
-// Mảnh mã minh họa, giả định @TypeMark có @Target(TYPE_USE):
+// Illustrative snippet, assuming @TypeMark has @Target(TYPE_USE):
 public @TypeMark String read(
         @TypeMark String key
 ) throws @TypeMark java.io.IOException {
@@ -15,9 +15,9 @@ public @TypeMark String read(
 }
 ~~~
 
-Các annotation này nằm trên **kiểu** `String`, `String` và `IOException`, không mặc nhiên đồng nghĩa với “annotation của method”, “annotation của parameter declaration” hay “annotation dùng để xử lý ngoại lệ”.
+These annotations sit on the **types** `String`, `String`, and `IOException`; they are not automatically synonymous with "method annotation", "parameter declaration annotation", or "exception-handling annotation".
 
-Một khai báo annotation có thể giới hạn nơi sử dụng bằng `@Target`:
+An annotation declaration can restrict where it may be used via `@Target`:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -27,13 +27,13 @@ import java.lang.annotation.Target;
 @interface TypeMark {}
 ~~~
 
-`ElementType.TYPE_USE` cho phép dùng `@TypeMark` trên các vị trí dùng kiểu, trong đó có return type, parameter type và exception type trong `throws`. Đây là tính năng đã có từ Java 8, vẫn được sử dụng trong Java hiện đại.
+`ElementType.TYPE_USE` allows using `@TypeMark` on type-use positions, including return types, parameter types, and exception types in `throws`. This feature has existed since Java 8 and remains in use in modern Java.
 
-**Mục tiêu bài học:** đọc đúng vị trí annotation, thiết kế `@Target`/`@Retention` phù hợp, truy xuất chính xác metadata bằng reflection khi cần, đồng thời hiểu rõ annotation **không tự bảo đảm** null safety, kiểm chứng giá trị hay xử lý exception. Bài có các chương trình Java 17+ chạy độc lập; các đoạn minh họa thiếu ngữ cảnh sẽ được ghi rõ.
+**Lesson objectives:** read annotation positions accurately, design suitable `@Target`/`@Retention`, retrieve metadata properly with reflection when needed, and understand clearly that annotations **do not automatically guarantee** null safety, value validation, or exception handling. The lesson includes standalone runnable Java 17+ programs; illustrative snippets missing surrounding context are explicitly noted.
 
-## 2. Ba nơi đặt type-use annotation trên chữ ký method
+## 2. Three Places to Put Type-Use Annotations in a Method Signature
 
-Giả sử định nghĩa:
+Suppose we define:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -48,10 +48,10 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Ví dụ chữ ký:
+Example signature:
 
 ~~~java
-// Mảnh mã minh họa, đặt trong class và import IOException:
+// Illustrative snippet, placed inside a class with IOException imported:
 public @Slot("return-type") String load(
         @Slot("parameter-type") String key
 ) throws @Slot("throws-type") java.io.IOException {
@@ -59,21 +59,21 @@ public @Slot("return-type") String load(
 }
 ~~~
 
-| Vị trí | Cú pháp | Đối tượng được đánh dấu |
+| Position | Syntax | What is marked |
 | --- | --- | --- |
-| Kiểu trả về | `@Slot("return-type") String` | Lần sử dụng kiểu `String` làm return type |
-| Kiểu tham số | `@Slot("parameter-type") String key` | Lần sử dụng kiểu `String` của parameter `key` |
-| Kiểu trong `throws` | `throws @Slot("throws-type") IOException` | Lần sử dụng kiểu ngoại lệ `IOException` được khai báo |
-| Cả method declaration | `@Target(METHOD)` và annotation trên method | Bản thân khai báo phương thức, không nhất thiết là kiểu trả về |
-| Parameter declaration | `@Target(PARAMETER)` trước tham số | Bản thân khai báo tham số, không nhất thiết là kiểu của tham số |
+| Return type | `@Slot("return-type") String` | The use of type `String` as the return type |
+| Parameter type | `@Slot("parameter-type") String key` | The use of type `String` for parameter `key` |
+| Type in `throws` | `throws @Slot("throws-type") IOException` | The use of the declared exception type `IOException` |
+| Whole method declaration | `@Target(METHOD)` and annotation on method | The method declaration itself, not necessarily the return type |
+| Parameter declaration | `@Target(PARAMETER)` before parameter | The parameter declaration itself, not necessarily the parameter's type |
 
-Điều cần phân biệt là **vị trí cú pháp tương tự không bảo đảm cùng mục tiêu metadata**. Ví dụ `@Audit` trước tên kiểu trả về có thể là annotation của **method declaration** khi `@Audit` được giới hạn bằng `ElementType.METHOD`; còn `@Slot` giới hạn `TYPE_USE` là annotation của return type.
+What must be distinguished is that **similar syntactic placement does not guarantee the same metadata target**. For example, `@Audit` before the return type name can be a **method declaration** annotation when `@Audit` is restricted by `ElementType.METHOD`; whereas `@Slot` restricted by `TYPE_USE` is an annotation on the return type.
 
-### Với `void` thì sao?
+### What about `void`?
 
-`void` không phải một kiểu giá trị có instance. Type-use annotation **không áp dụng cho `void` như return type** theo cách đặt `@Slot void`; không viết lời khuyên dùng `@NonNull void`. Nếu cần đánh dấu một **phương thức trả `void`** về mặt nghiệp vụ, hãy dùng annotation với `@Target(METHOD)` trên method declaration.
+`void` is not a value type with instances. A type-use annotation **does not apply to `void` as a return type** by writing `@Slot void`; do not recommend writing `@NonNull void`. If you need to mark a **`void`-returning method** for business purposes, use an annotation with `@Target(METHOD)` on the method declaration.
 
-Ví dụ ý định đúng:
+Example of the right intent:
 
 ~~~java
 @Target(ElementType.METHOD)
@@ -81,17 +81,17 @@ Ví dụ ý định đúng:
 ~~~
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 @Audited
 public void refresh() { }
 ~~~
 
-### Với kiểu nguyên thủy?
+### What about primitive types?
 
-Một type-use annotation có thể gắn vào kiểu nguyên thủy như `int`:
+A type-use annotation can attach to a primitive type such as `int`:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 public @Slot("result-int") int count(
         @Slot("input-int") int value
 ) {
@@ -99,45 +99,45 @@ public @Slot("result-int") int count(
 }
 ~~~
 
-Tuy nhiên, annotation tên `NonNull` trên `int` hầu như không có ý nghĩa về nullability, vì primitive `int` không chứa `null`. **Được phép về cú pháp** và **có ý nghĩa về hợp đồng** là hai câu hỏi riêng.
+However, an annotation named `NonNull` on `int` has almost no meaning regarding nullability, because primitive `int` cannot hold `null`. **Being syntactically permitted** and **being meaningful as a contract** are two separate questions.
 
-## 3. `@Target`: chọn đúng mục tiêu annotation
+## 3. `@Target`: Choosing the Right Annotation Target
 
-`@Target` là meta-annotation từ `java.lang.annotation`. Các hằng số liên quan trực tiếp gồm:
+`@Target` is a meta-annotation from `java.lang.annotation`. The directly relevant constants include:
 
-- `ElementType.TYPE_USE`: vị trí **sử dụng kiểu**, gồm return type, parameter type, exception type trong `throws`, type arguments, array component/dimension, cast, v.v. tùy ngữ cảnh cú pháp.
-- `ElementType.METHOD`: **khai báo phương thức**. Annotation dành cho API, audit, mapping hoặc marker ở cấp method.
-- `ElementType.PARAMETER`: **khai báo formal parameter**. Metadata cho framework binding, validation hoặc dependency injection trên tham số.
-- `ElementType.TYPE_PARAMETER`: **khai báo type parameter** như `<T>`, không nên đánh đồng với kiểu đối số `String` trong `List<String>`.
+- `ElementType.TYPE_USE`: **type-use** positions, including return types, parameter types, exception types in `throws`, type arguments, array components/dimensions, casts, etc., depending on syntactic context.
+- `ElementType.METHOD`: **method declaration**. Annotations for APIs, auditing, mapping, or method-level markers.
+- `ElementType.PARAMETER`: **formal parameter declaration**. Metadata for frameworks handling binding, validation, or dependency injection on parameters.
+- `ElementType.TYPE_PARAMETER`: **type parameter declaration** such as `<T>`, not to be equated with the type argument `String` in `List<String>`.
 
-Một annotation có thể có nhiều target:
+An annotation can have multiple targets:
 
 ~~~java
 @Target({ElementType.PARAMETER, ElementType.TYPE_USE})
 @interface CheckedValue {}
 ~~~
 
-Tuy nhiên, điều đó có thể khiến việc hiểu annotation ở vị trí tham số khó hơn: cùng vị trí cú pháp có thể liên quan cả metadata ở cấp declaration và type-use. Khi muốn trình bày/test tách bạch, nên tạo **hai annotation khác nhau có target rõ ràng** rồi đọc bằng đúng API reflection.
+However, that can make interpreting the annotation at a parameter position harder: the same syntactic position can relate to both declaration-level and type-use-level metadata. When you want clear separation for demonstration or testing, create **two distinct annotations with clear targets** and read them using the matching reflection APIs.
 
-### Tên annotation không quyết định target
+### The annotation name does not decide its target
 
-Không có quy tắc Java mặc định rằng annotation tên `@NonNull` tự động là type-use annotation, hoặc annotation tên `@RequestParam` tự động là parameter declaration annotation. **Chính định nghĩa `@Target`** của từng loại annotation mới quyết định hợp lệ ở đâu. Nếu một annotation không khai báo `@Target`, không nên suy đoán nó có thể xuất hiện trên mọi type-use position: cần kiểm tra tập mục tiêu mà Java cho phép cho loại annotation đó.
+There is no default Java rule that an annotation named `@NonNull` is automatically a type-use annotation, or that an annotation named `@RequestParam` is automatically a parameter declaration annotation. **Each annotation type's `@Target` definition** determines where it is valid. If an annotation does not declare `@Target`, do not guess that it can appear on every type-use position: verify the target set Java permits for that annotation type.
 
-### `@TYPE_USE` không phải từ khóa độc lập
+### `@TYPE_USE` is not a standalone keyword
 
-Viết `@Target(ElementType.TYPE_USE)` trong **định nghĩa loại annotation**; khi sử dụng chỉ viết tên annotation như `@Slot`, không viết `@TYPE_USE String`. `TYPE_USE` là hằng enum của `ElementType`.
+Write `@Target(ElementType.TYPE_USE)` in the **annotation type definition**; at usage sites write only the annotation name such as `@Slot`, not `@TYPE_USE String`. `TYPE_USE` is an enum constant of `ElementType`.
 
-## 4. `@Retention`: annotation tồn tại đến thời điểm nào?
+## 4. `@Retention`: How Long Does an Annotation Persist?
 
-Khi định nghĩa annotation, `@Retention` chọn thời gian duy trì metadata:
+When defining an annotation, `@Retention` selects how long metadata is retained:
 
-| Policy | Ý nghĩa | Dùng reflection runtime đọc được? |
+| Policy | Meaning | Readable via runtime reflection? |
 | --- | --- | --- |
-| `RetentionPolicy.SOURCE` | Chỉ có ở nguồn để công cụ/processor phân tích; không ghi vào class file | Không |
-| `RetentionPolicy.CLASS` | Có thể lưu trong class file, không bắt buộc duy trì cho reflection runtime | Không qua Java reflection thông thường |
-| `RetentionPolicy.RUNTIME` | Duy trì đến runtime | Có, tại vị trí và API reflection phù hợp |
+| `RetentionPolicy.SOURCE` | Present only in source for tools/processors to analyze; not written to the class file | No |
+| `RetentionPolicy.CLASS` | Can be stored in the class file, not required to be retained for runtime reflection | No via ordinary Java reflection |
+| `RetentionPolicy.RUNTIME` | Retained through runtime | Yes, at the appropriate reflection position and API |
 
-Nếu không chỉ định `@Retention`, mặc định là `CLASS`. Khi muốn dùng `Method.getAnnotatedReturnType()`, `getAnnotatedParameterTypes()` và `getAnnotatedExceptionTypes()` để lấy giá trị annotation ở runtime, ví dụ tự tạo thường phải khai báo:
+If `@Retention` is omitted, the default is `CLASS`. When using `Method.getAnnotatedReturnType()`, `getAnnotatedParameterTypes()`, and `getAnnotatedExceptionTypes()` to retrieve annotation values at runtime, custom examples typically must declare:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -147,11 +147,11 @@ Nếu không chỉ định `@Retention`, mặc định là `CLASS`. Khi muốn d
 }
 ~~~
 
-**Không có phép màu validation:** `RUNTIME` làm metadata truy cập được bằng reflection; nó **không** tự kiểm tra `null`, không ép buộc ràng buộc trong JVM, và không tự chuyển ngoại lệ thành dạng khác. Hành vi kiểm tra phải đến từ mã ứng dụng, một annotation processor, static analyzer, framework hoặc cơ chế khác hiểu đúng annotation đó.
+**No validation magic:** `RUNTIME` makes metadata accessible via reflection; it does **not** check for `null` automatically, enforce constraints in the JVM, or transform exceptions into another form. Checking behavior must come from application code, an annotation processor, a static analyzer, a framework, or another mechanism that specifically understands that annotation.
 
-## 5. Ví dụ chạy độc lập 1: tách method, parameter và type-use annotation
+## 5. Standalone Example 1: Separating Method, Parameter, and Type-Use Annotations
 
-Tạo tệp **AnnotationPlacementDemo.java**:
+Create the file **AnnotationPlacementDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -221,14 +221,14 @@ public class AnnotationPlacementDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac AnnotationPlacementDemo.java
 java AnnotationPlacementDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Expected exact stdout:**
 
 ~~~text
 method=api
@@ -239,24 +239,24 @@ throws=exception
 result=Java
 ~~~
 
-### Vì sao lấy annotation theo hai đường khác nhau?
+### Why are annotations retrieved via two different paths?
 
-1. `method.getAnnotation(Operation.class)` đọc annotation **của method declaration**. `@Operation` có `@Target(METHOD)`.
-2. `method.getParameters()[0].getAnnotation(ParameterInfo.class)` đọc annotation **của parameter declaration**. `@ParameterInfo` có `@Target(PARAMETER)`.
-3. `method.getAnnotatedReturnType()` trả `AnnotatedType` cho **kiểu trả về**. `getAnnotation(TypeInfo.class)` trên đối tượng này đọc annotation `@TypeInfo("return")`.
-4. `method.getAnnotatedParameterTypes()[0]` trả `AnnotatedType` cho **kiểu của tham số đầu tiên**, khác với đối tượng `Parameter` mô tả declaration.
-5. `method.getAnnotatedExceptionTypes()[0]` trả `AnnotatedType` cho **kiểu ngoại lệ trong danh sách throws**.
-6. `getDeclaredMethod("handle", String.class)` chọn method theo tên và **kiểu tham số sau erasure**. Annotation trên return type hoặc throws không làm thay đổi chữ ký tra cứu này.
+1. `method.getAnnotation(Operation.class)` reads the annotation **of the method declaration**. `@Operation` has `@Target(METHOD)`.
+2. `method.getParameters()[0].getAnnotation(ParameterInfo.class)` reads the annotation **of the parameter declaration**. `@ParameterInfo` has `@Target(PARAMETER)`.
+3. `method.getAnnotatedReturnType()` returns the `AnnotatedType` for the **return type**. `getAnnotation(TypeInfo.class)` on that object reads `@TypeInfo("return")`.
+4. `method.getAnnotatedParameterTypes()[0]` returns the `AnnotatedType` for the **first parameter's type**, distinct from the `Parameter` object describing the declaration.
+5. `method.getAnnotatedExceptionTypes()[0]` returns the `AnnotatedType` for the **exception type in the `throws` list**.
+6. `getDeclaredMethod("handle", String.class)` looks up the method by name and **erased parameter types**. Annotations on the return type or `throws` do not alter this lookup signature.
 
-Cả ba `@TypeInfo` đều là cùng một loại annotation nhưng nằm trên **ba vị trí sử dụng kiểu khác nhau**; mỗi vị trí giữ giá trị riêng.
+All three `@TypeInfo` annotations are of the same annotation type, yet they sit on **three different type-use positions**; each position holds its own value.
 
-### Tại sao `text.strip()` vẫn chạy được?
+### Why does `text.strip()` still work?
 
-`String.strip()` có từ Java 11 và vẫn được dùng trong JDK 17+. Nó chuẩn hóa ký tự trắng theo `Character.isWhitespace`. Phần đánh dấu annotation không thay đổi tác vụ `strip()`; đó là logic được viết tường minh trong phương thức.
+`String.strip()` was added in Java 11 and remains in use in JDK 17+. It trims whitespace characters according to `Character.isWhitespace`. The annotation markers do not alter the `strip()` operation; that is explicit logic written in the method.
 
-## 6. Những API reflection cần nhớ
+## 6. Reflection APIs to Remember
 
-Trong `java.lang.reflect.Method`:
+In `java.lang.reflect.Method`:
 
 ~~~java
 AnnotatedType returnType = method.getAnnotatedReturnType();
@@ -268,32 +268,32 @@ AnnotatedType[] exceptionTypes =
         method.getAnnotatedExceptionTypes();
 ~~~
 
-Đây là các mảnh mã minh họa cần import `java.lang.reflect.AnnotatedType` và có biến `method`. Ba API này phản ánh trực tiếp các vị trí **type-use** đang học. Các tên API này đã có trong Java 8.
+These are illustrative snippets requiring `import java.lang.reflect.AnnotatedType` and a `method` variable. These three APIs directly reflect the **type-use** positions studied here. These API names have existed since Java 8.
 
-| API | Ý nghĩa | Đừng nhầm với |
+| API | Meaning | Do not confuse with |
 | --- | --- | --- |
-| `Method.getAnnotatedReturnType()` | AnnotatedType của return type | `Method.getAnnotations()` trên method declaration |
-| `Method.getAnnotatedParameterTypes()` | AnnotatedType theo từng parameter type | `Method.getParameterAnnotations()` cho annotation parameter declaration |
-| `Method.getAnnotatedExceptionTypes()` | AnnotatedType theo từng declared exception type | `Method.getExceptionTypes()` chỉ trả Class của các exception |
-| `Method.getGenericReturnType()` | `Type` của return type có thông tin generic | Không phải API lấy annotation TYPE_USE |
-| `Method.getGenericParameterTypes()` | `Type[]` của parameter types | Không phải `AnnotatedType[]` |
-| `Method.getGenericExceptionTypes()` | `Type[]` của throws types | Không chứa đầy đủ vị trí annotation |
-| `Parameter.getAnnotatedType()` | AnnotatedType của một parameter | Khác với annotation trên bản thân declaration của `Parameter` |
+| `Method.getAnnotatedReturnType()` | `AnnotatedType` of the return type | `Method.getAnnotations()` on the method declaration |
+| `Method.getAnnotatedParameterTypes()` | `AnnotatedType` per parameter type | `Method.getParameterAnnotations()` for parameter declaration annotations |
+| `Method.getAnnotatedExceptionTypes()` | `AnnotatedType` per declared exception type | `Method.getExceptionTypes()`, which only returns exception `Class` objects |
+| `Method.getGenericReturnType()` | `Type` of the return type with generic info | Not an API for retrieving `TYPE_USE` annotations |
+| `Method.getGenericParameterTypes()` | `Type[]` of parameter types | Not `AnnotatedType[]` |
+| `Method.getGenericExceptionTypes()` | `Type[]` of throws types | Does not contain full annotation positions |
+| `Parameter.getAnnotatedType()` | `AnnotatedType` of a parameter | Differs from annotations on the `Parameter` declaration itself |
 
-Với `getAnnotatedReturnType()`, code nên kiểm tra annotation tồn tại hay không trước khi gọi `.value()`. Ví dụ chạy ở phần 5 biết trước phương thức đã mang từng annotation, nhưng một tiện ích reflection tổng quát không thể giả định mọi method đều có annotation ấy.
+With `getAnnotatedReturnType()`, code should check whether the annotation exists before calling `.value()`. The runnable example in Section 5 knows beforehand that the method carries each annotation, whereas a general reflection utility cannot assume every method has that annotation.
 
-### Thứ tự tham số và throws
+### Parameter and `throws` ordering
 
-Mỗi phần tử trong mảng `getAnnotatedParameterTypes()` tương ứng **theo vị trí** với một parameter. `getAnnotatedExceptionTypes()` tương ứng các kiểu trong mệnh đề `throws` đã khai báo. Nếu method không khai báo exceptions, mảng exception types rỗng.
+Each element in the `getAnnotatedParameterTypes()` array corresponds **positionally** to a parameter. `getAnnotatedExceptionTypes()` corresponds to the types in the declared `throws` clause. If a method declares no exceptions, the exception types array is empty.
 
-Không nên tự suy ra method *chỉ* có thể ném những loại exception liệt kê trong `throws`. Java cho phép runtime exception không được khai báo; một số lỗi từ code/library có thể xảy ra ngoài danh sách. Annotation trên throws type **không** phải một cơ chế bắt hoặc kiểm soát exception.
+Do not infer that a method can *only* throw the exception types listed in `throws`. Java allows undeclared runtime exceptions; errors from code or libraries can occur outside the list. An annotation on a `throws` type is **not** a mechanism for catching or controlling exceptions.
 
-## 7. Annotation trên generic return type: hai tầng metadata
+## 7. Annotations on Generic Return Types: Two Layers of Metadata
 
-Khi return type là generic, annotation trên **kiểu bao** và trên **đối số kiểu** là hai vị trí độc lập:
+When a return type is generic, annotations on the **enclosing type** and on the **type argument** are two independent positions:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 public @Role("container") java.util.List<
         @Role("element") String
 > names() {
@@ -301,18 +301,18 @@ public @Role("container") java.util.List<
 }
 ~~~
 
-Mã ví dụ dùng `@Role` có `@Target(TYPE_USE)`. Ở đây:
+The snippet uses `@Role` with `@Target(TYPE_USE)`. Here:
 
-- `@Role("container")` thuộc vị trí dùng kiểu `List<...>` **ở lớp ngoài cùng**.
-- `@Role("element")` thuộc vị trí dùng kiểu `String` **làm type argument** của `List`.
-- `Method.getAnnotatedReturnType()` cho metadata trên return type tổng thể.
-- Để truy cập metadata của `String` bên trong, cần kiểm tra đối tượng là `AnnotatedParameterizedType`, rồi gọi `getAnnotatedActualTypeArguments()`.
+- `@Role("container")` belongs to the type use `List<...>` **at the outermost layer**.
+- `@Role("element")` belongs to the type use `String` **as the type argument** of `List`.
+- `Method.getAnnotatedReturnType()` returns metadata on the overall return type.
+- To access metadata of the inner `String`, verify that the object is an `AnnotatedParameterizedType`, then call `getAnnotatedActualTypeArguments()`.
 
-Không dùng `getAnnotations()` trên method declaration để trông chờ nhìn thấy cả hai. Cũng không giả định đọc `method.getReturnType()` (`Class<?>`) là đủ, vì generic type argument và type-use annotation không được biểu diễn bằng cách đó.
+Do not call `getAnnotations()` on the method declaration expecting to see both. Also do not assume reading `method.getReturnType()` (`Class<?>`) is enough, because generic type arguments and type-use annotations are not represented that way.
 
-## 8. Ví dụ chạy độc lập 2: generic return, parameter và throws
+## 8. Standalone Example 2: Generic Return, Parameter, and `throws`
 
-Tạo tệp **AnnotatedGenericDemo.java**:
+Create the file **AnnotatedGenericDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -374,14 +374,14 @@ public class AnnotatedGenericDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+ (`List.of` từ Java 9, `String.strip` từ Java 11):
+Compile and run on JDK 17+ (`List.of` from Java 9, `String.strip` from Java 11):
 
 ~~~bash
 javac AnnotatedGenericDemo.java
 java AnnotatedGenericDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 container=container
@@ -391,36 +391,36 @@ throws=exception
 data=Java
 ~~~
 
-Ở đây `getAnnotatedReturnType()` trả đối tượng phù hợp với `AnnotatedParameterizedType` vì return type là `List<String>`. Ép kiểu hợp lệ trong đúng ví dụ này; với framework đọc những method có return type khác, hãy **kiểm tra `instanceof AnnotatedParameterizedType`** trước khi cast.
+Here `getAnnotatedReturnType()` returns an object matching `AnnotatedParameterizedType` because the return type is `List<String>`. The cast is valid in this specific example; in a framework inspecting methods with varying return types, **check `instanceof AnnotatedParameterizedType`** before casting.
 
-`List<@Role String>` không có nghĩa phần tử của `List` sẽ tự động được kiểm tra bởi `List.of`. Annotation ghi metadata trên **lần dùng kiểu**, còn logic ràng buộc phần tử cần công cụ hoặc chương trình hiểu hợp đồng đó.
+`List<@Role String>` does not mean elements of the `List` will automatically be checked by `List.of`. The annotation records metadata on the **type use**, while element-constraint logic requires tooling or code that understands that contract.
 
-### Một `throws` có thể có nhiều exception types
+### A `throws` clause can have multiple exception types
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 void execute() throws @Role("io") IOException,
         @Role("state") IllegalStateException {
 }
 ~~~
 
-Đây là **hai vị trí type-use** trong danh sách `throws`. Phản chiếu `getAnnotatedExceptionTypes()` có các phần tử tương ứng; không có “một annotation throws chung” tự động áp lên toàn bộ danh sách. Nên gắn annotation tại từng kiểu mà hợp đồng cần mô tả.
+These are **two type-use positions** in the `throws` list. Reflecting via `getAnnotatedExceptionTypes()` yields corresponding elements; there is no "single shared throws annotation" that automatically applies across the entire list. Place annotations on each type the contract needs to describe.
 
-## 9. Type-use annotation trên array và generic sâu hơn
+## 9. Type-Use Annotations on Arrays and Deeper Generics
 
-Type-use annotation có thể đặt trên nhiều tầng của một type, không chỉ ở tên kiểu đầu tiên. Ví dụ cùng một chữ ký có thể gồm:
+Type-use annotations can be placed at multiple levels of a type, not only on the first type name. For instance, a single signature can include:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 java.util.Map<
         @Role("key") String,
         java.util.List<@Role("item") Integer>
 > index;
 ~~~
 
-`@Role("key")` nằm trên type argument `String`, còn `@Role("item")` nằm trên type argument `Integer` ở cấp lồng sâu hơn. Đây **không** phải hai annotation trên bản thân field declaration.
+`@Role("key")` sits on the `String` type argument, whereas `@Role("item")` sits on the `Integer` type argument at a deeper nested level. These are **not** two annotations on the field declaration itself.
 
-Khi dùng reflection, có thể đi theo cây `AnnotatedType`:
+When using reflection, you can traverse the `AnnotatedType` tree:
 
 ~~~text
 AnnotatedType (Map<String,List<Integer>>)
@@ -430,55 +430,55 @@ AnnotatedType (Map<String,List<Integer>>)
             -> argument 0: AnnotatedType(Integer, Role=item)
 ~~~
 
-Với array, cú pháp Java còn cho phép annotation trên từng **mức array type** và trên element type. Ví dụ minh họa:
+For arrays, Java syntax also permits annotations on each **array type level** and on the element type. Illustrative example:
 
 ~~~java
-// Mảnh mã minh họa, giả định @Role chỉ có TYPE_USE:
+// Illustrative snippet, assuming @Role only has TYPE_USE:
 @Role("element") String @Role("array") [] values;
 ~~~
 
-Cách đặt trước `String` và trước `[]` biểu diễn **hai vị trí khác nhau**. Khi cần đọc đầy đủ metadata array bằng reflection, phải xét `AnnotatedArrayType` và các component types, không chỉ dùng `getAnnotatedReturnType().getAnnotations()` ở lớp ngoài cùng.
+Placing the annotation before `String` vs. before `[]` represents **two different positions**. When you need to read full array metadata via reflection, inspect `AnnotatedArrayType` and component types rather than just calling `getAnnotatedReturnType().getAnnotations()` at the outermost layer.
 
-**Thực hành:** nếu type phức tạp, vẽ cây kiểu trước rồi đánh dấu annotation trên từng node; giảm nguy cơ hiểu nhầm nó gắn với container, element hay array dimension nào.
+**Practice:** when a type is complex, draw the type tree first and mark annotations on each node; this reduces the risk of mistaking whether it attaches to a container, element, or array dimension.
 
-## 10. Annotation trên kiểu ngoại lệ không làm thay đổi cơ chế `throws`
+## 10. Annotations on Exception Types Do Not Alter `throws` Mechanics
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 public void save() throws @Role("retryable") IOException {
     throw new IOException("temporary failure");
 }
 ~~~
 
-Điều **đúng**:
+What **is true**:
 
-- `throws IOException` là một phần khai báo checked-exception contract được compiler kiểm tra theo quy tắc Java.
-- `@Role("retryable")` là type-use annotation trên vị trí sử dụng `IOException` trong `throws`.
-- Nếu `@Role` có retention phù hợp, runtime tool có thể đọc annotation từ `getAnnotatedExceptionTypes()`.
+- `throws IOException` is part of the declared checked-exception contract checked by the compiler under Java rules.
+- `@Role("retryable")` is a type-use annotation on the use of `IOException` in `throws`.
+- If `@Role` has suitable retention, a runtime tool can read the annotation from `getAnnotatedExceptionTypes()`.
 
-Điều **không tự xảy ra**:
+What **does not happen automatically**:
 
-- Java không tự retry khi thấy chữ `retryable`.
-- Java không tự chuyển IOException thành unchecked exception.
-- `catch` không tự hiểu annotation này là một tiêu chuẩn phân loại exception.
-- Annotation không bảo đảm exception đó thật sự sẽ xuất hiện, hoặc mọi lỗi khác đều bị loại bỏ.
-- Không tự động thay đổi thứ tự `catch`, multi-catch hoặc cơ chế truyền exception của JVM.
+- Java does not automatically retry when seeing the word `retryable`.
+- Java does not automatically convert `IOException` into an unchecked exception.
+- `catch` does not automatically treat this annotation as a criterion for categorizing exceptions.
+- The annotation does not guarantee that this exception will actually occur, or that all other errors are eliminated.
+- It does not alter `catch` ordering, multi-catch, or JVM exception propagation mechanics.
 
-Nếu muốn ứng dụng dùng metadata đó để xây chính sách retry, phải triển khai một **cơ chế riêng** có kiểm thử; chỉ ghi annotation lên kiểu ngoại lệ thì chưa đủ. Trong hệ thống thực tế, retry còn phụ thuộc tính idempotent, thời gian chờ, loại thao tác và nguyên nhân lỗi, không thể suy từ tên annotation một cách ngây thơ.
+If you want an application to use that metadata to drive a retry policy, you must implement a **dedicated mechanism** with tests; simply placing an annotation on the exception type is not enough. In real systems, retries also depend on idempotency, backoff timing, operation kind, and failure cause, and cannot be naively inferred from an annotation name.
 
-### Khai báo `throws` trên lambda và interface
+### `throws` declarations on lambdas and interfaces
 
-Một lambda có target là `Function<T,R>` không thể để checked `IOException` chưa xử lý thoát ra từ SAM `apply` vì `Function.apply` không khai báo `throws IOException`. Việc thêm type-use annotation lên kiểu return/parameter/throws ở một method khác **không thay đổi** ràng buộc checked-exception của functional descriptor.
+A lambda targeted to `Function<T,R>` cannot let an unhandled checked `IOException` escape from the SAM `apply` because `Function.apply` does not declare `throws IOException`. Adding type-use annotations to return/parameter/throws types on another method **does not change** the checked-exception constraint of a functional descriptor.
 
-Khi một API callback có thể phát sinh checked exception, hãy chọn một interface có `throws` đúng hợp đồng hoặc xử lý lỗi có chủ đích. Không dùng annotation như một cách “qua mặt” compiler.
+When a callback API can throw checked exceptions, choose an interface with a matching `throws` contract or handle errors deliberately. Do not treat annotations as a way to "bypass" the compiler.
 
-## 11. Annotation không phải type qualifier được Java tự kiểm chứng
+## 11. Annotations Are Not Self-Verified Type Qualifiers in Java
 
-Dù tên là `@NonNull`, `@Range`, `@ReadOnly` hay `@Secure`, Java compiler tiêu chuẩn không tự thêm mọi quy tắc kiểm tra tương ứng chỉ vì thấy một annotation tự tạo.
+Even if named `@NonNull`, `@Range`, `@ReadOnly`, or `@Secure`, the standard Java compiler does not automatically add corresponding checking rules simply because a custom annotation exists.
 
-Ví dụ định nghĩa:
+Example definition:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -486,33 +486,33 @@ Ví dụ định nghĩa:
 @interface NonNull {}
 ~~~
 
-Và method:
+And method:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 @NonNull String echo(@NonNull String value) {
     return value;
 }
 ~~~
 
-**Nếu chỉ có annotation tự định nghĩa này**, phương thức vẫn có thể được gọi bằng `null`, và vẫn có thể trả về `null`. Ngôn ngữ Java không tự ném exception hay kiểm tra hợp đồng `@NonNull` tại runtime chỉ vì annotation tồn tại.
+**With only this custom annotation**, the method can still be called with `null` and can still return `null`. The Java language does not automatically throw an exception or enforce a `@NonNull` contract at runtime simply because the annotation is present.
 
-Tương tự:
+Similarly:
 
 ~~~java
-// Mảnh mã minh họa, không có validator tự động:
+// Illustrative snippet, with no automatic validator:
 @NonNull String result = null;
 ~~~
 
-Lời gán trên không được Java tiêu chuẩn từ chối do chính annotation tự tạo ấy. Một công cụ static analysis hoặc type checker **hiểu loại annotation cụ thể** mới có thể cảnh báo/lỗi theo quy tắc đã cấu hình. Khi cần bảo vệ biên runtime, vẫn dùng các kiểm tra như `Objects.requireNonNull`, kiểm tra miền và xử lý lỗi thích hợp.
+The assignment above is not rejected by standard Java because of that custom annotation alone. Only a static analysis tool or type checker **that understands that specific annotation type** can warn/error under its configured rules. When runtime boundary protection is needed, continue using checks such as `Objects.requireNonNull`, domain checks, and proper error handling.
 
-### Không có `@NonNull` chuẩn duy nhất do Java SE bắt buộc áp dụng
+### There is no single standard `@NonNull` enforced by Java SE
 
-Các dự án có thể dùng những annotation khác nhau từ thư viện hoặc framework. Không nên giả định một `@NonNull` xuất hiện ở classpath là cùng hợp đồng với `@NonNull` của thư viện khác; `@Target`, `@Retention`, công cụ phân tích và cách xử lý null có thể khác nhau. Khi bảo trì mã, hãy kiểm tra **import và định nghĩa annotation thực tế**.
+Projects can use different annotations from libraries or frameworks. Do not assume an `@NonNull` on the classpath shares the same contract as `@NonNull` from another library; `@Target`, `@Retention`, analysis tools, and null handling can all differ. When maintaining code, check the **actual import and annotation definition**.
 
-## 12. Ví dụ chạy độc lập 3: đánh dấu không đồng nghĩa với validation
+## 12. Standalone Example 3: Marking Is Not Validation
 
-Tạo tệp **TypeUseNotValidationDemo.java**:
+Create the file **TypeUseNotValidationDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -556,14 +556,14 @@ public class TypeUseNotValidationDemo {
 }
 ~~~
 
-Biên dịch/chạy JDK 17+ (phần cú pháp chính vẫn có từ Java 8):
+Compile and run on JDK 17+ (the core syntax has been around since Java 8):
 
 ~~~bash
 javac TypeUseNotValidationDemo.java
 java TypeUseNotValidationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -571,15 +571,15 @@ safe rejected null
 Java
 ~~~
 
-Điểm quan trọng: cả hai method đều có **cùng metadata `@NonNull` trên return type và parameter type**, nhưng chỉ `SafeService.echo` thực sự kiểm tra null bằng code. Annotation này không là cơ chế bảo mật, validation hay bảo đảm null-safety độc lập.
+Key takeaway: both methods have the **exact same `@NonNull` metadata on their return type and parameter type**, yet only `SafeService.echo` actually checks for null in code. The annotation is not a security mechanism, validation, or standalone null-safety guarantee.
 
-Với dự án dùng annotation processor/type checker đã cấu hình, kết quả *có thể có thêm cảnh báo hoặc lỗi phân tích tĩnh*. Ví dụ nói về hành vi của **Java tiêu chuẩn với annotation tự tạo** và không giả định framework nào đã tích hợp.
+In projects with a configured annotation processor or type checker, the build *may produce additional static-analysis warnings or errors*. This example demonstrates the behavior of **standard Java with custom annotations** and assumes no integrated framework.
 
-## 13. Chọn target phù hợp với trường hợp sử dụng
+## 13. Choosing the Right Target for the Use Case
 
-### 13.1. Metadata ở cấp method declaration
+### 13.1. Method-declaration-level metadata
 
-Nếu bạn cần gắn operation ID, authorization requirement, endpoint route hoặc một cờ audit cho **toàn bộ method**, hãy định nghĩa annotation với `@Target(ElementType.METHOD)` và đọc bằng `method.getAnnotation(...)`.
+If you need to attach an operation ID, authorization requirement, endpoint route, or audit flag to **an entire method**, define an annotation with `@Target(ElementType.METHOD)` and read it with `method.getAnnotation(...)`.
 
 ~~~java
 @Target(ElementType.METHOD)
@@ -587,18 +587,18 @@ Nếu bạn cần gắn operation ID, authorization requirement, endpoint route 
 ~~~
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 @Audited
 public String read(String id) {
     return id;
 }
 ~~~
 
-`@Audited` không tự kiểm tra vai trò người dùng; framework hay mã thực thi mới đảm nhận chức năng đó. Và nếu chỉ dùng `@Target(METHOD)`, nó không phải annotation gắn với kiểu `String` trả về.
+`@Audited` does not verify user roles on its own; a framework or execution code handles that function. And with only `@Target(METHOD)`, it is not an annotation attached to the returned `String` type.
 
-### 13.2. Metadata ở cấp parameter declaration
+### 13.2. Parameter-declaration-level metadata
 
-Nếu bạn cần chỉ định tên tham số trong request binding hoặc quy tắc cấu hình ở cấp formal parameter, `@Target(PARAMETER)` mô tả **tham số được khai báo**:
+If you need to specify a parameter name in request binding or a configuration rule at the formal parameter level, `@Target(PARAMETER)` describes the **declared parameter**:
 
 ~~~java
 @Target(ElementType.PARAMETER)
@@ -608,142 +608,142 @@ Nếu bạn cần chỉ định tên tham số trong request binding hoặc quy 
 ~~~
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 public String load(@RequestField("id") String input) {
     return input;
 }
 ~~~
 
-`@RequestField("id")` ở đây là metadata declaration của `input`; nó không phải TYPE_USE annotation trên mọi chỗ `String` xuất hiện. Framework có thể hỗ trợ annotation theo hợp đồng riêng, không phải Java tự ràng buộc đối số theo tên `id`.
+`@RequestField("id")` here is declaration metadata for `input`; it is not a `TYPE_USE` annotation on every occurrence of `String`. A framework may support this annotation under its own contract, rather than Java automatically binding arguments by the name `id`.
 
-### 13.3. Metadata dành cho type checker
+### 13.3. Metadata intended for a type checker
 
-Nếu mục tiêu là diễn đạt nullability hoặc tính bất biến của **một vị trí sử dụng kiểu**, nhất là khi type xuất hiện ở return, parameter, generic element hoặc throws type, `TYPE_USE` phù hợp về cấu trúc. Nhưng annotation type-use chỉ có giá trị thực tế khi có **quy ước + công cụ** hiểu semantics. Với nullability, cần nhất quán giữa thư viện và công cụ phân tích.
+If the goal is to express nullability or immutability of **a type-use position**, especially where types appear in returns, parameters, generic elements, or `throws` types, `TYPE_USE` fits structurally. However, a type-use annotation has practical value only when there is a **convention + tooling** that understands its semantics. For nullability, keep libraries and analysis tools consistent.
 
-Một annotation có thể đồng thời có `TYPE_USE` và target declaration tương ứng nếu thiết kế framework yêu cầu, nhưng cần tài liệu hóa ý nghĩa ở mỗi vị trí và test bằng reflection/công cụ thực tế để tránh hiểu nhầm.
+An annotation can carry both `TYPE_USE` and a corresponding declaration target if framework design requires it, but document the meaning at each position and test with reflection/actual tooling to prevent misunderstandings.
 
-## 14. Trường hợp biên khi dùng reflection
+## 14. Edge Cases When Using Reflection
 
-### 14.1. Annotation không có ở vị trí đọc
+### 14.1. Annotation absent at the read position
 
 ~~~java
 TypeInfo info = method.getAnnotatedReturnType()
         .getAnnotation(TypeInfo.class);
 ~~~
 
-`info` có thể **null**, ví dụ method không gắn `@TypeInfo` lên return type, hoặc annotation không có retention runtime. Đừng gọi `info.value()` nếu chưa kiểm tra. Một helper an toàn:
+`info` can be **null**, for instance if the method does not attach `@TypeInfo` to the return type, or the annotation lacks runtime retention. Do not call `info.value()` without checking first. A safe helper:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 static String nameOrNone(java.lang.reflect.AnnotatedType type) {
     TypeInfo info = type.getAnnotation(TypeInfo.class);
     return info == null ? "(none)" : info.value();
 }
 ~~~
 
-### 14.2. Annotation ở generic element chứ không phải outer type
+### 14.2. Annotation on a generic element rather than the outer type
 
-`List<@Role("element") String>` có type-use annotation **trên argument** chứ không phải trên chính outer `List`. `getAnnotatedReturnType().getAnnotation(Role.class)` có thể trả null dù phần tử kiểu `String` được đánh dấu. Cần đi xuống `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()`.
+`List<@Role("element") String>` has the type-use annotation **on the argument** rather than on the outer `List` itself. `getAnnotatedReturnType().getAnnotation(Role.class)` can return null even though the `String` element type is marked. You must descend into `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()`.
 
-### 14.3. Annotation ở array component hoặc dimension
+### 14.3. Annotation on an array component or dimension
 
-Với `String @Role []` và `@Role String[]`, vị trí type-use có thể khác nhau. Nếu chỉ đọc outer annotations và bỏ qua `AnnotatedArrayType.getAnnotatedGenericComponentType()`, có thể mất metadata ở tầng component. Test với ví dụ thật, không đoán vị trí chỉ từ tên annotation.
+With `String @Role []` and `@Role String[]`, the type-use position can differ. If you only read outer annotations and skip `AnnotatedArrayType.getAnnotatedGenericComponentType()`, you can miss component-level metadata. Test with real examples rather than guessing positions from annotation names.
 
-### 14.4. `getDeclaredMethod` phải tìm đúng method
+### 14.4. `getDeclaredMethod` must locate the right method
 
-Các phương thức overload cùng tên nhưng khác kiểu tham số sau erasure có thể có annotations khác nhau. Một lời gọi reflection chỉ theo tên mà không đối chiếu tham số là không đủ. `getDeclaredMethod("find", String.class)` chọn method có một đối số `String`, không chọn phiên bản nhận `Integer`.
+Overloaded methods with the same name but different erased parameter types can carry different annotations. A reflection lookup by name alone without matching parameter types is insufficient. `getDeclaredMethod("find", String.class)` selects the method taking one `String` argument, not an overload taking `Integer`.
 
-Khi làm việc với generic methods/bridge methods, synthetic methods và các API kế thừa, cần xác định đúng đối tượng `Method` và hợp đồng của framework. Không nên lấy annotation từ một method rồi mặc định nó được sao chép sang mọi overload/override.
+When working with generic/bridge methods, synthetic methods, and inherited APIs, identify the exact `Method` object and framework contract. Do not take annotations from one method and assume they are automatically copied onto every overload/override.
 
-### 14.5. Annotation không tự kế thừa qua override
+### 14.5. Annotations are not automatically inherited across overrides
 
-`@Inherited` chỉ có tác dụng đặc thù với annotation trên **class declaration**, không phải cơ chế tổng quát kế thừa annotation của method, parameter hay mọi type-use qua override. Nếu một class override method, đừng mặc định runtime reflection trên method mới sẽ cho cùng annotation type-use của method cha. Nếu framework cần chính sách kế thừa metadata, phải thiết kế cách tìm kiếm ở các khai báo có liên quan.
+`@Inherited` has specific behavior only for annotations on **class declarations**, not a general mechanism for inheriting method, parameter, or type-use annotations across overrides. When a class overrides a method, do not assume runtime reflection on the new method will yield the same type-use annotations as the parent method. If a framework needs a metadata inheritance policy, it must explicitly search related declarations.
 
-### 14.6. Retention không biến annotation thành cấu trúc dữ liệu bền vững cho mọi công cụ
+### 14.6. Retention does not turn annotations into durable data structures for every tool
 
-`RUNTIME` thích hợp cho ứng dụng dùng reflection, nhưng nếu annotation chỉ phục vụ compile-time checker, có thể không cần retention runtime. Chọn policy theo người **tiêu thụ metadata**, không mặc định mọi annotation đều phải `RUNTIME`.
+`RUNTIME` is suitable for applications using reflection, whereas if an annotation serves only a compile-time checker, runtime retention may be unnecessary. Choose the policy according to the **metadata consumer**, rather than defaulting every annotation to `RUNTIME`.
 
-## 15. `throws` annotation và ranh giới checked/unchecked exception
+## 15. `throws` Annotations and the Checked/Unchecked Exception Boundary
 
-Một method có thể khai báo:
+A method can declare:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 void download() throws @Role("network") java.io.IOException,
         @Role("interrupted") InterruptedException {
     // ...
 }
 ~~~
 
-`IOException` và `InterruptedException` là checked exceptions thông thường. Metadata trên từng **type-use trong throws** không loại bỏ nghĩa vụ xử lý hoặc khai báo ngoại lệ theo quy tắc Java.
+`IOException` and `InterruptedException` are ordinary checked exceptions. Metadata on each **type-use in `throws`** does not remove the obligation to handle or declare exceptions under Java rules.
 
-Ngược lại, `IllegalArgumentException` là unchecked exception; có thể được khai báo trong `throws`, thậm chí được annotate type-use, nhưng caller không bị buộc phải catch nó chỉ bởi mệnh đề đó:
+Conversely, `IllegalArgumentException` is an unchecked exception; it can be declared in `throws`, and even annotated as a type-use, yet callers are not forced to catch it solely because of that clause:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 void validate() throws @Role("bad-input") IllegalArgumentException {
     throw new IllegalArgumentException("invalid");
 }
 ~~~
 
-Annotation trên `IllegalArgumentException` không chuyển unchecked exception thành checked. **Bản chất của lớp exception** và quy tắc Java quyết định yêu cầu xử lý, không phải chữ `Role`.
+An annotation on `IllegalArgumentException` does not turn an unchecked exception into a checked one. **The nature of the exception class** and Java's rules determine handling requirements, not the word `Role`.
 
-### `throws` không thể annotate mọi luồng lỗi từ method
+### `throws` cannot annotate every error path from a method
 
-Vì `throws` liệt kê *declared exception types*, những lỗi runtime không được liệt kê không có một vị trí tương ứng trong mảng `getAnnotatedExceptionTypes()`. Việc chỉ nhìn vào metadata `throws` để xây danh sách “mọi lỗi có thể xảy ra” là không chính xác.
+Because `throws` lists *declared exception types*, unlisted runtime errors have no corresponding slot in `getAnnotatedExceptionTypes()`. Looking solely at `throws` metadata to build a list of "all possible errors" is inaccurate.
 
-Trong code ứng dụng, nên kết hợp hợp đồng exception, validation của input và xử lý tài nguyên (chẳng hạn try-with-resources) phù hợp. Annotation bổ sung thông tin, không thay thế các kỹ thuật này.
+In application code, combine exception contracts, input validation, and appropriate resource handling (such as try-with-resources). Annotations add information; they do not replace these techniques.
 
-## 16. Sai lầm hay gặp
+## 16. Common Mistakes
 
-| Ngộ nhận / lỗi | Vì sao sai | Cách sửa |
+| Misconception / Error | Why it is wrong | Fix |
 | --- | --- | --- |
-| `@Target(METHOD)` và `@Target(TYPE_USE)` là cùng một chuyện | Một cái đánh dấu declaration, một cái đánh dấu type position | Chọn target theo metadata cần mô tả |
-| Đặt annotation trước return type là luôn annotate method | Vị trí cú pháp có thể biểu diễn TYPE_USE | Xem định nghĩa `@Target`, dùng đúng reflection API |
-| Tham số đã có annotation thì type của nó chắc chắn được annotate | PARAMETER và TYPE_USE là hai target khác | Dùng `Parameter.getAnnotation` vs `getAnnotatedParameterTypes` |
-| `throws @Role IOException` làm chương trình tự retry | Annotation không thực thi chính sách retry | Thiết kế retry riêng có kiểm thử |
-| Annotation `@NonNull` tự chặn null | Java không tự hiểu semantics tùy ý của annotation | Cấu hình checker và/hoặc kiểm tra runtime |
-| Quên `@Retention(RUNTIME)` nhưng muốn reflection thấy | CLASS/SOURCE không phơi ra theo runtime reflection thông thường | Dùng retention đúng nhu cầu |
-| `getReturnType()` phản ánh toàn bộ annotation generic | Chỉ trả `Class` raw return | Dùng `AnnotatedType` và đi qua generic nodes |
-| Coi `List<@Role String>` giống `@Role List<String>` | Vị trí outer type khác element type | Phân biệt lớp bao và type argument |
-| Không kiểm tra null từ `getAnnotation` | Có thể NPE khi annotation vắng mặt | Kiểm tra null hoặc helper |
-| Giả định annotation method được tự sao chép khi override | Không có quy tắc kế thừa chung | Xem đúng method declaration và chính sách framework |
-| Dùng `@Role` trên `void` như giá trị nullable | `void` không có object return | Dùng METHOD annotation khi muốn đánh dấu method |
-| Không phân biệt checked/unchecked exception | Annotation trong throws không quyết định loại exception | Dựa vào exception hierarchy và hợp đồng thực tế |
+| `@Target(METHOD)` and `@Target(TYPE_USE)` are the same thing | One marks a declaration; the other marks a type position | Choose target according to the metadata to describe |
+| Placing an annotation before return type always annotates the method | Syntactic position may represent `TYPE_USE` | Check the `@Target` definition and use the matching reflection API |
+| A parameter has an annotation, so its type is definitely annotated | `PARAMETER` and `TYPE_USE` are different targets | Use `Parameter.getAnnotation` vs. `getAnnotatedParameterTypes` |
+| `throws @Role IOException` makes the program auto-retry | Annotations do not execute retry policies | Design and test retry logic separately |
+| `@NonNull` annotation blocks null on its own | Java does not auto-interpret arbitrary annotation semantics | Configure a checker and/or add runtime checks |
+| Forgetting `@Retention(RUNTIME)` while expecting reflection to see it | `CLASS`/`SOURCE` are not exposed via standard runtime reflection | Choose retention matching your needs |
+| `getReturnType()` reflects all generic annotations | Only returns raw return `Class` | Use `AnnotatedType` and traverse generic nodes |
+| Treating `List<@Role String>` the same as `@Role List<String>` | Outer type position differs from element type | Distinguish container and type argument |
+| Not checking `getAnnotation` result for null | Can cause NPE when annotation is absent | Check for null or use a helper |
+| Assuming method annotations copy automatically on override | There is no general inheritance rule | Inspect the right method declaration and framework policy |
+| Using `@Role` on `void` as a nullable value | `void` has no object return | Use a `METHOD` annotation to mark the method |
+| Not distinguishing checked vs. unchecked exceptions | Annotations in `throws` do not determine exception kind | Rely on exception hierarchy and actual contracts |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Phân loại vị trí.** Cho một annotation `@Mark` có `@Target(TYPE_USE)`. Hãy đánh dấu return type, parameter type và hai exception types trong `throws` của phương thức `read(String)`. Giải thích có bao nhiêu vị trí type-use khác nhau và vì sao không phải một annotation chung của method.
+**Exercise 1 — Classifying positions.** Given an annotation `@Mark` with `@Target(TYPE_USE)`, mark the return type, parameter type, and two exception types in `throws` of a method `read(String)`. Explain how many distinct type-use positions exist and why they do not form a single method-level annotation.
 
-**Bài 2 — Declaration vs type-use.** Định nghĩa `@Trace` với `@Target(METHOD)`, `@ParamName` với `@Target(PARAMETER)`, `@ValidatedType` với `@Target(TYPE_USE)`. Đặt cả ba đúng chỗ ở một phương thức. Dùng reflection đọc ba annotation ở ba đường tương ứng.
+**Exercise 2 — Declaration vs. type-use.** Define `@Trace` with `@Target(METHOD)`, `@ParamName` with `@Target(PARAMETER)`, and `@ValidatedType` with `@Target(TYPE_USE)`. Place all three properly on a method. Use reflection to read the three annotations along their three respective paths.
 
-**Bài 3 — Retention.** Đổi `@Retention(RUNTIME)` của `@Role` sang `SOURCE`, rồi xem khi đọc reflection bằng `getAnnotatedReturnType().getAnnotation(Role.class)` có trả về object hay null. Giải thích vì sao điều đó không nói rằng annotation “không tồn tại trong source”.
+**Exercise 3 — Retention.** Change `@Retention(RUNTIME)` on `@Role` to `SOURCE`, then observe whether reading via `getAnnotatedReturnType().getAnnotation(Role.class)` returns an object or null. Explain why this does not mean the annotation "does not exist in source".
 
-**Bài 4 — Generic metadata.** Viết phương thức trả `Map<@Role("key") String, List<@Role("value") Integer>>` và dùng `AnnotatedParameterizedType` đi xuống đúng hai type arguments. Nêu trường hợp phải cast/kiểm tra type nào để tiếp cận annotation sâu bên trong.
+**Exercise 4 — Generic metadata.** Write a method returning `Map<@Role("key") String, List<@Role("value") Integer>>` and use `AnnotatedParameterizedType` to descend into both type arguments. State which type checks/casts are needed to reach the deeply nested annotation.
 
-**Bài 5 — Annotation không bảo đảm null.** Viết một phương thức nhận `@NonNull String` nhưng trả lại đối số mà không kiểm tra. Thử truyền `null` trên Java tiêu chuẩn với annotation tự tạo. Sau đó dùng `Objects.requireNonNull` và so sánh hành vi.
+**Exercise 5 — Annotation does not guarantee null safety.** Write a method accepting `@NonNull String` that returns the argument without checking. Try passing `null` on standard Java with a custom annotation. Then add `Objects.requireNonNull` and compare behaviors.
 
-**Bài 6 — Annotated throws.** Định nghĩa method `load()` có `throws @Role("io") IOException, @Role("state") IllegalStateException`, sau đó in các `Role` bằng `getAnnotatedExceptionTypes()`. So sánh với `getExceptionTypes()` và giải thích vì sao không thể suy ra toàn bộ runtime exceptions chỉ bằng metadata throws.
+**Exercise 6 — Annotated `throws`.** Define a `load()` method with `throws @Role("io") IOException, @Role("state") IllegalStateException`, then print the `Role` annotations using `getAnnotatedExceptionTypes()`. Compare with `getExceptionTypes()` and explain why all runtime exceptions cannot be inferred from `throws` metadata alone.
 
-**Bài 7 — Thiết kế hợp đồng.** Một API trả `List<String>`, nhận user ID và có thể ném `IOException`. Xác định yêu cầu nào nên là annotation ở cấp method, yêu cầu nào nên ở return type/element type/parameter type/throws type, và phần nào phải được ứng dụng hoặc type checker thực thi. Viết test với đầu vào null, danh sách rỗng, exception thật và metadata reflection.
+**Exercise 7 — Contract design.** An API returns `List<String>`, takes a user ID, and can throw `IOException`. Decide which requirements should be method-level annotations, which belong on return type/element type/parameter type/throws type, and which must be enforced by the application or type checker. Write tests with null input, an empty list, real exceptions, and reflection metadata.
 
-## 18. Checklist trước khi dùng type-use annotation trong dự án
+## 18. Checklist Before Using Type-Use Annotations in a Project
 
-- **Mục tiêu:** metadata gắn với *method/parameter declaration* hay *vị trí sử dụng kiểu*?
-- **Target:** đã khai báo `TYPE_USE`, `METHOD` hoặc `PARAMETER` đúng nhu cầu chưa?
-- **Retention:** runtime reflection có cần không? Đã dùng `RUNTIME` đúng nơi chưa?
-- **Return:** annotation nằm trên outer return type hay type argument bên trong?
-- **Parameter:** có đang đọc `getAnnotatedParameterTypes()` khi thực sự cần type annotation không?
-- **Throws:** đã annotate từng exception type riêng và đọc `getAnnotatedExceptionTypes()` đúng chưa?
-- **Semantics:** có công cụ hiểu annotation không, hay chỉ có metadata?
-- **Nullability:** có ràng buộc runtime hoặc static checker thực sự thay vì chỉ đặt tên `@NonNull` không?
-- **Version:** các ví dụ Java 17+ có dùng API như `String.strip`/ `List.of` đúng mức tương thích dự án không?
-- **Testing:** đã thử annotation vắng mặt, retention không phải RUNTIME, generic nested types và overload/override khi cần chưa?
+- **Target goal:** does the metadata belong to a *method/parameter declaration* or a *type-use position*?
+- **Target:** have `TYPE_USE`, `METHOD`, or `PARAMETER` been declared accurately for the need?
+- **Retention:** is runtime reflection required? Is `RUNTIME` used in the right places?
+- **Return:** is the annotation on the outer return type or an inner type argument?
+- **Parameter:** are you reading `getAnnotatedParameterTypes()` when type annotations are truly needed?
+- **Throws:** have you annotated each exception type individually and read `getAnnotatedExceptionTypes()` correctly?
+- **Semantics:** is there tooling that understands the annotation, or is it metadata only?
+- **Nullability:** is there real runtime enforcement or a static checker rather than just naming an annotation `@NonNull`?
+- **Version:** do the Java 17+ examples use APIs such as `String.strip`/`List.of` matching the project's compatibility level?
+- **Testing:** have you tested absent annotations, non-`RUNTIME` retention, nested generic types, and overloads/overrides where needed?
 
-## 19. Tóm tắt
+## 19. Summary
 
-- `@Target(ElementType.TYPE_USE)` cho phép gắn annotation lên **kiểu được sử dụng**: kiểu trả về, kiểu của tham số và từng kiểu ngoại lệ trong `throws`. Đây là khả năng từ Java 8 và vẫn được sử dụng hiện nay.
-- Phải phân biệt **declaration annotation** (`METHOD`, `PARAMETER`) với **type-use annotation** (`TYPE_USE`). Chúng có thể gần nhau trong cú pháp nhưng được đọc bằng những API reflection khác nhau.
-- Với retention runtime, dùng `Method.getAnnotatedReturnType()`, `getAnnotatedParameterTypes()`, `getAnnotatedExceptionTypes()`. Với generic type arguments và arrays, đi sâu vào cây `AnnotatedType` bằng các subtype thích hợp.
-- Annotation **không tự** kiểm tra null, validate giá trị hay xử lý ngoại lệ. Hợp đồng chỉ có tác dụng thực tế khi code, framework hoặc tool hiểu nó và thực thi/kiểm chứng.
-- Thiết kế annotation bền vững bắt đầu từ mục tiêu rõ ràng, vị trí đặt đúng, retention phù hợp, và các test cả compile-time lẫn runtime.
+- `@Target(ElementType.TYPE_USE)` allows attaching annotations to **types being used**: return types, parameter types, and individual exception types in `throws`. This capability dates from Java 8 and remains in use today.
+- Distinguish **declaration annotations** (`METHOD`, `PARAMETER`) from **type-use annotations** (`TYPE_USE`). They may look adjacent in syntax yet are read via different reflection APIs.
+- With runtime retention, use `Method.getAnnotatedReturnType()`, `getAnnotatedParameterTypes()`, and `getAnnotatedExceptionTypes()`. For generic type arguments and arrays, descend into the `AnnotatedType` tree using the appropriate subtypes.
+- Annotations **do not automatically** check null, validate values, or handle exceptions. A contract takes real effect only when code, a framework, or tooling understands and enforces/verifies it.
+- Sustainable annotation design starts from a clear purpose, correct placement, appropriate retention, and both compile-time and runtime tests.

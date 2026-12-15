@@ -1,30 +1,30 @@
-# ClassValue và vòng đời class loader khi thiết kế cache reflection cho thư viện
+# ClassValue and Class Loader Lifecycles When Designing Reflection Caches for Libraries
 
-## 1. Vì sao cache reflection phải quan tâm đến class loader?
+## 1. Why must a reflection cache care about class loaders?
 
-Một thư viện serialization, dependency injection, object mapping hoặc routing thường lặp lại cùng thao tác reflection: tìm `Method`, duyệt `Field`, đọc annotation, tạo accessor, hoặc chuẩn bị `MethodHandle`. Cache kết quả giúp tránh lặp công việc tìm kiếm và chuẩn bị metadata trên đường xử lý nóng.
+Libraries for serialization, dependency injection, object mapping, or routing frequently repeat the same reflective work: looking up `Method`s, scanning `Field`s, reading annotations, building accessors, or preparing `MethodHandle`s. Caching results avoids repeating metadata discovery and preparation on hot paths.
 
-Nhưng thư viện có thể sống lâu hơn những lớp mà nó xử lý. Trong application server, hệ thống plugin, test runner, framework hot reload hoặc môi trường triển khai lại ứng dụng, một `ClassLoader` có thể tạo ra nhiều `Class<?>` rồi được kỳ vọng ngừng tồn tại khi plugin/ứng dụng bị tháo.
+However, a library often outlives the classes it inspects. In application servers, plugin systems, test runners, hot-reload frameworks, or redeployment environments, a `ClassLoader` may load many `Class<?>` instances and later be expected to become collectible once the plugin or application is undeployed.
 
-Một cache tĩnh kiểu `Map<Class<?>, Method>` có thể giữ lại những lớp đó vô thời hạn. Nếu thư viện được nạp bởi class loader sống lâu, tham chiếu từ cache có thể ngăn class loader của plugin trở nên thu hồi được. Hậu quả là heap và metaspace tăng sau nhiều vòng load/unload.
+A static cache such as `Map<Class<?>, Method>` can retain those classes indefinitely. If the library itself is loaded by a long-lived class loader, references from the cache can prevent the plugin's class loader from becoming unreachable. As a result, heap and metaspace grow across repeated load/unload cycles.
 
-`java.lang.ClassValue<T>` là API được thiết kế để **gắn một giá trị được tính lười với từng đối tượng `Class`**. Nó là một lựa chọn thích hợp cho metadata reflection sống theo lớp. API đã có từ Java 7 và vẫn được hỗ trợ trên JDK hiện đại; giá trị của bài học trong phạm vi Java 18 là thiết kế cache đúng vòng đời, đồng thời hiểu bối cảnh JEP 416 đã triển khai core reflection dựa trên method handles.
+`java.lang.ClassValue<T>` is an API designed to **lazily associate a computed value with each `Class` object**. It is a strong candidate for per-class reflection metadata. Available since Java 7 and still supported on modern JDKs, its relevance in Java 18 is designing lifecycle-safe caches while understanding the JEP 416 context where core reflection runs on method handles.
 
-Mục tiêu của bài:
+Lesson goals:
 
-- Phân biệt danh tính lớp với tên lớp, nhất là khi có nhiều class loader.
-- Nhận diện cache giữ strong reference gây class-loader leak.
-- Dùng `ClassValue` để tính và lưu metadata reflection theo từng `Class`.
-- Hiểu `get`, `computeValue`, `remove`, lỗi và tranh chấp giữa nhiều thread.
-- Quản lý invalidation, độ lớn cache, quyền truy cập reflection và vòng đời plugin.
-- Thiết kế kiểm chứng vừa đo hiệu năng vừa theo dõi class unloading.
+- Distinguish class identity from class name, especially with multiple class loaders.
+- Identify strong-reference caches that cause class-loader leaks.
+- Use `ClassValue` to compute and store reflection metadata per `Class`.
+- Understand `get`, `computeValue`, `remove`, exceptions, and multi-thread races.
+- Manage invalidation, cache footprint, reflection access rights, and plugin lifecycles.
+- Design verification covering both performance measurement and class unloading.
 
-## 2. Danh tính Class gồm tên và class loader định nghĩa nó
+## 2. Class identity consists of binary name and defining class loader
 
-Hai class có cùng binary name không nhất thiết là cùng kiểu. Trong Java, danh tính kiểu liên quan đến **binary name và defining class loader**. Chẳng hạn hai plugin khác nhau đều có class tên `com.example.plugin.Widget`, nhưng do hai class loader riêng định nghĩa.
+Two classes with the same binary name are not necessarily the same type. In Java, type identity is tied to **binary name and defining class loader**. For instance, two separate plugins can both contain a class named `com.example.plugin.Widget`, defined by two separate class loaders.
 
 ```text
-Thư viện dùng chung (loader sống lâu)
+Shared library (long-lived loader)
       |
       +-- Plugin Loader A
       |        |
@@ -37,27 +37,27 @@ Thư viện dùng chung (loader sống lâu)
 Class<?> A != Class<?> B
 ```
 
-Các lớp cùng tên nhưng được định nghĩa bởi loader khác nhau có thể có method, annotation và hành vi khác nhau. Cache dùng tên String làm khóa có thể nhầm metadata từ lớp A sang lớp B.
+Classes sharing a name but defined by different loaders can have different methods, annotations, and behaviors. A cache keyed by a `String` name can accidentally mix metadata from class A into class B.
 
 ```java
-// Sai khi nhiều loader có thể định nghĩa lớp cùng tên.
+// Wrong when multiple loaders can define classes with the same name.
 Map<String, Method> byName = new ConcurrentHashMap<>();
 
-// Khóa Class<?> phân biệt đúng hai Class, nhưng map tĩnh có thể giữ loader.
+// Keying by Class<?> distinguishes both Classes, yet a static map can pin the loader.
 Map<Class<?>, Method> byClass = new ConcurrentHashMap<>();
 ```
 
-`ClassValue` cho phép hỏi trực tiếp một giá trị theo `Class<?>`:
+`ClassValue` lets you query a value directly by `Class<?>`:
 
 ```java
 Metadata metadata = CLASS_METADATA.get(widget.getClass());
 ```
 
-Một `ClassValue` có thể nhận các `Class` thuộc nhiều loader. Giá trị được gắn theo danh tính `Class`, vì vậy không cần nối tên lớp với ID loader để tự làm khóa.
+A single `ClassValue` accepts `Class` instances from multiple loaders. Values are bound to `Class` identity, so you do not need to concatenate class names with loader IDs to build keys manually.
 
-## 3. Vì sao static Map<Class<?>, ...> dễ giữ class loader?
+## 3. Why does a static `Map<Class<?>, ...>` easily pin class loaders?
 
-Xem cache đặt trong thư viện dùng chung:
+Consider a cache located in a shared library:
 
 ```java
 import java.lang.reflect.Method;
@@ -73,20 +73,20 @@ final class ReflectionCache {
 }
 ```
 
-`ConcurrentHashMap` giữ tham chiếu mạnh đến key và value. `Class<?>` giữ liên hệ đến defining loader; `Method` cũng có liên hệ đến declaring class và các kiểu trong chữ ký. Nếu map tĩnh này thuộc một loader còn sống sau khi plugin bị tháo, các lớp cũ có thể tiếp tục reachable.
+`ConcurrentHashMap` holds strong references to both keys and values. `Class<?>` references its defining loader; `Method` references its declaring class and parameter/return types. If this static map belongs to a loader that remains alive after a plugin is unloaded, old classes remain reachable.
 
-Đồ thị tham chiếu điển hình:
+Typical reference graph:
 
 ```text
 GC root
    |
    v
-Static field của thư viện chung
+Static field of shared library
    |
    v
 ConcurrentHashMap
    |
-   +-- key: Class<?> của plugin
+   +-- key: plugin Class<?>
    |         |
    |         v
    |   defining ClassLoader
@@ -94,16 +94,16 @@ ConcurrentHashMap
    +-- value: Method[] / MethodHandle / metadata
              |
              v
-        Class<?> và kiểu liên quan
+        Class<?> and related types
 ```
 
-Đóng `URLClassLoader` hoặc xóa plugin khỏi danh sách active **không đủ** nếu những strong reference này còn tồn tại. `URLClassLoader.close()` giải phóng tài nguyên mà loader đang quản lý, nhưng không có nghĩa JVM sẽ unload các class ngay lập tức.
+Closing a `URLClassLoader` or removing a plugin from an active registry **is not enough** if these strong references persist. `URLClassLoader.close()` releases resources managed by the loader, yet does not mean the JVM will immediately unload classes.
 
-Theo JLS §12.7, JVM chỉ có thể unload một lớp nếu defining class loader của lớp đó có thể được GC thu hồi; việc unload thực tế là tối ưu hóa, không phải hành vi được bảo đảm tại một thời điểm cố định.
+Per JLS §12.7, the JVM can unload a class only if its defining class loader becomes unreachable and collectible; actual unloading is an optimization, not guaranteed at a deterministic instant.
 
-## 4. ClassValue gắn cache với từng Class
+## 4. `ClassValue` binds caches to each `Class`
 
-`ClassValue<T>` khai báo cách tính một giá trị kiểu `T` cho mỗi `Class<?>`:
+`ClassValue<T>` declares how to compute a value of type `T` for each `Class<?>`:
 
 ```java
 import java.lang.ClassValue;
@@ -123,21 +123,21 @@ public final class Example {
 }
 ```
 
-Lần `get(type)` đầu tiên khi chưa có association sẽ kích hoạt `computeValue(type)`. Những lần truy cập sau sử dụng giá trị đã được gắn với class, miễn là association chưa bị `remove`.
+The first `get(type)` when no association exists triggers `computeValue(type)`. Subsequent accesses return the value associated with that class, as long as the association has not been removed via `remove`.
 
-Đây là API hiện hành theo Javadoc Java SE 26:
+Current API summary per Java SE 26 Javadoc:
 
-| Phương thức | Ý nghĩa |
+| Method | Purpose |
 | --- | --- |
-| `computeValue(Class<?>)` | Tính giá trị khi association chưa tồn tại; do subclass triển khai |
-| `get(Class<?>)` | Lấy giá trị đã gắn hoặc thử tính và gắn giá trị |
-| `remove(Class<?>)` | Xóa association của một `Class` và vô hiệu hóa phép tính quá cũ theo quy tắc concurrency |
+| `computeValue(Class<?>)` | Computes the value when no association exists; implemented by subclasses |
+| `get(Class<?>)` | Returns the associated value or attempts to compute and install one |
+| `remove(Class<?>)` | Removes the association for a `Class` and invalidates stale concurrent computations per concurrency rules |
 
-Không có thao tác `put` công khai, không có `keySet()` hoặc API liệt kê toàn bộ `Class` đã từng được truy cập. Đây là cách nhìn theo association với class, không phải một map toàn cục để duyệt và quản lý thủ công.
+There is no public `put`, no `keySet()`, and no API to enumerate every `Class` ever queried. It models an association attached to a class rather than a global map for manual iteration and management.
 
-## 5. Thiết kế cache cho một accessor reflection cụ thể
+## 5. Designing a cache for a specific reflection accessor
 
-Giả sử thư viện muốn đọc method công khai `String name()` từ nhiều loại đối tượng. Ta có thể cache `Optional<Method>` theo runtime class.
+Suppose a library wants to read a public `String name()` method across diverse object types. We can cache `Optional<Method>` keyed by runtime class.
 
 ```java
 import java.lang.reflect.Method;
@@ -187,7 +187,7 @@ public final class NameReader {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 public class Customer {
@@ -200,50 +200,50 @@ System.out.println(NameReader.readName(new Customer()));
 // Optional[Lan]
 ```
 
-Những quyết định ở đây có chủ đích:
+These design decisions are deliberate:
 
-- `target.getClass()` là khóa thực tế, phân biệt các class cùng tên do loader khác nhau định nghĩa.
-- `getMethod("name")` tìm method public, kể cả method public được kế thừa.
-- `Optional.empty()` thể hiện method không tồn tại hoặc sai signature; tránh lookup lại liên tục.
-- Cache không giữ một map tĩnh có key `Class<?>`.
-- Không gọi `setAccessible(true)` và không cố vượt qua ranh giới module.
-- `Method.invoke` vẫn có thể ném `IllegalAccessException` hoặc `InvocationTargetException`; caller cần xử lý theo hợp đồng nghiệp vụ.
+- `target.getClass()` is the true key, distinguishing classes with the same name across loaders.
+- `getMethod("name")` finds public methods, including inherited public methods.
+- `Optional.empty()` represents a missing method or mismatched signature, avoiding repeated lookups.
+- The cache avoids a static map keyed by `Class<?>`.
+- It never calls `setAccessible(true)` and never tries to cross module boundaries.
+- `Method.invoke` can still throw `IllegalAccessException` or `InvocationTargetException`; callers handle them per business contract.
 
-`getMethod` tìm method công khai nhưng khả năng invoke còn phụ thuộc quyền truy cập của declaring class, module và runtime context. Khi method không thể được truy cập, không nên tự chuyển quyền truy cập hoặc nuốt lỗi để cho cache “hoạt động”.
+`getMethod` locates public methods, yet invocation still depends on accessibility of the declaring class, module, and runtime context. When a method is inaccessible, do not silently override access permissions or swallow errors just to make the cache "work."
 
-### 5.1. Vì sao cache negative lookup bằng Optional?
+### 5.1. Why cache negative lookups with `Optional`?
 
-Thư viện có thể xử lý hàng triệu đối tượng của một lớp không có `name()`. Nếu lần nào cũng phản chiếu để kiểm tra rồi bắt `NoSuchMethodException`, chi phí phát sinh liên tục.
+A library might process millions of instances of a class that lacks `name()`. Repeating reflection lookups and catching `NoSuchMethodException` every time adds continuous overhead.
 
-`Optional.empty()` là một giá trị ổn định cho kết quả “không có member theo hợp đồng tìm kiếm” và được cache theo class. Tuy nhiên, nếu lớp được thay đổi bởi instrumentation hoặc cấu hình khác khiến lookup cần làm lại, ứng dụng phải có chính sách invalidation rõ ràng.
+`Optional.empty()` provides a stable representation of "no matching member under the search contract" cached per class. However, if a class is transformed by instrumentation or configuration changes require re-evaluating lookups, the application needs a clear invalidation policy.
 
-Không nên đồng nhất mọi exception với “không có method”. Lỗi truy cập module, lỗi security hoặc lỗi khởi tạo metadata cần được báo rõ, không chuyển thành `Optional.empty()`.
+Never equate all exceptions with "missing method." Module access failures, security exceptions, or metadata initialization errors should be surfaced clearly rather than converted into `Optional.empty()`.
 
-## 6. Hiệu năng: cache chi phí lookup, không bảo đảm invoke nhanh nhất
+## 6. Performance: caches lookup cost, does not guarantee fastest invocation
 
-Cache reflection giúp tránh các thao tác lặp lại như:
+Reflection caching avoids repeated operations such as:
 
 - `getDeclaredMethods()`, `getMethod()`, `getDeclaredFields()`.
-- Duyệt annotation và dựng metadata/schema.
-- Chuẩn bị `MethodHandle`, `MethodType` hoặc accessor.
-- Tạo bảng dispatch theo type.
+- Scanning annotations and constructing metadata/schemas.
+- Preparing `MethodHandle`, `MethodType`, or accessors.
+- Building per-type dispatch tables.
 
-Tuy nhiên, cache một `Method` không đồng nghĩa mọi lần `Method.invoke` sẽ nhanh ngang lời gọi Java trực tiếp. JEP 416 từ Java 18 đã triển khai `Method`, `Constructor` và `Field` trên nền method handles, nhưng hiệu năng phụ thuộc call site, JIT, khả năng coi metadata là hằng và workload thực tế.
+Still, caching a `Method` does not guarantee every `Method.invoke` runs as fast as a direct Java call. JEP 416 in Java 18 implemented `Method`, `Constructor`, and `Field` on top of method handles, yet performance depends on call sites, JIT behavior, whether metadata looks constant, and real workloads.
 
-Vì vậy, hãy đo **hai loại chi phí riêng**:
+Therefore, measure **two separate cost categories**:
 
-| Chi phí | Câu hỏi đo |
+| Cost | Measurement question |
 | --- | --- |
-| Lookup và chuẩn bị metadata | Không cache phải làm lại những gì? |
-| Truy cập cache | `ClassValue.get` tốn bao nhiêu trong workload thật? |
-| Invocation | `Method.invoke`, `MethodHandle.invokeExact` hay direct call có khác biệt sau warmup? |
-| Vòng đời | Cache giữ bao nhiêu class/loader sau nhiều lần nạp plugin? |
+| Lookup and metadata preparation | What work does an uncached path repeat? |
+| Cache access | How much does `ClassValue.get` cost in the real workload? |
+| Invocation | Do `Method.invoke`, `MethodHandle.invokeExact`, or direct calls differ after warmup? |
+| Lifecycle | How many classes/loaders stay retained after repeated plugin loads? |
 
-Có trường hợp một cấu trúc không cache đủ nhanh vì số class nhỏ và lookup hiếm. Có trường hợp dữ liệu truy cập động liên tục thì cache rất hữu ích. Tối ưu hóa dựa trên profiling và benchmark đại diện, tránh suy từ tên API.
+In some scenarios, an uncached structure is fast enough when class counts are small and lookups are rare. In dynamic high-throughput scenarios, caching pays off substantially. Optimize based on profiling and representative benchmarks rather than API names alone.
 
-## 7. Concurrency: computeValue có thể chạy nhiều lần
+## 7. Concurrency: `computeValue` can run multiple times
 
-Một hiểu nhầm phổ biến là `computeValue` luôn chạy đúng một lần cho mỗi `Class`. Javadoc hiện hành nói rõ: khi nhiều thread tranh chấp, **có thể có nhiều lần `computeValue`**, nhưng chỉ một giá trị được gắn cho association ở một thời điểm và được `get` trả về theo quy tắc của API.
+A common misconception is that `computeValue` runs strictly once per `Class`. Current Javadoc explicitly states that when multiple threads race, **`computeValue` may be called multiple times**, though only one value is installed for the association at a time and returned consistently by `get` per API rules.
 
 ```text
 Thread A                         Thread B
@@ -255,23 +255,23 @@ computeValue(A)                computeValue(B)
    +--------- race to associate ----+
                          |
                          v
-              Một giá trị được gắn
+               One value installed
                          |
                          v
-           Các get nhận association
+           get calls receive association
 ```
 
-Do đó `computeValue` nên:
+Accordingly, `computeValue` should:
 
-- Không có side effect không thể lặp lại.
-- Không gửi email, thực hiện thanh toán hoặc đăng ký tài nguyên ngoài JVM.
-- Không tạo worker thread, socket hoặc file handle cần lifecycle riêng nếu không có cách dọn kết quả thua cuộc.
-- Ưu tiên tính metadata thuần, immutable và an toàn khi thực hiện lại.
-- Tránh dựa vào bộ đếm chính xác “mỗi lớp đúng một lần”.
+- Have no non-idempotent side effects.
+- Never send emails, process payments, or register external JVM-external resources.
+- Avoid creating worker threads, sockets, or file handles requiring separate cleanup if losing computations have no teardown.
+- Prefer computing pure, immutable metadata safe to re-execute.
+- Avoid relying on exact "once per class" counters.
 
-`ClassValue` đồng bộ việc **gắn association**, không bảo đảm `computeValue` của bạn là một critical section chạy duy nhất.
+`ClassValue` synchronizes **installing the association**, not making your `computeValue` a single-execution critical section.
 
-### 7.1. Ví dụ test điều đúng, tránh đếm sai
+### 7.1. Testing the right invariant, avoiding bad counters
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -305,11 +305,11 @@ class ClassValueTest {
 }
 ```
 
-Test này chạy tuần tự để xác minh cached identity và invalidation. Nếu kiểm tra dưới concurrency, không assert `attempts == 1`: nhiều thread có thể cùng gọi `computeValue`. Hãy assert kết quả được trả tương thích với association và không có lỗi logic khi `remove` xen vào.
+This test runs sequentially to verify cached identity and invalidation. When testing under concurrency, do not assert `attempts == 1`: multiple threads can invoke `computeValue`. Assert that returned values match a consistent association and that interleaving `remove` causes no logical errors.
 
-## 8. Ngoại lệ trong computeValue không được cache
+## 8. Exceptions in `computeValue` are not cached
 
-Nếu `computeValue` ném exception, lần `get` khởi phát có thể ném exception đó; không có giá trị thành công nào được gắn chỉ nhờ invocation bị lỗi. Lần `get` sau có thể thử tính lại.
+If `computeValue` throws an exception, the triggering `get` call throws it; no successful value is installed by a failed invocation. Subsequent `get` calls may retry computation.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -327,95 +327,95 @@ ClassValue<String> cache = new ClassValue<>() {
 };
 ```
 
-Nếu chạy tuần tự: lần gọi đầu tiên có thể nhận `IllegalStateException`, lần sau tính và gắn tên class. Khi có race hoặc remove, hãy theo quy tắc chi tiết của Javadoc thay vì giả định thứ tự tuyến tính đơn giản giữa mọi lời gọi.
+When run sequentially: the first call throws `IllegalStateException`, while the next call computes and installs the class name. Under races or `remove`, follow the exact Javadoc ordering rules rather than assuming simple linear sequencing across all calls.
 
-Đối với lỗi thiếu member mang tính ổn định, dùng giá trị như `Optional.empty()` hoặc record kết quả. Đối với lỗi tạm thời, cân nhắc để nó lan ra caller hoặc lập chính sách retry ở tầng bên ngoài.
+For stable missing-member cases, store a value like `Optional.empty()` or a result record. For transient failures, let the exception propagate or handle retries in an outer layer.
 
-Không cache vĩnh viễn một exception chứa context plugin nếu hệ thống cần đổi cấu hình rồi chạy lại; đó có thể trở thành lỗi stale metadata và giữ thêm object không cần thiết.
+Never permanently cache an exception holding plugin context if the system needs to reconfigure and retry; that produces stale errors and pins extra objects unnecessarily.
 
-## 9. remove(Class) và ý nghĩa invalidation
+## 9. `remove(Class)` and what invalidation means
 
-`remove(type)` loại bỏ association của một `Class` đối với đúng instance `ClassValue` đó.
+`remove(type)` removes the association of one `Class` for that specific `ClassValue` instance.
 
 ```java
 Class<?> type = Customer.class;
 
-NameReader.readName(new Customer()); // Tạo hoặc dùng metadata
-NameReader.invalidate(type);          // Xóa association hiện hành
-NameReader.readName(new Customer()); // Có thể tính lại metadata
+NameReader.readName(new Customer()); // Creates or reuses metadata
+NameReader.invalidate(type);          // Clears current association
+NameReader.readName(new Customer()); // May recompute metadata
 ```
 
-Theo Javadoc, `remove` còn vô hiệu hóa những tính toán không còn hợp lệ theo thứ tự concurrency của `get` và `computeValue`. Nhưng lưu ý:
+Per Javadoc, `remove` also invalidates concurrent stale computations according to the concurrency ordering of `get` and `computeValue`. Note, however:
 
-- `remove` không xóa mọi class trong cache.
-- Không có API mặc định `clearAll()` để duyệt từng class.
-- `remove` không đóng tài nguyên mà value từng giữ.
-- `remove` không buộc JVM unload class.
-- Thread đã nhận `Method` hoặc metadata cũ vẫn có thể giữ và sử dụng chúng; `remove` chỉ tác động association trong ClassValue.
+- `remove` does not clear every class in the cache.
+- There is no built-in `clearAll()` API to iterate over all classes.
+- `remove` does not close resources held by the value.
+- `remove` does not force the JVM to unload the class.
+- Threads already holding an earlier `Method` or metadata instance can continue using it; `remove` affects only the association inside `ClassValue`.
 
-Thiết kế cache nên có một chính sách invalidation đơn giản: khi schema/config/version liên quan đến class thật sự đổi, gọi `remove(type)` hoặc thay instance cache do component sở hữu. Đối với metadata bất biến theo class, có thể không cần invalidation trong hoạt động thông thường.
+Cache designs should adopt a simple invalidation policy: when schemas, configs, or versions tied to a class genuinely change, call `remove(type)` or replace a component-owned cache instance. For class-invariant metadata, invalidation is normally unnecessary during regular operation.
 
-### 9.1. Không gọi remove() để “xả” mọi class khi plugin đóng
+### 9.1. Do not call `remove()` just to "flush" every class on plugin shutdown
 
-Nếu thư viện không giữ registry mạnh các class plugin, không cần giữ một danh sách `Class<?>` chỉ để gọi `remove()` khi unload; danh sách đó tự nó có thể giữ class loader.
+If the library does not keep a strong registry of plugin classes, do not maintain a separate `Class<?>` list solely to call `remove()` upon unload; that list itself can keep the class loader alive.
 
-Khi plugin bị tháo, giải phóng các reference do ứng dụng/plugin sở hữu. ClassValue cho phép metadata gắn với class đi theo vòng đời của class, trong khi các reference bên ngoài vẫn cần được xử lý đúng.
+When a plugin shuts down, release references owned by the application/plugin. `ClassValue` lets per-class metadata follow the class lifecycle, while external references still need proper cleanup.
 
-## 10. Tại sao ClassValue giúp quản lý vòng đời class loader?
+## 10. Why does `ClassValue` help manage class loader lifecycles?
 
-Điểm khác biệt kiến trúc là nơi một association được quản lý. Với map tĩnh, thư viện tạo một tập strong keys cần tự thu gom. Với `ClassValue`, association được gắn theo `Class` bởi runtime.
+The architectural difference lies in where the association is stored. With a static map, the library maintains a strong-keyed set that must be manually cleaned. With `ClassValue`, the association is attached per `Class` by the runtime.
 
 ```text
-Cách dễ giữ loader:
-  Static map -> Class plugin -> defining loader
-             -> Method plugin -> Class plugin
+Pattern that easily pins the loader:
+  Static map -> plugin Class -> defining loader
+             -> plugin Method -> plugin Class
 
-Cách dùng ClassValue:
-  Static ClassValue (một instance dùng chung)
+Pattern using ClassValue:
+  Static ClassValue (single shared instance)
        |
-       +-- get(Class plugin) -> giá trị gắn với Class plugin
+       +-- get(plugin Class) -> value associated with plugin Class
 
-Thư viện không giữ một Map<Class plugin, ...> mạnh để liệt kê class.
+The library holds no strong Map<plugin Class, ...> enumerating classes.
 ```
 
-Điều này làm `ClassValue` phù hợp để cache metadata theo class trong thư viện có tuổi thọ dài. Tuy nhiên, nó **không phải bảo đảm tuyệt đối chống mọi leak**:
+This makes `ClassValue` well suited for caching per-class metadata in long-lived libraries. Nevertheless, it is **not an absolute guarantee against all leaks**:
 
-- Nếu code đưa `Method`, `Class<?>`, `MethodHandle`, metadata hoặc instance plugin vào một global collection khác, loader vẫn có thể bị giữ.
-- Nếu plugin đăng ký listener, shutdown hook, thread, executor, `ThreadLocal` hoặc context class loader nhưng không giải phóng, vẫn có đường tham chiếu khác.
-- Nếu metadata của một class giữ các đối tượng cần close, cơ chế association không tự gọi close khi class trở nên unreachable.
-- Nếu callback từ thư viện sang plugin vẫn được giữ sau unload, cache reflection đúng cũng không cứu được vòng đời.
+- If code places `Method`, `Class<?>`, `MethodHandle`, metadata, or plugin instances into another global collection, the loader can still be retained.
+- If a plugin registers listeners, shutdown hooks, threads, executors, `ThreadLocal`s, or a thread context class loader without cleanup, other reference paths remain.
+- If per-class metadata holds closeable resources, the association mechanism does not automatically close them when the class becomes unreachable.
+- If a library keeps callbacks pointing back to the plugin after unload, a proper reflection cache alone cannot save the lifecycle.
 
-ClassValue giải quyết lớp vấn đề *strong-key registry theo Class*; ứng dụng vẫn phải đánh giá toàn bộ đồ thị tham chiếu.
+`ClassValue` solves the *strong-keyed per-`Class` registry* problem; applications must still audit the full reference graph.
 
-## 11. So sánh các cấu trúc cache khi thư viện hỗ trợ plugin
+## 11. Comparing cache structures in plugin-capable libraries
 
-| Cấu trúc | Lợi ích | Cần chú ý về vòng đời |
+| Structure | Benefits | Lifecycle caveats |
 | --- | --- | --- |
-| `ConcurrentHashMap<Class<?>, Metadata>` tĩnh | Dễ enumerate và quản lý bằng tay | Strong key/value có thể pin class loader |
-| `WeakHashMap<Class<?>, Metadata>` | Key yếu | Value có thể giữ lại key gián tiếp; đồng bộ/concurrency do caller |
-| `ClassValue<Metadata>` | Lazy per-Class, concurrency của association do JDK xử lý | Không có enumerate/clear-all; value không tự close tài nguyên |
-| Map thuộc từng plugin/loader | Rõ owner và lifecycle | Phải xóa/dọn map khi plugin stop; tránh owner rò vào toàn cục |
-| Không cache | Đơn giản và ít trạng thái | Chi phí lookup lặp lại nếu dùng nhiều |
+| Static `ConcurrentHashMap<Class<?>, Metadata>` | Easy to enumerate and manage manually | Strong keys/values can pin class loaders |
+| `WeakHashMap<Class<?>, Metadata>` | Weak keys | Values can still retain keys indirectly; synchronization/concurrency left to caller |
+| `ClassValue<Metadata>` | Lazy per-`Class`, association concurrency handled by JDK | No enumerate/clear-all; values do not auto-close resources |
+| Per-plugin/loader map | Clear ownership and lifecycle | Must clear/drop map on plugin stop; avoid leaking owner globally |
+| No cache | Simple and stateless | Repeated lookup cost if invoked frequently |
 
-Không có một lựa chọn đúng cho mọi workload. Với metadata bất biến và xác định hoàn toàn từ `Class<?>`, `ClassValue` thường là lựa chọn phù hợp để xem xét trước. Nếu cache có policy LRU, TTL, quota hoặc cần enumerate, có thể dùng một cơ chế khác nhưng phải thiết kế ownership/cleanup rõ ràng.
+No single choice fits every workload. For immutable metadata derived strictly from `Class<?>`, `ClassValue` is typically the first option to evaluate. If a cache needs LRU, TTL, quotas, or enumeration, another structure may fit better, provided ownership and cleanup are explicit.
 
-### 11.1. WeakHashMap không tự động giải quyết mọi vòng tham chiếu
+### 11.1. `WeakHashMap` does not automatically break reference cycles
 
-Một bẫy điển hình:
+A classic trap:
 
 ```java
 Map<Class<?>, Method> weakMap = new WeakHashMap<>();
 ```
 
-Key là weak reference nhưng value là strong reference. Một `Method` có thể trỏ đến declaring class (và các kiểu trong signature), khiến key vẫn reachable qua value trong map. Vì vậy, chỉ chuyển key từ strong sang weak không nhất thiết phá chu trình giữ loader.
+Keys are weak references, yet values are strong references. A `Method` points back to its declaring class (and parameter/return types), keeping the key reachable via the map value. Therefore, switching keys from strong to weak does not necessarily break the cycle pinning the loader.
 
-`WeakHashMap` cũng không tự đồng bộ; không dùng trực tiếp làm cache concurrent khi có nhiều thread mà không thiết kế đồng bộ hoặc cấu trúc thích hợp.
+`WeakHashMap` is also not thread-safe; never use it directly as a concurrent cache across threads without proper synchronization or concurrent alternatives.
 
-## 12. Độ lớn của metadata theo Class vẫn cần được kiểm soát
+## 12. Per-`Class` metadata size still needs control
 
-`ClassValue` tránh global strong map keys, nhưng không giải quyết mọi vấn đề về kích thước value.
+`ClassValue` avoids global strong-keyed maps, yet does not solve unbounded value size.
 
-Ví dụ một value chứa:
+For example, a value storing:
 
 ```java
 import java.lang.reflect.Method;
@@ -429,23 +429,23 @@ ClassValue<List<Method>> ALL_DECLARED = new ClassValue<>() {
 };
 ```
 
-Đây là minh họa cho một **cache rộng**; nó giữ tất cả method được khai báo ở từng class đã truy cập. Trong thư viện chỉ gọi một vài accessor, cache theo method cần dùng (như `NameReader`) thường tiết kiệm hơn.
+illustrates a **broad cache**; it retains every declared method on every accessed class. In a library invoking only one or two accessors, caching only the needed method (like `NameReader`) is much leaner.
 
-Nếu thư viện tạo nhiều signature key động hoặc giữ toàn bộ metadata không cần thiết cho mỗi class, heap vẫn tăng theo số class đang sống. Đó có thể là tiêu thụ bộ nhớ hợp lệ nhưng cao; nếu class loader không unload, cache cũng tiếp tục sống cùng class.
+If a library builds many dynamic signature keys or caches unnecessary metadata for every class, heap still grows with live classes. That usage may be legitimate yet substantial; as long as class loaders stay loaded, cached metadata lives with those classes.
 
-Những nguyên tắc hợp lý:
+Sound guidelines:
 
-- Chỉ cache member đang được dùng thật.
-- Cân nhắc metadata immutable khi compute một lần.
-- Dùng key thể hiện **signature đầy đủ** nếu có overload; chỉ tên method không đủ.
-- Không cache object instance của plugin khi cache chỉ cần `Method`/schema.
-- Nếu value chứa map mutable, dùng cấu trúc concurrent phù hợp hoặc đồng bộ.
-- Không chạy công việc nặng không cần thiết trong `computeValue`.
-- Không quên invalidation khi metadata phụ thuộc cấu hình ngoài class.
+- Cache only members that are actually used.
+- Prefer immutable metadata when computed once.
+- Key on the **full signature** when overloads exist; method name alone is insufficient.
+- Do not cache plugin object instances when only `Method`/schema metadata is needed.
+- If a value contains a mutable map, use an appropriate concurrent structure or synchronization.
+- Avoid unnecessary heavy work inside `computeValue`.
+- Remember invalidation if metadata depends on external configuration outside the class.
 
-## 13. Cache MethodHandle theo ClassValue
+## 13. Caching `MethodHandle` with `ClassValue`
 
-Nếu thư viện chủ động dùng `MethodHandle`, vẫn có thể cache theo class. Ví dụ công khai `String name()`:
+If a library deliberately uses `MethodHandle`, it can still cache per class. Example for public `String name()`:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -494,29 +494,29 @@ public final class FastNameReader {
 }
 ```
 
-`publicLookup()` tuân theo khả năng truy cập public và quy tắc module. `findVirtual` tìm method instance có đúng `MethodType` yêu cầu. Đoạn code chuyển handle từ receiver type cụ thể thành `(Object)String` bằng `asType`, sau đó `invokeExact` với kiểu đã thống nhất.
+`publicLookup()` obeys public accessibility and module rules. `findVirtual` finds an instance method matching the requested `MethodType`. The snippet adapts the concrete receiver type to `(Object)String` via `asType`, then calls `invokeExact` with that unified signature.
 
-Với method có chữ ký khác hoặc generic adapter phức tạp, cần điều chỉnh `MethodType`. Sai signature ở điểm invoke có thể gây `WrongMethodTypeException`.
+For methods with other signatures or complex generic adapters, adjust `MethodType` accordingly. A call-site signature mismatch throws `WrongMethodTypeException`.
 
-Quan trọng: method handle được tạo từ một lookup có quyền phù hợp là một capability. Nếu cache handle tới member non-public, không xuất handle đó cho code không đáng tin. Một cache nội bộ nên giữ metadata và handle theo phạm vi truy cập của thư viện.
+Crucially, a method handle produced from a privileged lookup acts as a capability. If caching handles to non-public members, never expose those handles to untrusted code. Internal caches should confine metadata and handles to the library's own access scope.
 
-### 13.1. Phân biệt API và chiến lược tối ưu hóa
+### 13.1. Distinguishing APIs and optimization strategies
 
-`MethodHandle` có thể có đường invocation tối ưu khi JIT thấy handle và kiểu ổn định. Một handle lấy từ cache động qua `ClassValue.get` không mặc nhiên được JIT xem là hằng tại mọi call site.
+`MethodHandle` can benefit from optimized invocation paths when the JIT sees a stable handle and type. A handle retrieved dynamically from `ClassValue.get` is not automatically treated as a constant at every call site by the JIT.
 
-Do đó, không khẳng định MethodHandle luôn nhanh hơn Method.invoke, hoặc ClassValue luôn nhanh hơn ConcurrentHashMap trong mọi workload. Hãy benchmark sau warmup với chuỗi class, tỷ lệ hit/miss và cách dispatch thực tế.
+Therefore, never claim `MethodHandle` is always faster than `Method.invoke`, or `ClassValue` is always faster than `ConcurrentHashMap` across all workloads. Benchmark after warmup using realistic class chains, hit/miss ratios, and actual dispatch shapes.
 
-## 14. Reflection và ranh giới truy cập của module
+## 14. Reflection and module access boundaries
 
-Cache không được phép làm thay đổi hợp đồng truy cập. Trên JDK hiện đại, strong encapsulation của JPMS có ý nghĩa đối với thư viện reflection:
+Caching must never alter access contracts. On modern JDKs, JPMS strong encapsulation carries clear implications for reflection libraries:
 
-- `getMethod` thường dùng để tìm method public; việc invoke còn phải thỏa điều kiện truy cập của declaring type và module.
-- `getDeclaredMethod` có thể tìm method private nhưng không tự cấp quyền invoke.
-- `setAccessible(true)` không luôn thành công khi module chứa class không mở package phù hợp.
-- `trySetAccessible()` trả kết quả cho biết có thể bật suppression theo quy tắc API.
-- `MethodHandles.privateLookupIn` cũng phải đáp ứng các điều kiện module và quyền lookup được quy định.
+- `getMethod` is commonly used to find public methods; invoking still requires the declaring type and module to be accessible.
+- `getDeclaredMethod` can find private methods without granting permission to invoke them.
+- `setAccessible(true)` will fail if the class's module has not opened the package appropriately.
+- `trySetAccessible()` reports whether suppression can be enabled under API rules.
+- `MethodHandles.privateLookupIn` likewise requires the specified module and lookup permissions.
 
-Nếu muốn đọc private member để serialization hoặc dependency injection, hãy công bố yêu cầu `opens` một cách rõ ràng trong module của ứng dụng:
+If you need private member access for serialization or dependency injection, declare `opens` explicitly in the application module:
 
 ```java
 module com.example.domain {
@@ -524,48 +524,48 @@ module com.example.domain {
 }
 ```
 
-Ví dụ này giả định framework là một named module được nhận diện đúng. Không dùng `--add-opens` như mặc định cho thư viện chỉ vì cache không tìm được private member; quyền truy cập phải là quyết định tích hợp có chủ đích.
+This example assumes the framework is a properly identified named module. Do not treat `--add-opens` as a default requirement for a library simply because a cache failed to access private members; access grants should be deliberate integration decisions.
 
-Một cache nên phân biệt “member không tồn tại” với “member tồn tại nhưng không được phép truy cập”. Cố gắng dùng cache để giữ handle không hợp lệ không giải quyết được vấn đề module.
+A cache should distinguish "member does not exist" from "member exists but access is denied." Caching an inaccessible handle does not resolve module restrictions.
 
-## 15. Vòng đời plugin và trách nhiệm dọn tài nguyên
+## 15. Plugin lifecycle and resource cleanup responsibilities
 
-Một chu kỳ plugin thường có dạng:
+A typical plugin lifecycle looks like:
 
 ```text
 LOAD
   |
-  +-- tạo loader mới
-  +-- nạp class
-  +-- phản chiếu metadata -> ClassValue
-  +-- xử lý request
+  +-- create new loader
+  +-- load classes
+  +-- reflect metadata -> ClassValue
+  +-- serve requests
   |
 STOP / UNDEPLOY
   |
-  +-- dừng task, scheduler, thread và executor của plugin
-  +-- hủy đăng ký callback/listener/provider
-  +-- xóa reference từ registry toàn cục
-  +-- dọn ThreadLocal, TCCL và tài nguyên
-  +-- close URLClassLoader nếu framework sở hữu loader đó
+  +-- stop plugin tasks, schedulers, threads, and executors
+  +-- unregister callbacks/listeners/providers
+  +-- remove references from global registries
+  +-- clear ThreadLocals, TCCL, and resources
+  +-- close URLClassLoader if owned by framework
   |
   v
-Loader có thể trở nên unreachable
+Loader can become unreachable
   |
   v
-GC có thể thu hồi loader và class tương ứng
+GC can collect loader and its classes
 ```
 
-TCCL ở đây là **thread context class loader**. Một worker thread sống lâu giữ TCCL trỏ tới plugin loader cũng có thể giữ toàn bộ plugin. Khi thiết kế executor dùng chung, cần khôi phục TCCL sau khi chạy nhiệm vụ hoặc bảo đảm thread không giữ loader đã dừng.
+TCCL stands for **thread context class loader**. A long-lived worker thread whose TCCL still points to a plugin loader can pin the entire plugin. In shared executors, restore TCCL after running tasks or ensure threads never retain stopped loaders.
 
-Không gọi `System.gc()` làm bước cleanup chính. GC là quyết định của JVM; tính đúng đắn của plugin lifecycle cần đến từ việc dọn reference và resource.
+Do not rely on `System.gc()` as a primary cleanup step. GC timing is the JVM's decision; lifecycle correctness comes from clearing references and closing resources.
 
-Nếu metadata ClassValue chứa dữ liệu native, file handle hoặc callback, đặt chúng trong component có lifecycle cụ thể để đóng khi plugin stop. `ClassValue.remove` không phải công cụ quản lý tài nguyên tổng quát.
+If `ClassValue` metadata holds native handles, file handles, or callbacks, place them in a lifecycle-managed component closed on plugin shutdown. `ClassValue.remove` is not a general-purpose resource manager.
 
-## 16. Kiểm thử danh tính với hai class loader
+## 16. Testing identity across two class loaders
 
-Một test quan trọng là nạp **cùng một binary name** qua hai loader thực sự khác nhau rồi kiểm tra ClassValue không trộn metadata.
+An essential test loads **the same binary name** through two genuinely distinct loaders and verifies `ClassValue` never mixes metadata.
 
-Giả sử `pluginJar` là đường dẫn tới JAR chứa `com.example.plugin.Widget`, và class đó không được parent loader nạp trước. Mỗi `URLClassLoader` mới có parent là platform class loader:
+Suppose `pluginJar` points to a JAR containing `com.example.plugin.Widget`, and that class is not already loaded by the parent loader. Each new `URLClassLoader` uses the platform class loader as its parent:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -609,38 +609,38 @@ class ClassLoaderIdentityTest {
 }
 ```
 
-Test này **xác minh isolation giữa loader**, không xác minh rằng GC đã unload lớp. Với test tự động, chuẩn bị JAR fixture trước bằng build test; không để test phụ thuộc JAR ngẫu nhiên trong máy developer.
+This test **verifies loader isolation**, not that GC unloaded the classes. For automated tests, build the fixture JAR during test setup; avoid relying on ad-hoc JARs on a developer's machine.
 
-Lưu ý parent-first delegation: nếu parent đã định nghĩa chính lớp plugin, hai `loadClass` có thể trả về cùng Class từ parent. Test phải cấu hình hierarchy rõ ràng và xác nhận class thực tế được định nghĩa bởi loader mong đợi.
+Watch out for parent-first delegation: if a parent loader already defines the plugin class, both `loadClass` calls return the same parent `Class`. Configure class-loader hierarchy clearly and verify each class is defined by its intended loader.
 
-## 17. Kiểm thử cạnh tranh get/computeValue
+## 17. Testing `get`/`computeValue` contention
 
-Đối với thư viện có nhiều thread, tạo test race để khẳng định cache trả association nhất quán nhưng không áp đặt số lần `computeValue`.
+For multi-threaded libraries, write a race test verifying the cache returns consistent associations without asserting an exact invocation count for `computeValue`.
 
-Ý tưởng test:
+Test outline:
 
-1. Khởi tạo `ClassValue<Object>` có `computeValue` tăng `AtomicInteger`.
-2. Dùng nhiều thread đồng thời gọi `get(Sample.class)` sau cùng một barrier.
-3. Thu các object được trả về; xác nhận chúng là cùng giá trị đã gắn nếu không có `remove`.
-4. Xác nhận `computeValue` được gọi ít nhất một lần; không assert đúng một lần.
-5. Chạy test riêng để xen `remove` với `get` và chỉ assert các hợp đồng mà Javadoc bảo đảm.
+1. Create a `ClassValue<Object>` whose `computeValue` increments an `AtomicInteger`.
+2. Release multiple threads simultaneously after a barrier to call `get(Sample.class)`.
+3. Collect returned objects; verify they are the exact same associated instance when no `remove` occurs.
+4. Verify `computeValue` ran at least once; do not assert strictly once.
+5. Run a separate test interleaving `remove` with `get`, asserting only guarantees documented in the Javadoc.
 
-Không đặt side effect ngoài JVM trong `computeValue` chỉ để đếm lần gọi. Test nên sử dụng đối tượng thuần được tạo mới.
+Avoid external side effects inside `computeValue` merely to count calls. Tests should allocate pure fresh objects.
 
-`ClassValue` cũng cho phép `computeValue` gián tiếp gây class loading; cần tránh recursion vô hạn khi cache A trong quá trình tính lại gọi A trên cùng class. Javadoc mô tả tương tác reentrant `get`/`remove`, nhưng application code vẫn phải thiết kế tránh vòng lặp không kết thúc.
+`ClassValue` also allows `computeValue` to trigger class loading indirectly; avoid infinite recursion where cache A reentrantly triggers cache A on the same class during computation. While Javadoc describes reentrant `get`/`remove` interactions, application code must still avoid non-terminating cycles.
 
-## 18. Kiểm tra class unloading mà không dựa vào GC đúng thời điểm
+## 18. Testing class unloading without depending on deterministic GC timing
 
-Class unloading không phải API đồng bộ kiểu `close()`. Vì vậy test dạng “gọi `System.gc()` một lần rồi assert loader đã bị thu hồi ngay” dễ flaky.
+Class unloading is not a synchronous API like `close()`. Tests that "call `System.gc()` once and assert the loader was collected immediately" tend to be flaky.
 
-Một chiến lược kiểm chứng tốt hơn:
+A stronger verification strategy:
 
-- **Unit test quyết định:** xác nhận cache phân biệt Class theo loader, trả giá trị đúng, invalidation chính xác.
-- **Integration test lifecycle:** tạo plugin loader, khởi tạo cache, stop plugin, xóa toàn bộ strong references mà ứng dụng sở hữu.
-- **Diagnostic test dài hơn:** dùng `WeakReference<ClassLoader>` và `ReferenceQueue<ClassLoader>` để quan sát khả năng thu hồi, nhưng không coi thời hạn GC là hợp đồng Java SE.
-- **Theo dõi production/test soak:** quan sát class-loader count, class unload và metaspace sau nhiều vòng redeploy.
+- **Deterministic unit tests:** confirm the cache isolates `Class` instances per loader, returns expected metadata, and invalidates accurately.
+- **Lifecycle integration tests:** create a plugin loader, populate the cache, stop the plugin, and drop all application-owned strong references.
+- **Longer diagnostic tests:** use `WeakReference<ClassLoader>` and `ReferenceQueue<ClassLoader>` to observe collectibility without treating GC timing as a Java SE guarantee.
+- **Production/soak monitoring:** track class-loader counts, unloaded classes, and metaspace across many redeploy cycles.
 
-Ví dụ helper chỉ giữ weak reference sau khi đóng loader:
+Example helper keeping only a weak reference after closing the loader:
 
 ```java
 import java.lang.ref.WeakReference;
@@ -654,19 +654,19 @@ static WeakReference<ClassLoader> loadOnce(
         Class<?> type = Class.forName(
                 "com.example.plugin.Widget", false, loader);
 
-        cache.get(type); // Thực sự khởi tạo association của cache được kiểm tra.
+        cache.get(type); // Actually populates the cache association under test.
         return new WeakReference<>(loader);
     }
 }
 ```
 
-Caller truyền vào một `ClassValue<?>` có `computeValue` tính metadata reflection thực tế; helper gọi `get(type)` để khởi tạo cache trước khi kết thúc vòng load. Sau khi helper trả về, tránh lưu `type`, `Method`, object plugin hoặc loader vào biến/static khác.
+The caller passes a `ClassValue<?>` whose `computeValue` computes real reflection metadata; the helper calls `get(type)` to initialize the cache before finishing the load cycle. Once the helper returns, avoid storing `type`, `Method`, plugin instances, or the loader in variables or static fields.
 
-`weakReference.get() == null` nếu xảy ra là một quan sát; `weakReference.get() != null` tại một thời điểm không tự chứng minh leak. Cần kết hợp heap dump và reference path để xác định ai đang giữ object.
+Observing `weakReference.get() == null` is a positive signal; `weakReference.get() != null` at a single instant does not by itself prove a leak. Inspect heap dumps and reference paths to identify what is retaining the object.
 
-## 19. Công cụ quan sát class loader và metaspace
+## 19. Tools for observing class loaders and metaspace
 
-Có thể dùng `jcmd` để kiểm tra JVM đang chạy:
+Use `jcmd` to inspect a running JVM:
 
 ```bash
 jcmd <pid> VM.classloader_stats
@@ -674,77 +674,76 @@ jcmd <pid> VM.classloaders
 jcmd <pid> GC.class_histogram
 ```
 
-`VM.classloader_stats` in thống kê các class loader và số lớp đang nạp. `VM.classloaders` hiển thị hierarchy. Class histogram giúp xem các đối tượng còn tồn tại; tùy JVM và tham số, việc thu thập có thể tốn thời gian hoặc gây ảnh hưởng nên chạy ở môi trường phù hợp.
+`VM.classloader_stats` prints statistics on class loaders and loaded class counts. `VM.classloaders` displays the loader hierarchy. Class histograms inspect live instances; depending on the JVM and flags, collection can take time or pause threads, so run in appropriate environments.
 
-Java Flight Recorder (JFR) hỗ trợ quan sát sự kiện class loading/unloading khi các event tương ứng được bật. Kết hợp JFR, JDK Mission Control và heap dump để nhìn xu hướng thay vì suy từ một snapshot.
+Java Flight Recorder (JFR) captures class loading/unloading events when the corresponding events are enabled. Combine JFR, JDK Mission Control, and heap dumps to inspect trends rather than judging from one snapshot.
 
-Các dấu hiệu cần điều tra:
+Signs worth investigating:
 
-- Số plugin loader tăng sau mỗi lần redeploy.
-- Metaspace tăng theo thời gian và không giảm dù plugin đã stop.
-- Heap dump cho thấy strong path từ static cache của thư viện đến Class/Method/MethodHandle plugin.
-- Thread giữ TCCL trỏ về loader đã stop.
-- Thư viện đang giữ callback, annotation proxy hoặc instance plugin trong global registry.
+- Plugin loader count grows after every redeploy.
+- Metaspace grows steadily over time without dropping after plugins stop.
+- Heap dumps reveal strong paths from a library's static cache to plugin `Class`/`Method`/`MethodHandle` objects.
+- Threads retain a TCCL pointing to stopped loaders.
+- Libraries retain callbacks, annotation proxies, or plugin instances in global registries.
 
-`ClassValue` có thể loại bỏ một đường giữ loader nhưng không chữa được các đường giữ khác.
+`ClassValue` eliminates one loader-retention path, yet cannot fix unrelated retention paths.
 
-## 20. Benchmark cache reflection đúng cách
+## 20. Benchmarking reflection caches properly
 
-Đối với hiệu năng, tránh dùng `System.nanoTime()` trong một vòng lặp ngắn làm kết luận về cache. Dùng JMH hoặc harness phù hợp, tách các pha:
+For performance, avoid drawing conclusions about caching from `System.nanoTime()` in a short loop. Use JMH or an appropriate harness, separating phases:
 
-- Lookup cold cache, tính metadata lần đầu.
-- Cache hit sau warmup.
-- Repeated `Method.invoke` với handle đã chuẩn bị.
-- Repeated `MethodHandle.invokeExact` với signature ổn định.
-- Workload nhiều class/loader, bao gồm class churn.
-- Memory và tỷ lệ thu hồi sau chu kỳ load/unload.
+- Cold-cache lookup and initial metadata computation.
+- Cache hit after warmup.
+- Repeated `Method.invoke` with a prepared handle.
+- Repeated `MethodHandle.invokeExact` with a stable signature.
+- Multi-class/multi-loader workloads, including class churn.
+- Memory footprint and reclamation rate across load/unload cycles.
 
-Ghi rõ JDK vendor/version, JVM arguments, số thread, fork, warmup, GC và tỷ lệ cache hit/miss. Đừng để benchmark vô tình đo việc tạo class, disk I/O hoặc log thay vì đo cache.
+Record JDK vendor/version, JVM arguments, thread count, forks, warmup, GC, and cache hit/miss ratios. Never let a benchmark accidentally measure class generation, disk I/O, or logging instead of cache overhead.
 
-JEP 416 cho phép phần triển khai reflection hưởng lợi từ cơ chế method handles, nhưng không tạo cam kết rằng mọi trường hợp sẽ nhanh hơn theo cùng một hệ số. Quyết định giữ cache nên dựa vào kết quả trên JDK và workload mục tiêu.
+JEP 416 allows core reflection's implementation to benefit from method handles, without promising every case speeds up by the same factor. Keep or refine caches based on measurements on your target JDK and workload.
 
-## 21. Checklist thiết kế cache reflection cho thư viện
+## 21. Reflection cache design checklist for libraries
 
-- [ ] Khóa cache phân biệt danh tính `Class`, không chỉ dựa vào `getName()`.
-- [ ] Cache dùng chung không giữ `Map<Class<?>, ...>` tĩnh nếu không có kế hoạch cleanup.
-- [ ] Xem xét `ClassValue` cho metadata xác định theo `Class`.
-- [ ] `computeValue` thuần/idempotent, chịu được việc chạy nhiều lần khi race.
-- [ ] Negative lookup chỉ cache các trường hợp thực sự ổn định.
-- [ ] Exception về quyền truy cập được phân biệt với “không tìm thấy member”.
-- [ ] Không tự bật `setAccessible(true)` nếu chưa có yêu cầu và quyền truy cập hợp lệ.
-- [ ] Kiểm tra public/exported module hoặc thiết kế `opens` rõ ràng khi cần private access.
-- [ ] Có chính sách `remove(type)` khi metadata phụ thuộc trạng thái thay đổi.
-- [ ] Value không giữ file handle, thread hoặc callback không có lifecycle rõ ràng.
-- [ ] Tránh global registry giữ Method/MethodHandle/Class của plugin.
-- [ ] Khi plugin stop, dọn listener, thread, executor, TCCL và resource.
-- [ ] Test hai loader khác nhau nạp cùng binary name.
-- [ ] Test concurrent `get` không giả định `computeValue` đúng một lần.
-- [ ] Không assert class unloading diễn ra ngay sau `System.gc()`.
-- [ ] Đo hiệu năng và memory trên workload thực tế.
+- [ ] Cache keys distinguish `Class` identity, not just `getName()`.
+- [ ] Shared caches avoid static `Map<Class<?>, ...>` without a cleanup plan.
+- [ ] Evaluated `ClassValue` for metadata determined by `Class`.
+- [ ] `computeValue` is pure/idempotent and safe if run multiple times under races.
+- [ ] Negative lookups cached only for genuinely stable cases.
+- [ ] Access exceptions distinguished from "member not found."
+- [ ] Avoided enabling `setAccessible(true)` unless required and permitted.
+- [ ] Checked public/exported modules or explicit `opens` when private access is needed.
+- [ ] Provided `remove(type)` policy when metadata depends on mutable external state.
+- [ ] Values hold no file handles, threads, or callbacks without clear lifecycles.
+- [ ] Avoided global registries retaining plugin `Method`/`MethodHandle`/`Class`.
+- [ ] On plugin stop, cleaned up listeners, threads, executors, TCCL, and resources.
+- [ ] Tested two separate loaders defining the same binary name.
+- [ ] Tested concurrent `get` without assuming `computeValue` runs strictly once.
+- [ ] Avoided asserting immediate class unloading right after `System.gc()`.
+- [ ] Measured performance and memory on realistic workloads.
 
-## 22. Những nhận định dễ nhầm
+## 22. Common misconceptions
 
-- **“Hai class cùng tên luôn dùng chung metadata.”** Sai. Defining loader là một phần danh tính type; mỗi Class phải được xử lý riêng.
-- **“ConcurrentHashMap<Class, Method> tĩnh là an toàn vì thread-safe.”** Thread-safe không đồng nghĩa lifecycle-safe; strong keys có thể giữ loader.
-- **“WeakHashMap<Class, Method> luôn tránh leak.”** Không chắc. Value có thể tham chiếu ngược đến Class và giữ key reachable.
-- **“ClassValue đảm bảo computeValue đúng một lần.”** Sai. Dưới race, compute có thể được gọi nhiều lần.
-- **“ClassValue.remove() unload class.”** Sai. Nó xóa association của ClassValue, không ép JVM unload hoặc thu hồi loader.
-- **“ClassValue tự đóng tài nguyên trong value.”** Sai. Cần quản lý lifecycle tài nguyên riêng.
-- **“Nếu dùng ClassValue thì loader không thể leak.”** Sai. Leak vẫn có thể đến từ thread, TCCL, callback hoặc map khác.
-- **“ClassValue có clear-all để xóa mọi lớp.”** Sai. API không cung cấp enumerate/clear-all công khai.
-- **“MethodHandle luôn nhanh hơn reflection.”** Không được bảo đảm. JIT, call site và workload quyết định; JEP 416 cũng thay đổi implementation của core reflection.
-- **“Đổi từ map sang ClassValue là đủ để cache private member.”** Sai. Cache không thay quyền truy cập hoặc ranh giới module.
-- **“Gọi URLClassLoader.close() là unload ngay.”** Sai. Close không bảo đảm loader hay class được GC tức thời.
-- **“Không thấy loader GC sau một lần System.gc() chứng minh leak.”** Sai. GC và class unloading không có deadline do ứng dụng quyết định.
+- **"Two classes with the same name always share metadata."** False. The defining loader is part of type identity; each `Class` must be handled separately.
+- **"A static `ConcurrentHashMap<Class, Method>` is safe because it is thread-safe."** Thread-safe does not mean lifecycle-safe; strong keys can pin loaders.
+- **"`WeakHashMap<Class, Method>` always prevents leaks."** Not guaranteed. Values can refer back to the `Class` and keep keys reachable.
+- **"`ClassValue` guarantees `computeValue` runs strictly once."** False. Under races, `computeValue` can run multiple times.
+- **"`ClassValue.remove()` unloads the class."** False. It clears the `ClassValue` association without forcing the JVM to unload or collect the loader.
+- **"`ClassValue` automatically closes resources in values."** False. Resource lifecycles must be managed separately.
+- **"Using `ClassValue` makes loader leaks impossible."** False. Leaks can still originate from threads, TCCL, callbacks, or other maps.
+- **"`ClassValue` has a clear-all method to wipe all classes."** False. The API provides no public enumeration or clear-all operation.
+- **"`MethodHandle` is always faster than reflection."** Not guaranteed. JIT, call sites, and workloads decide; JEP 416 also changed core reflection's implementation.
+- **"Switching from a map to `ClassValue` is enough to cache private members."** False. Caching does not alter access rights or module boundaries.
+- **"Calling `URLClassLoader.close()` unloads immediately."** False. Closing does not guarantee immediate GC of the loader or classes.
+- **"Seeing the loader survive one `System.gc()` proves a leak."** False. GC and class unloading follow no application-mandated deadline.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official references
 
-- [ClassValue — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassValue.html): contract của `get`, `computeValue`, `remove`, race và reentrant access.
-- [ClassLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): class loader, delegation và quan hệ với Class.
-- [Java Language Specification §12.7 — Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.7): điều kiện class unloading liên quan defining loader.
-- [MethodHandles.Lookup — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access checks và tạo method handles.
-- [Method — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): lookup, invoke và xử lý ngoại lệ reflection.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai core reflection từ Java 18.
-- [The jcmd Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `VM.classloader_stats`, `VM.classloaders` và diagnostic commands.
-- [JDK 18 Release Notes — JEP 416](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): thay đổi implementation reflection ở Java 18 và phạm vi tương thích.
-
+- [ClassValue — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassValue.html): contract for `get`, `computeValue`, `remove`, races, and reentrant access.
+- [ClassLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): class loaders, delegation, and relationship to `Class`.
+- [Java Language Specification §12.7 — Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.7): class unloading conditions tied to defining loaders.
+- [MethodHandles.Lookup — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access checks and creating method handles.
+- [Method — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): lookup, invoke, and reflective exception handling.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): core reflection implementation change in Java 18.
+- [The jcmd Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `VM.classloader_stats`, `VM.classloaders`, and diagnostic commands.
+- [JDK 18 Release Notes — JEP 416](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): reflection implementation changes in Java 18 and compatibility scope.

@@ -1,77 +1,77 @@
-# Đối số dòng lệnh, biến môi trường và mã thoát
+# Command-Line Arguments, Environment Variables, and Exit Codes
 
-## 1. Ba kênh giao tiếp giữa chương trình và môi trường chạy
+## 1. Three Communication Channels Between a Program and Its Runtime Environment
 
-Một chương trình Java dòng lệnh thường nhận dữ liệu từ ba nguồn: đối số được truyền khi khởi chạy, biến môi trường do hệ điều hành hoặc nền tảng triển khai cung cấp, và mã thoát được trả về khi tiến trình kết thúc. Ba cơ chế này có vai trò khác nhau:
+A command-line Java program typically receives data from three sources: arguments passed at launch, environment variables supplied by the operating system or deployment platform, and the exit code returned when the process terminates. These three mechanisms serve different roles:
 
-- **Đối số dòng lệnh** mô tả yêu cầu cụ thể của lần chạy, chẳng hạn định dạng xuất, tệp đầu vào hoặc chế độ thực thi.
-- **Biến môi trường** cung cấp cấu hình gắn với môi trường chạy, chẳng hạn thư mục đầu ra, địa chỉ dịch vụ hoặc tên môi trường.
-- **Mã thoát** cho biết tiến trình hoàn thành thành công hay thất bại để shell, script, CI/CD hoặc tiến trình cha xử lý tiếp.
+- **Command-line arguments** describe the specific request for a single run, such as output format, input file, or execution mode.
+- **Environment variables** provide configuration tied to the runtime environment, such as output directory, service address, or environment name.
+- **Exit codes** indicate whether the process completed successfully or failed so that the shell, script, CI/CD pipeline, or parent process can handle the outcome accordingly.
 
-Luồng dữ liệu tổng quát:
+Overall data flow:
 
 ~~~mermaid
 flowchart TD
-    A[Shell, scheduler hoac process cha] -->|Arguments| B[Java launcher]
-    A -->|Environment| C[Environment cua process]
+    A[Shell, scheduler, or parent process] -->|Arguments| B[Java launcher]
+    A -->|Environment| C[Process environment]
     B --> D[main(String[] args)]
     C --> E[System.getenv]
-    D --> F[Ung dung kiem tra va thuc thi]
+    D --> F[Application validates and executes]
     E --> F
-    F -->|System.exit status hoac ket thuc main| G[Exit status]
-    G --> H[Shell, CI/CD hoac process cha]
+    F -->|System.exit status or main finishes| G[Exit status]
+    G --> H[Shell, CI/CD, or parent process]
 ~~~
 
-Java cung cấp API để đọc những dữ liệu này. Quy ước đặt tên biến môi trường, định dạng đối số và ý nghĩa từng mã thoát là hợp đồng do ứng dụng thiết kế; chúng cần được ghi rõ để người dùng và công cụ tự động gọi chương trình nhất quán.
+Java provides APIs to read these values. Environment variable naming conventions, argument formats, and the meaning of each exit code form a contract designed by the application; they must be clearly documented so users and automated tools invoke the program consistently.
 
-## 2. Nhận và đọc đối số dòng lệnh
+## 2. Receiving and Reading Command-Line Arguments
 
-Với dạng điểm bắt đầu truyền thống, Java launcher gọi phương thức:
+With the traditional entry point, the Java launcher calls the method:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Mỗi phần tử trong mảng **args** là một đối số mà shell chuyển cho chương trình. Mảng rỗng có nghĩa là người dùng không truyền đối số ứng dụng. Các đối số luôn là chuỗi; nếu cần số, boolean, ngày hoặc đường dẫn, ứng dụng phải phân tích và kiểm tra giá trị trước khi sử dụng.
+Each element in the **args** array is an argument passed to the program by the shell. An empty array means the user passed no application arguments. Arguments are always strings; if numbers, booleans, dates, or paths are needed, the application must parse and validate the values before use.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Greeting {
     public static void main(String[] args) {
         if (args.length == 0) {
-            System.out.println("Xin chao!");
+            System.out.println("Hello!");
             return;
         }
 
         String name = args[0];
-        System.out.println("Xin chao, " + name + "!");
+        System.out.println("Hello, " + name + "!");
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -d out Greeting.java
 java -cp out Greeting "Nguyen An"
 ~~~
 
-Trong ví dụ này, shell xử lý dấu ngoặc kép và truyền một đối số chứa khoảng trắng vào Java. Dấu ngoặc kép thường không xuất hiện trong giá trị của **args**. Cách viết để nhóm đối số có khoảng trắng có thể khác giữa Bash, PowerShell và các shell khác; hãy kiểm tra cú pháp của shell đang dùng.
+In this example, the shell processes the quotation marks and passes a single argument containing a space into Java. The quotation marks usually do not appear in the value inside **args**. Syntax for grouping arguments containing spaces can differ between Bash, PowerShell, and other shells; verify the syntax of the shell in use.
 
-Đối số của Java launcher và đối số của ứng dụng nằm ở hai vị trí khác nhau. Các tùy chọn JVM như **-Xmx** hoặc thuộc tính hệ thống **-Dapp.mode=production** được đặt trước tên lớp hoặc tùy chọn **-jar**. Những gì đứng sau tên lớp chính hoặc tên JAR được chuyển cho ứng dụng.
+Arguments for the Java launcher and arguments for the application belong in two different positions. JVM options such as **-Xmx** or system properties such as **-Dapp.mode=production** are placed before the class name or the **-jar** option. Everything appearing after the main class name or JAR filename is passed to the application.
 
 ~~~bash
 java -Dapp.mode=production -jar report-cli.jar --format csv
 ~~~
 
-Ở đây **app.mode** được đọc bằng **System.getProperty("app.mode")**; mảng **args** của ứng dụng nhận hai phần tử **--format** và **csv**. Thuộc tính hệ thống và biến môi trường là hai cơ chế riêng biệt.
+Here **app.mode** is read with **System.getProperty("app.mode")**; the application's **args** array receives two elements: **--format** and **csv**. System properties and environment variables are two separate mechanisms.
 
-## 3. Phân tích và xác thực đối số
+## 3. Parsing and Validating Arguments
 
-Không nên truy cập **args[0]**, **args[1]** trước khi kiểm tra độ dài mảng. Tương tự, không nên chuyển một chuỗi sang số hoặc đường dẫn rồi sử dụng ngay mà chưa xử lý trường hợp dữ liệu không hợp lệ.
+Do not access **args[0]** or **args[1]** before checking the array length. Likewise, do not convert a string to a number or path and use it immediately without handling invalid input.
 
-Với một CLI nhỏ, có thể kiểm tra số lượng đối số và tên tùy chọn trực tiếp:
+For a small CLI, you can check the argument count and option names directly:
 
 ~~~java
 if (args.length != 2 || !"--format".equals(args[0])) {
@@ -86,7 +86,7 @@ if (!java.util.Set.of("csv", "json").contains(format)) {
 }
 ~~~
 
-Đối với giá trị số, dùng phương thức phân tích phù hợp và bắt lỗi định dạng:
+For numeric values, use an appropriate parsing method and catch format errors:
 
 ~~~java
 int limit;
@@ -103,13 +103,13 @@ if (limit < 1 || limit > 10_000) {
 }
 ~~~
 
-Ứng dụng nên kiểm tra cả cú pháp lẫn ý nghĩa: tùy chọn bắt buộc có được truyền hay chưa, hai tùy chọn có xung đột không, giá trị có nằm trong phạm vi cho phép không và đường dẫn có thể truy cập hay không. Thông báo lỗi nên nêu cách sử dụng ngắn gọn, tránh in stack trace cho lỗi nhập liệu thông thường.
+The application should validate both syntax and semantics: whether required options were supplied, whether two options conflict, whether values fall within allowed ranges, and whether paths are accessible. Error messages should state concise usage instructions and avoid printing stack traces for ordinary input errors.
 
-Khi CLI có nhiều tùy chọn, kiểu dữ liệu, subcommand, help và completion, hãy cân nhắc một thư viện phân tích command line đang được duy trì. Dù dùng thư viện nào, hợp đồng đối số vẫn cần được tài liệu hóa và kiểm thử.
+When a CLI has many options, data types, subcommands, help text, and shell completion, consider a well-maintained command-line parsing library. Regardless of the library used, the argument contract still needs to be documented and tested.
 
-## 4. Đọc biến môi trường trong Java
+## 4. Reading Environment Variables in Java
 
-Biến môi trường được tiến trình nhận từ môi trường khởi chạy. Java đọc một biến theo tên bằng **System.getenv(String)**:
+Environment variables are inherited by the process from its launch environment. Java reads a variable by name using **System.getenv(String)**:
 
 ~~~java
 String outputDirectory = System.getenv("REPORT_OUTPUT_DIR");
@@ -120,63 +120,63 @@ if (outputDirectory == null || outputDirectory.isBlank()) {
 }
 ~~~
 
-Nếu biến không tồn tại, phương thức trả về **null**. Nếu biến tồn tại nhưng giá trị rỗng hoặc chỉ có khoảng trắng, ứng dụng cần quyết định đó có phải cấu hình hợp lệ hay không. Không nên giả định rằng biến môi trường luôn có giá trị.
+If the variable does not exist, the method returns **null**. If the variable exists but its value is empty or whitespace-only, the application must decide whether that constitutes valid configuration. Do not assume an environment variable is always populated.
 
-Có thể lấy toàn bộ tập biến môi trường qua **System.getenv()**:
+You can retrieve the entire map of environment variables via **System.getenv()**:
 
 ~~~java
 Map<String, String> environment = System.getenv();
 String region = environment.get("APP_REGION");
 ~~~
 
-Map trả về dùng để đọc và không cho phép ứng dụng thay đổi môi trường của chính tiến trình. Việc thay đổi biến môi trường của tiến trình đang chạy không được hỗ trợ bằng API Java tiêu chuẩn. Hãy truyền cấu hình cần thiết vào thành phần ứng dụng qua tham số hoặc một đối tượng cấu hình để dễ kiểm thử.
+The returned map is read-only and does not allow the application to modify the current process's own environment. Modifying environment variables of a running process is not supported via standard Java APIs. Pass required configuration into application components through parameters or a configuration object to make them easy to test.
 
-Tên biến môi trường thường được viết hoa và dùng dấu gạch dưới, ví dụ **APP_REGION**, **REPORT_OUTPUT_DIR**. Đây là quy ước phổ biến, không phải cú pháp bắt buộc của Java. Tính phân biệt chữ hoa chữ thường của tên biến phụ thuộc hệ điều hành; vì vậy nên chọn một cách viết thống nhất và dùng đúng tên đó trong tài liệu triển khai.
+Environment variable names are commonly uppercase with underscores, such as **APP_REGION** or **REPORT_OUTPUT_DIR**. This is a widespread convention, not a Java syntax requirement. Case sensitivity of variable names depends on the operating system; therefore, choose a consistent casing convention and use the exact same name in deployment documentation.
 
-## 5. Phân biệt biến môi trường với system properties
+## 5. Distinguishing Environment Variables from System Properties
 
-Biến môi trường thuộc về môi trường tiến trình và thường được nền tảng triển khai cấp cho ứng dụng. System property là thuộc tính JVM, thường được đặt qua tùy chọn **-D** hoặc trong mã Java.
+Environment variables belong to the process environment and are typically supplied to the application by the deployment platform. System properties are JVM properties, usually set via the **-D** option or in Java code.
 
-| Nhu cầu | Cơ chế | Cách đọc |
+| Need | Mechanism | How to Read |
 |---|---|---|
-| Cấu hình do hệ điều hành/container cung cấp | Environment variable | **System.getenv("APP_REGION")** |
-| Cấu hình riêng của lần chạy JVM | System property | **System.getProperty("app.mode")** |
-| Đối số của lần gọi chương trình | Command-line argument | **args[index]** |
+| Configuration supplied by OS/container | Environment variable | **System.getenv("APP_REGION")** |
+| Configuration specific to a JVM run | System property | **System.getProperty("app.mode")** |
+| Argument for a program invocation | Command-line argument | **args[index]** |
 
-Ví dụ chạy với cả system property và biến môi trường:
+Example running with both a system property and an environment variable:
 
 ~~~bash
 APP_REGION=ap-southeast-1 java -Dapp.mode=production -jar report-cli.jar --format csv
 ~~~
 
-Cú pháp gán biến môi trường ở ví dụ trên dành cho shell kiểu POSIX. Trong PowerShell, có thể thiết lập biến trước khi chạy:
+The environment variable assignment syntax in the example above is for POSIX-style shells. In PowerShell, you can set the variable before running:
 
 ~~~powershell
 $env:APP_REGION = "ap-southeast-1"
 java -Dapp.mode=production -jar report-cli.jar --format csv
 ~~~
 
-Không nên nhầm **System.getProperty("APP_REGION")** với **System.getenv("APP_REGION")**. Hai lời gọi đọc hai không gian cấu hình khác nhau; việc đặt một biến môi trường không tự động tạo system property cùng tên.
+Do not confuse **System.getProperty("APP_REGION")** with **System.getenv("APP_REGION")**. The two calls read two different configuration spaces; setting an environment variable does not automatically create a system property of the same name.
 
-Một chính sách cấu hình thường dùng là ưu tiên theo thứ tự: đối số dòng lệnh, biến môi trường, tệp cấu hình và giá trị mặc định. Đây là quy ước thiết kế của ứng dụng, không phải thứ tự ưu tiên do Java tự áp dụng. Hãy công bố thứ tự này và xử lý rõ trường hợp giá trị bị thiếu hoặc không hợp lệ.
+A common configuration policy is prioritizing in the order: command-line arguments, environment variables, configuration files, and default values. This is an application design convention, not a precedence rule enforced automatically by Java. Document this order and handle missing or invalid values explicitly.
 
-## 6. Quản lý cấu hình nhạy cảm
+## 6. Managing Sensitive Configuration
 
-Không nên ghi mật khẩu, access token, khóa riêng hoặc thông tin xác thực vào mã nguồn, tệp cấu hình được commit hay log. Đối số dòng lệnh có thể xuất hiện trong lịch sử shell, thông tin tiến trình hoặc hệ thống ghi nhận lệnh, vì vậy không nên dùng đối số làm kênh mặc định để truyền bí mật.
+Do not write passwords, access tokens, private keys, or credentials into source code, committed configuration files, or logs. Command-line arguments can appear in shell history, process listings, or command auditing systems, so arguments should not be used as the default channel for passing secrets.
 
-Biến môi trường thuận tiện để truyền cấu hình từ container, CI/CD hoặc nền tảng triển khai, nhưng cũng có thể bị lộ qua công cụ chẩn đoán, quyền truy cập tiến trình hoặc cấu hình log sai. Với bí mật có giá trị cao, ưu tiên secret manager hoặc cơ chế cấp phát bí mật của nền tảng; chỉ đưa giá trị vào tiến trình theo thời gian và phạm vi cần thiết.
+Environment variables are convenient for passing configuration from containers, CI/CD, or deployment platforms, but they can still be exposed through diagnostic tools, process inspection permissions, or misconfigured logging. For high-value secrets, prefer a secret manager or the platform's secret provisioning mechanism; expose values to the process only for the required duration and scope.
 
-Một số nguyên tắc thực tế:
+Practical principles:
 
-- Không in toàn bộ kết quả của **System.getenv()** để debug.
-- Không ghi giá trị token, mật khẩu hoặc header xác thực vào log.
-- Kiểm tra sự tồn tại và định dạng của cấu hình khi ứng dụng khởi động.
-- Giới hạn quyền đọc cấu hình và bí mật theo nguyên tắc tối thiểu.
-- Tách cấu hình môi trường khỏi artifact để cùng một bản build có thể triển khai ở nhiều môi trường.
+- Do not print the entire result of **System.getenv()** for debugging.
+- Do not write token values, passwords, or authorization headers to logs.
+- Validate the presence and format of configuration at application startup.
+- Restrict read permissions on configuration and secrets following the principle of least privilege.
+- Separate environment configuration from the artifact so the same build can be deployed across multiple environments.
 
-## 7. Truyền biến môi trường cho tiến trình con
+## 7. Passing Environment Variables to Child Processes
 
-Khi Java khởi chạy một chương trình khác bằng **ProcessBuilder**, ứng dụng có thể thiết lập môi trường riêng cho tiến trình con thông qua **ProcessBuilder.environment()**. Map này có thể sửa đổi và các thay đổi được áp dụng cho tiến trình được tạo ra, không làm thay đổi môi trường của JVM hiện tại.
+When Java launches another program using **ProcessBuilder**, the application can configure a separate environment for the child process via **ProcessBuilder.environment()**. This map is mutable and changes apply to the spawned process without altering the current JVM's environment.
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder("java", "-jar", "worker.jar");
@@ -186,7 +186,7 @@ Process child = builder.start();
 int childExitCode = child.waitFor();
 ~~~
 
-**waitFor()** chờ tiến trình con kết thúc và trả về mã thoát của nó. Vì phương thức có thể ném **InterruptedException**, mã gọi cần xử lý interruption đúng cách, thường là khôi phục trạng thái interrupt trước khi kết thúc tác vụ hoặc chuyển lỗi lên tầng quản lý.
+**waitFor()** waits for the child process to terminate and returns its exit code. Because the method can throw **InterruptedException**, calling code must handle interruption properly, typically by restoring the interrupt status before ending the task or propagating the failure to the management layer.
 
 ~~~java
 try {
@@ -200,25 +200,25 @@ try {
 }
 ~~~
 
-Dùng danh sách đối số của **ProcessBuilder** để truyền từng tham số. Tránh ghép dữ liệu không tin cậy thành một chuỗi lệnh shell; cách đó có thể gây lỗi xử lý dấu cách hoặc tạo lỗ hổng command injection. Nếu thực sự cần shell, phải xác định rõ shell đích và quy tắc escape của shell đó.
+Use **ProcessBuilder**'s argument list to pass each parameter individually. Avoid concatenating untrusted data into a shell command string; doing so can break whitespace handling or introduce command injection vulnerabilities. If a shell is genuinely needed, specify the target shell and its escaping rules explicitly.
 
-## 8. Mã thoát của tiến trình Java
+## 8. Exit Codes of a Java Process
 
-Mã thoát là một số nguyên mà tiến trình trả về khi kết thúc. Quy ước phổ biến là:
+An exit code is an integer returned by a process when it terminates. The standard convention is:
 
-- **0:** tiến trình hoàn thành thành công.
-- **Khác 0:** có lỗi hoặc kết quả không thành công; ý nghĩa cụ thể do ứng dụng quy định.
+- **0:** the process completed successfully.
+- **Non-zero:** an error or unsuccessful outcome occurred; specific meanings are defined by the application.
 
-Nếu phương thức **main** kết thúc bình thường mà không gọi cơ chế kết thúc tiến trình, trạng thái thoát mặc định là **0**. Ứng dụng có thể yêu cầu trạng thái cụ thể bằng **System.exit(int)**:
+If the **main** method finishes normally without invoking a process termination mechanism, the default exit status is **0**. An application can request a specific status via **System.exit(int)**:
 
 ~~~java
-System.exit(0);  // Thanh cong
-System.exit(2);  // Vi du: loi cu phap lenh
+System.exit(0);  // Success
+System.exit(2);  // Example: command syntax error
 ~~~
 
-Lời gọi này kết thúc JVM sau khi thực hiện quy trình shutdown, bao gồm chạy các shutdown hook đã đăng ký. Nó ảnh hưởng đến toàn bộ tiến trình, vì vậy chỉ nên được gọi ở lớp khởi chạy của ứng dụng dòng lệnh. Thư viện dùng chung không nên tự gọi **System.exit**, vì thư viện không sở hữu vòng đời của tiến trình chứa nó.
+This call terminates the JVM after running the shutdown sequence, including executing registered shutdown hooks. It affects the entire process, so it should only be called at the launch boundary of a command-line application. Shared libraries should not call **System.exit** themselves, because a library does not own the lifecycle of its host process.
 
-Nên tách phần xử lý nghiệp vụ thành phương thức trả về mã trạng thái. Cách này giúp kiểm thử logic mà không kết thúc JVM kiểm thử. Lớp **main** chịu trách nhiệm chuyển kết quả đó thành trạng thái tiến trình.
+You should separate business logic into a method that returns a status code. This makes it possible to test the logic without terminating the test JVM. The **main** class is responsible for translating that result into the process exit status.
 
 ~~~java
 static int run(String[] args, Map<String, String> environment) {
@@ -234,11 +234,11 @@ public static void main(String[] args) {
 }
 ~~~
 
-Mã **0**, **2** hay **3** trong ví dụ là hợp đồng do ứng dụng chọn, không phải danh sách mã lỗi chuẩn của Java. Hãy định nghĩa các hằng số có tên, mô tả ý nghĩa và duy trì tài liệu để script gọi chương trình có thể xử lý. Giữ mã thoát nhỏ và không dùng nó để truyền thông tin chẩn đoán dài; chi tiết lỗi nên nằm trong thông báo chuẩn lỗi hoặc log. Cách hệ điều hành và shell biểu diễn mã thoát có thể khác nhau.
+Codes such as **0**, **2**, or **3** in the example are a contract chosen by the application, not a standardized Java error code list. Define named constants, document their meanings, and maintain documentation so calling scripts can handle them reliably. Keep exit codes small and do not use them to convey lengthy diagnostic information; error details belong in standard error output or logs. How operating systems and shells represent exit codes may vary.
 
-## 9. Ví dụ CLI hoàn chỉnh
+## 9. Complete CLI Example
 
-Ví dụ sau nhận định dạng báo cáo qua đối số **--format** và thư mục xuất qua biến môi trường **REPORT_OUTPUT_DIR**. Phương thức **run** nhận Map cấu hình từ bên ngoài để có thể kiểm thử mà không phụ thuộc môi trường máy đang chạy.
+The following example accepts a report format via the **--format** argument and an output directory via the **REPORT_OUTPUT_DIR** environment variable. The **run** method receives a configuration Map from outside so it can be tested without depending on the host machine's environment.
 
 ~~~java
 import java.util.Locale;
@@ -284,14 +284,14 @@ public final class ReportCli {
 }
 ~~~
 
-Chạy trên shell kiểu POSIX:
+Running on a POSIX-style shell:
 
 ~~~bash
 REPORT_OUTPUT_DIR=./reports java -jar report-cli.jar --format csv
 echo $?
 ~~~
 
-Chạy trong PowerShell:
+Running in PowerShell:
 
 ~~~powershell
 $env:REPORT_OUTPUT_DIR = ".\reports"
@@ -299,9 +299,9 @@ java -jar report-cli.jar --format csv
 $LASTEXITCODE
 ~~~
 
-Lệnh cuối của mỗi ví dụ đọc mã thoát của tiến trình Java trong shell tương ứng. Nếu truyền sai đối số, chương trình trả về **2**; nếu thiếu cấu hình thư mục, chương trình trả về **3**; khi xử lý thành công và **main** kết thúc bình thường, tiến trình trả về **0**.
+The last command in each example reads the Java process's exit code in the corresponding shell. If invalid arguments are passed, the program returns **2**; if the directory configuration is missing, it returns **3**; when processing succeeds and **main** exits normally, the process returns **0**.
 
-Có thể kiểm thử phương thức **run** trực tiếp:
+You can test the **run** method directly:
 
 ~~~java
 @Test
@@ -315,30 +315,30 @@ void returnsSuccessWhenArgumentsAndEnvironmentAreValid() {
 }
 ~~~
 
-Bằng cách truyền đối số và Map môi trường giả lập, kiểm thử có thể bao phủ các trường hợp thiếu tham số, định dạng không hỗ trợ, thiếu biến cấu hình và giá trị hợp lệ. Không gọi **System.exit** trong kiểm thử đơn vị; hãy kiểm tra giá trị trả về của phương thức xử lý.
+By passing simulated arguments and an environment Map, tests can cover missing parameters, unsupported formats, missing configuration variables, and valid values. Do not call **System.exit** in unit tests; assert on the return value of the handler method instead.
 
-## 10. Xử lý lỗi thường gặp
+## 10. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| **ArrayIndexOutOfBoundsException** khi đọc args | Truy cập chỉ số trước khi kiểm tra số lượng đối số | Kiểm tra **args.length** và hiển thị hướng dẫn sử dụng |
-| Cấu hình trả về **null** | Biến môi trường chưa được thiết lập hoặc sai tên | Kiểm tra môi trường tiến trình và chính tả tên biến |
-| Giá trị cấu hình là chuỗi rỗng | Nền tảng đã khai báo biến nhưng không cấp giá trị | Kiểm tra cả **null** và **isBlank()** khi trường bắt buộc |
-| Đọc system property không thấy biến đã thiết lập | Nhầm environment variable với system property | Dùng **System.getenv** cho biến môi trường, **System.getProperty** cho thuộc tính JVM |
-| Script vẫn chạy dù Java báo lỗi | Script không kiểm tra mã thoát hoặc đã ghi đè trạng thái | Kiểm tra trạng thái ngay sau lệnh Java và truyền lỗi lên pipeline |
-| Tiến trình con dùng cấu hình khác | Chưa đặt môi trường trong **ProcessBuilder** hoặc cấu hình bị ghi đè | Kiểm tra **builder.environment()** trước khi gọi **start()** |
-| Kiểm thử bị dừng đột ngột | Mã kiểm thử gọi **System.exit** | Tách xử lý thành phương thức trả về mã trạng thái và kiểm thử phương thức đó |
+| **ArrayIndexOutOfBoundsException** when reading args | Accessing an index before checking the argument count | Check **args.length** and display usage instructions |
+| Configuration returns **null** | Environment variable is unset or misspelled | Verify the process environment and variable name spelling |
+| Configuration value is an empty string | The platform declared the variable without assigning a value | Check both **null** and **isBlank()** for required fields |
+| Reading a system property does not find an already set variable | Confusing environment variables with system properties | Use **System.getenv** for environment variables and **System.getProperty** for JVM properties |
+| Script keeps running even though Java reported an error | Script did not check the exit code or overwrote the status | Check the status immediately after the Java command and propagate errors to the pipeline |
+| Child process uses different configuration | Environment was not set in **ProcessBuilder** or configuration was overridden | Inspect **builder.environment()** before calling **start()** |
+| Tests terminate abruptly | Code under test calls **System.exit** | Extract processing into a method returning a status code and test that method |
 
-## 11. Checklist thiết kế chương trình dòng lệnh
+## 11. Command-Line Program Design Checklist
 
-- [ ] Tài liệu mô tả cú pháp, tùy chọn bắt buộc, giá trị mặc định và ví dụ gọi chương trình.
-- [ ] Mọi đối số đều được kiểm tra số lượng, định dạng và miền giá trị trước khi sử dụng.
-- [ ] Cấu hình môi trường được đọc bằng đúng API và có thông báo khi thiếu.
-- [ ] Chính sách ưu tiên giữa đối số, biến môi trường và cấu hình mặc định được công bố.
-- [ ] Bí mật không bị in ra log hoặc truyền qua đối số dòng lệnh một cách tùy tiện.
-- [ ] Mã thoát có quy ước rõ ràng, ổn định và được kiểm thử.
-- [ ] **System.exit** chỉ được dùng tại ranh giới sở hữu vòng đời tiến trình.
-- [ ] Tiến trình con nhận đúng đối số và môi trường cần thiết.
-- [ ] Script và CI/CD kiểm tra mã thoát trước khi thực hiện bước tiếp theo.
+- [ ] Documentation describes syntax, required options, default values, and invocation examples.
+- [ ] All arguments are validated for count, format, and value range before use.
+- [ ] Environment configuration is read using the right API and reports errors when missing.
+- [ ] Precedence policy across arguments, environment variables, and default configuration is documented.
+- [ ] Secrets are not printed to logs or carelessly passed via command-line arguments.
+- [ ] Exit codes follow a clear, stable convention and are tested.
+- [ ] **System.exit** is used only at the boundary that owns process lifecycle.
+- [ ] Child processes receive the exact arguments and environment required.
+- [ ] Scripts and CI/CD pipelines check exit codes before proceeding to the next step.
 
-Khi ba kênh đối số, cấu hình môi trường và mã thoát được thiết kế thành hợp đồng rõ ràng, chương trình Java có thể được gọi lặp lại từ terminal, script, scheduler, container và pipeline CI/CD. Điều đó giúp ứng dụng dễ vận hành, dễ tự động hóa và dễ kiểm thử trên nhiều môi trường.
+When the three channels—arguments, environment configuration, and exit codes—are designed as a clear contract, a Java program can be invoked reliably from terminals, scripts, schedulers, containers, and CI/CD pipelines. That makes the application easier to operate, automate, and test across multiple environments.

@@ -1,25 +1,25 @@
-# JEP 492: Flexible Constructor Bodies — preview lần 3 trong Java 24
+# JEP 492: Flexible Constructor Bodies — Third Preview in Java 24
 
-## 1. Mục tiêu và tính thời sự của kiến thức
+## 1. Objective and Relevance of the Knowledge
 
-**Flexible Constructor Bodies** cho phép đặt các câu lệnh xử lý trước lời gọi constructor tường minh `super(...)` hoặc `this(...)`. Mục tiêu chính là **kiểm tra, chuẩn hóa tham số trước khi gọi constructor cha hoặc constructor khác**, đồng thời cho phép khởi tạo một số trường của đối tượng sớm hơn để giảm nguy cơ quan sát trạng thái mặc định khi constructor cha gọi phương thức bị ghi đè.
+**Flexible Constructor Bodies** allow placing processing statements before an explicit constructor invocation `super(...)` or `this(...)`. The primary goal is to **validate and normalize parameters before invoking the superclass constructor or another constructor**, while also allowing certain fields of the object to be initialized earlier to reduce the risk of observing default values when the superclass constructor calls an overridden method.
 
-Đây là nội dung của chương **Thân constructor linh hoạt** trong học phần `JAVA_VERSION_JAVA24`, nơi người học khảo sát các khả năng hữu ích của Java 24 và đánh giá cách ứng dụng, kiểm thử, nâng cấp JDK. Khác với một số API thử nghiệm đã đổi dạng hoặc bị loại bỏ, **quy tắc cốt lõi của Flexible Constructor Bodies vẫn áp dụng ngày nay**:
+This is part of the **Flexible Constructor Bodies** chapter in the `JAVA_VERSION_JAVA24` module, where learners explore useful capabilities of Java 24 and evaluate how to apply, test, and upgrade the JDK. Unlike some experimental APIs that have changed shape or been removed, **the core rules of Flexible Constructor Bodies still apply today**:
 
-- **Java 22:** JEP 447 — *Statements before super(...)*, preview lần 1.
-- **Java 23:** JEP 482 — *Flexible Constructor Bodies*, preview lần 2.
-- **Java 24:** **JEP 492 — Flexible Constructor Bodies (Third Preview)**; tiếp tục thử nghiệm, chỉ điều chỉnh nhỏ ở đặc tả.
-- **Java 25 trở lên:** **JEP 513 — Flexible Constructor Bodies** được chuẩn hóa, không còn phải bật preview cho riêng tính năng này. Các tài liệu JDK 26/27 tiếp tục mô tả cú pháp chuẩn đó.
+- **Java 22:** JEP 447 — *Statements before super(...)*, First Preview.
+- **Java 23:** JEP 482 — *Flexible Constructor Bodies*, Second Preview.
+- **Java 24:** **JEP 492 — Flexible Constructor Bodies (Third Preview)**; continued incubation with only minor specification adjustments.
+- **Java 25 and later:** **JEP 513 — Flexible Constructor Bodies** is finalized, no longer requiring preview flags specifically for this feature. JDK 26/27 documentation continues to describe that standard syntax.
 
-> **Định hướng sử dụng hiện nay:** Học `--enable-preview` để tái hiện Java 24 chính xác; với dự án mới, dùng JDK được bảo trì phù hợp (chẳng hạn JDK 25 LTS hoặc bản mới hơn) để sử dụng cú pháp **đã chuẩn hóa**. Không đưa cờ preview của Java 24 vào quy trình build hiện hành một cách máy móc.
+> **Current usage guidance:** Learn `--enable-preview` to reproduce Java 24 accurately; for new projects, use a properly maintained JDK (such as JDK 25 LTS or newer) to use the **standardized** syntax. Do not mechanically carry Java 24 preview flags into current build pipelines.
 
-Sau bài này, bạn sẽ hiểu mô hình *prologue/epilogue*, dùng constructor linh hoạt để xác thực dữ liệu trước khi ủy quyền khởi tạo, biết điều gì được làm trước `super(...)`, xử lý đúng `final` fields, và tránh những lỗi an toàn khởi tạo thường gặp.
+After this lesson, you will understand the *prologue/epilogue* model, use flexible constructors to validate data before delegating initialization, know what is allowed before `super(...)`, handle `final` fields properly, and avoid common initialization-safety pitfalls.
 
-## 2. Vấn đề mà JEP 492 giải quyết
+## 2. The Problem JEP 492 Solves
 
-### 2.1. Ràng buộc cũ của constructor
+### 2.1. The Old Constructor Constraint
 
-Trong Java trước tính năng này, nếu constructor gọi tường minh `super(...)` hoặc `this(...)`, lời gọi ấy **phải là câu lệnh đầu tiên** của thân constructor. Vì thế, đoạn mã sau không hợp lệ khi biên dịch với mức ngôn ngữ cũ:
+In Java prior to this feature, if a constructor explicitly invoked `super(...)` or `this(...)`, that call **had to be the first statement** of the constructor body. Therefore, the following code was invalid when compiled under older language levels:
 
 ```java
 import java.math.BigInteger;
@@ -27,18 +27,18 @@ import java.math.BigInteger;
 class PositiveBigInteger extends BigInteger {
     PositiveBigInteger(long value) {
         if (value <= 0) {
-            throw new IllegalArgumentException("Giá trị phải dương");
+            throw new IllegalArgumentException("Value must be positive");
         }
-        super(Long.toString(value)); // Không hợp lệ trong Java cũ
+        super(Long.toString(value)); // Invalid in older Java
     }
 }
 ```
 
-Nếu phải giữ `super(...)` ở đầu, lập trình viên thường chuyển kiểm tra vào một **phương thức `static`** gọi bên trong đối số của `super(...)`. Cách đó vẫn dùng được nhưng kém trực quan khi cần nhiều bước kiểm tra, biến cục bộ hoặc nhánh xử lý.
+If `super(...)` had to stay first, developers typically moved validation into a **`static` method** called inside the arguments of `super(...)`. That approach still works, but it is less intuitive when multiple validation steps, local variables, or branching logic are needed.
 
-### 2.2. Cú pháp mới: có thể viết câu lệnh trước `super(...)`
+### 2.2. New Syntax: Statements Can Be Written Before `super(...)`
 
-Trong **JDK 24 với preview**, cũng như **JDK 25+ ở chế độ chuẩn**, cách viết sau hợp lệ:
+In **JDK 24 with preview**, as well as **JDK 25+ in standard mode**, the following style is valid:
 
 ```java
 import java.math.BigInteger;
@@ -46,7 +46,7 @@ import java.math.BigInteger;
 public class PositiveBigInteger extends BigInteger {
     public PositiveBigInteger(long value) {
         if (value <= 0) {
-            throw new IllegalArgumentException("Giá trị phải dương");
+            throw new IllegalArgumentException("Value must be positive");
         }
         String text = Long.toString(value);
         super(text);
@@ -58,98 +58,98 @@ public class PositiveBigInteger extends BigInteger {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 42
 ```
 
-**Giá trị sử dụng thực tế:** nếu `value` không hợp lệ, constructor ném lỗi **trước khi constructor `BigInteger` được gọi**. Nếu hợp lệ, biến cục bộ `text` được sử dụng trong `super(text)` mà không cần một hàm chuyển đổi `static` chỉ phục vụ constructor.
+**Practical value:** if `value` is invalid, the constructor throws an error **before the `BigInteger` constructor is invoked**. If valid, the local variable `text` is used in `super(text)` without needing a `static` conversion helper solely for the constructor.
 
-> `super(...)` và `this(...)` vẫn là các lời gọi constructor đặc biệt, không phải lời gọi phương thức thông thường. Tính năng này cho phép có một đoạn mã **trước** chúng; nó không cho phép gọi constructor cha tùy tiện nhiều lần hoặc gọi từ mọi nhánh điều kiện.
+> `super(...)` and `this(...)` are still special constructor invocations, not regular method calls. This feature allows a block of code **before** them; it does not allow calling the superclass constructor arbitrarily multiple times or calling it from arbitrary conditional branches.
 
-## 3. Hiểu đúng prologue, explicit invocation và epilogue
+## 3. Understanding Prologue, Explicit Invocation, and Epilogue
 
-Thân constructor có lời gọi constructor tường minh được chia thành ba phần:
+A constructor body with an explicit constructor invocation is divided into three parts:
 
 ```java
 class Child extends Parent {
     Child(String input) {
-        // 1. Prologue: xử lý trước lời gọi constructor
+        // 1. Prologue: processing before the constructor invocation
         String normalized = input.strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Tên rỗng");
+            throw new IllegalArgumentException("Empty name");
         }
 
         // 2. Explicit constructor invocation
         super(normalized);
 
-        // 3. Epilogue: xử lý sau lời gọi constructor
-        System.out.println("Đã tạo: " + normalized);
+        // 3. Epilogue: processing after the constructor invocation
+        System.out.println("Created: " + normalized);
     }
 }
 ```
 
-`Parent` ở trên được giả định có constructor `Parent(String)`. Trong chương trình thực tế, chỉ việc đặt các dòng trên vào một lớp con có lớp cha phù hợp.
+`Parent` above is assumed to have a `Parent(String)` constructor. In an actual program, simply place the lines above into a subclass with a compatible superclass.
 
-| Phần | Vị trí | Khả năng |
+| Part | Location | Capabilities |
 | --- | --- | --- |
-| **Prologue** | Các câu lệnh trước `super(...)` hoặc `this(...)` | Tạo biến cục bộ, tính toán, rẽ nhánh, kiểm tra tham số, ném exception, gán trực tiếp vào một số instance fields chưa khởi tạo |
-| **Explicit constructor invocation** | Một `super(...)` hoặc `this(...)`, nằm trực tiếp trong thân constructor | Gọi constructor cha hoặc constructor khác của cùng lớp |
-| **Epilogue** | Các câu lệnh sau lời gọi constructor | Có thể truy cập đối tượng đã đi qua giai đoạn gọi constructor cha theo quy tắc thông thường |
+| **Prologue** | Statements before `super(...)` or `this(...)` | Declare local variables, compute, branch, validate parameters, throw exceptions, assign directly to certain uninitialized instance fields |
+| **Explicit constructor invocation** | A single `super(...)` or `this(...)`, directly in the constructor body | Invoke a superclass constructor or another constructor of the same class |
+| **Epilogue** | Statements after the constructor invocation | Can access the object that has completed the superclass constructor invocation stage under normal rules |
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu constructor"] --> B["Prologue: kiểm tra và chuẩn bị dữ liệu"]
-    B --> C{"Dữ liệu hợp lệ?"}
-    C -- "Không" --> D["Ném exception"]
-    C -- "Có" --> E["super(...) hoặc this(...)"]
-    E --> F["Khởi tạo theo chuỗi constructor"]
+    A["Start constructor"] --> B["Prologue: validate and prepare data"]
+    B --> C{"Data valid?"}
+    C -- "No" --> D["Throw exception"]
+    C -- "Yes" --> E["super(...) or this(...)"]
+    E --> F["Initialize along the constructor chain"]
     F --> G["Epilogue"]
-    G --> H["Hoàn tất tạo đối tượng"]
+    G --> H["Complete object creation"]
 ```
 
-Đoạn trước lời gọi constructor và **các biểu thức đối số** của lời gọi đó được gọi chung là **early construction context**. Đây là giai đoạn mà các thao tác liên quan đến đối tượng đang xây dựng bị kiểm soát chặt chẽ.
+The code before the constructor invocation and the **argument expressions** of that invocation are collectively called the **early construction context**. This is the phase in which operations involving the object under construction are strictly controlled.
 
-### Khi không viết `super(...)` hay `this(...)` thì sao?
+### What If Neither `super(...)` Nor `this(...)` Is Written?
 
-Nếu thân constructor không có lời gọi tường minh, Java vẫn tự chèn **`super()` ngầm ở đầu** nếu lớp cha phù hợp có constructor không tham số. Ví dụ:
+If a constructor body has no explicit invocation, Java still automatically inserts an **implicit `super()` at the beginning** if the corresponding superclass has a no-arg constructor. For example:
 
 ```java
 class Child extends Parent {
     Child(int value) {
         if (value < 0) {
-            throw new IllegalArgumentException("Không hợp lệ");
+            throw new IllegalArgumentException("Invalid");
         }
     }
 }
 ```
 
-Đoạn kiểm tra trong ví dụ này chạy **sau lời gọi `super()` ngầm**, vì không có prologue tường minh. Nếu yêu cầu kiểm tra trước constructor cha, phải đặt **`super();` tường minh sau phần kiểm tra**:
+The validation check in this example runs **after the implicit `super()` call**, because there is no explicit prologue. If validation must run before the superclass constructor, an explicit **`super();` must be placed after the validation section**:
 
 ```java
 class Child extends Parent {
     Child(int value) {
         if (value < 0) {
-            throw new IllegalArgumentException("Không hợp lệ");
+            throw new IllegalArgumentException("Invalid");
         }
         super();
     }
 }
 ```
 
-Hai ví dụ giả định `Parent` có constructor `Parent()` không tham số. Điểm này quan trọng khi muốn ngăn constructor cha thực hiện thao tác trước khi dữ liệu được xác thực.
+Both examples assume `Parent` has a no-arg `Parent()` constructor. This point is important when you want to prevent the superclass constructor from executing operations before data is validated.
 
-## 4. Quy tắc được phép và bị cấm trước `super(...)`
+## 4. Rules: What Is Allowed and Forbidden Before `super(...)`
 
-### 4.1. Có thể thao tác với tham số, biến cục bộ và thành viên `static`
+### 4.1. You Can Work with Parameters, Local Variables, and `static` Members
 
-Prologue có thể chứa các câu lệnh Java thông thường **miễn không đọc hoặc dùng đối tượng `this` đang xây dựng trái quy tắc**:
+The prologue may contain regular Java statements **as long as they do not read or use the `this` object under construction against the rules**:
 
 ```java
 class OrderBase {
     OrderBase(String id, long amount) {
-        System.out.printf("Nhận %s: %d%n", id, amount);
+        System.out.printf("Received %s: %d%n", id, amount);
     }
 }
 
@@ -159,10 +159,10 @@ public class Order extends OrderBase {
     public Order(String rawId, long amount) {
         String id = java.util.Objects.requireNonNull(rawId, "id").strip();
         if (id.isBlank()) {
-            throw new IllegalArgumentException("ID rỗng");
+            throw new IllegalArgumentException("Empty ID");
         }
         if (amount < 0 || amount > MAX_AMOUNT) {
-            throw new IllegalArgumentException("Số tiền ngoài phạm vi");
+            throw new IllegalArgumentException("Amount out of range");
         }
         super(id, amount);
     }
@@ -173,17 +173,17 @@ public class Order extends OrderBase {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Nhận OD-7: 250000
+Received OD-7: 250000
 ```
 
-Các lệnh `Objects.requireNonNull`, `String.strip`, kiểm tra tham số và truy cập hằng `static` đều không yêu cầu tham chiếu đối tượng `Order` đang được khởi tạo.
+Calling `Objects.requireNonNull`, `String.strip`, validating parameters, and accessing a `static` constant do not require a reference to the `Order` object being initialized.
 
-### 4.2. Không được đọc, gọi phương thức hoặc làm lộ `this` quá sớm
+### 4.2. Do Not Read, Call Methods on, or Expose `this` Prematurely
 
-Đoạn dưới là **ví dụ cố tình sai**, nhằm chỉ ra những truy cập không hợp lệ trong early construction context:
+The snippet below is an **intentionally invalid example**, meant to illustrate illegal accesses in an early construction context:
 
 ```java
 class Base {
@@ -194,22 +194,22 @@ class Invalid extends Base {
     int count;
 
     Invalid(int value) {
-        System.out.println(count); // SAI: đọc instance field
-        count++;                    // SAI: đọc rồi tăng instance field
-        this.toString();            // SAI: gọi phương thức trên this
-        System.out.println(this);   // SAI: đưa this ra bên ngoài
+        System.out.println(count); // INVALID: reading an instance field
+        count++;                    // INVALID: reading then incrementing an instance field
+        this.toString();            // INVALID: invoking a method on this
+        System.out.println(this);   // INVALID: exposing this externally
         super();
     }
 }
 ```
 
-Tương tự, `super.toString()`, `super.someField`, lời gọi phương thức instance không ghi qualifier và method reference như `this::doWork` đều bị cấm ở giai đoạn này.
+Similarly, `super.toString()`, `super.someField`, unqualified instance method calls, and method references such as `this::doWork` are all forbidden during this phase.
 
-**Nguyên tắc thiết kế:** prologue có thể kiểm tra và chuẩn bị đầu vào bằng các đối tượng độc lập, biến cục bộ và thao tác `static`; không được dùng đối tượng đang khởi tạo như thể nó đã hoàn tất constructor cha.
+**Design principle:** the prologue can validate and prepare inputs using independent objects, local variables, and `static` operations; it must not treat the object under construction as if its superclass constructor had already completed.
 
-### 4.3. Ngoại lệ quan trọng: được **gán trực tiếp** vào instance field chưa có initializer
+### 4.3. Important Exception: **Direct Assignment** to an Uninitialized Instance Field
 
-Java 24 cho phép **simple assignment** vào field của chính lớp đang xây dựng **nếu field khai báo không có initializer**; ví dụ:
+Java 24 allows **simple assignment** to a field of the class currently being constructed **if the field is declared without an initializer**; for example:
 
 ```java
 class Base {
@@ -221,60 +221,60 @@ class Valid extends Base {
 
     Valid(int input) {
         if (input <= 0) {
-            throw new IllegalArgumentException("capacity phải > 0");
+            throw new IllegalArgumentException("capacity must be > 0");
         }
-        this.capacity = input; // HỢP LỆ: ghi một lần vào blank final field
+        this.capacity = input; // VALID: single write to a blank final field
         super();
     }
 }
 ```
 
-Đây là ngoại lệ có kiểm soát đối với việc dùng `this`: `this.capacity` xuất hiện **ở vế trái của phép gán đơn giản `=`**. Không được suy rộng thành quyền đọc hoặc gọi phương thức trên `this`.
+This is a controlled exception for using `this`: `this.capacity` appears **on the left-hand side of a simple `=` assignment**. It must not be generalized into permission to read or invoke methods on `this`.
 
-Các tình huống sau **không hợp lệ trong prologue**:
+The following situations are **invalid in a prologue**:
 
 ```java
 class Invalid extends Base {
-    int count = 10;   // Field đã có initializer
+    int count = 10;   // Field already has an initializer
     int total;
 
     Invalid(int input) {
-        count = input;             // SAI: field đã khai báo initializer
-        total += input;            // SAI: phép gán kép phải đọc giá trị cũ
-        total++;                   // SAI: tăng đòi hỏi đọc giá trị cũ
+        count = input;             // INVALID: field was declared with an initializer
+        total += input;            // INVALID: compound assignment must read the old value
+        total++;                   // INVALID: increment requires reading the old value
         Runnable r = () -> {
-            total = 5;            // SAI: gán trong lambda ở early context
+            total = 5;            // INVALID: assignment inside a lambda in early context
         };
         super();
     }
 }
 ```
 
-Ví dụ cố tình sai này có nhiều lỗi độc lập. Với `final` field, quy tắc *definite assignment* vẫn áp dụng: mọi đường đi kết thúc constructor bình thường phải gán hợp lệ đúng cách, không được gán trùng.
+This intentionally invalid example contains multiple independent errors. For `final` fields, *definite assignment* rules still apply: every path that completes the constructor normally must properly assign the field without duplicate assignments.
 
-### 4.4. `super(...)`/`this(...)` phải ở mức trực tiếp của thân constructor
+### 4.4. `super(...)`/`this(...)` Must Appear at the Top Level of the Constructor Body
 
-Mỗi constructor chứa **tối đa một** lời gọi constructor tường minh. Không thể đặt hai lời gọi trong hai nhánh `if`:
+Each constructor contains **at most one** explicit constructor invocation. You cannot place two invocations in two `if` branches:
 
 ```java
 class Invalid extends Base {
     Invalid(boolean flag) {
         if (flag) {
-            super(); // SAI: không được nằm trong nhánh if
+            super(); // INVALID: cannot be inside an if branch
         } else {
-            super(); // SAI
+            super(); // INVALID
         }
     }
 }
 ```
 
-Muốn chọn phương án khởi tạo theo điều kiện, hãy **tính đối số trước** rồi gọi **một** constructor, hoặc tổ chức các constructor overload phù hợp. Cũng không được dùng `return;` để kết thúc constructor ngay trong prologue; có thể dùng `throw` khi dữ liệu không hợp lệ. Các ràng buộc về truy cập, khả năng đi tới lời gọi constructor và exception vẫn được kiểm tra như thông thường.
+To choose an initialization path conditionally, **compute the arguments first** and then invoke **a single** constructor, or organize appropriate constructor overloads. You also cannot use `return;` to exit a constructor early in the prologue; `throw` can be used when data is invalid. Accessibility constraints, reachability of the constructor invocation, and exception rules are still checked as usual.
 
-## 5. Khởi tạo field trước khi constructor cha gọi phương thức bị override
+## 5. Initializing Fields Before the Superclass Constructor Calls an Overridden Method
 
-Đây là một động cơ thiết kế quan trọng của JEP 492. Trong Java, nếu constructor cha gọi một phương thức có thể bị ghi đè, cơ chế **dynamic dispatch** có thể dẫn vào phương thức của lớp con khi field của lớp con vẫn đang mang giá trị mặc định.
+This is a major design motivation for JEP 492. In Java, if a superclass constructor calls an overridable method, **dynamic dispatch** can enter the subclass method while the subclass's fields still hold their default values.
 
-### 5.1. Trước đây: field có thể bị quan sát ở giá trị mặc định
+### 5.1. Previously: Fields Could Be Observed with Default Values
 
 ```java
 class Parent {
@@ -302,15 +302,15 @@ class LegacyChild extends Parent {
 }
 ```
 
-Khi chạy `new LegacyChild(7)`, constructor `Parent` gọi phương thức `report()` của `LegacyChild` **trước** phép gán vào `priority`, dẫn đến:
+When running `new LegacyChild(7)`, the `Parent` constructor calls `LegacyChild`'s `report()` method **before** the assignment to `priority`, resulting in:
 
 ```text
 priority=0
 ```
 
-Đây là hành vi Java vẫn còn tồn tại: Java không tự vô hiệu dynamic dispatch trong quá trình xây dựng đối tượng.
+This is still existing Java behavior: Java does not automatically disable dynamic dispatch during object construction.
 
-### 5.2. Với Flexible Constructor Bodies: gán field sớm
+### 5.2. With Flexible Constructor Bodies: Early Field Assignment
 
 ```java
 class Parent {
@@ -328,9 +328,9 @@ public class ReadyChild extends Parent {
 
     ReadyChild(int priority) {
         if (priority < 1) {
-            throw new IllegalArgumentException("priority phải >= 1");
+            throw new IllegalArgumentException("priority must be >= 1");
         }
-        this.priority = priority; // Gán trước constructor cha
+        this.priority = priority; // Assigned before the superclass constructor
         super();
     }
 
@@ -345,39 +345,39 @@ public class ReadyChild extends Parent {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 priority=7
 ```
 
-Tính năng cho phép đưa phép gán vào prologue để field đã có giá trị trước khi `Parent()` gọi `report()`. Khi tạo chương trình thực tế, **vẫn nên tránh gọi phương thức có thể bị override trong constructor cha** nếu có thể, vì các field khác của lớp con có thể chưa hoàn tất khởi tạo. Gán sớm một field không phải bảo đảm an toàn cho toàn bộ đối tượng, nhất là khi có nhiều lớp kế thừa hoặc instance initializers.
+This feature allows placing the assignment in the prologue so that the field already has a value before `Parent()` calls `report()`. In real programs, you **should still avoid calling overridable methods from a superclass constructor** whenever possible, because other fields of the subclass may not have finished initializing. Assigning one field early does not guarantee safety for the entire object, especially with deeper inheritance hierarchies or instance initializers.
 
-### Thứ tự khởi tạo cần ghi nhớ
+### Initialization Order to Remember
 
-Với constructor con gọi `super(...)`, quá trình khởi tạo có thể được hiểu ở mức khái quát như sau:
+For a subclass constructor calling `super(...)`, initialization can be understood conceptually as follows:
 
-1. Bộ nhớ cấp phát cho đối tượng; mọi instance field nhận giá trị mặc định của kiểu.
-2. **Prologue của constructor con** chạy trước.
-3. Lời gọi `super(...)` xử lý constructor cha.
-4. Các instance field initializers và instance initialization blocks của lớp con chạy theo thứ tự khai báo.
-5. **Epilogue của constructor con** chạy.
+1. Memory is allocated for the object; all instance fields receive their type's default values.
+2. **The subclass constructor's prologue** runs first.
+3. The `super(...)` invocation executes the superclass constructor.
+4. Instance field initializers and instance initialization blocks of the subclass run in declaration order.
+5. **The subclass constructor's epilogue** runs.
 
-Điều này giải thích tại sao chỉ nên gán sớm vào field **không có initializer**, và tại sao không thể mặc định mọi thành phần của đối tượng đã sẵn sàng khi `super(...)` chưa chạy. Với chuỗi `this(...)`, có thể có thêm bước ủy quyền constructor trước khi tới constructor cha.
+This explains why early assignment is only permitted for fields **without an initializer**, and why you cannot assume all parts of the object are ready before `super(...)` has run. With a `this(...)` chain, there may be additional constructor delegation steps before reaching the superclass constructor.
 
-## 6. `this(...)`: kiểm tra trước khi ủy quyền sang constructor khác
+## 6. `this(...)`: Validating Before Delegating to Another Constructor
 
-Flexible Constructor Bodies cũng áp dụng khi gọi `this(...)`. Thực tế phổ biến là constructor phụ kiểm tra dữ liệu rồi ủy quyền đến constructor chính (*constructor chaining*).
+Flexible Constructor Bodies also apply when calling `this(...)`. A common practice is for an auxiliary constructor to validate data and then delegate to the primary constructor (*constructor chaining*).
 
-Ví dụ **record** với constructor phụ:
+Example of a **record** with an auxiliary constructor:
 
 ```java
 public record Rectangle(int width, int height) {
     public Rectangle(int side) {
         if (side <= 0) {
-            throw new IllegalArgumentException("Cạnh phải > 0");
+            throw new IllegalArgumentException("Side must be > 0");
         }
-        this(side, side); // Constructor chính của record
+        this(side, side); // Canonical constructor of the record
     }
 
     public static void main(String[] args) {
@@ -387,15 +387,15 @@ public record Rectangle(int width, int height) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 16
 ```
 
-Record **không thể dùng `super(...)` trong constructor của nó**; constructor không phải canonical phải ủy quyền đến canonical constructor bằng `this(...)` theo quy tắc của record. JEP 492 cho phép đặt các bước xử lý hợp lệ trước lời gọi `this(...)` này.
+A record **cannot use `super(...)` in its constructors**; non-canonical constructors must delegate to the canonical constructor via `this(...)` according to record rules. JEP 492 allows placing valid processing steps before this `this(...)` call.
 
-Một constructor phụ của lớp thông thường cũng có thể làm tương tự:
+An auxiliary constructor in a regular class can do the same:
 
 ```java
 class Range {
@@ -412,7 +412,7 @@ class Range {
 
     Range(int end) {
         if (end < 0) {
-            throw new IllegalArgumentException("end âm");
+            throw new IllegalArgumentException("negative end");
         }
         int start = 0;
         this(start, end);
@@ -420,106 +420,106 @@ class Range {
 }
 ```
 
-Chú ý: chuỗi `this(...)` không được tự gọi lặp lại thành vòng đệ quy giữa các constructor. Khi dùng constructor chaining, giữ logic xác thực và khởi tạo nhất quán ở constructor đích.
+Note: a `this(...)` chain must not recursively call itself into a cycle among constructors. When using constructor chaining, keep validation and initialization logic consistent in the target constructor.
 
-## 7. Chạy và kiểm thử với đúng phiên bản JDK
+## 7. Running and Testing with the Right JDK Version
 
-### 7.1. JDK 24: phải bật preview
+### 7.1. JDK 24: Preview Must Be Enabled
 
-Kiểm tra công cụ:
+Check the tools:
 
 ```bash
 java --version
 javac --version
 ```
 
-Hai lệnh cần cho thấy phiên bản **24** khi bạn muốn tái hiện chính xác JEP 492. Với tệp `PositiveBigInteger.java` ở mục 2, có hai cách chạy:
+Both commands should show version **24** when you want to reproduce JEP 492 accurately. For the `PositiveBigInteger.java` file in section 2, there are two ways to run it:
 
-**Chạy trực tiếp từ nguồn:**
+**Run directly from source:**
 
 ```bash
 java --enable-preview --source 24 PositiveBigInteger.java
 ```
 
-**Biên dịch tường minh rồi chạy:**
+**Compile explicitly and then run:**
 
 ```bash
 javac --enable-preview --release 24 PositiveBigInteger.java
 java --enable-preview PositiveBigInteger
 ```
 
-`--enable-preview` bật cú pháp preview. Khi biên dịch tường minh, `--release 24` ràng buộc mức ngôn ngữ/API của Java 24; khi chạy từ tệp nguồn, `--source 24` chỉ rõ mức nguồn. Trình biên dịch và JVM của **JDK 24** là lựa chọn đúng cho các thao tác này; không nên giả định mã classfile được biên dịch bằng preview của Java 24 sẽ chạy nguyên trạng trên JVM phiên bản khác.
+`--enable-preview` enables preview syntax. When compiling explicitly, `--release 24` binds Java 24 language/API levels; when running from a source file, `--source 24` specifies the source level. The **JDK 24** compiler and JVM are the right choices for these steps; do not assume classfiles compiled with Java 24 preview will run as-is on a different JVM version.
 
-### 7.2. Java 25+: cú pháp đã chính thức
+### 7.2. Java 25+: Syntax Is Official
 
-Với **JDK 25 trở lên**, cùng mã nguồn sử dụng Flexible Constructor Bodies có thể chạy mà **không cần** `--enable-preview`:
+With **JDK 25 or later**, the same source code using Flexible Constructor Bodies can run **without** `--enable-preview`:
 
 ```bash
 java PositiveBigInteger.java
 ```
 
-Hoặc:
+Or:
 
 ```bash
 javac PositiveBigInteger.java
 java PositiveBigInteger
 ```
 
-Điều này chỉ áp dụng cho phần cú pháp Flexible Constructor Bodies đã chuẩn hóa. Nếu chương trình đồng thời sử dụng một **tính năng preview khác** của JDK đang chạy, vẫn cần cấu hình preview riêng cho tính năng đó.
+This only applies to the standardized Flexible Constructor Bodies syntax. If the program also uses **another preview feature** of the running JDK, you still need to configure preview separately for that feature.
 
-### 7.3. Các kiểm thử nên thực hiện
+### 7.3. Tests You Should Run
 
-| Trường hợp | Đầu vào/điều kiện | Kỳ vọng |
+| Case | Input/condition | Expected result |
 | --- | --- | --- |
-| Hợp lệ | `new PositiveBigInteger(42)` | Tạo đối tượng chứa 42 |
-| Dữ liệu lỗi | `new PositiveBigInteger(0)` | Ném `IllegalArgumentException` trong prologue |
-| Field được gán trước `super()` | `new ReadyChild(7)` | In `priority=7` |
-| Record hợp lệ | `new Rectangle(4)` | Kích thước 4×4 |
-| Record không hợp lệ | `new Rectangle(-1)` | Ném `IllegalArgumentException` trước `this(...)` |
-| Thiếu preview ở JDK 24 | Biên dịch nguồn có prologue bằng `javac` bình thường | Lỗi biên dịch về cú pháp cần preview |
-| JDK 25+ | Biên dịch cùng mã, không bật preview | Hợp lệ với cú pháp đã chuẩn hóa |
+| Valid | `new PositiveBigInteger(42)` | Creates object holding 42 |
+| Invalid data | `new PositiveBigInteger(0)` | Throws `IllegalArgumentException` in the prologue |
+| Field assigned before `super()` | `new ReadyChild(7)` | Prints `priority=7` |
+| Valid record | `new Rectangle(4)` | Dimensions 4×4 |
+| Invalid record | `new Rectangle(-1)` | Throws `IllegalArgumentException` before `this(...)` |
+| Missing preview on JDK 24 | Compile source with prologue using plain `javac` | Compile error indicating syntax requires preview |
+| JDK 25+ | Compile same code without preview enabled | Valid with standardized syntax |
 
-Trong dự án, các điều kiện quan trọng như xác thực tham số và thứ tự khởi tạo nên được khẳng định bằng **unit test**. Không dựa duy nhất vào việc chương trình demo in ra kết quả mong đợi.
+In projects, important conditions such as parameter validation and initialization order should be asserted with **unit tests**. Do not rely solely on a demo program printing expected output.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### “Có thể dùng mọi thành viên của `this` trước `super(...)`”
+### “Any member of `this` can be used before `super(...)`”
 
-**Không.** Chỉ có quyền gán trực tiếp vào field phù hợp theo quy tắc đặc biệt; đọc field, tăng biến, gọi instance method, truyền `this` vào nơi khác vẫn bị cấm trong early construction context.
+**No.** Only direct assignment to eligible fields under the special rule is permitted; reading fields, incrementing variables, calling instance methods, and passing `this` elsewhere remain forbidden in an early construction context.
 
-### “Chỉ cần viết câu lệnh trong constructor là nó tự chạy trước constructor cha”
+### “Just writing statements in a constructor automatically runs them before the superclass constructor”
 
-**Không.** Nếu không viết lời gọi tường minh, `super()` ngầm vẫn nằm ở đầu. Muốn có prologue, viết phần xử lý rồi **`super();` hoặc `this(...);` tường minh** theo cấu trúc hợp lệ.
+**No.** If you do not write an explicit invocation, an implicit `super()` is still placed at the beginning. To have a prologue, write the processing statements followed by an **explicit `super();` or `this(...);`** in a valid structure.
 
-### “Có thể gọi `super(...)` trong `if/else` hoặc nhiều lần”
+### “`super(...)` can be called inside `if/else` or multiple times”
 
-**Không.** Ngữ pháp cho phép tối đa một lời gọi constructor tường minh, ở mức trực tiếp trong thân constructor. Điều kiện nên được giải quyết ở phần tính toán đối số hoặc bằng constructor overload.
+**No.** The grammar allows at most one explicit constructor invocation, directly at the constructor body level. Conditionals should be resolved when computing arguments or by using constructor overloads.
 
-### “Từ Java 25 vẫn phải bật `--enable-preview` cho JEP 492”
+### “From Java 25 onward, `--enable-preview` is still required for JEP 492”
 
-**Không.** JEP 492 mô tả **preview trên Java 24**; tính năng đã được chuẩn hóa thành **JEP 513 trên Java 25**. Hãy dùng hướng dẫn của đúng phiên bản JDK đang build/run.
+**No.** JEP 492 describes the **Third Preview in Java 24**; the feature was standardized as **JEP 513 in Java 25**. Follow the instructions for the exact JDK version being used to build and run.
 
-### “Gán field trước `super()` là cách chữa triệt để rủi ro gọi overridable method trong constructor”
+### “Assigning fields before `super()` completely cures the risk of calling overridable methods in constructors”
 
-**Không.** Kỹ thuật này chỉ giúp **những field đã gán** sẵn sàng đúng thời điểm. Các field khác và các bước khởi tạo của lớp con vẫn có thể chưa chạy. Thiết kế tránh gọi overridable method trong constructor cha vẫn thường dễ kiểm soát hơn.
+**No.** This technique only makes **the assigned fields** ready in time. Other fields and initialization steps of the subclass may still not have run. A design that avoids calling overridable methods from a superclass constructor is still generally easier to reason about.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-1. **Xác thực sớm:** viết lớp `PositiveDistance` kế thừa `BigInteger`, nhận số `long`, từ chối số âm trước `super(Long.toString(value))`. Chạy một trường hợp hợp lệ và một trường hợp không hợp lệ.
-2. **Phân biệt prologue/epilogue:** viết lớp con của lớp `Parent` có constructor in ra thông điệp. Cho lớp con in `"A"` trước `super()` và `"C"` sau `super()`, còn cha in `"B"`. Dự đoán thứ tự in.
-3. **Đọc so với gán field:** thử biên dịch ví dụ có `this.capacity = value;` trước `super()` và thay bằng `this.capacity++;`. Giải thích tại sao chỉ một cách hợp lệ.
-4. **Constructor chaining:** viết `record Point(int x, int y)` cùng constructor phụ `Point(int value)`; xác thực `value >= 0` rồi gọi `this(value, value)`.
-5. **Nâng cấp:** trên JDK 24 chạy các ví dụ bằng cờ preview; trên JDK 25+ biên dịch lại nguồn mà không bật preview. Đối chiếu thông báo lỗi và output.
+1. **Early validation:** write a `PositiveDistance` class extending `BigInteger` that takes a `long` and rejects negative numbers before `super(Long.toString(value))`. Run one valid case and one invalid case.
+2. **Distinguishing prologue/epilogue:** write a subclass of a `Parent` class whose constructor prints a message. Have the subclass print `"A"` before `super()` and `"C"` after `super()`, while the parent prints `"B"`. Predict the output order.
+3. **Reading vs. assigning a field:** try compiling an example with `this.capacity = value;` before `super()`, and replace it with `this.capacity++;`. Explain why only one is valid.
+4. **Constructor chaining:** write `record Point(int x, int y)` with an auxiliary constructor `Point(int value)`; validate `value >= 0` and then call `this(value, value)`.
+5. **Upgrading:** on JDK 24, run the examples with the preview flag; on JDK 25+, recompile the source without preview enabled. Compare compiler messages and output.
 
-**Kết quả gợi ý:** bài 2 in lần lượt `A`, `B`, `C`; bài 3 `++` phải đọc giá trị cũ trong early construction context nên bị cấm; bài 4 constructor phụ của record có thể đặt kiểm tra trước `this(...)` trên JDK 24 preview hoặc JDK 25+ chuẩn.
+**Suggested results:** Exercise 2 prints `A`, `B`, `C` in order; Exercise 3 `++` must read the old value in an early construction context and is therefore forbidden; Exercise 4 the record's auxiliary constructor can place validation before `this(...)` under JDK 24 preview or standard JDK 25+.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [OpenJDK — JEP 492: Flexible Constructor Bodies (Third Preview)](https://openjdk.org/jeps/492): mục đích và phạm vi của phiên bản preview Java 24.
-- [Oracle JDK 24 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/24/language/flexible-constructor-bodies.html): ví dụ prologue/epilogue, early construction context, khởi tạo field trước `super(...)`, record.
-- [Oracle JDK 24 — Đặc tả JLS cho Flexible Constructor Bodies (Third Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/flexible-constructor-bodies-jls.html): quy tắc cú pháp, phân giải tên, truy cập `this`, definite assignment, kiểm tra lỗi biên dịch.
-- [OpenJDK — JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513): chính thức hóa trong Java 25.
-- [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): xác nhận JEP 513 đã trở thành tính năng chuẩn.
-- [Oracle JDK 26 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html): cách diễn giải các quy tắc vẫn áp dụng trong JDK mới.
+- [OpenJDK — JEP 492: Flexible Constructor Bodies (Third Preview)](https://openjdk.org/jeps/492): purpose and scope of the Java 24 preview release.
+- [Oracle JDK 24 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/24/language/flexible-constructor-bodies.html): prologue/epilogue examples, early construction context, initializing fields before `super(...)`, records.
+- [Oracle JDK 24 — JLS Specification for Flexible Constructor Bodies (Third Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/flexible-constructor-bodies-jls.html): syntax rules, name resolution, `this` access, definite assignment, compile-time error checks.
+- [OpenJDK — JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513): finalization in Java 25.
+- [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms JEP 513 became a standard feature.
+- [Oracle JDK 26 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html): interpretation of rules still applicable in newer JDKs.
 
-**Ghi nhớ:** JEP 492 là tên của *preview lần 3 ở Java 24*; điều có giá trị lâu dài là **cơ chế prologue trước `super(...)`/`this(...)`, giới hạn early construction context và khả năng gán sớm field phù hợp**, hiện đã là ngôn ngữ Java chuẩn từ JDK 25.
+**Key takeaway:** JEP 492 is the name of the *Third Preview in Java 24*; what holds lasting value is the **prologue mechanism before `super(...)`/`this(...)`, early construction context restrictions, and the ability to assign eligible fields early**, which is now standard Java language behavior from JDK 25 onward.

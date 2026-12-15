@@ -1,23 +1,23 @@
-# getParameterTypes(), getReturnType(), getDeclaringClass() và isVarArgs() để mô tả lời gọi
+# getParameterTypes(), getReturnType(), getDeclaringClass(), and isVarArgs() for Describing Invocations
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong Java, `java.lang.reflect.Method` cho phép đọc chữ ký của method tại runtime. Khi xây dựng công cụ kiểm tra API, command dispatcher, serializer, framework gắn annotation hoặc hệ thống chẩn đoán, ta cần biết **method nhận những tham số nào, trả về kiểu gì, được khai báo ở lớp nào và có phải varargs không**.
+In Java, `java.lang.reflect.Method` lets you read a method's signature at runtime. When building API inspectors, command dispatchers, serializers, annotation-driven frameworks, or diagnostic systems, we need to know **what parameters a method takes, what type it returns, which class declares it, and whether it is varargs**.
 
-Bốn phương thức phản ánh những khía cạnh khác nhau:
+Four methods reflect distinct aspects:
 
-- `getParameterTypes()`: dãy kiểu tham số hình thức, theo thứ tự khai báo.
-- `getReturnType()`: kiểu trả về khai báo của một `Method`.
-- `getDeclaringClass()`: lớp/interface thực sự khai báo member.
-- `isVarArgs()`: method hoặc constructor có được khai báo với tham số biến độ dài hay không.
+- `getParameterTypes()`: sequence of formal parameter types, in declaration order.
+- `getReturnType()`: declared return type of a `Method`.
+- `getDeclaringClass()`: class or interface that actually declares the member.
+- `isVarArgs()`: whether the method or constructor was declared with a variable-arity parameter.
 
-Bài thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JAVA18`. Module tập trung vào những thay đổi từ Java 18 vẫn hữu ích trên JDK hiện đại, gồm UTF-8 mặc định, Simple Web Server, Javadoc snippets và việc kiểm chứng hợp đồng API liên quan tới phân giải tên, reflection, MethodHandle. Với reflection, Java 18 có JEP 416 tái hiện thực Core Reflection dựa trên method handles; tuy nhiên, **hợp đồng public API của các phương thức trong bài vẫn có giá trị trên JDK hiện đại**. Ta kiểm chứng API công khai thay vì dựa vào lớp nội bộ hoặc thủ thuật reflection cũ.
+This lesson belongs to the **Reflection Contracts** chapter of the `JAVA_VERSION_JAVA18` module. The module focuses on Java 18 changes that remain useful on modern JDKs, including default UTF-8, Simple Web Server, Javadoc snippets, and verifying API contracts related to name resolution, reflection, and MethodHandles. For reflection, Java 18 introduced JEP 416 reimplementing Core Reflection on top of method handles; however, **the public API contracts of the methods in this lesson remain valid on modern JDKs**. We verify public APIs rather than relying on internal classes or old reflection tricks.
 
-**Kết quả mong đợi:** sau bài học, bạn có thể đọc metadata của `Method`/`Constructor`, in chữ ký dễ hiểu, tìm method đúng overload, mô tả biến độ dài chính xác, phân biệt metadata với phép gọi thực tế và tự kiểm tra các edge case.
+**Expected outcome:** after this lesson, you will be able to read `Method`/`Constructor` metadata, print readable signatures, look up the exact method overload, describe varargs accurately, distinguish metadata from actual invocation, and self-test edge cases.
 
-## 2. Bản đồ API: Method, Constructor, Executable và Member
+## 2. API map: Method, Constructor, Executable, and Member
 
-`Method` và `Constructor<?>` là hai loại executable khác nhau, cùng kế thừa `java.lang.reflect.Executable`. Cả hai đều hiện thực ý niệm `Member`.
+`Method` and `Constructor<?>` are two kinds of executables, both extending `java.lang.reflect.Executable`. Both implement `Member`.
 
 ~~~text
                   java.lang.reflect.Member
@@ -29,34 +29,34 @@ Bài thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JA
                  Method       Constructor<?>
 ~~~
 
-Các phương thức liên quan:
+Related methods:
 
-| Phương thức | Nơi khai báo chính | Kết quả | Phạm vi áp dụng |
+| Method | Primary declaration site | Result | Applicability |
 | --- | --- | --- | --- |
-| `getParameterTypes()` | `Executable` (cụ thể hóa bởi `Method`/`Constructor`) | `Class<?>[]` | Method và constructor |
-| `getReturnType()` | `Method` | `Class<?>` | Chỉ method |
-| `getDeclaringClass()` | Hợp đồng `Member`, hiện thực trong executable | `Class<?>` (constructor có kiểu trả về chuyên biệt `Class<T>`) | Method và constructor |
-| `isVarArgs()` | `Executable` | `boolean` | Method và constructor |
+| `getParameterTypes()` | `Executable` (specialized by `Method`/`Constructor`) | `Class<?>[]` | Methods and constructors |
+| `getReturnType()` | `Method` | `Class<?>` | Methods only |
+| `getDeclaringClass()` | `Member` contract, implemented on executables | `Class<?>` (constructor has specialized return type `Class<T>`) | Methods and constructors |
+| `isVarArgs()` | `Executable` | `boolean` | Methods and constructors |
 
-Lưu ý quan trọng: **`Constructor` không có `getReturnType()`**. Constructor tạo instance, nhưng trong Core Reflection nó không được mô tả như method có kiểu trả về là lớp được xây dựng. Khi viết code dùng `Executable` chung cho cả hai, cần phân nhánh bằng `instanceof Method` nếu muốn đọc return type.
+Important note: **`Constructor` does not have `getReturnType()`**. A constructor creates an instance, but in Core Reflection it is not modeled as a method whose return type is the constructed class. When writing code using `Executable` for both, branch with `instanceof Method` before reading a return type.
 
-## 3. `getParameterTypes()`: danh sách kiểu tham số hình thức
+## 3. `getParameterTypes()`: list of formal parameter types
 
-Chữ ký:
+Signature:
 
 ~~~java
 Class<?>[] parameterTypes = method.getParameterTypes();
 ~~~
 
-Hợp đồng:
+Contract:
 
-1. Trả về một mảng các đối tượng `Class` biểu diễn kiểu của **formal parameters**.
-2. Thứ tự các phần tử giữ nguyên thứ tự tham số trong chữ ký method/constructor.
-3. Nếu không có tham số, trả mảng độ dài `0`, không phải một danh sách tham số `null`.
-4. Kết quả mô tả **kiểu khai báo sau type erasure**; không bảo tồn đầy đủ type argument của generic.
-5. Với `int` hay `boolean`, phần tử tương ứng là `int.class`, `boolean.class`; với mảng là kiểu `String[].class` hoặc `int[].class`.
+1. Returns an array of `Class` objects representing the types of the **formal parameters**.
+2. Element order preserves parameter order in the method/constructor signature.
+3. If there are no parameters, returns an array of length `0`, not a `null` parameter list.
+4. Results describe **declared types after type erasure**; full generic type arguments are not preserved.
+5. For `int` or `boolean`, the corresponding element is `int.class`, `boolean.class`; for arrays, `String[].class` or `int[].class`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public static String format(String prefix, int count) {
@@ -64,7 +64,7 @@ public static String format(String prefix, int count) {
 }
 ~~~
 
-Tra cứu:
+Lookup:
 
 ~~~java
 Method format = Api.class.getMethod("format", String.class, int.class);
@@ -75,29 +75,29 @@ System.out.println(params[0] == String.class); // true
 System.out.println(params[1] == int.class);    // true
 ~~~
 
-**Đừng nhầm kiểu tham số hình thức với đối số truyền vào một lần gọi.** Method `format(String, int)` có hai kiểu tham số cố định; dù gọi với `"ha", 2` hay `"x", 5`, mảng `getParameterTypes()` vẫn là `[String.class, int.class]`.
+**Do not confuse formal parameter types with arguments passed in a call.** `format(String, int)` has two fixed parameter types; whether called with `"ha", 2` or `"x", 5`, `getParameterTypes()` remains `[String.class, int.class]`.
 
-### 3.1. Tra cứu overload theo kiểu chính xác
+### 3.1. Looking up overloads by exact type
 
 ~~~java
 public static void send(String value) { }
 public static void send(int value) { }
 ~~~
 
-Tra cứu bằng `Class.getMethod`:
+Lookup with `Class.getMethod`:
 
 ~~~java
 Method byText = Api.class.getMethod("send", String.class);
 Method byInt  = Api.class.getMethod("send", int.class);
 ~~~
 
-`getMethod` dùng tên method và các kiểu tham số để tìm public member, kể cả một số method kế thừa. Nó không tìm theo giá trị đối số runtime. Đừng dùng `Integer.class` nếu chữ ký thực sự yêu cầu primitive `int`: đây là hai `Class` khác nhau.
+`getMethod` uses the method name and parameter types to find a public member, including some inherited methods. It does not search by runtime argument values. Do not use `Integer.class` when the signature actually requires primitive `int`: those are two different `Class` objects.
 
-Nếu cần tìm method khai báo trực tiếp trong một lớp bất kể access level, có thể dùng `getDeclaredMethod`. Tuy nhiên, **tìm thấy metadata không đồng nghĩa với quyền gọi method**, đặc biệt khi có Java module boundaries và quyền truy cập bị hạn chế.
+If you need to find a method declared directly in a class regardless of access level, you can use `getDeclaredMethod`. However, **finding metadata does not mean permission to invoke the method**, especially with Java module boundaries and restricted access.
 
-### 3.2. Tham số generic và type erasure
+### 3.2. Generic parameters and type erasure
 
-Ví dụ:
+Example:
 
 ~~~java
 public static List<String> copy(List<String> values) {
@@ -105,7 +105,7 @@ public static List<String> copy(List<String> values) {
 }
 ~~~
 
-`getParameterTypes()[0]` trả về `List.class`, không phải một `Class<List<String>>` chứa đủ kiểu phần tử. Để mô tả cả chữ ký generic:
+`getParameterTypes()[0]` returns `List.class`, not a `Class<List<String>>` carrying element types. To describe the full generic signature:
 
 ~~~java
 Method copy = Api.class.getMethod("copy", List.class);
@@ -116,33 +116,33 @@ System.out.println(copy.getGenericParameterTypes()[0].getTypeName());
 // java.util.List<java.lang.String>
 ~~~
 
-`getGenericParameterTypes()` trả về `Type[]`, có thể gồm `ParameterizedType`, `TypeVariable` hoặc kiểu khác. Nó có thể mang thông tin generic từ chữ ký class file, nhưng không làm cho kiểu generic vốn bị erasure trở thành runtime class riêng.
+`getGenericParameterTypes()` returns `Type[]`, which may contain `ParameterizedType`, `TypeVariable`, or other types. It can carry generic info from the class file signature, yet does not turn an erased generic type into a separate runtime class.
 
-### 3.3. Tham số ngầm và constructor
+### 3.3. Implicit parameters and constructors
 
-`getParameterTypes()` được định nghĩa cho `Executable` nói chung. Một số constructor có tham số ngầm ngoài những gì ta nhìn thấy trực tiếp trong khai báo source, chẳng hạn constructor của non-static inner class cần tham chiếu tới enclosing instance. Vì vậy, nếu mô tả constructor phức tạp, **đừng suy số lượng tham số chỉ bằng cách đếm tên hiển thị trong source**.
+`getParameterTypes()` is defined on `Executable` in general. Some constructors have implicit parameters beyond what is directly visible in source declarations, such as a non-static inner class constructor needing a reference to the enclosing instance. Hence, when describing complex constructors, **do not infer parameter count solely by counting names visible in source**.
 
-`getParameterCount()` là phương thức liên quan giúp biết số formal parameters mà reflection báo cáo; `getParameters()` cung cấp `Parameter[]` và một số cờ như `isImplicit()`, `isSynthetic()` khi cần giải thích nguồn gốc tham số. Tên tham số không nhất thiết được lưu sẵn: `Parameter.isNamePresent()` phụ thuộc metadata biên dịch, thường cần `javac -parameters`.
+`getParameterCount()` is a related method giving the number of formal parameters reported by reflection; `getParameters()` provides `Parameter[]` along with flags like `isImplicit()` and `isSynthetic()` when explaining parameter origins. Parameter names are not necessarily stored by default: `Parameter.isNamePresent()` depends on compilation metadata, typically requiring `javac -parameters`.
 
-## 4. `getReturnType()`: kiểu trả về của method
+## 4. `getReturnType()`: return type of a method
 
-Chữ ký:
+Signature:
 
 ~~~java
 Class<?> returnType = method.getReturnType();
 ~~~
 
-Phương thức này mô tả **kiểu trả về được khai báo** trong chữ ký method, không phải kiểu động của object trả về trong một lần thực thi.
+This method describes the **declared return type** in the method signature, not the dynamic type of the object returned in a single execution.
 
-| Khai báo method | Kết quả `getReturnType()` |
+| Method declaration | Result of `getReturnType()` |
 | --- | --- |
 | `String name()` | `String.class` |
 | `int count()` | `int.class` |
 | `void touch()` | `void.class` |
 | `String[] values()` | `String[].class` |
-| `List<String> names()` | `List.class` vì type erasure |
+| `List<String> names()` | `List.class` due to type erasure |
 
-Ví dụ:
+Example:
 
 ~~~java
 Method touch = Api.class.getMethod("touch");
@@ -152,13 +152,13 @@ Method format = Api.class.getMethod("format", String.class, int.class);
 System.out.println(format.getReturnType() == String.class); // true
 ~~~
 
-Phân biệt với `Method.invoke`:
+Distinguish from `Method.invoke`:
 
-- `getReturnType()` trả `Class<?>` mô tả kiểu khai báo.
-- `invoke(...)` chạy method và trả `Object`. Kết quả primitive được boxed (ví dụ `int` thành `Integer`), còn method `void` khiến `invoke` trả `null`.
-- Nếu method khai báo trả `Object` nhưng một lần chạy trả instance của `String`, `getReturnType()` vẫn là `Object.class`.
+- `getReturnType()` returns `Class<?>` describing the declared type.
+- `invoke(...)` runs the method and returns `Object`. Primitive results are boxed (e.g., `int` becomes `Integer`), and `void` methods cause `invoke` to return `null`.
+- If a method is declared to return `Object` yet one run returns a `String` instance, `getReturnType()` is still `Object.class`.
 
-Đối với generic:
+For generics:
 
 ~~~java
 Method copy = Api.class.getMethod("copy", List.class);
@@ -167,19 +167,19 @@ System.out.println(copy.getGenericReturnType().getTypeName());
 // java.util.List<java.lang.String>
 ~~~
 
-`getGenericReturnType()` có thể bảo tồn mô tả generic dưới dạng `Type`; `getReturnType()` vẫn là kiểu `Class` sau erasure.
+`getGenericReturnType()` can preserve generic descriptions as a `Type`; `getReturnType()` remains the erased `Class`.
 
-## 5. `getDeclaringClass()`: member khai báo ở đâu?
+## 5. `getDeclaringClass()`: where is the member declared?
 
-Chữ ký:
+Signature:
 
 ~~~java
 Class<?> owner = method.getDeclaringClass();
 ~~~
 
-Trả về `Class` biểu diễn **lớp hoặc interface khai báo member này**, không nhất thiết là lớp mà bạn dùng để tìm method, cũng không nhất thiết là lớp của object nhận lời gọi.
+Returns the `Class` representing the **class or interface that declares this member**, not necessarily the class you used to find the method, nor necessarily the class of the receiver object.
 
-Ví dụ:
+Example:
 
 ~~~java
 public static class Parent {
@@ -192,18 +192,18 @@ public static class Child extends Parent {
 }
 ~~~
 
-Dù tìm method trên `Child.class`:
+Even when looking up the method on `Child.class`:
 
 ~~~java
 Method inherited = Child.class.getMethod("category");
 System.out.println(inherited.getDeclaringClass() == Parent.class); // true
 ~~~
 
-Vì `category()` được khai báo ở `Parent`, `getDeclaringClass()` trả `Parent.class`. `Child` chỉ **kế thừa** method ấy.
+Because `category()` is declared in `Parent`, `getDeclaringClass()` returns `Parent.class`. `Child` merely **inherits** that method.
 
-### 5.1. Đừng nhầm với dynamic dispatch
+### 5.1. Do not confuse with dynamic dispatch
 
-Khi `Child` override một method của `Parent`, lời gọi instance thông qua `Method.invoke` có thể thực hiện **dynamic dispatch** dựa trên kiểu runtime của receiver:
+When `Child` overrides a method of `Parent`, an instance invocation through `Method.invoke` can perform **dynamic dispatch** based on the receiver's runtime type:
 
 ~~~java
 public static class Parent {
@@ -221,22 +221,22 @@ System.out.println(baseMethod.getDeclaringClass() == Parent.class); // true
 System.out.println(baseMethod.invoke(new Child()));                // child
 ~~~
 
-Metadata của `baseMethod` vẫn chỉ method khai báo trong `Parent`, nhưng lời gọi trên instance `Child` chạy override tương ứng. Do đó, `getDeclaringClass()` **không dự báo chắc method body nào được chọn trong mọi lời gọi ảo**.
+The metadata of `baseMethod` still points to the declaration in `Parent`, yet invoking it on a `Child` instance executes the corresponding override. Therefore, `getDeclaringClass()` **does not predict which method body will be selected in every virtual call**.
 
-### 5.2. Nguồn lấy Method cũng quan trọng
+### 5.2. The source of `Method` also matters
 
-- `Child.class.getMethod("category")` tra public member, có thể trả method kế thừa.
-- `Child.class.getDeclaredMethod("category")` chỉ xét method do `Child` khai báo; nếu `Child` không override, sẽ không tìm thấy `category()`.
-- `getMethods()` chứa các public methods được khai báo hoặc kế thừa; thứ tự mảng trả về không được bảo đảm.
-- `getDeclaredMethods()` chứa những method được khai báo trực tiếp trong class/interface, không chứa inherited methods.
+- `Child.class.getMethod("category")` searches public members and can return inherited methods.
+- `Child.class.getDeclaredMethod("category")` inspects only methods declared by `Child`; if `Child` does not override it, `category()` will not be found.
+- `getMethods()` contains declared or inherited public methods; array order is not guaranteed.
+- `getDeclaredMethods()` contains methods declared directly in the class/interface, excluding inherited methods.
 
-`getDeclaringClass()` là thuộc tính của **Method được tìm thấy**, không có nghĩa là `Class.getDeclaringClass()` mang ý nghĩa tương tự: phương thức trên `Class` nói về lớp lồng được khai báo trong lớp khác.
+`getDeclaringClass()` is a property of the **found `Method`**, and should not be confused with `Class.getDeclaringClass()`: that method on `Class` refers to an enclosing class if the class is a nested member.
 
-## 6. `isVarArgs()`: phân biệt `...` với tham số mảng
+## 6. `isVarArgs()`: distinguishing `...` from an array parameter
 
-`Executable.isVarArgs()` trả `true` nếu executable được **khai báo** nhận số lượng đối số biến thiên. Đây là cờ của chữ ký, không phải phép kiểm tra tham số cuối chỉ là mảng.
+`Executable.isVarArgs()` returns `true` if the executable was **declared** to take a variable number of arguments. This is a signature flag, not merely a check of whether the last parameter is an array.
 
-Xét hai method:
+Consider two methods:
 
 ~~~java
 public static String join(String... parts) {
@@ -248,7 +248,7 @@ public static String joinArray(String[] parts) {
 }
 ~~~
 
-Về kiểu tham số tại runtime, cả hai có `String[].class` ở vị trí cuối. Nhưng:
+In terms of runtime parameter type, both have `String[].class` at the end. However:
 
 ~~~java
 Method a = Api.class.getMethod("join", String[].class);
@@ -260,23 +260,23 @@ System.out.println(a.isVarArgs()); // true
 System.out.println(b.isVarArgs()); // false
 ~~~
 
-Vậy công thức nhận diện varargs chính xác là dùng `isVarArgs()`, không phải tự kiểm tra `getParameterTypes()[last].isArray()`.
+Thus the accurate formula for identifying varargs is `isVarArgs()`, not checking `getParameterTypes()[last].isArray()`.
 
-### 6.1. Chữ ký nhiều tham số
+### 6.1. Multi-parameter signatures
 
 ~~~java
 public static void log(String level, Object... values) { }
 ~~~
 
-Reflection mô tả:
+Reflection describes:
 
-- `getParameterTypes()` trả `[String.class, Object[].class]`.
-- `isVarArgs()` trả `true`.
-- Formal parameter count là `2`, dù lời gọi Java thông thường có thể viết `log("INFO")`, `log("INFO", 1)` hoặc `log("INFO", 1, 2)`.
+- `getParameterTypes()` returns `[String.class, Object[].class]`.
+- `isVarArgs()` returns `true`.
+- Formal parameter count is `2`, even though normal Java calls can write `log("INFO")`, `log("INFO", 1)`, or `log("INFO", 1, 2)`.
 
-`...` chỉ có thể đặt ở tham số cuối của khai báo method/constructor. Nó được biểu diễn bằng kiểu mảng khi dùng reflection để mô tả formal parameters.
+`...` can only be placed on the last parameter of a method/constructor declaration. It is represented as an array type when using reflection to describe formal parameters.
 
-### 6.2. Cờ varargs không tự chuyển đổi đối số khi gọi phản chiếu
+### 6.2. The varargs flag does not auto-pack arguments on reflective invocation
 
 Method:
 
@@ -286,33 +286,33 @@ public static String join(String... parts) {
 }
 ~~~
 
-Lời gọi Java thông thường có thể viết:
+Normal Java calls can write:
 
 ~~~java
 Api.join("a", "b");
 ~~~
 
-Nhưng `Method.invoke(Object, Object...)` là API có tham số varargs riêng của **chính Method.invoke**. Khi gọi mục tiêu `join` bằng reflection, cần cung cấp **một đối số hình thức** kiểu `String[]` cho method mục tiêu:
+However, `Method.invoke(Object, Object...)` is an API with its own varargs parameter on **`Method.invoke` itself**. When invoking target `join` reflectively, you must supply **one formal argument** of type `String[]` for the target method:
 
 ~~~java
 Method join = Api.class.getMethod("join", String[].class);
 
-// Đúng: một actual argument của method mục tiêu là String[].
+// Right: one actual argument of the target method is String[].
 Object value = join.invoke(null, (Object) new String[] {"a", "b"});
 System.out.println(value); // a|b
 ~~~
 
-Ép kiểu `(Object)` là quan trọng: nó khiến Java compiler không trải mảng `String[]` thành danh sách argument của `Method.invoke`. Ngược lại:
+The `(Object)` cast is important: it keeps the Java compiler from unpacking the `String[]` array into `Method.invoke`'s argument list. Conversely:
 
 ~~~java
-join.invoke(null, "a", "b"); // IllegalArgumentException: số đối số không khớp
+join.invoke(null, "a", "b"); // IllegalArgumentException: wrong number of arguments
 ~~~
 
-`isVarArgs()==true` không khiến `Method.invoke` tự thu gom `"a"` và `"b"` vào mảng cho method đích. Đây là lỗi thường gặp khi viết dispatcher động.
+`isVarArgs()==true` does not make `Method.invoke` collect `"a"` and `"b"` into an array for the target method. This is a common bug when writing dynamic dispatchers.
 
-## 7. Constructor: có tham số, declaring class và varargs nhưng không có return type
+## 7. Constructor: has parameters, declaring class, and varargs, but no return type
 
-Các API sau hoạt động với constructor:
+The following APIs work on constructors:
 
 ~~~java
 Constructor<Api> ctor =
@@ -323,33 +323,33 @@ Class<Api> owner = ctor.getDeclaringClass();
 boolean variable = ctor.isVarArgs();
 ~~~
 
-Nếu class định nghĩa:
+If the class defines:
 
 ~~~java
 public Api(String label, int... flags) { }
 ~~~
 
-Thì:
+Then:
 
-| Câu hỏi | Kết quả |
+| Question | Result |
 | --- | --- |
 | `ctor.getParameterTypes()[0]` | `String.class` |
 | `ctor.getParameterTypes()[1]` | `int[].class` |
 | `ctor.getDeclaringClass()` | `Api.class` |
 | `ctor.isVarArgs()` | `true` |
-| `ctor.getReturnType()` | **Không có phương thức này trên Constructor** |
+| `ctor.getReturnType()` | **No such method on Constructor** |
 
-Với `Constructor.newInstance(Object... initargs)`, lời gọi phản chiếu cũng phải cung cấp đối số mảng cho formal parameter varargs:
+With `Constructor.newInstance(Object... initargs)`, reflective invocation must likewise supply an array argument for a varargs formal parameter:
 
 ~~~java
 Api instance = ctor.newInstance("demo", new int[] {1, 2, 3});
 ~~~
 
-Nếu là constructor của inner class không static, đừng quên đối số enclosing instance ngầm mà reflection thấy trong chữ ký. Những trường hợp record compact constructor hoặc parameter do compiler thêm cũng cần được kiểm chứng trên `getParameterTypes()` thực tế thay vì suy đoán từ source.
+For a non-static inner class constructor, do not forget the implicit enclosing instance argument that reflection sees in the signature. Cases like record compact constructors or compiler-added parameters should also be verified against actual `getParameterTypes()` rather than guessed from source.
 
-## 8. Ví dụ hoàn chỉnh: mô tả chữ ký và gọi bằng reflection
+## 8. Complete example: describing signatures and invoking via reflection
 
-Tạo một file duy nhất `ReflectionCallContractsDemo.java`:
+Create a single file `ReflectionCallContractsDemo.java`:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -380,7 +380,7 @@ public class ReflectionCallContractsDemo {
 
     public static class Api {
         public Api(String label, int... flags) {
-            // Constructor có formal parameter cuối là int[].
+            // Constructor with final formal parameter int[].
         }
 
         public static String format(String prefix, int count) {
@@ -479,14 +479,14 @@ public class ReflectionCallContractsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ReflectionCallContractsDemo.java
 java ReflectionCallContractsDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Api#format(java.lang.String, int) -> java.lang.String; varArgs=false
@@ -504,22 +504,22 @@ wrong arity detected
 constructed: true
 ~~~
 
-Đây là ví dụ kiểm chứng bằng Java SE API ổn định; nó không yêu cầu preview feature, JVM flag đặc biệt hoặc quyền truy cập vào các lớp nội bộ của JDK.
+This example verifies using stable Java SE APIs; it requires no preview features, special JVM flags, or access to internal JDK classes.
 
-### 8.1. Đọc đầu ra theo bốn hợp đồng
+### 8.1. Interpreting the output under the four contracts
 
-- `Api#join(java.lang.String[])` và `Api#joinArray(java.lang.String[])` có **cùng kiểu tham số**, nhưng `isVarArgs()` khác.
-- `Api#touch() -> void` dùng `getReturnType() == void.class`, chứ không tạo một giá trị return object có kiểu `Void`.
-- `Child.class.getMethod("inheritedOnly")` tìm được public method kế thừa, nhưng owner thực sự là `Parent`.
-- `Parent.class.getMethod("category").invoke(new Child())` trả `child` do dynamic dispatch; owner của `Method` vẫn là `Parent`.
-- `List<String>` trở thành `List.class` ở mảng `getParameterTypes()` và ở `getReturnType()`, nhưng metadata generic còn có thể đọc qua `Type`.
-- Với `join.invoke`, mảng `String[]` là **một đối số** của method mục tiêu; đưa hai `String` rời làm phát sinh `IllegalArgumentException`.
+- `Api#join(java.lang.String[])` and `Api#joinArray(java.lang.String[])` have the **same parameter type**, yet `isVarArgs()` differs.
+- `Api#touch() -> void` uses `getReturnType() == void.class`, rather than producing a return object of type `Void`.
+- `Child.class.getMethod("inheritedOnly")` finds the inherited public method, yet its real owner is `Parent`.
+- `Parent.class.getMethod("category").invoke(new Child())` returns `child` due to dynamic dispatch; the `Method`'s owner remains `Parent`.
+- `List<String>` becomes `List.class` in `getParameterTypes()` and `getReturnType()`, while generic metadata remains readable via `Type`.
+- For `join.invoke`, the `String[]` array is **one argument** of the target method; passing two separate `String` values causes `IllegalArgumentException`.
 
-## 9. Thiết kế hàm mô tả lời gọi có tính đến varargs
+## 9. Designing a call descriptor that accounts for varargs
 
-Nếu chỉ gọi `getParameterTypes()` rồi in `Class.getTypeName()`, phần cuối của varargs sẽ hiện `java.lang.String[]` chứ không phải `java.lang.String...`. Về kiểu runtime điều đó đúng, nhưng một công cụ hiển thị chữ ký Java dễ đọc có thể muốn khôi phục dấu `...` từ cờ `isVarArgs()`.
+If you only call `getParameterTypes()` and print `Class.getTypeName()`, the end of a varargs method prints `java.lang.String[]` rather than `java.lang.String...`. At runtime that type is right, yet a tool displaying readable Java signatures may want to restore `...` from the `isVarArgs()` flag.
 
-Một hàm mô tả:
+A descriptor function:
 
 ~~~java
 import java.lang.reflect.Executable;
@@ -543,7 +543,7 @@ public final class SignatureRenderer {
 
             Class<?> type = types[i];
             if (method.isVarArgs() && i == types.length - 1) {
-                // Tham số cuối của varargs có kiểu mảng.
+                // The final varargs parameter has an array type.
                 signature.append(type.getComponentType().getTypeName())
                         .append("...");
             } else {
@@ -559,39 +559,39 @@ public final class SignatureRenderer {
 }
 ~~~
 
-Ví dụ, với `join(String... parts)`, output của renderer có dạng:
+For instance, with `join(String... parts)`, the renderer output looks like:
 
 ~~~text
 ReflectionCallContractsDemo$Api#join(java.lang.String...) -> java.lang.String
 ~~~
 
-Trong hàm này:
+In this function:
 
-- `getDeclaringClass()` cung cấp owner.
-- `getName()` cung cấp tên method.
-- `getParameterTypes()` cung cấp thứ tự và các kiểu sau erasure.
-- `isVarArgs()` quyết định khi nào đổi biểu diễn tham số cuối từ `T[]` sang `T...`.
-- `getReturnType()` cung cấp kiểu trả về.
+- `getDeclaringClass()` provides the owner.
+- `getName()` provides the method name.
+- `getParameterTypes()` provides order and erased types.
+- `isVarArgs()` decides when to render the final parameter as `T...` instead of `T[]`.
+- `getReturnType()` provides the return type.
 
-Với constructor, có thể tái sử dụng phần dựng danh sách tham số qua `Executable`, nhưng **không** gọi `getReturnType()` trên constructor. Có thể trình bày bằng `new Owner(...)` hoặc tên constructor tùy nhu cầu UI.
+For constructors, you can reuse parameter-list building via `Executable`, but **never** call `getReturnType()` on a constructor. You can present it as `new Owner(...)` or the constructor name depending on UI needs.
 
-### 9.1. Mục đích của hàm renderer
+### 9.1. Purpose of the renderer function
 
-Hàm trên phục vụ **hiển thị chữ ký sơ bộ**, không phải một định dạng canonical của JVM hay bộ phân giải overload hoàn chỉnh. Nó không mô tả generic type arguments, annotations, receiver, throws clause, method type parameters hoặc synthetic/bridge metadata. Khi cần chữ ký giàu thông tin hơn:
+The function above serves **preliminary signature display**, not a canonical JVM format or a full overload resolver. It does not describe generic type arguments, annotations, receivers, `throws` clauses, method type parameters, or synthetic/bridge metadata. When richer signatures are needed:
 
-- `Method.toGenericString()` mô tả method gồm cả type parameters.
-- `Executable.getGenericParameterTypes()` và `Method.getGenericReturnType()` mô tả generic dưới dạng `Type`.
-- `Method.isBridge()`, `isSynthetic()` giúp phát hiện method do compiler tạo.
-- `getModifiers()` và `Modifier` giúp kiểm tra `public`, `static`, `abstract`.
-- `getExceptionTypes()` và `getGenericExceptionTypes()` mô tả `throws`.
+- `Method.toGenericString()` describes the method including type parameters.
+- `Executable.getGenericParameterTypes()` and `Method.getGenericReturnType()` describe generics as `Type`.
+- `Method.isBridge()` and `isSynthetic()` detect compiler-generated methods.
+- `getModifiers()` and `Modifier` check `public`, `static`, `abstract`.
+- `getExceptionTypes()` and `getGenericExceptionTypes()` describe `throws`.
 
-Không nên tự đưa toàn bộ các phương thức này vào cùng một renderer nếu mục tiêu chỉ là trả lời bốn câu hỏi cốt lõi.
+Do not stuff all of those methods into the same renderer if the goal is simply answering the four core questions.
 
-## 10. Từ metadata đến lời gọi: ranh giới cần nhớ
+## 10. From metadata to invocation: boundaries to remember
 
-Bốn API trong bài trả về **thông tin khai báo của executable**. Chúng không tự thực hiện các công đoạn kiểm tra quyền truy cập, chuyển đổi đối số hoặc tìm method body cuối cùng của một lần gọi.
+The four APIs in this lesson return **declared metadata of an executable**. They do not themselves perform access checks, argument conversions, or final target body resolution for an invocation.
 
-### 10.1. Metadata không thay thế kiểm tra truy cập
+### 10.1. Metadata does not replace access checks
 
 ~~~java
 Method method = SomeClass.class.getDeclaredMethod("hidden");
@@ -599,87 +599,87 @@ Class<?> owner = method.getDeclaringClass();
 Class<?> resultType = method.getReturnType();
 ~~~
 
-Có thể đọc metadata của một method không public thông qua `getDeclaredMethod` trong một số bối cảnh, nhưng điều đó không đảm bảo bạn có thể `invoke` nó. Quyền truy cập còn phụ thuộc modifier, module exports/opens, caller và các quy tắc reflection hiện hành.
+You can read metadata of a non-public method via `getDeclaredMethod` in some contexts, but that does not guarantee you can `invoke` it. Accessibility still depends on modifiers, module exports/opens, the caller, and current reflection rules.
 
-Khi cần kiểm tra quyền của một reflective object, `canAccess(receiver)` và `trySetAccessible()` là các API công khai cần cân nhắc theo đúng nhu cầu và chính sách module; **không sử dụng các thủ thuật sửa field nội bộ của `Method` hoặc phá encapsulation**. Trên JDK hiện đại, các cách dựa vào chi tiết triển khai đã lỗi thời và không được bảo đảm.
+When checking permissions of a reflective object, `canAccess(receiver)` and `trySetAccessible()` are public APIs to consider according to need and module policy; **do not use tricks that mutate internal fields of `Method` or break encapsulation**. On modern JDKs, techniques relying on implementation internals are obsolete and unsupported.
 
-### 10.2. Reflection không tự giải quyết overload từ giá trị runtime
+### 10.2. Reflection does not resolve overloads from runtime values
 
-Một dispatcher nhận tên `"send"` và object `Integer.valueOf(3)` không thể chỉ gọi `getMethod("send", Integer.class)` rồi kỳ vọng tự tìm `send(int)`. `Class.getMethod` tra cứu các formal parameter types chính xác, trong khi một lời gọi Java thông thường có thể áp dụng unboxing hoặc overload resolution ở compile time.
+A dispatcher receiving the name `"send"` and object `Integer.valueOf(3)` cannot just call `getMethod("send", Integer.class)` and expect to find `send(int)`. `Class.getMethod` looks up exact formal parameter types, whereas a normal Java call can apply unboxing or compile-time overload resolution.
 
-Hãy xây dựng chiến lược chọn overload rõ ràng:
+Build an explicit overload-selection strategy:
 
-1. Liệt kê candidates theo tên method và số formal parameters.
-2. So sánh `getParameterTypes()` với các kiểu đối số và các conversion được phép.
-3. Xử lý `isVarArgs()` như một trường hợp riêng nếu hỗ trợ lời gọi biến độ dài.
-4. Kiểm tra accessibility.
-5. Chỉ sau đó mới gọi `Method.invoke` với đúng số actual arguments tương ứng với formal parameters.
+1. List candidates matching method name and formal parameter count.
+2. Compare `getParameterTypes()` with argument types and allowed conversions.
+3. Handle `isVarArgs()` as a dedicated case if variable-arity calls are supported.
+4. Check accessibility.
+5. Only then call `Method.invoke` with the exact number of actual arguments matching formal parameters.
 
-Đừng viết một “overload resolver” chỉ bằng `getMethod(name, args.getClass())` rồi coi nó tương đương trình biên dịch Java.
+Do not write an "overload resolver" using `getMethod(name, args.getClass())` and assume it matches the Java compiler.
 
-### 10.3. Cẩn trọng với method do compiler sinh
+### 10.3. Caution with compiler-generated methods
 
-Khi duyệt `getDeclaredMethods()`, một class có thể có compiler-generated methods, trong đó có bridge methods để hỗ trợ generics và covariant return.
+When iterating `getDeclaredMethods()`, a class may contain compiler-generated methods, including bridge methods supporting generics and covariant returns.
 
 ~~~java
 for (Method method : SomeClass.class.getDeclaredMethods()) {
     if (method.isBridge() || method.isSynthetic()) {
-        continue; // Khi mục tiêu là chỉ mô tả API do lập trình viên khai báo.
+        continue; // When the goal is describing only developer-declared APIs.
     }
     System.out.println(method.toGenericString());
 }
 ~~~
 
-Việc lọc hay giữ bridge methods phụ thuộc mục tiêu. Công cụ phân tích bytecode có thể cần chúng; công cụ trình bày API cho con người thường muốn tránh nhân đôi các method tương đương. **Không phụ thuộc thứ tự do `getMethods()` hoặc `getDeclaredMethods()` trả về**; khi cần đầu ra ổn định, hãy tự sắp xếp.
+Whether to filter or keep bridge methods depends on your goal. Bytecode analysis tools may need them; human-facing API tools usually want to avoid duplicating equivalent methods. **Do not rely on the order returned by `getMethods()` or `getDeclaredMethods()`**; sort explicitly when deterministic output is required.
 
-## 11. Bảng phân biệt các khái niệm thường nhầm
+## 11. Table distinguishing commonly confused concepts
 
-| Câu hỏi | Cần dùng | Không được nhầm với |
+| Question | Use | Do not confuse with |
 | --- | --- | --- |
-| Method nhận những formal parameter types nào? | `getParameterTypes()` | Kiểu thực tế của đối số trong một lần gọi |
-| Bao nhiêu formal parameters? | `getParameterCount()` hoặc độ dài mảng kiểu | Số đối số viết ở lời gọi Java varargs |
-| Có type arguments generic nào? | `getGenericParameterTypes()` | `Class<?>[]` sau type erasure |
-| Method khai báo trả về kiểu gì? | `Method.getReturnType()` | Kiểu runtime của object return |
-| Chữ ký generic trả về kiểu gì? | `getGenericReturnType()` | `getReturnType()` sau erasure |
-| Ai khai báo method? | `Method.getDeclaringClass()` | Class dùng để tìm method hoặc kiểu của receiver |
-| Method là varargs? | `isVarArgs()` | Chỉ xét tham số cuối có `isArray()` hay không |
-| Constructor nhận tham số nào? | `Constructor.getParameterTypes()` | `Method.getReturnType()` (constructor không có) |
-| Có thể gọi method thành công? | Kiểm tra access, receiver, args và `invoke` | Chỉ đọc bốn metadata methods |
-| Method có bị override khi gọi? | Quy tắc dynamic dispatch của Java | `getDeclaringClass()` đơn thuần |
+| What formal parameter types does a method take? | `getParameterTypes()` | Actual types of arguments in a call |
+| How many formal parameters? | `getParameterCount()` or length of type array | Number of arguments written in a Java varargs call |
+| What generic type arguments exist? | `getGenericParameterTypes()` | `Class<?>[]` after type erasure |
+| What type does the method declare it returns? | `Method.getReturnType()` | Runtime type of the returned object |
+| What does the generic signature return? | `getGenericReturnType()` | Erased `getReturnType()` |
+| Who declares the method? | `Method.getDeclaringClass()` | Class used for lookup or receiver's class |
+| Is the method varargs? | `isVarArgs()` | Checking only whether the last parameter `isArray()` |
+| What parameters does a constructor take? | `Constructor.getParameterTypes()` | `Method.getReturnType()` (constructors do not have one) |
+| Can the method be invoked successfully? | Check access, receiver, args, and `invoke` | Reading only the four metadata methods |
+| Is the method overridden on invocation? | Java dynamic dispatch rules | Plain `getDeclaringClass()` |
 
-## 12. Các lỗi thường gặp và cách sửa
+## 12. Common mistakes and fixes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Kỳ vọng `getParameterTypes()` trả `List<String>`. | Trả về `Class<?>[]` sau erasure. | Dùng `getGenericParameterTypes()` để xem generic `Type`. |
-| Gọi `getReturnType()` trên `Executable` hoặc `Constructor`. | API này chỉ nằm trên `Method`. | Phân nhánh `instanceof Method`. |
-| Nhầm return type `void` với `Void.class`. | `void` được biểu diễn bằng `void.class`. | So sánh với `void.class`; `invoke` của method void trả `null`. |
-| Dùng `Child.class` làm owner của method kế thừa. | Declaring class có thể là superclass/interface. | Đọc `getDeclaringClass()` của `Method` được tìm thấy. |
-| Nghĩ `getDeclaringClass()` dự báo body khi invoke. | Method instance có dynamic dispatch theo receiver. | Phân biệt owner metadata và dispatch runtime. |
-| Nhận diện varargs bằng `lastType.isArray()`. | Method thường cũng có thể nhận mảng. | Dùng `isVarArgs()`. |
-| Gọi `getMethod("join", String.class)` cho `join(String...)`. | Formal parameter là `String[]`. | Truyền `String[].class` khi tra cứu. |
-| Gọi `join.invoke(null, "a", "b")`. | `Method.invoke` không tự gom hai đối số vào array của target. | Dùng `join.invoke(null, (Object) new String[] {"a", "b"})`. |
-| Tra overload primitive bằng wrapper class. | `int.class` và `Integer.class` khác nhau. | Tìm theo formal parameter đã khai báo. |
-| Dựa vào thứ tự của `getMethods()`. | Thứ tự không được bảo đảm. | Tự sắp xếp khi cần output deterministic. |
-| Đếm constructor parameter từ source và bỏ qua implicit parameter. | Một số constructor có tham số compiler đưa vào. | Kiểm tra metadata thực tế của `Constructor`. |
-| Cho rằng đọc metadata đồng nghĩa được gọi private method. | Access control và module boundaries khác bước đọc signature. | Kiểm tra quyền truy cập, không phá encapsulation. |
+| Expecting `getParameterTypes()` to return `List<String>`. | Returns `Class<?>[]` after erasure. | Use `getGenericParameterTypes()` to view generic `Type`. |
+| Calling `getReturnType()` on `Executable` or `Constructor`. | This API only exists on `Method`. | Branch with `instanceof Method`. |
+| Confusing return type `void` with `Void.class`. | `void` is represented by `void.class`. | Compare against `void.class`; `invoke` on void method returns `null`. |
+| Treating `Child.class` as owner of an inherited method. | Declaring class may be superclass/interface. | Read `getDeclaringClass()` of the found `Method`. |
+| Thinking `getDeclaringClass()` predicts body on `invoke`. | Instance methods use dynamic dispatch by receiver. | Separate owner metadata from runtime dispatch. |
+| Detecting varargs via `lastType.isArray()`. | Normal methods can also take arrays. | Use `isVarArgs()`. |
+| Calling `getMethod("join", String.class)` for `join(String...)`. | Formal parameter is `String[]`. | Pass `String[].class` on lookup. |
+| Calling `join.invoke(null, "a", "b")`. | `Method.invoke` does not pack two args into target's array. | Use `join.invoke(null, (Object) new String[] {"a", "b"})`. |
+| Looking up primitive overload via wrapper class. | `int.class` and `Integer.class` differ. | Look up by declared formal parameter. |
+| Relying on order of `getMethods()`. | Order is not guaranteed. | Sort explicitly for deterministic output. |
+| Counting constructor parameters from source and ignoring implicit parameters. | Some constructors have compiler-injected parameters. | Inspect actual `Constructor` metadata. |
+| Assuming reading metadata implies permission to call a private method. | Access control and module boundaries differ from reading signatures. | Check access permissions; do not break encapsulation. |
 
-## 13. Checklist kiểm chứng trên JDK đang dùng
+## 13. Verification checklist on your JDK
 
-Sau khi chạy file ví dụ ở mục 8:
+After running the example in section 8:
 
-1. `getParameterTypes()` của `format` phải trả hai kiểu theo thứ tự `String.class` và `int.class`.
-2. `getReturnType()` của `format` phải là `String.class`; của `touch` phải là `void.class`.
-3. `getDeclaringClass()` của `inheritedOnly` tìm qua `Child.class` phải là `Parent.class`.
-4. `isVarArgs()` của `join(String...)` phải là `true`, còn `joinArray(String[])` phải là `false`.
-5. `getParameterTypes()` của hai method đó đều phải chứa `String[].class`.
-6. `getParameterTypes()` của `copy(List<String>)` phải chứa `List.class`, trong khi `getGenericParameterTypes()` cho thông tin `List<String>`.
-7. `join.invoke(null, (Object) new String[] {"a", "b"})` phải thành công; gọi phản chiếu với hai actual arguments `"a", "b"` phải bị từ chối do số tham số không khớp.
-8. `Constructor<Api>` phải có danh sách formal parameters `String.class`, `int[].class` và `isVarArgs()==true`.
-9. `base.invoke(new Child())` phải cho kết quả của override trên `Child`; `base.getDeclaringClass()` vẫn là `Parent.class`.
-10. Mô tả chữ ký không được phụ thuộc vào thứ tự phương thức được phản chiếu từ một mảng `Method[]`.
+1. `getParameterTypes()` of `format` must return two types in order: `String.class` and `int.class`.
+2. `getReturnType()` of `format` must be `String.class`; for `touch` it must be `void.class`.
+3. `getDeclaringClass()` of `inheritedOnly` looked up through `Child.class` must be `Parent.class`.
+4. `isVarArgs()` of `join(String...)` must be `true`, while `joinArray(String[])` must be `false`.
+5. `getParameterTypes()` of both methods must contain `String[].class`.
+6. `getParameterTypes()` of `copy(List<String>)` must contain `List.class`, while `getGenericParameterTypes()` gives `List<String>`.
+7. `join.invoke(null, (Object) new String[] {"a", "b"})` must succeed; reflective invocation with two separate actual arguments `"a", "b"` must be rejected due to argument count mismatch.
+8. `Constructor<Api>` must have formal parameter list `String.class`, `int[].class` and `isVarArgs()==true`.
+9. `base.invoke(new Child())` must produce the result of `Child`'s override; `base.getDeclaringClass()` stays `Parent.class`.
+10. Signature descriptions must not depend on the order methods appear in a `Method[]` array.
 
-Có thể bật kiểm tra bằng assertion khi tự mở rộng ví dụ:
+Assertions can be enabled when extending the example:
 
 ~~~java
 assert Api.class.getMethod("join", String[].class).isVarArgs();
@@ -687,104 +687,104 @@ assert !Api.class.getMethod("joinArray", String[].class).isVarArgs();
 assert Api.class.getMethod("touch").getReturnType() == void.class;
 ~~~
 
-Vì `Class.getMethod` ném checked exception, ba assertion trên nên đặt trong method có `throws ReflectiveOperationException` (như `main` ở mục 8). Chạy với `java -ea ReflectionCallContractsDemo` để bật assertion; nếu không có `-ea`, Java thường bỏ qua biểu thức `assert`.
+Since `Class.getMethod` throws a checked exception, place those three assertions in a method with `throws ReflectiveOperationException` (such as `main` in section 8). Run with `java -ea ReflectionCallContractsDemo` to enable assertions; without `-ea`, Java normally ignores `assert` statements.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-assessment exercises
 
-### Bài 1 — Chữ ký có overload
+### Exercise 1 — Overloaded signatures
 
-Cho:
+Given:
 
 ~~~java
 public static void save(String value) { }
 public static void save(int value) { }
 ~~~
 
-Làm thế nào tra cứu đúng overload thứ hai?
+How do you look up the second overload accurately?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Method method = Api.class.getMethod("save", int.class);
 ~~~
 
-`int.class` khác `Integer.class`. `getParameterTypes()[0] == int.class`.
+`int.class` differs from `Integer.class`. `getParameterTypes()[0] == int.class`.
 
-### Bài 2 — Array hay varargs?
+### Exercise 2 — Array or varargs?
 
-Cho:
+Given:
 
 ~~~java
 public static void render(String[] items) { }
 public static void print(String... items) { }
 ~~~
 
-Cả hai có formal parameter type `String[].class`. Làm sao nhận diện method có varargs?
+Both have formal parameter type `String[].class`. How do you identify which method has varargs?
 
-**Đáp án:** Dùng `isVarArgs()`: `render` trả `false`, `print` trả `true`.
+**Answer:** Use `isVarArgs()`: `render` returns `false`, `print` returns `true`.
 
-### Bài 3 — Kiểu trả về là void
+### Exercise 3 — Void return type
 
-Cho `public static void refresh() { }`. `getReturnType()` có phải `Void.class` không?
+Given `public static void refresh() { }`. Is `getReturnType()` equal to `Void.class`?
 
-**Đáp án:** Không. Kết quả là `void.class`. Nếu gọi bằng `Method.invoke` thành công, giá trị trả về ở API reflection là `null`.
+**Answer:** No. The result is `void.class`. If invoked successfully via `Method.invoke`, the return value from the reflection API is `null`.
 
-### Bài 4 — Lớp khai báo hay lớp kế thừa?
+### Exercise 4 — Declaring class vs. subclass
 
-`Base` khai báo public `run()`, `Derived extends Base` không override. Tìm `Derived.class.getMethod("run")`. `getDeclaringClass()` trả gì?
+`Base` declares public `run()`, and `Derived extends Base` does not override it. Look up `Derived.class.getMethod("run")`. What does `getDeclaringClass()` return?
 
-**Đáp án:** `Base.class`, bởi method được khai báo tại `Base`.
+**Answer:** `Base.class`, because the method is declared in `Base`.
 
-### Bài 5 — Dynamic dispatch
+### Exercise 5 — Dynamic dispatch
 
-`Base` khai báo `String run()`, `Derived` override. `Method base = Base.class.getMethod("run")`, sau đó `base.invoke(new Derived())`. `base.getDeclaringClass()` có đổi thành `Derived.class` không?
+`Base` declares `String run()`, and `Derived` overrides it. `Method base = Base.class.getMethod("run")`, then `base.invoke(new Derived())`. Does `base.getDeclaringClass()` change to `Derived.class`?
 
-**Đáp án:** Không. Metadata của `Method` vẫn là `Base.class`. Lời gọi instance có thể chạy override của `Derived` do dynamic dispatch.
+**Answer:** No. The `Method` metadata remains `Base.class`. The instance invocation can run `Derived`'s override due to dynamic dispatch.
 
-### Bài 6 — Generic parameter types
+### Exercise 6 — Generic parameter types
 
-Method nhận `List<String>`. Vì sao `getParameterTypes()[0]` là `List.class`?
+A method takes `List<String>`. Why is `getParameterTypes()[0]` equal to `List.class`?
 
-**Đáp án:** Vì type erasure. Dùng `getGenericParameterTypes()` nếu cần mô tả type arguments còn được lưu trong metadata generic.
+**Answer:** Because of type erasure. Use `getGenericParameterTypes()` if you need to describe type arguments retained in generic metadata.
 
-### Bài 7 — Reflective invocation varargs
+### Exercise 7 — Reflective varargs invocation
 
-Có `public static String merge(String... parts)`. Câu lệnh nào đúng?
+Given `public static String merge(String... parts)`. Which statement is correct?
 
 ~~~java
 Method merge = Api.class.getMethod("merge", String[].class);
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Object result = merge.invoke(null, (Object) new String[] {"x", "y"});
 ~~~
 
-Phải cung cấp một actual argument kiểu `String[]` cho target. `merge.invoke(null, "x", "y")` không tự đóng gói hai string thành một mảng cho method đích.
+You must supply one actual argument of type `String[]` to the target. `merge.invoke(null, "x", "y")` does not automatically pack two strings into an array for the target method.
 
-### Bài 8 — Constructor và return type
+### Exercise 8 — Constructors and return types
 
-`Constructor<?> ctor = Api.class.getConstructor(String.class)`. Có thể gọi `ctor.getReturnType()` không?
+`Constructor<?> ctor = Api.class.getConstructor(String.class)`. Can you call `ctor.getReturnType()`?
 
-**Đáp án:** Không. Constructor có `getParameterTypes()`, `getDeclaringClass()`, `isVarArgs()` và `newInstance()`, nhưng không có `getReturnType()`. Dùng `ctor.getDeclaringClass()` nếu cần biết class được constructor khai báo.
+**Answer:** No. `Constructor` has `getParameterTypes()`, `getDeclaringClass()`, `isVarArgs()`, and `newInstance()`, but does not have `getReturnType()`. Use `ctor.getDeclaringClass()` if you need the class declaring the constructor.
 
-## Tổng kết
+## Summary
 
-- `getParameterTypes()` trả các `Class<?>` của formal parameters **theo thứ tự khai báo**; đây là kiểu sau erasure, không phải generic signature đầy đủ.
-- `Method.getReturnType()` mô tả return type khai báo, gồm `void.class` cho `void`. Constructor không có API này.
-- `getDeclaringClass()` cho biết nơi khai báo member, không nhất thiết là class đã dùng để tìm method hoặc class runtime của receiver.
-- `isVarArgs()` là cờ khai báo `...`; phương thức nhận `T[]` bình thường không tự động là varargs.
-- Reflection mô tả một method varargs với tham số cuối kiểu array. Khi dùng `Method.invoke`, caller phải truyền đúng một mảng như actual argument tương ứng, không được dựa vào automatic packaging của target.
-- `getGenericParameterTypes()` và `getGenericReturnType()` hỗ trợ mô tả generic; `isBridge()`, `isSynthetic()` và `getModifiers()` giúp công cụ phân tích chữ ký nâng cao.
-- Metadata không thay thế kiểm tra quyền truy cập, overload resolution, dynamic dispatch và việc kiểm thử hành vi chương trình.
-- Các hợp đồng public Core Reflection tiếp tục hữu ích trên JDK hiện đại; không phụ thuộc những chi tiết triển khai Reflection cũ từ trước JEP 416.
+- `getParameterTypes()` returns `Class<?>` objects of formal parameters **in declaration order**; these are erased types, not full generic signatures.
+- `Method.getReturnType()` describes the declared return type, including `void.class` for `void`. Constructors lack this API.
+- `getDeclaringClass()` tells where the member is declared, not necessarily the class used to look up the method or the runtime class of the receiver.
+- `isVarArgs()` is the `...` declaration flag; a normal method taking `T[]` is not automatically varargs.
+- Reflection describes a varargs method with an array-typed final parameter. When using `Method.invoke`, the caller must pass one array as the corresponding actual argument, without relying on automatic packing for the target.
+- `getGenericParameterTypes()` and `getGenericReturnType()` assist in describing generics; `isBridge()`, `isSynthetic()`, and `getModifiers()` support advanced signature-analysis tools.
+- Metadata does not replace access checks, overload resolution, dynamic dispatch, or testing program behavior.
+- Public Core Reflection contracts remain useful on modern JDKs; do not depend on pre-JEP 416 internal Reflection implementation details.
 
-## Nguồn tham khảo chính thức
+## Official references
 
 1. [Oracle — Method, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): `getReturnType()`, `getParameterTypes()`, `getDeclaringClass()`, `isVarArgs()`, `invoke()`, `isBridge()`.
-2. [Oracle — Executable, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Executable.html): hợp đồng chung về formal parameter types, parameter count, generic types, varargs và implicit parameters.
-3. [Oracle — Constructor, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Constructor.html): metadata constructor và `newInstance()`; phân biệt với return type của Method.
-4. [Oracle — Class, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `getMethod()`, `getDeclaredMethod()`, `getMethods()` và `getDeclaredMethods()`.
-5. [Oracle — The Java Language Specification, Java SE 26, §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.6): phân biệt `Class<?>` sau erasure với generic metadata.
-6. [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai Core Reflection trong Java 18, giữ định hướng sử dụng các hợp đồng API công khai.
+2. [Oracle — Executable, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Executable.html): common contract on formal parameter types, parameter count, generic types, varargs, and implicit parameters.
+3. [Oracle — Constructor, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Constructor.html): constructor metadata and `newInstance()`; distinction from Method's return type.
+4. [Oracle — Class, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `getMethod()`, `getDeclaredMethod()`, `getMethods()`, and `getDeclaredMethods()`.
+5. [Oracle — The Java Language Specification, Java SE 26, §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.6): distinguishing erased `Class<?>` from generic metadata.
+6. [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Core Reflection implementation change in Java 18, keeping focus on using public API contracts.

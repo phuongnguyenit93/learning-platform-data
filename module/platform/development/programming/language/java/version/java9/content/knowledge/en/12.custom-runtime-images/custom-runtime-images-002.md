@@ -1,33 +1,33 @@
-# Chọn mô-đun gốc và tính phụ thuộc bắc cầu
+# Selecting Root Modules and Transitive Dependencies
 
-Khi JVM khởi chạy một ứng dụng modular, nó không nạp mọi mô-đun chỉ vì các JAR đang nằm trên module path. Java bắt đầu từ một tập **mô-đun gốc (root modules)**, sau đó phân giải các mô-đun mà chúng yêu cầu và tiếp tục lần theo các dependency cần thiết. Kết quả là một **module configuration** gồm các mô-đun đã được resolve cùng quan hệ đọc giữa chúng.
+When the JVM launches a modular application, it does not load every module just because JARs are sitting on the module path. Java starts from a set of **root modules**, then resolves the modules they require, and continues following required dependencies. The result is a **module configuration** consisting of the resolved modules and the readability relationships between them.
 
-Hai việc cần phân biệt:
+Two things must be distinguished:
 
-- **Resolution (phân giải)** quyết định mô-đun nào được đưa vào configuration.
-- **Readability (khả năng đọc)** quyết định mã trong một mô-đun có thể đọc các mô-đun nào theo đồ thị JPMS.
+- **Resolution** determines which modules are included in the configuration.
+- **Readability** determines which modules code inside a module can read according to the JPMS graph.
 
-Chỉ thị `requires` tạo dependency cần phân giải. `requires transitive` còn truyền khả năng đọc dependency đó tới các mô-đun phụ thuộc vào mô-đun khai báo nó. Việc chọn root module bằng launcher, chẳng hạn `-m` và `--add-modules`, quyết định điểm bắt đầu của quá trình.
+The `requires` directive creates a dependency that must be resolved. `requires transitive` also propagates readability of that dependency to modules that depend on the module declaring it. Selecting root modules via the launcher, such as `-m` and `--add-modules`, determines the starting point of the process.
 
-## 1. Root module là gì?
+## 1. What Is a Root Module?
 
-Root module là mô-đun được chọn làm điểm bắt đầu khi tạo module configuration. Khi chạy một ứng dụng modular bằng:
+A root module is a module chosen as a starting point when creating a module configuration. When running a modular application with:
 
 ~~~powershell
 java --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-launcher chọn `com.example.app` làm mô-đun gốc. JVM đọc descriptor của mô-đun đó, tìm các dependency được khai báo bằng `requires`, rồi tiếp tục phân giải dependency của những mô-đun vừa tìm thấy.
+the launcher selects `com.example.app` as the root module. The JVM reads that module's descriptor, finds the dependencies declared with `requires`, and continues resolving the dependencies of the newly discovered modules.
 
-Root module không có nghĩa là mô-đun duy nhất được nạp. Nó là điểm bắt đầu để tính tập mô-đun cần thiết.
+Root module does not mean the only module loaded. It is the starting point for computing the set of required modules.
 
-Một mô-đun khác có thể được chọn làm root ngay cả khi không có mô-đun nào khai báo `requires` tới nó. Đây là cách đưa một plugin, adapter hoặc thành phần tùy chọn vào runtime configuration khi ứng dụng cần sử dụng nó theo cơ chế khác.
+Another module can be selected as a root even if no module declares `requires` on it. This is how a plugin, adapter, or optional component is brought into the runtime configuration when the application needs to use it through another mechanism.
 
-Phần ví dụ trong bài dùng cách khởi chạy named module với `-m`. Khi khởi chạy main class từ classpath, launcher áp dụng quy tắc root mặc định khác; có thể dùng `--show-module-resolution` để quan sát tập root thực tế.
+The examples in this lesson launch a named module with `-m`. When launching a main class from the classpath, the launcher applies different default root rules; you can use `--show-module-resolution` to observe the actual root set.
 
-## 2. Module path là nơi tìm kiếm, không phải danh sách module đã resolve
+## 2. The Module Path Is a Search Location, Not a List of Resolved Modules
 
-Ví dụ thư mục:
+Example directory:
 
 ~~~text
 mods/
@@ -38,25 +38,25 @@ mods/
 └── com.example.audit/
 ~~~
 
-Việc cả năm mô-đun có mặt trên module path chỉ có nghĩa module finder có thể tìm thấy chúng. Nó không bảo đảm cả năm đều được resolve vào configuration.
+Having all five modules present on the module path only means the module finder can locate them. It does not guarantee all five are resolved into the configuration.
 
-Nếu root là `com.example.app` và dependency graph không dẫn tới `com.example.audit`, mô-đun audit có thể không được resolve. Khi cần audit trong runtime configuration, hãy thêm nó làm root bằng `--add-modules`.
+If the root is `com.example.app` and the dependency graph does not lead to `com.example.audit`, the audit module may not be resolved. When audit is needed in the runtime configuration, add it as a root using `--add-modules`.
 
-Điều này khác với classpath: class/JAR trên classpath được nạp vào unnamed module theo cơ chế class loading; module path tham gia quá trình tìm kiếm và phân giải named module theo descriptor và root set.
+This differs from the classpath: classes/JARs on the classpath are loaded into the unnamed module via class loading; the module path participates in searching for and resolving named modules according to descriptors and the root set.
 
-## 3. Cách Java tính dependency closure
+## 3. How Java Computes the Dependency Closure
 
-Giả sử các mô-đun khai báo:
+Suppose the modules declare:
 
 ~~~java
-// module-info.java của com.example.app
+// module-info.java of com.example.app
 module com.example.app {
     requires com.example.orders;
 }
 ~~~
 
 ~~~java
-// module-info.java của com.example.orders
+// module-info.java of com.example.orders
 module com.example.orders {
     requires com.example.pricing;
     requires transitive com.example.shared;
@@ -64,21 +64,21 @@ module com.example.orders {
 ~~~
 
 ~~~java
-// module-info.java của com.example.pricing
+// module-info.java of com.example.pricing
 module com.example.pricing {
     requires com.example.shared;
 }
 ~~~
 
-Khi `com.example.app` là root, Java thực hiện theo ý tưởng sau:
+When `com.example.app` is the root, Java follows this logic:
 
-1. Bắt đầu với root `com.example.app`.
-2. Đọc descriptor và thêm dependency bắt buộc `com.example.orders`.
-3. Đọc descriptor của orders; thêm `com.example.pricing` và `com.example.shared`.
-4. Đọc descriptor của pricing; dependency `com.example.shared` đã có trong tập nên không cần thêm lần nữa.
-5. Tiếp tục cho đến khi không còn dependency bắt buộc mới.
+1. Start with root `com.example.app`.
+2. Read its descriptor and add the required dependency `com.example.orders`.
+3. Read the descriptor of orders; add `com.example.pricing` and `com.example.shared`.
+4. Read the descriptor of pricing; the dependency `com.example.shared` is already in the set, so it does not need to be added again.
+5. Continue until no new required dependencies remain.
 
-Kết quả configuration chứa:
+The resulting configuration contains:
 
 ~~~text
 com.example.app
@@ -88,20 +88,20 @@ com.example.app
           └── com.example.shared
 ~~~
 
-Đây là dependency closure của root. Mỗi mô-đun chỉ được resolve một lần trong cùng configuration, dù nhiều đường dependency cùng dẫn tới nó.
+This is the root's dependency closure. Each module is resolved only once within the same configuration, even if multiple dependency paths lead to it.
 
-Nếu một dependency bắt buộc không thể tìm thấy trên module path hoặc trong các module finder tương ứng, quá trình phân giải thất bại trước khi main method chạy. Lỗi thường gặp là `FindException` hoặc thông báo không tìm thấy mô-đun, tùy API và giai đoạn phát hiện lỗi.
+If a required dependency cannot be found on the module path or in the corresponding module finders, resolution fails before the main method runs. Common errors are `FindException` or a module-not-found message, depending on the API and the phase where the error is detected.
 
-## 4. requires và requires transitive có vai trò khác nhau
+## 4. requires and requires transitive Have Different Roles
 
-Cả hai chỉ thị đều khai báo dependency mô-đun và đều tham gia tính dependency closure. Khác biệt quan trọng nằm ở khả năng đọc được truyền tiếp:
+Both directives declare a module dependency and both participate in computing the dependency closure. The important difference lies in whether readability is propagated:
 
-| Chỉ thị | Dependency được resolve | Mô-đun client đọc dependency |
+| Directive | Dependency Resolved | Client Module Reads Dependency |
 |---|---|---|
-| `requires B;` | Có | Client trực tiếp yêu cầu A đọc B thì A đọc B; client của A không tự động nhận readability tới B |
-| `requires transitive B;` | Có | Mô-đun đọc A cũng được đọc B qua quan hệ truyền tiếp |
+| `requires B;` | Yes | A direct client requiring A reads B only as A reads B; clients of A do not automatically gain readability to B |
+| `requires transitive B;` | Yes | Any module reading A also reads B through the transitive relationship |
 
-Ví dụ, orders khai báo:
+For example, orders declares:
 
 ~~~java
 module com.example.orders {
@@ -109,7 +109,7 @@ module com.example.orders {
 }
 ~~~
 
-App chỉ cần:
+App only needs:
 
 ~~~java
 module com.example.app {
@@ -117,17 +117,17 @@ module com.example.app {
 }
 ~~~
 
-Mã nguồn trong app có thể dùng API public được export bởi `com.example.shared`, vì orders truyền khả năng đọc shared tới các mô-đun đọc orders. App không cần thêm `requires com.example.shared` chỉ để có readability tới shared trong trường hợp này.
+Source code in app can use the public API exported by `com.example.shared`, because orders propagates readability of shared to modules that read orders. App does not need to add `requires com.example.shared` solely to gain readability to shared in this case.
 
-Nếu orders khai báo dependency tới pricing bằng `requires com.example.pricing;` thông thường, app vẫn không có readability tới pricing chỉ vì orders đọc pricing. Pricing vẫn được resolve trong configuration, nhưng app không thể mặc nhiên import API của pricing.
+If orders declares a dependency on pricing with an ordinary `requires com.example.pricing;`, app still has no readability to pricing just because orders reads pricing. Pricing is still resolved in the configuration, but app cannot implicitly import pricing's API.
 
-**Điểm cốt lõi:** dependency resolution đi theo các quan hệ `requires`; readability được mở rộng thêm bởi `requires transitive`. Một mô-đun có thể đã resolve nhưng mã của một mô-đun khác vẫn không được phép đọc nó.
+**Core point:** dependency resolution follows `requires` relationships; readability is additionally extended by `requires transitive`. A module may already be resolved while another module's code is still not permitted to read it.
 
-`requires transitive` cũng không tự export package của dependency. Package vẫn phải được mô-đun sở hữu export theo quy tắc JPMS. Readability và package accessibility là hai điều kiện riêng.
+`requires transitive` also does not automatically export the dependency's packages. Packages must still be exported by their owning module according to JPMS rules. Readability and package accessibility are two separate conditions.
 
-## 5. requires static và dependency tùy chọn
+## 5. requires static and Optional Dependencies
 
-`requires static` khai báo một dependency cần có khi biên dịch nhưng có thể vắng mặt khi chạy:
+`requires static` declares a dependency that is required at compile time but may be absent at runtime:
 
 ~~~java
 module com.example.app {
@@ -135,75 +135,75 @@ module com.example.app {
 }
 ~~~
 
-Đây là lựa chọn cho dependency chỉ cần trong một số tình huống, ví dụ annotation hoặc API chỉ dùng ở compile time. Ở runtime, mô-đun được khai báo bằng `requires static` không bắt buộc phải có mặt để configuration được resolve.
+This is the choice for dependencies needed only in certain situations, such as annotations or compile-time-only APIs. At runtime, a module declared with `requires static` does not have to be present for the configuration to resolve.
 
-Cần bảo đảm mã chạy không gọi class hoặc method của dependency đó khi dependency vắng mặt. Nếu code thực sự cần dependency ở runtime, hãy dùng `requires` thông thường.
+Ensure that running code does not invoke classes or methods of that dependency when the dependency is absent. If the code genuinely needs the dependency at runtime, use a regular `requires`.
 
-So sánh nhanh:
+Quick comparison:
 
-- `requires B`: B là dependency bắt buộc khi resolve mô-đun ở runtime.
-- `requires transitive B`: B là dependency bắt buộc và readability được truyền tới mô-đun đọc mô-đun hiện tại.
-- `requires static B`: B cần khi biên dịch nhưng có thể không có trong runtime configuration.
-- `requires static transitive B`: kết hợp tính tùy chọn ở runtime với khả năng truyền readability khi dependency hiện diện; chỉ dùng khi API công khai thực sự cần kiểu từ B.
+- `requires B`: B is a mandatory dependency when resolving the module at runtime.
+- `requires transitive B`: B is a mandatory dependency and readability is propagated to modules reading the current module.
+- `requires static B`: B is needed at compile time but may be absent in the runtime configuration.
+- `requires static transitive B`: combines optionality at runtime with propagating readability when the dependency is present; use only when the public API actually exposes types from B.
 
-## 6. Chọn thêm root bằng --add-modules
+## 6. Adding Extra Roots with --add-modules
 
-Tùy chọn `--add-modules` bổ sung root module cho quá trình phân giải:
+The `--add-modules` option adds root modules to the resolution process:
 
 ~~~powershell
 java --add-modules com.example.audit --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Trong ví dụ này, app vẫn là main module. `com.example.audit` được thêm vào root set dù app không khai báo `requires com.example.audit`. JVM resolve audit cùng các dependency của audit.
+In this example, app remains the main module. `com.example.audit` is added to the root set even though app does not declare `requires com.example.audit`. The JVM resolves audit along with audit's dependencies.
 
-Có thể dùng `--add-modules` khi:
+You can use `--add-modules` when:
 
-- Cần đưa một plugin hoặc adapter vào configuration.
-- Một module cung cấp provider/service cần được đưa vào tập module đã resolve.
-- Muốn bật một tính năng tùy chọn mà ứng dụng phát hiện bằng tên module hoặc cơ chế registry.
-- Cần chẩn đoán sự khác nhau giữa dependency closure mặc định và configuration có thêm root.
+- A plugin or adapter needs to be brought into the configuration.
+- A module providing a provider/service needs to be included in the resolved module set.
+- You want to enable an optional feature that the application discovers by module name or a registry mechanism.
+- You need to diagnose differences between the default dependency closure and a configuration with extra roots.
 
-Launcher còn hỗ trợ các token đặc biệt:
+The launcher also supports special tokens:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `--add-modules com.example.audit` | Thêm mô-đun được chỉ định làm root |
-| `--add-modules ALL-MODULE-PATH` | Thêm tất cả mô-đun quan sát được trên module path làm root |
-| `--add-modules ALL-SYSTEM` | Thêm tất cả mô-đun hệ thống làm root |
-| `--add-modules ALL-DEFAULT` | Thêm tập root mặc định của launcher |
+| `--add-modules com.example.audit` | Adds the specified module as a root |
+| `--add-modules ALL-MODULE-PATH` | Adds all observable modules on the module path as roots |
+| `--add-modules ALL-SYSTEM` | Adds all system modules as roots |
+| `--add-modules ALL-DEFAULT` | Adds the launcher's default root set |
 
-Dùng tên mô-đun JPMS, không dùng tên project Gradle, Maven `artifactId` hoặc tên file JAR nếu chúng khác module name.
+Use JPMS module names, not Gradle project names, Maven `artifactId`, or JAR filenames if they differ from the module name.
 
-Không nên thêm `ALL-MODULE-PATH` theo thói quen. Việc resolve mọi mô-đun có thể đưa thêm dependency không cần thiết vào configuration và làm lộ xung đột như split package hoặc nhiều phiên bản module không tương thích.
+Do not add `ALL-MODULE-PATH` out of habit. Resolving every module can pull unnecessary dependencies into the configuration and expose conflicts such as split packages or multiple incompatible module versions.
 
-## 7. --limit-modules khác --add-modules
+## 7. --limit-modules Differs from --add-modules
 
-Hai tùy chọn này phục vụ hai mục đích khác nhau:
+These two options serve different purposes:
 
-- `--add-modules` bổ sung root module để chúng được resolve cùng dependency closure.
-- `--limit-modules` giới hạn tập mô-đun mà module finder có thể quan sát trong quá trình phân giải.
+- `--add-modules` adds root modules so they are resolved along with their dependency closure.
+- `--limit-modules` limits the set of modules that the module finder can observe during resolution.
 
-Ví dụ giới hạn tập mô-đun có thể quan sát:
+Example limiting the observable module set:
 
 ~~~powershell
 java --limit-modules java.base,com.example.app --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Tập khả dụng sẽ bị giới hạn theo các mô-đun được chỉ định và dependency cần thiết của chúng. Nếu một mô-đun bắt buộc nằm ngoài tập quan sát được, ứng dụng không thể resolve thành công.
+The available set will be limited to the specified modules and their required dependencies. If a required module falls outside the observable set, the application cannot resolve successfully.
 
-Dùng `--limit-modules` để kiểm tra ứng dụng có vô tình phụ thuộc vào module hệ thống hoặc module bên ngoài không mong muốn hay không. Nó không phải cách thay thế cho `requires` và không có nghĩa là tự thêm các module tùy chọn vào root set.
+Use `--limit-modules` to test whether an application accidentally depends on unwanted system or external modules. It is not a replacement for `requires` and does not automatically add optional modules to the root set.
 
-## 8. Ví dụ hoàn chỉnh: dependency bắc cầu và root tùy chọn
+## 8. Complete Example: Transitive Dependencies and Optional Roots
 
-Ví dụ dưới đây có năm named module:
+The example below has five named modules:
 
-- `com.example.app`: ứng dụng chính, root khi chạy bằng `-m`.
-- `com.example.orders`: API đơn hàng, yêu cầu pricing và truyền readability tới shared.
-- `com.example.pricing`: tính giá, yêu cầu shared.
-- `com.example.shared`: API dùng chung.
-- `com.example.audit`: mô-đun audit độc lập, không nằm trong dependency closure mặc định của app.
+- `com.example.app`: main application, root when run with `-m`.
+- `com.example.orders`: orders API, requires pricing and propagates readability to shared.
+- `com.example.pricing`: price calculation, requires shared.
+- `com.example.shared`: shared API.
+- `com.example.audit`: standalone audit module, not in app's default dependency closure.
 
-Cấu trúc source:
+Source structure:
 
 ~~~text
 src/
@@ -369,15 +369,15 @@ public final class Main {
 }
 ~~~
 
-App import và dùng `Shared` dù module descriptor của app chỉ yêu cầu orders. Điều này hợp lệ vì orders khai báo `requires transitive com.example.shared`. App không import Pricing; orders chỉ khai báo `requires` thông thường tới pricing.
+App imports and uses `Shared` even though app's module descriptor only requires orders. This is valid because orders declares `requires transitive com.example.shared`. App does not import Pricing; orders only declares an ordinary `requires` on pricing.
 
-Biên dịch cả năm mô-đun bằng JDK 17 trở lên, từ thư mục gốc dự án:
+Compile all five modules with JDK 17 or later, from the project root directory:
 
 ~~~powershell
 javac --release 17 --module-source-path src -d mods -m com.example.shared,com.example.pricing,com.example.orders,com.example.audit,com.example.app
 ~~~
 
-Chạy app với root mặc định là `com.example.app`:
+Run app with the default root `com.example.app`:
 
 ~~~powershell
 java --module-path mods -m com.example.app/com.example.app.Main
@@ -394,9 +394,9 @@ audit-resolved=false
 orders:shared-v1:price-for-shared-v1
 ~~~
 
-Kết quả cho thấy orders, pricing và shared đã được resolve theo dependency closure. App đọc được shared nhờ `requires transitive`. Pricing cũng đã resolve nhưng app không đọc được pricing vì orders khai báo `requires` thường. Audit có trên module path nhưng không được resolve vì không thuộc dependency closure và chưa được chọn làm root.
+The output shows that orders, pricing, and shared were resolved according to the dependency closure. App can read shared thanks to `requires transitive`. Pricing was also resolved, but app cannot read pricing because orders declared a regular `requires`. Audit is on the module path, yet it was not resolved because it is not part of the dependency closure and was not selected as a root.
 
-Chạy lại và thêm audit làm root:
+Run again and add audit as a root:
 
 ~~~powershell
 java --add-modules com.example.audit --module-path mods -m com.example.app/com.example.app.Main
@@ -413,17 +413,17 @@ audit-resolved=true
 orders:shared-v1:price-for-shared-v1
 ~~~
 
-Chỉ trạng thái resolve của audit thay đổi. App không cần thêm `requires com.example.audit` nếu nó không trực tiếp đọc API của audit; việc chọn audit làm root và việc cấp readability cho app là hai quyết định riêng.
+Only the resolution status of audit changed. App does not need to add `requires com.example.audit` if it does not directly read audit's API; selecting audit as a root and granting readability to app are two separate decisions.
 
-## 9. Quan sát module resolution
+## 9. Observing Module Resolution
 
-Khi cần xem JVM chọn root và lần theo dependency ra sao, dùng:
+When you need to see how the JVM selects roots and follows dependencies, use:
 
 ~~~powershell
 java --show-module-resolution --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Phần đầu kết quả có dạng:
+The beginning of the output looks like:
 
 ~~~text
 root com.example.app
@@ -433,9 +433,9 @@ com.example.orders requires com.example.shared
 com.example.pricing requires com.example.shared
 ~~~
 
-Nếu thêm `--add-modules com.example.audit`, log sẽ thể hiện audit là root bổ sung và liệt kê dependency của nó.
+If `--add-modules com.example.audit` is added, the log will show audit as an additional root and list its dependencies.
 
-Có thể kiểm tra configuration đang chạy trong code bằng:
+You can inspect the active configuration in code with:
 
 ~~~java
 ModuleLayer.boot().modules().stream()
@@ -444,39 +444,39 @@ ModuleLayer.boot().modules().stream()
         .forEach(System.out::println);
 ~~~
 
-Hoặc kiểm tra riêng một module:
+Or check a specific module:
 
 ~~~java
 boolean present =
         ModuleLayer.boot().findModule("com.example.audit").isPresent();
 ~~~
 
-Các phương thức trên kiểm tra boot layer. Nếu ứng dụng tự tạo module layer riêng bằng API `ModuleLayer`, hãy kiểm tra layer đó thay vì giả định mọi module đều nằm trong boot layer.
+The methods above inspect the boot layer. If the application creates its own module layers using the `ModuleLayer` API, inspect that layer instead of assuming every module resides in the boot layer.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Module có trên module path nhưng `FindException` khi chạy | Module không quan sát được hoặc dependency bắt buộc chưa được resolve | Kiểm tra module path, module name và các `requires` |
-| Module tùy chọn không xuất hiện trong boot layer | Không nằm trong dependency closure và chưa được chọn làm root | Thêm bằng `--add-modules` hoặc thiết kế service binding phù hợp |
-| App không import được API của dependency bắc cầu | Dependency trung gian dùng `requires` thường thay vì `requires transitive` | Khai báo transitive nếu API công khai của module trung gian thực sự phơi kiểu từ dependency |
-| Dependency đã resolve nhưng app không đọc được | Có dependency closure nhưng không có readability edge tới module đó | Kiểm tra `requires` trực tiếp hoặc `requires transitive` trên đường phụ thuộc |
-| Thêm `ALL-MODULE-PATH` làm runtime lỗi | Resolve thêm mô-đun không cần thiết, gây xung đột hoặc split package | Chỉ thêm root cụ thể mà ứng dụng cần |
-| `--limit-modules` khiến app không khởi động | Một dependency bắt buộc nằm ngoài tập mô-đun được phép quan sát | Bổ sung đúng module vào tập giới hạn hoặc bỏ giới hạn không phù hợp |
-| App chạy trong IDE nhưng lỗi khi dùng launcher | IDE tự thêm root module, module path hoặc VM option | So sánh lệnh chạy thực tế, đặc biệt `-m`, `--add-modules` và module path |
+| Module is on the module path, yet `FindException` occurs at runtime | Module is not observable or a required dependency could not be resolved | Check the module path, module name, and `requires` clauses |
+| Optional module does not appear in the boot layer | Not in the dependency closure and not selected as a root | Add it with `--add-modules` or design appropriate service binding |
+| App cannot import API of a transitive dependency | Intermediate dependency uses regular `requires` instead of `requires transitive` | Declare transitive if the intermediate module's public API genuinely exposes types from the dependency |
+| Dependency is resolved, yet app cannot read it | Present in dependency closure, but no readability edge exists to that module | Check direct `requires` or `requires transitive` along the dependency path |
+| Adding `ALL-MODULE-PATH` causes runtime failure | Resolves extra unnecessary modules, causing conflicts or split packages | Add only the specific roots the application needs |
+| `--limit-modules` prevents the app from starting | A required dependency lies outside the observable module set | Add the required module to the limit set or remove the inappropriate limit |
+| App runs in IDE but fails with the launcher | IDE automatically adds root modules, module path, or VM options | Compare the actual launch commands, especially `-m`, `--add-modules`, and module path |
 
-## 11. Checklist thiết kế runtime configuration
+## 11. Runtime Configuration Design Checklist
 
-- Xác định main module được chọn làm root khi khởi chạy bằng `-m`.
-- Liệt kê dependency trực tiếp trong `module-info.java` bằng `requires`.
-- Tính dependency closure bằng cách lần theo các `requires` của từng module.
-- Chỉ dùng `requires transitive` khi API công khai của module cần truyền readability tới dependency.
-- Dùng `requires static` cho dependency cần ở compile time nhưng có thể vắng mặt khi runtime.
-- Thêm module tùy chọn bằng `--add-modules` khi cần resolve nó dù không có đường `requires` từ root.
-- Tránh thêm tất cả module path nếu chỉ cần một hoặc vài module tùy chọn.
-- Dùng `--limit-modules` để giới hạn tập mô-đun có thể quan sát, không dùng nó như root selector.
-- Dùng `--show-module-resolution` để kiểm tra root và dependency closure.
-- Kiểm tra đúng module layer khi ứng dụng tạo layer riêng.
-- Phân biệt module đã resolve, module mà mã có thể đọc và package mà module có thể truy cập; đây là các khái niệm liên quan nhưng không đồng nhất.
+- Identify the main module selected as root when launching with `-m`.
+- List direct dependencies in `module-info.java` using `requires`.
+- Compute the dependency closure by following each module's `requires` directives.
+- Use `requires transitive` only when a module's public API needs to propagate readability to a dependency.
+- Use `requires static` for dependencies needed at compile time that may be absent at runtime.
+- Add optional modules with `--add-modules` when they must be resolved despite having no `requires` path from the root.
+- Avoid adding the entire module path when only one or a few optional modules are needed.
+- Use `--limit-modules` to restrict the observable module set, not as a root selector.
+- Use `--show-module-resolution` to verify roots and the dependency closure.
+- Inspect the right module layer when the application creates custom layers.
+- Distinguish between a resolved module, a module that code can read, and a package that a module can access; these are related concepts but not identical.
 
-Chọn root modules xác định điểm bắt đầu của runtime configuration. Java lần theo dependency bắt buộc để resolve toàn bộ module graph cần thiết; `requires transitive` điều khiển cách readability được truyền qua API module, còn `--add-modules` cho phép đưa module tùy chọn vào configuration. Khi phân biệt rõ ba cơ chế này, ứng dụng modular có thể khởi chạy với tập module vừa đủ, dễ kiểm tra và ít phụ thuộc ngoài dự kiến.
+Selecting root modules determines the starting point of the runtime configuration. Java follows mandatory dependencies to resolve the entire required module graph; `requires transitive` controls how readability is propagated through module APIs, while `--add-modules` allows optional modules to be brought into the configuration. When these three mechanisms are clearly distinguished, a modular application can launch with just the right set of modules, easy to verify and with minimal unexpected dependencies.

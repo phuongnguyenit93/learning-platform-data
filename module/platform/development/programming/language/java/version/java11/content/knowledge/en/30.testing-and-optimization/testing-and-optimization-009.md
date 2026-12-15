@@ -1,76 +1,76 @@
-# Giữ môi trường, dữ liệu và cách đo có thể tái lập khi kiểm thử và tối ưu Java 11+
+# Keeping Environments, Data, and Measurements Reproducible in Java 11+ Testing and Optimization
 
-## 1. Vì sao cần khả năng tái lập?
+## 1. Why Is Reproducibility Needed?
 
-Một thay đổi khiến chương trình chạy nhanh hơn trên máy của lập trình viên nhưng chậm đi trong CI hoặc trên production **không tự động là lỗi của JVM**. Thường có những biến chưa được kiểm soát: bộ dữ liệu, phiên bản JDK, cache, CPU, concurrency, GC, compiler, timezone, charset hoặc chính quy trình đo.
+A change that makes a program run faster on a developer's laptop yet slower in CI or production **is not automatically a JVM bug**. Usually there are uncontrolled variables: dataset, JDK version, caches, CPU, concurrency, GC, compiler, timezone, charset, or the measurement procedure itself.
 
-**Tái lập một phép thử** là để người khác có thể biết chính xác **cái gì được thử**, **điều kiện nào được dùng**, **dữ liệu nào được xử lý**, **metric nào được báo cáo**, **phép tính nào dẫn đến kết luận** và **sai số của phép đo**.
+**Reproducing an experiment** means others can tell exactly **what was tested**, **which conditions applied**, **which data was processed**, **which metric was reported**, **what calculation produced the conclusion**, and **the measurement error**.
 
-Phân biệt:
+Distinguish:
 
-- **Functional determinism**: cùng input và contract, chương trình trả output tương đương hoặc trùng byte-for-byte theo yêu cầu.
-- **Repeatability**: chạy lại trong cùng cấu hình cho kết quả nhất quán ở mức phù hợp; với hiệu năng đây thường là một **phân phối**, không phải một số cố định.
-- **Reproducibility**: người khác dựng lại môi trường, dữ liệu, protocol và thu được kết quả có thể kiểm chứng.
-- **Comparability A/B**: hai phiên bản khác nhau ở **biến chủ động đang nghiên cứu**, không đồng thời đổi JDK, dataset, collector và workload rồi quy mọi chênh lệch cho thuật toán.
-- **Auditability**: có commit, build logs, fixture SHA-256, lệnh thực thi, raw results và điều kiện loại mẫu để kết luận có thể được kiểm tra.
+- **Functional determinism:** given the same inputs and contract, the program returns equivalent or byte-for-byte identical output as required.
+- **Repeatability:** re-running under the same configuration yields consistent results within tolerance; for performance this is typically a **distribution**, not a fixed constant.
+- **Reproducibility:** others can reconstruct the environment, data, and protocol and obtain verifiable results.
+- **A/B comparability:** two versions differ only in the **target independent variable**, rather than changing JDK, dataset, collector, and workload simultaneously and crediting everything to the algorithm.
+- **Auditability:** keeping commits, build logs, fixture SHA-256, exact commands, raw results, and outlier exclusion criteria so conclusions can be audited.
 
-Bài thuộc nhóm **Kiểm thử và tối ưu**, áp dụng cho source/API baseline **Java 11** và JDK hiện hành. Các ví dụ độc lập đã được biên dịch bằng `javac --release 11`. **Chỉ dùng kiến thức vẫn có giá trị ngày nay**: UTF-8 explicit, injected `Clock`, seeded `Random`, hash data, JMH, đo bằng `nanoTime` đúng nghĩa, kiểm soát JVM/GC và thống kê nhiều lần chạy.
+This lesson belongs to **Testing and Optimization**, applying to **Java 11** source/API baselines and current JDKs. All standalone examples were compiled with `javac --release 11`. **Use only knowledge valid today**: explicit UTF-8, injected `Clock`, seeded `Random`, data hashes, JMH, proper `nanoTime` measurement, JVM/GC control, and multi-run statistics.
 
-> Yêu cầu output chức năng chính xác từng byte là hợp lý với fixture cố định. Yêu cầu mọi lần chạy benchmark trả đúng **292.200 ns** thì không hợp lý: scheduler, cache, frequency, JIT, GC và noise khác nhau.
+> Demanding byte-for-byte identical functional output on a fixed fixture is reasonable. Demanding every benchmark run return exactly **292,200 ns** is unreasonable: schedulers, caches, frequencies, JIT, GC, and noise vary.
 
-## 2. Xác định điều cần chứng minh trước khi chạy
+## 2. Define What Needs Proving Before Running
 
-| Câu hỏi | Cách kiểm chứng phù hợp | Không được suy ra |
+| Question | Appropriate Verification | Do Not Infer |
 | --- | --- | --- |
-| Parser B có cùng kết quả với A? | Unit/property tests, golden fixtures, checksum | B chắc nhanh hơn |
-| Một phép tính có đúng ở mốc thời gian hết hạn? | `Clock.fixed`, kiểm tra boundary | Latency production đã tốt |
-| Một method Java chạy nhanh hơn? | JMH: warm-up, forks, nhiều iterations | HTTP p99 cũng nhanh hơn |
-| API end-to-end có đạt SLO? | Load test thực tế, request latency/errors, tài nguyên | Một microbenchmark đủ chứng minh |
-| GC có tạo spikes không? | JFR/GC logs đối chiếu p99 timeline | GC là nguyên nhân duy nhất |
-| Cùng build có thể tạo lại đúng artifact? | Reproducible-build tooling, digest | Timing các runtime giống nhau |
-| Candidate cải thiện 10%? | Baseline A/B, phân phối nhiều trials, variance | Một run 10% đủ kết luận |
+| Does Parser B produce the same results as A? | Unit/property tests, golden fixtures, checksums | B is definitely faster |
+| Is a calculation right at the expiry boundary? | `Clock.fixed`, boundary checks | Production latency is already good |
+| Is a Java method faster? | JMH: warm-up, forks, multiple iterations | HTTP p99 is also faster |
+| Does an end-to-end API meet its SLO? | Real load test, request latency/errors, resources | A microbenchmark proves it |
+| Is GC causing spikes? | JFR/GC logs aligned against p99 timeline | GC is the sole cause |
+| Can the same build reproduce the exact artifact? | Reproducible-build tooling, digests | Timings across runtimes are identical |
+| Does Candidate improve by 10%? | A/B baseline, multi-trial distributions, variance | One 10% run is conclusive |
 
-Trước khi đo, viết **hypothesis** và acceptance rule. Ví dụ: “Với 100.000 JSON records và cùng input hash, candidate B giảm median parse time ít nhất 10% qua ba JVM forks, không tăng RSS trên 15% và không đổi output.” Con số này là **một mục tiêu giả định**, không phải benchmark thực tế.
+Before measuring, write a **hypothesis** and acceptance rule. For example: "On 100,000 JSON records with identical input hash, candidate B reduces median parse time by at least 10% across three JVM forks, without raising RSS over 15% or altering output." This figure is **a hypothetical target**, not real benchmark data.
 
-Bỏ bước correctness để “đo nhanh trước” nguy hiểm: B có thể nhanh hơn do bỏ validation, thay đổi thứ tự, truncation hoặc không thực sự xử lý cùng số records.
+Skipping correctness checks to "measure quickly first" is dangerous: B might look faster because it skips validation, reorders records, truncates data, or processes fewer records.
 
-## 3. Ma trận các biến cần ghi
+## 3. Matrix of Variables to Record
 
-| Lớp | Giá trị phải biết | Rủi ro khi khác |
+| Layer | Values to Know | Risk When Different |
 | --- | --- | --- |
-| Source | Git commit, dirty tree, generated code | Thực chất đang chạy code khác |
-| JDK | vendor, version/update/build, JVM implementation | JIT, GC, stdlib, tzdb khác |
-| Build | Maven/Gradle wrapper, plugin, dependency lock | Dependency trôi theo ngày |
-| OS/CPU | OS/kernel, CPU architecture/model, core count | Timer, CPU và scheduler khác |
-| Container | Image digest, cgroup CPU/RAM quota, throttling | CPU/RSS và GC behavior khác |
-| JVM | `-Xms`, `-Xmx`, GC, `-XX`, `-D` options | Allocation/GC/latency khác |
-| Input | Seed, dataset version/hash, schema, distribution | Workload không còn tương đương |
-| Locale/TZ | Locale, `ZoneId`, charset, tzdb | Ngày, dấu thập phân, sort khác |
-| File system | Working directory, line ending, page cache | Data và I/O latency khác |
-| Concurrency | Thread count, task order, queue/backpressure | Interleavings và contention khác |
-| Test protocol | Warm-up, repetitions, forks, run order | JIT state và noise bias |
-| Instrumentation | Logging, JFR, profiler, tracing agent | Overhead khác |
-| Metrics | Sample count, histogram/quantile algorithm | p99 không cùng định nghĩa |
+| Source | Git commit, dirty tree, generated code | Actually running different code |
+| JDK | vendor, version/update/build, JVM implementation | Different JIT, GC, stdlib, tzdb |
+| Build | Maven/Gradle wrapper, plugins, dependency lock | Dependencies drift by date |
+| OS/CPU | OS/kernel, CPU architecture/model, core count | Different timers, CPUs, and schedulers |
+| Container | Image digest, cgroup CPU/RAM quota, throttling | Different CPU/RSS and GC behavior |
+| JVM | `-Xms`, `-Xmx`, GC, `-XX`, `-D` options | Different allocation/GC/latency |
+| Input | Seed, dataset version/hash, schema, distribution | Workloads no longer equivalent |
+| Locale/TZ | Locale, `ZoneId`, charset, tzdb | Different dates, decimal points, sorting |
+| File system | Working directory, line endings, page cache | Different data and I/O latency |
+| Concurrency | Thread count, task ordering, queue/backpressure | Different interleavings and contention |
+| Test protocol | Warm-up, repetitions, forks, run order | JIT state and noise bias |
+| Instrumentation | Logging, JFR, profiler, tracing agent | Different overhead |
+| Metrics | Sample count, histogram/quantile algorithm | p99 definitions do not match |
 
-Không phải tất cả cần **giống nhau tuyệt đối** khi chính biến cần nghiên cứu là JDK hoặc collector. Hãy **ghi rõ biến chủ động**, giữ các biến còn lại tương đương đến mức hợp lý và mô tả điều kiện nào không kiểm soát được.
+Not everything must be **strictly identical** when the variable under study is the JDK or GC collector itself. **Explicitly identify the independent variable**, keep the remaining variables reasonably uniform, and note any uncontrollable conditions.
 
-## 4. Lưu một manifest cho từng experiment
+## 4. Save a Manifest for Every Experiment
 
-Một bản mô tả có cấu trúc giúp người khác dựng lại phép thử:
+A structured description helps others reconstruct the experiment:
 
 ```yaml
 experiment_id: parser-comparison-2026-11-07
-question: "B có giảm p99 parse latency của A không?"
+question: "Does B reduce p99 parse latency over A?"
 source:
-  git_commit: "<hash thực tế>"
+  git_commit: "<actual hash>"
   working_tree: clean
 build:
   source_release: 11
   toolchain: "<vendor JDK version/build>"
-  dependency_lock: "<file hoặc digest thực tế>"
+  dependency_lock: "<actual file or digest>"
 runtime:
   java_version: "<actual version>"
-  image_digest: "<OCI digest nếu chạy container>"
+  image_digest: "<OCI digest if containerized>"
   jvm_args: ["-Xms512m", "-Xmx2g", "-XX:+UseG1GC"]
 host:
   os_arch: "<actual OS/architecture>"
@@ -82,89 +82,89 @@ data:
   records: 100000
   charset: UTF-8
   newline: LF
-  sha256: "<hash tính sau khi sinh fixture>"
+  sha256: "<hash computed after generating fixture>"
 measurement:
-  mode: "JMH / end-to-end (chọn một, không nhập nhằng)"
-  warmup: "<duration và số iterations>"
-  forks: "<số JVM processes>"
-  trials: "<số lần đo độc lập>"
+  mode: "JMH / end-to-end (pick one, unambiguously)"
+  warmup: "<duration and iteration count>"
+  forks: "<number of JVM processes>"
+  trials: "<number of independent runs>"
   metric: "<p99, throughput, avg ns/op...>"
-  rule: "<acceptance đã định trước>"
+  rule: "<pre-registered acceptance rule>"
 artifacts:
   results: "<raw results path>"
-  gc_logs: "<path nếu có>"
+  gc_logs: "<path if present>"
   notes: "<known sources of noise>"
 ```
 
-Đây là **mẫu YAML để viết báo cáo**, không phải file được Java tự động đọc. Các dấu `<...>` phải được thay bằng giá trị **đã thực sự chạy**. **Không** lưu secrets (password, access token, API key) vào manifest hoặc file public.
+This is a **YAML reporting template**, not a file Java reads automatically. Replace `<...>` placeholders with **actually observed values**. **Never** store secrets (passwords, access tokens, API keys) in manifests or public files.
 
-Tối thiểu phải lưu: source commit, JDK/build, VM flags, dataset hash/seed, exact command, protocol, raw results, thời gian đo, errors/timeouts và assumptions.
+At minimum record: source commit, JDK/build, VM flags, dataset hash/seed, exact commands, protocol, raw results, measurement window, errors/timeouts, and assumptions.
 
-## 5. Khóa JDK/toolchain và dependency đúng
+## 5. Locking JDK/Toolchain and Dependencies Properly
 
-### 5.1. `--release 11` cần thiết khi Java 11 là baseline
+### 5.1. `--release 11` Is Essential When Java 11 Is the Baseline
 
 ```bash
 javac --release 11 Example.java
 ```
 
-Theo Oracle `javac`, `--release 11` ràng buộc language rules, class file target và **public JDK API surface** của Java 11. Chỉ dùng `-source 11 -target 11` với compiler JDK mới **không đủ bảo đảm** code không gọi một API chỉ có sau Java 11.
+Per Oracle `javac`, `--release 11` enforces Java 11 language rules, class file target, and **public JDK API surface**. Passing only `-source 11 -target 11` on a newer JDK compiler **does not prevent** accidentally calling post-Java-11 APIs.
 
-**Không nhầm compile target với runtime:** class biên dịch `--release 11` vẫn có thể chạy trên JDK 17/21/25/27. Garbage collector, JIT, charset default, CPU detection và runtime implementations do **JDK thực tế đang chạy** quyết định.
+**Do not confuse compile target with runtime:** classes compiled with `--release 11` still run on JDK 17/21/25/27. Garbage collectors, JIT, default charsets, CPU detection, and runtime implementations are governed by **the actual JDK running the process**.
 
-### 5.2. “Java 11” chưa đủ xác định môi trường
+### 5.2. "Java 11" Alone Is Insufficient to Identify the Runtime
 
-Hai bản JDK 11 ở hai vendor/update releases có thể khác backported fixes, TLS, time zone data, native libraries hoặc ergonomics. Ghi vendor, feature/update/build, architecture và JVM implementation; khi benchmark so thuật toán A/B, cố định JDK thực sự chạy.
+Two JDK 11 builds across vendors or update releases can differ in backported fixes, TLS, time zone data, native libraries, or ergonomics. Record vendor, feature/update/build, architecture, and JVM implementation; when benchmarking algorithms A vs. B, pin the actual runtime JDK.
 
-### 5.3. Build reproducibility khác test reproducibility
+### 5.3. Build Reproducibility Differs from Test Reproducibility
 
-- Pin dependencies, plugin versions và toolchain.
-- Dùng Maven/Gradle Wrapper và versioned configuration.
-- Dùng dependency locking/verification nếu công cụ hỗ trợ.
-- Ghi source digest, artifact digest; tránh floating `latest`.
-- Không đồng nhất một image tag như `latest` với một **immutable OCI digest**.
-- Với bit-for-bit JAR, còn phải kiểm file timestamps, entry order, generated UUID, timestamps của build và metadata khác.
+- Pin dependencies, plugin versions, and toolchains.
+- Use Maven/Gradle Wrappers and versioned configurations.
+- Enable dependency locking/verification if supported by the build tool.
+- Record source digests and artifact digests; avoid floating `latest` tags.
+- Never equate a tag like `latest` with an **immutable OCI digest**.
+- For bit-for-bit reproducible JARs, also control file timestamps, entry ordering, generated UUIDs, build timestamps, and other metadata.
 
-Một build bit-for-bit bằng nhau **không bảo đảm hiệu năng giống nhau** trên hai CPU hosts.
+Bit-for-bit identical builds **do not guarantee identical performance** across two CPU hosts.
 
-## 6. Tạo fixture tái lập từ seed
+## 6. Generating Reproducible Fixtures from a Seed
 
-`java.util.Random` trong Java 11 là pseudo-random generator có thuật toán được đặc tả. Theo Javadoc, hai instances khởi tạo cùng seed và được gọi **cùng thứ tự method calls** tạo cùng sequence.
+`java.util.Random` in Java 11 is a pseudo-random generator with a specified algorithm. Per the Javadoc, two instances created with the same seed and invoked with **the exact same sequence of method calls** yield the exact same sequence.
 
 ```java
 Random r = new Random(20261107L);
 int value = r.nextInt(1000);
 ```
 
-Điều đó không có nghĩa:
+This does NOT mean:
 
-- Seed cố định điều khiển được thứ tự scheduling của nhiều threads.
-- Mọi thư viện RNG tự chế hoặc version đều có cùng thuật toán.
-- `ThreadLocalRandom` có thể set seed cố định như `Random`.
-- `SecureRandom` nên dùng fixed seed cho token/key bảo mật.
-- Dữ liệu **được tạo đúng với production** chỉ vì có hash và seed.
+- A fixed seed controls thread scheduling order across multiple threads.
+- Every custom RNG library or version shares the same algorithm.
+- `ThreadLocalRandom` can take a fixed seed like `Random`.
+- `SecureRandom` should use fixed seeds for security tokens/keys.
+- Generated data **matches production** merely because it has a hash and seed.
 
-Đối với fixture, ghi thêm thuật toán tạo, call sequence, generator code version, size, schema, phân phối và **SHA-256 bytes**.
+For fixtures, also log generation algorithm, call sequence, generator code version, size, schema, distribution, and **SHA-256 of bytes**.
 
-### Cần kiểm soát phân phối dữ liệu
+### Control Data Distributions
 
-Hai datasets đều 100.000 rows nhưng có thể rất khác:
+Two datasets with 100,000 rows can behave completely differently:
 
-- 80% small records vs uniform sizes.
-- Duplicate keys nhiều vs unique keys.
-- Null percentage.
-- Sorted keys vs random order.
-- Cache hit rate và locality.
-- Unicode/non-ASCII và abnormal values.
-- Payload compression ratio.
+- 80% small records vs. uniform sizes.
+- Heavy duplicate keys vs. unique keys.
+- Null percentages.
+- Sorted keys vs. random order.
+- Cache hit rates and locality.
+- Unicode/non-ASCII and abnormal values.
+- Payload compression ratios.
 
-Một parser hay cache có thể đổi hạng performance khi đổi phân phối. Vì vậy “cùng record count” chưa đủ để so benchmark.
+A parser or cache can flip performance rankings when data distributions shift. Thus "same record count" is insufficient for benchmark comparisons.
 
-## 7. Demo Java 11 hoàn chỉnh: fixture UTF-8 + seed + SHA-256
+## 7. Complete Java 11 Demo: UTF-8 + Seed + SHA-256 Fixture
 
-Program dưới đây **không cần mạng và thư viện ngoài**, tạo tám CSV records với seed cố định, file temp riêng, SHA-256, Unicode-safe UTF-8, số với `Locale.ROOT` và timestamp UTC.
+The program below **needs no network or external libraries**, generating eight CSV records from a fixed seed into a dedicated temp file with SHA-256, Unicode-safe UTF-8, `Locale.ROOT` numeric formatting, and UTC timestamps.
 
-**Tên file:** `ReproFixtureDemo.java`.
+**Filename:** `ReproFixtureDemo.java`.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -246,14 +246,14 @@ public final class ReproFixtureDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 11 ReproFixtureDemo.java
 java ReproFixtureDemo
 ```
 
-**Stdout đã kiểm chứng bằng JDK 24.0.2, compile `--release 11`:**
+**Verified stdout on JDK 24.0.2, compiled with `--release 11`:**
 
 ```text
 sameSeedEqual=true
@@ -265,40 +265,40 @@ numeric=12.50
 timestamp=2026-11-07T10:15:30Z
 ```
 
-Đã chạy lại với hai môi trường JVM:
+Re-run under two JVM environments:
 
 ```text
 Run A: -Duser.language=fr -Duser.country=FR -Duser.timezone=Asia/Tokyo
 Run B: -Duser.language=vi -Duser.country=VN -Duser.timezone=UTC
 ```
 
-**Hai lần có toàn bộ output giống nhau**, vì file format, seed, UTC và Locale được chỉ định tường minh.
+**Both runs produced identical output**, because file format, seed, UTC, and Locale are explicitly specified.
 
-### Vì sao phải chọn LF tường minh?
+### Why Choose LF Explicitly?
 
-Nếu dùng `System.lineSeparator()`, CSV có thể viết `\r\n` trên Windows, `\n` trên Unix. Data nhìn giống nhau nhưng hash khác. Một fixture dùng để kiểm checksum phải quy định line ending, encoding, BOM/Unicode normalization và dấu newline cuối file.
+Using `System.lineSeparator()` writes `\r\n` on Windows and `\n` on Unix. The text looks identical yet hashes differ. A fixture verified by checksum must specify line endings, encoding, BOM/Unicode normalization, and trailing newlines.
 
-### Vì sao không dùng default charset?
+### Why Avoid the Default Charset?
 
-`new String(bytes)` và `text.getBytes()` dùng default charset. Ở Java 11, default charset có thể phụ thuộc môi trường. Theo **JEP 400**, từ JDK 18, default charset cho Java SE APIs được chuẩn hóa UTF-8 (có compatibility behavior được tài liệu mô tả). Dùng `StandardCharsets.UTF_8` explicit giúp kiểm soát dù chạy target Java 11 hay bản JDK mới.
+`new String(bytes)` and `text.getBytes()` use the default charset. On Java 11, the default charset can vary by environment. Per **JEP 400**, starting in JDK 18 the default charset for Java SE APIs was standardized to UTF-8 (with documented compatibility properties). Using `StandardCharsets.UTF_8` explicitly guarantees control whether targeting Java 11 or newer JDKs.
 
-**Lưu ý nuance:** `Files.readString(Path)` và `Files.writeString(Path,...)` được bổ sung trong Java 11 **đã mặc định UTF-8 theo contract**. Không suy rộng rằng tất cả Java 11 file APIs đều dùng default OS charset.
+**Nuance:** `Files.readString(Path)` and `Files.writeString(Path,...)` added in Java 11 **already default to UTF-8 per contract**. Do not overgeneralize that every Java 11 file API uses the OS default charset.
 
-### Hash là kiểm bytes, không kiểm business correctness
+### Hashing Checks Bytes, Not Business Correctness
 
-SHA-256 phát hiện thay đổi byte-level (thứ tự records, whitespace, charset, newline...). Nhưng một dataset **sai ngay từ đầu** vẫn có SHA-256 ổn định. Phải xác nhận schema và expected answers riêng.
+SHA-256 catches byte-level changes (record order, whitespace, charset, line endings). Yet a dataset that was **wrong from the start** still has a stable SHA-256. Verify schemas and expected answers separately.
 
-## 8. Thời gian: inject `Clock` để tránh tests phụ thuộc đồng hồ thật
+## 8. Time: Inject `Clock` to Avoid Tests Depending on the Real Clock
 
-### 8.1. Test thời gian không nên chờ thực
+### 8.1. Time Tests Should Not Wait on Wall Time
 
-Một test expiry có logic:
+An expiry check written as:
 
 ```java
 boolean expired = !Instant.now().isBefore(deadline);
 ```
 
-có thể pass/fail tại boundary vì OS scheduling, CI delays hoặc lúc test chạy. Trong production, việc đọc clock thật có thể hợp lệ, nhưng trong test nên inject `java.time.Clock`:
+can pass or fail near the boundary due to OS scheduling, CI delays, or when the test runs. Reading the system clock is fine in production, yet tests should inject `java.time.Clock`:
 
 ```java
 static boolean expired(Instant deadline, Clock clock) {
@@ -306,11 +306,11 @@ static boolean expired(Instant deadline, Clock clock) {
 }
 ```
 
-Đây là snippet, imports `java.time.Clock` và `java.time.Instant`.
+This is a snippet requiring `java.time.Clock` and `java.time.Instant`.
 
-### 8.2. Ví dụ độc lập `Clock.fixed`
+### 8.2. Standalone `Clock.fixed` Example
 
-**Tên file:** `FixedClockDemo.java`.
+**Filename:** `FixedClockDemo.java`.
 
 ```java
 import java.time.Clock;
@@ -346,14 +346,14 @@ public final class FixedClockDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 11 FixedClockDemo.java
 java FixedClockDemo
 ```
 
-**Stdout đã được kiểm chứng:**
+**Verified stdout:**
 
 ```text
 beforeExpired=false
@@ -362,58 +362,58 @@ afterExpired=true
 fixedInstant=2026-11-07T10:15:30Z
 ```
 
-Đoạn này kiểm rõ **boundary rule**: hết hạn khi `now >= deadline`. Nếu ứng dụng quy định khác, đổi assertion theo contract. Không cần `Thread.sleep` hay đặt đồng hồ hệ điều hành.
+This tests the **boundary rule** cleanly: expired when `now >= deadline`. If the app defines another rule, update assertions per contract. No `Thread.sleep` or OS clock manipulation needed.
 
-**Không** thay `Clock.fixed` bằng cách đổi `Locale.setDefault`/`TimeZone.setDefault` toàn cục giữa nhiều parallel tests: global state dễ gây cross-test interference, và các đối tượng formatter/cache có thể đã được tạo từ trước.
+**Never** replace `Clock.fixed` by mutating global `Locale.setDefault`/`TimeZone.setDefault` across parallel tests: global state causes cross-test interference, and existing formatter/cache objects may have already captured earlier defaults.
 
-## 9. Locale và timezone: chúng có thể là input thực sự
+## 9. Locale and Timezone: They Can Be Real Inputs
 
-### 9.1. Decimal separators
+### 9.1. Decimal Separators
 
 ```java
 String s = String.format(Locale.ROOT, "%.2f", 12.5);
 // "12.50"
 ```
 
-Nếu output là một protocol/CSV machine-readable, hãy quy định locale explicit. Nếu là UI tiền tệ cho người dùng, locale của người dùng là input nghiệp vụ: test những locales cần hỗ trợ thay vì ép mọi người dùng về `Locale.ROOT`.
+If output is a machine-readable protocol/CSV, specify the locale explicitly. If it is user-facing currency UI, the user's locale is a business input: test all supported locales rather than forcing every user onto `Locale.ROOT`.
 
-### 9.2. Timezone và tzdb
+### 9.2. Timezones and tzdb
 
-Đối với timestamp bất biến, lưu `Instant`/ISO-8601 UTC. Đối với lịch hẹn theo giờ địa phương, giữ `ZoneId` có tên và test DST/changes của timezone database. Đừng gộp ý nghĩa thời gian “10:00 sáng địa phương” với “10:00Z”.
+For immutable timestamps, store `Instant`/ISO-8601 UTC. For local-time schedules, store a named `ZoneId` and test DST transitions and timezone database updates. Never conflate "10:00 AM local" with "10:00Z".
 
-Trên hai JDK versions khác nhau, tzdb/CLDR có thể đổi quy tắc lịch/format. `@since` của `java.time` không đồng nghĩa mọi quy tắc thời gian giống nhau mãi.
+Across two JDK versions, tzdb/CLDR can alter calendar/formatting rules. A `java.time` API's `@since` does not mean time-zone rules stay frozen forever.
 
-### 9.3. Charset và console không giống file
+### 9.3. Console Encoding Differs from Files
 
-Console có encoding/terminal behavior riêng. Để kiểm fixture, hash **bytes file** trực tiếp, không copy/paste output console rồi coi là bằng chứng byte equality. Với JSON/CSV cố định, dùng explicit UTF-8 và canonical formatting rules.
+Consoles have their own encoding/terminal behavior. To verify fixtures, hash **file bytes** directly rather than copy-pasting console output as proof of byte equality. For fixed JSON/CSV, use explicit UTF-8 and canonical formatting rules.
 
-## 10. File paths và fixtures không nên phụ thuộc working directory
+## 10. File Paths and Fixtures Must Not Depend on Working Directory
 
-Code:
+Code like:
 
 ```java
 Path file = Path.of("test-data", "input.csv");
 ```
 
-là relative path; nội dung thực được tìm theo current working directory, có thể khác giữa IDE, Maven, container và CI.
+is a relative path resolved against the current working directory, which can differ across IDEs, Maven, containers, and CI.
 
-Đề xuất:
+Recommendations:
 
-- Resource fixture được versioned cùng source hoặc có checksum.
-- Mỗi test tự tạo thư mục tạm riêng và dọn bằng `finally`/JUnit temporary directory.
-- Không ghi đè file production hay một temp file chung có thể bị race.
-- Nếu test cần giữ artifact khi fail, lưu ở output directory có TTL/quota.
-- Dùng `try-with-resources` với streams/channels để tránh test sau bị ảnh hưởng bởi file handle.
-- Không giả định case-sensitivity, Unicode normalization và path separators giống nhau trên mọi OS.
-- File system benchmark phải nói rõ cold-cache hay warm-cache, local disk hay network storage.
+- Version fixture resources with source or track checksums.
+- Give each test its own isolated temp directory cleaned up via `finally` or JUnit's temporary directory extension.
+- Never overwrite production files or share a common temp file prone to races.
+- If retaining artifacts on failure, write to an output directory with TTL/quotas.
+- Use `try-with-resources` on streams/channels so leaked file handles do not break subsequent tests.
+- Never assume identical case sensitivity, Unicode normalization, or path separators across OSes.
+- File system benchmarks must state cold-cache vs. warm-cache and local disk vs. network storage.
 
-`CREATE_NEW` ở demo tránh vô tình ghi đè một file sẵn có. `Files.readAllLines(...UTF_8)` giữ input encoding rõ ràng, nhưng với dataset lớn nên dùng streaming thay vì load toàn bộ file.
+`CREATE_NEW` in the demo prevents accidentally overwriting an existing file. `Files.readAllLines(...UTF_8)` keeps input encoding explicit, though large datasets should stream instead of loading everything into memory.
 
-## 11. Ví dụ độc lập ghi metadata của JVM đang chạy
+## 11. Standalone Example Recording Running JVM Metadata
 
-Mục đích là ghi **môi trường thực tế**, không hard-code giả định “máy này luôn có tám processors”. Dùng APIs Java 11:
+The goal is recording the **actual environment** rather than hardcoding assumptions like "this machine always has eight processors". Using Java 11 APIs:
 
-**Tên file:** `EnvAuditDemo.java`.
+**Filename:** `EnvAuditDemo.java`.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -456,13 +456,13 @@ Compile:
 javac --release 11 EnvAuditDemo.java
 ```
 
-Chạy trên **PowerShell**, quote JVM options để shell truyền nguyên argument:
+When running in **PowerShell**, quote JVM options so the shell passes arguments verbatim:
 
 ```powershell
 java '-Duser.language=fr' '-Duser.country=FR' '-Duser.timezone=Asia/Tokyo' '-Dfile.encoding=UTF-8' '-XX:ActiveProcessorCount=2' EnvAuditDemo
 ```
 
-**Một kết quả đã kiểm chứng trên Azul JDK 24.0.2 / Windows 11:**
+**Observed output verified on Azul JDK 24.0.2 / Windows 11:**
 
 ```text
 java.version=24.0.2
@@ -476,19 +476,19 @@ zone=Asia/Tokyo
 vmArgs=[-Duser.language=fr, -Duser.country=FR, -Duser.timezone=Asia/Tokyo, -Dfile.encoding=UTF-8, -XX:ActiveProcessorCount=2]
 ```
 
-Đây là **output môi trường quan sát được**, không phải golden output của mọi máy. Dùng nó để **ghi nhận biến môi trường thực**, không assert `os.name` hay vendor phải giống test machine mẫu.
+This is **observed environment output**, not golden output for every machine. Use it to **record actual environment variables**, never asserting `os.name` or vendor must match a sample machine.
 
-**Cảnh báo bảo mật:** `getInputArguments()` có thể chứa `-Dpassword`, token hoặc đường dẫn nội bộ. Trong sản phẩm thật, **redact hoặc allowlist** JVM options trước khi xuất log/manifest; không gửi toàn bộ raw options cho third-party.
+**Security warning:** `getInputArguments()` can include `-Dpassword`, tokens, or internal paths. In real products, **redact or allowlist** JVM options before writing logs/manifests; never send raw options to third parties.
 
-**`ActiveProcessorCount=2` không tạo CPU quota vật lý.** Trên HotSpot, nó ảnh hưởng số processors được JVM nhận diện/ergonomic policy, nhưng cgroup limits, affinity và CPU throttling thực tế vẫn cần được đo.
+**`ActiveProcessorCount=2` does not enforce a physical CPU quota.** On HotSpot it alters the processor count reported to JVM ergonomics, yet real cgroup limits, affinity, and CPU throttling still require direct measurement.
 
-## 12. Concurrent tests: fixed seed không đảm bảo thứ tự xử lý
+## 12. Concurrent Tests: A Fixed Seed Does Not Guarantee Execution Order
 
-Ví dụ hai threads cùng đọc một `Random(42)` shared instance. Các lần gọi vào generator tạo sequence theo state, nhưng **thứ tự thread nhận từng giá trị** phụ thuộc interleaving. Vì thế “same seed” chưa đủ để mỗi request/thread nhận đúng một dữ liệu cố định.
+Suppose two threads read from a shared `Random(42)` instance. Calls advance the generator state sequentially, yet **which thread gets which value** depends on interleaving. Thus "same seed" alone does not guarantee each task/thread sees fixed inputs.
 
-### Các cách cải thiện
+### Ways to Improve
 
-- Gán seed theo **logical task ID**, không theo native thread ID:
+- Seed by **logical task ID**, not native thread ID:
   
   ```java
   static Random randomForCase(long caseId) {
@@ -496,20 +496,20 @@ Ví dụ hai threads cùng đọc một `Random(42)` shared instance. Các lần
   }
   ```
   
-  Đây là **method snippet** chứ không phải full class. Nếu workflow cho phép gán task theo ID, mapping input độc lập scheduling.
+  This is a **method snippet**, not a full class. When tasks carry logical IDs, inputs become independent of thread scheduling.
 
-- Dùng `CountDownLatch`, `CyclicBarrier` hoặc `Future` để điều phối phases thay vì `Thread.sleep(500)` và hy vọng race không xảy ra.
-- Không nhóm dataset theo iteration order của `HashMap` nếu cần order xác định: dùng comparator/sort tường minh hoặc `LinkedHashMap` với insertion order được kiểm soát.
-- Với `Collections.shuffle`, dùng `Random(seed)` và một danh sách đầu vào có **thứ tự ban đầu cố định**.
-- Dùng concurrency tests để kiểm **invariants** và data races thay vì assert một interleaving không thuộc contract.
+- Use `CountDownLatch`, `CyclicBarrier`, or `Future` to coordinate phases instead of `Thread.sleep(500)` hoping races stay away.
+- Do not group datasets by `HashMap` iteration order when deterministic ordering is required: sort explicitly or use `LinkedHashMap` with controlled insertion order.
+- With `Collections.shuffle`, pass `Random(seed)` and an input list in a **fixed initial order**.
+- Use concurrency tests to verify **invariants** and race freedom rather than asserting a non-contract interleaving.
 
-**Không** ép `SecureRandom` về seed công khai để “có thể tái lập” việc tạo session token. Data fixtures và crypto security là mục tiêu khác nhau.
+**Never** force `SecureRandom` onto a public seed to make session token generation "reproducible". Data fixtures and cryptographic security are distinct goals.
 
-## 13. Đo elapsed time đúng bằng `System.nanoTime()`
+## 13. Measuring Elapsed Time Correctly with `System.nanoTime()`
 
-`System.nanoTime()` là high-resolution elapsed-time source với **origin tùy ý** trong JVM. Nó **không phải Unix timestamp**. Javadoc nói đơn vị nanosecond **không đồng nghĩa** timer resolution bằng một nanosecond.
+`System.nanoTime()` is a high-resolution elapsed-time source with an **arbitrary JVM origin**. It is **not a Unix timestamp**. The Javadoc notes that nanosecond units **do not guarantee** one-nanosecond timer resolution.
 
-Cách đúng:
+Proper usage:
 
 ```java
 long start = System.nanoTime();
@@ -517,15 +517,15 @@ doWork();
 long elapsedNanos = System.nanoTime() - start;
 ```
 
-`doWork()` là hàm do ứng dụng định nghĩa (snippet). Lấy **hiệu** của hai giá trị trong cùng JVM để đo khoảng thời gian.
+`doWork()` is an application-defined method (snippet). Subtract two readings within the same JVM to measure duration.
 
-Không làm:
+Do not do this:
 
 ```java
-long timestamp = System.nanoTime(); // Không phải epoch nanos.
+long timestamp = System.nanoTime(); // Not epoch nanos.
 ```
 
-Với timeouts, dùng:
+For timeouts, write:
 
 ```java
 if (System.nanoTime() - started >= timeoutNanos) {
@@ -533,24 +533,24 @@ if (System.nanoTime() - started >= timeoutNanos) {
 }
 ```
 
-thay vì so với `started + timeoutNanos` có thể overflow. `System.currentTimeMillis()` biểu diễn wall-clock milliseconds và có thể bị điều chỉnh; không nên là timer chính cho microbenchmark.
+instead of comparing against `started + timeoutNanos`, which can overflow. `System.currentTimeMillis()` reports wall-clock milliseconds and can jump when adjusted; it should not be the primary microbenchmark timer.
 
-### Đo đúng một lần vẫn chưa phải benchmark
+### One Accurate Timing Reading Is Still Not a Benchmark
 
-Việc tính `elapsedNanos` không loại trừ:
+Computing `elapsedNanos` does not isolate:
 
-- JIT compilation và inlining;
+- JIT compilation and inlining;
 - dead-code elimination/constant folding;
 - classloading/startup;
 - GC/CPU scheduling;
 - OS page cache;
 - measurement overhead;
-- CPU frequency và thermal throttling;
-- benchmark không dùng output hoặc không làm tương đương work.
+- CPU frequency and thermal throttling;
+- benchmarks discarding output or doing unequal work.
 
-## 14. Demo Java 11: time smoke test có kiểm correctness
+## 14. Java 11 Demo: Timing Smoke Test with Correctness Verification
 
-**Tên file:** `TimingSmokeDemo.java`.
+**Filename:** `TimingSmokeDemo.java`.
 
 ```java
 public final class TimingSmokeDemo {
@@ -587,14 +587,14 @@ public final class TimingSmokeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 11 TimingSmokeDemo.java
 java TimingSmokeDemo
 ```
 
-**Một kết quả đã chạy:**
+**Observed run output:**
 
 ```text
 referenceCorrect=true
@@ -603,28 +603,28 @@ checksum=6593356
 elapsedNanos=292200
 ```
 
-**Ba dòng đầu thể hiện logic của fixture và kiểm tra đo thời gian; dòng cuối thay đổi qua các runs.** Không trích `292200` để tuyên bố “mỗi lần tính cần chính xác 292.200 ns”.
+**The first three lines reflect fixture logic and timing sanity; the last line varies across runs.** Never quote `292200` to claim "each run takes exactly 292,200 ns".
 
-Đây chỉ là **smoke test**, không có nhiều JVM forks, không so A/B, không đưa ra phân phối hoặc confidence interval. `volatile sink` giúp có observable side effect nhưng không thay thế một benchmark harness được thiết kế đúng.
+This is only a **smoke test**, lacking multiple JVM forks, A/B comparisons, distributions, or confidence intervals. `volatile sink` creates an observable side effect, yet does not replace a properly designed benchmark harness.
 
-## 15. Dùng OpenJDK JMH cho microbenchmark nghiêm túc
+## 15. Using OpenJDK JMH for Serious Microbenchmarks
 
-**JMH (Java Microbenchmark Harness)** là công cụ được OpenJDK duy trì để benchmark methods/operations trên JVM. Dự án chính thức khuyên dùng một JMH project riêng, cấu hình annotation processing chính xác và học các JMH Samples trước khi công bố kết quả.
+**JMH (Java Microbenchmark Harness)** is the OpenJDK-maintained tool for benchmarking JVM methods/operations. The official project recommends a dedicated JMH project, properly configured annotation processing, and studying JMH Samples before publishing results.
 
-JMH hỗ trợ:
+JMH provides:
 
-- `@Benchmark`: code region đang đo.
-- `@State`/`@Setup`: dữ liệu và lifecycle của fixture.
-- Warm-up iterations, measurement iterations.
-- JVM forks (chạy processes độc lập).
-- `@Param`: dataset sizes có kiểm soát.
+- `@Benchmark`: measured code region.
+- `@State`/`@Setup`: fixture data and lifecycle.
+- Warm-up iterations and measurement iterations.
+- JVM forks (independent processes).
+- `@Param`: controlled dataset sizes.
 - Throughput/average time/sample time/single-shot modes.
-- `Blackhole` hoặc return value để giảm nguy cơ compiler loại bỏ work.
-- Export results JSON/CSV để xử lý bằng scripts.
+- `Blackhole` or return values to mitigate dead-code elimination.
+- JSON/CSV export for scriptable post-processing.
 
-### Mẫu benchmark có fixture theo seed
+### Seeded Fixture Benchmark Template
 
-**Đây là class JMH, không phải standalone Java SE code**. Cần dependencies JMH và annotation processor phù hợp; không thể compile chỉ với JDK thuần.
+**This is a JMH class, not standalone Java SE code.** It requires JMH dependencies and annotation processor setup; it cannot compile with a bare JDK alone.
 
 ```java
 import java.util.Random;
@@ -664,72 +664,72 @@ public class SumBenchmark {
 }
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- Data được tạo trong `@Setup(Level.Trial)`, nên benchmark **không đo chi phí tạo fixture**. Nếu mục tiêu chính là đo cả việc tạo array, phải đưa chi phí đó vào method được đo — hai câu hỏi khác nhau.
-- `@State(Scope.Thread)` tránh shared mutable fixture ngoài ý muốn trong concurrent benchmark.
-- `@Fork(3)` yêu cầu ba JVM forks, giảm phụ thuộc JIT/heap state của một process.
-- `@Warmup`/`@Measurement` cố định số iterations theo protocol mẫu. Không có một con số iterations luôn đúng; chọn bằng thử nghiệm stabilisation.
-- Benchmark method trả `long` để JMH tiêu thụ output.
-- `Random(seed)` tạo dataset ổn định; nếu muốn đo nhiều phân phối, dùng các parameters/generators khác nhưng vẫn ghi seed/contract.
+- Data is generated in `@Setup(Level.Trial)`, so the benchmark **excludes fixture creation cost**. If the question includes array allocation cost, move allocation inside the benchmarked method—those are two distinct questions.
+- `@State(Scope.Thread)` avoids unintended shared mutable fixtures in concurrent benchmarks.
+- `@Fork(3)` spawns three JVM forks, reducing sensitivity to a single process's JIT/heap history.
+- `@Warmup`/`@Measurement` configure sample iterations. No single iteration count always suffices; confirm stabilization empirically.
+- The benchmark method returns `long` so JMH consumes the result.
+- `Random(seed)` builds a deterministic dataset; to test varied distributions, add parameters/generators while recording seeds/contracts.
 
-Với Maven project được sinh theo JMH archetype chính thức, workflow thường là:
+In a Maven project created from the official JMH archetype, the typical workflow is:
 
 ```bash
 mvn -B -DskipTests package
 java -jar target/benchmarks.jar -f 3 -wi 5 -i 10 -w 1s -r 1s -rf json -rff results.json
 ```
 
-Các lệnh là **mẫu**, không phải tuyên bố một Maven project Java bình thường luôn có `target/benchmarks.jar`. Chọn một **JMH version đã kiểm chứng**, pin nó và cấu hình annotation processor theo project; xem `java -jar target/benchmarks.jar -h` để kiểm exact options của bản đó.
+These commands are **illustrative**—not a claim that any regular Java Maven project produces `target/benchmarks.jar`. Pick a **verified JMH version**, pin it, configure annotation processing properly, and run `java -jar target/benchmarks.jar -h` to inspect exact CLI flags.
 
-**JMH không tự cứu benchmark sai thiết kế**: nếu candidate bỏ bớt work, workload không đại diện hoặc dataset size khác, một con số JMH chính xác vẫn không đo đúng câu hỏi.
+**JMH cannot rescue a flawed benchmark design**: if the candidate drops work, uses unrepresentative workloads, or runs on a different dataset size, precise JMH numbers still answer the wrong question.
 
-## 16. Benchmark dịch vụ thực cần end-to-end load test
+## 16. Benchmarking Real Services Requires End-to-End Load Tests
 
-JMH đo method/operator ở phạm vi JVM. Với HTTP/DB service, latency còn chịu:
+JMH measures methods/operations within the JVM. In HTTP/DB services, latency also depends on:
 
 - DNS/network/TLS;
-- connection pool;
-- request queue/thread pool;
+- connection pools;
+- request queues/thread pools;
 - serialization/deserialization;
-- database query/indexes;
+- database queries/indexes;
 - disk I/O;
 - locks/contention;
 - GC/JIT;
-- load generator.
+- the load generator itself.
 
-Nếu mục tiêu là **p99 API response time**, phải dùng load test với traffic shape đã biết và đo end-to-end latency, throughput, errors/timeouts, CPU/RSS/GC cùng nhau.
+When the goal is **API response time p99**, run load tests with a known traffic profile and observe end-to-end latency, throughput, errors/timeouts, CPU/RSS/GC together.
 
-### Open-loop và closed-loop
+### Open-Loop vs. Closed-Loop
 
-- **Closed-loop**: client thường chờ response rồi mới gửi tiếp. Khi server chậm, client tự giảm offered load, có thể che tail latency dưới overload.
-- **Open-loop**: arrival rate được lập kế hoạch độc lập với response completion, giúp nghiên cứu queueing theo mô hình phù hợp.
+- **Closed-loop:** clients wait for a response before sending the next request. When the server slows down, clients throttle offered load, potentially masking tail latency under overload.
+- **Open-loop:** arrival rates are scheduled independently of response completion, exposing queueing behavior under realistic arrival pressure.
 
-Chọn mô hình theo traffic thực, không có một lựa chọn luôn đúng. **Coordinated omission** là rủi ro bỏ qua độ trễ của những requests đáng lẽ đến trong khoảng thời gian hệ thống bị treo.
+Pick the model matching real traffic—neither is universally right. **Coordinated omission** is the risk of failing to account for delays experienced by requests that would have arrived while the system was stalled.
 
-### Database workload phải có trạng thái được kiểm soát
+### Database Workloads Must Have Controlled State
 
-Khi đo endpoint có DB:
+When benchmarking DB-backed endpoints:
 
-- Schema/migration version và index.
-- Row count, distribution, skew.
-- Query plans/statistics.
-- Cache warm/cold, transaction state.
-- Connection pool và concurrency.
-- Background jobs, replication lag.
-- Cách reset data giữa runs.
+- Schema/migration versions and indexes.
+- Row counts, distributions, and skew.
+- Query plans and table statistics.
+- Warm vs. cold cache and transaction states.
+- Connection pool sizing and concurrency.
+- Background jobs and replication lag.
+- Data reset strategy between runs.
 
-Một run B hưởng DB cache nóng, run A cold-cache không chứng minh B code nhanh hơn.
+Run B hitting a warm DB cache while Run A hits a cold cache does not prove B's code is faster.
 
-## 17. Warm-up, forks và thứ tự A/B
+## 17. Warm-Up, Forks, and A/B Run Order
 
-**JIT compiler** cần execution profiles; ứng dụng cần load classes và warm caches. Đo request đầu tiên có thể chủ yếu phản ánh startup. Nhưng không có số warm-up iterations chung cho mọi app: phải chọn dựa vào workload state và metrics.
+The **JIT compiler** needs execution profiles; applications need class loading and cache warming. Measuring the first requests reflects startup mostly. Yet no universal warm-up count fits all apps: choose based on workload state and stabilization metrics.
 
-**Một JVM process có state**: code cache, heap, JIT profiles, static caches. Đo candidate A rồi B ngay trên cùng JVM có thể tạo carry-over. Với microbenchmark, JMH forks giúp giảm vấn đề này. Với end-to-end service cần chuẩn bị restart/reset rõ ràng.
+**A JVM process carries state**: code cache, heap, JIT profiles, static caches. Measuring candidate A followed immediately by B in the same JVM can introduce carry-over effects. For microbenchmarks, JMH forks mitigate this. For end-to-end services, plan clean restarts/resets.
 
-### Thứ tự chạy có thể tạo bias
+### Run Order Can Introduce Bias
 
-Nếu luôn chạy A trước B, máy có thể nóng lên, CPU throttling hoặc page cache đã đổi. Có thể thiết kế:
+Always running A before B lets thermal warming, CPU throttling, or OS page cache shift between runs. Prefer designs like:
 
 ```text
 Trial 1: A -> B
@@ -738,45 +738,45 @@ Trial 3: A -> B
 Trial 4: B -> A
 ```
 
-Khi randomize thứ tự, lưu seed và order plan. Tránh xem một phép thử A/B gồm đúng một run mỗi phía là evidence đủ cho cải thiện nhỏ.
+When randomizing run order, log the seed and order plan. Avoid treating a single A/B pair of runs as sufficient evidence for small improvements.
 
-### Thống nhất logging/profiling
+### Keep Logging/Profiling Uniform
 
-Bật JFR hoặc `-Xlog:gc*` ở candidate A mà tắt ở B tạo instrumentation overhead không cân bằng. Khi compare, thu metrics ở cùng mức, hoặc có một run profiling **riêng** để điều tra nguyên nhân.
+Enabling JFR or `-Xlog:gc*` on candidate A while disabling it on B creates asymmetric instrumentation overhead. Compare at equal instrumentation levels, or run a **separate** profiling pass for root-cause analysis.
 
-## 18. Đo bao nhiêu, báo percentile nào?
+## 18. How Much to Measure and Which Percentiles to Report?
 
-Với latency:
+For latency:
 
-- **p50**: median.
-- **p95/p99/p99.9**: phần đuôi phân phối.
-- **Mean**: dễ bị outliers kéo.
-- **Max**: rất nhạy với số mẫu và thời lượng thử.
-- **Throughput**: work hoàn thành trên thời gian, cần nói có tính error requests không.
-- **RSS/CPU/GC**: để hiểu trade-offs.
+- **p50:** median.
+- **p95/p99/p99.9:** distribution tail.
+- **Mean:** heavily skewed by outliers.
+- **Max:** highly sensitive to sample count and run duration.
+- **Throughput:** work completed per unit time; specify whether errored requests are included.
+- **RSS/CPU/GC:** reveals resource trade-offs.
 
-Không lấy trung bình của p99 riêng từng worker rồi gọi là p99 của **toàn bộ requests**; phải gộp raw samples hoặc histograms đúng cách.
+Never average per-worker p99 values and call it the **overall request** p99; merge raw samples or proper histograms instead.
 
-### Size mẫu p99.9
+### Sample Size for p99.9
 
-Với chỉ 100 requests, p99.9 không có độ tin cậy thực tế để đưa ra quyết định; cần nhiều observations và thời lượng đại diện. Histogram buckets, coordinated omission, retries và timeouts đều ảnh hưởng báo cáo quantiles.
+With just 100 requests, p99.9 lacks statistical reliability for decisions; collect far more observations over a representative duration. Histogram bucket widths, coordinated omission, retries, and timeouts all affect quantile reporting.
 
-### Một benchmark claim cần biết variance
+### Benchmark Claims Must Include Variance
 
-Một kết quả:
+A calculation like:
 
 ```text
 A mean = 20 ms, B mean = 18 ms
 relative latency reduction = (20 - 18) / 20 = 10%
 ```
 
-đúng **về số học** nhưng không đủ chứng minh cải thiện ổn định nếu run-to-run noise ±15%. Báo số trials, distribution/dispersion, uncertainty và practical significance theo SLO. Không bỏ “outliers” chỉ vì chúng làm xấu kết quả; exclusion policy phải được xác định trước.
+is **arithmetically accurate** yet proves nothing stable if run-to-run noise is ±15%. Report trial counts, dispersion, uncertainty, and practical significance relative to SLOs. Never discard "outliers" simply because they look ugly; define outlier exclusion rules upfront.
 
-**Đừng dùng một p-value đơn lẻ làm giấy bảo đảm.** Repeated runs có thể phụ thuộc chung host, cache hoặc traffic, và multiple comparisons cũng ảnh hưởng interpretation.
+**Do not treat a single p-value as a guarantee.** Repeated runs can still share host, cache, or traffic dependencies, and multiple comparisons distort interpretation.
 
-## 19. Dùng JFR/GC logs để giải thích chứ không thay metric ứng dụng
+## 19. Using JFR/GC Logs to Explain, Not Replace Application Metrics
 
-Java 11 có `jdk.jfr.Recording` và các GC/allocation/thread events phù hợp để phân tích JVM. Nhưng **không phải mọi JFR event của JDK 25 đã có ở Java 11**; kiểm tra đúng event types và settings runtime.
+Java 11 includes `jdk.jfr.Recording` and GC/allocation/thread events for JVM diagnostics. However, **not every JDK 25 JFR event exists in Java 11**; check event types and settings on the target runtime.
 
 HotSpot GC logs:
 
@@ -784,226 +784,226 @@ HotSpot GC logs:
 java -Xms512m -Xmx2g -Xlog:gc*:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Lệnh dùng một dòng, không phụ thuộc shell nối dòng. Cần quyền ghi file. Log format thay đổi theo JDK, parser phải tương thích. Theo workload, GC logs/JFR có thể giải thích pause spikes, allocation pressure hoặc heap retention; không tự thay response-time histograms.
+This command uses a single line independent of shell line-continuation quirks and needs file write permission. Log formats evolve across JDKs, so keep parsers aligned. Depending on workload, GC logs/JFR explain pause spikes, allocation pressure, or heap retention, yet do not replace response-time histograms.
 
-Giữ cùng:
+Keep constant:
 
-- GC collector/config nếu so **code**.
-- `-Xms/-Xmx` và container memory.
+- GC collector/config when comparing **code**.
+- `-Xms/-Xmx` and container memory.
 - CPU quotas/available processors.
 - JFR recording settings.
-- Log level và exporters.
-- Thời lượng warm-up/measurement.
+- Log levels and exporters.
+- Warm-up and measurement durations.
 
-**Không** tự gọi `System.gc()` trước từng operation để “làm phép đo sạch”: lời gọi là request/hint, có thể làm lệch behavior, thậm chí không tạo collection mong đợi.
+**Never** invoke `System.gc()` before every operation to "make measurements clean": it is only a hint, perturbs behavior, and may not even trigger the expected collection.
 
-## 20. CI: deterministic gates khác performance alarms
+## 20. CI: Deterministic Gates Differ from Performance Alarms
 
-### Deterministic hard gates
+### Deterministic Hard Gates
 
-Phù hợp chạy liên tục:
+Well suited for continuous runs:
 
-- `javac --release 11` hoặc build cấu hình target API phù hợp.
-- Unit/integration tests với seeded fixtures.
-- Golden file checksum.
-- Fixed clocks, charset, locale, timezone explicit.
+- `javac --release 11` or builds enforcing target API compliance.
+- Unit/integration tests with seeded fixtures.
+- Golden file checksums.
+- Fixed clocks, charsets, locales, and explicit timezones.
 - API contract/edge cases.
-- Dependency integrity và reproducible data generation.
-- Không gọi dịch vụ ngoài không kiểm soát khi đó không phải chủ đề đang test.
+- Dependency integrity and reproducible data generation.
+- Avoiding uncontrolled external services unless specifically testing integration.
 
-### Performance gate
+### Performance Gates
 
-CI runners chung có noisy neighbors và CPU throttling. Một ns/op tăng 1% trong một run không nhất thiết là regression. Có thể tách sang dedicated runner/benchmark lab và yêu cầu:
+Shared CI runners suffer noisy neighbors and CPU throttling. A 1% ns/op uptick in one run is not necessarily a regression. Separate performance checks onto dedicated runners/benchmark labs requiring:
 
-- n trials và n forks đủ;
+- sufficient trials and forks;
 - baseline history;
-- variance threshold/confirmation run;
-- raw results artifact;
-- alert khi vượt noise budget;
-- dedicated service load test khi cần.
+- variance thresholds/confirmation re-runs;
+- raw result artifacts;
+- alerts only when exceeding the noise budget;
+- dedicated service load tests when needed.
 
-**Performance regression tests không cần một “ngưỡng 0% biến thiên” phi thực tế**; thay vào đó có phương pháp thống kê và SLO threshold rõ.
+**Performance regression tests do not require an unrealistic "0% variance threshold"**; instead use statistical methodology and clear SLO budgets.
 
-### Artifact retention
+### Artifact Retention
 
-Giữ source commit, exact commands, wrapper/lock files, fixture hash, raw CSV/JSON results, GC logs/JFR traces, plots tạo từ raw data và notes. **JFR/heap dumps/VM args có thể chứa thông tin nhạy cảm**: kiểm soát quyền truy cập, scrub credentials và TTL.
+Archive source commit, exact commands, wrapper/lock files, fixture hashes, raw CSV/JSON results, GC logs/JFR traces, plots generated from raw data, and notes. **JFR/heap dumps/VM args can hold sensitive data**: enforce access controls, scrub credentials, and apply TTLs.
 
-## 21. Những tình huống thường gây mất tính tái lập
+## 21. Common Situations That Break Reproducibility
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| CSV khác trên Windows/Linux | CRLF/LF hoặc charset | UTF-8 + LF rõ |
-| Test expiry fail gần midnight/DST | Clock/zone phụ thuộc môi trường | `Clock.fixed`/`ZoneId` explicit |
-| Hash đổi dù cùng seed | Input order/call sequence khác | Sort, lock generator version, log seed |
-| Thread A và B nhận random khác | Interleaving | Seed theo logical task, không shared stream |
-| CI dùng dependency mới | Floating version/cache | Pin và verify artifacts |
-| Test đọc sai file | Relative working dir | Root test dir explicit |
-| Bench nhanh bất thường | JIT bỏ work/constant folding | JMH, consume result, realistic data |
-| Bench tăng latency không rõ lý do | GC, CPU throttling, caches | Capture JVM/environment metrics |
-| Run B luôn tốt hơn do cache | Run order bias | Reset/warm-up, đảo order |
-| p99 chạy lại đổi nhiều | Quá ít samples/histogram | Nhiều trials, đủ sample |
-| Application RAM cao dù heap nhỏ | Native/direct memory | Đo RSS/nonheap và quota |
-| Runtime khác baseline | Compile target vs JVM khác | Log `java -version` của process thực |
-| Test cạnh tranh file tạm | Shared path | Temp directory per test |
-| Log khác vì console language | Default locale/charset | Explicit formatting và UTF-8 |
-| Concurrent test chỉ PASS nếu `sleep` | Race/timeouts | Synchronization + invariants |
-| Performance đẹp nhưng errors tăng | Chỉ đếm success latency | Report errors/timeouts cùng throughput |
-| Tốn CPU hơn khi bật profiler | Instrumentation khác | Measure tương đương hoặc tách profiling |
+| CSV differs between Windows/Linux | CRLF/LF or charset | Explicit UTF-8 + LF |
+| Expiry tests flake near midnight/DST | Environment clock/zone | Explicit `Clock.fixed`/`ZoneId` |
+| Hash changes with same seed | Different input order/call sequence | Sort, pin generator version, log seed |
+| Threads A and B get different random values | Scheduling interleaving | Seed per logical task, not shared stream |
+| CI pulls newer dependency | Floating version/cache | Pin and verify artifacts |
+| Test reads wrong file | Relative working directory | Explicit test root directory |
+| Benchmark runs suspiciously fast | JIT eliminated dead work / constant folding | JMH, consume outputs, realistic data |
+| Benchmark latency spikes inexplicably | GC, CPU throttling, caches | Capture JVM/environment metrics |
+| Run B consistently beats A due to caches | Run order bias | Reset/warm up, alternate order |
+| p99 fluctuates wildly across re-runs | Too few samples/coarse histogram | More trials, sufficient samples |
+| High app RAM despite small heap | Native/direct memory | Track RSS/non-heap and quotas |
+| Runtime behaves differently from baseline | Compile target vs. runtime JDK mismatch | Log `java -version` of actual process |
+| Tests contend on temp files | Shared path | Per-test temp directory |
+| Logs differ by console language | Default locale/charset | Explicit formatting and UTF-8 |
+| Concurrent test passes only with `sleep` | Races/timeouts | Synchronization + invariants |
+| Pretty latency yet errors climbed | Measuring only successful requests | Report errors/timeouts with throughput |
+| Higher CPU when profiler is on | Asymmetric instrumentation | Match settings or separate profiling pass |
 
-### Vì sao tăng sleep không sửa flaky concurrency test?
+### Why Increasing `sleep` Does Not Fix Flaky Concurrency Tests
 
-Một `Thread.sleep(2000)` không bảo đảm thread B đã sẵn sàng hoặc công việc xong khi CI quá tải. Dùng `CountDownLatch`, `Future.get(timeout)`, barriers, event loops có contract phù hợp. Nếu behavior có async timeout, test boundary/timeout bằng clock/executor controls thay vì sleep kéo dài vô hạn.
+`Thread.sleep(2000)` never guarantees Thread B is ready or finished under CI overload. Use `CountDownLatch`, `Future.get(timeout)`, barriers, and contract-driven event loops. For async timeouts, test boundaries via clock/executor controls instead of endlessly lengthening sleeps.
 
-## 22. Quy trình A/B có thể lặp lại, từng bước
+## 22. Step-by-Step Reproducible A/B Process
 
-1. **Hypothesis:** định nghĩa câu hỏi và practical threshold.
-2. **Correctness contract:** outputs/exception behavior/order/mutability/Unicode giống nhau ở những chỗ bắt buộc.
-3. **Source:** pin commit, working tree clean, build dependencies.
-4. **Runtime:** pin JDK vendor/build, image digest, GC/JVM flags.
-5. **Data:** generator code + seed, schema, distribution, size và SHA-256.
-6. **Environment:** CPU/OS/container limits, charset, locale, zone, file system conditions.
-7. **Measurement protocol:** chọn JMH hay load test, warm-up, forks/trials, operation boundary.
-8. **Test đúng trước:** contract tests pass.
-9. **Thử A/B:** nhiều trials, đảo order hoặc randomize có log.
-10. **Thu metrics:** raw latency/throughput, CPU/RSS/GC/errors.
-11. **Thống kê:** medians/quantiles/variability, không cherry-pick.
-12. **Kết luận:** ghi phạm vi đã chứng minh, tác động tài nguyên và limitations; giữ artifacts để người khác rerun.
+1. **Hypothesis:** define the question and practical acceptance threshold.
+2. **Correctness contract:** ensure outputs, exceptions, ordering, mutability, and Unicode match where required.
+3. **Source:** pin commit, clean working tree, locked dependencies.
+4. **Runtime:** pin JDK vendor/build, image digest, and GC/JVM flags.
+5. **Data:** generator code + seed, schema, distribution, size, and SHA-256.
+6. **Environment:** CPU/OS/container limits, charset, locale, zone, and file system state.
+7. **Measurement protocol:** pick JMH or load test, warm-up, forks/trials, operation boundary.
+8. **Verify correctness first:** contract tests must pass.
+9. **Run A/B:** multiple trials, alternating or logged randomized order.
+10. **Collect metrics:** raw latency/throughput, CPU/RSS/GC/errors.
+11. **Analyze statistics:** medians/quantiles/variability, no cherry-picking.
+12. **Conclude:** state proven scope, resource trade-offs, and limitations; archive artifacts for re-runs.
 
-Mẫu kết luận đúng:
+Proper conclusion template:
 
 ```text
-Trên runtime <vendor/version/build>, source <commit>,
+On runtime <vendor/version/build>, source <commit>,
 dataset SHA-256 <hash>, traffic <profile>, resource budget
-<CPU/RAM>, với protocol <warmup/forks/trials>,
-candidate B cải thiện <metric> khoảng <value> so baseline A,
-variability <interval>. Correctness tests pass.
-Các kết quả chưa được xác minh ở <unmeasured workloads>.
+<CPU/RAM>, with protocol <warmup/forks/trials>,
+candidate B improved <metric> by ~<value> over baseline A,
+variability <interval>. Correctness tests passed.
+Results remain unverified on <unmeasured workloads>.
 ```
 
-Dấu `<...>` là placeholder **trong template báo cáo**, phải điền số thực và nguồn. Đừng đưa một kết luận giả định thành dữ liệu benchmark thật.
+Angle brackets `<...>` are **report template placeholders** to fill with real numbers and sources. Never present hypothetical templates as actual benchmark data.
 
-## 23. 25 câu hỏi tự luyện tập có đáp án
+## 23. 25 Self-Practice Questions with Answers
 
-**1. Một unit test cần output chính xác, một benchmark có cần nanoseconds chính xác mỗi lần không?**
+**1. Unit tests expect exact outputs; should benchmarks expect exact nanoseconds every run?**
 
-Không. Functional output có thể deterministic; timing là phân phối có noise.
+No. Functional output can be deterministic; timings form a noisy distribution.
 
-**2. Chỉ ghi Java 11 đã đủ mô tả runtime chưa?**
+**2. Is recording "Java 11" enough to specify the runtime?**
 
-Chưa. Cần vendor/update/build, JVM/architecture, flags.
+No. You also need vendor/update/build, JVM/architecture, and flags.
 
-**3. Cùng source và seed có đủ không?**
+**3. Are identical source and seed enough?**
 
-Chưa. Data generation call order, locale/TZ, dependencies, scheduler, platform và I/O còn khác.
+No. Data generation call order, locale/TZ, dependencies, scheduling, platform, and I/O can still vary.
 
-**4. `Random(42)` có an toàn tạo security tokens?**
+**4. Is `Random(42)` safe for generating security tokens?**
 
-Không. Nó là PRNG tái lập, không phải nguồn bí mật an toàn.
+No. It is a reproducible PRNG, not a cryptographic secret source.
 
-**5. Hai threads dùng chung seeded Random có đảm bảo mỗi thread nhận cùng values?**
+**5. If two threads share one seeded `Random`, does each thread get the same values every run?**
 
-Không; thứ tự calls được gán cho threads phụ thuộc scheduler.
+No; call assignment across threads depends on scheduling.
 
-**6. Vì sao SHA-256 fixture có ích?**
+**6. Why are fixture SHA-256 hashes useful?**
 
-Giúp phát hiện khác biệt bytes, không thay thế correctness/representativeness.
+They catch byte-level differences, though they do not replace correctness or representativeness checks.
 
-**7. Tại sao Java 11 cần khai báo charset explicit?**
+**7. Why should Java 11 declare charsets explicitly?**
 
-Default charset có thể tùy OS/locale. Từ JDK 18, JEP 400 đổi default UTF-8; explicit format tránh khác biệt.
+The default charset can depend on OS/locale. JEP 400 changed defaults to UTF-8 in JDK 18; explicit charsets prevent drift.
 
-**8. `Files.readString(Path)` trong Java 11 dùng charset nào mặc định?**
+**8. Which charset does `Files.readString(Path)` default to in Java 11?**
 
-UTF-8 theo API contract, dù default charset JVM khác.
+UTF-8 per API contract, even when the JVM's default charset differs.
 
-**9. Vì sao dùng `Locale.ROOT` với CSV numeric?**
+**9. Why use `Locale.ROOT` for numeric CSV formatting?**
 
-Giữ dấu thập phân/format giao thức độc lập locale người dùng.
+It keeps decimal points and protocol formatting independent of user locales.
 
-**10. Tại sao local date/time test dễ flaky?**
+**10. Why do local date/time tests easily flake?**
 
-Phụ thuộc clock, zone, DST và thời điểm chạy; inject `Clock` và đặt boundary inputs.
+They depend on system clocks, zones, DST, and run timing; inject `Clock` and test boundary inputs.
 
-**11. `System.nanoTime()` có phải Unix timestamp không?**
+**11. Is `System.nanoTime()` a Unix timestamp?**
 
-Không; chỉ dùng hiệu giữa hai lần trong cùng JVM để đo elapsed.
+No; only subtract two readings within the same JVM to measure elapsed time.
 
-**12. Vì sao `nanoTime` không đảm bảo độ chính xác 1 nanosecond?**
+**12. Why does `nanoTime` not guarantee 1-nanosecond accuracy?**
 
-Đơn vị nanoseconds khác resolution/accuracy của timer thực.
+Nanosecond units differ from the underlying hardware/OS timer's actual resolution and accuracy.
 
-**13. `--release 11` tốt hơn `-source 11 -target 11` ở điểm nào?**
+**13. How is `--release 11` better than `-source 11 -target 11`?**
 
-Kiểm cả API platform Java 11, không chỉ language/class-file target.
+It checks Java 11's public platform API surface, not just language syntax and bytecode target.
 
-**14. Chạy `--release 11` trên JDK 24 có chứng minh đã test runtime Java 11 không?**
+**14. Does compiling with `--release 11` on JDK 24 prove Java 11 runtime compatibility?**
 
-Không; phải test trên oldest supported Java 11 runtime và dependencies.
+No; test directly on your oldest supported Java 11 runtime and dependencies.
 
-**15. Khi nào dùng JMH?**
+**15. When should you use JMH?**
 
-Khi muốn microbenchmark JVM operations có warm-up, forks, state và generated harness.
+When microbenchmarking JVM operations needing warm-up, forks, state lifecycle, and a generated harness.
 
-**16. JMH có bảo đảm hai benchmarks làm cùng việc không?**
+**16. Does JMH guarantee two benchmarks do equivalent work?**
 
-Không; người thiết kế phải xác nhận equivalent work và realistic data.
+No; the author must verify equivalent work and realistic data.
 
-**17. Vì sao setup ngoài `@Benchmark`?**
+**17. Why put setup outside `@Benchmark`?**
 
-Để không tính chi phí khởi tạo fixture nếu câu hỏi chỉ là chi phí operation.
+To exclude fixture initialization cost when measuring only the operation cost.
 
-**18. `@Fork(3)` giúp gì?**
+**18. What does `@Fork(3)` accomplish?**
 
-Giảm phụ thuộc vào JIT/heap history của một JVM, tạo các runs độc lập hơn.
+Reduces sensitivity to one JVM's JIT/heap history by running more independent processes.
 
-**19. p99 của service có thể suy ra từ JMH ns/op không?**
+**19. Can service p99 be inferred from JMH ns/op?**
 
-Không; service còn queues, network, DB, locks, errors và concurrency.
+No; services also incur queues, network, DB, locks, errors, and concurrency.
 
-**20. Có nên tính global p99 bằng trung bình p99 của 5 workers?**
+**20. Should global p99 be computed by averaging the p99s of 5 workers?**
 
-Không. Phải gộp samples/histograms theo phương pháp đúng.
+No. Combine raw samples or histograms properly.
 
-**21. Vì sao đổi thứ tự thử A/B?**
+**21. Why alternate A/B run order?**
 
-Để giảm bias do thời gian, CPU nhiệt, shared cache và background tasks.
+To reduce bias from time, CPU thermals, shared caches, and background activity.
 
-**22. `-XX:ActiveProcessorCount=2` đảm bảo máy có 2 CPU cores vật lý cho test?**
+**22. Does `-XX:ActiveProcessorCount=2` guarantee 2 physical CPU cores for the test?**
 
-Không; còn host quota, affinity, throttling và noisy neighbors.
+No; host quotas, affinity, throttling, and noisy neighbors still apply.
 
-**23. `System.gc()` trước mỗi run có làm GC/memory ổn định tuyệt đối không?**
+**23. Does calling `System.gc()` before every run make GC/memory strictly stable?**
 
-Không; có thể không thực hiện GC như kỳ vọng và làm méo workload.
+No; it may not trigger GC as hoped and distorts realistic workload state.
 
-**24. Test flake do nhiều threads có thể giải bằng cách sleep dài hơn không?**
+**24. Can multi-threaded flaky tests be solved reliably by sleeping longer?**
 
-Không bảo đảm. Dùng coordination primitives/contract invariants, kiểm race đúng.
+Not reliably. Use coordination primitives/contract invariants and test races directly.
 
-**25. Một báo cáo hiệu năng đủ thuyết phục gồm gì?**
+**25. What makes a performance report credible?**
 
-Baseline/candidate, commit/JDK/toolchain, fixture hash, workload, warm-up/forks/trials, raw results, phân phối, uncertainty, resource trade-offs, correctness và phạm vi kết luận.
+Baseline/candidate, commit/JDK/toolchain, fixture hash, workload, warm-up/forks/trials, raw results, distributions, uncertainty, resource trade-offs, correctness, and explicit scope limits.
 
-## 24. Nguồn kỹ thuật chính thức còn áp dụng
+## 24. Official, Currently Applicable Technical Sources
 
-- [Oracle Java SE 11 — `Random`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Random.html): seed và thuật toán pseudo-random được chỉ định.
-- [Oracle Java SE 11 — `SplittableRandom`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/SplittableRandom.html): seeded sequences và split.
-- [Oracle Java SE 11 — `Clock`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/Clock.html): `fixed`, `offset` và `systemUTC`.
-- [Oracle Java SE 11 — `System.nanoTime`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html): elapsed-time source, arbitrary origin, độ phân giải và overflow.
+- [Oracle Java SE 11 — `Random`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Random.html): seed and specified pseudo-random algorithm.
+- [Oracle Java SE 11 — `SplittableRandom`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/SplittableRandom.html): seeded sequences and splitting.
+- [Oracle Java SE 11 — `Clock`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/Clock.html): `fixed`, `offset`, and `systemUTC`.
+- [Oracle Java SE 11 — `System.nanoTime`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html): elapsed-time source, arbitrary origin, resolution, and overflow.
 - [Oracle Java SE 11 — `Files`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): UTF-8 text read/write, file resource handling.
 - [Oracle Java SE 11 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8.
 - [Oracle Java SE 11 — `Locale`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Locale.html): locale-sensitive APIs.
 - [Oracle Java SE 11 — `ZoneId`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/ZoneId.html): timezone data.
 - [Oracle Java SE 11 — `MessageDigest`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/MessageDigest.html): SHA-256.
 - [Oracle Java SE 11 — `RuntimeMXBean`](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/RuntimeMXBean.html): Java process arguments.
-- [Oracle JDK 25 — `javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` và Java platform API.
-- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): cơ sở compiler release flag.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset từ Java 18.
-- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): charset/timezone/locale khi đổi JDK.
+- [Oracle JDK 25 — `javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` and Java platform API.
+- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): rationale behind the compiler release flag.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset since Java 18.
+- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): charset/timezone/locale when upgrading JDKs.
 - [OpenJDK JMH official project](https://github.com/openjdk/jmh): benchmark harness, Maven archetype, annotation processing, design.
-- [OpenJDK JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples): forks, warm-up, Blackhole, state và measurement modes.
-- [OpenJDK JMH Blackhole sample](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java): tránh dead-code elimination.
+- [OpenJDK JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples): forks, warm-up, Blackhole, state, and measurement modes.
+- [OpenJDK JMH Blackhole sample](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java): preventing dead-code elimination.
 - [Oracle JDK 25 — `java` tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JVM flags/unified logging.
-- [Oracle Java SE 11 — `Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): JFR events/profiling và lifecycle.
+- [Oracle Java SE 11 — `Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): JFR events/profiling and lifecycle.
 
-**Tóm tắt:** Khóa source/toolchain, fixture/seed/hash và dữ liệu ngữ cảnh (UTF-8, Locale, timezone, working directory, `Clock`) để **test đúng đắn** có thể tái lập. Với **đo hiệu năng**, cần warm-up, forks, nhiều trials, A/B có đối chứng và phân tích variation; JMH phù hợp microbenchmarks, load test phù hợp end-to-end. Luôn giữ raw results, JVM flags và môi trường để người khác có thể kiểm chứng được, thay vì chỉ công bố một con số đẹp.
+**Summary:** Lock source/toolchain, fixtures/seeds/hashes, and contextual inputs (UTF-8, Locale, timezone, working directory, `Clock`) so **correctness tests** remain reproducible. For **performance measurements**, require warm-up, forks, multiple trials, controlled A/B comparisons, and variance analysis; JMH suits microbenchmarks while load testing suits end-to-end systems. Always preserve raw results, JVM flags, and environment details so others can verify findings rather than publishing a single pretty number.

@@ -1,49 +1,49 @@
-# Rà soát annotation processor cùng công cụ xây dựng
+# Auditing Annotation Processors Alongside Build Tools
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Annotation processor là chương trình chạy trong lúc biên dịch Java để đọc annotation, kiểm tra mã nguồn và có thể sinh thêm mã nguồn hoặc tài nguyên. Rà soát processor cùng công cụ xây dựng nhằm bảo đảm:
+Annotation processors are programs that run during Java compilation to inspect annotations, validate source code, and optionally generate additional source files or resources. Auditing processors alongside build tools ensures that:
 
-- Chỉ những processor cần thiết mới được chạy và chúng đến từ dependency đáng tin cậy.
-- Processor tương thích với JDK, phiên bản ngôn ngữ, hệ module và build tool của dự án.
-- Mã được sinh ra ổn định, có thể kiểm tra, không phụ thuộc thứ tự chạy ngẫu nhiên.
-- Build có thể tái lập trên máy lập trình viên và CI, đồng thời tận dụng được incremental compilation khi processor hỗ trợ.
-- Dependency của processor không vô tình trở thành dependency lúc chạy ứng dụng.
+- Only necessary processors run and they come from trusted dependencies.
+- Processors are compatible with the project's JDK, language version, module system, and build tool.
+- Generated code is deterministic, inspectable, and independent of arbitrary execution order.
+- Builds are reproducible on developer machines and CI while taking advantage of incremental compilation when supported by the processor.
+- Processor dependencies do not accidentally become runtime dependencies of the application.
 
-Bối cảnh Java 9 vẫn có giá trị ở hệ module JPMS và tùy chọn `--processor-module-path`. Tuy nhiên, dự án thực tế nên chọn một JDK còn được hỗ trợ, ghim phiên bản build tool và đặt `--release` theo mức Java mà sản phẩm cần hỗ trợ. Các ví dụ dưới đây dùng Java 17 để minh họa một baseline hiện đại; hãy thay bằng release đã được dự án phê duyệt.
+The Java 9 context remains relevant for the JPMS module system and the `--processor-module-path` option. However, real-world projects should pick a still-supported JDK, pin build tool versions, and set `--release` to the Java version the product must support. The examples below use Java 17 to illustrate a modern baseline; substitute the release approved for your project.
 
-## 2. Annotation processing hoạt động như thế nào?
+## 2. How Does Annotation Processing Work?
 
-Annotation processing chuẩn được định nghĩa bởi JSR 269. API nằm trong module `java.compiler`, với các kiểu thường dùng như `Processor`, `AbstractProcessor`, `RoundEnvironment`, `Filer`, `Messager` và `javax.lang.model.*`.
+Standard annotation processing is defined by JSR 269. The API resides in the `java.compiler` module, with commonly used types such as `Processor`, `AbstractProcessor`, `RoundEnvironment`, `Filer`, `Messager`, and `javax.lang.model.*`.
 
-Một lượt biên dịch có thể có nhiều processing round:
+A single compilation can involve multiple processing rounds:
 
-1. Compiler phân tích source và tìm các annotation mà processor quan tâm.
-2. Processor nhận tập annotation cùng `RoundEnvironment`, sau đó kiểm tra element qua Language Model API.
-3. Processor có thể báo lỗi/cảnh báo bằng `Messager`, hoặc sinh source/resource bằng `Filer`.
-4. Source vừa sinh được đưa vào round tiếp theo. Quá trình tiếp tục cho đến khi không còn source mới hoặc đã đến round cuối.
-5. Compiler biên dịch source ban đầu cùng source được sinh trong quá trình đó.
+1. The compiler parses sources and locates annotations of interest to processors.
+2. Processors receive the annotation set along with `RoundEnvironment`, then inspect elements via the Language Model API.
+3. Processors can report errors/warnings via `Messager`, or generate sources/resources via `Filer`.
+4. Newly generated sources enter the next round. The process continues until no new sources are produced or the final round is reached.
+5. The compiler compiles the original sources together with the sources generated during the rounds.
 
-Processor thường kế thừa `AbstractProcessor` và khai báo annotation, source version, option mà nó hỗ trợ. Phương thức `process(...)` trả về `true` khi processor nhận xử lý các annotation đã khai báo; trả về `false` cho phép processor khác cũng xử lý chúng. Không nên dựa vào thứ tự processor để tạo kết quả đúng.
+Processors typically extend `AbstractProcessor` and declare the annotations, source versions, and options they support. The `process(...)` method returns `true` when the processor claims the declared annotations; returning `false` allows other processors to handle them as well. Correctness should never depend on processor execution order.
 
-Một processor tốt cần:
+A well-behaved processor should:
 
-- Chỉ xử lý đúng annotation và element mà nó hỗ trợ.
-- Dùng `Filer` để tạo file, truyền originating element khi có thể để build tool theo dõi quan hệ đầu vào/đầu ra.
-- Không ghi đè file đã được tạo trong cùng compilation; xử lý lỗi trùng tên một cách rõ ràng.
-- Sinh kết quả xác định từ cùng đầu vào, không phụ thuộc thời gian, thứ tự file, máy chạy hay biến môi trường không được khai báo.
-- Dùng `Messager` với mức `ERROR`, `WARNING` hoặc `NOTE` để thông báo có vị trí và ngữ cảnh.
-- Khai báo source version và các option `-Akey=value` mà nó thực sự hỗ trợ.
+- Process only the annotations and elements it actually supports.
+- Use `Filer` to create files, passing originating elements whenever possible so build tools can track input/output relationships.
+- Avoid overwriting files already created in the same compilation; handle naming collisions explicitly.
+- Produce deterministic output for identical inputs, independent of timestamps, file ordering, host machine, or undeclared environment variables.
+- Use `Messager` with `ERROR`, `WARNING`, or `NOTE` levels to report diagnostics with location and context.
+- Declare only the source versions and `-Akey=value` options it truly supports.
 
-### Cơ chế tìm và bật processor
+### Discovery and Enabling Mechanisms
 
-Với processor nằm trên classpath, cơ chế service provider dùng file:
+For processors on the classpath, the service provider mechanism uses the file:
 
 ~~~text
 META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-File chứa tên đầy đủ của từng lớp processor, mỗi tên trên một dòng. Với processor được đóng gói thành named module, module descriptor có thể khai báo service provider:
+This file lists the fully qualified name of each processor class, one per line. For processors packaged as named modules, the module descriptor can declare the service provider:
 
 ~~~java
 module demo.processor {
@@ -54,83 +54,83 @@ module demo.processor {
 }
 ~~~
 
-Các tùy chọn compiler liên quan:
+Relevant compiler options:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `--processor-path` hoặc `-processorpath` | Đường dẫn classpath chứa processor và dependency của processor |
-| `--processor-module-path` | Module path dành cho processor dạng module |
-| `-processor` | Chỉ định rõ tên lớp processor cần chạy |
-| `-Akey=value` | Truyền option riêng cho processor |
-| `-s <dir>` | Thư mục chứa source được sinh |
-| `-proc:only` | Chạy annotation processing mà không thực hiện biên dịch thông thường |
-| `-proc:none` | Tắt annotation processing |
-| `-proc:full` | Thực hiện annotation processing và biên dịch |
+| `--processor-path` or `-processorpath` | Classpath containing processors and their dependencies |
+| `--processor-module-path` | Module path for modular processors |
+| `-processor` | Explicitly specifies processor class names to run |
+| `-Akey=value` | Passes a processor-specific option |
+| `-s <dir>` | Directory where generated source files are placed |
+| `-proc:only` | Runs annotation processing without performing regular compilation |
+| `-proc:none` | Disables annotation processing |
+| `-proc:full` | Performs both annotation processing and compilation |
 
-Classpath/module path của processor là đường dẫn cho mã chạy trong compiler; chúng không đồng nghĩa với module path hoặc runtime classpath của ứng dụng.
+A processor's classpath/module path serves code running inside the compiler; it is not synonymous with the application's module path or runtime classpath.
 
-**Thay đổi cần nhớ từ JDK 23:** không dựa vào việc compiler tự quét processor trên classpath như một hành vi mặc định. Hãy khai báo processor tường minh qua processor path/module path, tên processor hoặc chế độ xử lý phù hợp. Cấu hình build rõ ràng giúp build có hành vi nhất quán giữa các JDK và tránh chạy processor ngoài dự kiến.
+**Important change since JDK 23:** do not rely on the compiler automatically scanning for processors on the classpath as a default behavior. Explicitly declare processors via the processor path/module path, processor names, or appropriate processing mode. Explicit build configuration ensures consistent behavior across JDKs and prevents unintended processors from running.
 
-## 3. Quy trình rà soát processor
+## 3. Processor Audit Workflow
 
-### 3.1. Lập danh sách processor thực sự được chạy
+### 3.1. Inventory the Processors Actually Running
 
-Kiểm tra cả cấu hình build và dependency graph. Với mỗi processor, ghi nhận:
+Inspect both the build configuration and the dependency graph. For each processor, record:
 
-- Tên lớp processor, artifact và phiên bản.
-- Annotation mà processor xử lý.
-- Module hoặc source set áp dụng: main, test, generated source hay module con.
-- Dependency phụ thuộc của chính processor.
-- Thư mục và loại file được sinh.
-- Ai chịu trách nhiệm cập nhật phiên bản và xử lý lỗi khi processor không tương thích.
+- Processor class name, artifact, and version.
+- Annotations handled by the processor.
+- Applicable modules or source sets: main, test, generated sources, or submodules.
+- The processor's own transitive dependencies.
+- Output directories and types of generated files.
+- Who is responsible for version updates and troubleshooting when the processor becomes incompatible.
 
-Không suy luận processor đang chạy chỉ từ việc dự án có annotation trong source. Hãy xem cấu hình compiler thực tế và log của build. Một dependency có tên gợi ý annotation chưa chắc là processor; ngược lại, một thư viện có thể mang theo processor qua service provider.
+Do not infer which processors are running merely because annotations appear in source code. Inspect the actual compiler configuration and build logs. A dependency with "annotation" in its name is not necessarily a processor; conversely, a library may bundle a processor via a service provider.
 
-### 3.2. Kiểm tra nguồn gốc và rủi ro bảo mật
+### 3.2. Verify Provenance and Security Risks
 
-Processor là mã thực thi trong tiến trình build. Khi được chạy, nó có thể đọc file, biến môi trường và thông tin có quyền truy cập của tài khoản build; một processor không đáng tin có thể gây rủi ro như bất kỳ plugin hoặc dependency thực thi nào.
+A processor is executable code running inside the build process. When executed, it can read files, environment variables, and anything accessible to the build account; an untrusted processor poses risks just like any executable plugin or dependency.
 
-Cần kiểm tra:
+Verify:
 
-- Artifact đến từ repository được tổ chức tin cậy, đúng group/artifact và phiên bản.
-- Phiên bản được ghim; không dùng dynamic version hoặc lấy dependency tùy ý từ repository không kiểm soát.
-- License, lịch sử phát hành, mức độ bảo trì và hỗ trợ JDK đang dùng.
-- Báo cáo lỗ hổng và dependency bắc cầu của processor.
-- Build có tải mã hoặc thực hiện tác vụ ngoài phạm vi cần thiết hay không.
-- Processor có ghi file ngoài thư mục build, truy cập mạng hoặc đọc secret trong CI hay không.
+- Artifacts originate from a repository trusted by the organization, with exact group/artifact coordinates and version.
+- Versions are pinned; avoid dynamic versions or pulling dependencies arbitrarily from uncontrolled repositories.
+- License, release history, maintenance status, and support for the active JDK.
+- Vulnerability advisories and transitive dependencies of the processor.
+- Whether the build downloads code or performs actions beyond the required scope.
+- Whether the processor writes files outside the build directory, accesses the network, or reads CI secrets.
 
-Ưu tiên dependency verification, dependency locking và repository policy của build tool khi dự án đã áp dụng. Không đưa credential vào option processor hoặc log build. Chỉ cấp cho CI quyền cần thiết để biên dịch.
+Prefer dependency verification, dependency locking, and repository policies when adopted by the project. Never pass credentials through processor options or build logs. Grant CI only the permissions required for compilation.
 
-### 3.3. Kiểm tra tương thích JDK và module
+### 3.3. Check JDK and Module Compatibility
 
-Đối chiếu ít nhất bốn phiên bản: JDK chạy build, release đích của source, phiên bản processor và phiên bản Maven/Gradle cùng compiler plugin.
+Cross-check at least four versions: the JDK running the build, the target source release, the processor version, and the Maven/Gradle and compiler plugin versions.
 
-- Dùng JDK toolchain hoặc cấu hình tương đương để mọi môi trường build cùng một JDK.
-- Dùng `--release` hoặc thuộc tính `release` của build tool để giới hạn cả cú pháp và API nền tảng được phép dùng. Chỉ đặt `source`/ `target` riêng không cung cấp cùng mức kiểm tra API.
-- Xác nhận processor không phụ thuộc API nội bộ của compiler hoặc chi tiết triển khai riêng của một JDK.
-- Nếu processor là named module, kiểm tra `requires java.compiler`, khai báo `provides` và dùng processor module path.
-- Nếu processor ở classpath, kiểm tra service descriptor và processor path.
-- Với dự án có `module-info.java`, xác nhận annotation API và dependency của ứng dụng được khai báo đúng; không đưa processor vào runtime module của ứng dụng nếu không có nhu cầu thực tế.
+- Use a JDK toolchain or equivalent configuration so all environments build with the same JDK.
+- Use `--release` or the build tool's `release` property to restrict both syntax and allowed platform APIs. Setting `source`/`target` alone does not provide the same API checking.
+- Confirm the processor does not rely on internal compiler APIs or JDK-specific implementation details.
+- If the processor is a named module, check `requires java.compiler`, the `provides` declaration, and use the processor module path.
+- If the processor is on the classpath, check the service descriptor and processor path.
+- For projects with `module-info.java`, confirm that annotation APIs and application dependencies are properly declared; do not place processors in the application's runtime modules unless genuinely needed.
 
-Một số công cụ dùng annotation nhưng không chỉ dựa trên JSR 269. Ví dụ, công cụ có tích hợp sâu với compiler cần được rà soát riêng về hỗ trợ JDK và build tool. Không kết luận rằng mọi thư viện có annotation đều hoạt động như một processor chuẩn.
+Some tools use annotations without relying strictly on JSR 269. For example, tools deeply integrated with compiler internals require separate review for JDK and build tool support. Never assume every library with annotations behaves like a standard processor.
 
-### 3.4. Kiểm tra chất lượng mã được sinh
+### 3.4. Inspect Generated Code Quality
 
-Mở thư mục generated source sau một clean build và kiểm tra:
+Open the generated source directory after a clean build and verify:
 
-- File được sinh đúng package, tên lớp, visibility, import và kiểu dữ liệu.
-- Source sinh ra biên dịch được với release đích.
-- Không có file trùng tên hoặc hai processor cùng ghi một output.
-- Nội dung không chứa đường dẫn máy cá nhân, timestamp, giá trị ngẫu nhiên hoặc thông tin bí mật.
-- Output chỉ nằm trong thư mục build đã cấu hình.
-- Lỗi đầu vào được báo tại annotation/element liên quan, thay vì chỉ ném stack trace khó hiểu.
-- Source được sinh không được đưa nhầm vào source set đầu vào lần nữa gây lặp hoặc xung đột.
+- Files are generated with the right package, class name, visibility, imports, and data types.
+- Generated source compiles cleanly under the target release.
+- No duplicate filenames or two processors writing to the same output.
+- Contents contain no local machine paths, timestamps, random values, or secrets.
+- Output resides strictly within the configured build directory.
+- Input errors are reported on the relevant annotation/element rather than throwing an obscure stack trace.
+- Generated sources are not mistakenly fed back into the input source set a second time, causing loops or conflicts.
 
-Thông thường, generated source nên được tạo lại trong build và không cần commit vào repository. Chỉ lưu generated source khi quy ước của dự án yêu cầu rõ ràng và có quy trình kiểm tra tính đồng bộ.
+Typically, generated sources should be regenerated during the build and not committed to the repository. Store generated sources only when explicitly required by project conventions with a synchronization check in place.
 
-## 4. Ví dụ processor tối giản trên Java 17
+## 4. Minimal Processor Example on Java 17
 
-Ví dụ sau tạo một lớp có hậu tố `Generated` cho mỗi lớp được đánh dấu bằng `@GenerateMarker`. Đây là ví dụ minh họa API JSR 269; trong dự án thật cần bổ sung kiểm tra tên, xử lý lỗi và test cho các trường hợp biên.
+The following example generates a class with a `Generated` suffix for every class annotated with `@GenerateMarker`. This illustrates the JSR 269 API; real projects need additional name validation, error handling, and boundary tests.
 
 Annotation:
 
@@ -182,7 +182,7 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
             if (!(element instanceof TypeElement type)) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "@GenerateMarker chỉ áp dụng cho type",
+                        "@GenerateMarker only applies to types",
                         element);
                 continue;
             }
@@ -203,7 +203,7 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
             } catch (IOException ex) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "Không tạo được " + qualifiedName + ": " + ex,
+                        "Failed to create " + qualifiedName + ": " + ex,
                         element);
             }
         }
@@ -213,7 +213,7 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
 }
 ~~~
 
-Lớp đầu vào:
+Input class:
 
 ~~~java
 package demo;
@@ -223,7 +223,7 @@ public class Customer {
 }
 ~~~
 
-Biên dịch processor trước, sau đó dùng thư mục class của processor làm cả classpath cho annotation API lẫn processor path. Các thư mục output phải tồn tại trước khi chạy lệnh:
+Compile the processor first, then pass the processor's classes directory as both the classpath for the annotation API and the processor path. Output directories must exist before running the command:
 
 ~~~bash
 mkdir -p build/processor-classes build/classes build/generated
@@ -231,7 +231,7 @@ javac --release 17 -d build/processor-classes src/processor/java/demo/GenerateMa
 javac --release 17 -classpath build/processor-classes --processor-path build/processor-classes -processor demo.GenerateMarkerProcessor -s build/generated -d build/classes src/app/java/demo/Customer.java
 ~~~
 
-Kết quả được sinh tại `build/generated/demo/CustomerGenerated.java`:
+Output is generated at `build/generated/demo/CustomerGenerated.java`:
 
 ~~~java
 package demo;
@@ -239,11 +239,11 @@ package demo;
 public final class CustomerGenerated {}
 ~~~
 
-Compiler cũng biên dịch source được sinh và đặt class tương ứng trong `build/classes`. Do lệnh chỉ định rõ `--processor-path` và `-processor`, cách chạy này không phụ thuộc vào việc tự dò processor trên classpath. Trong ví dụ dùng thư mục class thay cho JAR nên không cần service descriptor; khi đóng gói processor thành JAR để tự động discovery, cần thêm file `META-INF/services/javax.annotation.processing.Processor` hoặc khai báo `provides` trong module descriptor.
+The compiler also compiles the generated source and places the corresponding class in `build/classes`. Because the command explicitly specifies `--processor-path` and `-processor`, this invocation does not rely on auto-discovery on the classpath. The example uses a classes directory rather than a JAR, so no service descriptor is needed; when packaging a processor into a JAR for automatic discovery, add `META-INF/services/javax.annotation.processing.Processor` or declare `provides` in the module descriptor.
 
-## 5. Cấu hình với Maven
+## 5. Maven Configuration
 
-Với Maven, dependency annotation API và processor nên được khai báo riêng. Ví dụ dùng MapStruct:
+With Maven, the annotation API and processor dependencies should be declared separately. Example using MapStruct:
 
 ~~~xml
 <dependencies>
@@ -275,20 +275,20 @@ Với Maven, dependency annotation API và processor nên được khai báo ri�
 </build>
 ~~~
 
-Điểm cần rà soát:
+Points to review:
 
-- `mapstruct` là API mà source và mã được sinh sử dụng; `mapstruct-processor` là công cụ chạy lúc compile.
-- `annotationProcessorPaths` xác định rõ processor path. Khai báo từng processor cần dùng và cả phiên bản của nó.
-- Nếu dự án có nhiều processor, thêm từng entry và kiểm tra chúng có xung đột output hay không.
-- Nếu muốn giới hạn processor được chạy, cấu hình danh sách processor class mà compiler plugin hỗ trợ.
-- Đặt compiler plugin ở phiên bản tương thích với JDK đang dùng; không phụ thuộc phiên bản plugin mặc định có thể thay đổi theo môi trường.
-- Kiểm tra cả compile của main source và test source nếu test cũng dùng annotation processor.
+- `mapstruct` is the API used by source and generated code; `mapstruct-processor` is the compile-time tool.
+- `annotationProcessorPaths` explicitly defines the processor path. Declare every required processor along with its version.
+- If the project uses multiple processors, list each entry and check whether their outputs collide.
+- To restrict which processors execute, configure the processor class list supported by the compiler plugin.
+- Pin the compiler plugin to a version compatible with the active JDK; do not rely on a default plugin version that may vary across environments.
+- Check both main source and test source compilations if tests also use annotation processors.
 
-Maven Compiler Plugin thường đặt generated source trong `target/generated-sources/annotations`. Hãy kiểm tra thư mục thực tế và cấu hình source root do plugin quản lý thay vì tự thêm cùng một thư mục nhiều lần.
+Maven Compiler Plugin typically places generated sources in `target/generated-sources/annotations`. Verify the actual directory and let the plugin manage the source root instead of manually adding the same directory multiple times.
 
-## 6. Cấu hình với Gradle
+## 6. Gradle Configuration
 
-Với Gradle Java plugin, dùng configuration chuyên biệt cho processor:
+With the Gradle Java plugin, use the dedicated processor configuration:
 
 ~~~kotlin
 plugins {
@@ -303,7 +303,7 @@ dependencies {
     implementation("org.mapstruct:mapstruct:1.6.3")
     annotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
 
-    // Chỉ khai báo nếu test source cũng cần processor.
+    // Declare only if test sources also require the processor.
     testAnnotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
 }
 
@@ -318,118 +318,118 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `annotationProcessor` dành cho processor của source set main.
-- `testAnnotationProcessor` dành cho processor của test source set.
-- `implementation` chứa API mà ứng dụng cần trong compile/runtime theo thiết kế của thư viện. Không dùng configuration này chỉ để làm processor được phát hiện.
-- Java toolchain chọn JDK chạy compiler; `options.release` đặt mức API/language target. Hai giá trị có thể khác nhau, ví dụ chạy JDK 21 nhưng biên dịch tương thích Java 17.
-- Nếu dùng nhiều source set, kiểm tra configuration processor tương ứng cho từng source set.
+- `annotationProcessor` applies to processors for the main source set.
+- `testAnnotationProcessor` applies to processors for the test source set.
+- `implementation` holds APIs needed by the application at compile/runtime per the library's design. Do not use this configuration merely to make a processor discoverable.
+- The Java toolchain selects the JDK running the compiler; `options.release` sets the target API/language level. These two values can differ, such as running JDK 21 while compiling for Java 17 compatibility.
+- If using multiple source sets, verify the corresponding processor configuration for each source set.
 
-Gradle thường đặt generated source của main Java trong `build/generated/sources/annotationProcessor/java/main`. Đừng tự thêm output folder này thành input source folder lần thứ hai nếu plugin đã quản lý nó.
+Gradle typically places generated main Java sources in `build/generated/sources/annotationProcessor/java/main`. Do not manually register this output folder as an input source folder a second time when the plugin already manages it.
 
-### Incremental annotation processing trong Gradle
+### Incremental Annotation Processing in Gradle
 
-Gradle có thể tối ưu compile khi processor khai báo đúng loại xử lý trong file:
+Gradle can optimize compilation when a processor accurately declares its processing category in:
 
 ~~~text
 META-INF/gradle/incremental.annotation.processors
 ~~~
 
-Ví dụ nội dung:
+Example contents:
 
 ~~~text
 com.example.GenerateMarkerProcessor,isolating
 ~~~
 
-Hai loại thường gặp:
+Two common categories:
 
-- **Isolating:** output của một element chỉ phụ thuộc element đầu vào đó. Processor phải truyền originating element tương ứng cho `Filer`.
-- **Aggregating:** output phụ thuộc tập hợp nhiều element, ví dụ tạo registry tổng hợp từ mọi class có annotation.
+- **Isolating:** the output for an element depends solely on that input element. The processor must pass the corresponding originating element to `Filer`.
+- **Aggregating:** output depends on a collection of multiple elements, such as generating a unified registry across all annotated classes.
 
-Chỉ khai báo processor là incremental khi hành vi thực tế đáp ứng đúng hợp đồng. Khai báo sai có thể khiến output lỗi khi build incremental. Nếu processor không hỗ trợ incremental, Gradle có thể phải biên dịch lại rộng hơn; tính đúng đắn luôn quan trọng hơn tốc độ.
+Declare a processor as incremental only if its actual behavior strictly satisfies the contract. Misdeclaration can produce stale or broken outputs during incremental builds. If a processor does not support incremental processing, Gradle may have to recompile more broadly; correctness always takes precedence over speed.
 
-## 7. Rà soát build tool và dependency
+## 7. Auditing Build Tools and Dependencies
 
-Ngoài cấu hình processor, cần kiểm tra toàn bộ chuỗi build:
+Beyond processor configuration, inspect the entire build chain:
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to Verify |
 | --- | --- |
-| JDK/toolchain | CI và máy lập trình viên dùng JDK đã thống nhất |
-| Build wrapper | Dùng Maven Wrapper hoặc Gradle Wrapper với phiên bản được ghim |
-| Compiler plugin | Phiên bản hỗ trợ JDK và tùy chọn compiler của dự án |
-| Processor path | Chỉ chứa processor cần thiết và dependency đã kiểm soát |
-| API dependency | Scope phù hợp với việc source/generated code có dùng API lúc runtime hay không |
-| Phiên bản | Không dùng dynamic version; cập nhật có chủ đích và có kiểm tra |
-| Generated source | Output nằm trong build directory, được tạo lại từ đầu vào |
-| Incremental build | Processor khai báo đúng khả năng incremental; clean build vẫn thành công |
-| CI | Build không phụ thuộc file cục bộ hoặc secret không được khai báo |
-| Bảo mật | Kiểm tra nguồn, license, lỗ hổng và dependency bắc cầu |
+| JDK/toolchain | CI and developer machines use an aligned JDK |
+| Build wrapper | Maven Wrapper or Gradle Wrapper is used with a pinned version |
+| Compiler plugin | Version supports the project's JDK and compiler options |
+| Processor path | Contains only necessary processors and vetted dependencies |
+| API dependency | Scope matches whether source/generated code uses the API at runtime |
+| Versions | No dynamic versions; updates are deliberate and tested |
+| Generated source | Outputs stay inside the build directory and are regenerated from inputs |
+| Incremental build | Processors declare incremental capability accurately; clean builds still succeed |
+| CI | Build does not depend on local files or undeclared secrets |
+| Security | Source, license, vulnerabilities, and transitive dependencies checked |
 
-Lệnh kiểm tra hữu ích:
+Useful inspection commands:
 
 ~~~bash
-# Maven: xem dependency tree và chạy lại compile/test từ trạng thái sạch
+# Maven: view dependency tree and rerun compile/test from a clean state
 ./mvnw dependency:tree
 ./mvnw clean test
 
-# Gradle: xem processor dependency và chạy compile với log chi tiết
+# Gradle: view processor dependencies and run compile with detailed logs
 ./gradlew dependencies --configuration annotationProcessor
 ./gradlew dependencyInsight --dependency mapstruct-processor --configuration annotationProcessor
 ./gradlew clean test --info
 ~~~
 
-Tên configuration của Gradle phụ thuộc source set; ví dụ trên áp dụng cho main source set của Java plugin. Nếu processor được dùng trong test hoặc source set khác, kiểm tra configuration tương ứng.
+Gradle configuration names depend on the source set; the examples above apply to the Java plugin's main source set. If processors are used in tests or custom source sets, check the matching configuration.
 
-Với javac trực tiếp, có thể bật thông tin chẩn đoán khi điều tra:
+When invoking `javac` directly, diagnostic flags can be enabled during investigation:
 
 ~~~bash
 javac -XprintRounds -XprintProcessorInfo -Xlint:processing --release 17 -classpath build/processor-classes --processor-path build/processor-classes -processor demo.GenerateMarkerProcessor -s build/generated -d build/classes src/app/java/demo/Customer.java
 ~~~
 
-Các log này giúp xác nhận round, processor nào được gọi và cảnh báo liên quan đến annotation processing. Không bật log quá chi tiết trong mọi build nếu nó làm nhiễu log CI.
+These logs help confirm rounds, which processors were invoked, and warnings related to annotation processing. Avoid enabling overly verbose logging in every build if it clutters CI logs.
 
-## 8. Kiểm thử sau khi cấu hình
+## 8. Testing After Configuration
 
-Một lần build thành công chưa đủ để kết luận processor được cấu hình đúng. Thực hiện các bước sau:
+One successful build is not enough to conclude that processors are configured properly. Perform the following steps:
 
-1. Xóa output build và chạy clean build để xác nhận toàn bộ generated source có thể được tái tạo.
-2. Kiểm tra log compiler để xác nhận đúng processor và đúng phiên bản đã chạy.
-3. Kiểm tra file được sinh, nội dung, package và class output.
-4. Biên dịch với JDK toolchain đã chọn và release mục tiêu; nếu dự án hỗ trợ nhiều JDK, chạy ma trận CI cho các JDK đó.
-5. Thay đổi một input nhỏ rồi chạy incremental build. Kiểm tra output phụ thuộc được cập nhật và output không liên quan không bị hỏng.
-6. Chạy test cho cả mã nguồn viết tay và mã được sinh.
-7. Thực hiện build từ checkout sạch trên CI để phát hiện phụ thuộc vào file hoặc cache cục bộ.
-8. Nếu nâng phiên bản processor, so sánh generated source trước/sau và kiểm tra thay đổi hành vi, dependency cùng hiệu năng build.
+1. Delete build outputs and run a clean build to confirm all generated sources can be recreated.
+2. Inspect compiler logs to verify the exact processors and versions that ran.
+3. Inspect generated files, contents, packages, and compiled class outputs.
+4. Compile using the chosen JDK toolchain and target release; if the project supports multiple JDKs, run a CI matrix across those JDKs.
+5. Modify a small input and run an incremental build. Verify dependent outputs update and unrelated outputs remain intact.
+6. Run tests covering both handwritten and generated code.
+7. Run a build from a clean checkout in CI to uncover reliance on local files or caches.
+8. When upgrading a processor version, diff generated sources before and after and check behavioral, dependency, and build-performance changes.
 
-Không dùng `-proc:none` như cách sửa lỗi mặc định. Tùy chọn này tắt processor và có thể làm thiếu lớp được sinh. Chỉ dùng khi module thực sự không cần processing hoặc trong bước kiểm tra có chủ đích.
+Do not use `-proc:none` as a default workaround. That option disables processing and can cause missing generated classes. Use it only when a module genuinely requires no processing or during an intentional diagnostic check.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common Cause | How to Check / Fix |
 | --- | --- | --- |
-| Annotation có trong source nhưng không sinh code | Processor chưa nằm trong processor path hoặc chưa được bật | Kiểm tra cấu hình Maven/Gradle và log compiler; đặc biệt chú ý hành vi mặc định từ JDK 23 |
-| Không tìm thấy annotation khi compile | API dependency chưa nằm trong compile classpath/module path | Khai báo API dependency đúng scope và kiểm tra module descriptor |
-| Processor chạy nhưng không nhận annotation | Sai tên annotation, package hoặc `@SupportedAnnotationTypes` | Đối chiếu tên đầy đủ và kiểm tra processor rounds |
-| Không tạo được source | Tên output trùng, package không hợp lệ hoặc lỗi I/O | Kiểm tra `Filer`, originating element và diagnostic từ processor |
-| Build local chạy, CI lỗi | JDK, wrapper, repository hoặc dependency khác nhau | Dùng wrapper/toolchain, ghim dependency và chạy từ checkout sạch |
-| Build incremental sinh output cũ | Metadata incremental sai hoặc processor không theo dõi đầu vào | Kiểm tra loại isolating/aggregating và originating elements; đối chiếu với clean build |
-| Lỗi trên JDK mới | Processor dùng API nội bộ hoặc chưa hỗ trợ JDK | Nâng processor/plugin lên bản hỗ trợ; bỏ phụ thuộc vào compiler internals |
-| Ứng dụng lỗi lúc runtime | Processor/API bị khai báo nhầm scope hoặc generated code cần API runtime chưa có | Kiểm tra dependency tree và các kiểu mà generated code tham chiếu |
+| Annotation present in source but no code generated | Processor not on processor path or not enabled | Check Maven/Gradle config and compiler logs; pay special attention to default behavior from JDK 23 onward |
+| Annotation not found during compilation | API dependency missing from compile classpath/module path | Declare API dependency in proper scope and inspect module descriptor |
+| Processor runs yet misses annotations | Incorrect annotation name, package, or `@SupportedAnnotationTypes` | Verify fully qualified names and check processor rounds |
+| Cannot create source file | Duplicate output name, invalid package, or I/O error | Check `Filer`, originating elements, and processor diagnostics |
+| Local build succeeds, CI fails | JDK, wrapper, repository, or dependencies differ | Use wrapper/toolchain, pin dependencies, and build from a clean checkout |
+| Incremental build produces stale output | Wrong incremental metadata or processor fails to track inputs | Verify isolating/aggregating mode and originating elements; compare against clean build |
+| Failure on newer JDK | Processor uses internal APIs or lacks JDK support | Upgrade processor/plugin to a supported version; remove reliance on compiler internals |
+| Application fails at runtime | Processor/API declared in wrong scope or generated code needs missing runtime API | Check dependency tree and types referenced by generated code |
 
-## 10. Checklist nghiệm thu
+## 10. Acceptance Checklist
 
-- [ ] Đã liệt kê mọi processor thực sự chạy trong từng source set.
-- [ ] Đã xác minh nguồn, phiên bản, license, bảo trì và dependency bắc cầu.
-- [ ] Processor được khai báo tường minh trong build; không phụ thuộc auto-discovery ngoài ý muốn.
-- [ ] JDK toolchain, compiler plugin và release đích tương thích.
-- [ ] Classpath processor và module path processor được phân biệt đúng.
-- [ ] Generated source nằm trong build directory, xác định và biên dịch được.
-- [ ] Processor không tạo output trùng, không ghi ra ngoài phạm vi và không làm lộ secret.
-- [ ] Incremental metadata đúng với hành vi thực tế; clean build và incremental build đều đạt.
-- [ ] Main/test source set có cấu hình processor phù hợp.
-- [ ] CI chạy được từ checkout sạch bằng wrapper và toolchain đã ghim.
+- [ ] Inventoried every processor actually executed in each source set.
+- [ ] Verified origin, version, license, maintenance, and transitive dependencies.
+- [ ] Processors are explicitly declared in the build; no reliance on unintended auto-discovery.
+- [ ] JDK toolchain, compiler plugin, and target release are compatible.
+- [ ] Processor classpath and processor module path are properly distinguished.
+- [ ] Generated sources reside inside the build directory, are deterministic, and compile cleanly.
+- [ ] Processors produce no duplicate outputs, write nothing out of scope, and leak no secrets.
+- [ ] Incremental metadata matches actual behavior; both clean and incremental builds pass.
+- [ ] Main and test source sets have appropriate processor configurations.
+- [ ] CI builds from a clean checkout using pinned wrapper and toolchain.
 
-## Kết luận
+## Conclusion
 
-Rà soát annotation processor là rà soát một phần mã thực thi trong build pipeline. Cấu hình processor path riêng, ghim dependency, chọn JDK/release rõ ràng, kiểm tra generated source và xác minh cả clean lẫn incremental build sẽ giúp quá trình biên dịch an toàn, dễ tái lập và dễ chẩn đoán. Các API JSR 269 và hỗ trợ module của Java 9 vẫn là nền tảng liên quan; dự án mới nên áp dụng chúng trên JDK và build tool còn được hỗ trợ.
+Auditing annotation processors means auditing executable code inside the build pipeline. Separating the processor path, pinning dependencies, explicitly setting the JDK/release, inspecting generated sources, and verifying both clean and incremental builds keep compilation safe, reproducible, and diagnosable. JSR 269 APIs and Java 9 module support remain the relevant foundation; new projects should apply them on currently supported JDKs and build tools.

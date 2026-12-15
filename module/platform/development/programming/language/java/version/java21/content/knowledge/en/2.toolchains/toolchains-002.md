@@ -1,32 +1,32 @@
-# Kiểm tra `java`, `javac`, `JAVA_HOME` và phiên bản JVM thực thi
+# Checking `java`, `javac`, `JAVA_HOME`, and the Active JVM Version
 
-## Mục tiêu
+## Objective
 
-Khi làm việc với Java 21, cần xác định rõ máy đang gọi lệnh `java` và `javac` nào, hai lệnh đó thuộc JDK nào, biến `JAVA_HOME` đang trỏ đến đâu và JVM thực tế đang chạy phiên bản nào. Việc kiểm tra này giúp phát hiện sớm lỗi cấu hình như cài nhiều JDK nhưng `PATH` chọn nhầm bản, `JAVA_HOME` trỏ sai thư mục hoặc chương trình được chạy bằng một JVM khác với JDK dùng để biên dịch.
+When working with Java 21, you need to identify clearly which `java` and `javac` executables the machine is invoking, which JDK those two commands belong to, where `JAVA_HOME` points, and which version the JVM is actually running. These checks help catch configuration issues early—such as having multiple JDKs installed while `PATH` picks the wrong one, `JAVA_HOME` pointing to the wrong directory, or a program running on a different JVM than the JDK used to compile it.
 
-Bài viết tập trung vào cách kiểm tra trên các hệ điều hành hiện hành. Ví dụ dùng Java 21; các lệnh kiểm tra phiên bản cũng áp dụng cho những bản JDK hiện đại khác.
+This article focuses on how to perform these checks on current operating systems. The examples use Java 21; the version-check commands also apply to other modern JDK releases.
 
-## 1. Phân biệt `java`, `javac`, JDK và JVM
+## 1. Distinguishing `java`, `javac`, JDK, and JVM
 
-- **JDK (Java Development Kit)** là bộ công cụ phát triển. JDK 21 có trình biên dịch `javac`, trình khởi chạy `java` cùng các công cụ phát triển khác.
-- **`javac`** biên dịch mã nguồn `.java` thành bytecode, thường được lưu trong tệp `.class`.
-- **`java`** khởi chạy ứng dụng và tạo JVM để thực thi bytecode.
-- **JVM (Java Virtual Machine)** là môi trường thực thi bytecode. Phiên bản JVM đang chạy được xác định bởi runtime thực tế đã khởi chạy tiến trình.
-- **`JAVA_HOME`** là biến môi trường thường được các công cụ phát triển và build sử dụng để tìm JDK. Thông thường biến này trỏ đến thư mục gốc của JDK, không phải thư mục `bin` và cũng không phải đường dẫn đến tệp thực thi `java`.
-- **`PATH`** là danh sách thư mục hệ điều hành tìm kiếm khi người dùng gõ lệnh. Lệnh `java` hoặc `javac` được gọi thường là tệp thực thi đầu tiên phù hợp được tìm thấy theo thứ tự trong `PATH`.
+- **JDK (Java Development Kit)** is the development kit. JDK 21 includes the `javac` compiler, the `java` launcher, and other development tools.
+- **`javac`** compiles `.java` source code into bytecode, typically stored in `.class` files.
+- **`java`** launches an application and creates a JVM to execute bytecode.
+- **JVM (Java Virtual Machine)** is the bytecode execution environment. The running JVM version is determined by the actual runtime that launched the process.
+- **`JAVA_HOME`** is an environment variable commonly used by development and build tools to locate the JDK. Typically, this variable points to the JDK root directory, not the `bin` directory and not the path to the `java` executable.
+- **`PATH`** is the list of directories the operating system searches when the user runs a command. The invoked `java` or `javac` command is usually the first matching executable found according to the order in `PATH`.
 
-Một máy có thể cài nhiều JDK cùng lúc. Vì vậy, việc `JAVA_HOME` trỏ đến JDK 21 không tự động bảo đảm lệnh `java` và `javac` đang chạy cũng thuộc JDK 21. Cần kiểm tra cả biến môi trường lẫn đường dẫn thực tế mà shell phân giải.
+A machine can have multiple JDKs installed at the same time. Therefore, having `JAVA_HOME` point to JDK 21 does not automatically guarantee that the `java` and `javac` commands being executed also belong to JDK 21. You must check both the environment variable and the actual path resolved by the shell.
 
-## 2. Kiểm tra phiên bản `java` và `javac`
+## 2. Checking `java` and `javac` Versions
 
-Mở terminal mới sau khi cấu hình môi trường, rồi chạy:
+Open a new terminal after configuring the environment, then run:
 
 ```bash
 java --version
 javac --version
 ```
 
-Với JDK 21, kết quả thường có dạng tương tự:
+With JDK 21, the output typically looks similar to:
 
 ```text
 openjdk 21.0.x 20xx-xx-xx
@@ -36,15 +36,15 @@ OpenJDK 64-Bit Server VM ...
 javac 21.0.x
 ```
 
-Các thành phần cụ thể như số bản cập nhật, ngày phát hành, tên nhà cung cấp và thông tin VM có thể khác nhau giữa các bản phân phối JDK. Điều cần xác nhận là phiên bản chính hiển thị là `21` khi dự án yêu cầu Java 21.
+Specific details such as update number, release date, vendor name, and VM details may vary across JDK distributions. What needs to be confirmed is that the major version shown is `21` when the project requires Java 21.
 
-`java --version` cho biết phiên bản của trình chạy/runtime được gọi qua lệnh `java`. `javac --version` cho biết phiên bản trình biên dịch được gọi qua lệnh `javac`. Hai kết quả nên thuộc cùng dòng JDK mà dự án yêu cầu. Nếu một lệnh báo phiên bản 21 còn lệnh kia báo phiên bản khác, hãy kiểm tra `PATH` và `JAVA_HOME` ở các bước tiếp theo.
+`java --version` shows the version of the launcher/runtime invoked through the `java` command. `javac --version` shows the version of the compiler invoked through the `javac` command. Both outputs should belong to the same JDK line required by the project. If one command reports version 21 while the other reports a different version, check `PATH` and `JAVA_HOME` in the following steps.
 
-> Lưu ý: `java` và `javac` là hai lệnh độc lập. Chỉ kiểm tra một lệnh không đủ để kết luận toàn bộ toolchain đang dùng đúng JDK.
+> Note: `java` and `javac` are two independent commands. Checking only one command is not enough to conclude that the entire toolchain uses the correct JDK.
 
-## 3. Xác định tệp thực thi được shell lựa chọn
+## 3. Identifying the Executable Selected by the Shell
 
-Khi cài nhiều JDK, cần biết chính xác đường dẫn mà hệ điều hành chọn cho từng lệnh.
+When multiple JDKs are installed, you need to know the exact path the operating system selects for each command.
 
 ### Windows PowerShell
 
@@ -55,7 +55,7 @@ where.exe java
 where.exe javac
 ```
 
-`Get-Command -All` hiển thị các lệnh PowerShell có thể phân giải, còn `where.exe` tìm các tệp thực thi theo `PATH`. Hãy xem kết quả đầu tiên được dùng và kiểm tra xem đường dẫn có nằm trong thư mục JDK mong muốn hay không. Nếu có nhiều kết quả, các JDK khác có thể đang xuất hiện ở những vị trí tiếp theo trong `PATH`.
+`Get-Command -All` displays the commands PowerShell can resolve, while `where.exe` searches for executables along `PATH`. Look at the first result used and verify whether that path resides in the intended JDK directory. If multiple results appear, other JDKs are present at later positions in `PATH`.
 
 ### Linux
 
@@ -64,14 +64,14 @@ command -v java
 command -v javac
 ```
 
-Trên hệ thống có tiện ích `readlink`, có thể kiểm tra thêm đường dẫn đích của symbolic link:
+On systems with the `readlink` utility, you can also inspect the target path of symbolic links:
 
 ```bash
 readlink -f "$(command -v java)"
 readlink -f "$(command -v javac)"
 ```
 
-`command -v` cho biết shell sẽ gọi lệnh ở đâu. Kết quả `readlink -f` giúp lần theo các symbolic link, thường hữu ích khi bản Java được quản lý qua trình quản lý gói hoặc công cụ quản lý phiên bản.
+`command -v` tells you where the shell will invoke the command from. `readlink -f` follows symbolic links, which is often useful when Java installations are managed through a package manager or version manager.
 
 ### macOS
 
@@ -81,11 +81,11 @@ command -v javac
 /usr/libexec/java_home -V
 ```
 
-Lệnh `java_home -V` liệt kê các JDK mà macOS nhận diện được. Có thể dùng kết quả này để đối chiếu bản JDK mong muốn với đường dẫn mà shell đang sử dụng. `command -v` vẫn là bước cần thiết để biết lệnh trong shell hiện tại được phân giải từ đâu.
+The `java_home -V` command lists the JDKs recognized by macOS. You can use this output to cross-check the desired JDK against the path your shell is using. `command -v` is still necessary to see where the current shell resolves the commands from.
 
-## 4. Kiểm tra biến `JAVA_HOME`
+## 4. Checking the `JAVA_HOME` Variable
 
-`JAVA_HOME` thường cần trỏ đến thư mục gốc của một bản JDK. Ví dụ cấu trúc cài đặt có thể như sau:
+`JAVA_HOME` generally needs to point to the root directory of a JDK installation. For example, an installation layout may look like this:
 
 ```text
 /opt/jdk-21/
@@ -95,7 +95,7 @@ Lệnh `java_home -V` liệt kê các JDK mà macOS nhận diện được. Có 
 └── ...
 ```
 
-Trong ví dụ này, giá trị đúng là `/opt/jdk-21`, không phải `/opt/jdk-21/bin` và cũng không phải `/opt/jdk-21/bin/java`.
+In this example, the correct value is `/opt/jdk-21`, not `/opt/jdk-21/bin` and not `/opt/jdk-21/bin/java`.
 
 ### Windows PowerShell
 
@@ -105,9 +105,9 @@ Test-Path "$env:JAVA_HOME\bin\java.exe"
 Test-Path "$env:JAVA_HOME\bin\javac.exe"
 ```
 
-Hai lệnh `Test-Path` nên trả về `True` nếu `JAVA_HOME` trỏ đến một JDK có đủ các tệp thực thi tương ứng. Nếu biến chưa được đặt, biểu thức kiểm tra sẽ không tìm được đường dẫn hợp lệ.
+Both `Test-Path` commands should return `True` if `JAVA_HOME` points to a JDK containing the corresponding executables. If the variable is not set, the check expression will not find a valid path.
 
-### Linux và macOS
+### Linux and macOS
 
 ```bash
 printf '%s\n' "$JAVA_HOME"
@@ -115,11 +115,11 @@ test -x "$JAVA_HOME/bin/java" && echo "java: OK" || echo "java: NOT FOUND"
 test -x "$JAVA_HOME/bin/javac" && echo "javac: OK" || echo "javac: NOT FOUND"
 ```
 
-Nếu `JAVA_HOME` chưa được đặt hoặc trỏ sai, các kiểm tra sẽ báo `NOT FOUND`. Hãy sửa cấu hình tại nơi đang quản lý biến môi trường, sau đó mở terminal mới hoặc nạp lại cấu hình shell để kiểm tra lại.
+If `JAVA_HOME` is unset or points to the wrong location, the checks will report `NOT FOUND`. Fix the configuration where environment variables are managed, then open a new terminal or reload your shell configuration to re-check.
 
-### Đối chiếu `JAVA_HOME` với `PATH`
+### Comparing `JAVA_HOME` with `PATH`
 
-Có thể gọi trực tiếp các tệp trong `JAVA_HOME` để kiểm tra phiên bản của chính JDK mà biến này tham chiếu:
+You can invoke the executables inside `JAVA_HOME` directly to check the version of the exact JDK referenced by that variable:
 
 PowerShell:
 
@@ -128,37 +128,37 @@ PowerShell:
 & "$env:JAVA_HOME\bin\javac.exe" --version
 ```
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```bash
 "$JAVA_HOME/bin/java" --version
 "$JAVA_HOME/bin/javac" --version
 ```
 
-So sánh kết quả này với `java --version` và `javac --version`. Nếu kết quả khác nhau, `PATH` đang dẫn đến một bản cài đặt khác với bản được chỉ định bởi `JAVA_HOME`.
+Compare these results with `java --version` and `javac --version`. If the outputs differ, `PATH` is resolving to a different installation than the one specified by `JAVA_HOME`.
 
-Không phải mọi ứng dụng Java đều bắt buộc phải có `JAVA_HOME` để chạy lệnh `java` từ `PATH`. Tuy nhiên, nhiều IDE, công cụ build và script dùng biến này để tìm JDK, vì vậy cấu hình đúng giúp các công cụ cùng sử dụng một bộ công cụ như dự kiến.
+Not every Java application requires `JAVA_HOME` to run `java` from `PATH`. However, many IDEs, build tools, and scripts use this variable to locate the JDK, so configuring it properly ensures that tools use the expected toolset consistently.
 
-## 5. Xác minh JVM thực sự đang thực thi
+## 5. Verifying the Actual Executing JVM
 
-Phiên bản của lệnh `java` cho biết runtime sẽ được khởi chạy khi gọi lệnh đó. Để xem thông tin runtime và JVM của tiến trình được tạo ra, dùng:
+The version of the `java` command indicates the runtime that will be launched when invoking it. To inspect the runtime and JVM details of the spawned process, use:
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Trong phần thuộc tính hệ thống, chú ý các khóa:
+In the system properties section, pay attention to these keys:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `java.version` | Phiên bản Java của runtime đang chạy, ví dụ `21.0.x` |
-| `java.vendor` | Nhà cung cấp bản runtime |
-| `java.home` | Thư mục runtime đang được tiến trình sử dụng |
-| `os.arch` | Kiến trúc hệ điều hành mà runtime báo cáo |
+| `java.version` | Java version of the running runtime, e.g., `21.0.x` |
+| `java.vendor` | Vendor of the runtime build |
+| `java.home` | Runtime directory used by the process |
+| `os.arch` | Operating system architecture reported by the runtime |
 
-Lệnh này in thông tin phiên bản và các thuộc tính của runtime vừa khởi chạy. `java.home` mô tả vị trí runtime của tiến trình; không nên mặc định rằng giá trị này phải giống tuyệt đối với chuỗi `JAVA_HOME`, vì cách đóng gói JDK/runtime có thể khiến hai đường dẫn khác nhau.
+This command prints version details and properties of the newly launched runtime. `java.home` describes the process's runtime location; do not assume this value must match the `JAVA_HOME` string verbatim, because JDK/runtime packaging layouts can make the two paths differ.
 
-Để xác minh từ bên trong một ứng dụng Java, tạo tệp `RuntimeInfo.java`:
+To verify from inside a Java application, create a `RuntimeInfo.java` file:
 
 ```java
 public class RuntimeInfo {
@@ -177,18 +177,18 @@ public class RuntimeInfo {
 }
 ```
 
-Biên dịch và chạy chương trình:
+Compile and run the program:
 
 ```bash
 javac RuntimeInfo.java
 java RuntimeInfo
 ```
 
-Các giá trị được in ra đến từ chính tiến trình JVM đang thực thi chương trình. Đây là cách kiểm tra hữu ích khi cần xác nhận runtime của một ứng dụng cụ thể, đặc biệt khi ứng dụng được khởi chạy bởi IDE, script hoặc một công cụ build.
+The printed values come directly from the JVM process executing the program. This is a useful check when you need to confirm the runtime of a specific application, especially when the application is launched by an IDE, a script, or a build tool.
 
-## 6. Kiểm tra nhanh toàn bộ toolchain bằng một chương trình
+## 6. Quick End-to-End Toolchain Check with a Program
 
-Thực hiện các bước sau trong cùng một terminal:
+Run the following steps in the same terminal:
 
 ```bash
 java --version
@@ -198,29 +198,29 @@ javac RuntimeInfo.java
 java RuntimeInfo
 ```
 
-Sau đó đối chiếu:
+Then verify:
 
-1. `java --version` báo runtime thuộc Java 21.
-2. `javac --version` báo trình biên dịch thuộc Java 21.
-3. Đường dẫn `java` và `javac` được shell phân giải thuộc bản JDK dự kiến.
-4. `JAVA_HOME` trỏ đến thư mục gốc của JDK và trong đó có `bin/java`, `bin/javac`.
-5. Chương trình `RuntimeInfo` in ra `java.version` có phiên bản chính là `21`.
+1. `java --version` reports a Java 21 runtime.
+2. `javac --version` reports a Java 21 compiler.
+3. The `java` and `javac` paths resolved by the shell belong to the expected JDK installation.
+4. `JAVA_HOME` points to the JDK root directory and contains `bin/java` and `bin/javac`.
+5. The `RuntimeInfo` program prints `java.version` with major version `21`.
 
-Nếu các bước trên được thực hiện trong cùng terminal và cho kết quả nhất quán, cấu hình Java 21 cơ bản đã sẵn sàng cho việc biên dịch và chạy chương trình bằng các lệnh đó.
+If these steps are run in the same terminal and yield consistent results, the basic Java 21 configuration is ready for compiling and running programs with those commands.
 
-## 7. Xử lý các tình huống cấu hình thường gặp
+## 7. Handling Common Configuration Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| `java --version` không chạy | Chưa cài JDK hoặc thư mục `bin` chưa có trong `PATH` | Xác nhận JDK đã cài; kiểm tra `PATH` và mở terminal mới sau khi cập nhật |
-| Có `java` nhưng không có `javac` | Lệnh `java` đang đến từ runtime không có compiler hoặc `PATH` không trỏ đến JDK phù hợp | Kiểm tra đường dẫn bằng `where.exe`, `Get-Command` hoặc `command -v`; cấu hình `PATH` đến `bin` của JDK |
-| `java` và `javac` báo phiên bản khác nhau | Hai lệnh được phân giải từ các bản cài đặt khác nhau | Kiểm tra tất cả đường dẫn tìm được; điều chỉnh thứ tự `PATH` và `JAVA_HOME` |
-| `JAVA_HOME` có giá trị nhưng không tìm thấy `bin/java` | Biến trỏ nhầm vào thư mục `bin`, thư mục cha hoặc một đường dẫn không còn tồn tại | Đặt lại biến về thư mục gốc của JDK đang cài |
-| Terminal mới vẫn dùng phiên bản cũ | `PATH` có đường dẫn cũ đứng trước hoặc shell/IDE giữ môi trường cũ | Kiểm tra thứ tự `PATH`, mở lại terminal/IDE và kiểm tra lại đường dẫn lệnh |
-| Terminal dùng Java 21 nhưng IDE hoặc ứng dụng dùng bản khác | IDE, dịch vụ hoặc công cụ build có cấu hình JDK riêng | Kiểm tra JDK được cấu hình trong chính IDE/công cụ và kiểm tra `java.version` bên trong tiến trình ứng dụng |
+| `java --version` does not run | JDK is not installed, or the `bin` directory is not in `PATH` | Confirm JDK installation; check `PATH` and open a new terminal after updating |
+| `java` exists, but `javac` does not | The `java` command comes from a runtime without a compiler, or `PATH` does not point to an appropriate JDK | Check paths with `where.exe`, `Get-Command`, or `command -v`; configure `PATH` to the JDK's `bin` directory |
+| `java` and `javac` report different versions | The two commands resolve from different installations | Check all discovered paths; adjust the order of `PATH` and `JAVA_HOME` |
+| `JAVA_HOME` is set, but `bin/java` is not found | The variable points to `bin`, a parent directory, or a path that no longer exists | Reset the variable to the root directory of an installed JDK |
+| A new terminal still uses the old version | `PATH` has an older path earlier in the list, or the shell/IDE retains an old environment | Check the order of `PATH`, reopen the terminal/IDE, and re-check command paths |
+| Terminal uses Java 21, but IDE or application uses another version | The IDE, service, or build tool has its own JDK configuration | Check the JDK configured inside the IDE/tool itself and inspect `java.version` inside the application process |
 
-Khi chỉnh sửa `PATH`, đặt thư mục `bin` của JDK mong muốn ở vị trí phù hợp trong danh sách tìm kiếm. Khi chỉnh sửa `JAVA_HOME`, dùng thư mục gốc của JDK. Sau khi thay đổi biến môi trường ở cấp hệ điều hành hoặc tài khoản, khởi động lại terminal và ứng dụng cần nhận cấu hình mới.
+When editing `PATH`, place the `bin` directory of the desired JDK at the appropriate position in the search list. When editing `JAVA_HOME`, use the JDK root directory. After changing environment variables at the OS or user-account level, restart the terminal and any applications that need to pick up the new configuration.
 
-## Kết luận
+## Conclusion
 
-Để xác nhận môi trường Java 21, hãy kiểm tra đồng thời phiên bản `java`, phiên bản `javac`, đường dẫn thực thi do shell lựa chọn và giá trị `JAVA_HOME`. Khi cần biết JVM của một chương trình cụ thể, đọc các thuộc tính `java.version`, `java.home` và `java.vm.version` ngay trong tiến trình đó. Những kiểm tra này cho biết rõ bộ công cụ nào đang biên dịch mã nguồn và runtime nào đang thực thi ứng dụng.
+To verify a Java 21 environment, check the `java` version, `javac` version, the executable paths chosen by the shell, and the `JAVA_HOME` value together. When you need to know the JVM of a specific program, read the `java.version`, `java.home`, and `java.vm.version` properties directly inside that process. These checks clearly show which toolset is compiling the source code and which runtime is executing the application.

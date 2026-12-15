@@ -1,35 +1,35 @@
-# Elements và tra cứu cấu trúc khai báo trong Java
+# Elements and Declaration Structure Lookup in Java
 
-## 1. Mục tiêu và vai trò của Elements
+## 1. Goal and Role of Elements
 
-Trong **mô hình khai báo Java** (`javax.lang.model`), một chương trình xử lý annotation hoặc công cụ phân tích source thường cần trả lời những câu hỏi: “Kiểu này thuộc package nào?”, “Đây có phải class/interface không?”, “Những thành viên nào được kế thừa?”, “Tên binary của nested class là gì?”, “Method này có override method của lớp cha không?”, hay “Giá trị mặc định của một annotation member là gì?”.
+In the **Java declaration model** (`javax.lang.model`), an annotation processor or source analysis tool often needs to answer questions such as: "Which package does this type belong to?", "Is this a class/interface?", "Which members are inherited?", "What is the binary name of a nested class?", "Does this method override a superclass method?", or "What is the default value of an annotation member?".
 
-`javax.lang.model.util.Elements` là **interface cung cấp các phép tra cứu và tiện ích trên các phần tử khai báo** (`Element`). Nó được lấy trong annotation processor qua:
+`javax.lang.model.util.Elements` is the **interface providing lookup and utility operations on declared elements** (`Element`). Inside an annotation processor it is obtained via:
 
 ```java
 Elements elements = processingEnv.getElementUtils();
 ```
 
-`processingEnv` được framework cung cấp cho processor trong `init(...)`; đoạn trên **chưa phải chương trình độc lập**. `Elements` là API Java SE đang được duy trì, không phải API nội bộ của `javac`. Để hoạt động với kiểu Java, hệ API song hành là `Types` từ `processingEnv.getTypeUtils()`.
+`processingEnv` is supplied by the framework to the processor in `init(...)`; the snippet above **is not a standalone program**. `Elements` is a maintained Java SE API, not an internal `javac` API. For working with Java types, the companion API is `Types` from `processingEnv.getTypeUtils()`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Element`, `TypeElement`, `PackageElement`, `ModuleElement`, `ExecutableElement`, `VariableElement`, `TypeMirror` và `Elements`.
-- Tra cứu class/package/module bằng tên, phát hiện khi không tìm thấy hoặc tên bị mơ hồ giữa các module.
-- Duyệt cây khai báo trực tiếp bằng `getEnclosedElements()`; lấy cả thành viên kế thừa qua `getAllMembers(...)`.
-- Phân biệt tên simple, canonical/qualified và **binary name** (đặc biệt với nested types).
-- Dùng `overrides(...)`, `hides(...)`, `isFunctionalInterface(...)`, `getAllAnnotationMirrors(...)`, `getElementValuesWithDefaults(...)` và `getDocComment(...)` đúng mục đích.
-- Viết một annotation processor Java 17+ có thể chạy thật, kiểm thử cả tra cứu cấu trúc và source file được sinh.
+- Distinguish `Element`, `TypeElement`, `PackageElement`, `ModuleElement`, `ExecutableElement`, `VariableElement`, `TypeMirror`, and `Elements`.
+- Look up classes/packages/modules by name, and detect when a type is missing or ambiguous across modules.
+- Traverse direct declaration trees with `getEnclosedElements()`; retrieve inherited members as well via `getAllMembers(...)`.
+- Distinguish simple, canonical/qualified, and **binary names** (especially for nested types).
+- Use `overrides(...)`, `hides(...)`, `isFunctionalInterface(...)`, `getAllAnnotationMirrors(...)`, `getElementValuesWithDefaults(...)`, and `getDocComment(...)` properly.
+- Write a runnable Java 17+ annotation processor that tests both structural lookup and generated source files.
 
-**Phạm vi:** Kiến thức và API vẫn còn áp dụng trong Java hiện đại. Ví dụ dùng `javac --release 17`, các phép `Elements` cốt lõi được kiểm thử trên JDK 24. Một số overload tiện ích cho hệ module và các method mới hơn chỉ dùng khi dự án nhắm tới phiên bản Java hỗ trợ chúng.
+**Scope:** The knowledge and APIs remain applicable in modern Java. Examples use `javac --release 17`, and core `Elements` operations were verified on JDK 24. Some module-system utility overloads and newer methods should only be used when a project targets a Java version that supports them.
 
-## 2. Bản đồ mô hình khai báo
+## 2. Declaration Model Map
 
 ```text
-        Source Java hoặc class được compiler quan sát
+        Java source or class observed by the compiler
                          │
                          ▼
-                  Element (khai báo)
+                  Element (declaration)
                          │
         ┌────────────────┼─────────────────────┐
         ▼                ▼                     ▼
@@ -39,62 +39,62 @@ Sau bài học, bạn có thể:
         │
         ├─ getSimpleName()
         ├─ getQualifiedName()
-        ├─ getEnclosedElements()       (chỉ phần tử trực tiếp)
+        ├─ getEnclosedElements()       (direct elements only)
         ├─ getSuperclass()
         └─ getInterfaces()
                          │
                          ▼
-               Elements (các tiện ích)
+               Elements (utilities)
             ┌────────────┼──────────────────────┐
             ▼            ▼                      ▼
       getTypeElement  getPackageOf         getAllMembers
       getBinaryName   getModuleOf          overrides / hides
                          │
                          ▼
-                     Types
-            (phân tích quan hệ kiểu,
-          TypeMirror, generic, assignability)
+                      Types
+            (analyzing type relations,
+          TypeMirror, generics, assignability)
 ```
 
-### Phân biệt đối tượng với công cụ
+### Distinguishing Objects from Tools
 
-- **`Element`:** một khai báo được mô hình hóa, ví dụ class `demo.Child`, method `greet` hoặc field `own`. Nó không phải `java.lang.reflect.Member` hoặc đối tượng runtime.
-- **`TypeElement`:** một `Element` đại diện cho **khai báo kiểu** như class, interface, enum, annotation interface hoặc record.
-- **`PackageElement`:** khai báo package. `ModuleElement` đại diện module trong môi trường có modules.
-- **`ExecutableElement`:** method, constructor và các phần tử executable được mô hình hóa. `VariableElement` thường dùng cho field, parameter và enum constant.
-- **`TypeMirror`:** mô hình **kiểu**. Ví dụ `List<String>` là một kiểu có type arguments; không đồng nhất nó với khai báo `List`.
-- **`Elements`:** nhóm method tiện ích trên khai báo; **không phải** một collection chứa “tất cả elements” của chương trình.
-- **`Types`:** nhóm phép xử lý mô hình kiểu, chẳng hạn `isSameType`, `isAssignable`, `isSubtype` và `erasure`.
+- **`Element`:** a modeled declaration, such as class `demo.Child`, method `greet`, or field `own`. It is not a `java.lang.reflect.Member` or a runtime object.
+- **`TypeElement`:** an `Element` representing a **type declaration** such as a class, interface, enum, annotation interface, or record.
+- **`PackageElement`:** a package declaration. `ModuleElement` represents a module in a modular environment.
+- **`ExecutableElement`:** methods, constructors, and modeled executable elements. `VariableElement` is typically used for fields, parameters, and enum constants.
+- **`TypeMirror`:** the **type** model. For example, `List<String>` is a type with type arguments; do not equate it with the `List` declaration.
+- **`Elements`:** a group of utility methods over declarations; **not** a collection containing "all elements" of the program.
+- **`Types`:** a group of type-model operations such as `isSameType`, `isAssignable`, `isSubtype`, and `erasure`.
 
-Một nguồn Java có thể **chưa được biên dịch thành class có thể load** khi processor chạy, vì vậy tránh dùng `Class.forName(...)` hoặc runtime reflection để giải quyết cấu trúc của mã người dùng đang được compile.
+Java source code may **not yet be compiled into a loadable class** when a processor runs, so avoid calling `Class.forName(...)` or runtime reflection to resolve the structure of user code being compiled.
 
-## 3. Các loại Element phổ biến
+## 3. Common Element Types
 
-| Mô hình | Đại diện cho | Cách nhận biết/khai thác |
+| Model | Represents | How to identify/inspect |
 | --- | --- | --- |
 | `PackageElement` | `package demo;` | `getQualifiedName()`, `isUnnamed()` |
-| `ModuleElement` | Named hoặc unnamed module | `getQualifiedName()`, `isUnnamed()` |
+| `ModuleElement` | Named or unnamed module | `getQualifiedName()`, `isUnnamed()` |
 | `TypeElement` | Class, interface, enum, annotation interface, record | `getKind()`, `getQualifiedName()`, `getEnclosedElements()` |
 | `ExecutableElement` | Method, constructor | `getParameters()`, `getReturnType()`, `getThrownTypes()` |
-| `VariableElement` | Field, parameter, enum constant | `getSimpleName()`, `asType()`, `getConstantValue()` (khi thích hợp) |
-| `TypeParameterElement` | Type variable được khai báo ở generic class/method | `getBounds()`, `getGenericElement()` |
+| `VariableElement` | Field, parameter, enum constant | `getSimpleName()`, `asType()`, `getConstantValue()` (when applicable) |
+| `TypeParameterElement` | Type variable declared on a generic class/method | `getBounds()`, `getGenericElement()` |
 | `RecordComponentElement` | Record component (Java 16+) | `getAccessor()`, `asType()` |
-| `AnnotationMirror` | Mô hình annotation trên một construct | `getAnnotationType()`, `getElementValues()` |
+| `AnnotationMirror` | Annotation model on a construct | `getAnnotationType()`, `getElementValues()` |
 
-`ElementKind` giúp phân loại. Ví dụ:
+`ElementKind` helps classify them. For example:
 
 ```java
 if (element.getKind() == ElementKind.CLASS) {
     TypeElement type = (TypeElement) element;
-    // Tiếp tục tra cứu khai báo class.
+    // Continue looking up class declaration details.
 }
 ```
 
-Đây là **đoạn minh họa trong processor**, với `element` đã có. Phải kiểm tra kind trước khi cast: một `@Target(ElementType.TYPE)` cho phép gắn annotation vào nhiều loại khai báo kiểu hơn chỉ class, còn processor có thể đặt quy tắc riêng.
+This is an **illustrative snippet inside a processor**, with an existing `element`. You must check the kind before casting: `@Target(ElementType.TYPE)` allows attaching an annotation to more declaration kinds than just classes, and a processor may enforce its own rules.
 
-### Truy vấn các phần tử được khai báo trực tiếp
+### Querying Directly Declared Elements
 
-Mỗi `Element` có `getEnclosingElement()` và `getEnclosedElements()`, tạo quan hệ bao chứa. Với:
+Every `Element` has `getEnclosingElement()` and `getEnclosedElements()`, forming a containment relationship. Given:
 
 ```java
 package demo;
@@ -106,11 +106,11 @@ public class Child {
 }
 ```
 
-`Child` bao trực tiếp field `own`, method `greet`, nested type `Nested` và những khai báo khác được mô hình hóa. Nhưng `getEnclosedElements()` **không tự liệt kê toàn bộ field/method được kế thừa từ superclass**. Để lấy inherited members, dùng `Elements.getAllMembers(type)`.
+`Child` directly encloses field `own`, method `greet`, nested type `Nested`, and other modeled declarations. However, `getEnclosedElements()` **does not automatically list fields/methods inherited from a superclass**. To retrieve inherited members, use `Elements.getAllMembers(type)`.
 
-## 4. Cách lấy Elements trong annotation processor
+## 4. How to Obtain Elements in an Annotation Processor
 
-Cách thông dụng là kế thừa `AbstractProcessor`, có `ProcessingEnvironment` được compiler cấp:
+The standard way is extending `AbstractProcessor`, which receives `ProcessingEnvironment` from the compiler:
 
 ```java
 @SupportedAnnotationTypes("demo.Inspect")
@@ -123,22 +123,22 @@ public final class ModelProcessor extends AbstractProcessor {
             RoundEnvironment round) {
 
         Elements elements = processingEnv.getElementUtils();
-        // Dùng elements để kiểm tra khai báo trong round.
+        // Use elements to inspect declarations in this round.
         return true;
     }
 }
 ```
 
-Đây là **khung code minh họa**, chưa có imports và phần sinh file; phần 9 là project chạy độc lập. Các method quan trọng của `ProcessingEnvironment`:
+This is an **illustrative skeleton**, without imports or file generation; Section 9 provides a standalone runnable project. Key methods of `ProcessingEnvironment`:
 
-- `getElementUtils()` trả `Elements` để tra cứu khai báo.
-- `getTypeUtils()` trả `Types` để xét quan hệ kiểu.
-- `getMessager()` phát diagnostic phù hợp với element.
-- `getFiler()` tạo source/class/resource file mới.
+- `getElementUtils()` returns `Elements` for looking up declarations.
+- `getTypeUtils()` returns `Types` for examining type relationships.
+- `getMessager()` emits diagnostics attached to elements.
+- `getFiler()` creates new source/class/resource files.
 
-`Elements` phản ánh **môi trường biên dịch hiện tại**. Cùng một tên kiểu có thể không quan sát được do classpath/module path hoặc bản source đang xử lý, chứ không phải vì kiểu đó chưa tồn tại trên internet hay trên ổ đĩa.
+`Elements` reflects the **current compilation environment**. A given type name might not be observable due to the classpath/module path or the source set currently processed, rather than because the type does not exist on the internet or on disk.
 
-## 5. Tra cứu class, package và module bằng tên
+## 5. Looking Up Classes, Packages, and Modules by Name
 
 ### 5.1. `getTypeElement(...)`
 
@@ -149,18 +149,18 @@ TypeElement child =
         elements.getTypeElement("demo.Child");
 
 if (child == null) {
-    // Không tìm thấy hoặc không thể xác định duy nhất.
+    // Not found or cannot be uniquely determined.
 }
 ```
 
-Dùng **canonical name** khi gọi overload nhận `CharSequence`; ví dụ `java.util.Map.Entry` chứ không phải đường dẫn `java/util/Map$Entry.class`. Theo hợp đồng API hiện hành, `getTypeElement(name)` có thể trả `null` khi kiểu không thể tìm hoặc **không thể phân định duy nhất** trong môi trường module.
+Use the **canonical name** when calling the overload accepting `CharSequence`; for example `java.util.Map.Entry`, not the path `java/util/Map$Entry.class`. Under the current API contract, `getTypeElement(name)` may return `null` if the type cannot be found or **cannot be uniquely resolved** in a modular environment.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. **Không dùng `Objects.requireNonNull(...)` vô điều kiện** nếu truy vấn tên được lấy từ dữ liệu cấu hình hoặc source tùy ý. Kiểm tra `null` và tạo diagnostic rõ ràng.
-2. Với project JPMS có nhiều module, chỉ tên canonical có thể **không đủ** để định vị chính xác một type. Dùng overload có `ModuleElement` khi biết module đích.
+1. **Do not unconditionally wrap in `Objects.requireNonNull(...)`** if the queried name comes from configuration data or arbitrary sources. Check for `null` and emit a clear diagnostic.
+2. In multi-module JPMS projects, the canonical name alone may **not suffice** to pinpoint a type. Use the `ModuleElement` overload when the target module is known.
 
-Ví dụ:
+Example:
 
 ```java
 ModuleElement module =
@@ -169,7 +169,7 @@ TypeElement service = module == null ? null :
         elements.getTypeElement(module, "com.acme.Service");
 ```
 
-Đoạn này **minh họa**: `my.app.module` và `com.acme.Service` phải tồn tại trong môi trường thực tế; trên classpath của demo phần 9 không có module này. Overload module-aware được bổ sung từ Java 9 và còn hữu ích trong dự án JPMS hiện tại.
+This snippet is **illustrative**: `my.app.module` and `com.acme.Service` must exist in the actual environment; the classpath-based demo in Section 9 does not have this module. Module-aware overloads were added in Java 9 and remain useful in current JPMS projects.
 
 ### 5.2. `getPackageElement(...)`
 
@@ -179,51 +179,51 @@ PackageElement pkg =
 boolean found = pkg != null;
 ```
 
-Tên trống `""` có thể dùng để truy vấn unnamed package, nhưng không nên sử dụng unnamed package trong thiết kế code generator quy mô lớn vì khó quản lý naming và module boundaries.
+The empty string `""` can query the unnamed package, though unnamed packages should be avoided in large-scale code generator designs due to naming and module boundary issues.
 
-Trong JPMS, một package name có thể xuất hiện ở nhiều module; dùng `getPackageElement(module, "demo")` khi có module cụ thể, hoặc các method `getAllPackageElements(...)` nếu muốn xem nhiều kết quả thay vì bỏ qua khả năng trùng.
+In JPMS, a package name can appear in multiple modules; use `getPackageElement(module, "demo")` when targeting a specific module, or `getAllPackageElements(...)` if you want to inspect multiple matches instead of ignoring potential ambiguity.
 
-### 5.3. `getModuleElement(...)` và `getModuleOf(...)`
+### 5.3. `getModuleElement(...)` and `getModuleOf(...)`
 
 ```java
 ModuleElement moduleOfChild =
         elements.getModuleOf(child);
 
 if (moduleOfChild != null && moduleOfChild.isUnnamed()) {
-    // Child thuộc unnamed module trong môi trường đang xét.
+    // Child belongs to the unnamed module in the current environment.
 }
 ```
 
-`getModuleOf` (Java 9+) trả module chứa element. Trong một số môi trường compiler không biểu diễn module, kết quả có thể `null`; **không dereference vô điều kiện** khi viết processor đa phiên bản hay kiểm tra nhiều loại môi trường.
+`getModuleOf` (Java 9+) returns the module containing an element. In some compiler environments that do not model modules, the result may be `null`; **do not dereference unconditionally** when writing cross-version processors or testing across environments.
 
-Lưu ý `getPackageOf(element)` trên **module element** có thể trả `null`; đừng giả định mọi `Element` đều thuộc một package.
+Note that `getPackageOf(element)` on a **module element** can return `null`; do not assume every `Element` belongs to a package.
 
 ### 5.4. `getAllTypeElements` / `getAllPackageElements`
 
-Các tiện ích hiện hành còn cung cấp:
+Current utilities also provide:
 
 ```java
 Set<? extends TypeElement> candidates =
         elements.getAllTypeElements("demo.Service");
 ```
 
-Đây là minh họa để biểu diễn vấn đề cùng canonical name trong nhiều module. Trả về một `Set`, có thể rỗng hoặc có nhiều `TypeElement`. Đừng mặc định lấy phần tử đầu tiên là type đúng; phải xác định module/scope rõ ràng.
+This illustrates the case of the same canonical name appearing across multiple modules. It returns a `Set`, which may be empty or contain multiple `TypeElement`s. Do not assume the first element is the right type; determine the module/scope explicitly.
 
-**Khi nào dùng gì?**
+**When to use what?**
 
-| Nhu cầu | API ưu tiên |
+| Need | Preferred API |
 | --- | --- |
-| Một type duy nhất trong môi trường đơn giản | `getTypeElement("p.Type")` |
-| Type trong một module xác định | `getTypeElement(module, "p.Type")` |
-| Tất cả type có cùng canonical name | `getAllTypeElements("p.Type")` |
-| Package duy nhất | `getPackageElement("p")` |
-| Package của một element | `getPackageOf(element)` |
-| Module của một element | `getModuleOf(element)` |
-| Module tên cụ thể | `getModuleElement("module.name")` |
+| A unique type in a simple environment | `getTypeElement("p.Type")` |
+| A type in a specific module | `getTypeElement(module, "p.Type")` |
+| All types sharing a canonical name | `getAllTypeElements("p.Type")` |
+| A unique package | `getPackageElement("p")` |
+| Package of an element | `getPackageOf(element)` |
+| Module of an element | `getModuleOf(element)` |
+| A specifically named module | `getModuleElement("module.name")` |
 
-## 6. Tên simple, qualified và binary: đừng trộn lẫn
+## 6. Simple, Qualified, and Binary Names: Do Not Mix Them Up
 
-Một nested class minh họa:
+An illustrative nested class:
 
 ```java
 package demo;
@@ -232,39 +232,39 @@ public class Child {
 }
 ```
 
-Các cách gọi tên quan trọng:
+Key naming forms:
 
-| API hoặc cách viết | Giá trị với nested type |
+| API or representation | Value for nested type |
 | --- | --- |
 | `nested.getSimpleName()` | `Nested` |
 | `nested.getQualifiedName()` | `demo.Child.Nested` |
 | `elements.getBinaryName(nested)` | `demo.Child$Nested` |
-| Đường dẫn class file trên classpath | `demo/Child$Nested.class` |
-| URI/path của Java source định nghĩa outer | Thường gắn với `Child.java`, không mặc định có `Nested.java` |
+| Class file path on classpath | `demo/Child$Nested.class` |
+| URI/path of Java source defining outer | Usually tied to `Child.java`, does not default to `Nested.java` |
 
-`Name` trả về từ các API như `getSimpleName()` hoặc `getBinaryName(...)` không phải `String`, nhưng triển khai `CharSequence` và có `contentEquals(...)`. Khi so tên với một literal:
+The `Name` returned by APIs like `getSimpleName()` or `getBinaryName(...)` is not a `String`, though it implements `CharSequence` and provides `contentEquals(...)`. When comparing a name to a literal:
 
 ```java
 boolean isNested =
         nested.getSimpleName().contentEquals("Nested");
 ```
 
-**Binary name** khác qualified name khi có nested types. Nó quan trọng khi quản lý output `.class`, tra cứu bytecode và tương tác với công cụ dùng quy tắc đặt tên JVM. Không tự tạo binary name bằng cách thay mọi dấu chấm thành `$` vì dấu chấm phân cách package phải giữ nguyên và cấu trúc nesting cần được phân biệt.
+The **binary name** differs from the qualified name for nested types. It matters when managing `.class` outputs, looking up bytecode, and interacting with tools that follow JVM naming rules. Do not synthesize a binary name by replacing every dot with `$`, because package separator dots must remain intact and nesting structure must be distinguished.
 
-`elements.getBinaryName(type)` là phép tra cứu chuẩn; không lấy `type.getQualifiedName()` rồi giả định phù hợp mọi mục đích. Với local/anonymous classes, tên, khả năng có qualified name và mô hình khai báo có những khác biệt riêng; đừng áp một quy tắc naming duy nhất lên tất cả.
+`elements.getBinaryName(type)` is the standard lookup; do not take `type.getQualifiedName()` and assume it fits every purpose. For local/anonymous classes, names, qualified name availability, and declaration models have distinct rules; do not apply a single naming rule to all of them.
 
-## 7. Thành viên khai báo trực tiếp và thành viên kế thừa
+## 7. Directly Declared Members vs. Inherited Members
 
-### 7.1. `getEnclosedElements()` chỉ phản ánh quan hệ bao chứa
+### 7.1. `getEnclosedElements()` Only Reflects Containment
 
 ```java
 List<? extends Element> declared =
         child.getEnclosedElements();
 ```
 
-Đây là các phần tử có `child` làm enclosing element, không phải danh sách đầy đủ các members visible qua inheritance.
+These are the elements whose enclosing element is `child`, not the full list of members visible through inheritance.
 
-Ví dụ:
+Example:
 
 ```java
 package demo;
@@ -280,20 +280,20 @@ public class Child extends Base {
 }
 ```
 
-*Đây là minh họa hai khai báo, không phải một file Java hợp lệ duy nhất khi cả hai đều `public`; ở project hoàn chỉnh chúng được đặt trong hai file khác nhau.*
+*This illustrates two declarations, not a single valid Java file when both are `public`; in a complete project they reside in two separate files.*
 
-`child.getEnclosedElements()` có field `own`, method `greet` của Child, nhưng **không có field `inherited` chỉ được khai báo trong Base**.
+`child.getEnclosedElements()` contains field `own` and `Child`'s method `greet`, but **does not contain field `inherited` declared only in `Base`**.
 
-### 7.2. `getAllMembers(TypeElement)` có xét inheritance
+### 7.2. `getAllMembers(TypeElement)` Considers Inheritance
 
 ```java
 List<? extends Element> all =
         elements.getAllMembers(child);
 ```
 
-Javadoc `Elements` mô tả đây là các members của type, bao gồm thành viên được khai báo trực tiếp và **thành viên kế thừa**. Với class, kết quả bao gồm constructors tương ứng; không bao gồm local/anonymous classes như các thành viên thông thường.
+The `Elements` Javadoc describes these as the members of the type, including directly declared members and **inherited members**. For a class, the result includes applicable constructors; it does not include local/anonymous classes as ordinary members.
 
-Để lấy đúng nhóm, `ElementFilter` dễ đọc hơn tự cast toàn bộ `Element`:
+To extract the desired kind, `ElementFilter` is cleaner than manually casting every `Element`:
 
 ```java
 List<VariableElement> fields = ElementFilter.fieldsIn(
@@ -302,13 +302,13 @@ List<ExecutableElement> methods = ElementFilter.methodsIn(
         elements.getAllMembers(child));
 ```
 
-Các đoạn này thuộc code có `elements` và `child` đã được khởi tạo; compiler trả các collection theo kiểu con tương ứng.
+These snippets belong in code where `elements` and `child` are initialized; the compiler returns collections of the corresponding sub-interfaces.
 
-**Đừng khẳng định số lượng `getAllMembers` luôn cố định**: object methods, constructors, inherited interfaces, accessibility và cách biểu diễn thành viên có thể ảnh hưởng kết quả. Khi test, kiểm tra **sự có mặt của member cần thiết** thay vì assert tổng số entries.
+**Do not assert that `getAllMembers` always has a fixed total count**: `Object` methods, constructors, inherited interfaces, accessibility, and member representation can affect the result. In tests, verify **the presence of required members** rather than asserting the total entry count.
 
-### 7.3. `ElementFilter` giúp truy vấn theo kind
+### 7.3. `ElementFilter` Simplifies Querying by Kind
 
-`javax.lang.model.util.ElementFilter` có các tiện ích `fieldsIn(...)`, `methodsIn(...)`, `constructorsIn(...)`, `typesIn(...)` và các nhóm phù hợp. Trong annotation processor:
+`javax.lang.model.util.ElementFilter` provides `fieldsIn(...)`, `methodsIn(...)`, `constructorsIn(...)`, `typesIn(...)`, and other appropriate helpers. Inside an annotation processor:
 
 ```java
 boolean hasOwn = ElementFilter.fieldsIn(
@@ -320,13 +320,13 @@ boolean inheritedVisible = ElementFilter.fieldsIn(
         .anyMatch(f -> f.getSimpleName().contentEquals("inherited"));
 ```
 
-Đây là **hai điều kiện khác nhau**: cái đầu hỏi có field **được khai báo trong Child**; cái sau hỏi field **thuộc tập members của Child** bao gồm inheritance.
+These are **two different checks**: the first asks whether a field **is declared in `Child`**; the second asks whether the field **belongs to `Child`'s member set** including inheritance.
 
-## 8. Hiểu đúng `overrides`, `hides` và các phép semantic
+## 8. Properly Understanding `overrides`, `hides`, and Semantic Operations
 
-### 8.1. Kiểm tra method override
+### 8.1. Checking Method Overriding
 
-Một class có method instance:
+A class with an instance method:
 
 ```java
 public class Base {
@@ -338,24 +338,24 @@ public class Child extends Base {
 }
 ```
 
-*Hai class trên là minh họa tách biệt theo file.* Để kiểm tra override theo ngữ nghĩa Java, thay vì chỉ so tên:
+*The two classes above are illustrated as separate files.* To check overriding according to Java semantics rather than just comparing names:
 
 ```java
 boolean overrides = elements.overrides(
         childGreet, parentGreet, child);
 ```
 
-Tham số:
+Parameters:
 
-- `childGreet`: `ExecutableElement` của method ở subtype.
-- `parentGreet`: `ExecutableElement` của method ở supertype.
-- `child`: `TypeElement` dùng làm ngữ cảnh xét override.
+- `childGreet`: `ExecutableElement` of the method in the subtype.
+- `parentGreet`: `ExecutableElement` of the method in the supertype.
+- `child`: `TypeElement` serving as the context for evaluating the override.
 
-`Elements.overrides(...)` áp dụng quy tắc override của Java (signature, inheritance, accessibility, generics và type relations). Hai method trùng tên chưa đủ để được coi là override; method `private` hoặc `static` có semantics khác.
+`Elements.overrides(...)` applies Java's overriding rules (signatures, inheritance, accessibility, generics, and type relations). Two methods sharing a name are not enough to constitute an override; `private` or `static` methods have different semantics.
 
-### 8.2. Kiểm tra member hiding
+### 8.2. Checking Member Hiding
 
-Với static method:
+With a static method:
 
 ```java
 public class Base {
@@ -367,35 +367,35 @@ public class Child extends Base {
 }
 ```
 
-*Đây là hai file minh họa*. `Child.tag()` **hide** method `Base.tag()`, không override kiểu dynamic dispatch. Dùng:
+*These are two illustrative files.* `Child.tag()` **hides** `Base.tag()`, rather than overriding it via dynamic dispatch. Use:
 
 ```java
 boolean hides = elements.hides(childTag, parentTag);
 ```
 
-`hides(...)` cũng áp dụng cho các tình huống che khuất loại/field theo quy tắc JLS. Đừng dùng `overrides` cho static methods hoặc khẳng định đồng tên là hidden nếu điều kiện access/scope không thỏa.
+`hides(...)` also applies to type/field hiding scenarios per JLS rules. Do not use `overrides` for static methods or assume same-named members are hidden if access/scope conditions are not met.
 
-### 8.3. Những tiện ích semantic khác
+### 8.3. Other Semantic Utilities
 
-| API | Ý nghĩa/ghi chú |
+| API | Meaning / notes |
 | --- | --- |
-| `isFunctionalInterface(TypeElement)` | Kiểm tra interface có thuộc loại functional interface, ví dụ `java.lang.Runnable`. |
-| `isDeprecated(Element)` | Xác định element được đánh dấu deprecated theo API; đừng chỉ tìm tên annotation bằng chuỗi. |
-| `getConstantExpression(Object)` | Tạo biểu thức hằng Java biểu diễn primitive/String; có ích khi sinh code. |
-| `getOrigin(Element)` | Thông tin origin `EXPLICIT`, `MANDATED` hoặc `SYNTHETIC` khi implementation cung cấp (Java 9+). |
-| `getOutermostTypeElement(Element)` | Tìm outermost type chứa element (Java 18+). |
-| `getFileObjectOf(Element)` | Lấy file object gắn với element nếu có, có thể `null` tùy môi trường/element. |
-| `getName(CharSequence)` | Tạo `Name` với cùng chuỗi ký tự. |
+| `isFunctionalInterface(TypeElement)` | Checks whether an interface is a functional interface, e.g., `java.lang.Runnable`. |
+| `isDeprecated(Element)` | Determines whether an element is marked deprecated per the API; do not just search annotation names as strings. |
+| `getConstantExpression(Object)` | Produces a Java constant expression representing a primitive/String; useful during code generation. |
+| `getOrigin(Element)` | Origin info `EXPLICIT`, `MANDATED`, or `SYNTHETIC` when provided by the implementation (Java 9+). |
+| `getOutermostTypeElement(Element)` | Finds the outermost type enclosing an element (Java 18+). |
+| `getFileObjectOf(Element)` | Retrieves the file object associated with an element if available; may be `null` depending on environment/element. |
+| `getName(CharSequence)` | Creates a `Name` with the same character sequence. |
 
-Không dùng những method bổ sung gần đây trong source được biên dịch với `--release 17` nếu method đó xuất hiện sau target. Demo độc lập ở phần 9 chỉ dùng các phép phù hợp với Java 17. Hợp đồng mới nhất có thể thêm các default methods trong `Elements` theo thời gian; luôn tham chiếu Javadoc phiên bản dự án sử dụng.
+Do not use recently added methods in source compiled with `--release 17` if the method appeared after that target. The standalone demo in Section 9 uses only operations compatible with Java 17. Newer contracts may add default methods to `Elements` over time; always check the Javadoc for the Java version your project targets.
 
-## 9. Ví dụ Java 17+: viết processor tra cứu Elements và sinh báo cáo
+## 9. Java 17+ Example: Writing a Processor That Queries Elements and Generates a Report
 
-Demo có **một annotation**, **một processor** và **ba class ứng dụng**. Nó kiểm tra package/module, tra cứu type, phân biệt declared/inherited fields, tên binary nested class, overriding/hiding, functional interface, giá trị mặc định annotation và Javadoc comment.
+The demo has **one annotation**, **one processor**, and **three application classes**. It checks package/module, type lookup, declared vs. inherited fields, nested class binary name, overriding/hiding, functional interface, annotation default values, and Javadoc comments.
 
-Processor không chỉ in log; nó **sinh `ModelReport.java`** qua `Filer`. Ứng dụng gọi `ModelReport.describe()` để đưa ra stdout ổn định. Cách này chứng minh kết quả truy vấn `Elements` được thực hiện **trong lúc compile**, rồi chuyển thành dữ liệu có thể dùng lúc chạy.
+The processor does not merely print logs; it **generates `ModelReport.java`** via `Filer`. The application calls `ModelReport.describe()` to print deterministic stdout. This demonstrates that `Elements` queries run **at compile time** and turn into data usable at runtime.
 
-### 9.1. Cây file
+### 9.1. File Tree
 
 ```text
 elements-demo/
@@ -409,9 +409,9 @@ elements-demo/
 │       ├── Child.java
 │       └── Main.java
 └── build/
-    ├── processor/              # API annotation + processor
-    ├── generated/              # ModelReport.java được sinh
-    └── classes/                # class files, gồm ModelReport.class
+    ├── processor/              # Annotation API + processor
+    ├── generated/              # Generated ModelReport.java
+    └── classes/                # Class files, including ModelReport.class
 ```
 
 ### 9.2. `src/demo/Inspect.java`
@@ -428,7 +428,7 @@ public @interface Inspect {
 }
 ```
 
-`@Retention(SOURCE)` đủ cho processor tìm annotation trên mã đang biên dịch; runtime reflection không cần thấy nó. `value()` có default để demo minh họa `Elements.getElementValuesWithDefaults(...)`.
+`@Retention(SOURCE)` suffices for the processor to find the annotation on code being compiled; runtime reflection does not need to see it. `value()` has a default so the demo illustrates `Elements.getElementValuesWithDefaults(...)`.
 
 ### 9.3. `src/demo/ModelProcessor.java`
 
@@ -563,18 +563,18 @@ public final class ModelProcessor extends AbstractProcessor {
 }
 ```
 
-**Giải thích quan trọng:**
+**Important explanation:**
 
-1. `processingEnv.getElementUtils()` cung cấp công cụ tra cứu; không xây `Elements` bằng constructor vì nó là interface do compiler implementation cung cấp.
-2. `round.getElementsAnnotatedWith(Inspect.class)` tìm đúng khai báo được annotate trong vòng hiện tại; `processingOver()` tránh tạo source mới ở final round.
-3. `elements.getTypeElement("demo.Base")` lấy superclass từ **mô hình biên dịch** dù class `Base` có thể đang được compile trong cùng task; không gọi `Class.forName("demo.Base")`.
-4. `ElementFilter.typesIn(child.getEnclosedElements())` lấy nested type **được khai báo trực tiếp**; `elements.getBinaryName(nested)` cho `demo.Child$Nested`.
-5. `ElementFilter.fieldsIn(child.getEnclosedElements())` phát hiện `own`; `fieldsIn(elements.getAllMembers(child))` phát hiện `inherited`.
-6. `elements.overrides(childGreet, parentGreet, child)` kiểm tra instance-method overriding theo ngữ nghĩa Java. `elements.hides(childTag, parentTag)` kiểm tra static-method hiding.
-7. `getAllAnnotationMirrors(child)` tìm annotation mirror; `getElementValuesWithDefaults(mirror)` gồm member mặc định `value="default"` dù `@Inspect` không truyền value.
-8. `elements.getDocComment(child)` lấy nội dung Javadoc trong **nguồn fixture có comment**; kết quả có thể `null` trong trường hợp khác. Demo gọi `trim()` vì kiểm soát fixture luôn có comment.
-9. `Filer.createSourceFile("demo.ModelReport", child)` tạo source mới và ghi originating element; dùng `try-with-resources` đóng writer.
-10. Helper `escape` bảo vệ dấu nháy, backslash và line endings khi đưa báo cáo thành Java string literal. Nếu xây generator hỗ trợ mọi loại văn bản, cần encoder Java literal đầy đủ và tests cho ký tự điều khiển/Unicode; demo chỉ tạo những dòng có cấu trúc đã biết.
+1. `processingEnv.getElementUtils()` provides the lookup utility; do not instantiate `Elements` via a constructor, as it is an interface supplied by the compiler implementation.
+2. `round.getElementsAnnotatedWith(Inspect.class)` finds annotated declarations in the current round; `processingOver()` avoids creating new source in the final round.
+3. `elements.getTypeElement("demo.Base")` retrieves the superclass from the **compilation model** even though `Base` may be compiled in the same task; do not call `Class.forName("demo.Base")`.
+4. `ElementFilter.typesIn(child.getEnclosedElements())` finds the **directly declared** nested type; `elements.getBinaryName(nested)` gives `demo.Child$Nested`.
+5. `ElementFilter.fieldsIn(child.getEnclosedElements())` finds `own`; `fieldsIn(elements.getAllMembers(child))` finds `inherited`.
+6. `elements.overrides(childGreet, parentGreet, child)` checks instance-method overriding per Java semantics. `elements.hides(childTag, parentTag)` checks static-method hiding.
+7. `getAllAnnotationMirrors(child)` locates the annotation mirror; `getElementValuesWithDefaults(mirror)` includes the default member `value="default"` even when `@Inspect` omits `value`.
+8. `elements.getDocComment(child)` extracts the Javadoc text from the **commented fixture source**; the result can be `null` in other cases. The demo calls `trim()` because the controlled fixture always has a comment.
+9. `Filer.createSourceFile("demo.ModelReport", child)` creates the new source file and records the originating element; `try-with-resources` closes the writer.
+10. The `escape` helper protects quotes, backslashes, and line endings when embedding the report into a Java string literal. If building a generator supporting arbitrary text, a full Java literal encoder and tests for control characters/Unicode are required; the demo only generates lines with known structure.
 
 ### 9.4. `app/demo/Base.java`
 
@@ -617,7 +617,7 @@ public class Child extends Base {
 }
 ```
 
-`Child` vừa có field tự khai báo, vừa kế thừa field `inherited`, override method instance `greet`, hide method static `tag`, và chứa nested class `Nested`. Đây là một fixture có đủ các quan hệ để kiểm thử `Elements`.
+`Child` has its own declared field, inherits field `inherited`, overrides instance method `greet`, hides static method `tag`, and contains nested class `Nested`. This fixture covers the key relationships needed to test `Elements`.
 
 ### 9.6. `app/demo/Main.java`
 
@@ -631,21 +631,21 @@ public class Main {
 }
 ```
 
-`ModelReport` **chưa tồn tại lúc viết `Main.java`**; nó được annotation processor sinh và compiler biên dịch trong invocation xử lý source ứng dụng.
+`ModelReport` **does not exist when writing `Main.java`**; it is generated by the annotation processor and compiled by the compiler during the invocation that processes the application sources.
 
-### 9.7. Build và chạy — Linux/macOS
+### 9.7. Build and Run — Linux/macOS
 
-Ở thư mục `elements-demo`:
+From the `elements-demo` directory:
 
 ```bash
 mkdir -p build/processor build/classes build/generated
 
-# Build annotation API và processor trước.
+# Build the annotation API and processor first.
 javac --release 17 -d build/processor \
   src/demo/Inspect.java \
   src/demo/ModelProcessor.java
 
-# Chọn processor tường minh để phù hợp cả JDK 23+.
+# Select the processor explicitly for JDK 23+ compatibility as well.
 javac --release 17 \
   -cp build/processor \
   -processorpath build/processor \
@@ -656,11 +656,11 @@ javac --release 17 \
   app/demo/Child.java \
   app/demo/Main.java
 
-# Chạy báo cáo do compile-time processor tạo.
+# Run the report generated by the compile-time processor.
 java -cp build/classes demo.Main
 ```
 
-### 9.8. Build và chạy — Windows PowerShell
+### 9.8. Build and Run — Windows PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Force build/processor,build/classes,build/generated | Out-Null
@@ -672,9 +672,9 @@ javac --release 17 -cp build/processor -processorpath build/processor -processor
 java -cp build/classes demo.Main
 ```
 
-**Lưu ý JDK 23+:** Vì có `-processor demo.ModelProcessor`, javac được yêu cầu thực thi annotation processor rõ ràng. Không dựa vào hành vi discovery classpath ngầm của các JDK cũ. `-cp build/processor` cho mã ứng dụng thấy `@Inspect`; `-processorpath build/processor` là nơi compiler tải `ModelProcessor`.
+**JDK 23+ note:** Because `-processor demo.ModelProcessor` is passed, `javac` is explicitly instructed to execute the annotation processor. Do not rely on implicit classpath discovery behavior of older JDKs. `-cp build/processor` lets application code see `@Inspect`; `-processorpath build/processor` is where the compiler loads `ModelProcessor`.
 
-### 9.9. Stdout xác minh
+### 9.9. Verified Stdout
 
 ```text
 type=demo.Child
@@ -693,22 +693,22 @@ defaultValue=default
 doc=Child example.
 ```
 
-Bên cạnh stdout, có hai file mới:
+Alongside stdout, two new files exist:
 
 ```text
 build/generated/demo/ModelReport.java
 build/classes/demo/ModelReport.class
 ```
 
-Dòng `moduleUnnamed=true` phản ánh **fixture dùng classpath không có `module-info.java`**; không phải khẳng định mọi class Java thuộc unnamed module. Dòng `missingType=true` kiểm tra `getTypeElement("demo.Missing") == null`. Dòng `defaultValue=default` cho thấy annotation value mặc định được trả dù nguồn chỉ viết `@Inspect`.
+The line `moduleUnnamed=true` reflects a **classpath-based fixture without `module-info.java`**; it does not mean every Java class belongs to an unnamed module. The line `missingType=true` verifies `getTypeElement("demo.Missing") == null`. The line `defaultValue=default` shows the default annotation value is returned even though the source only wrote `@Inspect`.
 
-**Về tính lặp lại của ví dụ:** tên `ModelReport` cố định, nên ví dụ giả định **chỉ một class được gắn `@Inspect`**. Nếu có nhiều origin trong một compilation task, processor phải đặt tên output theo từng type hoặc tổng hợp dữ liệu trước khi sinh đúng một report, tránh `FilerException` do tạo trùng tên.
+**Example repeatability note:** the name `ModelReport` is fixed, so the example assumes **only one class is annotated with `@Inspect`**. If multiple origins exist in one compilation task, the processor must name outputs per type or aggregate data before generating a single report, avoiding `FilerException` from duplicate file creation.
 
-## 10. Duyệt cây khai báo sâu hơn
+## 10. Deeper Traversal of the Declaration Tree
 
-Trong processor thật, việc lấy một type rồi duyệt các member thường là công việc trung tâm. Một visitor có thể xử lý package, type, method và field theo `ElementKind` hoặc sử dụng `ElementVisitor`/`AbstractElementVisitor`, `SimpleElementVisitor` và các scanner trong `javax.lang.model.util`.
+In real processors, picking a type and walking its members is often the central task. A visitor can handle packages, types, methods, and fields by `ElementKind`, or use `ElementVisitor`/`AbstractElementVisitor`, `SimpleElementVisitor`, and scanners in `javax.lang.model.util`.
 
-### 10.1. Duyệt children theo cách đơn giản
+### 10.1. Simple Child Traversal
 
 ```java
 static void walk(Element root) {
@@ -719,50 +719,50 @@ static void walk(Element root) {
 }
 ```
 
-Đây là **method minh họa**, cần import `javax.lang.model.element.Element`. Nó duyệt **quan hệ bao chứa**, không tự mở rộng sang superclass/superinterfaces. Vì vậy `walk(childType)` sẽ không tự khám phá field `inherited` của `Base`.
+This is an **illustrative method** requiring `import javax.lang.model.element.Element`. It traverses the **containment relationship** and does not automatically expand into superclasses/superinterfaces. Therefore `walk(childType)` will not discover `Base`'s `inherited` field.
 
-Với những mô hình rộng, cần giới hạn phạm vi, chọn nhóm kinds cần quan tâm và tránh coi việc duyệt cấu trúc đơn thuần là kiểm tra quan hệ kiểu.
+For large models, bound the scope, select the kinds of interest, and avoid treating simple structural traversal as a type-relation check.
 
-### 10.2. Tìm top-level type từ một nested member
+### 10.2. Finding the Top-Level Type from a Nested Member
 
-Một method bên trong nested class có nhiều lớp enclosing. Có thể duyệt ngược `getEnclosingElement()` tới top-level type; trên Java 18+ còn có `Elements.getOutermostTypeElement(element)`. Nếu code cần biên dịch với Java 17, nên dùng cách duyệt enclosing theo những APIs đã có thay vì gọi method mới hơn target.
+A method inside a nested class has multiple enclosing layers. You can walk upward via `getEnclosingElement()` to the top-level type; on Java 18+, `Elements.getOutermostTypeElement(element)` is also available. If code must compile with Java 17, walk enclosing elements using existing APIs rather than calling a method newer than the target.
 
-### 10.3. Constructor, record component và method
+### 10.3. Constructors, Record Components, and Methods
 
-- Constructor được biểu diễn bởi `ExecutableElement` với `ElementKind.CONSTRUCTOR`, không phải một `java.lang.reflect.Constructor`.
-- Record (Java 16+) có `ElementKind.RECORD` và `RecordComponentElement`; record component không đồng nhất với field hoặc accessor method.
-- `getAllMembers(type)` liên quan đến members và inheritance; không lấy nó làm danh sách mọi node trong source AST.
-- `getEnclosedElements()` có thể bao gồm phần tử do compiler mô hình hóa ngay cả khi source người dùng không khai báo rõ (ví dụ implicit constructor). Khi cần phân biệt origin, API `Elements.getOrigin(element)` cung cấp thông tin theo hợp đồng, nhưng chi tiết classfile/model có thể hạn chế.
+- Constructors are represented by `ExecutableElement` with `ElementKind.CONSTRUCTOR`, not a `java.lang.reflect.Constructor`.
+- Records (Java 16+) have `ElementKind.RECORD` and `RecordComponentElement`; a record component is not identical to a field or accessor method.
+- `getAllMembers(type)` relates to members and inheritance; do not treat it as a list of every node in the source AST.
+- `getEnclosedElements()` can include elements modeled by the compiler even when user source did not explicitly declare them (such as an implicit constructor). When you need to distinguish origin, `Elements.getOrigin(element)` provides info per the contract, though classfile/model details may be limited.
 
-## 11. AnnotationMirrors, giá trị mặc định và metadata
+## 11. AnnotationMirrors, Default Values, and Metadata
 
-### 11.1. Trực tiếp và tất cả annotation mirrors
+### 11.1. Direct vs. All Annotation Mirrors
 
-`element.getAnnotationMirrors()` cho các annotation hiện diện trực tiếp trên element theo mô hình. `elements.getAllAnnotationMirrors(element)` còn xét các annotation inherited theo semantics có liên quan, nhưng **không có nghĩa mọi annotation của mọi superclass đều tự động được kế thừa**. Với Java, `@Inherited` chỉ có hiệu lực trong những trường hợp quy định, chủ yếu trên class declarations.
+`element.getAnnotationMirrors()` gives the annotations present **directly** on the element in the model. `elements.getAllAnnotationMirrors(element)` also considers inherited annotations under applicable semantics, though **it does not mean every annotation from every superclass is automatically inherited**. In Java, `@Inherited` takes effect only in specified cases, primarily on class declarations.
 
-Khi cần đọc giá trị annotation một cách tổng quát mà không phụ thuộc class runtime:
+When you need to read annotation values generically without depending on runtime classes:
 
 ```java
 for (AnnotationMirror mirror :
         elements.getAllAnnotationMirrors(type)) {
     Map<? extends ExecutableElement, ? extends AnnotationValue> values =
             elements.getElementValuesWithDefaults(mirror);
-    // Duyệt entry key là method khai báo annotation member,
-    // value là AnnotationValue (có thể lấy getValue()).
+    // Iterate entries where key is the annotation member declaration method,
+    // and value is AnnotationValue (can call getValue()).
 }
 ```
 
-Đây là **đoạn minh họa** cần imports `AnnotationMirror`, `AnnotationValue`, `ExecutableElement`, `Map` và biến `type` từ processor. Lưu ý `mirror.getElementValues()` tự nó **không bắt buộc** chứa member dùng default; nếu muốn báo cáo đầy đủ config, dùng `Elements.getElementValuesWithDefaults(mirror)`.
+This is an **illustrative snippet** requiring imports `AnnotationMirror`, `AnnotationValue`, `ExecutableElement`, `Map`, and a `type` variable from the processor. Note that `mirror.getElementValues()` itself **is not guaranteed** to contain defaulted members; if you want the full effective configuration, use `Elements.getElementValuesWithDefaults(mirror)`.
 
-### 11.2. Giá trị Class trong annotation
+### 11.2. Class Values in Annotations
 
-Khi annotation có member kiểu `Class<?>`, không nên dựa vào `type.getAnnotation(...).someClassMember()` như cách truy cập tổng quát trong processor, vì có thể phát sinh `MirroredTypeException`: class đích có thể chưa load được. Sử dụng `AnnotationMirror`, `AnnotationValue` và `TypeMirror` để giữ quá trình phân tích ở compile-time model.
+When an annotation has a member of type `Class<?>`, do not rely on `type.getAnnotation(...).someClassMember()` as a general access pattern in a processor, because it can throw `MirroredTypeException`: the target class may not be loadable yet. Use `AnnotationMirror`, `AnnotationValue`, and `TypeMirror` to keep analysis within the compile-time model.
 
-### 11.3. Javadoc comment
+### 11.3. Javadoc Comments
 
-`elements.getDocComment(element)` trả text documentation comment nếu compiler/môi trường có thông tin đó; nếu không có, kết quả có thể `null`. API không bảo đảm bạn có source comment cho mọi type được tìm từ classpath; nhiều type được đọc từ `.class` không mang nguyên văn Javadoc source.
+`elements.getDocComment(element)` returns the documentation comment text if the compiler/environment has that information; otherwise, the result may be `null`. The API does not guarantee source comments for every type looked up from the classpath; many types read from `.class` files do not carry verbatim Javadoc source.
 
-Đừng kiểm tra “không có tài liệu” bằng `getDocComment(element).isBlank()` trước khi xử lý `null`. Ví dụ trong demo có comment rõ ràng:
+Do not check for "no documentation" with `getDocComment(element).isBlank()` before handling `null`. For example, the demo has an explicit comment:
 
 ```java
 /** Child example. */
@@ -770,68 +770,68 @@ Khi annotation có member kiểu `Class<?>`, không nên dựa vào `type.getAnn
 public class Child extends Base { /* ... */ }
 ```
 
-nên `elements.getDocComment(child).trim()` cho `Child example.`. Đó là đặc điểm của fixture đã kiểm soát, không phải bảo đảm mọi loại element có doc comment.
+so `elements.getDocComment(child).trim()` yields `Child example.`. That is a property of the controlled fixture, not a guarantee that every element has a doc comment.
 
-## 12. Các tình huống module-aware và độ rõ ràng của lookup
+## 12. Module-Aware Scenarios and Lookup Precision
 
-Dự án JPMS có thể có các module độc lập cùng quan sát những package hoặc type names giống nhau. `getTypeElement("p.Name")` và `getPackageElement("p")` chỉ an toàn khi có thể xác định duy nhất. Nếu được trả `null`, ngoài tình huống không tồn tại còn cần nghĩ đến **mơ hồ giữa modules**.
+JPMS projects can have independent modules observing identical package or type names. `getTypeElement("p.Name")` and `getPackageElement("p")` are only safe when resolution is unique. If `null` is returned, besides non-existence, consider **ambiguity across modules**.
 
-Một quy trình thích hợp:
+An appropriate workflow:
 
-1. Xác định `ModuleElement` của element gốc bằng `getModuleOf(origin)`, hoặc module name được người dùng cấu hình và tìm qua `getModuleElement(name)`.
-2. Nếu lookup target phải nằm trong module đó, gọi `getTypeElement(module, name)` hoặc `getPackageElement(module, name)`.
-3. Nếu người dùng chủ ý tìm *mọi* candidate theo tên, dùng `getAllTypeElements(name)`/`getAllPackageElements(name)`.
-4. Nếu không xác định được, báo diagnostic về module/name thay vì âm thầm chọn phần tử đầu tiên.
-5. Với named modules, quan tâm đến `uses/provides`, module path, source path và visibility; file manager/processor path cũng là cấu hình build cần nhất quán.
+1. Determine the `ModuleElement` of the originating element using `getModuleOf(origin)`, or a user-configured module name resolved via `getModuleElement(name)`.
+2. If the lookup target must reside in that module, call `getTypeElement(module, name)` or `getPackageElement(module, name)`.
+3. If the user intentionally searches for *all* candidates by name, use `getAllTypeElements(name)`/`getAllPackageElements(name)`.
+4. If resolution fails, emit a diagnostic about the module/name rather than silently picking the first element.
+5. With named modules, pay attention to `uses/provides`, module path, source path, and visibility; file manager/processor path configurations must also be consistent.
 
-Không nên coi `TypeElement.getQualifiedName()` là một khóa định danh toàn cục cho mọi compilation environment; module identity có thể cần nằm trong khóa khi lập registry hoặc chỉ mục.
+Do not treat `TypeElement.getQualifiedName()` as a globally unique key across all compilation environments; module identity may need to be part of the key when building registries or indexes.
 
-## 13. Dùng Elements để xác thực API thay vì so chuỗi
+## 13. Using Elements to Validate APIs Instead of String Comparison
 
-Giả sử processor làm validator: một class dùng `@Handler` phải có method instance `handle(Request)` public, trả `Response`. Làm thế nào?
+Suppose a processor acts as a validator: a class annotated with `@Handler` must have a public instance method `handle(Request)` returning `Response`. How should it check?
 
-**Không nên** chỉ kiểm tra:
+**Do not** merely check:
 
 ```java
 method.getSimpleName().contentEquals("handle")
         && method.getReturnType().toString().equals("demo.Response")
 ```
 
-Bởi vì overloaded methods, generics, import aliases không tồn tại theo cú pháp nhưng package resolution, inheritance, accessibility và type erasure có thể làm phép so chuỗi sai.
+Because overloaded methods, generics, package resolution, inheritance, accessibility, and type erasure can cause string-based checks to fail.
 
-**Nên** kết hợp:
+**Instead**, combine:
 
-- `Elements.getAllMembers(handlerType)` để nhìn thấy cả method được kế thừa.
-- `ElementFilter.methodsIn(...)` để bỏ field/type khỏi danh sách.
-- `ExecutableElement.getParameters()`, `getReturnType()` và `getModifiers()` để kiểm tra signature.
-- `Elements.overrides(...)` khi cần so quy tắc override.
-- `Types.isSameType(...)`, `isAssignable(...)` hoặc `isSubtype(...)` khi cần xét các quan hệ kiểu.
-- `Elements.getTypeElement("demo.Request")`/`getTypeElement("demo.Response")` để lấy khai báo mục tiêu.
-- `Messager.printMessage(Diagnostic.Kind.ERROR, message, offendingElement)` để người dùng thấy lỗi gắn vào source.
+- `Elements.getAllMembers(handlerType)` to see inherited methods as well.
+- `ElementFilter.methodsIn(...)` to filter out fields/types from the list.
+- `ExecutableElement.getParameters()`, `getReturnType()`, and `getModifiers()` to inspect the signature.
+- `Elements.overrides(...)` when override rules must be compared.
+- `Types.isSameType(...)`, `isAssignable(...)`, or `isSubtype(...)` when evaluating type relationships.
+- `Elements.getTypeElement("demo.Request")`/`getTypeElement("demo.Response")` to retrieve target declarations.
+- `Messager.printMessage(Diagnostic.Kind.ERROR, message, offendingElement)` so users see errors attached to source.
 
-`Types` và `Elements` cùng nằm ở compile-time, nhưng giải quyết hai loại câu hỏi khác nhau: **Elements tìm/kiểm tra khai báo**, **Types xét quan hệ kiểu**. Không cần reflection runtime.
+`Types` and `Elements` both live at compile time, yet answer two different kinds of questions: **`Elements` finds/inspects declarations**, while **`Types` checks type relationships**. No runtime reflection is needed.
 
-## 14. Kiểm thử và QA cho processor dùng Elements
+## 14. Testing and QA for Processors Using Elements
 
-| Test | Fixture | Kỳ vọng |
+| Test | Fixture | Expectation |
 | --- | --- | --- |
-| Tra cứu kiểu | Source `demo.Child` được compile | `getTypeElement("demo.Child") != null`. |
-| Lookup thiếu | Không có `demo.Missing` | `getTypeElement("demo.Missing") == null`. |
-| Package | `package demo;` | `getPackageOf(child).getQualifiedName()` là `demo`. |
-| Module classpath | Không có `module-info.java` | `getModuleOf(child).isUnnamed()` là `true` trong môi trường demo. |
-| Declared field | `Child.own` | `fieldsIn(child.getEnclosedElements())` tìm thấy `own`. |
-| Inherited field | `Base.inherited` | `fieldsIn(getAllMembers(child))` tìm thấy `inherited`. |
-| Nested binary name | `Child.Nested` | `getBinaryName(nested)` là `demo.Child$Nested`. |
+| Type lookup | Compiled source `demo.Child` | `getTypeElement("demo.Child") != null`. |
+| Missing lookup | No `demo.Missing` | `getTypeElement("demo.Missing") == null`. |
+| Package | `package demo;` | `getPackageOf(child).getQualifiedName()` is `demo`. |
+| Classpath module | No `module-info.java` | `getModuleOf(child).isUnnamed()` is `true` in the demo environment. |
+| Declared field | `Child.own` | `fieldsIn(child.getEnclosedElements())` finds `own`. |
+| Inherited field | `Base.inherited` | `fieldsIn(getAllMembers(child))` finds `inherited`. |
+| Nested binary name | `Child.Nested` | `getBinaryName(nested)` is `demo.Child$Nested`. |
 | Method override | `Child.greet` / `Base.greet` | `overrides(..., child) == true`. |
 | Static hiding | `Child.tag` / `Base.tag` | `hides(...) == true`. |
 | Functional interface | `java.lang.Runnable` | `isFunctionalInterface(...) == true`. |
-| Annotation default | `@Inspect` không chỉ định `value` | `getElementValuesWithDefaults` trả `default`. |
-| Doc comment | `/** Child example. */` | `getDocComment(child).trim()` là `Child example.`. |
-| Source sinh | Processor tạo `ModelReport` | Generated `.java` và compiled `.class` đều tồn tại. |
+| Annotation default | `@Inspect` without `value` | `getElementValuesWithDefaults` returns `default`. |
+| Doc comment | `/** Child example. */` | `getDocComment(child).trim()` is `Child example.`. |
+| Generated source | Processor generates `ModelReport` | Both generated `.java` and compiled `.class` exist. |
 
-**Đừng test bằng total count của `getAllMembers`** nếu thứ bạn cần là một member cụ thể. Điều đó làm test kém ổn định do các thành viên ngầm hoặc members từ platform. So sánh semantics của phần tử mong đợi tốt hơn.
+**Do not test by asserting the total count of `getAllMembers`** when what you need is a specific member. That makes tests brittle due to implicit or platform-provided members. Asserting the semantics of expected elements is better.
 
-Với JUnit Jupiter, một test môi trường tích hợp thường compile fixture bằng `JavaCompiler`, cấu hình processor, sau đó assert diagnostics và generated artifacts. Đoạn minh họa ngắn sau giả định một `JavaCompiler.CompilationTask task` và `DiagnosticCollector<JavaFileObject> diagnostics` được dựng trước:
+With JUnit Jupiter, an integration test typically compiles fixtures using `JavaCompiler`, configures the processor, and then asserts diagnostics and generated artifacts. The short illustrative snippet below assumes a preconfigured `JavaCompiler.CompilationTask task` and `DiagnosticCollector<JavaFileObject> diagnostics`:
 
 ```java
 boolean ok = Boolean.TRUE.equals(task.call());
@@ -839,103 +839,103 @@ boolean ok = Boolean.TRUE.equals(task.call());
 boolean hasError = diagnostics.getDiagnostics().stream()
         .anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR);
 
-// Dùng Assertions.assertTrue(ok) và assertFalse(hasError)
-// trong test của fixture hợp lệ.
+// Use Assertions.assertTrue(ok) and assertFalse(hasError)
+// in tests for valid fixtures.
 ```
 
-Đoạn trên **không phải chương trình độc lập**. Nếu fixture sai, hãy mong compiler thất bại và phát error gắn vào element. Không assert nguyên văn toàn bộ `javac` stderr, vì path, locale và JDK có thể khác nhau.
+The snippet above **is not a standalone program**. For invalid fixtures, expect the compiler to fail and emit an error attached to the element. Do not assert verbatim `javac` stderr output, as paths, locales, and JDK versions can vary.
 
-## 15. Những lỗi thường gặp khi tra cứu cấu trúc khai báo
+## 15. Common Mistakes When Looking Up Declaration Structure
 
-**Lỗi 1 — Nhầm `Elements` với `Element`.**  
-`Element` đại diện một khai báo; `Elements` là dịch vụ tiện ích. Từ processor gọi `processingEnv.getElementUtils()`, không tự xây nó bằng `new Elements()`.
+**Mistake 1 — Confusing `Elements` with `Element`.**  
+`Element` represents a declaration; `Elements` is a utility service. From a processor, call `processingEnv.getElementUtils()`; do not instantiate it with `new Elements()`.
 
-**Lỗi 2 — Chỉ dùng `getEnclosedElements()` rồi kết luận type không có member kế thừa.**  
-`getEnclosedElements()` phản ánh members được chứa trực tiếp; cần `getAllMembers(type)` để xét inherited members.
+**Mistake 2 — Using only `getEnclosedElements()` and concluding a type has no inherited members.**  
+`getEnclosedElements()` reflects directly enclosed members; `getAllMembers(type)` is required to consider inherited members.
 
-**Lỗi 3 — Dùng `getAllMembers` như một AST traversal.**  
-Đây là truy vấn members theo hợp đồng Java, không phải cây cú pháp đầy đủ và không mang mọi node/biểu thức trong source.
+**Mistake 3 — Using `getAllMembers` as an AST traversal.**  
+It is a member query per Java rules, not a full syntax tree, and does not carry every node/expression in source.
 
-**Lỗi 4 — Dùng qualified name thay binary name cho nested class.**  
-`demo.Child.Nested` khác `demo.Child$Nested`. Dùng `getBinaryName` khi cần binary class name.
+**Mistake 4 — Using the qualified name instead of the binary name for nested classes.**  
+`demo.Child.Nested` differs from `demo.Child$Nested`. Use `getBinaryName` when a binary class name is required.
 
-**Lỗi 5 — Cho rằng `getTypeElement(name)` luôn có kết quả.**  
-Phương thức có thể trả `null` nếu name không tìm được hoặc mơ hồ trong module-aware environment. Xử lý `null` và dùng module-specific overload nếu phù hợp.
+**Mistake 5 — Assuming `getTypeElement(name)` always returns a result.**  
+The method can return `null` if the name is not found or is ambiguous in a module-aware environment. Handle `null` and use the module-specific overload when appropriate.
 
-**Lỗi 6 — So tên method và coi đó là override.**  
-Overload, static hiding, accessibility và generics có thể khiến logic sai. Dùng `Elements.overrides` hoặc `hides` theo quy tắc ngôn ngữ.
+**Mistake 6 — Comparing method names and treating that as an override.**  
+Overloading, static hiding, accessibility, and generics can invalidate naive name checks. Use `Elements.overrides` or `hides` per language rules.
 
-**Lỗi 7 — Dùng runtime reflection trên source chưa compile.**  
-`TypeElement`/`TypeMirror` là mô hình compile-time; `Class.forName` không thay thế cho symbol lookup của compiler.
+**Mistake 7 — Using runtime reflection on uncompiled source.**  
+`TypeElement`/`TypeMirror` are compile-time models; `Class.forName` does not replace compiler symbol lookup.
 
-**Lỗi 8 — Cast `Element` mà không kiểm tra `ElementKind`.**  
-Annotation target `TYPE` rộng hơn class; dùng `element.getKind() == ElementKind.CLASS` trước khi cast khi validator yêu cầu class.
+**Mistake 8 — Casting `Element` without checking `ElementKind`.**  
+Annotation target `TYPE` is broader than classes; check `element.getKind() == ElementKind.CLASS` before casting when a validator requires a class.
 
-**Lỗi 9 — Bỏ qua giá trị annotation default.**  
-`AnnotationMirror.getElementValues()` không luôn chứa default values; dùng `getElementValuesWithDefaults(...)`.
+**Mistake 9 — Ignoring default annotation values.**  
+`AnnotationMirror.getElementValues()` does not always include default values; use `getElementValuesWithDefaults(...)`.
 
-**Lỗi 10 — Cho rằng mọi annotation superclass đều inherited.**  
-`getAllAnnotationMirrors` áp dụng semantics inheritance, nhưng không biến mọi annotation thành inheritable; cần hiểu `@Inherited` và vị trí annotation.
+**Mistake 10 — Assuming all superclass annotations are inherited.**  
+`getAllAnnotationMirrors` applies inheritance semantics, but does not make every annotation inheritable; understand `@Inherited` and annotation placement.
 
-**Lỗi 11 — Gọi `getDocComment(element).trim()` không kiểm tra `null`.**  
-Source docs không luôn có trong processing environment, nhất là với classpath binaries.
+**Mistake 11 — Calling `getDocComment(element).trim()` without checking `null`.**  
+Source docs are not always available in the processing environment, especially for classpath binaries.
 
-**Lỗi 12 — Tạo cùng generated file qua mỗi round.**  
-`Filer` sẽ từ chối output trùng, có thể ném `FilerException`. Xử lý `processingOver()` và thiết kế naming/ownership.
+**Mistake 12 — Creating the same generated file on every round.**  
+`Filer` rejects duplicate outputs and may throw `FilerException`. Handle `processingOver()` and design clear naming/ownership.
 
-**Lỗi 13 — Dựa vào order của Set/Map elements để sinh output.**  
-Nếu cần nội dung deterministic, sắp xếp theo khóa ổn định; đừng tin thứ tự iteration ngẫu nhiên.
+**Mistake 13 — Relying on the iteration order of `Set`/`Map` elements when generating output.**  
+If deterministic output is needed, sort by a stable key; do not rely on arbitrary iteration order.
 
-**Lỗi 14 — Dùng API được bổ sung ở JDK mới trong processor target cũ.**  
-Một số method default trong `Elements` được thêm qua các release. So API theo Javadoc của target `--release`, không chỉ JDK đang cài.
+**Mistake 14 — Using APIs added in newer JDKs inside a processor targeting an older release.**  
+Some default methods in `Elements` were added across releases. Check APIs against the Javadoc of the target `--release`, not only the installed JDK.
 
-**Lỗi 15 — Quên bật annotation processing khi build.**  
-Từ JDK 23, cấu hình processor rõ ràng như `-processor`/`--processor-path` thay vì dựa vào quét classpath ngầm.
+**Mistake 15 — Forgetting to enable annotation processing during build.**  
+Starting in JDK 23, configure processors explicitly such as `-processor`/`--processor-path` rather than relying on implicit classpath scanning.
 
-**Lỗi 16 — Bỏ qua module identity.**  
-Nếu có nhiều module, `getTypeElement("p.Type")` có thể không xác định duy nhất. Sử dụng module-aware lookup hoặc xử lý nhiều candidates.
+**Mistake 16 — Ignoring module identity.**  
+With multiple modules, `getTypeElement("p.Type")` may not resolve uniquely. Use module-aware lookups or handle multiple candidates.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. `Elements` và `Types` khác nhau ra sao?**  
-`Elements` xử lý **khai báo** (lookup, members, binary name, overriding, annotations); `Types` xử lý **quan hệ kiểu** (`TypeMirror`, assignability, erasure, subtype).
+**1. How do `Elements` and `Types` differ?**  
+`Elements` handles **declarations** (lookups, members, binary names, overriding, annotations); `Types` handles **type relations** (`TypeMirror`, assignability, erasure, subtyping).
 
-**2. Muốn tìm field được kế thừa, chọn `getEnclosedElements` hay `getAllMembers`?**  
-`getAllMembers(TypeElement)` rồi dùng `ElementFilter.fieldsIn(...)`.
+**2. To find an inherited field, do you choose `getEnclosedElements` or `getAllMembers`?**  
+`getAllMembers(TypeElement)` followed by `ElementFilter.fieldsIn(...)`.
 
-**3. Vì sao `getTypeElement("demo.Missing")` có thể trả `null`?**  
-Không tìm thấy type; trong module-aware environment còn có thể do lookup không xác định duy nhất.
+**3. Why can `getTypeElement("demo.Missing")` return `null`?**  
+The type was not found; in a module-aware environment it can also mean the lookup was not uniquely resolved.
 
-**4. `getBinaryName` của nested class `demo.Child.Nested` là gì?**  
+**4. What is `getBinaryName` of the nested class `demo.Child.Nested`?**  
 `demo.Child$Nested`.
 
-**5. `Child.greet` là instance override hay static hiding trong demo?**  
-`overrides(...)` trả `true` vì `greet` là method instance override. `Child.tag` là static hiding và `hides(...)` trả `true`.
+**5. Is `Child.greet` an instance override or static hiding in the demo?**  
+`overrides(...)` returns `true` because `greet` is an instance method override. `Child.tag` is static hiding, and `hides(...)` returns `true`.
 
-**6. Tại sao không dùng `Class.forName("demo.Child")` trong processor?**  
-Class đang compile chưa chắc có bytecode/runtime class có thể load. Dùng `TypeElement` từ môi trường compiler.
+**6. Why should you not call `Class.forName("demo.Child")` inside a processor?**  
+The class being compiled may not yet have bytecode or a loadable runtime class. Use `TypeElement` from the compiler environment.
 
-**7. `getAllAnnotationMirrors` và `getElementValuesWithDefaults` giải quyết hai việc gì?**  
-Phương thức đầu tìm annotation mirrors (kể cả inheritance theo quy tắc); phương thức sau lấy **các member values kể cả defaults**.
+**7. What two tasks do `getAllAnnotationMirrors` and `getElementValuesWithDefaults` solve?**  
+The first retrieves annotation mirrors (including inheritance per rules); the second retrieves **member values including defaults**.
 
-**8. `getDocComment` có bảo đảm không `null`?**  
-Không. Source comment có thể không tồn tại hoặc không được mô hình môi trường cung cấp.
+**8. Is `getDocComment` guaranteed to be non-`null`?**  
+No. Source comments may not exist or may not be provided by the environment model.
 
-**9. Nếu cần truy vấn type cùng tên ở nhiều modules, dùng gì?**  
-Overload `getTypeElement(module, name)` khi biết module; `getAllTypeElements(name)` khi muốn xét mọi candidates.
+**9. If you need to query types with the same name across multiple modules, what do you use?**  
+Overload `getTypeElement(module, name)` when the module is known; `getAllTypeElements(name)` when examining all candidates.
 
-**10. `@Retention(SOURCE)` có phù hợp với annotation processor không?**  
-Có. Processing diễn ra tại compile-time nên SOURCE retention là hợp lý khi annotation không dùng runtime.
+**10. Is `@Retention(SOURCE)` suitable for annotation processors?**  
+Yes. Processing occurs at compile time, so `SOURCE` retention is appropriate when the annotation is not used at runtime.
 
-## Tài liệu chính thức hiện hành
+## Current Official Documentation
 
-- [Oracle Java SE 26 — `Elements`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Elements.html): lookup class/package/module, members, binary name, override/hide, annotation defaults, doc comments và các method mới.
-- [Oracle Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html): quan hệ `getEnclosedElements()`, `getEnclosingElement()`, `getKind()` và modifiers.
-- [Oracle Java SE 26 — `TypeElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/TypeElement.html): mô hình khai báo type, simple/qualified names và inheritance.
-- [Oracle Java SE 26 — `ElementFilter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementFilter.html): lọc fields/methods/types/constructors.
-- [Oracle Java SE 26 — `Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): type relations và `TypeMirror`.
-- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getElementUtils()` và `getTypeUtils()`.
-- [Oracle Java SE 26 — `AnnotationMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/AnnotationMirror.html): mô hình annotation và values.
-- [Oracle Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): cấu hình `-processor`, `-processorpath`, `-s`, `-d` và `--release`.
+- [Oracle Java SE 26 — `Elements`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Elements.html): class/package/module lookup, members, binary names, overriding/hiding, annotation defaults, doc comments, and newer methods.
+- [Oracle Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html): `getEnclosedElements()`, `getEnclosingElement()`, `getKind()`, and modifiers.
+- [Oracle Java SE 26 — `TypeElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/TypeElement.html): type declaration model, simple/qualified names, and inheritance.
+- [Oracle Java SE 26 — `ElementFilter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementFilter.html): filtering fields/methods/types/constructors.
+- [Oracle Java SE 26 — `Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): type relations and `TypeMirror`.
+- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getElementUtils()` and `getTypeUtils()`.
+- [Oracle Java SE 26 — `AnnotationMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/AnnotationMirror.html): annotation model and values.
+- [Oracle Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): configuring `-processor`, `-processorpath`, `-s`, `-d`, and `--release`.
 
-**Ghi nhớ:** `Element` là một khai báo, `Elements` là tiện ích tra cứu và phân tích khai báo, `Types` làm việc với quan hệ kiểu. Với source đang được compiler xử lý, ba công cụ này đáng tin hơn reflection runtime; hãy luôn phân biệt declared/inherited members, canonical/binary names và context module khi viết annotation processor hiện đại.
+**Key takeaway:** `Element` is a declaration, `Elements` is the utility for looking up and analyzing declarations, and `Types` operates on type relationships. For source currently processed by the compiler, these three tools are far more reliable than runtime reflection; always distinguish declared vs. inherited members, canonical vs. binary names, and module context when writing modern annotation processors.

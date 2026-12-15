@@ -1,16 +1,16 @@
-# Giữ synchronized cho vùng tới hạn phù hợp thay vì thay đồng loạt
+# Keeping synchronized for Appropriate Critical Sections Instead of Blanket Replacement
 
-`synchronized` vẫn là cơ chế đồng bộ hợp lệ và hữu ích trong Java 21. Nó bảo vệ vùng tới hạn bằng monitor của một object, bảo đảm chỉ một thread tại một thời điểm thực thi phần mã được bảo vệ bởi cùng monitor, đồng thời tạo quan hệ hiển thị bộ nhớ giữa thao tác mở khóa và lần khóa tiếp theo trên cùng monitor.
+`synchronized` remains a valid and useful synchronization mechanism in Java 21. It protects critical sections using an object's monitor, ensuring only one thread at a time executes code protected by the same monitor, while establishing a memory visibility relationship between an unlock operation and a subsequent lock on the same monitor.
 
-Khi đưa virtual thread vào ứng dụng, cần chú ý đến một giới hạn theo phiên bản: trên JDK 21–23, virtual thread có thể bị pin vào carrier platform thread khi bị block trong lúc đang thực thi vùng `synchronized`. Điều này có thể làm giảm khả năng mở rộng nếu việc block xảy ra thường xuyên và kéo dài. Tuy nhiên, từ JDK 24, JEP 491 đã thay đổi cách runtime xử lý monitor để virtual thread có thể nhường carrier khi block trong `synchronized`; vì vậy cảnh báo pinning do monitor không còn là lý do để thay hàng loạt `synchronized` trong các JDK mới.
+When introducing virtual threads into an application, note a version-specific limitation: on JDK 21–23, a virtual thread can be pinned to its carrier platform thread when blocked while executing inside a `synchronized` region. This can reduce scalability if blocking happens frequently and lasts a long time. However, starting in JDK 24, JEP 491 changed how the runtime handles monitors so virtual threads can yield their carrier when blocking in `synchronized`; thus, monitor pinning warnings are no longer a reason for blanket replacement of `synchronized` on newer JDKs.
 
-Cách tiếp cận phù hợp là giữ `synchronized` cho vùng tới hạn ngắn, bảo vệ đúng trạng thái dùng chung và chỉ cân nhắc `ReentrantLock` khi có yêu cầu đồng bộ cụ thể hoặc khi đo đạc trên runtime mục tiêu cho thấy một vấn đề thực sự.
+The right approach is to keep `synchronized` for short critical sections that properly protect shared state, and only consider `ReentrantLock` when specific synchronization features are required or when measurements on the target runtime show an actual problem.
 
-## 1. synchronized bảo vệ điều gì?
+## 1. What Does synchronized Protect?
 
-Từ khóa `synchronized` sử dụng monitor gắn với một object. Một thread phải sở hữu monitor trước khi thực thi phần thân của synchronized block hoặc synchronized method. Nếu thread khác đang giữ monitor đó, thread hiện tại phải chờ đến khi monitor được nhả.
+The `synchronized` keyword uses a monitor associated with an object. A thread must acquire ownership of the monitor before executing the body of a `synchronized` block or `synchronized` method. If another thread holds that monitor, the current thread must wait until the monitor is released.
 
-Ví dụ:
+Example:
 
 ```java
 class Counter {
@@ -26,9 +26,9 @@ class Counter {
 }
 ```
 
-Hai method trên đồng bộ bằng monitor của cùng instance `Counter`. Khi một thread đang chạy `incrementAndGet()`, thread khác không thể đồng thời chạy một method `synchronized` khác trên chính instance đó.
+Both methods synchronize on the monitor of the same `Counter` instance. While one thread runs `incrementAndGet()`, another thread cannot concurrently execute another `synchronized` method on that same instance.
 
-Có thể dùng một object khóa riêng để thể hiện rõ phạm vi đồng bộ:
+A dedicated lock object can be used to express the synchronization scope clearly:
 
 ```java
 class Inventory {
@@ -58,32 +58,32 @@ class Inventory {
 }
 ```
 
-Trong ví dụ, thao tác kiểm tra số lượng và trừ kho nằm trong cùng một vùng tới hạn. Nếu tách hai thao tác này ra khỏi monitor, hai thread có thể cùng đọc một giá trị tồn kho rồi cùng quyết định rằng đủ hàng, dẫn đến đặt vượt số lượng thực tế.
+In this example, checking the quantity and deducting inventory sit inside the same critical section. If these two operations were separated outside the monitor, two threads could read the same inventory count and both decide there is enough stock, leading to overselling.
 
-## 2. Các bảo đảm của synchronized vẫn có giá trị
+## 2. The Guarantees of synchronized Remain Valid
 
-`synchronized` không chỉ ngăn hai thread chạy đồng thời trong cùng vùng tới hạn. Nó còn cung cấp bảo đảm về bộ nhớ theo Java Memory Model.
+`synchronized` does more than prevent two threads from running concurrently inside the same critical section. It also provides memory guarantees under the Java Memory Model.
 
-Khi một thread nhả monitor, các thao tác ghi trước thời điểm nhả có quan hệ *happens-before* với lần thread khác lấy cùng monitor sau đó. Nhờ vậy, thread lấy khóa có thể quan sát các thay đổi được thực hiện trước khi khóa được nhả.
+When a thread releases a monitor, writes before the release have a *happens-before* relationship with another thread's subsequent acquisition of the same monitor. As a result, the thread acquiring the lock can observe changes made before the lock was released.
 
-Ngoài ra:
+In addition:
 
-- Monitor có tính reentrant: thread đang giữ monitor có thể vào lại một synchronized block/method sử dụng cùng monitor.
-- Monitor được tự động nhả khi rời khỏi synchronized block, kể cả khi thoát do exception.
-- Một synchronized instance method khóa monitor của object hiện tại (`this`); synchronized static method khóa monitor của đối tượng `Class` tương ứng.
-- Các thread chỉ phối hợp với nhau nếu chúng khóa cùng một monitor.
+- Monitors are reentrant: a thread holding a monitor can re-enter a `synchronized` block/method using the same monitor.
+- Monitors are automatically released when exiting a `synchronized` block, even when exiting due to an exception.
+- A `synchronized` instance method locks the current object's monitor (`this`); a `synchronized` static method locks the corresponding `Class` object's monitor.
+- Threads coordinate with one another only if they lock the same monitor.
 
-Những đặc tính này khiến `synchronized` phù hợp với các thao tác cập nhật trạng thái trong bộ nhớ có phạm vi ngắn và có invariant rõ ràng.
+These characteristics make `synchronized` well-suited for short in-memory state updates with clear invariants.
 
-Không nên thay `synchronized` bằng một biến `volatile` chỉ để bỏ monitor. `volatile` cung cấp bảo đảm visibility và ordering cho lần đọc/ghi biến, nhưng không biến một chuỗi thao tác như “kiểm tra rồi cập nhật” thành thao tác nguyên tử. Với invariant gồm nhiều field hoặc nhiều bước, vẫn cần khóa hoặc một cấu trúc đồng thời phù hợp.
+Do not replace `synchronized` with a `volatile` variable just to drop the monitor. `volatile` provides visibility and ordering guarantees for single variable reads/writes, but does not turn a sequence such as "check-then-update" into an atomic operation. For invariants involving multiple fields or multiple steps, a lock or an appropriate concurrent structure is still required.
 
-## 3. Pinning trong Java 21–23
+## 3. Pinning in Java 21–23
 
-Virtual thread thường có thể unmount khỏi carrier platform thread khi thực hiện thao tác blocking được runtime hỗ trợ. Carrier sau đó có thể chạy virtual thread khác. Cơ chế này cho phép một số lượng lớn virtual thread chia sẻ một nhóm nhỏ platform thread.
+A virtual thread can normally unmount from its carrier platform thread when performing a runtime-supported blocking operation. The carrier can then run another virtual thread. This mechanism enables a large number of virtual threads to share a small pool of platform threads.
 
-Trong JDK 21–23, virtual thread bị pin khi đang thực thi code trong synchronized method hoặc synchronized block. Khi một thao tác blocking xảy ra trong lúc pinning, virtual thread không thể nhường carrier như trường hợp thông thường. Carrier bị giữ lại cho đến khi virtual thread tiếp tục và thoát khỏi tình huống pinning.
+In JDK 21–23, a virtual thread is pinned while executing code inside a `synchronized` method or `synchronized` block. When a blocking operation occurs during pinning, the virtual thread cannot yield its carrier as usual. The carrier remains held until the virtual thread resumes and exits the pinning condition.
 
-Ví dụ cần chú ý khi chạy trên JDK 21–23:
+Example to watch out for when running on JDK 21–23:
 
 ```java
 class RemoteConfig {
@@ -91,56 +91,56 @@ class RemoteConfig {
 
     String load() throws Exception {
         synchronized (lock) {
-            // Có thể chờ network trong khi đang giữ monitor.
+            // May wait on network while holding the monitor.
             return callRemoteService();
         }
     }
 
     private String callRemoteService() throws Exception {
-        // Đại diện cho thao tác I/O có thể block.
+        // Represents a potentially blocking I/O operation.
         Thread.sleep(500);
         return "configuration";
     }
 }
 ```
 
-Nếu nhiều virtual thread thường xuyên đi vào method này và phải chờ trong vùng `synchronized`, carrier platform thread có thể bị giữ lại trong thời gian chờ. Khi hiện tượng xảy ra thường xuyên, số carrier khả dụng cho các virtual thread khác giảm và throughput có thể bị ảnh hưởng.
+If many virtual threads frequently enter this method and wait inside the `synchronized` region, carrier platform threads can be held during the wait. When this occurs frequently, the number of carriers available for other virtual threads decreases and throughput can suffer.
 
-Cần phân biệt hai việc:
+Two cases must be distinguished:
 
-- **Giữ monitor trong một vùng mã ngắn, chỉ thao tác dữ liệu trong bộ nhớ:** thường không tạo ra vấn đề pinning đáng kể vì không có thao tác blocking kéo dài cần unmount.
-- **Thực hiện thao tác blocking khi đang ở trong vùng synchronized:** trên JDK 21–23 có thể giữ carrier trong suốt thời gian block và ảnh hưởng khả năng mở rộng.
+- **Holding a monitor in a short code region that only manipulates in-memory data:** typically does not cause significant pinning issues because there is no prolonged blocking operation requiring unmounting.
+- **Performing blocking operations while inside a `synchronized` region:** on JDK 21–23 this can hold the carrier for the entire blocking duration and impact scalability.
 
-Do đó, không phải cứ nhìn thấy từ khóa `synchronized` trong ứng dụng Java 21 là phải thay nó. Cần xem vùng tới hạn làm gì, có blocking hay không, tần suất chạy và thời gian giữ monitor.
+Therefore, seeing the `synchronized` keyword in a Java 21 application does not mean you must replace it. Inspect what the critical section does, whether it blocks, how often it runs, and how long the monitor is held.
 
-## 4. Thay đổi từ JDK 24: synchronized không còn gây monitor-related pinning
+## 4. Change Starting in JDK 24: synchronized No Longer Causes Monitor-Related Pinning
 
-JEP 491 — *Synchronize Virtual Threads without Pinning* được tích hợp trong JDK 24. Thay đổi này cho phép virtual thread đang block trong synchronized method hoặc synchronized block nhường carrier platform thread để runtime có thể chạy virtual thread khác.
+JEP 491 — *Synchronize Virtual Threads without Pinning* was integrated in JDK 24. This change allows a virtual thread blocked inside a `synchronized` method or `synchronized` block to yield its carrier platform thread so the runtime can run another virtual thread.
 
-Vì vậy, khác biệt theo phiên bản có thể tóm tắt như sau:
+Thus, the version differences can be summarized as follows:
 
-| Hành vi | JDK 21–23 | JDK 24 trở lên |
+| Behavior | JDK 21–23 | JDK 24 and Later |
 |---|---|---|
-| Virtual thread block trong synchronized method/block | Có thể pin carrier | Có thể unmount và nhường carrier |
-| Thay synchronized chỉ để tránh monitor pinning | Có thể cần cân nhắc nếu pinning thường xuyên, kéo dài | Không còn cần vì lý do monitor pinning |
-| synchronized bảo vệ mutual exclusion và visibility | Có | Có |
-| Tranh chấp monitor và thời gian giữ khóa dài | Vẫn có thể làm các thread khác phải chờ | Vẫn có thể làm các thread khác phải chờ |
-| Pinning do native method hoặc foreign function | Có thể xảy ra | Vẫn có thể xảy ra |
+| Virtual thread blocks inside a `synchronized` method/block | Can pin carrier | Can unmount and yield carrier |
+| Replacing `synchronized` solely to avoid monitor pinning | May need consideration if pinning is frequent and prolonged | No longer needed for monitor pinning reasons |
+| `synchronized` protects mutual exclusion and visibility | Yes | Yes |
+| Monitor contention and long lock hold times | Still causes other threads to wait | Still causes other threads to wait |
+| Pinning due to native methods or foreign functions | Can occur | Can still occur |
 
-JEP 491 loại bỏ gần như toàn bộ trường hợp pinning do monitor, không có nghĩa mọi tình huống pinning đều biến mất. Native method và foreign function vẫn có thể giữ virtual thread gắn với carrier. Ngoài ra, việc nhường carrier không làm cho monitor được nhả: thread khác vẫn phải chờ nếu cần cùng monitor đang được giữ.
+JEP 491 removes nearly all monitor-induced pinning cases; it does not mean every pinning scenario disappears. Native methods and foreign functions can still keep a virtual thread attached to its carrier. Moreover, yielding the carrier does not release the monitor: other threads must still wait if they need the same monitor currently held.
 
-Đây là điểm quan trọng khi bảo trì ứng dụng: nếu ứng dụng được triển khai trên JDK 24 trở lên, không nên áp dụng máy móc hướng dẫn cũ “thay synchronized bằng ReentrantLock để tránh pinning”. Hãy xác định phiên bản runtime đang chạy và lý do thực sự cần thay đổi.
+This is an important point when maintaining applications: if the application is deployed on JDK 24 or later, do not mechanically apply the older advice "replace `synchronized` with `ReentrantLock` to avoid pinning." Identify the running runtime version and the real reason a change is needed.
 
-## 5. Giữ synchronized cho vùng tới hạn ngắn
+## 5. Keeping synchronized for Short Critical Sections
 
-Với dữ liệu chia sẻ trong bộ nhớ, synchronized thường là lựa chọn đơn giản và rõ ràng. Vùng tới hạn nên bao gồm các thao tác cần được thực hiện như một đơn vị nhất quán, ví dụ:
+For shared in-memory data, `synchronized` is often the simplest and clearest choice. The critical section should cover operations that must execute as one consistent unit, for example:
 
-- Kiểm tra điều kiện và cập nhật số dư.
-- Thêm hoặc xóa phần tử trong một cấu trúc dữ liệu không thread-safe.
-- Cập nhật nhiều field cần duy trì cùng một invariant.
-- Lấy snapshot nhất quán của trạng thái nội bộ.
+- Checking a condition and updating a balance.
+- Adding or removing elements in a non-thread-safe data structure.
+- Updating multiple fields that must maintain a joint invariant.
+- Taking a consistent snapshot of internal state.
 
-Ví dụ:
+Example:
 
 ```java
 class Account {
@@ -166,13 +166,13 @@ class Account {
 }
 ```
 
-Cả kiểm tra và trừ tiền đều nằm trong cùng vùng tới hạn. Đây là phần công việc ngắn, xử lý trạng thái trong bộ nhớ và không cần chờ dịch vụ bên ngoài. Việc dùng `synchronized` giúp thể hiện invariant trực tiếp.
+Both checking and deducting funds lie inside the same critical section. This is short work operating on in-memory state without waiting on external services. Using `synchronized` expresses the invariant directly.
 
-Không nên kéo các thao tác không liên quan vào vùng tới hạn. Ví dụ, ghi log đồng bộ ra file, gọi HTTP, truy vấn database hoặc chờ người dùng phản hồi thường không cần nằm bên trong monitor bảo vệ trạng thái nội bộ.
+Do not pull unrelated operations into the critical section. For instance, synchronous file logging, HTTP calls, database queries, or waiting for user responses typically do not belong inside a monitor protecting internal state.
 
-## 6. Tách I/O khỏi vùng synchronized khi có thể
+## 6. Separating I/O from synchronized Regions When Possible
 
-Một cách thiết kế tốt là chỉ khóa để lấy snapshot hoặc cập nhật trạng thái, còn thao tác I/O được thực hiện bên ngoài vùng tới hạn.
+A good design is locking only to take a snapshot or update state, while performing I/O outside the critical section.
 
 ```java
 import java.net.http.HttpClient;
@@ -222,21 +222,21 @@ class ConfigService {
 }
 ```
 
-Phần đọc request và version được bảo vệ bằng monitor. HTTP request chạy ngoài monitor nên không giữ khóa trong lúc chờ network. Khi có response, code lấy khóa lại để cập nhật trạng thái; kiểm tra version giúp tránh ghi đè kết quả của một request cũ nếu cấu hình đã thay đổi trong lúc I/O đang diễn ra.
+Reading the request and version is protected by the monitor. The HTTP request runs outside the monitor so the lock is not held while waiting on the network. Once the response arrives, the code reacquires the lock to update state; the version check prevents overwriting with results from a stale request if the configuration changed while I/O was in flight.
 
-Mẫu này có thể thay đổi ngữ nghĩa nếu nghiệp vụ thực sự yêu cầu giữ khóa xuyên suốt thao tác I/O. Khi tách vùng tới hạn, cần xác định lại invariant, thứ tự cập nhật và cách xử lý kết quả cũ; không nên chỉ di chuyển code ra ngoài khóa mà không kiểm tra tính đúng đắn đồng thời.
+This pattern can alter semantics if business logic genuinely requires holding the lock across the entire I/O operation. When splitting critical sections, re-verify invariants, update ordering, and stale-result handling; do not simply move code outside the lock without verifying concurrent correctness.
 
-## 7. Khi nào nên cân nhắc ReentrantLock?
+## 7. When Should You Consider ReentrantLock?
 
-`ReentrantLock` thuộc `java.util.concurrent.locks` và cũng cung cấp khóa loại reentrant. Nó có thêm khả năng điều khiển mà synchronized không cung cấp trực tiếp:
+`ReentrantLock` belongs to `java.util.concurrent.locks` and also provides a reentrant lock. It offers additional control capabilities that `synchronized` does not provide directly:
 
-- `lockInterruptibly()`: chờ lấy khóa nhưng có thể phản hồi interruption.
-- `tryLock()`: thử lấy khóa mà không chờ vô hạn.
-- `tryLock(timeout, unit)`: chờ trong thời gian giới hạn.
-- Có thể chọn chế độ fairness khi khởi tạo.
-- Có thể tạo nhiều `Condition` cho các nhóm điều kiện chờ khác nhau.
+- `lockInterruptibly()`: wait to acquire the lock while remaining responsive to interruption.
+- `tryLock()`: attempt to acquire the lock without waiting indefinitely.
+- `tryLock(timeout, unit)`: wait for a bounded time.
+- Ability to select fairness mode at construction time.
+- Ability to create multiple `Condition`s for different wait-condition groups.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.concurrent.locks.ReentrantLock;
@@ -257,85 +257,85 @@ class SharedState {
 }
 ```
 
-Khối `finally` rất quan trọng: nếu code trong vùng khóa ném exception, khóa vẫn phải được nhả. Với synchronized, việc nhả monitor được thực hiện tự động khi thoát block; với ReentrantLock, lập trình viên phải gọi `unlock()` đúng số lần đã khóa.
+The `finally` block is critical: if code inside the locked region throws an exception, the lock must still be released. With `synchronized`, releasing the monitor happens automatically upon exiting the block; with `ReentrantLock`, the programmer must call `unlock()` the exact number of times it was locked.
 
-Nên chọn ReentrantLock khi ứng dụng thực sự cần timed/interruptible acquisition, fairness, nhiều Condition hoặc một yêu cầu đồng bộ mà intrinsic monitor không đáp ứng thuận tiện. Trong ứng dụng chạy trên JDK 21–23, nó cũng có thể là lựa chọn cho một vùng blocking dài và thường xuyên đã được xác định là gây pinning, nếu không thể thiết kế lại để đưa I/O ra ngoài vùng tới hạn.
+Choose `ReentrantLock` when the application truly needs timed/interruptible acquisition, fairness, multiple `Condition`s, or a synchronization requirement that intrinsic monitors do not conveniently satisfy. In applications running on JDK 21–23, it can also be an option for a long, frequent blocking region confirmed to cause pinning, if redesigning to move I/O outside the critical section is not feasible.
 
-Không nên thay tất cả synchronized bằng ReentrantLock chỉ vì API này có nhiều tính năng hơn. Mỗi tính năng bổ sung cũng làm tăng trách nhiệm quản lý khóa và nguy cơ quên unlock hoặc tạo thứ tự khóa không nhất quán.
+Do not replace all `synchronized` with `ReentrantLock` simply because this API has more features. Every extra feature also increases lock-management responsibility and the risk of forgetting `unlock` or creating inconsistent lock ordering.
 
-## 8. Không nhầm pinning với lock contention
+## 8. Do Not Confuse Pinning with Lock Contention
 
-Pinning và lock contention là hai vấn đề khác nhau:
+Pinning and lock contention are two distinct issues:
 
-- **Pinning:** virtual thread không thể unmount khỏi carrier khi đang ở tình huống pinning; carrier platform thread bị giữ lại.
-- **Lock contention:** nhiều thread muốn lấy cùng một khóa, nhưng chỉ một thread được sở hữu monitor/lock tại một thời điểm; các thread còn lại phải chờ.
+- **Pinning:** a virtual thread cannot unmount from its carrier while in a pinning condition; the carrier platform thread is held.
+- **Lock contention:** multiple threads want the same lock, but only one thread can own the monitor/lock at a time; the remaining threads must wait.
 
-JDK 24 giải quyết monitor-related pinning cho virtual thread, nhưng không loại bỏ lock contention. Nếu một thread giữ monitor trong vài giây, những thread khác cần monitor đó vẫn phải chờ vài giây. Dù carrier có thể được giải phóng trong JDK mới, thời gian chờ khóa và throughput của phần dữ liệu được bảo vệ vẫn có thể bị ảnh hưởng.
+JDK 24 resolves monitor-related pinning for virtual threads, but does not eliminate lock contention. If a thread holds a monitor for several seconds, other threads needing that monitor must still wait for several seconds. Even though carriers can be freed in newer JDKs, lock wait times and throughput for the protected data can still be impacted.
 
-Do đó, các nguyên tắc sau vẫn có giá trị trên mọi phiên bản:
+Therefore, the following principles remain valid on every version:
 
-1. Giữ vùng tới hạn ngắn và có mục đích rõ ràng.
-2. Không gọi code bên ngoài không kiểm soát khi đang giữ khóa nếu có thể tránh.
-3. Tránh khóa nhiều object theo thứ tự không nhất quán.
-4. Không giữ khóa trong lúc chờ người dùng, network hoặc một dịch vụ không kiểm soát được độ trễ.
-5. Đo contention và latency trước khi thay đổi cơ chế đồng bộ.
+1. Keep critical sections short and clearly scoped.
+2. Avoid calling uncontrolled external code while holding a lock whenever possible.
+3. Avoid acquiring multiple objects' locks in inconsistent orders.
+4. Do not hold locks while waiting on users, networks, or services with uncontrolled latency.
+5. Measure contention and latency before changing the synchronization mechanism.
 
-## 9. Chẩn đoán pinning theo phiên bản JDK
+## 9. Diagnosing Pinning by JDK Version
 
-Trên JDK 21, JDK Flight Recorder (JFR) cung cấp event `jdk.VirtualThreadPinned`. Event này được bật mặc định với ngưỡng thời gian 20 ms trong cấu hình mặc định. Có thể ghi JFR và xem event bằng lệnh:
+On JDK 21, JDK Flight Recorder (JFR) provides the `jdk.VirtualThreadPinned` event. This event is enabled by default with a 20 ms threshold in the default configuration. You can record JFR and inspect events with the command:
 
 ```bash
 jfr print --events jdk.VirtualThreadPinned recording.jfr
 ```
 
-Trong JDK 21–23, tùy chọn hệ thống `-Djdk.tracePinnedThreads=full` hoặc `-Djdk.tracePinnedThreads=short` có thể in stack trace khi virtual thread block trong trạng thái pinning. Đây là công cụ chẩn đoán theo phiên bản; tùy chọn này không còn được hỗ trợ từ JDK 24.
+In JDK 21–23, the system option `-Djdk.tracePinnedThreads=full` or `-Djdk.tracePinnedThreads=short` can print a stack trace when a virtual thread blocks in a pinned state. This is a version-specific diagnostic tool; this option is no longer supported starting in JDK 24.
 
-Trên JDK 24 trở lên, JFR vẫn hữu ích để quan sát các trường hợp pinning còn lại, chẳng hạn khi virtual thread chạy native method hoặc foreign function. Khi đọc kết quả, hãy xem stack trace, thời lượng, tần suất và carrier liên quan; một event riêng lẻ không tự động chứng minh cần thay đổi cơ chế khóa.
+On JDK 24 and later, JFR remains useful for observing remaining pinning cases, such as when a virtual thread executes a native method or foreign function. When reading results, inspect stack traces, durations, frequencies, and associated carriers; an isolated event does not automatically prove the locking mechanism must be changed.
 
-Cần kiểm tra runtime thực tế đang chạy ứng dụng. Mã được biên dịch bằng JDK 21 có thể được triển khai trên JDK mới hơn, và hành vi pinning phụ thuộc JDK runtime, không chỉ phụ thuộc source level hoặc bytecode target.
+Check the actual runtime running the application. Code compiled with JDK 21 can be deployed on a newer JDK, and pinning behavior depends on the runtime JDK, not merely the source level or bytecode target.
 
-## 10. Quy trình quyết định có nên thay synchronized hay không
+## 10. Decision Process for Whether to Replace synchronized
 
-| Tình huống | Hướng xử lý |
+| Situation | Recommended Action |
 |---|---|
-| Vùng tới hạn ngắn, chỉ đọc/ghi trạng thái trong bộ nhớ | Giữ `synchronized` nếu nó diễn đạt đúng invariant |
-| Có I/O hoặc thao tác blocking bên trong synchronized và ứng dụng chạy JDK 21–23 | Ưu tiên tách I/O khỏi khóa; nếu không thể, đo pinning và cân nhắc ReentrantLock cho đúng vùng đó |
-| Ứng dụng chạy JDK 24 trở lên và lý do duy nhất để thay là monitor pinning | Giữ synchronized; JEP 491 đã xử lý trường hợp này |
-| Cần timed lock, lock có thể interrupt hoặc nhiều Condition | Cân nhắc ReentrantLock |
-| Có contention cao dù không còn pinning | Rút ngắn vùng tới hạn, giảm chia sẻ trạng thái hoặc thiết kế lại cấu trúc dữ liệu |
-| Pinning đến từ native/foreign function | Điều tra đoạn native/foreign và cách gọi; đổi synchronized không tự giải quyết pinning đó |
+| Short critical section, only reads/writes in-memory state | Keep `synchronized` if it accurately expresses the invariant |
+| I/O or blocking operations inside `synchronized` and application runs on JDK 21–23 | Prefer separating I/O from the lock; if impossible, measure pinning and consider `ReentrantLock` for that exact region |
+| Application runs on JDK 24+ and the only reason to change is monitor pinning | Keep `synchronized`; JEP 491 has addressed this case |
+| Need timed lock, interruptible lock, or multiple `Condition`s | Consider `ReentrantLock` |
+| High contention even without pinning | Shorten critical sections, reduce state sharing, or redesign data structures |
+| Pinning originates from native/foreign functions | Investigate the native/foreign code and call pattern; swapping `synchronized` will not solve that pinning |
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định JDK runtime của môi trường production.
-2. Xác định monitor bảo vệ dữ liệu nào và invariant nào.
-3. Kiểm tra vùng tới hạn có I/O, native call hoặc thao tác blocking không.
-4. Với JDK 21–23, dùng JFR hoặc công cụ chẩn đoán phù hợp để xác định pinning có thường xuyên và kéo dài không.
-5. Nếu có thể, chuyển thao tác blocking ra ngoài monitor và chỉ khóa lúc đọc/ghi trạng thái.
-6. Nếu không thể tách, đánh giá ReentrantLock trong đúng vùng cần thiết và giữ `unlock()` trong `finally`.
-7. Với JDK 24 trở lên, không refactor chỉ để né monitor pinning; tiếp tục tối ưu contention và các nguyên nhân pinning còn lại.
+1. Identify the production environment's JDK runtime.
+2. Identify what data and invariants the monitor protects.
+3. Check whether the critical section contains I/O, native calls, or blocking operations.
+4. On JDK 21–23, use JFR or appropriate diagnostic tools to determine whether pinning is frequent and prolonged.
+5. If possible, move blocking operations outside the monitor and lock only while reading/writing state.
+6. If separation is not possible, evaluate `ReentrantLock` in the exact required region and keep `unlock()` in `finally`.
+7. On JDK 24 and later, do not refactor solely to dodge monitor pinning; continue optimizing contention and any remaining pinning causes.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách hiểu hoặc cách làm sai | Vì sao không phù hợp | Cách xử lý |
+| Misconception or Bad Practice | Why It Is Unsuitable | How to Handle |
 |---|---|---|
-| Thay mọi synchronized bằng ReentrantLock | Tăng độ phức tạp quản lý khóa mà không có lợi ích cần thiết | Giữ synchronized cho vùng tới hạn phù hợp |
-| Cho rằng synchronized luôn làm virtual thread pin trên mọi JDK | Monitor-related pinning đã được xử lý từ JDK 24 | Xác định runtime và phân biệt JDK 21–23 với JDK 24+ |
-| Giữ monitor trong lúc gọi network hoặc database | Làm vùng khóa kéo dài; JDK 21–23 còn có thể pin carrier | Tách I/O khỏi vùng tới hạn nếu invariant cho phép |
-| Nghĩ ReentrantLock loại bỏ mọi pinning | Native/foreign call vẫn có thể pin virtual thread | Xem JFR và stack trace để xác định nguồn pinning |
-| Thay khóa bằng volatile cho thao tác nhiều bước | volatile không bảo vệ chuỗi kiểm tra-cập nhật như một đơn vị nguyên tử | Dùng monitor, lock hoặc atomic operation thích hợp |
-| Quên unlock khi dùng ReentrantLock | Thread khác có thể chờ vô hạn | Luôn đặt unlock trong finally |
-| Nghĩ JEP 491 loại bỏ lock contention | Các thread vẫn phải chờ monitor đang được thread khác giữ | Rút ngắn thời gian giữ khóa và giảm tranh chấp |
+| Replacing every `synchronized` with `ReentrantLock` | Increases lock-management complexity without necessary benefit | Keep `synchronized` for appropriate critical sections |
+| Assuming `synchronized` always pins virtual threads on all JDKs | Monitor-related pinning has been addressed since JDK 24 | Check the runtime and distinguish JDK 21–23 from JDK 24+ |
+| Holding a monitor during network or database calls | Prolongs the locked region; JDK 21–23 can also pin carriers | Separate I/O from the critical section if invariants permit |
+| Thinking `ReentrantLock` removes all pinning | Native/foreign calls can still pin virtual threads | Inspect JFR and stack traces to identify pinning sources |
+| Replacing locks with `volatile` for multi-step operations | `volatile` does not protect a check-and-update sequence as an atomic unit | Use an appropriate monitor, lock, or atomic operation |
+| Forgetting `unlock` when using `ReentrantLock` | Other threads can wait indefinitely | Always place `unlock` in `finally` |
+| Thinking JEP 491 eliminates lock contention | Threads must still wait for a monitor held by another thread | Shorten lock hold times and reduce contention |
 
-## 12. Nguyên tắc áp dụng cho Java 21 và runtime hiện nay
+## 12. Principles for Java 21 and Current Runtimes
 
-Khi phát triển hoặc bảo trì ứng dụng Java 21, hãy giữ `synchronized` ở những nơi nó bảo vệ trạng thái dùng chung bằng vùng tới hạn ngắn, dễ hiểu và đúng với Java Memory Model. Trên runtime Java 21–23, tránh các thao tác blocking kéo dài bên trong synchronized nếu có thể; chỉ chuyển sang ReentrantLock khi có bằng chứng hoặc yêu cầu đồng bộ phù hợp.
+When developing or maintaining Java 21 applications, keep `synchronized` where it protects shared state using short, understandable critical sections compliant with the Java Memory Model. On Java 21–23 runtimes, avoid prolonged blocking operations inside `synchronized` when possible; only switch to `ReentrantLock` when supported by evidence or appropriate synchronization requirements.
 
-Đồng thời, khi ứng dụng được chạy trên JDK 24 trở lên, hãy cập nhật nhận thức về pinning: JEP 491 đã loại bỏ monitor-related pinning, vì vậy việc thay synchronized hàng loạt theo hướng dẫn dành cho Java 21–23 là không cần thiết. Vẫn cần tối ưu vùng tới hạn để giảm contention và vẫn cần điều tra native/foreign pinning nếu JFR cho thấy vấn đề.
+At the same time, when running on JDK 24 or later, update your understanding of pinning: JEP 491 has eliminated monitor-related pinning, so blanket-replacing `synchronized` per Java 21–23 guidance is unnecessary. You still need to optimize critical sections to reduce contention and investigate native/foreign pinning if JFR shows issues.
 
-Điểm quyết định không phải là chọn một cơ chế khóa mới hơn cho toàn bộ codebase. Hãy chọn cơ chế đáp ứng đúng invariant, khả năng hủy/chờ, yêu cầu công bằng và hành vi runtime của ứng dụng; giữ synchronized khi nó vẫn là lựa chọn đơn giản và chính xác.
+The decision point is not picking a newer locking mechanism for the entire codebase. Choose the mechanism that satisfies the exact invariants, cancellation/waiting capabilities, fairness requirements, and runtime behavior of the application; keep `synchronized` where it remains the simplest and most accurate choice.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Virtual Threads: Scheduling and Pinned Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Oracle Java SE 21 API — ReentrantLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html)

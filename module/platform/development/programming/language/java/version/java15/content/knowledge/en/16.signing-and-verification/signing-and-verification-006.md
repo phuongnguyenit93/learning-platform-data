@@ -1,58 +1,58 @@
-# Charset, chuẩn hóa văn bản và biểu diễn thông điệp khi ký/xác minh trong Java
+# Charset, Text Normalization, and Message Representation When Signing/Verifying in Java
 
-Một chữ ký số **không được tính trên “câu chữ mà mắt nhìn thấy”**, mà trên **dãy byte chính xác** được đưa cho thuật toán ký. Vì vậy, hai chuỗi văn bản trông giống nhau trên màn hình vẫn có thể tạo ra byte khác nhau; một JSON chứa cùng dữ liệu nhưng đổi thứ tự thuộc tính vẫn có thể làm xác minh chữ ký thất bại. Khi sử dụng chữ ký số trong Java, **charset, Unicode normalization, ký tự xuống dòng và quy tắc serialize thông điệp** là một phần của giao thức bảo mật, không phải chi tiết trình bày tùy ý.
+A digital signature is **not computed over "words as seen by the human eye,"** but over the **exact byte sequence** passed to the signing algorithm. Consequently, two text strings that look identical on screen can still produce different bytes; JSON containing the same data with reordered properties can still cause signature verification to fail. When using digital signatures in Java, **charset, Unicode normalization, line-ending characters, and message serialization rules** are part of the security protocol, not arbitrary presentation details.
 
-Trong Java 15, **EdDSA** (bao gồm Ed25519 và Ed448) được bổ sung vào JDK theo **JEP 339**. Các nguyên tắc biểu diễn dữ liệu dưới đây vẫn áp dụng cho **Java 15 và Java hiện đại** cùng API JCA `java.security.Signature`. Ví dụ hoàn chỉnh dùng Java 17+ và thuật toán Ed25519.
+In Java 15, **EdDSA** (including Ed25519 and Ed448) was added to the JDK via **JEP 339**. The data representation principles below continue to apply to **Java 15 and modern Java** alongside the JCA `java.security.Signature` API. The complete example uses Java 17+ and the Ed25519 algorithm.
 
-**Quy tắc trung tâm:** bên ký và bên xác minh phải thống nhất *đúng chuỗi byte được ký*. Nếu giao thức quy định chuẩn hóa dữ liệu trước khi ký, **cả hai bên phải áp dụng cùng một phép biến đổi đã được định nghĩa trước**. Nếu giao thức ký **byte nguyên gốc khi truyền**, bên xác minh phải dùng đúng byte nguyên gốc, **không tự sửa nội dung**.
+**Core rule:** the signer and the verifier must agree on the *exact byte sequence being signed*. If the protocol specifies normalizing data before signing, **both sides must apply the exact same predefined transformation**. If the protocol signs the **original bytes as transmitted**, the verifier must use the exact original bytes, **without modifying the content**.
 
-## 1. Ba tầng: văn bản, mã hóa và byte được ký
+## 1. Three Layers: Text, Encoding, and Signed Bytes
 
-Với một thông điệp do người dùng nhập, luồng có thể là:
+For a user-entered message, the flow may look like:
 
 ```text
-Nội dung nghiệp vụ (ví dụ: tên, số tiền, mã giao dịch)
+Business content (e.g., name, amount, transaction ID)
                 |
                 v
-Biểu diễn thông điệp theo quy tắc giao thức
-  - trật tự trường
-  - dấu phân cách, escaping và kiểu dữ liệu
-  - chuẩn hóa Unicode nếu hợp đồng có quy định
-  - line endings, whitespace và định dạng ngày/số
+Message representation per protocol rules
+  - field ordering
+  - delimiters, escaping, and data types
+  - Unicode normalization if specified by the contract
+  - line endings, whitespace, and date/number formatting
                 |
                 v
-Mã hóa ký tự bằng charset xác định (ví dụ UTF-8)
+Character encoding via an explicit charset (e.g., UTF-8)
                 |
                 v
-byte[] CHÍNH XÁC --------------------+
+EXACT byte[] ------------------------+
                 |                    |
                 v                    v
-       Signature.update(bytes)   Truyền/lưu bytes đã ký
+       Signature.update(bytes)   Transmit/store signed bytes
                 |
                 v
               sign()
                 |
                 v
-        byte[] chữ ký số
+        digital signature byte[]
 
-Bên xác minh: tái tạo/lấy đúng byte[] theo giao thức
-               + public key đáng tin cậy
-               + byte[] chữ ký
+Verifier: reconstruct/obtain exact byte[] per protocol
+               + trusted public key
+               + signature byte[]
                   |
           initVerify -> update -> verify
 ```
 
-Ba thuật ngữ dễ nhầm:
+Three easily confused terms:
 
-- **`String`**: văn bản Unicode trong Java, có các vị trí logic UTF-16; không phải tự thân là một định dạng truyền trên mạng.
-- **Charset**: quy tắc chuyển giữa ký tự và byte, ví dụ UTF-8, UTF-16LE hoặc ISO-8859-1.
-- **Biểu diễn thông điệp** (*message representation/serialization*): quy tắc quyết định văn bản hoặc cấu trúc dữ liệu nào, với dấu phân cách và thứ tự nào, được chuyển thành byte để ký.
+- **`String`**: Unicode text in Java with logical UTF-16 code units; not by itself a wire transmission format.
+- **Charset**: rule for mapping between characters and bytes, such as UTF-8, UTF-16LE, or ISO-8859-1.
+- **Message representation / serialization**: rule deciding which text or data structure, with which delimiters and ordering, gets converted into bytes for signing.
 
-Đầu vào của `Signature.update(...)` là **byte**; nó không tự chọn charset, không tự chuẩn hóa Unicode, không tự sắp xếp JSON và không tự diễn giải nội dung văn bản.
+The input to `Signature.update(...)` is **bytes**; it does not choose a charset, normalize Unicode, sort JSON, or interpret text content automatically.
 
-## 2. Charset: không để hệ thống tự đoán
+## 2. Charset: Do Not Let the System Guess
 
-Ví dụ ký một câu tiếng Việt:
+Example of signing a Vietnamese sentence:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -61,44 +61,44 @@ String message = "Đã nhận đơn hàng";
 byte[] signedBytes = message.getBytes(StandardCharsets.UTF_8);
 ```
 
-`StandardCharsets.UTF_8` cung cấp charset UTF-8 xác định và luôn được Java hỗ trợ. Khi xác minh, bên nhận phải dùng **chính dãy byte UTF-8** ấy, hoặc tái tạo y hệt theo đúng hợp đồng giao thức.
+`StandardCharsets.UTF_8` provides an explicit UTF-8 charset guaranteed to be supported by Java. During verification, the recipient must use **that exact UTF-8 byte sequence**, or reconstruct it identically per the protocol contract.
 
-**Không nên viết:**
+**Avoid writing:**
 
 ```java
 byte[] signedBytes = message.getBytes();
 ```
 
-Overload không có tham số dùng **default charset** của môi trường JVM. Trên Java 15/17, mặc định có thể phụ thuộc cấu hình/OS; từ Java 18, JEP 400 chuẩn hóa UTF-8 làm default trong các trường hợp thông thường nhưng vẫn có các chế độ tương thích. **Không dùng charset mặc định cho một giao thức chữ ký**, kể cả khi môi trường triển khai hiện tại trả về UTF-8.
+The zero-argument overload uses the JVM environment's **default charset**. On Java 15/17, the default may depend on OS/configuration; since Java 18, JEP 400 standardized UTF-8 as the default in normal cases, yet compatibility modes still exist. **Never rely on the default charset for a signature protocol**, even if the current deployment environment returns UTF-8.
 
-Cũng không thay bằng:
+Nor substitute:
 
 ```java
 byte[] otherBytes = message.getBytes(StandardCharsets.UTF_16LE);
 ```
 
-Dù hai cách bắt đầu từ cùng một `String`, UTF-8 và UTF-16LE tạo ra **dãy byte khác nhau**. Chữ ký trên UTF-8 không xác minh được với phiên bản UTF-16LE. Nếu một giao thức đã chọn UTF-16LE thì có thể dùng nó, nhưng **hai bên phải chọn giống nhau**, gồm cả byte order và cách xử lý BOM.
+Although both start from the same `String`, UTF-8 and UTF-16LE produce **different byte sequences**. A signature over UTF-8 will not verify against the UTF-16LE version. If a protocol selects UTF-16LE it can be used, but **both sides must choose the same one**, including byte order and BOM handling.
 
-### Một số khác biệt quan trọng
+### Important Differences
 
-| Yếu tố | Tại sao ảnh hưởng đến chữ ký? | Quy tắc tốt |
+| Factor | Why Does It Affect the Signature? | Good Practice |
 | --- | --- | --- |
-| UTF-8 so với UTF-16LE | Byte khác nhau ngay cả khi văn bản giống nhau | Chỉ định charset trong đặc tả |
-| Có/không có UTF-8 BOM (`EF BB BF`) | BOM là ba byte thực nếu nằm trong payload được ký | Nêu rõ payload có BOM hay không; không tự thêm/xóa |
-| Mã hóa không biểu diễn được ký tự | Có thể gây thay thế ký tự hoặc lỗi | Với dữ liệu cần toàn vẹn, nên từ chối input malformed |
-| `getBytes()` mặc định | Kết quả có thể phụ thuộc môi trường/cấu hình | Dùng `getBytes(StandardCharsets.UTF_8)` |
-| Chuyển byte sang `String` rồi mã hóa lại | Có thể thay byte nếu decode sai, có dữ liệu malformed hoặc biến đổi văn bản | Giữ byte gốc nếu giao thức ký byte gốc |
+| UTF-8 vs. UTF-16LE | Bytes differ even for identical text | Specify charset in the specification |
+| Presence/absence of UTF-8 BOM (`EF BB BF`) | The BOM is three real bytes if inside the signed payload | State explicitly whether the payload has a BOM; never add/strip arbitrarily |
+| Unrepresentable character encoding | Can cause replacement characters or errors | For integrity-critical data, reject malformed input |
+| Default `getBytes()` | Result can depend on environment/configuration | Use `getBytes(StandardCharsets.UTF_8)` |
+| Decoding bytes to `String` then re-encoding | Can alter bytes on wrong decoding, malformed input, or text transformation | Keep original bytes if the protocol signs raw bytes |
 
-**Không nhầm byte với độ dài String:** `String.length()` đếm UTF-16 code unit; không cho biết số byte UTF-8, số code point hoặc số “ký tự hiển thị”. Vì vậy không cắt `byte[]` theo `message.length()` khi truyền vào `update(...)`.
+**Do not confuse byte count with String length:** `String.length()` counts UTF-16 code units; it does not tell you UTF-8 byte count, code point count, or "visible character" count. Never slice `byte[]` using `message.length()` when passing into `update(...)`.
 
-## 3. Unicode normalization: NFC, NFD và các dạng khác
+## 3. Unicode Normalization: NFC, NFD, and Other Forms
 
-Một chữ có dấu có thể có nhiều biểu diễn Unicode tương đương về mặt chuẩn tắc:
+An accented character can have multiple canonically equivalent Unicode representations:
 
-- **NFC** (*Normalization Form C*): thường dùng dạng **composed**, ví dụ `é` là code point `U+00E9`.
-- **NFD** (*Normalization Form D*): dạng **decomposed**, ví dụ `e` (`U+0065`) + dấu sắc kết hợp `U+0301`.
+- **NFC** (*Normalization Form C*): typically uses the **composed** form, e.g., `é` as code point `U+00E9`.
+- **NFD** (*Normalization Form D*): the **decomposed** form, e.g., `e` (`U+0065`) + combining acute accent `U+0301`.
 
-Hai chuỗi thường hiển thị thành một hình chữ giống nhau nhưng byte UTF-8 **khác nhau**:
+The two strings usually render identically visually, yet their UTF-8 bytes **differ**:
 
 ```java
 String composed = "\u00E9";
@@ -106,7 +106,7 @@ String decomposed = "e\u0301";
 System.out.println(composed.equals(decomposed)); // false
 ```
 
-Java có API chuẩn hiện hành:
+Java provides a standard modern API:
 
 ```java
 import java.text.Normalizer;
@@ -116,97 +116,97 @@ String normalized = Normalizer.normalize(
 System.out.println(composed.equals(normalized)); // true
 ```
 
-**NFC/NFD không tự được JCA áp dụng.** Nếu bên ký ký chuỗi NFC còn bên xác minh truyền thẳng NFD vào `Signature.update(...)`, xác minh sẽ thất bại dù người đọc nghĩ hai chuỗi giống nhau.
+**NFC/NFD is not applied automatically by JCA.** If the signer signs an NFC string while the verifier passes NFD directly into `Signature.update(...)`, verification fails even though a reader thinks both strings are identical.
 
-### Nên chuẩn hóa vào lúc nào?
+### When Should You Normalize?
 
-Có **hai kiểu giao thức hợp lệ**, nhưng không được trộn tùy tiện:
+There are **two valid protocol styles**, which must not be mixed arbitrarily:
 
-**Kiểu A — Ký byte gốc:** gửi chính byte payload đã được ký. Bên xác minh phải giữ nguyên và xác minh **trên byte ấy**, không tự gọi `Normalizer.normalize(...)`, không trim, không sửa line endings.
+**Style A — Sign original bytes:** send the exact payload bytes that were signed. The verifier must preserve and verify **those exact bytes**, without calling `Normalizer.normalize(...)`, trimming, or modifying line endings.
 
-**Kiểu B — Ký biểu diễn chuẩn tắc đã thỏa thuận:** cả bên ký và bên xác minh cùng biến đổi một đối tượng thông điệp thành **cùng một biểu diễn chuẩn**, ví dụ quy định rõ các trường text được chuyển sang NFC, phân cách xuống dòng LF, UTF-8 không BOM, thứ tự trường cố định; sau đó ký byte kết quả. Hợp đồng phải được thống nhất và kiểm thử ở tất cả hệ thống.
+**Style B — Sign an agreed canonical representation:** both signer and verifier transform a message object into the **exact same canonical representation**, for example explicitly converting text fields to NFC, LF line separators, UTF-8 without BOM, and fixed field order; then sign the resulting bytes. The contract must be agreed upon and tested across all systems.
 
-Trong kiểu B, việc chuẩn hóa phải được quy định **trước khi triển khai**; không nên chữa một chữ ký không hợp lệ bằng cách thử lần lượt NFC, NFD, trim, bỏ BOM hoặc đổi charset đến khi verify thành công. Việc “thử hết các phiên bản” làm mờ ranh giới dữ liệu thực sự đã được ký.
+In Style B, normalization must be specified **before implementation**; never "fix" an invalid signature by trying NFC, NFD, trim, stripping BOM, or swapping charsets until verification succeeds. "Trying all variants" blurs the boundary of what data was actually signed.
 
-Ngoài NFC và NFD còn có **NFKC/NFKD** (*compatibility normalization*). Các dạng này có thể thay đổi sự phân biệt mang nghĩa giữa các ký tự tương thích; **không tự đổi sang NFKC khi giao thức chỉ yêu cầu NFC**. Đối với định danh, mật khẩu, tên pháp lý, mã giao dịch hoặc dữ liệu cần bảo toàn chính xác, hãy định nghĩa chính sách rõ ràng thay vì chuẩn hóa tất cả.
+Besides NFC and NFD, there are **NFKC/NFKD** (*compatibility normalization*). These forms can collapse meaningful distinctions between compatibility characters; **do not switch to NFKC when the protocol only specifies NFC**. For identifiers, passwords, legal names, transaction codes, or data needing exact preservation, define an explicit policy instead of normalizing everything.
 
-## 4. Dấu xuống dòng và khoảng trắng là byte dữ liệu
+## 4. Line Endings and Whitespace Are Data Bytes
 
-Ví dụ cùng một câu có dấu xuống dòng:
+Example of the same statement with line endings:
 
 ```java
 String lf = "order=123\n";
 String crlf = "order=123\r\n";
 ```
 
-- LF: một ký tự `\n`, byte `0A` trong UTF-8.
-- CRLF: hai ký tự `\r\n`, byte `0D 0A` trong UTF-8.
+- LF: one `\n` character, byte `0A` in UTF-8.
+- CRLF: two `\r\n` characters, bytes `0D 0A` in UTF-8.
 
-Hai chuỗi có thể được trình soạn thảo hiển thị gần giống nhau nhưng không có cùng byte. Các phép thay đổi sau cũng có tác động:
+Both strings may look nearly identical in an editor, yet they do not share the same bytes. The following changes also affect bytes:
 
-- Đổi LF sang CRLF khi gửi file từ Windows sang môi trường khác.
-- Bỏ dấu xuống dòng cuối file hoặc thêm một newline cuối thông điệp.
-- Thêm khoảng trắng cuối dòng, tab hoặc ký tự không ngắt dòng `U+00A0`.
-- Gọi `.strip()`, `.trim()`, `.stripIndent()`, `.indent()` hoặc `.lines()` rồi ghép lại.
-- Dùng `System.lineSeparator()` để tạo payload ở hai hệ điều hành.
-- Chuyển text block sang chuỗi và thay đổi quy tắc thụt lề/line terminator.
+- Converting LF to CRLF when transferring files between Windows and other environments.
+- Removing a trailing newline at EOF or adding one at the end of a message.
+- Adding trailing spaces, tabs, or non-breaking space `U+00A0`.
+- Calling `.strip()`, `.trim()`, `.stripIndent()`, `.indent()`, or `.lines()` and rejoining.
+- Using `System.lineSeparator()` to construct payloads across two operating systems.
+- Converting text blocks into strings and altering indentation/line-terminator rules.
 
-**Đối với dữ liệu cần ký, một whitespace cũng có thể thay đổi chữ ký.**
+**For data to be signed, a single whitespace character can change the signature.**
 
-Text block là cú pháp tiện dụng trong Java 15 (đã trở thành tính năng chính thức), nhưng **không có nghĩa nó giữ nguyên nguyên văn từng byte từ file nguồn**: Java xử lý incidental indentation và line terminators của text block theo ngữ nghĩa ngôn ngữ. Nếu dùng text block để tạo payload ký, cần kiểm tra **chính xác chuỗi tạo ra** và chuyển sang byte bằng charset rõ ràng.
+Text blocks are a convenient syntax introduced in Java 15 (now a standard feature), but **they do not preserve literal bytes from the source file verbatim**: Java processes incidental indentation and line terminators of text blocks according to language semantics. If using a text block to build a payload to sign, check the **exact resulting string** and convert to bytes with an explicit charset.
 
-Không chuẩn hóa CRLF thành LF chỉ ở bên xác minh khi bên ký thực tế đã ký byte CRLF nguyên gốc.
+Do not normalize CRLF to LF on the verifier side alone when the signer actually signed raw CRLF bytes.
 
-## 5. Định dạng dữ liệu có cấu trúc: JSON, XML, form và header
+## 5. Structured Data Formats: JSON, XML, Forms, and Headers
 
-**Nội dung logic tương đương không đồng nghĩa byte biểu diễn bằng nhau.** Ví dụ:
+**Logically equivalent content does not mean equal byte representation.** For example:
 
 ```json
 {"name":"Lan","count":1}
 ```
 
-và:
+and:
 
 ```json
 {"count":1,"name":"Lan"}
 ```
 
-đều có thể đại diện cho một đối tượng JSON cùng các trường/giá trị, nhưng dãy byte UTF-8 khác nhau. Một chữ ký tạo trên JSON đầu tiên **không xác minh được** nếu bên nhận tự serialize thành JSON thứ hai trước khi kiểm tra.
+may both represent a JSON object with the same fields/values, yet their UTF-8 byte sequences differ. A signature created on the first JSON **will not verify** if the recipient re-serializes it into the second JSON before checking.
 
-Các nguồn biến đổi thường gặp:
+Common sources of variation:
 
-- **Thứ tự thuộc tính JSON**, khoảng trắng ngoài string, dấu xuống dòng và indentation.
-- **Cách escape string JSON**: một ký tự có thể xuất hiện trực tiếp hoặc qua escape Unicode, khiến **byte JSON** khác dù giá trị sau parse tương đương.
-- **Cách biểu diễn số**: `1`, `1.0`, `1e0` có thể được ứng dụng xem gần nhau nhưng là những chuỗi byte khác nhau.
-- **Unicode normalization**, nếu một phía tự thực hiện mà phía kia không.
-- **Thứ tự header/field**, cách encode URL/query string hoặc percent-encoding.
-- **XML namespace, attribute order và whitespace**, tùy parser/serializer.
-- **Định dạng ngày giờ, timezone, dấu thập phân, locale và số chữ số** nếu ứng dụng xây thông điệp dạng văn bản.
+- **JSON property order**, whitespace outside strings, line endings, and indentation.
+- **JSON string escaping**: a character can appear literally or via a Unicode escape, making **JSON bytes** differ even though parsed values are equivalent.
+- **Number representation**: `1`, `1.0`, and `1e0` may be treated similarly by an application yet are distinct byte sequences.
+- **Unicode normalization**, if one side applies it and the other does not.
+- **Header/field ordering**, URL/query-string encoding, or percent-encoding style.
+- **XML namespaces, attribute order, and whitespace**, depending on the parser/serializer.
+- **Date/time formats, timezones, decimal separators, locales, and digit counts** when building text messages.
 
-### Hai thiết kế đúng
+### Two Correct Designs
 
-**Thiết kế 1 — Ký trực tiếp payload gốc:** nếu giao thức quy định ký byte body HTTP nguyên gốc, hệ thống phải có cách lấy, lưu, gửi và verify **chính byte body đã ký**, không parse JSON rồi tái tạo “bản tương đương”.
+**Design 1 — Sign the raw payload directly:** if the protocol specifies signing raw HTTP body bytes, the system must capture, store, transmit, and verify the **exact signed body bytes**, without parsing JSON and regenerating an "equivalent version."
 
-**Thiết kế 2 — Ký một canonical serialization:** chọn rõ một đặc tả canonicalization và phiên bản. Với JSON, có **RFC 8785 — JSON Canonicalization Scheme (JCS)**, quy định chi tiết xử lý số, chuỗi, sắp xếp thuộc tính và mã hóa UTF-8. **Chỉ sắp xếp key bằng tay chưa đủ để trở thành JCS**; cần tuân thủ toàn bộ quy tắc, gồm ràng buộc I-JSON, xử lý Unicode không hợp lệ và serialization nguyên thủy.
+**Design 2 — Sign a canonical serialization:** select an explicit canonicalization specification and version. For JSON, there is **RFC 8785 — JSON Canonicalization Scheme (JCS)**, which specifies detailed handling for numbers, strings, property sorting, and UTF-8 encoding. **Sorting keys manually is not enough to become JCS**; full rules must be followed, including I-JSON constraints, invalid Unicode handling, and primitive serialization.
 
-**Chi tiết quan trọng của RFC 8785:** JCS **không thực hiện Unicode normalization**; dữ liệu Unicode trong các JSON string phải được giữ nguyên. Vì vậy, **không được vừa tuyên bố áp dụng JCS vừa tự thêm NFC cho mọi string** nếu giao thức không định nghĩa tầng xử lý riêng như vậy. Quy tắc canonicalization phải là một hợp đồng duy nhất và có kiểm thử liên ngôn ngữ.
+**Important RFC 8785 detail:** JCS **does not perform Unicode normalization**; Unicode data inside JSON strings must be preserved untouched. Therefore, **do not claim to follow JCS while secretly adding NFC to all strings** unless the protocol defines a separate preprocessing layer like that. Canonicalization rules must be a single unified contract with cross-language tests.
 
-Nếu dùng một chuẩn chữ ký có định dạng riêng như **JWS**, phải theo đúng quy tắc signing input của chuẩn đó; không tự ý thay chữ ký lên body đã giải mã hoặc một phiên bản JSON mới serialize khi chuẩn không yêu cầu.
+When using a signature format standard such as **JWS**, follow that standard's signing-input rules; do not arbitrarily apply the signature to the decoded body or a freshly re-serialized JSON when the standard does not specify doing so.
 
-## 6. Ví dụ Java 17+ chạy được: nhìn thấy sai khác khi xác minh Ed25519
+## 6. Runnable Java 17+ Example: Seeing Mismatches in Ed25519 Verification
 
-Chương trình sau tạo khóa Ed25519 và kiểm tra chữ ký với nhiều biểu diễn của cùng nội dung. Một phần thông điệp được định nghĩa thành **NFC + LF + UTF-8** theo *giao thức ví dụ*, để chứng minh:
+The following program generates an Ed25519 key pair and tests signatures across multiple representations of the same content. Part of the message is defined as **NFC + LF + UTF-8** per the *example protocol*, to demonstrate:
 
-1. Chuỗi NFC và NFD không bằng nhau ở mức `String.equals` và UTF-8 bytes.
-2. NFD đưa nguyên vào `verify` sẽ thất bại so với chữ ký NFC.
-3. Chuẩn hóa NFD sang NFC **đúng theo hợp đồng ví dụ** làm hai bên tạo cùng byte.
-4. Thay LF bằng CRLF hoặc UTF-8 bằng UTF-16LE làm chữ ký không hợp lệ.
-5. Đổi thứ tự trường JSON làm chữ ký trên **raw JSON bytes** không hợp lệ.
-6. Chuỗi có surrogate không ghép cặp được **strict UTF-8 encoder** từ chối, tránh âm thầm thay dữ liệu.
+1. NFC and NFD strings are not equal at the `String.equals` and UTF-8 byte levels.
+2. Passing raw NFD into `verify` fails against the NFC signature.
+3. Normalizing NFD to NFC **per the example contract** makes both sides produce identical bytes.
+4. Replacing LF with CRLF or UTF-8 with UTF-16LE invalidates the signature.
+5. Reordering JSON fields invalidates a signature over **raw JSON bytes**.
+6. A string containing an unpaired surrogate is rejected by a **strict UTF-8 encoder**, avoiding silent data replacement.
 
-**Chương trình minh họa một hợp đồng do ví dụ đặt ra, không phải khuyến nghị mọi giao thức chữ ký đều phải normalize NFC.** Với byte gốc, phải ký và verify byte gốc theo đúng giao thức đã được thiết kế.
+**The program illustrates a contract chosen by the example, not a recommendation that every signature protocol must normalize to NFC.** For raw bytes, sign and verify raw bytes according to the designed protocol.
 
-Lưu file `SignedTextRepresentationDemo.java` theo UTF-8:
+Save the file `SignedTextRepresentationDemo.java` in UTF-8:
 
 ```java
 import java.nio.CharBuffer;
@@ -242,7 +242,7 @@ public class SignedTextRepresentationDemo {
         String nfc = "Caf\u00e9";
         String nfd = "Cafe\u0301";
 
-        // Hợp đồng demo: NFC, kết thúc LF, encode UTF-8.
+        // Demo contract: NFC, LF line ending, UTF-8 encoding.
         String canonicalText = Normalizer.normalize(
                 nfc, Normalizer.Form.NFC) + "\n";
         byte[] message = canonicalText.getBytes(StandardCharsets.UTF_8);
@@ -272,7 +272,7 @@ public class SignedTextRepresentationDemo {
                 (nfc + "\n").getBytes(StandardCharsets.UTF_16LE), signed));
         System.out.println("signatureBytes=" + signed.length);
 
-        // Ở đây JSON được ký trên RAW UTF-8; không dùng JCS.
+        // Here JSON is signed over RAW UTF-8; JCS is not used.
         String jsonA = "{\"name\":\"Lan\",\"count\":1}";
         String jsonB = "{\"count\":1,\"name\":\"Lan\"}";
         byte[] jsonSignature = sign(pair.getPrivate(),
@@ -282,7 +282,7 @@ public class SignedTextRepresentationDemo {
         System.out.println("jsonReordered=" + verify(pair.getPublic(),
                 jsonB.getBytes(StandardCharsets.UTF_8), jsonSignature));
 
-        // Strict encoder từ chối surrogate UTF-16 bị cắt đôi.
+        // Strict encoder rejects an unpaired UTF-16 surrogate.
         String malformed = new String(new char[]{(char) 0xD800});
         try {
             StandardCharsets.UTF_8.newEncoder()
@@ -297,14 +297,14 @@ public class SignedTextRepresentationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 SignedTextRepresentationDemo.java
 java SignedTextRepresentationDemo
 ```
 
-**Đầu ra đúng, đã kiểm chứng trên JDK 24 (có provider Ed25519):**
+**Expected output, verified on JDK 24 (with Ed25519 provider):**
 
 ```text
 textEquals=false
@@ -321,32 +321,32 @@ jsonReordered=false
 malformedRejected=true
 ```
 
-`signatureBytes=64` là độ dài chữ ký Ed25519 theo RFC 8032. Cặp khóa ngẫu nhiên thay đổi mỗi lần chạy, nhưng kết quả logic nêu trên không phụ thuộc giá trị private key trên JDK hỗ trợ Ed25519 và tuân thủ đặc tả.
+`signatureBytes=64` is the Ed25519 signature length per RFC 8032. The random key pair changes on every run, yet these logical outcomes do not depend on the private key value on a JDK that supports Ed25519 and conforms to the specification.
 
-### Vì sao normalizedNfd=true?
+### Why Is `normalizedNfd=true`?
 
-Bên ký đưa vào `canonicalText` được tạo từ NFC + `"\n"` + UTF-8. Khi xác minh, bên nhận **cũng áp dụng đúng phép chuyển đổi đó** cho văn bản NFD nên byte cuối cùng trùng với byte đã ký. Không phải thuật toán Ed25519 tự bỏ qua khác biệt Unicode.
+The signer supplied `canonicalText` formed from NFC + `"\n"` + UTF-8. When verifying, the recipient **also applies that exact same transformation** to the NFD text, so the final bytes match the signed bytes. It is not that Ed25519 automatically ignores Unicode differences.
 
-### Vì sao jsonReordered=false?
+### Why Is `jsonReordered=false`?
 
-Hai chuỗi JSON trong demo không cùng byte, và chúng được ký **trên biểu diễn raw**. Nếu cả hai bên thống nhất áp dụng **đúng RFC 8785** (hoặc một định dạng chuẩn tắc khác được đặc tả) trước khi ký, kết quả có thể trùng nhau theo quy tắc canonicalization. Không có triển khai JCS trong chương trình vì sẽ cần một canonicalizer đầy đủ; không nhầm `jsonB` tự động đã được canonicalize.
+The two JSON strings in the demo do not share the same bytes, and they are signed **on their raw representation**. If both sides agree to apply **exact RFC 8785** (or another specified canonical format) before signing, the results can match per canonicalization rules. No JCS implementation is included in the program because a full canonicalizer would be needed; do not mistake `jsonB` as automatically canonicalized.
 
-## 7. Mã hóa lỗi: tránh thay thế ký tự âm thầm
+## 7. Malformed Encoding: Avoid Silent Character Replacement
 
-Trong Java, `String` có thể chứa **surrogate UTF-16 không ghép cặp**. Một dãy byte đến từ network cũng có thể chứa UTF-8 không hợp lệ. Đây là những trường hợp cần chú ý khi xác minh chữ ký, nhất là khi một phía **decode rồi encode lại** dữ liệu.
+In Java, a `String` can hold **unpaired UTF-16 surrogates**. A byte sequence arriving from the network can also contain invalid UTF-8. These cases need attention during signature verification, especially when one side **decodes and then re-encodes** data.
 
-Các API tiện dụng:
+The convenience APIs:
 
 ```java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String text = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-hai dòng trên là **mẫu riêng** (không thể đặt nối tiếp trong cùng scope vì trùng tên nếu dùng nguyên xi). Với dữ liệu malformed, các API tiện dụng tương ứng **có thể thay thế dữ liệu lỗi bằng ký tự/byte thay thế mặc định**. Điều này khiến byte mới không còn giống payload ban đầu. Nếu mục tiêu là **bảo toàn byte chính xác**, hãy ưu tiên không decode/re-encode trước khi verify.
+are **two separate patterns** (they cannot be placed sequentially in the same scope due to duplicate variable names if copied verbatim). On malformed data, those convenience APIs **may replace invalid input with default replacement characters/bytes**. This makes the new bytes no longer match the original payload. If the goal is **exact byte preservation**, prefer avoiding decode/re-encode before verification.
 
-Khi hợp đồng yêu cầu dữ liệu văn bản Unicode hợp lệ và phải **từ chối đầu vào lỗi**, dùng `CharsetDecoder`/`CharsetEncoder` với `CodingErrorAction.REPORT`.
+When the contract requires valid Unicode text and must **reject malformed input**, use `CharsetDecoder`/`CharsetEncoder` with `CodingErrorAction.REPORT`.
 
-Mẫu kiểm tra nghiêm ngặt khi **decode** (đoạn minh họa, cần biến `byte[] raw`):
+Strict **decoding** pattern (illustrative snippet, requiring `byte[] raw`):
 
 ```java
 import java.nio.ByteBuffer;
@@ -360,7 +360,7 @@ String decoded = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ```
 
-Mẫu kiểm tra khi **encode** (đoạn minh họa, cần biến `String text`):
+Strict **encoding** pattern (illustrative snippet, requiring `String text`):
 
 ```java
 import java.nio.CharBuffer;
@@ -373,43 +373,43 @@ var encoded = StandardCharsets.UTF_8.newEncoder()
         .encode(CharBuffer.wrap(text));
 ```
 
-Hai mẫu có thể ném `CharacterCodingException` và cần bắt hoặc khai báo khi đặt trong method. Đặc biệt, UTF-8 hợp lệ có thể chứa ký tự thay thế `U+FFFD` **một cách hợp lệ**; không được coi **mọi** `U+FFFD` là bằng chứng dữ liệu lỗi nếu chưa biết bytes gốc. Phát hiện malformed phải thực hiện tại **lúc decode/encode**, không dựa trên đoán ký tự sau đó.
+Both snippets can throw `CharacterCodingException` and must be caught or declared when placed in a method. Notably, valid UTF-8 can **legitimately** contain the replacement character `U+FFFD`; never treat **every** `U+FFFD` as proof of malformed data without knowing the original bytes. Malformed-input detection must occur **at decode/encode time**, not by guessing characters afterward.
 
-## 8. Biểu diễn số, thời gian và locale
+## 8. Representing Numbers, Timestamps, and Locales
 
-Nếu thông điệp được dựng từ dữ liệu nghiệp vụ, các giá trị ngoài text thuần cũng phải có định dạng **không mơ hồ**.
+If a message is constructed from business data, non-plain-text values must also have **unambiguous** formatting.
 
-**Số:** `String.format("%f", amount)` có thể phản ánh locale mặc định; thập phân có thể hiển thị với dấu chấm hoặc dấu phẩy tùy ngôn ngữ. Nếu tự thiết kế giao thức, nêu rõ cách biểu diễn số, dấu thập phân, số chữ số, làm tròn và tránh phụ thuộc locale mặc định.
+**Numbers:** `String.format("%f", amount)` can reflect the default locale; decimals may render with periods or commas depending on language settings. If designing a protocol yourself, specify number representation, decimal separator, digit count, rounding, and avoid relying on the default locale.
 
-**Thời gian:** hai thời điểm tương đương có thể biểu diễn khác nhau bởi timezone/offset, precision, dấu `Z` hoặc độ dài phần giây. Hợp đồng cần quy định định dạng, timezone và đơn vị thời gian, ví dụ dạng ISO-8601 cụ thể.
+**Timestamps:** two equivalent instants can be formatted differently by timezone/offset, precision, `Z` suffix, or fractional-second length. The contract must specify the exact format, timezone, and time unit—such as a concrete ISO-8601 form.
 
-**Map/collection:** `Map.toString()` không phải định dạng canonical serialization. Thứ tự phần tử có thể thay đổi theo implementation và dữ liệu; không ký chuỗi debug `toString()` rồi kỳ vọng có thể xác minh liên hệ thống.
+**Maps/collections:** `Map.toString()` is not a canonical serialization format. Iteration order can vary by implementation and data; never sign a debug `toString()` string expecting cross-system verification.
 
-**Text block và String.formatted:** chúng chỉ định dạng chuỗi theo ngữ nghĩa Java; `String.formatted(...)` không biến kết quả thành payload canonical. Cần một hàm serialize được đặc tả và kiểm thử.
+**Text blocks and `String.formatted`:** they only format strings per Java language semantics; `String.formatted(...)` does not turn the output into a canonical payload. A specified and tested serialization function is needed.
 
-Một cách làm tốt là chuẩn hóa dữ liệu **một lần trong tầng serialization có kiểm soát**, không để mỗi nơi tạo thông điệp có những quy tắc ngầm riêng.
+A good practice is normalizing data **once in a controlled serialization layer**, rather than letting every message producer invent implicit rules.
 
-## 9. Thiết kế một hợp đồng biểu diễn thông điệp
+## 9. Designing a Message Representation Contract
 
-Trước khi phát hành API ký/xác minh, mô tả chính xác những thông tin sau:
+Before publishing a signing/verification API, explicitly document the following details:
 
-| Thành phần hợp đồng | Ví dụ câu trả lời cần xác định |
+| Contract Component | Example Answer to Define |
 | --- | --- |
-| Payload nào được ký? | HTTP body raw, bytes của một file hay canonical JSON? |
-| Loại dữ liệu | Binary thuần, UTF-8 text hay object cấu trúc? |
-| Charset | UTF-8 có/không BOM, hoặc charset cụ thể khác |
-| Unicode | Giữ nguyên, NFC, NFD hay quy tắc đặc thù? |
-| Newline | LF, CRLF, không có newline cuối hay luôn có? |
-| Whitespace | Giữ nguyên hay loại bỏ theo quy tắc đã viết rõ? |
-| Serialization | Tên trường, thứ tự, escaping, số, null, mảng, dữ liệu lồng nhau |
-| Version | Có version để tránh thay đổi ngầm khi nâng cấp không? |
-| Thuật toán | Ed25519/Ed448 và tham số nào? |
-| Key identity | Public key đáng tin được lấy từ kho/certificate/registry nào? |
-| Signature encoding | Raw bytes, Base64, base64url hay format giao thức khác? |
-| Domain/context binding | Có ký cả loại lệnh, version, ID, timestamp/nonce nếu cần không? |
-| Replay prevention | Có số thứ tự/nonce và cơ chế lưu dấu đã sử dụng không? |
+| Which payload is signed? | Raw HTTP body, file bytes, or canonical JSON? |
+| Data kind | Pure binary, UTF-8 text, or structured object? |
+| Charset | UTF-8 with/without BOM, or another explicit charset |
+| Unicode | Preserve verbatim, NFC, NFD, or special rule? |
+| Newline | LF, CRLF, no trailing newline, or always present? |
+| Whitespace | Preserve verbatim or strip per explicitly written rule? |
+| Serialization | Field names, order, escaping, numbers, nulls, arrays, nested data |
+| Version | Is there a version to prevent silent changes on upgrades? |
+| Algorithm | Ed25519/Ed448 and which parameters? |
+| Key identity | From which store/certificate/registry is the trusted public key fetched? |
+| Signature encoding | Raw bytes, Base64, base64url, or another protocol format? |
+| Domain/context binding | Are command type, version, ID, timestamp/nonce also signed if needed? |
+| Replay prevention | Are sequence/nonce numbers and used-tracking mechanisms in place? |
 
-Ví dụ *giao thức tự thiết kế* muốn ký nội dung text dạng bản ghi có thể quy định:
+For example, a *custom-designed protocol* signing record-style text content might specify:
 
 ```text
 version = 1
@@ -422,68 +422,68 @@ number = ASCII decimal with fixed scale
 signature-alg = Ed25519
 ```
 
-Đây chỉ là **một ví dụ hợp đồng**, chưa phải đặc tả hoàn chỉnh để đưa trực tiếp vào sản phẩm: còn phải định nghĩa escaping và dấu phân cách để tránh nhập nhằng, encoding của null/binary, giới hạn kích thước, canonicalization cụ thể và test vectors. Trong ứng dụng thật, ưu tiên **một chuẩn đã được đặc tả và có thư viện duy trì** hơn là tự sáng tạo chuẩn chữ ký.
+This is only **an example contract**, not a complete specification ready to drop straight into production: you must also define escaping and delimiters to avoid ambiguity, null/binary encoding, size limits, exact canonicalization, and test vectors. In real applications, prefer **an already specified standard with maintained libraries** over inventing your own signature format.
 
-### Quy trình an toàn khi nhận dữ liệu
+### Safe Workflow When Receiving Data
 
-1. Xác định **giao thức và phiên bản** trước khi xử lý. Chọn thuật toán/chính sách được phép, không cho payload tùy ý ép downgrade.
-2. Lấy **payload bytes gốc** nếu hợp đồng ký trên raw body; tránh mất chúng trong bước parse.
-3. Nếu hợp đồng ký canonical representation, parse/validate theo quy tắc rõ ràng và **canonicalize bằng cùng thuật toán** mà bên ký dùng.
-4. Xác nhận **public key đáng tin**, không lấy vô điều kiện public key do đối tượng cần xác minh cung cấp.
-5. Gọi `Signature.getInstance("Ed25519")`, `initVerify(publicKey)`, `update(exactBytes)`, `verify(signatureBytes)`.
-6. Chỉ xử lý hành động nhạy cảm khi verify thành công; phân biệt kết quả `false` với lỗi provider/key/encoding.
-7. Nếu nghiệp vụ yêu cầu, kiểm tra **nonce/timestamp/sequence/context** đã nằm trong dữ liệu ký và thực hiện chống replay.
+1. Determine the **protocol and version** before processing. Select permitted algorithms/policies; never let untrusted payloads force a downgrade.
+2. Capture **original payload bytes** if the contract signs the raw body; avoid losing them during parsing.
+3. If the contract signs a canonical representation, parse/validate per explicit rules and **canonicalize with the exact same algorithm** used by the signer.
+4. Confirm a **trusted public key**, never unconditionally taking a public key supplied by the entity being verified.
+5. Call `Signature.getInstance("Ed25519")`, `initVerify(publicKey)`, `update(exactBytes)`, `verify(signatureBytes)`.
+6. Perform sensitive actions only when verification succeeds; distinguish a `false` result from provider/key/encoding errors.
+7. If required by business logic, validate **nonce/timestamp/sequence/context** inside the signed data and enforce replay protection.
 
-Không log private key hay toàn bộ thông điệp nhạy cảm. Khi debug mismatch, có thể so sánh **length, hash/checksum chẩn đoán của payload, charset policy, code point và biểu diễn hex của vài byte không nhạy cảm** ở hai đầu. Tránh làm lộ dữ liệu cá nhân hoặc bí mật qua log.
+Do not log private keys or entire sensitive payloads. When debugging mismatches, you can compare **length, diagnostic payload hash/checksum, charset policy, code points, and hex representation of a few non-sensitive bytes** at both ends. Avoid leaking personal data or secrets via logs.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Cách nghĩ sai | Vì sao sai | Cách đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| Hai chuỗi hiển thị như nhau thì chữ ký phải verify được | NFC/NFD có thể tạo byte khác nhau | Quy định rõ giữ byte gốc hay normalization |
-| `Signature.update(String)` tự biết UTF-8 | API `update` nhận byte/ByteBuffer, không nhận `String` | Chuyển bằng charset explicit |
-| Dùng `getBytes()` là đủ cho mọi JDK | Default charset có thể khác và là phụ thuộc ngầm | `StandardCharsets.UTF_8` |
-| Bên ký dùng LF, bên nhận đổi CRLF không ảnh hưởng | Newline là byte được ký | Giữ nguyên hoặc chuẩn hóa theo hợp đồng trước khi ký |
-| Chỉ cần parse JSON rồi serialize lại | Thứ tự/whitespace/escaping/số có thể đổi bytes | Ký raw bytes hoặc canonicalization chuẩn |
-| JCS nghĩa là normalize NFC mọi chuỗi | RFC 8785 **không** Unicode-normalize string data | Tuân thủ chính xác RFC 8785 |
-| Sort key JSON là đã triển khai JCS | JCS còn quy định số, chuỗi, kiểu dữ liệu và encoding | Dùng canonicalizer chuẩn, có test vector |
-| Bỏ BOM/trim đến khi verify thành công | Đã đổi dữ liệu xác minh và có thể tạo chấp nhận mơ hồ | Không thử tùy tiện biến thể |
-| `new String(bytes, UTF_8)` bảo toàn mọi byte lỗi | Decoder tiện dụng có thể thay thế malformed | Giữ bytes hoặc dùng strict decoder |
-| `text.getBytes(UTF_8)` luôn báo lỗi khi text UTF-16 malformed | Overload tiện dụng thường dùng replacement | Dùng `CharsetEncoder` + `CodingErrorAction.REPORT` |
-| `verify=true` xác định người gửi dù key do payload cung cấp | Key có thể thuộc kẻ tấn công | Xác thực nguồn public key và danh tính |
-| Chỉ cần ký payload, không cần định danh ngữ cảnh | Chữ ký có thể bị dùng sai loại thao tác hoặc replay | Ký kèm context/version/nonce nếu giao thức yêu cầu |
+| Two strings look alike so the signature must verify | NFC/NFD can produce different bytes | Specify whether to preserve raw bytes or normalize |
+| `Signature.update(String)` knows UTF-8 automatically | The `update` API takes bytes/`ByteBuffer`, not `String` | Convert using an explicit charset |
+| Calling `getBytes()` works identically on every JDK | Default charset can differ and is an implicit dependency | Use `StandardCharsets.UTF_8` |
+| Signer uses LF, recipient converts to CRLF without effect | Newlines are signed bytes | Preserve as-is or normalize per contract before signing |
+| Just parse JSON and re-serialize it | Ordering/whitespace/escaping/numbers can alter bytes | Sign raw bytes or standard canonicalization |
+| JCS means NFC-normalizing all strings | RFC 8785 does **not** Unicode-normalize string data | Follow RFC 8785 strictly |
+| Sorting JSON keys implements JCS | JCS also governs numbers, strings, data types, and encoding | Use a compliant canonicalizer with test vectors |
+| Strip BOM/trim until verification passes | Alters verified data and can allow ambiguous acceptance | Never arbitrarily try variants |
+| `new String(bytes, UTF_8)` preserves all malformed bytes | Convenience decoder may substitute replacements | Keep raw bytes or use a strict decoder |
+| `text.getBytes(UTF_8)` always throws on malformed UTF-16 text | Convenience overload typically uses replacement | Use `CharsetEncoder` + `CodingErrorAction.REPORT` |
+| `verify=true` identifies the sender even with a payload-supplied key | Key could belong to an attacker | Authenticate public key origin and identity |
+| Signing only payload without context identifier is enough | Signature could be misused in another operation or replayed | Include context/version/nonce when required by protocol |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** A ký `"Caf\u00e9"` ở dạng NFC với UTF-8. B nhận `"Cafe\u0301"` rồi mã hóa UTF-8 nguyên trạng. Có thể mặc định `verify=true` không?
+**Exercise 1.** A signs `"Caf\u00e9"` in NFC form with UTF-8. B receives `"Cafe\u0301"` and UTF-8 encodes it as-is. Can we assume `verify=true`?
 
-**Bài 2.** A ký raw HTTP body `{"id":7,"ok":true}`. B parse JSON rồi serialize thành `{"ok":true,"id":7}` trước khi verify. Vì sao có thể thất bại?
+**Exercise 2.** A signs raw HTTP body `{"id":7,"ok":true}`. B parses JSON and re-serializes to `{"ok":true,"id":7}` before verifying. Why can it fail?
 
-**Bài 3.** Giao thức ghi rõ “UTF-8 không BOM, NFC cho trường `name`, newline LF”. Tầng serialization đã áp dụng đúng các quy tắc này trước khi ký. Khi nhận, B nên làm gì?
+**Exercise 3.** The protocol specifies "UTF-8 without BOM, NFC for `name` field, LF newlines." The serialization layer applied these exact rules before signing. Upon receipt, what should B do?
 
-**Bài 4.** Một hệ thống công bố sử dụng **RFC 8785 JCS**. Nhà phát triển tự thêm bước `Normalizer.normalize(value, NFC)` vào mọi JSON string trước khi ký nhưng không có quy định bổ sung. Cách đó có tuân thủ nguyên văn JCS không?
+**Exercise 4.** A system declares it uses **RFC 8785 JCS**. A developer adds a `Normalizer.normalize(value, NFC)` step to every JSON string before signing without any supplemental specification. Does this strictly conform to JCS?
 
-**Bài 5.** File text có CRLF và ký byte gốc. Một bộ đọc file tự động chuyển CRLF thành LF khi decode. Có thể dùng kết quả chuyển đổi để xác minh chữ ký gốc không?
+**Exercise 5.** A text file has CRLF and its raw bytes were signed. A file reader automatically converts CRLF to LF while decoding. Can the converted result verify the original signature?
 
-**Bài 6.** Cùng một string Java chứa một surrogate cao không có surrogate thấp. Sử dụng `getBytes(StandardCharsets.UTF_8)` có bảo đảm báo lỗi để ứng dụng từ chối dữ liệu không?
+**Exercise 6.** A Java string contains an unpaired high surrogate without a low surrogate. Does calling `getBytes(StandardCharsets.UTF_8)` guarantee an error so the app rejects the data?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. Dạng composed và decomposed có byte UTF-8 khác nhau; chỉ khi hợp đồng có normalization chung và cả hai áp dụng đúng bước đó mới có thể tạo cùng byte.
-2. Thứ tự thuộc tính đã đổi khiến **raw JSON bytes khác nhau**. Với raw-body signatures, B phải verify byte body gốc; nếu dùng canonical JSON thì phải chọn và triển khai cùng chuẩn canonicalization ở cả hai phía.
-3. Dùng đúng hàm tạo canonical representation theo hợp đồng, kiểm tra dữ liệu hợp lệ và encode UTF-8 không BOM; sau đó verify **chính byte kết quả** với public key đáng tin.
-4. Không. RFC 8785 yêu cầu **giữ nguyên Unicode string data**, không thêm Unicode normalization tự động. Nếu giao thức định nghĩa tiền xử lý bổ sung thì phải gọi tên và mô tả riêng bước đó.
-5. Không khi chữ ký trên **raw bytes** có CRLF. Chuyển thành LF đã sửa payload.
-6. Không. Overload tiện dụng có thể thay dữ liệu malformed; dùng strict `CharsetEncoder` với `REPORT` nếu hợp đồng yêu cầu từ chối input UTF-16 không hợp lệ.
+1. No. Composed and decomposed forms have different UTF-8 bytes; only when the contract includes shared normalization and both apply that exact step can they produce the same bytes.
+2. Property ordering changed, making the **raw JSON bytes differ**. With raw-body signatures, B must verify the original body bytes; if using canonical JSON, both sides must pick and implement the exact same canonicalization standard.
+3. Run the exact canonical-representation builder per contract, validate input data, and UTF-8 encode without BOM; then verify **those exact resulting bytes** with a trusted public key.
+4. No. RFC 8785 requires **preserving Unicode string data untouched**, without automatic Unicode normalization. If a protocol defines extra preprocessing, that step must be named and specified separately.
+5. No, when the signature covers **raw bytes** containing CRLF. Converting to LF modified the payload.
+6. No. The convenience overload may replace malformed input; use a strict `CharsetEncoder` with `REPORT` if the contract requires rejecting invalid UTF-16 input.
 
-## Tài liệu hiện hành
+## Current References
 
-- [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `update(byte[])`, `initVerify(...)`, `verify(...)` và hợp đồng trạng thái.
-- [Oracle Java SE 26 — String](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `getBytes(Charset)` và hành vi thay thế dữ liệu malformed.
-- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): Unicode NFC, NFD, NFKC và NFKD.
-- [Oracle Java SE 26 — StandardCharsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): charset được bảo đảm hỗ trợ, gồm UTF-8.
-- [Oracle Java SE 26 — CharsetEncoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetEncoder.html): cách cấu hình `CodingErrorAction.REPORT`.
-- [OpenJDK — JEP 339: Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519/Ed448 được bổ sung ở Java 15.
-- [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400): lý do không phụ thuộc default charset giữa các bản Java.
-- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON, số, chuỗi, thứ tự thuộc tính, UTF-8 và yêu cầu **không Unicode-normalize**.
-- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): Ed25519 và định dạng chữ ký 64 byte.
+- [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `update(byte[])`, `initVerify(...)`, `verify(...)`, and state contract.
+- [Oracle Java SE 26 — String](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `getBytes(Charset)` and malformed-input replacement behavior.
+- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): Unicode NFC, NFD, NFKC, and NFKD.
+- [Oracle Java SE 26 — StandardCharsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): guaranteed supported charsets, including UTF-8.
+- [Oracle Java SE 26 — CharsetEncoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetEncoder.html): configuring `CodingErrorAction.REPORT`.
+- [OpenJDK — JEP 339: Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519/Ed448 added in Java 15.
+- [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400): why not to depend on the default charset across Java releases.
+- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON, numbers, strings, property order, UTF-8, and the **no Unicode-normalization** requirement.
+- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): Ed25519 and the 64-byte signature format.

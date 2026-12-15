@@ -1,63 +1,63 @@
-# Biên dịch và chạy chương trình đầu tiên bằng javac và java
+# Compiling and Running Your First Program with javac and java
 
-> **Phạm vi:** Môi trường JDK 24 — bài thực hành nền tảng trong lộ trình tìm hiểu Java 24. Bạn sẽ tự viết một tệp `.java`, biên dịch bằng `javac`, chạy bằng `java`, truyền tham số, quản lý thư mục đầu ra và phân biệt cách chạy mã nguồn trực tiếp. Những thao tác này vẫn áp dụng cho các JDK hiện đại.
+> **Scope:** JDK 24 environment — a foundational hands-on lesson in the Java 24 learning path. You will write a `.java` file, compile it with `javac`, run it with `java`, pass arguments, manage output directories, and distinguish direct source-file execution. These operations still apply to modern JDKs.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra máy đang dùng đúng **JDK** cho cả trình biên dịch và bộ chạy Java.
-2. Tạo và biên dịch chương trình có phương thức `public static void main(String[] args)`.
-3. Giải thích quan hệ giữa `Hello.java`, `Hello.class`, JVM và classpath.
-4. Truyền đối số dòng lệnh cho chương trình, sửa mã và biên dịch lại.
-5. Dùng `-d`, `-cp` và `--release 24` cho cấu trúc có package.
-6. Phân biệt `java Hello.java` với `javac Hello.java` rồi `java Hello`; nhận diện phần nào là tính năng chuẩn, phần nào là preview của Java 24.
+1. Verify that your machine is using the right **JDK** for both the compiler and the Java launcher.
+2. Create and compile a program with a `public static void main(String[] args)` method.
+3. Explain the relationship between `Hello.java`, `Hello.class`, the JVM, and the classpath.
+4. Pass command-line arguments to a program, modify the code, and recompile.
+5. Use `-d`, `-cp`, and `--release 24` for a package-structured layout.
+6. Distinguish `java Hello.java` from `javac Hello.java` followed by `java Hello`; identify which parts are standard features and which are Java 24 preview features.
 
-**Điều kiện đầu vào:** JDK 24 đã được cài đặt, một terminal (PowerShell, Command Prompt, Bash hoặc tương đương) và một trình soạn thảo văn bản lưu được UTF-8. Bài này không cần IDE, Maven hay Gradle.
+**Prerequisites:** JDK 24 installed, a terminal (PowerShell, Command Prompt, Bash, or equivalent), and a text editor capable of saving UTF-8. This lesson does not require an IDE, Maven, or Gradle.
 
-> **Lưu ý phiên bản:** Java 24 là bản phát hành không thuộc nhánh LTS. Kể từ khi Java 25 LTS ra mắt, JDK 24 không còn là lựa chọn mặc định thích hợp cho dự án production cần cập nhật bảo mật dài hạn. Bài thực hành dùng JDK 24 để học đúng bối cảnh phiên bản; cú pháp biên dịch/chạy ở đây vẫn là kiến thức nền khi chuyển sang JDK còn được bảo trì.
+> **Version note:** Java 24 is a non-LTS release. Since Java 25 LTS launched, JDK 24 is no longer the default choice for production projects requiring long-term security updates. This hands-on lesson uses JDK 24 to learn within that release's exact context; the compile/run syntax covered here remains foundational knowledge when moving to a maintained JDK.
 
-## 2. Kiểm tra JDK trước khi viết mã
+## 2. Checking the JDK Before Writing Code
 
-Mở terminal rồi chạy:
+Open a terminal and run:
 
 ~~~shell
 java --version
 javac --version
 ~~~
 
-Khi sử dụng JDK 24, dòng thông tin phiên bản của cả hai lệnh phải cho thấy phiên bản chính **24** (số bản vá, nhà phân phối và chuỗi build có thể khác nhau).
+When using JDK 24, the version output of both commands must show major version **24** (patch numbers, vendors, and build strings may vary).
 
-- `java` là chương trình khởi chạy ứng dụng trên Java Virtual Machine (JVM).
-- `javac` là trình biên dịch mã nguồn Java sang các tệp bytecode `.class`.
-- Có `java` nhưng thiếu `javac` thường nghĩa là bạn đang trỏ tới runtime không kèm trình biên dịch, hoặc biến `PATH` chưa trỏ đến thư mục `bin` của JDK.
+- `java` is the launcher that runs applications on the Java Virtual Machine (JVM).
+- `javac` is the compiler that translates Java source code into `.class` bytecode files.
+- Having `java` without `javac` usually means you are pointing to a runtime without a compiler, or `PATH` does not point to a JDK's `bin` directory.
 
-Nếu đang cài nhiều JDK, tìm chương trình thực tế mà terminal gọi:
+If multiple JDKs are installed, locate the actual executables invoked by the terminal:
 
 ~~~powershell
-# PowerShell hoặc Command Prompt trên Windows
+# PowerShell or Command Prompt on Windows
 where.exe java
 where.exe javac
 ~~~
 
 ~~~bash
-# macOS/Linux (shell hỗ trợ command -v)
+# macOS/Linux (shells supporting command -v)
 command -v java
 command -v javac
 ~~~
 
-Đối chiếu đường dẫn với bản JDK mong muốn. Khi vừa sửa `PATH` hay `JAVA_HOME`, mở **terminal mới** rồi chạy lại hai lệnh kiểm tra. `JAVA_HOME` nên trỏ đến thư mục gốc JDK, còn `PATH` chứa thư mục `bin` của JDK đó. Không cần đổi cấu hình toàn hệ thống chỉ để thử một đoạn mã nếu đã có terminal đang dùng đúng JDK.
+Verify the paths match your intended JDK. After editing `PATH` or `JAVA_HOME`, open a **new terminal** and re-run the two checks. `JAVA_HOME` should point to the JDK root directory, while `PATH` contains that JDK's `bin` directory. You do not need to alter system-wide configuration just to test a snippet if a terminal already points to the right JDK.
 
-## 3. Viết chương trình Hello đầu tiên
+## 3. Writing Your First Hello Program
 
-Tạo một thư mục học tập mới, chuyển vào đó và dùng trình soạn thảo tạo tệp **`Hello.java`**:
+Create a new study directory, navigate into it, and use a text editor to create **`Hello.java`**:
 
 ~~~shell
 mkdir hello-java24
 cd hello-java24
 ~~~
 
-Nội dung `Hello.java`:
+Contents of `Hello.java`:
 
 ~~~java
 public class Hello {
@@ -68,27 +68,27 @@ public class Hello {
 }
 ~~~
 
-Giải thích từng phần:
+Explanation of each part:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `public class Hello` | Khai báo lớp tên `Hello`. Vì lớp là `public`, tên tệp phải là `Hello.java` (đúng cả chữ hoa/chữ thường). |
-| `public static void main(String[] args)` | Điểm bắt đầu chương trình theo cú pháp Java truyền thống, ổn định và dùng rộng rãi. |
-| `String[] args` | Mảng các đối số người dùng truyền sau tên lớp khi chạy. |
-| `args.length > 0 ? args[0] : "Java 24"` | Lấy đối số đầu tiên nếu có; nếu không, dùng giá trị mặc định. |
-| `System.out.println(...)` | Ghi một dòng ra đầu ra chuẩn (terminal). |
+| `public class Hello` | Declares a class named `Hello`. Because the class is `public`, the filename must be `Hello.java` (matching case exactly). |
+| `public static void main(String[] args)` | Program entry point using traditional, stable, widely supported Java syntax. |
+| `String[] args` | Array of arguments passed by the user after the class name at launch. |
+| `args.length > 0 ? args[0] : "Java 24"` | Takes the first argument if provided; otherwise uses the default value. |
+| `System.out.println(...)` | Writes one line to standard output (the terminal). |
 
-Lưu mã nguồn dưới dạng **UTF-8**. Văn bản tiếng Việt trong chuỗi `"Xin chào"` cũng là dữ liệu mã nguồn, nên mã hóa của tệp cần nhất quán với trình biên dịch.
+Save the source file as **UTF-8**. The Vietnamese text inside `"Xin chào"` is also source data, so the file encoding must match what the compiler expects.
 
-### Bước 1: Biên dịch
+### Step 1: Compile
 
-Đứng trong thư mục `hello-java24`, chạy:
+From inside `hello-java24`, run:
 
 ~~~shell
 javac -encoding UTF-8 Hello.java
 ~~~
 
-Nếu không có lỗi, `javac` thường **không in thông báo thành công**. Thư mục làm việc sẽ có:
+If there are no errors, `javac` normally **prints no success message**. Your working directory will contain:
 
 ~~~text
 hello-java24/
@@ -96,97 +96,97 @@ hello-java24/
 └── Hello.class
 ~~~
 
-`Hello.class` chứa bytecode mà JVM có thể nạp và thực thi; đây không phải tệp mã nguồn và cũng không phải ứng dụng thực thi độc lập kiểu `.exe`. Tùy chọn `-encoding UTF-8` chỉ rõ cách đọc tệp nguồn; ngay cả khi môi trường mặc định đã là UTF-8, ghi rõ tùy chọn sẽ giúp bài thực hành dễ lặp lại.
+`Hello.class` holds bytecode that the JVM can load and execute; it is neither source code nor a standalone executable like `.exe`. The `-encoding UTF-8` option specifies how to decode the source file; even if the environment already defaults to UTF-8, specifying it explicitly makes the exercise reproducible.
 
-### Bước 2: Chạy lớp đã biên dịch
+### Step 2: Run the Compiled Class
 
 ~~~shell
 java -cp . Hello
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, Java 24!
 ~~~
 
-`-cp .` (viết đầy đủ là `--class-path .`) yêu cầu Java tìm các lớp trong **thư mục hiện tại**; `Hello` là tên lớp cần chạy, **không phải** tên tệp `Hello.class`. Với môi trường mặc định và không có cấu hình classpath đặc biệt, `java Hello` cũng thường chạy được, nhưng chỉ rõ `-cp .` giúp hạn chế tác động của biến môi trường `CLASSPATH`.
+`-cp .` (long form `--class-path .`) tells Java to search for classes in the **current directory**; `Hello` is the class name to run, **not** the filename `Hello.class`. With default settings and no custom classpath configuration, `java Hello` will also usually work, but passing `-cp .` explicitly limits interference from any `CLASSPATH` environment variable.
 
-### Bước 3: Truyền đối số
+### Step 3: Pass Arguments
 
 ~~~shell
 java -cp . Hello Minh
 java -cp . Hello "Lập trình viên"
 ~~~
 
-Kết quả lần lượt:
+Outputs respectively:
 
 ~~~text
 Xin chào, Minh!
 Xin chào, Lập trình viên!
 ~~~
 
-Dấu ngoặc kép trong lệnh thứ hai đảm bảo cụm có khoảng trắng được truyền thành **một** đối số. Ở đây `args[0]` nhận `Minh` hoặc `Lập trình viên`. Đối số đặt **sau tên lớp**, nên không nhầm với tùy chọn của `java`.
+Quotation marks in the second command ensure the phrase containing spaces is passed as a **single** argument. Here `args[0]` receives `Minh` or `Lập trình viên`. Arguments appear **after the class name**, so they are not confused with options for `java`.
 
-### Bước 4: Thay mã nguồn thì biên dịch lại
+### Step 4: Modify Source Code and Recompile
 
-Thử sửa `"Xin chào, "` thành `"Chúc mừng bạn, "`, lưu `Hello.java` rồi chạy:
+Try changing `"Xin chào, "` to `"Chúc mừng bạn, "`, save `Hello.java`, and run:
 
 ~~~shell
 javac -encoding UTF-8 Hello.java
 java -cp . Hello
 ~~~
 
-Đầu ra sẽ đổi thành `Chúc mừng bạn, Java 24!`. Nếu chỉ sửa `.java` rồi chạy lại `java -cp . Hello` mà bỏ qua biên dịch, JVM vẫn dùng bytecode `.class` **cũ**, nên kết quả có thể không đổi.
+The output will change to `Chúc mừng bạn, Java 24!`. If you edit `.java` and re-run `java -cp . Hello` without recompiling, the JVM still loads the **old** `.class` bytecode, so the output will not reflect your edit.
 
-## 4. Hiểu luồng thực thi
+## 4. Understanding the Execution Flow
 
 ~~~mermaid
 flowchart LR
-    A["Hello.java<br/>Mã nguồn Java"] -->|"javac"| B["Hello.class<br/>Bytecode"]
-    B -->|"java -cp . Hello"| C["JVM<br/>Nạp và chạy lớp"]
+    A["Hello.java<br/>Java source code"] -->|"javac"| B["Hello.class<br/>Bytecode"]
+    B -->|"java -cp . Hello"| C["JVM<br/>Load and run class"]
     C --> D["Terminal<br/>Xin chào, Java 24!"]
 ~~~
 
-| Lệnh | Đầu vào chính | Kết quả |
+| Command | Primary input | Result |
 |---|---|---|
-| `javac -encoding UTF-8 Hello.java` | Mã nguồn `.java` | Kiểm tra cú pháp, kiểu dữ liệu và ghi `.class` nếu thành công. |
-| `java -cp . Hello` | Tên lớp `Hello` và classpath | Khởi động JVM, tìm lớp và gọi `main`. |
-| `java Hello.java` | Đường dẫn mã nguồn `.java` | Kích hoạt **source-file mode**, biên dịch trong quá trình khởi chạy rồi thực thi; không cần tự tạo `Hello.class` trước. |
+| `javac -encoding UTF-8 Hello.java` | `.java` source code | Checks syntax and types, and writes `.class` if compilation succeeds. |
+| `java -cp . Hello` | Class name `Hello` and classpath | Starts the JVM, locates the class, and invokes `main`. |
+| `java Hello.java` | Path to `.java` source file | Activates **source-file mode**, compiles at launch, and executes; no need to create `Hello.class` beforehand. |
 
-Mã bytecode do JDK 24 tạo ở chế độ mặc định có **class-file major version 68**. JVM đời cũ hơn Java 24 không hiểu định dạng này. Ngược lại, khi dùng JDK mới hơn, bạn có thể yêu cầu biên dịch theo phiên bản đích cụ thể nếu trình biên dịch còn hỗ trợ phiên bản đó.
+Bytecode produced by JDK 24 in default mode has **class-file major version 68**. JVMs older than Java 24 cannot understand this format. Conversely, when using a newer JDK, you can compile for a specific target version if the compiler still supports that target.
 
-## 5. Chạy trực tiếp tệp .java: source-file mode
+## 5. Running a `.java` File Directly: Source-File Mode
 
-Với chương trình nhỏ, JDK 24 cho phép chạy:
+For small programs, JDK 24 lets you run:
 
 ~~~shell
 java Hello.java
 java Hello.java Linh
 ~~~
 
-Kết quả tương ứng:
+Corresponding output:
 
 ~~~text
 Xin chào, Java 24!
 Xin chào, Linh!
 ~~~
 
-Đây là **chức năng chuẩn đã tồn tại trước Java 24**, không cần `--enable-preview`. Java launcher nhận diện phần mở rộng `.java`, tự biên dịch mã nguồn và chạy lớp khởi đầu. Với source-file mode, kết quả biên dịch được dùng trong phiên chạy này; không cần có sẵn `Hello.class` và không tạo ra tệp `.class` bên cạnh mã nguồn theo cách `javac Hello.java` làm.
+This is a **standard feature that existed prior to Java 24** and does not require `--enable-preview`. The Java launcher recognizes the `.java` extension, compiles the source code automatically, and runs the entry class. In source-file mode, the compiled result is used for that run; no pre-existing `Hello.class` is needed, and no `.class` file is written alongside the source file as `javac Hello.java` does.
 
-Bạn cũng có thể chỉ rõ mức ngôn ngữ/API khi chạy trực tiếp:
+You can also specify the language/API level explicitly when running directly:
 
 ~~~shell
 java --source 24 Hello.java
 ~~~
 
-Khi truyền `--source 24`, Java launcher dùng ngữ nghĩa tương đương `--release 24` cho bước biên dịch trong source-file mode. Trên chính JDK 24, ví dụ đơn giản này không cần `--source`; tùy chọn có ích khi bạn cần thể hiện rõ phiên bản mục tiêu.
+When `--source 24` is passed, the Java launcher applies semantics equivalent to `--release 24` for the source-file mode compilation step. On JDK 24 itself, this simple example does not require `--source`; the option is useful when you want to state the target version explicitly.
 
-**Chọn cách nào?** `java Hello.java` thuận tiện để thử ví dụ, bài tập nhỏ và script. Quy trình `javac` → `java` cho bạn kiểm soát đầu ra `.class`, classpath, thư mục build và các bước kiểm thử/đóng gói; đó là nền tảng khi làm ứng dụng lớn hơn. Source-file mode của JDK 24 còn có thể tìm và biên dịch các nguồn phụ thuộc trong cây mã nguồn phù hợp, nhưng không thay thế toàn bộ quy trình build của dự án có nhiều cấu hình/phụ thuộc.
+**Which approach should you choose?** `java Hello.java` is convenient for testing examples, small exercises, and scripts. The `javac` → `java` workflow gives you control over `.class` output, the classpath, build directories, and testing/packaging steps; it is the foundation for larger applications. JDK 24's source-file mode can also locate and compile dependent source files in an appropriate source tree, but it does not replace a full project build system with complex configurations or dependencies.
 
-## 6. Tách mã nguồn và bytecode bằng -d, tổ chức package
+## 6. Separating Source Code and Bytecode with `-d` and Package Layout
 
-Dự án thực tế thường không đặt lẫn các tệp nguồn và `.class`. Hãy tạo **một ví dụ độc lập** với cấu trúc:
+Real projects typically do not mix source files and `.class` files. Create a **separate example** with this structure:
 
 ~~~text
 demo-project/
@@ -195,7 +195,7 @@ demo-project/
         └── Greeter.java
 ~~~
 
-Nội dung `src/demo/Greeter.java`:
+Contents of `src/demo/Greeter.java`:
 
 ~~~java
 package demo;
@@ -208,28 +208,28 @@ public class Greeter {
 }
 ~~~
 
-Từ thư mục gốc `demo-project`, biên dịch:
+From the `demo-project` root directory, compile:
 
 ~~~shell
 mkdir out
 javac --release 24 -encoding UTF-8 -d out src/demo/Greeter.java
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~shell
 java -cp out demo.Greeter
 java -cp out demo.Greeter Hà
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Chào bạn!
 Chào Hà!
 ~~~
 
-Cấu trúc lúc này:
+Directory structure now looks like:
 
 ~~~text
 demo-project/
@@ -241,84 +241,84 @@ demo-project/
         └── Greeter.class
 ~~~
 
-Cần hiểu ba chi tiết:
+Three key details to understand:
 
-- `package demo;` đặt lớp trong package `demo`. Tên lớp đầy đủ là `demo.Greeter`; vì vậy lệnh chạy phải dùng **tên đầy đủ**, không chỉ `Greeter`.
-- `-d out` đặt bytecode vào thư mục đầu ra, đồng thời tổ chức đường dẫn con theo package. Dùng `-cp out` để JVM tìm `demo/Greeter.class` từ **gốc classpath**.
-- `--release 24` yêu cầu trình biên dịch tạo class file và kiểm tra ngôn ngữ/API theo mức phát hành Java 24. Trên JDK 24, đây là cách ghi rõ mục tiêu; trên JDK mới hơn, nó chỉ có tác dụng nếu compiler còn hỗ trợ `24`. Không kết hợp `--release` với `--source` hay `--target` trong cùng lệnh.
+- `package demo;` places the class in package `demo`. The fully qualified class name is `demo.Greeter`; therefore the run command must use the **fully qualified name**, not just `Greeter`.
+- `-d out` places bytecode into the output directory while creating subdirectories matching the package hierarchy. Use `-cp out` so the JVM resolves `demo/Greeter.class` from the **classpath root**.
+- `--release 24` instructs the compiler to emit class files and enforce language/API rules for Java 24. On JDK 24, this documents the target explicitly; on a newer JDK, it works only if the compiler still supports target `24`. Do not combine `--release` with `--source` or `--target` in the same command.
 
-Đối với mã Java **không thuộc named module** như ví dụ này, `-cp` là cách đặt classpath phù hợp. Khi dự án dùng Java Platform Module System với `module-info.java`, cách cấu hình sẽ chuyển sang `--module-path` và các lệnh tương ứng; không cần module path để hoàn thành bài cơ bản này.
+For Java code **not belonging to a named module** like this example, `-cp` is the right way to set the classpath. When a project uses the Java Platform Module System with `module-info.java`, configuration shifts to `--module-path` and related flags; no module path is needed for this basic lesson.
 
-### Đường dẫn classpath trên các hệ điều hành
+### Classpath Separators Across Operating Systems
 
-Nếu sau này cần nhiều thư mục/JAR, các thành phần classpath ngăn cách bằng dấu:
+When you later need multiple directories or JARs, classpath entries are separated by:
 
-| Hệ điều hành | Ví dụ |
+| Operating system | Example |
 |---|---|
 | Windows | `java -cp "out;libs/example.jar" demo.Greeter` |
 | macOS/Linux | `java -cp "out:libs/example.jar" demo.Greeter` |
 
-Đây là **ví dụ cú pháp**: `libs/example.jar` phải thực sự tồn tại khi bạn dùng lệnh đó. Trong bài hiện tại, chương trình chỉ dùng thư viện chuẩn nên `-cp out` là đủ. Hãy đặt classpath **tường minh trong lệnh** thay vì dựa vào cấu hình `CLASSPATH` toàn hệ thống khó kiểm soát.
+This is a **syntax example**: `libs/example.jar` must actually exist when you run that command. In the current lesson, the program uses only the standard library, so `-cp out` is sufficient. Specify the classpath **explicitly on the command line** rather than relying on a hard-to-control system-wide `CLASSPATH` variable.
 
-## 7. Cú pháp chuẩn và tính năng phụ thuộc phiên bản Java 24
+## 7. Standard Syntax vs. Java 24 Version-Dependent Features
 
-Java 24 có một số khả năng mới quan trọng cho người học, nhưng không phải mọi cú pháp xuất hiện trong ví dụ Java 24 đều đã trở thành tính năng chuẩn tại thời điểm phát hành.
+Java 24 includes important new capabilities for learners, but not every syntax seen in Java 24 examples was standardized at release time.
 
-| Khả năng | Trạng thái trong JDK 24 | Cách dùng trong bài |
+| Capability | Status in JDK 24 | How used in this lesson |
 |---|---|---|
-| `public static void main(String[] args)` | Cú pháp chuẩn, tương thích lâu dài | Dùng cho cả hai ví dụ. |
-| `javac`, `java`, `-d`, `-cp`, `--release` | Công cụ/tùy chọn thông dụng, chuẩn của JDK | Dùng trong toàn bộ quy trình. |
-| `java Hello.java` (source-file mode) | Đã là tính năng ổn định trước JDK 24 | Dùng để chạy thử nhanh. |
-| *Simple Source Files and Instance Main Methods* (JEP 495) | **Fourth Preview** trong Java 24 | Chỉ giới thiệu phạm vi; không dùng để tránh lệ thuộc cú pháp preview. |
+| `public static void main(String[] args)` | Standard, long-compatible syntax | Used in both examples. |
+| `javac`, `java`, `-d`, `-cp`, `--release` | Standard, everyday JDK tools and options | Used throughout the workflow. |
+| `java Hello.java` (source-file mode) | Stable feature prior to JDK 24 | Used for quick test runs. |
+| *Simple Source Files and Instance Main Methods* (JEP 495) | **Fourth Preview** in Java 24 | Mentioned only for scope; omitted to avoid relying on preview syntax. |
 
-Nếu cố ý thử tính năng ngôn ngữ preview **trên JDK 24**, cần bật nó ở cả bước biên dịch và chạy class đã tạo, ví dụ dạng lệnh tổng quát:
+If you intentionally want to test a preview language feature **on JDK 24**, enable it in both compilation and execution of the generated class, as shown in this general command pattern:
 
 ~~~shell
 javac --enable-preview --release 24 TenLop.java
 java --enable-preview -cp . TenLop
 ~~~
 
-Ví dụ này chỉ minh họa **vị trí của cờ**; `TenLop.java` phải chứa mã thực sự sử dụng cú pháp thích hợp và phù hợp với tên lớp. Khi dùng source-file mode, cờ preview đặt trước tên tệp, chẳng hạn `java --enable-preview TenLop.java`. Các tính năng preview có thể thay đổi hoặc được chuẩn hóa theo hình thức khác ở JDK sau; không nên coi cú pháp preview của 24 là hợp đồng tương thích dài hạn.
+This only illustrates **flag placement**; `TenLop.java` must contain valid code using the relevant syntax and matching class name. In source-file mode, place the preview flag before the filename, e.g., `java --enable-preview TenLop.java`. Preview features can change or be standardized differently in later JDKs; do not treat Java 24 preview syntax as a long-term compatibility contract.
 
-Điểm cốt lõi là **không cần preview** để học, biên dịch hay chạy chương trình Hello bằng cú pháp `main` truyền thống.
+The core takeaway is that **preview is not required** to learn, compile, or run a Hello program using the traditional `main` signature.
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+## 8. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `javac` không được nhận diện (`command not found` / `not recognized`) | Chưa cài JDK đầy đủ hoặc `PATH` chưa trỏ tới JDK `bin` | Kiểm tra `javac --version`, đường dẫn chương trình, cấu hình `JAVA_HOME`/`PATH` rồi mở terminal mới. |
-| `class Hello is public, should be declared in a file named Hello.java` | Tên lớp `public` và tên tệp khác nhau | Đặt tên `Hello.java` đúng chính tả/chữ hoa. |
-| `Could not find or load main class Hello` | Sai thư mục làm việc, sai classpath hoặc sai tên lớp/package | Kiểm tra `Hello.class`; chạy `java -cp . Hello` tại đúng thư mục, hoặc dùng `java -cp out demo.Greeter`. |
-| `Main method not found` | Không có điểm vào phù hợp với cách khởi chạy | Dùng đúng `public static void main(String[] args)` cho chương trình cơ bản. |
-| `UnsupportedClassVersionError` | JVM chạy ứng dụng cũ hơn mức bytecode đã biên dịch | So sánh `java --version` và `javac --version`; dùng runtime đủ mới hoặc biên dịch lại với `--release` phù hợp. |
-| `unmappable character for encoding` hoặc chữ Việt hiển thị lỗi | Mã hóa tệp nguồn/terminal không khớp | Lưu mã nguồn UTF-8, biên dịch với `-encoding UTF-8`; nếu biên dịch thành công nhưng terminal hiện sai dấu, kiểm tra mã hóa hiển thị của terminal. |
-| Chạy lại vẫn thấy kết quả cũ | Đã sửa `.java` nhưng chưa cập nhật `.class` | Biên dịch lại, hoặc dùng source-file mode `java Hello.java` khi muốn thử nhanh. |
-| `package ... does not exist` | Thiếu mã nguồn/lớp/thư viện trong đường tìm kiếm của compiler | Kiểm tra tệp phụ thuộc, cấu hình `--class-path` hoặc `--source-path` khi cần. |
+| `javac` not recognized (`command not found` / `not recognized`) | Full JDK is not installed or `PATH` does not point to JDK `bin` | Check `javac --version`, executable paths, and `JAVA_HOME`/`PATH` settings, then open a new terminal. |
+| `class Hello is public, should be declared in a file named Hello.java` | `public` class name and filename do not match | Name the file `Hello.java` with exact spelling and capitalization. |
+| `Could not find or load main class Hello` | Wrong working directory, wrong classpath, or wrong class/package name | Check `Hello.class`; run `java -cp . Hello` in the right directory, or use `java -cp out demo.Greeter`. |
+| `Main method not found` | No entry point matching how the class is launched | Use `public static void main(String[] args)` for basic programs. |
+| `UnsupportedClassVersionError` | The JVM running the app is older than the compiled bytecode level | Compare `java --version` and `javac --version`; use a newer runtime or recompile with an appropriate `--release`. |
+| `unmappable character for encoding` or garbled Vietnamese text | Mismatched source file / terminal encoding | Save source as UTF-8 and compile with `-encoding UTF-8`; if compilation succeeds but terminal text is garbled, check terminal display encoding. |
+| Re-running still shows old output | `.java` was edited without updating `.class` | Recompile, or use source-file mode `java Hello.java` for quick tests. |
+| `package ... does not exist` | Missing source, class, or library on the compiler's search path | Check dependent files and configure `--class-path` or `--source-path` as needed. |
 
-Các thông báo cụ thể có thể khác một chút giữa các phiên bản và nhà phân phối JDK. Hãy đọc **dòng lỗi đầu tiên có vị trí tệp/dòng mã** khi `javac` báo lỗi, kiểm tra đầu vào của lệnh rồi chạy lại; không cần xóa toàn bộ thư mục dự án để xử lý các lỗi cơ bản.
+Exact messages may vary slightly across JDK versions and distributions. Read the **first error line with file and line-number location** when `javac` fails, check your command inputs, and re-run; you do not need to delete the whole project folder to fix basic errors.
 
-## 9. Tự thực hành và tự kiểm tra
+## 9. Hands-On Practice and Self-Check
 
-1. **Đối số:** Chạy `java -cp . Hello "Người học Java"`. Giải thích tại sao chuỗi có khoảng trắng vẫn được xem là `args[0]`.
-2. **Vòng sửa–biên dịch–chạy:** Đổi thông điệp trong `Hello.java`. Thử chạy class trước khi biên dịch lại, sau đó biên dịch và so sánh kết quả.
-3. **Chạy mã nguồn:** Tạm chuyển `Hello.class` ra khỏi thư mục làm việc, chạy `java Hello.java` và giải thích tại sao lệnh vẫn hoạt động. Khôi phục file nếu bạn còn muốn dùng class đã biên dịch.
-4. **Package/classpath:** Trong ví dụ `demo-project`, thử `java -cp out Greeter` rồi `java -cp out demo.Greeter`; giải thích vì sao chỉ lệnh thứ hai đúng.
-5. **Đầu ra build:** Mở thư mục `out/demo` và xác nhận `Greeter.class` được đặt đúng cấu trúc package.
-6. **Tương thích:** Dùng `javac --help` để kiểm tra `--release` mà compiler hiện tại hỗ trợ; giải thích vì sao không nên tùy ý dùng bytecode Java 24 với runtime Java 23.
+1. **Arguments:** Run `java -cp . Hello "Người học Java"`. Explain why the string with spaces is still received as `args[0]`.
+2. **Edit–compile–run cycle:** Change the message in `Hello.java`. Try running the class before recompiling, then recompile and compare the outputs.
+3. **Source-file execution:** Temporarily move `Hello.class` out of the working directory, run `java Hello.java`, and explain why the command still works. Restore the file if you still want to run the compiled class.
+4. **Package/classpath:** In `demo-project`, try `java -cp out Greeter` and then `java -cp out demo.Greeter`; explain why only the second command works.
+5. **Build output:** Open `out/demo` and verify `Greeter.class` is placed in the matching package structure.
+6. **Compatibility:** Run `javac --help` to check the `--release` values your compiler supports; explain why Java 24 bytecode cannot arbitrarily run on a Java 23 runtime.
 
-Bạn hoàn thành bài khi có thể **tự tạo một tệp mã nguồn mới, biên dịch ra thư mục riêng, khởi chạy bằng tên lớp đầy đủ và giải thích đầu ra/lỗi phát sinh** mà không phụ thuộc nút Run của IDE.
+You have completed this lesson when you can **create a new source file, compile it into a separate output directory, launch it by its fully qualified class name, and explain the output or any errors** without relying on an IDE's Run button.
 
-## 10. Ghi nhớ để áp dụng cho dự án thực tế
+## 10. Takeaways for Real-World Projects
 
-- Với chương trình đơn giản: `javac -encoding UTF-8 Hello.java` → `java -cp . Hello`.
-- Với cấu trúc có package: `javac --release 24 -encoding UTF-8 -d out src/demo/Greeter.java` → `java -cp out demo.Greeter`.
-- Để chạy thử nhanh: `java Hello.java` là source-file mode đã ổn định, không cần bật tính năng preview.
-- Kiểm tra **đúng cặp** `java`/`javac`; nếu dự án có yêu cầu phiên bản, xác định mức `--release` và runtime đích rõ ràng.
-- Đối với hệ thống cần bảo trì lâu dài, dùng một dòng JDK còn được hỗ trợ; chuyển JDK cần đi kèm chạy lại build, kiểm thử và xác minh tương thích thư viện.
+- For a simple program: `javac -encoding UTF-8 Hello.java` → `java -cp . Hello`.
+- For a package-structured layout: `javac --release 24 -encoding UTF-8 -d out src/demo/Greeter.java` → `java -cp out demo.Greeter`.
+- For quick testing: `java Hello.java` uses stable source-file mode without enabling preview features.
+- Verify the **matching pair** `java`/`javac`; if a project has version requirements, define the `--release` level and target runtime explicitly.
+- For systems requiring long-term maintenance, use an actively supported JDK line; upgrading JDKs should include re-running builds, tests, and library compatibility checks.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. Oracle, [The javac Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): cú pháp `javac`, `-d`, `-encoding`, `--release` và classpath.
-2. Oracle, [The java Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): cách chạy lớp, truyền tham số, source-file mode và classpath.
-3. Oracle, [Simple Source Files and Instance Main Methods — Java 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): xác nhận tính năng JEP 495 là preview trong Java 24.
-4. Oracle, [Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): phân biệt các bản hỗ trợ dài hạn với bản phát hành ngắn hạn.
+1. Oracle, [The javac Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): `javac` syntax, `-d`, `-encoding`, `--release`, and classpath.
+2. Oracle, [The java Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): running classes, passing arguments, source-file mode, and classpath.
+3. Oracle, [Simple Source Files and Instance Main Methods — Java 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): confirming JEP 495 is a preview feature in Java 24.
+4. Oracle, [Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): distinguishing long-term support releases from short-term feature releases.

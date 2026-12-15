@@ -1,50 +1,50 @@
-# Đo chi phí ghi nhật ký trước khi bật mức rất chi tiết
+# Measuring Logging Overhead Before Enabling Very Verbose Levels
 
-Bật DEBUG, TRACE hoặc mức chi tiết tương đương có thể làm thay đổi đáng kể hiệu năng của JVM. Chi phí không chỉ nằm ở việc ghi file: ứng dụng còn phải kiểm tra level, tạo message, chuyển đổi object, tạo LogRecord, thu thập context, xếp hàng, format, mã hóa và chuyển dữ liệu tới appender hoặc handler.
+Enabling DEBUG, TRACE, or equivalent verbosity levels can noticeably alter JVM performance. Overhead does not come solely from writing to disk: the application must also check levels, build messages, convert objects, allocate LogRecords, capture context, queue, format, encode, and ship data to appenders or handlers.
 
-Trước khi bật mức log rất chi tiết, hãy đo trên workload đại diện. Tách riêng chi phí khi level bị tắt, chi phí tạo và dispatch LogRecord khi level bật, rồi đo thêm đường ghi thực tế tới file hoặc hệ thống log tập trung. Dùng kết quả để chọn phạm vi logger, thời gian bật, sampling và giới hạn lưu trữ.
+Before enabling very verbose logging, measure on a representative workload. Separate the cost when the level is disabled, the cost of creating and dispatching a LogRecord when enabled, and then measure the actual write path to files or centralized logging systems. Use the measurements to set logger scope, duration, sampling, and storage limits.
 
-## 1. Chi phí của một lời gọi log
+## 1. The Cost of a Log Call
 
-Một lời gọi log có thể đi qua nhiều bước:
+A single log call may pass through multiple steps:
 
-1. Kiểm tra level và filter của logger.
-2. Đánh giá các biểu thức Java dùng làm đối số.
-3. Tạo message, gọi toString, serialize object hoặc tạo stack trace.
-4. Tạo LogRecord hoặc cấu trúc sự kiện tương ứng.
-5. Thu thập timestamp, thread, logger name, source class/method và context như trace ID.
-6. Chuyển record qua filter và handler/appender.
-7. Format message, thêm metadata, encode thành byte.
-8. Đưa vào queue hoặc ghi đồng bộ tới file, console, socket hay collector.
-9. Flush, rotate file, retry hoặc xử lý backpressure khi đích ghi chậm.
+1. Check the logger's level and filters.
+2. Evaluate Java expressions passed as arguments.
+3. Build strings, call `toString`, serialize objects, or construct stack traces.
+4. Allocate a `LogRecord` or corresponding event structure.
+5. Capture timestamp, thread, logger name, source class/method, and context such as trace ID.
+6. Pass the record through filters and handlers/appenders.
+7. Format the message, add metadata, and encode into bytes.
+8. Enqueue or write synchronously to a file, console, socket, or collector.
+9. Flush, rotate files, retry, or handle backpressure when the sink is slow.
 
-Level bị tắt thường bỏ qua phần lớn pipeline phía logger, nhưng không tự hoàn tác công việc Java đã thực hiện trước khi gọi logger. Ví dụ, phép nối chuỗi và serialize object được đánh giá trước khi method log được gọi.
+A disabled level usually skips most of the logger pipeline, yet does not undo Java work already executed before the logger method is called. For example, string concatenation and object serialization are evaluated before the log method runs.
 
-Chi phí cần quan sát gồm:
+Costs to observe include:
 
-- CPU time và throughput.
-- Allocation rate và GC pressure do message, LogRecord, context hoặc encoder.
-- Request latency, đặc biệt p95/p99 khi handler chậm.
-- Số event và số byte mỗi giây.
-- Queue depth, queue wait, số event bị drop hoặc caller bị block.
-- File I/O, network I/O, flush và rotation.
-- Lock contention giữa các thread cùng ghi vào một appender.
+- CPU time and throughput.
+- Allocation rate and GC pressure from messages, LogRecords, context, or encoders.
+- Request latency, especially p95/p99 when handlers stall.
+- Events per second and bytes per second.
+- Queue depth, queue wait, dropped events, or blocked callers.
+- File I/O, network I/O, flushing, and rotation.
+- Lock contention across threads writing to the same appender.
 
-Một log event có thể rất rẻ khi level bị tắt nhưng đắt khi được bật vì message chứa object lớn hoặc stack trace. Vì vậy đừng suy luận chi phí chỉ từ số dòng log trong source.
+A log call may be very cheap when disabled yet expensive when enabled if messages include large objects or stack traces. Therefore, do not infer overhead solely from the number of log statements in source code.
 
-## 2. Mức log chi tiết không giống nhau giữa các API
+## 2. Verbose Levels Differ Across APIs
 
-Tên level phụ thuộc logging API:
+Level names depend on the logging API:
 
-| API | Mức chi tiết thường dùng |
+| API | Common verbose levels |
 |---|---|
 | java.util.logging (JUL) | FINE, FINER, FINEST |
 | System.Logger (Java 9+) | DEBUG, TRACE |
-| SLF4J / Log4j và framework tương tự | DEBUG, TRACE |
+| SLF4J / Log4j and similar frameworks | DEBUG, TRACE |
 
-Không giả định FINE tương đương tuyệt đối với DEBUG hoặc FINEST tương đương TRACE. Severity, filter hierarchy và cách cấu hình phụ thuộc provider/framework.
+Do not assume FINE is strictly equivalent to DEBUG or FINEST strictly equivalent to TRACE. Severity, filter hierarchies, and configuration behavior depend on the provider/framework.
 
-Java 9 bổ sung System.Logger làm facade logging của JDK. API này có level TRACE/DEBUG và overload nhận Supplier để trì hoãn tạo message:
+Java 9 added `System.Logger` as the JDK logging facade. This API includes `TRACE`/`DEBUG` levels and overloads accepting `Supplier` to defer message construction:
 
 ~~~java
 System.Logger logger = System.getLogger(MyService.class.getName());
@@ -55,7 +55,7 @@ logger.log(
 );
 ~~~
 
-Với java.util.logging, có thể dùng:
+With `java.util.logging`, you can use:
 
 ~~~java
 Logger logger = Logger.getLogger(MyService.class.getName());
@@ -63,27 +63,27 @@ Logger logger = Logger.getLogger(MyService.class.getName());
 logger.fine(() -> buildExpensiveDiagnosticMessage());
 ~~~
 
-Supplier chỉ được gọi khi level tương ứng được bật và event có thể được log. Đây là cách tránh tạo message đắt tiền khi mức log đang tắt.
+The `Supplier` is invoked only when the corresponding level is enabled and the event is loggable. This avoids constructing expensive messages while verbose logging is disabled.
 
-## 3. Tránh tạo message trước khi kiểm tra level
+## 3. Avoiding Message Construction Before Level Checks
 
-Mẫu eager sau vẫn tạo chuỗi dù FINE đang tắt:
+The following eager pattern still builds the string even when `FINE` is disabled:
 
 ~~~java
 logger.fine("request=" + buildExpensiveMessage(request));
 ~~~
 
-Phép nối chuỗi và buildExpensiveMessage chạy trước khi logger kiểm tra level. Nếu buildExpensiveMessage đọc nhiều field, serialize object hoặc tạo stack trace, ứng dụng vẫn phải trả chi phí đó.
+String concatenation and `buildExpensiveMessage` run before the logger checks its level. If `buildExpensiveMessage` reads many fields, serializes objects, or generates a stack trace, the application still pays that cost.
 
-Có hai cách phổ biến để trì hoãn:
+There are two common ways to defer work:
 
-**Supplier của logger**
+**Logger Supplier**
 
 ~~~java
 logger.fine(() -> "request=" + buildExpensiveMessage(request));
 ~~~
 
-**Kiểm tra level trước khi tính toán**
+**Checking the level before computing**
 
 ~~~java
 if (logger.isLoggable(Level.FINE)) {
@@ -91,9 +91,9 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ~~~
 
-Supplier thường gọn hơn nếu logger hỗ trợ overload này. Guard tường minh hữu ích khi một block tạo nhiều giá trị đắt tiền hoặc có nhiều lời gọi log cùng điều kiện.
+A `Supplier` is usually cleaner when the logger supports that overload. An explicit guard is helpful when one block computes several expensive values or executes multiple log calls under the same condition.
 
-Parameterized logging cũng giúp tránh format message khi level tắt:
+Parameterized logging also avoids formatting the message when the level is off:
 
 ~~~java
 logger.log(Level.FINE, "request={0}, status={1}", new Object[] {
@@ -101,23 +101,23 @@ logger.log(Level.FINE, "request={0}, status={1}", new Object[] {
 });
 ~~~
 
-Tuy nhiên, biểu thức tạo argument vẫn được đánh giá trước lời gọi. Ví dụ logger.debug("payload={}", serialize(payload)) vẫn serialize payload ngay cả khi DEBUG tắt. Muốn trì hoãn cả phép tính, dùng Supplier hoặc guard.
+However, expressions constructing arguments are still evaluated before the call. For example, `logger.debug("payload={}", serialize(payload))` still serializes `payload` even if DEBUG is disabled. To defer the computation itself, use a `Supplier` or a guard.
 
-## 4. Đừng biến việc kiểm tra level thành công việc lặp lại
+## 4. Do Not Turn Level Checks into Repeated Work
 
-Nếu chỉ log một chuỗi rẻ, gọi logger trực tiếp thường đủ:
+If logging a cheap literal string, calling the logger directly is usually sufficient:
 
 ~~~java
 logger.fine("cache lookup completed");
 ~~~
 
-Nếu cần tạo message phức tạp, dùng Supplier:
+If constructing a complex message, use a `Supplier`:
 
 ~~~java
 logger.fine(() -> describeCacheState(cache));
 ~~~
 
-Nếu một block tạo nhiều giá trị đắt tiền:
+If a block constructs several expensive values:
 
 ~~~java
 if (logger.isLoggable(Level.FINER)) {
@@ -127,86 +127,86 @@ if (logger.isLoggable(Level.FINER)) {
 }
 ~~~
 
-Không cần thêm isLoggable trước mọi lời gọi Supplier; việc kiểm tra level vốn đã nằm trong logger. Guard lặp lại có thể làm code rối và tạo một lần kiểm tra thừa.
+There is no need to wrap every `Supplier` call in `isLoggable`; the level check already happens inside the logger. Redundant guards clutter code and perform an unnecessary extra check.
 
-Lưu ý rằng tạo lambda/Supplier cũng có thể có chi phí nhỏ. JVM thường tối ưu nhiều lambda không capture, nhưng không nên giả định mọi trường hợp đều miễn phí. Đo chính pattern thực tế bằng benchmark.
+Note that creating a lambda/`Supplier` can also carry a small cost. The JVM often optimizes non-capturing lambdas, yet you should not assume every case is zero-cost. Benchmark the actual patterns used.
 
-## 5. Những nguồn chi phí thường bị bỏ sót
+## 5. Commonly Overlooked Cost Sources
 
-### Chuyển đổi object và serialization
+### Object conversion and serialization
 
-toString của object có thể duyệt graph lớn, truy vấn dữ liệu hoặc tạo chuỗi nhiều allocation. JSON serialization có thể tạo nhiều buffer và chuỗi tạm. Không log toàn bộ object chỉ vì TRACE đang bật.
+An object's `toString` may traverse large graphs, query data, or allocate many strings. JSON serialization can create temporary buffers and strings. Do not log entire objects simply because TRACE is enabled.
 
-### Stack trace
+### Stack traces
 
-Tạo Throwable để lấy stack trace có thể tốn CPU và allocation. Ghi cùng một stack trace cho hàng nghìn request lỗi có thể tạo lượng log lớn. Dùng sampling, rate limit hoặc log một lần cho một loại lỗi nếu phù hợp.
+Constructing a `Throwable` to capture a stack trace can be expensive in CPU and allocations. Writing the same stack trace for thousands of failing requests can generate huge log volume. Use sampling, rate limiting, or log once per error type where appropriate.
 
-### Context và caller location
+### Context and caller location
 
-MDC/thread context, trace ID, thread name, source class/method và caller inference cần được thu thập hoặc sao chép. Một số framework có thể phải tìm caller location qua stack walk; chi phí phụ thuộc implementation và cấu hình.
+MDC/thread context, trace ID, thread name, source class/method, and caller inference must be collected or copied. Some frameworks inspect the call stack to locate the caller; cost depends on implementation and configuration.
 
-### Formatting và encoding
+### Formatting and encoding
 
-Message template, timestamp format, JSON layout, escaping, charset encoding và metadata có chi phí CPU. Format phức tạp và nhiều field làm tăng cả CPU lẫn kích thước event.
+Message templates, timestamp formatting, JSON layouts, escaping, charset encoding, and metadata consume CPU. Complex formats and numerous fields increase both CPU time and event byte size.
 
-### I/O và flush
+### I/O and flushing
 
-Ghi console, file, socket hoặc collector có thể block. Flush quá thường xuyên làm giảm khả năng batching. File rotation, DNS, TLS, network congestion hoặc collector chậm có thể làm latency tăng mạnh.
+Writing to console, files, sockets, or collectors can block. Flushing too frequently undermines batching. File rotation, DNS, TLS, network congestion, or a slow collector can cause steep latency spikes.
 
-### Queue và async logging
+### Queues and async logging
 
-Async appender chuyển một phần công việc khỏi thread ứng dụng, nhưng không xóa chi phí. Ứng dụng vẫn phải tạo event và enqueue; thread nền vẫn phải format/ghi. Khi queue đầy, framework có thể block caller, drop event hoặc áp dụng chính sách khác. Queue lớn cũng giữ nhiều object trong heap và có thể làm GC tăng.
+Async appenders move part of the work off application threads, yet do not eliminate the cost. The application still builds events and enqueues them; background threads still format and write. When the queue fills up, the framework may block callers, drop events, or apply another policy. Large queues also retain many objects on the heap and can increase GC work.
 
-Hành vi cụ thể phụ thuộc framework và cấu hình. Kiểm tra chính sách queue-full, discard, blocking, batching và shutdown flush trước khi bật TRACE.
+Exact behavior depends on the framework and configuration. Check queue-full policies, discarding, blocking, batching, and shutdown flushing before turning on TRACE.
 
-## 6. Đo theo từng lớp để biết chi phí nằm ở đâu
+## 6. Measuring Layer by Layer to Locate Overhead
 
-Một kế hoạch đo nên tách các trường hợp sau:
+A measurement plan should isolate the following cases:
 
-| Trường hợp | Mục tiêu |
+| Case | Goal |
 |---|---|
-| Level tắt, message eager | Đo phần chi phí vẫn xảy ra trước logger |
-| Level tắt, Supplier | Đo đường log bị loại sớm và chi phí Supplier |
-| Level bật, handler loại bỏ output | Đo logger, LogRecord, filter và dispatch |
-| Level bật, formatter thực tế | Đo format và encode |
-| Level bật, file/network appender thật | Đo I/O, queue, flush và backpressure |
-| Workload nhiều thread | Đo contention, throughput và tail latency |
+| Level off, eager message | Measure work still happening before the logger |
+| Level off, Supplier | Measure early-exit log path and Supplier overhead |
+| Level on, discarding handler | Measure logger, LogRecord, filtering, and dispatch |
+| Level on, real formatter | Measure formatting and encoding |
+| Level on, real file/network appender | Measure I/O, queueing, flushing, and backpressure |
+| Multi-threaded workload | Measure contention, throughput, and tail latency |
 
-Không so sánh một trường hợp ghi console với một trường hợp dùng handler loại bỏ output rồi kết luận khác biệt chỉ do level. Hãy giữ workload, JVM, input, số thread và sink tương đương khi so sánh.
+Do not compare a case writing to console against a case using a discarding handler and conclude the difference is purely the log level. Keep workload, JVM, inputs, thread count, and sink equivalent when comparing.
 
-### Đo lượng dữ liệu log
+### Estimating log data volume
 
-Ước lượng sơ bộ:
+Rough calculation:
 
 ~~~text
 log bytes/second = events/second * average bytes/event
 daily bytes = log bytes/second * 86,400
 ~~~
 
-Ví dụ 2.000 event/giây, trung bình 700 byte/event:
+For example, 2,000 events/second averaging 700 bytes/event:
 
 ~~~text
 2,000 * 700 = 1,400,000 bytes/second
 1,400,000 * 86,400 = 120,960,000,000 bytes/day
 ~~~
 
-Tương đương khoảng 121 GB/ngày theo đơn vị thập phân, chưa tính overhead của transport, index và replication. Khi bật log chi tiết, kích thước event trung bình có thể tăng do stack trace, context hoặc payload.
+That equals roughly 121 GB/day in decimal units, excluding transport, indexing, and replication overhead. Enabling verbose logging can also enlarge average event size due to stack traces, context, or payloads.
 
-## 7. Dùng JMH cho microbenchmark
+## 7. Using JMH for Microbenchmarks
 
-JMH là harness benchmark của OpenJDK, được thiết kế để xử lý warm-up, fork, measurement iteration và các vấn đề thường gặp khi đo JVM. Không nên đo một lời gọi log bằng một lần gọi System.nanoTime rồi lấy kết quả làm kết luận.
+JMH is OpenJDK's benchmark harness, designed to handle warm-up, forking, measurement iterations, and common JVM benchmarking pitfalls. Do not measure a log call using a single `System.nanoTime` loop and treat the numbers as conclusive.
 
-Một benchmark cần:
+A proper benchmark requires:
 
-- Warm-up để JIT biên dịch và ổn định profile.
-- Nhiều fork để tránh kết quả phụ thuộc trạng thái JVM trước đó.
-- Nhiều measurement iteration.
-- Input đại diện, không phải message hằng số dễ bị tối ưu hóa.
-- Sink có kiểm soát để tránh console/file I/O làm nhiễu benchmark micro.
-- Đo allocation bằng -prof gc.
-- Chạy cả trường hợp level tắt và level bật.
+- Warm-up so JIT compiles and stabilizes profiles.
+- Multiple forks to avoid results skewed by prior JVM state.
+- Multiple measurement iterations.
+- Representative inputs, not constant messages easily folded by optimizations.
+- Controlled sinks to prevent console/file I/O from distorting microbenchmarks.
+- Allocation profiling via `-prof gc`.
+- Running both level-disabled and level-enabled cases.
 
-Ví dụ benchmark dùng JUL và handler loại bỏ output. Đây là lớp benchmark cần JMH (jmh-core và annotation processor) trên benchmark classpath; nó không phải chương trình Java độc lập:
+Example benchmark using JUL and a discarding handler. This benchmark class requires JMH (`jmh-core` and annotation processor) on the benchmark classpath; it is not a standalone Java program:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -301,48 +301,48 @@ public class LoggingCostBenchmark {
 }
 ~~~
 
-Chạy JMH với các fork/warm-up/measurement đã khai báo và thêm profiler GC:
+Run JMH with the declared forks/warm-up/measurements and attach the GC profiler:
 
 ~~~bash
 java -jar target/benchmarks.jar LoggingCostBenchmark -prof gc
 ~~~
 
-Đọc kết quả theo từng threshold:
+Reading results by threshold:
 
-- Khi threshold là INFO, eagerConcatenation vẫn tạo message; Supplier và guard tránh phần lớn công việc tạo message.
-- Khi threshold là FINE, cả ba pattern đều tạo message và dispatch event.
-- gc.alloc.rate.norm giúp xem allocation trên mỗi operation.
-- Average time không cho biết đầy đủ tail latency; dùng sample-time mode hoặc workload test nếu p95/p99 là mục tiêu.
+- When threshold is INFO, `eagerConcatenation` still builds the message; `Supplier` and guard skip most message construction work.
+- When threshold is FINE, all three patterns build messages and dispatch events.
+- `gc.alloc.rate.norm` reveals allocations per operation.
+- Average time does not fully capture tail latency; use sample-time mode or load tests when p95/p99 matters.
 
-DiscardHandler chỉ đo logger, record creation và dispatch tới handler giả lập. Nó không đại diện cho formatter JSON, file appender, network collector hay async queue thật.
+`DiscardHandler` measures only the logger, record creation, and dispatch to a mock handler. It does not represent a real JSON formatter, file appender, network collector, or async queue.
 
-## 8. Đo đường ghi thực tế bằng load test
+## 8. Measuring the Real Write Path with Load Tests
 
-Sau microbenchmark, chạy workload tích hợp với handler/appender giống production:
+After microbenchmarks, run integration workloads with production-like handlers/appenders:
 
-1. Dùng cùng input, dữ liệu, số request và số thread.
-2. Chạy baseline với level hiện tại.
-3. Bật đúng logger/package cần điều tra ở DEBUG/TRACE.
-4. Dùng cùng formatter, queue, file rotation và network destination.
-5. Chạy đủ lâu để queue, batching và rotation thể hiện hành vi.
-6. So sánh throughput, p50/p95/p99, CPU, allocation, GC, disk/network I/O, queue depth và dropped events.
-7. Lặp lại để xác nhận kết quả không phải biến động ngẫu nhiên.
+1. Use identical inputs, data, request counts, and thread counts.
+2. Run a baseline at the current level.
+3. Enable DEBUG/TRACE strictly for the target logger/package under investigation.
+4. Use the same formatter, queue, file rotation, and network destination.
+5. Run long enough for queues, batching, and rotation to exhibit real behavior.
+6. Compare throughput, p50/p95/p99, CPU, allocations, GC, disk/network I/O, queue depth, and dropped events.
+7. Repeat to ensure results are not random variance.
 
-Không dùng console output làm sink duy nhất cho benchmark throughput. Console thường chậm và có thể serialize các writer; kết quả khi đó chủ yếu đo terminal/pipe.
+Do not use console output as the sole sink for throughput benchmarks. Consoles are often slow and can serialize writers; results then mostly measure terminal/pipe throughput.
 
-Không ghi vào cùng một file từ nhiều lần chạy benchmark nếu muốn so sánh chính xác. Dùng file riêng hoặc sink được kiểm soát, rồi kiểm tra cả dung lượng và chi phí rotation.
+Do not write to the same file across benchmark runs if accurate comparisons are needed. Use separate files or controlled sinks, and check both size and rotation cost.
 
-## 9. Dùng Java Flight Recorder để tìm hotspot
+## 9. Using Java Flight Recorder to Find Hotspots
 
-Java Flight Recorder (JFR) trên các JDK hiện hành giúp quan sát CPU samples, allocation, file/socket I/O, thread park và lock contention. JFR không tự đưa ra một con số duy nhất gọi là logging overhead; cần đọc các event và stack trace trong khoảng workload có bật log.
+Java Flight Recorder (JFR) on modern JDKs helps inspect CPU samples, allocations, file/socket I/O, thread parking, and lock contention. JFR does not output a single number labeled "logging overhead"; you need to inspect events and stack traces during the workload window with logging enabled.
 
-Khởi chạy ứng dụng với recording:
+Launch the application with a recording:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=log-cost.jfr,settings=profile,dumponexit=true -jar application.jar
 ~~~
 
-Hoặc attach vào JVM đang chạy:
+Or attach to a running JVM:
 
 ~~~bash
 jcmd <pid> JFR.start name=LogCost settings=profile
@@ -350,73 +350,73 @@ jcmd <pid> JFR.dump name=LogCost filename=log-cost.jfr
 jcmd <pid> JFR.stop name=LogCost
 ~~~
 
-Mở file recording bằng Java Mission Control và tập trung vào:
+Open the recording in Java Mission Control and focus on:
 
-- Execution samples có stack đi qua logger, formatter, encoder hoặc appender.
-- Allocation hot spots như String, byte[], LogRecord, event/context object.
-- FileRead/FileWrite và SocketRead/SocketWrite khi sink là file hoặc network.
-- ThreadPark, JavaMonitorEnter và các wait liên quan queue hoặc lock.
-- CPU load và GC trong cùng khoảng thời gian.
+- Execution samples with stacks passing through loggers, formatters, encoders, or appenders.
+- Allocation hot spots such as `String`, `byte[]`, `LogRecord`, and event/context objects.
+- `FileRead`/`FileWrite` and `SocketRead`/`SocketWrite` when the sink is file or network.
+- `ThreadPark`, `JavaMonitorEnter`, and waits related to queues or locks.
+- CPU load and GC during the same time window.
 
-JFR có overhead riêng và profile settings có thể thu thập nhiều event. Dùng recording ngắn, cùng workload và cùng cấu hình cho baseline/verbose run. JFR giúp tìm nguyên nhân; load test vẫn cần đo tác động lên request latency và throughput.
+JFR carries its own overhead and profile settings can collect many events. Use short recordings with matching workloads and configurations for baseline vs. verbose runs. JFR pinpoints causes; load tests are still required to measure request latency and throughput impact.
 
-JFR được tích hợp trong các JDK hiện hành; khi vận hành hệ thống Java 9 cũ, hãy kiểm tra khả năng và cách phân phối JFR của đúng vendor/build. Không lấy một lệnh JFR của JDK mới làm bằng chứng rằng mọi runtime Java 9 đều hỗ trợ cùng tính năng.
+JFR is built into modern JDKs; when operating legacy Java 9 systems, verify JFR availability and distribution terms for the exact vendor/build. Do not take a JFR command from a modern JDK as proof that every Java 9 runtime supports the same features.
 
-## 10. Kiểm soát khi bật log rất chi tiết
+## 10. Controls When Enabling Very Verbose Logging
 
-Không bật TRACE/FINEST toàn bộ JVM trong thời gian dài nếu chỉ cần điều tra một thành phần. Ưu tiên:
+Do not enable TRACE/FINEST across the entire JVM for long durations when only one component needs investigation. Prefer to:
 
-- Chỉ bật logger/package/class liên quan.
-- Đặt thời gian bật ngắn và có người chịu trách nhiệm tắt.
-- Dùng sampling hoặc rate limiting cho event lặp nhiều.
-- Tránh log toàn bộ request body, object graph hoặc binary payload.
-- Không ghi password, token, session ID, secret hoặc dữ liệu cá nhân không cần thiết.
-- Giới hạn kích thước message và số stack trace.
-- Kiểm tra retention, rotation, disk quota và chi phí ingest/index.
-- Theo dõi queue depth, dropped events và appender errors.
-- Đảm bảo shutdown có thời gian flush queue phù hợp.
-- Có rollback nhanh nếu latency, CPU, heap hoặc disk vượt ngưỡng.
+- Enable only the relevant logger/package/class.
+- Set a short duration and assign clear ownership for disabling it.
+- Use sampling or rate limiting for high-frequency repeating events.
+- Avoid logging full request bodies, object graphs, or binary payloads.
+- Never log passwords, tokens, session IDs, secrets, or unnecessary personal data.
+- Limit message sizes and stack trace counts.
+- Verify retention, rotation, disk quotas, and ingest/indexing costs.
+- Monitor queue depth, dropped events, and appender errors.
+- Ensure shutdown allows sufficient time to flush queues.
+- Have a fast rollback plan if latency, CPU, heap, or disk crosses thresholds.
 
-Async logging có thể giảm thời gian caller chờ I/O nhưng có thể mất event khi queue đầy hoặc JVM dừng đột ngột, tùy chính sách framework. Chọn rõ semantics: block, drop, fallback synchronous hay caller-runs. Không đánh đổi độ tin cậy của audit/security log chỉ để giảm latency.
+Async logging can reduce caller I/O wait times, yet may lose events when queues fill or the JVM terminates abruptly, depending on framework policies. Choose semantics deliberately: block, drop, synchronous fallback, or caller-runs. Never trade away reliability of audit/security logs merely to shave latency.
 
-## 11. Những lỗi đo lường thường gặp
+## 11. Common Measurement Pitfalls
 
-**Chỉ đo khi log level bị tắt:** không thấy chi phí format, encode, appender hoặc I/O. Phải đo cả enabled path.
+**Measuring only when log levels are disabled:** misses formatting, encoding, appender, and I/O costs. Always measure the enabled path too.
 
-**Đo bằng một vòng lặp System.nanoTime:** JIT warm-up, dead-code elimination, timer overhead và scheduling làm kết quả thiếu tin cậy. Dùng JMH.
+**Measuring with a `System.nanoTime` loop:** JIT warm-up, dead-code elimination, timer overhead, and scheduling make results unreliable. Use JMH.
 
-**Ghi console trong microbenchmark:** terminal/pipe thường trở thành bottleneck và che mất chi phí logger.
+**Writing to console in microbenchmarks:** the terminal/pipe frequently becomes the bottleneck and masks logger cost.
 
-**Không kiểm tra allocation:** hai phương án có latency gần nhau nhưng một phương án tạo nhiều object hơn và gây GC khi chạy lâu.
+**Ignoring allocations:** two approaches may have similar latency while one allocates far more objects and triggers GC under sustained runs.
 
-**Dùng input hằng số:** JIT có thể tối ưu biểu thức hoặc không đại diện dữ liệu thật. Dùng state thay đổi và workload có phân bố thực tế.
+**Using constant inputs:** the JIT may fold expressions or fail to represent real data. Use mutable state and realistic data distributions.
 
-**Chỉ xem average:** p99 có thể tăng do queue đầy, flush hoặc collector chậm. Đo tail latency trong load test.
+**Looking only at averages:** p99 may spike due to full queues, flushes, or slow collectors. Measure tail latency in load tests.
 
-**Bật mọi logger cùng lúc:** khó tìm nguồn chi phí và tạo lượng log không cần thiết. Bật theo phạm vi nhỏ.
+**Enabling all loggers simultaneously:** makes it hard to isolate cost sources and generates unnecessary log volume. Enable in narrow scopes.
 
-**Cho rằng async là miễn phí:** queue, copy context, encoding và background I/O vẫn tốn tài nguyên.
+**Assuming async is free:** queueing, context copying, encoding, and background I/O still consume resources.
 
-**Bỏ qua log volume:** event nhỏ nhưng tần suất cao vẫn tạo hàng trăm GB mỗi ngày.
+**Ignoring log volume:** small events at high frequency can still produce hundreds of GB per day.
 
-**Log dữ liệu nhạy cảm để debug:** log chi tiết có thể tồn tại lâu hơn request và được nhiều hệ thống truy cập. Redact dữ liệu trước khi ghi.
+**Logging sensitive data while debugging:** verbose logs may persist longer than requests and be accessible to more systems. Redact sensitive data before writing.
 
-## 12. Quy trình quyết định trước khi bật TRACE/FINEST
+## 12. Decision Process Before Enabling TRACE/FINEST
 
-- Xác định câu hỏi điều tra và logger cụ thể cần bật.
-- Ước lượng event rate, average event size và thời gian bật.
-- Kiểm tra Supplier/guard cho message có chi phí cao.
-- Chạy JMH để tách chi phí eager, lazy, disabled và enabled.
-- Chạy load test với formatter/appender thật.
-- Dùng JFR để tìm CPU, allocation, I/O và contention hotspot.
-- Đặt ngưỡng chấp nhận cho p95/p99, throughput, CPU, heap, disk và dropped events.
-- Bật canary theo phạm vi nhỏ, theo dõi rồi mở rộng nếu đạt ngưỡng.
-- Tắt mức chi tiết khi đã thu đủ dữ liệu và xác nhận log được lưu/đọc đúng.
-- Ghi lại cấu hình, thời gian bật, lượng dữ liệu và kết luận.
+- Define the investigation question and the exact logger to enable.
+- Estimate event rate, average event size, and active duration.
+- Check `Supplier`/guards for expensive messages.
+- Run JMH to separate eager, lazy, disabled, and enabled costs.
+- Run load tests with real formatters/appenders.
+- Use JFR to pinpoint CPU, allocation, I/O, and contention hotspots.
+- Define acceptance thresholds for p95/p99, throughput, CPU, heap, disk, and dropped events.
+- Roll out as a narrow canary, monitor, then expand if within thresholds.
+- Disable verbose logging once sufficient data is collected and confirm logs are stored/readable properly.
+- Document the configuration, active window, data volume, and conclusions.
 
-Mục tiêu không phải làm cho log chi tiết luôn rẻ. Mục tiêu là biết chính xác chi phí của nó trên workload thật, giới hạn phạm vi và thời gian bật, đồng thời bảo đảm dữ liệu chẩn đoán đủ giá trị để xứng đáng với CPU, allocation, I/O và dung lượng lưu trữ phát sinh.
+The goal is not to make verbose logging always cheap. The goal is to know its exact cost on real workloads, bound its scope and duration, and ensure the diagnostic value justifies the resulting CPU, allocations, I/O, and storage consumption.
 
-## Tài liệu tham khảo
+## References
 
 - [System.Logger — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/System.Logger.html)
 - [java.util.logging.Logger — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.logging/java/util/logging/Logger.html)

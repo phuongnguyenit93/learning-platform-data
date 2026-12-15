@@ -1,52 +1,52 @@
-# TreeSet triển khai NavigableSet
+# TreeSet Implementing NavigableSet
 
-## 1. Từ yêu cầu nghiệp vụ đến cấu trúc cụ thể
+## 1. From Business Requirements to Concrete Structure
 
-Giả sử ứng dụng lưu các mức giá cho phép: 40, 10, 30 và 20. Mỗi mức chỉ cần giữ một lần, nhưng ứng dụng còn phải tìm mức ngay dưới ngân sách, mức đầu tiên đủ yêu cầu, hoặc duyệt từ thấp lên cao.
+Suppose an application stores allowed price tiers: 40, 10, 30, and 20. Each tier only needs to be kept once, yet the application must also find the tier just below a budget, the first tier meeting a requirement, or iterate from lowest to highest.
 
-Một tập hợp chỉ trả lời “có giá trị này không?” chưa đủ. Ta cần ba khả năng:
+A set that only answers "does this value exist?" is not enough. We need three capabilities:
 
-1. Không lưu phần tử trùng theo quy tắc so sánh.
-2. Duy trì phần tử trong một thứ tự xác định.
-3. Tìm phần tử lân cận hoặc lấy một khoảng theo thứ tự ấy.
+1. Do not store duplicate elements according to the comparison rule.
+2. Maintain elements in a deterministic order.
+3. Find neighboring elements or obtain a range according to that order.
 
-`NavigableSet<E>` mô tả hợp đồng đáp ứng các khả năng này. `TreeSet<E>` là một lớp cài đặt cụ thể. Cách khai báo thường gặp là:
+`NavigableSet<E>` defines the contract providing these capabilities. `TreeSet<E>` is a concrete implementation class. A common declaration is:
 
 ```java
 NavigableSet<Integer> prices = new TreeSet<>();
 ```
 
-Đây là khai báo minh họa, cần đặt trong phương thức và import `java.util.NavigableSet`, `java.util.TreeSet`. Người gọi làm việc với khả năng điều hướng của giao diện; đối tượng `TreeSet` chịu trách nhiệm lưu và tổ chức dữ liệu.
+This is an illustrative declaration; it belongs inside a method and requires importing `java.util.NavigableSet` and `java.util.TreeSet`. Callers work with the navigation capabilities of the interface; the `TreeSet` instance handles storing and organizing the data.
 
-Bài này giải thích quan hệ **hợp đồng → cách cài đặt → quy tắc so sánh → hành vi quan sát được → cách chọn dùng**. Các API được dùng vẫn áp dụng trong Java hiện đại; ví dụ dùng cú pháp Java 17 trở lên.
+This lesson explains the relationship **contract → implementation → comparison rule → observable behavior → selection criteria**. The APIs used still apply in modern Java; examples use Java 17+ syntax.
 
-## 2. Giao diện quy định điều gì, lớp quyết định điều gì?
+## 2. What Does the Interface Specify, and What Does the Class Decide?
 
-Có thể nhìn quan hệ khả năng theo sơ đồ rút gọn:
+You can view the capability hierarchy in a simplified diagram:
 
 ```text
 Set
   -> SortedSet
       -> NavigableSet
-          <- được cài đặt bởi TreeSet
+          <- implemented by TreeSet
 ```
 
-- `Set`: mô hình tập hợp.
-- `SortedSet`: thêm thứ tự cho phần tử.
-- `NavigableSet`: thêm tìm lân cận, duyệt đảo chiều và lấy khoảng với biên rõ ràng.
-- `TreeSet`: cung cấp cách lưu dữ liệu để thực hiện các thao tác ấy.
+- `Set`: the set model.
+- `SortedSet`: adds ordering to elements.
+- `NavigableSet`: adds neighbor lookups, reverse iteration, and range extraction with explicit bounds.
+- `TreeSet`: provides the data storage mechanism to perform those operations.
 
-Giao diện `NavigableSet` không yêu cầu mọi lớp cài đặt phải dùng cùng thuật toán hoặc có cùng đặc tính đồng thời. Khi cần biết chi phí thao tác, cách nhận diện trùng và điều kiện sử dụng an toàn, phải xem lớp thực tế đang được khởi tạo.
+The `NavigableSet` interface does not require every implementation class to use the same algorithm or have the same concurrency characteristics. When you need to know operation costs, duplicate detection rules, and safe usage conditions, inspect the concrete class being instantiated.
 
-Theo tài liệu [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html), lớp này dựa trên `TreeMap`, dùng thứ tự tự nhiên hoặc `Comparator` được cung cấp, và bảo đảm O(log n) cho `add`, `remove`, `contains`.
+According to the [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) documentation, this class is backed by `TreeMap`, uses natural ordering or a supplied `Comparator`, and guarantees O(log n) for `add`, `remove`, and `contains`.
 
-## 3. Vì sao cấu trúc cây giúp tìm theo thứ tự?
+## 3. Why Does a Tree Structure Help Order-Based Lookups?
 
-Mô hình giải thích đơn giản là mỗi lần so sánh với một giá trị trong cây, phép tìm quyết định đi về phía trước hay phía sau trong thứ tự. Không phải duyệt mọi phần tử để biết giá trị cần tìm nằm phía nào.
+A simple mental model is that on each comparison against a value in the tree, the search decides whether to go before or after in the order. It does not scan every element to know which side the target lies on.
 
-`TreeMap`, nền tảng của `TreeSet`, dùng cây đỏ đen, một dạng cây tìm kiếm tự cân bằng. Cân bằng giúp tránh tình huống cây liên tục lệch thành một chuỗi dài khi dữ liệu được chèn theo thứ tự. Xem mô tả cài đặt của [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+`TreeMap`, the foundation of `TreeSet`, uses a red-black tree, a kind of self-balancing search tree. Balancing prevents the tree from degenerating into a long chain when data is inserted in sorted order. See the implementation description of [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Hình dưới chỉ minh họa quan hệ thứ tự, không mô tả chính xác hình dạng hay màu nút mà một phiên bản JDK sẽ tạo:
+The diagram below only illustrates ordering relationships, not the exact shape or node colors a given JDK version will produce:
 
 ```text
         30
@@ -56,55 +56,55 @@ Hình dưới chỉ minh họa quan hệ thứ tự, không mô tả chính xác
    10
 ```
 
-Với ví dụ này, tìm 25 sẽ đi về phía nhỏ hơn 30 rồi lớn hơn 20. Dù 25 không tồn tại, quá trình tìm vẫn có đủ thông tin để xác định hai ứng viên lân cận là 20 và 30.
+In this example, searching for 25 goes toward the side smaller than 30, then toward the side larger than 20. Even though 25 does not exist, the search process has enough information to identify the two neighboring candidates 20 and 30.
 
-Không nên viết mã phụ thuộc vào nút gốc cụ thể, thứ tự xoay cây hoặc màu của một phần tử. Chương trình cần dựa trên hợp đồng thứ tự và kết quả truy vấn, còn việc tổ chức cây là trách nhiệm của lớp cài đặt.
+Do not write code depending on a specific root node, tree rotation order, or node color. Programs should rely on the ordering contract and query results, leaving tree organization to the implementation class.
 
-## 4. Hai cách xác định thứ tự
+## 4. Two Ways to Define Order
 
-### Thứ tự tự nhiên
+### Natural ordering
 
-`new TreeSet<Integer>()` dùng thứ tự tự nhiên của `Integer`: số nhỏ đứng trước số lớn. Các phần tử phải hỗ trợ so sánh phù hợp.
+`new TreeSet<Integer>()` uses `Integer`'s natural ordering: smaller numbers precede larger ones. Elements must support appropriate comparison.
 
-Với kiểu tự định nghĩa, nếu không có thứ tự tự nhiên phù hợp, hãy cung cấp comparator thay vì giả định Java biết sắp đối tượng theo trường nào.
+For custom types, if no suitable natural ordering exists, supply a comparator instead of assuming Java knows which fields to sort by.
 
-### Comparator được cung cấp
+### Supplied Comparator
 
-Có thể tạo tập hợp số nguyên giảm dần bằng:
+You can create a descending set of integers with:
 
 ```java
 NavigableSet<Integer> descending =
         new TreeSet<>(Comparator.reverseOrder());
 ```
 
-Đoạn minh họa này cần thêm import `java.util.Comparator`. Khi ấy số 40 đứng trước số 30. `first()` trả phần tử đứng đầu theo comparator, không nhất thiết là số nhỏ nhất theo số học.
+This illustrative snippet requires importing `java.util.Comparator`. Then 40 precedes 30. `first()` returns the element standing first by the comparator, not necessarily the arithmetically smallest number.
 
-Với đối tượng, comparator cần thể hiện thứ tự nghiệp vụ. Chẳng hạn xếp công việc theo mức ưu tiên rồi theo mã. Dùng `Comparator.comparingInt` và `thenComparing` giúp diễn đạt từng tiêu chí thay vì tự trừ hai số có nguy cơ tràn.
+For objects, the comparator should express business order. For instance, sorting tasks by priority and then by ID. Using `Comparator.comparingInt` and `thenComparing` expresses each criterion cleanly instead of subtracting two numbers at risk of overflow.
 
-Comparator phải nhất quán: quan hệ trước/sau/bằng cần đáp ứng hợp đồng so sánh. Thứ tự nhất quán với `equals` nghĩa là so sánh trả 0 đúng khi hai phần tử bằng nhau theo `equals`. Xem [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+A comparator must be consistent: before/after/equal relationships must satisfy the comparison contract. An ordering consistent with `equals` means comparison returns 0 if and only if two elements are equal by `equals`. See [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
 
-## 5. TreeSet nhận diện trùng bằng phép so sánh
+## 5. TreeSet Detects Duplicates Using Comparison
 
-Điều rất dễ bỏ sót: `TreeSet` dùng `compareTo` hoặc `Comparator.compare` để quyết định hai phần tử có được coi là cùng một phần tử của tập hợp hay không.
+An easily overlooked point: `TreeSet` uses `compareTo` or `Comparator.compare` to decide whether two elements are considered the same set element.
 
-- Kết quả nhỏ hơn 0: phần tử thứ nhất đứng trước.
-- Kết quả lớn hơn 0: phần tử thứ nhất đứng sau.
-- Kết quả bằng 0: hai phần tử được coi là tương đương trong `TreeSet`.
+- Result less than 0: first element comes before.
+- Result greater than 0: first element comes after.
+- Result equal to 0: the two elements are considered equivalent in `TreeSet`.
 
-Vì vậy một comparator chỉ so sánh độ ưu tiên sẽ coi hai công việc khác mã nhưng cùng độ ưu tiên là trùng. Lần thêm thứ hai trả `false`; tập hợp không giữ cả hai và không dùng thao tác đó để thay thế đối tượng trước.
+Therefore, a comparator that compares only priority will treat two tasks with different IDs but the same priority as duplicates. The second `add` returns `false`; the set does not keep both and does not use that call to replace the earlier object.
 
-Đó có thể là lỗi mô hình dữ liệu. Nếu cần giữ các công việc khác nhau, phải thiết kế thứ tự và sự bằng nhau phù hợp, hoặc dùng cấu trúc có thể biểu diễn nhiều công việc trong cùng một nhóm ưu tiên.
+That can be a data-modeling bug. If distinct tasks must be preserved, you must design ordering and equality appropriately, or use a structure able to represent multiple tasks within the same priority group.
 
-Tài liệu [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) nhấn mạnh rằng thứ tự cần nhất quán với `equals` để tuân thủ đầy đủ hợp đồng của `Set`. Không thể giả định chỉ sửa `hashCode` sẽ làm hai phần tử có kết quả so sánh 0 cùng tồn tại trong cây.
+The [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) documentation emphasizes that ordering should be consistent with `equals` to fully obey the `Set` contract. You cannot assume that merely overriding `hashCode` will allow two elements comparing to 0 to coexist in the tree.
 
-## 6. Chương trình Java: quan sát hợp đồng qua TreeSet
+## 6. Java Program: Observing Contracts Through TreeSet
 
-Chương trình sau có hai phần độc lập:
+The program below has two independent parts:
 
-- Các mức giá là `Integer`, dùng thứ tự tự nhiên.
-- Các công việc là `record Task`, có cả độ ưu tiên và mã tham gia định nghĩa giá trị.
+- Price tiers are `Integer`, using natural order.
+- Tasks are `record Task`, with both priority and ID participating in value definition.
 
-Lưu tệp `TreeSetNavigableDemo.java`:
+Save file `TreeSetNavigableDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -159,7 +159,7 @@ public class TreeSetNavigableDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 TreeSetNavigableDemo.java
@@ -188,66 +188,66 @@ task.ids=[A, B, C]
 task.duplicate=false
 ```
 
-Tự đối chiếu:
+Self-check:
 
-1. Thứ tự duyệt khác thứ tự thêm ban đầu vì cây duy trì thứ tự so sánh.
-2. Không có đúng giá trị 25, nhưng vẫn tìm được mức ngay dưới và ngay trên nó.
-3. `subSet` lấy 20 và 30 vì bao gồm 20, loại 40.
-4. `pollFirst` vừa trả về 10 vừa xóa 10; các truy vấn `floor/ceiling` trước đó không xóa dữ liệu.
-5. Comparator chỉ theo ưu tiên làm mất khả năng giữ cả A và B.
-6. Comparator theo ưu tiên rồi mã giữ được A và B, đồng thời coi hai `Task(1, "A")` là trùng. Với các mã khác null trong ví dụ, thứ tự này phù hợp với sự bằng nhau của record hai thành phần.
+1. Traversal order differs from initial insertion order because the tree maintains comparison order.
+2. Value 25 is absent, yet the tiers immediately below and above it are still found.
+3. `subSet` includes 20 and 30 because 20 is inclusive and 40 is exclusive.
+4. `pollFirst` both returns 10 and removes 10; the earlier `floor/ceiling` queries did not remove data.
+5. The priority-only comparator loses the ability to keep both A and B.
+6. The comparator by priority then ID keeps A and B while treating two `Task(1, "A")` instances as duplicates. With non-null IDs in the example, this order matches the two-component record equality.
 
-## 7. Những hành vi cần biết khi dùng thực tế
+## 7. Behaviors You Need to Know in Practical Use
 
-### Truy vấn lân cận có thể không có kết quả
+### Neighbor queries may have no result
 
-`lower`, `floor`, `ceiling`, `higher` trả `null` khi không có phần tử thỏa điều kiện. `pollFirst/pollLast` cũng trả `null` khi rỗng. Trong khi đó, `first/last` ném `NoSuchElementException` khi tập hợp rỗng. Xem [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
+`lower`, `floor`, `ceiling`, and `higher` return `null` when no element satisfies the condition. `pollFirst/pollLast` also return `null` when empty. Meanwhile, `first/last` throw `NoSuchElementException` on an empty set. See [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
 
-Nếu dùng số nguyên, nhận kết quả điều hướng bằng `Integer` rồi kiểm tra trước khi chuyển sang `int`. Tự mở hộp `null` không tạo ra giá trị mặc định.
+If using integers, capture navigation results in `Integer` and check before converting to `int`. Unboxing `null` does not produce a default value.
 
-### Quy tắc null phụ thuộc thứ tự
+### Null rules depend on ordering
 
-`TreeSet` với thứ tự tự nhiên không chấp nhận `null`. Một comparator được thiết kế cho null có thể cho phép nó, nhưng khi ấy kết quả null từ phương thức điều hướng dễ gây mơ hồ.
+`TreeSet` with natural ordering does not accept `null`. A comparator designed for null might permit it, though then a null return from a navigation method becomes ambiguous.
 
-Với tập hợp dùng để tra cứu lân cận, thường nên quy định phần tử khác null để việc không có kết quả được diễn đạt rõ. Không khái quát rằng mọi constructor và mọi comparator của `TreeSet` đều có cùng cách xử lý null.
+For sets used for neighbor lookups, it is usually best to require non-null elements so "no result" is expressed unambiguously. Do not generalize that every `TreeSet` constructor and comparator handles null the same way.
 
-### Thay đổi trường dùng để so sánh có thể phá giả định của cây
+### Mutating fields used in comparison can break tree invariants
 
-Nếu một công việc đang nằm trong cây rồi độ ưu tiên của chính đối tượng ấy bị sửa, cây không tự nhận thông báo để di chuyển nó đến vị trí mới.
+If a task is already inside the tree and that object's priority is mutated, the tree is not notified to move it to a new position.
 
-Trong chương trình, record giữ các thành phần bất biến nên tránh được kiểu sửa trực tiếp đó. Với lớp có thể thay đổi, hãy xóa đối tượng khỏi cây trước khi đổi khóa so sánh rồi thêm lại. Việc thay đổi comparator theo trạng thái bên ngoài cũng có thể gây vấn đề tương tự: cùng hai phần tử không nên hôm nay so sánh theo một cách, ngày mai tự đổi sang cách khác trong cùng tập hợp.
+In the program, the record keeps its components immutable, avoiding that direct-mutation hazard. For mutable classes, remove the object from the tree before changing its comparison key and re-add it afterward. Changing a comparator based on external state can cause similar problems: the same two elements must not compare one way today and another way tomorrow within the same set.
 
-### Khung nhìn không phải bản sao
+### Views are not copies
 
-`subSet`, `headSet`, `tailSet` và `descendingSet` tạo khung nhìn liên kết với dữ liệu gốc. Xóa phần tử qua khung nhìn có thể xóa ở gốc; thêm qua khung nhìn có giới hạn phải nằm trong khoảng cho phép.
+`subSet`, `headSet`, `tailSet`, and `descendingSet` create views linked to the backing data. Removing elements via a view can remove from the backing set; adding via a bounded view must stay within the permitted range.
 
-Khi cần một tập hợp riêng, tạo bản sao cấu trúc có chủ đích. Nếu thứ tự tùy chỉnh quan trọng, bảo đảm bản sao dùng đúng comparator; đừng bỏ qua kiểu nguồn và constructor đang được chọn.
+When an independent set is needed, make an intentional structural copy. If custom ordering matters, ensure the copy uses the right comparator; do not overlook the source type and constructor being selected.
 
-## 8. Đặc tính hiệu năng và phạm vi phù hợp
+## 8. Performance Characteristics and Suitable Scope
 
-Với n phần tử, bảo đảm O(log n) cho thêm/xóa/kiểm tra tồn tại của `TreeSet` dựa trên cách tổ chức cây và các phép so sánh. Nếu comparator tự làm công việc tốn kém, chi phí thực tế còn chịu ảnh hưởng của chính comparator. O(log n) không có nghĩa số mili giây cố định.
+For n elements, `TreeSet`'s O(log n) guarantee for add/remove/contains rests on its tree organization and comparisons. If the comparator itself performs expensive work, real-world cost also reflects the comparator. O(log n) does not mean a fixed number of milliseconds.
 
-Duyệt và xuất toàn bộ tập hợp vẫn cần xử lý từng phần tử. Không thể in n phần tử trong thời gian hằng số chỉ vì chúng nằm trong cây. Cũng không có truy cập `get(index)` trên giao diện này như danh sách.
+Iterating and printing the entire set still requires processing each element. You cannot print n elements in constant time just because they sit in a tree. Nor is there `get(index)` access on this interface like a list.
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- Duy trì các mức giá duy nhất và tìm mức vừa dưới/vừa trên ngân sách.
-- Duyệt các khóa được sắp xếp trong khi vẫn thường xuyên thêm/xóa.
-- Làm việc với cửa sổ giá trị theo biên.
-- Giữ các đối tượng có thứ tự và quy tắc nhận diện trùng được thiết kế rõ.
+- Maintaining unique price tiers and finding tiers just below/above a budget.
+- Iterating sorted keys while frequently adding/removing.
+- Working with value windows defined by bounds.
+- Holding objects with well-designed ordering and duplicate-detection rules.
 
-Nếu chỉ cần kiểm tra tồn tại và không cần thứ tự, xem xét `HashSet`. Nếu phải giữ thứ tự thêm, xem xét `LinkedHashSet`. Nếu nhiều phần tử khác nhau có thể cùng giá trị khóa, cần thiết kế giữ nhóm hoặc số lần xuất hiện phù hợp.
+If you only need existence checks without order, consider `HashSet`. If insertion order must be preserved, consider `LinkedHashSet`. If multiple distinct elements can share the same key value, design an appropriate grouping or occurrence-counting model.
 
-`TreeSet` không tự đồng bộ. Nếu nhiều luồng cùng truy cập và có luồng sửa dữ liệu, cần thiết kế cơ chế đồng bộ hoặc chọn cách cài đặt phục vụ đồng thời phù hợp. Một khung nhìn lấy từ cây cũng không tự biến dữ liệu ấy thành an toàn giữa các luồng.
+`TreeSet` is not automatically synchronized. If multiple threads access it concurrently and any thread mutates data, design a synchronization mechanism or choose a suitable concurrent implementation. Obtaining a view from the tree does not automatically make that data thread-safe either.
 
-## 9. Bài tập kiểm tra cách hiểu
+## 9. Comprehension Check Exercises
 
-1. Vì sao khai báo biến kiểu `NavigableSet<Integer>` vẫn dùng được đối tượng tạo bằng `new TreeSet<>()`?
-2. Với tập hợp `[10, 20, 30]`, `floor(25)` và `ceiling(25)` là gì? Có phần tử nào bị xóa không?
-3. Hai công việc khác mã nhưng cùng ưu tiên sẽ ra sao nếu comparator chỉ xét ưu tiên?
-4. Nếu cần giữ cả hai, ngoài việc “sắp cho đẹp”, comparator còn phải phù hợp với điều gì?
-5. Vì sao một lớp có trường ưu tiên thay đổi được cần thận trọng hơn record trong ví dụ?
+1. Why can a variable declared as `NavigableSet<Integer>` use an object created with `new TreeSet<>()`?
+2. With `[10, 20, 30]`, what are `floor(25)` and `ceiling(25)`? Are any elements removed?
+3. What happens to two tasks with different IDs but equal priority if the comparator only checks priority?
+4. If both must be kept, besides "sorting nicely", what else must the comparator align with?
+5. Why does a class with a mutable priority field require more caution than the record in the example?
 
-Định hướng: (1) lớp thực hiện hợp đồng giao diện; (2) 20 và 30, không xóa; (3) lần thêm sau bị coi là trùng; (4) quy tắc nhận diện phần tử và sự bằng nhau của dữ liệu; (5) thay đổi khóa so sánh khi đang nằm trong cây có thể khiến vị trí lưu không còn phù hợp.
+Guide: (1) the class implements the interface contract; (2) 20 and 30, nothing removed; (3) the second addition is treated as a duplicate; (4) element identity rules and data equality; (5) mutating the comparison key while inside the tree can leave its stored position inconsistent.
 
-Khi chọn `TreeSet`, hãy xác định rõ thứ tự đang dùng, khi nào hai phần tử được coi là trùng, và ai được phép thay đổi dữ liệu. Đó là nền tảng để các phương thức của `NavigableSet` cho kết quả đúng với yêu cầu.
+When choosing `TreeSet`, clearly define the ordering in use, when two elements are considered duplicates, and who is allowed to mutate data. That is the foundation for `NavigableSet` methods to produce results matching requirements.

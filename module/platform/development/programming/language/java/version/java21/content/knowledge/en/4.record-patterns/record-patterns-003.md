@@ -1,14 +1,14 @@
-# So sánh type pattern với record pattern trên cùng một record
+# Comparing Type Patterns and Record Patterns on the Same Record
 
-Trong Java 21, cả type pattern và record pattern đều có thể kiểm tra một đối tượng có thuộc kiểu record hay không. Điểm khác nhau nằm ở dữ liệu được ràng buộc sau khi khớp: type pattern giữ tham chiếu đến toàn bộ đối tượng, còn record pattern phân rã record thành các component để chương trình sử dụng trực tiếp.
+In Java 21, both type patterns and record patterns can test whether an object belongs to a record type. The difference lies in the data bound after matching: a type pattern keeps a reference to the entire object, whereas a record pattern deconstructs the record into its components for direct use by the program.
 
-Ví dụ xuyên suốt bài dùng cùng một kiểu:
+The examples throughout this article use the same type:
 
 ~~~java
 record Point(int x, int y) {}
 ~~~
 
-Với một giá trị có kiểu khai báo rộng như Object, hai cách viết sau đều nhận diện một Point:
+Given a value with a broad declared type such as Object, both of the following forms recognize a Point:
 
 ~~~java
 if (value instanceof Point point) {
@@ -20,11 +20,11 @@ if (value instanceof Point(int x, int y)) {
 }
 ~~~
 
-Điều kiện đầu tiên tạo biến point chứa tham chiếu đến record. Điều kiện thứ hai kiểm tra kiểu record rồi lấy hai component theo thứ tự khai báo, tạo các biến x và y.
+The first condition creates the variable point holding a reference to the record. The second condition checks the record type, then extracts the two components in declaration order, creating the variables x and y.
 
-## 1. Type pattern: kiểm tra kiểu và giữ toàn bộ đối tượng
+## 1. Type pattern: check the type and keep the whole object
 
-Type pattern kết hợp phép kiểm tra kiểu với việc khai báo một biến có kiểu tương ứng. Khi biểu thức bên trái instanceof khớp với kiểu được chỉ định, biến pattern được gán đối tượng đó và có thể dùng trong phạm vi mà trình biên dịch xác định là an toàn.
+A type pattern combines a type test with the declaration of a variable of the corresponding type. When the expression on the left-hand side of instanceof matches the specified type, the pattern variable is assigned that object and can be used within the scope determined to be safe by the compiler.
 
 ~~~java
 record Point(int x, int y) {}
@@ -38,18 +38,18 @@ static void printPoint(Object value) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- value instanceof Point kiểm tra đối tượng có phải là một Point hay không.
-- point là biến pattern, có kiểu Point và tham chiếu đến chính đối tượng đã khớp.
-- Chương trình gọi point.x() và point.y() khi cần đọc component.
-- Có thể tiếp tục gọi các phương thức khác của record hoặc truyền toàn bộ point cho một phương thức khác.
+- value instanceof Point checks whether the object is a Point.
+- point is the pattern variable, with type Point, referencing the matched object itself.
+- The program calls point.x() and point.y() when it needs to read the components.
+- You can continue calling other methods on the record or pass the entire point to another method.
 
-Type pattern phù hợp khi xử lý cần giữ đối tượng như một đơn vị: truyền record cho tầng khác, gọi nhiều phương thức, hoặc dùng đối tượng trong một biểu thức phức tạp hơn.
+A type pattern fits when processing needs to keep the object as a single unit: passing the record to another layer, calling multiple methods, or using the object in a more complex expression.
 
-## 2. Record pattern: kiểm tra kiểu và phân rã component
+## 2. Record pattern: check the type and deconstruct components
 
-Record pattern cũng kiểm tra kiểu record, nhưng đồng thời khớp các component với những pattern được viết bên trong dấu ngoặc. Các biến component nhận giá trị tương ứng và có kiểu theo khai báo component hoặc theo kiểu suy luận nếu dùng var.
+A record pattern also tests the record type, but simultaneously matches its components against the patterns written inside parentheses. The component variables receive the corresponding values and have either the declared component type or the inferred type when var is used.
 
 ~~~java
 record Point(int x, int y) {}
@@ -63,29 +63,29 @@ static void printPoint(Object value) {
 }
 ~~~
 
-Trong pattern Point(int x, int y):
+In the pattern Point(int x, int y):
 
-1. Point xác định kiểu record cần khớp.
-2. int x khớp component thứ nhất và tạo biến x.
-3. int y khớp component thứ hai và tạo biến y.
-4. Cả record pattern chỉ khớp khi đối tượng là Point và các component pattern bên trong đều khớp.
+1. Point identifies the record type to match.
+2. int x matches the first component and creates the variable x.
+3. int y matches the second component and creates the variable y.
+4. The entire record pattern matches only when the object is a Point and all inner component patterns match.
 
-Record pattern đọc component thông qua accessor tương ứng của record. Với Point, các giá trị được lấy qua x() và y(), nhưng phần gọi accessor được thể hiện ngay trong pattern nên mã xử lý không cần viết lặp lại các lời gọi đó.
+A record pattern reads components through the record's corresponding accessors. For Point, the values are obtained via x() and y(), but the accessor calls are expressed directly in the pattern so the processing code does not need to repeat those calls.
 
-Nếu muốn để trình biên dịch suy luận kiểu component, có thể viết:
+If you want the compiler to infer the component types, you can write:
 
 ~~~java
 if (value instanceof Point(var x, var y)) {
-    // x và y đều có kiểu int
+    // x and y both have type int
     System.out.println(x + y);
 }
 ~~~
 
-Record pattern không tạo ra một bản sao Point; nó ràng buộc các biến với giá trị component của đối tượng đã khớp. Nếu phần xử lý cần chính tham chiếu đến record, type pattern thường diễn đạt ý định trực tiếp hơn.
+A record pattern does not create a copy of Point; it binds variables to the component values of the matched object. If your processing needs a reference to the record itself, a type pattern usually expresses that intent more directly.
 
-## 3. Đặt hai pattern cạnh nhau trên cùng dữ liệu
+## 3. Placing both patterns side by side on the same data
 
-Chương trình sau chạy cả hai cách trên cùng một giá trị Point, giúp thấy rõ biến nào được tạo ra và dữ liệu nào có thể truy cập:
+The following program runs both approaches on the same Point value, making it clear which variables are created and which data can be accessed:
 
 ~~~java
 public class PatternComparison {
@@ -113,36 +113,36 @@ public class PatternComparison {
 }
 ~~~
 
-Biên dịch bằng JDK có hỗ trợ Java 21:
+Compile with a JDK that supports Java 21:
 
 ~~~shell
 javac --release 21 PatternComparison.java
 java PatternComparison
 ~~~
 
-Với new Point(3, 4), cả hai điều kiện đều khớp. Type pattern cung cấp point, còn record pattern cung cấp x và y. Với chuỗi hoặc null, cả hai điều kiện đều không khớp và phần thân tương ứng không chạy.
+With new Point(3, 4), both conditions match. The type pattern provides point, while the record pattern provides x and y. With a string or null, neither condition matches and the corresponding bodies do not run.
 
-| Tiêu chí | Type pattern Point point | Record pattern Point(int x, int y) |
+| Criterion | Type pattern Point point | Record pattern Point(int x, int y) |
 |---|---|---|
-| Mục đích | Kiểm tra kiểu và ràng buộc toàn bộ đối tượng | Kiểm tra kiểu và phân rã component |
-| Biến được tạo | Một biến point kiểu Point | Các biến component x, y |
-| Đọc component | Gọi point.x(), point.y() khi cần | Giá trị component được ràng buộc ngay trong pattern |
-| Giữ tham chiếu record | Có, qua point | Không tạo biến đại diện cho toàn bộ record |
-| Pattern lồng nhau | Cần truy cập component rồi kiểm tra tiếp | Có thể viết trực tiếp pattern cho record lồng nhau |
-| Phù hợp khi | Cần dùng đối tượng như một đơn vị | Chủ yếu cần các giá trị component để xử lý |
+| Purpose | Check the type and bind the entire object | Check the type and deconstruct components |
+| Variables created | One variable point of type Point | Component variables x, y |
+| Reading components | Call point.x(), point.y() as needed | Component values are bound directly in the pattern |
+| Keeping record reference | Yes, via point | No variable representing the whole record is created |
+| Nested patterns | Need to access component and then check further | Can write patterns directly for nested records |
+| Best suited when | You need to use the object as a single unit | You mainly need the component values for processing |
 
-Hai cách không loại trừ nhau trong toàn bộ chương trình. Chọn pattern theo dữ liệu mà phần xử lý cần sử dụng.
+The two approaches are not mutually exclusive across a program. Choose the pattern according to the data the processing block needs to use.
 
-## 4. Phân rã record lồng nhau
+## 4. Deconstructing nested records
 
-Khác biệt trở nên rõ hơn khi một record chứa một record khác. Với type pattern, chương trình lấy component lồng nhau rồi tiếp tục kiểm tra kiểu. Với record pattern, có thể mô tả toàn bộ cấu trúc cần khớp trong một pattern.
+The difference becomes clearer when one record contains another record. With a type pattern, the program retrieves the nested component and then continues type checking. With a record pattern, you can describe the entire structure to match in one pattern.
 
 ~~~java
 record Address(String city, String country) {}
 record Customer(String name, Address address) {}
 
 static void printCustomer(Object value) {
-    // Type pattern: giữ Customer, sau đó truy cập Address.
+    // Type pattern: keep Customer, then access Address.
     if (value instanceof Customer customer
             && customer.address() instanceof Address address) {
         System.out.println(customer.name());
@@ -150,7 +150,7 @@ static void printCustomer(Object value) {
         System.out.println(address.country());
     }
 
-    // Record pattern: phân rã Customer và Address ngay trong điều kiện.
+    // Record pattern: deconstruct Customer and Address directly in the condition.
     if (value instanceof Customer(
             String name,
             Address(String city, String country))) {
@@ -161,24 +161,24 @@ static void printCustomer(Object value) {
 }
 ~~~
 
-Pattern lồng nhau thể hiện rõ cấu trúc dữ liệu mà nhánh xử lý yêu cầu. Trình biên dịch kiểm tra kiểu record và số lượng component theo khai báo của từng record. Mỗi component pattern tiếp tục phải khớp với giá trị component tương ứng.
+A nested pattern clearly expresses the data structure required by the processing branch. The compiler validates the record types and component counts against each record declaration. Each component pattern must continue to match its corresponding component value.
 
-Nếu cần cả tham chiếu Customer lẫn các giá trị lồng nhau, có thể dùng type pattern cho Customer, sau đó dùng record pattern ở biểu thức kiểm tra component:
+If you need both the Customer reference and the nested values, you can use a type pattern for Customer, then use a record pattern in the component check expression:
 
 ~~~java
 if (value instanceof Customer customer
         && customer.address() instanceof Address(String city, String country)) {
-    // Dùng customer cho toàn bộ đối tượng,
-    // đồng thời dùng city và country đã được phân rã.
+    // Use customer for the whole object,
+    // while using the deconstructed city and country.
     System.out.println(customer.name() + " lives in " + city + ", " + country);
 }
 ~~~
 
-## 5. Phạm vi biến pattern
+## 5. Pattern variable scope
 
-Biến được khai báo trong type pattern và record pattern đều tuân theo flow scoping: biến chỉ dùng được tại những vị trí mà luồng thực thi bảo đảm pattern đã khớp.
+Variables declared in both type patterns and record patterns follow flow scoping: a variable can only be used at locations where control flow guarantees the pattern has matched.
 
-Ví dụ với type pattern:
+Example with a type pattern:
 
 ~~~java
 if (value instanceof Point point && point.x() > 0) {
@@ -186,9 +186,9 @@ if (value instanceof Point point && point.x() > 0) {
 }
 ~~~
 
-Vế bên phải của && chỉ được đánh giá khi vế trái đúng, vì vậy point đã được khởi tạo và có thể sử dụng ở đó. Trong thân if, biến cũng còn trong phạm vi hợp lệ.
+The right-hand side of && is evaluated only when the left-hand side is true, so point is initialized and usable there. Inside the if body, the variable also remains in valid scope.
 
-Record pattern hoạt động tương tự:
+A record pattern works the same way:
 
 ~~~java
 if (value instanceof Point(int x, int y) && x < y) {
@@ -196,9 +196,9 @@ if (value instanceof Point(int x, int y) && x < y) {
 }
 ~~~
 
-Các biến x và y chỉ khả dụng sau khi record pattern khớp. Không thể sử dụng chúng sau một điều kiện có thể kết thúc mà không xác lập việc khớp pattern.
+The variables x and y are available only after the record pattern matches. They cannot be used after a condition that could complete without establishing that the pattern matched.
 
-Có thể dùng dạng phủ định với lệnh thoát sớm:
+You can use a negated form with an early exit:
 
 ~~~java
 if (!(value instanceof Point(int x, int y))) {
@@ -208,20 +208,20 @@ if (!(value instanceof Point(int x, int y))) {
 System.out.println(x + y);
 ~~~
 
-Sau câu lệnh if, luồng thực thi chỉ tiếp tục khi pattern đã khớp, nên x và y có thể được sử dụng.
+After the if statement, control flow continues only when the pattern has matched, so x and y can be used.
 
-## 6. Những điểm cần kiểm tra khi dùng record pattern
+## 6. Things to check when using record patterns
 
-- **Đúng kiểu record:** record pattern chỉ áp dụng cho record type đã khai báo; nó không phải cơ chế khớp cấu trúc cho mọi class có các accessor giống nhau.
-- **Đúng thứ tự component:** các pattern bên trong tương ứng với component theo thứ tự khai báo trong record. Cần xem khai báo record khi đọc một pattern dài.
-- **Đủ component:** pattern phải thể hiện số component tương ứng với record type. Khi không cần đặt kiểu tường minh cho component, dùng var để mã gọn hơn.
-- **Giá trị null:** biểu thức instanceof không khớp với null. Do đó, cả value instanceof Point point và value instanceof Point(int x, int y) đều bỏ qua nhánh khi value là null.
-- **Accessor của record:** việc phân rã lấy giá trị thông qua accessor của component. Nếu record khai báo accessor tùy chỉnh, accessor đó vẫn là mã được gọi khi component được đọc; nên giữ accessor đơn giản và ổn định.
-- **Không nhầm phân rã với sao chép:** các biến component nhận giá trị do accessor trả về; record pattern không tạo một record mới và cũng không thay đổi đối tượng ban đầu.
+- **Valid record type:** a record pattern applies only to a declared record type; it is not a structural matching mechanism for arbitrary classes that happen to have similar accessors.
+- **Correct component order:** inner patterns correspond to components in their declaration order in the record. Check the record declaration when reading a long pattern.
+- **Complete component list:** the pattern must reflect the number of components matching the record type. When explicit types are not needed for components, use var to keep the code concise.
+- **Null values:** an instanceof expression does not match null. Therefore, both value instanceof Point point and value instanceof Point(int x, int y) skip the branch when value is null.
+- **Record accessors:** deconstruction retrieves values through the component accessors. If a record declares a custom accessor, that accessor is still the code invoked when the component is read; keep accessors simple and stable.
+- **Do not confuse deconstruction with copying:** component variables receive the values returned by the accessors; a record pattern neither creates a new record nor mutates the original object.
 
-## 7. Record pattern trong switch
+## 7. Record patterns in switch
 
-Java 21 cũng hỗ trợ record pattern trong pattern matching for switch. Điều này hữu ích khi cần chọn nhánh theo cấu trúc record và xử lý component ngay trong nhánh:
+Java 21 also supports record patterns in pattern matching for switch. This is useful when selecting a branch based on record structure and processing components directly inside the branch:
 
 ~~~java
 static String describe(Object value) {
@@ -233,7 +233,7 @@ static String describe(Object value) {
 }
 ~~~
 
-Nếu nhánh chỉ cần toàn bộ record, có thể dùng type pattern:
+If a branch only needs the whole record, you can use a type pattern:
 
 ~~~java
 static String describePoint(Object value) {
@@ -245,17 +245,17 @@ static String describePoint(Object value) {
 }
 ~~~
 
-Hai ví dụ là hai cách viết độc lập. Trong cùng một switch, không thể đặt một type pattern bao quát mọi Point trước một record pattern cũng khớp mọi Point, vì nhánh sau sẽ bị nhánh trước chi phối (dominated). Hãy sắp xếp các pattern theo mức độ cụ thể và bảo đảm mỗi nhánh còn có thể được tiếp cận.
+The two examples are two independent ways of writing it. Within the same switch, you cannot place a type pattern covering every Point before a record pattern that also matches every Point, because the later branch will be dominated by the earlier branch. Order patterns by specificity and ensure each branch remains reachable.
 
-## 8. Chọn pattern phù hợp
+## 8. Choosing the right pattern
 
-| Nhu cầu xử lý | Cách viết nên chọn |
+| Processing Need | Preferred Syntax |
 |---|---|
-| Chỉ cần xác nhận giá trị là Point và giữ đối tượng | value instanceof Point point |
-| Cần hai tọa độ để tính toán hoặc so sánh | value instanceof Point(int x, int y) |
-| Cần gọi nhiều phương thức hoặc truyền toàn bộ record đi nơi khác | Type pattern |
-| Cần kiểm tra cấu trúc record lồng nhau | Record pattern lồng nhau |
-| Cần giữ record cha đồng thời lấy component của record con | Kết hợp type pattern và record pattern |
-| Cần phân nhánh theo component trong switch | Record pattern trong case |
+| Only need to confirm the value is a Point and keep the object | value instanceof Point point |
+| Need the two coordinates for calculation or comparison | value instanceof Point(int x, int y) |
+| Need to call multiple methods or pass the whole record elsewhere | Type pattern |
+| Need to check a nested record structure | Nested record pattern |
+| Need to keep the parent record while extracting child record components | Combine type pattern and record pattern |
+| Need to branch by components in a switch | Record pattern in case |
 
-Type pattern tập trung vào danh tính kiểu và tham chiếu đến đối tượng. Record pattern bổ sung khả năng phân rã dữ liệu theo cấu trúc record. Khi hiểu rõ biến nào được tạo ra và component nào được khớp, có thể chọn cách viết ngắn gọn mà vẫn thể hiện chính xác dữ liệu mà nhánh xử lý cần.
+A type pattern focuses on type identity and a reference to the object. A record pattern adds the ability to deconstruct data according to the record's structure. Once you understand clearly which variables are created and which components are matched, you can choose a concise form that accurately expresses the data your branch needs.

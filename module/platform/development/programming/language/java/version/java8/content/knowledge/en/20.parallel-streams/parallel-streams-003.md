@@ -1,24 +1,24 @@
-# Common ForkJoinPool và tài nguyên dùng chung trong Java Parallel Stream
+# Common ForkJoinPool and Shared Resources in Java Parallel Streams
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích common ForkJoinPool, cách fork/join chia và ghép việc, cùng cơ chế work-stealing.
-2. Hiểu parallelStream() thường sử dụng tài nguyên thực thi nào trong OpenJDK, và phân biệt hành vi triển khai với cam kết của Stream API.
-3. Nhận diện tranh chấp CPU, worker, connection pool, I/O, bộ nhớ và khóa đồng bộ khi nhiều chức năng chạy song song trong cùng JVM.
-4. Sử dụng phép toán stateless, non-interfering và collector đúng cách, tránh shared mutable state.
-5. Hiểu tác hại của I/O chặn trong một pool dành cho phép tính chia nhỏ và ý nghĩa có giới hạn của ManagedBlocker.
-6. Chọn giữa parallelStream(), ExecutorService riêng, ForkJoinPool riêng và virtual threads khi yêu cầu thực tế khác nhau.
-7. Quan sát, benchmark, kiểm thử và quản lý lifecycle mà không tác động đến các tác vụ khác.
+1. Explain the common ForkJoinPool, how fork/join splits and merges work, and the work-stealing mechanism.
+2. Understand which execution resources parallelStream() typically uses in OpenJDK, and distinguish implementation behavior from Stream API guarantees.
+3. Identify contention over CPU, workers, connection pools, I/O, memory, and synchronization locks when multiple features run concurrently in the same JVM.
+4. Use stateless, non-interfering operations and proper collectors, avoiding shared mutable state.
+5. Understand the harm of blocking I/O in a pool meant for dividable computation and the limited role of ManagedBlocker.
+6. Choose among parallelStream(), a dedicated ExecutorService, a dedicated ForkJoinPool, and virtual threads when practical requirements differ.
+7. Observe, benchmark, test, and manage lifecycle without affecting other tasks.
 
-**Phạm vi phiên bản:** Các khái niệm ForkJoinPool.commonPool và Stream.parallel đã có từ Java 8 và **vẫn còn áp dụng trên JDK hiện hành**. Các chương trình đầy đủ dùng Java 17+ để chạy độc lập; những tính năng có từ Java 21+ được phân biệt rõ. Bài không dạy những API hoặc cách làm đã legacy.
+**Version scope:** The ForkJoinPool.commonPool and Stream.parallel concepts have existed since Java 8 and **still apply on current JDKs**. Complete programs use Java 17+ to run standalone; features available from Java 21+ are clearly distinguished. This lesson does not teach legacy APIs or practices.
 
-## 1. ForkJoinPool và work-stealing
+## 1. ForkJoinPool and work-stealing
 
-ForkJoinPool là ExecutorService hỗ trợ kiểu tính toán chia để trị: **fork** một việc lớn thành các task nhỏ; **join** để ghép kết quả. Trong cơ chế *work-stealing*, một worker đã hết việc có thể lấy task từ hàng đợi của worker khác nhằm cân bằng tải.
+ForkJoinPool is an ExecutorService supporting divide-and-conquer computation: **fork** a large task into smaller tasks; **join** to combine results. Under the *work-stealing* mechanism, a worker that runs out of work can take tasks from another worker's queue to balance load.
 
-Ví dụ tính tổng bình phương các số từ 1 đến 8:
+Example summing squares of numbers from 1 to 8:
 
 ~~~text
               [1,2,3,4,5,6,7,8]
@@ -34,35 +34,35 @@ Ví dụ tính tổng bình phương các số từ 1 đến 8:
                       204
 ~~~
 
-Việc chia task có thể diễn ra theo nhiều mức khác nhau. Sơ đồ chỉ minh họa ý tưởng; Java không hứa sẽ chia thành đúng bốn nhánh hay tạo đúng bốn worker. Phép cộng cho kết quả đúng dù đổi cách nhóm các nhánh trong miền số không tràn.
+Task splitting can occur across different levels. The diagram only illustrates the idea; Java does not promise to split into exactly four branches or create exactly four workers. Addition produces the correct result regardless of how branches are regrouped within a non-overflowing range.
 
-**Parallelism** là mức song song mục tiêu của pool, không phải lời cam kết mọi thời điểm có bấy nhiêu thread chạy CPU. Số worker đang hoạt động, số task đang chờ và khả năng xử lý thực tế còn phụ thuộc tải, JDK, máy chủ và giới hạn môi trường.
+**Parallelism** is the pool's target level of parallelism, not a guarantee that that many threads are running on the CPU at all times. Active workers, queued tasks, and actual throughput also depend on load, JDK, host, and environment limits.
 
-## 2. Common pool là tài nguyên của cả JVM
+## 2. The common pool is a JVM-wide resource
 
-**ForkJoinPool.commonPool()** trả về common ForkJoinPool: một pool dùng chung trong **cùng một tiến trình JVM**, không tạo mới theo từng lời gọi, từng module, từng request hoặc từng Stream.
+**ForkJoinPool.commonPool()** returns the common ForkJoinPool: a single shared pool within **the same JVM process**, not newly created per call, per module, per request, or per Stream.
 
 ~~~java
-// Mảnh mã: cần import java.util.concurrent.ForkJoinPool
+// Snippet: requires importing java.util.concurrent.ForkJoinPool
 ForkJoinPool common = ForkJoinPool.commonPool();
 ~~~
 
-Common pool giúp tái sử dụng worker và giảm chi phí tạo pool riêng cho nhiều tác vụ nhỏ. Đổi lại, nếu nhiều tác vụ dùng chung, chúng sẽ cạnh tranh khả năng thực thi. Common pool trong JVM A không phải pool dùng chung toàn hệ điều hành với JVM B; hai JVM vẫn cạnh tranh CPU vật lý và bộ nhớ máy chủ như các tiến trình khác.
+The common pool helps reuse workers and reduces the cost of creating dedicated pools for many small tasks. In return, if multiple tasks share it, they compete for execution capacity. The common pool in JVM A is not an OS-wide shared pool with JVM B; two JVMs still contend for physical CPU and host memory like other processes.
 
-| Khái niệm | Cần hiểu |
+| Concept | What to understand |
 |---|---|
-| Common pool | ForkJoinPool dùng chung trong một JVM |
-| Worker | Thread được pool dùng để xử lý task |
-| ForkJoinTask | Đơn vị tính toán có thể fork/join |
-| Parallelism | Mức song song mục tiêu, không phải thread count cố định |
-| Work-stealing | Worker lấy thêm task để cân bằng tải |
-| CPU core | Tài nguyên phần cứng, có thể còn bị tiến trình khác sử dụng |
+| Common pool | Shared ForkJoinPool within a single JVM |
+| Worker | Thread used by the pool to process tasks |
+| ForkJoinTask | Unit of computation that can be forked/joined |
+| Parallelism | Target parallelism level, not a fixed thread count |
+| Work-stealing | Workers take additional tasks to balance load |
+| CPU core | Hardware resource, which may also be used by other processes |
 
-**Đừng gọi commonPool().shutdown() như thể đây là pool của riêng bạn.** Tài liệu Java chỉ rõ những lần gọi shutdown/shutdownNow không thay đổi trạng thái chạy của common pool; việc cố đóng nó vẫn là thiết kế sai quyền sở hữu. Với pool ứng dụng tự tạo, cần quản lý shutdown theo lifecycle phù hợp.
+**Do not call commonPool().shutdown() as if it were your own pool.** Java documentation explicitly states that calls to shutdown/shutdownNow do not change the running state of the common pool; attempting to close it is still an ownership design error. For application-created pools, manage shutdown according to the appropriate lifecycle.
 
-## 3. Parallel Stream có thực sự chạy trên common pool?
+## 3. Does Parallel Stream actually run on the common pool?
 
-Một pipeline Stream có thể chuyển sang chế độ song song bằng Collection.parallelStream() hoặc BaseStream.parallel():
+A Stream pipeline can be switched to parallel mode using Collection.parallelStream() or BaseStream.parallel():
 
 ~~~java
 long sum = java.util.stream.LongStream.rangeClosed(1, 1000)
@@ -71,72 +71,72 @@ long sum = java.util.stream.LongStream.rangeClosed(1, 1000)
         .sum();
 ~~~
 
-Đây là mảnh mã biên dịch được trong một phương thức Java, không phải chương trình độc lập.
+This is a snippet compilable inside a Java method, not a standalone program.
 
-Trong những triển khai **OpenJDK** phổ biến, khi gọi parallelStream từ một thread thông thường, việc xử lý thường được chia thành ForkJoinTask và sử dụng **common pool**. Thread gọi cũng có thể trực tiếp tham gia. Tuy nhiên, **hợp đồng Stream API không có tham số Executor**, không cam kết một pool cụ thể, không cố định số task và không cam kết lambda chạy trên một thread nhất định.
+In common **OpenJDK** implementations, when calling parallelStream from an ordinary thread, processing is typically split into ForkJoinTasks and uses the **common pool**. The calling thread may also participate directly. However, **the Stream API contract has no Executor parameter**, does not guarantee a specific pool, does not fix task counts, and does not guarantee a lambda runs on a specific thread.
 
-Do đó:
+Therefore:
 
-- Không suy ra tất cả lambda chạy trên các thread có tên ForkJoinPool.commonPool-worker-*.
-- Không suy ra thread gọi luôn đứng ngoài quá trình tính toán.
-- Không coi số task là số core, số worker hoặc số phần tử.
-- Không dùng Thread.currentThread().getName() làm khóa nghiệp vụ.
-- Không dựa vào thứ tự thực thi lambda để suy ra thứ tự kết quả.
+- Do not infer that all lambdas run on threads named ForkJoinPool.commonPool-worker-*.
+- Do not infer that the calling thread always stays out of the computation.
+- Do not assume the task count equals the core count, worker count, or element count.
+- Do not use Thread.currentThread().getName() as a business key.
+- Do not rely on lambda execution order to infer result order.
 
-Parallel mode ảnh hưởng **cách triển khai xử lý**, còn đúng/sai của phép biến đổi phải theo hợp đồng Stream: behavioral parameter thường phải *stateless* (không dựa trên trạng thái ngoài thay đổi) và *non-interfering* (không sửa nguồn dữ liệu trong lúc đang duyệt).
+Parallel mode affects **how processing is carried out**, while transformation correctness must follow the Stream contract: behavioral parameters should typically be *stateless* (not relying on changing external state) and *non-interfering* (not modifying the data source during traversal).
 
-Với nguồn List có encounter order, những thao tác có cam kết giữ thứ tự phải giữ đúng thứ tự kết quả, dù các lambda có thể được thực hiện theo thứ tự khác nhau. Chẳng hạn map(...).toList() trên List trả kết quả theo encounter order. Stream.toList() có từ Java 16; nó trả List không sửa được.
+With an ordered List source, operations with ordering guarantees must preserve the correct result order, even though lambdas may execute in different orders. For instance, map(...).toList() on a List returns results in encounter order. Stream.toList() has existed since Java 16; it returns an unmodifiable List.
 
-## 4. Vì sao các tính năng khác có thể ảnh hưởng đến nhau?
+## 4. Why can different features affect one another?
 
-Giả sử một JVM vừa phục vụ HTTP, vừa chạy batch job và đồng thời sử dụng CompletableFuture:
+Suppose a JVM simultaneously serves HTTP requests, runs a batch job, and uses CompletableFuture:
 
 ~~~text
 HTTP request A -> parallelStream() --------\
                                             \
-Batch job B ----> parallelStream() ----------> CPU và nhóm worker chung
-                                            /   (thường là common pool
-Async task C ----> CompletableFuture -------/    trong OpenJDK)
+Batch job B ----> parallelStream() ----------> Shared CPU and worker group
+                                            /   (typically the common pool
+Async task C ----> CompletableFuture -------/    in OpenJDK)
                                                   |
                                             CPU / heap / GC
 ~~~
 
-Ba công việc có thể đúng riêng lẻ nhưng **cạnh tranh worker, CPU và bộ nhớ**, khiến độ trễ của HTTP request tăng trong lúc batch job nặng chạy. Common pool chỉ là một điểm chia sẻ; nếu các task còn truy cập DB, HTTP hoặc file, mức cạnh tranh tăng ở các tài nguyên đó.
+The three workloads may each be individually correct yet **contend for workers, CPU, and memory**, causing HTTP request latency to rise while a heavy batch job runs. The common pool is only one shared point; if tasks also access DB, HTTP, or files, contention increases on those resources.
 
-Với các lời gọi CompletableFuture.supplyAsync(...) và những phương thức async không chỉ định Executor, JDK hiện đại thường dùng common pool làm executor mặc định. Oracle Java 25 ghi nhận rõ việc dùng common pool cho phương thức async không có Executor. Các phiên bản và cấu hình cũ có thể có cơ chế fallback khác khi parallelism rất thấp; **không lấy hành vi fallback này làm cách cô lập tài nguyên**.
+For CompletableFuture.supplyAsync(...) calls and async methods that do not specify an Executor, modern JDKs typically use the common pool as the default executor. Oracle Java 25 explicitly documents using the common pool for async methods without an Executor. Older versions and configurations may have different fallback behavior when parallelism is very low; **do not rely on this fallback behavior for resource isolation**.
 
-Nếu cần xác định chính xác nơi tác vụ được submit, truyền Executor:
+If you need to specify exactly where tasks are submitted, pass an Executor:
 
 ~~~java
-// Mảnh mã, với compute và executor do ứng dụng cung cấp:
+// Snippet, with compute and executor supplied by the application:
 CompletableFuture<Result> future =
         CompletableFuture.supplyAsync(this::compute, executor);
 ~~~
 
-**Quan trọng:** Đặt parallelStream bên trong một tác vụ CompletableFuture chạy trên Executor riêng không bảo đảm tất cả task con của Stream cũng dùng Executor đó. Việc một triển khai JDK đôi khi dùng pool của thread hiện hành là chi tiết triển khai, không phải API ổn định để chọn Executor cho Stream.
+**Important:** Placing parallelStream inside a CompletableFuture task running on a dedicated Executor does not guarantee that all subtasks of the Stream also use that Executor. The fact that a JDK implementation sometimes uses the current thread's pool is an implementation detail, not a stable API for choosing a Stream's Executor.
 
-## 5. Các loại tài nguyên dùng chung thường gây nghẽn
+## 5. Types of shared resources that commonly cause bottlenecks
 
-| Tài nguyên | Tình huống | Hệ quả |
+| Resource | Scenario | Consequence |
 |---|---|---|
-| CPU | Nhiều tác vụ CPU-bound cùng chạy | CPU bão hòa, context switch, tăng độ trễ |
-| Common pool workers | Task xử lý lâu hoặc chặn worker | Task khác có thể phải chờ |
-| Heap và GC | Nhiều buffer/List/Map trung gian | Áp lực cấp phát và GC tăng |
-| Database connection pool | Nhiều worker gọi JDBC đồng thời | Chờ connection, timeout |
-| HTTP connection pool | Nhiều worker gửi request ra ngoài | Chờ kết nối, remote rate-limit |
-| synchronized/Lock | Nhiều worker lấy cùng một lock | Tranh chấp khiến pipeline gần như tuần tự |
-| Disk/socket I/O | Task chờ dữ liệu | Worker bị chiếm dù CPU có thể rảnh |
-| ThreadLocal | State gắn với worker tái sử dụng | Rò hoặc nhầm state giữa task |
+| CPU | Multiple CPU-bound tasks running concurrently | CPU saturation, context switches, increased latency |
+| Common pool workers | Long-running tasks or blocking workers | Other tasks may have to wait |
+| Heap and GC | Many intermediate buffers/Lists/Maps | Increased allocation and GC pressure |
+| Database connection pool | Multiple workers making concurrent JDBC calls | Connection waits, timeouts |
+| HTTP connection pool | Multiple workers sending outbound requests | Connection waits, remote rate-limiting |
+| synchronized/Lock | Multiple workers acquiring the same lock | Contention makes pipeline nearly sequential |
+| Disk/socket I/O | Tasks waiting for data | Workers are occupied even while CPU may be idle |
+| ThreadLocal | State attached to reused workers | State leaks or mix-ups across tasks |
 
-Ví dụ một endpoint xử lý nhiều người dùng, mỗi request lại gọi parallelStream để truy vấn DB cho hàng chục ID. Nếu connection pool có 10 kết nối khả dụng, tạo 100 task không tạo 100 kết nối. Nhiều task hơn có thể chỉ làm **hàng đợi mượn connection dài thêm** và tăng nguy cơ timeout.
+For example, an endpoint serving many users, where each request calls parallelStream to query the DB for dozens of IDs. If the connection pool has 10 available connections, creating 100 tasks does not create 100 connections. More tasks may simply **lengthen the connection-borrowing queue** and increase timeout risk.
 
-Không có quan hệ tự động “gấp đôi worker = gấp đôi tốc độ”: tài nguyên giới hạn có thể nằm ở CPU, lock, connection pool, dịch vụ ngoài, memory bandwidth hoặc thuật toán.
+There is no automatic "double the workers = double the speed" relationship: the limiting resource could be CPU, locks, connection pools, external services, memory bandwidth, or the algorithm.
 
-## 6. Ví dụ 1 — phép tính CPU thuần và kết quả xác định
+## 6. Example 1 — pure CPU computation and deterministic result
 
-Trường hợp phù hợp cho parallel Stream là dữ liệu đủ lớn, có thể chia đều, mỗi phần tử độc lập và công việc CPU tương đối đáng kể. Chương trình nhỏ sau kiểm chứng **ngữ nghĩa**, không dùng làm benchmark.
+A suitable case for parallel Stream is sufficiently large data that can be split evenly, where each element is independent and CPU work is relatively substantial. The small program below verifies **semantics**, not to be used as a benchmark.
 
-Tạo file **ParallelCompute.java**:
+Create file **ParallelCompute.java**:
 
 ~~~java
 import java.util.List;
@@ -162,7 +162,7 @@ public class ParallelCompute {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~text
 javac --release 17 ParallelCompute.java
@@ -176,39 +176,39 @@ sumSquares=385
 squares=[1, 4, 9, 16, 25]
 ~~~
 
-- n -> n*n là hàm thuần, không truy cập một biến đếm chung.
-- Phép cộng long để tính tổng bình phương không tràn trong ví dụ; với dữ liệu thực cần kiểm tra miền số.
-- List được tạo theo encounter order của IntStream.rangeClosed, không theo thứ tự worker hoàn thành phép tính.
-- Tập dữ liệu ví dụ quá nhỏ để kết luận parallel nhanh hơn sequential. Trong thực tế, overhead phân hoạch/lập lịch/ghép có thể chiếm phần lớn thời gian.
+- n -> n*n is a pure function and does not access a shared counter.
+- long addition to sum squares does not overflow in the example; with real data, check the numeric range.
+- The List is built in the encounter order of IntStream.rangeClosed, not the order in which workers finish computing.
+- The example dataset is too small to conclude parallel is faster than sequential. In practice, partitioning/scheduling/merging overhead can dominate runtime.
 
-## 7. Shared mutable state: lỗi an toàn và hiệu năng
+## 7. Shared mutable state: safety and performance bugs
 
-Đoạn sau **sai** nếu chạy song song:
+The following snippet is **wrong** if run in parallel:
 
 ~~~java
-// PHẢN VÍ DỤ (cần import List, ArrayList, IntStream)
+// COUNTER-EXAMPLE (requires importing List, ArrayList, IntStream)
 List<Integer> values = new ArrayList<>();
 IntStream.range(0, 1000)
         .parallel()
         .forEach(values::add);
 ~~~
 
-ArrayList không an toàn với nhiều thread cùng thay đổi cấu trúc. Kết quả có thể thiếu dữ liệu, hỏng nội dung hoặc phát sinh lỗi; việc chạy thử vài lần ra đúng 1000 phần tử không chứng minh thiết kế đúng.
+ArrayList is not safe when multiple threads modify its structure concurrently. Results may lose data, corrupt contents, or throw errors; observing 1000 elements in a few test runs does not prove the design is correct.
 
-### Hãy dùng phép reduction đúng hợp đồng
+### Use a contract-compliant reduction
 
 ~~~java
-// Mảnh mã; List kết quả không sửa được từ Java 16.
+// Snippet; resulting List is unmodifiable since Java 16.
 List<Integer> values = IntStream.range(0, 1000)
         .parallel()
         .boxed()
         .toList();
 ~~~
 
-Nếu cần ArrayList mutable cụ thể:
+If a specifically mutable ArrayList is needed:
 
 ~~~java
-// Mảnh mã.
+// Snippet.
 List<Integer> values = IntStream.range(0, 1000)
         .parallel()
         .boxed()
@@ -216,25 +216,25 @@ List<Integer> values = IntStream.range(0, 1000)
                 java.util.ArrayList::new));
 ~~~
 
-Trong collector thông thường không khai báo CONCURRENT, Stream có thể sử dụng **container trung gian riêng cho các phần xử lý**, rồi gộp chúng. Vì vậy một ArrayList dùng đúng qua collector có thể an toàn dù ArrayList tự nó không thread-safe. Đây là điều khác với nhiều thread đồng thời add vào **cùng một ArrayList toàn cục**.
+In a normal collector without CONCURRENT, Stream can use **separate intermediate containers for processing chunks**, and then merge them. Thus an ArrayList used properly through a collector can be safe even though ArrayList itself is not thread-safe. This differs from multiple threads concurrently calling add on **the same global ArrayList**.
 
-Một AtomicInteger có thể bảo vệ một phép tăng biến đếm; Collections.synchronizedList có thể bảo vệ cập nhật List. Nhưng đồng bộ hóa làm tăng tranh chấp và không tự giải quyết yêu cầu thứ tự nghiệp vụ. Với bài toán đếm/tổng, nên dùng count(), mapToLong(...).sum(), counting(), summingInt() hoặc một collector phù hợp.
+An AtomicInteger can protect incrementing a counter; Collections.synchronizedList can protect List updates. However, synchronization increases contention and does not automatically satisfy business ordering requirements. For counting/summing problems, use count(), mapToLong(...).sum(), counting(), summingInt(), or an appropriate collector.
 
-**Không sửa nguồn:** đoạn dưới cũng sai đối với một ArrayList nguồn bình thường:
+**Do not modify the source:** the snippet below is also wrong for a normal source ArrayList:
 
 ~~~java
-// PHẢN VÍ DỤ: sửa nguồn đang được duyệt.
+// COUNTER-EXAMPLE: mutating the source being traversed.
 List<Integer> source = new ArrayList<>(List.of(1, 2, 3));
 source.parallelStream().forEach(n -> source.add(n * 10));
 ~~~
 
-Non-interference áp dụng cả với Stream tuần tự: không sửa nguồn không concurrent trong khi terminal operation đang chạy.
+Non-interference also applies to sequential Streams: do not modify a non-concurrent source while a terminal operation is running.
 
-## 8. Ví dụ 2 — collector thay cho HashMap chia sẻ
+## 8. Example 2 — collector instead of a shared HashMap
 
-Khi tính tổng và đếm theo nhóm, dùng collector để thư viện quản lý trạng thái tích lũy. Không tự viết forEach cập nhật một HashMap chung.
+When summing and counting by group, use a collector so the library manages accumulation state. Do not manually write forEach updating a shared HashMap.
 
-Tạo file **SafeParallelGrouping.java**:
+Create file **SafeParallelGrouping.java**:
 
 ~~~java
 import java.util.List;
@@ -275,7 +275,7 @@ public class SafeParallelGrouping {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 SafeParallelGrouping.java
@@ -289,46 +289,46 @@ amounts={North=200, South=120, West=40}
 counts={North=2, South=2, West=1}
 ~~~
 
-**Điểm học tập:**
+**Learning points:**
 
-1. groupingBy với TreeMap::new cho kết quả được sắp xếp theo khóa và downstream summingInt cộng tiền trong từng nhóm.
-2. groupingByConcurrent trả ConcurrentMap và cho phép concurrent reduction không yêu cầu encounter order; nó có thể cải thiện hiệu năng trong một số workload nhưng không được mặc nhiên coi là nhanh hơn.
-3. ConcurrentMap tự nó không hứa thứ tự duyệt, nên chương trình chủ động tạo TreeMap khi in.
-4. Nếu kết quả là Map<K, List<T>>, dù Map concurrent, danh sách trong mỗi nhóm **không mặc nhiên an toàn** để ứng dụng sửa đồng thời sau khi collect.
-5. Bài toán số học vẫn cần chọn kiểu số không tràn khi dữ liệu thật có giá trị lớn.
+1. groupingBy with TreeMap::new produces key-sorted results, and downstream summingInt sums amounts within each group.
+2. groupingByConcurrent returns a ConcurrentMap and allows concurrent reduction without requiring encounter order; it can improve performance in some workloads but must not be assumed faster by default.
+3. ConcurrentMap itself does not promise iteration order, so the program explicitly creates a TreeMap when printing.
+4. If the result is Map<K, List<T>>, even if the Map is concurrent, the lists inside each group are **not automatically safe** for the application to mutate concurrently after collect.
+5. Arithmetic problems still need non-overflowing numeric types when real data has large values.
 
-## 9. Blocking I/O trong common ForkJoinPool
+## 9. Blocking I/O in the common ForkJoinPool
 
-ForkJoinPool phù hợp với nhiều dạng chia nhỏ công việc CPU. Khi một worker bị chặn do JDBC, HTTP đồng bộ, đọc file lâu, Thread.sleep hoặc synchronized lock, worker đó không thể làm tính toán có ích trong khoảng chờ.
+ForkJoinPool fits many kinds of splittable CPU work. When a worker blocks on JDBC, synchronous HTTP, slow file reads, Thread.sleep, or a synchronized lock, that worker cannot perform useful computation while waiting.
 
 ~~~text
-worker A: chạy phép tính CPU
-worker B: chờ database connection
-worker C: chờ response HTTP
-worker D: chờ monitor lock
+worker A: running CPU computation
+worker B: waiting for database connection
+worker C: waiting for HTTP response
+worker D: waiting for monitor lock
           |
-          +-- các task tiếp theo có thể bị chậm
+          +-- subsequent tasks may be delayed
 ~~~
 
-Đây là sơ đồ hiện tượng, không phải giả định pool có đúng bốn worker.
+This is a symptom diagram, not an assumption that the pool has exactly four workers.
 
-### ManagedBlocker không phải phép màu
+### ManagedBlocker is not magic
 
-Java có ForkJoinPool.ManagedBlocker và ForkJoinPool.managedBlock(...) để diễn tả một số chờ đồng bộ; pool **có thể** tạo hoặc kích hoạt worker dự phòng khi phù hợp. Java API không hứa bù mọi thao tác I/O chặn. ManagedBlocker cũng không tạo thêm database connection, không vượt qua remote rate-limit và không loại bỏ độ trễ mạng.
+Java provides ForkJoinPool.ManagedBlocker and ForkJoinPool.managedBlock(...) to express certain synchronous waits; the pool **may** create or activate a spare worker when appropriate. The Java API does not promise compensation for every blocking I/O operation. Nor does ManagedBlocker create extra database connections, bypass remote rate limits, or eliminate network latency.
 
-Lựa chọn thực tế:
+Practical choices:
 
-- **CPU-bound, dữ liệu độc lập:** thử Stream tuần tự trước, chỉ chọn parallelStream sau khi kiểm chứng hiệu quả.
-- **I/O chặn:** dùng Executor/async API có concurrency giới hạn, timeout, backpressure; tránh đẩy vô hạn task vào pool.
-- **Java 21+:** virtual threads phù hợp với nhiều dạng chờ I/O, nhưng không biến parallelStream thành virtual-thread stream và không giúp CPU-bound vượt số core.
-- **Công việc pha trộn:** tách phần gọi I/O và phần biến đổi CPU khi cần kiểm soát tài nguyên theo từng loại.
+- **CPU-bound, independent data:** try sequential Stream first, and choose parallelStream only after verifying effectiveness.
+- **Blocking I/O:** use an Executor/async API with bounded concurrency, timeouts, and backpressure; avoid pushing unbounded tasks into the pool.
+- **Java 21+:** virtual threads fit many I/O-waiting workloads, but they do not turn parallelStream into a virtual-thread stream and do not make CPU-bound work exceed core count.
+- **Mixed work:** separate I/O calls and CPU transformations when resource control per category is needed.
 
-## 10. Đo common pool mà không suy đoán thread
+## 10. Measuring the common pool without guessing threads
 
-Mảnh mã chẩn đoán:
+Diagnostic snippet:
 
 ~~~java
-// Cần import java.util.concurrent.ForkJoinPool.
+// Requires importing java.util.concurrent.ForkJoinPool.
 ForkJoinPool pool = ForkJoinPool.commonPool();
 int parallelism = pool.getParallelism();
 int poolSize = pool.getPoolSize();
@@ -337,29 +337,29 @@ long queued = pool.getQueuedTaskCount();
 long steals = pool.getStealCount();
 ~~~
 
-Các giá trị là **ảnh chụp phụ thuộc thời điểm và môi trường**, vì vậy không có stdout cố định.
+Values are **snapshots dependent on timing and environment**, so there is no fixed stdout.
 
-| API | Đo gì | Đừng hiểu nhầm |
+| API | What it measures | Do not misunderstand |
 |---|---|---|
-| getParallelism() | Mức song song mục tiêu | Không phải số thread đang xử lý mọi lúc |
-| getPoolSize() | Quy mô worker hiện tại theo pool | Có thể thay đổi theo tải |
-| getActiveThreadCount() | Ước lượng worker đang hoạt động | Không phải phép đo đồng bộ tuyệt đối |
-| getQueuedTaskCount() | Ước lượng số task chờ trong worker queues | Không bao gồm mọi backlog ứng dụng |
-| getStealCount() | Số lần work-steal tích lũy | Không tự chứng minh nhanh/chậm |
+| getParallelism() | Target parallelism level | Not the number of threads processing at every moment |
+| getPoolSize() | Current worker count according to pool | Can change with load |
+| getActiveThreadCount() | Estimate of active workers | Not an exact synchronized measurement |
+| getQueuedTaskCount() | Estimate of tasks queued in worker queues | Does not include all application backlog |
+| getStealCount() | Cumulative work-steal count | Does not by itself prove fast/slow |
 
-Runtime.availableProcessors() cũng phụ thuộc JVM/container/cgroup; không mặc định suy ra số worker chính xác bằng số core trừ một. Khi điều tra performance, nhìn đồng thời CPU, GC, allocation, thời gian chờ connection pool, độ trễ p95/p99 và throughput. Có thể dùng JFR để phân tích runtime, dùng JMH để benchmark microbenchmark có phương pháp; đừng đo nhanh/chậm bằng System.currentTimeMillis quanh một pipeline vài phần tử.
+Runtime.availableProcessors() also depends on JVM/container/cgroup; do not assume exact worker count equals cores minus one. When investigating performance, look simultaneously at CPU, GC, allocation, connection pool wait time, p95/p99 latency, and throughput. You can use JFR for runtime analysis and JMH for methodical microbenchmarks; do not measure fast/slow using System.currentTimeMillis around a few-element pipeline.
 
-### Cấu hình common parallelism
+### Configuring common parallelism
 
-Common pool có các cơ chế cấu hình với phạm vi toàn JVM. System property java.util.concurrent.ForkJoinPool.common.parallelism tồn tại trong JDK, nhưng tài liệu Java hiện đại khuyến cáo thận trọng khi dùng; một số JDK còn có API điều chỉnh parallelism với ràng buộc về phiên bản/cấu hình. Tăng worker cho một endpoint có thể làm ảnh hưởng các CompletableFuture và phần xử lý khác cùng dùng common pool.
+The common pool has JVM-wide configuration mechanisms. The system property java.util.concurrent.ForkJoinPool.common.parallelism exists in the JDK, though modern Java documentation advises caution when using it; some JDKs also have APIs to adjust parallelism with version/configuration constraints. Increasing workers for one endpoint can affect CompletableFutures and other processing sharing the common pool.
 
-**Không coi cấu hình global là giải pháp đầu tiên** cho nghẽn DB/I/O hoặc cho một pipeline riêng. Hãy quan sát nút thắt trước rồi chọn nơi đặt giới hạn thực sự.
+**Do not treat global configuration as the first solution** for DB/I/O bottlenecks or for a single pipeline. Observe the bottleneck first and then choose where to place real limits.
 
-## 11. Ví dụ 3 — Executor riêng cho nhóm tác vụ có ngân sách thực thi
+## 11. Example 3 — Dedicated Executor for a task group with an execution budget
 
-Nếu yêu cầu là nhóm CPU task có giới hạn thread riêng, một ExecutorService được truyền tường minh có ý nghĩa rõ ràng hơn việc bọc parallelStream trong một lambda rồi mong Stream dùng đúng pool đó.
+If the requirement is a group of CPU tasks with its own thread limit, passing an ExecutorService explicitly makes much clearer sense than wrapping parallelStream in a lambda hoping the Stream uses that pool.
 
-Tạo file **DedicatedExecutorDemo.java**:
+Create file **DedicatedExecutorDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -399,7 +399,7 @@ public class DedicatedExecutorDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 DedicatedExecutorDemo.java
@@ -413,21 +413,21 @@ tasks=5
 sumSquares=55
 ~~~
 
-Giải thích:
+Explanation:
 
-- Cả năm CompletableFuture được submit **tường minh** tới executor. Chỉ tạo tối đa hai thread làm việc theo cấu hình fixed thread pool; năm task có thể chờ trong queue.
-- Việc tạo task qua IntStream **tuần tự** giúp tránh tự tạo thêm lớp song song không kiểm soát.
-- Sau khi submit tất cả task, thread gọi join các kết quả. Không block các worker trong cùng executor để đợi những task mà chỉ executor ấy có thể hoàn thành.
-- Ví dụ shutdown pool thuộc sở hữu chương trình. Trong một server, thường nên sở hữu và dùng lại executor theo vòng đời component thay vì tạo pool mới cho mỗi request.
-- Fixed thread pool **không đồng nghĩa** hàng đợi task bị chặn kích thước. Với tải lớn phải có backpressure, semaphore, rejected-execution policy hoặc cơ chế giới hạn task đang chờ/đang chạy.
+- All five CompletableFutures are submitted **explicitly** to the executor. At most two worker threads are created per the fixed thread pool configuration; the five tasks may wait in the queue.
+- Creating tasks via **sequential** IntStream avoids introducing another uncontrolled layer of parallelism.
+- After submitting all tasks, the calling thread joins the results. Do not block workers inside the same executor waiting for tasks that only that executor can complete.
+- The example shuts down the program-owned pool. In a server, it is usually better to own and reuse an executor per component lifecycle rather than creating a new pool per request.
+- A fixed thread pool **does not mean** the task queue has a bounded size. Under heavy load, there must be backpressure, semaphores, rejected-execution policies, or mechanisms limiting queued/running tasks.
 
-Executor riêng không tạo CPU mới. Nếu có nhiều pool lớn trong cùng JVM, tình trạng oversubscription có thể làm performance xấu đi.
+A dedicated executor does not create new CPUs. If there are many large pools in the same JVM, oversubscription can degrade performance.
 
-## 12. Ví dụ 4 — ForkJoinPool riêng bằng API fork/join trực tiếp
+## 12. Example 4 — Dedicated ForkJoinPool using direct fork/join APIs
 
-Nếu cần chủ động chọn một ForkJoinPool, bạn có thể submit ForkJoinTask/RecursiveTask **trực tiếp** thay vì phụ thuộc hành vi pool bên trong Stream API.
+If you need to actively choose a ForkJoinPool, you can submit ForkJoinTask/RecursiveTask **directly** instead of relying on internal Stream API pool behavior.
 
-Tạo file **DedicatedForkJoinDemo.java**:
+Create file **DedicatedForkJoinDemo.java**:
 
 ~~~java
 import java.util.concurrent.ForkJoinPool;
@@ -475,7 +475,7 @@ public class DedicatedForkJoinDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 DedicatedForkJoinDemo.java
@@ -488,98 +488,98 @@ Stdout:
 sumSquares=385
 ~~~
 
-- Pool tự tạo có parallelism mục tiêu 2, độc lập với common pool.
-- RecursiveTask được **invoke trực tiếp** lên pool đã chọn. Fork/join chia dải [from, toExclusive) rồi ghép tổng kết quả.
-- Việc fork một nhánh, tự compute nhánh kia và join giúp hạn chế tạo task không cần thiết; thực tế ngưỡng phân chia nên chọn theo workload.
-- Cuối cùng shutdown pool thuộc quyền sở hữu của chương trình.
-- Mẫu pool.submit(() -> items.parallelStream()...) có thể có hành vi sử dụng pool khác nhau giữa triển khai; **không coi nó là hợp đồng Executor chính thức của Stream**.
+- The custom-created pool has a target parallelism of 2, independent of the common pool.
+- RecursiveTask is **invoked directly** on the chosen pool. Fork/join splits the range [from, toExclusive) and then combines the summed results.
+- Forking one branch, computing the other directly, and joining helps reduce unnecessary task creation; in practice, the splitting threshold should be chosen based on workload.
+- Finally, the program-owned pool is shut down.
+- The pattern pool.submit(() -> items.parallelStream()...) may have different pool-usage behavior across implementations; **do not treat it as an official Executor contract of Stream**.
 
-## 13. Các lỗi thường gặp khi chia sẻ tài nguyên
+## 13. Common mistakes when sharing resources
 
-### 13.1. Song song lồng nhau không có ngân sách
+### 13.1. Nested parallelism without a budget
 
 ~~~java
-// Phản ví dụ về cấu trúc có thể gây quá tải:
-// requests và process thuộc ứng dụng, không phải chương trình độc lập.
+// Counter-example of a structure that can cause overload:
+// requests and process belong to the application, not a standalone program.
 requests.parallelStream().forEach(request ->
         request.items().parallelStream().forEach(this::process));
 ~~~
 
-Hai lớp parallel có thể làm tăng task, lock contention và overhead. Cần xác định **một ranh giới song song chính** theo workload; không mặc định thêm parallel() ở mọi cấp.
+Two layers of parallel can increase tasks, lock contention, and overhead. Establish **one primary parallelism boundary** based on workload; do not blindly add parallel() at every level.
 
-### 13.2. Gọi I/O trong map
+### 13.2. Calling I/O inside map
 
 ~~~java
-// Mảnh mã cảnh báo, blockingClient thuộc ứng dụng.
+// Warning snippet, blockingClient belongs to the application.
 var results = ids.parallelStream()
         .map(blockingClient::fetch)
         .toList();
 ~~~
 
-Nếu kết nối DB/HTTP có hạn, nhân số task không làm dịch vụ nhanh hơn. Tính tổng thời gian chờ, hạn chế concurrency, dùng timeout và cơ chế backpressure đúng cách.
+If DB/HTTP connections are limited, multiplying tasks does not make the service faster. Account for total wait time, limit concurrency, and use timeouts and proper backpressure mechanisms.
 
-### 13.3. Dùng ThreadLocal để mang request context
+### 13.3. Using ThreadLocal to carry request context
 
-ThreadLocal giữ dữ liệu theo **thread**, không theo phần tử hoặc request. Worker của pool được tái sử dụng, còn các stage của cùng một phần tử không được API cam kết chạy trên cùng thread. Vì vậy không mặc định context trong ThreadLocal sẽ đi theo toàn bộ parallel pipeline. Ưu tiên truyền context tường minh. Nếu dùng ThreadLocal ở hệ thống thread pool, phải thiết kế cleanup và phạm vi sống rõ ràng.
+ThreadLocal holds data per **thread**, not per element or request. Pool workers are reused, and stages of the same element are not guaranteed by the API to run on the same thread. Therefore, do not assume context in ThreadLocal will follow an entire parallel pipeline. Prefer passing context explicitly. If using ThreadLocal in thread-pool systems, design cleanup and lifetime scope clearly.
 
-### 13.4. Fire-and-forget và lifecycle
+### 13.4. Fire-and-forget and lifecycle
 
-Worker của ForkJoinPool thường là daemon thread. Đừng gửi tác vụ chưa join rồi thoát chương trình với kỳ vọng common pool tự giữ JVM sống đến khi công việc hoàn thành. Với tác vụ cần hoàn tất, cần quản lý Future, join/get hoặc điều phối lifecycle rõ ràng.
+ForkJoinPool workers are typically daemon threads. Do not submit unjoined tasks and exit the program expecting the common pool to keep the JVM alive until work finishes. For tasks that must complete, manage Futures, join/get, or coordinate lifecycle explicitly.
 
-### 13.5. Chờ kết quả trong task của pool quá nhỏ
+### 13.5. Waiting for results inside tasks of a pool that is too small
 
-Nếu mọi worker của một executor nhỏ đang chạy task A, mà task A lại block đợi task B chỉ có thể chạy trong **chính executor đó**, bạn có thể tạo deadlock/starvation. ForkJoinPool hỗ trợ một số mẫu join đặc thù, nhưng không biến mọi dạng chờ đồng bộ trở nên an toàn. Tránh future.get()/join() tùy tiện trong những công việc cùng pool; thiết kế dependency và composition rõ ràng.
+If every worker of a small executor is running task A, and task A blocks waiting for task B which can only run in **that same executor**, you can create deadlock/starvation. ForkJoinPool supports certain specific join patterns, but does not make all forms of synchronous waiting safe. Avoid arbitrary future.get()/join() inside work on the same pool; design dependencies and composition clearly.
 
-### 13.6. Cho rằng forEachOrdered loại bỏ mọi rủi ro
+### 13.6. Assuming forEachOrdered eliminates all risks
 
-forEachOrdered có cam kết thực hiện action theo encounter order, nhưng có thể làm giảm song song hữu ích và không giải quyết tính mutable/shared state ở các giai đoạn trước. Khi mục tiêu là tạo List theo đúng thứ tự, nên dùng map(...).toList() nếu phù hợp.
+forEachOrdered guarantees executing actions in encounter order, but it can reduce useful parallelism and does not fix mutable/shared state in earlier stages. When the goal is to build an ordered List, use map(...).toList() if appropriate.
 
-### 13.7. Bỏ qua ngoại lệ, timeout hoặc cancellation
+### 13.7. Ignoring exceptions, timeouts, or cancellation
 
-parallelStream không tự cấp cho mỗi tác vụ I/O timeout, retry, giới hạn số request hay một quy trình hủy hoàn chỉnh. Nếu workflow cần quản lý deadline, hãy cân nhắc Executor/Future và API client hỗ trợ timeout/cancellation.
+parallelStream does not automatically give each I/O task a timeout, retry, request limit, or a complete cancellation flow. If a workflow needs deadline management, consider Executor/Future and client APIs that support timeouts/cancellation.
 
-## 14. Checklist quyết định
+## 14. Decision checklist
 
-Trước khi dùng parallelStream(), hãy trả lời:
+Before using parallelStream(), answer:
 
-1. Dữ liệu có đủ lớn và chia phần hợp lý không? Công việc chủ yếu CPU hay chặn I/O?
-2. Lambda có stateless, non-interfering, không sửa nguồn hoặc trạng thái ngoài không?
-3. Reduction có identity/combiner associative khi cần và dữ liệu số có thể tràn không?
-4. Có yêu cầu encounter order hay cần một collector unordered/concurrent?
-5. CPU, worker, memory, DB/HTTP connection, rate-limit và lock là các giới hạn nào?
-6. Công việc này có thể ảnh hưởng đến request hoặc job khác trong cùng JVM không?
-7. Có cần giới hạn task in-flight hoặc độ dài queue, thời gian chờ và timeout không?
-8. Nếu tạo Executor/ForkJoinPool riêng, thành phần nào quản lý vòng đời và shutdown?
-9. Có benchmark so sequential/parallel và đo throughput, p95/p99 latency, GC, CPU, connection wait không?
-10. Có đang dựa vào tên thread, số worker hay pool nội bộ của parallelStream như một cam kết không?
+1. Is the data large enough and reasonably splittable? Is the work mainly CPU or blocking I/O?
+2. Are lambdas stateless, non-interfering, and not mutating the source or external state?
+3. Does the reduction have an associative identity/combiner when needed, and can numeric data overflow?
+4. Is encounter order required, or is an unordered/concurrent collector needed?
+5. What are the limits on CPU, workers, memory, DB/HTTP connections, rate limits, and locks?
+6. Could this work affect other requests or jobs in the same JVM?
+7. Do you need to limit in-flight tasks or queue length, wait time, and timeouts?
+8. If creating a dedicated Executor/ForkJoinPool, which component manages its lifecycle and shutdown?
+9. Have you benchmarked sequential vs. parallel and measured throughput, p95/p99 latency, GC, CPU, and connection waits?
+10. Are you relying on parallelStream's thread names, worker count, or internal pool as a guarantee?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Common pool có phải một pool mới mỗi khi gọi parallelStream không?
+**Question 1.** Is the common pool a new pool created on every parallelStream call?
 
-*Đáp án:* Không. Nó là tài nguyên JVM dùng chung trong các tình huống triển khai phổ biến, có thể bị nhiều tác vụ tranh chấp.
+*Answer:* No. It is a shared JVM resource in common implementations, which can be contended by multiple tasks.
 
-**Câu 2.** Có thể khẳng định parallelStream luôn dùng đúng số worker bằng số core không?
+**Question 2.** Can you assert that parallelStream always uses the exact number of workers equal to the core count?
 
-*Đáp án:* Không. Stream API không cam kết số worker, tên thread hoặc lịch lập lịch cố định.
+*Answer:* No. The Stream API does not guarantee worker counts, thread names, or a fixed scheduling plan.
 
-**Câu 3.** Vì sao forEach(sharedArrayList::add) song song sai, nhưng collect(toCollection(ArrayList::new)) hợp lệ?
+**Question 3.** Why is parallel forEach(sharedArrayList::add) wrong, whereas collect(toCollection(ArrayList::new)) is valid?
 
-*Đáp án:* Mẫu đầu sửa cùng List mutable từ nhiều thread; collector bình thường quản lý container trung gian và kết hợp các phần theo hợp đồng.
+*Answer:* The former mutates the same mutable List from multiple threads; a normal collector manages intermediate containers and combines parts according to contract.
 
-**Câu 4.** Nếu 100 task gọi DB nhưng connection pool chỉ có 10 connection, tăng common parallelism có chắc giúp không?
+**Question 4.** If 100 tasks query the DB while the connection pool has only 10 connections, will increasing common parallelism definitely help?
 
-*Đáp án:* Không. Các task có thể chỉ chờ connection lâu hơn; cần kiểm soát số yêu cầu đồng thời và đo bottleneck thực.
+*Answer:* No. Tasks may simply wait longer for connections; you need to control concurrency and measure the real bottleneck.
 
-**Câu 5.** Để chắc chắn task dùng pool riêng, có nên chỉ đặt parallelStream bên trong CompletableFuture.supplyAsync(..., executor) không?
+**Question 5.** To ensure tasks use a dedicated pool, should you just place parallelStream inside CompletableFuture.supplyAsync(..., executor)?
 
-*Đáp án:* Không coi đó là cam kết API. Gửi task tường minh bằng Executor, hoặc dùng ForkJoinTask/ForkJoinPool trực tiếp.
+*Answer:* Do not treat that as an API guarantee. Submit tasks explicitly using an Executor, or use ForkJoinTask/ForkJoinPool directly.
 
-**Câu 6.** Virtual threads có giúp xử lý CPU nhanh hơn số core không?
+**Question 6.** Do virtual threads help CPU processing run faster than the core count?
 
-*Đáp án:* Không. Virtual threads chủ yếu giúp mô hình nhiều tác vụ chờ I/O; vẫn cần giới hạn connection và rate-limit.
+*Answer:* No. Virtual threads mainly help models with many I/O-waiting tasks; connection limits and rate limits are still required.
 
-## Tài liệu tham khảo đang được duy trì
+## Maintained reference documentation
 
 - Oracle Java SE 25 — ForkJoinPool: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
 - Oracle Java SE 25 — ForkJoinPool.ManagedBlocker: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html
@@ -587,6 +587,6 @@ Trước khi dùng parallelStream(), hãy trả lời:
 - Oracle Java SE 25 — CompletableFuture: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html
 - Oracle Java SE 25 — Collectors: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 - Oracle Java SE 25 — ExecutorService: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
-- Oracle Java SE 25 — Thread và virtual threads: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html
+- Oracle Java SE 25 — Thread and virtual threads: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html
 
-**Ghi nhớ:** Common pool giúp tái sử dụng tài nguyên fork/join trong JVM, nhưng parallelStream chỉ đáng dùng khi phép tính đúng hợp đồng, dữ liệu phù hợp và hiệu năng được đo. Với workload có nhu cầu cô lập SLA, giới hạn I/O hoặc quản lý task rõ ràng, hãy dùng Executor/ForkJoinPool theo ranh giới ứng dụng một cách có chủ đích.
+**Takeaway:** The common pool helps reuse fork/join resources within the JVM, but parallelStream is only worth using when the computation obeys the contract, the data fits, and performance is measured. For workloads requiring SLA isolation, I/O throttling, or explicit task management, intentionally use Executor/ForkJoinPool along application boundaries.

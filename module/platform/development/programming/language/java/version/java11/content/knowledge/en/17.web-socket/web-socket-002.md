@@ -1,10 +1,10 @@
-# WebSocket.Builder, buildAsync và bước mở kết nối (Java 11+)
+# WebSocket.Builder, buildAsync, and Opening a Connection (Java 11+)
 
-## 1. Mục tiêu: mở một kết nối WebSocket đúng cách
+## 1. Goal: Properly Opening a WebSocket Connection
 
-WebSocket là giao thức cho phép **trao đổi thông điệp hai chiều** trên một kết nối duy trì lâu hơn một HTTP request thông thường. Ứng dụng dùng WebSocket khi cần nhận cập nhật thời gian thực, trao đổi thông điệp liên tục, theo dõi trạng thái hoặc làm việc với một giao thức ứng dụng đã định nghĩa trên WebSocket.
+WebSocket is a protocol that enables **bidirectional message exchange** over a connection kept open longer than a typical HTTP request. Applications use WebSocket when they need real-time updates, continuous messaging, state monitoring, or to interact with an application protocol defined on top of WebSocket.
 
-Từ **Java 11**, module `java.net.http` cung cấp **WebSocket client chuẩn** qua các API:
+Since **Java 11**, the `java.net.http` module provides a **standard WebSocket client** through these APIs:
 
 ```java
 HttpClient.newHttpClient()
@@ -12,18 +12,18 @@ HttpClient.newWebSocketBuilder()
 WebSocket.Builder.buildAsync(URI, WebSocket.Listener)
 ```
 
-Khác với `HttpClient.send(...)` trả `HttpResponse<T>` của một yêu cầu HTTP, `WebSocket.Builder.buildAsync(...)` trả **`CompletableFuture<WebSocket>`**. Nếu bắt tay mở kết nối thành công, kết quả là một đối tượng `WebSocket` để gửi/nhận thông điệp; nếu thất bại, future có thể hoàn thành bất thường.
+Unlike `HttpClient.send(...)`, which returns an `HttpResponse<T>` for a single HTTP request, `WebSocket.Builder.buildAsync(...)` returns a **`CompletableFuture<WebSocket>`**. If the opening handshake succeeds, the result is a `WebSocket` object for sending/receiving messages; if it fails, the future completes exceptionally.
 
-**Bài học tập trung vào ba việc chính:**
-1. Cấu hình **`WebSocket.Builder`**: URI đích, timeout, header bổ sung và subprotocol.
-2. Gọi **`buildAsync`** và phân biệt “đã tạo builder”, “đang mở kết nối” và “kết nối đã mở”.
-3. Hiểu **opening handshake**, listener `onOpen`, nhận dữ liệu qua `request(n)`, xử lý lỗi bắt tay, đóng kết nối an toàn.
+**This lesson focuses on three core tasks:**
+1. Configuring **`WebSocket.Builder`**: target URI, timeout, additional headers, and subprotocols.
+2. Calling **`buildAsync`** and distinguishing between "builder created", "connecting", and "connection open".
+3. Understanding the **opening handshake**, `onOpen` listener, receiving data via `request(n)`, handling handshake errors, and closing connections safely.
 
-Các API trong bài vẫn đang được sử dụng trong Java hiện đại; ví dụ hoàn chỉnh biên dịch bằng **`javac --release 11`** để tránh dựa vào chức năng chỉ có ở JDK mới hơn.
+The APIs in this lesson are still used in modern Java; complete examples compile with **`javac --release 11`** to avoid relying on features available only in newer JDKs.
 
-## 2. WebSocket khác HTTP request-response ở đâu?
+## 2. How Does WebSocket Differ from HTTP Request-Response?
 
-Trong HTTP request-response, client gửi một request và nhận phản hồi; việc nhận xong body thường kết thúc một giao dịch. Với WebSocket, client **bắt đầu bằng một HTTP opening handshake**. Sau khi server chấp thuận, cùng kết nối chuyển sang trao đổi **WebSocket frames**.
+In HTTP request-response, the client sends a request and receives a response; finishing the response body usually ends a transaction. With WebSocket, the client **starts with an HTTP opening handshake**. Once the server accepts, the same connection transitions to exchanging **WebSocket frames**.
 
 ```text
 Java WebSocket client                       WebSocket server
@@ -37,7 +37,7 @@ Java WebSocket client                       WebSocket server
         | Sec-WebSocket-Accept: ...               |
         |<----------------------------------------|
         |                                         |
-        |           Kết nối WebSocket mở          |
+        |          WebSocket connection open      |
         |                                         |
         |---------- text/binary frame ---------->|
         |<--------- text/binary frame ------------|
@@ -47,29 +47,29 @@ Java WebSocket client                       WebSocket server
         |<---------------- close -----------------|
 ```
 
-Những chi tiết cần hiểu:
+Key details to understand:
 
-- URI **`ws://`** dùng WebSocket không được bảo vệ bằng TLS; URI **`wss://`** dùng WebSocket **qua TLS**, thích hợp khi truyền dữ liệu ngoài môi trường thử nghiệm cục bộ.
-- Opening handshake của WebSocket theo RFC 6455 sử dụng **HTTP/1.1 Upgrade**, với một số header dành riêng cho giao thức WebSocket.
-- Khi server chấp nhận, status cho bước chuyển giao thức là **`101 Switching Protocols`**, cùng các header tương ứng.
-- Sau khi mở xong, WebSocket **không** gửi một `HttpRequest`/`HttpResponse` mới cho mỗi message; dữ liệu đi qua WebSocket frames và listener.
-- Nếu server trả `403`, `404` hoặc phản hồi không thỏa handshake, đó **không phải một WebSocket mở thành công**. `buildAsync` có thể thất bại với `WebSocketHandshakeException`.
+- A **`ws://`** URI uses WebSocket unprotected by TLS; a **`wss://`** URI uses WebSocket **over TLS**, suitable when transmitting data outside a local test environment.
+- The WebSocket opening handshake per RFC 6455 uses **HTTP/1.1 Upgrade**, along with several headers dedicated to the WebSocket protocol.
+- When the server accepts, the status code for the protocol switch is **`101 Switching Protocols`**, along with the corresponding headers.
+- Once open, WebSocket **does not** send a new `HttpRequest`/`HttpResponse` for each message; data flows through WebSocket frames and the listener.
+- If the server returns `403`, `404`, or a response that does not satisfy the handshake, that is **not a successfully opened WebSocket**. `buildAsync` can fail with `WebSocketHandshakeException`.
 
-**Không coi WebSocket là REST API có response body theo từng message.** Thứ tự nhận/gửi, đóng kết nối và cơ chế thông điệp được quản lý riêng.
+**Do not treat WebSocket as a REST API with a response body per message.** Receive/send ordering, connection closure, and messaging mechanics are managed separately.
 
-## 3. Các đối tượng Java 11 và trách nhiệm của từng đối tượng
+## 3. Java 11 Objects and Each Object's Responsibilities
 
-| API | Nhiệm vụ | Lưu ý |
+| API | Role | Notes |
 | --- | --- | --- |
-| `HttpClient` | Cung cấp cấu hình nền tảng như TLS, proxy, authenticator, executor; tạo WebSocket builder. | Chia sẻ một client khi phù hợp; không tự gửi WebSocket frame. |
-| `HttpClient.newWebSocketBuilder()` | Tạo `WebSocket.Builder`. | Chưa kết nối mạng. |
-| `WebSocket.Builder` | Chọn header tùy chỉnh, connect timeout và subprotocol trước handshake. | Builder **không an toàn** để nhiều thread sửa đồng thời. |
-| `buildAsync(uri, listener)` | Bắt đầu mở kết nối và trả `CompletableFuture<WebSocket>`. | Không tự chặn thread gọi để đợi kết nối. |
-| `WebSocket.Listener` | Nhận sự kiện `onOpen`, `onText`, `onBinary`, `onClose`, `onError`. | Phải quản lý demand nhận dữ liệu. |
-| `WebSocket` | Đại diện kết nối đã mở; `sendText`, `sendBinary`, `sendClose`, `request`. | Có hướng input/output với vòng đời riêng. |
-| `WebSocketHandshakeException` | Lỗi trong bước HTTP opening handshake. | Có thể lấy `getResponse().statusCode()` để chẩn đoán. |
+| `HttpClient` | Provides foundational configuration such as TLS, proxy, authenticator, executor; creates the WebSocket builder. | Share one client when appropriate; does not directly send WebSocket frames. |
+| `HttpClient.newWebSocketBuilder()` | Creates a `WebSocket.Builder`. | Does not open a network connection yet. |
+| `WebSocket.Builder` | Configures custom headers, connect timeout, and subprotocols before the handshake. | Builder is **not safe** for concurrent modification by multiple threads. |
+| `buildAsync(uri, listener)` | Starts opening the connection and returns `CompletableFuture<WebSocket>`. | Does not block the calling thread waiting for the connection. |
+| `WebSocket.Listener` | Receives `onOpen`, `onText`, `onBinary`, `onClose`, and `onError` events. | Must manage receive demand. |
+| `WebSocket` | Represents an open connection; `sendText`, `sendBinary`, `sendClose`, `request`. | Has separate input/output sides with independent lifecycles. |
+| `WebSocketHandshakeException` | Error during the HTTP opening handshake step. | Can inspect `getResponse().statusCode()` for diagnostics. |
 
-**Không nhầm hai builder:**
+**Do not confuse the two builders:**
 
 ```java
 HttpClient.Builder httpClientBuilder = HttpClient.newBuilder();
@@ -77,11 +77,11 @@ HttpClient client = httpClientBuilder.build();
 WebSocket.Builder webSocketBuilder = client.newWebSocketBuilder();
 ```
 
-Đây là **mảnh mã minh họa trong phương thức** và cần import `HttpClient`/`WebSocket`. `HttpClient.Builder` cấu hình HTTP client dùng làm nền; `WebSocket.Builder` cấu hình **một lần mở kết nối WebSocket**. Cả hai có phương thức `connectTimeout(...)` nhưng phạm vi áp dụng không giống nhau.
+This is an **illustrative snippet inside a method** and requires importing `HttpClient`/`WebSocket`. `HttpClient.Builder` configures the underlying HTTP client; `WebSocket.Builder` configures **a single WebSocket connection attempt**. Both have a `connectTimeout(...)` method, but their scopes are not the same.
 
-## 4. Tạo WebSocket.Builder và cấu hình opening handshake
+## 4. Creating WebSocket.Builder and Configuring the Opening Handshake
 
-### 4.1. Ví dụ ngắn gọn
+### 4.1. Concise Example
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -100,26 +100,26 @@ CompletableFuture<WebSocket> opening = client.newWebSocketBuilder()
         .buildAsync(URI.create("wss://socket.example.com/chat"), listener);
 ```
 
-Đây là **mã minh họa**, cần import `java.net.URI`, `java.time.Duration`, `java.net.http.HttpClient`, `WebSocket` và `java.util.concurrent.CompletableFuture`. URI `socket.example.com` chỉ là ví dụ về cú pháp; không khẳng định có endpoint đang hoạt động ở đó. Chương trình độc lập có server localhost và đầu ra kiểm chứng nằm ở mục 9.
+This is **illustrative code**; it requires importing `java.net.URI`, `java.time.Duration`, `java.net.http.HttpClient`, `WebSocket`, and `java.util.concurrent.CompletableFuture`. The URI `socket.example.com` is only a syntax example; there is no guarantee an active endpoint exists there. A standalone program with a localhost server and verified output is in Section 9.
 
-Ý nghĩa:
-- `newWebSocketBuilder()`: bắt đầu cấu hình kết nối.
-- `connectTimeout(...)`: giới hạn thời gian **thiết lập WebSocket**.
-- `header(...)`: thêm **HTTP header bổ sung** cho opening handshake.
-- `subprotocols(...)`: khai báo các giao thức ứng dụng mà client mong muốn, theo **thứ tự ưu tiên**.
-- `buildAsync(uri, listener)`: khởi động thiết lập kết nối, trả future chưa chắc đã hoàn thành ngay.
+Meaning:
+- `newWebSocketBuilder()`: begins configuring a connection.
+- `connectTimeout(...)`: limits the time for **establishing the WebSocket**.
+- `header(...)`: adds **extra HTTP headers** to the opening handshake.
+- `subprotocols(...)`: declares desired application protocols in **order of preference**.
+- `buildAsync(uri, listener)`: initiates connection setup and returns a future that may not be completed immediately.
 
-### 4.2. Builder là đối tượng cấu hình, không phải WebSocket
+### 4.2. Builder Is a Configuration Object, Not a WebSocket
 
-`newWebSocketBuilder()` không gửi gói handshake và không tạo một kết nối đang mở. Các phương thức `header`, `subprotocols`, `connectTimeout` chỉ thay đổi cấu hình builder rồi trả chính builder đó.
+`newWebSocketBuilder()` does not send a handshake packet and does not create an open connection. Methods like `header`, `subprotocols`, and `connectTimeout` only modify the builder's configuration and return the builder itself.
 
-Sau khi gọi `buildAsync(...)`, phải đợi **future kết nối** hoàn thành bình thường hoặc xử lý lỗi. Không dùng biến `WebSocket` chưa tồn tại để gửi message.
+After calling `buildAsync(...)`, you must wait for the **connection future** to complete normally or handle its failure. Do not use a non-existent `WebSocket` reference to send messages.
 
-`WebSocket.Builder` được tài liệu Java 11 xác định là **không thread-safe**. Vì thế không để nhiều thread cùng lúc gọi các phương thức setter trên **một builder** mà không đồng bộ; thông thường tạo mỗi builder trong một luồng điều phối và kết thúc cấu hình trước khi gọi `buildAsync`.
+`WebSocket.Builder` is documented in Java 11 as **not thread-safe**. Therefore, do not allow multiple threads to call setter methods concurrently on the **same builder** without synchronization; typically, create each builder on one coordinating thread and finish configuring it before calling `buildAsync`.
 
 ### 4.3. header(String name, String value)
 
-`header(...)` thêm một cặp name/value vào các HTTP header bổ sung **khi mở kết nối**, ví dụ:
+`header(...)` adds a name/value pair to the additional HTTP headers **when opening the connection**, for example:
 
 ```java
 WebSocket.Builder builder = client.newWebSocketBuilder()
@@ -127,11 +127,11 @@ WebSocket.Builder builder = client.newWebSocketBuilder()
         .header("X-Trace-Id", "demo-001");
 ```
 
-Mảnh mã này giả định đã có `HttpClient client`. Tên header giao thức WebSocket **không được tự đặt qua API này**. Các header như `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Sec-WebSocket-Accept`, `Upgrade` hoặc `Connection` do quá trình WebSocket handshake kiểm soát. Cố ghi đè những header thuộc giao thức là sai hợp đồng builder và có thể bị từ chối.
+This snippet assumes `HttpClient client` already exists. WebSocket protocol header names **must not be set manually through this API**. Headers such as `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Sec-WebSocket-Accept`, `Upgrade`, or `Connection` are controlled by the WebSocket handshake process. Trying to override protocol headers violates the builder contract and may be rejected.
 
-Không tự sinh khóa `Sec-WebSocket-Key` rồi gắn thủ công; để implementation Java tuân theo RFC 6455.
+Do not generate `Sec-WebSocket-Key` manually and attach it; let the Java implementation follow RFC 6455.
 
-Nếu API server dùng header cho xác thực, không ghi token cố định trong source, không log header bí mật, và chỉ gửi token tới server/URI tin cậy trên `wss://`. Không đưa thông tin đăng nhập vào URL query khi có phương án an toàn hơn.
+If the server API uses headers for authentication, do not hardcode tokens in source code, do not log secret headers, and send tokens only to trusted servers/URIs over `wss://`. Avoid placing credentials in URL query strings when safer alternatives exist.
 
 ### 4.4. connectTimeout(Duration)
 
@@ -140,14 +140,14 @@ WebSocket.Builder builder = client.newWebSocketBuilder()
         .connectTimeout(Duration.ofSeconds(5));
 ```
 
-`WebSocket.Builder.connectTimeout` giới hạn **việc thiết lập kết nối WebSocket**, bao gồm bước mở kết nối theo hợp đồng API. Nếu vượt hạn, `buildAsync` có thể hoàn thành bất thường với **`HttpTimeoutException`**.
+`WebSocket.Builder.connectTimeout` limits **establishing the WebSocket connection**, including the opening step per the API contract. If exceeded, `buildAsync` can complete exceptionally with **`HttpTimeoutException`**.
 
-- `Duration` phải **dương**; giá trị `Duration.ZERO` hoặc âm không hợp lệ.
-- Nếu không gọi setter này, mặc định API không đặt một giới hạn timeout hữu hạn ở mức builder.
-- Đây **không phải** timeout để “mọi tin nhắn WebSocket luôn đến trong 5 giây”. Khi đã mở, ứng dụng cần chính sách heartbeat, thời hạn nghiệp vụ hoặc đóng/hủy riêng.
-- `HttpClient.Builder.connectTimeout` là cấu hình kết nối ở tầng HTTP client. Khi cần **giới hạn cụ thể cho việc WebSocket mở**, hãy dùng trực tiếp `WebSocket.Builder.connectTimeout` theo yêu cầu API.
+- `Duration` must be **positive**; `Duration.ZERO` or negative values are invalid.
+- If this setter is not called, the API defaults to no finite builder-level timeout limit.
+- This is **not** a timeout guaranteeing "every WebSocket message arrives within 5 seconds". Once open, the application needs its own heartbeat policy, business deadlines, or close/abort logic.
+- `HttpClient.Builder.connectTimeout` configures connection timeout at the HTTP client level. When you need a **specific limit for opening the WebSocket**, use `WebSocket.Builder.connectTimeout` directly per the API.
 
-Trong ứng dụng thật nên đặt deadline hợp lý cho cả quá trình mở và cơ chế xử lý lỗi, tránh giữ các tác vụ chờ không xác định.
+In real applications, set reasonable deadlines for both the opening process and error handling to avoid leaving pending tasks waiting indefinitely.
 
 ### 4.5. subprotocols(String mostPreferred, String... lesserPreferred)
 
@@ -156,26 +156,26 @@ WebSocket.Builder builder = client.newWebSocketBuilder()
         .subprotocols("chat.v2", "chat.v1");
 ```
 
-Tham số đầu tiên là subprotocol ưu tiên cao nhất. Client gửi danh sách trong bước handshake và server **có thể chọn một giao thức mà hai bên hỗ trợ**. Sau khi kết nối mở:
+The first parameter is the highest-priority subprotocol. The client sends the list during the handshake, and the server **may select one protocol supported by both sides**. After the connection opens:
 
 ```java
 String selected = webSocket.getSubprotocol();
 ```
 
-Đoạn này giả định có `WebSocket webSocket` đã kết nối. Nếu không thương lượng subprotocol nào, `getSubprotocol()` trả **chuỗi rỗng**, không phải `null`. Nếu ứng dụng **bắt buộc** phải dùng `chat.v2`, phải kiểm tra kết quả và đóng kết nối nếu server không chọn giao thức chấp nhận được.
+This snippet assumes a connected `WebSocket webSocket`. If no subprotocol was negotiated, `getSubprotocol()` returns an **empty string**, not `null`. If the application **requires** `chat.v2`, inspect the result and close the connection if the server does not select an acceptable protocol.
 
-Subprotocol là **quy ước về thông điệp ứng dụng**, không phải HTTP/1.1/HTTP/2. Không dùng `HttpClient.Version.HTTP_2` để yêu cầu một `Sec-WebSocket-Protocol`. Tên subprotocol phải có cú pháp hợp lệ theo giao thức; builder có thể từ chối giá trị không hợp lệ.
+A subprotocol is an **application-level message convention**, not HTTP/1.1 or HTTP/2. Do not use `HttpClient.Version.HTTP_2` to request a `Sec-WebSocket-Protocol`. Subprotocol names must follow valid protocol syntax; the builder can reject invalid values.
 
-## 5. buildAsync: từ future đến WebSocket đang mở
+## 5. buildAsync: From Future to an Open WebSocket
 
-Chữ ký:
+Signature:
 
 ```java
 CompletableFuture<WebSocket> buildAsync(
         URI uri, WebSocket.Listener listener)
 ```
 
-Một cách dùng có kiểm soát:
+Controlled usage example:
 
 ```java
 CompletableFuture<WebSocket> connection =
@@ -191,47 +191,47 @@ connection.thenAccept(ws -> {
 });
 ```
 
-Đây là **mảnh mã minh họa trong phương thức**, không phải chương trình độc lập. `thenAccept` chỉ chạy nếu `buildAsync` hoàn thành **bình thường**. `exceptionally` trong mẫu dùng để minh họa một nhánh xử lý và phải được thiết kế theo nghiệp vụ: nếu kết nối bắt buộc phải thành công, không nên nuốt lỗi bằng một fallback vô nghĩa.
+This is an **illustrative snippet inside a method**, not a standalone program. `thenAccept` runs only if `buildAsync` completes **normally**. `exceptionally` in the example illustrates one handling branch and must be designed according to business requirements: if the connection must succeed, do not swallow errors with a meaningless fallback.
 
-**Phân biệt vòng đời:**
+**Lifecycle distinctions:**
 
-1. **Chưa gọi `buildAsync`:** chỉ có cấu hình builder; chưa có WebSocket.
-2. **Đã gọi `buildAsync`, future đang pending:** quá trình kết nối/handshake có thể chưa xong.
-3. **Future hoàn thành bình thường:** có đối tượng `WebSocket` đã thiết lập; có thể gửi `sendText`, `sendBinary`, `sendPing`, `sendClose`.
-4. **Future hoàn thành bất thường:** không có kết nối WebSocket thành công từ lần mở ấy; cần chẩn đoán nguyên nhân.
-5. **Kết nối đã mở nhưng lỗi về sau:** listener có thể nhận `onError` hoặc các `send...` future có thể thất bại. Đây là **lỗi trong phiên WebSocket đang hoạt động**, không phải lỗi của opening handshake ban đầu.
+1. **Before calling `buildAsync`:** only builder configuration exists; no WebSocket yet.
+2. **`buildAsync` called, future pending:** connection/handshake may still be in progress.
+3. **Future completes normally:** an established `WebSocket` object is available; you can call `sendText`, `sendBinary`, `sendPing`, `sendClose`.
+4. **Future completes exceptionally:** no successful WebSocket connection resulted from that attempt; diagnose the cause.
+5. **Connection opened, then fails later:** the listener may receive `onError` or `send...` futures may fail. These are **errors within an active WebSocket session**, not initial opening handshake errors.
 
-### 5.1. buildAsync không đồng nghĩa bắt thread chờ
+### 5.1. buildAsync Does Not Mean Blocking the Calling Thread
 
-`buildAsync` trả `CompletableFuture<WebSocket>` nhanh, để caller ghép callback. Một chương trình CLI/test có thể dùng `join()` hoặc `get(timeout, unit)` để **chủ động chờ** kết quả:
+`buildAsync` returns `CompletableFuture<WebSocket>` promptly so the caller can attach callbacks. A CLI/test program can use `join()` or `get(timeout, unit)` to **explicitly wait** for the result:
 
 ```java
 WebSocket ws = connection.join();
 ```
 
-Nhưng `join()` **chặn thread gọi** và có thể ném `CompletionException` nếu future thất bại. Trong UI/server event loop, không nên dùng `join()` vô điều kiện; hãy phối hợp với `CompletableFuture` và executor phù hợp.
+However, `join()` **blocks the calling thread** and can throw `CompletionException` if the future fails. In a UI or server event loop, avoid calling `join()` unconditionally; coordinate with `CompletableFuture` and an appropriate executor instead.
 
-`get(5, TimeUnit.SECONDS)` chỉ giới hạn **thời gian caller chờ future**; nếu timeout, không tự chứng minh request đã bị hủy hoặc server chưa thấy handshake. `connectTimeout` trên builder mô tả **giới hạn của việc kết nối**; hai loại thời hạn khác nhau.
+`get(5, TimeUnit.SECONDS)` only limits **how long the caller waits for the future**; if it times out, that alone does not prove the request was canceled or that the server never saw the handshake. `connectTimeout` on the builder defines the **connection establishment limit**; the two deadlines are distinct.
 
-### 5.2. URI ws:// và wss://
+### 5.2. ws:// and wss:// URIs
 
-Ví dụ cú pháp:
+Syntax examples:
 
 ```text
 ws://127.0.0.1:9000/chat
 wss://stream.example.com/events
 ```
 
-- `ws://` phù hợp với fixture **localhost** trong bài. Không dùng nó để gửi token/tin nhắn nhạy cảm qua mạng không tin cậy.
-- `wss://` sử dụng TLS và là lựa chọn phù hợp cho phần lớn trao đổi qua Internet.
-- `URI` phải hợp lệ và đúng endpoint WebSocket thực tế. Không dùng `https://...` hoặc `file://...` thay cho URI WebSocket rồi giả định chúng sẽ luôn hoạt động.
-- URI chứa query cần được encode đúng. Không nối input chưa tin cậy vào URL rồi gửi đến host bất kỳ.
+- `ws://` is appropriate for the **localhost** fixture in this lesson. Do not use it to send tokens or sensitive messages over untrusted networks.
+- `wss://` uses TLS and is the right choice for most exchanges over the Internet.
+- `URI` must be valid and point to an actual WebSocket endpoint. Do not use `https://...` or `file://...` instead of a WebSocket URI and assume they will always work.
+- URIs containing queries must be encoded properly. Do not concatenate untrusted input into a URL and send it to arbitrary hosts.
 
-Trong ứng dụng server-side nhận URI do người dùng cung cấp, cần kiểm soát scheme, host, port, DNS/IP, proxy và những đường đi có thể dẫn đến **SSRF**. WebSocket không miễn trừ các rủi ro của việc kết nối mạng đến đích không đáng tin cậy.
+In a server-side application accepting user-supplied URIs, control scheme, host, port, DNS/IP, proxy, and paths that could lead to **SSRF**. WebSocket is not exempt from the risks of making network connections to untrusted destinations.
 
-## 6. Opening handshake: server chấp nhận dựa trên điều gì?
+## 6. Opening Handshake: What Does the Server Accept Based On?
 
-RFC 6455 định nghĩa quá trình mở WebSocket qua một HTTP/1.1 Upgrade handshake. Client gửi request kiểu:
+RFC 6455 defines WebSocket opening via an HTTP/1.1 Upgrade handshake. The client sends a request like:
 
 ```http
 GET /chat HTTP/1.1
@@ -243,9 +243,9 @@ Sec-WebSocket-Version: 13
 Sec-WebSocket-Protocol: chat.v1
 ```
 
-Đây là **ví dụ minh họa cấu trúc giao thức**, không phải header cần lập trình viên tự gắn bằng `WebSocket.Builder.header`. Chữ `<base64 nonce>` là chỗ mô tả một giá trị được tạo cho handshake, không phải chuỗi gửi nguyên văn.
+This is a **protocol structure illustration**, not headers the programmer should manually attach via `WebSocket.Builder.header`. `<base64 nonce>` is a placeholder describing a generated handshake value, not a literal string to send.
 
-Server chấp nhận bằng một phản hồi dạng:
+The server accepts with a response like:
 
 ```http
 HTTP/1.1 101 Switching Protocols
@@ -255,34 +255,34 @@ Sec-WebSocket-Accept: <computed accept>
 Sec-WebSocket-Protocol: chat.v1
 ```
 
-Server tính `Sec-WebSocket-Accept` từ khóa client gửi cộng với một GUID cố định rồi SHA-1/Base64, như quy định trong RFC 6455. **Giá trị này giúp xác nhận thủ tục Upgrade hợp lệ, không phải một phương pháp xác thực người dùng hoặc chứng chỉ server**. Nếu cần xác thực, thực hiện bằng TLS, thông tin xác thực/phiên và chính sách server thích hợp.
+The server computes `Sec-WebSocket-Accept` from the client's key concatenated with a fixed GUID, then hashed with SHA-1 and Base64-encoded, as specified in RFC 6455. **This value verifies a valid Upgrade procedure; it is not a method for authenticating users or server certificates.** If authentication is needed, enforce it via TLS, session/credential validation, and appropriate server policies.
 
-**Các bước logic của phía client Java:**
+**Logical steps on the Java client side:**
 
-1. Tạo `HttpClient`; nếu cần, cấu hình TLS/proxy/authenticator/executor.
-2. Tạo `WebSocket.Builder` từ `client.newWebSocketBuilder()`.
-3. Đặt timeout, header bổ sung và subprotocol (nếu có).
-4. Cung cấp `URI ws/wss` và `WebSocket.Listener` cho `buildAsync`.
-5. Java mở kết nối, thực hiện TLS đối với `wss`, gửi handshake và kiểm tra phản hồi.
-6. Server chấp nhận bằng `101` và header hợp lệ → `buildAsync` hoàn thành bình thường, listener được thông báo `onOpen`.
-7. Sau đó ứng dụng dùng `WebSocket` và listener để trao đổi WebSocket messages.
+1. Create `HttpClient`; if needed, configure TLS/proxy/authenticator/executor.
+2. Create `WebSocket.Builder` from `client.newWebSocketBuilder()`.
+3. Set timeout, extra headers, and subprotocols (if any).
+4. Pass the `ws/wss` `URI` and `WebSocket.Listener` to `buildAsync`.
+5. Java opens the connection, performs TLS for `wss`, sends the handshake, and validates the response.
+6. The server accepts with `101` and valid headers → `buildAsync` completes normally, and the listener receives `onOpen`.
+7. Afterward, the application uses `WebSocket` and the listener to exchange WebSocket messages.
 
-Nếu server trả một status khác `101` hoặc handshake thiếu/sai header bắt buộc, client không được coi đó là kết nối WebSocket thành công. Đó là **lỗi opening handshake**, không giống việc server gửi một WebSocket text message có nội dung “error”.
+If the server returns a status other than `101` or the handshake lacks/has invalid required headers, the client does not treat it as a successful WebSocket connection. That is an **opening handshake error**, unlike the server sending a WebSocket text message with the content "error".
 
-### 6.1. Không dùng HttpResponse của REST làm kết quả buildAsync
+### 6.1. Do Not Treat REST HttpResponse as the Result of buildAsync
 
-`HttpClient.send(request, BodyHandlers.ofString())` trả `HttpResponse<String>`. Nhưng:
+`HttpClient.send(request, BodyHandlers.ofString())` returns `HttpResponse<String>`. However:
 
 ```java
 CompletableFuture<WebSocket> connected =
         client.newWebSocketBuilder().buildAsync(uri, listener);
 ```
 
-không trả `HttpResponse<String>` nếu thành công. Bạn kiểm tra **`WebSocket.getSubprotocol()`**, trạng thái input/output và sự kiện listener để theo dõi phiên. Chỉ khi handshake **thất bại** và có `WebSocketHandshakeException`, bạn có thể khai thác metadata phản hồi HTTP qua `getResponse()`.
+does not return `HttpResponse<String>` on success. You inspect **`WebSocket.getSubprotocol()`**, input/output states, and listener events to track the session. Only when the handshake **fails** and produces a `WebSocketHandshakeException` can you inspect HTTP response metadata via `getResponse()`.
 
-## 7. WebSocket.Listener: onOpen, request(1) và nhận thông điệp
+## 7. WebSocket.Listener: onOpen, request(1), and Receiving Messages
 
-Một listener tối thiểu:
+A minimal listener:
 
 ```java
 WebSocket.Listener listener = new WebSocket.Listener() {
@@ -307,50 +307,50 @@ WebSocket.Listener listener = new WebSocket.Listener() {
 };
 ```
 
-Đây là **đoạn minh họa trong phương thức**; cần import `WebSocket`, `CompletionStage` và `CompletableFuture`. Với một thông điệp lớn bị phân mảnh, `onText` có thể được gọi nhiều lần; không phải mỗi lần gọi tương ứng một **thông điệp hoàn chỉnh**.
+This is an **illustrative snippet inside a method**; you must import `WebSocket`, `CompletionStage`, and `CompletableFuture`. For a large fragmented message, `onText` can be called multiple times; not every invocation corresponds to one **complete message**.
 
-### 7.1. Vì sao cần request(1)?
+### 7.1. Why Is request(1) Needed?
 
-`WebSocket` Java 11 có **bộ đếm demand** dành cho callback nhận message. Sau khi tạo WebSocket, bộ đếm ban đầu là **0**. Gọi `ws.request(n)` để cho phép thêm `n` lần gọi phương thức receive của listener.
+Java 11's `WebSocket` has a **demand counter** for message-receiving callbacks. When a WebSocket is created, the initial counter is **0**. Call `ws.request(n)` to allow `n` additional calls to the listener's receive methods.
 
-- `onOpen` **không** phải một receive event; nó xảy ra khi kết nối đã mở.
-- `onText`, `onBinary`, `onPing`, `onPong`, `onClose` tham gia quy trình nhận.
-- Nếu override `onOpen` mà **không gọi `ws.request(1)`**, ứng dụng có thể không nhận được callback dữ liệu như kỳ vọng.
-- Mỗi lần xử lý `onText`, có thể gọi `ws.request(1)` để cho phép lần nhận tiếp theo.
-- `request(n)` không có nghĩa server bị ép tạo `n` tin nhắn; nó là cơ chế **điều phối nhận** của client.
+- `onOpen` is **not** a receive event; it occurs when the connection opens.
+- `onText`, `onBinary`, `onPing`, `onPong`, and `onClose` participate in the receive mechanism.
+- If you override `onOpen` and **do not call `ws.request(1)`**, the application may not receive data callbacks as expected.
+- Each time `onText` finishes handling a part, you can call `ws.request(1)` to allow the next receive callback.
+- `request(n)` does not force the server to produce `n` messages; it is a client-side **receive flow-control** mechanism.
 
-Nếu không override `onOpen`, implementation mặc định của `WebSocket.Listener.onOpen` gọi `webSocket.request(1)`. Nhưng khi bạn override để log/khởi tạo trạng thái, nên chủ động gọi `request(1)` hoặc gọi `WebSocket.Listener.super.onOpen(ws)`.
+If you do not override `onOpen`, the default implementation of `WebSocket.Listener.onOpen` calls `webSocket.request(1)`. However, when you override it to log or initialize state, explicitly call `request(1)` or `WebSocket.Listener.super.onOpen(ws)`.
 
-### 7.2. last và phân mảnh thông điệp
+### 7.2. last and Message Fragmentation
 
-`onText(WebSocket ws, CharSequence data, boolean last)` cung cấp **một phần dữ liệu text** và cờ `last`.
+`onText(WebSocket ws, CharSequence data, boolean last)` provides **a piece of text data** and the `last` flag.
 
-- `last == false`: còn phần dữ liệu thuộc cùng message.
-- `last == true`: phần này kết thúc message.
-- Nếu muốn ghi nhận **một message hoàn chỉnh**, cộng dồn các phần đến khi `last` đúng rồi xử lý.
-- Không giữ hoặc dùng `CharSequence data` sau khi `CompletionStage` trả từ `onText` hoàn tất; nếu cần lưu, **sao chép nội dung ngay** vào cấu trúc riêng.
-- Đặt giới hạn kích thước message khi nhận dữ liệu từ nguồn không tin cậy; tích lũy vô hạn vào `StringBuilder` có thể làm hết bộ nhớ.
+- `last == false`: more data parts belonging to the same message follow.
+- `last == true`: this part concludes the message.
+- To capture **one complete message**, accumulate the parts until `last` is true, then process it.
+- Do not retain or use `CharSequence data` after the `CompletionStage` returned from `onText` completes; if you need to keep it, **copy the content immediately** into your own structure.
+- Enforce a message size limit when receiving data from untrusted sources; unbounded accumulation into a `StringBuilder` can exhaust memory.
 
-### 7.3. onError không phải callback của buildAsync failure
+### 7.3. onError Is Not the Callback for buildAsync Failure
 
-`WebSocket.Listener.onError` mô tả **lỗi của kết nối WebSocket đã được tạo**, ví dụ lỗi I/O trong quá trình trao đổi hoặc exception của listener. Nếu **opening handshake thất bại ngay từ đầu**, phải xử lý **future từ `buildAsync`**; đừng trông chờ mọi lỗi mở kết nối đều xuất hiện qua `listener.onError`.
+`WebSocket.Listener.onError` describes **errors on an already created WebSocket connection**, such as I/O errors during exchange or exceptions thrown by the listener. If the **opening handshake fails right at the start**, you must handle the **future returned by `buildAsync`**; do not expect all connection-opening errors to arrive via `listener.onError`.
 
-Listener có thể nhận `onOpen` trước khi một callback gắn với `buildAsync` kịp chạy. Không dựa vào thứ tự lệnh `System.out.println` ở nhiều thread để suy đoán hợp đồng; nếu test cần quan sát, dùng `CompletableFuture` hoặc cơ chế đồng bộ phù hợp.
+The listener can receive `onOpen` before a callback attached to `buildAsync` runs. Do not rely on `System.out.println` ordering across threads to infer the contract; if tests need to observe sequencing, use `CompletableFuture` or proper synchronization mechanisms.
 
-## 8. Kiểm tra lỗi buildAsync và thông tin bắt tay
+## 8. Inspecting buildAsync Failures and Handshake Information
 
-### 8.1. Thất bại khi server không chấp nhận
+### 8.1. Failure When the Server Rejects the Handshake
 
-`buildAsync` có thể hoàn thành bất thường với `WebSocketHandshakeException` khi HTTP opening handshake thất bại. Exception này **extends `IOException`** và có:
+`buildAsync` can complete exceptionally with `WebSocketHandshakeException` when the HTTP opening handshake fails. This exception **extends `IOException`** and provides:
 
 ```java
 HttpResponse<?> response = handshakeError.getResponse();
 int status = response.statusCode();
 ```
 
-Đây là **mảnh mã minh họa** với biến `handshakeError` kiểu `WebSocketHandshakeException`. Nó không phải response của một WebSocket message; đó là **phản hồi HTTP cho bước bắt tay thất bại**. Trong tình huống bình thường nó có metadata về status/headers để chẩn đoán. API cũng lưu ý `getResponse()` có thể không còn sẵn (`null`) trong trường hợp exception đã serialize rồi deserialize.
+This is an **illustrative snippet** with variable `handshakeError` of type `WebSocketHandshakeException`. It is not a WebSocket message response; it is the **HTTP response for the failed handshake**. In normal cases, it contains status/headers metadata for diagnostics. The API also notes that `getResponse()` may be unavailable (`null`) if the exception has been serialized and deserialized.
 
-Ví dụ xử lý future:
+Future-handling example:
 
 ```java
 try {
@@ -372,37 +372,37 @@ try {
 }
 ```
 
-Đây là **mã minh họa** với `client`, `uri`, `listener` và các import cần thiết. Không log nguyên response headers/body khi có thông tin nhạy cảm.
+This is **illustrative code** requiring `client`, `uri`, `listener`, and the necessary imports. Do not log raw response headers/bodies when they contain sensitive information.
 
-### 8.2. Những lỗi khác
+### 8.2. Other Failure Cases
 
-| Tình huống | Biểu hiện có thể gặp | Hướng xử lý |
+| Scenario | Possible Symptom | How to Handle |
 | --- | --- | --- |
-| Sai URI, sai header/subprotocol | `IllegalArgumentException` hoặc lỗi validation của builder. | Sửa tham số, không tự động retry. |
-| Không thể mở socket/kết nối | `IOException` hoặc subclass. | Kiểm tra mạng, proxy, server/port, có thể retry có giới hạn. |
-| Không hoàn tất handshake trước thời hạn | `HttpTimeoutException`. | Kiểm tra `connectTimeout`, tải hệ thống, giới hạn retry. |
-| Server trả 401/403/404 hoặc handshake không hợp lệ | `WebSocketHandshakeException`. | Xem `getResponse()` và hợp đồng endpoint; không coi đã mở WS. |
-| Chứng chỉ TLS không hợp lệ khi dùng wss | `SSLException` hoặc lỗi TLS liên quan. | Sửa trust/hostname; không tắt TLS verification. |
-| Future bị hủy hoặc caller ngừng đợi | `CancellationException`/`TimeoutException` ở tầng future tùy cách dùng. | Không suy ra server đã rollback hoặc kết nối bị đóng hoàn toàn. |
-| Kết nối đã mở, sau đó đứt | `onError` hoặc future `sendText` bất thường. | Quản lý reconnect, đóng, giữ trạng thái application. |
+| Invalid URI, invalid header/subprotocol | `IllegalArgumentException` or builder validation error. | Fix parameters; do not auto-retry. |
+| Unable to open socket/connection | `IOException` or subclass. | Check network, proxy, server/port; bounded retry may apply. |
+| Handshake fails to finish before deadline | `HttpTimeoutException`. | Check `connectTimeout`, system load, retry limits. |
+| Server returns 401/403/404 or invalid handshake | `WebSocketHandshakeException`. | Inspect `getResponse()` and endpoint contract; do not treat WS as open. |
+| Invalid TLS certificate when using wss | `SSLException` or related TLS error. | Fix trust/hostname; never disable TLS verification. |
+| Future canceled or caller stops waiting | `CancellationException`/`TimeoutException` at the future layer depending on usage. | Do not infer the server rolled back or fully closed the connection. |
+| Connection opened, then drops later | `onError` or exceptional `sendText` future. | Manage reconnect, closure, and application state. |
 
-`buildAsync` là bất đồng bộ, nên `join()`/`get()` có thể bọc exception. Muốn phân loại chính xác, xem `getCause()` và các tầng wrapper như `CompletionException`/`ExecutionException`, không so sánh nguyên văn thông báo lỗi.
+`buildAsync` is asynchronous, so `join()`/`get()` can wrap exceptions. To classify accurately, inspect `getCause()` and wrapper layers like `CompletionException`/`ExecutionException`, rather than comparing error message text verbatim.
 
-### 8.3. Timeout mở kết nối khác timeout message
+### 8.3. Connection-Open Timeout vs. Message Timeout
 
-`WebSocket.Builder.connectTimeout` nói về **thiết lập kết nối**, không có nghĩa connection luôn sống hoặc server bắt buộc trả message sau 5 giây. Một phiên có thể mở thành công nhưng không bao giờ nhận tin nhắn mới. Muốn phát hiện connection “chết” cần chiến lược heartbeat/ping, deadline nghiệp vụ, đóng/reconnect và giới hạn tải theo hệ thống.
+`WebSocket.Builder.connectTimeout` governs **establishing the connection**, not whether the connection stays alive forever or whether the server must reply with a message within 5 seconds. A session can open successfully and never receive another message. Detecting a "dead" connection requires a heartbeat/ping strategy, business deadlines, close/reconnect logic, and system load limits.
 
-## 9. Ví dụ Java 11+ hoàn chỉnh: mở WS, echo, đóng và handshake bị từ chối
+## 9. Complete Java 11+ Example: Opening WS, Echo, Closing, and Rejected Handshake
 
-Ví dụ không dựa vào dịch vụ ngoài. Nó tạo một **server WebSocket tối giản trên localhost** bằng `ServerSocket` để chủ động kiểm thử hai kết quả:
+This example does not depend on external services. It creates a **minimal WebSocket server on localhost** using `ServerSocket` to deterministically test two outcomes:
 
-1. Kết nối `ws://127.0.0.1:<port>/echo` mở thành công với `101 Switching Protocols`; server phản hồi subprotocol `chat.v1`.
-2. Server echo một text frame nhỏ, sau đó hoàn thành close handshake.
-3. Kết nối đến `/reject` bị từ chối bằng **HTTP 403**, giúp kiểm tra `WebSocketHandshakeException.getResponse()`.
+1. Connecting to `ws://127.0.0.1:<port>/echo` opens successfully with `101 Switching Protocols`; the server responds with subprotocol `chat.v1`.
+2. The server echoes a small text frame, then completes the close handshake.
+3. Connecting to `/reject` is rejected with **HTTP 403**, allowing inspection of `WebSocketHandshakeException.getResponse()`.
 
-**Giới hạn quan trọng:** Phần server ở đây là **fixture minh họa handshake RFC 6455 cho trường hợp nhỏ, đơn giản**, không phải một WebSocket server production đầy đủ. Nó chỉ đọc **frame masked có payload ≤125 byte**, không hỗ trợ payload mở rộng, fragmentation, nhiều loại frame, bảo vệ đầy đủ hoặc nhiều kết nối đồng thời như một server thực sự cần. Trong ứng dụng thực tế, hãy dùng WebSocket server/framework đã triển khai đầy đủ giao thức. **Phía client dùng đúng `java.net.http.WebSocket` của Java 11.**
+**Important limitation:** the server part here is a **minimal RFC 6455 handshake fixture for small, simple cases**, not a full production WebSocket server. It reads only **masked frames with payload ≤125 bytes** and does not support extended payload lengths, fragmentation, all frame types, full protections, or concurrent connections as a real server requires. In real applications, use a WebSocket server/framework that implements the full protocol. **The client side uses Java 11's actual `java.net.http.WebSocket`.**
 
-Lưu mã trong **`WebSocketOpenDemo.java`**:
+Save the code in **`WebSocketOpenDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -657,14 +657,14 @@ public class WebSocketOpenDemo {
 }
 ```
 
-Biên dịch và chạy với JDK có hỗ trợ mức Java 11:
+Compile and run with a JDK supporting Java 11 level:
 
 ```bash
 javac -encoding UTF-8 --release 11 WebSocketOpenDemo.java
 java WebSocketOpenDemo
 ```
 
-**Đầu ra đã kiểm chứng trên JDK 24 khi biên dịch với `--release 11`:**
+**Verified output on JDK 24 when compiled with `--release 11`:**
 
 ```text
 connected=true
@@ -676,21 +676,21 @@ closeCode=1000
 handshakeRejected=403
 ```
 
-### 9.1. Giải thích kết quả và cơ chế
+### 9.1. Explanation of Results and Mechanism
 
-- `connected=true`: `buildAsync` đã hoàn thành bình thường và trả `WebSocket`. Việc ghi dòng này không tự tạo kết nối.
-- `onOpen=true`: listener đã nhận sự kiện mở kết nối; ví dụ dùng một `CompletableFuture<Boolean>` riêng để chờ sự kiện thay vì dựa vào thứ tự in đa luồng.
-- `subprotocol=chat.v1`: client đề xuất `chat.v1` và `chat.v0`; server trả `Sec-WebSocket-Protocol: chat.v1` nên `getSubprotocol()` phản ánh kết quả thương lượng.
-- `customHeader=java11`: server fixture đã thấy `X-Lesson` trong request mở. Header bổ sung này **không phải** một WebSocket message.
-- `echo=Chào WebSocket`: sau khi mở kết nối, `sendText(..., true)` gửi một text message hoàn chỉnh; server gửi trả frame và listener ghép text để hoàn tất future riêng.
-- `closeCode=1000`: client dùng `WebSocket.NORMAL_CLOSURE`, server trả close frame tương ứng; listener nhận mã đóng bình thường.
-- `handshakeRejected=403`: endpoint `/reject` trả **HTTP 403**, không mở WebSocket; future `buildAsync` hoàn thành bất thường và cause là `WebSocketHandshakeException`. Chương trình lấy status từ `getResponse()`.
+- `connected=true`: `buildAsync` completed normally and returned `WebSocket`. Printing this line does not create the connection itself.
+- `onOpen=true`: the listener received the connection-open event; the example uses a separate `CompletableFuture<Boolean>` to wait for the event rather than relying on multi-threaded print order.
+- `subprotocol=chat.v1`: the client offered `chat.v1` and `chat.v0`; the server returned `Sec-WebSocket-Protocol: chat.v1`, so `getSubprotocol()` reflects the negotiation outcome.
+- `customHeader=java11`: the fixture server saw `X-Lesson` in the opening request. This extra header is **not** a WebSocket message.
+- `echo=Chào WebSocket`: after opening, `sendText(..., true)` sent a complete text message; the server sent back a frame and the listener assembled the text to complete its own future.
+- `closeCode=1000`: the client used `WebSocket.NORMAL_CLOSURE`, the server returned a matching close frame, and the listener received the normal close code.
+- `handshakeRejected=403`: the `/reject` endpoint returned **HTTP 403** without opening a WebSocket; the `buildAsync` future completed exceptionally with `WebSocketHandshakeException` as its cause. The program reads the status from `getResponse()`.
 
-Server dùng vòng lặp socket nhỏ và kiểm tra payload chỉ đủ cho **fixture đã biết**. Nó không phải server production. Chương trình dùng cổng do hệ điều hành tự chọn bằng `new ServerSocket(0, ...)`, bind tại `127.0.0.1` nên không yêu cầu dịch vụ Internet bên ngoài.
+The server uses a small socket loop and payload check sufficient only for the **known fixture**. It is not a production server. The program uses an OS-assigned port via `new ServerSocket(0, ...)` and binds to `127.0.0.1`, so it requires no external Internet service.
 
-## 10. Gửi thông điệp và đóng kết nối sau khi buildAsync thành công
+## 10. Sending Messages and Closing the Connection After buildAsync Succeeds
 
-Khi đã có `WebSocket ws`:
+Once you have `WebSocket ws`:
 
 ```java
 CompletableFuture<WebSocket> sent =
@@ -700,24 +700,24 @@ CompletableFuture<WebSocket> closed =
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "done");
 ```
 
-Đây là **mảnh mã minh họa** trong phương thức. `sendText(CharSequence, boolean)` trả future hoàn thành khi **tác vụ gửi** hoàn tất. `last=true` cho biết phần này là **phần cuối của một text message**, không có nghĩa listener bên kia đã xử lý thành công thông điệp.
+This is an **illustrative snippet** inside a method. `sendText(CharSequence, boolean)` returns a future that completes when the **send operation** finishes. `last=true` indicates that this piece is the **final part of a text message**, not that the peer listener has successfully processed the message.
 
-`sendClose(...)` khởi xướng **đóng có trật tự** phía output của WebSocket; nó khác với `abort()` đóng đột ngột. WebSocket có **input side** và **output side** riêng; một phía đã đóng không nhất thiết cả hai phía đều đóng ngay. `onClose` thông báo khi nhận close message từ peer. Nếu cần chờ đóng hoàn toàn, phải điều phối cả việc gửi close và callback nhận close, kèm timeout phù hợp.
+`sendClose(...)` initiates an **orderly closure** of the WebSocket's output side; it differs from `abort()`, which closes abruptly. A WebSocket has separate **input side** and **output side** lifecycles; one side closing does not necessarily mean both sides close immediately. `onClose` notifies when a close message is received from the peer. If you need to wait for full closure, coordinate both sending close and receiving `onClose`, with an appropriate timeout.
 
-Với lỗi không thể phục hồi, `WebSocket.abort()` có thể dùng để đóng cả hai phía đột ngột. Không mặc định `sendClose(...).join()` có nghĩa server đã nhận và đóng xong ở mọi môi trường.
+For unrecoverable errors, `WebSocket.abort()` can be used to abruptly close both sides. Do not assume `sendClose(...).join()` means the server has received it and finished closing in every environment.
 
-### 10.1. Tránh dùng một WebSocket chưa mở
+### 10.1. Avoid Using an Unopened WebSocket
 
-**Sai:**
+**Wrong:**
 
 ```java
 CompletableFuture<WebSocket> opening =
         builder.buildAsync(uri, listener);
 
-// Không có biến WebSocket nào được bảo đảm sẵn sàng ở đây.
+// No WebSocket variable is guaranteed to be ready here.
 ```
 
-Đừng gửi message bằng một tham chiếu `WebSocket` chưa được nhận từ future. Dùng `thenCompose` để nối các thao tác theo thứ tự:
+Do not send messages using a `WebSocket` reference that has not yet been obtained from the future. Use `thenCompose` to chain operations sequentially:
 
 ```java
 CompletableFuture<WebSocket> openedAndSent =
@@ -725,119 +725,119 @@ CompletableFuture<WebSocket> openedAndSent =
                .thenCompose(ws -> ws.sendText("Hi", true));
 ```
 
-Mảnh mã này giả định builder, URI và listener đã được tạo hợp lệ. `thenCompose` chỉ chạy sau khi kết nối mở thành công; nếu handshake lỗi, phần gửi không được thực hiện.
+This snippet assumes the builder, URI, and listener were created validly. `thenCompose` executes only after the connection opens successfully; if the handshake fails, the send is not performed.
 
-## 11. Bảo mật và giới hạn vận hành khi mở WebSocket
+## 11. Security and Operational Limits When Opening a WebSocket
 
-### 11.1. Dùng wss:// cho môi trường ngoài localhost
+### 11.1. Use wss:// Outside Localhost
 
-Với dữ liệu thực, dùng `wss://` để bảo vệ kênh truyền bằng TLS. Giữ xác minh hostname/chứng chỉ đúng chuẩn. Không chấp nhận mọi chứng chỉ hoặc tắt TLS verification để “chữa” `SSLHandshakeException`.
+For real data, use `wss://` to protect the transport channel with TLS. Keep proper hostname and certificate verification intact. Do not accept all certificates or disable TLS verification to "fix" `SSLHandshakeException`.
 
-**`Sec-WebSocket-Key`/`Sec-WebSocket-Accept` không xác thực danh tính người dùng**, cũng không thay thế TLS. Đây là một phần của opening handshake nhằm xác minh thủ tục nâng cấp giao thức. Xác thực người dùng phải dựa trên cơ chế phía server quy định và chính sách lưu giữ bí mật.
+**`Sec-WebSocket-Key`/`Sec-WebSocket-Accept` do not authenticate user identity**, nor do they replace TLS. They are part of the opening handshake to verify the protocol upgrade procedure. User authentication must rely on server-defined mechanisms and secret storage policies.
 
-### 11.2. Kiểm tra đích trước khi gửi
+### 11.2. Validate Targets Before Connecting
 
-Nếu URI do người dùng cung cấp cho một dịch vụ backend, chỉ kiểm tra `startsWith("wss://")` là chưa đủ. Cần kiểm soát host, port, địa chỉ IP sau DNS, proxy/egress và đường đi nội bộ để hạn chế **SSRF**. Đừng để WebSocket client tùy ý kết nối đến tài nguyên nội bộ hoặc endpoint quản trị.
+If a backend service accepts a user-supplied URI, checking only `startsWith("wss://")` is insufficient. Control host, port, resolved IP addresses after DNS, proxy/egress rules, and internal paths to mitigate **SSRF**. Do not allow a WebSocket client to arbitrarily connect to internal resources or administrative endpoints.
 
-Với WebSocket trong **browser**, server còn thường cần kiểm tra `Origin` để ngăn nguồn web không mong muốn; `Origin` không phải thay thế xác thực. Với Java HTTP Client, môi trường không phải browser có thể gửi header khác trình duyệt, nên server không được chỉ dựa vào `Origin` để xác thực.
+With **browser** WebSockets, servers often also check `Origin` to block unwanted web origins; `Origin` is not a substitute for authentication. With Java HTTP Client, non-browser environments can send arbitrary headers unlike browsers, so servers must never rely solely on `Origin` for authentication.
 
-### 11.3. Header, subprotocol và trạng thái
+### 11.3. Headers, Subprotocols, and State
 
-- Không tự đặt header giao thức WebSocket qua `header(...)`. Các trường đó do implementation tạo và kiểm tra.
-- Chỉ gửi header xác thực cho endpoint tin cậy; không ghi log nguyên token, cookie hoặc secret.
-- Kiểm tra `ws.getSubprotocol()` sau khi mở, nhất là khi protocol ứng dụng **bắt buộc** một định dạng nhất định.
-- Đặt **giới hạn kích thước message** và số kết nối đồng thời; ví dụ tích lũy `StringBuilder` vô hạn trong `onText` có thể gây hết RAM.
-- Có cơ chế heartbeat/ping, đóng connection không dùng, reconnect có backoff và giới hạn số lần; **`connectTimeout` chỉ áp dụng lúc mở**.
-- Khi reconnect, phân biệt lỗi mạng tạm thời với lỗi xác thực 401/403 hoặc subprotocol không tương thích. Không retry vô hạn vào endpoint từ chối.
+- Do not manually set WebSocket protocol headers via `header(...)`. Those fields are generated and checked by the implementation.
+- Send authentication headers only to trusted endpoints; do not log raw tokens, cookies, or secrets.
+- Check `ws.getSubprotocol()` after opening, especially when the application protocol **requires** a specific format.
+- Enforce **message size limits** and concurrent connection limits; for instance, unbounded accumulation in `StringBuilder` inside `onText` can exhaust RAM.
+- Implement heartbeat/ping, close unused connections, and apply bounded backoff on reconnect; **`connectTimeout` applies only when opening**.
+- When reconnecting, distinguish transient network errors from 401/403 auth failures or incompatible subprotocols. Do not retry infinitely against a rejecting endpoint.
 
-### 11.4. Không dùng mã server fixture như WebSocket server thật
+### 11.4. Do Not Use Fixture Server Code as a Real WebSocket Server
 
-RFC 6455 có nhiều yêu cầu: xử lý masked/unmasked frames, phân mảnh, payload lớn dùng extended length, control frames, close semantics, kiểm tra UTF-8, giới hạn tài nguyên, TLS và nhiều luồng kết nối. Server cục bộ ở mục 9 chỉ triển khai **đủ để tạo handshake và một lượt echo nhỏ đã biết**. Khi triển khai sản phẩm, phải dùng thư viện/server WebSocket hỗ trợ RFC đầy đủ và có kiểm thử bảo mật thích hợp.
+RFC 6455 specifies many requirements: handling masked/unmasked frames, fragmentation, large payloads with extended lengths, control frames, close semantics, UTF-8 validation, resource limits, TLS, and multiple concurrent connections. The local server in Section 9 implements **just enough to perform a handshake and one known small echo**. When deploying to production, use a WebSocket library/server with full RFC support and proper security testing.
 
-## 12. Lỗi phổ biến và hướng khắc phục
+## 12. Common Mistakes and Fixes
 
-| Lỗi/hiểu nhầm | Vì sao sai | Cách đúng |
+| Mistake / Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Gọi `newWebSocketBuilder()` rồi nghĩ đã kết nối. | Nó chỉ tạo builder. | Gọi `buildAsync` và theo dõi future. |
-| Nghĩ `buildAsync` trả `HttpResponse<String>`. | Thành công trả `WebSocket`. | Kiểu đúng: `CompletableFuture<WebSocket>`. |
-| Dùng `https://...` thay vì URI `ws://`/`wss://` khi mở WebSocket. | Khác scheme và hợp đồng API. | Dùng WebSocket URI hợp lệ của endpoint. |
-| Tự thêm `Sec-WebSocket-Key`/`Upgrade` bằng `header`. | Đó là header dành riêng cho giao thức, không được tự ghi đè. | Để JDK làm handshake. |
-| Chọn `subprotocols(...)` nhưng không kiểm tra kết quả. | Server có thể chọn khác hoặc không chọn. | Kiểm tra `ws.getSubprotocol()` sau khi mở. |
-| Nghĩ `connectTimeout` giới hạn mọi message. | Nó chỉ giới hạn mở kết nối. | Áp dụng heartbeat/deadline nghiệp vụ riêng. |
-| Override `onOpen` mà không gọi `request(1)`. | Demand nhận ban đầu bằng 0. | Yêu cầu thêm receive events bằng `request(n)`. |
-| Nghĩ mỗi `onText` là một message hoàn chỉnh. | Text message có thể phân mảnh. | Dùng cờ `last` và ghép các phần có giới hạn. |
-| Dùng `CharSequence` của callback lâu dài sau khi stage hoàn tất. | WebSocket có thể thu hồi/đổi dữ liệu sau thời điểm đó. | Sao chép nội dung cần giữ trong callback. |
-| Handshake HTTP 403 nhưng đợi `onText` để nhận lỗi. | Chưa có WebSocket thành công. | Bắt exceptional completion của `buildAsync`. |
-| Bắt mọi lỗi mở kết nối như `WebSocketHandshakeException`. | Có thể là DNS, TLS, timeout hoặc tham số. | Phân loại cause; xem status chỉ khi có handshake response. |
-| Gọi `join()` trực tiếp trong UI/event loop. | `join` chặn thread gọi. | Dùng callback/async composition hoặc điều phối thread phù hợp. |
-| `sendClose().join()` được coi là cả hai phía đóng. | Hướng input/output có vòng đời riêng. | Theo dõi cả `onClose` khi cần. |
-| Dùng `ws://` cho token ngoài Internet. | Không có TLS. | Dùng `wss://` và chính sách xác thực an toàn. |
-| Retry handshake vô hạn sau lỗi 403. | Có thể sai quyền hoặc endpoint. | Sửa thông tin xác thực/đích, retry có điều kiện. |
-| Xem `Sec-WebSocket-Accept` là chữ ký bảo mật. | Nó chỉ xác nhận thủ tục handshake. | TLS và xác thực độc lập. |
+| Calling `newWebSocketBuilder()` and thinking it is already connected. | It only creates the builder. | Call `buildAsync` and observe the future. |
+| Thinking `buildAsync` returns `HttpResponse<String>`. | On success it returns `WebSocket`. | Correct type: `CompletableFuture<WebSocket>`. |
+| Using `https://...` instead of `ws://`/`wss://` URI when opening WebSocket. | Different scheme and API contract. | Use a valid WebSocket URI for the endpoint. |
+| Manually adding `Sec-WebSocket-Key`/`Upgrade` via `header`. | Those are protocol-reserved headers and must not be overridden. | Let the JDK perform the handshake. |
+| Specifying `subprotocols(...)` without checking the result. | The server may pick another or none at all. | Check `ws.getSubprotocol()` after opening. |
+| Thinking `connectTimeout` limits every message. | It only limits connection establishment. | Apply separate heartbeat and business deadlines. |
+| Overriding `onOpen` without calling `request(1)`. | Initial receive demand is 0. | Request receive events via `request(n)`. |
+| Thinking every `onText` is a complete message. | Text messages can be fragmented. | Use the `last` flag and accumulate parts with a size limit. |
+| Using the callback's `CharSequence` long-term after the stage completes. | WebSocket may reclaim or overwrite the data afterward. | Copy needed content inside the callback. |
+| Handshake returns HTTP 403 but waiting on `onText` for the error. | No WebSocket opened successfully. | Catch exceptional completion of `buildAsync`. |
+| Catching all open errors as `WebSocketHandshakeException`. | Could be DNS, TLS, timeout, or invalid arguments. | Inspect cause; read status only when a handshake response exists. |
+| Calling `join()` directly on UI/event-loop threads. | `join` blocks the calling thread. | Use callbacks/async composition or proper thread dispatching. |
+| Treating `sendClose().join()` as both sides closed. | Input and output have separate lifecycles. | Track `onClose` as well when needed. |
+| Using `ws://` for tokens over the Internet. | No TLS protection. | Use `wss://` and secure authentication policies. |
+| Retrying handshake infinitely after a 403 error. | May indicate wrong permissions or endpoint. | Fix credentials/target and retry conditionally. |
+| Treating `Sec-WebSocket-Accept` as a security signature. | It only verifies the handshake procedure. | Use TLS and authentication independently. |
 
-## 13. Bài tập thực hành và đáp án
+## 13. Practice Exercises and Answers
 
-**Câu 1.** Khác biệt giữa `HttpClient.newWebSocketBuilder()` và `buildAsync(...)`?
+**Q1.** What is the difference between `HttpClient.newWebSocketBuilder()` and `buildAsync(...)`?
 
-**Đáp án:** `newWebSocketBuilder()` chỉ tạo đối tượng cấu hình. `buildAsync` mới bắt đầu thiết lập kết nối và trả `CompletableFuture<WebSocket>`.
+**Answer:** `newWebSocketBuilder()` only creates a configuration object. `buildAsync` actually initiates the connection and returns `CompletableFuture<WebSocket>`.
 
-**Câu 2.** Server trả `HTTP 403` khi opening handshake. Có thể dùng `ws.sendText(...)` chưa?
+**Q2.** The server returns `HTTP 403` during the opening handshake. Can you call `ws.sendText(...)` yet?
 
-**Đáp án:** Không. Handshake thất bại, không có WebSocket mở thành công. Xử lý `WebSocketHandshakeException` và nếu có, đọc `getResponse().statusCode()` để chẩn đoán.
+**Answer:** No. The handshake failed, so no WebSocket opened successfully. Handle `WebSocketHandshakeException` and, if available, read `getResponse().statusCode()` for diagnostics.
 
-**Câu 3.** Dùng `ws://` và `wss://` khác nhau thế nào?
+**Q3.** How do `ws://` and `wss://` differ?
 
-**Đáp án:** `wss://` sử dụng TLS; `ws://` không cung cấp bảo vệ TLS. Với dữ liệu nhạy cảm qua mạng, nên dùng `wss://` và kiểm tra chứng chỉ.
+**Answer:** `wss://` uses TLS; `ws://` provides no TLS protection. For sensitive data over a network, use `wss://` and verify certificates.
 
-**Câu 4.** `connectTimeout(Duration.ofSeconds(3))` có bảo đảm server gửi mỗi text message trong 3 giây không?
+**Q4.** Does `connectTimeout(Duration.ofSeconds(3))` guarantee the server will send each text message within 3 seconds?
 
-**Đáp án:** Không. Nó giới hạn bước **thiết lập WebSocket**, không phải deadline mọi message sau khi mở.
+**Answer:** No. It limits the **WebSocket establishment** step, not deadlines for messages after opening.
 
-**Câu 5.** Client yêu cầu `subprotocols("chat.v2", "chat.v1")`, server chọn `chat.v1`. Có thể biết bằng cách nào?
+**Q5.** The client requests `subprotocols("chat.v2", "chat.v1")`, and the server picks `chat.v1`. How can you check this?
 
-**Đáp án:** Gọi `webSocket.getSubprotocol()` sau khi `buildAsync` hoàn tất bình thường; kết quả `chat.v1`. Nếu không thương lượng subprotocol nào, kết quả là chuỗi rỗng.
+**Answer:** Call `webSocket.getSubprotocol()` after `buildAsync` completes normally; the result is `chat.v1`. If no subprotocol was negotiated, it returns an empty string.
 
-**Câu 6.** Vì sao không được tự đặt `Sec-WebSocket-Key` bằng `WebSocket.Builder.header`?
+**Q6.** Why must you not manually set `Sec-WebSocket-Key` with `WebSocket.Builder.header`?
 
-**Đáp án:** Đây là header **do giao thức WebSocket kiểm soát**. Java implementation sẽ tạo và kiểm tra nó; builder chỉ cho phép header bổ sung hợp lệ.
+**Answer:** It is a header **controlled by the WebSocket protocol**. The Java implementation generates and validates it; the builder permits only valid additional headers.
 
-**Câu 7.** Khi override `onOpen` nhưng quên `ws.request(1)`, lỗi thường là gì?
+**Q7.** When overriding `onOpen` and forgetting `ws.request(1)`, what usually goes wrong?
 
-**Đáp án:** Bộ đếm demand nhận ban đầu bằng 0, nên có thể không được gọi `onText` dù server gửi dữ liệu. Cần gọi `request(1)` trong `onOpen`.
+**Answer:** The initial receive demand counter is 0, so `onText` may never be called even if the server sends data. Call `request(1)` in `onOpen`.
 
-**Câu 8.** `onText(ws, part, false)` có đồng nghĩa đã nhận trọn message?
+**Q8.** Does `onText(ws, part, false)` mean a complete message has been received?
 
-**Đáp án:** Không. `last=false` báo còn phần tiếp theo; gom dữ liệu đến khi `last=true`, đồng thời giới hạn dung lượng.
+**Answer:** No. `last=false` indicates more fragments follow; accumulate data until `last=true`, while enforcing a capacity limit.
 
-**Câu 9.** `sendText("Hi", true).join()` chứng minh server đã xử lý nghiệp vụ chưa?
+**Q9.** Does `sendText("Hi", true).join()` prove the server has processed the business operation?
 
-**Đáp án:** Chưa. Future gửi hoàn tất **tác vụ gửi**, không phải acknowledgement ứng dụng của peer. Nếu cần xác nhận, giao thức ứng dụng phải định nghĩa thông điệp phản hồi phù hợp.
+**Answer:** Not yet. The send future completes the **send operation**, not an application-level acknowledgement from the peer. If confirmation is needed, the application protocol must define an appropriate reply message.
 
-**Câu 10.** Khi lỗi opening handshake, ngoài `IOException` có thể gặp nhóm lỗi nào?
+**Q10.** On an opening handshake failure, besides `IOException`, what other error categories might occur?
 
-**Đáp án:** `WebSocketHandshakeException`, `HttpTimeoutException`, lỗi TLS/connection, hoặc lỗi tham số. `WebSocketHandshakeException` cũng là một `IOException`; phân loại subtype trước.
+**Answer:** `WebSocketHandshakeException`, `HttpTimeoutException`, TLS/connection errors, or argument validation errors. `WebSocketHandshakeException` is also an `IOException`; check subtypes first.
 
-**Câu 11.** Đối tượng `WebSocket.Builder` có thể dùng chung cho nhiều thread đang thay đổi header/timeout không?
+**Q11.** Can a `WebSocket.Builder` object be shared across multiple threads concurrently modifying headers or timeouts?
 
-**Đáp án:** Không có bảo đảm thread-safe. Tạo/cấu hình builder trong một luồng hoặc đồng bộ hóa bên ngoài.
+**Answer:** There is no thread-safety guarantee. Create/configure the builder on one thread or synchronize externally.
 
-**Câu 12.** `Sec-WebSocket-Accept` có thay thế xác thực người dùng và TLS không?
+**Q12.** Does `Sec-WebSocket-Accept` replace user authentication and TLS?
 
-**Đáp án:** Không. Nó thuộc thủ tục Upgrade. Cần xác thực và bảo vệ kênh truyền theo chính sách độc lập.
+**Answer:** No. It belongs to the Upgrade handshake procedure. Authentication and transport security must be enforced independently.
 
-## 14. Kết luận và tài liệu chính thức
+## 14. Conclusion and Official References
 
-- `HttpClient.newWebSocketBuilder()`, `WebSocket.Builder` và `buildAsync` là API client **Java 11+** vẫn còn được dùng.
-- Builder cấu hình **opening handshake**; `buildAsync` khởi động kết nối và trả **`CompletableFuture<WebSocket>`**, không phải `HttpResponse`.
-- URI `ws://`/`wss://` xác định WebSocket endpoint; `wss://` dùng TLS. Một handshake thành công trao đổi HTTP/1.1 Upgrade và phản hồi `101 Switching Protocols`.
-- `header(...)` chỉ dành cho **header bổ sung**, không được tự ghi đè các header WebSocket bắt buộc; `subprotocols(...)` yêu cầu thương lượng, sau khi mở kiểm tra `getSubprotocol()`.
-- `connectTimeout(...)` giới hạn **thời gian mở kết nối**; các deadline cho message, heartbeat và reconnect là trách nhiệm khác.
-- `Listener.onOpen` xác nhận kết nối đã mở và thường phải gọi `request(1)` để nhận dữ liệu. `onText` có thể cung cấp **các phần** của một message; chú ý `last`.
-- Handshake lỗi được báo qua exceptional completion, trong đó `WebSocketHandshakeException.getResponse()` giúp đọc status/metadata HTTP khi có. Lỗi trong phiên đã mở được xử lý riêng qua listener hoặc future gửi.
-- Khi đóng, theo dõi `sendClose` và `onClose`; không coi `abort` hay hủy future là một close handshake bình thường.
-- Dùng TLS, xác thực, giới hạn kích thước message và kiểm tra đích đáng tin cậy. Không dùng server fixture tối giản làm server thực tế.
+- `HttpClient.newWebSocketBuilder()`, `WebSocket.Builder`, and `buildAsync` are **Java 11+** client APIs that remain actively used.
+- The builder configures the **opening handshake**; `buildAsync` initiates the connection and returns **`CompletableFuture<WebSocket>`**, not `HttpResponse`.
+- `ws://`/`wss://` URIs identify WebSocket endpoints; `wss://` uses TLS. A successful handshake exchanges an HTTP/1.1 Upgrade and a `101 Switching Protocols` response.
+- `header(...)` is only for **additional headers** and must not override mandatory WebSocket headers; `subprotocols(...)` requests negotiation, which you inspect after opening via `getSubprotocol()`.
+- `connectTimeout(...)` limits **connection establishment time**; message deadlines, heartbeats, and reconnects are separate responsibilities.
+- `Listener.onOpen` confirms the connection is open and typically must call `request(1)` to receive data. `onText` may deliver **fragments** of a message; pay attention to `last`.
+- Handshake errors are reported via exceptional completion, where `WebSocketHandshakeException.getResponse()` helps read HTTP status/metadata if available. Errors during an open session are handled separately via the listener or send futures.
+- When closing, monitor `sendClose` and `onClose`; do not treat `abort` or canceling a future as a normal close handshake.
+- Use TLS, authentication, message size limits, and trusted-target validation. Do not use minimal fixture servers as production servers.
 
-Nguồn tham khảo chính thức:
+Official references:
 - [Java SE 11 — WebSocket.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html).
 - [Java SE 11 — HttpClient.newWebSocketBuilder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Java SE 11 — WebSocket](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html).

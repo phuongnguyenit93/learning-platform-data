@@ -1,38 +1,38 @@
-# AsynchronousSocketChannel và vòng đời kết nối trong Java NIO.2
+# AsynchronousSocketChannel and Connection Lifecycle in Java NIO.2
 
-**Chủ đề:** Java 7 — Kênh mạng bất đồng bộ  
-**Bài học:** AsynchronousSocketChannel và vòng đời kết nối  
-**Phạm vi:** Java 17+ với `java.nio.channels.AsynchronousSocketChannel`, `AsynchronousServerSocketChannel`, `AsynchronousChannelGroup`, `Future`, `CompletionHandler` và `ByteBuffer`. Các API này được giới thiệu từ Java 7, vẫn được Java hiện đại duy trì. Ví dụ sử dụng **loopback và cổng do hệ điều hành chọn**, không đòi hỏi máy chủ Internet hay thư viện bên ngoài.
+**Topic:** Java 7 — Asynchronous Network Channels  
+**Lesson:** AsynchronousSocketChannel and Connection Lifecycle  
+**Scope:** Java 17+ with `java.nio.channels.AsynchronousSocketChannel`, `AsynchronousServerSocketChannel`, `AsynchronousChannelGroup`, `Future`, `CompletionHandler`, and `ByteBuffer`. Introduced in Java 7, these APIs remain maintained in modern Java. Examples use **loopback and OS-selected ports**, requiring no Internet servers or external libraries.
 
-## 1. Vai trò của AsynchronousSocketChannel
+## 1. Role of AsynchronousSocketChannel
 
-`AsynchronousSocketChannel` là API NIO.2 dành cho **socket TCP dạng luồng** có các thao tác kết nối, đọc và ghi với **kết quả bất đồng bộ**. Thay vì một lời gọi `connect` hoặc `read` luôn chờ đến khi hoàn tất mới trả về, ứng dụng có thể:
+`AsynchronousSocketChannel` is the NIO.2 API for **stream-oriented TCP sockets** whose connect, read, and write operations produce **asynchronous results**. Instead of a `connect` or `read` call always waiting until completion to return, the application can:
 
-- Gọi `connect(remote)` và nhận `Future<Void>`; hoặc truyền `CompletionHandler<Void,A>` để nhận thông báo sau.
-- Gọi `read(ByteBuffer)` / `write(ByteBuffer)` và nhận `Future<Integer>`; hoặc dùng callback để nhận số byte và lỗi.
-- Xử lý các request khác, giám sát deadlines hoặc lập lịch công việc trong thời gian I/O chưa hoàn thành.
-- Duy trì nhiều connections đồng thời mà không buộc mỗi câu lệnh của thread khởi tạo chờ tới khi I/O hoàn tất.
+- Call `connect(remote)` and obtain a `Future<Void>`; or pass a `CompletionHandler<Void,A>` to be notified later.
+- Call `read(ByteBuffer)` / `write(ByteBuffer)` and obtain a `Future<Integer>`; or use a callback to receive the byte count and errors.
+- Handle other requests, monitor deadlines, or schedule work while I/O has not yet completed.
+- Maintain multiple concurrent connections without forcing every statement on the initiating thread to wait until I/O finishes.
 
-**Điều cần nhớ:** “asynchronous” ở đây mô tả **cách ứng dụng được thông báo khi I/O hoàn tất**. Nó không cam kết không có bất kỳ worker thread nào chờ bên dưới, không cam kết nhanh hơn ở mọi tải và **không tự cấp framing, retries, TLS hay exactly-once delivery**.
+**Key takeaway:** "Asynchronous" here describes **how the application is notified when I/O completes**. It does not promise zero waiting worker threads underneath, does not guarantee higher speed under every workload, and **does not automatically provide framing, retries, TLS, or exactly-once delivery**.
 
-Đối tượng `AsynchronousSocketChannel` tương ứng với **một endpoint socket**, không phải một message. Socket TCP gửi và nhận **các byte liên tiếp**; một lần `write` của ứng dụng **không tương ứng chắc chắn** với đúng một lần `read` của peer.
+An `AsynchronousSocketChannel` instance corresponds to **a socket endpoint**, not a message. A TCP socket sends and receives **contiguous bytes**; one `write` call by the application **does not strictly correspond** to one `read` call on the peer.
 
-### 1.1. Ba vai trò khi dùng API
+### 1.1. Roles When Using the API
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `AsynchronousServerSocketChannel` | Bind/listen và **accept** các kết nối đến theo cơ chế bất đồng bộ |
-| `AsynchronousSocketChannel` | Client-side `open/connect` hoặc server-side channel nhận từ `accept`; đọc/ghi và quản lý kết nối |
-| `AsynchronousChannelGroup` | Nhóm channels chia sẻ hạ tầng dispatch completion/threads, có vòng đời và shutdown riêng |
-| `Future<T>` | Theo dõi/đợi kết quả một operation cụ thể |
-| `CompletionHandler<V,A>` | Callback nhận `completed` hoặc `failed`, cùng attachment do ứng dụng cấp |
-| `ByteBuffer` | Vùng byte do ứng dụng sở hữu, nơi dữ liệu đọc/ghi được đặt vào/lấy ra |
+| `AsynchronousServerSocketChannel` | Bind/listen and **accept** incoming connections asynchronously |
+| `AsynchronousSocketChannel` | Client-side `open/connect` or server-side channel returned by `accept`; reads/writes and manages the connection |
+| `AsynchronousChannelGroup` | Group of channels sharing completion-dispatch/thread infrastructure, with its own lifecycle and shutdown |
+| `Future<T>` | Tracks/awaits the result of a specific operation |
+| `CompletionHandler<V,A>` | Callback receiving `completed` or `failed`, along with an application-provided attachment |
+| `ByteBuffer` | Application-owned byte region where read/written data is placed/retrieved |
 
-Không nhầm `AsynchronousSocketChannel` với `AsynchronousFileChannel`: socket là **stream network** không có “file position” và không nhận tham số offset cho mỗi lần đọc. File channel bất đồng bộ làm việc với các **vị trí byte trong tệp**, còn socket channel làm việc với **luồng bytes theo thứ tự TCP**.
+Do not confuse `AsynchronousSocketChannel` with `AsynchronousFileChannel`: a socket is a **network stream** with no "file position" and accepts no offset parameter per read. Asynchronous file channels operate on **byte positions within a file**, whereas socket channels operate on **ordered TCP byte streams**.
 
-## 2. Sơ đồ vòng đời
+## 2. Lifecycle Diagram
 
-Một client channel mới có trạng thái **open nhưng chưa connected**. Sau khi `connect` thành công, có thể đọc và ghi; cuối phiên có thể half-close một chiều rồi `close` hoàn toàn.
+A new client channel starts in an **open but not connected** state. After `connect` succeeds, it can read and write; at the end of a session, it can half-close one direction and then `close` completely.
 
 ```text
              AsynchronousSocketChannel.open()
@@ -55,8 +55,8 @@ Một client channel mới có trạng thái **open nhưng chưa connected**. Sa
        |                  |
        +--------+---------+
                 |
-         tùy giao thức ứng dụng:
-         shutdownOutput() hoặc shutdownInput()
+         per application protocol:
+         shutdownOutput() or shutdownInput()
                 |
               close()
                 |
@@ -64,24 +64,24 @@ Một client channel mới có trạng thái **open nhưng chưa connected**. Sa
               CLOSED
 ```
 
-Sơ đồ là mô hình khái niệm, không phải class enum Java. `AsynchronousSocketChannel` không cung cấp sẵn enum `CONNECTING`/`HALF_CLOSED`. Ứng dụng cần quản lý state của riêng mình nếu dùng một state machine nghiệp vụ.
+The diagram is a conceptual model, not a Java enum class. `AsynchronousSocketChannel` does not provide built-in `CONNECTING`/`HALF_CLOSED` enum constants. The application must manage its own state if it uses a business state machine.
 
-**Các điểm quan trọng:**
+**Important points:**
 
-1. `open()` tạo channel **đang mở nhưng chưa kết nối**; `getRemoteAddress()` trả `null` khi chưa connected.
-2. `connect(remote)` khởi tạo kết nối; chỉ sau **successful completion** mới được coi phiên TCP đã established.
-3. Theo JavaDoc, nếu lần kết nối **thất bại**, channel bị đóng; muốn thử địa chỉ khác nên **mở channel mới**, không retry trên channel hỏng.
-4. Một channel đã kết nối tiếp tục được xem là connected cho đến khi `close()`; `shutdownInput/Output` là **half-close** và không tương đương `close`.
-5. Khi `close` xảy ra, các I/O còn chờ có thể thất bại với `AsynchronousCloseException`. Không dựa vào `isOpen` kiểm tra trước rồi cho rằng thao tác sau đó luôn thành công: thread khác có thể đóng channel giữa chừng.
+1. `open()` creates an **open but unconnected** channel; `getRemoteAddress()` returns `null` before connection.
+2. `connect(remote)` initiates the connection; only after **successful completion** should the TCP session be considered established.
+3. Per the Javadoc, if a connect attempt **fails**, the channel is closed; to try another address, **open a new channel** rather than retrying on the broken one.
+4. A connected channel remains considered connected until `close()`; `shutdownInput/Output` are **half-close** operations and are not equivalent to `close`.
+5. When `close` occurs, pending I/O may fail with `AsynchronousCloseException`. Do not check `isOpen` beforehand and assume subsequent operations will always succeed: another thread can close the channel in between.
 
-### 2.1. Trên server, ai tạo channel kết nối?
+### 2.1. On the Server, Who Creates the Connected Channel?
 
-`AsynchronousServerSocketChannel` được mở và `bind` để chờ client. Một lần `accept()` thành công trả về **một `AsynchronousSocketChannel` mới đã connected**. Listener vẫn là một đối tượng riêng, phục vụ các kết nối tiếp theo.
+`AsynchronousServerSocketChannel` is opened and `bind`-ed to wait for clients. A successful `accept()` returns **a new connected `AsynchronousSocketChannel`**. The listener remains a separate object serving subsequent connections.
 
 ```text
-Server listener (bind port 0 -> OS cấp cổng)
+Server listener (bind port 0 -> OS assigns port)
       |
-      +-- accept Future/handler đang đợi
+      +-- accept Future/handler waiting
                    |
          client.connect(server address)
                    |
@@ -92,14 +92,14 @@ Server listener (bind port 0 -> OS cấp cổng)
                    |                                      |
                  close                                    close
       |
-   listener còn có thể accept kết nối mới
+   listener can still accept new connections
 ```
 
-**Không lấy `AsynchronousServerSocketChannel` để gọi `read/write` dữ liệu ứng dụng.** Listener dùng để accept; các channel trả về mới thực hiện trao đổi bytes.
+**Do not use `AsynchronousServerSocketChannel` to call `read/write` on application data.** The listener is for accepting; the returned channels perform byte exchange.
 
-## 3. Mở và kết nối bằng Future
+## 3. Opening and Connecting with Future
 
-API client:
+Client API:
 
 ```java
 AsynchronousSocketChannel client =
@@ -107,12 +107,12 @@ AsynchronousSocketChannel client =
 
 Future<Void> pendingConnect = client.connect(remote);
 
-pendingConnect.get(5, TimeUnit.SECONDS); // thành công thì trả null
+pendingConnect.get(5, TimeUnit.SECONDS); // returns null on success
 ```
 
-Đây là snippet, `remote` là `SocketAddress` được phép truy cập. `get(timeout)` có thể **block thread gọi**; giá trị thành công của `Future<Void>` là `null`, không phải `true`.
+This is a snippet, where `remote` is an accessible `SocketAddress`. `get(timeout)` may **block the calling thread**; the success value of `Future<Void>` is `null`, not `true`.
 
-Phía listener:
+Listener side:
 
 ```java
 AsynchronousServerSocketChannel listener =
@@ -125,11 +125,11 @@ AsynchronousSocketChannel peer =
         pendingAccept.get(5, TimeUnit.SECONDS);
 ```
 
-Đây cũng là snippet; cần quản lý đóng `listener` và `peer`. `address` là địa chỉ bind, không nhất thiết là IP mà client ngoài mạng có thể truy cập. Dùng loopback để thực hành an toàn, dùng địa chỉ phù hợp mô hình mạng khi triển khai.
+This is also a snippet; closing `listener` and `peer` must be managed. `address` is the bind address, not necessarily an IP reachable by external network clients. Use loopback for safe practice, and an address matching your network topology when deploying.
 
-### 3.1. Chương trình runnable: một vòng connect → trao đổi → close
+### 3.1. Runnable Program: One Cycle of connect → exchange → close
 
-Tạo file `AsyncConnectFutureDemo.java`:
+Create the file `AsyncConnectFutureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -179,14 +179,14 @@ public class AsyncConnectFutureDemo {
 }
 ```
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all AsyncConnectFutureDemo.java
 java AsyncConnectFutureDemo
 ```
 
-**stdout đã kiểm thử qua TCP loopback:**
+**Verified stdout over TCP loopback:**
 
 ```text
 connect-result=null
@@ -196,43 +196,43 @@ client-read=PONG
 client-open-after-close=false
 ```
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-- `new InetSocketAddress(InetAddress.getLoopbackAddress(),0)` yêu cầu OS tự chọn một cổng trống của loopback. Không hard-code 8080 nên hạn chế xung đột.
-- `server.accept()` khởi tạo thao tác chờ kết nối.
-- `client.connect(address)` khởi tạo kết nối; `Future<Void>.get` xác nhận connected.
-- `accepted.get` trả **một channel server-side khác**; server channel này không phải listener.
-- `writeAll` tiếp tục ghi nếu một `write` chuyển ít bytes hơn còn lại.
-- `readExact` tiếp tục đọc đến đủ **4 bytes**; vì giao thức demo biết chính xác length, không suy một lần read tương ứng một write.
-- `try-with-resources` đóng lần lượt các channels; `isOpen()` sau khi đóng trả false.
+- `new InetSocketAddress(InetAddress.getLoopbackAddress(),0)` asks the OS to pick an available loopback port. Not hardcoding 8080 avoids conflicts.
+- `server.accept()` initiates waiting for a connection.
+- `client.connect(address)` initiates the connection; `Future<Void>.get` confirms it is connected.
+- `accepted.get` returns **a different server-side channel**; this server channel is not the listener.
+- `writeAll` keeps writing if a single `write` transfers fewer bytes than remain.
+- `readExact` keeps reading until **4 bytes** arrive; because the demo protocol knows the exact length, it does not infer one read equals one write.
+- `try-with-resources` closes the channels in turn; `isOpen()` returns false afterward.
 
-**Giới hạn demo:** helper `readExact` thích hợp cho frame đã biết kích thước. Khi nguồn đóng sớm, `read` trả `-1` và helper ném lỗi. Nếu mạng không tiến triển hoặc bị tắc, Future có timeout. Trong ứng dụng thật, phải xử lý tình trạng timeout/cancel và dọn channel theo chính sách, thay vì chỉ propagate exception cho main.
+**Demo limitations:** The `readExact` helper is suitable for known-size frames. If the source closes early, `read` returns `-1` and the helper throws an error. If the network stalls or blocks, the Future times out. In a real application, handle timeouts/cancellations and clean up channels per policy instead of simply propagating exceptions to `main`.
 
-## 4. Kết nối bằng CompletionHandler
+## 4. Connecting with CompletionHandler
 
-Một cách khác là đăng ký:
+An alternative is registering a handler:
 
 ```java
 client.connect(remote, attachment,
         new CompletionHandler<Void, MyAttachment>() {
             public void completed(Void ignored, MyAttachment info) {
-                // Đã kết nối; không dùng giá trị Void làm dữ liệu.
+                // Connected; do not use the Void value as data.
             }
             public void failed(Throwable error, MyAttachment info) {
-                // Không dùng channel kết nối lỗi để retry tùy tiện.
+                // Do not arbitrarily retry on a failed connection channel.
             }
         });
 ```
 
-Đây là snippet; `MyAttachment` là kiểu do ứng dụng định nghĩa. `completed` nhận kết quả `Void` (thường null) và attachment ban đầu. `failed` nhận lỗi, không giống một response application-level từ máy chủ.
+This is a snippet; `MyAttachment` is an application-defined type. `completed` receives the `Void` result (typically null) and the initial attachment. `failed` receives an error, unlike an application-level response from the server.
 
-**Khi nào chọn handler?** Khi một thành phần như gateway hoặc server event-driven không muốn một thread chờ `Future.get` cho mỗi kết nối. Callback có thể gửi sự kiện sang queue, hoàn thành `CompletableFuture`, bắt đầu bước handshake hoặc đăng ký đọc tiếp.
+**When to choose a handler?** When a component such as a gateway or event-driven server does not want a thread waiting on `Future.get` per connection. The callback can push an event to a queue, complete a `CompletableFuture`, start a handshake step, or register the next read.
 
-**Quan trọng:** callback vẫn là code Java, nó có thể chạy trên thread trong `AsynchronousChannelGroup`; đừng làm xử lý blocking kéo dài ngay trong callback. JavaDoc `CompletionHandler` yêu cầu handlers hoàn tất kịp thời để thread có thể dispatch các completions khác.
+**Important:** A callback is still Java code and may execute on a thread in `AsynchronousChannelGroup`; do not perform long blocking operations inside the callback. The `CompletionHandler` Javadoc requires handlers to complete promptly so threads can dispatch other completions.
 
-### 4.1. Chương trình runnable: callback với attachment
+### 4.1. Runnable Program: Callback with Attachment
 
-Tạo file `AsyncConnectCallbackDemo.java`:
+Create the file `AsyncConnectCallbackDemo.java`:
 
 ```java
 import java.net.*;
@@ -282,39 +282,39 @@ javac -encoding UTF-8 -Xlint:all AsyncConnectCallbackDemo.java
 java AsyncConnectCallbackDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 callback=dial-1:CONNECTED
 received=Q
 ```
 
-`CompletableFuture<String>` ở đây **do ứng dụng tự tạo** để nối kết callback với phần kiểm thử; `AsynchronousSocketChannel` không cung cấp sẵn overload `connect` trực tiếp trả `CompletableFuture`. `CompletionHandler.completed` có thể được gọi trước hoặc sau khi initiating method trả về; code không được phụ thuộc thứ tự đó.
+The `CompletableFuture<String>` here is **created by the application** to bridge the callback to the test logic; `AsynchronousSocketChannel` does not provide a `connect` overload that directly returns a `CompletableFuture`. `CompletionHandler.completed` may be invoked before or after the initiating method returns; code must not depend on that ordering.
 
-**Đối với handler thất bại:** `connected.completeExceptionally(failure)` truyền lỗi tới thread chờ, không “giấu” exception trong background thread. Trong một service, còn phải đóng channel kết nối thất bại và giải phóng metadata/session.
+**Regarding failed handlers:** `connected.completeExceptionally(failure)` propagates the error to the waiting thread instead of "hiding" the exception in a background thread. In a service, you must also close the failed connection channel and release metadata/session state.
 
-## 5. TCP là luồng byte: phải thiết kế giao thức thông điệp
+## 5. TCP Is a Byte Stream: You Must Design a Message Protocol
 
-TCP bảo toàn thứ tự bytes của một luồng được truyền thành công nhưng **không bảo toàn ranh giới lời gọi `write`**. Ví dụ producer gọi:
+TCP preserves the byte order of a successfully transmitted stream but **does not preserve `write` call boundaries**. For example, if a producer calls:
 
 ```text
 write("HEL") + write("LO")
 ```
 
-Receiver có thể quan sát một lần read nhận `HELLO`, hai lần nhận `HEL` và `LO`, hoặc nhiều lần đọc nhỏ hơn. Số bytes một `read` trả về phụ thuộc lượng dữ liệu hiện có, buffer và hệ điều hành. Đừng gọi `decode` trên bytes chưa đủ rồi kết luận parser gặp lỗi bất thường.
+The receiver may observe a single read returning `HELLO`, two reads returning `HEL` and `LO`, or even smaller reads. The number of bytes a single `read` returns depends on available data, buffers, and the OS. Do not call `decode` on incomplete bytes and conclude the parser has an unexpected bug.
 
-**Các mô hình framing phổ biến:**
+**Common framing patterns:**
 
-1. **Length-prefix:** gửi số bytes của payload trước, rồi gửi chính xác payload; phải giới hạn độ dài chống cấp phát vô hạn.
-2. **Delimiter:** ví dụ newline giữa các messages; cần escape/encoding policy và giới hạn line length.
-3. **Fixed-length record:** khi giao thức đã quy định kích thước cố định.
-4. **Protocol-specific parser:** HTTP/WebSocket/TLS hoặc frame riêng có trạng thái; không chỉ lấy một read làm message.
+1. **Length-prefix:** send the payload byte count first, then send the exact payload; enforce a length limit to prevent unbounded allocation.
+2. **Delimiter:** e.g., newline between messages; requires an escaping/encoding policy and a line length limit.
+3. **Fixed-length record:** when the protocol defines a fixed size.
+4. **Protocol-specific parser:** HTTP/WebSocket/TLS or a stateful custom frame; never assume one read equals one message.
 
-Đối với payload UTF-8, **length được tính theo bytes sau encode**, không phải `String.length()` (UTF-16 code units). Nếu split nhiều chunks, dùng `CharsetDecoder` có trạng thái để xử lý ký tự nhiều byte nằm qua ranh giới.
+For UTF-8 payloads, **length is measured in encoded bytes**, not `String.length()` (UTF-16 code units). If splitting across multiple chunks, use a stateful `CharsetDecoder` to handle multi-byte characters spanning boundaries.
 
-### 5.1. Chương trình runnable: length-prefixed UTF-8 qua socket
+### 5.1. Runnable Program: Length-Prefixed UTF-8 Over Socket
 
-Tạo file `AsyncTcpFramingDemo.java`:
+Create the file `AsyncTcpFramingDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -374,7 +374,7 @@ javac -encoding UTF-8 -Xlint:all AsyncTcpFramingDemo.java
 java AsyncTcpFramingDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 length-validated=true
@@ -382,28 +382,28 @@ bytes-preserved=true
 text-preserved=true
 ```
 
-Đây là **length-prefix gồm 4 bytes big-endian** mặc định của `ByteBuffer.putInt/getInt`. Quy tắc endianness phải là một phần của protocol nếu hai ứng dụng khác ngôn ngữ giao tiếp.
+This is a **4-byte big-endian length-prefix**, which is the default of `ByteBuffer.putInt/getInt`. Endianness rules must be part of the protocol specification if two applications in different languages communicate.
 
-**Tại sao có hai vòng while?** Vì `send` phải đợi đến khi toàn bộ buffer được tiêu thụ; `receive` phải tích lũy đủ bytes của **header** và **payload**. Hai bên không đoán một lần `write` thành một lần `read`.
+**Why two while loops?** Because `send` must wait until the entire buffer is consumed; `receive` must accumulate enough bytes for both the **header** and the **payload**. Neither side assumes one `write` equals one `read`.
 
-**Ràng buộc bảo mật:** `length` lấy từ network input; bắt buộc kiểm tra trước khi `ByteBuffer.allocate(length)`. Ứng dụng thực có thể dùng quota message, streaming parser và kiểm tra authentication/authorization; không tin một header báo 2 GiB rồi cấp phát 2 GiB RAM.
+**Security constraint:** `length` comes from network input; it must be validated before `ByteBuffer.allocate(length)`. Real applications should enforce message quotas, use streaming parsers, and check authentication/authorization; never trust a header claiming 2 GiB and allocate 2 GiB of RAM.
 
-**Lưu ý encoding:** test sử dụng text có dấu tiếng Việt và emoji để chứng minh `String.length()` không phải byte length. Output in boolean để tránh phụ thuộc encoding của terminal đang hiển thị Unicode.
+**Encoding note:** The test uses text with Vietnamese diacritics and an emoji to demonstrate that `String.length()` is not the byte length. Output prints booleans to avoid depending on the terminal's Unicode display encoding.
 
-## 6. Full-duplex và hai giới hạn pending operation
+## 6. Full-Duplex and Two Pending Operation Limits
 
-`AsynchronousSocketChannel` hỗ trợ **một thao tác đọc và một thao tác ghi đang chờ đồng thời** trên cùng channel. Tuy nhiên, cùng một lúc chỉ được có:
+`AsynchronousSocketChannel` supports **one pending read operation and one pending write operation simultaneously** on the same channel. However, at any given time there may be at most:
 
-- **Tối đa một read pending** → gọi read thứ hai trước khi read thứ nhất hoàn tất gây `ReadPendingException`.
-- **Tối đa một write pending** → gọi write thứ hai trước khi write thứ nhất hoàn tất gây `WritePendingException`.
+- **One pending read** → calling a second read before the first finishes throws `ReadPendingException`.
+- **One pending write** → calling a second write before the first finishes throws `WritePendingException`.
 
-Đây là hạn chế cấp channel, không phải hạn chế “một request cho cả socket”. Trong khi đang đọc, chương trình **có thể khởi tạo write**. Đó là tính full-duplex của TCP.
+This is a channel-level constraint, not a "one request per socket" limit. While reading, the program **can initiate a write**. That is TCP's full-duplex capability.
 
-### 6.1. Vì sao giới hạn pending quan trọng?
+### 6.1. Why Do Pending Limits Matter?
 
-Nếu worker A đang chờ read cho một frame và worker B cũng gọi read trên cùng channel, không còn quy tắc rõ ràng worker nào nhận bytes nào. NIO.2 buộc ứng dụng **điều phối lần read tiếp theo** sau completion của lần read trước.
+If worker A is awaiting a read for a frame and worker B also calls read on the same channel, there is no clear rule for which worker receives which bytes. NIO.2 forces the application to **coordinate the next read** after completion of the previous read.
 
-Thiết kế thường dùng:
+Common design:
 
 ```text
 Per-connection state:
@@ -412,15 +412,15 @@ Per-connection state:
   write side:
     queue -> one WRITE_PENDING -> on completion -> next queue item
 
-Có thể READING và WRITE_PENDING đồng thời,
-nhưng không có hai READING hoặc hai WRITE_PENDING cùng lúc.
+READING and WRITE_PENDING can occur concurrently,
+but never two READING or two WRITE_PENDING at the same time.
 ```
 
-Nếu nhiều business threads muốn gửi message, đẩy vào **per-connection outbound queue**; chỉ một writer coordinator khởi tạo `write` tiếp theo khi previous write đã hoàn tất. Queue cần giới hạn để tránh một client chậm khiến server giữ dữ liệu vô hạn.
+If multiple business threads want to send messages, push them into a **per-connection outbound queue**; only a single writer coordinator initiates the next `write` once the previous write has completed. The queue must be bounded to prevent a slow client from causing the server to retain unbounded data.
 
-### 6.2. Chương trình runnable: read thứ hai bị từ chối
+### 6.2. Runnable Program: Second Read Rejected
 
-Tạo file `AsyncPendingReadDemo.java`:
+Create the file `AsyncPendingReadDemo.java`:
 
 ```java
 import java.net.*;
@@ -463,7 +463,7 @@ javac -encoding UTF-8 -Xlint:all AsyncPendingReadDemo.java
 java AsyncPendingReadDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 second-read-rejected=true
@@ -471,27 +471,27 @@ first-read-count=1
 first-byte=65
 ```
 
-Trong demo, peer **chưa gửi byte nào** khi client gọi lần read thứ hai. Vì thế lần read đầu còn pending và thao tác tiếp theo bị từ chối. Sau đó peer gửi byte ASCII `A` (mã decimal 65), Future đầu tiên hoàn thành với 1 byte.
+In the demo, `peer` **has not sent any bytes** when `client` invokes the second read. Thus the first read is still pending and the subsequent operation is rejected. Afterward, `peer` sends ASCII byte `A` (decimal 65), and the first Future completes with 1 byte.
 
-Đừng cố “sửa” bằng cách tạo nhiều buffers rồi gửi nhiều lời gọi `read` đồng thời: vấn đề nằm ở **trạng thái pending của channel**, không ở địa chỉ bộ nhớ buffer.
+Do not try to "fix" this by creating multiple buffers and issuing concurrent `read` calls: the issue lies in the **channel's pending state**, not the buffer's memory address.
 
-**Ghi chú với write pending:** nếu cần chứng minh `WritePendingException` qua integration test, phải chủ động điều phối một write còn pending (ví dụ mô phỏng provider hoặc điều kiện backpressure). Một đoạn dữ liệu nhỏ trên loopback có thể ghi xong trước khi bạn kịp gọi write tiếp; test kiểu “gọi 2 writes sát nhau thì chắc chắn bị exception” là **không ổn định**.
+**Note on pending writes:** If you need to prove `WritePendingException` in an integration test, you must actively coordinate a pending write (e.g., by simulating a provider or backpressure condition). A small chunk of data on loopback may finish writing before you call the next write; a test that just "calls 2 writes back-to-back expecting an exception" is **flaky**.
 
-## 7. Trạng thái chưa kết nối và các lỗi trước khi connected
+## 7. Unconnected State and Errors Before Connection
 
-Một channel vừa `open` **không** được tự ý đọc/ghi dữ liệu TCP:
+A newly `open`-ed channel **cannot** arbitrarily read/write TCP data:
 
-- `getRemoteAddress()` thường trả `null` trước khi connected.
-- `read/write` trên socket chưa connected ném `NotYetConnectedException`.
-- `connect` gọi khi đã connected ném `AlreadyConnectedException`.
-- `connect` gọi khi một connect khác còn pending ném `ConnectionPendingException`.
-- Địa chỉ unresolved hoặc không hỗ trợ có thể tạo `UnresolvedAddressException`/`UnsupportedAddressTypeException`.
-- Nếu thao tác connect thất bại ở mức kết quả asynchronous, channel bị đóng theo contract; không retry trên cùng object.
-- Binding local address qua `bind` là thao tác khác với connecting; một socket có thể **đã bind nhưng chưa connect**.
+- `getRemoteAddress()` typically returns `null` before being connected.
+- `read/write` on an unconnected socket throws `NotYetConnectedException`.
+- `connect` called when already connected throws `AlreadyConnectedException`.
+- `connect` called while another connect is pending throws `ConnectionPendingException`.
+- An unresolved or unsupported address may throw `UnresolvedAddressException`/`UnsupportedAddressTypeException`.
+- If the connect operation fails asynchronously, the channel is closed per contract; do not retry on the same object.
+- Binding a local address via `bind` is distinct from connecting; a socket can be **bound but not yet connected**.
 
-### 7.1. Chương trình runnable: open khác connected
+### 7.1. Runnable Program: open Is Different from connected
 
-Tạo file `AsyncUnconnectedDemo.java`:
+Create the file `AsyncUnconnectedDemo.java`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -521,7 +521,7 @@ javac -encoding UTF-8 -Xlint:all AsyncUnconnectedDemo.java
 java AsyncUnconnectedDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 open=true
@@ -531,57 +531,57 @@ write-rejected=true
 open-after-close=false
 ```
 
-Chương trình không mở một kết nối đến network bên ngoài. Nó chứng minh **“channel đang mở” không đồng nghĩa “TCP connection đã thiết lập”**.
+The program does not open any external network connection. It proves that **"channel is open" does not mean "TCP connection is established."**
 
-Trạng thái business-level như “authenticated”, “logged in”, “authorized” **không phải** thuộc tính ngầm của socket connected. Một TCP connection thành công chỉ chứng minh kết nối đến endpoint theo địa chỉ; tầng ứng dụng vẫn cần handshake và xác thực riêng.
+Business-level states like "authenticated", "logged in", or "authorized" are **not** implicit properties of a connected socket. A successful TCP connection only proves connectivity to the endpoint at that address; the application layer still needs its own handshake and authentication.
 
-## 8. ByteBuffer và số byte thực nhận
+## 8. ByteBuffer and Actual Byte Count Received
 
-Mỗi read/write có số byte hoàn tất qua `Future<Integer>` hoặc `CompletionHandler<Integer,A>`:
+Each read/write has a completed byte count via `Future<Integer>` or `CompletionHandler<Integer,A>`:
 
-- `read` trả **số byte thực chuyển**, có thể ít hơn buffer còn chỗ.
-- `read` trả **-1** khi peer đã đóng chiều gửi và không còn bytes để nhận, tức EOF (nếu kênh/operation hợp lệ).
-- `write` trả số byte đã chuyển từ buffer vào channel, không có nghĩa peer đã **xử lý nội dung nghiệp vụ**.
-- Trạng thái `position/limit` của ByteBuffer thay đổi theo lượng bytes hoàn tất.
-- Trong khi I/O còn pending, **không dùng/sửa ByteBuffer** gắn với operation đó.
-- `ByteBuffer` không tự thread-safe; một buffer chỉ nên thuộc quyền sở hữu **một outstanding operation** tại một thời điểm.
-- Với Unicode có nhiều bytes/chunk, quản lý decoder qua các lần nhận.
+- `read` returns the **actual number of bytes transferred**, which may be less than the remaining space in the buffer.
+- `read` returns **-1** when the peer has closed its sending side and no bytes remain to receive, i.e., EOF (if the channel/operation is valid).
+- `write` returns the number of bytes transferred from the buffer into the channel, which does not mean the peer has **processed the business content**.
+- The `ByteBuffer`'s `position/limit` state changes according to the completed byte count.
+- While I/O is pending, **do not use/modify the `ByteBuffer`** attached to that operation.
+- `ByteBuffer` is not inherently thread-safe; a buffer should belong exclusively to **one outstanding operation** at a time.
+- With multi-byte Unicode chunks, manage a decoder across reads.
 
-**Ví dụ điển hình:** nếu app cần nhận frame 100 bytes, một read trả 23 bytes không phải lỗi. Cần giữ `ByteBuffer` đang được điền, khởi tạo read mới **sau completion**, cho tới khi đủ 100 hoặc nhận -1/error/deadline.
+**Typical example:** If the app needs to receive a 100-byte frame, a read returning 23 bytes is not an error. Keep the partially filled `ByteBuffer`, initiate a new read **after completion**, until 100 bytes arrive or `-1`/error/deadline occurs.
 
-### 8.1. Buffer lifecycle
+### 8.1. Buffer Lifecycle
 
 ```text
-READ vào buffer:
+READ into buffer:
   allocate -> read pending -> completed(n) -> ... -> flip -> parse
-  (nếu cần đọc tiếp trước flip: giữ nguyên position và issue read kế tiếp)
+  (if more reads needed before flip: keep position and issue next read)
 
-WRITE từ buffer:
+WRITE from buffer:
   put data -> flip -> write pending -> completed(n)
-  -> nếu remaining: write tiếp -> nếu hết: clear/recycle
+  -> if remaining: write again -> if empty: clear/recycle
 ```
 
-**Không gọi `flip()` trước khi read hoàn tất**, và **không `clear()` một source buffer trước khi write hoàn tất**. Kết quả có thể là dữ liệu sai, trùng hoặc mất.
+**Do not call `flip()` before read completes**, and **do not `clear()` a source buffer before write completes**. Doing so can result in corrupted, duplicated, or lost data.
 
-### 8.2. Nhiều buffers và vectored operations
+### 8.2. Multiple Buffers and Vectored Operations
 
-`AsynchronousSocketChannel` còn có overload đọc/ghi nhiều `ByteBuffer[]` với `offset`, `length`, timeout và handler trả `Long`. Chúng có ích để gửi header + payload mà không cần ghép một buffer duy nhất trong một số trường hợp.
+`AsynchronousSocketChannel` also has overloads for reading/writing multiple `ByteBuffer[]` with `offset`, `length`, timeout, and a handler returning `Long`. They are useful for sending header + payload without merging into a single buffer in certain cases.
 
-Tuy nhiên, vẫn chỉ được có **một read pending và một write pending** trên channel; dùng vectored I/O không biến mỗi buffer thành một operation độc lập có thể chồng nhiều reads. Hãy hiểu `Long result` là tổng bytes thực được chuyển, phân phối qua buffers theo contract và kiểm tra `remaining`.
+However, there can still only be **one pending read and one pending write** on the channel; using vectored I/O does not turn each buffer into an independent operation allowing overlapping reads. Treat the `Long result` as the total bytes actually transferred across the buffers per contract and check `remaining`.
 
-## 9. Half-close: shutdownOutput và shutdownInput
+## 9. Half-Close: shutdownOutput and shutdownInput
 
-TCP hỗ trợ đóng riêng từng hướng truyền, còn channel vẫn có thể mở.
+TCP supports closing each transmission direction independently while the channel itself may remain open.
 
-- `client.shutdownOutput()`: đóng **chiều ghi của client**; sau đó client không được tiếp tục write. Phía peer, khi đã đọc hết các bytes trước đó, read sẽ nhận **-1 (EOF)**.
-- `client.shutdownInput()`: đóng **chiều đọc của client**; các reads tiếp theo trả **-1** theo contract. Ảnh hưởng tới read đang pending hoặc bytes đã nhận nhưng chưa tiêu thụ có thể phụ thuộc OS.
-- `close()`: đóng channel, giải phóng tài nguyên, gây thất bại cho các I/O còn pending theo contract.
+- `client.shutdownOutput()`: closes **the client's write direction**; afterward the client cannot write further. On the peer side, once all preceding bytes have been read, `read` returns **-1 (EOF)**.
+- `client.shutdownInput()`: closes **the client's read direction**; subsequent reads return **-1** per contract. Effects on a pending read or already-received unconsumed bytes may be OS-dependent.
+- `close()`: closes the channel, releases resources, and causes pending I/O operations to fail per contract.
 
-**Half-close rất hữu ích cho giao thức request-to-EOF**: client gửi dữ liệu, gọi `shutdownOutput()` để báo hết request, nhưng **vẫn giữ chiều nhận** để server phản hồi. Không phải mọi application protocol đều dùng EOF để đánh dấu message; HTTP/WebSocket thường có framing/quy tắc khác.
+**Half-close is very useful for request-to-EOF protocols:** the client sends data, calls `shutdownOutput()` to signal the end of the request, yet **keeps the receiving direction open** for the server to reply. Not all application protocols use EOF to mark messages; HTTP/WebSocket typically use different framing/rules.
 
-### 9.1. Chương trình runnable: gửi request, half-close rồi nhận response
+### 9.1. Runnable Program: Send Request, Half-Close, Then Receive Response
 
-Tạo file `AsyncHalfCloseDemo.java`:
+Create the file `AsyncHalfCloseDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -637,7 +637,7 @@ javac -encoding UTF-8 -Xlint:all AsyncHalfCloseDemo.java
 java AsyncHalfCloseDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 peer-received=REQ
@@ -645,33 +645,33 @@ client-received=ACK
 client-still-open=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Client gửi đủ 3 bytes request và **đợi write hoàn tất** trước khi half-close chiều gửi.
-2. Server đọc đến **-1** để biết request đã kết thúc theo protocol demo.
-3. Server gửi 3 bytes response và half-close chiều gửi của server.
-4. Client vẫn có thể **đọc** response sau khi `shutdownOutput()` của chính nó.
-5. `client.isOpen()` vẫn true trước khi TWR gọi `close()`.
+1. The client sends all 3 request bytes and **waits for the write to complete** before half-closing its output direction.
+2. The server reads until **-1** to know the request has ended per the demo protocol.
+3. The server sends 3 response bytes and half-closes the server's output direction.
+4. The client can still **read** the response after its own `shutdownOutput()`.
+5. `client.isOpen()` remains true before TWR calls `close()`.
 
-**Giới hạn minh họa:** `readToEof` decode từng chunk riêng vì payload demo chỉ chứa ASCII. Nếu gửi văn bản UTF-8 nhiều byte, phải dùng `CharsetDecoder` qua chunks hoặc tích lũy bytes để decode sau khi đủ payload. Giao thức production nên giới hạn tối đa bytes và deadline khi đợi EOF.
+**Demo limitation:** `readToEof` decodes each chunk separately because the demo payload only contains ASCII. If sending multi-byte UTF-8 text, use a `CharsetDecoder` across chunks or accumulate bytes to decode once the full payload is received. Production protocols should enforce maximum byte limits and deadlines when awaiting EOF.
 
-**Cẩn thận:** đừng gọi `shutdownOutput()` trong khi còn outstanding writes chưa xác định; hiệu ứng lên write pending là system-dependent. Hoàn tất các sends cần thiết rồi mới shutdown.
+**Caution:** Do not call `shutdownOutput()` while indeterminate outstanding writes remain; the effect on pending writes is system-dependent. Finish the required sends before shutting down.
 
-## 10. close() khi còn I/O đang chờ
+## 10. close() While I/O Is Pending
 
-Một socket có thể bị đóng bởi:
+A socket may be closed due to:
 
-- Ứng dụng kết thúc request hoặc người dùng hủy tác vụ.
-- Timeout/deadline trong policy.
-- Shutdown service/connection group.
-- Lỗi connect/read/write nghiêm trọng.
-- Một thread khác gọi `close()` trong lúc callback đang đợi.
+- The application finishing a request or a user cancelling an operation.
+- A policy timeout/deadline.
+- Service/connection group shutdown.
+- A critical connect/read/write error.
+- Another thread calling `close()` while a callback is waiting.
 
-Theo `AsynchronousChannel`, khi `close()` được gọi mà còn I/O outstanding, operation đó có thể kết thúc bằng `AsynchronousCloseException`. Đừng cho rằng `Future.get()` luôn trả số byte thành công sau khi channel bị đóng.
+According to `AsynchronousChannel`, when `close()` is called while I/O is outstanding, that operation may terminate with `AsynchronousCloseException`. Do not assume `Future.get()` will always return a successful byte count after the channel is closed.
 
-### 10.1. Chương trình runnable: read pending bị ngắt bởi close
+### 10.1. Runnable Program: Pending Read Interrupted by close
 
-Tạo file `AsyncClosePendingDemo.java`:
+Create the file `AsyncClosePendingDemo.java`:
 
 ```java
 import java.net.*;
@@ -713,7 +713,7 @@ javac -encoding UTF-8 -Xlint:all AsyncClosePendingDemo.java
 java AsyncClosePendingDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 peer-accepted=true
@@ -721,27 +721,27 @@ pending-asynchronous-close=true
 client-open=false
 ```
 
-Client bắt đầu read nhưng peer không gửi bytes. Khi client `close()`, Future nhận lỗi; `ExecutionException.getCause()` là `AsynchronousCloseException` trong môi trường thử nghiệm. `client.close()` trong `finally` là phép đóng idempotent giúp dọn tài nguyên kể cả khi lỗi.
+The client begins reading while the peer sends no bytes. When `client.close()` is called, the Future fails; `ExecutionException.getCause()` is `AsynchronousCloseException` in the test environment. `client.close()` in `finally` is an idempotent close that cleans up resources even on error.
 
-**Không dùng đoạn code trên làm pattern hủy tùy tiện mọi request:** một lệnh `close()` sẽ cắt cả hai chiều của connection, làm các operations khác của cùng phiên không thể hoàn tất như dự tính. Trong service, cần policy ownership và trạng thái đang xử lý.
+**Do not use the snippet above as an arbitrary cancellation pattern for every request:** calling `close()` tears down both directions of the connection, preventing other operations on the same session from completing as expected. Services need an ownership policy and active-state tracking.
 
-## 11. Quản lý accept loop: chỉ một accept pending trên một listener
+## 11. Managing the Accept Loop: Only One Pending Accept Per Listener
 
-`AsynchronousServerSocketChannel` hỗ trợ một `accept` đang chờ tại một thời điểm. Nếu bắt đầu accept thứ hai trước khi accept thứ nhất hoàn tất, `AcceptPendingException` được ném.
+`AsynchronousServerSocketChannel` supports one pending `accept` at a time. Starting a second accept before the first completes throws `AcceptPendingException`.
 
-Một server long-running thường làm:
+A long-running server typically does:
 
-1. Bind listener và khởi tạo một `accept`.
-2. Khi accept hoàn tất, **đăng ký lần accept tiếp theo** để tiếp tục nhận connections.
-3. Bàn giao channel accepted cho connection handler/state machine riêng.
-4. Giới hạn số active connections và buffer usage.
-5. Khi shutdown, ngăn accept mới, đóng listener và các connections theo policy.
+1. Bind the listener and initiate an `accept`.
+2. When accept completes, **register the next accept** to keep receiving connections.
+3. Hand off the accepted channel to a dedicated connection handler/state machine.
+4. Limit the number of active connections and buffer usage.
+5. On shutdown, prevent new accepts, close the listener, and close connections per policy.
 
-Với callback, có thể re-arm `accept` trong `completed` nhưng không làm xử lý business nặng ngay trên callback thread. Cần xử lý `failed`; nếu listener đã đóng, không loop vô hạn tiếp tục accept.
+With callbacks, you can re-arm `accept` in `completed`, but avoid doing heavy business work directly on the callback thread. Handle `failed`; if the listener is already closed, do not loop infinitely retrying accept.
 
-### 11.1. Chương trình runnable: AcceptPendingException
+### 11.1. Runnable Program: AcceptPendingException
 
-Tạo file `AsyncAcceptPendingDemo.java`:
+Create the file `AsyncAcceptPendingDemo.java`:
 
 ```java
 import java.net.*;
@@ -772,20 +772,20 @@ javac -encoding UTF-8 -Xlint:all AsyncAcceptPendingDemo.java
 java AsyncAcceptPendingDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 second-accept-rejected=true
 first-accepted=true
 ```
 
-Vì client chỉ connect **sau** khi thử hai `accept`, accept đầu tiên chắc chắn đang chờ. Lần thứ hai bị từ chối theo API; sau đó request đầu được hoàn tất bằng kết nối thật. Đây là demo xác định, không phụ thuộc timing ngẫu nhiên của network.
+Because the client only connects **after** trying two `accept` calls, the first accept is guaranteed to be waiting. The second attempt is rejected per the API; afterward, the first request completes with a real connection. This is a deterministic demo, independent of random network timing.
 
-**Điểm phân biệt:** `AcceptPendingException` liên quan **listener**, còn `ReadPendingException`/`WritePendingException` liên quan **socket channel đang kết nối**.
+**Distinction:** `AcceptPendingException` pertains to the **listener**, whereas `ReadPendingException`/`WritePendingException` pertain to a **connected socket channel**.
 
-## 12. AsynchronousChannelGroup: quản lý threads và shutdown
+## 12. AsynchronousChannelGroup: Managing Threads and Shutdown
 
-`AsynchronousSocketChannel.open()` dùng **default asynchronous channel group**. Nếu cần ràng buộc lifecycle/threads rõ cho một subsystem, có thể tạo `AsynchronousChannelGroup` riêng:
+`AsynchronousSocketChannel.open()` uses the **default asynchronous channel group**. If you need explicit lifecycle/thread boundaries for a subsystem, you can create a dedicated `AsynchronousChannelGroup`:
 
 ```java
 AsynchronousChannelGroup group =
@@ -799,21 +799,21 @@ AsynchronousSocketChannel client =
         AsynchronousSocketChannel.open(group);
 ```
 
-Đây là snippet; cần quản lý group, channels và `ThreadFactory`. Đối với group do ứng dụng tạo, **đóng các channels** rồi gọi `group.shutdown()` hoặc `shutdownNow()` theo nhu cầu. Đừng “shutdown” group ngay sau mỗi connect khi các channel còn sử dụng.
+This is a snippet; you must manage the group, channels, and `ThreadFactory`. For an application-created group, **close the channels** and then call `group.shutdown()` or `shutdownNow()` as needed. Do not "shutdown" the group right after each connect while channels are still in use.
 
-**Các sự kiện vòng đời group:**
+**Group lifecycle events:**
 
-- `shutdown()`: ngừng nhận channels mới thuộc group; group chỉ terminated khi channels đã đóng và completion handlers đang chạy hoàn tất.
-- `shutdownNow()`: ngoài shutdown còn yêu cầu đóng các channels đang mở của group; vẫn phải cân nhắc callbacks đang thực thi.
-- `awaitTermination(timeout,unit)`: chờ group kết thúc trong deadline.
-- `isShutdown()` khác `isTerminated()`: đã ra lệnh shutdown chưa nghĩa mọi resource đã được thu hồi.
-- Mở channel trong group đã shutdown ném `ShutdownChannelGroupException`.
+- `shutdown()`: stops accepting new channels belonging to the group; the group only terminates once channels are closed and running completion handlers finish.
+- `shutdownNow()`: in addition to shutting down, requests closing all open channels in the group; running callbacks must still be accounted for.
+- `awaitTermination(timeout,unit)`: waits for the group to terminate within a deadline.
+- `isShutdown()` differs from `isTerminated()`: ordering shutdown does not mean all resources have already been reclaimed.
+- Opening a channel on a shut-down group throws `ShutdownChannelGroupException`.
 
-**Không đồng nhất group thread pool với một executor bất kỳ dành cho business logic.** Completion handlers nên nhỏ, còn CPU-heavy parsing/DB calls nên được đưa tới worker pool có backpressure. Group có thể được provider quản lý theo cách khác thread pool tự dựng, nên chỉ lập giả định theo API công khai.
+**Do not equate the group thread pool with an arbitrary executor for business logic.** Completion handlers should be small, while CPU-heavy parsing/DB calls should be offloaded to a worker pool with backpressure. A group may be managed by the provider differently from a DIY thread pool, so make assumptions based only on the public API.
 
-### 12.1. Chương trình runnable: group riêng, đóng rồi shutdown
+### 12.1. Runnable Program: Custom Group, Close Then Shutdown
 
-Tạo file `AsyncChannelGroupDemo.java`:
+Create the file `AsyncChannelGroupDemo.java`:
 
 ```java
 import java.net.*;
@@ -873,7 +873,7 @@ javac -encoding UTF-8 -Xlint:all AsyncChannelGroupDemo.java
 java AsyncChannelGroupDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 received-byte=77
@@ -882,35 +882,35 @@ group-terminated=true
 new-channel-rejected=true
 ```
 
-Dữ liệu truyền là byte decimal **77**. Khi mọi channels trong group đóng, gọi `shutdown` và `awaitTermination` thành công. Thao tác mở channel mới sau shutdown bị từ chối.
+The transmitted data is decimal byte **77**. Once all channels in the group are closed, `shutdown` and `awaitTermination` succeed. Opening a new channel after shutdown is rejected.
 
-**Vì sao `finally {group.shutdownNow();}`?** Bảo đảm yêu cầu dọn group nếu một operation trước đó ném exception. Với service thực, nên có một shutdown coordinator để chờ các requests đang hoạt động, giải phóng buffers và hoàn tất audit/metrics theo chính sách.
+**Why `finally {group.shutdownNow();}`?** Ensures group cleanup is requested if an earlier operation throws an exception. In a real service, use a shutdown coordinator to wait for active requests, release buffers, and complete auditing/metrics per policy.
 
-## 13. Cấu hình socket options và binding address
+## 13. Configuring Socket Options and Binding Addresses
 
-AsynchronousSocketChannel cung cấp `supportedOptions()`, `setOption(...)` và `getOption(...)`. Những options chuẩn được hỗ trợ gồm:
+`AsynchronousSocketChannel` provides `supportedOptions()`, `setOption(...)`, and `getOption(...)`. Standard supported options include:
 
-| Option | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `StandardSocketOptions.TCP_NODELAY` | Bật/tắt Nagle algorithm; không thay đổi TCP thành message transport |
-| `SO_KEEPALIVE` | Yêu cầu TCP keepalive của OS; thông số/timing phụ thuộc hệ điều hành |
-| `SO_SNDBUF` | Yêu cầu kích thước buffer gửi |
-| `SO_RCVBUF` | Yêu cầu kích thước buffer nhận |
-| `SO_REUSEADDR` | Điều khiển reuse address theo OS/provider |
+| `StandardSocketOptions.TCP_NODELAY` | Enables/disables Nagle's algorithm; does not turn TCP into a message transport |
+| `SO_KEEPALIVE` | Requests OS TCP keepalive; parameters/timing depend on the OS |
+| `SO_SNDBUF` | Requests send buffer size |
+| `SO_RCVBUF` | Requests receive buffer size |
+| `SO_REUSEADDR` | Controls address reuse depending on OS/provider |
 
-**Không coi `TCP_NODELAY=true` là bảo đảm giảm latency trong mọi workload.** Nó có thể tăng số packets nhỏ và chi phí. `SO_KEEPALIVE` **không thay thế heartbeat/deadline ở tầng ứng dụng**: khoảng thời gian keepalive mặc định của OS có thể dài và không phản ánh được tính sống của business session.
+**Do not treat `TCP_NODELAY=true` as a guaranteed latency reduction for every workload.** It can increase the number of small packets and overhead. `SO_KEEPALIVE` **does not replace application-level heartbeats/deadlines**: default OS keepalive intervals can be long and do not reflect business session liveness.
 
-**Địa chỉ:**
+**Addresses:**
 
-- `InetAddress.getLoopbackAddress()`: chọn địa chỉ loopback cho demos/test tự chứa.
-- Port **0** khi bind: yêu cầu OS cấp một cổng đang trống tại thời điểm bind.
-- `getLocalAddress()`: địa chỉ local mà socket đang bind.
-- `getRemoteAddress()`: địa chỉ peer khi kết nối thành công; trước đó thường null.
-- Bind socket của client không tự làm nó connected.
+- `InetAddress.getLoopbackAddress()`: selects the loopback address for self-contained demos/tests.
+- Port **0** on bind: asks the OS to assign an available port at bind time.
+- `getLocalAddress()`: the local address to which the socket is bound.
+- `getRemoteAddress()`: the peer address once connected; typically null beforehand.
+- Binding a client socket does not automatically make it connected.
 
-### 13.1. Chương trình runnable: socket options trước khi kết nối
+### 13.1. Runnable Program: Socket Options Before Connecting
 
-Tạo file `AsyncSocketOptionsDemo.java`:
+Create the file `AsyncSocketOptionsDemo.java`:
 
 ```java
 import java.net.*;
@@ -935,7 +935,7 @@ javac -encoding UTF-8 -Xlint:all AsyncSocketOptionsDemo.java
 java AsyncSocketOptionsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 supports-tcp-nodelay=true
@@ -944,87 +944,87 @@ remote-null=true
 bound-local=true
 ```
 
-Chương trình có thể bind local socket nhưng không kết nối ra ngoài. Nó chứng minh **binding local address** khác **connecting remote address**; đồng thời kiểm tra TCP_NODELAY theo API.
+The program binds a local socket without connecting externally. It demonstrates that **binding a local address** is different from **connecting to a remote address**, while also checking `TCP_NODELAY` per the API.
 
-Trên provider/socket implementation khác, có thể có thêm options; không hard-code danh sách nâng cao mà không dùng `supportedOptions()`. Nếu `setOption` bị từ chối do OS/provider hoặc quyền, phải xử lý exception và không báo cấu hình đã áp dụng.
+On other providers/socket implementations, additional options may exist; do not hardcode advanced lists without checking `supportedOptions()`. If `setOption` is rejected due to OS/provider/permissions, handle the exception and do not report that the configuration was applied.
 
-## 14. Timeout: cần phân biệt hai loại
+## 14. Timeouts: Distinguishing Two Types
 
-Có hai cơ chế mà người mới dễ nhầm:
+There are two mechanisms beginners often confuse:
 
-**(A) Thời hạn đợi kết quả Future:**
+**(A) Timeout waiting for a Future result:**
 
 ```java
 Future<Void> pending = client.connect(remote);
 pending.get(5, TimeUnit.SECONDS);
 ```
 
-`get(timeout)` hết hạn ném `TimeoutException` cho thread đợi; **không tự cam kết underlying connect bị hủy**. Caller phải quyết định giữ theo dõi Future, cancel/close hoặc teardown session.
+When `get(timeout)` expires, it throws `TimeoutException` to the waiting thread; **it does not guarantee the underlying connect is cancelled**. The caller must decide whether to continue tracking the Future, cancel/close, or tear down the session.
 
-**(B) Thời hạn của operation read/write theo overload có timeout:**
+**(B) Timeout of the read/write operation via the timed overload:**
 
 ```java
 client.read(buffer, 5, TimeUnit.SECONDS,
         attachment, handler);
 ```
 
-Đây là snippet; `buffer`, `attachment`, `handler` đã được khai báo. Nếu read bị timeout theo API, handler có thể nhận `InterruptedByTimeoutException`. JavaDoc đặc biệt lưu ý **channel/connection có thể rơi vào trạng thái không nhất quán**, và khi không biết liệu bytes đã được đọc/ghi hay chưa, implementation có thể cấm các operations tiếp theo theo cách phụ thuộc provider.
+This is a snippet; `buffer`, `attachment`, and `handler` are already declared. If the read times out per the API, the handler may receive `InterruptedByTimeoutException`. The Javadoc specifically notes that **the channel/connection may be left in an inconsistent state**, and when it is unknown whether bytes were read/written, the implementation may disallow subsequent operations in a provider-dependent manner.
 
-**Hệ quả:** đừng retry ngay trên cùng buffer/channel như thể không có byte nào bị chuyển khi xảy ra timeout. Với một giao thức có yêu cầu toàn vẹn, thường nên **close session, thiết lập connection mới và dùng request ID/idempotency** để tránh duplicate effects.
+**Consequence:** Do not immediately retry on the same buffer/channel after a timeout as if no bytes were transferred. For a protocol requiring integrity, it is usually best to **close the session, establish a new connection, and use request IDs/idempotency** to avoid duplicate effects.
 
-### 14.1. Khi không có dữ liệu đến
+### 14.1. When No Data Arrives
 
-Một lần `read` đang chờ không tự coi việc “chưa thấy data” là EOF. Chỉ khi peer half-close/close chiều gửi (và dữ liệu đã nhận được tiêu thụ), read có thể trả -1. Trong lúc chưa có bytes, Future có thể tiếp tục pending.
+A waiting `read` does not treat "no data seen yet" as EOF. Only when the peer half-closes/closes its sending direction (and received data is consumed) can `read` return `-1`. While no bytes arrive, the Future may remain pending.
 
-**Không chờ vô thời hạn ở server:** cần application idle timeout, handshake timeout, frame deadline, write deadline và shutdown policy. Chúng có thể được quản lý bằng scheduler ở tầng ứng dụng, không nhất thiết chỉ nhờ một con số timeout cứng trên mọi read.
+**Do not wait indefinitely on the server:** you need application idle timeouts, handshake timeouts, frame deadlines, write deadlines, and shutdown policies. These can be managed by an application-layer scheduler, not necessarily just by a hardcoded timeout on every read.
 
-### 14.2. Cancellation khác close
+### 14.2. Cancellation Differs from Close
 
-`Future.cancel(...)` thay đổi trạng thái Future và yêu cầu cancel theo contract; không cam kết mọi bytes chưa được chuyển trên network. Theo API `AsynchronousChannel`, việc cancel một operation có thể ảnh hưởng channel, và caller không nên sớm tái sử dụng buffers khi completion/cancellation chưa được giải quyết đúng.
+`Future.cancel(...)` changes Future state and requests cancellation per contract; it does not guarantee anything about bytes already in flight on the network. Per the `AsynchronousChannel` API, cancelling an operation can affect the channel, and callers should not prematurely reuse buffers before completion/cancellation is properly resolved.
 
-`close()` đóng channel, ảnh hưởng tất cả outstanding operations trên connection đó. Không dùng nó để hủy một business job mà các jobs khác vẫn cần dùng cùng channel, trừ khi transaction/protocol được thiết kế như vậy.
+`close()` closes the channel, affecting all outstanding operations on that connection. Do not use it to cancel a single business job when other jobs still need that same channel, unless the transaction/protocol is designed that way.
 
-## 15. Kiểm thử lỗi với Future và callback
+## 15. Testing Errors with Futures and Callbacks
 
-| Tình huống | Biểu hiện/API | Hướng xử lý |
+| Situation | Symptom / API | Handling Approach |
 | --- | --- | --- |
-| `open` thành công, chưa connect | `getRemoteAddress() == null` | Đợi successful connect trước I/O |
-| Gọi read/write trước connect | `NotYetConnectedException` | Sửa state machine |
-| Gọi connect khi đã connected | `AlreadyConnectedException` | Không reconnect cùng channel |
-| Connect khác đang pending | `ConnectionPendingException` | Chỉ một connect attempt/connection |
-| Không kết nối được endpoint | `ExecutionException` hoặc `handler.failed` | Đóng/không tái sử dụng channel, retry bằng instance mới nếu policy cho phép |
-| Hai reads pending | `ReadPendingException` | Một read coordinator per channel |
-| Hai writes pending | `WritePendingException` | Per-connection write queue |
-| Hai accepts pending | `AcceptPendingException` | Chỉ một accept outstanding/listener |
-| Peer đóng chiều gửi, buffer còn chỗ | `read` trả `-1` tại EOF | Kết thúc frame/stream theo protocol |
-| Client gọi `shutdownOutput` rồi write | `ClosedChannelException` theo API | Không gửi sau half-close |
-| Close khi I/O còn chờ | `AsynchronousCloseException` có thể được báo | Teardown/complete pending promises |
-| Channel group đã shutdown | `ShutdownChannelGroupException` | Không mở channel mới trong group đó |
-| Wait Future hết hạn | `TimeoutException` của `Future.get` | Không coi là underlying I/O đã cancel |
-| Operation read/write timeout | `InterruptedByTimeoutException` qua handler | Cân nhắc channel/buffer state bất định, thường teardown |
-| Peer từ chối kết nối | `ConnectException`/`IOException` trong cause | Retry có backoff theo policy, tránh loop gấp |
-| OS không cho bind/listen | `BindException`/`IOException` | Kiểm tra quyền, cổng và cấu hình |
-| Peer đóng/reset connection | `IOException`/`ClosedChannelException` | Ghi nhận và giải phóng session |
+| `open` succeeds, not yet connected | `getRemoteAddress() == null` | Wait for successful connect before I/O |
+| Calling read/write before connect | `NotYetConnectedException` | Fix state machine |
+| Calling connect when already connected | `AlreadyConnectedException` | Do not reconnect the same channel |
+| Another connect is pending | `ConnectionPendingException` | One connect attempt per connection |
+| Cannot reach endpoint | `ExecutionException` or `handler.failed` | Close/do not reuse channel; retry with new instance if policy allows |
+| Two pending reads | `ReadPendingException` | One read coordinator per channel |
+| Two pending writes | `WritePendingException` | Per-connection write queue |
+| Two pending accepts | `AcceptPendingException` | Only one outstanding accept per listener |
+| Peer closes output, buffer has space | `read` returns `-1` at EOF | Finish frame/stream per protocol |
+| Client calls `shutdownOutput` then writes | `ClosedChannelException` per API | Do not send after half-close |
+| Close while I/O is waiting | `AsynchronousCloseException` may be reported | Teardown/complete pending promises |
+| Channel group already shut down | `ShutdownChannelGroupException` | Do not open new channels in that group |
+| Future wait expires | `TimeoutException` from `Future.get` | Do not assume underlying I/O was cancelled |
+| Read/write operation times out | `InterruptedByTimeoutException` via handler | Treat channel/buffer state as indeterminate; usually teardown |
+| Peer refuses connection | `ConnectException`/`IOException` in cause | Retry with backoff per policy; avoid tight loops |
+| OS forbids bind/listen | `BindException`/`IOException` | Check permissions, port, and configuration |
+| Peer closes/resets connection | `IOException`/`ClosedChannelException` | Record and release session |
 
-**Cách đọc lỗi Future:**
+**How to read Future errors:**
 
 ```java
 try {
     int n = pendingRead.get(5, TimeUnit.SECONDS);
-    // Xử lý n >= 0 hoặc n == -1 theo protocol.
+    // Process n >= 0 or n == -1 per protocol.
 } catch (ExecutionException ex) {
     Throwable rootCause = ex.getCause();
-    // Phân loại nguyên nhân I/O thật; không chỉ log "ExecutionException".
+    // Classify real I/O cause; do not just log "ExecutionException".
 }
 ```
 
-Đây là snippet và cần imports, biến `pendingRead` phù hợp. `get()` có thể ném `InterruptedException`, `TimeoutException` hoặc `CancellationException` ngoài `ExecutionException`; mỗi loại cần chính sách riêng.
+This is a snippet and requires imports and an appropriate `pendingRead` variable. `get()` can throw `InterruptedException`, `TimeoutException`, or `CancellationException` in addition to `ExecutionException`; each needs its own policy.
 
-**Callback:** `failed(Throwable,attachment)` là đường lỗi ngang vai với `completed`. Một callback chỉ log exception rồi không kết thúc request state sẽ gây leak: client chờ vô hạn, buffer không được giải phóng, request không có trạng thái terminal.
+**Callback:** `failed(Throwable,attachment)` is an error path on equal footing with `completed`. A callback that only logs the exception without terminating request state will cause leaks: clients wait forever, buffers aren't released, and requests never reach a terminal state.
 
-## 16. Close, half-close, cancellation và lifecycle hoàn chỉnh
+## 16. Close, Half-Close, Cancellation, and Complete Lifecycle
 
-Một connection state machine của service có thể là:
+A service connection state machine might look like:
 
 ```text
 NEW
@@ -1037,9 +1037,9 @@ AUTHENTICATING ------> FAILED/CLOSED
   |
 ACTIVE (one read pending + one write pending max)
   |
-DRAINING (ngừng nhận jobs mới; gửi hết output queue)
+DRAINING (stop accepting new jobs; flush output queue)
   |
-HALF_CLOSED_OUTPUT (nếu protocol dùng EOF)
+HALF_CLOSED_OUTPUT (if protocol uses EOF)
   |
 WAITING_RESPONSE_OR_EOF
   |
@@ -1048,103 +1048,103 @@ CLOSING
 CLOSED
 ```
 
-Đây là **trạng thái ứng dụng**, không phải enum sẵn có của JDK. `AUTHENTICATING` không tự xuất hiện nhờ TCP connect; đó là trách nhiệm của application protocol/TLS.
+These are **application states**, not a built-in JDK enum. `AUTHENTICATING` does not appear automatically from TCP connect; it is the responsibility of the application protocol/TLS.
 
-**Thứ tự giải phóng gợi ý:**
+**Suggested release order:**
 
-1. Chặn tạo jobs/requests mới cho connection.
-2. Đánh dấu state shutdown để callbacks đến muộn không tạo read/write mới.
-3. Cho outstanding writes hoàn tất nếu graceful shutdown và deadline còn phù hợp.
-4. Nếu protocol có half-close, gọi `shutdownOutput` **sau** khi write queue đã rỗng.
-5. Đợi peer response/EOF theo deadline hoặc close ngay nếu forceful shutdown.
-6. Gọi `close()` cho từng `AsynchronousSocketChannel`, bảo đảm đóng server-side accepted channels, client channels và listener.
-7. Hoàn thành/reject pending Futures/business promises, log lỗi có chọn lọc.
-8. Cuối cùng shutdown group riêng nếu component sở hữu nó; đợi termination.
-9. Giải phóng buffers, per-connection state và metrics sau khi không còn callback cần chúng.
+1. Block creation of new jobs/requests for the connection.
+2. Mark shutdown state so late callbacks do not initiate new reads/writes.
+3. Allow outstanding writes to complete if performing graceful shutdown and deadline permits.
+4. If the protocol uses half-close, call `shutdownOutput` **after** the write queue is empty.
+5. Wait for peer response/EOF within deadline, or close immediately on forceful shutdown.
+6. Call `close()` on each `AsynchronousSocketChannel`, ensuring server-side accepted channels, client channels, and the listener are closed.
+7. Complete/reject pending Futures/business promises and log errors selectively.
+8. Finally, shut down any custom group owned by the component; wait for termination.
+9. Release buffers, per-connection state, and metrics once no callbacks still need them.
 
-**Không đóng listener rồi mặc nhiên nghĩ mọi accepted connections cũng đóng.** Listener và các channels đã accept là các objects riêng; service cần quản lý collection active sessions hoặc cơ chế ownership khác.
+**Do not close the listener and assume all accepted connections also close.** The listener and accepted channels are separate objects; the service must manage an active sessions collection or another ownership mechanism.
 
-## 17. Những vấn đề không được giải quyết tự động bởi TCP async
+## 17. Problems Not Automatically Solved by Async TCP
 
-### 17.1. Không có framing hoặc backpressure tự động
+### 17.1. No Automatic Framing or Backpressure
 
-`AsynchronousSocketChannel` không biết một message JSON hoặc protobuf dài bao nhiêu. Cần parser có trạng thái. Khi peer gửi nhanh hơn consumer, buffer/queue tích lũy: phải đặt giới hạn per-connection và global, áp dụng backpressure hoặc đóng kết nối chậm.
+`AsynchronousSocketChannel` does not know how long a JSON or protobuf message is. A stateful parser is required. When a peer sends faster than the consumer processes, buffers/queues accumulate: you must enforce per-connection and global limits, apply backpressure, or close slow connections.
 
-**Không cấp phát một ByteBuffer mới cho từng byte vô hạn.** Với hàng nghìn concurrent connections, memory của buffers và request metadata có thể lớn hơn cả data trên wire.
+**Do not allocate a new `ByteBuffer` per byte unboundedly.** With thousands of concurrent connections, buffer and request metadata memory can exceed the wire data itself.
 
-### 17.2. Không có TLS tự động
+### 17.2. No Automatic TLS
 
-Raw `AsynchronousSocketChannel` là transport TCP, **không tự mã hóa dữ liệu**. Nếu làm dịch vụ chứa mật khẩu, token, thông tin cá nhân hoặc dữ liệu nhạy cảm, dùng TLS qua một stack được kiểm thử. Java có `SSLEngine` để tích hợp TLS non-blocking nhưng việc ghép nó với async channel đòi hỏi quản lý handshake, wrap/unwrap, buffer sizing, timeouts và hostname verification đúng.
+Raw `AsynchronousSocketChannel` is a TCP transport and **does not encrypt data automatically**. If building a service handling passwords, tokens, personal info, or sensitive data, use TLS through a tested stack. Java provides `SSLEngine` for integrating non-blocking TLS, though combining it with async channels requires properly managing handshakes, wrap/unwrap, buffer sizing, timeouts, and hostname verification.
 
-Không nhầm “asynchronous” với “secure”; chỉ bind loopback trong bài thực hành không có nghĩa giao thức production an toàn khi mở ra mạng công khai.
+Do not confuse "asynchronous" with "secure"; binding only loopback in practice exercises does not mean a production protocol is safe when exposed to a public network.
 
-### 17.3. Không có business-level acknowledgement
+### 17.3. No Business-Level Acknowledgement
 
-Khi `write` hoàn tất, bytes đã được chuyển khỏi `ByteBuffer` theo I/O operation. Điều đó không chứng minh peer đã parse, lưu database hoặc commit transaction. Muốn biết request thành công, phải định nghĩa **response frame/acknowledgement**, request ID và retry/idempotency policy.
+When `write` completes, bytes have been transferred out of the `ByteBuffer` by the I/O operation. That does not prove the peer parsed, persisted to a database, or committed a transaction. To know a request succeeded, define a **response frame/acknowledgement**, request ID, and retry/idempotency policy.
 
-### 17.4. Không có exactly-once hay auto reconnect
+### 17.4. No Exactly-Once Delivery or Auto-Reconnect
 
-TCP có bảo đảm truyền bytes theo luồng khi connection hoạt động, nhưng nếu connection đứt giữa request và response, client có thể **không biết** server đã thực hiện business action hay chưa. Retry một khoản chuyển tiền hoặc tạo đơn hàng có thể tạo duplicate nếu không có idempotency key/transaction.
+TCP guarantees ordered byte-stream delivery while a connection is active, yet if the connection drops between request and response, the client may **not know** whether the server executed the business action. Retrying a funds transfer or order creation can create duplicates without an idempotency key/transaction.
 
-Một lần `connect` thất bại thì channel đóng; reconnect nên tạo **channel mới** và tuân theo backoff, jitter, max attempts và circuit-breaker tùy hệ thống. Không retry vô hạn không giới hạn.
+A failed `connect` closes the channel; reconnecting must create a **new channel** and follow backoff, jitter, max attempts, and circuit-breaker policies depending on the system. Never retry infinitely without bounds.
 
-### 17.5. Không cam kết native nonblocking cho mọi provider
+### 17.5. No Guarantee of Native Non-Blocking Across Every Provider
 
-API completion-based cho phép bạn **khởi tạo** I/O và nhận result sau. Cách OS/JDK thực hiện có thể dùng kernel facilities, thread pool hoặc kết hợp. Không đoán throughput từ tên API. Nếu vấn đề của bạn là một HTTP service phổ biến, framework mạng/TLS đã được kiểm thử có thể phù hợp hơn viết nguyên server trên raw NIO.2.
+The completion-based API lets you **initiate** I/O and receive results later. How the OS/JDK implements this may use kernel facilities, thread pools, or a combination. Do not guess throughput from the API name. If your problem is a standard HTTP service, a proven networking/TLS framework may be more suitable than writing a raw NIO.2 server from scratch.
 
-## 18. Bảo mật và vận hành
+## 18. Security and Operations
 
-Một server lắng nghe TCP là bề mặt tấn công thật. Với production:
+A listening TCP server is a real attack surface. For production:
 
-- **Bind địa chỉ cần thiết**, không mở wildcard/public listener khi bài toán chỉ cần loopback/internal.
-- Xác thực peer và phân quyền theo domain; TCP connect thành công không chứng minh peer đáng tin.
-- Áp dụng TLS và kiểm tra chứng chỉ/hostname khi cần.
-- Đặt giới hạn connection count, frame size, requests pending, queue bytes, idle timeout và tổng memory.
-- Không phản hồi toàn bộ input không giới hạn (reflection/amplification).
-- Validate length header/encoding/schema trước khi cấp phát/parse.
-- Tránh SQL/command injection trong dữ liệu downstream nhận từ socket.
-- Không log tokens, raw payload nhạy cảm hoặc IP chi tiết ngoài chính sách.
-- Hạn chế quyền process, container/network policy, file system access.
-- Kiểm tra denial-of-service do connection chỉ connect nhưng không gửi data, partial headers và slow receivers.
-- Đặt monitoring cho active connections, connect failures, pending reads/writes, timeout, callback errors, P99 latency và group shutdown.
-- Khi graceful shutdown, hoàn tất/thu hồi các business promises; đừng để callbacks sau shutdown ghi vào objects đã dọn.
+- **Bind only necessary addresses**; do not open wildcard/public listeners when only loopback/internal is needed.
+- Authenticate peers and enforce domain authorization; a successful TCP connect does not prove the peer is trustworthy.
+- Apply TLS and verify certificates/hostnames where required.
+- Enforce limits on connection count, frame size, pending requests, queue bytes, idle timeout, and total memory.
+- Do not echo back unbounded input (reflection/amplification).
+- Validate length headers/encodings/schemas before allocating or parsing.
+- Prevent SQL/command injection in downstream data received from the socket.
+- Do not log tokens, raw sensitive payloads, or detailed IPs outside policy.
+- Restrict process permissions, container/network policies, and filesystem access.
+- Test for denial-of-service from connections that connect without sending data, partial headers, and slow receivers.
+- Set up monitoring for active connections, connect failures, pending reads/writes, timeouts, callback errors, P99 latency, and group shutdown.
+- During graceful shutdown, settle/reclaim business promises; do not let post-shutdown callbacks write into cleaned-up objects.
 
-**Đặc biệt với read timeout:** JavaDoc cảnh báo state channel/buffer có thể bất định khi timeout xảy ra. Không dùng kết quả buffer chưa rõ ràng để parse dữ liệu đã xác thực.
+**Specifically regarding read timeouts:** The Javadoc warns that channel/buffer state may be indeterminate when a timeout occurs. Never use an unclear buffer's contents to parse authenticated data.
 
-## 19. Kiểm thử: điều gì phải deterministic, điều gì phụ thuộc hệ điều hành?
+## 19. Testing: What Must Be Deterministic vs. OS-Dependent?
 
-Các demo trong bài dùng **loopback** và server port 0 nên không phụ thuộc DNS/public Internet. Tuy vậy, một OS/container/firewall có thể cấm mở sockets ngay cả trên loopback. Khi gặp `BindException` hoặc `IOException`, cần phân biệt environment blocker với bug Java.
+The demos in this lesson use **loopback** and server port 0 so they do not depend on DNS or the public Internet. However, an OS/container/firewall may disallow opening sockets even on loopback. When encountering `BindException` or `IOException`, distinguish environment blockers from Java bugs.
 
-**Test nên khẳng định:**
+**Tests should assert:**
 
-1. `Future<Void>` của connect hoàn thành thành công trước khi dùng channel.
-2. `accepted.get` trả một channel server-side đã connected.
-3. Server và client có thể đọc/ghi một payload theo framing đã định nghĩa.
-4. Read/write partial đều được xử lý bằng số byte thực.
-5. `ReadPendingException` xảy ra khi read thứ nhất thực sự đang chờ.
-6. `AcceptPendingException` xảy ra khi accept thứ nhất thực sự đang chờ.
-7. `shutdownOutput` báo EOF tới peer nhưng channel local vẫn có thể nhận response.
-8. `close` làm pending read kết thúc bằng failure phù hợp.
-9. Group shutdown ngăn mở channel mới và dọn sau khi tất cả channels đóng.
-10. ByteBuffer và callback state chỉ được sử dụng sau completion hợp lệ.
+1. Connect's `Future<Void>` completes successfully before the channel is used.
+2. `accepted.get` returns a connected server-side channel.
+3. Server and client can read/write a payload using defined framing.
+4. Partial reads/writes are handled using actual byte counts.
+5. `ReadPendingException` occurs when the first read is genuinely waiting.
+6. `AcceptPendingException` occurs when the first accept is genuinely waiting.
+7. `shutdownOutput` signals EOF to the peer while the local channel can still receive a response.
+8. `close` terminates pending reads with an appropriate failure.
+9. Group shutdown prevents opening new channels and cleans up after all channels close.
+10. `ByteBuffer` and callback state are only used after valid completion.
 
-**Test KHÔNG nên ép:**
+**Tests should NOT force assumptions that:**
 
-- Một `write` tạo đúng một `read`.
-- Read 4 bytes luôn trả một lần đúng 4 bytes.
-- Callback luôn chạy trên thread có tên cố định.
-- Connection A luôn hoàn tất trước B.
-- Mọi local port được cấp cùng một con số.
-- Network latency nằm trong một ngưỡng vài ms trên mọi CI.
-- Một `Future.get(timeout)` timeout làm I/O chắc chắn bị cancel.
-- Một lần read không nhận byte nghĩa peer đã đóng.
-- `TCP_NODELAY` làm mọi message đều đến nhanh hơn.
-- Close listener tự đóng các sockets đã accept.
-- Socket có `isOpen` true nghĩa remote peer còn hoạt động thực tế.
+- One `write` creates exactly one `read`.
+- Reading 4 bytes always returns all 4 bytes at once.
+- Callbacks always run on a thread with a fixed name.
+- Connection A always finishes before B.
+- Every assigned local port has the exact same number.
+- Network latency falls within a few ms on every CI runner.
+- A `Future.get(timeout)` timeout definitely cancels the I/O.
+- A read returning 0 bytes means the peer closed.
+- `TCP_NODELAY` makes every message arrive faster.
+- Closing the listener automatically closes accepted sockets.
+- A socket with `isOpen` true means the remote peer is actually alive.
 
-### 19.1. Mã và lệnh QA
+### 19.1. Code and QA Commands
 
-Tất cả **10 class trong bài** có thể lưu thành các file cùng tên class rồi biên dịch bằng JDK 17+:
+All **10 classes in this lesson** can be saved to files matching each class name and compiled with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all AsyncConnectFutureDemo.java
@@ -1159,131 +1159,131 @@ javac -encoding UTF-8 -Xlint:all AsyncClosePendingDemo.java
 javac -encoding UTF-8 -Xlint:all AsyncAcceptPendingDemo.java
 ```
 
-Sau đó chạy `java AsyncConnectFutureDemo` hoặc một class tương ứng. Các ví dụ có output cụ thể đã được kiểm thử với mạng loopback trên JDK; không yêu cầu module/dependency thứ ba.
+Then run `java AsyncConnectFutureDemo` or the corresponding class. Examples with specific output were tested over loopback networking on JDK; no third-party modules/dependencies are required.
 
-**Khi tích hợp vào CI:** đặt deadline hợp lý hơn tùy tải, ưu tiên test protocol semantics thay vì event timing; dọn channels và group dù có exception. Tests phản ánh quyền và network stack của môi trường hiện tại, không chứng minh cùng hành vi tại mọi proxy/load balancer/production network.
+**When integrating into CI:** set generous deadlines depending on load, prefer testing protocol semantics over event timing, and clean up channels and groups even on exceptions. Tests reflect the permissions and network stack of the current environment, not identical behavior across every proxy, load balancer, or production network.
 
-## 20. Các sai lầm điển hình
+## 20. Typical Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| `open()` rồi gọi read/write ngay | Channel còn unconnected | Đợi connect successful completion |
-| Gọi `client.connect` lần nữa khi đã connected | `AlreadyConnectedException` | Dùng connection đang mở hoặc tạo channel mới khi cần |
-| Retry connect failed trên cùng channel | Connect thất bại đóng channel | Tạo channel mới theo backoff policy |
-| Đóng channel khi Future connect còn pending mà nghĩ sẽ thành công | Close ngắt I/O | Lifecycle ownership và handling cancellation |
-| Quên close server-side accepted channel | Rò rỉ socket/file descriptor | Mỗi accepted channel có owner và finally/TWR |
-| Dùng listener để đọc bytes ứng dụng | Listener chỉ accept | Read/write trên channel trả về từ accept |
-| Gọi hai accepts cùng lúc | `AcceptPendingException` | Chờ/re-arm một accept mỗi listener |
-| Gọi hai reads đang chờ | `ReadPendingException` | Một read coordinator per connection |
-| Gọi hai writes đang chờ | `WritePendingException` | Write queue, serialize pending writes |
-| Coi mỗi TCP read là một message | TCP không lưu message boundary | Framing length/delimiter/protocol |
-| Sử dụng `String.length()` làm payload byte length | UTF-8 nhiều bytes/ký tự | Encode trước, đếm bytes |
-| Cấp phát theo length từ peer mà không giới hạn | Memory exhaustion | Kiểm tra quota/max frame |
-| Chỉ gọi `read` một lần rồi parse frame | Short read hợp lệ | Lặp đến đủ frame hoặc EOF |
-| Chỉ gọi `write` một lần rồi coi gửi hết | Short write có thể xảy ra | Lặp theo `ByteBuffer.hasRemaining` |
-| Reuse ByteBuffer khi read/write còn pending | Races/data corruption | Chỉ reuse sau completion |
-| Read trả `0` bị xem là EOF | EOF = `-1` | Phân biệt 0 và -1 |
-| Gọi `shutdownOutput` trước khi writes hoàn tất | Pending write behavior phụ thuộc OS | Đợi writes rồi half-close |
-| Gọi `close` để chỉ báo kết thúc request rồi mong nhận response | Close cả hai chiều | Dùng `shutdownOutput` nếu protocol cần half-close |
-| Coi `isOpen` true là peer còn sống | Trạng thái local không xác minh remote | Heartbeat/protocol/deadline |
-| Dùng `get(timeout)` như deadline thực cho socket I/O | Chỉ giới hạn thời gian chờ Future | Định nghĩa cancel/close/session deadline |
-| Retry sau timed read trên cùng buffer/channel | State có thể bất định sau timeout | Teardown và thiết lập lại connection theo policy |
-| Block lâu trong callback | Có thể chiếm completion threads | Offload business work |
-| Shutdown group trước khi đóng channels | Nhóm chưa terminated, request mới lỗi | Orderly draining/close/shutdown/await |
-| Coi `TCP_NODELAY` là luôn tốt | Phụ thuộc workload/latency | Benchmark |
-| Coi keepalive OS là heartbeat ứng dụng | Không phản ánh đầy đủ business health | App-level ping/idle policy |
-| Truyền dữ liệu nhạy cảm trên raw TCP và nghĩ async đã bảo mật | Không có TLS tự động | Dùng TLS stack đã kiểm thử |
-| Retry request nghiệp vụ không có ID | Có thể tạo duplicate actions | Idempotency key và transaction |
-| Hard-code cổng đang dùng trong unit test | Conflict trên CI | Bind port 0 và dùng `getLocalAddress` |
+| `open()` then immediately read/write | Channel is still unconnected | Wait for connect successful completion |
+| Calling `client.connect` again when connected | `AlreadyConnectedException` | Use open connection or create a new channel when needed |
+| Retrying failed connect on the same channel | Connect failure closes the channel | Create a new channel per backoff policy |
+| Closing channel while connect Future is pending expecting success | Close interrupts I/O | Lifecycle ownership and cancellation handling |
+| Forgetting to close server-side accepted channel | Socket/file descriptor leak | Every accepted channel has an owner and finally/TWR |
+| Using listener to read application bytes | Listener only accepts | Read/write on the channel returned by accept |
+| Calling two accepts simultaneously | `AcceptPendingException` | Wait/re-arm one accept per listener |
+| Having two pending reads | `ReadPendingException` | One read coordinator per connection |
+| Having two pending writes | `WritePendingException` | Write queue, serialize pending writes |
+| Treating each TCP read as a message | TCP does not preserve message boundaries | Length/delimiter/protocol framing |
+| Using `String.length()` as payload byte length | UTF-8 uses multiple bytes per char | Encode first, count bytes |
+| Allocating based on peer-supplied length without limits | Memory exhaustion | Enforce quotas/max frame size |
+| Calling `read` once then parsing frame | Short reads are valid | Loop until full frame or EOF |
+| Calling `write` once assuming all sent | Short writes can occur | Loop on `ByteBuffer.hasRemaining` |
+| Reusing `ByteBuffer` while read/write pending | Races/data corruption | Reuse only after completion |
+| Treating `read` returning `0` as EOF | EOF is `-1` | Distinguish 0 and -1 |
+| Calling `shutdownOutput` before writes finish | Pending write behavior is OS-dependent | Wait for writes then half-close |
+| Calling `close` only to signal end of request expecting response | Closes both directions | Use `shutdownOutput` if protocol requires half-close |
+| Treating `isOpen` true as remote peer alive | Local state does not verify remote | Heartbeat/protocol/deadline |
+| Using `get(timeout)` as actual socket I/O deadline | Only limits Future wait time | Define cancel/close/session deadline |
+| Retrying after timed read on same buffer/channel | State may be indeterminate after timeout | Teardown and re-establish connection per policy |
+| Blocking long inside callbacks | Can starve completion threads | Offload business work |
+| Shutting down group before closing channels | Group not terminated, new requests fail | Orderly drain/close/shutdown/await |
+| Assuming `TCP_NODELAY` is always better | Depends on workload/latency | Benchmark |
+| Treating OS keepalive as application heartbeat | Does not fully reflect business health | App-level ping/idle policy |
+| Sending sensitive data over raw TCP thinking async is secure | No automatic TLS | Use a tested TLS stack |
+| Retrying business requests without an ID | Can cause duplicate actions | Idempotency keys and transactions |
+| Hardcoding used ports in unit tests | Conflicts on CI | Bind port 0 and use `getLocalAddress` |
 
-## 21. Checklist code review cho kết nối bất đồng bộ
+## 21. Code Review Checklist for Asynchronous Connections
 
-1. Tại sao chọn `AsynchronousSocketChannel` thay vì `SocketChannel`/framework mạng sẵn có?
-2. Client `open` và server `accept` có chủ sở hữu và trách nhiệm `close` riêng không?
-3. Có đợi successful connect trước khi read/write?
-4. Có xử lý `getRemoteAddress()==null` và `NotYetConnectedException` không?
-5. Có xử lý connect failure bằng channel mới thay vì reuse object cũ?
-6. Có dùng `Future` hoặc `CompletionHandler` rõ ràng cho mỗi operation?
-7. Có xử lý cả callback `completed` và `failed` không?
-8. Có chặn hai pending reads và hai pending writes trên mỗi connection không?
-9. Listener chỉ có một accept đang chờ, và accept được re-arm khi phù hợp không?
-10. Có framing và max frame size/bytes không?
-11. Có xử lý partial read/write và EOF `-1` đúng không?
-12. Có quản lý ByteBuffer ownership cho từng pending operation không?
-13. Có phân biệt UTF-8 bytes với `String.length()` không?
-14. Có một write queue per connection khi nhiều threads muốn gửi không?
-15. Có backpressure và giới hạn active connections/queues/buffers không?
-16. Có phân biệt half-close với full close theo giao thức không?
-17. Có đợi pending writes trước `shutdownOutput` không?
-18. Có state machine xử lý requests khi close/timeout/cancel?
-19. Có retry bounded và idempotency cho actions không chắc đã được peer xử lý?
-20. Có timeout cho connect/read/write/handshake/idle phù hợp không?
-21. Có hiểu `Future.get(timeout)` khác timed I/O callback overload không?
-22. Có tránh reuse channel/buffer khi operation timeout để lại state bất định không?
-23. Có phân loại `ExecutionException.getCause()` và `handler.failed` không?
-24. Có đóng accepted channels riêng, không chỉ listener không?
-25. Nếu dùng `AsynchronousChannelGroup` riêng, có shutdown đúng thứ tự không?
-26. Có tránh CPU-heavy/DB blocking trong completion handlers không?
-27. Có chọn socket options theo profile và `supportedOptions()` không?
-28. Có TLS/authentication/authorization và size quotas không?
-29. Có chống slow clients, malformed frames và resource exhaustion không?
-30. Có metrics và tests bảo đảm logic, không phụ thuộc timing không?
-31. Có dùng loopback test/port 0 và không mở public port ngoài ý muốn không?
-32. Có xử lý lỗi hệ điều hành/network policy thay vì tự quy là lỗi Java không?
+1. Why choose `AsynchronousSocketChannel` over `SocketChannel`/an existing network framework?
+2. Do client `open` and server `accept` have separate owners and `close` responsibilities?
+3. Does code wait for successful connect before reading/writing?
+4. Are `getRemoteAddress()==null` and `NotYetConnectedException` handled?
+5. Are connect failures handled with a new channel instead of reusing the old object?
+6. Is `Future` or `CompletionHandler` used clearly for each operation?
+7. Are both `completed` and `failed` callbacks handled when using handlers?
+8. Are two pending reads and two pending writes prevented on each connection?
+9. Does the listener have only one pending accept, re-armed only when appropriate?
+10. Are framing and max frame size/bytes enforced?
+11. Are partial reads/writes and EOF `-1` handled properly?
+12. Is `ByteBuffer` ownership managed for each pending operation?
+13. Are UTF-8 byte lengths distinguished from `String.length()`?
+14. Is there a per-connection write queue when multiple threads need to send?
+15. Are backpressure and limits on active connections/queues/buffers in place?
+16. Are half-close and full close distinguished according to the protocol?
+17. Does code wait for pending writes before `shutdownOutput`?
+18. Is there a state machine handling requests on close/timeout/cancel?
+19. Are bounded retries and idempotency in place for actions that might already have been processed by the peer?
+20. Are appropriate timeouts set for connect/read/write/handshake/idle?
+21. Is `Future.get(timeout)` distinguished from the timed I/O callback overload?
+22. Does code avoid reusing channel/buffer when an operation timeout leaves indeterminate state?
+23. Are `ExecutionException.getCause()` and `handler.failed` properly classified?
+24. Are accepted channels closed individually rather than only the listener?
+25. If using a custom `AsynchronousChannelGroup`, is it shut down in the right order?
+26. Are CPU-heavy/DB blocking tasks kept out of completion handlers?
+27. Are socket options selected based on profile and `supportedOptions()`?
+28. Are TLS/authentication/authorization and size quotas implemented?
+29. Are slow clients, malformed frames, and resource exhaustion mitigated?
+30. Are metrics and tests verifying logic without depending on timing?
+31. Are loopback/port 0 used for tests without opening unintended public ports?
+32. Are OS/network policy errors handled instead of blindly blamed on Java bugs?
 
-## 22. Bài tập
+## 22. Exercises
 
-**Bài 1 — Vòng đời cơ bản.** Chạy `AsyncConnectFutureDemo`. Liệt kê từng bước tạo listener, bắt đầu accept, khởi tạo connect, nhận Future, trao đổi hai thông điệp và đóng cả ba channels.
+**Exercise 1 — Basic Lifecycle.** Run `AsyncConnectFutureDemo`. List every step: creating the listener, starting accept, initiating connect, obtaining the Future, exchanging two messages, and closing all three channels.
 
-**Bài 2 — Callback.** Chạy `AsyncConnectCallbackDemo`. Thay attachment `String` bằng record chứa `requestId`, `startNanos`; chuyển failure sang một CompletableFuture và ghi correlation ID.
+**Exercise 2 — Callback.** Run `AsyncConnectCallbackDemo`. Replace the `String` attachment with a record containing `requestId` and `startNanos`; pass failures to a `CompletableFuture` and log the correlation ID.
 
-**Bài 3 — Framing.** Chạy `AsyncTcpFramingDemo` với nội dung dài hơn 4 KiB bằng cách tăng max frame được phép trong môi trường thử. Giải thích vì sao một `read` không đại diện trọn một message.
+**Exercise 3 — Framing.** Run `AsyncTcpFramingDemo` with content longer than 4 KiB by raising the maximum allowed frame size in the test environment. Explain why a single `read` does not represent a whole message.
 
-**Bài 4 — UTF-8.** Dùng payload có ký tự tiếng Việt và emoji, phân biệt UTF-16 `String.length()` với `text.getBytes(UTF_8).length`. Thiết kế decode qua nhiều chunks mà không làm hỏng ký tự.
+**Exercise 4 — UTF-8.** Use a payload containing Vietnamese characters and emojis, distinguishing UTF-16 `String.length()` from `text.getBytes(UTF_8).length`. Design decoding across multiple chunks without corrupting characters.
 
-**Bài 5 — Full-duplex.** Từ `AsyncConnectFutureDemo`, khởi tạo read và write khác phía trong cùng một khoảng, vẫn đảm bảo mỗi channel chỉ có một pending read và một pending write.
+**Exercise 5 — Full-Duplex.** Starting from `AsyncConnectFutureDemo`, initiate opposite-direction read and write during the same window while still ensuring each channel has at most one pending read and one pending write.
 
-**Bài 6 — Read pending.** Chạy `AsyncPendingReadDemo`. Thử thêm một outbound write trong khi client read đang pending; vì sao write không bị cùng loại `ReadPendingException`?
+**Exercise 6 — Pending Read.** Run `AsyncPendingReadDemo`. Try adding an outbound write while the client read is pending; why doesn't the write trigger the same `ReadPendingException`?
 
-**Bài 7 — Accept loop.** Chạy `AsyncAcceptPendingDemo`. Chuyển sang callback accept re-arm trong handler hoàn tất; giới hạn tối đa số active connections.
+**Exercise 7 — Accept Loop.** Run `AsyncAcceptPendingDemo`. Convert it to a callback that re-arms accept inside the completion handler; cap the maximum number of active connections.
 
-**Bài 8 — Open vs connected.** Chạy `AsyncUnconnectedDemo`. Thêm kiểm tra `getLocalAddress` sau `bind` và giải thích vì sao local bind vẫn chưa tạo remote connection.
+**Exercise 8 — Open vs. Connected.** Run `AsyncUnconnectedDemo`. Add a `getLocalAddress` check after `bind` and explain why local binding still does not establish a remote connection.
 
-**Bài 9 — Half-close.** Chạy `AsyncHalfCloseDemo`. Thay protocol request-to-EOF bằng length-prefixed request/response, rồi so sánh khi nào cần half-close.
+**Exercise 9 — Half-Close.** Run `AsyncHalfCloseDemo`. Replace the request-to-EOF protocol with length-prefixed request/response, then compare when half-close is needed.
 
-**Bài 10 — Close pending.** Chạy `AsyncClosePendingDemo`. Giải thích vì sao `ExecutionException.getCause()` quan trọng và tại sao không được đọc ByteBuffer trước khi operation terminal.
+**Exercise 10 — Close Pending.** Run `AsyncClosePendingDemo`. Explain why `ExecutionException.getCause()` matters and why you must not read the `ByteBuffer` before the operation reaches a terminal state.
 
-**Bài 11 — Group lifecycle.** Chạy `AsyncChannelGroupDemo`. Thử có hai accepted channels đồng thời, shutdown listener, đợi active sessions xong rồi mới shutdown group; ghi log trạng thái.
+**Exercise 11 — Group Lifecycle.** Run `AsyncChannelGroupDemo`. Try having two concurrent accepted channels, shut down the listener, wait for active sessions to finish, and only then shut down the group; log the state transitions.
 
-**Bài 12 — Socket options.** Chạy `AsyncSocketOptionsDemo`. Kiểm tra `SO_KEEPALIVE` và `TCP_NODELAY` bằng `supportedOptions/getOption` rồi lý giải vì sao app heartbeat vẫn cần thiết.
+**Exercise 12 — Socket Options.** Run `AsyncSocketOptionsDemo`. Check `SO_KEEPALIVE` and `TCP_NODELAY` with `supportedOptions/getOption`, then explain why an application heartbeat is still necessary.
 
-**Bài 13 — Timeout policy.** Mô phỏng `Future.get(timeout)` hết hạn với test double; phân biệt nó với `InterruptedByTimeoutException` từ operation có timeout. Thiết kế teardown mà không làm reuse buffer sớm.
+**Exercise 13 — Timeout Policy.** Simulate `Future.get(timeout)` expiration using a test double; distinguish it from `InterruptedByTimeoutException` from a timed operation. Design teardown without prematurely reusing buffers.
 
-**Bài 14 — Slow receiver.** Thiết kế một per-connection write queue tối đa 128 KiB, xử lý duplicate requests, backpressure và đóng kết nối khi quota bị vượt.
+**Exercise 14 — Slow Receiver.** Design a per-connection write queue capped at 128 KiB, handling duplicate requests, backpressure, and closing the connection when the quota is exceeded.
 
-**Bài 15 — Security.** Thiết kế phiên TCP công khai có TLS, authentication, max frame, idle timeout, rate limiting và monitoring. Giải thích raw `AsynchronousSocketChannel` không tự cung cấp các lớp này.
+**Exercise 15 — Security.** Design a public TCP session with TLS, authentication, max frame size, idle timeout, rate limiting, and monitoring. Explain why raw `AsynchronousSocketChannel` does not provide these layers automatically.
 
-**Bài 16 — Chọn abstraction.** So sánh raw NIO.2 async socket với `SocketChannel`/framework mạng có event loop để tạo HTTP service. Phân tích complexity, testability, TLS, resource ownership và throughput thực tế thay vì chỉ dựa tên async.
+**Exercise 16 — Choosing an Abstraction.** Compare raw NIO.2 async sockets with `SocketChannel`/an event-loop networking framework for building an HTTP service. Analyze complexity, testability, TLS, resource ownership, and actual throughput rather than relying solely on the "async" label.
 
-## 23. Kết luận
+## 23. Conclusion
 
-- **`AsynchronousSocketChannel` cung cấp kết nối TCP với completion-based connect/read/write**, nhận kết quả bằng `Future` hoặc `CompletionHandler`; Java 17+ vẫn hỗ trợ API này.
-- **Mở ≠ kết nối.** `open()` tạo unconnected channel; chỉ sau connect successful completion mới đọc/ghi hợp lệ. Connect thất bại đóng channel.
-- **`AsynchronousServerSocketChannel` accept** tạo một server-side socket channel riêng. Listener chỉ có một pending accept; mỗi connected channel chỉ có tối đa một pending read và một pending write nhưng cho phép hai hướng đó hoạt động đồng thời.
-- **TCP là byte stream**. Phải xử lý short read/write, EOF `-1`, length-prefix/delimiter và ByteBuffer ownership; không giả định mỗi write = một read.
-- **Half-close khác close.** `shutdownOutput` giúp bên kia quan sát EOF mà phía local vẫn có thể đọc response, còn `close` đóng connection và có thể làm pending I/O thất bại.
-- **`AsynchronousChannelGroup` có vòng đời riêng**; quản lý ownership, callbacks, shutdown và waiting correctly.
-- **Future timeout khác I/O operation timeout**. Một lần timeout có thể để channel/buffer ở trạng thái không thể tiếp tục an toàn; không retry mù.
-- **API không tự cung cấp TLS, authentication, application framing, retries hoặc exactly-once**. Những cơ chế đó do protocol, business logic và hạ tầng mạng đảm nhiệm.
-- **Đo hiệu năng, kiểm thử loopback/OS thật và giới hạn tài nguyên** thay vì kết luận “asynchronous luôn nhanh hơn”.
+- **`AsynchronousSocketChannel` provides TCP connections with completion-based connect/read/write**, receiving results via `Future` or `CompletionHandler`; Java 17+ continues to support this API.
+- **Open ≠ connected.** `open()` creates an unconnected channel; reading/writing is valid only after connect completes successfully. Connect failure closes the channel.
+- **`AsynchronousServerSocketChannel` accept** creates a separate server-side socket channel. A listener has at most one pending accept; each connected channel has at most one pending read and one pending write, while allowing both directions to operate simultaneously.
+- **TCP is a byte stream.** You must handle short reads/writes, EOF `-1`, length-prefix/delimiter framing, and `ByteBuffer` ownership; never assume one write = one read.
+- **Half-close differs from close.** `shutdownOutput` lets the peer observe EOF while the local side can still read responses, whereas `close` tears down the connection and can cause pending I/O to fail.
+- **`AsynchronousChannelGroup` has its own lifecycle**; manage ownership, callbacks, shutdown, and waiting properly.
+- **Future timeout differs from I/O operation timeout.** A timeout can leave the channel/buffer in a state unsafe to continue using; never retry blindly.
+- **The API does not automatically provide TLS, authentication, application framing, retries, or exactly-once delivery.** Those mechanisms belong to your protocol, business logic, and network infrastructure.
+- **Measure performance, test on loopback/real OS, and bound resources** instead of assuming "asynchronous is always faster."
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [AsynchronousSocketChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): open, connect, read/write, close, shutdownInput/Output, socket options, timeout và pending operations.
-- [AsynchronousServerSocketChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): bind, accept, AcceptPendingException và lifecycle listener.
-- [AsynchronousChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): Future/callback, cancellation và AsynchronousCloseException.
-- [AsynchronousChannelGroup — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group-owned threads, shutdown, shutdownNow và awaitTermination.
-- [CompletionHandler — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed, attachment và yêu cầu không chặn callback quá lâu.
-- [ByteBuffer — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html): position/limit, flip/clear, quản lý binary framing.
-- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): get, timeout và cancellation.
-- [StandardSocketOptions — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/StandardSocketOptions.html): TCP_NODELAY, SO_KEEPALIVE và options.
+- [AsynchronousSocketChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): open, connect, read/write, close, shutdownInput/Output, socket options, timeouts, and pending operations.
+- [AsynchronousServerSocketChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): bind, accept, AcceptPendingException, and listener lifecycle.
+- [AsynchronousChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): Future/callback, cancellation, and AsynchronousCloseException.
+- [AsynchronousChannelGroup — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group-owned threads, shutdown, shutdownNow, and awaitTermination.
+- [CompletionHandler — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed, attachment, and the requirement not to block callbacks for long.
+- [ByteBuffer — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html): position/limit, flip/clear, binary framing management.
+- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, and cancellation.
+- [StandardSocketOptions — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/StandardSocketOptions.html): TCP_NODELAY, SO_KEEPALIVE, and options.

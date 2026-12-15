@@ -1,127 +1,127 @@
-# So sánh G1 với Generational ZGC trên workload đại diện
+# Comparing G1 and Generational ZGC on Representative Workloads
 
-G1 và Generational ZGC đều là garbage collector có khả năng thu gom theo thế hệ trong HotSpot, nhưng hướng tối ưu khác nhau. G1 thường phù hợp với ứng dụng cần cân bằng throughput, độ trễ và mức sử dụng bộ nhớ. Generational ZGC hướng tới độ trễ pause rất thấp, đặc biệt hữu ích với workload có heap lớn, tốc độ cấp phát cao và yêu cầu p99 latency nghiêm ngặt.
+G1 and Generational ZGC are both garbage collectors capable of generational collection in HotSpot, yet their optimization priorities differ. G1 typically suits applications needing a balance between throughput, latency, and memory usage. Generational ZGC targets very low pause times, especially useful for workloads with large heaps, high allocation rates, and strict p99 latency requirements.
 
-Không có collector tốt nhất cho mọi ứng dụng. Lựa chọn nên dựa trên đặc điểm workload và số liệu đo trong môi trường gần production: throughput, p95/p99 latency, thời gian pause, CPU dành cho GC, allocation stall và mức sử dụng bộ nhớ. Việc chỉ nhìn vào một lần GC hoặc một con số pause nhỏ không đủ để kết luận.
+There is no single best collector for every application. The choice should be based on workload characteristics and metrics measured in a near-production environment: throughput, p95/p99 latency, pause duration, CPU spent on GC, allocation stalls, and memory usage. Looking at a single GC event or one small pause figure is not enough to draw a conclusion.
 
-## 1. Vai trò của G1 và Generational ZGC
+## 1. Roles of G1 and Generational ZGC
 
-**G1 (Garbage-First)** chia heap thành các region có kích thước tương đối đồng nhất. Collector thu gom các vùng young thường xuyên và có thể thu gom thêm các region old trong mixed collection. G1 thực hiện nhiều công việc đồng thời với ứng dụng, nhưng các pha evacuation vẫn có stop-the-world pause. Nó hướng tới sự cân bằng giữa throughput và mục tiêu thời gian pause.
+**G1 (Garbage-First)** divides the heap into relatively uniform-sized regions. The collector collects young regions frequently and can additionally collect old regions during mixed collections. G1 performs many tasks concurrently with the application, yet evacuation phases still incur stop-the-world pauses. It aims for a balance between throughput and pause-time targets.
 
-**Generational ZGC** là chế độ generational của ZGC, được đưa vào Java 21. Nó chia object thành young và old generation, tận dụng thực tế rằng nhiều object thường chết sớm. ZGC thực hiện phần lớn công việc thu gom đồng thời với ứng dụng và được thiết kế để giữ pause rất ngắn, kể cả khi heap lớn. Đổi lại, collector cần CPU và tài nguyên để chạy công việc concurrent; ứng dụng cũng cần đủ headroom trong heap để cấp phát trong khi GC đang xử lý.
+**Generational ZGC** is the generational mode of ZGC, introduced in Java 21. It divides objects into young and old generations, leveraging the fact that many objects die early. ZGC performs most collection work concurrently with the application and is designed to keep pauses very short, even with large heaps. In return, the collector needs CPU and resources to run concurrent work; the application also needs enough heap headroom to allocate while GC is processing.
 
-Hai collector đều có cơ chế thu gom theo thế hệ. Điểm khác biệt chính là chiến lược quản lý heap, mức độ công việc concurrent, đặc tính pause và chi phí CPU/memory của từng workload.
+Both collectors perform generational collection. The main differences lie in heap management strategy, degree of concurrent work, pause characteristics, and CPU/memory cost for each workload.
 
-## 2. So sánh tổng quan
+## 2. High-Level Comparison
 
-| Tiêu chí | G1 | Generational ZGC |
+| Criterion | G1 | Generational ZGC |
 |---|---|---|
-| Mục tiêu chính | Cân bằng throughput và pause time | Giữ pause time rất thấp |
-| Tổ chức heap | Heap chia thành các region; thu gom young và mixed | Heap được quản lý theo young và old generation với cơ chế của ZGC |
-| Công việc GC | Kết hợp stop-the-world và concurrent phases | Phần lớn công việc GC diễn ra concurrent |
-| Pause | Có thể dài hơn khi heap/collection pressure tăng; có thể điều chỉnh mục tiêu pause | Thường rất ngắn và ít phụ thuộc vào dung lượng heap hơn |
-| CPU dành cho GC | Thay đổi theo allocation rate, live set và pause goal | Có thể cần thêm CPU cho concurrent work và barriers |
-| Throughput | Thường là lựa chọn cân bằng, có thể đạt throughput tốt | Có thể thấp hơn trong một số workload do chi phí concurrent, nhưng phải đo thực tế |
-| Heap lớn | Có thể hoạt động tốt, nhưng pause có thể tăng theo áp lực thu gom | Là lựa chọn đáng cân nhắc khi cần heap lớn và pause thấp |
-| Tính phù hợp | Web service, ứng dụng tổng hợp, batch có mức dung sai pause vừa phải | Service nhạy latency, heap lớn, allocation cao và nhiều request đồng thời |
+| Primary goal | Balance throughput and pause time | Keep pause times very low |
+| Heap organization | Heap divided into regions; young and mixed collections | Heap managed by young and old generations using ZGC mechanisms |
+| GC work | Combines stop-the-world and concurrent phases | Most GC work runs concurrently |
+| Pauses | Can grow longer as heap/collection pressure increases; pause target can be tuned | Typically very short and less dependent on heap size |
+| CPU spent on GC | Varies with allocation rate, live set, and pause goal | May require additional CPU for concurrent work and barriers |
+| Throughput | Often a balanced choice, capable of good throughput | May be lower in some workloads due to concurrent overhead, though must be measured |
+| Large heaps | Can work well, though pauses may increase with collection pressure | Worth considering when large heaps and low pauses are needed |
+| Suitability | Web services, general-purpose apps, batch jobs with moderate pause tolerance | Latency-sensitive services, large heaps, high allocation, high concurrency |
 
-Bảng này mô tả xu hướng thiết kế, không phải cam kết hiệu năng. Kết quả thực tế phụ thuộc JDK build, phần cứng, số core, dung lượng heap, live set, allocation rate, object lifetime và cấu hình ứng dụng.
+This table describes design tendencies, not performance guarantees. Actual outcomes depend on JDK build, hardware, core count, heap size, live set, allocation rate, object lifetime, and application configuration.
 
-## 3. Cách G1 xử lý workload
+## 3. How G1 Processes Workloads
 
-G1 chia heap thành các region và phân loại region theo trạng thái sử dụng. Trong chu kỳ hoạt động điển hình:
+G1 splits the heap into regions and classifies them by usage state. In a typical cycle:
 
-1. G1 thực hiện young collection để thu gom các region chứa object mới.
-2. Collector đánh dấu các object còn sống trong old generation qua các pha concurrent marking.
-3. Sau khi đánh dấu, G1 có thể chọn các old region có nhiều dung lượng có thể thu hồi để đưa vào mixed collection.
-4. Các region được chọn sẽ được evacuation trong các pha stop-the-world.
+1. G1 runs young collections to collect regions containing newly created objects.
+2. The collector marks live objects in the old generation via concurrent marking phases.
+3. After marking, G1 can select old regions with high reclaimable space to include in mixed collections.
+4. Selected regions are evacuated during stop-the-world phases.
 
-G1 cố gắng chọn tập region sao cho lượng bộ nhớ thu hồi có lợi so với chi phí pause. Tham số `-XX:MaxGCPauseMillis` đặt mục tiêu pause cho G1; đây là mục tiêu để collector điều chỉnh hành vi, không phải giới hạn thời gian cứng được bảo đảm.
+G1 tries to select a set of regions where reclaimed memory is worthwhile relative to pause cost. The `-XX:MaxGCPauseMillis` parameter sets a pause target for G1; this is a goal for the collector to tune its behavior against, not a hard time limit guarantee.
 
-G1 thường là điểm bắt đầu hợp lý khi:
+G1 is usually a sensible starting point when:
 
-- Ứng dụng cần throughput tốt và pause ở mức chấp nhận được.
-- Heap ở quy mô vừa hoặc lớn nhưng không có yêu cầu latency cực thấp.
-- Workload có sự pha trộn giữa request ngắn, xử lý nền và object sống lâu.
-- Hệ thống muốn dùng collector mặc định của HotSpot server configuration trước khi có bằng chứng cần đổi.
+- The application needs good throughput and acceptable pause times.
+- Heap is medium or large without ultra-low latency requirements.
+- The workload mixes short requests, background processing, and long-lived objects.
+- The system wants to use HotSpot's default server collector before having evidence requiring a switch.
 
-Ví dụ, một dịch vụ nội bộ xử lý báo cáo, truy vấn và cập nhật dữ liệu với SLA tính bằng hàng trăm millisecond có thể phù hợp với G1 nếu pause GC không chiếm phần đáng kể trong latency.
+For example, an internal service handling reports, queries, and data updates with SLAs measured in hundreds of milliseconds may fit G1 well if GC pauses are not a significant share of latency.
 
-## 4. Cách Generational ZGC xử lý workload
+## 4. How Generational ZGC Processes Workloads
 
-Generational ZGC phân chia object thành young và old generation. Object mới được cấp phát trong young generation; object sống qua nhiều chu kỳ có thể được giữ lại và trở thành object thuộc old generation. Nhờ phân biệt tuổi thọ object, collector có thể thu gom object ngắn hạn thường xuyên mà không phải xử lý toàn bộ heap theo cùng một cách.
+Generational ZGC separates objects into young and old generations. New objects are allocated in the young generation; objects surviving multiple cycles can be retained and become old-generation objects. By distinguishing object lifetimes, the collector can collect short-lived objects frequently without treating the entire heap uniformly.
 
-ZGC sử dụng các cơ chế như colored pointers và load barriers để theo dõi, cập nhật tham chiếu trong khi phần lớn công việc thu gom diễn ra đồng thời với ứng dụng. Một số pha ngắn vẫn cần dừng application thread, nên không nên diễn giải “concurrent” thành “không có pause”.
+ZGC uses mechanisms such as colored pointers and load barriers to track and update references while most collection work runs concurrently with the application. Certain brief phases still need to stop application threads, so "concurrent" should not be interpreted as "zero pauses."
 
-Generational ZGC đáng cân nhắc khi:
+Generational ZGC is worth considering when:
 
-- Ứng dụng có heap lớn và live set đáng kể.
-- Tốc độ tạo object cao, đặc biệt có nhiều object ngắn hạn.
-- Pause GC gây ảnh hưởng rõ tới p99/p999 latency.
-- Hệ thống có đủ CPU và memory headroom để GC làm việc đồng thời.
-- Độ trễ ổn định quan trọng hơn việc tối đa hóa throughput trên từng core.
+- The application has a large heap and substantial live set.
+- Object creation rate is high, especially with many short-lived objects.
+- GC pauses noticeably impact p99/p999 latency.
+- The system has enough CPU and memory headroom for GC to work concurrently.
+- Predictable latency matters more than maximizing throughput per core.
 
-Ví dụ, một API gateway hoặc hệ thống giao dịch cần duy trì latency thấp khi có nhiều request đồng thời có thể thử Generational ZGC, nhất là khi profiling cho thấy các pause của G1 là một phần đáng kể của tail latency.
+For example, an API gateway or trading system needing low latency under high request concurrency can test Generational ZGC, especially when profiling shows G1 pauses account for a notable slice of tail latency.
 
-## 5. Workload A: API service nhạy với p99 latency
+## 5. Workload A: API Service Sensitive to p99 Latency
 
-Giả sử một API service nhận nhiều request đồng thời, mỗi request tạo nhiều object tạm như DTO, JSON buffer và kết quả chuyển đổi. SLA yêu cầu p99 ổn định; một pause GC dài có thể làm nhiều request cùng bị trễ.
+Suppose an API service handles many concurrent requests, each creating many temporary objects like DTOs, JSON buffers, and transformation results. The SLA requires stable p99; a long GC pause can delay many requests simultaneously.
 
-Với workload này, nên thử cả hai collector dưới cùng tải:
+For this workload, test both collectors under identical load:
 
-- G1 có thể cung cấp throughput tốt, nhưng các pause evacuation có thể xuất hiện trong tail latency.
-- Generational ZGC có thể giảm tác động của pause GC lên p99 nhờ phần lớn công việc diễn ra concurrent.
-- Nếu CPU đã gần bão hòa, chi phí concurrent GC của ZGC có thể làm giảm năng lực xử lý request.
-- Nếu live set chiếm gần hết heap, ZGC cũng có thể thiếu headroom để cấp phát trong khi thu gom.
+- G1 may deliver good throughput, yet evacuation pauses may appear in tail latency.
+- Generational ZGC can reduce GC pause impact on p99 because most work runs concurrently.
+- If CPU is already near saturation, ZGC's concurrent GC cost may reduce request-handling capacity.
+- If the live set occupies nearly the entire heap, ZGC may also lack headroom to allocate during collection.
 
-Không nên kết luận rằng Generational ZGC luôn làm p99 thấp hơn. Cần kiểm tra p99 cùng throughput: một collector có p99 thấp hơn nhưng làm throughput giảm mạnh có thể không phù hợp với mục tiêu vận hành.
+Do not assume Generational ZGC always yields lower p99. Check p99 alongside throughput: a collector with lower p99 that sharply reduces throughput may not fit operational goals.
 
-## 6. Workload B: batch ưu tiên throughput
+## 6. Workload B: Throughput-Prioritized Batch Job
 
-Một batch job xử lý hàng triệu bản ghi, có thể chấp nhận pause dài hơn miễn là tổng thời gian hoàn thành tốt. Công việc thường chạy theo đợt, CPU được sử dụng liên tục và latency của từng thao tác không phải chỉ tiêu chính.
+A batch job processing millions of records can tolerate longer pauses as long as total completion time is good. Work typically runs in batches, CPU is utilized continuously, and per-operation latency is not the primary metric.
 
-G1 có thể là lựa chọn tốt nếu:
+G1 can be a good choice if:
 
-- Throughput tổng thể cao.
-- Pause không làm vượt deadline batch.
-- CPU overhead của GC ở mức hợp lý.
-- Heap và allocation rate không tạo ra những chu kỳ mixed collection quá tốn kém.
+- Overall throughput is high.
+- Pauses do not cause batch deadline misses.
+- GC CPU overhead is reasonable.
+- Heap and allocation rate do not trigger overly expensive mixed collection cycles.
 
-Generational ZGC vẫn có thể chạy workload này, nhưng công việc concurrent và load barriers có thể tiêu tốn CPU mà không đem lại lợi ích rõ ràng nếu pause không phải vấn đề. Trên máy có ít core, phần CPU dành cho GC có thể cạnh tranh trực tiếp với batch computation.
+Generational ZGC can still run this workload, yet concurrent work and load barriers may consume CPU without clear benefit if pauses are not an issue. On machines with few cores, CPU spent on GC can compete directly with batch computation.
 
-Với batch, nên so sánh tổng thời gian hoàn thành, records/second, CPU time và GC CPU. Không nên chỉ so sánh pause dài nhất.
+For batch workloads, compare total completion time, records/second, CPU time, and GC CPU. Do not compare longest pause alone.
 
-## 7. Workload C: heap lớn và object sống lâu
+## 7. Workload C: Large Heap and Long-Lived Objects
 
-Một hệ thống phân tích hoặc cache có thể giữ nhiều object sống lâu trong heap, đồng thời liên tục tạo object tạm trong quá trình truy vấn. Khi heap lớn, thời gian xử lý các pha GC và ảnh hưởng của pause trở thành yếu tố cần đo.
+An analytics system or cache may hold many long-lived objects in the heap while continuously creating temporary objects during queries. With large heaps, GC phase processing times and pause impact become metrics to measure.
 
-Generational ZGC có thể phù hợp nếu yêu cầu pause thấp và hệ thống có đủ tài nguyên cho concurrent collection. G1 vẫn là lựa chọn hợp lệ nếu throughput tốt và pause thực tế nằm trong SLA.
+Generational ZGC can fit if low pauses are required and the system has enough resources for concurrent collection. G1 remains a valid choice if throughput is good and actual pauses stay within SLA.
 
-Cần phân biệt heap capacity với live set:
+Distinguish heap capacity from live set:
 
-- **Heap capacity** là dung lượng heap JVM có thể sử dụng.
-- **Live set** là phần object còn được tham chiếu và cần giữ lại.
-- **Allocation rate** là tốc độ ứng dụng tạo object mới.
-- **Headroom** là phần dung lượng còn lại để ứng dụng tiếp tục cấp phát trong khi GC đang thu gom.
+- **Heap capacity** is the heap size the JVM can use.
+- **Live set** is the portion of objects still referenced and needing retention.
+- **Allocation rate** is the speed at which the application creates new objects.
+- **Headroom** is the remaining capacity for the application to continue allocating while GC is collecting.
 
-Một collector không thể giải quyết việc live set gần bằng heap capacity. Nếu dữ liệu sống chiếm gần toàn bộ heap, cần xem lại heap sizing, cache retention, object graph và giới hạn bộ nhớ trước khi đổi collector.
+No collector can solve a live set nearly equal to heap capacity. If live data fills almost the entire heap, review heap sizing, cache retention, object graphs, and memory limits before switching collectors.
 
-## 8. Workload D: ứng dụng nhỏ hoặc giới hạn CPU
+## 8. Workload D: Small Application or CPU-Constrained Environment
 
-Trong container nhỏ, ứng dụng có ít CPU quota và heap không lớn. Generational ZGC có thể không mang lại lợi ích đủ lớn để bù cho chi phí concurrent work.
+In small containers, an application has a modest CPU quota and a modest heap. Generational ZGC may not bring enough benefit to offset the cost of concurrent work.
 
-G1 thường là điểm bắt đầu phù hợp khi:
+G1 is usually an appropriate starting point when:
 
-- Pause hiện tại đã nằm trong SLA.
-- CPU quota thấp và ứng dụng cần dành phần lớn CPU cho business logic.
-- Heap nhỏ hoặc vừa.
-- Không có dấu hiệu rõ ràng rằng GC pause là nguyên nhân gây tail latency.
+- Current pauses are already within SLA.
+- CPU quota is low and the application needs most CPU for business logic.
+- Heap is small or medium.
+- There is no clear sign that GC pauses cause tail latency.
 
-Tuy nhiên, đây không phải quy tắc tuyệt đối. Nếu workload nhỏ nhưng có yêu cầu latency rất nghiêm ngặt, vẫn có thể benchmark Generational ZGC. Quyết định cần dựa trên CPU throttling, throughput và latency thực tế trong container.
+However, this is not an absolute rule. If a small workload has very strict latency requirements, Generational ZGC can still be benchmarked. The decision should rely on actual CPU throttling, throughput, and latency in the container.
 
-## 9. Cấu hình chạy thử trên Java 21
+## 9. Test Run Configurations on Java 21
 
-Để so sánh công bằng, chạy cùng ứng dụng và cùng bộ dữ liệu với mỗi collector trong một lần chạy riêng.
+For a fair comparison, run the same application and dataset with each collector in a separate run.
 
 G1:
 
@@ -132,7 +132,7 @@ java -XX:+UseG1GC \
   -jar application.jar
 ```
 
-Generational ZGC trên Java 21:
+Generational ZGC on Java 21:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational \
@@ -141,100 +141,100 @@ java -XX:+UseZGC -XX:+ZGenerational \
   -jar application.jar
 ```
 
-Trong Java 21, Generational ZGC được bật tường minh bằng `-XX:+ZGenerational` cùng `-XX:+UseZGC`. Từ JDK 23, generational trở thành chế độ mặc định của ZGC và chế độ non-generational bị deprecated; từ JDK 24, chế độ non-generational đã bị loại bỏ. Khi triển khai trên JDK mới hơn, hãy kiểm tra tài liệu của đúng phiên bản runtime thay vì sao chép nguyên cấu hình Java 21.
+In Java 21, Generational ZGC is explicitly enabled via `-XX:+ZGenerational` along with `-XX:+UseZGC`. Starting in JDK 23, generational becomes ZGC's default mode and non-generational mode is deprecated; starting in JDK 24, non-generational mode has been removed. When deploying on newer JDKs, check documentation for the exact runtime version instead of copying the Java 21 configuration verbatim.
 
-Các tham số `-Xms` và `-Xmx` trong ví dụ chỉ để minh họa cùng một heap size khi benchmark. Chúng cần được điều chỉnh theo memory limit của container, live set và headroom thực tế. Không nên ép cả hai collector dùng một heap size không đủ để chạy ổn định chỉ nhằm tạo ra một phép so sánh có vẻ ngang bằng.
+The `-Xms` and `-Xmx` parameters in the examples only illustrate using the same heap size during benchmarking. They must be tuned for container memory limits, live set, and actual headroom. Do not force both collectors onto a heap size too small to run stably merely to create an apparently equal comparison.
 
-## 10. Thiết kế benchmark công bằng
+## 10. Designing a Fair Benchmark
 
-Một benchmark có ý nghĩa cần kiểm soát các biến số ngoài collector:
+A meaningful benchmark must control variables outside the collector:
 
-1. Dùng cùng JDK vendor và build, cùng cấu hình CPU/memory và cùng container limit.
-2. Dùng cùng phiên bản ứng dụng, dữ liệu đầu vào, số client và phân bố request.
-3. Giữ cùng heap size ban đầu và tối đa trong lần so sánh đầu tiên.
-4. Chạy warm-up đủ lâu để JIT và ứng dụng đạt trạng thái ổn định.
-5. Đo nhiều lần, đổi thứ tự collector giữa các lần chạy để giảm sai lệch do môi trường.
-6. Tách thời gian startup khỏi giai đoạn steady-state nếu SLA không tính startup.
-7. Thu thập cả GC log, JFR, CPU, memory và latency của ứng dụng.
-8. Chạy đủ lâu để bao phủ các chu kỳ old-generation collection và workload theo thời gian.
+1. Use the same JDK vendor and build, same CPU/memory configuration, and same container limits.
+2. Use the same application version, input dataset, client count, and request distribution.
+3. Keep the same initial and maximum heap size in the initial comparison.
+4. Run warm-up long enough for JIT and the application to reach steady state.
+5. Measure multiple times, alternating collector order between runs to reduce environmental bias.
+6. Separate startup time from steady state if the SLA excludes startup.
+7. Collect GC logs, JFR, CPU, memory, and application latency.
+8. Run long enough to cover old-generation collection cycles and workload behavior over time.
 
-Không nên so sánh một lần chạy G1 sau warm-up với một lần chạy ZGC ngay sau khi JVM khởi động. JIT compilation, cache lạnh, dữ liệu đầu vào và trạng thái hệ điều hành có thể tạo ra sai lệch lớn hơn khác biệt giữa collector.
+Do not compare a G1 run after warm-up against a ZGC run right after JVM startup. JIT compilation, cold caches, input data, and OS state can skew results more than the difference between collectors.
 
-## 11. Chỉ số cần theo dõi
+## 11. Metrics to Monitor
 
-| Chỉ số | Vì sao cần đo |
+| Metric | Why measure it |
 |---|---|
-| Throughput (requests/s hoặc records/s) | Đo lượng công việc hoàn thành |
-| p50, p95, p99, p999 latency | Nhìn thấy ảnh hưởng lên tail latency |
-| GC pause count và pause duration | Xác định tần suất và độ dài pause |
-| Tổng thời gian application bị dừng | Đánh giá tác động stop-the-world |
-| CPU utilization và GC CPU | Phát hiện chi phí concurrent collection |
-| Allocation rate | Hiểu tốc độ tạo object |
-| Live set và heap occupancy | Biết dung lượng object còn sống |
-| Allocation stall | Phát hiện ứng dụng phải chờ GC giải phóng dung lượng |
-| Process RSS và container memory | Đảm bảo không vượt giới hạn bộ nhớ ngoài heap |
-| Full GC hoặc chu kỳ thu gom bất thường | Tìm dấu hiệu áp lực bộ nhớ hoặc cấu hình chưa phù hợp |
+| Throughput (requests/s or records/s) | Measures completed work volume |
+| p50, p95, p99, p999 latency | Shows impact on tail latency |
+| GC pause count and pause duration | Identifies pause frequency and length |
+| Total application stop time | Evaluates cumulative stop-the-world impact |
+| CPU utilization and GC CPU | Detects concurrent collection overhead |
+| Allocation rate | Understands object creation speed |
+| Live set and heap occupancy | Shows volume of live objects |
+| Allocation stalls | Detects application waiting for GC to free space |
+| Process RSS and container memory | Ensures off-heap memory limits are not exceeded |
+| Full GC or unusual collection cycles | Spots memory pressure or misconfiguration |
 
-Một số event JFR và nguồn dữ liệu hữu ích gồm các event GC phase, garbage collection, heap summary và allocation stall nếu được runtime ghi nhận. GC log với `-Xlog:gc*` cũng giúp xem chu kỳ thu gom và pause. Nên phân tích dữ liệu theo cùng khoảng thời gian với latency của ứng dụng để xác định pause có thực sự trùng với các request chậm hay không.
+Useful JFR events and data sources include GC phase events, garbage collection events, heap summaries, and allocation stalls when recorded by the runtime. GC logs with `-Xlog:gc*` also help inspect collection cycles and pauses. Analyze data over the same time windows as application latency to confirm whether pauses actually align with slow requests.
 
-## 12. Cách diễn giải kết quả
+## 12. Interpreting Results
 
-Một số tình huống thường gặp:
+Some common scenarios:
 
-| Kết quả benchmark | Cách diễn giải |
+| Benchmark result | Interpretation |
 |---|---|
-| G1 throughput cao hơn, p99 cả hai đều đạt SLA | G1 thường là lựa chọn đơn giản và hiệu quả hơn |
-| ZGC giảm rõ p99, throughput vẫn đạt mục tiêu | Generational ZGC có lợi thế cho workload nhạy latency |
-| ZGC giảm pause nhưng CPU tăng và throughput giảm mạnh | Kiểm tra CPU headroom; lợi ích latency có thể không bù được chi phí |
-| Cả hai đều có allocation stall hoặc memory pressure | Xem lại heap, live set, allocation rate và memory limit |
-| G1 có pause dài nhưng ít xảy ra và không ảnh hưởng SLA | Có thể chưa cần đổi collector |
-| ZGC có pause ngắn nhưng request vẫn chậm | Điều tra lock contention, I/O, scheduler, network và application latency |
-| Kết quả thay đổi nhiều giữa các lần chạy | Benchmark chưa ổn định hoặc workload/environment không được kiểm soát |
+| Higher G1 throughput, both meet p99 SLA | G1 is usually the simpler, more efficient choice |
+| ZGC clearly lowers p99 while throughput still meets targets | Generational ZGC offers an advantage for latency-sensitive workloads |
+| ZGC cuts pauses yet CPU rises and throughput drops sharply | Check CPU headroom; latency gains may not justify the cost |
+| Both suffer allocation stalls or memory pressure | Review heap, live set, allocation rate, and memory limits |
+| G1 has long pauses that are rare and do not hurt SLA | Switching collectors may not be needed yet |
+| ZGC has short pauses yet requests remain slow | Investigate lock contention, I/O, scheduler, network, and application latency |
+| Results vary widely across runs | Benchmark is unstable or workload/environment is uncontrolled |
 
-GC chỉ là một thành phần trong latency. Nếu p99 cao do database, network, lock contention hoặc CPU throttling, đổi collector có thể không cải thiện vấn đề.
+GC is only one component of latency. If p99 is high due to databases, network, lock contention, or CPU throttling, switching collectors may not fix the issue.
 
-## 13. Lựa chọn theo workload đại diện
+## 13. Selection by Representative Workload
 
-| Workload | Điểm xuất phát | Khi nên thử collector còn lại |
+| Workload | Starting point | When to test the other collector |
 |---|---|---|
-| API service, SLA latency vừa phải, throughput quan trọng | G1 | Khi GC pause chiếm đáng kể p99 |
-| API service, p99/p999 rất nghiêm ngặt, heap lớn | Generational ZGC | Benchmark G1 nếu CPU hoặc throughput là giới hạn |
-| Batch xử lý dữ liệu, ưu tiên records/second | G1 | Khi pause gây vượt deadline hoặc gián đoạn pipeline |
-| Cache lớn, nhiều object sống lâu và allocation cao | Benchmark cả hai | Chọn theo live set, pause và headroom đo được |
-| Container ít CPU, heap nhỏ, latency đã đạt yêu cầu | G1 | Chỉ thử ZGC nếu có vấn đề latency GC cụ thể |
-| Dịch vụ nhiều request blocking và object tạm | Benchmark cả hai | ZGC đáng thử nếu pause là nguyên nhân của tail latency |
+| API service, moderate latency SLA, throughput matters | G1 | When GC pauses make up a large portion of p99 |
+| API service, very strict p99/p999, large heap | Generational ZGC | Benchmark G1 if CPU or throughput is limiting |
+| Data processing batch, prioritizes records/second | G1 | When pauses miss deadlines or disrupt pipelines |
+| Large cache, many long-lived objects and high allocation | Benchmark both | Choose based on measured live set, pauses, and headroom |
+| Low-CPU container, small heap, latency already meets goals | G1 | Only test ZGC for a specific GC latency problem |
+| Service with many blocking requests and temporary objects | Benchmark both | ZGC is worth testing if pauses drive tail latency |
 
-Các hàng trong bảng là điểm bắt đầu để thiết kế thử nghiệm, không phải luật cố định. Mỗi hệ thống có thể có object lifetime, allocation rate và mức độ nhạy latency khác nhau.
+Rows in the table are starting points for designing experiments, not fixed rules. Each system can have different object lifetimes, allocation rates, and latency sensitivity.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Generational ZGC không có stop-the-world pause | ZGC vẫn có các pha pause ngắn |
-| ZGC luôn nhanh hơn G1 | ZGC tối ưu pause; throughput phụ thuộc workload và tài nguyên |
-| G1 không phải generational collector | G1 có young và old generation |
-| Heap càng lớn thì ZGC luôn càng tốt | Live set lớn và thiếu headroom vẫn gây áp lực bộ nhớ |
-| Chỉ cần so sánh pause time | Cần xem cả p99, throughput, CPU và allocation stall |
-| G1 pause goal là giới hạn cứng | `MaxGCPauseMillis` là mục tiêu điều chỉnh, không phải bảo đảm |
-| Đổi sang ZGC sẽ sửa mọi latency spike | I/O, lock contention, scheduler và CPU throttling vẫn có thể gây chậm |
-| Cấu hình ZGC Java 21 áp dụng nguyên vẹn cho mọi JDK mới | Mặc định và chế độ ZGC đã thay đổi ở các JDK sau |
+| Generational ZGC has no stop-the-world pauses | ZGC still has brief pause phases |
+| ZGC is always faster than G1 | ZGC optimizes pauses; throughput depends on workload and resources |
+| G1 is not a generational collector | G1 has young and old generations |
+| Larger heap always makes ZGC better | Large live sets and insufficient headroom still cause memory pressure |
+| Comparing pause time alone is enough | Must also inspect p99, throughput, CPU, and allocation stalls |
+| G1 pause goal is a hard limit | `MaxGCPauseMillis` is a tuning goal, not a guarantee |
+| Switching to ZGC fixes every latency spike | I/O, lock contention, scheduling, and CPU throttling can still cause slowdowns |
+| Java 21 ZGC configuration applies unchanged to all newer JDKs | ZGC defaults and modes changed in later JDKs |
 
-## 15. Quy trình chọn collector cho ứng dụng Java 21
+## 15. Collector Selection Workflow for Java 21 Applications
 
-Có thể áp dụng quy trình sau:
+You can apply the following workflow:
 
-1. Bắt đầu bằng G1 nếu ứng dụng chưa có số liệu chứng minh GC pause là vấn đề.
-2. Thu thập latency distribution, throughput, GC log, JFR, CPU và memory trong workload đại diện.
-3. Nếu pause GC làm p99/p999 vượt SLA, thử Generational ZGC.
-4. Trên Java 21, bật bằng `-XX:+UseZGC -XX:+ZGenerational`.
-5. Giữ các điều kiện benchmark giống nhau và chạy đủ lâu để quan sát cả young lẫn old collection.
-6. So sánh mức cải thiện latency với thay đổi throughput, CPU, RSS và allocation stall.
-7. Chọn collector đáp ứng SLA với chi phí vận hành phù hợp; ghi lại JDK build và cấu hình đi kèm.
-8. Khi nâng JDK, kiểm tra lại mặc định và tùy chọn GC vì hành vi, trạng thái hỗ trợ có thể thay đổi giữa các phiên bản.
+1. Start with G1 if the application has no data showing GC pauses are a problem.
+2. Collect latency distribution, throughput, GC logs, JFR, CPU, and memory under a representative workload.
+3. If GC pauses push p99/p999 past SLA, test Generational ZGC.
+4. On Java 21, enable it with `-XX:+UseZGC -XX:+ZGenerational`.
+5. Keep benchmark conditions identical and run long enough to observe both young and old collections.
+6. Weigh latency improvements against changes in throughput, CPU, RSS, and allocation stalls.
+7. Pick the collector that meets the SLA with acceptable operational cost; record the JDK build and associated configuration.
+8. When upgrading JDKs, re-check GC defaults and options because behavior and support status can change across versions.
 
-Với Java 21, G1 là lựa chọn cân bằng và là điểm xuất phát tốt cho nhiều ứng dụng. Generational ZGC phù hợp để thử khi pause GC ảnh hưởng rõ đến tail latency, đặc biệt với heap lớn và allocation rate cao. Kết quả benchmark dưới tải thực tế mới là cơ sở quyết định; không nên chọn chỉ dựa trên tên collector hoặc một con số pause riêng lẻ.
+For Java 21, G1 is a balanced option and a good starting point for many applications. Generational ZGC is worth testing when GC pauses clearly affect tail latency, particularly with large heaps and high allocation rates. Benchmark results under real load—not collector names or isolated pause numbers—should drive the decision.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Available Garbage Collectors](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html)
 - [Oracle Java SE 21 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector.html)

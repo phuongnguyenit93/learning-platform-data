@@ -1,34 +1,34 @@
-# Canonical constructor và sự tương ứng với thứ tự component
+# Canonical Constructor and Component Order Correspondence
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu các cải tiến từ Java 16 vẫn được sử dụng trong Java hiện đại. Bài này tập trung vào cách khởi tạo `record` ổn định, không sử dụng tính năng preview hay kỹ thuật đã lỗi thời.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still used in modern Java. This lesson focuses on stable `record` initialization without preview features or deprecated techniques.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **canonical constructor** (constructor chuẩn) của `record` được xác định từ danh sách component như thế nào.
-- Phân biệt constructor chuẩn do trình biên dịch sinh, constructor chuẩn khai báo tường minh và **compact constructor**.
-- Viết kiểm tra dữ liệu, chuẩn hóa giá trị và gán đầy đủ field khi khởi tạo record.
-- Nhận diện lỗi do sai **thứ tự, kiểu hoặc tên tham số**; phân biệt constructor chuẩn với constructor nạp chồng.
-- Tránh thay đổi thứ tự component gây sai lệch dữ liệu khi gọi constructor theo vị trí.
+- Explain how a `record`'s **canonical constructor** is determined from the component list.
+- Distinguish between the compiler-generated canonical constructor, an explicitly declared canonical constructor, and a **compact constructor**.
+- Write data validation, value normalization, and complete field assignments when initializing a record.
+- Identify errors caused by mismatched parameter **order, types, or names**; distinguish the canonical constructor from overloaded constructors.
+- Avoid reordering components in a way that causes data mismatches when calling constructors positionally.
 
-## 1. Record có canonical constructor để làm gì?
+## 1. What Is a Record's Canonical Constructor For?
 
-Từ Java 16, `record` là tính năng chính thức của ngôn ngữ để biểu diễn một nhóm dữ liệu có cấu trúc cố định. Ví dụ:
+Since Java 16, `record` has been an official language feature for representing a fixed-structure group of data. For example:
 
 ```java
 public record OrderLine(String sku, int quantity) {}
 ```
 
-Trong phần `(String sku, int quantity)`, `sku` và `quantity` được gọi là các **record component**. Từ khai báo này, Java cung cấp các thành phần tương ứng:
+In `(String sku, int quantity)`, `sku` and `quantity` are called **record components**. From this declaration, Java provides the corresponding members:
 
-- Hai field `private final` lưu dữ liệu (`sku`, `quantity`).
-- Hai phương thức truy cập `public`: `sku()` và `quantity()`.
-- Các phương thức `equals()`, `hashCode()` và `toString()` có hành vi dựa trên giá trị component.
-- Một **canonical constructor** có tham số tương ứng với mọi component.
+- Two `private final` fields storing the data (`sku`, `quantity`).
+- Two `public` accessor methods: `sku()` and `quantity()`.
+- `equals()`, `hashCode()`, and `toString()` methods whose behavior is based on component values.
+- A **canonical constructor** with parameters corresponding to every component.
 
-Nếu không tự khai báo constructor chuẩn, trình biên dịch tạo constructor có hành vi tương đương với ý tưởng sau:
+If you do not explicitly declare a canonical constructor, the compiler generates a constructor equivalent in behavior to the following:
 
 ```java
 public record OrderLine(String sku, int quantity) {
@@ -39,7 +39,7 @@ public record OrderLine(String sku, int quantity) {
 }
 ```
 
-Hai đoạn trên là **hai cách khai báo thay thế nhau**; không đặt cả hai phiên bản `OrderLine` trong cùng chương trình. Trong ví dụ, một lần tạo record diễn ra như sau:
+The two snippets above are **two alternative declarations**; do not place both versions of `OrderLine` in the same program. In the example, creating a record looks like this:
 
 ```java
 OrderLine line = new OrderLine("BK-001", 2);
@@ -48,34 +48,34 @@ System.out.println(line.sku());      // BK-001
 System.out.println(line.quantity()); // 2
 ```
 
-Constructor chuẩn là đường khởi tạo tương ứng trực tiếp với *hình dạng dữ liệu* đã mô tả trong record header. Nó tồn tại kể cả khi phần thân record để trống.
+The canonical constructor is the initialization path that directly mirrors the *shape of the data* described in the record header. It exists even when the record body is empty.
 
-## 2. Quy tắc tương ứng: vị trí, kiểu và tên
+## 2. Correspondence Rules: Position, Type, and Name
 
-Với khai báo:
+Given the declaration:
 
 ```java
 public record OrderLine(String sku, int quantity) {}
 ```
 
-Các tham số của canonical constructor được suy ra **theo đúng thứ tự component trong header**:
+The canonical constructor's parameters are derived **in the exact order of the components in the header**:
 
-| Vị trí | Component trong header | Tham số của canonical constructor | Field nhận giá trị |
+| Position | Component in header | Canonical constructor parameter | Field receiving value |
 | --- | --- | --- | --- |
 | 1 | `String sku` | `String sku` | `this.sku` |
 | 2 | `int quantity` | `int quantity` | `this.quantity` |
 
-Vì vậy, chữ ký constructor chuẩn có thứ tự kiểu `(String, int)`, tương ứng với lời gọi `new OrderLine("BK-001", 2)`.
+Therefore, the canonical constructor signature has the parameter type order `(String, int)`, matching the call `new OrderLine("BK-001", 2)`.
 
-Có hai lớp quy tắc cần phân biệt:
+There are two sets of rules to distinguish:
 
-1. **Với lời gọi `new`:** đối số được truyền **theo vị trí**, Java không có cú pháp truyền đối số theo tên như `sku = ...` hay `quantity = ...`. `new OrderLine(2, "BK-001")` không khớp constructor chuẩn `(String, int)`.
-2. **Với constructor chuẩn tường minh:** mỗi tham số phải có **đúng tên và đúng kiểu** của component ở cùng vị trí. Không thể chỉ giữ đúng kiểu mà đổi tên tham số.
+1. **For `new` calls:** arguments are passed **positionally**; Java has no named-argument syntax such as `sku = ...` or `quantity = ...`. `new OrderLine(2, "BK-001")` does not match the canonical constructor `(String, int)`.
+2. **For an explicit canonical constructor:** each parameter must have the **exact same name and type** as the component at the same position. You cannot keep the same types while renaming the parameters.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```java
-// SAI: tham số cùng vị trí không trùng tên component trong header.
+// WRONG: parameter at each position does not match the component name in the header.
 public record Point(int x, int y) {
     public Point(int y, int x) {
         this.x = x;
@@ -84,22 +84,22 @@ public record Point(int x, int y) {
 }
 ```
 
-Vì cả hai component đều kiểu `int`, chữ ký vẫn là `(int, int)`; constructor này được nhận diện là ứng viên canonical nhưng vi phạm yêu cầu về **tên tham số ở từng vị trí**. Chỉ đổi tên tham số không tạo ra một constructor nạp chồng khác.
+Because both components are of type `int`, the signature is still `(int, int)`; this constructor is recognized as a canonical candidate, but it violates the **parameter name at each position** requirement. Simply renaming parameters does not create a different overloaded constructor.
 
-Cũng cần chú ý trường hợp **hai component cùng kiểu** ở phía gọi:
+You must also watch out for **two components of the same type** on the caller side:
 
 ```java
 record FullName(String firstName, String lastName) {}
 
-FullName a = new FullName("Minh", "Trần"); // đúng ý nghĩa
-FullName b = new FullName("Trần", "Minh"); // biên dịch được, dữ liệu bị đảo
+FullName a = new FullName("Minh", "Trần"); // intended meaning
+FullName b = new FullName("Trần", "Minh"); // compiles, data is swapped
 ```
 
-Trình biên dịch không thể nhận biết người dùng đã đảo ý nghĩa của hai chuỗi. Đây là lý do thứ tự component là một phần quan trọng của API và cần nhất quán từ lúc thiết kế.
+The compiler cannot tell that the caller swapped the meaning of the two strings. This is why component order is a critical part of the API and must remain consistent from design time onward.
 
-## 3. Tự viết canonical constructor dạng đầy đủ
+## 3. Writing a Full Explicit Canonical Constructor
 
-Khai báo constructor chuẩn tường minh khi cần kiểm tra đầu vào, chuẩn hóa giá trị hoặc xử lý việc lưu dữ liệu:
+Declare an explicit canonical constructor when you need input validation, value normalization, or custom storage handling:
 
 ```java
 public record OrderLine(String sku, int quantity) {
@@ -118,7 +118,7 @@ public record OrderLine(String sku, int quantity) {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 OrderLine line = new OrderLine("  BK-001  ", 2);
@@ -130,18 +130,18 @@ System.out.println(line.quantity()); // 2
 // new OrderLine("A", 0); -> IllegalArgumentException
 ```
 
-Quy tắc với constructor chuẩn dạng đầy đủ:
+Rules for a full canonical constructor:
 
-- Danh sách tham số phải tương ứng với header về **số lượng, kiểu, thứ tự và tên**.
-- Bạn phải đảm bảo **mọi component field được khởi tạo** trên các luồng chạy kết thúc bình thường; các field này là `final`. Ví dụ trên gán cả `this.sku` và `this.quantity`.
-- **Thứ tự câu lệnh gán** không bắt buộc giống thứ tự header. Điều bắt buộc là đúng field nhận đúng giá trị và tất cả field được khởi tạo hợp lệ.
-- Constructor chuẩn khai báo tường minh phải có mức truy cập **ít nhất bằng** record. Vì `OrderLine` là `public record`, constructor chuẩn của nó phải `public`.
-- Constructor chuẩn không khai báo tham số kiểu riêng, không có mệnh đề `throws`, không gọi constructor khác bằng `this(...)` hoặc `super(...)` một cách tường minh. Việc ném ngoại lệ không kiểm tra như `IllegalArgumentException` trong thân constructor vẫn hợp lệ.
+- The parameter list must correspond to the header in **count, types, order, and names**.
+- You must ensure **every component field is initialized** on all execution paths that complete normally; these fields are `final`. The example above assigns both `this.sku` and `this.quantity`.
+- The **order of assignment statements** does not have to match the header order. What is required is that the right field receives the right value and all fields are validly initialized.
+- An explicitly declared canonical constructor must have access **at least as broad as** the record. Since `OrderLine` is a `public record`, its canonical constructor must be `public`.
+- A canonical constructor cannot declare its own type parameters, cannot have a `throws` clause, and cannot explicitly invoke another constructor via `this(...)` or `super(...)`. Throwing unchecked exceptions such as `IllegalArgumentException` inside the constructor body is still valid.
 
-Ví dụ gán thiếu field sẽ gây lỗi biên dịch:
+Forgetting to assign a field causes a compilation error:
 
 ```java
-// SAI: field y chưa được khởi tạo.
+// WRONG: field y is not initialized.
 record Point(int x, int y) {
     Point(int x, int y) {
         this.x = x;
@@ -149,9 +149,9 @@ record Point(int x, int y) {
 }
 ```
 
-## 4. Compact constructor: cùng canonical constructor, ít mã hơn
+## 4. Compact Constructor: Same Canonical Constructor, Less Boilerplate
 
-Khi chỉ cần kiểm tra hoặc chuẩn hóa dữ liệu, dạng **compact** thường dễ đọc hơn:
+When you only need to validate or normalize data, the **compact** form is often easier to read:
 
 ```java
 public record OrderLine(String sku, int quantity) {
@@ -169,67 +169,67 @@ public record OrderLine(String sku, int quantity) {
 }
 ```
 
-`public OrderLine { ... }` là **compact canonical constructor**, không có danh sách tham số tường minh. Java tự lấy tham số `sku` và `quantity` từ record header **đúng thứ tự đã khai báo**. Sau khi thân constructor kết thúc bình thường, trình biên dịch tự thực hiện việc gán tương ứng:
+`public OrderLine { ... }` is a **compact canonical constructor**, which has no explicit parameter list. Java automatically derives the parameters `sku` and `quantity` from the record header **in the exact order declared**. After the constructor body completes normally, the compiler automatically performs the corresponding assignments:
 
 ```java
-// Mô tả tác dụng của phần được trình biên dịch bổ sung,
-// KHÔNG đặt các dòng này vào thân compact constructor.
+// Illustrates the effect of what the compiler adds;
+// DO NOT put these lines inside the compact constructor body.
 this.sku = sku;
 this.quantity = quantity;
 ```
 
-Vì thế, trong thân compact constructor:
+Therefore, inside a compact constructor body:
 
-- Tên không kèm `this` như `sku` chỉ **tham số ngầm**, có thể được kiểm tra và gán lại để chuẩn hóa.
-- Không viết `this.sku = sku` hoặc `this.quantity = quantity`: compact constructor không cho phép tự gán vào component field.
-- Không đặt câu lệnh `return` hay gọi tường minh `this(...)` / `super(...)`.
-- Các field được gán ngầm **theo thứ tự khai báo component**, sau khi thân constructor chạy xong.
+- Unqualified names such as `sku` refer to the **implicit parameters**, which can be validated and reassigned for normalization.
+- Do not write `this.sku = sku` or `this.quantity = quantity`: a compact constructor does not allow explicit assignment to component fields.
+- Do not write a `return` statement or explicit `this(...)` / `super(...)` calls.
+- The fields are implicitly assigned **in component declaration order** after the constructor body finishes running.
 
-| Đặc điểm | Canonical dạng đầy đủ | Compact canonical |
+| Characteristic | Full canonical | Compact canonical |
 | --- | --- | --- |
-| Khai báo tham số | Viết đủ tham số theo header | Không viết danh sách tham số |
-| Kiểm tra, chuẩn hóa | Có | Có |
-| Gán component field | Tự gán đầy đủ bằng `this.field = ...` | Trình biên dịch tự gán sau thân constructor |
-| Khả năng cập nhật tham số | Có thể dùng giá trị xử lý khi gán field | Có thể gán lại tham số ngầm |
-| Phù hợp nhất khi | Muốn điều khiển tường minh cách khởi tạo từng field | Chỉ cần ràng buộc và chuẩn hóa dữ liệu |
+| Parameter declaration | Full parameters written matching header | No parameter list written |
+| Validation, normalization | Yes | Yes |
+| Component field assignment | Explicitly assign every field with `this.field = ...` | Compiler assigns automatically after constructor body |
+| Parameter update capability | Can use processed values when assigning fields | Can reassign implicit parameters |
+| Best suited when | You want explicit control over how each field is initialized | You only need constraints and data normalization |
 
-**Chỉ chọn một cách khai báo canonical constructor trong cùng một record.** Không thể khai báo cả bản đầy đủ và bản compact có chữ ký chuẩn tương đương.
+**Choose only one way to declare the canonical constructor within the same record.** You cannot declare both a full version and a compact version with equivalent canonical signatures.
 
-## 5. Constructor nạp chồng không thay thế constructor chuẩn
+## 5. Overloaded Constructors Do Not Replace the Canonical Constructor
 
-Một record có thể có constructor khác với danh sách tham số của canonical constructor. Khi đó, constructor bổ sung phải **ủy quyền đến một constructor khác của chính record qua `this(...)`**, sao cho quá trình khởi tạo cuối cùng đi qua canonical constructor.
+A record can have constructors other than the canonical constructor's parameter list. In that case, an additional constructor must **delegate to another constructor of the same record via `this(...)`**, so that initialization ultimately passes through the canonical constructor.
 
 ```java
 public record Ticket(String code, int seat) {
 
-    // Constructor phụ: chữ ký (int, String).
+    // Secondary constructor: signature (int, String).
     public Ticket(int seat, String code) {
         this(code, seat);
     }
 }
 ```
 
-Cả hai lời gọi đều hợp lệ:
+Both calls are valid:
 
 ```java
 Ticket a = new Ticket("A-101", 7); // canonical: (String, int)
-Ticket b = new Ticket(7, "A-101"); // constructor phụ: (int, String)
+Ticket b = new Ticket(7, "A-101"); // secondary constructor: (int, String)
 
 System.out.println(a.equals(b)); // true
 ```
 
-Trong ví dụ này, constructor chuẩn `(String, int)` vẫn được sinh ngầm vì chưa được khai báo tường minh. Constructor `(int, String)` là **nạp chồng**, không phải một phiên bản canonical với thứ tự bị đảo.
+In this example, the canonical constructor `(String, int)` is still implicitly generated because it was not explicitly declared. The `(int, String)` constructor is an **overload**, not a canonical version with reversed order.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-- Đảo **kiểu** tham số thành chữ ký khác (ví dụ `(int, String)` thay `(String, int)`) có thể tạo constructor nạp chồng, nhưng phải dùng `this(...)` để đưa dữ liệu về canonical constructor.
-- Chỉ đảo **tên** của các tham số cùng kiểu (ví dụ `(int y, int x)` thay `(int x, int y)`) vẫn là chữ ký `(int, int)`, nên không tạo được overload; nó vi phạm quy tắc của canonical constructor.
+- Reordering parameter **types** into a different signature (for example `(int, String)` instead of `(String, int)`) can create an overloaded constructor, but it must use `this(...)` to route data to the canonical constructor.
+- Only swapping the **names** of parameters of the same type (for example `(int y, int x)` instead of `(int x, int y)`) still leaves the signature `(int, int)`, so it does not create an overload; it violates the rules of the canonical constructor.
 
-Nên ưu tiên một thứ tự đối số dễ hiểu và nhất quán. Constructor nạp chồng đảo thứ tự chỉ thích hợp khi có lý do rõ ràng; nếu không, nó khiến lời gọi khó đọc và dễ nhầm.
+Prefer a clear and consistent argument order. An overloaded constructor with swapped order is only appropriate when there is a clear reason; otherwise, it makes calls harder to read and error-prone.
 
-## 6. Ví dụ thực tế: kiểm tra bất biến và sao chép phòng vệ
+## 6. Practical Example: Invariant Checks and Defensive Copying
 
-Record có các field `final`, nhưng nếu một component trỏ đến đối tượng có thể thay đổi thì dữ liệu bên trong đối tượng đó **chưa chắc bất biến**. Canonical constructor là nơi phù hợp để bảo vệ dữ liệu đầu vào.
+A record has `final` fields, but if a component points to a mutable object, the data inside that object is **not necessarily immutable**. The canonical constructor is the right place to protect input data.
 
 ```java
 import java.util.List;
@@ -248,7 +248,7 @@ public record UserProfile(String username, List<String> roles) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import java.util.ArrayList;
@@ -257,35 +257,35 @@ import java.util.List;
 List<String> inputRoles = new ArrayList<>(List.of("READER"));
 UserProfile user = new UserProfile("  linh  ", inputRoles);
 
-inputRoles.add("ADMIN");           // sửa danh sách đầu vào
+inputRoles.add("ADMIN");             // mutating the input list
 System.out.println(user.username()); // linh
 System.out.println(user.roles());    // [READER]
 
 // user.roles().add("ADMIN"); // UnsupportedOperationException
 ```
 
-`List.copyOf(...)` tạo một danh sách không cho sửa qua những thao tác thay đổi thông thường và tách dữ liệu của record khỏi danh sách đầu vào có thể bị chỉnh sửa. Đây là **bất biến nông**: nếu danh sách chứa các đối tượng vốn có thể thay đổi, trạng thái bên trong từng đối tượng vẫn cần được cân nhắc riêng.
+`List.copyOf(...)` creates an unmodifiable list that rejects standard mutating operations and isolates the record's data from a mutable input list. This is **shallow immutability**: if the list contains objects that are themselves mutable, the internal state of each element still needs separate consideration.
 
-Trong trường hợp này, compact constructor bảo đảm cả hai điều kiện trước khi trình biên dịch gán các tham số đã chuẩn hóa cho component field theo thứ tự `username`, rồi `roles`.
+In this case, the compact constructor enforces both conditions before the compiler assigns the normalized parameters to the component fields in order: `username`, then `roles`.
 
-## 7. Thứ tự component ảnh hưởng đến API và tích hợp
+## 7. Component Order Affects API and Integration
 
-Giả sử ban đầu khai báo:
+Suppose you initially declare:
 
 ```java
 record Metric(String name, long value) {}
 Metric m = new Metric("requests", 100L);
 ```
 
-Nếu đổi header thành `record Metric(long value, String name) {}`, canonical constructor tương ứng cũng đổi từ `(String, long)` sang `(long, String)`. Các chỗ gọi constructor cũ có thể không còn biên dịch, mã đã biên dịch trước đó cũng có thể không còn tương thích nhị phân.
+If you change the header to `record Metric(long value, String name) {}`, the corresponding canonical constructor also changes from `(String, long)` to `(long, String)`. Existing constructor call sites may no longer compile, and previously compiled code may lose binary compatibility.
 
-Với các component cùng kiểu, đổi thứ tự còn nguy hiểm hơn vì lời gọi cũ có thể **vẫn biên dịch nhưng diễn giải sai dữ liệu**. Do đó:
+With components of the same type, changing the order is even more dangerous because existing calls may **still compile while misinterpreting the data**. Therefore:
 
-- Xem danh sách component và thứ tự của chúng là một phần của hợp đồng API.
-- Khi sửa cấu trúc record, kiểm tra lại các lệnh `new`, ánh xạ dữ liệu và những công cụ tạo đối tượng dựa vào thứ tự tham số.
-- Ưu tiên tên component rõ nghĩa, đặt các thành phần theo thứ tự ổn định và chỉ thay đổi có chủ đích.
+- Treat the component list and its order as part of the API contract.
+- When modifying record structure, check `new` calls, data mappers, and object-construction tools that rely on parameter order.
+- Prefer meaningful component names, place components in a stable order, and change them only deliberately.
 
-Java còn cung cấp API reflection để đọc thứ tự component đúng như header:
+Java also provides a reflection API to read component order exactly as in the header:
 
 ```java
 for (var component : OrderLine.class.getRecordComponents()) {
@@ -295,35 +295,35 @@ for (var component : OrderLine.class.getRecordComponents()) {
 // quantity
 ```
 
-`Class.getRecordComponents()` trả component theo **thứ tự khai báo**. Đây là cách đáng tin cậy khi công cụ cần xem cấu trúc record; không suy diễn thứ tự từ danh sách field do `getDeclaredFields()` trả về.
+`Class.getRecordComponents()` returns components in **declaration order**. This is the reliable way when tools need to inspect record structure; do not infer order from the field list returned by `getDeclaredFields()`.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Tình huống | Kết quả hoặc cách sửa |
+| Situation | Outcome or fix |
 | --- | --- |
-| `new OrderLine(3, "BK-001")` với header `(String sku, int quantity)` | Sai thứ tự kiểu, không khớp canonical constructor tương ứng. |
-| Viết `OrderLine(String code, int quantity)` làm canonical constructor cho header có `sku` | Cùng kiểu nhưng tên tham số đầu khác tên component; lỗi biên dịch. |
-| Viết constructor dạng đầy đủ nhưng quên gán `this.quantity` | Component field `final` chưa được khởi tạo; lỗi biên dịch. |
-| Gán `this.sku = sku` trong compact constructor | Bị cấm; hãy gán lại **tham số** `sku` nếu cần, để Java tự gán field. |
-| Khai báo canonical constructor ít quyền truy cập hơn một `public record` | Lỗi biên dịch; khai báo constructor `public`. |
-| Khai báo cả canonical dạng đầy đủ và compact cho cùng record | Trùng canonical constructor; chỉ giữ một dạng. |
-| Cho rằng `final` làm mọi đối tượng component trở nên bất biến | Không đúng; cần sao chép phòng vệ với dữ liệu có thể thay đổi. |
+| `new OrderLine(3, "BK-001")` with header `(String sku, int quantity)` | Wrong type order; does not match the corresponding canonical constructor. |
+| Writing `OrderLine(String code, int quantity)` as canonical constructor for a header with `sku` | Same types, but the first parameter name differs from the component name; compilation error. |
+| Writing a full constructor but forgetting to assign `this.quantity` | `final` component field is uninitialized; compilation error. |
+| Assigning `this.sku = sku` in a compact constructor | Forbidden; reassign the **parameter** `sku` if needed so Java assigns the field automatically. |
+| Declaring a canonical constructor with narrower access than a `public record` | Compilation error; declare the constructor `public`. |
+| Declaring both a full canonical and a compact canonical constructor on the same record | Duplicate canonical constructor; keep only one form. |
+| Assuming `final` makes every component object immutable | False; use defensive copying for mutable data. |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Với `record Size(int width, int height) {}`, lời gọi nào đặt `width = 640`, `height = 480`?
+**Question 1.** Given `record Size(int width, int height) {}`, which call sets `width = 640`, `height = 480`?
 
 ```java
 Size a = new Size(640, 480);
 Size b = new Size(480, 640);
 ```
 
-**Đáp án:** `a`. Constructor nhận theo **vị trí**: đối số thứ nhất ứng với `width`, thứ hai ứng với `height`. Vì cùng kiểu `int` nên cả hai lời gọi đều biên dịch.
+**Answer:** `a`. The constructor receives arguments **positionally**: the first argument corresponds to `width`, and the second corresponds to `height`. Because both are of type `int`, both calls compile.
 
-**Câu 2.** Sửa compact constructor sau:
+**Question 2.** Fix the following compact constructor:
 
 ```java
-// SAI
+// WRONG
 record Range(int start, int end) {
     Range {
         if (start > end) {
@@ -335,7 +335,7 @@ record Range(int start, int end) {
 }
 ```
 
-**Đáp án:** Xóa hai dòng gán `this.start` và `this.end`. Java tự gán field khi thân compact constructor kết thúc bình thường:
+**Answer:** Remove the two assignment lines for `this.start` and `this.end`. Java assigns the fields automatically when the compact constructor body completes normally:
 
 ```java
 record Range(int start, int end) {
@@ -347,16 +347,16 @@ record Range(int start, int end) {
 }
 ```
 
-**Câu 3.** Có thể bổ sung `Ticket(int seat, String code)` cho `record Ticket(String code, int seat)` hay không?
+**Question 3.** Can `Ticket(int seat, String code)` be added to `record Ticket(String code, int seat)`?
 
-**Đáp án:** Có. Đó là constructor nạp chồng nếu nó ủy quyền bằng `this(code, seat)`. Canonical constructor vẫn gắn với thứ tự `(String code, int seat)` trong header.
+**Answer:** Yes. It is an overloaded constructor as long as it delegates via `this(code, seat)`. The canonical constructor remains tied to the `(String code, int seat)` order in the header.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Canonical constructor là hình ảnh trực tiếp của record header ở cấp tham số: số lượng, kiểu, thứ tự và tên đều tương ứng với component.** Dạng đầy đủ yêu cầu tự khởi tạo các field; dạng compact để trình biên dịch tự gán field sau khi phần kiểm tra và chuẩn hóa kết thúc. Trong code gọi constructor, Java truyền đối số theo vị trí, vì vậy thứ tự component cần được thiết kế và duy trì cẩn thận.
+**The canonical constructor is a direct reflection of the record header at the parameter level: count, types, order, and names all correspond to the components.** The full form requires initializing all fields manually; the compact form lets the compiler assign the fields automatically after validation and normalization finish. At constructor call sites, Java passes arguments positionally, so component order must be designed and maintained carefully.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, mục 8.10.4 — Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4).
+- [Java Language Specification, Section 8.10.4 — Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4).
 - [Oracle Java Language Updates — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html).
-- [JEP 395 — Records (được hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

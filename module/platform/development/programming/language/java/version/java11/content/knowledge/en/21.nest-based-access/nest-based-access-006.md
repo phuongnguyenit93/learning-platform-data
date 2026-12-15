@@ -1,27 +1,27 @@
-# Nest-based access: Kiểm tra truy cập của Reflection và MethodHandles.Lookup trong Java 11+
+# Nest-based access: Access checks of Reflection and MethodHandles.Lookup in Java 11+
 
-> **Chủ đề cha:** Nest-based access. **Trọng tâm:** Cách JVM từ Java 11 nhận biết những lớp thuộc cùng một *nest*, ảnh hưởng tới kiểm tra quyền truy cập private của **Core Reflection** và **MethodHandles.Lookup**, và vì sao quyền truy cập sâu vẫn phải tôn trọng **Java Platform Module System (JPMS)**. Bài chỉ sử dụng API hiện còn được hỗ trợ: `Class.getNestHost`, `Class.isNestmateOf`, `AccessibleObject.canAccess`, `trySetAccessible`, `MethodHandles.lookup` và `MethodHandles.privateLookupIn`. Không dựa vào việc mở quyền truy cập JDK nội bộ bằng cơ chế cũ.
+> **Parent topic:** Nest-based access. **Focus:** How the JVM since Java 11 recognizes classes belonging to the same *nest*, its effect on private access checks in **Core Reflection** and **MethodHandles.Lookup**, and why deep access must still respect the **Java Platform Module System (JPMS)**. This lesson uses only currently supported APIs: `Class.getNestHost`, `Class.isNestmateOf`, `AccessibleObject.canAccess`, `trySetAccessible`, `MethodHandles.lookup`, and `MethodHandles.privateLookupIn`. It does not rely on opening internal JDK access via legacy mechanisms.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cùng nest** với **cùng package**, **cùng module**, **kế thừa** hoặc đơn giản là tên lớp có ký tự `$`.
-2. Mô tả JEP 181 và hai class-file attributes `NestHost`/`NestMembers` giúp JVM cho các *nestmate* truy cập private của nhau trong Java 11.
-3. Dùng `Class.getNestHost()`, `getNestMembers()`, `isNestmateOf(...)` để kiểm tra quan hệ nest ở runtime.
-4. Lấy thông tin private bằng `getDeclaredField`/`getDeclaredMethod` mà không nhầm việc *tìm thấy member* với quyền *sử dụng member*.
-5. Hiểu `Field.canAccess(target)` và `Method.canAccess(target)` theo **caller** thật, tại thời điểm kiểm tra, không dùng API `isAccessible()` đã deprecated.
-6. Hiểu khi nào `trySetAccessible()` thành công/thất bại và vì sao **module mở package** mới cho phép deep reflection qua module boundary.
-7. Tạo `MethodHandle` bằng `MethodHandles.Lookup.findGetter`/`findVirtual` để truy cập private trong cùng nest.
-8. Nhận biết `MethodHandles.lookup()` là **caller-sensitive capability**, khác `publicLookup()` và `Lookup.in(...)`.
-9. Dùng `MethodHandles.privateLookupIn(targetClass, callerLookup)` khi có quyền hợp lệ; không coi nó là công cụ vượt mọi ranh giới bảo mật.
-10. Thực hành hai ví dụ chạy được bằng **`javac --release 11`**: một chương trình cùng nest/lớp độc lập; một ứng dụng hai named modules so sánh `exports` với `opens`.
-11. Hiểu thời điểm thực hiện access check, xử lý exception chính xác, tránh lộ `MethodHandle`/`Lookup` có quyền private.
-12. Thiết kế test cho thư viện reflection, serialization, DI và runtime code generation mà không dựa vào bypass đã lỗi thời.
+1. Distinguish **same nest** from **same package**, **same module**, **inheritance**, or simply a class name containing the `$` character.
+2. Describe JEP 181 and the two class-file attributes `NestHost`/`NestMembers` that enable the JVM to allow *nestmates* to access each other's private members in Java 11.
+3. Use `Class.getNestHost()`, `getNestMembers()`, and `isNestmateOf(...)` to inspect nest relationships at runtime.
+4. Retrieve private member metadata with `getDeclaredField`/`getDeclaredMethod` without confusing *finding a member* with permission to *use a member*.
+5. Understand `Field.canAccess(target)` and `Method.canAccess(target)` with respect to the actual **caller** at check time, without using the deprecated `isAccessible()` API.
+6. Understand when `trySetAccessible()` succeeds/fails and why **a module opening a package** is required to allow deep reflection across a module boundary.
+7. Create a `MethodHandle` via `MethodHandles.Lookup.findGetter`/`findVirtual` to access private members within the same nest.
+8. Recognize `MethodHandles.lookup()` as a **caller-sensitive capability**, distinct from `publicLookup()` and `Lookup.in(...)`.
+9. Use `MethodHandles.privateLookupIn(targetClass, callerLookup)` when authorized; do not treat it as a tool to bypass all security boundaries.
+10. Practice two runnable examples compiled with **`javac --release 11`**: one program with same-nest/independent classes, and a two-named-module application comparing `exports` with `opens`.
+11. Understand when access checks happen, handle exceptions accurately, and avoid leaking a `MethodHandle`/`Lookup` with private privileges.
+12. Design tests for reflection, serialization, DI, and runtime code generation libraries without relying on outdated bypasses.
 
-## 2. Nest-based access là gì?
+## 2. What is nest-based access?
 
-Một **nest** là tập lớp/interface mà JVM cho phép tham chiếu trực tiếp tới **private member** của nhau. Thông thường khi viết Java:
+A **nest** is a set of classes/interfaces that the JVM permits to reference each other's **private members** directly. Typically when writing Java:
 
 ~~~java
 public class Account {
@@ -35,22 +35,22 @@ public class Account {
 }
 ~~~
 
-Đây là **đoạn minh họa**. `Account` và `Account.Auditor` được javac Java 11+ biên dịch thành các class files riêng nhưng cùng nest. `Auditor` có thể đọc trực tiếp `private balance` của `Account` theo quy tắc Java, và JVM Java 11 hiểu quan hệ đó nhờ **nest attributes**.
+This is an **illustrative snippet**. `Account` and `Account.Auditor` are compiled by Java 11+ `javac` into separate class files yet share the same nest. `Auditor` can directly read `Account`'s `private balance` per Java rules, and the Java 11 JVM understands that relationship thanks to **nest attributes**.
 
-### JEP 181 thay đổi điều gì?
+### What does JEP 181 change?
 
-Trước Java 11, compiler thường phải tạo **synthetic accessor methods** để một nested class gọi private member của outer class mà JVM cũ vốn không cho class files khác truy cập trực tiếp. JEP 181 (Java 11) đưa quyền truy cập nestmates vào **JVM access-control model**, nhờ đó compiler không cần sinh các accessors nhân tạo chỉ để mô phỏng quan hệ private giữa những lớp cùng nest.
+Before Java 11, the compiler often had to generate **synthetic accessor methods** so that a nested class could invoke a private member of an outer class, which older JVMs did not allow different class files to access directly. JEP 181 (Java 11) introduces nestmate access into the **JVM access-control model**, so the compiler no longer needs to emit synthetic accessors just to simulate private access between classes in the same nest.
 
-Trong class files mới:
+In newer class files:
 
-- **Nest host** liệt kê members bằng attribute `NestMembers`.
-- **Nest member** có thể trỏ về host bằng attribute `NestHost`.
-- JVM kiểm nhất quán quan hệ và điều kiện runtime package theo quy tắc class-file verifier/linker; không tin chỉ vào tên source hoặc chuỗi chứa dấu `$`.
-- Nếu một class không có `NestHost` thì nó là host của chính nest chứa nó (có thể là một nest đơn lẻ).
-- **Một class không được tự quyết định gia nhập nest khác** chỉ bằng cách đổi tên hay sử dụng reflection.
-- JVM vẫn kiểm class/module/package visibility, method descriptor, invocation mode và các điều kiện khác khi member được truy cập.
+- The **nest host** lists its members using the `NestMembers` attribute.
+- A **nest member** can point to its host using the `NestHost` attribute.
+- The JVM verifies consistency of the relationship and runtime-package conditions per class-file verifier/linker rules; it does not trust merely source names or strings containing `$`.
+- If a class has no `NestHost`, it is the host of its own nest (which may be a single-element nest).
+- **A class cannot unilaterally decide to join another nest** merely by renaming itself or using reflection.
+- The JVM still checks class/module/package visibility, method descriptors, invocation modes, and other conditions when a member is accessed.
 
-### Sơ đồ
+### Diagram
 
 ~~~text
 Nest host: Account
@@ -59,25 +59,25 @@ Nest host: Account
     |
     +-- Account$Rules             (nestmate)
     |
-    +-- Account$Nested$Inside     (có thể là nestmate, tùy class-file metadata)
+    +-- Account$Nested$Inside     (may be a nestmate, depending on class-file metadata)
 
-Top-level class OtherAccount     (KHÔNG mặc định là nestmate)
-Top-level class AuditorService   (KHÔNG mặc định là nestmate)
+Top-level class OtherAccount     (NOT automatically a nestmate)
+Top-level class AuditorService   (NOT automatically a nestmate)
 ~~~
 
-**Cùng package không đủ để vào cùng nest.** Một class cùng package có thể truy cập package-private members, nhưng **không** có quyền private của class khác chỉ vì cùng package.
+**Same package is not enough to be in the same nest.** A class in the same package can access package-private members, yet has **no** private access to another class merely by sharing a package.
 
-## 3. Nhận diện nestmate tại runtime trong Java 11
+## 3. Identifying nestmates at runtime in Java 11
 
-Java 11 có ba API trên `java.lang.Class`:
+Java 11 provides three APIs on `java.lang.Class`:
 
-| API | Ý nghĩa | Ghi chú |
+| API | Meaning | Notes |
 | --- | --- | --- |
-| `getNestHost()` | Trả `Class<?>` đại diện nest host | Trên một class đơn lẻ thường là chính nó |
-| `getNestMembers()` | Trả mảng các class thuộc nest | Không suy đoán thứ tự phần tử làm hợp đồng ổn định |
-| `isNestmateOf(Class<?> other)` | Kiểm hai class có thuộc cùng nest | Đúng dựa trên JVM metadata/runtime, không dựa tên |
+| `getNestHost()` | Returns `Class<?>` representing the nest host | On a standalone class, typically returns itself |
+| `getNestMembers()` | Returns an array of classes belonging to the nest | Do not assume element ordering is a stable contract |
+| `isNestmateOf(Class<?> other)` | Checks whether two classes belong to the same nest | True based on JVM metadata/runtime, not on names |
 
-Ví dụ trong một method có các class:
+Example inside a method that has access to the classes:
 
 ~~~java
 boolean sameNest =
@@ -89,90 +89,90 @@ System.out.println("same=" + sameNest);
 System.out.println("host=" + host.getSimpleName());
 ~~~
 
-**Đoạn minh họa**, `Account` là class ở mục 2; nếu biên dịch bằng Java 11+, giá trị mong đợi là `same=true`, host `Account`. Demo chạy độc lập ở mục 7 cung cấp stdout đã kiểm chứng.
+**Illustrative snippet**, where `Account` is the class from section 2; if compiled with Java 11+, the expected values are `same=true`, host `Account`. The standalone runnable demo in section 7 provides verified stdout.
 
-### Không dựa vào Class.getEnclosingClass để cấp quyền
+### Do not rely on Class.getEnclosingClass to grant permissions
 
-`getEnclosingClass()` mô tả quan hệ **lexical/enclosing class** theo metadata; `getNestHost()` nói về **nest ở mức JVM access control**. Chúng phục vụ hai câu hỏi khác nhau. Đối với private access giữa class files, hãy kiểm `isNestmateOf` hoặc dùng trực tiếp cơ chế access checks của Reflection/MethodHandles, không tự dựng một quy tắc cho phép từ chuỗi tên hoặc `getEnclosingClass()`.
+`getEnclosingClass()` describes the **lexical/enclosing class** relationship per metadata; `getNestHost()` describes the **nest at the JVM access-control level**. They answer two different questions. For private access across class files, check `isNestmateOf` or directly use the access checks of Reflection/MethodHandles; do not build your own permission rule from name strings or `getEnclosingClass()`.
 
-### Class file Java 8 chạy trên Java 11?
+### Java 8 class files running on Java 11?
 
-Một nested class được biên dịch target Java cũ có thể sử dụng synthetic accessors và **không có** NestHost/NestMembers attributes. Việc source code có nested class **không bảo đảm** mọi file cũ khi chạy trên JVM mới sẽ đột nhiên có metadata nest mới.
+A nested class compiled targeting an older Java version may use synthetic accessors and **lack** `NestHost`/`NestMembers` attributes. Having nested classes in source code **does not guarantee** that old files running on a new JVM will suddenly acquire new nest metadata.
 
-Vì thế, nếu cần kiểm semantics của JEP 181, biên dịch ví dụ với:
+Therefore, if you need to test JEP 181 semantics, compile examples with:
 
 ~~~bash
 javac --release 11 NestAccessDemo.java
 ~~~
 
-Tham số `--release 11` yêu cầu javac hiện đại dùng API và class-file target phù hợp Java 11. Nếu dùng JDK 11 trực tiếp, có thể chỉ cần `javac NestAccessDemo.java`. Khi gỡ lỗi, có thể xem class-file attributes bằng `javap -v` trên tệp class được biên dịch, không sửa chúng bằng tay.
+The `--release 11` flag instructs a modern `javac` to use APIs and a class-file target matching Java 11. If using JDK 11 directly, `javac NestAccessDemo.java` may suffice. When debugging, you can inspect class-file attributes using `javap -v` on compiled class files, without editing them by hand.
 
-## 4. Các loại quyền truy cập cần phân biệt
+## 4. Access types to distinguish
 
-Nest-based access **không xóa** các mức visibility khác của Java.
+Nest-based access **does not erase** Java's other visibility levels.
 
-| Quyền hoặc quan hệ | Có tự cho truy cập private của class khác không? | Ý nghĩa |
+| Permission or relationship | Automatically grants private access to another class? | Meaning |
 | --- | --- | --- |
-| Cùng class khai báo member | **Có** | Quyền private thông thường |
-| Hai class **cùng nest** | **Có**, theo JEP 181 và các kiểm tra JVM khác | Outer/member/sibling có metadata nest hợp lệ |
-| Hai top-level class cùng package | **Không** | Chỉ có package-private và các quyền khác phù hợp |
-| Hai class cùng named module | **Không tự động** | Module boundary khác Java private visibility |
-| Class con `extends Parent` | **Không** đối với private của parent | Private không trở thành member truy cập trực tiếp của subclass |
-| Package `exports` cho module khác | **Không** cho private | Chủ yếu cho truy cập API public tương ứng |
-| Package `opens` cho module khác | **Không tạo quan hệ nest** | Cho phép cơ chế deep reflection/Lookup hợp lệ, không phải quyền bytecode private tự phát |
-| `trySetAccessible()` thành công | **Có thể** cho phép truy cập qua reflected object đó | Có điều kiện theo module/package access policy |
-| `privateLookupIn` thành công | Tạo Lookup có khả năng truy cập private target | Yêu cầu đủ privileges, module readability và openness |
+| Same class declaring the member | **Yes** | Normal private access |
+| Two classes in the **same nest** | **Yes**, per JEP 181 and other JVM checks | Outer/member/sibling with valid nest metadata |
+| Two top-level classes in the same package | **No** | Only package-private and other applicable permissions |
+| Two classes in the same named module | **Not automatically** | Module boundaries differ from Java private visibility |
+| Subclass `extends Parent` | **No** for parent's private members | Private does not become directly accessible to subclasses |
+| Package `exports` to another module | **No** for private | Primarily for appropriate public API access |
+| Package `opens` to another module | **Does not create a nest relationship** | Enables legitimate deep reflection/Lookup, not implicit bytecode private access |
+| `trySetAccessible()` succeeds | **May** grant access through that reflected object | Subject to module/package access policy |
+| `privateLookupIn` succeeds | Creates a Lookup capable of accessing target's private members | Requires sufficient privileges, module readability, and openness |
 
-**Chỗ dễ nhầm nhất:** nếu hai class **không cùng nest**, một class có thể vẫn lấy được private field của class kia bằng **reflection được cấp phép** khi module cho phép. Điều đó **không biến chúng thành nestmates**. Nest membership và deep-reflection permission là **hai cơ chế khác nhau**.
+**Most common confusion:** if two classes are **not in the same nest**, one class may still obtain a private field of the other via **authorized reflection** when the module permits. That **does not make them nestmates**. Nest membership and deep-reflection permission are **two separate mechanisms**.
 
-## 5. Core Reflection: tìm member không đồng nghĩa có quyền truy cập
+## 5. Core Reflection: finding a member is not permission to access it
 
-Ví dụ:
+Example:
 
 ~~~java
 Field field = SomeClass.class.getDeclaredField("secret");
 ~~~
 
-`getDeclaredField("secret")` có thể trả đối tượng mô tả một private field, miễn member tồn tại theo chữ ký và class metadata có sẵn. Nhưng `field.get(receiver)` hoặc `field.set(receiver, value)` vẫn phải thực hiện **access check** theo điều kiện của Reflect API.
+`getDeclaredField("secret")` can return an object describing a private field, provided the member exists with that signature and class metadata is available. Yet `field.get(receiver)` or `field.set(receiver, value)` must still pass an **access check** per Reflect API rules.
 
-Cần phân biệt:
+We must distinguish:
 
-- **Discovery:** `getDeclaredField`, `getDeclaredMethod`, `getDeclaredConstructor` liệt kê/tìm khai báo, gồm non-public member.
-- **Invocation/use:** `Field.get`/`set`, `Method.invoke`, `Constructor.newInstance` kiểm quyền khi dùng.
-- **Caller:** class đang gọi thao tác access, không phải class đã gọi `getDeclaredField` hoặc nhận Field từ nơi khác.
-- **Accessible flag:** nếu đã được bật hợp lệ, các kiểm tra Java language access thông thường cho reflected object đó được **suppressed**.
-- **JPMS:** khi muốn bật accessible flag, giới hạn module/package vẫn áp dụng; không thể mở mọi private member của JDK tùy ý.
+- **Discovery:** `getDeclaredField`, `getDeclaredMethod`, and `getDeclaredConstructor` list/look up declarations, including non-public members.
+- **Invocation/use:** `Field.get`/`set`, `Method.invoke`, and `Constructor.newInstance` check permissions when used.
+- **Caller:** the class invoking the access operation, not the class that called `getDeclaredField` or received the `Field` from elsewhere.
+- **Accessible flag:** if validly enabled, standard Java language access checks for that reflected object are **suppressed**.
+- **JPMS:** when attempting to enable the accessible flag, module/package restrictions still apply; you cannot arbitrarily open any private member of the JDK.
 
-### API không nên dùng để kiểm quyền: isAccessible()
+### API not to use for checking permissions: isAccessible()
 
-`AccessibleObject.isAccessible()` đã **deprecated từ Java 9** vì tên gây hiểu lầm: nó chỉ báo **flag “suppress access checks”**, không trả lời “caller hiện tại có quyền gọi member này hay không”.
+`AccessibleObject.isAccessible()` was **deprecated in Java 9** because its name is misleading: it only reports the **"suppress access checks" flag**, not whether "the current caller has permission to access this member."
 
-Thay vào đó:
+Instead:
 
 ~~~java
 Field field = Example.class.getDeclaredField("secret");
 
-// Với instance field, receiver phải thuộc declaring class.
+// For an instance field, the receiver must belong to the declaring class.
 boolean allowedNow = field.canAccess(example);
 ~~~
 
-**Đoạn minh họa**, cần `example` đúng kiểu. `canAccess` mới phản ánh caller/access flag theo API. Một private member được dùng hợp lệ bởi nestmate có thể có `canAccess()==true` dù chưa từng gọi `trySetAccessible`.
+**Illustrative snippet**, requiring `example` of the proper type. `canAccess` accurately reflects the caller/access flag per the API. A private member validly accessed by a nestmate can have `canAccess() == true` even without ever calling `trySetAccessible`.
 
-## 6. canAccess(Object) và quy tắc truyền receiver
+## 6. canAccess(Object) and receiver-passing rules
 
-`AccessibleObject.canAccess(Object obj)` (Java 9+) kiểm quyền của **caller thực tế** tại thời điểm gọi.
+`AccessibleObject.canAccess(Object obj)` (Java 9+) checks the **actual caller's** permissions at the time of invocation.
 
-| Thành phần được phản chiếu | Đối số đúng cho `canAccess` | Ghi chú |
+| Reflected member | Correct argument for `canAccess` | Notes |
 | --- | --- | --- |
-| Instance field | Object thuộc declaring class hoặc subtype hợp lệ | Ví dụ `field.canAccess(target)` |
-| Instance method | Object thuộc declaring class hoặc subtype hợp lệ | Ví dụ `method.canAccess(target)` |
-| Static field | `null` | Ví dụ `staticField.canAccess(null)` |
-| Static method | `null` | Ví dụ `staticMethod.canAccess(null)` |
-| Constructor | `null` | Ví dụ `constructor.canAccess(null)` |
+| Instance field | Object of the declaring class or a valid subtype | E.g. `field.canAccess(target)` |
+| Instance method | Object of the declaring class or a valid subtype | E.g. `method.canAccess(target)` |
+| Static field | `null` | E.g. `staticField.canAccess(null)` |
+| Static method | `null` | E.g. `staticMethod.canAccess(null)` |
+| Constructor | `null` | E.g. `constructor.canAccess(null)` |
 
-Với đối số sai, `canAccess` có thể ném **`IllegalArgumentException`**, không phải chỉ trả false.
+With the wrong argument, `canAccess` can throw **`IllegalArgumentException`**, rather than simply returning `false`.
 
-Ví dụ lớp lồng được biên dịch cùng nest với class chứa private field:
+Example of a nested class compiled in the same nest as the class containing a private field:
 
 ~~~java
 Field f = NestAccessDemo.class.getDeclaredField("code");
@@ -184,24 +184,24 @@ if (allowed) {
 }
 ~~~
 
-Đây là **đoạn minh họa** nằm trong phương thức của `NestAccessDemo.Member`; biến `target` là instance của `NestAccessDemo`. Trong ví dụ đầy đủ, `allowed==true` dù không gọi `setAccessible`.
+This is an **illustrative snippet** inside a method of `NestAccessDemo.Member`; `target` is an instance of `NestAccessDemo`. In the full example, `allowed == true` even without calling `setAccessible`.
 
-### Method.invoke bọc exception như thế nào?
+### How does Method.invoke wrap exceptions?
 
-- `IllegalAccessException`: caller không được phép truy cập member theo Reflect API.
-- `InvocationTargetException`: **phương thức đích đã được gọi nhưng ném exception**; dùng `getCause()` để tìm lỗi nghiệp vụ thực.
-- `IllegalArgumentException`: receiver hoặc đối số không phù hợp.
-- `NoSuchMethodException`: tên/chữ ký khi lookup metadata không tồn tại.
+- `IllegalAccessException`: the caller is not permitted to access the member per Reflect API rules.
+- `InvocationTargetException`: **the target method was invoked and threw an exception**; use `getCause()` to find the actual business error.
+- `IllegalArgumentException`: incompatible receiver or arguments.
+- `NoSuchMethodException`: the name/signature being looked up in metadata does not exist.
 
-Không bắt tất cả exception rồi im lặng trả `null`: đó có thể che lỗi quyền truy cập hoặc lỗi trong chính code ứng dụng.
+Do not catch all exceptions and silently return `null`: that can hide access errors or bugs in application code itself.
 
-## 7. Chương trình Java 11+ chạy được: nestmate so với lớp độc lập
+## 7. Runnable Java 11+ program: nestmate vs. independent class
 
-Chương trình `NestAccessDemo.java` gồm **một public top-level class** với member class `Member`, và **một top-level class độc lập** `ExternalProbe` trong cùng file/package mặc định.
+The program `NestAccessDemo.java` consists of **one public top-level class** with a member class `Member`, and **an independent top-level class** `ExternalProbe` in the same file/default package.
 
-Để so sánh công bằng, cả hai cách truy cập đều cùng hướng đến private field `code=73` và private method `reveal()` của `NestAccessDemo`.
+For a fair comparison, both access paths target the same private field `code=73` and private method `reveal()` of `NestAccessDemo`.
 
-### Mã nguồn toàn bộ
+### Full source code
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -219,14 +219,14 @@ public class NestAccessDemo {
 
     static class Member {
         static void run(NestAccessDemo target) throws Throwable {
-            // JEP 181: member class thuộc cùng nest.
+            // JEP 181: member class belongs to the same nest.
             System.out.println("nest.same="
                     + Member.class.isNestmateOf(NestAccessDemo.class));
             System.out.println("nest.host="
                     + Member.class.getNestHost().getSimpleName());
             System.out.println("direct.member.read=" + target.code);
 
-            // Reflection KHÔNG cần setAccessible khi caller là nestmate.
+            // Reflection does NOT need setAccessible when caller is a nestmate.
             Field field = NestAccessDemo.class.getDeclaredField("code");
             Method method = NestAccessDemo.class.getDeclaredMethod("reveal");
 
@@ -237,7 +237,7 @@ public class NestAccessDemo {
             System.out.println("reflect.member.invoke="
                     + method.invoke(target));
 
-            // Lookup thuộc caller = Member, có quyền private của nest.
+            // Lookup belongs to caller = Member, with nest private access.
             MethodHandles.Lookup lookup = MethodHandles.lookup();
 
             MethodHandle getter = lookup.findGetter(
@@ -261,7 +261,7 @@ public class NestAccessDemo {
     }
 }
 
-// Không phải nested class, nên không là nestmate của NestAccessDemo.
+// Not a nested class, so not a nestmate of NestAccessDemo.
 class ExternalProbe {
     static void run(NestAccessDemo target) throws Throwable {
         System.out.println("nest.outsider="
@@ -279,13 +279,13 @@ class ExternalProbe {
         }
         System.out.println("reflect.outsider.denied=" + reflectDenied);
 
-        // Trong unnamed module, package mở cho deep reflection.
+        // In the unnamed module, packages are open to deep reflection.
         System.out.println("reflect.outsider.trySetAccessible="
                 + field.trySetAccessible());
         System.out.println("reflect.outsider.afterAccess="
                 + field.getInt(target));
 
-        // Lookup mặc định của ExternalProbe không phải nestmate.
+        // ExternalProbe's default Lookup is not a nestmate.
         MethodHandles.Lookup ordinary = MethodHandles.lookup();
         boolean lookupDenied = false;
         try {
@@ -296,7 +296,7 @@ class ExternalProbe {
         }
         System.out.println("mh.outsider.denied=" + lookupDenied);
 
-        // Có thể yêu cầu deep lookup do cùng unnamed module.
+        // Can request deep lookup due to sharing the unnamed module.
         MethodHandles.Lookup deep =
                 MethodHandles.privateLookupIn(
                         NestAccessDemo.class, ordinary);
@@ -307,7 +307,7 @@ class ExternalProbe {
         System.out.println("mh.outsider.deepValue="
                 + (int) getter.invokeExact(target));
 
-        // publicLookup không đủ PRIVATE và MODULE privileges.
+        // publicLookup lacks PRIVATE and MODULE privileges.
         boolean weakDenied = false;
         try {
             MethodHandles.privateLookupIn(
@@ -321,16 +321,16 @@ class ExternalProbe {
 }
 ~~~
 
-### Biên dịch với target Java 11 và chạy
+### Compile targeting Java 11 and run
 
 ~~~bash
 javac --release 11 NestAccessDemo.java
 java NestAccessDemo
 ~~~
 
-Nếu đang dùng trực tiếp JDK 11, `javac NestAccessDemo.java` cũng hợp lệ. Chương trình không cần mạng, database hoặc thư viện ngoài Java SE.
+If using JDK 11 directly, `javac NestAccessDemo.java` is also valid. The program requires no network, database, or libraries outside Java SE.
 
-**Stdout đã được kiểm bằng biên dịch `javac --release 11` rồi chạy JDK thực:**
+**Stdout verified by compiling with `javac --release 11` and running on an actual JDK:**
 
 ~~~text
 nest.same=true
@@ -351,91 +351,91 @@ mh.outsider.deepValue=73
 mh.publicLookup.deepDenied=true
 ~~~
 
-### Phân tích kết quả từng nhóm
+### Result analysis by group
 
-**Nhóm 1 — nest membership:**
+**Group 1 — nest membership:**
 
-- `Member.class.isNestmateOf(NestAccessDemo.class)` trả `true`.
-- `Member.class.getNestHost()` trả `NestAccessDemo.class`; host có simple name `NestAccessDemo`.
-- `ExternalProbe.class.isNestmateOf(NestAccessDemo.class)` trả `false` vì `ExternalProbe` là top-level class độc lập, dù **cùng file nguồn, cùng package mặc định và cùng unnamed module**. Một file nguồn chứa hai class không tạo nest giữa hai top-level classes.
+- `Member.class.isNestmateOf(NestAccessDemo.class)` returns `true`.
+- `Member.class.getNestHost()` returns `NestAccessDemo.class`; the host has simple name `NestAccessDemo`.
+- `ExternalProbe.class.isNestmateOf(NestAccessDemo.class)` returns `false` because `ExternalProbe` is an independent top-level class, even though it is in the **same source file, same default package, and same unnamed module**. One source file containing two classes does not create a nest between two top-level classes.
 
-**Nhóm 2 — direct/private reflection của member:**
+**Group 2 — direct/private reflection by member:**
 
-- `Member` đọc trực tiếp `target.code`. Java source cho phép, JVM Java 11 kiểm thấy cùng nest.
-- `field.canAccess(target)==true` với caller `Member`, **không cần** `setAccessible(true)`.
-- `field.getInt(target)` và `method.invoke(target)` trả lần lượt `73` và `private-ok`. Reflection tuân thủ nest-based private access.
+- `Member` directly reads `target.code`. Java source permits it, and the Java 11 JVM verifies they share a nest.
+- `field.canAccess(target) == true` with caller `Member`, **without needing** `setAccessible(true)`.
+- `field.getInt(target)` and `method.invoke(target)` return `73` and `private-ok`, respectively. Reflection honors nest-based private access.
 
-**Nhóm 3 — MethodHandles.Lookup của member:**
+**Group 3 — MethodHandles.Lookup by member:**
 
-- `MethodHandles.lookup()` nằm **trong code của `Member`**, nên lookup class là `Member`.
-- `findGetter(NestAccessDemo.class, "code", int.class)` được phép vì hai lớp cùng nest.
-- `findVirtual(...,"reveal", MethodType.methodType(String.class))` truy cập private method cùng nest.
-- `invokeExact(target)` được gọi với receiver/return type đúng để tránh `WrongMethodTypeException`.
+- `MethodHandles.lookup()` is called **inside `Member`'s code**, so the lookup class is `Member`.
+- `findGetter(NestAccessDemo.class, "code", int.class)` is allowed because the two classes are in the same nest.
+- `findVirtual(..., "reveal", MethodType.methodType(String.class))` accesses the private method in the same nest.
+- `invokeExact(target)` is called with exact receiver/return types to avoid `WrongMethodTypeException`.
 
-**Nhóm 4 — caller bên ngoài nest:**
+**Group 4 — caller outside the nest:**
 
-- `ExternalProbe` không thể `field.getInt(target)` ngay lập tức; access check ném `IllegalAccessException`.
-- `field.canAccess(target) == false` phản ánh quyền của caller trước khi bật accessible flag.
-- `field.trySetAccessible() == true` **không phải vì cùng nest** mà vì class ở đây nằm trong **unnamed module**, các package của unnamed module mở cho deep reflection.
-- Sau khi bật flag trên chính `Field` đó, `field.getInt(target)` đọc được `73`.
-- `MethodHandles.lookup()` tạo trong `ExternalProbe` **không** có quyền private mặc định của `NestAccessDemo`; `findGetter` từ lookup này bị từ chối.
-- `MethodHandles.privateLookupIn(NestAccessDemo.class, ordinary)` thành công **trong bối cảnh quyền/module hiện tại** và cấp Lookup phù hợp để tạo MethodHandle đọc private; nó không làm `ExternalProbe` trở thành nestmate.
-- `MethodHandles.publicLookup()` không có đặc quyền cần thiết để dùng `privateLookupIn`, nên bị từ chối.
+- `ExternalProbe` cannot immediately call `field.getInt(target)`; the access check throws `IllegalAccessException`.
+- `field.canAccess(target) == false` reflects the caller's permission before enabling the accessible flag.
+- `field.trySetAccessible() == true` **is not because of sharing a nest**, but because the classes here are in the **unnamed module**, whose packages are open to deep reflection.
+- After enabling the flag on that `Field` instance, `field.getInt(target)` reads `73`.
+- `MethodHandles.lookup()` created in `ExternalProbe` **does not** have default private access to `NestAccessDemo`; `findGetter` from this lookup is denied.
+- `MethodHandles.privateLookupIn(NestAccessDemo.class, ordinary)` succeeds **in the current privilege/module context** and yields a suitable Lookup to create a MethodHandle reading the private field; it does not turn `ExternalProbe` into a nestmate.
+- `MethodHandles.publicLookup()` lacks the privileges needed for `privateLookupIn`, so it is denied.
 
-**Bản chất:** Quyền private trực tiếp giữa nestmate và deep reflection giữa hai class cùng/open module là **hai đường khác nhau**. Chương trình cho thấy cả hai, không dựa vào cơ chế mở JDK internals.
+**Essence:** Direct private access between nestmates and deep reflection between two classes in the same/open module are **two distinct paths**. The program demonstrates both, without relying on flags opening JDK internals.
 
-## 8. Tại sao Reflection và MethodHandles.Lookup khác nhau?
+## 8. Why do Reflection and MethodHandles.Lookup differ?
 
-Hai API cùng có thể truy cập fields/methods/constructors, nhưng **thời điểm kiểm tra quyền khác nhau**.
+Both APIs can access fields/methods/constructors, yet **when access checks are performed differs**.
 
-| Yếu tố | Core Reflection | MethodHandles.Lookup |
+| Factor | Core Reflection | MethodHandles.Lookup |
 | --- | --- | --- |
-| API khởi đầu | `Class.getDeclaredField`, `getDeclaredMethod` | `MethodHandles.lookup()`, `Lookup.findGetter`, `findVirtual` |
-| Tìm metadata private | Có thể tìm được khi member tồn tại | Cần đủ quyền để tạo direct MethodHandle |
-| Khi thực hiện access check quan trọng | `Field.get/Method.invoke`, `canAccess`; tùy accessible flag | **Khi tạo handle** bằng các factory methods của `Lookup` |
-| Danh tính/quyền | Caller của thao tác reflection, và accessible flag | `lookupClass()`/`lookupModes()` đã gắn trong Lookup |
-| Cách xin deep access | `trySetAccessible()`/`setAccessible(true)` khi policy cho phép | `MethodHandles.privateLookupIn(...)` khi quyền đủ |
-| Sau khi tạo quyền | Reflected object có flag accessible có thể dùng trong phạm vi được cấp | MethodHandle là **capability**, kiểm access lúc tạo, có thể được gọi bởi code được trao handle |
-| Kiểu dữ liệu lúc gọi | `Object`/boxing với reflective invocation | `MethodType` rõ ràng; `invokeExact` yêu cầu chữ ký chuẩn |
-| Lỗi quyền truy cập | `IllegalAccessException`, `InaccessibleObjectException` | `IllegalAccessException` khi lookup/handle creation |
-| Khác biệt hiệu năng | Reflection có thể được JVM tối ưu | MethodHandle cũng có thể được JVM tối ưu; không mặc nhiên luôn nhanh hơn |
+| Starting API | `Class.getDeclaredField`, `getDeclaredMethod` | `MethodHandles.lookup()`, `Lookup.findGetter`, `findVirtual` |
+| Finding private metadata | Can be found whenever the member exists | Requires sufficient privileges to create a direct MethodHandle |
+| When key access check happens | `Field.get/Method.invoke`, `canAccess`; subject to accessible flag | **When creating the handle** via `Lookup` factory methods |
+| Identity/privileges | Caller of the reflection operation, and accessible flag | `lookupClass()`/`lookupModes()` embedded in the Lookup |
+| How to request deep access | `trySetAccessible()`/`setAccessible(true)` when policy allows | `MethodHandles.privateLookupIn(...)` when privileges suffice |
+| After obtaining access | Reflected object with accessible flag can be used within granted scope | MethodHandle is a **capability**, checked at creation time, invokable by code given the handle |
+| Types at call time | `Object`/boxing with reflective invocation | Explicit `MethodType`; `invokeExact` requires exact signature |
+| Access error | `IllegalAccessException`, `InaccessibleObjectException` | `IllegalAccessException` during lookup/handle creation |
+| Performance difference | Reflection can be optimized by the JVM | MethodHandles can also be optimized by the JVM; not automatically always faster |
 
-### Một chi tiết bảo mật quan trọng
+### An important security detail
 
-Javadoc `MethodHandles.Lookup` nói rõ: **MethodHandle sau khi tạo không lặp lại access check riêng cho từng caller mỗi khi invoke**. Nếu code tin cậy tạo handle tới private member rồi **phát tán handle cho code không tin cậy**, bên nhận có thể sử dụng capability đó.
+The `MethodHandles.Lookup` Javadoc states clearly: **a MethodHandle, once created, does not repeat per-caller access checks on every invocation**. If trusted code creates a handle to a private member and then **hands out that handle to untrusted code**, the recipient can exercise that capability.
 
-Tương tự, truyền một `Lookup` có private access cho code không tin cậy là trao cho code ấy quyền tạo thêm nhiều method handles tới các member được phép. Do đó:
+Similarly, passing a `Lookup` with private access to untrusted code grants that code the right to create additional method handles to permitted members. Therefore:
 
-- Không lưu `Lookup` private mạnh trong registry công khai hoặc context mà plugin không tin cậy có thể lấy.
-- Không log/serialize trực tiếp capability nội bộ ra API.
-- Nếu phải trao quyền hạn chế, thiết kế API wrapper có validation và chỉ expose thao tác đã xét.
-- Không gọi `Lookup.in(...)` như “cách sandbox chắc chắn” nếu chưa hiểu các access modes còn lại.
+- Do not store a powerful private `Lookup` in a public registry or context accessible to untrusted plugins.
+- Do not log/serialize internal capabilities directly to an API.
+- If limited access must be granted, design a wrapper API with validation and expose only vetted operations.
+- Do not treat `Lookup.in(...)` as a "guaranteed sandbox" without understanding its remaining access modes.
 
-**Một public method trả MethodHandle đã có quyền private có thể vô tình phá encapsulation**, dù bản thân target member vẫn khai báo `private`.
+**A public method returning a MethodHandle that already has private access can inadvertently break encapsulation**, even though the target member itself remains declared `private`.
 
-## 9. MethodHandles.lookup(), publicLookup() và privateLookupIn()
+## 9. MethodHandles.lookup(), publicLookup(), and privateLookupIn()
 
-### 9.1. MethodHandles.lookup() là caller-sensitive
+### 9.1. MethodHandles.lookup() is caller-sensitive
 
 ~~~java
 MethodHandles.Lookup here = MethodHandles.lookup();
 System.out.println(here.lookupClass().getName());
 ~~~
 
-Đây là đoạn minh họa. `lookup()` gắn **lookup class** với class gọi trực tiếp `MethodHandles.lookup()`, không phụ thuộc đối tượng mà bạn muốn truy cập sau đó.
+This is an illustrative snippet. `lookup()` binds the **lookup class** to the class that directly invokes `MethodHandles.lookup()`, regardless of which object you intend to access later.
 
-Nếu gọi `MethodHandles.lookup()` trong helper thư viện, bạn nhận **Lookup của helper**, không tự nhiên nhận Lookup có quyền của class nghiệp vụ đã gọi helper. Đó là lý do một framework thường phải nhận `Lookup` từ caller hợp lệ hoặc sử dụng `privateLookupIn` với module openness thích hợp.
+If you call `MethodHandles.lookup()` inside a library helper, you obtain the **helper's Lookup**, not automatically a Lookup carrying the privileges of the business class that called the helper. That is why frameworks typically must accept a `Lookup` from a legitimate caller or use `privateLookupIn` with appropriate module openness.
 
-### 9.2. publicLookup() không thể đọc private
+### 9.2. publicLookup() cannot read private members
 
 ~~~java
 MethodHandles.Lookup onlyPublic =
         MethodHandles.publicLookup();
 ~~~
 
-Lookup này chỉ dành cho member public trong public types/packages đủ quyền theo module rules. Nó không có `PRIVATE` và `MODULE` để deep lookup private một class tùy ý. `privateLookupIn(target, publicLookup())` không được cấp phép.
+This lookup is only for public members in public types/packages accessible under module rules. It lacks `PRIVATE` and `MODULE` modes for deep-looking up private members of an arbitrary class. `privateLookupIn(target, publicLookup())` is not permitted.
 
-### 9.3. privateLookupIn không phải bypass mọi boundary
+### 9.3. privateLookupIn does not bypass all boundaries
 
 ~~~java
 MethodHandles.Lookup deep =
@@ -443,34 +443,34 @@ MethodHandles.Lookup deep =
                 Target.class, MethodHandles.lookup());
 ~~~
 
-Đây là **đoạn minh họa**, cần có class `Target` và caller hợp lệ.
+This is an **illustrative snippet**, requiring a `Target` class and a valid caller.
 
-Trong Java 11, một caller Lookup được dùng để `privateLookupIn` phải có **PRIVATE** và **MODULE** access. Khi sang **module khác**, phải có:
+In Java 11, a caller Lookup passed to `privateLookupIn` must have **PRIVATE** and **MODULE** access. When crossing to **another module**, you must have:
 
-- Quan hệ **readability**: module caller đọc được module target;
-- Package chứa target được module target **opens** đến caller module (hoặc là open module);
-- Các quyền khác theo API/module policy.
+- A **readability** relationship: the caller module reads the target module;
+- The package containing target is **opened** by the target module to the caller module (or is an open module);
+- Other permissions per API/module policy.
 
-Nếu target ở **cùng module**, điều kiện deep access thường được thỏa mãn với một caller Lookup có đủ privileges; điều này **không** biến hai class thành nestmate.
+If target is in the **same module**, deep access conditions are typically satisfied given a caller Lookup with sufficient privileges; this **does not** make the two classes nestmates.
 
-Lỗi thường là `IllegalAccessException` khi module chưa open hoặc lookup không đủ quyền, không phải “chỉ cần đổi tên class/field”.
+The typical error is `IllegalAccessException` when the module is not opened or the lookup lacks privileges, not "just rename the class/field."
 
-### 9.4. Lookup.in không tăng quyền
+### 9.4. Lookup.in does not escalate privileges
 
-`lookup.in(NewClass.class)` thay đổi lookup class trong phạm vi quy tắc API, và có thể **mất bớt lookup modes** khi chuyển sang class/module/package khác. Nó **không** cấp tự động quyền private của mọi class.
+`lookup.in(NewClass.class)` changes the lookup class within API rules, and may **drop lookup modes** when moving to a different class/module/package. It **does not** automatically grant private access to arbitrary classes.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 MethodHandles.Lookup moved =
         MethodHandles.lookup().in(Target.class);
 ~~~
 
-**Đoạn minh họa**, không được xem là phép tương đương với `MethodHandles.privateLookupIn`. Kiểm `moved.lookupModes()` và thực hiện thử `findGetter`/`findVirtual` ở thời điểm thích hợp, thay vì suy ra quyền chỉ từ `lookupClass()`.
+is an **illustrative snippet** and must not be treated as equivalent to `MethodHandles.privateLookupIn`. Check `moved.lookupModes()` and test `findGetter`/`findVirtual` at the appropriate time, rather than inferring privileges from `lookupClass()` alone.
 
 ### 9.5. Lookup modes (Java 11)
 
-Java 11 có các mode như `PUBLIC`, `PRIVATE`, `PROTECTED`, `PACKAGE` và `MODULE`. Khi cần chẩn đoán:
+Java 11 has modes such as `PUBLIC`, `PRIVATE`, `PROTECTED`, `PACKAGE`, and `MODULE`. When diagnosing:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -481,50 +481,50 @@ boolean hasModule =
         (lookup.lookupModes() & MethodHandles.Lookup.MODULE) != 0;
 ~~~
 
-Đoạn mã minh họa. **Không dùng API chỉ xuất hiện sau Java 11** để giải thích một chương trình Java 11, ví dụ dựa vào lookup mode bổ sung của JDK mới như thể đã tồn tại từ Java 11.
+Illustrative snippet. **Do not use APIs introduced after Java 11** to explain a Java 11 program, such as relying on lookup modes added in newer JDKs as if they existed in Java 11.
 
-## 10. Reflection: trySetAccessible() khác setAccessible(true) thế nào?
+## 10. Reflection: how does trySetAccessible() differ from setAccessible(true)?
 
-Từ Java 9, `AccessibleObject.trySetAccessible()` trả boolean:
+Since Java 9, `AccessibleObject.trySetAccessible()` returns a boolean:
 
 ~~~java
 Field f = Target.class.getDeclaredField("secret");
 
 if (f.trySetAccessible()) {
-    // Chỉ làm việc với member nếu deep access thật sự được cho phép.
+    // Work with the member only if deep access is genuinely permitted.
 } else {
-    // Module/package không cho phép suppress access checks.
+    // Module/package does not allow suppressing access checks.
 }
 ~~~
 
-**Đoạn minh họa**, `Target` là một class có member tên `secret`.
+**Illustrative snippet**, where `Target` is a class with a member named `secret`.
 
-So sánh:
+Comparison:
 
-| API | Khi bật quyền thành công | Khi module không cho bật |
+| API | When enabling succeeds | When the module denies enabling |
 | --- | --- | --- |
-| `trySetAccessible()` | Trả `true` và bật flag | Thường trả **`false`** |
-| `setAccessible(true)` | Bật flag | Thường ném `InaccessibleObjectException` |
-| `canAccess(receiver)` | Kiểm quyền hiện tại | Trả false khi caller/flag không cho (nếu receiver hợp lệ) |
-| `isAccessible()` | Chỉ trả accessible flag | **Deprecated**; không dùng làm phép kiểm quyền hiện đại |
+| `trySetAccessible()` | Returns `true` and enables flag | Usually returns **`false`** |
+| `setAccessible(true)` | Enables flag | Usually throws `InaccessibleObjectException` |
+| `canAccess(receiver)` | Checks current permission | Returns false when caller/flag denies (if receiver is valid) |
+| `isAccessible()` | Only returns accessible flag | **Deprecated**; do not use as a modern permission check |
 
-**Không** dùng `trySetAccessible()` chỉ để “thử xem có lỗi không” rồi mặc định đọc private field nếu false. Phải có fallback hợp lý: dùng public API, thay module declaration, hoặc từ chối tác vụ.
+**Do not** use `trySetAccessible()` merely to "try without throwing" and assume you can read private fields if it returns false. There must be a sensible fallback: use a public API, update module declarations, or reject the operation.
 
-### canAccess(true) của nestmate không cần suppress flag
+### Nestmate's canAccess(true) does not require suppressing the flag
 
-Ví dụ Member trong mục 7 nhận `field.canAccess(target)==true` vì caller đã được Java/JVM cho quyền private theo **nest-based access**. Nó không có nghĩa `field` đã bật accessible flag. Đây là lý do `isAccessible()` trở nên gây hiểu nhầm và không còn là API kiểm quyền nên dùng.
+In the Member example in section 7, `field.canAccess(target) == true` because the caller is already granted private access by Java/JVM under **nest-based access**. It does not mean `field` has its accessible flag enabled. That is why `isAccessible()` became misleading and should no longer be used for permission checks.
 
-### Same-module reflective access vẫn không đồng nghĩa bytecode access
+### Same-module reflective access still does not mean bytecode access
 
-Một class hoàn toàn độc lập trong cùng module có thể gọi `trySetAccessible` thành công cho private member của class khác **theo quy tắc Reflection**. Nhưng code Java trực tiếp như `target.secret` từ class đó vẫn **không biên dịch** vì private access của ngôn ngữ không được nới. Reflection có cơ chế xin deep access cụ thể.
+A completely independent class in the same module may successfully call `trySetAccessible` on a private member of another class **under Reflection rules**. Yet direct Java code like `target.secret` from that class still **does not compile** because language-level private access is not relaxed. Reflection has a specific mechanism for requesting deep access.
 
-## 11. JPMS: exports không bằng opens
+## 11. JPMS: exports does not equal opens
 
-Bên ngoài nest, vấn đề lớn nhất là **module boundary** của Java 9+.
+Outside a nest, the biggest issue is Java 9+'s **module boundary**.
 
-Named module `lib.model` có package `demo.model`, chứa public class `Vault` với private field `secret`.
+Named module `lib.model` has package `demo.model`, containing public class `Vault` with private field `secret`.
 
-### Trường hợp 1: package chỉ exports
+### Case 1: package only exports
 
 ~~~java
 // File: src/lib.model/module-info.java
@@ -533,9 +533,9 @@ module lib.model {
 }
 ~~~
 
-`exports demo.model;` cho module khác đọc các **public types/members** phù hợp trong package, nhưng **không** cho deep reflection vào private field.
+`exports demo.model;` lets other modules read appropriate **public types/members** in the package, yet **does not** allow deep reflection into private fields.
 
-### Trường hợp 2: package opens có mục tiêu
+### Case 2: targeted package opens
 
 ~~~java
 // File: src/lib.model/module-info.java
@@ -545,27 +545,27 @@ module lib.model {
 }
 ~~~
 
-`opens demo.model to app.runner;` cho module `app.runner` dùng cơ chế deep reflection hợp lệ vào package, nhưng **không** cho một module khác không được liệt kê. Đây là **qualified opens** và thường hạn chế phạm vi hơn `opens demo.model;` cho mọi module.
+`opens demo.model to app.runner;` allows module `app.runner` to use legitimate deep reflection on the package, yet **does not** grant it to unlisted modules. This is **qualified opens** and generally restricts scope more tightly than `opens demo.model;` for all modules.
 
-**Mở package không tạo nest relationship**: `Vault` và `Main` vẫn không thể dùng Java bytecode để đọc trực tiếp `Vault.secret` nếu chúng không phải nestmates.
+**Opening a package does not create a nest relationship**: `Vault` and `Main` still cannot use Java bytecode to directly read `Vault.secret` if they are not nestmates.
 
-### Tóm tắt module rules
+### Summary of module rules
 
-| Khai báo trong `lib.model` | Public API qua compile/access | Deep reflection private từ `app.runner` |
+| Declaration in `lib.model` | Public API via compile/access | Private deep reflection from `app.runner` |
 | --- | --- | --- |
-| Không `exports`/`opens` | Không có public access thông thường qua module | Không |
-| `exports demo.model;` | Có public access thích hợp | **Không**, chỉ exports |
-| `opens demo.model to app.runner;` | Cho deep reflection; không thay exports như một API biên dịch tổng quát | Có nếu caller có quyền/reads module |
-| `exports ...; opens ... to app.runner;` | Có public API và deep reflection cho app.runner | Có |
-| `open module lib.model { ... }` | Tất cả package mở cho deep reflection; vẫn phân biệt exports/public access | Có theo các điều kiện API, phạm vi mở rất rộng |
+| Neither `exports` nor `opens` | No ordinary public access across modules | No |
+| `exports demo.model;` | Appropriate public access | **No**, exports only |
+| `opens demo.model to app.runner;` | Allows deep reflection; does not replace exports as a general compile-time API | Yes if caller has privilege/reads module |
+| `exports ...; opens ... to app.runner;` | Has both public API and deep reflection for `app.runner` | Yes |
+| `open module lib.model { ... }` | All packages open for deep reflection; still distinct from exports/public access | Yes per API conditions, very broad open scope |
 
-Thực tế một dependency DI/ORM/JSON có thể yêu cầu `opens my.package to framework.module;` để tạo instance/đọc field private; điều này phải do **người sở hữu module** chủ đích cho phép, không phải thư viện tự phá module encapsulation.
+In practice, a DI/ORM/JSON dependency may require `opens my.package to framework.module;` to instantiate/read private fields; this must be **intentionally granted by the module owner**, rather than a library breaking module encapsulation on its own.
 
-## 12. Chương trình hai named modules đã chạy: exports so với opens
+## 12. Executed two-named-module program: exports vs. opens
 
-Ví dụ sau kiểm **phạm vi JPMS thực**, không chỉ dựng bảng lý thuyết.
+The following example tests **actual JPMS boundaries**, rather than just building a theoretical table.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -579,7 +579,7 @@ src/
 
 ### 12.1. Module lib.model
 
-Tạo `src/lib.model/module-info.java`:
+Create `src/lib.model/module-info.java`:
 
 ~~~java
 module lib.model {
@@ -587,7 +587,7 @@ module lib.model {
 }
 ~~~
 
-Tạo `src/lib.model/demo/model/Vault.java`:
+Create `src/lib.model/demo/model/Vault.java`:
 
 ~~~java
 package demo.model;
@@ -603,7 +603,7 @@ public class Vault {
 
 ### 12.2. Module app.runner
 
-Tạo `src/app.runner/module-info.java`:
+Create `src/app.runner/module-info.java`:
 
 ~~~java
 module app.runner {
@@ -611,7 +611,7 @@ module app.runner {
 }
 ~~~
 
-Tạo `src/app.runner/demo/app/Main.java`:
+Create `src/app.runner/demo/app/Main.java`:
 
 ~~~java
 package demo.app;
@@ -652,18 +652,18 @@ public class Main {
 }
 ~~~
 
-**Lưu ý bảo mật:** `Main` chạy trong `app.runner`; `Vault` nằm trong `lib.model`. Code có `exports` cho public API và `requires` đọc module, nhưng **chưa có opens**. `getDeclaredField` vẫn tìm được metadata; dùng private member qua deep access phải bị từ chối.
+**Security note:** `Main` runs in `app.runner`; `Vault` resides in `lib.model`. The code has `exports` for public API and `requires` to read the module, yet **no `opens` yet**. `getDeclaredField` still finds metadata; using the private member via deep access must be denied.
 
-### 12.3. Build và chạy với exports-only
+### 12.3. Build and run with exports-only
 
-Tại thư mục dự án có `src/`:
+In the project directory containing `src/`:
 
 ~~~bash
 javac --release 11 -d mods --module-source-path src -m lib.model,app.runner
 java --module-path mods -m app.runner/demo.app.Main
 ~~~
 
-**Stdout đã kiểm qua biên dịch và chạy thực tế với Java target 11:**
+**Stdout verified by actual compilation and execution targeting Java 11:**
 
 ~~~text
 reflect.canAccess=false
@@ -671,15 +671,15 @@ reflect.trySetAccessible=false
 mh.denied=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- `f.canAccess(v) == false` vì `Main` không phải nestmate của `Vault` và field private không truy cập trực tiếp được.
-- `f.trySetAccessible() == false` vì `lib.model` chỉ `exports` package, **không opens** cho `app.runner`.
-- `MethodHandles.privateLookupIn(Vault.class, caller)` ném `IllegalAccessException`: caller module đọc được library nhưng target package không được mở để deep lookup.
+- `f.canAccess(v) == false` because `Main` is not a nestmate of `Vault` and the private field is not directly accessible.
+- `f.trySetAccessible() == false` because `lib.model` only `exports` the package, **not opens** it to `app.runner`.
+- `MethodHandles.privateLookupIn(Vault.class, caller)` throws `IllegalAccessException`: the caller module reads the library, yet the target package is not opened for deep lookup.
 
-### 12.4. Chỉ thay module-info.java để mở đúng đích
+### 12.4. Change only module-info.java for targeted opening
 
-Trong **cùng bài test**, thay nội dung `src/lib.model/module-info.java` thành:
+In the **same test**, change the content of `src/lib.model/module-info.java` to:
 
 ~~~java
 module lib.model {
@@ -688,14 +688,14 @@ module lib.model {
 }
 ~~~
 
-Biên dịch lại:
+Recompile:
 
 ~~~bash
 javac --release 11 -d mods --module-source-path src -m lib.model,app.runner
 java --module-path mods -m app.runner/demo.app.Main
 ~~~
 
-**Stdout đã kiểm thực tế sau khi mở package:**
+**Actual verified stdout after opening the package:**
 
 ~~~text
 reflect.canAccess=false
@@ -704,69 +704,69 @@ mh.deepValue=91
 mh.denied=false
 ~~~
 
-Tại sao `reflect.canAccess=false` vẫn không đổi? Vì dòng này chạy **trước khi bật accessible flag**, và `opens` chỉ cho phép **xin deep reflection**, không biến `Main` thành nestmate hay thành caller có Java private access theo cú pháp nguồn. Sau `trySetAccessible() == true`, `Field` của chương trình được phép đọc private; phần demo chỉ in quyền chứ không gọi `getInt`.
+Why did `reflect.canAccess=false` remain unchanged? Because that line runs **before enabling the accessible flag**, and `opens` only permits **requesting deep reflection**, rather than turning `Main` into a nestmate or a caller with source-level Java private access. After `trySetAccessible() == true`, the program's `Field` is permitted to read the private field; the demo only prints the permission without calling `getInt`.
 
-`privateLookupIn` thành công sau khi package được mở, và handle đọc field trả `91`. Đây là bằng chứng **qualified opens** tác động đến Lookup deep access theo đúng module policy.
+`privateLookupIn` succeeds once the package is opened, and the handle reading the field returns `91`. This is proof that **qualified opens** governs deep Lookup access according to module policy.
 
-### Một số lưu ý khi tự chạy
+### Notes when running yourself
 
-- Tạo lại thư mục build nếu `mods/` còn class files từ bài thử khác; tránh nhầm kết quả do file cũ.
-- Dùng đúng tên module `lib.model`/`app.runner` và đường dẫn source đã trình bày.
-- `javac --release 11` buộc mã dùng API Java 11, và yêu cầu JDK đang chạy có hỗ trợ `--release` này.
-- Đây là **hai lượt chạy** riêng với hai nội dung `module-info.java` khác nhau; không tồn tại cả hai khai báo cùng một lúc.
-- Không đưa `--add-opens` vào lệnh để vượt case 1, vì mục tiêu của test là chứng minh module đóng chặn deep reflection.
+- Recreate the build directory if `mods/` still contains class files from another test; avoid misleading results from stale files.
+- Use the exact module names `lib.model`/`app.runner` and source paths shown.
+- `javac --release 11` enforces Java 11 APIs and requires the running JDK to support this `--release`.
+- These are **two separate runs** with two different `module-info.java` contents; both declarations do not exist simultaneously.
+- Do not pass `--add-opens` to bypass case 1, because the goal of the test is to prove that a closed module blocks deep reflection.
 
-## 13. Vì sao --add-opens không nên là giải pháp mặc định?
+## 13. Why should --add-opens not be the default solution?
 
-Trong một số tình huống migration, JVM cho phép startup option `--add-opens module/package=targetModule` để mở package có kiểm soát khi không thể sửa module nguồn. Tuy nhiên:
+In certain migration scenarios, the JVM permits the startup option `--add-opens module/package=targetModule` to open a package in a controlled way when the source module cannot be edited. However:
 
-- Đây là **nới boundary tại runtime**, không làm code có quan hệ nestmates.
-- Nó có thể tạo lỗ hổng nếu mở rộng quá mức (đặc biệt `ALL-UNNAMED` mà không có review).
-- Không dùng các tùy chọn compatibility đã hết hiệu lực hoặc bị loại bỏ ở JDK mới để truy cập JDK internals.
-- Java 17+ mặc định strong encapsulation của phần lớn JDK internals; không suy luận một thủ thuật chạy ở JVM rất cũ vẫn hợp lệ trên JDK hiện hành.
-- Ưu tiên **public API**, qualified `opens` trong module mình kiểm soát hoặc cơ chế extension công khai của framework.
-- Khi buộc dùng runtime opens tạm thời, ghi phạm vi, chủ sở hữu, lý do, thời hạn migration, test và security review.
+- This is **relaxing a boundary at runtime**, not giving the code a nestmate relationship.
+- It can create security holes if opened too broadly (especially to `ALL-UNNAMED` without review).
+- Do not use compatibility options that have expired or been removed in newer JDKs to access JDK internals.
+- Java 17+ enforces strong encapsulation of most JDK internals by default; do not assume a trick that worked on a very old JVM remains valid on current JDKs.
+- Prefer **public APIs**, qualified `opens` in modules you control, or official framework extension mechanisms.
+- When temporary runtime opens must be used, document the scope, owner, reason, migration deadline, tests, and security review.
 
-**Không cố deep-reflect private fields của `java.lang.String` hay các lớp JDK nội bộ để làm việc thông thường.** Những implementation details có thể thay đổi và không phải public API ổn định.
+**Do not attempt to deep-reflect private fields of `java.lang.String` or internal JDK classes for routine work.** Implementation details can change and are not stable public APIs.
 
-## 14. Những lỗi phổ biến của MethodHandles.Lookup
+## 14. Common mistakes with MethodHandles.Lookup
 
-### 14.1. Lookup tạo nhầm caller
+### 14.1. Lookup created in the wrong caller
 
 ~~~java
-// Đây là Lookup của chính class gọi dòng code này:
+// This is the Lookup of the exact class calling this line of code:
 MethodHandles.Lookup caller = MethodHandles.lookup();
 ~~~
 
-Nếu bạn tạo lookup trong `ReflectionHelper` thay vì class nestmate, nó không tự có quyền private của target. Một lỗi thường là copy mẫu `MethodHandles.lookup()` từ ví dụ khác rồi đặt nó trong class không có quyền.
+If you create the lookup inside `ReflectionHelper` instead of a nestmate class, it does not automatically acquire private access to the target. A common mistake is copying a `MethodHandles.lookup()` snippet from another example and placing it inside an unauthorized class.
 
-### 14.2. Tưởng privateLookupIn có thể bỏ qua opens
+### 14.2. Assuming privateLookupIn ignores opens
 
 ~~~java
 MethodHandles.Lookup deep =
         MethodHandles.privateLookupIn(Target.class, caller);
 ~~~
 
-**Mã minh họa**; nếu target module khác không mở package, phép gọi thất bại. Nếu caller lookup thiếu `MODULE` hoặc `PRIVATE`, cũng thất bại. Không retry vô hạn hoặc tắt encapsulation bằng flags cũ.
+**Illustrative code**; if another target module does not open the package, the call fails. If the caller lookup lacks `MODULE` or `PRIVATE`, it also fails. Do not retry endlessly or disable encapsulation with legacy flags.
 
-### 14.3. Tưởng publicLookup có thể truy cập mọi public type nội bộ
+### 14.3. Assuming publicLookup can access every internal public type
 
-`publicLookup` chỉ có quyền công khai theo quy tắc module exports và accessibility. Public class trong package **không exported** của named module không trở thành public API có thể sử dụng tự do chỉ vì Java modifier là `public`.
+`publicLookup` only has public privileges per module exports and accessibility rules. A `public` class in a **non-exported** package of a named module does not become a freely usable public API merely because its Java modifier is `public`.
 
-### 14.4. Tưởng Lookup.in là phép nâng quyền
+### 14.4. Assuming Lookup.in escalates privileges
 
-`Lookup.in` tạo lookup mới và thường chỉ **giữ nguyên hoặc giảm** quyền, tùy target class/module. Đừng dùng nó như thay thế cho một `privateLookupIn` đã được cấp đúng.
+`Lookup.in` creates a new lookup and generally **preserves or reduces** privileges, depending on the target class/module. Do not use it as a substitute for a properly granted `privateLookupIn`.
 
-### 14.5. Nhầm findGetter với findStaticGetter
+### 14.5. Confusing findGetter with findStaticGetter
 
-Với `private int code;` là instance field, dùng:
+For an instance field `private int code;`, use:
 
 ~~~java
 MethodHandle getter =
         lookup.findGetter(NestAccessDemo.class, "code", int.class);
 ~~~
 
-Với `private static int counter;` mới dùng:
+For `private static int counter;`, use:
 
 ~~~java
 MethodHandle staticGetter =
@@ -774,23 +774,23 @@ MethodHandle staticGetter =
                 NestAccessDemo.class, "counter", int.class);
 ~~~
 
-**Đây là các đoạn minh họa** trong method có lookup đủ quyền và class/members tương ứng. Nếu field không tồn tại theo tên/chữ ký hoặc member static/instance không đúng, có thể nhận `NoSuchFieldException` hoặc lỗi truy cập.
+**These are illustrative snippets** inside a method with a sufficiently privileged lookup and matching classes/members. If the field does not exist by name/signature or static/instance kind mismatches, you may get `NoSuchFieldException` or an access error.
 
-### 14.6. invokeExact với kiểu không khớp
+### 14.6. invokeExact with mismatched types
 
-`MethodHandle.invokeExact` dựa trên **MethodType** và loại đối số/return type ngay tại call site. Một getter kiểu `(NestAccessDemo)int` cần receiver đúng kiểu và mong đợi return `int`:
+`MethodHandle.invokeExact` relies on **MethodType** and exact argument/return types at the call site. A getter of type `(NestAccessDemo)int` requires the exact receiver type and expects an `int` return:
 
 ~~~java
 int value = (int) getter.invokeExact(target);
 ~~~
 
-Nếu gán trực tiếp sang `Object`/không cast đúng trong vị trí kỳ vọng, có thể gặp `WrongMethodTypeException`. `MethodHandle.invoke(...)` có khả năng chuyển đổi kiểu theo quy tắc method handles nhưng không sửa thiếu quyền hoặc sai chữ ký method được tìm.
+If assigned directly to `Object` or lacking the expected cast at the call site, you can get `WrongMethodTypeException`. `MethodHandle.invoke(...)` can perform type conversions per method-handle rules, yet cannot fix missing access rights or a mismatched method signature being looked up.
 
-## 15. Kết hợp Reflection và MethodHandles đúng cách
+## 15. Combining Reflection and MethodHandles properly
 
-Một framework đôi khi tìm member bằng Reflection, rồi dùng MethodHandle để gọi nhanh/ổn định hơn sau khi đã tạo capability phù hợp.
+A framework sometimes looks up a member via Reflection, then uses a MethodHandle for faster/more consistent invocation after obtaining the proper capability.
 
-### Tạo MethodHandle từ reflected Method
+### Creating a MethodHandle from a reflected Method
 
 ~~~java
 Method method =
@@ -798,84 +798,84 @@ Method method =
 
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-// Đòi hỏi lookup có quyền truy cập member hoặc
-// reflected object đã được phép suppress checks theo hợp đồng.
+// Requires the lookup to have access to the member or
+// the reflected object to have been permitted to suppress checks per contract.
 MethodHandle handle = lookup.unreflect(method);
 ~~~
 
-**Đoạn minh họa**, cần class `Target` và caller có quyền phù hợp. `unreflect` không làm mọi private method trở thành public. Nó vẫn phải giải quyết quyền theo Lookup/accessible object và các điều kiện liên quan.
+**Illustrative snippet**, requiring class `Target` and a caller with appropriate privileges. `unreflect` does not make every private method public. It still must resolve permissions according to the Lookup/accessible object and related conditions.
 
-### Từ reflected Field tạo MethodHandle
+### Creating a MethodHandle from a reflected Field
 
 ~~~java
 Field f = Target.class.getDeclaredField("secret");
 MethodHandle getter = lookup.unreflectGetter(f);
 ~~~
 
-**Mã minh họa**, cần Lookup/field được cấp quyền. Nếu chỉ cần đọc/ghi field với semantics typed/atomic, có thể cân nhắc **`VarHandle`** (có từ Java 9) thay vì thao tác raw Reflection; quyền để lấy VarHandle vẫn do Lookup và JPMS kiểm tra.
+**Illustrative code**, requiring an authorized Lookup/field. If you only need typed/atomic field reads/writes, consider **`VarHandle`** (available since Java 9) instead of raw Reflection manipulation; permission to obtain a VarHandle is still checked by Lookup and JPMS.
 
-### Không cache handle trong registry không tin cậy
+### Do not cache handles in untrusted registries
 
-Nếu library cache MethodHandle để tối ưu, giữ cache trong boundary được bảo vệ. Một handle đã được cấp quyền private có thể tiếp tục được invoke bởi code nhận nó; **đừng coi một lần check access tại thời điểm tạo là lý do để công khai handle**.
+If a library caches MethodHandles for optimization, keep the cache inside a protected boundary. A handle already granted private privileges can continue to be invoked by any code that receives it; **do not treat a one-time access check at creation time as a reason to expose the handle publicly**.
 
-### Khi nào chọn API nào?
+### When to choose which API?
 
-| Tình huống | Gợi ý |
+| Scenario | Recommendation |
 | --- | --- |
-| Code application có source hợp lệ và compile-time types | Truy cập Java trực tiếp trong phạm vi cho phép |
-| Nested class cùng nest | Java direct private access hoặc Lookup từ nestmate theo nhu cầu |
-| Introspection cấu trúc class/methods | Core Reflection + `canAccess`/`trySetAccessible` khi cần |
-| Runtime invocation thường xuyên với signature rõ | `MethodHandle`/`VarHandle` có quyền hợp lệ |
-| Thư viện cần deep access vào named module khác | Chủ module dùng `opens package to framework.module` khi chính sách cho phép |
-| Plugin không đáng tin | Chỉ expose public/validated API, không cấp full-privilege Lookup |
-| Muốn sửa workaround synthetic accessor trước Java 11 | Compile/run theo Java 11+; không giả định class cũ tự có nest metadata |
+| Application code with valid source and compile-time types | Direct Java access within permitted scope |
+| Nested classes in the same nest | Java direct private access or Lookup from a nestmate as needed |
+| Introspecting class/method structure | Core Reflection + `canAccess`/`trySetAccessible` when needed |
+| Frequent runtime invocation with a known signature | `MethodHandle`/`VarHandle` with valid privileges |
+| Library needing deep access to another named module | Module owner uses `opens package to framework.module` when policy permits |
+| Untrusted plugin | Expose only public/validated APIs; never hand out full-privilege Lookups |
+| Fixing pre-Java-11 synthetic accessor workarounds | Compile/run targeting Java 11+; do not assume old classes gain nest metadata automatically |
 
-Không chọn MethodHandles chỉ vì “lúc nào cũng nhanh hơn Reflection”. Cả hai có thể được JIT tối ưu; lựa chọn phụ thuộc API, kiểu dữ liệu, tần suất, khả năng maintain và đo đạc thực.
+Do not choose MethodHandles merely because "they are always faster than Reflection." Both can be optimized by the JIT; the choice depends on API fit, types, frequency, maintainability, and real measurement.
 
-## 16. Lỗi và ngoại lệ nên bắt đúng
+## 16. Errors and exceptions to catch properly
 
-| Lỗi | Thường gặp ở đâu | Cách xử lý |
+| Error / Exception | Where commonly seen | How to handle |
 | --- | --- | --- |
-| `NoSuchFieldException` | `getDeclaredField`/`findGetter` sai tên hoặc kiểu | Kiểm class thực tế, field name, static/instance, signature |
-| `NoSuchMethodException` | `getDeclaredMethod`/`findVirtual` sai tên hoặc MethodType | Kiểm danh sách parameter types và return type |
-| `IllegalAccessException` | Reflection gọi private từ non-nestmate; Lookup thiếu quyền | Dùng public API, correct nest caller hoặc mở module hợp lệ |
-| `InaccessibleObjectException` | `setAccessible(true)` bị JPMS từ chối | Qualified `opens`/sửa design thay vì bypass |
-| `IllegalArgumentException` | `canAccess` sai receiver hoặc reflection wrong argument | Instance receiver đúng kiểu; static/constructor dùng null |
-| `InvocationTargetException` | `Method.invoke` gọi được nhưng method đích ném lỗi | Lấy `getCause()`; không lẫn access failure |
-| `WrongMethodTypeException` | `MethodHandle.invokeExact` sai call-site type | Khớp chính xác `MethodType` |
-| `ClassCastException` | Kết quả Reflection ép kiểu sai | Dùng declared type/safe cast |
-| `IllegalAccessError` / `IncompatibleClassChangeError` | Bytecode/linkage metadata/nest info không nhất quán | Kiểm lại class files, compiler và class-loader boundaries |
-| `NoClassDefFoundError` | Runtime thiếu dependency | Sửa module/classpath/runtime distribution |
+| `NoSuchFieldException` | `getDeclaredField`/`findGetter` with wrong name or type | Check actual class, field name, static/instance, signature |
+| `NoSuchMethodException` | `getDeclaredMethod`/`findVirtual` with wrong name or MethodType | Check parameter type list and return type |
+| `IllegalAccessException` | Reflection calling private from non-nestmate; Lookup lacking privileges | Use public API, proper nest caller, or valid module opening |
+| `InaccessibleObjectException` | `setAccessible(true)` rejected by JPMS | Qualified `opens` / fix design instead of bypassing |
+| `IllegalArgumentException` | Wrong receiver in `canAccess` or wrong argument in reflection | Exact instance receiver type; `null` for static/constructor |
+| `InvocationTargetException` | `Method.invoke` called the method, which then threw an error | Inspect `getCause()`; do not confuse with access failure |
+| `WrongMethodTypeException` | `MethodHandle.invokeExact` with mismatched call-site type | Match `MethodType` exactly |
+| `ClassCastException` | Wrong cast on Reflection result | Use declared type / safe cast |
+| `IllegalAccessError` / `IncompatibleClassChangeError` | Inconsistent bytecode/linkage metadata/nest info | Inspect class files, compiler, and class-loader boundaries |
+| `NoClassDefFoundError` | Missing runtime dependency | Fix module/classpath/runtime distribution |
 
-**Không** chuyển `IllegalAccessException` thành `null` rồi tiếp tục như member hợp lệ: điều đó có thể gây lỗi âm thầm và che cấu hình module sai.
+**Do not** turn `IllegalAccessException` into `null` and continue as if the member were valid: that can cause silent bugs and mask misconfigured modules.
 
-## 17. Kiểm thử đúng các quyền khác nhau
+## 17. Testing different permissions properly
 
-### Ma trận kiểm thử ngắn gọn
+### Concise test matrix
 
-| Case | Đầu vào/quan hệ | Kết quả mong đợi |
+| Case | Input / relationship | Expected result |
 | --- | --- | --- |
-| Nest member đọc private trực tiếp | `Outer.Inner` → `Outer.privateField` | Thành công trên class files Java 11+ cùng nest |
-| Nest member reflection | `Field.canAccess` rồi `Field.get` | `true` và đọc được |
-| Nest member MethodHandle | Lookup tạo trong `Inner`, `findGetter` | Tạo handle và invoke được |
-| Top-level class độc lập cùng package | Direct private field | Không hợp lệ ở mức source/bytecode access |
-| Top-level class độc lập Reflection | `canAccess` trước bật flag | `false` |
-| Top-level class độc lập Reflection | `Field.get` trước bật flag | `IllegalAccessException` |
-| Top-level class trong unnamed module | `trySetAccessible` private field | Có thể thành công do package open |
-| Top-level class độc lập MethodHandles | `MethodHandles.lookup().findGetter(private)` | `IllegalAccessException` |
-| Top-level class hợp quyền | `privateLookupIn(Target, caller)` cùng module | Có thể tạo deep lookup |
-| Lookup yếu | `privateLookupIn(Target, publicLookup)` | `IllegalAccessException` |
-| Named module chỉ exports | Cross-module `trySetAccessible` private | `false` |
-| Named module chỉ exports | Cross-module `privateLookupIn` | `IllegalAccessException` |
-| Named module qualified opens | `trySetAccessible`, `privateLookupIn` đúng target | Thành công nếu quyền/reads phù hợp |
-| Wrong receiver cho `canAccess` | Instance member + null | `IllegalArgumentException` |
-| Wrong MethodType | `invokeExact` với kiểu khác | `WrongMethodTypeException` |
-| MethodHandle bị lộ | Caller khác nhận valid privileged handle | Có thể invoke; phải kiểm design bảo mật |
-| Class file cũ không có nest metadata | Chạy trên JVM mới | Không suy luận phải có nest membership như class files mới |
+| Nest member reads private directly | `Outer.Inner` → `Outer.privateField` | Succeeds on Java 11+ class files in the same nest |
+| Nest member reflection | `Field.canAccess` then `Field.get` | `true` and reads successfully |
+| Nest member MethodHandle | Lookup created in `Inner`, `findGetter` | Creates handle and invokes successfully |
+| Independent top-level class in same package | Direct private field | Invalid at source/bytecode access level |
+| Independent top-level class Reflection | `canAccess` before enabling flag | `false` |
+| Independent top-level class Reflection | `Field.get` before enabling flag | `IllegalAccessException` |
+| Top-level class in unnamed module | `trySetAccessible` on private field | Can succeed due to open package |
+| Independent top-level class MethodHandles | `MethodHandles.lookup().findGetter(private)` | `IllegalAccessException` |
+| Privileged top-level class | `privateLookupIn(Target, caller)` in same module | Can create deep lookup |
+| Weak Lookup | `privateLookupIn(Target, publicLookup)` | `IllegalAccessException` |
+| Named module exports-only | Cross-module `trySetAccessible` on private | `false` |
+| Named module exports-only | Cross-module `privateLookupIn` | `IllegalAccessException` |
+| Named module qualified opens | `trySetAccessible`, `privateLookupIn` for authorized target | Succeeds if privileges/reads match |
+| Wrong receiver for `canAccess` | Instance member + `null` | `IllegalArgumentException` |
+| Wrong MethodType | `invokeExact` with different type | `WrongMethodTypeException` |
+| Leaked MethodHandle | Another caller receives a valid privileged handle | Can invoke; must review security design |
+| Old class file without nest metadata | Running on new JVM | Do not assume nest membership like new class files |
 
-### Test assertion cho demo đầu
+### Test assertions for the first demo
 
-Trong test có thể thay dòng console bằng:
+In tests, console prints can be replaced with:
 
 ~~~java
 if (!NestAccessDemo.Member.class.isNestmateOf(NestAccessDemo.class)) {
@@ -886,116 +886,116 @@ if (ExternalProbe.class.isNestmateOf(NestAccessDemo.class)) {
 }
 ~~~
 
-**Đoạn minh họa** nằm trong cùng package/fixture với hai class. Nó kiểm runtime class metadata, không phụ thuộc tên source file là gì.
+**Illustrative snippet** located in the same package/fixture as the two classes. It checks runtime class metadata, independent of what the source file is named.
 
-### Test modules và CI
+### Testing modules and CI
 
-- Biên dịch cả **source class** và **module-info.java** trên target Java phù hợp.
-- Chạy test với **module path** cho phép thử JPMS thật; chỉ dùng classpath/unnamed module sẽ không tái hiện lỗi đóng package.
-- Có cả test **exports-only (bị từ chối)** và **qualified opens (cho phép)**.
-- Kiểm với JDK/vendor/bản vá production; tránh phụ thuộc một IDE tình cờ thêm `--add-opens`.
-- Đừng ghi exception message đầy đủ làm expected stdout cố định; thông điệp có thể khác theo JDK.
-- Với code generation, kiểm class loader, module/package và quan hệ nest được JVM chấp nhận, không chỉ tên class giống nhau.
+- Compile both **source classes** and **`module-info.java`** on the appropriate Java target.
+- Run tests with the **module path** to exercise real JPMS; using only the classpath/unnamed module will not reproduce closed-package errors.
+- Include both **exports-only (denied)** and **qualified opens (allowed)** tests.
+- Test against production JDK/vendor/patch levels; avoid relying on an IDE that happens to pass `--add-opens`.
+- Do not hardcode full exception messages as fixed expected stdout; messages can vary across JDKs.
+- For code generation, verify class loaders, modules/packages, and JVM-accepted nest relationships, not just matching class names.
 
-## 18. Lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Ngộ nhận | Vì sao sai | Cách đúng |
+| Misconception | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “Private chỉ truy cập được trong một class file.” | Java 11 hỗ trợ nestmates across class files | Dùng JVM nest metadata và quy tắc JEP 181 |
-| “Cùng package = cùng nest.” | Package không tự tạo NestHost/NestMembers | Kiểm `isNestmateOf` |
-| “Hai top-level classes trong cùng file là nestmates.” | Quan hệ source file không xác lập nest | Chỉ nest metadata hợp lệ quyết định |
-| “`getDeclaredField` thành công nghĩa là `get` cũng thành công.” | Discovery khác access check | Dùng `canAccess` hoặc catch IllegalAccessException |
-| “`isAccessible()` cho biết có quyền.” | Deprecated; chỉ là suppress-access flag | Dùng `canAccess` |
-| “Nestmate luôn phải gọi `setAccessible(true)`.” | JVM cho quyền private trực tiếp | Không suppress checks nếu caller đã đủ quyền |
-| “Private field không thể được reflection đọc từ non-nestmate.” | Deep reflection hợp lệ có thể được cấp qua modules | Dùng `trySetAccessible` có kiểm soát |
-| “exports cho quyền deep reflection.” | Public API export khác package openness | Dùng qualified opens khi policy cho phép |
-| “opens biến hai class thành nestmates.” | Opens không đổi class-file metadata | Phân biệt module openness và nest membership |
-| “privateLookupIn bỏ qua mọi module rule.” | Cần caller full privilege/reads/opens | Cấp quyền đúng, không bypass |
-| “Lookup.in luôn tăng quyền.” | Có thể giảm modes, không nâng tùy ý | Dùng API đúng và kiểm lookupModes |
-| “publicLookup tạo private handle.” | Không có PRIVATE/MODULE | Dùng trusted Lookup hợp pháp |
-| “MethodHandle mỗi lần invoke đều kiểm caller.” | Access check quan trọng thực hiện lúc **tạo handle** | Giữ handle là capability nhạy cảm |
-| “Đưa Lookup private cho plugin không có rủi ro.” | Plugin có thể tạo handles tới private members | Không lộ capability mạnh |
-| “Bật opens ALL-UNNAMED cho mọi package là phương án lâu dài.” | Nới ranh giới quá rộng | Giới hạn qualified opens và migration plan |
-| “Reflection luôn chậm hơn MethodHandles.” | Hiệu năng tùy JIT/workload | Benchmark nếu thực sự quan trọng |
-| “Lỗi invokeExact luôn là lỗi access.” | Có thể do sai MethodType | Phân biệt lookup permission và call-site type |
-| “Class files Java 8 tự có NestHost khi chạy Java 11.” | JVM không tự sinh class-file attributes | Compile theo target và kiểm bytecode |
-| “Mở private member JDK bằng flag cũ là API ổn định.” | Strong encapsulation và internals thay đổi | Dùng public Java API hiện hành |
+| "Private can only be accessed within one class file." | Java 11 supports nestmates across class files | Use JVM nest metadata and JEP 181 rules |
+| "Same package = same nest." | Package does not create `NestHost`/`NestMembers` | Check `isNestmateOf` |
+| "Two top-level classes in the same file are nestmates." | Source file proximity does not establish a nest | Only valid nest metadata determines it |
+| "`getDeclaredField` succeeding means `get` will also succeed." | Discovery differs from access checks | Use `canAccess` or catch `IllegalAccessException` |
+| "`isAccessible()` tells whether access is allowed." | Deprecated; only reports the suppress-access flag | Use `canAccess` |
+| "Nestmates must always call `setAccessible(true)`." | The JVM grants private access directly | Do not suppress checks when the caller already has access |
+| "A private field can never be read reflectively by a non-nestmate." | Legitimate deep reflection can be granted via modules | Use `trySetAccessible` in a controlled manner |
+| "`exports` grants deep reflection rights." | Public API export differs from package openness | Use qualified `opens` when policy permits |
+| "`opens` turns two classes into nestmates." | `opens` does not alter class-file metadata | Distinguish module openness from nest membership |
+| "`privateLookupIn` bypasses all module rules." | Requires full-privilege caller / reads / opens | Grant proper rights, do not bypass |
+| "`Lookup.in` always escalates privileges." | Can drop modes, cannot escalate arbitrarily | Use the right API and check `lookupModes` |
+| "`publicLookup` creates private handles." | Lacks `PRIVATE`/`MODULE` | Use a legitimate trusted Lookup |
+| "`MethodHandle` checks the caller on every `invoke`." | Key access check occurs at **handle creation** | Treat handles as sensitive capabilities |
+| "Giving a private `Lookup` to a plugin carries no risk." | The plugin can create handles to private members | Do not expose powerful capabilities |
+| "Enabling `opens ALL-UNNAMED` for all packages is a long-term fix." | Widens boundaries excessively | Limit to qualified opens and a migration plan |
+| "Reflection is always slower than MethodHandles." | Performance depends on JIT/workload | Benchmark if performance truly matters |
+| "`invokeExact` errors are always access errors." | Could be a `MethodType` mismatch | Distinguish lookup permission from call-site type |
+| "Java 8 class files automatically gain `NestHost` on Java 11." | The JVM does not synthesize class-file attributes | Compile for the target and inspect bytecode |
+| "Opening private JDK members with legacy flags is a stable API." | Strong encapsulation and internals change | Use current public Java APIs |
 
-## 19. Checklist áp dụng vào dự án Java 11+
+## 19. Checklist for applying to Java 11+ projects
 
-- [ ] Khi muốn dựa vào nestmates, class files được biên dịch với metadata Java 11+ phù hợp.
-- [ ] Dùng `getNestHost`/`isNestmateOf` để xác minh, không suy luận từ tên có `$`.
-- [ ] Không nhầm cùng package/module với cùng nest.
-- [ ] Reflection discovery (`getDeclaredField`/`getDeclaredMethod`) được tách khỏi access/invoke.
-- [ ] Dùng `canAccess` thay API `isAccessible` deprecated.
-- [ ] Dùng `trySetAccessible` chỉ khi cần deep access và có hợp đồng module/security rõ.
-- [ ] Không giả định `exports` tương đương `opens`.
-- [ ] Với named modules, chỉ mở package đúng framework/module cần quyền khi được duyệt.
-- [ ] Tạo `MethodHandles.lookup()` ở caller thật sự có quyền, không phải helper ngẫu nhiên.
-- [ ] Chỉ dùng `privateLookupIn` với Lookup có PRIVATE+MODULE và ranh giới package/module cho phép.
-- [ ] Không coi `Lookup.in` là công cụ tự cấp private privileges.
-- [ ] Không truyền `MethodHandle` hoặc `Lookup` privileged tới code không tin cậy.
-- [ ] Xử lý `IllegalAccessException`, `InaccessibleObjectException` và `WrongMethodTypeException` đúng nguồn.
-- [ ] Nếu dùng `invokeExact`, xác minh type chính xác của receiver/parameters/return.
-- [ ] Có test cùng nest, ngoài nest, unnamed module, named module exports-only và opens.
-- [ ] Không dùng cờ bypass JDK internals đã lỗi thời; ưu tiên public APIs ổn định.
-- [ ] Không sửa class/module accessibility chỉ vì một test vô tình chạy trên classpath.
+- [ ] When relying on nestmates, class files are compiled with appropriate Java 11+ metadata.
+- [ ] Use `getNestHost`/`isNestmateOf` to verify, rather than inferring from names with `$`.
+- [ ] Do not confuse same package/module with same nest.
+- [ ] Keep reflection discovery (`getDeclaredField`/`getDeclaredMethod`) separate from access/invocation.
+- [ ] Use `canAccess` instead of the deprecated `isAccessible` API.
+- [ ] Use `trySetAccessible` only when deep access is needed and there is a clear module/security contract.
+- [ ] Do not assume `exports` is equivalent to `opens`.
+- [ ] With named modules, open packages only to the exact framework/module needing access when approved.
+- [ ] Create `MethodHandles.lookup()` in the caller that genuinely holds the privileges, not in an arbitrary helper.
+- [ ] Use `privateLookupIn` only with a Lookup that has `PRIVATE`+`MODULE` and permitted package/module boundaries.
+- [ ] Do not treat `Lookup.in` as a tool to grant private privileges on its own.
+- [ ] Do not pass privileged `MethodHandle` or `Lookup` instances to untrusted code.
+- [ ] Handle `IllegalAccessException`, `InaccessibleObjectException`, and `WrongMethodTypeException` accurately at their source.
+- [ ] When using `invokeExact`, verify exact receiver/parameter/return types.
+- [ ] Include tests for same nest, outside nest, unnamed module, named module exports-only, and opens.
+- [ ] Do not use outdated JDK-internals bypass flags; prefer stable public APIs.
+- [ ] Do not relax class/module accessibility merely because a test happened to run on the classpath.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Hai class cùng package và cùng module có chắc thuộc cùng nest không?
+**Question 1.** Are two classes in the same package and same module guaranteed to belong to the same nest?
 
-**Không.** Nest membership dựa trên thông tin runtime của JVM và `NestHost`/`NestMembers`. Hai top-level classes độc lập có thể cùng package nhưng không phải nestmates.
+**No.** Nest membership relies on JVM runtime information and `NestHost`/`NestMembers`. Two independent top-level classes can share a package without being nestmates.
 
-**Câu 2.** Với Java 11, một nested member class đọc private field của enclosing host có phải bật `setAccessible(true)` không?
+**Question 2.** In Java 11, must a nested member class reading a private field of its enclosing host enable `setAccessible(true)`?
 
-**Không**, khi member là nestmate hợp lệ. JVM cho phép private access trong cùng nest, và Reflection/MethodHandles có thể áp dụng quyền này.
+**No**, when the member is a valid nestmate. The JVM permits private access within the same nest, and Reflection/MethodHandles can honor this permission.
 
-**Câu 3.** `Class.getDeclaredField("secret")` không ném exception nhưng `Field.get(instance)` ném `IllegalAccessException`; có mâu thuẫn không?
+**Question 3.** `Class.getDeclaredField("secret")` throws no exception yet `Field.get(instance)` throws `IllegalAccessException`; is there a contradiction?
 
-**Không.** Tìm metadata và dùng member là hai công đoạn với access checks khác nhau.
+**No.** Discovering metadata and using the member are two distinct steps with different access checks.
 
-**Câu 4.** `Field.canAccess(instance) == true` có chứng minh accessible flag đã được bật không?
+**Question 4.** Does `Field.canAccess(instance) == true` prove the accessible flag has been enabled?
 
-**Không.** Caller có thể đã đủ quyền, ví dụ là nestmate, dù chưa suppress access checks.
+**No.** The caller may already have sufficient permission—for example, by being a nestmate—without suppressing access checks.
 
-**Câu 5.** Vì sao `AccessibleObject.isAccessible()` không nên dùng để kiểm permission?
+**Question 5.** Why should `AccessibleObject.isAccessible()` not be used to check permissions?
 
-**Vì** nó đã deprecated và chỉ trả flag suppressing access checks; API hiện hành là `canAccess(...)`.
+**Because** it is deprecated and only returns the suppress-access-checks flag; the current API is `canAccess(...)`.
 
-**Câu 6.** Named module `lib.model` `exports demo.model`, nhưng không `opens`. Một module khác có thể dùng `privateLookupIn(Vault.class, lookup)` để đọc private field không?
+**Question 6.** Named module `lib.model` `exports demo.model`, yet does not `opens` it. Can another module use `privateLookupIn(Vault.class, lookup)` to read a private field?
 
-**Không**, nếu thiếu package openness tương ứng. `exports` không tự cấp deep reflection tới private members.
+**No**, without corresponding package openness. `exports` does not automatically grant deep reflection into private members.
 
-**Câu 7.** Nếu thêm `opens demo.model to app.runner`, hai class `Vault` và `Main` có trở thành nestmates không?
+**Question 7.** If `opens demo.model to app.runner` is added, do `Vault` and `Main` become nestmates?
 
-**Không.** Chỉ thay quyền deep reflection cho `app.runner`, không thay metadata nest.
+**No.** That only changes deep-reflection permission for `app.runner`, not nest metadata.
 
-**Câu 8.** `MethodHandles.lookup()` gọi từ `ExternalProbe` có tự có quyền private của `NestAccessDemo` không?
+**Question 8.** Does `MethodHandles.lookup()` called from `ExternalProbe` automatically have private access to `NestAccessDemo`?
 
-**Không.** Lookup gắn với caller `ExternalProbe`. Trong demo nó bị từ chối, nhưng `privateLookupIn` có thể thành công khi module policy cho phép.
+**No.** The lookup is bound to caller `ExternalProbe`. In the demo it is denied, while `privateLookupIn` can succeed when module policy permits.
 
-**Câu 9.** Có nên gửi một private MethodHandle cho plugin không tin cậy vì “nó chỉ là object”?
+**Question 9.** Should a private MethodHandle be handed to an untrusted plugin because "it is just an object"?
 
-**Không.** Handle là **capability đã được kiểm quyền lúc tạo**; plugin nhận nó có thể invoke ngay cả khi plugin không tự tạo được handle tương ứng.
+**No.** A handle is a **capability whose access was checked at creation time**; the plugin receiving it can invoke it even if the plugin could not create that handle itself.
 
-**Câu 10.** Dùng `invokeExact(target)` với return type không khớp có gây lỗi access không?
+**Question 10.** Does calling `invokeExact(target)` with a mismatched return type cause an access error?
 
-**Không nhất thiết.** Nó thường dẫn tới `WrongMethodTypeException`; handle có thể đã được tạo hợp lệ và quyền truy cập hoàn toàn đúng.
+**Not necessarily.** It usually results in `WrongMethodTypeException`; the handle may have been validly created with completely valid access permissions.
 
-## 21. Tài liệu chính thức và kiến thức còn áp dụng
+## 21. Official documentation and still-applicable knowledge
 
-1. [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): thay đổi JVM access checks từ Java 11, metadata `NestHost`/`NestMembers` và lợi ích tránh synthetic accessors.
+1. [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): JVM access-check changes since Java 11, `NestHost`/`NestMembers` metadata, and the benefit of avoiding synthetic accessors.
 2. [Java SE 11 — `Class`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getNestHost()`, `getNestMembers()`, `isNestmateOf(...)`.
-3. [Java SE 11 — `AccessibleObject`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess`, `trySetAccessible`, `setAccessible`, cách module openness ảnh hưởng deep reflection.
+3. [Java SE 11 — `AccessibleObject`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess`, `trySetAccessible`, `setAccessible`, and how module openness affects deep reflection.
 4. [Java SE 11 — `Field`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/reflect/Field.html): `getInt`, `get`, `set`, access checking.
-5. [Java SE 11 — `Method`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, `InvocationTargetException` và access control.
+5. [Java SE 11 — `Method`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, `InvocationTargetException`, and access control.
 6. [Java SE 11 — `MethodHandles`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup`, `publicLookup`, `privateLookupIn`.
-7. [Java SE 11 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup class, lookup modes, `findGetter`/`findVirtual`, access-check timing và nestmate access.
-8. [Java SE 11 — `MethodHandle`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact`, method type và capability security.
+7. [Java SE 11 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup class, lookup modes, `findGetter`/`findVirtual`, access-check timing, and nestmate access.
+8. [Java SE 11 — `MethodHandle`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact`, method type, and capability security.
 9. [Java SE 11 — `Module`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Module.html): readability/exports/opens.
 10. [Java SE 11 — Java Platform Module System](https://docs.oracle.com/en/java/javase/11/docs/specs/jls/jls-7.html#jls-7.7): `module-info.java`, `requires`, `exports`, `opens`.
-11. [Java SE 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): các nguyên tắc lookup/private access/nestmates vẫn được hỗ trợ trên JDK hiện đại.
-12. [Java SE 26 — `AccessibleObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): API `canAccess`/`trySetAccessible` tiếp tục được dùng thay `isAccessible` deprecated.
+11. [Java SE 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup/private access/nestmate principles remain supported on modern JDKs.
+12. [Java SE 26 — `AccessibleObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess`/`trySetAccessible` APIs continue to be used instead of deprecated `isAccessible`.
 
-**Ghi nhớ:** Java 11 đưa **nest-based access** vào JVM để các lớp cùng nest truy cập private của nhau. **Reflection** kiểm quyền khi dùng member và có `canAccess`/`trySetAccessible`; **MethodHandles.Lookup** kiểm quyền khi tạo handle, với quyền gắn vào caller/lookup modes. **exports ≠ opens**, `privateLookupIn` không bỏ qua module rules, và MethodHandle/Lookup privileged là capability cần được bảo vệ. Tách đúng ba lớp khái niệm **nest membership → access check → module openness** sẽ giúp bạn viết reflection và MethodHandles an toàn, hoạt động trên JDK hiện đại.
+**Remember:** Java 11 introduces **nest-based access** into the JVM so classes in the same nest can access each other's private members. **Reflection** checks access when using a member and provides `canAccess`/`trySetAccessible`; **MethodHandles.Lookup** checks access when creating a handle, with privileges tied to the caller/lookup modes. **`exports` ≠ `opens`**, `privateLookupIn` does not bypass module rules, and privileged MethodHandles/Lookups are capabilities that must be protected. Cleanly separating the three conceptual layers **nest membership → access check → module openness** will help you write safe reflection and MethodHandles code that works on modern JDKs.

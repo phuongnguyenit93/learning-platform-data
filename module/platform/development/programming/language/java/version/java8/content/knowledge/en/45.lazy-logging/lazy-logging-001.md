@@ -1,104 +1,104 @@
-# Logger với Supplier<String> — logging theo nhu cầu trong Java
+# Logger with Supplier<String> — Lazy Logging in Java
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and Problem to Solve
 
-Logging giúp quan sát ứng dụng, xác định lỗi, phân tích hiệu năng và tra cứu các sự kiện vận hành. Tuy nhiên, một thông điệp log có thể tốn công **ngay cả khi mức log đó đang tắt**, nếu lập trình viên dựng chuỗi trước khi gọi logger:
+Logging helps observe applications, identify errors, analyze performance, and trace operational events. However, a log message can incur work **even when that log level is disabled**, if the developer builds the string before calling the logger:
 
 ```java
 logger.fine("Order details: " + expensiveDescription(order));
 ```
 
-*Đây là snippet minh họa; `logger`, `order` và `expensiveDescription` chưa được định nghĩa.*
+*This is an illustrative snippet; `logger`, `order`, and `expensiveDescription` are not defined.*
 
-Trong biểu thức này, Java phải thực hiện phép ghép chuỗi và gọi `expensiveDescription(order)` **trước khi** bước vào `logger.fine(...)`. Nếu môi trường production chỉ bật mức `INFO` trở lên, thông điệp `FINE` sẽ không xuất ra, nhưng công tính toán nói trên đã phát sinh.
+In this expression, Java must perform string concatenation and call `expensiveDescription(order)` **before** entering `logger.fine(...)`. If the production environment only enables `INFO` and above, the `FINE` message will not be emitted, yet the computation cost above has already occurred.
 
-Từ **Java 8**, `java.util.logging.Logger` có các overload nhận `Supplier<String>`. Chúng trì hoãn **việc tạo String**, cho đến khi logger quyết định thông điệp **được phép log theo effective level**:
+Since **Java 8**, `java.util.logging.Logger` has overloads accepting `Supplier<String>`. They defer **String creation** until the logger decides the message **is allowed to be logged according to the effective level**:
 
 ```java
 logger.fine(() -> "Order details: "
         + expensiveDescription(order));
 ```
 
-*Snippet minh họa, không phải chương trình độc lập.*
+*Illustrative snippet, not a standalone program.*
 
-Nếu `FINE` bị tắt ở Logger, phần thân lambda không được gọi. Nếu `FINE` được bật, Logger yêu cầu supplier tạo thông điệp rồi chuyển bản ghi đến các Handler/Filter theo cơ chế JUL (*java.util.logging*).
+If `FINE` is disabled on the Logger, the lambda body is not invoked. If `FINE` is enabled, the Logger asks the supplier to produce the message and then forwards the record to Handlers/Filters according to the JUL (*java.util.logging*) mechanism.
 
-Bài học thuộc nhóm **“Logging theo nhu cầu”** và tập trung vào đề bài **“Logger với Supplier<String>”**. Bạn sẽ học:
+This lesson belongs to the **“Lazy Logging”** group and focuses on **“Logger with Supplier<String>”**. You will learn:
 
-1. Vì sao truyền `String` dựng sẵn và truyền `Supplier<String>` cho kết quả chi phí khác nhau.
-2. Các overload `log(Level,Supplier<String>)`; `fine`, `finer`, `finest`, `info`, `warning`, `severe`, `config`.
-3. Cách kiểm tra `isLoggable(Level)` và hiểu effective level, kế thừa từ logger cha.
-4. Khác nhau giữa **mức của Logger**, **Filter của Logger**, **mức của Handler** và **Filter của Handler**.
-5. Vì sao supplier có thể được tính dù Handler không xuất record.
-6. Cách log exception bằng `log(Level,Throwable,Supplier<String>)` mà vẫn giữ `Throwable` trong `LogRecord`.
-7. Cách gắn source class/method bằng `logp(Level,String,String,Supplier<String>)`.
-8. Khi nào dùng logging có placeholder `{0}` và khi nào dùng supplier.
-9. Lỗi khi đưa side effect, truy cập mutable state hoặc thông tin nhạy cảm vào supplier.
-10. Kiểm thử logging bằng `Handler` thu thập record, không phụ thuộc log console, timestamp hay locale.
-11. Cấu hình JUL đúng hai tầng Logger/Handler; phân biệt JUL với SLF4J hoặc `System.Logger`.
-12. Các nguyên tắc đo hiệu năng, giảm log noise, tránh rò rỉ PII/secret và không dùng logger làm transaction/audit ledger.
+1. Why passing a pre-built `String` and passing a `Supplier<String>` result in different costs.
+2. The overloads `log(Level,Supplier<String>)`; `fine`, `finer`, `finest`, `info`, `warning`, `severe`, `config`.
+3. How to check `isLoggable(Level)` and understand the effective level and inheritance from a parent logger.
+4. The difference between **Logger level**, **Logger Filter**, **Handler level**, and **Handler Filter**.
+5. Why a supplier can still be evaluated even though a Handler does not output the record.
+6. How to log exceptions using `log(Level,Throwable,Supplier<String>)` while keeping the `Throwable` in the `LogRecord`.
+7. How to attach source class/method using `logp(Level,String,String,Supplier<String>)`.
+8. When to use logging with `{0}` placeholders and when to use a supplier.
+9. Errors caused by putting side effects, accessing mutable state, or including sensitive information inside a supplier.
+10. Testing logging with a `Handler` that collects records, without depending on console logs, timestamps, or locale.
+11. Configuring JUL properly across both Logger/Handler layers; distinguishing JUL from SLF4J or `System.Logger`.
+12. Principles for measuring performance, reducing log noise, avoiding PII/secret leaks, and not using a logger as a transaction/audit ledger.
 
-Tất cả code runnable minh họa dùng **Java 17+**; API `Supplier<String>` trong `java.util.logging.Logger` đã tồn tại từ **Java 8** và vẫn hiện hành trong JDK mới. Ví dụ có thể chạy bằng JDK 17, 21, 24 hoặc 26.
+All runnable illustrative code uses **Java 17+**; the `Supplier<String>` API in `java.util.logging.Logger` has existed since **Java 8** and remains current in newer JDKs. Examples can be run with JDK 17, 21, 24, or 26.
 
-## 2. Hiểu đúng `Supplier<String>`
+## 2. Understanding `Supplier<String>` Correctly
 
-`Supplier<T>` nằm trong `java.util.function` và có một phương thức trừu tượng `T get()`. Với `Supplier<String>`, `get()` trả về **chuỗi thông điệp log**.
+`Supplier<T>` is in `java.util.function` and has a single abstract method `T get()`. With `Supplier<String>`, `get()` returns the **log message string**.
 
 ```java
 Supplier<String> message = () -> "Status: OK";
 String value = message.get();
 ```
 
-*Snippet cần import `java.util.function.Supplier`.*
+*Snippet requires importing `java.util.function.Supplier`.*
 
-Lambda `() -> ...` không tự chạy khi được tạo; chỉ khi một bên gọi `get()` thì biểu thức trong lambda mới được đánh giá. Logger khai thác đặc điểm đó để tránh tạo thông điệp vô ích khi mức log bị tắt.
+The lambda `() -> ...` does not execute automatically when created; only when a caller invokes `get()` is the expression inside the lambda evaluated. Logger leverages this characteristic to avoid useless message construction when the log level is disabled.
 
-Có thể viết bằng method reference:
+It can also be written with a method reference:
 
 ```java
 logger.fine(service::buildDiagnosticMessage);
 ```
 
-*Snippet minh họa, giả định method không nhận tham số và trả về `String`. Không gọi `service.buildDiagnosticMessage()` bên ngoài dấu `::`.*
+*Illustrative snippet, assuming the method takes no parameters and returns `String`. Do not call `service.buildDiagnosticMessage()` outside `::`.*
 
-### 2.1. Điều được trì hoãn và điều không được trì hoãn
+### 2.1. What Is Deferred and What Is Not Deferred
 
-| Biểu thức | Đánh giá thông điệp khi nào? | Khi `FINE` tắt |
+| Expression | When is the message evaluated? | When `FINE` is disabled |
 | --- | --- | --- |
-| `logger.fine("x=" + calculate())` | Trước khi gọi `fine` | `calculate()` **vẫn chạy** |
-| `logger.fine(String.format("%s", calculate()))` | Trước khi gọi `fine` | `calculate()` **vẫn chạy** |
-| `logger.fine(() -> "x=" + calculate())` | Bên trong `Supplier.get()` | `calculate()` **không chạy** do logger-level check |
-| `logger.log(Level.FINE, () -> calculate())` | Bên trong supplier | `calculate()` **không chạy** khi FINE tắt |
-| `String value = calculate(); logger.fine(() -> value)` | `calculate()` đã chạy trước | **Không** tiết kiệm công tính trước |
-| `logger.fine(() -> cachedValue)` | Trả lại giá trị đã có | Tiết kiệm ít nếu thông điệp vốn sẵn |
+| `logger.fine("x=" + calculate())` | Before calling `fine` | `calculate()` **still runs** |
+| `logger.fine(String.format("%s", calculate()))` | Before calling `fine` | `calculate()` **still runs** |
+| `logger.fine(() -> "x=" + calculate())` | Inside `Supplier.get()` | `calculate()` **does not run** due to the logger-level check |
+| `logger.log(Level.FINE, () -> calculate())` | Inside the supplier | `calculate()` **does not run** when FINE is disabled |
+| `String value = calculate(); logger.fine(() -> value)` | `calculate()` already ran beforehand | **Does not** save the upfront computation cost |
+| `logger.fine(() -> cachedValue)` | Returns an already available value | Little savings if the message is already ready |
 
-**Điểm quan trọng:** Java vẫn phải **tạo/capture đối tượng lambda** hoặc tham chiếu khi gọi API, dù JIT có thể tối ưu. Supplier **không** đảm bảo “zero allocation/zero overhead”; nó chủ yếu tránh **công việc tạo nội dung thông điệp** khi Logger không chấp nhận mức log.
+**Important point:** Java still has to **create/capture the lambda object** or reference at the API call site, although the JIT may optimize it. Supplier does **not** guarantee “zero allocation/zero overhead”; it primarily avoids **the work of constructing message content** when the Logger does not accept the log level.
 
-Khi đã cần log, hàm tạo chuỗi vẫn chạy. Supplier không thay thế thiết kế logging hợp lý, batching, cấu hình mức log hoặc đo hiệu năng.
+Once logging is actually needed, the string-building function still runs. Supplier does not replace sound logging design, batching, log level configuration, or performance measurement.
 
-## 3. Các overload hiện hành của JUL Logger
+## 3. Current Overloads of JUL Logger
 
-`java.util.logging.Logger` có nhiều phương thức nhận supplier kể từ Java 8:
+`java.util.logging.Logger` has several methods accepting a supplier since Java 8:
 
-| Phương thức | Mức/ý nghĩa |
+| Method | Level / meaning |
 | --- | --- |
-| `logger.log(Level.FINE, supplier)` | Đặt mức tùy chọn từ `Level` |
-| `logger.finest(supplier)` | Chẩn đoán rất chi tiết |
-| `logger.finer(supplier)` | Chẩn đoán chi tiết |
-| `logger.fine(supplier)` | Chẩn đoán |
-| `logger.config(supplier)` | Thông tin cấu hình |
-| `logger.info(supplier)` | Sự kiện thông thường |
-| `logger.warning(supplier)` | Cảnh báo |
-| `logger.severe(supplier)` | Lỗi nghiêm trọng |
-| `logger.log(level, throwable, supplier)` | Gắn throwable trong record |
-| `logger.logp(level, className, methodName, supplier)` | Nêu source class/method rõ ràng |
-| `logger.logp(level, className, methodName, throwable, supplier)` | Có source và throwable |
+| `logger.log(Level.FINE, supplier)` | Sets an arbitrary level from `Level` |
+| `logger.finest(supplier)` | Most detailed diagnostics |
+| `logger.finer(supplier)` | Detailed diagnostics |
+| `logger.fine(supplier)` | Diagnostics |
+| `logger.config(supplier)` | Configuration information |
+| `logger.info(supplier)` | Normal events |
+| `logger.warning(supplier)` | Warnings |
+| `logger.severe(supplier)` | Severe errors |
+| `logger.log(level, throwable, supplier)` | Attaches a throwable to the record |
+| `logger.logp(level, className, methodName, supplier)` | Explicitly specifies source class/method |
+| `logger.logp(level, className, methodName, throwable, supplier)` | Includes source and throwable |
 
-Các overload trên **không giống** những overload nhận `String`. Đừng viết `logger.log(Level.FINE, supplier.get())` nếu muốn lazy: bạn vừa gọi `get()` sớm.
+The overloads above are **not the same** as the overloads taking `String`. Do not write `logger.log(Level.FINE, supplier.get())` if you want lazy behavior: you just called `get()` eagerly.
 
-Một số phương thức `logrb` dùng bundle name kiểu `String` đã được đánh dấu deprecated trong JDK hiện hành; **không dùng các overload legacy đó** cho code mới. Khi cần localization, ưu tiên API `ResourceBundle` vẫn được hỗ trợ hoặc tầng i18n được thiết kế rõ ràng.
+Some `logrb` methods taking a `String` bundle name have been marked deprecated in current JDKs; **do not use those legacy overloads** in new code. When localization is needed, prefer the still-supported `ResourceBundle` API or a well-designed i18n layer.
 
-### 3.1. Cách gọi phổ biến
+### 3.1. Common Calling Patterns
 
 ```java
 private static final Logger LOGGER =
@@ -111,15 +111,15 @@ LOGGER.log(Level.WARNING, exception,
         () -> "Saving request failed, requestId=" + safeId);
 ```
 
-*Snippet trong class/service giả định có các giá trị và phương thức tương ứng, cần imports `java.util.logging.*`. Không phải chương trình chạy độc lập.*
+*Snippet inside a hypothetical class/service with corresponding values and methods, requiring `java.util.logging.*` imports. Not a standalone runnable program.*
 
-**Quy ước production:** thường tạo logger có tên theo class/subsystem và lưu trong `private static final`. Trong các chương trình demo, ta dùng `Logger.getAnonymousLogger()` để tránh tình trạng các demo cùng tên bị ảnh hưởng cấu hình toàn cục và tạo Handler ghi console không kiểm soát.
+**Production convention:** typically create a logger named after the class/subsystem and store it in `private static final`. In the demo programs, we use `Logger.getAnonymousLogger()` to prevent demos with the same name from being affected by global configuration and creating uncontrolled console-writing Handlers.
 
-## 4. Demo: FINE tắt thì supplier không chạy
+## 4. Demo: When FINE Is Disabled, the Supplier Does Not Run
 
-Ta tạo một `Logger` riêng, tắt parent handlers, bật `INFO`, gắn Handler thu thập thông điệp. Counter chỉ dùng trong **test** để đo số lần supplier được gọi; không nên đặt side effect trong supplier production.
+We create an isolated `Logger`, disable parent handlers, enable `INFO`, and attach a Handler to collect messages. The counter is used only in **tests** to measure how many times the supplier is called; do not put side effects inside production suppliers.
 
-Lưu `LazyLoggerBasicsDemo.java`:
+Save `LazyLoggerBasicsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -173,7 +173,7 @@ public class LazyLoggerBasicsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac LazyLoggerBasicsDemo.java
@@ -188,29 +188,29 @@ afterInfo = 1
 messages = [INFO:info#1]
 ```
 
-`FINE` (500) nhỏ hơn `INFO` (800), nên `fine` không gọi supplier. Với `info`, supplier được gọi để tạo `"info#1"` và Handler nhận record.
+`FINE` (500) is lower than `INFO` (800), so `fine` does not invoke the supplier. For `info`, the supplier is invoked to create `"info#1"` and the Handler receives the record.
 
-**Đây không phải bằng chứng Logger chưa hề tiêu tốn CPU**: check level, dựng/capture lambda và gọi method vẫn có chi phí nhỏ; phần được bỏ qua là **tính nội dung** trong supplier.
+**This is not proof that the Logger consumed zero CPU**: level checking, creating/capturing the lambda, and calling the method still have a small cost; what is skipped is **computing the content** inside the supplier.
 
-## 5. Level của Logger hoạt động thế nào?
+## 5. How Does Logger Level Work?
 
-Trong JUL, các mức tiêu chuẩn có mức độ ưu tiên (giá trị số) như sau:
+In JUL, the standard levels have the following priority levels (numeric values):
 
-| Level | Numeric value | Ví dụ ý nghĩa |
+| Level | Numeric value | Example meaning |
 | --- | ---: | --- |
-| `OFF` | `Integer.MAX_VALUE` | Tắt logging |
-| `SEVERE` | 1000 | Lỗi nghiêm trọng |
-| `WARNING` | 900 | Cảnh báo |
-| `INFO` | 800 | Thông tin thông thường |
-| `CONFIG` | 700 | Thông tin cấu hình |
+| `OFF` | `Integer.MAX_VALUE` | Turn off logging |
+| `SEVERE` | 1000 | Severe error |
+| `WARNING` | 900 | Warning |
+| `INFO` | 800 | Normal information |
+| `CONFIG` | 700 | Configuration information |
 | `FINE` | 500 | Diagnostics |
-| `FINER` | 400 | Diagnostics chi tiết |
-| `FINEST` | 300 | Diagnostics rất chi tiết |
-| `ALL` | `Integer.MIN_VALUE` | Cho phép mọi mức thông thường |
+| `FINER` | 400 | Detailed diagnostics |
+| `FINEST` | 300 | Very detailed diagnostics |
+| `ALL` | `Integer.MIN_VALUE` | Allow all normal levels |
 
-Ví dụ Logger hiệu lực `WARNING` chỉ nhận `WARNING` và `SEVERE` trong các mức tiêu chuẩn. `Logger.isLoggable(level)` kiểm tra **effective level của chính Logger**.
+For example, a Logger with an effective level of `WARNING` only accepts `WARNING` and `SEVERE` among the standard levels. `Logger.isLoggable(level)` checks the **effective level of the Logger itself**.
 
-Lưu `SupplierLevelsDemo.java`:
+Save `SupplierLevelsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -288,13 +288,13 @@ fineEnabled = false
 warningEnabled = true
 ```
 
-**Không đồng nhất numeric level với số lỗi:** chúng là các giá trị thứ bậc cho filtering. Bạn có thể định nghĩa custom `Level` nhưng cần tránh trộn mức mới tùy tiện nếu hệ thống vận hành đã dựa vào bộ mức JUL tiêu chuẩn.
+**Do not equate numeric levels with error counts:** they are hierarchical values for filtering. You can define a custom `Level`, but avoid mixing arbitrary new levels if operations already rely on the standard JUL level set.
 
-### 5.1. Effective level và logger cha
+### 5.1. Effective Level and Parent Logger
 
-`logger.getLevel()` có thể trả `null`, nghĩa là Logger kế thừa mức từ ancestor có level được cấu hình. `getLevel()==null` **không đồng nghĩa logging bị tắt**.
+`logger.getLevel()` can return `null`, meaning the Logger inherits its level from an ancestor with a configured level. `getLevel()==null` **does not mean logging is disabled**.
 
-Lưu `InheritedLoggerLevelDemo.java`:
+Save `InheritedLoggerLevelDemo.java`:
 
 ```java
 import java.util.logging.Level;
@@ -338,22 +338,22 @@ warningBefore = true
 fineAfter = true
 ```
 
-Trong ứng dụng thật, các logger thường được tổ chức theo tên gói/class và kế thừa cấu hình từ logger cha. `setLevel(null)` khôi phục cơ chế kế thừa, không được xem là “lỗi thiếu cấu hình”.
+In real applications, loggers are usually organized by package/class name and inherit configuration from parent loggers. `setLevel(null)` restores the inheritance mechanism; it is not considered a “missing configuration error”.
 
-## 6. Hai tầng lọc: Logger chấp nhận, Handler có thể vẫn từ chối
+## 6. Two Filtering Layers: Logger Accepts, Handler May Still Reject
 
-`Supplier<String>` giúp tránh dựng chuỗi khi **logger-level check** không đạt. Nhưng sau khi Logger cho phép, record có thể tiếp tục bị:
+`Supplier<String>` avoids building strings when the **logger-level check** fails. However, after the Logger permits it, the record can still be rejected by:
 
-- **Filter của Logger** loại.
-- **Handler level** loại.
-- **Filter của Handler** loại.
-- Một cơ chế khác ở Handler hoặc formatter/đích xuất ngăn ghi.
+- **Logger Filter** rejecting it.
+- **Handler level** rejecting it.
+- **Handler Filter** rejecting it.
+- Another mechanism in the Handler or formatter/output destination preventing writing.
 
-**Đừng khẳng định:** “Nếu một thông điệp không xuất hiện trong file/console thì supplier chắc chắn không chạy”. Chỉ khi **mức Logger tắt** là có bảo đảm từ lazy overload rằng thông điệp không cần được tạo.
+**Do not claim:** “If a message does not appear in a file/console, the supplier definitely did not run”. Only when the **Logger level is disabled** is there a guarantee from the lazy overload that the message does not need to be constructed.
 
-Ví dụ Logger cho phép `INFO` nhưng Handler chỉ xuất `WARNING`:
+For example, the Logger allows `INFO` while the Handler only outputs `WARNING`:
 
-Lưu `TwoStageLoggingDemo.java`:
+Save `TwoStageLoggingDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -417,15 +417,15 @@ constructed = 2
 delivered = [WARNING:important#2]
 ```
 
-**Giải thích:** `INFO` đã vượt logger check nên supplier tạo `"discarded#1"`; sau đó Handler mức WARNING không xuất nó. `WARNING` vừa đạt logger check vừa qua Handler, nên xuất `"important#2"`.
+**Explanation:** `INFO` passed the logger check so the supplier built `"discarded#1"`; afterward the WARNING-level Handler did not output it. `WARNING` passed both the logger check and the Handler, so `"important#2"` was emitted.
 
-**Hệ quả tối ưu:** Nếu bạn tốn hàng chục mili-giây dựng một thông điệp `INFO` nhưng Handler thường chỉ nhận `WARNING`, nên cân nhắc cấu hình lại **Logger level** chứ không kỳ vọng Handler loại record sẽ tiết kiệm chi phí dựng message.
+**Optimization consequence:** If you spend tens of milliseconds building an `INFO` message while the Handler usually only accepts `WARNING`, consider reconfiguring the **Logger level** rather than expecting Handler rejection to save message-building cost.
 
-### 6.1. Logger Filter cũng có thể kiểm tra sau khi supplier được gọi
+### 6.1. Logger Filter Can Also Inspect After the Supplier Is Invoked
 
-Vì Logger cần bản ghi để áp dụng filter trên `LogRecord`, **không dùng Logger Filter để đảm bảo skip việc tính supplier**. Khi filter dựa vào nội dung message, có thể chính message phải được tạo trước khi filter quyết định. Thiết kế xác thực/thông tin nhạy cảm không được dựa vào “Filter sẽ chặn nên an toàn”.
+Because the Logger needs the record to apply the filter on `LogRecord`, **do not rely on a Logger Filter to guarantee skipping supplier evaluation**. When a filter relies on message content, the message itself may have to be created before the filter decides. Security/sensitive-data designs must not rely on “the Filter will block it so it is safe”.
 
-Lưu `LoggerFilterDemo.java`:
+Save `LoggerFilterDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -488,11 +488,11 @@ supplierCalls = 2
 delivered = [KEEP 2]
 ```
 
-Đây là ví dụ về bộ lọc record, không phải khuyến nghị dùng `getMessage().startsWith(...)` cho tất cả hệ thống log. Nếu muốn từ chối thông điệp vì lý do bảo mật, tốt nhất **không tạo hoặc gửi thông điệp nhạy cảm từ đầu**.
+This is an example of a record filter, not a recommendation to use `getMessage().startsWith(...)` for all logging systems. If you want to reject messages for security reasons, it is best **not to create or send sensitive messages in the first place**.
 
-## 7. Dựng String sớm khác hoàn toàn truyền Supplier
+## 7. Eager String Construction Differs Completely from Passing a Supplier
 
-Lưu `EagerVsLazyDemo.java`:
+Save `EagerVsLazyDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -538,26 +538,26 @@ afterLazyDisabled = 1
 afterLazyEnabled = 2
 ```
 
-Ở dòng đầu, `describe()` chạy trước khi method logging nhận `String`, nên dù `FINE` đang bị tắt vẫn tăng counter. Dòng thứ hai có lambda trì hoãn. Dòng thứ ba đạt `WARNING` nên gọi supplier.
+On the first line, `describe()` runs before the logging method receives the `String`, so even though `FINE` is disabled, the counter still increments. The second line has a lambda that defers evaluation. The third line meets `WARNING`, so the supplier is invoked.
 
-**Chú ý khi chép mẫu sang code thật:**
+**Watch out when copying the pattern into real code:**
 
 ```java
 String costly = buildExpensiveString();
-logger.fine(() -> costly); // KHÔNG lazy phần build
+logger.fine(() -> costly); // NOT lazy for the build part
 ```
 
-Muốn trì hoãn, cả thao tác tốn công phải **nằm trong lambda**:
+To defer it, the entire expensive operation must **be inside the lambda**:
 
 ```java
 logger.fine(() -> buildExpensiveString());
 ```
 
-*Hai snippet minh họa; `buildExpensiveString` chưa được định nghĩa.*
+*Two illustrative snippets; `buildExpensiveString` is not defined.*
 
-## 8. Tham số `{0}` và Supplier là hai kỹ thuật khác nhau
+## 8. `{0}` Parameters and Supplier Are Two Different Techniques
 
-JUL hỗ trợ logging message template với `Object` parameters:
+JUL supports logging message templates with `Object` parameters:
 
 ```java
 logger.log(Level.INFO,
@@ -565,22 +565,22 @@ logger.log(Level.INFO,
         new Object[]{orderId, amount});
 ```
 
-*Snippet minh họa, giả định các giá trị đã khai báo.*
+*Illustrative snippet, assuming the values are already declared.*
 
-Trong quy trình JUL, `LogRecord.getMessage()` có thể giữ **template thô**, còn `LogRecord.getParameters()` giữ đối số. `Formatter.formatMessage` thường thực hiện định dạng theo **`java.text.MessageFormat`**, trong đó placeholder là `{0}`, `{1}`, không phải `%s` (của `String.format`) hay `{}` (của một số framework khác).
+In the JUL workflow, `LogRecord.getMessage()` can hold the **raw template**, while `LogRecord.getParameters()` holds the arguments. `Formatter.formatMessage` typically performs formatting according to **`java.text.MessageFormat`**, where placeholders are `{0}`, `{1}`, not `%s` (from `String.format`) or `{}` (from some other frameworks).
 
-**Điểm hiệu năng:** đối số của lời gọi Java vẫn được tính **trước** khi truyền vào method. Ví dụ:
+**Performance point:** arguments to a Java call are still evaluated **before** passing into the method. For example:
 
 ```java
 logger.log(Level.FINE, "details {0}",
         expensiveObjectToCompute());
 ```
 
-*Snippet minh họa, không độc lập.*
+*Illustrative snippet, not standalone.*
 
-`expensiveObjectToCompute()` vẫn chạy kể cả khi logger không nhận FINE. Tuy nhiên, nếu bạn đã có object `orderId` và `amount`, overload với template và params có thể phù hợp; formatter có thể trì hoãn việc format và localization theo đích log. **Không** khẳng định Supplier luôn nhanh hơn tham số hóa; chọn theo chi phí tạo đối số và khả năng trình bày/structured logging của pipeline.
+`expensiveObjectToCompute()` still runs even if the logger does not accept FINE. However, if you already have the `orderId` and `amount` objects, the template-and-params overload may be appropriate; the formatter can defer formatting and localization per log destination. **Do not** claim that Supplier is always faster than parameterization; choose based on argument creation cost and the presentation/structured-logging capabilities of the pipeline.
 
-Lưu `MessageParametersDemo.java`:
+Save `MessageParametersDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -654,36 +654,36 @@ params = 2
 supplierMessage = ready=42
 ```
 
-**Phân biệt:**
+**Distinction:**
 
-- `log(Level,String,Object[])` giữ template và params trong record; formatter nhận trách nhiệm diễn đạt.
-- `log(Level,Supplier<String>)` tạo **một String** khi Logger cho phép, không tự biến chuỗi thành fields có cấu trúc.
-- Nếu ứng dụng cần structured logs với fields truy vấn riêng, hãy thiết kế Handler/formatter hoặc logging framework phù hợp; đừng dùng concatenation như một hệ thống schema.
+- `log(Level,String,Object[])` keeps the template and params in the record; the formatter takes responsibility for rendering.
+- `log(Level,Supplier<String>)` creates **a single String** when the Logger permits, without automatically turning the string into structured fields.
+- If the application needs structured logs with separately queryable fields, design an appropriate Handler/formatter or logging framework; do not use concatenation as a schema system.
 
-## 9. Log exception đúng cách mà vẫn lazy thông điệp
+## 9. Logging Exceptions Properly While Keeping Messages Lazy
 
-Gọi đơn thuần:
+Simply calling:
 
 ```java
 logger.warning(() -> "failed: " + ex);
 ```
 
-*Snippet minh họa, giả định `ex` là exception đã có.*
+*Illustrative snippet, assuming `ex` is an existing exception.*
 
-sẽ chứa văn bản `ex.toString()` trong message, nhưng **không gắn `Throwable` vào `LogRecord`**. Formatter/handler khó truy cập nguyên vẹn stack trace/causes theo cấu trúc.
+will include the text of `ex.toString()` in the message, but **does not attach the `Throwable` to the `LogRecord`**. Formatters/handlers have difficulty accessing the intact stack trace/causes structurally.
 
-JUL có overload:
+JUL provides the overload:
 
 ```java
 logger.log(Level.WARNING, ex,
         () -> "Saving request failed: requestId=" + safeId);
 ```
 
-*Snippet minh họa, giả định `ex` và `safeId` đã khai báo.*
+*Illustrative snippet, assuming `ex` and `safeId` are declared.*
 
-Tham số thứ hai là `Throwable`, thứ ba là `Supplier<String>`. **Không đảo thứ tự** thành `log(level,supplier,ex)`; đó không phải overload trên.
+The second parameter is `Throwable`, and the third is `Supplier<String>`. **Do not swap the order** to `log(level,supplier,ex)`; that is not the overload above.
 
-Lưu `ThrowableSupplierDemo.java`:
+Save `ThrowableSupplierDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -756,11 +756,11 @@ sameThrowable = true
 builds = 1
 ```
 
-**Ranh giới bảo mật:** Exception có thể chứa thông tin nhạy cảm trong message/cause/stack context. Việc gắn throwable đúng không miễn trừ quy tắc redaction, access control hoặc data retention của hệ thống log.
+**Security boundary:** Exceptions may contain sensitive information in their message/cause/stack context. Attaching a throwable properly does not exempt it from the log system's redaction, access control, or data retention rules.
 
-## 10. Ghi rõ source class/method bằng `logp`
+## 10. Specifying Source Class/Method Explicitly with `logp`
 
-Đôi khi chương trình có lớp wrapper logging hoặc cần nêu source cụ thể. `Logger.logp` nhận source class và source method:
+Sometimes a program has a logging wrapper layer or needs to state a specific source. `Logger.logp` accepts source class and source method:
 
 ```java
 logger.logp(Level.FINE,
@@ -768,9 +768,9 @@ logger.logp(Level.FINE,
         () -> "validated=true");
 ```
 
-*Snippet minh họa; cần `java.util.logging.Level`.*
+*Illustrative snippet; requires `java.util.logging.Level`.*
 
-Lưu `LogpSupplierDemo.java`:
+Save `LogpSupplierDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -834,13 +834,13 @@ level = FINE
 message = validated=true
 ```
 
-`logp` không bắt buộc cho mọi lời gọi; JUL cũng có khả năng suy ra caller trong một số overload, nhưng thông tin source phụ thuộc stack/cách wrapper thực hiện. Nếu việc nêu source rõ là quan trọng với framework wrapper, `logp` giúp tránh dựa vào suy đoán caller. Các chuỗi source do programmer cung cấp không phải chứng cứ xác thực nguồn bảo mật.
+`logp` is not required for every call; JUL can also infer the caller in some overloads, though source information depends on the stack/how wrappers behave. If stating the source explicitly matters for a framework wrapper, `logp` avoids relying on caller inference. Programmer-supplied source strings are not security-authenticated proof of origin.
 
-## 11. Đừng đặt side effect trong Supplier
+## 11. Do Not Put Side Effects Inside a Supplier
 
-Khi log ở `FINE` bị tắt, lambda **không chạy**. Điều đó có nghĩa bất cứ side effect trong lambda cũng sẽ biến mất: cập nhật counter nghiệp vụ, ghi database, gửi message, thay đổi trạng thái hoặc kiểm tra validation không được đặt trong Supplier chỉ vì tiện viết.
+When `FINE` logging is disabled, the lambda **does not run**. That means any side effect inside the lambda also disappears: updating business counters, writing to a database, sending messages, mutating state, or performing validation checks must not be placed inside a Supplier just for convenience.
 
-**Sai:**
+**Wrong:**
 
 ```java
 logger.fine(() -> {
@@ -849,11 +849,11 @@ logger.fine(() -> {
 });
 ```
 
-*Anti-pattern minh họa, không phải chương trình độc lập.*
+*Illustrative anti-pattern, not a standalone program.*
 
-Khi `FINE` bị tắt, `processedOrders++` không chạy. Khi mức log thay đổi trong runtime, số xử lý thay đổi theo cấu hình log — sai hoàn toàn về nghiệp vụ.
+When `FINE` is disabled, `processedOrders++` does not run. When the log level changes at runtime, the processed count changes according to the log configuration — completely wrong in terms of business logic.
 
-**Đúng:** làm nghiệp vụ **ngoài** lambda; supplier chỉ tạo văn bản quan sát:
+**Correct:** do business work **outside** the lambda; the supplier only produces observational text:
 
 ```java
 processedOrders++;
@@ -861,15 +861,15 @@ int snapshot = processedOrders;
 logger.fine(() -> "processedOrders=" + snapshot);
 ```
 
-*Snippet minh họa trong một ngữ cảnh đồng bộ phù hợp, chưa định nghĩa `processedOrders`. Nếu nhiều thread cùng cập nhật counter, phải dùng cấu trúc thread-safe thích hợp.*
+*Illustrative snippet in an appropriate synchronized context; `processedOrders` is not defined. If multiple threads update the counter concurrently, an appropriate thread-safe structure must be used.*
 
-**Không dùng việc log có được ghi ra hay không làm logic điều khiển chương trình.** Logging là quan sát, không phải cơ chế transaction hoặc đồng bộ state.
+**Do not use whether a log is emitted as program control flow.** Logging is observation, not a transaction or state-synchronization mechanism.
 
-### 11.1. Nếu Supplier ném exception thì sao?
+### 11.1. What If the Supplier Throws an Exception?
 
-Hàm tạo message là code Java thật. Nếu nó ném `RuntimeException`, lời gọi logging có thể ném exception ngược lên caller. Vì vậy đừng đặt serialization phức tạp, thao tác I/O dễ lỗi hoặc logic không được bảo vệ vào các lambda này trên hot path.
+The message-building function is real Java code. If it throws a `RuntimeException`, the logging call may throw that exception back up to the caller. Therefore, do not put complex serialization, error-prone I/O operations, or unguarded logic inside these lambdas on hot paths.
 
-Lưu `SupplierExceptionDemo.java`:
+Save `SupplierExceptionDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -920,32 +920,32 @@ enabledThrows = true
 attempts = 1
 ```
 
-Counter ở ví dụ là instrumentation để xác nhận lazy behavior. Trong code thật, message supplier nên đơn giản, **không gây side effect** và ít nguy cơ ném exception.
+The counter in the example is instrumentation to verify lazy behavior. In real code, a message supplier should be simple, **side-effect-free**, and unlikely to throw exceptions.
 
-Nếu formatter/handler xảy ra lỗi, cơ chế ErrorManager/Handler lại có contract riêng; đừng nhầm nó với exception xảy ra trực tiếp trong Supplier.
+If an error occurs in a formatter/handler, the ErrorManager/Handler mechanism has its own contract; do not confuse it with an exception occurring directly inside the Supplier.
 
-## 12. Capture trạng thái: snapshot hay giá trị đang thay đổi?
+## 12. Capturing State: Snapshot or Changing Value?
 
-Lambda có thể tham chiếu một object mutable. Khi việc tạo thông điệp phụ thuộc state có thể đổi, người đọc log có thể khó hiểu:
+A lambda can reference a mutable object. When message creation depends on state that can change, log readers may find it confusing:
 
 ```java
 logger.info(() -> "state=" + sharedState.get());
 ```
 
-*Snippet minh họa, `sharedState` phải được khai báo và thread-safe.*
+*Illustrative snippet; `sharedState` must be declared and thread-safe.*
 
-Supplier sẽ đọc state **khi được gọi**, không phải “ảnh chụp lúc developer viết lambda”. Trong JUL thường Logger gọi supplier khi log level cho phép; không nên dựa vào thời điểm chính xác giữa nhiều thread đang thay đổi state.
+The supplier reads state **when invoked**, not as a “snapshot at the moment the developer wrote the lambda”. In JUL, the Logger usually invokes the supplier when the log level permits; you should not rely on exact timing among multiple threads mutating state.
 
-Khi cần gắn log với một quyết định đã có, tạo snapshot ổn định:
+When you need to tie a log to an already-made decision, create a stable snapshot:
 
 ```java
 String stateAtDecision = sharedState.get();
 logger.info(() -> "state=" + stateAtDecision);
 ```
 
-*Snippet minh họa, biến local phải effectively final.*
+*Illustrative snippet; the local variable must be effectively final.*
 
-Lưu `SupplierSnapshotDemo.java`:
+Save `SupplierSnapshotDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1005,19 +1005,19 @@ java SupplierSnapshotDemo
 messages = [snapshot=v1, current=v2]
 ```
 
-**Hiểu đúng:** snapshot đã được tạo **trước** `logger.info`, nên nếu việc tạo snapshot rất tốn kém thì sẽ phát sinh ngay cả khi log disabled. Đó là lựa chọn có chủ đích khi nghiệp vụ cần dữ liệu snapshot. Nếu snapshot chỉ phục vụ debug, có thể cân nhắc tạo **trong** supplier từ một nguồn thread-safe, chấp nhận giá trị được quan sát tại thời điểm log được dựng.
+**Proper understanding:** the snapshot was created **before** `logger.info`, so if snapshot creation is very expensive it will incur cost even when logging is disabled. That is a deliberate trade-off when business logic needs snapshot data. If the snapshot is only for debugging, consider creating it **inside** the supplier from a thread-safe source, accepting the value observed at the time the log is built.
 
-### 12.1. Effectively-final và mutable container
+### 12.1. Effectively-final and Mutable Containers
 
-Biến local được lambda capture phải `final` hoặc **effectively final**. Nhưng object mà biến local tham chiếu có thể mutable; tính effectively-final của biến không khiến object thành immutable.
+Local variables captured by a lambda must be `final` or **effectively final**. However, the object that a local variable references can still be mutable; a variable being effectively final does not make the object immutable.
 
-`StringBuilder` hay `HashMap` dùng chung giữa threads không an toàn chỉ vì xuất hiện bên trong lambda. Đừng log bằng cách duyệt một collection đang bị sửa không đồng bộ từ thread khác; tốt hơn tạo snapshot an toàn hoặc log những field đã được xử lý và kiểm soát.
+A `StringBuilder` or `HashMap` shared across threads is not safe just because it appears inside a lambda. Do not log by iterating over a collection being modified without synchronization from another thread; it is better to create a safe snapshot or log controlled, processed fields.
 
-## 13. Logging có thể cấu hình khi runtime đang chạy
+## 13. Logging Can Be Configured at Runtime
 
-`Logger.setLevel` có thể thay đổi trong runtime. Do đó không được tạo message bằng cách đoán rằng “FINE luôn tắt” hoặc cache kết quả `isLoggable` vô thời hạn.
+`Logger.setLevel` can change at runtime. Therefore, do not build messages by assuming “FINE is always off” or caching the result of `isLoggable` indefinitely.
 
-`logger.isLoggable(Level.FINE)` kiểm tra trạng thái **tại thời điểm gọi**:
+`logger.isLoggable(Level.FINE)` checks the state **at the time of the call**:
 
 ```java
 if (logger.isLoggable(Level.FINE)) {
@@ -1026,21 +1026,21 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ```
 
-*Snippet minh họa.*
+*Illustrative snippet.*
 
-Mẫu này hợp lý khi việc tạo trace yêu cầu **nhiều bước ngoài một lambda** hoặc bạn cần tránh tạo đối tượng trung gian. Tuy nhiên có khoảng thời gian giữa `isLoggable` và `fine`: cấu hình có thể thay đổi. Đây là phép kiểm tra tối ưu **best-effort**, không phải giao dịch nguyên tử với thay đổi cấu hình.
+This pattern makes sense when building the trace requires **multiple steps outside a single lambda** or you need to avoid creating intermediate objects. However, there is a window between `isLoggable` and `fine`: configuration can change. This is a **best-effort** optimization check, not an atomic transaction with configuration changes.
 
-Với một thông điệp đơn giản, thường ưu tiên:
+For a single simple message, usually prefer:
 
 ```java
 logger.fine(() -> buildVeryExpensiveTrace());
 ```
 
-*Snippet minh họa.*
+*Illustrative snippet.*
 
-Đừng gọi `isLoggable` rồi vẫn dựng chuỗi **ngoài** điều kiện hoặc tin rằng check đó đảm bảo Handler sẽ xuất record.
+Do not call `isLoggable` and still build the string **outside** the condition, or believe that the check guarantees a Handler will output the record.
 
-Lưu `DynamicLevelDemo.java`:
+Save `DynamicLevelDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1112,20 +1112,20 @@ messages = [trace#1]
 currentFineEnabled = false
 ```
 
-Đây là tuần tự thay đổi cấu hình để tạo kết quả xác định. Nếu nhiều thread thay đổi level đồng thời, không dựa trên số log chính xác cho correctness của ứng dụng.
+This is a sequential configuration change to produce deterministic output. If multiple threads change the level concurrently, do not rely on exact log counts for application correctness.
 
-## 14. Handler có trách nhiệm xuất/log format và có thể có chi phí riêng
+## 14. Handlers Are Responsible for Output/Formatting and May Have Their Own Costs
 
-Pipeline JUL có thể đơn giản hóa:
+The JUL pipeline can be simplified as:
 
 ```text
 logger.fine(() -> buildMessage())
        |
        v
 Logger effective-level check
-       | false --> return, không gọi supplier
+       | false --> return, do not invoke supplier
        v true
-Supplier.get()  (dựng String)
+Supplier.get()  (build String)
        |
        v
 LogRecord (+ Logger Filter)
@@ -1137,22 +1137,22 @@ LogRecord (+ Logger Filter)
        +--> Handler C level/filter --> Formatter --> collector
 ```
 
-*Đây là sơ đồ khái niệm: thứ tự chi tiết có thể được implement tùy API, và một handler có thể dùng xử lý bất đồng bộ.*
+*This is a conceptual diagram: detailed ordering may depend on the API implementation, and a handler may use asynchronous processing.*
 
-`Formatter` có thể thực hiện string format, localization và xử lý parameters vào **thời điểm record được xuất**. `Supplier` **chỉ** trì hoãn việc tạo **message String theo Logger-level check**; nó không tự:
+`Formatter` can perform string formatting, localization, and parameter processing at **the time the record is emitted**. `Supplier` **only** defers creating **the message String based on the Logger-level check**; it does not automatically:
 
-- Trì hoãn việc tạo `Throwable` đã có trước đó.
-- Bảo đảm Handler không phải format message.
-- Bảo đảm record được ghi xuống ổ đĩa thành công.
-- Bảo đảm output được giữ nguyên mọi dữ liệu như JSON structured fields.
-- Bảo đảm delivery exactly once.
-- Thay thế kiểm soát queue/backpressure của handler bất đồng bộ.
+- Defer creating a `Throwable` that was already constructed beforehand.
+- Guarantee the Handler will not have to format the message.
+- Guarantee the record is successfully written to disk.
+- Guarantee the output preserves all data such as JSON structured fields.
+- Guarantee exactly-once delivery.
+- Replace queue/backpressure control of an asynchronous handler.
 
-Khi tạo custom Handler, phải quan tâm thread-safety. Javadoc Handler nêu rằng handler có thể bị gọi đồng thời từ nhiều thread, nên production handler không được dùng `ArrayList` không đồng bộ như các demo đơn-thread bên trên. Trong demo, `ArrayList` chỉ có một thread, không phải mẫu production.
+When creating a custom Handler, you must care about thread-safety. The Handler Javadoc states that a handler may be invoked concurrently from multiple threads, so a production handler must not use an unsynchronized `ArrayList` like the single-threaded demos above. In the demos, `ArrayList` only has one thread; it is not a production pattern.
 
-### 14.1. Custom Handler thread-safe để quan sát LogRecord
+### 14.1. Thread-Safe Custom Handler to Observe LogRecord
 
-Lưu `SafeCaptureHandlerDemo.java`:
+Save `SafeCaptureHandlerDemo.java`:
 
 ```java
 import java.util.List;
@@ -1210,13 +1210,13 @@ count = 2
 messages = [first, second]
 ```
 
-**Giới hạn:** `CopyOnWriteArrayList` thuận tiện cho demo/ít ghi và cho thread-safe collection, nhưng không nhất thiết phù hợp với logger nhận **hàng triệu event/giây**. Một logging pipeline production cần phân tích throughput, retention, backpressure, overflow policy và chi phí từng handler.
+**Limitation:** `CopyOnWriteArrayList` is convenient for demos/low-write scenarios and provides a thread-safe collection, but it is not necessarily suitable for a logger receiving **millions of events per second**. A production logging pipeline requires analyzing throughput, retention, backpressure, overflow policy, and per-handler costs.
 
-## 15. Cấu hình console và logger trong ứng dụng
+## 15. Configuring Console and Logger in an Application
 
-Nếu muốn thấy `FINE` trên console của JUL, **cả logger và ConsoleHandler** phải nhận FINE. Chỉ `logger.setLevel(Level.FINE)` có thể chưa đủ nếu console handler ở mức INFO.
+If you want to see `FINE` on the JUL console, **both the logger and `ConsoleHandler`** must accept FINE. Calling `logger.setLevel(Level.FINE)` alone may not be enough if the console handler is at INFO.
 
-Một ví dụ cấu hình trong `logging.properties`:
+An example configuration in `logging.properties`:
 
 ```properties
 handlers=java.util.logging.ConsoleHandler
@@ -1226,50 +1226,50 @@ java.util.logging.ConsoleHandler.level=FINE
 java.util.logging.ConsoleHandler.formatter=java.util.logging.SimpleFormatter
 ```
 
-Đây là **mẫu cấu hình**, không phải Java code runnable. `com.example.orders` là tên logger/package ví dụ và phải được thay bằng namespace thật. Hãy kiểm tra cấu hình root/parent handlers của ứng dụng để tránh xuất log trùng lặp.
+This is a **configuration sample**, not runnable Java code. `com.example.orders` is an example logger/package name and must be replaced with the real namespace. Check the application's root/parent handler configuration to avoid duplicate log output.
 
-Chạy một ứng dụng Java có cấu hình:
+Running a Java application with configuration:
 
 ```bash
 java -Djava.util.logging.config.file=logging.properties com.example.Main
 ```
 
-*Lệnh minh họa khi đã có file cấu hình và class `com.example.Main` trên classpath. Không có file đó trong ví dụ độc lập.*
+*Illustrative command assuming the config file and `com.example.Main` class exist on the classpath. That file is not present in the standalone example.*
 
-Nếu ứng dụng chạy trên server/container/framework có quản lý logging riêng, cấu hình JUL có thể được bridge hoặc chuyển tiếp đến backend khác. Cần xác định hệ thống logging thực sự đang sử dụng, tránh đồng thời gắn nhiều Handler dẫn tới duplicated log.
+If the application runs on a server/container/framework with its own logging management, JUL configuration may be bridged or forwarded to another backend. Determine which logging system is actually in use and avoid attaching multiple Handlers simultaneously that lead to duplicated logs.
 
-### 15.1. Không hiểu sai `Logger.getLogger` và `Logger.getAnonymousLogger`
+### 15.1. Do Not Misunderstand `Logger.getLogger` and `Logger.getAnonymousLogger`
 
-- `Logger.getLogger("com.example.orders.OrderService")` lấy một named logger, tiện cho hierarchy và cấu hình production.
-- `Logger.getAnonymousLogger()` tạo logger ẩn danh, phù hợp minh họa/test độc lập khi không muốn trùng tên.
-- `logger.setUseParentHandlers(false)` trong các ví dụ giúp **không có output phụ từ root logger**.
-- `logger.addHandler(handler)` gắn đích xuất; cần quản lý lifecycle khi là handler thật có I/O.
-- `logger.setFilter(...)` chỉ là một lớp lọc, không tự đảm bảo bảo mật hoặc skip tính supplier.
+- `Logger.getLogger("com.example.orders.OrderService")` retrieves a named logger, convenient for hierarchy and production configuration.
+- `Logger.getAnonymousLogger()` creates an anonymous logger, suitable for standalone demos/tests when you do not want name collisions.
+- `logger.setUseParentHandlers(false)` in the examples ensures **no extra output from the root logger**.
+- `logger.addHandler(handler)` attaches an output destination; lifecycle management is required when it is a real handler with I/O.
+- `logger.setFilter(...)` is only one filtering layer, and does not by itself guarantee security or skipping supplier evaluation.
 
-Tránh dùng field `Logger.global` đã deprecated trong các JDK hiện hành. Trong code mới, tạo named logger theo class hoặc dùng API hệ thống phù hợp với framework.
+Avoid using the deprecated `Logger.global` field in modern JDKs. In new code, create a named logger per class or use the API appropriate for your framework.
 
-## 16. Bảo mật: log ít nhất dữ liệu cần thiết
+## 16. Security: Log the Minimum Necessary Data
 
-Supplier giúp giảm chi phí khi log disabled, **không phải cơ chế bảo vệ thông tin nhạy cảm**.
+Supplier reduces cost when logging is disabled; it is **not a mechanism for protecting sensitive information**.
 
-Một lambda như:
+A lambda like:
 
 ```java
 logger.fine(() -> "Authorization: " + bearerToken);
 ```
 
-*Anti-pattern minh họa; không được log token thật.*
+*Illustrative anti-pattern; never log real tokens.*
 
-khi bật FINE trong production có thể xuất token. Logger Filter hoặc Handler không đảm bảo dữ liệu không được tạo/đưa vào LogRecord. Đừng log password, API key, access token, session cookie, số thẻ, bí mật cá nhân, nội dung request/response đầy đủ không được phép, hay PII mà không có policy.
+when FINE is enabled in production can output the token. Logger Filters or Handlers do not guarantee that sensitive data was not created/placed into the `LogRecord`. Do not log passwords, API keys, access tokens, session cookies, card numbers, personal secrets, unauthorized full request/response bodies, or PII without a policy.
 
-**Nên làm:**
+**Do:**
 
-- Log những mã định danh phi nhạy cảm, mã kết quả, loại sự kiện, thời gian xử lý đã được cho phép.
-- Dùng redaction/masking nhất quán và review log schema.
-- Phân quyền đọc log, giới hạn retention, encryption at rest/in transit theo hạ tầng.
-- Không dùng log message được dựng theo ngôn ngữ tự do làm kho audit bắt buộc không được mất dữ liệu.
+- Log approved non-sensitive identifiers, result codes, event types, and processing durations.
+- Use consistent redaction/masking and review log schemas.
+- Enforce log read permissions, retention limits, and encryption at rest/in transit per infrastructure policy.
+- Do not use free-form log messages as a mandatory audit store where data loss is unacceptable.
 
-Lưu `SafeLoggingMessageDemo.java`:
+Save `SafeLoggingMessageDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1333,33 +1333,33 @@ messages = [request=req-42 validation_failed]
 containsSensitive = false
 ```
 
-Đây chỉ là **minh họa việc không đưa email vào message**. Trong hệ thống thật, ngay cả request ID hoặc business identifiers cũng cần được phân loại bảo mật; không tự mặc định mọi identifier đều public.
+This only **demonstrates keeping an email out of the message**. In real systems, even request IDs or business identifiers need security classification; do not automatically assume every identifier is public.
 
-## 17. Có nên gọi `toString()` trên object nặng trong supplier?
+## 17. Should You Call `toString()` on Heavy Objects Inside a Supplier?
 
-Supplier tránh gọi `toString()` khi logger-level bị tắt nếu viết:
+Supplier avoids calling `toString()` when the logger level is disabled if written as:
 
 ```java
 logger.fine(() -> "payload=" + expensiveObject);
 ```
 
-*Snippet giả định object đã tồn tại và `toString()` có thể tốn công.*
+*Snippet assuming the object already exists and `toString()` can be costly.*
 
-Khi FINE bật, phép nối chuỗi có thể gọi `toString()`. Cần thận trọng:
+When FINE is enabled, string concatenation may invoke `toString()`. Be careful:
 
-- `toString()` có thể tải một graph object rất lớn, sinh dữ liệu nhạy cảm hoặc có lỗi.
-- `toString()` không nhất thiết thread-safe nếu đọc mutable object.
-- Lazy logging không tự tránh N+1 SQL queries nếu getter/ORM `toString` truy cập dữ liệu lazily.
-- Tránh serialization toàn bộ JSON/request trong hot loop nếu chỉ cần vài field chẩn đoán.
-- Nếu cần cấu trúc/fields, tích hợp logger/formatter được thiết kế cho structured logging.
+- `toString()` can traverse a very large object graph, expose sensitive data, or throw errors.
+- `toString()` is not necessarily thread-safe if it reads a mutable object.
+- Lazy logging does not prevent N+1 SQL queries if getters/ORM `toString` fetch data lazily.
+- Avoid serializing entire JSON/requests in a hot loop if only a few diagnostic fields are needed.
+- If structure/fields are needed, integrate a logger/formatter designed for structured logging.
 
-Không nên dựa vào `toString()` của dữ liệu domain làm log schema ổn định. Nếu thay đổi implementation, log text có thể thay đổi, làm hỏng việc tìm kiếm/alert.
+Do not rely on a domain object's `toString()` as a stable log schema. If the implementation changes, log text can change, breaking search/alerts.
 
-## 18. So với SLF4J, Log4j và System.Logger
+## 18. Comparison with SLF4J, Log4j, and System.Logger
 
-**JUL** là `java.util.logging` trong JDK, có API `Logger.log(Level,Supplier<String>)` từ Java 8. **SLF4J** là facade bên ngoài, còn **Log4j** là một framework logging. Chúng có các API, overloads và cơ chế parameterization/lazy evaluation khác nhau.
+**JUL** is `java.util.logging` in the JDK, with `Logger.log(Level,Supplier<String>)` available since Java 8. **SLF4J** is an external facade, and **Log4j** is a logging framework. They have different APIs, overloads, and parameterization/lazy-evaluation mechanisms.
 
-**Không chuyển nguyên xi cú pháp:**
+**Do not copy-paste syntax verbatim:**
 
 ```java
 java.util.logging.Logger jul =
@@ -1367,36 +1367,36 @@ java.util.logging.Logger jul =
 jul.fine(() -> "costly=" + compute());
 ```
 
-*Snippet minh họa, `compute()` chưa được định nghĩa.*
+*Illustrative snippet; `compute()` is not defined.*
 
-sang `org.slf4j.Logger` và giả định nó nhận cùng Supplier ở mọi phiên bản. Hãy xem **đúng API và phiên bản** của framework dùng trong dự án.
+over to `org.slf4j.Logger` and assume it accepts the same Supplier in every version. Check the **exact API and version** of the framework used in your project.
 
-Java 9 bổ sung `System.Logger` với overload nhận `Supplier<String>`, nhưng không phải cùng type `java.util.logging.Logger` và dùng các level `System.Logger.Level` riêng. Không import nhầm hoặc trộn `java.util.logging.Level` với `System.Logger.Level`.
+Java 9 added `System.Logger` with overloads accepting `Supplier<String>`, but it is not the same type as `java.util.logging.Logger` and uses separate `System.Logger.Level` values. Do not mistakenly import or mix `java.util.logging.Level` with `System.Logger.Level`.
 
-**Chọn công cụ:** nếu ứng dụng đã dùng logging facade/framework được cấu hình thống nhất, thường nên tuân theo framework đó thay vì tạo JUL logger riêng gây nhiều pipeline. Bài này tập trung vào **API JUL** hiện hành đúng với Java 8+.
+**Choosing the tool:** if the application already uses a uniformly configured logging facade/framework, generally follow that framework instead of creating separate JUL loggers that cause multiple pipelines. This lesson focuses on the **current JUL API** applicable to Java 8+.
 
-## 19. Kiểm thử logging đúng cách
+## 19. Testing Logging Properly
 
-Unit test cho logging theo nhu cầu nên phân biệt:
+Unit tests for lazy logging should distinguish:
 
-1. **Logger-level disabled:** supplier không bị gọi.
-2. **Logger-level enabled:** supplier được gọi và tạo message.
-3. **Handler-level blocked:** supplier có thể đã chạy nhưng handler không xuất.
-4. **Logger Filter blocked:** supplier có thể đã chạy trước khi filter loại.
-5. **Throwable overload:** `LogRecord.getThrown()` giữ exception gốc.
-6. **logp overload:** `getSourceClassName()` và `getSourceMethodName()` có giá trị yêu cầu.
-7. **Template formatting:** raw `getMessage()` khác `Formatter.formatMessage()` khi có parameters.
-8. **Dynamic level:** bật/tắt thay đổi số lần supplier chạy.
-9. **Side effects:** logic nghiệp vụ chạy **độc lập** với level.
-10. **Privacy:** message không chứa secret/PII ngoài policy.
-11. **Handler thread safety:** nếu test concurrent, sử dụng collection đồng bộ hoặc `CopyOnWriteArrayList`.
-12. **Không phụ thuộc output console:** SimpleFormatter có thể thêm timestamp, thread, source, locale; dùng capture handler kiểm tra các field trong `LogRecord`.
+1. **Logger-level disabled:** the supplier is not called.
+2. **Logger-level enabled:** the supplier is called and creates the message.
+3. **Handler-level blocked:** the supplier may have run, but the handler does not emit.
+4. **Logger Filter blocked:** the supplier may have run before the filter rejects it.
+5. **Throwable overload:** `LogRecord.getThrown()` retains the original exception.
+6. **logp overload:** `getSourceClassName()` and `getSourceMethodName()` have the requested values.
+7. **Template formatting:** raw `getMessage()` differs from `Formatter.formatMessage()` when parameters exist.
+8. **Dynamic level:** toggling changes how many times the supplier runs.
+9. **Side effects:** business logic runs **independently** of the level.
+10. **Privacy:** messages do not contain secrets/PII beyond policy.
+11. **Handler thread safety:** if testing concurrently, use a synchronized collection or `CopyOnWriteArrayList`.
+12. **Do not depend on console output:** `SimpleFormatter` may include timestamp, thread, source, locale; use a capture handler to inspect fields in `LogRecord`.
 
-Một unit test không nên cố kiểm tra chính xác millis/nanos log timestamp hoặc thứ tự giữa các thread không đồng bộ. Không nên bắt output mặc định của root logger nếu có thể kiểm soát một Handler riêng.
+A unit test should not try to assert exact millis/nanos log timestamps or ordering across unsynchronized threads. Do not capture default root logger output if you can control a dedicated Handler.
 
-### 19.1. Chương trình kiểm thử nhanh lazy behavior
+### 19.1. Quick Smoke Test Program for Lazy Behavior
 
-Lưu `LoggerSmokeTestDemo.java`:
+Save `LoggerSmokeTestDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1461,85 +1461,85 @@ testPassed = true
 message = visible1
 ```
 
-Không cần một JDBC connection, service ngoài hay framework nào để test behavior của JUL; class `Logger` và `Handler` có sẵn trong JDK.
+You do not need a JDBC connection, external service, or framework to test JUL behavior; `Logger` and `Handler` classes are built into the JDK.
 
-## 20. Hiệu năng: supplier có lợi khi nào?
+## 20. Performance: When Is a Supplier Beneficial?
 
-Supplier rất có ích cho các debug messages thường bị tắt, đặc biệt khi dựng message tốn công:
+Supplier is very useful for debug messages that are usually turned off, especially when building the message is expensive:
 
-- Dựng stack/diagnostic snapshot.
-- Định dạng một object graph phức tạp.
-- Đọc nhiều trường rồi tạo chuỗi.
-- Phân tích kết quả xử lý chi tiết không cần thiết ở production.
-- Tạo báo cáo trạng thái dài để chẩn đoán.
+- Building stack/diagnostic snapshots.
+- Formatting a complex object graph.
+- Reading multiple fields and constructing a string.
+- Analyzing detailed processing results unnecessary in production.
+- Creating long status reports for diagnostics.
 
-Nhưng có những giới hạn:
+However, there are limitations:
 
-- Supplier/lambda vẫn có chi phí gọi method và có thể có allocation/capture.
-- Khi mức log bật, mọi công dựng chuỗi vẫn diễn ra.
-- Logger level cho phép nhưng Handler không ghi, supplier vẫn có thể đã chạy.
-- Handler/formatter, file I/O, network collector và backpressure có thể mới là bottleneck.
-- `Logger.isLoggable` có hiệu quả như một check, nhưng không phải snapshot atomic khi cấu hình thay đổi đồng thời.
-- Các thao tác bên trong lambda **không nên có side effect** hoặc làm hỏng tính đúng đắn nếu không chạy.
-- Dùng `System.nanoTime` đo một lần trong `main` rất dễ bị nhiễu JIT/GC và scheduler.
+- Supplier/lambda still has method-call cost and possible allocation/capture.
+- When the log level is enabled, all string-building work still happens.
+- If the Logger level permits but the Handler does not write, the supplier may still have run.
+- Handler/formatter, file I/O, network collectors, and backpressure may be the real bottleneck.
+- `Logger.isLoggable` is effective as a check, but is not an atomic snapshot when configuration changes concurrently.
+- Operations inside the lambda **must not have side effects** or break correctness if skipped.
+- Using `System.nanoTime` once in `main` is easily skewed by JIT/GC and the scheduler.
 
-Benchmark có thể dùng **JMH** (OpenJDK Java Microbenchmark Harness) hoặc đo trên workload thực, thay đổi giữa mức `FINE` on/off, logger vs handler level và tần suất log. Đo **throughput, latency, allocations, GC, I/O** nếu phù hợp; không tự tuyên bố "supplier nhanh hơn N lần" khi không có số liệu.
+Benchmarks can use **JMH** (OpenJDK Java Microbenchmark Harness) or measure on real workloads, varying between `FINE` on/off, logger vs. handler level, and log frequency. Measure **throughput, latency, allocations, GC, I/O** where relevant; do not claim “supplier is N times faster” without data.
 
-### 20.1. Ba cấu hình cần so sánh
+### 20.1. Three Configurations to Compare
 
-| Logger level | Handler level | Supplier cho log FINE chạy? | Record FINE tới handler? |
+| Logger level | Handler level | Does the supplier for a FINE log run? | Does the FINE record reach the handler? |
 | --- | --- | --- | --- |
-| INFO | ALL | Không | Không |
-| FINE | INFO | Có | Handler INFO có thể từ chối |
-| FINE | FINE | Có | Có nếu filter/handler khác cho phép |
+| INFO | ALL | No | No |
+| FINE | INFO | Yes | The INFO handler can reject it |
+| FINE | FINE | Yes | Yes, if other filters/handlers allow |
 
-Bảng giả định logger không có filter từ chối, Handler hoạt động bình thường và đối tượng đầu vào hợp lệ. Với nhiều handler, các đích có thể có chính sách khác nhau.
+The table assumes the logger has no rejecting filter, the Handler operates normally, and inputs are valid. With multiple handlers, destinations may have different policies.
 
-## 21. Các lỗi phổ biến
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `logger.fine("x=" + expensive())` | Tính message dù log tắt | `logger.fine(() -> "x=" + expensive())` |
-| `logger.fine(supplier.get())` | Gọi supplier quá sớm | Truyền supplier, không gọi `get` |
-| `String s=expensive(); logger.fine(()->s)` | Chi phí đã trả trước khi log | Đưa phép tính vào lambda nếu chỉ dành cho log |
-| Đặt cập nhật business counter trong supplier | Không thực hiện khi level tắt | Đưa business logic ra ngoài |
-| Logger bật INFO nhưng Handler chỉ WARNING mà vẫn kỳ vọng lazy | Supplier INFO vẫn có thể chạy | Cấu hình lại logger level |
-| Logger Filter chặn record thì tin supplier không chạy | Có thể tạo message rồi mới lọc | Không dựa vào Filter để skip/redact |
-| Chỉ nối `exception.toString` vào message | Mất Throwable field trong record | `log(level,ex, supplier)` |
-| Dùng `log(level,supplier,ex)` | Không có overload đó | Thứ tự đúng: level, throwable, supplier |
-| Dùng `String.format` trên hot path trước khi gọi logger | Dựng message sớm | Đưa format vào supplier nếu cần |
-| Nhầm `{0}` với `%s` hoặc `{}` | Formatter xử lý sai template | JUL MessageFormat `{0}` |
-| Truy cập `HashMap`/`StringBuilder` mutable không đồng bộ | Race/exception/inconsistent log | Snapshot hoặc đồng bộ/ownership |
-| Supplier có thể ném exception | Có thể ảnh hưởng business caller | Supplier gọn, defensive, không I/O nguy hiểm |
-| Log password/token/PII rồi hy vọng debug luôn tắt | Mức có thể bật khi điều tra sự cố | Không đưa secret vào message |
-| Coi `isLoggable` là giao dịch nguyên tử với `setLevel` | Race cấu hình | Dùng như check tối ưu best-effort |
-| Test so timestamp ConsoleHandler | Không ổn định giữa môi trường | Capture LogRecord |
-| Handler dùng ArrayList không đồng bộ trong production | Race/record loss | Thiết kế Handler thread-safe |
-| Nhầm JUL `Logger` với SLF4J `Logger` | Không tương thích overload/API | Đọc đúng interface/framework |
-| Dùng `Logger.global` deprecated | API cũ không phù hợp code mới | Named Logger/getLogger |
-| Nghĩ lazy logging là audit chính xác/guaranteed delivery | Log có thể bị lọc/lỗi/thiếu | Audit ledger/transaction riêng |
+| `logger.fine("x=" + expensive())` | Computes message even when logging is disabled | `logger.fine(() -> "x=" + expensive())` |
+| `logger.fine(supplier.get())` | Invokes supplier too early | Pass the supplier, do not call `get` |
+| `String s=expensive(); logger.fine(()->s)` | Cost already paid before logging | Move computation inside the lambda if log-only |
+| Putting business counter updates in supplier | Not executed when level is disabled | Move business logic outside |
+| Logger enables INFO while Handler is WARNING, expecting lazy skip | INFO supplier can still run | Reconfigure the logger level |
+| Logger Filter rejects record and assuming supplier did not run | Message may be built before filtering | Do not rely on Filter to skip/redact |
+| Only concatenating `exception.toString` into message | Loses Throwable field in record | `log(level,ex, supplier)` |
+| Using `log(level,supplier,ex)` | No such overload exists | Correct order: level, throwable, supplier |
+| Using `String.format` on hot path before calling logger | Builds message eagerly | Put formatting inside supplier if needed |
+| Confusing `{0}` with `%s` or `{}` | Formatter misprocesses template | JUL `MessageFormat` `{0}` |
+| Accessing mutable `HashMap`/`StringBuilder` unsynchronized | Race/exception/inconsistent log | Snapshot or synchronization/ownership |
+| Supplier can throw exceptions | Can affect the business caller | Keep supplier concise, defensive, no risky I/O |
+| Logging password/token/PII hoping debug stays off | Level may be turned on during incident investigation | Do not put secrets into messages |
+| Treating `isLoggable` as atomic with `setLevel` | Configuration race | Use as a best-effort optimization check |
+| Testing against `ConsoleHandler` timestamps | Unstable across environments | Capture `LogRecord` |
+| Handler using unsynchronized `ArrayList` in production | Race/record loss | Design thread-safe Handler |
+| Confusing JUL `Logger` with SLF4J `Logger` | Incompatible overloads/APIs | Check the right interface/framework |
+| Using deprecated `Logger.global` | Legacy API unsuitable for new code | Named Logger/`getLogger` |
+| Treating lazy logging as accurate audit/guaranteed delivery | Logs can be filtered/lost/errored | Dedicated audit ledger/transaction |
 
-## 22. Bài tập và lời giải
+## 22. Exercises and Solutions
 
-**Bài 1 — Lazy cơ bản.** Tạo Logger mức INFO, gọi `fine(() -> expensive())`. Đặt counter trong `expensive()` để chứng minh không gọi khi FINE disabled.
+**Exercise 1 — Basic Lazy.** Create a Logger at INFO level, call `fine(() -> expensive())`. Place a counter in `expensive()` to prove it is not called when FINE is disabled.
 
-**Bài 2 — Hai tầng lọc.** Logger INFO, Handler WARNING. Gọi `info(() -> "...")` và `warning(() -> "...")`. Dự đoán supplier call count và message nào được Handler ghi.
+**Exercise 2 — Two Filtering Layers.** Logger INFO, Handler WARNING. Call `info(() -> "...")` and `warning(() -> "...")`. Predict the supplier call count and which message is recorded by the Handler.
 
-**Bài 3 — Bật/tắt lúc chạy.** Đổi Logger từ INFO → FINE → WARNING. Gọi fine ở mỗi trạng thái và đếm số lần supplier chạy.
+**Exercise 3 — Runtime Toggle.** Change Logger from INFO → FINE → WARNING. Call `fine` at each state and count how many times the supplier runs.
 
-**Bài 4 — Template vs Supplier.** Viết hai cách log `"order 42 amount 19.75"` bằng `log(Level.INFO,"order {0} amount {1}",new Object[]{...})` và `info(() -> ...)`. Khác nhau giữa `LogRecord.getMessage` và `Formatter.formatMessage`?
+**Exercise 4 — Template vs Supplier.** Write two ways to log `"order 42 amount 19.75"` using `log(Level.INFO,"order {0} amount {1}",new Object[]{...})` and `info(() -> ...)`. What is the difference between `LogRecord.getMessage` and `Formatter.formatMessage`?
 
-**Bài 5 — Exception.** Khi bắt `SQLException`, log request ID đã ẩn danh bằng `log(Level.WARNING,ex,()->...)`. Vì sao điều này hơn việc chỉ nối `ex.getMessage()`?
+**Exercise 5 — Exception.** When catching `SQLException`, log an anonymized request ID using `log(Level.WARNING,ex,()->...)`. Why is this better than just concatenating `ex.getMessage()`?
 
-**Bài 6 — Side effect.** Chứng minh đặt `processed++` trong supplier là sai: khi log bị tắt, nghiệp vụ có thể đổi kết quả. Chuyển phần tăng ra ngoài.
+**Exercise 6 — Side Effect.** Demonstrate why putting `processed++` inside a supplier is wrong: when logging is disabled, business results can change. Move the increment outside.
 
-**Bài 7 — Bảo mật.** Viết chính sách log validation failed mà không chứa email/password/access token. Kiểm thử chuỗi output không chứa dữ liệu cần che.
+**Exercise 7 — Security.** Write a validation-failed logging policy that excludes email/password/access tokens. Test that output strings contain no sensitive data.
 
-**Bài 8 — Nền tảng khác.** Một dự án có SLF4J 2.x đã tích hợp và routing đến một backend. Có nên khởi tạo JUL logger mới và dùng cú pháp `fine(Supplier)` ở mọi lớp? Nêu các vấn đề tích hợp và API.
+**Exercise 8 — Other Platforms.** A project already has SLF4J 2.x integrated and routing to a backend. Should you instantiate new JUL loggers and use `fine(Supplier)` syntax in every class? Identify the integration and API issues.
 
-### 22.1. Chương trình tổng kết: chi phí log chỉ phát sinh khi cần
+### 22.1. Summary Program: Log Cost Occurs Only When Needed
 
-Lưu `LazyLoggingPracticeDemo.java`:
+Save `LazyLoggingPracticeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1615,40 +1615,40 @@ afterEnabled = 1
 messages = [order=7 state=PAID]
 ```
 
-Giải thích: ở lần đầu FINE bị tắt nên `describe` không được gọi. Khi FINE được bật, `describe` chạy một lần và trả String cho Logger. Counter thuộc demo để quan sát việc gọi supplier, không phải đề xuất đặt cập nhật nghiệp vụ vào supplier.
+Explanation: the first time, FINE is disabled so `describe` is not called. When FINE is enabled, `describe` runs once and returns the String to the Logger. The counter belongs to the demo to observe supplier invocation, not as a suggestion to put business updates inside a supplier.
 
-## 23. Checklist trước khi đưa vào production
+## 23. Pre-Production Checklist
 
-- `Logger` đang dùng có phải `java.util.logging.Logger` hay một framework/facade khác?
-- Code chỉ dùng các overload `Supplier<String>` hiện hành từ Java 8+?
-- Có phép tính message expensive nào **đã chạy trước** khi tạo lambda không?
-- Message builder có side effect hoặc I/O nguy hiểm không?
-- Các field capture có stable snapshot hay đọc mutable shared state không đồng bộ?
-- Có dùng `log(Level,Throwable,Supplier)` khi cần stack trace/exception field?
-- `isLoggable` kiểm tra mức hiệu lực của Logger, không nhầm mức Handler?
-- Có nhầm “record không thấy” thành “supplier không chạy” không?
-- Handler/filter/formatter có riêng chi phí hoặc nguy cơ lỗi/đồng bộ không?
-- Có dùng JUL placeholder `{0}` đúng với `MessageFormat` nếu chọn overload params?
-- Cấu hình Logger + Handler có thống nhất, tránh đè/nhân đôi log qua root logger?
-- Log message có chứa token, password, email hoặc PII ngoài policy không?
-- Mức log bật tắt runtime có được xem là chuyện vận hành, không ảnh hưởng correctness?
-- Custom Handler có thread-safe nếu được gọi từ nhiều thread?
-- Đã test lúc level tắt, lúc level bật, handler từ chối và logger filter từ chối?
-- Benchmark có warmup, chạy nhiều lần với workload thực thay vì một kết luận giả?
-- Hệ thống đã có SLF4J/Log4j bridge thì có tuân theo pipeline logging thống nhất?
-- Log có phải chỉ là quan sát, không bị dùng thay cho audit transaction không?
+- Is the `Logger` in use `java.util.logging.Logger` or another framework/facade?
+- Does the code only use current `Supplier<String>` overloads from Java 8+?
+- Has any expensive message computation **already executed before** creating the lambda?
+- Does the message builder have side effects or risky I/O?
+- Are captured fields stable snapshots or reading unsynchronized mutable shared state?
+- Is `log(Level,Throwable,Supplier)` used when stack trace/exception fields are needed?
+- Does `isLoggable` check the Logger's effective level rather than confusing it with the Handler's level?
+- Are you confusing “record not visible” with “supplier did not run”?
+- Do handlers/filters/formatters have their own costs, error risks, or concurrency issues?
+- Are JUL `{0}` placeholders used correctly with `MessageFormat` when choosing params overloads?
+- Are Logger + Handler configurations consistent, avoiding overrides/duplication through the root logger?
+- Do log messages contain tokens, passwords, emails, or PII outside policy?
+- Are runtime log-level changes treated as operational concerns without affecting correctness?
+- Is any custom Handler thread-safe if invoked from multiple threads?
+- Have you tested with level disabled, level enabled, handler rejecting, and logger filter rejecting?
+- Do benchmarks include warmup and multiple runs on realistic workloads instead of a spurious conclusion?
+- If the system already uses an SLF4J/Log4j bridge, does the code follow the unified logging pipeline?
+- Is logging strictly observational and not used in place of an audit transaction?
 
-## 24. Tài liệu chính thức hiện hành
+## 24. Current Official Documentation
 
-- Oracle Java SE 26 — `java.util.logging.Logger`, các overload `Supplier<String>` và `logp`: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html
-- Oracle Java SE 26 — `Level` và numeric severity: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Level.html
-- Oracle Java SE 26 — `Handler`, filtering và thread safety: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Handler.html
-- Oracle Java SE 26 — `LogRecord` và Throwable/parameters/source: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogRecord.html
-- Oracle Java SE 26 — `Formatter`, `formatMessage` và localization: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Formatter.html
-- Oracle Java SE 26 — `LogManager` và `logging.properties`: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogManager.html
+- Oracle Java SE 26 — `java.util.logging.Logger`, `Supplier<String>` overloads and `logp`: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html
+- Oracle Java SE 26 — `Level` and numeric severity: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Level.html
+- Oracle Java SE 26 — `Handler`, filtering and thread safety: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Handler.html
+- Oracle Java SE 26 — `LogRecord` and Throwable/parameters/source: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogRecord.html
+- Oracle Java SE 26 — `Formatter`, `formatMessage` and localization: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Formatter.html
+- Oracle Java SE 26 — `LogManager` and `logging.properties`: https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogManager.html
 - Oracle Java SE 26 — `Supplier<T>`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/Supplier.html
-- Oracle Java SE 26 — `System.Logger`, phân biệt với JUL: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.html
-- Oracle Java 8 API — `java.util.logging.Logger`, Supplier overloads đã có từ 1.8: https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html
-- OpenJDK JMH — benchmark Java đúng cách khi cần đánh giá overhead logging: https://github.com/openjdk/jmh
+- Oracle Java SE 26 — `System.Logger`, distinguishing from JUL: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.html
+- Oracle Java 8 API — `java.util.logging.Logger`, Supplier overloads available since 1.8: https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html
+- OpenJDK JMH — proper Java benchmarking when evaluating logging overhead: https://github.com/openjdk/jmh
 
-**Ghi nhớ:** `Logger` nhận `Supplier<String>` để trì hoãn **tạo message** cho đến khi **Logger effective level** cho phép log. Dùng `logger.fine(() -> expensiveMessage())` thay vì truyền String đã dựng; nhưng không nghĩ rằng mọi Handler/filter không xuất bản ghi đều tránh gọi supplier. **Không đặt side effect, business update, secret hoặc xử lý dễ lỗi vào supplier**. Kết hợp đúng Logger/Handler level, giữ Throwable trong `LogRecord`, cấu hình logging thống nhất và kiểm thử bằng capture Handler để có lazy logging chính xác, an toàn và dễ bảo trì.
+**Takeaway:** `Logger` accepts `Supplier<String>` to defer **message creation** until the **Logger effective level** permits logging. Use `logger.fine(() -> expensiveMessage())` instead of passing a pre-built String; however, do not assume every Handler/filter that drops a record avoids invoking the supplier. **Do not put side effects, business updates, secrets, or failure-prone processing inside the supplier**. Combine proper Logger/Handler levels, keep Throwables in `LogRecord`, configure logging consistently, and test with a capture Handler to achieve accurate, safe, and maintainable lazy logging.

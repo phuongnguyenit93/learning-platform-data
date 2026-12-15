@@ -1,20 +1,20 @@
-# Kiểm soát quyền truy cập, IllegalArgumentException và exception từ method đích
+# Access control, IllegalArgumentException, and target method exceptions
 
-`InvocationHandler` là điểm tập trung để kiểm tra quyền và xử lý lời gọi đi qua Java dynamic proxy. Handler có thể kiểm tra người gọi, phương thức và đối số trước khi chạy default method hoặc ủy quyền đến implementation thật. Khi dùng Reflection, cần phân biệt lỗi do đối số không hợp lệ, lỗi truy cập phương thức và ngoại lệ phát sinh bên trong method đích.
+`InvocationHandler` is the central point for enforcing access checks and handling calls passing through a Java dynamic proxy. The handler can inspect the caller, method, and arguments before running a default method or delegating to a real implementation. When using Reflection, it is necessary to distinguish errors caused by invalid arguments, method access errors, and exceptions thrown inside the target method.
 
-Các API `Proxy`, `InvocationHandler`, `Method.invoke` và `InvocationHandler.invokeDefault` vẫn được hỗ trợ trên các JDK hiện đại. `InvocationHandler.invokeDefault` có từ Java 16. Nội dung dưới đây tập trung vào kiểm soát ở tầng ứng dụng và các quy tắc ngoại lệ hiện hành.
+The `Proxy`, `InvocationHandler`, `Method.invoke`, and `InvocationHandler.invokeDefault` APIs remain supported on modern JDKs. `InvocationHandler.invokeDefault` has been available since Java 16. The content below focuses on application-level controls and current exception rules.
 
-## 1. Kiểm soát quyền truy cập tại InvocationHandler
+## 1. Access control at InvocationHandler
 
-Dynamic proxy chuyển lời gọi phương thức instance trên các interface đã đăng ký đến cùng một `InvocationHandler`. Vì vậy, handler có thể áp dụng chính sách chung trước khi thực hiện phương thức:
+A dynamic proxy dispatches instance method calls on registered interfaces to the same `InvocationHandler`. Therefore, the handler can enforce a unified policy before executing a method:
 
-- Xác định người dùng hoặc ngữ cảnh đang thực hiện lời gọi.
-- Kiểm tra vai trò, quyền hoặc phạm vi dữ liệu được phép truy cập.
-- Kiểm tra tính hợp lệ của đối số.
-- Gọi default method bằng `InvocationHandler.invokeDefault` hoặc ủy quyền đến target thật.
-- Ghi nhận kết quả và xử lý ngoại lệ theo chính sách của ứng dụng.
+- Identify the user or context making the call.
+- Check roles, permissions, or allowed data scope.
+- Validate arguments.
+- Invoke a default method via `InvocationHandler.invokeDefault` or delegate to a real target.
+- Record results and handle exceptions according to application policy.
 
-Ví dụ, một `DocumentService` có thể cho phép người dùng đọc tài liệu nhưng chỉ quản trị viên được xóa tài liệu. Handler kiểm tra quyền trước khi gọi phương thức tương ứng.
+For example, a `DocumentService` might allow users to read documents while restricting deletion to administrators. The handler checks permissions before invoking the corresponding method.
 
 ```java
 public interface DocumentService {
@@ -29,11 +29,11 @@ public interface DocumentService {
 }
 ```
 
-`preview` là default method và gọi `read` thông qua `this`. Khi `preview` chạy trên proxy bằng `invokeDefault`, lời gọi `read` tiếp tục đi qua proxy và handler có cơ hội kiểm tra quyền cho `read` lần nữa.
+`preview` is a default method and calls `read` through `this`. When `preview` runs on the proxy via `invokeDefault`, the `read` call goes through the proxy again, giving the handler an opportunity to check permissions for `read` as well.
 
-## 2. Ví dụ proxy có kiểm tra quyền
+## 2. Example proxy with access control
 
-Ví dụ sau sử dụng một principal chứa tên người dùng và tập vai trò. Người dùng có vai trò `USER` được đọc và xem trước tài liệu; thao tác xóa yêu cầu vai trò `ADMIN`.
+The following example uses a principal containing a username and a set of roles. Users with the `USER` role can read and preview documents; deletion requires the `ADMIN` role.
 
 ```java
 import java.io.IOException;
@@ -97,7 +97,7 @@ public class SecuredDocumentProxyDemo {
     private static DocumentService secure(
             DocumentService target, Principal principal) {
         InvocationHandler handler = (proxy, method, args) -> {
-            // Đặt chính sách rõ ràng cho các phương thức của Object.
+            // Set an explicit policy for Object methods.
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
                     case "toString" -> "SecuredDocumentServiceProxy";
@@ -119,10 +119,10 @@ public class SecuredDocumentProxyDemo {
             try {
                 return method.invoke(target, args);
             } catch (InvocationTargetException exception) {
-                // Chuyển tiếp ngoại lệ gốc do implementation ném ra.
+                // Propagate the original exception thrown by the implementation.
                 throw exception.getCause();
             } catch (IllegalAccessException exception) {
-                // Đây là lỗi truy cập method, không phải lỗi từ thân method.
+                // This is a method access error, not an error from the method body.
                 throw new IllegalStateException(
                         "Cannot access target method: " + method, exception);
             }
@@ -161,7 +161,7 @@ public class SecuredDocumentProxyDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Document content for
@@ -169,30 +169,30 @@ Access denied: Admin role is required to delete
 Target error: Storage is unavailable
 ```
 
-Khi gọi `preview`, handler kiểm tra quyền cho `preview`, rồi gọi phần thân default method trên proxy. Lời gọi `read` bên trong `preview` quay lại handler và được kiểm tra quyền thêm lần nữa trước khi ủy quyền đến target. Khi gọi `delete`, quyền bị từ chối ngay trong handler nên implementation không được chạy. Với `read("IO-FAIL")`, implementation ném `IOException`; handler mở `InvocationTargetException` và chuyển tiếp nguyên nhân `IOException` về client.
+When calling `preview`, the handler authorizes `preview`, then runs the default method body on the proxy. The `read` call inside `preview` returns to the handler and is authorized again before delegating to the target. When calling `delete`, permission is denied directly in the handler so the implementation never executes. For `read("IO-FAIL")`, the implementation throws `IOException`; the handler unwraps `InvocationTargetException` and propagates the `IOException` cause to the client.
 
-## 3. IllegalArgumentException có thể đến từ đâu?
+## 3. Where can IllegalArgumentException come from?
 
-`IllegalArgumentException` là unchecked exception. Trong luồng proxy và Reflection, nó có thể xuất hiện từ nhiều nguồn khác nhau:
+`IllegalArgumentException` is an unchecked exception. In proxy and Reflection flows, it can originate from multiple sources:
 
-| Nguồn | Ví dụ | Ý nghĩa |
+| Source | Example | Meaning |
 |---|---|---|
-| Kiểm tra đầu vào của ứng dụng | ID tài liệu rỗng hoặc định dạng sai | Dữ liệu đầu vào vi phạm hợp đồng nghiệp vụ. |
-| `Method.invoke` | Target không tương thích với method hoặc số lượng/kiểu đối số không đúng | Reflection không thể thực hiện lời gọi theo chữ ký đã cung cấp. |
-| `InvocationHandler.invokeDefault` | Proxy không hợp lệ hoặc `Method` không phải default method phù hợp thuộc interface của proxy | Cặp proxy và method không thỏa điều kiện của API. |
-| Logic của implementation | Target chủ động ném `IllegalArgumentException` | Phương thức đích đã được gọi và từ chối đối số theo quy tắc nghiệp vụ. |
+| Application input validation | Empty document ID or invalid format | Input data violates the business contract. |
+| `Method.invoke` | Incompatible target for the method or wrong argument count/types | Reflection cannot perform the call with the provided signature. |
+| `InvocationHandler.invokeDefault` | Invalid proxy, or `Method` is not a suitable default method in the proxy's interfaces | The proxy and method pair fails the API's preconditions. |
+| Implementation logic | Target explicitly throws `IllegalArgumentException` | The target method was invoked and rejected arguments per business rules. |
 
-Phân biệt nguồn rất quan trọng khi ghi log và trả lỗi cho client. Ví dụ, lỗi đối số do `Method.invoke` phát hiện xảy ra trước khi thân phương thức target chạy; nó được ném trực tiếp dưới dạng `IllegalArgumentException`. Nếu chính thân target ném `IllegalArgumentException`, `Method.invoke` bọc nó trong `InvocationTargetException`, và handler cần lấy `getCause()` để nhận lỗi gốc.
+Distinguishing the source is important when logging and returning errors to the client. For example, an argument error detected by `Method.invoke` happens before the target method body runs; it is thrown directly as `IllegalArgumentException`. If the target body itself throws `IllegalArgumentException`, `Method.invoke` wraps it in `InvocationTargetException`, and the handler must call `getCause()` to obtain the original error.
 
-## 4. Điều kiện gọi invokeDefault và IllegalArgumentException
+## 4. Preconditions for invokeDefault and IllegalArgumentException
 
-`InvocationHandler.invokeDefault(proxy, method, args)` yêu cầu:
+`InvocationHandler.invokeDefault(proxy, method, args)` requires:
 
-- `proxy` là đối tượng dynamic proxy đang được xử lý.
-- `method` đại diện cho default method được khai báo trong một interface mà proxy triển khai trực tiếp hoặc thông qua kế thừa.
-- Các đối số khớp với chữ ký của default method được chọn.
+- `proxy` is the dynamic proxy instance being handled.
+- `method` represents a default method declared in an interface that the proxy implements directly or through inheritance.
+- The arguments match the signature of the selected default method.
 
-Nếu truyền đối tượng không phải proxy, chọn một phương thức không phải default method hoặc chọn method không thuộc hệ interface phù hợp của proxy, API có thể ném `IllegalArgumentException`. Vì vậy, handler nên kiểm tra `method.isDefault()` khi dùng chính `Method` nhận từ `invoke`:
+If you pass a non-proxy object, select a non-default method, or select a method not belonging to the proxy's applicable interface hierarchy, the API can throw `IllegalArgumentException`. Therefore, the handler should check `method.isDefault()` when using the `Method` received directly from `invoke`:
 
 ```java
 if (method.isDefault()) {
@@ -201,45 +201,45 @@ if (method.isDefault()) {
 }
 ```
 
-`isDefault()` chỉ kiểm tra `Method` hiện tại. Nếu proxy triển khai nhiều interface có phương thức trùng chữ ký, handler có thể cần lấy `Method` từ interface cụ thể muốn chọn và xác nhận interface đó thuộc proxy.
+`isDefault()` checks only the current `Method`. If a proxy implements multiple interfaces with matching signatures, the handler may need to retrieve `Method` from the specific interface it intends to select and confirm that interface belongs to the proxy.
 
-## 5. IllegalArgumentException từ Method.invoke
+## 5. IllegalArgumentException from Method.invoke
 
-`Method.invoke(target, args)` yêu cầu target tương thích với class/interface khai báo phương thức và các đối số phù hợp với danh sách tham số. Một số trường hợp dẫn đến `IllegalArgumentException`:
+`Method.invoke(target, args)` requires `target` to be compatible with the declaring class/interface of the method and `args` to match the parameter list. Cases that lead to `IllegalArgumentException` include:
 
-- Truyền sai số lượng đối số.
-- Truyền giá trị không thể chuyển đổi hoặc unbox sang kiểu tham số cần thiết.
-- Truyền target không phải instance tương thích với kiểu khai báo phương thức.
+- Passing the wrong number of arguments.
+- Passing a value that cannot be converted or unboxed to the required parameter type.
+- Passing a target that is not a compatible instance of the method's declaring type.
 
-Nếu truyền target `null` khi gọi phương thức instance, `Method.invoke` ném `NullPointerException` vì không có đối tượng nhận lời gọi. Đây là trường hợp riêng, không phải `IllegalArgumentException`.
+If a `null` target is passed when calling an instance method, `Method.invoke` throws `NullPointerException` because there is no receiver object. That is a distinct case, not `IllegalArgumentException`.
 
-Ví dụ:
+Example:
 
 ```java
 Method method = Calculator.class.getMethod("add", int.class, int.class);
 
-// Giả sử target là một instance Calculator hợp lệ.
-Object result = method.invoke(target, 10); // Sai: thiếu một đối số.
+// Assume target is a valid Calculator instance.
+Object result = method.invoke(target, 10); // Wrong: missing one argument.
 ```
 
-Lỗi đối số này được Reflection phát hiện trước khi gọi thân `add`. Nó không được bọc trong `InvocationTargetException`.
+This argument error is detected by Reflection before calling the `add` body. It is not wrapped in `InvocationTargetException`.
 
-Khi dùng `InvocationHandler`, có thể kiểm tra trước dữ liệu đầu vào bằng `method.getParameterTypes()` và số phần tử của `args`. Tuy nhiên, nếu chỉ chuyển tiếp nguyên trạng các đối số nhận được từ proxy, JDK đã tạo mảng theo lời gọi ban đầu; việc kiểm tra bổ sung chủ yếu cần thiết khi handler biến đổi hoặc tự tạo đối số.
+When using `InvocationHandler`, you can pre-validate input data with `method.getParameterTypes()` and the length of `args`. However, if you simply forward the arguments received from the proxy as-is, the JDK already constructed the array from the original call; additional validation is mainly needed when the handler transforms or constructs arguments itself.
 
-## 6. Phân biệt InvocationTargetException với IllegalAccessException
+## 6. Distinguishing InvocationTargetException from IllegalAccessException
 
-`Method.invoke` có thể ném các ngoại lệ khác nhau tùy giai đoạn thất bại:
+`Method.invoke` can throw different exceptions depending on the failure stage:
 
-| Ngoại lệ | Khi nào xảy ra | Cách xử lý |
+| Exception | When it occurs | How to handle |
 |---|---|---|
-| `InvocationTargetException` | Thân phương thức target đã chạy và ném ngoại lệ | Lấy `getCause()` để xử lý hoặc chuyển tiếp lỗi gốc. |
-| `IllegalArgumentException` | Target hoặc đối số không hợp lệ; thân phương thức chưa được gọi | Sửa target/chữ ký/đối số hoặc trả lỗi đầu vào phù hợp. |
-| `NullPointerException` | Target là `null` khi gọi phương thức instance | Cung cấp một đối tượng target hợp lệ. |
-| `IllegalAccessException` | Reflection không có quyền truy cập phương thức trong ngữ cảnh hiện tại | Kiểm tra khả năng truy cập, visibility và cấu hình module. |
+| `InvocationTargetException` | The target method body ran and threw an exception | Call `getCause()` to handle or propagate the original error. |
+| `IllegalArgumentException` | Target or arguments are invalid; method body was not invoked | Fix target/signature/arguments or return an appropriate input error. |
+| `NullPointerException` | Target is `null` when invoking an instance method | Provide a valid target object. |
+| `IllegalAccessException` | Reflection lacks access permission to the method in the current context | Check accessibility, visibility, and module configuration. |
 
-Với ứng dụng dùng Java Platform Module System, public API cần được đặt trong package được module export phù hợp. Truy cập sâu vào thành viên không public có thể cần package được mở (`opens`) cho module gọi. Không nên mặc định bật truy cập sâu cho toàn bộ ứng dụng; chỉ cấu hình quyền truy cập ở phạm vi thực sự cần thiết.
+For applications using the Java Platform Module System, public APIs should reside in suitably exported packages. Deep access to non-public members may require packages to be opened (`opens`) to the calling module. Do not enable deep access across the entire application by default; configure access permissions only for the scope genuinely required.
 
-Ví dụ mở ngoại lệ gốc:
+Example unwrapping the original exception:
 
 ```java
 try {
@@ -253,13 +253,13 @@ try {
 }
 ```
 
-Đoạn code giữ lại `InvocationTargetException` nếu không có cause, dù tình huống này hiếm. Lỗi truy cập được chuyển thành `IllegalStateException` vì đây thường là vấn đề cấu hình hoặc triển khai của proxy, không phải lỗi nghiệp vụ mà client có thể khắc phục bằng cách đổi đối số.
+The snippet retains `InvocationTargetException` if there is no cause, though that situation is rare. Access errors are converted into `IllegalStateException` because they usually indicate a proxy configuration or deployment issue rather than a business error a client can fix by changing arguments.
 
-## 7. Ngoại lệ checked từ method đích và quy tắc của proxy
+## 7. Checked exceptions from target methods and proxy rules
 
-`InvocationHandler.invoke` khai báo `throws Throwable`, nên handler có thể chuyển tiếp ngoại lệ gốc từ target. Tuy nhiên, khi lời gọi đi qua dynamic proxy, client chỉ nhận trực tiếp checked exception được khai báo phù hợp trong `throws` của phương thức interface.
+`InvocationHandler.invoke` declares `throws Throwable`, so the handler can propagate the original exception from the target. However, when a call passes through a dynamic proxy, the client only receives checked exceptions directly if they are suitably declared in the interface method's `throws` clause.
 
-Ví dụ interface khai báo:
+Example interface declaration:
 
 ```java
 public interface FileService {
@@ -267,31 +267,31 @@ public interface FileService {
 }
 ```
 
-Nếu `FileServiceImpl.load` ném `IOException` và handler chuyển tiếp `exception.getCause()`, client nhận `IOException` như hợp đồng đã khai báo. Nếu target ném một checked exception không được khai báo trong phương thức interface, proxy bọc nó trong `UndeclaredThrowableException`.
+If `FileServiceImpl.load` throws `IOException` and the handler propagates `exception.getCause()`, the client receives `IOException` as declared by the contract. If the target throws a checked exception not declared in the interface method, the proxy wraps it in `UndeclaredThrowableException`.
 
-Các unchecked exception như `IllegalArgumentException` và `SecurityException` có thể truyền về client trực tiếp. Vì thế, handler nên phân biệt lỗi đầu vào, lỗi quyền và lỗi hạ tầng để lớp gọi có thể xử lý đúng cách.
+Unchecked exceptions such as `IllegalArgumentException` and `SecurityException` can propagate directly to the client. Accordingly, the handler should separate input errors, permission errors, and infrastructure errors so the caller can handle them appropriately.
 
-## 8. Đặt chính sách bảo mật đúng ranh giới
+## 8. Placing security policy at the right boundary
 
-Kiểm tra quyền trong `InvocationHandler` chỉ bảo vệ những lời gọi đi qua proxy. Nếu ứng dụng giữ hoặc chia sẻ trực tiếp tham chiếu đến `target`, mã khác có thể gọi target mà không đi qua handler và bỏ qua chính sách kiểm tra quyền.
+Access checks in `InvocationHandler` only protect calls going through the proxy. If the application holds or shares a direct reference to `target`, other code can call `target` without going through the handler and bypass the access-control policy.
 
-Một số nguyên tắc khi áp dụng:
+Principles when applying this:
 
-- Giữ target bên trong factory hoặc handler; chỉ cung cấp proxy cho phần mã cần chịu kiểm soát.
-- Xác định principal từ ngữ cảnh xác thực đáng tin cậy của ứng dụng, không nhận vai trò tùy ý từ tham số do client gửi.
-- Kiểm tra quyền trước khi gọi default method hoặc target.
-- Xử lý riêng các phương thức `equals`, `hashCode`, `toString`; không để chúng vô tình bị chặn hoặc làm lộ thông tin nhạy cảm.
-- Nhớ rằng lời gọi nội bộ trong default method có thể quay lại handler, do đó từng phương thức con có thể được kiểm tra quyền độc lập.
-- Không dựa vào dynamic proxy như ranh giới bảo mật duy nhất nếu target còn có thể được truy cập bằng đường khác.
+- Keep `target` encapsulated inside the factory or handler; expose only the proxy to code that must be controlled.
+- Determine the principal from a trusted authentication context in the application, rather than accepting arbitrary roles from client-supplied arguments.
+- Check permissions before invoking a default method or `target`.
+- Handle `equals`, `hashCode`, and `toString` explicitly; do not accidentally block them or leak sensitive information.
+- Remember that internal calls inside a default method can route back to the handler, so each sub-method may be authorized independently.
+- Do not rely on a dynamic proxy as the sole security boundary if `target` can still be reached by another path.
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-- `InvocationHandler` có thể kiểm tra quyền và đầu vào trước khi xử lý lời gọi.
-- `SecurityException` phù hợp khi người gọi không có quyền; `IllegalArgumentException` phù hợp khi đối số vi phạm hợp đồng.
-- `IllegalArgumentException` do Reflection phát hiện thường xảy ra trước khi thân target chạy; lỗi cùng loại do target ném ra nằm trong `InvocationTargetException`.
-- `InvocationTargetException` chứa ngoại lệ gốc của method đích; dùng `getCause()` khi muốn chuyển tiếp lỗi gốc.
-- `IllegalAccessException` là lỗi truy cập Reflection, khác với ngoại lệ do method đích ném.
-- Checked exception không khai báo trong interface có thể bị dynamic proxy bọc thành `UndeclaredThrowableException`.
-- Proxy chỉ kiểm soát các lời gọi đi qua nó; cần giữ kín target để chính sách có hiệu lực.
+- `InvocationHandler` can enforce authorization and validate input before handling a call.
+- `SecurityException` is appropriate when the caller lacks permission; `IllegalArgumentException` is appropriate when arguments violate the contract.
+- `IllegalArgumentException` detected by Reflection typically occurs before the target body runs; the same exception thrown by the target itself is wrapped inside `InvocationTargetException`.
+- `InvocationTargetException` contains the target method's original exception; use `getCause()` when propagating the original error.
+- `IllegalAccessException` is a Reflection access error, distinct from exceptions thrown by the target method.
+- Checked exceptions not declared on the interface may be wrapped by the dynamic proxy as `UndeclaredThrowableException`.
+- A proxy only controls calls passing through it; keep `target` private for the policy to remain effective.
 
-Khi tách rõ kiểm tra quyền, xác thực đối số, lỗi truy cập Reflection và ngoại lệ từ method đích, `InvocationHandler` trở thành nơi điều phối lời gọi dễ kiểm soát. Những nguyên tắc này tiếp tục áp dụng với dynamic proxy trên các JDK hiện đại.
+By clearly separating authorization checks, argument validation, Reflection access errors, and exceptions from the target method, `InvocationHandler` becomes a clean, controllable call coordinator. These principles continue to apply to dynamic proxies on modern JDKs.

@@ -1,10 +1,10 @@
-# Giới hạn instrumentation, redefine và retransform đối với hidden class trong Java
+# Limits of Instrumentation, Redefine, and Retransform for Hidden Classes in Java
 
-> **Bối cảnh:** Bài thuộc nhóm **Vòng đời lớp ẩn** (hidden class) của module Java 15. Hidden class được chuẩn hóa từ **Java 15** và vẫn có trong các JDK hiện đại (Java 17, 21, 25…). Bài này giải thích chính xác điều mà Java agent và JVM Tool Interface (JVM TI) **có thể quan sát**, điều chúng **không thể sửa** sau khi hidden class đã được định nghĩa, và những cách thiết kế thay thế hợp lệ. Toàn bộ ví dụ sử dụng API ổn định trên **JDK 17+**, không sử dụng cơ chế tạo lớp lỗi thời hoặc preview feature.
+> **Context:** This lesson belongs to the **Hidden Class Lifecycle** group of the Java 15 module. Hidden classes were standardized in **Java 15** and remain in modern JDKs (Java 17, 21, 25…). This lesson explains precisely what Java agents and the JVM Tool Interface (JVM TI) **can observe**, what they **cannot modify** after a hidden class has been defined, and valid design alternatives. All examples use stable APIs on **JDK 17+**, without using deprecated class-generation mechanisms or preview features.
 
-## 1. Kết luận cần nhớ trước tiên
+## 1. Key takeaway first
 
-Một hidden class có thể được tạo bằng:
+A hidden class can be created via:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
@@ -12,31 +12,31 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hidden = hiddenLookup.lookupClass();
 ```
 
-Đoạn trên là **snippet**, giả định `bytes` là classfile hợp lệ thuộc cùng runtime package với lookup class, và được gọi tại nơi có lookup đủ quyền. Đây không phải chương trình độc lập; chương trình đầy đủ nằm ở phần 6.
+This is a **snippet**, assuming `bytes` is a valid classfile belonging to the same runtime package as the lookup class, and called where the lookup has sufficient privileges. This is not a standalone program; the complete program is in section 6.
 
-Hidden class là class thật của JVM, nhưng **không có binary name thông thường để các class khác liên kết hoặc để class loader tìm theo tên**. Với các API instrumentation chính thức:
+A hidden class is a real JVM class, yet **has no ordinary binary name for other classes to link against or for a class loader to find by name**. Under the official instrumentation APIs:
 
-- `hidden.isHidden()` trả `true`.
-- `Instrumentation.isModifiableClass(hidden)` trả `false`: hidden class **không phải mục tiêu hợp lệ** cho redefinition hoặc retransformation bằng Java agent.
-- `Instrumentation.retransformClasses(hidden)` **không thể dùng để sửa** hidden class đã định nghĩa.
-- `Instrumentation.redefineClasses(new ClassDefinition(hidden, ...))` cũng **không thể dùng để thay định nghĩa** hidden class.
-- Điều đó **không có nghĩa hidden class vô hình**: nó có thể xuất hiện trong `Instrumentation.getAllLoadedClasses()`, được nhận qua `Class<?>`, reflection, method handles và những công cụ chẩn đoán có khả năng phù hợp.
-- Nếu chủ động **biến đổi classfile bytes trước khi gọi** `defineHiddenClass`, ta đang kiểm soát **đầu vào của lần định nghĩa mới**, **không phải** redefine/retransform một hidden class đã tồn tại.
+- `hidden.isHidden()` returns `true`.
+- `Instrumentation.isModifiableClass(hidden)` returns `false`: a hidden class is **not a valid target** for redefinition or retransformation by a Java agent.
+- `Instrumentation.retransformClasses(hidden)` **cannot be used to modify** an already-defined hidden class.
+- `Instrumentation.redefineClasses(new ClassDefinition(hidden, ...))` also **cannot be used to replace the definition** of a hidden class.
+- This **does not mean a hidden class is invisible**: it can appear in `Instrumentation.getAllLoadedClasses()`, be accessed via `Class<?>`, reflection, method handles, and appropriately capable diagnostic tools.
+- If you actively **transform classfile bytes before calling** `defineHiddenClass`, you are controlling the **input to a new definition**, **not** redefining/retransforming an existing hidden class.
 
-**Ba việc thường bị nhầm là:** (1) quan sát một lớp đã nạp, (2) can thiệp bytecode trong lúc **định nghĩa** lớp, và (3) **sửa lại** định nghĩa lớp đã tồn tại. Hidden class giới hạn mạnh việc thứ ba, nhưng không biến hai việc đầu thành bất khả thi trong mọi bối cảnh.
+**Three things often confused are:** (1) observing a loaded class, (2) intervening in bytecode while **defining** a class, and (3) **modifying** an existing class definition. Hidden classes strictly restrict the third, without making the first two impossible in every context.
 
-## 2. Bốn thuật ngữ: instrumentation, transformation, retransformation, redefinition
+## 2. Four terms: instrumentation, transformation, retransformation, redefinition
 
-| Thuật ngữ | Mục tiêu | Thời điểm thường dùng | Công cụ Java |
+| Term | Goal | Typical timing | Java tooling |
 | --- | --- | --- | --- |
-| **Instrumentation** | Thu thập thông tin hoặc bổ sung logic theo dõi, kiểm thử, đo coverage, profiling… | Trước và/hoặc trong khi chương trình chạy | Agent sử dụng `java.lang.instrument`, JVM TI; đôi khi các công cụ khác |
-| **Class-file transformation** | Biến đổi bytecode đầu vào của một **lần định nghĩa lớp** | Trước khi JVM hoàn tất định nghĩa lớp | `ClassFileTransformer.transform(...)` cho các luồng định nghĩa tương ứng; hoặc framework tự biến đổi bytes trước `defineHiddenClass` |
-| **Retransformation** | Chạy lại chuỗi biến đổi trên class **đã được nạp** | Sau lần định nghĩa đầu tiên | `Instrumentation.retransformClasses(Class<?>...)` |
-| **Redefinition** | Cung cấp classfile bytes thay thế cho class **đã được nạp** | Sau lần định nghĩa đầu tiên | `Instrumentation.redefineClasses(ClassDefinition...)` |
+| **Instrumentation** | Gathering information or adding monitoring, testing, coverage, profiling logic… | Before and/or during program execution | Agents using `java.lang.instrument`, JVM TI; sometimes other tools |
+| **Class-file transformation** | Transforming input bytecode of a **class definition** | Before the JVM completes defining the class | `ClassFileTransformer.transform(...)` for corresponding definition flows; or the framework transforming bytes before `defineHiddenClass` |
+| **Retransformation** | Re-running the transformation pipeline on an **already-loaded** class | After initial definition | `Instrumentation.retransformClasses(Class<?>...)` |
+| **Redefinition** | Providing replacement classfile bytes for an **already-loaded** class | After initial definition | `Instrumentation.redefineClasses(ClassDefinition...)` |
 
-`Instrumentation` là interface dùng trong **Java agent**, khác với khả năng tùy ý sửa mọi class của JVM. `ClassFileTransformer` định nghĩa callback có thể được đăng ký bằng `addTransformer(...)`. Quyền và hành vi của agent phụ thuộc khả năng JVM, thời điểm đăng ký, kiểu lớp và quy tắc của API.
+`Instrumentation` is the interface used inside a **Java agent**, distinct from an arbitrary ability to modify every class in the JVM. `ClassFileTransformer` defines a callback that can be registered with `addTransformer(...)`. Agent permissions and behavior depend on JVM capabilities, registration timing, class kind, and API rules.
 
-### Hai phương thức sửa lớp đã nạp khác nhau ra sao?
+### How do the two methods for modifying loaded classes differ?
 
 **Retransform**:
 
@@ -45,10 +45,10 @@ void retransformClasses(Class<?>... classes)
         throws UnmodifiableClassException;
 ```
 
-- Dùng quá trình transformation để tạo phiên bản mới cho class đã tồn tại.
-- Những transformer đăng ký với `canRetransform=true` có thể được gọi lại trong quá trình này.
-- Yêu cầu cả **JVM/agent hỗ trợ retransformation** và **class là modifiable**.
-- Không phải cách tạo ra một `Class<?>` hoàn toàn mới với danh tính khác.
+- Uses the transformation pipeline to produce a new version of an existing class.
+- Transformers registered with `canRetransform=true` can be invoked again during this process.
+- Requires both **JVM/agent retransformation support** and **a modifiable class**.
+- Not a way to create a brand-new `Class<?>` with a different identity.
 
 **Redefine**:
 
@@ -57,46 +57,46 @@ void redefineClasses(ClassDefinition... definitions)
         throws ClassNotFoundException, UnmodifiableClassException;
 ```
 
-- Truyền class đích và **classfile bytes thay thế** thông qua `ClassDefinition`.
-- Yêu cầu JVM/agent hỗ trợ redefinition và class đích modifiable.
-- Được dùng cho nhu cầu cập nhật mã phương thức trên class đã tồn tại khi các giới hạn tương thích được đáp ứng.
-- **Không** cho phép tùy ý đổi cấu trúc class; với các class bình thường, quy tắc JVM vẫn hạn chế việc thêm/xóa/đổi tên field hoặc method, đổi chữ ký, hệ kế thừa và một số thuộc tính classfile.
+- Passes target classes and **replacement classfile bytes** via `ClassDefinition`.
+- Requires JVM/agent redefinition support and modifiable target classes.
+- Used when updating method bodies of existing classes while satisfying compatibility constraints.
+- **Does not** allow arbitrary structural changes; for ordinary classes, JVM rules still restrict adding/removing/renaming fields or methods, changing signatures, inheritance hierarchies, and certain classfile attributes.
 
-**Điểm chung cho hidden class:** cả hai thao tác đều không phải cách hợp lệ để sửa một hidden class đã được định nghĩa. Việc JVM hỗ trợ **tính năng ở mức toàn cục** không khiến một hidden class cụ thể trở thành modifiable.
+**Common point for hidden classes:** neither operation is a valid way to modify an already-defined hidden class. Global JVM support for **the feature** does not make a specific hidden class modifiable.
 
-## 3. Hidden class là gì và vì sao có giới hạn này?
+## 3. What is a hidden class and why does this restriction exist?
 
-Hidden class được định nghĩa bằng `MethodHandles.Lookup.defineHiddenClass(...)`, không thông qua quy trình nạp lớp có binary name thông thường. JVM có thể cấp cho nó một tên runtime có hậu tố riêng, nhưng tên này **không phải binary name có thể tìm bằng `Class.forName`**.
+A hidden class is defined via `MethodHandles.Lookup.defineHiddenClass(...)`, bypassing the ordinary class-loading process with a binary name. The JVM may assign it a runtime name with a distinct suffix, yet that name is **not a binary name discoverable by `Class.forName`**.
 
-Ví dụ một lần chạy có thể cho tên mang hình thức:
+For example, a run might produce a name shaped like:
 
 ```text
 HiddenTarget/0x0000000800c01234
 ```
 
-Đây **chỉ là hình thức minh họa**. Đừng hard-code phần hậu tố: nó do JVM tạo ra và có thể khác giữa các lần chạy.
+This is **only an illustrative form**. Do not hard-code the suffix: it is JVM-generated and can vary across runs.
 
-Các hệ quả:
+Consequences:
 
-1. `hidden.getName()` có thể in được tên runtime; việc **có tên để hiển thị** không đồng nghĩa **có binary name để tìm lại**.
-2. `Class.forName(hidden.getName())` không phải cơ chế tìm hidden class.
-3. Framework phải giữ `Class<?>` hoặc `MethodHandles.Lookup` được trả về từ `defineHiddenClass`, hoặc những tham chiếu trực tiếp phù hợp, nếu muốn tiếp tục thao tác.
-4. Hidden class có thể có vòng đời ngắn và được **unload độc lập** với defining class loader khi không chọn `STRONG`, tùy tình trạng còn tham chiếu và garbage collector.
-5. Agent không thể dựa vào “tìm lớp theo tên rồi sửa lại bytecode” như với một class thông thường.
+1. `hidden.getName()` can print a runtime name; **having a display name** does not mean **having a binary name for re-lookup**.
+2. `Class.forName(hidden.getName())` is not a mechanism for finding hidden classes.
+3. Frameworks must retain the `Class<?>` or `MethodHandles.Lookup` returned from `defineHiddenClass`, or appropriate direct references, to continue operating on it.
+4. Hidden classes can be short-lived and **unloaded independently** of their defining class loader when `STRONG` is not selected, depending on remaining references and the garbage collector.
+5. Agents cannot rely on "finding the class by name and patching its bytecode" as with an ordinary class.
 
-Tài liệu `MethodHandles.Lookup` của JDK hiện hành chỉ rõ hidden class không được sửa bằng **Java agent** hoặc **tool agent qua JVM TI**. Điều này là đặc tính thiết kế, **không phải lỗi do thiếu cờ JVM**.
+Current JDK `MethodHandles.Lookup` documentation explicitly states that hidden classes cannot be modified by **Java agents** or **tool agents via JVM TI**. This is a design property, **not a bug caused by a missing JVM flag**.
 
-### Những khác biệt không liên quan đến khả năng modify
+### Differences unrelated to modifiability
 
-- `NESTMATE` cho phép hidden class tham gia nest của lookup class để hỗ trợ quyền truy cập `private` phù hợp. Nó **không** cho phép redefine/retransform hidden class.
-- `STRONG` thay đổi quan hệ vòng đời với class loader. Nó **không** biến hidden class thành class modifiable.
-- Hidden class có thể có method/field/constructor và thực thi bytecode. Nó **không** phải đối tượng mô phỏng không thể gọi.
-- Hidden class không đồng nghĩa với **anonymous class** được khai báo bằng `new Interface() { ... }`. Phân loại bằng `Class.isHidden()`, không suy luận từ tên có dấu `$` hay `isAnonymousClass()`.
-- Có được `Lookup` với đặc quyền mạnh **không làm** `Instrumentation.isModifiableClass(hidden)` đổi thành `true`. Đó là hai nhóm capability khác nhau.
+- `NESTMATE` allows a hidden class to join the lookup class's nest for appropriate `private` access. It does **not** allow redefining/retransforming the hidden class.
+- `STRONG` changes the lifecycle relationship with the class loader. It does **not** make a hidden class modifiable.
+- A hidden class can have methods/fields/constructors and execute bytecode. It is **not** an uncallable mock object.
+- A hidden class is not synonymous with an **anonymous class** declared via `new Interface() { ... }`. Classify with `Class.isHidden()`, rather than inferring from `$` in names or `isAnonymousClass()`.
+- Having a `Lookup` with strong privileges **does not make** `Instrumentation.isModifiableClass(hidden)` become `true`. Those are two separate capability groups.
 
-## 4. Ba phép kiểm tra của `Instrumentation` và thứ tự quyết định
+## 4. Three `Instrumentation` checks and decision order
 
-Các API chính thức trong `java.lang.instrument.Instrumentation`:
+Official APIs in `java.lang.instrument.Instrumentation`:
 
 ```java
 boolean isModifiableClass(Class<?> theClass)
@@ -104,70 +104,70 @@ boolean isRetransformClassesSupported()
 boolean isRedefineClassesSupported()
 ```
 
-Cần phân biệt:
+Distinguish carefully:
 
-- `isModifiableClass(clazz)`: class **cụ thể** có thể được **redefine/retransform** không?
-- `isRetransformClassesSupported()`: **JVM và cấu hình agent** có hỗ trợ khả năng retransformation không?
-- `isRedefineClassesSupported()`: **JVM và cấu hình agent** có hỗ trợ redefinition không?
+- `isModifiableClass(clazz)`: can this **specific class** be **redefined/retransformed**?
+- `isRetransformClassesSupported()`: do the **JVM and agent configuration** support retransformation?
+- `isRedefineClassesSupported()`: do the **JVM and agent configuration** support redefinition?
 
-Một class thường có thể được đánh dấu modifiable nhưng agent chưa có khả năng retransform/redefine. Ngược lại, một agent có cả hai khả năng vẫn không sửa được hidden class.
+An ordinary class may be marked modifiable while the agent lacks retransform/redefine capabilities. Conversely, an agent possessing both capabilities still cannot modify a hidden class.
 
-Quy tắc kiểm tra trước lời gọi:
+Check order before calling:
 
 ```java
 if (!inst.isRetransformClassesSupported()) {
-    // Không có khả năng retransform ở JVM/agent hiện tại.
+    // No retransform capability in the current JVM/agent.
 } else if (!inst.isModifiableClass(target)) {
-    // Class đích không được phép retransform.
+    // Target class is not permitted to be retransformed.
 } else {
-    // Mới là ứng viên để thử retransform;
-    // vẫn phải xử lý các lỗi hợp lệ khác.
+    // Candidate to attempt retransform;
+    // still handle other valid errors.
 }
 ```
 
-Đây là **snippet** với `inst` và `target` đã tồn tại trong một method, không phải chương trình độc lập.
+This is a **snippet** with `inst` and `target` already present inside a method, not a standalone program.
 
-Cụ thể đối với hidden class:
+Specifically for a hidden class:
 
 ```java
 boolean hiddenClass = target.isHidden();
 boolean modifiable = inst.isModifiableClass(target);
 ```
 
-Nếu `hiddenClass` là `true` thì `modifiable` là `false` theo giới hạn hidden class. Vì vậy, **đừng nhầm hai cờ capability của agent với phép kiểm tra modifiability của class**.
+If `hiddenClass` is `true`, then `modifiable` is `false` due to hidden class restrictions. Therefore, **do not confuse the agent's two capability flags with the per-class modifiability check**.
 
-### Khi lời gọi thất bại, nhận diện đúng nguyên nhân
+### When a call fails, identify the exact cause
 
-| Tình huống | Kết quả/ngoại lệ liên quan | Cách hiểu |
+| Situation | Relevant result/exception | Interpretation |
 | --- | --- | --- |
-| Class đích không modifiable, ví dụ hidden class | `isModifiableClass=false`; `retransformClasses`/`redefineClasses` có thể ném `UnmodifiableClassException` | Giới hạn của **class cụ thể** |
-| JVM/agent không hỗ trợ tính năng yêu cầu | `isRetransformClassesSupported=false` hoặc `isRedefineClassesSupported=false`; lời gọi có thể ném `UnsupportedOperationException` | Giới hạn **capability/cấu hình agent** |
-| Redefine class thường với thay đổi cấu trúc không được phép | Có thể ném `UnsupportedOperationException` | Đã thử cập nhật vượt giới hạn redefinition |
-| Classfile thay thế không hợp lệ | Có thể phát sinh `ClassFormatError`, `VerifyError` hoặc lỗi liên kết thích hợp | Lỗi **bytecode đầu vào**, không phải cơ chế cấp quyền sửa hidden |
-| Class đích được truyền `null` | `NullPointerException` theo API | Lỗi đối số |
-| Tham số method hoặc signature không khớp khi dùng method handles | Lỗi tìm/call method handle tương ứng | Vấn đề khác với modifiability |
+| Target class is unmodifiable, e.g., a hidden class | `isModifiableClass=false`; `retransformClasses`/`redefineClasses` may throw `UnmodifiableClassException` | Limitation of the **specific class** |
+| JVM/agent does not support the requested feature | `isRetransformClassesSupported=false` or `isRedefineClassesSupported=false`; call may throw `UnsupportedOperationException` | Limitation of **agent capability/configuration** |
+| Redefining an ordinary class with disallowed structural changes | May throw `UnsupportedOperationException` | Attempted an update beyond redefinition limits |
+| Replacement classfile is invalid | May raise `ClassFormatError`, `VerifyError`, or appropriate linkage errors | **Input bytecode** error, not a mechanism granting hidden class modification |
+| `null` passed as target class | `NullPointerException` per API | Argument error |
+| Method parameters or signature mismatch when using method handles | Corresponding method-handle lookup/call error | Separate issue from modifiability |
 
-**Không lấy một ngoại lệ duy nhất làm kết luận tổng quát:** chương trình có thể bị từ chối **trước** vì chưa có capability, và class hidden vẫn không modifiable ngay cả khi đã có capability.
+**Do not draw a blanket conclusion from a single exception:** a call can be rejected **earlier** due to missing capability, and a hidden class remains unmodifiable even when capability is present.
 
-## 5. Cách lấy `Instrumentation`: Java agent khởi động bằng `premain`
+## 5. How to obtain `Instrumentation`: a Java agent started with `premain`
 
-`Instrumentation` không phải một utility có thể lấy tùy ý bằng `new Instrumentation()`. JVM chuyển đối tượng này cho agent qua entry point hợp lệ, điển hình là `premain` khi khởi động bằng `-javaagent`.
+`Instrumentation` is not a utility you can arbitrarily instantiate via `new Instrumentation()`. The JVM passes this object to an agent via a valid entry point, typically `premain` when started with `-javaagent`.
 
-Lưu ý:
+Notes:
 
-- Trong file manifest của agent JAR, `Premain-Class` chỉ tới lớp chứa `premain`.
-- Thuộc tính `Can-Retransform-Classes: true` và `Can-Redefine-Classes: true` yêu cầu các capability tương ứng **nếu JVM hỗ trợ**.
-- Bật manifest capability **không** vượt qua giới hạn không modifiable của hidden class.
-- Có thể có cơ chế agent được khởi chạy ở thời điểm khác, nhưng chính sách cho phép, khả năng hỗ trợ và cảnh báo của JDK có thể khác. Bài dùng **khởi động với `-javaagent`** để có kết quả dễ tái lập.
-- Không thêm `--add-opens` hoặc những tùy chọn mở module chỉ để mong hidden class trở thành modifiable; đó không phải mục đích của các tùy chọn ấy.
+- In the agent JAR's manifest file, `Premain-Class` points to the class containing `premain`.
+- The `Can-Retransform-Classes: true` and `Can-Redefine-Classes: true` attributes request the corresponding capabilities **if supported by the JVM**.
+- Enabling manifest capabilities **does not** bypass a hidden class's unmodifiability restriction.
+- Agents can be launched via other mechanisms at different times, though permission policies, support, and JDK warnings may differ. This lesson uses **startup with `-javaagent`** for reproducible results.
+- Do not add `--add-opens` or module-opening flags hoping to make hidden classes modifiable; that is not what those flags do.
 
-Bài thực hành ở phần kế tiếp sử dụng hai file Java và một manifest; không cần thư viện ngoài.
+The hands-on example in the next section uses two Java files and one manifest; no external libraries are required.
 
-## 6. Chương trình Java hoàn chỉnh: chứng minh giới hạn trên hidden class
+## 6. Complete Java program: proving the restriction on a hidden class
 
-Chương trình được kiểm chứng bằng việc biên dịch và chạy trên **OpenJDK 21**. Nó dùng cú pháp/API có sẵn trên **Java 17+**. Để tương thích Java 17 khi biên dịch bằng JDK mới hơn, có thể dùng `javac --release 17`.
+The program was verified by compiling and running on **OpenJDK 21**. It uses syntax/APIs available on **Java 17+**. For Java 17 compatibility when compiling with a newer JDK, use `javac --release 17`.
 
-Chúng ta tạo một class bình thường `HiddenTarget` làm **mẫu bytecode**, rồi định nghĩa một hidden class khác từ chính classfile ấy. Agent nhận `Instrumentation` để kiểm tra đối tượng `Class<?>` của hidden class.
+We create an ordinary class `HiddenTarget` as a **bytecode template**, then define a separate hidden class from that exact classfile. The agent receives `Instrumentation` to inspect the hidden class's `Class<?>` object.
 
 ### 6.1. File `HiddenModAgent.java`
 
@@ -192,7 +192,7 @@ public final class HiddenModAgent {
 }
 ```
 
-Agent giữ đối tượng `Instrumentation` ở trường `volatile` sau khi JVM gọi `premain`. Ở ví dụ này không có transformer; mục tiêu là **kiểm tra giới hạn**, chứ không sửa một class nào.
+The agent stores the `Instrumentation` object in a `volatile` field once the JVM calls `premain`. In this example there is no transformer; the goal is to **verify the restrictions**, not modify any class.
 
 ### 6.2. File `HiddenModDemo.java`
 
@@ -210,7 +210,7 @@ public class HiddenModDemo {
     public static void main(String[] args) throws Throwable {
         Instrumentation inst = HiddenModAgent.getInstrumentation();
 
-        // Đọc classfile của một class thông thường làm bytes đầu vào.
+        // Read the classfile of an ordinary class as input bytes.
         byte[] bytes;
         try (InputStream in = HiddenModDemo.class
                 .getResourceAsStream("HiddenTarget.class")) {
@@ -223,7 +223,7 @@ public class HiddenModDemo {
 
         Class<?> normal = HiddenTarget.class;
 
-        // Từ bytes này, tạo một class KHÁC, có tính chất hidden.
+        // From these bytes, create a DIFFERENT class that is hidden.
         MethodHandles.Lookup hiddenLookup =
                 MethodHandles.lookup().defineHiddenClass(bytes, true);
         Class<?> hidden = hiddenLookup.lookupClass();
@@ -233,12 +233,12 @@ public class HiddenModDemo {
         System.out.println("hidden.modifiable="
                 + inst.isModifiableClass(hidden));
 
-        // Hidden class vẫn có thể được quan sát qua danh sách loaded.
+        // Hidden classes are still observable via the loaded class list.
         System.out.println("hidden.inAllLoaded="
                 + Arrays.asList(inst.getAllLoadedClasses())
                         .contains(hidden));
 
-        // Nhưng không có tên để class loader khởi tạo/tìm theo binary name.
+        // However, they have no name for a class loader to initiate/find by binary name.
         System.out.println("hidden.inInitiated="
                 + Arrays.asList(inst.getInitiatedClasses(
                         hidden.getClassLoader())).contains(hidden));
@@ -253,15 +253,15 @@ public class HiddenModDemo {
         }
         System.out.println("hidden.nameLookupFails=" + notFound);
 
-        // Không sửa được bằng agent, nhưng vẫn gọi được phương thức.
+        // Cannot be modified by an agent, yet its methods can still be invoked.
         MethodHandle mh = hiddenLookup.findStatic(
                 hidden, "answer",
                 MethodType.methodType(String.class));
         String answer = (String) mh.invokeExact();
         System.out.println("hidden.answer=" + answer);
 
-        // Yêu cầu retransform; bị từ chối vì class không modifiable
-        // hoặc vì capability không khả dụng trên JVM/agent.
+        // Request retransform; rejected because the class is unmodifiable
+        // or because the capability is unavailable on the JVM/agent.
         boolean retransformRejected;
         try {
             inst.retransformClasses(hidden);
@@ -273,7 +273,7 @@ public class HiddenModDemo {
         System.out.println("retransform.rejected="
                 + retransformRejected);
 
-        // Redefinition cũng không được phép trên hidden class.
+        // Redefinition is also disallowed on hidden classes.
         boolean redefineRejected;
         try {
             inst.redefineClasses(
@@ -287,8 +287,8 @@ public class HiddenModDemo {
     }
 }
 
-// Cùng package, do javac biên dịch thành HiddenTarget.class.
-// Class này BÌNH THƯỜNG; nó không tự trở thành hidden.
+// Same package, compiled by javac into HiddenTarget.class.
+// This class is ORDINARY; it does not automatically become hidden.
 class HiddenTarget {
     static String answer() {
         return "OK";
@@ -296,7 +296,7 @@ class HiddenTarget {
 }
 ```
 
-Tệp `HiddenModDemo.java` chứa **hai top-level class**: `HiddenModDemo` công khai và `HiddenTarget` package-private. `javac` tạo hai file class tương ứng từ cùng file nguồn; không phải tự đặt `HiddenTarget` vào file Java thứ ba.
+The file `HiddenModDemo.java` contains **two top-level classes**: public `HiddenModDemo` and package-private `HiddenTarget`. `javac` generates two corresponding class files from the same source file; do not put `HiddenTarget` into a third Java file on your own.
 
 ### 6.3. File `MANIFEST.MF`
 
@@ -307,11 +307,11 @@ Can-Retransform-Classes: true
 Can-Redefine-Classes: true
 ```
 
-Đây là nội dung manifest: lưu thành file text có kết thúc dòng bình thường, tốt nhất có một dòng trống ở cuối. Manifest yêu cầu JVM trao các capability phù hợp; khả năng thực tế vẫn được xác định bằng những phương thức `is...Supported()` của `Instrumentation`.
+This is the manifest content: save it as a text file with normal line endings, preferably with a trailing blank line. The manifest requests the appropriate capabilities from the JVM; actual support is still determined by `Instrumentation`'s `is...Supported()` methods.
 
-### 6.4. Lệnh biên dịch, đóng gói agent và chạy
+### 6.4. Compile, package agent, and run commands
 
-Mở terminal trong thư mục chứa hai file `.java` và `MANIFEST.MF`. Các lệnh sau dùng công cụ `javac`, `jar` và `java` trong JDK 17+:
+Open a terminal in the directory containing the two `.java` files and `MANIFEST.MF`. The following commands use `javac`, `jar`, and `java` from JDK 17+:
 
 ```bash
 javac --release 17 -encoding UTF-8 HiddenModAgent.java HiddenModDemo.java
@@ -322,17 +322,17 @@ jar --create --file hidden-mod-agent.jar \
 java -javaagent:hidden-mod-agent.jar HiddenModDemo
 ```
 
-Dấu `\` ở cuối dòng trong câu lệnh `jar` là **ký hiệu nối dòng cho shell kiểu Bash**. Nếu dùng PowerShell hoặc Command Prompt trên Windows, hãy chạy lệnh `jar` trên **một dòng**:
+The trailing `\` in the `jar` command is a **line-continuation symbol for Bash-like shells**. If using PowerShell or Command Prompt on Windows, run the `jar` command on **one line**:
 
 ```text
 jar --create --file hidden-mod-agent.jar --manifest MANIFEST.MF HiddenModAgent.class
 ```
 
-Các tệp `HiddenModDemo.class` và `HiddenTarget.class` nằm trong classpath của ứng dụng, còn `HiddenModAgent.class` được đóng vào agent JAR. Không cần đưa cả ứng dụng vào JAR agent.
+`HiddenModDemo.class` and `HiddenTarget.class` reside on the application classpath, while `HiddenModAgent.class` is packaged into the agent JAR. There is no need to include the entire application inside the agent JAR.
 
-### 6.5. Stdout chính xác
+### 6.5. Exact stdout
 
-Trên JDK 17+ có hỗ trợ agent Java chuẩn, chạy mã như trên cho:
+On JDK 17+ supporting standard Java agents, running the code above outputs:
 
 ```text
 normal.hidden=false
@@ -346,110 +346,110 @@ retransform.rejected=true
 redefine.rejected=true
 ```
 
-Kết quả này đã được đối chiếu bằng một lần thực thi trên OpenJDK 21. Với một JVM hạn chế capability, kết quả **retransform/redefine bị từ chối** vẫn đúng, nhưng ngoại lệ cụ thể có thể là `UnsupportedOperationException` thay vì `UnmodifiableClassException`. Vì vậy mã bắt cả hai loại và in một cờ rejection.
+This output was verified by an execution on OpenJDK 21. On a JVM with restricted capabilities, the **retransform/redefine rejected** result remains accurate, though the specific exception may be `UnsupportedOperationException` instead of `UnmodifiableClassException`. Hence the code catches both types and prints a rejection flag.
 
-**Không nên** viết test yêu cầu chính xác **thông điệp** của một ngoại lệ hay hậu tố tên hidden class; các chi tiết ấy có thể phụ thuộc triển khai.
+**Do not** write tests requiring exact **exception message text** or hidden class name suffixes; such details may be implementation-dependent.
 
-## 7. Giải thích đầy đủ từng kết quả
+## 7. Complete explanation of each output line
 
-### 7.1. `normal.hidden=false` và `hidden.hidden=true`
+### 7.1. `normal.hidden=false` and `hidden.hidden=true`
 
-`HiddenTarget.class` là class bình thường do class loader tải theo tên. `hidden` là class khác được tạo bằng `Lookup.defineHiddenClass` từ bytes của `HiddenTarget.class`. **Cùng classfile bytes không có nghĩa cùng class identity**.
+`HiddenTarget.class` is an ordinary class loaded by the class loader by name. `hidden` is a separate class created via `Lookup.defineHiddenClass` from `HiddenTarget.class` bytes. **Identical classfile bytes do not mean identical class identity.**
 
-Vì vậy:
+Therefore:
 
 ```java
 boolean sameClass = normal == hidden; // false
 ```
 
-Đây là snippet minh họa với hai biến đã có ở chương trình chính. Không được giả định sửa hoặc nạp `HiddenTarget.class` theo cách thông thường sẽ cập nhật mọi hidden class từng được tạo từ bản bytes cũ.
+This is an illustrative snippet using the two variables from the main program. Do not assume modifying or reloading `HiddenTarget.class` normally will update any hidden classes previously created from older bytes.
 
 ### 7.2. `hidden.modifiable=false`
 
-Đây là bằng chứng trực tiếp từ Java agent:
+This is direct evidence from the Java agent:
 
 ```java
 inst.isModifiableClass(hidden)
 ```
 
-Giá trị `false` thể hiện hidden class không phải mục tiêu hợp lệ cho hai nhóm cập nhật động. Không có overload `redefineHiddenClass` của `Instrumentation` để vượt giới hạn này.
+The value `false` indicates the hidden class is not a valid target for either dynamic update group. There is no `redefineHiddenClass` overload on `Instrumentation` to bypass this limit.
 
-Đây cũng là lý do nên **kiểm tra modifiability trước khi gọi API sửa lớp**, thay vì thử và giả định mọi class trong `getAllLoadedClasses()` đều sửa được.
+This is also why you should **check modifiability before calling class-modification APIs**, instead of trying and assuming every class in `getAllLoadedClasses()` is modifiable.
 
 ### 7.3. `hidden.inAllLoaded=true`
 
-`Instrumentation.getAllLoadedClasses()` trả một snapshot các class đang được JVM nạp, **bao gồm hidden class/interface**. Trong ví dụ, có tham chiếu mạnh `Class<?> hidden` đang sống, nên hidden class đó có mặt trong snapshot.
+`Instrumentation.getAllLoadedClasses()` returns a snapshot of classes currently loaded by the JVM, **including hidden classes/interfaces**. In the example, the strong reference `Class<?> hidden` is still alive, so that hidden class appears in the snapshot.
 
-Điều này trả lời một hiểu lầm phổ biến: **không thể redefine không đồng nghĩa không thể nhìn thấy**.
+This addresses a common misconception: **unredefinable does not mean invisible**.
 
 ### 7.4. `hidden.inInitiated=false`
 
-`Instrumentation.getInitiatedClasses(loader)` mang ngữ nghĩa khác: nó liệt kê những class mà loader có thể **tìm theo tên**, gồm cơ chế nạp và liên kết tên tương ứng. API này **không liệt kê hidden class/interface** hoặc array có phần tử là hidden class.
+`Instrumentation.getInitiatedClasses(loader)` has different semantics: it lists classes that the loader can **find by name**, involving corresponding name loading and linkage mechanisms. This API **does not list hidden classes/interfaces** or arrays whose element type is a hidden class.
 
-Do đó, `getAllLoadedClasses()` và `getInitiatedClasses(...)` **không thay thế cho nhau** khi làm báo cáo về hidden class.
+Therefore, `getAllLoadedClasses()` and `getInitiatedClasses(...)` **are not interchangeable** when reporting on hidden classes.
 
 ### 7.5. `hidden.nameLookupFails=true`
 
-`Class.forName(hidden.getName(), false, hidden.getClassLoader())` không tìm được hidden class theo tên runtime. Đừng thiết kế registry hoặc chương trình gỡ lỗi dựa vào chuỗi `getName()` để tìm lại hidden class.
+`Class.forName(hidden.getName(), false, hidden.getClassLoader())` cannot locate the hidden class by its runtime name. Do not design registries or debuggers that rely on the `getName()` string to re-find a hidden class.
 
-Thay vì vậy, lưu `Class<?>` hoặc `Lookup` được trả về ngay khi định nghĩa; với công cụ quan sát, dùng API enumerating phù hợp.
+Instead, store the `Class<?>` or `Lookup` returned right upon definition; for observation tools, use appropriate enumeration APIs.
 
 ### 7.6. `hidden.answer=OK`
 
-Dù không modifiable, hidden class vẫn có method `answer()` chạy được. `hiddenLookup.findStatic(...)` tạo method handle từ lookup thích hợp, rồi `invokeExact()` gọi thành công.
+Even though unmodifiable, the hidden class still has an executable `answer()` method. `hiddenLookup.findStatic(...)` creates a method handle from the appropriate lookup, and `invokeExact()` invokes it successfully.
 
-**Không nên nhầm “không cho sửa định nghĩa” với “không thể thi hành/không thể reflection”.** Đây là hai thuộc tính độc lập.
+**Do not confuse "cannot modify the definition" with "cannot execute / cannot reflect."** Those are two independent properties.
 
 ### 7.7. `retransform.rejected=true`
 
-Agent đã thử gọi:
+The agent attempted to call:
 
 ```java
 inst.retransformClasses(hidden);
 ```
 
-Nhưng hidden class không modifiable. Nếu tác vụ bị từ chối vì chính class, API sử dụng `UnmodifiableClassException`; nếu capability retransformation không có, `UnsupportedOperationException` cũng là tình huống có thể xảy ra.
+However, the hidden class is unmodifiable. If the operation is rejected because of the class itself, the API uses `UnmodifiableClassException`; if retransformation capability is missing, `UnsupportedOperationException` is also possible.
 
-Chương trình bắt hai loại vì mục đích minh họa **không có đường cập nhật hợp lệ** cho hidden class, không phải để đánh đồng nguyên nhân. Trong ứng dụng sản xuất, cần ghi rõ loại ngoại lệ thật và trạng thái capability để hỗ trợ chẩn đoán.
+The program catches both types to demonstrate **there is no valid update path** for hidden classes, not to conflate the causes. In production applications, log the exact exception type and capability status to aid diagnostics.
 
 ### 7.8. `redefine.rejected=true`
 
-Agent cũng thử:
+The agent also attempted:
 
 ```java
 inst.redefineClasses(new ClassDefinition(hidden, bytes));
 ```
 
-`ClassDefinition` chứa class đích và bytes cần dùng thay thế. Dù bytes lấy từ classfile hợp lệ của `HiddenTarget`, **class đích vẫn là hidden class không modifiable**.
+`ClassDefinition` holds the target class and the replacement bytes to apply. Even though the bytes come from the valid `HiddenTarget` classfile, **the target class is still an unmodifiable hidden class**.
 
-Nếu đã có capability redefinition, lời gọi sẽ bị từ chối do class không modifiable; nếu thiếu capability, có thể bị từ chối trước ở mức cấu hình agent/JVM. **Không được coi việc thay bytes bằng bytes giống hệt hoặc bật `NESTMATE`/`STRONG` là cách làm cho redefinition hợp lệ.**
+If redefinition capability is available, the call is rejected because the class is unmodifiable; if capability is missing, it may be rejected earlier at the agent/JVM configuration level. **Do not treat replacing bytes with identical bytes or enabling `NESTMATE`/`STRONG` as ways to make redefinition valid.**
 
-## 8. Biến đổi bytecode trước `defineHiddenClass` không phải retransform
+## 8. Transforming bytecode before `defineHiddenClass` is not retransformation
 
-Một chiến lược hợp lệ cho framework **tự tạo hidden class** là kiểm soát bytecode **trước lúc JVM định nghĩa**:
+A valid strategy for a framework that **generates hidden classes itself** is to control bytecode **before the JVM defines it**:
 
 ```text
-Mã nguồn / class mẫu / nguồn sinh bytecode
+Source code / template class / bytecode generator
                 |
                 v
-           byte[] gốc
+          original byte[]
                 |
                 v
-  Sinh/biến đổi bytecode theo nhu cầu
-       (trước khi định nghĩa class)
+  Generate/transform bytecode as needed
+       (before defining the class)
                 |
                 v
   Lookup.defineHiddenClass(transformedBytes, ...)
                 |
                 v
-     Class<?> hidden đã tạo
+     created Class<?> hidden
                 |
-                +--> sử dụng / quan sát / gọi method
+                +--> use / observe / invoke methods
                 |
-                +--> KHÔNG redefine/retransform class này
+                +--> DO NOT redefine/retransform this class
 ```
 
-Ví dụ pseudo-code (không phải chương trình chạy độc lập vì `transformBytecode` là API riêng của framework):
+Pseudo-code example (not a standalone runnable program because `transformBytecode` is a framework-specific API):
 
 ```java
 byte[] original = readTemplateClassFile();
@@ -460,93 +460,93 @@ MethodHandles.Lookup created =
 Class<?> generatedClass = created.lookupClass();
 ```
 
-**Tính đúng đắn:** Sau biến đổi, bytes vẫn phải là **class file JVM hợp lệ**, có package tương thích và đáp ứng điều kiện của lookup. `defineHiddenClass` có thể ném `ClassFormatError`, `VerifyError`, `IllegalAccessException` hoặc lỗi tương ứng nếu dữ liệu/đặc quyền không hợp lệ.
+**Correctness:** After transformation, the bytes must still form a **valid JVM class file**, have a compatible package, and satisfy lookup requirements. `defineHiddenClass` can throw `ClassFormatError`, `VerifyError`, `IllegalAccessException`, or corresponding errors if data or privileges are invalid.
 
-Đây là **tạo một hidden class mới từ bytes đã được thiết kế**, không phải sửa một hidden class cũ. Không thể lấy `Class<?>` cũ rồi yêu cầu JVM “thay code trong đúng class ấy” bằng `defineHiddenClass`.
+This is **creating a new hidden class from engineered bytes**, not modifying an old hidden class. You cannot take an old `Class<?>` and ask the JVM to "swap the code inside that exact same class" via `defineHiddenClass`.
 
-### Cập nhật mã sinh động sau khi đã tạo lớp
+### Updating dynamically generated code after a class has been created
 
-Khi yêu cầu nghiệp vụ đổi logic, một hướng thiết kế là:
+When business requirements change logic, one design approach is:
 
-1. Giữ **mẫu hoặc mô hình logic gốc** mà ứng dụng kiểm soát.
-2. Sinh/biến đổi **bytes mới** theo phiên bản mới của logic.
-3. Gọi `defineHiddenClass(...)` để tạo **một hidden class mới**, nhận `Class<?>`/`Lookup`/`MethodHandle` mới.
-4. Cập nhật **điểm điều phối do ứng dụng kiểm soát**, ví dụ một registry, factory, service hoặc tham chiếu method handle, để tác vụ mới sử dụng phiên bản mới.
-5. Quản lý vòng đời của tham chiếu cũ theo yêu cầu đồng thời và an toàn tài nguyên.
+1. Keep the **template or original logic model** controlled by the application.
+2. Generate/transform **new bytes** according to the new version of the logic.
+3. Call `defineHiddenClass(...)` to create **a new hidden class**, receiving a new `Class<?>`/`Lookup`/`MethodHandle`.
+4. Update an **application-controlled dispatch point**, such as a registry, factory, service, or method handle reference, so new tasks use the new version.
+5. Manage the lifecycle of old references according to concurrency and resource-safety requirements.
 
-**Giới hạn:** các tham chiếu đang giữ instance/method handle của hidden class cũ **không tự đổi** sang hidden class mới. Chúng vẫn có class identity và hành vi cũ. Đừng mô tả đây là “hot swap cùng một lớp”; thực tế là **tạo và chọn class mới**.
+**Limitation:** existing references holding instances/method handles of the old hidden class **do not automatically switch** to the new hidden class. They retain their old class identity and behavior. Do not describe this as "hot-swapping the same class"; in reality, it is **creating and selecting a new class**.
 
-## 9. Phạm vi của `ClassFileTransformer`: đừng đánh đồng với sửa sau định nghĩa
+## 9. Scope of `ClassFileTransformer`: do not equate with post-definition modification
 
-`ClassFileTransformer` là API chính thức cho các agent biến đổi classfile theo các lời gọi/điểm kích hoạt mà API quy định. Với các **lớp bình thường**, agent có thể:
+`ClassFileTransformer` is the official API for agents to transform classfiles at calls/triggers defined by the API. For **ordinary classes**, an agent can:
 
-- Đăng ký transformer trước khi class được định nghĩa để biến đổi bytecode ban đầu.
-- Dùng `retransformClasses(...)` để chạy lại quá trình transformation nếu có capability và class modifiable.
-- Dùng `redefineClasses(...)` để đưa một classfile mới vào một class modifiable, tuân thủ các giới hạn redefinition.
+- Register a transformer before a class is defined to transform its initial bytecode.
+- Use `retransformClasses(...)` to rerun transformation if capability exists and the class is modifiable.
+- Use `redefineClasses(...)` to supply a new classfile to a modifiable class, subject to redefinition constraints.
 
-Với **hidden class**, cần phân biệt thêm:
+For **hidden classes**, make a further distinction:
 
-- Việc một class được **quan sát** trong danh sách đã nạp hoặc một công cụ có thông tin về bytecode **không cấp quyền sửa** class đó bằng Java agent.
-- Không thể dùng `retransformClasses(hidden)`/`redefineClasses(hidden)` làm vòng đời cập nhật hidden class.
-- Đừng viết công cụ giả định `ClassFileTransformer.transform(...)` sẽ cung cấp một cơ chế sửa lại **mọi hidden class** sau khi chúng xuất hiện. Callback transformation và API cập nhật lớp đã nạp có **điều kiện khác nhau**.
-- Nếu chính framework sở hữu bytes được đưa vào `defineHiddenClass`, **đặt logic biến đổi vào khâu sinh/chuẩn bị bytes** là hướng rõ ràng, kiểm soát được.
-- Không nên khẳng định mọi JVM, framework hoặc agent sẽ báo một tập callback giống hệt nhau cho mọi kiểu lớp. Để biết một tool cụ thể quan sát được sự kiện nào, cần đọc hợp đồng và kiểm thử theo JDK/JVM mục tiêu.
+- Being **observed** in the loaded-class list or having a tool inspect bytecode information **does not grant permission to modify** that class via a Java agent.
+- You cannot use `retransformClasses(hidden)`/`redefineClasses(hidden)` as an update lifecycle for hidden classes.
+- Do not write tooling assuming `ClassFileTransformer.transform(...)` will provide a mechanism to patch **every hidden class** after it appears. Transformation callbacks and loaded-class update APIs have **different preconditions**.
+- If the framework itself owns the bytes fed into `defineHiddenClass`, **placing transformation logic in the byte generation/preparation stage** is clear and controllable.
+- Do not assert that every JVM, framework, or agent will fire the exact same set of callbacks for every kind of class. To know which events a specific tool observes, consult the contract and test on your target JDK/JVM.
 
-### Cách cấu hình `addTransformer` cho lớp thường (minh họa)
+### How to configure `addTransformer` for ordinary classes (illustrative)
 
 ```java
 inst.addTransformer(transformer, true);
 ```
 
-Dòng này là **snippet** cần có `Instrumentation inst`, một `ClassFileTransformer transformer` phù hợp, và capability retransformation. Đối số `true` **chỉ** yêu cầu transformer có khả năng tham gia retransformation; nó **không biến hidden class thành modifiable**.
+This line is a **snippet** requiring `Instrumentation inst`, a suitable `ClassFileTransformer transformer`, and retransformation capability. The `true` argument **only** requests that the transformer be able to participate in retransformation; it **does not turn hidden classes into modifiable classes**.
 
-Một transformer có thể trả `null` khi không thay đổi classfile; điều này khác với việc gọi `retransformClasses(...)` và nhận ngoại lệ.
+A transformer can return `null` when it makes no changes to a classfile; this differs from calling `retransformClasses(...)` and receiving an exception.
 
-## 10. Java agent và JVM TI: quan sát khác với sửa
+## 10. Java agents and JVM TI: observation differs from modification
 
-Không nên đồng nhất hai mệnh đề sau:
+Do not equate these two statements:
 
-- “Tool có thể **liệt kê hoặc quan sát** hidden class.”
-- “Tool có thể **thay định nghĩa** hidden class.”
+- "A tool can **list or observe** a hidden class."
+- "A tool can **replace the definition** of a hidden class."
 
-JVM TI có nhiều API phục vụ profiler, debugger và agent ở mức JVM. Một số thông tin có thể được đọc hoặc quan sát tùy capability và implementation. Nhưng hidden class không modifiable bởi **RedefineClasses**/**RetransformClasses** theo cơ chế tương ứng.
+JVM TI provides many APIs for profilers, debuggers, and JVM-level agents. Certain information can be read or observed depending on capabilities and implementation. However, hidden classes are not modifiable via **RedefineClasses**/**RetransformClasses** under the corresponding mechanisms.
 
-Với Java agent (`java.lang.instrument`):
+For Java agents (`java.lang.instrument`):
 
-| Nhu cầu | Có thể làm với hidden class? | API/gợi ý |
+| Need | Possible with a hidden class? | API / hint |
 | --- | --- | --- |
-| Biết một `Class<?>` có hidden không | **Có** | `clazz.isHidden()` |
-| Liệt kê class đã nạp, bao gồm hidden | **Có** | `Instrumentation.getAllLoadedClasses()` |
-| Liệt kê hidden qua initiated class loader | **Không** | `getInitiatedClasses(loader)` cố ý loại hidden |
-| Tra cứu hidden theo tên | **Không** | `Class.forName(hidden.getName())` không tìm được |
-| Truy cập thông tin class/method hợp lệ | **Có, theo quyền** | Reflection, `MethodHandles.Lookup`, API chẩn đoán phù hợp |
-| Redefine hidden class đã định nghĩa | **Không** | `redefineClasses` bị từ chối |
-| Retransform hidden class đã định nghĩa | **Không** | `retransformClasses` bị từ chối |
-| Sửa bytecode trước khi **tạo hidden class mới** | **Có**, nếu sở hữu và có cơ chế tạo bytes hợp lệ | Biến đổi bytes trước `Lookup.defineHiddenClass` |
-| Tạo hidden class mới để dùng logic mới | **Có** | `Lookup.defineHiddenClass`; quản lý identity và tham chiếu mới |
+| Know whether a `Class<?>` is hidden | **Yes** | `clazz.isHidden()` |
+| List loaded classes, including hidden ones | **Yes** | `Instrumentation.getAllLoadedClasses()` |
+| List hidden classes via initiated class loader | **No** | `getInitiatedClasses(loader)` intentionally excludes hidden classes |
+| Look up a hidden class by name | **No** | `Class.forName(hidden.getName())` cannot find it |
+| Access valid class/method info | **Yes, per privileges** | Reflection, `MethodHandles.Lookup`, appropriate diagnostic APIs |
+| Redefine an already-defined hidden class | **No** | `redefineClasses` is rejected |
+| Retransform an already-defined hidden class | **No** | `retransformClasses` is rejected |
+| Edit bytecode before **creating a new hidden class** | **Yes**, if you own it and can produce valid bytes | Transform bytes before `Lookup.defineHiddenClass` |
+| Create a new hidden class to run new logic | **Yes** | `Lookup.defineHiddenClass`; manage new identity and references |
 
-**Không nhầm với profiler:** một công cụ có thể báo stack trace, sự kiện hoặc metadata liên quan đến hidden class tùy cơ chế theo dõi mà không cần redefine class ấy. Ngược lại, một agent phụ thuộc tuyệt đối vào retransform để chèn mã theo dõi **sau** khi lớp đã được tạo sẽ gặp giới hạn nói trên.
+**Do not confuse with profilers:** a tool may report stack traces, events, or metadata involving hidden classes depending on its tracking mechanism without needing to redefine the class. Conversely, an agent that depends strictly on retransform to inject instrumentation **after** a class has been created will hit the restriction described above.
 
-### Snapshot và vòng đời
+### Snapshots and lifecycle
 
-`getAllLoadedClasses()` trả dữ liệu tại **thời điểm gọi**; không nên coi đó là registry vĩnh viễn. Hidden class mặc định có thể unload độc lập với defining loader khi không còn tham chiếu phù hợp.
+`getAllLoadedClasses()` returns data at the **moment of the call**; do not treat it as a permanent registry. A default hidden class can unload independently of its defining loader when no suitable references remain.
 
-- Nếu `Class<?>`/`MethodHandle`/instance vẫn được giữ, class tương ứng có thể còn tồn tại theo quy tắc reachability của JVM.
-- Nếu các tham chiếu đó được giải phóng, thời điểm garbage collector unload class **không được đảm bảo**.
-- Vì vậy, không viết test đòi một hidden class “biến mất khỏi `getAllLoadedClasses` ngay sau `System.gc()`”.
+- While `Class<?>`/`MethodHandle`/instances remain held, the corresponding class can remain alive per JVM reachability rules.
+- Once those references are released, the timing of garbage collector unloading is **not guaranteed**.
+- Therefore, do not write tests expecting a hidden class to "disappear from `getAllLoadedClasses` immediately after `System.gc()`."
 
-Lớp có thể xuất hiện ở lần snapshot này và không còn ở snapshot sau; đó là khác biệt **vòng đời**, không tự chứng minh agent đã redefine/retransform thành công.
+A class may appear in one snapshot and be absent in the next; that is a **lifecycle** difference, not proof that an agent successfully redefined/retransformed it.
 
-## 11. `STRONG`, `NESTMATE` có khắc phục được giới hạn không?
+## 11. Can `STRONG` or `NESTMATE` overcome the restriction?
 
-Hai `MethodHandles.Lookup.ClassOption` chính thức:
+The two official `MethodHandles.Lookup.ClassOption` options:
 
-| Option | Giải quyết điều gì? | Có thay đổi `isModifiableClass(hidden)`? |
+| Option | What does it solve? | Does it change `isModifiableClass(hidden)`? |
 | --- | --- | --- |
-| `NESTMATE` | Thêm hidden class vào nest của lookup class để có quyền truy cập `private` giữa nestmate hợp lệ | **Không**, vẫn `false` |
-| `STRONG` | Ràng buộc vòng đời với defining class loader theo quan hệ mạnh tương tự class thường | **Không**, vẫn `false` |
+| `NESTMATE` | Adds the hidden class to the lookup class's nest for valid `private` access among nestmates | **No**, still `false` |
+| `STRONG` | Ties lifecycle to the defining class loader with a strong relationship like an ordinary class | **No**, still `false` |
 
-Ví dụ:
+Example:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
@@ -557,21 +557,21 @@ MethodHandles.Lookup hiddenLookup =
                 MethodHandles.Lookup.ClassOption.STRONG);
 ```
 
-Đây là **snippet** cần bytecode hợp lệ và lookup có đặc quyền thích hợp; không phải chương trình độc lập. Class vừa tạo là **hidden**, có quan hệ nest và vòng đời như tùy chọn, nhưng **không modifiable bởi agent**.
+This is a **snippet** requiring valid bytecode and a suitably privileged lookup; not a standalone program. The created class is **hidden**, with nest membership and lifecycle per the options, yet **not modifiable by an agent**.
 
-**Về vòng đời:**
+**Regarding lifecycle:**
 
-- Mặc định, hidden class có thể unload khi không còn những tham chiếu giữ nó sống, ngay cả khi defining loader vẫn còn sống.
-- Với `STRONG`, quan hệ giữa hidden class và defining class loader chặt hơn, tương tự class thông thường. Điều này có thể quan trọng khi framework giữ các generated class lâu dài.
-- `STRONG` không đảm bảo một mốc thời gian unload cụ thể; nó cũng không làm class biến thành class discoverable theo binary name.
+- By default, a hidden class can unload when no references keep it alive, even while its defining loader stays alive.
+- With `STRONG`, the relationship between the hidden class and defining class loader is tighter, similar to an ordinary class. This can matter when a framework retains generated classes long-term.
+- `STRONG` does not guarantee a specific unloading timestamp; nor does it turn the class into one discoverable by binary name.
 
-Trong bài toán instrumentation, lựa chọn weak/strong ảnh hưởng đến **quản lý bộ nhớ và vòng đời**, chứ **không** mở tính năng redefine/retransform.
+In instrumentation scenarios, the weak/strong choice affects **memory and lifecycle management**, **not** unlocking redefine/retransform capabilities.
 
-## 12. Nếu một hệ thống cần thay đổi hành vi theo thời gian, nên thiết kế thế nào?
+## 12. If a system needs to change behavior over time, how should it be designed?
 
-### Trường hợp A: tự sinh hidden class
+### Case A: self-generating hidden classes
 
-**Ưu tiên:** tạo một pipeline có phiên bản cho bytecode và một điểm điều phối cập nhật được.
+**Preferred:** build a versioned bytecode pipeline and an updatable dispatch point.
 
 ```text
 logical behavior v1
@@ -589,128 +589,128 @@ generate bytes v2 ----> defineHiddenClass(v2) ---> method handle v2
 logical behavior v2
 ```
 
-Trong mô hình này, lớp v1 và v2 **khác identity**. Router có thể chuyển các lượt gọi mới sang v2 theo chính sách đồng bộ thích hợp, trong khi công việc đang chạy với v1 vẫn hoàn tất theo cơ chế của ứng dụng.
+In this model, class v1 and v2 have **distinct identities**. The router can switch new invocations to v2 under an appropriate synchronization policy, while in-flight work on v1 completes according to application mechanics.
 
-Có thể dùng `volatile`, `AtomicReference` hoặc phương thức điều phối khác để quản lý tham chiếu tới implementation hiện tại. Nếu dùng `MutableCallSite`, phải hiểu đúng quy tắc công bố thay đổi và đồng bộ của API; không tự giả định việc gán một handle mới làm mọi luồng thấy ngay cùng một giá trị.
+You can use `volatile`, `AtomicReference`, or another dispatch mechanism to manage the reference to the current implementation. If using `MutableCallSite`, you must properly understand the API's change-publication and synchronization rules; do not assume assigning a new handle automatically makes every thread see the same value immediately.
 
-### Trường hợp B: đang dùng framework tạo hidden class
+### Case B: using a framework that creates hidden classes
 
-- Kiểm tra framework có **hook trước khi class được định nghĩa** không.
-- Nếu muốn thêm tracing, cân nhắc instrument **lớp gọi, factory, wrapper hoặc biên public** thay vì cố retransform hidden class đã ra đời.
-- Dùng API tracing/metrics/logging chính thức mà framework cung cấp nếu phù hợp.
-- Nếu buộc phải sửa logic generated class, cấu hình cơ chế sinh lại lớp hoặc thay đổi điểm phân phối reference trong ứng dụng, chứ không gọi redefine cho hidden class.
-- Kiểm tra lifecycle của các tham chiếu được giữ để tránh khiến lớp đã không còn dùng vẫn sống mãi.
+- Check whether the framework exposes a **hook before the class is defined**.
+- If you want to add tracing, consider instrumenting the **calling class, factory, wrapper, or public boundary** instead of trying to retransform an already-created hidden class.
+- Use official tracing/metrics/logging APIs provided by the framework where appropriate.
+- If generated class logic must be updated, configure the class-regeneration mechanism or swap the reference-dispatch point in the application rather than calling redefine on the hidden class.
+- Check the lifecycle of retained references to avoid keeping no-longer-used classes alive forever.
 
-### Trường hợp C: viết profiler hoặc công cụ chẩn đoán
+### Case C: writing a profiler or diagnostic tool
 
-- Nếu cần **khám phá** hidden class đang tồn tại, `getAllLoadedClasses` là lựa chọn có ý nghĩa; không thay bằng `getInitiatedClasses`.
-- Nếu đã có `Class<?>`, dùng `isHidden()` để phân biệt chính thức, tránh phân tích phần hậu tố tên.
-- Không tự suy ra “có thể sửa” từ việc một công cụ hiển thị class hoặc stack frame.
-- Với công cụ JVM TI, kiểm tra các capability, phase và quy tắc riêng của API cần gọi. Không suy luận “JVM TI nhìn được thì JVM TI redefine được”.
+- If you need to **discover** existing hidden classes, `getAllLoadedClasses` is a meaningful choice; do not substitute `getInitiatedClasses`.
+- Once you have a `Class<?>`, use `isHidden()` to distinguish officially rather than parsing name suffixes.
+- Do not infer "modifiable" from the fact that a tool displays the class or stack frames.
+- For JVM TI tools, check capabilities, phases, and specific rules of the API you intend to call. Do not reason "JVM TI can see it, so JVM TI can redefine it."
 
-### Trường hợp D: lớp thông thường cần hot fix
+### Case D: ordinary classes needing a hot fix
 
-Nếu class **không hidden**, có thể cân nhắc `retransformClasses` hoặc `redefineClasses` khi JVM/agent hỗ trợ **và** `isModifiableClass` là `true`. Nhưng vẫn phải tôn trọng những giới hạn của redefinition, chẳng hạn không tự ý đổi tên/kiểu thành viên, cấu trúc kế thừa và các thuộc tính nest/record/sealed theo quy tắc của JVM.
+If a class is **not hidden**, you can consider `retransformClasses` or `redefineClasses` when the JVM/agent supports it **and** `isModifiableClass` is `true`. Still, you must respect redefinition restrictions—such as not arbitrarily renaming/retyping members, altering inheritance hierarchies, or changing nest/record/sealed attributes under JVM rules.
 
-Không được dùng ví dụ thành công của một class thường để kết luận hidden class cũng cập nhật được.
+Do not use a successful example on an ordinary class to conclude that hidden classes can also be updated that way.
 
-## 13. Những lỗi thường gặp và cách sửa
+## 13. Common errors and how to fix them
 
-| Hiện tượng | Sai lầm nguyên nhân | Cách xử lý |
+| Symptom | Mistake / root cause | Resolution |
 | --- | --- | --- |
-| `isModifiableClass(hidden)` trả `false` | Coi hidden class giống class bình thường | Chấp nhận giới hạn; xử lý ở bước sinh bytes hoặc thay lớp mới |
-| `retransformClasses(hidden)` ném `UnmodifiableClassException` | Hidden class không modifiable | Không retry vô hạn; không có cờ bật để biến hidden thành modifiable |
-| `redefineClasses(hidden, ...)` bị từ chối | Nhầm redefinition với việc tạo class mới | Dùng `defineHiddenClass` để tạo class mới và chuyển tham chiếu có chủ đích |
-| Nhận `UnsupportedOperationException` | JVM/agent thiếu capability hoặc yêu cầu thay đổi không được hỗ trợ | Đọc `is...Supported` và loại thao tác; không đổ mọi lỗi cho hidden |
-| Agent in tên hidden class nhưng `Class.forName` thất bại | Tên runtime không phải binary name bình thường | Giữ `Class<?>`/`Lookup`; dùng các API liệt kê phù hợp |
-| `getInitiatedClasses` không có hidden class | API cố ý chỉ liệt kê class có thể tìm theo tên | Dùng `getAllLoadedClasses` khi cần snapshot loaded |
-| `getAllLoadedClasses` có hidden nhưng transformer không “vá” được | Quan sát không đồng nghĩa modifiable | Thiết kế instrument trước definition hoặc ở biên của framework |
-| Bật `Can-Retransform-Classes: true` mà vẫn không sửa hidden | Capability toàn cục không thay đổi tính modifiable từng class | Kiểm tra `isModifiableClass` và đổi chiến lược |
-| Bật `NESTMATE` hay `STRONG` mà vẫn bị từ chối | Các option không liên quan redefine/retransform | Dùng option đúng với nest hoặc vòng đời |
-| Tạo hidden class từ bytes mới mà code cũ vẫn chạy | Tham chiếu cũ vẫn giữ identity/method handle cũ | Cập nhật router/factory/đối tượng tham chiếu theo quy tắc ứng dụng |
-| `System.gc()` không làm hidden class biến mất ngay | GC và class unloading không có mốc thời gian được bảo đảm | Không kiểm thử bằng thời điểm unload tuyệt đối |
-| Agent JAR không có `Premain-Class` | JVM không biết entry point khởi động agent | Sửa `MANIFEST.MF` và chạy `-javaagent` đúng |
-| `getResourceAsStream` trả `null` | Không có `HiddenTarget.class` trên classpath | Biên dịch cả hai top-level class và kiểm tra thư mục chạy |
-| Đưa source text thay cho classfile bytes | `defineHiddenClass` cần bytes class file hợp lệ | Biên dịch/sinh classfile trước khi gọi |
-| Kiểm thử phụ thuộc hậu tố tên hidden class | Suffix có thể thay đổi theo JVM/lần chạy | Kiểm tra `isHidden`, class identity và kết quả thực thi |
+| `isModifiableClass(hidden)` returns `false` | Treating hidden classes like ordinary classes | Accept the restriction; handle at byte-generation time or swap in a new class |
+| `retransformClasses(hidden)` throws `UnmodifiableClassException` | Hidden classes are unmodifiable | Do not retry indefinitely; there is no flag to make a hidden class modifiable |
+| `redefineClasses(hidden, ...)` rejected | Confusing redefinition with defining a new class | Use `defineHiddenClass` to create a new class and switch references deliberately |
+| Receiving `UnsupportedOperationException` | JVM/agent lacks capability or requested change is unsupported | Inspect `is...Supported` and operation type; do not blame everything on hidden classes |
+| Agent prints hidden class name yet `Class.forName` fails | Runtime name is not an ordinary binary name | Retain `Class<?>`/`Lookup`; use appropriate enumeration APIs |
+| `getInitiatedClasses` omits hidden class | API intentionally lists only classes discoverable by name | Use `getAllLoadedClasses` when a loaded-class snapshot is needed |
+| `getAllLoadedClasses` includes hidden class yet transformer cannot "patch" it | Observability does not imply modifiability | Design instrumentation before definition or at framework boundaries |
+| Enabling `Can-Retransform-Classes: true` still cannot modify hidden class | Global capability does not change per-class modifiability | Check `isModifiableClass` and change strategy |
+| Enabling `NESTMATE` or `STRONG` still gets rejected | Those options do not relate to redefine/retransform | Use options properly for nest membership or lifecycle |
+| Created hidden class from new bytes yet old code still runs | Old references still hold old identity/method handles | Update router/factory/reference holders per application rules |
+| `System.gc()` does not make hidden class vanish immediately | GC and class unloading have no guaranteed timestamp | Do not test using absolute unloading timing |
+| Agent JAR missing `Premain-Class` | JVM cannot find the agent startup entry point | Fix `MANIFEST.MF` and run `-javaagent` properly |
+| `getResourceAsStream` returns `null` | `HiddenTarget.class` not on classpath | Compile both top-level classes and verify working directory |
+| Passing source text instead of classfile bytes | `defineHiddenClass` requires valid class file bytes | Compile/generate the classfile before calling |
+| Tests depend on hidden class name suffix | Suffix can vary across JVMs/runs | Check `isHidden`, class identity, and execution results |
 
-### Về ngoại lệ của ví dụ
+### Regarding exceptions in the example
 
-Chương trình bắt `UnmodifiableClassException` và `UnsupportedOperationException` để chứng minh hai thao tác bị **từ chối**, nhưng ứng dụng thực tế nên phân biệt:
+The program catches `UnmodifiableClassException` and `UnsupportedOperationException` to prove both operations are **rejected**, but real applications should distinguish:
 
-- **Không có capability:** agent/JVM không hỗ trợ tính năng.
-- **Đích không modifiable:** hidden class không nằm trong tập đối tượng được sửa bằng API.
-- **Bytes/structural changes không hợp lệ:** với class thường, đây là lỗi khác khi redefine/retransform.
+- **Missing capability:** agent/JVM does not support the feature.
+- **Unmodifiable target:** hidden class is not among objects modifiable by the API.
+- **Invalid bytes/structural changes:** for ordinary classes, this is a separate error during redefine/retransform.
 
-Vì vậy, một bản log hữu ích nên chứa: loại class (`isHidden`), trạng thái modifiability, hai cờ capability, tên loại ngoại lệ và ngữ cảnh hành động; không dựa duy nhất vào exception message.
+Therefore, a useful log entry should include: class kind (`isHidden`), modifiability status, both capability flags, the exception class name, and action context—rather than relying solely on the exception message.
 
-## 14. Tự luyện tập và lời giải
+## 14. Self-practice and solutions
 
-**Bài 1.** Một class `H` được tạo bằng `Lookup.defineHiddenClass(...)`. `H.isHidden()` và `inst.isModifiableClass(H)` lần lượt trả gì?
+**Exercise 1.** A class `H` is created via `Lookup.defineHiddenClass(...)`. What do `H.isHidden()` and `inst.isModifiableClass(H)` return respectively?
 
-**Đáp án:** `true` và `false`. Hidden class là class thực sự nhưng không phải mục tiêu hợp lệ cho agent redefinition/retransformation.
+**Answer:** `true` and `false`. A hidden class is a real class, yet not a valid target for agent redefinition/retransformation.
 
-**Bài 2.** Agent có `isRetransformClassesSupported()==true`. Có thể gọi thành công `retransformClasses(H)` chỉ vì cờ này không?
+**Exercise 2.** An agent has `isRetransformClassesSupported()==true`. Can `retransformClasses(H)` succeed simply because of this flag?
 
-**Đáp án:** Không. Cần kiểm tra `isModifiableClass(H)`. Với hidden class, nó là `false`.
+**Answer:** No. You must check `isModifiableClass(H)`. For a hidden class, it is `false`.
 
-**Bài 3.** Tại sao `getAllLoadedClasses()` có thể chứa `H` còn `getInitiatedClasses(loader)` lại không chứa?
+**Exercise 3.** Why can `getAllLoadedClasses()` contain `H` while `getInitiatedClasses(loader)` does not?
 
-**Đáp án:** Hai API có hợp đồng khác nhau: phương thức đầu liệt kê các class đã nạp gồm hidden class; phương thức sau chỉ liệt kê các class mà loader có thể tìm theo tên và không bao gồm hidden class.
+**Answer:** The two APIs have different contracts: the first lists loaded classes including hidden classes; the second lists only classes that the loader can find by name and excludes hidden classes.
 
-**Bài 4.** Framework đang giữ bytecode nguồn và muốn thêm một lời gọi logging vào hidden class sắp được tạo. Nên thêm ở đâu?
+**Exercise 4.** A framework holds source bytecode and wants to add a logging call to a hidden class about to be created. Where should it add it?
 
-**Đáp án:** Biến đổi **bytes trước khi gọi `defineHiddenClass`** (sau đó kiểm chứng classfile hợp lệ). Đó là biến đổi trước lần định nghĩa, không phải retransform.
+**Answer:** Transform the **bytes before calling `defineHiddenClass`** (then verify a valid classfile). That is pre-definition transformation, not retransformation.
 
-**Bài 5.** Framework đã tạo hidden class v1, muốn cập nhật hành vi cho các lời gọi mới. Có thể gọi `redefineClasses` lên v1 không?
+**Exercise 5.** A framework already created hidden class v1 and wants to update behavior for new calls. Can it call `redefineClasses` on v1?
 
-**Đáp án:** Không. Có thể sinh bytes v2, tạo hidden class v2, rồi chuyển bộ định tuyến/factory tham chiếu tới v2 theo thiết kế ứng dụng. Các đối tượng/handle của v1 không tự đổi.
+**Answer:** No. It can generate bytes v2, create hidden class v2, and switch the router/factory to reference v2 per application design. Objects/handles of v1 do not switch automatically.
 
-**Bài 6.** Chỉ định `ClassOption.STRONG` có khiến hidden class modifiable không?
+**Exercise 6.** Does specifying `ClassOption.STRONG` make a hidden class modifiable?
 
-**Đáp án:** Không. `STRONG` thay đổi quan hệ vòng đời với loader, không liên quan quyền retransform/redefine.
+**Answer:** No. `STRONG` changes the lifecycle relationship with the loader, unrelated to retransform/redefine permissions.
 
-**Bài 7.** Trong ví dụ, vì sao `hidden.answer=OK` dù `hidden.modifiable=false`?
+**Exercise 7.** In the example, why is `hidden.answer=OK` even though `hidden.modifiable=false`?
 
-**Đáp án:** `isModifiableClass` chỉ hỏi khả năng **sửa định nghĩa**, không hỏi khả năng **thực thi**. Lookup/method handle hợp lệ vẫn dùng được.
+**Answer:** `isModifiableClass` only asks about the ability to **modify the definition**, not the ability to **execute**. A valid lookup/method handle still works.
 
-**Bài 8.** Khi thiếu `Can-Retransform-Classes` và gọi `retransformClasses(hidden)`, vì sao không nên luôn khẳng định ngoại lệ nhận được phải là `UnmodifiableClassException`?
+**Exercise 8.** When `Can-Retransform-Classes` is missing and `retransformClasses(hidden)` is called, why shouldn't you always assert the thrown exception must be `UnmodifiableClassException`?
 
-**Đáp án:** JVM có thể từ chối trước vì capability không hỗ trợ và ném `UnsupportedOperationException`. Cần đọc trạng thái capability và loại ngoại lệ thật.
+**Answer:** The JVM may reject earlier due to unsupported capability and throw `UnsupportedOperationException`. Inspect capability status and the actual exception type.
 
-**Bài 9.** Việc một agent có thể liệt kê một hidden class từ `getAllLoadedClasses` có đồng nghĩa nó có thể chèn bytecode vào class đã tạo không?
+**Exercise 9.** If an agent can list a hidden class from `getAllLoadedClasses`, does that mean it can inject bytecode into the already-created class?
 
-**Đáp án:** Không. **Khả năng quan sát** và **khả năng sửa sau định nghĩa** là hai điều độc lập.
+**Answer:** No. **Observability** and **post-definition modifiability** are two independent matters.
 
-**Bài 10.** Nếu một hidden class đã unload, có thể dùng tên cũ để yêu cầu class loader tìm lại bằng `Class.forName` không?
+**Exercise 10.** If a hidden class has unloaded, can its old name be used to ask a class loader to find it again via `Class.forName`?
 
-**Đáp án:** Không. Ngay cả khi class còn sống, nó cũng không có binary name để được tìm bằng `Class.forName`; tên có hậu tố chỉ phục vụ thông tin runtime.
+**Answer:** No. Even while the class is alive, it has no binary name discoverable by `Class.forName`; the suffixed name is solely for runtime information.
 
-## 15. Checklist và nguồn tham khảo
+## 15. Checklist and reference sources
 
-### Checklist trước khi thiết kế công cụ
+### Checklist before designing tooling
 
-- [ ] Tôi biết hidden class được định nghĩa qua `Lookup.defineHiddenClass` và xác định bằng `Class.isHidden()`.
-- [ ] Tôi không nhầm **quan sát lớp** với **sửa class đã định nghĩa**.
-- [ ] Tôi biết `Instrumentation.isModifiableClass(hidden)` luôn là `false` theo cơ chế chính thức.
-- [ ] Tôi biết hidden class **không thể redefine/retransform** bằng Java agent/JVM TI.
-- [ ] Tôi phân biệt `isRetransformClassesSupported`, `isRedefineClassesSupported` với `isModifiableClass`.
-- [ ] Tôi hiểu lý do `getAllLoadedClasses` có hidden nhưng `getInitiatedClasses` không có.
-- [ ] Tôi không dùng `Class.forName(hidden.getName())` để tìm lại hidden class.
-- [ ] Tôi biết cách kiểm soát bytes **trước** `defineHiddenClass` và không gọi đó là redefinition.
-- [ ] Tôi biết cách sinh hidden class mới khi muốn logic mới và quản lý tham chiếu cũ/mới.
-- [ ] Tôi không coi `NESTMATE`, `STRONG` hay `--add-opens` là cách phá giới hạn modifiability.
-- [ ] Tôi biết hidden class có thể unload độc lập với loader theo mặc định, không kiểm thử thời điểm GC.
-- [ ] Tôi có thể chạy ví dụ hai class Java + manifest và giải thích đúng từng dòng stdout.
+- [ ] I know hidden classes are defined via `Lookup.defineHiddenClass` and identified via `Class.isHidden()`.
+- [ ] I do not confuse **observing a class** with **modifying an already-defined class**.
+- [ ] I know `Instrumentation.isModifiableClass(hidden)` is always `false` under the official mechanism.
+- [ ] I know hidden classes **cannot be redefined/retransformed** by Java agents/JVM TI.
+- [ ] I distinguish `isRetransformClassesSupported`, `isRedefineClassesSupported`, and `isModifiableClass`.
+- [ ] I understand why `getAllLoadedClasses` includes hidden classes while `getInitiatedClasses` does not.
+- [ ] I do not use `Class.forName(hidden.getName())` to look up hidden classes again.
+- [ ] I know how to control bytes **before** `defineHiddenClass` and do not call that redefinition.
+- [ ] I know how to generate a new hidden class when new logic is needed and manage old/new references.
+- [ ] I do not treat `NESTMATE`, `STRONG`, or `--add-opens` as ways to bypass modifiability limits.
+- [ ] I know hidden classes can unload independently of the loader by default, and do not test GC timing.
+- [ ] I can run the two-Java-class + manifest example and explain every line of stdout accurately.
 
-### Tài liệu chính thức, còn áp dụng
+### Official documentation, still applicable
 
-1. [Oracle JDK 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, hidden class không thể được Java agent/JVM TI agent sửa, tên/loader/vòng đời.
+1. [Oracle JDK 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, hidden classes cannot be modified by Java agents/JVM TI agents, naming/loader/lifecycle.
 2. [Oracle JDK 25 — `Instrumentation`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `isModifiableClass`, `isRetransformClassesSupported`, `isRedefineClassesSupported`, `getAllLoadedClasses`, `getInitiatedClasses`, `redefineClasses`, `retransformClasses`.
-3. [Oracle JDK 25 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback transformation, quy tắc gọi và các giới hạn chung.
-4. [Oracle JDK 25 — `ClassDefinition`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): cặp class đích và classfile bytes thay thế.
-5. [Oracle JDK 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` và `STRONG`.
-6. [Oracle JDK 25 — JVM Tool Interface](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): API quan sát, khả năng công cụ và redefinition/retransformation.
-7. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): lý do thiết kế và những quy tắc hidden class được chuẩn hóa từ Java 15.
+3. [Oracle JDK 25 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): transformation callback, invocation rules, and general limits.
+4. [Oracle JDK 25 — `ClassDefinition`](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): target class and replacement classfile bytes pair.
+5. [Oracle JDK 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` and `STRONG`.
+6. [Oracle JDK 25 — JVM Tool Interface](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): observation APIs, tool capabilities, and redefinition/retransformation.
+7. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): design rationale and hidden class rules standardized in Java 15.
 
-**Tổng kết:** Hidden class có thể **được tạo, thực thi và quan sát** qua các API thích hợp, nhưng một khi đã được định nghĩa, nó **không modifiable bởi `Instrumentation.retransformClasses` hay `Instrumentation.redefineClasses`**. Nếu bạn sở hữu quy trình sinh lớp, hãy thiết kế instrumentation **trước `defineHiddenClass`**, hoặc tạo hidden class phiên bản mới và quản lý chuyển tiếp tham chiếu. Đừng cố dùng quyền agent, `NESTMATE`, `STRONG` hoặc tên runtime của class để giả lập khả năng redefine/retransform vốn không được hỗ trợ.
+**Summary:** A hidden class can **be created, executed, and observed** through appropriate APIs, yet once defined, it is **unmodifiable by `Instrumentation.retransformClasses` or `Instrumentation.redefineClasses`**. If you own the class-generation pipeline, design instrumentation **before `defineHiddenClass`**, or generate a new-version hidden class and manage reference handoff. Do not try to use agent privileges, `NESTMATE`, `STRONG`, or the class's runtime name to simulate unsupported redefine/retransform capabilities.

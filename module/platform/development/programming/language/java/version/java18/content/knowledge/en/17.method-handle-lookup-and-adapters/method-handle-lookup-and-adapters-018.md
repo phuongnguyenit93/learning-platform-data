@@ -1,38 +1,38 @@
-# Cache handle và adapter theo Class, chữ ký, quyền truy cập và vòng đời class loader
+# Caching Handles and Adapters by Class, Signature, Access Privileges, and Class-Loader Lifetime
 
-> **Chương:** Lookup và adapter  
+> **Chapter:** Lookup and Adapters  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Thiết kế cache `MethodHandle` và adapter theo `Class<?>`, chữ ký `MethodType`, dạng member và quyền `Lookup`; sử dụng `static final`, `ClassValue` hoặc cache theo vòng đời plugin một cách có cơ sở; tránh rò quyền private và rò class loader trên JDK hiện đại.
+> **Objective:** Design `MethodHandle` and adapter caches keyed by `Class<?>`, `MethodType` signature, member kind, and `Lookup` privileges; use `static final`, `ClassValue`, or plugin-scoped caches with sound justification; avoid leaking private privileges and leaking class loaders on modern JDKs.
 >
-> **Phạm vi:** `MethodHandle` và `MethodHandles.Lookup` là API công khai từ trước Java 18. JEP 416 (Java 18) tái triển khai core reflection bằng method handles; điều đó không biến mọi handle thành cache toàn JVM hoặc thay đổi access checks. Bài chỉ đề cập các API vẫn dùng hiện nay, không dùng `sun.*`/`jdk.internal.*` hoặc cơ chế reflection legacy.
+> **Scope:** `MethodHandle` and `MethodHandles.Lookup` have been public APIs since before Java 18. JEP 416 (Java 18) reimplemented core reflection using method handles; that neither turns every handle into a JVM-wide cache nor alters access checks. This lesson covers only APIs still used today, without `sun.*`/`jdk.internal.*` or legacy reflection mechanisms.
 
-## 1. Vấn đề: không thể cache handle chỉ theo tên method
+## 1. Problem: You Cannot Cache Handles by Method Name Alone
 
-Framework serializer, mapper, dependency injection hoặc plugin loader có thể cần tìm method động:
+Serializers, mappers, dependency injection containers, or plugin loaders may need to look up methods dynamically:
 
 ~~~java
 MethodHandle label = MethodHandles.publicLookup().findVirtual(
         type, "label", MethodType.methodType(String.class));
 ~~~
 
-Nếu tra cứu lại cho mỗi request, có thể lặp công việc lookup và tạo adapter không cần thiết. Nhưng một map keyed bằng chuỗi `"label"` là không đủ, bởi vì:
+Looking up on every request can repeat unnecessary lookup and adapter work. However, a map keyed solely by the string `"label"` is insufficient, because:
 
-- Hai class khác nhau có cùng tên method.
-- Hai class loader có thể định nghĩa **hai Class khác nhau** với cùng binary name.
-- Cùng tên method nhưng overload khác tham số hoặc return descriptor.
-- `static`, instance, constructor và field accessor có cách lookup khác nhau.
-- Caller cần adapter với `MethodType` khác nhau.
-- Một lookup có quyền private, lookup khác chỉ có quyền public.
-- Một plugin đã unload nhưng map sống lâu vẫn giữ MethodHandle/Class của plugin.
+- Two different classes can share the same method name.
+- Two class loaders can define **two distinct `Class` objects** with the same binary name.
+- The same method name can have overloads with different parameters or return descriptors.
+- `static`, instance, constructor, and field accessors have different lookup forms.
+- Callers may require adapters with different `MethodType`s.
+- One lookup may hold private privileges while another holds only public privileges.
+- A plugin may unload while a long-lived map retains the plugin's `MethodHandle` or `Class`.
 
-Mục tiêu không đơn thuần là tăng cache-hit rate. Cache phải **đúng target, đúng contract, đúng authority và đúng lifetime**.
+The goal is not merely increasing cache-hit rate. A cache must preserve **the right target, right contract, right authority, and right lifetime**.
 
-Một cache sai có thể gây `WrongMethodTypeException`, `ClassCastException`, gọi nhầm method hoặc tạo lỗ hổng do chia sẻ privileged handle.
+A flawed cache can cause `WrongMethodTypeException`, `ClassCastException`, invoking the wrong method, or vulnerabilities from leaking privileged handles.
 
-## 2. Phân biệt lookup, adaptation và invocation
+## 2. Separating Lookup, Adaptation, and Invocation
 
 ~~~text
-Input: Class + name + descriptor + operation + quyền
+Input: Class + name + descriptor + operation + privileges
                      |
                Lookup.find...
                      |
@@ -48,22 +48,22 @@ Input: Class + name + descriptor + operation + quyền
                invokeExact / invoke
                      |
                      v
-                  Kết quả
+                  Result
 ~~~
 
-Ba công đoạn có tính chất riêng:
+The three stages have distinct characteristics:
 
-| Công đoạn | Vai trò | Caching có ích khi nào |
+| Stage | Role | When Caching Helps |
 |---|---|---|
-| Lookup | Tìm member và kiểm tra Java/module access | Thành viên được dùng nhiều lần |
-| Adaptation | Xây handle có kiểu hoặc pipeline chuyển đổi phù hợp | Adapter có tham số/kiểu ổn định |
-| Invocation | Gọi target, chuyển đối số, xử lý kết quả và exception | Vẫn phải chạy mỗi lần; cache không bỏ qua thao tác |
+| Lookup | Locate member and check Java/module access | Member is used repeatedly |
+| Adaptation | Build a handle with suitable signature or conversion pipeline | Adapter has stable parameters/types |
+| Invocation | Invoke target, convert arguments, handle result and exceptions | Still runs every time; caching does not skip execution |
 
-Một `MethodHandle` được tạo bằng `findVirtual` không giống adapter trả về bởi `asType`. Nếu cache target nhưng mỗi lần vẫn tạo `asType` mới, phần adaptation setup có thể vẫn lặp lại. Ngược lại, cache adapter mà key thiếu target identity có thể trả handle gọi sai method.
+A `MethodHandle` created by `findVirtual` is not the same object as an adapter returned by `asType`. Caching only the target while rebuilding `asType` every time still repeats adaptation setup. Conversely, caching an adapter under a key missing target identity can return a handle that invokes the wrong method.
 
-### 2.1. Caching không làm đổi ngữ nghĩa
+### 2.1. Caching Does Not Alter Semantics
 
-Ví dụ target có type `(Counter,int)int`, adapter có type `(Object,Integer)Integer`:
+Suppose a target has type `(Counter,int)int` and an adapter has type `(Object,Integer)Integer`:
 
 ~~~text
 Object receiver -> cast Counter
@@ -72,11 +72,11 @@ invoke Counter.add(int)
 int result     -> box Integer
 ~~~
 
-Adapter thực hiện conversion khi gọi. Cache adapter không làm bỏ qua cast, unboxing, boxing, hay quyền truy cập đã được xác nhận lúc lookup.
+The adapter performs conversions on invocation. Caching the adapter does not skip casts, unboxing, boxing, or the access privileges verified at lookup time.
 
-## 3. MethodType và dạng member là phần thiết yếu của khóa
+## 3. `MethodType` and Member Kind Are Essential Parts of the Key
 
-`java.lang.invoke.MethodType` chứa return type và các parameter types. Mỗi kiểu `Class<?>` trong descriptor có runtime identity, không chỉ tên chuỗi.
+`java.lang.invoke.MethodType` holds the return type and parameter types. Each `Class<?>` inside the descriptor carries runtime identity, not merely a string name.
 
 ~~~java
 MethodType a = MethodType.methodType(int.class, int.class);
@@ -86,11 +86,11 @@ System.out.println(a); // (int)int
 System.out.println(b); // (long)long
 ~~~
 
-`methodType(returnType, parameters...)` đặt return type đầu tiên trong factory, nhưng `toString()` hiển thị `(parameters)return`.
+`methodType(returnType, parameters...)` puts the return type first in the factory, while `toString()` renders `(parameters)return`.
 
-### 3.1. findVirtual đưa receiver vào resulting handle
+### 3.1. `findVirtual` Places the Receiver Into the Resulting Handle
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class Counter {
@@ -102,7 +102,7 @@ public final class Counter {
 }
 ~~~
 
-Tra cứu instance method:
+Looking up an instance method:
 
 ~~~java
 MethodHandle virtual = lookup.findVirtual(
@@ -111,9 +111,9 @@ MethodHandle virtual = lookup.findVirtual(
         MethodType.methodType(int.class, int.class));
 ~~~
 
-Descriptor dùng để tìm member là `(int)int`, nhưng `virtual.type()` là `(Counter,int)int`. Receiver được thêm ở **đầu** resulting handle type.
+The descriptor used to look up the member is `(int)int`, while `virtual.type()` is `(Counter,int)int`. The receiver is prepended at the **front** of the resulting handle type.
 
-Tra cứu static method:
+Looking up a static method:
 
 ~~~java
 MethodHandle statik = lookup.findStatic(
@@ -122,9 +122,9 @@ MethodHandle statik = lookup.findStatic(
         MethodType.methodType(int.class, int.class));
 ~~~
 
-`statik.type()` là `(int)int`, không có receiver.
+`statik.type()` is `(int)int`, with no receiver.
 
-Tra cứu constructor:
+Looking up a constructor:
 
 ~~~java
 MethodHandle ctor = lookup.findConstructor(
@@ -132,13 +132,13 @@ MethodHandle ctor = lookup.findConstructor(
         MethodType.methodType(void.class, int.class));
 ~~~
 
-Descriptor truyền vào `findConstructor` có return `void`; resulting handle của constructor có type `(int)Counter`.
+The descriptor passed to `findConstructor` returns `void`; the resulting constructor handle has type `(int)Counter`.
 
-Field getter cũng có dạng riêng: instance getter `(Counter)int`, static getter `()int`. Vì vậy, operation kind là một phần của định danh lookup.
+Field getters also have distinct shapes: an instance getter `(Counter)int` vs. a static getter `()int`. Hence, operation kind is part of lookup identity.
 
-### 3.2. Bảng định danh
+### 3.2. Identification Table
 
-| Operation | Lookup API | Giá trị cần nằm trong key |
+| Operation | Lookup API | Values Required in Key |
 |---|---|---|
 | Instance method | `findVirtual` | Owner, name, declared method type |
 | Static method | `findStatic` | Owner, name, declared method type |
@@ -148,28 +148,28 @@ Field getter cũng có dạng riêng: instance getter `(Counter)int`, static get
 | Field setter | `findSetter`/`findStaticSetter` | Owner, field name, field type, kind |
 | Special invocation | `findSpecial` | Owner, name, descriptor, special caller/authority |
 
-Không gom các operation khác nhau vào một key chỉ vì resulting handle có type giống nhau.
+Do not collapse distinct operations under one key simply because their resulting handles share the same type.
 
-## 4. Các chiều của cache key
+## 4. Dimensions of a Cache Key
 
-Một key logic thường phải xét:
+A logical key normally considers:
 
-| Chiều | Ví dụ | Lý do |
+| Dimension | Example | Reason |
 |---|---|---|
-| Owner `Class<?>` | `Customer.class` | Định danh type và defining loader |
-| Member name | `"score"`, `"read"` | Xác định member |
-| Operation kind | `VIRTUAL`, `STATIC`, `GETTER` | Tránh lookup nhầm dạng thành viên |
-| Declared descriptor | `MethodType` hoặc field type | Overload, return, parameter types |
-| Adapter descriptor | `(Object)Object` | Caller yêu cầu type khác |
-| Adapter pipeline | `asType`, bound receiver, filter | Cùng signature vẫn có thể khác semantics |
-| Lookup authority | Public/private, caller/module/special caller | Không rò privileged capability |
-| Owner generation | Plugin/schema version khi cần | Invalidation đúng khi cấu hình thay đổi |
+| Owner `Class<?>` | `Customer.class` | Identifies the type and defining loader |
+| Member name | `"score"`, `"read"` | Identifies the member |
+| Operation kind | `VIRTUAL`, `STATIC`, `GETTER` | Avoids looking up the wrong member kind |
+| Declared descriptor | `MethodType` or field type | Overloads, return, parameter types |
+| Adapter descriptor | `(Object)Object` | Callers expect a different type |
+| Adapter pipeline | `asType`, bound receiver, filter | Same signature can still differ in semantics |
+| Lookup authority | Public/private, caller/module/special caller | Prevents leaking privileged capabilities |
+| Owner generation | Plugin/schema version when needed | Clean invalidation when configuration changes |
 
-Không nhất thiết tất cả đều có trong một Java record. Ví dụ khi `ClassValue` đã phân vùng theo owner, key trong map per-class có thể bỏ field owner. Khi cache chỉ tạo handle bằng `publicLookup()`, authority là hằng theo phạm vi cache.
+Not every dimension must sit in a single Java record. For instance, when `ClassValue` already partitions by owner, the per-class map key can omit the owner field. When a cache builds handles exclusively via `publicLookup()`, authority is constant across the cache scope.
 
-**Nguyên tắc:** Chỉ bỏ một chiều của key khi chiều đó **thật sự bất biến** trong toàn scope cache.
+**Rule:** Omit a key dimension only when that dimension is **genuinely invariant** across the entire cache scope.
 
-### 4.1. Key cho public methods có owner ngầm
+### 4.1. Key for Public Methods With Implicit Owner
 
 ~~~java
 enum Kind { VIRTUAL, STATIC }
@@ -181,13 +181,13 @@ record Key(
         Kind kind) {}
 ~~~
 
-Owner được cung cấp qua `ClassValue.get(owner)`. Mọi entry đều dùng `MethodHandles.publicLookup()`.
+The owner is supplied via `ClassValue.get(owner)`. Every entry uses `MethodHandles.publicLookup()`.
 
-Key này đủ cho ví dụ public `findStatic` và `findVirtual`, nhưng **không** hỗ trợ private lookup, constructor, findSpecial hay dynamic filters. Khi mở rộng chức năng cần mở rộng key hoặc tách registry tương ứng.
+This key suffices for public `findStatic` and `findVirtual` examples, yet **does not** support private lookups, constructors, `findSpecial`, or dynamic filters. When adding capabilities, extend the key or separate registries accordingly.
 
-## 5. Class identity không đồng nghĩa binary name
+## 5. Class Identity Is Not Equivalent to Binary Name
 
-Trong JVM, class được nhận diện bằng **binary name và defining class loader**. Hai class loader có thể định nghĩa hai type tên `plugin.Handler`:
+In the JVM, a class is identified by **binary name and defining class loader**. Two class loaders can define two distinct types both named `plugin.Handler`:
 
 ~~~text
 Plugin loader A                      Plugin loader B
@@ -196,54 +196,54 @@ Plugin loader A                      Plugin loader B
 Class A: plugin.Handler             Class B: plugin.Handler
       |                                    |
       v                                    v
-Handle nhận receiver Class A         Handle nhận receiver Class B
+Handle expecting receiver Class A    Handle expecting receiver Class B
 ~~~
 
-Vì vậy:
+Therefore:
 
 ~~~java
 classA != classB
 classA.getName().equals(classB.getName()) // true
 ~~~
 
-là tình huống có thể xảy ra khi hai loader định nghĩa cùng binary name.
+is a real scenario whenever two loaders define the same binary name.
 
-Cache này không đủ:
+This cache is insufficient:
 
 ~~~java
 String key = type.getName() + "#" + methodName;
 ~~~
 
-Nếu lấy nhầm handle của Class A để gọi object Class B, có thể xảy ra lỗi kiểu hoặc adapter mismatch. Đừng tự ghép tên loader + tên class để thay object `Class`: tên loader không phải định danh duy nhất đáng tin.
+Retrieving Class A's handle to invoke on an object of Class B causes type errors or adapter mismatches. Do not concatenate loader name + class name to stand in for a `Class` object: loader names are not reliable unique identifiers.
 
-### 5.1. MethodType cũng mang type identity
+### 5.1. `MethodType` Also Carries Type Identity
 
-Một descriptor `(plugin.Model)String` có thể chứa `Class<?>` của loader A hoặc B. Dù chuỗi in giống nhau, hai descriptor không tương đương về runtime type identity.
+A `(plugin.Model)String` descriptor may hold `Class<?>` from loader A or loader B. Even though their printed strings look identical, the two descriptors are not equivalent in runtime type identity.
 
-Dùng trực tiếp `MethodType` với các `Class<?>` thật trong key. Nếu dùng serialize key qua text, phải giải quyết riêng quá trình tải type trong đúng loader và trust context.
+Store `MethodType` directly with real `Class<?>` instances inside the key. If serializing keys via text, resolve type loading separately within the exact loader and trust context.
 
-## 6. Quyền Lookup là ranh giới an toàn của cache
+## 6. `Lookup` Privileges Are the Cache's Safety Boundary
 
-`MethodHandles.Lookup` là object mang lookup class, modes và quyền truy cập theo Java language access và JPMS. Nó không chỉ là factory vô trạng thái.
+`MethodHandles.Lookup` carries a lookup class, modes, and access privileges governed by Java language access and JPMS. It is not a stateless factory.
 
-| Lookup | Phạm vi sử dụng |
+| Lookup | Usage Scope |
 |---|---|
-| `MethodHandles.publicLookup()` | Member public mà public lookup được phép truy cập |
-| `MethodHandles.lookup()` | Quyền của class đang gọi `lookup()` |
-| `MethodHandles.privateLookupIn(target, caller)` | Truy cập private target khi đủ điều kiện lookup/JPMS |
-| `lookup.in(type)` | Di chuyển/giới hạn lookup theo API; không tự sinh thêm quyền |
+| `MethodHandles.publicLookup()` | Public members accessible to public lookup |
+| `MethodHandles.lookup()` | Privileges of the class invoking `lookup()` |
+| `MethodHandles.privateLookupIn(target, caller)` | Private target access when lookup/JPMS conditions are met |
+| `lookup.in(type)` | Moves/restricts lookup per API; never generates new privileges |
 
-`findVirtual`/`findStatic` có thể ném `NoSuchMethodException` hoặc `IllegalAccessException`. Hai lỗi này có nghĩa khác nhau: không tìm thấy đúng descriptor và không có quyền sử dụng member.
+`findVirtual`/`findStatic` can throw `NoSuchMethodException` or `IllegalAccessException`. These two errors mean different things: missing descriptor vs. lacking permission to use the member.
 
-### 6.1. JPMS exports và opens
+### 6.1. JPMS `exports` and `opens`
 
-Với named modules:
+For named modules:
 
-- `exports p` cho phép truy cập public APIs trong package theo module access rules.
-- `opens p to framework.module` cho phép deep reflection/private lookup có chủ đích theo các điều kiện bổ sung.
-- `privateLookupIn` không mặc nhiên thành công cho mọi class: caller cần đủ lookup modes, module readability và openness.
+- `exports p` allows accessing public APIs in package `p` under module access rules.
+- `opens p to framework.module` allows intentional deep reflection/private lookup under additional conditions.
+- `privateLookupIn` does not succeed automatically for every class: callers need full lookup modes, module readability, and openness.
 
-Ví dụ:
+Example:
 
 ~~~java
 module customer.model {
@@ -252,32 +252,32 @@ module customer.model {
 }
 ~~~
 
-Module `mapper.framework` có thể được cấp quyền tra cứu sâu tới package internal nếu đủ điều kiện. Module khác không tự nhận quyền đó.
+Module `mapper.framework` can be authorized for deep lookup into the internal package when conditions hold. Other modules do not inherit that privilege.
 
-### 6.2. MethodHandle là capability sau khi lookup thành công
+### 6.2. A `MethodHandle` Is a Capability Once Lookup Succeeds
 
-Một handle đã được tạo hợp lệ có thể được truyền tới code khác và tiếp tục cho phép gọi target tương ứng; quyền truy cập không đơn giản bị kiểm tra lại theo từng consumer giống một lượt `Lookup.findVirtual` mới.
+A validly created handle can be passed to other code and continue invoking its target; access permissions are not simply re-checked per consumer the way a fresh `Lookup.findVirtual` is.
 
-Đây là lý do cache có thể làm **rò quyền**:
+This is how a cache can **leak privileges**:
 
-1. Component A có private lookup và lấy handle tới method nhạy cảm.
-2. A lưu handle trong một global registry keyed chỉ theo `Class` và tên method.
-3. Component B chỉ có public authority nhưng lấy cùng entry.
-4. B nhận capability gọi target private qua handle đã được A tạo.
+1. Component A holds a private lookup and obtains a handle to a sensitive method.
+2. A stores the handle in a global registry keyed only by `Class` and method name.
+3. Component B holds only public authority yet fetches the same entry.
+4. B receives the capability to invoke the private target through the handle A created.
 
-`asType` không hạ quyền của handle. Dù adapter expose signature `(Object)Object`, nó vẫn gọi cùng target.
+`asType` does not drop a handle's privileges. Even when an adapter exposes signature `(Object)Object`, it still invokes the same target.
 
-**Quy tắc thiết kế:** Public cache chỉ tạo những public handles được phép chia sẻ. Private cache nằm trong trusted component, không trả privileged handles cho untrusted caller.
+**Design rule:** A public cache must construct only shareable public handles. Private caches belong inside trusted components and must never hand privileged handles to untrusted callers.
 
-### 6.3. lookupModes không phải token quyền đầy đủ
+### 6.3. `lookupModes` Is Not a Complete Authority Token
 
-Không dùng riêng `lookup.lookupModes()` làm authority key. Hai `Lookup` có cùng modes vẫn có thể khác lookup class, module, protected receiver restrictions và special-caller context.
+Never use `lookup.lookupModes()` alone as an authority key. Two `Lookup`s with identical mode bits can still differ in lookup class, module, protected receiver restrictions, and special-caller context.
 
-Nếu nhiều trust domains cần dùng cache, ưu tiên **tách cache theo owner/trust domain** và kiểm soát API trao capability. Không nhận một `Lookup` arbitrary từ request rồi cache kết quả thành tài nguyên dùng chung.
+If multiple trust domains must use caching, prefer **separating caches per owner/trust domain** and controlling capability-granting APIs. Never accept an arbitrary `Lookup` from a request and cache its results as a shared resource.
 
-## 7. Member cố định: static final là lựa chọn đơn giản
+## 7. Fixed Members: `static final` Is the Simple Choice
 
-Khi target được biết tại thời điểm viết code:
+When the target is known at coding time:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -309,21 +309,21 @@ public final class FixedHandle {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 42
 ~~~
 
-Lợi ích: lookup một lần, target ổn định, có thể giúp JIT chuyên biệt hóa call site. Nhưng `static final MethodHandle` không phải Java compile-time constant; JIT optimization phụ thuộc runtime và workload.
+Benefits: one-time lookup, stable target, and opportunities for the JIT to specialize the call site. However, a `static final MethodHandle` is not a Java compile-time constant; JIT optimizations depend on runtime and workload.
 
-Nếu lookup sai, class có thể thất bại lúc khởi tạo vì `ExceptionInInitializerError`. Đây là fail-fast rõ ràng nhưng có trade-off về startup. Không thay lỗi này bằng `null` để chương trình trễ lỗi sang `NullPointerException` không có ngữ cảnh.
+If the lookup is wrong, class initialization fails with `ExceptionInInitializerError`. This is clean fail-fast behavior with a startup trade-off. Never replace that error with `null` and let the program fail later with a contextless `NullPointerException`.
 
-Nếu có thể gọi trực tiếp `twice(21)` mà không cần reflection/dynamic dispatch, lời gọi Java thông thường thường dễ bảo trì hơn.
+If you can invoke `twice(21)` directly without reflection or dynamic dispatch, an ordinary Java call is usually easier to maintain.
 
-## 8. ClassValue cho member phụ thuộc runtime Class
+## 8. `ClassValue` for Members Dependent on Runtime `Class`
 
-`ClassValue<T>` là cơ chế Java tiêu chuẩn gắn một giá trị tính toán với từng `Class<?>`. Với mapper xử lý class bất kỳ:
+`ClassValue<T>` is the standard Java mechanism attaching a computed value per `Class<?>`. For mappers processing arbitrary classes:
 
 ~~~text
 Class A -> ClassValue.get(A) -> handle A
@@ -331,9 +331,9 @@ Class B -> ClassValue.get(B) -> handle B
 Class C -> ClassValue.get(C) -> handle C
 ~~~
 
-`ClassValue` không buộc framework giữ một strong-key global map `Map<Class<?>, ...>` để tìm dữ liệu.
+`ClassValue` avoids forcing frameworks to maintain a strong-key global map `Map<Class<?>, ...>` for per-class lookups.
 
-### 8.1. Ví dụ ClassValueHandleDemo.java
+### 8.1. Example `ClassValueHandleDemo.java`
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -344,11 +344,11 @@ import java.util.Objects;
 public final class ClassValueHandleDemo {
     public static final class Product {
         public String label() {
-            return "Sản phẩm Java";
+            return "Java Product";
         }
     }
 
-    // Chỉ dùng publicLookup: cache không cấp quyền private.
+    // Uses publicLookup only: cache grants no private privileges.
     private static final ClassValue<MethodHandle> LABELS =
             new ClassValue<>() {
                 @Override
@@ -360,7 +360,7 @@ public final class ClassValueHandleDemo {
                                         "label",
                                         MethodType.methodType(String.class));
 
-                        // Từ (Product)String thành (Object)String.
+                        // From (Product)String to (Object)String.
                         return exact.asType(
                                 MethodType.methodType(
                                         String.class, Object.class));
@@ -392,40 +392,40 @@ public final class ClassValueHandleDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~shell
 javac -encoding UTF-8 --release 18 -d out ClassValueHandleDemo.java
 java -cp out ClassValueHandleDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
-Sản phẩm Java
-Sản phẩm Java
+Java Product
+Java Product
 sameCachedHandle=true
 ~~~
 
-Code có ràng buộc: class và method `label()` phải public, được public lookup nhìn thấy, không có argument và trả `String`. Với named module không exports, `publicLookup` có thể không truy cập được dù member khai báo `public`.
+This code has clear constraints: class and `label()` method must be `public`, visible to `publicLookup`, zero-argument, and return `String`. In a named module that does not `exports` the package, `publicLookup` may not access it even though the member is declared `public`.
 
-### 8.2. computeValue không phải "exactly once"
+### 8.2. `computeValue` Is Not "Exactly Once"
 
-Theo contract `ClassValue`, hai thread cạnh tranh có thể thực thi `computeValue` nhiều lần cho cùng type, dù cuối cùng cache lưu một giá trị tương ứng.
+Under the `ClassValue` contract, two racing threads can execute `computeValue` multiple times for the same type, even though the cache ultimately retains a single corresponding value.
 
-Vì vậy:
+Therefore:
 
-- Không đặt side effect không thể lặp trong `computeValue`.
-- Không đếm số lần compute như số cache miss tuyệt đối.
-- Tránh mở socket, đăng ký listener hoặc cấp resource chưa có cleanup.
-- Nếu `computeValue` ném exception, `get` thất bại; lần `get` sau có thể tính lại.
-- `ClassValue.remove(type)` cho phép invalidation có chủ đích, nhưng không tự kết thúc các invocation đang chạy.
+- Never put non-idempotent side effects inside `computeValue`.
+- Do not treat compute invocations as an exact cache-miss counter.
+- Avoid opening sockets, registering listeners, or allocating uncleaned resources.
+- If `computeValue` throws an exception, `get` fails; a subsequent `get` may recompute.
+- `ClassValue.remove(type)` allows explicit invalidation, yet does not terminate already-running invocations.
 
-`ClassValue` tự phân vùng theo `Class`, **không tự phân vùng theo caller quyền public/private**.
+`ClassValue` partitions automatically by `Class`, **not by caller public/private authority**.
 
-## 9. Cache nhiều handle và adapter cho một Class
+## 9. Caching Multiple Handles and Adapters for One Class
 
-Một class có thể có nhiều member. Có thể đặt `ConcurrentHashMap<Key, MethodHandle>` bên trong `ClassValue`:
+A class can have many members. You can store a `ConcurrentHashMap<Key, MethodHandle>` inside `ClassValue`:
 
 ~~~text
 Class owner
@@ -439,9 +439,9 @@ ClassValue.get(owner)
   +-- Key(...) -> MethodHandle
 ~~~
 
-Ví dụ dưới đây chỉ hỗ trợ public virtual/static methods. Key có member name, declared method type, adapter type và kind. Owner và authority đã được cố định tại scope của cache.
+The example below supports only public virtual/static methods. The key includes member name, declared method type, adapter type, and kind. Owner and authority are fixed by the cache's scope.
 
-### 9.1. MethodHandleCacheDemo.java
+### 9.1. `MethodHandleCacheDemo.java`
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -544,14 +544,14 @@ public final class MethodHandleCacheDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~shell
 javac -encoding UTF-8 --release 18 -d out MethodHandleCacheDemo.java
 java -cp out MethodHandleCacheDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 virtual=21
@@ -559,25 +559,25 @@ cached=true
 static=[vi]
 ~~~
 
-**Vì sao kết quả hợp lý?**
+**Why does this output make sense?**
 
-- `findVirtual` tìm `triple(int)`, resulting type `(Fixture,int)int`.
-- `asType` tạo `(Object,Integer)Integer`: cast receiver, unbox argument, box return.
-- `findStatic` tìm `surround(String)`, rồi tạo `(Object)Object`.
-- Cùng owner/key dùng chung entry đã cache; đối chiếu identity cho thấy nhận lại cùng object.
-- Nếu `exposedType` khác, key khác và adapter phải được tạo theo contract mới.
+- `findVirtual` finds `triple(int)`, producing type `(Fixture,int)int`.
+- `asType` produces `(Object,Integer)Integer`: casts receiver, unboxes argument, boxes return.
+- `findStatic` finds `surround(String)`, then adapts to `(Object)Object`.
+- The same owner and key share the cached entry; identity comparison confirms returning the exact same object.
+- If `exposedType` differs, the key differs and an adapter must be created under the new contract.
 
-### 9.2. ConcurrentHashMap có giới hạn gì?
+### 9.2. What Are the Limits of `ConcurrentHashMap`?
 
-`computeIfAbsent` xử lý entry một cách atomic cho key trong map. Mapping function phải ngắn, không recursive update vào chính map, không chạy side effect nặng.
+`computeIfAbsent` handles map entries atomically per key. The mapping function must be brief, avoid recursive updates back into the same map, and perform no heavy side effects.
 
-Nếu lookup ném exception, entry không chứa một valid MethodHandle. Một request sau có thể thử lookup lại. Không mặc định cache failure; đặc biệt `NoSuchMethodException` và `IllegalAccessException` cần được phân biệt.
+If lookup throws an exception, no entry is stored for a valid `MethodHandle`. A later request can retry the lookup. Do not cache failures by default; in particular, `NoSuchMethodException` and `IllegalAccessException` must remain distinct.
 
-Ví dụ sử dụng `record` và switch expression, đều là cú pháp đã final trước Java 18 nên dùng được trên JDK hiện đại.
+The example uses `record` and switch expressions—syntax finalized before Java 18 and supported on modern JDKs.
 
-## 10. Adapter type phải là một chiều của khóa
+## 10. Adapter Type Must Be a Key Dimension
 
-Một target có thể có nhiều adapter:
+One target can have multiple adapters:
 
 ~~~text
 target: (Counter,int)int
@@ -590,13 +590,13 @@ target: (Counter,int)int
 caller generic                 caller typed
 ~~~
 
-`MethodHandle.asType` thích nghi parameter từ adapter type sang target type, và return từ target type sang adapter type. Với fixed-arity handle, số tham số phải khớp.
+`MethodHandle.asType` adapts parameters from adapter type to target type, and the return from target type to adapter type. For fixed-arity handles, parameter counts must match.
 
-Kết quả adapter có thể được tạo một lần cho mỗi desired `MethodType`, rồi tái dùng `invokeExact` đúng descriptor.
+The resulting adapter can be constructed once per desired `MethodType` and reused with `invokeExact` under the exact descriptor.
 
-### 10.1. Nếu chỉ có một target nhưng nhiều adapters
+### 10.1. One Target With Many Adapters
 
-Có thể thiết kế hai tầng:
+You can design a two-level structure:
 
 ~~~text
 Class -> Map<MemberKey, target MethodHandle>
@@ -605,42 +605,41 @@ Class -> Map<MemberKey, target MethodHandle>
               Map<MethodType, adapted MethodHandle>
 ~~~
 
-Tách hai tầng giúp tái sử dụng target lookup, nhưng làm tăng độ phức tạp bộ nhớ/concurrency. Nếu số adapter ít, một map key gồm member + desired type như ví dụ phần 9 thường dễ hiểu hơn.
+Separating two levels reuses the target lookup, at the cost of extra memory and concurrency complexity. If the number of adapters is small, a single map key combining member and desired type—as in section 9—is usually clearer.
 
-### 10.2. Cùng MethodType không có nghĩa cùng adapter semantics
+### 10.2. Same `MethodType` Does Not Mean Same Adapter Semantics
 
-Nếu dùng thêm `bindTo`, `insertArguments`, `filterArguments`, `filterReturnValue`, `permuteArguments`, `asCollector` hoặc `asSpreader`, hai adapter có thể có **cùng type** nhưng gọi operation khác hoặc giữ bound values khác.
+When also using `bindTo`, `insertArguments`, `filterArguments`, `filterReturnValue`, `permuteArguments`, `asCollector`, or `asSpreader`, two adapters can share the **exact same type** while invoking different operations or holding different bound values.
 
-Vì vậy, key lúc đó phải chứa đủ **adapter pipeline identity** hoặc cache nằm trong context cố định pipeline. Không thể dùng chỉ `MethodType` để khẳng định hai adapter tương đương.
+Therefore, the key must include **adapter pipeline identity**, or the cache must live within a pipeline-fixed context. Never rely on `MethodType` alone to declare two adapters equivalent.
 
-### 10.3. Lỗi adaptation khác lỗi invocation
+### 10.3. Adaptation Errors Differ From Invocation Errors
 
-`asType` có thể ném `WrongMethodTypeException` khi conversion hoặc arity không phù hợp. Một adapter được tạo hợp lệ vẫn có thể ném `ClassCastException` hoặc `NullPointerException` lúc invoke vì reference runtime sai kiểu hoặc unbox null.
+`asType` can throw `WrongMethodTypeException` when conversions or arity are incompatible. A validly constructed adapter can still throw `ClassCastException` or `NullPointerException` at invocation time due to a wrong runtime reference type or unboxing `null`.
 
-Không cache một adapter lỗi như thể nó là handle dùng được, và không đổi exception conversion thành `NoSuchMethodException` nếu member lookup đã thành công.
+Never cache a failed adapter as if it were usable, and never turn a conversion exception into `NoSuchMethodException` when member lookup already succeeded.
 
-**Kết luận phần nền:** Khóa cache phải biểu diễn target thực, adapter type và policy; cache chỉ có ý nghĩa khi quyền và vòng đời đã được xác định rõ.
+**Foundational conclusion:** Cache keys must represent the actual target, adapter type, and policy; caching makes sense only once privileges and lifetimes are clearly defined.
 
+## 11. Never Mix Public Caches With Privileged Caches
 
-## 11. Không trộn public cache với privileged cache
-
-Một mô hình dễ kiểm soát:
+A controllable architecture:
 
 ~~~text
 PUBLIC CACHE
-  - lookup source luôn là publicLookup()
-  - lookup policy cố định, dễ kiểm toán
-  - không chứa privileged handles
-  - API trả handle chỉ trong phạm vi capability public
+  - lookup source is always publicLookup()
+  - fixed lookup policy, easy to audit
+  - contains no privileged handles
+  - API returns handles strictly within public capability scope
 
 PRIVATE CACHE
-  - sở hữu bởi trusted component/module
-  - Lookup được cấp quyền theo ngữ cảnh riêng
-  - không xuất private handle vào registry public
-  - có cleanup theo vòng đời owner
+  - owned by a trusted component/module
+  - Lookup granted privileges within its own context
+  - never exports private handles into public registries
+  - cleaned up with owner lifetime
 ~~~
 
-`privateLookupIn` có thể được sử dụng khi module target mở package phù hợp và lookup của caller đủ quyền:
+`privateLookupIn` can be used when the target module opens the appropriate package and the caller lookup holds sufficient privileges:
 
 ~~~java
 MethodHandles.Lookup privateLookup =
@@ -649,48 +648,48 @@ MethodHandles.Lookup privateLookup =
                 MethodHandles.lookup());
 ~~~
 
-Đoạn trên là trích đoạn, không có bảo đảm thành công với mọi `targetClass`. Khi điều kiện JPMS không đáp ứng, API ném `IllegalAccessException`.
+The snippet above is an excerpt, with no guarantee of success for arbitrary `targetClass`. When JPMS conditions are unmet, the API throws `IllegalAccessException`.
 
-### 11.1. Vì sao không cache theo lookupModes?
+### 11.1. Why Not Cache by `lookupModes`?
 
-`lookup.lookupModes()` chỉ là bitmask modes. Hai lookup cùng mode bits vẫn có thể khác lookup class, module, protected receiver restrictions hoặc special-caller context. Key như sau không đủ:
+`lookup.lookupModes()` is merely a mode bitmask. Two lookups with identical mode bits can still differ in lookup class, module, protected receiver restrictions, or special-caller context. A key like this is inadequate:
 
 ~~~java
 String key = type.getName() + "|" + lookup.lookupModes();
 ~~~
 
-Nó vừa không phân biệt Class ở loader khác nhau vừa không định danh đầy đủ authority.
+It neither distinguishes `Class` objects across loaders nor fully identifies authority.
 
-Thay vào đó, cố định authority tại **scope cache**: public cache chỉ sử dụng `publicLookup()`; privileged cache ở một trusted component riêng. Không nhận một `Lookup` bất kỳ từ request rồi chia sẻ kết quả cho mọi caller.
+Instead, pin authority to **cache scope**: public caches use only `publicLookup()`; privileged caches live inside separate trusted components. Never accept an arbitrary `Lookup` from a request and share cached results across all callers.
 
-### 11.2. findSpecial và protected receiver
+### 11.2. `findSpecial` and Protected Receivers
 
-`findSpecial` mang ngữ nghĩa special invocation, phụ thuộc special caller. Với protected instance access ở package khác, receiver cũng có thể bị giới hạn theo caller.
+`findSpecial` carries special invocation semantics tied to the special caller. For `protected` instance access in another package, the receiver can also be restricted by caller.
 
-Do đó, một cache generic chỉ keyed bằng `(Class, name, MethodType)` có thể trộn các handle khác semantics. Nếu ứng dụng thực sự cần `findSpecial`, cần cache per-caller/special-caller hoặc có authority domain rõ ràng và test riêng.
+Hence a generic cache keyed solely by `(Class, name, MethodType)` can mix handles with differing semantics. If an application genuinely uses `findSpecial`, cache per caller/special-caller or isolate authority domains and write dedicated tests.
 
-## 12. Cache poisoning và quyền nghiệp vụ
+## 12. Cache Poisoning and Business Authorization
 
-Hãy phân biệt **Java access control** với **business authorization**.
+Distinguish **Java access control** from **business authorization**.
 
-Ví dụ:
+For example:
 
-1. Trusted framework lookup private method của `Customer` thành công.
-2. `MethodHandle` được cache trong privileged registry.
-3. User A có quyền gọi operation nên framework thực hiện.
-4. User B không còn quyền nhưng code xem cache hit rồi gọi luôn handle.
+1. A trusted framework successfully looks up a private method on `Customer`.
+2. The `MethodHandle` is cached in a privileged registry.
+3. User A is authorized to invoke the operation, so the framework runs it.
+4. User B is no longer authorized, yet code sees a cache hit and invokes the handle anyway.
 
-Ở bước 4, lỗi thuộc application authorization. JVM không tự hỏi user B có quyền nghiệp vụ hay không.
+At step 4, the bug is in application authorization. The JVM never checks whether User B holds business permission.
 
-Các quy tắc:
+Rules:
 
-- Không dùng cache hit để chứng minh request có quyền.
-- Authorize tại boundary của từng operation khi chính sách yêu cầu.
-- Không công khai direct privileged handle cho untrusted caller.
-- Tách cache metadata khỏi cache quyết định theo user/tenant.
-- Thay đổi policy phải khiến quyền nghiệp vụ được đánh giá lại, không phụ thuộc cache lâu đời.
+- Never treat a cache hit as proof that a request is authorized.
+- Authorize at every operation boundary when policy requires it.
+- Never expose direct privileged handles to untrusted callers.
+- Separate metadata caches from per-user/per-tenant authorization decisions.
+- Policy changes must force business permissions to be re-evaluated rather than relying on stale caches.
 
-### 12.1. asType không hạ quyền
+### 12.1. `asType` Does Not Downgrade Privileges
 
 ~~~java
 MethodHandle generic =
@@ -698,23 +697,23 @@ MethodHandle generic =
                 MethodType.methodType(Object.class, Object.class));
 ~~~
 
-Nếu kiểu thích nghi hợp lệ, adapter vẫn gọi target đã được lookup cho phép. Chữ ký `(Object)Object` không biến private method thành public cũng không xóa capability của handle.
+If the type adaptation is valid, the adapter still invokes the target authorized at lookup time. A `(Object)Object` signature neither makes a private method public nor strips the handle's capability.
 
-Muốn giới hạn hành vi, phải thiết kế API, kiểm soát việc cấp handle và authorize request; không dùng type adapter như một security boundary.
+To restrict behavior, design APIs carefully, control handle issuance, and authorize requests; never treat a type adapter as a security boundary.
 
-## 13. Cache và vòng đời class loader
+## 13. Caches and Class-Loader Lifetimes
 
-Một registry toàn cục:
+A global registry:
 
 ~~~java
 static final Map<Class<?>, MethodHandle> GLOBAL =
         new ConcurrentHashMap<>();
 ~~~
 
-có thể là strong-reference root trong framework sống lâu.
+can act as a strong-reference GC root inside a long-lived framework.
 
 ~~~text
-Framework Class (loader sống lâu)
+Framework Class (long-lived loader)
        |
        v
   static global registry
@@ -727,23 +726,23 @@ Framework Class (loader sống lâu)
        +---- value: MethodHandle -> PluginClass
 ~~~
 
-Khi plugin bị gỡ, registry vẫn giữ class và handle, class loader có thể chưa được thu gom. Đây là một vấn đề lifecycle và bộ nhớ, không đơn thuần là cache miss/hit.
+When a plugin is uninstalled, the registry still retains the class and handle, preventing the class loader from being collected. This is a lifecycle and memory issue, not merely a cache hit/miss question.
 
-### 13.1. ClassValue giúp nhưng không thay plugin manager
+### 13.1. `ClassValue` Helps, Yet Does Not Replace a Plugin Manager
 
-`ClassValue` lưu metadata gắn với `Class` và tránh nhu cầu map strong-key toàn cục cho dữ liệu thực sự per-class. Nhưng nó không:
+`ClassValue` attaches metadata to `Class` and avoids needing a global strong-key map for truly per-class data. However, it does not:
 
-- Dừng threads, executors, callbacks hoặc network connections.
-- Hủy đăng ký listener do plugin tạo.
-- Xác định đúng policy quyền của mỗi request.
-- Buộc GC/class unloading xảy ra vào một thời điểm cố định.
-- Tự xóa reference từ các registry khác đang giữ plugin.
+- Stop threads, executors, callbacks, or network connections.
+- Unregister listeners created by a plugin.
+- Enforce per-request authorization policies.
+- Force GC/class unloading to occur at a deterministic instant.
+- Remove references from other registries retaining the plugin.
 
-Với plugin có thể unload, luôn cần lifecycle manager ở application layer.
+For unloadable plugins, you always need an application-layer lifecycle manager.
 
-### 13.2. ClassValue cũng có thể chứa reference từ loader khác
+### 13.2. `ClassValue` Values Can Also Hold Cross-Loader References
 
-Nếu ClassValue gắn với class của framework tồn tại lâu nhưng value giữ MethodHandle của plugin:
+If a `ClassValue` is attached to a long-lived framework class while its value retains a plugin's `MethodHandle`:
 
 ~~~text
 Long-lived FrameworkClass
@@ -755,11 +754,11 @@ ClassValue value -> PluginMethodHandle
                  PluginClassLoader
 ~~~
 
-thì value vẫn có thể giữ plugin loader sống. Cần chọn **Class owner** và **scope value** đúng với vòng đời dữ liệu; ClassValue không phải giải pháp tự động cho mọi cross-loader reference.
+then that value still keeps the plugin loader alive. Choose the **owner `Class`** and **value scope** to match data lifetimes; `ClassValue` is not an automatic fix for every cross-loader reference.
 
-## 14. Tại sao WeakHashMap<Class, MethodHandle> chưa đủ?
+## 14. Why `WeakHashMap<Class, MethodHandle>` Is Not Enough
 
-`WeakHashMap` có weak keys nhưng giữ values theo strong references. Nếu value `MethodHandle` giữ class là key, có thể hình thành:
+`WeakHashMap` uses weak keys yet holds values by strong references. If the `MethodHandle` value references the key class, it forms:
 
 ~~~text
 Long-lived WeakHashMap
@@ -768,168 +767,168 @@ Long-lived WeakHashMap
 strong value MethodHandle
        |
        v
-Class (đồng thời là weak key)
+Class (which is also the weak key)
 ~~~
 
-Class vẫn reachable qua value nên key không được GC như mong đợi. Đổi `ConcurrentHashMap` sang `WeakHashMap` một cách máy móc có thể tạo cảm giác an toàn giả.
+The `Class` remains strongly reachable via the value, so the key is never garbage collected as expected. Swapping `ConcurrentHashMap` for `WeakHashMap` mechanically creates a false sense of safety.
 
-`ClassValue` thường phù hợp hơn với per-class metadata. Với registry nhiều loại class và plugin, cần xem reference graph, explicit eviction, strong/weak value strategy và chính sách lifecycle.
+`ClassValue` is usually better suited for per-class metadata. For registries spanning multiple classes and plugins, analyze reference graphs, explicit eviction, strong/weak value strategies, and lifecycle policies.
 
-### 14.1. Không biến tất cả thành weak reference
+### 14.1. Do Not Make Everything a Weak Reference
 
-Nếu giữ handle bằng weak value nhưng code không giữ reference đủ lâu, handle có thể bị GC rồi phải lookup/adapter lặp lại. Một số cache cần strong reference **trong phạm vi owner còn sống** và cleanup khi owner kết thúc.
+If handles are held via weak values while callers retain no strong references long enough, handles get collected and lookup/adapter work repeats needlessly. Some caches need strong references **while the owner stays alive** and explicit cleanup when the owner shuts down.
 
-Mục tiêu không phải “mọi thứ đều weak”, mà là **strong reference có vòng đời được thiết kế**.
+The goal is not "make everything weak," but **strong references with intentionally designed lifetimes**.
 
-## 15. MethodType và bound values cũng có thể giữ loader
+## 15. `MethodType` and Bound Values Can Retain Loaders Too
 
-Không chỉ `Class<?>` trong key mới đáng chú ý:
+It is not only `Class<?>` in the map key that matters:
 
-| Thành phần | Có thể giữ reference tới |
+| Component | Can Retain References To |
 |---|---|
-| `MethodType` | `Class<?>` của return/parameters |
-| Target `MethodHandle` | Declaring class và metadata |
-| `bindTo(receiver)` | Receiver object và class loader |
-| `insertArguments` | Các bound values |
-| `filterArguments`/`filterReturnValue` | Converter handles và class tương ứng |
-| Lambda/closure của registry | Captured context, object và loader |
-| Exception được cache | Cause/stack/context tùy trường hợp |
+| `MethodType` | Return and parameter `Class<?>` objects |
+| Target `MethodHandle` | Declaring class and metadata |
+| `bindTo(receiver)` | Receiver object and its class loader |
+| `insertArguments` | All bound values |
+| `filterArguments`/`filterReturnValue` | Converter handles and their classes |
+| Registry lambdas/closures | Captured context, objects, and loaders |
+| Cached exceptions | Causes, stack frames, and context depending on case |
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodHandle bound = virtualHandle.bindTo(pluginService);
 ~~~
 
-Nếu `bound` nằm trong global registry, nó có thể giữ cả `pluginService` sống dù plugin không còn nhận request.
+If `bound` sits in a global registry, it can keep `pluginService` alive even after the plugin stops serving requests.
 
-### 15.1. Bảng chọn owner cho từng cache
+### 15.1. Choosing an Owner for Each Cache
 
-| Tình huống | Owner/cache phù hợp | Cách dọn dẹp |
+| Scenario | Appropriate Owner / Cache | Cleanup Strategy |
 |---|---|---|
-| Một method cố định của ứng dụng | `static final MethodHandle` | Theo vòng đời class |
-| Metadata thuần theo runtime class | `ClassValue` | Theo class lifecycle/`remove` khi có lý do |
-| Nhiều member của một class | `ClassValue<Map<Key,Handle>>` | Giới hạn entries phù hợp |
-| Schema có generation | Per-schema registry | Bỏ registry khi schema đổi |
-| Plugin hot reload | Per-plugin context | Explicit stop/unregister/release |
-| Adapter bound theo request | Request scope | Kết thúc request |
-| Public shared registry lâu dài | Map có eviction/policy | Invalidation và memory budget |
+| Single fixed application method | `static final MethodHandle` | Follows class lifetime |
+| Pure metadata per runtime class | `ClassValue` | Follows class lifecycle / `remove` when warranted |
+| Multiple members of a class | `ClassValue<Map<Key,Handle>>` | Bound entries appropriately |
+| Generation-based schema | Per-schema registry | Drop registry when schema changes |
+| Hot-reloaded plugin | Per-plugin context | Explicit stop/unregister/release |
+| Per-request bound adapter | Request scope | Ends with request |
+| Long-lived shared public registry | Map with eviction/policy | Invalidation and memory budget |
 
-Không đặt adapter chứa receiver user hoặc tenant vào global static cache chỉ vì callable signature giống nhau.
+Never place an adapter holding a user or tenant receiver into a global static cache just because their callable signatures match.
 
-## 16. Khi nào invalidate cache?
+## 16. When to Invalidate a Cache?
 
-Cache cần làm mới khi:
+A cache must be refreshed when:
 
-- Plugin cũ unload và plugin mới dùng class loader khác.
-- Schema hoặc config chọn method/converter khác.
-- Adapter pipeline đổi, dù `MethodType` không đổi.
-- Quyền ứng dụng hoặc mapping trust domain thay đổi.
-- Runtime-generated class mới thay thế class cũ.
-- Test cần tách một cấu hình JDK/module khỏi cấu hình khác.
+- An old plugin unloads and a new plugin loads in a different class loader.
+- A schema or configuration selects a different method or converter.
+- An adapter pipeline changes, even if `MethodType` stays the same.
+- Application permissions or trust-domain mappings change.
+- A new runtime-generated class replaces an older class.
+- Tests need to isolate one JDK/module configuration from another.
 
-Với loader mới, object `Class` cũng mới; cache keyed theo Class identity tự phân biệt. Với cache keyed theo string name, entry cũ có thể bị dùng nhầm.
+With a new loader, the `Class` object is new; caches keyed by `Class` identity distinguish them automatically. With string-name-keyed caches, stale entries can be picked by mistake.
 
-Trong cùng một Class, nếu cấu hình đổi, cần:
+Within the same `Class`, if configuration changes, you must:
 
-1. Đưa version/generation vào key.
-2. Hoặc thay registry instance.
-3. Hoặc explicit remove/evict entries cũ với quy tắc concurrency rõ ràng.
+1. Include version/generation in the key.
+2. Or swap out the registry instance.
+3. Or explicitly remove/evict old entries under clear concurrency rules.
 
-`ClassValue.remove(type)` bỏ value hiện có trong ClassValue cho type đó; không xóa các external maps khác hoặc chấm dứt lời gọi đã nhận handle cũ.
+`ClassValue.remove(type)` removes the current `ClassValue` entry for that type; it does not clear other external maps or terminate invocations already holding an old handle.
 
-### 16.1. Class redefinition là tình huống riêng
+### 16.1. Class Redefinition Is a Special Case
 
-JVM instrumentation có hỗ trợ class redefinition/retransformation trong những giới hạn nhất định. Không kết luận rằng mọi cached handle chắc chắn giữ implementation cũ hoặc tự cập nhật hoàn hảo với mọi thay đổi. Nếu hệ thống dựa vào instrumentation, kiểm tra spec/JDK implementation và test riêng trên runtime thực tế.
+JVM instrumentation supports class redefinition/retransformation within certain limits. Never assume every cached handle necessarily keeps old code or updates seamlessly across every change. If a system relies on instrumentation, check the specification and JDK implementation and test directly on the target runtime.
 
-## 17. Thread safety và tránh recursive cache computation
+## 17. Thread Safety and Avoiding Recursive Cache Computation
 
-MethodHandle/MethodType có tính immutable theo contract, tiện chia sẻ giữa các thread khi đã được xây đúng. Nhưng cấu trúc cache vẫn cần thread-safe.
+`MethodHandle` and `MethodType` are immutable by contract, making them safe to share across threads once properly constructed. Still, the cache structure itself must be thread-safe.
 
-Các lỗi cần tránh:
+Mistakes to avoid:
 
-- Dùng mutable `HashMap` đồng thời mà không bảo vệ.
-- `computeIfAbsent` gọi lại cùng map/key từ callback.
-- `ClassValue.computeValue` có side effect dù có thể được gọi nhiều lần.
-- Static initializer gọi vòng sang class khác rồi quay lại.
-- Lưu object gắn với một request trong cached singleton.
-- Thay cache khi request đang giữ một handle cũ mà không có lifecycle policy.
+- Concurrent access to an unguarded mutable `HashMap`.
+- `computeIfAbsent` calling back into the same map/key inside its callback.
+- `ClassValue.computeValue` performing non-idempotent side effects despite potentially running multiple times.
+- Circular static initializers calling into another class and back.
+- Storing per-request bound objects in a cached singleton.
+- Swapping caches while in-flight requests hold old handles without a lifecycle policy.
 
-### 17.1. Giới hạn critical section
+### 17.1. Minimize Critical Sections
 
-Khi đã lấy MethodHandle, nên invoke ngoài lock quản lý cache:
+Once a `MethodHandle` is retrieved, invoke it outside cache management locks:
 
 ~~~text
-lookup cache -> lấy MethodHandle -> thả lock
+lookup cache -> get MethodHandle -> release lock
                                  |
                                  v
                            invoke target
 ~~~
 
-Target có thể block vì I/O hoặc lock; giữ cache lock xuyên invocation gây nghẽn framework.
+Targets can block on I/O or locks; holding a cache lock across invocation stalls the framework.
 
-`ConcurrentHashMap.computeIfAbsent` có semantics atomic cho entry; callback nên ngắn, không recursive update vào map và không thực hiện external side effect nặng.
+`ConcurrentHashMap.computeIfAbsent` has atomic per-entry semantics; callbacks should be short, avoid recursive map updates, and avoid heavy external side effects.
 
-### 17.2. Kiểm thử nhiều thread
+### 17.2. Multi-Threaded Testing
 
-Cho nhiều task đồng thời lấy cùng owner/key. Xác minh không map corruption, không deadlock, các handle có cùng semantics và không lẫn authority.
+Have multiple tasks concurrently fetch the same owner/key. Verify no map corruption, no deadlocks, identical handle semantics, and no authority mix-ups.
 
-Không assert ClassValue `computeValue` đúng một lần. Khi đo, phân biệt số lần factory chạy và số entry đang lưu. Concurrency test cũng **không** tự chứng minh loader có thể unload.
+Do not assert that `ClassValue.computeValue` runs strictly once. When measuring, separate factory execution counts from stored entry counts. Concurrency tests alone also **do not** prove class loaders can unload.
 
-## 18. Có nên cache lookup thất bại?
+## 18. Should You Cache Failed Lookups?
 
-Các lỗi thường gặp:
+Common errors:
 
-- `NoSuchMethodException`: lookup không tìm thấy method/descriptor.
-- `NoSuchFieldException`: không thấy field tương ứng.
-- `IllegalAccessException`: lookup không được phép.
-- `WrongMethodTypeException`: không thể tạo adapter.
-- `ClassCastException`/`NullPointerException`: adapter hợp lệ nhưng input runtime không hợp lệ.
+- `NoSuchMethodException`: lookup could not find method/descriptor.
+- `NoSuchFieldException`: matching field not found.
+- `IllegalAccessException`: lookup not permitted.
+- `WrongMethodTypeException`: adapter cannot be built.
+- `ClassCastException`/`NullPointerException`: valid adapter, invalid runtime input.
 
-Không gom tất cả thành một kết quả `"not found"`.
+Never collapse all of these into a single `"not found"` result.
 
-Nếu lookup dưới `publicLookup()` bị `IllegalAccessException`, điều đó không chứng minh private lookup cũng phải thất bại. Negative cache phải gắn với **quyền và vòng đời** của lookup context.
+If lookup under `publicLookup()` throws `IllegalAccessException`, that does not prove a private lookup must fail too. Any negative cache must be tied to the **privileges and lifetime** of the lookup context.
 
-Nếu framework không có nhiều negative misses, đơn giản nhất là **không cache failure**. Trong ví dụ `computeIfAbsent`, callback ném exception và map không lưu handle; request sau có thể thử lại.
+When negative misses are rare, the simplest choice is **not caching failures**. In the `computeIfAbsent` example, the callback throws an exception and the map stores nothing; subsequent requests can retry.
 
-Nếu nhu cầu cache failure được chứng minh bằng số liệu, cần:
+If metrics justify caching failures, ensure:
 
-- Tách missing và inaccessible.
-- Version/TTL/eviction có giới hạn.
-- Không tiết lộ private member qua error message.
-- Không giữ exception object và classloader context quá lâu.
-- Không tái sử dụng denial của domain này cho domain khác.
+- Missing members are separated from inaccessible members.
+- Bounded version/TTL/eviction policies.
+- Error messages do not leak private member details.
+- Exception objects and class-loader contexts are not retained indefinitely.
+- Denials from one trust domain are never reused for another.
 
-## 19. Hiệu năng: đo setup và invocation riêng
+## 19. Performance: Measure Setup and Invocation Separately
 
-JEP 416 mô tả cơ hội JIT tối ưu với reflective objects ổn định. Nhưng nó không bảo đảm mọi ClassValue cache nhanh hơn mọi instance field, map hoặc direct call.
+JEP 416 notes opportunities for the JIT to optimize stable reflective objects. Yet it does not guarantee every `ClassValue` cache is faster than every instance field, map, or direct call.
 
-| Thành phần | Câu hỏi cần đo |
+| Component | Question to Measure |
 |---|---|
-| Member lookup | Mỗi request có còn `findVirtual`/`findStatic` không? |
-| Adapter setup | Có gọi `asType` lặp không? |
-| Cache access | `ClassValue.get`/`Map.get` có đáng kể không? |
-| Invocation | `invokeExact` ổn định hay đa hình? |
-| Boxing/cast | Adapter phải làm những conversion gì? |
-| Business target | Method làm I/O hoặc computation nặng không? |
-| Memory | Cache có tăng entries theo schema/plugin không? |
-| Unloading | Loader cũ có được thu gom khi plugin dừng không? |
+| Member lookup | Does every request still call `findVirtual`/`findStatic`? |
+| Adapter setup | Is `asType` called repeatedly? |
+| Cache access | Is `ClassValue.get`/`Map.get` significant? |
+| Invocation | Is `invokeExact` monomorphic or polymorphic? |
+| Boxing/casts | Which conversions must the adapter perform? |
+| Business target | Does the method perform I/O or heavy computation? |
+| Memory | Does the cache grow entries per schema/plugin? |
+| Unloading | Is the old loader collected when a plugin stops? |
 
-### 19.1. Ví dụ toán học
+### 19.1. Arithmetic Illustration
 
-Giả sử request tốn 20 ms và lookup/adaptation chiếm 0,2 ms. Nếu cache loại bỏ hoàn toàn phần này, tổng còn 19,8 ms: chỉ giảm **1%** trong ví dụ giả định.
+Suppose a request takes 20 ms and lookup/adaptation takes 0.2 ms. Eliminating that completely reduces total latency to 19.8 ms: only a **1%** reduction in this hypothetical example.
 
-Đây không phải benchmark trên một JDK cụ thể. Với mapper thao tác hàng triệu property, tỷ trọng lookup có thể cao hơn nhiều; với ứng dụng chờ network, cải thiện có thể khó quan sát.
+This is not a benchmark on any specific JDK. For a mapper traversing millions of properties, lookup share can be much larger; for network-bound apps, the gain may be negligible.
 
-### 19.2. Benchmark trên runtime thực tế
+### 19.2. Benchmarking on a Real Runtime
 
-Sử dụng JMH với warmup/forks/iterations; so sánh direct call, lookup-per-call, cached target, cached adapter và cache-map access. Đo cả cold-start, throughput, allocation, GC và memory/classloader retention.
+Use JMH with warmup, forks, and iterations; compare direct calls, lookup-per-call, cached target, cached adapter, and cache-map access. Measure cold-start, throughput, allocations, GC, and memory/class-loader retention.
 
-Ghi JDK vendor/version, VM flags, CPU, OS, framework version và workload. Không dùng vài vòng `System.nanoTime()` để suy tỷ lệ tăng tốc toàn ứng dụng.
+Record JDK vendor/version, VM flags, CPU, OS, framework version, and workload. Never use a handful of `System.nanoTime()` loops to extrapolate whole-application speedups.
 
-## 20. Quy trình plugin hot reload có kiểm soát
+## 20. Controlled Plugin Hot-Reload Workflow
 
-Một plugin system có thể quản lý mỗi thế hệ:
+A plugin system can manage each generation:
 
 ~~~text
 Framework
@@ -945,171 +944,171 @@ Framework
          +-- Handles / adapters2
 ~~~
 
-Khi thay plugin:
+When replacing a plugin:
 
-1. Dừng nhận request mới từ context cũ.
-2. Kết thúc/hủy invocation đang chạy theo chính sách.
-3. Đóng executor, listener, scheduled task và network resource.
-4. Bỏ registry/context khỏi cấu trúc sống lâu của framework.
-5. Thả references tới Class, MethodType, MethodHandle và bound receiver.
-6. Cho GC cơ hội thu gom loader cũ.
-7. Dùng heap profiler/reference graph nếu memory tăng qua nhiều lần reload.
+1. Stop accepting new requests for the old context.
+2. Drain or cancel in-flight invocations per policy.
+3. Close executors, listeners, scheduled tasks, and network resources.
+4. Remove the registry/context from long-lived framework structures.
+5. Release references to `Class`, `MethodType`, `MethodHandle`, and bound receivers.
+6. Give GC a chance to collect the old loader.
+7. Use a heap profiler or reference-graph inspector if memory grows across reloads.
 
-Không assert GC phải xảy ra trong một số mili giây cố định; class unloading không có deadline tất định ở application API thông thường.
+Never assert that GC must run within a fixed number of milliseconds; class unloading has no deterministic deadline in ordinary application APIs.
 
-## 21. Kế hoạch kiểm thử correctness và bảo mật
+## 21. Correctness and Security Test Plan
 
-### 21.1. Kiểm tra lookup và adaptation
+### 21.1. Testing Lookup and Adaptation
 
-Tạo class fixture có `static String title(String)`, `int add(int)`, overload `int add(int,int)`, constructor nhận int và field `int score`.
+Create a fixture class with `static String title(String)`, `int add(int)`, overload `int add(int,int)`, a constructor taking `int`, and field `int score`.
 
-Kiểm tra:
+Verify:
 
-1. `findVirtual` descriptor đầu vào không có receiver, resulting handle có receiver.
-2. `findStatic` không có receiver.
-3. `findConstructor` nhận descriptor return `void`, resulting handle trả object.
-4. Cache không trộn overload, getter/setter, static/virtual.
-5. Hai exposed `MethodType` khác nhau không trộn entry.
-6. `invokeExact` đòi call-site type chính xác.
-7. `asType` không hợp lệ báo `WrongMethodTypeException`.
-8. Cast/unbox sai runtime báo lỗi tương ứng.
+1. `findVirtual` input descriptor excludes receiver; resulting handle includes receiver.
+2. `findStatic` has no receiver.
+3. `findConstructor` takes a `void`-returning descriptor; resulting handle returns the instance.
+4. Cache never mixes overloads, getters/setters, or static/virtual methods.
+5. Two distinct exposed `MethodType`s do not collide on the same entry.
+6. `invokeExact` enforces exact call-site types.
+7. Invalid `asType` throws `WrongMethodTypeException`.
+8. Invalid runtime cast/unboxing throws the corresponding runtime exception.
 
-### 21.2. Kiểm tra JPMS và authority
+### 21.2. Testing JPMS and Authority
 
-Tạo hai named modules; một module có public exported package và một package internal chỉ mở cho trusted framework.
+Create two named modules: one with a public exported package and an internal package opened only to a trusted framework.
 
-Kiểm tra public cache không trả private handle, private lookup chỉ thành công khi đủ quyền, và untrusted caller không lấy được capability từ cache khác.
+Verify the public cache never returns private handles, private lookup succeeds only when authorized, and untrusted callers cannot pull capabilities from another cache.
 
-Thay permission nghiệp vụ giữa hai request để xác minh framework vẫn authorize dù handle cached.
+Change business permissions between two requests to verify the framework still authorizes despite a cached handle.
 
-### 21.3. Kiểm tra hai defining loaders
+### 21.3. Testing Two Defining Loaders
 
-Dùng hai class loaders **thật sự định nghĩa riêng** cùng một binary name, không phải hai initiating loaders cùng delegate về một definition.
+Use two class loaders that **actually define separate classes** with the same binary name—not two initiating loaders delegating to one shared definition.
 
-So sánh Class identity, handle types, kết quả cache và kiểm tra cleanup. Không assert GC xảy ra đúng thời điểm.
+Compare `Class` identity, handle types, cache results, and verify cleanup. Do not assert exact GC timing.
 
-### 21.4. Kiểm tra thread safety
+### 21.4. Testing Thread Safety
 
-Cho nhiều thread truy cập cùng entry, kiểm tra không deadlock/recursive map update và không lẫn dữ liệu theo user. Việc map đúng dưới race không đủ chứng minh classloader không leak.
+Have multiple threads access the same entry concurrently; verify no deadlocks, no recursive map updates, and no cross-user data leaks. Passing a map race test alone is not proof that class loaders do not leak.
 
-## 22. Bảng chẩn đoán nhanh
+## 22. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| `WrongMethodTypeException` | Adapter/call-site type không khớp | In `handle.type()` và expected descriptor |
-| `ClassCastException` giữa class cùng tên | Class identity khác loader | So sánh `Class<?>` và defining loader |
-| `NoSuchMethodException` | Sai overload, declared descriptor hoặc kind | Xem `MethodType` được truyền cho lookup |
-| `IllegalAccessException` | Lookup/module không cấp quyền | Xem lookup class, `exports`/`opens` |
-| Handle private lộ qua public API | Registry trộn trust domain | Tách public/private cache |
-| Gọi nhầm version plugin | Key tên chuỗi hoặc thiếu generation | Dùng Class identity và invalidation |
-| Class loader không unload | Global refs, bound receiver hoặc callback | Heap/reference graph |
-| Memory tăng sau mỗi reload | Cache không có owner/eviction | Registry per-plugin context |
-| Lookup lỗi liên tục | `computeIfAbsent` ném, không lưu entry | Ghi nguyên nhân, cân nhắc failure policy |
-| Deadlock khởi tạo | Recursive lookup hoặc class-init cycle | Giảm side effects trong callback |
-| Adapter đúng type nhưng sai kết quả | Key thiếu filter/bound identity | Bổ sung pipeline context |
-| Cache hit cao nhưng latency ít đổi | Lookup chiếm ít tổng thời gian | Benchmark/profiler end-to-end |
+| `WrongMethodTypeException` | Adapter/call-site type mismatch | Print `handle.type()` and expected descriptor |
+| `ClassCastException` between same-named classes | Class identity from different loader | Compare `Class<?>` and defining loaders |
+| `NoSuchMethodException` | Wrong overload, declared descriptor, or kind | Inspect `MethodType` passed to lookup |
+| `IllegalAccessException` | Lookup/module denies access | Check lookup class, `exports`/`opens` |
+| Private handle leaked via public API | Registry mixes trust domains | Separate public and private caches |
+| Wrong plugin version invoked | String-name key or missing generation | Use `Class` identity and invalidation |
+| Class loader fails to unload | Global refs, bound receivers, or callbacks | Heap / reference graph |
+| Memory grows after reloads | Cache lacks owner or eviction | Per-plugin context registry |
+| Repeated lookup errors | `computeIfAbsent` throws and stores nothing | Log cause; consider failure policy |
+| Initialization deadlock | Recursive lookup or class-init cycle | Minimize side effects in callbacks |
+| Adapter has right type yet wrong result | Key lacks filter/bound identity | Include pipeline context |
+| High cache hit rate yet little latency change | Lookup is a tiny fraction of total time | End-to-end benchmark/profiler |
 
-## 23. Hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-| Nhầm lẫn | Quy tắc đúng |
+| Misconception | Actual Rule |
 |---|---|
-| Class name đủ làm key | Class identity phụ thuộc defining loader |
-| Method name là toàn bộ key | Cần descriptor, operation kind và adapter |
-| `findVirtual` input descriptor chứa receiver | Receiver nằm trong resulting handle |
-| `findConstructor` resulting handle trả void | Descriptor đầu vào void, handle trả instance |
-| ClassValue tự phân biệt quyền caller | Value gắn theo Class, authority cần scope riêng |
-| Cache private handle tự check quyền ở mỗi invoke | Handle là capability được lookup trước đó |
-| lookupModes đủ để định danh mọi quyền | Lookup class/module/special caller cũng quan trọng |
-| `static final Map` làm entries bất biến | Chỉ field reference là final |
-| `WeakHashMap<Class,MethodHandle>` luôn unload | Strong value có thể giữ Class key sống |
-| ClassValue.computeValue luôn exactly once | Concurrency có thể tính nhiều lần |
-| Adapter key chỉ cần MethodType | Target và bound/filter semantics cũng quan trọng |
-| Business authorization không cần sau cache hit | User/request vẫn cần authorize |
-| Plugin unload chỉ là xóa một cache | Threads, callbacks và registry khác vẫn giữ refs |
-| JEP 416 cho tỷ lệ tăng tốc cố định | Phải đo trên runtime và workload thực |
-| asType có thể bỏ qua quyền JPMS | Adapter không cấp quyền lookup mới |
+| Class name suffices as key | Class identity depends on defining loader |
+| Method name is the whole key | Requires descriptor, operation kind, and adapter |
+| `findVirtual` input descriptor includes receiver | Receiver sits in the resulting handle |
+| `findConstructor` resulting handle returns `void` | Input descriptor returns `void`; handle returns instance |
+| `ClassValue` separates caller privileges automatically | Values are keyed by `Class`; authority needs separate scope |
+| Caching a private handle re-checks permissions on every invoke | A handle is an already-authorized capability |
+| `lookupModes` suffices to identify all authority | Lookup class, module, and special caller matter too |
+| `static final Map` makes entries immutable | Only the field reference is `final` |
+| `WeakHashMap<Class,MethodHandle>` always unloads | Strong values can keep the key `Class` alive |
+| `ClassValue.computeValue` always runs exactly once | Concurrency may invoke it multiple times |
+| Adapter keys need only `MethodType` | Target and bound/filter semantics matter too |
+| Business authorization is unnecessary after a cache hit | Users/requests still require authorization |
+| Unloading a plugin means only clearing one cache | Threads, callbacks, and other registries may hold refs |
+| JEP 416 delivers a fixed speedup ratio | Must measure on actual runtime and workload |
+| `asType` bypasses JPMS permissions | Adapters grant no new lookup privileges |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài 1 — Khóa cache đầy đủ
+### Exercise 1 — Complete Cache Key
 
-Hai class cùng binary name nhưng loader khác, hai overload `read(int)` và `read(String)`, hai adapter types.
+Two classes share a binary name across different loaders, with two overloads `read(int)` and `read(String)` and two adapter types.
 
-**Tiêu chí:** Key không trộn Class identity, overload, kind, exposed type và authority.
+**Criteria:** Key never mixes `Class` identity, overloads, kind, exposed type, or authority.
 
-### Bài 2 — Chạy ClassValueHandleDemo
+### Exercise 2 — Running `ClassValueHandleDemo`
 
-Sử dụng code phần 8, compile và thử với hai target classes khác nhau.
+Use the code from section 8, compile, and test with two distinct target classes.
 
-**Tiêu chí:** Mỗi Class có entry riêng, adapter `(Object)String` tương thích `invokeExact`.
+**Criteria:** Each `Class` gets its own entry; `(Object)String` adapter works with `invokeExact`.
 
-### Bài 3 — Mở rộng MethodHandleCacheDemo
+### Exercise 3 — Extending `MethodHandleCacheDemo`
 
-Thêm static overload hoặc đổi `exposedType` của một key.
+Add a static overload or change a key's `exposedType`.
 
-**Tiêu chí:** Cache không trả lại adapter cũ với descriptor sai.
+**Criteria:** Cache never returns an old adapter with the wrong descriptor.
 
-### Bài 4 — Public và privileged cache
+### Exercise 4 — Public and Privileged Caches
 
-Tạo module chỉ mở internal package cho một trusted module, thử public lookup và private lookup.
+Create a module opening an internal package only to one trusted module; test public lookup vs. private lookup.
 
-**Tiêu chí:** Không rò private handle vào shared public registry.
+**Criteria:** No private handles leak into shared public registries.
 
-### Bài 5 — Classloader retention
+### Exercise 5 — Class-Loader Retention
 
-Đề xuất reference graph của plugin system và quy trình cleanup theo vòng đời.
+Sketch the reference graph of a plugin system and its lifecycle cleanup procedure.
 
-**Tiêu chí:** Bao phủ Class, MethodType, MethodHandle, bound values, listeners và threads.
+**Criteria:** Covers `Class`, `MethodType`, `MethodHandle`, bound values, listeners, and threads.
 
-### Bài 6 — Chọn cache phù hợp
+### Exercise 6 — Choosing the Right Cache
 
-Đối chiếu ba trường hợp: member cố định, mapper xử lý class động, plugin hot reload.
+Contrast three cases: fixed member, mapper over dynamic classes, and hot-reloaded plugins.
 
-**Tiêu chí:** Chọn `static final`, `ClassValue` và per-plugin registry có lý do, không một mẫu cho mọi trường hợp.
+**Criteria:** Justify choosing `static final`, `ClassValue`, and per-plugin registries rather than one pattern for all cases.
 
-### Bài 7 — Benchmark
+### Exercise 7 — Benchmarking
 
-Dùng JMH so sánh lookup per call, cached target, cached adapter và direct call trên cùng target, cùng workload.
+Use JMH to compare lookup-per-call, cached target, cached adapter, and direct calls on the same target and workload.
 
-**Tiêu chí:** Báo cáo JDK, warmup, forks, allocation; không suy từ một ns/op ra hiệu năng toàn hệ thống.
+**Criteria:** Report JDK, warmup, forks, and allocations; never extrapolate whole-system performance from one ns/op number.
 
-## 25. Checklist đưa vào ứng dụng
+## 25. Production Readiness Checklist
 
-- [ ] Dùng `Class<?>` identity, không chỉ string class name.
-- [ ] Key bao gồm member name, declared descriptor và operation kind.
-- [ ] Key có desired adapter `MethodType` khi cần.
-- [ ] Bound/filter adapters có pipeline identity hoặc cache scope phù hợp.
-- [ ] Public và private caches có ranh giới authority rõ.
-- [ ] Không dùng `lookupModes()` đơn độc làm authority key.
-- [ ] Không trả privileged handles cho untrusted caller.
-- [ ] Vẫn thực hiện business authorization cho request.
-- [ ] `static final` dùng cho target cố định phù hợp.
-- [ ] `ClassValue` dùng cho metadata thật sự per-class.
-- [ ] Không dựa vào WeakHashMap mà bỏ qua strong value references.
-- [ ] Kiểm tra cross-loader references trong MethodType/adapter.
-- [ ] Có invalidation khi plugin, schema hoặc policy đổi.
-- [ ] Cleanup registries, listeners, executors và bound objects.
-- [ ] Mapping function thread-safe, không recursive hoặc block lâu.
-- [ ] Không giả định ClassValue.computeValue exactly once.
-- [ ] Phân biệt missing member và access-denied.
-- [ ] Negative cache có scope và expiry nếu cần.
-- [ ] Test overload, static/virtual, constructor, adapter types.
-- [ ] Test quyền JPMS và hai defining class loaders.
-- [ ] Đo lookup, adaptation, invocation và memory riêng khi tối ưu.
-- [ ] Không sử dụng reflection internals hoặc kỹ thuật legacy.
+- [ ] Key on `Class<?>` identity, not just string class names.
+- [ ] Key includes member name, declared descriptor, and operation kind.
+- [ ] Key includes desired adapter `MethodType` when needed.
+- [ ] Bound/filter adapters carry pipeline identity or dedicated cache scope.
+- [ ] Public and private caches have clear authority boundaries.
+- [ ] Never use `lookupModes()` alone as an authority key.
+- [ ] Never return privileged handles to untrusted callers.
+- [ ] Still perform business authorization per request.
+- [ ] Use `static final` for appropriate fixed targets.
+- [ ] Use `ClassValue` for genuinely per-class metadata.
+- [ ] Do not rely on `WeakHashMap` while ignoring strong value references.
+- [ ] Inspect cross-loader references in `MethodType` and adapters.
+- [ ] Invalidate when plugins, schemas, or policies change.
+- [ ] Clean up registries, listeners, executors, and bound objects.
+- [ ] Ensure mapping functions are thread-safe, non-recursive, and non-blocking.
+- [ ] Do not assume `ClassValue.computeValue` runs once.
+- [ ] Distinguish missing members from access denials.
+- [ ] Scope and expire negative caches if used.
+- [ ] Test overloads, static/virtual methods, constructors, and adapter types.
+- [ ] Test JPMS permissions and two defining class loaders.
+- [ ] Measure lookup, adaptation, invocation, and memory separately when optimizing.
+- [ ] Avoid reflection internals or legacy techniques.
 
-## 26. Tài liệu chính thức
+## 26. Official References
 
-1. [MethodHandles.Lookup — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): các loại lookup, caller authority, `findVirtual`, `findStatic`, `findConstructor`, `findSpecial`.
+1. [MethodHandles.Lookup — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup kinds, caller authority, `findVirtual`, `findStatic`, `findConstructor`, `findSpecial`.
 2. [MethodHandles — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.html): `publicLookup()`, `privateLookupIn()`, adapter combinators.
-3. [MethodHandle — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `asType`, `type()`, `invokeExact` và bound handles.
-4. [MethodType — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodType.html): method descriptors và type identity.
-5. [ClassValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassValue.html): per-Class values, concurrent computation và `remove`.
-6. [Class — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html): `getClassLoader()` và runtime Class.
+3. [MethodHandle — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `asType`, `type()`, `invokeExact`, and bound handles.
+4. [MethodType — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodType.html): method descriptors and type identity.
+5. [ClassValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassValue.html): per-Class values, concurrent computation, and `remove`.
+6. [Class — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html): `getClassLoader()` and runtime Class.
 7. [ConcurrentHashMap — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `computeIfAbsent`.
 8. [WeakHashMap — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/WeakHashMap.html): weak keys, strong value reference caution.
-9. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh Java 18, không thay quyền MethodHandle.
-10. [Java Virtual Machine Specification `5](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-5.html): class loading và initialization.
-11. [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): benchmark có warmup/forks và thống kê.
+9. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context, does not alter `MethodHandle` permissions.
+10. [Java Virtual Machine Specification §5](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-5.html): class loading and initialization.
+11. [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): benchmarking with warmup/forks and statistics.
 
-**Kết quả cần đạt:** Bạn thiết kế được cache MethodHandle/adapter theo Class identity, chữ ký, dạng lookup và quyền; chọn đúng `static final`, `ClassValue` hoặc registry per-plugin theo lifecycle; nhận biết reference giữ class loader sống và không đánh đổi quyền hoặc tính đúng đắn chỉ để tăng cache hit. Những nguyên tắc này vẫn còn áp dụng trên JDK hiện đại.
+**Target Outcome:** You can design `MethodHandle`/adapter caches keyed by `Class` identity, signature, lookup kind, and privileges; select `static final`, `ClassValue`, or per-plugin registries appropriately by lifecycle; identify references keeping class loaders alive; and never trade away security or correctness just to boost cache hits. These principles remain applicable on modern JDKs.

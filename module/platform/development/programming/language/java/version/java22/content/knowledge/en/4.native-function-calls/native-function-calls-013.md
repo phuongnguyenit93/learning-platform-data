@@ -1,52 +1,52 @@
-# Kiểm tra tính di động, đóng gói thư viện và lựa chọn FFM cho từng phần tích hợp JNI
+# Checking Portability, Packaging Libraries, and Choosing FFM per JNI Integration Point
 
-## Gọi hàm native trong Java hiện đại
+## Calling Native Functions in Modern Java
 
-Module `JAVA_VERSION_JAVA22` học các tính năng được giới thiệu trong Java 22 còn hữu ích ở Java hiện đại. Foreign Function & Memory (FFM) API được hoàn thiện trong JDK 22 và là API chính thức từ đó. FFM cho phép Java gọi trực tiếp hàm theo ABI native và truy cập bộ nhớ ngoài heap thông qua các kiểu như `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment` và `Arena`.
+Module `JAVA_VERSION_JAVA22` covers features introduced in Java 22 that remain useful in modern Java. The Foreign Function & Memory (FFM) API was finalized in JDK 22 and has been a standard API since. FFM allows Java to directly call functions using the native ABI and access off-heap memory through types such as `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment`, and `Arena`.
 
-FFM là lựa chọn ưu tiên khi cần gọi một hàm native có giao diện C phù hợp. Tuy nhiên, JNI vẫn là giao diện được hỗ trợ và tiếp tục cần thiết trong những phần tích hợp phụ thuộc trực tiếp vào JVM, chẳng hạn native code thao tác sâu với đối tượng Java hoặc một ứng dụng native nhúng JVM. Vì vậy, khi nâng cấp một hệ thống đang dùng JNI, nên đánh giá từng điểm tích hợp để quyết định giữ JNI, chuyển sang FFM hay kết hợp cả hai.
+FFM is the preferred choice when calling a native function with a suitable C interface. However, JNI remains a supported interface and continues to be necessary for integrations that depend directly on the JVM, such as native code deeply manipulating Java objects or a native application embedding the JVM. Therefore, when upgrading a system that uses JNI, evaluate each integration point individually to decide whether to keep JNI, migrate to FFM, or combine both.
 
-Điều quan trọng là FFM không làm cho thư viện native trở nên độc lập nền tảng. Java bytecode có thể chạy trên nhiều hệ điều hành, nhưng tệp thư viện native vẫn được biên dịch cho hệ điều hành, kiến trúc CPU và ABI cụ thể.
+Crucially, FFM does not make native libraries platform-independent. Java bytecode can run across multiple operating systems, but native library files are still compiled for a specific operating system, CPU architecture, and ABI.
 
-## 1. Hiểu đúng tính di động của thư viện native
+## 1. Understanding Native Library Portability Properly
 
-Một thư viện native thường được phân phối dưới dạng thư viện chia sẻ:
+A native library is typically distributed as a shared library:
 
-| Nền tảng | Định dạng thường gặp | Ví dụ kiến trúc |
+| Platform | Common Format | Architecture Examples |
 | --- | --- | --- |
 | Linux | `.so` | x86-64, AArch64 |
 | Windows | `.dll` | x64, ARM64 |
-| macOS | `.dylib` hoặc framework | Intel x86-64, Apple Silicon ARM64 |
+| macOS | `.dylib` or framework | Intel x86-64, Apple Silicon ARM64 |
 
-Đây là những định dạng phổ biến, không phải quy tắc đủ để xác định mọi trường hợp tương thích. Một tệp `.so` biên dịch cho Linux/AArch64 không thể được nạp trên Windows/x64. Ngay cả hai thư viện cùng là Linux/x86-64 cũng có thể không tương thích nếu chúng phụ thuộc vào ABI hoặc runtime khác nhau.
+These are common formats, not a sufficient rule to determine every compatibility case. An `.so` file compiled for Linux/AArch64 cannot be loaded on Windows/x64. Even two libraries that are both Linux/x86-64 may be incompatible if they depend on different ABIs or runtimes.
 
-Khi kiểm tra tính di động, cần xác định ít nhất các yếu tố sau:
+When checking portability, determine at least the following factors:
 
-- **Hệ điều hành và kiến trúc CPU:** Linux, Windows, macOS; x86-64 hay ARM64.
-- **ABI và calling convention:** quy tắc truyền tham số, kiểu trả về, cách căn chỉnh dữ liệu, tên symbol và quy tắc liên kết của nền tảng.
-- **Runtime native:** phiên bản glibc hoặc musl trên Linux, runtime C/C++ cần thiết trên Windows, hoặc các thư viện hệ thống mà `.dylib` phụ thuộc trên macOS.
-- **Kiểu dữ liệu và cấu trúc:** kích thước `long`, `size_t`, con trỏ, alignment, padding, byte order và cách biểu diễn chuỗi.
-- **Symbol được export:** hàm cần gọi phải có tên và quy tắc export mà chương trình Java có thể tra cứu.
-- **Phụ thuộc bắc cầu:** thư viện native có thể cần thêm các thư viện chia sẻ khác khi được nạp.
+- **Operating system and CPU architecture:** Linux, Windows, macOS; x86-64 or ARM64.
+- **ABI and calling convention:** rules for passing parameters, return types, data alignment, symbol names, and platform linking rules.
+- **Native runtime:** glibc or musl version on Linux, required C/C++ runtime on Windows, or system libraries that a `.dylib` depends on in macOS.
+- **Data types and structures:** sizes of `long`, `size_t`, pointers, alignment, padding, byte order, and string representation.
+- **Exported symbols:** functions to be called must have names and export visibility that Java can look up.
+- **Transitive dependencies:** a native library may require additional shared libraries when loaded.
 
-Ví dụ, C `long` có kích thước 8 byte trên nhiều ABI Linux/x64 nhưng 4 byte trên Windows/x64. Do đó, không thể chỉ nhìn tên kiểu rồi ánh xạ C `long` thành Java `long` trên mọi hệ điều hành. Với FFM, hãy lấy layout của kiểu C từ `Linker.nativeLinker().canonicalLayouts()` khi cần mô tả đúng ABI đang chạy.
+For example, C `long` is 8 bytes on many Linux/x64 ABIs but 4 bytes on Windows/x64. Thus, you cannot simply look at the type name and map C `long` to Java `long` across every OS. With FFM, obtain C type layouts from `Linker.nativeLinker().canonicalLayouts()` when you need to describe the running ABI accurately.
 
-Một JAR chứa class Java vẫn có thể dùng chung trên nhiều nền tảng, nhưng thư viện native đi kèm cần có biến thể tương ứng cho từng target. Có thể tổ chức artifact theo classifier như `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64` và `macos-x86_64`. Ứng dụng chọn đúng biến thể khi chạy hoặc đóng gói mỗi biến thể vào gói cài đặt riêng.
+A single JAR containing Java classes can still be shared across multiple platforms, while accompanying native libraries need corresponding variants for each target. Artifacts can be organized by classifiers such as `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-aarch64`, and `macos-x86_64`. The application selects the right variant at runtime or packages each variant into separate installers.
 
-## 2. Thiết kế giao diện native ổn định trước khi đóng gói
+## 2. Designing a Stable Native Interface Before Packaging
 
-FFM làm giảm nhu cầu viết lớp trung gian JNI cho các hàm C đơn giản, nhưng nó vẫn cần một giao diện native ổn định. Nếu thư viện được viết bằng C++, nên tạo một lớp giao tiếp C nhỏ thay vì cố gọi trực tiếp các symbol C++ có tên đã bị name-mangling hoặc kiểu dữ liệu phức tạp.
+FFM reduces the need to write JNI glue classes for simple C functions, but it still requires a stable native interface. If a library is written in C++, create a thin C interface layer rather than trying to directly call C++ symbols with mangled names or complex data types.
 
-Một giao diện C phù hợp thường có các đặc điểm:
+A suitable C interface typically has these traits:
 
-- Export các hàm có tên ổn định, dùng `extern "C"` khi biên dịch bằng C++.
-- Dùng kiểu có kích thước xác định như `int32_t`, `uint64_t` khi giao thức cần số bit cố định.
-- Truyền chuỗi theo quy ước rõ ràng, ví dụ UTF-8 kết thúc bằng byte NUL hoặc cặp con trỏ và độ dài.
-- Quy định rõ bên nào cấp phát và giải phóng bộ nhớ; cung cấp hàm `create`/`destroy` hoặc `allocate`/`free` tương ứng nếu cần.
-- Không để exception C++ đi xuyên qua ranh giới ABI C. Chuyển lỗi thành mã trạng thái hoặc cấu trúc kết quả có quy ước rõ ràng.
-- Định nghĩa phiên bản ABI và cách kiểm tra tương thích khi thư viện có thể được cập nhật độc lập với ứng dụng Java.
+- Exports functions with stable names, using `extern "C"` when compiled with C++.
+- Uses fixed-width types like `int32_t`, `uint64_t` when the protocol requires fixed bit widths.
+- Passes strings using an explicit convention, such as NUL-terminated UTF-8 or pointer-plus-length pairs.
+- Clearly specifies which side allocates and frees memory; provides corresponding `create`/`destroy` or `allocate`/`free` functions when needed.
+- Never lets C++ exceptions cross the C ABI boundary. Translates errors into status codes or well-defined result structs.
+- Defines ABI versioning and compatibility checks when the library can be updated independently of the Java application.
 
-Ví dụ một hàm C có giao diện ổn định:
+Example of a C function with a stable interface:
 
 ```c
 #include <stdint.h>
@@ -70,17 +70,17 @@ API int32_t native_add(int32_t left, int32_t right) {
 #endif
 ```
 
-Hàm này không nhận đối tượng Java, không yêu cầu `JNIEnv*` và dùng hai số nguyên 32-bit. Đây là kiểu giao diện thích hợp để FFM liên kết trực tiếp. Với hàm phức tạp hơn, cần mô tả chính xác các con trỏ, layout struct, quy tắc sở hữu bộ nhớ và calling convention trong `FunctionDescriptor` cùng các `MemoryLayout` tương ứng.
+This function takes no Java objects, requires no `JNIEnv*`, and uses two 32-bit integers. This is the type of interface suitable for direct FFM linking. For more complex functions, accurately describe pointers, struct layouts, memory ownership rules, and calling conventions in `FunctionDescriptor` and the corresponding `MemoryLayout`s.
 
-## 3. Nạp thư viện và tìm symbol bằng FFM hoặc JNI
+## 3. Loading Libraries and Looking Up Symbols with FFM or JNI
 
-Hai API có cách nạp và tra cứu symbol khác nhau.
+The two APIs load libraries and look up symbols differently.
 
-### Nạp trực tiếp bằng FFM
+### Loading Directly with FFM
 
-`SymbolLookup.libraryLookup(Path, Arena)` nạp thư viện từ đường dẫn và tạo bộ tra cứu symbol. Vòng đời của lookup gắn với `Arena` được truyền vào. Khi arena đóng, thư viện gắn với lookup có thể được giải phóng; vì vậy không sử dụng symbol hoặc method handle sau khi arena đã đóng.
+`SymbolLookup.libraryLookup(Path, Arena)` loads a library from a path and creates a symbol lookup. The lookup's lifetime is bound to the passed `Arena`. When the arena closes, the library associated with the lookup may be unloaded; therefore, do not use symbols or method handles after the arena has closed.
 
-Ví dụ Java gọi `native_add`:
+Java example calling `native_add`:
 
 ```java
 import java.lang.foreign.Arena;
@@ -112,15 +112,15 @@ static int add(Path libraryPath, int left, int right) throws Throwable {
     }
 }
 
-// Ví dụ gọi: int result = add(Path.of("duong-dan-thu-vien-native"), 20, 22);
+// Example call: int result = add(Path.of("path-to-native-library"), 20, 22);
 // result = 42
 ```
 
-Ví dụ giả định hàm C dùng hai tham số và giá trị trả về có biểu diễn ABI tương ứng với số nguyên 32-bit. Khi dùng kiểu C khác hoặc struct, hãy lấy layout đúng từ native linker và mô tả đúng chữ ký hàm. Đường dẫn thư viện trong ví dụ phải được thay bằng đường dẫn của binary phù hợp với nền tảng đang chạy.
+The example assumes the C function uses two parameters and a return value whose ABI representation corresponds to 32-bit integers. When using other C types or structs, obtain the right layouts from the native linker and describe the function signature accurately. The library path in the example must be replaced with the path to a binary suitable for the running platform.
 
-### Nạp thư viện bằng JNI
+### Loading Libraries with JNI
 
-JNI thường nạp thư viện bằng `System.loadLibrary` hoặc `System.load`:
+JNI typically loads libraries using `System.loadLibrary` or `System.load`:
 
 ```java
 final class NativeBridge {
@@ -132,11 +132,11 @@ final class NativeBridge {
 }
 ```
 
-`System.loadLibrary("nativecore")` nhận tên logic của thư viện, không truyền tiền tố, phần mở rộng hoặc đường dẫn nền tảng. JVM ánh xạ tên đó theo quy tắc của hệ điều hành, chẳng hạn thành `libnativecore.so` trên Linux hoặc `nativecore.dll` trên Windows. `System.load(...)` dùng đường dẫn tuyệt đối đến tệp thư viện.
+`System.loadLibrary("nativecore")` takes the logical library name, without prefixes, extensions, or platform paths. The JVM maps that name according to operating system conventions, such as `libnativecore.so` on Linux or `nativecore.dll` on Windows. `System.load(...)` takes an absolute path to the library file.
 
-### Dùng FFM với thư viện đã được JNI nạp
+### Using FFM with Libraries Already Loaded by JNI
 
-Một thư viện có thể chứa cả hàm JNI và các hàm C được export riêng. Nếu thư viện đã được nạp qua `System.loadLibrary`, `SymbolLookup.loaderLookup()` có thể tìm các symbol trong những thư viện gắn với class loader của mã gọi:
+A library can contain both JNI functions and separately exported C functions. If the library was already loaded via `System.loadLibrary`, `SymbolLookup.loaderLookup()` can find symbols in libraries associated with the calling code's class loader:
 
 ```java
 System.loadLibrary("nativecore");
@@ -145,15 +145,15 @@ SymbolLookup symbols = SymbolLookup.loaderLookup();
 MemorySegment address = symbols.findOrThrow("native_add");
 ```
 
-Cách này hữu ích khi chuyển từng hàm sang FFM mà vẫn giữ những native method JNI còn cần thiết. Tuy nhiên, symbol JNI như `Java_package_Class_method` là entry point theo quy ước JNI; không thể coi nó như một hàm C thông thường có chữ ký `int(int, int)`. FFM cần một hàm có ABI C phù hợp và `FunctionDescriptor` khớp với chữ ký thực tế.
+This is useful when migrating functions one by one to FFM while retaining JNI native methods that are still needed. However, JNI symbols such as `Java_package_Class_method` are entry points following JNI conventions; they cannot be treated like ordinary C functions with signature `int(int, int)`. FFM requires a function with a suitable C ABI and a `FunctionDescriptor` matching its actual signature.
 
-Nếu thư viện dựa vào `JNI_OnLoad` để đăng ký native method hoặc khởi tạo trạng thái JNI, hãy tiếp tục nạp thư viện bằng `System.loadLibrary` để JVM thực hiện lifecycle hook đó, rồi dùng `loaderLookup()` cho những symbol C được export riêng. Không nên giả định việc nạp thư viện bằng `libraryLookup` sẽ thay thế quy trình khởi tạo JNI.
+If a library relies on `JNI_OnLoad` to register native methods or initialize JNI state, continue loading the library via `System.loadLibrary` so the JVM executes that lifecycle hook, and then use `loaderLookup()` for separately exported C symbols. Do not assume loading the library via `libraryLookup` replaces the JNI initialization workflow.
 
-## 4. Đóng gói thư viện cho nhiều nền tảng
+## 4. Packaging Libraries for Multiple Platforms
 
-Đóng gói ứng dụng Java không tự biên dịch hoặc chuyển đổi thư viện native sang nền tảng khác. Quy trình phát hành cần tạo và kiểm thử binary native riêng cho mỗi target được hỗ trợ.
+Packaging a Java application does not automatically compile or convert native libraries to other platforms. The release pipeline must build and test separate native binaries for every supported target.
 
-Một cấu trúc artifact có thể được tổ chức như sau:
+An artifact structure can be organized as follows:
 
 ```text
 application/
@@ -171,101 +171,101 @@ application/
       libnativecore.dylib
 ```
 
-Khi khởi động, ứng dụng xác định target đã được hỗ trợ rồi chọn đúng binary. Nếu native library được nhúng trong JAR dưới dạng resource, ứng dụng phải giải nén nó ra một vị trí trên filesystem trước khi gọi `libraryLookup(Path, arena)` hoặc `System.load`. Thư mục giải nén cần có quyền truy cập phù hợp; không nạp một binary tùy ý từ thư mục mà người dùng khác có thể thay thế.
+At startup, the application identifies the supported target and selects the right binary. If native libraries are embedded in a JAR as resources, the application must extract them to a filesystem location before calling `libraryLookup(Path, arena)` or `System.load`. The extraction directory must have appropriate access permissions; never load an arbitrary binary from a directory where other users could replace it.
 
-Khi đóng gói, cần chú ý:
+When packaging, pay attention to:
 
-1. **Build theo target:** biên dịch native library cho từng hệ điều hành và kiến trúc, dùng đúng ABI và phiên bản runtime mục tiêu.
-2. **Đóng gói phụ thuộc:** kèm hoặc khai báo các thư viện native phụ thuộc theo cách phù hợp với hệ điều hành. Kiểm tra cả thư viện trực tiếp lẫn phụ thuộc bắc cầu.
-3. **Định tuyến binary:** xác định rõ quy tắc chọn thư viện từ OS và kiến trúc; xử lý target chưa hỗ trợ bằng thông báo lỗi dễ hiểu.
-4. **Giữ tên và symbol nhất quán:** export đúng symbol, giữ tương thích ABI giữa các bản cập nhật và tránh đổi tên thư viện không có kế hoạch.
-5. **Bảo vệ artifact:** kiểm tra nguồn phát hành, chữ ký hoặc checksum của binary; không nạp thư viện lấy từ đường dẫn không đáng tin cậy.
-6. **Kiểm thử trên môi trường sạch:** chạy trên máy hoặc image gần với môi trường người dùng, không dựa vào thư viện tình cờ có sẵn trên máy build.
+1. **Build per target:** compile native libraries for each operating system and architecture, using the right ABI and target runtime version.
+2. **Package dependencies:** include or declare dependent native libraries in a manner appropriate for the operating system. Check both direct libraries and transitive dependencies.
+3. **Binary routing:** explicitly define rules for selecting the library from OS and architecture; handle unsupported targets with clear error messages.
+4. **Keep names and symbols consistent:** export the right symbols, maintain ABI compatibility across updates, and avoid unplanned library renames.
+5. **Protect artifacts:** verify release provenance, signatures, or checksums of binaries; never load libraries from untrusted paths.
+6. **Test in clean environments:** run on machines or images close to the user environment, without relying on libraries accidentally present on the build machine.
 
-`jlink` tạo runtime image tùy chỉnh chứa các module JDK cần thiết. `jpackage` tạo gói cài đặt hoặc application image cho nền tảng đích. Hai công cụ này hỗ trợ đóng gói runtime và ứng dụng Java; native library của ứng dụng vẫn cần được đưa vào artifact và bố trí đúng nơi để trình nạp hệ điều hành tìm thấy. Gói `jpackage` cho nhiều hệ điều hành cần được tạo trên từng nền tảng đích tương ứng.
+`jlink` creates custom runtime images containing the required JDK modules. `jpackage` builds installers or application images for the target platform. Both tools help package the runtime and Java application; the application's native libraries still need to be included in the artifact and placed where the OS loader can find them. `jpackage` bundles for multiple operating systems must be built on each respective target platform.
 
-Ví dụ tạo application image trên từng máy build tương ứng:
+Example creating an application image on each corresponding build machine:
 
 ```bash
-# Chạy trên máy build Windows, macOS hoặc Linux tương ứng
+# Run on the corresponding Windows, macOS, or Linux build machine
 jpackage --type app-image \
   --name NativeDemo \
   --input input \
   --main-jar app.jar
 ```
 
-Lệnh trên minh họa cách tạo application image. Nó không tạo ra các biến thể `.dll`, `.so` hay `.dylib`; pipeline phát hành phải cung cấp binary native phù hợp và kiểm tra vị trí nạp của nó trong image kết quả.
+The command above illustrates creating an application image. It does not generate `.dll`, `.so`, or `.dylib` variants; the release pipeline must supply the appropriate native binaries and verify their load locations in the resulting image.
 
-### Kiểm tra phụ thuộc và kiến trúc
+### Checking Dependencies and Architecture
 
-Ngoài việc kiểm tra tên tệp, cần xác minh binary thực sự có đúng kiến trúc và dependency. Tùy hệ điều hành, có thể dùng `file` và `readelf` trên Linux, `otool -L` trên macOS, hoặc `dumpbin /DEPENDENTS` trên Windows. Những công cụ này giúp phát hiện binary sai kiến trúc, thiếu runtime hoặc thiếu thư viện chia sẻ trước khi đóng gói.
+In addition to checking filenames, verify that binaries actually have the right architecture and dependencies. Depending on the OS, you can use `file` and `readelf` on Linux, `otool -L` on macOS, or `dumpbin /DEPENDENTS` on Windows. These tools help detect binaries with the wrong architecture, missing runtimes, or missing shared libraries before packaging.
 
-Một ma trận kiểm thử phát hành nên có ít nhất một dòng cho mỗi tổ hợp OS/CPU/ABI được hỗ trợ:
+A release test matrix should have at least one row for each supported OS/CPU/ABI combination:
 
-| Target | Binary native | Kiểm tra cần thực hiện |
+| Target | Native Binary | Checks to Perform |
 | --- | --- | --- |
-| Linux x86-64 | `.so` x86-64 | ABI libc, dependency, symbol và quyền nạp. |
-| Linux AArch64 | `.so` AArch64 | Binary ARM64, ABI libc và dependency. |
-| Windows x64 | `.dll` x64 | Export symbol, runtime C/C++ và DLL phụ thuộc. |
-| macOS Apple Silicon | `.dylib` ARM64 | Kiến trúc ARM64, dependency và chữ ký khi phân phối. |
-| macOS Intel | `.dylib` x86-64 | Kiến trúc x86-64, dependency và chữ ký khi phân phối. |
+| Linux x86-64 | x86-64 `.so` | libc ABI, dependencies, symbols, and load permissions. |
+| Linux AArch64 | AArch64 `.so` | ARM64 binary, libc ABI, and dependencies. |
+| Windows x64 | x64 `.dll` | Exported symbols, C/C++ runtime, and dependent DLLs. |
+| macOS Apple Silicon | ARM64 `.dylib` | ARM64 architecture, dependencies, and signing for distribution. |
+| macOS Intel | x86-64 `.dylib` | x86-64 architecture, dependencies, and signing for distribution. |
 
-Chỉ liệt kê những target thực sự được dự án hỗ trợ. Không nên suy ra một binary chạy được trên mọi bản phân phối Linux chỉ vì nó có kiến trúc x86-64; mức glibc hoặc các dependency hệ thống vẫn có thể khác nhau.
+Only list targets that the project genuinely supports. Never assume a binary runs on every Linux distribution simply because it is x86-64; glibc levels or system dependencies may still differ.
 
-## 5. Chọn FFM hay JNI cho từng phần tích hợp
+## 5. Choosing FFM vs. JNI per Integration Point
 
-FFM và JNI giải quyết cùng bài toán liên kết Java với mã native nhưng có mô hình lập trình khác nhau. Không cần chuyển toàn bộ thư viện chỉ vì một hàm đã có thể dùng FFM.
+FFM and JNI solve the same problem of linking Java with native code, yet they have different programming models. You do not need to migrate an entire library just because one function can use FFM.
 
-| Nhu cầu tích hợp | Lựa chọn thường phù hợp | Lý do |
+| Integration Need | Usually Appropriate Choice | Reason |
 | --- | --- | --- |
-| Gọi hàm C có chữ ký đơn giản, rõ ràng | FFM | Có thể tạo `MethodHandle` trực tiếp từ symbol và `FunctionDescriptor`, không cần viết native method và lớp JNI trung gian. |
-| Truy cập buffer, struct hoặc vùng nhớ native | FFM | `MemorySegment`, `Arena`, `MemoryLayout` và `VarHandle` cung cấp mô hình bộ nhớ có kiểm tra phạm vi và vòng đời. |
-| Gọi API C của thư viện hiện có | FFM | Có thể liên kết trực tiếp nếu symbol được export và ABI được mô tả chính xác. |
-| Thư viện chỉ cung cấp entry point theo quy ước JNI | Giữ JNI hoặc bổ sung lớp C ABI | Entry point JNI cần `JNIEnv*` và chữ ký JNI; không phải hàm C độc lập để gọi bằng FFM. |
-| Native code thao tác sâu với object, field, method hoặc exception Java | JNI thường phù hợp hơn | JNI cung cấp `JNIEnv` và các hàm truy cập trực tiếp mô hình đối tượng của JVM. |
-| Native application tạo và nhúng JVM | JNI Invocation API | Đây là giao diện dành cho chương trình native khởi tạo hoặc quản lý JVM. |
-| Cần gọi ngược từ native vào Java | FFM upcall hoặc JNI | FFM có upcall stub cho callback theo chữ ký hỗ trợ; JNI phù hợp khi callback cần tương tác với JVM qua `JNIEnv`. |
-| Hệ sinh thái hoặc nền tảng chỉ hỗ trợ tích hợp JNI | Giữ JNI | Khả năng hỗ trợ FFM phải được xác nhận trên runtime mục tiêu; không giả định mọi nền tảng Java đều có cùng mức hỗ trợ. |
+| Calling C functions with simple, clear signatures | FFM | Can create a `MethodHandle` directly from a symbol and `FunctionDescriptor`, without writing native methods and JNI glue classes. |
+| Accessing buffers, structs, or native memory | FFM | `MemorySegment`, `Arena`, `MemoryLayout`, and `VarHandle` provide a bounds- and lifetime-checked memory model. |
+| Calling C APIs of an existing library | FFM | Can link directly if symbols are exported and the ABI is accurately described. |
+| Library only provides JNI-convention entry points | Keep JNI or add a C ABI layer | JNI entry points expect `JNIEnv*` and JNI signatures; they are not standalone C functions to call with FFM. |
+| Native code deeply manipulates Java objects, fields, methods, or exceptions | JNI is usually better suited | JNI provides `JNIEnv` and direct functions to access the JVM object model. |
+| Native application creates and embeds a JVM | JNI Invocation API | This is the interface for native programs to launch or manage a JVM. |
+| Calling back from native code into Java | FFM upcall or JNI | FFM provides upcall stubs for callbacks with supported signatures; JNI fits when callbacks need to interact with the JVM via `JNIEnv`. |
+| Ecosystem or platform only supports JNI integration | Keep JNI | FFM support must be confirmed on the target runtime; do not assume all Java platforms have the same support level. |
 
-FFM không tự động thay thế mọi tính năng của JNI. Ngược lại, JNI cũng không cần bị loại bỏ khỏi những phần đang hoạt động ổn định và cần khả năng truy cập JVM trực tiếp. Đánh giá theo từng hàm hoặc nhóm hàm giúp giới hạn phạm vi thay đổi và dễ kiểm chứng hơn.
+FFM does not automatically replace every capability of JNI. Conversely, JNI does not need to be stripped out of parts that work stably and need direct JVM access. Evaluating per function or group of functions limits change scope and makes verification easier.
 
-### Những điều FFM cải thiện
+### What FFM Improves
 
-- Không cần khai báo `native` method và tạo lớp C/C++ trung gian chỉ để chuyển lời gọi đến một hàm C đơn giản.
-- Có thể mô tả chữ ký native bằng `FunctionDescriptor` và gọi qua `MethodHandle`.
-- Có thể mô tả bố cục dữ liệu bằng `MemoryLayout`, quản lý vùng nhớ qua `Arena` và `MemorySegment`.
-- Có thể dùng `SymbolLookup` để tìm symbol từ thư viện native hoặc thư viện đã được nạp qua JNI.
-- Có thể tạo upcall stub để mã native gọi một hàm Java có chữ ký phù hợp.
+- Eliminates declaring `native` methods and writing C/C++ glue classes just to forward calls to a simple C function.
+- Allows describing native signatures with `FunctionDescriptor` and invoking them via `MethodHandle`.
+- Allows describing data layouts with `MemoryLayout`, managing memory regions via `Arena` and `MemorySegment`.
+- Allows using `SymbolLookup` to look up symbols from native libraries or libraries already loaded via JNI.
+- Allows creating upcall stubs so native code can call a Java function with a matching signature.
 
-Các kiểm tra phạm vi và vòng đời của `MemorySegment` làm giảm một số lỗi truy cập bộ nhớ thường gặp. Tuy nhiên, FFM không biến mã native thành mã an toàn tuyệt đối: hàm C vẫn có thể truy cập con trỏ sai, ghi vượt vùng nhớ hoặc làm JVM sập. Chữ ký, ABI, quyền sở hữu bộ nhớ và vòng đời callback vẫn phải được thiết kế chính xác.
+Bounds and lifetime checks on `MemorySegment` reduce several common memory access bugs. However, FFM does not make native code completely safe: a C function can still dereference bad pointers, write past memory regions, or crash the JVM. Signatures, ABIs, memory ownership, and callback lifetimes must still be designed accurately.
 
-### Khi nào nên giữ JNI
+### When to Keep JNI
 
-Giữ JNI khi native code cần dùng trực tiếp `JNIEnv` để tạo hoặc kiểm tra đối tượng Java, gọi method, truy cập field, tạo global/local reference, quản lý exception Java hoặc gắn thread native vào JVM. JNI Invocation API cũng cần thiết khi một chương trình native phải khởi tạo JVM.
+Keep JNI when native code needs to use `JNIEnv` directly to create or inspect Java objects, call methods, access fields, manage global/local references, handle Java exceptions, or attach native threads to the JVM. The JNI Invocation API is also required when a native program must launch the JVM.
 
-Nếu thư viện hiện tại chỉ cung cấp các hàm JNI, có thể tiếp tục dùng chúng trong khi bổ sung một lớp C ABI mỏng cho các thao tác mới. Không nên gọi trực tiếp entry point JNI từ FFM bằng cách tự đoán chữ ký: các hàm đó được thiết kế để JVM gọi với tham số theo quy ước JNI.
+If an existing library only provides JNI functions, you can continue using them while adding a thin C ABI layer for new operations. Never invoke JNI entry points directly from FFM by guessing their signatures: those functions are designed to be called by the JVM with JNI-convention arguments.
 
-## 6. Di chuyển từng phần từ JNI sang FFM
+## 6. Migrating Incrementally from JNI to FFM
 
-Một lộ trình thực tế có thể triển khai theo các bước sau:
+A practical roadmap can be executed in the following steps:
 
-1. **Kiểm kê điểm gọi native:** tìm các khai báo `native`, `System.loadLibrary`, `System.load`, lớp wrapper, thư viện và dependency native. Trên JDK hiện hành, công cụ `jnativescan` có thể quét class path hoặc module path để phát hiện một số điểm dùng JNI và restricted methods.
-2. **Phân loại từng hàm:** xác định hàm chỉ dùng C ABI hay cần `JNIEnv`, thao tác object Java, quản lý thread hoặc JVM. Nhóm thứ nhất là ứng viên chuyển sang FFM.
-3. **Ổn định giao diện C:** nếu thư viện chỉ có API C++, JNI entry point hoặc kiểu dữ liệu khó ánh xạ, tạo wrapper C nhỏ với symbol export và quy tắc bộ nhớ rõ ràng.
-4. **Viết binding FFM:** mô tả chữ ký bằng `FunctionDescriptor`, tìm symbol bằng `SymbolLookup`, tạo downcall handle và quản lý vùng nhớ bằng `Arena`.
-5. **Cho hai đường tích hợp cùng tồn tại:** giữ JNI cho hàm còn phụ thuộc JVM, chuyển những hàm phù hợp sang FFM. Nếu cần dùng chung thư viện đã nạp qua JNI, cân nhắc `SymbolLookup.loaderLookup()`.
-6. **Kiểm tra theo từng target:** chạy test với đúng binary, runtime native và kiến trúc đích; kiểm tra cả trường hợp thiếu thư viện hoặc thiếu symbol.
-7. **Theo dõi và loại bỏ wrapper thừa:** chỉ xóa JNI wrapper sau khi mọi caller đã chuyển, kiểm thử đạt và không còn consumer phụ thuộc.
+1. **Inventory native call sites:** locate `native` declarations, `System.loadLibrary`, `System.load`, wrapper classes, libraries, and native dependencies. On modern JDKs, the `jnativescan` tool can scan the classpath or module path to locate JNI usage and restricted methods.
+2. **Classify each function:** determine whether a function uses only the C ABI or requires `JNIEnv`, Java object manipulation, thread management, or JVM management. The former group is a candidate for migrating to FFM.
+3. **Stabilize the C interface:** if the library only has a C++ API, JNI entry points, or hard-to-map data types, create a small C wrapper with exported symbols and explicit memory rules.
+4. **Write FFM bindings:** describe signatures with `FunctionDescriptor`, find symbols with `SymbolLookup`, create downcall handles, and manage memory with `Arena`.
+5. **Let both integration paths coexist:** keep JNI for functions still tied to the JVM while migrating suitable functions to FFM. If sharing a library already loaded via JNI, consider `SymbolLookup.loaderLookup()`.
+6. **Test per target:** run tests with the exact binary, native runtime, and target architecture; test missing-library and missing-symbol cases as well.
+7. **Monitor and remove redundant wrappers:** only remove JNI wrappers after all callers have migrated, tests pass, and no consumers depend on them.
 
-Một thay đổi nhỏ có thể bắt đầu bằng một hàm tính toán không trạng thái. Sau đó mới chuyển các API nhận struct, chuỗi, buffer hoặc callback. Với API phức tạp, hãy tách thành các bước nhỏ để dễ kiểm tra layout và quyền sở hữu bộ nhớ.
+A small change can start with a stateless computation function. Only afterward migrate APIs taking structs, strings, buffers, or callbacks. For complex APIs, split the work into small steps to easily verify layouts and memory ownership.
 
-## 7. Native access trong các JDK hiện hành
+## 7. Native Access in Modern JDKs
 
-FFM có các restricted methods vì thao tác nạp thư viện, tạo liên kết hàm và làm việc với con trỏ native có thể ảnh hưởng đến tính toàn vẹn của JVM. Trên JDK 22, runtime cảnh báo khi mã gọi restricted methods mà chưa bật native access; cấu hình `--enable-native-access` cho module cần dùng các phương thức này để chạy mà không có cảnh báo.
+FFM has restricted methods because loading libraries, creating function links, and working with native pointers can affect JVM integrity. On JDK 22, the runtime warns when code calls restricted methods without native access enabled; configure `--enable-native-access` for modules needing these methods to run without warnings.
 
-Từ JDK 24, các thao tác JNI như khai báo `native` method hoặc gọi `System.loadLibrary`, `System.load`, `Runtime.loadLibrary` và `Runtime.load` cũng chịu native access restrictions. Do đó, khi ứng dụng nâng cấp JDK, hãy kiểm tra cả JNI hiện có lẫn phần FFM mới.
+Starting in JDK 24, JNI operations such as declaring `native` methods or calling `System.loadLibrary`, `System.load`, `Runtime.loadLibrary`, and `Runtime.load` are also subject to native access restrictions. Consequently, when upgrading the JDK, check both existing JNI and new FFM code.
 
-Với ứng dụng dùng named module, có thể bật native access có chọn lọc:
+For applications using named modules, you can enable native access selectively:
 
 ```bash
 java --enable-native-access=com.example.nativebridge \
@@ -273,7 +273,7 @@ java --enable-native-access=com.example.nativebridge \
      -m com.example.app/com.example.app.Main
 ```
 
-Với ứng dụng chạy trên class path:
+For applications running on the classpath:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED \
@@ -281,27 +281,27 @@ java --enable-native-access=ALL-UNNAMED \
      -cp app.jar com.example.Main
 ```
 
-`--enable-native-access` cấp quyền cho module được chỉ định thực hiện native access. `ALL-UNNAMED` áp dụng cho mã trên class path; nếu có thể, nên chuyển phần native bridge sang named module để giới hạn quyền hẹp hơn. `--illegal-native-access=deny` trên các JDK hỗ trợ tùy chọn này giúp phát hiện thao tác native access chưa được bật quyền trong quá trình kiểm thử. Không nên xem chế độ `warn` là xác nhận rằng cấu hình đã sẵn sàng cho các JDK tương lai.
+`--enable-native-access` grants the specified module permission to perform native access. `ALL-UNNAMED` applies to code on the classpath; when possible, move the native bridge to a named module to narrow permissions. `--illegal-native-access=deny` on JDKs supporting this option helps detect ungranted native access operations during testing. Do not treat `warn` mode as confirmation that your configuration is ready for future JDKs.
 
-Khi đóng gói, bảo đảm tùy chọn bật native access được truyền đến tiến trình Java thực tế, ví dụ qua cấu hình launcher, manifest executable JAR hoặc tùy chọn của runtime image. Đừng chỉ thêm tùy chọn vào lệnh chạy trong môi trường phát triển rồi quên cấu hình bản cài đặt.
+When packaging, ensure the native access option is passed to the actual Java process, such as via launcher configuration, executable JAR manifest, or runtime image options. Do not add the option only to development run commands and forget the installer configuration.
 
-## 8. Checklist trước khi phát hành
+## 8. Pre-Release Checklist
 
-- [ ] Mỗi native library có binary đúng OS, CPU architecture và ABI được hỗ trợ.
-- [ ] Symbol được export và chữ ký C khớp với `FunctionDescriptor` hoặc khai báo JNI.
-- [ ] Kích thước, alignment, struct layout, byte order và quy tắc chuỗi đã được xác minh.
-- [ ] Các dependency native và runtime C/C++ cần thiết đã có trong gói hoặc được khai báo rõ.
-- [ ] Vị trí nạp thư viện là xác định, có quyền truy cập phù hợp và không cho phép thay thế binary trái phép.
-- [ ] Vòng đời của `Arena`, `MemorySegment`, symbol và callback không bị vượt quá phạm vi hợp lệ.
-- [ ] Các module cần native access đã được bật quyền; đã thử chế độ `--illegal-native-access=deny` trên JDK hỗ trợ.
-- [ ] Đã chạy test trên máy hoặc image sạch cho từng target phát hành.
-- [ ] Các đường JNI còn lại đã được ghi nhận lý do tiếp tục sử dụng và kế hoạch bảo trì.
+- [ ] Every native library has a binary matching each supported OS, CPU architecture, and ABI.
+- [ ] Symbols are exported and C signatures match `FunctionDescriptor` or JNI declarations.
+- [ ] Sizes, alignment, struct layouts, byte order, and string rules have been verified.
+- [ ] Required native dependencies and C/C++ runtimes are bundled or explicitly documented.
+- [ ] Library load locations are deterministic, have appropriate permissions, and prevent unauthorized binary replacement.
+- [ ] Lifetimes of `Arena`, `MemorySegment`, symbols, and callbacks never exceed their valid scopes.
+- [ ] Modules needing native access have permission enabled; `--illegal-native-access=deny` has been tested on supported JDKs.
+- [ ] Tests have run on clean machines or images for every release target.
+- [ ] Remaining JNI paths have documented reasons for continued use and maintenance plans.
 
-## Kết luận
+## Conclusion
 
-Tính di động của tích hợp native phụ thuộc vào ABI và binary được phân phối, không chỉ phụ thuộc vào Java bytecode. Hãy thiết kế giao diện C ổn định, build và đóng gói thư viện theo từng target, xác minh dependency cùng symbol, rồi lựa chọn FFM cho những hàm có ABI phù hợp. Giữ JNI ở các phần cần truy cập trực tiếp vào JVM hoặc đang phụ thuộc vào quy ước JNI. Việc chuyển đổi theo từng điểm tích hợp giúp tận dụng FFM mà vẫn kiểm soát được tương thích và rủi ro khi phát hành.
+The portability of a native integration depends on the ABI and distributed binaries, not just Java bytecode. Design a stable C interface, build and package libraries per target, verify dependencies and symbols, and choose FFM for functions with suitable ABIs. Keep JNI for parts requiring direct JVM access or depending on JNI conventions. Migrating integration point by integration point lets you leverage FFM while keeping compatibility and release risks under control.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472)

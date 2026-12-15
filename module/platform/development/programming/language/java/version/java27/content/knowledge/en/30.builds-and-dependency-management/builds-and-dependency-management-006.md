@@ -1,61 +1,61 @@
-# Compiler warning, lint, định dạng và phân tích tĩnh trong Java 27
+# Compiler Warnings, Lint, Formatting, and Static Analysis in Java 27
 
-Một dự án Java có thể **biên dịch thành công** nhưng vẫn chứa phép ép kiểu không an toàn, sử dụng API sắp bị loại bỏ, tài nguyên có nguy cơ không được đóng, lỗi trong Javadoc hoặc những mẫu code khiến việc bảo trì khó khăn. Ngược lại, một dự án có hàng trăm cảnh báo không phân loại cũng khiến nhà phát triển bỏ qua cảnh báo thật sự nguy hiểm.
+A Java project may **compile successfully** yet still contain unsafe casts, deprecated APIs slated for removal, unclosed resources, Javadoc mistakes, or patterns that make maintenance difficult. Conversely, a project with hundreds of uncategorized warnings causes developers to ignore genuinely dangerous ones.
 
-Trong **Java 27**, quy trình bảo đảm chất lượng mã nên kết hợp **diagnostics của `javac`**, **lint categories**, **định dạng tự động**, **các công cụ phân tích tĩnh** và **kiểm thử**, thay vì kỳ vọng một công cụ xử lý tất cả.
+In **Java 27**, a code quality workflow should combine **`javac` diagnostics**, **lint categories**, **automated formatting**, **static analysis tools**, and **testing**, rather than expecting a single tool to handle everything.
 
-Bài thuộc chương **Build và quản lý phụ thuộc** trong module **Java 27 và các kiến thức liên quan**. Nội dung chỉ mô tả các API/công cụ Java SE đang được hỗ trợ hiện nay. Những plugin của Maven, Gradle và bên thứ ba được giới thiệu dưới dạng **lựa chọn tích hợp**, với lưu ý phải chọn phiên bản tương thích với JDK 27.
+This lesson belongs to the **Builds and Dependency Management** chapter in the **Java 27 and Related Knowledge** module. It describes currently supported Java SE APIs and tools. Maven, Gradle, and third-party plugins are introduced as **integration options**, noting that versions compatible with JDK 27 must be selected.
 
-## 1. Phân biệt compiler error, warning, lint và static analysis
+## 1. Distinguishing Compiler Errors, Warnings, Lint, and Static Analysis
 
-| Khái niệm | Mục tiêu | Tác động khi phát hiện | Công cụ ví dụ |
+| Concept | Goal | Impact When Detected | Example Tools |
 | --- | --- | --- | --- |
-| **Compiler error** | Phát hiện chương trình không hợp lệ theo Java language/type rules | `javac` không tạo bản build hợp lệ | `javac` |
-| **Compiler warning** | Nêu rủi ro hoặc mã cần chú ý dù có thể vẫn biên dịch | Mặc định có thể không chặn build | `javac` diagnostics |
-| **Lint** | Chọn các nhóm cảnh báo bổ sung theo quy tắc compiler | Có thể bật theo nhóm và nâng mức nghiêm trọng | `javac -Xlint` |
-| **Formatting** | Chuẩn hóa cách trình bày mã | Formatter thay đổi văn bản; check mode có thể fail CI | Google Java Format, Spotless, IDE formatter |
-| **Style checks** | Kiểm tra quy ước cú pháp, tổ chức, đặt tên, tài liệu | Báo vi phạm policy dự án | Checkstyle |
-| **Bug-oriented static analysis** | Tìm mẫu lỗi tiềm ẩn, data flow và API misuse | Báo finding với mức độ/độ tin cậy khác nhau | SpotBugs, PMD, Error Prone |
-| **Dependency analysis** | Xem phụ thuộc và rủi ro liên quan tới bản build | Cảnh báo xung đột, API không mong muốn, phiên bản thư viện | Maven/Gradle dependency reports, `jdeps` |
-| **Tests** | Kiểm tra hành vi khi thực thi | Fail nếu kiểm thử phát hiện sai | JUnit, integration tests |
+| **Compiler error** | Detects invalid programs per Java language/type rules | `javac` fails to produce a valid build | `javac` |
+| **Compiler warning** | Highlights risks or code needing attention even when compilable | May not block the build by default | `javac` diagnostics |
+| **Lint** | Enables extra warning categories per compiler rules | Can be enabled per group and escalated in severity | `javac -Xlint` |
+| **Formatting** | Standardizes source presentation | Formatter rewrites text; check mode can fail CI | Google Java Format, Spotless, IDE formatter |
+| **Style checks** | Verifies syntax, organization, naming, and documentation conventions | Reports project policy violations | Checkstyle |
+| **Bug-oriented static analysis** | Finds potential bug patterns, data flow, and API misuse | Reports findings with varying severity/confidence | SpotBugs, PMD, Error Prone |
+| **Dependency analysis** | Inspects dependencies and build-related risks | Warns on conflicts, unwanted APIs, library versions | Maven/Gradle dependency reports, `jdeps` |
+| **Tests** | Verifies runtime behavior | Fails if tests catch incorrect behavior | JUnit, integration tests |
 
-**Compiler warning không đồng nghĩa compiler error.** Với `-Werror`, những warning được phát ra có thể làm compilation thất bại, nhưng nguyên nhân gốc vẫn là một warning đã được nâng thành điều kiện fail.
+**A compiler warning is not the same as a compiler error.** With `-Werror`, emitted warnings can fail compilation, yet the underlying cause remains a warning promoted to a failure condition.
 
-**Formatter không phải static bug analyzer.** Đổi indent hoặc vị trí dấu ngoặc có thể cải thiện tính nhất quán nhưng không chứng minh code an toàn với `null`, concurrency hay các đường đi exception.
+**A formatter is not a static bug analyzer.** Changing indentation or brace placement improves consistency, but does not prove code is safe regarding `null`, concurrency, or exception paths.
 
-**Static analysis không thay thế test.** Công cụ chỉ phân tích dựa trên mô hình và rule mà nó hiểu; các lỗi phụ thuộc dữ liệu thật, cấu hình runtime hoặc tương tác hệ thống có thể vẫn lọt qua.
+**Static analysis does not replace testing.** Tools analyze only according to models and rules they understand; bugs depending on real data, runtime configuration, or system interactions can still slip through.
 
-## 2. Quy trình phát triển nên có nhiều lớp kiểm soát
+## 2. Development Workflows Need Layered Controls
 
-Một pipeline thường gồm:
+A typical pipeline includes:
 
 ```text
-Source .java + dependencies + toolchain JDK 27
+Source .java + dependencies + JDK 27 toolchain
            │
-           ├──► Formatter check ──► kiểm tra diff định dạng
+           ├──► Formatter check ──► check formatting diffs
            │
            ├──► javac ────────────► errors / warnings / -Xlint
            │                                  │
-           │                                  └─► -Werror hoặc -Werror:key
+           │                                  └─► -Werror or -Werror:key
            │
            ├──► Style/static analyzers ──► rule violations / findings
            │
-           ├──► Unit + integration tests ──► sai hành vi
+           ├──► Unit + integration tests ──► behavioral failures
            │
-           ├──► Javadoc/doclint ─────────► lỗi tài liệu API
+           ├──► Javadoc/doclint ─────────► API documentation errors
            │
            └──► Build/package ──────────► artifact
                                               │
-                                      release nếu policy PASS
+                                      release if policy PASSES
 ```
 
-Sơ đồ trình bày **các lớp kiểm tra**, không bắt buộc build thực thi từng bước theo đúng thứ tự này. Ví dụ SpotBugs thường phân tích **bytecode đã biên dịch**, còn formatter kiểm tra source độc lập.
+The diagram shows **check layers**; builds do not have to execute steps in this exact order. For example, SpotBugs typically analyzes **compiled bytecode**, while a formatter checks source files independently.
 
-Mỗi bước nên có **mục tiêu, phiên bản công cụ, mức cảnh báo chặn build và cách xử lý finding** được thống nhất. Một CI báo hàng trăm warning không ai xử lý thường kém hiệu quả hơn CI có chính sách rõ ràng và ít tín hiệu nhiễu.
+Each step should have an agreed **purpose, tool version, build-blocking threshold, and finding triage workflow**. A CI spitting out hundreds of ignored warnings is usually less effective than CI with clear policies and low noise.
 
-## 3. Quan sát compiler warnings với javac trong JDK 27
+## 3. Observing Compiler Warnings with javac in JDK 27
 
-Các lệnh căn bản:
+Basic commands:
 
 ```bash
 javac --version
@@ -63,18 +63,18 @@ javac --help-lint
 javac -Xlint LintExample.java
 ```
 
-- `javac --version` xác nhận compiler được dùng.
-- `javac --help-lint` liệt kê các **lint keys thực sự có trên JDK**; đây là cách đáng tin để tránh sao chép danh sách từ phiên bản khác.
-- `-Xlint` bật các danh mục lint được khuyến nghị; trong JDK 27, tài liệu `javac` mô tả toàn bộ lint categories hiện có là recommended.
-- `-Xlint:all` bật toàn bộ các danh mục lint.
-- `-Xlint:unchecked,rawtypes` chỉ bật hai nhóm được nêu.
-- `-Xlint:all,-serial` bật toàn bộ nhưng bỏ nhóm `serial`.
+- `javac --version` confirms which compiler is used.
+- `javac --help-lint` lists the **lint keys actually available on that JDK**; this is the reliable way to avoid copying lists from another version.
+- `-Xlint` enables recommended lint categories; in JDK 27, `javac` documentation describes all available lint categories as recommended.
+- `-Xlint:all` enables all lint categories.
+- `-Xlint:unchecked,rawtypes` enables only the two listed categories.
+- `-Xlint:all,-serial` enables all categories except `serial`.
 
-Không nhầm `-Xlint` của compiler với một lệnh format mã; nó **chỉ chẩn đoán** và không tự sửa source.
+Do not confuse compiler `-Xlint` with a code-formatting command; it **only diagnoses** and never modifies source files.
 
-### 3.1. Cách đọc một diagnostic
+### 3.1. Reading a Diagnostic
 
-Ví dụ hình thức đầu ra:
+Example output format:
 
 ```text
 LintExample.java:9: warning: [unchecked] unchecked conversion
@@ -82,63 +82,63 @@ LintExample.java:9: warning: [unchecked] unchecked conversion
                          ^
 ```
 
-Thông tin thường có:
+Typical details shown:
 
-1. Tên file, số dòng, đôi khi vị trí cột.
-2. Severity như `warning` hoặc `error`.
-3. Lint key trong ngoặc, ví dụ `[unchecked]`.
-4. Nội dung mô tả và vị trí source liên quan.
+1. Filename, line number, and sometimes column position.
+2. Severity such as `warning` or `error`.
+3. Lint key in brackets, e.g., `[unchecked]`.
+4. Description and the relevant source location.
 
-Đây là **minh họa hình thức**, wording và số dòng có thể khác giữa các bản compiler hoặc theo chính xác mã nguồn.
+This is a **format illustration**; exact wording and line numbers vary across compiler versions and actual source code.
 
-Nếu warning là `[rawtypes]`, hãy tìm biến hoặc chữ ký dùng generic type **không khai báo type argument**. Nếu là `[deprecation]`, hãy xác định thành phần API nào bị đánh dấu deprecated, bắt đầu từ Javadoc và gợi ý thay thế.
+If the warning is `[rawtypes]`, find variables or signatures using a generic type **without type arguments**. If it is `[deprecation]`, identify which API element is marked deprecated, starting from its Javadoc and suggested replacement.
 
-### 3.2. Lệnh thực tế khi biên dịch nhiều file
+### 3.2. Practical Command When Compiling Multiple Files
 
 ```bash
 javac -encoding UTF-8 --release 27 -Xlint:all -d out src/example/*.java
 ```
 
-Cú pháp glob `src/example/*.java` phụ thuộc shell/môi trường; trong dự án thật có nhiều source sets và dependencies, ưu tiên để **Maven/Gradle** tạo command line thích hợp. Lệnh chỉ biểu diễn việc chọn encoding, release, lint và thư mục output, không bao gồm classpath/module path.
+The glob `src/example/*.java` depends on the shell/environment; in real projects with multiple source sets and dependencies, let **Maven/Gradle** construct the appropriate command line. This command only illustrates encoding, release, lint, and output directory options, omitting classpath/module path.
 
-## 4. Những lint categories hữu ích nhất
+## 4. Most Useful Lint Categories
 
-Các tên dưới đây đều thuộc danh mục `-Xlint` có tài liệu trong JDK 27:
+All names below belong to documented `-Xlint` categories in JDK 27:
 
-| Lint key | Điều cần chú ý | Ví dụ rủi ro |
+| Lint Key | What to Watch For | Risk Example |
 | --- | --- | --- |
-| `unchecked` | Thao tác generic không được compiler kiểm chứng kiểu đầy đủ | Gán raw `List` sang `List<String>` |
-| `rawtypes` | Dùng generic class/interface mà không có type argument | `List items` thay vì `List<String>` |
-| `deprecation` | Dùng API đã được đánh dấu `@Deprecated` | Phụ thuộc phương thức không còn được khuyến nghị |
-| `removal` | Dùng API deprecated **for removal** | Có nguy cơ không còn ở release sau |
-| `fallthrough` | Switch statement có nhánh rơi xuống nhánh sau không được bảo vệ | Thiếu `break` ở dạng switch statement cổ điển |
-| `finally` | `finally` không kết thúc bình thường, ví dụ `return` che mất kết quả/exception | Khó xác định lỗi gốc |
-| `try` | Vấn đề liên quan try-with-resources | Resource bị khai báo nhưng không được tham chiếu theo một số mẫu |
-| `serial` | Vấn đề liên quan serializable classes | Thiếu metadata/hợp đồng serialization |
-| `cast` | Ép kiểu dư thừa | `(String) "hi"` |
-| `overrides` | Bất thường ở chữ ký khi override | Varargs vs array giữa phương thức gốc/override |
-| `options` | Cờ biên dịch bất thường/không tương thích | Kết hợp source/release flags sai |
-| `path` | Classpath hoặc đường dẫn không hợp lệ | Dependency ở thư mục không tồn tại |
-| `processing` | Vấn đề trong annotation processing | Processor không claim annotation |
-| `exports` | Vấn đề về types trong API của module | API export nhưng kiểu phụ thuộc không accessible |
-| `module` | Vấn đề trong khai báo/usage module | Cấu trúc module có dấu hiệu không phù hợp |
-| `dangling-doc-comments` | Javadoc bị đặt sai vị trí | Comment không còn gắn với declaration mong muốn |
+| `unchecked` | Generic operations not fully type-checked by compiler | Assigning raw `List` to `List<String>` |
+| `rawtypes` | Using a generic class/interface without type arguments | `List items` instead of `List<String>` |
+| `deprecation` | Using an API marked `@Deprecated` | Relying on a discouraged method |
+| `removal` | Using an API deprecated **for removal** | Risk of disappearing in a future release |
+| `fallthrough` | Switch statement case falling through unprotected into next branch | Missing `break` in classic switch statement |
+| `finally` | `finally` cannot complete normally, e.g., `return` masking results/exceptions | Hard to trace original errors |
+| `try` | Issues related to try-with-resources | Resource declared yet unreferenced in certain patterns |
+| `serial` | Issues related to serializable classes | Missing serialization metadata/contract |
+| `cast` | Redundant casts | `(String) "hi"` |
+| `overrides` | Anomalies in override signatures | Varargs vs. array mismatch between base and overriding method |
+| `options` | Unusual/incompatible compiler flags | Invalid combination of source/release flags |
+| `path` | Invalid classpath or path entries | Dependency pointing to non-existent directory |
+| `processing` | Issues during annotation processing | Processor failing to claim annotations |
+| `exports` | Issues with types in a module's API | Exported API exposing an inaccessible dependent type |
+| `module` | Issues in module declarations/usage | Signs of improper module structure |
+| `dangling-doc-comments` | Misplaced Javadoc comments | Comment no longer attached to intended declaration |
 
-Bảng không thay thế `javac --help-lint`: tập lint keys có thể tiếp tục được bổ sung theo JDK. Những warning **mặc định** và warning bật bởi `-Xlint` cũng không hoàn toàn giống nhau.
+This table does not replace `javac --help-lint`: lint keys can continue to evolve across JDKs. **Default** warnings and warnings enabled by `-Xlint` are also not completely identical.
 
-### 4.1. Chọn tập lint có mục tiêu
+### 4.1. Choosing a Targeted Lint Set
 
-Đội dự án có thể bắt đầu với các nhóm có ảnh hưởng đến độ đúng đắn và vòng đời API:
+Teams can start with categories impacting correctness and API lifecycle:
 
 ```bash
 javac -Xlint:unchecked,rawtypes,deprecation,removal,fallthrough,try -d out LintExample.java
 ```
 
-Sau khi xử lý các cảnh báo lịch sử, mở rộng sang `-Xlint:all` để đánh giá xem policy nào phù hợp. Không nên vô hiệu hóa cả compiler warnings chỉ vì vài cảnh báo chưa được phân loại.
+After addressing historical warnings, expand to `-Xlint:all` to evaluate which policy fits best. Never disable all compiler warnings just because a few remain uncategorized.
 
-## 5. Ví dụ thực tế: raw types và unchecked conversion
+## 5. Practical Example: Raw Types and Unchecked Conversions
 
-Tạo file `LintProblem.java`:
+Create `LintProblem.java`:
 
 ```java
 import java.util.ArrayList;
@@ -160,23 +160,23 @@ public class LintProblem {
 }
 ```
 
-Lệnh kiểm tra:
+Verification command:
 
 ```bash
 javac -Xlint:rawtypes,unchecked -d out LintProblem.java
 ```
 
-Các vị trí warning điển hình:
+Typical warning locations:
 
-- `List source` và `new ArrayList()` sử dụng **raw types**.
-- `source.add(...)` là thao tác trên raw generic collection.
-- `List<String> result = source;` thực hiện **unchecked conversion** vì compiler không xác nhận mọi phần tử đều là `String`.
+- `List source` and `new ArrayList()` use **raw types**.
+- `source.add(...)` operates on a raw generic collection.
+- `List<String> result = source;` performs an **unchecked conversion** because the compiler cannot verify every element is a `String`.
 
-Mã vẫn có thể biên dịch rồi chạy với dữ liệu trong demo, nhưng nếu `source` chứa `Integer` thì một truy cập sau đó có thể gây `ClassCastException`. Việc một input thử nghiệm thành công không chứng minh kiểu dữ liệu đúng.
+The code still compiles and runs on the demo data, yet if `source` contains an `Integer`, a subsequent access can throw `ClassCastException`. One test input succeeding does not prove type safety.
 
-### 5.1. Cách sửa theo type safety
+### 5.1. Fixing for Type Safety
 
-Tạo file `LintFixed.java`:
+Create `LintFixed.java`:
 
 ```java
 import java.util.ArrayList;
@@ -197,32 +197,32 @@ public class LintFixed {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac -Xlint:rawtypes,unchecked -Werror -d out LintFixed.java
 java -cp out LintFixed
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java 27
 ```
 
-Điểm sửa không chỉ là thêm `<String>` vào một vài dòng: **hợp đồng phương thức** đã xác định dữ liệu đầu vào thuộc kiểu nào và constructor sử dụng diamond syntax. Mã này không còn phải dựa vào ép kiểu runtime để đưa `Object` vào `String`.
+The fix is not just adding `<String>` to a few lines: the **method contract** specifies the input type and the constructor uses diamond syntax. This code no longer relies on runtime casts to treat `Object` as `String`.
 
-### 5.2. Nếu boundary thật sự nhận dữ liệu không rõ kiểu?
+### 5.2. What If a Boundary Truly Receives Untyped Data?
 
-Đừng ép trực tiếp `List<?>` thành `List<String>` rồi ẩn warning:
+Do not cast `List<?>` straight to `List<String>` and hide the warning:
 
 ```java
-// Không phải giải pháp kiểm chứng kiểu:
+// Not a type-safe solution:
 // @SuppressWarnings("unchecked")
 // List<String> strings = (List<String>) unknown;
 ```
 
-Nếu input đến từ API không typed hoặc JSON đã decode thành các object tùy ý, hãy **kiểm tra từng phần tử**:
+If input arrives from an untyped API or JSON decoded into arbitrary objects, **validate every element**:
 
 ```java
 import java.util.ArrayList;
@@ -233,7 +233,7 @@ static List<String> checkedStrings(List<?> source) {
 
     for (Object value : source) {
         if (!(value instanceof String text)) {
-            throw new IllegalArgumentException("Phần tử không phải String");
+            throw new IllegalArgumentException("Element is not a String");
         }
         result.add(text);
     }
@@ -242,11 +242,11 @@ static List<String> checkedStrings(List<?> source) {
 }
 ```
 
-Đây là **fragment của phương thức** được đặt trong một class, với hai import như đã trình bày. Với dữ liệu legacy, validate ở **boundary** sẽ an toàn hơn giả định mà không có bằng chứng.
+This is a **method fragment** placed inside a class, with the two imports shown. For legacy data, validating at the **boundary** is safer than assuming without proof.
 
-## 6. @SuppressWarnings: ngoại lệ có phạm vi rõ ràng
+## 6. @SuppressWarnings: Scoped Exceptions
 
-Java hỗ trợ annotation `@SuppressWarnings` để tắt những compiler warnings được khai báo trong một phạm vi thích hợp:
+Java supports the `@SuppressWarnings` annotation to silence specified compiler warnings within an appropriate scope:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -255,26 +255,26 @@ static <T> T castAfterValidation(Object value) {
 }
 ```
 
-**Ví dụ trên chỉ thể hiện cú pháp và vẫn có ép kiểu không được kiểm chứng.** Tên `castAfterValidation` không khiến ép kiểu trở nên an toàn. Với bất kỳ `@SuppressWarnings("unchecked")` thực tế nào, cần có lập luận/kiểm thử chứng minh invariant trước khi ép.
+**The example above only shows syntax and still performs an unchecked cast.** Naming it `castAfterValidation` does not make the cast safe. Any real `@SuppressWarnings("unchecked")` requires reasoning/tests proving the invariant before casting.
 
-Quy tắc sử dụng:
+Usage rules:
 
-1. **Ưu tiên sửa warning** hơn là suppression.
-2. Đặt annotation ở **phạm vi nhỏ nhất** có thể: biến, phương thức hoặc class thực sự cần.
-3. Ghi ngắn lý do tại sao warning là false positive hoặc không thể loại bỏ bằng thiết kế khác.
-4. Không dùng `@SuppressWarnings("all")` làm policy chung.
-5. Không phải mọi lint category đều có thể suppress bằng annotation; chẳng hạn những vấn đề command-line option/path cần sửa **build configuration**, không gắn annotation vào source.
+1. **Prefer fixing warnings** over suppressing them.
+2. Apply the annotation to the **narrowest possible scope**: variable, method, or class that actually needs it.
+3. Document briefly why the warning is a false positive or cannot be removed via redesign.
+4. Do not use `@SuppressWarnings("all")` as a general policy.
+5. Not every lint category can be suppressed via annotations; for example, command-line option/path issues require fixing **build configuration**, not annotating source files.
 
-Đối với code từ dependency bên ngoài gây warning, trước tiên kiểm tra có thể **nâng phiên bản thư viện**, thay API hay cấu hình analyzer để không phân tích generated/vendor code không. Đừng đặt suppression diện rộng lên module ứng dụng để che mọi cảnh báo.
+For warnings triggered by external dependencies, first check whether you can **upgrade the library**, switch APIs, or configure the analyzer to skip generated/vendor code. Do not put broad suppressions on application modules to hide all warnings.
 
-## 7. Deprecation và API đánh dấu forRemoval
+## 7. Deprecation and APIs Marked forRemoval
 
-Hai trường hợp liên quan nhưng khác mức độ:
+Two related cases with different severity:
 
-- `@Deprecated`: thành phần không còn được khuyến nghị sử dụng; vẫn có thể được cung cấp.
-- `@Deprecated(forRemoval = true)`: tác giả API thông báo dự kiến loại bỏ trong một bản phát hành tương lai; đây là tín hiệu cần ưu tiên migration.
+- `@Deprecated`: element is no longer recommended for use; may still be provided.
+- `@Deprecated(forRemoval = true)`: the API author announces intent to remove it in a future release; this signals migration should be prioritized.
 
-Ví dụ tự chứa với API của chính dự án:
+Self-contained example using the project's own API:
 
 ```java
 public class CompatibilityExample {
@@ -294,26 +294,26 @@ public class CompatibilityExample {
 }
 ```
 
-Đoạn không gọi API cũ nên không tạo warning tại lời gọi. Nếu một class **khác** gọi `oldDisplayName(...)`, compiler có thể báo `[removal]` khi bật lint tương ứng.
+This snippet does not call the old API, so no call-site warning is emitted. If **another** class calls `oldDisplayName(...)`, the compiler can emit `[removal]` when the corresponding lint category is enabled.
 
-**Không hiểu sai rằng một phần tử đánh dấu forRemoval đã bị xóa trong Java 27**: nó có thể vẫn tồn tại trong release đang dùng. Nhưng dự án mới không nên chọn nó nếu đã có hướng thay thế được hỗ trợ.
+**Do not mistakenly assume an element marked `forRemoval` has already been removed in Java 27**: it may still exist in the current release. However, new projects should avoid choosing it when a supported replacement exists.
 
-### 7.1. Chính sách migration thực tế
+### 7.1. Practical Migration Policy
 
-Khi gặp warning:
+When encountering a warning:
 
-1. Xem **Javadoc của API** và `@Deprecated.since`/`forRemoval`.
-2. Tìm API thay thế trong tài liệu của **đúng JDK/library version**.
-3. Đánh giá khác biệt semantics, không chỉ thay tên.
-4. Cập nhật code, test và dependency.
-5. Kiểm tra mọi module/consumer bị ảnh hưởng.
-6. Chỉ dùng suppression tạm thời khi có thời hạn và lý do rõ ràng.
+1. Read the **API's Javadoc** and `@Deprecated.since`/`forRemoval`.
+2. Find the replacement API in documentation for the **exact JDK/library version**.
+3. Evaluate semantic differences, not just renaming.
+4. Update code, tests, and dependencies.
+5. Check every affected module/consumer.
+6. Only use temporary suppressions with an expiration and clear justification.
 
-Bật `-Xlint:deprecation,removal` là cách tìm chỗ sử dụng API cũ; **không cần** mở các file thư viện nội bộ của JDK hoặc dựa vào `sun.*` APIs.
+Enabling `-Xlint:deprecation,removal` is the way to locate old API usages; you **do not need** to inspect internal JDK library files or depend on `sun.*` APIs.
 
-## 8. Switch fallthrough, finally và warning có thể gây lỗi logic
+## 8. Switch Fallthrough, finally, and Warnings That Cause Logic Bugs
 
-Trong switch statement dạng có dấu hai chấm, việc thiếu `break` ở nhánh phù hợp có thể làm code tiếp tục qua nhánh sau:
+In colon-style switch statements, omitting `break` in a matching branch causes execution to fall through into the next branch:
 
 ```java
 static String describe(int status) {
@@ -322,7 +322,7 @@ static String describe(int status) {
     switch (status) {
         case 1:
             result.append("created");
-            // Thiếu break: có thể rơi xuống case 2.
+            // Missing break: falls through to case 2.
         case 2:
             result.append(" processed");
             break;
@@ -334,7 +334,7 @@ static String describe(int status) {
 }
 ```
 
-`javac -Xlint:fallthrough` giúp phát hiện mẫu cần review. Với code mới, **switch expressions** hoặc nhánh arrow-style (`case ... ->`) là cách viết rõ ràng hơn khi bài toán phù hợp:
+`javac -Xlint:fallthrough` helps catch patterns needing review. For new code, **switch expressions** or arrow-style branches (`case ... ->`) are clearer when appropriate:
 
 ```java
 static String describe(int status) {
@@ -346,9 +346,9 @@ static String describe(int status) {
 }
 ```
 
-Không phải mọi fallthrough đều sai: đôi khi đó là chủ đích. Nhưng cần biểu đạt rõ và kiểm thử; không nên dùng comment/suppression chỉ để lách một trường hợp chưa hiểu.
+Not every fallthrough is wrong: sometimes it is intentional. Express it clearly and test it; do not use comments/suppressions merely to bypass a case you do not understand.
 
-### 8.1. finally có thể che lỗi gốc
+### 8.1. finally Can Mask the Original Error
 
 ```java
 static int badExample() {
@@ -360,21 +360,21 @@ static int badExample() {
 }
 ```
 
-`return` trong `finally` khiến ngoại lệ ban đầu không được ném tiếp. `-Xlint:finally` được thiết kế để cảnh báo các `finally` không kết thúc bình thường.
+Returning inside `finally` suppresses propagation of the original exception. `-Xlint:finally` is designed to warn about `finally` blocks that cannot complete normally.
 
-Hướng sửa: chỉ dùng `finally` để cleanup và **không return/throw không kiểm soát** làm che đường đi lỗi. Với tài nguyên `AutoCloseable`, ưu tiên `try-with-resources` để đóng đúng và lưu các lỗi cleanup dưới dạng suppressed exception.
+Fix: use `finally` only for cleanup and **never return/throw uncontrollably** to swallow error paths. For `AutoCloseable` resources, prefer `try-with-resources` to close cleanly and preserve cleanup failures as suppressed exceptions.
 
-## 9. -Werror: xác định ranh giới cho warning
+## 9. -Werror: Defining a Boundary for Warnings
 
-Lệnh:
+Command:
 
 ```bash
 javac -Xlint:all -Werror -d out LintFixed.java
 ```
 
-bật mọi lint category và biến **các warning được phát ra** thành điều kiện khiến compilation thất bại. `-Werror` không tự bật mọi lint category: nếu muốn fail trên một nhóm warning, phải đảm bảo nhóm đó được **bật**.
+enables all lint categories and turns **emitted warnings** into compilation failures. `-Werror` does not enable lint categories on its own: to fail on a warning group, ensure that group is **enabled**.
 
-Tài liệu `javac` của **JDK 27** còn mô tả khả năng chọn các lint categories được coi là lỗi qua:
+**JDK 27** `javac` documentation also describes selecting specific lint categories to treat as errors via:
 
 ```bash
 javac -Xlint:unchecked,rawtypes,deprecation \
@@ -382,64 +382,64 @@ javac -Xlint:unchecked,rawtypes,deprecation \
       -d out LintFixed.java
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Các warning `unchecked` và `rawtypes` được bật và có thể làm fail compilation.
-- Các warning `deprecation` vẫn được phát ra để review nhưng **không tự làm fail theo lựa chọn `-Werror:...` trên**.
-- `-Werror` không có danh sách sẽ fail trên **mọi** warning được phát ra, kể cả non-lint warnings.
+- `unchecked` and `rawtypes` warnings are enabled and can fail compilation.
+- `deprecation` warnings are still emitted for review, yet **do not fail compilation under the `-Werror:...` selection above**.
+- `-Werror` without a list fails on **all** emitted warnings, including non-lint warnings.
 
-**Tương thích toolchain:** cú pháp `-Werror:<key>` được mô tả cho JDK 27; nếu một dự án còn phải build bằng JDK thấp hơn, phải xác nhận compiler của release đó có hỗ trợ hay không. Không sao chép nguyên cờ mới rồi kỳ vọng các compiler cũ hiểu được.
+**Toolchain compatibility:** the `-Werror:<key>` syntax is documented for JDK 27; if a project must still build on an older JDK, verify whether that release's compiler supports it. Do not blindly copy new flags expecting older compilers to understand them.
 
-### 9.1. Không cần chặn toàn bộ warning ngay ngày đầu
+### 9.1. No Need to Block Every Warning on Day One
 
-Một lộ trình áp dụng hợp lý:
+A reasonable rollout path:
 
-1. Bắt đầu bật `-Xlint` trên CI và lưu báo cáo.
-2. Phân loại warning theo độ rủi ro và module.
-3. Sửa warning nguy hiểm và warning xuất hiện trong code mới.
-4. Với code cũ, tạo baseline có kiểm soát, không che warning mới.
-5. Bật `-Werror` cho các nhóm đã sạch.
-6. Mở rộng phạm vi khi tooling và nguồn phụ thuộc ổn định.
+1. Start by enabling `-Xlint` on CI and archiving reports.
+2. Categorize warnings by risk and module.
+3. Fix dangerous warnings and warnings appearing in new code.
+4. For legacy code, establish a controlled baseline without hiding new warnings.
+5. Enable `-Werror` on cleaned-up categories.
+6. Expand scope as tooling and dependencies stabilize.
 
-Nếu bật `-Werror` đột ngột cho một monorepo có hàng nghìn warning từ generated code, CI có thể trở nên không hữu ích. Điều quan trọng là **ngăn phát sinh nợ mới và giảm nợ cũ có đo lường**.
+Enabling `-Werror` abruptly on a monorepo with thousands of warnings from generated code can make CI unusable. What matters is **preventing new debt and measurably reducing existing debt**.
 
-## 10. Toolchain, --release và việc kiểm tra trên đúng Java 27
+## 10. Toolchains, --release, and Checking Against Proper Java 27
 
-Các warning phụ thuộc vào **phiên bản compiler** và ngôn ngữ/API mà bạn chọn. Cần tách:
+Warnings depend on the **compiler version** and language/API target you choose. Separate:
 
-- **JDK chạy Maven/Gradle:** JVM thực thi công cụ build.
-- **JDK dùng làm compiler:** `javac` thật dùng để biên dịch.
-- **Target release:** mức ngôn ngữ, class-file version và API chuẩn được cho phép.
-- **JRE/JDK thực thi ứng dụng:** môi trường runtime thật.
+- **JDK running Maven/Gradle:** the JVM executing the build tool.
+- **JDK used as compiler:** the actual `javac` compiling code.
+- **Target release:** permitted language level, class-file version, and standard APIs.
+- **JRE/JDK running the app:** the actual runtime environment.
 
-Ví dụ:
+Example:
 
 ```bash
 javac --version
 javac --release 27 -Xlint:all -d out LintFixed.java
 ```
 
-`--release 27` nói với `javac` được chạy trên JDK 27 sử dụng ngôn ngữ, API công khai và class-file target tương ứng với Java 27.
+`--release 27` tells `javac` running on JDK 27 to use the language, public APIs, and class-file target corresponding to Java 27.
 
-Nếu thư viện đang hỗ trợ **Java 21** nhưng build bằng **JDK 27**, sử dụng `--release 21` cho phần mã tương ứng giúp compiler kiểm tra API/language ở mức 21:
+If a library still supports **Java 21** while building with **JDK 27**, using `--release 21` for that code instructs the compiler to check APIs/language at level 21:
 
 ```bash
 javac --release 21 -Xlint:all -d out LintFixed.java
 ```
 
-Điều này vẫn **không thay thế** thử chạy trên JDK 21 thực tế khi dự án tuyên bố hỗ trợ runtime đó, đặc biệt đối với dependency và hành vi OS/native.
+This still **does not replace** running tests on an actual JDK 21 when the project claims support for that runtime, especially for dependencies and OS/native behaviors.
 
-### 10.1. Vì sao không chỉ dùng -source/-target?
+### 10.1. Why Not Use Only -source/-target?
 
-`-source` kiểm soát quy tắc ngôn ngữ và `-target` kiểm soát class-file version, nhưng không độc lập bảo đảm bạn tránh dùng **API của JDK mới hơn**. Khi cần tương thích với một Java release xác định, `--release` là cách ưu tiên.
+`-source` controls language rules and `-target` controls class-file version, yet neither prevents accidentally using **newer JDK APIs**. When compatibility with a specific Java release is needed, `--release` is preferred.
 
-Nếu dùng Gradle, cấu hình **Java toolchain** để thống nhất compiler/Javadoc/test runtime khi phù hợp. Nếu dùng Maven, đảm bảo process chạy compiler/toolchain dự kiến, không chỉ gán `<maven.compiler.release>` mà bỏ qua JDK thật.
+With Gradle, configure **Java toolchains** to align compiler/Javadoc/test runtimes where appropriate. With Maven, ensure the process invokes the intended compiler/toolchain rather than only setting `<maven.compiler.release>` and ignoring the actual JDK.
 
-Một formatter hoặc static analyzer cũng có thể cần **phiên bản riêng** hỗ trợ cú pháp Java 27. Build dùng JDK 27 không bảo đảm plugin bên thứ ba tự nhiên đã parse được cú pháp mới.
+A formatter or static analyzer may also need **its own version** supporting Java 27 syntax. Building on JDK 27 does not guarantee third-party plugins already parse new syntax.
 
-## 11. Annotation processing: cấu hình rõ, không dựa vào auto-discovery cũ
+## 11. Annotation Processing: Configure Explicitly, Do Not Rely on Legacy Auto-Discovery
 
-Các dự án dùng annotation processors như mã sinh DTO, mapper hoặc metadata phải cấu hình **processor path/dependencies** tường minh. Trong `javac` hiện hành, processing được yêu cầu bằng những lựa chọn như `-processor`, `--processor-path`, `--processor-module-path` hoặc `-proc:full`/`-proc:only`.
+Projects using annotation processors such as DTO generators, mappers, or metadata tools must declare **processor paths/dependencies** explicitly. In current `javac`, processing is configured using options like `-processor`, `--processor-path`, `--processor-module-path`, or `-proc:full`/`-proc:only`.
 
 ```bash
 javac --release 27 \
@@ -449,135 +449,135 @@ javac --release 27 \
       src/example/App.java
 ```
 
-Đây là mẫu lệnh về **cấu hình**, không phải demo chạy trực tiếp: `example.processor.MyProcessor` và `path/to/processor.jar` là placeholder, cần có processor thật, dependency đầy đủ và mã nguồn hợp lệ.
+This is a **configuration pattern**, not a runnable demo: `example.processor.MyProcessor` and `path/to/processor.jar` are placeholders requiring a real processor, complete dependencies, and valid source files.
 
-Các chế độ:
+Modes:
 
-| Cờ | Hành vi |
+| Flag | Behavior |
 | --- | --- |
-| `-proc:none` | Không thực hiện annotation processing |
-| `-proc:only` | Chạy annotation processing, không tiếp tục biên dịch class thông thường |
-| `-proc:full` | Thực hiện processing và compilation |
-| `-processor A,B` | Chọn processor bằng tên |
-| `--processor-path path` | Đặt nơi tìm processor |
-| `--processor-module-path path` | Đặt nơi tìm modular processors |
+| `-proc:none` | Performs no annotation processing |
+| `-proc:only` | Runs annotation processing without continuing regular class compilation |
+| `-proc:full` | Performs both processing and compilation |
+| `-processor A,B` | Selects processors by name |
+| `--processor-path path` | Specifies where to look for processors |
+| `--processor-module-path path` | Specifies where to look for modular processors |
 
-Điểm hiện đại quan trọng: **không dựa vào giả định cứ có processor ở classpath là compiler mọi bản JDK sẽ tự chạy như trước**. Kiểm tra cấu hình JDK 27 và build plugin, khai báo processor bằng dependency scope/chế độ riêng.
+Important modern rule: **do not assume simply having a processor on the classpath makes every JDK compiler run it automatically as before**. Check JDK 27 and build plugin configuration, declaring processors via dedicated dependency scopes/modes.
 
-Lợi ích:
+Benefits:
 
-- Dễ nhận biết **plugin nào chạy code trong quá trình build**.
-- Tránh việc thêm dependency ngẫu nhiên kích hoạt processor không mong muốn.
-- Tái lập build đáng tin hơn.
-- Giảm cảnh báo processing và lỗi khác biệt giữa local/CI.
+- Clear visibility into **which plugins execute code during the build**.
+- Prevents adding an unrelated dependency from accidentally activating an unwanted processor.
+- More reliable build reproducibility.
+- Fewer processing warnings and local/CI discrepancies.
 
-Đừng tắt toàn bộ processing để “làm hết warning” nếu project thật sự cần source generation; cách đó có thể làm các class sinh ra biến mất.
+Do not disable all processing just to "clear warnings" if the project genuinely relies on source generation; doing so can make generated classes disappear.
 
-## 12. DocLint: kiểm tra Javadoc là bước riêng
+## 12. DocLint: Checking Javadoc Is a Separate Step
 
-Bình luận tài liệu có thể có link `{@link ...}` sai, thiếu `@param`, thiếu `@return`, cấu trúc HTML không hợp lệ hoặc lỗi tham chiếu API.
+Documentation comments can contain broken `{@link ...}` links, missing `@param`, missing `@return`, invalid HTML structure, or API reference errors.
 
-JDK cung cấp **DocLint** trong hai công cụ:
+The JDK provides **DocLint** in two tools:
 
-- `javac -Xdoclint`: bật kiểm tra doc comments trong lúc biên dịch (mặc định `javac` không bật).
-- `javadoc -Xdoclint:all`: kiểm tra documentation trong quá trình tạo tài liệu API; Javadoc chuẩn đã có DocLint enabled theo tài liệu hiện hành.
+- `javac -Xdoclint`: enables doc-comment checks during compilation (disabled by default in `javac`).
+- `javadoc -Xdoclint:all`: validates documentation during API doc generation; standard Javadoc has DocLint enabled per current documentation.
 
-Ví dụ:
+Example:
 
 ```bash
 javac -Xdoclint:all/protected -d out src/example/Calculator.java
 javadoc -Xdoclint:all -d docs src/example/Calculator.java
 ```
 
-Đây là lệnh ví dụ với file `Calculator.java` cần tồn tại; tùy package, module và classpath sẽ cần thêm options.
+These are example commands assuming `Calculator.java` exists; depending on packages, modules, and classpath, additional options may be required.
 
-### 12.1. Những nhóm DocLint
+### 12.1. DocLint Groups
 
-| Group | Phát hiện |
+| Group | Detects |
 | --- | --- |
-| `accessibility` | Một số vấn đề khả năng tiếp cận trong HTML Javadoc |
-| `html` | Một số lỗi cấu trúc HTML |
-| `missing` | Missing comments/tags theo mức độ hiển thị |
-| `reference` | Sai tham chiếu API, `@see`, `@link`, `@param`, `@throws` |
-| `syntax` | Lỗi cú pháp của documentation comments |
+| `accessibility` | Certain accessibility issues in Javadoc HTML |
+| `html` | Certain HTML structural errors |
+| `missing` | Missing comments/tags per visibility level |
+| `reference` | Broken API references, `@see`, `@link`, `@param`, `@throws` |
+| `syntax` | Syntax errors in documentation comments |
 
-Có thể chọn mức truy cập:
+You can specify the access level:
 
 ```bash
 javac -Xdoclint:all/protected -d out src/example/Calculator.java
 ```
 
-Nghĩa là kiểm tra declaration `protected` và `public` theo quy tắc DocLint, thay vì bắt buộc mọi private helper đều có Javadoc.
+This checks `protected` and `public` declarations per DocLint rules rather than requiring Javadoc on every private helper.
 
-### 12.2. Ví dụ tài liệu đúng
+### 12.2. Example of Valid Documentation
 
 ```java
 /**
- * Tính tổng hai số nguyên.
+ * Computes the sum of two integers.
  *
- * @param left số hạng thứ nhất
- * @param right số hạng thứ hai
- * @return tổng của hai số
+ * @param left first addend
+ * @param right second addend
+ * @return sum of the two integers
  */
 public static int add(int left, int right) {
     return Math.addExact(left, right);
 }
 ```
 
-Đây là fragment trong một class, không phải file Java độc lập. Nó mô tả API, tên tham số và kết quả. Nếu muốn trình bày rằng phép cộng **có thể ném `ArithmeticException` khi tràn**, tài liệu cũng nên nói rõ hợp đồng đó.
+This is a fragment inside a class, not a standalone Java file. It describes the API, parameter names, and return value. To document that addition **can throw `ArithmeticException` on overflow**, documentation should also specify that contract.
 
-**DocLint không tự sửa lỗi tài liệu** và không bảo đảm HTML đạt mọi tiêu chuẩn. Nó cung cấp kiểm tra có trọng tâm, nên dùng cùng review API và kiểm thử.
+**DocLint does not auto-fix doc errors** nor guarantee HTML meets every standard. It provides focused validation and should be paired with API reviews and testing.
 
-## 13. Định dạng tự động và lint là hai công việc khác nhau
+## 13. Automated Formatting and Linting Are Two Different Jobs
 
-**Formatter** phân tích source và tạo lại cách trình bày theo quy tắc xác định. Khi chạy ở chế độ *apply*, formatter có thể **sửa file**. Khi chạy ở chế độ *check*, công cụ chỉ xác định source hiện tại có khớp output mong đợi hay không.
+A **formatter** parses source and re-emits layout according to deterministic rules. In *apply* mode, the formatter can **modify files**. In *check* mode, it only verifies whether current source matches expected output.
 
-**Lint/static analyzer** chủ yếu tạo diagnostics/findings; chúng có thể có tính năng sửa tự động nhưng không nên coi việc sửa đó tương đương với formatter.
+**Linters/static analyzers** primarily produce diagnostics/findings; they may offer auto-fixes, though such fixes should not be equated with formatting.
 
-Ví dụ hai vấn đề khác nhau:
+Example of two distinct problems:
 
 ```java
-// Vấn đề trình bày:
+// Formatting problem:
 class  Example{ int number(){return 27;} }
 
-// Vấn đề kiểu dữ liệu, không thể giải quyết chỉ bằng indent:
+// Type-safety problem, unsolvable by indentation alone:
 java.util.List raw = new java.util.ArrayList();
 ```
 
-Formatter có thể đổi khoảng trắng, thụt dòng, xuống dòng hoặc vị trí dấu ngoặc nhưng **không biến raw List thành generic List<String> an toàn**.
+A formatter can adjust spaces, indentation, line breaks, or braces, yet **cannot turn a raw `List` into a type-safe generic `List<String>`**.
 
-### 13.1. Công cụ formatter phổ biến
+### 13.1. Common Formatter Tools
 
-Các lựa chọn thực tế:
+Practical choices:
 
-- **Google Java Format**: formatter theo quy tắc nhất quán, ít tùy chỉnh, thường được tích hợp qua IDE hoặc công cụ build.
-- **Spotless**: tích hợp vào Gradle/Maven, có nhiệm vụ **check/apply**, có thể gọi Google Java Format và kiểm tra cả file cấu hình/headers.
-- **IDE formatter**: thuận tiện khi phát triển cục bộ, nhưng cần xuất/chia sẻ chính sách để tránh IDE của từng thành viên sinh diff khác nhau.
-- **EditorConfig**: quy định một số thuộc tính file như charset, end-of-line và indentation cho editor hỗ trợ; **không thay thế** một Java formatter đầy đủ.
+- **Google Java Format**: opinionated formatter with minimal configuration, often integrated via IDE or build tools.
+- **Spotless**: integrates into Gradle/Maven with **check/apply** tasks, can invoke Google Java Format and check config files/headers.
+- **IDE formatter**: convenient locally, though policies must be exported/shared so team members' IDEs do not produce conflicting diffs.
+- **EditorConfig**: specifies file attributes like charset, end-of-line, and indentation for supporting editors; **does not replace** a full Java formatter.
 
-Đối với Java 27, kiểm tra **phiên bản formatter/parser bên dưới hỗ trợ cú pháp được dự án sử dụng**. Một formatter bên thứ ba cũ có thể thất bại khi gặp language construct mới, kể cả khi `javac 27` biên dịch được.
+For Java 27, verify **the underlying formatter/parser version supports the syntax used by your project**. An older third-party formatter may fail on newer language constructs even when `javac 27` compiles them.
 
-### 13.2. Check trong CI, apply ở local
+### 13.2. Check in CI, Apply Locally
 
-Quy trình nên là:
+Recommended workflow:
 
 ```text
-Developer thay đổi source
-   ├── chạy formatter apply khi cần
-   ├── kiểm tra diff
-   └── commit
+Developer modifies source
+   ├── runs formatter apply when needed
+   ├── reviews diff
+   └── commits
          │
          ▼
-CI chạy formatter check
-   ├── PASS → tiếp tục compiler/lint/static analysis
-   └── FAIL → báo file không tuân theo format
+CI runs formatter check
+   ├── PASS → continues to compiler/lint/static analysis
+   └── FAIL → reports unformatted files
 ```
 
-CI thường nên **fail và yêu cầu developer commit định dạng chuẩn**, không âm thầm sửa rồi công bố một artifact tạo từ mã chưa được review. Điều này giữ code được kiểm thử tương ứng với code đã commit.
+CI should normally **fail and require the developer to commit properly formatted code**, rather than silently rewriting files and publishing an artifact built from unreviewed code. This keeps tested code aligned with committed code.
 
-## 14. EditorConfig: một quy ước đơn giản trên nhiều IDE
+## 14. EditorConfig: A Simple Convention Across IDEs
 
-Tệp `.editorconfig` minh họa:
+Illustrative `.editorconfig` file:
 
 ```ini
 root = true
@@ -596,21 +596,21 @@ indent_size = 4
 trim_trailing_whitespace = false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `charset=utf-8` giúp tránh lỗi encoding, đặc biệt với tài liệu hoặc string tiếng Việt.
-- `end_of_line=lf` thống nhất kết thúc dòng khi cộng tác khác OS.
-- `insert_final_newline=true` giúp file kết thúc nhất quán.
-- `trim_trailing_whitespace=true` hạn chế khoảng trắng thừa.
-- `indent_size=4` áp dụng cho editor/plugin tôn trọng thiết lập.
+- `charset=utf-8` helps prevent encoding errors, especially with non-ASCII docs or strings.
+- `end_of_line=lf` standardizes line endings when collaborating across OSes.
+- `insert_final_newline=true` ensures consistent trailing newlines.
+- `trim_trailing_whitespace=true` limits extraneous trailing spaces.
+- `indent_size=4` applies to editors/plugins honoring the setting.
 
-**Không mặc định EditorConfig ghi đè quyết định của Google Java Format.** Nếu formatter có quy ước riêng, formatter vẫn là nguồn kiểm chứng chính của Java code; EditorConfig chủ yếu chuẩn hóa hành vi editor và các file khác.
+**Do not assume EditorConfig overrides Google Java Format.** Where a formatter enforces its own conventions, the formatter remains the authoritative check for Java code; EditorConfig primarily standardizes editor behavior and non-Java files.
 
-Đây là **ví dụ nội dung file cấu hình**, không phải yêu cầu tạo thêm file trong assignment này.
+This is a **configuration file example**, not a request to create extra files in this assignment.
 
-## 15. Gradle Kotlin DSL: cấu hình warning và formatter
+## 15. Gradle Kotlin DSL: Configuring Warnings and Formatters
 
-Với dự án Gradle dùng Kotlin DSL, các phần dưới đây có thể nằm trong `build.gradle.kts`:
+For Gradle projects using Kotlin DSL, the following can go into `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -643,16 +643,16 @@ spotless {
 }
 ```
 
-**Lưu ý về ví dụ:**
+**Notes on the example:**
 
-1. `java.toolchain` chọn JDK 27 phù hợp nếu đã được cài hoặc cơ chế provisioning của Gradle được thiết lập.
-2. `options.release = 27` kiểm soát target ngôn ngữ/API/class file của `javac`.
-3. `options.compilerArgs` đưa các cờ thực sự tới Java compiler.
-4. `spotless` cung cấp tác vụ check/apply thông qua formatter đã cấu hình.
-5. Phiên bản `Spotless 8.12.0` là một **phiên bản plugin cụ thể được phát hành trong năm 2026**, nhưng người dùng vẫn phải kiểm tra **tương thích Gradle, JDK và phiên bản Google Java Format** với project thực tế. Không coi version này là lựa chọn bắt buộc hoặc dùng mãi mãi.
-6. `googleJavaFormat()` không có tham số phiên bản trong ví dụ sử dụng mặc định do plugin chọn; với build yêu cầu tính tái lập nghiêm ngặt nên **pin phiên bản formatter engine** đã kiểm chứng theo tài liệu Spotless tương ứng.
+1. `java.toolchain` selects an appropriate JDK 27 if installed or if Gradle provisioning is configured.
+2. `options.release = 27` controls `javac`'s language/API/class-file target.
+3. `options.compilerArgs` passes actual flags to the Java compiler.
+4. `spotless` provides check/apply tasks via the configured formatter.
+5. `Spotless 8.12.0` is a **concrete plugin version released in 2026**, yet you still must verify **Gradle, JDK, and Google Java Format compatibility** with your actual project. Do not treat this version as mandatory or permanent.
+6. Calling `googleJavaFormat()` without a version argument uses the plugin's default; for strictly reproducible builds, **pin a verified formatter engine version** per Spotless documentation.
 
-Lệnh khi project đã cấu hình:
+Commands once the project is configured:
 
 ```bash
 ./gradlew spotlessCheck
@@ -660,15 +660,15 @@ Lệnh khi project đã cấu hình:
 ./gradlew clean check
 ```
 
-- `spotlessCheck`: kiểm tra định dạng, thích hợp CI.
-- `spotlessApply`: sửa định dạng, thích hợp developer trước commit.
-- `check`: các verification tasks theo cấu hình project.
+- `spotlessCheck`: verifies formatting, suitable for CI.
+- `spotlessApply`: fixes formatting, suitable for developers before committing.
+- `check`: runs verification tasks per project setup.
 
-Trên Windows, có thể dùng `gradlew.bat` tương ứng. Không chạy `spotlessApply` trực tiếp trên CI nếu chính sách yêu cầu build đúng source đã commit.
+On Windows, use `gradlew.bat` accordingly. Do not run `spotlessApply` directly on CI if policy requires building exact committed sources.
 
-### 15.1. Khi chưa muốn fail mọi warning
+### 15.1. Before Failing on Every Warning
 
-Có thể dùng trước:
+You can start with:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -678,13 +678,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Sau khi warning được xử lý, thêm `-Werror` hoặc `-Werror:unchecked,rawtypes` trên JDK 27. Không nên đổi `-Xlint:all` thành `-Xlint:none` chỉ để pipeline có màu xanh.
+Once warnings are addressed, add `-Werror` or `-Werror:unchecked,rawtypes` on JDK 27. Do not switch `-Xlint:all` to `-Xlint:none` just to get a green pipeline.
 
-**Giới hạn:** cấu hình trên chỉ tác động tới `JavaCompile` tasks do Gradle quản lý và các source sets tương ứng. Nếu còn code được compile bằng lệnh javac riêng, annotation generator, hoặc build khác, cần áp dụng policy tương đương ở những nơi đó.
+**Limitation:** the configuration above affects only Gradle-managed `JavaCompile` tasks and their source sets. If other code is compiled via standalone `javac` calls, annotation generators, or separate builds, apply equivalent policies there.
 
-## 16. Maven: cấu hình javac warnings bằng Compiler Plugin
+## 16. Maven: Configuring javac Warnings with the Compiler Plugin
 
-Với dự án Maven, ví dụ `pom.xml` tối giản có thể dùng **Maven Compiler Plugin 3.16.0** và JDK 27:
+For Maven projects, a minimal `pom.xml` example can use **Maven Compiler Plugin 3.16.0** and JDK 27:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -721,79 +721,79 @@ Với dự án Maven, ví dụ `pom.xml` tối giản có thể dùng **Maven Co
 </project>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `maven.compiler.release` yêu cầu compilation ở mức Java 27 theo plugin/JDK.
-- `compilerArgs` truyền `-Xlint:all` và `-Werror`.
-- `showWarnings=true` không thay việc **bật nhóm lint** bằng `-Xlint`.
-- Version plugin được khai báo tường minh để các lần build không tự chọn version khác.
+- `maven.compiler.release` requests compilation at the Java 27 level per plugin/JDK.
+- `compilerArgs` passes `-Xlint:all` and `-Werror`.
+- `showWarnings=true` does not replace **enabling lint categories** via `-Xlint`.
+- The plugin version is explicitly declared so builds do not pick different default versions.
 
-Lệnh minh họa khi JDK 27 và Maven đã sẵn có:
+Illustrative command when JDK 27 and Maven are available:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-**Không nhầm phiên bản plugin với phiên bản Maven hoặc JDK.** Một Maven Compiler Plugin cụ thể có thể tương thích nhiều JDK, nhưng trước khi nâng JDK hãy xác nhận Maven runtime, compiler plugin, surefire/test plugins và static analyzers cũng hỗ trợ môi trường đó.
+**Do not confuse plugin version with Maven or JDK version.** A given Maven Compiler Plugin version can support multiple JDKs, yet before upgrading the JDK confirm Maven runtime, compiler plugin, surefire/test plugins, and static analyzers also support that environment.
 
-### 16.1. Compiler Plugin không tự là formatter hoặc bug analyzer
+### 16.1. Compiler Plugin Is Not a Formatter or Bug Analyzer
 
-`maven-compiler-plugin` chịu trách nhiệm biên dịch. Các mục khác như format, Checkstyle, PMD, SpotBugs cần **plugin và cấu hình riêng**, không tự được kích hoạt chỉ vì thêm `-Xlint:all` vào compiler.
+`maven-compiler-plugin` handles compilation. Formatters, Checkstyle, PMD, and SpotBugs require **their own plugins and configurations**; they are not activated merely by passing `-Xlint:all` to the compiler.
 
-Nếu dùng Spotless Maven Plugin, `spotless:check`/`spotless:apply` là các goal tương ứng **khi plugin đã được khai báo**. Đừng khẳng định lệnh này tự tồn tại trong một POM chỉ có Maven Compiler Plugin.
+If using the Spotless Maven Plugin, `spotless:check`/`spotless:apply` are the corresponding goals **when the plugin is declared**. Never assume those goals exist in a POM containing only Maven Compiler Plugin.
 
-## 17. Static analysis: chọn công cụ theo loại rủi ro
+## 17. Static Analysis: Choosing Tools by Risk Type
 
-Một dự án Java không nhất thiết cần mọi công cụ dưới đây; mỗi tool có phạm vi khác nhau:
+A Java project does not necessarily need every tool below; each has a distinct scope:
 
-| Công cụ | Phân tích chủ yếu | Điểm mạnh | Cần lưu ý |
+| Tool | Primary Analysis | Strengths | Things to Watch |
 | --- | --- | --- | --- |
-| `javac -Xlint` | Source/typing/compiler diagnostics | Có sẵn trong JDK, tích hợp build dễ | Không kiểm tra mọi logic bug |
-| Checkstyle | Cấu trúc/style/source conventions | Naming, imports, quy ước code | Không phải data-flow bug detector chuyên sâu |
-| PMD | Source rules và một số phân tích luồng | Complexity, suspicious patterns, anti-patterns | Rule set cần điều chỉnh; có false positives |
-| SpotBugs | Bytecode analysis | Một số bug patterns, null/resource/concurrency findings | Phải có bytecode, kiểm tra hỗ trợ Java 27 class files |
-| Error Prone | Kiểm tra tĩnh tích hợp compiler `javac` | Nhiều bug patterns tại compile time | Phiên bản/plugin cần tương thích đúng JDK/compiler |
-| Formatter | Chuẩn hóa source presentation | Giảm diff stylistic | Không thay semantic analysis |
-| `jdeps` | Phân tích phụ thuộc class/package/module | Phát hiện tham chiếu JDK internals/module boundaries | Không phải Java security scanner hoặc full bug analyzer |
+| `javac -Xlint` | Source/typing/compiler diagnostics | Built into JDK, easy build integration | Does not catch all logic bugs |
+| Checkstyle | Structural/style/source conventions | Naming, imports, code conventions | Not a deep data-flow bug detector |
+| PMD | Source rules and some flow analysis | Complexity, suspicious patterns, anti-patterns | Rule set needs tuning; false positives possible |
+| SpotBugs | Bytecode analysis | Bug patterns, null/resource/concurrency findings | Requires bytecode; verify Java 27 class-file support |
+| Error Prone | Static checks integrated into `javac` | Many bug patterns at compile time | Plugin/version closely tied to exact JDK/compiler |
+| Formatter | Standardizes source presentation | Reduces stylistic diffs | Does not replace semantic analysis |
+| `jdeps` | Class/package/module dependency analysis | Detects JDK internal references/module boundaries | Not a Java security scanner or full bug analyzer |
 
-**Đừng đưa tất cả tool vào CI chỉ vì chúng nổi tiếng.** Hãy xác định lớp lỗi thực sự cần ngăn, khả năng xử lý finding và chi phí chạy.
+**Do not put every tool in CI just because it is popular.** Identify the classes of bugs you truly need to prevent, capacity to triage findings, and runtime cost.
 
-Ví dụ một chính sách nhẹ:
+Example lightweight policy:
 
-1. `javac -Xlint:all` cho warning compiler.
-2. Spotless check cho định dạng.
-3. Checkstyle hoặc PMD cho quy ước nhóm.
-4. SpotBugs cho bytecode bug patterns.
-5. Tests và dependency/security scanning cho các rủi ro không có trong static analysis cấp source.
+1. `javac -Xlint:all` for compiler warnings.
+2. Spotless check for formatting.
+3. Checkstyle or PMD for team conventions.
+4. SpotBugs for bytecode bug patterns.
+5. Tests and dependency/security scanning for risks beyond source-level static analysis.
 
-Một tổ chức khác có thể dùng Error Prone thay một phần rule set của PMD; **tránh kích hoạt quy tắc trùng nhau** rồi báo cùng một vấn đề dưới ba tên khác nhau.
+Another organization might use Error Prone instead of part of PMD's rule set; **avoid enabling overlapping rules** that report the exact same issue under three different names.
 
-### 17.1. Phải kiểm tra khả năng parse Java 27
+### 17.1. Always Verify Java 27 Parsing Support
 
-JDK 27 có mức source và class-file version riêng. Công cụ bên thứ ba có thể chưa:
+JDK 27 introduces its own source level and class-file version. Third-party tools may not yet:
 
-- Đọc class-file version Java 27.
-- Parse cú pháp mới tương ứng source level 27.
-- Tương thích với internals/compiler hooks của `javac 27`.
-- Hỗ trợ compiler plugins hoặc annotation processors của project.
+- Read Java 27 class-file versions.
+- Parse new syntax corresponding to source level 27.
+- Be compatible with `javac 27` internals/compiler hooks.
+- Support the project's compiler plugins or annotation processors.
 
-Vì vậy **không bảo đảm** một version của SpotBugs, PMD, Checkstyle hoặc Error Prone chạy được chỉ vì JDK 27 đã cài thành công. Trước khi bật fail CI, thử đúng tool versions trên repo và JDK runtime mục tiêu.
+Therefore, **do not assume** a version of SpotBugs, PMD, Checkstyle, or Error Prone works just because JDK 27 installed cleanly. Before enabling CI failures, test exact tool versions against the repo and target JDK runtime.
 
-## 18. Thế nào là một static-analysis finding hữu ích?
+## 18. What Makes a Static-Analysis Finding Useful?
 
-Giả sử công cụ báo: *potential null dereference*. Tín hiệu này là **giả thuyết về một đường đi lỗi**, không phải bằng chứng chương trình chắc chắn xảy ra lỗi ở runtime.
+Suppose a tool reports: *potential null dereference*. That signal is a **hypothesis about a buggy path**, not proof the program is guaranteed to crash at runtime.
 
-Quy trình triage:
+Triage workflow:
 
-1. Đọc **rule ID**, severity và đường dẫn source/bytecode.
-2. Tái hiện đường đi có thể tạo `null` hoặc trạng thái bất thường.
-3. Tìm hợp đồng của API và invariant của project.
-4. Sửa code nếu có lỗi: validate input, thay luồng điều khiển hoặc thay model dữ liệu.
-5. Bổ sung unit/integration test chứng minh tình huống đã được bảo vệ.
-6. Nếu rule báo sai, ghi suppression **hẹp** với lý do và người chịu trách nhiệm.
-7. Đánh giá lại sau mỗi lần nâng công cụ.
+1. Read the **rule ID**, severity, and source/bytecode location.
+2. Reproduce the path that could produce `null` or invalid state.
+3. Check the API contract and project invariants.
+4. Fix code if buggy: validate inputs, adjust control flow, or refine data models.
+5. Add unit/integration tests proving the case is guarded.
+6. If the rule is a false positive, add a **narrow** suppression with justification and owner.
+7. Re-evaluate after each tool upgrade.
 
-Ví dụ cải thiện hợp đồng:
+Example contract improvement:
 
 ```java
 static int nameLength(String name) {
@@ -801,218 +801,218 @@ static int nameLength(String name) {
 }
 ```
 
-Nếu `name` không được bảo đảm non-null, lời gọi có thể ném `NullPointerException`.
+If `name` is not guaranteed non-null, the call can throw `NullPointerException`.
 
-Một lựa chọn rõ:
+A clearer option:
 
 ```java
 static int nameLength(String name) {
     return java.util.Objects.requireNonNull(
-            name, "name phải khác null"
+            name, "name must not be null"
     ).length();
 }
 ```
 
-Đoạn thứ hai vẫn ném exception với `null`, nhưng **ràng buộc ở boundary** và message rõ ràng hơn. Nếu nghiệp vụ chấp nhận `null`, giải pháp phải là policy khác, ví dụ trả 0 hoặc dùng kiểu dữ liệu biểu diễn “không có giá trị”; static tool không thể tự quyết định quy tắc này.
+The second snippet still throws an exception on `null`, yet **enforces the boundary** with a clearer message. If business logic accepts `null`, the solution must follow another policy—e.g., returning 0 or using a type representing "absent value"; static tools cannot decide that business rule for you.
 
-## 19. Chọn severity và xử lý false positives
+## 19. Choosing Severity and Handling False Positives
 
-Nên phân biệt **severity** với **confidence**:
+Distinguish **severity** from **confidence**:
 
-- Một vấn đề có tác động lớn nhưng công cụ có độ tin cậy thấp vẫn cần review, không nên mặc nhiên block mọi build.
-- Một cảnh báo compiler rõ ràng như unchecked conversion tại API boundary có thể được xếp cao hơn quy tắc style về chiều dài dòng.
-- Một finding từ code được sinh ra có thể cần xử lý ở **generator/template**, thay vì sửa file generated rồi bị ghi đè.
+- High-impact issues with low tool confidence still merit review, rather than automatically blocking every build.
+- Clear compiler warnings like unchecked conversions at API boundaries may rank higher than line-length style rules.
+- Findings in generated code may need fixing in the **generator/template**, rather than editing generated files that will be overwritten.
 
-Một chiến lược:
+A tiered strategy:
 
-| Loại finding | Phản ứng đề xuất |
+| Finding Type | Recommended Response |
 | --- | --- |
-| Compiler errors | Fail ngay |
-| Cảnh báo generic type safety hoặc API forRemoval trong code mới | Fix, có thể gate |
-| Bug finding mức độ nghiêm trọng cao, đã xác minh | Fail CI hoặc chặn release |
-| Vi phạm formatter | Fail formatter check và hướng dẫn chạy apply |
-| Vấn đề style ưu tiên thấp | Warning/baseline khi đang chuyển đổi |
-| Finding đã phân loại false positive | Suppression hẹp, có lý do |
-| Vấn đề trong generated/third-party source | Cấu hình scope, sửa generator hoặc nâng dependency |
+| Compiler errors | Fail immediately |
+| Generic type-safety or `forRemoval` API warnings in new code | Fix; consider gating |
+| Confirmed high-severity bug findings | Fail CI or block release |
+| Formatter violations | Fail formatter check and instruct developer to run apply |
+| Low-priority style issues | Warn/baseline during transition |
+| Confirmed false positives | Narrow suppression with justification |
+| Issues in generated/third-party sources | Configure scope, fix generator, or upgrade dependency |
 
-Nếu mọi warning trở thành error ngay từ đầu, nhóm có thể chọn cách xóa warning bằng suppression diện rộng. Chính sách tốt cần khuyến khích **sửa nguyên nhân** thay vì chỉ làm số lượng warning bằng 0.
+If every warning becomes an error on day one, teams may resort to blanket suppressions to silence warnings. Good policies encourage **fixing root causes** rather than just driving warning counts to zero.
 
-## 20. Dependency và toolchain cũng là một phần của chất lượng phân tích
+## 20. Dependencies and Toolchains Are Also Part of Analysis Quality
 
-Một kết quả CI có thể khác local do:
+CI results can differ from local results due to:
 
-- Local dùng `javac 27`, CI dùng JDK cũ.
-- Maven/Gradle plugin version khác nhau.
-- Bộ rules Checkstyle/PMD/SpotBugs được cập nhật không kiểm soát.
-- Formatter engine tự nâng version và tạo diff hàng loạt.
-- Annotation processor xuất hiện trên classpath khác với dự kiến.
-- Source được compile bằng `--release` khác nhau.
-- Dependency resolution trả các thư viện hoặc transitive versions khác nhau.
+- Local running `javac 27`, CI running an older JDK.
+- Differing Maven/Gradle plugin versions.
+- Uncontrolled updates to Checkstyle/PMD/SpotBugs rule sets.
+- Formatter engine auto-upgrading and generating mass diffs.
+- Different annotation processors appearing on the classpath than expected.
+- Sources compiled with different `--release` flags.
+- Dependency resolution returning different libraries or transitive versions.
 
-Cách quản lý:
+How to manage:
 
-1. Pin phiên bản **JDK/toolchain**, Maven/Gradle wrapper và plugins.
-2. Sử dụng dependency locking/version catalogs/BOM hoặc dependency management thích hợp.
-3. Giữ một bộ rules và formatter config được version-control.
-4. Nếu cần build có thể tái lập, quản lý repository, artifact checksums/verification và nguồn dependency theo policy.
-5. Chạy cùng verification commands ở local và CI khi có thể.
-6. Cập nhật version có kế hoạch và quan sát diff findings trước/sau.
+1. Pin **JDK/toolchain**, Maven/Gradle wrappers, and plugin versions.
+2. Use dependency locking/version catalogs/BOMs or appropriate dependency management.
+3. Keep rule sets and formatter configs in version control.
+4. For reproducible builds, manage repositories, artifact checksums/verification, and dependency sources per policy.
+5. Run the same verification commands locally and on CI where possible.
+6. Plan version upgrades and inspect finding diffs before/after.
 
-**Quản lý phiên bản chỉ làm môi trường phân tích nhất quán hơn**; nó không biến một static-analysis rule thành bảo đảm tuyệt đối về độ đúng đắn.
+**Version management only makes the analysis environment consistent**; it does not turn any static-analysis rule into an absolute correctness proof.
 
-## 21. Quy trình CI đề xuất cho Java 27
+## 21. Recommended CI Workflow for Java 27
 
-Một pipeline có thể chia thành các stage:
+A pipeline can be divided into stages:
 
 ```text
 Checkout repository
    │
    ▼
-Khởi tạo JDK 27 + build wrapper versions đã pin
+Initialize JDK 27 + pinned build wrapper versions
    │
    ▼
-Formatter check ──────► fail nếu source sai định dạng
+Formatter check ──────► fail if source is unformatted
    │
    ▼
-javac + -Xlint + chính sách -Werror
+javac + -Xlint + -Werror policy
    │
    ▼
-Style/static analysis (tools đã xác minh JDK 27)
+Style/static analysis (tools verified for JDK 27)
    │
    ▼
 Unit tests + integration tests
    │
    ▼
-Javadoc/DocLint và kiểm tra artifact
+Javadoc/DocLint and artifact verification
    │
    ▼
-Publish artifacts nếu toàn bộ các quality gates đạt
+Publish artifacts if all quality gates pass
 ```
 
-Trên Gradle, nếu các plugin/tasks tương ứng đã được thiết lập:
+With Gradle, once corresponding plugins/tasks are configured:
 
 ```bash
 ./gradlew --no-daemon spotlessCheck
 ./gradlew --no-daemon clean check
 ```
 
-Trên Maven, với plugin format/static-analysis được cấu hình vào lifecycle:
+With Maven, when formatting/static-analysis plugins are bound to the lifecycle:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-**Lệnh build không tự kích hoạt bất cứ analyzer nào nếu plugin chưa được bind đúng**. Ví dụ `clean verify` mặc định không đồng nghĩa SpotBugs/PMD/Checkstyle đều đã chạy.
+**Build commands do not automatically run any analyzer unless plugins are properly bound.** For example, `clean verify` by default does not mean SpotBugs/PMD/Checkstyle have all executed.
 
-### 21.1. Tách kiểm tra nhẹ và kiểm tra nặng
+### 21.1. Separating Fast Checks from Heavy Checks
 
-- **Editor/pre-commit:** formatter và lint đơn giản, feedback nhanh.
-- **Pull request CI:** formatter check, compilation warnings, unit tests, phân tích tĩnh các module liên quan.
-- **Main branch/release:** full module scan, integration tests, Javadoc, security/dependency audits và packaging.
-- **Nightly (nếu phù hợp):** kiểm tra rộng, fuzz/property testing hoặc công cụ tốn thời gian.
+- **Editor/pre-commit:** formatter and basic lint for fast feedback.
+- **Pull request CI:** formatter check, compilation warnings, unit tests, static analysis on affected modules.
+- **Main branch/release:** full module scan, integration tests, Javadoc, security/dependency audits, and packaging.
+- **Nightly (when appropriate):** broad scans, fuzz/property testing, or time-consuming analyzers.
 
-Không phải dự án nào cũng cần bốn pipeline. Đây là một gợi ý nhằm giảm thời gian phản hồi nhưng vẫn giữ kiểm soát ở bản build cuối.
+Not every project needs four pipelines. This is a suggestion to keep feedback loops short while preserving strict gates on final builds.
 
-## 22. Lộ trình xử lý nợ cảnh báo trên codebase lớn
+## 22. Roadmap for Tackling Warning Debt in Large Codebases
 
-Nếu repository hiện có hàng nghìn warning, có thể áp dụng từng giai đoạn:
+If a repository currently has thousands of warnings, adopt changes in phases:
 
-**Giai đoạn 1 — Lập danh sách**
+**Phase 1 — Inventory**
 
-- Bật `-Xlint:all` không `-Werror` trong một build có phiên bản JDK cố định.
-- Lưu warning theo **category, module, source owner**.
-- Phân biệt warning từ code sở hữu với generated code.
-- Xác nhận có bao nhiêu warning thực sự và nguyên nhân phổ biến.
+- Enable `-Xlint:all` without `-Werror` in a build with a fixed JDK version.
+- Record warnings by **category, module, and source owner**.
+- Separate warnings in owned code from generated code.
+- Identify true counts and common root causes.
 
-**Giai đoạn 2 — Ưu tiên**
+**Phase 2 — Prioritize**
 
-- Ưu tiên `unchecked`, `rawtypes` ở API boundary, `removal` và lỗi có ảnh hưởng runtime.
-- Ưu tiên code đang thay đổi trong pull request.
-- Tránh hàng loạt change thuần formatter khi cùng PR đang sửa bug phức tạp.
+- Prioritize `unchecked`, `rawtypes` at API boundaries, `removal`, and runtime-impacting issues.
+- Prioritize code being touched in pull requests.
+- Avoid mixing massive formatter-only changes into PRs fixing complex bugs.
 
-**Giai đoạn 3 — Quality gate**
+**Phase 3 — Quality Gate**
 
-- Chặn warning **mới** trong những nhóm đã sạch.
-- Dùng baseline tạm thời cho warning cũ nếu analyzer hỗ trợ.
-- Đặt thời hạn giảm baseline.
-- Không thêm suppression không có lý do chỉ để đạt “zero warnings”.
+- Block **new** warnings in categories already cleaned up.
+- Use temporary baselines for legacy warnings where supported by analyzers.
+- Set deadlines for burning down the baseline.
+- Forbid unjustified suppressions merely to hit "zero warnings."
 
-**Giai đoạn 4 — Nâng tiêu chuẩn**
+**Phase 4 — Raise the Bar**
 
-- Chuyển những nhóm đã xử lý xong sang `-Werror` hoặc kiểm tra tương ứng.
-- Bổ sung rule set có thể bảo trì.
-- Theo dõi xu hướng warning và false positives qua các phiên bản công cụ.
+- Promote cleaned-up categories to `-Werror` or equivalent checks.
+- Maintain a sustainable rule set.
+- Track warning trends and false positives across tool upgrades.
 
-Baseline là **công cụ chuyển đổi**, không phải kho lưu trữ vĩnh viễn cho mọi lỗi.
+A baseline is a **transition tool**, not a permanent storage bin for every defect.
 
-## 23. Những lỗi cấu hình phổ biến
+## 23. Common Configuration Mistakes
 
-| Sai lầm | Tại sao sai | Hướng sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng `-nowarn` để sửa cảnh báo | Chỉ che tín hiệu | Phân loại/sửa nguyên nhân |
-| Bật `-Werror` nhưng không bật lint categories cần thiết | Nhiều warning không được sinh ra | Thêm `-Xlint`/các keys phù hợp |
-| Sao chép `-Werror:key` sang JDK cũ không hỗ trợ | Build fail vì option không được nhận diện | Kiểm tra `javac --version` và tài liệu release |
-| Dùng `@SuppressWarnings("all")` cho module lớn | Che cả vấn đề mới | Suppression hẹp có lý do |
-| Coi `-Xlint:unchecked` sửa generics | Compiler chỉ cảnh báo | Sửa type declarations và validate boundary |
-| Bỏ qua `@Deprecated(forRemoval=true)` | Phụ thuộc API có thể biến mất trong release sau | Có kế hoạch thay API |
-| Dùng `-source/-target` mà quên kiểm soát API level | Có thể tham chiếu API JDK mới không phù hợp | Dùng `--release` |
-| Tin Gradle/Maven chạy trên JDK 27 thì mọi task dùng javac 27 | Toolchain/fork configuration có thể khác | Kiểm tra toolchain thực và build logs |
-| Formatter ở IDE khác formatter CI | Diff lặp lại | Pin engine/config, cung cấp check/apply giống nhau |
-| Dùng `spotlessApply` trong CI rồi không commit | CI test source khác source review | CI dùng check, developer dùng apply |
-| Coi Checkstyle là bug analyzer đầy đủ | Chủ yếu kiểm soát conventions | Kết hợp analyzer/tests thích hợp |
-| Coi SpotBugs hiểu mọi Java 27 class files | Version tool có thể chưa hỗ trợ | Kiểm tra phiên bản trước khi bật |
-| Cho rằng Error Prone tự hoạt động với mọi `javac` | Compiler integration nhạy với version | Kiểm tra compatibility và config |
-| Coi `javadoc` tự kiểm thử runtime behavior | Chỉ kiểm tra tài liệu API | Viết tests |
-| Để processor tự chạy từ classpath không kiểm soát | Khó tái lập và tăng rủi ro build | Khai báo processor path/selection tường minh |
-| Bỏ qua warning generated code bằng suppression cả project | Che lỗi trong code tự viết | Exclude đúng scope, sửa generator |
-| Chặn mọi warning trên legacy project ngay lập tức | Nhóm bị kẹt hoặc lách suppression | Baseline và gate theo giai đoạn |
-| Tin static analysis chứng minh không có race/security issues | Phân tích có giới hạn | Threat modeling, concurrency tests, security audits |
-| Không kiểm tra nguồn artifact/plugins | Build có thể nhận code khác dự kiến | Pin/verify dependencies và repositories |
+| Using `-nowarn` to fix warnings | Only hides signals | Triage/fix root causes |
+| Enabling `-Werror` without enabling needed lint categories | Many warnings are never emitted | Add `-Xlint`/appropriate keys |
+| Copying `-Werror:key` to an older JDK without support | Build fails on unrecognized option | Check `javac --version` and release docs |
+| Putting `@SuppressWarnings("all")` on large modules | Masks new bugs too | Narrow suppressions with justification |
+| Assuming `-Xlint:unchecked` fixes generics | Compiler only warns | Fix type declarations and validate boundaries |
+| Ignoring `@Deprecated(forRemoval=true)` | Dependent API may vanish in next release | Plan API replacement |
+| Using `-source/-target` without controlling API level | May reference inappropriate newer JDK APIs | Use `--release` |
+| Thinking Gradle/Maven on JDK 27 makes every task use javac 27 | Toolchain/fork configuration can differ | Check actual toolchains and build logs |
+| IDE formatter differs from CI formatter | Recurring diffs | Pin engine/config; share same check/apply |
+| Running `spotlessApply` in CI without committing | CI tests different source than reviewed | CI runs check; developers run apply |
+| Treating Checkstyle as a full bug analyzer | Primarily enforces style conventions | Pair with proper analyzers/tests |
+| Assuming SpotBugs understands all Java 27 class files | Tool version may lack support | Verify version before enabling |
+| Assuming Error Prone works automatically with any `javac` | Compiler integration is version-sensitive | Check compatibility and config |
+| Thinking `javadoc` tests runtime behavior | Only checks API documentation | Write tests |
+| Letting processors auto-run from uncontrolled classpaths | Hard to reproduce and raises build risk | Declare processor path/selection explicitly |
+| Ignoring generated-code warnings with project-wide suppression | Masks bugs in handwritten code | Exclude proper scope, fix generator |
+| Blocking every warning immediately on legacy projects | Teams stall or abuse suppressions | Use baselines and phased gates |
+| Believing static analysis proves zero races/security flaws | Analysis has inherent limits | Threat modeling, concurrency tests, security audits |
+| Not verifying artifact/plugin origins | Build may receive unexpected code | Pin/verify dependencies and repositories |
 
-## 24. Checklist review pull request
+## 24. Pull Request Review Checklist
 
-Trước khi merge một PR Java 27, hãy kiểm tra:
+Before merging a Java 27 PR, verify:
 
-1. **JDK/compiler version đúng chưa?** `javac --version` và build toolchain phải khớp.
-2. **Target release đúng chưa?** Dự án dùng Java 27 hay cần tương thích thấp hơn?
-3. **Có compiler errors không?** Bất kỳ lỗi nào đều phải được xử lý.
-4. **Cảnh báo mới thuộc lint category nào?** Đọc nguyên nhân trước khi suppress.
-5. **Có unchecked/raw types ở boundary không?** Kiểm tra generic contracts và dữ liệu runtime.
-6. **Có dùng deprecated/forRemoval API không?** Đã xem phương án thay thế chưa?
-7. **Có bất thường switch/finally/try-with-resources không?** Ưu tiên các warning có ảnh hưởng logic.
-8. **Mã đã qua formatter check chưa?** Không để CI tự sửa source rồi bỏ qua diff.
-9. **Analyzer nào đã chạy?** Phân biệt javac lint với PMD, Checkstyle, SpotBugs, Error Prone.
-10. **Phiên bản analyzer đã xác nhận hỗ trợ Java 27 chưa?** Kiểm tra parser/classfile support.
-11. **Findings nghiêm trọng đã được triage chưa?** Không chỉ xóa cảnh báo bằng comment.
-12. **Generated code có được phân loại đúng không?** Không sửa file sẽ bị generator ghi đè.
-13. **Annotation processing được khai báo tường minh chưa?** Biết processor nào chạy trong build.
-14. **Dependency/tool versions có được pin không?** Cần nhất quán local/CI.
-15. **Các test liên quan đã chạy chưa?** Static analysis không thay hành vi thực tế.
-16. **Javadoc API có được kiểm tra bằng DocLint không?** Đặc biệt với public library.
-17. **Có baseline warning không?** PR không được làm tăng nợ kỹ thuật vô hình.
-18. **Build cuối có tạo đúng artifact không?** Compilation pass riêng chưa đủ cho release.
+1. **Are JDK/compiler versions right?** `javac --version` and build toolchain must match.
+2. **Is the target release right?** Does the project target Java 27 or need lower compatibility?
+3. **Are there any compiler errors?** Every error must be resolved.
+4. **Which lint categories do new warnings belong to?** Understand the cause before suppressing.
+5. **Are there unchecked/raw types at boundaries?** Verify generic contracts and runtime data.
+6. **Are deprecated/forRemoval APIs used?** Has a replacement been evaluated?
+7. **Are there switch/finally/try-with-resources anomalies?** Prioritize logic-impacting warnings.
+8. **Has code passed the formatter check?** Do not let CI rewrite sources and bypass diff review.
+9. **Which analyzers ran?** Distinguish javac lint from PMD, Checkstyle, SpotBugs, Error Prone.
+10. **Are analyzer versions confirmed to support Java 27?** Check parser/class-file support.
+11. **Have critical findings been triaged?** Do not merely silence warnings with comments.
+12. **Is generated code properly classified?** Do not hand-edit files overwritten by generators.
+13. **Is annotation processing declared explicitly?** Know which processors run during the build.
+14. **Are dependency/tool versions pinned?** Consistency between local and CI is required.
+15. **Have relevant tests executed?** Static analysis does not substitute for actual behavior.
+16. **Is API Javadoc checked with DocLint?** Especially for public libraries.
+17. **Is there a warning baseline?** PRs must not silently accumulate technical debt.
+18. **Does the final build produce the right artifact?** Passing compilation alone is insufficient for release.
 
-**Kết luận:** Compiler warnings của Java 27 cho bạn biết **chỗ nào compiler thấy rủi ro**; `-Xlint` giúp mở rộng phạm vi; `-Werror` giúp biến những warning đã chọn thành **quality gate**. Formatter giữ **cách viết nhất quán**, còn static analyzers và kiểm thử bảo vệ thêm những mặt **ngữ nghĩa và hành vi**. Hệ thống có chất lượng tốt không cần chặn mọi cảnh báo từ ngày đầu, mà cần **policy rõ ràng, phiên bản công cụ ổn định và lộ trình giảm cảnh báo có kiểm chứng**.
+**Conclusion:** Java 27 compiler warnings tell you **where the compiler sees risk**; `-Xlint` widens coverage; `-Werror` turns chosen warnings into **quality gates**. Formatters preserve **consistent style**, while static analyzers and tests protect **semantics and behavior**. A high-quality system does not have to block every warning from day one; it needs **clear policies, stable tool versions, and a verifiable warning-reduction roadmap**.
 
-## 25. Tài liệu chính thức và công cụ tham khảo
+## 25. Official Documentation and Tool References
 
 ### 25.1. Java SE 27 / JDK 27
 
-- [The `javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--help-lint`, `-Xlint`, `-Werror`/`-Werror:key`, `--release`, `-Xdoclint`, annotation processing và compiler diagnostics.
-- [The `javadoc` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `-Xdoclint`, các nhóm kiểm tra tài liệu, phạm vi truy cập và xử lý tham chiếu.
-- [`java.lang.SuppressWarnings` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/SuppressWarnings.html): cách suppress compiler warnings theo phạm vi declaration.
-- [`java.lang.Deprecated` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html): `since` và `forRemoval`.
-- [Java Compiler API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/JavaCompiler.html): điều khiển compilation qua API khi xây công cụ tích hợp.
+- [The `javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--help-lint`, `-Xlint`, `-Werror`/`-Werror:key`, `--release`, `-Xdoclint`, annotation processing, and compiler diagnostics.
+- [The `javadoc` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `-Xdoclint`, doc-check categories, access scopes, and reference checking.
+- [`java.lang.SuppressWarnings` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/SuppressWarnings.html): suppressing compiler warnings scoped to declarations.
+- [`java.lang.Deprecated` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html): `since` and `forRemoval`.
+- [Java Compiler API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/JavaCompiler.html): driving compilation programmatically when building integrated tools.
 
-### 25.2. Build tools và static analysis
+### 25.2. Build Tools and Static Analysis
 
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): toolchains, `JavaCompile`, target release và cách cấu hình compiler flags.
-- [Gradle — CompileOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.CompileOptions.html): `compilerArgs`, encoding, release và warning-related options.
-- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): `release`, `compilerArgs` và cấu hình Java compilation.
-- [Maven Compiler Plugin — Pass Compiler Arguments](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/pass-compiler-arguments.html): hướng dẫn truyền lệnh `-Xlint` tới `javac`; lưu ý dòng tài liệu Maven 4/plugin 4.x có khác cấu hình Maven 3/plugin 3.x.
-- [Spotless](https://github.com/diffplug/spotless): formatter check/apply cho Gradle và Maven.
-- [Google Java Format](https://github.com/google/google-java-format): formatter source Java.
-- [Checkstyle](https://checkstyle.org/): quy ước mã và style checks.
-- [PMD](https://pmd.github.io/): static analysis dựa trên source.
-- [SpotBugs](https://spotbugs.github.io/): bug-pattern analysis trên bytecode.
-- [Error Prone](https://errorprone.info/): bug checks kết hợp với `javac`; kiểm tra compatibility khi nâng JDK.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): toolchains, `JavaCompile`, target release, and configuring compiler flags.
+- [Gradle — CompileOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.CompileOptions.html): `compilerArgs`, encoding, release, and warning-related options.
+- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): `release`, `compilerArgs`, and Java compilation setup.
+- [Maven Compiler Plugin — Pass Compiler Arguments](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/pass-compiler-arguments.html): passing `-Xlint` to `javac`; note that Maven 4/plugin 4.x documentation differs from Maven 3/plugin 3.x configuration.
+- [Spotless](https://github.com/diffplug/spotless): formatter check/apply for Gradle and Maven.
+- [Google Java Format](https://github.com/google/google-java-format): Java source formatter.
+- [Checkstyle](https://checkstyle.org/): coding conventions and style checks.
+- [PMD](https://pmd.github.io/): source-based static analysis.
+- [SpotBugs](https://spotbugs.github.io/): bytecode bug-pattern analysis.
+- [Error Prone](https://errorprone.info/): bug checks integrated into `javac`; check compatibility when upgrading JDKs.

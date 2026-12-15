@@ -1,54 +1,54 @@
-# Phân biệt độ dài bằng không với nội dung toàn khoảng trắng
+# Distinguishing Zero Length from Whitespace-Only Content
 
-Hai ô nhập liệu có thể cùng trông như chưa có nội dung nhưng chứa dữ liệu khác nhau: ô thứ nhất gửi `""`, ô thứ hai gửi `"   "`. Chuỗi đầu không có đơn vị dữ liệu nào; chuỗi sau có ba dấu cách.
+Two input fields may both look as if they have no content yet hold different data: the first sends `""`, while the second sends `"   "`. The first string contains no data units at all; the second contains three space characters.
 
-Phân biệt này quyết định cách kiểm tra trường bắt buộc, xử lý tìm kiếm và lưu dữ liệu. Hãy chọn phép kiểm tra theo yêu cầu cụ thể thay vì coi “không nhìn thấy chữ” là một trạng thái duy nhất.
+This distinction determines how required fields are validated, how searches are processed, and how data is stored. Choose the check based on the specific requirement rather than treating "no visible text" as a single state.
 
-## 1. Rỗng, toàn khoảng trắng và null
+## 1. Empty, Whitespace-Only, and null
 
-| Giá trị | Có đối tượng String? | Độ dài | Cách hiểu |
+| Value | Has a String Object? | Length | Interpretation |
 | --- | --- | --- | --- |
-| `null` | Không có đối tượng được tham chiếu | Không gọi được `length()` | Thiếu giá trị tham chiếu |
-| `""` | Có | `0` | Chuỗi rỗng |
-| `" "` | Có | `1` | Một dấu cách |
-| `"\t\n"` | Có | `2` | Tab và xuống dòng |
-| `" a "` | Có | `3` | Có chữ cùng dấu cách ở hai đầu |
+| `null` | No referenced object | Cannot call `length()` | Missing reference value |
+| `""` | Yes | `0` | Empty string |
+| `" "` | Yes | `1` | One space character |
+| `"\t\n"` | Yes | `2` | Tab and newline |
+| `" a "` | Yes | `3` | Contains a letter with spaces on both ends |
 
-Với một `String` khác `null`:
+For a non-`null` `String`:
 
 ```java
 value.isEmpty()
 ```
 
-trả `true` đúng khi `value.length() == 0`. `String.isEmpty()` có từ Java 6 và vẫn có ý nghĩa này trong JDK hiện hành.
+returns `true` strictly when `value.length() == 0`. `String.isEmpty()` has existed since Java 6 and retains this meaning in the current JDK.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 value.isBlank()
 ```
 
-trả `true` khi chuỗi rỗng hoặc mọi điểm mã trong chuỗi đều là khoảng trắng theo `Character.isWhitespace`. `isBlank()` có từ Java 11; bài dùng JDK hiện đại để thực hành, không gán phương thức này thành API Java 6.
+returns `true` when the string is empty or every code point in the string is whitespace according to `Character.isWhitespace`. `isBlank()` has existed since Java 11; this lesson uses a modern JDK for practice and does not claim this method is a Java 6 API.
 
-Xem [String.isEmpty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isEmpty()) và [String.isBlank](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isBlank()).
+See [String.isEmpty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isEmpty()) and [String.isBlank](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isBlank()).
 
-### Quan hệ giữa hai phép kiểm tra
+### Relationship Between the Two Checks
 
-Với đầu vào khác `null`:
+For non-`null` input:
 
 ```text
 isEmpty() == true  => isBlank() == true
 
-isBlank() == true  không bảo đảm isEmpty() == true
+isBlank() == true  does not guarantee isEmpty() == true
 ```
 
-`""` là trường hợp đầu; `" "` là phản ví dụ cho chiều ngược lại.
+`""` illustrates the first case; `" "` is a counterexample for the converse.
 
-`length()` của Java đếm đơn vị mã UTF-16. Nó không phải số byte của chuỗi khi mã hóa UTF-8 và không luôn là số ký tự người dùng cảm nhận. Với câu hỏi “có bằng không không?”, điều quan trọng là chuỗi có chứa đơn vị mã nào hay chưa.
+Java's `length()` counts UTF-16 code units. It is not the number of bytes when encoded as UTF-8 and is not always the number of user-perceived characters. For the question "is it zero?", what matters is whether the string contains any code units at all.
 
-## 2. Vì sao cần phân biệt khi kiểm tra dữ liệu?
+## 2. Why Distinguish Them When Validating Data?
 
-Giả sử một trường tên hiển thị bắt buộc phải chứa nội dung:
+Suppose a required display name field must contain content:
 
 ```java
 if (name.isEmpty()) {
@@ -56,9 +56,9 @@ if (name.isEmpty()) {
 }
 ```
 
-Đoạn này chỉ từ chối chuỗi có độ dài `0`. Đầu vào `"   "` vẫn qua được.
+This snippet only rejects a string of length `0`. The input `"   "` still passes through.
 
-Nếu quy tắc là “từ chối rỗng và toàn khoảng trắng theo Java”, phép kiểm tra phù hợp hơn là:
+If the rule is "reject empty and Java whitespace-only strings", a more appropriate check is:
 
 ```java
 if (name == null || name.isBlank()) {
@@ -66,32 +66,32 @@ if (name == null || name.isBlank()) {
 }
 ```
 
-Các đoạn trên minh họa phần kiểm tra khi đã có biến `name`; chương trình hoàn chỉnh nằm bên dưới.
+These snippets illustrate the validation logic when a `name` variable already exists; the complete program is below.
 
-Đừng tự động gộp `null` và rỗng nếu hợp đồng dữ liệu cần phân biệt chúng. Chẳng hạn, trong một yêu cầu cập nhật, “không gửi trường” có thể có nghĩa giữ giá trị cũ, còn gửi chuỗi rỗng có thể có nghĩa xóa nội dung. Cần quyết định quy tắc trước khi viết hàm tiện ích.
+Do not automatically merge `null` and empty if the data contract needs to distinguish them. For instance, in an update request, "omitting the field" may mean keeping the old value, whereas sending an empty string may mean clearing the content. Decide the rule before writing utility methods.
 
-## 3. “Khoảng trắng” là một tập ký tự có định nghĩa
+## 3. "Whitespace" Is a Defined Set of Characters
 
-Không phải mọi ký tự nhìn giống khoảng trống đều được Java phân loại giống nhau.
+Not every character that looks like blank space is classified the same way by Java.
 
-| Mẫu | Ý nghĩa |
+| Sample | Meaning |
 | --- | --- |
 | `" "` | SPACE, U+0020 |
 | `"\t"` | Tab, U+0009 |
-| `"\n"` | Xuống dòng, U+000A |
+| `"\n"` | Newline, U+000A |
 | `"\u2003"` | EM SPACE |
-| `"\u00A0"` | NO-BREAK SPACE, thường gọi là NBSP |
+| `"\u00A0"` | NO-BREAK SPACE, commonly called NBSP |
 | `"\u200B"` | ZERO WIDTH SPACE |
 
-`isBlank()` dùng quy tắc `Character.isWhitespace`. Quy tắc này nhận EM SPACE nhưng loại trừ các dấu cách không ngắt như NBSP. ZERO WIDTH SPACE cũng không được nhận là khoảng trắng theo quy tắc đó.
+`isBlank()` uses the `Character.isWhitespace` rule. This rule accepts EM SPACE but excludes non-breaking spaces such as NBSP. ZERO WIDTH SPACE is also not recognized as whitespace under that rule.
 
-Vì vậy, một chuỗi chỉ chứa NBSP hoặc ZERO WIDTH SPACE vẫn có thể trông trống nhưng `isBlank()` trả `false`. Đây là lý do cần xem điểm mã khi chẩn đoán dữ liệu sao chép từ tài liệu hoặc giao diện.
+Consequently, a string containing only NBSP or ZERO WIDTH SPACE can still look blank while `isBlank()` returns `false`. That is why inspecting code points is necessary when diagnosing data copied from documents or UIs.
 
-Xem [Character.isWhitespace(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isWhitespace(int)).
+See [Character.isWhitespace(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isWhitespace(int)).
 
-## 4. Chương trình hoàn chỉnh: quan sát mọi trường hợp
+## 4. Complete Program: Observing Every Case
 
-Tạo tệp `EmptyVsBlank.java`:
+Create the file `EmptyVsBlank.java`:
 
 ```java
 public class EmptyVsBlank {
@@ -129,11 +129,11 @@ public class EmptyVsBlank {
 }
 ```
 
-Chương trình dùng nhãn thay vì in trực tiếp các ký tự không nhìn thấy, nhờ vậy đầu ra không bị tab/xuống dòng làm khó đọc.
+The program uses labels instead of printing invisible characters directly, so the output is not made hard to read by tabs/newlines.
 
-### Biên dịch và chạy
+### Compile and Run
 
-Lưu tệp UTF-8 không BOM. Mở terminal tại thư mục chứa tệp, dùng JDK 17 trở lên có `javac` và `java` trong `PATH`:
+Save the file as UTF-8 without BOM. Open a terminal in the directory containing the file, using JDK 17 or later with `javac` and `java` in `PATH`:
 
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -141,7 +141,7 @@ javac --release 17 -d out EmptyVsBlank.java
 java -cp out EmptyVsBlank
 ```
 
-Stdout đã kiểm chứng trên Microsoft OpenJDK 21.0.9:
+Verified stdout on Microsoft OpenJDK 21.0.9:
 
 ```text
 empty: length=0, empty=true, blank=true, trim-empty=true, strip-empty=true
@@ -157,104 +157,104 @@ broad-space(nbsp)=true
 broad-space(zero-width)=false
 ```
 
-Dòng `empty` cho thấy chuỗi rỗng cũng được coi là blank. Dòng `space` cho thấy một chuỗi không rỗng vẫn có thể blank. Các dòng Unicode cho thấy không thể thay quy tắc API bằng trực giác nhìn trên màn hình.
+The `empty` line shows that an empty string is also considered blank. The `space` line shows that a non-empty string can still be blank. The Unicode lines show that API rules cannot be replaced by visual intuition on screen.
 
-## 5. trim, strip và phép kiểm tra blank
+## 5. trim, strip, and the Blank Check
 
-`trim()` và `strip()` là thao tác tạo kết quả chuỗi đã bỏ ký tự ở hai đầu. `isBlank()` là câu hỏi đúng/sai về nội dung chuỗi.
+`trim()` and `strip()` are operations that produce a resulting string with characters removed from both ends. `isBlank()` is a true/false question about string content.
 
-| Thao tác | Tiêu chí |
+| Operation | Criterion |
 | --- | --- |
-| `trim()` | Bỏ ở hai đầu các ký tự có giá trị không lớn hơn U+0020 |
-| `strip()` | Bỏ khoảng trắng hai đầu theo `Character.isWhitespace` |
-| `isBlank()` | Kiểm tra toàn bộ chuỗi có rỗng hoặc toàn khoảng trắng theo cùng quy tắc Java không |
+| `trim()` | Removes characters at both ends with values not greater than U+0020 |
+| `strip()` | Removes leading and trailing whitespace according to `Character.isWhitespace` |
+| `isBlank()` | Checks whether the entire string is empty or all whitespace under the same Java rule |
 
-`strip()` cũng có từ Java 11. `trim()` vẫn có hợp đồng riêng còn dùng được; chỉ không nên coi nó là phép loại bỏ mọi khoảng trắng Unicode.
+`strip()` has also existed since Java 11. `trim()` still has its own usable contract; just do not treat it as removing every Unicode whitespace character.
 
-Trong ví dụ, EM SPACE có giá trị lớn hơn U+0020 nên `trim().isEmpty()` trả `false`, nhưng `strip().isEmpty()` trả `true`.
+In the example, EM SPACE has a value greater than U+0020, so `trim().isEmpty()` returns `false`, whereas `strip().isEmpty()` returns `true`.
 
-NBSP không được `strip()` loại bỏ theo quy tắc này. Đổi `trim` thành `strip` không đồng nghĩa đã xử lý mọi ký tự trông như khoảng trống. Xem [trim](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#trim()) và [strip](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#strip()).
+NBSP is not removed by `strip()` under this rule. Changing `trim` to `strip` does not mean every character that looks like whitespace is handled. See [trim](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#trim()) and [strip](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#strip()).
 
-### Kiểm tra không phải sửa dữ liệu
+### Checking Is Not Modifying Data
 
-Nếu chỉ cần biết có nội dung theo quy tắc Java không, viết `isBlank()` thể hiện trực tiếp mục đích. Nếu cần lưu tên đã bỏ khoảng trắng ngoài cùng, mới quyết định có dùng kết quả `strip()` hay không.
+If you only need to know whether there is content under the Java rule, writing `isBlank()` expresses that intent directly. Only if you need to store a name with outer whitespace removed should you decide whether to use the result of `strip()`.
 
-`String` là bất biến. Gọi:
+`String` is immutable. Calling:
 
 ```java
 name.strip();
 ```
 
-không tự gán lại biến `name`. Muốn dùng kết quả, cần giữ nó:
+does not reassign the `name` variable. To use the result, you must keep it:
 
 ```java
 String cleaned = name.strip();
 ```
 
-Thao tác bỏ khoảng trắng phải là một quyết định của hợp đồng trường dữ liệu. Với văn bản cần giữ nguyên nội dung, tùy ý biến đổi có thể làm mất thông tin có ý nghĩa.
+Stripping whitespace must be a decision of the field's data contract. For text whose exact content must be preserved, arbitrary transformations can lose meaningful information.
 
-## 6. Xử lý null một cách có chủ đích
+## 6. Handling null Deliberately
 
-Hàm trong chương trình:
+The method in the program:
 
 ```java
 return value == null || value.isBlank();
 ```
 
-dùng phép OR rút gọn. Khi `value == null` đã đúng, Java không gọi `isBlank()`, nên tránh dereference `null`.
+uses short-circuit OR. When `value == null` is already true, Java does not call `isBlank()`, thus avoiding dereferencing `null`.
 
-Thứ tự ngược lại:
+The reverse order:
 
 ```java
 return value.isBlank() || value == null;
 ```
 
-không bảo vệ được trường hợp `null`: lời gọi đầu tiên đã gây `NullPointerException`.
+fails to guard against `null`: the very first call triggers `NullPointerException`.
 
-Tên `isNullOrBlank` làm rõ rằng hàm **cố ý** gộp hai trạng thái. Nó không thay đổi ý nghĩa của `String.isBlank()`; bản thân phương thức của `String` chỉ gọi được trên một đối tượng tồn tại.
+The name `isNullOrBlank` makes clear that the method **intentionally** combines two states. It does not change the meaning of `String.isBlank()`; `String`'s own method can only be invoked on an existing object.
 
-Nếu yêu cầu là “phải có giá trị và có ít nhất một điểm mã không phải khoảng trắng Java”, có thể viết:
+If the requirement is "must have a value and at least one non-Java-whitespace code point", you can write:
 
 ```java
 boolean hasText = value != null && !value.isBlank();
 ```
 
-Đây là điều kiện theo quy tắc blank của Java, không phải chứng nhận văn bản hợp lệ cho mọi nghiệp vụ.
+This is a condition based on Java's blank rule, not a certification that the text is valid for every business rule.
 
-## 7. Khi nghiệp vụ muốn coi NBSP là khoảng trắng
+## 7. When Business Logic Wants to Treat NBSP as Whitespace
 
-Hàm `onlyBusinessSpaces` trong chương trình mở rộng tập được chấp nhận:
+The `onlyBusinessSpaces` method in the program expands the accepted set:
 
 ```java
 Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint)
 ```
 
-`isSpaceChar` dựa trên các nhóm dấu phân cách Unicode, nên bổ sung NBSP vào các trường hợp của phép kiểm tra này. Xem [Character.isSpaceChar(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isSpaceChar(int)).
+`isSpaceChar` is based on Unicode separator categories, so it adds NBSP to the cases handled by this check. See [Character.isSpaceChar(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isSpaceChar(int)).
 
-Hàm duyệt bằng `codePoints()` để làm việc theo điểm mã. `allMatch` trả `true` với chuỗi rỗng: không có phần tử nào vi phạm điều kiện. Hàm không nhận `null`; bên gọi cần xử lý `null` riêng nếu hợp đồng cho phép.
+The method iterates via `codePoints()` to operate by code point. `allMatch` returns `true` for an empty string: no element violates the condition. The method does not accept `null`; the caller must handle `null` separately if the contract allows it.
 
-Quan trọng hơn, đây là **quy tắc tự chọn của ví dụ**, không phải định nghĩa thay thế của `String.isBlank()`. ZERO WIDTH SPACE vẫn trả `false`, như stdout đã chỉ ra.
+More importantly, this is an **example-specific custom rule**, not a replacement definition for `String.isBlank()`. ZERO WIDTH SPACE still returns `false`, as stdout demonstrated.
 
-Nếu nghiệp vụ cần xử lý một số ký tự định dạng không nhìn thấy, hãy nêu chính xác tập ký tự và lý do. Không xóa mọi ký tự “khó nhìn thấy” một cách tự động: ký tự định dạng có thể tham gia biểu diễn văn bản có ý nghĩa. Phân loại blank và xác thực dữ liệu là hai bước liên quan nhưng không đồng nhất.
+If business logic needs to handle certain invisible formatting characters, specify the exact character set and reason. Do not automatically strip every "hard-to-see" character: formatting characters may participate in representing meaningful text. Blank classification and data validation are two related steps, not identical ones.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-| Cách viết hoặc suy luận | Vấn đề |
+| Idiom or Reasoning | Problem |
 | --- | --- |
-| `value == ""` để kiểm tra rỗng | So sánh tham chiếu, không trực tiếp kiểm tra độ dài |
-| `isEmpty()` để từ chối tên toàn dấu cách | Không khớp yêu cầu về nội dung |
-| Gọi `isBlank()` rồi mới kiểm tra `null` | Thứ tự bảo vệ sai |
-| Coi `trim().isEmpty()` và `isBlank()` giống nhau với mọi Unicode | Khác tập ký tự |
-| Thấy NBSP không blank nên kết luận API lỗi | Định nghĩa khoảng trắng của API không phải “trông như dấu cách” |
-| Coi `!isBlank()` là tên hợp lệ hoàn chỉnh | Còn quy tắc nghiệp vụ khác, bao gồm tập ký tự và độ dài |
-| Gọi `strip()` nhưng không dùng kết quả | Chuỗi gốc và biến tham chiếu không tự thay đổi |
+| `value == ""` to check for empty | Compares references, does not directly check length |
+| `isEmpty()` to reject an all-spaces name | Does not match the content requirement |
+| Calling `isBlank()` before checking `null` | Wrong guard order |
+| Treating `trim().isEmpty()` and `isBlank()` as identical for all Unicode | Different character sets |
+| Concluding the API is buggy because NBSP is not blank | The API's whitespace definition is not "looks like a space" |
+| Treating `!isBlank()` as a complete valid name | Other business rules apply, including character set and length |
+| Calling `strip()` without using its return value | The original string and reference variable do not mutate |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao `"   ".isEmpty()` là `false` nhưng `"   ".isBlank()` là `true`?
-2. Vì sao chuỗi `" a "` không blank dù có dấu cách?
-3. Dòng nào trong stdout chứng minh `trim` và `strip` không xử lý cùng một tập?
-4. Vì sao NBSP được hàm nghiệp vụ nhận nhưng `isBlank()` không nhận?
-5. Nếu trường cập nhật cần phân biệt `null` với `""`, có nên dùng một hàm gộp cả hai ngay từ đầu không?
+1. Why is `"   ".isEmpty()` `false` while `"   ".isBlank()` is `true`?
+2. Why is `" a "` not blank even though it contains spaces?
+3. Which line in stdout proves that `trim` and `strip` do not handle the same character set?
+4. Why does the business helper accept NBSP while `isBlank()` does not?
+5. If an update field must distinguish `null` from `""`, should you use a function that merges both right at the start?
 
-Chọn phép kiểm tra theo câu hỏi: **độ dài có bằng không**, **mọi điểm mã có thuộc tập khoảng trắng đã chọn**, hay **giá trị có đáp ứng quy tắc nghiệp vụ**. Ba câu hỏi gần nhau nhưng cần câu trả lời rõ ràng riêng.
+Choose the check according to the question: **is length zero**, **do all code points belong to the chosen whitespace set**, or **does the value satisfy business rules**. These three questions are closely related, yet each needs its own clear answer.

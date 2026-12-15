@@ -1,66 +1,66 @@
-# Xử lý status nghiệp vụ thay vì chỉ dựa vào lỗi I/O (Java 11)
+# Handling Business Status Instead of Relying Only on I/O Errors (Java 11)
 
-Khi dùng `java.net.http.HttpClient` của **Java 11**, một lời gọi HTTP có thể **được gửi và nhận thành công ở tầng mạng** nhưng server trả `404`, `409`, `429` hoặc `503`. Tương tự, server có thể trả **`200 OK`** trong khi body ghi rằng giao dịch bị từ chối, đơn hàng chưa được phê duyệt hoặc một công việc chỉ đang chờ xử lý. Bắt riêng `IOException` **không đủ** để quyết định nghiệp vụ thành công hay thất bại.
+When using `java.net.http.HttpClient` in **Java 11**, an HTTP call can **be sent and received successfully at the network layer**, yet the server returns `404`, `409`, `429`, or `503`. Similarly, a server can return **`200 OK`** while the body states that the transaction was declined, the order has not been approved, or a job is only queued for processing. Catching `IOException` alone **is not enough** to decide whether a business operation succeeded or failed.
 
-Nguyên tắc của bài:
+Guiding principle of this lesson:
 
-> **Lỗi I/O**, **HTTP status** và **trạng thái nghiệp vụ trong response body** là ba tín hiệu khác nhau. Đọc, kiểm tra và ánh xạ mỗi tín hiệu theo hợp đồng API trước khi trả kết quả cho ứng dụng.
+> **I/O errors**, **HTTP status**, and **business status inside the response body** are three distinct signals. Read, inspect, and map each signal according to the API contract before returning a result to the application.
 
-Chủ đề nằm trong nhóm **HTTP Response** của Java 11. Các API được dùng trong bài vẫn có giá trị với JDK được bảo trì hiện nay. Có thể sử dụng JDK LTS còn được cập nhật và biên dịch bằng `javac --release 11` khi compiler còn hỗ trợ mức Java 11. Bài không dựa vào cơ chế lỗi thời hoặc những cú pháp Java mới hơn Java 11.
+This topic belongs to the **HTTP Response** group of Java 11. The APIs used in this lesson remain valid in currently maintained JDKs. You can use a supported LTS JDK and compile with `javac --release 11` as long as the compiler still supports targeting Java 11. The lesson does not rely on deprecated mechanisms or Java syntax newer than Java 11.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi kết nối/đọc phản hồi với một phản hồi HTTP có mã status cụ thể.
-2. Dùng `HttpResponse.statusCode()` để kiểm tra hợp đồng endpoint, không đoán từ `try/catch`.
-3. Hiểu vì sao `BodyHandlers.ofString()` **không tự diễn giải** `4xx/5xx`.
-4. Phân biệt ba trạng thái: **HTTP thành công**, **nghiệp vụ hoàn tất** và **tác vụ chỉ được tiếp nhận để xử lý tiếp**.
-5. Xây API gateway ánh xạ status HTTP và payload thành kiểu kết quả nghiệp vụ rõ ràng.
-6. Phân loại `IOException`, `InterruptedException`, lỗi HTTP, lỗi schema và trạng thái nghiệp vụ bị từ chối.
-7. Viết test các tình huống `200`, `202`, `404`, `409`, `503` và lỗi mạng mà không kết nối Internet.
-8. Đặt retry, timeout, logging và giới hạn response body đúng tầng, không che lỗi nghiêm trọng bằng giá trị mặc định.
+1. Distinguish connection/response-reading errors from an HTTP response carrying a specific status code.
+2. Use `HttpResponse.statusCode()` to check the endpoint contract, rather than guessing from `try/catch`.
+3. Understand why `BodyHandlers.ofString()` **does not automatically interpret** `4xx/5xx`.
+4. Distinguish three states: **HTTP success**, **business completion**, and **task only accepted for further processing**.
+5. Build an API gateway that maps HTTP status and payload into an explicit business result type.
+6. Classify `IOException`, `InterruptedException`, HTTP errors, schema errors, and rejected business states.
+7. Write tests for `200`, `202`, `404`, `409`, `503`, and network error scenarios without connecting to the Internet.
+8. Place retries, timeouts, logging, and response body limits at the right layer without masking serious errors behind default values.
 
-## 2. Ba lớp kết quả của một lần gọi API
+## 2. Three result layers of an API call
 
-Giả sử ứng dụng hỏi trạng thái đơn hàng từ một API đối tác.
+Suppose an application queries order status from a partner API.
 
-| Tầng | Điều được trả lời | Ví dụ | Ý nghĩa với ứng dụng |
+| Layer | Question answered | Example | Meaning to the application |
 | --- | --- | --- | --- |
-| **Transport/I/O** | Có gửi request và nhận response về hay không? | `IOException` do kết nối thất bại | Chưa đủ dữ liệu khẳng định trạng thái nghiệp vụ |
-| **HTTP protocol/status** | Server nói gì về request theo HTTP? | `200 OK`, `404 Not Found`, `503 Service Unavailable` | Cần diễn giải theo endpoint |
-| **Business outcome** | Đơn hàng đã được duyệt, từ chối hay đang chờ? | `APPROVED`, `DECLINED`, `PENDING` trong payload thành công | Kết quả thực sự mà use case cần |
+| **Transport/I/O** | Was the request sent and a response received? | `IOException` due to connection failure | Not enough information to assert business state |
+| **HTTP protocol/status** | What does the server say about the request in HTTP terms? | `200 OK`, `404 Not Found`, `503 Service Unavailable` | Must be interpreted per endpoint |
+| **Business outcome** | Was the order approved, declined, or still pending? | `APPROVED`, `DECLINED`, `PENDING` in a successful payload | The actual outcome the use case needs |
 
-Ví dụ các tình huống riêng biệt:
+Examples of distinct scenarios:
 
 ```text
-Tình huống A: Kết nối bị lỗi
+Scenario A: Connection fails
     -> IOException
-    -> Không có HttpResponse để đọc statusCode()
+    -> No HttpResponse available to read statusCode()
 
-Tình huống B: Có HTTP response 503
-    -> Không nhất thiết có IOException
+Scenario B: HTTP 503 response received
+    -> Not necessarily an IOException
     -> response.statusCode() == 503
-    -> Gateway phân loại "dịch vụ đối tác chưa sẵn sàng"
+    -> Gateway classifies as "partner service unavailable"
 
-Tình huống C: HTTP 200, body "DECLINED|insufficient_stock"
-    -> HTTP request đã xử lý và phản hồi hợp lệ
-    -> Business outcome: đơn hàng bị từ chối
+Scenario C: HTTP 200, body "DECLINED|insufficient_stock"
+    -> HTTP request processed and valid response returned
+    -> Business outcome: order declined
 
-Tình huống D: HTTP 202 Accepted
-    -> Server đã tiếp nhận request
-    -> Chưa đồng nghĩa công việc đã hoàn tất
+Scenario D: HTTP 202 Accepted
+    -> Server accepted the request
+    -> Does not mean the work is already finished
 ```
 
-**Hai chữ “success” không phải một:** thành công khi **trao đổi HTTP** không kéo theo thành công của **use case**. Đây là một trong những lỗi logic hay gặp nhất ở các client tích hợp payment, order, booking và workflow.
+**Two uses of "success" are not the same:** success in the **HTTP exchange** does not imply success of the **use case**. This is one of the most common logic bugs in clients integrating payment, order, booking, and workflow APIs.
 
-### Không suy luận nghiệp vụ từ status nếu chưa xem hợp đồng
+### Do not infer business outcomes from status without checking the contract
 
-Một API có thể mã hóa từ chối nghiệp vụ là `409 Conflict` hoặc `422 Unprocessable Content`, trong khi API khác dùng `200` với field `success=false` hoặc `status="REJECTED"`. Không có quy tắc chung bắt mọi đối tác dùng cùng một cách. Gateway phải biết **hợp đồng endpoint** và ánh xạ rõ ràng.
+One API may encode business rejection as `409 Conflict` or `422 Unprocessable Content`, while another uses `200` with field `success=false` or `status="REJECTED"`. There is no universal rule forcing every partner to use the same convention. The gateway must know the **endpoint contract** and map it explicitly.
 
-## 3. Java 11 `HttpClient` thực sự trả gì?
+## 3. What does Java 11 `HttpClient` actually return?
 
-Phần lõi của giao tiếp đồng bộ:
+Core synchronous exchange:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -72,18 +72,18 @@ int httpStatus = response.statusCode();
 String responseBody = response.body();
 ```
 
-Đây là **đoạn mã bên trong một phương thức** đã có `HttpClient client`, `HttpRequest request`, imports `HttpResponse` và `StandardCharsets`, đồng thời xử lý `IOException`/`InterruptedException`. Nó không phải chương trình độc lập.
+This is a **code snippet inside a method** that already has `HttpClient client`, `HttpRequest request`, `HttpResponse` and `StandardCharsets` imports, and handles `IOException`/`InterruptedException`. It is not a standalone program.
 
-Trong Java 11:
+In Java 11:
 
-- `HttpClient.send(request, bodyHandler)` có thể **ném `IOException`** nếu có lỗi gửi/nhận I/O.
-- `send` cũng có thể **ném `InterruptedException`** khi thread bị ngắt trong lúc chờ.
-- Nếu server gửi response `404`/`409`/`503` và quá trình HTTP hoàn tất bình thường, lời gọi **có thể trả `HttpResponse`**; đó không tự động là `IOException`.
-- `HttpResponse.statusCode()` trả về mã HTTP dưới dạng `int`.
-- `HttpResponse.body()` trả kiểu `T` tùy `BodyHandler<T>`, ví dụ `String`, `byte[]`, `InputStream` hoặc `Void`.
-- Các `BodyHandlers` chuẩn **không kiểm tra HTTP status để từ chối body**. Chẳng hạn `BodyHandlers.ofString(UTF_8)` sẽ nhận nội dung như một `String` kể cả khi server trả `400` hoặc `500`.
+- `HttpClient.send(request, bodyHandler)` can **throw `IOException`** if there is a send/receive I/O error.
+- `send` can also **throw `InterruptedException`** when the thread is interrupted while waiting.
+- If the server sends a `404`/`409`/`503` response and the HTTP exchange completes normally, the call **can return an `HttpResponse`**; that is not automatically an `IOException`.
+- `HttpResponse.statusCode()` returns the HTTP code as an `int`.
+- `HttpResponse.body()` returns type `T` depending on `BodyHandler<T>`, such as `String`, `byte[]`, `InputStream`, or `Void`.
+- Standard `BodyHandlers` **do not inspect the HTTP status to reject a body**. For example, `BodyHandlers.ofString(UTF_8)` will read the content as a `String` even when the server returns `400` or `500`.
 
-Vì vậy, cấu trúc:
+Therefore, the structure:
 
 ```java
 try {
@@ -92,55 +92,55 @@ try {
                     HttpResponse.BodyHandlers.ofString(
                             StandardCharsets.UTF_8));
 
-    // CHƯA thể kết luận thành công nghiệp vụ ở đây.
+    // CANNOT conclude business success yet here.
 } catch (IOException ex) {
-    // Đây là lỗi I/O, không phải nơi xử lý mọi HTTP 4xx/5xx.
+    // This is an I/O error, not the place to handle all HTTP 4xx/5xx.
 }
 ```
 
-chỉ minh họa **bước transport**. Phải kiểm tra response sau khi nhận. Đoạn mã này cũng cần `InterruptedException` được xử lý hoặc khai báo; nó **không phải chương trình độc lập**.
+only illustrates the **transport step**. You must inspect the response after receiving it. This snippet also requires `InterruptedException` to be handled or declared; it is **not a standalone program**.
 
-### HTTP 200 chưa chắc payload hợp lệ
+### HTTP 200 does not guarantee a valid payload
 
-Ngay cả khi response trả `200`, body có thể rỗng, sai JSON, thiếu field bắt buộc, sai kiểu, chứa mã nghiệp vụ không nhận diện hoặc không khớp ID đã yêu cầu. Đây là **lỗi hợp đồng/dữ liệu**, không nên gộp nhầm với sự kiện server không tìm thấy resource hoặc với lỗi mạng.
+Even when a response returns `200`, the body may be empty, invalid JSON, missing required fields, wrong types, contain an unrecognized business code, or mismatch the requested ID. These are **contract/data errors**, which should not be conflated with the server not finding a resource or with network errors.
 
-## 4. Chính sách diễn giải HTTP status
+## 4. Policy for interpreting HTTP status
 
-Mỗi API gateway nên định nghĩa **bảng quyết định theo endpoint** thay vì dùng chung một quy tắc cứng cho toàn bộ HTTP Client.
+Each API gateway should define an **endpoint-specific decision table** rather than applying a single rigid rule across the entire HTTP Client.
 
-| Status / sự kiện | HTTP nói gì? | Hướng xử lý có thể phù hợp |
+| Status / event | What does HTTP say? | Potentially appropriate handling |
 | --- | --- | --- |
-| `200 OK` | HTTP request thành công và có thể có representation | Decode, validate payload; **kiểm tra business status** |
-| `201 Created` | Tài nguyên đã được tạo | Đọc `Location`, ID hoặc body theo hợp đồng; không ép mọi response thành `200` |
-| `202 Accepted` | Yêu cầu đã được tiếp nhận, xử lý có thể chưa xong | Trả **PENDING/ACCEPTED**, hoặc theo dõi trạng thái bằng job ID |
-| `204 No Content` | Thành công, response không có content | Đừng parse JSON rỗng; map sang kết quả theo hợp đồng |
-| `304 Not Modified` | Kết quả điều kiện/cache | Cần logic caching; không coi như một entity mới |
-| `400 Bad Request` | Request sai cú pháp/giá trị theo API | Lỗi validation/integration |
-| `401 Unauthorized` | Cần xác thực hợp lệ | Lỗi authorization/authentication; tránh lộ token |
-| `403 Forbidden` | Không được phép thực hiện | Báo lỗi quyền; không retry mù |
-| `404 Not Found` | Tài nguyên không được tìm thấy | Có thể trả `NOT_FOUND` nếu endpoint quy định; nơi khác có thể là lỗi |
-| `409 Conflict` | Xung đột với trạng thái server | Có thể chuyển thành trạng thái nghiệp vụ `CONFLICT` nếu contract quy định |
-| `422 Unprocessable Content` | Server hiểu request nhưng không xử lý được theo ngữ nghĩa | Có thể chứa lỗi validation nghiệp vụ theo schema |
-| `429 Too Many Requests` | Vượt giới hạn tốc độ | Áp quota, `Retry-After` và backoff có ngân sách |
-| `500/502/503/504` | Lỗi phía server/gateway | Báo remote-service failure; retry chọn lọc khi an toàn |
-| `IOException` | Lỗi I/O hoặc kết nối, có thể chưa nhận response | Phân loại **TRANSPORT_FAILURE**, không tự bịa HTTP status |
-| `InterruptedException` | Thread chờ bị ngắt | Bảo toàn interrupt flag và chuyển cho caller xử lý |
-| Body sai định dạng trong `200` | HTTP thành công nhưng dữ liệu sai hợp đồng | Báo **BAD_PAYLOAD/CONTRACT_FAILURE**, không trả kết quả giả |
+| `200 OK` | HTTP request succeeded and may have a representation | Decode, validate payload; **check business status** |
+| `201 Created` | Resource was created | Read `Location`, ID, or body per contract; do not force every response into `200` |
+| `202 Accepted` | Request accepted; processing may not be finished | Return **PENDING/ACCEPTED**, or poll status using a job ID |
+| `204 No Content` | Success, response has no content | Do not parse empty JSON; map to result per contract |
+| `304 Not Modified` | Conditional/cache result | Requires caching logic; do not treat as a fresh entity |
+| `400 Bad Request` | Request syntax/value invalid per API | Validation/integration error |
+| `401 Unauthorized` | Valid authentication required | Authentication/authorization error; avoid leaking tokens |
+| `403 Forbidden` | Action not permitted | Report permission error; do not blindly retry |
+| `404 Not Found` | Resource not found | May return `NOT_FOUND` if endpoint specifies; elsewhere may be an error |
+| `409 Conflict` | Conflict with server state | May map to business state `CONFLICT` if contract specifies |
+| `422 Unprocessable Content` | Server understood request but cannot process semantically | May carry structured business validation errors |
+| `429 Too Many Requests` | Rate limit exceeded | Apply quota, `Retry-After`, and budgeted backoff |
+| `500/502/503/504` | Server/gateway-side error | Report remote-service failure; selective retry when safe |
+| `IOException` | I/O or connection failure; response may not be received | Classify as **TRANSPORT_FAILURE**, do not fabricate an HTTP status |
+| `InterruptedException` | Waiting thread interrupted | Preserve interrupt flag and propagate to caller |
+| Malformed body in `200` | HTTP succeeded but data violates contract | Report **BAD_PAYLOAD/CONTRACT_FAILURE**, do not return fake results |
 
-Một số endpoint có hợp đồng riêng: ví dụ `404` khi tra cứu tài khoản có thể nghĩa “không tồn tại”, nhưng `404` từ API cấp phép cấu hình sai lại là lỗi hệ thống. Khi cần dựa trên `statusCode()`, hãy ghi **điều kiện phù hợp cho endpoint cụ thể**, không kết luận từ status code một cách máy móc.
+Some endpoints have specialized contracts: for example, `404` when looking up an account may mean "does not exist," whereas `404` from a misconfigured licensing API is a system error. When branching on `statusCode()`, write **conditions appropriate for the specific endpoint** rather than drawing mechanical conclusions from the status code alone.
 
-## 5. Thiết kế ranh giới: HTTP → gateway → domain
+## 5. Boundary design: HTTP → gateway → domain
 
-Tách trách nhiệm giúp code test được mà không cần gọi mạng:
+Separating responsibilities allows code to be tested without making network calls:
 
 ```text
-OrderService (nghiệp vụ)
+OrderService (business logic)
      |
      v
 OrderGateway.find(orderId)
      |
      |-- HttpTransport.get(uri)
-     |       |-- HttpClient.send(...)      (gửi HTTP thật)
+     |       |-- HttpClient.send(...)      (real HTTP call)
      |       '-- RawHttpResponse(status, body)
      |
      |-- HTTP status policy               (200, 202, 404, 503 ...)
@@ -150,25 +150,25 @@ OrderGateway.find(orderId)
      '-- BusinessResult(Decision, detail)
      |
      v
-OrderService biết APPROVED / DECLINED / PENDING / NOT_FOUND
+OrderService knows APPROVED / DECLINED / PENDING / NOT_FOUND
 ```
 
-**Các ranh giới quan trọng:**
+**Important boundaries:**
 
-1. **Transport** hiểu `HttpRequest`, `HttpResponse`, timeout, charset, I/O exception, nhưng không cần biết `orderStatus` hay ý nghĩa `DECLINED`.
-2. **Gateway** hiểu hợp đồng endpoint và cả HTTP status lẫn schema body.
-3. **Mapper/decoder** biến body thành kiểu dữ liệu đã xác thực, không thực hiện HTTP call.
-4. **Application service** xử lý kết quả nghiệp vụ; không đọc chuỗi HTTP status ở khắp codebase.
+1. **Transport** understands `HttpRequest`, `HttpResponse`, timeouts, charsets, and I/O exceptions, but does not need to know `orderStatus` or what `DECLINED` means.
+2. **Gateway** understands the endpoint contract, covering both HTTP status and body schema.
+3. **Mapper/decoder** turns the body into a validated data type without making HTTP calls.
+4. **Application service** handles business outcomes rather than checking raw HTTP status codes throughout the codebase.
 
-Với ứng dụng nhỏ, gateway và mapper có thể cùng một class; không cần tạo quá nhiều tầng không cần thiết. Giá trị chính là **đặt quy tắc status ở một nơi xác định**, không trộn vào code màn hình hoặc handler nghiệp vụ.
+In small applications, the gateway and mapper can live in the same class; there is no need to add unnecessary layers. The primary value is **placing status rules in one well-defined location**, rather than mixing them into UI code or business handlers.
 
-## 6. Chương trình Java 11 hoàn chỉnh: HTTP 200 có thể bị từ chối nghiệp vụ
+## 6. Complete Java 11 program: HTTP 200 can be business-declined
 
-Ví dụ dưới đây mô phỏng API đơn hàng. Nó dùng response text đơn giản `APPROVED|paid`, `DECLINED|insufficient_stock` hoặc `PENDING|manual_review` để không phải cài một thư viện JSON ngoài Java SE. **Đây là giao thức minh họa**, không phải lời khuyên parse payload thật bằng dấu `|`. Với JSON thực tế, dùng JSON decoder chuẩn còn được bảo trì và kiểm tra schema.
+The example below simulates an order API. It uses simple text responses `APPROVED|paid`, `DECLINED|insufficient_stock`, or `PENDING|manual_review` to avoid installing a third-party JSON library outside Java SE. **This is an illustrative protocol**, not advice to parse real payloads with `|`. For real JSON, use a standard, maintained JSON decoder and validate against a schema.
 
-Chương trình cũng có một adapter `JdkHttpTransport` dùng `java.net.http.HttpClient` thật, nhưng `main` **inject fake transport** để toàn bộ ví dụ chạy offline và cho stdout xác định.
+The program also includes a `JdkHttpTransport` adapter using the real `java.net.http.HttpClient`, while `main` **injects a fake transport** so the entire example runs offline and produces deterministic stdout.
 
-Tạo file **`BusinessStatusDemo.java`**:
+Create the file **`BusinessStatusDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -198,7 +198,7 @@ public class BusinessStatusDemo {
         }
     }
 
-    // Response ở tầng HTTP, chưa phải kết quả nghiệp vụ.
+    // HTTP-layer response, not yet a business result.
     static final class RawHttpResponse {
         final int statusCode;
         final String body;
@@ -214,7 +214,7 @@ public class BusinessStatusDemo {
                 throws IOException, InterruptedException;
     }
 
-    // Adapter thật: trả status và body, không tự kết luận đơn hàng.
+    // Real adapter: returns status and body without deciding order outcome.
     static final class JdkHttpTransport implements HttpTransport {
         private final HttpClient client;
 
@@ -241,7 +241,7 @@ public class BusinessStatusDemo {
         }
     }
 
-    // Fake transport: không kết nối mạng, tạo được nhiều nhánh test.
+    // Fake transport: no network calls, enables testing many branches.
     static final class FakeHttpTransport implements HttpTransport {
         private final Map<String, RawHttpResponse> responses =
                 new HashMap<>();
@@ -292,7 +292,7 @@ public class BusinessStatusDemo {
         }
     }
 
-    // Gateway: diễn giải cả HTTP status và business status.
+    // Gateway: interprets both HTTP status and business status.
     static final class OrderGateway {
         private final HttpTransport transport;
         private final URI baseUri;
@@ -411,16 +411,16 @@ public class BusinessStatusDemo {
 }
 ```
 
-### Lệnh chạy
+### Run commands
 
-Dùng JDK hiện hành còn được cập nhật, có `javac` hỗ trợ `--release 11`:
+Use a currently maintained JDK with `javac` supporting `--release 11`:
 
 ```sh
 javac --release 11 -encoding UTF-8 BusinessStatusDemo.java
 java BusinessStatusDemo
 ```
 
-**Stdout xác định của chương trình:**
+**Deterministic stdout of the program:**
 
 ```text
 1: APPROVED / paid
@@ -434,39 +434,39 @@ java BusinessStatusDemo
 9: HTTP_ERROR / 409
 ```
 
-`main` không thực hiện bất kỳ kết nối HTTP thật nào. Dữ liệu được lấy qua `FakeHttpTransport` và URI có domain `.invalid`, được dùng làm tên minh họa. Vì vậy, demo không phụ thuộc tài khoản, API đối tác, DNS hoặc Internet.
+`main` makes no real HTTP connections. Data is retrieved through `FakeHttpTransport` and a URI with a `.invalid` domain used as an illustrative name. Thus, the demo does not depend on accounts, partner APIs, DNS, or the Internet.
 
-### Giải thích 9 trường hợp
+### Explaining the 9 cases
 
-| ID | Giả lập response/sự kiện | Kết quả nghiệp vụ hoặc lỗi | Vì sao? |
+| ID | Simulated response/event | Business result or error | Why? |
 | --- | --- | --- | --- |
-| 1 | HTTP `200`, `APPROVED|paid` | `APPROVED` | Cả HTTP contract và business payload hợp lệ |
-| 2 | HTTP `200`, `DECLINED|insufficient_stock` | `DECLINED` | **HTTP 200 nhưng nghiệp vụ từ chối** |
-| 3 | HTTP `200`, `PENDING|manual_review` | `PENDING` | Đang chờ kiểm tra, chưa hoàn tất |
-| 4 | HTTP `404` | `NOT_FOUND` | Hợp đồng tra cứu ví dụ quy định 404 nghĩa là không tìm thấy |
-| 5 | HTTP `503` | `HTTP_ERROR / 503` | Đã có response HTTP nhưng server chưa phục vụ |
-| 6 | `IOException` giả lập | `TRANSPORT_ERROR` | Không nhận được response hợp lệ để đọc status |
-| 7 | HTTP `200`, mã `UNKNOWN` | `BAD_PAYLOAD` | Dữ liệu vi phạm hợp đồng các mã nghiệp vụ được nhận |
-| 8 | HTTP `202` | `PENDING` | Server mới tiếp nhận yêu cầu |
-| 9 | HTTP `409` | `HTTP_ERROR / 409` | Gateway mẫu chưa có quy tắc chuyển `409` thành một business result |
+| 1 | HTTP `200`, `APPROVED|paid` | `APPROVED` | Both the HTTP contract and business payload are valid |
+| 2 | HTTP `200`, `DECLINED|insufficient_stock` | `DECLINED` | **HTTP 200 yet business-declined** |
+| 3 | HTTP `200`, `PENDING|manual_review` | `PENDING` | Awaiting review, not yet completed |
+| 4 | HTTP `404` | `NOT_FOUND` | Example lookup contract defines 404 as not found |
+| 5 | HTTP `503` | `HTTP_ERROR / 503` | HTTP response received, but server unavailable |
+| 6 | Simulated `IOException` | `TRANSPORT_ERROR` | No valid response received to read status |
+| 7 | HTTP `200`, code `UNKNOWN` | `BAD_PAYLOAD` | Data violates the accepted business status contract |
+| 8 | HTTP `202` | `PENDING` | Server has only accepted the request |
+| 9 | HTTP `409` | `HTTP_ERROR / 409` | Sample gateway has no rule turning `409` into a business result |
 
-Ba đường đi **2, 5 và 6** là trọng tâm: không thể dùng một `catch(IOException)` duy nhất để phân biệt nghiệp vụ từ chối, HTTP lỗi và mất kết nối.
+Paths **2, 5, and 6** are the core takeaway: a single `catch(IOException)` cannot distinguish business rejection, HTTP errors, and connection loss.
 
-### Những nguyên tắc code đáng chú ý
+### Notable code principles
 
-**`JdkHttpTransport`** làm HTTP thực tế: tạo request, áp timeout, nhận response string và status. Nó **không biết** một chuỗi `DECLINED` có nghĩa gì.
+**`JdkHttpTransport`** performs the actual HTTP work: builds the request, applies the timeout, and receives the response string and status. It **does not know** what a `"DECLINED"` string means.
 
-**`OrderGateway`** biết hợp đồng cụ thể: `404` → `NOT_FOUND`, `202` → `PENDING`, `200` → decode business status, còn status khác → `RemoteHttpStatus`. Với API khác, các quy tắc phải thay theo tài liệu đối tác.
+**`OrderGateway`** knows the specific contract: `404` → `NOT_FOUND`, `202` → `PENDING`, `200` → decode business status, and any other status → `RemoteHttpStatus`. For a different API, these rules must change per partner documentation.
 
-**`parseBusinessStatus`** là mapper thuần dữ liệu. Nó kiểm tra dấu phân cách, giá trị không rỗng và mã `APPROVED/DECLINED/PENDING`. Mã lạ gây `BadPayload` thay vì âm thầm gán thành `APPROVED`.
+**`parseBusinessStatus`** is a pure data mapper. It checks the delimiter, non-empty detail, and `APPROVED/DECLINED/PENDING` codes. An unknown code triggers `BadPayload` rather than silently defaulting to `APPROVED`.
 
-**`TransportFailure`** bọc `IOException` và `InterruptedException`, nhưng lưu **cause**. Khi bắt interruption, code khôi phục interrupt flag bằng `Thread.currentThread().interrupt()`.
+**`TransportFailure`** wraps `IOException` and `InterruptedException` while preserving the **cause**. When catching interruption, the code restores the interrupt flag via `Thread.currentThread().interrupt()`.
 
-**`describe`** chỉ chuyển các kết quả thành dòng minh họa. Trong ứng dụng thực, UI hoặc service nên nhận các kiểu kết quả và ngoại lệ đã phân loại, không tự parse chuỗi log.
+**`describe`** only formats results into illustrative lines. In a real application, the UI or service should consume typed results and classified exceptions rather than parsing log strings.
 
-## 7. Thay fake bằng `HttpClient` thật
+## 7. Replacing the fake with a real `HttpClient`
 
-Sau khi có HTTP server thực được phép truy cập, có thể tạo client và inject adapter:
+Once you have an accessible real HTTP server, you can create the client and inject the adapter:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -480,19 +480,19 @@ OrderGateway gateway = new OrderGateway(
         transport, URI.create("https://partner.example/"));
 ```
 
-Đoạn này **không phải chương trình độc lập**: các interface/class `HttpTransport`, `JdkHttpTransport` và `OrderGateway` nằm trong chương trình ở phần 6. Thay URI minh họa bằng endpoint thực, xác nhận policy TLS/auth, body schema, timeout và hợp đồng HTTP của đối tác.
+This snippet **is not a standalone program**: the `HttpTransport`, `JdkHttpTransport`, and `OrderGateway` interfaces/classes are in the program from section 6. Replace the illustrative URI with the real endpoint, and verify TLS/auth policy, body schema, timeouts, and the partner's HTTP contract.
 
-Khi thay transport, **gateway và domain không phải viết lại logic mạng**. Chỉ cần bảo đảm format body mà mapper nhận đúng với API thật. Trong sản phẩm thực tế, payload thường là JSON và cần JSON parser/schema phù hợp, không dùng `|` để phân tích dữ liệu tùy ý.
+When swapping transports, **the gateway and domain do not have to rewrite networking logic**. You only need to ensure the body format the mapper receives matches the real API. In real products, payloads are typically JSON and need a proper JSON parser/schema rather than splitting on `|`.
 
-### Vì sao tách `RawHttpResponse` khỏi domain?
+### Why separate `RawHttpResponse` from the domain?
 
-Một `HttpResponse<String>` chứa nhiều chi tiết HTTP như status, headers, request, URI và protocol version. Nếu service trực tiếp phụ thuộc `HttpResponse`, mọi nơi sẽ phải hiểu status code. `RawHttpResponse` trong ví dụ là loại dữ liệu trung gian cố ý nhỏ, đủ để gateway làm việc; `BusinessResult` mới là kiểu phù hợp với use case.
+An `HttpResponse<String>` holds many HTTP details such as status, headers, request, URI, and protocol version. If services depend directly on `HttpResponse`, every layer has to understand status codes. `RawHttpResponse` in the example is an intentionally small intermediate data type, sufficient for the gateway to work; `BusinessResult` is the type suited to the use case.
 
-Nếu cần retry theo `Retry-After` hoặc lưu correlation ID, transport có thể chuyển **một tập headers được chọn** vào `RawHttpResponse`. Không truyền toàn bộ request/response nhạy cảm sâu vào domain một cách mặc định.
+If retrying by `Retry-After` or propagating a correlation ID is needed, transport can pass a **selected subset of headers** into `RawHttpResponse`. Do not pass entire sensitive requests/responses deep into the domain by default.
 
-## 8. Dữ liệu JSON thực tế: hai lớp status thường tồn tại cùng lúc
+## 8. Real-world JSON data: two status layers often coexist
 
-Nhiều API trả JSON dạng:
+Many APIs return JSON like:
 
 ```json
 {
@@ -503,59 +503,59 @@ Nhiều API trả JSON dạng:
 }
 ```
 
-Payload trên có thể đi cùng HTTP `200`, `400` hoặc `422`, tùy hợp đồng. Khi thiết kế gateway, cần:
+That payload may accompany HTTP `200`, `400`, or `422`, depending on the contract. When designing a gateway, you must:
 
-1. Xác định **status HTTP được chấp nhận** cho từng endpoint.
-2. Kiểm tra `Content-Type` và cách mã hóa được quy định, thường là JSON UTF-8.
-3. Decode JSON bằng thư viện parser hiện được bảo trì và kiểm tra schema (đúng kiểu `boolean`, `String`, field bắt buộc).
-4. Diễn giải `success`/`code`/`status` thành enum hoặc kiểu kết quả nghiệp vụ.
-5. Phân biệt **lỗi validation nghiệp vụ** với **lỗi contract** nếu dữ liệu trả về sai định dạng.
-6. Không đưa nguyên message từ đối tác cho end user nếu chứa thông tin nhạy cảm hoặc chưa được duyệt nội dung.
+1. Define the **accepted HTTP statuses** for each endpoint.
+2. Verify `Content-Type` and the specified encoding, usually UTF-8 JSON.
+3. Decode JSON with a currently maintained parser library and validate the schema (correct `boolean`, `String`, required fields).
+4. Interpret `success`/`code`/`status` into a business enum or result type.
+5. Distinguish **business validation errors** from **contract failures** if returned data is malformed.
+6. Do not expose raw partner messages to end users if they may contain sensitive details or unvetted content.
 
-`HttpClient` của Java 11 **không tự ánh xạ JSON sang domain object** chỉ vì dùng `BodyHandlers.ofString()`. Đoạn ví dụ `String body = response.body()` mới là bước giải mã bytes thành text; parse JSON và validate diễn ra sau đó.
+Java 11's `HttpClient` **does not automatically map JSON to domain objects** just because `BodyHandlers.ofString()` is used. The `String body = response.body()` step only decodes bytes to text; JSON parsing and validation happen afterward.
 
-### Ví dụ schema/policy
+### Example schema/policy
 
-| HTTP status | JSON business fields | Gateway trả về |
+| HTTP status | JSON business fields | Gateway returns |
 | --- | --- | --- |
-| `200` | `success=true` + entity hợp lệ | `APPROVED` hoặc domain entity |
-| `200` | `success=false, code=PAYMENT_DECLINED` | `DECLINED`, **không** ném `IOException` |
-| `200` | Thiếu `success` hoặc sai kiểu dữ liệu | `BAD_PAYLOAD / CONTRACT_FAILURE` |
-| `202` | `jobId` và `status=QUEUED` | `PENDING` kèm job ID nếu hợp đồng quy định |
-| `400` / `422` | Danh sách lỗi validation hợp lệ | Validation result có cấu trúc; không parse như entity thành công |
-| `409` | `code=VERSION_CONFLICT` | Business conflict nếu hợp đồng quy định rõ |
-| `503` | Response lỗi máy chủ | Remote service error; cân nhắc retry an toàn |
+| `200` | `success=true` + valid entity | `APPROVED` or domain entity |
+| `200` | `success=false, code=PAYMENT_DECLINED` | `DECLINED`, **does not** throw `IOException` |
+| `200` | Missing `success` or wrong data type | `BAD_PAYLOAD / CONTRACT_FAILURE` |
+| `202` | `jobId` and `status=QUEUED` | `PENDING` with job ID if contract specifies |
+| `400` / `422` | Valid validation error list | Structured validation result; do not parse as a success entity |
+| `409` | `code=VERSION_CONFLICT` | Business conflict if explicitly defined by contract |
+| `503` | Server error response | Remote service error; consider safe retry |
 
-**Chú ý:** Ví dụ này không quy định một tiêu chuẩn chung cho mọi API. Nếu đối tác trả `success=false` trên HTTP `200`, phải dựa vào hợp đồng chứ không phỏng đoán.
+**Note:** This example does not prescribe a universal standard for every API. If a partner returns `success=false` on HTTP `200`, follow the contract rather than guessing.
 
-### Khi nào response `200` nhưng vẫn cần báo lỗi?
+### When is a `200` response still an error to report?
 
-Hai loại sự cố khác nhau:
+Two different kinds of incidents:
 
-- `200 + DECLINED` là một **kết quả nghiệp vụ có thể hoàn toàn hợp lệ**. Nó không nhất thiết là lỗi phần mềm.
-- `200 + body sai JSON/schema` là **lỗi hợp đồng/dữ liệu**. Không thể tin tưởng để tiếp tục xử lý bình thường.
+- `200 + DECLINED` is a **potentially completely valid business outcome**. It is not necessarily a software bug.
+- `200 + invalid JSON/schema body` is a **contract/data error**. It cannot be trusted to proceed normally.
 
-Một gateway tốt giúp service phân biệt hai loại mà không kiểm tra chuỗi ở nhiều nơi.
+A well-designed gateway lets services distinguish the two without scattered string checks.
 
-## 9. Phân biệt exception transport, HTTP và nghiệp vụ
+## 9. Separating transport, HTTP, and business exceptions
 
-Thiết kế exception/result nên làm rõ ai có thể xử lý trường hợp đó.
+Exception/result design should clarify who can handle each case.
 
-| Loại | Ví dụ | Phương án xử lý |
+| Category | Examples | Handling approach |
 | --- | --- | --- |
-| **Transport failure** | DNS lỗi, không kết nối được, lỗi đọc body | Báo dịch vụ tạm không sẵn sàng, log cause, retry có điều kiện |
-| **Interruption/cancellation** | Thread bị ngắt trong `send` | Giữ interrupt flag, dừng/đưa lên caller theo yêu cầu |
-| **Remote HTTP status** | `503`, `429`, `401`, `409` | Phân nhánh theo status + endpoint contract |
-| **Business rejection** | `DECLINED`, `OUT_OF_STOCK`, `LIMIT_EXCEEDED` | Kết quả nghiệp vụ bình thường có thể hiển thị/giải thích |
-| **Business pending** | `202 Accepted`, `status=PENDING` | Trả trạng thái chờ hoặc theo dõi job |
-| **Contract/payload failure** | JSON sai, schema thiếu, mã lạ, ID mismatch | Báo lỗi tích hợp; không đoán dữ liệu |
-| **Application input validation** | ID không dương, cấu hình URL không hợp lệ | Từ chối đầu vào trước khi gọi mạng |
+| **Transport failure** | DNS error, cannot connect, error reading body | Report service temporarily unavailable, log cause, conditional retry |
+| **Interruption/cancellation** | Thread interrupted during `send` | Preserve interrupt flag, stop/escalate to caller as required |
+| **Remote HTTP status** | `503`, `429`, `401`, `409` | Branch by status + endpoint contract |
+| **Business rejection** | `DECLINED`, `OUT_OF_STOCK`, `LIMIT_EXCEEDED` | Normal business outcome that can be shown/explained |
+| **Business pending** | `202 Accepted`, `status=PENDING` | Return pending status or track job |
+| **Contract/payload failure** | Bad JSON, missing schema field, unknown code, ID mismatch | Report integration error; do not guess data |
+| **Application input validation** | Non-positive ID, invalid URL config | Reject input before making a network call |
 
-Không cần mọi dự án phải tạo bảy subclass exception. Có thể dùng sealed outcome trong phiên bản Java mới, nhưng vì bài nhắm Java 11, ví dụ chỉ dùng **enum, lớp bình thường và exception** (tương thích `--release 11`). Điều quan trọng là **không trộn tất cả trạng thái vào cùng một `boolean success`** hoặc che mọi lỗi bằng `Optional.empty()`.
+Not every project needs seven exception subclasses. Sealed outcomes can be used in newer Java versions, but since this lesson targets Java 11, the example uses only **enums, regular classes, and exceptions** (compatible with `--release 11`). What matters is **not collapsing all states into a single `boolean success`** or hiding all failures behind `Optional.empty()`.
 
-### Không nên bắt `Exception` rồi trả “thành công”
+### Do not catch `Exception` and return "success"
 
-Phản ví dụ:
+Anti-example:
 
 ```java
 try {
@@ -565,49 +565,49 @@ try {
 }
 ```
 
-Đây chỉ là **phản ví dụ trong một phương thức**, không phải code được khuyến nghị. Nếu network timeout hoặc JSON sai mà phương thức trả `true`, ứng dụng sẽ hiểu sai trạng thái giao dịch. Trong các hệ thống có side effect hoặc tiền, sự nhầm lẫn này có thể gây lỗi nghiêm trọng.
+This is solely an **anti-example inside a method**, not recommended code. If a network timeout or malformed JSON causes the method to return `true`, the application misreads the transaction state. In systems with side effects or money, this confusion can cause severe bugs.
 
-Một default an toàn hơn là **phản ánh trạng thái chưa biết** và chuyển lỗi tới ranh giới xử lý phù hợp; không tự khẳng định giao dịch thất bại hay thành công nếu server có thể đã xử lý nhưng response thất lạc.
+A safer default is to **reflect an indeterminate state** and propagate the error to the appropriate handling boundary; do not claim the transaction failed or succeeded if the server may have processed it and the response was lost.
 
-## 10. Kỹ thuật kiểm tra status và body đúng thứ tự
+## 10. Checking status and body in the right order
 
-Cách làm minh họa trong API gateway:
+Illustrative flow inside an API gateway:
 
 ```text
-1. Gửi request.
-2. Nếu không có response vì lỗi I/O:
+1. Send request.
+2. If no response due to I/O error:
       -> TRANSPORT_FAILURE
-3. Nếu có response:
-      -> Đọc statusCode().
-4. Dựa trên hợp đồng:
-      -> 200: decode body thành DTO, validate, map business result.
-      -> 202: PENDING/ACCEPTED nếu endpoint cho phép.
-      -> 204: không parse body thành entity; map theo contract.
-      -> 404: NOT_FOUND hoặc ERROR tùy use case.
-      -> 409/422: xem error payload có schema hợp lệ không.
-      -> 429/503: phân loại remote failure, áp policy retry.
-      -> status không được định nghĩa: ERROR/UNEXPECTED_STATUS.
-5. Chuyển kết quả đã phân loại cho application service.
+3. If response received:
+      -> Read statusCode().
+4. Based on the contract:
+      -> 200: decode body to DTO, validate, map business result.
+      -> 202: PENDING/ACCEPTED if endpoint permits.
+      -> 204: do not parse body as an entity; map per contract.
+      -> 404: NOT_FOUND or ERROR depending on use case.
+      -> 409/422: check if error payload matches a valid schema.
+      -> 429/503: classify remote failure, apply retry policy.
+      -> undefined status: ERROR/UNEXPECTED_STATUS.
+5. Pass classified result to application service.
 ```
 
-Một số lỗi có thể xảy ra khi giải mã body hoặc đọc stream sau khi đã biết headers/status. Chúng vẫn thuộc **transport/body processing** nếu là `IOException`; còn JSON parse failure là **dữ liệu/hợp đồng**. Khi dùng streaming `BodyHandler`, thời điểm lỗi có thể khác với `BodyHandlers.ofString()` vốn nhận toàn bộ text trước khi trả kết quả.
+Some errors can occur while decoding the body or reading a stream after headers/status are already known. Those still fall under **transport/body processing** if they are `IOException`; a JSON parse failure is **data/contract**. When using a streaming `BodyHandler`, the timing of errors can differ from `BodyHandlers.ofString()`, which reads all text before returning.
 
-### Tại sao không dùng quy tắc “status nhỏ hơn 400 tức là thành công”?
+### Why not use the rule "status less than 400 means success"?
 
-Quy tắc `statusCode() < 400` bỏ sót các khác biệt quan trọng:
+The rule `statusCode() < 400` misses important distinctions:
 
-- `202` mới **tiếp nhận** yêu cầu; job chưa chắc hoàn tất.
-- `204` không có response content để map thành DTO.
-- `304` liên quan cơ chế cache/conditional request.
-- `200` có thể mang kết quả nghiệp vụ `DECLINED`.
+- `202` has only **accepted** the request; the job may not be finished.
+- `204` has no response content to map into a DTO.
+- `304` relates to caching/conditional requests.
+- `200` can carry a business outcome of `DECLINED`.
 
-Có thể bắt đầu bằng phân loại nhóm status (2xx/4xx/5xx), nhưng **bước cuối phải là hợp đồng endpoint**. Đừng dùng phép kiểm tra thô như lời khẳng định hoàn thành use case.
+You can start by grouping statuses (2xx/4xx/5xx), but the **final step must follow the endpoint contract**. Do not treat a coarse check as confirmation that the use case succeeded.
 
-## 11. Xử lý bất đồng bộ `sendAsync` mà vẫn phân loại được status
+## 11. Asynchronous `sendAsync` while still classifying status
 
-Java 11 cũng hỗ trợ `HttpClient.sendAsync`, trả `CompletableFuture<HttpResponse<T>>`. Trong chế độ này, response chứa HTTP `503` vẫn có thể làm future hoàn tất **bình thường** với đối tượng `HttpResponse`; đó không mặc định là exceptional completion.
+Java 11 also supports `HttpClient.sendAsync`, returning `CompletableFuture<HttpResponse<T>>`. In this mode, a response containing HTTP `503` can still complete the future **normally** with an `HttpResponse` object; it is not an exceptional completion by default.
 
-Đoạn mã minh họa trong **lớp adapter** đã có `HttpClient client`, `HttpRequest request` và `mapResponse(...)`:
+Illustrative snippet inside an **adapter class** that already has `HttpClient client`, `HttpRequest request`, and `mapResponse(...)`:
 
 ```java
 CompletableFuture<BusinessResult> resultFuture =
@@ -618,47 +618,47 @@ CompletableFuture<BusinessResult> resultFuture =
                       response.statusCode(), response.body()));
 ```
 
-Đây là **snippet minh họa, chưa phải chương trình độc lập**; `mapResponse` là phương thức của adapter do ứng dụng viết để diễn giải status và payload; cần import `CompletableFuture` và các kiểu HTTP.
+This is an **illustrative snippet, not a standalone program**; `mapResponse` is an application-written adapter method interpreting status and payload; import `CompletableFuture` and the HTTP types.
 
-Phân biệt:
+Distinguish carefully:
 
-- HTTP `503` trả response → `thenApply` **vẫn chạy**, nếu upstream future hoàn tất bình thường.
-- `mapResponse` có thể quyết định ném `RemoteHttpStatus` → future phía sau kết thúc exceptionally với lỗi nghiệp vụ/tích hợp này.
-- Lỗi mạng khiến future của `sendAsync` hoàn tất exceptionally; `thenApply` sẽ **không chạy** với một response giả.
-- `future.join()` trên future lỗi thường ném `CompletionException` bọc cause; cần phân loại **nguyên nhân**, không chỉ in tên lớp bọc.
+- HTTP `503` returns a response → `thenApply` **still runs**, since the upstream future completed normally.
+- `mapResponse` can choose to throw `RemoteHttpStatus` → the downstream future completes exceptionally with this business/integration error.
+- Network errors cause `sendAsync`'s future to complete exceptionally; `thenApply` will **not run** with a fake response.
+- `future.join()` on a failed future typically throws `CompletionException` wrapping the cause; classify the **underlying cause**, rather than just printing the wrapper class name.
 
-Một pattern xử lý lỗi bất đồng bộ minh họa:
+An illustrative asynchronous error-handling pattern:
 
 ```java
 resultFuture.whenComplete((result, failure) -> {
     if (failure != null) {
-        // Ghi nhận lỗi đã được phân loại; tránh log token/body nhạy cảm.
+        // Record classified error; avoid logging sensitive tokens/bodies.
         return;
     }
-    // Dùng result.decision để xử lý use case.
+    // Use result.decision to handle the use case.
 });
 ```
 
-Đoạn này cũng **không phải chương trình độc lập**. `whenComplete` là callback quan sát kết quả; nếu cần biến lỗi thành một kiểu kết quả, dùng `handle`/`exceptionally` có chủ đích và giữ thông tin cause.
+This snippet is also **not a standalone program**. `whenComplete` is a callback for observing outcomes; if you need to turn an error into a result type, use `handle`/`exceptionally` deliberately while preserving cause information.
 
-### Chọn executor cho mapping
+### Choosing an executor for mapping
 
-Mapping đơn giản có thể dùng `thenApply`; nếu decode JSON nặng hoặc có bước CPU tốn thời gian, dùng `thenApplyAsync(..., executor)` với executor có giới hạn thích hợp. Không chạy logic nghiệp vụ dài hoặc blocking operation không kiểm soát trên thread xử lý HTTP. Cũng không dựa vào future cancellation để khẳng định server chưa xử lý request.
+Simple mapping can use `thenApply`; if JSON decoding is heavy or CPU-intensive, use `thenApplyAsync(..., executor)` with an appropriately bounded executor. Do not run long business logic or unbounded blocking operations on HTTP processing threads. Also do not rely on future cancellation to assert that the server has not processed the request.
 
-## 12. Timeout, retry và idempotency: đừng biến lỗi I/O thành giao dịch trùng
+## 12. Timeouts, retries, and idempotency: do not turn I/O errors into duplicate transactions
 
-Lỗi I/O sau khi gửi request **không chứng minh server chưa xử lý**. Ví dụ client POST thanh toán, server đã nhận lệnh và cập nhật dữ liệu nhưng kết nối đứt trước khi response về. Nếu client tự gửi lại vô điều kiện, có thể tạo hai giao dịch.
+An I/O error after sending a request **does not prove the server did not process it**. For instance, a client POSTs a payment, the server receives the command and updates data, and the connection drops before the response returns. If the client retries unconditionally, it may create two transactions.
 
-Chính sách retry cần xét ít nhất:
+A retry policy must consider at least:
 
-1. **Method và side effect:** GET thường idempotent; POST có thể không. Không chỉ dựa trên HTTP status để retry.
-2. **Lỗi nào:** `IOException`, `429`, `503` hoặc các mã khác theo hợp đồng. `400`/`401` thường cần sửa request hoặc credential thay vì retry vô hạn.
-3. **Có idempotency key hay không:** nếu endpoint hỗ trợ, dùng key ổn định khi retry cùng một tác vụ.
-4. **Số lần thử và deadline:** giới hạn số retry, backoff, jitter, tổng timeout và số request đang chờ.
-5. **Quota/throttle:** đọc `Retry-After` khi phù hợp và không làm quá tải đối tác.
-6. **Theo dõi trạng thái:** với `202` hoặc response bị mất sau khi server có thể đã xử lý, tìm cơ chế query status/correlation ID thay vì gửi lại một thao tác có side effect.
+1. **Method and side effects:** GET is usually idempotent; POST may not be. Do not retry based on HTTP status alone.
+2. **Which error:** `IOException`, `429`, `503`, or other codes per contract. `400`/`401` usually require fixing the request or credentials rather than retrying indefinitely.
+3. **Presence of an idempotency key:** if the endpoint supports one, use a stable key when retrying the same operation.
+4. **Attempt count and deadline:** bound retry count, backoff, jitter, total timeout, and in-flight requests.
+5. **Quota/throttling:** read `Retry-After` when appropriate and avoid overloading the partner.
+6. **Status tracking:** for `202` or a response lost after the server may have processed it, look for a status-query or correlation-ID mechanism instead of resending a side-effecting operation.
 
-Ví dụ với `HttpRequest` trên Java 11:
+Example with `HttpRequest` on Java 11:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -668,15 +668,15 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là **snippet**, cần `uri` là `URI` hợp lệ và imports `HttpRequest`, `Duration`. Timeout được khai báo rõ, nhưng timeout **không tự quyết định** retry hay kết quả nghiệp vụ.
+This is a **snippet** requiring a valid `URI uri` and imports `HttpRequest`, `Duration`. The timeout is explicitly declared, but a timeout **does not automatically decide** retries or business outcomes.
 
-`HttpClient.Builder.connectTimeout` áp timeout thiết lập kết nối trong điều kiện cần mở kết nối mới; `HttpRequest.Builder.timeout` áp timeout cho request. Trong ứng dụng thực, cần xem thêm hạn xử lý toàn bộ use case, timeout proxy/server, giới hạn số kết nối, và thời gian chờ của future. Không có một con số mặc định phù hợp tất cả hệ thống.
+`HttpClient.Builder.connectTimeout` sets the timeout for establishing a connection when opening a new connection is required; `HttpRequest.Builder.timeout` sets the request response timeout. In real applications, also account for the overall use-case deadline, proxy/server timeouts, connection limits, and future wait times. There is no single default value suitable for every system.
 
-## 13. Đọc error body đúng loại, không để body lớn phá hệ thống
+## 13. Reading error bodies properly without letting large bodies break the system
 
-Khi server trả `4xx/5xx`, body có thể là một JSON error object, HTML error page, văn bản, hoặc thậm chí rỗng. Không nên dùng mapper cho success entity để parse error body theo mặc định.
+When the server returns `4xx/5xx`, the body may be a JSON error object, an HTML error page, plain text, or empty. Do not use the success-entity mapper to parse error bodies by default.
 
-Ví dụ nếu body lỗi chứa:
+For example, if an error body contains:
 
 ```json
 {
@@ -686,25 +686,25 @@ Ví dụ nếu body lỗi chứa:
 }
 ```
 
-thì gateway có thể diễn giải riêng một **ErrorDto** theo schema. Nhưng không tin tuyệt đối vào content từ server: message có thể thiếu, sai kiểu hoặc chứa dữ liệu không nên log/hiển thị nguyên văn. Cần dựa vào **status + schema + chính sách**.
+the gateway can interpret a dedicated **ErrorDto** per schema. Still, do not blindly trust content from the server: fields may be missing, mistyped, or contain data that should not be logged or displayed verbatim. Rely on **status + schema + policy**.
 
-### `BodyHandlers.ofString` không có sẵn giới hạn kích thước ứng dụng
+### `BodyHandlers.ofString` does not enforce an application size limit out of the box
 
-`BodyHandlers.ofString(UTF_8)` thường tích lũy body thành `String`, nên có thể dùng đáng kể RAM với response lớn hoặc không tin cậy. Nếu API có khả năng trả dữ liệu lớn, cân nhắc `BodyHandlers.ofInputStream()` hoặc custom `BodyHandler`/`BodySubscriber` để đọc theo stream, áp giới hạn byte và đóng tài nguyên.
+`BodyHandlers.ofString(UTF_8)` typically accumulates the body into a `String`, so it can consume significant RAM on large or untrusted responses. If the API may return large payloads, consider `BodyHandlers.ofInputStream()` or a custom `BodyHandler`/`BodySubscriber` to read as a stream, enforce a byte cap, and close resources.
 
-Không dùng `String.length()` để suy ra kích thước mạng: một ký tự Unicode có thể dùng nhiều byte UTF-8. Nếu giới hạn 1 MiB body, kiểm tra **số byte được đọc**. Với error body, có thể giới hạn phần lưu để log nhưng vẫn cần xử lý kết nối/stream theo chính sách của thư viện.
+Do not use `String.length()` to infer network size: a single Unicode character can take multiple UTF-8 bytes. If capping the body at 1 MiB, check **the number of bytes read**. For error bodies, you can limit the portion saved for logging while still managing the connection/stream per library policy.
 
-### Bảo mật thông tin trong lỗi
+### Protecting information in errors
 
-- Không log header `Authorization`, API key, cookie, access token hoặc thông tin thanh toán.
-- Dùng request/correlation ID để hỗ trợ truy vết mà không ghi lại toàn bộ payload.
-- Không hiển thị raw HTML error page từ đối tác trực tiếp cho người dùng.
-- Đối với response lỗi, có thể log **status, endpoint đã làm sạch, duration, request ID, error category**, thay vì toàn bộ body.
-- Nếu địa chỉ endpoint có thể được điều khiển từ bên ngoài, cần kiểm soát SSRF và redirect policy.
+- Do not log `Authorization` headers, API keys, cookies, access tokens, or payment details.
+- Use request/correlation IDs for tracing without logging entire payloads.
+- Do not display raw HTML error pages from partners directly to users.
+- For error responses, log **status, sanitized endpoint, duration, request ID, and error category**, rather than the full body.
+- If endpoint addresses can be controlled externally, enforce SSRF controls and redirect policies.
 
-## 14. Tổ chức kiểu kết quả nghiệp vụ
+## 14. Organizing business result types
 
-Trong Java 11, một enum và class bất biến đủ để tạo result có ý nghĩa. Có thể chọn:
+In Java 11, an enum and an immutable class are enough to build meaningful results. You might choose:
 
 ```java
 enum Decision {
@@ -712,95 +712,95 @@ enum Decision {
 }
 ```
 
-Với use case đòi hỏi phân biệt nhiều trường hợp hơn, có thể dùng lớp kết quả chứa **loại trạng thái, dữ liệu, mã lỗi có cấu trúc, ID theo dõi và thời hạn**, nhưng chỉ giữ những trường cần thiết cho nghiệp vụ. Tùy domain:
+For use cases needing finer distinctions, a result class can carry **status kind, data, structured error code, tracking ID, and expiration**, keeping only fields needed by the business. Depending on the domain:
 
-- `APPROVED`: xử lý xong và hợp lệ.
-- `DECLINED`: một quyết định nghiệp vụ đã xác nhận, không phải lỗi kỹ thuật.
-- `PENDING`: cần tiếp tục theo dõi, không thể báo kết quả cuối.
-- `NOT_FOUND`: không có đối tượng được tìm.
-- `UNKNOWN`/**INDETERMINATE**: không biết kết quả do mất response hoặc contract failure — **không tự chuyển thành DECLINED**.
+- `APPROVED`: processed and valid.
+- `DECLINED`: a confirmed business decision, not a technical error.
+- `PENDING`: requires continued tracking; cannot report a final result.
+- `NOT_FOUND`: target object was not found.
+- `UNKNOWN`/`INDETERMINATE`: outcome unknown due to lost response or contract failure — **do not automatically turn into DECLINED**.
 
-Một cách dễ gây nhầm là thiết kế duy nhất `boolean isSuccess()`. Khi cả `PENDING` và `DECLINED` tồn tại, một boolean không thể biểu diễn đủ thông tin cho retry, UX, metrics và các hành động tiếp theo.
+A common pitfall is designing only `boolean isSuccess()`. When both `PENDING` and `DECLINED` exist, a single boolean cannot convey enough information for retries, UX, metrics, and downstream actions.
 
-### Có nên biến `404` thành `Optional.empty()`?
+### Should `404` be turned into `Optional.empty()`?
 
-Chỉ khi endpoint đọc tài nguyên và domain thật sự hiểu “không tìm thấy” là một kết quả bình thường. Ở API xác minh trạng thái thanh toán, `404` có thể do transaction ID sai hoặc đồng bộ chưa xong; cần contract riêng. Không dùng `Optional.empty()` cho mọi `IOException`, `401`, `503` hoặc payload sai, vì sẽ che lỗi quan trọng.
+Only when the resource-lookup endpoint and domain genuinely treat "not found" as a normal outcome. On a payment status verification API, `404` might indicate a wrong transaction ID or incomplete synchronization; a separate contract is needed. Do not return `Optional.empty()` for `IOException`, `401`, `503`, or malformed payloads, as that hides critical failures.
 
-## 15. Bộ test cần có
+## 15. Essential test suite
 
-Ví dụ `BusinessStatusDemo` đã có 9 tình huống cố định. Trong dự án thật, mở rộng theo nhóm:
+The `BusinessStatusDemo` example already covers 9 fixed cases. In a real project, expand by category:
 
-| Nhóm kiểm thử | Tình huống | Điều cần xác nhận |
+| Test group | Scenarios | What to verify |
 | --- | --- | --- |
-| Transport | DNS/network failure, socket timeout, connection reset | Chuyển thành `TRANSPORT_FAILURE`, giữ cause và metric |
-| HTTP status | `200`, `201`, `202`, `204`, `404`, `409`, `429`, `503` | Mapping đúng contract endpoint |
-| Payload thành công | JSON/schema hợp lệ, field null, sai kiểu, mã business lạ | Validator/mapper xác định kết quả hoặc contract failure |
-| Kết quả nghiệp vụ | `APPROVED`, `DECLINED`, `PENDING` | Không nhầm HTTP 200 với “approved” |
-| Lỗi error body | Empty body, HTML, JSON khác schema | Không parse như success entity, không lộ raw body |
-| Interruption | Thread bị ngắt trong send | Bảo toàn tín hiệu và dừng hoặc propagate phù hợp |
-| Retry | GET/POST, idempotency key, `429 Retry-After`, `503` | Chỉ retry khi an toàn, có giới hạn |
-| Async | Future có response 503, future kết thúc exceptionally | `thenApply` và exceptional completion khác nhau |
-| Contract | Đối tác đổi mã field/status | Test phát hiện drift sớm |
-| Security | URL/token/header chứa bí mật | Đã loại bỏ dữ liệu nhạy cảm khỏi log |
+| Transport | DNS/network failure, socket timeout, connection reset | Mapped to `TRANSPORT_FAILURE`, cause and metric preserved |
+| HTTP status | `200`, `201`, `202`, `204`, `404`, `409`, `429`, `503` | Mapped accurately per endpoint contract |
+| Success payload | Valid JSON/schema, null fields, wrong types, unknown business code | Validator/mapper determines outcome or contract failure |
+| Business outcome | `APPROVED`, `DECLINED`, `PENDING` | HTTP 200 is not confused with "approved" |
+| Error body | Empty body, HTML, JSON with different schema | Not parsed as success entity, raw body not leaked |
+| Interruption | Thread interrupted during `send` | Signal preserved and stopped or propagated appropriately |
+| Retry | GET/POST, idempotency key, `429 Retry-After`, `503` | Retries only when safe, with limits |
+| Async | Future with 503 response, future completing exceptionally | `thenApply` and exceptional completion behave distinctly |
+| Contract | Partner changes field/status codes | Tests catch drift early |
+| Security | URL/token/header containing secrets | Sensitive data stripped from logs |
 
-**Chiến lược test:** unit test gateway bằng fake transport; unit test mapper thuần dữ liệu; integration test `JdkHttpTransport` với local/mock HTTP server; contract test với schema/fixture hoặc môi trường thử nghiệm được kiểm soát. Một fake transport **không chứng minh TLS, proxy, DNS hay HTTP/2 hoạt động**; đó là phạm vi của integration test.
+**Testing strategy:** unit test the gateway using a fake transport; unit test the pure-data mapper; integration test `JdkHttpTransport` against a local/mock HTTP server; contract test with schemas/fixtures or controlled test environments. A fake transport **does not prove TLS, proxy, DNS, or HTTP/2 work**; that belongs to integration testing.
 
-## 16. Những lỗi phổ biến
+## 16. Common mistakes
 
-**Lỗi 1 — Chỉ dùng `catch(IOException)` để nhận biết mọi thất bại.** `4xx/5xx` thường vẫn trả `HttpResponse`. Cần đọc `statusCode()`.
+**Mistake 1 — Using only `catch(IOException)` to detect all failures.** `4xx/5xx` usually still return `HttpResponse`. Read `statusCode()`.
 
-**Lỗi 2 — Coi `statusCode() == 200` là đơn hàng đã được duyệt.** `200` chỉ nói request xử lý thành công theo HTTP. Body có thể là `DECLINED` hoặc `PENDING`.
+**Mistake 2 — Treating `statusCode() == 200` as order approved.** `200` only says the HTTP request succeeded. The body may still say `DECLINED` or `PENDING`.
 
-**Lỗi 3 — Parse tất cả body như success DTO.** Error body thường có schema khác. Chọn parser/mapping theo status và endpoint.
+**Mistake 3 — Parsing every body as the success DTO.** Error bodies often have a different schema. Select parser/mapping by status and endpoint.
 
-**Lỗi 4 — Coi `202 Accepted` là giao dịch xong.** Nó có thể chỉ cho biết đã xếp hàng xử lý. Cần chờ/kiểm tra trạng thái bằng job ID khi hợp đồng yêu cầu.
+**Mistake 4 — Treating `202 Accepted` as transaction finished.** It may mean only queued for processing. Poll or check status using a job ID when required by contract.
 
-**Lỗi 5 — Dùng `Optional.empty()` cho cả network failure, 404, 503 và body lỗi.** Mất khả năng phân biệt not found với hệ thống gặp sự cố.
+**Mistake 5 — Returning `Optional.empty()` for network failure, 404, 503, and bad bodies alike.** Loses the ability to distinguish not found from system outages.
 
-**Lỗi 6 — Tự retry POST sau timeout.** Server có thể đã xử lý yêu cầu. Kiểm soát idempotency và trạng thái trước khi gửi lại.
+**Mistake 6 — Auto-retrying POST after a timeout.** The server may have processed the request. Check idempotency and state before resending.
 
-**Lỗi 7 — Quên `InterruptedException`.** Khi chuyển ngoại lệ, có thể cần gọi `Thread.currentThread().interrupt()` để không làm mất tín hiệu.
+**Mistake 7 — Forgetting `InterruptedException`.** When translating exceptions, you may need `Thread.currentThread().interrupt()` to avoid losing the interrupt signal.
 
-**Lỗi 8 — Xử lý `sendAsync` như `send`.** Future lỗi cần quan sát exceptional completion; HTTP status 503 có thể vẫn là normal completion với response.
+**Mistake 8 — Treating `sendAsync` like `send`.** Failed futures require handling exceptional completion; HTTP 503 may still complete normally with a response.
 
-**Lỗi 9 — Cho rằng `BodyHandlers.ofString()` có thể tự parse JSON hoặc từ chối `4xx`.** Nó chỉ tạo `String` từ bytes, không áp business policy.
+**Mistake 9 — Assuming `BodyHandlers.ofString()` automatically parses JSON or rejects `4xx`.** It only produces a `String` from bytes and applies no business policy.
 
-**Lỗi 10 — Không kiểm tra enum/mã status nghiệp vụ lạ.** Đối tác có thể thêm status mới; không gán mặc định thành `APPROVED`.
+**Mistake 10 — Failing to check unknown business enum/status codes.** Partners may add new statuses; do not default them to `APPROVED`.
 
-**Lỗi 11 — Tưởng `204 No Content` luôn mang body thành công có thể parse.** Status này không có response content; xử lý theo hợp đồng.
+**Mistake 11 — Assuming `204 No Content` always carries a parseable success body.** This status has no response content; handle per contract.
 
-**Lỗi 12 — Quên giới hạn kích thước response.** Body quá lớn có thể gây áp lực bộ nhớ. Với nguồn không tin cậy, phải xác lập budget.
+**Mistake 12 — Forgetting response size limits.** Overly large bodies can cause memory pressure. For untrusted sources, establish a size budget.
 
-**Lỗi 13 — Logging toàn bộ response lỗi.** Có thể lộ token/PII hoặc dữ liệu bảo mật. Ghi metadata cần thiết, redaction.
+**Mistake 13 — Logging entire error responses.** May expose tokens, PII, or confidential data. Log required metadata with redaction.
 
-**Lỗi 14 — Viết business HTTP policy lặp lại trong mọi service.** Mỗi nơi xử lý khác nhau, khó bảo trì. Tập trung ở gateway và test theo contract.
+**Mistake 14 — Duplicating HTTP business policies in every service.** Every place behaves differently and is hard to maintain. Centralize in the gateway and test against the contract.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài 1 — Phân biệt tầng lỗi
+### Exercise 1 — Classify error layers
 
-Với các tình huống sau, xác định **transport**, **HTTP status** hay **business outcome**:
+For the following situations, identify **transport**, **HTTP status**, or **business outcome**:
 
-1. `HttpClient.send` ném `IOException`.
-2. Response `503` với body “Service unavailable”.
-3. Response `200` với body `DECLINED|insufficient_stock`.
-4. Response `200` với body không parse được.
-5. Response `202` với job ID.
+1. `HttpClient.send` throws `IOException`.
+2. `503` response with body "Service unavailable".
+3. `200` response with body `DECLINED|insufficient_stock`.
+4. `200` response with an unparseable body.
+5. `202` response with a job ID.
 
-Gợi ý: mỗi tình huống có thể cần xử lý khác nhau; **không** gom cả năm thành cùng một `false`.
+Hint: each situation may need different handling; **do not** collapse all five into the same `false`.
 
-### Bài 2 — Mở rộng `FakeHttpTransport`
+### Exercise 2 — Extend `FakeHttpTransport`
 
-Thêm các tình huống:
+Add these cases:
 
-- `/orders/10` → HTTP `200`, body `APPROVED|`: phải báo `BAD_PAYLOAD` do thiếu detail.
-- `/orders/11` → HTTP `204`, body rỗng: quyết định rõ hợp đồng; với gateway demo hiện tại, status không được chấp nhận nên báo `HTTP_ERROR`/unexpected status.
-- `/orders/12` → HTTP `200`, body `"DECLINED|limit_exceeded"`: phải trả `DECLINED`, không ném `IOException`.
-- `/orders/13` → HTTP `429`: báo trạng thái remote rate limit; nếu triển khai retry, cần chính sách backoff và giới hạn.
+- `/orders/10` → HTTP `200`, body `APPROVED|`: must report `BAD_PAYLOAD` due to missing detail.
+- `/orders/11` → HTTP `204`, empty body: define the contract explicitly; with the current demo gateway, the status is not accepted so it reports `HTTP_ERROR`/unexpected status.
+- `/orders/12` → HTTP `200`, body `"DECLINED|limit_exceeded"`: must return `DECLINED`, not throw `IOException`.
+- `/orders/13` → HTTP `429`: report remote rate-limit status; if implementing retries, include backoff and cap policies.
 
-### Bài 3 — JSON thật và domain enum
+### Exercise 3 — Real JSON and domain enum
 
-Giả sử API trả:
+Suppose an API returns:
 
 ```json
 {
@@ -810,45 +810,45 @@ Giả sử API trả:
 }
 ```
 
-Thiết kế DTO, JSON decoder và mapper từ `status` string sang enum nghiệp vụ. Kiểm tra `orderId` khớp request, status lạ, null và thiếu field. Không sửa tầng `JdkHttpTransport` để nó biết một trạng thái domain mới.
+Design a DTO, JSON decoder, and mapper from the `status` string to a business enum. Verify `orderId` matches the request, and handle unknown statuses, nulls, and missing fields. Do not modify the `JdkHttpTransport` layer to know about a new domain status.
 
-### Bài 4 — Tạo status policy cho một endpoint khác
+### Exercise 4 — Create a status policy for another endpoint
 
-Endpoint tìm khách hàng có `404` nghĩa là không tồn tại, `200` trả customer, `503` báo dịch vụ tạm ngừng. Thiết kế mapping sang `Optional<Customer>` hoặc loại kết quả tường minh. Vì sao không thể trả `Optional.empty()` cho `503`?
+A customer lookup endpoint defines `404` as non-existent, `200` returns the customer, and `503` signals temporary outage. Design a mapping to `Optional<Customer>` or an explicit result type. Why cannot `Optional.empty()` be returned for `503`?
 
-### Bài 5 — Xử lý async
+### Exercise 5 — Async handling
 
-Với `sendAsync`, mô tả sự khác nhau giữa:
-- future hoàn tất bình thường với response `503`;
-- future hoàn tất exceptionally do `IOException`;
-- response `200` hợp lệ HTTP nhưng mapper ném `BadPayload`.
+With `sendAsync`, describe the difference between:
+- a future completing normally with a `503` response;
+- a future completing exceptionally due to `IOException`;
+- an HTTP-valid `200` response where the mapper throws `BadPayload`.
 
-Chỉ ra vị trí `thenApply` và `whenComplete` được dùng, và cách lấy cause từ `CompletionException`.
+Show where `thenApply` and `whenComplete` are used, and how to unwrap the cause from `CompletionException`.
 
-### Bài 6 — Lập kế hoạch retry
+### Exercise 6 — Plan a retry strategy
 
-Một lệnh tạo thanh toán dùng POST; client timeout trước khi nhận response. Đề xuất cơ chế idempotency key, query status, giới hạn retry, và cách giao diện hiển thị trạng thái **chưa xác định** mà không tự báo “thất bại” hay “thành công”.
+A payment creation command uses POST; the client times out before receiving a response. Propose an idempotency key mechanism, status query, retry limits, and how the UI should display an **indeterminate** state instead of guessing "failed" or "succeeded".
 
-### Checklist hoàn thành
+### Completion checklist
 
-- [ ] Biết `IOException` không đồng nghĩa mọi mã HTTP lỗi.
-- [ ] Đọc và diễn giải `HttpResponse.statusCode()` theo hợp đồng endpoint.
-- [ ] Không xem `200 OK` là bằng chứng business outcome đã được chấp thuận.
-- [ ] Phân biệt `202 Accepted`/`204 No Content` với response entity hoàn chỉnh.
-- [ ] Không dùng `BodyHandlers.ofString()` như JSON mapper.
-- [ ] Chạy được `BusinessStatusDemo.java` trên JDK tương thích Java 11 và đối chiếu 9 dòng output.
-- [ ] Có fake tests cho HTTP error, transport error, business reject, pending và bad payload.
-- [ ] Hiểu việc khôi phục interrupt flag, async exceptional completion và retry idempotency.
-- [ ] Không che lỗi mạng bằng `Optional.empty()` hoặc tự suy ra transaction đã thất bại.
-- [ ] Áp timeout, giới hạn body, validate schema và log có redaction.
+- [ ] Know that `IOException` is not equivalent to all HTTP error codes.
+- [ ] Read and interpret `HttpResponse.statusCode()` per the endpoint contract.
+- [ ] Do not treat `200 OK` as proof that the business outcome was approved.
+- [ ] Distinguish `202 Accepted`/`204 No Content` from a complete entity response.
+- [ ] Do not treat `BodyHandlers.ofString()` as a JSON mapper.
+- [ ] Run `BusinessStatusDemo.java` on a Java 11-compatible JDK and verify the 9 output lines.
+- [ ] Have fake tests for HTTP error, transport error, business rejection, pending, and bad payload.
+- [ ] Understand interrupt flag restoration, async exceptional completion, and retry idempotency.
+- [ ] Do not mask network errors with `Optional.empty()` or assume the transaction failed.
+- [ ] Apply timeouts, body limits, schema validation, and redacted logging.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-1. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, `IOException`, `InterruptedException` và kiểu response.
+1. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, `IOException`, `InterruptedException`, and response types.
 2. [Java SE 11 — HttpResponse](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): `statusCode()`, `headers()`, `body()`.
-3. [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): các handler chuẩn, đặc biệt chú ý chúng **không kiểm tra HTTP status**.
+3. [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): standard handlers, noting especially that they **do not inspect HTTP status**.
 4. [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): URI, method, headers, request timeout.
-5. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): xử lý các bước async và future hoàn tất lỗi.
-6. [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): xác nhận những API HTTP tiêu chuẩn tiếp tục có trên JDK LTS hiện đại.
+5. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): handling async stages and failed futures.
+6. [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): confirms standard HTTP APIs continue on modern LTS JDKs.
 
-**Kết luận:** đừng để `catch(IOException)` quyết định trạng thái nghiệp vụ. Với Java 11 HTTP Client, hãy **phân biệt lỗi I/O với HTTP status**, sau đó **diễn giải payload theo hợp đồng API** để trả một business outcome tường minh. Có HTTP `200` không đồng nghĩa nghiệp vụ được duyệt; có HTTP `503` không đồng nghĩa client đã ném ngoại lệ; và một lần timeout không đủ để khẳng định server chưa thực hiện thao tác.
+**Conclusion:** do not let `catch(IOException)` decide business status. With Java 11 HTTP Client, **separate I/O errors from HTTP status**, then **interpret the payload per the API contract** to return an explicit business outcome. Getting HTTP `200` does not mean business approval; getting HTTP `503` does not mean the client threw an exception; and a timeout alone is not enough to claim the server never executed the action.

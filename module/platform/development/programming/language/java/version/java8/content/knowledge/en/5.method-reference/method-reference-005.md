@@ -1,57 +1,57 @@
-# Tham chiếu constructor (`Type::new`) trong Java 8
+# Constructor References (`Type::new`) in Java 8
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and Objectives
 
-**Constructor reference** (*tham chiếu constructor*) là một dạng **method reference** của Java, có cú pháp phổ biến `ClassName::new` hoặc `ArrayType::new`. Nó cho phép biểu diễn **hành động tạo đối tượng/mảng** như một hàm và truyền hành động đó tới API đang nhận **functional interface**. Tính năng này có từ Java 8 và vẫn là cách viết phổ biến, hợp lệ trong Java hiện đại.
+A **constructor reference** is a form of Java **method reference**, commonly written as `ClassName::new` or `ArrayType::new`. It lets you represent **object or array creation** as a function and pass that action to APIs expecting a **functional interface**. This feature was introduced in Java 8 and remains common, valid syntax in modern Java.
 
-Thay vì viết lambda trực tiếp gọi constructor:
+Instead of writing a lambda that directly calls a constructor:
 
 ```java
 java.util.function.Supplier<Order> factory = () -> new Order();
 ```
 
-khi đã có kiểu đích phù hợp, bạn có thể viết:
+when an appropriate target type is present, you can write:
 
 ```java
 java.util.function.Supplier<Order> factory = Order::new;
 ```
 
-Hai dòng trên là ví dụ **giả sử class `Order` có constructor không tham số có thể truy cập**; không phải chương trình chạy độc lập. Với cả hai biểu thức, việc khai báo `factory` **không tạo `Order` ngay**. Mỗi lần gọi `factory.get()` sẽ thực hiện hành vi xây dựng đối tượng, theo contract của constructor.
+The two lines above assume **class `Order` has an accessible no-argument constructor**; they are not a standalone runnable program. In both expressions, declaring `factory` **does not create an `Order` immediately**. Each call to `factory.get()` executes the object construction behavior according to the constructor's contract.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Nhận ra cú pháp `ClassName::new`, `GenericClass<T>::new` và `ArrayType::new`.
-- Hiểu vì sao constructor reference **phụ thuộc kiểu đích (target typing)** và cách compiler chọn constructor overload.
-- Dùng `Supplier<T>`, `Function<A,T>`, `BiFunction<A,B,T>` và `IntFunction<T[]>` đúng chữ ký.
-- Đưa constructor reference vào Stream, collection, helper factory và generic API.
-- Phân biệt constructor reference với **method reference tới static factory** và với **lambda có logic bổ sung**.
-- Xử lý đúng những giới hạn về access modifier, exception, generics, overloaded constructors, array allocation và side effects.
+- Recognize the syntax `ClassName::new`, `GenericClass<T>::new`, and `ArrayType::new`.
+- Understand why a constructor reference **depends on target typing** and how the compiler selects an overloaded constructor.
+- Use `Supplier<T>`, `Function<A,T>`, `BiFunction<A,B,T>`, and `IntFunction<T[]>` with matching signatures.
+- Apply constructor references in Streams, collections, helper factories, and generic APIs.
+- Distinguish constructor references from **method references to static factories** and from **lambdas with extra logic**.
+- Handle limitations regarding access modifiers, exceptions, generics, overloaded constructors, array allocation, and side effects.
 
-**Phạm vi phiên bản:** bài tập trung vào ngữ nghĩa Java 8 vẫn tiếp tục áp dụng; ví dụ chạy được với JDK 17+ và không yêu cầu API lỗi thời.
+**Version scope:** the lesson focuses on Java 8 semantics that continue to apply; examples run on JDK 17+ and require no deprecated APIs.
 
-## 2. Cú pháp và mô hình thực thi
+## 2. Syntax and Execution Model
 
-Một constructor reference có cấu trúc:
+A constructor reference has the structure:
 
 ```java
 TypeName::new
 ```
 
-Khi `TypeName` là một class phù hợp, tham chiếu này biểu diễn một hành vi gọi **constructor của class đó**. Dạng mảng `TypeName[]::new` biểu diễn hành vi tạo mảng.
+When `TypeName` is a suitable class, this reference represents an action invoking **a constructor of that class**. The array form `TypeName[]::new` represents an array creation action.
 
-So sánh ba cách:
+Comparing three approaches:
 
-| Cách viết | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `new Account()` | Gọi constructor **ngay**, trả về object mới tại biểu thức đó. |
-| `() -> new Account()` | Tạo một lambda có hành vi gọi constructor khi được thực thi. |
-| `Account::new` | Tạo method reference biểu diễn hành vi gọi constructor khi được thực thi. |
+| `new Account()` | Calls the constructor **immediately**, returning a new object at that expression. |
+| `() -> new Account()` | Creates a lambda whose behavior invokes the constructor when executed. |
+| `Account::new` | Creates a method reference representing the behavior of invoking the constructor when executed. |
 
-Bảng trên giả định `Account()` tồn tại và có thể truy cập; lambda và reference phải được đặt trong **ngữ cảnh có functional-interface target type**, chẳng hạn `Supplier<Account>`.
+The table assumes `Account()` exists and is accessible; the lambda and reference must be placed in a **context with a functional-interface target type**, such as `Supplier<Account>`.
 
-**Điểm cốt lõi:** `Account::new` **không có dấu ngoặc gọi constructor**. Nó không phải `Account::new()`, `new Account::new` hoặc `Account.new`. Reference mô tả hành vi; target functional interface quy định số lượng, kiểu tham số và kết quả cần trả.
+**Core point:** `Account::new` **has no constructor call parentheses**. It is not `Account::new()`, `new Account::new`, or `Account.new`. The reference describes behavior; the target functional interface specifies the parameter count, parameter types, and return type.
 
-Ví dụ:
+Example:
 
 ```java
 Supplier<Account> create = Account::new;
@@ -59,44 +59,44 @@ Account first = create.get();
 Account second = create.get();
 ```
 
-Đây là đoạn minh họa trong method có import `Supplier` và class `Account`. `first` và `second` được tạo thông qua **hai lần thực thi constructor**, không phải việc tham chiếu constructor tự động khởi tạo singleton. Trong trường hợp thông thường, mỗi lần chạy một constructor class để tạo object tạo ra object mới. Không đánh đồng danh tính của **functional interface object** (reference có thể được runtime tối ưu/tái sử dụng) với danh tính của **object được constructor tạo ra**.
+This is an illustrative snippet inside a method with `Supplier` and `Account` imported. `first` and `second` are created through **two executions of the constructor**; referencing a constructor does not automatically create a singleton. Ordinarily, each execution of a class constructor to instantiate an object produces a new object. Do not equate the identity of the **functional interface object** (which the runtime may optimize or reuse) with the identity of **the object created by the constructor**.
 
-## 3. Constructor reference cần functional interface đích
+## 3. A Constructor Reference Requires a Target Functional Interface
 
-Trong Java, lambda và constructor reference là **poly expressions**: compiler cần **target type** để xác định chữ ký cần thỏa mãn. Target type phổ biến là một functional interface có một abstract method.
+In Java, lambdas and constructor references are **poly expressions**: the compiler needs a **target type** to determine the signature to satisfy. The common target type is a functional interface with a single abstract method.
 
-### Constructor không tham số: `Supplier<T>`
+### Zero-Parameter Constructor: `Supplier<T>`
 
 ```java
 Supplier<Profile> factory = Profile::new;
 Profile value = factory.get();
 ```
 
-Khi `Profile` có constructor không tham số, `Supplier<Profile>.get()` không nhận argument và trả `Profile`. Compiler chọn constructor có thể dùng mà không truyền tham số.
+When `Profile` has a no-argument constructor, `Supplier<Profile>.get()` takes no arguments and returns `Profile`. The compiler selects the constructor usable without passing arguments.
 
-### Constructor một tham số: `Function<A,R>`
+### One-Parameter Constructor: `Function<A,R>`
 
 ```java
 Function<String, Profile> byName = Profile::new;
 Profile value = byName.apply("An");
 ```
 
-Target type là `String -> Profile`. Compiler tìm constructor phù hợp với một `String` và kết quả có thể gán cho `Profile`.
+The target type is `String -> Profile`. The compiler looks for a constructor compatible with a `String` and a result assignable to `Profile`.
 
-### Constructor hai tham số: `BiFunction<A,B,R>`
+### Two-Parameter Constructor: `BiFunction<A,B,R>`
 
 ```java
 BiFunction<String, Integer, Profile> full = Profile::new;
 Profile value = full.apply("Binh", 21);
 ```
 
-Target type yêu cầu hai input: `String` và `Integer`. Constructor có thể khai báo `(String, int)`, và compiler dùng unboxing từ `Integer` sang `int` theo quy tắc overload/method invocation tương ứng.
+The target type requires two inputs: `String` and `Integer`. The constructor may be declared as `(String, int)`, and the compiler uses unboxing from `Integer` to `int` per overload/method invocation rules.
 
-Các đoạn code trên là **minh họa** với class `Profile` có các constructor phù hợp; ví dụ hoàn chỉnh ở mục 6 sẽ chứng minh kết quả thực tế.
+The code snippets above are **illustrations** assuming a `Profile` class with matching constructors; the complete example in Section 6 demonstrates actual results.
 
-### Nếu constructor cần ba hoặc nhiều tham số
+### When a Constructor Needs Three or More Parameters
 
-JDK cung cấp `Supplier` (0), `Function` (1), `BiFunction` (2), cùng các interface đặc thù khác. Không có một interface chuẩn dạng `TriFunction` trong `java.util.function`. Khi cần constructor ba đối số, có thể định nghĩa interface có một abstract method:
+The JDK provides `Supplier` (0), `Function` (1), `BiFunction` (2), along with specialized interfaces. There is no standard `TriFunction` interface in `java.util.function`. When a three-argument constructor is needed, you can define an interface with a single abstract method:
 
 ```java
 @FunctionalInterface
@@ -105,13 +105,13 @@ interface TriFactory<A, B, C, R> {
 }
 ```
 
-Sau đó, nếu class có constructor ba đối số tương thích, dùng `TriFactory<String, Integer, Boolean, RecordItem> factory = RecordItem::new;`. Đây là **minh họa**, với class `RecordItem` do ứng dụng tự định nghĩa và có constructor tương ứng.
+Then, if a class has a compatible three-argument constructor, use `TriFactory<String, Integer, Boolean, RecordItem> factory = RecordItem::new;`. This is an **illustration** with an application-defined `RecordItem` class having a matching constructor.
 
-**Không cố ép** một constructor ba tham số vào `BiFunction` nếu contract đích không có đủ input. Chọn chữ ký callback rõ ràng hoặc một named factory API phù hợp.
+**Do not force** a three-parameter constructor into `BiFunction` if the target contract lacks sufficient inputs. Choose a clear callback signature or a suitable named factory API.
 
-## 4. Overloaded constructor và target typing
+## 4. Overloaded Constructors and Target Typing
 
-Một class có thể định nghĩa nhiều constructor trùng tên nhưng khác số lượng hoặc loại tham số:
+A class can define multiple constructors with the same name but different parameter counts or types:
 
 ```java
 class Profile {
@@ -121,59 +121,59 @@ class Profile {
 }
 ```
 
-Đây là **ví dụ minh họa**, không phải class hoàn chỉnh có method in dữ liệu. Cả ba constructor đều được tham chiếu bằng **cùng cú pháp** `Profile::new`; target type quyết định overload:
+This is an **illustrative example**, not a full class with output methods. All three constructors are referenced with **the exact same syntax** `Profile::new`; the target type determines the overload:
 
-| Target type | Constructor phù hợp |
+| Target type | Matching constructor |
 | --- | --- |
 | `Supplier<Profile>` | `Profile()` |
 | `Function<String,Profile>` | `Profile(String)` |
-| `BiFunction<String,Integer,Profile>` | `Profile(String,int)` (có thể unbox). |
+| `BiFunction<String,Integer,Profile>` | `Profile(String,int)` (unboxing allowed). |
 
-Nếu target không đủ thông tin hoặc có nhiều overload cùng phù hợp mà không có overload tối ưu duy nhất theo quy tắc Java, compiler sẽ báo lỗi **ambiguous**. Constructor reference không tự hiểu bạn định dùng overload nào theo tên biến.
+If the target lacks enough information or multiple overloads apply without a unique most-specific overload per Java rules, the compiler reports an **ambiguous** error. A constructor reference does not infer which overload you meant from a variable's name.
 
-Có thể giải quyết bằng cách **khai báo target type rõ ràng** hoặc viết lambda với kiểu parameter và lời gọi constructor tường minh khi cần điều khiển chuyển đổi:
+You can resolve this by **declaring a clear target type** or writing a lambda with parameter types and an explicit constructor call when you need to control conversions:
 
 ```java
 Function<String, Profile> explicit = name -> new Profile(name);
 ```
 
-Một số biểu thức lambda/method reference ở vị trí gọi overload của method nhận nhiều functional interface cũng có thể mơ hồ. Hãy tách biến có kiểu cụ thể hoặc dùng type witness hợp lệ, thay vì cast unchecked.
+Some lambda/method reference expressions in calls to overloaded methods taking different functional interfaces can also be ambiguous. Extract a concretely typed variable or use a valid type witness instead of unchecked casts.
 
-**Cẩn trọng với `var`:** không thể viết `var maker = Profile::new;` rồi mong compiler tự chọn overload vì thiếu target functional interface. Có thể dùng `var maker = (Supplier<Profile>) Profile::new;` nhưng khai báo `Supplier<Profile>` trực tiếp thường dễ đọc hơn. `var` là cú pháp Java 10+, không phải phần cần thiết của Java 8.
+**Caution with `var`:** you cannot write `var maker = Profile::new;` expecting the compiler to pick an overload because there is no target functional interface. You could write `var maker = (Supplier<Profile>) Profile::new;`, though declaring `Supplier<Profile>` directly is usually easier to read. `var` is Java 10+ syntax, not required in Java 8.
 
-## 5. Sự khác biệt giữa constructor reference và lambda
+## 5. Differences Between Constructor References and Lambdas
 
-Khi lambda chỉ gọi constructor đúng với tham số được truyền vào, constructor reference thường ngắn gọn hơn:
+When a lambda merely invokes a constructor directly with the passed parameters, a constructor reference is usually more concise:
 
 ```java
 Function<String, Profile> a = s -> new Profile(s);
 Function<String, Profile> b = Profile::new;
 ```
 
-Hai dòng trên có cùng mục tiêu tạo `Profile` từ `String`. Nhưng constructor reference **không thay thế được tất cả lambda**.
+Both lines share the goal of creating a `Profile` from a `String`. However, a constructor reference **cannot replace every lambda**.
 
-Nếu cần chuẩn hóa input trước khi tạo object:
+If you need to normalize input before creating the object:
 
 ```java
 Function<String, Profile> normalized =
         s -> new Profile(s.trim());
 ```
 
-Bạn không thể thay bằng `Profile::new` mà vẫn giữ bước `trim()`; làm vậy đổi hành vi. Tương tự, khi có `if`, kiểm tra null, bắt exception, log thời gian hoặc tạo giá trị default theo điều kiện, lambda hay named factory method thường rõ hơn.
+You cannot replace this with `Profile::new` while preserving the `trim()` step; doing so alters behavior. Similarly, when there is an `if`, null check, exception catching, timing log, or conditional default value, a lambda or named factory method is usually clearer.
 
-### Tham chiếu constructor không đồng nghĩa với static factory
+### Referencing a Constructor Is Not Equivalent to a Static Factory
 
-`Profile::new` chọn **constructor**; `Profile::fromName` (nếu tồn tại) là **method reference** tới một static method. Hai thứ có thể cùng trả `Profile`, nhưng contract khác:
+`Profile::new` selects a **constructor**; `Profile::fromName` (if it exists) is a **method reference** to a static method. Both might return a `Profile`, yet their contracts differ:
 
-- Constructor reference gọi constructor có thể truy cập.
-- Static factory có thể đặt tên nghiệp vụ rõ hơn, validate, cache, trả subtype hoặc ẩn lớp triển khai.
-- Constructor reference không tự hỗ trợ singleton hoặc cache; nếu muốn policy tạo object khác, chuyển sang method reference của factory phù hợp.
+- A constructor reference calls an accessible constructor.
+- A static factory can have a clearer business name, validate, cache, return subtypes, or hide implementation classes.
+- A constructor reference does not inherently support singletons or caching; if you want a different object-creation policy, switch to a method reference of an appropriate factory.
 
-Dùng constructor reference khi API thực sự cần **cấp phát/khởi tạo đối tượng theo constructor**, không ép mọi logic tạo object phải đi qua `::new`.
+Use a constructor reference when an API genuinely needs **constructor-based allocation/initialization**, rather than forcing every object-creation policy through `::new`.
 
-## 6. Chương trình chạy độc lập: overloaded, generic, array và Stream
+## 6. Standalone Program: Overloaded, Generic, Array, and Stream
 
-Tạo tệp **`ConstructorReferenceDemo.java`**:
+Create **`ConstructorReferenceDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -256,14 +256,14 @@ public class ConstructorReferenceDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ (đoạn code trên chỉ sử dụng tính năng/API đã có trong Java 8):
+Compile and run with JDK 17+ (the code above uses only features/APIs available in Java 8):
 
 ```bash
 javac ConstructorReferenceDemo.java
 java ConstructorReferenceDemo
 ```
 
-**Kết quả chuẩn:**
+**Expected output:**
 
 ```text
 guest=Guest:0
@@ -276,31 +276,31 @@ copy=[x, y]
 capacitySize=0
 ```
 
-Giải thích:
+Explanation:
 
-1. `guest`, `named` và `full` đều viết `Profile::new` nhưng ánh xạ tới các constructor **0, 1 và 2 tham số** theo target type khác nhau.
-2. `Objects.requireNonNull(name)` và kiểm tra `age < 0` vẫn chạy trong constructor khi factory được gọi. Constructor reference **không bỏ qua validation**.
-3. `Box<String>::new` thể hiện cách tham chiếu constructor của **generic class đã chỉ rõ type argument**. `wrap.apply("OK")` tạo một `Box<String>` và chứa `"OK"`.
-4. `String[]::new` tạo mảng có chiều dài đúng theo đối số `int`; mảng reference khởi tạo các phần tử là `null`. Sau khi gán ô đầu thành `"A"`, kết quả là `[A, null, null]`.
-5. `Stream.of(...).map(Profile::new)` áp dụng constructor cho từng tên khi **terminal operation** `collect` kích hoạt pipeline. Nó tạo hai `Profile` theo thứ tự dữ liệu của stream tuần tự này.
-6. `copy(..., ArrayList::new)` dùng constructor không tham số để tạo danh sách đầu ra qua `Supplier`. Helper có `<T>` để liên kết kiểu phần tử nguồn, kết quả và collection.
-7. `IntFunction<ArrayList<String>> capacity = ArrayList::new` chọn **constructor nhận `int initialCapacity`**. `capacity.apply(5).size()` bằng **0**, vì capacity ban đầu **không phải số phần tử**. Đây là nhầm lẫn quan trọng cần tránh.
+1. `guest`, `named`, and `full` all write `Profile::new` yet map to **0-, 1-, and 2-parameter** constructors according to their different target types.
+2. `Objects.requireNonNull(name)` and the `age < 0` check still execute in the constructor when the factory is called. A constructor reference **does not bypass validation**.
+3. `Box<String>::new` shows how to reference the constructor of a **generic class with an explicit type argument**. `wrap.apply("OK")` creates a `Box<String>` holding `"OK"`.
+4. `String[]::new` creates an array of length matching the `int` argument; a reference array initializes elements to `null`. After assigning `"A"` to slot 0, the result is `[A, null, null]`.
+5. `Stream.of(...).map(Profile::new)` applies the constructor to each name when the **terminal operation** `collect` triggers the pipeline. It creates two `Profile` instances in the data order of this sequential stream.
+6. `copy(..., ArrayList::new)` uses the no-argument constructor to create the output list via `Supplier`. The helper uses `<T>` to link the source element type, result, and collection.
+7. `IntFunction<ArrayList<String>> capacity = ArrayList::new` selects the **constructor accepting `int initialCapacity`**. `capacity.apply(5).size()` equals **0**, because initial capacity **is not element count**. This is an important pitfall to avoid.
 
-**Ghi nhớ:** kết quả stdout phản ánh chính xác code, không nên giả định một constructor chỉ vì tên `::new` trông giống nhau.
+**Takeaway:** stdout reflects the exact code; never assume a particular constructor is selected just because `::new` looks the same.
 
-## 7. Generic constructor reference và type inference
+## 7. Generic Constructor References and Type Inference
 
-Generic làm constructor reference hữu ích cho những API nhận một **factory trừu tượng** thay vì phụ thuộc implementation cụ thể.
+Generics make constructor references useful for APIs accepting an **abstract factory** instead of depending on a concrete implementation.
 
-Trong chương trình chính:
+In the main program:
 
 ```java
 Function<String, Box<String>> wrap = Box<String>::new;
 ```
 
-Khai báo `Box<T>` có một constructor nhận `T`. Cú pháp `Box<String>::new` gắn type argument `String` cho class và tạo callback có kiểu `String -> Box<String>`.
+`Box<T>` declares a constructor taking `T`. The syntax `Box<String>::new` binds type argument `String` to the class and creates a callback of type `String -> Box<String>`.
 
-Ở một API generic:
+In a generic API:
 
 ```java
 static <T> List<T> copy(
@@ -308,84 +308,84 @@ static <T> List<T> copy(
         Supplier<? extends List<T>> factory)
 ```
 
-`factory` phải tạo ra danh sách phù hợp với phần tử `T`. Một tham chiếu `ArrayList::new` có thể được suy luận thành supplier của `ArrayList<T>` và dùng tại đây mà không cần ép kiểu raw. `List<? extends T>` cho phép nhận nguồn chứa subtype của `T`.
+`factory` must create a list compatible with elements of type `T`. An `ArrayList::new` reference can be inferred as a supplier of `ArrayList<T>` and used here without raw casts. `List<? extends T>` allows accepting a source containing subtypes of `T`.
 
-**Không coi raw type và wildcard là tương đương.** `new Box()` hoặc `Box` không gắn type argument có thể mất kiểm tra kiểu và sinh warning. Dùng type parameter rõ ràng hoặc phép suy luận từ target type để giữ compile-time type safety.
+**Do not treat raw types and wildcards as equivalent.** `new Box()` or raw `Box` without type arguments can lose type checks and produce warnings. Use explicit type parameters or inference from the target type to preserve compile-time type safety.
 
-Khi viết thư viện, nếu một callback chỉ có vai trò **tạo đối tượng kết quả**, kiểu `Supplier<? extends R>` thường là phù hợp. Nếu cần truyền đầu vào để tạo đối tượng, chọn `Function<? super A, ? extends R>` hoặc `BiFunction<? super A, ? super B, ? extends R>` theo contract. Dùng wildcard dựa vào hướng dữ liệu chứ không thêm tùy ý.
+When authoring libraries, if a callback's sole role is to **create a result object**, `Supplier<? extends R>` is usually appropriate. If an input must be passed to construct the object, choose `Function<? super A, ? extends R>` or `BiFunction<? super A, ? super B, ? extends R>` per the contract. Apply wildcards based on data flow direction rather than adding them arbitrarily.
 
-## 8. Constructor reference cho mảng: `T[]::new`
+## 8. Array Constructor References: `T[]::new`
 
-Khác với constructor thông thường của class, một **array constructor reference** có thể diễn đạt hành động cấp phát mảng theo **độ dài**:
+Unlike regular class constructors, an **array constructor reference** can express allocating an array by **length**:
 
 ```java
 IntFunction<String[]> makeArray = String[]::new;
 String[] values = makeArray.apply(3);
 ```
 
-Target interface `IntFunction<String[]>` có SAM `String[] apply(int length)`. Khi gọi, một `String[3]` được tạo ra. Các phần tử của mảng reference được khởi tạo `null`; với mảng primitive như `int[]`, các phần tử được khởi tạo `0`.
+The target interface `IntFunction<String[]>` has SAM `String[] apply(int length)`. When called, a `String[3]` is created. Elements of a reference array are initialized to `null`; for primitive arrays like `int[]`, elements are initialized to `0`.
 
-Ví dụ mảng primitive:
+Primitive array example:
 
 ```java
 IntFunction<int[]> makeNumbers = int[]::new;
 int[] numbers = makeNumbers.apply(2); // [0, 0]
 ```
 
-Các đoạn trên là **minh họa trong method** với `import java.util.function.IntFunction;`. Nếu gọi với độ dài âm, việc cấp phát mảng gây `NegativeArraySizeException` tại lúc chạy, không phải tại lúc tạo reference.
+These snippets are **illustrations inside a method** with `import java.util.function.IntFunction;`. Calling with a negative length causes `NegativeArraySizeException` at runtime, not when creating the reference.
 
-Một use case hiện đại là API cần biết kiểu mảng trả về. Ví dụ, từ Java 11 có overload `Collection.toArray(IntFunction<T[]> generator)`, cho phép `collection.toArray(String[]::new)`. Với Java 8, `Stream.toArray(IntFunction<A[]> generator)` đã hỗ trợ cùng cách:
+A modern use case is APIs needing to know the returned array type. For instance, since Java 11 `Collection.toArray(IntFunction<T[]> generator)` allows `collection.toArray(String[]::new)`. Since Java 8, `Stream.toArray(IntFunction<A[]> generator)` has supported the same pattern:
 
 ```java
 String[] names = java.util.stream.Stream.of("A", "B")
         .toArray(String[]::new);
 ```
 
-Đây là đoạn code runnable bên trong method (không cần class tự định nghĩa). Array generator nhận độ dài cần thiết và trả mảng đúng runtime component type.
+This is a runnable snippet inside a method (requiring no custom class). The array generator takes the required length and returns an array with the proper runtime component type.
 
-**Không nhầm `String[]::new` với constructor của `String`.** Một bên tạo **mảng String[]**, bên kia `String::new` (khi có target type phù hợp) tạo **đối tượng String** qua constructor. Hai API khác nhau về cả đầu vào lẫn kiểu trả về.
+**Do not confuse `String[]::new` with a `String` constructor.** One creates a **`String[]` array**, whereas `String::new` (given a suitable target type) creates a **`String` object** via a constructor. The two APIs differ in both input and return type.
 
-## 9. Constructor reference trong Stream: khi nào thật sự tạo object?
+## 9. Constructor References in Streams: When Are Objects Actually Created?
 
-Một Stream pipeline thường **lazy**: các intermediate operation như `map` chỉ mô tả bước xử lý, chưa chạy trước khi có terminal operation.
+A Stream pipeline is typically **lazy**: intermediate operations like `map` merely describe processing steps and do not run until a terminal operation is invoked.
 
-Ví dụ:
+Example:
 
 ```java
 Stream<String> words = Stream.of("Mai", "Lan");
 Stream<Profile> pipeline = words.map(Profile::new);
-// Chưa gọi terminal operation: constructor chưa được map thực thi.
+// No terminal operation called yet: constructor has not been run by map.
 List<Profile> result = pipeline.collect(Collectors.toList());
 ```
 
-Đây là đoạn minh họa trong method có import `Stream`, `Collectors`, `List` và class `Profile` phù hợp. Khi `collect` chạy pipeline, constructor được gọi cho các phần tử thực sự được xử lý.
+This is an illustrative snippet inside a method importing `Stream`, `Collectors`, `List`, and a suitable `Profile` class. When `collect` executes the pipeline, the constructor is invoked for the elements actually processed.
 
-**Lưu ý về side effect và hiệu năng:**
+**Notes on side effects and performance:**
 
-- Tạo object có chi phí; không nên cấp phát vô ích khi một phép biến đổi thuần dữ liệu đã đủ.
-- Đừng chèn side effect vào constructor chỉ để biết Stream chạy lúc nào; Stream có thể tối ưu pipeline hoặc có cách xử lý khác tùy terminal operation.
-- Với parallel stream, constructor có thể được gọi trên nhiều thread và thứ tự tạo object không nên được dùng làm contract nghiệp vụ. Nếu constructor truy cập shared mutable state, phải thiết kế đồng bộ/kiểm thử phù hợp.
-- `map(Profile::new)` chỉ làm việc khi constructor nhận đúng kiểu phần tử và trả kiểu phù hợp với kết quả `map`. Không phải mọi overload có thể được chọn tùy ý.
+- Object creation has a cost; avoid unnecessary allocations when a pure data transformation suffices.
+- Do not put side effects inside a constructor merely to observe when a Stream runs; Streams may optimize pipelines or handle elements differently depending on the terminal operation.
+- With parallel streams, constructors may be invoked across multiple threads, and object creation order must not be relied upon as a business contract. If a constructor accesses shared mutable state, design proper synchronization and tests.
+- `map(Profile::new)` only works when a constructor accepts the element type and returns a type matching `map`'s result. Arbitrary overloads cannot be chosen at will.
 
-## 10. Giới hạn: accessibility, class không thể tạo, exception
+## 10. Limitations: Accessibility, Uninstantiable Types, Exceptions
 
-### Constructor phải tồn tại và có thể truy cập
+### The Constructor Must Exist and Be Accessible
 
-`Type::new` không vượt qua quy tắc access modifier. Nếu constructor `private` ở một class khác và lexical context không có quyền truy cập, reference sẽ không biên dịch. Constructor package-private, protected hoặc public cũng tuân thủ access rules bình thường.
+`Type::new` does not bypass access modifier rules. If a constructor is `private` in another class and the lexical context lacks access permission, the reference will not compile. Package-private, `protected`, and `public` constructors obey normal access rules.
 
-Một interface hoặc abstract class không có constructor cụ thể để tạo instance theo `InterfaceType::new` hay `AbstractType::new`. Hãy tham chiếu constructor của **implementation class**:
+An interface or abstract class has no concrete constructor to instantiate via `InterfaceType::new` or `AbstractType::new`. Reference the constructor of an **implementation class**:
 
 ```java
 Supplier<List<String>> makeList = ArrayList::new;
 ```
 
-Đây là minh họa có import `Supplier`, `List`, `ArrayList`. Bạn không thể viết `List::new` vì `List` là interface. Tương tự không tham chiếu constructor enum theo cách bình thường: việc tạo các hằng enum được Java quản lý theo các quy tắc riêng.
+This illustration requires importing `Supplier`, `List`, and `ArrayList`. You cannot write `List::new` because `List` is an interface. Similarly, you cannot reference an enum constructor in the normal way: creating enum constants is managed by Java under special rules.
 
-### Checked exception trong constructor
+### Checked Exceptions in Constructors
 
-Nếu constructor khai báo `throws IOException`, callback được tham chiếu phải có **functional method tương thích với checked exception đó**. `Supplier<T>.get()` không khai báo checked exception, nên một constructor reference gọi constructor throws checked exception không thể gán trực tiếp cho `Supplier<T>` theo cách thông thường.
+If a constructor declares `throws IOException`, the referenced callback must have a **functional method compatible with that checked exception**. `Supplier<T>.get()` does not declare checked exceptions, so a constructor reference to a constructor throwing a checked exception cannot be directly assigned to `Supplier<T>` normally.
 
-Một cách thiết kế là tạo functional interface mô tả exception:
+One design approach is to create a functional interface describing the exception:
 
 ```java
 @FunctionalInterface
@@ -394,60 +394,60 @@ interface ThrowingFactory<T> {
 }
 ```
 
-Đây là một interface riêng hoàn chỉnh; nếu class `Resource` có constructor `Resource() throws IOException` phù hợp và có thể truy cập, có thể viết `ThrowingFactory<Resource> resourceFactory = Resource::new;`.
+This is a complete standalone interface; if class `Resource` has an accessible matching constructor `Resource() throws IOException`, you can write `ThrowingFactory<Resource> resourceFactory = Resource::new;`.
 
-Đừng dùng unchecked cast để "né" checked exception. Nếu API chỉ chấp nhận `Supplier`, hãy quyết định ở tầng adapter có nên bắt/đổi loại exception, hoặc thay đổi thiết kế để lỗi được truyền đúng contract.
+Do not use unchecked casts to "dodge" checked exceptions. If an API only accepts `Supplier`, decide at an adapter layer whether to catch/convert the exception, or adjust the design so errors propagate according to the proper contract.
 
-### Runtime exception và validation
+### Runtime Exceptions and Validation
 
-Ngay cả khi code biên dịch, constructor có thể ném `IllegalArgumentException`, `NullPointerException` hoặc exception khác khi được thực thi. Ví dụ chính kiểm tra `name` không null và `age` không âm. `Profile::new` **không tự kiểm tra giá trị trước khi gọi** và không biến lỗi thành `Optional` hoặc giá trị mặc định.
+Even when code compiles, a constructor can throw `IllegalArgumentException`, `NullPointerException`, or other exceptions when executed. The main example validates non-null `name` and non-negative `age`. `Profile::new` **does not pre-validate values before calling** and does not turn failures into `Optional` or default values.
 
-Nếu một factory là thành phần quan trọng của xử lý nghiệp vụ, hãy có contract rõ về input validation, exception và ownership/vòng đời của đối tượng được cấp phát.
+If a factory is a key part of business processing, establish clear contracts for input validation, exceptions, and ownership/lifecycle of allocated objects.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Cách hiểu đúng |
+| Mistake | Correct understanding |
 | --- | --- |
-| Viết `User::new()` | Cú pháp constructor reference là `User::new`, không có `()` sau `new`. |
-| Nghĩ `User::new` tạo đối tượng ngay | Chỉ tạo biểu thức hàm; constructor được thực thi khi SAM tương ứng được gọi. |
-| Không khai báo target functional interface | `User::new` cần target type để suy luận chữ ký và chọn overload. |
-| Cho rằng mọi `::new` chọn constructor không tham số | Chữ ký `Supplier`, `Function`, `BiFunction`, v.v. quyết định tham số của constructor. |
-| Coi `ArrayList::new` với `IntFunction` là tạo sẵn N phần tử | Constructor `ArrayList(int)` cấp phát **initial capacity**, `size()` vẫn là 0. |
-| Dùng `Interface::new` hoặc `Abstract::new` | Chỉ tham chiếu được construction expression hợp lệ; dùng constructor của implementation cụ thể. |
-| Dùng `Supplier::get` cho constructor throws checked exception không xử lý | SAM phải tương thích với checked exception; dùng interface thích hợp hoặc adapter rõ ràng. |
-| Thay lambda có validation/normalization bằng `Type::new` | Reference không tự thực hiện logic phụ của lambda; chỉ thay khi hành vi thực sự tương đương. |
-| Nhầm `String[]::new` với `String::new` | Một bên tạo mảng String, một bên gọi constructor String. |
-| Dựa vào thứ tự constructor chạy trong parallel Stream | Không nên dựa vào thứ tự đó; xây dựng code không có side effect phụ thuộc thứ tự. |
-| Nhầm identity của functional object với object mới tạo | Việc reference được tối ưu/tái sử dụng không làm constructor trở thành singleton. |
+| Writing `User::new()` | Constructor reference syntax is `User::new`, without `()` after `new`. |
+| Thinking `User::new` creates an object immediately | It only creates a function expression; the constructor executes when the corresponding SAM is called. |
+| Omitting the target functional interface | `User::new` requires a target type to infer the signature and choose an overload. |
+| Assuming every `::new` picks the no-arg constructor | The signature of `Supplier`, `Function`, `BiFunction`, etc. determines the constructor parameters. |
+| Treating `ArrayList::new` with `IntFunction` as pre-populating N elements | The `ArrayList(int)` constructor allocates **initial capacity**; `size()` is still 0. |
+| Using `Interface::new` or `Abstract::new` | Only valid construction expressions can be referenced; use a concrete implementation's constructor. |
+| Using `Supplier::get` for a constructor throwing unhandled checked exceptions | The SAM must be compatible with checked exceptions; use a suitable interface or explicit adapter. |
+| Replacing a lambda containing validation/normalization with `Type::new` | A reference does not execute extra lambda logic; replace only when behavior is truly identical. |
+| Confusing `String[]::new` with `String::new` | One creates a `String` array; the other invokes a `String` constructor. |
+| Relying on constructor execution order in parallel Streams | Do not rely on that order; write code without order-dependent side effects. |
+| Confusing functional object identity with newly created object identity | Optimizing/reusing the reference object does not turn the constructor into a singleton. |
 
-## 12. Khi nào nên dùng và khi nào tránh?
+## 12. When to Use and When to Avoid?
 
-**Nên dùng constructor reference** khi hành vi cần truyền đi đúng là *tạo object từ các đối số của SAM*, chữ ký constructor rõ, và bạn muốn dùng nó làm factory cho helper, Stream, dependency provider hoặc collection.
+**Use a constructor reference** when the behavior to pass is strictly *creating an object from the SAM's arguments*, the constructor signature is clear, and you want to use it as a factory for helpers, Streams, dependency providers, or collections.
 
-**Dùng lambda hoặc static factory** khi cần thực hiện thêm bước như chuẩn hóa đầu vào, chọn subtype theo điều kiện, cache, validation có nhánh, quản lý vòng đời, dependency lookup hoặc bắt/đổi exception.
+**Use a lambda or static factory** when additional steps are needed, such as normalizing input, conditionally choosing a subtype, caching, branching validation, lifecycle management, dependency lookup, or catching/converting exceptions.
 
-**Ưu tiên thiết kế dễ kiểm thử:** thay vì gọi `new` rải rác trong logic khó thay thế, một method nhận `Supplier<T>` hoặc `Function<A,T>` có thể cho phép truyền constructor reference trong production và factory kiểm soát được trong test. Ví dụ `copy(..., ArrayList::new)` ở chương trình chính biểu diễn việc lựa chọn implementation thông qua supplier. Nhưng đừng lạm dụng abstraction factory cho một biểu thức đơn giản chỉ chạy tại chỗ.
+**Prefer testable designs:** instead of scattering `new` calls inside hard-to-replace logic, a method taking `Supplier<T>` or `Function<A,T>` allows passing a constructor reference in production and a controllable factory in tests. For example, `copy(..., ArrayList::new)` in the main program expresses choosing an implementation via a supplier. However, do not overuse factory abstractions for a simple expression that only runs in one place.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1:** `Person` có `Person()` và `Person(String)`. `Supplier<Person> a = Person::new` chọn cái nào? **Đáp án:** `Person()`, vì `Supplier.get()` không có tham số.
+**Question 1:** `Person` has `Person()` and `Person(String)`. Which does `Supplier<Person> a = Person::new` select? **Answer:** `Person()`, because `Supplier.get()` takes no parameters.
 
-**Câu 2:** `Function<String,Person> a = Person::new` có chạy constructor tại dòng gán không? **Không.** Constructor được gọi khi `a.apply("An")` thực thi.
+**Question 2:** Does `Function<String,Person> a = Person::new` run the constructor on the assignment line? **No.** The constructor is invoked when `a.apply("An")` executes.
 
-**Câu 3:** Có `Person(String,int)`. Dùng `BiFunction<String,Integer,Person>` được không? **Được**, nếu constructor có thể truy cập và không có ràng buộc khác khiến reference không tương thích; Java có thể unbox `Integer` sang `int`.
+**Question 3:** Given `Person(String,int)`, can you use `BiFunction<String,Integer,Person>`? **Yes**, provided the constructor is accessible and no other constraint makes the reference incompatible; Java can unbox `Integer` to `int`.
 
-**Câu 4:** `IntFunction<ArrayList<String>> f = ArrayList::new; f.apply(100).size()` bằng bao nhiêu? **0**, vì 100 là *capacity*, không phải số phần tử.
+**Question 4:** What is `IntFunction<ArrayList<String>> f = ArrayList::new; f.apply(100).size()`? **0**, because `100` is the *capacity*, not the element count.
 
-**Câu 5:** Vì sao `Supplier<List<String>> factory = List::new` lỗi? **Vì `List` là interface**. Dùng `ArrayList::new` hoặc implementation phù hợp khác.
+**Question 5:** Why does `Supplier<List<String>> factory = List::new` fail? **Because `List` is an interface**. Use `ArrayList::new` or another suitable implementation.
 
-**Câu 6:** Với `Stream<String>`, `map(Person::new)` gọi constructor ngay khi viết `map`? **Không**; pipeline trung gian lazy, constructor chạy khi có terminal operation phù hợp.
+**Question 6:** Given `Stream<String>`, does `map(Person::new)` invoke the constructor right when `map` is written? **No**; intermediate pipelines are lazy, so the constructor runs when a suitable terminal operation executes.
 
-**Câu 7:** Khi nào không nên đổi `s -> new Person(s.trim())` thành `Person::new`? **Khi muốn giữ bước `trim()`**, vì constructor reference không chứa phép chuẩn hóa đó.
+**Question 7:** When should you avoid turning `s -> new Person(s.trim())` into `Person::new`? **When you want to preserve the `trim()` step**, because a constructor reference does not contain that normalization.
 
-## 14. Kết luận và tài liệu chính thức
+## 14. Conclusion and Official Documentation
 
-**`Type::new` là factory expression có kiểu đích**, không phải lời gọi constructor tức thời. Số/loại tham số của SAM quyết định constructor nào được chọn; kết quả do constructor tạo ra phải tương thích với kiểu trả về của functional interface. Với class generic, cần giữ type argument hợp lệ; với mảng dùng `ArrayType::new` và target thích hợp như `IntFunction<T[]>`.
+**`Type::new` is a target-typed factory expression**, not an immediate constructor call. The number and types of the SAM's parameters determine which constructor is chosen; the object created by the constructor must be compatible with the functional interface's return type. For generic classes, keep valid type arguments; for arrays, use `ArrayType::new` and a suitable target such as `IntFunction<T[]>`.
 
-Khi dùng constructor reference trong hệ thống thực tế, hãy kiểm tra **target typing**, overload, khả năng truy cập constructor, checked exception, side effect và vòng đời object. Dùng lambda khi cần logic bổ sung, dùng static factory khi cần policy tạo object chuyên biệt. Đây đều là các nguyên tắc vẫn áp dụng trên Java hiện đại.
+When using constructor references in real systems, verify **target typing**, overloads, constructor accessibility, checked exceptions, side effects, and object lifecycles. Use a lambda when extra logic is needed, and a static factory when specialized object-creation policies are required. These principles all continue to apply in modern Java.
 
-Nguồn tham khảo: [Java Language Specification §15.13 — Method Reference Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13), [JLS §15.9 — Class Instance Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9), [java.util.function — package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html), [Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).
+References: [Java Language Specification §15.13 — Method Reference Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13), [JLS §15.9 — Class Instance Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9), [java.util.function — package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html), [Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html).

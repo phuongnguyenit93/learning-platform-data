@@ -1,52 +1,52 @@
-# Trạng thái lỗi, null và đệ quy theo đặc tả Java 27
+# Error State, Null, and Recursion Under the Java 27 Specification
 
-Trong Java 27, `java.lang.LazyConstant<T>` có bốn trạng thái cần phân biệt khi gọi `get()`: chưa khởi tạo, đang tính toán, đã khởi tạo và trạng thái lỗi. Nếu hàm tính toán trả về giá trị khác `null`, hằng được khởi tạo và mọi lần `get()` sau trả về cùng nội dung. Nếu hàm tính toán ném unchecked exception, trả về `null` hoặc gọi đệ quy chính lazy constant đang được khởi tạo, hằng chuyển sang trạng thái lỗi. Trạng thái lỗi là kết thúc: hàm tính toán không được chạy lại và các lần `get()` tiếp theo ném `NoSuchElementException`.
+In Java 27, `java.lang.LazyConstant<T>` has four distinct states when calling `get()`: uninitialized, computing, initialized, and error state. If the computing function returns a non-`null` value, the constant is initialized and all subsequent `get()` calls return the same content. If the computing function throws an unchecked exception, returns `null`, or recursively calls the same lazy constant being initialized, the constant transitions to the error state. The error state is terminal: the computing function is not invoked again and subsequent `get()` calls throw `NoSuchElementException`.
 
-Đây là hợp đồng của **Lazy Constants (Third Preview)** trong JDK 27, JEP 531. API vẫn là preview, không phải tính năng Java SE ổn định. Nội dung bài tập trung vào quy tắc lỗi, null và đệ quy trong Java 27; cần dùng JDK 27 và bật preview ở cả lúc biên dịch lẫn chạy. [JEP 531](https://openjdk.org/jeps/531) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) · [Java 27 `LazyConstant` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) · [Lazy Constants — Java 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html).
+This is the contract of **Lazy Constants (Third Preview)** in JDK 27, JEP 531. The API remains preview, not a stable Java SE feature. This lesson focuses on error, null, and recursion rules in Java 27; JDK 27 must be used with preview enabled at both compile time and runtime. [JEP 531](https://openjdk.org/jeps/531) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) · [Java 27 `LazyConstant` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) · [Lazy Constants — Java 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html).
 
-## 1. Vòng đời và trạng thái của một lazy constant
+## 1. Lifecycle and States of a Lazy Constant
 
-`LazyConstant.of(Supplier<? extends T>)` tạo một holder chưa có nội dung. Hàm `Supplier` chỉ được gọi khi có lần `get()` đầu tiên. Sau khi tính toán thành công, nội dung không thể thay đổi; JVM có thể tối ưu các lần đọc sau như đối với một hằng.
+`LazyConstant.of(Supplier<? extends T>)` creates a holder with no content yet. The `Supplier` function is invoked only upon the first `get()` call. Once computation succeeds, the content cannot change; the JVM may optimize subsequent reads as it would for a constant.
 
-Tính bất biến ở đây áp dụng cho **liên kết giữa lazy constant và object được giữ**: không thể thay object sau khi khởi tạo. Object đó vẫn có thể mutable, ví dụ một `ArrayList`; thay đổi phần tử của object không làm lazy constant quay lại trạng thái chưa khởi tạo.
+Immutability here applies to **the binding between the lazy constant and the held object**: the object cannot be swapped after initialization. That object itself may still be mutable, such as an `ArrayList`; modifying elements of the object does not revert the lazy constant back to the uninitialized state.
 
-| Trạng thái | Điều gì xảy ra | Hành vi của `get()` |
+| State | What Happens | Behavior of `get()` |
 |---|---|---|
-| **Chưa khởi tạo** | Supplier chưa được gọi; chưa có nội dung. | Lần gọi đầu tiên bắt đầu tính toán. |
-| **Đang tính toán** | Một thread được chọn chạy supplier. Các thread cạnh tranh chờ kết quả. | Thread đang tính toán thực hiện supplier; thread khác đợi cho đến khi thành công hoặc thất bại. |
-| **Đã khởi tạo** | Supplier trả về một giá trị khác `null`; nội dung trở thành bất biến. | Trả về cùng nội dung đã được khởi tạo, không gọi supplier lần nữa. |
-| **Lỗi** | Supplier ném unchecked exception, trả về `null`, hoặc phát hiện lời gọi đệ quy. | Lần gây lỗi ném `NoSuchElementException` có cause; các lần sau tiếp tục ném `NoSuchElementException` và không tính toán lại. |
+| **Uninitialized** | Supplier has not been called; no content yet. | First call begins computation. |
+| **Computing** | One thread is chosen to run the supplier. Competing threads wait for the result. | The computing thread executes the supplier; other threads wait until it succeeds or fails. |
+| **Initialized** | Supplier returned a non-`null` value; content becomes immutable. | Returns the same initialized content without calling the supplier again. |
+| **Error** | Supplier threw an unchecked exception, returned `null`, or a recursive call was detected. | The failing call throws `NoSuchElementException` with a cause; subsequent calls continue throwing `NoSuchElementException` without recomputing. |
 
-Có thể hình dung luồng trạng thái như sau:
+The state transitions can be visualized as follows:
 
 ```text
-             get() đầu tiên
-  Chưa khởi tạo ----------------> Đang tính toán
+             first get()
+  Uninitialized ----------------> Computing
                                       |
                    +------------------+------------------+
                    |                                     |
-             trả về khác null                unchecked exception / null /
+             returns non-null                unchecked exception / null /
                    |                         recursive invocation
                    v                                     v
-             Đã khởi tạo                              Trạng thái lỗi
+              Initialized                            Error state
                    |                                     |
-             get() sau: value                    get() sau: NoSuchElementException
+             later get(): value              later get(): NoSuchElementException
 ```
 
-Điểm khác biệt quan trọng là trạng thái lỗi không giống trạng thái chưa khởi tạo. Một hằng ở trạng thái chưa khởi tạo vẫn có thể bắt đầu lần tính toán đầu tiên. Một hằng đã ở trạng thái lỗi sẽ không thử lại supplier, kể cả khi nguyên nhân lỗi ban đầu có thể đã biến mất.
+A critical distinction is that the error state is not the same as the uninitialized state. A constant in the uninitialized state can still begin its first computation. A constant already in the error state will not retry the supplier, even if the original root cause of the failure may have gone away.
 
-## 2. Supplier ném unchecked exception: lỗi được ghi nhớ
+## 2. Supplier Throws an Unchecked Exception: Failure Is Remembered
 
-Supplier có kiểu `Supplier<? extends T>`, nên phương thức `get()` của nó không khai báo checked exception. Các lỗi được xử lý theo hợp đồng này là unchecked exception, bao gồm `RuntimeException` và `Error`.
+The supplier has type `Supplier<? extends T>`, so its `get()` method does not declare checked exceptions. Failures handled by this contract are unchecked exceptions, including `RuntimeException` and `Error`.
 
-Khi supplier ném unchecked exception:
+When the supplier throws an unchecked exception:
 
-1. Lazy constant không được khởi tạo nội dung.
-2. Lazy constant chuyển sang trạng thái lỗi.
-3. Lần `LazyConstant.get()` gây ra lỗi ném `NoSuchElementException`; unchecked exception ban đầu được đặt làm `cause`.
-4. Mọi lần `get()` tiếp theo tiếp tục ném `NoSuchElementException`, không gọi supplier nữa. Các exception ở những lần sau không có cause; thông báo có tên lớp của unchecked exception ban đầu.
+1. The lazy constant is not initialized with content.
+2. The lazy constant transitions to the error state.
+3. The `LazyConstant.get()` call that caused the failure throws `NoSuchElementException`; the original unchecked exception is set as its `cause`.
+4. All subsequent `get()` calls continue to throw `NoSuchElementException`, without invoking the supplier again. Exceptions on later calls have no cause; the message contains the class name of the original unchecked exception.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.NoSuchElementException;
@@ -76,13 +76,13 @@ public class LazyFailureExample {
 }
 ```
 
-Kết quả cần hiểu:
+Key expected results:
 
-- Lần gọi đầu tiên ném `NoSuchElementException` có cause là `IllegalStateException` với thông báo lỗi ban đầu.
-- Lần gọi thứ hai cũng ném `NoSuchElementException`, nhưng không có cause và supplier không chạy lại.
-- `attempts` bằng `1`, không phải `2`.
+- The first call throws `NoSuchElementException` whose cause is `IllegalStateException` with the original error message.
+- The second call also throws `NoSuchElementException`, but with no cause, and the supplier does not run again.
+- `attempts` is `1`, not `2`.
 
-Không bắt riêng `IllegalStateException` ở phía gọi để chờ nó xuất hiện trực tiếp từ `config.get()`: Java 27 chuyển lỗi tính toán thành `NoSuchElementException` và giữ exception ban đầu trong `getCause()`. Nếu cần ghi log nguyên nhân, hãy ghi cả exception ngoài lẫn cause.
+Do not catch `IllegalStateException` directly on the caller side expecting it to emerge directly from `config.get()`: Java 27 wraps computation failures into `NoSuchElementException` and preserves the original exception in `getCause()`. If you need to log the root cause, log both the outer exception and its cause.
 
 ```java
 try {
@@ -98,11 +98,11 @@ try {
 }
 ```
 
-Cause chỉ có ở lần lỗi đầu tiên theo cách xử lý được mô tả trong API. Vì vậy, nếu cần chẩn đoán nguyên nhân gốc, hãy ghi nhận exception ngay lần đầu; không dựa vào một lần `get()` bất kỳ về sau để lấy lại stack trace ban đầu.
+The cause is present only on the initial failure per the API behavior. Therefore, if you need to diagnose the root cause, record the exception on the very first failure; do not rely on an arbitrary later `get()` call to recover the original stack trace.
 
-## 3. Supplier trả về `null`
+## 3. Supplier Returns `null`
 
-Lazy constant không thể chứa `null`. Khi supplier trả về `null`, lần `get()` đó ném `NoSuchElementException` với một `NullPointerException` làm cause. Lazy constant chuyển sang trạng thái lỗi; lần `get()` sau không gọi supplier lần nữa và tiếp tục ném `NoSuchElementException`.
+A lazy constant cannot hold `null`. When the supplier returns `null`, that `get()` call throws `NoSuchElementException` with a `NullPointerException` as its cause. The lazy constant transitions to the error state; subsequent `get()` calls do not invoke the supplier again and continue throwing `NoSuchElementException`.
 
 ```java
 import java.util.NoSuchElementException;
@@ -121,22 +121,22 @@ public class LazyNullExample {
         try {
             name.get();
         } catch (NoSuchElementException ex) {
-            System.out.println(ex.getCause()); // null: lần gọi sau không có cause
+            System.out.println(ex.getCause()); // null: subsequent calls have no cause
         }
     }
 }
 ```
 
-Phân biệt hai trường hợp null:
+Distinguish two null cases:
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 |---|---|
-| Truyền `null` thay cho supplier vào `LazyConstant.of(...)` | Factory ném `NullPointerException` ngay khi tạo lazy constant. Chưa có lazy constant nào được tạo để chuyển trạng thái. |
-| Supplier hợp lệ nhưng trả về `null` khi `get()` gọi nó | Lazy constant chuyển sang trạng thái lỗi; lần `get()` đầu ném `NoSuchElementException` có cause `NullPointerException`. |
+| Passing `null` instead of a supplier to `LazyConstant.of(...)` | The factory throws `NullPointerException` immediately upon creating the lazy constant. No lazy constant is created to transition state. |
+| Valid supplier returns `null` when `get()` invokes it | The lazy constant transitions to the error state; the first `get()` throws `NoSuchElementException` with `NullPointerException` as cause. |
 
-### Khi kết quả nghiệp vụ có thể vắng mặt
+### When a Business Result May Be Absent
 
-Nếu `null` có ý nghĩa nghiệp vụ, hãy bọc nó trong một holder khác null, thường là `Optional<T>`. `Optional.empty()` là một đối tượng hợp lệ nên lazy constant có thể lưu nó:
+If `null` carries business meaning, wrap it in a non-null holder, typically `Optional<T>`. `Optional.empty()` is a valid object so the lazy constant can store it:
 
 ```java
 import java.util.Optional;
@@ -154,15 +154,15 @@ if (result.isPresent()) {
 }
 ```
 
-Ở đây supplier luôn trả về một `Optional` khác null. Giá trị không tồn tại được biểu diễn bằng `Optional.empty()`, không biến lazy constant thành trạng thái lỗi. Cách này tách rõ “đã tính thành công và không có kết quả” với “không thể tính toán thành công”.
+Here, the supplier always returns a non-null `Optional`. An absent value is represented by `Optional.empty()`, without putting the lazy constant into the error state. This cleanly separates "computed successfully with no result" from "failed to compute".
 
-## 4. Đệ quy trực tiếp và gián tiếp
+## 4. Direct and Indirect Recursion
 
-Một supplier không được gọi lại `get()` trên chính lazy constant đang chạy supplier đó. Nếu điều này xảy ra trực tiếp hoặc thông qua một chuỗi phụ thuộc, API phát hiện lời gọi đệ quy. Lần `get()` gây ra đệ quy ném `NoSuchElementException` với `IllegalStateException` làm cause và lazy constant chuyển sang trạng thái lỗi.
+A supplier must not call `get()` on the same lazy constant currently executing that supplier. If this happens directly or through a dependency chain, the API detects the recursive call. The `get()` call causing recursion throws `NoSuchElementException` with `IllegalStateException` as its cause, and the lazy constant transitions to the error state.
 
-### Đệ quy trực tiếp
+### Direct Recursion
 
-Ví dụ sau minh họa một supplier tự yêu cầu nội dung của chính lazy constant:
+The following example shows a supplier requesting the content of its own lazy constant:
 
 ```java
 import java.util.NoSuchElementException;
@@ -182,11 +182,11 @@ public class DirectRecursionExample {
 }
 ```
 
-Lần `VALUE.get()` đầu bắt đầu chạy supplier. Supplier gọi `VALUE.get()` lần nữa trong khi lần tính toán đầu vẫn chưa hoàn tất. Đây là recursive invocation, không phải một lần đọc nội dung đã khởi tạo. Java 27 phát hiện tình huống này và báo lỗi theo hợp đồng của `LazyConstant`.
+The first `VALUE.get()` begins executing the supplier. The supplier calls `VALUE.get()` again while the initial computation has not yet finished. This is a recursive invocation, not a read of initialized content. Java 27 detects this condition and reports failure per the `LazyConstant` contract.
 
-### Đệ quy gián tiếp qua dependency graph
+### Indirect Recursion Through a Dependency Graph
 
-Đệ quy cũng có thể xuất hiện khi hai hoặc nhiều lazy constant phụ thuộc vòng tròn:
+Recursion can also occur when two or more lazy constants have a circular dependency:
 
 ```text
 LazyConstant A
@@ -200,9 +200,9 @@ LazyConstant C
       +----------> LazyConstant A
 ```
 
-Ví dụ, supplier của `A` gọi `B.get()`, supplier của `B` gọi `C.get()`, và supplier của `C` gọi `A.get()`. Khi quay lại `A` trước khi lần khởi tạo ban đầu hoàn tất, API phát hiện đệ quy. Những lazy constant ở phía ngoài cũng có thể chuyển sang trạng thái lỗi khi supplier của chúng thoát ra bằng unchecked exception do dependency bên trong ném.
+For example, `A`'s supplier calls `B.get()`, `B`'s supplier calls `C.get()`, and `C`'s supplier calls `A.get()`. Returning to `A` before the initial initialization completes causes the API to detect recursion. Outer lazy constants can also enter the error state when their suppliers exit via the unchecked exception thrown by the inner dependency.
 
-Một dependency graph một chiều là hợp lệ:
+A unidirectional dependency graph is valid:
 
 ```java
 static final LazyConstant<DatabaseConfig> DATABASE =
@@ -212,32 +212,32 @@ static final LazyConstant<ServiceClient> CLIENT =
         LazyConstant.of(() -> new ServiceClient(DATABASE.get()));
 ```
 
-`CLIENT` phụ thuộc `DATABASE`, nhưng `DATABASE` không gọi ngược `CLIENT`. Khi `CLIENT.get()` được gọi lần đầu, `DATABASE` được khởi tạo trước nếu chưa có. Hãy thiết kế các dependency theo một chiều hoặc phá vòng phụ thuộc bằng cách tách phần dữ liệu chung thành một lazy constant độc lập.
+`CLIENT` depends on `DATABASE`, while `DATABASE` does not call back into `CLIENT`. When `CLIENT.get()` is called for the first time, `DATABASE` is initialized first if needed. Design dependencies unidirectionally or break cycles by extracting shared data into an independent lazy constant.
 
-## 5. Phân biệt đệ quy LazyConstant với chu trình khởi tạo class
+## 5. Distinguishing LazyConstant Recursion from Class Initialization Cycles
 
-Có hai loại chu trình có thể xuất hiện trong code dùng static lazy constants:
+Two types of cycles can appear in code using static lazy constants:
 
-| Loại chu trình | Nguyên nhân | Cách hiểu |
+| Cycle Type | Cause | Interpretation |
 |---|---|---|
-| Recursive invocation của `LazyConstant` | Supplier đang tính toán gọi trực tiếp hoặc gián tiếp `get()` trên chính lazy constant đó. | API phát hiện đệ quy và ném `NoSuchElementException` với `IllegalStateException` làm cause; lazy constant đi vào trạng thái lỗi. |
-| Chu trình khởi tạo class/interface | Các static field initializer hoặc static initializer của nhiều class phụ thuộc vòng tròn vào thứ tự khởi tạo class. | Được điều chỉnh bởi quy tắc khởi tạo class tại JLS §12.4; có thể gây lỗi khởi tạo class độc lập với cơ chế phát hiện đệ quy của `LazyConstant`. |
+| Recursive invocation of `LazyConstant` | The computing supplier directly or indirectly calls `get()` on that same lazy constant. | The API detects recursion and throws `NoSuchElementException` with `IllegalStateException` as cause; the lazy constant enters the error state. |
+| Class/interface initialization cycle | Static field initializers or static initializers across multiple classes circularly depend on class initialization order. | Governed by class initialization rules in JLS §12.4; can cause class initialization errors independently of `LazyConstant`'s recursion detection. |
 
-Javadoc Java 27 cảnh báo rằng việc dùng lazy constant trong static initializer có thể tương tác với thứ tự khởi tạo class. Do đó, không nên xem mọi lỗi liên quan đến dependency vòng tròn là cùng một exception. Hãy xác định stack trace cho biết lỗi xảy ra khi `LazyConstant.get()` phát hiện recursive invocation hay trong quá trình JVM khởi tạo class.
+The Java 27 Javadoc warns that using lazy constants in static initializers can interact with class initialization order. Therefore, do not treat every error involving circular dependencies as the same exception. Check the stack trace to determine whether the failure occurred when `LazyConstant.get()` detected recursive invocation or during JVM class initialization.
 
-## 6. Lỗi có được thử lại không?
+## 6. Are Failures Retried?
 
-Không. Trong Java 27, một lazy constant chỉ được tính tối đa một lần. Khi supplier thất bại, lazy constant ghi nhớ trạng thái lỗi. Không có thao tác reset để chuyển nó về trạng thái chưa khởi tạo; gọi `get()` lại không chạy supplier lần nữa.
+No. In Java 27, a lazy constant is computed at most once. When the supplier fails, the lazy constant remembers the error state. There is no reset operation to return it to the uninitialized state; calling `get()` again does not rerun the supplier.
 
-Điều này có ảnh hưởng trực tiếp đến cách thiết kế supplier:
+This directly affects supplier design:
 
-- Không dùng lazy constant cho một thao tác vốn thường xuyên thất bại tạm thời và cần tự động thử lại ở lần truy cập tiếp theo.
-- Nếu việc tạo nội dung cần retry, hãy thực hiện chính sách retry có giới hạn ngay bên trong supplier trước khi supplier trả kết quả hoặc ném exception cuối cùng.
-- Nếu retry vẫn thất bại và supplier ném unchecked exception, lazy constant chuyển sang trạng thái lỗi vĩnh viễn.
-- Nếu cần thử lại sau một khoảng thời gian hoặc sau khi cấu hình thay đổi, hãy dùng một cơ chế quản lý vòng đời có hỗ trợ retry/reset phù hợp; `LazyConstant` không phải cache có thời hạn hoặc một future có thể reset.
-- Tránh để supplier phụ thuộc vào dữ liệu bên ngoài có thể thay đổi sau lần tính toán đầu tiên nếu nội dung cần phản ánh thay đổi đó.
+- Do not use a lazy constant for an operation prone to transient failures that needs automatic retries on subsequent accesses.
+- If creating content requires retries, implement a bounded retry policy right inside the supplier before it returns a result or throws a final exception.
+- If retries still fail and the supplier throws an unchecked exception, the lazy constant permanently enters the error state.
+- If you need to retry after an interval or after configuration changes, use a lifecycle management mechanism supporting retry/reset; `LazyConstant` is neither a timed cache nor a resettable future.
+- Avoid letting the supplier depend on external data that may change after the first computation if the content must reflect those changes.
 
-Ví dụ retry có giới hạn ngay bên trong supplier:
+Example of bounded retry inside the supplier:
 
 ```java
 static String loadWithBoundedRetry() {
@@ -259,65 +259,65 @@ static final LazyConstant<String> CONFIG =
         LazyConstant.of(MyApplication::loadWithBoundedRetry);
 ```
 
-Trong ví dụ, supplier tự xử lý tối đa ba lần thử. Nếu cuối cùng vẫn thất bại, exception cuối cùng được chuyển thành nguyên nhân của lỗi trạng thái lazy constant. Không nên đặt vòng retry vô hạn trong supplier vì thread đầu tiên có thể giữ các thread khác chờ vô thời hạn.
+In this example, the supplier handles up to three attempts itself. If it still fails at the end, the last exception becomes the cause of the lazy constant's error state. Do not put an unbounded retry loop inside the supplier because the first thread could keep all other threads waiting indefinitely.
 
-## 7. Tính đồng thời khi có lỗi
+## 7. Concurrency Under Failures
 
-Lazy constant được khởi tạo nguyên tử và tối đa một lần. Khi nhiều thread gọi `get()` cùng lúc:
+A lazy constant is initialized atomically and at most once. When multiple threads call `get()` simultaneously:
 
-1. Chỉ một thread được chọn chạy supplier; đây là computing thread.
-2. Các thread còn lại chờ cho đến khi quá trình tính toán thành công hoặc thất bại.
-3. Nếu thành công, các thread nhận cùng nội dung đã khởi tạo.
-4. Nếu thất bại, các thread quan sát trạng thái lỗi; không thread nào được chạy supplier lần nữa.
+1. Only one thread is selected to run the supplier; this is the computing thread.
+2. Remaining threads wait until computation succeeds or fails.
+3. Upon success, threads receive the same initialized content.
+4. Upon failure, threads observe the error state; no thread runs the supplier again.
 
-Việc supplier chạy và nội dung được khởi tạo có quan hệ happens-before với việc đọc nội dung đã khởi tạo. Điều này bảo đảm safe publication cho nội dung, bao gồm các `final` field của đối tượng mới tạo. Khi supplier thất bại, không có nội dung hợp lệ để publish; các thread chờ sẽ thấy trạng thái lỗi theo hợp đồng API.
+Running the supplier and initializing the content has a happens-before relationship with reading the initialized content. This guarantees safe publication for the content, including `final` fields of newly created objects. When the supplier fails, there is no valid content to publish; waiting threads observe the error state per the API contract.
 
-Thread bị interrupt không làm hủy quá trình khởi tạo: `LazyConstant.get()` không xóa interrupt status và không ném `InterruptedException`. Nếu supplier bị block vô thời hạn, các thread khác đang chờ cùng lazy constant cũng có thể bị block vô thời hạn. API không cung cấp timeout hoặc cancellation cho lần khởi tạo.
+Thread interruption does not cancel initialization: `LazyConstant.get()` does not clear the interrupt status and does not throw `InterruptedException`. If the supplier blocks indefinitely, other threads waiting on the same lazy constant may also block indefinitely. The API provides no timeout or cancellation for initialization.
 
-Vì vậy, supplier nên có thời gian thực thi hữu hạn và xử lý rõ timeout ở các thao tác I/O bên trong. Đừng dùng `LazyConstant` để giữ một tác vụ mạng không giới hạn thời gian nếu nhiều thread quan trọng sẽ cùng chờ `get()`.
+Therefore, the supplier should have finite execution time and explicitly configure timeouts on internal I/O operations. Do not use `LazyConstant` to hold an unbounded network task if multiple critical threads will wait on `get()`.
 
-## 8. Thay đổi quan trọng từ Java 26 sang Java 27
+## 8. Key Changes from Java 26 to Java 27
 
-Đặc tả Java 26 và Java 27 mô tả hành vi lỗi khác nhau. Java 26 là lần preview thứ hai (JEP 526); Java 27 là lần preview thứ ba (JEP 531). Khi code theo JDK 27, phải tuân thủ hợp đồng Java 27:
+The Java 26 and Java 27 specifications describe different failure behaviors. Java 26 is the second preview (JEP 526); Java 27 is the third preview (JEP 531). When coding for JDK 27, follow the Java 27 contract:
 
-| Trường hợp | Java 26 — Second Preview | Java 27 — Third Preview |
+| Case | Java 26 — Second Preview | Java 27 — Third Preview |
 |---|---|---|
-| Supplier ném unchecked exception | Throwable được chuyển trực tiếp tới caller; lazy constant vẫn chưa khởi tạo và lần `get()` sau có thể thử lại. | Lazy constant chuyển sang trạng thái lỗi; lần đầu ném `NoSuchElementException` có cause là unchecked exception ban đầu; lần sau không chạy lại supplier. |
-| Supplier trả về `null` | Ném `NullPointerException`; lazy constant vẫn chưa khởi tạo. | Ném `NoSuchElementException` có cause là `NullPointerException`; lazy constant chuyển sang trạng thái lỗi. |
-| Supplier gọi đệ quy `get()` | Ném `IllegalStateException`; lazy constant vẫn chưa khởi tạo. | Ném `NoSuchElementException` có cause là `IllegalStateException`; lazy constant chuyển sang trạng thái lỗi. |
-| Quan sát trạng thái | Preview API có `isInitialized()` và `orElse(...)`. | Hai phương thức `isInitialized()` và `orElse(...)` đã bị loại khỏi API preview Java 27. |
+| Supplier throws unchecked exception | Throwable is propagated directly to caller; lazy constant stays uninitialized and a later `get()` may retry. | Lazy constant transitions to error state; first call throws `NoSuchElementException` with original unchecked exception as cause; later calls do not rerun supplier. |
+| Supplier returns `null` | Throws `NullPointerException`; lazy constant stays uninitialized. | Throws `NoSuchElementException` with `NullPointerException` as cause; lazy constant transitions to error state. |
+| Supplier recursively calls `get()` | Throws `IllegalStateException`; lazy constant stays uninitialized. | Throws `NoSuchElementException` with `IllegalStateException` as cause; lazy constant transitions to error state. |
+| Observing state | Preview API has `isInitialized()` and `orElse(...)`. | Both `isInitialized()` and `orElse(...)` were removed from the Java 27 preview API. |
 
-Không mang giả định retry của JDK 26 sang JDK 27. Cũng không viết code mới dựa trên `isInitialized()` hoặc `orElse(...)` của preview Java 26: hai phương thức này không còn trong API Java 27. Nếu cần biểu diễn kết quả có thể vắng mặt, dùng `Optional` làm nội dung; nếu cần biết trạng thái, thiết kế API ở lớp ứng dụng thay vì dựa vào các phương thức preview đã bị loại bỏ.
+Do not carry JDK 26 retry assumptions into JDK 27. Likewise, do not write new code relying on `isInitialized()` or `orElse(...)` from the Java 26 preview: both methods no longer exist in the Java 27 API. If you need to represent a potentially absent result, use `Optional` as the content; if you need to inspect state, design an API in the application layer rather than relying on removed preview methods.
 
-## 9. Cách biên dịch và chạy trên JDK 27
+## 9. How to Compile and Run on JDK 27
 
-`LazyConstant` thuộc package `java.lang` và module `java.base`. Không cần import bắt buộc cho `java.lang`, cũng không cần `--add-modules`. Tuy nhiên, vì đây là preview API, compiler và runtime đều phải bật preview:
+`LazyConstant` belongs to package `java.lang` and module `java.base`. No explicit import is required for `java.lang`, nor is `--add-modules` needed. However, because it is a preview API, both compiler and runtime must enable preview:
 
 ```bash
-# Dùng JDK 27 để biên dịch
+# Compile using JDK 27
 javac --release 27 --enable-preview -d out src/LazyFailureExample.java
 
-# Chạy bằng JDK 27 và bật preview
+# Run with JDK 27 and preview enabled
 java --enable-preview -cp out LazyFailureExample
 ```
 
-Không dùng class file đã biên dịch với preview của Java 26 để chạy trên Java 27. Preview được gắn với release cụ thể; hãy biên dịch lại bằng JDK 27. Trước khi sử dụng trong ứng dụng, kiểm tra lại preview status trong JDK mục tiêu vì API có thể tiếp tục thay đổi hoặc bị rút lại.
+Do not take class files compiled with Java 26 preview and run them on Java 27. Preview features are tied to a specific release; recompile using JDK 27. Before using in an application, verify preview status in the target JDK because the API may continue changing or be withdrawn.
 
-## 10. Checklist xử lý lỗi LazyConstant
+## 10. LazyConstant Error-Handling Checklist
 
-- [ ] Đã xác nhận đang đọc Javadoc của đúng JDK 27, không áp dụng nhầm semantics của preview Java 26.
-- [ ] Đã phân biệt lỗi do supplier ném exception, supplier trả `null`, factory nhận supplier `null` và recursive invocation.
-- [ ] Đã bắt `NoSuchElementException` từ `get()` và đọc `getCause()` để ghi nhận nguyên nhân đầu tiên.
-- [ ] Đã hiểu các lần `get()` sau lỗi không chạy lại supplier và exception sau không còn cause.
-- [ ] Đã dùng `Optional` hoặc holder khác null khi kết quả nghiệp vụ có thể vắng mặt.
-- [ ] Đã kiểm tra dependency graph để tránh vòng phụ thuộc trực tiếp hoặc gián tiếp.
-- [ ] Đã phân biệt recursive invocation với lỗi do thứ tự khởi tạo class tại JLS §12.4.
-- [ ] Đã quyết định retry ở bên trong supplier hoặc dùng cơ chế khác nếu cần retry sau khi lazy constant đã lỗi.
-- [ ] Đã bảo đảm supplier không block vô thời hạn và hiểu interrupt không hủy khởi tạo.
-- [ ] Đã loại bỏ sự phụ thuộc vào `isInitialized()` và `orElse(...)` của Java 26 preview.
-- [ ] Đã bật `--enable-preview` ở cả biên dịch và chạy với cùng JDK 27.
+- [ ] Verified reading Javadoc for JDK 27 specifically, without mistakenly applying Java 26 preview semantics.
+- [ ] Distinguished failures caused by supplier throwing an exception, supplier returning `null`, factory receiving a `null` supplier, and recursive invocation.
+- [ ] Caught `NoSuchElementException` from `get()` and inspected `getCause()` to record the initial cause.
+- [ ] Understood that `get()` calls after failure do not rerun the supplier and subsequent exceptions carry no cause.
+- [ ] Used `Optional` or a non-null holder when business results can be absent.
+- [ ] Checked the dependency graph to avoid direct or indirect circular dependencies.
+- [ ] Distinguished recursive invocation from failures caused by class initialization order per JLS §12.4.
+- [ ] Placed retries inside the supplier or used another mechanism if retry is needed after a lazy constant fails.
+- [ ] Ensured suppliers do not block indefinitely and understood interrupts do not cancel initialization.
+- [ ] Removed dependencies on `isInitialized()` and `orElse(...)` from the Java 26 preview.
+- [ ] Enabled `--enable-preview` at both compile time and runtime with the same JDK 27.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 27 — `LazyConstant`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html)
 - [Java SE 27 — Lazy Constants, Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html)
@@ -329,4 +329,4 @@ Không dùng class file đã biên dịch với preview của Java 26 để ch�
 - [JLS §17.4.5 — Happens-before Order](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.4.5)
 - [The `javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
 
-*Cập nhật nội dung: 27-11-2026. Lazy Constants vẫn là preview lần thứ ba trong Java 27; exception, null và recursion phải được xử lý theo hợp đồng Java 27 trước khi nâng cấp sang preview hoặc release tiếp theo.*
+*Content updated: 2026-11-27. Lazy Constants remain in third preview in Java 27; exceptions, null, and recursion must be handled according to the Java 27 contract before upgrading to subsequent previews or releases.*

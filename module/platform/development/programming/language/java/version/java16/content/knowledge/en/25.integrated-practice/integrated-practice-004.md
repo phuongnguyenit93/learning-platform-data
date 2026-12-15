@@ -1,28 +1,28 @@
-# Refactor lớp DTO thành record và kiểm tra hợp đồng API hiện có
+# Refactoring a DTO Class into a Record and Verifying Existing API Contracts
 
-## 1. Bối cảnh và mục tiêu thực hành
+## 1. Context and Practice Objectives
 
-DTO (Data Transfer Object) mang dữ liệu giữa các tầng ứng dụng hoặc giữa ứng dụng và client API. Một DTO đơn giản thường có field, constructor, getter và setter. Cách viết này quen thuộc nhưng tạo nhiều mã lặp và cho phép trạng thái object thay đổi sau khi tạo.
+A DTO (Data Transfer Object) carries data between application layers or between an application and an API client. A typical DTO often has fields, constructors, getters, and setters. This approach is familiar, but it introduces boilerplate and allows object state to change after creation.
 
-Java record, được hoàn thiện trong Java 16 qua JEP 395, là một dạng class dành cho dữ liệu. Compiler tự tạo canonical constructor, accessor cho từng component, `equals()`, `hashCode()` và `toString()`. Record phù hợp với DTO có trạng thái được xác định khi khởi tạo và không cần thay đổi sau đó.
+A Java record, finalized in Java 16 via JEP 395, is a kind of class intended for carrying data. The compiler automatically generates the canonical constructor, accessors for each component, `equals()`, `hashCode()`, and `toString()`. Records fit DTOs whose state is established at instantiation and does not need to be mutated afterward.
 
-Refactor DTO class thành record có thể giảm mã lặp và làm rõ hợp đồng dữ liệu. Tuy nhiên, thay đổi này ảnh hưởng đến cách code Java tạo và đọc object, cách thư viện serialize dữ liệu, cách so sánh object và khả năng tương thích với consumer hiện tại.
+Refactoring a DTO class into a record can reduce boilerplate and clarify data contracts. However, this change affects how Java code constructs and reads objects, how libraries serialize data, how objects are compared, and compatibility with existing consumers.
 
-Bài thực hành sử dụng DTO khách hàng để đi qua quy trình:
+This practice uses a customer DTO to walk through the workflow:
 
-1. Khảo sát DTO class và các nơi đang sử dụng.
-2. Ghi lại hợp đồng Java và JSON hiện tại.
-3. Thiết kế record component và constructor.
-4. Chuyển mapper/controller sang cách tạo record.
-5. Kiểm tra tính bất biến và value semantics.
-6. Chạy contract test để xác nhận API vẫn giữ hành vi đã công bố.
-7. Quyết định cách phát hành nếu thay đổi không tương thích.
+1. Audit the DTO class and all call sites.
+2. Document the current Java and JSON contracts.
+3. Design the record components and constructor.
+4. Migrate mappers/controllers to record instantiation.
+5. Verify immutability and value semantics.
+6. Run contract tests to confirm the API preserves its published behavior.
+7. Decide the release strategy if changes are breaking.
 
-Record là một loại class trong Java, không phải annotation hay thư viện ngoài.
+A record is a kind of class in Java, not an annotation or an external library.
 
-## 2. Khảo sát DTO hiện tại trước khi refactor
+## 2. Auditing the Current DTO Before Refactoring
 
-Giả sử ứng dụng có DTO mutable:
+Suppose the application has a mutable DTO:
 
 ~~~java
 import java.util.List;
@@ -70,7 +70,7 @@ public class CustomerDto {
 }
 ~~~
 
-Một nơi tạo DTO có thể viết:
+A place creating the DTO might look like:
 
 ~~~java
 CustomerDto dto = new CustomerDto();
@@ -80,35 +80,35 @@ dto.setEmail(customer.email());
 dto.setRoles(customer.roles());
 ~~~
 
-Cách viết này có một số đặc điểm cần ghi nhận:
+This style has several characteristics to note:
 
-- Object được tạo trước khi có đủ dữ liệu.
-- Consumer có thể gọi setter theo thứ tự bất kỳ.
-- Object có thể tồn tại ở trạng thái thiếu field giữa các lần gọi setter.
-- `roles` có thể trỏ tới một list mà caller khác tiếp tục thay đổi.
-- Nếu class không override `equals()` và `hashCode()`, hai DTO chứa cùng dữ liệu vẫn không được xem là bằng nhau theo giá trị.
-- Constructor không thể bảo đảm mọi instance đều thỏa các bất biến dữ liệu.
+- The object is constructed before all data is available.
+- Consumers can call setters in any order.
+- The object can exist in a partially populated state between setter calls.
+- `roles` may point to a list that another caller continues to mutate.
+- If the class does not override `equals()` and `hashCode()`, two DTOs holding the same data are not considered equal by value.
+- Constructors cannot guarantee that every instance satisfies data invariants.
 
-Trước khi thay đổi, hãy tìm tất cả nơi gọi constructor, getter, setter, reflection, serializer, mapper và test. Một DTO có vẻ chỉ được dùng trong controller vẫn có thể được framework khởi tạo hoặc đọc qua JavaBeans conventions.
+Before making changes, locate every call to constructors, getters, setters, reflection, serializers, mappers, and tests. A DTO that appears to be used only in a controller might still be instantiated or read by a framework via JavaBeans conventions.
 
-### Bảng khảo sát
+### Audit Table
 
-| Khu vực | Câu hỏi cần trả lời |
+| Area | Questions to Answer |
 | --- | --- |
-| Constructor | Consumer có dùng constructor không tham số không? |
-| Getter | Consumer gọi `getId()` hay accessor khác? |
-| Setter | Có nơi nào cập nhật DTO sau khi tạo không? |
-| Reflection | Framework có tìm property theo JavaBeans convention không? |
-| JSON | Field name, kiểu dữ liệu, nullability và format hiện tại là gì? |
-| Equality | DTO có được dùng làm key trong Map/Set hoặc so sánh trong test không? |
-| Collection | Ai sở hữu list/map bên trong DTO? |
-| Validation | Quy tắc dữ liệu đang được kiểm tra ở đâu? |
+| Constructor | Do consumers rely on the no-arg constructor? |
+| Getter | Do consumers call `getId()` or other accessors? |
+| Setter | Does any code update the DTO after creation? |
+| Reflection | Does any framework look up properties via JavaBeans conventions? |
+| JSON | What are the current field names, data types, nullability, and formats? |
+| Equality | Is the DTO used as a key in a Map/Set or compared in tests? |
+| Collection | Who owns the lists/maps inside the DTO? |
+| Validation | Where are data rules currently enforced? |
 
-Không nên bắt đầu refactor trước khi có câu trả lời cho các câu hỏi này. Chúng xác định record có phù hợp với vai trò hiện tại của DTO hay không.
+Do not start refactoring before answering these questions. They determine whether a record fits the DTO's current role.
 
-## 3. Ghi lại hợp đồng API hiện tại
+## 3. Documenting the Current API Contract
 
-Giả sử endpoint hiện trả về:
+Suppose the endpoint currently returns:
 
 ~~~json
 {
@@ -119,30 +119,30 @@ Giả sử endpoint hiện trả về:
 }
 ~~~
 
-Đây là hợp đồng mà client có thể sử dụng. Khi refactor, cần giữ các đặc điểm đã công bố trừ khi có quyết định thay đổi API rõ ràng.
+This is the contract clients may depend on. When refactoring, preserve published characteristics unless there is an explicit decision to change the API.
 
-Hãy ghi lại tối thiểu:
+Document at minimum:
 
-- Tên field JSON và kiểu dữ liệu.
-- Field nào bắt buộc, field nào có thể null.
-- Field nào có thể bị lược bỏ khỏi response.
-- Quy tắc định dạng ngày giờ, số, enum và identifier.
-- Cấu trúc lồng nhau và các giá trị biên mà client cần xử lý.
-- Hành vi khi dữ liệu không hợp lệ.
-- HTTP status, content type và header liên quan.
-- Các method Java mà consumer bên ngoài gọi trực tiếp nếu DTO là public API của thư viện.
+- JSON field names and data types.
+- Which fields are required and which may be null.
+- Which fields may be omitted from the response.
+- Formatting rules for dates/times, numbers, enums, and identifiers.
+- Nested structures and boundary values clients must handle.
+- Behavior when input data is invalid.
+- HTTP status codes, content types, and relevant headers.
+- Java methods called directly by external consumers if the DTO is part of a library's public API.
 
-JSON object không có khái niệm constructor Java. Việc thay class bằng record không tự động bảo đảm JSON contract giữ nguyên. Kết quả phụ thuộc serializer, cấu hình naming strategy, annotation và phiên bản framework đang chạy.
+JSON objects have no concept of Java constructors. Replacing a class with a record does not automatically guarantee the JSON contract stays intact. The outcome depends on the serializer, naming strategy configuration, annotations, and framework version in use.
 
-### Tạo contract fixture
+### Creating a Contract Fixture
 
-Lưu một JSON mẫu đại diện cho response hiện tại trong test resources, ví dụ `customer-response.json`. Fixture nên chứa dữ liệu thực tế như list rỗng, field tùy chọn, Unicode và giá trị biên.
+Save a representative sample JSON of the current response in test resources, for example `customer-response.json`. The fixture should include realistic data such as empty lists, optional fields, Unicode text, and boundary values.
 
-Không chỉ kiểm tra một object đơn giản toàn chuỗi không dấu. Các trường hợp biên thường làm lộ khác biệt giữa class và record.
+Do not test only a simple object with plain ASCII strings. Edge cases often expose differences between classes and records.
 
-## 4. Thiết kế record component
+## 4. Designing Record Components
 
-Record khai báo dữ liệu qua danh sách component:
+A record declares its data through a component list:
 
 ~~~java
 import java.util.List;
@@ -156,30 +156,30 @@ public record CustomerDto(
 }
 ~~~
 
-Compiler cung cấp:
+The compiler provides:
 
-| Thành phần | Kết quả được tạo |
+| Member | Generated Result |
 | --- | --- |
 | `CustomerDto(String, String, String, List<String>)` | Canonical constructor. |
-| `id()` | Accessor cho component `id`. |
-| `displayName()` | Accessor cho component `displayName`. |
-| `email()` | Accessor cho component `email`. |
-| `roles()` | Accessor cho component `roles`. |
-| `equals()` | So sánh theo component. |
-| `hashCode()` | Tính hash từ component. |
-| `toString()` | Biểu diễn record và component. |
+| `id()` | Accessor for component `id`. |
+| `displayName()` | Accessor for component `displayName`. |
+| `email()` | Accessor for component `email`. |
+| `roles()` | Accessor for component `roles`. |
+| `equals()` | Component-based equality comparison. |
+| `hashCode()` | Hash code computed from components. |
+| `toString()` | Representation of the record and its components. |
 
-Các component tạo thành state description của record. Field tương ứng là `private final` và record class là `final`. Record không thể khai báo thêm instance field độc lập ngoài các component, nhưng vẫn có thể khai báo static field, static method, constructor overload và instance method.
+The components form the record's state description. Corresponding fields are `private final`, and the record class is `final`. A record cannot declare additional independent instance fields beyond its components, though it can declare static fields, static methods, overloaded constructors, and instance methods.
 
-Record có thể implement interface, nhưng không thể kế thừa một class tùy ý. Mọi record đều kế thừa `java.lang.Record`.
+A record can implement interfaces, but cannot extend an arbitrary class. Every record extends `java.lang.Record`.
 
-Accessor có tên theo component, ví dụ `id()`, chứ không tự tạo JavaBean getter `getId()`. Đây là khác biệt quan trọng khi thay DTO class hiện có.
+Accessors are named after components, such as `id()`, rather than generating JavaBean getters like `getId()`. This is an important difference when replacing an existing DTO class.
 
-## 5. Thêm validation vào canonical constructor
+## 5. Adding Validation to the Canonical Constructor
 
-Nếu DTO class trước đây cho phép trạng thái thiếu dữ liệu, record nên xác định rõ hợp đồng nào cần được bảo vệ ngay lúc khởi tạo.
+If the previous DTO class permitted incomplete states, the record should clearly specify which contract rules must be enforced at instantiation.
 
-Có thể dùng compact canonical constructor:
+You can use a compact canonical constructor:
 
 ~~~java
 import java.util.List;
@@ -218,35 +218,35 @@ public record CustomerDto(
 }
 ~~~
 
-Trong compact constructor, các tham số component có thể được kiểm tra hoặc chuẩn hóa. Sau khi phần thân constructor chạy xong, compiler gán giá trị cuối cùng của các tham số vào component fields.
+In a compact constructor, component parameters can be validated or normalized. After the constructor body finishes, the compiler assigns the final parameter values to the component fields.
 
-Ví dụ, `strip()` chuẩn hóa khoảng trắng ở đầu và cuối. `List.copyOf()` tạo list không thể sửa đổi và từ chối list null hoặc phần tử null.
+For example, `strip()` normalizes leading and trailing whitespace. `List.copyOf()` creates an unmodifiable list and rejects null lists or null elements.
 
-### Chọn validation theo hợp đồng
+### Choosing Validation Based on the Contract
 
-Không nên tự đặt mọi field thành bắt buộc chỉ vì record có constructor. Hãy căn cứ vào API contract:
+Do not automatically make every field required just because the record has a constructor. Base it on the API contract:
 
-- Nếu `email` có thể null theo hợp đồng cũ, không thêm `requireNonNull()` cho field đó.
-- Nếu `roles` có thể vắng mặt, xác định rõ có chuyển thành list rỗng hay giữ null.
-- Nếu identifier có quy tắc định dạng, xác thực quy tắc đã được công bố.
-- Nếu cần chuẩn hóa dữ liệu, bảo đảm việc chuẩn hóa không làm thay đổi ý nghĩa đối với client.
+- If `email` may be null under the old contract, do not add `requireNonNull()` for that field.
+- If `roles` may be absent, decide explicitly whether to convert it to an empty list or keep null.
+- If an identifier has format rules, validate the published rules.
+- If data normalization is needed, ensure normalization does not alter the meaning for clients.
 
-Validation trong constructor bảo vệ mọi đường tạo record. Validation ở controller hoặc request boundary vẫn cần thiết để chuyển lỗi đầu vào thành phản hồi phù hợp, thay vì để exception nội bộ trở thành lỗi server không có kiểm soát.
+Validation in the constructor protects every path that instantiates the record. Validation at the controller or request boundary is still needed to translate input errors into proper responses instead of letting internal exceptions become unhandled server errors.
 
-## 6. Hiểu đúng tính bất biến của record
+## 6. Understanding Record Immutability Correctly
 
-Record có component fields `final`, nhưng điều đó không đồng nghĩa toàn bộ object graph tự động bất biến.
+Records have `final` component fields, but that does not mean the entire object graph is automatically immutable.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CustomerDto(String id, List<String> roles) {
 }
 ~~~
 
-Field `roles` là final, nhưng list mà nó trỏ tới có thể mutable. Nếu caller giữ cùng list và sửa list sau khi tạo DTO, dữ liệu quan sát qua record cũng thay đổi.
+The `roles` field is final, but the list it points to can be mutable. If the caller keeps a reference to the same list and mutates it after creating the DTO, the data observed through the record changes as well.
 
-Dùng defensive copy:
+Use defensive copying:
 
 ~~~java
 import java.util.List;
@@ -262,16 +262,16 @@ public record CustomerDto(String id, List<String> roles) {
 }
 ~~~
 
-`List.copyOf()` tạo một list không thể sửa đổi. Nó không tạo deep copy cho từng phần tử. Nếu phần tử là object mutable, object bên trong vẫn có thể thay đổi.
+`List.copyOf()` creates an unmodifiable list. It does not perform a deep copy of each element. If elements are mutable objects, the inner objects can still change.
 
-Với collection lồng nhau hoặc object mutable, cần quyết định rõ ownership:
+For nested collections or mutable objects, explicitly decide ownership:
 
-- Dùng immutable value object cho phần tử.
-- Tạo defensive copy ở từng tầng cần bảo vệ.
-- Không đưa entity hoặc object mutable vào DTO nếu client không cần quyền thay đổi.
-- Không trả về mảng mutable mà không sao chép cả khi nhận và khi trả accessor.
+- Use immutable value objects for elements.
+- Create defensive copies at each layer that needs protection.
+- Do not place entities or mutable objects into a DTO if clients do not need mutation rights.
+- Do not return mutable arrays without copying both on input and in the accessor.
 
-### Kiểm tra defensive copy
+### Testing Defensive Copies
 
 ~~~java
 List<String> sourceRoles = new ArrayList<>(List.of("USER"));
@@ -282,17 +282,17 @@ sourceRoles.add("ADMIN");
 System.out.println(dto.roles()); // [USER]
 ~~~
 
-Caller cũng không thể thêm phần tử trực tiếp:
+Callers cannot add elements directly either:
 
 ~~~java
 dto.roles().add("ADMIN"); // UnsupportedOperationException
 ~~~
 
-Tính bất biến này giúp DTO dễ chia sẻ giữa các tầng, giảm rủi ro thay đổi dữ liệu ngoài dự kiến và làm rõ ownership của collection.
+This immutability makes DTOs safer to share across layers, reduces unexpected data mutations, and clarifies collection ownership.
 
-## 7. Chuyển mapper và consumer sang record
+## 7. Migrating Mappers and Consumers to the Record
 
-Sau khi có record, thay cách tạo object bằng canonical constructor:
+Once the record exists, replace object construction with the canonical constructor:
 
 ~~~java
 public final class CustomerMapper {
@@ -310,7 +310,7 @@ public final class CustomerMapper {
 }
 ~~~
 
-Consumer đọc component qua accessor:
+Consumers read components through accessors:
 
 ~~~java
 CustomerDto dto = CustomerMapper.toDto(customer);
@@ -320,12 +320,12 @@ String name = dto.displayName();
 List<String> roles = dto.roles();
 ~~~
 
-Nếu code cũ gọi `getId()`, có hai lựa chọn:
+If legacy code calls `getId()`, there are two options:
 
-1. Cập nhật consumer sang `id()` nếu đây là thay đổi nội bộ và có thể build lại toàn bộ consumer.
-2. Giữ method `getId()` như method bổ sung trên record nếu cần duy trì một phần source/binary API.
+1. Update consumers to `id()` if this is an internal change and all consumers can be rebuilt.
+2. Keep a `getId()` method as an additional method on the record if partial source/binary API compatibility needs to be maintained.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CustomerDto(String id, String displayName) {
@@ -339,32 +339,32 @@ public record CustomerDto(String id, String displayName) {
 }
 ~~~
 
-Record cho phép khai báo method instance bổ sung. Tuy nhiên, getter tương thích không khôi phục setter, constructor không tham số hay khả năng mutate DTO. Nếu serializer introspect cả record accessor và JavaBean getter, hãy xác minh nó vẫn tạo đúng một property JSON như hợp đồng yêu cầu.
+Records allow declaring additional instance methods. However, compatibility getters do not restore setters, no-arg constructors, or DTO mutability. If a serializer introspects both record accessors and JavaBean getters, verify it still produces a single JSON property as required by the contract.
 
-Không nên giữ getter theo thói quen nếu mọi consumer đã chuyển sang record accessor. Chỉ duy trì method tương thích khi có consumer thực sự cần nó.
+Do not keep getters out of habit once all consumers have migrated to record accessors. Only maintain compatibility methods when consumers genuinely require them.
 
-## 8. Kiểm tra những thay đổi về Java API
+## 8. Reviewing Java API Changes
 
-Chuyển class thành record có thể ảnh hưởng đến consumer Java theo nhiều cách:
+Converting a class to a record can affect Java consumers in several ways:
 
-| Hợp đồng cũ | Sau khi chuyển thành record | Hành động cần làm |
+| Old Contract | After Converting to Record | Action Needed |
 | --- | --- | --- |
-| `new CustomerDto()` | Không còn constructor không tham số tự sinh. | Chuyển sang canonical constructor hoặc factory. |
-| `setId(...)` | Record không có setter cho component. | Tạo record mới với dữ liệu đã cập nhật. |
-| `getId()` | Record tự sinh `id()`. | Cập nhật caller hoặc giữ method getter có chủ đích. |
-| Kế thừa DTO class | Record là final và chỉ kế thừa `java.lang.Record`. | Dùng interface hoặc composition nếu cần đa hình. |
-| Identity equality mặc định | Record có value-based `equals()`/`hashCode()`. | Kiểm tra logic so sánh và collection. |
-| Reflection theo JavaBeans | Framework có thể tìm getter/setter theo quy ước cũ. | Xác minh framework hỗ trợ record. |
+| `new CustomerDto()` | No auto-generated no-arg constructor. | Switch to canonical constructor or factory. |
+| `setId(...)` | Records have no component setters. | Create a new record with updated data. |
+| `getId()` | Record generates `id()`. | Update callers or intentionally retain getter methods. |
+| Extending the DTO class | Records are final and only extend `java.lang.Record`. | Use interfaces or composition if polymorphism is needed. |
+| Default identity equality | Records have value-based `equals()`/`hashCode()`. | Review comparison logic and collections. |
+| JavaBeans reflection | Frameworks may look for legacy getter/setter conventions. | Verify framework support for records. |
 
-### Thay setter bằng cách tạo record mới
+### Replacing Setters with New Record Creation
 
-Với class mutable, code có thể viết:
+With a mutable class, code might write:
 
 ~~~java
 dto.setDisplayName("An Nguyen");
 ~~~
 
-Với record, tạo instance mới:
+With a record, construct a new instance:
 
 ~~~java
 CustomerDto updated = new CustomerDto(
@@ -375,7 +375,7 @@ CustomerDto updated = new CustomerDto(
 );
 ~~~
 
-Có thể thêm method tiện ích nếu thao tác này phổ biến:
+A helper method can be added if this operation is common:
 
 ~~~java
 public CustomerDto withDisplayName(String newDisplayName) {
@@ -383,11 +383,11 @@ public CustomerDto withDisplayName(String newDisplayName) {
 }
 ~~~
 
-Method `withDisplayName()` không phải tính năng tự sinh của record. Đây là method do ứng dụng định nghĩa và phải tạo record mới.
+A `withDisplayName()` method is not auto-generated by records. It is an application-defined method and must construct a new record.
 
-### Kiểm tra equals và hashCode
+### Checking equals and hashCode
 
-Record dùng value semantics: hai record cùng kiểu và các component bằng nhau sẽ được xem là bằng nhau.
+Records use value semantics: two records of the same type with equal components are considered equal.
 
 ~~~java
 CustomerDto first = new CustomerDto(
@@ -401,29 +401,29 @@ CustomerDto second = new CustomerDto(
 System.out.println(first.equals(second)); // true
 ~~~
 
-Nếu DTO class cũ dùng identity equality, hành vi này thay đổi. Kiểm tra các nơi dùng DTO trong `HashMap`, `HashSet`, cache hoặc test. Hai object trước đây được xem là khác nhau có thể trở thành cùng key theo giá trị.
+If the old DTO class used identity equality, this behavior changes. Check places using the DTO in `HashMap`, `HashSet`, caches, or tests. Two objects previously treated as distinct may now become the same key by value.
 
-`toString()` cũng thay đổi sang dạng biểu diễn record. Không dùng `toString()` làm định dạng log/API ổn định, và tránh đưa secret hoặc dữ liệu nhạy cảm vào component vì record-generated `toString()` có thể hiển thị giá trị component.
+`toString()` also changes to the record representation format. Do not rely on `toString()` as a stable log/API format, and avoid placing secrets or sensitive data in components because record-generated `toString()` may expose component values.
 
-## 9. Kiểm tra hợp đồng JSON và serializer
+## 9. Verifying JSON Contracts and Serializers
 
-Một serializer phải biết cách đọc record components và gọi canonical constructor khi deserialize. Khả năng này phụ thuộc thư viện, phiên bản và cấu hình thực tế.
+A serializer must know how to read record components and invoke the canonical constructor during deserialization. This capability depends on the library, version, and actual configuration.
 
-Jackson bổ sung hỗ trợ record từ dòng 2.12. Với ứng dụng hiện tại, hãy dùng một phiên bản Jackson còn được duy trì và kiểm tra bằng đúng cấu hình mapper đang chạy trong production; không lấy việc một phiên bản cũ từng hỗ trợ record làm lý do giữ dependency đã hết hỗ trợ.
+Jackson added record support starting in the 2.12 line. For current applications, use a actively maintained Jackson version and test with the exact mapper configuration running in production; do not cite the fact that an older version once supported records as a reason to keep an end-of-life dependency.
 
-Trước khi chuyển DTO:
+Before migrating a DTO:
 
-1. Kiểm tra phiên bản serializer đang được ứng dụng sử dụng.
-2. Xác nhận phiên bản đó hỗ trợ record trên JDK mục tiêu.
-3. Kiểm tra naming strategy và annotation đang áp dụng.
-4. Kiểm tra cả serialization và deserialization.
-5. Chạy test bằng chính cấu hình mapper của production.
+1. Check the serializer version used by the application.
+2. Confirm that version supports records on the target JDK.
+3. Review the active naming strategy and annotations.
+4. Test both serialization and deserialization.
+5. Run tests using the exact production mapper configuration.
 
-Không suy luận rằng mọi framework Java đều hỗ trợ record giống nhau chỉ vì compiler hỗ trợ record.
+Do not assume every Java framework supports records the same way just because the compiler supports records.
 
-### Giữ tên JSON khi tên component khác wire contract
+### Preserving JSON Names When Component Names Differ from the Wire Contract
 
-Giả sử API cũ dùng field `customer_id`, nhưng code Java muốn dùng component `id`. Với Jackson, có thể khai báo mapping trên record component:
+Suppose the legacy API uses the field `customer_id`, while Java code prefers the component `id`. With Jackson, you can declare the mapping on the record component:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -438,11 +438,11 @@ public record CustomerDto(
 }
 ~~~
 
-Đây là ví dụ dành cho Jackson. Với thư viện khác, dùng annotation hoặc cấu hình tương ứng của thư viện đó. Không thêm annotation của một serializer nếu ứng dụng không dùng serializer ấy.
+This is a Jackson-specific example. For other libraries, use their respective annotations or configurations. Do not add annotations from a serializer the application does not use.
 
-### Kiểm tra round-trip
+### Round-Trip Testing
 
-Ví dụ test với Jackson `ObjectMapper` đã được cấu hình như ứng dụng:
+Example test with a Jackson `ObjectMapper` configured like the application:
 
 ~~~java
 @Test
@@ -469,17 +469,17 @@ void jsonContractRemainsStable() throws Exception {
 }
 ~~~
 
-Round-trip test hữu ích nhưng chưa đủ. Nếu client phụ thuộc chính xác tên field, kiểu JSON, nullability hoặc field bị lược bỏ, hãy kiểm tra các đặc điểm đó trực tiếp.
+Round-trip tests are useful but not sufficient. If clients rely on exact field names, JSON types, nullability, or omitted fields, assert those properties directly.
 
-Không chỉ assert object sau deserialize bằng object ban đầu. Serializer có thể serialize và deserialize cùng một sai lệch nên round-trip vẫn pass dù wire contract đã thay đổi.
+Do not only assert that the deserialized object equals the original object. A serializer might serialize and deserialize the same drift, causing round-trip tests to pass even though the wire contract changed.
 
-## 10. Kiểm tra null, missing field và default value
+## 10. Checking Nulls, Missing Fields, and Default Values
 
-Class mutable thường có thể được tạo không tham số rồi chỉ set một phần field. Record thường yêu cầu truyền giá trị cho tất cả component qua canonical constructor.
+Mutable classes can often be instantiated with no arguments and have only a subset of fields set. Records typically require passing values for all components to the canonical constructor.
 
-Điều này làm rõ trạng thái dữ liệu, nhưng có thể thay đổi cách deserialize JSON thiếu field.
+This makes data state explicit, but it can change how JSON with missing fields is deserialized.
 
-Ví dụ, API có thể nhận:
+For example, the API might receive:
 
 ~~~json
 {
@@ -488,24 +488,24 @@ Ví dụ, API có thể nhận:
 }
 ~~~
 
-Trong khi `email` và `roles` bị thiếu. Hãy xác định hợp đồng hiện tại quy định:
+While `email` and `roles` are missing. Determine what the current contract specifies:
 
-- Field thiếu được xem là null.
-- Field thiếu được thay bằng default value.
-- Field thiếu là lỗi validation.
-- Field null khác với field không xuất hiện.
+- Missing fields are treated as null.
+- Missing fields are replaced with default values.
+- Missing fields are validation errors.
+- A null field is distinct from an omitted field.
 
-Đừng tự động thay null bằng list rỗng hoặc chuỗi rỗng nếu client đang phân biệt hai trạng thái đó.
+Do not automatically replace null with an empty list or empty string if clients distinguish between those two states.
 
-Nếu component là primitive như `int` hoặc `boolean`, giá trị mặc định của kiểu primitive có thể làm mất khả năng phân biệt null với zero/false. Nếu hợp đồng cần trạng thái chưa cung cấp, cân nhắc kiểu wrapper hoặc mô hình biểu diễn phù hợp.
+If a component is a primitive such as `int` or `boolean`, the primitive's default value can lose the distinction between null and zero/false. If the contract requires an unspecified state, consider wrapper types or an appropriate representation.
 
-Với field optional, có thể dùng component nullable hoặc một kiểu dữ liệu thể hiện rõ trạng thái. Điều quan trọng là giữ nguyên semantics đã công bố.
+For optional fields, you can use nullable components or a type that explicitly models absence. What matters is preserving the published semantics.
 
-## 11. Kiểm tra annotation và validation framework
+## 11. Checking Annotations and Validation Frameworks
 
-Framework validation có thể đặt annotation trên field, getter, constructor parameter hoặc record component. Record component có thể truyền annotation tới các thành phần tương ứng tùy `@Target` của annotation và quy tắc áp dụng annotation của Java.
+Validation frameworks may inspect annotations placed on fields, getters, constructor parameters, or record components. A record component can propagate annotations to corresponding members depending on each annotation's `@Target` and Java's annotation propagation rules.
 
-Ví dụ với Bean Validation:
+Example with Bean Validation:
 
 ~~~java
 public record CreateCustomerRequest(
@@ -515,72 +515,72 @@ public record CreateCustomerRequest(
 }
 ~~~
 
-Đây là ví dụ minh họa. Để hoạt động đúng, ứng dụng cần dùng phiên bản validation provider/framework hỗ trợ record component và cấu hình validation cho request boundary.
+This is an illustrative example. To work properly, the application must use a validation provider/framework version that supports record components and configure validation at the request boundary.
 
-Cần kiểm tra:
+Verify:
 
-- Annotation được đặt ở vị trí framework thực sự đọc.
-- Constructor validation và Bean Validation không mâu thuẫn.
-- Lỗi validation được chuyển thành response theo hợp đồng hiện có.
-- Field optional không bị đánh dấu bắt buộc ngoài ý muốn.
-- Nested object và collection được validate theo đúng cascade rules.
+- Annotations are placed where the framework actually inspects them.
+- Constructor validation and Bean Validation do not conflict.
+- Validation errors are translated into responses matching the existing contract.
+- Optional fields are not unintentionally marked required.
+- Nested objects and collections are validated according to proper cascade rules.
 
-Không coi annotation trên record component là bảo đảm framework cũ sẽ tự nhận diện. Hãy kiểm tra bằng test tích hợp với đúng phiên bản dependency.
+Do not treat annotations on record components as a guarantee that an older framework will recognize them automatically. Verify with integration tests using the exact dependency versions.
 
-## 12. Xác định record có phù hợp với DTO này không
+## 12. Determining Whether a Record Fits This DTO
 
-Record phù hợp khi:
+Records are a good fit when:
 
-- DTO chủ yếu mang dữ liệu.
-- Các giá trị được xác định tại thời điểm tạo object.
-- Không cần setter hoặc lifecycle mutation.
-- Value equality phù hợp với semantics của dữ liệu.
-- Framework serializer, mapper và validation hỗ trợ record.
-- API có thể chấp nhận constructor/accessor mới hoặc có lớp adapter giữ tương thích.
+- The DTO primarily carries data.
+- Values are known at object creation time.
+- Setters or lifecycle mutation are not needed.
+- Value equality matches the data's semantics.
+- Serializers, mappers, and validation frameworks support records.
+- The API can accept the new constructor/accessors or an adapter layer preserves compatibility.
 
-Nên giữ class thông thường khi:
+Keep a regular class when:
 
-- Consumer cần setter hoặc trạng thái thay đổi theo lifecycle.
-- Framework bắt buộc no-arg constructor và JavaBean property mutation nhưng chưa hỗ trợ record.
-- DTO cần kế thừa một class cụ thể.
-- Equality phải dựa trên identity hoặc quy tắc tùy chỉnh phức tạp.
-- Public API phải giữ tương thích với constructor và setter cũ.
-- Dữ liệu có quy trình khởi tạo nhiều bước mà record constructor không diễn tả rõ.
+- Consumers require setters or mutable lifecycle state.
+- A framework requires a no-arg constructor and JavaBean property mutation and does not yet support records.
+- The DTO needs to extend a specific class.
+- Equality must be identity-based or follow complex custom rules.
+- The public API must maintain compatibility with legacy constructors and setters.
+- Data has a multi-step initialization flow that a record constructor cannot express clearly.
 
-Record là lựa chọn tốt cho immutable DTO, request/response model và projection khi framework hỗ trợ. Không nên thay mọi class có tên `Dto` thành record mà không xem xét semantics.
+Records are a strong choice for immutable DTOs, request/response models, and projections when frameworks support them. Do not convert every class named `Dto` into a record without evaluating its semantics.
 
-Đặc biệt, DTO dùng ở biên API thường khác entity được quản lý bởi ORM. Không mặc định dùng record làm JPA entity; hãy tuân theo yêu cầu lifecycle, constructor, proxy và mutability của persistence framework.
+In particular, DTOs used at API boundaries differ from entities managed by an ORM. Do not default to using records as JPA entities; follow the lifecycle, constructor, proxy, and mutability requirements of the persistence framework.
 
-## 13. Kiểm tra source compatibility và binary compatibility
+## 13. Checking Source Compatibility and Binary Compatibility
 
-Nếu DTO chỉ dùng trong một ứng dụng được build đồng thời, việc cập nhật mọi call site và build lại thường đủ để phát hiện phần lớn lỗi source compatibility.
+If a DTO is used only within a single application built together, updating all call sites and rebuilding usually catches most source compatibility issues.
 
-Nếu DTO nằm trong thư viện hoặc module được consumer biên dịch độc lập sử dụng, cần đánh giá public API kỹ hơn.
+If the DTO lives in a library or module consumed by independently compiled clients, evaluate the public API more carefully.
 
-Các điểm có thể phá vỡ tương thích:
+Potential compatibility-breaking changes:
 
-- Constructor không tham số bị loại bỏ.
-- Setter biến mất.
-- Getter đổi tên thành record accessor.
-- Lớp trở thành final.
-- Superclass thay đổi thành `java.lang.Record`.
-- Consumer dựa vào JavaBeans introspection.
-- Reflection hoặc serialization phụ thuộc class shape.
-- `equals()` và `hashCode()` đổi từ identity sang value semantics.
+- No-arg constructor is removed.
+- Setters disappear.
+- Getters change names to record accessors.
+- The class becomes final.
+- The superclass changes to `java.lang.Record`.
+- Consumers rely on JavaBeans introspection.
+- Reflection or serialization depends on the class shape.
+- `equals()` and `hashCode()` switch from identity to value semantics.
 
-Giữ lại getter có thể bảo toàn một số method signature, nhưng không khôi phục toàn bộ contract của class cũ. Không tuyên bố binary compatibility chỉ vì code consumer có thể gọi được một getter.
+Keeping getters can preserve some method signatures, but does not restore the entire contract of the old class. Do not claim binary compatibility solely because consumer code can still call one getter.
 
-Với thư viện public, cân nhắc:
+For public libraries, consider:
 
-1. Tạo DTO record mới với tên hoặc package/version rõ ràng.
-2. Giữ DTO class cũ trong một giai đoạn chuyển tiếp.
-3. Viết mapper giữa DTO cũ và record mới.
-4. Đánh dấu API cũ deprecated theo chính sách phát hành nếu phù hợp.
-5. Chỉ loại bỏ DTO cũ ở major release có thông báo migration.
+1. Creating a new record DTO with a clear name or package/version.
+2. Keeping the old DTO class during a transition period.
+3. Writing mappers between the old DTO and the new record.
+4. Marking the old API deprecated per release policy if appropriate.
+5. Removing the old DTO only in a major release with migration notices.
 
-## 14. Bài thực hành tích hợp từ mapper đến endpoint
+## 14. Integrated Practice from Mapper to Endpoint
 
-Giả sử domain model cung cấp dữ liệu:
+Suppose the domain model provides data:
 
 ~~~java
 import java.util.List;
@@ -593,7 +593,7 @@ public interface Customer {
 }
 ~~~
 
-Tạo record DTO:
+Create the record DTO:
 
 ~~~java
 import java.util.List;
@@ -659,7 +659,7 @@ public final class CustomerService {
 }
 ~~~
 
-Controller hoặc HTTP adapter trả DTO:
+Controller or HTTP adapter returning the DTO:
 
 ~~~java
 public CustomerDto getCustomer(String id) {
@@ -667,9 +667,9 @@ public CustomerDto getCustomer(String id) {
 }
 ~~~
 
-Đoạn controller trên là minh họa độc lập với framework. Với framework HTTP thực tế, cần xác nhận serializer của framework hỗ trợ record và giữ đúng JSON contract.
+The controller snippet above is framework-agnostic for illustration. With a real HTTP framework, verify that the framework's serializer supports records and preserves the JSON contract.
 
-### Kiểm tra mapping
+### Testing Mapping
 
 ~~~java
 @Test
@@ -685,24 +685,24 @@ void mapperCopiesDomainDataIntoRecord() {
 }
 ~~~
 
-Test mapping giúp phát hiện việc đảo component, bỏ sót field hoặc chuẩn hóa sai dữ liệu.
+Mapping tests help catch swapped components, omitted fields, or incorrect data normalization.
 
-## 15. Bộ kiểm thử cần có sau refactor
+## 15. Required Test Suite After Refactoring
 
-Một refactor DTO hoàn chỉnh nên có nhiều lớp kiểm thử:
+A complete DTO refactor should have multiple test layers:
 
-| Loại test | Điều cần xác nhận |
+| Test Type | What to Verify |
 | --- | --- |
-| Constructor test | Nullability, validation, normalization và quy tắc biên. |
-| Immutability test | Collection không bị thay đổi qua reference bên ngoài hoặc accessor. |
-| Value semantics test | `equals()` và `hashCode()` phù hợp với hợp đồng mới. |
-| Mapper test | Domain data được ánh xạ đúng vào component. |
-| JSON serialization test | Tên field, kiểu dữ liệu, null và format không đổi. |
-| JSON deserialization test | Serializer gọi được constructor và tạo object hợp lệ. |
-| HTTP contract test | Status, header, content type, schema và response body không đổi ngoài dự kiến. |
-| Consumer test | Các client nội bộ hoặc thư viện sử dụng DTO vẫn biên dịch và chạy. |
+| Constructor test | Nullability, validation, normalization, and boundary rules. |
+| Immutability test | Collections cannot be mutated via external references or accessors. |
+| Value semantics test | `equals()` and `hashCode()` match the new contract. |
+| Mapper test | Domain data maps accurately to record components. |
+| JSON serialization test | Field names, types, nulls, and formats remain unchanged. |
+| JSON deserialization test | Serializer invokes the constructor and produces valid objects. |
+| HTTP contract test | Status, headers, content type, schema, and response body do not unexpectedly change. |
+| Consumer test | Internal clients or libraries using the DTO still compile and pass. |
 
-### Test tính bất biến
+### Immutability Test
 
 ~~~java
 @Test
@@ -723,7 +723,7 @@ void rolesAreDefensivelyCopied() {
 }
 ~~~
 
-### Test value semantics
+### Value Semantics Test
 
 ~~~java
 @Test
@@ -740,66 +740,66 @@ void recordsUseComponentValueEquality() {
 }
 ~~~
 
-Nếu semantics mới không phù hợp với consumer cũ, đây là tín hiệu cần giữ class hoặc thay đổi cách thiết kế thay vì cố ép record vào vai trò không phù hợp.
+If the new semantics conflict with existing consumers, that is a signal to keep a regular class or redesign rather than forcing a record into an unsuitable role.
 
-## 16. Quy trình refactor an toàn
+## 16. Safe Refactoring Workflow
 
-Có thể chia việc chuyển DTO thành các bước nhỏ để dễ review:
+You can break DTO conversion into small, easily reviewable steps:
 
-1. **Tìm usage:** tìm constructor, getter, setter, reflection, serializer, mapper và test.
-2. **Chụp contract hiện tại:** lưu JSON fixture và kiểm tra API Java công khai.
-3. **Chọn component:** xác định tên, thứ tự, kiểu, nullability và semantics của từng component.
-4. **Thiết kế constructor:** thêm validation và defensive copy theo đúng contract.
-5. **Cập nhật mapper:** thay khởi tạo rời rạc bằng canonical constructor.
-6. **Cập nhật consumer nội bộ:** chuyển getter sang accessor và loại setter usage.
-7. **Kiểm tra framework:** xác nhận serializer, validation, mapper và dependency injection hỗ trợ record.
-8. **Viết regression/contract test:** so sánh JSON và hành vi endpoint trước/sau.
-9. **Build toàn bộ consumer:** tìm lỗi source compatibility và binary compatibility phù hợp phạm vi sản phẩm.
-10. **Đánh giá phát hành:** nếu DTO là public API, chọn versioning hoặc adapter khi có breaking change.
-11. **Theo dõi sau phát hành:** kiểm tra log serialization, validation error và lỗi client integration.
+1. **Find usages:** locate constructors, getters, setters, reflection, serializers, mappers, and tests.
+2. **Capture the current contract:** save JSON fixtures and inspect the public Java API.
+3. **Choose components:** define names, order, types, nullability, and semantics for each component.
+4. **Design the constructor:** add validation and defensive copies matching the contract.
+5. **Update mappers:** replace piecemeal construction with the canonical constructor.
+6. **Update internal consumers:** switch getters to accessors and eliminate setter usage.
+7. **Verify frameworks:** confirm serializer, validation, mapper, and dependency injection support for records.
+8. **Write regression/contract tests:** compare JSON and endpoint behavior before/after.
+9. **Build all consumers:** surface source and binary compatibility issues across the product scope.
+10. **Evaluate release impact:** if the DTO is public API, choose versioning or an adapter when breaking changes occur.
+11. **Monitor post-release:** watch serialization logs, validation errors, and client integration failures.
 
-Không xóa DTO class cũ trước khi đã xác định mọi consumer được chuyển đổi hoặc có adapter tương thích.
+Do not delete the old DTO class until all consumers have been migrated or a compatible adapter is in place.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common Pitfalls and Fixes
 
-1. **Chuyển class thành record chỉ bằng cách bỏ getter/setter:** kiểm tra constructor, accessor, reflection và serializer.
-2. **Giữ list mutable bên trong record:** dùng defensive copy phù hợp như `List.copyOf()`.
-3. **Cho rằng record bất biến sâu:** component có thể tham chiếu object mutable; kiểm tra cả object graph.
-4. **Đổi null thành empty collection:** chỉ làm nếu API contract quy định như vậy.
-5. **Quên getter JavaBeans:** record accessor là `id()`, không tự có `getId()`.
-6. **Giả định mọi serializer đều hỗ trợ record:** xác minh phiên bản và cấu hình framework thực tế.
-7. **Chỉ test round-trip JSON:** kiểm tra độc lập tên field, kiểu dữ liệu, nullability và schema.
-8. **Bỏ qua value equality:** kiểm tra cache, Map, Set và logic so sánh DTO.
-9. **Dùng record cho object cần setter/lifecycle mutation:** giữ class nếu semantics cần thay đổi trạng thái.
-10. **Cho rằng giữ getter là đủ tương thích:** constructor, setter, superclass, finality và reflection contract vẫn có thể thay đổi.
-11. **Đưa secret vào record component:** `toString()` tự sinh có thể hiển thị component value; tránh lưu secret hoặc kiểm soát logging.
-12. **Không build lại consumer:** compile và test tất cả module sử dụng DTO trong phạm vi có thể kiểm soát.
-13. **Đổi component name mà quên JSON mapping:** giữ wire name bằng cấu hình/annotation phù hợp và contract test.
-14. **Thay đổi public DTO mà không versioning:** dùng adapter hoặc phát hành breaking change theo chính sách API.
+1. **Converting a class to a record just by deleting getters/setters:** check constructors, accessors, reflection, and serializers.
+2. **Keeping mutable lists inside a record:** apply appropriate defensive copies such as `List.copyOf()`.
+3. **Assuming records are deeply immutable:** components can reference mutable objects; inspect the full object graph.
+4. **Turning null into an empty collection:** only do so if the API contract specifies it.
+5. **Forgetting JavaBeans getters:** a record accessor is `id()`, not automatically `getId()`.
+6. **Assuming every serializer supports records:** verify the actual version and framework configuration.
+7. **Testing only JSON round-trips:** independently assert field names, data types, nullability, and schema.
+8. **Overlooking value equality:** check caches, Maps, Sets, and DTO comparison logic.
+9. **Using records for objects needing setters/lifecycle mutation:** keep a class if semantics require mutable state.
+10. **Assuming keeping getters is enough for compatibility:** constructors, setters, superclass, finality, and reflection contracts can still change.
+11. **Putting secrets in record components:** auto-generated `toString()` may print component values; avoid storing secrets or control logging.
+12. **Not rebuilding consumers:** compile and test all modules using the DTO within controllable scope.
+13. **Renaming components while forgetting JSON mapping:** preserve wire names via configuration/annotations and contract tests.
+14. **Changing a public DTO without versioning:** use adapters or release breaking changes per API policy.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. Tạo DTO class có no-arg constructor, getter và setter cho `id`, `name`, `email`.
-2. Ghi lại constructor, getter, setter và JSON contract đang được consumer sử dụng.
-3. Chuyển DTO thành `CustomerDto` record với canonical constructor.
-4. Thêm validation cho identifier và display name theo quy tắc đã thống nhất.
-5. Dùng `List.copyOf()` để bảo vệ collection component.
-6. Chuyển mapper từ setter-based construction sang canonical constructor.
-7. Chuyển consumer từ `getId()` sang `id()`.
-8. Thêm getter tương thích và kiểm tra serializer có tạo JSON field trùng hay không.
-9. Viết test cho null, blank string, list null và list chứa null.
-10. Viết test chứng minh list nguồn thay đổi không làm record thay đổi.
-11. Viết JSON contract test cho field name, type, nullability và round-trip.
-12. Kiểm tra `equals()`/`hashCode()` trong `HashSet` và `HashMap`.
-13. Thử dùng record với serializer hiện có của dự án và ghi lại phiên bản hỗ trợ.
-14. Đánh giá DTO có phải public API không; nếu có, thiết kế adapter hoặc version mới.
-15. Viết báo cáo refactor nêu các API Java đã đổi, contract JSON đã giữ và test đã chạy.
+1. Create a DTO class with a no-arg constructor, getters, and setters for `id`, `name`, and `email`.
+2. Document the constructor, getters, setters, and JSON contract currently used by consumers.
+3. Convert the DTO into a `CustomerDto` record with a canonical constructor.
+4. Add validation for identifier and display name following agreed rules.
+5. Use `List.copyOf()` to protect the collection component.
+6. Migrate the mapper from setter-based construction to the canonical constructor.
+7. Update consumers from `getId()` to `id()`.
+8. Add compatibility getters and check whether the serializer produces duplicate JSON fields.
+9. Write tests for null, blank strings, null list, and list containing null.
+10. Write a test proving that modifying the source list does not mutate the record.
+11. Write JSON contract tests for field names, types, nullability, and round-trip behavior.
+12. Test `equals()`/`hashCode()` in `HashSet` and `HashMap`.
+13. Try using the record with the project's existing serializer and record the supported version.
+14. Assess whether the DTO is public API; if so, design an adapter or new version.
+15. Write a refactoring report listing changed Java APIs, preserved JSON contracts, and executed tests.
 
-## Ghi nhớ
+## Key Takeaways
 
-Record phù hợp với DTO mang dữ liệu có state được xác định khi khởi tạo. Java tự tạo canonical constructor, accessor theo tên component, `equals()`, `hashCode()` và `toString()`. Khi refactor, cần kiểm tra cả Java API lẫn wire contract: constructor không tham số, setter, getter JavaBeans, tên JSON, nullability, serializer support và equality semantics đều có thể thay đổi. Component fields là final nhưng object graph không tự động immutable; dùng defensive copy cho collection mutable và xác định rõ ownership. Test constructor, mapper, JSON serialization/deserialization, HTTP contract và consumer trước khi phát hành. Với public API có breaking change, cân nhắc adapter hoặc version mới thay vì âm thầm đổi class thành record.
+Records fit DTOs that carry data whose state is established at instantiation. Java automatically generates the canonical constructor, component-named accessors, `equals()`, `hashCode()`, and `toString()`. When refactoring, inspect both the Java API and the wire contract: no-arg constructors, setters, JavaBeans getters, JSON names, nullability, serializer support, and equality semantics can all change. Component fields are final, but the object graph is not automatically immutable; use defensive copies for mutable collections and clarify ownership. Test constructors, mappers, JSON serialization/deserialization, HTTP contracts, and consumers before releasing. For public APIs with breaking changes, consider adapters or new versions instead of silently replacing a class with a record.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
 - [JEP 395 – Records](https://openjdk.org/jeps/395)
 - [Java Language Specification – Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10)

@@ -1,49 +1,49 @@
-# Kiểm chứng độ bền của ánh xạ NVM theo mô hình lỗi của môi trường đích
+# Verifying Durability of NVM Mapping Under the Target Environment's Fault Model
 
-## 1. Bài toán: “đã ghi vào bộ nhớ” không đồng nghĩa “sẽ sống sót sau mọi lỗi”
+## 1. The problem: "written to memory" does not mean "survives every failure"
 
-Khi dùng **NVM / persistent memory** (*non-volatile memory*, bộ nhớ không mất dữ liệu trong một số điều kiện mất nguồn điện), một chương trình Java có thể truy cập dữ liệu được ánh xạ vào không gian địa chỉ bằng `FileChannel.map(...)` và `MappedByteBuffer`. Từ **Java 14**, **JEP 352 — Non-Volatile Mapped Byte Buffers** bổ sung các chế độ mapping riêng của JDK để hỗ trợ **file nằm trên nền tảng NVM có khả năng persistent mapping**.
+When using **NVM / persistent memory** (*non-volatile memory*, memory retaining data under certain power-loss conditions), a Java program can access data mapped into its address space via `FileChannel.map(...)` and `MappedByteBuffer`. Since **Java 14**, **JEP 352 — Non-Volatile Mapped Byte Buffers** added JDK-specific mapping modes to support **files residing on NVM platforms capable of persistent mapping**.
 
-Câu hỏi quan trọng không phải chỉ là “gọi `force()` có thành công không?” mà là:
+The critical question is not merely "did `force()` return successfully?" but rather:
 
-> Sau đúng **loại sự cố** mà sản phẩm cam kết chịu được, trên **hardware + OS + filesystem + JDK + storage** thật, dữ liệu nào phải còn? Dữ liệu nào có thể mất? Dữ liệu nào tuyệt đối không được xuất hiện ở trạng thái nửa vời?
+> After the exact **failure types** the product promises to tolerate, on real **hardware + OS + filesystem + JDK + storage**, what data must survive? What data may be lost? What data must never appear in a half-written state?
 
-**Mục tiêu bài học:** thiết kế và thực hiện kiểm chứng **durability** (độ bền lưu trữ) dựa trên *fault model* của **môi trường đích**, thay vì suy luận từ một lần chạy thử trong cùng JVM hoặc từ tên API.
+**Lesson objective:** design and execute **durability** verification grounded in the **target environment's** *fault model*, rather than extrapolating from a single run in the same JVM or from an API name.
 
-Ví dụ contract giả định:
+Example hypothetical contract:
 
-- Sau khi hệ thống báo **“đã commit thành công”**, bản ghi tương ứng phải còn hợp lệ sau sự cố nằm trong mô hình được hỗ trợ.
-- Nếu lỗi xảy ra **trước commit**, recovery có thể nhìn thấy bản cũ hoặc bản mới **nếu chính sách cho phép**, nhưng không được chấp nhận bản ghi hỏng.
-- **Atomicity / crash consistency** phải được thiết kế riêng; chỉ `MappedByteBuffer.force()` không tạo transaction nhiều trường.
-- Các lỗi nằm **ngoài mô hình** (thiết bị hỏng vĩnh viễn, lỗi phần mềm ác ý, nhiều vùng lưu cùng mất, sai firmware) cần được xử lý bằng backup/replication hoặc contract khác, không thể mặc định có bảo đảm từ JEP 352.
+- Once the system reports **"commit succeeded,"** the corresponding record must remain valid after any failure within the supported model.
+- If a failure occurs **before commit**, recovery may see either the old or new version **if policy permits**, yet must never accept a corrupted record.
+- **Atomicity / crash consistency** must be designed separately; `MappedByteBuffer.force()` alone does not create multi-field transactions.
+- Failures **outside the model** (permanent device destruction, malicious software bugs, correlated multi-disk loss, broken firmware) must be addressed by backups/replication or other contracts rather than assumed guaranteed by JEP 352.
 
-**Special Note — chỉ kiến thức còn hiệu lực:** `jdk.nio.mapmode.ExtendedMapMode.READ_WRITE_SYNC` và `READ_ONLY_SYNC` được công bố từ Java 14 và **vẫn tồn tại trong JDK 17, 25 và các tài liệu JDK hiện đại**. Đây là API **JDK-specific thuộc module `jdk.nio.mapmode`**, không phải kiểu mapping Java SE bảo đảm chạy được trên mọi OS/filesystem. Bài sử dụng Java 17+ và các API hiện hành, không dựa vào preview/incubator đã lỗi thời.
+**Special Note — currently valid knowledge only:** `jdk.nio.mapmode.ExtendedMapMode.READ_WRITE_SYNC` and `READ_ONLY_SYNC` were released in Java 14 and **remain present in JDK 17, 25, and modern JDK documentation**. This is a **JDK-specific API in module `jdk.nio.mapmode`**, not a Java SE mapping mode guaranteed to run on every OS/filesystem. This lesson uses Java 17+ and current APIs, without relying on obsolete preview/incubator features.
 
-## 2. Lập mô hình lỗi **trước** khi viết kiểm thử
+## 2. Model faults **before** writing tests
 
-Một “bài test restart” có thể chứng minh rất ít: máy còn nguồn, kernel còn chạy, filesystem cache còn dữ liệu. Cần tách các tình huống khác nhau:
+A "restart test" can prove very little: the machine stays powered, the kernel stays running, and filesystem caches still hold data. Different scenarios must be separated:
 
-| Lỗi / sự kiện | Trạng thái phần cứng | Rủi ro dữ liệu | Phép thử phù hợp |
+| Fault / event | Hardware state | Data risk | Appropriate test |
 | --- | --- | --- | --- |
-| **Dừng bình thường** | JVM, OS và điện vẫn ổn | Chưa chứng minh gì về crash | Đóng chương trình, mở lại bằng process mới |
-| **Process kill / crash** | Kernel, page cache, thiết bị vẫn chạy | Ghi dở ở mức ứng dụng | Kill **process test** tại failpoint rồi mở process mới |
-| **JVM crash** | OS còn hoạt động | Callback/flush chưa hoàn tất | Inject failure trước/sau từng bước commit |
-| **OS crash / kernel panic** | OS dừng đột ngột | Dữ liệu trong caches/metadata có thể chưa ổn định | Lab VM hoặc máy test có điều khiển, phục hồi qua boot mới |
-| **Power loss toàn máy** | Cache/controller/thiết bị mất nguồn theo thiết kế | Mất write chưa vào persistence domain; torn writes | Thiết bị test có cơ chế ngắt nguồn **được phê duyệt**, reboot và verify |
-| **Storage reset / controller fault** | Một phần đường ghi có thể hỏng | Báo thành công sai, lỗi I/O, stale/torn block | Fault injection storage được kiểm soát |
-| **Corruption / torn write** | Có thể còn nguồn | Header, payload, checksum hoặc marker lệch nhau | Sửa byte có chủ đích trên **file test**, kiểm tra recovery |
-| **Hai writer đồng thời** | Không nhất thiết có crash | Ghi đè/chồng lấp gây data race | Concurrent write test và single-writer/locking policy |
-| **Filesystem/directory metadata mất** | Dữ liệu file có thể tồn tại | File mới/rename không còn đường dẫn ổn định | Test create/rename/metadata sync sau crash |
-| **Device/media mất vĩnh viễn** | Một thiết bị không còn đọc được | Không thể phục hồi chỉ bằng force | Backup/replication/restore drill |
+| **Graceful stop** | JVM, OS, and power remain intact | Proves nothing about crashes | Stop program, reopen in a new process |
+| **Process kill / crash** | Kernel, page cache, devices still running | Application-level partial writes | Kill **test process** at failpoints then start a new process |
+| **JVM crash** | OS continues running | Incomplete callbacks/flushes | Inject failures before/after each commit step |
+| **OS crash / kernel panic** | OS halts abruptly | Data in caches/metadata may be unstable | Controlled lab VM or test host, recover across fresh boot |
+| **Full-machine power loss** | Caches/controllers/devices lose power per design | Loss of writes outside persistence domain; torn writes | Test hardware with **approved** power-cut mechanism, reboot, and verify |
+| **Storage reset / controller fault** | Part of write path may fail | False success reports, I/O errors, stale/torn blocks | Controlled storage fault injection |
+| **Corruption / torn write** | Power may remain on | Header, payload, checksum, or marker mismatch | Intentionally corrupt bytes in a **test file**, verify recovery |
+| **Two concurrent writers** | Crash not even needed | Overwrites/interleaving causing data races | Concurrent write tests and single-writer/locking policy |
+| **Filesystem/directory metadata loss** | File data may exist | New file/rename lacks stable path | Test create/rename/metadata sync across crashes |
+| **Permanent device/media loss** | A device is unreadable | Cannot recover via force alone | Backup/replication/restore drills |
 
-**Tránh khẳng định “power-loss safe” sau khi chỉ thử `kill -9`.** Kill process **không xóa Linux page cache hoặc mô phỏng capacitor/ADR/eADR của phần cứng**. Tương tự, chép file ra SSD thông thường rồi restart không phải phép kiểm chứng đặc thù của persistent memory DAX.
+**Avoid claiming "power-loss safe" after testing only `kill -9`.** Killing a process **does not clear the Linux page cache or simulate hardware capacitors/ADR/eADR**. Likewise, writing a file to a regular SSD and restarting is not a verification specific to DAX persistent memory.
 
-### 2.1. Xác định **persistence domain**
+### 2.1. Identify the **persistence domain**
 
-Một phép ghi của CPU có thể đi qua:
+A CPU write may traverse:
 
 ```text
-Java put(...) vào MappedByteBuffer
+Java put(...) into MappedByteBuffer
              |
              v
 CPU stores / cache lines
@@ -52,52 +52,52 @@ CPU stores / cache lines
 Memory controller / pending write queues
              |
              v
-NVM media hoặc storage device
+NVM media or storage device
              |
              v
-Sau sự cố: boot + read + validate
+After failure: boot + read + validate
 ```
 
-**Persistence domain** là phạm vi các dữ liệu được phần cứng **bảo toàn** trước kiểu mất nguồn đã định. Ví dụ:
+The **persistence domain** is the boundary of data **preserved** by hardware across the defined power-loss type. For example:
 
-- **ADR** (*Asynchronous DRAM Refresh* trong thuật ngữ phần cứng PMem): một số hệ thống bảo toàn phần dữ liệu đã tới hàng đợi của memory controller, **không mặc nhiên bảo toàn CPU caches**.
-- **eADR** (*extended ADR*): trên nền tảng hỗ trợ, miền được bảo toàn còn bao gồm CPU caches.
-- **Storage thông thường** có controller caches, volatile RAM hoặc pin bảo vệ riêng; hành vi phụ thuộc lệnh flush, firmware, thiết bị và cấu hình.
+- **ADR** (*Asynchronous DRAM Refresh* in PMem hardware terminology): some systems preserve data that has reached the memory controller's queues, **without by default preserving CPU caches**.
+- **eADR** (*extended ADR*): on supporting platforms, the preserved domain also includes CPU caches.
+- **Regular storage** has its own controller caches, volatile RAM, or battery-backed protection; behavior depends on flush commands, firmware, device, and configuration.
 
-Không nên nói “mọi NVM đều cần đúng một lệnh flush” hoặc “cứ dùng eADR là transaction atomic”. **Durability của một dải bytes và atomicity của nhiều thao tác là hai tính chất khác nhau.** Thực tế cần tài liệu CPU/BIOS/NVDIMM, kernel, filesystem và phạm vi bảo vệ nguồn của **nền tảng triển khai cụ thể**.
+Never claim "all NVM needs exactly one flush command" or "using eADR makes transactions atomic." **Durability of a byte range and atomicity of multiple operations are two distinct properties.** In practice you need CPU/BIOS/NVDIMM, kernel, filesystem documentation, and power-protection boundaries of the **specific deployment platform**.
 
-### 2.2. Thiết lập **acknowledgement point**
+### 2.2. Establish the **acknowledgement point**
 
-Một contract tốt cần trả lời:
+A solid contract must answer:
 
-**Khi nào ứng dụng được trả kết quả “commit thành công”?**
+**When may the application return "commit succeeded"?**
 
-Ví dụ protocol hai bản ghi trong bài:
+Example two-record protocol in this lesson:
 
 ```text
-1. Ghi "không hợp lệ" cho slot chuẩn bị, force marker.
-2. Ghi header/payload/checksum, force phần thân.
-3. Ghi commit marker, force marker.
-4. Chỉ sau khi bước 3 hoàn tất mới gửi ACK.
+1. Write "invalid" to the staging slot, force marker.
+2. Write header/payload/checksum, force body.
+3. Write commit marker, force marker.
+4. Only after step 3 completes, send ACK.
 ```
 
-Với mô hình **local storage thực thi đúng guarantee của force** và assumptions phần cứng/OS đã xác minh, bước 4 là điểm ứng dụng coi là committed. Nếu process hoặc nguồn điện chết **trước** ACK, operation chưa được xác nhận; recovery phải chọn bản hợp lệ và tuân theo quy tắc old/new đã thỏa thuận. Nếu chết **sau** ACK, bản đã ACK phải tồn tại theo mô hình lỗi được hỗ trợ.
+Under a model where **local storage properly upholds `force` guarantees** and hardware/OS assumptions are verified, step 4 is what the application treats as committed. If the process or power dies **before** ACK, the operation was not acknowledged; recovery must pick a valid copy obeying the agreed old/new rules. If death occurs **after** ACK, the ACKed copy must survive under the supported fault model.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Persistence ordering:** dữ liệu của các pha đã được force đúng thứ tự.
-- **Atomic commit:** recovery không chấp nhận một record dở dang.
-- **Durable ACK:** record sau khi xác nhận phải còn tồn tại.
-- **Idempotency:** gửi lại yêu cầu sau timeout không áp dụng hai lần.
-- **Replication:** một máy còn dữ liệu nhưng máy khác không đồng nghĩa cụm hệ thống đã đạt durability.
+- **Persistence ordering:** data from phases was forced in proper sequence.
+- **Atomic commit:** recovery never accepts a half-written record.
+- **Durable ACK:** once acknowledged, the record survives.
+- **Idempotency:** retrying a request after timeout does not apply it twice.
+- **Replication:** data surviving on one machine does not mean the cluster achieved durability.
 
-Không thể suy ra tất cả tính chất trên chỉ từ `force()`.
+Not all of these properties can be inferred from `force()` alone.
 
-## 3. API ánh xạ NVM hiện hành: `ExtendedMapMode`
+## 3. Current NVM mapping API: `ExtendedMapMode`
 
-### 3.1. Các mode cần phân biệt
+### 3.1. Modes to distinguish
 
-Java SE cung cấp `FileChannel.MapMode.READ_ONLY`, `READ_WRITE` và `PRIVATE`. JEP 352 bổ sung trong module **`jdk.nio.mapmode`**:
+Java SE provides `FileChannel.MapMode.READ_ONLY`, `READ_WRITE`, and `PRIVATE`. JEP 352 adds in module **`jdk.nio.mapmode`**:
 
 ```java
 import jdk.nio.mapmode.ExtendedMapMode;
@@ -105,128 +105,128 @@ import jdk.nio.mapmode.ExtendedMapMode;
 FileChannel.MapMode mode = ExtendedMapMode.READ_WRITE_SYNC;
 ```
 
-| Mapping mode | Ý nghĩa | Điều kiện |
+| Mapping mode | Meaning | Conditions |
 | --- | --- | --- |
-| `FileChannel.MapMode.READ_ONLY` | Đọc mapping thông thường | Không được viết |
-| `FileChannel.MapMode.READ_WRITE` | Đọc/ghi file mapping thông thường | `force()` dùng đường flush phù hợp OS/storage |
-| `FileChannel.MapMode.PRIVATE` | Copy-on-write, thay đổi không đưa trở lại file gốc theo hợp đồng mode | Không dùng làm durable shared data |
-| `ExtendedMapMode.READ_ONLY_SYNC` | Read-only mapping dành cho file NVM | Nền tảng cần hỗ trợ synchronous NVM mapping |
-| `ExtendedMapMode.READ_WRITE_SYNC` | Read/write mapping dành cho file NVM | Với implementation hỗ trợ, `force()` dùng cache-line writeback |
+| `FileChannel.MapMode.READ_ONLY` | Read regular mapping | Cannot write |
+| `FileChannel.MapMode.READ_WRITE` | Read/write regular file mapping | `force()` uses flush path appropriate for OS/storage |
+| `FileChannel.MapMode.PRIVATE` | Copy-on-write; changes not written back to source file per mode contract | Do not use for durable shared data |
+| `ExtendedMapMode.READ_ONLY_SYNC` | Read-only mapping for NVM files | Platform must support synchronous NVM mapping |
+| `ExtendedMapMode.READ_WRITE_SYNC` | Read/write mapping for NVM files | On supporting implementations, `force()` uses cache-line writeback |
 
-Trên Linux, Javadoc của `ExtendedMapMode` nêu implementation dùng cờ `MAP_SHARED_VALIDATE` và `MAP_SYNC` khi gọi `mmap`. Mapping chế độ `READ_WRITE_SYNC` có `force()` được triển khai bằng **cache-line writeback** thay vì file-device flush truyền thống.
+On Linux, `ExtendedMapMode` Javadoc states the implementation uses `MAP_SHARED_VALIDATE` and `MAP_SYNC` flags when calling `mmap`. Mappings in `READ_WRITE_SYNC` mode implement `force()` via **cache-line writeback** instead of traditional file-device flushing.
 
-Đây là **phân biệt quan trọng về cơ chế**, không phải lời hứa Java có quyền bật persistent memory trên **mọi file**, kể cả SSD, NTFS hay network drive.
+This is a **critical mechanistic distinction**, not a promise that Java can enable persistent memory on **every file**, including SSDs, NTFS, or network drives.
 
-### 3.2. Unsupported không phải “NVM đã bật”
+### 3.2. Unsupported does not mean "NVM enabled"
 
-Javadoc cho biết `FileChannel.map(READ_WRITE_SYNC, ...)` có thể ném `UnsupportedOperationException` nếu implementation/nền tảng không hỗ trợ. Các lỗi `IOException` khác có thể phản ánh file, filesystem hoặc quyền truy cập.
+The Javadoc states `FileChannel.map(READ_WRITE_SYNC, ...)` may throw `UnsupportedOperationException` if the implementation/platform lacks support. Other `IOException` errors may reflect file, filesystem, or access-permission issues.
 
-**Hành vi đúng:** khi sản phẩm **bắt buộc** semantics của DAX/NVM, phát hiện thiếu hỗ trợ và **fail closed**: từ chối khởi chạy hoặc chuyển sang chế độ bảo toàn dữ liệu khác **được thiết kế và kiểm thử độc lập**. Không âm thầm thay `READ_WRITE_SYNC` bằng `READ_WRITE` rồi báo người dùng rằng dữ liệu vẫn có guarantee NVM như cũ.
+**Proper behavior:** when the product **requires** DAX/NVM semantics, detect missing support and **fail closed**: refuse to start or switch to another **independently designed and tested** persistence mode. Never silently replace `READ_WRITE_SYNC` with `READ_WRITE` while telling users data still carries the same NVM guarantees.
 
-### 3.3. Biên dịch Java 17 với module JDK
+### 3.3. Compiling Java 17 with the JDK module
 
-Do `ExtendedMapMode` thuộc module JDK-specific, ví dụ độc lập dùng:
+Because `ExtendedMapMode` belongs to a JDK-specific module, standalone examples use:
 
 ```bash
 javac --release 17 --add-modules jdk.nio.mapmode -encoding UTF-8 NvmDurabilityLab.java
 java --add-modules jdk.nio.mapmode NvmDurabilityLab ...
 ```
 
-Cú pháp này đã được biên dịch với JDK 24 ở chế độ `--release 17`. Với ứng dụng modular thật, khai báo phụ thuộc module phù hợp và đóng gói module `jdk.nio.mapmode` trong runtime image. **Không** coi nó là API Java SE portable sang mọi nhà triển khai JDK.
+This syntax compiled on JDK 24 in `--release 17` mode. In real modular applications, declare the module dependency properly and bundle `jdk.nio.mapmode` in the runtime image. Do **not** treat it as a portable Java SE API across all JDK implementations.
 
-### 3.4. `MappedByteBuffer.force()` có ý nghĩa gì?
+### 3.4. What does `MappedByteBuffer.force()` mean?
 
-`MappedByteBuffer.force()` hoặc `force(int index, int length)` buộc những thay đổi của phần mapped buffer được ghi tới storage device chứa file, **với bảo đảm được Javadoc nêu cho local storage device**. Với `READ_WRITE_SYNC` trên NVM được hỗ trợ, đường writeback có thể dùng cache-line operations. Với `READ_WRITE` thông thường, cơ chế OS/file flush khác.
+`MappedByteBuffer.force()` or `force(int index, int length)` forces changes of that mapped buffer portion to be written to the storage device holding the file, **with the guarantees stated in the Javadoc for local storage devices**. With `READ_WRITE_SYNC` on supported NVM, the writeback path can use cache-line operations. With regular `READ_WRITE`, the OS/file flush mechanism differs.
 
-Trong mã:
+In code:
 
 ```java
 mapped.put(20, (byte) 0x7F);
 mapped.force(20, 1);
 ```
 
-`force(20,1)` yêu cầu flush dải tính **từ index của mapping**, không phải offset tuyệt đối của file. Implementation có thể flush rộng hơn một byte do page/cache-line granularity. Dù force thành công, vẫn **không thể** suy ra bản ghi gồm nhiều field được commit nguyên tử.
+`force(20,1)` requests flushing a range measured **from the mapping's index**, not the absolute file offset. Implementations may flush wider than one byte due to page/cache-line granularity. Even if `force` succeeds, you still **cannot** infer a multi-field record was committed atomically.
 
-**Không nhầm với `load()` hoặc `isLoaded()`:** hai phương thức đó liên quan tới dữ liệu có hiện diện trong bộ nhớ vật lý hay không, **không phải phép xác nhận đã bền trước mất điện**.
+**Do not confuse with `load()` or `isLoaded()`:** those two methods relate to whether data is present in physical memory, **not confirmation of durability across power loss**.
 
-### 3.5. `FileChannel.force(true)` và mapping là hai đường khác nhau
+### 3.5. `FileChannel.force(true)` and mapping are two separate paths
 
-`FileChannel.force(true)` được dùng để buộc những thay đổi của file **qua các phương thức channel** và phần metadata liên quan, tùy storage/OS. Oracle Javadoc nói rõ `FileChannel.force(...)` **không nhất thiết** đẩy các byte đã sửa **thông qua mapped buffer**. Muốn force những thay đổi do `mapped.put(...)`, hãy gọi **`mapped.force(...)`**.
+`FileChannel.force(true)` forces file changes made **through channel methods** and relevant metadata, depending on storage/OS. Oracle Javadoc explicitly notes `FileChannel.force(...)` **does not necessarily** push bytes modified **through a mapped buffer**. To force changes made by `mapped.put(...)`, call **`mapped.force(...)`**.
 
 ```java
-// Sau thao tác ghi qua FileChannel:
+// After writing through FileChannel:
 channel.force(true);
 
-// Sau thao tác ghi qua MappedByteBuffer:
+// After writing through MappedByteBuffer:
 mapped.force();
 ```
 
-Các đoạn trên chỉ minh họa nguyên tắc; `channel` và `mapped` là biến đã được tạo. `channel.force(true)` cũng **không tự bảo đảm** directory entry của file mới hoặc tên sau rename đã bền; phần filesystem metadata có contract khác và được xét ở mục 8.
+These snippets only illustrate the principle; `channel` and `mapped` are existing variables. `channel.force(true)` also **does not automatically guarantee** a newly created file's directory entry or renamed name is durable; filesystem metadata has a separate contract examined in section 8.
 
-### 3.6. Những giới hạn Java NIO cần nhớ
+### 3.6. Java NIO limits to remember
 
-- `MappedByteBuffer` sống cho tới khi buffer không còn được tham chiếu và được GC xử lý; đóng `FileChannel` **không ngay lập tức unmap** vùng mapped cũ.
-- Tránh sửa/truncate file đang mapped từ process khác; Javadoc cảnh báo mapping có thể trở nên không truy cập được, với ngoại lệ không xác định.
-- Mapping `FileChannel.map(MapMode,long,long)` dạng `MappedByteBuffer` có giới hạn kích thước một mapping không lớn hơn `Integer.MAX_VALUE`. Với file lớn, chia thành windows/regions; đừng cố mapping cả file lớn hơn giới hạn trong một buffer.
-- Mapping file trên **network storage** hoặc remote filesystem không có các bảo đảm local-device trong Javadoc.
-- `force()` có thể ném `UncheckedIOException` nếu lỗi ghi buffer ra thiết bị; chương trình không được trả ACK như thể commit thành công khi flush thất bại.
-- Một mapping `READ_ONLY_SYNC` không tự chuyển thành writable; chế độ `PRIVATE` không phải đường ghi durable xuống file gốc.
+- `MappedByteBuffer` stays alive until unreferenced and collected by GC; closing `FileChannel` **does not immediately unmap** the old mapped region.
+- Avoid altering/truncating mapped files from another process; the Javadoc warns mappings may become inaccessible with unspecified exceptions.
+- `FileChannel.map(MapMode,long,long)` returning `MappedByteBuffer` limits a single mapping to at most `Integer.MAX_VALUE`. For larger files, split into windows/regions; do not attempt to map a file larger than the limit in one buffer.
+- Mapping files on **network storage** or remote filesystems lacks the local-device guarantees in the Javadoc.
+- `force()` can throw `UncheckedIOException` if writing buffer to device fails; the program must never return an ACK pretending commit succeeded when flush failed.
+- A `READ_ONLY_SYNC` mapping does not become writable; `PRIVATE` mode is not a durable write path to the original file.
 
-## 4. Phân biệt **durability, atomicity, consistency và recovery**
+## 4. Distinguishing **durability, atomicity, consistency, and recovery**
 
-| Tính chất | Câu hỏi cần trả lời | `force()` tự cung cấp? |
+| Property | Question to answer | Does `force()` provide it alone? |
 | --- | --- | --- |
-| **Durability** | Sau ACK rồi gặp lỗi trong phạm vi cam kết, dữ liệu còn không? | Hỗ trợ ghi tới storage, còn phụ thuộc nền tảng và contract |
-| **Atomicity** | Nếu chết giữa ghi N field, có nhận một nửa transaction không? | **Không** |
-| **Ordering** | Field body phải bền trước marker, có thiết lập quan hệ bền không? | Cần tổ chức nhiều pha force và xác minh |
-| **Consistency** | Recovery chỉ trả record đúng schema/checksum/version không? | Phải do ứng dụng kiểm tra |
-| **Isolation** | Hai process ghi cùng mapping có xung đột không? | Không tự cung cấp transaction/lock |
-| **Availability** | Khi storage hỏng, ứng dụng có tiếp tục phục vụ không? | Không, cần thiết kế failover |
-| **Replication** | Bản sao trên máy khác có bền và đồng bộ không? | Không |
-| **Discoverability** | File sau CREATE/RENAME còn tên được mở sau power loss không? | Cần xét metadata/directory sync riêng |
+| **Durability** | After ACK and a failure within committed scope, does data remain? | Helps write to storage, still dependent on platform and contract |
+| **Atomicity** | If dying mid-way through writing N fields, do we get half a transaction? | **No** |
+| **Ordering** | Body fields must be durable before marker; is persistence order established? | Requires organizing multi-phase forces and verifying |
+| **Consistency** | Does recovery return only records matching schema/checksum/version? | Must be checked by application |
+| **Isolation** | Do two processes writing the same mapping conflict? | Does not provide transactions/locks automatically |
+| **Availability** | When storage fails, can the application keep serving? | No, requires failover design |
+| **Replication** | Is a replica on another machine durable and synchronized? | No |
+| **Discoverability** | Does a file after CREATE/RENAME keep its name after power loss? | Must inspect metadata/directory sync separately |
 
-**Độ bền không bằng toàn vẹn.** Việc bảo đảm tất cả bytes đã được flush tới một persistence domain không thể phát hiện một record bị ghi sai logic hoặc đồng thời bị ghi đè. Hãy gắn invariants của ứng dụng với phiên bản layout, checksum và quy trình phục hồi.
+**Durability does not equal integrity.** Ensuring all bytes were flushed to a persistence domain cannot detect a logically miswritten record or one concurrently overwritten. Tie application invariants to layout versioning, checksums, and recovery procedures.
 
-### 4.1. Torn write và partial write
+### 4.1. Torn writes and partial writes
 
-Một record có thể gồm `generation`, `length`, `payload`, `checksum` và `commit marker`. Nếu chết khi đang ghi, một số trường có thể là giá trị mới và một số còn của bản cũ. Nếu code chỉ kiểm tra `marker==COMMITTED`, nó có thể tin nhầm dữ liệu bị xé (*torn record*).
+A record may contain `generation`, `length`, `payload`, `checksum`, and `commit marker`. If dying mid-write, some fields may hold new values while others still hold old ones. If code checks only `marker==COMMITTED`, it can falsely trust a torn record (*torn record*).
 
-Cần ít nhất:
+At minimum you need:
 
-1. Có **hai slot** hoặc cấu trúc copy-on-write tránh phá bản đã commit gần nhất.
-2. **Vô hiệu hóa slot sẽ ghi** trước khi đè nội dung; force trạng thái không hợp lệ.
-3. Ghi body, checksum, version/generation; force body.
-4. Chỉ sau đó mới ghi marker và force marker.
-5. Recovery kiểm tra magic/version, kích thước, checksum, marker, generation trước khi trả giá trị.
+1. **Two slots** or a copy-on-write structure avoiding overwriting the latest committed copy.
+2. **Invalidate the target slot** before overwriting contents; force the invalid state.
+3. Write body, checksum, and version/generation; force body.
+4. Only then write marker and force marker.
+5. Recovery verifies magic/version, length, checksum, marker, and generation before returning a value.
 
-Đây là **mẫu đơn giản để học**, **không phải một transactional NVM engine hoàn chỉnh**. CRC32C có thể có collision, không phải chữ ký mật mã; marker 32 bit cũng **không được Java bảo đảm có ghi atomic trước power loss trên mọi thiết bị**. Thiết kế production cần đánh giá atomic write granularity, cache-line boundaries, persist ordering, fault injection và chọn journal/WAL/transaction engine đã được kiểm định khi contract nghiêm ngặt.
+This is a **simple learning pattern**, **not a complete transactional NVM engine**. CRC32C can have collisions and is not a cryptographic signature; a 32-bit marker is also **not guaranteed by Java to write atomically across power loss on all devices**. Production designs must evaluate atomic write granularity, cache-line boundaries, persist ordering, fault injection, and prefer proven journal/WAL/transaction engines when contracts are strict.
 
-### 4.2. Không tự động gán atomicity cho `ByteBuffer.putLong`
+### 4.2. Do not assume `ByteBuffer.putLong` is atomic
 
-`mapped.putLong(...)` ghi tám byte từ góc nhìn Java API. Nó **không tự hứa** tám byte được ghi bền nguyên tử trên mọi persistent memory sau power cut. Độ nguyên tử thực tế có thể phụ thuộc alignment, CPU, cache line, filesystem, firmware và cách crash xảy ra.
+`mapped.putLong(...)` writes eight bytes from the Java API perspective. It **does not automatically promise** eight bytes are durably written atomically on every persistent memory across a power cut. Actual atomicity can depend on alignment, CPU, cache lines, filesystem, firmware, and how the crash occurs.
 
-Với nhiều writer, các thao tác trên mapped buffer còn phải được **đồng bộ** theo concurrency protocol. `force()` không thay thế locks, transaction isolation hay memory-ordering discipline của ứng dụng.
+With multiple writers, mapped-buffer operations must also be **synchronized** per a concurrency protocol. `force()` does not replace locks, transaction isolation, or application memory-ordering discipline.
 
-## 5. Ví dụ chạy được Java 17+: hai bản ghi, hai pha commit và phục hồi
+## 5. Runnable Java 17+ example: two records, two-phase commit, and recovery
 
-Ví dụ dùng file **128 byte** chia thành **hai slot 64 byte**, mỗi slot chứa:
+The example uses a **128-byte** file split into **two 64-byte slots**, each slot holding:
 
-| Offset trong slot | Độ dài | Ý nghĩa |
+| Offset in slot | Length | Meaning |
 | --- | ---: | --- |
-| 0 | 4 | `MAGIC` — nhận diện định dạng |
-| 4 | 8 | `generation` — số phiên bản tăng |
-| 12 | 4 | Độ dài payload UTF-8 |
-| 16 | 4 | CRC32C trên magic/generation/length/payload |
-| 20 | 32 | Vùng bytes payload |
-| 52 | 4 | Dự phòng |
+| 0 | 4 | `MAGIC` — format identifier |
+| 4 | 8 | `generation` — monotonically increasing version |
+| 12 | 4 | UTF-8 payload length |
+| 16 | 4 | CRC32C over magic/generation/length/payload |
+| 20 | 32 | Payload bytes region |
+| 52 | 4 | Reserved |
 | 56 | 4 | `COMMIT` marker |
-| 60 | 4 | Dự phòng |
+| 60 | 4 | Reserved |
 
-**File test chỉ có một writer.** Slot A giữ bản `generation=1, alpha`. Chuẩn bị slot B với `generation=2, beta`, nhưng marker chưa commit. Nếu recovery thấy B chưa commit, vẫn trả A. Sau khi commit B và force marker, recovery chọn B. Nếu cố ý làm hỏng B thì checksum loại B, recovery trở về A.
+**The test file has only a single writer.** Slot A holds `generation=1, alpha`. Stage slot B with `generation=2, beta`, yet leave marker uncommitted. When recovery sees B uncommitted, it still returns A. Once B commits and marker is forced, recovery selects B. If B is intentionally corrupted, the checksum rejects B and recovery falls back to A.
 
-Mục tiêu là minh họa **invariants và failpoints có thể kiểm chứng**, không phải cam kết đủ mọi loại mất điện.
+The goal is demonstrating **verifiable invariants and failpoints**, not claiming coverage of all power-loss scenarios.
 
-**Tệp `NvmDurabilityLab.java` — Java 17+:**
+**File `NvmDurabilityLab.java` — Java 17+:**
 
 ```java
 import java.io.IOException;
@@ -392,9 +392,9 @@ public class NvmDurabilityLab {
 }
 ```
 
-### 5.1. Biên dịch và chạy demo **không cần NVM**
+### 5.1. Compiling and running the demo **without NVM**
 
-Với Windows hoặc filesystem thông thường, dùng mặc định `READ_WRITE` (không thêm tham số cuối `sync`). Đây là phép thử **thuật toán recovery** và các API `MappedByteBuffer`, **không chứng minh NVM/power-loss durability**.
+On Windows or regular filesystems, use the default `READ_WRITE` (omit the trailing `sync` argument). This tests the **recovery algorithm** and `MappedByteBuffer` APIs, **without proving NVM/power-loss durability**.
 
 ```bash
 javac --release 17 --add-modules jdk.nio.mapmode -encoding UTF-8 NvmDurabilityLab.java
@@ -409,7 +409,7 @@ java --add-modules jdk.nio.mapmode NvmDurabilityLab corrupt nvm-lab.dat
 java --add-modules jdk.nio.mapmode NvmDurabilityLab inspect nvm-lab.dat
 ```
 
-**Stdout chính xác đã kiểm chứng** (tám lệnh `java` chạy riêng, mỗi lệnh in một dòng):
+**Exact verified stdout** (eight separate `java` invocations, each printing one line):
 
 ```text
 initialized=alpha
@@ -422,342 +422,342 @@ corruptedSlot=1
 latest=1:alpha
 ```
 
-Giải thích:
+Explanation:
 
-1. `init` tạo file mới **128 byte** bằng `CREATE_NEW`, tránh đè file dữ liệu tồn tại; thiết lập một slot A hợp lệ `gen=1,alpha`.
-2. `inspect` là **process mới**, đọc file từ storage/mapping. Lúc này recovery thấy `alpha`.
-3. `stage` chuẩn bị slot B: trước tiên vô hiệu hóa commit marker và force, rồi ghi body/checksum và force. **Chưa** viết marker cuối.
-4. `inspect` tiếp theo không thấy B đã commit nên vẫn trả `alpha`. Đây là hành vi mong muốn nếu sự cố xảy ra khi mới chuẩn bị.
-5. `commit` kiểm tra nội dung B rồi đặt marker, gọi `force(index,4)`. Lần `inspect` sau chọn `gen=2,beta`.
-6. `corrupt` cố tình sửa một byte trong payload B và force. Recovery phát hiện checksum không khớp, loại B và quay về A là bản `alpha` còn hợp lệ.
+1. `init` creates a new **128-byte** file via `CREATE_NEW`, avoiding overwriting existing data files; initializes valid slot A with `gen=1,alpha`.
+2. `inspect` is a **new process**, reading the file from storage/mapping. Recovery currently sees `alpha`.
+3. `stage` prepares slot B: first invalidates commit marker and forces, then writes body/checksum and forces. Does **not** write the final marker yet.
+4. The next `inspect` sees B is uncommitted and still returns `alpha`. This is the desired behavior if failure occurs during staging.
+5. `commit` validates B's contents, sets the marker, and calls `force(index,4)`. The subsequent `inspect` picks `gen=2,beta`.
+6. `corrupt` deliberately alters one byte in B's payload and forces. Recovery detects the checksum mismatch, rejects B, and falls back to valid slot A (`alpha`).
 
-**Điểm quan trọng:** toàn bộ phép thử có OS và nguồn điện hoạt động, chỉ thay process; nó **không** chứng minh gì về khả năng chịu **OS crash/power cut**. Bước `corrupt` là lỗi dữ liệu có chủ đích, không phải simulation đầy đủ cho torn write, controller cache hoặc mất điện.
+**Key point:** the entire test had an active OS and power, changing only processes; it proves **nothing** about surviving **OS crash/power cut**. The `corrupt` step is deliberate data corruption, not a full simulation of torn writes, controller caches, or power loss.
 
-**Cảnh báo về thao tác:** chương trình ghi file thật. Chỉ chạy với một **tệp test mới** trong thư mục thử nghiệm. `init` sẽ từ chối file đã tồn tại; nếu muốn chạy lại, tạo path test mới và chỉ xóa file cũ sau khi xác nhận không chứa dữ liệu cần giữ. Không chạy `corrupt` trên file sản xuất.
+**Operational warning:** the program writes real files. Only run against a **new test file** inside a test directory. `init` rejects existing files; to run again, pick a fresh test path and delete old files only after confirming they hold no valuable data. Never run `corrupt` on production files.
 
-### 5.2. Thử mode NVM trên **nền tảng DAX được hỗ trợ**
+### 5.2. Testing NVM mode on a **supported DAX platform**
 
-Chỉ trên một môi trường **đã xác nhận có NVM + filesystem DAX + mapping `MAP_SYNC` được hỗ trợ**, thử thêm `sync`:
+Only in an environment **verified to have NVM + DAX filesystem + `MAP_SYNC` mapping support**, try adding `sync`:
 
 ```bash
 java --add-modules jdk.nio.mapmode NvmDurabilityLab init /mnt/pmem-lab/nvm-lab.dat sync
 java --add-modules jdk.nio.mapmode NvmDurabilityLab inspect /mnt/pmem-lab/nvm-lab.dat sync
 ```
 
-**Đường dẫn chỉ là ví dụ**; `/mnt/pmem-lab` phải được đội vận hành cấu hình bằng thiết bị và filesystem thực sự có persistent mapping. Lệnh không tự tạo DAX device hoặc bật `MAP_SYNC` trên ổ đĩa bất kỳ.
+**The path is only an example**; `/mnt/pmem-lab` must be configured by operations with real persistent-mapping hardware and filesystem. The command does not create a DAX device or enable `MAP_SYNC` on an arbitrary drive.
 
-Nếu `map(ExtendedMapMode.READ_WRITE_SYNC,...)` ném `UnsupportedOperationException`, `IOException` hoặc lỗi mapping, **không được coi là bài kiểm chứng durability đã đạt**. Hãy ghi rõ môi trường không hỗ trợ hoặc chưa cấu hình đúng và khắc phục hạ tầng trước khi làm fault injection.
+If `map(ExtendedMapMode.READ_WRITE_SYNC,...)` throws `UnsupportedOperationException`, `IOException`, or a mapping error, **do not consider durability verification passed**. Clearly record that the environment lacks support or is misconfigured and fix infrastructure before performing fault injection.
 
-### 5.3. Kết quả kiểm chứng về tính khả dụng
+### 5.3. Capability verification results
 
-Trong thử nghiệm với Windows và OpenJDK/HotSpot 24.0.2:
+In tests on Windows with OpenJDK/HotSpot 24.0.2:
 
-- Biên dịch bằng `javac --release 17 --add-modules jdk.nio.mapmode`: **thành công**.
-- Mapping thường `FileChannel.MapMode.READ_WRITE`: **thành công**, tám lệnh khôi phục có stdout đúng như trên.
-- Yêu cầu `READ_WRITE_SYNC` trên file thử Windows: **`UnsupportedOperationException`** trong môi trường đó.
+- Compiling with `javac --release 17 --add-modules jdk.nio.mapmode`: **succeeded**.
+- Regular `FileChannel.MapMode.READ_WRITE` mapping: **succeeded**, with the eight recovery commands producing the stdout above.
+- Requesting `READ_WRITE_SYNC` on the Windows test file: **`UnsupportedOperationException`** in that environment.
 
-Đây là bằng chứng **API và lựa chọn mode được kiểm tra theo platform**, chứ **không** phải dấu hiệu Java 24 bỏ hỗ trợ JEP 352. `READ_WRITE_SYNC` vẫn có trong Oracle Javadoc mới; thiếu hỗ trợ mapping thực tế là tình huống **môi trường đích không đáp ứng điều kiện**.
+This is evidence of **platform-checked API and mode selection**, **not** an indication that Java 24 dropped JEP 352 support. `READ_WRITE_SYNC` remains in modern Oracle Javadoc; lacking runtime mapping support simply means **the target environment does not satisfy the requirements**.
 
-## 6. Những giới hạn có chủ đích của demo
+## 6. Intentional limitations of the demo
 
-Bài thực hành dùng **CRC32C + commit marker** để minh họa recovery; không dùng nó như cơ sở dữ liệu NVM hoàn thiện.
+This lab uses **CRC32C + commit marker** to demonstrate recovery; do not use it as a full NVM database.
 
-1. **Không bảo đảm marker ghi nguyên tử:** đặt `int COMMIT` không tự bảo đảm atomic persistent store trên mọi phần cứng. Kiểm tra cả checksum, generation, length và bản sao giúp tăng khả năng phát hiện nhưng không loại mọi tình huống.
-2. **CRC32C không phải mật mã:** có xác suất collision, không bảo vệ trước sửa đổi có chủ ý. Với threat model cần integrity chống giả mạo, phải dùng cơ chế xác thực phù hợp và quản lý khóa.
-3. **Không kiểm tra dữ liệu của nhiều writer:** code chỉ dành cho **single writer**; hai JVM cùng ghi có thể làm hỏng state. Cần file locking/serialization hoặc transactional engine đúng yêu cầu.
-4. **Không xử lý generation overflow:** bản production cần policy cho wrap-around và version/migration.
-5. **Không đảm bảo atomic rename/metadata:** `init` tạo file, `channel.force(true)` không tự đảm bảo parent directory entry bền. Chuẩn bị file/data path và metadata trước khi test power-loss.
-6. **Không đảm bảo hardware persistence domain:** `force()` trên local device có contract theo Java API, nhưng power loss ở tầng thiết bị/firmware/nguồn cần được xác thực với hạ tầng thật.
-7. **Không có external ACK oracle:** khi crash xảy ra sát thời điểm response, cần cơ chế phân biệt transaction đã ACK hay chưa, có thể phải ghi nhận độc lập hoặc dùng request ID/idempotency key.
-8. **Không có benchmark throughput:** tám bước chỉ kiểm tra logic trạng thái, không đo write latency/durability rate hoặc overhead của `force`.
-9. **Không khẳng định OS restart bằng process restart:** chương trình mở file lại sau process kết thúc, Linux page cache vẫn có thể còn nếu chỉ kill process.
-10. **Không giải quyết device failure:** một file và hai slot trên cùng thiết bị không thay thế backup/replica.
+1. **No guaranteed atomic marker write:** storing `int COMMIT` does not automatically guarantee an atomic persistent store on all hardware. Checking checksum, generation, length, and redundant copies improves detection yet does not eliminate every edge case.
+2. **CRC32C is not cryptographic:** has collision probability and does not defend against deliberate tampering. For threat models requiring tamper-resistant integrity, use proper authentication mechanisms and key management.
+3. **No multi-writer safety checks:** code assumes a **single writer**; two JVMs writing simultaneously can corrupt state. File locking/serialization or an appropriate transactional engine is needed.
+4. **No generation overflow handling:** production code needs wrap-around and versioning/migration policies.
+5. **No guaranteed atomic rename/metadata:** `init` creates a file, yet `channel.force(true)` does not automatically ensure parent directory entry durability. Prepare file/data paths and metadata prior to power-loss testing.
+6. **No hardware persistence-domain guarantee:** `force()` on local devices follows the Java API contract, yet power loss at device/firmware/PSU layers must be verified against real infrastructure.
+7. **No external ACK oracle:** when a crash happens near response time, a mechanism is needed to distinguish whether a transaction was ACKed, possibly via independent logging or request IDs/idempotency keys.
+8. **No throughput benchmarks:** the eight steps verify state logic rather than measuring write latency/durability rate or `force` overhead.
+9. **No equating process restart with OS restart:** the program reopens the file after process exit, where the Linux page cache may remain intact if only a process is killed.
+10. **No handling of device failure:** one file with two slots on the same device does not replace backups/replicas.
 
-**Nếu ứng dụng thực sự cần ACID transactions, nhiều writer, failover hoặc bảo vệ lỗi phần cứng cấp cao, ưu tiên một storage engine đã được kiểm định** (database có WAL/snapshot/replication theo SLA), rồi test trên hạ tầng đích. Mẫu này dành cho việc *hiểu thứ tự ghi bền và xây bài kiểm thử*, không khuyến nghị xây database mới trong mọi sản phẩm.
+**If an application genuinely needs ACID transactions, multiple writers, failover, or high-level hardware fault protection, prefer a proven storage engine** (a database with WAL/snapshots/replication matching SLAs), and test it on the target infrastructure. This pattern exists to *learn durable write ordering and build tests*, not as a recommendation to write a new database in every product.
 
-## 7. Kiểm thử fault injection: ma trận checkpoint
+## 7. Fault-injection testing: checkpoint matrix
 
-Để kiểm chứng durability, cần biết **lỗi xảy ra ở khoảng giữa hai thao tác nào**. Với hai slot A/B và `alpha` đã commit ban đầu:
+To verify durability, you must know **between which two operations a fault occurs**. With two slots A/B and `alpha` initially committed:
 
-| Điểm chèn lỗi | Trạng thái lý thuyết trước lỗi | Recovery chấp nhận | Recovery không chấp nhận |
+| Fault injection point | Theoretical state before fault | Acceptable recovery | Unacceptable recovery |
 | --- | --- | --- | --- |
-| Trước khi bắt đầu ghi B | A đã commit | `alpha` | Trống/hỏng nếu A còn tốt |
-| Sau khi marker B = invalid, trước khi force marker | A vẫn nguyên | `alpha` | Trả B chưa commit |
-| Sau force marker invalid, trước khi ghi body B | B invalid | `alpha` | Trả payload cũ B |
-| Đang ghi header/payload B | B chưa commit | `alpha` | Trả body nửa cũ nửa mới như hợp lệ |
-| Sau `force(body)`, trước marker commit | B đã có body nhưng invalid | `alpha` | Trả `beta` như đã ACK |
-| Đang ghi marker B, trước `force(marker)` trả về | B có thể chưa bền hoàn toàn | `alpha` hoặc `beta` hợp lệ, theo contract chưa ACK | Giá trị hỏng/torn được chấp nhận |
-| Sau `force(marker)` hoàn tất, **trước ACK** | B được yêu cầu persist nhưng client chưa biết | `beta` nếu guarantee đáp ứng, cần idempotency khi retry | Nhận record hỏng |
-| **Sau ACK** đã gửi thành công | B đã commit theo protocol | **`beta` hợp lệ** | Mất `beta` hoặc chỉ còn `alpha` trong fault model được cam kết |
-| Sau khi B bị corrupt có chủ đích | CRC của B không hợp lệ | `alpha` từ slot A | Trả dữ liệu B hỏng |
+| Before starting write to B | A committed | `alpha` | Empty/corrupted while A is intact |
+| After B marker = invalid, before forcing marker | A still intact | `alpha` | Returning uncommitted B |
+| After forcing invalid marker, before writing B body | B invalid | `alpha` | Returning old B payload |
+| Mid-write of B header/payload | B uncommitted | `alpha` | Returning half-old/half-new body as valid |
+| After `force(body)`, before commit marker | B has body yet invalid | `alpha` | Returning `beta` as ACKed |
+| Mid-write of B marker, before `force(marker)` returns | B may not be fully durable | Valid `alpha` or `beta`, per un-ACKed contract | Accepting corrupted/torn value |
+| After `force(marker)` completes, **before ACK** | B requested persisted yet client unaware | `beta` if guarantee met; needs idempotency on retry | Accepting corrupted record |
+| **After ACK** sent successfully | B committed per protocol | **Valid `beta`** | Losing `beta` or reverting to `alpha` within promised fault model |
+| After B deliberately corrupted | B's CRC invalid | `alpha` from slot A | Returning corrupted B data |
 
-**Lưu ý:** bảng thể hiện **quy tắc mong muốn và assumptions**, không phải một theorem được chứng minh cho mọi tổ hợp CPU/OS/filesystem. Trong trường hợp crash giữa ghi marker, phải xét khả năng torn marker, reordering và checksum collision. Thiết kế production có thể cần journal, sequence metadata, double checksum, atomic commit field phù hợp cache-line/alignment, hoặc transactional storage chuyên dụng.
+**Note:** the table expresses **desired rules and assumptions**, not a theorem proved across every CPU/OS/filesystem combination. For crashes mid-marker-write, torn markers, reordering, and checksum collisions must be considered. Production designs may need journals, sequence metadata, double checksums, cache-line/alignment-friendly atomic commit fields, or dedicated transactional storage.
 
-### 7.1. Tạo failpoints trong process test
+### 7.1. Creating failpoints in a test process
 
-Thực hiện trên process thí nghiệm, **không** trên ứng dụng phục vụ người dùng. Ví dụ:
+Perform this in experimental processes, **never** in user-facing applications. For example:
 
-- Thêm một tùy chọn kiểm thử để **dừng có chủ đích ngay sau từng lệnh force**.
-- Với một lần chạy khác, dừng **trước** lệnh force tiếp theo.
-- Chạy process mới thực hiện recovery và xuất `generation`, `payload`, `checksumValid`.
-- Lặp lại **nhiều lần** và với những vùng ghi khác nhau.
+- Add a test option to **halt deliberately right after each `force` call**.
+- On another run, halt **before** the next `force` call.
+- Run a new process performing recovery and printing `generation`, `payload`, `checksumValid`.
+- Repeat **many times** and across different write regions.
 
-Việc gọi `System.exit(...)` hoặc tắt tiến trình ở failpoint chỉ tạo ra **process-level crash model**. Trên Linux, dùng cơ chế dừng process test do harness quản lý; **không** suy ra kết quả tương đương kernel panic/power cut.
+Calling `System.exit(...)` or terminating a process at a failpoint creates only a **process-level crash model**. On Linux, use test-harness-managed process termination; **do not** treat results as equivalent to kernel panics/power cuts.
 
-Trong demo, các lệnh `init`, `stage` và `commit` cố ý là **process riêng**, giúp thấy recovery không dựa vào state của một process. Với thử nghiệm nghiêm ngặt, bổ sung checkpoints nằm **giữa từng store**, không chỉ cuối pha.
+In the demo, `init`, `stage`, and `commit` are deliberately **separate processes**, showing recovery does not rely on single-process state. For rigorous testing, add checkpoints **between individual stores**, not just at phase boundaries.
 
-### 7.2. Kiểm thử kernel/power failure trong **lab được phép**
+### 7.2. Testing kernel/power failures in an **authorized lab**
 
-Với hợp đồng yêu cầu chịu được mất điện, cần môi trường chuyên dụng:
+For contracts promising survival across power loss, a dedicated environment is required:
 
-1. **Snapshot/backup dữ liệu thử và baseline của thiết bị**; bảo đảm không ảnh hưởng dịch vụ thật.
-2. Xác nhận hardware persistence domain (ADR/eADR hoặc thiết bị tương đương), firmware, OS kernel, driver, DAX filesystem, mount config và bản JDK.
-3. Chạy workload tạo nhiều generations, mỗi generation có ID và checksum.
-4. Ghi **oracle của các ACK** qua kênh quan sát độc lập có tính bền phù hợp, tránh dùng chính file đang thử làm nguồn chân lý duy nhất.
-5. Tại một failpoint hoặc thời điểm có kiểm soát, mô phỏng **OS crash** hoặc **ngắt nguồn thiết bị thử** bằng hạ tầng được phê duyệt; không tự áp dụng thao tác phá hủy lên máy production.
-6. Khởi động lại **OS/máy**, không chỉ Java process; chạy recovery bằng ứng dụng độc lập.
-7. Đối chiếu generations đã ACK và invariants: không có record rách, không mất ACK được cam kết, không chấp nhận sequence sai, metadata/file path còn tồn tại.
-8. Thu thập log lỗi I/O, trạng thái file system recovery, các cảnh báo unsafe shutdown/counter hardware và các mẫu torn write.
-9. Lặp lại trên nhiều điểm lỗi, payload sizes, áp lực ghi và thay đổi tải.
-10. Ghi kết quả theo từng lớp fault model; nếu chỉ kiểm thử process kill, đánh dấu **“process crash verified”**, không ghi **“power loss verified”**.
+1. **Snapshot/back up test data and device baselines**; ensure zero impact on live services.
+2. Confirm hardware persistence domain (ADR/eADR or equivalent), firmware, OS kernel, drivers, DAX filesystem, mount config, and JDK build.
+3. Run workloads producing many generations, each with an ID and checksum.
+4. Record an **ACK oracle** over an independent channel with appropriate durability, avoiding using the tested file itself as the sole source of truth.
+5. At a controlled failpoint or moment, simulate an **OS crash** or **cut power to the test device** using approved infrastructure; never run destructive actions on production machines.
+6. Reboot the **OS/machine**, not just the Java process; run recovery in an independent application.
+7. Reconcile ACKed generations and invariants: no torn records, no lost committed ACKs, no invalid sequences, and metadata/file paths remain intact.
+8. Collect I/O error logs, filesystem recovery status, hardware unsafe-shutdown counters/warnings, and torn-write patterns.
+9. Repeat across multiple fault points, payload sizes, write pressures, and varying loads.
+10. Record results per fault-model class; if only process kills were tested, label **"process crash verified,"** never **"power loss verified."**
 
-**An toàn vận hành:** chỉ đội có quyền quản trị lab mới nên thực hiện ngắt nguồn hoặc kernel fault injection trên thiết bị test đã được phê duyệt. Đừng đặt lệnh gây crash kernel hoặc tắt nguồn cưỡng bức trong tài liệu có thể bị copy sang production.
+**Operational safety:** only authorized lab administrators should perform power cuts or kernel fault injection on approved test hardware. Never place kernel-crash or forced-power-off commands in documentation where they might be copied into production.
 
-### 7.3. Expected outcome cần dựa trên **ACK thật**
+### 7.3. Expected outcomes must rely on **real ACKs**
 
-Một vấn đề thường bị bỏ qua: client mất mạng đúng lúc server commit; client không biết request đã thành công. Trong thử nghiệm, đừng giả định “không nhận ACK” nghĩa là operation chắc chắn chưa commit. Đặc tả phải cho phép **ambiguous result before ACK** và định nghĩa quy tắc retry/idempotency.
+A commonly overlooked issue: the client loses network connectivity right as the server commits; the client does not know whether the request succeeded. In tests, do not assume "no ACK received" means the operation definitely did not commit. Specifications must allow **ambiguous result before ACK** and define retry/idempotency rules.
 
-Với những operation đã ACK (server đã gửi thành công và client/harness xác nhận đã nhận), sau crash trong fault model hỗ trợ phải tồn tại bản tương ứng hoặc trạng thái mới hơn hợp lệ. Nếu không, đó là **durability failure**.
+For ACKed operations (server sent success and client/harness confirmed receipt), after a crash within the supported fault model, the corresponding version or a valid newer state must exist. Otherwise, it is a **durability failure**.
 
-Việc ghi nhận ACK độc lập cũng có fault model riêng; oracle mất dữ liệu có thể làm bạn kết luận sai về thiết bị được thử. Chọn kênh oracle và cách đối chiếu có độ tin cậy phù hợp.
+Independent ACK recording also has its own fault model; an oracle losing data can mislead conclusions about the device under test. Choose an oracle channel and reconciliation method with appropriate reliability.
 
-## 8. Metadata, tạo file và đổi tên: một nguồn lỗi khác
+## 8. Metadata, file creation, and renames: another failure source
 
-Một mapped buffer chỉ bao gồm **nội dung vùng ánh xạ**. File được truy cập qua **directory entry và metadata của filesystem**. Để nói “sau power cut tôi vẫn tìm thấy file X chứa data Y”, phải kiểm tra **cả hai tầng**.
+A mapped buffer covers only **the contents of the mapped region**. Files are reached through **filesystem directory entries and metadata**. To say "after a power cut I can still find file X containing data Y," **both layers** must be verified.
 
-### 8.1. `force` buffer không đồng nghĩa tên file đã bền
+### 8.1. Buffer `force` does not mean the filename is durable
 
-`mapped.force()` nhắm tới nội dung mapping. `FileChannel.force(true)` có thể yêu cầu dữ liệu và metadata của file qua channel, nhưng **không bảo đảm parent directory entry** khi mới tạo hoặc rename. Linux `fsync(2)` manual nói muốn bảo đảm entry trong directory đã tới disk cần **fsync trên file descriptor của directory**.
+`mapped.force()` targets mapping contents. `FileChannel.force(true)` can request file data and metadata through the channel, yet **does not guarantee parent directory entries** on newly created or renamed files. The Linux `fsync(2)` manual notes that ensuring a directory entry reaches disk requires **`fsync` on the directory's file descriptor**.
 
-Standard Java 17 API **không có một phương thức portable đảm bảo fsync mọi directory trên mọi OS**. Với sản phẩm yêu cầu crash-safe file creation/rename, cần dùng cơ chế native/platform-specific được hỗ trợ, kiểm chứng từng filesystem và kiểm thử bằng power-loss fault injection.
+Standard Java 17 APIs **lack a portable method guaranteeing directory fsync across all OSes**. For products needing crash-safe file creation/renaming, use supported native/platform-specific mechanisms, verify each filesystem, and test with power-loss fault injection.
 
-### 8.2. Atomic rename không bằng durable rename
+### 8.2. Atomic rename does not equal durable rename
 
-`Files.move(..., StandardCopyOption.ATOMIC_MOVE)` yêu cầu rename/move nguyên tử **nếu filesystem hỗ trợ**, nhưng đó không đồng nghĩa tên mới đã được persist qua power cut. Khi tạo file tạm, ghi, force, đổi tên, vẫn cần xem xét **fsync directory** cùng storage and filesystem semantics.
+`Files.move(..., StandardCopyOption.ATOMIC_MOVE)` requests an atomic rename/move **if supported by the filesystem**, yet that does not mean the new name is persisted across a power cut. When creating a temp file, writing, forcing, and renaming, you must still consider **directory fsync** alongside storage and filesystem semantics.
 
-Không suy ra một quy trình “temp → rename” trên overlayfs, network mount hay cross-filesystem move luôn chịu lỗi giống ext4/xfs local.
+Do not assume a "temp → rename" workflow on overlayfs, network mounts, or cross-filesystem moves survives failures identically to local ext4/xfs.
 
-### 8.3. Chuẩn bị file và metadata trước khi đo persistence
+### 8.3. Preparing files and metadata before measuring persistence
 
-Ví dụ `NvmDurabilityLab.init`:
+Example `NvmDurabilityLab.init`:
 
-- Tạo file mới `CREATE_NEW`; đảm bảo không ghi đè file có sẵn.
-- Ghi byte cuối để file có kích thước 128 rồi `channel.force(true)`.
-- Map và viết bản khởi tạo đã commit bằng `mapped.force`.
-- Không có bước portable fsync parent directory trong demo.
+- Creates a new file with `CREATE_NEW`, ensuring existing files are not overwritten.
+- Writes the last byte so the file reaches size 128, then calls `channel.force(true)`.
+- Maps and writes the committed initial record via `mapped.force`.
+- Has no portable parent-directory fsync step in the demo.
 
-Vì vậy, **không sử dụng `init` như một phép thử bảo đảm file mới vẫn có tên sau mất điện**. Trong test endurance, có thể chuẩn bị file và metadata **trước** pha fault injection; vẫn phải xác minh OS/filesystem đã đảm bảo các bước chuẩn bị theo policy.
+Therefore, **do not use `init` as a test guaranteeing a newly created file keeps its name after power loss**. In endurance tests, files and metadata can be prepared **before** the fault-injection phase; you must still verify the OS/filesystem persisted preparation steps per policy.
 
-## 9. Xác minh môi trường Linux DAX / NVM
+## 9. Verifying Linux DAX / NVM environments
 
-### 9.1. NVM không đồng nghĩa SSD, và DAX không tự bật
+### 9.1. NVM does not equal SSD, and DAX is not enabled automatically
 
-**NVM** là tính chất của phần cứng/đường lưu. **DAX** (*Direct Access*) là khả năng filesystem ánh xạ dữ liệu từ thiết bị memory-like trực tiếp vào user-space, tránh thêm một lớp page cache thông thường. Linux kernel documentation mô tả `S_DAX` là trạng thái DAX **đang có hiệu lực** của inode và `FS_XFLAG_DAX` là cờ cấu hình/hưởng thừa cho file.
+**NVM** is a property of hardware/storage paths. **DAX** (*Direct Access*) is the filesystem capability of mapping data from memory-like devices directly into user-space, bypassing an extra regular page-cache layer. Linux kernel documentation describes `S_DAX` as the **currently active** DAX state of an inode and `FS_XFLAG_DAX` as the configuration/inherited flag for files.
 
-Đừng suy luận một file là DAX chỉ vì:
+Do not infer a file is DAX simply because:
 
-- Đường dẫn nằm trong `/mnt/pmem`.
-- Tên thiết bị chứa `pmem` hoặc `nvdimm`.
-- Filesystem được mount với một option bạn từng nhớ là DAX.
-- `MappedByteBuffer` có `isLoaded()==true`.
-- Java program chạy được với mapping thường.
+- The path sits under `/mnt/pmem`.
+- The device name contains `pmem` or `nvdimm`.
+- The filesystem was mounted with an option you recall as DAX.
+- `MappedByteBuffer` reports `isLoaded()==true`.
+- A Java program runs with regular mappings.
 
-Với Linux hiện hành, hãy đối chiếu tài liệu kernel cho **filesystem và phiên bản kernel** đang dùng, kiểm tra `S_DAX` qua công cụ `statx`/kernel interface thích hợp, đồng thời xác nhận `READ_WRITE_SYNC` mapping thực sự thành công.
+On modern Linux, consult kernel documentation for your **filesystem and kernel version**, inspect `S_DAX` via `statx`/appropriate kernel interfaces, and confirm `READ_WRITE_SYNC` mapping actually succeeds.
 
-### 9.2. Checklist hạ tầng phải ghi kèm test result
+### 9.2. Infrastructure checklist to attach to test results
 
-| Thành phần | Cần ghi nhận |
+| Component | What to record |
 | --- | --- |
-| CPU/hardware | Model, cache-line behavior, persistence domain ADR/eADR, thông tin nguồn điện dự phòng |
-| NVM/storage | Loại thiết bị, firmware, DAX namespace/config, tình trạng sức khỏe |
-| Kernel/OS | OS/version/kernel, memory-management và DAX driver |
-| Filesystem | ext4/xfs/loại khác, `S_DAX` thực tế, mount options, journaling/policy |
-| JDK | Vendor, build đầy đủ, module `jdk.nio.mapmode`, GC/JVM options có ảnh hưởng workload |
-| Mapping | `READ_WRITE_SYNC` hay `READ_WRITE`, offset/size, alignment, exception |
+| CPU/hardware | Model, cache-line behavior, ADR/eADR persistence domain, backup power details |
+| NVM/storage | Device type, firmware, DAX namespace/config, health status |
+| Kernel/OS | OS/version/kernel, memory-management and DAX drivers |
+| Filesystem | ext4/xfs/other, actual `S_DAX`, mount options, journaling/policy |
+| JDK | Vendor, full build, `jdk.nio.mapmode` module, GC/JVM options affecting workload |
+| Mapping | `READ_WRITE_SYNC` vs. `READ_WRITE`, offset/size, alignment, exception |
 | Data layout | Format version, marker, checksum, slot size, generation/epoch |
-| Fault model | Process kill, OS crash, power loss, device fault và điểm fault injection |
-| Quan sát | Log flush errors, ACK oracle, recovery result, raw file hash nếu hữu ích |
-| Điều kiện | Số lượt thử, tải nền, kích thước dữ liệu, tỷ lệ lỗi được đo |
+| Fault model | Process kill, OS crash, power loss, device fault, and fault-injection points |
+| Observations | Flush error logs, ACK oracle, recovery outcome, raw file hashes if useful |
+| Conditions | Trial count, background load, data sizes, measured failure rate |
 
-Nếu thiếu phần mô tả **lỗi đã được inject**, kết quả “PASS” không có nghĩa rõ ràng. Hãy ghi **“PASS cho process kill”** hoặc **“PASS cho power cut với cấu hình X”** thay vì PASS chung cho mọi sự cố.
+Without describing the **injected fault**, a "PASS" result has no clear meaning. Record **"PASS for process kill"** or **"PASS for power cut with config X"** instead of a blanket PASS for all failures.
 
-### 9.3. Network filesystem và virtualization
+### 9.3. Network filesystems and virtualization
 
-Javadoc của `MappedByteBuffer.force` bảo đảm local-storage semantics theo phạm vi nó quy định, **không hứa cùng điều đó cho remote filesystems**. Với NFS, overlay, distributed filesystem hoặc virtual disk có cache write-back, guarantee phụ thuộc nhiều tầng khác: client cache, server ACK, storage backend, replication và hypervisor.
+`MappedByteBuffer.force` Javadoc guarantees local-storage semantics within its specified scope, **promising nothing equivalent for remote filesystems**. With NFS, overlays, distributed filesystems, or virtual disks with write-back caches, guarantees depend on many other layers: client cache, server ACK, storage backend, replication, and hypervisor.
 
-Một VM restart **không mặc định** tương đương **physical power cut**. Nếu VM/hypervisor còn giữ cache trong host, phép thử sẽ không chạm persistence boundary của thiết bị. Cần mô tả chính xác tầng nào thực sự bị crash.
+A VM restart **is not by default** equivalent to a **physical power cut**. If the VM/hypervisor still caches writes on the host, the test never hits the device's persistence boundary. State precisely which layer was actually crashed.
 
-## 10. Thiết kế benchmark hiệu năng **không làm yếu durability**
+## 10. Designing performance benchmarks **without weakening durability**
 
-`READ_WRITE_SYNC` với cache-line writeback có mục tiêu giảm overhead so với đường flush file truyền thống trên NVM được hỗ trợ, nhưng **không có số phần trăm tăng tốc cố định**. Trước khi tối ưu:
+`READ_WRITE_SYNC` with cache-line writeback aims to reduce overhead compared to traditional file flush paths on supported NVM, yet **there is no fixed speedup percentage**. Before optimizing:
 
-1. Chọn **durability contract** và fault model rõ ràng.
-2. Chạy correctness/recovery tests qua các failpoints đã liệt kê.
-3. Giữ cùng hardware, OS, filesystem, JDK, dataset, layout và payload sizes khi so sánh.
-4. Đo latency của từng `force(range)`, throughput, tail latency (p95/p99), CPU, cache flushes/OS faults.
-5. Theo dõi CPU cache line writeback và tình trạng storage saturation khi có công cụ phù hợp.
-6. Đo tỷ lệ failed recoveries sau fault injection, không chỉ số transaction/s.
-7. Tăng batching/cắt giảm `force()` **chỉ khi** điều đó vẫn đáp ứng điểm ACK và mất dữ liệu được phép theo contract.
-8. Không tối ưu bằng cách “bỏ force và kiểm tra thấy dữ liệu vẫn còn sau restart” — đó là lỗi phương pháp.
+1. Select a clear **durability contract** and fault model.
+2. Pass correctness/recovery tests across all listed failpoints.
+3. Hold hardware, OS, filesystem, JDK, dataset, layout, and payload sizes constant when comparing.
+4. Measure latency of each `force(range)`, throughput, tail latency (p95/p99), CPU, cache flushes/OS faults.
+5. Monitor CPU cache-line writeback and storage saturation with appropriate tools.
+6. Measure failed-recovery rates after fault injection, not just transactions/s.
+7. Increase batching / reduce `force()` calls **only when** still meeting the ACK point and allowable data-loss contract.
+8. Never optimize by "removing force and observing data still survives a restart" — that is a methodological flaw.
 
-**Một thiết kế có thể nhanh hơn nhưng kém bền hơn** nếu trả ACK trước khi force phù hợp. Khi benchmark, phải giữ **mức bảo đảm giống nhau**, nếu không kết quả throughput không so sánh được.
+**A design can be faster yet less durable** if it sends ACKs before appropriate forces. When benchmarking, hold **the guarantee level constant**, otherwise throughput numbers are incomparable.
 
-### 10.1. Batching và nhóm commit
+### 10.1. Batching and group commit
 
-Thay vì force sau mỗi bản ghi, một hệ thống có thể gom nhiều bản ghi rồi persist cả batch, nhưng phải rõ:
+Instead of forcing after every record, a system may group multiple records and persist the whole batch, provided:
 
-- ACK chỉ gửi **sau** khi batch đã bền theo fault model.
-- Một crash trước force batch có thể làm mất cả nhóm **chưa ACK**.
-- Recovery phân biệt trạng thái batch đã xác nhận và đang chuẩn bị.
-- Không cho phép callback khác phát ACK sớm vì thấy bytes đã được viết vào virtual memory.
-- Giới hạn bộ nhớ/độ trễ và ghi lại group-commit size trong test report.
+- ACKs are sent **only after** the batch is durable per the fault model.
+- A crash before batch force can lose the entire **un-ACKed** group.
+- Recovery distinguishes confirmed batches from in-flight ones.
+- No other callback sends an early ACK merely upon seeing bytes written to virtual memory.
+- Memory/latency bounds are enforced and group-commit size is recorded in test reports.
 
-Đây là kỹ thuật transaction-level, **không được xây dựng sẵn bởi `ExtendedMapMode`**.
+This is a transaction-level technique, **not built into `ExtendedMapMode`**.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-### Lỗi 1 — “`MappedByteBuffer.put(...)` thành công nghĩa là dữ liệu đã bền”
+### Error 1 — "`MappedByteBuffer.put(...)` succeeded, so data is durable"
 
-Sai: `put` thay đổi vùng mapped; durable persistence phải tuân theo `force`/hợp đồng storage và fault model. **Sửa:** định nghĩa điểm force + ACK, kiểm chứng sau crash thực.
+Wrong: `put` edits the mapped region; durable persistence must follow `force`/storage contracts and fault models. **Fix:** define force + ACK points and verify across real crashes.
 
-### Lỗi 2 — “Đã gọi `force()`, vậy transaction gồm 10 field là atomic”
+### Error 2 — "Called `force()`, so the 10-field transaction is atomic"
 
-Sai: `force` không tạo transaction. **Sửa:** version/marker/checksum và recovery protocol hoặc storage engine đã kiểm định.
+Wrong: `force` does not create transactions. **Fix:** use versioning/markers/checksums and a recovery protocol or proven storage engine.
 
-### Lỗi 3 — “`FileChannel.force(true)` luôn thay `MappedByteBuffer.force()`”
+### Error 3 — "`FileChannel.force(true)` always substitutes for `MappedByteBuffer.force()`"
 
-Sai: Javadoc không bảo đảm channel force flush mọi thay đổi qua mapping. **Sửa:** force đúng đối tượng và dải đã sửa.
+Wrong: Javadoc does not guarantee channel force flushes all edits made through mappings. **Fix:** force the proper object and modified range.
 
-### Lỗi 4 — “`READ_WRITE_SYNC` chạy được trên mọi OS/file”
+### Error 4 — "`READ_WRITE_SYNC` works on every OS/file"
 
-Sai: đây là **JDK-specific mapping** cần nền tảng hỗ trợ. **Sửa:** kiểm tra `UnsupportedOperationException`, DAX và mapping thực sự.
+Wrong: it is a **JDK-specific mapping** needing platform support. **Fix:** check `UnsupportedOperationException`, DAX, and actual mapping.
 
-### Lỗi 5 — “Test restart một process là đã test mất điện”
+### Error 5 — "Testing a process restart tests power loss"
 
-Sai: OS/device còn cache. **Sửa:** lab power loss/OS crash theo phạm vi có quyền; phân loại PASS theo từng fault class.
+Wrong: OS/device caches remain active. **Fix:** lab power loss / OS crash per authorized scope; classify PASS by fault class.
 
-### Lỗi 6 — “Mọi SSD đều là direct-mapped NVM”
+### Error 6 — "Every SSD is direct-mapped NVM"
 
-Sai: SSD persistent storage và NVM byte-addressable DAX có semantics khác nhau. **Sửa:** xác minh hardware + filesystem + `MAP_SYNC`.
+Wrong: persistent SSD storage and byte-addressable DAX NVM have different semantics. **Fix:** verify hardware + filesystem + `MAP_SYNC`.
 
-### Lỗi 7 — “`READ_WRITE` và `READ_WRITE_SYNC` có cùng persistence guarantee”
+### Error 7 — "`READ_WRITE` and `READ_WRITE_SYNC` have identical persistence guarantees"
 
-Không được giả định. `READ_WRITE_SYNC` trên NVM được hỗ trợ có đường cache-line writeback và mapping contract riêng. **Sửa:** phân biệt hai mode và không silently downgrade.
+Do not assume this. `READ_WRITE_SYNC` on supported NVM has cache-line writeback and a distinct mapping contract. **Fix:** distinguish both modes and never silently downgrade.
 
-### Lỗi 8 — “`isLoaded()==true` chứng minh dữ liệu đã xuống thiết bị”
+### Error 8 — "`isLoaded()==true` proves data reached the device"
 
-Sai: đó là chỉ báo residency, không phải persistence. **Sửa:** dùng `force`/fault tests.
+Wrong: that is a residency indicator, not persistence. **Fix:** use `force`/fault tests.
 
-### Lỗi 9 — “Một CRC32C bảo vệ mọi lỗi và mọi kẻ tấn công”
+### Error 9 — "A single CRC32C protects against all errors and attackers"
 
-Sai: CRC có collision và không xác thực mật mã. **Sửa:** dùng nó để phát hiện corrupt vô ý trong bài học; threat model chống giả mạo cần giải pháp khác.
+Wrong: CRCs have collisions and lack cryptographic authentication. **Fix:** use it to detect accidental corruption in lessons; tamper-resistant threat models need different solutions.
 
-### Lỗi 10 — “ACK rồi nhưng dữ liệu biến mất là bình thường”
+### Error 10 — "ACKed yet data vanished is normal"
 
-Không bình thường **nếu** loss nằm trong fault model đã cam kết. **Sửa:** test failure sau ACK, ngừng release khi thiếu durable guarantee.
+Not normal **if** the loss lies within the committed fault model. **Fix:** test post-ACK failures and block releases lacking durable guarantees.
 
-### Lỗi 11 — “Không nhận ACK nghĩa là chắc chắn không commit”
+### Error 11 — "No ACK received definitely means uncommitted"
 
-Sai: có thể commit đã persist, response bị mất. **Sửa:** idempotency/retry protocol và đối chiếu transaction ID.
+Wrong: commit may have persisted while the response was lost. **Fix:** idempotency/retry protocols and transaction-ID reconciliation.
 
-### Lỗi 12 — “Đã force file rồi thì tên sau rename cũng tồn tại”
+### Error 12 — "Forced the file, so the renamed filename also persists"
 
-Không chắc. Directory metadata cần sync riêng theo semantics OS. **Sửa:** dùng chiến lược create/rename được kiểm thử crash-safe.
+Uncertain. Directory metadata requires separate sync per OS semantics. **Fix:** use crash-safe tested create/rename strategies.
 
-### Lỗi 13 — “Cứ dùng `Files.move(ATOMIC_MOVE)` là durable”
+### Error 13 — "Simply using `Files.move(ATOMIC_MOVE)` is durable"
 
-Atomic move không tự tương đương durable rename. **Sửa:** phân biệt atomic namespace change với persistence của directory entry.
+Atomic move does not automatically equal durable rename. **Fix:** distinguish atomic namespace updates from persistence of directory entries.
 
-### Lỗi 14 — “Hai writer cùng sửa mapped bytes sẽ được force serialize”
+### Error 14 — "Two writers editing mapped bytes will be serialized by force"
 
-Không. Cần concurrency control rõ ràng; force không cung cấp isolation. **Sửa:** single writer, file lock hoặc transaction protocol.
+No. Explicit concurrency control is needed; force provides no isolation. **Fix:** single writer, file locks, or transaction protocols.
 
-### Lỗi 15 — “`MappedByteBuffer.force(index,len)` chỉ flush đúng một byte”
+### Error 15 — "`MappedByteBuffer.force(index,len)` flushes strictly one byte"
 
-Không bảo đảm; implementation có thể flush nhiều hơn do hardware granularity. **Sửa:** chỉ dựa vào guarantee vùng được chọn, không dựa chi phí byte tuyệt đối.
+Not guaranteed; implementations may flush more due to hardware granularity. **Fix:** rely only on the chosen range's guarantee, not exact byte-level I/O cost.
 
-### Lỗi 16 — “Process recovery đọc được dữ liệu nghĩa là power-loss safe”
+### Error 16 — "Process recovery reads data back means power-loss safe"
 
-Sai: nếu OS không crash, buffers và cache vẫn sống. **Sửa:** kiểm thử đúng tầng lỗi, ghi rõ kernel/host/power bị tác động.
+Wrong: if the OS did not crash, buffers and caches survived. **Fix:** test at the right fault layer, stating whether kernel/host/power were affected.
 
-### Lỗi 17 — “Truy cập file đang mapped rồi truncate ở process khác là an toàn”
+### Error 17 — "Accessing a mapped file while truncating in another process is safe"
 
-Sai: mapping có thể trở nên không truy cập được/raise unspecified exception. **Sửa:** cấm thay đổi backing file khi mapping đang dùng, có lock và lifecycle.
+Wrong: the mapping may become inaccessible or raise unspecified exceptions. **Fix:** forbid altering backing files while mapped, using locks and lifecycle control.
 
-### Lỗi 18 — “Bỏ qua lỗi `force()` rồi vẫn ACK”
+### Error 18 — "Ignore `force()` errors and ACK anyway"
 
-Sai: `UncheckedIOException` hoặc I/O failure cần đưa operation vào trạng thái lỗi/unknown và xử lý. **Sửa:** không trả ACK thành công khi chưa hoàn thành pha durability.
+Wrong: `UncheckedIOException` or I/O failures must transition the operation to error/unknown state and be handled. **Fix:** never return a success ACK before completing the durability phase.
 
-### Lỗi 19 — “Chỉ benchmark latency, không đo phục hồi”
+### Error 19 — "Benchmark latency only, without measuring recovery"
 
-Một thiết kế bỏ force có thể nhanh hơn nhưng đánh đổi durability. **Sửa:** kiểm chứng invariants trước, so sánh hiệu năng chỉ giữa các cấu hình có guarantee tương đương.
+A design dropping force can be faster at the cost of durability. **Fix:** verify invariants first, comparing performance only among configurations with equivalent guarantees.
 
-## 12. Checklist kiểm chứng trước khi phát hành
+## 12. Pre-release verification checklist
 
-- [ ] Đã liệt kê fault model theo từng loại: process crash, OS crash, power loss, device fault, corruption, concurrent writers.
-- [ ] Đã định nghĩa ACK point và “durable” nghĩa chính xác những gì trên môi trường đích.
-- [ ] Đã xác minh phần cứng NVM và persistence domain ADR/eADR hoặc tương đương.
-- [ ] Đã xác minh filesystem thực sự ở trạng thái DAX nếu dùng `READ_WRITE_SYNC`.
-- [ ] Có JDK vendor/version hỗ trợ module `jdk.nio.mapmode` và kiểm tra map mode thật.
-- [ ] Không âm thầm fallback từ `READ_WRITE_SYNC` sang `READ_WRITE` khi contract đòi NVM.
-- [ ] Mọi vùng mapped được `force` đúng thứ tự trước ACK.
-- [ ] Có phục hồi old/new record với version, checksum, marker và xử lý dữ liệu corrupt.
-- [ ] Đã kiểm chứng trường hợp chết trong lúc viết body và trong lúc viết commit marker.
-- [ ] Đã kiểm chứng trường hợp chết **sau khi force và ACK**.
-- [ ] Đã xác định hành vi khi `force` lỗi; không giả định dữ liệu đã bền.
-- [ ] Có chính sách single-writer hoặc khóa/transactions phù hợp.
-- [ ] Đã xét file/directory metadata, đặc biệt CREATE/RENAME.
-- [ ] Đã kiểm tra trên OS/file system/JDK/firmware **thật**, không chỉ VM/process restart.
-- [ ] Có ACK oracle và log kết quả để chứng minh commit đã được client công nhận.
-- [ ] Có backup/replication khi fault model vượt khả năng một thiết bị.
-- [ ] Có môi trường fault-injection biệt lập, quyền và quy trình an toàn.
-- [ ] Report nêu rõ những fault classes **chưa được kiểm chứng**.
-- [ ] Có giới hạn tập tin/log chứa dữ liệu thật và mã hóa/kiểm soát quyền nếu cần.
-- [ ] Benchmark latency/throughput chỉ sau khi correctness và durability đạt.
+- [ ] Enumerated fault models by class: process crash, OS crash, power loss, device fault, corruption, concurrent writers.
+- [ ] Defined ACK point and exactly what "durable" means on the target environment.
+- [ ] Verified NVM hardware and ADR/eADR or equivalent persistence domain.
+- [ ] Verified filesystem is genuinely in DAX state if using `READ_WRITE_SYNC`.
+- [ ] JDK vendor/version supports `jdk.nio.mapmode` and actual map mode tested.
+- [ ] No silent fallback from `READ_WRITE_SYNC` to `READ_WRITE` when contract requires NVM.
+- [ ] All mapped regions `force`d in proper order before ACK.
+- [ ] Old/new record recovery implemented with version, checksum, marker, and corrupted-data handling.
+- [ ] Verified crashing mid-body-write and mid-commit-marker-write.
+- [ ] Verified crashing **after force and ACK**.
+- [ ] Defined behavior when `force` fails; never assuming data is durable.
+- [ ] Single-writer policy or appropriate locking/transactions established.
+- [ ] Considered file/directory metadata, especially CREATE/RENAME.
+- [ ] Tested on **real** OS/filesystem/JDK/firmware, not just VM/process restarts.
+- [ ] Have an ACK oracle and result logs proving commits were acknowledged to clients.
+- [ ] Have backups/replication when fault models exceed single-device survival.
+- [ ] Have an isolated fault-injection environment, permissions, and safety procedures.
+- [ ] Report clearly lists fault classes **not yet tested**.
+- [ ] Bounded files/logs holding real data with encryption/access control as needed.
+- [ ] Benchmarked latency/throughput only after correctness and durability passed.
 
-## 13. Bài tập và cách tự đánh giá
+## 13. Exercises and self-assessment
 
-1. **Phân loại lỗi:** một process Java bị kill nhưng OS vẫn chạy có giống mất điện rack không? Hãy nêu khác biệt.
-2. **API:** viết import và mode `ExtendedMapMode.READ_WRITE_SYNC`, giải thích tại sao phải có module `jdk.nio.mapmode`.
-3. **Platform:** trên máy thường `map(READ_WRITE_SYNC,...)` ném `UnsupportedOperationException`; có được tự chuyển sang `READ_WRITE` mà vẫn tuyên bố NVM persistence không?
-4. **Force:** phân biệt `channel.force(true)` và `mapped.force(0,64)` khi bytes được sửa qua mapped buffer.
-5. **Atomicity:** một record có 5 trường, crash giữa lần ghi thứ ba. `force()` cuối cùng có tự biến tất cả thành transaction không?
-6. **Quy trình:** vì sao cần force marker “invalid” trước khi đè slot cũ?
-7. **Failpoint:** chạy `init → inspect → stage → inspect`, giải thích tại sao vẫn chọn `alpha`.
-8. **Commit:** chạy tiếp `commit → inspect`, giải thích tại sao giờ chọn `beta`.
-9. **Corruption:** chạy `corrupt → inspect`, giải thích cách CRC khiến phục hồi về `alpha`.
-10. **Checksum:** CRC32C có phải chữ ký mật mã và luôn phát hiện tất cả corruption không?
-11. **Directory metadata:** một file vừa `CREATE_NEW`, đã `mapped.force`, nhưng chưa sync directory; sau kernel crash có thể mất điều gì?
-12. **ACK:** client timeout trước khi nhận response; server đã force commit. Theo contract client có chắc transaction chưa commit không?
-13. **Power failure:** thiết kế một đợt test trên lab với ADR/eADR, DAX active state và các failpoint.
-14. **Virtual machine:** VM reboot nhưng host vẫn chạy có đủ để tuyên bố chịu mất nguồn điện vật lý không?
-15. **Read-only mapping:** vì sao `READ_ONLY_SYNC` không là đường để commit dữ liệu?
-16. **Large file:** nếu file lớn hơn `Integer.MAX_VALUE` bytes, có thể map nó thành một `MappedByteBuffer` duy nhất không?
-17. **Production:** lập bảng kết quả `PASS/FAIL/NOT TESTED` theo từng fault class, có JDK build, filesystem, firmware và data invariants.
+1. **Fault classification:** is killing a Java process while the OS stays running identical to rack power loss? List differences.
+2. **API:** write the import and `ExtendedMapMode.READ_WRITE_SYNC` mode, explaining why module `jdk.nio.mapmode` is needed.
+3. **Platform:** on a regular machine `map(READ_WRITE_SYNC,...)` throws `UnsupportedOperationException`; may you switch automatically to `READ_WRITE` while still claiming NVM persistence?
+4. **Force:** distinguish `channel.force(true)` and `mapped.force(0,64)` when bytes are modified via a mapped buffer.
+5. **Atomicity:** a record has 5 fields and crashes during the third write. Does a trailing `force()` turn them all into a transaction?
+6. **Protocol:** why must the "invalid" marker be forced before overwriting an old slot?
+7. **Failpoint:** run `init → inspect → stage → inspect`, explaining why `alpha` is still chosen.
+8. **Commit:** run `commit → inspect`, explaining why `beta` is now chosen.
+9. **Corruption:** run `corrupt → inspect`, explaining how CRC reverts recovery to `alpha`.
+10. **Checksum:** is CRC32C a cryptographic signature and does it always catch all corruption?
+11. **Directory metadata:** a file was `CREATE_NEW`ed and `mapped.force`d, yet the directory was not synced; what can be lost after a kernel crash?
+12. **ACK:** client times out before receiving a response; server already forced commit. Under the contract, can the client be sure the transaction did not commit?
+13. **Power failure:** design a lab test run including ADR/eADR, active DAX state, and failpoints.
+14. **Virtual machine:** is a VM reboot while the host stays running enough to claim survival of physical power loss?
+15. **Read-only mapping:** why is `READ_ONLY_SYNC` not a path for committing data?
+16. **Large file:** if a file exceeds `Integer.MAX_VALUE` bytes, can it be mapped into a single `MappedByteBuffer`?
+17. **Production:** build a `PASS/FAIL/NOT TESTED` matrix per fault class, including JDK build, filesystem, firmware, and data invariants.
 
-**Gợi ý đáp án:** (1) OS/device caches vẫn tồn tại khi chỉ kill process; (2) module API JDK-specific; (3) không, cần fail closed hoặc giải pháp khác đã test; (4) channel force không bảo đảm mapped writes; (5) không; (6) tránh hồi sinh slot cũ có marker commit; (7) B chưa commit; (8) B có marker/CRC hợp lệ và generation lớn; (9) checksum B lệch, A còn tốt; (10) CRC có collision; (11) tên file/directory entry có thể chưa bền; (12) không, cần idempotency; (13) môi trường được phê duyệt, so old/new và các ACK; (14) không; (15) read-only; (16) phải chia mapping/windows; (17) chỉ tuyên bố những fault classes đã kiểm chứng.
+**Answer hints:** (1) OS/device caches survive process-only kills; (2) JDK-specific module API; (3) no, must fail closed or use another tested solution; (4) channel force does not guarantee mapped writes; (5) no; (6) avoids resurrecting an old slot still bearing a commit marker; (7) B is uncommitted; (8) B has valid marker/CRC and higher generation; (9) B checksum mismatches while A remains valid; (10) CRCs have collisions; (11) filename/directory entry may not be durable; (12) no, idempotency is needed; (13) approved environment, comparing old/new and ACKs; (14) no; (15) read-only; (16) must split into mappings/windows; (17) claim only tested fault classes.
 
-## 14. Tài liệu tham khảo chính thức và có giá trị hiện hành
+## 14. Official and currently valid references
 
-- **OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers (Java 14):** mục tiêu và cơ chế mapping NVM, tham khảo thiết kế: https://openjdk.org/jeps/352
-- **Oracle Java SE 17 `ExtendedMapMode`:** `READ_ONLY_SYNC`, `READ_WRITE_SYNC`, `MAP_SYNC`, khả năng ném `UnsupportedOperationException`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
-- **Oracle Java SE 25 `ExtendedMapMode`:** xác nhận API JDK-specific vẫn có trong JDK hiện đại: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
-- **Oracle Java SE 17 `MappedByteBuffer`:** `force()`/`force(index,length)`, bảo đảm local storage và giới hạn mapping: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html
-- **Oracle Java SE 25 `FileChannel`:** `force(boolean)`, `map(...)` và quan hệ với mapped buffer: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html
-- **Oracle JDK 14 Migration Guide:** xác nhận JEP 352 bổ sung file mapping modes cho NVM từ Java 14: https://docs.oracle.com/en/java/javase/14/migrate/index.html
-- **Linux kernel — Direct Access for Files:** `S_DAX` so với `FS_XFLAG_DAX` và điều kiện filesystem: https://www.kernel.org/doc/html/latest/filesystems/dax.html
-- **Linux `fsync(2)`:** dữ liệu, metadata và yêu cầu sync directory entry: https://man7.org/linux/man-pages/man2/fsync.2.html
-- **Linux `msync(2)`:** đồng bộ các thay đổi từ memory-mapped files theo OS: https://man7.org/linux/man-pages/man2/msync.2.html
-- **Persistent Memory Glossary, ADR/eADR:** phân biệt các persistence domains: https://pmem.io/glossary/
+- **OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers (Java 14):** motivation and NVM mapping mechanism, design reference: https://openjdk.org/jeps/352
+- **Oracle Java SE 17 `ExtendedMapMode`:** `READ_ONLY_SYNC`, `READ_WRITE_SYNC`, `MAP_SYNC`, potential `UnsupportedOperationException`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
+- **Oracle Java SE 25 `ExtendedMapMode`:** confirms the JDK-specific API remains in modern JDKs: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
+- **Oracle Java SE 17 `MappedByteBuffer`:** `force()`/`force(index,length)`, local storage guarantees, and mapping limits: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html
+- **Oracle Java SE 25 `FileChannel`:** `force(boolean)`, `map(...)`, and relationship to mapped buffers: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html
+- **Oracle JDK 14 Migration Guide:** confirms JEP 352 added file mapping modes for NVM since Java 14: https://docs.oracle.com/en/java/javase/14/migrate/index.html
+- **Linux kernel — Direct Access for Files:** `S_DAX` vs. `FS_XFLAG_DAX` and filesystem conditions: https://www.kernel.org/doc/html/latest/filesystems/dax.html
+- **Linux `fsync(2)`:** data, metadata, and directory-entry sync requirements: https://man7.org/linux/man-pages/man2/fsync.2.html
+- **Linux `msync(2)`:** OS-level synchronization of changes from memory-mapped files: https://man7.org/linux/man-pages/man2/msync.2.html
+- **Persistent Memory Glossary, ADR/eADR:** distinguishing persistence domains: https://pmem.io/glossary/
 
-**Ghi nhớ:** Độ bền của một file ánh xạ NVM không được chứng minh bằng `put`, `force` đơn lẻ, hoặc chỉ chạy lại chương trình. Hãy **định nghĩa lỗi cần chịu**, thiết kế thứ tự **body → force → commit marker → force → ACK**, xác minh **khả năng mapping và persistence domain** của nền tảng đích, rồi **inject đúng loại sự cố và phục hồi bằng process/OS mới** để so với các ACK và invariants. `ExtendedMapMode.READ_WRITE_SYNC` vẫn là API có ý nghĩa từ Java 14 đến hiện nay, nhưng **không tạo atomic transactions, durable filenames hoặc bảo đảm chịu mọi lỗi phần cứng chỉ bằng tên mode**.
+**Key takeaway:** Durability of an NVM-mapped file is not proved by `put`, a single `force`, or merely re-running a program. **Define the faults to tolerate**, design the sequence **body → force → commit marker → force → ACK**, verify **mapping capability and persistence domain** on the target platform, and then **inject the exact failure types and recover with a fresh process/OS** to reconcile against ACKs and invariants. `ExtendedMapMode.READ_WRITE_SYNC` remains a meaningful API from Java 14 onward, yet **does not create atomic transactions, durable filenames, or universal hardware-fault guarantees by mode name alone**.

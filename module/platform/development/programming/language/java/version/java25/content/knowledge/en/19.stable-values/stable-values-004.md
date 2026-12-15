@@ -1,90 +1,90 @@
-# Tổ chức giá trị ổn định đơn lẻ hoặc theo tập hợp trong phạm vi API preview
+# Organizing Single or Collection-Based Stable Values Within the Preview API Scope
 
-> **Chương:** Stable Values
+> **Chapter:** Stable Values
 >
-> **Phạm vi:** Bài học đặt API **StableValue** của JDK 25 vào đúng bối cảnh phiên bản, sau đó đối chiếu API hiện hành của JDK 27. JEP 502 giới thiệu Stable Values trong Java 25; JDK 26 đổi tên và thiết kế lại thành **LazyConstant** theo JEP 526; JDK 27 tiếp tục preview theo JEP 531 và bổ sung **Set.ofLazy**. Vì vậy, cú pháp StableValue chỉ dùng cho mã cần chạy đúng JDK 25. Ví dụ mới ở phần hiện hành dùng LazyConstant, List.ofLazy, Map.ofLazy và Set.ofLazy.
+> **Scope:** This lesson places JDK 25's **StableValue** API in its proper version context, then compares it with the current JDK 27 API. JEP 502 introduced Stable Values in Java 25; JDK 26 renamed and redesigned it into **LazyConstant** under JEP 526; JDK 27 continues the preview under JEP 531 and adds **Set.ofLazy**. Therefore, `StableValue` syntax is only for code that must run specifically on JDK 25. New examples in the current section use `LazyConstant`, `List.ofLazy`, `Map.ofLazy`, and `Set.ofLazy`.
 
-## 1. Giá trị ổn định giải quyết vấn đề gì?
+## 1. What Problem Do Stable Values Solve?
 
-Một số đối tượng chỉ cần tạo khi ứng dụng thực sự sử dụng, nhưng sau khi tạo thì không cần thay đổi:
+Some objects only need to be created when the application actually uses them, yet once created, do not need to change:
 
-- Logger hoặc parser dùng chung cho một component.
-- Schema, metadata hay bảng tra cứu được tạo từ cấu hình.
-- Client cho một tập vùng hoặc tenant đã biết.
-- Bộ xử lý cho từng vị trí trong một pool có kích thước cố định.
-- Kết quả tính toán đắt tiền cho một tập đầu vào hữu hạn.
+- A shared logger or parser for a component.
+- A schema, metadata, or lookup table built from configuration.
+- Clients for a known set of regions or tenants.
+- Handlers for each slot in a fixed-size pool.
+- Expensive computation results for a finite set of inputs.
 
-Nếu khai báo **final**, ta có tính bất biến và khả năng tối ưu tốt, nhưng phải khởi tạo ngay trong constructor hoặc static initializer. Nếu dùng field mutable với null-check, ta có thể trì hoãn khởi tạo nhưng phải tự quản lý race, safe publication và khả năng ghi đè ngoài ý muốn.
+If declared **final**, you get immutability and good optimization potential, but you must initialize them immediately in the constructor or static initializer. If you use a mutable field with a null-check, you can defer initialization, but you must manually manage races, safe publication, and the possibility of unintended overwrites.
 
-Ý tưởng của stable value/lazy constant là tách hai thời điểm:
+The idea behind a stable value / lazy constant is to separate two moments:
 
-1. Tạo holder ngay khi dựng component.
-2. Tính giá trị khi có lần truy cập đầu tiên, sau đó giữ nguyên giá trị đó.
+1. Create the holder when constructing the component.
+2. Compute the value on the first access, then keep that value unchanged.
 
-Sau khi đã khởi tạo thành công, holder không cho thay nội dung. JVM có thể xem nội dung đã ổn định như một hằng số và áp dụng tối ưu hóa tương tự field final, trong những điều kiện phù hợp.
+Once successfully initialized, the holder does not allow replacing its contents. The JVM can treat the stabilized contents as a constant and apply optimizations similar to `final` fields, under suitable conditions.
 
-**Giá trị ổn định không phải cache tổng quát.** Nó phù hợp với nội dung được tính tối đa một lần và giữ trong suốt vòng đời holder. Dữ liệu cần refresh, eviction, retry có kiểm soát hoặc thay đổi theo request vẫn cần một cache hay cơ chế quản lý trạng thái phù hợp.
+**A stable value is not a general-purpose cache.** It fits contents computed at most once and retained for the lifetime of the holder. Data requiring refresh, eviction, controlled retry, or per-request changes still needs an appropriate cache or state-management mechanism.
 
-## 2. Trạng thái API theo phiên bản Java
+## 2. API Status Across Java Versions
 
-Đây là điểm quan trọng nhất khi học chủ đề có tên Stable Values:
+This is the most important point when studying a topic named Stable Values:
 
-| JDK | JEP và tên API | API chính | Cách dùng |
+| JDK | JEP and API Name | Primary API | Usage |
 | --- | --- | --- | --- |
-| **25** | JEP 502 — Stable Values (Preview) | StableValue, StableValue.supplier, StableValue.list, StableValue.map, StableValue.function, StableValue.intFunction | Chỉ dùng khi biên dịch và chạy đúng JDK 25 với preview bật. |
-| **26** | JEP 526 — Lazy Constants (Second Preview) | LazyConstant, List.ofLazy, Map.ofLazy | API được đổi tên và thiết kế lại; không tương thích mã nguồn trực tiếp với StableValue. |
-| **27** | JEP 531 — Lazy Constants (Third Preview) | LazyConstant, List.ofLazy, Map.ofLazy, Set.ofLazy | Đây là API hiện hành trong JDK 27; vẫn là preview. |
+| **25** | JEP 502 — Stable Values (Preview) | `StableValue`, `StableValue.supplier`, `StableValue.list`, `StableValue.map`, `StableValue.function`, `StableValue.intFunction` | Use only when compiling and running specifically on JDK 25 with preview enabled. |
+| **26** | JEP 526 — Lazy Constants (Second Preview) | `LazyConstant`, `List.ofLazy`, `Map.ofLazy` | API was renamed and redesigned; not directly source-compatible with `StableValue`. |
+| **27** | JEP 531 — Lazy Constants (Third Preview) | `LazyConstant`, `List.ofLazy`, `Map.ofLazy`, `Set.ofLazy` | This is the current API in JDK 27; still in preview. |
 
-Từ JDK 26, StableValue không còn là tên API hiện hành. Các ví dụ StableValue.of(), orElseSet(), trySet() hoặc StableValue.list() trong tài liệu Java 25 chỉ có ý nghĩa khi duy trì mã chạy trên JDK 25. Với mã mới nhắm tới JDK 27, dùng LazyConstant và các factory lazy của collection.
+Starting in JDK 26, `StableValue` is no longer the current API name. Examples of `StableValue.of()`, `orElseSet()`, `trySet()`, or `StableValue.list()` in Java 25 documentation only make sense when maintaining code running on JDK 25. For new code targeting JDK 27, use `LazyConstant` and the collection lazy factories.
 
-### Bật preview cho đúng JDK
+### Enabling Preview for the Exact JDK
 
-Ví dụ biên dịch mã Java 25 có StableValue:
+Example compiling Java 25 code with `StableValue`:
 
 ~~~bash
 javac --release 25 --enable-preview -d out src/main/java/example/StableValue25Demo.java
 java --enable-preview -cp out example.StableValue25Demo
 ~~~
 
-Ví dụ biên dịch mã JDK 27 có LazyConstant:
+Example compiling JDK 27 code with `LazyConstant`:
 
 ~~~bash
 javac --release 27 --enable-preview -d out src/main/java/example/LazyConstant27Demo.java
 java --enable-preview -cp out example.LazyConstant27Demo
 ~~~
 
-Compiler và runtime phải cùng phiên bản JDK preview. Preview API có thể đổi hoặc bị loại bỏ ở bản sau; không biên dịch mã preview bằng JDK 25 rồi kỳ vọng chạy nguyên bytecode đó trên JDK 27. Hãy biên dịch lại bằng JDK mục tiêu.
+Compiler and runtime must be the same preview JDK version. Preview APIs may change or be removed in a subsequent release; do not compile preview code with JDK 25 and expect to run that bytecode as-is on JDK 27. Recompile using the target JDK.
 
-## 3. Mô hình hoạt động của một lazy constant
+## 3. Execution Model of a Lazy Constant
 
-Một lazy constant có ba trạng thái khái niệm:
+A lazy constant has three conceptual states:
 
 ~~~text
-Chưa khởi tạo
+Uninitialized
      |
-     | lần đầu gọi get()
+     | first call to get()
      v
-Đang tính toán
+Computing
      |
-     +---- tính thành công ----> Đã khởi tạo, giữ nguyên giá trị
+     +---- computation succeeds ----> Initialized, keeps value unchanged
      |
-     +---- lỗi / null ---------> Trạng thái lỗi (JDK 26/27)
+     +---- error / null ------------> Error state (JDK 26/27)
 ~~~
 
-Trong JDK 27, LazyConstant.of(Supplier) tạo một holder chưa khởi tạo. Lần đầu gọi get() sẽ chạy computing function. Nếu thành công, kết quả được lưu và các lần gọi sau trả lại cùng nội dung.
+In JDK 27, `LazyConstant.of(Supplier)` creates an uninitialized holder. The first call to `get()` runs the computing function. If it succeeds, the result is stored and subsequent calls return the same contents.
 
-Khi nhiều thread gọi get() đồng thời:
+When multiple threads call `get()` concurrently:
 
-- Chỉ một thread được chọn để chạy computing function.
-- Các thread còn lại chờ quá trình khởi tạo kết thúc.
-- Khi thành công, các thread quan sát cùng giá trị đã khởi tạo.
-- Việc khởi tạo xảy ra trước khi thread khác đọc nội dung theo quan hệ happens-before, nhờ đó object được safe publication.
+- Only one thread is chosen to run the computing function.
+- The remaining threads wait for initialization to finish.
+- Upon success, all threads observe the same initialized value.
+- Initialization happens-before another thread reads the contents according to the happens-before relationship, so the object is safely published.
 
-Computing function chạy trên thread thắng cuộc gọi get(). Nó có thể là request thread, worker thread hoặc thread khởi tạo class; hãy cân nhắc chi phí và hành vi blocking của function.
+The computing function runs on the winning `get()` thread. That could be a request thread, a worker thread, or a class initialization thread; consider the function's cost and blocking behavior.
 
-## 4. Giá trị đơn lẻ trong JDK 27: LazyConstant
+## 4. Single Value in JDK 27: `LazyConstant`
 
-Ví dụ một schema đắt tiền chỉ cần tạo khi component xử lý request đầu tiên:
+Example of an expensive schema that only needs to be created when a component processes the first request:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -95,7 +95,7 @@ final class SchemaRegistry {
             LazyConstant.of(SchemaRegistry::loadSchema);
 
     private static Schema loadSchema() {
-        // Đọc và phân tích schema một lần.
+        // Read and parse the schema once.
         return SchemaLoader.load("/schemas/orders.json");
     }
 
@@ -105,31 +105,31 @@ final class SchemaRegistry {
 }
 ~~~
 
-Khai báo SCHEMA không chạy loadSchema(). Lần đầu gọi schema() mới thực hiện việc tải và phân tích. Các lần truy cập sau dùng giá trị đã khởi tạo.
+Declaring `SCHEMA` does not run `loadSchema()`. Loading and parsing occur only on the first call to `schema()`. Subsequent accesses use the initialized value.
 
-Để JVM có cơ hội áp dụng constant folding, nên có đường tham chiếu từ field static final tới LazyConstant, trực tiếp hoặc qua các trusted fields mà JDK nhận diện (static final fields, record fields hoặc final instance fields trong hidden classes). Không phải cứ đặt holder vào bất kỳ field final nào là đủ. Tối ưu hóa này là khả năng của JVM, không phải cam kết rằng mọi lần gọi đều được inline hoặc constant-fold.
+To give the JVM a chance to apply constant folding, there should be a reference path from a `static final` field to the `LazyConstant`, directly or through trusted fields recognized by the JDK (`static final` fields, record fields, or `final` instance fields in hidden classes). Simply placing the holder in any `final` field is not enough. This optimization is a JVM capability, not a guarantee that every call will be inlined or constant-folded.
 
-### 4.1. Lazy constant không làm object trở nên deep immutable
+### 4.1. A Lazy Constant Does Not Make Objects Deeply Immutable
 
-Holder chỉ đảm bảo reference nội dung không bị thay thế sau khi khởi tạo. Object được giữ bên trong vẫn có thể mutable:
+The holder only guarantees that the content reference is not replaced after initialization. The object held inside may still be mutable:
 
 ~~~java
 private static final LazyConstant<List<String>> ALLOWED =
         LazyConstant.of(ArrayList::new);
 ~~~
 
-Ví dụ trên vẫn trả về một ArrayList có thể thay đổi. Nếu nhiều thread cùng truy cập, việc sửa danh sách vẫn cần thiết kế đồng bộ. Muốn dữ liệu bất biến, hãy trả về collection unmodifiable hoặc một value object bất biến:
+The example above still returns a mutable `ArrayList`. If multiple threads access it concurrently, modifying the list still requires synchronization design. If you want immutable data, return an unmodifiable collection or an immutable value object:
 
 ~~~java
 private static final LazyConstant<List<String>> ALLOWED =
         LazyConstant.of(() -> List.of("READ", "WRITE", "AUDIT"));
 ~~~
 
-Không nhầm tính ổn định của holder với tính bất biến của object được giữ.
+Do not confuse holder stability with the immutability of the held object.
 
-## 5. StableValue trong JDK 25: cú pháp dành cho dự án Java 25
+## 5. `StableValue` in JDK 25: Syntax for Java 25 Projects
 
-Trong JDK 25, StableValue<T> là một holder có thể được đặt nội dung tối đa một lần. Cách dùng phổ biến là tạo holder chưa có nội dung rồi khởi tạo lười bằng orElseSet():
+In JDK 25, `StableValue<T>` is a holder whose content can be set at most once. The common usage is to create an empty holder and lazily initialize it with `orElseSet()`:
 
 ~~~java
 import java.lang.StableValue;
@@ -145,26 +145,26 @@ final class LoggerProvider {
 }
 ~~~
 
-orElseSet() đảm bảo supplier được thực hiện thành công tối đa một lần kể cả khi nhiều thread truy cập đồng thời. Nếu supplier ném unchecked exception, exception được truyền về caller và holder vẫn chưa có nội dung; lần gọi sau có thể thử tính lại.
+`orElseSet()` ensures the supplier executes successfully at most once even when multiple threads access concurrently. If the supplier throws an unchecked exception, the exception is propagated to the caller and the holder remains unset; a subsequent call can retry the computation.
 
-### 5.1. Các thao tác của StableValue trong JDK 25
+### 5.1. `StableValue` Operations in JDK 25
 
-| API JDK 25 | Ý nghĩa |
+| JDK 25 API | Meaning |
 | --- | --- |
-| StableValue.of() | Tạo holder chưa có nội dung. |
-| StableValue.of(value) | Tạo holder đã có nội dung. |
-| isSet() | Kiểm tra holder đã được đặt nội dung chưa. |
-| trySet(value) | Thử đặt nội dung; trả true nếu thread hiện tại đặt thành công. |
-| setOrThrow(value) | Đặt nội dung hoặc ném IllegalStateException nếu đã được đặt. |
-| orElseSet(supplier) | Trả nội dung; nếu chưa có thì tính và đặt bằng supplier. |
-| orElseThrow() | Lấy nội dung hoặc ném NoSuchElementException nếu chưa đặt. |
-| orElse(other) | Lấy nội dung nếu đã đặt, nếu chưa thì trả giá trị thay thế. |
+| `StableValue.of()` | Creates an unset holder. |
+| `StableValue.of(value)` | Creates a holder that already has contents. |
+| `isSet()` | Checks whether the holder has contents set. |
+| `trySet(value)` | Attempts to set contents; returns `true` if the current thread succeeded in setting it. |
+| `setOrThrow(value)` | Sets contents or throws `IllegalStateException` if already set. |
+| `orElseSet(supplier)` | Returns contents; if unset, computes and sets using `supplier`. |
+| `orElseThrow()` | Gets contents or throws `NoSuchElementException` if unset. |
+| `orElse(other)` | Gets contents if set; otherwise returns the fallback value. |
 
-Không dùng isSet() rồi tự tạo object và gọi trySet() nếu mục tiêu là chỉ tạo đúng một instance. Hai thread có thể cùng tạo hai object trước khi một thread thắng thao tác set. Dùng orElseSet() nếu chi phí tạo object hoặc side effect phải xảy ra tối đa một lần.
+Do not call `isSet()`, manually construct an object, and then call `trySet()` if the goal is to create only a single instance. Two threads could simultaneously create two objects before one thread wins the set operation. Use `orElseSet()` if object creation cost or side effects must occur at most once.
 
-### 5.2. Stable supplier
+### 5.2. Stable Supplier
 
-JDK 25 có thể gói holder bên trong Supplier:
+JDK 25 can wrap a holder inside a `Supplier`:
 
 ~~~java
 private final Supplier<Logger> logger =
@@ -176,19 +176,19 @@ Logger logger() {
 }
 ~~~
 
-Stable supplier lưu kết quả của supplier gốc ở lần get() đầu tiên thành công. Cách này tiện khi muốn truy cập bằng get() mà không phải viết accessor dùng orElseSet().
+A stable supplier stores the result of the underlying supplier on the first successful `get()` call. This is convenient when you want access via `get()` without writing an accessor that uses `orElseSet()`.
 
-Các ví dụ ở phần này chỉ dành cho source code chạy trên JDK 25. Khi chuyển lên JDK 26 hoặc 27, đổi sang LazyConstant.of(...) và get() như phần 4; không giữ lại tên StableValue trong mã mới.
+The examples in this section are strictly for source code running on JDK 25. When migrating to JDK 26 or 27, switch to `LazyConstant.of(...)` and `get()` as in Section 4; do not keep the `StableValue` name in new code.
 
-## 6. Tổ chức nhiều giá trị theo tập hợp
+## 6. Organizing Multiple Values by Collection
 
-Một ứng dụng có thể có nhiều thành phần chỉ được dùng trong một số luồng nghiệp vụ. Khởi tạo tất cả khi startup làm tăng thời gian khởi động và có thể tạo nhiều object không bao giờ được dùng.
+An application may have many components used only in certain business flows. Initializing all of them at startup increases startup time and can create many objects that are never used.
 
-Lazy collection giữ trước cấu trúc và tập khóa/vị trí, nhưng chỉ tính từng phần tử khi phần tử đó được truy cập. Mỗi phần tử hoặc key được tính tối đa một lần khi thành công.
+A lazy collection keeps the structure and key/position set upfront, but computes each element only when that element is accessed. Each element or key is computed at most once upon success.
 
-### 6.1. Danh sách lazy trong JDK 27
+### 6.1. Lazy List in JDK 27
 
-List.ofLazy(size, computingFunction) tạo danh sách unmodifiable có kích thước cố định. Phần tử tại index được tính ở lần đầu gọi get(index):
+`List.ofLazy(size, computingFunction)` creates an unmodifiable list of fixed size. The element at `index` is computed on the first call to `get(index)`:
 
 ~~~java
 import java.util.List;
@@ -206,11 +206,11 @@ final class CodecRegistry {
 }
 ~~~
 
-Ví dụ này chỉ tạo codec cho slot thực sự được truy cập. Các lần truy cập cùng index dùng lại kết quả đã khởi tạo. List.ofLazy không cho thêm, xóa hoặc thay phần tử; kích thước được xác định lúc tạo list.
+This example creates codecs only for slots that are actually accessed. Subsequent accesses to the same index reuse the initialized result. `List.ofLazy` does not allow adding, removing, or replacing elements; its size is fixed when creating the list.
 
-### 6.2. Map lazy trong JDK 27
+### 6.2. Lazy Map in JDK 27
 
-Map.ofLazy(keys, computingFunction) tạo map unmodifiable với tập key cố định. Value của mỗi key chỉ được tính khi gọi get(key) hoặc truy cập view cần value:
+`Map.ofLazy(keys, computingFunction)` creates an unmodifiable map with a fixed key set. The value for each key is computed only when `get(key)` is called or a view requiring the value is accessed:
 
 ~~~java
 import java.util.Map;
@@ -234,11 +234,11 @@ final class RegionalClients {
 }
 ~~~
 
-Map này phù hợp khi tập key biết trước, nhưng việc tạo value có thể trì hoãn. Key ngoài tập đã khai báo không phải một entry được hỗ trợ; hãy kiểm tra key trước khi truy cập nếu input đến từ bên ngoài.
+This map fits cases where the key set is known upfront, while value creation can be deferred. Keys outside the declared set are not supported entries; validate keys before accessing if inputs come from outside.
 
-### 6.3. Set lazy trong JDK 27
+### 6.3. Lazy Set in JDK 27
 
-JDK 27 bổ sung Set.ofLazy(elementCandidates, predicate). Set này nhận tập ứng viên có sẵn, sau đó tính trạng thái membership của từng ứng viên khi có truy vấn contains(element):
+JDK 27 adds `Set.ofLazy(elementCandidates, predicate)`. This set accepts a known set of candidates, then computes the membership status of each candidate when a `contains(element)` query occurs:
 
 ~~~java
 import java.util.EnumSet;
@@ -265,13 +265,13 @@ final class FeatureSwitches {
 }
 ~~~
 
-Set không tính một object mới cho mỗi phần tử. Nó tính kết quả boolean cho câu hỏi một ứng viên có thuộc set hay không. Cấu trúc set là unmodifiable; tập ứng viên được cố định khi tạo.
+The set does not compute a new object for each element. It computes a boolean result answering whether a candidate belongs to the set. The set structure is unmodifiable; the candidate set is fixed at creation time.
 
-Nếu predicate ném unchecked exception cho một candidate, trạng thái membership của candidate đó chuyển sang error state. Các lần gọi contains() tiếp theo ném NoSuchElementException và không chạy lại predicate cho candidate đó.
+If the predicate throws an unchecked exception for a candidate, that candidate's membership status transitions to an error state. Subsequent `contains()` calls throw `NoSuchElementException` and do not re-run the predicate for that candidate.
 
-### 6.4. Tương ứng với API Java 25
+### 6.4. Mapping to the Java 25 API
 
-Trong JDK 25, các collection/function này được tạo qua StableValue:
+In JDK 25, these collections/functions are created via `StableValue`:
 
 ~~~java
 // JDK 25 only
@@ -288,54 +288,54 @@ private static final Function<Region, ApiClient> CLIENT_BY_REGION =
         StableValue.function(REGIONS, ApiClientFactory::forRegion);
 ~~~
 
-JDK 25 có stable list và stable map, cùng stable IntFunction và Function. JDK 27 chuyển factory list/map sang List/Map, và bổ sung lazy set. Không có StableValue.set(...) trong JDK 25; cũng không nên nhầm Set.ofLazy của JDK 27 với một factory có cùng tên trong API Java 25.
+JDK 25 has stable list and stable map, along with stable `IntFunction` and `Function`. JDK 27 moved the list/map factories onto `List`/`Map` and added lazy set. There is no `StableValue.set(...)` in JDK 25; nor should JDK 27's `Set.ofLazy` be confused with a factory of the same name in the Java 25 API.
 
-## 7. Bảng chuyển đổi từ StableValue sang API hiện hành
+## 7. Migration Table from `StableValue` to the Current API
 
-| Mục đích | JDK 25 (JEP 502) | JDK 27 (JEP 531) |
+| Purpose | JDK 25 (JEP 502) | JDK 27 (JEP 531) |
 | --- | --- | --- |
-| Một giá trị khởi tạo lười | StableValue.of() + orElseSet(supplier) | LazyConstant.of(supplier) + get() |
-| Giá trị có sẵn ngay | StableValue.of(value) | LazyConstant.of(() -> value) |
-| Supplier cache một kết quả | StableValue.supplier(supplier) | LazyConstant.of(supplier) |
-| Danh sách lazy theo index | StableValue.list(size, mapper) | List.ofLazy(size, mapper) |
-| Map lazy theo tập key | StableValue.map(keys, mapper) | Map.ofLazy(keys, mapper) |
-| Function cache theo tập input | StableValue.function(keys, function) | Map.ofLazy(keys, function) nếu mô hình là tra cứu theo key |
-| IntFunction cache theo range | StableValue.intFunction(size, function) | List.ofLazy(size, function) nếu input là index từ 0 đến size - 1 |
-| Set membership tính lười | Không có factory tương ứng trong StableValue | Set.ofLazy(candidates, predicate) |
+| Single lazily initialized value | `StableValue.of()` + `orElseSet(supplier)` | `LazyConstant.of(supplier)` + `get()` |
+| Immediately available value | `StableValue.of(value)` | `LazyConstant.of(() -> value)` |
+| Single-result cached supplier | `StableValue.supplier(supplier)` | `LazyConstant.of(supplier)` |
+| Index-based lazy list | `StableValue.list(size, mapper)` | `List.ofLazy(size, mapper)` |
+| Key-set-based lazy map | `StableValue.map(keys, mapper)` | `Map.ofLazy(keys, mapper)` |
+| Input-set-cached function | `StableValue.function(keys, function)` | `Map.ofLazy(keys, function)` if modeled as key lookup |
+| Range-cached `IntFunction` | `StableValue.intFunction(size, function)` | `List.ofLazy(size, function)` if inputs are indices from `0` to `size - 1` |
+| Lazily computed set membership | No corresponding factory in `StableValue` | `Set.ofLazy(candidates, predicate)` |
 
-### Khác biệt về xử lý lỗi giữa các thế hệ API
+### Error-Handling Differences Across API Generations
 
-Đây là khác biệt hành vi cần kiểm tra khi migrate:
+This is the behavioral difference you must check when migrating:
 
-| Trường hợp | StableValue JDK 25 | LazyConstant / lazy collections JDK 27 |
+| Case | JDK 25 `StableValue` | JDK 27 `LazyConstant` / Lazy Collections |
 | --- | --- | --- |
-| Supplier ném unchecked exception | Exception được ném cho caller; holder chưa set và có thể thử lại ở lần gọi sau. | Constant/slot/key/candidate chuyển sang error state; lần gọi sau ném NoSuchElementException, không chạy lại computing function. |
-| Supplier trả null | StableValue và stable collection JDK 25 cho phép nội dung/phần tử null theo API tương ứng. | LazyConstant, lazy list và lazy map không chấp nhận null; lỗi chuyển sang error state. |
-| Nhiều thread cùng khởi tạo | At-most-once cho một lần tính thành công; các thread cạnh tranh chờ kết quả. | Một thread tính; các thread còn lại chờ kết quả hoặc trạng thái lỗi. |
+| Supplier throws unchecked exception | Exception is thrown to caller; holder stays unset and can be retried on a later call. | Constant/slot/key/candidate transitions to error state; later calls throw `NoSuchElementException`, without re-running computing function. |
+| Supplier returns `null` | JDK 25 `StableValue` and stable collections allow `null` contents/elements per the respective APIs. | `LazyConstant`, lazy list, and lazy map do not accept `null`; failure transitions to error state. |
+| Multiple threads initializing concurrently | At-most-once for a successful computation; competing threads wait for result. | One thread computes; remaining threads wait for the result or error state. |
 
-Nếu cần nullable result trong JDK 27, trả Optional<T> từ computing function thay vì trả null. Nếu cần retry sau lỗi tạm thời, LazyConstant không phải lựa chọn phù hợp: hãy dùng một cache hoặc state machine có chính sách retry rõ ràng.
+If you need a nullable result in JDK 27, return `Optional<T>` from the computing function instead of returning `null`. If you need retry after transient errors, `LazyConstant` is not the right choice: use a cache or state machine with an explicit retry policy.
 
-## 8. Thread safety và safe publication
+## 8. Thread Safety and Safe Publication
 
-Stable values/lazy constants giải quyết hai vấn đề khác nhau:
+Stable values / lazy constants solve two distinct problems:
 
-1. **At-most-once initialization:** nhiều thread không tạo ra nhiều nội dung được chấp nhận cho cùng một holder, slot hoặc key.
-2. **Safe publication:** việc khởi tạo xảy ra trước khi nội dung được thread khác đọc theo quan hệ happens-before.
+1. **At-most-once initialization:** multiple threads do not create multiple accepted contents for the same holder, slot, or key.
+2. **Safe publication:** initialization happens-before the contents are read by another thread under the happens-before relationship.
 
-Trong JDK 27, LazyConstant.get() đảm bảo khởi tạo nguyên tử và at-most-once. Thread thắng cuộc gọi computing function; các thread còn lại đợi cho đến khi quá trình khởi tạo thành công hoặc chuyển sang error state.
+In JDK 27, `LazyConstant.get()` guarantees atomic and at-most-once initialization. The winning thread invokes the computing function; remaining threads wait until initialization succeeds or transitions to the error state.
 
-Tuy nhiên:
+However:
 
-- Không có timeout hay cancellation tích hợp cho computing function.
-- Nếu function block vô thời hạn, các thread khác chờ get() cũng có thể block vô thời hạn.
-- Interruption của thread đang tính không hủy việc khởi tạo; get() không ném InterruptedException chỉ vì thread bị interrupt.
-- Holder không bảo vệ các thao tác mutate object được trả về sau khi khởi tạo.
+- There is no built-in timeout or cancellation for the computing function.
+- If the function blocks indefinitely, other threads waiting on `get()` may also block indefinitely.
+- Interruption of the computing thread does not cancel initialization; `get()` does not throw `InterruptedException` solely because the thread is interrupted.
+- The holder does not protect mutations performed on the returned object after initialization.
 
-Hãy giữ computing function ngắn và có giới hạn. Không đặt một network call không timeout hoặc truy vấn database có thể treo vô thời hạn vào lazy constant dùng chung toàn ứng dụng.
+Keep computing functions short and bounded. Do not place an untimed network call or a database query that can hang indefinitely into an application-wide shared lazy constant.
 
-## 9. Tổ chức dependency graph và tránh khởi tạo vòng
+## 9. Organizing Dependency Graphs and Avoiding Initialization Cycles
 
-Một lazy constant có thể phụ thuộc vào lazy constant khác:
+One lazy constant can depend on another lazy constant:
 
 ~~~java
 private static final LazyConstant<DatabaseConfig> DATABASE =
@@ -345,137 +345,137 @@ private static final LazyConstant<OrderRepository> ORDERS =
         LazyConstant.of(() -> new OrderRepository(DATABASE.get()));
 ~~~
 
-Khi gọi ORDERS.get(), DATABASE.get() được thực hiện trước nếu database config chưa được khởi tạo. Đây là dependency graph có hướng.
+When `ORDERS.get()` is called, `DATABASE.get()` runs first if the database config has not yet been initialized. This is a directed dependency graph.
 
-Không tạo chu trình:
+Do not create cycles:
 
 ~~~text
 ServiceA -> ServiceB -> ServiceA
 ~~~
 
-Nếu computing function gọi lại chính lazy constant đang được tính, API phát hiện recursive initialization và đưa constant vào error state. Các chu trình gián tiếp qua nhiều holder cũng có thể gây lỗi khởi tạo hoặc lỗi class initialization. Hãy thiết kế dependency graph theo một chiều và tách interface/configuration để phá vòng.
+If a computing function calls back into the same lazy constant currently being computed, the API detects recursive initialization and places the constant into an error state. Indirect cycles across multiple holders can also cause initialization failures or class initialization errors. Design the dependency graph to be unidirectional and extract interfaces/configuration to break cycles.
 
-## 10. Những giới hạn về collection và bộ nhớ
+## 10. Collection and Memory Limitations
 
-Lazy collection không phải collection mutable có thể tự nạp key tùy ý:
+Lazy collections are not mutable collections that can populate arbitrary keys dynamically:
 
-- List.ofLazy có kích thước cố định; chỉ index hợp lệ mới được tính.
-- Map.ofLazy có key set cố định; map không tự thêm key mới.
-- Set.ofLazy chỉ tính membership cho các candidate được truyền lúc tạo.
-- Các collection lazy là unmodifiable; không dùng add, put, remove để thay đổi chúng.
-- JDK 27 lazy collection không cho phép phần tử/value null.
-- Các object method như equals, hashCode hoặc toString có thể khiến một số phần tử/value được khởi tạo; đừng gọi chúng một cách vô thức trong logging nóng.
+- `List.ofLazy` has a fixed size; only valid indices are computed.
+- `Map.ofLazy` has a fixed key set; the map does not dynamically add new keys.
+- `Set.ofLazy` only computes membership for the candidates passed at creation time.
+- Lazy collections are unmodifiable; do not use `add`, `put`, or `remove` to mutate them.
+- JDK 27 lazy collections do not allow `null` elements/values.
+- `Object` methods such as `equals`, `hashCode`, or `toString` may cause multiple elements/values to be initialized; avoid calling them carelessly in hot logging paths.
 
-Một lazy constant giữ nội dung bằng strong reference. Khi holder còn reachable, nội dung đã khởi tạo cũng còn reachable. Lazy list/map giữ computing function khi vẫn còn phần tử chưa được tính. Một static lazy holder chứa object lớn có thể giữ object đó suốt vòng đời classloader.
+A lazy constant retains its contents via a strong reference. While the holder remains reachable, the initialized contents remain reachable too. Lazy lists/maps retain the computing function while uncomputed elements remain. A static lazy holder containing a large object can keep that object alive for the entire lifetime of the classloader.
 
-Không dùng lazy collection như cache không giới hạn hoặc cache cần eviction. Với dữ liệu có số key không bị chặn, hãy dùng cache có giới hạn dung lượng, TTL và chính sách tải lại.
+Do not use lazy collections as unbounded caches or caches needing eviction. For data with an unbounded key space, use a cache with size bounds, TTL, and a reload policy.
 
-## 11. Hiệu năng: tối ưu hóa có điều kiện, không phải cam kết
+## 11. Performance: Conditional Optimization, Not a Guarantee
 
-Sau khi nội dung đã được khởi tạo và không thể thay đổi, JVM có thể loại bỏ các lần đọc holder trong một số điều kiện và thay bằng nội dung đã quan sát (constant folding).
+Once contents are initialized and cannot change, the JVM can eliminate holder reads under certain conditions and substitute the observed contents (constant folding).
 
-Trong JDK 27, khả năng tối ưu này gắn với đường tham chiếu tin cậy từ static final field tới LazyConstant, hoặc qua một chuỗi field tin cậy được JVM nhận diện. Vì vậy, cách khai báo thường gặp là:
+In JDK 27, this optimization potential is tied to a trusted reference path from a `static final` field to the `LazyConstant`, or through a chain of trusted fields recognized by the JVM. Thus, a common declaration pattern is:
 
 ~~~java
 private static final LazyConstant<Schema> SCHEMA =
         LazyConstant.of(Schema::load);
 ~~~
 
-Không nên tuyên bố rằng mọi lần get() đều trở thành hằng số hoặc luôn nhanh hơn field final. Việc tối ưu phụ thuộc vào JVM implementation, vị trí tham chiếu, profile và code thực tế.
+You should not claim that every `get()` becomes a constant or is always faster than a `final` field. Optimization depends on the JVM implementation, reference location, profile, and actual code.
 
-Đo hiệu quả theo hai giai đoạn:
+Measure effectiveness in two phases:
 
-1. **Startup/lần truy cập đầu:** xác định chi phí khởi tạo có được trì hoãn đúng như mong muốn không.
-2. **Read path sau khởi tạo:** đo throughput và latency sau warmup, đồng thời kiểm tra JIT có thực hiện tối ưu hóa phù hợp không.
+1. **Startup / first access:** determine whether the initialization cost was deferred as intended.
+2. **Post-initialization read path:** measure throughput and latency after warmup, and check whether the JIT performs appropriate optimizations.
 
-Nếu cần so sánh, dùng JMH với workload thực tế, warmup đủ dài, nhiều fork và cùng phiên bản JDK/build. Không dùng một phép đo System.nanoTime() đơn giản để kết luận về constant folding.
+If comparisons are needed, use JMH with a realistic workload, sufficiently long warmup, multiple forks, and the same JDK version/build. Do not use a simple `System.nanoTime()` measurement to draw conclusions about constant folding.
 
-## 12. Khi nào nên dùng?
+## 12. When Should You Use Them?
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Appropriate Choice |
 | --- | --- |
-| Component chỉ được dùng ở một số luồng, chi phí tạo cao | LazyConstant cho instance dùng chung. |
-| Tập vị trí cố định, mỗi vị trí tạo object riêng khi cần | List.ofLazy. |
-| Tập key biết trước, value tạo đắt tiền | Map.ofLazy. |
-| Tập ứng viên hữu hạn, membership phải đọc từ cấu hình | Set.ofLazy. |
-| Giá trị thay đổi theo thời gian hoặc phải refresh | Cache/state holder có cơ chế cập nhật. |
-| Kết quả cần retry sau lỗi tạm thời | Cơ chế retry/cache riêng, không dùng LazyConstant terminal error state. |
-| Key đầu vào không giới hạn hoặc có eviction | Cache có giới hạn như Caffeine hoặc cơ chế cache của ứng dụng. |
+| Component used only in certain flows, high creation cost | `LazyConstant` for the shared instance. |
+| Fixed set of positions, each position creating its own object when needed | `List.ofLazy`. |
+| Known key set, expensive-to-create values | `Map.ofLazy`. |
+| Finite candidate set, membership must be read from configuration | `Set.ofLazy`. |
+| Values changing over time or needing refresh | Cache/state holder with an update mechanism. |
+| Results needing retry after transient errors | Separate retry/cache mechanism, do not use `LazyConstant`'s terminal error state. |
+| Unbounded input keys or requiring eviction | Bounded cache such as Caffeine or an application cache mechanism. |
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Compiler báo StableValue không tồn tại trên JDK 27 | API JDK 25 đã được thay bằng LazyConstant từ JDK 26 | Dùng LazyConstant.of(...) và get(). |
-| Compiler báo LazyConstant là preview | Chưa bật preview hoặc dùng compiler/runtime không cùng phiên bản | Dùng JDK 27 với --enable-preview khi compile và run. |
-| get() ném NoSuchElementException | Computing function trả null, ném unchecked exception hoặc recursive initialization | Kiểm tra cause ở lần lỗi đầu, sửa function; JDK 27 không retry sau error state. |
-| Thread khác chờ rất lâu ở get() | Computing function đang block | Đặt timeout ở I/O bên trong và tránh khởi tạo bằng thao tác có thể treo. |
-| Object bên trong vẫn bị thay đổi | Holder ổn định nhưng nội dung object mutable | Dùng object immutable hoặc đồng bộ riêng cho state mutable. |
-| Lazy list/map tạo quá nhiều object | Phần lớn index/key đều được truy cập hoặc phạm vi collection quá rộng | Thu hẹp tập index/key hoặc dùng cache có giới hạn. |
-| Static initialization thất bại | Dependency graph có chu trình | Tách dependency và thiết kế đồ thị khởi tạo một chiều. |
-| Memory tăng dù chỉ tạo lazy value | Holder giữ strong reference tới nội dung đã tạo | Kiểm tra vòng đời classloader, static holder và kích thước object được giữ. |
-| Dùng Set.ofLazy trên JDK 25 | Factory này chỉ xuất hiện ở JDK 27 | Với Java 25, mô hình membership phải được tổ chức bằng API khác; không giả định có stable set factory. |
+| Compiler reports `StableValue` does not exist on JDK 27 | The JDK 25 API was replaced by `LazyConstant` starting in JDK 26 | Use `LazyConstant.of(...)` and `get()`. |
+| Compiler reports `LazyConstant` is a preview API | Preview not enabled, or compiler/runtime versions mismatch | Use JDK 27 with `--enable-preview` when compiling and running. |
+| `get()` throws `NoSuchElementException` | Computing function returned `null`, threw an unchecked exception, or recursive initialization occurred | Inspect the cause on the first failure and fix the function; JDK 27 does not retry after entering error state. |
+| Other threads wait very long at `get()` | Computing function is blocking | Set timeouts on internal I/O and avoid initializing with operations that can hang. |
+| Internal object still gets mutated | Holder is stable, but the object contents are mutable | Use immutable objects or separate synchronization for mutable state. |
+| Lazy list/map creates too many objects | Most indices/keys are accessed, or the collection scope is too broad | Narrow the index/key set or use a bounded cache. |
+| Static initialization fails | Dependency graph has a cycle | Decouple dependencies and design a unidirectional initialization graph. |
+| Memory grows despite using lazy values | Holder retains strong references to created contents | Inspect classloader, static holder lifetimes, and held object sizes. |
+| Using `Set.ofLazy` on JDK 25 | This factory appeared only in JDK 27 | For Java 25, model membership using another API; do not assume a stable set factory exists. |
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercises
 
-### Bài A — Lazy constant đơn lẻ
+### Exercise A — Single Lazy Constant
 
-Tạo một LazyConstant<Schema> trong JDK 27. Ghi log trong computing function và gọi get() từ nhiều thread.
+Create a `LazyConstant<Schema>` in JDK 27. Log inside the computing function and call `get()` from multiple threads.
 
-**Điều kiện đạt:** computing function chỉ được thực thi một lần khi thành công; các thread quan sát cùng instance đã khởi tạo.
+**Pass criteria:** the computing function executes only once when succeeding; threads observe the same initialized instance.
 
-### Bài B — Lazy list
+### Exercise B — Lazy List
 
-Tạo List.ofLazy(5, mapper) để tạo năm parser. Chỉ truy cập index 0 và 3.
+Create `List.ofLazy(5, mapper)` to create five parsers. Access only indices `0` and `3`.
 
-**Điều kiện đạt:** chỉ hai parser được tạo; gọi lại cùng index không tạo parser mới; list không cho phép sửa.
+**Pass criteria:** only two parsers are created; calling the same index again does not create a new parser; the list disallows modifications.
 
-### Bài C — Lazy map
+### Exercise C — Lazy Map
 
-Tạo map client theo tập Region cố định bằng Map.ofLazy. Gọi một key nhiều lần và một key khác lần đầu.
+Create a client map over a fixed `Region` set using `Map.ofLazy`. Call one key multiple times and another key once.
 
-**Điều kiện đạt:** mỗi key được tính tối đa một lần; key ngoài tập được khai báo không được coi là entry hợp lệ.
+**Pass criteria:** each key is computed at most once; keys outside the declared set are not treated as valid entries.
 
-### Bài D — Lazy set membership
+### Exercise D — Lazy Set Membership
 
-Tạo Set.ofLazy từ tập enum candidate. Predicate đọc cấu hình bật/tắt từng feature.
+Create `Set.ofLazy` from an enum candidate set. The predicate reads each feature's enabled/disabled configuration.
 
-**Điều kiện đạt:** mỗi candidate được đánh giá tối đa một lần và membership không thể thay đổi sau khi đã tính thành công.
+**Pass criteria:** each candidate is evaluated at most once and membership cannot change after being computed successfully.
 
-### Bài E — So sánh lỗi giữa JDK 25 và JDK 27
+### Exercise E — Comparing Errors Between JDK 25 and JDK 27
 
-Viết hai chương trình nhỏ: một chương trình dùng StableValue.orElseSet() trên JDK 25, chương trình kia dùng LazyConstant.get() trên JDK 27. Cho computing function ném unchecked exception ở lần đầu.
+Write two small programs: one using `StableValue.orElseSet()` on JDK 25, the other using `LazyConstant.get()` on JDK 27. Make the computing function throw an unchecked exception on the first attempt.
 
-**Điều kiện đạt:** mô tả được khác biệt giữa JDK 25 có thể thử lại sau khi supplier thất bại và JDK 27 chuyển sang error state, không chạy lại computing function.
+**Pass criteria:** describe the difference between JDK 25 allowing retries after supplier failure and JDK 27 transitioning to an error state without re-running the computing function.
 
-## 15. Checklist trước khi sử dụng
+## 15. Pre-Adoption Checklist
 
-- [ ] Xác định target JDK: StableValue chỉ dành cho mã Java 25; mã hiện hành dùng LazyConstant của JDK 26/27.
-- [ ] Bật preview khi biên dịch và chạy đúng phiên bản JDK.
-- [ ] Chọn một giá trị đơn lẻ, list, map hay set membership theo miền đầu vào hữu hạn.
-- [ ] Computing function không có side effect lặp lại và có thời gian thực thi được kiểm soát.
-- [ ] Không trả null từ LazyConstant hoặc lazy collection JDK 27; dùng Optional nếu cần biểu diễn vắng mặt.
-- [ ] Hiểu rằng lỗi khởi tạo JDK 27 trở thành error state và không được retry.
-- [ ] Không dùng lazy constant cho dữ liệu cần refresh, eviction hoặc thay đổi.
-- [ ] Dùng object immutable hoặc quản lý đồng bộ riêng nếu nội dung mutable.
-- [ ] Tránh dependency cycle và recursive initialization.
-- [ ] Kiểm tra strong references, memory retention và classloader lifecycle.
-- [ ] Không giả định constant folding chắc chắn xảy ra; đo bằng JMH sau warmup.
-- [ ] Đọc Javadoc của JDK mục tiêu khi nâng cấp vì API vẫn preview và tiếp tục thay đổi.
+- [ ] Identify target JDK: `StableValue` is only for Java 25 code; current code uses `LazyConstant` from JDK 26/27.
+- [ ] Enable preview when compiling and running on the matching JDK version.
+- [ ] Choose a single value, list, map, or set membership according to a finite input domain.
+- [ ] Ensure the computing function has no repeatable side effects and has bounded execution time.
+- [ ] Do not return `null` from `LazyConstant` or JDK 27 lazy collections; use `Optional` to represent absence.
+- [ ] Understand that JDK 27 initialization errors become a terminal error state and are not retried.
+- [ ] Do not use lazy constants for data requiring refresh, eviction, or mutation.
+- [ ] Use immutable objects or manage synchronization separately if contents are mutable.
+- [ ] Avoid dependency cycles and recursive initialization.
+- [ ] Check strong references, memory retention, and classloader lifecycles.
+- [ ] Do not assume constant folding definitely occurs; measure with JMH after warmup.
+- [ ] Read the target JDK's Javadoc when upgrading because the API is still preview and continues evolving.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [JEP 502 — Stable Values (Preview)](https://openjdk.org/jeps/502): thiết kế StableValue được preview trong JDK 25.
-2. [Java SE 25 — StableValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StableValue.html): factory, thao tác set, stable supplier, stable function, list và map.
-3. [Oracle Java 25 — Stable Values](https://docs.oracle.com/en/java/javase/25/core/lazy-constants.html): hướng dẫn sử dụng API Stable Values trong JDK 25.
-4. [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): thiết kế đổi tên và cập nhật API từ Stable Values trong JDK 26.
-5. [Java SE 26 — LazyConstant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html): API LazyConstant ở lần preview thứ hai.
-6. [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): phiên bản preview tiếp theo trong JDK 27.
-7. [Java SE 27 — LazyConstant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): of, get, thread safety, failure state và constant folding.
-8. [Java SE 27 — List.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): danh sách lazy theo index.
-9. [Java SE 27 — Map.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): map lazy theo tập key.
-10. [Java SE 27 — Set.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): set lazy membership theo tập ứng viên.
-11. [Oracle — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-and-vm-features.html): cách bật preview khi biên dịch và chạy.
-12. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): xác nhận JEP 531 Lazy Constants là Third Preview trong JDK 27.
+1. [JEP 502 — Stable Values (Preview)](https://openjdk.org/jeps/502): `StableValue` design previewed in JDK 25.
+2. [Java SE 25 — StableValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StableValue.html): factories, set operations, stable supplier, stable function, list, and map.
+3. [Oracle Java 25 — Stable Values](https://docs.oracle.com/en/java/javase/25/core/lazy-constants.html): guide to using the Stable Values API in JDK 25.
+4. [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): renaming and API update design from Stable Values in JDK 26.
+5. [Java SE 26 — LazyConstant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html): `LazyConstant` API in its second preview.
+6. [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): next preview version in JDK 27.
+7. [Java SE 27 — LazyConstant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): `of`, `get`, thread safety, failure state, and constant folding.
+8. [Java SE 27 — List.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): index-based lazy list.
+9. [Java SE 27 — Map.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): lazy map over a fixed key set.
+10. [Java SE 27 — Set.ofLazy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): lazy membership set over a candidate set.
+11. [Oracle — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): how to enable preview when compiling and running.
+12. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): confirms JEP 531 Lazy Constants as Third Preview in JDK 27.
 
-**Ghi nhớ:** Ý tưởng ổn định hóa một giá trị khởi tạo lười vẫn tiếp tục được phát triển, nhưng tên và hợp đồng API đã thay đổi sau Java 25. Hãy dùng StableValue khi duy trì đúng target JDK 25; với JDK 27, dùng LazyConstant và các factory List.ofLazy, Map.ofLazy, Set.ofLazy. Chỉ áp dụng cho dữ liệu có thể giữ nguyên sau lần tính đầu, và luôn kiểm tra failure state, memory retention cùng chi phí khởi tạo.
+**Remember:** The idea of stabilizing a lazily initialized value continues evolving, but its name and API contract changed after Java 25. Use `StableValue` when maintaining specifically a JDK 25 target; with JDK 27, use `LazyConstant` and the factories `List.ofLazy`, `Map.ofLazy`, and `Set.ofLazy`. Apply it only to data that can remain unchanged after first computation, and always check failure states, memory retention, and initialization costs.

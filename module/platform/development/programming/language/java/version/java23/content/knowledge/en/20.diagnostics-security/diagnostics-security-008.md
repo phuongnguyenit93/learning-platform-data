@@ -1,133 +1,133 @@
-# Thông tin luồng, thời gian trong `java.security.debug`
+# Thread and Timing Information in `java.security.debug`
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After reading this guide, you will be able to:
 
-- Bật `java.security.debug` bằng các option được JDK 27 hỗ trợ.
-- Chọn đúng category để chẩn đoán provider, JCA engine, keystore, certificate path, JAR verification và cấu hình bảo mật.
-- Đọc thread ID, thread name, vị trí mã nguồn và timestamp trong từng dòng debug.
-- Phân biệt timestamp chẩn đoán với phép đo thời lượng chính xác.
-- Nhận biết các option `access` và `policy` đã bị loại bỏ cùng Security Manager.
-- Dùng `-XshowSettings:security` để xem security properties, provider và TLS settings.
-- Giới hạn output và bảo vệ dữ liệu nhạy cảm trong log chẩn đoán.
+- Enable `java.security.debug` using options supported by JDK 27.
+- Choose the right category to diagnose providers, JCA engines, keystores, certificate paths, JAR verification, and security configurations.
+- Read the thread ID, thread name, source code location, and timestamp in each debug line.
+- Distinguish diagnostic timestamps from accurate duration measurements.
+- Recognize that the `access` and `policy` options were removed alongside the Security Manager.
+- Use `-XshowSettings:security` to inspect security properties, providers, and TLS settings.
+- Limit output volume and protect sensitive data in diagnostic logs.
 
-## `java.security.debug` dùng để làm gì?
+## What Is `java.security.debug` Used For?
 
-`java.security.debug` là system property điều khiển trace của các thành phần bảo mật trong JDK. Nó hữu ích khi cần tìm hiểu implementation nào đang được gọi, provider nào tham gia, cấu hình bảo mật nào được nạp hoặc quá trình xác thực/chứng thư gặp vấn đề ở bước nào.
+`java.security.debug` is a system property controlling trace output for JDK security components. It is useful when investigating which implementation is invoked, which provider is selected, which security configuration is loaded, or at what step authentication or certificate verification fails.
 
-Property nhận một hoặc nhiều option, phân tách bằng dấu phẩy. Ví dụ:
+The property accepts one or more comma-separated options. Example:
 
 ```bash
 java -Djava.security.debug=provider,properties -jar app.jar
 ```
 
-Lệnh trên bật trace cho việc lựa chọn/cấu hình security provider và việc đọc file cấu hình `java.security`. Hãy đặt `-Djava.security.debug=...` trước `-jar`, tên main class hoặc module cần chạy để property có hiệu lực ngay từ lúc JVM khởi động.
+This command enables tracing for security provider selection/configuration and reading the `java.security` configuration file. Place `-Djava.security.debug=...` before `-jar`, the main class name, or the module argument so the property takes effect right at JVM startup.
 
-Để xem danh sách option của đúng runtime đang dùng:
+To view the options supported by your exact runtime:
 
 ```bash
 java -Djava.security.debug=help -version
 ```
 
-JVM in danh sách option rồi kết thúc, không chạy ứng dụng. Đây là cách kiểm tra đáng tin cậy khi dùng vendor build, bản cập nhật hoặc JDK khác nhau. Danh sách bên dưới là các option được JDK 27 tài liệu hóa.
+The JVM prints the option list and exits without running an application. This is the reliable way to verify behavior across vendor builds, updates, or JDK versions. The list below covers options documented for JDK 27.
 
-## Các option được hỗ trợ trong JDK 27
+## Supported Options in JDK 27
 
-| Option | Phạm vi trace | Khi nào nên dùng |
+| Option | Trace Scope | When to Use |
 |---|---|---|
-| `all` | Bật toàn bộ option debug được hỗ trợ. | Điều tra ngắn trong môi trường thử nghiệm khi chưa biết thành phần nào liên quan. Output có thể rất lớn. |
-| `certpath` | PKIX `CertPathValidator` và `CertPathBuilder`. | Điều tra vì sao chuỗi chứng thư không được xây dựng hoặc xác thực. |
-| `configfile` | Nạp file cấu hình JAAS. | Kiểm tra JVM đang đọc cấu hình JAAS nào và quá trình nạp file. |
-| `configparser` | Phân tích cú pháp file cấu hình JAAS. | Tìm lỗi cú pháp hoặc cấu trúc trong JAAS configuration. |
-| `gssloginconfig` | Cấu hình đăng nhập Java GSS. | Điều tra cấu hình GSS/Kerberos login. |
-| `jar` | Xác minh chữ ký JAR. | Điều tra JAR ký số, signature verification hoặc vấn đề xác minh artifact. |
-| `jca` | Lớp engine của Java Cryptography Architecture. | Theo dõi việc khởi tạo engine và implementation JCA. |
-| `KeyStore` | Hoạt động của KeyStore. | Điều tra việc nạp, truy cập hoặc xử lý keystore. Viết hoa đúng tên option như tài liệu. |
-| `logincontext` | Kết quả của `LoginContext`. | Kiểm tra kết quả JAAS login và quá trình đăng nhập. |
-| `pcsc` | Java Smart Card I/O và SunPCSC provider. | Điều tra giao tiếp smart card. |
-| `pkcs11` | PKCS#11 session manager. | Điều tra session và hoạt động của PKCS#11. |
-| `pkcs11keystore` | PKCS#11 KeyStore. | Điều tra truy cập keystore thông qua PKCS#11. |
-| `pkcs12` | PKCS12 KeyStore. | Điều tra định dạng và hoạt động PKCS12. |
-| `properties` | Đọc file cấu hình `java.security`. | Kiểm tra security properties và cấu hình provider/algorithm được nạp. |
-| `provider` | Security provider. | Theo dõi hoạt động provider; có bộ lọc engine cho các JCA engine được hỗ trợ. |
-| `securerandom` | `SecureRandom`. | Điều tra việc khởi tạo và sử dụng nguồn số ngẫu nhiên. |
-| `sunpkcs11` | SunPKCS11 provider. | Điều tra provider PKCS#11 tích hợp của JDK. |
-| `ts` | Timestamping. | Điều tra xử lý timestamping. |
-| `x509` | X.509 certificate. | Điều tra thao tác liên quan chứng thư X.509. |
+| `all` | Enables all supported debug options. | Brief test-environment investigations when the responsible component is unknown. Output can be very large. |
+| `certpath` | PKIX `CertPathValidator` and `CertPathBuilder`. | Diagnosing why a certificate chain fails to build or validate. |
+| `configfile` | Loading JAAS configuration files. | Checking which JAAS config the JVM reads and how it loads. |
+| `configparser` | Parsing JAAS configuration files. | Finding syntax or structural errors in JAAS configurations. |
+| `gssloginconfig` | Java GSS login configuration. | Troubleshooting GSS/Kerberos login settings. |
+| `jar` | JAR signature verification. | Investigating signed JARs, signature verification, or artifact validation failures. |
+| `jca` | Java Cryptography Architecture engine classes. | Tracing JCA engine initialization and implementation resolution. |
+| `KeyStore` | KeyStore operations. | Investigating loading, accessing, or handling keystores. Match the exact capitalization as documented. |
+| `logincontext` | `LoginContext` results. | Inspecting JAAS login outcomes and the login flow. |
+| `pcsc` | Java Smart Card I/O and SunPCSC provider. | Troubleshooting smart card communication. |
+| `pkcs11` | PKCS#11 session manager. | Investigating PKCS#11 sessions and activity. |
+| `pkcs11keystore` | PKCS#11 KeyStore. | Investigating keystore access via PKCS#11. |
+| `pkcs12` | PKCS12 KeyStore. | Investigating PKCS12 format and operations. |
+| `properties` | Reading the `java.security` configuration file. | Verifying loaded security properties and provider/algorithm configurations. |
+| `provider` | Security providers. | Tracing provider activity; supports an engine filter for supported JCA engines. |
+| `securerandom` | `SecureRandom`. | Investigating initialization and usage of random number sources. |
+| `sunpkcs11` | SunPKCS11 provider. | Troubleshooting the JDK's built-in PKCS#11 provider. |
+| `ts` | Timestamping. | Troubleshooting timestamping processing. |
+| `x509` | X.509 certificates. | Inspecting operations involving X.509 certificates. |
 
-### Các sub-option
+### Sub-Options
 
-Một số category hỗ trợ sub-option:
+Several categories support sub-options:
 
-| Category | Sub-option | Tác dụng |
+| Category | Sub-Option | Effect |
 |---|---|---|
-| `certpath` | `ocsp` | Dump trao đổi giao thức OCSP. |
-| `certpath` | `verbose` | Hiển thị dump dạng hexadecimal của byte request/response OCSP. |
-| `provider` | `engine=<engines>` | Chỉ hiển thị output cho các JCA engine được liệt kê, phân tách bằng dấu phẩy. |
-| `x509` | `ava` | Biểu diễn ký tự không in được hoặc không escape trong AVA component bằng chuỗi hexadecimal. |
+| `certpath` | `ocsp` | Dumps OCSP protocol exchanges. |
+| `certpath` | `verbose` | Displays hexadecimal dumps of OCSP request/response bytes. |
+| `provider` | `engine=<engines>` | Displays output only for the listed comma-separated JCA engines. |
+| `x509` | `ava` | Represents non-printable or unescaped characters in AVA components as hexadecimal strings. |
 
-Các engine được JDK 27 tài liệu hóa cho bộ lọc `provider` gồm `Cipher`, `KDF`, `KeyAgreement`, `KeyGenerator`, `KeyPairGenerator`, `KeyStore`, `Mac`, `MessageDigest`, `SecureRandom` và `Signature`. Hãy dùng `java -Djava.security.debug=help -version` để kiểm tra cú pháp mà runtime hiện tại chấp nhận trước khi áp dụng bộ lọc chi tiết.
+Engines documented in JDK 27 for the `provider` filter include `Cipher`, `KDF`, `KeyAgreement`, `KeyGenerator`, `KeyPairGenerator`, `KeyStore`, `Mac`, `MessageDigest`, `SecureRandom`, and `Signature`. Run `java -Djava.security.debug=help -version` to confirm exact syntax accepted by your runtime before applying detailed filters.
 
-## Thông tin luồng và thời gian trong từng dòng output
+## Thread and Timing Information in Each Output Line
 
-Trên JDK 27, mỗi dòng debug được định dạng theo cấu trúc:
+In JDK 27, every debug line follows this structure:
 
 ```text
 componentValue[threadId|threadName|sourceCodeLocation|timestamp]: <debug statement>
 ```
 
-| Thành phần | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `componentValue` | Tên hoặc giá trị thành phần bảo mật đang ghi log. |
-| `threadId` | Thread ID ở dạng hexadecimal. |
-| `threadName` | Tên thread đang thực hiện lời gọi tạo log. |
-| `sourceCodeLocation` | File mã nguồn và số dòng tạo log, dạng `filename:lineNumber`. |
-| `timestamp` | Ngày giờ dạng `yyyy-MM-dd kk:mm:ss.SSS`. |
-| `<debug statement>` | Nội dung trace của thành phần bảo mật. |
+| `componentValue` | Name or value of the security component logging the message. |
+| `threadId` | Thread ID in hexadecimal format. |
+| `threadName` | Name of the thread invoking the log statement. |
+| `sourceCodeLocation` | Source file and line number emitting the log, formatted as `filename:lineNumber`. |
+| `timestamp` | Date and time formatted as `yyyy-MM-dd kk:mm:ss.SSS`. |
+| `<debug statement>` | Trace message from the security component. |
 
-Ví dụ minh họa định dạng, các giá trị trong ngoặc vuông là placeholder:
+Illustrative format example (bracketed values are placeholders):
 
 ```text
 provider[7f|main|ProviderConfig.java:123|2026-11-29 10:15:30.125]: <debug statement>
 ```
 
-Không cần thêm `+thread` hoặc `+timestamp` để có các trường này trên JDK 27. Một số tài liệu JDK cũ từng hướng dẫn nối `+thread` và `+timestamp` vào giá trị property; đó không phải cú pháp cần dùng theo định dạng output hiện hành được JDK 27 công bố.
+You do not need to append `+thread` or `+timestamp` to get these fields on JDK 27. Older JDK guides instructed appending `+thread` and `+timestamp` to property values; that syntax is unnecessary under the current JDK 27 output format.
 
-### Dùng thread ID và thread name để lần theo luồng xử lý
+### Using Thread ID and Thread Name to Follow Execution Flow
 
-Một thao tác bảo mật có thể đi qua nhiều thread, chẳng hạn request thread gọi service, service gọi provider hoặc tác vụ xác thực chạy trong executor. Khi đối chiếu log:
+A security operation can span multiple threads—for example, a request thread calling a service, the service invoking a provider, or an authentication task running on an executor. When correlating logs:
 
-1. Nhóm các dòng theo `threadId` và `threadName` để nhận biết thread phát sinh trace.
-2. Dùng `sourceCodeLocation` để xác định thành phần JDK tạo thông báo.
-3. Đối chiếu timestamp để sắp xếp các thông báo theo thời gian.
-4. Kết hợp với request ID hoặc correlation ID của ứng dụng nếu cần liên hệ trace bảo mật với một request cụ thể.
+1. Group lines by `threadId` and `threadName` to identify the thread emitting each trace.
+2. Use `sourceCodeLocation` to locate the JDK component producing the message.
+3. Align timestamps to order messages chronologically.
+4. Combine with application request IDs or correlation IDs when tying security traces to a specific request.
 
-Thread ID trong output là thông tin chẩn đoán của thread tại thời điểm ghi log; không dùng nó làm định danh nghiệp vụ lâu dài. Tên thread cũng có thể trùng nhau hoặc thay đổi theo executor và cách đặt tên thread của ứng dụng.
+The thread ID in output is a diagnostic identifier at log time; never use it as a durable business identifier. Thread names may also collide or change depending on executors and application naming conventions.
 
-### Timestamp không phải phép đo duration
+### Timestamps Are Not Duration Measurements
 
-Timestamp giúp sắp xếp các trace theo thời gian lịch, nhưng không tự cho biết một thao tác kéo dài bao lâu. Không nên lấy hai timestamp rồi coi kết quả là phép đo hiệu năng chính xác, đặc biệt khi log đến từ nhiều máy có đồng hồ không đồng bộ.
+Timestamps order traces chronologically, yet do not by themselves measure how long an operation took. Do not subtract two timestamps and treat the difference as an accurate performance benchmark, especially across logs from multiple hosts with unsynchronized clocks.
 
-Nếu cần đo duration, latency hoặc thời gian chờ của một thao tác, hãy dùng metric của ứng dụng, `System.nanoTime()` trong code đo, hoặc Java Flight Recorder (JFR). `java.security.debug` giúp hiểu trình tự và nguồn phát trace; nó không thay thế công cụ profiling hoặc tracing hiệu năng.
+When you need to measure duration, latency, or wait time, use application metrics, `System.nanoTime()` in measurement code, or Java Flight Recorder (JFR). `java.security.debug` reveals sequence and trace origin; it does not replace performance profiling or tracing tools.
 
-## Chọn category theo vấn đề cần chẩn đoán
+## Choosing Categories by Diagnostic Problem
 
-### Provider không được chọn như mong đợi
+### Provider Not Selected as Expected
 
-Bật provider tracing:
+Enable provider tracing:
 
 ```bash
 java -Djava.security.debug=provider -jar app.jar
 ```
 
-Nếu cần xem thêm cấu hình security được nạp:
+To also inspect loaded security configuration:
 
 ```bash
 java -Djava.security.debug=provider,properties -jar app.jar
 ```
 
-Để xem các provider tĩnh, security properties và TLS settings, dùng thêm `-XshowSettings:security` hoặc category cụ thể:
+To view static providers, security properties, and TLS settings, use `-XshowSettings:security` or a specific subcategory:
 
 ```bash
 java -XshowSettings:security:providers -version
@@ -135,74 +135,74 @@ java -XshowSettings:security:properties -version
 java -XshowSettings:security:tls -version
 ```
 
-`-XshowSettings:security:providers` hiển thị cấu hình provider tĩnh, còn `java.security.debug=provider` trace hoạt động provider trong lúc ứng dụng chạy. Hai cách bổ sung thông tin cho nhau.
+`-XshowSettings:security:providers` prints static provider configuration, whereas `java.security.debug=provider` traces runtime provider activity. Both complement each other.
 
-Nếu ứng dụng dùng JCA engine cụ thể, kiểm tra provider thực tế từ object được tạo:
+If the application uses a specific JCA engine, check the actual provider on the created instance:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 System.out.println("Provider: " + cipher.getProvider().getName());
 ```
 
-`provider` và `jca` giúp lần theo quá trình tìm implementation; `getProvider()` xác nhận provider của instance đã được tạo. Nếu ứng dụng truyền tên provider rõ ràng vào `getInstance`, hãy kiểm tra cả tên đó lẫn provider thực tế.
+`provider` and `jca` trace implementation lookup; `getProvider()` confirms the provider bound to the instance. If the application passes an explicit provider name to `getInstance`, check both that name and the resolved provider.
 
-### Lỗi xác thực certificate hoặc OCSP
+### Certificate Validation or OCSP Failures
 
-Để điều tra PKIX path validation và OCSP:
+To diagnose PKIX path validation and OCSP:
 
 ```bash
 java -Djava.security.debug=certpath,ocsp -jar app.jar
 ```
 
-Khi cần dump chi tiết request/response OCSP:
+When full hex dumps of OCSP requests/responses are required:
 
 ```bash
 java -Djava.security.debug=certpath,ocsp,verbose -jar app.jar
 ```
 
-`certpath` tập trung vào `CertPathValidator` và `CertPathBuilder`. Nó hữu ích khi xác minh chuỗi chứng thư, trust anchor, path building hoặc OCSP. Đối với TLS handshake nói chung, JSSE có cơ chế debug riêng; `java.security.debug=all` không đồng nghĩa với việc bật mọi trace của JSSE.
+`certpath` focuses on `CertPathValidator` and `CertPathBuilder`. It helps troubleshoot certificate chain building, trust anchors, path validation, or OCSP. For general TLS handshakes, JSSE maintains its own debug channel; `java.security.debug=all` does not enable all JSSE traces.
 
-### Vấn đề KeyStore, PKCS12 hoặc PKCS#11
+### KeyStore, PKCS12, or PKCS#11 Issues
 
-Chọn category theo loại keystore/provider:
+Pick categories matching the keystore/provider type:
 
 ```bash
 java -Djava.security.debug=KeyStore,pkcs12 -jar app.jar
 ```
 
-Với thiết bị hoặc HSM dùng PKCS#11:
+For PKCS#11 hardware tokens or HSMs:
 
 ```bash
 java -Djava.security.debug=pkcs11,pkcs11keystore,sunpkcs11 -jar app.jar
 ```
 
-Với `SecureRandom`:
+For `SecureRandom`:
 
 ```bash
 java -Djava.security.debug=securerandom -jar app.jar
 ```
 
-Không bật tất cả category PKCS nếu chỉ điều tra một lỗi KeyStore đơn giản; bắt đầu bằng category hẹp rồi mở rộng khi cần.
+Do not turn on every PKCS category when troubleshooting a simple KeyStore issue; start narrow and expand only as needed.
 
-### JAAS, GSS và Kerberos
+### JAAS, GSS, and Kerberos
 
-Đối với JAAS:
+For JAAS:
 
 ```bash
 java -Djava.security.debug=configfile,configparser,logincontext -jar app.jar
 ```
 
-Đối với Java GSS/Kerberos, JDK 27 còn tài liệu hóa các system property riêng:
+For Java GSS/Kerberos, JDK 27 also documents dedicated system properties:
 
-| Property hoặc biến môi trường | Phạm vi |
+| Property or Environment Variable | Scope |
 |---|---|
 | `sun.security.jgss.debug=true` | JGSS framework. |
 | `sun.security.krb5.debug=true` | Java Kerberos 5 mechanism. |
 | `sun.security.spnego.debug=true` | Java SPNEGO mechanism. |
 | `sun.security.nativegss.debug=true` | Native JGSS bridge. |
-| `SSPI_BRIDGE_TRACE=true` | SSPI bridge trên Windows. |
+| `SSPI_BRIDGE_TRACE=true` | SSPI bridge on Windows. |
 
-Ví dụ:
+Example:
 
 ```bash
 java -Dsun.security.jgss.debug=true \
@@ -210,121 +210,121 @@ java -Dsun.security.jgss.debug=true \
      -jar app.jar
 ```
 
-Các property GSS này là kênh debug riêng, không phải sub-option của `java.security.debug`. Debug GSS/Kerberos có thể chứa thông tin nhạy cảm; chỉ bật trong môi trường kiểm soát và trong thời gian cần thiết.
+These GSS properties are separate debug channels, not sub-options of `java.security.debug`. GSS/Kerberos debug output can expose sensitive details; enable it only in controlled environments for the required duration.
 
-## Permission tracing và Security Manager: điều gì đã thay đổi?
+## Permission Tracing and the Security Manager: What Changed?
 
-Nhiều tài liệu Java cũ hướng dẫn dùng các option:
+Many older Java guides demonstrate options:
 
 ```text
 access
 policy
 ```
 
-Trong các JDK cũ, `access` trace kết quả `AccessController.checkPermission`, còn `policy` trace việc nạp policy và cấp permission. Đây là cơ chế gắn với mô hình Security Manager.
+In older JDKs, `access` traced `AccessController.checkPermission` outcomes, while `policy` traced policy loading and permission grants. Both belonged to the Security Manager model.
 
-JEP 411 deprecated Security Manager for removal từ JDK 17. JEP 486 vô hiệu hóa vĩnh viễn Security Manager từ JDK 24. Vì thay đổi đó:
+JEP 411 deprecated the Security Manager for removal in JDK 17. JEP 486 permanently disabled the Security Manager in JDK 24. Because of that change:
 
-- Không thể bật Security Manager khi khởi động JVM hoặc cài custom Security Manager lúc runtime.
-- `System.setSecurityManager(...)` ném `UnsupportedOperationException`; `System.getSecurityManager()` trả `null`.
-- Các phương thức `AccessController.doPrivileged(...)` thực thi action ngay, như khi không có Security Manager.
-- `AccessController.checkPermission(...)` luôn ném `AccessControlException` trong JDK 24 trở lên.
-- Các system property/policy liên quan Security Manager không còn được hỗ trợ.
-- Hai option `access` và `policy` của `java.security.debug` đã bị loại bỏ.
+- You cannot enable the Security Manager at JVM launch or install a custom Security Manager at runtime.
+- `System.setSecurityManager(...)` throws `UnsupportedOperationException`; `System.getSecurityManager()` returns `null`.
+- `AccessController.doPrivileged(...)` executes the action directly, just as without a Security Manager.
+- `AccessController.checkPermission(...)` always throws `AccessControlException` in JDK 24 and later.
+- Security Manager system properties and policy files are no longer supported.
+- The `access` and `policy` options of `java.security.debug` have been removed.
 
-Vì vậy, trên JDK 27 không dùng các ví dụ cũ như:
+Therefore, on JDK 27 do not use legacy examples like:
 
 ```bash
 java -Djava.security.debug=access,failure MyApp
 java -Djava.security.debug=policy MyApp
 ```
 
-Đây không phải cách chẩn đoán permission còn được hỗ trợ. Việc thêm `access` hoặc `policy` vào property không khôi phục Security Manager và không tạo ra permission trace như các JDK trước.
+These are no longer supported permission diagnostic mechanisms. Adding `access` or `policy` will not re-enable the Security Manager or produce permission traces from earlier JDKs.
 
-### Vậy chẩn đoán lỗi quyền truy cập bằng cách nào?
+### How Should Permission Failures Be Diagnosed Now?
 
-Trước tiên, xác định lớp quyền truy cập đang thất bại:
+First, determine which authorization layer is failing:
 
-| Loại vấn đề | Cách điều tra phù hợp |
+| Problem Type | Appropriate Investigation Approach |
 |---|---|
-| Quyền nghiệp vụ của người dùng hoặc service | Bổ sung audit log ở tầng authorization của ứng dụng: principal, resource, action, quyết định allow/deny và correlation ID; không ghi credential. |
-| Quyền file, socket hoặc process của hệ điều hành | Kiểm tra OS user/group, ACL, filesystem permission, container mount, SELinux/AppArmor hoặc sandbox của nền tảng. Đọc exception cụ thể như `AccessDeniedException`. |
-| Provider/JCA implementation | Dùng `provider`, `jca`, `properties`, `KeyStore` hoặc category chuyên biệt phù hợp. |
-| Certificate path/trust | Dùng `certpath`, có thể kèm `ocsp` hoặc `verbose`. |
-| JAR signature | Dùng `jar`. |
-| JAAS/GSS/Kerberos | Dùng `configfile`, `configparser`, `logincontext` hoặc các GSS debug property tương ứng. |
+| User or service business permissions | Add application authorization audit logging: principal, resource, action, allow/deny decision, and correlation ID; never log credentials. |
+| OS file, socket, or process permissions | Inspect OS user/group, ACLs, filesystem permissions, container mounts, SELinux/AppArmor, or platform sandboxes. Read specific exceptions like `AccessDeniedException`. |
+| Provider/JCA implementation | Use `provider`, `jca`, `properties`, `KeyStore`, or another targeted category. |
+| Certificate path / trust | Use `certpath`, optionally with `ocsp` or `verbose`. |
+| JAR signature | Use `jar`. |
+| JAAS/GSS/Kerberos | Use `configfile`, `configparser`, `logincontext`, or corresponding GSS debug properties. |
 
-`SecurityException` vẫn có thể được API hoặc code ứng dụng ném ra vì các lý do riêng. Không nên mặc định mọi `SecurityException` trên JDK 27 đều là kết quả của một Security Manager hoặc policy file. Hãy đọc stack trace, xác định API tạo exception và kiểm tra cơ chế authorization thực tế của hệ thống.
+`SecurityException` can still be thrown by APIs or application code for specific reasons. Never assume a `SecurityException` on JDK 27 originates from a Security Manager or policy file. Inspect the stack trace, identify the throwing API, and review the system's actual authorization mechanisms.
 
-## Phân biệt `java.security.debug` với các kênh debug khác
+## Distinguishing `java.security.debug` from Other Debug Channels
 
-| Công cụ hoặc property | Mục đích |
+| Tool or Property | Purpose |
 |---|---|
-| `java.security.debug` | Trace các security component được liệt kê trong JDK 27, ví dụ provider, JCA, certpath, KeyStore, JAAS và JAR verification. |
-| `-XshowSettings:security` | In security properties, provider tĩnh và TLS settings; có các subcategory `all`, `properties`, `providers`, `tls`. |
-| JSSE debug (`javax.net.debug`) | Trace SSL/TLS/DTLS handshake và các chi tiết giao thức tương ứng. Đây là kênh riêng. |
-| JGSS/Kerberos debug properties | Trace GSS, Kerberos, SPNEGO và bridge native. |
-| Application audit log | Ghi quyết định authorization nghiệp vụ và thông tin request theo hợp đồng ứng dụng. |
-| OS/container audit và permission tools | Điều tra quyền filesystem, socket, process và sandbox do hệ điều hành/nền tảng áp dụng. |
+| `java.security.debug` | Traces JDK 27 security components such as providers, JCA, certpath, KeyStore, JAAS, and JAR verification. |
+| `-XshowSettings:security` | Prints security properties, static providers, and TLS settings; supports subcategories `all`, `properties`, `providers`, `tls`. |
+| JSSE debug (`javax.net.debug`) | Traces SSL/TLS/DTLS handshakes and protocol details. Separate channel. |
+| JGSS/Kerberos debug properties | Traces GSS, Kerberos, SPNEGO, and native bridges. |
+| Application audit log | Records business authorization decisions and request metadata per application contract. |
+| OS/container audit and permission tools | Investigates filesystem, socket, process, and sandbox permissions enforced by the OS/platform. |
 
-Không bật `java.security.debug=all` rồi giả định đã có toàn bộ TLS, GSS, OS permission hoặc application authorization trace. Chọn đúng công cụ cho lớp cần điều tra.
+Do not set `java.security.debug=all` assuming it covers TLS, GSS, OS permissions, or application authorization traces. Pick the exact tool for the layer under investigation.
 
-## Bảo vệ dữ liệu nhạy cảm trong debug output
+## Protecting Sensitive Data in Debug Output
 
-Security debug output có thể chứa thông tin về provider, certificate, keystore, alias, đường dẫn file, principal, cấu hình JAAS, chi tiết OCSP hoặc dữ liệu xác thực. Tài liệu JDK 27 cũng cảnh báo debug JGSS có thể chứa thông tin nhạy cảm.
+Security debug output may contain details about providers, certificates, keystores, aliases, file paths, principals, JAAS configurations, OCSP details, or authentication data. JDK 27 documentation also warns that JGSS debug output can contain sensitive information.
 
-Thực hiện các nguyên tắc sau:
+Follow these rules:
 
-1. **Chỉ bật category cần thiết.** Bắt đầu bằng `provider`, `certpath` hoặc `KeyStore`; chỉ dùng `all` khi có lý do rõ ràng.
-2. **Giới hạn thời gian.** Bật debug trong một lần tái hiện lỗi hoặc một khoảng kiểm tra được kiểm soát, sau đó gỡ property.
-3. **Giới hạn người đọc log.** Dùng quyền file và quyền truy cập log phù hợp với dữ liệu bảo mật.
-4. **Không công khai log thô.** Trước khi gửi cho nhà cung cấp hoặc đưa vào ticket, rà soát certificate detail, principal, alias, hostname, đường dẫn và thông tin hạ tầng.
-5. **Không log secret ứng dụng.** Tránh ghi password, private key, token, session cookie hoặc credential do ứng dụng quản lý.
-6. **Giữ correlation ID thay cho credential.** Dùng request ID hoặc mã định danh đã được phép chia sẻ để liên kết log.
-7. **Kiểm soát dung lượng.** Category rộng và `verbose` có thể tạo rất nhiều output; dùng file rotation và giới hạn thời gian thu thập.
+1. **Enable only needed categories.** Start with `provider`, `certpath`, or `KeyStore`; use `all` only with explicit justification.
+2. **Limit duration.** Enable debugging for a single reproduction or controlled test window, then remove the property.
+3. **Restrict log viewers.** Apply file permissions and log access controls suited for security data.
+4. **Never share raw logs publicly.** Before sending logs to vendors or attaching them to tickets, scrub certificate details, principals, aliases, hostnames, paths, and infrastructure details.
+5. **Never log application secrets.** Avoid logging passwords, private keys, tokens, session cookies, or application-managed credentials.
+6. **Use correlation IDs instead of credentials.** Link logs via request IDs or approved non-sensitive identifiers.
+7. **Control output size.** Broad categories and `verbose` generate large volumes; use log rotation and bounded capture windows.
 
-Ví dụ ghi trace provider vào file trong một lần tái hiện:
+Example capturing provider traces to a file during a reproduction:
 
 ```bash
 java -Djava.security.debug=provider,properties \
      -jar app.jar 2> security-debug.log
 ```
 
-Lệnh trên chuyển stderr vào file trên shell kiểu POSIX. Trên PowerShell có thể dùng `2> security-debug.log` tương tự. Bảo vệ file log như dữ liệu vận hành nhạy cảm và xóa hoặc lưu trữ theo chính sách sau khi điều tra.
+This redirects stderr to a file in POSIX shells. In PowerShell, `2> security-debug.log` works similarly. Protect the log file as sensitive operational data and delete or archive it per policy once done.
 
-## Quy trình chẩn đoán có kiểm soát
+## Controlled Diagnostic Workflow
 
-1. Ghi nhận JDK vendor/build, command line, OS/container và thao tác gây lỗi.
-2. Chạy `java -Djava.security.debug=help -version` để xác nhận option có trên runtime.
-3. Chọn một hoặc hai category hẹp phù hợp với lỗi; không bắt đầu bằng `all` trong production.
-4. Nếu cần xem provider hoặc TLS settings tĩnh, chạy `-XshowSettings:security:providers` hoặc subcategory tương ứng.
-5. Khởi chạy ứng dụng với `-Djava.security.debug=...` và thu thập log trong thời gian ngắn.
-6. Đọc thread ID, thread name, source location và timestamp để lần theo trình tự.
-7. Đối chiếu với exception, cấu hình, provider thực tế và log ở tầng ứng dụng/OS.
-8. Loại bỏ debug property, bảo vệ hoặc xóa log sau khi hoàn tất.
+1. Record JDK vendor/build, command line, OS/container, and failing operation.
+2. Run `java -Djava.security.debug=help -version` to confirm supported options on the runtime.
+3. Choose one or two narrow categories matching the symptom; never start with `all` in production.
+4. When static provider or TLS settings are needed, run `-XshowSettings:security:providers` or the matching subcategory.
+5. Launch the application with `-Djava.security.debug=...` and collect logs briefly.
+6. Read thread ID, thread name, source location, and timestamp to trace sequence.
+7. Correlate with exceptions, configurations, resolved providers, and application/OS logs.
+8. Remove the debug property and secure or purge logs upon completion.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Dùng `access` hoặc `policy` trên JDK 27:** hai option đã bị loại bỏ từ JDK 24 cùng Security Manager.
-- **Nghĩ `java.security.debug=all` bao gồm mọi security subsystem:** JSSE, JGSS, OS permissions và application authorization có kênh debug riêng.
-- **Dùng `+thread` và `+timestamp` theo tài liệu cũ:** JDK 27 đã tự đưa thread ID, thread name, caller location và timestamp vào mỗi trace statement.
-- **Coi timestamp là duration:** timestamp giúp sắp xếp sự kiện; dùng JFR hoặc công cụ đo thời gian cho latency/duration.
-- **Bật `all` lâu dài:** output lớn, khó phân tích và có thể chứa dữ liệu nhạy cảm.
-- **Nhầm `provider` với danh sách provider tĩnh:** dùng `-XshowSettings:security:providers` để xem cấu hình tĩnh và `provider` để trace hoạt động.
-- **Coi mọi `SecurityException` là lỗi Security Manager:** xác định API và cơ chế authorization thực sự tạo exception.
-- **Dùng debug log thay audit log:** trace implementation không phải nhật ký nghiệp vụ bền vững hoặc đầy đủ.
-- **Chia sẻ log thô:** rà soát certificate, principal, alias, đường dẫn và thông tin hạ tầng trước khi chia sẻ.
+- **Using `access` or `policy` on JDK 27:** both options were removed in JDK 24 alongside the Security Manager.
+- **Assuming `java.security.debug=all` covers all security subsystems:** JSSE, JGSS, OS permissions, and application authorization use separate channels.
+- **Appending `+thread` and `+timestamp` from older guides:** JDK 27 automatically embeds thread ID, thread name, caller location, and timestamp in every trace statement.
+- **Treating timestamps as durations:** timestamps order events; use JFR or timing instrumentation for latency/duration.
+- **Leaving `all` enabled long-term:** generates huge output, hampers analysis, and risks exposing sensitive data.
+- **Confusing `provider` with a static provider list:** use `-XshowSettings:security:providers` for static config and `provider` for runtime tracing.
+- **Assuming every `SecurityException` comes from a Security Manager:** verify the throwing API and real authorization layer.
+- **Substituting debug logs for audit logs:** implementation traces are neither durable nor complete business audit trails.
+- **Sharing raw logs:** review certificates, principals, aliases, paths, and infrastructure metadata before sharing.
 
-## Kết luận
+## Conclusion
 
-Trong JDK 27, `java.security.debug` cung cấp các category chuyên biệt cho provider, JCA, certpath, KeyStore, JAAS, JAR verification và các implementation bảo mật khác. Mỗi dòng trace tự bao gồm thread ID, thread name, vị trí mã nguồn và timestamp, nhờ đó có thể lần theo luồng thực thi và trình tự sự kiện. Đây là dữ liệu chẩn đoán, không phải phép đo duration. Security Manager đã bị vô hiệu hóa từ JDK 24; các option `access` và `policy` đã bị loại bỏ nên không còn dùng để trace permission. Hãy chọn category hẹp, dùng `-XshowSettings:security` khi cần xem cấu hình, chuyển việc điều tra permission sang application/OS authorization phù hợp và bảo vệ debug output như dữ liệu nhạy cảm.
+In JDK 27, `java.security.debug` offers targeted categories for providers, JCA, certpath, KeyStore, JAAS, JAR verification, and other security implementations. Each trace line automatically includes thread ID, thread name, source location, and timestamp, enabling flow and sequence correlation. This provides diagnostic context rather than duration benchmarks. Because the Security Manager was permanently disabled in JDK 24, the `access` and `policy` options have been removed and no longer trace permissions. Select narrow categories, use `-XshowSettings:security` for static inspection, move permission troubleshooting to appropriate application/OS authorization layers, and safeguard debug output as sensitive data.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — `java.security.debug`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/doc-files/debug-system-property.html) — danh sách option hiện hành và định dạng trace có thread ID, caller và timestamp.
-- [Oracle Java SE 27 — Troubleshooting Security](https://docs.oracle.com/en/java/javase/27/security/troubleshooting-security.html) — option `java.security.debug`, output format, `-XshowSettings:security` và các property debug JGSS.
-- [Oracle Java SE 27 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html) — Security Manager bị vô hiệu hóa từ JDK 24 và loại bỏ option `access`/`policy`.
-- [JEP 411: Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411) — lịch sử deprecated Security Manager từ JDK 17.
-- [JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — quyết định vô hiệu hóa Security Manager trong JDK 24.
-- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — cú pháp system property và `-XshowSettings:security`.
-- [Oracle Java SE 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html) — JCA engine và cách chọn provider implementation.
+- [Java SE 27 API — `java.security.debug`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/doc-files/debug-system-property.html) — current option list and trace format containing thread ID, caller, and timestamp.
+- [Oracle Java SE 27 — Troubleshooting Security](https://docs.oracle.com/en/java/javase/27/security/troubleshooting-security.html) — `java.security.debug` options, output format, `-XshowSettings:security`, and JGSS debug properties.
+- [Oracle Java SE 27 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html) — Security Manager disabled since JDK 24 and removal of `access`/`policy` options.
+- [JEP 411: Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411) — deprecation history since JDK 17.
+- [JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — permanent disabling of the Security Manager in JDK 24.
+- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — system property syntax and `-XshowSettings:security`.
+- [Oracle Java SE 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html) — JCA engines and provider implementation selection.

@@ -1,49 +1,49 @@
-# Chọn đầu ra stdout, stderr hoặc tệp
+# Choosing Output: stdout, stderr, or File
 
-Trong JVM, logging có thể được gửi tới standard output (`stdout`), standard error (`stderr`) hoặc một hay nhiều tệp log. Với Java Logging API (`java.util.logging`, thường gọi là JUL), việc định tuyến được thực hiện qua `Handler`: `ConsoleHandler` ghi ra console theo quy ước của JUL là `System.err`, còn `FileHandler` ghi ra tệp. Nếu muốn ghi riêng ra `System.out`, có thể dùng `StreamHandler` với output stream là `System.out`.
+In the JVM, logging can be directed to standard output (`stdout`), standard error (`stderr`), or one or more log files. With the Java Logging API (`java.util.logging`, commonly called JUL), routing is performed via `Handler`: `ConsoleHandler` writes to the console using `System.err` by JUL convention, while `FileHandler` writes to files. If you want to write specifically to `System.out`, you can use `StreamHandler` with `System.out` as the output stream.
 
-Chọn đích log là quyết định vận hành. Ứng dụng chạy trong container thường để runtime thu thập stdout/stderr; dịch vụ chạy trên máy chủ có thể cần file rotation và chính sách lưu trữ. Có thể gửi cùng một record tới nhiều handler, nhưng phải kiểm soát mức log, duplicate propagation, quyền ghi tệp và vòng đời handler.
+Choosing a log destination is an operational decision. Applications running in containers typically let the runtime collect stdout/stderr; services running on hosts may require file rotation and retention policies. The same record can be sent to multiple handlers, provided log levels, duplicate propagation, file write permissions, and handler lifecycles are controlled.
 
-## Mục tiêu
+## Objectives
 
-- Phân biệt stdout, stderr và file output.
-- Hiểu vai trò của `Logger`, `Handler`, `Formatter`, `Filter` và `LogRecord` trong JUL.
-- Biết `ConsoleHandler` ghi vào stderr.
-- Tạo handler ghi vào stdout bằng `StreamHandler`.
-- Ghi log ra file bằng `FileHandler` và cấu hình rotation.
-- Chọn một đích hoặc fan-out cùng record tới nhiều đích.
-- Kiểm soát logger level, handler level và parent handlers.
-- Cấu hình logging bằng code hoặc `logging.properties`.
-- Hiểu `System.Logger` trong Java 9 và quan hệ với backend.
-- Đóng handler đúng cách và tránh mất log hoặc rò rỉ file descriptor.
+- Distinguish stdout, stderr, and file output.
+- Understand the roles of `Logger`, `Handler`, `Formatter`, `Filter`, and `LogRecord` in JUL.
+- Know that `ConsoleHandler` writes to stderr.
+- Create a handler that writes to stdout using `StreamHandler`.
+- Write logs to files using `FileHandler` and configure rotation.
+- Choose a single destination or fan out the same record to multiple destinations.
+- Control logger levels, handler levels, and parent handlers.
+- Configure logging programmatically or via `logging.properties`.
+- Understand `System.Logger` in Java 9 and its relationship with backends.
+- Close handlers properly and avoid lost logs or file descriptor leaks.
 
-## 1. Ba đích đầu ra
+## 1. The Three Output Destinations
 
-| Đích | Vai trò thường gặp | Cách ghi trong JUL |
+| Destination | Common role | How to write in JUL |
 | --- | --- | --- |
-| `stdout` | Thông tin vận hành, output được nền tảng/container thu thập | `StreamHandler(System.out, formatter)` |
-| `stderr` | Cảnh báo, lỗi và chẩn đoán | `ConsoleHandler` |
-| File | Lưu log cục bộ, rotation và lưu trữ theo chính sách | `FileHandler` |
+| `stdout` | Operational info, output collected by platform/container | `StreamHandler(System.out, formatter)` |
+| `stderr` | Warnings, errors, and diagnostics | `ConsoleHandler` |
+| File | Local log storage, rotation, and policy-based retention | `FileHandler` |
 
-`stdout` và `stderr` là hai luồng output chuẩn của process. Chúng có thể được shell, service manager, IDE hoặc container runtime thu thập và chuyển hướng. File output được ghi trực tiếp vào đường dẫn mà ứng dụng hoặc cấu hình logging chỉ định.
+`stdout` and `stderr` are the two standard output streams of a process. They can be collected and redirected by a shell, service manager, IDE, or container runtime. File output is written directly to the path specified by the application or logging configuration.
 
-Không có một đích luôn đúng cho mọi môi trường. Hãy chọn theo nơi vận hành thu thập log, chính sách retention, quyền filesystem và cách triển khai ứng dụng.
+No single destination is always right for every environment. Choose based on where operations collect logs, retention policies, filesystem permissions, and how the application is deployed.
 
-## 2. Kiến trúc logging của java.util.logging
+## 2. Logging Architecture of java.util.logging
 
-JUL tách nơi phát sinh log khỏi nơi ghi log:
+JUL separates where logs originate from where they are written:
 
-- `Logger` tạo `LogRecord` với level, message, logger name, thời điểm và thông tin nguồn nếu có.
-- `Handler` nhận record và quyết định nơi ghi.
-- `Formatter` chuyển record thành chuỗi hoặc dạng trình bày phù hợp.
-- `Filter` có thể loại record trước khi logger hoặc handler xử lý.
-- `Level` quyết định ngưỡng record được chấp nhận.
+- `Logger` creates a `LogRecord` containing the level, message, logger name, timestamp, and source info if available.
+- `Handler` receives the record and decides where to write it.
+- `Formatter` converts the record into a string or suitable representation.
+- `Filter` can reject a record before the logger or handler processes it.
+- `Level` determines the acceptance threshold for records.
 
-Một logger có thể gắn nhiều handler. Khi một record được log, handler của logger xử lý record; theo mặc định, record còn có thể truyền lên parent logger. Vì vậy cùng một record có thể xuất hiện nhiều lần nếu vừa gắn handler trực tiếp vừa để propagation tới root logger.
+A logger can attach multiple handlers. When a record is logged, the logger's handlers process it; by default, the record can also propagate to parent loggers. Consequently, the same record may appear multiple times if you attach handlers directly while leaving propagation to the root logger enabled.
 
-## 3. Ghi ra stderr bằng ConsoleHandler
+## 3. Writing to stderr with ConsoleHandler
 
-`ConsoleHandler` là handler console chuẩn của JUL và ghi vào `System.err`. Đây là lựa chọn phù hợp cho cảnh báo và lỗi khi môi trường chạy thu thập stderr riêng.
+`ConsoleHandler` is JUL's standard console handler and writes to `System.err`. This is an appropriate choice for warnings and errors when the execution environment collects stderr separately.
 
 ~~~java
 Logger logger = Logger.getLogger("com.example.service");
@@ -58,19 +58,19 @@ logger.setUseParentHandlers(false);
 logger.warning("disk usage is high");
 ~~~
 
-Trong ví dụ, handler chỉ nhận record từ `WARNING` trở lên. `logger.setLevel(Level.ALL)` cho phép logger chuyển các level tới handler; ngưỡng của handler tiếp tục lọc record.
+In the example, the handler accepts records at `WARNING` and above. `logger.setLevel(Level.ALL)` lets the logger forward all levels to the handler; the handler's threshold then filters the records.
 
-`ConsoleHandler` không có tham số chọn stdout hay stderr. Theo hợp đồng API, nó dùng `System.err`. Nếu muốn stdout, tạo `StreamHandler` với `System.out` như phần tiếp theo.
+`ConsoleHandler` has no parameter to choose between stdout and stderr. By API contract, it uses `System.err`. If you want stdout, create a `StreamHandler` with `System.out` as shown in the next section.
 
-## 4. Ghi ra stdout bằng StreamHandler
+## 4. Writing to stdout with StreamHandler
 
-`StreamHandler` ghi record vào một `OutputStream`. Có thể truyền `System.out` và formatter mong muốn:
+`StreamHandler` writes records to an `OutputStream`. You can pass `System.out` and the desired formatter:
 
 ~~~java
 StreamHandler handler = new StreamHandler(System.out, new SimpleFormatter());
 ~~~
 
-Để publish và flush ngay sau mỗi record, tạo subclass nhỏ:
+To publish and flush immediately after each record, create a small subclass:
 
 ~~~java
 private static final class StdoutHandler extends StreamHandler {
@@ -91,13 +91,13 @@ private static final class StdoutHandler extends StreamHandler {
 }
 ~~~
 
-`StreamHandler` thường buffer output; gọi `flush()` sau `publish()` giúp record xuất hiện kịp thời khi process hoặc collector đọc stdout. `close()` ở subclass chỉ flush, không đóng `System.out`, vì đây là stream chuẩn do JVM/runtime quản lý chứ không phải stream riêng của handler.
+`StreamHandler` normally buffers output; calling `flush()` after `publish()` ensures records appear promptly when a process or collector reads stdout. `close()` in the subclass only flushes without closing `System.out`, because it is a standard stream managed by the JVM/runtime rather than owned exclusively by the handler.
 
-Nếu không cần flush sau mỗi record, có thể flush theo batch để giảm chi phí I/O. Cần cân bằng độ trễ quan sát với thông lượng.
+If per-record flushing is unnecessary, you can flush in batches to reduce I/O cost. Balance observation latency against throughput.
 
-## 5. Ghi ra file bằng FileHandler
+## 5. Writing to Files with FileHandler
 
-`FileHandler` ghi log vào tệp và hỗ trợ giới hạn dung lượng cùng rotation:
+`FileHandler` writes logs to files and supports size limits and rotation:
 
 ~~~java
 Files.createDirectories(Paths.get("logs"));
@@ -120,47 +120,47 @@ handler.flush();
 handler.close();
 ~~~
 
-Constructor bốn tham số có ý nghĩa:
+The four-argument constructor parameters mean:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `pattern` | Mẫu đường dẫn tệp log |
-| `limit` | Giới hạn dung lượng mỗi file, tính bằng byte; `0` nghĩa là không giới hạn |
-| `count` | Số file generation được quản lý; phải ít nhất là 1 |
-| `append` | Có nối thêm vào file hiện có hay bắt đầu file mới |
+| `pattern` | Pattern for the log file path |
+| `limit` | Size limit per file in bytes; `0` means no limit |
+| `count` | Number of file generations managed; must be at least 1 |
+| `append` | Whether to append to existing files or start a new file |
 
-Trong pattern, `%g` là số generation dùng cho rotation. Ví dụ `application-%g.log` có thể tạo `application-0.log`, `application-1.log` và `application-2.log`. Khi file đạt giới hạn, handler chuyển sang generation tiếp theo theo chính sách của `FileHandler`.
+In the pattern, `%g` is the generation number used for rotation. For example, `application-%g.log` can produce `application-0.log`, `application-1.log`, and `application-2.log`. When a file reaches the limit, the handler rotates to the next generation according to `FileHandler` policy.
 
-`FileHandler` có thể cần tạo lock file và cần quyền ghi vào thư mục. Hãy tạo thư mục trước, kiểm tra quyền filesystem và xử lý `IOException`/`SecurityException` ở bước khởi tạo. Đường dẫn tương đối được tính từ working directory của process; trong production, nên cấu hình đường dẫn rõ ràng.
+`FileHandler` may need to create lock files and requires write permissions to the directory. Create the directory beforehand, verify filesystem permissions, and handle `IOException`/`SecurityException` during initialization. Relative paths are resolved from the process working directory; in production, configure explicit paths.
 
-## 6. Gửi một record tới một hoặc nhiều đích
+## 6. Sending a Record to One or Multiple Destinations
 
-JUL cho phép một logger gắn nhiều handler. Điều này hữu ích khi muốn tee cùng một record tới console và file:
+JUL allows a logger to attach multiple handlers. This is useful when you want to tee the same record to both console and file:
 
 ~~~java
 logger.addHandler(new ConsoleHandler());
 logger.addHandler(new FileHandler("logs/app-%g.log", 0, 1, true));
 ~~~
 
-Trong trường hợp đó, mỗi handler có formatter và level riêng. Một record có thể được ghi ra cả stderr và file. Nếu muốn chọn đúng một đích cho từng nhóm log, có thể dùng logger riêng hoặc cấu hình handler/filter theo loại record.
+In that case, each handler has its own formatter and level. A single record can be written to both stderr and a file. If you want to route each log group to strictly one destination, use separate loggers or configure handlers/filters by record type.
 
-Không tạo handler cho mỗi lần gọi log. Tạo và cấu hình handler một lần trong giai đoạn khởi động, sau đó tái sử dụng. Nhiều handler trùng nhau làm tăng I/O, có thể tạo log duplicate và giữ file descriptor không cần thiết.
+Do not create a new handler on every log call. Create and configure handlers once during startup, then reuse them. Duplicate handlers increase I/O, can produce duplicate logs, and hold unnecessary file descriptors.
 
-## 7. Logger level, Handler level và propagation
+## 7. Logger Level, Handler Level, and Propagation
 
-Để một record được ghi, nó phải vượt qua ngưỡng level của logger và handler. Ví dụ logger ở `INFO` sẽ không chuyển record `FINE` tới handler, kể cả handler đang đặt `ALL`.
+For a record to be written, it must pass the level thresholds of both the logger and the handler. For example, a logger at `INFO` will not forward `FINE` records to a handler, even if the handler is set to `ALL`.
 
-| Level | Ý nghĩa khái quát |
+| Level | General meaning |
 | --- | --- |
-| `SEVERE` | Lỗi nghiêm trọng |
-| `WARNING` | Cảnh báo cần chú ý |
-| `INFO` | Thông tin vận hành |
-| `CONFIG` | Thông tin cấu hình |
-| `FINE`, `FINER`, `FINEST` | Chi tiết chẩn đoán tăng dần |
-| `ALL` | Chấp nhận mọi level |
-| `OFF` | Tắt log |
+| `SEVERE` | Serious failure |
+| `WARNING` | Potential problem requiring attention |
+| `INFO` | Operational information |
+| `CONFIG` | Configuration information |
+| `FINE`, `FINER`, `FINEST` | Increasingly detailed diagnostic traces |
+| `ALL` | Accept all levels |
+| `OFF` | Disable logging |
 
-Ví dụ đặt ngưỡng khác nhau:
+Example setting different thresholds:
 
 ~~~java
 logger.setLevel(Level.INFO);
@@ -168,21 +168,21 @@ consoleHandler.setLevel(Level.WARNING);
 fileHandler.setLevel(Level.FINE);
 ~~~
 
-Logger không chuyển record `FINE` vì ngưỡng logger là `INFO`; file handler đặt `FINE` không thể nhận record đã bị logger loại.
+The logger will not forward `FINE` records because the logger threshold is `INFO`; the file handler set to `FINE` cannot receive records already filtered out by the logger.
 
-### 7.1. Tránh ghi duplicate qua parent logger
+### 7.1. Avoiding duplicate writes via parent loggers
 
-Logger có tên phân cấp theo dấu chấm. Theo mặc định, record có thể được chuyển tới parent logger và root logger. Nếu ứng dụng tự gắn handler trực tiếp nhưng vẫn để parent handlers hoạt động, record có thể được ghi thêm lần nữa bởi handler ở cấp cha.
+Loggers have dot-separated hierarchical names. By default, records can be forwarded to parent loggers and the root logger. If an application attaches a handler directly while leaving parent handlers enabled, records may be logged a second time by a parent-level handler.
 
 ~~~java
 logger.setUseParentHandlers(false);
 ~~~
 
-Dùng dòng này khi logger chịu trách nhiệm hoàn toàn về các handler của nó. Nếu muốn kế thừa cấu hình root logger, không tắt propagation và tránh gắn thêm handler trùng.
+Use this line when the logger takes full responsibility for its own handlers. If you want to inherit the root logger configuration, do not disable propagation and avoid attaching duplicate handlers.
 
-## 8. Cấu hình bằng logging.properties
+## 8. Configuration with logging.properties
 
-JUL có thể được cấu hình bằng file properties thay vì tạo handler bằng code. Ví dụ cấu hình console stderr và file rotation:
+JUL can be configured using a properties file instead of instantiating handlers in code. Example configuring stderr console and file rotation:
 
 ~~~properties
 handlers=java.util.logging.ConsoleHandler,java.util.logging.FileHandler
@@ -199,19 +199,19 @@ java.util.logging.FileHandler.append=true
 java.util.logging.FileHandler.formatter=java.util.logging.SimpleFormatter
 ~~~
 
-Khởi chạy JVM với file cấu hình:
+Launch the JVM with the configuration file:
 
 ~~~text
 java -Djava.util.logging.config.file=logging.properties -jar application.jar
 ~~~
 
-Property phải được thiết lập trước khi JUL khởi tạo `LogManager` và đọc cấu hình. Nếu ứng dụng cần nạp lại cấu hình lúc chạy, có thể dùng `LogManager.readConfiguration(InputStream)` theo lifecycle được kiểm soát.
+The property must be set before JUL initializes `LogManager` and reads the configuration. If the application needs to reload configuration at runtime, `LogManager.readConfiguration(InputStream)` can be used under controlled lifecycle management.
 
-Cấu hình mẫu trên dùng `ConsoleHandler`, nên console output là stderr. Để đưa log ra stdout, cần handler dựa trên `StreamHandler` và cấu hình class handler phù hợp, hoặc tạo handler trong code như ví dụ runnable.
+The sample configuration above uses `ConsoleHandler`, so console output goes to stderr. To send logs to stdout, you need a handler based on `StreamHandler` and the appropriate handler class configuration, or create the handler in code as in the runnable example.
 
-## 9. System.Logger trong Java 9
+## 9. System.Logger in Java 9
 
-Java 9 bổ sung `System.Logger` như một logging facade trong JDK:
+Java 9 added `System.Logger` as a logging facade in the JDK:
 
 ~~~java
 System.Logger logger = System.getLogger("com.example.service");
@@ -219,42 +219,42 @@ logger.log(System.Logger.Level.INFO, "application started");
 logger.log(System.Logger.Level.WARNING, "disk usage high");
 ~~~
 
-`System.Logger` cho phép code sử dụng API logging của JDK mà không phụ thuộc trực tiếp vào các lớp JUL. `System.LoggerFinder` xác định provider cung cấp logger. Đích stdout/stderr/file do provider hoặc backend cấu hình quyết định; bản thân `System.Logger` không cung cấp phương thức gắn `ConsoleHandler` hay `FileHandler`.
+`System.Logger` lets code use a JDK logging API without depending directly on JUL classes. `System.LoggerFinder` determines the provider supplying loggers. Destinations (stdout/stderr/file) are determined by the provider or backend configuration; `System.Logger` itself provides no methods to attach `ConsoleHandler` or `FileHandler`.
 
-Nếu cần cấu hình đích log trực tiếp bằng JUL, dùng `Logger` và `Handler`. Nếu thư viện cần một facade ổn định và để ứng dụng chọn provider, `System.Logger` là lựa chọn phù hợp từ Java 9.
+If you need to configure log destinations directly with JUL, use `Logger` and `Handler`. If a library needs a stable facade allowing the application to choose the provider, `System.Logger` is the appropriate choice from Java 9 onward.
 
-## 10. Phân biệt logging với System.out và System.err
+## 10. Distinguishing Logging from System.out and System.err
 
-`System.out.println()` và `System.err.println()` ghi trực tiếp ra stream chuẩn, không tạo `LogRecord`. Chúng không tự cung cấp level, logger name, formatter, filter, rotation hoặc cấu hình handler.
+`System.out.println()` and `System.err.println()` write directly to standard streams without creating a `LogRecord`. They do not automatically provide levels, logger names, formatters, filters, rotation, or handler configuration.
 
 ~~~java
 System.out.println("plain output");
 System.err.println("diagnostic output");
 ~~~
 
-Đây là cách hợp lệ cho output CLI mà người dùng cần đọc, nhưng với log vận hành nên dùng logging framework để có level và metadata.
+This is valid for CLI output meant to be read by users, but for operational logs, use a logging framework for levels and metadata.
 
-`System.setOut()` và `System.setErr()` thay stream chuẩn toàn cục của JVM. Không dùng chúng để định tuyến log riêng cho một class hoặc một logger vì mọi thành phần trong process đều bị ảnh hưởng và có thể phát sinh vấn đề đồng bộ.
+`System.setOut()` and `System.setErr()` replace the global standard streams of the JVM. Do not use them to route logs for an individual class or logger because every component in the process is affected and synchronization issues can arise.
 
-Shell và container cũng có thể chuyển hướng hai stream ở bên ngoài JVM:
+Shells and containers can also redirect both streams outside the JVM:
 
 ~~~text
 java -jar application.jar > application.out 2> application.err
 ~~~
 
-Trong ví dụ trên, stdout và stderr được chuyển thành hai file bởi shell. Đây là cơ chế chuyển hướng process, khác với `FileHandler` tự quản lý file và rotation bên trong ứng dụng.
+In the example above, stdout and stderr are redirected into two files by the shell. This is process-level redirection, different from `FileHandler` managing files and rotation inside the application.
 
-## 11. Ví dụ hoàn chỉnh chạy trên Java 9
+## 11. Complete Runnable Example on Java 9
 
-Ví dụ sau tạo ba logger độc lập:
+The following example creates three independent loggers:
 
-- Logger `demo.stdout` gửi `INFO` tới `System.out` qua `StreamHandler` tùy chỉnh.
-- Logger `demo.stderr` gửi `WARNING` tới `System.err` qua `ConsoleHandler`.
-- Logger `demo.file` gửi `SEVERE` tới file qua `FileHandler` có rotation.
+- Logger `demo.stdout` sends `INFO` to `System.out` via a custom `StreamHandler`.
+- Logger `demo.stderr` sends `WARNING` to `System.err` via `ConsoleHandler`.
+- Logger `demo.file` sends `SEVERE` to a file via a rotating `FileHandler`.
 
-Parent handlers được tắt để tránh record bị ghi thêm qua root logger. Handler được detach và đóng trong `finally`; stdout handler chỉ flush, không đóng `System.out`.
+Parent handlers are disabled to avoid duplicate records via the root logger. Handlers are detached and closed in `finally`; the stdout handler only flushes without closing `System.out`.
 
-**Tệp:** `LoggingOutputDemo.java`
+**File:** `LoggingOutputDemo.java`
 
 ~~~java
 import java.io.IOException;
@@ -341,102 +341,102 @@ public class LoggingOutputDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run on JDK 9 or later:
 
 ~~~text
 javac --release 9 LoggingOutputDemo.java
 java LoggingOutputDemo
 ~~~
 
-Output trên stdout:
+Output on stdout:
 
 ~~~text
 INFO application started
 ~~~
 
-Output trên stderr:
+Output on stderr:
 
 ~~~text
 WARNING disk usage high
 ~~~
 
-Nội dung file `logs/application-0.log`:
+Content of `logs/application-0.log`:
 
 ~~~text
 SEVERE database unavailable
 ~~~
 
-Trong môi trường terminal, stdout và stderr có thể được hiển thị cùng cửa sổ nên nhìn giống một luồng. Khi cần kiểm chứng, chuyển hướng chúng riêng như lệnh `java ... 1>stdout.txt 2>stderr.txt`, rồi kiểm tra file log độc lập.
+In a terminal environment, stdout and stderr may appear in the same window and look like a single stream. When verification is needed, redirect them separately with `java ... 1>stdout.txt 2>stderr.txt`, then inspect the log files independently.
 
-## 12. Vòng đời Handler và đóng tài nguyên
+## 12. Handler Lifecycle and Closing Resources
 
-`FileHandler` giữ tài nguyên file và lock trong thời gian hoạt động. Khi ứng dụng kết thúc một logger hoặc thay cấu hình, cần:
+`FileHandler` holds file resources and locks while active. When an application shuts down a logger or changes configuration, it should:
 
-1. Ngừng gửi record mới tới handler.
-2. Gỡ handler khỏi logger bằng `removeHandler()` nếu không dùng nữa.
-3. Gọi `flush()` khi cần đẩy dữ liệu buffer.
-4. Gọi `close()` để giải phóng tài nguyên handler.
+1. Stop sending new records to the handler.
+2. Detach the handler from the logger with `removeHandler()` if no longer used.
+3. Call `flush()` when needed to push buffered data.
+4. Call `close()` to release handler resources.
 
-Không đóng `System.out` hoặc `System.err` do JVM quản lý. Với handler tự tạo trên `System.out`, override `close()` để flush nhưng giữ stream chuẩn mở. Với `FileHandler`, gọi `close()` để đóng file và giải phóng lock.
+Do not close `System.out` or `System.err` managed by the JVM. For a custom handler on `System.out`, override `close()` to flush while keeping the standard stream open. For `FileHandler`, call `close()` to close the file and release its lock.
 
-Không tạo và đóng FileHandler cho từng record. Chi phí mở file, lock và formatter có thể lớn; đồng thời rotation và thứ tự ghi trở nên khó kiểm soát.
+Do not create and close a `FileHandler` for each individual record. The cost of opening files, acquiring locks, and initializing formatters can be large, and rotation and write ordering become hard to control.
 
-## 13. Lưu ý vận hành và bảo mật
+## 13. Operational and Security Notes
 
-- Chỉ ghi thông tin cần thiết để chẩn đoán; không ghi password, token, secret hoặc dữ liệu cá nhân nhạy cảm.
-- Dùng log level phù hợp; tránh bật `FINEST` liên tục trong production nếu lượng log lớn.
-- Đặt giới hạn file, số generation và chính sách lưu trữ; giám sát dung lượng đĩa.
-- Đảm bảo user chạy JVM có quyền ghi thư mục log.
-- Chọn đường dẫn ổn định, không dựa vào working directory tình cờ của IDE.
-- Dùng formatter nhất quán; thêm timestamp, thread name, correlation ID nếu hệ thống cần truy vết.
-- Nếu log được thu thập bởi container, thường để process ghi stdout/stderr và để nền tảng xử lý rotation/retention.
-- Nếu dùng file, xác định ai rotate, ai archive và cách xử lý file lock.
-- Không để hai framework cùng cấu hình handler cho cùng logger nếu không có chủ đích.
-- Kiểm tra cả logger level và handler level khi một record không xuất hiện.
+- Log only information needed for diagnostics; never log passwords, tokens, secrets, or sensitive personal data.
+- Use appropriate log levels; avoid keeping `FINEST` enabled continuously in production if log volume is high.
+- Set file size limits, generation counts, and retention policies; monitor disk space.
+- Ensure the user running the JVM has write permission to the log directory.
+- Choose stable paths rather than relying on an accidental IDE working directory.
+- Use a consistent formatter; include timestamps, thread names, and correlation IDs if the system requires tracing.
+- If logs are collected by a container platform, typically let the process write to stdout/stderr and let the platform handle rotation/retention.
+- If using files, decide who rotates, who archives, and how file locks are handled.
+- Do not let two frameworks configure handlers for the same logger unintentionally.
+- Check both logger level and handler level when a record fails to appear.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Solution |
 | --- | --- | --- |
-| Mong `ConsoleHandler` ghi stdout | ConsoleHandler của JUL ghi `System.err` | Dùng `StreamHandler(System.out, formatter)` |
-| Log xuất hiện hai lần | Parent logger cũng nhận record | Kiểm tra `setUseParentHandlers(false)` và root handlers |
-| Không thấy log `FINE` | Logger level chặn trước handler | Kiểm tra cả logger level và handler level |
-| File log không tạo được | Thư mục chưa tồn tại hoặc thiếu quyền ghi | Tạo thư mục và xử lý `IOException`/`SecurityException` |
-| File tăng không giới hạn | Không cấu hình rotation | Dùng `FileHandler` limit/count hoặc hệ thống rotate bên ngoài |
-| Mất log cuối khi process dừng | Buffer chưa flush hoặc handler chưa close | Flush/close trong lifecycle shutdown được kiểm soát |
-| Đóng `System.out` khi đóng handler | Handler đóng stream chuẩn dùng chung | Override close chỉ flush cho stdout handler |
-| Log file bị giữ lock | FileHandler chưa được close | Gỡ handler và close khi ngừng sử dụng |
-| Gọi `System.setOut()` để đổi đích một logger | Thay đổi stream toàn cục | Định tuyến bằng handler riêng |
-| Cấu hình properties không có tác dụng | JUL đã khởi tạo trước khi property được đặt | Đặt `java.util.logging.config.file` lúc khởi chạy JVM |
-| Cùng record vừa console vừa file ngoài ý muốn | Gắn nhiều handler hoặc propagation | Kiểm tra handler trực tiếp và parent hierarchy |
+| Expecting `ConsoleHandler` to write stdout | JUL's ConsoleHandler writes to `System.err` | Use `StreamHandler(System.out, formatter)` |
+| Logs appear twice | Parent logger also receives records | Check `setUseParentHandlers(false)` and root handlers |
+| `FINE` logs do not appear | Logger level blocks before the handler | Check both logger level and handler level |
+| Log file cannot be created | Directory missing or lacks write permission | Create directory and handle `IOException`/`SecurityException` |
+| File grows without limit | Rotation not configured | Use `FileHandler` limit/count or external log rotation |
+| Last logs lost on process exit | Buffer not flushed or handler not closed | Flush/close during controlled shutdown lifecycle |
+| Closing `System.out` when closing handler | Handler closes shared standard stream | Override close to only flush for stdout handler |
+| Log file remains locked | FileHandler not closed | Detach handler and close when no longer used |
+| Calling `System.setOut()` to redirect one logger | Changes global stream | Route using dedicated handlers |
+| Properties configuration has no effect | JUL initialized before property was set | Set `java.util.logging.config.file` at JVM startup |
+| Same record sent to both console and file unintentionally | Multiple handlers attached or propagation | Check direct handlers and parent hierarchy |
 
-## 15. Quy tắc thực hành
+## 15. Best Practices
 
-1. Dùng `ConsoleHandler` khi muốn JUL ghi vào stderr.
-2. Dùng `StreamHandler` với `System.out` khi muốn stdout; flush theo chính sách latency/throughput.
-3. Dùng `FileHandler` khi cần file output và rotation do ứng dụng quản lý.
-4. Chọn một đích hoặc nhiều handler có chủ đích; tránh duplicate propagation.
-5. Đặt logger level và handler level theo cùng một chính sách rõ ràng.
-6. Cấu hình logging trước khi logger được sử dụng lần đầu.
-7. Tạo handler một lần, tái sử dụng và đóng đúng lifecycle.
-8. Không đóng stream chuẩn do JVM quản lý.
-9. Với container, cân nhắc stdout/stderr để nền tảng thu thập; với file, quản lý quota và retention.
-10. Không ghi secret hoặc dữ liệu nhạy cảm vào bất kỳ đích log nào.
-11. Dùng `System.Logger` khi cần facade; cấu hình backend/provider để quyết định đích.
-12. Kiểm chứng riêng stdout, stderr và file khi test cấu hình logging.
+1. Use `ConsoleHandler` when you want JUL to write to stderr.
+2. Use `StreamHandler` with `System.out` when you want stdout; flush according to your latency/throughput policy.
+3. Use `FileHandler` when application-managed file output and rotation are needed.
+4. Choose one destination or multiple handlers intentionally; avoid duplicate propagation.
+5. Set logger levels and handler levels according to a single clear policy.
+6. Configure logging before the logger is used for the first time.
+7. Create handlers once, reuse them, and close them properly in the lifecycle.
+8. Do not close standard streams managed by the JVM.
+9. In containers, consider stdout/stderr for platform collection; with files, manage quotas and retention.
+10. Never log secrets or sensitive data to any log destination.
+11. Use `System.Logger` when a facade is needed; configure the backend/provider to determine the destination.
+12. Verify stdout, stderr, and files separately when testing logging configurations.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-- `ConsoleHandler` của JUL ghi vào đâu? `System.err`.
-- Muốn JUL ghi stdout thì dùng gì? `StreamHandler` gắn với `System.out`.
-- `FileHandler` hỗ trợ gì ngoài ghi file? Giới hạn dung lượng và rotation qua pattern/limit/count.
-- `%g` trong pattern là gì? Số generation của file rotation.
-- Vì sao cần `setUseParentHandlers(false)`? Để tránh record truyền lên parent/root và bị ghi duplicate khi logger có handler riêng.
-- Record có thể bị chặn ở những đâu? Logger level, filter và handler level/filter.
-- Có nên đóng `System.out` trong `Handler.close()` không? Không; chỉ flush stream chuẩn.
-- `System.setOut()` có thay đổi riêng một logger không? Không, nó thay stream chuẩn toàn cục.
-- `System.Logger` có API gắn FileHandler không? Không; provider/backend quyết định đích log.
-- Khi nào nên dùng stdout/stderr trong container? Khi runtime hoặc agent thu thập process streams.
-- Khi nào cần FileHandler? Khi ứng dụng phải tự quản lý file log và rotation.
+- Where does JUL's `ConsoleHandler` write? `System.err`.
+- What is used to make JUL write to stdout? `StreamHandler` attached to `System.out`.
+- What does `FileHandler` support besides writing files? Size limits and rotation via pattern/limit/count.
+- What is `%g` in the pattern? The generation number of the rotated file.
+- Why is `setUseParentHandlers(false)` needed? To prevent records from propagating to parent/root loggers and being logged twice when a logger has its own handlers.
+- Where can a record be blocked? Logger level, filter, and handler level/filter.
+- Should `System.out` be closed in `Handler.close()`? No; only flush the standard stream.
+- Does `System.setOut()` change only a single logger? No, it replaces the global standard stream.
+- Does `System.Logger` have an API to attach a FileHandler? No; the provider/backend decides the log destination.
+- When should stdout/stderr be used in containers? When the runtime or agent collects process streams.
+- When is `FileHandler` needed? When the application must manage log files and rotation itself.
 
-Điểm cốt lõi: **Trong JUL, `ConsoleHandler` ghi stderr, `StreamHandler` có thể ghi stdout và `FileHandler` ghi tệp.** Chọn handler theo môi trường chạy, kiểm soát level/propagation và đóng handler đúng vòng đời.
+Key takeaway: **In JUL, `ConsoleHandler` writes to stderr, `StreamHandler` can write to stdout, and `FileHandler` writes to files.** Choose handlers based on the runtime environment, control levels/propagation, and close handlers properly in the lifecycle.

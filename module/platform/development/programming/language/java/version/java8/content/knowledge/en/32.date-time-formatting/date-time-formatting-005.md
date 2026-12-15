@@ -1,39 +1,39 @@
-# Zone, offset và ký hiệu trong mẫu DateTimeFormatter của Java
+# Zones, Offsets, and Symbols in Java `DateTimeFormatter` Patterns
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi định dạng ngày giờ bằng `java.time.format.DateTimeFormatter`, rất dễ nhầm ba thứ:
+When formatting dates and times with `java.time.format.DateTimeFormatter`, it is easy to confuse three things:
 
-- **UTC offset:** chênh lệch so với UTC, chẳng hạn `+07:00`, `-04:00` hoặc `Z`.
-- **Zone ID:** định danh múi giờ theo vùng, chẳng hạn `Asia/Ho_Chi_Minh` hoặc `Europe/Paris`, có quy tắc thay đổi offset theo thời gian.
-- **Tên múi giờ hiển thị:** tên ngắn/dài phụ thuộc ngôn ngữ và quy tắc mùa hè, chẳng hạn `CET`, `CEST` hoặc `Central European Time` trong một môi trường dùng tiếng Anh.
+- **UTC offset:** the difference from UTC, such as `+07:00`, `-04:00`, or `Z`.
+- **Zone ID:** a regional time-zone identifier, such as `Asia/Ho_Chi_Minh` or `Europe/Paris`, which has rules that change the offset over time.
+- **Display time-zone name:** a short or long name depending on language and summer-time rules, such as `CET`, `CEST`, or `Central European Time` in an English-language environment.
 
-DateTimeFormatter có các ký hiệu chuyên biệt:
+`DateTimeFormatter` has dedicated symbols:
 
-- **`X`, `x`, `Z` và `O`**: in hoặc đọc **offset**.
-- **`V`**: in hoặc đọc **zone ID** (trên thực tế phải viết **`VV`**).
-- **`z`**: in/đọc **tên múi giờ** có phân biệt standard/daylight khi đủ thông tin.
-- **`v`**: in/đọc **tên múi giờ tổng quát**, không chia theo daylight saving.
-- **`[` và `]`**: phần **tùy chọn** của pattern, khác với ký tự ngoặc vuông thật cần được escape.
+- **`X`, `x`, `Z`, and `O`**: print or parse an **offset**.
+- **`V`**: prints or parses a **zone ID** (in practice you must write **`VV`**).
+- **`z`**: prints/parses a **time-zone name** distinguishing standard/daylight when enough information is present.
+- **`v`**: prints/parses a **generic time-zone name**, without distinguishing daylight saving.
+- **`[` and `]`**: **optional** pattern sections, distinct from literal square brackets that must be escaped.
 
-Các API này đã có từ Java 8 và vẫn còn được hỗ trợ trong **Java hiện đại**. Bài sử dụng `java.time` và các ví dụ chạy được với **JDK 17+**, không dựa vào các cách định dạng ngày giờ legacy. Khi sử dụng trong dự án Java 8, các phương thức được minh họa của `DateTimeFormatter`, `ZonedDateTime`, `OffsetDateTime` và `ZoneId` vẫn áp dụng; riêng ví dụ không dùng tính năng ngôn ngữ mới hơn Java 8.
+These APIs have been available since Java 8 and remain supported in **modern Java**. This article uses `java.time` and the examples run on **JDK 17+**, without relying on legacy date-time formatting approaches. When used in Java 8 projects, the illustrated methods of `DateTimeFormatter`, `ZonedDateTime`, `OffsetDateTime`, and `ZoneId` still apply; the examples themselves do not use language features newer than Java 8.
 
-**Kết quả cần đạt:** tự đọc đúng các pattern như `XXX`, `xxxxx`, `ZZZZ`, `VV`, `zzzz`, chọn kiểu dữ liệu nguồn phù hợp, và biết vì sao một chuỗi có đủ offset và zone ID vẫn có thể cần **kiểm tra ngữ nghĩa bổ sung**.
+**Target outcome:** accurately read patterns such as `XXX`, `xxxxx`, `ZZZZ`, `VV`, `zzzz`, choose the right source data type, and understand why a string containing both an offset and a zone ID may still require **additional semantic validation**.
 
-## 2. Phân biệt LocalDateTime, OffsetDateTime, ZonedDateTime và Instant
+## 2. Distinguishing `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, and `Instant`
 
-Trước khi học ký hiệu pattern, phải hiểu đối tượng đang được định dạng **có những thông tin nào**.
+Before learning pattern symbols, you must understand **what information** the object being formatted actually holds.
 
-| Kiểu dữ liệu | Ngày giờ địa phương | Offset | Zone ID vùng | Mốc thời gian tuyệt đối |
+| Data type | Local date-time | Offset | Regional Zone ID | Absolute point in time |
 | --- | --- | --- | --- | --- |
-| `LocalDateTime` | Có | Không | Không | Chưa xác định |
-| `OffsetDateTime` | Có | Có | **Không lưu region ID** | Xác định được |
-| `ZonedDateTime` | Có | Có | Có, khi tạo từ vùng | Xác định được |
-| `Instant` | Không mang local clock/zone | Không tự lưu offset | Không | Có |
-| `ZoneOffset` | Không có ngày giờ | Chính nó là offset | Không có vùng địa lý | Không phải timestamp |
-| `ZoneId` | Không có ngày giờ | Quy tắc xác định offset theo thời điểm | Có thể là region ID hoặc dạng offset | Không phải timestamp |
+| `LocalDateTime` | Yes | No | No | Undetermined |
+| `OffsetDateTime` | Yes | Yes | **Does not store region ID** | Determined |
+| `ZonedDateTime` | Yes | Yes | Yes, when created from a region | Determined |
+| `Instant` | Does not carry local clock/zone | Does not store offset | No | Yes |
+| `ZoneOffset` | No date-time | It is itself an offset | No geographic region | Not a timestamp |
+| `ZoneId` | No date-time | Rules determining offset at a point in time | Can be a region ID or offset form | Not a timestamp |
 
-Ví dụ cùng một sự kiện:
+Example of the same event:
 
 ```text
 Instant:         2024-06-10T13:00:00Z
@@ -43,105 +43,105 @@ OffsetDateTime:  2024-06-10T20:00:00+07:00
 ZonedDateTime:   2024-06-10T20:00:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Ba biểu diễn này có thể xác định **cùng một Instant**, nhưng chỉ biểu diễn cuối có tên vùng `Asia/Ho_Chi_Minh`.
+These three representations can identify **the same `Instant`**, but only the last one carries the region name `Asia/Ho_Chi_Minh`.
 
-**Quy tắc dễ nhớ:**
+**Easy rules to remember:**
 
-- Muốn in `+07:00`: dùng pattern offset như `XXX`.
-- Muốn in `Asia/Ho_Chi_Minh`: dùng `VV` trên nguồn có ZoneId.
-- Muốn in tên thân thiện theo locale: dùng `z` hoặc `v`, đồng thời hiểu rằng tên đó có thể thay đổi.
-- Chỉ có `Instant`? Cần cung cấp zone hoặc offset vào formatter qua `withZone(...)` để in các trường ngày/giờ địa phương.
+- Want to print `+07:00`: use an offset pattern such as `XXX`.
+- Want to print `Asia/Ho_Chi_Minh`: use `VV` on a source that has a `ZoneId`.
+- Want to print a human-friendly localized name: use `z` or `v`, while understanding that the name can change.
+- Only have an `Instant`? Supply a zone or offset to the formatter via `withZone(...)` to print local date/time fields.
 
-## 3. DateTimeFormatter.ofPattern hoạt động thế nào?
+## 3. How does `DateTimeFormatter.ofPattern` work?
 
-Một formatter có thể được tạo bằng:
+A formatter can be created with:
 
 ```java
-// Đoạn minh họa; import java.time.format.DateTimeFormatter.
+// Illustrative snippet; import java.time.format.DateTimeFormatter.
 DateTimeFormatter formatter =
     DateTimeFormatter.ofPattern(
         "uuuu-MM-dd'T'HH:mm:ssXXX"
     );
 ```
 
-Mỗi chữ cái pattern có ý nghĩa riêng:
+Each pattern letter has its own meaning:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `u` / `uuuu` | Năm proleptic (đặc biệt phù hợp khi parse ISO strict) |
-| `y` / `yyyy` | Năm trong kỷ nguyên (*year-of-era*) |
-| `Y` | Năm theo tuần (*week-based year*), không phải năm lịch thông thường |
-| `M` / `MM` | Tháng |
-| `d` / `dd` | Ngày trong tháng |
-| `H` / `HH` | Giờ trong ngày, 0–23 |
-| `m` / `mm` | Phút, không phải tháng |
-| `s` / `ss` | Giây |
-| `S` / `SSS` | Phần giây theo số chữ số đã yêu cầu |
-| `X`, `x`, `Z`, `O` | UTC offset theo các quy tắc riêng |
-| `V` / `VV` | Zone ID; chỉ đúng **hai** chữ `V` hợp lệ |
-| `z` | Tên múi giờ theo standard/daylight khi đủ thông tin |
-| `v` | Tên múi giờ tổng quát |
+| `u` / `uuuu` | Proleptic year (especially suitable for strict ISO parsing) |
+| `y` / `yyyy` | Year-of-era |
+| `Y` | Week-based year, not the ordinary calendar year |
+| `M` / `MM` | Month |
+| `d` / `dd` | Day of month |
+| `H` / `HH` | Hour of day, 0–23 |
+| `m` / `mm` | Minute, not month |
+| `s` / `ss` | Second |
+| `S` / `SSS` | Fraction of second to the requested number of digits |
+| `X`, `x`, `Z`, `O` | UTC offset under their respective rules |
+| `V` / `VV` | Zone ID; only **two** `V` letters are valid |
+| `z` | Time-zone name by standard/daylight when enough information is present |
+| `v` | Generic time-zone name |
 
-Ký tự `'` dùng để quote văn bản literal. Trong:
+The `'` character quotes literal text. In:
 
 ```java
-// Chữ T được quote vì T không phải một pattern letter hợp lệ.
+// The letter T is quoted because T is not a valid pattern letter.
 "uuuu-MM-dd'T'HH:mm:ssXXX"
 ```
 
-`'T'` có nghĩa in đúng chữ `T` ở giữa ngày và giờ.
+`'T'` means print the literal character `T` between date and time.
 
-Trong khi đó, các dấu `[` và `]` **không được quote** mang nghĩa **bắt đầu/kết thúc đoạn tùy chọn**; chúng không tự in dấu ngoặc vuông ra chuỗi. Muốn in `[Europe/Paris]`, cần quote dấu ngoặc thật, ví dụ:
+Meanwhile, unquoted `[` and `]` mean **start/end of an optional section**; they do not print square brackets into the output string. To print `[Europe/Paris]`, you must quote the literal brackets, for example:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 "uuuu-MM-dd'T'HH:mm:ssXXX'['VV']'"
 ```
 
-Pattern này in ngày/giờ, offset, sau đó **ngoặc vuông literal**, zone ID, rồi ngoặc đóng literal. Dấu `'` bao quanh `[` và `]` là thiết yếu.
+This pattern prints date/time, offset, then a **literal opening bracket**, the zone ID, and a literal closing bracket. The `'` quotes around `[` and `]` are essential.
 
-### 3.1. Pattern có phân biệt chữ hoa và thường
+### 3.1. Patterns are case-sensitive
 
-Các cặp sau **không hoán đổi**:
+The following pairs are **not interchangeable**:
 
-- `X` và `x`: khác cách in offset zero.
-- `M` và `m`: tháng và phút.
-- `y`, `u` và `Y`: ba ý nghĩa năm khác nhau.
-- `z` và `v`: tên zone có xét daylight saving và tên zone tổng quát.
-- `H` và `h`: 24-hour clock và 12-hour clock.
+- `X` and `x`: differ in how zero offset is printed.
+- `M` and `m`: month and minute.
+- `y`, `u`, and `Y`: three different year semantics.
+- `z` and `v`: daylight-aware zone name and generic zone name.
+- `H` and `h`: 24-hour clock and 12-hour clock.
 
-Đừng đổi hoa/thường chỉ để “nhìn đẹp hơn”. Một ký tự khác có thể cho ra dữ liệu sai về mặt ngữ nghĩa nhưng không gây lỗi cú pháp.
+Do not change letter case just to "look nicer." A different letter can produce semantically wrong data without throwing a syntax error.
 
-### 3.2. Số lần lặp ký hiệu rất quan trọng
+### 3.2. Symbol repetition count matters
 
-`X`, `XX`, `XXX`, `XXXX` và `XXXXX` có output khác nhau. Nhưng `VV` là **cách viết duy nhất hợp lệ** cho zone ID trong pattern; `V` và `VVV` làm `ofPattern` ném `IllegalArgumentException`.
+`X`, `XX`, `XXX`, `XXXX`, and `XXXXX` produce different outputs. However, `VV` is the **only valid spelling** for zone ID in a pattern; `V` and `VVV` cause `ofPattern` to throw `IllegalArgumentException`.
 
-Với `z`, một đến ba ký tự dùng tên ngắn; `zzzz` dùng tên đầy đủ. `v` chỉ cho phép **một hoặc bốn** ký tự. `O` cũng chỉ cho phép **một hoặc bốn** ký tự.
+For `z`, one to three letters use the short name; `zzzz` uses the full name. `v` only allows **one or four** letters. `O` likewise only allows **one or four** letters.
 
-## 4. X và x: UTC offset kiểu ISO
+## 4. `X` and `x`: ISO-style UTC offsets
 
-Hai ký hiệu thường gặp nhất khi tạo chuỗi giao tiếp giữa các hệ thống là `X` và `x`.
+The two most common symbols for machine-to-machine communication strings are `X` and `x`.
 
-| Pattern | Offset `+05:30` | Offset zero | Dạng chính |
+| Pattern | Offset `+05:30` | Zero offset | Primary form |
 | --- | --- | --- | --- |
-| `X` | `+0530` | `Z` | Giờ; thêm phút nếu phút khác zero |
-| `XX` | `+0530` | `Z` | Giờ và phút, **không dấu hai chấm** |
-| `XXX` | `+05:30` | `Z` | Giờ và phút, **có dấu hai chấm** |
-| `XXXX` | `+0530` nếu giây zero | `Z` | Có thể thêm giây, không dấu hai chấm |
-| `XXXXX` | `+05:30` nếu giây zero | `Z` | Có thể thêm giây, có dấu hai chấm |
-| `x` | `+0530` | `+00` | Giống `X` nhưng không dùng chữ `Z` cho zero |
-| `xx` | `+0530` | `+0000` | Không dấu hai chấm |
-| `xxx` | `+05:30` | `+00:00` | Có dấu hai chấm |
-| `xxxx` | `+0530` nếu giây zero | `+0000` | Có thể thêm giây |
-| `xxxxx` | `+05:30` nếu giây zero | `+00:00` | Có thể thêm giây và dấu hai chấm |
+| `X` | `+0530` | `Z` | Hour; adds minutes if non-zero |
+| `XX` | `+0530` | `Z` | Hour and minute, **no colon** |
+| `XXX` | `+05:30` | `Z` | Hour and minute, **with colon** |
+| `XXXX` | `+0530` if seconds zero | `Z` | May append seconds, no colon |
+| `XXXXX` | `+05:30` if seconds zero | `Z` | May append seconds, with colon |
+| `x` | `+0530` | `+00` | Like `X`, but does not use `Z` for zero |
+| `xx` | `+0530` | `+0000` | No colon |
+| `xxx` | `+05:30` | `+00:00` | With colon |
+| `xxxx` | `+0530` if seconds zero | `+0000` | May append seconds |
+| `xxxxx` | `+05:30` if seconds zero | `+00:00` | May append seconds and colon |
 
-**Lưu ý cho độ rộng 1:** Nếu offset chỉ là số giờ tròn, `X` có thể in `+07`. Nếu phần phút khác zero như +05:30, nó in cả phút `+0530`. Vì thế không nên giả định `X` luôn tạo chuỗi đúng ba ký tự.
+**Note for width 1:** If the offset is a whole number of hours, `X` prints `+07`. If minutes are non-zero such as `+05:30`, it prints minutes too as `+0530`. Therefore, do not assume `X` always produces a three-character string.
 
-**Giới hạn:** `X`/`x` chỉ cho phép 1–5 ký tự. `XXXXXX` và `xxxxxx` là pattern không hợp lệ, thường gây `IllegalArgumentException` ngay khi xây formatter.
+**Limit:** `X`/`x` only allow 1–5 letters. `XXXXXX` and `xxxxxx` are invalid patterns and immediately cause `IllegalArgumentException` when building the formatter.
 
-### 4.1. Khi offset có giây
+### 4.1. When an offset has seconds
 
-Phần lớn múi giờ dân dụng ngày nay dùng offset theo phút, nhưng `ZoneOffset` có thể biểu diễn một offset gồm phần giây. Ví dụ `+05:30:45`:
+Most civil time zones today use minute-aligned offsets, but `ZoneOffset` can represent offsets with seconds. For example, `+05:30:45`:
 
 ```text
 X       -> +0530
@@ -151,20 +151,20 @@ XXXX    -> +053045
 XXXXX   -> +05:30:45
 ```
 
-Độ rộng 4–5 hỗ trợ **phần giây nếu khác zero**. Các độ rộng ngắn hơn có thể **không biểu diễn toàn bộ độ chính xác của offset**. Vì thế không mặc định mọi pattern có thể round-trip lossless đối với offset chứa giây.
+Widths 4–5 support **seconds if non-zero**. Shorter widths can **fail to represent the full precision of the offset**. Therefore, do not assume every pattern round-trips losslessly for offsets containing seconds.
 
-### 4.2. Khi nào dùng XXX hay xxx?
+### 4.2. When to use `XXX` vs. `xxx`?
 
-- `XXX` thuận tiện cho ISO-like text có offset, đặc biệt khi muốn zero là `Z`.
-- `xxx` phù hợp khi schema yêu cầu offset zero phải được in thành `+00:00`, không thành `Z`.
-- `XX` hoặc `xx` dùng khi format của bên nhận yêu cầu offset không có dấu hai chấm.
-- Với API trao đổi timestamp nói chung, ưu tiên formatter ISO dựng sẵn nếu không cần format riêng.
+- `XXX` is convenient for ISO-like text with an offset, especially when zero should be `Z`.
+- `xxx` fits when a schema requires zero offset to be printed as `+00:00`, not `Z`.
+- `XX` or `xx` is used when the receiver's format requires an offset without a colon.
+- For general timestamp APIs, prefer built-in ISO formatters unless a custom format is required.
 
-Dù `Z` và `+00:00` cùng chỉ offset zero, chúng **khác nhau về chuỗi**. Nếu hệ thống so sánh string hoặc xác thực schema chữ, phải chọn định dạng nhất quán.
+Even though `Z` and `+00:00` both denote zero offset, they **differ as strings**. If a system compares strings or validates a textual schema, pick a consistent format.
 
-## 5. Ví dụ 1 — quan sát X, x, Z, O với offset khác zero và UTC
+## 5. Example 1 — observing `X`, `x`, `Z`, `O` with non-zero offset and UTC
 
-Tạo file **OffsetLettersDemo.java**:
+Create **`OffsetLettersDemo.java`**:
 
 ```java
 import java.time.OffsetDateTime;
@@ -223,14 +223,14 @@ public class OffsetLettersDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac OffsetLettersDemo.java
 java OffsetLettersDemo
 ```
 
-Đầu ra đã kiểm thử với `Locale.US`:
+Verified output with `Locale.US`:
 
 ```text
 nonzero
@@ -265,136 +265,136 @@ O=GMT
 OOOO=GMT
 ```
 
-**Các điểm quan trọng:**
+**Key points:**
 
-1. `X` và `x` giống nhau trong ví dụ +05:30, nhưng khác nhau tại offset zero.
-2. `XXX` in `+05:30` và `Z` khi UTC; `xxx` in `+05:30` và `+00:00`.
-3. `Z` độ rộng 1–3 in offset có phút và **không có dấu hai chấm**.
-4. `ZZZZ` và `OOOO` là các **dạng offset địa phương hóa**, trong môi trường `Locale.US` ở ví dụ hiển thị `GMT+05:30`.
-5. `O` dùng dạng ngắn như `GMT+5:30`, khác `OOOO` có số giờ hai chữ số.
-6. `Locale` ảnh hưởng những chuỗi được địa phương hóa. Không hardcode kết quả `GMT...` của locale US như thể mọi locale/JDK buộc phải giống hệt.
+1. `X` and `x` match in the `+05:30` example, but differ at zero offset.
+2. `XXX` prints `+05:30` and `Z` for UTC; `xxx` prints `+05:30` and `+00:00`.
+3. `Z` widths 1–3 print the offset with minutes and **without a colon**.
+4. `ZZZZ` and `OOOO` are **localized offset forms**, displaying `GMT+05:30` in the `Locale.US` environment in this example.
+5. `O` uses the short form like `GMT+5:30`, unlike `OOOO` which pads hours to two digits.
+6. `Locale` affects localized strings. Do not hardcode the `GMT...` result from US locale as if every locale/JDK must match identically.
 
-Các output có zero đặc biệt hữu ích để kiểm tra hợp đồng của API ngoài. Nếu phía nhận cần `+00:00`, đừng dùng `XXX` chỉ vì hai cách viết cùng biểu thị UTC.
+Zero-offset outputs are especially useful for verifying external API contracts. If the receiver expects `+00:00`, do not use `XXX` just because both notations represent UTC.
 
-## 6. Z: offset dạng lịch sử/RFC và localized
+## 6. `Z`: historical/RFC and localized offsets
 
-`Z` là một ký hiệu offset riêng, **không phải đồng nghĩa với chữ `Z` literal** trong mọi trường hợp.
+`Z` is a dedicated offset symbol, **not synonymous with the literal letter `Z`** in every case.
 
-| Pattern | Khi offset `+05:30` | Khi offset zero | Ghi chú |
+| Pattern | At `+05:30` offset | At zero offset | Notes |
 | --- | --- | --- | --- |
-| `Z` | `+0530` | `+0000` | Độ rộng 1–3 có cùng kiểu chung |
-| `ZZ` | `+0530` | `+0000` | Không có dấu hai chấm |
-| `ZZZ` | `+0530` | `+0000` | Không có dấu hai chấm |
-| `ZZZZ` | `GMT+05:30` trong Locale.US | `GMT` trong Locale.US | Dạng localized offset đầy đủ |
-| `ZZZZZ` | `+05:30` | `Z` | Dạng có dấu hai chấm, giây tùy chọn |
+| `Z` | `+0530` | `+0000` | Widths 1–3 share the same general style |
+| `ZZ` | `+0530` | `+0000` | No colon |
+| `ZZZ` | `+0530` | `+0000` | No colon |
+| `ZZZZ` | `GMT+05:30` in `Locale.US` | `GMT` in `Locale.US` | Full localized offset form |
+| `ZZZZZ` | `+05:30` | `Z` | Colon-separated form, optional seconds |
 
-`Z` cho phép 1–5 ký tự. Sáu ký tự trở lên sẽ gây `IllegalArgumentException`.
+`Z` allows 1–5 letters. Six or more throws `IllegalArgumentException`.
 
-Mặc dù ký tự `Z` thường được dùng trong văn bản ISO để biểu thị UTC, **pattern `Z` có một chữ** tại offset zero lại cho `+0000`. Nếu bạn muốn ký tự `Z` khi offset zero, hãy cân nhắc `X`/`XXX`, `ZZZZZ` hoặc formatter ISO dựng sẵn tương ứng.
+Although the `Z` character is commonly used in ISO text to denote UTC, a **single-letter `Z` pattern** at zero offset yields `+0000`. If you want the `Z` character for zero offset, consider `X`/`XXX`, `ZZZZZ`, or the appropriate built-in ISO formatter.
 
-### 6.1. Z không chứa ZoneId vùng
+### 6.1. `Z` does not carry a region `ZoneId`
 
-Chuỗi `+0530` chỉ xác định chênh lệch +05:30; không thể suy ra tên vùng hay lịch sử DST. Nếu cần nhận dạng `Asia/Kolkata` hoặc bất kỳ region khác, phải dùng `ZoneId` phù hợp; không thể tạo thông tin vùng bằng cách đổi `Z` thành `VV` trên một `OffsetDateTime` thiếu region ID.
+The string `+0530` only specifies a `+05:30` offset; it cannot infer a region name or DST history. If you need to identify `Asia/Kolkata` or any other region, you must use an appropriate `ZoneId`; you cannot conjure region information by changing `Z` to `VV` on an `OffsetDateTime` that lacks a region ID.
 
-## 7. O: offset được địa phương hóa
+## 7. `O`: localized offset
 
-`O` là **localized zone-offset**:
+`O` is **localized zone-offset**:
 
-- `O`: dạng ngắn; ví dụ `GMT+5:30` ở Locale.US.
-- `OOOO`: dạng đầy đủ; ví dụ `GMT+05:30` ở Locale.US.
-- `OO`, `OOO` và năm ký tự trở lên **không hợp lệ**.
+- `O`: short form; e.g., `GMT+5:30` in `Locale.US`.
+- `OOOO`: full form; e.g., `GMT+05:30` in `Locale.US`.
+- `OO`, `OOO`, and five or more letters are **invalid**.
 
-Khi offset bằng zero, dạng localized có thể chỉ còn chuỗi như `GMT` tùy locale.
+When the offset is zero, the localized form may reduce to a string such as `GMT` depending on locale.
 
-**Chức năng chính của O là phục vụ hiển thị dễ đọc theo locale**, không phải cách phù hợp nhất cho một schema timestamp machine-to-machine. Nếu API yêu cầu định dạng ổn định, thường nên dùng `ISO_OFFSET_DATE_TIME`, `XXX` hoặc một format được công bố rõ.
+**The primary role of `O` is human-readable localized display**, not a machine-to-machine timestamp schema. If an API requires a stable format, usually prefer `ISO_OFFSET_DATE_TIME`, `XXX`, or a clearly published format.
 
-### 7.1. Không cắt tiền tố GMT để lấy offset
+### 7.1. Do not strip the `GMT` prefix manually to parse an offset
 
-Đừng lấy string `"GMT+5:30"` rồi chỉ xử lý bằng `substring` hoặc phép tìm ký tự thủ công. `O` mang nghĩa localized; tiền tố và cách viết có thể phụ thuộc locale. Khi dữ liệu cần được xử lý máy móc, lưu `ZoneOffset`/`ZoneId` hoặc parse bằng formatter đúng pattern/locale, không viết parser chuỗi giả định một ngôn ngữ.
+Do not take `"GMT+5:30"` and process it with `substring` or manual character searches. `O` is localized; its prefix and spelling can depend on locale. When data must be processed by machines, store `ZoneOffset`/`ZoneId` or parse using a formatter with the right pattern/locale, rather than writing a string parser assuming a single language.
 
-## 8. VV: zone ID, không phải offset
+## 8. `VV`: zone ID, not offset
 
-Để in tên vùng IANA/region ID:
+To print an IANA/region zone ID:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 DateTimeFormatter idFormatter =
     DateTimeFormatter.ofPattern("VV");
 ```
 
-Với `ZonedDateTime` chứa `ZoneId.of("Europe/Paris")`, kết quả của `VV` là `Europe/Paris`. Đây là **ID vùng**, không phải bản dịch tên thân thiện.
+With a `ZonedDateTime` holding `ZoneId.of("Europe/Paris")`, `VV` produces `Europe/Paris`. This is the **region ID**, not a friendly translated display name.
 
-**Quy tắc số ký tự:** Chỉ có `VV` hợp lệ cho pattern chữ `V`. `V`, `VVV` hoặc `VVVV` gây `IllegalArgumentException` ngay ở `DateTimeFormatter.ofPattern(...)`.
+**Letter count rule:** Only `VV` is valid for the `V` pattern letter. `V`, `VVV`, or `VVVV` throws `IllegalArgumentException` right inside `DateTimeFormatter.ofPattern(...)`.
 
-### 8.1. Vì sao không dùng VV thay XXX trên OffsetDateTime?
+### 8.1. Why can't `VV` replace `XXX` on `OffsetDateTime`?
 
-`OffsetDateTime` lưu ngày/giờ + offset, không lưu định danh region ID. Khi format một `OffsetDateTime` thông thường:
+`OffsetDateTime` stores date/time + offset; it does not store a region ID. When formatting an ordinary `OffsetDateTime`:
 
-- `XXX` thành công vì nguồn chứa offset.
-- `VV` có thể ném `DateTimeException` do thiếu zone ID để truy vấn.
-- `z` và `v` cũng có thể không format được vì không có region zone để lấy tên hiển thị.
+- `XXX` succeeds because the source contains an offset.
+- `VV` throws `DateTimeException` because no zone ID is available to query.
+- `z` and `v` also cannot format because there is no region zone from which to retrieve a display name.
 
-Nếu muốn lưu cả offset và vùng, `ZonedDateTime` (hoặc một record có `ZoneId` riêng) phù hợp hơn.
+If you need to store both offset and region, `ZonedDateTime` (or a record with a separate `ZoneId`) is more appropriate.
 
-### 8.2. VV có thể in offset-based ID khi nguồn mang ID đó
+### 8.2. `VV` can print an offset-based ID when the source carries one
 
-`ZoneId` trong Java bao gồm cả ID dạng vùng và dạng offset. Vì thế `VV` **không cam kết mọi output đều là tên thành phố**; nếu nguồn dùng `ZoneOffset` như zone, nó có thể in ID offset như `+07:00` hoặc `Z`. Không lấy một chuỗi nhìn giống `+07:00` rồi suy ngược rằng đã có vùng địa lý.
+`ZoneId` in Java encompasses both region-based and offset-based IDs. Thus `VV` **does not guarantee every output is a city name**; if the source uses a `ZoneOffset` as its zone, it can print an offset ID like `+07:00` or `Z`. Do not see a string looking like `+07:00` and infer backward that a geographic region was present.
 
-## 9. z và v: tên múi giờ theo locale
+## 9. `z` and `v`: localized time-zone names
 
-### 9.1. z: tên có xét DST khi đủ thông tin
+### 9.1. `z`: DST-aware name when enough information exists
 
-`z` chọn tên múi giờ theo ngày/giờ cụ thể; nếu zone vào standard time thì có thể dùng tên standard, còn vào daylight saving time thì dùng tên daylight.
+`z` picks the time-zone name for the specific date/time; if the zone is in standard time it can use the standard name, and in daylight saving time it uses the daylight name.
 
-Với `Europe/Paris` và `Locale.US` trong môi trường được kiểm thử:
+For `Europe/Paris` and `Locale.US` in the tested environment:
 
 ```text
-Mùa đông 2024:
+Winter 2024:
 z      -> CET
 zzzz   -> Central European Standard Time
 
-Mùa hè 2024:
+Summer 2024:
 z      -> CEST
 zzzz   -> Central European Summer Time
 ```
 
-Số ký tự:
+Letter counts:
 
-- `z`, `zz`, `zzz`: tên ngắn.
-- `zzzz`: tên đầy đủ.
-- `zzzzz` hoặc nhiều hơn: không hợp lệ.
+- `z`, `zz`, `zzz`: short name.
+- `zzzz`: full name.
+- `zzzzz` or more: invalid.
 
-Nếu dữ liệu temporal không đủ để xác định có đang áp dụng DST không, Java có thể dùng tên vùng tổng quát thay thế. Tên hiển thị thực tế phụ thuộc **Locale**, dữ liệu locale của JDK, và quy tắc timezone.
+If the temporal lacks enough information to determine whether DST applies, Java can fall back to the generic zone name. Actual display names depend on **`Locale`**, JDK locale data, and time-zone rules.
 
-### 9.2. v: generic zone name, không thay đổi tên theo DST
+### 9.2. `v`: generic zone name, does not change with DST
 
-`v` dùng **generic time-zone name**, bỏ qua phân biệt standard/daylight trong tên hiển thị.
+`v` uses the **generic time-zone name**, ignoring the standard/daylight distinction in the displayed name.
 
-Với `Europe/Paris`, `Locale.US` trong môi trường thử nghiệm:
+For `Europe/Paris`, `Locale.US` in the test environment:
 
 ```text
 v     -> CET
 vvvv  -> Central European Time
 ```
 
-Hai kết quả trên **giống nhau trong mùa đông và mùa hè** đối với vùng đã chọn. Điều đó không có nghĩa offset thực tế ở hai mùa giống nhau; nếu in kèm `XXX`, mùa đông `+01:00` còn mùa hè `+02:00`.
+The two outputs above are **the same in winter and summer** for the chosen zone. That does not mean the actual offset is the same in both seasons; if printed alongside `XXX`, winter is `+01:00` while summer is `+02:00`.
 
-Chỉ `v` và `vvvv` hợp lệ. `vv`, `vvv` và năm ký tự trở lên gây `IllegalArgumentException`.
+Only `v` and `vvvv` are valid. `vv`, `vvv`, and five or more letters throw `IllegalArgumentException`.
 
-### 9.3. Tại sao không lưu tên z/v làm định danh vùng?
+### 9.3. Why not store `z`/`v` names as zone identifiers?
 
-Các tên như `CET`, `CEST`, `Pacific Time`, `PT` hoặc một bản dịch trong ngôn ngữ khác:
+Names such as `CET`, `CEST`, `Pacific Time`, `PT`, or translations in other languages:
 
-- Có thể thay đổi theo ngôn ngữ/locale.
-- Có thể thay đổi theo phiên bản dữ liệu địa phương hóa trong JDK.
-- Có thể mơ hồ hoặc không xác định duy nhất region mong muốn.
-- Không phải cách lưu rõ ràng các quy tắc timezone của một vùng.
+- Can vary by language/locale.
+- Can vary by JDK localization data version.
+- Can be ambiguous or fail to uniquely identify the intended region.
+- Are not a clean way to store a region's time-zone rules.
 
-**Khuyến nghị:** Dùng `VV`/`ZoneId.getId()` khi cần lưu định danh vùng; dùng `z`/`v` cho **hiển thị cho con người**. Khi parse dữ liệu bên ngoài, ưu tiên region ID rõ ràng hoặc offset theo format công bố, không phụ thuộc abbreviation tự do.
+**Recommendation:** Use `VV`/`ZoneId.getId()` when storing a zone identifier; use `z`/`v` for **human display**. When parsing external data, prefer an explicit region ID or offset in a published format, rather than relying on free-form abbreviations.
 
-## 10. Ví dụ 2 — zone ID, tên mùa đông/mùa hè, offset thực tế
+## 10. Example 2 — zone ID, winter/summer names, and actual offsets
 
-Tạo file **ZoneNamesDemo.java**:
+Create **`ZoneNamesDemo.java`**:
 
 ```java
 import java.time.Instant;
@@ -444,7 +444,7 @@ javac ZoneNamesDemo.java
 java ZoneNamesDemo
 ```
 
-Đầu ra đã xác nhận trong môi trường JDK thử nghiệm, `Locale.US`:
+Verified output in the test JDK environment, `Locale.US`:
 
 ```text
 VV Winter=Europe/Paris Summer=Europe/Paris
@@ -457,36 +457,36 @@ O Winter=GMT+1 Summer=GMT+2
 OOOO Winter=GMT+01:00 Summer=GMT+02:00
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-1. `VV` luôn là `Europe/Paris` vì region ID được lưu trong `ZonedDateTime`.
-2. `z` và `zzzz` phản ánh nhãn standard/daylight ở hai mùa trong locale và bộ dữ liệu thử nghiệm.
-3. `v` và `vvvv` dùng nhãn tổng quát, không đổi tên theo DST.
-4. `XXX` in offset **thực tế** tại từng `Instant`: `+01:00` và `+02:00`.
-5. `O`/`OOOO` hiển thị offset có tiền tố `GMT` theo Locale.US.
+1. `VV` is always `Europe/Paris` because the region ID is stored in `ZonedDateTime`.
+2. `z` and `zzzz` reflect standard/daylight labels in the two seasons for the tested locale and data set.
+3. `v` and `vvvv` use generic labels that do not change name for DST.
+4. `XXX` prints the **actual** offset at each `Instant`: `+01:00` and `+02:00`.
+5. `O`/`OOOO` display `GMT`-prefixed offsets per `Locale.US`.
 
-**Độ ổn định:** Tên/abbreviation của `z`, `v` không nên hardcode trong test chạy xuyên mọi phiên bản CLDR/JDK và locale. Nếu cần test có tính bất biến mạnh, test `ZoneId`, `ZoneOffset`, `Instant` và các quan hệ của chúng; các output tên hiển thị có thể được kiểm thử riêng theo bộ dữ liệu locale/runtime bạn hỗ trợ.
+**Stability:** Names/abbreviations from `z` and `v` should not be hardcoded in tests expected to pass across every CLDR/JDK version and locale. For tests with strong invariants, assert `ZoneId`, `ZoneOffset`, `Instant`, and their relationships; display-name outputs can be tested separately against your supported locale/runtime data set.
 
-## 11. Các pattern cần dữ liệu nào?
+## 11. Which data does each pattern require?
 
-Một formatter chỉ có thể in những trường mà đối tượng temporal cung cấp, trừ khi bạn bổ sung ngữ cảnh qua formatter.
+A formatter can only print fields provided by the temporal object, unless you supply context via the formatter.
 
-| Pattern | `LocalDateTime` | `OffsetDateTime` | `ZonedDateTime` | `Instant` trực tiếp |
+| Pattern | `LocalDateTime` | `OffsetDateTime` | `ZonedDateTime` | `Instant` directly |
 | --- | --- | --- | --- | --- |
-| `uuuu-MM-dd HH:mm` | Có | Có | Có | Không có field local để format trực tiếp |
-| `XXX` | Không có offset | Có | Có | Không có offset để format trực tiếp |
-| `VV` | Không có ZoneId | Không có region ID | Có khi nguồn chứa zone | Không có ZoneId |
-| `z` / `v` | Không có zone | Không có region zone | Có khi nguồn chứa zone | Không có zone |
-| `uuuu-MM-dd HH:mm XXX VV` | Không có đủ trường | Không có region zone | Có | Không nếu chưa cấp zone |
+| `uuuu-MM-dd HH:mm` | Yes | Yes | Yes | No local fields to format directly |
+| `XXX` | No offset | Yes | Yes | No offset to format directly |
+| `VV` | No `ZoneId` | No region ID | Yes when source carries zone | No `ZoneId` |
+| `z` / `v` | No zone | No region zone | Yes when source carries zone | No zone |
+| `uuuu-MM-dd HH:mm XXX VV` | Missing fields | No region zone | Yes | No unless zone supplied |
 
-**Ví dụ lỗi thực tế:** `DateTimeFormatter.ofPattern("XXX").format(LocalDateTime.now())` có thể ném `UnsupportedTemporalTypeException` vì `LocalDateTime` không giữ `OFFSET_SECONDS`. Tương tự, format `"VV"` trên `LocalDateTime` hoặc `OffsetDateTime` có thể ném `DateTimeException` vì không có ZoneId.
+**Real-world error example:** `DateTimeFormatter.ofPattern("XXX").format(LocalDateTime.now())` throws `UnsupportedTemporalTypeException` because `LocalDateTime` does not hold `OFFSET_SECONDS`. Similarly, formatting `"VV"` on `LocalDateTime` or `OffsetDateTime` throws `DateTimeException` because no `ZoneId` exists.
 
-### 11.1. Muốn format Instant theo ngày giờ của vùng? Dùng withZone
+### 11.1. Want to format an `Instant` as regional date-time? Use `withZone`
 
-`Instant` chỉ cung cấp một mốc trên timeline, không có các trường năm-tháng-ngày-giờ theo địa phương. Với formatter muốn in ngày/giờ và offset/zone:
+`Instant` only provides a point on the timeline, without local year-month-day-hour fields. For a formatter that prints date/time and offset/zone:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Instant time = Instant.parse("2024-06-10T13:00:00Z");
 
 DateTimeFormatter formatter = DateTimeFormatter
@@ -497,15 +497,15 @@ String output = formatter.format(time);
 // 2024-06-10 20:00 +07:00 Asia/Ho_Chi_Minh
 ```
 
-`withZone(...)` thiết lập **override zone của formatter**, để Java có đủ dữ liệu hiển thị ngày giờ theo vùng. Nó **không thay đổi Instant gốc**.
+`withZone(...)` sets the **override zone on the formatter**, giving Java enough data to display date-time in that region. It **does not mutate the original `Instant`**.
 
-### 11.2. withZone không biến LocalDateTime thành một timestamp rõ ràng
+### 11.2. `withZone` does not turn a `LocalDateTime` into an unambiguous timestamp
 
-Nếu dữ liệu xuất phát từ `LocalDateTime` chưa có zone, việc dùng formatter có `withZone(...)` để **in một zone ID** không tự chứng minh local time đó tồn tại hay có offset duy nhất trong zone. Khi một local time phải xác định một Instant thực sự, cần **resolve** theo `ZoneRules` và chính sách gap/overlap.
+If the data comes from a zoneless `LocalDateTime`, using a formatter with `withZone(...)` to **print a zone ID** does not prove that the local time exists or has a unique offset in that zone. When a local time must identify a real `Instant`, you must **resolve** it against `ZoneRules` and a gap/overlap policy.
 
-## 12. Ví dụ 3 — thiếu field, lỗi format và withZone
+## 12. Example 3 — missing fields, formatting errors, and `withZone`
 
-Tạo file **SupportedFieldsDemo.java**:
+Create **`SupportedFieldsDemo.java`**:
 
 ```java
 import java.time.DateTimeException;
@@ -578,35 +578,35 @@ localOffset=UnsupportedTemporalTypeException
 localZone=DateTimeException
 ```
 
-Đọc đúng kết quả: `rawInstant` không có field năm/tháng/giờ địa phương mà pattern yêu cầu. Sau `withZone`, formatter chuyển cách trình bày theo vùng và in được cả ngày giờ, offset và region. `LocalDateTime` không có offset và zone ID nên các pattern `XXX` và `VV` không thể lấy trường tương ứng.
+Read the output accurately: `rawInstant` lacks the local year/month/hour fields required by the pattern. After `withZone`, the formatter converts presentation to the zone and prints date-time, offset, and region. `LocalDateTime` has neither offset nor zone ID, so patterns `XXX` and `VV` cannot obtain the corresponding fields.
 
-### 12.1. OffsetDateTime vẫn khác ZonedDateTime
+### 12.1. `OffsetDateTime` still differs from `ZonedDateTime`
 
-Với một `OffsetDateTime` có offset `+07:00`:
+For an `OffsetDateTime` with offset `+07:00`:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 OffsetDateTime odt =
     OffsetDateTime.parse("2024-06-10T20:15+07:00");
 
-// Có thể in offset:
+// Can print offset:
 String offsetText =
     DateTimeFormatter.ofPattern("XXX").format(odt);
 
-// Không thể giả định odt có region ID cho:
+// Cannot assume odt has a region ID for:
 DateTimeFormatter.ofPattern("VV").format(odt);
-// DateTimeException: không có ZoneId được cung cấp.
+// DateTimeException: no ZoneId provided.
 ```
 
-Người dùng đôi khi thấy offset `+07:00` và nghĩ đó là vùng `Asia/Ho_Chi_Minh`. Không có phép ánh xạ một-một như vậy; nhiều vùng có thể dùng cùng offset tại một thời điểm.
+Developers sometimes see `+07:00` and assume the zone is `Asia/Ho_Chi_Minh`. There is no such one-to-one mapping; many regions can share the same offset at a given time.
 
-## 13. Offset có phần giây và số chữ X/x
+## 13. Offsets with seconds and the number of `X`/`x` letters
 
-`ZoneOffset` có thể biểu diễn giờ, phút và giây (trong phạm vi API). Khi offset chứa phần giây, pattern độ rộng 1–3 thường không in giây, còn độ rộng 4–5 có thể giữ phần đó.
+`ZoneOffset` can represent hours, minutes, and seconds (within the API range). When an offset includes seconds, widths 1–3 omit seconds, whereas widths 4–5 preserve them.
 
-### Ví dụ 4 — OffsetSecondsDemo.java
+### Example 4 — `OffsetSecondsDemo.java`
 
-Tạo file **OffsetSecondsDemo.java**:
+Create **`OffsetSecondsDemo.java`**:
 
 ```java
 import java.time.OffsetDateTime;
@@ -663,41 +663,41 @@ Z=+0530
 ZZZZZ=+05:30:45
 ```
 
-**Bài học về round-trip:** Nếu bạn format offset `+05:30:45` bằng `XXX`, output chỉ là `+05:30`; parse chuỗi đó không thể suy ngược rằng offset gốc từng có `45` giây. Nếu yêu cầu giữ chính xác offset có giây, dùng formatter hỗ trợ giây hoặc dạng built-in thích hợp, và kiểm thử theo schema.
+**Round-trip lesson:** If you format an offset `+05:30:45` using `XXX`, the output is only `+05:30`; parsing that string back cannot infer that the original offset had `45` seconds. If preserving sub-minute offsets accurately is required, use a formatter supporting seconds or an appropriate built-in form, and test against the schema.
 
-## 14. Phần optional: khác với dấu ngoặc vuông literal
+## 14. Optional sections vs. literal square brackets
 
-`DateTimeFormatter` dùng `[` và `]` để đánh dấu **đoạn có thể có hoặc không có** khi format/parse. Việc “tùy chọn” có thể giúp một formatter chấp nhận:
+`DateTimeFormatter` uses `[` and `]` to mark **a section that may be present or absent** when formatting/parsing. Optionality allows a single formatter to accept:
 
-- Chuỗi chỉ có local date-time.
-- Chuỗi local date-time kèm offset.
-- Chuỗi local date-time kèm offset và ZoneId.
-- Trong một số format, chuỗi có local date-time và ZoneId nhưng không có offset.
+- A string with only local date-time.
+- A local date-time string with offset.
+- A local date-time string with offset and `ZoneId`.
+- In some formats, a string with local date-time and `ZoneId` without an offset.
 
-Pattern minh họa:
+Illustrative pattern:
 
 ```java
-// Đây là một String pattern hợp lệ:
+// This is a valid String pattern:
 "uuuu-MM-dd'T'HH:mm:ss[XXX]['['VV']']"
 ```
 
-Giải thích cấu trúc:
+Structure breakdown:
 
-- `uuuu-MM-dd'T'HH:mm:ss`: phần bắt buộc ngày giờ.
-- `[XXX]`: phần offset tùy chọn.
-- `['['VV']']`: phần zone tùy chọn, gồm dấu `[`/`]` literal được quote và vùng `VV`.
+- `uuuu-MM-dd'T'HH:mm:ss`: mandatory date-time part.
+- `[XXX]`: optional offset part.
+- `['['VV']']`: optional zone part, consisting of quoted literal `[`/`]` brackets and region `VV`.
 
-**Đặc biệt:** `parseBest(...)` rất hữu ích khi format đầu vào có phần tùy chọn. Chỉ gọi `OffsetDateTime.parse(...)` trên mọi đầu vào là sai nếu một số chuỗi **không có offset**; `LocalDateTime` hoặc `ZonedDateTime` có thể phù hợp tùy thông tin được cung cấp.
+**Specifically:** `parseBest(...)` is very helpful when the input format has optional parts. Calling only `OffsetDateTime.parse(...)` on all inputs is wrong if some strings **have no offset**; `LocalDateTime` or `ZonedDateTime` may be suitable depending on the supplied fields.
 
-### 14.1. parseBest thử truy vấn theo thứ tự
+### 14.1. `parseBest` tries queries in order
 
-`parseBest(text, ZonedDateTime::from, OffsetDateTime::from, LocalDateTime::from)` thử các truy vấn theo thứ tự bạn đưa vào và trả kiểu đầu tiên tạo được từ dữ liệu parse.
+`parseBest(text, ZonedDateTime::from, OffsetDateTime::from, LocalDateTime::from)` tries the queries in the order you supply them and returns the first type that can be constructed from the parsed data.
 
-Không giả định kiểu trả về chỉ phụ thuộc vào việc có **region ID** hay không. `ZoneOffset` cũng là một `ZoneId` trong hệ kiểu Java; vì thế một chuỗi có **offset nhưng không có region ID** vẫn có thể được dựng thành `ZonedDateTime` với zone dạng offset. Quyết định chấp nhận hay từ chối thông tin thiếu region là **quy tắc API**, không phải điều `parseBest` tự thực thi.
+Do not assume the returned type depends solely on whether a **region ID** is present. `ZoneOffset` is also a `ZoneId` in Java's type hierarchy; therefore, a string with **an offset but no region ID** can still construct a `ZonedDateTime` with an offset-based zone. Deciding whether to accept or reject input missing a region is an **API rule**, not something `parseBest` enforces automatically.
 
-### Ví dụ 5 — OptionalZoneParseDemo.java
+### Example 5 — `OptionalZoneParseDemo.java`
 
-Tạo file **OptionalZoneParseDemo.java**:
+Create **`OptionalZoneParseDemo.java`**:
 
 ```java
 import java.time.DateTimeException;
@@ -779,36 +779,36 @@ formatLocal=2024-06-10T09:00:00
 formatOffset=2024-06-10T09:00:00-04:00
 ```
 
-**Những điều cần nắm:**
+**Key points to grasp:**
 
-1. Chuỗi không có offset/zone chỉ cho `LocalDateTime`.
-2. Chuỗi có offset nhưng thiếu region có thể trở thành `ZonedDateTime` với zone dựa trên offset.
-3. Chuỗi có region rõ ràng trở thành `ZonedDateTime` với region đó.
-4. Trong trường hợp chỉ có region và local date-time, resolver của Java chọn offset theo zone rules để dựng `ZonedDateTime`. Điều đó **có thể cần xem xét lại** trong DST gap/overlap.
-5. Khi format `LocalDateTime`, cả hai đoạn tùy chọn bị bỏ qua vì không có thông tin tương ứng. Khi format `OffsetDateTime`, đoạn offset xuất hiện còn đoạn region ID bị bỏ qua.
+1. A string without offset/zone only yields `LocalDateTime`.
+2. A string with an offset but missing a region can become a `ZonedDateTime` with an offset-based zone.
+3. A string with an explicit region becomes a `ZonedDateTime` with that region.
+4. When only a region and local date-time are present, Java's resolver chooses the offset from zone rules to build `ZonedDateTime`. That **may require extra care** during a DST gap/overlap.
+5. When formatting `LocalDateTime`, both optional sections are omitted because the corresponding information is absent. When formatting `OffsetDateTime`, the offset section appears while the region ID section is omitted.
 
-**Lưu ý thiết kế:** Một formatter có thể chấp nhận nhiều biến thể, nhưng API production không nhất thiết nên cho phép tất cả. Nếu trường `offset` là bắt buộc, hãy **từ chối** biến thể chỉ có local date-time thay vì dùng optional parse và suy diễn từ timezone server.
+**Design note:** One formatter can accept multiple variants, but a production API should not necessarily allow all of them. If `offset` is mandatory, **reject** the local-only variant instead of using optional parsing and falling back to the server time zone.
 
-## 15. Pattern không hợp lệ bị phát hiện khi tạo formatter
+## 15. Invalid patterns are caught when creating the formatter
 
-`DateTimeFormatter.ofPattern(pattern)` có thể ném `IllegalArgumentException` ngay nếu số lượng chữ cái pattern không đúng. Đây thường là **lỗi cấu hình/coding** chứ không phải lỗi dữ liệu người dùng.
+`DateTimeFormatter.ofPattern(pattern)` throws `IllegalArgumentException` immediately if the pattern letter count is wrong. This is usually a **configuration/coding bug**, not a user data error.
 
-### 15.1. Số lượng hợp lệ cần ghi nhớ
+### 15.1. Valid letter counts to remember
 
-| Ký hiệu | Số ký tự hợp lệ | Ví dụ sai |
+| Symbol | Valid counts | Invalid examples |
 | --- | --- | --- |
-| `V` | **Chỉ 2** | `V`, `VVV` |
-| `v` | **1 hoặc 4** | `vv`, `vvv` |
+| `V` | **Exactly 2** | `V`, `VVV` |
+| `v` | **1 or 4** | `vv`, `vvv` |
 | `z` | **1, 2, 3, 4** | `zzzzz` |
-| `O` | **1 hoặc 4** | `OO`, `OOO` |
-| `X` / `x` | **1 đến 5** | `XXXXXX` |
-| `Z` | **1 đến 5** | `ZZZZZZ` |
+| `O` | **1 or 4** | `OO`, `OOO` |
+| `X` / `x` | **1 to 5** | `XXXXXX` |
+| `Z` | **1 to 5** | `ZZZZZZ` |
 
-Đừng biến một biến `pattern` không tin cậy thành cấu hình tự do mà không kiểm tra. Ứng dụng nên dùng các formatter được khai báo sẵn, kiểm thử và thống nhất schema.
+Do not turn an untrusted `pattern` variable into free-form configuration without validation. Applications should use pre-declared, tested, schema-aligned formatters.
 
-### Ví dụ 6 — PatternLimitsDemo.java
+### Example 6 — `PatternLimitsDemo.java`
 
-Tạo file **PatternLimitsDemo.java**:
+Create **`PatternLimitsDemo.java`**:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -870,30 +870,30 @@ ZZZZZ=VALID
 ZZZZZZ=INVALID
 ```
 
-Tại đây, một `INVALID` nghĩa là **formatter không xây được từ pattern**, khác hoàn toàn việc một formatter hợp lệ nhưng **không format được temporal thiếu field**. Hai lỗi có vị trí và nguyên nhân khác nhau:
+Here, `INVALID` means **the formatter cannot be constructed from the pattern**, completely different from a valid formatter **failing to format a temporal missing fields**. The two errors occur at different places and have different causes:
 
-- `IllegalArgumentException` ngay khi `ofPattern`: pattern không hợp lệ.
-- `DateTimeException` hoặc `UnsupportedTemporalTypeException` khi `format`: thiếu thông tin temporal mà pattern yêu cầu.
+- `IllegalArgumentException` inside `ofPattern`: invalid pattern.
+- `DateTimeException` or `UnsupportedTemporalTypeException` inside `format`: missing temporal fields required by the pattern.
 
-## 16. ISO formatter dựng sẵn và pattern tự viết
+## 16. Built-in ISO formatters vs. custom patterns
 
-Java cung cấp các formatter ISO có tên rõ ràng:
+Java provides clearly named ISO formatters:
 
-| Formatter | Mục đích | Ví dụ output |
+| Formatter | Purpose | Output example |
 | --- | --- | --- |
-| `ISO_LOCAL_DATE_TIME` | Local date-time **không offset** | `2024-07-15T14:30:00` |
-| `ISO_OFFSET_DATE_TIME` | Local date-time **có offset** | `2024-07-15T14:30:00+02:00` |
-| `ISO_ZONED_DATE_TIME` | Có offset, thêm region zone khi có | `2024-07-15T14:30:00+02:00[Europe/Paris]` |
-| `ISO_INSTANT` | Instant theo UTC | `2024-07-15T12:30:00Z` |
-| `ISO_DATE_TIME` | Các thành phần offset và zone **có thể tùy chọn** | Có thể nhận nhiều dạng local/offset/zoned |
+| `ISO_LOCAL_DATE_TIME` | Local date-time **without offset** | `2024-07-15T14:30:00` |
+| `ISO_OFFSET_DATE_TIME` | Local date-time **with offset** | `2024-07-15T14:30:00+02:00` |
+| `ISO_ZONED_DATE_TIME` | Has offset, appends region zone if present | `2024-07-15T14:30:00+02:00[Europe/Paris]` |
+| `ISO_INSTANT` | UTC Instant | `2024-07-15T12:30:00Z` |
+| `ISO_DATE_TIME` | Offset and zone components **optional** | Accepts local/offset/zoned forms |
 
-Với trao đổi dữ liệu giữa các service, chọn một formatter built-in hợp với **contract thực sự** thường dễ duy trì hơn tự viết pattern. Ví dụ, khi API quy định truyền UTC Instant, dùng `DateTimeFormatter.ISO_INSTANT`/`Instant.toString()`; nếu cần truyền offset, dùng `ISO_OFFSET_DATE_TIME`; nếu cần region ID, dùng `ISO_ZONED_DATE_TIME` hoặc một schema có zone ID riêng.
+For data exchange between services, picking a built-in formatter matching the **actual contract** is usually easier to maintain than writing custom patterns. For example, when an API specifies UTC `Instant`, use `DateTimeFormatter.ISO_INSTANT`/`Instant.toString()`; if passing an offset, use `ISO_OFFSET_DATE_TIME`; if needing a region ID, use `ISO_ZONED_DATE_TIME` or a schema with a separate zone ID field.
 
-**Lưu ý:** Phần `[Europe/Paris]` ở biểu diễn ISO zoned là một **mở rộng ISO-like của Java**, không phải thành phần bắt buộc của mọi chuẩn ISO-8601 bên ngoài. Đừng giả định mọi client hoặc database đều hiểu bracketed zone ID.
+**Note:** The `[Europe/Paris]` part in the ISO zoned representation is **Java's ISO-like extension**, not a mandatory part of every external ISO-8601 standard. Do not assume every client or database understands bracketed zone IDs.
 
-### Ví dụ 7 — IsoFormatterDemo.java
+### Example 7 — `IsoFormatterDemo.java`
 
-Tạo file **IsoFormatterDemo.java**:
+Create **`IsoFormatterDemo.java`**:
 
 ```java
 import java.time.ZoneId;
@@ -957,39 +957,39 @@ custom=2024-07-15 14:30 +02:00 [Europe/Paris]
 parsedSameInstant=true
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `ISO_ZONED_DATE_TIME` giữ region ID ở cách biểu diễn.
-2. `ISO_OFFSET_DATE_TIME` có timestamp và offset nhưng **không bảo toàn region ID**.
-3. `ISO_INSTANT` đưa thời điểm về UTC, không hiển thị zone địa phương.
-4. Pattern custom in dấu `[`/`]` literal nhờ `'['` và `']'`.
-5. Chuỗi ISO zoned trong ví dụ parse lại cho đúng Instant ban đầu.
+1. `ISO_ZONED_DATE_TIME` retains the region ID in its representation.
+2. `ISO_OFFSET_DATE_TIME` has timestamp and offset, **without preserving region ID**.
+3. `ISO_INSTANT` normalizes the point in time to UTC without displaying the local zone.
+4. The custom pattern prints literal `[`/`]` brackets thanks to `'['` and `']'`.
+5. The ISO zoned string in the example parses back to the exact original `Instant`.
 
-Tính đúng đắn của một phép round-trip không chỉ là `parse` chạy thành công: phải xác định bạn cần giữ **cùng Instant**, **cùng local time**, **cùng offset** hay **cùng region ID**. Chuyển sang ISO instant có thể giữ Instant hoàn hảo nhưng cố ý **không giữ biểu diễn vùng**.
+Correctness of a round-trip is not just `parse` succeeding without exception: you must decide whether you need to preserve **the same `Instant`**, **the same local time**, **the same offset**, or **the same region ID**. Converting to `ISO_INSTANT` preserves the `Instant` perfectly while intentionally **not preserving the regional representation**.
 
-## 17. Parsing offset: format đúng và resolver đúng
+## 17. Parsing offsets: right format and right resolver
 
-Một formatter dùng `XXX` có thể đọc chuỗi offset có dấu hai chấm như `+05:30`, và dùng `Z` khi offset zero. Ví dụ pattern:
+A formatter using `XXX` can parse colon-separated offset strings like `+05:30`, and `Z` for zero offset. Example pattern:
 
 ```java
-// Mã minh họa:
+// Illustrative code:
 DateTimeFormatter formatter = DateTimeFormatter
     .ofPattern("uuuu-MM-dd HH:mm XXX", Locale.US)
     .withResolverStyle(ResolverStyle.STRICT);
 ```
 
-Cần lưu ý hai cơ chế của `DateTimeFormatter`:
+Keep in mind the two mechanisms of `DateTimeFormatter`:
 
-1. **Lexical parsing:** đọc ký tự theo pattern, ví dụ dấu cách, dấu `-` và vị trí offset.
-2. **Resolving:** kết hợp các field năm-tháng-ngày-giờ thành giá trị temporal hợp lệ.
+1. **Lexical parsing:** reads characters per pattern, such as spaces, `-`, and offset placement.
+2. **Resolving:** combines year-month-day-time fields into a valid temporal value.
 
-`DateTimeFormatter.ofPattern(...)` mặc định dùng `ResolverStyle.SMART`. Với input quan trọng yêu cầu **không tự sửa ngày không tồn tại**, nên đặt `ResolverStyle.STRICT` rõ ràng hoặc dùng ISO formatter có hợp đồng phù hợp.
+`DateTimeFormatter.ofPattern(...)` defaults to `ResolverStyle.SMART`. For critical inputs requiring **no silent adjustment of nonexistent dates**, set `ResolverStyle.STRICT` explicitly or use a built-in ISO formatter with the right contract.
 
-Khi dùng strict resolver và parse ISO-like year, `uuuu` (proleptic year) thường đơn giản hơn `yyyy` (year-of-era) nếu pattern không bao gồm era. Không thay `uuuu` bằng `YYYY`: chữ `Y` là năm theo tuần, có thể tạo khác biệt ở cuối năm.
+When using a strict resolver and parsing ISO-like years, `uuuu` (proleptic year) is generally simpler than `yyyy` (year-of-era) if the pattern does not include an era. Do not replace `uuuu` with `YYYY`: `Y` is week-based year, which can diverge around year-end.
 
-### Ví dụ 8 — OffsetParseDemo.java
+### Example 8 — `OffsetParseDemo.java`
 
-Tạo file **OffsetParseDemo.java**:
+Create **`OffsetParseDemo.java`**:
 
 ```java
 import java.time.OffsetDateTime;
@@ -1046,53 +1046,53 @@ utc=2024-06-10T20:15Z
 missingOffset=REJECTED
 ```
 
-**Ý nghĩa:** Khi offset là một phần **bắt buộc** của contract, thiếu offset phải bị từ chối. Đừng tự thêm `Z` hoặc lấy timezone hệ thống để hoàn thiện input, trừ khi hợp đồng API đã nói rõ. `OffsetDateTime` biểu diễn được một Instant vì nó có offset; `LocalDateTime` không đủ dữ liệu để biết cùng Instant.
+**Meaning:** When the offset is a **mandatory** part of the contract, a missing offset must be rejected. Do not append `Z` or pull the system time zone to complete the input unless the API contract explicitly states so. `OffsetDateTime` represents an `Instant` because it has an offset; `LocalDateTime` lacks enough information to determine that `Instant`.
 
-### 17.1. Không parse tên z/v như một định danh vùng duy nhất
+### 17.1. Do not parse `z`/`v` names as unique zone identifiers
 
-Ví dụ chuỗi `"CST"` có thể được hiểu khác nhau trong các hệ thống/địa phương. Ngay cả nếu formatter parse được một tên ngắn, không nên dựa vào tên đó để thay cho một region ID do ứng dụng chủ động chọn. Với dữ liệu cần tính đúng timestamp, nên yêu cầu `ZoneId`/offset có contract rõ, và kiểm tra quy tắc vùng ở ngày liên quan.
+For instance, `"CST"` can be interpreted differently across systems/regions. Even if a formatter can parse a short name, do not rely on that name in place of an application-chosen region ID. For data requiring exact timestamp computation, require a `ZoneId`/offset with a clear contract and check zone rules on the relevant date.
 
-### 17.2. Case sensitivity và region ID
+### 17.2. Case sensitivity and region IDs
 
-Các formatter built-in ISO có thể áp dụng cách xử lý case khác nhau tùy phần cấu trúc; ví dụ zone ID ở phần ngoặc của `ISO_ZONED_DATE_TIME` được xử lý theo cơ chế case-sensitive. Không tự lower-case một tên như `America/New_York` rồi cho rằng mọi parser và JDK đều đồng ý.
+Built-in ISO formatters can apply different case handling depending on the structural part; for example, the zone ID inside the brackets of `ISO_ZONED_DATE_TIME` is processed case-sensitively. Do not lowercase a name like `America/New_York` assuming every parser and JDK will accept it.
 
-Nếu UI có thể nhận tên vùng từ người dùng, tốt nhất cung cấp danh sách ID vùng hợp lệ hoặc đối chiếu với dữ liệu `ZoneId.getAvailableZoneIds()` theo chính sách hệ thống, thay vì tự chuyển đổi chuỗi không kiểm tra.
+If the UI accepts zone names from users, it is best to present a list of valid zone IDs or validate against `ZoneId.getAvailableZoneIds()` per system policy, rather than transforming strings unchecked.
 
-## 18. Khi cả offset và ZoneId cùng xuất hiện: kiểm tra tính nhất quán
+## 18. When both offset and `ZoneId` appear: checking consistency
 
-Một chuỗi có thể chứa **hai thông tin độc lập**:
+A string can carry **two independent pieces of information**:
 
 ```text
 2024-06-10T09:00-04:00[America/New_York]
                   |          |
-             offset        region ID
+               offset     region ID
 ```
 
-Trong ví dụ này, offset `-04:00` phù hợp với New York vào ngày đó. Nhưng người dùng có thể gửi:
+In this example, `-04:00` matches New York on that date. However, a user might send:
 
 ```text
 2024-06-10T09:00+02:00[America/New_York]
 ```
 
-Offset `+02:00` không phù hợp với 09:00 ở New York vào ngày 10/06/2024. `ZonedDateTime.parse(...)` trong những tình huống như vậy **có thể xác định Instant từ offset và điều chỉnh lại local clock theo zone**, thay vì từ chối ba trường ban đầu.
+Offset `+02:00` does not match 09:00 in New York on June 10, 2024. `ZonedDateTime.parse(...)` in such situations **can compute the `Instant` from the offset and adjust the local clock to match the zone**, rather than rejecting the original three fields.
 
-Khi hợp đồng nghiệp vụ là “local time, offset và zone ID phải **cùng đúng** tại một thời điểm”, việc parser không ném lỗi **chưa đủ** để xác thực. Dùng:
+When the business contract is "local time, offset, and zone ID must **all be valid together** at a moment in time," the parser not throwing an error is **insufficient** validation. Use:
 
 ```java
-// Đoạn minh họa:
+// Illustrative snippet:
 ZonedDateTime.ofStrict(
     LocalDateTime.of(2024, 6, 10, 9, 0),
     ZoneOffset.ofHours(2),
     ZoneId.of("America/New_York")
 );
-// DateTimeException: offset không hợp lệ cho local time/zone này.
+// DateTimeException: offset is invalid for this local time/zone.
 ```
 
-`ZonedDateTime.ofStrict` chỉ chấp nhận offset **có hiệu lực tại local time** theo ZoneRules. Đặc biệt, với DST gap không có offset hợp lệ; với DST overlap có thể có hơn một offset hợp lệ.
+`ZonedDateTime.ofStrict` only accepts an offset **that is valid at that local time** according to `ZoneRules`. Specifically, a DST gap has no valid offset; a DST overlap can have more than one valid offset.
 
-### Ví dụ 9 — StrictZonePairDemo.java
+### Example 9 — `StrictZonePairDemo.java`
 
-Tạo file **StrictZonePairDemo.java**:
+Create **`StrictZonePairDemo.java`**:
 
 ```java
 import java.time.DateTimeException;
@@ -1141,7 +1141,7 @@ javac StrictZonePairDemo.java
 java StrictZonePairDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 valid=2024-06-10T09:00-04:00[America/New_York]
@@ -1150,240 +1150,240 @@ strict=REJECTED
 overlapOffsets=[+02:00, +01:00]
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-1. Chuỗi `valid` mô tả cặp local time/offset/zone phù hợp ở New York.
-2. Chuỗi `mismatch` vẫn được `ZonedDateTime.parse` chuyển thành một ZonedDateTime nhưng **giờ địa phương thành 03:00**, không còn 09:00 như input. Đây là hậu quả dễ bị bỏ qua nếu coi “parse được” = “ba trường đầu vào nhất quán”.
-3. `ofStrict` từ chối offset `+02:00` với 09:00 New York vì offset này không có hiệu lực tại local time đó.
-4. Paris vào 02:30 ngày 27/10/2024 có hai offset hợp lệ do đồng hồ lùi, cho thấy việc chọn một giờ địa phương và một region ID đôi khi **chưa đủ để biết một Instant duy nhất**.
+1. `valid` describes a matching local time/offset/zone combination in New York.
+2. `mismatch` is still turned into a `ZonedDateTime` by `ZonedDateTime.parse`, **but the local hour becomes `03:00`**, no longer `09:00` as in the input. This consequence is easy to miss if treating "parsed without error" as "the three input fields are consistent."
+3. `ofStrict` rejects offset `+02:00` with 09:00 in New York because that offset is not valid at that local time.
+4. Paris at 02:30 on October 27, 2024 has two valid offsets due to the fallback clock change, showing that choosing one local time and one region ID is sometimes **not enough to determine a unique `Instant`**.
 
-**Chọn chính sách sản phẩm:** Nếu API nhận **một timestamp theo offset** làm nguồn sự thật, điều chỉnh local clock theo zone có thể có ngữ nghĩa chấp nhận được. Nếu API nhận **giờ người dùng chọn ở một địa phương**, phải xác thực local time/offset/zone đúng theo contract và không điều chỉnh âm thầm.
+**Choosing a product policy:** If an API takes **an offset timestamp** as the source of truth, adjusting the local clock to the zone may have acceptable semantics. If an API receives **a user-selected wall time in a region**, validate that local time/offset/zone satisfy the contract instead of silently adjusting.
 
-## 19. Các lỗi thường gặp và cách sửa
+## 19. Common mistakes and fixes
 
-### Lỗi 1 — dùng X và x như thể giống nhau mọi trường hợp
+### Mistake 1 — Treating `X` and `x` as identical in every case
 
-Khác biệt rõ ở offset zero: `X` in `Z`, `x` in `+00`/`+0000`/`+00:00`.
+The difference stands out at zero offset: `X` prints `Z`, `x` prints `+00`/`+0000`/`+00:00`.
 
-**Sửa:** Chọn `X`/`XXX` hoặc `x`/`xxx` theo schema đầu ra; kiểm thử riêng offset zero.
+**Fix:** Choose `X`/`XXX` or `x`/`xxx` per output schema; test zero offset explicitly.
 
-### Lỗi 2 — nghĩ `Z` luôn in chữ Z
+### Mistake 2 — Thinking `Z` always prints the letter `Z`
 
-Pattern `Z` một ký tự thường cho `+0000` tại UTC; `ZZZZZ` mới có cách in zero là `Z`.
+A single-letter `Z` pattern outputs `+0000` at UTC; `ZZZZZ` outputs `Z` for zero offset.
 
-**Sửa:** Đọc đúng số ký tự hoặc dùng ISO formatter.
+**Fix:** Read the letter count carefully or use an ISO formatter.
 
-### Lỗi 3 — nghĩ `XXX` là tên timezone
+### Mistake 3 — Thinking `XXX` is the time-zone name
 
-`XXX` chỉ in offset như `+07:00`, không có region ID.
+`XXX` only prints an offset like `+07:00`, with no region ID.
 
-**Sửa:** Dùng `VV` trên `ZonedDateTime` khi cần region.
+**Fix:** Use `VV` on `ZonedDateTime` when a region is needed.
 
-### Lỗi 4 — dùng `V` một ký tự
+### Mistake 4 — Using a single `V`
 
-Pattern zone ID yêu cầu **`VV` đúng hai chữ V**.
+The zone ID pattern requires **exactly two `V` letters: `VV`**.
 
-**Sửa:** `DateTimeFormatter.ofPattern("VV")`.
+**Fix:** `DateTimeFormatter.ofPattern("VV")`.
 
-### Lỗi 5 — dùng `vv` hoặc `OO`
+### Mistake 5 — Using `vv` or `OO`
 
-`v` và `O` chỉ chấp nhận số ký tự 1 hoặc 4.
+`v` and `O` only accept counts of 1 or 4.
 
-**Sửa:** `v`/`vvvv`; `O`/`OOOO`.
+**Fix:** `v`/`vvvv`; `O`/`OOOO`.
 
-### Lỗi 6 — dùng `zzzzz` và nghĩ nó là tên hẹp
+### Mistake 6 — Using `zzzzz` thinking it is the narrow name
 
-Đối với zone names, `z` chỉ cho phép 1–4 ký tự; 5+ không hợp lệ.
+For zone names, `z` only allows 1–4 letters; 5+ is invalid.
 
-**Sửa:** Chọn `z` hoặc `zzzz` khi cần short/full display name.
+**Fix:** Choose `z` or `zzzz` for short/full display names.
 
-### Lỗi 7 — dùng `X` quá sáu ký tự
+### Mistake 7 — Using six or more `X` letters
 
-`X`/`x` chỉ cho phép 1–5 ký tự; dài hơn ném `IllegalArgumentException` khi tạo formatter.
+`X`/`x` allow 1–5 letters; longer throws `IllegalArgumentException` when creating the formatter.
 
-**Sửa:** Chọn width phù hợp với dấu hai chấm và độ chính xác offset.
+**Fix:** Pick a width matching the desired colon and offset precision.
 
-### Lỗi 8 — áp dụng VV/z/v trên OffsetDateTime
+### Mistake 8 — Applying `VV`/`z`/`v` to `OffsetDateTime`
 
-`OffsetDateTime` có offset nhưng không giữ region ZoneId; formatter có thể ném `DateTimeException` vì thiếu zone.
+`OffsetDateTime` has an offset but does not store a region `ZoneId`; the formatter throws `DateTimeException` due to missing zone.
 
-**Sửa:** Dùng `ZonedDateTime` nếu cần region hoặc lưu ZoneId riêng.
+**Fix:** Use `ZonedDateTime` if a region is needed, or store `ZoneId` separately.
 
-### Lỗi 9 — format Instant trực tiếp bằng pattern ngày giờ
+### Mistake 9 — Formatting an `Instant` directly with a date-time pattern
 
-`Instant` không cung cấp local date/time fields cho pattern thông thường.
+`Instant` does not provide local date/time fields for ordinary patterns.
 
-**Sửa:** Dùng `formatter.withZone(zone).format(instant)` hoặc `instant.atZone(zone)` trước.
+**Fix:** Use `formatter.withZone(zone).format(instant)` or `instant.atZone(zone)` first.
 
-### Lỗi 10 — nhầm tên localized với ID ổn định
+### Mistake 10 — Confusing localized names with stable IDs
 
-`CET`, `Pacific Time` hay các bản dịch có thể phụ thuộc locale/JDK hoặc mơ hồ.
+`CET`, `Pacific Time`, or translations can depend on locale/JDK or be ambiguous.
 
-**Sửa:** Lưu/trao đổi `ZoneId.getId()`; dùng `z`/`v` cho giao diện.
+**Fix:** Store/exchange `ZoneId.getId()`; use `z`/`v` for UI display.
 
-### Lỗi 11 — nhầm ngoặc vuông literal với optional
+### Mistake 11 — Confusing literal square brackets with optional sections
 
-`[XXX]` là optional; không in ngoặc thật. Khi muốn `[Europe/Paris]`, phải quote dấu ngoặc `'['VV']'`.
+`[XXX]` is optional; it does not print literal brackets. To get `[Europe/Paris]`, quote the brackets as `'['VV']'`.
 
-**Sửa:** Test format lẫn parse đối với pattern có optional/literal.
+**Fix:** Test both formatting and parsing on patterns with optional/literal brackets.
 
-### Lỗi 12 — cho rằng parseBest luôn trả OffsetDateTime nếu chuỗi chỉ có offset
+### Mistake 12 — Assuming `parseBest` always returns `OffsetDateTime` for offset-only strings
 
-`ZoneOffset` cũng là `ZoneId`; thứ tự query quyết định loại kết quả có thể tạo được.
+`ZoneOffset` is also a `ZoneId`; query order decides which type gets constructed.
 
-**Sửa:** Đặt các query theo loại dữ liệu thực sự chấp nhận, sau đó validate fields bắt buộc.
+**Fix:** Order queries according to the data types actually accepted, then validate mandatory fields.
 
-### Lỗi 13 — dùng tên z làm nguồn sự thật cho giao dịch
+### Mistake 13 — Using `z` display names as the source of truth for transactions
 
-Tên zone có thể thay đổi theo DST, locale hoặc dữ liệu ngôn ngữ.
+Zone names can vary by DST, locale, or language data.
 
-**Sửa:** Lưu Instant cùng offset/ZoneId theo nhu cầu, không chỉ display label.
+**Fix:** Store `Instant` together with offset/`ZoneId` as needed, not just a display label.
 
-### Lỗi 14 — chọn pattern thiếu giây cho offset thực sự có giây
+### Mistake 14 — Choosing a pattern without seconds for offsets that have seconds
 
-`XXX` không giữ hết phần seconds của một `+05:30:45`.
+`XXX` does not preserve the seconds part of `+05:30:45`.
 
-**Sửa:** Kiểm tra precision và chọn `XXXXX`/format phù hợp khi cần.
+**Fix:** Check precision requirements and pick `XXXXX`/an appropriate format when needed.
 
-### Lỗi 15 — dùng ofPattern mặc định khi cần validate ngày strict
+### Mistake 15 — Using default `ofPattern` when strict date validation is required
 
-`ofPattern` mặc định `SMART`, có thể điều chỉnh ngày không tồn tại khi resolve.
+`ofPattern` defaults to `SMART`, which can adjust nonexistent dates when resolving.
 
-**Sửa:** `withResolverStyle(ResolverStyle.STRICT)` và chọn pattern `uuuu` phù hợp.
+**Fix:** `withResolverStyle(ResolverStyle.STRICT)` and choose the right `uuuu` pattern.
 
-### Lỗi 16 — dùng yyyy và YYYY như thể giống nhau
+### Mistake 16 — Treating `yyyy` and `YYYY` as the same
 
-`yyyy` là year-of-era; `YYYY` là week-based year, có thể khác ở ranh giới năm.
+`yyyy` is year-of-era; `YYYY` is week-based year, which can differ at year boundaries.
 
-**Sửa:** Dùng `uuuu` cho ISO proleptic year khi mục tiêu là ngày lịch thông thường.
+**Fix:** Use `uuuu` for ISO proleptic year when targeting regular calendar dates.
 
-### Lỗi 17 — nghĩ ZonedDateTime.parse tự xác nhận cặp zone/offset đầu vào
+### Mistake 17 — Thinking `ZonedDateTime.parse` automatically validates the input zone/offset pair
 
-Parser có thể resolve lại local clock khi offset và region mâu thuẫn.
+The parser can re-resolve the local clock when offset and region conflict.
 
-**Sửa:** Với contract yêu cầu ba trường nhất quán, parse các thành phần rồi dùng `ZonedDateTime.ofStrict`.
+**Fix:** For contracts requiring all three fields to match, parse components and validate via `ZonedDateTime.ofStrict`.
 
-### Lỗi 18 — dùng GMT+... localized output như chuỗi API chuẩn duy nhất
+### Mistake 18 — Using localized `GMT+...` output as the sole canonical API string
 
-`O`/`ZZZZ` chịu ảnh hưởng locale và dữ liệu hiển thị.
+`O`/`ZZZZ` are affected by locale and display data.
 
-**Sửa:** Ưu tiên ISO formatter/offset dạng `XXX` khi giao tiếp máy-máy.
+**Fix:** Prefer ISO formatters or `XXX` offsets in machine-to-machine communication.
 
-### Lỗi 19 — thêm zone mặc định của server khi đầu vào thiếu zone
+### Mistake 19 — Adding the server's default zone when input lacks a zone
 
-Dẫn đến lệch lịch hẹn ở môi trường có timezone khác hoặc khi DST đổi.
+Leads to shifted schedules in environments with different time zones or across DST changes.
 
-**Sửa:** Yêu cầu zone rõ, hoặc công bố chính sách mặc định có căn cứ; không âm thầm dựa vào `ZoneId.systemDefault()`.
+**Fix:** Require an explicit zone, or publish a well-grounded default policy; do not silently rely on `ZoneId.systemDefault()`.
 
-### Lỗi 20 — hardcode output z/v của một JDK làm luật toàn cầu
+### Mistake 20 — Hardcoding one JDK's `z`/`v` output as a universal rule
 
-Dữ liệu display names có thể được cập nhật.
+Display-name data can be updated.
 
-**Sửa:** Test ngữ nghĩa ZoneId/Instant/offset độc lập, và quản lý snapshot dữ liệu locale nếu phải so sánh chính xác text.
+**Fix:** Test `ZoneId`/`Instant`/offset semantics independently, and manage locale data snapshots if exact text must be compared.
 
-## 20. Quy tắc chọn pattern theo mục đích
+## 20. Rules for choosing patterns by goal
 
-| Mục đích | Pattern/API nên bắt đầu với | Lý do |
+| Goal | Pattern/API to start with | Reason |
 | --- | --- | --- |
-| Timestamp ISO có offset | `DateTimeFormatter.ISO_OFFSET_DATE_TIME` | Không cần tự viết pattern nếu schema phù hợp |
-| Timestamp UTC | `DateTimeFormatter.ISO_INSTANT` | UTC theo Instant, có `Z` |
-| Timestamp có region zone | `DateTimeFormatter.ISO_ZONED_DATE_TIME` | Giữ offset và zone ID khi có |
-| Chỉ in `+07:00` hoặc `Z` | `XXX` | Offset với dấu hai chấm và zero `Z` |
-| Chỉ in `+07:00` hoặc `+00:00` | `xxx` | Giữ zero dạng số |
-| In `+0700` / `+0000` | `ZZZ` hoặc `xx` theo contract | Không có dấu hai chấm |
-| In localized GMT+... ngắn | `O` | Output giao diện địa phương hóa |
-| In localized GMT+... đầy đủ | `OOOO` / `ZZZZ` | Output giao diện địa phương hóa |
-| In region ID | `VV` | In định danh theo nguồn có ZoneId |
-| In short zone name theo DST | `z` | Dùng cho UI |
-| In tên zone đầy đủ theo DST | `zzzz` | Dùng cho UI |
-| In tên zone tổng quát | `v` / `vvvv` | Dùng cho UI, không phụ thuộc daylight label |
-| Format Instant theo vùng | `formatter.withZone(zone)` | Bổ sung ngữ cảnh thời gian địa phương |
-| Parse input có offset tùy chọn | `parseBest` với queries phù hợp | Phân biệt kiểu kết quả và chính sách field bắt buộc |
+| ISO timestamp with offset | `DateTimeFormatter.ISO_OFFSET_DATE_TIME` | No need to hand-write a pattern if schema matches |
+| UTC timestamp | `DateTimeFormatter.ISO_INSTANT` | UTC per `Instant`, with `Z` |
+| Timestamp with region zone | `DateTimeFormatter.ISO_ZONED_DATE_TIME` | Keeps offset and zone ID when present |
+| Print only `+07:00` or `Z` | `XXX` | Offset with colon and `Z` for zero |
+| Print only `+07:00` or `+00:00` | `xxx` | Keeps zero in numeric form |
+| Print `+0700` / `+0000` | `ZZZ` or `xx` per contract | No colon |
+| Print short localized `GMT+...` | `O` | Localized UI output |
+| Print full localized `GMT+...` | `OOOO` / `ZZZZ` | Localized UI output |
+| Print region ID | `VV` | Prints identifier from a source with `ZoneId` |
+| Print DST-aware short zone name | `z` | For UI |
+| Print DST-aware full zone name | `zzzz` | For UI |
+| Print generic zone name | `v` / `vvvv` | For UI, independent of daylight label |
+| Format `Instant` for a region | `formatter.withZone(zone)` | Adds local-time context |
+| Parse input with optional offset | `parseBest` with appropriate queries | Distinguishes result type and required-field policy |
 
-**Quy tắc thực tế:** Với dữ liệu kỹ thuật và liên hệ đa hệ thống, chọn các ISO formatter dựng sẵn trước. Dùng pattern tùy biến khi có **hợp đồng format cụ thể** hoặc nhu cầu UI có locale. Tên hiển thị không thay cho ID vùng.
+**Practical rule:** For technical data and cross-system integrations, pick built-in ISO formatters first. Use custom patterns when there is a **specific format contract** or localized UI need. Display names are no substitute for region IDs.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Câu 1.** `XXX` in offset `+05:30` thành gì?
+**Q1.** What does `XXX` print for offset `+05:30`?
 
-**Đáp án:** `+05:30`.
+**Answer:** `+05:30`.
 
-**Câu 2.** `XXX` và `xxx` in offset zero khác nhau thế nào?
+**Q2.** How do `XXX` and `xxx` differ at zero offset?
 
-**Đáp án:** `XXX` in `Z`; `xxx` in `+00:00`.
+**Answer:** `XXX` prints `Z`; `xxx` prints `+00:00`.
 
-**Câu 3.** `Z` một ký tự in zero thành chữ Z không?
+**Q3.** Does a single-letter `Z` print zero as the letter `Z`?
 
-**Đáp án:** Không; theo quy tắc độ rộng 1–3, nó in `+0000`.
+**Answer:** No; per the width 1–3 rule, it prints `+0000`.
 
-**Câu 4.** Muốn in region `Europe/Paris`, pattern nào?
+**Q4.** Which pattern prints the region `Europe/Paris`?
 
-**Đáp án:** `VV` trên một temporal có ZoneId.
+**Answer:** `VV` on a temporal with a `ZoneId`.
 
-**Câu 5.** Vì sao `DateTimeFormatter.ofPattern("V")` không hợp lệ?
+**Q5.** Why is `DateTimeFormatter.ofPattern("V")` invalid?
 
-**Đáp án:** Chữ `V` yêu cầu đúng hai ký tự `VV`.
+**Answer:** The letter `V` requires exactly two letters: `VV`.
 
-**Câu 6.** `v` và `z` khác nhau ở điểm nào?
+**Q6.** How do `v` and `z` differ?
 
-**Đáp án:** `z` chọn tên standard/daylight khi có đủ thông tin; `v` là tên tổng quát không phân biệt daylight label.
+**Answer:** `z` picks standard/daylight names when enough information is present; `v` is the generic name without daylight-label distinction.
 
-**Câu 7.** Những độ rộng nào hợp lệ cho `O`?
+**Q7.** Which widths are valid for `O`?
 
-**Đáp án:** `O` hoặc `OOOO`.
+**Answer:** `O` or `OOOO`.
 
-**Câu 8.** `z` có cho phép năm ký tự không?
+**Q8.** Does `z` allow five letters?
 
-**Đáp án:** Không. `z`/`zz`/`zzz` là short, `zzzz` là full, 5+ không hợp lệ.
+**Answer:** No. `z`/`zz`/`zzz` are short, `zzzz` is full, and 5+ is invalid.
 
-**Câu 9.** Vì sao `OffsetDateTime` có thể in `XXX` nhưng không in được `VV`?
+**Q9.** Why can `OffsetDateTime` print `XXX` but not `VV`?
 
-**Đáp án:** Vì nó giữ offset, không giữ region ZoneId.
+**Answer:** Because it stores an offset, not a region `ZoneId`.
 
-**Câu 10.** Format một `Instant` bằng pattern `"uuuu-MM-dd HH:mm XXX VV"` phải làm gì trước?
+**Q10.** What must be done before formatting an `Instant` with `"uuuu-MM-dd HH:mm XXX VV"`?
 
-**Đáp án:** Chọn ZoneId để format bằng `withZone(zone)` hoặc chuyển `instant.atZone(zone)`.
+**Answer:** Supply a `ZoneId` using `withZone(zone)` or convert via `instant.atZone(zone)`.
 
-**Câu 11.** `"uuuu-MM-dd'T'HH:mm:ss[XXX]"` có bắt buộc có offset không?
+**Q11.** Does `"uuuu-MM-dd'T'HH:mm:ss[XXX]"` require an offset?
 
-**Đáp án:** Không. `[XXX]` là đoạn tùy chọn; cần validation riêng nếu schema bắt buộc offset.
+**Answer:** No. `[XXX]` is an optional section; separate validation is required if the schema mandates an offset.
 
-**Câu 12.** Muốn in dấu `[` và `]` bao quanh ZoneId trong pattern, phải làm sao?
+**Q12.** How do you print literal `[` and `]` around a `ZoneId` in a pattern?
 
-**Đáp án:** Quote dấu ngoặc: `'['VV']'`.
+**Answer:** Quote the brackets: `'['VV']'`.
 
-**Câu 13.** `parseBest` với `ZonedDateTime::from` đầu tiên có thể trả ZonedDateTime cho chuỗi chỉ có offset không?
+**Q13.** Can `parseBest` with `ZonedDateTime::from` first return a `ZonedDateTime` for an offset-only string?
 
-**Đáp án:** Có. `ZoneOffset` cũng là một `ZoneId`, đủ để dựng ZonedDateTime có fixed-offset zone.
+**Answer:** Yes. `ZoneOffset` is also a `ZoneId`, sufficient to build a `ZonedDateTime` with a fixed-offset zone.
 
-**Câu 14.** Tại sao không nên lưu `CET` làm timezone ID cố định của user?
+**Q14.** Why shouldn't `CET` be stored as a user's permanent time-zone ID?
 
-**Đáp án:** Vì tên ngắn có thể mơ hồ và phụ thuộc locale/nguồn dữ liệu; cần region ID rõ ràng.
+**Answer:** Because short names can be ambiguous and depend on locale/data source; an explicit region ID is needed.
 
-**Câu 15.** Pattern `XXX` có giữ giây của offset `+05:30:45` không?
+**Q15.** Does pattern `XXX` preserve seconds of an offset `+05:30:45`?
 
-**Đáp án:** Không. Muốn hỗ trợ giây, chọn độ rộng phù hợp như `XXXXX` khi cần.
+**Answer:** No. To support seconds, choose an appropriate width such as `XXXXX` when needed.
 
-**Câu 16.** Nếu `ZonedDateTime.parse` thành công với chuỗi offset và zone mâu thuẫn, dữ liệu đầu vào có nhất thiết nhất quán không?
+**Q16.** If `ZonedDateTime.parse` succeeds on a string with conflicting offset and zone, is the input necessarily consistent?
 
-**Đáp án:** Không. Parser có thể điều chỉnh local clock theo zone. Dùng `ZonedDateTime.ofStrict` nếu phải kiểm tra ba thành phần.
+**Answer:** No. The parser can adjust the local clock to the zone. Use `ZonedDateTime.ofStrict` if all three components must be verified.
 
-**Câu 17.** Tại sao một ví dụ `z` ở Locale.US có thể khác hiển thị ở Locale.FRANCE?
+**Q17.** Why can a `z` example in `Locale.US` display differently in `Locale.FRANCE`?
 
-**Đáp án:** Vì tên múi giờ được địa phương hóa và có thể khác theo locale/JDK data.
+**Answer:** Because time-zone names are localized and can differ by locale/JDK data.
 
-**Câu 18.** `DateTimeFormatter.ofPattern` mặc định có resolver style gì?
+**Q18.** What is the default resolver style of `DateTimeFormatter.ofPattern`?
 
-**Đáp án:** `SMART`. Khi yêu cầu strict calendar validation, đặt `ResolverStyle.STRICT`.
+**Answer:** `SMART`. When strict calendar validation is required, set `ResolverStyle.STRICT`.
 
-## 22. Tài liệu chính thức hiện hành
+## 22. Current official documentation
 
-- [Oracle Java SE 26 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): bảng pattern letters `V`/`z`/`v`/`O`/`X`/`x`/`Z`, độ rộng, optional sections và các ISO formatter.
-- [Oracle Java SE 26 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): tạo formatter mức thấp, optional start/end, appendZoneId, appendOffset, xử lý parse.
-- [Oracle Java SE 26 — ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): `parse`, `ofStrict`, zone và offset.
-- [Oracle Java SE 26 — OffsetDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/OffsetDateTime.html): offset date-time không lưu region ID.
-- [Oracle Java SE 26 — ZoneId](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html): ID vùng và quy tắc múi giờ.
-- [Oracle Java SE 26 — ZoneOffset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneOffset.html): biểu diễn và giới hạn offset.
-- [Oracle Java SE 26 — ResolverStyle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html): `STRICT`, `SMART`, `LENIENT` trong parse.
+- [Oracle Java SE 26 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern letters `V`/`z`/`v`/`O`/`X`/`x`/`Z`, widths, optional sections, and ISO formatters.
+- [Oracle Java SE 26 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): low-level formatter construction, optional start/end, `appendZoneId`, `appendOffset`, parse handling.
+- [Oracle Java SE 26 — ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): `parse`, `ofStrict`, zone, and offset.
+- [Oracle Java SE 26 — OffsetDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/OffsetDateTime.html): offset date-time without storing region ID.
+- [Oracle Java SE 26 — ZoneId](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html): region IDs and time-zone rules.
+- [Oracle Java SE 26 — ZoneOffset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneOffset.html): offset representation and limits.
+- [Oracle Java SE 26 — ResolverStyle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html): `STRICT`, `SMART`, `LENIENT` in parsing.
 
-**Ghi nhớ:** `X`/`x`/`Z`/`O` định dạng **offset** theo những quy tắc khác nhau về số ký tự và offset zero; `VV` định dạng **zone ID**; `z`/`v` định dạng **tên múi giờ cho giao diện** và phụ thuộc locale/DST. Khi format, phải chọn temporal có đủ field hoặc bổ sung zone cho Instant; khi parse, phải hiểu optional sections, resolver style, yêu cầu field bắt buộc và tính nhất quán giữa local time, offset và zone. Để trao đổi timestamp ổn định, hãy ưu tiên formatter ISO dựng sẵn và giữ ZoneId/Instant trong dữ liệu, thay vì coi một tên hiển thị là định danh múi giờ.
+**Remember:** `X`/`x`/`Z`/`O` format **offsets** with distinct rules for letter counts and zero offset; `VV` formats **zone IDs**; `z`/`v` format **UI time-zone names** and depend on locale/DST. When formatting, pick a temporal with sufficient fields or supply a zone to `Instant`; when parsing, understand optional sections, resolver styles, mandatory field requirements, and consistency across local time, offset, and zone. For stable timestamp exchange, prefer built-in ISO formatters and store `ZoneId`/`Instant` in your data rather than treating a display name as a time-zone identifier.

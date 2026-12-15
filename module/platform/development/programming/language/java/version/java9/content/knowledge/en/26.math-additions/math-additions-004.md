@@ -1,71 +1,71 @@
-# Phần cao của tích hai long bằng multiplyHigh
+# High Half of the Product of Two longs Using multiplyHigh
 
-Một phép nhân hai giá trị `long` có thể tạo ra kết quả cần đến 128 bit, trong khi kiểu `long` chỉ lưu được 64 bit. Từ Java 9, `Math.multiplyHigh(long x, long y)` trả về **64 bit cao** của tích 128 bit khi hai toán hạng được hiểu là số nguyên có dấu.
+Multiplying two `long` values can produce a result requiring up to 128 bits, whereas the `long` type can only store 64 bits. Starting in Java 9, `Math.multiplyHigh(long x, long y)` returns the **high 64 bits** of the 128-bit product when the two operands are interpreted as signed integers.
 
-Phần 64 bit thấp vẫn có thể lấy bằng phép nhân `x * y` thông thường. Kết hợp hai phần này cho ta biểu diễn 128 bit của tích trong hai biến `long`. API này hữu ích khi cần tính toán số nguyên độ rộng lớn hoặc xử lý phép nhân mà kết quả trung gian vượt phạm vi một `long`.
+The low 64 bits can still be obtained using ordinary `x * y` multiplication. Combining these two parts gives a 128-bit representation of the product across two `long` variables. This API is useful when wide integer arithmetic is needed or when handling multiplication whose intermediate result exceeds the range of a single `long`.
 
-## 1. Vì sao cần phần cao của phép nhân?
+## 1. Why is the high half of a multiplication needed?
 
-Java `long` là số nguyên có dấu 64 bit, có miền giá trị từ `Long.MIN_VALUE` đến `Long.MAX_VALUE`. Khi nhân hai giá trị long, tích toán học có thể cần tối đa 128 bit.
+Java `long` is a 64-bit signed integer with a value range from `Long.MIN_VALUE` to `Long.MAX_VALUE`. When multiplying two long values, the mathematical product can require up to 128 bits.
 
-Phép nhân long thông thường chỉ giữ lại 64 bit thấp của kết quả. Nếu tích vượt phạm vi long, Java không tự ném exception; các bit cao bị loại bỏ theo phép toán số nguyên hai bù.
+Ordinary long multiplication retains only the low 64 bits of the result. If the product exceeds the long range, Java does not throw an exception automatically; the upper bits are discarded under two's complement integer arithmetic.
 
-Ví dụ:
+Example:
 
 ~~~java
 long low = Long.MAX_VALUE * 2;
 System.out.println(low);
 ~~~
 
-Kết quả là:
+The result is:
 
 ~~~text
 -2
 ~~~
 
-Giá trị toán học của tích là 18.446.744.073.709.551.614, nhưng phần 64 bit thấp khi diễn giải dưới dạng long có dấu là `-2`. Muốn biết phần cao đã bị bỏ đi là gì, cần một API tính phần cao của tích.
+The mathematical value of the product is 18,446,744,073,709,551,614, but the low 64 bits interpreted as a signed long yield `-2`. To know what upper bits were discarded, you need an API that computes the high half of the product.
 
 ## 2. Math.multiplyHigh
 
-Java 9 bổ sung phương thức:
+Java 9 added the method:
 
 ~~~java
 public static long multiplyHigh(long x, long y)
 ~~~
 
-Phương thức trả về 64 bit có trọng số cao của tích 128 bit của hai toán hạng long có dấu. Có thể hình dung tích đầy đủ gồm hai nửa:
+The method returns the most significant 64 bits of the 128-bit product of two signed long operands. You can think of the full product as two halves:
 
 ~~~text
 128-bit product = [ high 64 bits ][ low 64 bits ]
 ~~~
 
-Trong đó:
+Where:
 
-- `high = Math.multiplyHigh(x, y)` lấy 64 bit cao.
-- `low = x * y` lấy 64 bit thấp.
-- Cả hai giá trị đều được lưu trong biến long, nhưng mỗi biến đại diện cho một nửa bit của tích 128 bit.
+- `high = Math.multiplyHigh(x, y)` obtains the high 64 bits.
+- `low = x * y` obtains the low 64 bits.
+- Both values are stored in long variables, with each variable representing one half of the 128-bit product's bits.
 
-`multiplyHigh` không trả về toàn bộ tích và cũng không tự phát hiện overflow bằng exception. Nó tính chính xác phần cao của tích theo ngữ nghĩa số nguyên có dấu.
+`multiplyHigh` does not return the full product, nor does it detect overflow with an exception. It computes the exact high half of the product under signed integer semantics.
 
-## 3. Cách hiểu phần cao và phần thấp
+## 3. How to understand the high and low parts
 
-Với hai toán hạng `x` và `y`, tích toán học có thể được biểu diễn bằng một số nguyên 128 bit có dấu theo dạng bù hai. Chia biểu diễn đó thành hai nửa 64 bit:
+Given two operands `x` and `y`, the mathematical product can be represented as a signed 128-bit integer in two's complement form. Split that representation into two 64-bit halves:
 
-| Thành phần | Cách lấy | Ý nghĩa |
+| Component | How to obtain | Meaning |
 |---|---|---|
-| Phần cao | `Math.multiplyHigh(x, y)` | 64 bit cao của tích 128 bit |
-| Phần thấp | `x * y` | 64 bit thấp của tích, được giữ trong long |
+| High part | `Math.multiplyHigh(x, y)` | High 64 bits of the 128-bit product |
+| Low part | `x * y` | Low 64 bits of the product, held in a long |
 
-Ví dụ:
+Examples:
 
-- `3 * 5 = 15`: high là 0, low là 15.
-- `Long.MAX_VALUE * 2`: high là 0, low được diễn giải thành -2.
-- `-3 * 5 = -15`: high là -1, low là -15.
-- `Long.MIN_VALUE * 2 = -2^64`: high là -1, low là 0.
+- `3 * 5 = 15`: high is 0, low is 15.
+- `Long.MAX_VALUE * 2`: high is 0, low is interpreted as -2.
+- `-3 * 5 = -15`: high is -1, low is -15.
+- `Long.MIN_VALUE * 2 = -2^64`: high is -1, low is 0.
 
-Với tích âm, phần cao thường chứa các bit dấu mở rộng. Đây là kết quả đúng của biểu diễn 128 bit có dấu, không phải dấu hiệu tính toán sai.
+For negative products, the high part typically contains sign-extension bits. This is the correct result of a signed 128-bit representation, not an indication of a calculation error.
 
-## 4. Ví dụ minh họa bằng bảng
+## 4. Illustrative table of examples
 
 | x | y | high | low |
 |---:|---:|---:|---:|
@@ -75,62 +75,62 @@ Với tích âm, phần cao thường chứa các bit dấu mở rộng. Đây l
 | `Long.MIN_VALUE` | 2 | -1 | 0 |
 | `Long.MIN_VALUE` | `Long.MIN_VALUE` | 4611686018427387904 | 0 |
 
-Trường hợp `Long.MAX_VALUE * 2` đáng chú ý: phần cao bằng 0 nhưng phần thấp âm. Điều này cho thấy chỉ nhìn phần cao hoặc chỉ nhìn phần thấp riêng lẻ không đủ để quyết định tích có nằm trong miền long có dấu hay không.
+The case `Long.MAX_VALUE * 2` is notable: the high part is 0, yet the low part is negative. This shows that looking at only the high part or only the low part in isolation is insufficient to decide whether the product fits in the signed long range.
 
-## 5. So sánh multiplyHigh với multiplyExact
+## 5. Comparing multiplyHigh with multiplyExact
 
-Hai API giải quyết hai nhu cầu khác nhau:
+The two APIs solve different needs:
 
-| API | Kết quả | Khi tích vượt miền long |
+| API | Result | When product exceeds long range |
 |---|---|---|
-| `Math.multiplyHigh(x, y)` | Trả 64 bit cao của tích 128 bit | Vẫn trả về phần cao, không ném lỗi overflow |
-| `x * y` | Trả 64 bit thấp | Phần cao bị bỏ, kết quả có thể wrap |
-| `Math.multiplyExact(x, y)` | Trả tích nếu biểu diễn được bằng long | Ném `ArithmeticException` |
+| `Math.multiplyHigh(x, y)` | Returns high 64 bits of the 128-bit product | Still returns the high part, throws no overflow error |
+| `x * y` | Returns low 64 bits | High bits are discarded, result may wrap |
+| `Math.multiplyExact(x, y)` | Returns product if representable as a long | Throws `ArithmeticException` |
 
-Nếu mục tiêu là biết tích có biểu diễn được trong một long hay không, hãy dùng `Math.multiplyExact`:
+If the goal is to know whether the product can be represented in a single long, use `Math.multiplyExact`:
 
 ~~~java
 long product = Math.multiplyExact(x, y);
 ~~~
 
-Nếu cần phần cao của tích để tiếp tục tính toán rộng hơn, dùng `Math.multiplyHigh`. Không thay `multiplyExact` bằng `multiplyHigh` khi yêu cầu nghiệp vụ là từ chối overflow.
+If you need the high part of the product to continue wider calculations, use `Math.multiplyHigh`. Do not replace `multiplyExact` with `multiplyHigh` when the business requirement is to reject overflow.
 
-Về mặt bit, tích có dấu biểu diễn được trong 64 bit khi phần cao bằng phần mở rộng dấu của phần thấp. Tuy nhiên, khi chỉ cần một tích long có kiểm tra overflow, `multiplyExact` diễn đạt ý định rõ ràng và tránh tự viết điều kiện bit.
+At the bit level, a signed product is representable in 64 bits when the high part equals the sign extension of the low part. However, when you simply need a long product with overflow checking, `multiplyExact` states the intent clearly and avoids writing manual bit conditions.
 
-## 6. Toán hạng âm và số âm nhỏ nhất
+## 6. Negative operands and the smallest negative number
 
-`Math.multiplyHigh` xử lý toán hạng âm theo ngữ nghĩa long có dấu. Không cần chuyển trị tuyệt đối trước khi gọi.
+`Math.multiplyHigh` handles negative operands under signed long semantics. There is no need to take absolute values before calling it.
 
-Một số trường hợp biên hữu ích:
+Some useful boundary cases:
 
-- `-1 * 5 = -5`: high là -1, low là -5.
-- `Long.MIN_VALUE * 2 = -2^64`: high là -1, low là 0.
-- `Long.MIN_VALUE * Long.MIN_VALUE = 2^126`: high là (2^{62}), low là 0.
+- `-1 * 5 = -5`: high is -1, low is -5.
+- `Long.MIN_VALUE * 2 = -2^64`: high is -1, low is 0.
+- `Long.MIN_VALUE * Long.MIN_VALUE = 2^126`: high is (2^{62}), low is 0.
 
-Không nên tự lấy `Math.abs(x)` và `Math.abs(y)` trước khi nhân. `Math.abs(Long.MIN_VALUE)` vẫn là `Long.MIN_VALUE` vì giá trị dương tương ứng không thể biểu diễn bằng long. Cách chuyển trị tuyệt đối như vậy sẽ làm sai các trường hợp biên.
+Do not take `Math.abs(x)` and `Math.abs(y)` manually before multiplying. `Math.abs(Long.MIN_VALUE)` remains `Long.MIN_VALUE` because the corresponding positive value cannot be represented as a long. Taking absolute values manually like that breaks boundary cases.
 
-## 7. Phân biệt phép nhân signed và unsigned
+## 7. Distinguishing signed and unsigned multiplication
 
-`Math.multiplyHigh` tính phần cao theo cách hiểu hai toán hạng là số nguyên có dấu. Nếu dữ liệu đang biểu diễn hai số nguyên không dấu 64 bit, phần cao của tích không dấu có thể khác.
+`Math.multiplyHigh` computes the high part by treating both operands as signed integers. If the data represents two 64-bit unsigned integers, the high part of the unsigned product can differ.
 
-Trên Java 18 trở lên có thêm:
+Java 18 and later add:
 
 ~~~java
 Math.unsignedMultiplyHigh(long x, long y)
 ~~~
 
-Phương thức này trả về 64 bit cao của tích khi hai toán hạng được diễn giải như giá trị unsigned 64 bit. Đây là API riêng, không có trong Java 9 đến Java 17.
+This method returns the high 64 bits of the product when both operands are interpreted as 64-bit unsigned values. It is a separate API and is not available in Java 9 through Java 17.
 
-Chọn đúng phương thức theo cách dữ liệu được diễn giải:
+Choose the right method according to how the data is interpreted:
 
-- Số nguyên có dấu: `Math.multiplyHigh`, có từ Java 9.
-- Số nguyên không dấu: `Math.unsignedMultiplyHigh`, có từ Java 18.
+- Signed integers: `Math.multiplyHigh`, available since Java 9.
+- Unsigned integers: `Math.unsignedMultiplyHigh`, available since Java 18.
 
-Không dùng `multiplyHigh` cho dữ liệu unsigned chỉ vì kiểu lưu trữ vẫn là long. Cùng một mẫu bit có thể đại diện cho giá trị signed và unsigned khác nhau.
+Do not use `multiplyHigh` for unsigned data just because the storage type is still long. The same bit pattern can represent different signed and unsigned values.
 
-## 8. Ví dụ chạy được với Java 17+
+## 8. Runnable example with Java 17+
 
-Tạo file **MultiplyHighDemo.java**:
+Create the file **MultiplyHighDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -165,14 +165,14 @@ public class MultiplyHighDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MultiplyHighDemo.java
 java MultiplyHighDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 3 * 5 => high=0, low=15
@@ -182,57 +182,57 @@ Kết quả stdout:
 -9223372036854775808 * -9223372036854775808 => high=4611686018427387904, low=0
 ~~~
 
-Trong ví dụ, `BigInteger` được dùng làm phép tính tham chiếu có độ rộng tùy ý để kiểm tra phần cao. `shiftRight(64)` lấy phần cao theo biểu diễn số nguyên có dấu. Phép nhân long thông thường cung cấp phần thấp.
+In the example, `BigInteger` is used as an arbitrary-width reference calculation to verify the high half. `shiftRight(64)` extracts the high half under signed integer representation. Ordinary long multiplication supplies the low half.
 
-Ví dụ có thể biên dịch với Java 9 vì `Math.multiplyHigh` được bổ sung từ phiên bản này và `BigInteger` đã có từ các phiên bản Java trước đó. Mã ví dụ cũng chạy được trên Java 17+.
+The example compiles on Java 9 because `Math.multiplyHigh` was introduced in that version and `BigInteger` existed in earlier Java releases. The sample code also runs on Java 17+.
 
-## 9. Dùng khi nào?
+## 9. When to use it?
 
-`Math.multiplyHigh` hữu ích khi thuật toán cần phần cao của tích hai số 64 bit, chẳng hạn:
+`Math.multiplyHigh` is useful when an algorithm needs the high part of the product of two 64-bit numbers, such as:
 
-- Xây dựng phép toán số nguyên rộng hơn 64 bit.
-- Tính toán các bước trung gian trong thuật toán số học độ rộng lớn.
-- Thực hiện phép nhân có tách high/low để dùng trong thuật toán hash, số học modular hoặc xử lý bit.
-- Cài đặt thuật toán cần phần cao của tích mà không tự viết chuỗi phép nhân và dịch bit phức tạp.
+- Building integer operations wider than 64 bits.
+- Computing intermediate steps in wide-integer arithmetic algorithms.
+- Performing multiplication with high/low split for use in hash algorithms, modular arithmetic, or bit manipulation.
+- Implementing algorithms that need the high part of a product without manually writing complex multiplication and bit-shift sequences.
 
-API này không thay thế thư viện số học tùy ý như `BigInteger` khi cần biểu diễn toàn bộ số rất lớn, cộng trừ nhiều phép toán rộng hoặc chia số 128 bit. Nó chỉ cung cấp trực tiếp một nửa cao của tích hai long.
+This API does not replace an arbitrary-precision arithmetic library like `BigInteger` when you need to represent very large numbers in full, perform multiple wide additions/subtractions, or divide 128-bit numbers. It only directly provides the high half of the product of two longs.
 
-Nếu chỉ cần nhân và yêu cầu overflow phải báo lỗi, dùng `Math.multiplyExact`. Nếu cần toàn bộ tích lớn hơn 64 bit và nhiều phép toán tiếp theo, cân nhắc `BigInteger` hoặc một kiểu số rộng tự xây dựng có kiểm thử.
+If you only need to multiply and require overflow to report an error, use `Math.multiplyExact`. If you need the full product larger than 64 bits and multiple subsequent operations, consider `BigInteger` or a well-tested custom wide-number type.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-**Nghĩ multiplyHigh trả về toàn bộ tích**
+**Thinking multiplyHigh returns the entire product**
 
-Phương thức chỉ trả 64 bit cao. Lấy phần thấp bằng `x * y` nếu cần ghép biểu diễn 128 bit.
+The method only returns the high 64 bits. Obtain the low part with `x * y` if you need to assemble a 128-bit representation.
 
-**Nhầm high với phần dư hoặc kết quả chia**
+**Confusing high with the remainder or division result**
 
-High là nửa bit có trọng số cao của tích 128 bit. Nó không phải phần dư, không phải thương và cũng không phải phép chia cho một hằng số.
+High is the most significant half of the bits of the 128-bit product. It is not a remainder, not a quotient, and not division by a constant.
 
-**Dùng multiplyHigh để kiểm tra overflow**
+**Using multiplyHigh to check for overflow**
 
-Phương thức không ném `ArithmeticException` khi tích vượt miền long. Dùng `Math.multiplyExact` nếu cần phép nhân có kiểm tra overflow.
+The method does not throw `ArithmeticException` when the product exceeds the long range. Use `Math.multiplyExact` if you need overflow-checked multiplication.
 
-**Quên rằng phép nhân long thông thường wrap**
+**Forgetting that ordinary long multiplication wraps**
 
-`x * y` giữ 64 bit thấp. Khi tích không biểu diễn được trong long, kết quả có thể âm hoặc khác tích toán học.
+`x * y` keeps the low 64 bits. When the product cannot be represented in a long, the result can be negative or differ from the mathematical product.
 
-**Dùng multiplyHigh cho số unsigned**
+**Using multiplyHigh for unsigned numbers**
 
-`multiplyHigh` diễn giải toán hạng là signed. Dùng `unsignedMultiplyHigh` trên Java 18+ nếu cần phần cao của tích unsigned.
+`multiplyHigh` interprets operands as signed. Use `unsignedMultiplyHigh` on Java 18+ if you need the high part of an unsigned product.
 
-**Tự lấy trị tuyệt đối để tránh số âm**
+**Taking absolute values manually to avoid negative numbers**
 
-`Long.MIN_VALUE` không có trị tuyệt đối dương biểu diễn được bằng long. Hãy dùng phép toán có ngữ nghĩa signed đúng thay vì đổi dấu thủ công.
+`Long.MIN_VALUE` has no positive absolute value representable as a long. Use operations with proper signed semantics instead of flipping signs manually.
 
-## 11. Checklist sử dụng
+## 11. Usage checklist
 
-- Xác định dữ liệu là signed hay unsigned.
-- Dùng `Math.multiplyHigh` cho phần cao của tích signed 64-bit; API có từ Java 9.
-- Lấy phần thấp bằng phép nhân long thông thường nếu cần ghép đủ hai nửa.
-- Dùng `Math.multiplyExact` nếu cần phát hiện tích không biểu diễn được bằng long.
-- Dùng `Math.unsignedMultiplyHigh` chỉ khi chạy Java 18+ và dữ liệu là unsigned.
-- Kiểm thử với số dương lớn, số âm, `Long.MIN_VALUE` và `Long.MAX_VALUE`.
-- Dùng `BigInteger` làm phép tính tham chiếu khi kiểm chứng thuật toán 128-bit.
+- Determine whether the data is signed or unsigned.
+- Use `Math.multiplyHigh` for the high half of a signed 64-bit product; the API has been available since Java 9.
+- Obtain the low half using ordinary long multiplication if you need both halves together.
+- Use `Math.multiplyExact` if you need to detect products not representable as a long.
+- Use `Math.unsignedMultiplyHigh` only when running on Java 18+ and the data is unsigned.
+- Test with large positive numbers, negative numbers, `Long.MIN_VALUE`, and `Long.MAX_VALUE`.
+- Use `BigInteger` as a reference calculation when verifying 128-bit algorithms.
 
-`Math.multiplyHigh` giúp lấy chính xác phần cao của tích hai long theo ngữ nghĩa số nguyên có dấu. Kết hợp với phần thấp, nó cung cấp nền tảng cho các phép tính cần xem xét tích rộng 128 bit mà không nhầm lẫn với phép nhân long có kiểm tra overflow.
+`Math.multiplyHigh` accurately retrieves the high half of the product of two longs under signed integer semantics. Combined with the low half, it provides a foundation for computations requiring 128-bit products without confusing it with overflow-checked long multiplication.

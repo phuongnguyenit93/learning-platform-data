@@ -1,66 +1,66 @@
-# Chọn phép toán có kiểm tra theo hợp đồng miền dữ liệu trong Java
+# Choosing Checked Operations Based on Data Domain Contracts in Java
 
-## 1. Mục tiêu: đúng phạm vi biểu diễn *và* đúng quy tắc nghiệp vụ
+## 1. Objective: valid representation range *and* valid business rules
 
-Khi xử lý số nguyên trong Java, **tràn số (integer overflow)** có thể làm kết quả sai mà không phát sinh exception. Với các thao tác dùng cho số tiền, số lượng hàng, hạn mức, dung lượng tệp hoặc bộ đếm bảo mật, một kết quả tràn âm hay quay vòng có thể khiến điều kiện nghiệp vụ bị vượt qua mà hệ thống không nhận ra.
+When working with integers in Java, **integer overflow** can corrupt results without raising an exception. For operations involving monetary amounts, item quantities, quotas, file sizes, or security counters, a negative or wrapped result can allow business checks to be bypassed unnoticed.
 
-Java cung cấp nhóm phép toán có kiểm tra **`Math.*Exact`**. Chúng trả kết quả nguyên khi biểu diễn được trong `int` hoặc `long`, và ném `ArithmeticException` nếu vượt phạm vi kiểu. Tuy nhiên, **không phải mọi kết quả nằm trong `long` đều hợp lệ theo miền dữ liệu**. Ví dụ một hóa đơn giới hạn 100.000.000 cents mà tổng là 100.000.001 cents: phép cộng không tràn `long`, nhưng vẫn **vi phạm hạn mức nghiệp vụ**.
+Java provides the **`Math.*Exact`** group of checked operations. They return an integer result when representable in `int` or `long`, and throw `ArithmeticException` if the type range is exceeded. However, **not every value that fits in `long` is valid under the data domain**. For example, if an invoice is capped at 100,000,000 cents and the total reaches 100,000,001 cents, the addition does not overflow `long`, yet it still **violates the business limit**.
 
-Vì vậy, “chọn phép toán có kiểm tra theo hợp đồng miền dữ liệu” có nghĩa là:
+Therefore, "choosing checked operations based on data domain contracts" means:
 
-1. **Xác định miền hợp lệ**: kiểu dữ liệu, đơn vị, dấu âm/dương, khoảng min/max, độ chính xác, có cho phép làm tròn hay không.
-2. **Chọn cách biểu diễn**: `int`, `long`, `BigInteger`, `BigDecimal` hoặc một kiểu miền dữ liệu phù hợp.
-3. **Chọn phép tính không làm mất giá trị ngoài ý muốn**: `Math.addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact`, `toIntExact` hoặc API khác có hợp đồng tương đương.
-4. **Kiểm tra giới hạn nghiệp vụ riêng** trước/sau phép tính ở những điểm thích hợp.
-5. **Phân biệt các trường hợp thất bại**: input sai, kết quả vượt giới hạn `int/long`, kết quả hợp lệ về số học nhưng vượt hạn mức miền, hoặc phép chia cần quy tắc làm tròn.
-6. **Kiểm thử tại ranh giới**: min, max, max+1, 0, số âm, phép nhân lớn, ép kiểu và các trường hợp `Integer.MIN_VALUE`/`Long.MIN_VALUE`.
+1. **Define the valid domain**: data type, unit, sign (negative/positive), min/max bounds, precision, and whether rounding is permitted.
+2. **Choose the representation**: `int`, `long`, `BigInteger`, `BigDecimal`, or an appropriate domain type.
+3. **Choose non-lossy operations**: `Math.addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact`, `toIntExact`, or equivalent APIs.
+4. **Validate business limits separately** before and/or after computations at appropriate checkpoints.
+5. **Distinguish failure modes**: invalid input, `int`/`long` type overflow, arithmetically valid results exceeding domain caps, or division requiring a rounding policy.
+6. **Test at boundaries**: min, max, max+1, 0, negative values, large products, casts, and `Integer.MIN_VALUE`/`Long.MIN_VALUE` cases.
 
-Các API này **vẫn được hỗ trợ trong Java 17/21/25 và các JDK hiện đại**. Bài sử dụng Java 17+ cho chương trình chạy độc lập, đồng thời chú thích khi một API được thêm ở phiên bản sau.
+These APIs **remain supported in Java 17/21/25 and modern JDKs**. This lesson uses Java 17+ for standalone runnable programs and notes when an API was added in a later release.
 
-## 2. Hai loại giới hạn phải được xem độc lập
+## 2. Two kinds of limits that must be treated independently
 
-### 2.1. Giới hạn của kiểu số nguyên Java
+### 2.1. Java integer type limits
 
-| Kiểu | Phạm vi | Hành vi của toán tử thông thường |
+| Type | Range | Ordinary operator behavior |
 | --- | --- | --- |
-| `int` | -2.147.483.648 đến 2.147.483.647 | Phép cộng/trừ/nhân tràn sẽ **quay vòng trong 32 bit** |
-| `long` | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 | Phép cộng/trừ/nhân tràn sẽ **quay vòng trong 64 bit** |
+| `int` | -2,147,483,648 to 2,147,483,647 | Overflowing addition/subtraction/multiplication **wraps within 32 bits** |
+| `long` | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 | Overflowing addition/subtraction/multiplication **wraps within 64 bits** |
 
-Số nguyên nguyên thủy sử dụng biểu diễn signed two's complement. Phép cộng/trừ/nhân bằng toán tử `+`, `-`, `*` thường **không ném exception khi tràn**, mà giữ phần bit thấp theo quy tắc Java.
+Primitive integers use signed two's complement representation. Addition, subtraction, and multiplication via ordinary `+`, `-`, `*` operators **do not throw exceptions on overflow**, retaining low-order bits per Java rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 int next = Integer.MAX_VALUE + 1;
 System.out.println(next); // -2147483648
 ~~~
 
-Nếu dùng:
+If using:
 
 ~~~java
 int next = Math.addExact(Integer.MAX_VALUE, 1);
 ~~~
 
-thì `Math.addExact` ném `ArithmeticException`; không trả về giá trị âm sai.
+`Math.addExact` throws `ArithmeticException` instead of returning a wrong negative number.
 
-**Chú ý:** `Math.*Exact` kiểm tra giới hạn **của kiểu toán hạng/phép toán được chọn**. Không có nghĩa phương thức đó biết hạn mức tiền, số lượng, sức chứa của kho hay độ lớn tối đa của một trường API trong ứng dụng.
+**Note:** `Math.*Exact` checks the limits **of the chosen operand/operation type**. It has no knowledge of monetary caps, quantities, warehouse capacity, or maximum API field lengths in your application.
 
-### 2.2. Giới hạn của hợp đồng miền dữ liệu
+### 2.2. Data domain contract limits
 
-Một hệ thống có thể định nghĩa:
+A system might define:
 
-| Trường | Ví dụ hợp đồng | Vì sao không thể chỉ dùng `long`? |
+| Field | Example contract | Why `long` alone is not enough |
 | --- | --- | --- |
-| `quantity` | Số nguyên 1–1.000.000 | `-5` và `1.000.001` vẫn vừa `int` nhưng không hợp lệ |
-| `unitPriceCents` | Số cents không âm | `-1` vừa `long` nhưng không hợp lệ nếu sản phẩm không cho hoàn tiền |
-| `invoiceTotalCents` | 0–100.000.000 cents | Tổng 100.000.001 cents không tràn `long` nhưng vượt hạn mức |
-| `fileOffset` | Không âm và nằm trong giới hạn file | Giá trị `-1L` hoặc quá cuối file vẫn biểu diễn được |
-| `retryCount` | Không âm và tối đa 10 lần | `Math.incrementExact(10)` cho 11, vẫn vi phạm quy tắc |
-| `percentage` | 0–100% hoặc basis points 0–10.000 | Phép cộng không tràn số vẫn có thể tạo 125% |
+| `quantity` | Integer 1–1,000,000 | `-5` and `1,000,001` fit in `int` yet are invalid |
+| `unitPriceCents` | Non-negative cents | `-1` fits in `long` yet is invalid if refunds are disallowed |
+| `invoiceTotalCents` | 0–100,000,000 cents | Total 100,000,001 cents does not overflow `long` yet exceeds the cap |
+| `fileOffset` | Non-negative and within file bounds | `-1L` or past-EOF offsets are still representable |
+| `retryCount` | Non-negative and at most 10 retries | `Math.incrementExact(10)` yields 11, violating the rule |
+| `percentage` | 0–100% or 0–10,000 basis points | Non-overflowing addition can still produce 125% |
 
-**Hợp đồng miền dữ liệu cần được viết ra** trước khi chọn phép toán. Số tiền hoàn trả, số dư cho phép âm, thuế, ngày tháng và số lượng hàng có thể có quy tắc khác nhau; không tự áp dụng “mọi số đều phải không âm” cho tất cả dự án.
+**Domain contracts must be written down** before choosing operations. Refunds, allowed negative balances, taxes, dates, and item counts all follow different rules; never blindly apply "all numbers must be non-negative" to every project.
 
-Ví dụ một hàm chỉ nhận số lượng từ 1 đến 1.000.000:
+Example method accepting only quantities from 1 to 1,000,000:
 
 ~~~java
 static int validateQuantity(int quantity) {
@@ -71,128 +71,128 @@ static int validateQuantity(int quantity) {
 }
 ~~~
 
-Đây là **mảnh phương thức** có thể đặt trong một class, không phải chương trình chạy độc lập. Nó kiểm tra miền nghiệp vụ, **không phải overflow**.
+This is a **method snippet** to place in a class, not a standalone program. It checks business domain rules, **not overflow**.
 
-## 3. Chọn phép toán `Math.*Exact` phù hợp
+## 3. Selecting the right `Math.*Exact` operation
 
-Những hàm dưới đây là API Java hiện còn áp dụng. Chúng thuộc `java.lang.Math`, không cần import đặc biệt.
+The functions below are current Java APIs in `java.lang.Math` and require no special imports.
 
-| Tình huống | API | Thất bại khi |
+| Scenario | API | Fails when |
 | --- | --- | --- |
-| Cộng hai số nguyên | `Math.addExact(a,b)` | Tổng vượt `int` hoặc `long` tương ứng |
-| Trừ hai số nguyên | `Math.subtractExact(a,b)` | Hiệu ngoài khoảng biểu diễn |
-| Nhân hai số nguyên | `Math.multiplyExact(a,b)` | Tích ngoài khoảng biểu diễn |
-| Tăng bộ đếm một đơn vị | `Math.incrementExact(value)` | Đang ở `MAX_VALUE` |
-| Giảm bộ đếm một đơn vị | `Math.decrementExact(value)` | Đang ở `MIN_VALUE` |
-| Đảo dấu | `Math.negateExact(value)` | Giá trị là `MIN_VALUE` |
-| Trị tuyệt đối | `Math.absExact(value)` | Giá trị là `MIN_VALUE` |
-| Thu hẹp từ long sang int | `Math.toIntExact(longValue)` | Không thể biểu diễn đúng bằng int |
-| Chia số nguyên với kiểm tra tràn | `Math.divideExact(x,y)` | Số chia bằng 0 hoặc `MIN_VALUE / -1` tràn |
+| Add two integers | `Math.addExact(a,b)` | Sum exceeds `int` or `long` accordingly |
+| Subtract two integers | `Math.subtractExact(a,b)` | Difference falls outside representable range |
+| Multiply two integers | `Math.multiplyExact(a,b)` | Product falls outside representable range |
+| Increment counter by 1 | `Math.incrementExact(value)` | Already at `MAX_VALUE` |
+| Decrement counter by 1 | `Math.decrementExact(value)` | Already at `MIN_VALUE` |
+| Negate | `Math.negateExact(value)` | Value is `MIN_VALUE` |
+| Absolute value | `Math.absExact(value)` | Value is `MIN_VALUE` |
+| Narrow `long` to `int` | `Math.toIntExact(longValue)` | Not exactly representable as `int` |
+| Overflow-checked integer division | `Math.divideExact(x,y)` | Divisor is 0 or `MIN_VALUE / -1` overflows |
 
-**Phiên bản cần lưu ý:** nhóm `addExact/subtractExact/multiplyExact/incrementExact/decrementExact/negateExact/toIntExact` có từ Java 8; `absExact` có từ Java 15; `divideExact` có từ Java 18. Do đó ví dụ độc lập nhắm **Java 17** chỉ gọi những API đã có ở Java 17. Nếu muốn dùng `Math.divideExact`, build/runtime phải ở **Java 18+**.
+**Version notes:** `addExact`/`subtractExact`/`multiplyExact`/`incrementExact`/`decrementExact`/`negateExact`/`toIntExact` exist since Java 8; `absExact` since Java 15; `divideExact` since Java 18. Therefore, standalone examples targeting **Java 17** only call APIs present in Java 17. To use `Math.divideExact`, the build and runtime must be **Java 18+**.
 
-Nhóm này không giống `Math.abs` hoặc `Math.max`:
+This family is not like `Math.abs` or `Math.max`:
 
 ~~~java
 System.out.println(Math.abs(Integer.MIN_VALUE));
-// -2147483648, không phải số dương.
+// -2147483648, not a positive number.
 
 Math.absExact(Integer.MIN_VALUE);
 // ArithmeticException.
 ~~~
 
-**Không bắt buộc dùng `Exact` tại mọi phép toán.** Dùng nó khi hợp đồng yêu cầu phát hiện tràn. Với thuật toán cố ý thực hiện số học modulo \(2^{32}\) hoặc \(2^{64}\) như một số hàm hash/bit manipulation, wrap-around có thể là hành vi được thiết kế. Điều quan trọng là **chọn có chủ đích**, không để hành vi tràn mặc định quyết định kết quả nghiệp vụ.
+**Using `Exact` on every operation is not mandatory.** Use it where the contract requires overflow detection. For algorithms intentionally performing arithmetic modulo \(2^{32}\) or \(2^{64}\), such as certain hash functions or bit manipulation, wraparound can be the intended behavior. What matters is **choosing intentionally**, rather than letting default overflow behavior dictate business outcomes.
 
-### Kết quả `int` hay `long` phụ thuộc overload
+### `int` vs. `long` result depends on overload
 
 ~~~java
 int count = 2;
 int price = 1_500_000_000;
 
-long wrong = price * count; // Nhân int * int trước, rồi mới gán sang long.
+long wrong = price * count; // Multiplies int * int first, then assigns to long.
 long correct = Math.multiplyExact((long) price, (long) count);
 System.out.println(correct); // 3000000000
 ~~~
 
-`wrong` là một `long` nhưng **đã nhận kết quả `int` bị tràn**. Việc gán sang kiểu rộng hơn **sau** phép tính không hồi phục được giá trị đúng. Để nhân trong phạm vi long, cần **widen ít nhất một toán hạng trước khi nhân**, hoặc dùng đúng overload `Math.multiplyExact(long,long)`/`Math.multiplyExact(long,int)`.
+`wrong` is a `long`, yet it **received an already overflowed `int` result**. Assigning to a wider type **after** the calculation cannot recover the true value. To multiply in `long` range, **widen at least one operand before multiplying**, or use the proper `Math.multiplyExact(long,long)`/`Math.multiplyExact(long,int)` overload.
 
-**Với phép tính có kết quả nằm trong long nhưng vượt int:** nên tính bằng long và kiểm tra miền nghiệp vụ trên long, thay vì cố dùng `Math.multiplyExact(int,int)` rồi nhận ArithmeticException không cần thiết.
+**For calculations whose results fit in `long` but exceed `int`:** compute in `long` and check business limits in `long`, rather than forcing `Math.multiplyExact(int,int)` and getting unnecessary `ArithmeticException`s.
 
-## 4. Quy trình chọn kiểu và phép tính theo hợp đồng
+## 4. Workflow for choosing types and operations by contract
 
-Hãy trả lời lần lượt những câu hỏi sau:
+Answer these questions in order:
 
-### 4.1. Giá trị có phải **số nguyên thật sự** không?
+### 4.1. Is the value a **true integer**?
 
-- **Số lượng, byte count, offset, số sản phẩm, cents theo đơn vị nhỏ nhất**: thường biểu diễn được bằng `int` hoặc `long`.
-- **Tiền có phần thập phân, thuế, tỷ lệ, lãi suất, phép chia cần chính sách làm tròn**: cân nhắc `BigDecimal` với scale/rounding rõ ràng.
-- **Số nguyên không có cận trên thực tế** hoặc trung gian có thể vượt long: cân nhắc `BigInteger`.
-- **Giá trị đo xấp xỉ, khoa học, đồ họa**: `double/float` có thể phù hợp, nhưng phép toán `Math.*Exact` cho integer **không kiểm tra sai số dấu phẩy động**.
+- **Quantities, byte counts, offsets, item counts, cents in smallest units**: usually representable as `int` or `long`.
+- **Money with decimal fractions, taxes, rates, interest, division needing rounding policies**: consider `BigDecimal` with explicit scale/rounding.
+- **Integers with no practical upper bound** or intermediates potentially exceeding `long`: consider `BigInteger`.
+- **Approximate measurements, scientific values, graphics**: `double`/`float` may fit, though integer `Math.*Exact` methods **do not check floating-point errors**.
 
-### 4.2. Miền hợp lệ có nằm trong `int` không?
+### 4.2. Does the valid domain fit in `int`?
 
-Chẳng hạn `quantity` chỉ từ 1 đến 1.000.000: `int` hợp lý. Nhưng tổng phép nhân `quantity × unitPriceCents` có thể vượt `int`, nên **không vì hai toán hạng nhỏ mà chọn kiểu kết quả int**.
+For instance, `quantity` only ranges from 1 to 1,000,000: `int` makes sense. Yet the product `quantity × unitPriceCents` can exceed `int`, so **do not pick an `int` result type just because both operands are small**.
 
-Nếu phép tính có khả năng vượt int nhưng vẫn nằm trong long theo hợp đồng, hãy thực hiện phép tính bằng long:
+If a calculation may exceed `int` while remaining inside `long` per contract, compute in `long`:
 
 ~~~java
 long subtotal = Math.multiplyExact(
         unitPriceCents, (long) quantity);
 ~~~
 
-Đây là mảnh code cần biến đã khai báo. Nó vẫn ném nếu **tích vượt long**, dù đã tránh tràn int.
+This snippet requires declared variables. It still throws if **the product exceeds `long`**, even after avoiding `int` overflow.
 
-### 4.3. Miền hợp lệ có chắc chắn nằm trong `long` không?
+### 4.3. Is the valid domain guaranteed to fit in `long`?
 
-Nếu mọi giá trị/tổng trung gian đều có cận chứng minh được trong long, `long` kết hợp `Math.*Exact` là lựa chọn đơn giản.
+If every value and intermediate sum has a provable bound within `long`, `long` combined with `Math.*Exact` is straightforward.
 
-Nếu **kết quả hợp lệ có thể lớn hơn `Long.MAX_VALUE`**, đừng dùng `long` rồi bỏ exception hoặc clamp xuống max. Hãy dùng `BigInteger` hoặc thay đổi đặc tả/đơn vị biểu diễn.
+If **valid results can exceed `Long.MAX_VALUE`**, do not use `long` and swallow exceptions or clamp to max. Use `BigInteger` or change the specification/representation unit.
 
-Nếu **chỉ có trung gian vượt long nhưng kết quả cuối vẫn vừa long**, dùng `BigInteger` cho trung gian rồi `longValueExact()` khi chuyển về long, hoặc một thuật toán được chứng minh không tràn. Việc tính trung gian bằng toán tử long trước rồi đổi sang BigInteger **đã quá muộn**.
+If **only intermediate values exceed `long` while the final result fits in `long`**, use `BigInteger` for intermediates followed by `longValueExact()` when converting back to `long`, or use an algorithm proven not to overflow. Computing the intermediate with `long` operators first and converting to `BigInteger` afterward **is already too late**.
 
-### 4.4. Phải làm gì khi phép tính thất bại?
+### 4.4. What should happen when a calculation fails?
 
-Tùy hợp đồng:
+Depends on the contract:
 
-| Chính sách | Cách làm | Có thích hợp với tiền/hạn mức? |
+| Policy | Approach | Suitable for money/quotas? |
 | --- | --- | --- |
-| **Fail fast** | `Math.*Exact` → `ArithmeticException`, xử lý ở biên phù hợp | Thường **có**, tránh kết quả sai |
-| **Từ chối input vượt domain** | Kiểm tra min/max, trả lỗi hợp đồng rõ ràng | Thường **có** |
-| **Tính với độ rộng lớn hơn** | `BigInteger`/`BigDecimal` | Khi miền thực sự yêu cầu |
-| **Saturation/clamping** | Trả min/max khi vượt mức **theo yêu cầu rõ ràng** | Chỉ khi nghiệp vụ thật sự cho phép; không phải mặc định |
-| **Modulo/wrap** | Dùng toán tử/bit width có chủ đích | Không phù hợp với tổng tiền, quota, chứng từ |
-| **Rounding decimal** | `BigDecimal.setScale(...,RoundingMode)` | Chỉ khi hợp đồng cho phép làm tròn |
+| **Fail fast** | `Math.*Exact` → `ArithmeticException`, handle at proper boundary | Usually **yes**, avoids corrupted results |
+| **Reject out-of-domain inputs** | Check min/max, return clear contract error | Usually **yes** |
+| **Compute with wider precision** | `BigInteger`/`BigDecimal` | When the domain truly requires it |
+| **Saturation/clamping** | Return min/max when exceeded **per explicit requirement** | Only when business explicitly allows it; not a default |
+| **Modulo/wrap** | Use intentional operators/bit widths | Unsuitable for invoice totals, quotas, accounting |
+| **Decimal rounding** | `BigDecimal.setScale(...,RoundingMode)` | Only when the contract permits rounding |
 
-Không có một lựa chọn duy nhất cho tất cả. “Không bị crash” không đồng nghĩa “đúng nghiệp vụ”; trả `0` hoặc `Long.MAX_VALUE` khi overflow có thể nguy hiểm hơn trả lỗi.
+No single policy fits all cases. "Not crashing" is not equivalent to "business-correct"; returning `0` or `Long.MAX_VALUE` on overflow can be more dangerous than returning an error.
 
-## 5. Ví dụ doanh nghiệp: tổng tiền hóa đơn là số nguyên cents
+## 5. Business example: invoice total in integer cents
 
-Đặt hợp đồng minh họa:
+Define an illustrative contract:
 
-- Mỗi hóa đơn có **1 đến 1.000 dòng**.
-- `quantity` mỗi dòng là **1 đến 1.000.000**.
-- `unitPriceCents` là số nguyên **không âm**.
-- Tổng cuối `totalCents` không vượt **100.000.000 cents**.
-- Mọi phép nhân/cộng phải **không tràn long**.
-- Không tự làm tròn; giá trị đã là **cents nguyên**.
-- Khi input vi phạm domain, ném `IllegalArgumentException`; khi tràn kiểu máy, `Math.*Exact` ném `ArithmeticException`.
-- Đây là **hợp đồng ví dụ**. Ứng dụng cho phép giảm giá/hoàn tiền hoặc có hạn mức khác phải định nghĩa lại quy tắc, không sao chép số cận tùy tiện.
+- Each invoice has **1 to 1,000 lines**.
+- `quantity` per line is **1 to 1,000,000**.
+- `unitPriceCents` is a **non-negative integer**.
+- Final `totalCents` must not exceed **100,000,000 cents**.
+- All multiplications/additions must **not overflow `long`**.
+- No automatic rounding; values are already **integer cents**.
+- When input violates domain rules, throw `IllegalArgumentException`; on machine-type overflow, `Math.*Exact` throws `ArithmeticException`.
+- This is an **example contract**. Applications allowing discounts/refunds or different caps must redefine the rules rather than copying numbers arbitrarily.
 
-### 5.1. Vì sao chỉ kiểm tra `total <= MAX` là thiếu?
+### 5.1. Why checking only `total <= MAX` is insufficient
 
-Cách viết dễ sai:
+Error-prone code:
 
 ~~~java
-long subtotal = unitPriceCents * quantity; // Có thể tràn long.
-long total = previousTotal + subtotal;      // Có thể tràn long.
+long subtotal = unitPriceCents * quantity; // Can overflow long.
+long total = previousTotal + subtotal;      // Can overflow long.
 if (total > MAX_INVOICE_CENTS) {
     throw new IllegalArgumentException("invoice limit");
 }
 ~~~
 
-Đây là **mảnh code phản diện**. Nếu phép toán trước đó đã tràn, `total` có thể trở thành số âm hoặc số nhỏ giả, khiến so sánh hạn mức không bắt được vi phạm.
+This is an **anti-pattern snippet**. If earlier operations overflowed, `total` can become negative or falsely small, causing the cap comparison to miss the violation.
 
-Cách phù hợp hơn:
+Better approach:
 
 ~~~java
 long subtotal = Math.multiplyExact(
@@ -203,11 +203,11 @@ if (nextTotal > MAX_INVOICE_CENTS) {
 }
 ~~~
 
-Kiểm tra **tràn kiểu** và **giới hạn nghiệp vụ** là **hai bước độc lập**. Nếu hợp đồng không cho số âm, cần kiểm tra điều đó **trước khi nhân/cộng**.
+Checking **type overflow** and **business limits** are **two independent steps**. If the contract forbids negative numbers, validate that **before multiplying/adding**.
 
-### 5.2. Chương trình Java 17+ hoàn chỉnh
+### 5.2. Complete Java 17+ program
 
-Tạo file **`CheckedDomainArithmeticDemo.java`** (UTF-8). Mã dưới đây đã biên dịch/chạy trên OpenJDK 24 với `--release 17`.
+Create **`CheckedDomainArithmeticDemo.java`** (UTF-8). The code below compiled and ran on OpenJDK 24 with `--release 17`.
 
 ~~~java
 import java.math.BigDecimal;
@@ -285,14 +285,14 @@ public class CheckedDomainArithmeticDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CheckedDomainArithmeticDemo.java
 java CheckedDomainArithmeticDemo
 ~~~
 
-**Đầu ra đã kiểm chứng trên OpenJDK 24:**
+**Verified output on OpenJDK 24:**
 
 ~~~text
 valid-total=3550
@@ -308,142 +308,142 @@ exact-cents=1234
 fractional-cent=ARITHMETIC
 ~~~
 
-### 5.3. Phân tích từng kết quả
+### 5.3. Analysis of each result
 
-**Hóa đơn hợp lệ:**
+**Valid invoice:**
 
-- Dòng một: `1.250 × 2 = 2.500` cents.
-- Dòng hai: `350 × 3 = 1.050` cents.
-- Tổng `2.500 + 1.050 = 3.550` cents, dưới giới hạn.
-- `Math.multiplyExact` và `Math.addExact` đều hoàn tất; đầu ra `valid-total=3550`.
+- Line one: `1,250 × 2 = 2,500` cents.
+- Line two: `350 × 3 = 1,050` cents.
+- Total `2,500 + 1,050 = 3,550` cents, within limit.
+- Both `Math.multiplyExact` and `Math.addExact` succeed; output `valid-total=3550`.
 
-**Vượt hạn mức domain:** `100.000.001 × 1` vẫn nằm rất xa `Long.MAX_VALUE` nên không gây machine overflow. Nhưng nó lớn hơn `MAX_INVOICE_CENTS` và sinh `IllegalArgumentException`, vì vậy `domain-excess=DOMAIN`.
+**Domain cap exceeded:** `100,000,001 × 1` is nowhere near `Long.MAX_VALUE`, so it causes no machine overflow. However, it exceeds `MAX_INVOICE_CENTS` and raises `IllegalArgumentException`, yielding `domain-excess=DOMAIN`.
 
-**Tràn kiểu máy:** `Long.MAX_VALUE × 2` không vừa long nên `Math.multiplyExact` ném `ArithmeticException`. Vì vậy `machine-overflow=ARITHMETIC`; không có một “số tiền đã wrap” nào được dùng làm tổng.
+**Machine-type overflow:** `Long.MAX_VALUE × 2` does not fit in `long`, so `Math.multiplyExact` throws `ArithmeticException`. Thus `machine-overflow=ARITHMETIC`; no wrapped amount is ever used as a total.
 
-**Vượt int:** `Integer.MAX_VALUE + 1` với toán tử Java thông thường wrap thành `-2147483648`. `Math.addExact` phát hiện trường hợp đó và báo `ARITHMETIC`.
+**Exceeding `int`:** `Integer.MAX_VALUE + 1` with Java's ordinary operator wraps to `-2147483648`. `Math.addExact` catches that case and reports `ARITHMETIC`.
 
-**Trị tuyệt đối:** `Integer.MIN_VALUE` không có giá trị dương tương ứng trong `int`. `Math.absExact` ném thay vì trả một giá trị âm sai.
+**Absolute value:** `Integer.MIN_VALUE` has no corresponding positive `int`. `Math.absExact` throws instead of returning a wrong negative value.
 
-**Ép kiểu:** `3.000.000.000L` vừa long nhưng không vừa int. `Math.toIntExact` ném thay vì cắt bit.
+**Type narrowing:** `3,000,000,000L` fits in `long` but not `int`. `Math.toIntExact` throws instead of truncating bits.
 
-**Nhân trong long:** một toán hạng được đổi thành long **trước khi nhân**, nên `1.500.000.000 × 2 = 3.000.000.000` đúng.
+**Multiplying in `long`:** one operand is converted to `long` **before multiplication**, so `1,500,000,000 × 2 = 3,000,000,000` is accurate.
 
-**Trung gian lớn:** `BigInteger` biểu diễn `Long.MAX_VALUE × 2` thành số nguyên 18.446.744.073.709.551.614 mà không wrap long.
+**Large intermediate:** `BigInteger` represents `Long.MAX_VALUE × 2` as integer 18,446,744,073,709,551,614 without `long` wraparound.
 
-**Tiền thập phân:** `"12.34"` chuyển thành `1.234` cents nguyên. `"12.345"` chuyển thành `1.234,5` cents, không phải cents nguyên. `longValueExact()` từ chối phần lẻ bằng `ArithmeticException`. **Không được diễn giải mọi `ArithmeticException` là integer overflow**: ở trường hợp này lỗi là **mất phần thập phân**, còn ở phép nhân long là **tràn phạm vi**.
+**Decimal money:** `"12.34"` shifts to `1,234` integer cents. `"12.345"` shifts to `1,234.5` cents, which is not integer cents. `longValueExact()` rejects the fractional part via `ArithmeticException`. **Do not interpret every `ArithmeticException` as integer overflow**: here the failure is **fractional loss**, whereas in `long` multiplication it is **range overflow**.
 
-### 5.4. Ý nghĩa và giới hạn của bộ kiểm thử
+### 5.4. Purpose and scope of the test harness
 
-Hàm `expectFailure` cố ý in nhãn **ARITHMETIC** hoặc **DOMAIN** để chứng minh phân nhánh. Đây là helper **dành cho demo**, không phải API error handling hoàn chỉnh cho production. Code thực nên dùng thông báo lỗi có ngữ cảnh an toàn, log nguyên nhân đúng mức và không tự nuốt exception.
+`expectFailure` intentionally prints **ARITHMETIC** or **DOMAIN** labels to demonstrate branching. This is a **demo helper**, not complete production error handling. Real code should provide safe contextual error messages, log root causes at appropriate levels, and never swallow exceptions.
 
-Không kiểm thử bằng chuỗi tiếng Anh cụ thể từ `ArithmeticException.getMessage()`; message không phải hợp đồng ổn định cho mọi triển khai/JDK. Nên assert **loại lỗi, trạng thái, bất biến và hành vi**.
+Do not test by matching specific English strings from `ArithmeticException.getMessage()`; message text is not a stable contract across implementations/JDKs. Assert **error type, state, invariants, and behavior**.
 
-## 6. Phân biệt kiểm tra đầu vào, kiểm tra overflow và kiểm tra đầu ra
+## 6. Distinguishing input validation, overflow checks, and output checks
 
-Một phép tính an toàn thường có trình tự:
+A safe calculation typically follows this sequence:
 
 ~~~text
-Input từ API/database/file
+Input from API/database/file
     |
     v
-Xác nhận hợp đồng: đơn vị, không null, miền min/max
+Validate contract: unit, non-null, min/max domain bounds
     |
     v
-Chọn kiểu biểu diễn và phép tính đủ rộng
+Choose sufficiently wide representation and operation
     |
     v
-Tính bằng Math.*Exact / BigInteger / BigDecimal
+Compute with Math.*Exact / BigInteger / BigDecimal
     |
     v
-Kiểm tra giới hạn kết quả của domain
+Validate domain limits on result
     |
     v
-Chuyển đổi/ghi dữ liệu (nếu cần, dùng *Exact)
+Convert/persist data (use *Exact if narrowing)
 ~~~
 
-Nếu phép tính cần trung gian lớn hơn long, phải **chọn BigInteger từ trước**. Nếu đã dùng `long a*b` bị tràn, chuyển số đó sang BigInteger sau không sửa được.
+If a calculation requires intermediates larger than `long`, **choose `BigInteger` upfront**. Converting an already overflowed `long a*b` to `BigInteger` afterward fixes nothing.
 
-### 6.1. Đầu vào sai khác overflow
+### 6.1. Invalid input differs from overflow
 
-Ví dụ một số lượng `-2` không tràn int; nó chỉ sai vì contract không cho phép lượng âm. Hàm kiểm tra nên dùng `IllegalArgumentException` hoặc một lỗi validation phù hợp.
+For instance, a quantity of `-2` does not overflow `int`; it is simply invalid because the contract forbids negative quantities. Validation should raise `IllegalArgumentException` or a suitable validation error.
 
-### 6.2. Arithmetic overflow khác vượt hạn mức
+### 6.2. Arithmetic overflow differs from domain cap violation
 
-Một tổng bằng `100_000_001L` là số long hoàn toàn hợp lệ. Nếu domain chỉ chấp nhận đến `100_000_000L`, hãy từ chối có lý do riêng.
+A total of `100_000_001L` is a completely valid `long`. If the domain only allows up to `100_000_000L`, reject it for that domain reason.
 
-**Không viết điều kiện**:
+**Do not write conditions like:**
 
 ~~~java
 if (total < 0) {
-    // Chắc chắn đã overflow?
+    // Surely it overflowed?
 }
 ~~~
 
-Một tổng âm có thể là dữ liệu **hợp lệ** trong domain cho số dư có nợ, hoặc là kết quả từ input âm mà ứng dụng quên validate. Ngược lại, **overflow cũng có thể tạo ra số dương**, không chỉ âm. Kiểm tra dấu không thể thay thế cho `Math.*Exact`.
+A negative total may be **valid** in a domain allowing debit balances, or result from negative inputs that the application forgot to validate. Conversely, **overflow can also produce positive numbers**, not just negative ones. Sign checks cannot replace `Math.*Exact`.
 
-### 6.3. Kiểm tra ngay trong chuỗi cộng dồn
+### 6.3. Check at every step of an accumulation loop
 
-Với hàng nghìn dòng, mỗi bước `Math.addExact(total, subtotal)` cần giữ nguyên tính chính xác. Nếu dùng cộng thông thường rồi chỉ kiểm tra tổng ở cuối, các giá trị trung gian có thể wrap trước đó.
+Across thousands of lines, each `Math.addExact(total, subtotal)` preserves exactness. Using ordinary addition and checking the total only at the end lets intermediate values wrap beforehand.
 
-Trong domain **chỉ cho phép số không âm**, sau mỗi phép cộng có thể kiểm tra luôn hạn mức domain để dừng sớm. Với domain cho phép số âm và bù trừ, không được dùng cùng cách chặn “tổng tạm vượt max” mà không xem lại đặc tả của phép tính/điều kiện giao dịch.
+In domains **allowing only non-negative numbers**, you can also check the domain cap right after each addition to fail early. In domains allowing negative numbers and offsets, do not apply that same "intermediate sum exceeds max" rejection without reviewing the calculation/transaction specification.
 
-## 7. Khi nào chọn int, long, BigInteger hay BigDecimal?
+## 7. When to choose int, long, BigInteger, or BigDecimal?
 
-| Loại dữ liệu | Ưu tiên | Cần chú ý |
+| Data kind | Preferred choice | Watch out for |
 | --- | --- | --- |
-| Số lượng nhỏ có min/max đã rõ | `int` | Kiểm tra miền; tổng hoặc tích có thể cần long |
-| Số tiền theo **đơn vị nhỏ nhất nguyên** với cận rõ | `long` + `Math.*Exact` | Dùng đúng currency scale; không vượt domain cap |
-| Offset, size, timestamp count lớn | `long` + kiểm tra tràn/miền | Không ép về int trước khi kiểm tra |
-| Số nguyên không có cận long hợp lệ | `BigInteger` | Dù không có fixed-width overflow như long, vẫn giới hạn CPU/memory và domain |
-| Giá, thuế, lãi suất, tỷ lệ cần decimal | `BigDecimal` + scale/rounding policy | Quy tắc làm tròn phải rõ; tránh double không cần thiết |
-| Bộ đếm hash/cyclic/bit-mask có modulo cố ý | `int/long` với wrap có chủ đích | Cần ghi rõ modulus; không áp logic đó cho tiền/quota |
+| Small quantities with known min/max | `int` | Validate domain; sums or products may still need `long` |
+| Money in **integer smallest units** with known cap | `long` + `Math.*Exact` | Use correct currency scale; enforce domain cap |
+| Large offsets, sizes, timestamp counts | `long` + overflow/domain checks | Do not cast to `int` before checking |
+| Integers without a valid `long` bound | `BigInteger` | No fixed-width `long` overflow, yet still bounded by CPU/memory and domain |
+| Prices, taxes, interest, rates needing decimals | `BigDecimal` + scale/rounding policy | Rounding rules must be explicit; avoid `double` unnecessarily |
+| Hash/cyclic/bit-mask counters with intentional modulo | `int/long` with deliberate wrap | Document modulus; never apply that logic to money/quotas |
 
-### Một contract có thể bảo đảm kiểu nhỏ luôn đủ
+### A contract can prove a smaller type always suffices
 
-Nếu một phép nhân có hai toán hạng bị giới hạn ở `0..1_000`, tích tối đa là 1.000.000 và chắc chắn vừa int. Trong trường hợp đó, phép nhân int thường là toán học an toàn theo chứng minh miền, không bắt buộc gọi `multiplyExact` ở mọi chỗ.
+If a multiplication has both operands bounded to `0..1_000`, the maximum product is 1,000,000 and is guaranteed to fit in `int`. In that case, ordinary `int` multiplication is mathematically safe by domain proof, and calling `multiplyExact` everywhere is not strictly mandatory.
 
-Tuy nhiên, thêm `multiplyExact` ở ranh giới nhạy cảm có thể bảo vệ code khi contract thay đổi hoặc validation bị bỏ sót. Quyết định dựa vào **yêu cầu tính đúng, độ tin cậy của invariant và kiểm thử thực tế**, không chỉ sở thích viết cú pháp.
+Nevertheless, adding `multiplyExact` at sensitive boundaries protects code if contracts evolve or validation is missed. Decide based on **correctness requirements, invariant reliability, and actual testing**, not mere syntactic preference.
 
-### Mỗi đơn vị cần gắn với một kiểu/hợp đồng rõ
+### Every unit needs an explicit type/contract
 
-Không nên nhân trực tiếp giá trị “12.34 dollars” kiểu `double` với số cents mà không chuyển đổi. Tương tự, cộng “milliseconds” vào biến đang giữ “nanoseconds” có thể sai cả khi `Math.addExact` không báo overflow.
+Do not multiply `"12.34 dollars"` as a `double` directly with cents without unit conversion. Similarly, adding `"milliseconds"` to a variable holding `"nanoseconds"` is wrong even if `Math.addExact` reports no overflow.
 
-Với dữ liệu thời gian, ưu tiên những kiểu như `Duration`/`Instant` khi phù hợp; với tiền, cân nhắc một value object hoặc record có tên field chỉ rõ đơn vị `amountCents`, currency và các invariant.
+For time data, prefer types like `Duration`/`Instant` where appropriate; for money, consider a value object or record whose field names clarify units (`amountCents`), currency, and invariants.
 
-**Kiểu số học không tự chứng minh rằng hai biến cùng đơn vị.**
+**Arithmetic types do not automatically prove that two variables share the same unit.**
 
-## 8. Bẫy thu hẹp kiểu và phép nhân trước khi widen
+## 8. Narrowing traps and multiplication before widening
 
-Một bug phổ biến:
+A common bug:
 
 ~~~java
 int unitPriceCents = 1_500_000_000;
 int quantity = 2;
 
-// Sai: phép nhân được tính theo int trước khi chuyển sang long.
+// Wrong: multiplication runs in int before widening to long.
 long alreadyOverflowed = unitPriceCents * quantity;
 
-// Đúng nếu miền cho phép tích dưới Long.MAX_VALUE.
+// Right if domain allows products below Long.MAX_VALUE.
 long accurate = Math.multiplyExact(
         (long) unitPriceCents, (long) quantity);
 ~~~
 
-Giải thích cụ thể:
+Detailed explanation:
 
-- Trong phép toán int × int, **binary numeric promotion** giữ kết quả trong int.
-- Biến bên trái có kiểu `long` không thay đổi kiểu phép toán đã diễn ra bên phải.
-- Ép kiểu **sau** phép nhân như `(long)(a * b)` không giúp lấy lại số đã mất.
-- Ép kiểu **trước** phép nhân như `(long)a * b` giúp thực hiện nhân trong long, nhưng nếu hợp đồng vẫn có thể vượt long, dùng `Math.multiplyExact` để kiểm tra.
-- Nếu phép toán có kiểu `int` và hợp đồng yêu cầu kết quả cũng là int, dùng `Math.multiplyExact(int,int)` trực tiếp.
+- In `int × int`, **binary numeric promotion** keeps the result in `int`.
+- A `long` variable on the left does not change the arithmetic type used on the right.
+- Casting **after** multiplication like `(long)(a * b)` cannot recover lost bits.
+- Casting **before** multiplication like `(long)a * b` executes multiplication in `long`, though if the contract can still exceed `long`, use `Math.multiplyExact` to check.
+- If the operation is `int` and the contract also mandates an `int` result, call `Math.multiplyExact(int,int)` directly.
 
-Có một API `Math.multiplyFull(int,int)` (Java 9+) trả tích toán học đầy đủ của hai int dưới dạng long. Nó có ích khi kết quả có thể vượt int nhưng luôn vừa long. Tuy nhiên khi thao tác từ dữ liệu đã là long, hãy dùng overload exact tương ứng.
+There is also `Math.multiplyFull(int,int)` (Java 9+), which returns the full mathematical product of two `int`s as `long`. It helps when results can exceed `int` yet always fit in `long`. When starting from `long` inputs, however, use the matching exact overload.
 
-### Ví dụ về chia số trước hay sau khi nhân
+### Example: dividing before vs. after multiplying
 
-Giả sử tính toán `(a*b)/c`. Dù kết quả cuối cùng có thể vừa long, tích `a*b` có thể vượt `Long.MAX_VALUE`. Nếu dùng `Math.multiplyExact` thì **nó phải ném đúng**, không phải “quá nghiêm”.
+Suppose you compute `(a*b)/c`. Even if the final result fits in `long`, `a*b` may exceed `Long.MAX_VALUE`. When `Math.multiplyExact` throws there, **it is throwing correctly**, not being "overly strict."
 
-Khi cần tính hợp lệ mà trung gian vượt long, dùng `BigInteger` rồi chuyển về long **chỉ sau khi đã kiểm tra kết quả**:
+When intermediates legitimately exceed `long`, use `BigInteger` and convert back to `long` **only after checking the result**:
 
 ~~~java
 import java.math.BigInteger;
@@ -462,30 +462,30 @@ if (!qr[1].equals(BigInteger.ZERO)) {
 long result = qr[0].longValueExact(); // 3000000000
 ~~~
 
-Đây là **mảnh code minh họa**, không cần có mặt trong class demo. Dùng `divideAndRemainder` để phát hiện trường hợp phép chia không cho **số nguyên chính xác**. Một lời gọi `BigInteger.divide(c)` đơn lẻ có thể **bỏ phần dư**, tùy yêu cầu. `longValueExact()` chỉ kiểm tra kết quả đã rút về có vừa long không.
+This is an **illustrative snippet** and need not appear in the demo class. Using `divideAndRemainder` detects when division does not yield an **exact integer**. A standalone `BigInteger.divide(c)` **discards remainders**, depending on requirements. `longValueExact()` only checks whether the reduced quotient fits in `long`.
 
-## 9. Chia số nguyên: trường hợp đặc biệt dễ bỏ sót
+## 9. Integer division: an easily missed special case
 
-Cần biết rằng toán tử chia nguyên có một dạng tràn khác cộng/trừ/nhân.
+Note that integer division has a different overflow mode from addition/subtraction/multiplication.
 
-Trong Java:
+In Java:
 
 ~~~java
 int result = Integer.MIN_VALUE / -1;
-System.out.println(result); // -2147483648, KHÔNG ném exception.
+System.out.println(result); // -2147483648, DOES NOT throw exception.
 ~~~
 
-Kết quả toán học là `2147483648`, không vừa int. Theo Java Language Specification, **trường hợp riêng `MIN_VALUE / -1` trả chính `MIN_VALUE` mà không ném exception**. Ngược lại, chia nguyên cho 0 ném `ArithmeticException`.
+The mathematical quotient is `2147483648`, which does not fit in `int`. Per the Java Language Specification, **the special case `MIN_VALUE / -1` returns `MIN_VALUE` itself without throwing**. Conversely, integer division by 0 throws `ArithmeticException`.
 
-**Từ Java 18**, có thể dùng:
+**From Java 18 onward**, you can use:
 
 ~~~java
 int quotient = Math.divideExact(x, y);
 ~~~
 
-Đây là **mảnh code Java 18+**, không được chèn vào ví dụ mục 5 nhắm Java 17. Phương thức ném `ArithmeticException` nếu chia cho 0 hoặc quotient overflow. Tài liệu hiện hành còn cung cấp `Math.floorDivExact` và `Math.ceilDivExact` (Java 18+) cho các quy tắc làm tròn khác của phép chia nguyên.
+This is a **Java 18+ snippet** and must not be inserted into Section 5's Java 17 example. It throws `ArithmeticException` on division by 0 or quotient overflow. Current APIs also provide `Math.floorDivExact` and `Math.ceilDivExact` (Java 18+) for other integer-division rounding rules.
 
-Nếu buộc hỗ trợ Java 17, có thể tự chặn trường hợp tràn của `int`:
+If you must support Java 17, guard the `int` overflow case manually:
 
 ~~~java
 static int checkedDivision17(int x, int y) {
@@ -499,9 +499,9 @@ static int checkedDivision17(int x, int y) {
 }
 ~~~
 
-Đây là mảnh phương thức Java 17 hợp lệ; với `long` áp dụng cùng nguyên tắc cho `Long.MIN_VALUE / -1L`.
+This is a valid Java 17 method snippet; for `long`, apply the same logic to `Long.MIN_VALUE / -1L`.
 
-**`divideExact` không có nghĩa thương luôn không có phần dư.** Chẳng hạn `7 / 2` theo phép chia nguyên bằng `3` và không overflow; `Math.divideExact(7,2)` cũng trả **3** ở Java 18+. Nếu contract yêu cầu chia hết, **kiểm tra phần dư riêng**:
+**`divideExact` does not mean the quotient has no remainder.** For instance, `7 / 2` in integer division equals `3` without overflow; `Math.divideExact(7,2)` likewise returns **3** in Java 18+. If the contract requires exact divisibility, **check the remainder separately**:
 
 ~~~java
 if (x % y != 0) {
@@ -510,24 +510,24 @@ if (x % y != 0) {
 int result = checkedDivision17(x, y);
 ~~~
 
-Đây là mảnh sử dụng giả định `y != 0` đã được kiểm tra; muốn chắc chắn, gọi hàm checked division trước rồi kiểm tra dư, hoặc tự guard y trước. Không diễn giải tên “Exact” là “số học hữu tỉ có vô hạn độ chính xác”.
+This snippet assumes `y != 0` has already been verified; to be sure, invoke checked division first and then check the remainder, or guard `y` upfront. Do not interpret "Exact" as "infinite-precision rational arithmetic."
 
-## 10. Chuyển đổi hẹp cũng phải có hợp đồng
+## 10. Narrowing conversions also need contracts
 
-### 10.1. Long sang int
+### 10.1. Long to int
 
 ~~~java
 long rowCount = 3_000_000_000L;
 
-int wrong = (int) rowCount; // Cắt bớt bit, giá trị sai.
+int wrong = (int) rowCount; // Truncates bits, wrong value.
 int checked = Math.toIntExact(rowCount); // ArithmeticException.
 ~~~
 
-`Math.toIntExact` rất phù hợp ở ranh giới API chỉ nhận `int`: chỉ số buffer, tham số method legacy, cột SQL kiểu 32 bit hoặc chiều dài array. Không ép kiểu chỉ để làm biến vừa signature.
+`Math.toIntExact` fits well at boundaries of APIs accepting only `int`: buffer indices, legacy method parameters, 32-bit SQL columns, or array lengths. Never cast merely to satisfy a method signature.
 
-**Chú ý:** kiểm tra tràn số không tự chứng minh index hợp lệ. Một `long offset=100` chuyển sang int chính xác vẫn có thể vượt chiều dài mảng 50; cần kiểm tra `0 <= index < length` riêng.
+**Note:** overflow checking does not prove an index is in bounds. A `long offset=100` converts cleanly to `int` yet still exceeds an array of length 50; check `0 <= index < length` separately.
 
-### 10.2. BigInteger/BigDecimal sang primitive
+### 10.2. BigInteger/BigDecimal to primitive
 
 ~~~java
 import java.math.BigInteger;
@@ -537,28 +537,28 @@ long a = new BigInteger("123456789").longValueExact();
 long b = new BigDecimal("1200.00").longValueExact();
 ~~~
 
-Hai ví dụ chuyển đổi trên không mất phần giá trị (BigDecimal có phần thập phân chỉ gồm zeros). Trái lại:
+Both conversions above lose no value (`BigDecimal` has only zeros after the decimal point). By contrast:
 
-- `new BigInteger("999999999999999999999").longValueExact()` ném nếu vượt long.
-- `new BigDecimal("1.5").longValueExact()` ném do mất phần lẻ.
-- `new BigDecimal("1.5").longValue()` có thể trả 1, tức **bỏ phần lẻ**, không phù hợp khi contract yêu cầu chính xác.
+- `new BigInteger("999999999999999999999").longValueExact()` throws if exceeding `long`.
+- `new BigDecimal("1.5").longValueExact()` throws due to fractional loss.
+- `new BigDecimal("1.5").longValue()` returns 1, **dropping the fractional part**, which is unsuitable when the contract requires exactness.
 
-Nếu một API đầu ra chỉ nhận `int`/`long`, hãy chuyển bằng `*ValueExact()` và xử lý lỗi rõ thay vì ép cắt số.
+If an output API only accepts `int`/`long`, convert using `*ValueExact()` and handle errors explicitly rather than truncating numbers.
 
-## 11. Giá trị tiền, scale và chính sách làm tròn
+## 11. Monetary values, scale, and rounding policies
 
-Một hợp đồng tiền tệ thường khó hơn kiểm tra integer overflow vì có **đơn vị, currency, số chữ số thập phân và làm tròn**.
+Monetary contracts are often harder than integer overflow checks because they involve **units, currency, decimal places, and rounding**.
 
-### 11.1. Dùng long cents khi miền tiền đã quy về số nguyên
+### 11.1. Using long cents when money is normalized to integers
 
-Nếu API chỉ nhận số cents nguyên, dữ liệu có thể được lưu bằng long kèm cap. Điều kiện:
+If an API only takes integer cents, values can be stored as `long` with a cap. Conditions:
 
-- Currency có quy tắc decimal scale phù hợp với đơn vị “cents” của hệ thống (không phải mọi currency đều có 2 decimal places).
-- Nguồn dữ liệu không được tự làm tròn.
-- Đơn giá, số lượng và tổng đều có cận được kiểm tra.
-- Tất cả các phép cộng/trừ/nhân dùng width đúng và có kiểm tra nếu có nguy cơ tràn.
+- The currency's decimal scale matches the system's "cents" unit (not every currency has 2 decimal places).
+- Input sources must not silently round.
+- Unit price, quantity, and total all have validated bounds.
+- All additions/subtractions/multiplications use the right width and check for overflow risk.
 
-### 11.2. Nhận giá trị decimal từ API
+### 11.2. Accepting decimal values from APIs
 
 ~~~java
 import java.math.BigDecimal;
@@ -568,13 +568,13 @@ long cents = amount.movePointRight(2).longValueExact();
 // cents == 1234
 ~~~
 
-Nếu nhập `"12.345"` thì dịch phải hai chữ số cho kết quả `1234.5`, không thể chuyển thành long cents nguyên mà không mất mát; `longValueExact()` ném `ArithmeticException`.
+Passing `"12.345"` shifts right by two digits to `1234.5`, which cannot become integer `long` cents without loss; `longValueExact()` throws `ArithmeticException`.
 
-Điều này **khác** tràn `long`. Nó báo giá trị có độ chính xác không phù hợp với **hợp đồng số cents nguyên**.
+This **differs** from `long` overflow. It signals precision incompatible with the **integer-cents contract**.
 
-### 11.3. Nếu nghiệp vụ *cho phép* làm tròn
+### 11.3. When business logic *permits* rounding
 
-Một hợp đồng khác có thể cho phép hai chữ số thập phân với `RoundingMode.HALF_EVEN` hoặc `HALF_UP`. Khi đó phải viết rõ chính sách:
+Another contract may allow two decimal places with `RoundingMode.HALF_EVEN` or `HALF_UP`. In that case, state the policy explicitly:
 
 ~~~java
 import java.math.BigDecimal;
@@ -583,24 +583,24 @@ import java.math.RoundingMode;
 BigDecimal rounded =
         new BigDecimal("12.345")
             .setScale(2, RoundingMode.HALF_EVEN);
-// Với HALF_EVEN, số 12.345 trở thành 12.34.
+// With HALF_EVEN, 12.345 becomes 12.34.
 ~~~
 
-Đây là **mảnh code**. Quy tắc HALF_EVEN ở trường hợp đúng giữa hai kết quả lựa chọn chữ số cuối chẵn; tổ chức có thể yêu cầu một phương thức khác theo chuẩn kế toán/thuế.
+This is a **code snippet**. `HALF_EVEN` rounds ties to the nearest even final digit; an organization may mandate a different mode per accounting/tax standards.
 
-**Đừng đưa một `RoundingMode` vào code chỉ để ngăn exception.** Quy tắc làm tròn là quyết định nghiệp vụ, không phải cách khắc phục lỗi một cách tùy tiện. Với hợp đồng **không cho làm tròn**, dùng `RoundingMode.UNNECESSARY`/`longValueExact()` để từ chối dữ liệu không đúng.
+**Never insert a `RoundingMode` just to silence an exception.** Choosing a rounding rule is a business decision, not an arbitrary workaround. For contracts **forbidding rounding**, use `RoundingMode.UNNECESSARY`/`longValueExact()` to reject non-conforming inputs.
 
-### 11.4. Vì sao không dùng double cho tiền cần chính xác decimal?
+### 11.4. Why not use double for decimal-exact money?
 
-Số thực IEEE 754 kiểu `double` thường không thể biểu diễn chính xác nhiều phân số thập phân. `Math.addExact` **không có overload cho double** và không phát hiện sai số dấu phẩy động.
+IEEE 754 `double` floating-point numbers cannot represent many decimal fractions accurately. `Math.addExact` **has no `double` overload** and cannot detect floating-point drift.
 
-Nếu giao thức yêu cầu số thập phân chính xác, ưu tiên truyền giá trị ở dạng **chuỗi thập phân có hợp đồng rõ**, tạo `BigDecimal(String)` hoặc truyền long theo đơn vị nhỏ nhất. Không tạo `new BigDecimal(double)` từ một giá trị double đã mang sai số rồi nghĩ rằng precision được phục hồi.
+If the protocol requires exact decimals, prefer transmitting values as **contracted decimal strings**, constructing `BigDecimal(String)`, or transmitting `long` in smallest units. Never construct `new BigDecimal(double)` from an already imprecise `double` thinking precision will be restored.
 
-## 12. Lựa chọn overflow, wrap, clamp hay BigInteger theo mục đích
+## 12. Choosing overflow, wrap, clamp, or BigInteger by intent
 
-### 12.1. Exact/fail fast: tính toán an toàn
+### 12.1. Exact/fail-fast: safe computation
 
-Ứng dụng billing, inventory, account quota, financial reconciliation, file size/offset hoặc security counter thường nên **từ chối phép tính không biểu diễn được** và báo rõ trường hợp dữ liệu không hợp lệ.
+Billing, inventory, account quotas, financial reconciliation, file sizes/offsets, or security counters should normally **reject unrepresentable calculations** and report invalid data clearly.
 
 ~~~java
 long next = Math.addExact(current, delta);
@@ -609,51 +609,51 @@ if (next > maximumAllowed) {
 }
 ~~~
 
-Nếu domain cho phép số âm, cần kiểm tra thêm **minAllowed** theo hợp đồng. `Math.addExact` không tự biết khoảng nghiệp vụ.
+If the domain allows negative numbers, also check **`minAllowed`** per contract. `Math.addExact` does not know business bounds.
 
-### 12.2. Wrap-around: chỉ khi hợp đồng định nghĩa modulo
+### 12.2. Wrap-around: only when the contract defines modulo
 
-Một số thuật toán bit manipulation, checksum hoặc hash có thể cố ý dùng phép toán modulo \(2^{32}\). Khi đó **wrap có thể là một phần thuật toán**. Cần ghi chú rõ và viết test xác nhận kết quả theo đặc tả, không copy code này sang tiền/quota.
+Some bit-manipulation, checksum, or hash algorithms deliberately use modulo \(2^{32}\) arithmetic. There **wrapping can be part of the algorithm**. Document it clearly and write tests verifying specification behavior; never copy that code to money or quotas.
 
-### 12.3. Saturation/clamp: phải được định nghĩa *trước*
+### 12.3. Saturation/clamping: must be defined *upfront*
 
-Trong đo lường hoặc UI progress indicator, có thể có hợp đồng “mọi giá trị vượt 100 chỉ hiển thị là 100”. Đây là saturation của **giá trị hiển thị**, không nhất thiết là cách lưu trữ dữ liệu gốc.
+In telemetry or UI progress indicators, a contract might state "any value above 100 displays as 100." That saturates the **displayed value**, not necessarily the underlying stored data.
 
-Không làm:
+Do not write:
 
 ~~~java
-// Sai nếu phép cộng đã tràn trước khi clamp:
+// Wrong if addition already overflowed before clamping:
 long displayed = Math.min(100L, current + delta);
 ~~~
 
-Nếu `current + delta` đã overflow, việc `Math.min` sau đó không cứu được dữ liệu.
+If `current + delta` overflows, calling `Math.min` afterward cannot salvage the data.
 
-Muốn saturation, cần **kiểm tra trước khi cộng** (cẩn thận cả dấu âm) hoặc tính bằng `BigInteger` rồi so với giới hạn trước khi chuyển kiểu. Quan trọng hơn, phải xác nhận hợp đồng thật sự cho phép mất phần vượt giới hạn.
+To saturate safely, **check before adding** (watching negative signs too) or compute in `BigInteger` and compare against bounds before converting. More importantly, confirm the contract truly allows discarding the excess.
 
-### 12.4. BigInteger không có nghĩa không giới hạn tài nguyên
+### 12.4. BigInteger does not mean unlimited resources
 
-`BigInteger` không wrap ở 32/64 bit theo kiểu `int/long`, nhưng phép toán vẫn dùng CPU, bộ nhớ và có giới hạn triển khai. Với input không tin cậy, cần giới hạn:
+`BigInteger` does not wrap at 32/64 bits like `int`/`long`, yet operations still consume CPU, memory, and face implementation limits. For untrusted inputs, limit:
 
-- Số chữ số/độ dài chuỗi đầu vào.
-- Số lượng phép toán, độ lớn của phép lũy thừa.
-- Độ dài dữ liệu trung gian và timeout/budget xử lý.
-- Quy tắc miền nghiệp vụ sau phép tính.
+- Number of digits / input string length.
+- Operation counts and exponentiation sizes.
+- Intermediate data size and processing timeouts/budgets.
+- Business domain rules after computation.
 
-**BigInteger không thay thế validation.** Nếu hợp đồng chỉ cho tổng tối đa 100.000.000 cents, dùng BigInteger rồi chấp nhận 10^50 cents vẫn sai nghiệp vụ.
+**`BigInteger` does not replace validation.** If a contract caps totals at 100,000,000 cents, using `BigInteger` and accepting 10^50 cents is still a business bug.
 
-## 13. Hợp đồng đồng thời: AtomicLong vẫn có thể tràn
+## 13. Concurrency contracts: AtomicLong can still overflow
 
-Trong một hệ thống có nhiều threads, nhiều phép `Math.addExact` trên biến long thông thường **không tự trở thành atomic**.
+In a multi-threaded system, multiple `Math.addExact` calls on an ordinary `long` variable **do not automatically become atomic**.
 
-Ví dụ phản diện:
+Anti-pattern:
 
 ~~~java
 long current = balance;
 long updated = Math.addExact(current, delta);
-balance = updated; // Có thể lost update nếu nhiều threads cùng truy cập.
+balance = updated; // Lost update possible under concurrent access.
 ~~~
 
-Nếu `balance` được dùng chung giữa threads, việc đọc/tính/ghi cần đồng bộ. Một lựa chọn Java hiện hành là `AtomicLong.updateAndGet`:
+If `balance` is shared across threads, read/compute/write must be synchronized. One current Java option is `AtomicLong.updateAndGet`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -671,46 +671,46 @@ long updated = used.updateAndGet(current -> {
 });
 ~~~
 
-Đây là **mảnh code hợp lệ trong một phương thức**. Callback của `updateAndGet` có thể bị gọi **nhiều lần khi CAS phải retry**, nên hàm cập nhật phải **không tạo side effects** (không gửi email, ghi hóa đơn, đặt hàng hoặc tăng counter khác bên trong callback).
+This is a **valid code snippet inside a method**. The `updateAndGet` callback may be invoked **multiple times when CAS retries**, so the update function must **have no side effects** (never send emails, write invoices, place orders, or increment other counters inside the callback).
 
-`AtomicLong.addAndGet(delta)` có atomicity cho update nhưng **không tự kiểm tra overflow**: nó vẫn dùng số học long. Nếu contract cần vừa atomic vừa checked, kết hợp như trên hoặc thiết kế lock/transaction phù hợp.
+`AtomicLong.addAndGet(delta)` provides update atomicity but **does not check overflow**: it still uses ordinary `long` arithmetic. If the contract needs both atomic and checked behavior, combine them as above or use proper locks/transactions.
 
-Đối với tài khoản tiền trong hệ thống phân tán, `AtomicLong` trong một JVM **không thể thay thế** database transaction, kiểm soát đồng thời liên tiến trình và quy tắc nhất quán của hệ thống.
+For monetary accounts in distributed systems, an in-JVM `AtomicLong` **cannot replace** database transactions, inter-process concurrency control, and system consistency rules.
 
-## 14. Input từ JSON, database hoặc văn bản
+## 14. Input from JSON, databases, or text
 
-Một chương trình có thể làm đúng mọi phép `Math.*Exact` nhưng vẫn nhận dữ liệu sai từ đầu vào:
+A program can get every `Math.*Exact` call right and still accept bad input:
 
-- Chuỗi `"999999999999999999999"` vượt long khi parse bằng `Long.parseLong`.
-- Chuỗi `"-5"` vừa long nhưng có thể sai contract số lượng không âm.
-- JSON integer được client xử lý qua một kiểu floating-point có thể đã mất độ chính xác trước khi server nhận.
-- Database column `INT` không chứa được một long hợp lệ nếu không kiểm tra khi ghi.
-- Một trường không có đơn vị rõ gây nhầm **đồng/cents**, **seconds/milliseconds** hoặc **bytes/KiB**.
+- String `"999999999999999999999"` overflows `long` when parsed with `Long.parseLong`.
+- String `"-5"` fits in `long` yet violates a non-negative quantity contract.
+- JSON integers processed by a client through a floating-point type may already lose precision before reaching the server.
+- A database `INT` column cannot store a valid `long` without checking on write.
+- A field without explicit units causes confusion between **dollars/cents**, **seconds/milliseconds**, or **bytes/KiB**.
 
-**Phân biệt các tầng lỗi:**
+**Separate error layers:**
 
-| Tầng | Vấn đề | Nên kiểm tra bằng |
+| Layer | Issue | Check with |
 | --- | --- | --- |
-| Parse | Chuỗi không phải số hợp lệ hoặc quá độ rộng của `long` | `Long.parseLong`, `NumberFormatException`, schema validation |
-| Domain | Giá trị âm, vượt min/max, sai scale hoặc currency | Hàm validation theo hợp đồng |
-| Computation | Phép cộng/trừ/nhân không vừa int/long | `Math.*Exact` |
-| Conversion | Chuyển `long→int` hoặc `BigDecimal→long` mất thông tin | `Math.toIntExact`, `*ValueExact()` |
-| Persistence | DB/file/protocol không giữ được giá trị | Kiểu column, serialization và round-trip tests |
+| Parse | Non-numeric string or wider than `long` | `Long.parseLong`, `NumberFormatException`, schema validation |
+| Domain | Negative value, out of min/max, wrong scale or currency | Contract validation functions |
+| Computation | Addition/subtraction/multiplication exceeds `int`/`long` | `Math.*Exact` |
+| Conversion | `long→int` or `BigDecimal→long` loses information | `Math.toIntExact`, `*ValueExact()` |
+| Persistence | DB/file/protocol cannot store the value | Column types, serialization, and round-trip tests |
 
-Đừng sửa một `NumberFormatException` do input quá lớn bằng cách **parse thành double rồi cast về long**; điều đó có thể gây mất giá trị. Chọn schema và kiểu dữ liệu phù hợp ngay từ biên.
+Do not work around a `NumberFormatException` from an oversized input by **parsing as `double` and casting to `long`**; that can corrupt the value. Choose matching schemas and types right at the boundary.
 
-## 15. Xử lý lỗi ở ranh giới API và trong hệ thống
+## 15. Error handling at API boundaries and within the system
 
-Một contract tốt quy định cả **đầu ra thành công lẫn kết quả khi thất bại**.
+A good contract specifies both **success outputs and failure outcomes**.
 
-Ví dụ API nhận số lượng:
+Example API accepting quantity:
 
-- Không phải số, thiếu trường, quá 1.000.000, hoặc số âm: trả **lỗi validation** theo giao thức API (ví dụ HTTP 400/422 tùy hợp đồng), không tạo hóa đơn.
-- Một phép tính bất ngờ vượt giới hạn của long: **không ghi kết quả đã wrap**. Có thể là dấu hiệu dữ liệu đầu vào không giới hạn đủ chặt, lỗi logic hoặc thay đổi yêu cầu; ghi log có kiểm soát, chuyển về mã lỗi phù hợp.
-- Tổng hợp lệ kiểu máy nhưng vượt cap: trả **lỗi domain** rõ ràng.
-- Hệ thống cần hỗ trợ giá trị thực sự lớn hơn long: nâng contract và kiểu lưu trữ, không giả lập bằng cách nuốt `ArithmeticException`.
+- Non-numeric, missing field, over 1,000,000, or negative: return a **validation error** per API protocol (e.g., HTTP 400/422 per contract) without creating an invoice.
+- An unexpected calculation exceeds `long` bounds: **do not persist wrapped results**. This may signal insufficiently bounded input, a logic bug, or evolving requirements; log safely and map to an appropriate error code.
+- Machine-valid total exceeding cap: return an explicit **domain error**.
+- System needs to support values genuinely larger than `long`: upgrade the contract and storage types rather than faking it by swallowing `ArithmeticException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -718,56 +718,56 @@ try {
     validateTotal(total);
     save(total);
 } catch (ArithmeticException overflow) {
-    // Không lưu giá trị sai. Ghi lỗi/đổi thành lỗi domain
-    // tại ranh giới phù hợp, không tự chọn total = 0.
+    // Do not save corrupted value. Log/translate to domain error
+    // at the proper boundary; never arbitrarily pick total = 0.
 }
 ~~~
 
-Đây là **mảnh code minh họa**: `validateTotal` và `save` cần được ứng dụng định nghĩa. Trong service thật, cần bảo đảm **không ghi trạng thái một phần** trước khi validation/thao tác tính toán hoàn thành; dùng transaction nếu nhiều thay đổi phải cùng thành công/thất bại.
+This is an **illustrative snippet**: `validateTotal` and `save` must be defined by the application. In a real service, ensure **no partial state is persisted** before validation/computation finishes; use transactions if multiple mutations must succeed or fail together.
 
-Không dựa trên chuỗi tiếng Anh của `ArithmeticException.getMessage()` để quyết định logic API. Phần mềm có thể thay đổi JDK, ngôn ngữ và công cụ log; điều nên kiểm thử là exception type và invariant.
+Do not rely on English wording in `ArithmeticException.getMessage()` for API branching. Software can change JDKs, locales, and logging tools; test exception type and invariants instead.
 
-**Không dùng `assert` làm validation đầu vào**: Java assertions thường bị tắt trong production nếu không bật `-ea`; hơn nữa lỗi dữ liệu đầu vào khác với một assertion về invariant nội bộ.
+**Do not use `assert` as input validation**: Java assertions are usually disabled in production unless `-ea` is passed; moreover, invalid external input differs from an internal invariant assertion.
 
-## 16. Kiểm thử theo biên và thuộc tính
+## 16. Boundary and property-based testing
 
-Một số unit tests quan trọng cho hợp đồng “hóa đơn 1–1000 dòng, quantity 1–1.000.000, total ≤100.000.000 cents”:
+Key unit tests for the contract "invoice 1–1,000 lines, quantity 1–1,000,000, total ≤100,000,000 cents":
 
-| Ca | Input minh họa | Kết quả mong đợi |
+| Case | Illustrative input | Expected outcome |
 | --- | --- | --- |
-| Tính hợp lệ | 1250×2 + 350×3 | 3550 cents |
-| Bằng đúng giới hạn | 100.000.000×1 | Thành công |
-| Vượt giới hạn một cent | 100.000.001×1 | Lỗi domain |
-| Giá âm | -1×1 | Lỗi validation |
-| Quantity bằng 0 | 100×0 | Lỗi validation |
-| Quantity quá lớn | 100×1.000.001 | Lỗi validation |
-| Dòng null | `List.of` không cho null; tạo list khác có null | Lỗi validation |
-| Danh sách rỗng | `List.of()` | Lỗi validation |
-| Quá 1.000 dòng | 1.001 dòng | Lỗi validation |
-| Tràn long khi nhân | `Long.MAX_VALUE × 2` | `ArithmeticException` |
-| Tràn int khi cộng | `Integer.MAX_VALUE + 1` | `ArithmeticException` với addExact |
-| Hẹp long→int | `3_000_000_000L` | `ArithmeticException` với toIntExact |
-| Trị tuyệt đối cực âm | `Integer.MIN_VALUE` | `ArithmeticException` với absExact |
-| Cents nguyên | `"12.34"` | 1234 |
-| Cents lẻ | `"12.345"` | `ArithmeticException` với longValueExact |
+| Valid calculation | 1250×2 + 350×3 | 3550 cents |
+| Exactly at limit | 100,000,000×1 | Success |
+| One cent over limit | 100,000,001×1 | Domain error |
+| Negative price | -1×1 | Validation error |
+| Quantity 0 | 100×0 | Validation error |
+| Quantity too large | 100×1,000,001 | Validation error |
+| Null line | `List.of` forbids null; use another list with null | Validation error |
+| Empty list | `List.of()` | Validation error |
+| Over 1,000 lines | 1,001 lines | Validation error |
+| `long` overflow on multiply | `Long.MAX_VALUE × 2` | `ArithmeticException` |
+| `int` overflow on add | `Integer.MAX_VALUE + 1` | `ArithmeticException` with `addExact` |
+| Narrow `long→int` | `3_000_000_000L` | `ArithmeticException` with `toIntExact` |
+| Extreme negative abs | `Integer.MIN_VALUE` | `ArithmeticException` with `absExact` |
+| Integer cents | `"12.34"` | 1234 |
+| Fractional cents | `"12.345"` | `ArithmeticException` with `longValueExact` |
 
-### Test ranh giới chứ không chỉ ví dụ nhỏ
+### Test boundaries, not just small examples
 
-Đặc biệt nên kiểm tra:
+In particular, test:
 
 1. `minAllowed-1`, `minAllowed`, `minAllowed+1`.
 2. `maxAllowed-1`, `maxAllowed`, `maxAllowed+1`.
 3. `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, `Long.MIN_VALUE`, `Long.MAX_VALUE`.
-4. Biên **số lần lặp** và số lượng bản ghi.
-5. Nhiều phép toán ghép chuỗi, đặc biệt multiplication rồi aggregation.
-6. Kết quả tính toán **có độ rộng vừa đủ nhưng domain không cho**.
-7. Dữ liệu từ JSON/database cần chuyển kiểu.
+4. Bounds on **iteration counts** and record counts.
+5. Chained operations, especially multiplication followed by aggregation.
+6. Computed results **wide enough to fit the type yet rejected by the domain**.
+7. JSON/database inputs requiring type conversion.
 
 ### Property-based testing
 
-Với những cặp `a,b` bất kỳ mà tổng toán học vừa int, `Math.addExact(a,b)` phải bằng kết quả toán học. Nếu tổng không vừa, nó phải ném. Có thể dùng `BigInteger` làm **oracle tham chiếu** để so sánh trong tests.
+For any pair `a,b` whose mathematical sum fits in `int`, `Math.addExact(a,b)` must equal the mathematical sum. If the sum does not fit, it must throw. `BigInteger` can serve as a **reference oracle** in tests.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 BigInteger exact = BigInteger.valueOf(a)
@@ -776,65 +776,65 @@ if (exact.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) >= 0
         && exact.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) <= 0) {
     int expected = exact.intValueExact();
     int actual = Math.addExact(a, b);
-    // So sánh expected và actual bằng test framework.
+    // Compare expected and actual via test framework.
 } else {
-    // Test framework phải xác nhận Math.addExact(a,b) ném
-    // ArithmeticException, không chấp nhận silent wrap.
+    // Test framework must verify Math.addExact(a,b) throws
+    // ArithmeticException, rejecting silent wrap.
 }
 ~~~
 
-Đây là **mảnh code hướng dẫn kiểm thử**, yêu cầu import `BigInteger` và biến `a,b` kiểu int. Không tạo “test chỉ pass” bằng cách bắt exception rồi im lặng; dùng assertion thật của framework hoặc kiểm tra giá trị bất biến.
+This is a **test-guiding snippet**, requiring `BigInteger` import and `int` variables `a,b`. Never write "always-passing tests" that catch and ignore exceptions; use real framework assertions or invariant checks.
 
-## 17. Những lỗi phổ biến cần tránh
+## 17. Common mistakes to avoid
 
-| Hiểu nhầm | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Số vừa long thì luôn hợp lệ.” | Còn có hạn mức domain, đơn vị, dấu âm và scale. |
-| “`Math.addExact` kiểm tra giá trị tổng tiền tối đa.” | Nó chỉ kiểm tra overflow long/int, không biết cap doanh nghiệp. |
-| “Gán kết quả int multiplication vào long sẽ cứu overflow.” | Phép nhân int đã xảy ra trước việc gán. |
-| “`(long)(a*b)` đủ an toàn.” | Nếu `a,b` đều int, nó cast sau khi đã nhân/tràn. |
-| “Chỉ kiểm tra `result < 0` là đủ.” | Overflow có thể tạo giá trị dương hoặc âm; âm đôi khi hợp lệ theo domain. |
-| “`Math.abs(Integer.MIN_VALUE)` luôn dương.” | Nó trả chính MIN_VALUE; cần `absExact` khi cần phát hiện. |
-| “`Math.divideExact` có trên Java 17.” | Có từ Java 18; cần guard thủ công hoặc dùng JDK mới hơn. |
-| “`divideExact(7,2)` phát hiện phần lẻ.” | Nó trả 3 theo phép chia nguyên; kiểm tra dư riêng. |
-| “`Math.toIntExact` kiểm tra index hợp lệ.” | Chỉ kiểm tra giá trị vừa int; vẫn phải so với length. |
-| “BigInteger giải quyết mọi vấn đề.” | Vẫn có domain cap, input budget, CPU/memory và giới hạn hệ thống. |
-| “BigDecimal không bao giờ ném ArithmeticException.” | Có thể ném khi chia không biểu diễn chính xác, mất phần lẻ hoặc vượt range/scale. |
-| “Bắt ArithmeticException rồi trả 0 là chống lỗi.” | Có thể làm sai dữ liệu/ẩn sự cố; xử lý theo contract. |
-| “Clamp sau `a+b` sẽ ngăn overflow.” | Phép cộng có thể đã tràn trước khi clamp. |
-| “`AtomicLong.addAndGet` có checked arithmetic.” | Update atomic nhưng số học vẫn wrap nếu vượt long. |
-| “`BigDecimal("12.345")` có thể chuyển long cents không mất mát.” | 12.345 đơn vị = 1234.5 cents; phải từ chối hoặc chọn rounding policy. |
-| “Nâng JDK là không còn cần Math.*Exact.” | Các API vẫn là lựa chọn hữu ích; hợp đồng domain vẫn do ứng dụng quyết định. |
-| “Validation bằng `assert` hoạt động mọi lúc.” | Assertions có thể bị tắt; không dùng thay input validation. |
-| “Chỉ cần test giá trị nhỏ.” | Bug overflow thường ở biên max/min và chuỗi phép tính. |
+| "If a number fits in `long`, it's always valid." | Domain caps, units, negative signs, and scale still apply. |
+| "`Math.addExact` checks the maximum invoice total." | It only checks `long`/`int` overflow, not business caps. |
+| "Assigning an `int` multiplication to `long` prevents overflow." | `int` multiplication happens before assignment. |
+| "`(long)(a*b)` is safe enough." | If `a,b` are both `int`, it casts after multiplying/overflowing. |
+| "Checking `result < 0` is enough." | Overflow can yield positive or negative values; negatives are sometimes domain-valid. |
+| "`Math.abs(Integer.MIN_VALUE)` is always positive." | It returns `MIN_VALUE` itself; use `absExact` to detect it. |
+| "`Math.divideExact` works on Java 17." | Added in Java 18; guard manually or use a newer JDK. |
+| "`divideExact(7,2)` catches remainders." | It returns 3 via integer division; check remainder separately. |
+| "`Math.toIntExact` validates array indices." | Only checks `int` fit; still check against length. |
+| "`BigInteger` solves every problem." | Domain caps, input budgets, CPU/memory, and system limits still apply. |
+| "`BigDecimal` never throws `ArithmeticException`." | Can throw on non-terminating division, fractional loss, or range/scale overflow. |
+| "Catching `ArithmeticException` and returning 0 prevents bugs." | Corrupts data and hides incidents; handle per contract. |
+| "Clamping after `a+b` prevents overflow." | Addition may have overflowed before clamping. |
+| "`AtomicLong.addAndGet` uses checked arithmetic." | Update is atomic, yet arithmetic still wraps past `long`. |
+| "`BigDecimal("12.345")` converts to `long` cents losslessly." | 12.345 units = 1234.5 cents; must reject or pick a rounding policy. |
+| "Upgrading JDK removes the need for `Math.*Exact`." | These APIs remain valuable; domain contracts remain the app's responsibility. |
+| "Validation with `assert` always runs." | Assertions can be disabled; never use instead of input validation. |
+| "Testing small values is enough." | Overflow bugs lurk at min/max bounds and chained calculations. |
 
-## 18. Checklist khi chọn phép toán có kiểm tra
+## 18. Checklist when choosing checked operations
 
-1. **Ý nghĩa:** trường dữ liệu là số lượng, tiền, dung lượng, offset, tỷ lệ hay bộ đếm?
-2. **Đơn vị:** cents, đơn vị tiền chính, milliseconds, bytes, KiB… có thống nhất không?
-3. **Miền:** có cho số âm, zero, null, min/max và bao nhiêu phần tử không?
-4. **Kiểu:** `int/long` có đủ cho **mọi trung gian**, không chỉ đầu ra?
-5. **Phép tính:** cộng/trừ/nhân/tăng/giảm/đổi dấu/chuyển kiểu cần `Math.*Exact` nào?
-6. **Phiên bản:** method dùng có mặt trên JDK target (`absExact` từ 15, `divideExact` từ 18) không?
-7. **Widening:** đã thực hiện trước phép nhân, không phải sau overflow, chưa?
-8. **Độ chính xác:** phép chia có cần phát hiện remainder? Decimal cần rounding policy nào?
-9. **Domain cap:** đã check hạn mức riêng sau phép tính đã checked chưa?
-10. **Lỗi:** input không hợp lệ, tràn kiểu và domain excess được phân biệt đúng chưa?
-11. **Persistence:** database/file/API có chứa được kết quả không? Narrowing đã dùng `*Exact` chưa?
-12. **Concurrency:** dữ liệu dùng chung có cần atomic update và invariant đồng thời không?
-13. **Bảo mật:** input cực lớn có giới hạn độ dài/CPU/memory không? Lỗi có gây lộ dữ liệu không?
-14. **Tests:** có min/max, max±1, số âm, zero, huge product và rounding không?
-15. **Hành vi đặc biệt:** nếu yêu cầu modulo/saturation, đã viết thành contract tường minh chưa?
+1. **Meaning:** is the field a quantity, money, capacity, offset, rate, or counter?
+2. **Units:** cents, major currency units, milliseconds, bytes, KiB… are they consistent?
+3. **Domain:** are negative values, zero, null, min/max, and element counts constrained?
+4. **Types:** are `int`/`long` wide enough for **all intermediates**, not just the final output?
+5. **Operations:** which additions/subtractions/multiplications/increments/decrements/negations/conversions need `Math.*Exact`?
+6. **Version:** are the chosen methods present on the target JDK (`absExact` from 15, `divideExact` from 18)?
+7. **Widening:** is widening done before multiplication, not after overflow?
+8. **Precision:** does division need remainder detection? Which rounding policy do decimals require?
+9. **Domain cap:** are domain limits checked separately after checked arithmetic?
+10. **Errors:** are invalid inputs, type overflows, and domain excesses properly distinguished?
+11. **Persistence:** can the database/file/API hold the result? Does narrowing use `*Exact`?
+12. **Concurrency:** does shared data need atomic updates and concurrent invariants?
+13. **Security:** do huge inputs have length/CPU/memory budgets? Do errors avoid leaking data?
+14. **Tests:** do they cover min/max, max±1, negatives, zero, huge products, and rounding?
+15. **Special behaviors:** if modulo/saturation is required, is it written as an explicit contract?
 
-## 19. Bài tập tự luyện và đáp án
+## 19. Self-practice exercises and answers
 
-### Bài 1 — Khi tổng không tràn long nhưng vượt hạn mức
+### Exercise 1 — When the sum does not overflow long yet exceeds the limit
 
-Hóa đơn giới hạn `100_000_000` cents. Tổng phép cộng chính xác được `100_000_001L`. Có nên trả thành công vì `Math.addExact` không ném?
+An invoice is capped at `100_000_000` cents. Exact addition produces `100_000_001L`. Should success be returned because `Math.addExact` did not throw?
 
-**Đáp án:** không. `Math.addExact` chỉ kiểm tra long overflow. Kết quả vượt **hạn mức miền** và phải bị từ chối theo contract.
+**Answer:** no. `Math.addExact` only checks `long` overflow. The result exceeds the **domain limit** and must be rejected per contract.
 
-### Bài 2 — Widen trước khi nhân
+### Exercise 2 — Widening before multiplying
 
 ~~~java
 int a = 1_500_000_000;
@@ -842,62 +842,62 @@ int b = 2;
 long result = a * b;
 ~~~
 
-**Câu hỏi:** có thu được `3_000_000_000L` không?
+**Question:** will `3_000_000_000L` be obtained?
 
-**Đáp án:** không. `a*b` là int multiplication nên overflow trước khi được gán vào long. Sửa bằng `Math.multiplyExact((long)a, (long)b)`.
+**Answer:** no. `a*b` is `int` multiplication and overflows before assignment to `long`. Fix with `Math.multiplyExact((long)a, (long)b)`.
 
-### Bài 3 — Chọn BigInteger
+### Exercise 3 — Choosing BigInteger
 
-Một tích `Long.MAX_VALUE*2` là giá trị hợp lệ theo hợp đồng biểu diễn số nguyên rất lớn. Có nên catch `Math.multiplyExact` rồi trả `Long.MAX_VALUE`?
+A product `Long.MAX_VALUE*2` is valid under a contract representing very large integers. Should you catch `Math.multiplyExact` and return `Long.MAX_VALUE`?
 
-**Đáp án:** không. Dùng `BigInteger.valueOf(Long.MAX_VALUE).multiply(BigInteger.TWO)` từ đầu để lấy **18446744073709551614**. Cần giới hạn tài nguyên nếu có input rất lớn.
+**Answer:** no. Use `BigInteger.valueOf(Long.MAX_VALUE).multiply(BigInteger.TWO)` from the start to get **18446744073709551614**. Enforce resource limits if inputs can be very large.
 
-### Bài 4 — Phép chia có phần dư
+### Exercise 4 — Division with remainder
 
-Ở Java 18+, `Math.divideExact(7,2)` có ném không?
+In Java 18+, does `Math.divideExact(7,2)` throw?
 
-**Đáp án:** không, trả 3. “Exact” ở đây là kiểm tra **tràn số nguyên**, không bảo đảm thương là số nguyên toán học không có phần dư. Nếu hợp đồng cần chia hết, kiểm tra `7 % 2`.
+**Answer:** no, it returns 3. "Exact" here checks **integer overflow**, not whether the quotient is an exact mathematical integer with no remainder. If exact divisibility is required, check `7 % 2`.
 
-### Bài 5 — Trị tuyệt đối của int cực âm
+### Exercise 5 — Absolute value of minimum int
 
-Chạy `Math.abs(Integer.MIN_VALUE)` và `Math.absExact(Integer.MIN_VALUE)`. Vì sao khác?
+Run `Math.abs(Integer.MIN_VALUE)` and `Math.absExact(Integer.MIN_VALUE)`. Why do they differ?
 
-**Đáp án:** giá trị `2147483648` không biểu diễn được trong int; `abs` trả giá trị âm `MIN_VALUE`, còn `absExact` ném `ArithmeticException`.
+**Answer:** `2147483648` is not representable in `int`; `abs` returns negative `MIN_VALUE`, while `absExact` throws `ArithmeticException`.
 
-### Bài 6 — Tiền có ba chữ số decimal
+### Exercise 6 — Money with three decimal places
 
-API chỉ chấp nhận cents nguyên nhưng nhận `"12.345"`. Nên chuyển bằng `movePointRight(2).longValue()`?
+An API only accepts integer cents yet receives `"12.345"`. Should it convert with `movePointRight(2).longValue()`?
 
-**Đáp án:** không nếu hợp đồng cấm làm tròn hoặc mất phần lẻ. Dùng `longValueExact()` để từ chối, hoặc xác định `RoundingMode` bằng chính sách nghiệp vụ rồi mới chuyển.
+**Answer:** no if the contract forbids rounding or dropping fractional cents. Use `longValueExact()` to reject, or define a `RoundingMode` via business policy before converting.
 
-### Bài 7 — Bộ đếm dùng chung
+### Exercise 7 — Shared counter
 
-Một service tăng quota bằng `AtomicLong.addAndGet(delta)`. Nó có phát hiện overflow hoặc cap nghiệp vụ?
+A service increments quota using `AtomicLong.addAndGet(delta)`. Does it detect overflow or business caps?
 
-**Đáp án:** không. Nó bảo đảm atomic update nhưng arithmetic vẫn có thể wrap; dùng `updateAndGet` với `Math.addExact` và domain check trong lambda thuần, hoặc thiết kế transaction/lock thích hợp.
+**Answer:** no. It guarantees atomic updates, but arithmetic can still wrap; use `updateAndGet` with `Math.addExact` and domain checks inside a pure lambda, or use an appropriate transaction/lock design.
 
-### Bài 8 — Thiết kế test của riêng bạn
+### Exercise 8 — Design your own tests
 
-Viết unit tests cho `totalCents`:
+Write unit tests for `totalCents`:
 
-- Giá trị đúng **bằng** `MAX_INVOICE_CENTS` phải thành công.
-- Giá trị **vượt đúng một cent** phải báo domain.
-- `Long.MAX_VALUE × 2` phải báo arithmetic overflow.
-- `quantity=0` và `quantity=1_000_001` phải báo validation.
-- Không một đường thất bại nào được ghi hóa đơn có số tiền đã wrap.
+- A value **equal** to `MAX_INVOICE_CENTS` must succeed.
+- A value **one cent over** must report a domain error.
+- `Long.MAX_VALUE × 2` must report arithmetic overflow.
+- `quantity=0` and `quantity=1_000_001` must report validation errors.
+- No failure path may persist an invoice with a wrapped amount.
 
-### Bài 9 — Kết quả cuối vừa long nhưng trung gian không vừa
+### Exercise 9 — Final result fits in long but intermediate does not
 
-Bạn cần tính `(3_000_000_000 × 3_000_000_000) / 3_000_000_000`, kết quả là 3 tỷ. Tại sao không nên tính tích bằng long trước?
+You need `(3_000_000_000 × 3_000_000_000) / 3_000_000_000`, which equals 3 billion. Why should you avoid computing the product in `long` first?
 
-**Đáp án:** tích là 9×10^18 (nằm trong long), nên trong **chính ví dụ này** nó *vẫn vừa* long. Tuy nhiên nếu thay hai toán hạng thành giá trị lớn hơn `Long.MAX_VALUE` tại phép nhân, phép nhân long sẽ tràn. Cần tính biên trung gian **cho giá trị thật**, không suy từ kết quả cuối; khi trung gian có thể vượt long, dùng BigInteger hoặc biến đổi công thức đã chứng minh. (Bài 8 có ví dụ BigInteger để thực hành thiết kế dự phòng.)
+**Answer:** the product here is 9×10^18 (which fits in `long`), so in **this exact example** it *does* fit in `long`. However, if the operands were larger such that the product exceeded `Long.MAX_VALUE`, `long` multiplication would overflow. Compute intermediate bounds **for actual possible inputs**, not by looking only at the final result; when intermediates can exceed `long`, use `BigInteger` or a proven algebraic transformation. (Section 8 includes a `BigInteger` example for practicing this fallback.)
 
-## 20. Tài liệu chính thức hiện còn áp dụng
+## 20. Current official references
 
-- [Oracle Java 25 — Math API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `addExact`, `subtractExact`, `multiplyExact`, `absExact`, `divideExact`, `toIntExact` và thông tin `Since`.
-- [Oracle Java 17 — Math API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): xác định những phương thức dùng được ngay trên Java 17.
-- [Oracle Java 25 — BigInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): số nguyên tùy độ dài, `multiply`, `divideAndRemainder`, `longValueExact` và giới hạn tài nguyên.
-- [Oracle Java 25 — BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic, `movePointRight`, `setScale`, `longValueExact`, cách chọn rounding mode.
-- [Oracle Java 25 — RoundingMode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html): các quy tắc làm tròn không còn dùng int constants legacy.
-- [Java Language Specification 25 — Integer operations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.2): overflow đối với số nguyên và ý nghĩa kiểu.
-- [Java Language Specification 25 — Division operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2): trường hợp đặc biệt `MIN_VALUE / -1` và chia cho 0.
+- [Oracle Java 25 — Math API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `addExact`, `subtractExact`, `multiplyExact`, `absExact`, `divideExact`, `toIntExact`, and `Since` info.
+- [Oracle Java 17 — Math API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): identifies methods immediately usable on Java 17.
+- [Oracle Java 25 — BigInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): arbitrary-length integers, `multiply`, `divideAndRemainder`, `longValueExact`, and resource bounds.
+- [Oracle Java 25 — BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic, `movePointRight`, `setScale`, `longValueExact`, and selecting rounding modes.
+- [Oracle Java 25 — RoundingMode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html): rounding rules replacing legacy `int` constants.
+- [Java Language Specification 25 — Integer operations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.2): integer overflow and type semantics.
+- [Java Language Specification 25 — Division operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2): the special `MIN_VALUE / -1` case and division by zero.

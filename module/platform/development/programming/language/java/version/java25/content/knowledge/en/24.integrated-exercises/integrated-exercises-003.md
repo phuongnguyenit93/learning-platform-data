@@ -1,51 +1,51 @@
-# Tái cấu trúc hàm khởi tạo với kiểm tra đầu vào và bất biến đối tượng
+# Refactoring Constructors with Input Validation and Object Invariants
 
-## 1. Mục tiêu và bối cảnh Java 25
+## 1. Objectives and Java 25 Context
 
-Bài thuộc chương **Thực hành tổng hợp** của module **JAVA_VERSION_JAVA25**. Chủ đề là thiết kế constructor để một object chỉ được xem là hợp lệ sau khi hoàn tất khởi tạo: dữ liệu đầu vào đã được kiểm tra, giá trị đã được chuẩn hóa, collection đã được sao chép an toàn và các bất biến của lớp luôn đúng.
+This lesson belongs to the **Integrated Exercises** chapter of the **JAVA_VERSION_JAVA25** module. The topic is designing constructors so that an object is considered valid only after initialization completes: input data is validated, values are normalized, collections are safely copied, and the class's invariants always hold.
 
-Java 25 hoàn thiện **Flexible Constructor Bodies — JEP 513**. Trước đây, lời gọi `this(...)` hoặc `super(...)` phải đứng ở đầu constructor. Từ Java 25, constructor có thể có một phần lệnh giới hạn trước lời gọi đó. Phần này được gọi là *prologue*; phần sau lời gọi là *epilogue*.
+Java 25 finalizes **Flexible Constructor Bodies — JEP 513**. Previously, a `this(...)` or `super(...)` call had to be the first statement in a constructor. Starting in Java 25, a constructor may have a restricted block of statements before that call. This section is called the *prologue*; the section after the call is the *epilogue*.
 
-Tính năng giúp:
+This feature helps:
 
-- Kiểm tra tham số trước khi constructor lớp cha chạy.
-- Tính toán và chuẩn bị đối số cho `super(...)` hoặc `this(...)`.
-- Khởi tạo một số blank `final` field của lớp hiện tại trước khi gọi constructor lớp cha.
-- Giảm các helper workaround chỉ tồn tại vì giới hạn cú pháp cũ.
+- Validate parameters before the superclass constructor runs.
+- Compute and prepare arguments for `super(...)` or `this(...)`.
+- Initialize certain blank `final` fields of the current class before calling the superclass constructor.
+- Reduce helper workarounds that only existed because of the old syntax restriction.
 
-**JEP 513 là tính năng ngôn ngữ đã hoàn tất trong JDK 25**, không còn là preview. Ví dụ Java 25 trong bài không cần `--enable-preview`. Mã mẫu tập trung vào cú pháp và quy tắc hiện hành; không dùng cú pháp preview cũ.
+**JEP 513 is a finalized language feature in JDK 25**, no longer a preview. The Java 25 examples in this lesson do not need `--enable-preview`. Sample code focuses on current syntax and rules; do not use old preview syntax.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this lab, you can:
 
-1. Phân biệt prologue và epilogue của constructor.
-2. Viết validation trước `super(...)` và `this(...)`.
-3. Tính đối số constructor bằng biến cục bộ và static helper.
-4. Hiểu giới hạn không được đọc instance đang xây dựng trong prologue.
-5. Thiết lập blank `final` field trước `super(...)` trong trường hợp phù hợp.
-6. Thiết kế constructor chaining mà không lặp validation.
-7. Bảo đảm class và record giữ invariant sau khi khởi tạo.
-8. Sao chép collection đầu vào để ngăn caller thay đổi trạng thái nội bộ.
-9. Viết unit test cho input không hợp lệ, normalization và defensive copy.
-10. Đánh giá ranh giới giữa constructor, static factory và validation nghiệp vụ.
+1. Distinguish the prologue and epilogue of a constructor.
+2. Write validation before `super(...)` and `this(...)`.
+3. Compute constructor arguments using local variables and static helpers.
+4. Understand the restriction against reading the instance under construction in the prologue.
+5. Set blank `final` fields before `super(...)` in appropriate cases.
+6. Design constructor chaining without duplicating validation.
+7. Ensure classes and records preserve invariants after initialization.
+8. Copy input collections to prevent callers from mutating internal state.
+9. Write unit tests for invalid inputs, normalization, and defensive copying.
+10. Evaluate the boundary between constructors, static factories, and business validation.
 
-## 2. Constructor tốt phải bảo vệ invariant
+## 2. Good Constructors Must Protect Invariants
 
-### 2.1. Invariant là gì?
+### 2.1. What Is an Invariant?
 
-Invariant là điều kiện phải luôn đúng đối với mọi instance hợp lệ của một lớp sau khi constructor hoàn tất. Ví dụ:
+An invariant is a condition that must always hold true for every valid instance of a class after its constructor finishes. Examples:
 
-- `accountId` không null, không rỗng và đã được chuẩn hóa.
-- `balance` không âm nếu nghiệp vụ không cho phép thấu chi.
-- `startDate` không sau `endDate`.
-- `email` có dạng hợp lệ theo quy tắc ứng dụng.
-- Danh sách quyền không null và không bị caller bên ngoài sửa đổi.
-- Hai field liên quan luôn được thiết lập đồng bộ, chẳng hạn `currency` và `amount`.
+- `accountId` is non-null, non-empty, and normalized.
+- `balance` is non-negative if the business rules forbid overdrafts.
+- `startDate` is not after `endDate`.
+- `email` has a valid format according to application rules.
+- The list of permissions is non-null and cannot be modified by external callers.
+- Two related fields are always set consistently, such as `currency` and `amount`.
 
-Một object vi phạm invariant có thể khiến lỗi xuất hiện ở một method hoàn toàn khác, làm cho việc tìm nguyên nhân khó hơn. Constructor là nơi phù hợp để chặn dữ liệu sai trước khi instance được đưa vào sử dụng.
+An object that violates an invariant can cause failures to appear in an entirely different method, making root cause analysis harder. The constructor is the right place to reject bad data before the instance is put into use.
 
-### 2.2. Ví dụ constructor chỉ kiểm tra một phần
+### 2.2. Example of a Partially Checking Constructor
 
 ~~~java
 public final class BankAccount {
@@ -59,9 +59,9 @@ public final class BankAccount {
 }
 ~~~
 
-Đoạn code cho phép tạo instance với `accountId == null`, chuỗi trắng hoặc balance âm. Mỗi method sử dụng account sau đó phải tự kiểm tra những điều kiện này, khiến quy tắc bị phân tán.
+This code allows creating an instance with `accountId == null`, a blank string, or a negative balance. Every method using the account afterward would have to check these conditions itself, scattering the rules.
 
-### 2.3. Đặt validation ở ranh giới khởi tạo
+### 2.3. Placing Validation at the Initialization Boundary
 
 ~~~java
 import java.util.Objects;
@@ -86,66 +86,66 @@ public final class BankAccount {
 }
 ~~~
 
-Ở ví dụ này, `super()` được compiler chèn ngầm sau prologue rỗng và trước phần còn lại của constructor. Vì lớp không khai báo superclass khác `Object`, code vẫn hợp lệ trên Java hiện hành. Tuy nhiên, nếu cần kiểm tra tham số trước khi constructor lớp cha chạy, Flexible Constructor Bodies cho phép đặt prologue trước `super(...)` một cách tường minh.
+In this example, `super()` is implicitly inserted by the compiler after an empty prologue and before the rest of the constructor. Because the class declares no superclass other than `Object`, the code is valid in current Java. However, if you need to check parameters before the superclass constructor runs, Flexible Constructor Bodies allows placing a prologue explicitly before `super(...)`.
 
-Một số quy tắc lựa chọn exception:
+Some guidelines for choosing exceptions:
 
-| Tình huống | Cách xử lý thường dùng |
+| Situation | Common handling |
 | --- | --- |
-| Tham số bắt buộc là null | `Objects.requireNonNull(...)` hoặc `NullPointerException` có message |
-| Giá trị không đáp ứng miền hợp lệ | `IllegalArgumentException` |
-| Trạng thái object hiện có không cho phép thao tác | `IllegalStateException` ở method nghiệp vụ |
-| Không tìm thấy resource khi khởi tạo | Exception phù hợp với contract, thường bọc nguyên nhân I/O |
+| Required parameter is null | `Objects.requireNonNull(...)` or `NullPointerException` with a message |
+| Value does not satisfy valid domain | `IllegalArgumentException` |
+| Existing object state forbids the operation | `IllegalStateException` in business methods |
+| Resource not found during initialization | Exception matching the contract, often wrapping the I/O cause |
 
-Không dùng `assert` để kiểm tra dữ liệu đầu vào từ caller. Assertion có thể bị tắt khi chạy JVM và không phải cơ chế validation cho public constructor.
+Do not use `assert` to validate input data from callers. Assertions can be disabled when running the JVM and are not a validation mechanism for public constructors.
 
-## 3. Flexible Constructor Bodies: prologue và epilogue
+## 3. Flexible Constructor Bodies: Prologue and Epilogue
 
-### 3.1. Cấu trúc constructor trong Java 25
+### 3.1. Constructor Structure in Java 25
 
-Một constructor có thể có dạng:
+A constructor can take the form:
 
 ~~~java
 class Child extends Parent {
     Child(Input input) {
-        // Prologue: kiểm tra và chuẩn bị dữ liệu
+        // Prologue: validate and prepare data
         Prepared prepared = prepare(input);
 
         super(prepared.value());
 
-        // Epilogue: có thể dùng instance sau khi super hoàn tất
+        // Epilogue: can use the instance after super completes
         finishSetup();
     }
 }
 ~~~
 
-- **Prologue:** các statement trước lời gọi `super(...)` hoặc `this(...)`.
-- **Constructor invocation:** một lời gọi `super(...)` hoặc `this(...)`.
-- **Epilogue:** các statement sau lời gọi constructor.
+- **Prologue:** statements before the `super(...)` or `this(...)` call.
+- **Constructor invocation:** one call to `super(...)` or `this(...)`.
+- **Epilogue:** statements after the constructor invocation.
 
-Một constructor chỉ có tối đa một constructor invocation. Không thể gọi cả `this(...)` và `super(...)` trong cùng một constructor. Nếu không viết lời gọi tường minh, compiler chèn `super()` ngầm; khi đó các statement trong constructor là epilogue.
+A constructor can have at most one constructor invocation. You cannot call both `this(...)` and `super(...)` in the same constructor. If no explicit call is written, the compiler inserts `super()` implicitly; in that case, the statements in the constructor form the epilogue.
 
-### 3.2. Prologue được phép làm gì?
+### 3.2. What Is Allowed in the Prologue?
 
-Prologue và các đối số của constructor invocation thuộc *early construction context*. Ở thời điểm này, instance hiện tại chưa được xây dựng xong. Có thể:
+The prologue and the arguments to the constructor invocation belong to the *early construction context*. At this point, the current instance is not yet finished constructing. You may:
 
-- Đọc tham số constructor.
-- Khai báo và gán biến cục bộ.
-- Gọi static method.
-- Tạo giá trị trung gian và chuẩn bị đối số cho `super(...)` hoặc `this(...)`.
-- Kiểm tra điều kiện và ném exception.
-- Gán blank instance field của chính lớp đang khởi tạo, theo quy tắc definite assignment.
+- Read constructor parameters.
+- Declare and assign local variables.
+- Call static methods.
+- Create intermediate values and prepare arguments for `super(...)` or `this(...)`.
+- Check conditions and throw exceptions.
+- Assign blank instance fields of the class currently being initialized, following definite assignment rules.
 
-Không được đọc instance đang xây dựng:
+You may not read the instance under construction:
 
-- Không dùng `this` như một giá trị.
-- Không đọc instance field, kể cả field viết không kèm `this`.
-- Không gọi instance method.
-- Không truy cập field hoặc method của `super`.
-- Không tạo anonymous/inner class theo cách cần instance đang xây dựng.
-- Không gọi method reference dựa trên instance đang xây dựng.
+- Do not use `this` as a value.
+- Do not read instance fields, even without `this`.
+- Do not call instance methods.
+- Do not access fields or methods of `super`.
+- Do not create anonymous/inner classes in a way that requires the instance under construction.
+- Do not invoke method references bound to the instance under construction.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 class InvalidChild extends Parent {
@@ -156,8 +156,8 @@ class InvalidChild extends Parent {
             throw new IllegalArgumentException("input is required");
         }
 
-        System.out.println(name); // Lỗi: đọc instance field trước super
-        validate();               // Lỗi: gọi instance method trước super
+        System.out.println(name); // Error: reading instance field before super
+        validate();               // Error: calling instance method before super
         super();
     }
 
@@ -165,7 +165,7 @@ class InvalidChild extends Parent {
 }
 ~~~
 
-Có thể gọi `validateInput(input)` nếu đó là static method không truy cập instance:
+You can call `validateInput(input)` if it is a static method that does not access the instance:
 
 ~~~java
 class ValidChild extends Parent {
@@ -182,9 +182,9 @@ class ValidChild extends Parent {
 }
 ~~~
 
-### 3.3. Ngoại lệ có chủ đích: gán blank field trước super
+### 3.3. Intentional Exception: Assigning a Blank Field Before `super`
 
-Java 25 cho phép gán field của instance đang xây dựng trong prologue, nhưng không cho phép đọc giá trị field đó. Trường hợp thường gặp là blank `final` field chưa có initializer:
+Java 25 allows assigning a field of the instance under construction in the prologue, while disallowing reading that field's value. A common case is a blank `final` field without an initializer:
 
 ~~~java
 class Parent {
@@ -212,29 +212,29 @@ final class Child extends Parent {
 }
 ~~~
 
-Khi `Parent()` gọi method được override, field `label` đã có giá trị thay vì còn giá trị mặc định `null`. Đây là một khả năng đặc biệt của Flexible Constructor Bodies.
+When `Parent()` calls the overridden method, the `label` field already has its value instead of its default `null`. This is a special capability of Flexible Constructor Bodies.
 
-Tuy nhiên, thiết kế superclass gọi method có thể override trong constructor vốn rất dễ tạo lỗi khởi tạo. Hãy ưu tiên không gọi overridable method trong constructor lớp cha. Chỉ dùng việc gán field sớm khi phải tích hợp với superclass hiện có và đã hiểu chính xác luồng gọi.
+However, designing a superclass that calls an overridable method from its constructor is prone to initialization bugs. Prefer not calling overridable methods in superclass constructors. Use early field assignment only when integrating with an existing superclass and when you understand the exact call flow.
 
-**Điều kiện:** field gán sớm phải là field chưa được khởi tạo bằng initializer và phải tuân thủ quy tắc gán definite assignment của `final`. Không gán trước rồi lại gán lần nữa ở epilogue.
+**Condition:** the early-assigned field must be one not already initialized by an initializer and must obey `final` definite assignment rules. Do not assign it early and then assign it again in the epilogue.
 
-### 3.4. Khi nào nên dùng prologue?
+### 3.4. When Should You Use a Prologue?
 
-Dùng prologue khi việc kiểm tra hoặc chuẩn bị tham số cần diễn ra trước constructor lớp cha:
+Use a prologue when parameter validation or preparation needs to happen before the superclass constructor:
 
-- Superclass mở resource, đăng ký listener hoặc ghi nhận object khi khởi tạo.
-- Superclass yêu cầu một giá trị đã chuẩn hóa.
-- Đối số cho `super(...)` cần tính qua nhiều bước.
-- Cần từ chối input sai trước khi superclass thực hiện side effect.
-- Cần gán blank field trước `super(...)` trong một tình huống kế thừa đặc biệt.
+- The superclass opens a resource, registers a listener, or records the object during construction.
+- The superclass requires an already normalized value.
+- Arguments to `super(...)` require multi-step calculation.
+- Invalid input must be rejected before the superclass performs side effects.
+- A blank field must be assigned before `super(...)` in a specific inheritance scenario.
 
-Nếu không có yêu cầu như vậy, constructor thông thường với validation và field assignment sau `super()` vẫn dễ đọc. Không cần thêm prologue chỉ để dùng cú pháp mới.
+If there is no such requirement, a standard constructor with validation and field assignment after `super()` remains easy to read. Do not add a prologue just to use new syntax.
 
-## 4. Bài toán tích hợp: tái cấu trúc Customer
+## 4. Integrated Problem: Refactoring Customer
 
-### 4.1. Thiết kế lớp cha
+### 4.1. Superclass Design
 
-Giả sử hệ thống có một superclass đăng ký entity vào registry khi khởi tạo. Constructor lớp con cần bảo đảm dữ liệu đã hợp lệ trước khi gọi constructor này:
+Suppose the system has a superclass that registers an entity in a registry upon construction. The subclass constructor must ensure data is valid before invoking this constructor:
 
 ~~~java
 import java.util.Objects;
@@ -253,9 +253,9 @@ abstract class RegisteredEntity {
 }
 ~~~
 
-`EntityRegistry.register` đại diện cho side effect của hệ thống (ví dụ ghi nhận entity hoặc đăng ký metadata). Nếu gọi superclass trước khi kiểm tra dữ liệu, side effect có thể xảy ra với input không hợp lệ.
+`EntityRegistry.register` represents a system side effect (such as recording an entity or registering metadata). If the superclass were called before validating data, the side effect could occur with invalid input.
 
-### 4.2. Constructor lớp con dùng prologue
+### 4.2. Subclass Constructor Using a Prologue
 
 ~~~java
 import java.util.Collection;
@@ -317,23 +317,23 @@ public final class Customer extends RegisteredEntity {
 }
 ~~~
 
-Phần trước `super(normalizedId)` là prologue:
+The part before `super(normalizedId)` is the prologue:
 
-- Kiểm tra `id`, `email` và `tags`.
-- Loại bỏ khoảng trắng ở đầu/cuối.
-- Chuẩn hóa email và tag về chữ thường theo `Locale.ROOT`.
-- Loại bỏ tag trùng nhau.
-- Tạo list không thể sửa đổi bằng `Stream.toList()`.
+- Validates `id`, `email`, and `tags`.
+- Trims leading/trailing whitespace.
+- Normalizes email and tags to lowercase using `Locale.ROOT`.
+- Removes duplicate tags.
+- Creates an unmodifiable list using `Stream.toList()`.
 
-Chỉ khi các bước này thành công, constructor mới gọi `super(...)`. Nếu validation ném exception, constructor `RegisteredEntity` chưa chạy và `EntityRegistry.register(...)` chưa được gọi.
+Only when these steps succeed does the constructor call `super(...)`. If validation throws an exception, the `RegisteredEntity` constructor has not run and `EntityRegistry.register(...)` has not been called.
 
-Phần sau `super(...)` là epilogue. Tại đây constructor gán các field `final` của Customer. Khi constructor hoàn tất, object có `id`, `email` và `tags` hợp lệ.
+The part after `super(...)` is the epilogue. Here the constructor assigns the `final` fields of `Customer`. Once the constructor finishes, the object has valid `id`, `email`, and `tags`.
 
-Đoạn kiểm tra email ở ví dụ chỉ là quy tắc định dạng tối thiểu để minh họa. Hệ thống thật cần áp dụng chính sách validation theo domain và không nên xem kiểm tra một ký tự `@` là xác thực đầy đủ địa chỉ email.
+The email check in the example is only a minimal format rule for illustration. Real systems should apply domain validation policies and should not treat checking for a single `@` character as full email address verification.
 
-### 4.3. Nếu muốn gán field trước super
+### 4.3. If You Want to Assign Fields Before `super`
 
-Có thể chuyển hai phép gán field `final` vào prologue:
+You can move the two `final` field assignments into the prologue:
 
 ~~~java
 public Customer(String id, String email, Collection<String> tags) {
@@ -345,13 +345,13 @@ public Customer(String id, String email, Collection<String> tags) {
 }
 ~~~
 
-Cách này hợp lệ vì `email` và `tags` là blank `final` field, được gán một lần và không được đọc trước `super(...)`. Nó hữu ích khi superclass constructor có thể gọi một method được override và method đó cần đọc field subclass.
+This is valid because `email` and `tags` are blank `final` fields, assigned once and never read before `super(...)`. It is useful when a superclass constructor might call an overridden method that needs to read subclass fields.
 
-Nếu superclass không gọi method override và không cần đọc state của subclass, gán field trong epilogue thường dễ hiểu hơn. Không dùng early field assignment như một lý do để cho phép superclass gọi method override trong constructor.
+If the superclass does not call overridden methods and does not need to read subclass state, assigning fields in the epilogue is usually easier to understand. Do not use early field assignment as an excuse to allow a superclass to call overridden methods in its constructor.
 
-### 4.4. Kiểm tra defensive copy
+### 4.4. Verifying Defensive Copy
 
-`Stream.toList()` trả về list không thể sửa đổi. Vì vậy caller không thể thay đổi collection thông qua reference trả về từ `tags()`:
+`Stream.toList()` returns an unmodifiable list. Therefore, callers cannot mutate the collection through the reference returned by `tags()`:
 
 ~~~java
 Customer customer = new Customer(
@@ -365,15 +365,15 @@ System.out.println(customer.email()); // user@example.com
 System.out.println(customer.tags());  // [vip, news]
 ~~~
 
-Nếu đầu vào là một collection mutable, list được tạo từ stream là một kết quả mới. Việc caller thay đổi collection nguồn sau khi constructor trả về không làm thay đổi `customer.tags()`.
+If the input is a mutable collection, the list created from the stream is a new result. Modifying the source collection after the constructor returns does not alter `customer.tags()`.
 
-Lưu ý đây là defensive copy nông. Nếu collection chứa object mutable, `toList()` không tự sao chép sâu các phần tử. Với domain object phức tạp, phần tử cũng cần immutable hoặc phải được sao chép theo quy tắc riêng.
+Note that this is a shallow defensive copy. If a collection contains mutable objects, `toList()` does not automatically deep-copy the elements. For complex domain objects, elements also need to be immutable or copied according to their own rules.
 
-## 5. Constructor chaining bằng this(...)
+## 5. Constructor Chaining with `this(...)`
 
-### 5.1. Prologue trước constructor cùng lớp
+### 5.1. Prologue Before a Same-Class Constructor
 
-Flexible Constructor Bodies cũng cho phép kiểm tra và chuẩn hóa dữ liệu trước lời gọi `this(...)`:
+Flexible Constructor Bodies also allows validating and normalizing data before a `this(...)` call:
 
 ~~~java
 public final class TenantCode {
@@ -404,11 +404,11 @@ public final class TenantCode {
 }
 ~~~
 
-Constructor nhận `CharSequence` chuẩn hóa đầu vào, sau đó delegate tới constructor nhận `String`. Constructor đích chịu trách nhiệm gán field.
+The constructor taking `CharSequence` normalizes the input and then delegates to the constructor taking `String`. The target constructor is responsible for assigning the field.
 
-### 5.2. Tránh validation lặp giữa các constructor
+### 5.2. Avoiding Duplicate Validation Across Constructors
 
-Khi có nhiều overload, nên chọn một constructor làm điểm khởi tạo chuẩn (canonical constructor của class theo quy ước thiết kế):
+When there are multiple overloads, choose one constructor as the standard initialization point (the canonical constructor of the class by design convention):
 
 ~~~java
 public final class Endpoint {
@@ -451,27 +451,27 @@ public final class Endpoint {
 }
 ~~~
 
-Ở ví dụ này, overload nhận `String` kiểm tra chuỗi trước rồi delegate. Constructor nhận `URI` thực hiện validation cuối cùng và gán field. Với dữ liệu có thể được tạo từ nhiều nguồn, đây là nơi tập trung invariant của object.
+In this example, the overload taking `String` checks the string first and then delegates. The constructor taking `URI` performs final validation and assigns the fields. For data that can be created from multiple sources, this is the central place enforcing object invariants.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Chọn một constructor làm điểm gán field và thực thi invariant cuối cùng.
-- Overload tiện ích chỉ chuyển đổi/chuẩn bị tham số rồi gọi `this(...)`.
-- Không lặp cùng một validation phức tạp ở mọi overload.
-- Không để constructor delegate vòng lặp, ví dụ A gọi B rồi B lại gọi A.
-- Constructor dùng `this(...)` không gọi thêm `super(...)`; constructor đích sẽ gọi superclass.
+- Choose one constructor as the point for field assignment and final invariant enforcement.
+- Convenience overloads only convert/prepare parameters and call `this(...)`.
+- Do not duplicate the same complex validation across every overload.
+- Do not create cyclic constructor delegation, e.g., A calling B and B calling A.
+- A constructor using `this(...)` does not also call `super(...)`; the target constructor calls the superclass.
 
-### 5.3. Kiểm tra thứ tự và phạm vi
+### 5.3. Checking Order and Scope
 
-Trong prologue, chỉ sử dụng tham số và biến cục bộ đã khai báo. Không truyền `this` vào `this(...)`, không gọi instance method để tạo đối số và không đọc field chưa được khởi tạo.
+In the prologue, use only parameters and already declared local variables. Do not pass `this` into `this(...)`, do not call instance methods to compute arguments, and do not read uninitialized fields.
 
-Nếu validation cần cấu hình hoặc dependency bên ngoài, hãy cân nhắc static factory nhận dependency rõ ràng. Constructor không nên tự tra cứu service locator hoặc thực hiện I/O phức tạp.
+If validation requires external configuration or dependencies, consider a static factory that accepts those dependencies explicitly. Constructors should not look up a service locator or perform complex I/O.
 
-## 6. Record: compact constructor và invariant của component
+## 6. Records: Compact Constructors and Component Invariants
 
-### 6.1. Compact canonical constructor
+### 6.1. Compact Canonical Constructor
 
-Record có thể kiểm tra và chuẩn hóa component trong compact constructor:
+A record can validate and normalize components in a compact constructor:
 
 ~~~java
 import java.util.Objects;
@@ -487,18 +487,18 @@ record UserName(String value) {
 }
 ~~~
 
-Trong compact constructor:
+In a compact constructor:
 
-- Không viết danh sách tham số; record components là tham số ngầm định.
-- Có thể kiểm tra và gán lại tham số component.
-- Compiler tự gán các giá trị tham số cuối cùng vào component field sau khi body hoàn tất.
-- Không tự gán `this.value = value` trong compact constructor.
+- No parameter list is written; record components are implicit parameters.
+- You can validate and reassign component parameters.
+- The compiler automatically assigns the final parameter values to component fields after the body finishes.
+- Do not manually assign `this.value = value` in a compact constructor.
 
-Khi `value` được chuẩn hóa bằng `strip()`, record lưu chính giá trị đã chuẩn hóa đó.
+When `value` is normalized with `strip()`, the record stores that normalized value.
 
-### 6.2. Noncanonical record constructor và prologue
+### 6.2. Noncanonical Record Constructors and Prologue
 
-Constructor không canonical của record phải delegate bằng `this(...)`; không được gọi `super(...)`. Java 25 cho phép đặt statement trước lời gọi đó:
+A noncanonical constructor of a record must delegate with `this(...)`; it cannot call `super(...)`. Java 25 allows placing statements before that call:
 
 ~~~java
 record SizeInput(int width, int height) { }
@@ -521,11 +521,11 @@ record Size(int width, int height) {
 }
 ~~~
 
-Constructor nhận `SizeInput` kiểm tra null và tách dữ liệu thành biến cục bộ trước `this(...)`. Compact canonical constructor là nơi duy nhất kiểm tra invariant cuối cùng của `Size`.
+The constructor taking `SizeInput` checks for null and extracts data into local variables before `this(...)`. The compact canonical constructor is the single place checking the final invariant of `Size`.
 
-### 6.3. Defensive copy trong record
+### 6.3. Defensive Copying in Records
 
-Record không tự làm collection component immutable. Hãy sao chép ở compact constructor:
+Records do not automatically make collection components immutable. Copy them in the compact constructor:
 
 ~~~java
 record AccessPolicy(Set<String> roles) {
@@ -535,17 +535,17 @@ record AccessPolicy(Set<String> roles) {
 }
 ~~~
 
-`Set.copyOf` tạo snapshot không thể sửa đổi và từ chối null collection hoặc null element. Record giữ reference tới snapshot mới, không giữ collection mutable do caller truyền vào.
+`Set.copyOf` creates an unmodifiable snapshot and rejects null collections or null elements. The record holds a reference to the new snapshot, not the mutable collection passed by the caller.
 
-Đây vẫn là copy nông. Nếu phần tử là object mutable, cần quy tắc immutable/copy riêng cho phần tử.
+This is still a shallow copy. If elements are mutable objects, separate immutability/copying rules are needed for the elements.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-### 7.1. Quên viết super(...) tường minh khi muốn có prologue
+### 7.1. Forgetting Explicit `super(...)` When a Prologue Is Wanted
 
-Nếu constructor không chứa lời gọi `super(...)` hoặc `this(...)` tường minh, compiler chèn `super()` ngầm ở đầu constructor. Vì vậy các statement trong thân constructor là epilogue, không phải prologue.
+If a constructor contains no explicit `super(...)` or `this(...)` call, the compiler implicitly inserts `super()` at the beginning of the constructor. Thus, the statements in the constructor body are the epilogue, not a prologue.
 
-Muốn validation chạy trước constructor lớp cha, hãy viết rõ cả lời gọi `super()` không tham số:
+To run validation before the superclass constructor, write out even the no-arg `super()` call explicitly:
 
 ~~~java
 class Child extends Parent {
@@ -559,16 +559,16 @@ class Child extends Parent {
 }
 ~~~
 
-Nếu superclass không có constructor không tham số có thể truy cập, phải gọi constructor phù hợp bằng `super(arguments...)`.
+If the superclass has no accessible no-arg constructor, you must call the appropriate constructor with `super(arguments...)`.
 
-### 7.2. Dùng instance method trong prologue
+### 7.2. Calling an Instance Method in the Prologue
 
-Sai:
+Wrong:
 
 ~~~java
 class Child extends Parent {
     Child(String value) {
-        validate(value); // Nếu validate là instance method thì không hợp lệ
+        validate(value); // Invalid if validate is an instance method
         super();
     }
 
@@ -576,7 +576,7 @@ class Child extends Parent {
 }
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 class Child extends Parent {
@@ -593,42 +593,42 @@ class Child extends Parent {
 }
 ~~~
 
-Nếu helper cần trạng thái instance để quyết định tính hợp lệ, hãy thiết kế lại dữ liệu đầu vào hoặc thực hiện phần kiểm tra đó trong epilogue trước khi object được công bố.
+If a helper needs instance state to determine validity, redesign the input data or perform that check in the epilogue before the object is published.
 
-### 7.3. Gọi superclass trước khi kiểm tra input
+### 7.3. Calling the Superclass Before Validating Input
 
-Nếu constructor superclass mở file, đăng ký listener hoặc tạo resource, gọi nó trước validation có thể để lại side effect khi input lớp con không hợp lệ.
+If the superclass constructor opens a file, registers a listener, or creates a resource, calling it before validation can leave side effects when subclass input is invalid.
 
-Dùng prologue để kiểm tra mọi điều kiện có thể kiểm tra độc lập với instance trước `super(...)`. Tuy nhiên, prologue không tự rollback side effect. Nếu epilogue còn có bước có thể thất bại sau khi superclass đã tạo resource, cần thiết kế cleanup/transaction hoặc dùng static factory điều phối lifecycle.
+Use a prologue to check any conditions that can be verified independently of the instance before `super(...)`. However, a prologue does not automatically roll back side effects. If the epilogue still has steps that can fail after the superclass has created a resource, design cleanup/transactions or use a static factory to orchestrate the lifecycle.
 
-### 7.4. Cho this thoát ra ngoài trước khi constructor hoàn tất
+### 7.4. Letting `this` Escape Before the Constructor Finishes
 
-Không đăng ký `this` vào registry, event listener, static collection hoặc thread khác trước khi mọi field invariant đã được thiết lập. Không khởi chạy thread từ constructor nếu thread có thể quan sát instance trước khi constructor kết thúc.
+Do not register `this` in a registry, event listener, static collection, or another thread before all field invariants are established. Do not start a thread from a constructor if that thread could observe the instance before the constructor ends.
 
-Object bị publish quá sớm có thể bị thread khác nhìn thấy ở trạng thái một phần. Hãy khởi tạo xong rồi mới publish instance từ factory hoặc lifecycle method.
+An object published prematurely can be seen by other threads in a partial state. Finish initialization first and publish the instance from a factory or lifecycle method.
 
-### 7.5. Lặp validation ở mọi overload
+### 7.5. Duplicating Validation in Every Overload
 
-Nếu mọi constructor overload tự chuẩn hóa và kiểm tra riêng, quy tắc có thể lệch nhau theo thời gian. Hãy dùng `this(...)` để đưa dữ liệu về một constructor chuẩn và chỉ để constructor đó gán field.
+If every constructor overload normalizes and validates separately, rules can drift over time. Use `this(...)` to funnel data into one canonical constructor and let only that constructor assign fields.
 
-Nếu các overload có semantics khác nhau thật sự, tách thành static factory có tên mô tả rõ mục đích thay vì dùng nhiều boolean flag khó hiểu.
+If overloads have genuinely different semantics, extract static factories with descriptive names instead of using confusing boolean flags.
 
-### 7.6. Dùng constructor để làm quá nhiều việc
+### 7.6. Using Constructors to Do Too Much Work
 
-Constructor nên thiết lập trạng thái ban đầu và invariant. Tránh:
+A constructor should establish initial state and invariants. Avoid:
 
-- Gọi HTTP/database để nạp dữ liệu.
-- Đọc file cấu hình lớn hoặc tải model.
-- Đăng ký nhiều callback bên ngoài trước khi object hoàn chỉnh.
-- Khởi chạy background thread.
-- Chạy workflow nghiệp vụ dài.
-- Tự tìm dependency từ global service locator.
+- Making HTTP/database calls to load data.
+- Reading large configuration files or loading models.
+- Registering multiple external callbacks before the object is complete.
+- Starting background threads.
+- Running long business workflows.
+- Looking up dependencies from a global service locator.
 
-Những việc này có thể thất bại, block hoặc cần retry. Hãy đặt chúng trong factory/service có thể biểu diễn timeout, exception, cleanup và observability rõ ràng.
+These operations can fail, block, or require retries. Place them in a factory/service that can express timeouts, exceptions, cleanup, and observability clearly.
 
-## 8. Unit test cho validation và invariant
+## 8. Unit Tests for Validation and Invariants
 
-Có thể dùng JUnit Jupiter để kiểm tra contract của constructor. Ví dụ với record `Size`, `UserName` và `AccessPolicy` đã xây dựng ở phần trước:
+You can use JUnit Jupiter to verify constructor contracts. For example, using the `Size`, `UserName`, and `AccessPolicy` records built earlier:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -685,74 +685,74 @@ class ConstructorInvariantTest {
 }
 ~~~
 
-Bộ test này kiểm tra cả input sai và hành vi sau khởi tạo. Một constructor được xem là bảo vệ invariant khi caller không thể tạo object sai hoặc thay đổi trạng thái nội bộ qua collection nguồn.
+This test suite checks both invalid inputs and post-construction behavior. A constructor protects its invariants when callers cannot create an invalid object or mutate internal state through the source collection.
 
-Với lớp `Customer`, nên bổ sung test rằng:
+For the `Customer` class, add tests verifying that:
 
-- `id` và `email` trắng bị từ chối.
-- Tag null hoặc blank bị từ chối theo contract.
-- Tag được chuẩn hóa và loại trùng.
-- `EntityRegistry.register(...)` không được gọi khi validation prologue thất bại.
-- Khi khởi tạo thành công, registry chỉ nhận id đã chuẩn hóa.
+- Blank `id` and `email` are rejected.
+- Null or blank tags are rejected according to contract.
+- Tags are normalized and deduplicated.
+- `EntityRegistry.register(...)` is not called when prologue validation fails.
+- Upon successful construction, the registry receives only the normalized ID.
 
-Nếu registry là dependency thật, nên inject một abstraction hoặc dùng test double thay vì dựa vào static global state.
+If the registry is a real dependency, inject an abstraction or use a test double rather than relying on static global state.
 
-## 9. Thực hành tổng hợp: xây dựng Customer và Subscription an toàn
+## 9. Integrated Practice: Building Safe Customer and Subscription Models
 
-### 9.1. Yêu cầu nghiệp vụ
+### 9.1. Business Requirements
 
-Xây dựng model cho hệ thống subscription với các quy tắc:
+Build a subscription system model with these rules:
 
-- Mã khách hàng bắt buộc, loại bỏ khoảng trắng đầu/cuối.
-- Email bắt buộc và chuẩn hóa theo chính sách của ứng dụng.
-- Tập tag không null, không chứa phần tử null/trắng, không trùng nhau.
-- Ngày bắt đầu và ngày kết thúc phải hợp lệ.
-- Số tiền không âm và currency phải thuộc danh sách được hỗ trợ.
-- Collection được lưu dưới dạng snapshot không thể sửa đổi.
-- Constructor lớp con phải kiểm tra dữ liệu trước khi gọi superclass có side effect.
+- Customer ID is required, with leading/trailing whitespace stripped.
+- Email is required and normalized per application policy.
+- Tag set is non-null, contains no null/blank elements, and has no duplicates.
+- Start date and end date must be valid.
+- Amount is non-negative and currency belongs to the supported list.
+- Collections are stored as unmodifiable snapshots.
+- Subclass constructors must validate data before calling a superclass with side effects.
 
-### 9.2. Phần A — Xác định invariant
+### 9.2. Part A — Define Invariants
 
-Viết ra invariant trước khi viết constructor. Ví dụ:
+Write down invariants before writing constructors. For example:
 
-| Thuộc tính | Invariant |
+| Property | Invariant |
 | --- | --- |
-| `customerId` | Non-null, non-blank, đã strip |
+| `customerId` | Non-null, non-blank, stripped |
 | `email` | Non-null, non-blank, normalized |
-| `tags` | Non-null, unmodifiable, không null/blank, không trùng |
+| `tags` | Non-null, unmodifiable, no null/blank, no duplicates |
 | `startDate` | Non-null |
-| `endDate` | Non-null, không trước startDate |
-| `amount` | Non-null, signum không âm |
-| `currency` | Non-null, nằm trong tập currency hỗ trợ |
+| `endDate` | Non-null, not before startDate |
+| `amount` | Non-null, non-negative signum |
+| `currency` | Non-null, within supported currencies |
 
-Không trộn quy tắc cú pháp với quy tắc nghiệp vụ. Ví dụ, định dạng email có thể kiểm tra tại constructor, nhưng việc email đã xác minh quyền sở hữu hay chưa là trạng thái nghiệp vụ cần workflow riêng.
+Do not mix syntactic rules with business rules. For instance, email format can be checked in the constructor, whereas whether email ownership has been verified is business state requiring its own workflow.
 
-### 9.3. Phần B — Dùng prologue để chuẩn bị tham số superclass
+### 9.3. Part B — Use a Prologue to Prepare Superclass Arguments
 
-Tạo một subclass nhận dữ liệu thô. Trong prologue:
+Create a subclass receiving raw data. In the prologue:
 
-1. Kiểm tra customer ID.
-2. Chuẩn hóa ID.
-3. Kiểm tra các tham số độc lập khác.
-4. Tạo defensive copy cho collection.
-5. Chỉ gọi `super(normalizedId)` sau khi mọi validation cần thiết đã thành công.
+1. Validate customer ID.
+2. Normalize ID.
+3. Validate other independent parameters.
+4. Create defensive copies for collections.
+5. Call `super(normalizedId)` only after all required validation passes.
 
-Đảm bảo constructor superclass chỉ nhận ID đã chuẩn hóa. Nếu superclass có side effect, kiểm tra rằng invalid input không kích hoạt side effect đó.
+Ensure the superclass constructor receives only the normalized ID. If the superclass has side effects, verify that invalid inputs do not trigger those side effects.
 
-### 9.4. Phần C — Tập trung invariant vào constructor chuẩn
+### 9.4. Part C — Centralize Invariants in the Canonical Constructor
 
-Tạo overload nhận `CharSequence` hoặc một input DTO. Overload này chỉ đọc input, chuẩn hóa và gọi `this(...)`. Constructor đích:
+Create an overload accepting `CharSequence` or an input DTO. This overload only reads input, normalizes it, and calls `this(...)`. The target constructor:
 
-- Gọi superclass.
-- Gán toàn bộ field `final`.
-- Không gọi lại cùng một validation nếu dữ liệu đã được bảo đảm bởi contract nội bộ.
-- Không publish `this` trước khi hoàn tất.
+- Calls the superclass.
+- Assigns all `final` fields.
+- Does not repeat the same validation if data is already guaranteed by internal contract.
+- Does not publish `this` before completion.
 
-Có thể giữ validation phòng thủ ở constructor public nếu nó là ranh giới API. Constructor private/internal có thể nhận dữ liệu đã chuẩn hóa từ factory, nhưng phải bảo đảm không có caller không tin cậy đi vòng qua validation.
+You may keep defensive validation on public constructors if they are API boundaries. Private/internal constructors can receive already normalized data from a factory, provided no untrusted caller can bypass validation.
 
-### 9.5. Phần D — Tạo record value object
+### 9.5. Part D — Create a Record Value Object
 
-Tạo `SubscriptionPeriod` bằng record:
+Create `SubscriptionPeriod` as a record:
 
 ~~~java
 import java.time.LocalDate;
@@ -770,122 +770,111 @@ record SubscriptionPeriod(LocalDate start, LocalDate end) {
 }
 ~~~
 
-Tạo overload nhận input DTO và delegate về canonical constructor bằng `this(...)` sau khi kiểm tra input null và chuẩn bị biến cục bộ. Không viết `super(...)` trong record constructor.
+Create an overload taking an input DTO and delegating to the canonical constructor via `this(...)` after checking for null input and preparing local variables. Do not write `super(...)` in a record constructor.
 
-### 9.6. Phần E — Kiểm thử
+### 9.6. Part E — Testing
 
-Viết test cho:
+Write tests for:
 
-- ID null, rỗng và có khoảng trắng.
-- Email null, trắng và sai format theo chính sách đã chọn.
-- Tag null, có phần tử null, có phần tử trắng và tag trùng.
-- Ngày kết thúc trước ngày bắt đầu.
-- Amount âm và currency không hỗ trợ.
-- Collection nguồn bị thay đổi sau khi constructor trả về.
-- Collection trả về từ getter không thể sửa đổi.
-- Superclass không nhận input invalid.
-- Mọi overload tạo ra cùng invariant cho cùng một dữ liệu.
+- Null, empty, and whitespace-padded IDs.
+- Null, blank, and malformed emails per the chosen policy.
+- Null tag set, null elements, blank elements, and duplicate tags.
+- End date before start date.
+- Negative amount and unsupported currency.
+- Source collection mutated after constructor returns.
+- Collection returned from getter being unmodifiable.
+- Superclass not receiving invalid input.
+- Every overload enforcing the same invariants for equivalent data.
 
-### 9.7. Tiêu chí hoàn thành
+### 9.7. Completion Criteria
 
-Bài thực hành đạt khi:
+The lab passes when:
 
-1. Không thể tạo instance vi phạm invariant qua bất kỳ constructor public nào.
-2. Input được chuẩn hóa một lần theo contract thống nhất.
-3. Superclass chỉ chạy sau validation prologue.
-4. Mọi field `final` được gán đúng một lần.
-5. Không có reference mutable từ caller làm thay đổi state nội bộ ngoài ý muốn.
-6. Record component được kiểm tra trong compact constructor.
-7. Unit test chứng minh cả trường hợp hợp lệ và không hợp lệ.
-8. Code không cần preview flag trên JDK 25.
+1. No instance violating invariants can be created through any public constructor.
+2. Inputs are normalized once under a consistent contract.
+3. The superclass runs only after prologue validation.
+4. All `final` fields are assigned exactly once.
+5. No mutable reference from a caller alters internal state unexpectedly.
+6. Record components are validated in compact constructors.
+7. Unit tests prove both valid and invalid cases.
+8. Code requires no preview flag on JDK 25.
 
-## 10. Khi nào dùng constructor, static factory hoặc builder?
+## 10. When to Use Constructor, Static Factory, or Builder?
 
-| Cách tạo object | Nên dùng khi | Điểm cần lưu ý |
+| Creation mechanism | Best used when | Caveats |
 | --- | --- | --- |
-| Constructor | Input bắt buộc, quy tắc rõ và object tạo trực tiếp | Dùng validation để bảo vệ invariant |
-| Static factory | Cần tên mô tả, chọn implementation, trả cache/instance đặc biệt hoặc điều phối nhiều bước | Có thể ném checked exception và gọi dependency |
-| Builder | Có nhiều option tùy chọn, cấu hình nhiều bước hoặc muốn API fluent | `build()` vẫn phải kiểm tra invariant cuối cùng |
-| Record compact constructor | Value object có component cố định | Chuẩn hóa/kiểm tra component trước implicit assignment |
+| Constructor | Required inputs, clear rules, direct instantiation | Use validation to protect invariants |
+| Static factory | Descriptive name needed, choosing implementations, returning cached/special instances, or multi-step coordination | Can throw checked exceptions and call dependencies |
+| Builder | Many optional parameters, multi-step configuration, or fluent API desired | `build()` must still enforce final invariants |
+| Record compact constructor | Value object with fixed components | Normalize/validate components before implicit assignment |
 
-Flexible Constructor Bodies mở rộng khả năng của constructor, nhưng không thay thế static factory hoặc builder. Nếu việc tạo object cần gọi database, kiểm tra quyền, resolve dependency hoặc mở nhiều resource, một factory/service thường thể hiện lifecycle rõ ràng hơn.
+Flexible Constructor Bodies expands what constructors can do, but does not replace static factories or builders. If object creation requires calling a database, checking permissions, resolving dependencies, or opening multiple resources, a factory/service usually expresses the lifecycle more clearly.
 
-## 11. Checklist review constructor
+## 11. Constructor Review Checklist
 
-### Input và invariant
+### Input and Invariants
 
-- [ ] Mọi tham số bắt buộc đều được kiểm tra null.
-- [ ] Chuỗi được chuẩn hóa theo quy tắc rõ ràng.
-- [ ] Range/relationship giữa các tham số được kiểm tra.
-- [ ] Exception phản ánh đúng loại input sai.
-- [ ] Không dùng `assert` thay validation.
+- [ ] Every required parameter is checked for null.
+- [ ] Strings are normalized according to clear rules.
+- [ ] Ranges and relationships between parameters are checked.
+- [ ] Exceptions reflect the exact category of invalid input.
+- [ ] `assert` is not used in place of validation.
 
-### Flexible constructor body
+### Flexible Constructor Body
 
-- [ ] Prologue chỉ dùng tham số, local variable và static helper.
-- [ ] Không đọc field hoặc gọi instance method trước `super(...)`/`this(...)`.
-- [ ] Có lời gọi constructor tường minh nếu cần prologue.
-- [ ] Chỉ có một constructor invocation.
-- [ ] Blank `final` field được gán đúng một lần nếu gán trước `super(...)`.
-- [ ] Không lạm dụng early field assignment để che giấu superclass constructor nguy hiểm.
+- [ ] Prologue uses only parameters, local variables, and static helpers.
+- [ ] No fields are read and no instance methods are called before `super(...)`/`this(...)`.
+- [ ] Explicit constructor call is present when a prologue is needed.
+- [ ] Only one constructor invocation exists.
+- [ ] Blank `final` fields are assigned at most once if assigned before `super(...)`.
+- [ ] Early field assignment is not abused to mask dangerous superclass constructors.
 
-### Object lifecycle
+### Object Lifecycle
 
-- [ ] Không để `this` thoát ra ngoài trước khi constructor hoàn tất.
-- [ ] Không thực hiện I/O hoặc workflow dài trong constructor.
-- [ ] Collection đầu vào được defensive copy.
-- [ ] Phần tử mutable được xử lý theo chính sách riêng.
-- [ ] Constructor chaining tập trung vào một điểm gán field.
-- [ ] Record compact constructor không tự gán `this.component`.
+- [ ] `this` does not escape before the constructor completes.
+- [ ] No I/O or long workflows are executed in constructors.
+- [ ] Input collections are defensively copied.
+- [ ] Mutable elements are handled under an explicit policy.
+- [ ] Constructor chaining funnels into a single field-assignment point.
+- [ ] Record compact constructors do not manually assign `this.component`.
 
-### Kiểm thử và build
+### Testing and Build
 
-- [ ] Có test cho null, blank, range và dữ liệu biên.
-- [ ] Có test cho normalization và defensive copy.
-- [ ] Có test cho constructor overload.
-- [ ] Có test chứng minh superclass không chạy khi prologue validation thất bại.
-- [ ] Compile bằng JDK 25 trở lên, không bật preview cho JEP 513.
+- [ ] Tests cover null, blank, range, and boundary cases.
+- [ ] Tests cover normalization and defensive copying.
+- [ ] Tests cover constructor overloads.
+- [ ] Tests prove the superclass does not run when prologue validation fails.
+- [ ] Compiles on JDK 25 or later without preview enabled for JEP 513.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. JEP nào hoàn thiện Flexible Constructor Bodies trong JDK 25?
-2. Prologue và epilogue khác nhau như thế nào?
-3. Vì sao constructor cần một invariant rõ ràng?
-4. Khi nào cần viết `super()` tường minh để có prologue?
-5. Prologue được phép đọc những dữ liệu nào?
-6. Vì sao prologue không được gọi instance method?
-7. Có thể gọi static helper trong prologue không?
-8. Có thể gán blank `final` field trước `super(...)` trong điều kiện nào?
-9. Vì sao không nên đọc field vừa gán trong prologue?
-10. Khi nào nên dùng `this(...)` để tập trung logic khởi tạo?
-11. Vì sao constructor chaining không nên lặp validation?
-12. Record compact constructor gán component field vào thời điểm nào?
-13. Vì sao không tự gán `this.component` trong compact constructor?
-14. Noncanonical record constructor phải delegate như thế nào?
-15. `List.copyOf` hoặc `Stream.toList()` giúp bảo vệ invariant collection ra sao?
-16. Defensive copy nông khác deep copy như thế nào?
-17. Vì sao không nên publish `this` trước khi constructor hoàn tất?
-18. Vì sao constructor không nên gọi HTTP/database?
-19. Khi nào static factory phù hợp hơn constructor?
-20. Những test nào chứng minh object không thể được tạo ở trạng thái không hợp lệ?
+1. Which JEP finalizes Flexible Constructor Bodies in JDK 25?
+2. How do the prologue and epilogue differ?
+3. Why does a constructor need clear invariants?
+4. When do you need to write an explicit `super()` to have a prologue?
+5. What data is a prologue allowed to read?
+6. Why cannot a prologue call instance methods?
+7. Can static helpers be called in a prologue?
+8. Under what conditions can a blank `final` field be assigned before `super(...)`?
+9. Why can't a field just assigned in the prologue be read in the prologue?
+10. When should `this(...)` be used to centralize initialization logic?
+11. Why should constructor chaining avoid duplicating validation?
+12. When does a record compact constructor assign component fields?
+13. Why should you not manually assign `this.component` in a compact constructor?
+14. How must a noncanonical record constructor delegate?
+15. How do `List.copyOf` or `Stream.toList()` help protect collection invariants?
+16. How does a shallow defensive copy differ from a deep copy?
+17. Why should `this` not be published before a constructor completes?
+18. Why shouldn't constructors make HTTP or database calls?
+19. When is a static factory more appropriate than a constructor?
+20. What tests prove an object cannot be constructed in an invalid state?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): phạm vi và mục tiêu của tính năng được hoàn thiện trong JDK 25.
-- [Oracle Java 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): prologue, epilogue, early construction context, field assignment trước `super(...)` và constructor record.
-- [Java Language Specification, Java SE 25 — Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8): cú pháp constructor body, constructor invocation và quy tắc definite assignment.
-- [Oracle Java 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): canonical constructor, compact constructor và component fields.
-- [Java SE 25 API — Objects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html): `requireNonNull` và các helper kiểm tra null.
-- [Java SE 25 API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `copyOf` và collection không thể sửa đổi.
-- [Java SE 25 API — Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): `copyOf` và contract của immutable set.
-
-
-
-
-
-
-
-
-
-
-
+- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): scope and goals of the feature finalized in JDK 25.
+- [Oracle Java 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): prologue, epilogue, early construction context, field assignment before `super(...)`, and record constructors.
+- [Java Language Specification, Java SE 25 — Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8): constructor body syntax, constructor invocations, and definite assignment rules.
+- [Oracle Java 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): canonical constructors, compact constructors, and component fields.
+- [Java SE 25 API — Objects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html): `requireNonNull` and null-checking helpers.
+- [Java SE 25 API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `copyOf` and unmodifiable collections.
+- [Java SE 25 API — Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): `copyOf` and immutable set contract.

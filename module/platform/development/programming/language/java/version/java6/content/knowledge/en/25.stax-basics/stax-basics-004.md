@@ -1,8 +1,8 @@
-# Namespace, QName và phân biệt local name với prefix trong StAX
+# Namespaces, QName, and Distinguishing Local Name from Prefix in StAX
 
-## 1. Bài toán: cùng một tên XML nhưng không nhất thiết cùng ý nghĩa
+## 1. The Problem: Same XML Name Does Not Necessarily Mean the Same Meaning
 
-Khi xử lý XML bằng StAX, một ứng dụng Java có thể nhận các tài liệu từ nhiều nhà cung cấp. Cùng một phần tử logic có thể được viết bằng hai prefix khác nhau:
+When processing XML with StAX, a Java application may receive documents from multiple providers. The exact same logical element can be written using two different prefixes:
 
 ~~~xml
 <a:item xmlns:a="urn:example:order"/>
@@ -12,7 +12,7 @@ Khi xử lý XML bằng StAX, một ứng dụng Java có thể nhận các tài
 <b:item xmlns:b="urn:example:order"/>
 ~~~
 
-Hai phần tử này **cùng định danh XML theo namespace**, dù tên hiển thị khác nhau. Ngược lại:
+These two elements share the **same XML namespace identity**, even though their displayed names differ. Conversely:
 
 ~~~xml
 <p:item xmlns:p="urn:example:order"/>
@@ -22,39 +22,39 @@ Hai phần tử này **cùng định danh XML theo namespace**, dù tên hiển 
 <p:item xmlns:p="urn:example:inventory"/>
 ~~~
 
-Hai phần tử dùng **cùng prefix** `p` và cùng local name `item`, nhưng mang **hai định danh khác nhau** vì URI của namespace khác nhau.
+These two elements use the **same prefix** `p` and the same local name `item`, yet carry **two different identities** because their namespace URIs differ.
 
-Đây là lý do chính của bài học:
+This is the core takeaway of the lesson:
 
-> Trong XML namespace-aware, định danh phần tử/thuộc tính là **expanded name = (namespace URI, local name)**. Prefix chỉ là bí danh cú pháp, phụ thuộc tài liệu và phạm vi khai báo.
+> In namespace-aware XML, the identity of an element or attribute is its **expanded name = (namespace URI, local name)**. The prefix is merely a syntactic alias depending on the document and declaration scope.
 
-StAX, viết đầy đủ là *Streaming API for XML*, có các API hiện hành thuộc module `java.xml`:
+StAX, short for *Streaming API for XML*, provides current APIs in the `java.xml` module:
 
-- `javax.xml.stream.XMLInputFactory` tạo parser có khả năng nhận diện namespace.
-- `javax.xml.stream.XMLStreamReader` đọc XML theo các sự kiện (cursor API).
-- `javax.xml.namespace.QName` lưu namespace URI, local part và một prefix để giữ thông tin lexical.
-- `javax.xml.namespace.NamespaceContext` tra prefix trong phạm vi hiện tại.
-- `javax.xml.stream.XMLOutputFactory` và `XMLStreamWriter` ghi XML, bao gồm prefix/namespace bindings.
-- `XMLEventReader`/`StartElement` là lựa chọn event-object API nếu thích lưu các sự kiện độc lập hơn với cursor.
+- `javax.xml.stream.XMLInputFactory` creates namespace-aware parsers.
+- `javax.xml.stream.XMLStreamReader` reads XML event by event (cursor API).
+- `javax.xml.namespace.QName` stores the namespace URI, local part, and an optional prefix to preserve lexical info.
+- `javax.xml.namespace.NamespaceContext` looks up prefixes within the current scope.
+- `javax.xml.stream.XMLOutputFactory` and `XMLStreamWriter` write XML, including prefix/namespace bindings.
+- `XMLEventReader`/`StartElement` provide the event-object API alternative if you prefer events decoupled from the cursor.
 
-Các API này còn dùng được trên **Java 17+**, không cần thư viện XML đời cũ. Bài viết đi từ khái niệm tới hai chương trình Java độc lập đã biên dịch và chạy trên JDK 24 với `javac --release 17`.
+These APIs remain usable on **Java 17+**, without needing legacy XML libraries. This article moves from concepts to two standalone Java programs compiled and executed on JDK 24 with `javac --release 17`.
 
-## 2. Bốn thuật ngữ bắt buộc phân biệt
+## 2. Four Terms You Must Distinguish
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Prefix** | `o` trong `o:item` | Bí danh ngắn được khai báo bằng `xmlns:o="..."` |
-| **Local name / local part** | `item` | Phần tên sau dấu `:`; nếu không có prefix, là toàn bộ tên lexical |
-| **Namespace URI** | `urn:example:order` | Chuỗi nhận diện namespace, được prefix/default namespace trỏ tới |
-| **Expanded name** | `{urn:example:order}item` | Cặp **(namespace URI, local part)**, dùng để phân biệt tên logic |
+| **Prefix** | `o` in `o:item` | Short alias declared via `xmlns:o="..."` |
+| **Local name / local part** | `item` | Name part after `:`; if unprefixed, the entire lexical name |
+| **Namespace URI** | `urn:example:order` | String identifying the namespace, referenced by a prefix or default namespace |
+| **Expanded name** | `{urn:example:order}item` | The pair **(namespace URI, local part)** used to distinguish logical names |
 
-Khi viết:
+When writing:
 
 ~~~xml
 <o:item xmlns:o="urn:example:order"/>
 ~~~
 
-thì:
+we have:
 
 ~~~text
 Lexical QName:   o:item
@@ -64,13 +64,13 @@ Namespace URI:   urn:example:order
 Expanded name:   {urn:example:order}item
 ~~~
 
-**Namespace URI là định danh, không nhất thiết là URL cần truy cập mạng.** Ví dụ `urn:example:order` không phải địa chỉ để tải XML schema. Một namespace có dạng HTTP URL vẫn không ngụ ý StAX phải tải nội dung tại URL đó khi nhận diện tên phần tử. Đừng dùng network call chỉ để kiểm tra XML element thuộc namespace nào.
+**A namespace URI is an identifier, not necessarily a URL to fetch over the network.** For example, `urn:example:order` is not an address to download an XML schema from. Even an HTTP-shaped namespace URI does not imply StAX must fetch content from that URL when identifying element names. Never perform network calls just to check which namespace an XML element belongs to.
 
-W3C quy định namespace URI được so sánh như chuỗi URI reference theo quy tắc XML namespace (case-sensitive); không tự chuẩn hóa `http://...` với `https://...`, không tự thêm dấu `/` hoặc percent-decode. Hai URI nhìn có vẻ liên quan nhưng **khác string** vẫn là hai namespace khác nhau.
+W3C specifies that namespace URIs are compared as URI-reference strings per XML Namespaces rules (case-sensitive); do not normalize `http://...` with `https://...`, append slashes, or percent-decode. Two URIs that look related yet **differ as strings** remain two distinct namespaces.
 
-### 2.1. Prefix không phải danh tính của một schema
+### 2.1. A Prefix Is Not a Schema's Identity
 
-Trong tài liệu:
+In the document:
 
 ~~~xml
 <inv:order xmlns:inv="urn:example:order">
@@ -78,7 +78,7 @@ Trong tài liệu:
 </inv:order>
 ~~~
 
-`inv` là prefix tác giả tài liệu chọn. Tài liệu khác có thể viết:
+`inv` is a prefix chosen by the document author. Another document might write:
 
 ~~~xml
 <order xmlns="urn:example:order">
@@ -86,11 +86,11 @@ Trong tài liệu:
 </order>
 ~~~
 
-Hai phiên bản dùng cùng URI và cùng local names, nên các phần tử tương ứng có expanded name như nhau. Bộ đọc đúng namespace sẽ nhận ra điều này; code tìm tên bằng `reader.getPrefix().equals("inv")` lại có thể bỏ sót tài liệu thứ hai.
+Both versions use the same URI and local names, so corresponding elements have identical expanded names. A namespace-aware reader recognizes this; code matching names via `reader.getPrefix().equals("inv")` will miss the second document.
 
-### 2.2. Local name một mình cũng không đủ
+### 2.2. Local Name Alone Is Also Insufficient
 
-Nếu tài liệu chứa:
+If a document contains:
 
 ~~~xml
 <root xmlns:x="urn:example:order"
@@ -100,11 +100,11 @@ Nếu tài liệu chứa:
 </root>
 ~~~
 
-cả hai cùng `getLocalName() == "item"`, nhưng khác nghiệp vụ. Cách chọn các phần tử "order item" phải kiểm tra **cả namespace URI và local name**, ví dụ `new QName("urn:example:order", "item")`.
+both have `getLocalName() == "item"`, yet mean different business concepts. Selecting "order item" elements must check **both namespace URI and local name**, e.g., `new QName("urn:example:order", "item")`.
 
-## 3. Default namespace: vì sao tên không có prefix vẫn có namespace?
+## 3. Default Namespace: Why Unprefixed Names Still Have a Namespace
 
-Với:
+With:
 
 ~~~xml
 <order xmlns="urn:example:order">
@@ -112,20 +112,20 @@ Với:
 </order>
 ~~~
 
-cả `order` và `item` không có prefix lexical, nhưng đều thuộc `urn:example:order`. Khi StAX đọc phần tử `item`:
+both `order` and `item` have no lexical prefix, yet belong to `urn:example:order`. When StAX reads the `item` element:
 
 ~~~text
 reader.getLocalName()    -> item
 reader.getNamespaceURI() -> urn:example:order
-reader.getPrefix()       -> null hoặc "" tùy provider/API contract
+reader.getPrefix()       -> null or "" depending on provider/API contract
 reader.getName()         -> {urn:example:order}item
 ~~~
 
-Giá trị prefix của element **không nhất thiết là một chuỗi không-null có ý nghĩa**; JavaDoc cho phép `getPrefix()` trả `null` khi không có prefix. Dùng so sánh null-safe nếu cần hiển thị prefix. **Không** suy luận "prefix trống = namespace trống".
+An element's prefix value **is not guaranteed to be a meaningful non-null string**; the Javadoc allows `getPrefix()` to return `null` when there is no prefix. Use null-safe comparisons when printing prefixes. **Never** infer "empty prefix = empty namespace."
 
-### 3.1. Default namespace có phạm vi (scope)
+### 3.1. Default Namespaces Have Scope
 
-Một khai báo `xmlns="..."` có hiệu lực từ start-tag của phần tử khai báo tới end-tag tương ứng, ngoại trừ phạm vi con có khai báo default namespace mới.
+An `xmlns="..."` declaration applies from the declaring element's start-tag to its matching end-tag, except inside child scopes that declare a new default namespace.
 
 ~~~xml
 <root xmlns="urn:example:order">
@@ -139,19 +139,19 @@ Một khai báo `xmlns="..."` có hiệu lực từ start-tag của phần tử 
 </root>
 ~~~
 
-Các `item` có expanded names khác nhau:
+The `item` elements have different expanded names:
 
-| Đường dẫn | Expanded name |
+| Path | Expanded Name |
 | --- | --- |
 | `root/item` | `{urn:example:order}item` |
 | `root/other/item` | `{urn:example:other}item` |
-| `root/plain/item` | `{}item`, nghĩa là **không có namespace** |
+| `root/plain/item` | `{}item`, meaning **no namespace** |
 
-`xmlns=""` đặt lại default namespace thành **không có namespace** cho các phần tử không prefix trong phạm vi ấy (theo XML Namespaces 1.0). Nó **không** xóa các prefix riêng đã được khai báo, ví dụ `xmlns:m` vẫn có thể tồn tại cho thuộc tính hoặc phần tử m-prefixed.
+`xmlns=""` resets the default namespace to **no namespace** for unprefixed elements within that scope (per XML Namespaces 1.0). It **does not** remove explicitly declared prefixes—for instance, `xmlns:m` remains active for `m`-prefixed elements or attributes.
 
-### 3.2. Quy tắc rất quan trọng: default namespace **không áp dụng** cho thuộc tính không prefix
+### 3.2. Very Important Rule: Default Namespace **Does Not Apply** to Unprefixed Attributes
 
-Xem:
+Consider:
 
 ~~~xml
 <order xmlns="urn:example:order"
@@ -160,21 +160,21 @@ Xem:
        m:id="M1"/>
 ~~~
 
-Ở đây có **hai thuộc tính cùng local name `id`** nhưng không trùng định danh:
+Here there are **two attributes with the same local name `id`** without colliding in identity:
 
-| Thành phần | Prefix | Namespace URI | Local name |
+| Component | Prefix | Namespace URI | Local Name |
 | --- | --- | --- | --- |
-| Element `order` | Không có | `urn:example:order` | `order` |
-| Attribute `id` | Không có | **Không có** | `id` |
+| Element `order` | None | `urn:example:order` | `order` |
+| Attribute `id` | None | **None** | `id` |
 | Attribute `m:id` | `m` | `urn:example:meta` | `id` |
 
-Điều này hợp lệ: hai thuộc tính chỉ bị coi trùng nếu expanded names của chúng trùng nhau. Ngược lại, viết `a:id` và `b:id` trên cùng start-tag khi `a` và `b` cùng URI **và cùng local name** tạo hai expanded names giống nhau, nên XML namespace-conforming sẽ không hợp lệ.
+This is valid: two attributes collide only if their expanded names are identical. Conversely, writing `a:id` and `b:id` on the same start-tag when `a` and `b` bind to the same URI **and same local name** creates identical expanded names, which namespace-conforming XML rejects.
 
-**Một lỗi rất phổ biến:** vì element nằm trong default namespace, code tưởng thuộc tính `id` cũng thuộc namespace ấy rồi tìm `new QName("urn:example:order", "id")`. Kết quả là không thấy thuộc tính.
+**A very common bug:** because the element is in a default namespace, code assumes attribute `id` is in that namespace too and searches for `new QName("urn:example:order", "id")`. As a result, the attribute is not found.
 
-## 4. Prefix có thể thay đổi ý nghĩa theo phạm vi
+## 4. Prefixes Can Change Meaning by Scope
 
-Prefix là một mapping **trong scope**, không phải từ khóa toàn cục bất biến:
+A prefix is an **in-scope** mapping, not an immutable global keyword:
 
 ~~~xml
 <root xmlns:p="urn:one">
@@ -186,7 +186,7 @@ Prefix là một mapping **trong scope**, không phải từ khóa toàn cục b
 </root>
 ~~~
 
-Ở phần tử `p:item` đầu và cuối, `p` trỏ tới `urn:one`; trong `section` nó trỏ tới `urn:two`.
+On the first and last `p:item`, `p` points to `urn:one`; inside `section` it points to `urn:two`.
 
 ~~~text
 item 1: {urn:one}item
@@ -194,43 +194,43 @@ item 2: {urn:two}item
 item 3: {urn:one}item
 ~~~
 
-Khi parser rời `section`, binding `p -> urn:two` hết hiệu lực và binding bên ngoài được khôi phục. **Không** giữ một `Map<String,String>` duy nhất từ root rồi áp cho toàn bộ document mà không xử lý namespace scope push/pop.
+When the parser leaves `section`, the `p -> urn:two` binding expires and the outer binding is restored. **Do not** maintain a single `Map<String, String>` from the root for the whole document without pushing/popping namespace scopes.
 
-Một loại lỗi ngược lại: **hai prefix khác nhau cùng trỏ tới một URI**. Khi đó expanded names vẫn bằng nhau, và `QName.equals` theo Java cũng coi là bằng nhau.
+The opposite case also occurs: **two different prefixes pointing to the same URI**. Then their expanded names are still equal, and `QName.equals` in Java treats them as equal.
 
-### 4.1. Các prefix dành riêng
+### 4.1. Reserved Prefixes
 
-Theo XML Namespaces:
+Per XML Namespaces:
 
-- `xml` được ràng buộc cố định với `http://www.w3.org/XML/1998/namespace`, dùng trong những thuộc tính chuẩn như `xml:lang`, `xml:space`.
-- `xmlns` dành cho các khai báo namespace, không phải prefix người dùng tự dùng tùy ý cho tên phần tử.
-- Không tự bind `xml` hay `xmlns` sang URI khác.
-- Tránh sử dụng các prefix bắt đầu bằng "xml" theo mọi kiểu viết hoa/thường cho mục đích riêng, vì chúng được dành cho chuẩn.
+- `xml` is permanently bound to `http://www.w3.org/XML/1998/namespace`, used in standard attributes like `xml:lang` and `xml:space`.
+- `xmlns` is reserved for namespace declarations, not an arbitrary user prefix for element names.
+- Never bind `xml` or `xmlns` to another URI.
+- Avoid using prefixes starting with "xml" in any case combination for custom purposes, as they are reserved by the specification.
 
-Ví dụ `xml:lang="vi"` là **thuộc tính namespaced** với URI cố định `http://www.w3.org/XML/1998/namespace`. Nó không được xác định bằng default namespace của parent element.
+For example, `xml:lang="vi"` is a **namespaced attribute** with the fixed URI `http://www.w3.org/XML/1998/namespace`. It is not determined by the parent element's default namespace.
 
-## 5. QName trong Java: ba thành phần nhưng equals bỏ qua prefix
+## 5. `QName` in Java: Three Parts, but `equals` Ignores Prefix
 
-Class hiện hành `javax.xml.namespace.QName` có các constructor:
+The current class `javax.xml.namespace.QName` provides constructors such as:
 
 ~~~java
 QName name = new QName(
         "urn:example:order", // namespaceURI
         "item",              // localPart
-        "o"                  // prefix (tuỳ chọn)
+        "o"                  // prefix (optional)
 );
 ~~~
 
-Đây là snippet. `QName` bất biến (*immutable*), có:
+This is a snippet. `QName` is *immutable* and provides:
 
-- `getNamespaceURI()`: trả namespace URI; nếu không có namespace, thường là chuỗi rỗng `XMLConstants.NULL_NS_URI`.
-- `getLocalPart()`: trả local name.
-- `getPrefix()`: trả prefix lưu trong object (có thể là `""`).
-- `equals` và `hashCode`: **chỉ dựa vào namespace URI và local part**, không dựa vào prefix.
-- `toString()`: định dạng `{namespaceURI}localPart` khi có namespace URI; **không in prefix**.
-- `QName.valueOf(...)`: parse định dạng do `toString()` trả; **không tự resolve prefix lexical**.
+- `getNamespaceURI()`: returns the namespace URI; if absent, typically the empty string `XMLConstants.NULL_NS_URI`.
+- `getLocalPart()`: returns the local name.
+- `getPrefix()`: returns the prefix stored in the object (may be `""`).
+- `equals` and `hashCode`: **depend only on namespace URI and local part**, ignoring prefix.
+- `toString()`: formats as `{namespaceURI}localPart` when a namespace URI exists; **omits the prefix**.
+- `QName.valueOf(...)`: parses the format produced by `toString()`; **does not resolve lexical prefixes**.
 
-Ví dụ:
+Example:
 
 ~~~java
 QName first = new QName("urn:example:order", "item", "a");
@@ -242,7 +242,7 @@ System.out.println(first.equals(third));
 System.out.println(first.toString());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -250,9 +250,9 @@ false
 {urn:example:order}item
 ~~~
 
-**Giải thích:** prefix `a` và `b` khác nhau không ảnh hưởng `equals`, nhưng namespace URI khác nhau thì không bằng. Điều này chính là cách bạn nên so sánh **tên logic** khi xử lý XML.
+**Explanation:** different prefixes `a` and `b` do not affect `equals`, whereas different namespace URIs are unequal. This is precisely how you should compare **logical names** when processing XML.
 
-### 5.1. `new QName("urn:example:order", "item")` khác `new QName("o:item")`
+### 5.1. `new QName("urn:example:order", "item")` vs. `new QName("o:item")`
 
 Code:
 
@@ -261,42 +261,42 @@ QName correct = new QName("urn:example:order", "item");
 QName wrong = new QName("o:item");
 ~~~
 
-`correct` có namespace URI và local part mong muốn. `wrong` **không phân tích dấu hai chấm để resolve namespace**; nó tạo QName với **localPart literal là `"o:item"`** và namespace URI rỗng. Constructor `QName(String localPart)` không làm nhiệm vụ parse lexical QName theo context XML.
+`correct` has the intended namespace URI and local part. `wrong` **does not split on the colon to resolve a namespace**; it constructs a `QName` with **literal `localPart` `"o:item"`** and an empty namespace URI. The `QName(String localPart)` constructor does not parse lexical QNames against an XML context.
 
-Tương tự:
+Similarly:
 
 ~~~java
 QName parsed = QName.valueOf("{urn:example:order}item");
 ~~~
 
-`valueOf` dùng định dạng kiểu Clark `{URI}local`, **không** biến chuỗi `"o:item"` thành URI nếu không có namespace context. Để resolve một lexical QName thực sự, cần đọc prefix/local part, tra binding **tại đúng element scope** rồi tạo `QName(namespaceURI, localPart, prefix)`.
+`valueOf` uses Clark notation `{URI}local` and **does not** turn `"o:item"` into a URI without namespace context. To resolve a real lexical QName, split prefix/local part, look up the binding **in the exact element scope**, and build `QName(namespaceURI, localPart, prefix)`.
 
-### 5.2. Không đồng nhất QName với tên serialized XML
+### 5.2. Do Not Equate `QName` with a Serialized XML Tag Name
 
-`QName.toString()` trả `{urn:...}item`, dùng tốt cho log và so sánh logic, nhưng **không phải cú pháp element tag hợp lệ trong XML**. Không viết:
+`QName.toString()` returns `{urn:...}item`, useful for logging and logical comparisons, yet **not valid XML element tag syntax**. Never write:
 
 ~~~java
 writer.writeStartElement(myQName.toString());
 ~~~
 
-nếu `myQName` có namespace; vì XML tag name không có dạng `{URI}local`. Khi ghi XML, phải dùng overload nhận `prefix, localName, namespaceURI` và khai báo binding đúng; xem phần 11.
+when `myQName` has a namespace, because XML tag names do not use `{URI}local` syntax. When writing XML, use the overload taking `prefix, localName, namespaceURI` and declare the binding properly; see section 10.
 
-### 5.3. Prefix có thể mất khi chuyển QName sang String
+### 5.3. Prefix Can Be Lost When Converting `QName` to `String`
 
-Do `toString()` không lưu prefix, round-trip:
+Because `toString()` omits the prefix, the round-trip:
 
 ~~~java
 QName input = new QName("urn:example:meta", "item", "m");
 QName output = QName.valueOf(input.toString());
 ~~~
 
-cho `input.equals(output) == true`, nhưng `input.getPrefix()` là `"m"`, còn `output.getPrefix()` thường là `""`. Nếu bạn cần giữ chính xác prefix lexical để tái tạo tài liệu với cách viết giống ban đầu, **đừng chỉ serialize QName bằng `toString()`**.
+produces `input.equals(output) == true`, yet `input.getPrefix()` is `"m"` while `output.getPrefix()` is usually `""`. If you must preserve the exact lexical prefix to recreate the document with identical spelling, **do not serialize `QName` using `toString()` alone**.
 
-Ở nhiều ứng dụng XML, **expanded name** quan trọng hơn prefix gốc. Nhưng với digital signatures/canonical XML, namespace declaration/serialization có những yêu cầu chuyên biệt mà chỉ dùng `QName.equals` không đủ.
+In many XML applications, the **expanded name** matters more than the original prefix. However, for digital signatures or canonical XML, namespace declaration and serialization have specialized requirements where `QName.equals` alone is insufficient.
 
-## 6. StAX XMLStreamReader: các API nên sử dụng
+## 6. StAX `XMLStreamReader`: APIs to Use
 
-Khi `reader` đang trỏ tới sự kiện `START_ELEMENT`:
+When `reader` points to a `START_ELEMENT` event:
 
 ~~~java
 QName expanded = reader.getName();
@@ -305,44 +305,44 @@ String uri = reader.getNamespaceURI();
 String prefix = reader.getPrefix();
 ~~~
 
-Các method có ý nghĩa:
+Meaningful methods:
 
-| API | Trả về | Lưu ý |
+| API | Return Value | Note |
 | --- | --- | --- |
-| `getName()` | `QName` | Chứa expanded name + lexical prefix; dùng so sánh `QName` |
-| `getLocalName()` | `String` | Chỉ local name, **không đủ** phân biệt namespace |
-| `getNamespaceURI()` | `String` hoặc null | URI ràng buộc với current element/default namespace |
-| `getPrefix()` | `String` hoặc null | Lexical prefix; không phải identity |
-| `hasName()` | `boolean` | Kiểm tra event có name; thường START/END_ELEMENT |
-| `getNamespaceCount()` | `int` | Số namespace declarations **ngay trên element hiện tại**, không phải toàn bộ in-scope |
-| `getNamespacePrefix(i)` | `String` hoặc null | Prefix của declaration thứ i, null nếu default |
-| `getNamespaceURI(i)` | `String` | URI của declaration thứ i |
-| `getNamespaceURI(prefix)` | `String` hoặc null | Tra prefix binding **ở trạng thái hiện tại** |
-| `getNamespaceContext()` | `NamespaceContext` | Context read-only **chỉ còn hợp lệ đến lần `next()` thay đổi state** |
+| `getName()` | `QName` | Contains expanded name + lexical prefix; use for `QName` comparisons |
+| `getLocalName()` | `String` | Local name only; **insufficient** to distinguish namespaces |
+| `getNamespaceURI()` | `String` or null | URI bound to current element / default namespace |
+| `getPrefix()` | `String` or null | Lexical prefix; not identity |
+| `hasName()` | `boolean` | Checks whether the event has a name; typically `START`/`END_ELEMENT` |
+| `getNamespaceCount()` | `int` | Count of namespace declarations **directly on the current element**, not all in-scope bindings |
+| `getNamespacePrefix(i)` | `String` or null | Prefix of the i-th declaration, null if default |
+| `getNamespaceURI(i)` | `String` | URI of the i-th declaration |
+| `getNamespaceURI(prefix)` | `String` or null | Looks up prefix binding **in the current state** |
+| `getNamespaceContext()` | `NamespaceContext` | Read-only context **valid only until the next `next()` changes state** |
 
-**Quan trọng:** `getNamespaceURI()` **không tham số** lấy namespace của **element hiện tại**; `getNamespaceURI(String prefix)` hỏi mapping của một prefix; `getNamespaceURI(int index)` đọc namespace declaration tại vị trí trong danh sách. Tên giống nhau, nhưng ý nghĩa ba overload khác nhau.
+**Important:** zero-argument `getNamespaceURI()` retrieves the namespace of the **current element**; `getNamespaceURI(String prefix)` queries the mapping for a prefix; `getNamespaceURI(int index)` reads the namespace declaration at that index. Same method name, three distinct overload meanings.
 
-### 6.1. Gọi getter đúng trạng thái sự kiện
+### 6.1. Calling Getters in the Valid Event State
 
-`XMLStreamReader` bắt đầu tại `START_DOCUMENT`, sau đó `next()` tiến tới các sự kiện. Gọi `getName()` hay `getAttributeCount()` tại sự kiện `CHARACTERS`, `COMMENT` hoặc `START_DOCUMENT` là sai trạng thái và có thể ném `IllegalStateException`.
+`XMLStreamReader` starts at `START_DOCUMENT`, and `next()` advances through events. Calling `getName()` or `getAttributeCount()` on `CHARACTERS`, `COMMENT`, or `START_DOCUMENT` is invalid for that state and may throw `IllegalStateException`.
 
-Mẫu:
+Pattern:
 
 ~~~java
 while (reader.hasNext()) {
     int event = reader.next();
     if (event == XMLStreamConstants.START_ELEMENT) {
         QName name = reader.getName();
-        // Đọc name/attributes/namespace declarations ở đây.
+        // Read name/attributes/namespace declarations here.
     }
 }
 ~~~
 
-Đây là snippet trong method có `XMLStreamReader reader`; cần import `javax.xml.stream.XMLStreamConstants` và `javax.xml.namespace.QName`. Chỉ dùng `getAttributeCount()`/`getAttributeName()` khi event là `START_ELEMENT` (hoặc ATTRIBUTE state được provider sử dụng theo contract). `getName()` cũng dùng được với `END_ELEMENT`.
+This is an in-method snippet with `XMLStreamReader reader`; import `javax.xml.stream.XMLStreamConstants` and `javax.xml.namespace.QName`. Use `getAttributeCount()`/`getAttributeName()` only when the event is `START_ELEMENT` (or `ATTRIBUTE` state if used by a provider per contract). `getName()` is also valid on `END_ELEMENT`.
 
-### 6.2. `getNamespaceCount` khác in-scope namespace map
+### 6.2. `getNamespaceCount` vs. the In-Scope Namespace Map
 
-Ví dụ:
+Example:
 
 ~~~xml
 <root xmlns:a="urn:one">
@@ -352,21 +352,21 @@ Ví dụ:
 </root>
 ~~~
 
-- Ở `root START_ELEMENT`: `getNamespaceCount()==1` vì trên root có khai báo `xmlns:a`.
-- Ở `child START_ELEMENT`: `getNamespaceCount()==0` dù binding `a` **vẫn đang in scope**.
-- Ở `a:item START_ELEMENT`: thường `getNamespaceCount()==0` dù prefix `a` được resolve thành `urn:one`.
+- At `root START_ELEMENT`: `getNamespaceCount()==1` because `xmlns:a` is declared on `root`.
+- At `child START_ELEMENT`: `getNamespaceCount()==0` even though binding `a` **remains in scope**.
+- At `a:item START_ELEMENT`: normally `getNamespaceCount()==0` even though prefix `a` resolves to `urn:one`.
 
-Dùng `getNamespaceURI("a")` hoặc `getNamespaceContext().getNamespaceURI("a")` khi cần tra **mapping đang hiệu lực**; dùng `getNamespaceCount/getNamespacePrefix/getNamespaceURI(i)` khi cần enumerating **declarations tại element hiện tại**.
+Use `getNamespaceURI("a")` or `getNamespaceContext().getNamespaceURI("a")` when looking up an **active mapping**; use `getNamespaceCount`/`getNamespacePrefix`/`getNamespaceURI(i)` when enumerating **declarations on the current element**.
 
-### 6.3. NamespaceContext là transient
+### 6.3. `NamespaceContext` Is Transient
 
-JavaDoc `XMLStreamReader.getNamespaceContext()` nói rõ context read-only và **transient**, chỉ còn hợp lệ đến khi `reader.next()` thay đổi state. Nếu cần lưu binding sau khi cursor tiến, hãy **copy thông tin bạn cần ngay tại event**, không giữ reference context sống lâu rồi tra sau.
+The `XMLStreamReader.getNamespaceContext()` Javadoc states explicitly that the context is read-only and **transient**, remaining valid only until `reader.next()` alters state. To keep bindings after advancing the cursor, **copy the needed info at the event itself** rather than storing a long-lived reference to the context and querying it later.
 
-Với XML parser streaming, đây là một phần của nguyên tắc chung: nhiều dữ liệu của event chỉ được đảm bảo cho event hiện tại, không nên giữ object nội bộ qua lần `next()`.
+In streaming XML parsers, this reflects a general principle: much event data is guaranteed only for the current event and internal objects should not be retained across `next()`.
 
-## 7. Thuộc tính trong StAX: index 0-based và QName
+## 7. Attributes in StAX: 0-Based Indexing and `QName`
 
-Trên `START_ELEMENT`, dùng:
+On `START_ELEMENT`, use:
 
 ~~~java
 for (int i = 0; i < reader.getAttributeCount(); i++) {
@@ -376,13 +376,13 @@ for (int i = 0; i < reader.getAttributeCount(); i++) {
 }
 ~~~
 
-Đây là snippet. **Attribute indexes ở đây bắt đầu từ 0**, khác với JDBC parameter/ResultSet column indexes (bắt đầu từ 1). `getAttributeCount()` **không bao gồm namespace declarations** (`xmlns` và `xmlns:p`). Chúng được đọc bằng `getNamespaceCount()` và các namespace API riêng.
+This is a snippet. **Attribute indexes start at 0 here**, unlike JDBC parameter/`ResultSet` column indexes (which start at 1). `getAttributeCount()` **excludes namespace declarations** (`xmlns` and `xmlns:p`), which are read via `getNamespaceCount()` and the dedicated namespace APIs.
 
-### 7.1. Cẩn thận với `getAttributeValue(null, localName)`
+### 7.1. Be Careful with `getAttributeValue(null, localName)`
 
-Theo JavaDoc `XMLStreamReader.getAttributeValue(String namespaceURI, String localName)`, **nếu `namespaceURI == null` thì namespace không được dùng để kiểm tra equality**. Nó **không có nghĩa** "chỉ tìm thuộc tính không namespace".
+Per the `XMLStreamReader.getAttributeValue(String namespaceURI, String localName)` Javadoc, **if `namespaceURI == null`, the namespace is not checked for equality**. It **does not mean** "match only an unnamespaced attribute."
 
-Với:
+With:
 
 ~~~xml
 <order xmlns:m="urn:example:meta"
@@ -390,15 +390,15 @@ Với:
        m:id="M1"/>
 ~~~
 
-thì lời gọi:
+the call:
 
 ~~~java
 String ambiguous = reader.getAttributeValue(null, "id");
 ~~~
 
-**không phải** phép tra cứu đặc hiệu cho `id` không namespace, vì hai attributes đều local name `id`. Kết quả có thể phụ thuộc thứ tự enumeration/implementation; đừng dựa vào nó để chọn dữ liệu nghiệp vụ.
+is **not** a targeted lookup for the unnamespaced `id`, because both attributes share local name `id`. The result may depend on enumeration order or implementation; never rely on it when selecting business data.
 
-Để chắc chắn, bạn có thể duyệt attributes rồi so `QName`:
+To be certain, iterate attributes and compare `QName`:
 
 ~~~java
 QName target = new QName("", "id");
@@ -412,11 +412,11 @@ for (int i = 0; i < reader.getAttributeCount(); i++) {
 }
 ~~~
 
-Hoặc dùng `getAttributeValue("", "id")` nếu provider làm đúng namespace-aware contract cho chuỗi namespace rỗng. **Để xử lý hai attributes trùng local name từ các URI khác nhau**, chọn QName-based lookup là rõ ràng nhất.
+Or use `getAttributeValue("", "id")` if the provider obeys the namespace-aware contract for an empty namespace string. **When handling two attributes with the same local name from different URIs**, a `QName`-based lookup is clearest.
 
-### 7.2. Attribute namespace không thừa hưởng default namespace
+### 7.2. Attribute Namespaces Do Not Inherit the Default Namespace
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <item xmlns="urn:example:order" code="A" id="B"/>
@@ -426,7 +426,7 @@ Giả sử:
 - Attribute `code`: `{}code`.
 - Attribute `id`: `{}id`.
 
-Với:
+With:
 
 ~~~xml
 <item xmlns="urn:example:order"
@@ -435,29 +435,29 @@ Với:
       o:code="B"/>
 ~~~
 
-có hai thuộc tính cùng local part `code` nhưng expanded names khác nhau: `{}code` và `{urn:example:order}code`. **Chúng có thể cùng tồn tại**, vì default namespace không áp lên unprefixed attributes.
+there are two attributes with the same local part `code` yet different expanded names: `{}code` and `{urn:example:order}code`. **They can coexist legally**, because the default namespace does not apply to unprefixed attributes.
 
-### 7.3. Namespace declarations không phải business attributes
+### 7.3. Namespace Declarations Are Not Business Attributes
 
-Khi đọc `<item xmlns="urn:x" xmlns:m="urn:m" id="1"/>`, `getAttributeCount()` thường bằng 1 (chỉ `id`), còn `getNamespaceCount()` là 2 (default và `m`). Không viết logic "tất cả thuộc tính với name bắt đầu xmlns" để tự phân tích namespace khi StAX đã cung cấp API namespace chuẩn.
+When reading `<item xmlns="urn:x" xmlns:m="urn:m" id="1"/>`, `getAttributeCount()` is normally 1 (only `id`), while `getNamespaceCount()` is 2 (default and `m`). Do not write custom logic scanning "all attributes whose name starts with `xmlns`" to parse namespaces yourself when StAX already provides standard namespace APIs.
 
-## 8. Ví dụ Java 17+ chạy được: cùng expanded names dù prefix khác
+## 8. Runnable Java 17+ Example: Same Expanded Names Despite Different Prefixes
 
-### 8.1. Ý tưởng kiểm thử
+### 8.1. Test Design
 
-Chương trình `StaxNamespaceDemo.java` tạo hai XML documents:
+The program `StaxNamespaceDemo.java` creates two XML documents:
 
-- Document **A** dùng default namespace `urn:example:order` cho `doc` và `item`, và prefix `m` cho `urn:example:meta`.
-- Document **B** dùng prefix `o` cho cùng order URI và `info` cho cùng meta URI.
-- Document A có `xmlns="urn:example:other"` ở một child rồi `xmlns=""` ở `raw` để thể hiện namespace scope/default reset.
-- Document B dùng `x:item` cho other URI, còn `raw/item` không namespace.
-- Cả hai có **cùng danh sách expanded element names**, dù lexical prefix khác.
-- Root có `id="R1"` không namespace và `m:id="M1"` hoặc `info:id="M1"` có namespace.
-- Chương trình cũng dùng `XMLStreamWriter` để ghi một document với prefix rõ ràng, parse ngược và kiểm tra URIs/attributes.
+- Document **A** uses default namespace `urn:example:order` for `doc` and `item`, and prefix `m` for `urn:example:meta`.
+- Document **B** uses prefix `o` for the same order URI and `info` for the same meta URI.
+- Document A sets `xmlns="urn:example:other"` on one child and then `xmlns=""` on `raw` to demonstrate scope and default reset.
+- Document B uses `x:item` for the other URI, while `raw/item` has no namespace.
+- Both share the **same list of expanded element names**, despite differing lexical prefixes.
+- Root has unnamespaced `id="R1"` and namespaced `m:id="M1"` or `info:id="M1"`.
+- The program also uses `XMLStreamWriter` to write a document with explicit prefixes, parses it back, and verifies URIs/attributes.
 
-Parser bật namespace awareness, tắt DTD và external entities, đồng thời dùng resolver từ chối external references. Không cố phân tích các XML document không tin cậy bằng cấu hình mặc định.
+The parser enables namespace awareness, disables DTD and external entities, and attaches a resolver rejecting external references. Never parse untrusted XML documents with default settings.
 
-### 8.2. File hoàn chỉnh `StaxNamespaceDemo.java`
+### 8.2. Complete File `StaxNamespaceDemo.java`
 
 ~~~java
 import java.io.StringReader;
@@ -615,16 +615,16 @@ public final class StaxNamespaceDemo {
 }
 ~~~
 
-### 8.3. Biên dịch và chạy
+### 8.3. Compile and Run
 
-Lưu đúng tên `StaxNamespaceDemo.java`. Dùng JDK 17 hoặc mới hơn:
+Save with exact filename `StaxNamespaceDemo.java`. Use JDK 17 or newer:
 
 ~~~sh
 javac --release 17 StaxNamespaceDemo.java
 java StaxNamespaceDemo
 ~~~
 
-**Stdout chính xác**, đã biên dịch bằng `javac --release 17` và chạy trên JDK 24:
+**Exact stdout**, compiled with `javac --release 17` and run on JDK 24:
 
 ~~~text
 Root A prefix: <default>
@@ -645,30 +645,30 @@ Writer element namespace correct: true
 Writer attributes preserved: true
 ~~~
 
-Đây là **chương trình Java SE độc lập**, không dùng database, không cần dependency ngoài JDK.
+This is a **standalone Java SE program**, requiring no database or dependencies outside the JDK.
 
-### 8.4. Phân tích vì sao output có các con số đó
+### 8.4. Analyzing Why the Output Has These Numbers
 
-**Root A namespace declarations = 2:** ở root của A có `xmlns="urn:example:order"` và `xmlns:m="urn:example:meta"`. Đây là hai declarations của element, không phải `getAttributeCount()` và không đại diện cho toàn bộ namespace bindings của tất cả descendants.
+**Root A namespace declarations = 2:** root in A declares `xmlns="urn:example:order"` and `xmlns:m="urn:example:meta"`. These are the element's two declarations, not `getAttributeCount()`, and do not represent all namespace bindings across all descendants.
 
-**Local item count = 4:** trong A xuất hiện bốn `item` về mặt local name:
+**Local item count = 4:** A contains four `item` elements by local name:
 
-1. `<item/>` trong namespace `urn:example:order`.
-2. `<m:item/>` trong namespace `urn:example:meta`.
-3. `<item xmlns="urn:example:other"/>` trong namespace `urn:example:other`.
-4. `<item/>` nằm dưới `<raw xmlns="">`, không namespace.
+1. `<item/>` in namespace `urn:example:order`.
+2. `<m:item/>` in namespace `urn:example:meta`.
+3. `<item xmlns="urn:example:other"/>` in namespace `urn:example:other`.
+4. `<item/>` under `<raw xmlns="">`, with no namespace.
 
-**Expanded-name order item count = 1:** chỉ phần tử đầu tiên có expanded name `{urn:example:order}item`. Nếu code lọc bằng local name thì sẽ chọn nhầm ba phần tử không thuộc namespace mục tiêu.
+**Expanded-name order item count = 1:** only the first element has expanded name `{urn:example:order}item`. Code filtering by local name alone would mistakenly pick three elements outside the target namespace.
 
-**A/B element expanded names equal = true:** `List<QName>.equals` so từng `QName` bằng `QName.equals`, vốn bỏ qua prefix. Vì thế tài liệu A dùng default namespace + m và B dùng o + info vẫn có cùng danh sách expanded names. Bài demo **không kết luận hai tài liệu XML bất kỳ là semantically equivalent** chỉ từ một danh sách tên; một XML có thể khác attributes, text, thứ tự children, namespaces trong QName-typed content hoặc cấu trúc dữ liệu.
+**A/B element expanded names equal = true:** `List<QName>.equals` compares each `QName` using `QName.equals`, which ignores prefixes. Thus document A using default namespace + `m` and document B using `o` + `info` yield the same list of expanded names. The demo **does not conclude two arbitrary XML documents are semantically equivalent** merely from a list of names; XML may differ in attributes, text, child order, namespaces inside `QName`-typed content, or data structure.
 
-**Attributes:** `id` không namespace và `m:id` có namespace khác nhau, nên đều xuất hiện hợp lệ và được nhận diện độc lập.
+**Attributes:** unnamespaced `id` and namespaced `m:id` differ, so both appear validly and are identified independently.
 
-**Writer:** `XMLOutputFactory` tạo `XMLStreamWriter`, code gọi `setPrefix` và viết `writeNamespace` bindings rồi `writeStartElement`/`writeAttribute` theo namespace URI. Dữ liệu ghi ra được parse lại để xác minh **đúng expanded name và cả hai attribute values**, thay vì so sánh bytes hay prefix cụ thể.
+**Writer:** `XMLOutputFactory` creates `XMLStreamWriter`, code calls `setPrefix` and writes `writeNamespace` bindings followed by `writeStartElement`/`writeAttribute` with namespace URIs. The output is re-parsed to verify **exact expanded names and both attribute values**, rather than comparing raw bytes or specific prefixes.
 
-## 9. Ví dụ thứ hai: cùng prefix, namespace URI thay đổi giữa các scopes
+## 9. Second Example: Same Prefix, Namespace URI Changes Across Scopes
 
-Không chỉ có chuyện **khác prefix nhưng cùng URI**. Một prefix cũng có thể được **rebind** trong scope con. Ví dụ thứ hai đã biên dịch/chạy độc lập:
+It is not just **different prefixes sharing a URI**. A single prefix can also be **rebound** in a child scope. Second standalone compiled/run example:
 
 ### 9.1. File `NamespaceShadowDemo.java`
 
@@ -716,14 +716,14 @@ public final class NamespaceShadowDemo {
 }
 ~~~
 
-### 9.2. Chạy và kiểm chứng
+### 9.2. Run and Verify
 
 ~~~sh
 javac --release 17 NamespaceShadowDemo.java
 java NamespaceShadowDemo
 ~~~
 
-Stdout chính xác trên JDK 24:
+Exact stdout on JDK 24:
 
 ~~~text
 item 1: prefix=p, expanded={urn:one}item
@@ -731,11 +731,11 @@ item 2: prefix=p, expanded={urn:two}item
 item 3: prefix=p, expanded={urn:one}item
 ~~~
 
-Một parser dùng duy nhất string prefix `p` để phân loại sẽ phân loại sai phần tử thứ hai. Nhờ StAX resolve namespace **ở vị trí hiện tại**, `QName` đúng cho từng scope. Khi `section` kết thúc, mapping gốc lại có hiệu lực.
+A parser classifying solely by the string prefix `p` will misclassify the second element. Because StAX resolves namespaces **at the current position**, `QName` is accurate for each scope. Once `section` closes, the outer mapping takes effect again.
 
-## 10. Ghi XML đúng namespace với XMLStreamWriter
+## 10. Writing Namespace-Correct XML with `XMLStreamWriter`
 
-Đọc namespace đúng là một nửa; **ghi** cũng phải bind prefix chính xác. Khi gọi:
+Reading namespaces correctly is half the work; **writing** must also bind prefixes accurately. When calling:
 
 ~~~java
 XMLStreamWriter writer =
@@ -749,20 +749,20 @@ writer.writeEndDocument();
 writer.close();
 ~~~
 
-Đây là snippet với `output` là một `Writer`/destination hợp lệ. Các method `setPrefix` và `writeNamespace` **không đồng nghĩa tuyệt đối**:
+This is a snippet with `output` as a valid `Writer`/destination. `setPrefix` and `writeNamespace` are **not completely synonymous**:
 
-- `setPrefix(prefix, uri)` thiết lập binding trong namespace context của writer.
-- `writeNamespace(prefix, uri)` ghi namespace declaration ra output XML.
-- `writeStartElement(prefix, localName, uri)` ghi element với prefix/URI tương ứng.
-- `writeAttribute(prefix, uri, localName, value)` ghi thuộc tính có namespace, nhưng prefix tương ứng phải được bind/declared đúng trong output.
+- `setPrefix(prefix, uri)` sets the binding in the writer's namespace context.
+- `writeNamespace(prefix, uri)` writes the namespace declaration to the XML output.
+- `writeStartElement(prefix, localName, uri)` writes the element with its prefix and URI.
+- `writeAttribute(prefix, uri, localName, value)` writes a namespaced attribute, requiring the prefix to be properly bound/declared in the output.
 
-Một số providers hỗ trợ **namespace repairing mode** `XMLOutputFactory.IS_REPAIRING_NAMESPACES`, cho phép writer cố tạo declaration/điều chỉnh prefix tự động. Mặc định **không nên coi repairing luôn bật**; cách portable và dễ kiểm soát trong bài là khai báo rõ prefixes và viết namespace declarations.
+Some providers support **namespace repairing mode** (`XMLOutputFactory.IS_REPAIRING_NAMESPACES`), allowing the writer to generate declarations or adjust prefixes automatically. By default **do not assume repairing is always enabled**; the portable, predictable approach in this lesson is explicitly declaring prefixes and writing namespace declarations.
 
-### 10.1. Default namespace khi ghi
+### 10.1. Default Namespace When Writing
 
-Nếu muốn ghi elements không prefix trong default namespace, dùng `setDefaultNamespace(uri)` và `writeDefaultNamespace(uri)` theo writer API, sau đó `writeStartElement("", localName, uri)` ở context phù hợp. Cần kiểm chứng serialization trên provider cụ thể, vì namespace repairing và default binding có thể ảnh hưởng output.
+To write unprefixed elements in a default namespace, call `setDefaultNamespace(uri)` and `writeDefaultNamespace(uri)` per the writer API, then `writeStartElement("", localName, uri)` in the appropriate context. Verify serialization on the specific provider, as namespace repairing and default bindings can affect output.
 
-Ví dụ XML mục tiêu:
+Target XML example:
 
 ~~~xml
 <order xmlns="urn:example:order">
@@ -770,37 +770,37 @@ Ví dụ XML mục tiêu:
 </order>
 ~~~
 
-Dù `order` và `item` không có prefix, cả hai mang URI `urn:example:order`. Thuộc tính `code` vẫn **không namespace**. Nếu muốn thuộc tính namespace-aware, ghi prefix rõ ràng và declaration tương ứng.
+Although `order` and `item` have no prefix, both carry URI `urn:example:order`. Attribute `code` remains **unnamespaced**. If a namespaced attribute is needed, write an explicit prefix and corresponding declaration.
 
-### 10.2. Cẩn thận với `writeAttribute("id", "...")`
+### 10.2. Watch Out for `writeAttribute("id", "...")`
 
-Overload `writer.writeAttribute("id", "R1")` tạo thuộc tính **không prefix**, nên không có namespace ngay cả khi element đang trong default namespace.
+The overload `writer.writeAttribute("id", "R1")` creates an **unprefixed** attribute, so it has no namespace even when the element is in a default namespace.
 
-Để ghi thuộc tính có namespace:
+To write a namespaced attribute:
 
 ~~~java
 writer.writeAttribute(
         "m", "urn:example:meta", "id", "M1");
 ~~~
 
-Đây là snippet trong scope đã khai báo `xmlns:m="urn:example:meta"`; không đưa prefix `m` vào local name. Đừng viết localName `"m:id"` vào overload chuyên nhận `localName`.
+This is a snippet inside a scope that has already declared `xmlns:m="urn:example:meta"`; do not include prefix `m` inside the local name. Never pass `"m:id"` into an overload expecting `localName`.
 
-### 10.3. So sánh expanded names sau ghi, không ép prefix giống input
+### 10.3. Compare Expanded Names After Writing Rather Than Forcing Input Prefixes
 
-Một serializer/transformer có thể đổi từ `m:item` sang `info:item` mà vẫn giữ expanded name. Nếu ứng dụng quan tâm nội dung và schema, test nên **parse lại rồi so `QName(namespaceURI, localPart)`**. Nếu bài toán cần chữ ký XML, canonicalization hay bảo toàn prefix lexical, đó là một contract serialization đặc biệt, phải dùng công cụ XML signature/canonicalization phù hợp.
+A serializer/transformer may rename `m:item` to `info:item` while keeping the expanded name intact. If the application cares about content and schema, tests should **re-parse and compare `QName(namespaceURI, localPart)`**. If the task requires XML signatures, canonicalization, or preserving exact lexical prefixes, that is a specialized serialization contract requiring proper XML signature/canonicalization tools.
 
-## 11. XMLEventReader và StartElement: lựa chọn cùng kiến thức namespace
+## 11. `XMLEventReader` and `StartElement`: Same Namespace Concepts
 
-StAX có hai họ API:
+StAX offers two API families:
 
-| Họ API | Lớp chính | Cách lấy tên |
+| API Family | Key Classes | How Names Are Retrieved |
 | --- | --- | --- |
 | Cursor | `XMLStreamReader` | `getName()`, `getLocalName()`, `getNamespaceURI()`, `getPrefix()` |
 | Event | `XMLEventReader`, `StartElement`, `Attribute`, `Namespace` | `startElement.getName()`, `attribute.getName()` |
 
-Nếu dùng `XMLEventReader`, một phần tử bắt đầu có `StartElement.getName()` trả `QName`; vẫn so bằng URI + local part, không theo prefix.
+When using `XMLEventReader`, a start element's `StartElement.getName()` returns a `QName`; still compare by URI + local part, not by prefix.
 
-Một snippet:
+A snippet:
 
 ~~~java
 while (events.hasNext()) {
@@ -808,21 +808,21 @@ while (events.hasNext()) {
     if (event.isStartElement()) {
         QName name = event.asStartElement().getName();
         if (new QName("urn:example:order", "item").equals(name)) {
-            // Đúng phần tử item trong order namespace.
+            // Matched item element in order namespace.
         }
     }
 }
 ~~~
 
-Đây là snippet với `XMLEventReader events` đã tạo; cần import `javax.xml.stream.events.XMLEvent` và `javax.xml.namespace.QName`. Lựa chọn cursor/event API không làm thay đổi semantics của XML namespace.
+This is a snippet with an already-created `XMLEventReader events`; import `javax.xml.stream.events.XMLEvent` and `javax.xml.namespace.QName`. Choosing cursor vs. event API does not alter XML namespace semantics.
 
-Event API có thể phù hợp khi cần pass sự kiện qua nhiều lớp; cursor API có thể ít object allocations hơn theo provider. Hiệu năng phụ thuộc parser, document và workload, không coi một cách luôn nhanh hơn trong mọi trường hợp.
+The event API fits well when passing events across layers; the cursor API may perform fewer object allocations depending on the provider. Performance depends on parser, document, and workload—do not treat one approach as always faster in every scenario.
 
-## 12. Lexical QName trong giá trị thuộc tính hoặc text: xử lý riêng
+## 12. Lexical QNames Inside Attribute Values or Text: Handle Separately
 
-Namespace trong XML phân giải **tên element và attribute** theo cấu trúc XML. Nhưng trong một số XML vocabularies, giá trị của attribute hoặc text **cũng được schema định nghĩa là kiểu QName**.
+XML namespaces resolve **element and attribute names** in the XML structure. However, in certain XML vocabularies, an attribute value or text content **is itself defined by the schema as QName-typed**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~xml
 <request xmlns:t="urn:example:types"
@@ -830,27 +830,27 @@ Ví dụ khái niệm:
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>
 ~~~
 
-Ở đây `xsi:type` là một thuộc tính có expanded name trong namespace XML Schema Instance; **giá trị** `t:Order` được vocabulary/schema hiểu như một lexical QName. XML parser bình thường có thể trả **chuỗi giá trị `"t:Order"`**, không tự convert thành `QName` tương ứng.
+Here `xsi:type` is an attribute whose expanded name is in the XML Schema Instance namespace; its **value** `t:Order` is interpreted by the vocabulary/schema as a lexical QName. A normal XML parser simply returns the **string value `"t:Order"`** without converting it into a `QName`.
 
-Để resolve `"t:Order"` trong context:
+To resolve `"t:Order"` in context:
 
-1. Tách lexical prefix `t` và local part `Order` **theo grammar QName**.
-2. Tra `t` qua namespace context hiện tại (khi parser đang đứng ở element mang attribute).
-3. Kiểm tra prefix có binding, validate local part theo quy tắc XML Names.
-4. Tạo `new QName("urn:example:types", "Order", "t")`.
-5. Không giữ `reader.getNamespaceContext()` để tra sau khi cursor tiến, vì context là transient.
+1. Split the lexical prefix `t` and local part `Order` **per the QName grammar**.
+2. Look up `t` via the current namespace context (while the parser stands on the element carrying the attribute).
+3. Verify the prefix has a binding and validate the local part per XML Names rules.
+4. Construct `new QName("urn:example:types", "Order", "t")`.
+5. Do not retain `reader.getNamespaceContext()` to query after the cursor advances, because the context is transient.
 
-**Đặc biệt:** không phải mọi chuỗi chứa dấu `:` đều là QName typed value. Chỉ xử lý như QName khi schema/vocabulary thật sự yêu cầu. Default namespace và unprefixed QName-valued text có thể có quy tắc do datatype/vocabulary xác định; đừng áp máy móc quy tắc element names cho mọi nội dung text.
+**Important:** not every string containing `:` is a QName-typed value. Resolve it as a QName only when the schema/vocabulary genuinely specifies it. Default namespaces and unprefixed QName-valued text may follow datatype/vocabulary-specific rules; do not mechanically apply element-name rules to arbitrary text content.
 
-### 12.1. Vì sao `QName.valueOf("t:Order")` không đủ?
+### 12.1. Why `QName.valueOf("t:Order")` Is Not Enough
 
-`QName.valueOf` hiểu format từ `QName.toString`, chẳng hạn `{urn:example:types}Order`. Nó **không truy cập StAX namespace context**, nên không biết `t` được bind với URI nào trong XML hiện tại. Nhầm hai cách này có thể khiến code bỏ mất namespace hoặc xem cả `"t:Order"` như một localPart literal.
+`QName.valueOf` understands the format from `QName.toString`, such as `{urn:example:types}Order`. It **has no access to the StAX namespace context**, so it does not know which URI `t` is bound to in the current XML. Confusing the two causes code to drop the namespace or treat all of `"t:Order"` as a literal `localPart`.
 
-## 13. Bảo mật StAX: namespace đúng nhưng parser cũng phải an toàn
+## 13. StAX Security: Correct Namespaces Are Not Enough Without a Hardened Parser
 
-Bài toán namespace thường gặp trong XML đến từ bên ngoài: SOAP, RSS/Atom, import/export, webhook XML, XML config, tài liệu nghiệp vụ. XML không tin cậy có thể chứa DTD, external entities hoặc cấu trúc quá lớn gây tấn công tài nguyên (XXE/entity expansion/DoS).
+Namespace challenges often arise in external XML: SOAP, RSS/Atom, import/export files, XML webhooks, XML configs, and business documents. Untrusted XML may contain DTDs, external entities, or oversized structures causing resource attacks (XXE/entity expansion/DoS).
 
-Một cấu hình cơ bản:
+A baseline configuration:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -863,21 +863,21 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-Đây là snippet Java 17+, cần import `javax.xml.stream.XMLInputFactory` và `XMLStreamException`. Các flags giảm thiểu rủi ro; nên bổ sung giới hạn kích thước XML, độ sâu, số lượng events/attributes, processing time và giới hạn JAXP/provider khi cần.
+This is a Java 17+ snippet requiring imports for `javax.xml.stream.XMLInputFactory` and `XMLStreamException`. These flags reduce risk; additionally enforce limits on XML size, depth, event/attribute counts, processing time, and JAXP/provider limits as needed.
 
-**Lưu ý an toàn:** `SUPPORT_DTD=false` không đồng nghĩa mọi StAX provider đều bắt buộc từ chối toàn bộ văn bản chứa `DOCTYPE`; semantics xử lý DTD phụ thuộc hợp đồng và implementation. Với input không tin cậy, nên kết hợp external-entity disable, deny-all resolver, resource limits và test bằng payload DTD/external entity của provider sử dụng. Nếu parser không thể đáp ứng chính sách yêu cầu, **fail closed** thay vì âm thầm parse với khả năng truy cập external resources.
+**Safety note:** `SUPPORT_DTD=false` does not mean every StAX provider is required to reject all documents containing `DOCTYPE`; DTD handling semantics depend on the contract and implementation. For untrusted input, combine disabling external entities, a deny-all resolver, resource limits, and tests using DTD/external-entity payloads against the active provider. If a parser cannot satisfy the required policy, **fail closed** instead of silently parsing with external resource access enabled.
 
-Namespace URI **không phải external entity URI**: một namespace tên `https://example.com/ns/order` không làm parser phải fetch URL đó chỉ vì nó là namespace. Mối nguy XXE chủ yếu đến từ entities, DTD và những tham chiếu external khác, không phải bản thân tên URI namespace.
+A namespace URI **is not an external entity URI**: a namespace named `https://example.com/ns/order` does not cause the parser to fetch that URL merely because it is a namespace. XXE risk stems primarily from entities, DTDs, and other external references, not from namespace URI strings themselves.
 
-### 13.1. Reader/InputStream và encoding
+### 13.1. `Reader`/`InputStream` and Encoding
 
-Khi dùng `factory.createXMLStreamReader(new StringReader(xml))`, đầu vào là ký tự Java; source đã được giải mã. Khi dùng `InputStream` chứa bytes, parser có thể xử lý XML encoding declaration theo đặc tả XML.
+When calling `factory.createXMLStreamReader(new StringReader(xml))`, the input is Java characters; the source is already decoded. When passing an `InputStream` of bytes, the parser can handle XML encoding declarations per the XML specification.
 
-Không tự chuyển bytes qua charset mặc định rồi mới parse, nhất là XML có declaration `encoding="UTF-8"`. Nếu ứng dụng cần kiểm soát encoding, dùng một luồng byte và contract nhất quán; với XML input không đáng tin cần đặt giới hạn đọc dữ liệu ngay cả trước parser.
+Do not blindly convert bytes using a default charset before parsing, especially for XML declaring `encoding="UTF-8"`. When the application needs encoding control, use a byte stream and a consistent contract; for untrusted XML input, enforce read limits even before the parser.
 
-### 13.2. Đóng XMLStreamReader và nguồn dữ liệu
+### 13.2. Closing `XMLStreamReader` and the Data Source
 
-Mẫu an toàn khi source do caller tạo:
+Safe pattern when the caller creates the source:
 
 ~~~java
 try (Reader source = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -892,11 +892,11 @@ try (Reader source = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Đây là snippet với `path` và `factory` đã có, cần imports `java.io.Reader`, `java.nio.file.Files`, `StandardCharsets`. **Đóng XMLStreamReader không được tự xem là thay thế việc đóng Reader nguồn**, nên quản lý cả hai resources. StAX XMLStreamReader không bắt buộc AutoCloseable trong Java 17; dùng `try/finally` cho parser.
+This is a snippet with `path` and `factory` already available, requiring imports for `java.io.Reader`, `java.nio.file.Files`, and `StandardCharsets`. **Closing `XMLStreamReader` must not be treated as closing the source `Reader`**, so manage both resources. StAX `XMLStreamReader` is not `AutoCloseable` in Java 17; use `try/finally` for the parser.
 
-## 14. Cách lọc element đúng namespace trong dự án thật
+## 14. Filtering Namespace-Correct Elements in Real Projects
 
-Hàm nhỏ hữu ích:
+A useful small helper:
 
 ~~~java
 static boolean isElement(XMLStreamReader reader, QName wanted) {
@@ -905,9 +905,9 @@ static boolean isElement(XMLStreamReader reader, QName wanted) {
 }
 ~~~
 
-Đây là snippet method, import `XMLStreamReader`, `XMLStreamConstants` và `QName`. Không gọi `getName()` khi event không có name.
+This is a helper method snippet importing `XMLStreamReader`, `XMLStreamConstants`, and `QName`. Never call `getName()` on an event that has no name.
 
-Dùng:
+Usage:
 
 ~~~java
 QName wanted = new QName("urn:example:order", "item");
@@ -915,16 +915,16 @@ QName wanted = new QName("urn:example:order", "item");
 while (reader.hasNext()) {
     reader.next();
     if (isElement(reader, wanted)) {
-        // Đã gặp <item>, <o:item>, <x:item>... cùng expanded name.
+        // Matched <item>, <o:item>, <x:item>... with the same expanded name.
     }
 }
 ~~~
 
-Nhưng **nhận diện phần tử đúng tên chưa đủ cho mọi nghiệp vụ**: một `item` hợp lệ có thể xuất hiện ở vị trí không đúng schema (chẳng hạn ngoài `order`). Muốn parse chính xác, cần theo dõi depth, parent path/expected state hoặc XML Schema validation có cấu hình an toàn. Đừng chỉ so QName rồi bỏ qua cấu trúc tài liệu.
+However, **matching an element's name alone is not enough for every business rule**: a valid `item` might appear at an invalid schema location (e.g., outside `order`). To parse accurately, track depth, parent path/expected state, or use securely configured XML Schema validation. Never compare `QName` while ignoring document structure.
 
-### 14.1. Dùng `XMLStreamReader.require` đúng cách
+### 14.1. Using `XMLStreamReader.require` Properly
 
-`reader.require(eventType, namespaceURI, localName)` kiểm tra type và (nếu tham số khác null) namespace URI/local name:
+`reader.require(eventType, namespaceURI, localName)` checks the event type and (when non-null) the namespace URI and local name:
 
 ~~~java
 reader.require(
@@ -933,61 +933,61 @@ reader.require(
         "item");
 ~~~
 
-Đây là snippet với reader hiện đang trỏ tới start element mong muốn. **Không truyền namespaceURI null nếu bạn muốn xác nhận không namespace**: theo JavaDoc, null ở `require` có nghĩa **không kiểm tra namespace URI**. Để kiểm tra no-namespace một cách rõ ràng, so `reader.getName()` với `new QName("", "item")`.
+This is a snippet with `reader` currently positioned on the desired start element. **Do not pass a `null` `namespaceURI` when you intend to assert no namespace**: per the Javadoc, `null` in `require` means **do not check the namespace URI**. To assert no-namespace explicitly, compare `reader.getName()` against `new QName("", "item")`.
 
-Tương tự, `reader.getAttributeValue(null, "id")` cho phép bất kỳ namespace nào có local `id`, không phải no-namespace. Những overload có null như wildcard là nguồn lỗi logic rất khó phát hiện.
+Similarly, `reader.getAttributeValue(null, "id")` matches any namespace with local name `id`, not specifically no-namespace. Overloads where `null` acts as a wildcard are a common source of subtle logic bugs.
 
-### 14.2. Đừng hardcode prefix của partner
+### 14.2. Do Not Hardcode a Partner's Prefix
 
-Không nên:
+Avoid:
 
 ~~~java
 if ("o".equals(reader.getPrefix())
         && "item".equals(reader.getLocalName())) {
-    // Có thể bỏ sót document hợp lệ dùng default namespace.
+    // May miss valid documents using a default namespace.
 }
 ~~~
 
-Nên:
+Prefer:
 
 ~~~java
 if (new QName("urn:example:order", "item")
         .equals(reader.getName())) {
-    // Match theo expanded name.
+    // Matches by expanded name.
 }
 ~~~
 
-Đây là snippets tại `START_ELEMENT`. Prefix của partner có thể thay đổi khi họ refactor XML serializer, thêm default namespace hoặc rebind prefix ở một scope con, dù semantic schema vẫn giữ nguyên.
+These are snippets at `START_ELEMENT`. A partner's prefix may change when they refactor their XML serializer, switch to a default namespace, or rebind a prefix in a child scope, while schema semantics remain identical.
 
-## 15. Các bài kiểm thử cần có
+## 15. Tests You Should Have
 
-| Test case | Input | Kỳ vọng |
+| Test Case | Input | Expected Result |
 | --- | --- | --- |
-| Đổi prefix | `a:item` → `b:item` với cùng URI | Cùng QName expanded |
-| Đổi default namespace | `xmlns="urn:one"` → `xmlns="urn:two"` | Khác QName |
-| Default reset | `<raw xmlns=""><item/></raw>` | Child `item` không namespace |
-| Cùng local name | `o:item`, `m:item` | Phân biệt theo URI |
-| Prefix shadowing | `xmlns:p` ở child khác root | Expanded name thay đổi theo scope |
-| Unprefixed attribute | `id="R1"` trong element default ns | `id` không namespace |
-| Namespaced attribute | `m:id="M1"` | QName có namespace META |
-| Hai id attributes | `id` và `m:id` cùng tag | Được phép vì expanded names khác |
-| Trùng expanded attr | `a:id` và `b:id` cùng URI/local | XML namespace-conforming từ chối |
-| `getAttributeValue(null,"id")` | Có hai id khác URI | Không dùng làm lookup đặc hiệu |
-| `getNamespaceCount` ở child | Binding chỉ khai báo trên parent | 0 nếu child không khai báo mới |
-| `QName.equals` | Khác prefix cùng URI/local | true |
-| `QName.toString` | QName có prefix | String bỏ prefix |
-| Unbound prefix | `<p:item/>` không khai báo `p` | Namespace-aware parser phải báo XML error |
-| Wrong event | `getAttributeCount` tại text event | `IllegalStateException` theo API |
-| XML input có DTD/XXE | External entity payload | Bị chặn theo security policy |
-| Stream rất lớn | XML nhiều MB | Giới hạn memory/time, đóng resources |
-| Writer round-trip | XMLStreamWriter rồi XMLStreamReader | Same expanded names & attributes |
-| QName-typed value | `xsi:type="p:Order"` | Resolve prefix tại event scope theo schema |
-| URI gần giống nhau | `urn:one` và `URN:one` | Không bằng do khác chuỗi |
-| XML path sai | `item` ở parent không hợp lệ | Structural validator từ chối |
+| Prefix change | `a:item` → `b:item` with same URI | Same expanded `QName` |
+| Default namespace change | `xmlns="urn:one"` → `xmlns="urn:two"` | Different `QName` |
+| Default reset | `<raw xmlns=""><item/></raw>` | Child `item` has no namespace |
+| Same local name | `o:item`, `m:item` | Distinguished by URI |
+| Prefix shadowing | `xmlns:p` on child differs from root | Expanded name changes with scope |
+| Unprefixed attribute | `id="R1"` on default-ns element | `id` has no namespace |
+| Namespaced attribute | `m:id="M1"` | `QName` has META namespace |
+| Two `id` attributes | `id` and `m:id` on same tag | Allowed because expanded names differ |
+| Duplicate expanded attr | `a:id` and `b:id` with same URI/local | Namespace-conforming XML rejects it |
+| `getAttributeValue(null, "id")` | Two `id` attributes with different URIs | Not used as a targeted lookup |
+| `getNamespaceCount` on child | Binding declared only on parent | 0 if child declares no new bindings |
+| `QName.equals` | Different prefix, same URI/local | `true` |
+| `QName.toString` | `QName` with prefix | String omits prefix |
+| Unbound prefix | `<p:item/>` without declaring `p` | Namespace-aware parser throws XML error |
+| Wrong event | `getAttributeCount` on text event | `IllegalStateException` per API |
+| XML input with DTD/XXE | External entity payload | Blocked per security policy |
+| Very large stream | Multi-MB XML | Bounded memory/time, resources closed |
+| Writer round-trip | `XMLStreamWriter` then `XMLStreamReader` | Same expanded names & attributes |
+| QName-typed value | `xsi:type="p:Order"` | Resolve prefix in event scope per schema |
+| Similar-looking URIs | `urn:one` and `URN:one` | Unequal because strings differ |
+| Invalid XML path | `item` under invalid parent | Structural validator rejects it |
 
-### 15.1. Bài tập A: lọc đúng một loại item
+### 15.1. Exercise A: Filter Only One Kind of Item
 
-Với XML `A` của ví dụ chính, hãy đổi điều kiện:
+With XML `A` from the main example, change the condition:
 
 ~~~java
 if ("item".equals(reader.getLocalName())) {
@@ -995,7 +995,7 @@ if ("item".equals(reader.getLocalName())) {
 }
 ~~~
 
-thành:
+to:
 
 ~~~java
 QName expected = new QName("urn:example:order", "item");
@@ -1004,38 +1004,38 @@ if (expected.equals(reader.getName())) {
 }
 ~~~
 
-Kỳ vọng từ chương trình:
+Expected output from the program:
 
 ~~~text
 Local item count: 4
 Expanded-name order item count: 1
 ~~~
 
-Hãy lý giải vì sao ba `item` còn lại không thuộc order namespace. Khi gặp cùng local name từ những vocabulary khác nhau, chỉ so local name có thể làm xử lý nhầm dữ liệu.
+Explain why the other three `item` elements do not belong to the order namespace. When encountering identical local names from different vocabularies, checking only the local name can cause processing the wrong data.
 
-### 15.2. Bài tập B: thay prefix mà giữ nguyên nghĩa
+### 15.2. Exercise B: Change Prefixes While Preserving Meaning
 
-Đổi Document B từ `o` thành `booking` và `info` thành `metadata`, giữ các namespace URIs nguyên. Parser vẫn phải in:
+Change Document B from `o` to `booking` and `info` to `metadata`, keeping the namespace URIs intact. The parser must still print:
 
 ~~~text
 Expanded names equal after prefix rewrite: true
 ~~~
 
-Điều kiện: thay **cả tên các phần tử/thuộc tính và khai báo xmlns tương ứng**. Nếu chỉ sửa tên tag nhưng quên khai báo prefix, XML không còn namespace-well-formed.
+Condition: update **both the element/attribute names and their corresponding `xmlns` declarations**. If you rename tags without updating the prefix declarations, the XML is no longer namespace-well-formed.
 
-### 15.3. Bài tập C: thay URI mà giữ prefix
+### 15.3. Exercise C: Change URI While Keeping the Prefix
 
-Trong `NamespaceShadowDemo`, đổi child binding `xmlns:p="urn:two"` thành `xmlns:p="urn:three"`. Kỳ vọng dòng giữa đổi thành:
+In `NamespaceShadowDemo`, change the child binding `xmlns:p="urn:two"` to `xmlns:p="urn:three"`. Expect the middle line to become:
 
 ~~~text
 item 2: prefix=p, expanded={urn:three}item
 ~~~
 
-Các dòng đầu/cuối vẫn `urn:one`. Điều này chứng minh prefix không phải identifier duy nhất.
+The first and last lines stay `urn:one`. This proves the prefix is not a unique identifier.
 
-### 15.4. Bài tập D: truy xuất thuộc tính chính xác
+### 15.4. Exercise D: Retrieve Attributes Accurately
 
-Thử document:
+Try the document:
 
 ~~~xml
 <doc xmlns="urn:example:order"
@@ -1043,109 +1043,109 @@ Thử document:
      id="R1" m:id="M1"/>
 ~~~
 
-Hãy tìm cả hai `id` bằng `getAttributeCount` + `getAttributeName` so `QName` rồi xác minh values khác nhau. Không dùng `getAttributeValue(null,"id")` vì null namespace ở API này là wildcard.
+Find both `id` attributes using `getAttributeCount` + `getAttributeName` compared via `QName`, and verify their values differ. Do not use `getAttributeValue(null, "id")` because a `null` namespace is a wildcard in that API.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| `getPrefix()` dùng làm identity | Đổi alias là parser lỗi logic | So expanded QName |
-| Chỉ so `getLocalName()` | Trộn nhiều vocabulary cùng local name | So cả namespace URI |
-| Prefix rỗng được coi là no-namespace | Default namespace bị bỏ qua | Xem `getNamespaceURI/getName` |
-| Default namespace áp cho thuộc tính `id` | Không tìm được attribute hoặc mapping sai | Unprefixed attribute **không namespace** |
-| `getAttributeValue(null,"id")` để lấy no-ns | Null nghĩa wildcard namespace | So `QName("", "id")` hoặc namespace rỗng |
-| Coi `xmlns` là attribute kinh doanh | Đếm sai hoặc parse nhầm config | Dùng namespace APIs |
-| `getNamespaceCount()` là số in-scope bindings | Bỏ sót declarations trên ancestors | Phân biệt local declarations và NamespaceContext |
-| Lưu `NamespaceContext` qua `next()` | Context transient, kết quả sai | Copy binding cần thiết tại event |
-| `QName.equals` phụ thuộc prefix | Xử lý sai case đổi prefix | equals dùng URI + local |
-| `QName.valueOf("m:item")` tự resolve m | Tạo QName sai namespace | Tra namespace context theo scope |
-| `new QName("m:item")` được xem là tên qualified | Chỉ là localPart literal | Dùng constructor có URI |
-| `QName.toString()` được ghi làm tag name | XML output không hợp lệ | Writer overload prefix/local/URI |
-| `writeStartElement` mà quên `writeNamespace` | Prefix unbound trong output | Bind và declare rõ ràng |
-| Giả định writer luôn auto-repair namespace | Output thiếu binding theo provider | Cấu hình repairing hoặc khai báo rõ |
-| Gọi `getName()` ở `CHARACTERS` | `IllegalStateException` | Kiểm tra event state |
-| Nhầm attribute index với JDBC index | Off-by-one | StAX attr index 0-based |
-| Nghĩ URI namespace phải có trang web | Network call thừa | URI là identifier |
-| Dùng XMLInputFactory mặc định cho untrusted input | XXE/DoS risk | Tắt DTD/entities, deny resolver, limits |
-| Chỉ đóng XMLStreamReader | Có thể leak source Reader/InputStream | Đóng cả source |
-| Chỉ so danh sách names rồi kết luận XML tương đương | Bỏ qua text/attrs/path/order/typed values | Validate toàn cấu trúc đúng schema |
-| Hardcode prefix từ sample document | Partner đổi prefix, parser hỏng | Xây QName constant từ URI/local |
+| Using `getPrefix()` as identity | Changing alias breaks parser logic | Compare expanded `QName` |
+| Comparing only `getLocalName()` | Mixes vocabularies sharing a local name | Compare namespace URI too |
+| Treating empty prefix as no-namespace | Default namespace is ignored | Check `getNamespaceURI`/`getName` |
+| Applying default namespace to attribute `id` | Attribute not found or mis-mapped | Unprefixed attributes have **no namespace** |
+| Using `getAttributeValue(null, "id")` for no-ns | `null` acts as namespace wildcard | Match `QName("", "id")` or empty namespace |
+| Treating `xmlns` as a business attribute | Miscounts or misparses config | Use the namespace APIs |
+| Assuming `getNamespaceCount()` is in-scope count | Misses ancestor declarations | Distinguish local declarations from `NamespaceContext` |
+| Storing `NamespaceContext` across `next()` | Transient context yields wrong results | Copy needed bindings at the event |
+| Assuming `QName.equals` checks prefix | Breaks when prefix changes | `equals` uses URI + local part |
+| Expecting `QName.valueOf("m:item")` to resolve `m` | Produces wrong namespace on `QName` | Look up in scope's namespace context |
+| Treating `new QName("m:item")` as qualified | It is just a literal `localPart` | Use constructor taking URI |
+| Writing `QName.toString()` as a tag name | Invalid XML output | Use writer overload with prefix/local/URI |
+| Calling `writeStartElement` without `writeNamespace` | Unbound prefix in output | Bind and declare explicitly |
+| Assuming writer always auto-repairs namespaces | Output lacks declarations depending on provider | Enable repairing or declare explicitly |
+| Calling `getName()` on `CHARACTERS` | `IllegalStateException` | Check event state |
+| Confusing attribute index with JDBC index | Off-by-one error | StAX attr index is 0-based |
+| Thinking namespace URI must resolve to a webpage | Unnecessary network calls | URI is an identifier |
+| Using default `XMLInputFactory` for untrusted input | XXE/DoS risk | Disable DTD/entities, deny resolver, add limits |
+| Closing only `XMLStreamReader` | May leak source `Reader`/`InputStream` | Close the source too |
+| Comparing only name lists to claim XML equivalence | Ignores text/attrs/paths/order/typed values | Validate entire structure per schema |
+| Hardcoding prefixes from sample documents | Partner changes prefix, parser breaks | Define `QName` constants from URI/local |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** `prefix` trong `p:item` có phải danh tính lâu dài của phần tử không?
+**Q1.** Is the `prefix` in `p:item` a permanent identity of the element?
 
-**Trả lời:** Không. Prefix là alias scoped, có thể thay đổi giữa documents hoặc được rebind trong child scope. Identity là namespace URI + local part.
+**Answer:** No. A prefix is a scoped alias that can change between documents or be rebound in a child scope. Identity is namespace URI + local part.
 
-**Câu 2.** `<item xmlns="urn:one"/>` và `<x:item xmlns:x="urn:one"/>` có cùng QName không?
+**Q2.** Do `<item xmlns="urn:one"/>` and `<x:item xmlns:x="urn:one"/>` have the same `QName`?
 
-**Trả lời:** Có; cả hai là `{urn:one}item`, dù một tên không prefix và một tên có prefix.
+**Answer:** Yes; both are `{urn:one}item`, even though one is unprefixed and the other is prefixed.
 
-**Câu 3.** `<p:item xmlns:p="urn:one"/>` và `<p:item xmlns:p="urn:two"/>` có cùng QName không?
+**Q3.** Do `<p:item xmlns:p="urn:one"/>` and `<p:item xmlns:p="urn:two"/>` have the same `QName`?
 
-**Trả lời:** Không, vì namespace URI khác nhau dù lexical prefix/local name giống.
+**Answer:** No, because their namespace URIs differ even though lexical prefix and local name match.
 
-**Câu 4.** `getLocalName()` trả gì khi đọc `m:title`?
+**Q4.** What does `getLocalName()` return when reading `m:title`?
 
-**Trả lời:** `"title"`. Nó không chứa `m` hay URI của `m`.
+**Answer:** `"title"`. It includes neither `m` nor `m`'s URI.
 
-**Câu 5.** `QName.equals` có xét prefix không?
+**Q5.** Does `QName.equals` consider the prefix?
 
-**Trả lời:** Không. Chỉ xét namespace URI và local part. Prefix dùng để giữ lexical information, không nằm trong equals/hashCode.
+**Answer:** No. It considers only namespace URI and local part. Prefix preserves lexical information and is excluded from `equals`/`hashCode`.
 
-**Câu 6.** Vì sao `id` trong element có `xmlns="urn:one"` vẫn không namespace?
+**Q6.** Why does `id` inside an element with `xmlns="urn:one"` still have no namespace?
 
-**Trả lời:** Theo W3C Namespaces, default namespace áp cho **unprefixed element names**, không áp cho unprefixed attribute names.
+**Answer:** Per W3C Namespaces, default namespaces apply to **unprefixed element names**, not to unprefixed attribute names.
 
-**Câu 7.** Khi nào `getNamespaceCount()` bằng 0 dù prefix đang được dùng?
+**Q7.** When is `getNamespaceCount()` equal to 0 even though a prefix is in use?
 
-**Trả lời:** Khi element hiện tại không khai báo namespace mới nhưng kế thừa binding từ ancestor. Count chỉ đo declarations trên element hiện tại.
+**Answer:** When the current element declares no new namespaces and inherits the binding from an ancestor. The count only reflects declarations on the current element.
 
-**Câu 8.** Muốn tra URI của prefix `p` tại vị trí cursor thì dùng gì?
+**Q8.** How do you look up the URI for prefix `p` at the cursor's current position?
 
-**Trả lời:** `getNamespaceURI("p")` hoặc `getNamespaceContext().getNamespaceURI("p")` ở event hiện tại. Không giữ transient NamespaceContext qua `next()`.
+**Answer:** `getNamespaceURI("p")` or `getNamespaceContext().getNamespaceURI("p")` at the current event. Never retain the transient `NamespaceContext` across `next()`.
 
-**Câu 9.** Vì sao `getAttributeValue(null,"id")` không thích hợp để tìm `id` no-namespace?
+**Q9.** Why is `getAttributeValue(null, "id")` unsuitable for finding an unnamespaced `id`?
 
-**Trả lời:** Vì JavaDoc nói namespaceURI null làm **bỏ qua kiểm tra namespace**, nên nó có thể match attribute khác namespace cùng local name. Dùng QName-based search để chính xác.
+**Answer:** Because the Javadoc states a `null` `namespaceURI` **skips namespace checking**, so it can match an attribute in another namespace sharing the local name. Use a `QName`-based lookup for precision.
 
-**Câu 10.** Trong `QName("urn:one","item","p")`, `getPrefix()` trả gì?
+**Q10.** For `QName("urn:one", "item", "p")`, what does `getPrefix()` return?
 
-**Trả lời:** `"p"`. Nhưng `toString()` thường là `"{urn:one}item"`, không giữ prefix.
+**Answer:** `"p"`. However, `toString()` normally returns `"{urn:one}item"`, dropping the prefix.
 
-**Câu 11.** `QName.valueOf("p:item")` có tra `xmlns:p` không?
+**Q11.** Does `QName.valueOf("p:item")` look up `xmlns:p`?
 
-**Trả lời:** Không. Nó không có namespace context. Muốn resolve lexical QName phải tra binding đúng scope.
+**Answer:** No. It has no namespace context. To resolve a lexical QName, look up the binding in the proper scope.
 
-**Câu 12.** `XMLStreamReader.getName()` có thể gọi trên mọi event không?
+**Q12.** Can `XMLStreamReader.getName()` be called on every event?
 
-**Trả lời:** Không. Chủ yếu hợp lệ trên `START_ELEMENT` và `END_ELEMENT`; gọi sai state gây `IllegalStateException` theo API.
+**Answer:** No. It is primarily valid on `START_ELEMENT` and `END_ELEMENT`; calling it in an invalid state throws `IllegalStateException` per the API.
 
-**Câu 13.** Namespace URI `https://example.com/ns` có bắt buộc StAX tải URL đó không?
+**Q13.** Does namespace URI `https://example.com/ns` force StAX to download that URL?
 
-**Trả lời:** Không. Namespace URI là tên nhận diện; các truy vấn external entities/DTD là cơ chế khác và cần bảo vệ riêng.
+**Answer:** No. A namespace URI is an identifying name; external entity/DTD lookups are a separate mechanism requiring their own protections.
 
-**Câu 14.** Vì sao cần viết `writeNamespace` khi ghi với XMLStreamWriter?
+**Q14.** Why is `writeNamespace` needed when writing with `XMLStreamWriter`?
 
-**Trả lời:** Vì đặt binding trong writer context và **ghi declaration ra XML** là hai hành động khác nhau; muốn output hợp lệ, prefix phải được khai báo trong scope đúng.
+**Answer:** Because registering a binding in the writer context and **writing the declaration into the XML output** are two separate steps; for valid output, prefixes must be declared in the right scope.
 
-**Câu 15.** Dấu `:` trong một attribute value có nghĩa value chắc chắn là QName không?
+**Q15.** Does a `:` inside an attribute value mean the value is definitely a `QName`?
 
-**Trả lời:** Không. Chỉ những fields được vocabulary/schema xác định là QName-valued mới cần resolve prefix; nội dung text thông thường không tự bị StAX chuyển thành QName.
+**Answer:** No. Only fields defined as QName-valued by the vocabulary/schema need prefix resolution; ordinary text is not automatically converted to `QName` by StAX.
 
-**Câu 16.** Một chương trình XML parser nhận tài liệu từ user cần biện pháp gì ngoài namespace-aware?
+**Q16.** Besides namespace-awareness, what protections does an XML parser accepting user documents need?
 
-**Trả lời:** Tắt DTD/external entity resolution, deny-all resolver, giới hạn size/depth/time, test provider và đóng parser/source resources; fail closed nếu không đáp ứng chính sách.
+**Answer:** Disable DTD/external entity resolution, attach a deny-all resolver, enforce size/depth/time limits, test the provider, and close parser/source resources; fail closed if policy cannot be met.
 
-**Tóm tắt:** StAX phân biệt **local name**, **prefix** và **namespace URI**. Tên logic của element/attribute là expanded name **(URI, local name)**. `QName.equals` bỏ qua prefix; default namespace áp cho **elements không prefix** nhưng không áp cho **attributes không prefix**. Prefix mappings có scope và có thể rebind; `XMLStreamReader.getNamespaceCount()` chỉ đếm declarations tại element, còn `NamespaceContext` là transient. Hãy so `QName` khi nhận diện phần tử, bind/declare namespace rõ ràng khi viết XML, và luôn cấu hình StAX an toàn với XML không tin cậy.
+**Summary:** StAX distinguishes **local name**, **prefix**, and **namespace URI**. The logical name of an element or attribute is its expanded name **(URI, local name)**. `QName.equals` ignores prefixes; default namespaces apply to **unprefixed elements** but not to **unprefixed attributes**. Prefix mappings are scoped and can be rebound; `XMLStreamReader.getNamespaceCount()` counts only declarations on the current element, and `NamespaceContext` is transient. Compare `QName` when identifying elements, bind and declare namespaces explicitly when writing XML, and always configure StAX securely for untrusted XML.
 
-### Tài liệu tham khảo chính thức và hiện hành
+### Current Official References
 
-- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `getName`, `getLocalName`, `getNamespaceURI`, attributes, transient NamespaceContext.
-- [Oracle Java SE 26 — QName](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/namespace/QName.html): `equals` bỏ qua prefix, `toString` và `valueOf`.
-- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): namespace-aware parser và các security properties.
+- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `getName`, `getLocalName`, `getNamespaceURI`, attributes, transient `NamespaceContext`.
+- [Oracle Java SE 26 — QName](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/namespace/QName.html): `equals` ignoring prefix, `toString`, and `valueOf`.
+- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): namespace-aware parser and security properties.
 - [Oracle Java SE 26 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): `setPrefix`, `writeNamespace`, `writeStartElement`, `writeAttribute`.
 - [Oracle Java SE 26 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): namespace repairing mode.
 - [Oracle Java SE 26 — XMLEventReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): StAX event API.
 - [W3C — Namespaces in XML 1.0 (Third Edition)](https://www.w3.org/TR/xml-names/): expanded names, default namespace, prefix scope, attribute uniqueness.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): StAX/XMLInputFactory parser hardening.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): StAX/`XMLInputFactory` parser hardening.

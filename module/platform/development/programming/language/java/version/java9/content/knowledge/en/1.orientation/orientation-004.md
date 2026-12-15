@@ -1,27 +1,27 @@
-# Kiến thức cần có về generic, Stream, ngoại lệ và đa luồng
+# Essential Knowledge of Generics, Streams, Exceptions, and Concurrency
 
-Bốn chủ đề này bổ trợ cho nhau trong Java hiện đại: generic giúp biểu diễn kiểu dữ liệu an toàn; Stream giúp xử lý dữ liệu theo pipeline; ngoại lệ giúp truyền đạt và xử lý lỗi có cấu trúc; đa luồng giúp thực hiện nhiều tác vụ đồng thời mà vẫn giữ dữ liệu nhất quán.
+These four topics complement each other in modern Java: generics provide type-safe data representation; Streams enable pipeline-based data processing; exceptions communicate and handle errors in a structured way; concurrency enables executing multiple tasks simultaneously while keeping data consistent.
 
-**Phạm vi phiên bản:** Các khái niệm và ví dụ chính dùng Java 17 trở lên. Phần virtual thread được đánh dấu riêng vì cần Java 21 trở lên. Nội dung tập trung vào API và cách dùng vẫn phù hợp trong các ứng dụng Java hiện nay.
+**Version scope:** Core concepts and examples use Java 17 or later. The virtual threads section is marked separately because it requires Java 21 or later. The content focuses on APIs and practices that remain relevant in modern Java applications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Khai báo và sử dụng generic class, generic method, bounded type và wildcard.
-- Chọn đúng giữa \`? extends T\` và \`? super T\`, hiểu nguyên tắc PECS.
-- Đọc, tạo và tối ưu một Stream pipeline; biết khi nào không nên dùng parallel stream.
-- Phân biệt checked exception, unchecked exception và Error; thiết kế cách xử lý lỗi có ngữ cảnh.
-- Quản lý tác vụ đồng thời bằng ExecutorService, Future và CompletableFuture.
-- Nhận diện race condition, vấn đề visibility, deadlock và chọn cơ chế đồng bộ phù hợp.
+- Declare and use generic classes, generic methods, bounded types, and wildcards.
+- Choose correctly between `? extends T` and `? super T`, and understand the PECS principle.
+- Read, build, and optimize a Stream pipeline; know when not to use parallel streams.
+- Distinguish checked exceptions, unchecked exceptions, and Errors; design contextual error handling.
+- Manage concurrent tasks using `ExecutorService`, `Future`, and `CompletableFuture`.
+- Recognize race conditions, visibility issues, and deadlocks, and select appropriate synchronization mechanisms.
 
-## 1. Generic: an toàn kiểu dữ liệu và tái sử dụng
+## 1. Generics: Type Safety and Reusability
 
-### 1.1. Generic giải quyết vấn đề gì?
+### 1.1. What Problem Do Generics Solve?
 
-Generic cho phép một lớp, interface hoặc method làm việc với nhiều kiểu dữ liệu mà vẫn giữ kiểm tra kiểu tại thời điểm biên dịch. Thay vì lưu mọi thứ dưới dạng Object rồi ép kiểu thủ công, ta khai báo kiểu tham số như T, E, K hoặc V.
+Generics allow a class, interface, or method to work with multiple data types while maintaining compile-time type checking. Instead of storing everything as `Object` and casting manually, we declare type parameters such as `T`, `E`, `K`, or `V`.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -29,18 +29,18 @@ names.add("An");
 String first = names.get(0);
 ~~~
 
-Trình biên dịch biết phần tử của danh sách là String. Nếu thêm một Integer vào danh sách, lỗi được phát hiện khi biên dịch thay vì chờ đến lúc chạy. Generic cũng làm rõ hợp đồng của API: List<String> biểu thị danh sách chuỗi, Map<Long, User> biểu thị ánh xạ từ mã Long sang User.
+The compiler knows the elements of the list are `String`. If an `Integer` is added to the list, an error is caught at compile time rather than waiting until runtime. Generics also clarify API contracts: `List<String>` represents a list of strings, and `Map<Long, User>` represents a mapping from `Long` IDs to `User`.
 
-Tên tham số kiểu chỉ là quy ước, không phải từ khóa bắt buộc:
+Type parameter names are conventions, not mandatory keywords:
 
-- T: một kiểu tổng quát.
-- E: phần tử trong collection.
-- K và V: key và value.
-- R: kiểu kết quả.
+- T: a general type.
+- E: an element in a collection.
+- K and V: key and value.
+- R: result type.
 
-### 1.2. Generic class và generic method
+### 1.2. Generic Classes and Generic Methods
 
-Generic class nhận kiểu tại lúc tạo đối tượng. Ví dụ, Box<T> có thể chứa một giá trị thuộc kiểu T:
+A generic class receives its type when an object is created. For example, `Box<T>` can hold a value of type `T`:
 
 ~~~java
 final class Box<T> {
@@ -59,9 +59,9 @@ Box<String> textBox = new Box<>("Java");
 Box<Integer> numberBox = new Box<>(21);
 ~~~
 
-Mỗi đối tượng sử dụng kiểu cụ thể riêng. Với Box<String>, phương thức get() trả về String mà không cần ép kiểu.
+Each instance uses its own concrete type. With `Box<String>`, the `get()` method returns `String` without casting.
 
-Generic method khai báo tham số kiểu ngay trước kiểu trả về:
+A generic method declares type parameters immediately before the return type:
 
 ~~~java
 static <T> T first(List<T> values) {
@@ -75,11 +75,11 @@ String language = first(List.of("Java", "Kotlin"));
 Integer number = first(List.of(10, 20, 30));
 ~~~
 
-Trình biên dịch thường suy luận T từ đối số, vì vậy không cần truyền kiểu một cách tường minh trong lời gọi thông thường.
+The compiler usually infers `T` from the arguments, so you do not need to pass the type explicitly in ordinary calls.
 
-### 1.3. Bounded type parameter
+### 1.3. Bounded Type Parameters
 
-Khi một thuật toán cần các khả năng cụ thể của kiểu, hãy giới hạn tham số kiểu bằng extends:
+When an algorithm requires specific capabilities from a type, constrain the type parameter with `extends`:
 
 ~~~java
 static <T extends Number> double sum(List<T> values) {
@@ -89,19 +89,19 @@ static <T extends Number> double sum(List<T> values) {
 }
 ~~~
 
-T trong ví dụ phải là Number hoặc lớp con của Number, nên có thể gọi doubleValue(). Nếu cần nhiều giới hạn, dùng dấu &: ví dụ T extends Number & Comparable<T>. Trong khai báo nhiều giới hạn, nếu có lớp thì lớp phải đứng trước các interface.
+`T` in the example must be `Number` or a subclass of `Number`, so `doubleValue()` can be called. If multiple bounds are needed, use `&`: for example `T extends Number & Comparable<T>`. In a multiple-bound declaration, if a class is present, the class must appear before interfaces.
 
-### 1.4. Wildcard và nguyên tắc PECS
+### 1.4. Wildcards and the PECS Principle
 
-Generic trong Java có tính bất biến (invariant). List<Integer> không phải là kiểu con của List<Number>, dù Integer là kiểu con của Number. Nếu cho phép gán như vậy, mã có thể thêm một Double vào danh sách vốn chỉ dành cho Integer.
+Generics in Java are invariant. `List<Integer>` is not a subtype of `List<Number>`, even though `Integer` is a subtype of `Number`. If such an assignment were allowed, code could add a `Double` into a list intended only for `Integer`.
 
-Wildcard giúp API chấp nhận một họ kiểu liên quan:
+Wildcards help APIs accept a family of related types:
 
-- List<? extends Number>: danh sách cung cấp giá trị thuộc Number hoặc lớp con. Có thể đọc phần tử như Number, nhưng không thể thêm một giá trị Number tùy ý vì kiểu cụ thể bên dưới chưa biết.
-- List<? super Integer>: danh sách nhận Integer hoặc lớp cha của Integer. Có thể thêm Integer; khi đọc, kiểu an toàn chung chỉ là Object.
-- List<?>: danh sách của một kiểu chưa biết. Có thể đọc như Object; không thể thêm phần tử thông thường.
+- `List<? extends Number>`: a list providing values of `Number` or a subtype. You can read elements as `Number`, but cannot add an arbitrary `Number` value because the underlying concrete type is unknown.
+- `List<? super Integer>`: a list receiving `Integer` or a supertype of `Integer`. You can add `Integer`; when reading, the only common safe type is `Object`.
+- `List<?>`: a list of an unknown type. Can be read as `Object`; cannot add ordinary elements.
 
-PECS là cách nhớ nhanh: Producer Extends, Consumer Super. Dùng extends khi tham số chủ yếu cung cấp dữ liệu cho hàm; dùng super khi tham số chủ yếu nhận dữ liệu từ hàm.
+PECS is a quick mnemonic: Producer Extends, Consumer Super. Use `extends` when a parameter primarily supplies data to the function; use `super` when a parameter primarily receives data from the function.
 
 ~~~java
 static double sumNumbers(List<? extends Number> values) {
@@ -114,31 +114,31 @@ static void addDefaultScores(List<? super Integer> destination) {
 }
 ~~~
 
-sumNumbers có thể nhận List<Integer>, List<Double> hoặc List<BigDecimal>. addDefaultScores có thể nhận List<Integer>, List<Number> hoặc List<Object>.
+`sumNumbers` can accept `List<Integer>`, `List<Double>`, or `List<BigDecimal>`. `addDefaultScores` can accept `List<Integer>`, `List<Number>`, or `List<Object>`.
 
-### 1.5. Type erasure và giới hạn cần biết
+### 1.5. Type Erasure and Limitations to Know
 
-Java dùng type erasure: phần lớn thông tin tham số kiểu được xóa khi biên dịch, sau đó thay bằng kiểu giới hạn hoặc Object. Điều này giúp generic tương thích với hệ sinh thái Java trước khi generic xuất hiện, nhưng dẫn đến một số giới hạn:
+Java uses type erasure: most type parameter information is erased at compile time and replaced with the bound type or `Object`. This keeps generics compatible with the pre-generics Java ecosystem, but leads to several limitations:
 
-- Không thể tạo đối tượng trực tiếp bằng new T() vì JVM không biết T cụ thể ở thời điểm chạy.
-- Không thể dùng kiểu nguyên thủy làm tham số kiểu; dùng Integer, Long, Double và các wrapper tương ứng.
-- Không thể kiểm tra instanceof List<String>; có thể kiểm tra instanceof List<?> rồi kiểm tra từng phần tử nếu nghiệp vụ yêu cầu.
-- Không thể tạo trực tiếp mảng generic như new T[10].
-- Không thể overload hai method chỉ khác nhau ở tham số kiểu đã bị xóa nếu chữ ký sau erasure trùng nhau.
+- You cannot instantiate directly with `new T()` because the JVM does not know the concrete `T` at runtime.
+- You cannot use primitive types as type arguments; use `Integer`, `Long`, `Double`, and their corresponding wrappers.
+- You cannot check `instanceof List<String>`; you can check `instanceof List<?>` and then inspect individual elements if business logic requires it.
+- You cannot directly create a generic array such as `new T[10]`.
+- You cannot overload two methods that differ only in erased type parameters if their post-erasure signatures collide.
 
-Tránh raw type như List không có tham số kiểu và tránh ép kiểu unchecked. Nếu cần tạo đối tượng hoặc kiểm tra kiểu lúc chạy, hãy truyền Class<T>, factory hoặc một abstraction có kiểu rõ ràng vào API.
+Avoid raw types like `List` without type arguments and avoid unchecked casts. If you need to instantiate objects or check types at runtime, pass `Class<T>`, a factory, or a clearly typed abstraction into the API.
 
-## 2. Stream API: xử lý dữ liệu theo pipeline
+## 2. Stream API: Pipeline-Based Data Processing
 
-### 2.1. Cấu trúc một Stream pipeline
+### 2.1. Structure of a Stream Pipeline
 
-Stream mô tả một chuỗi thao tác trên nguồn dữ liệu. Một pipeline thường có ba phần:
+A Stream describes a sequence of operations over a data source. A pipeline typically has three parts:
 
-1. **Nguồn:** Collection, mảng, generator hoặc một Stream khác.
-2. **Intermediate operations:** thao tác trung gian như filter, map, flatMap, distinct, sorted, limit. Chúng thường lazy, nghĩa là chưa chạy cho đến khi có terminal operation.
-3. **Terminal operation:** thao tác kết thúc như toList, collect, count, reduce, forEach, findFirst hoặc anyMatch.
+1. **Source:** A Collection, array, generator, or another Stream.
+2. **Intermediate operations:** Operations such as `filter`, `map`, `flatMap`, `distinct`, `sorted`, and `limit`. They are usually lazy, meaning they do not execute until a terminal operation is invoked.
+3. **Terminal operation:** Operations such as `toList`, `collect`, `count`, `reduce`, `forEach`, `findFirst`, or `anyMatch`.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> result = products.stream()
@@ -148,30 +148,30 @@ List<String> result = products.stream()
         .toList();
 ~~~
 
-Pipeline chỉ được thực thi khi gọi toList(). Stream không phải Collection và không lưu trữ dữ liệu. Một Stream đã được tiêu thụ bởi terminal operation thì không được dùng lại; nếu cần xử lý lần nữa, hãy tạo Stream mới từ nguồn.
+The pipeline only executes when `toList()` is called. A Stream is not a Collection and does not store data. Once a Stream has been consumed by a terminal operation, it cannot be reused; if you need to process it again, create a new Stream from the source.
 
-### 2.2. Các thao tác thường dùng
+### 2.2. Commonly Used Operations
 
-| Thao tác | Mục đích |
+| Operation | Purpose |
 | --- | --- |
-| filter | Giữ phần tử thỏa điều kiện |
-| map | Biến đổi mỗi phần tử thành một giá trị khác |
-| flatMap | Biến đổi rồi làm phẳng các Stream lồng nhau |
-| distinct | Loại phần tử trùng theo equals/hashCode |
-| sorted | Sắp xếp theo thứ tự tự nhiên hoặc Comparator |
-| limit / skip | Giới hạn hoặc bỏ qua một số phần tử |
-| reduce | Kết hợp phần tử thành một kết quả |
-| collect | Gom dữ liệu thành collection hoặc cấu trúc khác |
-| anyMatch / allMatch / noneMatch | Kiểm tra điều kiện và có thể dừng sớm |
-| findFirst / findAny | Lấy một phần tử phù hợp |
+| filter | Keeps elements matching a predicate |
+| map | Transforms each element into another value |
+| flatMap | Transforms and flattens nested Streams |
+| distinct | Removes duplicate elements using `equals`/`hashCode` |
+| sorted | Sorts according to natural order or a `Comparator` |
+| limit / skip | Limits or skips a given number of elements |
+| reduce | Combines elements into a single result |
+| collect | Accumulates data into a collection or other structure |
+| anyMatch / allMatch / noneMatch | Checks conditions and can short-circuit early |
+| findFirst / findAny | Retrieves a matching element |
 
-map phù hợp khi một phần tử đầu vào tạo ra một phần tử đầu ra. flatMap phù hợp khi một phần tử tạo ra nhiều phần tử, chẳng hạn làm phẳng List<List<String>> thành một Stream<String>.
+`map` fits when one input element produces one output element. `flatMap` fits when one element produces multiple elements, such as flattening a `List<List<String>>` into a single `Stream<String>`.
 
-Với số nguyên hoặc số thực, IntStream, LongStream và DoubleStream có thể tránh boxing không cần thiết. Các thao tác như sum, average, min và max có sẵn trên primitive stream.
+For integers or floating-point numbers, `IntStream`, `LongStream`, and `DoubleStream` can avoid unnecessary boxing. Operations like `sum`, `average`, `min`, and `max` are built into primitive streams.
 
-### 2.3. Gom nhóm và tạo kết quả
+### 2.3. Grouping and Producing Results
 
-Collectors cung cấp cách gom dữ liệu thường gặp:
+`Collectors` provides common ways to gather data:
 
 ~~~java
 Map<String, Long> countByCategory = products.stream()
@@ -184,9 +184,9 @@ Map<Boolean, List<Product>> byAvailability = products.stream()
         .collect(Collectors.partitioningBy(Product::available));
 ~~~
 
-groupingBy gom phần tử theo key; partitioningBy chia thành hai nhóm theo điều kiện boolean. Có thể kết hợp downstream collector như counting, mapping, summingInt hoặc toSet để tạo cấu trúc kết quả cần thiết.
+`groupingBy` groups elements by key; `partitioningBy` splits into two groups based on a boolean condition. You can combine downstream collectors such as `counting`, `mapping`, `summingInt`, or `toSet` to build the needed result structure.
 
-Stream.toList() (Java 16+) trả về danh sách không sửa đổi được. Nếu cần một ArrayList có thể thay đổi, dùng:
+`Stream.toList()` (Java 16+) returns an unmodifiable list. If you need a mutable `ArrayList`, use:
 
 ~~~java
 List<Product> mutable = products.stream()
@@ -194,38 +194,38 @@ List<Product> mutable = products.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-### 2.4. Quy tắc để Stream dễ đoán
+### 2.4. Rules for Predictable Streams
 
-- Ưu tiên lambda và method reference ngắn, có ý nghĩa rõ ràng.
-- Predicate và mapper nên stateless, không thay đổi trạng thái dùng chung.
-- Tránh dùng peek để thực hiện nghiệp vụ hoặc ghi dữ liệu; peek chỉ hữu ích cho quan sát/debug có kiểm soát.
-- Không sửa collection nguồn trong lúc pipeline đang duyệt nguồn đó.
-- Không dùng side effect để truyền kết quả giữa các bước; hãy dùng map, reduce hoặc collector.
-- Chỉ dùng forEach khi mục đích thực sự là thực hiện hành động cuối cùng; nếu cần tạo danh sách, dùng toList hoặc collect.
-- Nếu cần giữ thứ tự gặp ban đầu, chọn thao tác phù hợp và chú ý khác biệt giữa forEach và forEachOrdered.
+- Prefer short, clearly meaningful lambdas and method references.
+- Predicates and mappers should be stateless and must not mutate shared state.
+- Avoid using `peek` to perform business logic or write data; `peek` is only useful for controlled observation/debugging.
+- Do not modify the source collection while the pipeline is traversing it.
+- Do not use side effects to pass results between steps; use `map`, `reduce`, or collectors.
+- Use `forEach` only when the goal is truly to execute a final action; if you need to build a list, use `toList` or `collect`.
+- If preserving the original encounter order matters, choose appropriate operations and pay attention to the difference between `forEach` and `forEachOrdered`.
 
-### 2.5. Khi nào dùng parallel stream?
+### 2.5. When to Use Parallel Streams?
 
-parallelStream() có thể xử lý các phần dữ liệu độc lập trên nhiều luồng, nhưng không tự động làm chương trình nhanh hơn. Chi phí chia dữ liệu, điều phối, đồng bộ và ghép kết quả có thể lớn hơn lợi ích.
+`parallelStream()` can process independent chunks of data across multiple threads, but does not automatically make a program faster. The overhead of splitting data, coordination, synchronization, and merging results can outweigh the benefits.
 
-Chỉ cân nhắc parallel stream khi dữ liệu đủ lớn, công việc chủ yếu tốn CPU, mỗi phần tử xử lý độc lập, thao tác không phụ thuộc thứ tự và đã đo hiệu năng bằng dữ liệu gần với thực tế. Tránh dùng cho tác vụ I/O blocking, collection nhỏ, logic có side effect hoặc thao tác đòi hỏi thứ tự nghiêm ngặt. Nếu cần kiểm soát số luồng, vòng đời tác vụ hoặc hủy tác vụ, dùng ExecutorService hoặc API concurrency phù hợp thay vì dựa vào parallel stream.
+Consider parallel streams only when the dataset is large enough, the work is primarily CPU-bound, each element is processed independently, operations do not depend on order, and performance has been benchmarked with realistic data. Avoid using them for blocking I/O tasks, small collections, logic with side effects, or operations requiring strict ordering. If you need control over thread count, task lifecycle, or cancellation, use `ExecutorService` or appropriate concurrency APIs instead of relying on parallel streams.
 
-## 3. Ngoại lệ: mô tả và xử lý lỗi
+## 3. Exceptions: Describing and Handling Errors
 
-### 3.1. Phân biệt các nhóm ngoại lệ
+### 3.1. Distinguishing Exception Categories
 
-Cây kiểu lỗi quan trọng trong Java bắt đầu từ Throwable:
+The main error hierarchy in Java starts from `Throwable`:
 
-- **Error:** vấn đề nghiêm trọng ở JVM hoặc môi trường chạy. Ứng dụng thông thường không nên bắt Error để tiếp tục hoạt động như không có chuyện gì.
-- **Exception:** nhóm ngoại lệ ứng dụng có thể cần xử lý.
-- **Checked exception:** ngoại lệ không thuộc RuntimeException. Trình biên dịch yêu cầu method bắt hoặc khai báo throws. IOException là ví dụ phổ biến.
-- **Unchecked exception:** RuntimeException và các lớp con. Không bắt buộc khai báo; thường dùng cho đối số không hợp lệ, trạng thái không phù hợp hoặc lỗi lập trình.
+- **Error:** Serious issues in the JVM or runtime environment. Normal applications should not catch `Error` and continue operating as if nothing happened.
+- **Exception:** The group of exceptions an application may need to handle.
+- **Checked exception:** Exceptions not inheriting from `RuntimeException`. The compiler requires methods to catch them or declare `throws`. `IOException` is a common example.
+- **Unchecked exception:** `RuntimeException` and its subclasses. Not required to be declared; commonly used for invalid arguments, inappropriate state, or programming errors.
 
-Chọn loại ngoại lệ theo hợp đồng của API và khả năng xử lý ở tầng gọi. Không dùng exception như luồng điều khiển thông thường cho trường hợp dự kiến và phổ biến.
+Choose exception types based on the API contract and the caller's ability to handle them. Do not use exceptions as ordinary control flow for expected and common cases.
 
-### 3.2. try, catch, finally và truyền lỗi
+### 3.2. `try`, `catch`, `finally`, and Error Propagation
 
-try chứa đoạn có thể phát sinh ngoại lệ; catch xử lý loại ngoại lệ phù hợp; finally dùng cho phần dọn dẹp cần chạy sau try/catch. Nếu không xử lý được, hãy truyền lỗi lên tầng có đủ ngữ cảnh để quyết định.
+`try` contains code that may throw an exception; `catch` handles the appropriate exception type; `finally` is used for cleanup that must run after `try`/`catch`. If you cannot handle an error, propagate it up to a layer with enough context to decide.
 
 ~~~java
 try {
@@ -239,9 +239,9 @@ try {
 }
 ~~~
 
-Bắt ngoại lệ cụ thể trước ngoại lệ tổng quát. Khi bọc một ngoại lệ bằng ngoại lệ khác, giữ nguyên cause để không mất stack trace và nguyên nhân ban đầu. Chỉ bắt khi có thể khôi phục, bổ sung ngữ cảnh hữu ích hoặc chuyển đổi sang hợp đồng lỗi của tầng hiện tại. Tránh catch rỗng hoặc chỉ ghi log rồi tiếp tục với trạng thái không hợp lệ.
+Catch specific exceptions before general ones. When wrapping an exception inside another, preserve the `cause` so the stack trace and original reason are not lost. Only catch when you can recover, add useful context, or translate to the current layer's error contract. Avoid empty `catch` blocks or merely logging and continuing in an invalid state.
 
-Có thể bắt nhiều loại ngoại lệ không có quan hệ kế thừa trực tiếp bằng multi-catch:
+You can catch multiple exception types without a direct inheritance relationship using multi-catch:
 
 ~~~java
 try {
@@ -251,9 +251,9 @@ try {
 }
 ~~~
 
-### 3.3. try-with-resources
+### 3.3. Try-with-resources
 
-Dùng try-with-resources cho tài nguyên triển khai AutoCloseable, chẳng hạn stream I/O, reader, writer, connection hoặc statement:
+Use try-with-resources for resources implementing `AutoCloseable`, such as I/O streams, readers, writers, connections, or statements:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path)) {
@@ -261,11 +261,11 @@ try (BufferedReader reader = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Tài nguyên được đóng tự động khi thoát khối, kể cả khi có ngoại lệ; tài nguyên khai báo sau được đóng trước. Nếu phần thân và thao tác close cùng phát sinh lỗi, lỗi trong lúc close được giữ dưới dạng suppressed exception. Cách này giúp quản lý tài nguyên rõ ràng hơn việc tự đóng trong finally.
+Resources are closed automatically when exiting the block, even if an exception occurs; resources declared later are closed first. If both the block body and the `close` operation throw errors, the error thrown during `close` is preserved as a suppressed exception. This manages resources more cleanly than closing manually in `finally`.
 
-### 3.4. Ngoại lệ tùy chỉnh và thông điệp có ích
+### 3.4. Custom Exceptions and Helpful Messages
 
-Tạo ngoại lệ riêng khi domain cần một loại lỗi có ý nghĩa rõ ràng cho tầng gọi. Ví dụ:
+Create custom exceptions when the domain needs an error type with clear meaning to callers. Example:
 
 ~~~java
 public final class InsufficientBalanceException extends RuntimeException {
@@ -279,32 +279,32 @@ public final class InsufficientBalanceException extends RuntimeException {
 }
 ~~~
 
-Thông điệp nên cho biết thao tác hoặc dữ liệu nào không hợp lệ, nhưng không đưa mật khẩu, token hay dữ liệu bí mật vào log. Giữ cause khi chuyển đổi lỗi. Dùng checked exception khi hợp đồng thực sự yêu cầu bên gọi xử lý hoặc khai báo; dùng unchecked exception khi việc xử lý thường thuộc tầng cao hơn hoặc biểu thị vi phạm điều kiện đầu vào/trạng thái.
+Messages should indicate which operation or data was invalid, without putting passwords, tokens, or sensitive secrets into logs. Keep the `cause` when translating errors. Use checked exceptions when the contract genuinely requires callers to handle or declare them; use unchecked exceptions when handling belongs at a higher layer or indicates violated input/state preconditions.
 
-Không trả về null hoặc một giá trị mặc định giả để che giấu lỗi nếu điều đó khiến tầng gọi không thể phân biệt thành công với thất bại. Nếu một kết quả có thể vắng mặt hợp lệ, cân nhắc Optional hoặc kiểu kết quả rõ ràng.
+Do not return `null` or a fake default value to hide an error if that prevents callers from distinguishing success from failure. If a result can validly be absent, consider `Optional` or an explicit result type.
 
-## 4. Đa luồng và đồng thời
+## 4. Multithreading and Concurrency
 
-### 4.1. Concurrency, parallelism và race condition
+### 4.1. Concurrency, Parallelism, and Race Conditions
 
-Concurrency (đồng thời) là khả năng nhiều tác vụ cùng tiến triển trong một khoảng thời gian; parallelism (song song) là nhiều tác vụ thực sự chạy cùng lúc trên các lõi xử lý khác nhau. Một chương trình có thể đồng thời mà không chạy song song.
+Concurrency is the ability for multiple tasks to make progress over an overlapping period of time; parallelism is multiple tasks actually executing simultaneously on different processor cores. A program can be concurrent without running in parallel.
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự xen kẽ giữa các luồng. Ví dụ, hai luồng cùng thực hiện count++ có thể cùng đọc một giá trị rồi ghi đè kết quả của nhau. Một thao tác nhìn có vẻ đơn giản vẫn có thể gồm nhiều bước đọc-sửa-ghi.
+A race condition occurs when the outcome depends on the interleaving order between threads. For example, two threads executing `count++` can both read the same value and overwrite each other's result. An operation that looks simple may still consist of multiple read-modify-write steps.
 
-### 4.2. Chọn cơ chế bảo vệ dữ liệu
+### 4.2. Choosing Data Protection Mechanisms
 
-- **Immutability:** ưu tiên đối tượng bất biến; sau khi tạo, trạng thái không thay đổi nên dễ chia sẻ giữa các luồng.
-- **Thread confinement:** giữ dữ liệu chỉ trong một luồng nếu có thể; tránh chia sẻ trạng thái không cần thiết.
-- **synchronized:** bảo vệ vùng tới hạn, bảo đảm chỉ một luồng vào vùng khóa tại một thời điểm và tạo quan hệ visibility giữa các thao tác dùng cùng monitor.
-- **volatile:** bảo đảm các luồng nhìn thấy giá trị cập nhật và các quy tắc ordering liên quan; volatile không làm thao tác ghép như count++ trở thành atomic.
-- **AtomicInteger / AtomicLong / LongAdder:** dùng cho bộ đếm và cập nhật nguyên tử phù hợp. LongAdder hữu ích khi nhiều luồng cập nhật bộ đếm cạnh tranh cao và cần tổng hợp giá trị.
-- **ConcurrentHashMap:** dùng khi nhiều luồng cần truy cập/cập nhật map. Với nghiệp vụ nhiều bước, vẫn phải thiết kế thao tác nguyên tử hoặc khóa phù hợp.
+- **Immutability:** Prefer immutable objects; once created, state cannot change, making them safe to share across threads.
+- **Thread confinement:** Keep data within a single thread when possible; avoid unnecessary shared state.
+- **synchronized:** Protects critical sections, guarantees only one thread enters the locked region at a time, and establishes visibility relationships between operations using the same monitor.
+- **volatile:** Ensures threads see updated values and related ordering rules; `volatile` does not make compound operations like `count++` atomic.
+- **AtomicInteger / AtomicLong / LongAdder:** Use for counters and appropriate atomic updates. `LongAdder` is useful when many threads update a high-contention counter and the value only needs to be summed later.
+- **ConcurrentHashMap:** Use when multiple threads need to access/update a map. For multi-step business operations, you still must design atomic operations or appropriate locking.
 
-Nếu một bất biến gồm nhiều trường phải luôn thay đổi cùng nhau, bảo vệ toàn bộ thao tác bằng cùng một khóa hoặc thiết kế API nguyên tử. Không dựa vào volatile cho một chuỗi đọc-sửa-ghi.
+If an invariant spans multiple fields that must always change together, protect the entire operation with the same lock or design an atomic API. Do not rely on `volatile` for a read-modify-write sequence.
 
-### 4.3. Quản lý tác vụ bằng ExecutorService
+### 4.3. Managing Tasks with ExecutorService
 
-Thay vì tự tạo và quản lý Thread cho từng tác vụ, thường nên giao tác vụ cho ExecutorService. Executor quản lý việc thực thi và tái sử dụng worker thread. submit nhận Runnable hoặc Callable; Future cho phép lấy kết quả, chờ hoàn tất hoặc yêu cầu hủy.
+Instead of manually creating and managing a `Thread` per task, generally submit tasks to an `ExecutorService`. The executor manages execution and reuses worker threads. `submit` accepts a `Runnable` or `Callable`; `Future` lets you retrieve the result, wait for completion, or request cancellation.
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -316,13 +316,13 @@ try {
 }
 ~~~
 
-get() có thể chặn luồng gọi cho đến khi tác vụ hoàn tất và có thể ném ExecutionException hoặc InterruptedException. Trong ứng dụng thực tế, hãy xác định timeout khi phù hợp, xử lý lỗi tác vụ, giới hạn hàng đợi/tài nguyên và đóng executor đúng vòng đời. shutdown() ngừng nhận tác vụ mới nhưng cho phép tác vụ đã nhận hoàn tất; awaitTermination() có thể dùng để chờ trong thời hạn. Chỉ dùng shutdownNow() khi cần yêu cầu dừng sớm và tác vụ có thiết kế hỗ trợ hủy.
+`get()` can block the calling thread until the task completes and may throw `ExecutionException` or `InterruptedException`. In real applications, specify timeouts where appropriate, handle task errors, bound queues/resources, and shut down the executor cleanly according to its lifecycle. `shutdown()` stops accepting new tasks while allowing already-submitted tasks to finish; `awaitTermination()` can wait within a deadline. Use `shutdownNow()` only when early termination must be requested and tasks are designed to support cancellation.
 
-Khi bắt InterruptedException, đừng nuốt tín hiệu ngắt. Nếu tầng hiện tại không thể truyền tiếp ngoại lệ, thường cần khôi phục trạng thái ngắt bằng Thread.currentThread().interrupt() rồi kết thúc hoặc chuyển trạng thái phù hợp.
+When catching `InterruptedException`, do not swallow the interrupt signal. If the current layer cannot propagate the exception, restore the interrupted status via `Thread.currentThread().interrupt()` and then exit or transition state appropriately.
 
-### 4.4. CompletableFuture cho chuỗi xử lý bất đồng bộ
+### 4.4. CompletableFuture for Asynchronous Pipelines
 
-CompletableFuture phù hợp khi cần ghép các bước bất đồng bộ:
+`CompletableFuture` fits well when composing asynchronous steps:
 
 ~~~java
 CompletableFuture<String> nameFuture =
@@ -331,11 +331,11 @@ CompletableFuture<String> nameFuture =
                 .exceptionally(exception -> "Unknown user");
 ~~~
 
-thenApply biến đổi kết quả; thenCompose nối một bước bất đồng bộ khác; thenCombine ghép hai kết quả độc lập; exceptionally cung cấp kết quả thay thế khi có lỗi; handle cho phép xử lý cả kết quả lẫn lỗi. Khi cần kiểm soát tài nguyên, hãy truyền executor phù hợp thay vì mặc định chạy mọi tác vụ trên common pool. Chú ý rằng ngoại lệ trong pipeline có thể được bọc trong CompletionException khi đọc kết quả.
+`thenApply` transforms a result; `thenCompose` chains another asynchronous step; `thenCombine` merges two independent results; `exceptionally` provides a fallback result on error; `handle` processes both result and error. When resource control is needed, pass an explicit executor instead of defaulting all tasks to the common pool. Note that exceptions in a pipeline may be wrapped inside `CompletionException` when reading the result.
 
-### 4.5. Virtual thread trong Java 21+
+### 4.5. Virtual Threads in Java 21+
 
-Java 21 cung cấp virtual thread như một lựa chọn nhẹ cho ứng dụng có rất nhiều tác vụ chờ I/O. Có thể tạo executor theo mô hình một virtual thread cho mỗi tác vụ:
+Java 21 provides virtual threads as a lightweight option for applications with many I/O-waiting tasks. You can create an executor using the one-virtual-thread-per-task model:
 
 ~~~java
 try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -344,23 +344,23 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-Virtual thread giúp tăng khả năng phục vụ nhiều tác vụ blocking đồng thời với chi phí thấp hơn platform thread trong nhiều tình huống. Chúng không làm một phép tính CPU-bound chạy nhanh hơn và không loại bỏ giới hạn của database, HTTP service, file descriptor hoặc connection pool. Vẫn cần giới hạn tải lên dependency và xử lý timeout, cancellation, back-pressure phù hợp.
+Virtual threads help serve many concurrent blocking tasks at lower overhead than platform threads in many scenarios. They do not make CPU-bound computations run faster and do not remove limits of databases, HTTP services, file descriptors, or connection pools. You still need to limit load on downstream dependencies and handle timeouts, cancellation, and backpressure properly.
 
-### 4.6. Lỗi thiết kế đồng thời thường gặp
+### 4.6. Common Concurrency Design Mistakes
 
-- Chia sẻ mutable state giữa nhiều luồng mà không có cơ chế bảo vệ.
-- Giữ khóa quá lâu hoặc gọi code bên ngoài khi đang giữ khóa.
-- Lấy khóa theo thứ tự khác nhau ở các luồng, tạo nguy cơ deadlock.
-- Chờ Future.get() bên trong cùng một executor có quá ít worker, khiến các tác vụ phụ thuộc không còn worker để chạy.
-- Dùng thread pool không giới hạn hoặc tạo quá nhiều tác vụ mà không kiểm soát tài nguyên.
-- Bỏ qua InterruptedException hoặc giả định việc cancel luôn dừng tác vụ ngay lập tức.
-- Cho rằng synchronized, volatile, atomic và concurrent collection có thể thay thế lẫn nhau; mỗi công cụ giải quyết một loại vấn đề khác nhau.
+- Sharing mutable state across multiple threads without protection.
+- Holding locks too long or calling external code while holding a lock.
+- Acquiring locks in different orders across threads, creating deadlock risk.
+- Calling `Future.get()` inside the same executor with too few workers, starving dependent tasks of workers to run.
+- Using unbounded thread pools or creating too many tasks without resource limits.
+- Ignoring `InterruptedException` or assuming cancellation always stops a task immediately.
+- Assuming `synchronized`, `volatile`, atomics, and concurrent collections are interchangeable; each tool solves a different kind of problem.
 
-## 5. Ví dụ tổng hợp có thể chạy
+## 5. Complete Runnable Example
 
-Ví dụ sau minh họa generic class, generic method, wildcard PECS, Stream, ngoại lệ unchecked và tác vụ đồng thời. Mã dùng Java 17, không cần thư viện ngoài.
+The following example illustrates a generic class, a generic method, PECS wildcards, Stream, unchecked exceptions, and concurrent tasks. The code uses Java 17 and requires no external libraries.
 
-Lưu nội dung thành CoreJavaConceptsDemo.java:
+Save the content as `CoreJavaConceptsDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -450,14 +450,14 @@ public class CoreJavaConceptsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac CoreJavaConceptsDemo.java
 java CoreJavaConceptsDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 generic=Java
@@ -469,37 +469,36 @@ exception=value must be positive
 concurrency=42
 ~~~
 
-Kết quả trên ổn định vì chương trình chỉ cộng kết quả của hai Callable đã hoàn tất; thứ tự worker thực thi không ảnh hưởng tổng cuối cùng.
+The output above is deterministic because the program simply sums the results of two completed `Callable` tasks; the execution order of the workers does not affect the final total.
 
-## 6. Cách chọn công cụ trong thực tế
+## 6. Choosing Tools in Practice
 
-| Nhu cầu | Công cụ nên cân nhắc |
+| Need | Tool to Consider |
 | --- | --- |
-| Collection có kiểu phần tử rõ ràng | Generic như List<T>, Map<K, V> |
-| Hàm nhận dữ liệu từ nhiều kiểu con | Wildcard extends |
-| Hàm đưa dữ liệu vào một cấu trúc | Wildcard super |
-| Lọc, biến đổi, gom nhóm dữ liệu | Stream và Collectors |
-| Xử lý lỗi có thể khôi phục hoặc chuyển tầng | Exception phù hợp với hợp đồng API |
-| Tác vụ nền cần kết quả hoặc trạng thái hoàn tất | ExecutorService và Future |
-| Chuỗi tác vụ bất đồng bộ có phụ thuộc | CompletableFuture |
-| Chia sẻ bộ đếm hoặc map giữa nhiều luồng | Atomic/LongAdder hoặc ConcurrentHashMap |
-| Nhiều tác vụ blocking I/O trên Java 21+ | Virtual thread, kèm giới hạn tải dependency |
+| Collection with explicit element types | Generics such as `List<T>`, `Map<K, V>` |
+| Function reading data from multiple subtypes | `extends` wildcard |
+| Function writing data into a structure | `super` wildcard |
+| Filtering, transforming, grouping data | Streams and `Collectors` |
+| Recoverable error handling or propagation | Exceptions suited to the API contract |
+| Background task needing a result or completion status | `ExecutorService` and `Future` |
+| Chained asynchronous tasks with dependencies | `CompletableFuture` |
+| Sharing counters or maps across multiple threads | Atomics/`LongAdder` or `ConcurrentHashMap` |
+| Many blocking I/O tasks on Java 21+ | Virtual threads, with dependency load limits |
 
-Khi thiết kế, hãy ưu tiên kiểu dữ liệu cụ thể và API có hợp đồng rõ ràng. Dùng Stream để biểu đạt phép biến đổi dữ liệu; dùng vòng lặp thông thường nếu logic có nhiều nhánh, trạng thái hoặc cần dừng từng bước rõ ràng. Dùng ngoại lệ cho tình huống thất bại; không che giấu lỗi bằng giá trị giả. Với đồng thời, giảm chia sẻ trạng thái trước khi thêm khóa; sau đó chọn đúng cơ chế theo yêu cầu atomicity, visibility và vòng đời tác vụ.
+When designing, prefer concrete data types and APIs with clear contracts. Use Streams to express data transformations; use ordinary loops if logic has many branches, stateful steps, or needs explicit step-by-step control flow. Use exceptions for failure situations; do not mask errors with fake values. For concurrency, minimize shared state before adding locks; then pick the right mechanism based on atomicity, visibility, and task lifecycle requirements.
 
-## 7. Checklist tự đánh giá
+## 7. Self-Assessment Checklist
 
-- [ ] Giải thích được vì sao List<Integer> không thể gán cho List<Number>.
-- [ ] Viết được generic class, generic method và bounded type parameter.
-- [ ] Chọn đúng extends hoặc super theo PECS.
-- [ ] Giải thích được type erasure và các giới hạn chính của generic.
-- [ ] Phân biệt intermediate operation và terminal operation của Stream.
-- [ ] Biết khi nào dùng map, flatMap, reduce và Collectors.
-- [ ] Giải thích được vì sao parallel stream không luôn nhanh hơn.
-- [ ] Phân biệt checked exception, unchecked exception và Error.
-- [ ] Dùng try-with-resources và giữ nguyên cause khi chuyển đổi lỗi.
-- [ ] Giải thích được race condition, visibility và atomicity.
-- [ ] Phân biệt tác dụng của synchronized, volatile và atomic class.
-- [ ] Quản lý vòng đời ExecutorService và xử lý interruption.
-- [ ] Chọn CompletableFuture hoặc virtual thread theo đặc điểm tác vụ.
-
+- [ ] Explain why `List<Integer>` cannot be assigned to `List<Number>`.
+- [ ] Write generic classes, generic methods, and bounded type parameters.
+- [ ] Choose `extends` or `super` accurately according to PECS.
+- [ ] Explain type erasure and the main limitations of generics.
+- [ ] Distinguish intermediate operations from terminal operations in Streams.
+- [ ] Know when to use `map`, `flatMap`, `reduce`, and `Collectors`.
+- [ ] Explain why parallel streams are not always faster.
+- [ ] Distinguish checked exceptions, unchecked exceptions, and Errors.
+- [ ] Use try-with-resources and preserve the cause when translating errors.
+- [ ] Explain race conditions, visibility, and atomicity.
+- [ ] Distinguish the effects of `synchronized`, `volatile`, and atomic classes.
+- [ ] Manage `ExecutorService` lifecycles and handle interruption.
+- [ ] Choose `CompletableFuture` or virtual threads based on task characteristics.

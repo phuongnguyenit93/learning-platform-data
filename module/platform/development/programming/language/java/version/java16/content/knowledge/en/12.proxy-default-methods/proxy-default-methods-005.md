@@ -1,14 +1,14 @@
-# Xử lý default method không tham số, primitive và giá trị trả về
+# Handling zero-argument default methods, primitives, and return values
 
-Khi một dynamic proxy nhận lời gọi đến default method, JDK chuyển lời gọi đó đến `InvocationHandler.invoke`. Handler có thể dùng `InvocationHandler.invokeDefault(proxy, method, args)` để chạy phần thân mặc định của interface. Để chuyển tiếp chính xác, cần hiểu cách Java biểu diễn lời gọi không tham số, cách đóng gói kiểu primitive trong `Object[]` và cách giá trị trả về đi từ handler về client.
+When a dynamic proxy receives a call to a default method, the JDK dispatches that call to `InvocationHandler.invoke`. The handler can use `InvocationHandler.invokeDefault(proxy, method, args)` to run the interface's default body. To forward calls accurately, you need to understand how Java represents zero-argument calls, how primitive types are boxed in `Object[]`, and how return values travel from the handler back to the client.
 
-`InvocationHandler.invokeDefault` được bổ sung từ Java 16 và vẫn là API công khai dùng được trên các JDK hiện đại. Các quy tắc boxing, unboxing và kiểu trả về dưới đây là quy tắc Java nền tảng, không phải hành vi thử nghiệm.
+`InvocationHandler.invokeDefault` was introduced in Java 16 and remains a public API usable on modern JDKs. The boxing, unboxing, and return-type rules below are foundational Java rules, not experimental behavior.
 
-## 1. Lời gọi không có tham số
+## 1. Zero-argument calls
 
-Chữ ký của `InvocationHandler.invoke` nhận đối số cuối là `Object[] args`. Theo hợp đồng của API, nếu phương thức được gọi không có tham số thì `args` có thể là `null`.
+The signature of `InvocationHandler.invoke` takes `Object[] args` as its final parameter. By the API contract, if the invoked method has no parameters, `args` may be `null`.
 
-Ví dụ interface có một default method không tham số:
+Example interface with a zero-argument default method:
 
 ```java
 public interface ServiceStatus {
@@ -18,7 +18,7 @@ public interface ServiceStatus {
 }
 ```
 
-Handler nên chuẩn hóa trường hợp `args == null` thành mảng rỗng trước khi chuyển tiếp:
+The handler should normalize the `args == null` case to an empty array before forwarding:
 
 ```java
 InvocationHandler handler = (proxy, method, args) -> {
@@ -34,13 +34,13 @@ InvocationHandler handler = (proxy, method, args) -> {
 };
 ```
 
-Mảng rỗng biểu diễn rõ một lời gọi không có đối số. Tránh truyền trực tiếp `null` vào tham số varargs của `invokeDefault`, vì khi đó Java hiểu `null` là chính mảng varargs, không phải một mảng có phần tử.
+An empty array explicitly represents a call with no arguments. Avoid passing `null` directly to the varargs parameter of `invokeDefault`, because Java then interprets `null` as the varargs array itself rather than an array of elements.
 
-## 2. Primitive trong tham số của default method
+## 2. Primitives in default method parameters
 
-`InvocationHandler.invoke` nhận các đối số dưới dạng `Object[]`. Vì vậy, khi phương thức interface nhận kiểu primitive, Java tự động boxing giá trị thành wrapper trước khi đặt vào mảng.
+`InvocationHandler.invoke` receives arguments as an `Object[]`. Therefore, when an interface method takes a primitive type, Java automatically boxes the value into its wrapper before placing it in the array.
 
-| Kiểu primitive | Wrapper trong `args` |
+| Primitive type | Wrapper in `args` |
 |---|---|
 | `boolean` | `Boolean` |
 | `byte` | `Byte` |
@@ -51,7 +51,7 @@ Mảng rỗng biểu diễn rõ một lời gọi không có đối số. Tránh
 | `float` | `Float` |
 | `double` | `Double` |
 
-Ví dụ:
+Example:
 
 ```java
 public interface Calculator {
@@ -61,7 +61,7 @@ public interface Calculator {
 }
 ```
 
-Khi client gọi `proxy.add(10, 20)`, handler nhận hai phần tử `Integer` trong `args`. Nếu handler chỉ chuyển tiếp default method thì nên giữ nguyên mảng đó:
+When a client calls `proxy.add(10, 20)`, the handler receives two `Integer` elements in `args`. If the handler only forwards the default method, it should keep that array intact:
 
 ```java
 if (method.isDefault()) {
@@ -70,13 +70,13 @@ if (method.isDefault()) {
 }
 ```
 
-Không cần tự unbox rồi boxing lại các phần tử. Nếu ứng dụng có chủ đích thay đổi đối số, phải giữ đúng số lượng, thứ tự và kiểu wrapper tương ứng với chữ ký phương thức. Ví dụ tham số `int` cần giá trị `Integer`; tham số `long` cần `Long`.
+There is no need to manually unbox and re-box the elements. If the application intentionally modifies arguments, it must preserve the exact count, order, and wrapper types matching the method signature. For example, an `int` parameter requires an `Integer` value; a `long` parameter requires a `Long`.
 
-## 3. Primitive trong giá trị trả về
+## 3. Primitives in return values
 
-`InvocationHandler.invokeDefault` có kiểu trả về là `Object`, nên kết quả primitive của default method được boxing thành wrapper khi trả về handler. Sau đó handler trả wrapper đó về cho phương thức proxy. Lớp proxy do JDK tạo sẽ unbox wrapper về primitive để trả cho client.
+`InvocationHandler.invokeDefault` has return type `Object`, so a default method's primitive result is boxed into a wrapper when returned to the handler. The handler then returns that wrapper to the proxy method. The JDK-generated proxy class unboxes the wrapper back to the primitive type to return to the client.
 
-Ví dụ với `int`:
+Example with `int`:
 
 ```java
 public interface Sequence {
@@ -86,20 +86,20 @@ public interface Sequence {
 }
 ```
 
-Khi gọi `sequence.firstValue()`, luồng giá trị là:
+When calling `sequence.firstValue()`, the value flow is:
 
-1. Phần thân default method tạo giá trị primitive `int` bằng `10`.
-2. `invokeDefault` trả kết quả qua kiểu `Object`, nên giá trị được boxing thành `Integer`.
-3. Handler trả `Integer` về cho proxy.
-4. Phương thức proxy unbox `Integer` thành `int` và trả về client.
+1. The default method body produces the primitive `int` value `10`.
+2. `invokeDefault` returns the result via type `Object`, so the value is boxed into an `Integer`.
+3. The handler returns the `Integer` to the proxy.
+4. The proxy method unboxes the `Integer` into `int` and returns it to the client.
 
-Handler không cần tự gọi `Integer.valueOf` khi đã dùng `invokeDefault`; API đã trả kết quả phù hợp qua kiểu `Object`.
+The handler does not need to call `Integer.valueOf` itself when using `invokeDefault`; the API already returns a suitable result via `Object`.
 
-Các kiểu primitive khác cũng tuân theo quy tắc tương tự: `boolean` thành `Boolean`, `long` thành `Long`, `double` thành `Double`, v.v. Khi handler tự tạo kết quả thay vì gọi default method, cần trả đúng wrapper tương ứng.
+Other primitive types follow the same rule: `boolean` becomes `Boolean`, `long` becomes `Long`, `double` becomes `Double`, and so on. When a handler constructs a result itself instead of calling a default method, it must return the matching wrapper.
 
-## 4. Kiểu trả về void
+## 4. The void return type
 
-Default method có kiểu trả về `void` vẫn có thể được nhận diện và gọi qua handler:
+A default method with return type `void` can still be identified and invoked through the handler:
 
 ```java
 public interface AuditService {
@@ -109,23 +109,23 @@ public interface AuditService {
 }
 ```
 
-Với phương thức `void`, `invokeDefault` trả về `null` qua kiểu `Object`. Phương thức proxy không có giá trị nào để trả cho client; kết quả handler trả về được bỏ qua. Vì vậy, cách chuyển tiếp thông thường vẫn là trả trực tiếp kết quả từ `invokeDefault`.
+For a `void` method, `invokeDefault` returns `null` via type `Object`. The proxy method has no value to return to the client; whatever value the handler returns is ignored. Therefore, the standard forwarding pattern is still to return the result of `invokeDefault` directly.
 
-Nếu handler tự xử lý một phương thức `void` mà không gọi default method, có thể trả về `null` sau khi hoàn tất tác vụ. Không trả về một đối tượng để biểu diễn kết quả của `void`, vì bên gọi không nhận giá trị đó.
+If a handler handles a `void` method itself without invoking a default method, it can return `null` after completing its work. Do not return an object to represent a `void` result, because the caller will not receive that value.
 
-Có thể nhận diện phương thức `void` bằng:
+You can detect a `void` method using:
 
 ```java
 if (method.getReturnType() == void.class) {
-    // Phương thức không có giá trị trả về.
+    // Method has no return value.
 }
 ```
 
-`void.class` là cách reflection biểu diễn kiểu trả về `void`.
+`void.class` is how reflection represents the `void` return type.
 
-## 5. Ví dụ hoàn chỉnh: không tham số, primitive và void
+## 5. Complete example: zero-argument, primitive, and void
 
-Ví dụ sau tạo một dynamic proxy chỉ triển khai các default method. Handler ghi nhận metadata của lời gọi rồi chuyển tiếp đến phần thân default method bằng API Java 16.
+The following example creates a dynamic proxy that only implements default methods. The handler logs call metadata and forwards to the default method bodies using the Java 16 API.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -187,7 +187,7 @@ public class ProxyPrimitiveReturnDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [handler] initialValue, parameters=0, return=int
@@ -200,23 +200,23 @@ positive=true
 value=41
 ```
 
-Ở `initialValue()`, `arguments` có thể là `null`; handler đổi thành mảng rỗng. Ở `increment` và `isPositive`, phần tử đối số là wrapper `Integer`. Kết quả của hai default method lần lượt được boxing thành `Integer` và `Boolean`, rồi proxy unbox về `int` và `boolean`. `printValue` có kiểu trả về `void`, nên handler không có giá trị cần chuyển về client; phần thân default method chỉ thực hiện tác dụng phụ là in dòng chữ.
+In `initialValue()`, `arguments` may be `null`; the handler converts it to an empty array. In `increment` and `isPositive`, the argument element is the wrapper `Integer`. The results of those two default methods are boxed as `Integer` and `Boolean` respectively, and then unboxed by the proxy into `int` and `boolean`. `printValue` has a `void` return type, so the handler has no value to return to the client; the default method body simply performs the side effect of printing the line.
 
-## 6. Khi handler tự tạo giá trị trả về
+## 6. When the handler constructs the return value itself
 
-Không phải mọi nhánh trong handler đều gọi `invokeDefault`. Handler có thể tự xử lý phương thức trừu tượng hoặc thay thế hành vi mặc định. Trong trường hợp đó, kiểu trả về phải phù hợp với chữ ký interface.
+Not every branch in a handler calls `invokeDefault`. A handler may handle abstract methods directly or replace default behavior. In that case, the returned value must match the interface signature.
 
-| Kiểu trả về của interface | Giá trị handler cần trả |
+| Interface return type | Value the handler must return |
 |---|---|
 | `int` | `Integer` |
 | `long` | `Long` |
 | `boolean` | `Boolean` |
 | `double` | `Double` |
 | `char` | `Character` |
-| Kiểu tham chiếu | Đối tượng tương thích với kiểu khai báo, hoặc `null` nếu hợp đồng cho phép |
-| `void` | Thường trả `null`; giá trị bị bỏ qua |
+| Reference type | An object compatible with the declared type, or `null` if the contract allows |
+| `void` | Usually returns `null`; the value is ignored |
 
-Ví dụ handler tự xử lý phương thức primitive:
+Example of a handler handling a primitive method directly:
 
 ```java
 if (method.getName().equals("count")
@@ -225,13 +225,13 @@ if (method.getName().equals("count")
 }
 ```
 
-Nếu handler trả về wrapper sai kiểu, proxy có thể ném `ClassCastException` khi chuyển kết quả. Nếu phương thức trả về primitive mà handler trả `null`, thao tác unboxing có thể ném `NullPointerException`. Đây là lỗi ở thời điểm thực thi, không phải chuyển đổi tự động giữa các wrapper khác nhau.
+If the handler returns a wrapper of the wrong type, the proxy may throw `ClassCastException` when converting the result. If the method returns a primitive and the handler returns `null`, unboxing may throw `NullPointerException`. These are runtime errors, not automatic conversions between different wrapper types.
 
-Với kiểu tham chiếu, `null` có thể được trả về về mặt kỹ thuật, nhưng ứng dụng vẫn cần tuân thủ hợp đồng của phương thức, chẳng hạn yêu cầu không null hoặc các annotation/kiểm tra runtime riêng.
+For reference types, `null` can technically be returned, though the application must still respect the method's contract, such as non-null requirements or custom runtime annotations/checks.
 
-## 7. Kiểm tra kiểu khi cần xử lý tổng quát
+## 7. Type inspection for generic handling
 
-Nếu handler có chính sách chung cho nhiều interface, có thể dùng reflection để đọc kiểu tham số và kiểu trả về:
+If a handler applies a generic policy across multiple interfaces, it can use reflection to inspect parameter types and return types:
 
 ```java
 Class<?> returnType = method.getReturnType();
@@ -242,19 +242,19 @@ boolean returnsPrimitive = returnType.isPrimitive()
         && returnType != void.class;
 ```
 
-`getParameterTypes()` cho biết chữ ký primitive hay reference. Các giá trị thực tế trong `args` vẫn là object, nên cần xem wrapper tương ứng nếu muốn kiểm tra hoặc biến đổi dữ liệu. Không cần thực hiện các kiểm tra này khi chỉ chuyển tiếp nguyên trạng đến `invokeDefault`; việc kiểm tra bổ sung hữu ích khi handler tự xây dựng kết quả hoặc áp dụng chính sách riêng.
+`getParameterTypes()` indicates whether the signature uses primitive or reference types. Actual values in `args` are still objects, so inspect the corresponding wrappers if you need to check or transform data. These checks are unnecessary when forwarding as-is to `invokeDefault`; additional inspection is mainly useful when the handler builds results itself or enforces custom policies.
 
-## 8. Ngoại lệ và lưu ý khi vận hành
+## 8. Exceptions and operational notes
 
-`InvocationHandler.invokeDefault` khai báo `throws Throwable`. Nếu phần thân default method ném ngoại lệ, handler có thể để ngoại lệ truyền ra hoặc bắt lại để áp dụng chính sách của ứng dụng. Dynamic proxy tiếp tục áp dụng quy tắc checked exception theo khai báo `throws` của phương thức interface; checked exception không được khai báo phù hợp có thể bị bọc trong `UndeclaredThrowableException` khi client nhận lỗi.
+`InvocationHandler.invokeDefault` declares `throws Throwable`. If the default method body throws an exception, the handler can let the exception propagate or catch it to apply application policy. Dynamic proxies continue to enforce checked exception rules according to the interface method's `throws` clause; undeclared checked exceptions may be wrapped in `UndeclaredThrowableException` when the client receives the error.
 
-Một số lưu ý thực tế:
+Practical notes:
 
-- Dùng đúng đối tượng `proxy` nhận từ handler để phần thân default method chạy trên proxy.
-- Kiểm tra `method.isDefault()` trước khi gọi `invokeDefault`.
-- Với phương thức không tham số, chuyển `args == null` thành `new Object[0]`.
-- Giữ nguyên wrapper của primitive khi chuyển tiếp đối số; nếu tự tạo kết quả thì trả đúng wrapper.
-- Không trả `null` cho phương thức có kiểu trả về primitive.
-- Với phương thức `void`, tập trung vào tác dụng phụ và xử lý ngoại lệ; không có giá trị trả về cho client.
+- Use the exact `proxy` object received from the handler so the default method body executes on the proxy.
+- Check `method.isDefault()` before calling `invokeDefault`.
+- For zero-argument methods, convert `args == null` to `new Object[0]`.
+- Preserve primitive wrappers when forwarding arguments; when constructing results manually, return the matching wrapper.
+- Do not return `null` for methods with a primitive return type.
+- For `void` methods, focus on side effects and exception handling; there is no return value for the client.
 
-Hiểu rõ boxing, unboxing và giá trị `void` giúp handler chuyển tiếp default method chính xác. Khi chỉ cần chạy phần thân mặc định, hãy giữ nguyên đối số và trả trực tiếp kết quả của `InvocationHandler.invokeDefault`; chỉ can thiệp kiểu dữ liệu khi chính sách của ứng dụng thực sự yêu cầu.
+Understanding boxing, unboxing, and `void` values helps handlers forward default methods accurately. When you only need to run the default body, keep the arguments intact and return the result of `InvocationHandler.invokeDefault` directly; only intervene on data types when application policy truly requires it.

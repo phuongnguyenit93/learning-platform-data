@@ -1,34 +1,34 @@
-# Kết hợp SQLXML với StAX để xử lý dữ liệu lớn trong JDBC (Java 17+)
+# Combining SQLXML with StAX for Large Data Processing in JDBC (Java 17+)
 
-## 1. Vấn đề: XML lớn nằm trong một cột của cơ sở dữ liệu
+## 1. The Problem: Large XML Stored in a Database Column
 
-Một ứng dụng Java có thể nhận hàng chục nghìn bản ghi trong một tài liệu XML được lưu dưới **cột SQL XML**: lô đơn hàng, chứng từ tích hợp, nhật ký xuất dữ liệu, tập tài liệu nhiều ngôn ngữ hoặc thông điệp trao đổi giữa các hệ thống. Nếu tải toàn bộ tài liệu bằng `SQLXML.getString()` rồi dựng `Document` (DOM), phía ứng dụng phải giữ một chuỗi lớn và thường cả cây XML trong heap. Khi nhiều request xử lý đồng thời, cách đó có thể tạo áp lực bộ nhớ và GC đáng kể.
+A Java application may receive tens of thousands of records inside a single XML document stored in an **SQL XML column**: order batches, integration documents, data export logs, multilingual document collections, or inter-system exchange messages. Loading the entire document via `SQLXML.getString()` and building a `Document` (DOM) forces the application to keep a huge string and typically the entire XML tree on the heap. Under many concurrent requests, that can create significant memory and GC pressure.
 
-**JDBC `SQLXML` + StAX** giải quyết một phần bài toán bằng cách:
-1. Lấy nội dung XML từ database qua `ResultSet.getSQLXML(...)`.
-2. Chọn duy nhất **`SQLXML.getCharacterStream()`** để lấy một `java.io.Reader`.
-3. Tạo một **`XMLStreamReader`** của StAX (Streaming API for XML) từ Reader.
-4. Duyệt tuần tự từng sự kiện XML và xử lý bản ghi bằng trạng thái nhỏ, không dựng toàn bộ DOM trong application.
-5. Đóng `XMLStreamReader`, `Reader`, gọi `SQLXML.free()` và kết thúc `ResultSet`/transaction đúng thứ tự.
+**JDBC `SQLXML` + StAX** addresses part of this problem by:
+1. Retrieving the XML value from the database via `ResultSet.getSQLXML(...)`.
+2. Selecting solely **`SQLXML.getCharacterStream()`** to obtain a `java.io.Reader`.
+3. Creating a StAX (Streaming API for XML) **`XMLStreamReader`** from the Reader.
+4. Iterating sequentially over XML events and processing records with minimal state, without building a full DOM in the application.
+5. Closing `XMLStreamReader`, `Reader`, calling `SQLXML.free()`, and ending `ResultSet`/transaction in proper order.
 
-Minh họa:
+Illustration:
 
 ```text
-Database: cột SQL XML có tài liệu lớn
+Database: SQL XML column holding a large document
                    |
           JDBC ResultSet.getSQLXML(...)
                    |
-          SQLXML.getCharacterStream()  [chỉ một getter/instance]
+          SQLXML.getCharacterStream()  [only one getter/instance]
                    |
             java.io.Reader
                    |
-        XMLInputFactory (đã harden)
+        XMLInputFactory (hardened)
                    |
              XMLStreamReader
                    |
   START_ELEMENT / CHARACTERS / END_ELEMENT
                    |
-   Đếm/tổng hợp/gửi từng record vào bộ xử lý
+   Count/aggregate/dispatch each record to processor
                    |
  Close parser -> Close Reader -> SQLXML.free()
                    |
@@ -37,32 +37,32 @@ Database: cột SQL XML có tài liệu lớn
              Commit / Close
 ```
 
-Bài này tập trung vào **cách ghép hai API, quản lý tài nguyên và XML security**, không chỉ dừng ở các method riêng lẻ. Dùng Java 17+ và các API còn được hỗ trợ hiện nay. Đặc biệt:
-- Không mặc định mọi JDBC driver có native XML type hoặc hỗ trợ `SQLXML`.
-- Không khẳng định gọi “streaming” đồng nghĩa O(1) memory ở driver/server.
-- Không cho StAX parse external DTD/entities theo cấu hình mặc định khi XML không đáng tin.
-- Không đánh đồng số byte UTF-8, code points Unicode và `char` UTF-16 của Java.
+This lesson focuses on **combining the two APIs, resource management, and XML security**, rather than just individual methods. It uses Java 17+ and APIs still supported today. Specifically:
+- Do not assume every JDBC driver has a native XML type or supports `SQLXML`.
+- Do not claim calling it "streaming" means O(1) memory at the driver/server.
+- Do not let StAX parse external DTDs/entities under default configuration when XML is untrusted.
+- Do not equate UTF-8 byte counts, Unicode code points, and Java UTF-16 `char`s.
 
-## 2. Ba tầng cần phân biệt
+## 2. Three Layers to Distinguish
 
-| Tầng | API | Trách nhiệm | Giới hạn |
+| Layer | API | Responsibility | Limitations |
 | --- | --- | --- | --- |
-| SQL/JDBC | `Types.SQLXML`, `SQLXML`, `Connection.createSQLXML`, `ResultSet.getSQLXML` | Ánh xạ dữ liệu kiểu SQL XML và quản lý vòng đời connection/transaction. | Tùy driver, schema, DBMS; JDBC không định nghĩa parser XML an toàn cho ứng dụng. |
-| Java I/O | `Reader` / `Writer`, `InputStream` / `OutputStream` | Chuyển dữ liệu ký tự hoặc byte giữa nguồn và đích. | Reader là ký tự Java, không phải bytes UTF-8; streams có thể phụ thuộc driver. |
-| StAX/JAXP | `XMLInputFactory`, `XMLStreamReader`, `XMLOutputFactory`, `XMLStreamWriter` | Pull parsing và streaming generation theo XML events. | Không tự validate XSD, không tự bảo đảm chống XXE hay giới hạn kích thước. |
+| SQL/JDBC | `Types.SQLXML`, `SQLXML`, `Connection.createSQLXML`, `ResultSet.getSQLXML` | Maps SQL XML data and manages connection/transaction lifecycle. | Depends on driver, schema, DBMS; JDBC does not define a secure XML parser for the app. |
+| Java I/O | `Reader` / `Writer`, `InputStream` / `OutputStream` | Transfers character or byte data between source and sink. | Reader uses Java chars, not UTF-8 bytes; streams may depend on the driver. |
+| StAX/JAXP | `XMLInputFactory`, `XMLStreamReader`, `XMLOutputFactory`, `XMLStreamWriter` | Pull parsing and event-driven streaming generation. | Does not automatically validate XSD, prevent XXE, or enforce size limits. |
 
-**StAX là streaming parser, SQLXML là JDBC value mapping**. Chúng không thay thế nhau. Một XML file trên đĩa cũng có thể được xử lý bởi StAX mà không qua JDBC; còn JDBC có thể đọc XML bằng `getString()` hoặc `getSource(...)` không dùng StAX. Tác dụng của việc kết hợp là **đọc XML database qua Reader** với **phân tích incremental** trong ứng dụng.
+**StAX is a streaming parser; SQLXML is a JDBC value mapping.** They do not replace each other. An XML file on disk can be processed by StAX without JDBC; conversely, JDBC can read XML via `getString()` or `getSource(...)` without StAX. The value of combining them is **reading database XML via Reader** with **incremental parsing** in the application.
 
-Với Java 17+, các module chuẩn liên quan là:
-- `java.sql` cho JDBC `SQLXML`, `Connection`, `PreparedStatement`, `ResultSet`.
-- `java.xml` cho `javax.xml.stream` (StAX), `javax.xml.XMLConstants` và JAXP.
-- `java.base` cho `Reader`, `Files`, `Path`, `StandardCharsets`.
+On Java 17+, the relevant standard modules are:
+- `java.sql` for JDBC `SQLXML`, `Connection`, `PreparedStatement`, `ResultSet`.
+- `java.xml` for `javax.xml.stream` (StAX), `javax.xml.XMLConstants`, and JAXP.
+- `java.base` for `Reader`, `Files`, `Path`, `StandardCharsets`.
 
-Không cần thư viện StAX legacy ngoài JDK chỉ để dùng `XMLInputFactory`. Nếu dùng một parser provider bên thứ ba để có tính năng/performance riêng, phải kiểm tra security properties mà provider đó thực sự chấp nhận.
+No legacy external StAX library outside the JDK is needed merely to use `XMLInputFactory`. If you use a third-party parser provider for specific features/performance, verify which security properties that provider actually accepts.
 
-## 3. SQLXML: lấy dữ liệu từ SQL và đọc đúng một lần
+## 3. SQLXML: Fetching Data from SQL and Reading Exactly Once
 
-JDBC SQLXML đại diện một giá trị SQL `XML`. Thông thường:
+JDBC SQLXML represents an SQL `XML` value. Typically:
 
 ```java
 SQLXML sqlxml = resultSet.getSQLXML("payload");
@@ -70,7 +70,7 @@ SQLXML sqlxml = resultSet.getSQLXML("payload");
 if (sqlxml != null) {
     try {
         try (Reader reader = sqlxml.getCharacterStream()) {
-            // Đưa reader vào parser StAX đã cấu hình an toàn.
+            // Feed reader into a securely configured StAX parser.
         }
     } finally {
         sqlxml.free();
@@ -78,39 +78,39 @@ if (sqlxml != null) {
 }
 ```
 
-Đây là **snippet**, không phải chương trình độc lập: `resultSet` đang trỏ đến một row, `payload` phải là cột XML mà driver hỗ trợ, cần imports `java.sql.SQLXML` và `java.io.Reader`.
+This is a **snippet**, not a standalone program: `resultSet` is positioned on a row, `payload` must be a driver-supported XML column, and imports `java.sql.SQLXML` and `java.io.Reader` are required.
 
-### 3.1. Một getter trên mỗi instance
+### 3.1. One getter per instance
 
-Javadoc `SQLXML` quy định nội dung **có thể đọc hoặc ghi tối đa một lần trên cùng đối tượng**. Khi gọi một trong `getString()`, `getCharacterStream()`, `getBinaryStream()` hoặc `getSource(...)`, instance chuyển từ *readable* sang *not readable*. Nếu cần xử lý XML lớn bằng StAX, hãy chọn `getCharacterStream()` **một lần**:
+The `SQLXML` Javadoc specifies that content **can be read or written at most once on the same object**. Calling one of `getString()`, `getCharacterStream()`, `getBinaryStream()`, or `getSource(...)` transitions the instance from *readable* to *not readable*. To process large XML with StAX, select `getCharacterStream()` **once**:
 
 ```java
-// Sai: getter thứ hai trên cùng SQLXML có thể ném SQLException.
+// Wrong: a second getter on the same SQLXML may throw SQLException.
 SQLXML value = rs.getSQLXML("payload");
 String asText = value.getString();
 Reader again = value.getCharacterStream();
 ```
 
-Đây là **mã sai có chủ ý** dùng để giải thích lifecycle, không nên chạy trong ứng dụng. Nếu business logic cần nhiều kết quả, hãy **tổng hợp mọi thông tin cần thiết trong một lượt StAX parse**, hoặc truy vấn lại theo contract driver và transaction. Đừng gọi nhiều getters liên tiếp trên cùng SQLXML.
+This is **intentionally wrong code** used to explain the lifecycle and should not be run in applications. If business logic requires multiple results, **aggregate all needed information in a single StAX parse pass**, or re-query per the driver and transaction contract. Never invoke multiple getters sequentially on the same SQLXML.
 
-### 3.2. Transaction và free()
+### 3.2. Transactions and free()
 
-`SQLXML` hợp lệ trong **transaction nơi nó được tạo**. Giữ `ResultSet`/`Connection` mở khi đang parse; sau khi kết thúc, đóng XML parser, đóng Reader, gọi `sqlxml.free()` rồi mới di chuyển cursor/đóng ResultSet hoặc commit/rollback.
+`SQLXML` is valid within the **transaction in which it was created**. Keep `ResultSet`/`Connection` open while parsing; once finished, close the XML parser, close the Reader, call `sqlxml.free()`, and only then advance the cursor/close ResultSet or commit/roll back.
 
-`SQLXML` **không implements `AutoCloseable`** nên không dùng được `try (SQLXML value = ...)`. Gọi `free()` trong `finally`. `free()` làm SQLXML không thể đọc/ghi tiếp và có thể ném `SQLException`. Trong production, nếu parser đã ném lỗi, cân nhắc lưu lỗi cleanup dưới dạng suppressed exception để không che mất nguyên nhân gốc.
+`SQLXML` **does not implement `AutoCloseable`**, so `try (SQLXML value = ...)` cannot be used. Call `free()` in `finally`. `free()` renders SQLXML unreadable/unwritable and may throw `SQLException`. In production, if the parser has already thrown an error, consider recording cleanup errors as suppressed exceptions so the root cause is not masked.
 
-### 3.3. SQL NULL, không có row, XML rỗng
+### 3.3. SQL NULL, no row, empty XML
 
-Ba trạng thái khác nhau:
-- `rs.next() == false`: truy vấn **không có row**.
-- `rs.getSQLXML("payload") == null`: row có cột SQL **NULL**.
-- `rs.getSQLXML("payload") != null` và XML như `<orders/>`: **XML hợp lệ không có phần tử đơn hàng**.
+Three distinct states:
+- `rs.next() == false`: query returned **no row**.
+- `rs.getSQLXML("payload") == null`: row has an SQL **NULL** column.
+- `rs.getSQLXML("payload") != null` and XML like `<orders/>`: **valid XML containing no order elements**.
 
-Không coi SQL NULL là một XML document rỗng; không dựng Reader rỗng rồi parse và mong StAX tự coi đó là `<orders/>`. Chuỗi `""` thường không phải một XML document well-formed.
+Do not treat SQL NULL as an empty XML document; do not fabricate an empty Reader to parse expecting StAX to treat it like `<orders/>`. The string `""` is normally not a well-formed XML document.
 
-### 3.4. Cột SQL XML không portable trên mọi DBMS
+### 3.4. SQL XML columns are not portable across all DBMSs
 
-`Types.SQLXML` là JDBC type code; SQL DDL như:
+`Types.SQLXML` is a JDBC type code; SQL DDL such as:
 
 ```sql
 CREATE TABLE xml_documents (
@@ -119,9 +119,9 @@ CREATE TABLE xml_documents (
 );
 ```
 
-là **minh họa**, không phải SQL có thể chạy trên mọi hệ quản trị. Kiểu XML, mapping, performance, SQL CAST và hỗ trợ `createSQLXML`/`getSQLXML`/`setSQLXML` thay đổi theo PostgreSQL, SQL Server, Oracle và các hệ khác. Một số hệ dùng `VARCHAR/CLOB` để lưu XML text; với schema đó có thể phù hợp `getCharacterStream` thông thường hơn là `getSQLXML`. Phải dựa trên vendor docs và integration tests.
+is **illustrative**, not SQL that runs on every DBMS. XML types, mappings, performance, SQL CASTs, and support for `createSQLXML`/`getSQLXML`/`setSQLXML` vary across PostgreSQL, SQL Server, Oracle, and others. Some systems use `VARCHAR/CLOB` to store XML text; with that schema, standard `getCharacterStream` may be more appropriate than `getSQLXML`. Rely on vendor docs and integration tests.
 
-Để khảo sát mapping:
+To inspect the mapping:
 
 ```java
 ResultSetMetaData meta = rs.getMetaData();
@@ -130,60 +130,60 @@ String databaseTypeName = meta.getColumnTypeName(1);
 boolean xmlType = jdbcTypeCode == java.sql.Types.SQLXML;
 ```
 
-Đây là **snippet**, cần import `java.sql.ResultSetMetaData` và có `ResultSet rs`. Metadata chỉ là tín hiệu; muốn tin rằng getter SQLXML hoạt động, hãy thử trên driver/version thực.
+This is a **snippet**, requiring `import java.sql.ResultSetMetaData` and an open `ResultSet rs`. Metadata is only a hint; to trust that an SQLXML getter works, test it on the actual driver/version.
 
-## 4. StAX: duyệt pull events thay vì DOM
+## 4. StAX: Iterating Pull Events Instead of DOM
 
-Java StAX có hai phong cách chính:
+Java StAX has two main styles:
 
-| API | Tên | Đặc điểm |
+| API | Name | Characteristics |
 | --- | --- | --- |
-| Cursor | `XMLStreamReader` | Gọi `next()`, đọc event type và properties của event hiện tại, ít object wrappers. |
-| Iterator | `XMLEventReader` | Gọi `nextEvent()` để nhận các object `XMLEvent`; có thể thuận tiện cho filters/pipelines. |
-| Writer cursor | `XMLStreamWriter` | Tạo XML bằng các lời gọi `writeStartElement`, `writeAttribute`, `writeCharacters`… |
-| Writer event | `XMLEventWriter` | Ghi các `XMLEvent`, phù hợp pipeline event-based. |
+| Cursor | `XMLStreamReader` | Calls `next()`, reads event type and properties of the current event; minimal object wrappers. |
+| Iterator | `XMLEventReader` | Calls `nextEvent()` to receive `XMLEvent` objects; convenient for filters/pipelines. |
+| Cursor writer | `XMLStreamWriter` | Builds XML via `writeStartElement`, `writeAttribute`, `writeCharacters`... |
+| Event writer | `XMLEventWriter` | Writes `XMLEvent` objects; fits event-based pipelines. |
 
-**`XMLStreamReader`** thường là lựa chọn trực tiếp khi chỉ cần quét một tài liệu XML lớn và tính thống kê/xử lý từng phần tử. Nó không tự dựng DOM tree; trạng thái ứng dụng có thể chỉ gồm bộ đếm, độ sâu, thuộc tính của phần tử hiện tại và một bộ nhớ giới hạn.
+**`XMLStreamReader`** is usually the direct choice when merely scanning a large XML document and computing statistics or processing individual elements. It does not build a DOM tree; application state can consist simply of counters, depth, attributes of the current element, and a bounded buffer.
 
-Những event được dùng nhiều:
+Commonly used events:
 
-| `XMLStreamConstants` | Ý nghĩa | Cách dùng |
+| `XMLStreamConstants` | Meaning | Usage |
 | --- | --- | --- |
-| `START_DOCUMENT` | Bắt đầu XML document. | Đọc metadata XML nếu cần. |
-| `START_ELEMENT` | Bắt đầu một phần tử. | Kiểm tra `getLocalName()`, `getNamespaceURI()`, đọc attributes. |
-| `CHARACTERS` | Nội dung text. | Xử lý `getTextCharacters()`, `getTextStart()`, `getTextLength()` hoặc `getText()` khi text nhỏ. |
-| `CDATA` | Nội dung CDATA; tùy parser configuration có thể biểu diễn text qua event khác. | Xử lý như text theo contract. |
-| `END_ELEMENT` | Kết thúc phần tử. | Kết thúc record, reset trạng thái/bộ đệm. |
-| `DTD` | Khai báo DTD. | Từ chối theo security policy khi không cần DTD. |
-| `END_DOCUMENT` | Kết thúc XML document. | Hoàn tất pipeline. |
+| `START_DOCUMENT` | Start of XML document. | Read XML metadata if needed. |
+| `START_ELEMENT` | Start of an element. | Inspect `getLocalName()`, `getNamespaceURI()`, read attributes. |
+| `CHARACTERS` | Text content. | Process `getTextCharacters()`, `getTextStart()`, `getTextLength()`, or `getText()` when text is small. |
+| `CDATA` | CDATA content; depending on parser config, text may surface via other events. | Handle as text per contract. |
+| `END_ELEMENT` | End of element. | Finalize record, reset state/buffers. |
+| `DTD` | DTD declaration. | Reject per security policy when DTDs are unneeded. |
+| `END_DOCUMENT` | End of XML document. | Complete pipeline. |
 
-**Không coi mỗi cặp `START_ELEMENT`/`END_ELEMENT` là luôn có đúng một `CHARACTERS` event.** Parser được phép chia text thành nhiều chunks; CDATA, entity references và whitespace còn làm event sequence khác đi. Nếu cần nội dung phần tử đầy đủ, phải xử lý nhiều sự kiện, hoặc `getElementText()` khi biết chắc element nhỏ và chỉ chứa text.
+**Do not assume every `START_ELEMENT`/`END_ELEMENT` pair has exactly one `CHARACTERS` event.** Parsers are allowed to split text across multiple chunks; CDATA, entity references, and whitespace further alter the event sequence. When full element content is needed, handle multiple events, or use `getElementText()` only when the element is known to be small and text-only.
 
-### 4.1. Khi nào không nên dùng getElementText()?
+### 4.1. When should you not use getElementText()?
 
-`XMLStreamReader.getElementText()` tiện với field nhỏ như `<customerId>42</customerId>` vì nó thu thập nội dung text của phần tử. Nhưng nếu element là `<body>...hàng trăm MB...</body>`, việc gom text vào `String` sẽ đi ngược mục tiêu streaming. Với field lớn, xử lý `CHARACTERS` theo từng chunk, ghi thẳng vào `Writer` hoặc trình tiêu thụ khác, áp dụng giới hạn dữ liệu.
+`XMLStreamReader.getElementText()` is convenient for small fields like `<customerId>42</customerId>` because it gathers the element's text content. However, if an element is `<body>...hundreds of MB...</body>`, collecting the text into a `String` defeats streaming. For large fields, process `CHARACTERS` chunk by chunk, writing straight to a `Writer` or another consumer while enforcing data bounds.
 
-`getText()` cũng tạo/trao chuỗi của event hiện tại; với payload lớn và lượng sự kiện nhiều, `getTextCharacters()` hoặc `getTextLength()` thường giúp giảm cấp phát. **Mảng ký tự trả từ `getTextCharacters()` có vòng đời gắn với event hiện tại**: xử lý/copy trước khi gọi `next()`; không lưu reference mảng nội bộ để xử lý bất đồng bộ sau.
+`getText()` also creates/returns a string for the current event; for large payloads with many events, `getTextCharacters()` or `getTextLength()` often reduces allocations. **The char array returned by `getTextCharacters()` has a lifetime bound to the current event**: process/copy before calling `next()`, and do not retain the internal array reference for asynchronous processing later.
 
-### 4.2. Namespace và các thuộc tính
+### 4.2. Namespaces and attributes
 
-Khi XML có:
+When XML contains:
 
 ```xml
 <o:order xmlns:o="urn:example:orders" id="7" amount="42">
-  Đơn hàng thử
+  Test order
 </o:order>
 ```
 
-`getLocalName()` trả `order`, và `getNamespaceURI()` trả `urn:example:orders`. Một parser đúng nên kiểm tra **cặp namespace URI và local name** nếu tài liệu có nhiều namespace cùng tên element. `getAttributeValue(null, "amount")` truy cập attribute **không namespace**; attributes có prefix/namespace phải truyền đúng URI.
+`getLocalName()` returns `order`, and `getNamespaceURI()` returns `urn:example:orders`. A proper parser should check the **pair of namespace URI and local name** if the document contains multiple namespaces with identical element names. `getAttributeValue(null, "amount")` accesses an attribute **with no namespace**; prefixed/namespaced attributes must pass the matching URI.
 
-Không dựa vào namespace prefix `o` như định danh bất biến: prefix là cú pháp, URI mới xác định tên mở rộng. Với XML không đáng tin, kiểm tra depth, root name/namespace và các attributes bắt buộc trước khi dùng chúng.
+Do not rely on the namespace prefix `o` as an immutable identifier: prefixes are syntax, whereas the URI defines the expanded name. For untrusted XML, validate depth, root name/namespace, and required attributes before using them.
 
-## 5. Cấu hình XMLInputFactory an toàn chống XXE
+## 5. Securely Configuring XMLInputFactory Against XXE
 
-**XML từ DB vẫn có thể không đáng tin.** Một row XML có thể bắt nguồn từ upload, import đối tác hoặc dữ liệu ứng dụng cũ. Nếu StAX tự tải external DTD/entities, parser có thể đọc local file, truy cập network (SSRF) hoặc bị lạm dụng tài nguyên.
+**XML from the DB can still be untrusted.** An XML row may originate from uploads, partner imports, or legacy app data. If StAX resolves external DTDs/entities, the parser could read local files, access the network (SSRF), or suffer resource abuse.
 
-Tạo factory riêng cho trường hợp XML không tin cậy:
+Create a dedicated factory for untrusted XML:
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
@@ -196,46 +196,46 @@ factory.setXMLResolver((publicId, systemId, baseURI, namespace) -> {
 });
 ```
 
-Đây là **snippet trong method**, cần imports `javax.xml.stream.XMLInputFactory`, `javax.xml.stream.XMLStreamException` và `javax.xml.XMLConstants`.
+This is a **method snippet**, requiring imports `javax.xml.stream.XMLInputFactory`, `javax.xml.stream.XMLStreamException`, and `javax.xml.XMLConstants`.
 
-Từng lớp phòng vệ:
-1. `SUPPORT_DTD=false` yêu cầu không xử lý DTD.
-2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false` không resolve các external parsed entities.
-3. `ACCESS_EXTERNAL_DTD=""` từ chối protocol truy cập external DTD/entities; JAXP 1.5+ có contract hỗ trợ cho thuộc tính này.
-4. `setXMLResolver` cài resolver **fail closed** nếu parser vẫn cố tra resource ngoài.
-5. Trong vòng `next()`, ứng dụng còn có thể **từ chối sự kiện `DTD`** nếu gặp.
+Defense layers:
+1. `SUPPORT_DTD=false` instructs not to process DTDs.
+2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false` disables resolving external parsed entities.
+3. `ACCESS_EXTERNAL_DTD=""` denies protocols for external DTDs/entities; JAXP 1.5+ contracts support this property.
+4. `setXMLResolver` installs a **fail-closed** resolver in case the parser still tries to look up external resources.
+5. Inside the `next()` loop, the application can also **reject any `DTD` event** encountered.
 
-**Lưu ý quan trọng:** đặt `SUPPORT_DTD=false` **không bắt buộc mọi StAX implementation phải ném lỗi ngay khi thấy `<!DOCTYPE ...>`**; có parser bỏ qua DTD và tiếp tục. Nếu business policy yêu cầu *không chấp nhận DOCTYPE*, phải kiểm tra thêm hoặc dùng cơ chế reject DTD phù hợp parser. Trong demo, ngoài cấu hình parser còn có nhánh chủ động ném `XMLStreamException` khi nhận event `DTD`. Trong một số implementation, XML khai báo entity bị lỗi từ trước; cả hai đều là kết quả **từ chối XML không được phép**.
+**Important note:** setting `SUPPORT_DTD=false` **does not force every StAX implementation to throw an error immediately upon seeing `<!DOCTYPE ...>`**; some parsers ignore the DTD and continue. If business policy requires *rejecting DOCTYPE outright*, add an explicit check or use a parser-appropriate DTD rejection mechanism. In the demo, beyond parser configuration, a branch explicitly throws `XMLStreamException` on receiving a `DTD` event. In some implementations, entity-declaring XML fails earlier; both represent **rejecting disallowed XML**.
 
-**StAX không có `XMLConstants.FEATURE_SECURE_PROCESSING` tương đương DOM/SAX theo cùng cách cấu hình.** Đừng copy `DocumentBuilderFactory` settings một cách máy móc. Thay vào đó dùng các StAX properties nói trên, hạn chế tài nguyên và policy của runtime/provider. Nếu một bảo vệ bắt buộc không được parser hỗ trợ và `setProperty` ném `IllegalArgumentException`, hãy **dừng xử lý XML không tin cậy**, không lặng lẽ tiếp tục với parser yếu hơn.
+**StAX has no `XMLConstants.FEATURE_SECURE_PROCESSING` configurable in the same way as DOM/SAX.** Do not mechanically copy `DocumentBuilderFactory` settings. Instead use the StAX properties above, resource limits, and runtime/provider policies. If a required protection is unsupported by the parser and `setProperty` throws `IllegalArgumentException`, **stop processing untrusted XML**—do not silently continue with a weaker parser.
 
-### 5.1. Vì sao newDefaultFactory()?
+### 5.1. Why newDefaultFactory()?
 
-`XMLInputFactory.newDefaultFactory()` có trên Java 17+; nó chọn default implementation của platform JDK thay vì tìm ngẫu nhiên qua provider discovery. Nếu bạn dùng `newFactory()` hoặc một StAX provider third-party, hãy test security properties và limits của chính provider được chọn. Trên Java 17+ không cần mang một StAX parser legacy không cần thiết vào project chỉ để có cursor parsing.
+`XMLInputFactory.newDefaultFactory()` is available on Java 17+; it picks the JDK platform's default implementation rather than scanning arbitrarily via provider discovery. If you use `newFactory()` or a third-party StAX provider, test the security properties and limits of that chosen provider. On Java 17+, there is no need to pull in an unnecessary legacy StAX parser just for cursor parsing.
 
-### 5.2. Giới hạn độ sâu, số records, text và thời gian
+### 5.2. Limiting depth, record counts, text, and time
 
-Không có thiết lập StAX đơn giản duy nhất bảo đảm chặn mọi XML bomb/depth/memory attack. Production cần nhiều lớp:
-- Giới hạn **số bytes XML** được nạp/stream từ database hoặc tầng chuyển tiếp.
-- Giới hạn **số phần tử**, độ sâu lồng nhau, số attributes và độ dài giá trị field.
-- Giới hạn **số ký tự** đã xử lý/ghi; dừng khi vượt ngân sách.
-- Thời gian xử lý/query timeout, cancellation và giới hạn số concurrent parsers.
-- Các limits JAXP/JDK phù hợp; kiểm thử trên provider cụ thể.
-- Khi parse XML không tin cậy, không đưa parser tới URL system ID do user cung cấp nếu không có allowlist/authorization.
+No single simple StAX setting stops every XML bomb/depth/memory attack. Production needs multiple layers:
+- Bound **XML byte count** loaded/streamed from the database or transport layer.
+- Bound **element count**, nesting depth, attribute count, and field value lengths.
+- Bound **processed/written character count**; abort when budget is exceeded.
+- Processing/query timeouts, cancellation, and concurrent parser limits.
+- Appropriate JAXP/JDK limits; verify on the specific provider.
+- When parsing untrusted XML, never point the parser at a user-supplied system ID URL without allowlisting/authorization.
 
-Mã demo đặt giới hạn **10.000 records** để minh họa một chặn số phần tử. Đó **không phải** giới hạn hoàn chỉnh chống DoS cho mọi XML; trong production cần thêm giới hạn trước/trong parse, đặc biệt với một element text cực lớn hoặc hàng triệu attributes.
+The demo code sets a **10,000-record** limit to illustrate an element-count cap. That is **not** a complete DoS defense for all XML; in production add bounds before/during parsing, especially for a single huge text element or millions of attributes.
 
-## 6. Demo Java 17+ đầy đủ: phát sinh và đọc 10.000 XML records
+## 6. Complete Java 17+ Demo: Generating and Reading 10,000 XML Records
 
-Demo không cần database, không cần JAR ngoài. Nó minh họa **phần StAX sẽ dùng lại khi ghép với `SQLXML.getCharacterStream()`**:
-- Sinh 10.000 `<order>` vào một **file tạm UTF-8** thông qua `XMLStreamWriter` (không build một `String` XML rất lớn).
-- Đọc file bằng `Files.newBufferedReader(..., UTF_8)`.
-- Tạo `XMLStreamReader` hardened, duyệt từng event, lấy `amount` của mỗi order.
-- Tính số record, tổng amount và tổng độ dài text theo Java `char` units.
-- Kiểm thử XML độc hại có `DOCTYPE`/external entity và xác nhận bị từ chối.
-- Xóa file tạm trong `finally`.
+The demo requires no database and no external JARs. It illustrates the **StAX portion reused when paired with `SQLXML.getCharacterStream()`**:
+- Generates 10,000 `<order>` elements into a **temporary UTF-8 file** via `XMLStreamWriter` (without building a huge XML `String`).
+- Reads the file with `Files.newBufferedReader(..., UTF_8)`.
+- Creates a hardened `XMLStreamReader`, iterates events, and reads `amount` from each order.
+- Computes record count, amount sum, and total text length in Java `char` units.
+- Tests malicious XML containing `DOCTYPE`/external entity and confirms rejection.
+- Deletes the temporary file in `finally`.
 
-Đây là **bài thử parse XML theo luồng**, không phải chứng nhận driver JDBC nào đó stream dữ liệu không buffer.
+This is a **streaming XML parsing test**, not proof that any JDBC driver streams without buffering.
 
 ### 6.1. File StaxStreamingDemo.java
 
@@ -387,16 +387,16 @@ public final class StaxStreamingDemo {
 }
 ```
 
-### 6.2. Chạy bằng JDK 17+
+### 6.2. Running with JDK 17+
 
-Tạo file UTF-8 và chạy:
+Create a UTF-8 file and run:
 
 ```bash
 javac -encoding UTF-8 StaxStreamingDemo.java
 java StaxStreamingDemo
 ```
 
-**Stdout chính xác đã biên dịch và chạy kiểm chứng:**
+**Exact stdout verified by compiling and running:**
 
 ```text
 records=10000
@@ -406,30 +406,30 @@ doctypeRejected=true
 temporaryFileDeleted=true
 ```
 
-**Đọc kết quả:**
-- `records=10000`: đúng 10.000 phần tử `<order>` do writer phát sinh.
-- `amountSum=29998`: tổng `i % 7` với `i` từ 1 đến 10.000.
-- `textUnits=158894`: tổng số Java `char` units trong text của các order; có emoji ngoài BMP nên không bằng số Unicode code points hay UTF-8 bytes.
-- `doctypeRejected=true`: parser không chấp nhận input có DOCTYPE và external entity. Chương trình **không đọc file hệ thống** được nêu trong chuỗi XML thử nghiệm.
-- `temporaryFileDeleted=true`: file tạm được xóa thành công ở cuối chương trình.
+**Interpreting the output:**
+- `records=10000`: exact 10,000 `<order>` elements emitted by the writer.
+- `amountSum=29998`: sum of `i % 7` for `i` from 1 to 10,000.
+- `textUnits=158894`: total Java `char` units in the orders' text; includes an outside-BMP emoji, so it does not equal Unicode code points or UTF-8 bytes.
+- `doctypeRejected=true`: parser rejected input with DOCTYPE and an external entity. The program **does not read the system file** named in the test XML string.
+- `temporaryFileDeleted=true`: temporary file successfully deleted at program end.
 
-### 6.3. Vì sao bản demo không dùng getElementText()?
+### 6.3. Why doesn't the demo use getElementText()?
 
-Mỗi order có text `Đơn hàng N 🌏`. Ví dụ **không** dùng `getElementText()`; nó chỉ cộng `xml.getTextLength()` từ các event `CHARACTERS`/`CDATA` khi `insideRecord` là true, do đó không tích lũy một `String` text lớn cho tất cả records. `getTextLength()` đếm độ dài ký tự trong event (đơn vị `char`), không phải byte. Đây là kỹ thuật tốt khi chỉ cần thống kê; nếu cần lưu nội dung từng record, có thể ghi trực tiếp event text vào một sink giới hạn.
+Each order has text `Đơn hàng N 🌏`. The example **does not** use `getElementText()`; it simply adds `xml.getTextLength()` from `CHARACTERS`/`CDATA` events while `insideRecord` is true, thus avoiding accumulating a large `String` for all records. `getTextLength()` counts character length in the event (`char` units), not bytes. This is a good technique when only statistics are needed; if each record's content must be saved, event text can be written directly to a bounded sink.
 
-**Giới hạn của demo:** nó chỉ nhận diện local name `order` và chưa validate root/namespace/schema hay cấu trúc nested phức tạp. `Long.parseLong` có thể ném `NumberFormatException` nếu attribute amount không phải số. Trong production, kiểm tra cả namespace, root/depth, attribute presence/size, loại dữ liệu, giá trị âm/dương, overflow và contract XML của nhà cung cấp. Giới hạn 10.000 records là ví dụ học tập; không coi là giải pháp chống DoS toàn diện.
+**Demo limitations:** it only recognizes the local name `order` and does not validate root/namespace/schema or complex nested structures. `Long.parseLong` can throw `NumberFormatException` if the amount attribute is non-numeric. In production, also check namespaces, root/depth, attribute presence/size, data types, negative/positive values, overflow, and the supplier's XML contract. The 10,000-record limit is an educational example; do not treat it as a comprehensive anti-DoS solution.
 
-### 6.4. Tại sao dùng XMLStreamWriter để sinh dữ liệu?
+### 6.4. Why use XMLStreamWriter to generate data?
 
-`XMLOutputFactory` + `XMLStreamWriter` ghi sự kiện XML trực tiếp xuống `OutputStream`. Nó tự escape nội dung khi cần theo XML syntax (ví dụ với `writeCharacters`), giúp tránh tạo chuỗi XML khổng lồ bằng nối `String`. Khi kết thúc, gọi `writeEndDocument`, `flush`, `close` rồi đóng `OutputStream` bên ngoài; không coi `XMLStreamWriter.close()` là cam kết đóng stream nguồn/đích.
+`XMLOutputFactory` + `XMLStreamWriter` writes XML events straight to an `OutputStream`. It automatically escapes content per XML syntax when needed (e.g., via `writeCharacters`), avoiding building giant XML strings through `String` concatenation. When done, call `writeEndDocument`, `flush`, `close`, and then close the outer `OutputStream`; do not assume `XMLStreamWriter.close()` closes the underlying source/destination stream.
 
-Nếu dữ liệu có cấu trúc từ ứng dụng, dùng StAX writer phù hợp hơn việc tự nối `"<order>" + userText + "</order>"`: phép nối thiếu escaping có thể tạo XML malformed hoặc tiêm XML markup ngoài ý muốn.
+When data is structured from the application, using a StAX writer is much safer than concatenating `"<order>" + userText + "</order>"`: unescaped concatenation can produce malformed XML or unintended XML markup injection.
 
-## 7. Ghép SQLXML với StAX: chương trình JDBC thực tế
+## 7. Pairing SQLXML with StAX: Real JDBC Program
 
-Bây giờ ta tái sử dụng **`StaxStreamingDemo.parse(Reader)`** từ ví dụ đã biên dịch để đọc một SQL XML column qua JDBC. File thứ hai là **`JdbcSqlXmlStaxExport.java`**, đặt cùng thư mục với `StaxStreamingDemo.java`.
+Now we reuse **`StaxStreamingDemo.parse(Reader)`** from the compiled example to read an SQL XML column via JDBC. The second file is **`JdbcSqlXmlStaxExport.java`**, placed in the same directory as `StaxStreamingDemo.java`.
 
-**Điều kiện chạy thực:** có JDBC driver hỗ trợ SQLXML, kết nối database, bảng `xml_documents` với cột `payload` kiểu XML được driver ánh xạ, có hàng với `id` đã chỉ định, và quyền SELECT. Nếu database dùng kiểu text/LOB thay XML, phải sửa getter/binding cho đúng driver. Chương trình **biên dịch** chỉ với JDK; không có stdout cố định trên mọi database.
+**Conditions for real execution:** an SQLXML-capable JDBC driver, a database connection, an `xml_documents` table with a driver-mapped XML column `payload`, a row with the specified `id`, and SELECT permissions. If the database uses text/LOB instead of XML, adjust getters/bindings for the driver. The program **compiles** with only the JDK; there is no fixed stdout across all databases.
 
 ### 7.1. File JdbcSqlXmlStaxExport.java
 
@@ -520,74 +520,74 @@ public final class JdbcSqlXmlStaxExport {
 }
 ```
 
-Để chương trình này chạy, **file `StaxStreamingDemo.java` ở mục 6 cũng phải có mặt** trong cùng default package hoặc cùng classpath đã compile. `StaxStreamingDemo.Stats` là record nested với package access, đủ để hai class ở cùng package dùng chung. Nếu đưa vào packages/module dự án thực, hãy thiết kế visibility/API hợp lệ và đổi imports tương ứng.
+For this program to run, **`StaxStreamingDemo.java` from section 6 must also be present** in the same default package or on the compiled classpath. `StaxStreamingDemo.Stats` is a package-private nested record, sufficient for sharing between two classes in the same package. If placing in real project packages/modules, design proper visibility/APIs and update imports accordingly.
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
-Biên dịch bằng Java 17+:
+Compile with Java 17+:
 
 ```bash
 javac -encoding UTF-8 StaxStreamingDemo.java JdbcSqlXmlStaxExport.java
 ```
 
-Trên Linux/macOS khi có JAR driver tên giả định `driver.jar`:
+On Linux/macOS with a hypothetical driver JAR named `driver.jar`:
 
 ```bash
 java -cp ".:driver.jar" JdbcSqlXmlStaxExport "$JDBC_URL" 1001
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -cp '.;driver.jar' JdbcSqlXmlStaxExport $env:JDBC_URL 1001
 ```
 
-`driver.jar` là **placeholder cho dependency thực của vendor**, không phải JAR JDK tự cung cấp. `JDBC_URL` là connection URL cho database test; nên tránh nhét password vào URL/process arguments. Demo đọc `DB_USER`/`DB_PASSWORD` từ environment nếu được đặt. Với production, ưu tiên secret manager, datasource/pool và TLS theo chính sách tổ chức.
+`driver.jar` is a **placeholder for the vendor's real dependency**, not a JDK-provided JAR. `JDBC_URL` is the connection URL for the test database; avoid embedding passwords in URLs/process arguments. The demo reads `DB_USER`/`DB_PASSWORD` from the environment if set. For production, prefer a secret manager, datasource/pool, and TLS per organizational policy.
 
-### 7.3. Vòng đời trong code
+### 7.3. Lifecycle in the Code
 
-1. Chương trình mở connection và `setAutoCommit(false)` để SQLXML được đọc trong transaction còn hiệu lực.
-2. PreparedStatement sử dụng parameterized query, không nối `id` từ user vào SQL text.
-3. `rs.next()` phân biệt không có row; `rs.getSQLXML(...) == null` phân biệt SQL NULL.
-4. Với SQLXML không null, gọi duy nhất `getCharacterStream()`. Reader này có thể phụ thuộc vào cursor/transaction.
-5. `StaxStreamingDemo.parse(source)` tạo StAX parser hardened và quét một lần, không dựng DOM.
-6. Method `parse` đóng `XMLStreamReader` trong `finally`, nhưng **không đóng Reader**.
-7. `try (Reader source = ...)` đóng Reader; `finally { value.free(); }` giải phóng SQLXML.
-8. ResultSet và PreparedStatement đóng sau khi parse hoàn tất; sau đó mới `commit()`.
-9. Nếu parse/XMLStreamException/JDBC exception xảy ra, catch dùng `rollback()`; nếu rollback cũng lỗi, thêm vào suppressed exceptions trước khi ném lại nguyên nhân.
+1. The program opens a connection and calls `setAutoCommit(false)` so SQLXML is read within an active transaction.
+2. PreparedStatement uses a parameterized query rather than concatenating user `id` into SQL text.
+3. `rs.next()` distinguishes missing rows; `rs.getSQLXML(...) == null` distinguishes SQL NULL.
+4. For non-null SQLXML, call `getCharacterStream()` only once. This Reader may depend on the cursor/transaction.
+5. `StaxStreamingDemo.parse(source)` creates a hardened StAX parser and scans once without building a DOM.
+6. Method `parse` closes `XMLStreamReader` in `finally`, yet **does not close the Reader**.
+7. `try (Reader source = ...)` closes the Reader; `finally { value.free(); }` frees SQLXML.
+8. ResultSet and PreparedStatement close after parsing completes; only then `commit()`.
+9. If parse/XMLStreamException/JDBC exception occurs, catch runs `rollback()`; if rollback also errors, it is added to suppressed exceptions before rethrowing the cause.
 
-**Không coi lời gọi SELECT đơn giản là bảo đảm SQLXML tồn tại sau commit.** Ta cố tình đọc và free trước khi kết thúc transaction. Không truyền `SQLXML`, `Reader` hay `XMLStreamReader` sang thread khác sau khi trả connection về pool.
+**Do not treat a simple SELECT call as a guarantee that SQLXML survives past commit.** We intentionally read and free before ending the transaction. Never pass `SQLXML`, `Reader`, or `XMLStreamReader` to another thread after returning the connection to the pool.
 
-### 7.4. Vì sao không có một stdout cố định cho JDBC demo?
+### 7.4. Why isn't there a fixed stdout for the JDBC demo?
 
-Trên database có hàng với XML đúng cấu trúc `orders/order`, chương trình có thể in `records` và `amountSum`. Nhưng nếu thiếu row, null column, XML schema khác, driver không hỗ trợ `getSQLXML`, hoặc connection lỗi, kết quả khác/exception. **Không có cơ sở để tuyên bố đã chạy chương trình này trên một DB thật** khi chưa được cung cấp driver, schema và credentials.
+On a database containing a row with valid `orders/order` XML structure, the program can print `records` and `amountSum`. However, if the row is missing, the column is null, the XML schema differs, the driver lacks `getSQLXML`, or the connection fails, the output/exception differs. **There is no basis to claim this program ran on a real DB** without being given a driver, schema, and credentials.
 
-Cả **`StaxStreamingDemo.java` và `JdbcSqlXmlStaxExport.java` đã được biên dịch** trên JDK hiện đại; chỉ demo không cần database đã được chạy kiểm tra stdout. Việc này phân biệt rõ test cú pháp Java với integration test JDBC.
+Both **`StaxStreamingDemo.java` and `JdbcSqlXmlStaxExport.java` were compiled** on a modern JDK; only the database-free demo was executed to verify stdout. This clearly separates Java syntax checks from JDBC integration tests.
 
-## 8. Khi nào dùng getSource(StAXSource.class) thay vì Reader?
+## 8. When to Use getSource(StAXSource.class) Instead of Reader?
 
-JDBC `SQLXML.getSource(Class<T>)` hỗ trợ các dạng `Source` cho SAX/DOM/StAX/Stream theo contract. Ví dụ:
+JDBC `SQLXML.getSource(Class<T>)` supports `Source` forms for SAX/DOM/StAX/Stream per contract. Example:
 
 ```java
 StAXSource source = sqlxml.getSource(StAXSource.class);
 ```
 
-Đây là **snippet**, cần import `javax.xml.transform.stax.StAXSource` và đã có `SQLXML sqlxml` readable. `StAXSource` bọc một StAX reader/event reader do implementation cung cấp.
+This is a **snippet**, requiring `import javax.xml.transform.stax.StAXSource` and an existing readable `SQLXML sqlxml`. `StAXSource` wraps a StAX stream/event reader supplied by the implementation.
 
-**Điểm khác biệt quan trọng khi XML không đáng tin:**
-- Qua `getSource(StAXSource.class)`, parser/reader có thể do JDBC driver/JAXP provider dựng, nên ứng dụng **chưa chắc kiểm soát được security properties**.
-- Qua `getCharacterStream()`, ứng dụng tự tạo `XMLInputFactory` hardened trước khi parse.
-- Do `SQLXML` chỉ đọc một lần, **không gọi `getSource` rồi `getCharacterStream`** trên cùng instance để “thử cả hai”.
-- Với dữ liệu tin cậy và driver đã được audit, `getSource(StAXSource.class)` có thể tiện hoặc hiệu quả. Với XML đến từ nguồn không tin cậy, thường ưu tiên **Reader + parser cấu hình rõ**.
+**Key difference when XML is untrusted:**
+- Via `getSource(StAXSource.class)`, the parser/reader may be constructed by the JDBC driver/JAXP provider, so the application **cannot necessarily control security properties**.
+- Via `getCharacterStream()`, the application creates a hardened `XMLInputFactory` itself before parsing.
+- Because `SQLXML` is read once, **do not call `getSource` and then `getCharacterStream`** on the same instance to "try both".
+- For trusted data and an audited driver, `getSource(StAXSource.class)` can be convenient or efficient. For XML from untrusted sources, **Reader + explicitly configured parser** is typically preferred.
 
-`StAXSource` không phải `XMLInputFactory`. Nếu nhận một `StAXSource`, bạn chỉ có thể làm việc với reader/events được bọc trong nó; không nhất thiết thay được factory/provider hoặc bật lại security features sau khi input đã bắt đầu parse.
+`StAXSource` is not `XMLInputFactory`. Receiving a `StAXSource` limits you to working with the reader/events wrapped inside it; you cannot necessarily swap the factory/provider or retroactively enable security features once parsing has begun.
 
-## 9. Ghi XML lớn: SQLXML.setCharacterStream + XMLStreamWriter
+## 9. Writing Large XML: SQLXML.setCharacterStream + XMLStreamWriter
 
-StAX không chỉ dùng để đọc; bạn cũng có thể **sinh XML theo từng event và ghi vào SQLXML**. Luồng logic:
+StAX is not just for reading; you can also **generate XML event by event and write it into SQLXML**. Logical flow:
 
 ```text
-Records/objects từ ứng dụng
+Records/objects from application
             |
         XMLStreamWriter
             |
@@ -595,7 +595,7 @@ Records/objects từ ứng dụng
             |
     SQLXML.setCharacterStream()
             |
-     [đóng XMLStreamWriter và Writer]
+     [close XMLStreamWriter and Writer]
             |
     PreparedStatement.setSQLXML(...)
             |
@@ -604,7 +604,7 @@ Records/objects từ ứng dụng
          SQLXML.free()
 ```
 
-Snippet chính:
+Core snippet:
 
 ```java
 SQLXML value = connection.createSQLXML();
@@ -646,318 +646,318 @@ try {
 }
 ```
 
-Đây là **snippet tích hợp**, không phải chương trình standalone: cần `Connection connection`, `long documentId`, kiểu `Order` do ứng dụng định nghĩa, `Iterable<Order> orders` và imports `java.sql.SQLXML`, `java.sql.PreparedStatement`, `java.io.Writer`, `javax.xml.stream.XMLOutputFactory`, `XMLStreamWriter`. Không thể copy code để biên dịch nếu chưa tạo model Order và bảng SQL.
+This is an **integration snippet**, not a standalone program: it requires `Connection connection`, `long documentId`, an application-defined `Order` type, `Iterable<Order> orders`, and imports `java.sql.SQLXML`, `java.sql.PreparedStatement`, `java.io.Writer`, `javax.xml.stream.XMLOutputFactory`, `XMLStreamWriter`. You cannot copy and compile the code without first creating the Order model and SQL table.
 
-**Những điểm bắt buộc:**
-- `Connection.createSQLXML()` tạo giá trị writable; gọi **một** setter `setCharacterStream()` trên instance.
-- `XMLStreamWriter.writeCharacters` escape nội dung text theo XML syntax; không tự nối chuỗi XML chưa escape.
-- `XMLStreamWriter.close()` không mặc nhiên đóng underlying `Writer`; dùng try-with-resources cho `Writer`.
-- **Phải đóng output stream ghi SQLXML trước `executeUpdate()`.** Javadoc yêu cầu các output streams đóng trước khi statement execute, nếu không có thể ném `SQLException`.
-- SQLXML chỉ hợp lệ trong transaction; `free()` ở `finally` sau execute.
-- Dù phía app không tạo một XML String lớn, driver có thể buffer nội dung trong RAM hoặc temporary storage trước khi gửi lên DB. Benchmark thật.
+**Mandatory points:**
+- `Connection.createSQLXML()` creates a writable value; call **one** setter `setCharacterStream()` on the instance.
+- `XMLStreamWriter.writeCharacters` escapes text content per XML syntax; do not manually concatenate unescaped XML strings.
+- `XMLStreamWriter.close()` does not automatically close the underlying `Writer`; use try-with-resources for `Writer`.
+- **Must close the SQLXML write output stream before `executeUpdate()`.** Javadoc requires output streams to be closed before statement execution, otherwise `SQLException` may be thrown.
+- SQLXML is valid only within the transaction; call `free()` in `finally` after execute.
+- Even though the app does not create a huge XML String, the driver may buffer content in RAM or temporary storage before sending to the DB. Benchmark with real setups.
 
-Với XML cần gửi dữ liệu bytes có encoding declaration đặc biệt, `setBinaryStream()` là một API khác; bytes phải thống nhất với XML encoding. Với text Unicode Java, `setCharacterStream()` + StAX writer thường dễ kiểm soát hơn.
+For XML needing bytes with a special encoding declaration, `setBinaryStream()` is an alternative API; bytes must match the XML encoding. For Java Unicode text, `setCharacterStream()` + StAX writer is usually easier to control.
 
-## 10. Streaming parse mà không giữ toàn bộ bản ghi
+## 10. Streaming Parse Without Holding All Records
 
-Một chiến lược thường dùng: giữ trạng thái khi vào `<order>`, xử lý fields trong một lượt, rồi gửi kết quả đến consumer. Ví dụ nếu mỗi order nhỏ:
+A common strategy: keep state upon entering `<order>`, process fields in a single pass, and dispatch results to a consumer. For example, if each order is small:
 
 ```java
-// Pseudocode Java, không phải chương trình standalone.
-// Trong vòng lặp XMLStreamReader.next():
+// Java pseudocode, not a standalone program.
+// Inside XMLStreamReader.next() loop:
 
 if (event == XMLStreamConstants.START_ELEMENT
         && xml.getLocalName().equals("order")) {
     currentId = xml.getAttributeValue(null, "id");
-    // Khởi tạo state cho một record.
+    // Initialize state for one record.
 } else if (event == XMLStreamConstants.CHARACTERS) {
-    // Tiêu thụ chunk ký tự; chỉ cộng dồn nếu field có giới hạn.
+    // Consume character chunk; accumulate only if field has bounds.
 } else if (event == XMLStreamConstants.END_ELEMENT
         && xml.getLocalName().equals("order")) {
-    // Xác thực record và gửi sang sink/downstream.
+    // Validate record and send to sink/downstream.
 }
 ```
 
-**Đây là pseudocode**, có những biến chưa khai báo (`event`, `xml`, `currentId`, sink) nhằm mô tả state machine; không phải mã Java hoàn chỉnh.
+**This is pseudocode**, containing undeclared variables (`event`, `xml`, `currentId`, sink) to illustrate the state machine; it is not complete Java code.
 
-Khi format phức tạp, cần theo dõi **stack/độ sâu XML** để không nhầm phần tử `<order>` nằm trong vùng không hợp lệ. Xử lý phần tử có namespace bằng `getNamespaceURI()` + `getLocalName()`. Không dùng `getElementText()` với field không giới hạn kích cỡ; không lưu mọi record vào `List` rồi mới xử lý nếu mục tiêu là giảm memory.
+When formats are complex, track an **XML stack/depth** so an `<order>` element in an unexpected location is not misread. Handle namespaced elements via `getNamespaceURI()` + `getLocalName()`. Do not use `getElementText()` on unbounded fields; do not collect all records into a `List` before processing if the goal is reducing memory.
 
-### 10.1. Chuyển sang downstream không đồng nghĩa không có backpressure
+### 10.1. Dispatching downstream does not eliminate backpressure
 
-Nếu gửi từng record vào queue/service:
-- Hạn chế queue length và concurrency; **không** tạo queue vô hạn cho một XML source lớn.
-- Nếu downstream chậm, dừng/tạm ngừng đọc hoặc dùng bounded buffer thay vì tiếp tục tiêu thụ DB stream.
-- Giữ JDBC connection trong thời gian parse có thể làm **pool starvation**. Với dataset quá lớn, thiết kế batch/offline job riêng hoặc chia tài liệu thành đơn vị nhỏ phù hợp.
-- Đừng chia sẻ `XMLStreamReader` cho nhiều threads: parser/cursor không nên coi là thread-safe. Có thể gửi **bản ghi độc lập đã tách khỏi stream**, nhưng memory/ordering phải được kiểm soát.
-- Với hiệu ứng ghi DB khác, thiết kế transaction boundaries/idempotency; không coi toàn bộ processing distributed là atomic chỉ vì input là một XML document.
+If sending each record to a queue/service:
+- Bound queue length and concurrency; **never** create an unbounded queue for a large XML source.
+- If downstream is slow, pause reading or use a bounded buffer instead of continuing to drain the DB stream uncontrollably.
+- Holding a JDBC connection during parsing can cause **pool starvation**. For huge datasets, design a separate batch/offline job or split documents into appropriately sized units.
+- Do not share `XMLStreamReader` across threads: parsers/cursors must not be considered thread-safe. You can dispatch **independent records detached from the stream**, provided memory/ordering are controlled.
+- For other DB write side effects, design transaction boundaries/idempotency; do not assume distributed processing is atomic merely because the input is one XML document.
 
-### 10.2. Nếu cần tính tổng tiền chính xác
+### 10.2. When accurate monetary totals are needed
 
-Demo cộng `amount` kiểu `long` vì đó là **số nguyên thử nghiệm**. Khi dữ liệu là tiền tệ với số thập phân:
-- Parse theo contract XML bằng `BigDecimal`, không dùng `double` để cộng tiền.
-- Dùng `Currency` hoặc metadata tiền tệ đúng nghiệp vụ.
-- Giới hạn số chữ số/scale và kiểm tra overflow, giá trị âm, precision.
-- Không tin một attribute `amount` tùy ý từ XML input chỉ vì StAX đọc được string.
+The demo sums `amount` as `long` because it is a **test integer**. When data represents currency with decimals:
+- Parse per XML contract using `BigDecimal`; never use `double` for summing money.
+- Use `Currency` or domain-appropriate currency metadata.
+- Bound digit count/scale and check for overflow, negative values, and precision.
+- Never trust an arbitrary `amount` attribute from XML input just because StAX could read the string.
 
-## 11. Độ dài ký tự, mã hóa và XML declaration
+## 11. Character Length, Encoding, and XML Declaration
 
-Trong demo, `textUnits=158894` đến từ `XMLStreamReader.getTextLength()`. Đây là **số Java `char` units của các text events**, không phải:
-- Số bytes của file UTF-8.
-- Số Unicode code points.
-- Số grapheme clusters (ký tự mắt người nhìn thấy).
-- Số bytes mà JDBC đã chuyển qua network.
+In the demo, `textUnits=158894` comes from `XMLStreamReader.getTextLength()`. This is the **count of Java `char` units in text events**, not:
+- UTF-8 file byte count.
+- Unicode code point count.
+- Grapheme cluster count (user-perceived characters).
+- Bytes transferred by JDBC over the network.
 
-Ví dụ emoji `🌏` là một code point nhưng thường chiếm **hai Java UTF-16 code units**. Dấu tiếng Việt, CJK và emoji có độ dài bytes UTF-8 khác nhau. `Reader` làm việc với ký tự, `InputStream` làm việc với bytes.
+For instance, the emoji `🌏` is one code point but typically occupies **two Java UTF-16 code units**. Vietnamese diacritics, CJK, and emoji have differing UTF-8 byte lengths. `Reader` works with characters; `InputStream` works with bytes.
 
-### 11.1. XML prolog và encoding
+### 11.1. XML prolog and encoding
 
-StAX reader nhận **`Reader`** đã decode ký tự. Nếu nguồn XML là một UTF-8 file, `Files.newBufferedReader(path, StandardCharsets.UTF_8)` chỉ rõ charset; còn `SQLXML.getCharacterStream()` trả luồng ký tự Unicode do driver tạo. Với `XMLStreamReader` nhận Reader, parsing sẽ làm việc trên ký tự đã decode, không cần đọc lại bytes theo XML prolog.
+The StAX reader accepts a **`Reader`** that has already decoded characters. If the XML source is a UTF-8 file, `Files.newBufferedReader(path, StandardCharsets.UTF_8)` specifies the charset; whereas `SQLXML.getCharacterStream()` returns a Unicode character stream provided by the driver. With `XMLStreamReader` wrapping a Reader, parsing operates on decoded characters without re-interpreting bytes via the XML prolog.
 
-Nếu XML bắt đầu từ **`InputStream`**, parser có thể dùng XML encoding declaration/BOM để nhận dạng charset theo XML specification. Không coi mọi XML binary stream luôn UTF-8 nếu declaration báo encoding khác.
+If XML starts from an **`InputStream`**, the parser may use the XML encoding declaration/BOM to detect the charset per the XML specification. Do not assume every XML binary stream is always UTF-8 if the declaration specifies a different encoding.
 
-**Phải nhất quán:** khi xuất XML bytes qua writer UTF-8, XML declaration không được khai một encoding khác. Nếu giữ nguyên XML serialization từng byte là yêu cầu pháp lý/ký số, SQL XML mapping có thể không bảo toàn encoding/attribute ordering/namespace prefixes sau khi DB xử lý; cần thiết kế lưu trữ và chữ ký dựa trên contract cụ thể.
+**Stay consistent:** when emitting XML bytes via a UTF-8 writer, the XML declaration must not declare a different encoding. If byte-for-byte preservation of XML serialization is a legal/digital-signature requirement, SQL XML mapping may not preserve encoding/attribute ordering/namespace prefixes after DB processing; design storage and signatures around a specific contract.
 
-### 11.2. XML escaping và dữ liệu giữ nguyên
+### 11.2. XML escaping and data preservation
 
-`XMLStreamWriter.writeCharacters("A & B")` sẽ ghi representation XML đúng như `A &amp; B`; parser trả text content `A & B`. Đừng nhầm khác biệt serialization này với dữ liệu bị sửa.
+`XMLStreamWriter.writeCharacters("A & B")` writes the exact XML representation `A &amp; B`; the parser returns text content `A & B`. Do not confuse this serialization difference with data modification.
 
-Database có thể serialize lại XML khác thứ tự attributes, whitespace, namespace prefixes hoặc declaration mà vẫn tương đương về **cấu trúc/ngữ nghĩa**. Nếu sản phẩm cần so sánh XML chính xác, quyết định dùng canonical XML hoặc domain-specific structural comparison phù hợp, không tự mặc định `String.equals` giữa hai XML serializations phải true.
+The database may re-serialize XML with different attribute ordering, whitespace, namespace prefixes, or declarations while remaining equivalent in **structure/semantics**. If the product requires exact XML comparison, decide on canonical XML or an appropriate domain-specific structural comparison, rather than assuming `String.equals` between two XML serializations must be true.
 
-## 12. DOM, SAX, StAX: chọn cách xử lý theo kích thước và nghiệp vụ
+## 12. DOM, SAX, StAX: Choosing Processing Style by Size and Business Needs
 
-| Cách | Lợi ích | Đánh đổi |
+| Approach | Benefits | Trade-offs |
 | --- | --- | --- |
-| `SQLXML.getString` rồi DOM | Dễ truy cập bất kỳ node nào, XPath thuận tiện. | Materialize chuỗi và tree, tốn heap với XML lớn. |
-| `getCharacterStream` + StAX cursor | Xử lý một lượt theo events, có thể giữ trạng thái nhỏ. | Phải quản lý state, namespaces, validation và resource lifetime. |
-| `getCharacterStream` + SAX | Callback streaming, phù hợp parser pipeline. | Logic điều khiển nằm trong handlers, có thể khó theo dõi. |
-| `SQLXML.getSource(StAXSource.class)` | Truy cập StAX source do driver cung cấp. | Khó chắc chắn kiểm soát parser hardening khi nguồn không đáng tin. |
-| Server-side XML query/index | Giảm lượng XML cần chuyển về app nếu DB hỗ trợ. | SQL và performance phụ thuộc vendor, có thể tốn tài nguyên server. |
+| `SQLXML.getString` then DOM | Easy access to any node; convenient XPath. | Materializes string and tree; heavy heap cost for large XML. |
+| `getCharacterStream` + StAX cursor | Single-pass event processing; can keep small state. | Must manage state, namespaces, validation, and resource lifetime. |
+| `getCharacterStream` + SAX | Streaming callbacks; fits parser pipelines. | Control logic lives in handlers, which can be harder to follow. |
+| `SQLXML.getSource(StAXSource.class)` | Accesses driver-supplied StAX source. | Hard to verify parser hardening control when source is untrusted. |
+| Server-side XML query/index | Reduces XML transferred to app if DB supports it. | SQL and performance are vendor-dependent; may consume server resources. |
 
-**StAX không phải luôn tốt hơn DOM.** Với tài liệu nhỏ và cần XPath qua nhiều phần, DOM có thể đơn giản và đủ nhanh. StAX rất có giá trị khi tài liệu lớn, chỉ cần đọc một lần, hoặc cần transform/export từng records mà không giữ cả cây.
+**StAX is not always better than DOM.** For small documents requiring XPath across many parts, DOM can be simpler and fast enough. StAX shines when documents are large, only one pass is needed, or records must be transformed/exported without holding the entire tree.
 
-**XML lớn không nhất thiết nên nằm nguyên trong một row.** Nếu thường xuyên truy vấn từng order trong một XML document khổng lồ, có thể cân nhắc schema relational (order rows), JSON/XML indexes theo DBMS hoặc lưu file/object storage kèm metadata ở database. Thiết kế vật lý là bài toán dữ liệu riêng; `SQLXML + StAX` là một phương pháp truy cập chứ không tự tối ưu mô hình dữ liệu.
+**Large XML does not necessarily belong inside a single row.** If individual orders inside a huge XML document are queried frequently, consider a relational schema (order rows), DBMS JSON/XML indexes, or file/object storage alongside metadata in the database. Physical design is a separate data modeling problem; `SQLXML + StAX` is an access method, not an automatic data-model optimizer.
 
-## 13. Cách xử lý lỗi và rollback
+## 13. Error Handling and Rollback
 
-Các nhóm lỗi quan trọng:
+Key error categories:
 
-| Tình huống | Exception/triệu chứng | Hướng xử lý |
+| Scenario | Exception/symptom | Handling |
 | --- | --- | --- |
-| JDBC driver không hỗ trợ SQLXML | `SQLFeatureNotSupportedException`. | Kiểm tra driver và kiểu cột; dùng mapping thay thế đã test, không fallback mù. |
-| SQL column là NULL | `getSQLXML(...) == null`. | Phân biệt với document rỗng/không có row. |
-| SQLXML bị đọc hai lần hoặc đã free | `SQLException` theo trạng thái object. | Một getter/instance, free sau khi parse. |
-| Kết nối/transaction đóng trước parse | Driver stream lỗi hoặc `SQLException`. | Giữ Reader, SQLXML, ResultSet, connection hợp lệ. |
-| XML malformed | `XMLStreamException`, có thể có location line/column. | Báo lỗi hợp lý; không log XML payload nhạy cảm. |
-| DOCTYPE/external entity | `XMLStreamException` vì security policy. | Fail closed; không chuyển sang parser yếu hơn để “đọc cho được”. |
-| Missing/invalid amount | `NumberFormatException` hoặc null attribute. | Validate schema/attributes và quy tắc domain; không parse tùy tiện. |
-| Document quá lớn/sâu | Giới hạn size/depth/time vượt ngưỡng. | Ngừng parse, rollback/cancel và cleanup resources. |
-| Memory tăng dù dùng StAX | Driver buffer, một event text quá lớn hoặc app gom records. | Heap profiling, bounded buffers, đổi driver/mapping/chunking. |
-| `XMLStreamReader.close()` đã gọi nhưng DB stream còn mở | Parser.close không bắt buộc đóng Reader nguồn. | Đóng Reader riêng bằng try-with-resources. |
-| `SQLXML.free()` che lỗi parse gốc | Cleanup cũng ném `SQLException`. | Bảo toàn lỗi gốc bằng suppressed exceptions khi cần. |
-| Output writer ghi dở giữa chừng | I/O/network failure. | Temp file + cleanup hoặc idempotent output, không coi transaction DB rollback là rollback file. |
-| Pool cạn connection | Giữ connection quá lâu khi parse document lớn. | Giới hạn concurrency/timeout, batch processing riêng. |
+| JDBC driver lacks SQLXML support | `SQLFeatureNotSupportedException`. | Check driver and column type; use a tested alternative mapping, no blind fallback. |
+| SQL column is NULL | `getSQLXML(...) == null`. | Distinguish from empty document / missing row. |
+| SQLXML read twice or already freed | `SQLException` per object state. | One getter/instance; free after parsing. |
+| Connection/transaction closed before parsing | Driver stream error or `SQLException`. | Keep Reader, SQLXML, ResultSet, connection valid. |
+| Malformed XML | `XMLStreamException`, possibly with line/column location. | Report error cleanly; do not log sensitive XML payloads. |
+| DOCTYPE/external entity | `XMLStreamException` from security policy. | Fail closed; never switch to a weaker parser "to get it parsed". |
+| Missing/invalid amount | `NumberFormatException` or null attribute. | Validate schema/attributes and domain rules; do not parse carelessly. |
+| Document too large/deep | Size/depth/time limits exceeded. | Stop parsing, roll back/cancel, and clean up resources. |
+| Memory grows despite StAX | Driver buffering, a single huge text event, or app collecting records. | Heap profiling, bounded buffers, change driver/mapping/chunking. |
+| `XMLStreamReader.close()` called but DB stream still open | Parser.close does not have to close source Reader. | Close Reader separately via try-with-resources. |
+| `SQLXML.free()` masks original parse error | Cleanup also throws `SQLException`. | Preserve original error via suppressed exceptions where needed. |
+| Output writer fails mid-write | I/O/network failure. | Temp file + cleanup or idempotent output; do not assume DB rollback rolls back files. |
+| Pool exhausted | Connection held too long while parsing large document. | Bound concurrency/timeout; use separate batch processing. |
 
-### 13.1. Bắt ngoại lệ chuyên biệt đúng thứ tự
+### 13.1. Catching specialized exceptions in proper order
 
-`SQLFeatureNotSupportedException` là subclass `SQLException`, nên nếu cùng block try có hai catch, đặt subclass trước:
+`SQLFeatureNotSupportedException` is a subclass of `SQLException`, so if both appear in the same try block, put the subclass first:
 
 ```java
 try {
     SQLXML xml = connection.createSQLXML();
     try {
         xml.setString("<orders/>");
-        // Bind/execute nếu database thực sự hỗ trợ.
+        // Bind/execute if the database actually supports it.
     } finally {
         xml.free();
     }
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Chọn phương án được driver/vendor xác nhận.
+    // Choose a driver/vendor-verified approach.
 } catch (SQLException sqlError) {
-    // Các lỗi JDBC khác.
+    // Other JDBC errors.
 }
 ```
 
-Đây là **snippet**, không phải chương trình hoàn chỉnh; yêu cầu imports `java.sql.SQLXML`, `SQLException`, `SQLFeatureNotSupportedException` và `Connection connection`. Khi StAX parse trong JDBC pipeline, `XMLStreamException` không phải subclass `SQLException`: hãy phân loại riêng lỗi XML input và lỗi database. Nếu conversion exception đã được JDBC bọc, xem `getCause()` và `getNextException()` theo chính sách logs an toàn.
+This is a **snippet**, not a complete program; it requires imports `java.sql.SQLXML`, `SQLException`, `SQLFeatureNotSupportedException`, and `Connection connection`. When StAX parses in a JDBC pipeline, `XMLStreamException` is not a subclass of `SQLException`: classify XML input errors separately from database errors. If conversion exceptions are wrapped by JDBC, inspect `getCause()` and `getNextException()` under safe logging policies.
 
-### 13.2. Transaction không thay thế resource cleanup
+### 13.2. Transactions do not replace resource cleanup
 
-Nếu `connection.setAutoCommit(false)`, có thể rollback SQL work khi parse thất bại. Nhưng rollback không tự đóng mọi Reader/SQLXML hoặc xóa output file đã viết một phần. Hãy quản lý riêng:
-- Java resources qua try-with-resources/finally.
-- DB state qua commit/rollback.
-- File output qua temp file/atomic rename khi phù hợp.
-- Job processing state và retry/idempotency theo nghiệp vụ.
+If `connection.setAutoCommit(false)`, you can roll back SQL work when parsing fails. However, rollback does not automatically close every Reader/SQLXML or delete partially written output files. Manage separately:
+- Java resources via try-with-resources/finally.
+- DB state via commit/rollback.
+- File output via temp files/atomic renames when appropriate.
+- Job processing state and retry/idempotency per business logic.
 
-Đừng retry cùng một `Reader` đã bị consume sau lỗi. Với JDBC stream muốn retry, phải **mở lại nguồn/đọc lại SQLXML instance mới** trong transaction hợp lệ.
+Do not retry the same consumed `Reader` after an error. To retry a JDBC stream, **re-open the source/re-read a fresh SQLXML instance** within a valid transaction.
 
-## 14. Performance: streaming ở đâu, buffer ở đâu?
+## 14. Performance: Where Is Streaming Happening, Where Is Buffering?
 
-### 14.1. Bên ứng dụng
+### 14.1. Application side
 
-Một `XMLStreamReader` thường không dựng DOM cho toàn tài liệu. Nếu code chỉ giữ counters và trạng thái của record hiện tại, lượng dữ liệu do application chủ động giữ có thể nhỏ so với toàn XML. Với dữ liệu hàng chục nghìn orders, giảm tạo `String`/`List` lớn cũng giúp GC.
+An `XMLStreamReader` normally does not build a DOM for the entire document. If code retains only counters and current-record state, application-held memory can stay small relative to the whole XML. For tens of thousands of orders, avoiding large `String`/`List` allocations also eases GC.
 
-### 14.2. Bên JDBC driver và database
+### 14.2. JDBC driver and database side
 
-Không có cam kết chung rằng `SQLXML.getCharacterStream()` luôn fetch dữ liệu từng chunk qua mạng. Driver có thể:
-- Materialize SQLXML trong bộ nhớ trước khi trả Reader.
-- Buffer từng phần hoặc toàn bộ XML.
-- Sử dụng server-side XML value/LOB streaming nếu hỗ trợ.
-- Giữ transaction/cursor lâu trong khi app parse.
-- Serialize lại XML trước khi chuyển sang Java, làm tăng chi phí CPU/IO.
+There is no universal guarantee that `SQLXML.getCharacterStream()` fetches data chunk-by-chunk over the network. The driver may:
+- Materialize SQLXML in memory before returning a Reader.
+- Buffer part or all of the XML.
+- Use server-side XML value/LOB streaming if supported.
+- Hold transactions/cursors open longer while the app parses.
+- Re-serialize XML before sending to Java, increasing CPU/IO cost.
 
-Cần đo với **đúng DBMS, JDBC driver, JDK, XML size và query plan**. Một chiến lược StAX tốt ở app chưa chắc tối ưu mọi tầng.
+Measure on the **exact DBMS, JDBC driver, JDK, XML size, and query plan**. A good app-side StAX strategy does not guarantee optimal behavior at every tier.
 
-### 14.3. Các metric có giá trị
+### 14.3. Valuable metrics
 
-Theo dõi:
-- Peak heap và GC pause khi xuất/đọc XML.
-- Time-to-first-event, tổng latency, throughput records/s.
-- Số connection bị giữ và thời gian giữ connection.
-- Network traffic, DB CPU, I/O và temporary storage.
-- Kích thước queue/downstream, số records lỗi/DTD blocked.
-- Tài liệu quá sâu/quá lớn bị từ chối và nguyên nhân.
+Monitor:
+- Peak heap and GC pauses during XML export/read.
+- Time-to-first-event, total latency, and throughput in records/s.
+- Count of held connections and connection hold duration.
+- Network traffic, DB CPU, I/O, and temporary storage.
+- Queue/downstream depth, failed record counts, and DTD-blocked counts.
+- Overly deep/large documents rejected and reasons.
 
-Tránh **logging toàn bộ XML** hoặc entity values chỉ để đo hiệu năng; payload có thể chứa PII, bí mật hoặc dữ liệu khách hàng.
+Avoid **logging entire XML payloads** or entity values merely for performance measurement; payloads may contain PII, secrets, or customer data.
 
-### 14.4. Không tái sử dụng parser/Reader bất cẩn
+### 14.4. Do not carelessly reuse parsers/Readers
 
-`XMLStreamReader` là stateful cursor, không nên được chia sẻ giữa các request/threads. `XMLInputFactory` cũng có thể có state/provider-specific thread-safety behavior; nếu tái sử dụng, cần kiểm tra documentation, hoặc tạo factory theo scope phù hợp và cache config immutable đã kiểm thử. `Reader` từ JDBC có thể chỉ tồn tại cho transaction hiện tại; không gửi nó qua asynchronous job sau khi method/connection đã đóng.
+`XMLStreamReader` is a stateful cursor and must not be shared across requests/threads. `XMLInputFactory` may also have state/provider-specific thread-safety behavior; if reusing it, verify documentation, or instantiate the factory per appropriate scope and cache tested immutable configurations. A JDBC `Reader` may live only for the current transaction; never pass it to an asynchronous job after the method/connection has closed.
 
-## 15. Kịch bản tạo XML trực tiếp trong DB và chuyển đổi XML
+## 15. Scenarios for Generating XML Directly in DB and Transforming XML
 
-Nếu mục tiêu là **chuyển đổi** XML lớn sang XML khác, có thể đọc bằng StAX và ghi bằng `XMLStreamWriter` mà không materialize DOM:
-1. Đọc event hiện tại.
-2. Xác minh element/attribute theo schema.
-3. Ghi lại một event tương ứng hoặc thay đổi có kiểm soát.
-4. Chặn DTD/external references và giới hạn payload.
-5. Đóng output writer trước khi bind SQLXML mới vào statement.
+If the goal is **transforming** large XML into another XML, you can read with StAX and write with `XMLStreamWriter` without materializing DOM:
+1. Read the current event.
+2. Validate elements/attributes against the schema.
+3. Write a corresponding or controlled-modified event.
+4. Block DTD/external references and bound payload size.
+5. Close the output writer before binding the new SQLXML to a statement.
 
-Khi chuyển đổi namespace/encoding hoặc thêm elements, cần đảm bảo output vẫn well-formed và không làm hỏng semantics. Với yêu cầu XSLT, có thể dùng `Transformer` trên nguồn SAX/StAX đã harden, nhưng giới hạn external stylesheet/DTD qua JAXP riêng. Không nên đưa một `StAXSource` không kiểm soát parser vào transformer rồi mặc định an toàn.
+When transforming namespaces/encodings or adding elements, ensure output remains well-formed and preserves semantics. For XSLT requirements, `Transformer` can run over a hardened SAX/StAX source, restricting external stylesheets/DTDs via JAXP separately. Do not feed a `StAXSource` with an uncontrolled parser into a transformer assuming it is safe.
 
-Nếu chỉ cần trích một vài trường để analytics, **đừng ghi lại toàn bộ XML** nếu không cần. StAX event processing + sink database/batch phù hợp hơn.
+If you only need to extract a few fields for analytics, **do not rewrite the entire XML** unnecessarily. StAX event processing + database/batch sink is more appropriate.
 
-## 16. Kiểm thử tích hợp cần có trước production
+## 16. Integration Tests Needed Before Production
 
-**Test 1 — Driver/column mapping:** kiểm tra native XML type/`Types.SQLXML`, `getSQLXML`, `createSQLXML` và `setSQLXML` theo driver thực; không giả định một DDL cho mọi database.
+**Test 1 — Driver/column mapping:** verify native XML type/`Types.SQLXML`, `getSQLXML`, `createSQLXML`, and `setSQLXML` on the real driver; do not assume one DDL fits every database.
 
-**Test 2 — Unicode và namespace:** XML có tiếng Việt, CJK, emoji, XML escapes (`&amp;`), namespace prefixes; xác nhận thông tin/ngữ nghĩa sau round-trip.
+**Test 2 — Unicode and namespaces:** XML with Vietnamese, CJK, emoji, XML escapes (`&amp;`), and namespace prefixes; verify information/semantics after round-trip.
 
-**Test 3 — SQL NULL:** row có SQL NULL trả SQLXML null; row không tồn tại khác XML `<orders/>`.
+**Test 3 — SQL NULL:** a row with SQL NULL returns null SQLXML; a missing row differs from `<orders/>` XML.
 
-**Test 4 — Single-use SQLXML:** chỉ một getter trên một instance, gọi `free` ở cuối. Giữ parser trong transaction, không dùng sau commit.
+**Test 4 — Single-use SQLXML:** only one getter per instance, calling `free` at the end. Keep the parser within the transaction; do not use after commit.
 
-**Test 5 — Nhiều CHARACTERS events:** đưa text có CDATA, whitespace và encoding khác; parser không được giả định mỗi element có đúng một event text.
+**Test 5 — Multiple CHARACTERS events:** supply text with CDATA, whitespace, and varied encodings; the parser must not assume each element emits exactly one text event.
 
-**Test 6 — XXE/SSRF:** feed DOCTYPE, external entity file/http, và parser configuration failure; không được phát sinh file/network access ngoài phép.
+**Test 6 — XXE/SSRF:** feed DOCTYPE, file/http external entities, and parser configuration failures; no unauthorized file/network access may occur.
 
-**Test 7 — XML bombs:** XML rất sâu, rất nhiều attributes, text dài, entity expansion; xác nhận giới hạn hoạt động, không làm sập JVM.
+**Test 7 — XML bombs:** very deep XML, huge attribute counts, long text, entity expansion; confirm limits hold and do not crash the JVM.
 
-**Test 8 — Errors:** XML malformed, amount không phải số, thiếu namespace/root, sai schema; phân biệt `XMLStreamException` với SQLExceptions.
+**Test 8 — Errors:** malformed XML, non-numeric amount, missing namespace/root, schema mismatch; distinguish `XMLStreamException` from SQLExceptions.
 
-**Test 9 — Large XML:** so sánh getString+DOM với Reader+StAX về memory, GC, CPU, network và connection-pool occupancy.
+**Test 9 — Large XML:** compare getString+DOM with Reader+StAX for memory, GC, CPU, network, and connection-pool occupancy.
 
-**Test 10 — Slow downstream:** giả lập consumer chậm/queue đầy; xác nhận backpressure/bounded memory, timeout và hủy bỏ được.
+**Test 10 — Slow downstream:** simulate a slow consumer/full queue; verify backpressure/bounded memory, timeouts, and cancellation work.
 
-**Test 11 — Writer closure:** khi ghi XML qua `SQLXML.setCharacterStream`, kiểm tra đóng `XMLStreamWriter` và Writer trước khi `PreparedStatement.executeUpdate`.
+**Test 11 — Writer closure:** when writing XML via `SQLXML.setCharacterStream`, verify `XMLStreamWriter` and Writer close before `PreparedStatement.executeUpdate`.
 
-**Test 12 — Transaction failure:** parse nửa chừng rồi exception, rollback SQL, đóng/free hết resources, xử lý retry với nguồn mới và idempotency.
+**Test 12 — Transaction failure:** throw an exception mid-parse, roll back SQL, close/free all resources, and handle retries with a fresh source and idempotency.
 
-**Test 13 — Serialization differences:** DB có thể thay whitespace/attribute order/prefix. So sánh dựa trên XML semantics/canonicalization policy phù hợp.
+**Test 13 — Serialization differences:** the DB may alter whitespace/attribute order/prefixes. Compare using appropriate XML semantics/canonicalization policies.
 
-**Test 14 — Pool reuse:** sau khi đọc XML lớn, connection được trả pool không còn unclosed cursor/Reader/SQLXML và không bị giữ vô hạn.
+**Test 14 — Pool reuse:** after reading large XML, the connection returned to the pool retains no unclosed cursor/Reader/SQLXML and is not held indefinitely.
 
-**Test 15 — Parser provider upgrade:** nếu thay StAX provider/JDK, chạy lại security/property compatibility tests; không coi mọi parser có behavior giống nhau.
+**Test 15 — Parser provider upgrade:** when changing StAX provider/JDK, re-run security/property compatibility tests; do not assume every parser behaves identically.
 
-## 17. Sai lầm phổ biến và cách tránh
+## 17. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Pitfall | Consequence | Right approach |
 | --- | --- | --- |
-| `sqlxml.getString()` rồi `getCharacterStream()` | SQLXML bị đọc hai lần. | Chọn một getter; parse một lượt. |
-| `try (SQLXML x = ...)` | Không compile vì SQLXML không AutoCloseable. | `try/finally` với `free()`. |
-| Đóng JDBC ResultSet trước StAX parse | Reader có thể không còn hợp lệ. | Đọc xong trong transaction/cursor scope. |
-| Chỉ gọi `XMLStreamReader.close()` | Underlying Reader có thể còn mở. | Đóng Reader riêng. |
-| Chỉ tắt `SUPPORT_DTD` rồi khẳng định DOCTYPE luôn bị reject | Có parser bỏ qua DTD mà vẫn tiếp tục parse. | Kết hợp external entity disable, resolver và policy reject DTD. |
-| Không cấu hình external entities | Rủi ro XXE/SSRF. | Harden XMLInputFactory và fail closed. |
-| Gọi `getElementText()` trên field không giới hạn | Materialize String lớn. | Xử lý CHARACTERS chunks. |
-| Giữ `List` mọi records sau parse | Mất lợi ích bounded memory. | Dùng sink/batch/queue giới hạn. |
-| Tin `getCharacterStream` bảo đảm zero-copy | Driver có thể buffer. | Benchmark driver/DBMS thực. |
-| Dùng XML prefix làm định danh cố định | Xử lý sai namespaces. | Kiểm tra namespace URI + local name. |
-| Dùng `getTextLength()` làm số UTF-8 bytes | Sai đơn vị. | Phân biệt char units/bytes/codepoints. |
-| `writeCharacters` xong quên đóng writer | Stream không hoàn tất trước SQL execute. | Đóng XMLStreamWriter và Writer trước execute. |
-| Xây SQL bằng nối chuỗi ID/XML text | SQL injection/escaping. | PreparedStatement bind params. |
-| Parse amount tiền tệ bằng double | Sai precision. | BigDecimal + validation. |
-| Retry trên Reader đã tiêu thụ | Stream EOF, dữ liệu thiếu. | Mở nguồn/SQLXML mới. |
-| Kết luận lỗi XML dựa trên một driver | Hành vi vendor khác nhau. | Integration test đúng stack. |
+| `sqlxml.getString()` then `getCharacterStream()` | SQLXML is read twice. | Pick one getter; parse in one pass. |
+| `try (SQLXML x = ...)` | Won't compile because SQLXML is not AutoCloseable. | `try/finally` with `free()`. |
+| Closing JDBC ResultSet before StAX parse | Reader may become invalid. | Finish reading within transaction/cursor scope. |
+| Calling only `XMLStreamReader.close()` | Underlying Reader may stay open. | Close Reader separately. |
+| Disabling only `SUPPORT_DTD` assuming DOCTYPE always fails | Some parsers skip DTD and keep parsing. | Combine disabling external entities, resolver, and DTD-rejection policy. |
+| Not configuring external entities | XXE/SSRF risk. | Harden XMLInputFactory and fail closed. |
+| Calling `getElementText()` on unbounded fields | Materializes a large String. | Process CHARACTERS chunks. |
+| Keeping a `List` of all records after parsing | Loses bounded-memory benefit. | Use bounded sinks/batches/queues. |
+| Assuming `getCharacterStream` guarantees zero-copy | Driver may buffer. | Benchmark the real driver/DBMS. |
+| Using XML prefix as a fixed identifier | Mishandles namespaces. | Check namespace URI + local name. |
+| Using `getTextLength()` as UTF-8 byte count | Wrong unit. | Distinguish char units/bytes/codepoints. |
+| Forgetting to close writer after `writeCharacters` | Stream incomplete before SQL execute. | Close XMLStreamWriter and Writer before execute. |
+| Building SQL by concatenating ID/XML text | SQL injection/escaping issues. | PreparedStatement bind params. |
+| Parsing monetary amount with double | Precision errors. | BigDecimal + validation. |
+| Retrying on an already consumed Reader | Stream EOF, missing data. | Open a fresh source/SQLXML. |
+| Concluding XML behavior from a single driver | Vendor behaviors differ. | Integration test the exact stack. |
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**Câu 1.** Tại sao nên kết hợp `SQLXML.getCharacterStream()` với StAX khi XML rất lớn?
+**Question 1.** Why combine `SQLXML.getCharacterStream()` with StAX for very large XML?
 
-**Đáp án:** Nó cho phép application xử lý XML từng event, tránh bắt buộc tạo một `String`/DOM tree cho toàn bộ XML. Tuy nhiên driver/server vẫn có thể buffer nội bộ; cần đo thực tế.
+**Answer:** It lets the application process XML event by event, avoiding forcing a `String`/DOM tree for the entire XML. However, the driver/server may still buffer internally; real measurement is needed.
 
-**Câu 2.** Có thể gọi `getSource(StAXSource.class)` rồi `getCharacterStream()` trên cùng SQLXML không?
+**Question 2.** Can you call `getSource(StAXSource.class)` and then `getCharacterStream()` on the same SQLXML?
 
-**Đáp án:** Không. Một SQLXML instance chỉ được đọc tối đa một lần. Chọn một getter theo mức kiểm soát parser mong muốn.
+**Answer:** No. One SQLXML instance can be read at most once. Choose one getter depending on the level of parser control desired.
 
-**Câu 3.** `XMLStreamReader.close()` có tự đóng JDBC `Reader` nguồn không?
+**Question 3.** Does `XMLStreamReader.close()` automatically close the underlying JDBC `Reader`?
 
-**Đáp án:** Không nên giả định. Hợp đồng StAX không yêu cầu parser đóng stream đầu vào; dùng try-with-resources cho Reader riêng.
+**Answer:** Do not assume so. The StAX contract does not require the parser to close its input stream; use try-with-resources for the Reader separately.
 
-**Câu 4.** `SUPPORT_DTD=false` có đảm bảo mọi DOCTYPE làm parser ném exception ngay không?
+**Question 4.** Does `SUPPORT_DTD=false` guarantee every DOCTYPE makes the parser throw immediately?
 
-**Đáp án:** Không. Có implementation bỏ qua DTD; để enforce cấm DOCTYPE cần kết hợp policy/DTD-event rejection hoặc cơ chế riêng của provider, ngoài việc khóa external entities.
+**Answer:** No. Some implementations skip DTDs; enforcing a DOCTYPE ban requires combining policy/DTD-event rejection or provider-specific mechanisms, in addition to blocking external entities.
 
-**Câu 5.** Vì sao `getElementText()` không thích hợp cho nội dung hàng trăm MB?
+**Question 5.** Why is `getElementText()` unsuitable for hundreds of MB of content?
 
-**Đáp án:** Method thu thập text của element thành String, làm mất lợi ích streaming ở tầng app. Xử lý các CHARACTERS chunks có giới hạn sẽ phù hợp hơn.
+**Answer:** The method collects element text into a String, losing application-tier streaming benefits. Processing bounded CHARACTERS chunks is more appropriate.
 
-**Câu 6.** Sau khi `getSQLXML` trả null, có nên parse bằng StAX không?
+**Question 6.** After `getSQLXML` returns null, should you parse it with StAX?
 
-**Đáp án:** Không. Đây là SQL NULL; phải phân biệt với document XML rỗng và với không có row.
+**Answer:** No. That is SQL NULL; distinguish it from an empty XML document and from no row.
 
-**Câu 7.** `getTextLength` đo đơn vị nào?
+**Question 7.** Which unit does `getTextLength` measure?
 
-**Đáp án:** Độ dài text event theo Java `char` units; không phải bytes UTF-8 hay số code points Unicode.
+**Answer:** Text event length in Java `char` units; not UTF-8 bytes or Unicode code points.
 
-**Câu 8.** Để ghi XML lớn vào SQLXML bằng StAX, cần đóng gì trước `executeUpdate()`?
+**Question 8.** To write large XML into SQLXML using StAX, what must be closed before `executeUpdate()`?
 
-**Đáp án:** Hoàn tất/đóng `XMLStreamWriter` và Writer được trả từ `SQLXML.setCharacterStream()` rồi mới bind/execute. Cuối cùng `SQLXML.free()`.
+**Answer:** Finish/close `XMLStreamWriter` and the Writer returned from `SQLXML.setCharacterStream()` before binding/executing. Finally call `SQLXML.free()`.
 
-**Câu 9.** Có thể dùng riêng StAX parser để xác minh XSD nghiệp vụ không?
+**Question 9.** Can a StAX parser alone verify business XSD compliance?
 
-**Đáp án:** Không. Pull parsing chỉ bảo đảm XML well-formed theo parser; validation theo XSD/contract là bước riêng cần schema/validator bảo mật.
+**Answer:** No. Pull parsing only ensures XML is well-formed per the parser; XSD/contract validation is a separate step needing a secure schema/validator.
 
-**Câu 10.** Vì sao cần test riêng `SQLXML + StAX` trên driver thật?
+**Question 10.** Why must `SQLXML + StAX` be tested separately on a real driver?
 
-**Đáp án:** SQL XML type/mapping, buffering, transaction và stream lifetime là driver/DBMS-specific; demo StAX standalone không xác minh chúng.
+**Answer:** SQL XML types/mappings, buffering, transactions, and stream lifetimes are driver/DBMS-specific; the standalone StAX demo does not verify them.
 
-## 19. Checklist triển khai
+## 19. Deployment Checklist
 
-1. Xác minh cột DB map sang SQL XML và JDBC driver hỗ trợ `SQLXML`.
-2. Giữ `ResultSet`/transaction mở trong suốt parse; `SQLXML.getCharacterStream()` chỉ được gọi một lần.
-3. Tạo `XMLInputFactory` an toàn: tắt DTD/external entities, khóa external DTD access, resolver fail closed.
-4. Nếu policy cấm DOCTYPE, **thực thi reject** chứ không chỉ hy vọng `SUPPORT_DTD=false` tự ném lỗi.
-5. Duyệt `XMLStreamReader.next()` theo event/state, không build toàn bộ DOM/String/records.
-6. Với text lớn, xử lý `getTextCharacters`/`getTextLength` theo chunks, áp giới hạn.
-7. Kiểm tra XML namespaces, root, depth, attribute/data types và domain schema.
-8. Không coi StAX là validator XSD mặc định.
-9. Đóng parser, Reader, gọi SQLXML.free, rồi mới đóng ResultSet/commit/return connection.
-10. Dùng PreparedStatement bind SQL parameters, không nối XML/ID từ input vào SQL.
-11. Bảo vệ tài nguyên: size, depth, timeout, concurrency, downstream queue và connection pool.
-12. Đo memory/GC/latency trên driver thực, không tự kết luận streaming toàn hệ thống.
-13. Khi ghi XML: tạo SQLXML, dùng StAX writer, **đóng output trước execute**, free sau.
-14. Test XML lỗi, SQL NULL, Unicode, namespace, XXE, driver thiếu tính năng, rollback và retry.
-15. Áp dụng kiến thức Java 17+ còn hỗ trợ, không cần parser/JDBC XML API legacy.
+1. Verify the DB column maps to SQL XML and the JDBC driver supports `SQLXML`.
+2. Keep `ResultSet`/transaction open throughout parsing; call `SQLXML.getCharacterStream()` only once.
+3. Build a secure `XMLInputFactory`: disable DTD/external entities, block external DTD access, fail-closed resolver.
+4. If policy forbids DOCTYPE, **enforce rejection** rather than merely hoping `SUPPORT_DTD=false` throws.
+5. Loop `XMLStreamReader.next()` by event/state without building full DOM/String/records.
+6. For large text, process `getTextCharacters`/`getTextLength` in chunks and enforce bounds.
+7. Validate XML namespaces, root, depth, attribute/data types, and domain schema.
+8. Do not treat StAX as an XSD validator by default.
+9. Close parser, Reader, call SQLXML.free, and only then close ResultSet/commit/return connection.
+10. Use PreparedStatement to bind SQL parameters; never concatenate XML/IDs from input into SQL.
+11. Protect resources: size, depth, timeout, concurrency, downstream queues, and connection pools.
+12. Measure memory/GC/latency on the real driver; do not assume system-wide streaming.
+13. When writing XML: create SQLXML, use StAX writer, **close output before execute**, free afterward.
+14. Test malformed XML, SQL NULL, Unicode, namespaces, XXE, unsupported driver features, rollback, and retry.
+15. Apply supported Java 17+ knowledge; no legacy XML parsers/JDBC APIs needed.
 
-## 20. Tài liệu chính thức và bảo mật
+## 20. Official and Security References
 
-- [Java SE 17 — SQLXML](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): single-read/write, transaction validity, streams, `getSource` và `free()`.
-- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `createSQLXML` và transaction.
-- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML` và row/stream scope.
-- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML`, bind và execute.
-- [Java SE 17 — XMLInputFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): StAX security properties và factory.
-- [Java SE 17 — XMLStreamReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): event cursor, `getTextCharacters`, `getTextLength` và `close`.
+- [Java SE 17 — SQLXML](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): single-read/write, transaction validity, streams, `getSource`, and `free()`.
+- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `createSQLXML` and transactions.
+- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML` and row/stream scope.
+- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML`, bind, and execute.
+- [Java SE 17 — XMLInputFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): StAX security properties and factory.
+- [Java SE 17 — XMLStreamReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): event cursor, `getTextCharacters`, `getTextLength`, and `close`.
 - [Java SE 17 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): writer factory.
-- [Java SE 17 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): tạo XML theo events.
+- [Java SE 17 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): creating XML via events.
 - [Java SE 17 — XMLConstants](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/XMLConstants.html): `ACCESS_EXTERNAL_DTD`.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): StAX chống XXE, external entities, resolver.
-- [Java SE 25 — SQLXML](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLXML.html): API được hỗ trợ trong JDK hiện đại.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): StAX anti-XXE, external entities, resolver.
+- [Java SE 25 — SQLXML](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLXML.html): API supported in modern JDKs.

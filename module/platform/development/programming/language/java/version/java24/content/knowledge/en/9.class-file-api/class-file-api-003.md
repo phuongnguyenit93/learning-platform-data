@@ -1,19 +1,19 @@
-# Đọc ClassModel, FieldModel, MethodModel và CodeModel
+# Reading ClassModel, FieldModel, MethodModel, and CodeModel
 
-## 1. Mục tiêu và tình trạng Class-File API
+## 1. Objectives and Class-File API Status
 
-Bài học thuộc chương **Class-File API** của module `JAVA_VERSION_JAVA24`. Sau khi hoàn thành, bạn có thể dùng API Java chuẩn để đọc tệp `.class`, đi từ `ClassModel` đến `FieldModel`, `MethodModel` rồi `CodeModel`, trích xuất tên, descriptor, flags và các opcode, đồng thời hiểu các giới hạn về phiên bản bytecode và phân tích lazy.
+This lesson belongs to the **Class-File API** chapter of module `JAVA_VERSION_JAVA24`. Upon completion, you will be able to use the standard Java API to read `.class` files, navigate from `ClassModel` to `FieldModel`, `MethodModel`, and then `CodeModel`, extract names, descriptors, flags, and opcodes, while understanding bytecode version limits and lazy parsing.
 
-> **Tình trạng hiện hành (11/2026):** JDK 24 chuẩn hóa Class-File API theo **JEP 484**, sau hai lần preview ở JDK 22 (JEP 457) và 23 (JEP 466). API này tiếp tục tồn tại trong các JDK 25, 26 và các bản sau. **Không cần `--enable-preview`** để sử dụng các lớp `java.lang.classfile` ở JDK 24 trở lên. JDK 24 là bản non-LTS đã qua chu kỳ cập nhật thông thường; dự án sản xuất mới nên dùng một JDK còn được nhà cung cấp hỗ trợ, ví dụ JDK 25 LTS. Khi bảo trì mã phụ thuộc JDK 24, hãy giữ bộ kiểm thử tương thích với chính phiên bản đang sử dụng.
+> **Current Status (11/2026):** JDK 24 standardized the Class-File API under **JEP 484**, following two previews in JDK 22 (JEP 457) and 23 (JEP 466). This API continues to exist in JDK 25, 26, and subsequent releases. **`--enable-preview` is not required** to use `java.lang.classfile` classes on JDK 24 and later. JDK 24 is a non-LTS release whose regular update cycle has ended; new production projects should use a vendor-supported JDK, such as JDK 25 LTS. When maintaining code dependent on JDK 24, keep a compatibility test suite matching the exact version in use.
 
-Trong bối cảnh học các khả năng Java 24, công cụ đọc class file giúp khảo sát bytecode của chương trình dùng Stream Gatherers, virtual threads hoặc các API mới. Việc phân tích class file không tự kích hoạt AOT, thay đổi cơ chế mật mã hay biến đổi lớp đang chạy: API ở bài này chỉ **đọc cấu trúc tĩnh**.
+In the context of learning Java 24 capabilities, class-file reading tools help inspect the bytecode of programs using Stream Gatherers, virtual threads, or new APIs. Analyzing a class file does not automatically enable AOT, alter cryptographic mechanisms, or transform running classes: the APIs in this lesson only **read static structure**.
 
-## 2. Bốn tầng mô hình cần phân biệt
+## 2. Four Model Layers to Distinguish
 
-Một tệp `.class` chứa constant pool, metadata của class, danh sách field, danh sách method và các attributes. API chuẩn biểu diễn các phần này bằng các **model** bất biến, có thể duyệt tuần tự hoặc truy cập qua accessor.
+A `.class` file contains the constant pool, class metadata, a list of fields, a list of methods, and attributes. The standard API represents these parts using immutable **models** that can be traversed sequentially or accessed via accessors.
 
 ```text
-.class (dạng byte[])
+.class (as byte[])
   |
   v
 ClassFile.of().parse(Path / byte[])
@@ -34,21 +34,21 @@ ClassModel
                                   `-- exceptionHandlers()
 ```
 
-| Mô hình | Ý nghĩa | Các API tiêu biểu |
+| Model | Meaning | Representative APIs |
 |---|---|---|
-| `ClassModel` | Mô tả toàn bộ một class file | `thisClass()`, `majorVersion()`, `minorVersion()`, `fields()`, `methods()`, `constantPool()` |
-| `FieldModel` | Mô tả một field của lớp | `fieldName()`, `fieldType()`, `fieldTypeSymbol()`, `flags()` |
-| `MethodModel` | Mô tả một method/constructor ở mức JVM | `methodName()`, `methodType()`, `methodTypeSymbol()`, `code()` |
-| `CodeModel` | Mô hình phần thân bytecode của method | `elementStream()`, vòng `for`, `exceptionHandlers()` |
-| `CodeAttribute` | Một dạng `CodeModel` phản ánh thuộc tính `Code` được đọc từ class file | `codeLength()`, `maxStack()`, `maxLocals()`, `codeArray()` |
+| `ClassModel` | Describes an entire class file | `thisClass()`, `majorVersion()`, `minorVersion()`, `fields()`, `methods()`, `constantPool()` |
+| `FieldModel` | Describes a field of the class | `fieldName()`, `fieldType()`, `fieldTypeSymbol()`, `flags()` |
+| `MethodModel` | Describes a method/constructor at the JVM level | `methodName()`, `methodType()`, `methodTypeSymbol()`, `code()` |
+| `CodeModel` | Models the bytecode body of a method | `elementStream()`, `for` loop, `exceptionHandlers()` |
+| `CodeAttribute` | A form of `CodeModel` reflecting the `Code` attribute read from a class file | `codeLength()`, `maxStack()`, `maxLocals()`, `codeArray()` |
 
-`ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `Instruction` và `CodeElement` thuộc `java.lang.classfile`; `CodeAttribute` thuộc `java.lang.classfile.attribute`; `InvokeInstruction` thuộc `java.lang.classfile.instruction`.
+`ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `Instruction`, and `CodeElement` belong to `java.lang.classfile`; `CodeAttribute` belongs to `java.lang.classfile.attribute`; `InvokeInstruction` belongs to `java.lang.classfile.instruction`.
 
-**Lưu ý:** `CodeModel` không trực tiếp có phương thức `maxStack()` hoặc `maxLocals()` ở JDK 24. Các phương thức ấy nằm ở `CodeAttribute`. Phân biệt hai interface ngay từ đầu sẽ tránh nhiều lỗi khi viết công cụ.
+**Note:** `CodeModel` does not directly expose `maxStack()` or `maxLocals()` in JDK 24. Those methods live on `CodeAttribute`. Distinguishing the two interfaces early avoids many errors when writing tools.
 
-## 3. Tạo class file mẫu
+## 3. Creating a Sample Class File
 
-Tạo tệp `SampleTarget.java`:
+Create `SampleTarget.java`:
 
 ```java
 public class SampleTarget {
@@ -64,25 +64,25 @@ public class SampleTarget {
 }
 ```
 
-Trước tiên xác minh `java --version` và `javac --version` đều báo **24**, sau đó chạy:
+First verify that both `java --version` and `javac --version` report **24**, then run:
 
 ```bash
 javac -d out SampleTarget.java
 java -cp out SampleTarget
 ```
 
-Kết quả là `12`, còn class file cần đọc nằm ở `out/SampleTarget.class`. Nếu biên dịch mặc định bằng JDK 24, tệp này có **major version 68**, thường có minor version `0`. Để so sánh bằng công cụ đi kèm JDK:
+The output is `12`, and the class file to read is at `out/SampleTarget.class`. If compiled with JDK 24 defaults, this file has **major version 68**, typically with minor version `0`. To compare using the tools bundled with the JDK:
 
 ```bash
 javap -p -c out/SampleTarget.class
 javap -verbose out/SampleTarget.class
 ```
 
-`javap` hữu ích cho kiểm tra thủ công; khi cần kết quả có cấu trúc, tìm kiếm, kiểm thử hoặc thống kê hàng nghìn class file, Class-File API cho phép viết chương trình phân tích trực tiếp.
+`javap` is useful for manual inspection; when you need structured results, searching, testing, or statistics across thousands of class files, the Class-File API lets you write analysis programs directly.
 
-## 4. ClassModel: đọc tên lớp, phiên bản và các thành viên
+## 4. ClassModel: Reading Class Name, Version, and Members
 
-Cách mở một `.class` trên JDK 24:
+How to open a `.class` file on JDK 24:
 
 ```java
 import java.io.IOException;
@@ -105,22 +105,22 @@ public class ClassHeader {
 }
 ```
 
-`ClassFile.of()` tạo ngữ cảnh đọc/ghi mặc định; `parse(Path)` đọc class file và trả `ClassModel`. Nếu đã có dữ liệu trong bộ nhớ, có thể dùng `ClassFile.of().parse(byte[])`; không cần ghi ra file.
+`ClassFile.of()` creates a default read/write context; `parse(Path)` reads the class file and returns a `ClassModel`. If the data is already in memory, you can use `ClassFile.of().parse(byte[])` without writing to disk.
 
-Các API có ý nghĩa khác nhau:
+The APIs have distinct meanings:
 
-- `thisClass()` trả một `ClassEntry` từ constant pool. `asInternalName()` tạo tên dạng JVM, ví dụ `org/example/Service`, khác với tên Java `org.example.Service`. Có thể dùng `asSymbol()` để lấy `ClassDesc`.
-- `majorVersion()`/`minorVersion()` nói về **định dạng class file**, không phải phiên bản JVM đang chạy công cụ. Java 21 tương ứng major `65`, Java 24 là `68`, Java 25 là `69`.
-- `flags()` trả `AccessFlags`; `flags().flags()` là tập `AccessFlag`, và `flags().has(AccessFlag.PUBLIC)` kiểm tra một cờ.
-- `fields()`/`methods()` trả danh sách các field/method **được khai báo trong class file**, không bao gồm tự động các thành viên kế thừa từ lớp cha.
-- `superclass()` trả `Optional<ClassEntry>`; có trường hợp không có superclass, như `java.lang.Object`.
-- `constantPool()` cho view chỉ đọc của constant pool, được phân tích khi cần.
+- `thisClass()` returns a `ClassEntry` from the constant pool. `asInternalName()` produces the JVM-form name, e.g., `org/example/Service`, differing from the Java name `org.example.Service`. You can use `asSymbol()` to obtain a `ClassDesc`.
+- `majorVersion()`/`minorVersion()` describe the **class-file format**, not the JVM version running the tool. Java 21 corresponds to major `65`, Java 24 to `68`, and Java 25 to `69`.
+- `flags()` returns `AccessFlags`; `flags().flags()` is a set of `AccessFlag`, and `flags().has(AccessFlag.PUBLIC)` tests a specific flag.
+- `fields()`/`methods()` return the lists of fields/methods **declared in the class file**, not automatically including members inherited from superclasses.
+- `superclass()` returns `Optional<ClassEntry>`; some classes have no superclass, such as `java.lang.Object`.
+- `constantPool()` provides a read-only view of the constant pool, parsed on demand.
 
-**Class-File API không gọi `Class.forName` và không chạy static initializer** của lớp đang được phân tích. Điều đó đặc biệt có ích khi kiểm tra bytecode của thư viện chưa thể chạy trong môi trường hiện tại.
+**The Class-File API does not call `Class.forName` and does not run static initializers** of the analyzed class. This is especially useful when inspecting bytecode of libraries that cannot yet be executed in the current environment.
 
-## 5. FieldModel: field name, descriptor và flags
+## 5. FieldModel: Field Name, Descriptor, and Flags
 
-Với biến `ClassModel model`, duyệt trực tiếp:
+Given a `ClassModel model` variable, iterate directly:
 
 ```java
 for (FieldModel field : model.fields()) {
@@ -132,11 +132,11 @@ for (FieldModel field : model.fields()) {
 }
 ```
 
-`fieldName()` và `fieldType()` trả `Utf8Entry` của constant pool; gọi `.stringValue()` mới lấy chuỗi. Nếu cần kiểu biểu diễn có cấu trúc mà không phải nạp lớp, dùng `fieldTypeSymbol()` trả `ClassDesc`.
+`fieldName()` and `fieldType()` return constant pool `Utf8Entry` values; calling `.stringValue()` extracts the string. If you need a structured type representation without loading classes, use `fieldTypeSymbol()`, which returns a `ClassDesc`.
 
-Các field descriptors JVM thường gặp:
+Common JVM field descriptors:
 
-| Descriptor | Kiểu Java |
+| Descriptor | Java Type |
 |---|---|
 | `I` | `int` |
 | `J` | `long` |
@@ -146,13 +146,13 @@ Các field descriptors JVM thường gặp:
 | `[I` | `int[]` |
 | `[Ljava/lang/String;` | `String[]` |
 
-Field `offset` của ví dụ có descriptor `I` và các flags `PRIVATE`, `FINAL`.
+The `offset` field in the example has descriptor `I` and flags `PRIVATE`, `FINAL`.
 
-**Descriptor và generic signature không đồng nhất.** Một field `List<String>` thường có descriptor `Ljava/util/List;` do type erasure; thông tin generic chi tiết có thể nằm trong attribute `Signature`. Dùng `attributes()` hoặc `findAttribute(...)` và loại attribute thích hợp khi muốn đọc generic/annotation; không suy diễn từ một chuỗi descriptor.
+**Descriptors and generic signatures are not identical.** A `List<String>` field typically has descriptor `Ljava/util/List;` due to type erasure; detailed generic info may reside in the `Signature` attribute. Use `attributes()` or `findAttribute(...)` with the appropriate attribute type when reading generics/annotations; do not infer them from a single descriptor string.
 
-## 6. MethodModel: method descriptor và Optional<CodeModel>
+## 6. MethodModel: Method Descriptor and Optional<CodeModel>
 
-Đọc danh sách method:
+Reading the method list:
 
 ```java
 for (MethodModel method : model.methods()) {
@@ -169,27 +169,27 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`methodName()` và `methodType()` cũng trả `Utf8Entry`. `methodTypeSymbol()` trả `MethodTypeDesc` khi muốn dùng symbolic descriptor.
+`methodName()` and `methodType()` also return `Utf8Entry`. `methodTypeSymbol()` returns a `MethodTypeDesc` when a symbolic descriptor is desired.
 
-| Mã Java | Tên JVM | Descriptor |
+| Java Code | JVM Name | Descriptor |
 |---|---|---|
 | Constructor `SampleTarget()` | `<init>` | `()V` |
 | `int add(int value)` | `add` | `(I)I` |
 | `void main(String[] args)` | `main` | `([Ljava/lang/String;)V` |
 
-Đoạn trong `(...)` biểu diễn tham số; phần sau là kiểu trả về (`V` tương ứng `void`). Static initializer được biểu diễn là `<clinit>` nếu class file có phần này.
+The part inside `(...)` represents parameters; the trailing part is the return type (`V` corresponds to `void`). A static initializer is represented as `<clinit>` if present in the class file.
 
-**Vì sao `code()` là Optional?** Các method `abstract` hoặc `native` không có `Code` attribute, nên `method.code()` trả `Optional.empty()`. Các method bình thường và constructor có bytecode. Không gọi `method.code().get()` khi chưa kiểm tra; dùng `ifPresent`, `isEmpty`, hoặc `orElseThrow` sau kiểm tra.
+**Why is `code()` Optional?** `abstract` or `native` methods have no `Code` attribute, so `method.code()` returns `Optional.empty()`. Regular methods and constructors have bytecode. Never call `method.code().get()` without checking; use `ifPresent`, `isEmpty`, or `orElseThrow` after checking.
 
-## 7. CodeModel: duyệt bytecode thay vì tự giải mã byte[]
+## 7. CodeModel: Traversing Bytecode Instead of Decoding byte[] Manually
 
-`CodeModel` biểu diễn nội dung của `Code` attribute theo các `CodeElement`. Trong đó:
+`CodeModel` represents the contents of the `Code` attribute as `CodeElement` items. Among them:
 
-- `Instruction` là một lệnh JVM thực thi: `ILOAD_1`, `IADD`, `GETFIELD`, `INVOKEVIRTUAL`, `IRETURN`, v.v.
-- `PseudoInstruction` và các element bổ sung có thể biểu diễn nhãn nhảy, thông tin dòng nguồn, biến cục bộ hoặc metadata ngoại lệ.
-- `exceptionHandlers()` trả bảng các vùng catch của method.
+- `Instruction` is an executable JVM instruction: `ILOAD_1`, `IADD`, `GETFIELD`, `INVOKEVIRTUAL`, `IRETURN`, etc.
+- `PseudoInstruction` and auxiliary elements can represent jump targets/labels, source line info, local variables, or exception metadata.
+- `exceptionHandlers()` returns the method's table of catch regions.
 
-Ví dụ thống kê opcode:
+Example counting opcodes:
 
 ```java
 method.code().ifPresent(code -> {
@@ -208,7 +208,7 @@ method.code().ifPresent(code -> {
 });
 ```
 
-Khi chỉ cần số lượng instruction:
+When only the instruction count is needed:
 
 ```java
 long count = code.elementStream()
@@ -216,11 +216,11 @@ long count = code.elementStream()
         .count();
 ```
 
-Ở đây `code` là một `CodeModel` đã được lấy từ `method.code()`; không sử dụng đoạn thứ hai ngoài ngữ cảnh ấy. **Số `CodeElement` khác số `Instruction`**, và số instruction cũng khác số **byte** của bytecode vì một instruction có thể dài hơn một byte.
+Here `code` is a `CodeModel` obtained from `method.code()`; do not use the second snippet outside that context. **The number of `CodeElement` instances differs from the number of `Instruction` instances**, and the instruction count also differs from the **byte** length of the bytecode because an instruction can be longer than one byte.
 
-### Đọc invocation
+### Reading Invocations
 
-`InvokeInstruction` biểu diễn các lời gọi JVM như `INVOKESTATIC`, `INVOKEVIRTUAL`, `INVOKESPECIAL`, `INVOKEINTERFACE`:
+`InvokeInstruction` represents JVM calls such as `INVOKESTATIC`, `INVOKEVIRTUAL`, `INVOKESPECIAL`, and `INVOKEINTERFACE`:
 
 ```java
 for (CodeElement element : code) {
@@ -233,11 +233,11 @@ for (CodeElement element : code) {
 }
 ```
 
-Khi phân tích `SampleTarget`, có thể nhận thấy constructor `<init>`, method `add` và `println` của `PrintStream`. Lưu ý `invokedynamic` sử dụng `InvokeDynamicInstruction` khác với `InvokeInstruction`. Nếu muốn lập call graph toàn diện, còn phải xét liên kết động, reflection, native calls và các lời gọi không xác định được chỉ từ bytecode tĩnh.
+When analyzing `SampleTarget`, you can observe the `<init>` constructor, the `add` method, and `PrintStream.println`. Note that `invokedynamic` uses `InvokeDynamicInstruction`, which is distinct from `InvokeInstruction`. Building a comprehensive call graph also requires accounting for dynamic linking, reflection, native calls, and calls that cannot be determined solely from static bytecode.
 
-### Khi nào dùng CodeAttribute?
+### When to Use CodeAttribute?
 
-`CodeAttribute` (không phải `CodeModel` nói chung) có những accessors phản ánh cấu trúc `Code` đọc từ file:
+`CodeAttribute` (not `CodeModel` in general) provides accessors reflecting the `Code` structure read from the file:
 
 ```java
 if (code instanceof CodeAttribute attr) {
@@ -246,16 +246,16 @@ if (code instanceof CodeAttribute attr) {
 }
 ```
 
-- `codeLength()` là số **byte** trong mã lệnh.
-- `maxStack()` là số slot tối đa của operand stack.
-- `maxLocals()` là số slot tối đa của local variable array.
-- `codeArray()` trả các byte lệnh gốc nếu thật sự cần xử lý nhị phân mức thấp.
+- `codeLength()` is the number of **bytes** in the code instructions.
+- `maxStack()` is the maximum number of operand stack slots.
+- `maxLocals()` is the maximum number of local variable array slots.
+- `codeArray()` returns the raw instruction bytes if low-level binary handling is truly needed.
 
-Ưu tiên đọc `Instruction` qua model để tránh tự tính kích thước opcode, branch offsets và tham chiếu constant pool từ `byte[]`.
+Prefer reading `Instruction` via the model to avoid manually computing opcode sizes, branch offsets, and constant pool references from a `byte[]`.
 
-## 8. Chương trình hoàn chỉnh đọc cả bốn Model
+## 8. Complete Program Reading All Four Models
 
-Lưu thành `InspectClassFile.java` bên cạnh `SampleTarget.java`:
+Save as `InspectClassFile.java` alongside `SampleTarget.java`:
 
 ```java
 import java.io.IOException;
@@ -329,14 +329,14 @@ public class InspectClassFile {
 }
 ```
 
-Dùng JDK 24 (không cần preview):
+Use JDK 24 (no preview needed):
 
 ```bash
 javac -d out SampleTarget.java InspectClassFile.java
 java -cp out InspectClassFile out/SampleTarget.class
 ```
 
-Đầu ra có dạng (lược bỏ phần opcode dài):
+Output looks like (long opcode lists abbreviated):
 
 ```text
 Class: SampleTarget
@@ -351,15 +351,15 @@ Method main([Ljava/lang/String;)V; flags=[PUBLIC, STATIC]
   ...
 ```
 
-Đây là **ví dụ minh họa**: thứ tự in của `Set<AccessFlag>`, opcode cụ thể, số instruction và debug metadata phụ thuộc compiler/cờ biên dịch. Các descriptor, tên method và major version từ tệp được biên dịch bằng JDK 24 mặc định là những đối chiếu chắc chắn hơn.
+This is an **illustrative example**: the printed order of `Set<AccessFlag>`, exact opcodes, instruction counts, and debug metadata depend on the compiler and compiler flags. Descriptors, method names, and major version from files compiled with default JDK 24 are more reliable points of comparison.
 
-Có thể chạy tiếp với `out/InspectClassFile.class` hoặc một `.class` bất kỳ có định dạng được JDK đang dùng hỗ trợ. Trên Windows PowerShell/CMD, nếu đường dẫn có khoảng trắng, đặt đường dẫn tệp trong dấu ngoặc kép.
+You can continue running it against `out/InspectClassFile.class` or any `.class` file whose format is supported by the JDK in use. On Windows PowerShell/CMD, if a path contains spaces, enclose the file path in double quotes.
 
-## 9. Duyệt element hay dùng accessor?
+## 9. Element Traversal or Accessors?
 
-Hai cách đều là API chính thức của JDK 24:
+Both approaches are official JDK 24 APIs:
 
-**Accessor** — hữu ích khi chỉ quan tâm fields và methods:
+**Accessors** — useful when you only care about fields and methods:
 
 ```java
 for (FieldModel f : clazz.fields()) {
@@ -370,7 +370,7 @@ for (MethodModel m : clazz.methods()) {
 }
 ```
 
-**Element traversal** — hữu ích khi phân tích nhiều thành phần hơn:
+**Element traversal** — useful when analyzing a wider range of elements:
 
 ```java
 for (ClassElement element : clazz) {
@@ -384,57 +384,57 @@ for (ClassElement element : clazz) {
 }
 ```
 
-`ClassModel` là `Iterable<ClassElement>`, `MethodModel` là `Iterable<MethodElement>`, `CodeModel` là `Iterable<CodeElement>`. Bạn cũng có thể dùng `elementStream()` và pipeline Stream để lọc, thống kê. Pattern matching trong ví dụ này đã là tính năng Java chuẩn trước JDK 24, không yêu cầu preview.
+`ClassModel` is an `Iterable<ClassElement>`, `MethodModel` is an `Iterable<MethodElement>`, and `CodeModel` is an `Iterable<CodeElement>`. You can also use `elementStream()` and Stream pipelines for filtering and statistics. Pattern matching in this example was already a standard Java feature prior to JDK 24 and does not require preview.
 
-## 10. Hiệu năng, lỗi và giới hạn thực tế
+## 10. Performance, Errors, and Practical Limits
 
-Các model là **immutable** theo API công khai và hỗ trợ **lazy parsing**. Điều này có nghĩa `parse(...)` thành công **không đảm bảo** tất cả attributes hoặc instructions hợp lệ: khi truy cập sâu tới `FieldModel`, `MethodModel` hay `CodeModel`, parser vẫn có thể ném `IllegalArgumentException`. Vì dữ liệu được phân tích theo nhu cầu, Oracle cũng lưu ý việc chia sẻ cùng model cho nhiều thread không mặc nhiên thread-safe.
+Models are **immutable** in the public API and support **lazy parsing**. This means a successful `parse(...)` **does not guarantee** that all attributes or instructions are valid: when accessing deeper into `FieldModel`, `MethodModel`, or `CodeModel`, the parser may still throw `IllegalArgumentException`. Because data is parsed on demand, Oracle also notes that sharing the same model across multiple threads is not inherently thread-safe.
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| `NoSuchFileException` hoặc `IOException` | Đường dẫn sai, chưa biên dịch hoặc không có quyền đọc. | Kiểm tra tệp trong thư mục `out` và quyền truy cập. |
-| `IllegalArgumentException` khi parse hoặc duyệt sâu | Class file hỏng hoặc phiên bản cao hơn mức JDK đọc được. | Dùng JDK phù hợp, log tệp bị lỗi, không giả định parse đã kiểm tra toàn bộ dữ liệu. |
-| `method.code()` rỗng | Method `abstract` hoặc `native` không có bytecode. | Xử lý `Optional.empty()`. |
-| `code.maxStack()` không biên dịch | Phương thức thuộc `CodeAttribute`, không phải `CodeModel`. | Kiểm tra `code instanceof CodeAttribute attr` trước khi gọi. |
-| Số `CodeElement` khác số opcode thực | Có cả pseudo-instructions và metadata. | Chỉ đếm `element instanceof Instruction`. |
-| Không thấy tên biến cục bộ/dòng nguồn | Class file thiếu debug info hoặc tùy chọn duyệt không đưa metadata ra. | Thử `javac -g`, `javap -v`, kiểm tra các `ClassFile.Option`. |
-| Descriptor không thể hiện `List<String>` | Generic type erasure; chi tiết có thể ở `Signature` attribute. | Đọc attributes phù hợp. |
-| Chạy mã trên JDK cũ báo thiếu `java.lang.classfile` | API chỉ chuẩn từ JDK 24. | Dùng JDK 24+ hoặc giải pháp phân tích bytecode tương thích với baseline cũ. |
+| `NoSuchFileException` or `IOException` | Wrong path, not yet compiled, or lacking read permissions. | Check files in the `out` directory and access permissions. |
+| `IllegalArgumentException` when parsing or traversing deeply | Corrupted class file or version higher than the JDK can read. | Use a matching JDK, log the failing file, and do not assume `parse` validated all data. |
+| `method.code()` is empty | `abstract` or `native` method has no bytecode. | Handle `Optional.empty()`. |
+| `code.maxStack()` does not compile | The method belongs to `CodeAttribute`, not `CodeModel`. | Check `code instanceof CodeAttribute attr` before calling. |
+| `CodeElement` count differs from actual opcode count | Includes pseudo-instructions and metadata. | Count only `element instanceof Instruction`. |
+| Local variable names or source line numbers missing | Class file lacks debug info or traversal options omit metadata. | Try `javac -g`, `javap -v`, and inspect `ClassFile.Option` settings. |
+| Descriptor does not show `List<String>` | Generic type erasure; details may be in the `Signature` attribute. | Read the appropriate attributes. |
+| Running code on an older JDK reports missing `java.lang.classfile` | API is standard only from JDK 24. | Use JDK 24+ or a bytecode analysis solution compatible with older baselines. |
 
-Trong công cụ đọc file không đáng tin cậy, hãy giới hạn kích thước input, số file, thời gian và bộ nhớ. Không tải hoặc chạy class file chỉ để xem metadata. Để kiểm tra lớp **đã nạp tại runtime**, reflection (`Class.getDeclaredMethods()`, v.v.) thường phù hợp hơn; reflection lại không cho phép duyệt opcode như Class-File API.
+In tools reading untrusted files, limit input size, file count, runtime, and memory. Do not load or execute a class file merely to inspect metadata. To inspect classes **already loaded at runtime**, reflection (`Class.getDeclaredMethods()`, etc.) is usually more appropriate; conversely, reflection does not let you traverse opcodes like the Class-File API does.
 
-Các thư viện bên thứ ba như ASM vẫn có giá trị với dự án có yêu cầu tương thích cũ; tuy nhiên từ Java 24, công cụ mới có thể chọn **Class-File API chuẩn** mà không phụ thuộc vào API nội bộ JDK như `jdk.internal.org.objectweb.asm`.
+Third-party libraries such as ASM remain valuable for projects with legacy compatibility requirements; however, starting from Java 24, new tools can choose the **standard Class-File API** without depending on internal JDK APIs like `jdk.internal.org.objectweb.asm`.
 
-## 11. Bài tập và checklist
+## 11. Exercises and Checklist
 
-1. Thêm field `private String name;` vào `SampleTarget`, biên dịch lại và tìm descriptor `Ljava/lang/String;`.
-2. Thêm method `static long multiply(long a, long b)`, dự đoán descriptor `(JJ)J` rồi kiểm tra bằng chương trình.
-3. Tạo interface với method `abstract`; quan sát `MethodModel.code().isEmpty()`.
-4. Đếm số opcode `INVOKEVIRTUAL`, `INVOKESPECIAL`, `INVOKESTATIC` trong bytecode; giải thích vì sao thống kê này chưa phải call graph đầy đủ.
-5. Biên dịch `SampleTarget` bằng `javac --release 21 -d out21 SampleTarget.java`, đọc major version **65** và đối chiếu **68** của JDK 24.
-6. Dùng một JDK từ 25 trở lên để phân tích class file của cùng phiên bản; giải thích sự khác nhau giữa version của **tool** và version của **tệp đích**.
+1. Add a field `private String name;` to `SampleTarget`, recompile, and find the descriptor `Ljava/lang/String;`.
+2. Add a method `static long multiply(long a, long b)`, predict the descriptor `(JJ)J`, and verify it using the program.
+3. Create an interface with an `abstract` method; observe `MethodModel.code().isEmpty()`.
+4. Count the `INVOKEVIRTUAL`, `INVOKESPECIAL`, and `INVOKESTATIC` opcodes in bytecode; explain why this statistic is not yet a complete call graph.
+5. Compile `SampleTarget` with `javac --release 21 -d out21 SampleTarget.java`, read major version **65**, and compare with **68** of JDK 24.
+6. Use JDK 25 or later to parse a class file of that same version; explain the difference between the **tool's** version and the **target file's** version.
 
-**Checklist hoàn thành:**
+**Completion checklist:**
 
-- [ ] Biết `ClassFile.of().parse(Path)` và `parse(byte[])`.
-- [ ] Phân biệt `ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`.
-- [ ] Đọc được tên, descriptor, flags và class file version.
-- [ ] Xử lý đúng `Optional<CodeModel>` và method thiếu `Code`.
-- [ ] Phân biệt `Instruction` với các `CodeElement` khác.
-- [ ] Biết `maxStack`, `maxLocals`, `codeLength` thuộc `CodeAttribute`.
-- [ ] Hiểu lazy parsing, lỗi có thể phát sinh khi truy cập sâu và giới hạn thread safety.
-- [ ] Chạy được ví dụ bằng JDK 24+ **không bật preview**.
+- [ ] Know `ClassFile.of().parse(Path)` and `parse(byte[])`.
+- [ ] Distinguish `ClassModel`, `FieldModel`, `MethodModel`, and `CodeModel`.
+- [ ] Read names, descriptors, flags, and class-file version.
+- [ ] Properly handle `Optional<CodeModel>` and methods lacking `Code`.
+- [ ] Distinguish `Instruction` from other `CodeElement` types.
+- [ ] Know that `maxStack`, `maxLocals`, and `codeLength` belong to `CodeAttribute`.
+- [ ] Understand lazy parsing, errors that may surface on deep access, and thread-safety limits.
+- [ ] Run the examples on JDK 24+ **without enabling preview**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — Class-File API chuẩn từ Java 24.
-2. [Oracle JDK 24 — JVM APIs](https://docs.oracle.com/en/java/javase/24/vm/jvm-apis.html) — nguyên tắc immutable, tree, lazy parsing.
-3. [Oracle JDK 24 — Package java.lang.classfile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — hướng dẫn đọc models và elements.
-4. [Oracle JDK 24 — ClassFile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — parse từ Path hoặc byte array.
-5. [Oracle JDK 24 — ClassModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html) — tên lớp, version, fields và methods.
+1. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — standard Class-File API since Java 24.
+2. [Oracle JDK 24 — JVM APIs](https://docs.oracle.com/en/java/javase/24/vm/jvm-apis.html) — immutable, tree, and lazy parsing principles.
+3. [Oracle JDK 24 — Package java.lang.classfile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — guide to reading models and elements.
+4. [Oracle JDK 24 — ClassFile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — parsing from Path or byte array.
+5. [Oracle JDK 24 — ClassModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html) — class name, version, fields, and methods.
 6. [Oracle JDK 24 — FieldModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/FieldModel.html) — field name/type/flags.
-7. [Oracle JDK 24 — MethodModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html) — method descriptor và Optional code.
-8. [Oracle JDK 24 — CodeModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) — nội dung method.
+7. [Oracle JDK 24 — MethodModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html) — method descriptor and Optional code.
+8. [Oracle JDK 24 — CodeModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) — method body contents.
 9. [Oracle JDK 24 — CodeAttribute](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/CodeAttribute.html) — codeLength, maxStack, maxLocals.
-10. [Oracle JDK 24 — InvokeInstruction](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) — lời gọi method trong bytecode.
-11. [Oracle JDK 26 — Package java.lang.classfile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — API vẫn được hỗ trợ trong JDK mới.
+10. [Oracle JDK 24 — InvokeInstruction](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) — method calls in bytecode.
+11. [Oracle JDK 26 — Package java.lang.classfile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — API continues to be supported in newer JDKs.

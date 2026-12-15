@@ -1,24 +1,24 @@
-# `Field.get()`, `Field.set()` và accessor primitive: receiver, giá trị và giới hạn chuyển đổi kiểu
+# `Field.get()`, `Field.set()`, and Primitive Accessors: Receiver, Value, and Type Conversion Limits
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Trong chương **Hợp đồng reflection** của `JAVA_VERSION_JAVA18`, chúng ta kiểm chứng hành vi của `java.lang.reflect.Field` khi đọc và ghi trường dữ liệu. Java 18 đã thay đổi cách cài đặt core reflection bên trong JDK (JEP 416); các hợp đồng công khai về receiver, kiểu giá trị, kiểm tra quyền truy cập và chuyển đổi kiểu vẫn là điều cần hiểu trên những JDK hiện đại.
+In the **Reflection Contracts** chapter of `JAVA_VERSION_JAVA18`, we verify the behavior of `java.lang.reflect.Field` when reading and writing fields. Java 18 changed the internal implementation of core reflection inside the JDK (JEP 416); public contracts regarding receiver, value types, access checks, and type conversions remain essential to understand on modern JDKs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Gọi đúng chữ ký `Field.get(Object receiver)` và `Field.set(Object receiver, Object value)`, kể cả khi trường là `static`.
-- Giải thích tại sao `get(...)` trả về wrapper khi trường có kiểu primitive; `set(...)` thực hiện unboxing và **chỉ** cho phép chuyển đổi widening phù hợp.
-- Chọn `getInt`, `getLong`, `setInt`, `setByte` và các primitive accessor khác, dự đoán trường hợp gọi hợp lệ hoặc ném `IllegalArgumentException`.
-- Phân biệt lỗi receiver, lỗi kiểu giá trị, lỗi quyền truy cập theo JPMS và hạn chế đối với trường `final`.
-- Xây dựng phép kiểm tra có đầu ra cụ thể thay vì suy luận từ ép kiểu Java trong mã nguồn.
+- Call `Field.get(Object receiver)` and `Field.set(Object receiver, Object value)` with the proper signatures, including for `static` fields.
+- Explain why `get(...)` returns a wrapper when the field is primitive, while `set(...)` performs unboxing and **only** allows appropriate widening conversions.
+- Select `getInt`, `getLong`, `setInt`, `setByte`, and other primitive accessors, predicting valid calls versus `IllegalArgumentException`.
+- Distinguish receiver errors, value-type errors, JPMS access errors, and restrictions on `final` fields.
+- Build verifiable tests with concrete outputs instead of inferring from Java source casts.
 
-**Phạm vi:** Chỉ trình bày các hợp đồng API còn áp dụng trên JDK đang được hỗ trợ. Không sử dụng API nội bộ, mẹo vượt quyền truy cập hoặc cách sửa trường `final` phụ thuộc vào hành vi cũ.
+**Scope:** Presents only API contracts still applicable on supported JDKs. Does not use internal APIs, access-bypass tricks, or ways of mutating `final` fields that rely on legacy behavior.
 
-## 2. `Field` là gì và lấy đối tượng `Field` như thế nào?
+## 2. What is `Field` and how do you obtain a `Field` object?
 
-Một `Field` mô tả một trường thành viên của một lớp hoặc interface, bao gồm tên, kiểu, modifiers và lớp khai báo. `Field` **không** chứa giá trị riêng của mọi instance; giá trị được đọc từ receiver tương ứng khi gọi accessor.
+A `Field` describes a member field of a class or interface, including name, type, modifiers, and declaring class. `Field` **does not** hold per-instance values; values are read from the corresponding receiver when an accessor is called.
 
-Ví dụ:
+Example:
 
 ```java
 class Account {
@@ -32,19 +32,19 @@ java.lang.reflect.Field balance =
 
 System.out.println(balance.getName());        // balance
 System.out.println(balance.getType());        // int
-System.out.println(balance.get(account));     // Integer(100), in ra 100
+System.out.println(balance.get(account));     // Integer(100), prints 100
 ```
 
-Hai cách tìm trường thường gặp:
+Two common ways to locate fields:
 
-- `getDeclaredField("name")` tìm trường được **khai báo trực tiếp** trong lớp, bất kể `public`, `private` hay `protected`; nó không tự cấp quyền đọc/ghi.
-- `getField("name")` tìm trường `public` (kể cả trường `public` kế thừa).
+- `getDeclaredField("name")` finds a field **declared directly** in the class, regardless of `public`, `private`, or `protected`; it does not automatically grant read/write permission.
+- `getField("name")` finds a `public` field (including inherited `public` fields).
 
-`getDeclaredField(...)` và `getField(...)` có thể ném `NoSuchFieldException`. Sau khi tìm được `Field`, kiểm tra quyền truy cập và kiểu receiver vẫn diễn ra khi dùng `get` hoặc `set`.
+`getDeclaredField(...)` and `getField(...)` can throw `NoSuchFieldException`. After obtaining `Field`, access checks and receiver type checks still run when calling `get` or `set`.
 
-## 3. Receiver: đối tượng nào được đọc hoặc ghi?
+## 3. Receiver: which object is read or written?
 
-Hai chữ ký thực tế là:
+The two actual signatures are:
 
 ```java
 Object Field.get(Object obj) throws IllegalArgumentException, IllegalAccessException;
@@ -52,38 +52,38 @@ void Field.set(Object obj, Object value)
         throws IllegalArgumentException, IllegalAccessException;
 ```
 
-`obj` chính là **receiver**. Đối với trường instance, receiver phải là thể hiện của lớp khai báo trường (hoặc subtype thích hợp). Đối với trường `static`, `obj` được `Field.get` và `Field.set` bỏ qua; cách truyền rõ ràng nhất là `null`.
+`obj` is the **receiver**. For instance fields, the receiver must be an instance of the field's declaring class (or an appropriate subtype). For `static` fields, `obj` is ignored by `Field.get` and `Field.set`; the clearest argument to pass is `null`.
 
-| Trường cần thao tác | Receiver | Kết quả |
+| Target field | Receiver | Outcome |
 | --- | --- | --- |
-| `Account.balance` — instance `int` | `new Account()` | Hợp lệ nếu quyền truy cập cho phép. |
+| `Account.balance` — instance `int` | `new Account()` | Valid if access permissions allow. |
 | `Account.balance` | `null` | `NullPointerException`. |
-| `Account.balance` | `new Object()` | `IllegalArgumentException` vì không phải instance thích hợp. |
-| `Account.unit` — `static String` | `null` | Hợp lệ nếu quyền truy cập cho phép. |
-| `Account.unit` | Một đối tượng bất kỳ | Receiver bị bỏ qua bởi `Field.get`/`set`; vẫn có thể đọc/ghi trường `static` nếu quyền truy cập cho phép. |
+| `Account.balance` | `new Object()` | `IllegalArgumentException` because it is not an appropriate instance. |
+| `Account.unit` — `static String` | `null` | Valid if access permissions allow. |
+| `Account.unit` | Any object | Receiver is ignored by `Field.get`/`set`; still reads/writes the `static` field if access allows. |
 
-Ví dụ:
+Example:
 
 ```java
 Field unit = Account.class.getDeclaredField("unit");
 System.out.println(unit.get(null));       // VND
-unit.set(null, "USD");                    // Ghi vào trường static
+unit.set(null, "USD");                    // Writes to static field
 System.out.println(Account.unit);         // USD
 ```
 
-**Không nhầm receiver với `value`:** receiver xác định **instance chứa trường**; value là giá trị sẽ ghi. Ví dụ `balance.set(account, 125)` ghi `125` vào `account.balance`, trong đó `125` được boxing thành `Integer` khi truyền vào đối số `Object`.
+**Do not confuse receiver with `value`:** receiver identifies the **instance holding the field**; `value` is the value to write. For example, `balance.set(account, 125)` writes `125` to `account.balance`, where `125` is boxed into `Integer` when passed to the `Object` parameter.
 
-Một điểm khác cần lưu ý: lần đọc hoặc ghi một trường `static` bằng reflection có thể kích hoạt khởi tạo lớp khai báo, nếu lớp đó chưa được khởi tạo. Nếu quá trình khởi tạo thất bại, bạn có thể nhận `ExceptionInInitializerError`. Điều này độc lập với quy tắc chọn receiver.
+Another point to note: reading or writing a `static` field via reflection can trigger initialization of the declaring class if that class has not yet been initialized. If initialization fails, you may receive `ExceptionInInitializerError`. This is independent of receiver selection rules.
 
-## 4. Hợp đồng của `get(Object)`: boxing giá trị primitive
+## 4. Contract of `get(Object)`: boxing primitive values
 
-`get(receiver)` có kiểu trả về `Object`.
+`get(receiver)` has return type `Object`.
 
-- Trường reference như `String`, `Integer` hoặc `Object`: trả về tham chiếu đang lưu, có thể là `null`.
-- Trường primitive như `byte`, `int`, `boolean` hoặc `double`: giá trị được **boxing** thành wrapper tương ứng (`Byte`, `Integer`, `Boolean`, `Double`, ...).
-- `get` không biến `Byte` thành `Integer` chỉ vì mã gọi đang mong một giá trị `int`.
+- Reference fields such as `String`, `Integer`, or `Object`: returns the stored reference, which may be `null`.
+- Primitive fields such as `byte`, `int`, `boolean`, or `double`: the value is **boxed** into its corresponding wrapper (`Byte`, `Integer`, `Boolean`, `Double`, ...).
+- `get` does not turn `Byte` into `Integer` just because calling code expects an `int` value.
 
-Ví dụ:
+Example:
 
 ```java
 class Data {
@@ -106,17 +106,17 @@ System.out.println(b.getClass());         // class java.lang.Integer
 System.out.println(c == null);            // true
 ```
 
-Vì `small.get(data)` là `Byte`, câu lệnh `Integer x = (Integer) small.get(data);` sẽ ném `ClassCastException`; việc cast reference **khác** với phép widening primitive từ `byte` sang `int`. Nếu bạn biết trường là `byte` và muốn kết quả `int`, có thể dùng `small.getInt(data)`.
+Because `small.get(data)` is a `Byte`, the statement `Integer x = (Integer) small.get(data);` throws `ClassCastException`; reference casting **differs** from primitive widening from `byte` to `int`. If you know the field is `byte` and want an `int` result, use `small.getInt(data)`.
 
-## 5. Primitive getter: đọc theo kiểu đích có thể widening
+## 5. Primitive getters: reading into a widenable target type
 
-`Field` cung cấp tám primitive getter: `getBoolean`, `getByte`, `getShort`, `getChar`, `getInt`, `getLong`, `getFloat`, `getDouble`.
+`Field` provides eight primitive getters: `getBoolean`, `getByte`, `getShort`, `getChar`, `getInt`, `getLong`, `getFloat`, `getDouble`.
 
-Các phương thức này đọc giá trị của một **trường primitive** và chuyển nó về kiểu trả về bằng phép đồng nhất kiểu (identity) hoặc **widening primitive conversion**. Không có narrowing; `boolean` không chuyển sang kiểu số.
+These methods read the value of a **primitive field** and convert it to the return type via identity or **widening primitive conversion**. There is no narrowing; `boolean` does not convert to numeric types.
 
-Bảng sau ghi **kiểu trường nguồn có thể đọc được** qua từng getter:
+The following table lists **readable source field types** for each getter:
 
-| Getter | Kiểu trường primitive được chấp nhận |
+| Getter | Accepted primitive field types |
 | --- | --- |
 | `getBoolean(obj)` | `boolean` |
 | `getByte(obj)` | `byte` |
@@ -127,7 +127,7 @@ Bảng sau ghi **kiểu trường nguồn có thể đọc được** qua từng
 | `getFloat(obj)` | `byte`, `short`, `char`, `int`, `long`, `float` |
 | `getDouble(obj)` | `byte`, `short`, `char`, `int`, `long`, `float`, `double` |
 
-Ví dụ, nếu field có kiểu `char` với giá trị `'A'`, `getInt(receiver)` trả về số `65`, còn `getShort(receiver)` ném `IllegalArgumentException`. Một field có kiểu `long` đọc bằng `getDouble` có thể mất độ chính xác, dù phép widening là hợp lệ theo hợp đồng Java.
+For example, if a field has type `char` with value `'A'`, `getInt(receiver)` returns `65`, while `getShort(receiver)` throws `IllegalArgumentException`. A `long` field read via `getDouble` can lose precision, even though widening is valid under the Java contract.
 
 ```java
 class Values {
@@ -144,18 +144,18 @@ Field large = Values.class.getDeclaredField("large");
 System.out.println(small.getInt(v));      // 7
 System.out.println(letter.getInt(v));     // 65
 System.out.println(large.getLong(v));     // 9007199254740993
-System.out.println(large.getDouble(v));   // Có thể làm tròn
+System.out.println(large.getDouble(v));   // May round
 ```
 
-Primitive getter **không tự unbox trường reference**. Ví dụ, đối với một trường khai báo kiểu `Integer`, hãy dùng `field.get(receiver)` để nhận `Integer`; đừng gọi `field.getInt(receiver)` rồi cho rằng JDK bắt buộc phải unbox wrapper.
+Primitive getters **do not automatically unbox reference fields**. For instance, for a field declared as `Integer`, use `field.get(receiver)` to receive `Integer`; do not call `field.getInt(receiver)` assuming the JDK must unbox the wrapper.
 
-## 6. `set(Object, Object)`: unboxing rồi widening về kiểu trường
+## 6. `set(Object, Object)`: unboxing then widening to the field type
 
-Khi ghi, hướng chuyển đổi là **từ đối số value sang kiểu trường đích**.
+When writing, the conversion direction is **from the `value` argument to the target field type**.
 
-Đối với trường reference, giá trị phải tương thích theo quan hệ gán reference (hoặc `null`). Với trường primitive, `Field.set(obj, value)` thực hiện unboxing wrapper của value rồi kiểm tra xem có thể chuyển sang kiểu đích bằng identity hoặc widening primitive conversion hay không.
+For reference fields, the value must be assignment-compatible (or `null`). For primitive fields, `Field.set(obj, value)` unboxes `value`'s wrapper and checks whether it can convert to the target type via identity or widening primitive conversion.
 
-Ví dụ:
+Example:
 
 ```java
 class Counter {
@@ -171,26 +171,26 @@ Field flag = Counter.class.getDeclaredField("flag");
 Field total = Counter.class.getDeclaredField("total");
 Field tag = Counter.class.getDeclaredField("tag");
 
-count.set(counter, Byte.valueOf((byte) 12));  // byte -> int: hợp lệ
-total.set(counter, Integer.valueOf(100));     // int -> long: hợp lệ
-tag.set(counter, null);                      // reference có thể nhận null
+count.set(counter, Byte.valueOf((byte) 12));  // byte -> int: valid
+total.set(counter, Integer.valueOf(100));     // int -> long: valid
+tag.set(counter, null);                      // reference can accept null
 
-// Những lệnh sau ném IllegalArgumentException:
+// These throw IllegalArgumentException:
 // flag.set(counter, Integer.valueOf(1));    // int -> byte: narrowing
 // count.set(counter, Long.valueOf(10L));     // long -> int: narrowing
-// count.set(counter, null);                  // không unbox được null
-// count.set(counter, "123");                 // String không là wrapper số
+// count.set(counter, null);                  // cannot unbox null
+// count.set(counter, "123");                 // String is not a numeric wrapper
 ```
 
-Một giá trị nguyên trông có vẻ vừa đủ, ví dụ số `1`, **không** làm cho narrowing hợp lệ. Các ngoại lệ cú pháp khi gán hằng số ở compile time (chẳng hạn `byte b = 1;`) không được áp dụng như quy tắc rút gọn cho `Field.set`. Reflection kiểm tra kiểu thực của giá trị tại runtime.
+An integer value that appears to fit, such as `1`, **does not** make narrowing valid. Syntactic exceptions for compile-time constant assignment (e.g., `byte b = 1;`) do not apply as shortcuts to `Field.set`. Reflection checks the actual type of the value at runtime.
 
-Đối với reference, `tag.set(counter, "ok")` hợp lệ vì `String` gán được cho `String`; `tag.set(counter, new Object())` ném `IllegalArgumentException`. Nếu kiểu trường là `Integer`, `set(receiver, Integer.valueOf(5))` là cách diễn đạt rõ ràng; điều này không biến `Integer` field thành primitive `int` field.
+For references, `tag.set(counter, "ok")` is valid because `String` is assignable to `String`; `tag.set(counter, new Object())` throws `IllegalArgumentException`. If the field type is `Integer`, `set(receiver, Integer.valueOf(5))` is the clear expression; that does not turn an `Integer` field into a primitive `int` field.
 
-## 7. Primitive setter: các hướng widening hợp lệ
+## 7. Primitive setters: valid widening directions
 
-Tương ứng với getter, `Field` có tám primitive setter: `setBoolean`, `setByte`, `setShort`, `setChar`, `setInt`, `setLong`, `setFloat`, `setDouble`. Để xét **trường primitive đích**, bảng sau cho thấy setter nào có thể ghi vào các kiểu trường nào:
+Corresponding to getters, `Field` has eight primitive setters: `setBoolean`, `setByte`, `setShort`, `setChar`, `setInt`, `setLong`, `setFloat`, `setDouble`. Considering the **target primitive field**, this table shows which setters can write to which field types:
 
-| Setter với giá trị nguồn | Kiểu trường primitive đích chấp nhận |
+| Setter with source value | Accepted target primitive field types |
 | --- | --- |
 | `setBoolean(obj, boolean)` | `boolean` |
 | `setByte(obj, byte)` | `byte`, `short`, `int`, `long`, `float`, `double` |
@@ -201,20 +201,20 @@ Tương ứng với getter, `Field` có tám primitive setter: `setBoolean`, `se
 | `setFloat(obj, float)` | `float`, `double` |
 | `setDouble(obj, double)` | `double` |
 
-Những bảng getter và setter có **hướng đọc/ghi ngược nhau**:
+The getter and setter tables have **opposite read/write directions**:
 
-- `byte` field đọc bằng `getInt` là hợp lệ: `byte → int`.
-- `byte` field ghi bằng `setInt` là không hợp lệ: `int → byte`.
-- `int` field ghi bằng `setByte` là hợp lệ: `byte → int`.
-- `int` field đọc bằng `getByte` là không hợp lệ: `int → byte`.
+- Reading a `byte` field with `getInt` is valid: `byte → int`.
+- Writing a `byte` field with `setInt` is invalid: `int → byte`.
+- Writing an `int` field with `setByte` is valid: `byte → int`.
+- Reading an `int` field with `getByte` is invalid: `int → byte`.
 
-`char` không widening sang `short`, và `short` không widening sang `char`, dù cả hai dùng 16 bit. `boolean` đứng độc lập với tất cả kiểu số.
+`char` does not widen to `short`, and `short` does not widen to `char`, even though both use 16 bits. `boolean` stands apart from all numeric types.
 
-> **Giới hạn độ chính xác:** Widening không có nghĩa luôn bảo toàn chính xác số học. Chuyển từ một số `long` đủ lớn sang `float` hoặc `double` có thể làm tròn; hãy dùng đúng kiểu khi dữ liệu yêu cầu độ chính xác nguyên vẹn.
+> **Precision limits:** Widening does not guarantee preserving exact arithmetic precision. Converting a sufficiently large `long` to `float` or `double` can round; choose the right type when data requires full integer precision.
 
-## 8. Demo độc lập: kiểm chứng receiver và chuyển đổi kiểu
+## 8. Standalone demo: verifying receivers and type conversions
 
-Lưu file `ReflectionFieldContracts.java` bằng UTF-8:
+Save file `ReflectionFieldContracts.java` as UTF-8:
 
 ```java
 import java.lang.reflect.Field;
@@ -303,7 +303,7 @@ public final class ReflectionFieldContracts {
 }
 ```
 
-Biên dịch và chạy bằng JDK mà bạn đang kiểm chứng:
+Compile and run on the JDK you are verifying:
 
 ```shell
 java -version
@@ -312,7 +312,7 @@ javac -encoding UTF-8 ReflectionFieldContracts.java
 java ReflectionFieldContracts
 ```
 
-Một số dòng đầu ra **kỳ vọng**:
+Some **expected** output lines:
 
 ```text
 get(small) wrapper: Byte
@@ -334,104 +334,104 @@ large.getDouble: 9.007199254740992E15
 stable (read only): 5
 ```
 
-Demo này cố ý đặt trường trong lớp lồng và gọi từ lớp bao ngoài để có quyền truy cập hợp lệ theo quan hệ lớp/nest. Kết quả `getDouble` là một ví dụ rounding hợp lệ khi widening từ `long`; cách biểu diễn có thể khác theo định dạng in số.
+This demo intentionally places fields in a nested class and calls from the enclosing class so access is permitted under class/nest rules. The `getDouble` output is an example of valid rounding when widening from `long`; number formatting may vary.
 
-Nếu chương trình ném `AssertionError` trước một thông báo dự kiến, hãy kiểm tra lại JDK, phiên bản mã nguồn và giả định ở phép thử tương ứng thay vì đánh dấu cả bài là đã kiểm chứng.
+If the program throws `AssertionError` before an expected message, check your JDK, source version, and test assumptions rather than marking the entire lesson verified.
 
-## 9. Ngoại lệ: phân loại theo nguyên nhân
+## 9. Exceptions: classifying by cause
 
-| Triệu chứng | Điều kiện phổ biến | Hướng kiểm tra |
+| Symptom | Common condition | What to check |
 | --- | --- | --- |
-| `NullPointerException` | `get(null)` hoặc `set(null, ...)` trên trường instance. | Kiểm tra receiver có khác `null` không. |
-| `IllegalArgumentException` | Receiver không tương thích với lớp khai báo; kiểu value sai; primitive accessor yêu cầu narrowing. | Xem `getDeclaringClass()`, `getType()`, kiểu runtime của value và bảng widening. |
-| `IllegalAccessException` | Access check không cho phép đọc/ghi trường, hoặc thao tác ghi bị cấm với trường theo giới hạn API. | Kiểm tra visibility, module boundary và tính `final`. |
-| `InaccessibleObjectException` | Cố yêu cầu `setAccessible(true)` nhưng strong encapsulation của module không cho phép. | Xem khai báo `opens`/quyền truy cập phù hợp, không cố bypass. |
-| `ExceptionInInitializerError` | Khởi tạo lớp khai báo trường `static` thất bại khi reflection kích hoạt nó. | Kiểm tra logic khởi tạo tĩnh. |
-| `NoSuchFieldException` | Không tìm được trường theo tên/quy tắc của `getField` hoặc `getDeclaredField`. | Kiểm tra tên, lớp khai báo và việc trường có kế thừa hay không. |
+| `NullPointerException` | `get(null)` or `set(null, ...)` on an instance field. | Check whether receiver is non-`null`. |
+| `IllegalArgumentException` | Receiver incompatible with declaring class; wrong value type; primitive accessor requires narrowing. | Inspect `getDeclaringClass()`, `getType()`, value runtime type, and widening table. |
+| `IllegalAccessException` | Access check disallows reading/writing field, or write is forbidden under API limits. | Check visibility, module boundaries, and `final`. |
+| `InaccessibleObjectException` | Attempting `setAccessible(true)` while module strong encapsulation forbids it. | Check `opens` declarations/proper access permissions; do not try to bypass. |
+| `ExceptionInInitializerError` | Initialization of `static` field's declaring class fails when reflection triggers it. | Inspect static initialization logic. |
+| `NoSuchFieldException` | Field not found by name/rules of `getField` or `getDeclaredField`. | Check name, declaring class, and whether the field is inherited. |
 
-Phân biệt ba nhóm hay nhầm:
+Distinguish three commonly confused groups:
 
-1. **Sai receiver:** `Field` đúng nhưng `obj` là `null` hoặc không thuộc loại đối tượng phù hợp.
-2. **Sai kiểu dữ liệu:** receiver đúng nhưng Java không có identity/widening phù hợp giữa kiểu nguồn và kiểu đích.
-3. **Không đủ quyền truy cập:** receiver và kiểu dữ liệu có thể đúng, nhưng quy tắc truy cập Java/JPMS không cho phép thao tác.
+1. **Wrong receiver:** `Field` is right, yet `obj` is `null` or not of an appropriate object type.
+2. **Wrong data type:** receiver is right, yet Java has no matching identity/widening conversion between source and target types.
+3. **Insufficient access permission:** receiver and data type may be right, yet Java/JPMS access rules forbid the operation.
 
-Không nên xử lý mọi lỗi bằng cách gọi `setAccessible(true)`: lời gọi đó không sửa lỗi receiver, không nới quy tắc widening và không làm mọi trường `final` trở nên có thể ghi.
+Do not treat every error by calling `setAccessible(true)`: that call does not fix a wrong receiver, does not relax widening rules, and does not make every `final` field writable.
 
-## 10. Kiểm tra quyền truy cập trên named module
+## 10. Checking access permissions on named modules
 
-Với JPMS, việc nhìn thấy một lớp hoặc lấy được metadata `Field` không có nghĩa có quyền can thiệp vào mọi trường. API phân biệt quyền truy cập thông thường với khả năng thực hiện **deep reflection** vào thành viên không `public`.
+With JPMS, seeing a class or retrieving `Field` metadata does not mean permission to touch every field. The API distinguishes regular access from **deep reflection** on non-`public` members.
 
-- `exports package.name` công khai các kiểu `public` trong package theo quy tắc truy cập module.
-- `opens package.name to other.module` cho phép deep reflection từ module được chỉ định; phạm vi nên được mở hẹp theo nhu cầu thiết kế.
-- `trySetAccessible()` trả về `true` nếu có thể bật quyền truy cập phản chiếu cho đối tượng `Field`, hoặc `false` khi không thể (các lỗi khác do API quy định vẫn có thể xuất hiện).
+- `exports package.name` exposes `public` types in the package per module access rules.
+- `opens package.name to other.module` allows deep reflection from the specified module; scope should be opened narrowly per design needs.
+- `trySetAccessible()` returns `true` if reflective access could be enabled for the `Field` object, or `false` when not possible (other API-defined errors may still occur).
 
-Ví dụ mã ứng dụng dùng metadata có kiểm soát:
+Example of application code using metadata in a controlled manner:
 
 ```java
 Field field = SomeType.class.getDeclaredField("internalCount");
 if (field.trySetAccessible()) {
-    Object value = field.get(instance);  // Vẫn kiểm tra receiver và kiểu.
+    Object value = field.get(instance);  // Still checks receiver and type.
     System.out.println(value);
 } else {
     System.out.println("Package/module does not permit deep reflection");
 }
 ```
 
-Đây là **mẫu minh họa**, trong đó `SomeType` và `instance` đại diện cho kiểu/đối tượng thực của ứng dụng. Khi package nằm trong một named module khác, người duy trì module cần chủ động cấu hình `opens` phù hợp; không nên xem việc thay đổi khả năng truy cập của `Field` như một mẹo tránh quy tắc module.
+This is an **illustrative pattern**, where `SomeType` and `instance` represent the application's actual type/object. When a package resides in another named module, the module maintainer should explicitly configure `opens` as needed; altering `Field` accessibility should not be viewed as a trick to evade module rules.
 
-### Trường `final` trên JDK hiện đại
+### `final` fields on modern JDKs
 
-Nên coi trường `final` là **chỉ đọc qua reflection** trong mã ứng dụng thông thường. Quyền ghi bằng reflection đối với `final` có điều kiện và ngày càng bị giới hạn trên JDK hiện đại, nhất là với `static final`, trường `final` của record hoặc hidden class. Không dựa vào `setAccessible(true)` để sửa `final`: cấu hình JDK và ràng buộc bảo toàn bất biến có thể ngăn thao tác, và các bản JDK mới có thể đưa ra cảnh báo hoặc hạn chế thêm.
+Treat `final` fields as **read-only via reflection** in normal application code. Reflective write access to `final` is conditional and increasingly restricted on modern JDKs, especially for `static final`, record `final` fields, or hidden classes. Do not rely on `setAccessible(true)` to mutate `final`: JDK configurations and invariant-preservation constraints can block the operation, and newer JDKs may issue warnings or further restrictions.
 
-Nếu cần thay đổi trạng thái trong ứng dụng, hãy thiết kế API setter, tạo đối tượng mới hoặc sử dụng cơ chế khởi tạo/serialization được hỗ trợ thay vì ghi đè bất biến bằng reflection.
+If state changes are needed in an application, design setter APIs, construct new objects, or use supported initialization/serialization mechanisms instead of overwriting invariants via reflection.
 
-## 11. Cách tự xây dựng ma trận kiểm thử theo hợp đồng
+## 11. Building a contract-based test matrix yourself
 
-Một bài kiểm thử reflection nên ghi rõ **kiểu field nguồn/đích**, **kiểu accessor**, **receiver** và **kết quả dự kiến**. Ví dụ:
+A reflection test should clearly state **source/target field type**, **accessor type**, **receiver**, and **expected outcome**. Example:
 
-| Trường | Thao tác | Dự kiến | Lý do |
+| Field | Operation | Expected | Reason |
 | --- | --- | --- | --- |
-| `byte small` | `getInt(obj)` | Thành công | Widening `byte → int`. |
+| `byte small` | `getInt(obj)` | Succeeds | Widening `byte → int`. |
 | `byte small` | `setInt(obj, 3)` | `IllegalArgumentException` | Narrowing `int → byte`. |
-| `int count` | `set(obj, Byte.valueOf((byte) 3))` | Thành công | Unboxing rồi widening `byte → int`. |
+| `int count` | `set(obj, Byte.valueOf((byte) 3))` | Succeeds | Unboxing then widening `byte → int`. |
 | `int count` | `set(obj, Long.valueOf(3L))` | `IllegalArgumentException` | Narrowing `long → int`. |
-| `char letter` | `getInt(obj)` | Thành công | Widening `char → int`. |
-| `char letter` | `getShort(obj)` | `IllegalArgumentException` | Không có widening `char → short`. |
-| `boolean active` | `getInt(obj)` | `IllegalArgumentException` | `boolean` không chuyển thành số. |
-| `Integer boxed` | `getInt(obj)` | `IllegalArgumentException` | Primitive getter yêu cầu trường primitive thích hợp. |
-| `String label` | `set(obj, null)` | Thành công | Reference có thể nhận `null`. |
-| `static long shared` | `getLong(null)` | Thành công | Static field không cần instance receiver. |
-| `int count` | `get(null)` | `NullPointerException` | Instance field thiếu receiver. |
+| `char letter` | `getInt(obj)` | Succeeds | Widening `char → int`. |
+| `char letter` | `getShort(obj)` | `IllegalArgumentException` | No `char → short` widening. |
+| `boolean active` | `getInt(obj)` | `IllegalArgumentException` | `boolean` does not convert to numbers. |
+| `Integer boxed` | `getInt(obj)` | `IllegalArgumentException` | Primitive getter requires appropriate primitive field. |
+| `String label` | `set(obj, null)` | Succeeds | References can accept `null`. |
+| `static long shared` | `getLong(null)` | Succeeds | Static field needs no instance receiver. |
+| `int count` | `get(null)` | `NullPointerException` | Instance field missing receiver. |
 
-Có thể thêm test `getFloat`/`getDouble` cho `long` lớn để chứng minh chuyển đổi widening hợp lệ dù kết quả có thể được làm tròn. Khi kiểm chứng trên nhiều JDK, ghi lại `java -version` và chỉ so sánh hành vi được bảo đảm bởi hợp đồng API.
+You can add `getFloat`/`getDouble` tests for large `long` values to demonstrate valid widening conversions even when results may round. When verifying across multiple JDKs, record `java -version` and compare only behavior guaranteed by the API contract.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `Field.get(obj)` của trường `byte` có trả về `int` vì Java thường tự nâng kiểu số nhỏ trong biểu thức không?
+**Q1.** Does `Field.get(obj)` on a `byte` field return `int` because Java normally promotes small numeric types in expressions?
 
-**Trả lời:** Không. Nó trả về `Byte` vì kiểu trường là `byte`. Muốn đọc thành `int`, dùng `getInt(obj)` với widening hợp lệ.
+**Answer:** No. It returns `Byte` because the field type is `byte`. To read as `int`, use `getInt(obj)` with valid widening.
 
-**Câu 2.** Vì sao `field.set(obj, 1)` không nhất thiết ghi được vào trường `byte`, trong khi `byte value = 1;` biên dịch được?
+**Q2.** Why does `field.set(obj, 1)` not necessarily write to a `byte` field, even though `byte value = 1;` compiles?
 
-**Trả lời:** Biểu thức `1` được boxing thành `Integer` khi truyền vào đối số `Object`. Reflection không dùng quy tắc narrowing đặc biệt dành cho hằng số nguyên ở compile time; `int → byte` không là widening. Có thể truyền `Byte.valueOf((byte) 1)` hoặc dùng `setByte`.
+**Answer:** The expression `1` is boxed into `Integer` when passed to the `Object` parameter. Reflection does not apply the special compile-time narrowing rule for integer constants; `int → byte` is not widening. You can pass `Byte.valueOf((byte) 1)` or use `setByte`.
 
-**Câu 3.** Vì sao `getLong(obj)` có thể hợp lệ trên trường `int` nhưng `setLong(obj, 123L)` không?
+**Q3.** Why is `getLong(obj)` valid on an `int` field while `setLong(obj, 123L)` is not?
 
-**Trả lời:** Getter chuyển từ kiểu của trường `int` sang kiểu trả về `long` (widening), còn setter cần chuyển từ đối số `long` sang trường đích `int` (narrowing).
+**Answer:** The getter converts from the field's `int` type to return type `long` (widening), whereas the setter must convert from argument `long` to target field `int` (narrowing).
 
-**Câu 4.** Với trường instance, `receiver == null` và receiver sai lớp có cho cùng ngoại lệ không?
+**Q4.** For an instance field, do `receiver == null` and a wrong-class receiver throw the same exception?
 
-**Trả lời:** Không. Instance receiver `null` gây `NullPointerException`; receiver khác kiểu phù hợp gây `IllegalArgumentException`.
+**Answer:** No. A `null` instance receiver causes `NullPointerException`; a receiver of an incompatible type causes `IllegalArgumentException`.
 
-**Câu 5.** Chỉ cần `getDeclaredField(...)` thành công là đọc được trường `private` của một named module khác?
+**Q5.** Does succeeding with `getDeclaredField(...)` alone allow reading a `private` field of another named module?
 
-**Trả lời:** Không. Lấy metadata và quyền truy cập giá trị là hai chuyện khác nhau; visibility, `exports`/`opens` và quy tắc JPMS vẫn được áp dụng.
+**Answer:** No. Retrieving metadata and permission to access the value are two different things; visibility, `exports`/`opens`, and JPMS rules still apply.
 
-## Tài liệu tham khảo
+## References
 
 - Java SE API — `java.lang.reflect.Field`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html
 - Java SE API — `java.lang.reflect.AccessibleObject`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html
 - Java Language Specification — Widening Primitive Conversion: https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.2
 - OpenJDK JEP 416 — *Reimplement Core Reflection with Method Handles*: https://openjdk.org/jeps/416
 
-Các đường dẫn Java SE 25 là tài liệu tham khảo cho API hiện đại; khi kiểm thử, hãy đối chiếu với tài liệu ứng với **đúng phiên bản JDK đang chạy**.
+The Java SE 25 links are reference docs for modern APIs; when testing, cross-check against the documentation matching the **exact JDK version you are running**.

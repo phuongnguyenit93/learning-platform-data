@@ -1,12 +1,12 @@
-# Tạo mới, ghi đè và ghi nối bằng OpenOption (Java 11+)
+# Creating, Overwriting, and Appending with OpenOption (Java 11+)
 
-## 1. Vì sao cần chỉ rõ chế độ ghi tệp?
+## 1. Why Must You Explicitly Specify the File Write Mode?
 
-Khi thao tác với **tệp văn bản**, cùng một câu lệnh ghi có thể gây ra ba kết quả rất khác nhau: tạo tệp khi chưa có, thay toàn bộ nội dung tệp cũ, hoặc nối thêm nội dung vào cuối. Nếu chọn sai chế độ, chương trình có thể làm mất dữ liệu hoặc giữ lại phần đuôi cũ không mong muốn.
+When working with **text files**, the very same write statement can lead to three very different outcomes: creating a file when it does not exist, replacing the entire contents of an old file, or appending new content to the end. Choosing the wrong mode can cause data loss or leave unwanted trailing data behind.
 
-Java NIO giải quyết điều này bằng các **tùy chọn mở tệp**. `OpenOption` là giao diện biểu diễn một tùy chọn; `StandardOpenOption` là enum triển khai giao diện đó, cung cấp các giá trị `CREATE_NEW`, `CREATE`, `WRITE`, `TRUNCATE_EXISTING`, `APPEND` và nhiều tùy chọn khác.
+Java NIO addresses this through **file open options**. `OpenOption` is an interface representing an option; `StandardOpenOption` is an enum implementing that interface, providing values such as `CREATE_NEW`, `CREATE`, `WRITE`, `TRUNCATE_EXISTING`, `APPEND`, and several others.
 
-Trong Java 11+, phương thức `Files.writeString` là cách gọn để ghi chuỗi văn bản, có thể nhận các `OpenOption` và sử dụng UTF-8 mặc định. Đây là API hiện hành, tiếp tục được hỗ trợ trên các JDK hiện đại.
+In Java 11+, `Files.writeString` is a concise way to write text strings; it accepts `OpenOption`s and uses UTF-8 by default. This is a current API, continuing to be supported on modern JDKs.
 
 ```java
 import java.nio.file.Files;
@@ -14,27 +14,27 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 ```
 
-Thay vì tự kiểm tra tệp rồi đoán cách ghi, hãy **quyết định chính sách dữ liệu** trước khi mở: chỉ được tạo một lần, được phép thay thế, hay chỉ được ghi thêm.
+Instead of checking the file manually and guessing how to write, **decide the data policy** before opening: create-once only, allowed to replace, or append-only.
 
-## 2. Năm StandardOpenOption cần phân biệt
+## 2. Five StandardOpenOptions to Distinguish
 
-| Option | Chức năng | Lưu ý |
+| Option | Function | Notes |
 | --- | --- | --- |
-| `WRITE` | Mở tệp để ghi | Không tự tạo tệp, cũng không mặc nhiên xóa nội dung cũ |
-| `CREATE` | Tạo tệp mới nếu chưa tồn tại | Tệp đã tồn tại sẽ không tự bị cắt về `0` byte |
-| `CREATE_NEW` | Chỉ tạo mới; báo lỗi nếu đường dẫn đã có | Kiểm tra và tạo mới được thực hiện nguyên tử ở bước mở |
-| `TRUNCATE_EXISTING` | Nếu mở tệp đã tồn tại để ghi, cắt kích thước về `0` byte | Dùng để **thay toàn bộ** nội dung |
-| `APPEND` | Đặt vị trí ghi ở cuối tệp | Dùng để **ghi nối**; không kết hợp với `TRUNCATE_EXISTING` |
+| `WRITE` | Opens the file for writing | Does not create the file, nor does it clear old contents by default |
+| `CREATE` | Creates a new file if it does not exist | An existing file is not automatically truncated to `0` bytes |
+| `CREATE_NEW` | Creates only a new file; fails if the path already exists | Existence check and creation are performed atomically at open time |
+| `TRUNCATE_EXISTING` | If opening an existing file for writing, truncates its size to `0` bytes | Used to **replace the entire** content |
+| `APPEND` | Positions writing at the end of the file | Used for **appending**; do not combine with `TRUNCATE_EXISTING` |
 
-**`CREATE` không có nghĩa là ghi đè**. Nó chỉ nói rằng khi đường dẫn **chưa có tệp**, Java có thể tạo tệp mới. Việc xóa nội dung cũ phải được chỉ định riêng bằng `TRUNCATE_EXISTING`.
+**`CREATE` does not mean overwrite**. It only states that when no file **yet exists at the path**, Java may create a new file. Clearing existing content must be specified separately using `TRUNCATE_EXISTING`.
 
-**`CREATE_NEW` khác `CREATE`**: nếu đường dẫn đã tồn tại, `CREATE_NEW` từ chối mở để tạo mới. `CREATE_NEW` cũng từ chối đường dẫn là symbolic link dù đích liên kết không còn. Trong trường hợp đồng thời, thao tác kiểm tra tồn tại và tạo tệp mới là nguyên tử theo hợp đồng API; điều đó không bảo đảm mọi byte của nội dung được ghi như một giao dịch nguyên tử.
+**`CREATE_NEW` differs from `CREATE`**: if the path already exists, `CREATE_NEW` refuses to open for creation. `CREATE_NEW` also rejects paths that are symbolic links even if the link target no longer exists. Under concurrency, the existence check and creation of the new file are atomic per the API contract; that does not guarantee all bytes of the content are written as an atomic transaction.
 
-## 3. Các mẫu ghi thường dùng trong Java 11+
+## 3. Common Write Patterns in Java 11+
 
-Các đoạn code sau giả sử biến `file` đã là một `Path` hợp lệ, thư mục cha có sẵn và phương thức gọi có xử lý `IOException`. Xem chương trình độc lập ở mục 4 nếu muốn biên dịch và chạy ngay.
+The following code snippets assume `file` is already a valid `Path`, its parent directory exists, and the calling method handles `IOException`. See the standalone program in Section 4 if you want to compile and run right away.
 
-### 3.1. Chỉ tạo lần đầu, không được thay tệp cũ
+### 3.1. Create only the first time; never replace an existing file
 
 ```java
 Files.writeString(file, "Nội dung mới\n",
@@ -43,11 +43,11 @@ Files.writeString(file, "Nội dung mới\n",
         StandardOpenOption.WRITE);
 ```
 
-Nếu tệp chưa tồn tại, Java tạo rồi ghi. Nếu đường dẫn đã có, thao tác thất bại; trên hệ thống tệp thông dụng thường nhận `FileAlreadyExistsException`, một lớp con của `IOException`.
+If the file does not exist yet, Java creates and writes it. If the path already exists, the operation fails; on common filesystems it typically throws `FileAlreadyExistsException`, a subclass of `IOException`.
 
-Sử dụng `CREATE_NEW` khi nội dung cũ **phải được bảo toàn**: không làm `if (!Files.exists(file))` rồi mở tệp theo cách cho phép ghi đè, vì tệp có thể xuất hiện giữa lúc kiểm tra và lúc ghi. `CREATE_NEW` gộp bước kiểm tra và tạo mới vào một thao tác mở.
+Use `CREATE_NEW` when existing content **must be preserved**: do not check `if (!Files.exists(file))` and then open the file in a mode that allows overwriting, because the file could appear between check time and write time. `CREATE_NEW` combines the check and creation into a single open operation.
 
-### 3.2. Tạo nếu thiếu, ghi đè toàn bộ nếu đã tồn tại
+### 3.2. Create if missing, overwrite completely if it already exists
 
 ```java
 Files.writeString(file, "Nội dung thay thế\n",
@@ -57,17 +57,17 @@ Files.writeString(file, "Nội dung thay thế\n",
         StandardOpenOption.WRITE);
 ```
 
-`CREATE` cho phép tạo tệp nếu thiếu. `TRUNCATE_EXISTING` cắt nội dung cũ về độ dài `0` khi đã có tệp; sau đó `WRITE` ghi dữ liệu mới.
+`CREATE` allows creating the file if missing. `TRUNCATE_EXISTING` truncates existing content to length `0` if the file already exists; then `WRITE` writes the new data.
 
-Khi **không truyền bất kỳ option nào**, `Files.writeString` dùng mặc định tương đương **`CREATE + TRUNCATE_EXISTING + WRITE`**, đồng thời mã hóa văn bản thành UTF-8:
+When **no options are passed**, `Files.writeString` defaults to the equivalent of **`CREATE + TRUNCATE_EXISTING + WRITE`**, while encoding the text as UTF-8:
 
 ```java
 Files.writeString(file, "Nội dung thay thế\n");
 ```
 
-Vì vậy, cú pháp ngắn `Files.writeString(file, text)` **không phải ghi nối**. Nếu tệp đã có, nội dung cũ có thể bị thay thế toàn bộ.
+Therefore, the short syntax `Files.writeString(file, text)` **is not append mode**. If the file already exists, its old contents can be completely replaced.
 
-### 3.3. Tạo nếu thiếu, ghi nối nếu đã tồn tại
+### 3.3. Create if missing, append if it already exists
 
 ```java
 Files.writeString(file, "Bản ghi tiếp theo\n",
@@ -77,11 +77,11 @@ Files.writeString(file, "Bản ghi tiếp theo\n",
         StandardOpenOption.WRITE);
 ```
 
-Tổ hợp `CREATE + APPEND + WRITE` cho phép tạo tệp khi chưa có và nối thêm nội dung vào cuối khi đã tồn tại. Chỉ dùng `APPEND` mà không `CREATE` không phải chính sách “tự tạo nếu thiếu”.
+Combining `CREATE + APPEND + WRITE` creates the file if absent and appends new content to the end if it already exists. Using `APPEND` alone without `CREATE` is not a "create-if-missing" policy.
 
-**`Files.writeString` không tự chèn dấu xuống dòng**. Nếu muốn mỗi lần ghi nối có một dòng, dữ liệu truyền vào phải có `\n` hoặc `System.lineSeparator()`. Nếu không, hai lần ghi `"hello"` và `"world"` có thể tạo `"helloworld"`.
+**`Files.writeString` does not automatically insert a newline**. If you want each append on its own line, the passed data must contain `\n` or `System.lineSeparator()`. Otherwise, two writes of `"hello"` and `"world"` can produce `"helloworld"`.
 
-### 3.4. Chỉ thay thế khi tệp đã tồn tại
+### 3.4. Replace only when the file already exists
 
 ```java
 Files.writeString(file, "Nội dung mới\n",
@@ -90,26 +90,26 @@ Files.writeString(file, "Nội dung mới\n",
         StandardOpenOption.TRUNCATE_EXISTING);
 ```
 
-Không có `CREATE` nên tệp thiếu sẽ gây lỗi I/O, thay vì âm thầm được tạo. Dùng cách này khi việc thiếu tệp phải được phát hiện.
+Without `CREATE`, a missing file causes an I/O error rather than being silently created. Use this pattern when a missing file must be detected.
 
-### 3.5. Bẫy: chỉ `WRITE` có thể để lại phần đuôi cũ
+### 3.5. Pitfall: `WRITE` alone can leave an old tail behind
 
 ```java
-// File có nội dung "abcdef".
+// File has content "abcdef".
 Files.writeString(file, "XY",
         StandardCharsets.UTF_8,
         StandardOpenOption.WRITE);
 ```
 
-Với tệp `abcdef`, dữ liệu ghi từ đầu có thể tạo **`XYcdef`**: hai byte đầu bị thay, các byte còn lại không bị cắt bỏ. Nếu nội dung mới được mã hóa bằng UTF-8 nhiều byte, phần đuôi cũ có thể còn gây lỗi dữ liệu ký tự.
+With a file containing `abcdef`, writing from the beginning can yield **`XYcdef`**: the first two bytes are overwritten, and the remaining bytes are not truncated. If the new content is encoded in multi-byte UTF-8, the leftover tail bytes can even corrupt character data.
 
-Nếu ý định là ghi đè **toàn bộ tệp**, luôn chỉ rõ `TRUNCATE_EXISTING` thay vì dựa riêng vào `WRITE`.
+If the intent is to overwrite the **entire file**, always specify `TRUNCATE_EXISTING` explicitly rather than relying on `WRITE` alone.
 
-## 4. Chương trình hoàn chỉnh có thể biên dịch và chạy
+## 4. Complete Program Ready to Compile and Run
 
-Ví dụ sau được thiết kế an toàn khi học: tạo một thư mục tạm, ghi ba tệp **trong chính thư mục đó** rồi xóa chúng ở `finally`. Không cần thư viện bên ngoài JDK.
+The following example is designed to be safe while learning: it creates a temporary directory, writes three files **inside that directory**, and deletes them in `finally`. No external libraries beyond the JDK are needed.
 
-Tạo tệp **`TextOpenOptionDemo.java`**:
+Create the file **`TextOpenOptionDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -171,14 +171,14 @@ public class TextOpenOptionDemo {
 }
 ```
 
-Chạy từ thư mục chứa tệp, bằng JDK 11 trở lên. Tùy chọn `--release 11` bảo đảm mã có thể biên dịch theo API và cú pháp Java 11:
+Run from the directory containing the file, using JDK 11 or later. The `--release 11` option ensures the code compiles against Java 11 syntax and APIs:
 
 ```bash
 javac --release 11 TextOpenOptionDemo.java
 java TextOpenOptionDemo
 ```
 
-Kết quả đã xác minh khi biên dịch ở mức Java 11:
+Output verified when compiling at Java 11 level:
 
 ```text
 create-new: first\n
@@ -190,35 +190,35 @@ write-only: XYcdef
 truncate: OK
 ```
 
-Hàm `show` thay ký tự xuống dòng thật bằng hai ký tự `\` và `n`, giúp thấy rõ nội dung tệp. Chương trình thực hiện lần lượt:
+The `show` method replaces real newline characters with the two characters `\` and `n`, making the file contents easy to inspect. The program performs step by step:
 
-1. **Tạo mới:** `CREATE_NEW, WRITE` tạo `notes.txt` chứa `first\n`.
-2. **Tạo lại:** đường dẫn đã tồn tại, nên `CREATE_NEW` thất bại; không ghi `wrong\n` lên nội dung cũ.
-3. **Ghi đè:** `CREATE, TRUNCATE_EXISTING, WRITE` làm tệp chỉ còn `reset\n`.
-4. **Ghi nối:** `CREATE, APPEND, WRITE` thêm `more\n`, cho kết quả `reset\nmore\n`.
-5. **Mặc định:** hai lần `writeString` không option làm tệp cuối cùng chỉ còn `new\n`.
-6. **Ghi từ đầu:** ghi `XY` với `WRITE` cho ra `XYcdef`; thêm `TRUNCATE_EXISTING` khiến tệp chỉ còn `OK`.
+1. **Create new:** `CREATE_NEW, WRITE` creates `notes.txt` containing `first\n`.
+2. **Create again:** the path already exists, so `CREATE_NEW` fails; `wrong\n` is not written over the existing content.
+3. **Overwrite:** `CREATE, TRUNCATE_EXISTING, WRITE` leaves the file with only `reset\n`.
+4. **Append:** `CREATE, APPEND, WRITE` adds `more\n`, producing `reset\nmore\n`.
+5. **Defaults:** two calls to `writeString` without options leave the file with only `new\n`.
+6. **Write from start:** writing `XY` with `WRITE` yields `XYcdef`; adding `TRUNCATE_EXISTING` leaves the file with only `OK`.
 
-Ví dụ bắt `FileAlreadyExistsException` là loại ngoại lệ cụ thể phổ biến trên hệ thống tệp mặc định. Tùy provider, lỗi I/O có thể được biểu diễn khác; ứng dụng vẫn cần chính sách xử lý `IOException`.
+The example catches `FileAlreadyExistsException`, the specific exception common on the default filesystem. Depending on the provider, I/O errors may be represented differently; applications still need an `IOException` handling policy.
 
-## 5. Bảng lựa chọn nhanh
+## 5. Quick Selection Table
 
-| Yêu cầu | Tổ hợp option | Tệp chưa có | Tệp đã có |
+| Requirement | Option Combination | File Absent | File Exists |
 | --- | --- | --- | --- |
-| Chỉ tạo duy nhất, không đụng tệp cũ | `CREATE_NEW, WRITE` | Tạo, ghi | Báo lỗi |
-| Tạo hoặc ghi đè **toàn bộ** | `CREATE, TRUNCATE_EXISTING, WRITE` | Tạo, ghi | Cắt về `0` rồi ghi |
-| Tạo hoặc ghi **nối cuối** | `CREATE, APPEND, WRITE` | Tạo, ghi | Thêm cuối tệp |
-| Chỉ ghi đè khi đã tồn tại | `WRITE, TRUNCATE_EXISTING` | Báo lỗi | Cắt về `0` rồi ghi |
-| Chỉ ghi từ đầu và giữ phần đuôi | `WRITE` | Báo lỗi | Có thể giữ phần đuôi cũ |
-| Gọi `Files.writeString(path, text)` không option | Mặc định `CREATE, TRUNCATE_EXISTING, WRITE` | Tạo, ghi | Cắt về `0` rồi ghi |
+| Create uniquely only, never touch existing file | `CREATE_NEW, WRITE` | Creates, writes | Reports error |
+| Create or overwrite **completely** | `CREATE, TRUNCATE_EXISTING, WRITE` | Creates, writes | Truncates to `0`, then writes |
+| Create or **append to end** | `CREATE, APPEND, WRITE` | Creates, writes | Appends to end of file |
+| Overwrite only if already existing | `WRITE, TRUNCATE_EXISTING` | Reports error | Truncates to `0`, then writes |
+| Write from start and keep trailing bytes | `WRITE` | Reports error | May retain old trailing bytes |
+| Call `Files.writeString(path, text)` with no options | Defaults to `CREATE, TRUNCATE_EXISTING, WRITE` | Creates, writes | Truncates to `0`, then writes |
 
-Bảng trên mô tả ngữ nghĩa khi ghi qua `Files.writeString`. Các phương thức mở tệp khác có thể có quy tắc mặc định riêng; khi đổi API, cần xem Javadoc của phương thức đó.
+The table above describes the semantics when writing via `Files.writeString`. Other file-opening methods may have their own default rules; when switching APIs, check that method's Javadoc.
 
-## 6. UTF-8, xuống dòng và thư mục cha
+## 6. UTF-8, Line Endings, and Parent Directories
 
-### Mã hóa văn bản
+### Text encoding
 
-`Files.writeString(Path, CharSequence)` dùng charset **UTF-8** theo mặc định trong Java 11+. Có thể truyền `StandardCharsets.UTF_8` tường minh nếu dự án yêu cầu làm rõ encoding:
+`Files.writeString(Path, CharSequence)` uses the **UTF-8** charset by default in Java 11+. You can pass `StandardCharsets.UTF_8` explicitly if project conventions call for making the encoding clear:
 
 ```java
 Files.writeString(file, "Xin chào, Java!\n",
@@ -228,20 +228,20 @@ Files.writeString(file, "Xin chào, Java!\n",
         StandardOpenOption.WRITE);
 ```
 
-Khi đọc lại, nên thống nhất charset:
+When reading back, use a matching charset:
 
 ```java
 String content = Files.readString(file, StandardCharsets.UTF_8);
 ```
 
-`writeString` ghi các ký tự được truyền vào, **không tự thêm `\n`**. Dùng `"\n"` nếu định dạng tệp quy định LF; dùng `System.lineSeparator()` nếu muốn dấu kết thúc dòng theo môi trường chạy.
+`writeString` writes the passed characters verbatim, **without adding `\n`**. Use `"\n"` if the file format specifies LF; use `System.lineSeparator()` if you want the line terminator of the runtime environment.
 
-### Thư mục cha không tự sinh
+### Parent directories are not auto-created
 
-`CREATE` cho phép tạo **tệp mới**, không tạo toàn bộ thư mục cha. Khi `output/reports` chưa có, cần chủ động tạo:
+`CREATE` allows creating a **new file**, not the entire parent directory tree. When `output/reports` does not exist yet, create it explicitly:
 
 ```java
-// Mảnh mã trong phương thức xử lý IOException.
+// Snippet inside a method handling IOException.
 Path file = Path.of("output", "reports", "note.txt");
 Files.createDirectories(file.getParent());
 
@@ -252,50 +252,50 @@ Files.writeString(file, "Báo cáo\n",
         StandardOpenOption.WRITE);
 ```
 
-Đường dẫn tương đối được tính từ thư mục làm việc của tiến trình. Với ứng dụng thực, lấy đường dẫn từ cấu hình, xác minh quyền ghi và chỉ tạo thư mục nếu chính sách cho phép.
+Relative paths are resolved from the process's working directory. In real applications, obtain the path from configuration, verify write permissions, and only create directories if policy allows.
 
-## 7. Trường hợp sai, lỗi I/O và giới hạn an toàn
+## 7. Invalid Cases, I/O Errors, and Safety Limits
 
-### Không kết hợp `APPEND` với `TRUNCATE_EXISTING`
+### Do not combine `APPEND` with `TRUNCATE_EXISTING`
 
-`APPEND` muốn giữ nội dung cũ và nối ở cuối, trong khi `TRUNCATE_EXISTING` yêu cầu cắt nội dung. Đây là tổ hợp không hợp lệ:
+`APPEND` intends to preserve old content and add at the end, whereas `TRUNCATE_EXISTING` requests truncating the content. This is an invalid combination:
 
 ```java
-// CỐ Ý SAI: không dùng chung APPEND với TRUNCATE_EXISTING.
+// INTENTIONALLY WRONG: do not combine APPEND with TRUNCATE_EXISTING.
 Files.writeString(file, "x", StandardCharsets.UTF_8,
         StandardOpenOption.APPEND,
         StandardOpenOption.TRUNCATE_EXISTING);
 ```
 
-`APPEND` cũng không được dùng chung với `READ` trong quy tắc mở kênh `Files.newByteChannel`. Chọn chính sách ghi nối hoặc ghi đè theo nhu cầu, không trộn các option trái nghĩa.
+`APPEND` also cannot be combined with `READ` under `Files.newByteChannel` channel-opening rules. Choose either an append or overwrite policy as needed; do not mix contradictory options.
 
-### Ghi nối không bảo đảm mọi tiến trình ghi nguyên tử
+### Appending does not guarantee atomic writes across processes
 
-`APPEND` xác định vị trí ghi ở cuối tệp. Tuy nhiên, việc chuyển đến cuối và ghi dữ liệu có thể **không nguyên tử giữa nhiều tiến trình** trên mọi hệ thống tệp. Khi nhiều thread hoặc chương trình cùng ghi một tệp, cần thiết kế đồng bộ/file lock hoặc cơ chế logging đáng tin cậy.
+`APPEND` positions writes at the end of the file. However, seeking to the end and writing data may **not be atomic across multiple processes** on all filesystems. When multiple threads or programs write to the same file concurrently, design synchronization/file locking or a reliable logging mechanism.
 
-### `CREATE_NEW` nguyên tử ở lúc tạo, không nguyên tử toàn bộ nội dung
+### `CREATE_NEW` is atomic at creation time, not across all written content
 
-`CREATE_NEW` bảo vệ thao tác **kiểm tra đường dẫn tồn tại và tạo tệp**. Nó không bảo đảm dữ liệu ghi xong nếu giữa chừng có lỗi I/O, mất điện hoặc hết dung lượng. Tương tự, `TRUNCATE_EXISTING` có thể cắt tệp trước khi hoàn tất ghi; sau lỗi, nội dung có thể rỗng hoặc chỉ có một phần.
+`CREATE_NEW` protects the **path-existence-check-and-file-creation** step. It does not guarantee the write completes if an I/O error, power loss, or out-of-disk condition occurs midway. Likewise, `TRUNCATE_EXISTING` may truncate the file before writing finishes; after an error, content may be empty or partial.
 
-Nếu hệ thống cần thay tệp quan trọng an toàn hơn, có thể viết dữ liệu sang một tệp tạm cùng hệ thống tệp, rồi dùng `Files.move` với `StandardCopyOption.ATOMIC_MOVE` **khi provider hỗ trợ**. Cần xử lý lỗi move và các yêu cầu về đồng bộ/durability riêng; bản thân `writeString` không phải giao dịch cơ sở dữ liệu.
+If a system needs safer replacement of critical files, it can write data to a temporary file on the same filesystem, then use `Files.move` with `StandardCopyOption.ATOMIC_MOVE` **when supported by the provider**. Move failures and separate sync/durability requirements still need handling; `writeString` itself is not a database transaction.
 
-### Bảng lỗi phổ biến
+### Common error table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng giải quyết |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `FileAlreadyExistsException` | `CREATE_NEW` gặp đường dẫn đã tồn tại | Giữ nguyên tệp; chỉ đổi sang chế độ thay thế nếu nghiệp vụ cho phép |
-| `NoSuchFileException` | Thiếu tệp khi chỉ có `WRITE`, hoặc thiếu thư mục cha | Cân nhắc `CREATE` hoặc tạo thư mục cha bằng `createDirectories` |
-| Nội dung đuôi cũ còn lại | Có `WRITE` nhưng thiếu `TRUNCATE_EXISTING` | Với ghi đè toàn bộ, thêm `TRUNCATE_EXISTING` |
-| Hai bản ghi dính vào nhau | `writeString` không chèn xuống dòng | Thêm `\n`/`System.lineSeparator()` |
-| `IllegalArgumentException` về option | Tổ hợp không hợp lệ, như `APPEND` và `TRUNCATE_EXISTING` | Chọn tổ hợp rõ chính sách |
-| `AccessDeniedException` hoặc `IOException` | Quyền, đường dẫn, thiết bị, lỗi I/O hoặc file system | Kiểm tra thông tin ngoại lệ và điều kiện vận hành |
-| Ký tự bị lỗi | Charset đọc/ghi không thống nhất hoặc tệp hỏng khi ghi dở | Sử dụng UTF-8 nhất quán và xử lý lỗi ghi |
+| `FileAlreadyExistsException` | `CREATE_NEW` encounters an existing path | Keep the existing file; switch to replace mode only if business rules allow |
+| `NoSuchFileException` | Missing file with `WRITE` only, or missing parent directory | Consider `CREATE` or create parent directories via `createDirectories` |
+| Old trailing content remains | `WRITE` used without `TRUNCATE_EXISTING` | For full overwrite, add `TRUNCATE_EXISTING` |
+| Two records run together | `writeString` does not insert a newline | Add `\n`/`System.lineSeparator()` |
+| `IllegalArgumentException` on options | Invalid combination, such as `APPEND` and `TRUNCATE_EXISTING` | Pick a policy-consistent option combination |
+| `AccessDeniedException` or `IOException` | Permissions, path, device, I/O or file system failure | Inspect exception details and operational environment |
+| Corrupted characters | Mismatched read/write charsets or file corrupted by partial write | Use UTF-8 consistently and handle write errors |
 
-Không tự coi việc mở/ghi là luôn thành công. Trong code sản xuất, xử lý ngoại lệ theo chính sách ứng dụng, báo rõ lỗi có thể khắc phục và tránh bỏ qua lỗi ghi.
+Never assume opening or writing always succeeds. In production code, handle exceptions per application policy, clearly report recoverable errors, and avoid ignoring write failures.
 
-## 8. Nhiều lần ghi: Files.newBufferedWriter
+## 8. Multiple Writes: Files.newBufferedWriter
 
-Khi muốn viết nhiều đoạn hoặc nhiều dòng trong một lần mở tệp, `Files.newBufferedWriter` vẫn là API phù hợp. Nó nhận cùng họ `StandardOpenOption`; đóng tài nguyên qua `try`-with-resources. Ví dụ dưới là **mảnh mã** đặt trong phương thức xử lý `IOException`:
+When you want to write multiple segments or lines in a single file open, `Files.newBufferedWriter` remains the right API. It accepts the same family of `StandardOpenOption`s and closes resources via `try`-with-resources. The example below is a **snippet** placed inside a method handling `IOException`:
 
 ```java
 import java.io.BufferedWriter;
@@ -316,42 +316,42 @@ try (BufferedWriter out = Files.newBufferedWriter(
 }
 ```
 
-`BufferedWriter.newLine()` dùng dấu xuống dòng của nền tảng. `try`-with-resources tự đóng writer kể cả khi có ngoại lệ sau khi mở. Nếu ứng dụng yêu cầu logging nhiều tiến trình, xoay vòng và retention, hãy dùng framework logging phù hợp; ví dụ này nhằm giải thích chính sách mở tệp.
+`BufferedWriter.newLine()` uses the platform's line separator. `try`-with-resources closes the writer automatically even if an exception occurs after opening. If the application requires multi-process logging, log rotation, and retention, use an appropriate logging framework; this example is meant to illustrate file-open policies.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1.** Muốn tạo file `invoice.txt` mới nhưng không được thay thế file đã có, sử dụng gì?
+**Exercise 1.** You want to create a new `invoice.txt` file without replacing an existing file. What should you use?
 
-**Đáp án:** `CREATE_NEW + WRITE`. Không kiểm tra `Files.exists` rồi ghi bằng chế độ thay thế.
+**Answer:** `CREATE_NEW + WRITE`. Do not check `Files.exists` and then write in replacement mode.
 
-**Bài 2.** Một file chứa `abcdef`, ghi `XY` bằng `WRITE` có thể cho kết quả nào? Muốn chỉ còn `XY` phải làm gì?
+**Exercise 2.** A file contains `abcdef`; writing `XY` with `WRITE` can produce what result? What must you do if you want only `XY` to remain?
 
-**Đáp án:** `XYcdef`, vì byte cũ ở phần đuôi có thể còn lại. Thêm `TRUNCATE_EXISTING`.
+**Answer:** `XYcdef`, because old bytes in the tail may remain. Add `TRUNCATE_EXISTING`.
 
-**Bài 3.** Muốn ghi từng dòng sự kiện vào cuối `events.txt` và tự tạo file khi thiếu?
+**Exercise 3.** You want to write event lines to the end of `events.txt` and automatically create the file if missing?
 
-**Đáp án:** `CREATE + APPEND + WRITE`, kèm xuống dòng trong dữ liệu hoặc `BufferedWriter.newLine()`, đồng thời tạo thư mục cha nếu chưa có.
+**Answer:** `CREATE + APPEND + WRITE`, along with newlines in the data or `BufferedWriter.newLine()`, and create the parent directory if it does not exist yet.
 
-**Bài 4.** `Files.writeString(file, "new")` không truyền option có mặc định là nối hay thay?
+**Exercise 4.** Does `Files.writeString(file, "new")` without options default to append or replace?
 
-**Đáp án:** **Thay toàn bộ**, vì mặc định `CREATE + TRUNCATE_EXISTING + WRITE`.
+**Answer:** **Replace completely**, because it defaults to `CREATE + TRUNCATE_EXISTING + WRITE`.
 
-**Bài 5.** Khi dùng `CREATE_NEW`, điều gì là nguyên tử và điều gì không được bảo đảm nguyên tử?
+**Exercise 5.** When using `CREATE_NEW`, what is atomic and what is not guaranteed to be atomic?
 
-**Đáp án:** Kiểm tra-tạo tệp khi mở là nguyên tử; toàn bộ việc ghi dữ liệu không được bảo đảm là một giao dịch nguyên tử.
+**Answer:** The check-and-create step at file open is atomic; writing the entire content is not guaranteed to be an atomic transaction.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Với tệp văn bản Java 11+, `Files.writeString` là cách đơn giản để ghi UTF-8, nhưng phải chọn rõ chính sách mở tệp:
+For Java 11+ text files, `Files.writeString` is a simple way to write UTF-8, provided you choose the file open policy explicitly:
 
-- **Tạo duy nhất, không ghi đè:** `CREATE_NEW + WRITE`.
-- **Tạo hoặc thay toàn bộ:** `CREATE + TRUNCATE_EXISTING + WRITE`.
-- **Tạo hoặc ghi nối cuối:** `CREATE + APPEND + WRITE`.
-- **Chỉ thay file có sẵn:** `WRITE + TRUNCATE_EXISTING`.
+- **Create uniquely, never overwrite:** `CREATE_NEW + WRITE`.
+- **Create or replace completely:** `CREATE + TRUNCATE_EXISTING + WRITE`.
+- **Create or append to end:** `CREATE + APPEND + WRITE`.
+- **Replace existing file only:** `WRITE + TRUNCATE_EXISTING`.
 
-`Files.writeString` không tự thêm dòng mới. Không có option thì nó mặc định **tạo hoặc ghi đè toàn bộ**, còn `WRITE` đơn lẻ có thể giữ phần đuôi cũ. Các kỹ thuật này vẫn là kiến thức áp dụng được hiện nay; cần thêm xử lý lỗi, chính sách file path, đồng thời và an toàn dữ liệu theo mức độ quan trọng của tệp.
+`Files.writeString` does not automatically add a newline. Without options, it defaults to **create or overwrite completely**, while `WRITE` alone can keep old trailing bytes. These techniques remain applicable today; add error handling, path policies, concurrency controls, and data safety appropriate to the file's criticality.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Java SE 25 — StandardOpenOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html)
 - [Java SE 25 — Files.writeString, newBufferedWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html)

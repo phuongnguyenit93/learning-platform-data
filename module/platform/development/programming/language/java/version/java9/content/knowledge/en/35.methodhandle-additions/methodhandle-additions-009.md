@@ -1,47 +1,47 @@
-# Kiểm tra MethodType của từng bước kết hợp MethodHandle trong Java
+# Verifying MethodType at Each Step of MethodHandle Composition in Java
 
-## Mục tiêu
+## Objectives
 
-Trong nhóm **MethodHandle mở rộng**, việc kết hợp nhiều method handle đòi hỏi kiểm tra chính xác chữ ký ở từng bước. **MethodType** mô tả kiểu trả về và danh sách kiểu tham số của một lời gọi. Mỗi MethodHandle có một MethodType cố định, có thể đọc bằng phương thức **type()**.
+In the **MethodHandle additions** group, composing multiple method handles requires verifying the exact signature at every step. **MethodType** describes the return type and parameter type list of an invocation. Every MethodHandle has a fixed MethodType, which can be read via the **type()** method.
 
-Khi ghép các handle bằng những combinator như **filterArguments()**, **filterReturnValue()**, **collectArguments()**, **foldArguments()**, **guardWithTest()** hoặc **permuteArguments()**, kiểu đầu ra của bước trước phải tương thích với kiểu đầu vào mà bước sau yêu cầu. Một pipeline có thể hợp lệ ở từng handle riêng lẻ nhưng thất bại tại điểm ghép vì sai kiểu trả về, sai vị trí tham số, sai thứ tự hoặc khác biệt giữa kiểu primitive và wrapper.
+When chaining handles using combinators such as **filterArguments()**, **filterReturnValue()**, **collectArguments()**, **foldArguments()**, **guardWithTest()**, or **permuteArguments()**, the output type of the previous step must be compatible with the input type required by the next step. A pipeline may be valid at each individual handle yet fail at a composition point due to a mismatched return type, wrong parameter position, wrong order, or a difference between primitive and wrapper types.
 
-Cách làm an toàn là xác định MethodType ban đầu, tính kiểu mong đợi sau mỗi combinator, gọi **type()** để kiểm tra kết quả thực tế và chỉ dùng **asType()** khi thật sự muốn thêm một bước chuyển đổi kiểu.
+The safe approach is to determine the initial MethodType, compute the expected type after each combinator, call **type()** to verify the actual result, and use **asType()** only when intentionally adding a type-conversion step.
 
-## 1. MethodType mô tả chữ ký của MethodHandle
+## 1. MethodType describes a MethodHandle's signature
 
-Một MethodType chứa:
+A MethodType contains:
 
-- Kiểu trả về của lời gọi.
-- Số lượng tham số.
-- Kiểu của từng tham số theo đúng thứ tự.
+- The return type of the invocation.
+- The number of parameters.
+- The type of each parameter in exact order.
 
-Ví dụ:
+Example:
 
 ```java
 MethodType type = MethodType.methodType(
         String.class, int.class, boolean.class);
 ```
 
-Chữ ký này có nghĩa là phương thức nhận một int và một boolean, rồi trả về String:
+This signature means the method takes an int and a boolean, and returns String:
 
 ```text
 (int, boolean)String
 ```
 
-Một số MethodType thường gặp:
+Some common MethodTypes:
 
-| MethodType | Ý nghĩa |
+| MethodType | Meaning |
 |---|---|
-| ()void | Không nhận tham số, không trả về giá trị |
-| ()int | Không nhận tham số, trả về int |
-| (String)int | Nhận String, trả về int |
-| (int, int)int | Nhận hai int, trả về int |
-| (Object)String | Nhận Object, trả về String |
+| ()void | Takes no parameters, returns no value |
+| ()int | Takes no parameters, returns int |
+| (String)int | Takes String, returns int |
+| (int, int)int | Takes two ints, returns int |
+| (Object)String | Takes Object, returns String |
 
-MethodType phân biệt chính xác primitive và reference type. Các kiểu int, long, boolean khác Integer, Long, Boolean. String khác Object. Số lượng tham số và thứ tự tham số cũng là một phần của chữ ký.
+MethodType distinguishes primitive and reference types precisely. Types int, long, boolean differ from Integer, Long, Boolean. String differs from Object. Parameter count and parameter order are also part of the signature.
 
-Các phương thức hữu ích:
+Useful methods:
 
 ```java
 MethodType type = handle.type();
@@ -53,13 +53,13 @@ Class<?> firstParameter = type.parameterType(0);
 List<Class<?>> parameters = type.parameterList();
 ```
 
-MethodType là immutable. Các phương thức như **changeReturnType()**, **changeParameterType()**, **insertParameterTypes()** và **dropParameterTypes()** tạo MethodType mới thay vì sửa đối tượng hiện có.
+MethodType is immutable. Methods like **changeReturnType()**, **changeParameterType()**, **insertParameterTypes()**, and **dropParameterTypes()** create a new MethodType rather than mutating the existing object.
 
-## 2. Tạo và kiểm tra MethodType ngay từ đầu
+## 2. Creating and verifying MethodType from the start
 
-Khi tìm một method handle bằng Lookup, MethodType truyền vào phải mô tả đúng phương thức cần tìm.
+When looking up a method handle via Lookup, the supplied MethodType must describe the target method accurately.
 
-Ví dụ tìm static method nhận String và trả int:
+Example looking up a static method taking String and returning int:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -70,7 +70,7 @@ MethodHandle parser = lookup.findStatic(
         MethodType.methodType(int.class, String.class));
 ```
 
-Sau khi tìm được handle, luôn có thể kiểm tra lại:
+After obtaining the handle, you can always double-check:
 
 ```java
 MethodType actual = parser.type();
@@ -83,15 +83,15 @@ if (!actual.equals(expected)) {
 }
 ```
 
-Với instance method, MethodHandle tạo bởi **findVirtual()** có thêm receiver làm tham số đầu tiên của handle. Ví dụ, một instance method String transform(int) của lớp Worker có handle type là **(Worker, int)String**. Cần tính receiver này khi kiểm tra các bước kết hợp tiếp theo.
+For instance methods, a MethodHandle created by **findVirtual()** adds the receiver as the handle's first parameter. For example, an instance method String transform(int) on class Worker has handle type **(Worker, int)String**. Account for this receiver when checking subsequent composition steps.
 
-Nếu method được tìm không tồn tại, Lookup có thể ném **NoSuchMethodException**. Nếu caller không có quyền truy cập, có thể ném **IllegalAccessException**. Kiểu trả về hoặc tham số sai trong descriptor cũng khiến việc tìm handle thất bại.
+If the method being looked up does not exist, Lookup may throw **NoSuchMethodException**. If the caller lacks access permission, it may throw **IllegalAccessException**. A wrong return type or parameter in the descriptor also causes lookup to fail.
 
-## 3. Kiểm tra sau từng combinator
+## 3. Verifying after each combinator
 
-Không chỉ kiểm tra handle ban đầu và handle cuối cùng. Hãy đặt một điểm kiểm tra sau mỗi bước ghép. Khi pipeline dài, điều này giúp xác định chính xác combinator nào tạo ra chữ ký ngoài dự kiến.
+Do not verify only the initial handle and the final handle. Place a checkpoint after every composition step. When a pipeline is long, this pinpoints exactly which combinator produced an unexpected signature.
 
-Một helper đơn giản:
+A simple helper:
 
 ```java
 static MethodHandle checkType(
@@ -111,7 +111,7 @@ static MethodHandle checkType(
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 MethodHandle next = checkType(
@@ -120,21 +120,21 @@ MethodHandle next = checkType(
         MethodType.methodType(int.class, String.class));
 ```
 
-Đối chiếu bằng **equals()** giúp kiểm tra cả kiểu trả về, số lượng tham số, kiểu từng tham số và thứ tự. Nếu chỉ in type ra console mà không so sánh, sai lệch có thể bị bỏ sót trong log dài.
+Comparing with **equals()** checks the return type, parameter count, individual parameter types, and ordering. Simply printing types to the console without comparing them risks overlooking discrepancies in long logs.
 
-## 4. Các quy tắc kiểu của combinator thường dùng
+## 4. Type rules of commonly used combinators
 
 ### filterArguments()
 
-Combinator này chèn một hoặc nhiều filter trước các tham số tương ứng của target.
+This combinator inserts one or more filters before corresponding parameters of target.
 
-Với mỗi vị trí được lọc:
+For each filtered position:
 
-- Kiểu trả về của filter phải khớp kiểu tham số tương ứng của target.
-- Các tham số của filter thay thế tham số target đó trong MethodType mới.
-- Kiểu trả về của handle kết quả giữ nguyên kiểu trả về của target.
+- The filter's return type must match the corresponding parameter type of target.
+- The filter's parameters replace that target parameter in the new MethodType.
+- The return type of the resulting handle preserves target's return type.
 
-Ví dụ target là (String)int và filter là (String)String. Filter chuyển đổi đầu vào String trước khi target chạy. Kết quả vẫn có type (String)int.
+For example, target is (String)int and filter is (String)String. The filter transforms the String input before target runs. The result still has type (String)int.
 
 ```java
 MethodHandle normalizedParser =
@@ -145,17 +145,17 @@ System.out.println(normalizedParser.type());
 // (String)int
 ```
 
-Nếu filter trả về kiểu không khớp tham số target ở vị trí đó, combinator không thể tạo pipeline theo chữ ký yêu cầu.
+If the filter returns a type that does not match target's parameter at that position, the combinator cannot build the pipeline with the requested signature.
 
 ### filterReturnValue()
 
-Combinator này nối một filter vào giá trị trả về của target:
+This combinator attaches a filter to the return value of target:
 
-- Tham số của filter phải nhận kiểu trả về của target.
-- Các tham số của handle kết quả giống target.
-- Kiểu trả về của handle kết quả là kiểu trả về của filter.
+- The filter's parameter must accept target's return type.
+- The parameters of the resulting handle match target's parameters.
+- The return type of the resulting handle is the filter's return type.
 
-Ví dụ target (String)int và formatter (int)String tạo thành handle (String)String:
+For example, target (String)int and formatter (int)String produce handle (String)String:
 
 ```java
 MethodHandle formatted =
@@ -166,38 +166,38 @@ System.out.println(formatted.type());
 // (String)String
 ```
 
-Nếu target trả void, filter phải là một handle không tham số; kết quả giữ các tham số target và dùng kiểu trả về của filter.
+If target returns void, the filter must be a zero-argument handle; the result preserves target's parameters and uses the filter's return type.
 
 ### collectArguments()
 
-Combinator này đưa kết quả của một handle vào một vị trí tham số của target:
+This combinator feeds the result of a handle into one parameter position of target:
 
-- Kiểu trả về của filter phải khớp kiểu tham số target tại vị trí được chọn.
-- Các tham số của filter được đưa vào MethodType kết quả tại vị trí đó.
-- Các tham số target khác vẫn được giữ theo thứ tự.
+- The filter's return type must match target's parameter type at the chosen position.
+- The filter's parameters are inserted into the resulting MethodType at that position.
+- Other target parameters remain in order.
 
-Ví dụ target nhận (int, String)String và filter nhận (String)int. Khi collectArguments tại vị trí 0, kết quả nhận (String, String)String: tham số String đầu tiên được đưa qua filter thành int, tham số String thứ hai tiếp tục đi vào target.
+For example, target accepts (int, String)String and filter accepts (String)int. When calling collectArguments at position 0, the result accepts (String, String)String: the first String parameter passes through filter to become int, and the second String parameter continues directly to target.
 
-Với filter trả void, filter được thực hiện như bước phụ và các tham số target tại vị trí ghép vẫn được giữ. Vì vậy, cần kiểm tra chính xác MethodType sau khi tạo thay vì suy luận chỉ từ số lượng tham số.
+For a void-returning filter, the filter executes as a side step and target's parameters at the insertion position are preserved. Therefore, verify the exact MethodType after creation rather than inferring from parameter counts alone.
 
 ### foldArguments()
 
-Combinator này kết hợp một bước tính toán với target, đưa kết quả của combiner vào target theo quy tắc của overload được chọn. Các tham số đầu vào có thể được dùng chung giữa combiner và target.
+This combinator combines a computation step with target, feeding the combiner's result into target per the rules of the chosen overload. Input parameters can be shared between combiner and target.
 
-Có hai overload chính: **foldArguments(target, combiner)** và **foldArguments(target, pos, combiner)**. Vị trí pos ảnh hưởng đến nhóm tham số được combiner tiêu thụ và vị trí nhận kết quả trong target.
+There are two main overloads: **foldArguments(target, combiner)** and **foldArguments(target, pos, combiner)**. The pos position affects which parameter group combiner consumes and where target receives the result.
 
-Do quy tắc phụ thuộc overload và kiểu trả về của combiner, hãy xác định chữ ký của cả hai handle, tạo kết quả, rồi kiểm tra ngay **result.type()**. Không dùng foldArguments chỉ dựa trên cảm giác rằng combiner chạy trước target; thứ tự tham số cũng là một phần của hợp đồng.
+Because the rules depend on the overload and combiner's return type, determine both handles' signatures, build the result, and immediately check **result.type()**. Do not use foldArguments purely on the intuition that combiner runs before target; parameter ordering is also part of the contract.
 
 ### guardWithTest()
 
-Combinator này chọn một trong hai target dựa trên kết quả boolean của test:
+This combinator selects one of two targets based on the boolean result of test:
 
-- Test phải trả boolean.
-- Các tham số của test phải khớp phần đầu danh sách tham số của target.
-- Target và fallback phải có cùng MethodType.
-- Handle kết quả có MethodType bằng target.
+- Test must return boolean.
+- Test's parameters must match a leading prefix of target's parameter list.
+- Target and fallback must have the exact same MethodType.
+- The resulting handle has the same MethodType as target.
 
-Ví dụ test (String)boolean, target (String)String và fallback (String)String tạo ra kết quả (String)String:
+For example, test (String)boolean, target (String)String, and fallback (String)String produce result (String)String:
 
 ```java
 MethodHandle guarded = MethodHandles.guardWithTest(
@@ -207,37 +207,37 @@ System.out.println(guarded.type());
 // (String)String
 ```
 
-Nếu target và fallback khác kiểu trả về hoặc khác kiểu tham số, không thể ghép thành một nhánh có chữ ký thống nhất.
+If target and fallback differ in return type or parameter types, they cannot be combined into a single consistently typed branch.
 
 ### permuteArguments()
 
-Combinator này đổi thứ tự, lặp lại hoặc bỏ qua tham số đầu vào khi chuyển chúng tới target.
+This combinator reorders, duplicates, or drops input parameters when forwarding them to target.
 
-- MethodType mới phải có cùng kiểu trả về với target.
-- Mảng reorder có một phần tử cho mỗi tham số target.
-- Mỗi chỉ số chỉ ra tham số trong MethodType mới sẽ cấp dữ liệu cho tham số target tương ứng.
-- Kiểu tại vị trí được chọn phải khớp kiểu tham số target.
+- The new MethodType must have the same return type as target.
+- The reorder array has one element per target parameter.
+- Each index specifies which parameter in the new MethodType supplies data for the corresponding target parameter.
+- The type at the selected position must match target's parameter type.
 
-Ví dụ target (String, String)String có thể được tạo thành handle (String, String, String)String với reorder {2, 0}. Handle kết quả nhận ba String, dùng tham số thứ ba làm đối số đầu tiên của target và tham số thứ nhất làm đối số thứ hai; tham số thứ hai của handle kết quả không được dùng.
+For example, target (String, String)String can be turned into handle (String, String, String)String with reorder {2, 0}. The resulting handle takes three Strings, uses the third parameter as target's first argument and the first parameter as target's second argument; the second parameter of the resulting handle is unused.
 
 ### catchException()
 
-Combinator này tạo handle bắt một loại exception từ target rồi chuyển sang handler:
+This combinator creates a handle that catches a type of exception from target and transfers control to handler:
 
-- Kiểu trả về của handler phải khớp kiểu trả về của target.
-- Tham số đầu tiên của handler phải nhận được loại exception đã chọn.
-- Các tham số tiếp theo của handler tương ứng với phần đầu danh sách tham số của target.
-- Handle kết quả giữ MethodType của target.
+- Handler's return type must match target's return type.
+- Handler's first parameter must accept the chosen exception type.
+- Handler's subsequent parameters correspond to a leading prefix of target's parameter list.
+- The resulting handle preserves target's MethodType.
 
-Đọc kỹ chữ ký handler khi chỉ cần một phần tham số target. Nếu handler nhận sai loại exception hoặc trả về sai kiểu, bước kết hợp sẽ thất bại.
+Inspect handler's signature carefully when only a subset of target's parameters is needed. If handler takes the wrong exception type or returns the wrong type, composition will fail.
 
-## 5. Khác biệt giữa kiểm tra chính xác và thích nghi kiểu
+## 5. Difference between exact checking and type adaptation
 
-Một điểm dễ nhầm là **MethodType chính xác** và **MethodType có thể chuyển đổi** không phải một khái niệm.
+A common source of confusion is that an **exact MethodType** and a **convertible MethodType** are not the same concept.
 
 ### asType()
 
-**asType()** tạo một handle adapter có MethodType mới nếu các chuyển đổi tham số và kết quả được phép:
+**asType()** creates an adapter handle with a new MethodType if parameter and return conversions are permitted:
 
 ```java
 MethodType genericType =
@@ -249,58 +249,58 @@ System.out.println(generic.type());
 // (Object)Object
 ```
 
-Trong ví dụ, adapter nhận Object, chuyển đầu vào sang String để gọi handle gốc, rồi trả kết quả String dưới dạng Object. Handle gốc vẫn giữ MethodType ban đầu; chỉ handle adapter có type mới.
+In this example, the adapter accepts Object, converts the input to String to call the original handle, and returns the String result as Object. The original handle retains its original MethodType; only the adapter handle has the new type.
 
-Chuyển đổi reference có thể cần cast khi chạy. Boxing và unboxing cũng có thể được áp dụng cho primitive/wrapper. Nếu giá trị runtime không phù hợp, lời gọi có thể ném ClassCastException hoặc NullPointerException. Nếu không tồn tại chuyển đổi hợp lệ, **asType()** ném WrongMethodTypeException.
+Reference conversions may require a runtime cast. Boxing and unboxing may also be applied for primitives/wrappers. If a runtime value is incompatible, the invocation can throw ClassCastException or NullPointerException. If no valid conversion exists, **asType()** throws WrongMethodTypeException.
 
 ### explicitCastArguments()
 
-**explicitCastArguments()** cho phép một tập chuyển đổi tường minh rộng hơn so với asType trong một số trường hợp primitive. Chỉ dùng khi thật sự muốn semantics ép kiểu đó và đã kiểm tra trường hợp biên. Nó không thay thế việc thiết kế MethodType đúng cho các combinator.
+**explicitCastArguments()** permits a broader set of explicit conversions than asType in certain primitive cases. Use it only when you genuinely want those casting semantics and have tested edge cases. It is not a substitute for designing the right MethodType for combinators.
 
-### invokeExact() và invoke()
+### invokeExact() and invoke()
 
-**invokeExact()** yêu cầu descriptor tại call site khớp chính xác với MethodType của handle. Kiểu tham số và kiểu trả về tại biểu thức gọi đều tham gia descriptor.
+**invokeExact()** requires the descriptor at the call site to match the handle's MethodType exactly. Both argument types and return type at the call expression participate in the descriptor.
 
 ```java
 String result =
         (String) formatted.invokeExact(" 21 ");
 ```
 
-Ở đây call site có type (String)String. Nếu truyền Object hoặc nhận kết quả bằng kiểu khác mà không tạo adapter, có thể gặp WrongMethodTypeException.
+Here the call site has type (String)String. Passing Object or receiving the result as another type without creating an adapter may raise WrongMethodTypeException.
 
-**invoke()** cho phép thích nghi kiểu theo quy tắc chuyển đổi của MethodHandle. **invokeWithArguments()** thuận tiện khi có danh sách Object động, nhưng thường kém tường minh và không nên dùng để che giấu lỗi chữ ký trong pipeline được biết trước.
+**invoke()** permits type adaptation according to MethodHandle conversion rules. **invokeWithArguments()** is convenient when holding a dynamic Object list, but is less explicit and should not be used to hide signature errors in a known pipeline.
 
-## 6. Quy trình kiểm tra từng bước kết hợp
+## 6. Step-by-step verification process
 
-Với một pipeline thực tế, hãy kiểm tra theo trình tự:
+For a real pipeline, verify in sequence:
 
-1. Xác định chính xác phương thức gốc và MethodType của nó.
-2. Liệt kê từng filter, combiner, test, fallback hoặc handler cùng MethodType riêng.
-3. Với mỗi combinator, xác định vị trí tham số được tiêu thụ, kiểu trả về cần khớp và kiểu tham số mới.
-4. Tạo handle mới bằng đúng combinator.
-5. Gọi type() ngay sau bước đó.
-6. So sánh với MethodType mong đợi bằng equals().
-7. Nếu cần chuyển đổi, tạo adapter bằng asType() thành một bước riêng và kiểm tra lại type().
-8. Kiểm tra call site của invokeExact() có descriptor chính xác.
-9. Chạy các trường hợp dữ liệu bình thường, biên và lỗi để phát hiện lỗi cast hoặc exception khi gọi.
+1. Identify the exact original method and its MethodType.
+2. List every filter, combiner, test, fallback, or handler with its own MethodType.
+3. For each combinator, determine the consumed parameter positions, required matching return type, and new parameter types.
+4. Create the new handle with the appropriate combinator.
+5. Call type() immediately after that step.
+6. Compare against the expected MethodType using equals().
+7. If conversion is needed, create an adapter via asType() as a separate step and re-verify type().
+8. Check that the call site of invokeExact() has the exact descriptor.
+9. Run normal, boundary, and error data cases to uncover runtime cast or invocation exceptions.
 
-Có thể biểu diễn pipeline trong một bảng:
+A pipeline can be represented in a table:
 
-| Bước | Handle | MethodType mong đợi |
+| Step | Handle | Expected MethodType |
 |---|---|---|
-| 1 | Parser ban đầu | (String)int |
-| 2 | Sau filterArguments | (String)int |
-| 3 | Sau filterReturnValue | (String)String |
-| 4 | Sau guardWithTest | (String)String |
-| 5 | Sau asType | (Object)Object |
+| 1 | Initial parser | (String)int |
+| 2 | After filterArguments | (String)int |
+| 3 | After filterReturnValue | (String)String |
+| 4 | After guardWithTest | (String)String |
+| 5 | After asType | (Object)Object |
 
-Nếu một bước có type khác với dự kiến, dừng tại bước đó. Đừng tiếp tục ghép các combinator sau vì lỗi có thể chỉ lộ ra ở một điểm gọi xa hơn.
+If a step yields a type different from expected, stop at that step. Do not continue chaining subsequent combinators, because the error may only surface at a distant call site later.
 
-## 7. Ví dụ Java hoàn chỉnh: kiểm tra MethodType sau từng bước
+## 7. Complete Java example: verifying MethodType after every step
 
-Chương trình dưới đây xây dựng một pipeline gồm chuẩn hóa chuỗi, parse số, định dạng kết quả và chọn nhánh bằng guardWithTest. Sau mỗi bước, helper kiểm tra MethodType chính xác. Cuối cùng, ví dụ tạo adapter Object và một handle đổi thứ tự tham số bằng permuteArguments.
+The following program builds a pipeline consisting of string normalization, number parsing, result formatting, and branching via guardWithTest. After each step, a helper verifies the exact MethodType. Finally, the example creates an Object adapter and a parameter-reordering handle using permuteArguments.
 
-Tạo tệp **MethodTypeCompositionDemo.java**:
+Create the file **MethodTypeCompositionDemo.java**:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -410,14 +410,14 @@ public class MethodTypeCompositionDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```bash
 javac --release 17 -Xlint:all MethodTypeCompositionDemo.java
 java MethodTypeCompositionDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 after filterArguments: (String)int
@@ -432,25 +432,25 @@ after permuteArguments: (String,String,String)String
 permuted: third|first
 ```
 
-Kết quả cho thấy mỗi combinator tạo một MethodType có thể dự đoán và kiểm tra được. Pipeline chính nhận String và trả String. Adapter asType mở rộng chữ ký bên ngoài thành Object nhưng không thay đổi handle gốc. permuteArguments tạo một chữ ký ba tham số và chuyển tham số thứ ba cùng tham số thứ nhất tới target.
+The output shows that each combinator produces a predictable and verifiable MethodType. The main pipeline accepts String and returns String. The asType adapter widens the external signature to Object without altering the original handle. permuteArguments creates a three-parameter signature and passes the third and first parameters to target.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common mistakes and how to avoid them
 
-1. **Chỉ kiểm tra handle đầu tiên và cuối cùng**: sai lệch ở một combinator trung gian sẽ khó truy tìm. Kiểm tra type() sau từng bước.
-2. **Nhầm int với Integer**: MethodType phân biệt primitive và wrapper. Dùng đúng kiểu khai báo hoặc tạo adapter rõ ràng.
-3. **Sai thứ tự tham số**: cùng số lượng và cùng tập kiểu nhưng thứ tự khác vẫn là MethodType khác.
-4. **Nhầm receiver của findVirtual()**: receiver trở thành tham số đầu tiên của handle instance.
-5. **Cho rằng filterArguments đổi kiểu trả về**: combinator này giữ kiểu trả về của target; filter phải trả đúng kiểu tham số được lọc.
-6. **Cho rằng filterReturnValue giữ kiểu trả về của target**: kiểu trả về mới là kiểu trả về của filter.
-7. **Quên target và fallback phải cùng type trong guardWithTest()**: hai nhánh phải có cùng MethodType để tạo một handle thống nhất.
-8. **Dùng asType() để che lỗi ghép**: adapter chỉ hợp lý khi muốn chuyển đổi kiểu có chủ đích; nó không sửa sai logic vị trí hoặc số lượng tham số.
-9. **Quên descriptor của invokeExact()**: kiểu tĩnh của biểu thức gọi, bao gồm kiểu kết quả, phải khớp chính xác.
-10. **Cho rằng in MethodType là đủ**: hãy so sánh với expected type bằng equals() và dừng ngay khi sai.
-11. **Bỏ qua lỗi xảy ra khi adapter chạy**: reference cast, unboxing hoặc giá trị null có thể làm phát sinh lỗi ở runtime.
-12. **Không kiểm thử dữ liệu lỗi**: filter hoặc test có thể ném exception; hãy thử dữ liệu hợp lệ, rỗng, sai định dạng và giá trị biên.
+1. **Checking only the first and last handles**: a mismatch in an intermediate combinator becomes hard to trace. Check type() after every step.
+2. **Confusing int with Integer**: MethodType distinguishes primitives and wrappers. Use the exact declared type or build an explicit adapter.
+3. **Wrong parameter order**: the same count and set of types in a different order is still a different MethodType.
+4. **Forgetting the receiver of findVirtual()**: the receiver becomes the first parameter of an instance handle.
+5. **Assuming filterArguments changes the return type**: this combinator keeps target's return type; the filter must return the exact type of the filtered parameter.
+6. **Assuming filterReturnValue keeps target's return type**: the new return type is the filter's return type.
+7. **Forgetting target and fallback must have the same type in guardWithTest()**: both branches must have the exact same MethodType to form a unified handle.
+8. **Using asType() to mask composition mistakes**: an adapter only makes sense for intentional type conversions; it does not fix wrong parameter positions or counts.
+9. **Forgetting the descriptor of invokeExact()**: the static type of the call expression, including the return type, must match exactly.
+10. **Assuming printing MethodType is enough**: compare against the expected type using equals() and stop immediately on mismatch.
+11. **Ignoring errors that happen when an adapter runs**: reference casts, unboxing, or null values can cause runtime errors.
+12. **Not testing invalid data**: filters or tests can throw exceptions; test valid, empty, malformed, and boundary values.
 
-## Kết luận
+## Conclusion
 
-MethodType là hợp đồng chữ ký của MethodHandle. Khi kết hợp handle, hãy xác định kiểu trả về và từng tham số ở mỗi bước, áp dụng đúng quy tắc của combinator, rồi kiểm tra **type().equals(expected)** ngay sau khi tạo handle mới.
+MethodType is the signature contract of a MethodHandle. When composing handles, determine the return type and each parameter at every step, follow the combinator's exact rules, and check **type().equals(expected)** right after creating each new handle.
 
-Giữ việc chuyển đổi kiểu bằng asType() thành bước rõ ràng, phân biệt invokeExact() với invoke(), và đặc biệt chú ý receiver, thứ tự tham số cùng khác biệt primitive/reference. Cách kiểm tra theo từng bước giúp lỗi MethodType được phát hiện tại đúng điểm ghép thay vì xuất hiện muộn khi pipeline chạy.
+Keep type conversions via asType() as explicit steps, distinguish invokeExact() from invoke(), and pay special attention to receivers, parameter ordering, and primitive/reference distinctions. Step-by-step verification ensures MethodType errors are caught right at the composition point rather than surfacing late when the pipeline runs.

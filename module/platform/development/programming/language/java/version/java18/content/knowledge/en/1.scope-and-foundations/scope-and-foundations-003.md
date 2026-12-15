@@ -1,142 +1,142 @@
-# Đọc JEP, đặc tả Java SE và tài liệu JDK để xác định hợp đồng, chi tiết triển khai và giới hạn phiên bản
+# Reading JEPs, Java SE Specifications, and JDK Documentation to Identify Contracts, Implementation Details, and Version Limits
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Phạm vi:** Tìm hiểu các thay đổi từ Java 18 còn có ích trên JDK hiện đại, đặc biệt là UTF-8 mặc định, Simple Web Server, snippet trong Javadoc, SPI phân giải tên và cách core reflection sử dụng MethodHandle. Bài này tập trung vào **cách đọc và đối chiếu nguồn chính thức**, tránh lấy một chi tiết triển khai hoặc hướng dẫn của phiên bản cũ làm cam kết cho phiên bản đang chạy.
+> **Scope:** Exploring Java 18 changes that remain useful on modern JDKs—specifically default UTF-8, Simple Web Server, Javadoc snippets, the name-resolution SPI, and core reflection's use of `MethodHandle`. This lesson focuses on **how to read and cross-check official sources**, avoiding treating an implementation detail or an older version's guidance as a guarantee for the currently running version.
 
-## 1. Mục tiêu: từ một nhận định kỹ thuật đến bằng chứng kiểm chứng được
+## 1. Goal: From a Technical Claim to Verifiable Evidence
 
-Khi đọc “Java 18 hỗ trợ UTF-8 mặc định” hoặc “reflection dùng MethodHandle”, câu hỏi không chỉ là **đúng hay sai**. Cần hỏi thêm:
+When reading "Java 18 supports UTF-8 by default" or "reflection uses MethodHandle," the question is not merely **true or false**. You also need to ask:
 
-1. Đây là quy tắc của ngôn ngữ Java, hợp đồng thư viện Java SE, khả năng thuộc JDK cụ thể, hay cách triển khai bên trong JVM?
-2. Tài liệu nào trực tiếp xác định quy tắc đó?
-3. Quy tắc bắt đầu từ phiên bản nào; nó còn áp dụng trên JDK hiện đang dùng không?
-4. Phát biểu có điều kiện, ngoại lệ, tùy chọn cấu hình hoặc giới hạn nền tảng nào?
-5. Có phép thử nhỏ nào kiểm chứng hành vi được quan sát mà không suy diễn quá mức?
+1. Is this a Java language rule, a Java SE library contract, a JDK-specific capability, or an internal JVM implementation detail?
+2. Which document directly defines that rule?
+3. From which version does the rule apply, and does it still apply on the JDK currently in use?
+4. What conditions, exceptions, configuration options, or platform limits does the claim have?
+5. Is there a small test that verifies the observed behavior without over-extrapolating?
 
-Ví dụ, cả ba phát biểu sau đều nói về Java 18 nhưng thuộc **ba loại thay đổi khác nhau**:
+For example, the three statements below all talk about Java 18, yet belong to **three different kinds of change**:
 
-| Phát biểu | Loại bằng chứng cần tìm | Suy luận đúng |
+| Claim | Type of evidence to look for | Proper conclusion |
 |---|---|---|
-| “Từ Java 18, default charset thường là UTF-8” | JEP 400 + `Charset.defaultCharset()` + hướng dẫn migration | Thay đổi **hành vi mặc định** của những API sử dụng default charset |
-| “Từ Java 18 có `jwebserver`” | JEP 408 + **JDK tool specification** của `jwebserver` | Giới thiệu **công cụ JDK** phục vụ nội dung tĩnh, với phạm vi sử dụng đã nêu |
-| “Core reflection được tái triển khai bằng method handles” | JEP 416 + API `java.lang.reflect` và `java.lang.invoke` + release notes | Thay đổi **nội bộ thực thi**; `MethodHandle` không phải API mới của Java 18 |
+| "Starting in Java 18, the default charset is normally UTF-8" | JEP 400 + `Charset.defaultCharset()` + migration guide | Change in **default behavior** of APIs that use the default charset |
+| "Java 18 has `jwebserver`" | JEP 408 + **JDK tool specification** of `jwebserver` | Introduces a **JDK tool** for serving static content, within its stated usage scope |
+| "Core reflection was reimplemented using method handles" | JEP 416 + `java.lang.reflect` and `java.lang.invoke` APIs + release notes | Change in **internal execution**; `MethodHandle` is not a new Java 18 API |
 
-Không được đánh đồng “xuất hiện trong một JEP” với “trở thành API lần đầu ở phiên bản đó”, hay đánh đồng “chương trình chạy đúng trên JDK của tôi” với “được đặc tả bảo đảm trên mọi triển khai phù hợp”.
+Do not equate "appears in a JEP" with "became an API for the first time in that version," nor equate "my program runs fine on my JDK" with "guaranteed by specification across every conforming implementation."
 
-**Kết quả mong đợi:** Người học biết chọn đúng nguồn, trích một đoạn hợp đồng chính xác, ghi điều kiện và giới hạn phiên bản, rồi đưa ra một phép thử phù hợp khi áp dụng thay đổi Java 18 vào dự án thật.
+**Expected outcome:** You know how to pick the right source, cite an exact contract excerpt, note version conditions and limits, and devise an appropriate test when applying Java 18 changes to a real project.
 
-## 2. Bản đồ các nguồn chính thức và trách nhiệm của từng nguồn
+## 2. Map of Official Sources and Each Source's Responsibility
 
-Không có một trang duy nhất trả lời tất cả câu hỏi về Java. Hệ thống tài liệu có những tầng trách nhiệm khác nhau:
+No single page answers every question about Java. The documentation ecosystem has distinct layers of responsibility:
 
-| Nguồn | Đọc khi nào? | Có thể kết luận | Không nên kết luận chỉ từ nguồn này |
+| Source | When to read? | What you can conclude | What you should not conclude from this source alone |
 |---|---|---|---|
-| **JEP** (JDK Enhancement Proposal) | Cần biết vấn đề, mục tiêu, thiết kế, phạm vi và điều không hướng đến | Thay đổi **được đề xuất/triển khai** và lý do thiết kế | Mọi câu chữ giải thích trong JEP đều là hợp đồng API vĩnh viễn |
-| **JLS** (Java Language Specification) | Hỏi về cú pháp, biểu thức, kiểu, overload, generic, ngoại lệ ở mức ngôn ngữ, module declaration | Quy tắc ngôn ngữ Java cho **ấn bản JLS** đang đọc | Chi tiết thuật toán thư viện, địa chỉ mạng hay cách JIT tối ưu |
-| **JVMS** (Java Virtual Machine Specification) | Hỏi về class file, liên kết/verification, bytecode, tải lớp, mô hình JVM | Quy tắc của JVM và class file cho **ấn bản JVMS** đang đọc | Một lớp cụ thể bên trong HotSpot, các bước tối ưu hóa JIT |
-| **Java SE API Specification** | Hỏi về lớp, phương thức, tham số, giá trị trả về, ngoại lệ, điều kiện truy cập | Hợp đồng công khai của **API Java SE** trong phiên bản đang xét | API của mọi module `jdk.*` hay chi tiết triển khai không được đặc tả |
-| **JDK API Specification** | Hỏi về API do một JDK cung cấp, ví dụ `jdk.httpserver` | Hợp đồng của **API JDK** được tài liệu phiên bản đó mô tả | API ấy có mặt trong mọi triển khai chỉ cung cấp Java SE |
-| **JDK tool specification / man page** | Hỏi về `javac`, `javadoc`, `jwebserver` và cờ dòng lệnh | Cách sử dụng, giá trị mặc định và giới hạn của công cụ phiên bản đó | Công cụ có mặt trên mọi Java runtime hoặc cờ từng có sẽ tồn tại mãi |
-| **Release Notes / Migration Guide** | Nâng cấp và cần biết sửa đổi, loại bỏ, cảnh báo tương thích | Khác biệt thực tế và những gì cần kiểm tra khi chuyển phiên bản | Thay thế toàn bộ JLS/JVMS/API specification |
-| **CSR, JDK issue, test và mã nguồn OpenJDK** | Tìm căn nguyên thay đổi hoặc điều tra lỗi cụ thể | Bằng chứng bổ trợ về ý định, lịch sử, cách JDK triển khai | Mọi hành vi quan sát được đều là cam kết tương thích lâu dài |
+| **JEP** (JDK Enhancement Proposal) | Need to know the problem, goals, design, scope, and non-goals | **Proposed/implemented** changes and design rationale | That every explanatory sentence in a JEP is a permanent API contract |
+| **JLS** (Java Language Specification) | Questions on syntax, expressions, types, overloading, generics, language-level exceptions, module declarations | Java language rules for the **JLS edition** being read | Library algorithm details, network addresses, or JIT optimization strategies |
+| **JVMS** (Java Virtual Machine Specification) | Questions on class files, linking/verification, bytecode, class loading, JVM model | JVM and class file rules for the **JVMS edition** being read | A specific HotSpot internal class or JIT optimization steps |
+| **Java SE API Specification** | Questions on classes, methods, parameters, return values, exceptions, access conditions | Public contract of **Java SE APIs** in the version under consideration | APIs of `jdk.*` modules or unspecified implementation details |
+| **JDK API Specification** | Questions on APIs provided by a JDK, e.g., `jdk.httpserver` | Contract of the **JDK API** described by that version's documentation | That the API is present in every implementation providing only Java SE |
+| **JDK tool specification / man page** | Questions on `javac`, `javadoc`, `jwebserver`, and CLI flags | Usage, defaults, and limits of that version's tool | That the tool exists in every Java runtime or that past flags will exist forever |
+| **Release Notes / Migration Guide** | Upgrading and needing changes, removals, compatibility warnings | Practical differences and what to check when switching versions | Replacing the entire JLS/JVMS/API specification |
+| **CSR, JDK issues, tests, and OpenJDK source** | Finding root causes of changes or investigating specific bugs | Supporting evidence about intent, history, and JDK implementation | That every observed behavior is a long-term compatibility promise |
 
-Đường đọc thường hiệu quả nhất:
+The most effective reading path is usually:
 
 ~~~text
-Câu hỏi cụ thể
+Specific question
       |
       v
-JEP / release notes để xác định "đã thay đổi cái gì?"
+JEP / release notes to identify "what changed?"
       |
       v
-Chọn tài liệu đúng lớp vấn đề
+Choose the document matching the problem layer
   +----------+------------+--------------+--------------+
   |          |            |              |              |
  JLS       JVMS       API Javadoc    JDK tool spec
-ngôn ngữ   bytecode   thư viện        lệnh/công cụ
+language  bytecode     libraries     commands/tools
   +----------+------------+--------------+--------------+
       |
       v
-Đọc điều kiện, ngoại lệ, Since, module, phiên bản
+Read conditions, exceptions, Since, module, version
       |
       v
-Biên dịch / chạy thử trên JDK mục tiêu
+Compile / test on the target JDK
       |
       v
-Kết luận có phạm vi + nguồn + dữ liệu kiểm chứng
+Scoped conclusion + sources + verification data
 ~~~
 
-**Không có xếp hạng cứng dùng được cho mọi tình huống.** Nếu câu hỏi là “`jwebserver` dùng cổng nào?”, JDK tool specification là nguồn trực tiếp hơn JLS. Nếu hỏi “ép kiểu tại biểu thức gọi làm thay đổi descriptor thế nào?”, cần kết hợp JLS với hợp đồng `MethodHandle`. Nếu hỏi “JDK 22 còn nhận cờ trở lại reflection cũ không?”, release notes là nơi giải quyết khác biệt phiên bản.
+**There is no rigid ranking that works for every situation.** If the question is "What port does `jwebserver` use?", the JDK tool specification is more direct than the JLS. If asking "How does a cast at the call expression change the descriptor?", combine the JLS with the `MethodHandle` contract. If asking "Does JDK 22 still accept the flag to fall back to old reflection?", release notes resolve the version difference.
 
-### 2.1. “Java SE” và “JDK” không phải hai tên cho một phạm vi
+### 2.1. "Java SE" and "JDK" Are Not Two Names for the Same Scope
 
-Trang API JDK 27 phân chia rõ:
+The JDK 27 API page separates them clearly:
 
-- Các module Java SE thường có tên bắt đầu bằng `java`, ví dụ `java.base` chứa `java.nio.charset.Charset`, `java.net.InetAddress` và `java.lang.reflect.Method`.
-- Các module JDK riêng thường có tên bắt đầu bằng `jdk`, ví dụ `jdk.httpserver` chứa `com.sun.net.httpserver.SimpleFileServer`.
+- Java SE modules typically have names starting with `java`, for example `java.base`, which contains `java.nio.charset.Charset`, `java.net.InetAddress`, and `java.lang.reflect.Method`.
+- JDK-specific modules typically have names starting with `jdk`, for example `jdk.httpserver`, which contains `com.sun.net.httpserver.SimpleFileServer`.
 
-**Hệ quả thực tế:** JEP 408 là một cải tiến của **JDK**, và `jwebserver` là công cụ JDK. Không suy ra mọi môi trường chỉ cung cấp Java SE API đều có công cụ này. Khi triển khai, hãy kiểm tra bản phân phối JDK và module đang sử dụng.
+**Practical consequence:** JEP 408 is a **JDK** enhancement, and `jwebserver` is a JDK tool. Do not assume every environment providing only Java SE APIs includes this tool. When deploying, check the JDK distribution and modules in use.
 
-Tham khảo: [Java SE & JDK 27 API Specification — Overview](https://docs.oracle.com/en/java/javase/27/docs/api/).
+Reference: [Java SE & JDK 27 API Specification — Overview](https://docs.oracle.com/en/java/javase/27/docs/api/).
 
-## 3. Quy trình đọc một JEP đúng cách
+## 3. How to Read a JEP Properly
 
-Lấy JEP 416 làm ví dụ. Thay vì đọc phần Summary rồi kết luận “MethodHandle ra đời ở Java 18”, hãy đi theo thứ tự sau.
+Take JEP 416 as an example. Instead of reading Summary and concluding "MethodHandle was born in Java 18," follow this sequence.
 
-### Bước 1 — Xác định phiên bản, phạm vi và trạng thái
+### Step 1 — Identify Version, Scope, and Status
 
-Tìm tiêu đề, mô tả, lịch sử target/release và xác nhận thay đổi được giao trong phiên bản nào. Một JEP có thể là đề xuất đang triển khai, đã được chọn cho một release, bị thay đổi thiết kế hoặc không được đưa vào đúng phiên bản dự kiến. Với những thay đổi đã phát hành, kiểm tra thêm **release notes** và **API/tool docs** của phiên bản phát hành thực tế.
+Locate the title, description, target/release history, and confirm which version delivered the change. A JEP may be an in-progress proposal, targeted for a release, redesigned, or deferred from its initially expected version. For released changes, also check **release notes** and **API/tool docs** for the actual release version.
 
-Các JEP liên quan đến bài này được phát hành trong JDK 18:
+The JEPs relevant to this lesson were released in JDK 18:
 
-| JEP | Tên chính thức | Đọc để xác định |
+| JEP | Official title | Read to determine |
 |---|---|---|
-| [400](https://openjdk.org/jeps/400) | UTF-8 by Default | Vì sao thay default charset, trường hợp bị ảnh hưởng và tương thích |
-| [408](https://openjdk.org/jeps/408) | Simple Web Server | Mục tiêu công cụ thử nghiệm/phát triển và giới hạn |
-| [413](https://openjdk.org/jeps/413) | Code Snippets in Java API Documentation | Cú pháp/khả năng snippet của standard doclet |
-| [418](https://openjdk.org/jeps/418) | Internet-Address Resolution SPI | Điểm mở rộng phân giải tên của `InetAddress` |
-| [416](https://openjdk.org/jeps/416) | Reimplement Core Reflection with Method Handles | Phần triển khai reflection được thay thế, cùng tác động tương thích |
+| [400](https://openjdk.org/jeps/400) | UTF-8 by Default | Why the default charset changed, affected cases, and compatibility |
+| [408](https://openjdk.org/jeps/408) | Simple Web Server | Goals of the testing/development tool and its limits |
+| [413](https://openjdk.org/jeps/413) | Code Snippets in Java API Documentation | Snippet syntax/capabilities of the standard doclet |
+| [418](https://openjdk.org/jeps/418) | Internet-Address Resolution SPI | Extension point for `InetAddress` name resolution |
+| [416](https://openjdk.org/jeps/416) | Reimplement Core Reflection with Method Handles | Which reflection implementation was replaced, plus compatibility impact |
 
-Bảng này xác định **thay đổi được nêu trong JEP**, không chứng minh tất cả API mà JEP nhắc tới đều mới xuất hiện ở Java 18.
+This table identifies **the changes stated in the JEPs**, not that every API mentioned by a JEP first appeared in Java 18.
 
-### Bước 2 — Đọc Goals, Non-Goals và Motivation
+### Step 2 — Read Goals, Non-Goals, and Motivation
 
-Đây là ba phần giúp tránh phóng đại:
+These three sections prevent exaggeration:
 
-- **Goals:** Mục tiêu thực sự mà thay đổi cần đạt.
-- **Non-Goals:** Phần tác giả JEP chủ động đặt ngoài phạm vi. Đây là nguồn mạnh để nhận diện cách diễn giải sai.
-- **Motivation:** Vì sao cần thay đổi, thường là vấn đề của thiết kế hoặc triển khai trước đó.
+- **Goals:** The actual objectives the change must achieve.
+- **Non-Goals:** What the JEP authors explicitly placed out of scope. This is a strong source for spotting misinterpretations.
+- **Motivation:** Why the change was needed, usually problems in the prior design or implementation.
 
-Ví dụ JEP 408 thiết kế máy chủ HTTP tối giản phục vụ tệp tĩnh để thử nghiệm, xây dựng mẫu và gỡ lỗi. Nếu ai đó nói “Java 18 đã thêm một web server có thể thay thế server production”, hãy so với **mục tiêu và giới hạn** rồi xác minh bằng tài liệu `jwebserver` hiện hành. Công cụ chỉ hỗ trợ HTTP/1.1, không có HTTPS/HTTP/2, phục vụ `GET` và `HEAD`; đây là những hạn chế mà tool specification công khai.
+For example, JEP 408 designs a minimal HTTP server for static files for testing, prototyping, and debugging. If someone claims "Java 18 added a web server that can replace production servers," compare against the **goals and limits** and verify with current `jwebserver` documentation. The tool only supports HTTP/1.1, has no HTTPS/HTTP/2, and serves `GET` and `HEAD`; these limitations are stated openly in the tool specification.
 
-### Bước 3 — Đọc Description cùng thiết kế API, sau đó kiểm tra lại bằng đặc tả
+### Step 3 — Read Description and API Design, Then Re-Verify Against the Specification
 
-JEP có thể minh họa signature, cách đăng ký provider hoặc ví dụ. Những đoạn đó trả lời **tại sao thiết kế như vậy**. Khi quyết định mã production sẽ xử lý lỗi gì hoặc quyền truy cập ra sao, tìm đặc tả của chính lớp/phương thức.
+A JEP may illustrate signatures, provider registration, or examples. Those parts answer **why it was designed that way**. When deciding what errors production code will handle or what access permissions apply, consult the specification of the class/method itself.
 
-Ví dụ JEP 418 giới thiệu `InetAddressResolverProvider`. Để biết provider được chọn khi nào, có bao nhiêu resolver cấp JVM, và trường hợp không tìm được provider thì dùng gì, đọc [`InetAddressResolverProvider` trên JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html), nơi mô tả trực tiếp thuật toán lựa chọn provider.
+For instance, JEP 418 introduces `InetAddressResolverProvider`. To know when the provider is chosen, how many JVM-wide resolvers exist, and what is used when no provider is found, read [`InetAddressResolverProvider` on JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html), which directly specifies the provider selection algorithm.
 
-### Bước 4 — Đọc Compatibility, Risks và liên kết issue
+### Step 4 — Read Compatibility, Risks, and Issue Links
 
-Các mục về tương thích thường cho thấy thay đổi có thể làm lộ giả định cũ. Nhưng giải pháp chuyển tiếp nêu trong JEP có thể bị loại bỏ ở các bản sau.
+Compatibility sections often highlight where a change may expose old assumptions. However, transitional workarounds mentioned in a JEP can be removed in later releases.
 
-Ví dụ JEP 416 từng cho phép tạm dùng cờ `-Djdk.reflect.useDirectMethodHandle=false` để quay về cách thực thi reflection cũ. Theo [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html), triển khai cũ đã bị xóa và cờ này thành **no-op**. Một tài liệu viết từ thời JDK 18 có thể đúng về lịch sử mà không còn là chỉ dẫn hợp lệ cho JDK 22+.
+For example, JEP 416 initially allowed temporarily using `-Djdk.reflect.useDirectMethodHandle=false` to revert to the old reflection execution mechanism. According to the [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html), the old implementation was removed and this flag became a **no-op**. A document written in the JDK 18 era can be historically accurate yet no longer valid guidance for JDK 22+.
 
-**Nguyên tắc:** JEP là điểm xuất phát để hiểu *sự thay đổi*, rồi luôn đối chiếu đặc tả hiện tại và tài liệu nâng cấp để biết *điều còn áp dụng*.
+**Principle:** A JEP is the starting point to understand *the change*, then always cross-check the current specification and migration/upgrade docs to know *what still applies*.
 
-## 4. Đọc JLS và JVMS: xác định đúng tầng ngôn ngữ hoặc máy ảo
+## 4. Reading JLS and JVMS: Targeting the Right Language or VM Layer
 
-### 4.1. Khi nào cần JLS?
+### 4.1. When Do You Need the JLS?
 
-[Java Language Specification, Java SE 27 Edition](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html) trả lời các câu hỏi như:
+The [Java Language Specification, Java SE 27 Edition](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html) answers questions such as:
 
-- Đoạn mã có hợp lệ theo ngữ pháp và quy tắc ngôn ngữ không?
-- Trình biên dịch chọn phương thức overload nào?
-- Biểu thức được đánh giá theo thứ tự nào?
-- Quy tắc kiểu, chuyển đổi boxing/unboxing, kiểu ngoại lệ checked là gì?
-- `module-info.java` có cú pháp và quy tắc khai báo như thế nào?
+- Is the code valid according to Java grammar and language rules?
+- Which overloaded method does the compiler select?
+- In what order are expressions evaluated?
+- What are the type rules, boxing/unboxing conversions, and checked exception rules?
+- What is the syntax and specification of `module-info.java` declarations?
 
-Một ví dụ dễ nhầm:
+An easily confused example:
 
 ~~~java
 public class OverloadCheck {
@@ -155,135 +155,135 @@ public class OverloadCheck {
 }
 ~~~
 
-Với `int` đầu vào, quy tắc overload lựa chọn phương thức nhận `long` qua primitive widening ở giai đoạn áp dụng thích hợp, trước khi cần boxing sang `Integer`. Đây là câu hỏi về **ngữ nghĩa ngôn ngữ**, nên phải dựa vào quy tắc method invocation/overload trong JLS; nó không liên quan tới việc core reflection của Java 18 được triển khai bằng MethodHandle.
+Given an `int` input, overload resolution selects the `long` overload via primitive widening during the appropriate applicability phase, before boxing to `Integer` is considered. This is a question of **language semantics**, so it must be answered using JLS method invocation/overload resolution rules; it has nothing to do with Java 18 core reflection being implemented with `MethodHandle`.
 
-Tương tự, khi đọc `MethodHandle.invokeExact(...)`, một phần câu hỏi về kiểu biểu thức gọi đến từ quy tắc ngôn ngữ và đặc điểm **signature-polymorphic methods**. Nhưng việc `invokeExact` kiểm tra đúng `MethodType` và ném `WrongMethodTypeException` còn phải được xác minh từ **API `MethodHandle`**. Hai nguồn bổ sung cho nhau.
+Similarly, when reading `MethodHandle.invokeExact(...)`, part of the question about call expression types comes from language rules and **signature-polymorphic methods**. However, that `invokeExact` checks the exact `MethodType` and throws `WrongMethodTypeException` must also be verified in the **`MethodHandle` API**. The two sources complement each other.
 
-### 4.2. Khi nào cần JVMS?
+### 4.2. When Do You Need the JVMS?
 
-[Java Virtual Machine Specification, Java SE 27 Edition](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/index.html) quy định những vấn đề ở mức JVM:
+The [Java Virtual Machine Specification, Java SE 27 Edition](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/index.html) specifies JVM-level rules:
 
-- Định dạng `.class` và giới hạn phiên bản class file.
-- Bytecode, stack/locals, khung thực thi và kiểm tra hợp lệ.
-- Tải, liên kết, khởi tạo lớp.
-- Mô tả method và field trong constant pool.
-- Các quy tắc cho thao tác `invokevirtual`, `invokestatic`, `invokedynamic`...
+- `.class` file format and class file version bounds.
+- Bytecode, operand stack/locals, execution frames, and verification.
+- Class loading, linking, and initialization.
+- Method and field descriptors in the constant pool.
+- Rules for `invokevirtual`, `invokestatic`, `invokedynamic`, etc.
 
-Ví dụ, một class file biên dịch nhắm phiên bản mới có thể bị JVM cũ từ chối bằng `UnsupportedClassVersionError`. Đó là vấn đề **mức bytecode/runtime**, không nhất thiết là vì chương trình gọi API mới. Để trả lời chính xác về version của class file, cần đọc bảng phiên bản trong JVMS ứng với bản mục tiêu.
+For example, a class file compiled targeting a new version can be rejected by an older JVM with `UnsupportedClassVersionError`. That is a **bytecode/runtime level** issue, not necessarily because the program calls a new API. To answer accurately about class file versions, consult the version table in the JVMS for the target edition.
 
-Đừng suy luận từ tên `MethodHandle` rằng mỗi lời gọi Java có MethodHandle sẽ được JIT chuyển thành một số instruction máy nhất định. JVMS quy định **hành vi JVM có thể quan sát và ràng buộc bytecode**; lựa chọn tối ưu hóa cụ thể của một VM không mặc nhiên là hợp đồng của mọi JVM.
+Do not infer from the name `MethodHandle` that every Java call involving a `MethodHandle` will be compiled by the JIT into a fixed set of machine instructions. The JVMS governs **observable JVM behavior and bytecode constraints**; a specific VM's optimization choices are not automatically a contract for every JVM.
 
-### 4.3. Phân biệt các tầng của cùng một biểu thức
+### 4.3. Separating Layers of the Same Expression
 
 ~~~text
-Mã Java:      receiver.greet("An")
+Java code:    receiver.greet("An")
                    |
                    v
-JLS:         Hợp lệ? Chọn overload nào? Kiểu biểu thức?
+JLS:         Valid? Which overload? Expression type?
                    |
                    v
-Class file:  Lệnh gọi và symbolic reference nào?
+Class file:  Which invocation instruction and symbolic reference?
                    |
                    v
-JVMS:        Liên kết/kiểm tra/thực thi lời gọi ra sao?
+JVMS:        How is the call linked/verified/executed?
                    |
                    v
-JDK runtime: Cơ chế tối ưu hóa thật sự của JVM?
+JDK runtime: What actual optimization mechanism does the JVM use?
 ~~~
 
-Câu hỏi ở tầng cuối đôi khi cần mã nguồn, diagnostic tool hoặc benchmark của JDK cụ thể. Không dùng một quan sát của tầng cuối để viết quy tắc ngôn ngữ cho mọi JVM.
+Questions at the final layer sometimes require JDK source code, diagnostic tools, or benchmarks for a specific JDK. Do not turn an observation at the final layer into a language rule for all JVMs.
 
-## 5. Đọc API Javadoc như một bản hợp đồng kỹ thuật
+## 5. Reading API Javadoc as a Technical Contract
 
-API specification không chỉ liệt kê tên phương thức. Người dùng API cần đọc **đầy đủ ngữ cảnh của package, class, method và các ghi chú**.
+The API specification is not just a list of method names. API consumers must read the **full context of the package, class, method, and notes**.
 
-### 5.1. Trình tự đọc một phương thức
+### 5.1. Sequence for Reading a Method
 
-Với một API như `InetAddress.getByName(String host)` hoặc `Method.invoke(...)`, kiểm tra:
+For an API such as `InetAddress.getByName(String host)` or `Method.invoke(...)`, check:
 
-1. **Module, package, class:** Thuộc `java.base` hay module JDK khác? Có được export công khai không?
-2. **Chữ ký:** Static/instance, generic, nullable, kiểu trả về, tham số, checked exception.
-3. **Mô tả hành vi:** Điều kiện đầu vào, hậu điều kiện, ảnh hưởng trạng thái, side effects.
-4. **Ngoại lệ:** Loại nào đến trực tiếp, trường hợp nào được bọc; các loại lỗi chỉ là ví dụ hay điều kiện đã được quy định?
-5. **Phiên bản:** `Since` cho biết thời điểm xuất hiện của thành phần có gắn nhãn, cần kiểm tra đúng **member** chứ không chỉ class.
-6. **Deprecation và giới hạn:** `@Deprecated`, `Deprecated for Removal`, điều kiện quyền truy cập, nền tảng, module.
-7. **Thông tin bổ trợ:** `API Note`, `Implementation Requirements`, `Implementation Note` và liên kết đến tài liệu liên quan, khi tài liệu có.
+1. **Module, package, class:** Does it belong to `java.base` or another JDK module? Is it publicly exported?
+2. **Signature:** Static/instance, generics, nullability, return type, parameters, checked exceptions.
+3. **Behavioral description:** Input preconditions, postconditions, state impact, side effects.
+4. **Exceptions:** Which are thrown directly, which are wrapped; are listed errors examples or specified conditions?
+5. **Version:** `Since` indicates when the labeled member appeared; check the **exact member**, not just the class.
+6. **Deprecation and limits:** `@Deprecated`, `Deprecated for Removal`, access-control conditions, platform, module.
+7. **Supporting notes:** `API Note`, `Implementation Requirements`, `Implementation Note`, and links to related docs when present.
 
-Các phần `Implementation Note` có thể nói về cách một implementation vận hành. Không tự biến phần mô tả chi tiết của một triển khai thành ràng buộc bắt buộc cho mọi nơi, trừ khi đặc tả thực sự quy định. Tương tự, một `API Note` mang tính hướng dẫn sử dụng cần được đọc trong bối cảnh hợp đồng chính của phương thức.
+`Implementation Note` sections may describe how an implementation operates. Do not turn an implementation detail description into a mandatory requirement everywhere unless the specification actually requires it. Likewise, an `API Note` offering usage guidance should be read within the context of the method's main contract.
 
-### 5.2. Ví dụ: `Method.invoke` có từ Java 1.1
+### 5.2. Example: `Method.invoke` Exists Since Java 1.1
 
-Mở [`java.lang.reflect.Method` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html):
+Open [`java.lang.reflect.Method` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html):
 
-- Lớp có `Since: 1.1`; rõ ràng API reflection này không ra đời trong Java 18.
-- Hợp đồng `invoke` mô tả cách truyền đối số, chuyển đổi kiểu, kiểm tra quyền truy cập và trường hợp bọc ngoại lệ đích trong `InvocationTargetException`.
-- JEP 416 giải thích vì sao JDK triển khai core reflection bằng method handles từ Java 18; **hợp đồng gọi `Method.invoke` vẫn phải tra ở API specification**.
+- The class has `Since: 1.1`; clearly this reflection API did not originate in Java 18.
+- The `invoke` contract describes argument passing, type conversions, access checks, and wrapping target exceptions in `InvocationTargetException`.
+- JEP 416 explains why the JDK implements core reflection using method handles starting in Java 18; **the contract for calling `Method.invoke` must still be looked up in the API specification**.
 
-Một kết luận có bằng chứng sẽ là:
+An evidence-backed conclusion would be:
 
-> “`Method.invoke` là API lâu đời; từ JDK 18, core reflection được tái triển khai dùng method handles. Mã ứng dụng vẫn gọi `Method.invoke` theo hợp đồng Java SE. Để xác định lỗi do phương thức đích, đọc `InvocationTargetException.getCause()`.”
+> "`Method.invoke` is a long-standing API; starting in JDK 18, core reflection was reimplemented using method handles. Application code continues to call `Method.invoke` under the Java SE contract. To inspect errors thrown by the target method, read `InvocationTargetException.getCause()`."
 
-Ngược lại, phát biểu “sau Java 18, `Method.invoke` trực tiếp ném mọi ngoại lệ của phương thức đích giống `MethodHandle.invokeExact`” là suy diễn sai do nhầm **nội bộ triển khai** với **hợp đồng public API**.
+Conversely, claiming "after Java 18, `Method.invoke` directly throws all exceptions from the target method like `MethodHandle.invokeExact`" is a false inference caused by confusing **internal implementation** with the **public API contract**.
 
-### 5.3. Ví dụ: `InetAddressResolverProvider` có `Since: 18`
+### 5.3. Example: `InetAddressResolverProvider` Has `Since: 18`
 
-Mở [`InetAddressResolverProvider` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html):
+Open [`InetAddressResolverProvider` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html):
 
-- Lớp có `Since: 18`, phù hợp với JEP 418.
-- API mô tả **một resolver system-wide cho JVM**, được khởi tạo sau khi VM khởi động đầy đủ và hoạt động tra cứu đầu tiên kích hoạt việc chọn provider.
-- Provider được định vị qua `ServiceLoader`; nếu có nhiều provider, **thứ tự được tìm thấy là implementation-specific**.
-- Không có provider thì dùng resolver tích hợp.
+- The class has `Since: 18`, matching JEP 418.
+- The API describes **a system-wide resolver for the JVM**, initialized after VM startup completes and the first lookup operation triggers provider selection.
+- Providers are located via `ServiceLoader`; if multiple providers exist, **the order in which they are found is implementation-specific**.
+- If no provider is found, the built-in resolver is used.
 
-Dòng “implementation-specific” là **một giới hạn được tài liệu nói rõ**. Không được viết test hoặc cấu hình dựa vào thứ tự ngẫu nhiên “provider A luôn được chọn trước provider B”. Nếu cần một provider nhất quán, hãy kiểm soát classpath/module path và quá trình đóng gói, rồi kiểm chứng trong môi trường vận hành.
+The phrase "implementation-specific" is **an explicitly documented limit**. Do not write tests or configurations relying on an arbitrary order such as "provider A is always picked before provider B." If a consistent provider is required, control the classpath/module path and packaging, and verify in the operating environment.
 
-### 5.4. Ba mức cần tách: required, allowed và unspecified
+### 5.4. Three Levels to Separate: Required, Allowed, and Unspecified
 
-Khi đọc hợp đồng, hãy phân loại từng phát biểu:
+When reading a contract, classify each statement:
 
-| Mức | Ví dụ | Hệ quả với ứng dụng |
+| Level | Example | Consequence for applications |
 |---|---|---|
-| **Được quy định** | `jwebserver` mặc định dùng cổng `8000`, bind loopback theo tool spec | Có thể kỳ vọng trong phạm vi công cụ/phiên bản đã ghi |
-| **Được phép thay đổi** | Thứ tự resolver provider là implementation-specific | Không mã hóa giả định về một thứ tự duy nhất |
-| **Không được quy định** | Chiến lược tối ưu hóa JIT cụ thể cho mọi lời gọi reflection | Không dùng làm điều kiện đúng/sai của logic nghiệp vụ |
+| **Required / Specified** | `jwebserver` defaults to port `8000` and binds loopback per the tool spec | Can be expected within the documented tool/version scope |
+| **Allowed to vary** | Resolver provider discovery order is implementation-specific | Do not hard-code assumptions about a single order |
+| **Unspecified** | Specific JIT optimization strategy for all reflection calls | Do not use as a correctness condition for business logic |
 
-Ngay cả khi một giá trị mặc định được tài liệu công bố, ứng dụng có thể vẫn nên chỉ định tường minh trong môi trường vận hành để tránh sai lệch cấu hình và tránh dựa vào một mặc định không cần thiết.
+Even when a default value is documented, an application may still prefer specifying it explicitly in operational environments to prevent configuration drift and avoid relying on unnecessary defaults.
 
-## 6. Đọc tài liệu công cụ JDK: hợp đồng của `jwebserver` và `javadoc`
+## 6. Reading JDK Tool Documentation: Contracts of `jwebserver` and `javadoc`
 
-### 6.1. `jwebserver`: đọc man page trước khi sử dụng
+### 6.1. `jwebserver`: Read the Man Page Before Use
 
-[JDK 27 `jwebserver` Tool Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html) mô tả:
+The [JDK 27 `jwebserver` Tool Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html) states:
 
-- Máy chủ tĩnh dành cho prototyping, testing, debugging.
-- Chỉ hỗ trợ HTTP/1.1; không cung cấp HTTPS/HTTP/2.
-- Phục vụ `GET`, `HEAD`; phương thức khác trả `405` hoặc `501` tùy trường hợp.
-- Mặc định bind trên loopback, cổng `8000`, thư mục hiện tại.
-- Có các tùy chọn `-b`, `-p`, `-d`, `-o` để điều khiển.
+- A static server intended for prototyping, testing, and debugging.
+- Supports HTTP/1.1 only; does not provide HTTPS/HTTP/2.
+- Serves `GET`, `HEAD`; other methods return `405` or `501` depending on the case.
+- Binds loopback, port `8000`, and current directory by default.
+- Provides `-b`, `-p`, `-d`, `-o` options for control.
 
-Ví dụ dành cho thư mục nội dung tĩnh đã tồn tại:
+Example for an existing static content directory:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-**Điều có thể kết luận:** Khi công cụ và phiên bản phù hợp hiện diện, lệnh trên cấu hình server phục vụ thư mục `public` qua loopback trên cổng `8000`; nội dung thực tế còn tùy thư mục và tài nguyên có sẵn.
+**What can be concluded:** When the appropriate tool and version are present, the command above configures the server to serve the `public` directory over loopback on port `8000`; actual responses depend on the directory and available assets.
 
-**Điều không thể kết luận:** Công cụ có đầy đủ TLS, xác thực, routing và các đặc tính vận hành như web server production. Đó là ngoài mục tiêu và hợp đồng được công bố.
+**What cannot be concluded:** That the tool includes full TLS, authentication, routing, and operational characteristics of a production web server. Those are outside its published goals and contract.
 
-Để kiểm tra một lệnh trong JDK đang dùng, chạy `jwebserver --help` và so sánh với tài liệu **cùng phiên bản**, nhất là khi viết script triển khai sẽ được vận hành lâu dài.
+To check a command in the JDK you are running, execute `jwebserver --help` and compare against the documentation **for the same version**, especially when writing scripts intended for long-term use.
 
-### 6.2. `{@snippet}`: xác định đây là cú pháp công cụ tài liệu
+### 6.2. `{@snippet}`: Identify This as Documentation Tool Syntax
 
-JEP 413 bổ sung hỗ trợ snippet trong **standard doclet** của `javadoc`. Để biết cú pháp và cách render, đọc:
+JEP 413 added snippet support in `javadoc`'s **standard doclet**. For syntax and rendering rules, read:
 
 - [JavaDoc Documentation Comment Specification for the Standard Doclet — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
 - [`javadoc` Tool Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html).
 
-Một ví dụ nhỏ:
+A small example:
 
 ~~~java
 /**
- * Một ví dụ độc lập trong tài liệu:
+ * A standalone example in documentation:
  * {@snippet lang="java" :
  *     String message = "  Java 18  ".strip();
  *     System.out.println(message); // Java 18
@@ -293,37 +293,37 @@ public class ApiExample {
 }
 ~~~
 
-Có thể tạo tài liệu:
+Documentation can be generated with:
 
 ~~~shell
 javadoc -encoding UTF-8 -d api-docs ApiExample.java
 ~~~
 
-Đoạn `{@snippet}` cần được xử lý bởi standard doclet hỗ trợ tính năng này. **Không** suy ra snippet được biên dịch và kiểm thử tự động; cần có test riêng để bảo đảm ví dụ vẫn đúng sau các lần sửa mã.
+`{@snippet}` blocks must be processed by a standard doclet that supports this feature. Do **not** assume snippets are compiled and tested automatically; maintain separate tests to ensure examples remain valid after code changes.
 
-Một nhầm lẫn thường gặp: “JEP 413 tạo ra cú pháp mới cho mọi file Java”. Trong thực tế, nội dung snippet nằm trong **documentation comment** và thuộc cơ chế tài liệu của Javadoc; nó không làm thay đổi cú pháp chung của mọi biểu thức Java theo JLS.
+A common misconception: "JEP 413 creates new syntax for every Java file." In reality, snippet content lives inside **documentation comments** and belongs to Javadoc's documentation mechanism; it does not alter general Java expression syntax under the JLS.
 
-## 7. Đọc tài liệu theo phiên bản: `Since`, `--release` và runtime
+## 7. Reading Version-Specific Docs: `Since`, `--release`, and Runtime
 
-### 7.1. Phân biệt năm mốc kiểm tra
+### 7.1. Distinguish Five Verification Dimensions
 
-Một dự án có thể dùng JDK 27 để build nhưng cần chạy trên JDK 17. Tối thiểu phải phân biệt:
+A project may build with JDK 27 while needing to run on JDK 17. At minimum, distinguish:
 
-| Câu hỏi | Công cụ / tài liệu kiểm chứng | Không được nhầm với |
+| Question | Verification tool / source | Do not confuse with |
 |---|---|---|
-| Source code dùng cú pháp Java nào? | JLS theo phiên bản; `javac --release` hoặc `--source` | API nào đang có trong platform |
-| Mã đang tham chiếu API từ phiên bản nào? | `Since` và API spec; `javac --release` | Chỉ đặt `--target` |
-| Class file sinh ra yêu cầu JVM tối thiểu nào? | JVMS và định dạng class file; `javap -verbose` nếu cần | Hành vi default charset tại runtime |
-| Runtime thật có hành vi gì? | Chạy trên JDK mục tiêu; API/tool docs và release notes đúng phiên bản | Chỉ compile thành công |
-| JDK nội bộ tối ưu bằng cách nào? | JEP, release notes, diagnostic hoặc mã nguồn JDK cụ thể | Cam kết hoạt động giống nhau trên mọi implementation |
+| Which Java syntax does the source use? | Versioned JLS; `javac --release` or `--source` | Which APIs exist in the platform |
+| Which version's APIs does the code reference? | `Since` and API spec; `javac --release` | Setting only `--target` |
+| What minimum JVM does the generated class file require? | JVMS and class file format; `javap -verbose` if needed | Runtime default charset behavior |
+| How does the actual runtime behave? | Run on the target JDK; matching-version API/tool docs and release notes | Merely compiling successfully |
+| How does the JDK optimize internally? | JEPs, release notes, diagnostics, or specific JDK source | Guaranteeing identical behavior on every implementation |
 
-`--release` của `javac` quy định ngôn ngữ, class file đích **và tập API platform hỗ trợ cho release được chọn**. Nó hữu ích hơn việc chỉ dùng `--source`/`--target` khi bạn cần giới hạn API ở một release cũ. Tuy nhiên, `--release` **không giả lập runtime của bản cũ**, không thay charset của hệ thống đang chạy, không tự bảo đảm độ tương thích của thư viện bên thứ ba và không thay cho test trên JDK thực.
+`javac`'s `--release` specifies language rules, target class file version, **and the supported platform API set for the chosen release**. It is better than using `--source`/`--target` alone when you need to restrict APIs to an older release. However, `--release` **does not emulate an older release's runtime**, does not change the running system's charset, does not guarantee third-party library compatibility, and does not substitute for testing on a real JDK.
 
-Kiểm tra tài liệu hiện hành: [`javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html). Các giá trị `--release` được hỗ trợ là phiên bản hiện tại và một số phiên bản trước đó; **hãy xem `javac --help`**, vì không phải mọi compiler hỗ trợ mọi release cũ.
+Check the current documentation: [`javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html). Supported `--release` values cover the current version and a set of prior releases; **check `javac --help`**, as not every compiler supports every older release.
 
-### 7.2. Thực hành kiểm chứng API Java 18 từ JDK hiện đại
+### 7.2. Practice Verifying a Java 18 API From a Modern JDK
 
-Lớp `InetAddressResolverProvider` xuất hiện ở Java 18. Đặt tệp `ApiSince18.java`:
+The `InetAddressResolverProvider` class appeared in Java 18. Create `ApiSince18.java`:
 
 ~~~java
 import java.net.spi.InetAddressResolverProvider;
@@ -333,29 +333,29 @@ public final class ApiSince18 {
 
     public String describe() {
         return resolverProvider == null
-                ? "Không cài resolver tùy biến"
+                ? "No custom resolver installed"
                 : resolverProvider.name();
     }
 }
 ~~~
 
-Nếu đang sử dụng một `javac` hỗ trợ cả `--release 17` và `--release 18`, so sánh:
+If using a `javac` that supports both `--release 17` and `--release 18`, compare:
 
 ~~~shell
 javac --release 17 ApiSince18.java
 javac --release 18 ApiSince18.java
 ~~~
 
-**Kết quả mong đợi:**
+**Expected results:**
 
-- Với `--release 17`, trình biên dịch từ chối tham chiếu `java.net.spi.InetAddressResolverProvider` vì API này chưa tồn tại trong release đó.
-- Với `--release 18`, phần tham chiếu API hợp lệ và tệp có thể biên dịch, nếu không có lỗi khác.
+- With `--release 17`, the compiler rejects the reference to `java.net.spi.InetAddressResolverProvider` because that API did not exist in that release.
+- With `--release 18`, the API reference is valid and the file compiles, assuming no other errors.
 
-Đây là phép thử về **khả năng dùng API khi biên dịch**, không phải phép thử resolver thực sự được khởi tạo hay tên máy được phân giải ra sao. Muốn kiểm tra provider selection, cần cài một provider theo SPI và chạy trong JVM mới có cấu hình rõ ràng.
+This tests **compile-time API availability**, not whether a resolver actually initializes or how a hostname resolves. To test provider selection, install a provider via the SPI and run in a fresh JVM with explicit configuration.
 
-### 7.3. Kiểm chứng khác biệt môi trường runtime
+### 7.3. Verifying Runtime Environment Differences
 
-Với bất kỳ JDK nào đang chạy, ghi lại cấu hình trước khi so sánh:
+For any running JDK, record its configuration before comparing:
 
 ~~~shell
 java -version
@@ -364,40 +364,40 @@ java -XshowSettings:properties -version
 java --list-modules
 ~~~
 
-Phần output liên quan cần ghi là phiên bản Java/JVM, vendor, cấu hình `file.encoding`/`native.encoding` nếu nghiên cứu charset, và module JDK cần dùng có hiện diện hay không. Trên Windows, macOS hoặc Linux, cách thu thập và xử lý output trong script có thể khác; đừng đặt toàn bộ logic kiểm thử phụ thuộc định dạng output thay vì API/tool contract khi có lựa chọn tốt hơn.
+Relevant output to record includes the Java/JVM version, vendor, `file.encoding`/`native.encoding` if studying charsets, and whether required JDK modules are present. On Windows, macOS, or Linux, script output collection and parsing may differ; avoid tying test logic solely to text output formatting when an API/tool contract is available.
 
-Đối với dự án yêu cầu nhiều JDK, nên ghi vào báo cáo:
+For projects targeting multiple JDKs, include a template in the report:
 
 ~~~text
-JDK dùng để biên dịch:
---release mục tiêu:
-JDK dùng để chạy:
-Nhà cung cấp JDK:
-Hệ điều hành / locale:
-Module/tùy chọn quan trọng:
-Kết quả quan sát:
-Điều khoản đặc tả liên quan:
-Phần nào còn chưa được kiểm chứng:
+JDK used to compile:
+Target --release:
+JDK used to run:
+JDK vendor:
+OS / locale:
+Important modules/options:
+Observed result:
+Relevant specification clauses:
+What remains unverified:
 ~~~
 
-Đây là cách biến một nhận định kỹ thuật thành kết quả có thể tái hiện.
+This turns a technical claim into a reproducible result.
 
-## 8. Năm tình huống áp dụng quy trình cho Java 18
+## 8. Five Scenarios Applying the Workflow to Java 18
 
-### 8.1. JEP 400 — UTF-8 mặc định: nhận diện đúng hợp đồng API
+### 8.1. JEP 400 — UTF-8 by Default: Recognizing the Right API Contract
 
-**Câu hỏi:** “Java 18 mặc định UTF-8, vậy mọi API đọc văn bản đều UTF-8 và mọi console đều hiển thị UTF-8?”
+**Question:** "Java 18 defaults to UTF-8, so do all text-reading APIs use UTF-8 and do all consoles display UTF-8?"
 
-**Tra cứu:**
+**Lookup:**
 
-1. JEP 400: lý do chuẩn hóa default charset và phạm vi tương thích.
-2. [`Charset` API trên JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): mỗi JVM có một default charset, thông thường là UTF-8 trừ khi được thay đổi bằng cách implementation-specific.
-3. API cụ thể như `Files.readString(Path)`: overload này đã xác định UTF-8 trong hợp đồng riêng của nó.
-4. Hướng dẫn migration cho default charset và các khác biệt của stream/console trong môi trường liên quan.
+1. JEP 400: rationale for standardizing the default charset and compatibility scope.
+2. [`Charset` API on JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): each JVM has a default charset, normally UTF-8 unless altered in an implementation-specific way.
+3. Specific APIs such as `Files.readString(Path)`: this overload already mandates UTF-8 in its own contract.
+4. Migration guides for the default charset and stream/console differences in relevant environments.
 
-**Kết luận phù hợp:** Default charset thường là UTF-8 từ JDK 18, nhưng phải xác định **API có sử dụng default charset không**. Các API có charset riêng, giao thức mạng và console không thể bị gom vào cùng một khẳng định.
+**Proper conclusion:** The default charset is normally UTF-8 starting in JDK 18, but you must check **whether an API actually uses the default charset**. APIs with their own charsets, network protocols, and consoles cannot be lumped into a single claim.
 
-Ví dụ kiểm chứng có chủ đích:
+Targeted verification example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -415,178 +415,178 @@ public class CharsetEvidence {
 
         String loaded = Files.readString(path, StandardCharsets.UTF_8);
         if (!sample.equals(loaded)) {
-            throw new AssertionError("Sai dữ liệu sau round-trip");
+            throw new AssertionError("Data mismatch after round-trip");
         }
         System.out.println("Round-trip UTF-8: OK");
     }
 }
 ~~~
 
-Việc thử `Files.writeString`/`readString` với `StandardCharsets.UTF_8` chứng minh hoạt động của **charset được chỉ định rõ**, không chứng minh UTF-8 là charset của mọi dữ liệu trên máy. Nếu cần kiểm tra ảnh hưởng default charset, tạo phép thử riêng với đúng overload không truyền charset, kèm kiểm soát dữ liệu đầu vào.
+Testing `Files.writeString`/`readString` with `StandardCharsets.UTF_8` proves the behavior of an **explicitly specified charset**, not that UTF-8 is the charset of all data on the machine. To check default-charset effects, create a separate test using the overload that omits a charset while controlling input data.
 
-### 8.2. JEP 408 — Simple Web Server: phân biệt công cụ JDK và tiêu chuẩn Java SE
+### 8.2. JEP 408 — Simple Web Server: Separating JDK Tools From Java SE Standards
 
-**Câu hỏi:** “Tôi có thể yêu cầu bất kỳ Java 18 runtime nào cũng cung cấp lệnh `jwebserver`?”
+**Question:** "Can I require every Java 18 runtime to provide the `jwebserver` command?"
 
-**Tra cứu:**
+**Lookup:**
 
-1. JEP 408 xác nhận tính năng được giới thiệu ở JDK 18.
-2. Trang API [`SimpleFileServer` thuộc module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html).
-3. [`jwebserver` tool spec](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html) xác định lệnh, tùy chọn và giới hạn.
-4. Kiểm tra bản phân phối đang dùng có `jdk.httpserver`/`jwebserver` hay không.
+1. JEP 408 confirms the feature was introduced in JDK 18.
+2. API page for [`SimpleFileServer` in module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html).
+3. [`jwebserver` tool spec](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html) defines the command, options, and limits.
+4. Check whether the distribution in use includes `jdk.httpserver`/`jwebserver`.
 
-**Kết luận phù hợp:** Đây là khả năng công cụ/API của JDK, không phải một quy tắc cú pháp Java hoặc một web server production bắt buộc phải có trong mọi môi trường Java SE.
+**Proper conclusion:** This is a JDK tool/API capability, not a Java language syntax rule or a production web server required in every Java SE environment.
 
-### 8.3. JEP 413 — Snippet trong Javadoc: kiểm tra tính năng công cụ, không suy diễn từ cú pháp code
+### 8.3. JEP 413 — Snippets in Javadoc: Check Tool Features, Do Not Infer From Code Syntax
 
-**Câu hỏi:** “Snippet chạy được nghĩa là ví dụ Java trong Javadoc đã qua kiểm thử?”
+**Question:** "Does a runnable-looking snippet mean Java examples in Javadoc have been tested?"
 
-**Tra cứu:** JEP 413 → standard doclet spec → `javadoc` command docs → test của dự án.
+**Lookup:** JEP 413 → standard doclet spec → `javadoc` command docs → project tests.
 
-**Kết luận phù hợp:** Standard doclet có thể hiển thị đoạn mã, chọn vùng và markup từ Java 18. Nó không thay thế việc compile/test ví dụ. Khi thay đổi API, phải cập nhật và kiểm thử snippet như mã nguồn thông thường.
+**Proper conclusion:** The standard doclet can display code blocks, select regions, and apply markup starting in Java 18. It does not replace compiling/testing the examples. When an API changes, snippets must be updated and tested like regular source code.
 
-### 8.4. JEP 418 — Resolver SPI: chú ý từ khóa implementation-specific
+### 8.4. JEP 418 — Resolver SPI: Watch for the Keyword "implementation-specific"
 
-**Câu hỏi:** “Nếu thêm hai `InetAddressResolverProvider`, có thể bảo đảm provider nào được chọn trước không?”
+**Question:** "If I add two `InetAddressResolverProvider`s, can I guarantee which provider gets chosen first?"
 
-**Tra cứu:** JEP 418 → `InetAddressResolverProvider` API → `ServiceLoader` và môi trường đóng gói của ứng dụng.
+**Lookup:** JEP 418 → `InetAddressResolverProvider` API → `ServiceLoader` and application packaging.
 
-**Kết luận phù hợp:** API ghi rõ thứ tự provider được tìm thấy là implementation-specific; chỉ resolver từ provider đầu tiên được tìm thấy được dùng để thiết lập resolver system-wide. Nếu không tìm thấy provider, JDK dùng resolver tích hợp. Không thể coi thứ tự ngẫu nhiên là bảo đảm cho nghiệp vụ.
+**Proper conclusion:** The API explicitly states that the order in which providers are found is implementation-specific; only the resolver from the first provider found is used to establish the system-wide resolver. If none is found, the JDK uses the built-in resolver. An arbitrary order cannot be relied upon as a business guarantee.
 
-Muốn kiểm chứng, dùng JVM mới với module path/classpath được kiểm soát và kiểm tra kết quả tra cứu. Đừng đo bằng việc chạy lại `getByName` trên cùng JVM mà bỏ qua cache hoặc trạng thái khởi tạo đã có.
+To verify, launch a fresh JVM with a controlled module path/classpath and inspect lookup results. Do not test by re-running `getByName` in the same JVM while ignoring caching or existing initialization state.
 
-### 8.5. JEP 416 — Core reflection: tách hành vi public khỏi cách chạy bên trong
+### 8.5. JEP 416 — Core Reflection: Separate Public Behavior From Internal Execution
 
-**Câu hỏi:** “JEP 416 làm cho `MethodHandle` trở thành API mới và `Method.invoke` đổi cách ném ngoại lệ?”
+**Question:** "Does JEP 416 make `MethodHandle` a new API and change how `Method.invoke` throws exceptions?"
 
-**Tra cứu:**
+**Lookup:**
 
-1. JEP 416 nói về việc **tái triển khai core reflection**.
-2. `java.lang.invoke.MethodHandle` có từ Java 7, trong khi `java.lang.reflect.Method` có từ Java 1.1.
-3. `Method.invoke` vẫn mô tả hành vi public và `InvocationTargetException` trong API spec.
-4. JDK 22 release notes xác nhận triển khai reflection cũ đã bị loại bỏ; cờ lựa chọn cơ chế cũ từ JEP 416 trở thành no-op.
+1. JEP 416 concerns **reimplementing core reflection**.
+2. `java.lang.invoke.MethodHandle` dates from Java 7, while `java.lang.reflect.Method` dates from Java 1.1.
+3. `Method.invoke` still specifies its public behavior and `InvocationTargetException` in the API spec.
+4. JDK 22 release notes confirm the old reflection implementation was removed; the legacy-mode flag from JEP 416 became a no-op.
 
-**Kết luận phù hợp:** JEP 416 sử dụng cơ chế có từ trước để thay phần triển khai. Nó không sửa hợp đồng public của `Method.invoke` thành hợp đồng của `MethodHandle.invokeExact`.
+**Proper conclusion:** JEP 416 uses a pre-existing mechanism to replace the internal implementation. It does not change `Method.invoke`'s public contract into `MethodHandle.invokeExact`'s contract.
 
-Đây cũng là ví dụ cảnh báo về tài liệu lịch sử: tùy chọn từng hữu ích trong giai đoạn chuyển đổi có thể không còn tác dụng ở bản JDK hiện đại.
+This is also a warning about historical docs: options useful during a transition period may no longer have any effect on modern JDK releases.
 
-## 9. Đọc từ khóa và câu chữ kỹ thuật: tránh hiểu sai phạm vi bảo đảm
+## 9. Reading Keywords and Technical Phrasing: Avoiding Misreading Guarantees
 
-Khi đọc trang API hoặc tool spec bằng tiếng Anh, không nên bỏ qua các từ mang ý nghĩa điều kiện:
+When reading API pages or tool specs in English, do not overlook conditional wording:
 
-| Câu chữ | Cách đọc | Rủi ro khi bỏ qua |
+| Phrasing | How to read | Risk if ignored |
 |---|---|---|
-| `must`, `shall`, `is required to` | Nghĩa vụ/ràng buộc theo ngữ cảnh văn bản | Biến ràng buộc thành gợi ý tùy ý |
-| `may`, `can` | Có thể, được phép | Biến khả năng thành bảo đảm bắt buộc |
-| `implementation-specific` | Triển khai có quyền quyết định trong phạm vi đã nêu | Phụ thuộc vào một kết quả chỉ đúng trên JVM đang thử |
-| `unspecified` | Đặc tả không cam kết kết quả cụ thể ở đây | Viết logic dựa vào giá trị tình cờ quan sát được |
-| `since` | Mốc API/thành phần được giới thiệu | Nhầm mốc lớp với mốc từng phương thức |
-| `deprecated` / `for removal` | Có lộ trình không khuyến khích sử dụng, có thể tiến tới loại bỏ | Đưa API đang bị loại bỏ vào thiết kế dài hạn |
-| `preview` / `incubating` | Tính năng ở giai đoạn thử nghiệm với vòng đời/điều kiện riêng | Coi tính năng là hợp đồng ổn định không có điều kiện |
+| `must`, `shall`, `is required to` | Obligation/constraint within the text's context | Turning a requirement into an optional hint |
+| `may`, `can` | Possible, permitted | Turning a possibility into a mandatory guarantee |
+| `implementation-specific` | The implementation may decide within stated bounds | Depending on a result true only on the tested JVM |
+| `unspecified` | The spec makes no concrete commitment here | Writing logic tied to an accidentally observed value |
+| `since` | Release when the API/member was introduced | Confusing a class's milestone with an individual method's milestone |
+| `deprecated` / `for removal` | Discouraged with a deprecation path, potentially toward removal | Putting an API scheduled for removal into long-term design |
+| `preview` / `incubating` | Experimental feature with its own lifecycle/conditions | Treating the feature as an unconditional stable contract |
 
-Ngữ nghĩa chính xác của các từ vẫn phụ thuộc vào **ngữ cảnh văn bản**. Ví dụ, `implementation-specific` trong `InetAddressResolverProvider` đi cùng tuyên bố rõ ràng về thứ tự các provider; nó không có nghĩa toàn bộ hành vi resolver là “không có đặc tả”.
+Exact meanings still depend on **textual context**. For instance, `implementation-specific` in `InetAddressResolverProvider` accompanies a clear statement about provider ordering; it does not mean the entire resolver behavior is "unspecified."
 
-**Giới hạn của phép thử:** Một kiểm thử chỉ cho biết điều gì xảy ra trong môi trường và điều kiện đã chạy. Nếu tài liệu nói kết quả là implementation-specific, việc chạy 1.000 lần cùng JVM vẫn không biến kết quả ấy thành cam kết cho tất cả triển khai.
+**Limits of testing:** A test only reveals what happened in the environment and conditions executed. If the docs state a result is implementation-specific, running the test 1,000 times on the same JVM still does not turn that result into a guarantee for all implementations.
 
-## 10. Xây dựng “hồ sơ bằng chứng” cho một quyết định nâng cấp
+## 10. Building an "Evidence Profile" for an Upgrade Decision
 
-Một nhóm phát triển cần kết luận: “Có thể nâng ứng dụng từ JDK 17 lên JDK 27 mà không phụ thuộc hành vi cũ của default charset không?”. Thay vì chỉ chạy `java -version` và thông báo “đã tương thích”, có thể lập hồ sơ:
+A team needs to conclude: "Can we upgrade the application from JDK 17 to JDK 27 without depending on legacy default charset behavior?" Instead of just running `java -version` and declaring "compatible," create a profile:
 
-| Trường | Ví dụ áp dụng cho charset |
+| Field | Example applied to charsets |
 |---|---|
-| **Giả định cần kiểm chứng** | Những nơi đọc/ghi dữ liệu bên ngoài đã ghi rõ encoding |
-| **Thay đổi liên quan** | JEP 400, có hiệu lực từ Java 18 |
-| **Nguồn quy định** | `Charset` API trên JDK mục tiêu; hợp đồng API đọc/ghi cụ thể |
-| **Nơi code có thể bị ảnh hưởng** | `new String(bytes)`, `String.getBytes()`, reader/writer không truyền charset |
-| **Điều kiện môi trường** | Hệ điều hành, locale, `file.encoding`, encoding của dữ liệu cũ |
-| **Phép thử** | Round-trip tiếng Việt/Unicode; bộ dữ liệu thực theo charset nguồn; so sánh JDK 17 và JDK mục tiêu |
-| **Kết luận giới hạn** | Luồng dữ liệu đã kiểm thử đọc/ghi đúng trên cấu hình đã ghi; các nguồn khác cần đánh giá riêng |
-| **Hành động** | Đưa charset tường minh vào ranh giới trao đổi dữ liệu; bổ sung test hồi quy |
+| **Assumption to verify** | External data read/write sites already specify encodings explicitly |
+| **Relevant change** | JEP 400, effective from Java 18 |
+| **Authoritative source** | `Charset` API on target JDK; specific I/O API contracts |
+| **Code potentially affected** | `new String(bytes)`, `String.getBytes()`, readers/writers without a charset argument |
+| **Environmental conditions** | OS, locale, `file.encoding`, encoding of legacy data |
+| **Test** | Vietnamese/Unicode round-trip; real datasets in source charset; compare JDK 17 vs. target JDK |
+| **Scoped conclusion** | Tested data flows read/write properly under the recorded configuration; other sources require separate assessment |
+| **Action** | Add explicit charsets at data exchange boundaries; add regression tests |
 
-Mẫu ngắn có thể tái sử dụng:
+Reusable short template:
 
 ~~~text
-Nhận định:
-Phạm vi (ngôn ngữ / Java SE API / JDK API / tool / triển khai):
-Phiên bản giới thiệu:
-Phiên bản JDK đang dùng:
-Nguồn quy định + phần liên quan:
-Điều kiện, ngoại lệ, hành vi implementation-specific:
-Mã hoặc cấu hình tối thiểu để kiểm chứng:
-Kết quả thực tế:
-Kết luận có thể bảo đảm:
-Phần chưa được bảo đảm:
+Claim:
+Scope (language / Java SE API / JDK API / tool / implementation):
+Introduced in version:
+Running JDK version:
+Authoritative source + relevant section:
+Conditions, exceptions, implementation-specific behavior:
+Minimal code or configuration to verify:
+Observed result:
+Guaranteed conclusion:
+What is not yet guaranteed:
 ~~~
 
-Cách ghi như vậy giúp người review phân biệt **điều biết chắc theo đặc tả** với **giả định kỹ thuật cần thử nghiệm**. Nó cũng giữ cho quyết định hữu ích sau khi nâng từ JDK hiện tại sang phiên bản mới hơn.
+Writing this down helps reviewers separate **what is certain by specification** from **technical assumptions requiring testing**. It also keeps the decision useful when upgrading from the current JDK to newer versions.
 
-## 11. Bài tập thực hành có hướng dẫn đánh giá
+## 11. Practice Exercises with Evaluation Guidance
 
-### Bài 1 — Chọn nguồn đúng cho từng câu hỏi
+### Exercise 1 — Pick the Right Source for Each Question
 
-Chọn nguồn đầu tiên cần đọc, rồi chỉ ra nguồn thứ hai dùng để đối chiếu:
+Identify the first source to read, then the second source to cross-check:
 
-1. “Trong một biểu thức overload, vì sao `int` chọn `long` thay vì `Integer`?”
-2. “Một JVM cũ có thể nạp class file được biên dịch cho phiên bản mới hay không?”
-3. “`InetAddressResolverProvider` chọn provider khi nào?”
-4. “`jwebserver` mặc định bind ở địa chỉ nào?”
-5. “JDK 22 có còn cờ để quay lại reflection cũ không?”
+1. "In an overload expression, why does `int` choose `long` instead of `Integer`?"
+2. "Can an older JVM load a class file compiled for a newer version?"
+3. "When does `InetAddressResolverProvider` select a provider?"
+4. "Which address does `jwebserver` bind to by default?"
+5. "Does JDK 22 still have a flag to revert to legacy reflection?"
 
-**Tiêu chí đạt:** Lần lượt chọn JLS, JVMS, API `InetAddressResolverProvider`, `jwebserver` tool spec, release notes JDK 22. Giải thích được vì sao JEP chỉ là nguồn bổ trợ trong từng câu hỏi.
+**Passing criteria:** Pick, in order, JLS, JVMS, `InetAddressResolverProvider` API, `jwebserver` tool spec, and JDK 22 release notes. Explain why a JEP is only a supporting source in each question.
 
-### Bài 2 — Phân biệt API mới và triển khai mới
+### Exercise 2 — Distinguish New API from New Implementation
 
-Mở JEP 416, `MethodHandle` Javadoc và `Method` Javadoc. Ghi ba câu có dẫn nguồn: mốc xuất hiện của từng API; phần JDK 18 đã thay; hợp đồng public còn áp dụng khi gọi `Method.invoke`.
+Open JEP 416, `MethodHandle` Javadoc, and `Method` Javadoc. Write three cited sentences: when each API appeared; what JDK 18 changed; and the public contract still applying when calling `Method.invoke`.
 
-**Tiêu chí đạt:** Không tuyên bố MethodHandle được phát minh ở Java 18; không tự đổi loại ngoại lệ của `Method.invoke`.
+**Passing criteria:** Do not claim `MethodHandle` was invented in Java 18; do not alter the exception type of `Method.invoke`.
 
-### Bài 3 — Thử `--release` để xác nhận giới hạn API
+### Exercise 3 — Test `--release` to Confirm API Boundaries
 
-Sử dụng `ApiSince18.java` ở phần 7.2, biên dịch với `--release 17` và `--release 18` nếu compiler hỗ trợ cả hai. Ghi thông báo lỗi (nếu có), phiên bản compiler và giải thích kết quả.
+Using `ApiSince18.java` from Section 7.2, compile with `--release 17` and `--release 18` if the compiler supports both. Record the error message (if any), compiler version, and explain the outcome.
 
-**Tiêu chí đạt:** Chỉ kết luận về API availability/source compatibility, chưa kết luận về runtime lookup của resolver.
+**Passing criteria:** Conclude only about API availability/source compatibility, not runtime resolver lookup.
 
-### Bài 4 — Xác định giới hạn môi trường
+### Exercise 4 — Identify Environmental Limits
 
-Mở JEP 400, `Charset` API và một API đọc văn bản có overload nhận `Charset`. Viết lại một luồng đọc/ghi dữ liệu ngoài để dùng charset tường minh, thử bằng chuỗi tiếng Việt và dữ liệu có dấu.
+Open JEP 400, the `Charset` API, and a text-reading API with a `Charset` overload. Rewrite an external read/write flow to use an explicit charset, testing with Vietnamese strings and accented data.
 
-**Tiêu chí đạt:** Không dùng default charset làm nguồn sự thật cho dữ liệu được gửi từ hệ thống khác.
+**Passing criteria:** Do not use the default charset as the source of truth for data sent from another system.
 
-### Bài 5 — Bác bỏ suy luận không được đặc tả
+### Exercise 5 — Refute an Unspecified Inference
 
-Một đồng nghiệp nói: “Chạy thử trên máy tôi thấy resolver provider A luôn được chọn trước, nên ta dùng đó làm cơ chế ưu tiên.” Hãy dẫn một đoạn API specification phản biện, rồi đề xuất phép thử/cấu hình thay thế.
+A colleague says: "Testing on my machine shows resolver provider A is always chosen first, so let's use that as our priority mechanism." Cite an API specification passage to refute it, then propose an alternative test/configuration.
 
-**Tiêu chí đạt:** Chỉ ra từ khóa `implementation-specific` ở thứ tự provider, đề xuất đóng gói/đăng ký một provider theo yêu cầu thay vì phụ thuộc thứ tự.
+**Passing criteria:** Point out the `implementation-specific` keyword on provider ordering, and propose packaging/registering a single intended provider instead of relying on ordering.
 
-## 12. Cách tiếp tục tra cứu khi JDK thay đổi
+## 12. Continuing to Look Things Up as the JDK Evolves
 
-Tại thời điểm soạn bài (tháng 11/2026), Java SE 27 đã có bản tài liệu phát hành chính thức. Khi đang làm việc với JDK khác, hãy **thay số phiên bản ở trang tài liệu** bằng đúng bản đang chạy. Nếu tính năng được giới thiệu ở Java 18 vẫn tồn tại ở bản mới, sử dụng **hợp đồng mới nhất của phiên bản mục tiêu** để đưa ra kết luận.
+At the time of writing (November 2026), Java SE 27 has official documentation published. When working with another JDK, **replace the version number in the documentation URL** with the exact version you are running. If a feature introduced in Java 18 still exists in a newer version, use the **latest contract of the target version** to draw conclusions.
 
-Thói quen tra cứu bền vững:
+Durable lookup habits:
 
-1. Ghi JDK/JVM version và vendor thực tế.
-2. Đọc JEP để xác định **động cơ, phạm vi thay đổi**.
-3. Đọc JLS/JVMS hoặc API/tool specification tương ứng để xác định **phần được bảo đảm**.
-4. Đọc release notes/migration guide của các bản đi qua để phát hiện **đổi hành vi, deprecation hoặc removal**.
-5. Kiểm chứng mã và cấu hình trên **môi trường mục tiêu**; lưu điều kiện tái hiện.
-6. Nếu kết quả trái tài liệu, kiểm tra khác biệt version, vendor, cấu hình và các issue đã biết trước khi kết luận đặc tả sai.
+1. Record the actual JDK/JVM version and vendor.
+2. Read the JEP to identify **motivation and scope of change**.
+3. Read the corresponding JLS/JVMS or API/tool specification to identify **what is guaranteed**.
+4. Read release notes/migration guides across intermediate releases to spot **behavior changes, deprecations, or removals**.
+5. Verify code and configuration in the **target environment**; save reproduction conditions.
+6. If results contradict documentation, check version differences, vendor, configuration, and known issues before concluding the specification is wrong.
 
-Tránh phụ thuộc vào tùy chọn chỉ có ở bản cũ, implementation detail hoặc feature preview đã đổi vòng đời. Đây là cách áp dụng yêu cầu **chỉ giữ các kiến thức còn có giá trị trên JDK hiện đại**.
+Avoid relying on options specific to old versions, implementation details, or preview features whose lifecycle has changed. This puts into practice the requirement to **retain only knowledge that remains valuable on modern JDKs**.
 
-## 13. Tài liệu gốc để lưu cùng ghi chú kỹ thuật
+## 13. Primary Sources to Bookmark with Technical Notes
 
-| Chủ đề | Nguồn chính thức |
+| Topic | Official source |
 |---|---|
-| Mục tiêu và phạm vi thay đổi Java 18 | [JEP 400](https://openjdk.org/jeps/400), [JEP 408](https://openjdk.org/jeps/408), [JEP 413](https://openjdk.org/jeps/413), [JEP 418](https://openjdk.org/jeps/418), [JEP 416](https://openjdk.org/jeps/416) |
-| Hệ thống tài liệu Java SE/JDK theo phiên bản | [Java SE & JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) |
-| Ngôn ngữ và JVM | [JLS 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html), [JVMS 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/index.html) |
-| Tổng quan các module Java SE/JDK | [API Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/) |
-| Hợp đồng default charset | [`Charset` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html) |
-| Công cụ và API Simple Web Server | [`jwebserver` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html), [`SimpleFileServer` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html) |
-| Javadoc snippet | [JavaDoc Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html), [`javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) |
+| Goals and scope of Java 18 changes | [JEP 400](https://openjdk.org/jeps/400), [JEP 408](https://openjdk.org/jeps/408), [JEP 413](https://openjdk.org/jeps/413), [JEP 418](https://openjdk.org/jeps/418), [JEP 416](https://openjdk.org/jeps/416) |
+| Versioned Java SE/JDK documentation system | [Java SE & JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) |
+| Language and JVM | [JLS 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html), [JVMS 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/index.html) |
+| Overview of Java SE/JDK modules | [API Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/) |
+| Default charset contract | [`Charset` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html) |
+| Simple Web Server tool and API | [`jwebserver` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html), [`SimpleFileServer` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html) |
+| Javadoc snippets | [JavaDoc Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html), [`javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) |
 | Resolver SPI | [`InetAddressResolverProvider` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html) |
-| Reflection và MethodHandle | [`Method` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html), [`MethodHandle` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html) |
-| Biên dịch theo release | [`javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) |
-| Tương thích khi nâng cấp | [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [JDK 18 Release Notes](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html), [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) |
+| Reflection and MethodHandle | [`Method` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html), [`MethodHandle` API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html) |
+| Compiling for a release | [`javac` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) |
+| Upgrade compatibility | [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [JDK 18 Release Notes](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html), [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) |
 
-**Điểm mấu chốt:** JEP giúp hiểu *vì sao và điều gì thay đổi*, đặc tả Java SE và tài liệu API/tool giúp xác định *hành vi nào được bảo đảm*, còn release notes và phép thử trên JDK mục tiêu giúp trả lời *giới hạn phiên bản và môi trường nào còn áp dụng*. Chỉ khi tách được ba lớp bằng chứng này, người học mới có thể sử dụng những cải tiến Java 18 một cách chính xác và duy trì được trên JDK hiện đại.
+**Key takeaway:** JEPs explain *why and what changed*, Java SE specifications and API/tool docs determine *which behaviors are guaranteed*, while release notes and tests on the target JDK answer *which version and environmental limits still apply*. Only by separating these three layers of evidence can you apply Java 18 improvements accurately and sustainably on modern JDKs.

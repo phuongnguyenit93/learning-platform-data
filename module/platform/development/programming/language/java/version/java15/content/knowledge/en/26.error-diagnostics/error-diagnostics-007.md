@@ -1,151 +1,151 @@
-# Thu log, JFR và dữ liệu môi trường trước khi kết luận lỗi Java 15+
+# Collecting Logs, JFR, and Environment Data Before Concluding a Java 15+ Fault
 
-## 1. Nguyên tắc: từ triệu chứng tới bằng chứng, không chẩn đoán bằng cảm giác
+## 1. Principle: From Symptoms to Evidence, Not Guessing by Feel
 
-Trong một ứng dụng Java, cùng biểu hiện “chậm”, “treo”, “tốn RAM”, “không kết nối được” hay “lỗi sau deploy” có thể xuất phát từ nhiều nguyên nhân: thuật toán, khóa đồng bộ, GC, thiếu CPU, DNS/network, filesystem, database, cấu hình, dữ liệu đầu vào, lỗi upstream, giới hạn container hoặc thay đổi của JDK. **Một dòng exception hoặc một biểu đồ CPU riêng lẻ thường không đủ để kết luận nguyên nhân gốc**.
+In a Java application, the same visible symptoms—"slow", "hung", "high RAM", "cannot connect", or "failing after deploy"—can stem from many causes: algorithms, synchronization locks, GC, CPU starvation, DNS/network, filesystem, database, configuration, input data, upstream errors, container limits, or JDK changes. **A single exception line or a standalone CPU chart is rarely enough to establish the root cause.**
 
-Trước khi thay JVM flags, tăng heap, restart hàng loạt hoặc quy trách nhiệm cho GC, cần có **bộ bằng chứng tối thiểu** gồm:
+Before changing JVM flags, increasing heap, mass-restarting, or blaming GC, assemble a **minimum evidence bundle** containing:
 
-1. **Log ứng dụng**: thời gian, loại lỗi, stack trace/cause chain, request/trace ID, version, hành động đã thực hiện và dữ liệu ngữ cảnh *an toàn*.
-2. **Java Flight Recorder (JFR)** khi cần quan sát hoạt động bên trong JVM: thời gian thực thi, CPU, thread/lock, GC, allocation, I/O và những event phù hợp.
-3. **Dữ liệu môi trường**: JDK vendor/build, GC và JVM flags, OS/container/cgroup, CPU và memory limits, service version/commit, cấu hình mạng và áp lực tài nguyên.
-4. **Mốc thời gian chung**: chính xác *khi nào* lỗi xuất hiện, khoảng ảnh hưởng, thay đổi triển khai trước đó và mối liên hệ với logs/JFR/metrics.
-5. **Giả thuyết có thể bác bỏ**: mỗi kết luận cần nêu *bằng chứng ủng hộ*, *bằng chứng chưa có* và *phép đo sẽ giúp phân biệt với nguyên nhân khác*.
+1. **Application logs**: timestamps, error types, stack traces/cause chains, request/trace IDs, versions, actions performed, and *safe* contextual data.
+2. **Java Flight Recorder (JFR)** when JVM-internal visibility is needed: execution timings, CPU, threads/locks, GC, allocations, I/O, and relevant events.
+3. **Environment data**: JDK vendor/build, GC and JVM flags, OS/container/cgroup, CPU and memory limits, service version/commit, network configuration, and resource pressure.
+4. **Shared timeline**: *exactly when* the failure began, blast radius, preceding deployment changes, and correlation across logs/JFR/metrics.
+5. **Falsifiable hypotheses**: every conclusion should state *supporting evidence*, *missing evidence*, and *which measurement distinguishes it from alternative causes*.
 
-Bài **“Thu log, JFR và dữ liệu môi trường trước khi kết luận”**, thuộc chủ đề cha **“Chẩn đoán lỗi”** của **Java 15**, hướng dẫn quy trình này bằng những công cụ và API chính thức **vẫn còn được hỗ trợ trên JDK hiện đại**.
+This lesson, **"Collecting Logs, JFR, and Environment Data Before Concluding"**, under the parent topic **"Error Diagnostics"** for **Java 15**, teaches this workflow using official tools and APIs **still supported on modern JDKs**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn bị một **incident evidence bundle** đủ để tái hiện và phân tích vấn đề.
-- Ghi log có **correlation ID** và **exception cause chain** mà không làm lộ credentials/PII.
-- Phân biệt **application logs, JVM unified logging, JFR events và OS/container metrics**.
-- Dùng `jcmd` để kiểm tra JVM đang chạy và điều khiển JFR **khi có quyền phù hợp**.
-- Dùng `jfr summary`/`jfr print` hoặc JDK Mission Control để khai thác file `.jfr`.
-- Chọn **settings=default** cho quan sát dài hạn và **settings=profile** cho phiên điều tra ngắn, với giới hạn overhead, disk và retention.
-- Lưu môi trường theo **allowlist** thay vì xuất vô điều kiện toàn bộ environment variables/system properties.
-- Căn chỉnh log/JFR/metrics theo thời gian rồi dựng timeline *bằng chứng → giả thuyết → kiểm chứng*.
-- Chạy chương trình Java 15-compatible minh họa tạo **log, JFR custom event và tệp dữ liệu môi trường** rồi đọc lại để QA.
-- Phân biệt sự cố GC/heap, native/container memory, thread contention và network bằng **tín hiệu đo được**, không bằng suy đoán.
+- Prepare an **incident evidence bundle** sufficient to reproduce and analyze an issue.
+- Write logs carrying **correlation IDs** and **exception cause chains** without leaking credentials/PII.
+- Distinguish **application logs, JVM unified logging, JFR events, and OS/container metrics**.
+- Use `jcmd` to inspect a running JVM and control JFR **when properly authorized**.
+- Use `jfr summary`/`jfr print` or JDK Mission Control to inspect `.jfr` files.
+- Choose **`settings=default`** for long-term observation and **`settings=profile`** for short investigations, with overhead, disk, and retention bounds.
+- Capture environment data using an **allowlist** instead of dumping all environment variables and system properties unconditionally.
+- Align logs/JFR/metrics on a common timeline and build an *evidence → hypothesis → verification* narrative.
+- Run a Java 15-compatible program producing **logs, a custom JFR event, and an environment file**, then read them back for QA.
+- Distinguish GC/heap issues, native/container memory issues, thread contention, and network issues using **measurable signals** rather than speculation.
 
-**Phạm vi:** ví dụ nhắm tới Java 15+ và sử dụng JDK HotSpot/OpenJDK hiện đại. **Java 15 đã hết giai đoạn hỗ trợ thông thường của nhiều nhà cung cấp**; triển khai thực tế nên sử dụng JDK còn được nhà cung cấp bảo trì. Không dùng logging flags đã lỗi thời như `-XX:+PrintGCDetails` làm hướng dẫn mới, không dựa vào `SecurityManager` làm cơ chế bảo vệ hiện đại và không khuyến nghị API `sun.*` nội bộ.
+**Scope:** examples target Java 15+ and run on modern HotSpot/OpenJDK JDKs. **Java 15 has passed regular vendor support windows for many distributions**; production deployments should run on a vendor-maintained JDK. Do not teach deprecated logging flags such as `-XX:+PrintGCDetails`, do not rely on `SecurityManager` as a modern security mechanism, and do not recommend internal `sun.*` APIs.
 
-## 2. Bốn lớp dữ liệu chẩn đoán không thể thay thế lẫn nhau
+## 2. Four Diagnostic Data Layers That Cannot Replace One Another
 
-| Lớp | Dữ liệu điển hình | Trả lời tốt câu hỏi nào? | Giới hạn quan trọng |
+| Layer | Typical Data | Questions It Answers Well | Key Limitations |
 | --- | --- | --- | --- |
-| **Application logs** | Error/warn/info, requestId, route, exception stack/cause, business state | Yêu cầu/hành động nào thất bại và ứng dụng thấy gì? | Có thể thiếu sự kiện vì sampling, cấu hình logger hoặc process chết đột ngột |
-| **Unified JVM logs** | GC, safepoint, class loading, JIT/thread events theo tag và mức | JVM thực hiện những sự kiện nội bộ nào? | Cần chọn tag/level phù hợp; nhiều log làm tăng I/O và chi phí |
-| **JFR** | Time-stamped JVM/JDK/application events: CPU, GC, allocation, thread/lock, socket, method samples | JVM đã dành thời gian ở đâu và có sự kiện nào đồng thời với triệu chứng? | Event sampling/threshold có thể bỏ qua sự kiện; recording settings/overhead ảnh hưởng dữ liệu |
-| **OS/container/infrastructure** | RSS, cgroup limit/throttling, kernel OOM events, disk latency, network errors, upstream metrics | Môi trường có ép tài nguyên/định tuyến khiến ứng dụng lỗi không? | Số liệu host có thể khác container namespace; clock và granularity khác JVM |
+| **Application logs** | Error/warn/info, requestId, route, exception stack/cause, business state | Which request/action failed and what did the app observe? | Events may be missing due to sampling, logger config, or sudden process termination |
+| **Unified JVM logs** | GC, safepoint, class loading, JIT/thread events by tag and level | Which internal events did the JVM execute? | Requires choosing tags/levels carefully; verbose logging increases I/O and overhead |
+| **JFR** | Timestamped JVM/JDK/app events: CPU, GC, allocations, threads/locks, sockets, method samples | Where did the JVM spend time and what coincided with symptoms? | Event sampling/thresholds can omit events; recording settings/overhead affect data |
+| **OS/container/infrastructure** | RSS, cgroup limits/throttling, kernel OOM events, disk latency, network errors, upstream metrics | Did environment resource caps or routing cause the failure? | Host metrics can differ from container namespaces; clocks and granularity differ from the JVM |
 
-**Không thể thay thế log bằng JFR**: JFR có thể cho thấy một thread chờ lock nhưng không biết *yêu cầu kinh doanh nào* đã làm nó chờ nếu ứng dụng không cung cấp correlation metadata.
+**JFR cannot replace logs**: JFR can show a thread waiting on a lock, yet cannot tell *which business request* caused the wait unless the application supplies correlation metadata.
 
-**Không thể thay thế JFR bằng stack trace của một exception**: stack trace cho thấy đường đi tới nơi lỗi được ném, nhưng không trực tiếp nêu lịch sử CPU contention, GC stalls, allocations hoặc những threads đang chờ.
+**A single exception stack trace cannot replace JFR**: a stack trace shows the call path to the throw site, not historical CPU contention, GC stalls, allocations, or other waiting threads.
 
-**Không thể thay OS metrics bằng `-Xmx`**: heap là một phần của bộ nhớ tiến trình; pod có thể bị OOMKilled bởi cgroup ngay khi heap used chưa chạm maximum.
+**`-Xmx` cannot replace OS metrics**: heap is only part of process memory; a pod can be OOMKilled by cgroups even while heap usage remains below maximum.
 
-**Không thể thay bằng “monitoring dashboard xanh”**: dashboards có thể dùng khoảng lấy mẫu 1 phút, trong khi một spike 300 ms đủ làm request P99 vượt SLO. Chọn granularity theo lỗi cần khảo sát.
+**"Green monitoring dashboards" cannot replace fine-grained evidence**: dashboards may use 1-minute sampling intervals, whereas a 300 ms spike is enough to push P99 latency past SLO. Match granularity to the failure under study.
 
-## 3. Thu thập sớm, nhưng bảo vệ dữ liệu ngay từ đầu
+## 3. Collect Early, While Protecting Data from the Start
 
-### 3.1. Khi sự cố xảy ra: ghi lại *phạm vi và mốc thời gian*
+### 3.1. When an Incident Occurs: Record *Scope and Time Window*
 
-Bằng chứng dễ mất khi container restart, log rotate, ring buffer bị ghi đè hoặc process bị kill. Hãy tạo một phiếu sự cố với những trường tối thiểu:
+Evidence disappears quickly during container restarts, log rotation, ring-buffer overwrites, or process kills. Open an incident record with these minimum fields:
 
-| Trường | Ví dụ minh họa | Vì sao quan trọng |
+| Field | Illustrative Example | Why It Matters |
 | --- | --- | --- |
-| Incident ID | `INC-2026-042` | Liên kết các artifact và trao đổi |
-| Thời điểm bắt đầu/kết thúc | ISO-8601 UTC, có offset/cách xác nhận | Xác định đúng cửa sổ logs/JFR/metrics |
-| Môi trường | production, region, namespace, pod/service | Tránh đọc nhầm logs của môi trường khác |
-| Ứng dụng/build | image digest, commit, release ID | Phân biệt regression sau deploy |
-| Số phiên bản runtime | Java vendor, JDK version/build, GC | Cùng code có thể chạy khác trên JDK khác |
-| Triệu chứng quan sát | Timeout, HTTP 5xx, `OutOfMemoryError`, process exit | Nêu sự kiện thực chứ không đoán nguyên nhân |
-| SLO/tác động | Số request, khách hàng, độ trễ P99, tỷ lệ lỗi | Quyết định mức ưu tiên và thời gian thu dữ liệu |
-| Thay đổi gần nhất | deploy, feature flag, DB migration, autoscaling | Tạo giả thuyết cần kiểm chứng |
-| Nguồn bằng chứng | log query, `.jfr`, metrics, thread dump, OOM event | Có thể tái kiểm tra kết luận |
-| Hành động đã làm | restart, scale, rollback, đổi config, lấy dump | Tránh nhầm dữ liệu *trước* và *sau* can thiệp |
+| Incident ID | `INC-2026-042` | Links artifacts and discussions |
+| Start/end time | ISO-8601 UTC with offset/verification note | Defines the exact logs/JFR/metrics window |
+| Environment | production, region, namespace, pod/service | Prevents reading logs from the wrong environment |
+| Application/build | image digest, commit, release ID | Separates post-deploy regressions |
+| Runtime version | Java vendor, JDK version/build, GC | Identical code can behave differently across JDKs |
+| Observed symptoms | Timeouts, HTTP 5xx, `OutOfMemoryError`, process exit | States facts rather than guessing causes |
+| SLO/impact | Request count, affected customers, P99 latency, error rate | Determines priority and collection window |
+| Recent changes | Deploy, feature flag, DB migration, autoscaling | Generates testable hypotheses |
+| Evidence sources | Log query, `.jfr`, metrics, thread dump, OOM event | Enables independent re-verification |
+| Actions taken | Restart, scale, rollback, config change, dump capture | Avoids mixing *pre-* and *post-mitigation* data |
 
-Các giá trị trên là **định dạng minh họa**, không phải dữ liệu thực của người học.
+These values are **illustrative formats**, not real learner data.
 
-### 3.2. Mốc thời gian phải nhất quán
+### 3.2. Timestamps Must Be Consistent
 
-- Log ứng dụng nên có timestamp **ISO-8601 cùng timezone/offset**, ưu tiên UTC khi tổng hợp từ nhiều máy.
-- JFR events có timestamp của JVM, có thể đối chiếu với wall-clock timestamps; các command/log formats tùy JDK có các trường thời gian khác nhau.
-- Metrics OS/container thường được scraper lấy theo từng khoảng; biết **sampling interval** và **scrape delay**.
-- Trong code, dùng `System.nanoTime()` để đo **elapsed durations**, không xem giá trị `nanoTime` như Unix timestamp hay đem so trực tiếp giữa hai process.
-- Đồng bộ clock trong hạ tầng (NTP hoặc cơ chế tương đương) và ghi nhận clock skew nếu các hệ thống khác nhau.
-- Giữ lại cả **start/end window** và **time of mitigation**; một JFR sau restart không phản ánh heap/thread state của process đã chết.
+- Application logs should use **ISO-8601 timestamps with timezone/offset**, preferring UTC when aggregating across hosts.
+- JFR events carry JVM timestamps alignable with wall-clock time; exact command/log formats vary across JDKs.
+- OS/container metrics are typically scraped periodically; know the **sampling interval** and **scrape delay**.
+- In code, use `System.nanoTime()` for **elapsed durations**; never treat `nanoTime` as a Unix timestamp or compare it directly across processes.
+- Synchronize clocks across infrastructure (NTP or equivalent) and note clock skew if systems differ.
+- Record both the **start/end window** and the **time of mitigation**; a JFR taken after restart does not reflect heap/thread state of the terminated process.
 
-Sơ đồ timeline:
+Timeline diagram:
 
 ```text
 10:00:00Z  Deploy build A
-10:01:10Z  Error rate bắt đầu tăng
-10:01:15Z  Request traceId=... timeout
-10:01:15Z  JFR: một nhóm threads blocked / socket wait / GC event
-10:01:15Z  Cgroup CPU throttling tăng
-10:02:00Z  Thu thập JFR + VM flags + thread snapshot
-10:03:00Z  Rollback build A (sự kiện can thiệp)
-10:04:00Z  Error rate hồi phục
+10:01:10Z  Error rate starts rising
+10:01:15Z  Request traceId=... times out
+10:01:15Z  JFR: group of threads blocked / socket wait / GC event
+10:01:15Z  Cgroup CPU throttling increases
+10:02:00Z  Capture JFR + VM flags + thread snapshot
+10:03:00Z  Rollback build A (mitigation event)
+10:04:00Z  Error rate recovers
 ```
 
-Đây chỉ là **timeline ví dụ**. Đồng thời xảy ra **không tự chứng minh quan hệ nhân quả**; nếu CPU throttle và latency cùng tăng, còn phải xem nguồn throttle, lượng request và các bottlenecks khác.
+This is an **illustrative timeline only**. Co-occurrence **does not automatically prove causation**; if CPU throttling and latency rise together, you still must inspect the throttling source, request volume, and other bottlenecks.
 
-### 3.3. Bảo vệ và giới hạn ngay khi thu thập
+### 3.3. Protect and Bound Data at Collection Time
 
-Logs, JFR, thread/heap dumps và bản ghi command line có thể chứa **đường dẫn nội bộ, user identifiers, URL, header, SQL, token, thông số JVM hoặc dữ liệu của người dùng**.
+Logs, JFR files, thread/heap dumps, and command-line records can contain **internal paths, user identifiers, URLs, headers, SQL, tokens, JVM arguments, or customer data**.
 
-Quy tắc:
+Rules:
 
-1. Dùng **allowlist các trường cần thiết**, hạn chế việc log request/response body hoặc toàn bộ objects.
-2. **Redact hoặc không thu từ đầu** credentials, private keys, session cookies, Authorization headers, bearer tokens, passwords, PII.
-3. Giới hạn quyền đọc/ghi của thư mục diagnostic; mã hóa khi lưu và khi truyền, đặt retention/xóa theo chính sách.
-4. Không dán nguyên `VM.system_properties`, `VM.command_line`, `printenv` hoặc heap dump lên ticket/chat công khai. Các nguồn đó có thể chứa secrets trong arguments/environment.
-5. Hạn chế lượng log/JFR, đặc biệt nếu chạy continuous recording; chọn `maxage`/`maxsize`, log rotation và quota.
-6. Không để diagnostic tools chạm đúng thời điểm peak rồi gây outage thứ hai; chọn thao tác nhẹ trước, thao tác nặng theo đánh giá tác động.
-7. Đánh dấu mỗi artifact **thu trước hay sau mitigation/restart**, tránh ghép bằng chứng không cùng trạng thái.
+1. Use an **allowlist of required fields**, avoiding logging request/response bodies or whole objects.
+2. **Redact or omit from the start** credentials, private keys, session cookies, Authorization headers, bearer tokens, passwords, and PII.
+3. Restrict read/write permissions on diagnostic directories; encrypt at rest and in transit, and enforce retention/deletion policies.
+4. Never paste raw `VM.system_properties`, `VM.command_line`, `printenv`, or heap dumps into public tickets or chat. Those sources can hold secrets in arguments or environment variables.
+5. Bound log/JFR volume, especially for continuous recordings; configure `maxage`/`maxsize`, log rotation, and quotas.
+6. Avoid running heavy diagnostic tools during peak traffic if doing so risks a second outage; prefer lightweight operations first and assess impact before heavy ones.
+7. Label every artifact as **captured before or after mitigation/restart** to avoid conflating different system states.
 
-**Redaction trong log không bảo đảm mọi bản sao trong JFR/heap dump đã an toàn.** Phải đánh giá độc lập từng artifact.
+**Redaction in logs does not guarantee copies inside JFR or heap dumps are safe.** Evaluate each artifact independently.
 
-## 4. Application logging: ghi đủ ngữ cảnh mà không tiết lộ dữ liệu
+## 4. Application Logging: Recording Enough Context Without Leaking Data
 
-### 4.1. Cần những trường gì?
+### 4.1. Which Fields Are Needed?
 
-Một log event có ích cho phân tích nên có:
+A useful log event for analysis should contain:
 
-| Trường | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| `timestamp` | `2026-11-08T02:00:00Z` | Có timezone/offset |
-| `level` | `ERROR` / `WARN` / `INFO` | Phân biệt failure và hành vi vận hành |
-| `service` | `orders-api` | Tên service được quản lý |
-| `instance` | `pod-...` hoặc instance ID | Phân biệt replicas |
-| `release` | build/commit hash | Đối chiếu thay đổi code |
-| `requestId` / `traceId` | `req-...` | Kết nối sự kiện theo cùng request/trace |
-| `operation` / `stage` | `validate`, `db-query` | Nói lỗi xảy ra ở pha nào |
-| `errorType` | `java.net.SocketTimeoutException` | Loại exception, không chỉ message |
-| `message` | Mô tả hành vi | Không chứa credentials/PII |
-| `elapsedMs` | Thời gian đo bằng monotonic clock | Không nhầm với timestamp |
-| `retryAttempt` | Số lần thử nếu có | Giúp biết timeout do retry chain |
-| `downstream` | Tên service/DB logical | Không nhất thiết ghi URL chứa secret |
+| `timestamp` | `2026-11-08T02:00:00Z` | Includes timezone/offset |
+| `level` | `ERROR` / `WARN` / `INFO` | Separates failures from operational behavior |
+| `service` | `orders-api` | Managed service name |
+| `instance` | `pod-...` or instance ID | Distinguishes replicas |
+| `release` | build/commit hash | Correlates code changes |
+| `requestId` / `traceId` | `req-...` | Ties events belonging to the same request/trace |
+| `operation` / `stage` | `validate`, `db-query` | Identifies which phase failed |
+| `errorType` | `java.net.SocketTimeoutException` | Exception class, not just message |
+| `message` | Behavioral description | Free of credentials/PII |
+| `elapsedMs` | Monotonic-clock duration | Do not confuse with wall-clock timestamp |
+| `retryAttempt` | Attempt count if applicable | Reveals timeouts across retry chains |
+| `downstream` | Logical service/DB name | Avoids logging URLs containing secrets |
 
-Trong sản phẩm có nhiều service, định dạng **JSON lines với schema nhất quán** thường dễ query. Với bản demo chỉ dùng Java SE, `java.util.logging` + message key-value được dùng để không cần thư viện ngoài; **đó không phải JSON structured logger hoàn chỉnh**. Framework logging như SLF4J/Logback, Log4j 2 hoặc OpenTelemetry instrumentation có thể được dùng theo chính sách hệ thống. Quan trọng là **schema, bảo mật và correlation**, không phải bắt buộc một framework duy nhất.
+In multi-service production environments, **JSON lines with a consistent schema** are usually easy to query. In this Java SE-only demo, `java.util.logging` with key-value messages avoids external libraries; **it is not a full structured JSON logger**. Logging frameworks like SLF4J/Logback, Log4j 2, or OpenTelemetry instrumentation can be used per system policy. What matters is **schema, security, and correlation**, not mandating a single framework.
 
-### 4.2. Vì sao requestId, traceId và exception cause chain quan trọng?
+### 4.2. Why Do `requestId`, `traceId`, and Exception Cause Chains Matter?
 
-- `requestId` liên kết các dòng trong một service cho một request.
-- `traceId`/`spanId` liên kết qua service boundaries khi hệ thống tracing đã được cấu hình; trong distributed tracing có thể dùng **W3C Trace Context**.
-- **Stack trace** nêu vị trí throw và call stack lúc lỗi; **cause chain** giúp phân biệt lỗi bao bọc ở tầng API với nguyên nhân sâu hơn.
-- `errorType`/mã lỗi có cấu trúc giúp tính frequency; chỉ lọc theo text `"timeout"` dễ nhầm các nguyên nhân khác nhau.
-- Correlation ID do client gửi phải **được validate độ dài/định dạng** trước khi log; không cho nhập ký tự xuống dòng/control tạo log injection.
-- Các trường trace/request không phải **bằng chứng đã xác thực caller**. Client có thể tự chọn ID; quyền và identity phải được xác thực bằng cơ chế riêng.
+- `requestId` ties together log lines within a service for a single request.
+- `traceId`/`spanId` correlate across service boundaries when distributed tracing is configured; **W3C Trace Context** is widely used for propagation.
+- **Stack traces** identify the throw site and call stack at failure; **cause chains** separate outer API wrappers from deeper underlying causes.
+- Structured `errorType`/error codes support aggregation; filtering purely on the text `"timeout"` easily conflates unrelated causes.
+- Client-supplied correlation IDs must be **validated for length and character set** before logging; forbid newlines/control characters to prevent log injection.
+- Trace/request fields are not **proof of caller authentication**. Clients can fabricate IDs; identity and authorization must be verified by dedicated security mechanisms.
 
-Một dòng log chỉ có `"Something went wrong"` mà không có operation, version, timestamp, exception class hoặc correlation ID thường không đủ để tái hiện.
+A log line reading only `"Something went wrong"` without operation, version, timestamp, exception class, or correlation ID is rarely reproducible.
 
-### 4.3. Ghi cả stack trace, không chỉ `getMessage()`
+### 4.3. Log the Full Stack Trace, Not Only `getMessage()`
 
-Ví dụ minh họa dùng `java.util.logging`:
+Illustrative example using `java.util.logging`:
 
 ```java
 try {
@@ -156,71 +156,71 @@ try {
 }
 ```
 
-Đây là **mảnh mã**, giả định `processRequest()`, `logger` và imports đã có; không phải chương trình độc lập. Truyền đối tượng `Throwable` giúp logging formatter lưu stack trace và *caused by*, thay vì chỉ ghi `ex.getMessage()` rồi mất cấu trúc lỗi.
+This is a **code fragment** assuming `processRequest()`, `logger`, and imports exist; not a standalone program. Passing the `Throwable` lets the logging formatter preserve the stack trace and *Caused by* chain instead of recording only `ex.getMessage()` and losing error structure.
 
-Tuy nhiên, **stack trace/cause message có thể chứa dữ liệu nhạy cảm**, nhất là khi thư viện đưa input/SQL/URL vào exception text. Dùng policy phân loại/redaction và tránh log lặp ở nhiều tầng cho cùng một exception. Một lỗi nên được ghi đủ ngữ cảnh tại **điểm có trách nhiệm xử lý/báo lỗi**, không phải mọi hàm bắt rồi log thêm.
+However, **stack traces and cause messages can contain sensitive data**, especially when libraries embed inputs, SQL, or URLs in exception text. Apply classification/redaction policies and avoid re-logging the same exception at every layer. Log an error with full context once at the **responsible handling/reporting boundary**, not in every intermediate method.
 
-### 4.4. Log levels, sampling và overflow
+### 4.4. Log Levels, Sampling, and Overflow
 
-- **ERROR:** thất bại ảnh hưởng request/operation hoặc cần can thiệp; không biến mọi retry đã được xử lý thành ERROR.
-- **WARN:** dấu hiệu suy giảm, fallback, timeout/điều kiện không bình thường nhưng hệ thống có thể tiếp tục.
-- **INFO:** lifecycle, deploy, thay đổi config được cho phép, start/stop, marker của incident.
-- **DEBUG/TRACE:** dùng có kiểm soát, tránh bật toàn bộ request bodies hoặc hot-path logs gây CPU/I/O pressure.
+- **ERROR:** failure impacting a request/operation or needing attention; do not mark every handled retry as ERROR.
+- **WARN:** degradation, fallback, timeout, or abnormal condition where the system can still proceed.
+- **INFO:** lifecycle events, deploys, permitted config changes, start/stop, incident markers.
+- **DEBUG/TRACE:** use sparingly under control; avoid dumping full request bodies or hot-path logs that create CPU/I/O pressure.
 
-Những vấn đề cần quan sát:
+Caveats to keep in mind:
 
-- Async logging queue có thể **drop events** khi quá tải; log thiếu không chứng minh sự kiện chưa xảy ra.
-- Sampling có thể bỏ đúng request hiếm gây lỗi; dùng chính sách ưu tiên error traces khi cần, trong giới hạn privacy.
-- Log rotation/retention quá ngắn có thể xóa dữ liệu trước khi xử lý incident.
-- Logging quá nhiều làm tăng disk, CPU, network egress và có thể khiến **vấn đề nặng hơn**.
-- Nếu cần tương quan chính xác, ghi **deployment/build instance** trong logs hoặc resource attributes, không chỉ request ID.
-- Cần đồng bộ log timestamps, metrics timestamps và JFR event times; không suy đoán thứ tự do log ingestion delay.
+- Async logging queues can **drop events** under overload; a missing log does not prove an event never occurred.
+- Sampling can drop rare failing requests; prioritize error-trace retention where appropriate within privacy bounds.
+- Overly short log rotation/retention can delete evidence before incident triage completes.
+- Excessive logging increases disk, CPU, and network egress and can **worsen an active outage**.
+- For accurate correlation, include **deployment/build instance** metadata in logs or resource attributes, not only request IDs.
+- Synchronize log timestamps, metric timestamps, and JFR event times; do not infer ordering blindly across log ingestion delays.
 
-## 5. Java Flight Recorder (JFR): bộ bằng chứng ở cấp JVM
+## 5. Java Flight Recorder (JFR): JVM-Level Evidence
 
-**JFR** là hệ thống ghi các **events có timestamp** từ JVM, JDK và ứng dụng. Nó có module/API chính thức `jdk.jfr` và công cụ `jfr`/`jcmd` trong JDK. Các events có thể liên quan đến **GC, CPU, class loading, compilation, thread scheduling, lock contention, socket/file I/O, heap/allocation, exceptions** — nhưng **chỉ những event types đã được enable và đáp ứng threshold/sampling** mới xuất hiện.
+**JFR** records **timestamped events** from the JVM, JDK, and application. It provides the official `jdk.jfr` module/API and the `jfr`/`jcmd` JDK CLI tools. Events can cover **GC, CPU, class loading, compilation, thread scheduling, lock contention, socket/file I/O, heap/allocations, and exceptions**—but **only event types that are enabled and meet threshold/sampling criteria** are recorded.
 
-JFR rất hữu ích khi log ứng dụng nói “request timeout” nhưng không nói thread thực sự đang **chờ socket, chờ lock, dùng CPU hay bị GC/OS stall**.
+JFR is especially valuable when application logs say "request timeout" without showing whether threads were **waiting on sockets, waiting on locks, burning CPU, or stalled by GC/OS**.
 
-### 5.1. `default` và `profile` không phải “low overhead vs zero overhead”
+### 5.1. `default` vs. `profile` Is Not "Low Overhead vs. Zero Overhead"
 
-Hai template chuẩn thường gặp:
+Two standard built-in configurations:
 
-| Template | Mục đích | Cách dùng phù hợp |
+| Template | Purpose | Appropriate Usage |
 | --- | --- | --- |
-| `settings=default` | Bộ event tương đối tiết kiệm, phù hợp recording dài hạn/liên tục theo hướng dẫn JDK | Giữ một rolling window, dump khi có sự cố |
-| `settings=profile` | Thu thêm dữ liệu phục vụ profiling, thường chi tiết hơn | Điều tra ngắn có kiểm soát, cân nhắc overhead và storage |
+| `settings=default` | Relatively conservative event set suited for continuous/long-term recording per JDK guidance | Maintain a rolling window and dump on incident |
+| `settings=profile` | Captures richer profiling data, generally more detailed | Short, controlled investigations while monitoring overhead and storage |
 
-**Không khẳng định JFR luôn có overhead bằng 0.** Tác động phụ thuộc sự kiện được bật, threshold, stack traces, sampling period, dữ liệu của ứng dụng và storage. Đặc biệt, bật các event rất chi tiết hoặc thu stack traces dày đặc có thể thay đổi hiệu năng đúng lúc đang điều tra.
+**Never claim JFR always has zero overhead.** Impact depends on enabled events, thresholds, stack traces, sampling periods, application workload, and storage. Enabling very verbose events or dense stack captures can perturb performance during the very investigation.
 
-Các event names/field layouts/default settings có thể đổi theo JDK version. Hãy dùng `jfr summary`, `jfr metadata` hoặc JDK Mission Control để **kiểm tra file thật có event nào**, thay vì giả định template đã ghi mọi event cần thiết.
+Event names, field layouts, and default settings can change across JDK versions. Use `jfr summary`, `jfr metadata`, or JDK Mission Control to **verify which events an actual recording contains**, rather than assuming a template captured everything needed.
 
-### 5.2. Bật JFR khi khởi động
+### 5.2. Starting JFR at Launch
 
-Ví dụ ghi một recording profiling **có thời lượng cố định**, phù hợp một ứng dụng chạy đủ lâu:
+Example recording with a **fixed-duration profiling window**, suitable for sufficiently long-running apps:
 
 ```bash
 java -XX:StartFlightRecording=name=incident,settings=profile,duration=2m,filename=incident.jfr -jar service.jar
 ```
 
-`service.jar` là tên tệp ứng dụng giả định, lệnh không chạy độc lập nếu tệp không tồn tại. Với process kết thúc trước 2 phút, cách ghi/tệp output có thể khác điều mong đợi: chọn duration theo lifetime thật và công cụ để dump trước khi process dừng.
+`service.jar` is a hypothetical app name; the command will not run standalone without the file. If the process exits before 2 minutes, output behavior may differ from expectations: align duration with process lifetime and ensure dumping occurs before termination.
 
-Ví dụ cấu hình **rolling recording** khi startup:
+Example **rolling recording** configuration at startup:
 
 ```bash
 java -XX:StartFlightRecording=name=baseline,settings=default,disk=true,maxage=30m,maxsize=256m,dumponexit=true -jar service.jar
 ```
 
-- `maxage=30m` giữ một khoảng thời gian theo cấu hình rolling retention.
-- `maxsize=256m` giới hạn lượng dữ liệu recording được lưu theo chính sách của JFR; không phải quota tất cả logs/JVM diagnostics.
-- `dumponexit=true` yêu cầu dump lúc JVM kết thúc bình thường theo cơ chế hỗ trợ; **không thể trông chờ sẽ kịp dump nếu OS kill -9 hoặc cgroup OOMKill**.
-- `settings=default` là lựa chọn tương đối nhẹ cho quan sát baseline; phải đo overhead và disk budget trong workload thực.
+- `maxage=30m` retains events for the configured rolling time window.
+- `maxsize=256m` caps stored recording data per JFR policy; it is not an overall quota for all logs/JVM diagnostics.
+- `dumponexit=true` requests dumping on normal JVM shutdown as supported; **do not expect a dump if the OS sends `kill -9` or cgroup OOMKills the process**.
+- `settings=default` is a relatively light baseline choice; measure overhead and disk budget under real workloads.
 
-Trong môi trường container, bảo đảm nơi ghi và các quyền truy cập cần thiết, giới hạn file size và không để recording chứa secrets tự động upload ra nơi không tin cậy.
+In containers, ensure writable output paths and permissions, bound file sizes, and prevent recordings containing secrets from being uploaded automatically to untrusted destinations.
 
-### 5.3. Bật JFR trên một JVM đang chạy bằng `jcmd`
+### 5.3. Starting JFR on a Running JVM via `jcmd`
 
-Khi có quyền attach vào đúng process (trong cùng host/namespace và môi trường hỗ trợ), trước hết xác định PID. Ví dụ PID **12345** dưới đây chỉ là số minh họa; **không** copy nguyên số đó mà phải chọn PID đã xác minh là service đích.
+When permitted to attach to the target process (same host/namespace and supported environment), first confirm the PID. PID **12345** below is purely illustrative; **never** copy it literally—verify the PID of your target service.
 
 ```bash
 jcmd -l
@@ -229,25 +229,25 @@ jcmd 12345 JFR.start name=incident settings=profile duration=2m filename=inciden
 jcmd 12345 JFR.check
 ```
 
-Những bước trên thường dùng được với HotSpot/JDK phù hợp, nhưng `jcmd -l` có thể **không liệt kê các process trong một Docker PID namespace khác**. Nếu command attach bị từ chối, kiểm tra user/process ownership, namespace/container và policy của OS; không dùng quyền root bừa bãi hoặc tắt security controls để chạy bằng mọi giá.
+These commands generally work on compatible HotSpot/JDK builds, though `jcmd -l` may **not list processes inside a separate Docker PID namespace**. If attach fails, inspect user/process ownership, container namespaces, and OS policies; do not blindly run as root or disable security controls.
 
-Nếu muốn lấy snapshot trong lúc recording **vẫn đang chạy**:
+To capture a snapshot while a recording **keeps running**:
 
 ```bash
 jcmd 12345 JFR.dump name=incident filename=incident-snapshot.jfr
 ```
 
-Theo JDK hiện đại, `JFR.dump` ghi ra một file và **recording có thể tiếp tục chạy**. Khi chấm dứt recording được đặt tên (nếu nó chưa tự kết thúc theo `duration`):
+In modern JDKs, `JFR.dump` writes a file while **the recording can continue running**. To stop a named recording explicitly (if it has not stopped via `duration`):
 
 ```bash
 jcmd 12345 JFR.stop name=incident
 ```
 
-Tùy vào lệnh khởi tạo, tên recording và phiên bản JDK, `JFR.stop`/dump behavior hoặc file cần kiểm tra theo `jcmd 12345 help JFR.stop`. **Không gọi stop một recording production không thuộc phạm vi điều tra**. Kết thúc đúng thời điểm và giữ file đã dump theo quy trình.
+Depending on startup flags, recording name, and JDK version, inspect exact `JFR.stop`/dump behavior via `jcmd 12345 help JFR.stop`. **Never stop an unrelated production recording outside your investigation scope.** Stop recordings cleanly when finished and retain dumps per policy.
 
-### 5.4. Kiểm tra file `.jfr`
+### 5.4. Inspecting `.jfr` Files
 
-Các lệnh JDK hiện hành:
+Current JDK commands:
 
 ```bash
 jfr summary incident-snapshot.jfr
@@ -255,160 +255,160 @@ jfr print --events jdk.GarbageCollection,jdk.GCPhasePause incident-snapshot.jfr
 jfr metadata incident-snapshot.jfr
 ```
 
-- `jfr summary` cho biết **loại event, số lượng và kích thước dữ liệu**, rất hữu ích để biết recording có ghi đúng dữ liệu hay không.
-- `jfr print --events ...` lọc events theo tên; các sự kiện GC/pause có thể khác theo collector và version. Nếu không thấy `jdk.GCPhasePause`, không kết luận “không có GC pause”: trước hết kiểm tra template, threshold, recording duration và event names.
-- `jfr metadata` giúp đọc cấu trúc loại event trong bản ghi.
-- JDK Mission Control (JMC) cho phép phân tích tương tác: timeline, GC/CPU/memory, lock contention, method samples và event browser, tùy những events có sẵn.
+- `jfr summary` lists **event types, counts, and byte sizes**, quickly verifying whether the recording captured expected data.
+- `jfr print --events ...` filters events by name; GC/pause event names vary by collector and JDK version. Seeing zero `jdk.GCPhasePause` events does not prove "zero GC pauses": check template settings, thresholds, recording duration, and event names first.
+- `jfr metadata` inspects event schemas inside the recording.
+- JDK Mission Control (JMC) supports interactive analysis: timelines, GC/CPU/memory, lock contention, method samples, and event browsers, depending on available events.
 
-**Phân biệt:** `jfr summary` có thể thống kê số events, nhưng không có nghĩa file ghi **mọi occurrence**. Event bị disable, dưới threshold hoặc không được sample sẽ không xuất hiện.
+**Distinction:** `jfr summary` counts recorded events, not **every occurrence** in the JVM. Disabled events, sub-threshold events, and unsampled events will not appear.
 
-### 5.5. JFR custom events: nối ứng dụng với JVM
+### 5.5. Custom JFR Events: Linking Application Context to the JVM
 
-Khi ứng dụng định nghĩa `@Name("demo.DiagnosticCheckpoint")` cho một class kế thừa `jdk.jfr.Event`, bạn có thể ghi các trường đã được thiết kế như:
+When an application annotates a subclass of `jdk.jfr.Event` with `@Name("demo.DiagnosticCheckpoint")`, you can record designed fields such as:
 
-- `requestId` (đã validate, không nhạy cảm).
+- `requestId` (validated and non-sensitive).
 - `stage`/`operation`.
 - `outcome`/error category.
-- Các số đo độ dài/thời gian cần thiết theo kiểu JFR hỗ trợ.
+- Relevant durations or lengths using JFR-supported types.
 
-Ưu điểm: khi phân tích `.jfr` có thể đối chiếu một checkpoint ứng dụng với events JVM trên cùng timeline.
+Advantage: when inspecting the `.jfr` file, application checkpoints align directly with JVM events on the same timeline.
 
-Nhưng **không nhét raw request body, auth tokens hoặc private customer data vào custom JFR fields**. Những trường Java kiểu `String` của custom event được ghi như dữ liệu quan sát, không được mã hóa tự động như secret. Event names và schema phải có versioning nếu ứng dụng cần phân tích dài hạn.
+However, **never put raw request bodies, auth tokens, or private customer data into custom JFR fields**. `String` fields on custom events are written as plain diagnostic values, not automatically encrypted as secrets. Version event names and schemas if long-term analysis is required.
 
-## 6. `jcmd`: đọc trạng thái JVM đúng process, đúng mức tác động
+## 6. `jcmd`: Reading JVM State from the Right Process at the Right Impact Level
 
-`jcmd` gửi diagnostic commands đến một JVM hỗ trợ cơ chế attach. Các commands hiện có phụ thuộc JDK/vendor/build; **luôn xác nhận bằng `jcmd 12345 help` hoặc `help <command>`** trước khi chạy tác vụ quan trọng.
+`jcmd` sends diagnostic commands to a JVM supporting the attach mechanism. Available commands depend on JDK/vendor/build; **always verify with `jcmd 12345 help` or `help <command>`** before running critical commands.
 
-| Lệnh minh họa | Dữ liệu thu được | Cảnh báo |
+| Illustrative Command | Collected Data | Caveat |
 | --- | --- | --- |
-| `jcmd 12345 VM.version` | Full HotSpot/JDK build | Đọc đúng JVM process, không chỉ `java -version` của shell |
-| `jcmd 12345 VM.uptime` | Thời gian JVM đã chạy | Giúp biết startup/restart gần incident |
-| `jcmd 12345 VM.flags` | Các JVM flags đang có hiệu lực | Một số giá trị có thể cần bảo mật |
-| `jcmd 12345 VM.info` | Thông tin tổng quát về VM và môi trường | Khối lượng dữ liệu phụ thuộc runtime |
-| `jcmd 12345 GC.heap_info` | Tổng quan trạng thái heap/GC | Snapshot hiện tại, không phải heap history hoặc live set chính xác |
-| `jcmd 12345 Thread.print -l` | Stack traces và lock information của threads | Có thể tốn thời gian với rất nhiều threads; dữ liệu có thể nhạy cảm |
-| `jcmd 12345 VM.native_memory summary` | Phân loại native memory do JVM theo dõi | Cần bật NMT trước; không bao quát mọi native allocation |
-| `jcmd 12345 JFR.check` | Recording nào đang chạy | Không tự cung cấp toàn bộ dữ liệu events |
+| `jcmd 12345 VM.version` | Full HotSpot/JDK build | Reads the actual JVM process, not the shell's `java -version` |
+| `jcmd 12345 VM.uptime` | JVM uptime | Reveals recent startups/restarts near an incident |
+| `jcmd 12345 VM.flags` | Active JVM flags | Some values may be sensitive |
+| `jcmd 12345 VM.info` | Comprehensive VM and environment summary | Output volume depends on runtime |
+| `jcmd 12345 GC.heap_info` | Summary of heap/GC state | Current snapshot, not heap history or exact live-set size |
+| `jcmd 12345 Thread.print -l` | Thread stack traces and lock info | Can take time with huge thread counts; output can be sensitive |
+| `jcmd 12345 VM.native_memory summary` | JVM-tracked native memory breakdown | Requires NMT enabled at startup; excludes non-JVM native allocations |
+| `jcmd 12345 JFR.check` | Active recordings | Does not output the recorded events themselves |
 
-**Lưu ý về quy trình:** thu các lệnh đọc ít tác động trước. Khi sự cố thuộc loại deadlock/thread starvation, một thread snapshot có thể hữu ích. Với memory leak, histogram/heap dump có thể cần nhưng tạo overhead, stop-the-world/GC hoặc file rất lớn; **không** xem heap dump là bước mặc định cho mọi lỗi.
+**Process rule:** run low-impact read commands first. For deadlocks or thread starvation, thread snapshots are appropriate. For memory leaks, class histograms or heap dumps may be needed, yet carry higher overhead, stop-the-world pauses, or very large files; **never** treat heap dumps as the default first step for every error.
 
-### 6.1. JVM đang chạy mới là nguồn sự thật của flags
+### 6.1. The Running JVM Is the Source of Truth for Flags
 
-Lệnh `java -version` trong terminal có thể chỉ đúng JVM **của shell**, không phải JVM đã khởi chạy service. Đối với một process Java cụ thể, đối chiếu:
+Running `java -version` in a terminal may reflect only the **shell's** JDK, not the JVM running the service. For a specific Java process, verify:
 
-- PID/JVM build từ `jcmd PID VM.version`.
-- JVM flags đang sử dụng từ `VM.flags`.
-- Command line/process metadata **sau khi kiểm tra secrets**, nếu thực sự cần.
-- Container image ID/tag/digest và launcher config của service.
-- GC mode/heap Xms/Xmx/soft max thực tế, không chỉ các giá trị mà bạn nghĩ deployment đã áp dụng.
+- PID/JVM build from `jcmd PID VM.version`.
+- Active JVM flags from `VM.flags`.
+- Command line/process metadata **after scrubbing secrets**, if truly needed.
+- Container image ID/tag/digest and service launcher config.
+- Actual GC collector and `-Xms`/`-Xmx`/soft max heap values, not merely what you assume deployment applied.
 
-Ví dụ một service chạy trên JDK 24 có ZGC generational mặc định cho `-XX:+UseZGC`, khác JDK 15 ZGC; không thể suy rằng một thay đổi latency chắc chắn do app code nếu JVM mode cũng thay đổi. **Từ JDK 24, non-generational ZGC đã bị loại bỏ**: không hướng dẫn người học thêm `ZGenerational` đã lỗi thời.
+For example, a service on JDK 24 runs generational ZGC by default with `-XX:+UseZGC`, unlike JDK 15 ZGC; you cannot attribute a latency shift solely to app code if the JVM collector mode also changed. **Since JDK 24, non-generational ZGC has been removed**: never instruct learners to pass the removed `ZGenerational` flag.
 
-### 6.2. `VM.system_properties` và `VM.command_line` có rủi ro
+### 6.2. `VM.system_properties` and `VM.command_line` Carry Exposure Risk
 
-Hai lệnh này có thể hiển thị thông tin giúp debug nhưng cũng **có thể lộ passwords, API keys hoặc các thông tin nội bộ** nếu ứng dụng đã đưa secrets vào `-D...` hoặc command arguments.
+These two commands aid debugging, yet **can expose passwords, API keys, or internal secrets** if the application passed secrets via `-D...` properties or command-line arguments:
 
 ```bash
 jcmd 12345 VM.system_properties
 jcmd 12345 VM.command_line
 ```
 
-Đó là **ví dụ về nguồn dữ liệu nhạy cảm phải kiểm soát**, không phải hai lệnh luôn phải chạy/tải lên. Tốt hơn:
+These are **examples of sensitive sources that must be controlled**, not commands to run and upload blindly. Prefer:
 
-- Thu bằng truy cập được ủy quyền, qua kênh/thiết bị có kiểm soát.
-- Redact tại nguồn hoặc qua quy trình kiểm duyệt trước khi chia sẻ.
-- Dùng **allowlist** các thuộc tính thực sự liên quan nếu cần một summary công khai nội bộ.
-- Không vô tình lưu đầy đủ token trong ticket, CI log hoặc nơi lưu chẩn đoán không có ACL.
+- Collecting with authorized access over controlled channels/hosts.
+- Redacting at the source or via review before sharing.
+- Extracting an **allowlist** of relevant properties when an internal summary is needed.
+- Avoiding pasting raw tokens into tickets, CI logs, or unauthenticated diagnostic stores.
 
-### 6.3. Native Memory Tracking không phải “memory monitor tổng quát”
+### 6.3. Native Memory Tracking Is Not a "Total Memory Monitor"
 
-HotSpot có thể bật NMT từ khi JVM khởi động:
+HotSpot can enable NMT at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar service.jar
 ```
 
-Sau đó quan sát:
+Then inspect:
 
 ```bash
 jcmd 12345 VM.native_memory summary
 ```
 
-Cấu hình này chỉ hữu ích nếu JVM được khởi động với NMT, và NMT có **overhead**. NMT theo dõi các hạng mục memory do JVM quản lý theo phạm vi của HotSpot; **không đo hết native allocations của mọi thư viện bên ngoài**. Phải kết hợp process RSS/cgroup memory/các công cụ OS thích hợp.
+This works only if the JVM was launched with NMT, and NMT adds **overhead**. NMT tracks HotSpot-managed native memory categories; **it does not measure all native allocations from external libraries**. Combine it with process RSS, cgroup memory, and OS tools.
 
-**Đừng cộng reserved virtual address space rồi gọi đó là RSS**. Một số collector, nhất là ZGC, có thể reserve không gian địa chỉ ảo lớn hơn memory thực tế đã commit/được OS tính.
+**Never add up reserved virtual address space and call it RSS.** Some collectors—especially ZGC—reserve virtual address ranges far larger than committed or OS-charged physical memory.
 
-### 6.4. Heap dump, thread dump, crash file: mức rủi ro khác nhau
+### 6.4. Heap Dumps, Thread Dumps, and Crash Files Carry Different Risks
 
-- **Thread dump:** có thể tốn thời gian khi rất nhiều threads; nhìn được stack và locks nhưng chỉ là một snapshot, không phải hồ sơ đầy đủ của mọi request.
-- **Heap dump:** có thể tốn nhiều dung lượng và gây tác động đáng kể; có thể chứa passwords, tokens, dữ liệu khách hàng, cached payloads. Không thu nếu chưa có lý do và phương án bảo vệ.
-- **Fatal error log `hs_err_pid*.log`:** thường chứa build, thread, native stack và môi trường khi JVM crash; nên bảo vệ như artifact nhạy cảm.
-- **OS core dump:** có thể chứa gần như toàn bộ process memory; chỉ tạo khi có nhu cầu và quyền phù hợp.
-- **JFR:** overhead thường quản lý được nhưng không phải bằng 0, chứa thông tin vận hành và có thể cả giá trị do custom events ghi.
-- **Application logs:** có thể tạo rủi ro privacy lớn nếu log payload/raw headers.
+- **Thread dumps:** can be slow with thousands of threads; reveal stacks and locks, yet capture only one instant rather than a full history of requests.
+- **Heap dumps:** can consume significant disk/time and impact latency; can hold passwords, tokens, customer data, and cached payloads. Do not collect without clear justification and protection.
+- **Fatal error logs (`hs_err_pid*.log`):** typically contain build details, threads, native stacks, and environment info on JVM crashes; protect as sensitive artifacts.
+- **OS core dumps:** can contain virtually all process memory; generate only when needed and authorized.
+- **JFR:** generally manageable overhead but never zero; includes operational details and any values written to custom events.
+- **Application logs:** high privacy risk if raw payloads or headers are logged.
 
-Ưu tiên **artifact có giá trị chẩn đoán cao nhất với tác động nhỏ nhất**, thay vì thu mọi thứ ngay lần đầu.
+Prefer the **artifact with the highest diagnostic value and lowest operational/privacy impact**, instead of capturing everything upfront.
 
-## 7. Snapshot môi trường tối thiểu nhưng hữu ích
+## 7. Minimal Yet Useful Environment Snapshot
 
-### 7.1. JVM + application
+### 7.1. JVM + Application
 
-Nên ghi những thông tin được quản lý:
+Record controlled metadata:
 
-- JVM vendor, version, build và architecture.
-- GC collector/mode, flags chính (`-Xms`, `-Xmx`, container awareness, GC logging).
-- Service name, build hash, git commit/image digest, feature flags **không nhạy cảm**.
-- Startup time/uptime, PID trong namespace, replica/instance ID.
-- Classpath/module path *nếu cần* nhưng phải kiểm duyệt để không đưa secrets/đường dẫn nhạy cảm vào ticket.
-- Số threads, heap used/committed/max, request concurrency, allocation rate; nêu **timestamp** cho từng measurement.
-- Có agent/instrumentation nào đang chạy, chúng có thể tạo overhead hoặc thay đổi stack/JFR events.
+- JVM vendor, version, build, and architecture.
+- GC collector/mode and key flags (`-Xms`, `-Xmx`, container awareness, GC logging).
+- Service name, build hash, git commit/image digest, and **non-sensitive** feature flags.
+- Startup time/uptime, PID within namespace, replica/instance ID.
+- Classpath/module path *when relevant*, vetted so no secrets or sensitive paths enter tickets.
+- Thread count, heap used/committed/max, request concurrency, allocation rate; record a **timestamp** for every measurement.
+- Active agents/instrumentation, as they can add overhead or alter stack traces and JFR events.
 
-### 7.2. OS và container
+### 7.2. OS and Container
 
-- OS/kernel version, architecture và CPU model khi liên quan.
-- Số CPU JVM thấy (ví dụ `Runtime.availableProcessors()`) **không đủ** để mô tả CPU quota/CPUs thực tế trong mọi container; phải đối chiếu CPU limit/throttling.
+- OS/kernel version, architecture, and CPU model when relevant.
+- CPU count visible to the JVM (e.g., `Runtime.availableProcessors()`) **is not enough** to describe effective CPU quota/limits in every container; also inspect CPU limits and throttling.
 - Container memory limit, current/peak usage, OOM kill counters/events.
 - Process RSS/working set, page faults, swap pressure.
 - Disk free space/latency, file descriptors, connection limits.
-- Network: DNS results, retries/timeouts, interface/route/MTU, upstream status, packet loss — khi triệu chứng liên quan.
-- NTP/clock synchronization và timezone để ghép timeline.
-- Thời điểm deployment, node migration, autoscaling, liveness/readiness probes, restart counts.
+- Network: DNS results, retries/timeouts, interface/route/MTU, upstream status, packet loss—when symptoms involve networking.
+- NTP/clock synchronization and timezone for timeline alignment.
+- Deployment timestamps, node migrations, autoscaling, liveness/readiness probes, and restart counts.
 
-Các tên cgroup files và commands OS **khác nhau giữa cgroup v1/v2, Windows và môi trường container**; không hard-code một file path như “cách đo portable duy nhất”. Dùng observability của runtime/orchestrator và công cụ OS phù hợp.
+Cgroup file names and OS commands **differ across cgroup v1/v2, Windows, and container runtimes**; never hard-code one file path as "the only portable measurement." Use your runtime/orchestrator observability and appropriate OS tools.
 
-### 7.3. Chọn thông tin nào theo triệu chứng?
+### 7.3. Choosing Evidence Based on Symptom
 
-| Triệu chứng | Evidence nên ưu tiên | Điều phải đối chiếu thêm |
+| Symptom | Priority Evidence | Additional Checks Required |
 | --- | --- | --- |
-| **Request P99 tăng** | Traces, app logs, JFR CPU/thread/I/O events, GC/safepoint logs | CPU throttling, request rate, DB/upstream latency, queue |
-| **`OutOfMemoryError: Java heap space`** | JVM heap flags, GC logs, occupancy trends, JFR allocation, heap dump có kiểm soát | Live set/cache retention, memory leak, load shape |
-| **Container OOMKilled** | Cgroup events, RSS, memory limit, native/direct memory, `-Xmx` | Kernel/container logs; Java có thể không có OOME |
-| **Deadlock hoặc thread hang** | Multiple thread dumps, JFR monitor/thread park, request logs | Lock ordering, blocked vs waiting vs I/O |
-| **Socket timeout** | Request/trace logs, JFR socket events, connection pool metrics | DNS, network policy, server upstream, queueing |
-| **CPU cao** | Process CPU, JFR execution samples, JIT/GC CPU, OS scheduler | User code hot path, GC pressure, background agents |
-| **Lỗi sau deploy** | Build/version, release flags, schema/config changes, error class stack trace | So sánh trước–sau với cùng workload |
-| **GC pause bị nghi dài** | GC `-Xlog`, JFR GCPhasePause/GC events, application latency | Phân biệt pause vs concurrent cycle vs scheduling |
-| **File I/O chậm** | JFR file read/write events, disk metrics, thread states | Disk throughput, storage limits, antivirus/network mounts |
-| **Khác nhau theo máy** | JDK/build, OS/kernel, cgroup, CPU arch, enabled modules | Container image, system properties được cho phép, timezone |
+| **Rising request P99** | Traces, app logs, JFR CPU/thread/I/O events, GC/safepoint logs | CPU throttling, request rate, DB/upstream latency, queues |
+| **`OutOfMemoryError: Java heap space`** | JVM heap flags, GC logs, occupancy trends, JFR allocations, controlled heap dump | Live-set/cache retention, memory leaks, load shape |
+| **Container OOMKilled** | Cgroup events, RSS, memory limit, native/direct memory, `-Xmx` | Kernel/container logs; Java may have no OOME |
+| **Deadlock or thread hang** | Multiple thread dumps, JFR monitor/thread park events, request logs | Lock ordering, blocked vs. waiting vs. I/O |
+| **Socket timeouts** | Request/trace logs, JFR socket events, connection pool metrics | DNS, network policy, upstream servers, queueing |
+| **High CPU** | Process CPU, JFR execution samples, JIT/GC CPU, OS scheduler | Hot user code paths, GC pressure, background agents |
+| **Post-deploy failures** | Before/after build hashes and dependency/runtime versions, release flags, schema/config diffs, error stack traces | Before–after comparison under equivalent workload |
+| **Suspected long GC pauses** | GC `-Xlog`, JFR GCPhasePause/GC events, application latency | Separate stop-the-world pauses vs. concurrent cycles vs. OS scheduling |
+| **Slow file I/O** | JFR file read/write events, disk metrics, thread states | Disk throughput, storage limits, antivirus/network mounts |
+| **Environment-specific behavior** | JDK/build, OS/kernel, cgroups, CPU arch, enabled modules | Container image, allowlisted system properties, timezone |
 
-Đây là **bảng ưu tiên thu thập**, không phải quy tắc “chỉ cần nhìn một event là có kết luận”. Cần xác minh đặc tính của workload và hệ thống thực tế.
+This is a **collection priority guide**, not a rule that "looking at one event proves the cause." Verify actual workload and system characteristics.
 
-## 8. Ví dụ chạy được: tạo log, JFR và môi trường bằng Java 15
+## 8. Runnable Example: Producing Logs, JFR, and Environment Data in Java 15
 
-Chương trình dưới đây sử dụng **thư viện của JDK**, không cần thêm dependency:
+The program below uses only **standard JDK libraries**, requiring no external dependencies:
 
-1. Ghi một số trường môi trường **được chọn trước** vào `environment-demo.txt`.
-2. Tạo `java.util.logging.FileHandler` và ghi một tình huống lỗi minh họa với `requestId`, `stage` và **cause chain**.
-3. Bật một `jdk.jfr.Recording` cấu hình `default`, enable **custom JFR event** `demo.DiagnosticCheckpoint`.
-4. Ghi checkpoint đồng thời với log ứng dụng, rồi dừng và dump JFR ra `incident-demo.jfr`.
-5. Đọc lại file JFR ngắn bằng `RecordingFile.readAllEvents(...)` và xác minh event đã được ghi.
-6. In ra **những điều kiện boolean ổn định**, không hard-code file size/timestamp/stack line numbers phụ thuộc máy.
+1. Writes **pre-selected** environment fields into `environment-demo.txt`.
+2. Creates a `java.util.logging.FileHandler` and logs an illustrative failure carrying `requestId`, `stage`, and a **cause chain**.
+3. Starts a `jdk.jfr.Recording` using the `default` configuration, enabling the **custom JFR event** `demo.DiagnosticCheckpoint`.
+4. Commits the checkpoint alongside the application log, then stops and dumps JFR to `incident-demo.jfr`.
+5. Reads back the small JFR file via `RecordingFile.readAllEvents(...)` and confirms the event was recorded.
+6. Prints **stable boolean checks**, avoiding hard-coding machine-dependent file sizes, timestamps, or stack line numbers.
 
-**Mục đích:** tạo một *bộ bằng chứng nhỏ có thể tái kiểm chứng*. Không phải thiết kế logging framework production hoàn chỉnh; trong dịch vụ thật thường cần JSON logger, trace propagation, rotation, security/retention, lifecycle của JFR và metadata hạ tầng.
+**Purpose:** produce a *small verifiable evidence bundle*. This is not a full production logging architecture; real services need structured JSON loggers, trace propagation, log rotation, security/retention controls, managed JFR lifecycles, and infrastructure metadata.
 
 ### 8.1. File `DiagnosticEvidenceDemo.java`
 
-Tạo file đúng tên:
+Create the file with the exact name:
 
 ```java
 import java.io.IOException;
@@ -535,16 +535,16 @@ public final class DiagnosticEvidenceDemo {
 }
 ```
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compile and Run
 
-Dùng JDK hỗ trợ `jdk.jfr` và target Java 15 (ví dụ JDK 17/21/25 từ nhà cung cấp phù hợp):
+Use a JDK supporting `jdk.jfr` and target Java 15 (such as JDK 17/21/25 from an appropriate vendor):
 
 ```bash
 javac --release 15 -encoding UTF-8 DiagnosticEvidenceDemo.java
 java DiagnosticEvidenceDemo
 ```
 
-**Stdout chính xác khi chạy thành công với JFR được hỗ trợ:**
+**Exact stdout on a successful run with JFR supported:**
 
 ```text
 logNonEmpty=true
@@ -555,338 +555,338 @@ customCheckpointRecorded=true
 environmentAllowlistWritten=true
 ```
 
-Chương trình này đã được **biên dịch với `javac --release 15` và chạy thành công trên OpenJDK 21**; cả sáu dòng boolean đều đúng. Lệnh `jfr summary incident-demo.jfr` cũng xác nhận có đúng **một event `demo.DiagnosticCheckpoint`** trong recording thử nghiệm.
+This program was **compiled with `javac --release 15` and run successfully on OpenJDK 21**; all six boolean checks returned true. `jfr summary incident-demo.jfr` also confirmed exactly **one `demo.DiagnosticCheckpoint` event** in the test recording.
 
-File `incident-demo.log` chứa timestamp và stack/cause chain; file `environment-demo.txt` chứa các thuộc tính được allowlist. **Giá trị cụ thể** như timestamp, JDK version, CPU count, heap maximum, file sizes và dòng stack có thể khác trên máy khác; vì vậy ví dụ không hard-code chúng thành stdout.
+`incident-demo.log` contains timestamps and the stack/cause chain; `environment-demo.txt` contains the allowlisted properties. **Specific values** such as timestamps, JDK version, CPU count, maximum heap, file sizes, and stack line numbers vary across machines, which is why the example does not hard-code them in stdout.
 
-Để kiểm tra bản ghi sau khi chạy:
+To inspect the recording afterward:
 
 ```bash
 jfr summary incident-demo.jfr
 jfr print --events demo.DiagnosticCheckpoint incident-demo.jfr
 ```
 
-Nếu dùng PowerShell, các lệnh `javac`, `java` và `jfr` trên cũng có thể chạy trực tiếp khi JDK `bin` có trong `PATH`, tại thư mục bạn có quyền ghi.
+In PowerShell, `javac`, `java`, and `jfr` above also run directly when the JDK `bin` directory is on `PATH` and the current directory is writable.
 
-### 8.3. Vì sao không dump toàn bộ biến môi trường?
+### 8.3. Why Not Dump All Environment Variables?
 
-Method `writeAllowlistedEnvironment(...)` cố ý chỉ lấy:
+`writeAllowlistedEnvironment(...)` intentionally collects only:
 
-- Timestamp UTC theo `Instant.now()`.
+- UTC timestamp via `Instant.now()`.
 - Java runtime version/vendor/VM name.
 - OS name/architecture.
-- CPU count mà JVM thấy.
-- Maximum heap do `Runtime.maxMemory()` báo.
-- Số `GarbageCollectorMXBean` hiện diện.
+- CPU count visible to the JVM.
+- Maximum heap reported by `Runtime.maxMemory()`.
+- Number of `GarbageCollectorMXBean` instances present.
 
-Nó **không** gọi `System.getenv()` hoặc `System.getProperties()` rồi dump tất cả. Hai API này hợp lệ nhưng **dữ liệu trả về có thể chứa thông tin nhạy cảm** (đặc biệt variables chứa tokens, secrets, endpoint credentials). Khi cần mở rộng summary, thêm từng trường vào **allowlist đã review**; không đẩy raw env vào artifact gửi bên thứ ba.
+It **does not** call `System.getenv()` or `System.getProperties()` and dump everything. Those two APIs are valid, yet **their return values can contain sensitive data** (especially variables holding tokens, secrets, or endpoint credentials). When expanding the summary, add each field to a **reviewed allowlist**; never ship raw env vars in artifacts sent to third parties.
 
-### 8.4. Vì sao dùng `FileHandler` và `logger.log(..., exception)`?
+### 8.4. Why Use `FileHandler` and `logger.log(..., exception)`?
 
-- `FileHandler(log.toString(), false)` tạo log file mới trong thư mục lab.
-- `logger.setUseParentHandlers(false)` tránh nhân đôi output tới console trong demo; production cần chiến lược logger hierarchy, rotation và centralized collection phù hợp.
-- `SimpleFormatter` ghi log người đọc hiểu được; message có `requestId` và `stage` để minh họa correlation. **Nó chưa thay thế structured JSON logging production**.
-- `logger.log(Level.WARNING, ..., exception)` giữ lại exception class, stack và `Caused by`.
-- Chương trình chỉ dùng exception **giả lập không chứa secrets**. Trong ứng dụng thật, cần xem liệu exception message/stack có chứa dữ liệu nhạy cảm không.
-- `FileHandler.close()` trong `finally` giúp flush/đóng tài nguyên sau khi recording kết thúc.
-- Không in nguyên log ra console để tránh phụ thuộc timestamp/locale/stack line numbers.
+- `FileHandler(log.toString(), false)` creates a fresh log file in the lab directory.
+- `logger.setUseParentHandlers(false)` prevents duplicate console output in the demo; production requires proper logger hierarchies, rotation, and centralized collection.
+- `SimpleFormatter` writes human-readable logs; messages include `requestId` and `stage` to illustrate correlation. **It does not replace structured JSON logging in production.**
+- `logger.log(Level.WARNING, ..., exception)` preserves the exception class, stack trace, and `Caused by`.
+- The program uses only **synthetic exceptions containing no secrets**. In real applications, verify whether exception messages/stacks could carry sensitive data.
+- `FileHandler.close()` in `finally` flushes and closes the resource after the recording finishes.
+- The full log is not printed to stdout to avoid depending on timestamps, locale, or stack line numbers.
 
-### 8.5. Vì sao `Recording` được cấu hình trước `start()`?
+### 8.5. Why Configure `Recording` Before `start()`?
 
-Theo Javadoc, cấu hình setting và event types **trước khi start** giúp recording nhất quán và tránh thay đổi thiết lập giữa chừng.
+Per Javadoc, configuring settings and event types **before starting** keeps the recording consistent and avoids mid-flight configuration changes.
 
-- `Configuration.getConfiguration("default")` dùng template tiêu chuẩn cho recording nền.
-- `recording.enable(DiagnosticCheckpoint.class).withThreshold(Duration.ZERO)` cho phép ghi custom event dù thời lượng rất ngắn.
-- `checkpoint.commit()` ghi event với `requestId`, `stage` và `outcome`. Các trường đó tạo điểm nối với log ứng dụng.
-- `recording.stop()` rồi `recording.dump(...)` tạo `.jfr` có thể phân tích.
-- `try-with-resources` đóng recording và giải phóng tài nguyên JFR.
-- `RecordingFile.readAllEvents(...)` tiện cho **file demo nhỏ**, **không nên đọc mọi event của một file production nhiều GiB vào memory**. Với bản ghi lớn, dùng `RecordingFile` theo luồng, `jfr`/JMC hoặc pipeline phân tích có giới hạn.
+- `Configuration.getConfiguration("default")` uses the standard template for baseline recordings.
+- `recording.enable(DiagnosticCheckpoint.class).withThreshold(Duration.ZERO)` ensures the custom event is recorded even when its duration is tiny.
+- `checkpoint.commit()` writes the event with `requestId`, `stage`, and `outcome`, linking it with application logs.
+- `recording.stop()` followed by `recording.dump(...)` produces an analyzable `.jfr` file.
+- `try-with-resources` closes the recording and releases JFR resources.
+- `RecordingFile.readAllEvents(...)` is convenient for **small demo files**, **not for loading every event of a multi-GiB production recording into memory**. For large recordings, stream with `RecordingFile`, use `jfr`/JMC, or use bounded analysis pipelines.
 
-**Nếu runtime không có JFR** hoặc không được phép tạo recording/repository/file, chương trình có thể ném exception. Đó là điều kiện môi trường cần báo rõ, không tự coi như một lần ghi thành công.
+**If the runtime lacks JFR** or lacks permission to create recordings/repositories/files, the program may throw an exception. Report that environment condition clearly rather than treating it as a successful capture.
 
-### 8.6. Những điều demo cố tình không khẳng định
+### 8.6. What the Demo Deliberately Does Not Claim
 
-- Một custom checkpoint được ghi **không có nghĩa** toàn bộ request trace đã được tự động đưa vào JFR.
-- File log có `requestId` **không có nghĩa** request là của đúng người đã xác thực.
-- Recording file tồn tại **không có nghĩa** mọi GC/I/O events đều được ghi; phải xem enable/threshold/template.
-- Environment summary có `maxHeapBytes` **không có nghĩa** process RSS bằng Java heap maximum.
-- Exception demo **không chứng minh** ứng dụng thật đã lỗi ở cùng stack.
-- Ghi ba tệp thành công **không phải** là chẩn đoán nguyên nhân gốc. Nó chỉ xác nhận **thu thập dữ liệu** hoạt động.
+- A recorded custom checkpoint **does not mean** the full request trace was automatically captured in JFR.
+- A log file containing `requestId` **does not mean** the request came from an authenticated caller.
+- An existing recording file **does not mean** every GC/I/O event was captured; verify enablement, thresholds, and templates.
+- `maxHeapBytes` in the environment summary **does not mean** process RSS equals the Java heap maximum.
+- The demo exception **does not prove** a real application failed at the same stack.
+- Successfully writing the three files **is not** a root-cause diagnosis; it confirms only that **evidence collection** works.
 
-## 9. Ghi và đọc GC logs đúng cách trong một sự cố hiệu năng
+## 9. Properly Capturing and Reading GC Logs in a Performance Incident
 
-Khi nghi vấn liên quan GC, dùng **Unified JVM Logging**:
+When suspecting GC involvement, use **Unified JVM Logging**:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc-safepoint.log:time,uptime,level,tags:filecount=5,filesize=20M -jar service.jar
 ```
 
-`service.jar` là ứng dụng giả định. Cấu hình này ghi các events GC/safepoint vào file có rotation theo JDK hỗ trợ. Chọn tag/level thực tế theo câu hỏi cần giải đáp, test overhead/disk và bảo vệ nội dung. **Đừng bật toàn bộ debug/trace logs không giới hạn** trong lúc hệ thống đang thiếu CPU/disk.
+`service.jar` is a hypothetical app. This configures rotating GC/safepoint log files as supported by the JDK. Choose tags and levels matching the question at hand, test overhead/disk impact, and protect output files. **Never turn on unbounded debug/trace logging across everything** while the system is already short on CPU or disk.
 
-Phân tích:
+Analysis questions:
 
-1. **Có GC cycle/pause nào đúng thời điểm latency tăng?**
-2. **Pause duration** là bao nhiêu? Phân biệt pause phases với **concurrent cycle duration**.
-3. Heap used/capacity trước/sau GC, live-set trend có tăng bất thường không?
-4. Có **allocation stalls** hoặc liên tiếp các cycles cho thấy collector không theo kịp?
-5. CPU/cgroup throttling có xảy ra cùng lúc? GC có bị cạnh tranh CPU?
-6. Request latency tăng có còn xảy ra **ngoài** GC events không?
-7. Nếu đổi JDK/collector giữa hai lần so sánh, hai cấu hình có thật sự tương đương không?
+1. **Did a GC cycle/pause coincide with the latency spike?**
+2. What was the **pause duration**? Separate stop-the-world pause phases from **concurrent cycle duration**.
+3. What were heap used/capacity before and after GC, and is the live-set trend growing abnormally?
+4. Are there **allocation stalls** or back-to-back cycles showing the collector cannot keep up?
+5. Did CPU/cgroup throttling occur simultaneously? Was GC starved for CPU?
+6. Do request latency spikes also occur **outside** GC events?
+7. If comparing across a JDK or collector change, are the two configurations genuinely comparable?
 
-**Không suy ra P99 request latency từ P99 GC pause.** Một request có thể chịu I/O, lock contention, queueing và scheduling ngoài GC. Ngược lại, pause nhỏ không chứng minh JVM không gây tail latency.
+**Never infer P99 request latency directly from P99 GC pause times.** Requests also experience I/O, lock contention, queueing, and OS scheduling outside GC. Conversely, short pauses alone do not prove the JVM did not contribute to tail latency.
 
-### Một chú ý về JFR GC events
+### Note on JFR GC Events
 
-`jdk.GarbageCollection` là sự kiện về hoạt động GC; các loại `jdk.GCPhasePause` mô tả các pha pause khi được bật/ghi. Tên/fields và lượng event phụ thuộc JDK/collector/settings. **Thiếu event trong file JFR chưa chứng minh JVM không làm GC**; kiểm tra event settings, recording window, sampling/threshold và logs.
+`jdk.GarbageCollection` records GC operations; `jdk.GCPhasePause` variants describe pause phases when enabled/recorded. Exact event names, fields, and emission depend on JDK, collector, and settings. **Missing events in a JFR file do not prove zero GC occurred**; inspect event settings, recording windows, sampling/thresholds, and GC logs.
 
-## 10. Điều tra CPU, lock, thread và I/O mà không quy hết cho GC
+## 10. Investigating CPU, Locks, Threads, and I/O Without Blaming Everything on GC
 
-### 10.1. CPU cao
+### 10.1. High CPU
 
-**Giả thuyết:** một đoạn code nóng hoặc GC sử dụng nhiều CPU.
+**Hypothesis:** hot application code or GC is consuming heavy CPU.
 
-Thu:
+Collect:
 
-- OS/process CPU và cgroup throttling cùng timeline.
-- JFR `jdk.ExecutionSample` nếu setting đã enable, stack samples, JIT compilation/safepoint events khi phù hợp.
-- Application request rates và các endpoint đang có tải cao.
-- GC CPU/cycles/logs để xem collector chiếm phần nào.
-- Nếu có thể, CPU profile trên workload đại diện nhưng đánh giá overhead.
+- OS/process CPU and cgroup throttling on the same timeline.
+- JFR `jdk.ExecutionSample` (if enabled in settings), stack samples, JIT compilation/safepoint events as appropriate.
+- Application request rates and top-loaded endpoints.
+- GC CPU/cycles/logs to determine collector share.
+- Representative CPU profiling if feasible, factoring in overhead.
 
-**Đừng kết luận “memory leak” chỉ vì CPU cao**. CPU có thể bị chi phối bởi serialization, regex, crypto, locks hoặc polling loop; memory leak cần bằng chứng object retention/heap growth riêng.
+**Do not conclude "memory leak" solely from high CPU.** High CPU can come from serialization, regexes, cryptography, spin locks, or tight polling loops; a memory leak requires separate evidence of object retention and heap growth.
 
-### 10.2. Thread hang/deadlock
+### 10.2. Thread Hangs / Deadlocks
 
-**Giả thuyết:** nhiều threads chờ lock hoặc deadlock.
+**Hypothesis:** threads are waiting on locks or deadlocked.
 
-Thu:
+Collect:
 
 ```bash
 jcmd 12345 Thread.print -l
 ```
 
-Kết hợp với JFR monitor enter/park events và request logs. Nếu snapshot cho thấy một thread đang `WAITING`, nó **chưa chắc deadlock**: thread pool worker, queue consumers và timers thường chờ bình thường. Cần xem các threads liên quan, lock owners, blocked times và **nhiều snapshots** nếu cần phân biệt transient wait với stuck state.
+Combine with JFR monitor enter/park events and request logs. If a snapshot shows a thread in `WAITING`, **that alone is not a deadlock**: thread pool workers, queue consumers, and timers wait normally. Inspect interacting threads, lock owners, blocked durations, and **multiple snapshots** to distinguish transient waits from stuck states.
 
-Không kết luận chỉ từ một stack frame `SocketInputStream.read` rằng network “hỏng”: ứng dụng có thể đang chờ response hợp lệ, timeout có thể do upstream load hoặc routing.
+Do not conclude from a single `SocketInputStream.read` frame that the network is "broken": the app may be waiting normally for a slow upstream response or routing issue.
 
-### 10.3. Socket timeout và network lỗi
+### 10.3. Socket Timeouts and Network Errors
 
-**Giả thuyết:** request thất bại do mạng hay upstream.
+**Hypothesis:** requests fail due to network or upstream issues.
 
-Thu:
+Collect:
 
-- Exception class/message/cause, hostname/endpoint **đã kiểm duyệt**, request ID và retry count.
-- JFR socket read/write durations khi có event phù hợp được bật.
-- Connection pool occupancy/queue, DNS lookup latency và cache behavior.
-- Upstream service logs/metrics, server-side latency, firewall/route, TCP retransmission nếu có đo từ OS.
-- Phân biệt `connect timeout`, `read timeout`, `pool acquisition timeout` và application deadline.
+- Exception classes/messages/causes, **vetted** hostnames/endpoints, request IDs, and retry counts.
+- JFR socket read/write durations when corresponding events are enabled.
+- Connection pool occupancy/queueing, DNS lookup latency, and caching behavior.
+- Upstream service logs/metrics, server-side latency, firewall/routing, and TCP retransmissions from OS metrics if available.
+- Distinguish `connect timeout`, `read timeout`, `pool acquisition timeout`, and application deadlines.
 
-**Không chỉ tăng timeout** vì thấy một lần `SocketTimeoutException`; hãy xác định chậm ở tầng nào và tác động latency/throughput.
+**Never simply bump timeouts** after seeing a `SocketTimeoutException`; locate which hop is slow and evaluate latency/throughput impact.
 
-### 10.4. Heap OOM so với container OOMKilled
+### 10.4. Heap OOM vs. Container OOMKilled
 
-Hai tình huống thường bị gộp nhầm:
+Two conditions often confused:
 
-- **`OutOfMemoryError: Java heap space`:** JVM không cấp phát đủ trong heap theo các ràng buộc/GC hiện có. Cần GC/heap logs, live set, object retention, allocation rate, `-Xmx`; heap dump có thể giúp khi được phép.
-- **Container/OOMKilled từ cgroup/OS:** tổng memory charge của container vượt giới hạn; có thể không có Java OOME hoặc stack trace vì OS kill process. Cần cgroup events, RSS, direct buffers, metaspace, code cache, thread stacks, native allocations, sidecars và container limit.
+- **`OutOfMemoryError: Java heap space`:** the JVM could not allocate within heap bounds under current GC/heap constraints. Inspect GC/heap logs, live set, object retention, allocation rate, and `-Xmx`; take a controlled heap dump when authorized.
+- **Container/OOMKilled by cgroup/OS:** total memory charged to the container exceeded its limit; Java may emit no OOME or stack trace because the OS killed the process. Inspect cgroup events, RSS, direct buffers, metaspace, code cache, thread stacks, native allocations, sidecars, and container limits.
 
-**Đừng kết luận tăng `-Xmx` sẽ chữa mọi OOM**. Tăng heap có thể làm container OOMKilled sớm hơn nếu native overhead vẫn cao.
+**Never assume raising `-Xmx` fixes every OOM.** Increasing heap can trigger container OOMKills even sooner if native overhead remains high.
 
-### 10.5. Khi lỗi xuất hiện ngay sau deploy
+### 10.5. Failures Appearing Right After a Deploy
 
-Thu:
+Collect:
 
-- Build hash và dependency/runtime versions trước–sau.
-- Feature flags và configuration diffs **đã loại secrets**.
-- Request mix, traffic rate và deployment/canary split.
-- GC/JFR/logs ở phiên bản tốt và lỗi **trên workload tương đương**.
-- OS/container limits, node placement và JVM build có thay đổi hay không.
+- Before/after build hashes and dependency/runtime versions.
+- Feature flags and configuration diffs **stripped of secrets**.
+- Request mix, traffic volume, and deployment/canary split.
+- GC/JFR/logs from both the healthy version and the failing version **under comparable workloads**.
+- Any changes to OS/container limits, node placement, or JVM builds.
 
-**Rollback làm lỗi giảm là tín hiệu mạnh về quan hệ với thay đổi**, nhưng chưa nói chính xác *dòng code nào* là nguyên nhân; cần tiếp tục phân tích thay đổi có thể là config, dependency, data migration hay resource quotas.
+**A rollback reducing errors is strong evidence of correlation with the change**, yet does not pinpoint *which exact line* caused it; investigate code, configs, dependencies, data migrations, and resource quotas.
 
-## 11. Phân biệt bằng chứng, giả thuyết và kết luận
+## 11. Separating Evidence, Hypotheses, and Conclusions
 
-Một quy trình chẩn đoán có trách nhiệm:
+A disciplined diagnostic workflow:
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Example |
 | --- | --- | --- |
-| **Quan sát** | Điều gì đã xảy ra, lúc nào? | 5xx tăng 10:01–10:03Z |
-| **Thu bằng chứng** | Log/JFR/metrics nào xác nhận hiện tượng? | 150 request timeouts, CPU throttling tăng |
-| **Đặt giả thuyết** | Cơ chế nào có thể giải thích? | GC quá tải, upstream chậm, lock contention |
-| **Tìm phản chứng** | Điều gì sẽ sai nếu giả thuyết đúng? | Nếu GC là nguyên nhân chính, cần events/stalls tương ứng với timeline |
-| **Thử can thiệp có kiểm soát** | Có thể giảm một yếu tố mà giữ yếu tố khác? | Giữ traffic, so sánh CPU quota trong staging |
-| **Đánh giá kết quả** | Hiệu ứng có lặp lại và đủ lớn hơn nhiễu? | P99 giảm cùng với throttling khi tăng CPU, nhiều lần chạy |
-| **Kết luận có điều kiện** | Đã biết gì, chưa biết gì? | Trong môi trường X, CPU throttling là yếu tố đóng góp; cần kiểm tra thêm upstream |
-| **Khắc phục và phòng ngừa** | Làm sao tránh tái phát? | Alert quota, load test, cap queue và runbook evidence |
+| **Observe** | What happened, and when? | 5xx rose 10:01–10:03Z |
+| **Gather evidence** | Which logs/JFR/metrics confirm it? | 150 request timeouts, CPU throttling increased |
+| **Formulate hypothesis** | Which mechanism could explain it? | Overloaded GC, slow upstream, or lock contention |
+| **Seek falsification** | What would contradict the hypothesis? | If GC were primary, pauses/stalls should align with the timeline |
+| **Test controlled change** | Can one factor vary while holding others steady? | Hold traffic constant, compare CPU quota in staging |
+| **Evaluate result** | Is the effect repeatable and above noise? | P99 drops alongside throttling when CPU increases across runs |
+| **State bounded conclusion** | What is known vs. unknown? | In environment X, CPU throttling contributed; upstream still needs checking |
+| **Remediate and prevent** | How to prevent recurrence? | Quota alerts, load tests, bounded queues, evidence runbook |
 
-### “Cùng lúc” không đồng nghĩa “do”
+### "Same Time" Does Not Mean "Caused By"
 
-Ví dụ JFR cho thấy một GC event tại 10:01:15Z và request bị timeout cùng giây ấy. Chưa đủ để nói “GC gây timeout”:
+Suppose JFR shows a GC event at `10:01:15Z` and a request timed out in the same second. That is not enough to claim "GC caused the timeout":
 
-- Request có thể đã chờ DB 2 giây trước khi GC xuất hiện.
-- CPU bị throttled có thể làm **cả GC và application chậm**.
-- A request timeout có thể xảy ra đúng lúc GC theo xác suất khi load cao.
-- JFR event settings/sampling có thể chỉ ghi một phần.
-- Clock skew hoặc log ingestion delay có thể khiến hai events trông trùng giờ.
+- The request may already have waited 2 seconds on a DB before GC occurred.
+- Throttled CPU can slow **both GC and application threads**.
+- A timeout can coincide with GC purely by probability under heavy load.
+- JFR event settings/sampling may record only part of the picture.
+- Clock skew or log ingestion delays can make separate events appear simultaneous.
 
-Để củng cố giả thuyết, cần **thời gian pause/GC stall thực, request timeline và dữ liệu CPU/I/O/lock**, kiểm tra nhiều events/runs hoặc làm phép thử có kiểm soát.
+To substantiate the hypothesis, inspect **actual pause/stall durations, request span timelines, and CPU/I/O/lock metrics**, verify across multiple events/runs, or run controlled tests.
 
-### Bảng “dữ kiện / suy luận / chưa biết”
+### "Facts / Inference / Unknowns" Summary Format
 
-Trong báo cáo, phân biệt rõ:
+In incident reports, clearly separate:
 
 ```text
-Quan sát:
-  - 10:01:10Z–10:03:00Z: tỉ lệ timeout tăng lên 8%.
-  - Trong cùng khoảng: cgroup CPU throttling tăng.
-  - JFR có các thread samples cho thấy CPU bận ở khu vực X.
+Observed facts:
+  - 10:01:10Z–10:03:00Z: timeout rate climbed to 8%.
+  - Over the same window: cgroup CPU throttling rose.
+  - JFR thread samples show CPU busy in component X.
 
-Giả thuyết:
-  - Thiếu CPU góp phần kéo dài thời gian xử lý request.
+Hypothesis:
+  - CPU starvation contributed to longer request processing times.
 
-Chưa biết:
-  - Upstream DB latency có góp phần hay không.
-  - Việc tăng CPU quota có loại được timeout dưới cùng tải hay không.
+Unknowns:
+  - Whether upstream DB latency also contributed.
+  - Whether raising CPU quota eliminates timeouts at identical load.
 
-Bước tiếp:
-  - So sánh cùng workload, giữ nguyên build, tăng CPU quota trong staging.
-  - Kiểm tra trace durations của DB và JFR CPU/thread samples.
+Next steps:
+  - Compare identical workload and build with higher CPU quota in staging.
+  - Inspect DB span durations and JFR CPU/thread samples.
 ```
 
-Đây là cấu trúc báo cáo **minh họa**, không phải incident đã xảy ra thật.
+This is an **illustrative report structure**, not an actual incident.
 
-## 12. Thiết kế “incident evidence bundle” đủ dùng, không tràn lan
+## 12. Designing a Sufficient, Non-Bloated "Incident Evidence Bundle"
 
-Một **bundle** cho một incident có thể có cấu trúc logic:
+A logical **bundle** structure for an incident:
 
 ```text
 incident-042/
   manifest.txt               # incidentId, UTC window, service/version, hashes
   app-logs-redacted.txt      # eventId/requestId/traceId, errors, stack/cause
   jvm-gc.log                 # selected GC/safepoint data
-  flight-recording.jfr       # recording đã giới hạn timeframe
-  thread-snapshot.txt        # nếu symptoms liên quan threads
-  environment-allowlist.txt  # JDK, OS, GC flags, resource limits (đã kiểm duyệt)
+  flight-recording.jfr       # time-bounded recording
+  thread-snapshot.txt        # if symptoms involve threads
+  environment-allowlist.txt  # JDK, OS, GC flags, resource limits (vetted)
   metrics-summary.csv        # timestamps + latency/CPU/RSS/cgroup metrics
-  timeline.txt               # thay đổi, deploy, mitigation, kết quả
+  timeline.txt               # changes, deploys, mitigations, outcomes
   notes.txt                  # hypotheses, evidence, unknowns, safe next actions
 ```
 
-Đây là **sơ đồ logic**, không phải lệnh tạo thư mục hay yêu cầu phải thu mọi artifact. Nếu incident chỉ liên quan một lỗi validate đầu vào có stack trace rõ, có thể không cần JFR/heap dump. Nếu nghi JVM crash/OOM, bằng chứng heap/native/hs_err sẽ quan trọng hơn.
+This is a **logical layout**, not a command to create folders or a mandate to collect every artifact. If an incident is clearly an input validation bug with a clear stack trace, JFR and heap dumps are unnecessary. If you suspect a JVM crash or OOM, heap/native/`hs_err` evidence matters most.
 
-### 12.1. Một manifest đáng tin
+### 12.1. A Reliable Manifest
 
-Nên ghi:
+Record:
 
-- Incident ID; thời gian tạo và phạm vi UTC.
+- Incident ID, creation timestamp, and UTC window.
 - Service/instance/container/pod ID; release/image digest.
-- JDK vendor/build, OS/architecture; heap/GC mode và thông số cấu hình cần thiết.
-- Nguồn file, phiên bản công cụ đã xuất, quy tắc redaction áp dụng.
-- Mỗi file: **kích thước và checksum** (ví dụ SHA-256) để phát hiện thay đổi trong quá trình truyền.
-- Ai có quyền truy cập, retention deadline và nơi lưu.
-- Những dữ liệu không thu được (**missing evidence**) và nguyên nhân: process đã chết, log rotated, không có JFR, attach bị từ chối.
-- Các hành động đã thay đổi trạng thái hệ thống trong lúc thu thập.
+- JDK vendor/build, OS/architecture; heap/GC mode and essential configuration.
+- File sources, exporting tool versions, and applied redaction rules.
+- For each file: **byte size and checksum** (e.g., SHA-256) to detect corruption during transfer.
+- Authorized viewers, retention deadline, and storage location.
+- **Missing evidence** and reasons: process died, logs rotated, JFR disabled, attach denied.
+- Any actions that changed system state during collection.
 
-Checksum giúp kiểm tra **tính toàn vẹn của bản sao** khi so với nguồn đáng tin, **không tự chứng minh** nội dung chính xác hoặc ai là tác giả của file. Nếu cần chuỗi quản lý bằng chứng chặt chẽ, áp dụng quy trình ký/lưu trữ/audit phù hợp.
+Checksums verify **copy integrity** against a trusted source; **they do not prove** content accuracy or authorship. When strict chain-of-custody is needed, apply appropriate signing, storage, and audit controls.
 
-### 12.2. Thu thập có tác động thấp trước
+### 12.2. Collect Low-Impact Evidence First
 
-Một thứ tự thường hợp lý:
+A sensible sequence:
 
-1. Xác nhận PID/instance/release và incident window từ monitoring.
-2. Lưu logs/timestamps và metrics đã sẵn có, không restart process vội.
-3. Kiểm tra VM version/flags và JFR recording có sẵn, nếu có quyền.
-4. Dump **rolling JFR** hoặc bắt recording ngắn phù hợp.
-5. Lấy thread snapshots khi nghi hang/lock; cân nhắc số threads và overhead.
-6. Khi vẫn cần, mới xét allocation profiling/heap histograms/heap dump/native diagnostic ops theo mức độ tác động.
-7. Sau khi giữ được chứng cứ cốt lõi, thực hiện mitigation được ủy quyền và ghi chính xác thời điểm thay đổi.
-8. Redact, review permissions, checksum, lưu retention, chia sẻ cho người xử lý sự cố.
+1. Confirm PID/instance/release and incident window from monitoring.
+2. Save available logs/timestamps and metrics without immediately restarting the process.
+3. Check VM version/flags and any active JFR recordings if permitted.
+4. Dump a **rolling JFR** or start a short targeted recording.
+5. Take thread snapshots when hangs/locks are suspected, mindful of thread counts and overhead.
+6. Only when still needed, consider allocation profiling, heap histograms, heap dumps, or native diagnostic ops based on impact.
+7. Once core evidence is secured, apply authorized mitigation and log its exact timestamp.
+8. Redact, verify permissions, checksum, enforce retention, and share with incident responders.
 
-Một **process đã chết** không thể được `jcmd` attach trở lại. Nếu dự kiến lỗi hiếm, rolling JFR và log rotation an toàn từ trước có thể hữu ích hơn cố khởi động JFR sau khi sự cố kết thúc.
+A **terminated process** cannot be attached to by `jcmd` afterward. When rare errors are anticipated, enabling safe rolling JFR and log rotation proactively is far more effective than trying to start JFR after an incident ends.
 
-## 13. Hướng dẫn bảo mật cho từng artifact
+## 13. Security Guidance per Artifact
 
-| Artifact | Có thể chứa dữ liệu nhạy cảm | Cách bảo vệ |
+| Artifact | Potential Sensitive Data | Protection Controls |
 | --- | --- | --- |
-| Application log | Request IDs, user data, URLs, exception messages | Allowlist fields, redact, ACL, retention, access logging |
-| GC/safepoint log | Paths, JVM info, memory/CPU patterns | Nội bộ có quyền, giới hạn volume |
-| JFR recording | Command line/JVM props, stack traces, class/thread names, custom event values | Bảo vệ như diagnostic dump, không public URL |
-| Thread dump | Class/method names, stack traces, locked monitors, thông tin nội bộ | Chỉ đọc bởi người được phép |
-| Heap dump | Secrets, tokens, private data, cached payloads | Mã hóa và giới hạn quyền cao, retention ngắn |
-| VM.command_line | JVM args/`-D` properties có thể lộ secrets | Không tự thu/chia sẻ vô điều kiện |
-| VM.system_properties | Properties có thể gồm credentials/paths | Chỉ trích những trường được phép |
-| Environment snapshot | OS/container ids, internal endpoints, quotas | Allowlist, review, restrict access |
-| OS core dump | Toàn bộ memory/native internals | Quy trình mức nhạy cảm cao nhất |
-| Metrics/traces | Resource attributes, spans, service names/labels | Kiểm soát cardinality và dữ liệu người dùng |
+| Application log | Request IDs, user data, URLs, exception messages | Allowlisted fields, redaction, ACLs, retention, access logs |
+| GC/safepoint log | Paths, JVM info, memory/CPU patterns | Restricted internal access, bounded volume |
+| JFR recording | Command line/JVM props, stack traces, class/thread names, custom event values | Protect as diagnostic dump; no public URLs |
+| Thread dump | Class/method names, stack traces, locked monitors, internal state | Authorized readers only |
+| Heap dump | Secrets, tokens, private data, cached payloads | Encryption, strict access controls, short retention |
+| `VM.command_line` | JVM args/`-D` properties may expose secrets | Do not collect/share unconditionally |
+| `VM.system_properties` | Properties may include credentials/paths | Extract only approved properties |
+| Environment snapshot | OS/container IDs, internal endpoints, quotas | Allowlist, review, restrict access |
+| OS core dump | Full process memory/native internals | Highest sensitivity handling |
+| Metrics/traces | Resource attributes, spans, service names/labels | Control cardinality and user data |
 
-Nếu cần chia sẻ dữ liệu ra ngoài tổ chức, chuẩn bị **bản đã được rà soát và loại thông tin nhạy cảm**; bản gốc vẫn phải nằm trong nơi lưu có quyền phù hợp. Một số artifact sau khi “scrub” vẫn có thể tiết lộ thông tin qua stack names hoặc metrics; cần kiểm tra nội dung kết quả.
+When data must be shared externally, prepare a **reviewed and sanitized copy** while keeping originals in access-controlled storage. Even "scrubbed" artifacts can leak details via stack names or metrics; review the resulting output carefully.
 
-Không dùng `jfr print --json` rồi đưa toàn bộ nội dung không kiểm duyệt vào một hệ thống tập trung nếu file gốc chứa thông tin cần bảo vệ.
+Never run `jfr print --json` and ingest the unvetted output into a centralized store if the recording contains protected information.
 
-## 14. Những lỗi thường gặp khi chẩn đoán Java
+## 14. Common Mistakes in Java Diagnostics
 
-| Sai lầm | Vì sao kết luận sai hoặc nguy hiểm | Cách sửa |
+| Mistake | Why the Conclusion Is Wrong or Risky | Correction |
 | --- | --- | --- |
-| Thấy `OutOfMemoryError` là tăng `-Xmx` ngay | Có thể live set tăng/leak, native/container pressure hoặc lỗi không thuộc heap | Thu loại OOME, heap/GC, cgroup/NMT trước |
-| Thấy GC event gần timeout rồi quy lỗi cho GC | Correlation không phải causation | Xem pause/stall duration, request span và CPU/I/O |
-| Chỉ có `ex.getMessage()` | Thiếu stack/cause chain | Log exception object an toàn tại boundary |
-| Log raw request body/Authorization header | Lộ credentials/PII | Allowlist/redact, kiểm thử log injection |
-| In toàn bộ `System.getenv()` | Variables có thể chứa secrets | Thu allowlist và review |
-| `java -version` rồi cho là version service | Shell và service có thể dùng JVM khác | Lấy `jcmd PID VM.version`/deployment evidence |
-| Có `.jfr` rồi cho là đủ mọi events | Event settings, threshold và window có thể thiếu dữ liệu | `jfr summary`/`metadata` + đối chiếu logs |
-| Không ghi thời gian recording | Không thể đối chiếu với incident | Lưu UTC window và process uptime |
-| Ghi `-Xlog` ở mức trace mọi nơi | Chi phí I/O/disk và dữ liệu quá nhiều | Chọn tags/levels, rotation, load test overhead |
-| Chạy `GC.heap_dump` mặc định | Có thể tốn memory/disk/pause và tiết lộ private data | Chỉ dùng khi có giả thuyết rõ và được phép |
-| Dùng `VM.system_properties` đưa thẳng lên ticket | Có thể lộ `-Dsecret` | Kiểm duyệt/allowlist |
-| Giải thích JFR thiếu event là không xảy ra event | Sampling/disabled/threshold hoặc process chết | Kiểm tra settings, duration và GC/application logs |
-| Gọi `jcmd` sai process/container | Thu nhầm artifact hoặc tác động process khác | Xác minh PID/namespace/service trước khi dùng |
-| Dùng metrics 1 phút để kết luận không có 300ms spike | Khoảng sampling làm mất sự kiện ngắn | Thu event-level/JFR/tracing có granularity thích hợp |
-| Restart trước khi thu được gì | Mất heap/thread/JFR ring buffer trạng thái lỗi | Lưu bằng chứng khả dụng trước mitigation nếu an toàn |
-| Thấy một thread `WAITING` là deadlock | Thread pool/queues chờ là bình thường | Xem lock owner, nhiều snapshots, JFR |
-| Coi RSS bằng `-Xmx` | Native memory và virtual reservations khác heap | OS/cgroup metrics + heap/NMT |
-| So sánh JDK 15 và JDK 24 ZGC không nêu mode | Collector đã thay đổi; JDK24 chỉ generational ZGC | Ghi build/flags/mode |
-| Loại run/outlier gây kết quả xấu | Selection bias, mất dấu hiệu lỗi hiếm | Giữ data, điều tra anomalies |
-| Thay JVM flag đồng thời rollback code | Không biết yếu tố nào làm hệ thống hồi phục | Ghi actions và kiểm chứng có kiểm soát |
-| Xóa JFR/log ngay sau khi điều tra | Không thể tái kiểm tra RCA | Retention theo policy, có checksum/manifest |
-| Đưa một giả thuyết thành kết luận chắc chắn | Bỏ qua alternative explanations | Báo evidence, uncertainty và next test |
+| Seeing `OutOfMemoryError` and raising `-Xmx` immediately | May be growing live set/leak, native/container pressure, or non-heap OOM | Check exact OOME type, heap/GC, cgroups/NMT first |
+| Seeing a GC event near a timeout and blaming GC | Correlation is not causation | Compare pause/stall durations, request spans, and CPU/I/O |
+| Logging only `ex.getMessage()` | Loses stack trace and cause chain | Log exception objects safely at the boundary |
+| Logging raw request bodies / `Authorization` headers | Leaks credentials/PII | Allowlist/redact and test against log injection |
+| Printing all of `System.getenv()` | Environment variables may hold secrets | Collect an allowlist and review |
+| Running `java -version` and assuming it is the service's JVM | Shell and service may use different JDKs | Capture `jcmd PID VM.version` and deployment evidence |
+| Having a `.jfr` file and assuming it has all events | Settings, thresholds, and windows may omit events | Run `jfr summary`/`metadata` and cross-check logs |
+| Omitting recording timestamps | Cannot align with the incident window | Record UTC window and process uptime |
+| Enabling trace-level `-Xlog` everywhere | Heavy I/O/disk overhead and data bloat | Choose specific tags/levels, rotation, and load-test impact |
+| Taking `GC.heap_dump` by default | Heavy memory/disk/pause impact and leaks private data | Use only with a clear hypothesis and authorization |
+| Pasting `VM.system_properties` directly into tickets | Can expose `-Dsecret` properties | Vet and allowlist first |
+| Treating missing JFR events as "event never happened" | Sampling, disabled events, thresholds, or process exit | Check settings, duration, and GC/app logs |
+| Running `jcmd` on the wrong process/container | Captures wrong artifact or impacts wrong service | Verify PID/namespace/service before running |
+| Using 1-minute metrics to conclude no 300 ms spike occurred | Coarse sampling hides brief spikes | Use event-level/JFR/tracing with matching granularity |
+| Restarting before collecting anything | Destroys heap, threads, and JFR ring buffers | Capture available evidence safely before mitigation |
+| Calling any `WAITING` thread a deadlock | Thread pools and queues wait normally | Check lock owners, multiple snapshots, and JFR |
+| Equating RSS with `-Xmx` | Native memory and virtual reservations differ from heap | Combine OS/cgroup metrics with heap/NMT |
+| Comparing JDK 15 and JDK 24 ZGC without noting mode | Collector changed; JDK 24 has only generational ZGC | Document build/flags/collector mode |
+| Discarding bad runs or outliers | Selection bias hides rare failures | Keep raw data and investigate anomalies |
+| Changing JVM flags while rolling back code simultaneously | Cannot tell which change fixed the issue | Record actions and verify cleanly |
+| Deleting JFR/logs right after triage | Prevents re-verifying RCA | Retain per policy with checksums/manifests |
+| Presenting a hypothesis as a proven fact | Ignores alternative explanations | State evidence, uncertainty, and next verification test |
 
-## 15. Checklist trước khi đưa ra kết luận lỗi
+## 15. Pre-Conclusion Checklist
 
-- [ ] Đã xác định **incident ID, môi trường, service/instance, UTC start/end** và mức ảnh hưởng?
-- [ ] Đã ghi **JDK vendor/build**, application version/commit/image và GC mode/flags của **process thật**?
-- [ ] Đã giữ logs chứa error class, stack, cause chain, request/trace ID mà không lộ secrets?
-- [ ] Log files có rotation, retention và source timestamps đủ cho incident window?
-- [ ] Nếu cần JFR, đã chọn `default` hay `profile` theo mục tiêu, biết event threshold/sampling và chi phí?
-- [ ] Đã kiểm tra recording có đúng event types bằng `jfr summary`/`metadata`, không chỉ kiểm tra file tồn tại?
-- [ ] Có căn chỉnh **JFR timestamps, application logs và metrics** theo cùng clock/window?
-- [ ] Có dữ liệu về CPU quota/throttling, process RSS/container limit, heap/GC nếu symptoms liên quan tài nguyên?
-- [ ] Có xác minh PID/container namespace, quyền attach trước khi chạy `jcmd`?
-- [ ] Có tránh thu `VM.system_properties`/`VM.command_line` không kiểm duyệt?
-- [ ] Có phân biệt **GC pause**, **concurrent GC work**, **thread blocking**, **I/O wait** và **request latency**?
-- [ ] Có ghi **trước/sau restart/rollback/deploy** để không đánh đồng hai trạng thái?
-- [ ] Nếu một artifact không có, đã ghi rõ **missing evidence** và giới hạn của kết luận?
-- [ ] Có ít nhất **một giả thuyết cạnh tranh** và phép đo để bác bỏ giả thuyết chính?
-- [ ] Có đánh giá tác động/truy cập/retention của thread dump, heap dump, JFR và crash data?
-- [ ] Có viết kết luận theo mức chắc chắn phù hợp với bằng chứng, tránh ngôn ngữ “chắc chắn” khi chưa đủ?
-- [ ] Có ghi lại **hành động khắc phục, kết quả kiểm chứng và ngăn ngừa tái diễn**?
-- [ ] Nếu vấn đề chỉ xảy ra với workload production, đã cân nhắc môi trường staging có CPU/memory/traffic tương đương?
-- [ ] Các công cụ và JVM flags dùng có được phiên bản JDK hiện tại hỗ trợ, không copy tài liệu legacy?
-- [ ] Bộ bằng chứng được lưu **an toàn**, chỉ chia sẻ theo quyền và có thời hạn giữ phù hợp?
+- [ ] Identified **incident ID, environment, service/instance, UTC start/end**, and impact?
+- [ ] Recorded **JDK vendor/build**, application version/commit/image, and GC mode/flags of the **actual process**?
+- [ ] Preserved logs with error classes, stacks, cause chains, and request/trace IDs without leaking secrets?
+- [ ] Do log files have rotation, retention, and source timestamps covering the incident window?
+- [ ] If JFR is used, chose `default` vs. `profile` intentionally with awareness of thresholds/sampling and cost?
+- [ ] Verified recording contains expected event types via `jfr summary`/`metadata`, not merely file existence?
+- [ ] Aligned **JFR timestamps, application logs, and metrics** to the same clock/window?
+- [ ] Collected CPU quota/throttling, process RSS/container limits, and heap/GC data when symptoms involve resources?
+- [ ] Verified PID/container namespace and attach permissions before running `jcmd`?
+- [ ] Avoided collecting unvetted `VM.system_properties` / `VM.command_line`?
+- [ ] Distinguished **GC pauses**, **concurrent GC work**, **thread blocking**, **I/O waits**, and **request latency**?
+- [ ] Tagged evidence **before vs. after restart/rollback/deploy** to avoid mixing states?
+- [ ] Documented **missing evidence** and limits of conclusions whenever an artifact was unavailable?
+- [ ] Considered at least **one competing hypothesis** and a measurement to distinguish it from the primary one?
+- [ ] Assessed operational impact, access controls, and retention for thread dumps, heap dumps, JFR, and crash files?
+- [ ] Stated conclusions with confidence calibrated to the evidence, avoiding "certain" without proof?
+- [ ] Recorded **remediation actions, verification results, and recurrence prevention**?
+- [ ] Considered staging with equivalent CPU/memory/traffic if the issue reproduces only under production load?
+- [ ] Confirmed all tools and JVM flags are supported on the target JDK rather than copied from legacy docs?
+- [ ] Stored the evidence bundle **securely**, shared strictly by authorization with proper retention?
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Official and Current Documentation
 
-- **Oracle JDK 25 — Diagnostic Tools**: tổng quan `jcmd`, JFR và hướng phân tích lỗi: https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html
-- **Oracle JDK 25 — `jcmd` command**: `VM.version`, `VM.flags`, `Thread.print`, `GC.heap_info`, `JFR.start/dump/check/stop` và impacts: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html
-- **Oracle JDK 25 — `jfr` command**: `summary`, `metadata`, `print`, `scrub` và xử lý recordings: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html
-- **Oracle JDK 25 — Java command**: `-XX:StartFlightRecording` và Unified Logging `-Xlog`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- **Oracle JDK 15 — `jdk.jfr.Recording`**: API `enable/start/stop/dump/close`: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Recording.html
-- **Oracle JDK 15 — `jdk.jfr.Event`**: custom event types, fields, `commit` và `shouldCommit`: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Event.html
-- **Oracle JDK 15 — `jdk.jfr.consumer.RecordingFile`**: đọc các recordings nhỏ/streaming: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html
-- **Oracle JDK 15 — `java.util.logging.Logger` / `FileHandler`**: logging với `Throwable` và file handler: https://docs.oracle.com/en/java/javase/15/docs/api/java.logging/java/util/logging/Logger.html và https://docs.oracle.com/en/java/javase/15/docs/api/java.logging/java/util/logging/FileHandler.html
-- **Oracle JDK 25 — Flight Recorder API Programmer’s Guide**: recording configurations, custom events và dữ liệu: https://docs.oracle.com/en/java/javase/25/jfapi/
-- **Oracle JDK 25 — Troubleshooting Guide**: quy trình thu thập bằng chứng, crash, memory và diagnostic tools: https://docs.oracle.com/en/java/javase/25/troubleshoot/
-- **OpenJDK JEP 377 — ZGC production từ JDK 15**: https://openjdk.org/jeps/377
-- **OpenJDK JEP 490 — Remove Non-Generational ZGC từ JDK 24**: https://openjdk.org/jeps/490
-- **W3C Trace Context**: quy tắc truyền trace identity giữa các thành phần phân tán: https://www.w3.org/TR/trace-context/
+- **Oracle JDK 25 — Diagnostic Tools**: overview of `jcmd`, JFR, and troubleshooting workflow: https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html
+- **Oracle JDK 25 — `jcmd` command**: `VM.version`, `VM.flags`, `Thread.print`, `GC.heap_info`, `JFR.start/dump/check/stop`, and impacts: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html
+- **Oracle JDK 25 — `jfr` command**: `summary`, `metadata`, `print`, `scrub`, and handling recordings: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html
+- **Oracle JDK 25 — Java command**: `-XX:StartFlightRecording` and Unified Logging `-Xlog`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- **Oracle JDK 15 — `jdk.jfr.Recording`**: `enable/start/stop/dump/close` API: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Recording.html
+- **Oracle JDK 15 — `jdk.jfr.Event`**: custom event types, fields, `commit`, and `shouldCommit`: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Event.html
+- **Oracle JDK 15 — `jdk.jfr.consumer.RecordingFile`**: reading small recordings / streaming: https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html
+- **Oracle JDK 15 — `java.util.logging.Logger` / `FileHandler`**: logging with `Throwable` and file handler: https://docs.oracle.com/en/java/javase/15/docs/api/java.logging/java/util/logging/Logger.html and https://docs.oracle.com/en/java/javase/15/docs/api/java.logging/java/util/logging/FileHandler.html
+- **Oracle JDK 25 — Flight Recorder API Programmer's Guide**: recording configurations, custom events, and data: https://docs.oracle.com/en/java/javase/25/jfapi/
+- **Oracle JDK 25 — Troubleshooting Guide**: evidence collection workflow, crashes, memory, and diagnostic tools: https://docs.oracle.com/en/java/javase/25/troubleshoot/
+- **OpenJDK JEP 377 — ZGC production since JDK 15**: https://openjdk.org/jeps/377
+- **OpenJDK JEP 490 — Remove Non-Generational ZGC in JDK 24**: https://openjdk.org/jeps/490
+- **W3C Trace Context**: standard for propagating trace identity across distributed components: https://www.w3.org/TR/trace-context/
 
-**Kết luận:** trước khi kết luận một lỗi Java đến từ GC, JVM, ứng dụng hay hạ tầng, hãy **thu log ứng dụng có correlation và cause chain, JFR đúng recording window, môi trường JVM/OS/container của process thật và timeline của incident**. Bằng chứng phải có **quyền truy cập/retention/redaction phù hợp**. Sau đó xây dựng **giả thuyết có thể kiểm tra, đối chiếu các nguồn và ghi rõ điều chưa biết**. Cách làm này giảm những “bản sửa chữa” chỉ dựa trên suy đoán và vẫn phù hợp với Java 15+ cũng như các JDK đang được bảo trì.
+**Conclusion:** before attributing a Java fault to GC, the JVM, application code, or infrastructure, **collect application logs with correlation and cause chains, JFR covering the target window, real-process JVM/OS/container metadata, and an aligned incident timeline**. Protect evidence with **appropriate access controls, retention, and redaction**. Then formulate **testable hypotheses, cross-check sources, and state remaining unknowns**. This discipline prevents guesswork "fixes" and remains directly applicable to Java 15+ and all actively maintained JDKs.

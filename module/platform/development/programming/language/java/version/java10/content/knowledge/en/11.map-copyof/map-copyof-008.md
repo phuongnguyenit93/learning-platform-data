@@ -1,21 +1,21 @@
-# Tính chỉ đọc của `keySet()`, `values()` và `entrySet()` trên `Map.copyOf`
+# Read-Only Nature of `keySet()`, `values()`, and `entrySet()` on `Map.copyOf`
 
-## Mục tiêu
+## Objectives
 
-Trong Java 10 trở lên, `Map.copyOf(source)` trả về một **Map không cho sửa** (*unmodifiable Map*). Điều này không chỉ ngăn `put`, `remove` hoặc `clear` trên chính Map: ba tập hợp/collection lấy ra từ kết quả qua `keySet()`, `values()` và `entrySet()` cũng **không cho sửa**. Đặc biệt, các đối tượng `Map.Entry` thu được từ `entrySet()` không cho thay giá trị bằng `setValue()`.
+In Java 10 and later, `Map.copyOf(source)` returns an **unmodifiable Map**. This does not only block `put`, `remove`, or `clear` on the Map itself: the three sets/collections obtained from the result via `keySet()`, `values()`, and `entrySet()` are also **unmodifiable**. In particular, `Map.Entry` objects obtained from `entrySet()` do not allow replacing values with `setValue()`.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Biết kiểu trả về và ý nghĩa của từng view: `Set<K>`, `Collection<V>` và `Set<Map.Entry<K,V>>`.
-- Phân biệt các thao tác **đọc được phép** với các thao tác **sửa bị từ chối**.
-- Hiểu vì sao không thể sửa `Map.copyOf` bằng đường vòng qua `Iterator` hoặc `Map.Entry.setValue`.
-- Phân biệt view của `Map.copyOf` với các view trên `HashMap` có thể sửa, cũng như `Collections.unmodifiableMap` dựa trên nguồn.
-- Hiểu snapshot ánh xạ khác với bản sao sâu của các đối tượng làm khóa hoặc giá trị.
-- Chạy chương trình Java 17+ có kết quả xác định, không phụ thuộc thứ tự duyệt của Map.
+- Know the return type and meaning of each view: `Set<K>`, `Collection<V>`, and `Set<Map.Entry<K,V>>`.
+- Distinguish **allowed read operations** from **rejected modification operations**.
+- Understand why you cannot modify `Map.copyOf` via a workaround through `Iterator` or `Map.Entry.setValue`.
+- Distinguish views of `Map.copyOf` from views on a modifiable `HashMap`, as well as source-backed `Collections.unmodifiableMap`.
+- Understand how a mapping snapshot differs from a deep copy of key or value objects.
+- Run a Java 17+ program with deterministic results that do not depend on the Map's iteration order.
 
-> Đây là các API chuẩn vẫn có hiệu lực trong Java hiện đại. `Map.copyOf` được đưa vào Java 10; ví dụ dùng JDK 17 trở lên.
+> These are standard APIs still in effect in modern Java. `Map.copyOf` was introduced in Java 10; the examples use JDK 17 or later.
 
-## 1. Bắt đầu từ Map kết quả của `copyOf`
+## 1. Starting from the Result Map of `copyOf`
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -25,16 +25,16 @@ source.put("Binh", 8);
 Map<String, Integer> snapshot = Map.copyOf(source);
 ~~~
 
-`snapshot` là một `Map<String, Integer>` có các ánh xạ tại thời điểm gọi và **không hỗ trợ các thao tác sửa nội dung Map**. Ví dụ:
+`snapshot` is a `Map<String, Integer>` containing the mappings at the time of the call and **does not support operations that modify Map contents**. For example:
 
 ~~~java
-// Các thao tác dưới đây sẽ ném UnsupportedOperationException:
+// The following operations will throw UnsupportedOperationException:
 // snapshot.put("Chi", 10);
 // snapshot.remove("An");
 // snapshot.clear();
 ~~~
 
-Ngoài những lời gọi trực tiếp trên Map, Java còn cho phép đọc dữ liệu qua:
+Besides calling methods directly on the Map, Java also lets you read data via:
 
 ~~~java
 Set<String> keys = snapshot.keySet();
@@ -42,24 +42,24 @@ Collection<Integer> scores = snapshot.values();
 Set<Map.Entry<String, Integer>> entries = snapshot.entrySet();
 ~~~
 
-Cả ba đều là các **view của Map kết quả**. Chúng không phải những collection mutable riêng biệt có thể dùng để “đi vòng” qua giới hạn của `Map.copyOf`.
+All three are **views of the result Map**. They are not separate mutable collections that can be used to "bypass" the restrictions of `Map.copyOf`.
 
-Lưu ý thuật ngữ:
+Terminology note:
 
-- **Unmodifiable Map:** Map không hỗ trợ thao tác làm thay đổi tập ánh xạ qua API của nó.
-- **View:** đối tượng đại diện cho khóa, giá trị hoặc entry của một Map. View được liên kết với **Map chứa nó**.
-- **Snapshot từ `copyOf`:** nội dung ánh xạ của Map kết quả không phản ánh những lần sửa cấu trúc hoặc thay ánh xạ trên Map nguồn sau thời điểm copy.
-- **Không phải deep copy:** đối tượng làm key hoặc value vẫn có thể thay đổi trạng thái nếu bản thân chúng mutable.
+- **Unmodifiable Map:** a Map that does not support operations changing its mapping set through its API.
+- **View:** an object representing the keys, values, or entries of a Map. A view is linked to **the Map that owns it**.
+- **Snapshot from `copyOf`:** the mapping contents of the result Map do not reflect structural edits or mapping replacements on the source Map after copy time.
+- **Not a deep copy:** objects used as keys or values can still change state if they themselves are mutable.
 
-## 2. Ba view trả về kiểu gì?
+## 2. What types do the three views return?
 
-| Phương thức | Kiểu trả về khi Map là `Map<K,V>` | Nội dung biểu diễn |
+| Method | Return type when Map is `Map<K,V>` | Represented content |
 | --- | --- | --- |
-| `keySet()` | `Set<K>` | Các **khóa duy nhất** của Map |
-| `values()` | `Collection<V>` | Toàn bộ **giá trị** của các ánh xạ; có thể trùng |
-| `entrySet()` | `Set<Map.Entry<K,V>>` | Các cặp khóa/giá trị (entry) |
+| `keySet()` | `Set<K>` | The Map's **unique keys** |
+| `values()` | `Collection<V>` | All **values** of the mappings; duplicates possible |
+| `entrySet()` | `Set<Map.Entry<K,V>>` | Key/value pairs (entries) |
 
-Ví dụ với nguồn có hai khóa mang cùng giá trị:
+Example with a source having two keys with the same value:
 
 ~~~java
 var source = new HashMap<String, Integer>();
@@ -74,57 +74,57 @@ System.out.println(snapshot.values().size()); // 3
 System.out.println(snapshot.entrySet().size()); // 3
 ~~~
 
-`values()` là **`Collection<V>`**, không phải `Set<V>`. Hai entry `"An" -> 9` và `"Binh" -> 9` đều góp một phần tử `9` vào view các giá trị; giá trị trùng không tự biến mất.
+`values()` is a **`Collection<V>`**, not a `Set<V>`. The two entries `"An" -> 9` and `"Binh" -> 9` each contribute a `9` element to the values view; duplicate values do not automatically disappear.
 
-Các view vẫn hỗ trợ các thao tác **đọc** phù hợp như:
+The views still support appropriate **read** operations such as:
 
-- `size()`, `isEmpty()`, `contains(...)` với đối số hợp lệ.
-- Duyệt bằng enhanced `for`, `Iterator` hoặc `stream()`.
-- Truy xuất `entry.getKey()`, `entry.getValue()` từ từng `Map.Entry`.
-- Các phép tổng hợp như `count()`, `filter(...)` trên stream; chúng không sửa collection gốc.
+- `size()`, `isEmpty()`, `contains(...)` with valid arguments.
+- Iterating with enhanced `for`, `Iterator`, or `stream()`.
+- Accessing `entry.getKey()`, `entry.getValue()` from each `Map.Entry`.
+- Aggregations such as `count()`, `filter(...)` on a stream; they do not modify the underlying collection.
 
-Tuy nhiên, **thứ tự duyệt `Map.copyOf` không được bảo đảm**. Không viết test hoặc logic phụ thuộc vào thứ tự của `keySet()`, `values()`, `entrySet()` hay `toString()` trên Map kết quả.
+However, **the iteration order of `Map.copyOf` is not guaranteed**. Do not write tests or logic depending on the order of `keySet()`, `values()`, `entrySet()`, or `toString()` on the result Map.
 
-## 3. Những thao tác nào bị cấm?
+## 3. Which operations are prohibited?
 
-### 3.1. `keySet()` không cho xóa khóa
+### 3.1. `keySet()` disallows removing keys
 
-Với Map mutable như `HashMap`, `keySet().remove(key)` có thể xóa ánh xạ tương ứng. Nhưng với `Map.copyOf`:
+On a mutable Map like `HashMap`, `keySet().remove(key)` can remove the corresponding mapping. With `Map.copyOf`:
 
 ~~~java
 var snapshot = Map.copyOf(Map.of("An", 9));
 
 // snapshot.keySet().remove("An");
-// Ném UnsupportedOperationException.
+// Throws UnsupportedOperationException.
 ~~~
 
-`keySet()` vẫn có thể đọc tên khóa bằng `contains` hoặc lặp, nhưng không thể sửa Map gián tiếp.
+`keySet()` can still read key names with `contains` or iterate, but cannot modify the Map indirectly.
 
-### 3.2. `values()` không cho xóa giá trị
+### 3.2. `values()` disallows removing values
 
 ~~~java
 var snapshot = Map.copyOf(Map.of("An", 9));
 
 // snapshot.values().remove(9);
-// Ném UnsupportedOperationException.
+// Throws UnsupportedOperationException.
 ~~~
 
-Việc nhiều khóa cùng có một giá trị không làm thay đổi quy tắc này. `values()` cho phép **đọc cả các giá trị trùng**, nhưng không cho loại bỏ giá trị để xóa ánh xạ.
+Multiple keys sharing the same value does not change this rule. `values()` lets you **read duplicate values as well**, but does not let you remove a value to delete a mapping.
 
-### 3.3. `entrySet()` không cho xóa entry
+### 3.3. `entrySet()` disallows removing entries
 
 ~~~java
 var snapshot = Map.copyOf(Map.of("An", 9));
 
 // snapshot.entrySet().remove(Map.entry("An", 9));
-// Ném UnsupportedOperationException.
+// Throws UnsupportedOperationException.
 ~~~
 
-Tập entry có thể dùng để duyệt và phân tích dữ liệu, nhưng không cho xóa entry thông qua `remove` hoặc những thao tác sửa tương tự.
+The entry set can be used to iterate and analyze data, but does not allow removing entries via `remove` or similar modification operations.
 
-### 3.4. `Map.Entry.setValue()` cũng bị chặn
+### 3.4. `Map.Entry.setValue()` is also blocked
 
-`Map.Entry<K,V>` có phương thức `setValue(V)`, nhưng **không phải entry nào cũng cho phép gọi thành công**. Những entry do `entrySet()` của Map tạo bởi `Map.copyOf` cung cấp là **không cho sửa**:
+`Map.Entry<K,V>` has a `setValue(V)` method, yet **not every entry allows calling it successfully**. Entries supplied by `entrySet()` of a Map created by `Map.copyOf` are **unmodifiable**:
 
 ~~~java
 var snapshot = Map.copyOf(Map.of("An", 9));
@@ -135,9 +135,9 @@ System.out.println(entry.getValue()); // 9
 // entry.setValue(10);                // UnsupportedOperationException
 ~~~
 
-Đây là điểm quan trọng: chỉ cấm sửa chính Map nhưng lại cho `entry.setValue` hoạt động thì nội dung Map vẫn có thể bị thay đổi. Vì vậy `Map.copyOf` phải chặn cả con đường này.
+This is a key point: blocking modification on the Map itself while allowing `entry.setValue` to work would still let Map contents be altered. Hence `Map.copyOf` must block this path as well.
 
-### 3.5. `Iterator.remove()` cũng không phải lối thoát
+### 3.5. `Iterator.remove()` is not an escape hatch either
 
 ~~~java
 var snapshot = Map.copyOf(Map.of("An", 9));
@@ -147,11 +147,11 @@ iterator.next();
 // iterator.remove(); // UnsupportedOperationException
 ~~~
 
-Tương tự, iterator qua `values()` hoặc `entrySet()` không cho xóa phần tử khỏi Map kết quả. Với các phương thức sửa hàng loạt như `clear()` hay `removeIf(...)`, không nên dựa vào khả năng sửa của view: các view của `Map.copyOf` là unmodifiable. Một thao tác không thực sự làm thay đổi gì có thể có chi tiết xử lý phụ thuộc phương thức, nên không dùng “thử xóa một phần tử không tồn tại” làm bài kiểm tra bất biến.
+Similarly, iterators over `values()` or `entrySet()` do not allow removing elements from the result Map. For bulk modification methods such as `clear()` or `removeIf(...)`, do not rely on modifying the views: views of `Map.copyOf` are unmodifiable. An operation that does not actually change anything may have method-specific handling details, so do not use "trying to remove a nonexistent element" as an immutability test.
 
-## 4. Chương trình Java 17+ hoàn chỉnh
+## 4. Complete Java 17+ Program
 
-Lưu vào file **MapCopyOfViewsDemo.java**:
+Save to **MapCopyOfViewsDemo.java**:
 
 ~~~java
 import java.util.Collection;
@@ -208,7 +208,7 @@ public class MapCopyOfViewsDemo {
             it.remove();
         });
 
-        // Sau khi copy, thay đổi Map nguồn.
+        // After copying, modify the source Map.
         source.put("An", 10);
         source.remove("Chi");
         source.put("Duong", 8);
@@ -221,12 +221,12 @@ public class MapCopyOfViewsDemo {
         System.out.println("snapshot has Duong: " + keys.contains("Duong"));
         System.out.println("source has Duong: " + source.keySet().contains("Duong"));
 
-        // View keySet() của Map nguồn mutable cho phép xóa ánh xạ.
+        // The keySet() view of the mutable source Map allows removing mappings.
         source.keySet().remove("Binh");
         System.out.println("source has Binh: " + source.containsKey("Binh"));
         System.out.println("snapshot has Binh: " + snapshot.containsKey("Binh"));
 
-        // View chỉ đọc không bảo vệ trạng thái object mutable bên trong.
+        // Read-only views do not protect mutable object state inside.
         var builder = new StringBuilder("raw");
         var mutableSource = new HashMap<String, StringBuilder>();
         mutableSource.put("note", builder);
@@ -237,14 +237,14 @@ public class MapCopyOfViewsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MapCopyOfViewsDemo.java
 java MapCopyOfViewsDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 keys size: 3
@@ -269,15 +269,15 @@ snapshot has Binh: true
 mutable value: raw-changed
 ~~~
 
-**Vì sao kết quả không phụ thuộc thứ tự duyệt?** Chương trình chỉ kiểm tra số lượng, membership và tìm entry theo **khóa `"An"`**, không gọi `iterator().next()` để chọn entry bất kỳ rồi in khóa/giá trị (ngoại trừ phần thử `remove`, nơi không in ra phần tử vừa lấy). Giá trị `9` xuất hiện hai lần, do hai khóa khác nhau trỏ tới cùng giá trị số nguyên.
+**Why doesn't the output depend on iteration order?** The program only checks counts, membership, and looks up the entry by **key `"An"`**, without calling `iterator().next()` to pick an arbitrary entry and print its key/value (except in the `remove` test, where the retrieved element is not printed). Value `9` appears twice because two different keys point to the same integer value.
 
-Phương thức `rejected` bắt ngoại lệ `UnsupportedOperationException` của từng thao tác. Nếu một thay đổi bất ngờ thành công, chương trình sẽ in `allowed` để lộ lỗi kỳ vọng; khi chạy với Map do `copyOf` tạo, năm thao tác trong ví dụ đều bị từ chối.
+The `rejected` method catches `UnsupportedOperationException` for each operation. If an unexpected change succeeded, the program would print `allowed` to expose the expectation failure; when run against a Map created by `copyOf`, all five operations in the example are rejected.
 
-## 5. View của `Map.copyOf` khác view của `HashMap` như thế nào?
+## 5. How do views of `Map.copyOf` differ from views of `HashMap`?
 
-Các phương thức `keySet`, `values` và `entrySet` tồn tại trên interface `Map`, nhưng **không có nghĩa mọi Map trả về các view chỉ đọc**. Khả năng sửa phụ thuộc vào Map cụ thể đang được sử dụng.
+The `keySet`, `values`, and `entrySet` methods exist on the `Map` interface, yet **that does not mean every Map returns read-only views**. Modifiability depends on the specific Map being used.
 
-### View của `HashMap` hoặc `LinkedHashMap` mutable
+### Views of a mutable `HashMap` or `LinkedHashMap`
 
 ~~~java
 var source = new HashMap<String, Integer>();
@@ -290,11 +290,11 @@ keys.remove("An");
 System.out.println(source.containsKey("An")); // false
 ~~~
 
-`keys` là view sống trên chính `source`. `keys.remove("An")` xóa ánh xạ trong Map gốc. Tương tự, view `values()` và `entrySet()` từ các Map mutable thông dụng thường hỗ trợ việc xóa phần tử/entry theo hợp đồng của implementation.
+`keys` is a live view on `source` itself. `keys.remove("An")` deletes the mapping in the original Map. Likewise, `values()` and `entrySet()` views from common mutable Maps typically support removing elements/entries per the implementation's contract.
 
-Với `HashMap`, `entrySet()` cung cấp entry gắn với Map, nên `entry.setValue(newValue)` cũng có thể thay ánh xạ trong nguồn. Không áp dụng kết luận này cho `Map.copyOf` vì các entry của nó là unmodifiable.
+With `HashMap`, `entrySet()` provides entries backed by the Map, so `entry.setValue(newValue)` can also replace mappings in the source. Do not apply that conclusion to `Map.copyOf` because its entries are unmodifiable.
 
-### View của kết quả `Map.copyOf`
+### Views of a `Map.copyOf` result
 
 ~~~java
 var source = new HashMap<String, Integer>();
@@ -309,11 +309,11 @@ source.put("Binh", 8);
 System.out.println(keys.contains("Binh")); // false
 ~~~
 
-`keys` là view trên **snapshot**, không phải view trên `source`. Vì Map kết quả không thay đổi ánh xạ theo những lần sửa `source`, view của nó cũng không thấy ánh xạ `"Binh"` được thêm vào nguồn sau thời điểm copy.
+`keys` is a view on the **snapshot**, not a view on `source`. Because the result Map does not change mappings with edits to `source`, its view also does not see the `"Binh"` mapping added to the source after copy time.
 
-## 6. So sánh với `Collections.unmodifiableMap`
+## 6. Comparison with `Collections.unmodifiableMap`
 
-`Collections.unmodifiableMap(source)` là một API hiện hành khác, nhưng thường tạo **view không cho sửa dựa trên nguồn**. Nếu có tham chiếu khác sửa nguồn, view vẫn thấy thay đổi:
+`Collections.unmodifiableMap(source)` is another current API, yet it usually creates an **unmodifiable view backed by the source**. If another reference mutates the source, the view still sees the changes:
 
 ~~~java
 var source = new HashMap<String, Integer>();
@@ -328,19 +328,19 @@ System.out.println(readOnlyView.keySet().contains("Binh")); // true
 System.out.println(snapshot.keySet().contains("Binh"));     // false
 ~~~
 
-Cả `readOnlyView.keySet()` và `snapshot.keySet()` đều không cho sửa qua chính view. **Điểm khác là view đầu tiên quan sát Map nguồn mutable, còn view thứ hai quan sát Map kết quả của `copyOf`.**
+Both `readOnlyView.keySet()` and `snapshot.keySet()` disallow edits through the view itself. **The difference is that the first view observes the mutable source Map, while the second view observes the Map returned by `copyOf`.**
 
-| Cách tạo | Sửa qua `keySet/values/entrySet`? | Sau khi sửa Map nguồn qua tham chiếu khác? |
+| Creation method | Modify via `keySet/values/entrySet`? | After modifying source Map via another reference? |
 | --- | --- | --- |
-| `source.keySet()` từ `HashMap` mutable | Có thể xóa ánh xạ | View thấy thay đổi nguồn |
-| `Collections.unmodifiableMap(source).keySet()` | Không cho sửa | View có thể thấy thay đổi nguồn |
-| `Map.copyOf(source).keySet()` | Không cho sửa | Không phản ánh thay đổi ánh xạ nguồn về sau |
+| `source.keySet()` from mutable `HashMap` | Can remove mappings | View sees source changes |
+| `Collections.unmodifiableMap(source).keySet()` | Disallows modification | View can see source changes |
+| `Map.copyOf(source).keySet()` | Disallows modification | Does not reflect later source mapping changes |
 
-`Collections.unmodifiableMap` không phải API lỗi thời. Chọn nó khi **cần view luôn phản ánh nguồn**, và chọn `Map.copyOf` khi **cần Map kết quả không phụ thuộc việc nguồn sửa ánh xạ về sau**.
+`Collections.unmodifiableMap` is not an obsolete API. Choose it when **you need a view that always reflects the source**, and choose `Map.copyOf` when **you need a result Map independent of later source mapping edits**.
 
-## 7. Đọc an toàn qua từng view
+## 7. Reading Safely Through Each View
 
-### 7.1. Duyệt các khóa
+### 7.1. Iterating keys
 
 ~~~java
 Map<String, Integer> scores = Map.copyOf(Map.of("An", 9, "Binh", 8));
@@ -350,9 +350,9 @@ for (var name : scores.keySet()) {
 }
 ~~~
 
-`name` có kiểu tĩnh `String`. Vòng lặp hợp lệ, nhưng **thứ tự in `An` và `Binh` không được bảo đảm**; đừng dự đoán stdout theo thứ tự nếu ví dụ có hơn một khóa.
+`name` has static type `String`. The loop is valid, but **the print order of `An` and `Binh` is not guaranteed**; do not predict stdout by order when an example has more than one key.
 
-### 7.2. Tổng hợp các giá trị
+### 7.2. Aggregating values
 
 ~~~java
 Map<String, Integer> scores = Map.copyOf(Map.of("An", 9, "Binh", 9));
@@ -361,9 +361,9 @@ int total = scores.values().stream().mapToInt(Integer::intValue).sum();
 System.out.println(total); // 18
 ~~~
 
-`values()` chứa cả hai giá trị `9`, vì vậy tổng là 18. Đây là thao tác **đọc/tính toán**; không thay đổi Map. Không được tự thay `values()` bằng `Set.copyOf(scores.values())` nếu nghiệp vụ yêu cầu giữ số lần xuất hiện của mỗi giá trị: chuyển thành Set sẽ loại các giá trị trùng.
+`values()` contains both `9` values, so the total is 18. This is a **read/compute** operation; it does not alter the Map. Do not replace `values()` with `Set.copyOf(scores.values())` if business logic requires preserving each value's occurrence count: converting to a Set removes duplicate values.
 
-### 7.3. Phân tích các cặp khóa/giá trị
+### 7.3. Analyzing key/value pairs
 
 ~~~java
 Map<String, Integer> scores = Map.copyOf(Map.of("An", 9, "Binh", 8));
@@ -377,13 +377,13 @@ var scoreOfAn = scores.entrySet().stream()
 System.out.println(scoreOfAn); // 9
 ~~~
 
-`entrySet()` cho phép `getKey()` và `getValue()`. Nó phù hợp khi cần xét **cả khóa lẫn giá trị** trong một lần duyệt. Mặc dù `Map.Entry` có tên phương thức `setValue`, entry của Map từ `copyOf` không hỗ trợ sửa.
+`entrySet()` enables `getKey()` and `getValue()`. It fits when you need to inspect **both key and value** in a single pass. Although `Map.Entry` has a `setValue` method, entries from a `copyOf` Map do not support modification.
 
-Nếu chỉ cần giá trị theo một khóa cụ thể, sử dụng trực tiếp `scores.get("An")` thường rõ và hiệu quả hơn việc duyệt toàn bộ entry.
+If you only need the value for one specific key, calling `scores.get("An")` directly is usually clearer and more efficient than scanning all entries.
 
-## 8. “Chỉ đọc” không có nghĩa các object bên trong bất biến
+## 8. "Read-Only" Does Not Mean the Objects Inside Are Immutable
 
-Map không cho sửa ngăn thay đổi **cặp ánh xạ** bằng API Map hoặc view. Nhưng nếu giá trị là một đối tượng mutable, tham chiếu tới nó vẫn cho phép thay đổi **trạng thái của đối tượng đó**:
+An unmodifiable Map prevents changing **mapping pairs** via the Map API or views. However, if a value is a mutable object, a reference to it still allows changing **that object's state**:
 
 ~~~java
 var builder = new StringBuilder("raw");
@@ -396,40 +396,40 @@ builder.append("-changed");
 System.out.println(snapshot.get("note")); // raw-changed
 ~~~
 
-`snapshot.values()` cũng nhìn thấy chính đối tượng `StringBuilder` ấy sau khi nội dung thay đổi. Đó **không phải** là thêm/xóa/thay ánh xạ trong Map; Map vẫn có khóa `"note"` và vẫn trỏ tới cùng một object.
+`snapshot.values()` also sees that same `StringBuilder` object after its contents change. That is **not** adding/removing/replacing a mapping in the Map; the Map still has key `"note"` and still points to the same object.
 
-Nếu key mutable có các trường ảnh hưởng đến `equals`/`hashCode`, việc sửa những trường ấy sau khi copy có thể phá vỡ tính đúng đắn của phép tra cứu. Nên ưu tiên key bất biến và dùng immutable value object khi hệ thống yêu cầu dữ liệu ổn định thực sự.
+If mutable keys have fields affecting `equals`/`hashCode`, editing those fields after copying can break lookup correctness. Prefer immutable keys and use immutable value objects when the system requires genuinely stable data.
 
-`Map.copyOf` không phải deep clone. Cũng không được dựa vào `==` để kiểm tra bản sao có được cấp phát mới hay không; với nguồn đã không cho sửa phù hợp, `copyOf` có thể tái sử dụng instance.
+`Map.copyOf` is not a deep clone. Nor should you rely on `==` to test whether the copy allocated a new instance; for a suitably unmodifiable source, `copyOf` may reuse the instance.
 
-## 9. Giới hạn khác của `Map.copyOf` vẫn áp dụng
+## 9. Other Limitations of `Map.copyOf` Still Apply
 
-Ngoài tính chỉ đọc, `Map.copyOf` còn có các quy tắc cần nhớ:
+Besides read-only semantics, `Map.copyOf` has rules to keep in mind:
 
-- Không chấp nhận **nguồn Map là `null`**.
-- Không chấp nhận **khóa `null`** hoặc **giá trị `null`** trong bất kỳ entry nào của nguồn; trường hợp này ném `NullPointerException`.
-- Không cam kết **thứ tự duyệt** các entry, kể cả khi nguồn là `LinkedHashMap`.
-- Map kết quả không tự sao chép sâu phần tử; các tham chiếu tới object làm key/value vẫn có thể mang trạng thái mutable.
-- `Map.copyOf` có thể tái sử dụng Map không cho sửa phù hợp; do đó không xây logic dựa vào **danh tính object**.
+- Does not accept a **`null` source Map**.
+- Does not accept **`null` keys** or **`null` values** in any entry of the source; such cases throw `NullPointerException`.
+- Does not commit to **iteration order** of entries, even when the source is a `LinkedHashMap`.
+- The result Map does not deep-copy elements; references to key/value objects can still carry mutable state.
+- `Map.copyOf` may reuse a suitable unmodifiable Map; therefore, do not build logic relying on **object identity**.
 
-Vì cả key và value đều không được là `null`, code có thể an tâm rằng **những giá trị thực sự xuất hiện trong `snapshot.values()` khác `null`**. Tuy nhiên, `snapshot.get(key)` vẫn có thể trả `null` khi **khóa không tồn tại**; không được đồng nhất việc Map cấm giá trị null với việc mọi lời gọi `get` đều có kết quả khác null.
+Because neither keys nor values can be `null`, code can safely rely on **values actually present in `snapshot.values()` being non-`null`**. Still, `snapshot.get(key)` can return `null` when the **key is absent**; do not equate the Map prohibiting null values with every `get` call returning a non-null result.
 
-## 10. Những lỗi thường gặp trong code review
+## 10. Common Mistakes in Code Reviews
 
-| Lỗi hoặc hiểu nhầm | Thực tế | Hướng sửa |
+| Mistake or misconception | Reality | How to fix |
 | --- | --- | --- |
-| `copy.keySet().remove(k)` để xóa key | View của Map từ `copyOf` không cho sửa | Muốn Map mutable thì dùng `new HashMap<>(copy)` |
-| `copy.values().remove(v)` để xóa entry | View `values()` không cho sửa | Thay đổi Map nguồn mutable trước khi tạo snapshot |
-| `copy.entrySet().remove(e)` để xóa entry | Entry set không cho sửa | Tạo bản sao mutable rồi thay đổi |
-| `copy.entrySet().iterator().next().setValue(v)` | Entry cũng unmodifiable | Dùng `mutable.put(key, value)` trên Map mutable |
-| `iterator.remove()` qua view | Iterator không cung cấp đường sửa | Chỉ duyệt/đọc view |
-| `values()` được xem là Set | Nhiều khóa có thể có cùng giá trị | Giữ kiểu `Collection<V>` và tôn trọng số lần xuất hiện |
-| Nghĩ `keySet()` của mọi Map đều chỉ đọc | View trên `HashMap` thường có thể xóa ánh xạ | Xem implementation và hợp đồng Map |
-| Nghĩ mọi unmodifiable view đều là snapshot | `Collections.unmodifiableMap(source)` có thể thấy nguồn thay đổi | Phân biệt view và `Map.copyOf` |
-| Dựa vào thứ tự duyệt `entrySet()` | `Map.copyOf` không bảo đảm thứ tự | Sắp xếp rõ ràng nếu cần thứ tự |
-| Nghĩ `copyOf` đóng băng object value | Giá trị mutable vẫn thay đổi trạng thái | Sử dụng immutable key/value hoặc sao chép sâu có chủ đích |
+| `copy.keySet().remove(k)` to delete a key | Views of a `copyOf` Map are unmodifiable | If a mutable Map is needed, use `new HashMap<>(copy)` |
+| `copy.values().remove(v)` to delete an entry | `values()` view is unmodifiable | Modify the mutable source Map before taking a snapshot |
+| `copy.entrySet().remove(e)` to delete an entry | Entry set is unmodifiable | Create a mutable copy and then modify |
+| `copy.entrySet().iterator().next().setValue(v)` | Entries are also unmodifiable | Use `mutable.put(key, value)` on a mutable Map |
+| `iterator.remove()` via a view | Iterator provides no modification path | Only iterate/read views |
+| Treating `values()` as a Set | Multiple keys can share the same value | Keep `Collection<V>` type and respect duplicate occurrences |
+| Assuming `keySet()` of every Map is read-only | Views on `HashMap` can usually delete mappings | Check the implementation and Map contract |
+| Assuming every unmodifiable view is a snapshot | `Collections.unmodifiableMap(source)` can see source edits | Distinguish views from `Map.copyOf` |
+| Relying on `entrySet()` iteration order | `Map.copyOf` does not guarantee order | Sort explicitly if order is needed |
+| Assuming `copyOf` freezes value objects | Mutable values can still change state | Use immutable keys/values or intentional deep copies |
 
-Khi cần thay đổi một Map từ `copyOf`, cách thường dùng là tạo **bản sao mutable mới**, cập nhật nó rồi tạo một Map không cho sửa khác:
+When you need to modify a Map from `copyOf`, the common pattern is to create a **new mutable copy**, update it, and create another unmodifiable Map:
 
 ~~~java
 Map<String, Integer> original = Map.copyOf(Map.of("An", 9));
@@ -440,11 +440,11 @@ editable.put("Binh", 8);
 Map<String, Integer> updated = Map.copyOf(editable);
 ~~~
 
-`original` vẫn không đổi về mặt ánh xạ; `updated` chứa cả `An` và `Binh`. Đây là cách làm rõ ràng hơn so với cố gắng sửa `keySet`, `values` hoặc `entrySet` của `original`.
+`original` remains unchanged in its mappings; `updated` contains both `An` and `Binh`. This is a clearer approach than trying to mutate `original`'s `keySet`, `values`, or `entrySet`.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-Cho đoạn mã sau (giả sử đã import các lớp từ `java.util`):
+Given the following snippet (assuming imports from `java.util`):
 
 ~~~java
 var source = new HashMap<String, Integer>();
@@ -458,38 +458,38 @@ var entries = copy.entrySet();
 
 source.put("C", 3);
 
-// A. keys.contains("C") là true hay false?
-// B. values.size() và số lượng giá trị 1 là bao nhiêu?
-// C. keys.remove("A") có xóa entry trong copy không?
-// D. entries.iterator().next().setValue(5) có hợp lệ không?
-// E. source.keySet().remove("A") có thể làm gì?
+// A. Is keys.contains("C") true or false?
+// B. What is values.size() and the count of value 1?
+// C. Does keys.remove("A") delete the entry in copy?
+// D. Is entries.iterator().next().setValue(5) valid?
+// E. What can source.keySet().remove("A") do?
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-1. **A = `false`**. `keys` là view của `copy`, trong khi `"C"` chỉ được thêm vào nguồn sau khi tạo bản sao.
-2. **B = 2 phần tử, trong đó giá trị 1 xuất hiện hai lần.** `values()` là Collection, không tự loại giá trị trùng.
-3. **C = không**. Lời gọi `keys.remove("A")` ném `UnsupportedOperationException`; `copy` vẫn chứa `"A"`.
-4. **D = không**. Entry lấy từ view của Map `copyOf` không cho thay value; `setValue(5)` ném `UnsupportedOperationException`.
-5. **E = xóa ánh xạ `"A"` khỏi `source`** nếu nguồn là `HashMap` mutable; `copy` vẫn giữ ánh xạ `"A" -> 1`.
+1. **A = `false`**. `keys` is a view of `copy`, whereas `"C"` was only added to the source after creating the copy.
+2. **B = 2 elements, with value 1 appearing twice.** `values()` is a Collection and does not deduplicate values.
+3. **C = no**. Calling `keys.remove("A")` throws `UnsupportedOperationException`; `copy` still contains `"A"`.
+4. **D = no**. Entries obtained from a `copyOf` Map view disallow value replacement; `setValue(5)` throws `UnsupportedOperationException`.
+5. **E = deletes the `"A"` mapping from `source`** if the source is a mutable `HashMap`; `copy` still retains the `"A" -> 1` mapping.
 
-Câu hỏi mở rộng: nếu hai giá trị là cùng một đối tượng mutable thay vì số nguyên, việc sửa nội dung đối tượng ấy có thể được quan sát qua `copy.values()` không? **Có**, vì các object value không được deep copy.
+Follow-up question: if the two values were the same mutable object instead of integers, would mutating that object's contents be observable through `copy.values()`? **Yes**, because value objects are not deep-copied.
 
-## 12. Tóm tắt và tài liệu tham khảo
+## 12. Summary and References
 
-Ba phương thức đều cung cấp các góc nhìn **chỉ đọc** trên Map kết quả của `Map.copyOf`:
+All three methods provide **read-only** views over the Map returned by `Map.copyOf`:
 
-- **`keySet(): Set<K>`** — đọc tập khóa duy nhất; không sửa Map qua view.
-- **`values(): Collection<V>`** — đọc mọi giá trị, kể cả giá trị trùng; không xóa các ánh xạ qua view.
-- **`entrySet(): Set<Map.Entry<K,V>>`** — đọc các cặp; không xóa entry hoặc gọi `setValue` để sửa Map.
+- **`keySet(): Set<K>`** — reads the set of unique keys; cannot modify the Map through the view.
+- **`values(): Collection<V>`** — reads all values, including duplicates; cannot remove mappings through the view.
+- **`entrySet(): Set<Map.Entry<K,V>>`** — reads pairs; cannot remove entries or call `setValue` to modify the Map.
 
-Các view gắn với **Map không cho sửa do `copyOf` trả về** chứ không gắn với Map nguồn mutable. Sửa ánh xạ của nguồn sau khi copy không thay đổi Map kết quả. Nhưng tham chiếu tới phần tử mutable vẫn cần được quản lý cẩn thận: “unmodifiable” không tương đương “deep immutable”.
+The views are attached to the **unmodifiable Map returned by `copyOf`**, not to the mutable source Map. Modifying source mappings after copying does not alter the result Map. However, references to mutable elements still need careful management: "unmodifiable" does not equate to "deeply immutable".
 
-Tài liệu chuẩn, áp dụng cho Java 17+:
+Standard references, applicable to Java 17+:
 
-- [Java SE 17 — `Map`, các phương thức `copyOf`, `keySet`, `values`, `entrySet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
-- [Java SE 17 — `Map.Entry` và `setValue`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.Entry.html)
-- [Java SE 17 — `HashMap` và các backed views](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html)
+- [Java SE 17 — `Map`, `copyOf`, `keySet`, `values`, `entrySet` methods](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
+- [Java SE 17 — `Map.Entry` and `setValue`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.Entry.html)
+- [Java SE 17 — `HashMap` and backed views](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html)
 - [Java SE 17 — `Collections.unmodifiableMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map))
 
-**Kết luận:** Với `Map.copyOf`, không chỉ Map chính là chỉ đọc; các view `keySet()`, `values()`, `entrySet()` và những `Map.Entry` mà chúng cung cấp cũng không cho thay đổi ánh xạ. Hãy chọn `copyOf` để tạo ranh giới dữ liệu không cho sửa, và chọn Map mutable khi nghiệp vụ yêu cầu cập nhật.
+**Conclusion:** With `Map.copyOf`, not only is the main Map read-only; its `keySet()`, `values()`, `entrySet()` views and the `Map.Entry` instances they supply also disallow changing mappings. Choose `copyOf` to establish an unmodifiable data boundary, and choose a mutable Map when business requirements call for updates.

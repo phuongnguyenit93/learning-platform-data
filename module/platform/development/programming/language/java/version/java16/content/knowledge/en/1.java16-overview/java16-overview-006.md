@@ -1,98 +1,98 @@
-# Đồng bộ JDK của IDE, trình biên dịch và môi trường chạy
+# Aligning the JDK Across IDE, Compiler, and Runtime Environment
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Cấu hình rõ JDK mà IDE, Maven/Gradle, compiler, test runner và ứng dụng sử dụng. Ví dụ thực hành dùng JDK LTS hiện còn được hỗ trợ để biên dịch theo baseline Java 16; không cần giữ một runtime Java 16 đã hết vòng đời cập nhật làm môi trường mặc định.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Explicitly configure which JDK is used by your IDE, Maven/Gradle, compiler, test runner, and application. Practical examples use a currently supported LTS JDK to compile against a Java 16 baseline; there is no need to keep an end-of-life Java 16 runtime as your default environment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Nhận biết IDE, build tool, compiler và runtime có thể đang dùng những JDK khác nhau.
-2. Chọn một JDK LTS còn được nhà cung cấp hỗ trợ làm môi trường phát triển chính.
-3. Đồng bộ Project SDK, Maven/Gradle JVM, compiler toolchain và runtime chạy ứng dụng.
-4. Dùng `--release 16` để kiểm tra cú pháp, API và bytecode Java 16 bằng JDK hiện đại.
-5. Xác minh phiên bản thực tế qua terminal, IDE, CI và container.
-6. Chẩn đoán các lỗi thường gặp khi compiler và runtime không thống nhất.
+1. Recognize that an IDE, build tool, compiler, and runtime may each be using different JDKs.
+2. Choose a vendor-supported LTS JDK as your primary development environment.
+3. Align Project SDK, Maven/Gradle JVM, compiler toolchain, and application runtime.
+4. Use `--release 16` to validate Java 16 syntax, APIs, and bytecode on a modern JDK.
+5. Verify actual versions across terminal, IDE, CI, and containers.
+6. Diagnose common failures caused by compiler and runtime mismatches.
 
-## 1. Vì sao cùng một dự án có thể dùng nhiều JDK?
+## 1. Why Can One Project Involve Multiple JDKs?
 
-Một máy phát triển có thể cài nhiều JDK để phục vụ các dự án khác nhau. IDE cũng có thể chạy trên một Java runtime riêng, trong khi dự án được biên dịch bằng JDK khác và ứng dụng lại chạy trên runtime thứ ba.
+A development machine may have multiple JDKs installed to serve different projects. An IDE can also run on its own Java runtime while the project compiles with another JDK and the application executes on a third runtime.
 
-Ví dụ, một nhóm có thể:
+For example, a team might:
 
-- Chạy IntelliJ IDEA bằng runtime mà phiên bản IDE yêu cầu.
-- Mở dự án với Project SDK là JDK 25.
-- Chạy Maven hoặc Gradle bằng JDK 25.
-- Dùng compiler toolchain JDK 25 nhưng đặt `--release 16`.
-- Chạy unit test và ứng dụng trên JDK 25.
-- Đóng gói container với một JDK runtime LTS đã được phê duyệt.
+- Run IntelliJ IDEA on the runtime required by that IDE version.
+- Open the project with Project SDK set to JDK 25.
+- Run Maven or Gradle on JDK 25.
+- Use a JDK 25 compiler toolchain while setting `--release 16`.
+- Run unit tests and the application on JDK 25.
+- Package a container with an approved LTS JDK runtime.
 
-Đây là cấu hình hợp lệ nếu từng lớp được khai báo rõ ràng và tương thích. **Đồng bộ JDK không có nghĩa mọi thành phần bắt buộc dùng cùng một số phiên bản**; điều cần thiết là biết thành phần nào dùng JDK nào, vì sao và kiểm tra được điều đó.
+This is a valid configuration as long as each layer is explicitly declared and compatible. **Aligning JDKs does not mean every component must share the exact same version number**; what matters is knowing which component uses which JDK, why, and being able to verify it.
 
-Java 16 là feature release không thuộc nhóm LTS và đã hết vòng đời cập nhật. Khi học các tính năng chính thức của Java 16, nên dùng JDK LTS còn được hỗ trợ (ví dụ JDK 25 tại thời điểm 27/11/2026) và đặt baseline bằng `--release 16`. Nếu hệ thống thật sự bắt buộc chạy trên runtime Java 16, đó là một ràng buộc di trú cần có kế hoạch xử lý; không nên chọn runtime hết hỗ trợ làm mặc định cho dự án mới.
+Java 16 was a non-LTS feature release and has reached end of updates. When learning finalized Java 16 features, use a currently supported LTS JDK (such as JDK 25 as of November 27, 2026) and set your baseline with `--release 16`. If a legacy system is genuinely forced to run on a Java 16 runtime, treat that as a migration constraint to plan around rather than making an unsupported runtime the default for new projects.
 
-## 2. Phân biệt các vị trí chọn JDK
+## 2. Distinguishing Where JDKs Are Configured
 
-| Thành phần | Nó quyết định điều gì? | Cách xác minh |
+| Component | What It Determines | How to Verify |
 | --- | --- | --- |
-| **IDE runtime** | JVM dùng để khởi động chính IDE và plugin | Thông tin runtime trong About/diagnostic của IDE |
-| **Project SDK / Installed JDK** | JDK mà IDE dùng để phân tích mã, gợi ý và mặc định cho dự án | Project Structure, Java Build Path hoặc workspace settings |
-| **Build tool JVM** | JVM chạy tiến trình Maven hoặc Gradle | `mvn -version`, `gradle --version` |
-| **Compiler toolchain** | JDK thực sự chạy `javac` khi build | Toolchain trong Maven/Gradle và log build |
-| **Language/API release** | Mức ngôn ngữ, API nền tảng và bytecode đích | `--release 16` hoặc cấu hình tương đương |
-| **Test runtime** | JVM thực thi unit/integration test | Cấu hình test task/toolchain và log tiến trình test |
-| **Application runtime** | JVM chạy ứng dụng local, server hoặc container | `java --version` tại đúng môi trường chạy; thuộc tính hệ thống của tiến trình |
-| **Packaging JDK** | JDK chứa công cụ tạo runtime image hoặc gói ứng dụng | `jlink --version`, `jpackage --version` và pipeline đóng gói |
+| **IDE runtime** | JVM used to launch the IDE itself and its plugins | Runtime info in the IDE's About/diagnostics dialog |
+| **Project SDK / Installed JDK** | JDK the IDE uses for code analysis, completion, and project defaults | Project Structure, Java Build Path, or workspace settings |
+| **Build tool JVM** | JVM executing the Maven or Gradle process | `mvn -version`, `gradle --version` |
+| **Compiler toolchain** | JDK actually running `javac` during builds | Maven/Gradle toolchain config and build logs |
+| **Language/API release** | Target language level, platform APIs, and bytecode version | `--release 16` or equivalent build property |
+| **Test runtime** | JVM executing unit/integration tests | Test task/toolchain config and test process logs |
+| **Application runtime** | JVM running the app locally, on a server, or in a container | `java --version` in the actual execution environment; process system properties |
+| **Packaging JDK** | JDK providing tools to build runtime images or app packages | `jlink --version`, `jpackage --version`, and packaging pipeline |
 
-Hai khái niệm dễ bị nhầm:
+Two commonly confused concepts:
 
-- **Project SDK** cho IDE biết thư viện nền tảng và JDK dùng để hiểu dự án. Nó không tự bảo đảm Maven/Gradle hoặc CI dùng cùng JDK.
-- **`--release`** đặt baseline cho compiler. Nó không chọn JVM sẽ chạy ứng dụng, cũng không thay thế cấu hình runtime của test hoặc production.
+- **Project SDK** tells the IDE which platform libraries and JDK to use when indexing and analyzing the project. It does not automatically ensure Maven/Gradle or CI use that same JDK.
+- **`--release`** sets the compiler baseline. It does not select which JVM runs the application, nor does it replace test or production runtime configuration.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 flowchart TD
-    A["IDE và Project SDK"] --> B["Maven / Gradle JVM"]
+    A["IDE and Project SDK"] --> B["Maven / Gradle JVM"]
     B --> C["Compiler toolchain JDK"]
     C --> D["--release 16"]
     D --> E["Class file major 60"]
     E --> F["Test runtime"]
     E --> G["Application runtime"]
     G --> H["Server / container / desktop"]
-    I["JDK dùng cho packaging"] --> H
+    I["JDK for packaging"] --> H
 ```
 
-## 3. Chọn một JDK chuẩn cho nhóm
+## 3. Choosing a Standard JDK for Your Team
 
-Trước khi cấu hình IDE, hãy xác định JDK chuẩn của dự án:
+Before configuring IDEs, define the project's standard JDK:
 
-1. Chọn dòng JDK LTS đang được nhà cung cấp duy trì và có bản vá bảo mật.
-2. Kiểm tra framework, plugin build, thư viện, máy chủ và môi trường triển khai hỗ trợ dòng JDK đó.
-3. Ghi rõ JDK dùng để build và runtime tối thiểu mà dự án hỗ trợ.
-4. Đặt mức ngôn ngữ/API bằng `--release` nếu cần baseline thấp hơn JDK build.
-5. Cập nhật CI và container theo cùng chính sách.
+1. Select a vendor-maintained LTS JDK line that receives security patches.
+2. Verify that frameworks, build plugins, libraries, servers, and deployment platforms support that JDK line.
+3. Explicitly record both the build JDK and the minimum supported runtime.
+4. Set the language/API level with `--release` if you need a baseline lower than the build JDK.
+5. Update CI and container images to follow the same policy.
 
-Ví dụ cấu hình học tập:
+Example learning configuration:
 
-| Thành phần | Cấu hình gợi ý |
+| Component | Recommended Configuration |
 | --- | --- |
-| JDK chính trên máy | JDK 25 LTS từ nhà cung cấp được chọn |
-| IDE runtime | Bản runtime được IDE hỗ trợ; có thể khác Project SDK |
+| Primary JDK on machine | JDK 25 LTS from your chosen vendor |
+| IDE runtime | Runtime supported by the IDE; may differ from Project SDK |
 | Project SDK | JDK 25 |
 | Maven/Gradle JVM | JDK 25 |
 | Compiler toolchain | JDK 25 |
-| Java release cho bài thực hành này | `16` |
+| Java release for this lab | `16` |
 | Test runtime | JDK 25 |
-| Runtime chạy ứng dụng | JDK 25 hoặc dòng LTS được hệ thống phê duyệt |
+| Application runtime | JDK 25 or an LTS line approved for the system |
 
-Trong cấu hình này, mã nguồn chỉ sử dụng ngôn ngữ và API Java SE có trong Java 16, class file có major version 60, còn quá trình test/chạy diễn ra trên runtime hiện đại. Điều này phù hợp để học và kiểm tra baseline Java 16 mà không phải cài runtime Java 16 đã hết hỗ trợ.
+With this setup, source code uses only Java SE language features and APIs available in Java 16, class files target major version 60, and tests/execution run on a modern runtime. This works well for learning and validating a Java 16 baseline without installing an end-of-life Java 16 runtime.
 
-Nếu một dự án mới không cần tương thích Java 16, hãy đặt release theo baseline hiện tại của dự án thay vì giữ `16` chỉ vì đang học module này.
+If a new project does not require Java 16 compatibility, set the release to the project's actual baseline instead of keeping `16` just because you are studying this module.
 
-## 4. Xác minh JDK trong terminal
+## 4. Verifying the JDK in the Terminal
 
-Đầu tiên kiểm tra compiler và runtime mà shell tìm thấy. Chạy các lệnh trong đúng terminal sẽ dùng để build.
+First inspect the compiler and runtime resolved by your shell. Run the commands in the exact terminal you will use to build.
 
 ### Windows PowerShell
 
@@ -107,9 +107,9 @@ Get-Command java, javac | Select-Object Name, Source
 $env:JAVA_HOME
 ```
 
-`Get-Command` cho biết đường dẫn lệnh được PowerShell chọn. `mvn -version` và `gradle --version` cho biết JVM mà build tool đang sử dụng; thông tin này có thể khác `java --version` nếu cấu hình `JAVA_HOME`, wrapper hoặc daemon khác nhau.
+`Get-Command` shows which executable paths PowerShell resolves. `mvn -version` and `gradle --version` show which JVM the build tools use; these may differ from `java --version` if `JAVA_HOME`, wrappers, or daemons differ.
 
-Để đặt JDK trong cửa sổ PowerShell hiện tại (thay bằng đường dẫn thực tế):
+To set the JDK in the current PowerShell window (replace with your actual path):
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-25"
@@ -119,9 +119,9 @@ java --version
 javac --version
 ```
 
-Các lệnh trên chỉ thay đổi môi trường của cửa sổ hiện tại. Để đặt lâu dài, dùng Environment Variables của Windows hoặc quy trình quản lý máy của tổ chức, rồi mở terminal mới để xác minh.
+These commands affect only the current terminal session. For persistent settings, use Windows Environment Variables or your organization's workstation setup process, then open a new terminal to verify.
 
-### Linux và macOS
+### Linux and macOS
 
 ```bash
 java --version
@@ -135,7 +135,7 @@ command -v javac
 printf '%s\n' "$JAVA_HOME"
 ```
 
-Đặt môi trường cho shell hiện tại khi đã biết đường dẫn JDK:
+Set the environment for the current shell once you know the JDK path:
 
 ```bash
 export JAVA_HOME="/path/to/jdk-25"
@@ -145,57 +145,57 @@ java --version
 javac --version
 ```
 
-`JAVA_HOME` trỏ đến thư mục gốc JDK; `PATH` cần chứa thư mục `bin`. Nếu máy cài nhiều JDK, kiểm tra các đường dẫn được tìm thấy trước khi thay đổi cấu hình shell.
+`JAVA_HOME` points to the JDK root directory; `PATH` must contain `bin`. If multiple JDKs are installed, check all resolved paths before modifying shell startup files.
 
-### Đọc thông tin JVM của tiến trình
+### Reading Process JVM Details
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Tìm các thuộc tính:
+Check these properties:
 
-- `java.version`: phiên bản Java runtime.
-- `java.vendor`: nhà cung cấp.
-- `java.home`: thư mục runtime thực tế.
-- `java.vm.name`: tên hiện thực JVM.
-- `java.vm.version`: phiên bản hiện thực JVM.
+- `java.version`: Java runtime version.
+- `java.vendor`: distribution vendor.
+- `java.home`: actual runtime directory.
+- `java.vm.name`: JVM implementation name.
+- `java.vm.version`: JVM implementation version.
 
-Đây là thông tin của JVM được lệnh `java` khởi chạy. Muốn biết ứng dụng server hoặc tiến trình container đang dùng gì, cần xem thông tin **bên trong chính môi trường hoặc tiến trình đó**, không suy từ máy phát triển.
+This reports the JVM launched by `java`. To know what a server application or container process is using, inspect **inside that exact environment or process** rather than inferring from your development laptop.
 
-## 5. Cấu hình IDE
+## 5. Configuring the IDE
 
-IDE có nhiều thiết lập liên quan JDK. Hãy đặt Project SDK và mức ngôn ngữ theo cấu hình build của dự án, đồng thời kiểm tra JVM mà IDE dùng để chạy Maven/Gradle.
+IDEs expose several JDK-related settings. Set Project SDK and language level to match your build configuration, and verify which JVM the IDE uses to invoke Maven or Gradle.
 
 ### IntelliJ IDEA
 
-Kiểm tra các mục tương đương trong cấu hình dự án:
+Check the equivalent settings in your project configuration:
 
-1. **Project SDK:** chọn JDK chuẩn (ví dụ JDK 25).
-2. **Project language level:** đặt theo yêu cầu mã nguồn; nếu dự án dùng `--release 16`, chọn mức ngôn ngữ phù hợp hoặc để IDE đồng bộ từ Maven/Gradle.
-3. **Module SDK:** kiểm tra module không ghi đè Project SDK bằng một JDK cũ.
-4. **Maven/Gradle JVM:** chọn JDK mà build tool cần dùng.
-5. **Run configuration:** xác minh JRE/JDK dùng để chạy ứng dụng và test.
+1. **Project SDK:** select the standard JDK (e.g., JDK 25).
+2. **Project language level:** match source requirements; if the project uses `--release 16`, pick the corresponding language level or let the IDE import it from Maven/Gradle.
+3. **Module SDK:** ensure individual modules do not override Project SDK with an older JDK.
+4. **Maven/Gradle JVM:** select the JDK that the build tool should use.
+5. **Run configuration:** verify the JRE/JDK used to run the app and tests.
 
-Nếu dự án được quản lý bằng Maven/Gradle, ưu tiên đồng bộ cấu hình từ build file. Tránh để một thiết lập riêng trong IDE làm mã biên dịch khác với CI.
+If a project is managed by Maven or Gradle, prefer syncing settings from the build file. Avoid custom IDE-only settings that compile differently from CI.
 
-IDE runtime là JVM khởi động IntelliJ và có yêu cầu riêng theo phiên bản IDE. Không thay runtime nội bộ của IDE chỉ để đổi JDK cho dự án; hãy thay Project SDK hoặc Maven/Gradle JVM đúng vị trí.
+The IDE runtime is the JVM that launches IntelliJ and has its own requirements per IDE version. Do not swap the IDE's internal boot runtime just to change your project's JDK; change Project SDK or Maven/Gradle JVM in the proper settings.
 
 ### Eclipse
 
-Trong Eclipse, kiểm tra:
+In Eclipse, inspect:
 
-- **Installed JREs:** thêm JDK chuẩn (chọn thư mục gốc JDK).
-- **Java Build Path:** chọn JRE System Library phù hợp cho project.
-- **Java Compiler:** đặt mức compliance/language theo baseline của dự án.
-- **Execution Environments:** ánh xạ môi trường Java mà project yêu cầu tới JDK đã cài.
-- **Run Configurations:** xác minh JRE dùng khi chạy ứng dụng hoặc test.
+- **Installed JREs:** add the standard JDK (select the JDK root directory).
+- **Java Build Path:** select the appropriate JRE System Library for the project.
+- **Java Compiler:** set compliance/language level to match the project baseline.
+- **Execution Environments:** map the Java environment required by the project to an installed JDK.
+- **Run Configurations:** verify the JRE used when launching the application or tests.
 
-Tên mục có thể thay đổi theo phiên bản Eclipse. Nếu project dùng Maven hoặc Gradle, hãy kiểm tra thêm cấu hình toolchain trong build file vì IDE có thể import lại thiết lập từ đó.
+Exact labels vary slightly by Eclipse version. If the project uses Maven or Gradle, also inspect toolchain configuration in the build file, since the IDE may re-import settings from it.
 
 ### Visual Studio Code
 
-Với Java extensions, kiểm tra JDK dùng cho Java language server và các runtime được cấu hình cho dự án. Ví dụ trong workspace settings:
+With Java extensions, check the JDK used for the Java language server and the runtimes configured for projects. For example, in workspace settings:
 
 ```json
 {
@@ -209,30 +209,30 @@ Với Java extensions, kiểm tra JDK dùng cho Java language server và các ru
 }
 ```
 
-Đường dẫn trên chỉ là ví dụ; thay bằng thư mục JDK thực tế. Thiết lập runtime của Java extension hỗ trợ chọn JDK cho project; JDK khởi chạy language server có cấu hình riêng theo phiên bản extension. Build Maven/Gradle vẫn cần được xác minh độc lập bằng wrapper và toolchain.
+The path above is only an example; replace it with your actual JDK directory. The Java extension's runtime setting helps select the JDK for projects; the JDK that launches the language server has its own setting depending on the extension version. Maven/Gradle builds still need independent verification via wrappers and toolchains.
 
-## 6. Đồng bộ Maven
+## 6. Aligning Maven
 
-Có hai lớp cần phân biệt: **JDK chạy Maven** và **release mà mã nguồn được biên dịch**.
+Two layers must be distinguished: **the JDK running Maven** and **the release level against which source code is compiled**.
 
-### Kiểm tra JVM chạy Maven
+### Checking the JVM Running Maven
 
-Chạy:
+Run:
 
 ```bash
 mvn -version
 ```
 
-Đọc dòng Java version và Java home. Đây là JVM chạy Maven. Nếu kết quả không đúng JDK chuẩn:
+Read the Java version and Java home lines. That is the JVM running Maven. If it does not match your standard JDK:
 
-1. Kiểm tra `JAVA_HOME`.
-2. Kiểm tra đường dẫn Maven được gọi.
-3. Mở terminal mới sau khi đổi biến môi trường.
-4. Kiểm tra cấu hình Maven trong IDE và CI.
+1. Check `JAVA_HOME`.
+2. Check which Maven executable is resolved.
+3. Open a new terminal after changing environment variables.
+4. Check Maven configuration in your IDE and CI.
 
-### Đặt Java release trong `pom.xml`
+### Setting the Java Release in `pom.xml`
 
-Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compiler.release`:
+With a `maven-compiler-plugin` version that supports `maven.compiler.release`:
 
 ```xml
 <properties>
@@ -240,15 +240,15 @@ Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compi
 </properties>
 ```
 
-Thuộc tính này yêu cầu compiler kiểm tra mã theo Java 16. Maven vẫn có thể chạy bằng JDK 25. Khi dùng Maven Toolchains, compiler plugin có thể được cung cấp một JDK khác với JVM chạy Maven; hãy đọc log/toolchain đã chọn để biết compiler thực tế.
+This property instructs the compiler to validate code against Java 16. Maven itself can still run on JDK 25. When using Maven Toolchains, the compiler plugin can receive a different JDK from the JVM running Maven; inspect build logs/toolchain selection to verify the actual compiler.
 
-Không chỉ kiểm tra `pom.xml`: plugin compiler, plugin test, annotation processor và plugin khác có thể có yêu cầu JDK riêng. Dùng phiên bản plugin tương thích với JDK build và cấu hình release đã chọn.
+Do not inspect only `pom.xml` properties: compiler plugins, test plugins, annotation processors, and other plugins may have their own JDK requirements. Use plugin versions compatible with both the build JDK and the chosen release setting.
 
-## 7. Đồng bộ Gradle
+## 7. Aligning Gradle
 
-Gradle có thể sử dụng JDK cho daemon/build process và một toolchain riêng cho biên dịch hoặc chạy test. `gradle --version` cho biết JVM mà Gradle đang sử dụng; Java toolchain quyết định JDK cho các task hỗ trợ toolchain.
+Gradle can use one JDK for its daemon/build process and a separate toolchain for compilation or test execution. `gradle --version` reports the JVM Gradle is using; Java toolchains determine the JDK for toolchain-aware tasks.
 
-Ví dụ Gradle Kotlin DSL, chọn JDK 25 làm toolchain và Java 16 làm release:
+Gradle Kotlin DSL example choosing JDK 25 as the toolchain and Java 16 as the release:
 
 ```kotlin
 java {
@@ -268,15 +268,15 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- JDK 25 là toolchain cho compiler.
-- `options.release = 16` khóa ngôn ngữ, API nền tảng và bytecode đích.
-- Test task dùng launcher JDK 25.
+- JDK 25 is the compiler toolchain.
+- `options.release = 16` locks language rules, platform APIs, and target bytecode.
+- The test task uses a JDK 25 launcher.
 
-Nếu có task `JavaExec`, cấu hình launcher rõ ràng khi task đó cần một runtime cụ thể. Dùng phiên bản Gradle hỗ trợ JDK 25 và kiểm tra daemon JVM; không suy ra daemon dùng JDK 25 chỉ từ việc đã khai báo Java toolchain 25.
+If you have `JavaExec` tasks, configure their launcher explicitly when they require a specific runtime. Use a Gradle version that supports JDK 25 and check the daemon JVM; do not assume the daemon uses JDK 25 solely because Java toolchain 25 is declared.
 
-Để kiểm tra:
+To verify:
 
 ```bash
 ./gradlew --version
@@ -284,15 +284,15 @@ Nếu có task `JavaExec`, cấu hình launcher rõ ràng khi task đó cần m�
 ./gradlew clean test
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Nếu lệnh `javaToolchains` không khả dụng trong phiên bản Gradle đang dùng, kiểm tra log task và báo cáo toolchain của Gradle theo tài liệu phiên bản đó.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`. If `javaToolchains` is unavailable in your Gradle version, check task logs and Gradle's toolchain documentation for that version.
 
-## 8. Đồng bộ test runtime và runtime triển khai
+## 8. Aligning Test Runtime and Deployment Runtime
 
-Biên dịch thành công không chứng minh ứng dụng chạy đúng trên môi trường đích. Cần xác minh JVM chạy test, JVM chạy local và JVM production/container.
+Successful compilation does not prove the application runs properly in the target environment. Verify the test JVM, local run JVM, and production/container JVM.
 
-### Kiểm tra trong chính ứng dụng
+### Checking Inside the Application Itself
 
-Có thể in thông tin runtime khi khởi động trong môi trường chẩn đoán:
+You can print runtime details on startup in diagnostic environments:
 
 ```java
 public class RuntimeInfo {
@@ -306,120 +306,120 @@ public class RuntimeInfo {
 }
 ```
 
-Đoạn mã cho biết runtime thực sự đang chạy tiến trình. Trong ứng dụng production, chỉ ghi các thông tin này vào log khởi động hoặc diagnostic endpoint có kiểm soát; không cần công khai chi tiết hệ thống cho người dùng cuối.
+This reveals the actual runtime executing the process. In production applications, write these details only to startup logs or controlled diagnostic endpoints; do not expose internal system details publicly to end users.
 
-### Kiểm tra container
+### Checking Containers
 
-JDK trên máy host không quyết định runtime trong container. Image có thể chứa một JRE/JDK khác hoặc tag đã được cập nhật sang phiên bản mới hơn. Hãy kiểm tra từ bên trong image:
+The JDK on the host machine does not determine the runtime inside a container. An image may contain a different JRE/JDK, or a floating tag may have updated to a newer version. Inspect from inside the image:
 
 ```bash
 docker run --rm --entrypoint java your-image:tag --version
 ```
 
-Trong pipeline, dùng base image theo dòng JDK được phê duyệt, kiểm tra phiên bản sau khi build image và cố định digest khi cần tái lập build. Không dựa vào tag mơ hồ như `latest` cho môi trường cần kiểm soát phiên bản.
+In CI pipelines, use base images from an approved JDK line, check the version after building the image, and pin image digests when reproducible builds are required. Do not rely on ambiguous tags like `latest` in version-controlled environments.
 
-### Bảng kiểm tra đồng bộ
+### Alignment Verification Table
 
-| Nơi kiểm tra | Kết quả mong muốn trong ví dụ |
+| Checkpoint | Expected Result in Example |
 | --- | --- |
 | Project SDK | JDK 25 |
-| `mvn -version` hoặc `gradle --version` | Build tool chạy trên JDK được nhóm phê duyệt |
+| `mvn -version` or `gradle --version` | Build tool running on team-approved JDK |
 | Compiler toolchain | JDK 25 |
 | Compiler release | 16 |
 | `javap -verbose` | `major version: 60` |
-| Unit/integration test | JVM theo cấu hình test, ví dụ JDK 25 |
-| Runtime ứng dụng/container | JDK LTS đã được phê duyệt, ví dụ JDK 25 |
-| Log `java.home` của ứng dụng | Trỏ tới runtime thực tế đã chọn |
+| Unit/integration tests | Configured test JVM, e.g., JDK 25 |
+| Application/container runtime | Approved LTS JDK, e.g., JDK 25 |
+| App `java.home` log | Points to the chosen actual runtime |
 
-Nếu runtime production phải là một phiên bản khác, hãy ghi rõ khác biệt và chạy kiểm thử trên đúng phiên bản đó. Không coi kết quả trên JDK 25 là bằng chứng đầy đủ cho runtime khác.
+If production runtime must be a different version, explicitly document the difference and run tests on that exact version. Do not treat passing results on JDK 25 as sufficient proof for another runtime.
 
-## 9. Quy trình chẩn đoán khi JDK không đồng bộ
+## 9. Diagnostic Workflow When JDKs Are Misaligned
 
-Khi gặp lỗi “IDE chạy được nhưng Maven/CI không chạy”, hoặc “build thành công nhưng production lỗi”, kiểm tra theo thứ tự:
+When encountering "works in IDE, fails in Maven/CI" or "builds fine, fails in production," check in order:
 
-1. Ghi nhận `java --version` và `javac --version` trong terminal đang dùng.
-2. Ghi nhận Java home của `mvn -version` hoặc JVM của `gradle --version`.
-3. Xác minh Project SDK, module SDK, language level và IDE run configuration.
-4. Kiểm tra Maven/Gradle toolchain và release target trong build file.
-5. Kiểm tra JDK mà test task thực sự sử dụng.
-6. Dùng `javap -verbose` xác minh class file và đọc dependency tree để phát hiện thư viện yêu cầu JDK cao hơn.
-7. Kiểm tra `java --version` và `java.home` trong đúng server/container.
-8. Chạy unit/integration test trên runtime nhỏ nhất mà dự án tuyên bố hỗ trợ.
+1. Record `java --version` and `javac --version` in the terminal being used.
+2. Record Java home from `mvn -version` or JVM info from `gradle --version`.
+3. Verify Project SDK, module SDK, language level, and IDE run configurations.
+4. Inspect Maven/Gradle toolchain and release target in the build files.
+5. Inspect which JDK the test task actually uses.
+6. Run `javap -verbose` on class files and inspect the dependency tree for libraries requiring a newer JDK.
+7. Check `java --version` and `java.home` inside the actual server or container.
+8. Run unit/integration tests on the minimum runtime the project claims to support.
 
-Sơ đồ xử lý:
+Troubleshooting flow:
 
 ```mermaid
 flowchart TD
-    A["Gặp lỗi lệch JDK"] --> B["Xác minh java và javac"]
-    B --> C["Xác minh JVM của Maven/Gradle"]
-    C --> D["Kiểm tra IDE Project SDK và Run Config"]
-    D --> E["Kiểm tra toolchain và release"]
-    E --> F["Kiểm tra test runtime và dependency"]
-    F --> G["Xác minh runtime trong server/container"]
-    G --> H["Chạy lại test trên môi trường đích"]
+    A["JDK mismatch error"] --> B["Verify java and javac"]
+    B --> C["Verify Maven/Gradle JVM"]
+    C --> D["Check IDE Project SDK and Run Config"]
+    D --> E["Check toolchain and release"]
+    E --> F["Check test runtime and dependencies"]
+    F --> G["Verify runtime in server/container"]
+    G --> H["Re-run tests on target environment"]
 ```
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | How to Resolve |
 | --- | --- | --- |
-| IDE nhận cú pháp mới nhưng terminal báo lỗi | Project SDK khác JDK trong `PATH` hoặc build tool | Kiểm tra `javac --version`, Project SDK và Maven/Gradle JVM |
-| `java --version` và `javac --version` khác nhau | Hai executable đến từ hai JDK khác nhau | Kiểm tra `PATH`, `JAVA_HOME`, thứ tự cài đặt |
-| `mvn -version` cho JDK khác terminal | Maven chạy theo `JAVA_HOME` hoặc cấu hình IDE riêng | Đồng bộ Maven JVM và toolchain |
-| Gradle daemon chạy JDK khác compiler toolchain | Daemon JVM và Java toolchain là hai cấu hình khác nhau | Kiểm tra `gradle --version`, toolchain và cấu hình daemon |
-| `release version 16 not supported` | Compiler quá cũ hoặc gọi nhầm `javac` | Dùng compiler từ JDK có hỗ trợ release 16 |
-| `NoSuchMethodError` khi chạy | Runtime thiếu API hoặc dependency xung đột | Kiểm tra API baseline và dependency tree |
-| `UnsupportedClassVersionError` | Runtime không đọc được class file của dependency | Kiểm tra major version dependency và nâng runtime/build lại |
-| Local chạy nhưng container lỗi | Container dùng runtime hoặc thư viện native khác | Kiểm tra image từ bên trong và chạy test trong container |
-| Test chạy trên JDK khác ứng dụng | Test launcher hoặc Run Configuration khác runtime triển khai | Khai báo rõ test launcher và kiểm tra trong log |
+| IDE accepts new syntax, terminal fails | Project SDK differs from JDK in `PATH` or build tool | Check `javac --version`, Project SDK, and Maven/Gradle JVM |
+| `java --version` and `javac --version` differ | Executables come from two different JDKs | Check `PATH`, `JAVA_HOME`, and installation order |
+| `mvn -version` shows a different JDK from terminal | Maven uses `JAVA_HOME` or an IDE-specific setting | Align Maven JVM and toolchain |
+| Gradle daemon runs a different JDK from compiler toolchain | Daemon JVM and Java toolchain are separate settings | Check `gradle --version`, toolchain, and daemon configuration |
+| `release version 16 not supported` | Compiler is too old or wrong `javac` invoked | Use a compiler from a JDK that supports release 16 |
+| `NoSuchMethodError` at runtime | Runtime lacks API or dependency version conflict | Check API baseline and dependency tree |
+| `UnsupportedClassVersionError` | Runtime cannot read dependency class files | Check dependency major versions and upgrade runtime or rebuild |
+| Works locally, fails in container | Container uses a different runtime or native library | Inspect the image from inside and run tests in container |
+| Tests run on a different JDK from the app | Test launcher or Run Configuration differs from deployment runtime | Explicitly declare test launcher and verify in logs |
 
-## 11. Quy ước nhóm để giữ cấu hình nhất quán
+## 11. Team Conventions for Keeping Configuration Consistent
 
-Với dự án Java, nên ghi rõ trong tài liệu phát triển hoặc build file:
+For any Java project, document clearly in developer docs or build files:
 
-- JDK vendor và major version được dùng để build.
-- JDK JVM cần để chạy Maven/Gradle.
-- Compiler toolchain và release target.
-- JDK/runtime dùng để chạy unit test và integration test.
-- Runtime production/container.
-- Cách cập nhật patch và kiểm tra phiên bản trong CI.
+- JDK vendor and major version used for builds.
+- JDK JVM required to run Maven/Gradle.
+- Compiler toolchain and release target.
+- JDK/runtime used for unit and integration tests.
+- Production/container runtime.
+- Patch update cadence and version verification checks in CI.
 
-Đưa cấu hình release vào build file được quản lý bằng version control. Dùng Maven Wrapper/Gradle Wrapper để chuẩn hóa phiên bản build tool; wrapper không tự cài hoặc đảm bảo JDK, nên vẫn cần cấu hình JDK toolchain và môi trường CI.
+Keep release configuration in version-controlled build files. Use Maven Wrapper or Gradle Wrapper to standardize build tool versions; wrappers do not install or enforce a JDK by themselves, so still configure JDK toolchains and CI environments explicitly.
 
-Không buộc IDE runtime, compiler, test và production phải cùng một JDK nếu có lý do kỹ thuật để tách. Hãy ghi rõ vai trò từng phiên bản và xác minh bằng lệnh/log thay vì chỉ dựa vào thiết lập giao diện.
+Do not force IDE runtime, compiler, test, and production runtimes to be identical if there is a sound technical reason to separate them. Document each version's role explicitly and verify via commands and logs rather than relying only on GUI settings.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Tìm JDK đang được gọi
+### Exercise 1 — Find Which JDK Is Invoked
 
-Trên máy của bạn, chạy `java --version`, `javac --version`, `mvn -version` hoặc `gradle --version`. Ghi lại đường dẫn và phiên bản; giải thích vì sao các kết quả có thể khác nhau.
+On your machine, run `java --version`, `javac --version`, and `mvn -version` or `gradle --version`. Record paths and versions; explain why the results might differ.
 
-### Bài 2 — Cấu hình baseline Java 16
+### Exercise 2 — Configure a Java 16 Baseline
 
-Chọn JDK LTS hiện được hỗ trợ. Tạo một chương trình dùng `record`, pattern matching cho `instanceof` và `Stream.toList()`. Cấu hình `--release 16`, biên dịch và xác minh major version 60 bằng `javap`.
+Choose a currently supported LTS JDK. Create a program using `record`, pattern matching for `instanceof`, and `Stream.toList()`. Configure `--release 16`, compile, and verify major version 60 with `javap`.
 
-### Bài 3 — Đồng bộ IDE và build tool
+### Exercise 3 — Align IDE and Build Tool
 
-Mở dự án Maven hoặc Gradle trong IDE. Ghi lại Project SDK, Maven/Gradle JVM, compiler toolchain, release target và runtime chạy test. Sửa thiết lập nếu có giá trị không rõ ràng.
+Open a Maven or Gradle project in your IDE. Record the Project SDK, Maven/Gradle JVM, compiler toolchain, release target, and test runtime. Fix any setting that is ambiguous or inconsistent.
 
-### Bài 4 — Kiểm tra runtime trong container
+### Exercise 4 — Inspect a Container Runtime
 
-Chạy lệnh kiểm tra `java --version` bên trong image ứng dụng. So sánh với JDK trên máy host và giải thích vì sao hai môi trường có thể khác nhau.
+Run `java --version` inside an application container image. Compare it with the JDK on your host machine and explain why the two environments can differ.
 
-### Bài 5 — Phân tích lỗi
+### Exercise 5 — Analyze a Failure
 
-Một dự án biên dịch bằng JDK 25 với `--release 16`, nhưng CI chạy test bằng JDK 11 và gặp lỗi khi nạp class. Hãy xác định phần cấu hình nào chưa thống nhất, kiểm tra bytecode/dependency và đề xuất thay đổi phù hợp.
+A project compiles on JDK 25 with `--release 16`, but CI runs tests on JDK 11 and fails while loading classes. Identify which configuration is misaligned, inspect bytecode/dependencies, and propose the appropriate fix.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — compiler, `--release`, `--source` và `--target`.
-- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — hướng dẫn chuyển JDK và biên dịch cho nền tảng cũ.
-- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — đặt release trong Maven.
-- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html) — chọn JDK toolchain cho plugin Maven.
-- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — JDK cho compiler, test và task chạy Java.
-- [IntelliJ IDEA — SDKs](https://www.jetbrains.com/help/idea/sdk.html) — cấu hình SDK cho IDE/project.
-- [Eclipse — Java Build Path](https://help.eclipse.org/latest/index.jsp?topic=%2Forg.eclipse.jdt.doc.user%2Freference%2Fref-properties-build-path.htm) — cấu hình JRE System Library và đường dẫn build.
-- [VS Code Java Runtime Configuration](https://code.visualstudio.com/docs/java/java-project) — cấu hình runtime cho dự án Java.
-- [Eclipse Temurin Downloads](https://adoptium.net/temurin/releases/) — tải JDK LTS theo hệ điều hành và kiến trúc.
+- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — compiler, `--release`, `--source`, and `--target`.
+- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — guidance on migrating JDKs and compiling for older targets.
+- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — configuring release in Maven.
+- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html) — selecting JDK toolchains for Maven plugins.
+- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — JDK selection for compiler, test, and Java execution tasks.
+- [IntelliJ IDEA — SDKs](https://www.jetbrains.com/help/idea/sdk.html) — configuring SDKs for the IDE and project.
+- [Eclipse — Java Build Path](https://help.eclipse.org/latest/index.jsp?topic=%2Forg.eclipse.jdt.doc.user%2Freference%2Fref-properties-build-path.htm) — configuring JRE System Library and build paths.
+- [VS Code Java Runtime Configuration](https://code.visualstudio.com/docs/java/java-project) — configuring runtimes for Java projects.
+- [Eclipse Temurin Downloads](https://adoptium.net/temurin/releases/) — download LTS JDKs by OS and architecture.
 
-**Nguyên tắc áp dụng:** Chọn một JDK LTS còn được hỗ trợ làm chuẩn, khai báo riêng Project SDK, build tool JVM, compiler toolchain, release target và runtime. Với bài học Java 16, dùng JDK hiện đại cùng `--release 16`; sau đó xác minh class file, test runtime và môi trường triển khai để bảo đảm mọi thành phần đang chạy đúng phiên bản đã định.
+**Rule of thumb:** Standardize on a supported LTS JDK, and declare Project SDK, build tool JVM, compiler toolchain, release target, and runtimes separately. For Java 16 lessons, use a modern JDK with `--release 16`; then verify class files, test runtimes, and deployment environments to make sure every component runs the intended version.

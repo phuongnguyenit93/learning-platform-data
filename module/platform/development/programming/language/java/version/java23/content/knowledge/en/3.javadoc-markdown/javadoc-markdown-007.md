@@ -1,187 +1,187 @@
-# Liên kết tới kiểu, trường, phương thức, package và module
+# Linking to Types, Fields, Methods, Packages, and Modules
 
-> **Chương:** Javadoc Markdown · **Module:** `JAVA_VERSION_JAVA23` · **Cập nhật:** 29/11/2026.  
-> Bài học hướng dẫn viết **liên kết API thực sự được `javadoc` phân giải** trong documentation comments dạng `///`: trỏ tới **class/interface/record**, **field/enum constant**, **constructor/method**, **package** và **module**, kể cả trường hợp overload, array parameters, tên đơn/đầy đủ và API ở module khác. Cú pháp này được giới thiệu chính thức trong **JDK 23 — JEP 467** và **vẫn áp dụng trên JDK 24–27**. Ví dụ chủ yếu theo **standard doclet** hiện hành; không dùng các thư viện Markdown thay thế để suy đoán cơ chế Java symbol resolution.
+> **Chapter:** Javadoc Markdown · **Module:** `JAVA_VERSION_JAVA23` · **Updated:** 29/11/2026.  
+> This lesson guides writing **real API links resolved by `javadoc`** inside `///` documentation comments: pointing to **classes/interfaces/records**, **fields/enum constants**, **constructors/methods**, **packages**, and **modules**, including overloads, array parameters, simple/qualified names, and APIs in other modules. This syntax was officially introduced in **JDK 23 — JEP 467** and **continues to apply on JDK 24–27**. Examples mainly follow the current **standard doclet**; do not use alternative Markdown libraries to guess Java symbol resolution mechanics.
 
-## 1. Tại sao liên kết API trong Javadoc Markdown khác Markdown thông thường?
+## 1. Why Are API Links in Javadoc Markdown Different from Regular Markdown?
 
-Trong file README.md, `[List]` thường chỉ là văn bản hoặc một reference link cần định nghĩa đích. Trong **Javadoc Markdown comment** (các dòng `///`), `javadoc` có một phần mở rộng quan trọng: nếu nhãn nằm trong dấu ngoặc vuông **khớp cú pháp tham chiếu một phần tử Java** và không có định nghĩa Markdown reference link tương ứng, standard doclet có thể **tự phân giải thành hyperlink tới tài liệu API đó**.
+In a README.md file, `[List]` is usually plain text or a reference link needing a target definition. Inside a **Javadoc Markdown comment** (`///` lines), `javadoc` adds an important extension: if the label inside square brackets **matches the syntax of a Java element reference** and has no matching Markdown reference link definition, the standard doclet can **automatically resolve it into a hyperlink to that API documentation**.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
 
-/// Trả về danh sách dùng được như [List].
-/// Xem [String#chars()] nếu cần xử lý code units.
+/// Returns a list usable as a [List].
+/// See [String#chars()] if processing code units.
 public interface Example { }
 ```
 
-Khi tạo tài liệu, `[List]` trỏ đến `java.util.List` (nhờ `import`) và `[String#chars()]` trỏ đến phương thức cụ thể của `java.lang.String`. Người viết **không cần tự nhập đường dẫn HTML** như `java/util/List.html` hay tạo file-anchor cho từng phương thức.
+When generating docs, `[List]` points to `java.util.List` (via `import`) and `[String#chars()]` points to the exact method on `java.lang.String`. Authors **do not manually enter HTML paths** like `java/util/List.html` or construct per-method file anchors.
 
-**Vì sao quan trọng khi bảo trì thư viện?**
+**Why does this matter when maintaining libraries?**
 
-- **Có kiểm tra tên/ký hiệu**: nếu `javadoc` không tìm được class, method hay member mà tham chiếu có dạng Java element, nó có thể báo lỗi thay vì âm thầm tạo đường link không đúng.
-- **Tái sử dụng Java name resolution**: trong ngữ cảnh phù hợp có thể dùng tên ngắn nhờ `import`, cùng package, cùng class.
-- **Không gắn vào bố cục URL thủ công**: standard doclet tự tính URL/anchor theo bản API đang sinh.
-- **Nhãn đọc dễ hiểu hơn**: `[luồng ký tự][String#chars()]` tạo liên kết nhưng hiện câu chữ thân thiện thay vì raw signature.
-- **Cùng syntax trong mô tả class/method và `@param`, `@return`, `@see`**, miễn tuân thủ ranh giới của Javadoc tags.
+- **Symbol/name checking**: if `javadoc` cannot find a class, method, or member whose reference looks like a Java element, it can report an error instead of silently creating a broken link.
+- **Reuses Java name resolution**: in appropriate contexts, short names work via `import`, same package, or same class.
+- **Decoupled from manual URL layouts**: the standard doclet computes URLs/anchors for the API version being generated.
+- **More readable labels**: `[character stream][String#chars()]` creates a link while showing friendly prose instead of a raw signature.
+- **Same syntax in class/method descriptions and `@param`, `@return`, `@see`**, provided Javadoc tag boundaries are respected.
 
-### 1.1. Trạng thái theo Java release
+### 1.1. Status by Java Release
 
-| Mốc | Trạng thái | Khuyến nghị cuối 2026 |
+| Milestone | Status | Recommendation as of Late 2026 |
 | --- | --- | --- |
-| **JDK 23 — JEP 467** | Javadoc **Markdown documentation comments `///`** trở thành tính năng chính thức | Hiểu cú pháp tham chiếu Java; không cần preview flag |
-| **JDK 24–25** | Standard doclet tiếp tục hỗ trợ Markdown + Java symbol links | Dùng trên toolchain được tổ chức hỗ trợ (JDK 25 là LTS) |
-| **JDK 26–27** | Tính năng còn được hỗ trợ, cùng `javadoc`/DocLint và khả năng link module/package/type | Kiểm tra output với đúng version `javadoc` dùng trong CI |
-| **JDK tương lai** | Có thể tiếp tục cải tiến doclet | Không suy diễn preview hoặc dựa vào option chưa chuẩn hóa |
+| **JDK 23 — JEP 467** | Javadoc **Markdown documentation comments `///`** become an official feature | Learn Java reference syntax; no preview flag needed |
+| **JDK 24–25** | Standard doclet continues supporting Markdown + Java symbol links | Use on an organization-supported toolchain (JDK 25 is LTS) |
+| **JDK 26–27** | Feature remains supported, with `javadoc`/DocLint and module/package/type linking | Verify output with the exact `javadoc` version used in CI |
+| **Future JDKs** | Doclet may continue improving | Do not speculate on previews or rely on unstandardized options |
 
-**JEP 467 là tính năng Javadoc đã ổn định trên JDK 23**, không phải preview/incubator. **Đừng nhầm với Class-File API trong Java 23 (JEP 466, Second Preview)**: Class-File API sinh/đọc bytecode, còn Markdown comments giúp **tạo tài liệu API HTML**. Dùng Javadoc Markdown không thay classfile version, không yêu cầu `--enable-preview` và không bắt Java application phải chạy JDK 23 ở production chỉ để đọc HTML.
+**JEP 467 is a stable Javadoc feature in JDK 23**, not preview/incubator. **Do not confuse it with the Class-File API in Java 23 (JEP 466, Second Preview)**: Class-File API reads/writes bytecode, whereas Markdown comments help **generate HTML API documentation**. Using Javadoc Markdown does not change class-file versions, does not require `--enable-preview`, and does not force Java applications to run JDK 23 in production just to view HTML.
 
-Nguồn: [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467), [Oracle JDK 23 Javadoc Guide](https://docs.oracle.com/en/java/javase/23/javadoc/), [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html).
+Sources: [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467), [Oracle JDK 23 Javadoc Guide](https://docs.oracle.com/en/java/javase/23/javadoc/), [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html).
 
-## 2. Điều kiện để `///` thực sự trở thành một Javadoc comment
+## 2. Conditions for `///` to Truly Form a Javadoc Comment
 
-Markdown comments là **một chuỗi các dòng `///` liên tiếp**, đặt **ngay trước khai báo** cần document:
+Markdown comments are **a sequence of consecutive `///` lines**, placed **immediately before the declaration** to document:
 
 ```java
-/// Ví dụ liên kết tới [java.util.List].
+/// Example linking to [java.util.List].
 ///
-/// Có thể dùng **nhấn mạnh**, các dòng bullet và Javadoc tags.
+/// Supports **emphasis**, bullet lines, and Javadoc tags.
 /// @see java.util.Map
 public final class LinkExample {
     private LinkExample() {}
 }
 ```
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
-1. Mỗi dòng thuộc comment bắt đầu bằng các khoảng trắng tùy chọn rồi `///`.
-2. **Dòng trống bên trong comment vẫn phải có `///`**; một physical blank line không chứa `///` sẽ **tách thành hai comments**. Khi đó chỉ comment cuối (sát khai báo) được coi là documentation comment của khai báo.
-3. Javadoc xử lý text theo biến thể **CommonMark**, thêm Java element link resolution, JavaDoc inline/block tags và một số GFM tables.
-4. `///` phải đứng **trước khai báo**, tức trước annotation/modifier của class, field, method, module hoặc package.
-5. Một file có thể dùng cả `/** ... */` truyền thống và `///` Markdown ở **những khai báo khác nhau**. Nếu đặt nhiều doc comments liên tiếp trước **một** khai báo, chỉ phần gần khai báo nhất được lấy.
-6. Documentation comments không phải “mọi `//` comments”; `//` hoặc `////` theo nghĩa tùy ngữ cảnh không thay thế cú pháp chính thức.
+1. Each line in the comment starts with optional whitespace followed by `///`.
+2. **Blank lines inside the comment must still carry `///`**; a physical blank line without `///` **splits it into two comments**. Then only the last comment (adjacent to the declaration) counts as the declaration's documentation comment.
+3. Javadoc processes text under its **CommonMark** variant, adding Java element link resolution, JavaDoc inline/block tags, and simple GFM tables.
+4. `///` must stand **before the declaration**, i.e., before annotations/modifiers of the class, field, method, module, or package.
+5. One file may use both traditional `/** ... */` and `///` Markdown on **different declarations**. If multiple consecutive doc comments precede **one** declaration, only the closest one is taken.
+6. Documentation comments are not “all `//` comments”; `//` or `////` depending on context do not replace the official syntax.
 
-**Ví dụ dễ sai:**
+**Easy mistake:**
 
 ```java
-/// Đây là phần mô tả định xuất hiện ở trang HTML.
+/// This is the description meant to appear on the HTML page.
 
-// Dòng trống vật lý bên trên đã cắt mạch Javadoc.
-/// Đây là doc comment cuối sát class; chỉ phần này được tính.
+// The physical blank line above broke Javadoc continuity.
+/// This is the final doc comment next to the class; only this part counts.
 public class BrokenSequence {}
 ```
 
-**Dạng đúng:**
+**Correct form:**
 
 ```java
-/// Đây là phần mô tả chính.
+/// This is the main description.
 ///
-/// Đây là đoạn thứ hai vẫn nằm trong cùng documentation comment.
+/// This is the second paragraph, still inside the same documentation comment.
 public class GoodSequence {}
 ```
 
-Một số IDE làm nổi bật cú pháp `///` giống Markdown, nhưng bản được giao cho người dùng vẫn là **HTML do công cụ `javadoc` tạo ra**. Hãy kiểm tra file đó; không kết luận chất lượng link chỉ từ syntax highlighting trong IDE.
+Some IDEs highlight `///` syntax like Markdown, yet what is delivered to users is the **HTML generated by `javadoc`**. Inspect that output file; do not judge link quality solely from IDE syntax highlighting.
 
-## 3. Cú pháp tổng quát của Java element link
+## 3. General Syntax of Java Element Links
 
-Javadoc dùng **Markdown reference links** với nhãn có dạng Java reference:
+Javadoc uses **Markdown reference links** whose label has the form of a Java reference:
 
 ```text
-[JavaElement]               // shortcut: text và đích giống nhau
+[JavaElement]               // shortcut: displayed text and target are the same
 [JavaElement][]             // collapsed reference
-[văn bản hiển thị][JavaElement]
+[display text][JavaElement]
 ```
 
-Tham chiếu Java tổng quát có cấu trúc:
+A general Java reference has the structure:
 
 ```text
 module/package.Class#member
 ```
 
-Mỗi phần có thể được lược bỏ **nếu bối cảnh có đủ thông tin**. Một dấu `#` phân biệt member với class; dấu `/` phân biệt module với package/class; dấu `()` và danh sách tham số phân biệt các overload.
+Each part can be omitted **if the context provides enough information**. `#` separates a member from its class; `/` separates a module from package/class; `()` and parameter lists distinguish overloads.
 
-| Muốn liên kết tới | Syntax trong `///` | Ý nghĩa |
+| Want to Link To | Syntax in `///` | Meaning |
 | --- | --- | --- |
-| **Module** | `[java.base/]` | Module `java.base`, có dấu `/` cuối |
+| **Module** | `[java.base/]` | Module `java.base`, with trailing `/` |
 | **Package** | `[java.util]` | Package `java.util` |
-| **Class** | `[String]` | `java.lang.String` trong scope |
+| **Class** | `[String]` | `java.lang.String` in scope |
 | **Interface** | `[java.util.List]` | Interface `List` |
-| **Record** | `[java.lang.Record]` | Lớp `Record` của nền tảng; có thể dùng record ứng dụng |
+| **Record** | `[java.lang.Record]` | Platform `Record` class; or an application record |
 | **Nested type** | `[java.util.Map.Entry]` | Nested interface `Map.Entry` |
-| **Field** | `[String#CASE_INSENSITIVE_ORDER]` | Field được khai báo trong `String` |
+| **Field** | `[String#CASE_INSENSITIVE_ORDER]` | Field declared in `String` |
 | **Enum constant** | `[java.time.DayOfWeek#MONDAY]` | Enum member |
-| **Method không tham số** | `[String#chars()]` | Phương thức `chars()` |
-| **Method có tham số** | `[String#valueOf(Object)]` | Overload nhận `Object` |
-| **Member cùng class** | `[#find(String)]` | Method `find(String)` ngay trong type đang document |
-| **Tham chiếu đầy đủ module/type** | `[java.base/java.lang.String]` | Class String xác định trong module `java.base` |
-| **Text thân thiện + target** | `[chuyển chuỗi][String#chars()]` | Hiển thị text thường, trỏ tới method |
-| **Code-font label + target** | `[`chars()`][String#chars()]` | Hiển thị chữ monospace ở nhãn |
+| **Parameterless method** | `[String#chars()]` | Method `chars()` |
+| **Method with parameter** | `[String#valueOf(Object)]` | Overload accepting `Object` |
+| **Same-class member** | `[#find(String)]` | Method `find(String)` in the type being documented |
+| **Full module/type reference** | `[java.base/java.lang.String]` | Class `String` explicitly in module `java.base` |
+| **Friendly text + target** | `[convert string][String#chars()]` | Shows plain text, points to method |
+| **Code-font label + target** | ``[`chars()`][String#chars()]`` | Displays monospace font on the label |
 
-**Không cần tự viết URI fragment** cho method overload khi sử dụng `[Type#method(Param)]`; doclet tạo link tới anchor của member tương ứng. Một URL hard-code kiểu `...#method-int-` có thể hỏng sau khi chuyển release/doclet khác.
+**Do not hand-write URI fragments** for overloaded methods when using `[Type#method(Param)]`; the doclet builds the link to the corresponding member anchor. A hardcoded URL like `...#method-int-` can break when switching releases/doclets.
 
-### 3.1. Module: vì sao phải có dấu `/`?
+### 3.1. Module: Why Must There Be a Trailing `/`?
 
-Module reference được viết:
-
-```java
-/// Các loại cơ bản nằm trong [java.base/].
-/// Module ứng dụng là [com.example.apilinks/].
-```
-
-Dấu `/` ở cuối giúp phân biệt **module** với **package hoặc class có cùng tên**. Đây là quy tắc JavaDoc reference; không phải dấu đóng path trong hệ điều hành.
-
-Có thể dùng prefix module khi cần định danh chính xác:
+A module reference is written:
 
 ```java
-/// Loại [java.base/java.lang.String] thuộc [java.base/].
-/// Collection [java.base/java.util.List] nằm trong [java.util].
+/// Core types live in [java.base/].
+/// Application module is [com.example.apilinks/].
 ```
 
-**Chú ý:** Để trang module xuất hiện trong tài liệu **của chính dự án**, hãy sinh tài liệu trong chế độ module-aware, bao gồm `module-info.java`. Một Javadoc run chỉ document một số class riêng lẻ có thể không tạo trang module-summary tương ứng. API thuộc **module bên ngoài** còn cần external docs hoặc platform-link configuration phù hợp.
+The trailing `/` distinguishes a **module** from a **package or class of the same name**. This is a JavaDoc reference rule, not an OS path separator.
 
-### 3.2. Package không phải class
-
-`[java.util]` là **package link**, còn `[java.util.List]` là **type link**. Trong một project có package:
+A module prefix can be used when exact qualification is needed:
 
 ```java
-/// Xem các helper trong package [com.example.apilinks.api].
-/// Kiểu chính: [com.example.apilinks.api.ApiLinks].
+/// Type [java.base/java.lang.String] belongs to [java.base/].
+/// Collection [java.base/java.util.List] resides in [java.util].
 ```
 
-Package documentation nên đặt trong `package-info.java`, module documentation trong `module-info.java`; đó là các entry points chính thức vẫn hỗ trợ. Không dùng `package.html` đời cũ làm phương án mặc định cho dự án mới.
+**Note:** For a module page to appear in **your own project's** docs, generate documentation in module-aware mode, including `module-info.java`. A Javadoc run documenting only a few standalone classes might not produce a module-summary page. APIs from **external modules** also require appropriate external docs or platform-link configuration.
 
-### 3.3. Field và enum constant dùng `#`, không dùng dấu chấm
+### 3.2. Package Is Not a Class
+
+`[java.util]` is a **package link**, while `[java.util.List]` is a **type link**. Inside a project with packages:
 
 ```java
-/// Comparator của String là [String#CASE_INSENSITIVE_ORDER].
-/// Thứ đầu tuần biểu diễn bằng [java.time.DayOfWeek#MONDAY].
+/// See helpers in package [com.example.apilinks.api].
+/// Primary type: [com.example.apilinks.api.ApiLinks].
 ```
 
-Dạng `[String.CASE_INSENSITIVE_ORDER]` không phải cú pháp thành viên chuẩn của JavaDoc reference, có thể bị hiểu như tên kiểu. **Dùng dấu `#` cho field/method/constructor**.
+Package documentation belongs in `package-info.java`, and module documentation in `module-info.java`; those are the officially supported entry points. Do not use legacy `package.html` as the default for new projects.
 
-### 3.4. Method: luôn nghĩ đến overload
+### 3.3. Fields and Enum Constants Use `#`, Not a Dot
 
 ```java
-/// Phân tích bằng [String#valueOf(Object)].
-/// So sánh với [String#valueOf(int)].
+/// String's comparator is [String#CASE_INSENSITIVE_ORDER].
+/// First day of the week is represented by [java.time.DayOfWeek#MONDAY].
 ```
 
-Một class có thể có nhiều phương thức `valueOf`. Vì vậy **nên ghi `(parameterTypes)`** ngay cả lúc chỉ có một overload, giúp links bền hơn nếu library bổ sung overload sau này.
+Forms like `[String.CASE_INSENSITIVE_ORDER]` are not standard JavaDoc member reference syntax and may be misinterpreted as a type name. **Use `#` for fields/methods/constructors**.
 
-Các kiểu tham số trong reference là **type**, không phải tên biến:
+### 3.4. Methods: Always Think About Overloads
 
 ```java
-/// Đúng: [String#valueOf(int)].
-/// Sai: [String#valueOf(number)] — number là tên biến, không phải kiểu.
+/// Parse via [String#valueOf(Object)].
+/// Compare with [String#valueOf(int)].
 ```
 
-Trong source có imports thích hợp, có thể dùng tên đơn `String`, `List`; nếu trùng tên hoặc dễ nhầm, dùng **fully qualified**.
+A class can declare several `valueOf` methods. Thus **you should write `(parameterTypes)`** even when only one overload currently exists, making links resilient if the library adds overloads later.
 
-## 4. Liên kết tới kiểu và nested types theo scope của Java source
+Parameter types in a reference are **types**, not variable names:
 
-Javadoc phân giải simple type names trong **ngữ cảnh của khai báo**, có xét package, imports và những loại tên Java source có thể thấy.
+```java
+/// Correct: [String#valueOf(int)].
+/// Wrong: [String#valueOf(number)] — number is a variable name, not a type.
+```
+
+In sources with suitable imports, simple names like `String` and `List` work; when colliding or ambiguous, use **fully qualified** names.
+
+## 4. Linking to Types and Nested Types Using Java Source Scope
+
+Javadoc resolves simple type names in the **declaration's context**, considering package, imports, and visible Java source types.
 
 ```java
 package com.example.apilinks.api;
@@ -189,174 +189,174 @@ package com.example.apilinks.api;
 import java.util.List;
 import java.util.Map;
 
-/// Làm việc với [List] và [Map.Entry].
-/// Cũng có thể ghi đầy đủ [java.util.List].
+/// Works with [List] and [Map.Entry].
+/// Can also be fully qualified as [java.util.List].
 public final class ImportsDemo {
     private ImportsDemo() {}
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `[List]` đến `java.util.List` bởi `import java.util.List;`.
-- `[Map.Entry]` tham chiếu nested interface vì `Map` đã được import.
-- `[java.util.List]` không cần import, rõ ràng nhất ở module/package docs hoặc multi-package project.
-- `[Object]` và `[String]` thường không cần import vì thuộc `java.lang`.
-- `[ApiLinks]` từ file cùng package có thể resolve tới type `ApiLinks` của package đó.
+- `[List]` resolves to `java.util.List` via `import java.util.List;`.
+- `[Map.Entry]` references the nested interface because `Map` is imported.
+- `[java.util.List]` needs no import and is clearest in module/package docs or multi-package projects.
+- `[Object]` and `[String]` normally need no imports because they belong to `java.lang`.
+- `[ApiLinks]` from a file in the same package resolves to type `ApiLinks` in that package.
 
-**Những trường hợp nên ghi fully qualified:**
+**Cases where fully qualified names are better:**
 
-- Dự án có `java.awt.List` và `java.util.List` hoặc nhiều type cùng simple name.
-- Documentation ở `module-info.java` không có Java import statements như class source.
-- Javadoc file đứng ở package khác (đặc biệt nội dung độc lập `doc-files/*.md`).
-- API được public ra ngoài nên người đọc phải hiểu package/namespace chính xác.
-- Document cả type từ nhiều module hoặc nhiều dependency cùng tên gây ambiguity.
+- The project uses both `java.awt.List` and `java.util.List`, or multiple types share a simple name.
+- Documentation in `module-info.java`, which has no Java import statements like class sources.
+- Javadoc files in another package (especially standalone `doc-files/*.md`).
+- Publicly exported APIs where readers need exact package/namespace clarity.
+- Documenting types across multiple modules or dependencies with colliding names causing ambiguity.
 
-**Cảnh báo về visibility:** `javadoc` có thể giải quyết một type trong source/module graph, nhưng standard doclet **chỉ sinh trang cho các elements được chọn**. Nếu bạn reference một private/package-private type mà docs công khai không chứa nó, chưa chắc có một hyperlink có thể mở; nên hạn chế public Javadoc trỏ tới private implementation details.
+**Visibility warning:** `javadoc` can resolve a type in the source/module graph, yet the standard doclet **only generates pages for selected elements**. If you reference a private/package-private type omitted from public docs, there may be no clickable hyperlink target; avoid pointing public Javadoc to private implementation details.
 
-## 5. Field, method, constructor: xử lý overload và dấu ngoặc
+## 5. Fields, Methods, Constructors: Handling Overloads and Brackets
 
-Một Javadoc reference dùng `#` nối tên type với member:
+A Javadoc reference uses `#` to connect a type name with a member:
 
 ```text
 ClassName#FIELD
 ClassName#method()
 ClassName#method(int, java.lang.String)
 ClassName#ClassName(int)        // constructor
-#method(java.lang.String)       // member cùng class
+#method(java.lang.String)       // same-class member
 ```
 
-Javadoc spec cho phép bỏ `()` và danh sách tham số trong những trường hợp **không overload và không nhập nhằng với field cùng tên**, nhưng production docs nên ghi signature chính xác.
+The Javadoc spec allows omitting `()` and parameter lists when **unambiguous with no overloads or identically named fields**, yet production docs should write exact signatures.
 
-### 5.1. Constructor reference
+### 5.1. Constructor References
 
-Constructor dùng **tên class**, không dùng `#new` hay `#<init>`:
+Constructors use the **class name**, not `#new` or `#<init>`:
 
 ```java
-/// Có thể tạo bằng [java.util.ArrayList#ArrayList()].
-/// Hoặc truyền capacity qua [java.util.ArrayList#ArrayList(int)].
+/// Can be created with [java.util.ArrayList#ArrayList()].
+/// Or pass initial capacity via [java.util.ArrayList#ArrayList(int)].
 ```
 
-Tên method là tên thật trong source/JavaDoc. **Không dùng tên JVM bytecode `<init>`** để trỏ constructor trong Javadoc documentation link.
+The method name is the real source/JavaDoc name. **Do not use the JVM bytecode name `<init>`** to point to a constructor in a Javadoc link.
 
-### 5.2. Mảng trong tham số: escape dấu `[` và `]`
+### 5.2. Arrays in Parameters: Escaping `[` and `]`
 
-Dạng signature Java cho method:
+Java signature for the method:
 
 ```java
 String.copyValueOf(char[])
 ```
 
-Khi đưa vào Markdown reference link, dấu ngoặc vuông `[]` **có nghĩa cú pháp đối với Markdown parser**, vì vậy phải escape:
+When placed inside a Markdown reference link, square brackets `[]` **carry syntax meaning for the Markdown parser**, so they must be escaped:
 
 ```java
-/// Phương thức xử lý mảng: [String#copyValueOf(char\[\])].
-/// Với text riêng: [copy từ char array][String#copyValueOf(char\[\])].
+/// Method handling an array: [String#copyValueOf(char\[\])].
+/// With custom text: [copy from char array][String#copyValueOf(char\[\])].
 ```
 
-**Tại sao cần `\[\]`?** Parser Markdown dùng `[ ... ]` để phân định label. Backslash giữ hai dấu ngoặc mảng **trong phần reference target**, thay vì kết thúc link sớm. Đây là trường hợp được ví dụ trực tiếp trong **JEP 467/JDK 27 Javadoc Guide**.
+**Why is `\[\]` needed?** The Markdown parser uses `[ ... ]` to delimit labels. Backslashes keep the array brackets **inside the reference target**, instead of ending the link prematurely. This exact case is shown in the **JEP 467 / JDK 27 Javadoc Guide**.
 
-**Không nhầm** với Java string escaping. `\[\]` trong ví dụ là text nằm trong **documentation comment**; không cần biến thành `\\\\[` như khi viết một literal Java `String` chứa backslash.
+**Do not confuse** this with Java string escaping. `\[\]` here is text inside a **documentation comment**; there is no need to turn it into `\\\\[` as inside a Java `String` literal containing a backslash.
 
-### 5.3. Member của cùng type và nested name
+### 5.3. Same-Type Members and Nested Names
 
-Trong class `ApiLinks`, có thể viết:
+Inside class `ApiLinks`, you can write:
 
 ```java
-/// Xem [#lookup(String)] hoặc [ApiLinks#lookup(String)].
+/// See [#lookup(String)] or [ApiLinks#lookup(String)].
 ```
 
-`[#lookup(String)]` ngắn gọn vì class context đã rõ. Tuy nhiên khi chuyển comment tới một type khác, link này **thay ý nghĩa**; trong các code examples dùng lại nhiều nơi, ghi `[ApiLinks#lookup(String)]` hoặc fully qualified để tránh refactor sai.
+`[#lookup(String)]` is concise because the class context is clear. However, moving the comment to another type **changes the meaning** of that link; in reused examples, write `[ApiLinks#lookup(String)]` or fully qualified to avoid broken refactors.
 
-Tham chiếu nested **type** dùng tên class, không dùng `#`:
+Referencing a nested **type** uses dot-separated class names, not `#`:
 
 ```java
-/// Đúng: [java.util.Map.Entry].
-/// Sai khi muốn nested type: [java.util.Map#Entry].
+/// Correct: [java.util.Map.Entry].
+/// Wrong when meaning a nested type: [java.util.Map#Entry].
 ```
 
-Dấu `#` chỉ **member**, không dùng cho inner class/interface type trong cú pháp JavaDoc reference.
+`#` is only for **members**, never inner class/interface types in JavaDoc reference syntax.
 
-### 5.4. Có thể liên kết tới parameter hoặc record component không?
+### 5.4. Can You Link to a Parameter or Record Component?
 
-**Có thể document chúng, nhưng không phải mọi declaration có target JavaDoc reference riêng.**
+**You can document them, yet not every declaration has its own JavaDoc reference target.**
 
-- `@param name ...` ghi tài liệu cho method parameter/record component trong các trường hợp có hỗ trợ.
-- JavaDoc reference dạng `Type#member` **không trỏ trực tiếp tới declaration của một parameter hay record component cụ thể**.
-- Nếu cần dẫn người đọc tới hành vi record component, có thể link tới **accessor method** phù hợp, ví dụ `[Point#x()]`, hoặc tới `[Point]`, tùy API.
-- Với method argument, giải thích bằng `@param` và prose; không tự bịa `[Class#method#parameter]`.
+- `@param name ...` documents method parameters/record components where supported.
+- JavaDoc references of the form `Type#member` **do not point directly to the declaration of a specific parameter or record component**.
+- To direct readers to record component behavior, you can link to the corresponding **accessor method**, e.g., `[Point#x()]`, or to `[Point]`, depending on the API.
+- For method arguments, explain via `@param` and prose; do not invent `[Class#method#parameter]`.
 
-Các tham chiếu tới annotation interface elements, enum constants và constructors đều dùng family syntax JavaDoc reference nếu target hợp lệ.
+References to annotation interface elements, enum constants, and constructors all use the JavaDoc reference syntax family when targets are valid.
 
-Nguồn: [Oracle JDK 27 — JavaDoc Documentation Comment Specification, References](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
+Source: [Oracle JDK 27 — JavaDoc Documentation Comment Specification, References](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
 
-## 6. Tên link hiển thị: monospace, text tự nhiên và JavaDoc tags
+## 6. Display Link Labels: Monospace, Natural Text, and JavaDoc Tags
 
-Ba dạng liên kết tới **cùng một** element có thể có kiểu chữ khác nhau:
+Four ways of linking to the **same** element can differ in typography:
 
 ```java
 /// [Object]                         (shortcut link)
 /// [Object][]                       (collapsed reference link)
-/// [một đối tượng][Object]          (full reference link, text thường)
-/// [`một đối tượng`][Object]        (label dùng code span → monospace)
+/// [an object][Object]              (full reference link, normal text)
+/// [`an object`][Object]            (label uses code span → monospace)
 ```
 
-*Trong khối minh họa trên, dấu `(...)` sau target chỉ là phần chú giải của tài liệu, không phải một phần Markdown link.*
+*In the illustration block above, `(...)` after the target is only documentation commentary, not part of the Markdown link.*
 
-| Cách viết trong `///` | Cách trình bày kỳ vọng | Tương ứng với JavaDoc tag truyền thống |
+| Syntax in `///` | Expected Rendering | Traditional JavaDoc Tag Equivalent |
 | --- | --- | --- |
 | `[Object]` | `Object` monospace, hyperlink | `{@link Object}` |
-| `[Object][]` | Tương tự shortcut | `{@link Object}` |
-| `[một đối tượng][Object]` | “một đối tượng” text thường, hyperlink | `{@linkplain Object một đối tượng}` |
-| `[`một đối tượng`][Object]` | “một đối tượng” monospace do code span | `{@link Object một đối tượng}` về ý nghĩa định dạng |
-| `[một hàm][String#chars()]` | “một hàm” text thường tới method | `{@linkplain String#chars() một hàm}` |
+| `[Object][]` | Same as shortcut | `{@link Object}` |
+| `[an object][Object]` | “an object” normal text, hyperlink | `{@linkplain Object an object}` |
+| ``[`an object`][Object]`` | “an object” monospace via code span | `{@link Object an object}` in formatting intent |
+| `[a method][String#chars()]` | “a method” normal text to method | `{@linkplain String#chars() a method}` |
 
-**Nguyên tắc trình bày:** tên API/symbol có thể dùng shortcut để được monospace tự động; mô tả có ngữ nghĩa cho người học nên dùng `[văn bản][Type#member()]`. Đừng đặt backticks quanh **toàn bộ** link Markdown, như ``[List]``: đó trở thành **code span hiển thị literal**, không tạo hyperlink.
+**Presentation rule:** API/symbol names can use shortcuts for automatic monospace; meaningful explanatory phrases for learners should use `[text][Type#member()]`. Do not wrap an **entire** Markdown link in backticks like ``[List]``: that becomes a **literal code span**, producing no hyperlink.
 
-### 6.1. `{@link}`, `{@linkplain}` và `@see` vẫn được hỗ trợ
+### 6.1. `{@link}`, `{@linkplain}`, and `@see` Are Still Supported
 
-Markdown comments **không xóa các JavaDoc tags truyền thống**. Tùy bối cảnh, đôi khi dùng chúng còn rõ ràng hơn:
+Markdown comments **do not remove traditional Javadoc tags**. Depending on context, using them can be clearer:
 
 ```java
-/// Trong prose, tham khảo [java.util.List].
-/// Cũng có thể dùng {@link java.util.List} và
-/// {@linkplain java.util.List một danh sách}.
+/// In prose, consult [java.util.List].
+/// You can also use {@link java.util.List} and
+/// {@linkplain java.util.List a list}.
 ///
 /// @see java.util.Map
 public interface CollectionsOverview {}
 ```
 
-- `{@link Type#member label}` tạo hyperlink **ngay trong đoạn văn**, nhãn thường dùng **code font**.
-- `{@linkplain Type#member label}` cũng tạo hyperlink inline nhưng dùng **plain font** cho nhãn.
-- `@see Type#member` là **block tag** tạo mục **See Also**, không tự chèn link vào giữa câu.
-- `[label][Type#member]` hữu ích khi muốn diễn đạt nội dung theo Markdown thay vì dấu `{@...}`.
+- `{@link Type#member label}` creates an **inline hyperlink**, typically using **code font** for the label.
+- `{@linkplain Type#member label}` also creates an inline hyperlink using **plain font** for the label.
+- `@see Type#member` is a **block tag** generating a **See Also** entry, not an inline link mid-sentence.
+- `[label][Type#member]` is handy when expressing content in Markdown rather than `{@...}`.
 
-Javadoc tags không được xử lý bên trong **code spans** hoặc **fenced/indented code blocks** của Markdown comments. Nếu bạn viết `{@link String}` trong một code span để **trình bày cú pháp**, nó hiển thị literal chứ không biến thành link; đây là hành vi mong muốn khi viết bài dạy.
+Javadoc tags are not processed inside **code spans** or **fenced/indented code blocks** of Markdown comments. Writing `{@link String}` inside a code span to **show the syntax** renders it literally without turning it into a link—ideal when authoring tutorials.
 
-### 6.2. Phân biệt Java symbol link với URL link Markdown
-
-```java
-/// Một API symbol: [java.util.List].
-/// Link có URL rõ: [Trang tài liệu Java](https://docs.oracle.com/en/java/).
-/// Link tới `#heading` HTML: [phần giới thiệu](#overview) nếu
-/// tài liệu đầu ra thực sự có anchor "overview".
-```
-
-**`[List]` là Javadoc implicit Java reference link** khi nhãn resolve tới element; **`[Java docs](https://...)` là Markdown inline URL link**, không cần Java name resolution. Đối với external webpage, dùng URL có nguồn tin cậy; không tự biến một URL ngoài web thành ký hiệu `Type#method`.
-
-JDK 27 còn hỗ trợ dạng **double hash `##`** để tham chiếu **URI fragment** trong trang tài liệu của một Java element:
+### 6.2. Distinguishing Java Symbol Links from Markdown URL Links
 
 ```java
-/// Xem [hướng dẫn hạn chế truy cập][java.lang.String##some-section-id].
+/// An API symbol: [java.util.List].
+/// Link with explicit URL: [Java Documentation](https://docs.oracle.com/en/java/).
+/// Link to HTML `#heading`: [introduction](#overview) if
+/// the output document actually has an "overview" anchor.
 ```
 
-Ví dụ `some-section-id` là placeholder: chỉ hợp lệ nếu trang đích **thực sự có fragment/anchor tương ứng**. Dùng `##` khi cần reference heading/fragment đã ổn định; không tự đoán ID do doclet sinh. Với link trực tiếp tới **member Java**, ưu tiên `#method(...)`.
+**`[List]` is an implicit Javadoc Java reference link** when the label resolves to an element; **`[Java docs](https://...)` is a Markdown inline URL link**, requiring no Java name resolution. For external webpages, use URLs from trusted sources; do not turn an external web URL into `Type#method` notation.
 
-## 7. Thực hành đầy đủ: một module có tài liệu cho module, package, type, field và method
+JDK 27 also supports **double hash `##`** to reference a **URI fragment** within a Java element's documentation page:
 
-Ví dụ dưới đây là **một project Java module tự chứa** dùng duy nhất standard Java APIs; có thể dùng JDK 23+ để sinh Javadoc Markdown (JEP 467 **đã final**). Trong production mới năm 2026, chọn JDK **25 LTS hoặc JDK được vendor hỗ trợ** để chạy build và tạo docs.
+```java
+/// See [access restriction guide][java.lang.String##some-section-id].
+```
 
-### 7.1. Cấu trúc nguồn
+`some-section-id` is a placeholder: valid only if the target page **actually has that fragment/anchor**. Use `##` when referencing stable headings/fragments; do not guess doclet-generated IDs blindly. For direct links to **Java members**, prefer `#method(...)`.
+
+## 7. Full Practice: A Module with Documentation for Module, Package, Type, Field, and Method
+
+The example below is a **self-contained Java module project** using only standard Java APIs; JDK 23+ can generate its Javadoc Markdown (JEP 467 **is final**). In new 2026 production setups, choose **JDK 25 LTS or a vendor-supported JDK** to run builds and generate docs.
+
+### 7.1. Source Structure
 
 ```text
 api-links-demo/
@@ -366,41 +366,41 @@ api-links-demo/
 │       └── com/example/apilinks/api/
 │           ├── package-info.java
 │           └── ApiLinks.java
-└── docs/                  # javadoc sẽ tạo
+└── docs/                  # javadoc will generate
 ```
 
-**Lưu ý:** `com.example.apilinks` là tên module; `com.example.apilinks.api` là package; `ApiLinks` là type. JavaDoc phân biệt các loại symbol thông qua cú pháp tham chiếu.
+**Note:** `com.example.apilinks` is the module name; `com.example.apilinks.api` is the package; `ApiLinks` is the type. JavaDoc distinguishes symbol kinds via reference syntax.
 
-### 7.2. `module-info.java` — mô tả module và xuất package
+### 7.2. `module-info.java` — Documenting the Module and Exporting the Package
 
 ```java
-/// Module mẫu minh họa liên kết Javadoc Markdown.
+/// Sample module demonstrating Javadoc Markdown links.
 ///
-/// Export package [com.example.apilinks.api].
-/// Xem API chính [com.example.apilinks.api.ApiLinks].
-/// Dùng các lớp nền tảng từ [java.base/].
+/// Exports package [com.example.apilinks.api].
+/// See main API [com.example.apilinks.api.ApiLinks].
+/// Uses core classes from [java.base/].
 module com.example.apilinks {
     exports com.example.apilinks.api;
 }
 ```
 
-Ở đây **`[java.base/]`** là một **module link**, khác **`[com.example.apilinks.api]`** là **package link** và **`[com.example.apilinks.api.ApiLinks]`** là **type link**. `module-info.java` không có `import java.util.*` như source type; tên fully qualified giữ rõ ý định.
+Here **`[java.base/]`** is a **module link**, unlike **`[com.example.apilinks.api]`** which is a **package link**, and **`[com.example.apilinks.api.ApiLinks]`** which is a **type link**. `module-info.java` lacks `import java.util.*` found in type sources; fully qualified names keep intent clear.
 
-### 7.3. `package-info.java` — mô tả package
+### 7.3. `package-info.java` — Documenting the Package
 
 ```java
-/// Package chứa ví dụ [ApiLinks].
+/// Package containing the [ApiLinks] example.
 ///
-/// - Module chứa package này: [com.example.apilinks/].
-/// - Package hiện tại: [com.example.apilinks.api].
-/// - Type chính: [com.example.apilinks.api.ApiLinks].
-/// - Package chuẩn để đối chiếu: [java.util].
+/// - Module containing this package: [com.example.apilinks/].
+/// - Current package: [com.example.apilinks.api].
+/// - Main type: [com.example.apilinks.api.ApiLinks].
+/// - Standard package for reference: [java.util].
 package com.example.apilinks.api;
 ```
 
-Đặt doc comment ngay trước `package` declaration. Nếu package cần annotations, docs vẫn nằm trước phần annotation/package declaration theo cú pháp Java hợp lệ. Không đặt tài liệu package trong một class ngẫu nhiên rồi kỳ vọng nó xuất hiện trên `package-summary.html`.
+Place the doc comment immediately before the `package` declaration. If the package needs annotations, docs still precede the annotation/package declaration per valid Java syntax. Do not put package docs on an arbitrary class expecting them to appear on `package-summary.html`.
 
-### 7.4. `ApiLinks.java` — đủ năm loại tham chiếu trong type
+### 7.4. `ApiLinks.java` — All Five Reference Types Inside a Type
 
 ```java
 package com.example.apilinks.api;
@@ -408,52 +408,52 @@ package com.example.apilinks.api;
 import java.util.List;
 import java.util.Map;
 
-/// Giới thiệu cách tạo hyperlink tới phần tử Java qua Javadoc Markdown.
+/// Demonstrates creating hyperlinks to Java elements via Javadoc Markdown.
 ///
-/// Các liên kết dạng shortcut:
+/// Shortcut links:
 ///
-/// - Module: [java.base/] và [com.example.apilinks/].
-/// - Package: [java.util] và [com.example.apilinks.api].
-/// - Type: [List], [Map.Entry], [String] và [ApiLinks].
-/// - Field: [String#CASE_INSENSITIVE_ORDER] và [ApiLinks#MAX_ITEMS].
-/// - Method: [String#chars()] và [ApiLinks#lookup(String)].
-/// - Method nhận mảng: [String#copyValueOf(char\[\])].
+/// - Module: [java.base/] and [com.example.apilinks/].
+/// - Package: [java.util] and [com.example.apilinks.api].
+/// - Type: [List], [Map.Entry], [String], and [ApiLinks].
+/// - Field: [String#CASE_INSENSITIVE_ORDER] and [ApiLinks#MAX_ITEMS].
+/// - Method: [String#chars()] and [ApiLinks#lookup(String)].
+/// - Method taking array: [String#copyValueOf(char\[\])].
 ///
-/// Các liên kết có nhãn thân thiện:
+/// Links with friendly labels:
 ///
-/// - [danh sách có kiểu][List].
-/// - [giới hạn của API][ApiLinks#MAX_ITEMS].
-/// - [phương thức nhận chuỗi][ApiLinks#lookup(String)].
-/// - [overload nhận mảng][ApiLinks#lookup(char\[\])].
+/// - [typed list][List].
+/// - [API limit][ApiLinks#MAX_ITEMS].
+/// - [string-accepting method][ApiLinks#lookup(String)].
+/// - [array overload][ApiLinks#lookup(char\[\])].
 ///
-/// Vẫn có thể dùng {@link java.util.Map} hoặc
-/// {@linkplain java.util.Map bản đồ khóa-giá trị}.
+/// Can still use {@link java.util.Map} or
+/// {@linkplain java.util.Map key-value map}.
 ///
 /// @see java.util.List
 /// @see ApiLinks#lookup(String)
 public final class ApiLinks {
     private ApiLinks() { }
 
-    /// Số phần tử tối đa do ví dụ cho phép.
+    /// Maximum number of elements allowed by the example.
     public static final int MAX_ITEMS = 100;
 
-    /// Trả về nguyên chuỗi đầu vào để minh họa một phương thức overload.
+    /// Returns the input string verbatim to illustrate an overloaded method.
     ///
-    /// Có thể xem thêm [#lookup(char\[\])] trong cùng class.
+    /// See also [#lookup(char\[\])] in the same class.
     ///
-    /// @param text văn bản đầu vào, không được `null`
-    /// @return cùng chuỗi đầu vào
+    /// @param text input text, must not be `null`
+    /// @return the same input string
     public static String lookup(String text) {
         return java.util.Objects.requireNonNull(text);
     }
 
-    /// Sao chép các ký tự đầu vào thành một `String` mới.
+    /// Copies the input characters into a new `String`.
     ///
-    /// Xem [String#copyValueOf(char\[\])] và
-    /// [overload nhận chuỗi][#lookup(String)].
+    /// See [String#copyValueOf(char\[\])] and
+    /// [string overload][#lookup(String)].
     ///
-    /// @param text các ký tự cần sao chép, không được `null`
-    /// @return chuỗi mới có cùng các ký tự
+    /// @param text characters to copy, must not be `null`
+    /// @return new string with the same characters
     public static String lookup(char[] text) {
         return String.copyValueOf(
                 java.util.Objects.requireNonNull(text));
@@ -461,29 +461,29 @@ public final class ApiLinks {
 }
 ```
 
-**Vì sao ví dụ này có thể đối chiếu thực tế?** Mọi target được đặt trong `///` đều là ký hiệu **có thật trong JDK** hoặc được khai báo trực tiếp trong ba file minh họa. `List` và `Map.Entry` có imports, các overload `lookup(String)`/`lookup(char[])` tồn tại, field `MAX_ITEMS` hiện diện, module và package cùng được document.
+**Why can this example be verified in practice?** Every target placed inside `///` is a **real JDK symbol** or declared directly across the three sample files. `List` and `Map.Entry` have imports, both `lookup(String)`/`lookup(char[])` overloads exist, field `MAX_ITEMS` is present, and both module and package are documented.
 
-**Một điểm thú vị:** Dù `List` không xuất hiện trong method body, `import java.util.List` vẫn hữu ích để **JavaDoc giải quyết `[List]` ở documentation comment**. Khi formatter/IDE tự tối ưu imports, phải kiểm tra liệu một import chỉ phục vụ Javadoc có bị xóa và làm đứt link không. Nếu công cụ dọn imports bỏ `List`, hãy chuyển link thành `[java.util.List]` để không phụ thuộc import đó.
+**Interesting detail:** Even though `List` is not used in method bodies, `import java.util.List` remains useful so **JavaDoc resolves `[List]` in documentation comments**. When formatters/IDEs run “optimize imports,” check whether an import used only by Javadoc gets removed and breaks links. If an import-cleaning tool drops `List`, switch the link to `[java.util.List]` so it does not depend on that import.
 
-### 7.5. Liên kết vào phần `@param` và `@return`
+### 7.5. Linking Inside `@param` and `@return`
 
-Markdown links cũng có thể xuất hiện trong **nội dung block tags**:
+Markdown links can also appear inside **block tag content**:
 
 ```java
-/// Chuyển các mục thành văn bản để hiển thị.
+/// Converts items to text for display.
 ///
-/// @param items một [List] chứa các phần tử cần nối
-/// @return chuỗi mới, xem [String#valueOf(Object)]
+/// @param items a [List] containing the elements to join
+/// @return new string, see [String#valueOf(Object)]
 public static String format(java.util.List<?> items) {
     return String.valueOf(items);
 }
 ```
 
-Đoạn trên là một ví dụ **method độc lập**, phải đặt bên trong class có `import java.util.List;` nếu dùng link `[List]`. Với source không có import, thay bằng `[java.util.List]`. JavaDoc parse nội dung các block tags dạng Markdown trong comment `///`, nhưng còn quy tắc riêng về **reference definitions** và ranh giới comment ở phần nâng cao.
+The snippet above is a **standalone method example**, which must sit inside a class with `import java.util.List;` if using `[List]`. Without the import, replace with `[java.util.List]`. JavaDoc parses block tag content as Markdown inside `///` comments, subject to rules on **reference definitions** and comment boundaries covered later.
 
-### 7.6. Cách tạo HTML từ ví dụ bằng `javadoc`
+### 7.6. Generating HTML from the Example with `javadoc`
 
-Từ thư mục `api-links-demo`, nếu dùng **JDK 25/27**:
+From directory `api-links-demo`, using **JDK 25/27**:
 
 ```bash
 java -version
@@ -498,17 +498,17 @@ javadoc \
   --module com.example.apilinks
 ```
 
-`-d docs` là nơi lưu output HTML; `--module-source-path src` chỉ ra layout module-aware, `--module com.example.apilinks` yêu cầu tool document module; `-Xdoclint:all` bật các nhóm diagnostics và `-Werror` khiến warning cũng là lỗi. Khi chạy trong **PowerShell**, dùng một dòng hoặc ký tự nối dòng phù hợp với PowerShell, không dùng `\` của bash.
+`-d docs` specifies the HTML output location; `--module-source-path src` specifies the module-aware layout; `--module com.example.apilinks` tells the tool which module to document; `-Xdoclint:all` enables diagnostic groups; and `-Werror` turns warnings into errors. In **PowerShell**, put the command on one line or use PowerShell's line continuation rather than bash's `\`.
 
-**Các trang cần mở kiểm tra sau khi tạo docs:**
+**Pages to open and inspect after generating docs:**
 
-- `docs/com.example.apilinks/module-summary.html`: link tới exported package và platform module.
-- `docs/com.example.apilinks/com/example/apilinks/api/package-summary.html`: link tới class `ApiLinks`.
-- `docs/com.example.apilinks/com/example/apilinks/api/ApiLinks.html`: class, field, overload method và links tới `java.base`/`java.util`.
+- `docs/com.example.apilinks/module-summary.html`: links to the exported package and platform module.
+- `docs/com.example.apilinks/com/example/apilinks/api/package-summary.html`: link to `ApiLinks`.
+- `docs/com.example.apilinks/com/example/apilinks/api/ApiLinks.html`: class, field, overloaded methods, and links to `java.base`/`java.util`.
 
-Vị trí output ở đây theo layout module docs thông dụng của standard doclet; **hãy kiểm tra file được tool thực sự sinh ra** vì custom doclets, output flags và toolchain có thể thay bố cục. Nếu môi trường không truy cập Internet, `javadoc` vẫn có thể tạo **local module/package/class pages**; việc link sang **tài liệu JDK bên ngoài** tùy platform/external link config (xem phần 10).
+These output locations follow the standard doclet's typical module docs layout; **inspect the files actually generated by the tool**, as custom doclets, output flags, and toolchains can alter layout. In offline environments, `javadoc` still generates **local module/package/class pages**; linking to **external JDK docs** depends on platform/external link configuration (see Section 10).
 
-### 7.7. Khi chỉ muốn biên dịch và kiểm tra chương trình
+### 7.7. When Only Compiling and Checking the Program
 
 ```bash
 javac \
@@ -517,121 +517,121 @@ javac \
   --module com.example.apilinks
 ```
 
-Lệnh biên dịch kiểm tra **Java source declarations**, **không phải thay thế** lệnh sinh Javadoc HTML và kiểm tra hyperlinks. Hai bước có thể cùng PASS hoặc FAIL theo những lý do khác nhau. Một typo trong `[ApiLinks#missing()]` có thể không ảnh hưởng runtime classfile, nhưng phải bị phát hiện khi xây docs.
+Compiling verifies **Java source declarations** and **does not replace** generating Javadoc HTML and verifying hyperlinks. Both steps can pass or fail for different reasons. A typo in `[ApiLinks#missing()]` will not affect runtime class files, yet must be caught when building docs.
 
-## 8. Kết quả nên quan sát trong HTML, không chỉ ở Markdown source
+## 8. Results to Verify in HTML, Not Just Markdown Source
 
-Sau một lệnh `javadoc` thành công, hãy kiểm tra bằng trình duyệt hoặc công cụ phân tích HTML trong quy trình tài liệu:
+After a successful `javadoc` run, inspect via browser or HTML analysis tool in your documentation workflow:
 
-| Vị trí source | Trang đích kỳ vọng | Điều cần xác nhận |
+| Source Syntax | Expected Target Page | What to Confirm |
 | --- | --- | --- |
-| `[com.example.apilinks/]` | `module-summary.html` của module | Module được document, không bị nhầm package |
-| `[com.example.apilinks.api]` | `package-summary.html` | Package page có tồn tại, đường dẫn đúng |
-| `[ApiLinks]` | `ApiLinks.html` | Class page, đúng module/package |
-| `[ApiLinks#MAX_ITEMS]` | `ApiLinks.html` với field anchor | Link tới **field**, không chỉ class |
-| `[ApiLinks#lookup(String)]` | Method anchor của overload nhận String | Không trỏ nhầm overload nhận `char[]` |
-| `[ApiLinks#lookup(char\[\])]` | Method anchor của overload nhận char array | Escape `\[\]` đã hoạt động |
-| `[List]` | External/platform Java SE API docs `List` | Platform links được cấu hình/enable |
-| `[java.base/]` | External/platform Java SE module docs | Dấu slash module không bị bỏ |
-| `[danh sách có kiểu][List]` | Cùng target `List` | Nhãn hiển thị là “danh sách có kiểu”, không raw `List` |
+| `[com.example.apilinks/]` | Module's `module-summary.html` | Module is documented, not confused with a package |
+| `[com.example.apilinks.api]` | `package-summary.html` | Package page exists, path is right |
+| `[ApiLinks]` | `ApiLinks.html` | Class page, right module/package |
+| `[ApiLinks#MAX_ITEMS]` | `ApiLinks.html` with field anchor | Links to **field**, not just class |
+| `[ApiLinks#lookup(String)]` | Method anchor of String overload | Does not point to `char[]` overload |
+| `[ApiLinks#lookup(char\[\])]` | Method anchor of char-array overload | `\[\]` escape worked |
+| `[List]` | External/platform Java SE `List` docs | Platform links configured/enabled |
+| `[java.base/]` | External/platform Java SE module docs | Module trailing slash preserved |
+| `[typed list][List]` | Same `List` target | Label displays “typed list”, not raw `List` |
 
-**Đừng chỉ tìm chuỗi `lookup(String)` trong HTML.** Một link đúng cần có **`href` tới fragment của member** và fragment thực có trên trang target. Với external link, cần kiểm tra HTTP/đường dẫn sau khi publish; local generation thành công chưa bảo đảm external site luôn khả dụng.
+**Do not merely search for the string `lookup(String)` in HTML.** A valid link must have an **`href` to the member's fragment**, and that fragment must exist on the target page. For external links, verify HTTP/paths after publishing; local generation success does not guarantee an external site remains available.
 
-## 9. Reference definitions do người viết tạo và ranh giới comment
+## 9. Author-Defined Reference Definitions and Comment Boundaries
 
-Javadoc mở rộng Markdown theo cách **chỉ tạo Java link ngầm khi không có explicit reference definition**. Phân biệt ba trường hợp:
+Javadoc extends Markdown so it **only creates implicit Java links when no explicit reference definition exists**. Distinguish three cases:
 
-1. **Implicit Java element link**: `[List]` hoặc `[mô tả][List]`, khi `List` resolve tới Java type và không có `[List]: URL` hợp lệ trong phần tương ứng.
-2. **Explicit Markdown reference link**: `[hướng dẫn][guide]` với dòng `[guide]: https://...` do tác giả tạo.
-3. **Inline URL link**: `[hướng dẫn](https://example.org)` — URL nằm ngay trong Markdown, không cần label definition.
+1. **Implicit Java element link**: `[List]` or `[description][List]`, when `List` resolves to a Java type and no valid `[List]: URL` exists in that section.
+2. **Explicit Markdown reference link**: `[guide][guide-id]` paired with an author-defined `[guide-id]: https://...`.
+3. **Inline URL link**: `[guide](https://example.org)` — URL sits inline in Markdown, requiring no label definition.
 
-### 9.1. Explicit definition phải cùng documentation comment
+### 9.1. Explicit Definition Must Be in the Same Documentation Comment
 
 ```java
-/// API giải thích cách dùng liên kết Markdown.
+/// API explaining how to use Markdown links.
 ///
-/// Đọc [hướng dẫn chung][guide] trước khi thao tác.
+/// Read [general guide][guide] before proceeding.
 ///
 /// [guide]: https://example.org/api-guide
 interface GuideLinks {}
 ```
 
-Ở đây `[guide]: ...` và `[hướng dẫn chung][guide]` thuộc **cùng một `///` comment**, ở **main description**. URL `example.org` chỉ minh họa cú pháp; không xem `/api-guide` là một tài liệu có thật đã được xác minh.
+Here `[guide]: ...` and `[general guide][guide]` belong to **the same `///` comment**, in the **main description**. `example.org` only illustrates syntax; do not assume `/api-guide` is a verified real document.
 
-**Không dùng label ở comment này để giải quyết link trong comment khác:**
+**Do not use a label in one comment to resolve a link in another comment:**
 
 ```java
-/// Tham chiếu cho A.
+/// Reference for A.
 ///
 /// [shared]: https://example.org/shared
 interface A {}
 
-/// Link này không có định nghĩa [shared] trong cùng comment.
+/// This link has no [shared] definition in the same comment.
 interface B {}
 ```
 
-Mỗi documentation comment có **scope riêng** cho user-defined Markdown reference definitions. Không có “global reference dictionary” mặc định giữa `module-info.java`, `package-info.java` và các type files.
+Each documentation comment has its **own scope** for user-defined Markdown reference definitions. There is no default “global reference dictionary” shared across `module-info.java`, `package-info.java`, and type files.
 
-### 9.2. Cùng comment nhưng khác phần main description và `@param` cũng có giới hạn
+### 9.2. Same Comment Yet Different Sections (Main Description vs. `@param`) Also Has Limits
 
-Theo **JDK 27 Documentation Comment Specification**, một reference link với user-defined label phải nằm trong cùng **phần** comment với definition: hoặc main description, hoặc phần của chính một inline/block tag. Đừng định nghĩa `[guide]: URL` trong main description rồi dùng `[guide]` từ `@param` như thể chúng dùng chung toàn bộ nhãn.
+Per the **JDK 27 Documentation Comment Specification**, a reference link with a user-defined label must sit in the same **section** of the comment as its definition: either the main description, or inside the same inline/block tag. Do not define `[guide]: URL` in the main description and then use `[guide]` inside `@param` as if labels were shared across sections.
 
-**Cách an toàn:** dùng **implicit Java reference** như `[List]` hoặc `{@link java.util.List}` trong `@param`; với URL ngoài, dùng dạng `[Tài liệu](https://...)` ngay trong block tag.
+**Safe approach:** use **implicit Java references** like `[List]` or `{@link java.util.List}` inside `@param`; for external URLs, use `[Docs](https://...)` inline inside the block tag.
 
-### 9.3. Câu tóm tắt đầu không được phụ thuộc user-defined label phía sau
+### 9.3. The First Summary Sentence Must Not Depend on a Later User-Defined Label
 
-**Không dùng reference link ở câu đầu documentation comment nếu nó dựa vào user-defined definition nằm ở phía sau**. Javadoc dùng câu đầu làm **summary sentence**, cách xử lý reference có hạn chế riêng.
+**Do not use a reference link in the first sentence of a documentation comment if it relies on a user-defined definition located later in the comment**. Javadoc extracts the first sentence as the **summary sentence**, whose reference processing has specific restrictions.
 
-Nên tránh:
+Avoid:
 
 ```java
-/// Xem [quy trình][guide] trước khi dùng API.
+/// See [workflow][guide] before calling the API.
 ///
 /// [guide]: https://example.org/guide
 interface BadSummaryLink {}
 ```
 
-Cách sửa:
+Fix:
 
 ```java
-/// Xem [quy trình](https://example.org/guide) trước khi dùng API.
+/// See [workflow](https://example.org/guide) before calling the API.
 ///
-/// Các API liên quan là [List] và [String].
+/// Related APIs are [List] and [String].
 interface GoodSummaryLink {}
 ```
 
-`[List]` là **implicit Java element reference**, không phải user-defined label, nên không thuộc trường hợp ngoại lệ vừa nêu.
+`[List]` is an **implicit Java element reference**, not a user-defined label, so it is not subject to the restriction above.
 
-### 9.4. Explicit definition có thể che Java element link
+### 9.4. Explicit Definitions Can Shadow Java Element Links
 
 ```java
-/// `[List]` ở đây có thể dẫn tới URL định nghĩa dưới đây.
+/// `[List]` here may point to the URL defined below.
 ///
 /// [List]: https://example.org/different-page
 interface ShadowedJavaLink {}
 ```
 
-Nếu tác giả định nghĩa `List` tường minh, link không còn mang nghĩa implicit Java reference như dự định. **Đừng dùng tên Java types/members làm nhãn của URL bên ngoài** nếu muốn giữ `[List]` trỏ tới Java symbol. Đổi nhãn URL thành `[external-guide]` sẽ rõ nghĩa hơn.
+If an author explicitly defines `List`, the link no longer acts as an implicit Java reference. **Do not name Markdown reference labels after common Java types/members** if you want `[List]` to keep pointing to the Java symbol. Renaming the URL label to `[external-guide]` is much clearer.
 
-## 10. Liên kết API thuộc module khác và tài liệu bên ngoài
+## 10. Linking APIs in Other Modules and External Documentation
 
-Cần phân biệt **Java symbol resolution** với **trang HTML thực tế**. Một class có thể tồn tại và resolve được trong module graph, nhưng nếu nó không nằm trong tập API do Javadoc run này xuất bản, doclet phải biết đường dẫn HTML của **tài liệu bên ngoài**.
+Distinguish **Java symbol resolution** from **actual HTML pages**. A class can exist and resolve in the module graph, yet if it lies outside the API set published by this Javadoc run, the doclet must know the HTML path of the **external documentation**.
 
-### 10.1. Java platform links trên JDK hiện hành
+### 10.1. Java Platform Links on Current JDKs
 
-`javadoc` hiện đại **tự sinh liên kết tới tài liệu Java platform theo mặc định**, tùy toolchain và `--release`/`--source`. Javadoc có tùy chọn `--no-platform-links` nếu muốn tắt cơ chế này.
+Modern `javadoc` **automatically generates links to Java platform documentation by default**, depending on toolchain and `--release`/`--source`. Javadoc provides `--no-platform-links` if you want to disable that behavior.
 
-Với `[String]`, `[java.util.List]` hoặc `[java.base/]`:
+For `[String]`, `[java.util.List]`, or `[java.base/]`:
 
-- Tên Java cần được phân giải theo module/Java SE API của phiên bản đang build.
-- Platform links trỏ tới documentation của release được tool cấu hình, **không** nhất thiết nằm trong thư mục docs của ứng dụng.
-- Nếu API tài liệu nhắm Java 23 mà CI dùng JDK 27, phải kiểm tra `--release`/tool options và URL platform thực tế. Không tự gắn JDK 27 vào mọi liên kết mà không xét minimum supported Java version.
+- Java names must resolve against the modules/Java SE API of the version being built.
+- Platform links point to documentation for the release configured on the tool, **not** necessarily inside the application's own docs directory.
+- If API documentation targets Java 23 while CI runs JDK 27, inspect `--release`/tool options and real platform URLs. Do not blindly attach JDK 27 to every link without considering the minimum supported Java version.
 
-**Không nhầm** “`java.util.List` tồn tại trong JVM” với “Javadoc đã sinh trang `List.html` bên trong docs ứng dụng”.
+**Do not confuse** “`java.util.List` exists in the JVM” with “Javadoc generated `List.html` inside the application's docs.”
 
-### 10.2. `-link` khi thư viện được publish ở tài liệu khác
+### 10.2. `-link` When a Library Is Published Elsewhere
 
-Ví dụ một thư viện `com.example.commons` có API docs riêng, đang được ứng dụng sử dụng:
+Suppose library `com.example.commons` has its own API docs and is used by the application:
 
 ```bash
 javadoc \
@@ -642,11 +642,11 @@ javadoc \
   -link https://docs.example.org/commons/api/
 ```
 
-**URL và tên thư viện chỉ minh họa**, phải thay bằng trang đã publish thật. Tại thư mục HTML đích, công cụ cần metadata `element-list` hoặc `package-list` do Javadoc sinh để biết các modules/packages bên ngoài.
+**URLs and library names are illustrative only**; replace them with real published pages. At the destination HTML root, the tool needs Javadoc-generated `element-list` or `package-list` metadata to discover external modules/packages.
 
-`--module-path libs` giúp Java biết các thư viện được tham chiếu; `-link` giúp tài liệu HTML biết đích. Nếu module thực sự dùng thư viện khác, `module-info.java` còn cần `requires` thích hợp và thư viện phải export API tương ứng. **`-link` không sửa được Java module graph thiếu dependency**.
+`--module-path libs` tells Java about referenced libraries; `-link` tells HTML docs where to point. If the module actually uses another library, `module-info.java` also needs proper `requires`, and the library must export the corresponding API. **`-link` cannot fix a Java module graph missing a dependency**.
 
-### 10.3. `-linkoffline` cho CI không truy cập được external site
+### 10.3. `-linkoffline` for CI Without External Network Access
 
 ```bash
 javadoc \
@@ -657,29 +657,29 @@ javadoc \
   -linkoffline https://docs.example.org/commons/api/ ./cached-commons-docs
 ```
 
-`-linkoffline` nhận **hai đối số**:
+`-linkoffline` takes **two arguments**:
 
-1. **`url1`**: URL sẽ được đặt vào liên kết `href` trong HTML.
-2. **`url2`**: nơi Javadoc đọc `element-list` hoặc `package-list` đã có sẵn, thường là thư mục local cache đúng phiên bản.
+1. **`url1`**: the URL placed into `href` attributes in HTML.
+2. **`url2`**: where Javadoc reads pre-existing `element-list` or `package-list`, typically a version-matched local cache directory.
 
-`cached-commons-docs` phải do team **chuẩn bị trước**, không tự được tạo từ lệnh. Không tự viết `element-list` giả hoặc dùng URL chưa xuất bản. Build link offline thành công **không tự bảo đảm** URL trực tuyến còn tồn tại, nên cần link checker sau publish.
+`cached-commons-docs` must be **prepared in advance** by the team, not auto-created by this command. Do not hand-craft fake `element-list` files or point to unpublished URLs. Offline link building succeeding **does not guarantee** the online URL exists, so run a post-publish link checker.
 
-### 10.4. Cross-module cần đầy đủ cả tên, visibility và module graph
+### 10.4. Cross-Module Needs Full Names, Visibility, and Module Graph
 
-Giả sử `com.example.consumer` dùng `com.example.commons.api.Parser`:
+Suppose `com.example.consumer` uses `com.example.commons.api.Parser`:
 
-- Khi cả hai modules được Javadoc run document, names có thể resolve trực tiếp theo source/module graph.
-- Khi chỉ publish consumer, dùng `[com.example.commons.api.Parser]` trong docs và external `-link` metadata nếu cần.
-- Module dependency/`requires` và exports vẫn phải đúng.
-- Không hard-code file path `../../some/Parser.html`; layout tài liệu module-aware có thể thay đổi và link dễ gãy theo release.
+- When both modules are documented by the same Javadoc run, names resolve directly via the source/module graph.
+- When publishing only consumer, write `[com.example.commons.api.Parser]` in docs with external `-link` metadata if needed.
+- Module `requires` dependencies and exports must still be valid.
+- Do not hardcode file paths like `../../some/Parser.html`; module-aware doc layouts can change and links break easily across releases.
 
-Nguồn: [Oracle JDK 27 — javadoc `-link`, `-linkoffline`, platform links](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html).
+Source: [Oracle JDK 27 — javadoc `-link`, `-linkoffline`, platform links](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html).
 
-## 11. Chẩn đoán broken links bằng `DocLint` và kiểm tra HTML
+## 11. Diagnosing Broken Links with `DocLint` and HTML Checks
 
-Một comment có thể hợp lệ về **CommonMark** dù người viết tưởng mình tạo Java link. Javadoc **không báo lỗi cho mọi Markdown construct có thể hiển thị sai**; nhưng một reference có hình dạng Java symbol mà không resolve được sẽ là vấn đề cần phát hiện.
+A comment can be valid **CommonMark** even when the author thought they wrote a Java link. Javadoc **does not report errors for every Markdown construct that may render poorly**; however, a reference shaped like a Java symbol that fails to resolve is an issue to catch.
 
-### 11.1. Bật diagnostics trong CI
+### 11.1. Enabling Diagnostics in CI
 
 ```bash
 javadoc \
@@ -691,23 +691,23 @@ javadoc \
   -Werror
 ```
 
-Các nhóm `DocLint` thường gặp:
+Common `DocLint` groups:
 
-| Nhóm | Chức năng | Gợi ý kiểm tra |
+| Group | Function | Check Hints |
 | --- | --- | --- |
-| **`reference`** | Java element references trong docs | `[ApiLinks#doesNotExist()]`, target không tồn tại |
-| **`missing`** | Thiếu mô tả hoặc tags cần thiết | `@param`, `@return` không có |
-| **`syntax`** | Syntax errors trong Javadoc comments/tags | Inline tag malformed |
-| **`html`** | Những lỗi HTML thông dụng | Thẻ không cân bằng/nesting |
-| **`accessibility`** | Một số kiểm tra accessibility | Ảnh thiếu alternative text |
+| **`reference`** | Java element references in docs | `[ApiLinks#doesNotExist()]`, missing target |
+| **`missing`** | Missing descriptions or required tags | Missing `@param`, `@return` |
+| **`syntax`** | Syntax errors in Javadoc comments/tags | Malformed inline tag |
+| **`html`** | Common HTML mistakes | Unbalanced/misnested tags |
+| **`accessibility`** | Certain accessibility checks | Images missing alt text |
 
-`-Xdoclint:all` bật đầy đủ các nhóm; `-Werror` chuyển warnings thành lỗi để giảm nguy cơ publish docs thiếu chất lượng. DocLint **không phải full HTML conformance checker** và không tự sửa lỗi.
+`-Xdoclint:all` enables all groups; `-Werror` turns warnings into errors to reduce the risk of publishing low-quality docs. DocLint **is not a full HTML conformance checker** and does not auto-fix bugs.
 
-**Không dùng `-Xdoclint:none` để che unresolved links**. Phải sửa tên symbol, import, module path, chữ ký overload hoặc đối tượng docs bị thiếu.
+**Do not use `-Xdoclint:none` to hide unresolved links.** Fix the symbol name, import, module path, overload signature, or missing doc target.
 
-### 11.2. Compiler giúp tìm doc comments không được gắn vào khai báo
+### 11.2. Compiler Helps Find Unattached Doc Comments
 
-`javac` có tùy chọn:
+`javac` has an option:
 
 ```bash
 javac \
@@ -717,71 +717,71 @@ javac \
   --module com.example.apilinks
 ```
 
-Lint này giúp tìm comments nằm sai vị trí, chẳng hạn một đoạn `///` bị cắt bởi dòng trống vật lý hoặc comment thường. Nó **không thay** `javadoc -Xdoclint:all` và không xác minh toàn bộ links.
+This lint finds misplaced comments, such as a `///` block split by a physical blank line or ordinary comment. It **does not replace** `javadoc -Xdoclint:all` and does not verify all links.
 
-### 11.3. Thử lỗi tham chiếu cố ý trong sandbox học tập
+### 11.3. Testing Intentional Reference Errors in a Learning Sandbox
 
-Chỉ sửa **bản copy demo**:
+Edit only **a demo copy**:
 
 ```java
-/// Link cần bị chặn bởi Javadoc: [ApiLinks#doesNotExist()].
+/// Link meant to be rejected by Javadoc: [ApiLinks#doesNotExist()].
 ```
 
-Chạy lại Javadoc với `-Xdoclint:all -Werror`. Nếu target trông như Java element nhưng không tồn tại, standard doclet có diagnostics; song nếu Markdown bị viết sai đến mức parser chỉ xem là **văn bản**, có thể không sinh lỗi. Do vậy cần **lint kết hợp xem output HTML**.
+Rerun Javadoc with `-Xdoclint:all -Werror`. If the target looks like a Java element yet does not exist, the standard doclet emits diagnostics; however, if Markdown is malformed enough that the parser treats it as **plain text**, no error may be emitted. Hence combine **lint with HTML output inspection**.
 
-### 11.4. Kiểm tra `href` và anchors sau khi sinh docs
+### 11.4. Verifying `href` and Anchors After Generating Docs
 
-1. Trang module có `module-summary.html` và link tới package đúng.
-2. Trang package có `package-summary.html` và link tới type `ApiLinks`.
-3. `[ApiLinks#lookup(String)]` đi tới overload nhận `String`, không phải `char[]`.
-4. `[ApiLinks#lookup(char\[\])]` tới overload mảng, không bị parser tách `[]`.
-5. `[String#CASE_INSENSITIVE_ORDER]` tới field; `[String#chars()]` tới method.
-6. `@see` được hiển thị trong mục **See Also**.
-7. Link bên ngoài tạo `href` HTTPS hợp lệ, target page reachable/không 404.
-8. Labels rõ nghĩa, không lặp "bấm vào đây" gây khó cho accessibility.
+1. Module page has `module-summary.html` and links to the right package.
+2. Package page has `package-summary.html` and links to `ApiLinks`.
+3. `[ApiLinks#lookup(String)]` goes to the `String` overload, not `char[]`.
+4. `[ApiLinks#lookup(char\[\])]` goes to the array overload, without the parser splitting `[]`.
+5. `[String#CASE_INSENSITIVE_ORDER]` goes to the field; `[String#chars()]` goes to the method.
+6. `@see` appears in the **See Also** section.
+7. External links produce valid HTTPS `href`s with reachable/non-404 targets.
+8. Labels are meaningful, avoiding repetitive “click here” that hurts accessibility.
 
-**Một build không warnings chưa chứng minh mọi external URI còn sống.** Dùng link checker phù hợp trong pipeline với timeout/retry và allowlist để tránh HTTP requests tùy tiện vào địa chỉ không tin cậy.
+**A warning-free build does not prove every external URI is still live.** Run a proper link checker in your pipeline with timeouts/retries and an allowlist to avoid arbitrary HTTP requests to untrusted addresses.
 
-## 12. Bảng lỗi thực tế và cách sửa
+## 12. Practical Errors and Fixes Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| `[List]` chỉ hiện chữ | Missing import/link metadata hoặc bọc trong code span | `[java.util.List]`, kiểm tra output/platform links |
-| `[MyType]` trỏ sai class | Nhiều types có cùng simple name | Dùng fully qualified type |
-| `[Map#Entry]` lỗi | Nested type không dùng `#` | `[java.util.Map.Entry]` |
-| `[String.CASE_INSENSITIVE_ORDER]` sai | Field không dùng dấu `.` | `[String#CASE_INSENSITIVE_ORDER]` |
-| `[String#valueOf]` mơ hồ | Quên parameter types khi overload | `[String#valueOf(Object)]` |
-| `[String#valueOf(value)]` sai | Dùng parameter name thay type | `[String#valueOf(int)]` |
-| `[String#copyValueOf(char[])]` parse sai | Chưa escape dấu `[]` của array | `[String#copyValueOf(char\[\])]` |
-| `[java.base]` không trỏ module | Thiếu dấu `/` cuối | `[java.base/]` |
-| `[#lookup(String)]` hỏng sau refactor | Link phụ thuộc class context | Dùng full `[com.example.apilinks.api.ApiLinks#lookup(String)]` |
-| `[ApiLinks]` không resolve trong module-info | Không có import/context như class source | Dùng fully qualified name |
-| Link tới private type mất target | Tool không xuất private elements | Chỉ link public API hoặc chỉnh visibility có kiểm soát |
-| `[List]` hiện literal | Link ở trong code span/fenced block | Đưa link ra prose |
-| `[guide]` không resolve | Không có `[guide]: URL` đúng scope | Dùng cùng comment/part hoặc inline URL |
-| Link đầu câu tóm tắt lỗi | Dùng explicit reference defined về sau | Dùng inline URL trong câu đầu |
-| `@see` không xuất hiện trong See Also | Đặt trong code span hoặc không đúng block tag | Đặt `/// @see Type#member` ở dòng block tag |
-| `javac` chạy được nhưng `javadoc` báo lỗi | Source hợp lệ, documentation reference sai | Sửa JavaDoc target, chạy DocLint |
-| `-link` không đọc metadata | Thiếu `element-list`/`package-list` hoặc CI mất mạng | Kiểm tra URL, dùng `-linkoffline` |
-| External link được tạo nhưng 404 | Trang publish đổi URL/version | Pin docs version, link checker, redirect |
-| Package page không được tạo | Chỉ document riêng type; module/package scope thiếu | Document đúng module/package, có package-info |
-| Comment bị mất sau dòng trống | Blank line không có `///` | Dùng `///` cho blank line |
-| `{@link ...}` hiện thô trong HTML | Nằm trong literal code span/block | Đặt tag trong prose Javadoc |
-| Markdown table không hợp nhu cầu | GFM simple table không có caption/accessibility phức tạp | Dùng HTML table hợp lệ và kiểm tra DocLint |
+| `[List]` renders as plain text | Missing import/link metadata or wrapped in code span | `[java.util.List]`, check output/platform links |
+| `[MyType]` points to wrong class | Multiple types share the simple name | Use fully qualified type |
+| `[Map#Entry]` errors | Nested types do not use `#` | `[java.util.Map.Entry]` |
+| `[String.CASE_INSENSITIVE_ORDER]` fails | Fields do not use `.` | `[String#CASE_INSENSITIVE_ORDER]` |
+| `[String#valueOf]` ambiguous | Forgot parameter types for overloads | `[String#valueOf(Object)]` |
+| `[String#valueOf(value)]` fails | Used parameter name instead of type | `[String#valueOf(int)]` |
+| `[String#copyValueOf(char[])]` parses wrongly | Unescaped array `[]` brackets | `[String#copyValueOf(char\[\])]` |
+| `[java.base]` does not link module | Missing trailing `/` | `[java.base/]` |
+| `[#lookup(String)]` breaks after refactor | Link depended on class context | Use full `[com.example.apilinks.api.ApiLinks#lookup(String)]` |
+| `[ApiLinks]` unresolved in `module-info` | No imports/context like class sources | Use fully qualified name |
+| Link to private type lacks target | Tool did not export private elements | Link only public APIs or adjust visibility deliberately |
+| `[List]` renders literally | Link sits inside code span/fenced block | Move link into prose |
+| `[guide]` fails to resolve | Missing `[guide]: URL` in proper scope | Use same comment/section or inline URL |
+| Link in first summary sentence fails | Used explicit reference defined later | Use inline URL in the first sentence |
+| `@see` absent from See Also | Placed in code span or wrong block tag spot | Put `/// @see Type#member` on a block tag line |
+| `javac` runs yet `javadoc` fails | Valid source, broken doc reference | Fix JavaDoc target, run DocLint |
+| `-link` fails to read metadata | Missing `element-list`/`package-list` or CI offline | Check URL, use `-linkoffline` |
+| External link generated yet 404 | Published site changed URL/version | Pin docs version, link checker, redirects |
+| Package page missing | Only documented individual types; module/package scope missing | Document module/package properly with `package-info` |
+| Comment lost after blank line | Blank line lacked `///` | Use `///` for blank lines |
+| `{@link ...}` appears raw in HTML | Inside literal code span/block | Place tag in Javadoc prose |
+| Markdown table falls short | Simple GFM table lacks caption/complex accessibility | Use valid HTML table and run DocLint |
 
-**Không nên thay toàn bộ `{@link}` bằng Markdown links một cách mù quáng.** `{@link}`, `{@linkplain}` và `@see` vẫn được hỗ trợ; chúng đôi khi rõ ràng hơn trong một vị trí dễ bị parser Markdown hiểu nhầm, hoặc trong custom doclets. Với **standard doclet JDK 23+**, `[Type#member]` thường dễ đọc hơn, nhưng tính đúng của link quan trọng hơn hình thức.
+**Do not blindly replace every `{@link}` with Markdown links.** `{@link}`, `{@linkplain}`, and `@see` remain supported; they are sometimes clearer in spots prone to Markdown parser ambiguity, or in custom doclets. With **JDK 23+ standard doclet**, `[Type#member]` is often easier to read, yet link correctness matters more than style.
 
-## 13. Liên kết tới fragment, heading và tài liệu `doc-files`
+## 13. Linking to Fragments, Headings, and `doc-files` Documents
 
-Ngoài các reference Java element trực tiếp, standard doclet JDK 23–27 cho phép link tới **URI fragment** của trang API qua ký hiệu **`##`**, ví dụ:
+Besides direct Java element references, JDK 23–27's standard doclet lets you link to a **URI fragment** on an API page using **`##`**, e.g.:
 
 ```java
-/// Xem [mục ghi chú][com.example.apilinks.api.ApiLinks##note-about-limits].
+/// See [notes section][com.example.apilinks.api.ApiLinks##note-about-limits].
 ```
 
-`note-about-limits` chỉ là **fragment minh họa**: để link hoạt động, trang đích phải **thực sự có anchor mang ID đó**. `##` không phải ký hiệu gọi method/field; method vẫn dùng `#method(...)`. Nếu ID tự tạo bằng HTML hoặc heading, kiểm tra output HTML và tránh xung đột với các JavaDoc anchors dành cho declarations.
+`note-about-limits` is only an **illustrative fragment**: for the link to work, the target page must **actually contain an anchor with that ID**. `##` is not for calling methods/fields; methods still use `#method(...)`. When IDs are generated via HTML or headings, check HTML output and avoid colliding with JavaDoc anchors reserved for declarations.
 
-Nếu một package cần nhiều hướng dẫn hơn mô tả ngắn trong `package-info.java`, Javadoc có thể xử lý **Markdown files `doc-files/*.md`** đi kèm package:
+When a package needs more guidance than a short description in `package-info.java`, Javadoc can process **Markdown files `doc-files/*.md`** accompanying the package:
 
 ```text
 src/com.example.apilinks/com/example/apilinks/api/
@@ -791,206 +791,202 @@ src/com.example.apilinks/com/example/apilinks/api/
         tutorial.md
 ```
 
-File `tutorial.md` chứa **Markdown trực tiếp** (không có tiền tố `///` trên mỗi dòng). Javadoc hỗ trợ các JavaDoc tags trong `doc-files/*.md`, title của trang có thể suy từ heading đầu tiên. Đường dẫn target HTML sau sinh docs cần được kiểm tra; không nên giả định mọi trang source Markdown đều giữ nguyên đuôi `.md` khi publish.
+`tutorial.md` contains **direct Markdown** (no `///` prefix on each line). Javadoc supports JavaDoc tags inside `doc-files/*.md`, and the page title can be derived from the first heading. Output HTML target paths should be checked after generation; do not assume every source Markdown page keeps a `.md` extension when published.
 
-**Dùng đúng công cụ:**
+**Use the right tool:**
 
-- `[Type#member]` cho links có nghĩa Java symbol; `javadoc` giải quyết theo source/module context.
-- `[text][Type##fragment]` cho một anchor có thật và ổn định trong docs của type/module/package.
-- `[text](relative-or-absolute-url)` cho một trang HTML/tài liệu ngoài hoặc file guide, sau khi đã kiểm tra target.
-- `{@snippet ...}` khi muốn hiển thị và liên kết các đoạn code mẫu với khả năng đặc biệt; không coi text trong một code fence là JavaDoc reference link tự động.
+- `[Type#member]` for links with Java symbol semantics; `javadoc` resolves via source/module context.
+- `[text][Type##fragment]` for an actual, stable anchor inside type/module/package docs.
+- `[text](relative-or-absolute-url)` for an HTML page/external doc or guide file, after verifying the target.
+- `{@snippet ...}` when wanting to display and link code samples with extra capabilities; do not assume text in a code fence automatically becomes a JavaDoc reference link.
 
-## 14. Di trú từ `/** ... */` sang `///` mà không làm mất links
+## 14. Migrating from `/** ... */` to `///` Without Losing Links
 
-Một comment truyền thống vẫn hợp lệ trên JDK 27:
+A traditional comment remains valid on JDK 27:
 
 ```java
 /**
- * Truy xuất {@link java.util.List} và xem
- * {@linkplain java.util.Map một Map}.
+ * Access {@link java.util.List} and see
+ * {@linkplain java.util.Map a Map}.
  *
  * @see java.util.Set
  */
 public interface LegacyDocumentation {}
 ```
 
-Có thể biểu đạt tự nhiên hơn bằng Markdown comments:
+It can be expressed more naturally using Markdown comments:
 
 ```java
-/// Truy xuất [java.util.List] và xem
-/// [một Map][java.util.Map].
+/// Access [java.util.List] and see
+/// [a Map][java.util.Map].
 ///
 /// @see java.util.Set
 public interface MarkdownDocumentation {}
 ```
 
-**Không cần di trú toàn bộ codebase chỉ để sử dụng JEP 467.** Hai dạng doc comments được hỗ trợ trên cùng một phiên bản JDK; có thể chuyển dần theo từng class, kèm kiểm thử documentation links.
+**You do not need to migrate an entire codebase just to use JEP 467.** Both doc comment styles are supported on the same JDK release; you can convert gradually class-by-class with documentation link tests.
 
-### 14.1. Những thứ phải giữ nguyên khi đổi dạng comment
+### 14.1. Things to Preserve When Switching Comment Forms
 
-- **Java target và method signature**: `{@link Type#method(int)}` chuyển thành `[Type#method(int)]`, không bỏ mất overload information.
-- **Nhãn dễ hiểu**: `{@linkplain Type mô tả}` gần với `[mô tả][Type]`.
-- **Block tags**: `@param`, `@return`, `@throws`, `@since`, `@deprecated`, `@see`, `{@inheritDoc}` vẫn có mục đích riêng.
-- **Module/package context**: chuyển comment sang file khác có thể đổi tên type resolve được; xem lại imports và fully qualified names.
-- **Code examples**: `{@link}` nằm trong code span sẽ không được hiểu là tag; đặt prose links ngoài code spans.
-- **Accessibility**: Markdown GFM simple tables không thay tất cả bảng HTML có caption và requirements đặc biệt.
-- **DocLint**: warnings mới về missing tags/reference phải được xử lý, không suppress bừa.
+- **Java target and method signature**: `{@link Type#method(int)}` becomes `[Type#method(int)]`, keeping overload information intact.
+- **Readable labels**: `{@linkplain Type description}` corresponds closely to `[description][Type]`.
+- **Block tags**: `@param`, `@return`, `@throws`, `@since`, `@deprecated`, `@see`, `{@inheritDoc}` keep their roles.
+- **Module/package context**: moving a comment to another file can change which type names resolve; re-verify imports and fully qualified names.
+- **Code examples**: `{@link}` inside a code span will not be treated as a tag; keep prose links outside code spans.
+- **Accessibility**: simple Markdown GFM tables do not replace HTML tables with captions and special requirements.
+- **DocLint**: new warnings about missing tags/references must be resolved, not blindly suppressed.
 
-### 14.2. Không phụ thuộc mã HTML do một bản JDK sinh ra
+### 14.2. Do Not Depend on Exact HTML Emitted by One JDK Release
 
-Chuyển từ tool JDK 23 sang JDK 25/27 có thể thay CSS, layout module docs, HTML structure hoặc các chi tiết rendering. Đánh giá **theo tiêu chí người dùng**: link dẫn đúng API, nhãn dễ hiểu, anchor ổn định, output có thể truy cập. Không yêu cầu byte-for-byte HTML giống nhau giữa các bản JDK.
+Moving from JDK 23 tools to JDK 25/27 may change CSS, module docs layout, HTML structure, or rendering details. Evaluate **by user criteria**: links lead to right APIs, labels are clear, anchors are stable, output is accessible. Do not require byte-for-byte HTML equivalence across JDK releases.
 
-Khi rename `ClassName`, di chuyển package hoặc đổi `method(Type)`, **không kỳ vọng Markdown link tự được cập nhật theo code refactoring**. IDE có thể hỗ trợ một số thao tác, nhưng CI chạy `javadoc` là nguồn kiểm tra có thể tái lập.
+When renaming `ClassName`, moving packages, or changing `method(Type)`, **do not assume Markdown links auto-update during code refactoring**. IDEs may help with some operations, while CI running `javadoc` provides reproducible verification.
 
-## 15. Quy trình kiểm tra liên kết trong CI/CD
+## 15. Link Verification Workflow in CI/CD
 
 ```mermaid
 flowchart TD
-    A["Source Java 23+ có /// comments"] --> B["Compile: declaration/module graph"]
+    A["Java 23+ source with /// comments"] --> B["Compile: declaration/module graph"]
     B --> C["javadoc -Xdoclint:all -Werror"]
-    C --> D{"Type/member references resolve?"}
-    D -- "Không" --> E["Sửa import, signature hoặc dependency"]
+    C --> D{"Do type/member references resolve?"}
+    D -- "No" --> E["Fix imports, signatures, or dependencies"]
     E --> C
-    D -- "Có" --> F["Sinh module/package/type HTML"]
-    F --> G["Kiểm tra local href và fragments"]
-    G --> H["Kiểm tra external links + docs version"]
-    H --> I{"Links và accessibility đạt?"}
-    I -- "Không" --> E
-    I -- "Có" --> J["Publish versioned API docs"]
+    D -- "Yes" --> F["Generate module/package/type HTML"]
+    F --> G["Check local hrefs and fragments"]
+    G --> H["Check external links + docs version"]
+    H --> I{"Do links and accessibility pass?"}
+    I -- "No" --> E
+    I -- "Yes" --> J["Publish versioned API docs"]
 ```
 
-Một pipeline thực tế nên:
+A practical pipeline should:
 
-1. **Pin toolchain** và ghi `java -version` / `javadoc --version`, build ID, `--release`/module source path.
-2. Có đầy đủ dependency graph trong `--module-path`/`--class-path`, `requires` và metadata cho external documentation.
-3. **Biên dịch source** trước, bật `-Xlint:dangling-doc-comments` khi cần tìm doc comments bị cắt mạch.
-4. **Sinh tài liệu** với `-Xdoclint:all -Werror` cho đúng module/package public API.
-5. **Chạy local link checker**: mọi `href` tới module/package/type/member phải có trang/fragment hợp lệ trong artifact.
-6. **Kiểm tra URL bên ngoài** sau publish bằng policy có giới hạn retry/timeouts; không để link checker tùy ý truy cập địa chỉ nội bộ nhạy cảm.
-7. **Review thủ công** trang docs quan trọng: label readable, code-font hợp lý, headings, keyboard/screen-reader accessibility.
-8. Publish **versioned docs** kèm `element-list` để downstream libraries dùng `-link`/`-linkoffline`.
-9. Lưu audit evidence: JDK build, warnings, artifact digest, link-checker result, approval.
+1. **Pin toolchain** and log `java -version` / `javadoc --version`, build ID, and `--release`/module source path.
+2. Provide the complete dependency graph in `--module-path`/`--class-path`, `requires`, and external documentation metadata.
+3. **Compile source** first, enabling `-Xlint:dangling-doc-comments` when looking for split doc comments.
+4. **Generate docs** with `-Xdoclint:all -Werror` for the target public API modules/packages.
+5. **Run a local link checker**: every `href` to a module/package/type/member must have a valid page/fragment in the artifact.
+6. **Check external URLs** post-publish under a policy with bounded retries/timeouts; never let a link checker probe sensitive internal addresses arbitrarily.
+7. **Manually review** key doc pages: readable labels, appropriate code fonts, headings, keyboard/screen-reader accessibility.
+8. Publish **versioned docs** including `element-list` so downstream libraries can use `-link`/`-linkoffline`.
+9. Store audit evidence: JDK build, warnings, artifact digest, link-checker result, approval.
 
-| Gate | Điều kiện PASS | Khi FAIL |
+| Gate | PASS Condition | When FAILING |
 | --- | --- | --- |
-| Source compile | Java declarations/module graph hợp lệ | Sửa source/dependencies |
-| JavaDoc references | Không unresolved `Type#member` | Sửa symbol/overload/scope |
-| DocLint | `-Xdoclint:all -Werror` không lỗi | Sửa comments, không tắt linter |
-| Local HTML | Không missing files/anchors | Sửa publishing/docs scope |
-| External HTML | `element-list` đúng release, links reachable | Sửa `-link`/`-linkoffline` và URL |
-| Accessibility | Link labels có nghĩa, HTML đáp ứng kiểm tra cần thiết | Chỉnh nội dung/cấu trúc |
-| Version coherence | API links phù hợp minimum supported JDK | Điều chỉnh `--release` và docs target |
+| Source compile | Valid Java declarations/module graph | Fix source/dependencies |
+| JavaDoc references | No unresolved `Type#member` | Fix symbol/overload/scope |
+| DocLint | `-Xdoclint:all -Werror` error-free | Fix comments; do not disable linter |
+| Local HTML | No missing files/anchors | Fix publishing/docs scope |
+| External HTML | `element-list` matches release, links reachable | Fix `-link`/`-linkoffline` and URLs |
+| Accessibility | Meaningful link labels, HTML passes required checks | Adjust content/structure |
+| Version coherence | API links match minimum supported JDK | Adjust `--release` and docs target |
 
-**Không lấy số HTML files tạo được làm KPI duy nhất.** Một trang `ApiLinks.html` có thể tồn tại nhưng link tới `lookup(char[])` không đúng overload. Chính các `href`/fragments là thứ phải đo.
+**Do not treat the number of HTML files created as the sole KPI.** `ApiLinks.html` can exist while the link to `lookup(char[])` hits the wrong overload. Actual `href`s and fragments are what must be measured.
 
-## 16. Tình huống nâng cao: bảo trì API và khác biệt giữa JDK 23–27
+## 16. Advanced Scenarios: API Maintenance and Differences Across JDK 23–27
 
-### 16.1. Tên đơn trùng giữa nhiều packages
+### 16.1. Simple Name Collisions Across Packages
 
-Nếu mã dùng cả hai kiểu có cùng simple name, hoặc khi source imports thay đổi trong refactor, `[List]` có thể mơ hồ. Ghi `[java.util.List]` hoặc tên fully qualified của library khác cho rõ. Tương tự, JavaDoc trong `module-info.java` thường nên dùng fully qualified references vì không có imports kiểu class source.
+If code uses two types sharing a simple name, or source imports shift during refactoring, `[List]` can become ambiguous. Write `[java.util.List]` or the other library's fully qualified name for clarity. Likewise, JavaDoc in `module-info.java` should usually use fully qualified references because it lacks class-level imports.
 
-### 16.2. Link tới method bị đổi tên hoặc thêm overload
+### 16.2. Links to Renamed Methods or Newly Added Overloads
 
-Giả sử v1 có `Cache#read(String)`, v2 đổi thành `Cache#get(String)`. Reference `[Cache#read(String)]` không tự viết lại khi method bị rename. Chạy `javadoc` sau đổi API để phát hiện docs hỏng.
+Suppose v1 had `Cache#read(String)` and v2 renames it to `Cache#get(String)`. Reference `[Cache#read(String)]` does not rewrite itself when the method is renamed. Run `javadoc` after API changes to catch broken docs.
 
-Nếu sau này thêm `read(byte[])`, một link `[Cache#read]` không ghi signature có thể mơ hồ. Vì vậy nên **đặt parameter types ngay cả khi hiện chỉ có một overload** trong public API docs.
+If `read(byte[])` is added later, an unparameterized link `[Cache#read]` can turn ambiguous. Thus **include parameter types even when only one overload exists today** in public API docs.
 
-### 16.3. Doclet không nhìn thấy class của module khác
+### 16.3. Doclet Cannot See a Class in Another Module
 
-`-link` cung cấp external HTML metadata, **không thay Java source/module dependency resolution**. Khi link tới `com.example.commons.api.Parser`, phải:
+`-link` supplies external HTML metadata, **not Java source/module dependency resolution**. When linking to `com.example.commons.api.Parser`, ensure:
 
-- Đảm bảo target class hiện diện trong đúng phiên bản dependency.
-- Nếu ở named module, `module-info.java` có `requires` phù hợp và module exports public API.
-- Đảm bảo Javadoc biết dependency qua module path/classpath.
-- Đảm bảo external docs metadata tương thích bản dependency.
-- Không mở rộng `--add-opens` hoặc `--add-exports` trên diện rộng chỉ vì tài liệu chưa resolve.
+- The target class exists in the right dependency version.
+- If in a named module, `module-info.java` has the proper `requires` and the module exports the public API.
+- Javadoc sees the dependency via module path/classpath.
+- External docs metadata matches the dependency version.
+- Do not open `--add-opens` or `--add-exports` broadly just because docs failed to resolve.
 
-### 16.4. Mốc Java 23 vẫn còn giá trị dù API khác tiếp tục phát triển
+### 16.4. Java 23 Milestone Remains Valuable Even as Other APIs Evolve
 
-JEP 467 (Javadoc Markdown) **ổn định từ Java 23**; không liên quan tới việc một API khác ở Java 23 có thể còn preview:
+JEP 467 (Javadoc Markdown) **has been stable since Java 23**; it is unrelated to whether another Java 23 API was still preview:
 
-- **Class-File API**: JEP 466 *Second Preview* ở Java 23; JEP 484 *Final* ở Java 24.
-- **Stream Gatherers**: thành chuẩn từ Java 24; link tới `Gatherer` phải dựa vào platform API của JDK phù hợp.
-- **Virtual threads**: chuẩn từ Java 21; JDK 24 cải tiến pinning (JEP 491) nhưng Javadoc link chỉ mô tả symbol, không chứng minh runtime behavior.
-- **AOT, mật mã hậu lượng tử**: API/flags có thể phụ thuộc JDK version; liên kết tới type mới **chỉ hợp lệ** nếu toolchain biết type đó.
+- **Class-File API**: JEP 466 *Second Preview* in Java 23; JEP 484 *Final* in Java 24.
+- **Stream Gatherers**: standardized in Java 24; links to `Gatherer` depend on the appropriate JDK's platform API.
+- **Virtual threads**: standard since Java 21; JDK 24 improved pinning (JEP 491), yet Javadoc links describe symbols, not runtime behavior.
+- **AOT, post-quantum cryptography**: APIs/flags can depend on JDK version; links to new types **are only valid** if the toolchain knows those types.
 
-Một Markdown viewer độc lập (GitHub/IDE renderer/CommonMark thuần) **không tự hiểu `[String#chars()]` là symbol link**. Cần dùng **standard doclet JDK 23+** và kiểm tra HTML.
+A standalone Markdown viewer (GitHub/IDE renderer/plain CommonMark) **does not automatically understand `[String#chars()]` as a symbol link**. Use the **JDK 23+ standard doclet** and inspect HTML.
 
-## 17. Checklist thực hành
+## 17. Practical Checklist
 
-- [ ] Dùng JDK **23+** cho `///` Markdown documentation comments, **không cần `--enable-preview`**.
-- [ ] Đặt `///` liên tiếp, sát khai báo; dòng trống trong comment vẫn là `///`.
-- [ ] Link type bằng `[Type]` hoặc `[package.Type]`; khi scope mơ hồ, dùng fully qualified.
-- [ ] Link field/enum constant bằng `[Type#FIELD]`, **không** `Type.FIELD`.
-- [ ] Link method bằng `[Type#method(ArgType)]`, gồm parameter types cho overload.
-- [ ] Link constructor bằng `[Type#Type(...)]`, không dùng `#<init>`.
-- [ ] Link array parameter bằng `[String#copyValueOf(char\[\])]`, không để raw `char[]`.
-- [ ] Link package bằng `[java.util]`, link module bằng `[java.base/]` có `/` cuối.
-- [ ] Dùng `[module/package.Type#method(...)]` nếu cần định danh rõ module.
-- [ ] Link nested type bằng `[java.util.Map.Entry]`, không `Map#Entry`.
-- [ ] Không tự bịa link tới method parameter hoặc record component declaration bằng `#param`; dùng `@param` hoặc accessor.
-- [ ] Dùng `[nhãn tự nhiên][Type#member]` cho prose và `[Type]` cho symbol monospace.
-- [ ] Không bọc nguyên Markdown link vào code span nếu muốn tạo hyperlink.
-- [ ] Giữ `{@link}`, `{@linkplain}`, `@see` khi phù hợp; chúng vẫn được hỗ trợ.
-- [ ] User-defined `[label]: URL` phải trong cùng comment và cùng part; tránh dùng trong summary sentence đầu.
-- [ ] Tránh đặt explicit label trùng tên Java element nếu muốn giữ implicit Java link.
-- [ ] Dùng `module-info.java`/`package-info.java` cho module/package public docs.
-- [ ] Với external library, cung cấp Java dependency graph và `-link`/`-linkoffline` metadata.
-- [ ] Dùng `javadoc -Xdoclint:all -Werror`; không che lỗi reference.
-- [ ] Kiểm tra `href`, overload fragments và external URLs sau khi sinh docs.
-- [ ] Pin docs/JDK version và giữ URL versioned khi publish.
-- [ ] Review accessibility/readability của link text và hiệu quả điều hướng.
-- [ ] Không nhầm Javadoc Markdown JEP 467 với Class-File API JEP 466 preview.
+- [ ] Use JDK **23+** for `///` Markdown documentation comments, **no `--enable-preview` needed**.
+- [ ] Place `///` contiguously right before declarations; internal blank lines must still use `///`.
+- [ ] Link types via `[Type]` or `[package.Type]`; use fully qualified when scope is ambiguous.
+- [ ] Link fields/enum constants via `[Type#FIELD]`, **not** `Type.FIELD`.
+- [ ] Link methods via `[Type#method(ArgType)]`, including parameter types for overloads.
+- [ ] Link constructors via `[Type#Type(...)]`, never `#<init>`.
+- [ ] Link array parameters via `[String#copyValueOf(char\[\])]`, never raw `char[]`.
+- [ ] Link packages via `[java.util]`, modules via `[java.base/]` with trailing `/`.
+- [ ] Use `[module/package.Type#method(...)]` when explicit module qualification is needed.
+- [ ] Link nested types via `[java.util.Map.Entry]`, not `Map#Entry`.
+- [ ] Do not invent links to method parameters or record component declarations using `#param`; use `@param` or accessors.
+- [ ] Use `[natural label][Type#member]` for prose and `[Type]` for monospace symbols.
+- [ ] Do not wrap an entire Markdown link inside a code span when wanting a hyperlink.
+- [ ] Keep `{@link}`, `{@linkplain}`, `@see` when appropriate; they remain supported.
+- [ ] User-defined `[label]: URL` must stay in the same comment and same section; avoid in the first summary sentence.
+- [ ] Avoid naming explicit labels after Java elements if wanting implicit Java links preserved.
+- [ ] Use `module-info.java`/`package-info.java` for public module/package docs.
+- [ ] For external libraries, supply both the Java dependency graph and `-link`/`-linkoffline` metadata.
+- [ ] Run `javadoc -Xdoclint:all -Werror`; do not mask reference errors.
+- [ ] Inspect `href`s, overload fragments, and external URLs after generating docs.
+- [ ] Pin docs/JDK versions and keep published URLs versioned.
+- [ ] Review accessibility/readability of link text and navigation effectiveness.
+- [ ] Do not confuse JEP 467 Javadoc Markdown with JEP 466 Class-File API preview.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**1. Javadoc Markdown `///` của Java 23 có cần preview flag không?** Không. Đây là tính năng chính thức của **JEP 467**, tiếp tục có trên JDK 24–27.
+**1. Does Java 23's `///` Markdown Javadoc require a preview flag?** No. It is an official feature of **JEP 467**, continuing on JDK 24–27.
 
-**2. `[java.base/]` và `[java.util]` khác gì?** Link đầu tới **module**, dấu `/` cuối phân biệt module; link sau tới **package**.
+**2. How do `[java.base/]` and `[java.util]` differ?** The first targets a **module** (the trailing `/` distinguishes modules); the second targets a **package**.
 
-**3. Link tới field `CASE_INSENSITIVE_ORDER` của `String` viết sao?** `[String#CASE_INSENSITIVE_ORDER]`.
+**3. How do you write a link to `String`'s `CASE_INSENSITIVE_ORDER` field?** `[String#CASE_INSENSITIVE_ORDER]`.
 
-**4. Link tới hai overload của `String.valueOf` viết sao?** `[String#valueOf(Object)]` và `[String#valueOf(int)]`.
+**4. How do you write links to the two overloads of `String.valueOf`?** `[String#valueOf(Object)]` and `[String#valueOf(int)]`.
 
-**5. Vì sao `[String#copyValueOf(char[])]` có thể bị Markdown parse sai?** Vì `[]` là Markdown syntax; cần `[String#copyValueOf(char\[\])]`.
+**5. Why might `[String#copyValueOf(char[])]` be misparsed by Markdown?** Because `[]` is Markdown syntax; use `[String#copyValueOf(char\[\])]`.
 
-**6. `[List]` được resolve nhờ gì?** Javadoc scope, chẳng hạn `import java.util.List`; có thể dùng `[java.util.List]` để không phụ thuộc import.
+**6. How does `[List]` resolve?** Via Javadoc scope, such as `import java.util.List`; `[java.util.List]` can be used to avoid relying on imports.
 
-**7. Markdown links có dùng trong `@param` và `@return` được không?** Có; nhưng explicit definitions cần tuân thủ comment/part boundaries.
+**7. Can Markdown links be used inside `@param` and `@return`?** Yes; however, explicit definitions must respect comment/section boundaries.
 
-**8. `[một danh sách][List]` và `[List]` có cùng kiểu chữ không?** Không hẳn. Shortcut Java element link thường monospace; nhãn natural language thường plain font.
+**8. Do `[a list][List]` and `[List]` have the same typography?** Not necessarily. Shortcut Java element links are usually monospace; natural-language labels are usually plain font.
 
-**9. `{@link Type#method()}` còn được hỗ trợ sau Java 23 không?** Có, cùng `{@linkplain}` và `@see`.
+**9. Is `{@link Type#method()}` still supported after Java 23?** Yes, along with `{@linkplain}` and `@see`.
 
-**10. Vì sao không đặt `[guide]` ở câu tóm tắt đầu rồi định nghĩa `[guide]: URL` phía sau?** Javadoc không hỗ trợ reference link trong câu đầu dựa vào user-defined definition phía sau; dùng inline URL.
+**10. Why should `[guide]` not appear in the opening summary sentence with `[guide]: URL` defined later?** Javadoc does not support reference links in the first sentence relying on user-defined definitions located later; use an inline URL.
 
-**11. Dùng `[Map#Entry]` cho nested type được không?** Không đúng ý; phải `[java.util.Map.Entry]`.
+**11. Can `[Map#Entry]` be used for a nested type?** Not as intended; write `[java.util.Map.Entry]`.
 
-**12. `javadoc -Xdoclint:all -Werror` có thay external link checker không?** Không. Javadoc kiểm tra symbols/doc syntax, không bảo đảm mọi URL bên ngoài luôn tồn tại.
+**12. Does `javadoc -Xdoclint:all -Werror` replace an external link checker?** No. Javadoc checks symbols/doc syntax, not whether every external URL still exists.
 
-**13. Java compiler chạy được nhưng Javadoc báo `reference not found` có hợp lý không?** Có. Documentation links có ràng buộc riêng; sửa symbol/import/target và giữ DocLint.
+**13. Is it reasonable for the Java compiler to succeed while Javadoc reports `reference not found`?** Yes. Documentation links have their own constraints; fix the symbol/import/target and keep DocLint enabled.
 
-**14. Đổi package của một public class có thể làm docs hỏng không?** Có. Fully qualified links và external URLs có thể đổi; cần cập nhật, kiểm thử, giữ redirects khi có người dùng phiên bản cũ.
+**14. Can changing a public class's package break docs?** Yes. Fully qualified links and external URLs can change; update, test, and maintain redirects for older-version users.
 
-**15. Dùng tài liệu nào để xác định cú pháp hiện hành?** JEP 467 và **Javadoc Guide/Documentation Comment Specification JDK 27**, cùng toolchain publish thực tế.
+**15. Which docs should be consulted for current syntax?** JEP 467 and the **JDK 27 Javadoc Guide / Documentation Comment Specification**, alongside your actual publishing toolchain.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): JDK 23, `///`, implicit Java references và links tới Java elements.
-2. [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): hướng dẫn tại mốc feature xuất hiện.
-3. [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): JavaDoc references, tags và scope.
-4. [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html): cú pháp module/package/type/field/method, array escapes và nhãn tự nhiên.
-5. [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): reference grammar, constructors, nested types, explicit definition scoping và `##`.
-6. [Oracle JDK 27 — The javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `-Xdoclint`, `-Werror`, `-link`, `-linkoffline`, platform links và module-aware docs.
-7. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `-Xlint:dangling-doc-comments` và compilation options.
+1. [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): JDK 23, `///`, implicit Java references, and links to Java elements.
+2. [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): guide at the release when the feature debuted.
+3. [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): JavaDoc references, tags, and scope.
+4. [Oracle JDK 27 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/27/javadoc/using-markdown-documentation-comments.html): syntax for modules/packages/types/fields/methods, array escapes, and natural labels.
+5. [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): reference grammar, constructors, nested types, explicit definition scoping, and `##`.
+6. [Oracle JDK 27 — The javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `-Xdoclint`, `-Werror`, `-link`, `-linkoffline`, platform links, and module-aware docs.
+7. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `-Xlint:dangling-doc-comments` and compilation options.
 8. [Java SE 27 — java.util.List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): type link.
 9. [Java SE 27 — java.lang.String](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): field `CASE_INSENSITIVE_ORDER`, methods `chars`/`copyValueOf`.
-10. [Java SE 27 — java.base module](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/module-summary.html) và [java.util package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/package-summary.html): module/package link.
-11. [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466), [JEP 484 — Class-File API (Final)](https://openjdk.org/jeps/484): phân biệt Javadoc Markdown Java 23 với Class-File API preview cùng thời.
-12. [CommonMark Specification](https://spec.commonmark.org/0.31.2/): Markdown nền; Java symbol resolution là **extension của Javadoc standard doclet** chứ không phải cú pháp mặc định ở mọi viewer.
+10. [Java SE 27 — java.base module](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/module-summary.html) and [java.util package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/package-summary.html): module/package links.
+11. [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466), [JEP 484 — Class-File API (Final)](https://openjdk.org/jeps/484): distinguishing Java 23 Javadoc Markdown from the contemporaneous Class-File API preview.
+12. [CommonMark Specification](https://spec.commonmark.org/0.31.2/): underlying Markdown; Java symbol resolution is an **extension of the Javadoc standard doclet**, not default syntax in arbitrary viewers.
 
-> **Ghi nhớ:** Trong Javadoc Markdown `///` từ **Java 23**, liên kết **module** bằng `[java.base/]`, **package** bằng `[java.util]`, **type** bằng `[String]`, **field** bằng `[String#CASE_INSENSITIVE_ORDER]`, **method** bằng `[String#chars()]` hoặc chữ ký đầy đủ như `[String#copyValueOf(char\[\])]`. Dùng `[nhãn][Type#member]` khi cần text dễ đọc; `{@link}`/`@see` vẫn được hỗ trợ. Luôn xác minh bằng **`javadoc -Xdoclint:all -Werror` và kiểm tra `href`/anchor trong HTML được sinh**, không chỉ bằng việc Java source biên dịch thành công.
-
-
-
-
+> **Remember:** In `///` Javadoc Markdown since **Java 23**, link **modules** with `[java.base/]`, **packages** with `[java.util]`, **types** with `[String]`, **fields** with `[String#CASE_INSENSITIVE_ORDER]`, **methods** with `[String#chars()]` or full signatures like `[String#copyValueOf(char\[\])]`. Use `[label][Type#member]` when wanting readable prose; `{@link}`/`@see` remain supported. Always verify with **`javadoc -Xdoclint:all -Werror` and inspect `href`/anchors in generated HTML**, not solely by Java source compilation succeeding.

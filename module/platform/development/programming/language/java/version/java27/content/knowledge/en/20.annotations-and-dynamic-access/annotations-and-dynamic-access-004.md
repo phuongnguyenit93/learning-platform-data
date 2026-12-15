@@ -1,14 +1,14 @@
-# Reflection với class, record component và generic metadata
+# Reflection with classes, record components, and generic metadata
 
-Trong Java 27, **reflection** là khả năng khám phá cấu trúc của kiểu dữ liệu và, khi được phép, tương tác với thành phần của kiểu đó **tại thời điểm chạy**. Nhờ reflection, một framework có thể đọc tên và kiểu của các thuộc tính, phát hiện annotation, xác định chữ ký method, lấy thông tin generic và xây dựng cơ chế ánh xạ dữ liệu mà không cần biết trước mọi lớp lúc viết mã nguồn.
+In Java 27, **reflection** is the ability to inspect the structure of data types and, when permitted, interact with members of those types **at runtime**. Through reflection, a framework can read property names and types, detect annotations, determine method signatures, retrieve generic information, and build data-mapping mechanisms without knowing every class ahead of time when writing source code.
 
-Chủ đề này đặc biệt hữu ích khi làm việc với **record**. Một record khai báo các *component* ngay trong phần đầu, ví dụ **record Product(String sku, List<String> tags)**. Java cung cấp API riêng **java.lang.reflect.RecordComponent** để truy vấn đúng mô hình record, thay vì cố suy ra cấu trúc đó từ các field thông thường.
+This topic is especially useful when working with **records**. A record declares its *components* right in its header, such as **record Product(String sku, List<String> tags)**. Java provides a dedicated API, **java.lang.reflect.RecordComponent**, to query the record model properly rather than trying to infer that structure from ordinary fields.
 
-Bài học sử dụng các API chính thức vẫn áp dụng trong Java 27: **Class**, **RecordComponent**, **Field**, **Method**, **Constructor**, **Type**, **ParameterizedType**, **TypeVariable**, **WildcardType**, **GenericArrayType**, **AnnotatedType**, **AnnotatedParameterizedType** và annotation runtime. Đồng thời, bài giải thích giới hạn **type erasure** và **strong encapsulation** của Java Platform Module System (JPMS).
+This lesson uses official APIs still applicable in Java 27: **Class**, **RecordComponent**, **Field**, **Method**, **Constructor**, **Type**, **ParameterizedType**, **TypeVariable**, **WildcardType**, **GenericArrayType**, **AnnotatedType**, **AnnotatedParameterizedType**, and runtime annotations. At the same time, it explains the limits of **type erasure** and **strong encapsulation** in the Java Platform Module System (JPMS).
 
-## 1. Khi nào cần reflection?
+## 1. When is reflection needed?
 
-Trong Java, cách truy cập thông thường là **kiểm tra kiểu tại lúc biên dịch**:
+In Java, normal access uses **compile-time type checking**:
 
 ~~~java
 record Customer(String id, String name) {}
@@ -18,9 +18,9 @@ Customer customer = new Customer("C-01", "Lan");
 System.out.println(customer.name());
 ~~~
 
-Trình biên dịch biết **Customer** có accessor **name()**, nên sẽ phát hiện lỗi nếu bạn gọi một method không tồn tại.
+The compiler knows **Customer** has a **name()** accessor, so it catches errors if you call a nonexistent method.
 
-Reflection làm việc với mô tả kiểu và thành phần của nó:
+Reflection operates on type descriptions and their members:
 
 ~~~java
 Class<?> type = Customer.class;
@@ -29,30 +29,30 @@ System.out.println(type.getName());
 System.out.println(type.isRecord());
 ~~~
 
-Kết quả về mặt ý nghĩa:
+Meaningful output:
 
 ~~~text
 Customer
 true
 ~~~
 
-Đối tượng **Class<?>** mô tả một kiểu; nó không phải là instance của record **Customer**. Khi dùng reflection để gọi một accessor hoặc constructor, ta đang chuyển từ **truy cập tĩnh** sang **truy cập động**.
+A **Class<?>** object describes a type; it is not an instance of the **Customer** record. Using reflection to invoke an accessor or constructor switches from **static access** to **dynamic access**.
 
-Các ứng dụng phù hợp:
+Appropriate use cases:
 
-- Framework ánh xạ dữ liệu: đọc record component để map JSON, cơ sở dữ liệu hoặc thông điệp.
-- Validation: đọc annotation và kiểm tra ràng buộc trên kiểu hoặc component.
-- Dependency injection: khám phá constructor và parameter metadata.
-- Công cụ lập tài liệu/schema: mô tả cấu trúc kiểu và generic types.
-- Hệ thống plugin có hợp đồng rõ ràng: tìm những lớp, method được cấu hình cho phép.
+- Data mapping frameworks: reading record components to map JSON, databases, or messages.
+- Validation: reading annotations and checking constraints on types or components.
+- Dependency injection: discovering constructors and parameter metadata.
+- Documentation/schema tools: describing type structures and generic types.
+- Plugin systems with clear contracts: locating configured and permitted classes or methods.
 
-**Không nên mặc định dùng reflection cho logic nghiệp vụ đơn giản.** Nếu kiểu đã biết tại thời điểm biên dịch, gọi method hoặc accessor trực tiếp thường dễ đọc, dễ kiểm tra và dễ refactor hơn.
+**Do not use reflection by default for simple business logic.** When types are known at compile time, calling methods or accessors directly is easier to read, test, and refactor.
 
-## 2. Class<?>: điểm xuất phát để đọc metadata
+## 2. Class<?>: the starting point for reading metadata
 
-Mỗi kiểu Java được biểu diễn ở runtime bởi một đối tượng **Class**.
+Every Java type is represented at runtime by a **Class** object.
 
-Ba cách lấy **Class**:
+Three ways to obtain **Class**:
 
 ~~~java
 Class<String> fromLiteral = String.class;
@@ -66,15 +66,15 @@ System.out.println(fromLiteral == fromInstance); // true
 System.out.println(fromLiteral == fromName);     // true
 ~~~
 
-| Cách lấy | Đặc điểm |
+| Way to obtain | Characteristics |
 |---|---|
-| **SomeType.class** | Kiểu đã biết lúc biên dịch; kiểm tra tên kiểu sớm |
-| **object.getClass()** | Lấy lớp runtime thực tế của một instance; không dùng trực tiếp với **null** |
-| **Class.forName("...")** | Tìm lớp theo tên nhị phân; có thể ném **ClassNotFoundException** và bản một tham số có thể kích hoạt khởi tạo lớp |
+| **SomeType.class** | Type known at compile time; early type-name checking |
+| **object.getClass()** | Gets the actual runtime class of an instance; cannot be used directly on **null** |
+| **Class.forName("...")** | Looks up a class by binary name; may throw **ClassNotFoundException**, and the single-argument overload may trigger class initialization |
 
-Nếu tên lớp đến từ cấu hình hay dữ liệu người dùng, **không tự động tin mọi tên lớp**. Nên dùng danh sách lớp cho phép và tránh tạo instance hay thực thi method chỉ theo chuỗi từ nguồn không đáng tin.
+If class names come from configuration or user input, **do not automatically trust every class name**. Use an allowlist of permitted classes and avoid instantiating classes or executing methods solely from strings originating from untrusted sources.
 
-### 2.1. Những method cơ bản
+### 2.1. Basic methods
 
 ~~~java
 Class<?> type = java.util.ArrayList.class;
@@ -87,50 +87,50 @@ System.out.println(type.isRecord());
 System.out.println(type.getSuperclass());
 ~~~
 
-Một số method thường dùng:
+Commonly used methods:
 
-| API | Dữ liệu cung cấp |
+| API | Data provided |
 |---|---|
-| **getName()** | Tên nhị phân của lớp, có thể gồm package |
-| **getSimpleName()** | Tên ngắn, không bao gồm package |
-| **getPackageName()** | Tên package |
-| **isInterface()**, **isEnum()**, **isRecord()** | Nhận biết các loại khai báo |
-| **getSuperclass()**, **getInterfaces()** | Cấu trúc kế thừa ở mức **Class** |
-| **getDeclaredFields()** | Các field được khai báo trực tiếp trong lớp, không gồm field thừa kế |
-| **getDeclaredMethods()** | Các method được khai báo trực tiếp, có thể gồm private, synthetic hoặc bridge |
-| **getDeclaredConstructors()** | Các constructor được khai báo |
-| **getFields()**, **getMethods()** | Các thành phần **public** được nhìn thấy, bao gồm những thành phần kế thừa phù hợp |
-| **getRecordComponents()** | Các component của record; **null** nếu kiểu không phải record |
-| **getTypeParameters()** | Các biến kiểu generic do lớp/interface khai báo |
-| **getGenericSuperclass()** | Kiểu cha với thông tin generic nếu có |
-| **getGenericInterfaces()** | Các interface với thông tin generic nếu có |
+| **getName()** | Binary name of the class, potentially including package |
+| **getSimpleName()** | Short name, excluding package |
+| **getPackageName()** | Package name |
+| **isInterface()**, **isEnum()**, **isRecord()** | Identifies declaration kinds |
+| **getSuperclass()**, **getInterfaces()** | Inheritance structure at the **Class** level |
+| **getDeclaredFields()** | Fields declared directly in the class, excluding inherited fields |
+| **getDeclaredMethods()** | Methods declared directly, possibly including private, synthetic, or bridge methods |
+| **getDeclaredConstructors()** | Declared constructors |
+| **getFields()**, **getMethods()** | Visible **public** members, including eligible inherited ones |
+| **getRecordComponents()** | Components of a record; **null** if the type is not a record |
+| **getTypeParameters()** | Generic type variables declared by the class/interface |
+| **getGenericSuperclass()** | Superclass with generic information if present |
+| **getGenericInterfaces()** | Interfaces with generic information if present |
 
-Các mảng **getDeclaredMethods()** và **getDeclaredFields()** không có cam kết về thứ tự. Nếu công cụ của bạn tạo schema hoặc báo cáo cần thứ tự cố định, hãy chủ động sắp xếp.
+The arrays returned by **getDeclaredMethods()** and **getDeclaredFields()** make no ordering guarantees. If your tool generates schemas or reports requiring consistent order, sort them explicitly.
 
-**Ngoại lệ quan trọng:** **getRecordComponents()** trả các component theo đúng **thứ tự khai báo trong header record**, vì thứ tự này có ý nghĩa với cấu trúc record.
+**Important exception:** **getRecordComponents()** returns components in the exact **declaration order in the record header**, because that order is significant to the record's structure.
 
-## 3. Record component không giống Field
+## 3. Record components are not the same as Fields
 
-Xét một record:
+Consider a record:
 
 ~~~java
 record Product(String sku, int quantity) {}
 ~~~
 
-Record có các component **sku** và **quantity**, đồng thời trình biên dịch tạo ra các thành phần liên quan như field private/final, accessor và canonical constructor.
+The record has components **sku** and **quantity**, while the compiler generates related members such as private/final fields, accessors, and a canonical constructor.
 
-Chúng có liên hệ, nhưng **không phải một loại metadata duy nhất**:
+They are related, but **they are not a single kind of metadata**:
 
-| Khái niệm | Được biểu diễn bởi | Điều cần biết |
+| Concept | Represented by | What to know |
 |---|---|---|
-| Component trong header record | **RecordComponent** | Tên, kiểu, generic type, annotation, accessor |
-| Field lưu component | **Field** | Thành phần dữ liệu ở cấp field, có access control riêng |
-| Accessor của component | **Method** | Ví dụ **sku()**, **quantity()** |
-| Canonical constructor | **Constructor** | Nhận các tham số tương ứng với component theo thứ tự |
+| Component in record header | **RecordComponent** | Name, type, generic type, annotations, accessor |
+| Backing field storing component | **Field** | Field-level data member, with its own access control |
+| Component accessor | **Method** | For example **sku()**, **quantity()** |
+| Canonical constructor | **Constructor** | Accepts parameters matching the components in order |
 
-Để dựng metadata từ record, **bắt đầu bằng RecordComponent**, không chỉ liệt kê các field. Dùng **getDeclaredFields()** để suy ra component có thể khiến công cụ nhầm các chi tiết triển khai với hợp đồng record.
+To build metadata from a record, **start with RecordComponent**, rather than merely listing fields. Using **getDeclaredFields()** to infer components can cause tools to confuse implementation details with the record contract.
 
-### 3.1. isRecord và getRecordComponents
+### 3.1. isRecord and getRecordComponents
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -148,47 +148,47 @@ if (recordType.isRecord()) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 sku
 quantity
 ~~~
 
-Các trường hợp quan trọng:
+Important cases:
 
-- Với một **record**, **getRecordComponents()** trả mảng theo thứ tự khai báo; record không có component cho mảng độ dài **0**.
-- Với **lớp thường**, **interface**, kiểu nguyên thủy hoặc mảng không phải record, method trả về **null**.
-- Vì vậy, hãy kiểm tra **isRecord()** hoặc **components != null** trước khi duyệt.
+- For a **record**, **getRecordComponents()** returns an array in declaration order; a record with no components returns a length-**0** array.
+- For **regular classes**, **interfaces**, primitives, or non-record arrays, the method returns **null**.
+- Therefore, check **isRecord()** or **components != null** before iterating.
 
 ~~~java
 System.out.println(String.class.isRecord());                 // false
 System.out.println(String.class.getRecordComponents() == null); // true
 ~~~
 
-## 4. Các API chính của RecordComponent
+## 4. Key APIs of RecordComponent
 
-Đối tượng **RecordComponent** cung cấp những method đặc thù:
+A **RecordComponent** object provides specialized methods:
 
-| Method | Mục đích |
+| Method | Purpose |
 |---|---|
-| **getName()** | Tên component được khai báo |
-| **getType()** | Kiểu theo dạng **Class<?>** sau khi xóa tham số generic |
-| **getGenericType()** | Kiểu dưới dạng **Type**, giữ được metadata generic trong khai báo |
-| **getAnnotatedType()** | Kiểu kèm annotation đặt tại vị trí sử dụng kiểu |
-| **getAccessor()** | Đối tượng **Method** đại diện accessor của component |
-| **getDeclaringRecord()** | Đối tượng **Class<?>** của record khai báo component |
-| **getAnnotation(AnnotationType.class)** | Đọc một annotation declaration ở component, nếu có tại runtime |
-| **getAnnotations()** | Mảng annotation được quan sát trên component |
-| **getGenericSignature()** | Chữ ký generic ở mức metadata JVM, không phải API trình bày type chính |
+| **getName()** | Declared component name |
+| **getType()** | Type as **Class<?>** after erasing generic parameters |
+| **getGenericType()** | Type as **Type**, preserving declared generic metadata |
+| **getAnnotatedType()** | Type including annotations placed at type-use positions |
+| **getAccessor()** | **Method** object representing the component's accessor |
+| **getDeclaringRecord()** | **Class<?>** object of the record declaring the component |
+| **getAnnotation(AnnotationType.class)** | Reads a declaration annotation on the component, if present at runtime |
+| **getAnnotations()** | Array of annotations observed on the component |
+| **getGenericSignature()** | Generic signature at JVM metadata level, not the primary type-presentation API |
 
-Ví dụ:
+Example:
 
 ~~~java
 record Basket(String owner, java.util.List<String> items) {}
 ~~~
 
-Với component **items**:
+For the **items** component:
 
 ~~~java
 RecordComponent component =
@@ -199,7 +199,7 @@ System.out.println(component.getType().getTypeName());
 System.out.println(component.getGenericType().getTypeName());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 items
@@ -207,13 +207,13 @@ java.util.List
 java.util.List<java.lang.String>
 ~~~
 
-**getType()** nhận diện kiểu runtime thô là **List**. **getGenericType()** mô tả đúng khai báo **List<String>** còn được lưu trong metadata biên dịch. Hai câu hỏi này khác nhau và không nên dùng thay nhau.
+**getType()** identifies the raw runtime type as **List**. **getGenericType()** accurately describes the **List<String>** declaration retained in compilation metadata. These two questions are different and should not be used interchangeably.
 
-## 5. Ví dụ đầy đủ: quét record và gọi accessor
+## 5. Complete example: scanning a record and invoking accessors
 
-Ví dụ sau dùng **Class**, **RecordComponent**, annotation runtime và **Method.invoke**.
+The following example uses **Class**, **RecordComponent**, runtime annotations, and **Method.invoke**.
 
-Tạo tệp **RecordReflectionDemo.java**:
+Create file **RecordReflectionDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -233,8 +233,8 @@ public class RecordReflectionDemo {
     }
 
     public record Product(
-        @Caption("Mã sản phẩm") String sku,
-        @Caption("Các nhãn") List<String> tags
+        @Caption("Product SKU") String sku,
+        @Caption("Tags") List<String> tags
     ) {}
 
     public static void main(String[] args)
@@ -271,56 +271,56 @@ public class RecordReflectionDemo {
 }
 ~~~
 
-Chạy với JDK 27:
+Run with JDK 27:
 
 ~~~bash
 javac RecordReflectionDemo.java
 java RecordReflectionDemo
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 Record: true
 Name: sku
 Raw: java.lang.String
 Generic: java.lang.String
-Caption: Mã sản phẩm
+Caption: Product SKU
 Value: P-01
 ---
 Name: tags
 Raw: java.util.List
 Generic: java.util.List<java.lang.String>
-Caption: Các nhãn
+Caption: Tags
 Value: [java, reflection]
 ---
 ~~~
 
-### Giải thích từng bước
+### Step-by-step explanation
 
-1. **Product.class** cung cấp Class object cho record.
-2. **isRecord()** xác nhận cấu trúc là record.
-3. **getRecordComponents()** trả hai component theo thứ tự **sku**, **tags**.
-4. **getType()** và **getGenericType()** cho biết kiểu thô và kiểu khai báo đầy đủ.
-5. **getAnnotation(Caption.class)** đọc nhãn được lưu theo chính sách **RUNTIME**.
-6. **getAccessor()** cung cấp method tương ứng với **sku()** hoặc **tags()**.
-7. **accessor.invoke(example)** gọi accessor trên record cụ thể và trả kết quả dưới dạng **Object**.
+1. **Product.class** provides the Class object for the record.
+2. **isRecord()** confirms the structure is a record.
+3. **getRecordComponents()** returns two components in order: **sku**, **tags**.
+4. **getType()** and **getGenericType()** show the raw type and full declared type.
+5. **getAnnotation(Caption.class)** reads the label stored under **RUNTIME** policy.
+6. **getAccessor()** provides the method corresponding to **sku()** or **tags()**.
+7. **accessor.invoke(example)** invokes the accessor on the specific record and returns the result as **Object**.
 
-Đoạn code gọi động accessor để **minh họa metadata**. Nếu bạn đã biết đối tượng là **Product**, cách dùng **example.sku()** hoặc **example.tags()** thường đơn giản và phù hợp hơn.
+The snippet invokes the accessor dynamically to **demonstrate metadata**. When you already know the object is a **Product**, calling **example.sku()** or **example.tags()** is usually simpler and more appropriate.
 
-### 5.1. Lỗi khi invoke
+### 5.1. Errors during invoke
 
-**Method.invoke** có thể gặp:
+**Method.invoke** can encounter:
 
-- **IllegalAccessException** nếu caller không được phép gọi method.
-- **IllegalArgumentException** nếu target/argument không phù hợp.
-- **InvocationTargetException** nếu method được gọi tự ném ngoại lệ; lỗi gốc nằm trong **getCause()**.
+- **IllegalAccessException** if the caller is not permitted to invoke the method.
+- **IllegalArgumentException** if the target/arguments do not match.
+- **InvocationTargetException** if the invoked method itself throws an exception; the underlying error is in **getCause()**.
 
-Khi một framework gọi method do người dùng cung cấp, đừng xóa cause bằng cách tạo thông điệp lỗi mới rồi bỏ ngoại lệ ban đầu. Nên giữ đầy đủ nguyên nhân để dễ chẩn đoán.
+When a framework invokes a user-provided method, do not discard the cause by creating a new error message and dropping the original exception. Preserve the full cause for easier diagnosis.
 
-## 6. Annotation của record component
+## 6. Annotations on record components
 
-Annotation gắn ngữ nghĩa bổ sung vào khai báo hoặc vị trí sử dụng kiểu. Tuy nhiên, **không phải annotation nào cũng còn tồn tại tại runtime**.
+Annotations attach extra semantics to declarations or type-use positions. However, **not every annotation remains present at runtime**.
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -330,22 +330,22 @@ Annotation gắn ngữ nghĩa bổ sung vào khai báo hoặc vị trí sử d�
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **@Retention(RetentionPolicy.RUNTIME)** yêu cầu lưu annotation để reflection có thể đọc.
-- **@Target(ElementType.RECORD_COMPONENT)** xác định annotation được dùng trên record component.
-- **value()** là thành phần của annotation, được đọc qua instance annotation.
+- **@Retention(RetentionPolicy.RUNTIME)** requests storing the annotation so reflection can read it.
+- **@Target(ElementType.RECORD_COMPONENT)** specifies that the annotation is used on record components.
+- **value()** is an element of the annotation, read via the annotation instance.
 
-Sử dụng:
+Usage:
 
 ~~~java
 record Employee(
-    @DisplayName("Mã nhân viên") String employeeId,
-    @DisplayName("Họ tên") String fullName
+    @DisplayName("Employee ID") String employeeId,
+    @DisplayName("Full Name") String fullName
 ) {}
 ~~~
 
-Đọc metadata:
+Reading metadata:
 
 ~~~java
 for (RecordComponent component :
@@ -362,43 +362,43 @@ for (RecordComponent component :
 }
 ~~~
 
-### 6.1. Retention có ý nghĩa gì?
+### 6.1. What does Retention mean?
 
-| Retention | Khả năng quan sát |
+| Retention | Observability |
 |---|---|
-| **SOURCE** | Annotation có trong mã nguồn; không được giữ trong class file |
-| **CLASS** | Có thể được lưu trong class file, nhưng không bắt buộc có mặt qua core reflection tại runtime |
-| **RUNTIME** | Có thể đọc qua các API annotation reflection tương ứng |
+| **SOURCE** | Annotation exists in source code; not kept in class files |
+| **CLASS** | May be stored in class files, but not required to be present via core reflection at runtime |
+| **RUNTIME** | Readable via the corresponding reflection annotation APIs |
 
-Nếu bạn tạo một annotation cho framework runtime mà quên **@Retention(RUNTIME)**, **getAnnotation(...)** có thể trả về **null** dù annotation nhìn thấy rõ trong mã nguồn.
+If you create an annotation for a runtime framework and forget **@Retention(RUNTIME)**, **getAnnotation(...)** can return **null** even though the annotation is clearly visible in source code.
 
-### 6.2. Annotation declaration khác annotation type-use
+### 6.2. Declaration annotations differ from type-use annotations
 
-Hai ví dụ dưới đây biểu đạt hai vị trí khác nhau:
+The two examples below express two different positions:
 
 ~~~java
-// Annotation gắn vào khai báo component:
-@Caption("Nhãn") String name
+// Annotation attached to component declaration:
+@Caption("Label") String name
 
-// Annotation gắn vào cách dùng kiểu:
+// Annotation attached to type use:
 List<@NonBlank String> tags
 ~~~
 
-Với trường hợp thứ nhất, tra bằng **RecordComponent.getAnnotation** nếu annotation nhắm đến **RECORD_COMPONENT** và có retention runtime.
+In the first case, query using **RecordComponent.getAnnotation** if the annotation targets **RECORD_COMPONENT** and has runtime retention.
 
-Với trường hợp thứ hai, annotation nằm trên **String** là một *type argument* bên trong **List**. Cần đi qua **getAnnotatedType()** và **AnnotatedParameterizedType** để đọc đúng vị trí của nó.
+In the second case, the annotation is on **String**, which is a *type argument* inside **List**. You must go through **getAnnotatedType()** and **AnnotatedParameterizedType** to read its exact position.
 
-### 6.3. Vị trí annotation có thể được lan truyền
+### 6.3. Where annotations may propagate
 
-Java có những quy tắc lan truyền annotation từ header record sang các thành phần tương ứng được ngôn ngữ tạo ra, tùy **@Target** và việc khai báo thành phần đó tường minh hay ngầm định.
+Java has rules for propagating annotations from the record header to corresponding language-generated members, depending on **@Target** and whether the member is declared explicitly or implicitly.
 
-Vì vậy, không nên cho rằng annotation trên record component tự động xuất hiện ở **mọi** accessor, field hoặc constructor parameter. Hãy xác định mình muốn đọc annotation trên **component**, **field**, **method** hay **parameter**, rồi dùng đúng API và đúng **@Target**.
+Therefore, do not assume an annotation on a record component automatically appears on **every** accessor, field, or constructor parameter. Determine whether you want to read the annotation on the **component**, **field**, **method**, or **parameter**, and use the matching API and **@Target**.
 
-Với framework thiết kế riêng cho record, đọc trực tiếp **RecordComponent** thường chính xác hơn việc đoán annotation phải nằm ở field hay accessor.
+For frameworks designed specifically for records, reading **RecordComponent** directly is usually more accurate than guessing whether the annotation resides on the field or the accessor.
 
-## 7. Type-use annotation và getAnnotatedType()
+## 7. Type-use annotations and getAnnotatedType()
 
-Ta tạo annotation chỉ dành cho vị trí sử dụng kiểu:
+Let us create an annotation intended solely for type-use positions:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -411,15 +411,15 @@ import java.lang.annotation.Target;
 @interface NonBlank {}
 ~~~
 
-Khai báo record:
+Record declaration:
 
 ~~~java
 record Settings(java.util.List<@NonBlank String> tags) {}
 ~~~
 
-Annotation **@NonBlank** thuộc **kiểu phần tử String** trong **List<String>**, không phải một annotation declaration trên record component **tags**.
+The **@NonBlank** annotation belongs to the **String element type** in **List<String>**, not a declaration annotation on the **tags** record component.
 
-Lấy thông tin:
+Retrieving the information:
 
 ~~~java
 import java.lang.reflect.AnnotatedParameterizedType;
@@ -442,20 +442,20 @@ if (annotated instanceof AnnotatedParameterizedType parameterized) {
 }
 ~~~
 
-Quy trình:
+Process:
 
-1. **getAnnotatedType()** lấy kiểu khai báo có thể chứa type-use annotations.
-2. **AnnotatedParameterizedType** biểu diễn kiểu dạng **List<...>**.
-3. **getAnnotatedActualTypeArguments()** lấy các đối số kiểu đã được chú thích.
-4. Tra **NonBlank** trên type argument thích hợp.
+1. **getAnnotatedType()** retrieves the declared type capable of holding type-use annotations.
+2. **AnnotatedParameterizedType** represents a type of the form **List<...>**.
+3. **getAnnotatedActualTypeArguments()** retrieves the annotated type arguments.
+4. Query **NonBlank** on the appropriate type argument.
 
-Việc annotation tồn tại chỉ là **metadata**. Nó không tự động ngăn tạo **new Settings(List.of(""))**. Phải có code kiểm tra hoặc framework validation thật sự đọc và thực thi quy tắc đó.
+The presence of the annotation is purely **metadata**. It does not automatically prevent creating **new Settings(List.of(""))**. Validation code or a validation framework must actually read and enforce that rule.
 
-## 8. Generic metadata: vì sao cần Type thay vì chỉ Class?
+## 8. Generic metadata: why Type is needed instead of just Class
 
-Java generic sử dụng **type erasure**. Sau biên dịch, phần lớn thông tin về type argument của một object không còn được kiểm tra như một kiểu runtime riêng biệt.
+Java generics use **type erasure**. After compilation, most type argument information of an object is no longer tracked as a distinct runtime type.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.List<String> names = new java.util.ArrayList<>();
@@ -464,9 +464,9 @@ java.util.List<Integer> numbers = new java.util.ArrayList<>();
 System.out.println(names.getClass() == numbers.getClass()); // true
 ~~~
 
-Hai đối tượng có cùng lớp runtime là **ArrayList**, không có hai lớp runtime riêng cho **ArrayList<String>** và **ArrayList<Integer>**.
+Both objects share the same runtime class **ArrayList**; there are no two separate runtime classes for **ArrayList<String>** and **ArrayList<Integer>**.
 
-Tuy nhiên, thông tin generic được **khai báo trong chữ ký thành phần hoặc kiểu** có thể được lưu trong class file và được Java reflection tái hiện dưới dạng **Type**.
+However, generic information **declared in member or type signatures** can be stored in class files and represented by Java reflection as a **Type**.
 
 ~~~java
 record SearchResult(
@@ -483,16 +483,16 @@ System.out.println(component.getGenericType().getTypeName());
 // java.util.List<java.lang.String>
 ~~~
 
-Sự khác biệt cốt lõi:
+Core distinction:
 
-- **Không thể** từ một **new ArrayList<String>()** thông thường suy ra chắc chắn type argument **String** qua **getClass()**.
-- **Có thể** từ khai báo component **List<String> names** lấy được metadata **List<String>** qua **getGenericType()**, nếu metadata được giữ hợp lệ.
+- You **cannot** reliably infer the type argument **String** from an ordinary **new ArrayList<String>()** instance via **getClass()**.
+- You **can** obtain the **List<String>** metadata from the component declaration **List<String> names** via **getGenericType()**, if metadata is properly preserved.
 
-Reflection đọc **khai báo**, không khôi phục một cách kỳ diệu mọi tham số generic của mọi object.
+Reflection reads **declarations**; it does not magically recover every generic parameter of every object.
 
-## 9. Cây các kiểu Type trong java.lang.reflect
+## 9. The Type hierarchy in java.lang.reflect
 
-**Type** là interface chung cho một số dạng kiểu được reflection cung cấp.
+**Type** is the common interface for several type representations provided by reflection.
 
 ~~~mermaid
 flowchart TD
@@ -504,17 +504,17 @@ flowchart TD
     T --> A["GenericArrayType"]
 ~~~
 
-| Dạng Type | Ví dụ khai báo | Trường hợp sử dụng |
+| Type form | Declaration example | Use case |
 |---|---|---|
-| **Class<?>** | **String**, **int**, **String[]**, raw **List** | Kiểu không cần biểu diễn type arguments |
-| **ParameterizedType** | **List<String>**, **Map<String, Integer>** | Kiểu có các type arguments |
-| **TypeVariable<?>** | **T** trong **class Box<T>** | Tham số kiểu được khai báo |
-| **WildcardType** | **?**, **? extends Number**, **? super Integer** | Đại diện wildcard và các bounds |
-| **GenericArrayType** | **T[]**, **List<String>[]** trong chữ ký thích hợp | Mảng có kiểu phần tử là type variable hoặc parameterized type |
+| **Class<?>** | **String**, **int**, **String[]**, raw **List** | Types that do not need type arguments represented |
+| **ParameterizedType** | **List<String>**, **Map<String, Integer>** | Types having type arguments |
+| **TypeVariable<?>** | **T** in **class Box<T>** | Declared type parameter |
+| **WildcardType** | **?**, **? extends Number**, **? super Integer** | Represents wildcards and their bounds |
+| **GenericArrayType** | **T[]**, **List<String>[]** in applicable signatures | Arrays whose component type is a type variable or parameterized type |
 
-Cả **Class<?>** và các interface còn lại đều dùng được method **getTypeName()** để tạo chuỗi mô tả kiểu.
+Both **Class<?>** and the remaining interfaces support **getTypeName()** to produce a descriptive type string.
 
-### 9.1. Truy cập các type arguments của List
+### 9.1. Accessing type arguments of a List
 
 ~~~java
 import java.lang.reflect.ParameterizedType;
@@ -534,18 +534,18 @@ if (type instanceof ParameterizedType parameterized) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 java.util.List
 java.lang.String
 ~~~
 
-Với một record component có kiểu **Map<String, List<Integer>>**, **getGenericType()** cũng cho phép duyệt vào các **ParameterizedType** lồng nhau.
+For a record component typed **Map<String, List<Integer>>**, **getGenericType()** also lets you traverse nested **ParameterizedType** structures.
 
-**Không nên cast mọi Type sang ParameterizedType.** Với một component **String name**, **getGenericType()** có thể là **String.class**, tức **Class<?>**, không phải ParameterizedType.
+**Do not cast every Type to ParameterizedType.** For a **String name** component, **getGenericType()** can be **String.class**, i.e., **Class<?>**, not ParameterizedType.
 
-### 9.2. TypeVariable của record generic
+### 9.2. TypeVariable of a generic record
 
 ~~~java
 record Box<T extends Number>(
@@ -554,7 +554,7 @@ record Box<T extends Number>(
 ) {}
 ~~~
 
-Lấy metadata của type parameter:
+Retrieving type parameter metadata:
 
 ~~~java
 import java.lang.reflect.TypeVariable;
@@ -570,18 +570,18 @@ for (TypeVariable<?> parameter : parameters) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 T
 java.lang.Number
 ~~~
 
-Trong **record Box<T extends Number>**, thành phần **value** có **getGenericType()** là một **TypeVariable** đại diện **T**. Thành phần **history** có **ParameterizedType List<T>**, trong đó type argument cũng là TypeVariable.
+In **record Box<T extends Number>**, the **value** component has a **getGenericType()** that is a **TypeVariable** representing **T**. The **history** component has a **ParameterizedType List<T>**, whose type argument is also a TypeVariable.
 
-Một điểm quan trọng: **Box<Integer>** và **Box<Long>** vẫn dùng cùng **Box.class** ở runtime. Khi chỉ được cung cấp **Box.class**, bạn không biết instance cụ thể đã được gắn tham số kiểu nào trong mã nguồn của người gọi.
+An important point: **Box<Integer>** and **Box<Long>** still share the same **Box.class** at runtime. Given only **Box.class**, you do not know which concrete type argument a specific instance was parameterized with in caller source code.
 
-### 9.3. WildcardType và giới hạn kiểu
+### 9.3. WildcardType and type bounds
 
 ~~~java
 record Statistics(
@@ -612,9 +612,9 @@ if (declared instanceof ParameterizedType listType) {
 }
 ~~~
 
-Với **? extends Number**, upper bound là **java.lang.Number** và danh sách lower bounds rỗng. Với wildcard không khai báo extends tường minh, upper bound mặc định là **Object**.
+For **? extends Number**, the upper bound is **java.lang.Number** and the lower bounds list is empty. For a wildcard without an explicit `extends` bound, the default upper bound is **Object**.
 
-Dùng **getUpperBounds()** và **getLowerBounds()** thay vì cố phân tích chuỗi kết quả của **getTypeName()** bằng regular expression.
+Use **getUpperBounds()** and **getLowerBounds()** instead of trying to parse the string returned by **getTypeName()** with regular expressions.
 
 ### 9.4. GenericArrayType
 
@@ -636,17 +636,17 @@ if (declared instanceof GenericArrayType arrayType) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 T
 ~~~
 
-Nếu component là **String[]**, kiểu khai báo có thể được biểu diễn bằng **Class<?>** của một mảng reifiable. Vì vậy **GenericArrayType** không đại diện cho mọi mảng; nó dành cho mảng mà component type là type variable hoặc parameterized type.
+If the component is **String[]**, the declared type can be represented by **Class<?>** of a reifiable array. Thus **GenericArrayType** does not represent every array; it is for arrays whose component type is a type variable or parameterized type.
 
-## 10. Generic metadata của class, field và method
+## 10. Generic metadata of classes, fields, and methods
 
-Không chỉ record component mới có generic metadata. Java reflection cung cấp API tương ứng trên các khai báo khác.
+Record components are not the only declarations with generic metadata. Java reflection provides corresponding APIs on other declarations.
 
 ### 10.1. Field
 
@@ -668,7 +668,7 @@ System.out.println(field.getGenericType().getTypeName());
 // java.util.List<java.lang.String>
 ~~~
 
-**getType()** cung cấp kiểu thô, **getGenericType()** giữ thông tin khai báo generic.
+**getType()** provides the raw type; **getGenericType()** retains the declared generic info.
 
 ### 10.2. Method
 
@@ -698,9 +698,9 @@ for (java.lang.reflect.Type parameter :
 // java.util.List<java.lang.Integer>
 ~~~
 
-**getDeclaredMethod** cần danh sách kiểu tham số runtime, chẳng hạn **List.class**, chứ không thể truyền trực tiếp **List<Integer>.class** (cú pháp đó không tồn tại).
+**getDeclaredMethod** requires the runtime parameter types, such as **List.class**, rather than passing **List<Integer>.class** directly (no such syntax exists).
 
-### 10.3. Kiểu cha và interface có type arguments
+### 10.3. Superclasses and interfaces with type arguments
 
 ~~~java
 class NameList extends java.util.ArrayList<String> {}
@@ -712,35 +712,35 @@ System.out.println(parent.getTypeName());
 // java.util.ArrayList<java.lang.String>
 ~~~
 
-Điều này không mâu thuẫn với type erasure. **NameList** đã ghi type argument **String** trong khai báo lớp cha; reflection có thể đọc metadata của chính khai báo này.
+This does not contradict type erasure. **NameList** recorded the **String** type argument in its superclass declaration; reflection can read the metadata of that declaration itself.
 
-Đối với interface, sử dụng **getGenericInterfaces()** và duyệt các **Type** tương ứng.
+For interfaces, use **getGenericInterfaces()** and inspect the corresponding **Type** objects.
 
-### 10.4. Metadata của tham số method và constructor
+### 10.4. Metadata of method and constructor parameters
 
-API **Executable.getParameters()** trả các đối tượng **Parameter**. Tuy nhiên, tên tham số thông thường trong class file có thể không được giữ lại, tùy cách biên dịch.
+The **Executable.getParameters()** API returns **Parameter** objects. However, ordinary parameter names in class files may not be retained, depending on how they were compiled.
 
-Với mã cần kiểm tra tên tham số của method/constructor, tùy hoàn cảnh có thể cần tùy chọn biên dịch:
+For code that needs to inspect method/constructor parameter names, depending on the situation a compiler option may be required:
 
 ~~~bash
 javac -parameters Example.java
 ~~~
 
-Sau đó kiểm tra **Parameter.isNamePresent()** trước khi dựa vào **Parameter.getName()**.
+Then check **Parameter.isNamePresent()** before relying on **Parameter.getName()**.
 
-**Riêng tên record component**, dùng **Class.getRecordComponents()** để lấy đúng tên trong header record. Không nên đánh đồng metadata record component với quy tắc giữ tên tham số của method thông thường.
+**Specifically for record component names**, use **Class.getRecordComponents()** to get the exact names from the record header. Do not conflate record component metadata with parameter-name retention rules of ordinary methods.
 
-## 11. Constructor của record và truy cập động
+## 11. Record constructors and dynamic access
 
-Một record có **canonical constructor** với danh sách tham số tương ứng các component theo thứ tự khai báo.
+A record has a **canonical constructor** whose parameter list matches the components in declaration order.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Purchase(String id, int quantity) {}
 ~~~
 
-Có thể lấy constructor theo các kiểu tham số runtime:
+You can obtain the constructor using the runtime parameter types:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -757,11 +757,11 @@ System.out.println(purchase.id());       // P-01
 System.out.println(purchase.quantity()); // 3
 ~~~
 
-Ví dụ này cần xử lý các ngoại lệ reflection phù hợp, chẳng hạn khai báo **throws ReflectiveOperationException** ở method bao quanh.
+This example requires handling the appropriate reflection exceptions, such as declaring **throws ReflectiveOperationException** on the enclosing method.
 
-**Constructor.newInstance** gọi logic constructor thật của record. Nếu canonical constructor kiểm tra dữ liệu và ném ngoại lệ, reflection không bỏ qua bước kiểm tra đó. Ngoại lệ từ constructor được phản ánh qua **InvocationTargetException**.
+**Constructor.newInstance** invokes the actual constructor logic of the record. If the canonical constructor validates data and throws an exception, reflection does not skip that validation. Exceptions from the constructor are surfaced via **InvocationTargetException**.
 
-Ví dụ xử lý:
+Handling example:
 
 ~~~java
 try {
@@ -772,32 +772,32 @@ try {
 }
 ~~~
 
-Để có ngoại lệ trong ví dụ trên, record phải có logic từ chối **quantity < 0**. Với record **Purchase** trống ở đầu mục, truyền **-1** không tự động gây lỗi: **record không tự sinh validation**.
+To produce an exception in the example above, the record must have logic rejecting **quantity < 0**. With the empty **Purchase** record at the top of this section, passing **-1** does not automatically fail: **records do not generate validation automatically**.
 
-Khi ứng dụng cần dựng record từ dữ liệu không đáng tin cậy, vừa phải kiểm tra cấu trúc/kiểu, vừa phải áp dụng ràng buộc nghiệp vụ ở constructor hoặc tầng validation.
+When an application constructs records from untrusted data, it must both validate structure/types and enforce business constraints in constructors or a validation layer.
 
-### 11.1. Không sửa field final của record bằng reflection
+### 11.1. Do not mutate final fields of a record via reflection
 
-Record component tương ứng với field **final** của record. Mô hình record được thiết kế cho dữ liệu ổn định sau khởi tạo; code không nên cố dùng reflection để “mở khóa” và sửa các field đó.
+Record components correspond to **final** fields of the record. The record model is designed for data that remains stable after initialization; code should not attempt to use reflection to “unlock” and modify those fields.
 
-Cách tiếp cận đúng là:
+The proper approach is:
 
-- Gọi canonical constructor để tạo record mới.
-- Dùng accessor để đọc giá trị.
-- Nếu cần trạng thái mutable thực sự, cân nhắc một class có thiết kế thay đổi trạng thái rõ ràng.
+- Invoke the canonical constructor to create a new record.
+- Use accessors to read values.
+- If genuinely mutable state is required, consider a class with an explicit state-mutation design.
 
-Reflection không phải cơ chế bỏ qua hợp đồng bất biến của record.
+Reflection is not a mechanism for bypassing a record's immutability contract.
 
-## 12. Reflection và module encapsulation trong Java 27
+## 12. Reflection and module encapsulation in Java 27
 
-Kể từ khi Java hỗ trợ module, quyền truy cập reflection không chỉ phụ thuộc **public/private** mà còn phụ thuộc module chứa lớp.
+Since Java introduced modules, reflection permissions depend not only on **public/private** but also on the module containing the class.
 
-Hai khái niệm JPMS cần phân biệt:
+Two JPMS concepts to distinguish:
 
-- **exports**: cho phép module khác truy cập các **public types/members** của package theo quy tắc ngôn ngữ.
-- **opens**: cho phép **deep reflection** vào các thành phần không public của package đối với những module được cho phép, phù hợp với các quy tắc truy cập.
+- **exports**: allows other modules to access **public types/members** of a package under language rules.
+- **opens**: allows **deep reflection** into non-public members of a package for authorized modules, subject to access rules.
 
-Ví dụ minh họa một **module-info.java**:
+Example illustrating a **module-info.java**:
 
 ~~~java
 module sample.model {
@@ -807,43 +807,43 @@ module sample.model {
 }
 ~~~
 
-Trong ví dụ giả định này:
+In this hypothetical example:
 
-- Module khác có quan hệ đọc thích hợp có thể dùng public API trong **sample.model.api**.
-- Module **sample.mapper** được phép thực hiện deep reflection vào package **sample.model.internal** theo giới hạn của JPMS.
-- **opens** không đồng nghĩa với việc các class private hoặc package-private tự trở thành kiểu công khai trong mã nguồn.
+- Other modules with appropriate readability can use public APIs in **sample.model.api**.
+- Module **sample.mapper** is permitted to perform deep reflection into package **sample.model.internal** within JPMS boundaries.
+- **opens** does not mean private or package-private classes automatically become public types in source code.
 
-Với record public trong package đã export, công cụ có thể dùng accessor public theo cách thông thường mà không cần deep reflection. Nên ưu tiên hợp đồng public thay vì yêu cầu mở toàn bộ package chỉ để truy xuất dữ liệu.
+With public records in an exported package, tools can use public accessors normally without deep reflection. Prefer public contracts over requesting that entire packages be opened just to retrieve data.
 
-### 12.1. trySetAccessible và giới hạn quyền
+### 12.1. trySetAccessible and permission limits
 
-Khi một **Method**, **Field** hoặc **Constructor** không thể truy cập theo quy tắc thông thường, **AccessibleObject.trySetAccessible()** cho biết có thể bật quyền truy cập phản chiếu hay không:
+When a **Method**, **Field**, or **Constructor** is inaccessible under normal rules, **AccessibleObject.trySetAccessible()** indicates whether reflective access can be enabled:
 
 ~~~java
 java.lang.reflect.Method method =
     SomeType.class.getDeclaredMethod("someMethod");
 
 if (method.trySetAccessible()) {
-    // Chỉ thực hiện nếu thực sự có quyền và cần deep reflection.
+    // Only execute if permission is genuinely granted and deep reflection is needed.
 } else {
-    // Sử dụng public API hoặc thay đổi thiết kế/module config.
+    // Use public API or adjust design/module configuration.
 }
 ~~~
 
-Đoạn trên chỉ là minh họa; **SomeType** và **someMethod** phải được thay bằng kiểu/method thực trong ứng dụng.
+The snippet above is illustrative only; **SomeType** and **someMethod** must be replaced with actual types/methods in the application.
 
-Một số điểm quan trọng:
+Important points:
 
-- **trySetAccessible()** trả **false** nếu không thể bật quyền truy cập.
-- **setAccessible(true)** có thể ném **InaccessibleObjectException** nếu module không cho phép.
-- Truy cập reflection sâu không tự động được phép vào module khác nếu package chưa được mở thích hợp.
-- Không nên coi việc mở mọi package hay thêm tham số JVM bypass là giải pháp mặc định cho thiết kế mới.
+- **trySetAccessible()** returns **false** if reflective access cannot be enabled.
+- **setAccessible(true)** can throw **InaccessibleObjectException** if the module does not permit it.
+- Deep reflective access is not automatically allowed into another module unless the package is appropriately opened.
+- Opening all packages or adding JVM bypass flags should not be treated as the default solution for new designs.
 
-**Không dùng reflection để vô hiệu hóa phân quyền hoặc đọc dữ liệu nhạy cảm** nằm ngoài phạm vi hợp đồng mà ứng dụng được phép truy cập.
+**Do not use reflection to disable authorization or read sensitive data** outside the contract the application is allowed to access.
 
-## 13. Thiết kế một bộ mô tả schema record
+## 13. Designing a record schema describer
 
-Một công cụ giản lược có thể dùng metadata để tạo mô tả record mà không truy cập field private.
+A simplified tool can use metadata to produce a record description without accessing private fields.
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -859,7 +859,7 @@ record ComponentInfo(
 static List<ComponentInfo> describeRecord(Class<?> type) {
     if (!type.isRecord()) {
         throw new IllegalArgumentException(
-            "Chỉ hỗ trợ record: " + type.getName()
+            "Only records are supported: " + type.getName()
         );
     }
 
@@ -877,7 +877,7 @@ static List<ComponentInfo> describeRecord(Class<?> type) {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 record Invoice(String invoiceId, java.util.List<String> lines) {}
@@ -889,35 +889,35 @@ for (ComponentInfo component : describeRecord(Invoice.class)) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 invoiceId => java.lang.String
 lines => java.util.List<java.lang.String>
 ~~~
 
-Ưu điểm của cách thiết kế:
+Advantages of this design:
 
-1. Nhận **Class<?>** thay vì chỉ nhận một kiểu record cố định.
-2. **isRecord()** xác thực loại khai báo hỗ trợ.
-3. Dùng **getRecordComponents()** để giữ đúng danh sách và thứ tự component.
-4. Dùng **getGenericType()** để hiển thị phần generic đã được khai báo.
-5. Trả một danh sách **ComponentInfo** không thể sửa bằng phương thức thêm/xóa.
+1. Accepts **Class<?>** rather than being hardcoded to a single record type.
+2. **isRecord()** validates the supported declaration kind.
+3. Uses **getRecordComponents()** to preserve the exact component list and order.
+4. Uses **getGenericType()** to display declared generic parts.
+5. Returns an unmodifiable list of **ComponentInfo** disallowing add/remove operations.
 
-Đây mới là **bộ mô tả metadata**, chưa phải serializer hoặc validator hoàn chỉnh. Một schema thực tế còn phải xác định nullability, phạm vi giá trị, versioning, type-use annotations và chính sách xử lý type arguments.
+This is only a **metadata describer**, not yet a complete serializer or validator. A real schema also needs to handle nullability, value ranges, versioning, type-use annotations, and policies for processing type arguments.
 
-### 13.1. Không biến mọi Type thành Class<?>
+### 13.1. Do not turn every Type into Class<?>
 
-Đoạn code sau không an toàn:
+The following code is unsafe:
 
 ~~~java
-// Có thể ném ClassCastException:
+// Can throw ClassCastException:
 Class<?> elementType = (Class<?>) component.getGenericType();
 ~~~
 
-Nếu component là **List<String>**, **getGenericType()** trả **ParameterizedType**, không phải Class.
+If the component is **List<String>**, **getGenericType()** returns a **ParameterizedType**, not a Class.
 
-Giải pháp là xử lý từng dạng **Type**:
+The solution is to handle each **Type** form:
 
 ~~~java
 java.lang.reflect.Type type = component.getGenericType();
@@ -935,90 +935,90 @@ if (type instanceof Class<?> raw) {
 }
 ~~~
 
-Ở đây **component** là một **RecordComponent** đã lấy từ record. Mẫu dùng **instanceof** pattern matching và các API phản chiếu chính thức hiện hành của Java 27.
+Here **component** is a **RecordComponent** obtained from a record. The pattern uses **instanceof** pattern matching and official current Java 27 reflection APIs.
 
-## 14. Những giới hạn không nên bỏ qua
+## 14. Limits that should not be overlooked
 
 ### 14.1. Type erasure
 
-Reflection đọc được nhiều chữ ký generic **được khai báo**, nhưng không biết chắc type argument của mọi object tại runtime.
+Reflection reads many **declared** generic signatures, but cannot know the exact type arguments of arbitrary objects at runtime.
 
 ~~~java
 java.util.List<String> strings = new java.util.ArrayList<>();
 Class<?> clazz = strings.getClass();
 ~~~
 
-**clazz** không chứa “String” trong một instance cụ thể như một đối số kiểu runtime. Nếu một thư viện cần biết **List<String>** để ánh xạ dữ liệu, hãy cung cấp **Type** từ một khai báo thích hợp hoặc một đối tượng đại diện kiểu được tạo theo hợp đồng thư viện.
+**clazz** does not hold “String” on a specific instance as a runtime type argument. If a library needs to know **List<String>** for data mapping, supply a **Type** from an appropriate declaration or a type-token object constructed per the library's contract.
 
-### 14.2. Metadata có thể không đủ hoặc không nhất quán
+### 14.2. Metadata may be incomplete or inconsistent
 
-Reflection đọc class file đã được tải. Dữ liệu generic có thể gây lỗi như:
+Reflection reads loaded class files. Generic data can trigger errors such as:
 
-- **GenericSignatureFormatError** nếu generic signature trong class file không hợp lệ.
-- **TypeNotPresentException** nếu chữ ký generic tham chiếu tới một kiểu không hiện diện.
-- **MalformedParameterizedTypeException** nếu một parameterized type không hợp lệ.
+- **GenericSignatureFormatError** if a generic signature in the class file is malformed.
+- **TypeNotPresentException** if a generic signature references an absent type.
+- **MalformedParameterizedTypeException** if a parameterized type is invalid.
 
-Các lỗi này hiếm gặp trong project Java được biên dịch nhất quán nhưng đáng quan tâm khi framework đọc class file từ plugin hoặc thư viện độc lập.
+These errors are rare in consistently compiled Java projects, but worth considering when a framework loads class files from plugins or independent libraries.
 
-### 14.3. Thứ tự duyệt metadata
+### 14.3. Metadata traversal order
 
-**RecordComponent[]** có thứ tự khai báo được bảo đảm; các mảng thông thường từ **getDeclaredMethods()**, **getDeclaredFields()** không có thứ tự ổn định được bảo đảm.
+**RecordComponent[]** has guaranteed declaration order; ordinary arrays from **getDeclaredMethods()** and **getDeclaredFields()** have no guaranteed stable order.
 
-Nếu tạo JSON schema, tài liệu API hoặc cache key từ metadata, hãy dùng thứ tự record component hoặc áp dụng tiêu chí sort tường minh.
+If generating JSON schemas, API docs, or cache keys from metadata, use record component order or apply an explicit sorting criterion.
 
-### 14.4. Hiệu năng và caching
+### 14.4. Performance and caching
 
-Reflection làm việc với metadata ở runtime và việc gọi động có chi phí/đặc tính tối ưu khác lời gọi trực tiếp. Trong framework:
+Reflection works with metadata at runtime, and dynamic invocation has different costs/optimization characteristics than direct calls. In frameworks:
 
-- Khám phá metadata một lần khi khởi tạo adapter.
-- Cache **Method**, **Constructor**, **RecordComponent** hoặc mô tả đã chuẩn hóa khi hợp lý.
-- Lưu ý **ClassLoader** và vòng đời cache khi ứng dụng hỗ trợ plugin tải/gỡ động.
-- Chỉ tối ưu sau khi đo, thay vì giả định mọi lời gọi reflection đều là nút thắt.
+- Discover metadata once during adapter initialization.
+- Cache **Method**, **Constructor**, **RecordComponent**, or normalized descriptors when appropriate.
+- Pay attention to **ClassLoader** and cache lifecycles when an application supports dynamically loading/unloading plugins.
+- Optimize only after measuring, instead of assuming every reflective call is a bottleneck.
 
-### 14.5. Ranh giới tin cậy
+### 14.5. Trust boundaries
 
-Không sử dụng tên lớp, tên method hoặc tên field từ người dùng để tự động gọi **Class.forName**, **Method.invoke** hoặc mở truy cập vào thành phần private mà không có allowlist và kiểm soát quyền.
+Do not take class names, method names, or field names from users to automatically invoke **Class.forName**, **Method.invoke**, or open access to private members without an allowlist and permission checks.
 
-Metadata phản chiếu có thể làm lộ tên nội bộ, annotation hoặc cấu trúc ứng dụng. Chỉ công bố những thông tin nằm trong hợp đồng API được phép.
+Reflective metadata can expose internal names, annotations, or application structure. Only expose information permitted by the API contract.
 
-## 15. So sánh các API thường bị nhầm
+## 15. Comparing commonly confused APIs
 
-| Cặp API | Khác biệt cần nhớ |
+| API pair | Distinction to remember |
 |---|---|
-| **getRecordComponents()** và **getDeclaredFields()** | Component là hợp đồng record; Field là thành phần lưu trữ cấp lớp |
-| **getType()** và **getGenericType()** | Class sau type erasure so với Type mô tả generic khai báo |
-| **getGenericType()** và **getAnnotatedType()** | Loại generic so với cách dùng kiểu kèm annotation |
-| **getAnnotation()** của component và **getAnnotation()** của accessor | Hai vị trí metadata riêng; phụ thuộc target/propagation |
-| **getMethods()** và **getDeclaredMethods()** | Public/inherited so với những method khai báo trực tiếp, mọi mức truy cập |
-| **getSuperclass()** và **getGenericSuperclass()** | Class cha thô so với Type có thể chứa type arguments |
-| **Parameter.getName()** và **RecordComponent.getName()** | Tên tham số method phụ thuộc metadata biên dịch; tên record component có trong Record metadata |
-| **exports** và **opens** | Public API cấp module so với quyền deep reflection |
-| **Method.invoke()** và gọi method trực tiếp | Dynamic invocation so với lời gọi kiểm tra tại compile time |
-| **Class.forName()** và **SomeType.class** | Tải/tra lớp bằng tên động so với kiểu đã biết khi biên dịch |
+| **getRecordComponents()** vs. **getDeclaredFields()** | Component is the record contract; Field is the class-level storage member |
+| **getType()** vs. **getGenericType()** | Class after type erasure vs. Type describing declared generics |
+| **getGenericType()** vs. **getAnnotatedType()** | Generic type vs. type use accompanied by annotations |
+| **getAnnotation()** on component vs. **getAnnotation()** on accessor | Two separate metadata positions; depends on target/propagation |
+| **getMethods()** vs. **getDeclaredMethods()** | Public/inherited vs. directly declared methods of all access levels |
+| **getSuperclass()** vs. **getGenericSuperclass()** | Raw superclass vs. Type potentially carrying type arguments |
+| **Parameter.getName()** vs. **RecordComponent.getName()** | Method parameter names depend on compile metadata; record component names live in Record metadata |
+| **exports** vs. **opens** | Module-level public API vs. deep reflection permission |
+| **Method.invoke()** vs. direct method call | Dynamic invocation vs. compile-time checked call |
+| **Class.forName()** vs. **SomeType.class** | Loading/looking up a class by dynamic name vs. compile-time known type |
 
-## 16. Các lỗi thường gặp và hướng khắc phục
+## 16. Common errors and resolutions
 
-| Lỗi hoặc hiểu nhầm | Tình huống | Cách xử lý |
+| Error or misconception | Situation | Resolution |
 |---|---|---|
-| **NullPointerException** khi duyệt record components | Gọi **getRecordComponents()** trên lớp không phải record | Kiểm tra **isRecord()** trước |
-| **ClassCastException** khi cast Type sang Class | Component có kiểu **List<String>** | Xử lý **ParameterizedType** |
-| Cho rằng **getClass()** lưu đối số generic của object | Một **ArrayList<String>** được tạo trực tiếp | Phân biệt generic signature khai báo và type erasure |
-| Không đọc thấy annotation trong runtime | Annotation mặc định có retention không phải RUNTIME | Khai báo **@Retention(RUNTIME)** |
-| Đọc type-use annotation bằng **component.getAnnotation()** | Annotation nằm trên phần tử kiểu **List<@A String>** | Dùng **getAnnotatedType()** và **AnnotatedParameterizedType** |
-| Dựa vào thứ tự **getDeclaredFields()** | Thứ tự không được bảo đảm | Với record dùng **getRecordComponents()** |
-| Dùng **getDeclaredMethod("f", List<String>.class)** | Không có class literal cho parameterized type | Dùng **List.class** để tra method, rồi đọc generic metadata |
-| **IllegalAccessException** khi invoke | Thành phần không được phép truy cập | Ưu tiên public API; kiểm tra module |
-| **InaccessibleObjectException** khi setAccessible | Package không mở cho deep reflection | Chỉnh thiết kế hoặc **opens** có phạm vi phù hợp |
-| Bỏ cause của **InvocationTargetException** | Method/constructor bên trong ném lỗi | Đọc **getCause()** và giữ nguyên ngữ cảnh |
-| Cố sửa field final của record | Muốn cập nhật một component | Tạo record mới qua constructor |
-| Cho rằng annotation tự thực thi validation | Metadata chưa được một framework đọc | Xây dựng validator hoặc dùng framework thích hợp |
-| Lấy tên tham số tùy ý sau biên dịch | Class không có metadata tên tham số | Dùng **-parameters** khi cần; record component có API riêng |
-| Dùng reflection ở mọi lớp dịch vụ | Tăng độ phức tạp và mất kiểm tra tĩnh | Dùng reflection tại ranh giới framework thật sự cần |
-| Cho tên lớp không tin cậy vào **Class.forName** | Plugin/config bị điều khiển ngoài hệ thống | Dùng danh sách lớp cho phép, xác thực cấu hình |
+| **NullPointerException** iterating record components | Calling **getRecordComponents()** on a non-record class | Check **isRecord()** first |
+| **ClassCastException** casting Type to Class | Component typed **List<String>** | Handle **ParameterizedType** |
+| Assuming **getClass()** stores an object's generic arguments | Directly instantiated **ArrayList<String>** | Distinguish declared generic signatures from type erasure |
+| Annotation not readable at runtime | Annotation defaults to non-RUNTIME retention | Declare **@Retention(RUNTIME)** |
+| Reading a type-use annotation with **component.getAnnotation()** | Annotation sits on type argument **List<@A String>** | Use **getAnnotatedType()** and **AnnotatedParameterizedType** |
+| Relying on **getDeclaredFields()** order | Order is not guaranteed | For records, use **getRecordComponents()** |
+| Calling **getDeclaredMethod("f", List<String>.class)** | No class literal exists for parameterized types | Pass **List.class** to look up the method, then read generic metadata |
+| **IllegalAccessException** on invoke | Member is not accessible | Prefer public APIs; check module config |
+| **InaccessibleObjectException** on setAccessible | Package not opened for deep reflection | Adjust design or use scoped **opens** |
+| Discarding cause of **InvocationTargetException** | Inner method/constructor threw an error | Read **getCause()** and preserve context |
+| Trying to mutate a record's final field | Wanting to update a component | Create a new record via constructor |
+| Assuming annotations enforce validation automatically | Metadata has not been read by a framework | Build a validator or use an appropriate framework |
+| Retrieving arbitrary parameter names after compilation | Class lacks parameter-name metadata | Use **-parameters** when needed; record components have their own API |
+| Using reflection in every service class | Increases complexity and loses static checks | Use reflection at framework boundaries where genuinely needed |
+| Passing untrusted class names to **Class.forName** | Plugins/config externally controlled | Use an allowlist and validate configuration |
 
-## 17. Bài thực hành
+## 17. Practice exercise
 
-Hãy xây dựng một công cụ tạo schema cho các record:
+Build a schema generator tool for records:
 
 ~~~java
 record User(
@@ -1028,36 +1028,36 @@ record User(
 ) {}
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Hàm **describe(Class<?> type)** chỉ chấp nhận record; nếu không phải record thì báo lỗi rõ ràng.
-2. Với mỗi component, xuất **name**, **raw type**, **generic type**, theo đúng thứ tự khai báo.
-3. Với component **roles**, lấy **String** từ **List<String>** bằng **ParameterizedType**.
-4. Với component **scores**, lấy hai type arguments **String** và **Integer** từ **Map<String, Integer>**.
-5. Tạo annotation declaration **@Label** có **@Target(RECORD_COMPONENT)** và **@Retention(RUNTIME)** để hiển thị tên tiếng Việt.
-6. Thêm type-use annotation vào một phần tử generic, rồi đọc bằng **AnnotatedParameterizedType**.
-7. Viết kiểm thử cho một lớp thường để bảo đảm code không duyệt một mảng **null**.
-8. Kiểm tra framework không cần deep reflection vào private fields khi chỉ muốn đọc record components và gọi accessor public.
+1. A **describe(Class<?> type)** method must only accept records; if not a record, report a clear error.
+2. For each component, output **name**, **raw type**, and **generic type**, in exact declaration order.
+3. For the **roles** component, extract **String** from **List<String>** using **ParameterizedType**.
+4. For the **scores** component, extract the two type arguments **String** and **Integer** from **Map<String, Integer>**.
+5. Create a declaration annotation **@Label** with **@Target(RECORD_COMPONENT)** and **@Retention(RUNTIME)** to display a localized label.
+6. Add a type-use annotation to a generic element, then read it using **AnnotatedParameterizedType**.
+7. Write a test for an ordinary class to ensure code does not iterate a **null** array.
+8. Verify the framework does not need deep reflection into private fields when only reading record components and invoking public accessors.
 
-Bài thực hành này giúp bạn xây dựng đúng tư duy: **metadata được mô tả có kiểu**, không phải chỉ là chuỗi có thể ghép tùy ý.
+This exercise helps build the right mindset: **metadata is modeled with types**, not just arbitrary concatenated strings.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Reflection** cho phép khám phá kiểu và thành phần Java tại runtime; chỉ nên dùng khi thực sự cần dynamic metadata hoặc invocation.
-- **Class<?>** là điểm vào để kiểm tra kiểu và đọc method, field, constructor, generic và record metadata.
-- **Class.isRecord()** kiểm tra một lớp có phải record hay không.
-- **Class.getRecordComponents()** trả các **RecordComponent** theo thứ tự khai báo, hoặc **null** với kiểu không phải record.
-- **RecordComponent.getName/getType/getGenericType/getAccessor** là các API cốt lõi để mô tả record.
-- **getType()** trả dạng **Class<?>**; **getGenericType()** trả **Type** có thể giữ type arguments từ khai báo.
-- **Type** có các dạng **Class**, **ParameterizedType**, **TypeVariable**, **WildcardType**, **GenericArrayType**; đừng cast tất cả về Class.
-- **Type erasure** khiến runtime object không tự mang đầy đủ đối số generic, nhưng signature của class/method/component vẫn có thể giữ generic metadata.
-- Annotation muốn đọc tại runtime phải có retention phù hợp; **RECORD_COMPONENT** và **TYPE_USE** là hai vị trí khác nhau.
-- **getAnnotatedType()** dùng để tìm type-use annotations, kể cả bên trong parameterized types.
-- Reflection phải tuân theo module access; **exports** không đồng nghĩa **opens**, và **setAccessible(true)** không bỏ qua mọi ranh giới module.
-- Tránh chỉnh sửa record field bằng reflection; đọc qua accessor và tạo record mới bằng constructor.
-- Kiểm tra lỗi invocation qua **InvocationTargetException.getCause()**, cache metadata có chủ đích và không cho dữ liệu không tin cậy tự quyết định lớp/method được gọi.
+- **Reflection** lets you inspect Java types and members at runtime; use it only when dynamic metadata or invocation is genuinely required.
+- **Class<?>** is the entry point for checking types and reading method, field, constructor, generic, and record metadata.
+- **Class.isRecord()** checks whether a class is a record.
+- **Class.getRecordComponents()** returns **RecordComponent** objects in declaration order, or **null** for non-record types.
+- **RecordComponent.getName/getType/getGenericType/getAccessor** are the core APIs for describing records.
+- **getType()** returns **Class<?>**; **getGenericType()** returns **Type** which may retain declared type arguments.
+- **Type** has forms **Class**, **ParameterizedType**, **TypeVariable**, **WildcardType**, and **GenericArrayType**; do not cast everything to Class.
+- **Type erasure** means runtime objects do not carry full generic arguments themselves, yet class/method/component signatures can retain generic metadata.
+- Annotations meant to be read at runtime must have appropriate retention; **RECORD_COMPONENT** and **TYPE_USE** are distinct positions.
+- **getAnnotatedType()** is used to find type-use annotations, including inside parameterized types.
+- Reflection must respect module access; **exports** does not mean **opens**, and **setAccessible(true)** does not bypass all module boundaries.
+- Avoid modifying record fields via reflection; read via accessors and create new records via constructors.
+- Inspect invocation errors via **InvocationTargetException.getCause()**, cache metadata intentionally, and never let untrusted data dictate which classes/methods get called.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html)
 - [Java SE 27 API — RecordComponent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/RecordComponent.html)

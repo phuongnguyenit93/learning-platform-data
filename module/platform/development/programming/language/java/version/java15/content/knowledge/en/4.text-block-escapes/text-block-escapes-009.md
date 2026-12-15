@@ -1,22 +1,22 @@
-# Lồng đoạn mã có text block trong text block khác (Java 15+)
+# Nesting Java Code with Text Blocks Inside Another Text Block (Java 15+)
 
-## 1. Hiểu đúng yêu cầu “lồng”
+## 1. Understanding the "Nesting" Requirement Properly
 
-**Text block** là một cách viết `String` nhiều dòng bằng cặp dấu phân định `"""`, được chuẩn hóa thành tính năng chính thức từ **Java 15** và vẫn sử dụng trong Java hiện đại. Khi muốn viết **một đoạn mã Java chứa text block** ngay bên trong **một text block khác**, ta thường đang làm công việc **sinh mã nguồn**, tạo ví dụ minh họa, xây dựng template, hoặc tạo fixture cho kiểm thử.
+A **text block** is a way of writing a multiline `String` using `"""` delimiters, standardized as an official feature in **Java 15** and still used in modern Java. When you want to write **a Java code snippet containing a text block** inside **another text block**, you are usually doing **code generation**, writing documentation examples, building templates, or creating test fixtures.
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-1. **Mã Java bên ngoài:** chương trình đang biên dịch, có một text block mang tên `generated`.
-2. **Chuỗi `generated` tại runtime:** chứa **văn bản mã nguồn Java**, trong đó có các dấu `"""` của text block bên trong.
-3. **Mã Java được sinh ra:** nếu lưu chuỗi ấy thành file `.java` rồi biên dịch, text block bên trong lúc này mới được Java phân tích như cú pháp nguồn; khi chạy, nó tạo ra một `String` khác.
+1. **Outer Java code:** the program currently compiling, which contains a text block named `generated`.
+2. **The `generated` string at runtime:** holds **Java source code text**, including the `"""` delimiters of the inner text block.
+3. **Generated Java code:** once that string is saved to a `.java` file and compiled, the inner text block is parsed by Java as source syntax; when run, it produces a separate `String`.
 
-Vì thế, đây **không phải** một cú pháp lồng trực tiếp hai String literal đang hoạt động cùng lúc. Ở lớp ngoài, nội dung bên trong chỉ là **ký tự của một chuỗi**. Nó chỉ trở thành mã Java thực sự khi được biên dịch riêng.
+Therefore, this is **not** direct nesting of two live string literals at the same time. At the outer layer, the inner text is merely **characters of a string**. It only becomes real Java code when compiled separately.
 
-**Kết quả cần đạt:** tạo đúng dấu `"""` trong mã được sinh ra; giữ đúng các dấu gạch chéo ngược (`\`), xuống dòng và lề; có thể lưu, biên dịch và chạy mã được sinh ra.
+**Target outcome:** produce proper `"""` delimiters in the generated code; preserve backslashes (`\`), newlines, and indentation; and be able to save, compile, and run the generated code.
 
-## 2. Vấn đề chính: ba dấu nháy kép trùng với delimiter của text block ngoài
+## 2. Main Issue: Triple Double Quotes Colliding with the Outer Delimiter
 
-Giả sử muốn sinh ra đoạn Java sau:
+Suppose you want to generate the following Java snippet:
 
 ```java
 String message = """
@@ -25,21 +25,21 @@ String message = """
 System.out.print(message);
 ```
 
-Nếu chép nguyên cả hai cụm `"""` này vào phần nội dung của **text block ngoài**, Java có thể hiểu chúng là dấu **đóng của text block ngoài**, khiến những dòng sau trở thành các token không hợp lệ. Đó là lỗi cú pháp khi biên dịch chương trình sinh mã.
+If you paste both `"""` sequences verbatim into the content of the **outer text block**, Java may treat them as the **closing delimiter of the outer text block**, turning subsequent lines into invalid tokens. That results in a compile error in the generator program.
 
-Cách giải quyết đúng theo đặc tả Java là **escape dấu nháy kép đầu tiên** trong mỗi cụm ba dấu nháy kép cần xuất hiện ở nội dung:
+The proper solution per the Java specification is to **escape the first double quote** of each triple-quote delimiter that needs to appear in the content:
 
-| Trong source của **text block ngoài** | Chuỗi được tạo ở runtime |
+| In the source of the **outer text block** | String produced at runtime |
 | --- | --- |
 | `\"""` | `"""` |
 | `String message = \"""` | `String message = """` |
 | `\""";` | `""";` |
 
-Trong `\"""`, dấu `\` áp dụng cho **dấu nháy đầu tiên**; hai dấu nháy tiếp theo được giữ nguyên. Khi Java xử lý escape, bốn ký tự nguồn gồm `\` và ba dấu `"` trở thành **ba dấu `"` trong chuỗi kết quả**. Cách viết này gọn và rõ hơn việc escape từng dấu nháy của cả bộ ba.
+In `\"""`, the `\` applies to the **first double quote**; the next two quotes are kept as-is. When Java translates escapes, the four source characters `\` and three `"` become **three `"` characters in the resulting string**. This notation is shorter and clearer than escaping every quote in the triple.
 
-**Chỉ escape các cụm nháy kép tạo delimiter:** dấu nháy kép đơn lẻ trong một text block, như `String name = "Mai";`, thường **không cần** escape. Trong Java text block, dấu `"` riêng lẻ được phép xuất hiện nguyên dạng.
+**Escape only the quote sequences that form delimiters:** standalone double quotes inside a text block, such as `String name = "Mai";`, usually **do not need** escaping. In Java text blocks, isolated `"` characters are permitted directly.
 
-Ví dụ nguyên lý (chỉ là **đoạn minh họa**, chưa phải chương trình độc lập):
+Conceptual example (an **illustrative snippet only**, not a standalone program):
 
 ```java
 String source = """
@@ -50,11 +50,11 @@ String source = """
         """;
 ```
 
-Giá trị `source` **sau khi chương trình ngoài biên dịch** chính là đoạn mã Java đầu mục này, với dấu `"""` thật và không còn dấu `\` trước delimiter bên trong.
+The value of `source` **after the outer program compiles** is the exact Java snippet from the start of this section, with real `"""` delimiters and no remaining `\` before the inner delimiters.
 
-## 3. Ví dụ đầy đủ: chương trình ngoài sinh file Java chứa text block
+## 3. Complete Example: Outer Program Generating a Java File with a Text Block
 
-Tạo file **`NestedTextBlockDemo.java`** với nội dung sau. Chương trình sử dụng các API chuẩn `java.nio.file`, không cần thư viện ngoài, tương thích từ Java 15 trở lên:
+Create the file **`NestedTextBlockDemo.java`** with the following content. The program uses standard `java.nio.file` APIs, needs no external libraries, and is compatible with Java 15 and later:
 
 ```java
 import java.io.IOException;
@@ -87,22 +87,22 @@ public class NestedTextBlockDemo {
 }
 ```
 
-Các điểm cần quan sát:
+Key observations:
 
-- `generated` là **một** text block hợp lệ của chương trình `NestedTextBlockDemo`.
-- Hai chỗ `\"""` trong **nội dung** chính là dấu mở và đóng text block của file `GeneratedSnippet.java` sẽ được tạo ra. Chúng không đóng text block bên ngoài.
-- `Files.writeString` ghi **nội dung chuỗi đã được Java xử lý escape**, chứ không ghi nguyên dấu `\` dùng để escape delimiter ở source ngoài. UTF-8 được đặt tường minh để ghi file ổn định.
-- Dùng `System.out.print` trong mã được sinh ra vì `text` đã kết thúc bằng newline; nếu dùng `println` sẽ in thêm một newline nữa.
-- Hai phép `contains` kiểm tra rằng mã nguồn sinh ra có `"""` và **không còn** `\` thừa ngay trước bộ ba dấu nháy.
+- `generated` is **one** valid text block in `NestedTextBlockDemo`.
+- The two `\"""` occurrences in the **content** become the opening and closing delimiters of the text block in `GeneratedSnippet.java`. They do not close the outer text block.
+- `Files.writeString` writes the **string content after Java escape processing**, not the raw `\` used to escape delimiters in the outer source. UTF-8 is specified explicitly for deterministic file output.
+- `System.out.print` is used in the generated code because `text` already ends with a newline; using `println` would print an extra newline.
+- The two `contains` checks verify that the generated source contains `"""` and **no longer** has a stray `\` right before the triple quotes.
 
-Trong thư mục chứa file, dùng JDK có `javac` hỗ trợ mức `--release 15` (ví dụ một bản JDK LTS mới, được hỗ trợ) để biên dịch và chạy:
+In the directory containing the file, use a JDK whose `javac` supports `--release 15` (for example, a current supported LTS JDK) to compile and run:
 
 ```bash
 javac --release 15 -encoding UTF-8 NestedTextBlockDemo.java
 java -cp . NestedTextBlockDemo
 ```
 
-**stdout chính xác của chương trình ngoài:**
+**Exact stdout of the outer program:**
 
 ```text
 Created: GeneratedSnippet.java
@@ -110,7 +110,7 @@ Has triple quotes: true
 Has unwanted slash: false
 ```
 
-Sau khi chạy, chương trình tạo file **`GeneratedSnippet.java`** với nội dung đúng như sau (đây là **kết quả sinh ra**, bạn không cần tự gõ lại file):
+After running, the program creates **`GeneratedSnippet.java`** with the exact contents below (this is **generated output**, so you do not need to type it manually):
 
 ```java
 public class GeneratedSnippet {
@@ -123,36 +123,36 @@ public class GeneratedSnippet {
 }
 ```
 
-Tiếp tục biên dịch và chạy **file mới được sinh**:
+Next, compile and run the **newly generated file**:
 
 ```bash
 javac --release 15 -encoding UTF-8 GeneratedSnippet.java
 java -cp . GeneratedSnippet
 ```
 
-**stdout chính xác của chương trình bên trong:**
+**Exact stdout of the inner program:**
 
 ```text
 Xin chao tu text block ben trong!
 ```
 
-Text block `text` trong chương trình sinh ra chứa `"Xin chao tu text block ben trong!\n"`, nên trên stdout có một ký tự LF ngay sau dấu `!`. Không cần `--enable-preview`: text blocks đã là tính năng **chính thức từ Java 15**.
+The text block `text` in the generated program holds `"Xin chao tu text block ben trong!\n"`, so stdout has one LF character right after `!`. No `--enable-preview` is required: text blocks have been a **standard feature since Java 15**.
 
-Nếu sử dụng JDK mới để biên dịch ví dụ Java 15, `--release 15` giới hạn cú pháp, API Java SE và bytecode theo Java 15. Bài học này không yêu cầu cài hoặc triển khai một runtime Java 15 đã hết vòng đời hỗ trợ; có thể chạy các class trên một JVM hiện đại phù hợp.
+If you use a newer JDK to compile a Java 15 example, `--release 15` constrains syntax, Java SE APIs, and bytecode to Java 15. This lesson does not require installing or deploying an end-of-life Java 15 runtime; the classes can run on a suitable modern JVM.
 
-## 4. Tại sao lề có thể thay đổi khi “lồng” hai text block?
+## 4. Why Can Indentation Change When "Nesting" Two Text Blocks?
 
-Một text block Java không phải bản sao nguyên byte của những gì nhìn thấy trong editor. Trình biên dịch xử lý theo trình tự:
+A Java text block is not a byte-for-byte copy of what appears in an editor. The compiler processes it in sequence:
 
-1. Chuẩn hóa các ký tự kết thúc dòng thành **LF**.
-2. Loại **incidental indentation**, tức khoảng trắng lề mà Java xác định là do cách trình bày source, dựa trên các dòng và vị trí delimiter đóng.
-3. Sau cùng mới giải mã các escape như `\"`, `\\`, `\n`, `\s` và `\t`.
+1. Normalize line terminators to **LF**.
+2. Strip **incidental indentation**, i.e., leading whitespace Java determines comes from source formatting, based on the content lines and closing delimiter placement.
+3. Finally decode escapes such as `\"`, `\\`, `\n`, `\s`, and `\t`.
 
-Với ví dụ trước, **bước loại lề của text block ngoài** diễn ra trước, để tạo ra file có các dòng Java được thụt 0, 4, 8 và 16 dấu cách. Khi **biên dịch file được sinh**, trình biên dịch lại thực hiện bước loại lề **độc lập** cho text block bên trong. Sau hai lần xử lý, nội dung cuối cùng là dòng thông báo không còn lề thừa.
+In the earlier example, **indentation stripping of the outer text block** runs first, producing a file with Java lines indented by 0, 4, 8, and 16 spaces. When **compiling the generated file**, the compiler performs indentation stripping **independently** on the inner text block. After both passes, the final value is the message line with no leftover indentation.
 
-### Tác động của delimiter đóng
+### Effect of the Closing Delimiter
 
-Thay đổi vị trí thụt lề của dấu `"""` **đóng** có thể thay đổi số space mà Java loại bỏ. Ví dụ sau là đoạn Java minh họa riêng lẻ:
+Changing the indentation of the **closing** `"""` can alter how many spaces Java strips. The following is a standalone illustrative Java snippet:
 
 ```java
 String a = """
@@ -166,30 +166,30 @@ String b = """
     """;
 ```
 
-`a` chứa `"one\ntwo\n"`. `b` chứa `"    one\n    two\n"` vì delimiter đóng của `b` lùi trái **4 space** so với phần nội dung. Nếu chuỗi này là **mã nguồn được sinh ra**, bốn space thừa có thể khiến mã kém đọc hoặc ảnh hưởng dữ liệu nằm trong text block bên trong.
+`a` holds `"one\ntwo\n"`. `b` holds `"    one\n    two\n"` because `b`'s closing delimiter is shifted **4 spaces** to the left of the content. If that string is **generated source code**, four extra spaces can make the code harder to read or affect data inside the inner text block.
 
-**Thực hành:** đặt delimiter đóng theo lề dự kiến; giữ các dòng text block dùng cùng một loại ký tự thụt lề (thường là space). **Một tab không phải bốn space** trong thuật toán xác định incidental indentation của Java; trộn tab và space có thể khiến kết quả không như mắt nhìn trên IDE.
+**Practice:** align the closing delimiter with the intended indentation; keep all lines of a text block using the same indentation character (typically spaces). **One tab does not equal four spaces** in Java's incidental-indentation algorithm; mixing tabs and spaces can make the result differ from how it looks in an IDE.
 
-### Dòng cuối và newline
+### Last Line and Newlines
 
-Nếu delimiter đóng ở dòng riêng, text block thường có **LF ở cuối chuỗi**. Nếu delimiter đóng nằm ngay sau ký tự cuối của dòng nội dung, sẽ **không tự thêm** LF đó. Có thể chủ động dùng escape continuation `\` ngay trước xuống dòng để loại newline khi phù hợp, nhưng với đoạn mã Java sinh ra, thường dễ kiểm tra hơn khi kết thúc file bằng newline.
+If the closing delimiter is on its own line, the text block normally has a **trailing LF**. If the closing delimiter sits immediately after the last content character, no trailing LF is added automatically. You can deliberately use a `\` line-continuation escape right before a line break to suppress a newline when appropriate, though for generated Java files it is usually easier to inspect when the file ends with a newline.
 
-Chỉ dựa vào việc code được **tô màu hoặc trông đúng** trong editor là chưa đủ. Hãy in `generated` hoặc mở file đã ghi để kiểm tra thực tế mã nguồn sẽ được biên dịch.
+Relying solely on code **syntax highlighting or visual appearance** in an editor is not enough. Print `generated` or open the written file to inspect the exact source code that will be compiled.
 
-## 5. Lưu ý hai tầng escape: dấu nháy, backslash và newline
+## 5. Watch Out for Two Escape Layers: Quotes, Backslashes, and Newlines
 
-Khi một source ngoài tạo ra source bên trong, một ký tự có thể đi qua **hai lần xử lý escape**, một lần ở mỗi lần biên dịch. Nên xác định mình muốn có gì ở từng lớp:
+When outer source generates inner source, a character may go through **two escape-processing passes**, one at each compilation. Determine what you want at each layer:
 
-| Muốn có trong mã Java sinh ra | Viết trong text block **ngoài** | Lý do |
+| Desired in generated Java code | Write in the **outer** text block | Reason |
 | --- | --- | --- |
-| Delimiter text block: `"""` | `\"""` | Ngăn ba dấu nháy đóng sớm text block ngoài |
-| Một literal trong source: `"Hi"` | `"Hi"` | Dấu nháy riêng lẻ không cần escape trong text block |
-| Escape newline của source: `\n` (hai ký tự `\` và `n`) | `\\n` | Dấu `\` đầu là escape, kết quả còn `\n` cho compiler bên trong xử lý |
-| Escape tab của source: `\t` (hai ký tự `\` và `t`) | `\\t` | Giữ nguyên escape cần có trong file được sinh |
-| Backslash thật trong source: `\\` | `\\\\` | Mỗi lần xử lý escape `\\` tạo một backslash |
-| Dấu phần trăm `%` trong source | `%` | Text block không có nội suy/format tự động; chỉ cần `%%` nếu sau đó thực sự đưa template qua `formatted`/`format` |
+| Text block delimiter: `"""` | `\"""` | Prevents triple quotes from prematurely closing the outer text block |
+| A literal in source: `"Hi"` | `"Hi"` | Standalone double quotes do not need escaping in a text block |
+| Source newline escape: `\n` (two chars `\` and `n`) | `\\n` | The first `\` escapes the second, leaving `\n` for the inner compiler |
+| Source tab escape: `\t` (two chars `\` and `t`) | `\\t` | Preserves the escape required in the generated file |
+| Literal backslash in source: `\\` | `\\\\` | Each escape pass turns `\\` into one backslash |
+| Percent sign `%` in source | `%` | Text blocks do not auto-format/interpolate; use `%%` only if actually passing the template to `formatted`/`format` |
 
-Minh họa ngắn về escape nhiều tầng (đoạn Java **chưa phải một chương trình độc lập**):
+Short illustration of multi-layer escaping (this Java snippet is **not yet a standalone program**):
 
 ```java
 String source = """
@@ -197,51 +197,51 @@ String source = """
         """;
 ```
 
-`source` chứa **một dòng mã Java**, trong đó đoạn `"A\nB"` là sáu ký tự nguồn tương ứng với dấu `"`, `A`, `\`, `n`, `B`, dấu `"`. Nếu lưu thành file Java hợp lệ và biên dịch, `String value` của chương trình bên trong sẽ chứa **newline thật giữa A và B**. Nếu trong text block ngoài dùng `"A\nB"`, Java sẽ chuyển `\n` thành ký tự LF **quá sớm** và có thể làm hỏng dòng Java được sinh.
+`source` holds **one line of Java code**, where `"A\nB"` is six source characters: `"`, `A`, `\`, `n`, `B`, `"`. When saved to a valid Java file and compiled, the inner program's `String value` will contain a **real newline between A and B**. If the outer text block used `"A\nB"`, Java would turn `\n` into an LF character **too early**, likely breaking the generated Java line.
 
-Tương tự, muốn một text block được sinh ra chứa **ký tự backslash** nguyên dạng, hãy đếm đủ các tầng cần escape. Dùng `String.contains(...)`, độ dài chuỗi hoặc in mã nguồn ra file để kiểm tra.
+Likewise, if a generated text block needs to hold **literal backslash** characters, count every required escape layer. Use `String.contains(...)`, string length, or write the source to a file to verify.
 
-**Không dùng Unicode escape như `\u0022` để “né” delimiter.** Unicode escapes trong Java có quy tắc xử lý rất sớm ở cấp mã nguồn và dễ gây lỗi tinh vi; `\"""` đã là cách được đặc tả và tài liệu Oracle khuyến nghị cho ba dấu nháy lồng.
+**Do not use Unicode escapes like `\u0022` to "dodge" delimiters.** Java Unicode escapes are processed very early at the source level and easily introduce subtle bugs; `\"""` is the specification-backed and Oracle-recommended way to embed triple quotes.
 
-## 6. Các lỗi phổ biến và cách sửa
+## 6. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| `javac` báo lỗi text block chưa kết thúc hoặc các token lạ tại dòng mã lồng | Viết `"""` trực tiếp làm đóng text block **ngoài** | Đổi mỗi delimiter lồng thành `\"""` trong source ngoài |
-| File được sinh vẫn có dấu `\` trước `"""` | Escape quá nhiều lần, ví dụ `\\\"""` | Đếm số lớp escape; kiểm tra file đầu ra có đúng ba dấu nháy không |
-| File sinh ra biên dịch lỗi dù chương trình ngoài chạy thành công | Một `String` hợp lệ không bảo đảm **nội dung của nó** là source Java hợp lệ | Lưu file đúng tên `public class`, chạy `javac` riêng cho mã được sinh |
-| Text block bên trong tạo chuỗi có khoảng trắng đầu dòng | Lề hoặc delimiter đóng không theo bố cục dự kiến | Kiểm tra raw file được sinh; chỉnh indentation và tránh trộn tab/space |
-| Nội dung `\n` bị biến thành newline sớm | Chỉ escape một tầng, trong khi cần giữ escape cho compiler thứ hai | Trong text block ngoài dùng `\\n` để file sinh ra chứa `\n` |
-| Chuỗi sinh ra có newline cuối không mong muốn | Đặt delimiter đóng ở dòng riêng | Điều chỉnh vị trí delimiter/continuation đúng mục tiêu; so sánh `length`, `endsWith("\n")` |
-| Code sinh ra chứa giá trị người dùng làm vỡ dấu nháy hoặc cấu trúc source | Ghép trực tiếp dữ liệu vào Java source mà không escape/validate | Dùng biểu diễn literal Java chính xác, kiểm tra dữ liệu; với dữ liệu không tin cậy, tránh biên dịch/chạy mã sinh ra tùy ý |
-| Trình biên dịch không nhận `--release 15` | JDK compiler không hỗ trợ mức source yêu cầu | Kiểm tra `javac -version` và `javac --help`; dùng JDK compiler phù hợp |
+| `javac` reports an unclosed text block or unexpected tokens on the nested code line | Wrote `"""` verbatim, closing the **outer** text block | Change each nested delimiter to `\"""` in the outer source |
+| Generated file still has `\` before `"""` | Escaped too many times, e.g. `\\\"""` | Count escape layers; verify the output file has exactly three quotes |
+| Generated file fails to compile even though outer program succeeds | A valid `String` does not guarantee **its contents** are valid Java source | Save the file matching the `public class` name and run `javac` separately on generated code |
+| Inner text block produces leading spaces | Indentation or closing delimiter does not match expected layout | Inspect the raw generated file; fix indentation and avoid mixing tabs/spaces |
+| `\n` turns into a newline too early | Escaped only one layer when the second compiler needed the escape | In the outer text block write `\\n` so the generated file contains `\n` |
+| Generated string has an unwanted trailing newline | Closing delimiter placed on its own line | Adjust delimiter or line-continuation placement; check `length` and `endsWith("\n")` |
+| Generated code embeds user values that break quotes or source structure | Interpolated raw data into Java source without escaping/validation | Use proper Java literal representation and validate input; for untrusted data, avoid compiling/running arbitrary generated code |
+| Compiler rejects `--release 15` | JDK compiler does not support that source level | Check `javac -version` and `javac --help`; use a suitable JDK compiler |
 
-Lưu ý: có thể viết `\"\"\"` để escape **từng** dấu nháy trong ba dấu, nhưng điều đó làm code khó đọc hơn. Oracle khuyến nghị chỉ escape **dấu đầu tiên** của mỗi cụm ba nháy kép, tức `\"""`. Nếu đoạn mã chứa **nhiều hơn ba dấu nháy liên tiếp**, hãy phân tích toàn bộ chuỗi nháy để không vô tình tạo một delimiter khác.
+Note: you can write `\"\"\"` to escape **every** quote in the triple, though that makes the code harder to read. Oracle recommends escaping only the **first quote** of each triple double-quote sequence, i.e., `\"""`. If code contains **more than three consecutive quotes**, analyze the entire quote run so you do not accidentally create another delimiter.
 
-## 7. Dùng cách nào khi dự án ngày càng lớn?
+## 7. Which Approach Scales as a Project Grows?
 
-**Chỉ có vài đoạn Java nhúng, ví dụ tài liệu hoặc test:** dùng text block ngoài với `\"""` cho delimiter lồng và `\\` cho backslash cần giữ; giữ lề nhất quán và có kiểm thử so sánh nội dung file được sinh.
+**Only a few embedded Java snippets, such as docs or tests:** use an outer text block with `\"""` for nested delimiters and `\\` for backslashes to preserve; keep indentation consistent and add tests checking generated file contents.
 
-**Template Java lớn, có nhiều text block hoặc nhiều tầng lồng:** cân nhắc lưu mã mẫu trực tiếp trong file resource `.java` hoặc `.txt` riêng, rồi đọc bằng `Files.readString(path, StandardCharsets.UTF_8)`. File mẫu lúc đó chứa `"""` tự nhiên, không cần tăng số tầng escape trong chương trình sinh mã. Có thể dùng template engine đã được dự án quản lý nếu thật sự cần nội suy dữ liệu, nhưng đừng thêm dependency chỉ để né một bộ ba dấu nháy.
+**Large Java templates with many text blocks or multiple nesting levels:** consider storing template code directly in separate `.java` or `.txt` resource files and reading them with `Files.readString(path, StandardCharsets.UTF_8)`. The template file then contains natural `"""` without multiplying escape layers in generator code. You can use a project-managed template engine if data interpolation is genuinely needed, but avoid adding a dependency solely to dodge triple quotes.
 
-**Sinh mã theo cấu trúc:** khi phải tạo nhiều class, method hoặc expression từ dữ liệu, có thể dùng thư viện tạo Java source theo cấu trúc (nếu đáp ứng yêu cầu bảo trì của dự án) thay vì nối các chuỗi phức tạp. Điều quan trọng là bảo đảm mã sinh ra biên dịch được và đầu vào không được tùy ý biến thành mã thực thi.
+**Structured code generation:** when generating many classes, methods, or expressions from data, consider a structured Java source generation library (if it fits project maintainability) rather than complex string concatenation. Ensure generated code compiles and untrusted input cannot become executable code arbitrarily.
 
-**Kiểm thử tối thiểu:** chạy chương trình sinh mã; so sánh file đầu ra với nội dung mong đợi; biên dịch file đầu ra; chạy và khẳng định stdout hoặc giá trị trả về. Việc compiler ngoài chấp nhận một text block **không kiểm tra** chất lượng của Java source nằm trong chuỗi đó.
+**Minimum testing:** run the generator; compare the output file with expected contents; compile the output file; run it and assert stdout or return values. The outer compiler accepting a text block **does not validate** the Java source inside that string.
 
-## 8. Checklist trước khi hoàn thành
+## 8. Pre-Completion Checklist
 
-1. Text block ngoài mở bằng `"""` theo sau bởi xuống dòng, đóng đúng vị trí lề.
-2. **Mọi** delimiter `"""` cần xuất hiện bên trong mã được sinh đều được viết thành `\"""` trong source ngoài.
-3. Dấu `\` có chủ đích trong mã sinh ra được escape đủ số tầng; đặc biệt kiểm tra `\n`, `\t` và đường dẫn.
-4. Output thực tế không có `\` thừa trước bộ ba dấu `"""`.
-5. File `.java` được sinh có tên phù hợp `public class`, encoding ổn định và indentation hợp lệ.
-6. Biên dịch **cả chương trình sinh mã lẫn chương trình được sinh** trên Java phù hợp; chạy chương trình được sinh để đối chiếu stdout.
-7. Chỉ dùng tính năng **text blocks đã chính thức từ Java 15**, không cần cơ chế preview, API đã loại bỏ hay một runtime Java 15 không còn được hỗ trợ.
+1. Outer text block opens with `"""` followed by a newline and closes at the proper indentation.
+2. **Every** `"""` delimiter intended to appear in generated code is written as `\"""` in the outer source.
+3. Intentional `\` characters in generated code are escaped for the proper number of layers; check `\n`, `\t`, and paths in particular.
+4. Actual output has no leftover `\` before `"""`.
+5. Generated `.java` file name matches its `public class`, with consistent encoding and valid indentation.
+6. Compile **both the generator and the generated program** on an appropriate Java version; run the generated program to verify stdout.
+7. Rely only on **text blocks standardized since Java 15**, without preview flags, removed APIs, or an unsupported Java 15 runtime.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Java Language Specification, `3.10.6 Text Blocks`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6
-- Oracle, *Programmer's Guide to Text Blocks*, phần **Embedded Triple Quotes**, **Translation of Escape Sequences** và hướng dẫn G8: https://docs.oracle.com/en/java/javase/25/text-blocks/index.html
-- Oracle, *Text Blocks* trong tài liệu Java hiện đại: https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
+- Oracle, *Programmer's Guide to Text Blocks*, sections **Embedded Triple Quotes**, **Translation of Escape Sequences**, and guideline G8: https://docs.oracle.com/en/java/javase/25/text-blocks/index.html
+- Oracle, *Text Blocks* in modern Java documentation: https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
 
-Các nguyên tắc này áp dụng với Java 15 và Java hiện đại. Đối với môi trường thực tế, dùng JDK/JVM còn được nhà cung cấp hỗ trợ, và đặt `--release` phù hợp khi muốn mã có thể biên dịch theo mức Java 15.
+These principles apply to Java 15 and modern Java. For real-world environments, use a vendor-supported JDK/JVM and set `--release` appropriately when targeting Java 15 compatibility.

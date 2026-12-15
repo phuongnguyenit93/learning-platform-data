@@ -1,39 +1,39 @@
-# Đọc allocation sample theo stack trace để tìm điểm tạo đối tượng
+# Reading Allocation Samples by Stack Trace to Locate Object Creation Sites
 
-Java Flight Recorder (JFR) có event **jdk.ObjectAllocationSample** để lấy mẫu hoạt động cấp phát object. Mỗi mẫu cho biết class của object được ghi nhận, trọng số cấp phát (**weight**), thread và stack trace tại vị trí lấy mẫu. Khi nhóm và tổng hợp weight theo class hoặc stack trace, có thể tìm ra những đường code đang tạo nhiều áp lực cấp phát bộ nhớ.
+Java Flight Recorder (JFR) provides the **jdk.ObjectAllocationSample** event to sample object allocation activity. Each sample reports the class of the recorded object, the allocation weight (**weight**), the thread, and the stack trace at the sampling point. By grouping and summing weight by class or stack trace, you can identify which code paths are creating significant memory allocation pressure.
 
-Đọc allocation sample không chỉ là tìm class có nhiều mẫu. Cần kết hợp ba góc nhìn: **objectClass** cho biết loại object, **weight** giúp ước lượng lượng cấp phát được đại diện, còn **stackTrace** chỉ ra đường gọi dẫn tới điểm tạo object. Bài học này trình bày quy trình từ recording tới call site, cách diễn giải dữ liệu và cách xác nhận hiệu quả sau khi tối ưu.
+Reading allocation samples is not just about finding the class with the most samples. You need to combine three perspectives: **objectClass** tells you the type of object, **weight** helps estimate the represented allocation volume, and **stackTrace** points to the call path leading to object creation. This lesson covers the workflow from recording to call site, how to interpret the data, and how to verify effectiveness after optimizing.
 
-## 1. Allocation sample cung cấp thông tin gì?
+## 1. What Information Do Allocation Samples Provide?
 
-Event **jdk.ObjectAllocationSample** được bổ sung trong JDK 16 và vẫn được hỗ trợ trong các JDK hiện đại. Những field quan trọng gồm:
+The **jdk.ObjectAllocationSample** event was added in JDK 16 and remains supported in modern JDKs. Important fields include:
 
-| Field | Ý nghĩa khi phân tích |
+| Field | Meaning during analysis |
 | --- | --- |
-| **objectClass** | Class của object được chọn làm mẫu, ví dụ **byte[]**, **String** hoặc **OrderDto** |
-| **weight** | Trọng số mẫu tính bằng byte, dùng để ước lượng allocation pressure |
-| **eventThread** | Thread thực hiện hoạt động cấp phát được lấy mẫu |
-| **stackTrace** | Call stack tại điểm ghi nhận mẫu, giúp truy ngược đường code tạo object |
-| **startTime** | Thời điểm mẫu được ghi nhận trong recording |
+| **objectClass** | Class of the sampled object, such as **byte[]**, **String**, or **OrderDto** |
+| **weight** | Sample weight in bytes, used to estimate allocation pressure |
+| **eventThread** | Thread performing the sampled allocation |
+| **stackTrace** | Call stack at the point where the sample was recorded, helping trace back to object-creating code |
+| **startTime** | Timestamp when the sample was recorded in the recording |
 
-Điểm quan trọng nhất là **weight không phải kích thước chính xác của riêng object được chọn làm mẫu**. Đây là trọng số tương đối đại diện cho lượng cấp phát được lấy mẫu. JFR dùng sampling để giảm overhead thay vì phát event cho mọi object; khi tổng hợp weight của nhiều mẫu theo class, thread hoặc stack trace, kết quả tạo ra ước lượng thống kê về allocation pressure.
+The most important point is that **weight is not the exact size of the sampled object itself**. It is a relative weight representing the sampled amount of allocation. JFR uses sampling to reduce overhead instead of emitting an event for every object; when summing the weights of multiple samples by class, thread, or stack trace, the result forms a statistical estimate of allocation pressure.
 
-Vì vậy, cần phân biệt hai chỉ số:
+Therefore, distinguish between two metrics:
 
-- **Số mẫu (sample count):** số event đã được ghi nhận cho một nhóm.
-- **Tổng weight:** lượng cấp phát ước lượng được đại diện bởi các mẫu trong nhóm đó.
+- **Sample count:** the number of events recorded for a group.
+- **Total weight:** the estimated allocation amount represented by the samples in that group.
 
-Một nhóm có nhiều event chưa chắc có tổng weight lớn nhất. Ngược lại, một số mẫu có weight cao có thể đại diện cho lượng cấp phát đáng kể. Khi xếp hạng hot spot, hãy xem cả hai, nhưng ưu tiên tổng weight và tỷ trọng theo mục tiêu giảm allocation.
+A group with many events does not necessarily have the largest total weight. Conversely, a few samples with high weight can represent substantial allocation. When ranking hot spots, examine both, while prioritizing total weight and share relative to the goal of reducing allocations.
 
-## 2. Hiểu mối quan hệ giữa class, thread và stack trace
+## 2. Understanding the Relationship Between Class, Thread, and Stack Trace
 
-Một allocation sample nên được đọc như một dấu vết gồm ba câu hỏi:
+An allocation sample should be read as a trace answering three questions:
 
-1. **Object nào được cấp phát?** Xem **objectClass**.
-2. **Luồng nào thực hiện?** Xem **eventThread**.
-3. **Đường code nào dẫn tới allocation?** Xem **stackTrace**.
+1. **Which object is being allocated?** Inspect **objectClass**.
+2. **Which thread is executing it?** Inspect **eventThread**.
+3. **Which code path leads to the allocation?** Inspect **stackTrace**.
 
-Ví dụ minh họa một event được in ra:
+Illustrative example of a printed event:
 
 ~~~text
 jdk.ObjectAllocationSample {
@@ -51,57 +51,57 @@ jdk.ObjectAllocationSample {
 }
 ~~~
 
-Đây là dữ liệu minh họa để giải thích cách đọc:
+This is illustrative data to explain how to read an event:
 
-- **byte[]** là class của object được chọn làm mẫu.
-- **768.0 kB** là weight của mẫu, không phải kết luận rằng một mảng byte duy nhất có kích thước 768 KB.
-- **http-nio-8080-exec-7** là thread đang xử lý request.
-- Stack trace dẫn từ thao tác cấp phát trong thư viện tới các phương thức ứng dụng như **InvoiceFormatter.format()** và **InvoiceService.createReceipt()**.
+- **byte[]** is the class of the sampled object.
+- **768.0 kB** is the weight of the sample, not a conclusion that a single byte array is 768 KB in size.
+- **http-nio-8080-exec-7** is the thread handling the request.
+- The stack trace leads from the allocation operation in the standard library to application methods such as **InvoiceFormatter.format()** and **InvoiceService.createReceipt()**.
 
-Khi đọc stack trace, hãy tìm frame thuộc code ứng dụng gần điểm cấp phát, sau đó đi ngược các caller để hiểu vì sao đường code đó được gọi thường xuyên. Các frame thư viện như **Arrays.copyOf()** hoặc phương thức xử lý chuỗi có thể là nơi cấp phát trực tiếp; frame ứng dụng phía trên thường cho biết nghiệp vụ nào kích hoạt allocation.
+When reading a stack trace, look for application code frames near the allocation site, then walk upward through callers to understand why that code path is invoked frequently. Library frames such as **Arrays.copyOf()** or string-handling methods may be the direct allocation site; the application frames above them usually reveal which business operation triggered the allocation.
 
-Không kết luận chỉ dựa vào tên class. Ví dụ, **byte[]** có thể được tạo bởi xử lý ảnh, đọc file, mã hóa, nén, chuyển đổi chuỗi hoặc thư viện mạng. Stack trace và thread giúp phân biệt các nguyên nhân này.
+Do not draw conclusions from the class name alone. For instance, **byte[]** can be created by image processing, file reading, encoding, compression, string conversion, or networking libraries. The stack trace and thread help distinguish these causes.
 
-## 3. Ghi recording có đủ dữ liệu allocation
+## 3. Capturing a Recording with Sufficient Allocation Data
 
-Trước khi phân tích, hãy bảo đảm recording bật event allocation sample và stack trace. Cấu hình JFR **profile** thường phù hợp cho một phiên profiling ngắn:
+Before analyzing, ensure the recording enables allocation sample events and stack traces. The JFR **profile** configuration is generally suitable for a short profiling session:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=allocation-profile.jfr,settings=profile,duration=3m -jar app.jar
 ~~~
 
-Chạy workload đại diện trong thời gian recording. Nếu ứng dụng đang hoạt động, có thể bắt đầu recording bằng **jcmd**:
+Run a representative workload during the recording. If the application is already running, you can start a recording with **jcmd**:
 
 ~~~bash
 jcmd <pid> JFR.start name=AllocationProfile settings=profile duration=3m filename=allocation-profile.jfr
 ~~~
 
-Cấu hình **profile** thu thập nhiều dữ liệu hơn **default**, nên thường phù hợp với phiên điều tra có giới hạn thời gian. Với recording dài hạn, cân nhắc **default** và đánh giá overhead trong môi trường triển khai.
+The **profile** configuration collects more data than **default**, making it suited for time-bounded investigations. For long-term recordings, consider **default** and evaluate overhead in the deployment environment.
 
-Sau khi recording kết thúc, kiểm tra tổng quan:
+After the recording ends, check the summary:
 
 ~~~bash
 jfr summary allocation-profile.jfr
 ~~~
 
-Xác nhận recording có thời lượng phù hợp và có event **jdk.ObjectAllocationSample**. Nếu event không xuất hiện, kiểm tra cấu hình JFC và workload: event có thể chưa được bật, recording quá ngắn hoặc khoảng ghi không có allocation phù hợp.
+Confirm that the recording has an appropriate duration and contains **jdk.ObjectAllocationSample** events. If the event does not appear, check the JFC configuration and workload: the event might not be enabled, the recording might be too short, or no matching allocations occurred during the window.
 
-## 4. In allocation sample và stack trace bằng jfr
+## 4. Printing Allocation Samples and Stack Traces with jfr
 
-Dùng **jfr print** để xem event:
+Use **jfr print** to inspect events:
 
 ~~~bash
 jfr print --events jdk.ObjectAllocationSample --stack-depth 20 allocation-profile.jfr
 ~~~
 
-Các tham số:
+Parameters:
 
-- **--events jdk.ObjectAllocationSample** chỉ in event allocation sample.
-- **--stack-depth 20** yêu cầu hiển thị tối đa 20 frame stack trace để có thêm ngữ cảnh caller.
+- **--events jdk.ObjectAllocationSample** prints only allocation sample events.
+- **--stack-depth 20** requests displaying up to 20 stack trace frames for additional caller context.
 
-Nếu output dài, có thể chuyển kết quả vào file văn bản để tìm kiếm hoặc lọc theo class và tên package. Không nên đọc recording bằng cách in toàn bộ event khi ứng dụng có nhiều hoạt động; lọc đúng event trước sẽ dễ tập trung hơn.
+If the output is long, you can redirect it to a text file to search or filter by class and package name. Avoid reading a recording by printing all events when the application is busy; filtering to the right events first makes it easier to focus.
 
-Ví dụ một số mẫu cùng class nhưng khác stack trace:
+Example of multiple samples with the same class but different stack traces:
 
 ~~~text
 objectClass = byte[]
@@ -122,76 +122,76 @@ stackTrace = [
 ]
 ~~~
 
-Hai mẫu đều liên quan tới **byte[]**, nhưng đường cấp phát khác nhau. Mẫu thứ nhất xuất phát từ xử lý hóa đơn; mẫu thứ hai đến từ đọc file. Nếu chỉ xem tổng allocation theo class, hai nguồn này sẽ bị gộp lại và khó xác định phương án tối ưu phù hợp.
+Both samples involve **byte[]**, but the allocation paths differ. The first sample originates from invoice processing; the second comes from file reading. If you only view total allocations by class, these two sources are merged together, making it harder to decide on the right optimization strategy.
 
-## 5. Nhóm mẫu theo class để tìm loại object nổi bật
+## 5. Grouping Samples by Class to Find Prominent Object Types
 
-Bắt đầu bằng việc xem class nào có tổng weight cao. Một bảng tổng hợp minh họa:
+Start by seeing which classes have high total weight. An illustrative summary table:
 
-| Class | Sample count | Tổng weight | Tỷ trọng |
+| Class | Sample count | Total weight | Share |
 | --- | ---: | ---: | ---: |
 | **byte[]** | 420 | 1.8 GB | 45% |
 | **String** | 510 | 1.1 GB | 28% |
 | **HashMap$Node** | 180 | 620 MB | 15% |
 | **OrderDto** | 95 | 480 MB | 12% |
 
-Số liệu trên chỉ minh họa cách xếp hạng, không phải kết quả benchmark hoặc recording thực tế.
+The figures above merely illustrate ranking, not actual benchmark or recording results.
 
-Cách diễn giải:
+How to interpret:
 
-- **byte[]** có tổng weight lớn nhất: kiểm tra thao tác sao chép buffer, chuyển đổi dữ liệu, đọc file, mã hóa hoặc nén.
-- **String** có sample count cao: xem xử lý chuỗi, parse, format, ghép chuỗi hoặc tạo chuỗi trung gian.
-- **HashMap$Node** có weight đáng chú ý: xem code tạo map mới, mở rộng map hoặc nạp nhiều entry.
-- **OrderDto** xuất hiện nhiều: xác định DTO có thực sự cần tạo ở từng bước hay có thể giảm bước chuyển đổi dữ liệu.
+- **byte[]** has the largest total weight: check buffer copying, data conversion, file reading, encryption, or compression.
+- **String** has a high sample count: examine string processing, parsing, formatting, concatenation, or intermediate string creation.
+- **HashMap$Node** has notable weight: inspect code creating new maps, resizing maps, or inserting many entries.
+- **OrderDto** appears frequently: determine whether the DTO truly needs to be created at every step or if data conversion steps can be reduced.
 
-Không tối ưu một class chỉ vì nó đứng đầu bảng. Allocation có thể là chi phí cần thiết để biểu diễn kết quả nghiệp vụ. Hãy xem class đó được tạo ở đâu, có thể tránh tạo lặp lại không và nó có ảnh hưởng tới GC hoặc latency hay không.
+Do not optimize a class simply because it tops the table. Allocations may be a necessary cost to represent business results. Check where the class is created, whether repeated creation can be avoided, and whether it impacts GC or latency.
 
-## 6. Nhóm theo stack trace để tìm call site
+## 6. Grouping by Stack Trace to Locate Call Sites
 
-Sau khi xác định class nổi bật, chuyển sang nhóm mẫu theo stack trace. Mục tiêu là tìm phương thức hoặc đường gọi chịu trách nhiệm cho phần lớn weight.
+After identifying prominent classes, move to grouping samples by stack trace. The goal is to find the methods or call paths responsible for the majority of the weight.
 
-Một ví dụ tổng hợp theo call site:
+An example aggregation by call site:
 
-| Stack trace / phương thức ứng dụng | Class nổi bật | Tổng weight | Nhận định ban đầu |
+| Stack trace / application method | Prominent classes | Total weight | Initial assessment |
 | --- | --- | ---: | --- |
-| **InvoiceFormatter.format()** | **byte[]**, **String** | 920 MB | Có thể tạo nhiều dữ liệu chuỗi hoặc buffer trung gian |
-| **FileImporter.readChunk()** | **byte[]** | 610 MB | Kiểm tra kích thước và vòng đời buffer |
-| **OrderMapper.toDto()** | **OrderDto**, **HashMap$Node** | 430 MB | Kiểm tra chuyển đổi và tạo collection lặp lại |
+| **InvoiceFormatter.format()** | **byte[]**, **String** | 920 MB | May be creating many intermediate strings or buffers |
+| **FileImporter.readChunk()** | **byte[]** | 610 MB | Inspect buffer size and lifecycle |
+| **OrderMapper.toDto()** | **OrderDto**, **HashMap$Node** | 430 MB | Check repeated conversions and collection creation |
 
-Tổng weight theo stack trace giúp xác định call site nào đáng điều tra trước. Một phương thức có thể xuất hiện trong nhiều stack trace khác nhau; khi đó, hãy xem tổng hợp theo method hoặc theo nhánh stack phù hợp với câu hỏi.
+Total weight by stack trace helps identify which call sites to investigate first. A method may appear in multiple different stack traces; in that case, view the aggregation by method or by the stack branch relevant to your question.
 
-### Đọc stack trace theo hướng từ allocation tới caller
+### Reading stack traces from allocation to caller
 
-Khi mở một stack trace:
+When opening a stack trace:
 
-1. Xác định frame gần thao tác cấp phát trực tiếp, thường là phương thức thư viện hoặc constructor.
-2. Tìm frame đầu tiên thuộc package của ứng dụng.
-3. Đọc các caller phía trên để hiểu đường xử lý nghiệp vụ.
-4. So sánh các stack trace cùng class để phát hiện nhiều nguồn cấp phát khác nhau.
-5. Ưu tiên call site có tổng weight cao và xuất hiện trong workload quan trọng.
+1. Identify the frame closest to the direct allocation operation, typically a library method or constructor.
+2. Find the first frame belonging to an application package.
+3. Read the callers above it to understand the business processing path.
+4. Compare stack traces for the same class to uncover multiple distinct allocation sources.
+5. Prioritize call sites with high total weight that appear in important workloads.
 
-Nếu stack trace chỉ hiển thị frame thư viện, tăng **--stack-depth** hoặc mở recording bằng JMC để xem thêm caller. Nếu recording không thu stack trace, cần tạo recording mới với cấu hình có stack trace; không thể khôi phục call stack đã không được ghi.
+If stack traces only show library frames, increase **--stack-depth** or open the recording in JMC to see additional callers. If the recording did not capture stack traces, you must create a new recording with stack traces enabled; an unrecorded call stack cannot be recovered.
 
-## 7. Dùng JDK Mission Control để xem allocation profile
+## 7. Using JDK Mission Control to Inspect the Allocation Profile
 
-JDK Mission Control (JMC) cung cấp giao diện để nhóm allocation và xem stack trace dễ dàng hơn so với đọc output văn bản.
+JDK Mission Control (JMC) provides a GUI to group allocations and view stack traces more easily than reading text output.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Mở file **allocation-profile.jfr** trong JMC.
-2. Mở trang **Method Profiling** hoặc khu vực phân tích allocation tương ứng với phiên bản JMC.
-3. Xem danh sách top allocation theo class, package hoặc method.
-4. Chọn class hoặc method nổi bật để xem stack trace.
-5. Dùng bảng và biểu đồ để so sánh tỷ trọng allocation giữa các đường code.
-6. Đối chiếu với thread và khoảng thời gian trên timeline.
+1. Open **allocation-profile.jfr** in JMC.
+2. Open the **Method Profiling** page or the allocation analysis section corresponding to your JMC version.
+3. View the list of top allocations by class, package, or method.
+4. Select a prominent class or method to view its stack trace.
+5. Use tables and charts to compare allocation shares across code paths.
+6. Correlate with threads and time ranges on the timeline.
 
-Trong JMC, phân biệt số lượng sample với lượng cấp phát được ước lượng. Trang **Method Profiling** hiển thị top allocations theo package và class, sau đó cho phép kiểm tra stack trace để tìm code liên quan. Nếu cần đối chiếu chính xác tổng **weight** của event, hãy xem chi tiết event hoặc dùng **jfr print**; cách trình bày và tên cột có thể khác theo phiên bản JMC. Không diễn giải số sample thành số byte.
+In JMC, distinguish sample count from estimated allocation amount. The **Method Profiling** page displays top allocations by package and class, then lets you inspect stack traces to locate the relevant code. If you need to verify the exact **weight** field of events, check event details or use **jfr print**; presentation and column names may vary across JMC versions. Do not interpret sample count as byte count.
 
-Khi nhiều stack trace cùng đi qua một phương thức, hãy xem tổng weight được gộp theo method. Phương thức xuất hiện ở nhiều đường gọi có thể là điểm tối ưu có ảnh hưởng rộng.
+When multiple stack traces pass through the same method, look at the combined weight aggregated by method. A method appearing across many call paths may be a high-impact optimization point.
 
-## 8. Ví dụ thực tế: tìm allocation do ghép chuỗi lặp lại
+## 8. Practical Example: Finding Allocations from Repeated String Concatenation
 
-Giả sử một endpoint tạo nội dung hóa đơn từ danh sách dòng hàng:
+Suppose an endpoint generates receipt text from a list of order lines:
 
 ~~~java
 public String formatReceipt(List<OrderLine> lines) {
@@ -208,9 +208,9 @@ public String formatReceipt(List<OrderLine> lines) {
 }
 ~~~
 
-Nếu danh sách có nhiều dòng, mỗi lần ghép chuỗi trong vòng lặp có thể tạo chuỗi và mảng dữ liệu mới. Các phần nội dung trước đó được sao chép vào kết quả mới. Trong JFR, có thể thấy **String** hoặc **byte[]** với weight đáng kể và stack trace đi qua **formatReceipt()**.
+If the list has many lines, each concatenation in the loop can create new strings and underlying byte arrays. Earlier content gets copied into the new result. In JFR, you may see **String** or **byte[]** with significant weight and stack traces passing through **formatReceipt()**.
 
-Sau khi xác nhận call site, thử dùng **StringBuilder**:
+After confirming the call site, try using **StringBuilder**:
 
 ~~~java
 public String formatReceipt(List<OrderLine> lines) {
@@ -227,87 +227,87 @@ public String formatReceipt(List<OrderLine> lines) {
 }
 ~~~
 
-Cách viết này xây dựng nội dung trong một builder và chỉ tạo chuỗi kết quả cuối cùng. Nó thường giảm việc tạo các chuỗi trung gian trong vòng lặp. Tuy nhiên, hãy đo lại bằng cùng workload để xác nhận mức cải thiện và bảo đảm định dạng đầu ra không đổi.
+This approach builds the content in a single builder and creates only the final result string. It generally reduces intermediate string creation inside the loop. However, re-measure with the same workload to verify the improvement and ensure output formatting remains unchanged.
 
-Một số nguồn allocation khác và hướng kiểm tra:
+Other allocation sources and investigation directions:
 
-| Dấu hiệu trong sample | Vị trí cần xem | Hướng điều tra |
+| Signal in samples | Area to inspect | Investigation direction |
 | --- | --- | --- |
-| **byte[]** và stack có copy/encode | Xử lý file, network, charset | Kiểm tra sao chép buffer và chuyển đổi lặp |
-| **String** và stack có format/concat | Formatter, serializer, mapper | Kiểm tra ghép chuỗi và tạo chuỗi trung gian |
-| **HashMap$Node** | Khởi tạo hoặc nạp map | Kiểm tra map mới được tạo trong vòng lặp, capacity và số entry |
-| **ArrayList**, **Object[]** | Tạo hoặc mở rộng collection | Kiểm tra kích thước dự kiến và các bản sao collection |
-| Wrapper như **Integer** hoặc **Long** | Boxing trong generic hoặc API object | Kiểm tra boxing không cần thiết trong đường code nóng |
+| **byte[]** with copy/encode in stack | File, network, charset handling | Check buffer copying and repeated conversions |
+| **String** with format/concat in stack | Formatters, serializers, mappers | Check string concatenation and intermediate string creation |
+| **HashMap$Node** | Map initialization or population | Check new maps created in loops, capacity, and entry counts |
+| **ArrayList**, **Object[]** | Creating or growing collections | Check expected sizes and collection copies |
+| Wrappers like **Integer** or **Long** | Boxing in generics or object APIs | Check unnecessary boxing on hot code paths |
 
-Các dấu hiệu chỉ gợi ý nơi cần xem code. Chúng không tự chứng minh rằng một API hoặc class là nguyên nhân gốc.
+These signals only suggest where to look in the code. They do not by themselves prove that an API or class is the root cause.
 
-## 9. Phân biệt allocation hot spot với memory leak
+## 9. Distinguishing Allocation Hot Spots from Memory Leaks
 
-Allocation sample chỉ ra nơi object được tạo. Nó không cho biết object có tiếp tục được giữ lại sau khi không còn cần thiết hay không.
+Allocation samples only show where objects are created. They do not indicate whether objects continue to be retained after they are no longer needed.
 
-| Câu hỏi | Dữ liệu nên xem |
+| Question | Data to inspect |
 | --- | --- |
-| Object được tạo ở đâu? | **jdk.ObjectAllocationSample**, stack trace |
-| Class hoặc call site nào tạo nhiều allocation? | Tổng weight theo class, method và stack trace |
-| Object nào sống lâu bất thường? | **jdk.OldObjectSample**, dữ liệu live object hoặc heap dump |
-| Object còn được giữ bởi ai? | Đường dẫn tới GC root và phân tích heap |
-| Allocation có gây áp lực GC không? | Allocation rate, GC events, pause time và heap usage |
+| Where are objects created? | **jdk.ObjectAllocationSample**, stack trace |
+| Which class or call site creates the most allocations? | Total weight by class, method, and stack trace |
+| Which objects live unusually long? | **jdk.OldObjectSample**, live object data, or heap dump |
+| Who is still retaining the objects? | Paths to GC roots and heap analysis |
+| Are allocations causing GC pressure? | Allocation rate, GC events, pause times, and heap usage |
 
-Một phương thức có allocation weight cao chưa chắc gây memory leak. Nó có thể tạo nhiều object ngắn hạn và các object đó được thu hồi bình thường. Ngược lại, memory leak có thể đến từ một số ít object bị giữ tham chiếu lâu dài.
+A method with high allocation weight does not necessarily cause a memory leak. It may create many short-lived objects that are reclaimed normally. Conversely, a memory leak can arise from a small number of objects kept referenced long-term.
 
-Nếu nghi ngờ leak, hãy chuyển sang phân tích object sống lâu, **OldObjectSample**, GC root hoặc heap dump. Không dùng riêng allocation stack trace để kết luận object bị rò rỉ.
+If a leak is suspected, switch to analyzing long-lived objects, **OldObjectSample**, GC roots, or heap dumps. Do not rely solely on allocation stack traces to conclude objects are leaking.
 
-## 10. Xác nhận tối ưu bằng recording trước và sau
+## 10. Verifying Optimizations with Before-and-After Recordings
 
-Sau khi thay đổi code, ghi một recording mới với điều kiện tương đương:
+After changing the code, capture a new recording under equivalent conditions:
 
-- Cùng cấu hình JFR, nhất là event và stack trace.
-- Cùng thời lượng và workload đại diện.
-- Cùng số request hoặc cùng lượng dữ liệu đầu vào nếu có thể.
-- Cùng môi trường JDK, CPU, heap và cấu hình ứng dụng.
-- So sánh tổng weight theo class, stack trace và method.
+- Same JFR configuration, especially events and stack traces.
+- Same duration and representative workload.
+- Same number of requests or same input data volume if possible.
+- Same JDK, CPU, heap, and application configuration.
+- Compare total weight by class, stack trace, and method.
 
-Để so sánh công bằng khi lượng request khác nhau, có thể chuẩn hóa tổng weight theo số request đã xử lý. Ví dụ:
+To compare fairly when request counts differ, you can normalize total weight by the number of completed requests. For example:
 
 \[
 \text{Estimated bytes/request} =
 \frac{\text{Total sample weight}}{\text{Completed requests}}
 \]
 
-Đây là chỉ số ước lượng từ sampling, không phải phép đo byte chính xác cho từng request. Chỉ so sánh khi cách ghi và workload đủ tương đồng.
+This is an estimated metric from sampling, not an exact per-request byte measurement. Compare only when recording conditions and workloads are sufficiently similar.
 
-Ngoài allocation, hãy theo dõi thêm:
+Beyond allocations, monitor:
 
-- GC frequency và thời gian pause.
-- Heap usage và allocation rate.
+- GC frequency and pause times.
+- Heap usage and allocation rate.
 - Throughput.
 - p95/p99 latency.
 - CPU usage.
 
-Một thay đổi có thể giảm allocation nhưng làm tăng CPU hoặc latency. Chỉ kết luận tối ưu thành công khi số liệu runtime và yêu cầu nghiệp vụ đều phù hợp.
+A change might reduce allocations while increasing CPU or latency. Conclude an optimization is successful only when both runtime metrics and business requirements align.
 
-## 11. Quy trình thực hành từ sample tới điểm tạo object
+## 11. Practical Workflow from Sample to Object Creation Site
 
-Có thể áp dụng quy trình sau cho một hot spot:
+You can apply the following workflow to a hot spot:
 
-1. Ghi JFR với **settings=profile** trong một khoảng thời gian ngắn có workload đại diện.
-2. Kiểm tra **jfr summary** và xác nhận có **jdk.ObjectAllocationSample**.
-3. In event bằng **jfr print --events jdk.ObjectAllocationSample --stack-depth 20**.
-4. Nhóm tổng weight theo **objectClass** để tìm loại object nổi bật.
-5. Nhóm theo **stackTrace** hoặc method để tìm đường code tạo object.
-6. Dùng **eventThread** và timestamp để xác định workload hoặc tác vụ nền.
-7. Mở code tại frame ứng dụng gần điểm cấp phát và tìm thao tác tạo object lặp lại.
-8. Đưa ra thay đổi nhỏ có giả thuyết rõ ràng; không thêm cache hoặc object pool chỉ dựa trên một bảng xếp hạng.
-9. Ghi lại JFR với workload tương đương và so sánh weight, GC, throughput và latency.
-10. Nếu nghi ngờ object bị giữ lại lâu, chuyển sang công cụ phân tích live object hoặc heap dump.
+1. Record JFR with **settings=profile** for a short period with a representative workload.
+2. Run **jfr summary** and confirm **jdk.ObjectAllocationSample** is present.
+3. Print events with **jfr print --events jdk.ObjectAllocationSample --stack-depth 20**.
+4. Group total weight by **objectClass** to find prominent object types.
+5. Group by **stackTrace** or method to locate the object-creating code path.
+6. Use **eventThread** and timestamps to identify the workload or background task.
+7. Open the code at the application frame near the allocation site and look for repeated object creation.
+8. Make a small change with a clear hypothesis; do not add caches or object pools based solely on a ranking table.
+9. Record JFR again with an equivalent workload and compare weight, GC, throughput, and latency.
+10. If long-lived object retention is suspected, switch to live-object analysis tools or heap dumps.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Đọc **jdk.ObjectAllocationSample** theo stack trace giúp chuyển từ nhận định chung như “ứng dụng tạo nhiều object” sang một phương thức và đường gọi cụ thể cần điều tra. **objectClass** cho biết loại object, **weight** ước lượng lượng allocation được đại diện, **eventThread** xác định luồng và **stackTrace** chỉ ra call site.
+Reading **jdk.ObjectAllocationSample** by stack trace helps shift from a broad observation like "the application creates many objects" to a specific method and call path to investigate. **objectClass** tells you the object type, **weight** estimates the represented allocation amount, **eventThread** identifies the thread, and **stackTrace** pinpoints the call site.
 
-Hãy nhóm weight theo class và stack trace, tìm frame ứng dụng gần điểm cấp phát, rồi kiểm tra code dưới workload thực tế. Sau tối ưu, ghi lại JFR với điều kiện tương đương và so sánh allocation cùng GC, throughput và latency. Nhớ rằng allocation sample chỉ mô tả nơi tạo object; muốn tìm object bị giữ lại và memory leak, cần dữ liệu về object sống lâu và đường dẫn tới GC root.
+Group weight by class and stack trace, find application frames near the allocation site, and inspect the code under realistic workloads. After optimizing, re-record JFR under equivalent conditions and compare allocations alongside GC, throughput, and latency. Remember that allocation samples only describe where objects are created; finding retained objects and memory leaks requires data on long-lived objects and paths to GC roots.
 
-## Tài liệu tham khảo
+## References
 
 - [JDK 16 Release Notes — New jdk.ObjectAllocationSample Event](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
 - [JFR Event Metadata — ObjectAllocationSample, OpenJDK](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
@@ -315,4 +315,3 @@ Hãy nhóm weight theo class và stack trace, tìm frame ứng dụng gần đi�
 - [JDK Mission Control 9 User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
 - [Java SE 27 — Diagnostic Tools and Flight Recorder](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)
 - [Java SE 27 — JFR Configuration](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html)
-

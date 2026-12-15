@@ -1,123 +1,123 @@
-# Phân biệt tính năng chính thức, preview và mô-đun incubator
+# Distinguishing Final, Preview, and Incubator Features
 
-Java 22 giới thiệu nhiều thay đổi có mức độ trưởng thành khác nhau. Một số tính năng đã trở thành phần ổn định của Java ngay trong JDK 22; một số khác chỉ được phát hành để lấy phản hồi qua cơ chế *preview* hoặc *incubator*. Trạng thái ở thời điểm ra mắt không nhất thiết là trạng thái hiện tại: nhiều tính năng preview của Java 22 đã được hoàn thiện trong các JDK sau đó.
+Java 22 introduces many changes with varying levels of maturity. Some features became a stable part of Java right in JDK 22; others were released solely for feedback through the *preview* or *incubator* mechanism. The status at release time is not necessarily the current status: many preview features from Java 22 were finalized in subsequent JDKs.
 
-Bài này phân biệt ba trạng thái trên, phân loại các JEP của Java 22 và theo dõi vòng đời của chúng đến JDK 27 (tháng 11 năm 2026). Mục tiêu là giúp chọn đúng API và cú pháp còn được hỗ trợ trong Java hiện đại, đồng thời nhận ra những thử nghiệm đã bị rút lại.
+This lesson distinguishes those three statuses, classifies the Java 22 JEPs, and traces their lifecycle through JDK 27 (November 2026). The goal is to help choose the right APIs and syntax still supported in modern Java, while recognizing experiments that have been withdrawn.
 
-## 1. JEP và trạng thái phát hành có ý nghĩa gì?
+## 1. What Do JEPs and Release Statuses Mean?
 
-JEP (*JDK Enhancement Proposal*) là mã đề xuất dùng để mô tả, thảo luận và theo dõi một thay đổi trong JDK. Số JEP không tự cho biết tính năng đã ổn định hay chưa. Cần đọc trạng thái phát hành đi kèm tên JEP:
+A JEP (*JDK Enhancement Proposal*) is a proposal identifier used to describe, discuss, and track a change in the JDK. A JEP number alone does not tell you whether a feature is stable yet. You must read the release status accompanying the JEP title:
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to Use |
 | --- | --- | --- |
-| Chính thức (*permanent/final*) | Tính năng đã được hoàn thiện và đưa vào nền tảng Java hoặc JDK như một phần ổn định. | Có thể sử dụng trong ứng dụng thông thường theo tài liệu của phiên bản JDK đang chạy. |
-| Preview | Bản xem trước của cú pháp ngôn ngữ, API hoặc tính năng VM. Thiết kế có thể thay đổi hoặc bị rút lại sau khi nhận phản hồi. | Chỉ thử nghiệm khi đã bật preview; không xem hợp đồng API là ổn định giữa các phiên bản JDK. |
-| Incubator | API thử nghiệm được cung cấp qua một mô-đun incubator riêng. API có thể thay đổi hoặc bị loại bỏ khi nhóm phát triển tiếp tục hoàn thiện thiết kế. | Phải chủ động thêm mô-đun vào ứng dụng; chỉ phụ thuộc khi chấp nhận được thay đổi giữa các bản JDK. |
+| Final (*permanent/final*) | The feature has been finalized and incorporated into the Java platform or JDK as a stable part. | Can be used in regular applications according to the documentation of the running JDK version. |
+| Preview | A preview of language syntax, an API, or a VM feature. The design may change or be withdrawn after feedback. | Only experiment with preview enabled; do not treat the API contract as stable across JDK versions. |
+| Incubator | An experimental API delivered via a separate incubator module. The API may change or be removed as the team refines the design. | Must explicitly add the module to the application; depend on it only if you can accept changes across JDK releases. |
 
-Preview và incubator đều phục vụ thử nghiệm, nhưng cơ chế phát hành khác nhau. Preview có thể áp dụng cho cú pháp Java hoặc API; incubator thường cung cấp API trong mô-đun riêng để người dùng thử nghiệm thiết kế thư viện.
+Preview and incubator both serve experimentation, but their delivery mechanisms differ. Preview can apply to Java syntax or APIs; incubator typically delivers an API in a separate module so users can test library design.
 
-## 2. Cách bật và nhận biết Preview, Incubator
+## 2. How to Enable and Recognize Preview and Incubator
 
 ### Preview
 
-Để biên dịch và chạy mã dùng preview feature của JDK 22, bật preview ở cả hai bước:
+To compile and run code using a JDK 22 preview feature, enable preview in both steps:
 
 ```bash
 javac --release 22 --enable-preview Example.java
 java --enable-preview Example
 ```
 
-Preview gắn với một phiên bản JDK cụ thể. Mã biên dịch bằng preview của JDK 22 cần được chạy trên JDK 22 có bật preview. Khi tính năng tiếp tục thay đổi ở JDK 23, 24 hoặc phiên bản khác, cần đọc tài liệu của phiên bản đó và biên dịch lại bằng đúng JDK tương ứng. Không nên lấy class file dùng preview của JDK 22 rồi kỳ vọng chạy được trên JDK 27.
+Preview is tied to a specific JDK version. Code compiled with a JDK 22 preview must be run on JDK 22 with preview enabled. When a feature continues to change in JDK 23, 24, or another version, you must read that version's documentation and recompile with the matching JDK. Do not take a class file using a JDK 22 preview and expect it to run on JDK 27.
 
-Ví dụ, nếu đang thử một preview feature hiện tại của JDK 27, dùng compiler và runtime JDK 27:
+For example, if you are testing a current preview feature of JDK 27, use the JDK 27 compiler and runtime:
 
 ```bash
 javac --release 27 --enable-preview Example.java
 java --enable-preview Example
 ```
 
-Khi một preview feature được hoàn thiện, mã nguồn thường có thể dùng phiên bản chính thức mà không cần `--enable-preview`. Tuy nhiên, cần kiểm tra thay đổi cú pháp hoặc API giữa bản preview cuối cùng và bản chính thức.
+Once a preview feature is finalized, source code can typically use the final version without `--enable-preview`. However, check for syntax or API changes between the last preview and the final release.
 
 ### Incubator
 
-API incubator thường nằm trong một mô-đun có tên bắt đầu bằng `jdk.incubator`. Ví dụ, Vector API thuộc mô-đun `jdk.incubator.vector`. Với JDK 27, cần thêm mô-đun khi biên dịch và chạy:
+Incubator APIs usually reside in a module whose name starts with `jdk.incubator`. For example, the Vector API belongs to the `jdk.incubator.vector` module. With JDK 27, you must add the module when compiling and running:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorDemo.java
 java --add-modules jdk.incubator.vector VectorDemo
 ```
 
-`--add-modules` giải quyết việc đưa mô-đun incubator vào đồ thị mô-đun của ứng dụng. Nó không thay thế `--enable-preview`; hai cờ phục vụ hai cơ chế khác nhau. API incubator có thể thay đổi giữa các bản JDK, vì vậy cần kiểm tra tài liệu của đúng phiên bản đang dùng.
+`--add-modules` handles adding the incubator module to the application's module graph. It does not replace `--enable-preview`; the two flags serve two different mechanisms. Incubator APIs can change across JDK releases, so check the documentation of the exact version you are using.
 
-## 3. Phân loại các JEP được đưa vào Java 22
+## 3. Classifying the JEPs Delivered in Java 22
 
-Java 22 có 12 JEP nổi bật trong bộ tính năng phát hành. Bảng dưới đây ghi trạng thái lúc Java 22 ra mắt và tình trạng tiếp nối đến JDK 27.
+Java 22 has 12 notable JEPs in its release feature set. The table below records the status when Java 22 launched and the follow-up status through JDK 27.
 
-| JEP | Tính năng trong Java 22 | Trạng thái ở Java 22 | Tình trạng đến JDK 27 |
+| JEP | Feature in Java 22 | Status in Java 22 | Status through JDK 27 |
 | --- | --- | --- | --- |
-| [423](https://openjdk.org/jeps/423) | Region Pinning for G1 | Chính thức; cải tiến runtime/GC | Vẫn là tối ưu hóa của G1, không phải API Java mới. |
-| [447](https://openjdk.org/jeps/447) | Statements before `super(...)` | Preview | Đã chính thức hóa thành Flexible Constructor Bodies trong JDK 25 (JEP 513). |
-| [454](https://openjdk.org/jeps/454) | Foreign Function & Memory API | Chính thức | API chuẩn từ Java 22 và tiếp tục được duy trì. |
-| [456](https://openjdk.org/jeps/456) | Unnamed Variables & Patterns | Chính thức | Tính năng ngôn ngữ chính thức từ Java 22. |
-| [457](https://openjdk.org/jeps/457) | Class-File API | Preview | Đã chính thức hóa trong JDK 24 (JEP 484). |
-| [458](https://openjdk.org/jeps/458) | Launch Multi-File Source-Code Programs | Chính thức | Chế độ chạy chương trình từ nhiều file nguồn vẫn được hỗ trợ. |
-| [459](https://openjdk.org/jeps/459) | String Templates (Second Preview) | Preview | Đã bị rút lại sau Java 22; không phải tính năng chuẩn trong các JDK hiện đại. |
-| [460](https://openjdk.org/jeps/460) | Vector API (Seventh Incubator) | Incubator | Vẫn là incubator ở JDK 27, lần thứ 12 (JEP 537). |
-| [461](https://openjdk.org/jeps/461) | Stream Gatherers | Preview | Đã chính thức hóa trong JDK 24 (JEP 485). |
-| [462](https://openjdk.org/jeps/462) | Structured Concurrency (Second Preview) | Preview | Vẫn là preview ở JDK 27, lần thứ 7 (JEP 533). |
-| [463](https://openjdk.org/jeps/463) | Implicitly Declared Classes and Instance Main Methods (Second Preview) | Preview | Đã chính thức hóa trong JDK 25 với tên Compact Source Files and Instance Main Methods (JEP 512). |
-| [464](https://openjdk.org/jeps/464) | Scoped Values (Second Preview) | Preview | Đã chính thức hóa trong JDK 25 (JEP 506). |
+| [423](https://openjdk.org/jeps/423) | Region Pinning for G1 | Final; runtime/GC improvement | Remains a G1 optimization, not a new Java API. |
+| [447](https://openjdk.org/jeps/447) | Statements before `super(...)` | Preview | Finalized as Flexible Constructor Bodies in JDK 25 (JEP 513). |
+| [454](https://openjdk.org/jeps/454) | Foreign Function & Memory API | Final | Standard API since Java 22 and continues to be maintained. |
+| [456](https://openjdk.org/jeps/456) | Unnamed Variables & Patterns | Final | Final language feature since Java 22. |
+| [457](https://openjdk.org/jeps/457) | Class-File API | Preview | Finalized in JDK 24 (JEP 484). |
+| [458](https://openjdk.org/jeps/458) | Launch Multi-File Source-Code Programs | Final | Running programs from multiple source files remains supported. |
+| [459](https://openjdk.org/jeps/459) | String Templates (Second Preview) | Preview | Withdrawn after Java 22; not a standard feature in modern JDKs. |
+| [460](https://openjdk.org/jeps/460) | Vector API (Seventh Incubator) | Incubator | Still an incubator in JDK 27, 12th iteration (JEP 537). |
+| [461](https://openjdk.org/jeps/461) | Stream Gatherers | Preview | Finalized in JDK 24 (JEP 485). |
+| [462](https://openjdk.org/jeps/462) | Structured Concurrency (Second Preview) | Preview | Still in preview in JDK 27, 7th preview (JEP 533). |
+| [463](https://openjdk.org/jeps/463) | Implicitly Declared Classes and Instance Main Methods (Second Preview) | Preview | Finalized in JDK 25 as Compact Source Files and Instance Main Methods (JEP 512). |
+| [464](https://openjdk.org/jeps/464) | Scoped Values (Second Preview) | Preview | Finalized in JDK 25 (JEP 506). |
 
-Có bốn JEP được phát hành ở trạng thái chính thức ngay trong Java 22: JEP 423, 454, 456 và 458. Bảy JEP ở trạng thái preview và một JEP ở trạng thái incubator. Trong nhóm preview, phần lớn đã được hoàn thiện sau Java 22; Structured Concurrency vẫn đang thử nghiệm, còn String Templates đã bị rút lại.
+Four JEPs were released as final right in Java 22: JEP 423, 454, 456, and 458. Seven JEPs were in preview and one JEP was in incubator. Among the preview group, most were finalized after Java 22; Structured Concurrency remains experimental, while String Templates was withdrawn.
 
-## 4. Những tính năng Java 22 đã trở thành chính thức và còn hữu ích
+## 4. Java 22 Features That Became Final and Remain Useful
 
 ### Foreign Function & Memory API — JEP 454
 
-FFM API cho phép Java gọi hàm native và truy cập vùng nhớ bên ngoài JVM thông qua package `java.lang.foreign`. API này cung cấp cách tích hợp thư viện C mà không cần tự viết lớp JNI cho từng lời gọi. Đây là API chính thức ngay từ Java 22.
+The FFM API allows Java to call native functions and access memory outside the JVM through the `java.lang.foreign` package. This API provides a way to integrate C libraries without writing custom JNI glue code for every call. It is a final API starting in Java 22.
 
-Các thành phần thường gặp gồm `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment` và `Arena`. Khi làm việc với API này, cần mô tả đúng ABI và chữ ký C, đồng thời quản lý chính xác vòng đời của vùng nhớ native.
+Common components include `Linker`, `SymbolLookup`, `FunctionDescriptor`, `MemorySegment`, and `Arena`. When working with this API, you need to accurately describe the ABI and C signatures, as well as properly manage the lifecycle of native memory.
 
 ### Unnamed Variables & Patterns — JEP 456
 
-Ký tự `_` biểu thị một biến hoặc thành phần pattern được cố ý bỏ qua vì chương trình không cần sử dụng giá trị đó. Điều này giúp thể hiện rõ ý định và tránh đặt tên cho biến không dùng đến.
+The `_` character represents a variable or pattern component intentionally ignored because the program does not need to use that value. This clarifies intent and avoids inventing names for unused variables.
 
 ```java
 try {
     readFile();
 } catch (java.io.IOException _) {
-    // Chỉ cần xử lý lỗi, không cần tham chiếu đối tượng exception.
+    // Only need to handle the error, no need to reference the exception object.
     reportFailure();
 }
 ```
 
-Đây là tính năng ngôn ngữ chính thức từ Java 22, không cần bật preview. Không thể dùng `_` như tên biến thông thường để đọc giá trị.
+This is a final language feature as of Java 22, requiring no preview flag. `_` cannot be used like a normal variable name to read a value.
 
 ### Launch Multi-File Source-Code Programs — JEP 458
 
-Trình khởi chạy Java có thể chạy chương trình ở chế độ source-file với nhiều file mã nguồn. Điều này hữu ích cho script hoặc công cụ nhỏ cần tách một phần triển khai sang file khác mà không yêu cầu người dùng tự gọi `javac` trước.
+The Java launcher can run programs in source-file mode with multiple source files. This is useful for scripts or small tools that need to split part of their implementation into another file without requiring the user to invoke `javac` manually beforehand.
 
 ```bash
 java Main.java
 ```
 
-Trong chế độ source-file, `Main.java` có thể tham chiếu các lớp nguồn khác được tìm thấy theo source path. Tính năng này thuộc trình khởi chạy JDK, không phải cú pháp mới trong thân chương trình Java.
+In source-file mode, `Main.java` can reference other source classes found on the source path. This feature belongs to the JDK launcher, not new syntax inside the body of a Java program.
 
 ### Region Pinning for G1 — JEP 423
 
-Đây là cải tiến của Garbage-First Garbage Collector (G1). Region pinning giúp G1 xử lý các vùng nhớ bị ghim trong JNI critical regions mà không phải tạm dừng toàn bộ hoạt động thu gom rác theo cách cũ, qua đó giảm độ trễ trong trường hợp liên quan.
+This is an enhancement to the Garbage-First Garbage Collector (G1). Region pinning lets G1 handle memory regions pinned in JNI critical regions without pausing garbage collection as before, thereby reducing latency in relevant cases.
 
-JEP này không thêm API hoặc cú pháp Java để lập trình viên gọi trực tiếp. Nó hữu ích khi tìm hiểu hiệu năng G1 và tương tác giữa garbage collector với mã JNI. Đây là cải tiến runtime; không nên nhầm nó với FFM API ở JEP 454.
+This JEP adds no Java API or syntax for developers to call directly. It is useful when studying G1 performance and the interaction between the garbage collector and JNI code. It is a runtime improvement; do not confuse it with the FFM API in JEP 454.
 
-## 5. Preview của Java 22 đã được hoàn thiện
+## 5. Java 22 Previews That Have Been Finalized
 
-Các tính năng dưới đây xuất hiện dưới dạng preview trong Java 22 nhưng đã có phiên bản chính thức ở JDK mới hơn. Khi viết mã mới, hãy dùng API hoặc cú pháp chính thức của JDK mục tiêu thay vì sao chép ví dụ preview cũ.
+The features below appeared as previews in Java 22 but have final versions in newer JDKs. When writing new code, use the final API or syntax of your target JDK rather than copying old preview examples.
 
-### Stream Gatherers — JEP 461, chính thức từ JDK 24
+### Stream Gatherers — JEP 461, final in JDK 24
 
-Stream Gatherers mở rộng Stream API bằng các phép biến đổi trung gian do lập trình viên định nghĩa hoặc sử dụng từ thư viện. Tính năng này hữu ích khi pipeline cần gom nhóm, tạo cửa sổ dữ liệu hoặc thực hiện một phép biến đổi không thuận tiện với các intermediate operation có sẵn.
+Stream Gatherers extend the Stream API with intermediate transformations defined by the developer or provided by a library. This feature is useful when a pipeline needs grouping, windowing, or a transformation that is awkward with existing intermediate operations.
 
-Ví dụ với gatherer có sẵn để gom các phần tử thành cửa sổ cố định:
+Example with a built-in gatherer to group elements into fixed windows:
 
 ```java
 import java.util.List;
@@ -135,38 +135,38 @@ public class WindowExample {
 }
 ```
 
-Kết quả gồm các cửa sổ `[1, 2, 3]` và `[4, 5, 6]`. `Gatherers` và `Stream.gather(...)` là API chuẩn từ JDK 24; không cần `--enable-preview` khi dùng phiên bản chính thức.
+The output consists of windows `[1, 2, 3]` and `[4, 5, 6]`. `Gatherers` and `Stream.gather(...)` are standard APIs starting in JDK 24; `--enable-preview` is not needed when using the final version.
 
-### Class-File API — JEP 457, chính thức từ JDK 24
+### Class-File API — JEP 457, final in JDK 24
 
-Class-File API cung cấp API chuẩn để đọc, tạo và biến đổi Java class file theo định dạng class file của JVM. API này hữu ích cho công cụ phân tích bytecode, framework, thư viện sinh mã, công cụ kiểm tra và xử lý class file.
+The Class-File API provides a standard API to read, generate, and transform Java class files according to the JVM class file format. This API is useful for bytecode analysis tools, frameworks, code generation libraries, inspection tools, and class-file processing.
 
-Trong Java 22, API còn ở preview. Từ JDK 24, API chính thức được đưa vào package `java.lang.classfile` theo JEP 484. Khi phát triển công cụ bytecode trên JDK hiện đại, ưu tiên API chuẩn này và tài liệu đúng phiên bản thay vì phụ thuộc vào API preview Java 22 hoặc tự xử lý định dạng class file bằng các giả định cũ.
+In Java 22, the API was still in preview. Starting in JDK 24, the final API resides in the `java.lang.classfile` package under JEP 484. When developing bytecode tools on modern JDKs, prefer this standard API and version-matched documentation over relying on the Java 22 preview API or parsing the class file format manually with legacy assumptions.
 
-### Flexible Constructor Bodies — JEP 447, chính thức từ JDK 25
+### Flexible Constructor Bodies — JEP 447, final in JDK 25
 
-JEP 447 ban đầu cho phép đặt một số câu lệnh trước lời gọi `super(...)` trong constructor. Sau các vòng preview, tính năng được hoàn thiện với tên Flexible Constructor Bodies ở JDK 25 (JEP 513).
+JEP 447 originally allowed placing certain statements before a `super(...)` call in a constructor. After preview rounds, the feature was finalized as Flexible Constructor Bodies in JDK 25 (JEP 513).
 
-Các câu lệnh mở đầu constructor có thể kiểm tra tham số hoặc thực hiện phép tính an toàn trước khi gọi constructor của lớp cha. Chúng không được tùy ý truy cập đối tượng đang được khởi tạo; các giới hạn này giúp tránh việc mã của lớp cha gọi phương thức ghi đè và quan sát trạng thái chưa khởi tạo của lớp con.
+Statements opening a constructor can validate arguments or perform safe computations before invoking the superclass constructor. They cannot arbitrarily access the object being constructed; these restrictions prevent superclass code from invoking an overridden method and observing uninitialized subclass state.
 
 ```java
 class Account extends BaseAccount {
     Account(String id) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("id không được để trống");
+            throw new IllegalArgumentException("id must not be blank");
         }
         super(id);
     }
 }
 ```
 
-Ví dụ minh họa việc xác thực tham số trước khi gọi constructor lớp cha. Đây là cú pháp chính thức từ JDK 25; mã Java 22 cần bật preview mới có thể thử cú pháp tương ứng.
+The example illustrates validating an argument before calling the superclass constructor. This is final syntax as of JDK 25; Java 22 code needs preview enabled to try the corresponding syntax.
 
-### Compact Source Files and Instance Main Methods — JEP 463, chính thức từ JDK 25
+### Compact Source Files and Instance Main Methods — JEP 463, final in JDK 25
 
-JEP 463 tiếp tục phát triển ý tưởng viết chương trình Java nhỏ với ít cấu trúc khai báo hơn. Tính năng được hoàn thiện trong JDK 25 với tên Compact Source Files and Instance Main Methods (JEP 512).
+JEP 463 continued developing the idea of writing small Java programs with less boilerplate structure. The feature was finalized in JDK 25 as Compact Source Files and Instance Main Methods (JEP 512).
 
-Một file nguồn đơn giản có thể bỏ khai báo lớp bao ngoài và dùng instance `main`:
+A simple source file can omit the enclosing class declaration and use an instance `main`:
 
 ```java
 void main() {
@@ -174,11 +174,11 @@ void main() {
 }
 ```
 
-Tính năng này hữu ích cho ví dụ học tập, script và chương trình dòng lệnh nhỏ. Ứng dụng lớn vẫn có thể dùng lớp, package, module và cấu trúc thông thường. Đây là lựa chọn cú pháp bổ sung, không thay thế cách khai báo `public static void main(String[] args)` quen thuộc.
+This feature is useful for learning examples, scripts, and small command-line programs. Larger applications can still use classes, packages, modules, and regular structures. It is an optional syntax addition, not a replacement for the familiar `public static void main(String[] args)` declaration.
 
-### Scoped Values — JEP 464, chính thức từ JDK 25
+### Scoped Values — JEP 464, final in JDK 25
 
-Scoped Values cung cấp cách chia sẻ dữ liệu bất biến trong phạm vi một luồng thực thi và các tác vụ con. Chúng đặc biệt hữu ích khi truyền ngữ cảnh như người dùng hiện tại hoặc thông tin yêu cầu qua nhiều lời gọi phương thức, nhất là trong ứng dụng dùng virtual threads.
+Scoped Values provide a way to share immutable data within the scope of an execution thread and child tasks. They are particularly helpful when passing context such as the current user or request information across multiple method calls, especially in applications using virtual threads.
 
 ```java
 import java.lang.ScopedValue;
@@ -197,44 +197,44 @@ public class RequestContext {
 }
 ```
 
-Scoped Values ở trạng thái preview trong Java 22 và trở thành API chính thức trong JDK 25 (JEP 506). Với mã mới trên JDK 25 trở lên, có thể cân nhắc Scoped Values cho dữ liệu ngữ cảnh bất biến theo phạm vi; `ThreadLocal` vẫn có trường hợp sử dụng riêng và không cần thay thế máy móc.
+Scoped Values were in preview in Java 22 and became a final API in JDK 25 (JEP 506). For new code on JDK 25 and above, consider Scoped Values for scoped immutable context data; `ThreadLocal` still has its own use cases and should not be replaced mechanically.
 
-## 6. Những thử nghiệm vẫn chưa ổn định hoặc đã bị rút lại
+## 6. Experiments Still Unstable or Withdrawn
 
 ### Structured Concurrency — JEP 462
 
-Structured Concurrency tổ chức một nhóm tác vụ chạy đồng thời thành một đơn vị công việc có phạm vi rõ ràng. Cách tiếp cận này giúp phối hợp kết quả, xử lý lỗi và hủy tác vụ liên quan một cách nhất quán.
+Structured Concurrency organizes a group of concurrent tasks into a single unit of work with a clear scope. This approach helps coordinate results, error handling, and cancellation of related tasks consistently.
 
-Tính năng ở preview lần thứ hai trong Java 22 và vẫn ở preview lần thứ bảy trong JDK 27 (JEP 533). API đã trải qua nhiều thay đổi qua các vòng preview. Có thể nghiên cứu ý tưởng và thử nghiệm bằng đúng JDK tương ứng, nhưng không nên coi mã preview Java 22 là API hiện hành hoặc đặt phụ thuộc sản phẩm dài hạn vào hợp đồng chưa ổn định.
+The feature was in its second preview in Java 22 and remains in its seventh preview in JDK 27 (JEP 533). The API has undergone several changes across preview rounds. You can study the concepts and experiment using the appropriate JDK, but do not treat Java 22 preview code as a current API or place long-term production dependencies on an unstable contract.
 
 ### Vector API — JEP 460
 
-Vector API biểu diễn phép tính trên nhiều phần tử cùng lúc để JVM có thể ánh xạ phép tính sang chỉ thị vector phù hợp của CPU. Nó hướng đến các tác vụ tính toán như xử lý số học, ảnh, âm thanh hoặc một số workload khoa học.
+The Vector API expresses computations on multiple elements at once so the JVM can map them to appropriate CPU vector instructions. It targets computational workloads such as arithmetic, image, audio, or certain scientific workloads.
 
-API này ở incubator lần thứ bảy trong Java 22 và vẫn là incubator lần thứ mười hai trong JDK 27 (JEP 537). Mô-đun vẫn mang tên `jdk.incubator.vector`. Chỉ nên thử nghiệm hoặc sử dụng trong phạm vi chấp nhận được việc cập nhật mã khi API thay đổi; không xem đây là API chuẩn ổn định của Java SE.
+This API was in its seventh incubator in Java 22 and remains in its twelfth incubator in JDK 27 (JEP 537). The module is still named `jdk.incubator.vector`. Experiment with or use it only where code updates when the API changes are acceptable; do not treat it as a stable Java SE standard API.
 
 ### String Templates — JEP 459
 
-String Templates xuất hiện dưới dạng preview lần thứ hai trong Java 22. Sau phản hồi và thảo luận về thiết kế, nhóm phát triển đã rút lại tính năng trước khi đưa vào JDK 23. Vì vậy, cú pháp preview của String Templates không phải một phần của Java hiện đại và không nên dùng trong mã nguồn mới.
+String Templates appeared as a second preview in Java 22. Following feedback and design discussions, the development team withdrew the feature before JDK 23. Therefore, the String Templates preview syntax is not part of modern Java and should not be used in new source code.
 
-Đây là ví dụ rõ ràng cho lý do cần phân biệt preview với tính năng chính thức: một tính năng preview có thể được hoàn thiện, tiếp tục thử nghiệm nhiều lần hoặc bị rút lại.
+This is a clear example of why preview must be distinguished from final features: a preview feature may be finalized, undergo multiple rounds of testing, or be withdrawn.
 
-## 7. Lộ trình học và lựa chọn khi phát triển ứng dụng
+## 7. Learning Path and Choices in Application Development
 
-Khi học các thay đổi xuất phát từ Java 22, nên ưu tiên những nội dung đã có API hoặc cú pháp chính thức trong JDK hiện đại:
+When learning changes originating in Java 22, prioritize items that already have a final API or syntax in modern JDKs:
 
-1. **Học và sử dụng trực tiếp:** FFM API, Unnamed Variables & Patterns và Launch Multi-File Source-Code Programs. Đây là các tính năng chính thức từ Java 22.
-2. **Học theo phiên bản đã hoàn thiện:** Stream Gatherers và Class-File API từ JDK 24; Flexible Constructor Bodies, Scoped Values và Compact Source Files and Instance Main Methods từ JDK 25.
-3. **Theo dõi khi có nhu cầu chuyên biệt:** Structured Concurrency vẫn preview và Vector API vẫn incubator trong JDK 27. Chỉ thử nghiệm với đúng phiên bản JDK, kiểm tra lại API trước mỗi lần nâng cấp.
-4. **Không đưa vào mã mới:** String Templates của JEP 459 đã bị rút lại. Region Pinning là tối ưu hóa nội bộ của G1, nên chỉ cần hiểu tác động runtime khi làm việc với GC/JNI, không tìm cách gọi nó như một API.
+1. **Learn and use directly:** FFM API, Unnamed Variables & Patterns, and Launch Multi-File Source-Code Programs. These are final features as of Java 22.
+2. **Learn in their finalized version:** Stream Gatherers and Class-File API from JDK 24; Flexible Constructor Bodies, Scoped Values, and Compact Source Files and Instance Main Methods from JDK 25.
+3. **Track for specialized needs:** Structured Concurrency is still preview and Vector API is still incubator in JDK 27. Experiment only with the matching JDK version, and recheck the API before every upgrade.
+4. **Do not put into new code:** String Templates from JEP 459 was withdrawn. Region Pinning is an internal G1 optimization, so only understand its runtime impact when working with GC/JNI rather than trying to call it as an API.
 
-Khi chọn JDK cho dự án, hãy căn cứ vào phiên bản mà môi trường triển khai hỗ trợ và trạng thái chính thức của API trong phiên bản đó. Một tính năng từng xuất hiện trong Java 22 không có nghĩa là nó vẫn đang preview hoặc incubator; ngược lại, một API từng được giới thiệu lâu năm vẫn có thể chưa trở thành chính thức.
+When choosing a JDK for a project, base your decision on the version supported by the deployment environment and the official status of the APIs in that version. The fact that a feature appeared in Java 22 does not mean it is still preview or incubator; conversely, an API introduced years ago may still not be final.
 
-## 8. Tài liệu tham khảo
+## 8. References
 
-- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — danh sách tính năng và trạng thái khi Java 22 phát hành.
-- [Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — lịch sử preview và các tính năng ngôn ngữ đã trở thành chính thức hoặc bị rút lại.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — trạng thái hiện tại của Structured Concurrency và Vector API.
-- [JEP Index](https://openjdk.org/jeps/0) — tra cứu đề xuất và tiến trình của từng JEP.
+- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — list of features and status at Java 22 release.
+- [Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — preview history and language features that became final or were withdrawn.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — current status of Structured Concurrency and Vector API.
+- [JEP Index](https://openjdk.org/jeps/0) — look up proposals and progress of each JEP.
 
-Trạng thái trong bài được đối chiếu đến JDK 27, bản phát hành tháng 9 năm 2026 và bản cập nhật 27.0.1.1 tháng 11 năm 2026. Khi đọc bài ở thời điểm sau đó, hãy kiểm tra lại release notes của JDK đang dùng, đặc biệt với các tính năng preview và incubator.
+Statuses in this article are cross-checked through JDK 27, the September 2026 release, and the 27.0.1.1 update of November 2026. When reading this article at a later date, recheck the release notes of the JDK you are using, especially for preview and incubator features.

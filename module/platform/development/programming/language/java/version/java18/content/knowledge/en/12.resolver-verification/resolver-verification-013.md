@@ -1,34 +1,34 @@
-# Thiết kế fallback tường minh bằng builtinResolver và kiểm tra không tạo vòng đệ quy
+# Designing Explicit Fallback via builtinResolver and Verifying No Recursion Loops Occur
 
-## 1. Mục tiêu và lý do cần fallback tường minh
+## 1. Objective and Why Explicit Fallback Is Needed
 
-Từ Java 18, **Internet-Address Resolution SPI** (JEP 418) cho phép ứng dụng cài `InetAddressResolverProvider` thay thế resolver hệ thống của `InetAddress`. Khi provider được cài, các lời gọi phân giải tên qua `InetAddress` dùng resolver được provider trả về, chứ không tự động thử lại resolver tích hợp nếu custom resolver ném `UnknownHostException`.
+Since Java 18, the **Internet-Address Resolution SPI** (JEP 418) has allowed applications to install an `InetAddressResolverProvider` to replace `InetAddress`'s system-wide resolver. Once a provider is installed, name resolution calls via `InetAddress` use the resolver returned by that provider, rather than automatically retrying the built-in resolver if the custom resolver throws `UnknownHostException`.
 
-Trong thực tế, một custom resolver có thể chỉ quản lý một phần không gian tên, ví dụ hostname của môi trường kiểm thử hoặc dịch vụ nội bộ. Những hostname còn lại cần một chính sách rõ ràng: chặn, trả lỗi hoặc **ủy quyền có chủ đích** sang resolver tích hợp của JDK.
+In practice, a custom resolver may manage only part of the namespace, such as test environment hostnames or internal services. All remaining hostnames need an explicit policy: block, fail, or **intentionally delegate** to the JDK's built-in resolver.
 
-Bài này thiết kế fallback bằng `InetAddressResolverProvider.Configuration.builtinResolver()` và chứng minh rằng đường fallback không quay ngược vào resolver đang được cài. Đây là kỹ thuật còn được hỗ trợ trên JDK hiện đại, không phụ thuộc API nội bộ, reflection hay thao tác can thiệp `InetAddress`.
+This lesson designs a fallback using `InetAddressResolverProvider.Configuration.builtinResolver()` and proves that the fallback path never loops back into the currently installed resolver. This technique remains supported on modern JDKs and does not depend on internal APIs, reflection, or tampering with `InetAddress`.
 
-Mục tiêu sau bài:
+Objectives after this lesson:
 
-- Phân biệt **provider discovery**, **custom lookup** và **delegation tới built-in resolver**.
-- Nhận `builtinResolver()` từ `Configuration` đúng lúc trong `get(Configuration)` và chuyển trực tiếp reference đó cho resolver tùy biến.
-- Xây một bảng tuyến đường: hostname thuộc fixture → xử lý tại chỗ; hostname nằm trong allowlist → builtin resolver; hostname khác → từ chối.
-- Giữ nguyên `LookupPolicy` khi ủy quyền forward lookup; ủy quyền reverse lookup theo byte IP với đúng contract.
-- Kiểm tra với một fake built-in resolver có bộ đếm, không cần DNS công cộng, và thêm guard báo lỗi nếu tái nhập resolver cùng luồng.
-- Phân biệt unit test hoàn toàn xác định với integration test phụ thuộc cấu hình hostname của hệ điều hành.
+- Distinguish **provider discovery**, **custom lookup**, and **delegation to the built-in resolver**.
+- Obtain `builtinResolver()` from `Configuration` at the proper time inside `get(Configuration)` and pass that reference directly to the custom resolver.
+- Build a routing table: fixture hostnames → handled locally; allowlisted hostnames → built-in resolver; other hostnames → rejected.
+- Preserve `LookupPolicy` when delegating forward lookups; delegate reverse lookups by IP bytes according to contract.
+- Test with a counting fake built-in resolver without needing public DNS, and add a guard that fails if the resolver is re-entered on the same thread.
+- Distinguish fully deterministic unit tests from integration tests that depend on OS hostname configuration.
 
-## 2. Hợp đồng của Configuration.builtinResolver()
+## 2. Contract of Configuration.builtinResolver()
 
-`InetAddressResolverProvider.get(Configuration configuration)` được JDK gọi khi cài resolver tùy biến. Đối tượng cấu hình cung cấp:
+`InetAddressResolverProvider.get(Configuration configuration)` is invoked by the JDK when installing a custom resolver. The configuration object provides:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `configuration.builtinResolver()` | Trả về `InetAddressResolver` tích hợp của JDK để provider có thể ủy quyền |
-| `configuration.lookupLocalHostName()` | Đọc tên máy local từ cấu hình hệ thống; không phải resolver thay thế |
+| `configuration.builtinResolver()` | Returns the JDK's built-in `InetAddressResolver` so the provider can delegate to it |
+| `configuration.lookupLocalHostName()` | Reads the local machine name from system configuration; not a fallback resolver |
 
-`Configuration` là một sealed interface do JDK cung cấp. Bài này **không** tạo implementation giả của `Configuration`. Thay vào đó, test logic của custom resolver bằng cách truyền vào một implementation `InetAddressResolver` giả qua constructor; integration test mới lấy `builtinResolver()` thực từ JDK.
+`Configuration` is a sealed interface provided by the JDK. This lesson **does not** create a fake `Configuration` implementation. Instead, we test the custom resolver's logic by passing a fake `InetAddressResolver` implementation via its constructor; only the integration test obtains the real `builtinResolver()` from the JDK.
 
-Mẫu chuẩn:
+Standard pattern:
 
 ```java
 @Override
@@ -39,53 +39,53 @@ public InetAddressResolver get(Configuration configuration) {
 }
 ```
 
-Sau đó, trong custom resolver:
+Then, inside the custom resolver:
 
 ```java
 return builtin.lookupByName(host, lookupPolicy);
 ```
 
-**Không viết fallback bằng cách gọi lại facade `InetAddress`:**
+**Do not implement fallback by calling back into the `InetAddress` facade:**
 
 ```java
-// PHẢN VÍ DỤ — dễ tái nhập chính resolver tùy biến sau khi đã cài.
+// ANTI-PATTERN — easily re-enters the custom resolver itself once installed.
 return Arrays.stream(InetAddress.getAllByName(host));
 ```
 
-Lý do: `InetAddress.getAllByName(host)` gọi system-wide resolver, mà sau khi provider được cài chính là custom resolver hiện tại. Custom resolver lại gọi `InetAddress.getAllByName`, tạo chu trình `custom → InetAddress → custom → ...`. Hệ quả có thể là `StackOverflowError`, kẹt luồng, hoặc lỗi khó phân tích. Cần gọi trực tiếp `builtin.lookupByName` từ reference do JDK cung cấp.
+Why: `InetAddress.getAllByName(host)` invokes the system-wide resolver, which after provider installation is the custom resolver itself. The custom resolver calling `InetAddress.getAllByName` again creates a cycle `custom → InetAddress → custom → ...`. The result can be `StackOverflowError`, thread starvation, or hard-to-diagnose failures. Call `builtin.lookupByName` directly on the reference supplied by the JDK.
 
-Lưu ý quan trọng: `builtinResolver()` **không** bảo đảm chỉ đọc máy local hay không dùng mạng. Built-in resolver tuân theo cấu hình tên của hệ điều hành và có thể dùng DNS hoặc naming service khác. Do đó chính sách cho phép fallback phải được quyết định ở ứng dụng.
+Important note: `builtinResolver()` does **not** guarantee local-only or network-free lookups. The built-in resolver follows the OS name resolution configuration and may use DNS or another naming service. Therefore, the fallback allowlist policy must be decided by the application.
 
-## 3. Chính sách định tuyến của ví dụ
+## 3. Routing Policy of the Example
 
-Bài dùng một fixture riêng và một allowlist nhỏ cho fallback:
+This lesson uses a dedicated fixture and a small fallback allowlist:
 
-| Đầu vào | Quy tắc | Kết quả |
+| Input | Rule | Result |
 | --- | --- | --- |
-| `fixture.team.invalid` | Custom resolver xử lý | IPv4 `192.0.2.54` |
-| `localhost` | Cho phép ủy quyền sang `builtinResolver()` | Kết quả tùy cấu hình máy; thường là loopback |
-| `missing.team.invalid` | Không thuộc fixture hay allowlist | `UnknownHostException`; không hỏi built-in |
-| Reverse `192.0.2.54` | Custom resolver xử lý | `fixture.team.invalid` |
-| Reverse `127.0.0.1` và `::1` | Cho phép ủy quyền sang built-in | Hostname nếu built-in tìm được |
-| Reverse các IP khác | Không cho phép fallback | `UnknownHostException` |
+| `fixture.team.invalid` | Handled by custom resolver | IPv4 `192.0.2.54` |
+| `localhost` | Permitted to delegate to `builtinResolver()` | Depends on host config; typically loopback |
+| `missing.team.invalid` | Neither fixture nor allowlisted | `UnknownHostException`; does not query built-in |
+| Reverse `192.0.2.54` | Handled by custom resolver | `fixture.team.invalid` |
+| Reverse `127.0.0.1` and `::1` | Permitted to delegate to built-in | Hostname if built-in resolves one |
+| Reverse other IPs | Fallback disallowed | `UnknownHostException` |
 
-Các tên `.invalid` và địa chỉ `192.0.2.0/24` dành cho ví dụ; không gắn với endpoint thật. Chính sách này cố tình **không** fallback cho mọi hostname không biết. Nếu sản phẩm cần fallback mở, đó là quyết định nghiệp vụ riêng: nó có thể làm lộ hostname nội bộ tới DNS ngoài dự kiến.
+`.invalid` names and `192.0.2.0/24` addresses are for the example; they are not tied to real endpoints. This policy intentionally **does not** fall back for arbitrary unknown hostnames. If production requires open fallback, that is a separate business decision: it can leak internal hostnames to external DNS unexpectedly.
 
-Sơ đồ định tuyến:
+Routing diagram:
 
 ```mermaid
 flowchart TD
-  A["InetAddress gọi ExplicitFallbackResolver"] --> B{"Thuộc fixture?"}
-  B -- Có --> C["Trả mapping cố định"]
-  B -- Không --> D{"Được phép fallback?"}
-  D -- Không --> E["UnknownHostException"]
-  D -- Có --> F["builtinResolver.lookupByName / lookupByAddress"]
-  F --> G["Kết quả hoặc UnknownHostException từ built-in"]
+  A["InetAddress calls ExplicitFallbackResolver"] --> B{"In fixture?"}
+  B -- Yes --> C["Return fixed mapping"]
+  B -- No --> D{"Fallback allowed?"}
+  D -- No --> E["UnknownHostException"]
+  D -- Yes --> F["builtinResolver.lookupByName / lookupByAddress"]
+  F --> G["Result or UnknownHostException from built-in"]
 ```
 
-Trong ví dụ, một guard bằng `ThreadLocal` phát hiện trường hợp cùng một resolver bị gọi lồng nhau trên cùng luồng; nó giúp test xác định lỗi tái nhập **trước khi** sinh vòng gọi vô hạn. Đây là cơ chế phòng vệ minh họa, không thay thế thiết kế delegation đúng.
+In the example, a `ThreadLocal` guard detects when the same resolver is entered recursively on the same thread; it lets tests catch re-entry bugs **before** an infinite loop forms. This is an illustrative safeguard, not a substitute for proper delegation design.
 
-## 4. Cấu trúc dự án ví dụ
+## 4. Example Project Layout
 
 ```text
 resolver-explicit-fallback/
@@ -100,15 +100,15 @@ resolver-explicit-fallback/
       java.net.spi.InetAddressResolverProvider
 ```
 
-Chương trình `FallbackUnitCheck` dùng một fake built-in resolver để kiểm tra logic mà không dùng DNS hay host OS. `FallbackIntegrationCheck` dùng provider được `ServiceLoader` discovery trên một JVM mới, sau đó kiểm tra đường custom, allowlist và reverse mapping.
+`FallbackUnitCheck` uses a fake built-in resolver to verify logic without DNS or the host OS. `FallbackIntegrationCheck` uses a provider discovered by `ServiceLoader` in a fresh JVM, then tests the custom, allowlist, and reverse-mapping paths.
 
-Các ví dụ dùng API public có từ Java 18, nên có thể biên dịch bằng `javac --release 18` trên JDK hỗ trợ tùy chọn release này.
+The examples use public APIs available since Java 18, so they can be compiled with `javac --release 18` on JDKs supporting that release flag.
 
-## 5. Mã nguồn: resolver dùng built-in delegation
+## 5. Source Code: Resolver Using Built-in Delegation
 
-### 5.1. Counter dùng chung trong JVM kiểm thử
+### 5.1. Shared Counters in the Test JVM
 
-Tạo `src/demo/fallback/ResolverProbe.java`:
+Create `src/demo/fallback/ResolverProbe.java`:
 
 ```java
 package demo.fallback;
@@ -124,7 +124,7 @@ final class ResolverProbe {
     static final AtomicInteger BUILTIN_REVERSE = new AtomicInteger();
     static final AtomicInteger REENTRY_BLOCKED = new AtomicInteger();
 
-    // Chỉ dùng để test integration trong cùng JVM.
+    // Used only for integration testing within the same JVM.
     static volatile ExplicitFallbackResolver installed;
 
     private ResolverProbe() {
@@ -132,11 +132,11 @@ final class ResolverProbe {
 }
 ```
 
-Counter này minh họa đường gọi; chúng không có ý nghĩa như chỉ số giám sát sản xuất và không thay thế tracing trong ứng dụng thực.
+These counters illustrate call paths; they are not meaningful as production monitoring metrics and do not replace tracing in real applications.
 
-### 5.2. Resolver có allowlist và guard tái nhập
+### 5.2. Resolver with Allowlist and Re-entry Guard
 
-Tạo `src/demo/fallback/ExplicitFallbackResolver.java`:
+Create `src/demo/fallback/ExplicitFallbackResolver.java`:
 
 ```java
 package demo.fallback;
@@ -190,27 +190,27 @@ public final class ExplicitFallbackResolver implements InetAddressResolver {
                 ResolverProbe.CUSTOM_FORWARD.incrementAndGet();
                 if ((policy.characteristics() & LookupPolicy.IPV4) == 0) {
                     throw new UnknownHostException(
-                            "Fixture chỉ cung cấp địa chỉ IPv4");
+                            "Fixture only provides an IPv4 address");
                 }
 
-                // Không gọi InetAddress.getAllByName: dùng byte đã có.
+                // Do not call InetAddress.getAllByName: use known bytes.
                 return Stream.of(InetAddress.getByAddress(host, FIXTURE_IP));
             }
 
             if ("localhost".equalsIgnoreCase(host)) {
                 ResolverProbe.BUILTIN_FORWARD.incrementAndGet();
 
-                // Reference này lấy từ Configuration.builtinResolver().
-                // Materialize stream bên trong guard để bắt tái nhập ngay.
+                // This reference came from Configuration.builtinResolver().
+                // Materialize stream inside guard to catch re-entry immediately.
                 try (Stream<InetAddress> addresses =
                              builtin.lookupByName(host, policy)) {
                     return addresses.toList().stream();
                 }
             }
 
-            // Không chuyển mọi tên lạ ra DNS ngoài dự kiến.
+            // Do not send arbitrary unknown names out to unexpected DNS.
             throw new UnknownHostException(
-                    "Không được phép fallback hostname: " + host);
+                    "Fallback not allowed for hostname: " + host);
         } finally {
             exit();
         }
@@ -222,7 +222,7 @@ public final class ExplicitFallbackResolver implements InetAddressResolver {
         Objects.requireNonNull(address, "address");
         if (address.length != 4 && address.length != 16) {
             throw new IllegalArgumentException(
-                    "Địa chỉ phải có 4 hoặc 16 byte");
+                    "Address must have 4 or 16 bytes");
         }
 
         enter();
@@ -239,7 +239,7 @@ public final class ExplicitFallbackResolver implements InetAddressResolver {
             }
 
             throw new UnknownHostException(
-                    "Không được phép fallback địa chỉ: "
+                    "Fallback not allowed for address: "
                     + Arrays.toString(address));
         } finally {
             exit();
@@ -248,18 +248,18 @@ public final class ExplicitFallbackResolver implements InetAddressResolver {
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-1. Resolver nhận `builtin` bằng constructor, **không tự tìm built-in bằng `InetAddress.getByName`**.
-2. Fixture forward dùng `InetAddress.getByAddress(host, byte[])`. API này chỉ tạo địa chỉ từ byte có sẵn, không gọi system-wide resolver để xác minh hostname, vì vậy không tạo lookup lồng nhau.
-3. Khi fallback forward, truyền **nguyên đối tượng `LookupPolicy`** cho built-in để giữ họ địa chỉ và thứ tự ưu tiên được caller yêu cầu.
-4. `try (Stream<InetAddress> addresses = ...)` tiêu thụ stream thành danh sách trong phạm vi guard, tránh để một thao tác lazy chạy sau khi đã bỏ guard. Với bài test nhỏ, cách này chủ động và dễ kiểm chứng; trong ứng dụng sản xuất phải cân nhắc số lượng địa chỉ và chi phí materialization.
-5. `ThreadLocal` phát hiện trường hợp cùng instance bị gọi lồng nhau **trên cùng luồng**. Nó không chứng minh an toàn tuyệt đối với mọi cách custom provider dùng luồng khác; bảo đảm chính vẫn là truyền built-in reference đúng.
-6. Reverse fallback dùng trực tiếp `builtin.lookupByAddress(address)`, không gọi `InetAddress.getCanonicalHostName` bên trong resolver.
+1. The resolver receives `builtin` via its constructor, **never looking up the built-in via `InetAddress.getByName`**.
+2. Fixture forward lookup uses `InetAddress.getByAddress(host, byte[])`. That API only constructs an address from raw bytes without calling the system-wide resolver to verify the hostname, so no nested lookup occurs.
+3. On forward fallback, pass the **exact `LookupPolicy` object** to the built-in so the address families and priority order requested by the caller are preserved.
+4. `try (Stream<InetAddress> addresses = ...)` consumes the stream into a list inside the guard's scope, preventing lazy operations from running after the guard exits. For a small test, this is explicit and easy to verify; in production applications, weigh address counts and materialization overhead.
+5. `ThreadLocal` detects re-entering the same instance **on the same thread**. It does not prove absolute safety across other multi-threaded provider patterns; the primary safeguard remains passing the right built-in reference.
+6. Reverse fallback calls `builtin.lookupByAddress(address)` directly, without calling `InetAddress.getCanonicalHostName` inside the resolver.
 
-### 5.3. Provider lấy đúng built-in từ Configuration
+### 5.3. Provider Obtaining the Built-in from Configuration
 
-Tạo `src/demo/fallback/ExplicitFallbackProvider.java`:
+Create `src/demo/fallback/ExplicitFallbackProvider.java`:
 
 ```java
 package demo.fallback;
@@ -270,7 +270,7 @@ import java.util.Objects;
 
 public final class ExplicitFallbackProvider extends InetAddressResolverProvider {
     public ExplicitFallbackProvider() {
-        // Không làm bất kỳ DNS lookup nào trong constructor.
+        // Perform no DNS lookups in the constructor.
         ResolverProbe.PROVIDER_CREATED.incrementAndGet();
     }
 
@@ -297,23 +297,23 @@ public final class ExplicitFallbackProvider extends InetAddressResolverProvider 
 }
 ```
 
-Đăng ký provider trên classpath bằng tệp:
+Register the provider on the classpath with file:
 
 ```text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung chính xác:
+Exact contents:
 
 ```text
 demo.fallback.ExplicitFallbackProvider
 ```
 
-Không kích hoạt phân giải tên trong constructor, static initializer hoặc `get(Configuration)`. Javadoc của provider khuyến nghị việc khởi tạo phải đơn giản để giảm rủi ro deadlock hoặc vòng tải lớp. JDK dùng system class loader để discovery provider, và việc lựa chọn provider đầu tiên khi có nhiều provider là implementation-specific; test này chỉ đăng ký một provider.
+Do not trigger name resolution in the constructor, static initializer, or `get(Configuration)`. The provider Javadoc recommends keeping initialization simple to reduce deadlock and class-loading cycle risks. The JDK uses the system class loader for provider discovery, and selecting the first provider when multiple exist is implementation-specific; this test registers only one provider.
 
-## 6. Unit test xác định, không cần DNS thật
+## 6. Deterministic Unit Test Without Real DNS
 
-Tạo `src/demo/fallback/FallbackUnitCheck.java`. Fake built-in bên dưới **không** triển khai sealed `Configuration`; nó chỉ triển khai `InetAddressResolver` là dependency được truyền qua constructor.
+Create `src/demo/fallback/FallbackUnitCheck.java`. The fake built-in below **does not** implement the sealed `Configuration`; it only implements `InetAddressResolver`, which is the dependency passed through the constructor.
 
 ```java
 package demo.fallback;
@@ -342,9 +342,9 @@ public final class FallbackUnitCheck {
     private static void expectUnknown(CheckedAction action) {
         try {
             action.run();
-            throw new AssertionError("Phải ném UnknownHostException");
+            throw new AssertionError("Must throw UnknownHostException");
         } catch (UnknownHostException expected) {
-            // Đúng hợp đồng.
+            // Matches contract.
         }
     }
 
@@ -380,11 +380,11 @@ public final class FallbackUnitCheck {
                     address, ExplicitFallbackResolver.IPV4_LOOPBACK)) {
                 return "localhost";
             }
-            throw new UnknownHostException("Không có reverse mapping");
+            throw new UnknownHostException("No reverse mapping");
         }
     }
 
-    // Fake này cố tình trả request về custom resolver để test guard.
+    // This fake intentionally loops requests back to the custom resolver to test the guard.
     private static final class ReenteringBuiltin implements InetAddressResolver {
         ExplicitFallbackResolver target;
 
@@ -407,7 +407,7 @@ public final class FallbackUnitCheck {
         ExplicitFallbackResolver resolver =
                 new ExplicitFallbackResolver(spy);
 
-        // A. Host fixture được xử lý nội bộ; không gọi built-in.
+        // A. Fixture host is handled locally; does not call built-in.
         List<InetAddress> fixture = resolver.lookupByName(
                 ExplicitFallbackResolver.FIXTURE_HOST, policy).toList();
         require(fixture.size() == 1
@@ -415,61 +415,61 @@ public final class FallbackUnitCheck {
                         && Arrays.equals(
                             fixture.get(0).getAddress(),
                             ExplicitFallbackResolver.FIXTURE_IP),
-                "Fixture IPv4 không đúng");
+                "Wrong fixture IPv4");
         require(spy.forwardCalls == 0,
-                "Fixture không được đi vào built-in");
+                "Fixture must not reach built-in");
 
-        // B. Tên không được phép fallback phải bị chặn.
+        // B. Disallowed fallback name must be blocked.
         expectUnknown(() -> resolver.lookupByName(
                 "missing.team.invalid", policy));
         require(spy.forwardCalls == 0,
-                "Hostname bị chặn không được gửi tới built-in");
+                "Blocked hostname must not be sent to built-in");
 
-        // C. Allowlist được delegate đúng một lần, giữ nguyên policy.
+        // C. Allowlisted name delegates exactly once, preserving policy.
         List<InetAddress> local =
                 resolver.lookupByName("localhost", policy).toList();
         require(local.size() == 1
                         && Arrays.equals(local.get(0).getAddress(),
                                 ExplicitFallbackResolver.IPV4_LOOPBACK),
-                "Sai kết quả fallback giả");
+                "Wrong fake fallback result");
         require(spy.forwardCalls == 1,
-                "Phải delegate một lần, không có lookup vòng");
+                "Must delegate once, with no circular lookup");
         require("localhost".equals(spy.receivedHost),
-                "Sai hostname truyền sang built-in");
+                "Wrong hostname passed to built-in");
         require(spy.receivedPolicy == policy,
-                "Phải truyền nguyên LookupPolicy");
+                "Must preserve LookupPolicy instance");
 
-        // D. Reverse mapping của fixture do custom xử lý.
+        // D. Fixture reverse mapping is handled by custom resolver.
         require(ExplicitFallbackResolver.FIXTURE_HOST.equals(
                         resolver.lookupByAddress(
                                 ExplicitFallbackResolver.FIXTURE_IP)),
-                "Sai reverse mapping fixture");
+                "Wrong fixture reverse mapping");
         require(spy.reverseCalls == 0,
-                "Reverse của fixture không được gọi built-in");
+                "Fixture reverse must not call built-in");
 
-        // E. Loopback reverse fallback chỉ đi vào built-in một lần.
+        // E. Loopback reverse fallback enters built-in exactly once.
         byte[] loopback = ExplicitFallbackResolver.IPV4_LOOPBACK.clone();
         require("localhost".equals(resolver.lookupByAddress(loopback)),
-                "Sai reverse fallback");
+                "Wrong reverse fallback");
         require(spy.reverseCalls == 1
                         && Arrays.equals(spy.receivedAddress, loopback),
-                "Reverse fallback không chuyển đúng byte địa chỉ");
+                "Reverse fallback did not pass exact address bytes");
 
-        // F. IP không nằm trong allowlist không đi ra built-in.
+        // F. Non-allowlisted IP does not go to built-in.
         expectUnknown(() -> resolver.lookupByAddress(
                 new byte[] {(byte) 192, 0, 2, 55}));
         require(spy.reverseCalls == 1,
-                "Reverse bị chặn không được delegate");
+                "Blocked reverse must not be delegated");
 
-        // G. Hợp đồng lỗi độ dài sai khác lỗi không có hostname.
+        // G. Invalid length contract differs from missing hostname error.
         try {
             resolver.lookupByAddress(new byte[3]);
-            throw new AssertionError("Độ dài 3 phải bị từ chối");
+            throw new AssertionError("Length 3 must be rejected");
         } catch (IllegalArgumentException expected) {
-            // Hợp đồng SPI.
+            // SPI contract.
         }
 
-        // H. Fake lỗi cố tình tái nhập cùng resolver: guard bắt ngay.
+        // H. Buggy fake intentionally re-enters same resolver: guard catches immediately.
         ReenteringBuiltin wrong = new ReenteringBuiltin();
         ExplicitFallbackResolver protectedResolver =
                 new ExplicitFallbackResolver(wrong);
@@ -477,29 +477,29 @@ public final class FallbackUnitCheck {
 
         try {
             protectedResolver.lookupByName("localhost", policy);
-            throw new AssertionError("Guard phải phát hiện recursion");
+            throw new AssertionError("Guard must detect recursion");
         } catch (IllegalStateException expected) {
             require(expected.getMessage().contains("Recursive"),
-                    "Guard phải báo rõ lỗi tái nhập");
+                    "Guard must clearly report re-entry error");
         }
 
         try {
             protectedResolver.lookupByAddress(
                     ExplicitFallbackResolver.IPV4_LOOPBACK);
-            throw new AssertionError("Guard reverse phải phát hiện recursion");
+            throw new AssertionError("Reverse guard must detect recursion");
         } catch (IllegalStateException expected) {
             require(expected.getMessage().contains("Recursive"),
-                    "Guard reverse phải báo rõ lỗi tái nhập");
+                    "Reverse guard must clearly report re-entry error");
         }
 
         require(ResolverProbe.REENTRY_BLOCKED.get() == 2,
-                "Hai ca tái nhập phải bị bắt");
+                "Both re-entry cases must be caught");
 
-        // Guard đã được giải phóng trong finally sau ngoại lệ.
+        // Guard was released in finally after the exception.
         require(protectedResolver.lookupByName(
                 ExplicitFallbackResolver.FIXTURE_HOST, policy)
                 .count() == 1,
-                "Guard không được giữ trạng thái lỗi vĩnh viễn");
+                "Guard must not remain stuck in error state");
 
         System.out.println("PASS: custom fixture no delegation");
         System.out.println("PASS: denied hostname no delegation");
@@ -512,13 +512,13 @@ public final class FallbackUnitCheck {
 }
 ```
 
-**Điều được chứng minh:** trong unit test, `CountingBuiltin` chỉ nhận một lời gọi forward và một lời gọi reverse từ allowlist. Với fake built-in cố tình vòng ngược, guard ném `IllegalStateException` ngay lần tái nhập thay vì chờ `StackOverflowError`. Hai test dùng fake không gọi DNS công cộng và không phụ thuộc hosts file của OS.
+**What is proven:** in the unit test, `CountingBuiltin` receives exactly one forward call and one reverse call from the allowlist. With the looping fake built-in, the guard throws `IllegalStateException` on the first re-entry instead of waiting for `StackOverflowError`. Both fake-backed tests avoid public DNS and do not depend on the OS hosts file.
 
-**Giới hạn:** guard này chỉ theo dõi cùng luồng. Nó không phải cơ chế kiểm tra đồ thị phụ thuộc toàn cục cho mọi luồng. Trong sản phẩm, tránh tạo dependency vòng mới là giải pháp đúng; unit test tái nhập giúp phát hiện một lớp lỗi phổ biến.
+**Limitation:** this guard tracks only the same thread. It is not a global dependency-graph checker across all threads. In production, avoiding circular dependencies altogether is the right solution; re-entry unit tests help catch a common class of bugs.
 
-## 7. Integration test với builtinResolver() thật của JDK
+## 7. Integration Test with the JDK's Real builtinResolver()
 
-Tạo `src/demo/fallback/FallbackIntegrationCheck.java`:
+Create `src/demo/fallback/FallbackIntegrationCheck.java`:
 
 ```java
 package demo.fallback;
@@ -537,42 +537,42 @@ public final class FallbackIntegrationCheck {
     }
 
     public static void main(String[] args) throws Exception {
-        // Không trộn test hosts file với test provider SPI.
+        // Do not mix hosts-file testing with SPI provider testing.
         require(System.getProperty("jdk.net.hosts.file") == null,
-                "Không bật jdk.net.hosts.file trong integration test");
+                "Do not enable jdk.net.hosts.file in integration test");
         require(ResolverProbe.PROVIDER_GETS.get() == 0,
-                "Provider đã được gọi trước test");
+                "Provider already invoked before test");
 
         InetAddress[] fixed = InetAddress.getAllByName(
                 ExplicitFallbackResolver.FIXTURE_HOST);
         require(fixed.length == 1
                         && Arrays.equals(fixed[0].getAddress(),
                                 ExplicitFallbackResolver.FIXTURE_IP),
-                "Custom mapping chưa được sử dụng");
+                "Custom mapping was not used");
 
         require(ResolverProbe.PROVIDER_CREATED.get() == 1,
-                "Provider không được ServiceLoader tạo");
+                "Provider was not instantiated by ServiceLoader");
         require(ResolverProbe.PROVIDER_GETS.get() == 1,
-                "Provider.get(Configuration) phải được gọi một lần");
+                "Provider.get(Configuration) must be called once");
         require(ResolverProbe.CUSTOM_FORWARD.get() >= 1,
-                "Custom resolver chưa được gọi");
+                "Custom resolver was not called");
 
         ExplicitFallbackResolver installed = ResolverProbe.installed;
-        require(installed != null, "Resolver cài từ provider không tồn tại");
+        require(installed != null, "Resolver installed by provider is missing");
 
-        // Hostname ngoài allowlist không bao giờ delegate.
+        // Hostname outside allowlist never delegates.
         int beforeForward = ResolverProbe.BUILTIN_FORWARD.get();
         try {
             InetAddress.getAllByName("missing.team.invalid");
-            throw new AssertionError("Hostname bị chặn phải ném lỗi");
+            throw new AssertionError("Blocked hostname must throw");
         } catch (UnknownHostException expected) {
-            // Được custom resolver chặn.
+            // Blocked by custom resolver.
         }
         require(ResolverProbe.BUILTIN_FORWARD.get() == beforeForward,
-                "Hostname bị chặn đã lọt sang built-in");
+                "Blocked hostname leaked to built-in");
 
-        // Gọi trực tiếp resolver đã cài để loại bỏ ảnh hưởng cache,
-        // hoặc special-case localhost bên trong facade InetAddress.
+        // Call installed resolver directly to avoid cache effects
+        // or localhost special-casing inside the InetAddress facade.
         LookupPolicy ipv4 = LookupPolicy.of(LookupPolicy.IPV4);
         try {
             List<InetAddress> local =
@@ -585,20 +585,20 @@ public final class FallbackIntegrationCheck {
         }
 
         require(ResolverProbe.BUILTIN_FORWARD.get() == beforeForward + 1,
-                "Phải thử ủy quyền forward đúng một lần");
+                "Must attempt forward delegation exactly once");
         require(ResolverProbe.REENTRY_BLOCKED.get() == 0,
-                "Built-in thật không được gọi lại custom resolver");
+                "Real built-in must not call back into custom resolver");
 
-        // Reverse fixture không chuyển sang built-in.
+        // Fixture reverse does not go to built-in.
         int beforeReverse = ResolverProbe.BUILTIN_REVERSE.get();
         String host = installed.lookupByAddress(
                 ExplicitFallbackResolver.FIXTURE_IP.clone());
         require(ExplicitFallbackResolver.FIXTURE_HOST.equals(host),
-                "Custom reverse mapping sai");
+                "Wrong custom reverse mapping");
         require(ResolverProbe.BUILTIN_REVERSE.get() == beforeReverse,
-                "Fixture reverse không được delegate");
+                "Fixture reverse must not delegate");
 
-        // Reverse loopback được phép, tên thực tế phụ thuộc cấu hình OS.
+        // Loopback reverse is permitted; actual name depends on OS config.
         try {
             String local = installed.lookupByAddress(
                     ExplicitFallbackResolver.IPV4_LOOPBACK.clone());
@@ -609,11 +609,11 @@ public final class FallbackIntegrationCheck {
         }
 
         require(ResolverProbe.BUILTIN_REVERSE.get() == beforeReverse + 1,
-                "Phải thử ủy quyền reverse đúng một lần");
+                "Must attempt reverse delegation exactly once");
         require(ResolverProbe.REENTRY_BLOCKED.get() == 0,
-                "Không được có recursive delegation");
+                "No recursive delegation allowed");
         require(ResolverProbe.PROVIDER_GETS.get() == 1,
-                "Delegation không được cài lại provider");
+                "Delegation must not reinstall provider");
 
         System.out.println("PASS: provider installed from ServiceLoader");
         System.out.println("PASS: fixture mapping stays in custom resolver");
@@ -624,15 +624,15 @@ public final class FallbackIntegrationCheck {
 }
 ```
 
-Test chia rõ **hai tầng bằng chứng**. Lời gọi `InetAddress.getAllByName("fixture.team.invalid")` xác nhận JDK cài provider và xử lý custom fixture. Sau đó test lấy reference resolver được provider trả về và gọi trực tiếp `lookupByName("localhost", policy)` cùng `lookupByAddress(loopbackBytes)` để thử nhánh built-in **không phụ thuộc cache của facade**.
+The test cleanly separates **two layers of evidence**. Calling `InetAddress.getAllByName("fixture.team.invalid")` verifies the JDK installed the provider and handled the custom fixture. Next, the test grabs the resolver reference returned by the provider and directly calls `lookupByName("localhost", policy)` and `lookupByAddress(loopbackBytes)` to exercise the built-in branch **without facade caching interference**.
 
-Địa chỉ và hostname của built-in phụ thuộc naming service trên từng máy. Test chỉ yêu cầu nhánh delegation được vào một lần và không tái nhập, còn mapping thực tế được in để quan sát. Unit test ở phần 6 mới chứng minh chắc chắn giá trị kết quả và tham số truyền.
+The address and hostname returned by the built-in depend on each machine's naming service. The test requires only that the delegation branch is entered once without re-entry, while printing the actual mapping for observation. The unit test in section 6 is what deterministically verifies returned values and forwarded arguments.
 
-Nếu `localhost` không phân giải được theo cấu hình OS, integration in INFO thay vì chuyển sang DNS công cộng. Đây không phải lỗi logic của delegation; việc áp dụng chính sách retry trong sản phẩm cần một test riêng.
+If `localhost` cannot be resolved under the OS configuration, the integration test prints `INFO` rather than querying public DNS. That is not a delegation logic bug; applying retry policies in production warrants a separate test.
 
-## 8. Biên dịch và chạy trên JDK 18+
+## 8. Compiling and Running on JDK 18+
 
-Từ thư mục `resolver-explicit-fallback`, tạo output và biên dịch năm file bằng API public.
+From the `resolver-explicit-fallback` directory, create output directories and compile the five files using public APIs.
 
 ### Windows PowerShell
 
@@ -648,7 +648,7 @@ $descriptor = "out/META-INF/services/java.net.spi.InetAddressResolverProvider"
   [System.Text.UTF8Encoding]::new($false)
 )
 
-# Mỗi lệnh java khởi chạy một JVM độc lập.
+# Each java command starts an independent JVM.
 java -Djava.net.preferIPv4Stack=true -cp out demo.fallback.FallbackUnitCheck
 java -Djava.net.preferIPv4Stack=true -cp out demo.fallback.FallbackIntegrationCheck
 ```
@@ -671,13 +671,13 @@ java -Djava.net.preferIPv4Stack=true -cp out demo.fallback.FallbackUnitCheck
 java -Djava.net.preferIPv4Stack=true -cp out demo.fallback.FallbackIntegrationCheck
 ```
 
-Service configuration file phải có tên `META-INF/services/java.net.spi.InetAddressResolverProvider` và nội dung đúng tên class provider. Ở Windows PowerShell 5.1, `Set-Content -Encoding UTF8` có thể ghi UTF-8 BOM; ví dụ dùng `UTF8Encoding(false)` để ghi descriptor không BOM.
+The service configuration file must be named `META-INF/services/java.net.spi.InetAddressResolverProvider` and contain the exact provider class name. In Windows PowerShell 5.1, `Set-Content -Encoding UTF8` can emit a UTF-8 BOM; the example uses `UTF8Encoding(false)` to write a BOM-free descriptor.
 
-Hai phép chạy dùng JVM mới nên static counter của unit test không can thiệp integration test. Không thêm provider JAR khác vào classpath nếu muốn giả định chỉ một provider được discovery.
+Running in two fresh JVMs ensures static counters from the unit test do not interfere with the integration test. Do not add other provider JARs to the classpath when assuming only one provider will be discovered.
 
-**Không bật `-Djdk.net.hosts.file=...` trong integration test này.** Theo tài liệu Java Networking, khi property này được đặt, `InetAddress` lấy ánh xạ tên từ file hosts chỉ định **thay cho system-wide resolver**, nên phép thử provider không còn đo đúng điều cần kiểm chứng. Muốn kiểm tra một hosts file tĩnh, sử dụng một suite riêng, không trộn với suite SPI.
+**Do not enable `-Djdk.net.hosts.file=...` in this integration test.** According to the Java Networking documentation, when this property is set, `InetAddress` resolves name mappings from the specified hosts file **instead of the system-wide resolver**, so the provider test no longer measures what it is supposed to verify. To test a static hosts file, use a separate suite and do not mix it with the SPI suite.
 
-### Kết quả kỳ vọng
+### Expected Output
 
 Unit test:
 
@@ -703,31 +703,31 @@ PASS: explicit built-in forward/reverse delegation
 PASS: no recursion in integration
 ```
 
-Dòng INFO có thể thay bằng thông báo `UnknownHostException` tùy máy. Các dòng PASS không phụ thuộc hostname built-in trả về mà chỉ kiểm đường gọi và guard. Unit test không dùng DNS công cộng; integration có thể sử dụng naming service nền cho `localhost`.
+`INFO` lines may instead display an `UnknownHostException` message depending on the machine. The `PASS` lines do not depend on which hostname the built-in returns; they verify only call paths and the guard. The unit test uses no public DNS; the integration test may consult the underlying naming service for `localhost`.
 
-## 9. Các lỗi thiết kế fallback thường gặp
+## 9. Common Fallback Design Pitfalls
 
-### 9.1. Gọi InetAddress facade để fallback
+### 9.1. Calling the InetAddress Facade to Fall Back
 
 ```java
-// Sai: khi custom resolver đã được cài sẽ gọi lại chính nó.
+// Wrong: once the custom resolver is installed, this calls back into itself.
 return Arrays.stream(InetAddress.getAllByName(host));
 ```
 
-Nên giữ reference `configuration.builtinResolver()` từ `get(Configuration)` rồi gọi `builtin.lookupByName(host, policy)`. Không có API công khai nào yêu cầu phải tìm lại built-in bằng `InetAddress.getAllByName`.
+Keep the `configuration.builtinResolver()` reference obtained in `get(Configuration)` and call `builtin.lookupByName(host, policy)`. No public API requires looking up the built-in resolver again via `InetAddress.getAllByName`.
 
-### 9.2. Khởi tạo DNS trong provider constructor hoặc get(Configuration)
+### 9.2. Triggering DNS in the Provider Constructor or get(Configuration)
 
 ```java
-// Sai mục đích: có thể kích hoạt lookup ngay lúc đang cài provider.
+// Wrong purpose: can trigger a lookup while the provider is still being installed.
 InetAddress.getByName("service.example");
 ```
 
-Khi chưa cài xong system-wide resolver, các thao tác tái nhập có thể vướng trạng thái bootstrap hoặc class loading. Giữ constructor và `get(Configuration)` tối giản; chỉ lấy `builtinResolver()` và tạo custom resolver, không gọi name resolution.
+Before the system-wide resolver finishes installing, re-entrant operations can collide with bootstrap or class-loading state. Keep the constructor and `get(Configuration)` minimal; simply capture `builtinResolver()` and construct the custom resolver without performing name resolution.
 
-### 9.3. Bắt mọi UnknownHostException rồi tự động fallback
+### 9.3. Catching Every UnknownHostException and Automatically Falling Back
 
-Nếu viết:
+If you write:
 
 ```java
 try {
@@ -737,54 +737,54 @@ try {
 }
 ```
 
-mọi hostname ngoài fixture, kể cả hostname đáng lẽ phải chặn, đều có thể rơi xuống DNS của OS. Bài này thay bằng **allowlist** để phân biệt “không có mapping” với “được phép dùng naming service hệ thống”. Trong sản phẩm, chính sách cần dựa vào domain hoặc zone đáng tin cậy, không dựa trên wildcard quá rộng.
+every hostname outside the fixture — including hostnames that ought to be blocked — can leak to OS DNS. This lesson uses an **allowlist** instead to distinguish "no mapping" from "permitted to use the system naming service." In production, policies should rely on trusted domains or zones rather than overly broad wildcards.
 
-### 9.4. Thay đổi policy khi chuyển sang built-in
+### 9.4. Altering the Policy When Delegating to the Built-in
 
-`LookupPolicy` mã hóa cả họ IPv4/IPv6 và thứ tự ưu tiên. Không tự ý đổi policy thành chỉ IPv4 hoặc đổi thứ tự, trừ khi kiến trúc có quy tắc rõ và được kiểm thử. Test fake built-in kiểm tra cùng object policy được chuyển tới delegate.
+`LookupPolicy` encodes both IPv4/IPv6 families and priority ordering. Do not arbitrarily rewrite the policy to IPv4-only or alter its ordering unless your architecture has an explicit, tested rule for doing so. The fake built-in test verifies that the exact same policy object is forwarded to the delegate.
 
-### 9.5. Chuyển nhầm IP literal và reverse lookup
+### 9.5. Confusing IP Literals and Reverse Lookups
 
-`InetAddress.getByName("192.0.2.54")` xử lý IP literal trực tiếp, không phải một bài test forward resolver. `InetAddress.getByAddress(byte[])` tạo đối tượng từ byte IP, không làm reverse lookup. Muốn kiểm tra reverse path qua facade, dùng `getCanonicalHostName()` trên đối tượng tạo từ byte thô; unit test của bài kiểm tra trực tiếp `lookupByAddress` để tránh cache và sự khác biệt hostname ở OS.
+`InetAddress.getByName("192.0.2.54")` handles an IP literal directly and is not a forward resolver test. `InetAddress.getByAddress(byte[])` creates an object from IP bytes without performing a reverse lookup. To test the reverse path through the facade, call `getCanonicalHostName()` on an object created from raw bytes; this lesson's unit test calls `lookupByAddress` directly to avoid caching and OS hostname differences.
 
-### 9.6. Nghĩ guard đồng nghĩa mọi recursion đều không thể xảy ra
+### 9.6. Assuming the Guard Makes All Recursion Impossible
 
-`ThreadLocal` chỉ chặn việc một instance bị tái nhập trên **cùng luồng**. Nó không tự bảo vệ trước vòng gọi giữa nhiều thread, executor hoặc callback không trực tiếp. Điều quan trọng nhất là **không tạo dependency ngược tới facade `InetAddress`** từ custom resolver. Nếu có nhiều tầng proxy, cần bổ sung tracing/correlation ID và test tương tác có chủ đích.
+`ThreadLocal` prevents re-entering the same instance on the **same thread**. It does not protect against call cycles across multiple threads, executors, or indirect callbacks. The crucial safeguard is **never creating a backward dependency onto the `InetAddress` facade** from inside the custom resolver. With multi-layer proxies, add tracing/correlation IDs and deliberate interaction tests.
 
-### 9.7. Nhầm lỗi discovery và lỗi lookup
+### 9.7. Confusing Discovery Errors with Lookup Errors
 
-Nếu `get(Configuration)` ném exception hoặc provider không được load đúng, đó là lỗi **cài resolver**. Nếu built-in fallback `lookupByName` ném `UnknownHostException`, đó là lỗi **phân giải hostname**. Bắt chung tất cả exception rồi gọi tiếp một resolver khác sẽ che mất nguyên nhân thật và có thể tạo vòng.
+If `get(Configuration)` throws an exception or the provider fails to load properly, that is a **resolver installation** failure. If built-in fallback `lookupByName` throws `UnknownHostException`, that is a **hostname resolution** failure. Catching all exceptions indiscriminately and invoking another resolver masks the true cause and risks creating loops.
 
-## 10. Checklist và bài tập mở rộng
+## 10. Checklist and Extension Exercises
 
-- [ ] Provider lấy `configuration.builtinResolver()` trong `get(Configuration)`.
-- [ ] Custom resolver nhận built-in reference qua constructor.
-- [ ] Provider không tự lookup DNS trong constructor hoặc `get(Configuration)`.
-- [ ] Fixture forward/reverse xử lý tại custom resolver, không gọi built-in.
-- [ ] Chỉ hostname `localhost` và địa chỉ loopback được fallback trong ví dụ.
-- [ ] Hostname và IP bị chặn ném `UnknownHostException`, không delegate.
-- [ ] Forward fallback giữ nguyên `LookupPolicy` từ caller.
-- [ ] Reverse fallback chuyển đúng byte địa chỉ sang built-in.
-- [ ] Fake built-in đếm chính xác một lần forward và một lần reverse.
-- [ ] Test chủ động tạo vòng và nhận `IllegalStateException` từ guard.
-- [ ] Integration chứng minh provider được ServiceLoader tạo và không bị cài lại bởi fallback.
-- [ ] Integration không cần một DNS server công cộng và không phụ thuộc hostname built-in trả về.
-- [ ] Không cấu hình `jdk.net.hosts.file` trong cùng suite kiểm tra SPI.
+- [ ] Provider obtains `configuration.builtinResolver()` inside `get(Configuration)`.
+- [ ] Custom resolver receives the built-in reference through its constructor.
+- [ ] Provider performs no DNS lookups in its constructor or `get(Configuration)`.
+- [ ] Fixture forward/reverse lookups are handled in the custom resolver without calling built-in.
+- [ ] Only `localhost` and loopback addresses fall back in the example.
+- [ ] Blocked hostnames and IPs throw `UnknownHostException` without delegating.
+- [ ] Forward fallback preserves the caller's `LookupPolicy`.
+- [ ] Reverse fallback passes the exact address bytes to the built-in.
+- [ ] Fake built-in counts exactly one forward call and one reverse call.
+- [ ] Test intentionally triggers a cycle and receives `IllegalStateException` from the guard.
+- [ ] Integration test proves the provider was created by `ServiceLoader` and not reinstalled by fallback.
+- [ ] Integration test requires no public DNS server and does not depend on the hostname returned by built-in.
+- [ ] `jdk.net.hosts.file` is not configured in the same SPI test suite.
 
-**Bài tập 1:** Mở allowlist cho một hostname nội bộ giả, nhưng dùng fake built-in thay vì DNS thật. Viết assertion kiểm tra lời gọi không vượt khỏi allowlist và `UnknownHostException` từ fake built-in được truyền ra caller.
+**Exercise 1:** Open the allowlist to a dummy internal hostname, using a fake built-in instead of real DNS. Write assertions verifying that non-allowlisted names never delegate and that `UnknownHostException` from the fake built-in propagates to the caller.
 
-**Bài tập 2:** Chuyển fixture thành dual-stack và bổ sung policy `IPV4_FIRST`, `IPV6_FIRST`. Chứng minh policy được chuyển nguyên vẹn khi fallback; fixture phải tự lọc/sắp xếp IP theo policy mà nó nhận.
+**Exercise 2:** Convert the fixture to dual-stack and add `IPV4_FIRST` and `IPV6_FIRST` policies. Prove the policy is forwarded intact during fallback; the fixture itself must filter and sort IPs according to the policy it receives.
 
-**Bài tập 3:** Bỏ guard trong một bản sao riêng của resolver unit test, rồi mô phỏng chu trình dependency bằng một fake built-in có giới hạn độ sâu tự kiểm soát. Phân tích vì sao gọi `InetAddress` từ bên trong custom resolver là thiết kế không an toàn, nhưng không cố tạo `StackOverflowError` thật trong CI.
+**Exercise 3:** Remove the guard in a separate copy of the resolver unit test, then simulate a dependency cycle using a fake built-in with a self-limiting depth counter. Analyze why calling `InetAddress` from inside a custom resolver is an unsafe design, without trying to trigger a real `StackOverflowError` in CI.
 
-**Tiêu chí hoàn thành:** Có một custom resolver fallback tường minh bằng `Configuration.builtinResolver()`, quản lý phạm vi fallback bằng allowlist, kiểm tra được tham số và số lần delegate trong test hoàn toàn offline, chứng minh không có vòng trong đường built-in thật, và phân biệt kết quả phụ thuộc OS với hợp đồng chung của Java.
+**Completion Criteria:** You have a custom resolver with explicit fallback via `Configuration.builtinResolver()`, govern fallback scope with an allowlist, verify forwarded arguments and delegation counts in a fully offline test, prove no loops exist on the real built-in path, and separate OS-dependent outputs from Java's general contract.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu khả năng tùy biến resolver từ Java 18.
-- [InetAddressResolverProvider.Configuration – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` và `lookupLocalHostName()`.
-- [InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): discovery, cài resolver và lưu ý tránh class-loading cycle.
-- [InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByName`, `lookupByAddress` và `LookupPolicy`.
-- [InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): facade, cache, IP literal và cơ chế name resolution.
-- [Java Networking – Java SE 25](https://docs.oracle.com/en/java/javase/25/core/java-networking.html): `jdk.net.hosts.file` và việc sử dụng hosts file thay cho system-wide resolver.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) và [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): miền `.invalid` và IPv4 TEST-NET.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces resolver customization in Java 18.
+- [InetAddressResolverProvider.Configuration – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` and `lookupLocalHostName()`.
+- [InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): discovery, resolver installation, and guidance on avoiding class-loading cycles.
+- [InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByName`, `lookupByAddress`, and `LookupPolicy`.
+- [InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): facade, caching, IP literals, and name resolution mechanics.
+- [Java Networking – Java SE 25](https://docs.oracle.com/en/java/javase/25/core/java-networking.html): `jdk.net.hosts.file` and using a hosts file instead of the system-wide resolver.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) and [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): `.invalid` domain and TEST-NET IPv4 addresses.

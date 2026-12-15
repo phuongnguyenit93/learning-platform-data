@@ -1,49 +1,49 @@
-# Dùng record làm khóa ghép cho groupingBy và tra cứu dữ liệu
+# Using Records as Composite Keys for `groupingBy` and Data Lookup
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record được chuẩn hóa từ Java 16 và tiếp tục hữu ích trong Java hiện đại khi cần biểu diễn dữ liệu theo giá trị. Bài học này hướng dẫn dùng record làm **khóa ghép** (*composite key*) trong `Map`, `Collectors.groupingBy` và các thao tác tra cứu.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records were standardized in Java 16 and remain useful in modern Java when value-based data representation is needed. This lesson shows how to use records as **composite keys** in `Map`, `Collectors.groupingBy`, and lookup operations.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao khóa gồm nhiều trường cần quy tắc `equals()` và `hashCode()` nhất quán.
-- Dùng record biểu diễn khóa ghép thay cho việc ghép chuỗi hoặc lồng nhiều `Map` khi không cần thiết.
-- Nhóm dữ liệu theo nhiều chiều bằng `Collectors.groupingBy` và downstream collector.
-- Tra cứu kết quả nhóm bằng một record key mới có cùng giá trị.
-- Thiết kế component của khóa ổn định, chuẩn hóa dữ liệu và tránh lỗi do giá trị mutable hoặc quy tắc equality đặc biệt.
+- Explain why multi-field keys need consistent `equals()` and `hashCode()` rules.
+- Use a record to represent a composite key instead of string concatenation or unnecessarily nested `Map`s.
+- Group data across multiple dimensions using `Collectors.groupingBy` and downstream collectors.
+- Look up grouped results using a new record key with matching values.
+- Design stable key components, normalize data, and avoid bugs caused by mutable values or special equality rules.
 
-## 1. Khóa ghép là gì?
+## 1. What Is a Composite Key?
 
-Một khóa đơn xác định một nhóm bằng một giá trị, ví dụ mã khách hàng. Nhưng báo cáo và thống kê thường cần nhiều chiều. Ta có thể nhóm doanh thu theo **khu vực và tháng**, số đơn theo **khách hàng và trạng thái**, hoặc số lượng sản phẩm theo **kho và mã hàng**.
+A single key identifies a group by one value, such as a customer ID. However, reports and statistics often require multiple dimensions. You might group revenue by **region and month**, order counts by **customer and status**, or product quantities by **warehouse and SKU**.
 
-Giả sử dữ liệu bán hàng có khu vực, tháng phát sinh, mã giao dịch và số tiền. Muốn nhóm theo khu vực *và* tháng, mỗi nhóm được xác định bởi một cặp giá trị:
+Suppose sales data includes region, transaction month, transaction ID, and amount. To group by region *and* month, each group is identified by a pair of values:
 
 ```text
 (region, month)
 ```
 
-Nếu chỉ dùng `region`, các tháng khác nhau bị gộp. Nếu chỉ dùng `month`, các khu vực khác nhau bị gộp. Khóa ghép giữ cả hai chiều trong cùng một giá trị.
+Using only `region` merges different months. Using only `month` merges different regions. A composite key holds both dimensions together as a single value.
 
-### 1.1. Vì sao không ghép chuỗi làm khóa?
+### 1.1. Why Not Concatenate Strings as Keys?
 
-Có thể viết:
+One could write:
 
 ```java
 String key = region + "|" + month;
 ```
 
-Cách này ngắn nhưng có nhược điểm:
+This is short, but has drawbacks:
 
-- Phải tự quy định dấu phân cách và xử lý trường hợp dữ liệu chứa dấu đó.
-- Mất thông tin kiểu: khu vực là chuỗi, tháng là `YearMonth`, nhưng sau khi ghép chỉ còn `String`.
-- Khi tra cứu, phải tạo lại chuỗi đúng cùng quy tắc chuẩn hóa.
-- Khi thêm chiều thứ ba, logic ghép và phân tích chuỗi trở nên khó bảo trì.
+- You must define a delimiter and handle cases where data contains that delimiter.
+- Type information is lost: the region is a string and the month is a `YearMonth`, yet after concatenation both collapse into `String`.
+- On lookup, you must reconstruct the string using the exact same normalization rules.
+- When adding a third dimension, concatenation and parsing logic become hard to maintain.
 
-Record giữ từng thành phần đúng kiểu dữ liệu, đặt tên rõ ràng và tự sinh equality theo các component.
+A record preserves each component's proper data type, gives it a clear name, and automatically generates equality based on the components.
 
-## 2. Thiết kế record làm khóa ghép
+## 2. Designing a Record as a Composite Key
 
-Một khóa khu vực-tháng:
+A region-month key:
 
 ```java
 import java.time.YearMonth;
@@ -62,7 +62,7 @@ public record SalesKey(String region, YearMonth month) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SalesKey first = new SalesKey("bac", YearMonth.of(2026, 11));
@@ -72,19 +72,19 @@ System.out.println(first.equals(second)); // true
 System.out.println(first.hashCode() == second.hashCode()); // true
 ```
 
-Record tự sinh `equals()` và `hashCode()` dựa trên các component. Compact constructor chuẩn hóa khu vực trước khi giá trị được gán vào trường, vì vậy hai cách viết `"bac"` và `"BAC"` trở thành cùng một khóa.
+A record automatically generates `equals()` and `hashCode()` based on its components. The compact constructor normalizes the region before values are assigned to fields, so `"bac"` and `"BAC"` become the same key.
 
-`YearMonth` thuộc `java.time` và là kiểu bất biến. Khóa ghép tốt nên dùng component có giá trị ổn định sau khi tạo, ví dụ `String` đã chuẩn hóa, enum, `UUID`, `LocalDate`, `YearMonth` hoặc kiểu value object bất biến.
+`YearMonth` belongs to `java.time` and is immutable. A good composite key should use components whose values remain stable after creation, such as normalized `String`s, enums, `UUID`, `LocalDate`, `YearMonth`, or immutable value objects.
 
-### 2.1. Equality của record key hoạt động thế nào?
+### 2.1. How Does Equality of a Record Key Work?
 
-Với record:
+Given the record:
 
 ```java
 record CustomerStatusKey(long customerId, String status) {}
 ```
 
-Hai instance bằng nhau khi từng component tương ứng bằng nhau theo quy tắc equality của kiểu component. Với primitive, Java so sánh giá trị tương ứng; với object, quy tắc `equals()` của component được dùng.
+Two instances are equal when each corresponding component is equal according to its component type's equality rules. For primitives, Java compares their values; for objects, the component's `equals()` method is used.
 
 ```java
 CustomerStatusKey a = new CustomerStatusKey(42L, "ACTIVE");
@@ -95,13 +95,13 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.equals(c)); // false
 ```
 
-Quy tắc quan trọng của `Map` là: hai khóa bằng nhau phải có `hashCode()` bằng nhau. Record cung cấp cặp phương thức nhất quán này theo các component. Khi dùng record làm khóa `HashMap` hoặc kết quả nhóm, thông thường không cần tự viết lại `equals()`/`hashCode()`.
+The fundamental rule of `Map` is: two equal keys must have the same `hashCode()`. A record provides this consistent pair of methods based on its components. When using a record as a `HashMap` key or grouping key, you normally do not need to write `equals()`/`hashCode()` manually.
 
-Hash code giống nhau chưa đủ để kết luận hai khóa bằng nhau. Hash map dùng `equals()` để phân biệt các khóa khi có va chạm hash; va chạm là tình huống hợp lệ và được cấu trúc dữ liệu xử lý.
+Having the same hash code is not enough to conclude two keys are equal. A hash map uses `equals()` to distinguish keys when hash collisions occur; collisions are valid situations handled by the data structure.
 
-### 2.2. Khóa ghép có ba hoặc nhiều chiều
+### 2.2. Composite Keys with Three or More Dimensions
 
-Record không giới hạn ở hai component:
+Records are not limited to two components:
 
 ```java
 import java.time.YearMonth;
@@ -113,11 +113,11 @@ public record InventoryKey(
 ) {}
 ```
 
-Khóa trên xác định tồn kho theo kho, sản phẩm và tháng. Hãy thêm component khi chiều đó thật sự tham gia định nghĩa một nhóm riêng. Nếu một trường chỉ là thông tin mô tả hoặc giá trị tổng hợp, không nên đưa nó vào khóa vì sẽ làm số nhóm tăng và thay đổi ý nghĩa equality.
+This key identifies inventory by warehouse, product, and month. Include a component only when that dimension genuinely participates in defining a distinct group. If a field is merely descriptive metadata or an aggregated value, do not include it in the key, as doing so increases the number of groups and alters equality semantics.
 
-## 3. Chuẩn bị dữ liệu minh họa
+## 3. Preparing Illustrative Data
 
-Ta dùng một kiểu `Sale` chứa dữ liệu bán hàng. `Sale` và `SalesKey` được đặt bên trong class tiện ích để ví dụ nằm gọn trong một file. Member record được ngầm định là static, nên không cần instance của class bao ngoài để tạo chúng.
+We use a `Sale` type to hold sales transaction data. `Sale` and `SalesKey` are placed inside a utility class so the example fits cleanly in a single file. Member records are implicitly static, so no instance of the enclosing class is needed to instantiate them.
 
 File `SalesAnalytics.java`:
 
@@ -204,20 +204,20 @@ public final class SalesAnalytics {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Sale` là dữ liệu một giao dịch.
-- `SalesKey` định danh nhóm theo khu vực và tháng.
-- `keyOf` chuyển một giao dịch thành khóa cho collector.
-- `normalizeRegion` đảm bảo cùng một khu vực có cách biểu diễn nhất quán.
+- `Sale` represents a transaction's data.
+- `SalesKey` identifies a group by region and month.
+- `keyOf` converts a transaction into a key for the collector.
+- `normalizeRegion` ensures the same region has a consistent representation.
 
-`amount` được giả định là doanh thu không âm. Hệ thống thực tế có thể biểu diễn hoàn tiền hoặc điều chỉnh bằng loại giao dịch riêng hoặc số tiền có dấu theo quy tắc nghiệp vụ đã xác định.
+`amount` is assumed to be non-negative revenue. Real systems may represent refunds or adjustments using a separate transaction type or signed amounts according to defined business rules.
 
-## 4. Dùng record key với `Collectors.groupingBy`
+## 4. Using a Record Key with `Collectors.groupingBy`
 
-`groupingBy` nhận một hàm phân loại (*classifier*) để xác định khóa cho từng phần tử. Khi classifier trả về record key, collector nhóm các phần tử có key bằng nhau vào cùng một nhóm.
+`groupingBy` takes a classifier function to determine the key for each element. When the classifier returns a record key, the collector places elements with equal keys into the same group.
 
-### 4.1. Nhóm các giao dịch thành danh sách
+### 4.1. Grouping Transactions into Lists
 
 ```java
 List<SalesAnalytics.Sale> sales = List.of(
@@ -239,57 +239,57 @@ Map<SalesAnalytics.SalesKey, List<SalesAnalytics.Sale>> grouped =
         SalesAnalytics.groupSales(sales);
 ```
 
-Kết quả có ba nhóm:
+The result contains three groups:
 
-| Khóa | Các giao dịch |
+| Key | Transactions |
 |---|---|
 | `(BAC, 2026-11)` | S-001, S-002 |
 | `(NAM, 2026-11)` | S-003 |
 | `(BAC, 2026-10)` | S-004 |
 
-Hai giao dịch đầu tiên cùng nhóm vì region đã được chuẩn hóa thành `BAC` và month giống nhau. Nếu chỉ nhóm theo region, các giao dịch tháng 10 và tháng 11 sẽ bị gộp, làm sai yêu cầu thống kê theo tháng.
+The first two transactions share a group because the region was normalized to `BAC` and the month is identical. Grouping only by region would merge October and November transactions, violating monthly reporting requirements.
 
-### 4.2. Nhóm và đếm số phần tử
+### 4.2. Grouping and Counting Elements
 
-Nếu chỉ cần số giao dịch trong mỗi nhóm, không cần giữ toàn bộ danh sách:
+If you only need the number of transactions in each group, there is no need to retain the full lists:
 
 ```java
 Map<SalesAnalytics.SalesKey, Long> counts =
         SalesAnalytics.countSales(sales);
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
-| Khóa | Số giao dịch |
+| Key | Transaction count |
 |---|---:|
 | `(BAC, 2026-11)` | 2 |
 | `(NAM, 2026-11)` | 1 |
 | `(BAC, 2026-10)` | 1 |
 
-`Collectors.counting()` là downstream collector: `groupingBy` quyết định khóa, còn `counting` tính số phần tử trong từng nhóm. Cách này tránh tạo danh sách nếu ứng dụng chỉ cần số đếm.
+`Collectors.counting()` is a downstream collector: `groupingBy` determines the key, while `counting` counts elements within each group. This avoids allocating lists when the application only needs counts.
 
-### 4.3. Nhóm và tính tổng doanh thu
+### 4.3. Grouping and Summing Revenue
 
-Với `BigDecimal`, dùng phép cộng chính xác theo kiểu số thập phân:
+With `BigDecimal`, use exact decimal addition:
 
 ```java
 Map<SalesAnalytics.SalesKey, BigDecimal> totals =
         SalesAnalytics.totalSales(sales);
 ```
 
-Kết quả:
+Result:
 
-| Khóa | Tổng doanh thu |
+| Key | Total revenue |
 |---|---:|
 | `(BAC, 2026-11)` | 200000 |
 | `(NAM, 2026-11)` | 150000 |
 | `(BAC, 2026-10)` | 50000 |
 
-Trong `totalSales`, downstream collector `reducing` bắt đầu từ `BigDecimal.ZERO` và cộng `Sale.amount()` của từng phần tử. Không dùng `double` cho phép tính tiền nếu cần độ chính xác thập phân.
+In `totalSales`, the downstream collector `reducing` starts at `BigDecimal.ZERO` and adds each element's `Sale.amount()`. Do not use `double` for monetary calculations when decimal precision is required.
 
-### 4.4. Chuyển đổi phần tử trong mỗi nhóm
+### 4.4. Transforming Elements Within Each Group
 
-Có thể dùng `mapping` để chỉ giữ mã giao dịch trong mỗi nhóm:
+You can use `mapping` to keep only transaction IDs in each group:
 
 ```java
 Map<SalesAnalytics.SalesKey, List<String>> idsByPeriod =
@@ -303,17 +303,17 @@ Map<SalesAnalytics.SalesKey, List<String>> idsByPeriod =
         ));
 ```
 
-Ở đây:
+Here:
 
-- `groupingBy` phân loại theo `SalesKey`.
-- `mapping` chuyển từng `Sale` thành `id`.
-- `toList` gom các mã vào danh sách.
+- `groupingBy` classifies by `SalesKey`.
+- `mapping` transforms each `Sale` into its `id`.
+- `toList` collects the IDs into a list.
 
-`Collectors.toList()` không cam kết danh sách kết quả là immutable. Nếu kết quả cần làm snapshot không sửa được, có thể dùng `Collectors.toUnmodifiableList()` hoặc sao chép bằng `List.copyOf` sau khi nhóm.
+`Collectors.toList()` does not guarantee that the resulting list is immutable. If the result needs to serve as an unmodifiable snapshot, use `Collectors.toUnmodifiableList()` or copy with `List.copyOf` after grouping.
 
-## 5. Tra cứu bằng một record key mới
+## 5. Looking Up Results with a New Record Key
 
-Sau khi nhóm dữ liệu, ta thường cần lấy kết quả cho một khu vực và tháng cụ thể. Tạo một record mới có cùng component là đủ:
+After grouping data, you often need the result for a specific region and month. Constructing a new record with the same components is sufficient:
 
 ```java
 SalesAnalytics.SalesKey lookupKey =
@@ -330,33 +330,33 @@ BigDecimal novemberTotal =
         totals.getOrDefault(lookupKey, BigDecimal.ZERO);
 ```
 
-Dù `lookupKey` là một instance khác với key được collector tạo ra, `Map` vẫn tìm thấy nhóm vì `equals()` và `hashCode()` của hai record dựa trên cùng giá trị component.
+Even though `lookupKey` is a different instance from the key created by the collector, `Map` finds the group because both records' `equals()` and `hashCode()` rely on the same component values.
 
-Không cần lưu lại instance khóa ban đầu hoặc tự viết hàm so sánh hai trường mỗi khi tra cứu.
+You do not need to save the original key instance or write manual multi-field comparison logic for every lookup.
 
-### 5.1. Dùng `containsKey` khi cần phân biệt không có nhóm và nhóm có giá trị mặc định
+### 5.1. Using `containsKey` to Distinguish Missing Groups from Default Values
 
-Với map chứa số đếm, `getOrDefault(key, 0L)` tiện cho thống kê. Nhưng nếu cần phân biệt “không tồn tại nhóm” với “nhóm tồn tại và giá trị bằng 0”, hãy kiểm tra `containsKey`:
+For a map of counts, `getOrDefault(key, 0L)` is convenient for reporting. However, if you need to distinguish "the group does not exist" from "the group exists with value 0", check `containsKey`:
 
 ```java
 if (counts.containsKey(lookupKey)) {
-    System.out.println("Nhóm đã xuất hiện trong dữ liệu");
+    System.out.println("Group appeared in the dataset");
 } else {
-    System.out.println("Không có giao dịch cho khóa này");
+    System.out.println("No transactions for this key");
 }
 ```
 
-Với `Map<SalesKey, List<Sale>>`, một nhóm tồn tại thường có danh sách không rỗng. Cách phân biệt rõ ràng vẫn hữu ích khi dữ liệu có quy tắc đặc biệt hoặc map được tạo từ nguồn khác.
+With `Map<SalesKey, List<Sale>>`, an existing group normally has a non-empty list. Making the distinction explicit is still useful when data follows special rules or when the map comes from another source.
 
-### 5.2. Tra cứu từ khóa do người dùng nhập
+### 5.2. Looking Up Keys Entered by Users
 
-Dữ liệu đầu vào cần đi qua cùng quy tắc chuẩn hóa như dữ liệu đã nhóm. Ví dụ `"bac"` được chuyển thành `"BAC"` trong constructor của `SalesKey`. Nếu nhóm dữ liệu dùng chuẩn hóa nhưng lookup lại dùng một kiểu key khác hoặc không chuẩn hóa, kết quả có thể không tìm thấy.
+Input data must go through the same normalization rules as grouped data. For example, `"bac"` is converted to `"BAC"` in `SalesKey`'s constructor. If grouping used normalization while lookup used a different key type or skipped normalization, the entry may not be found.
 
-Đặt quy tắc trong constructor của record key giúp mọi nơi tạo khóa đều có cùng hành vi.
+Placing the normalization rule inside the record key's constructor guarantees uniform behavior everywhere a key is created.
 
-## 6. Khóa ghép so với Map lồng nhau
+## 6. Composite Key vs. Nested Maps
 
-Một cách khác là nhóm theo chiều thứ nhất rồi nhóm tiếp theo chiều thứ hai:
+Another approach is to group by the first dimension and then by the second dimension:
 
 ```java
 Map<String, Map<YearMonth, Long>> countsByRegionThenMonth =
@@ -369,7 +369,7 @@ Map<String, Map<YearMonth, Long>> countsByRegionThenMonth =
         ));
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 String region = "BAC";
@@ -380,35 +380,35 @@ long count = countsByRegionThenMonth
         .getOrDefault(month, 0L);
 ```
 
-Cả hai cách đều hợp lệ, nhưng diễn tả cấu trúc khác nhau:
+Both approaches are valid, but express different structures:
 
-| Tiêu chí | Record key ghép | Map lồng nhau |
+| Criterion | Composite record key | Nested map |
 |---|---|---|
-| Mô hình khóa | Một giá trị có tên và kiểu cho từng chiều | Một map cho mỗi cấp |
-| Tra cứu theo đủ các chiều | Tạo một record rồi gọi `get` | Gọi `get` theo từng cấp |
-| Truy vấn theo một chiều | Cần lọc key hoặc nhóm bổ sung | Có thể lấy map cấp đầu tiên |
-| Dùng làm tham số phương thức | Một kiểu key rõ nghĩa | Phải truyền nhiều tham số hoặc map |
-| Thêm chiều mới | Thêm component vào record key | Thêm một cấp map |
-| Hợp đồng miền | Có thể đặt validation và chuẩn hóa trong constructor | Quy tắc key thường nằm ở nơi tạo map |
+| Key model | One value with names and types for each dimension | One map per level |
+| Lookup by all dimensions | Construct one record and call `get` | Call `get` at each level |
+| Query by a single dimension | Requires filtering keys or additional grouping | Can retrieve the first-level map directly |
+| Passing as a method parameter | One clearly named key type | Must pass multiple parameters or nested maps |
+| Adding a new dimension | Add a component to the record key | Add another map nesting level |
+| Domain contract | Can place validation and normalization in constructor | Key rules often sit wherever the map is populated |
 
-**Chọn record key** khi các chiều kết hợp tạo thành một đơn vị định danh và ứng dụng thường tra cứu theo toàn bộ bộ giá trị. **Chọn map lồng nhau** khi việc truy cập phân cấp là mục tiêu chính, chẳng hạn cần lấy tất cả tháng của một khu vực rồi tiếp tục thao tác trên tập con đó.
+**Choose a record key** when the combined dimensions form a single identifying unit and the application typically looks up by the full tuple of values. **Choose nested maps** when hierarchical access is the primary goal, such as fetching all months for one region and operating on that subset.
 
-Không có cách nào luôn tốt hơn. Chọn cấu trúc phản ánh cách ứng dụng truy vấn dữ liệu.
+Neither option is universally better. Choose the structure that reflects how the application queries data.
 
-## 7. Các downstream collector thường dùng
+## 7. Commonly Used Downstream Collectors
 
-Record key kết hợp được với nhiều collector tiêu chuẩn:
+Record keys compose cleanly with many standard collectors:
 
-| Nhu cầu | Downstream collector | Kiểu kết quả |
+| Need | Downstream collector | Result type |
 |---|---|---|
-| Đếm số phần tử | `Collectors.counting()` | `Map<Key, Long>` |
-| Tính tổng số nguyên | `Collectors.summingInt(...)` | `Map<Key, Integer>` |
-| Tính tổng số dài | `Collectors.summingLong(...)` | `Map<Key, Long>` |
-| Chuyển đổi phần tử | `Collectors.mapping(...)` | `Map<Key, Collection>` |
-| Tạo thống kê nhiều chỉ số | `Collectors.collectingAndThen(...)` hoặc collector tùy chỉnh | `Map<Key, Result>` |
-| Gom các phần tử | `Collectors.toList()` hoặc `toSet()` | `Map<Key, List/Set>` |
+| Count elements | `Collectors.counting()` | `Map<Key, Long>` |
+| Sum integers | `Collectors.summingInt(...)` | `Map<Key, Integer>` |
+| Sum longs | `Collectors.summingLong(...)` | `Map<Key, Long>` |
+| Transform elements | `Collectors.mapping(...)` | `Map<Key, Collection>` |
+| Compute multi-metric summary | `Collectors.collectingAndThen(...)` or custom collector | `Map<Key, Result>` |
+| Collect elements | `Collectors.toList()` or `toSet()` | `Map<Key, List/Set>` |
 
-Ví dụ đếm số giao dịch theo khóa:
+Example counting transactions per key:
 
 ```java
 Map<SalesAnalytics.SalesKey, Long> counts =
@@ -419,7 +419,7 @@ Map<SalesAnalytics.SalesKey, Long> counts =
         ));
 ```
 
-Ví dụ gom mã giao dịch theo khóa:
+Example collecting transaction IDs per key:
 
 ```java
 Map<SalesAnalytics.SalesKey, List<String>> ids =
@@ -433,15 +433,15 @@ Map<SalesAnalytics.SalesKey, List<String>> ids =
         ));
 ```
 
-Downstream collector không thay đổi cách xác định key. Nó chỉ quyết định cách tổng hợp các phần tử đã được phân nhóm.
+The downstream collector does not alter how keys are determined. It only controls how elements placed into each group are aggregated.
 
-## 8. Những lỗi quan trọng khi thiết kế composite key
+## 8. Critical Pitfalls When Designing Composite Keys
 
-### 8.1. Đưa component mutable vào key
+### 8.1. Putting Mutable Components into a Key
 
-Khóa dùng trong `HashMap`/`HashSet` phải giữ ổn định các giá trị tham gia `equals()` và `hashCode()` trong suốt thời gian được lưu trữ. Nếu component mutable đổi sau khi đưa key vào map, hash code có thể đổi và việc tra cứu có thể không còn tìm thấy entry.
+Keys used in `HashMap`/`HashSet` must keep the values participating in `equals()` and `hashCode()` stable for as long as they are stored. If a mutable component changes after the key is placed into a map, the hash code can change and lookups may fail to find the entry.
 
-Ví dụ thiết kế rủi ro:
+Risky design example:
 
 ```java
 import java.util.List;
@@ -449,9 +449,9 @@ import java.util.List;
 record MutableKey(List<String> tags) {}
 ```
 
-Nếu danh sách `tags` bị sửa sau khi key đã được dùng trong map, equality và hash code của record có thể thay đổi vì `List` so sánh theo nội dung.
+If `tags` is mutated after the key has been inserted into a map, the record's equality and hash code can change because `List` compares by contents.
 
-Nếu thật sự cần giữ collection trong key, hãy sao chép phòng vệ:
+If you genuinely must keep a collection in a key, copy defensively:
 
 ```java
 import java.util.List;
@@ -464,11 +464,11 @@ record StableKey(List<String> tags) {
 }
 ```
 
-Cách này ngăn sửa danh sách thông qua tham chiếu bên ngoài. Các phần tử của danh sách cũng phải bất biến hoặc được sao chép phù hợp; `List.copyOf` chỉ tạo bản sao nông.
+This prevents modifying the list via external references. List elements must also be immutable or copied appropriately; `List.copyOf` only performs a shallow copy.
 
-### 8.2. Mảng không có equality theo nội dung mặc định
+### 8.2. Arrays Do Not Have Content-Based Equality by Default
 
-Không nên giả định hai mảng cùng phần tử sẽ làm hai record key bằng nhau:
+Do not assume two arrays with identical elements make two record keys equal:
 
 ```java
 record ByteKey(byte[] bytes) {}
@@ -479,11 +479,11 @@ ByteKey second = new ByteKey(new byte[] {1, 2});
 System.out.println(first.equals(second)); // false
 ```
 
-Mảng dùng equality theo danh tính tham chiếu trong ngữ cảnh này, nên hai mảng riêng biệt không tự động bằng nhau theo nội dung. Nếu khóa cần so sánh nội dung nhị phân, hãy dùng một kiểu value object chuyên biệt có sao chép phòng vệ và triển khai `equals()`/`hashCode()` theo nội dung, hoặc chuyển dữ liệu sang dạng biểu diễn bất biến thích hợp.
+Arrays use reference-identity equality in this context, so two separate arrays are not automatically equal by content. If a key must compare binary contents, use a specialized value object type with defensive copying and content-based `equals()`/`hashCode()`, or convert the data into an appropriate immutable representation.
 
-### 8.3. `BigDecimal` phân biệt scale
+### 8.3. `BigDecimal` Distinguishes Scale
 
-`BigDecimal.equals()` xét cả giá trị và scale:
+`BigDecimal.equals()` considers both value and scale:
 
 ```java
 record AmountKey(BigDecimal amount) {}
@@ -494,7 +494,7 @@ System.out.println(
 ); // false
 ```
 
-Nếu nghiệp vụ xem hai số này là cùng một khóa, hãy chuẩn hóa khi tạo record:
+If the business domain treats these two numbers as the same key, normalize upon record creation:
 
 ```java
 record NormalizedAmountKey(BigDecimal amount) {
@@ -505,23 +505,23 @@ record NormalizedAmountKey(BigDecimal amount) {
 }
 ```
 
-Chỉ chuẩn hóa khi quy tắc nghiệp vụ xác định rõ scale không mang ý nghĩa. Với giá tiền, số chữ số thập phân hoặc đơn vị tiền có thể quan trọng; không nên tùy tiện bỏ scale nếu nó là một phần hợp đồng.
+Only normalize when business rules clearly establish that scale carries no meaning. For prices, decimal precision or currency units may matter; do not strip scale arbitrarily if it is part of the contract.
 
-### 8.4. Chuẩn hóa chuỗi và locale
+### 8.4. String Normalization and Locale
 
-Nếu khóa không phân biệt chữ hoa/chữ thường, hãy chuẩn hóa một lần trong constructor. Khi chuẩn hóa mã định danh kỹ thuật, `toUpperCase(Locale.ROOT)` tránh phụ thuộc locale mặc định của máy chạy.
+If keys are case-insensitive, normalize once in the constructor. When normalizing technical identifiers, `toUpperCase(Locale.ROOT)` avoids depending on the host machine's default locale.
 
-Không áp dụng chuẩn hóa tùy tiện cho mọi văn bản. Tên người, địa chỉ hiển thị hoặc nội dung ngôn ngữ tự nhiên có thể cần quy tắc khác. Equality phải phản ánh định nghĩa cùng giá trị của miền nghiệp vụ.
+Do not apply arbitrary normalization to all text. Personal names, display addresses, or natural-language content may follow different rules. Equality must reflect the domain's definition of equal values.
 
-### 8.5. Xử lý null nhất quán
+### 8.5. Consistent Null Handling
 
-Không nên để một chiều của khóa lúc có giá trị, lúc `null` mà không có quy tắc rõ ràng. Trong ví dụ `SalesKey`, constructor từ chối region rỗng và month `null`.
+Do not leave one key dimension sometimes present and sometimes `null` without an explicit rule. In the `SalesKey` example, the constructor rejects blank regions and `null` months.
 
-`Collectors.groupingBy` yêu cầu classifier tạo ra key không `null`. Nếu classifier trả về `null`, thao tác nhóm có thể ném `NullPointerException`. Hãy xác thực dữ liệu đầu vào hoặc biểu diễn trạng thái chưa biết bằng một giá trị miền rõ ràng, chẳng hạn enum `UNKNOWN`, khi điều đó phù hợp nghiệp vụ.
+`Collectors.groupingBy` requires the classifier to produce non-`null` keys. If the classifier returns `null`, grouping can throw `NullPointerException`. Validate inputs or represent unknown states with an explicit domain value, such as an `UNKNOWN` enum constant, when appropriate for the domain.
 
-## 9. Thứ tự kết quả và tính bất biến của Map
+## 9. Result Ordering and Map Immutability
 
-Overload thông thường `groupingBy(classifier)` không cam kết thứ tự duyệt của map kết quả. Nếu cần trình bày kết quả theo khu vực rồi theo tháng, hãy sắp xếp các entry khi đọc:
+The standard `groupingBy(classifier)` overload does not guarantee iteration order on the resulting map. If you need to present results ordered by region and then month, sort entries when reading:
 
 ```java
 import java.util.Comparator;
@@ -536,9 +536,9 @@ counts.entrySet().stream()
                 entry.getKey() + " -> " + entry.getValue()));
 ```
 
-Có thể chọn map factory trong overload `groupingBy(classifier, mapFactory, downstream)` nếu cần một kiểu map cụ thể. Dù vậy, thứ tự hiển thị nên được quy định rõ ở tầng trình bày hoặc bằng comparator, thay vì dựa vào hành vi không được cam kết.
+You can supply a map factory in the `groupingBy(classifier, mapFactory, downstream)` overload if a specific map type is required. Even so, display ordering should be specified explicitly in the presentation layer or via a comparator rather than relying on unguaranteed behavior.
 
-Map và các list được tạo từ collector `groupingBy` thường có thể thay đổi. Nếu cần trả snapshot không sửa được:
+Maps and lists produced by `groupingBy` are typically mutable. If you need to return an unmodifiable snapshot:
 
 ```java
 Map<SalesAnalytics.SalesKey, List<SalesAnalytics.Sale>> immutableGroups =
@@ -549,49 +549,49 @@ Map<SalesAnalytics.SalesKey, List<SalesAnalytics.Sale>> immutableGroups =
                 ));
 ```
 
-`Collectors.toUnmodifiableMap` tạo map không thể sửa; `List.copyOf` tạo danh sách không thể sửa cho từng nhóm. Trong ví dụ này, `SalesKey` và `Sale` đều chỉ chứa các kiểu bất biến, nên cấu trúc kết quả phù hợp để dùng như snapshot.
+`Collectors.toUnmodifiableMap` creates an unmodifiable map; `List.copyOf` creates an unmodifiable list for each group. In this example, both `SalesKey` and `Sale` contain only immutable types, so the resulting structure is suitable as a snapshot.
 
-## 10. Khi nào nên dùng record key?
+## 10. When Should You Use a Record Key?
 
-Dùng record làm khóa ghép khi:
+Use a record as a composite key when:
 
-- Một nhóm được định nghĩa bởi nhiều trường có tên và kiểu rõ ràng.
-- Equality của nhóm chính là equality theo các component.
-- Các component có giá trị ổn định, bất biến hoặc đã được chuẩn hóa.
-- Ứng dụng cần truyền khóa giữa các phương thức hoặc dùng nó trong `Map`, cache hay tập hợp.
-- Kiểu key riêng giúp tránh lặp logic ghép chuỗi và so sánh nhiều trường.
+- A group is defined by multiple clearly named and typed fields.
+- Group equality matches component-based equality.
+- Components have stable, immutable, or normalized values.
+- The application needs to pass the key between methods or use it in a `Map`, cache, or set.
+- A dedicated key type avoids duplicating string-concatenation and multi-field comparison logic.
 
-Cân nhắc cách khác khi:
+Consider another approach when:
 
-- Chỉ có một chiều định danh: dùng trực tiếp component đó.
-- Cần truy cập phân cấp thường xuyên: map lồng nhau có thể dễ đọc hơn.
-- Khóa cần danh tính object hoặc trạng thái mutable: record key thường không phù hợp.
-- Equality nghiệp vụ khác equality theo component: dùng một kiểu value object/class thiết kế equality có chủ đích.
-- Khóa có component mutable hoặc quy tắc chuẩn hóa phức tạp: giải quyết invariant trước khi đưa vào map.
+- There is only a single identifying dimension: use that component directly.
+- Frequent hierarchical access is needed: nested maps may be easier to read.
+- The key requires object identity or mutable state: a record key is usually unsuitable.
+- Business equality differs from component equality: use a value object/class with intentional equality design.
+- The key has mutable components or complex normalization rules: establish invariants before putting it into a map.
 
 ### Checklist
 
-1. Record key có chứa đúng các chiều định nghĩa một nhóm không?
-2. Component có kiểu dữ liệu phù hợp và ổn định không?
-3. Constructor có chuẩn hóa và xác thực giá trị cần thiết không?
-4. Quy tắc `equals()` được sinh có trùng với equality nghiệp vụ không?
-5. Có component mảng, collection mutable hoặc kiểu mutable nào không?
-6. Collector có downstream phù hợp để tránh giữ dữ liệu thừa không?
-7. Cách tra cứu có tạo record key bằng cùng quy tắc chuẩn hóa không?
-8. Thứ tự và khả năng sửa của map/list kết quả đã được xác định chưa?
+1. Does the record key contain the exact dimensions that define a group?
+2. Do the components have suitable and stable data types?
+3. Does the constructor normalize and validate required values?
+4. Does the generated `equals()` match business equality?
+5. Are there any array, mutable collection, or mutable object components?
+6. Does the collector use an appropriate downstream collector to avoid retaining unnecessary data?
+7. Do lookups construct record keys using the same normalization rules?
+8. Have the ordering and mutability of the resulting map/lists been defined?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Đếm đơn hàng:** Tạo record `CustomerMonthKey(long customerId, YearMonth month)`. Dùng `groupingBy` và `counting` để đếm số đơn hàng theo khách hàng và tháng. Tra cứu số đơn của một khách hàng bằng một key mới.
+**Exercise 1 — Counting orders:** Create `CustomerMonthKey(long customerId, YearMonth month)`. Use `groupingBy` and `counting` to count orders per customer and month. Look up a customer's count using a newly constructed key.
 
-**Bài 2 — Thống kê tồn kho:** Tạo `WarehouseProductKey(String warehouse, String productCode)`. Chuẩn hóa mã kho, mã sản phẩm trong constructor. Nhóm danh sách tồn kho theo khóa và tính tổng số lượng bằng downstream collector phù hợp.
+**Exercise 2 — Inventory summary:** Create `WarehouseProductKey(String warehouse, String productCode)`. Normalize warehouse and product codes in the constructor. Group an inventory list by key and sum quantities with an appropriate downstream collector.
 
-**Bài 3 — Phân biệt map lồng nhau:** Cùng một tập dữ liệu, triển khai một lần với `Map<RegionMonthKey, List<Sale>>` và một lần với `Map<String, Map<YearMonth, List<Sale>>>`. So sánh độ rõ ràng khi tra cứu theo cả hai chiều và khi lấy toàn bộ dữ liệu của một khu vực.
+**Exercise 3 — Comparing with nested maps:** Using the same dataset, implement once with `Map<RegionMonthKey, List<Sale>>` and once with `Map<String, Map<YearMonth, List<Sale>>>`. Compare readability when looking up by both dimensions versus fetching all data for one region.
 
-**Bài 4 — Kiểm tra equality:** Thử tạo key với chuỗi khác chữ hoa/thường, `BigDecimal` khác scale và danh sách component bị sửa sau khi tạo. Giải thích kết quả equality và đề xuất cách chuẩn hóa hoặc sao chép phù hợp.
+**Exercise 4 — Testing equality:** Try constructing keys with different casing, `BigDecimal` values with different scales, and a component list mutated after creation. Explain the equality outcomes and propose appropriate normalization or copying.
 
-**Bài 5 — Snapshot kết quả:** Tạo map nhóm không thể sửa bằng `Collectors.toUnmodifiableMap` và `List.copyOf`. Kiểm tra thao tác sửa map, sửa list nhóm và thay đổi danh sách nguồn sau khi nhóm.
+**Exercise 5 — Result snapshot:** Create an unmodifiable grouped map using `Collectors.toUnmodifiableMap` and `List.copyOf`. Test attempts to modify the map, modify a group list, and mutate the source list after grouping.
 
 ---
 
-**Ghi nhớ:** Record cung cấp một cách khai báo khóa ghép rõ ràng, có kiểu và equality theo giá trị. Khi kết hợp với `Collectors.groupingBy`, downstream collector và `Map.get()`, ta có thể nhóm và tra cứu theo nhiều chiều mà không phải tự ghép chuỗi hoặc viết logic so sánh lặp lại. Chất lượng của khóa phụ thuộc vào việc chọn đúng component, chuẩn hóa nhất quán và giữ chúng ổn định trong suốt thời gian dùng làm key.
+**Remember:** Records provide a clean, typed way to declare composite keys with value equality. Combined with `Collectors.groupingBy`, downstream collectors, and `Map.get()`, you can group and look up data across multiple dimensions without ad-hoc string concatenation or repetitive comparison logic. Key quality depends on choosing the right components, normalizing consistently, and keeping them stable throughout their lifetime as map keys.

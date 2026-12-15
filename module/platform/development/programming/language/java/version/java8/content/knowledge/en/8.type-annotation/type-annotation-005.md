@@ -1,10 +1,10 @@
-# Receiver parameter và metadata cho receiver trong Java
+# Receiver Parameters and Receiver Metadata in Java
 
-## 1. Receiver parameter là gì?
+## 1. What Is a Receiver Parameter?
 
-Từ Java 8, ngôn ngữ Java cho phép viết **receiver parameter** (tham số receiver) trong một **instance method** hoặc trong constructor của một **inner member class** không static. Đây là một cơ chế cú pháp để **chỉ rõ kiểu của đối tượng nhận lời gọi (receiver)**, chủ yếu nhằm cho phép **type annotation** gắn vào kiểu đó.
+Since Java 8, the Java language allows writing a **receiver parameter** in an **instance method** or in the constructor of a non-static **inner member class**. This is a syntactic mechanism to **explicitly specify the type of the object receiving the call (the receiver)**, primarily to allow **type annotations** to attach to that type.
 
-Ví dụ một instance method:
+Example in an instance method:
 
 ```java
 class MessageService {
@@ -14,30 +14,30 @@ class MessageService {
 }
 ```
 
-`MessageService this` trong dấu ngoặc là receiver parameter. Nó biểu thị **chính instance `MessageService`** đang nhận lời gọi `format`. Khi gọi:
+`MessageService this` inside the parentheses is the receiver parameter. It represents **the `MessageService` instance itself** receiving the `format` call. When invoked:
 
 ```java
 MessageService service = new MessageService();
 String output = service.format(" Java "); // "Java"
 ```
 
-Caller **chỉ truyền một đối số** `" Java "`; không truyền thêm một `MessageService` vào danh sách tham số. Receiver parameter không phải một biến tham số thông thường. Nó **không thay đổi chữ ký phương thức**, không tạo overload mới, không thay thế từ khóa `this` và không thêm một đối số nguồn ở thời điểm gọi. Nó cũng không tạo ra cơ chế injection hoặc dependency passing.
+The caller **passes only one argument** `" Java "`; no extra `MessageService` is passed in the argument list. A receiver parameter is not an ordinary parameter variable. It **does not change the method signature**, does not create a new overload, does not replace the `this` keyword, and does not add a source argument at the call site. Nor does it create an injection or dependency-passing mechanism.
 
-Trong ví dụ trên, vì receiver parameter không có annotation nên việc viết nó thường không đem lại lợi ích thực tế. Giá trị chủ yếu xuất hiện khi ta gắn **annotation có `@Target(ElementType.TYPE_USE)`** lên kiểu receiver:
+In the example above, because the receiver parameter has no annotation, writing it normally offers no practical benefit. Its main value appears when we attach an **annotation with `@Target(ElementType.TYPE_USE)`** to the receiver type:
 
 ```java
 void process(@ReceiverLabel("service") MessageService this, String text) {
-    // Thân phương thức vẫn dùng this bình thường.
+    // The method body still uses 'this' normally.
 }
 ```
 
-`@ReceiverLabel` ở ví dụ này là annotation do ứng dụng tự định nghĩa, **không phải annotation có sẵn trong JDK**. Phần tiếp theo sẽ khai báo đầy đủ nó và chỉ cách quan sát bằng Reflection API.
+`@ReceiverLabel` in this example is an application-defined annotation, **not a built-in JDK annotation**. A later section declares it in full and shows how to inspect it with the Reflection API.
 
-**Điểm cần nhớ:** source code có thể mô tả metadata cho receiver, còn hành vi lời gọi instance method của Java vẫn tuân theo các quy tắc thông thường.
+**Key takeaway:** source code can describe metadata for the receiver, while Java's instance method invocation behavior continues to follow normal rules.
 
-## 2. Receiver khác tham số hình thức bình thường như thế nào?
+## 2. How Does a Receiver Differ from a Regular Formal Parameter?
 
-Xét cú pháp:
+Consider the syntax:
 
 ```java
 void execute(@ReceiverLabel("current") Worker this, String task, int retries) {
@@ -45,37 +45,37 @@ void execute(@ReceiverLabel("current") Worker this, String task, int retries) {
 }
 ```
 
-Ở đây `Worker this` là receiver parameter; `String task` và `int retries` mới là **formal parameters** (tham số hình thức) của method. Để gọi `execute`, người dùng viết `worker.execute("build", 2)` chứ không phải `worker.execute(worker, "build", 2)`.
+Here `Worker this` is the receiver parameter; `String task` and `int retries` are the **formal parameters** of the method. To call `execute`, the caller writes `worker.execute("build", 2)`, not `worker.execute(worker, "build", 2)`.
 
-| Thuộc tính | Receiver parameter | Formal parameter |
+| Property | Receiver parameter | Formal parameter |
 | --- | --- | --- |
-| Vai trò | Biểu diễn đối tượng `this` nhận lời gọi hoặc enclosing instance trong inner constructor | Nhận giá trị đối số từ caller |
-| Cú pháp điển hình | `Worker this`, `Outer Outer.this` | `String task`, `int retries` |
-| Vị trí | Đứng **đầu tiên** trong danh sách khai báo nếu xuất hiện | Theo sau receiver parameter, hoặc bắt đầu danh sách nếu không có receiver |
-| Có thể là biến cục bộ để gán lại? | **Không**; không phải khai báo biến | Là biến tham số; có các quy tắc gán riêng |
-| Có làm tăng arity khi gọi method? | **Không** | **Có** |
-| Có được tính trong `Method.getParameterCount()`? | **Không** | **Có** |
-| Gắn type annotation? | Có, bằng annotation dùng được ở `TYPE_USE` | Có thể gắn annotation theo các `@Target` phù hợp |
-| Mục đích điển hình | Metadata cho kiểu receiver và công cụ phân tích | Truyền dữ liệu vào phép tính |
+| Role | Represents the `this` object receiving the call or the enclosing instance in an inner constructor | Receives argument values from the caller |
+| Typical syntax | `Worker this`, `Outer Outer.this` | `String task`, `int retries` |
+| Position | Stands **first** in the declaration list if present | Follows the receiver parameter, or starts the list if no receiver is present |
+| Can act as a reassignable local variable? | **No**; not a variable declaration | Is a parameter variable; has its own assignment rules |
+| Increases arity at call site? | **No** | **Yes** |
+| Counted in `Method.getParameterCount()`? | **No** | **Yes** |
+| Supports type annotations? | Yes, with annotations usable at `TYPE_USE` | Can carry annotations matching their `@Target` |
+| Typical purpose | Metadata for the receiver type and analysis tools | Passing data into computation |
 
-Một số chi tiết khác vẫn quan trọng:
+Several additional details still matter:
 
-- Receiver parameter chỉ có thể xuất hiện ở những vị trí Java Language Specification cho phép.
-- Nếu có receiver parameter, nó phải đứng **trước** các formal parameter còn lại.
-- Receiver parameter không có `final` như một formal parameter, không dùng để khai báo biến mới tên `this` và không cho phép tự chọn tên như `receiver`.
-- `this` bên trong thân instance method vẫn là biểu thức tham chiếu tới đối tượng hiện tại; việc ghi `Worker this` ở header không tạo thêm một đối tượng `this` mới.
+- A receiver parameter can only appear in positions permitted by the Java Language Specification.
+- If a receiver parameter is present, it must appear **before** all remaining formal parameters.
+- A receiver parameter cannot have `final` like a formal parameter, does not declare a new variable named `this`, and does not allow arbitrary names such as `receiver`.
+- `this` inside the instance method body remains the expression referencing the current object; writing `Worker this` in the header does not create another `this` object.
 
-### 2.1. Receiver parameter không phải `this` truyền tường minh ở mọi lời gọi
+### 2.1. A receiver parameter is not an explicit `this` passed at every call
 
-Ở mức trừu tượng JVM, instance method có đối tượng nhận lời gọi. Nhưng phần receiver parameter được viết thêm trong source code **không biến receiver thành một tham số formal riêng** trong chữ ký Java và không bắt caller gửi thêm đối số.
+At the JVM abstraction level, an instance method has a receiving object. However, writing a receiver parameter in source code **does not turn the receiver into a separate formal parameter** in the Java signature and does not force callers to pass an extra argument.
 
-Lời gọi thông thường:
+An ordinary call:
 
 ```java
 service.format("  hi  ");
 ```
 
-có cùng dạng với lời gọi khi method được viết không có receiver parameter:
+has the same form as a call when the method is written without a receiver parameter:
 
 ```java
 String format(String text) {
@@ -83,11 +83,11 @@ String format(String text) {
 }
 ```
 
-Khác biệt có ý nghĩa ở đây là **vị trí cho type annotation** và metadata tương ứng, không phải cách thức truyền dữ liệu.
+The meaningful difference here is the **position for a type annotation** and its corresponding metadata, not how data is passed.
 
-## 3. Cú pháp hợp lệ trong instance method
+## 3. Valid Syntax in Instance Methods
 
-Trong một instance method của lớp `Document`, kiểu receiver phải là lớp/interface nơi method được khai báo và tên receiver phải là `this`:
+In an instance method of class `Document`, the receiver type must be the class/interface where the method is declared, and the receiver name must be `this`:
 
 ```java
 class Document {
@@ -97,7 +97,7 @@ class Document {
 }
 ```
 
-Đây là đoạn code minh họa hợp lệ. Có thể gắn annotation lên kiểu:
+This is a valid illustrative snippet. You can attach an annotation to the type:
 
 ```java
 class Document {
@@ -107,7 +107,7 @@ class Document {
 }
 ```
 
-`@ReceiverLabel` cần được khai báo như mục 5. Với interface instance method, receiver cũng phải có kiểu là chính interface khai báo method. Ví dụ minh họa:
+`@ReceiverLabel` must be declared as in Section 5. For interface instance methods, the receiver must also have the type of the interface declaring the method. Illustrative example:
 
 ```java
 interface Identifiable {
@@ -119,20 +119,20 @@ interface Identifiable {
 }
 ```
 
-`describe` là một default instance method, nên vị trí receiver parameter hợp lệ. Dù có `Identifiable this`, caller vẫn gọi `obj.describe()` **không có đối số**.
+`describe` is a default instance method, so the receiver parameter position is valid. Even with `Identifiable this`, callers still invoke `obj.describe()` **with no arguments**.
 
-### 3.1. Receiver parameter phải đứng đầu
+### 3.1. The receiver parameter must come first
 
-Ví dụ cố ý sai:
+Intentionally invalid example:
 
 ```java
 class Worker {
-    // KHÔNG BIÊN DỊCH: receiver parameter không đứng đầu.
+    // DOES NOT COMPILE: receiver parameter is not first.
     // void run(String task, Worker this) {}
 }
 ```
 
-Cú pháp đúng là:
+Valid syntax:
 
 ```java
 class Worker {
@@ -140,28 +140,28 @@ class Worker {
 }
 ```
 
-### 3.2. Tên và kiểu receiver không được tùy chọn
+### 3.2. Receiver name and type cannot be arbitrary
 
-Trong class `Worker`, các khai báo sau là sai:
+In class `Worker`, the following declarations are wrong:
 
 ```java
 class Worker {
-    // KHÔNG BIÊN DỊCH: tên phải là this.
-    // void a(Worker receiver) {} // Đây lại là formal parameter bình thường.
+    // DOES NOT COMPILE: name must be this.
+    // void a(Worker receiver) {} // This is actually a normal formal parameter.
 
-    // KHÔNG BIÊN DỊCH nếu viết như receiver:
+    // DOES NOT COMPILE if written as a receiver:
     // void b(Object this) {}
 
-    // KHÔNG BIÊN DỊCH:
+    // DOES NOT COMPILE:
     // void c(Worker worker.this) {}
 }
 ```
 
-Làm rõ dòng đầu: `void a(Worker receiver) {}` **thực tế là một method hợp lệ** nhận một tham số thông thường tên `receiver`. Nó **không phải receiver parameter**, và phải được gọi với một đối số `Worker`. Vì vậy, nếu người lập trình muốn receiver parameter thì phải viết `Worker this`, không thể đổi thành `Worker receiver`. Các dòng `Object this` và `Worker worker.this` là những dạng receiver parameter sai luật trong ngữ cảnh này.
+Clarifying the first line: `void a(Worker receiver) {}` **is actually a valid method** accepting a normal parameter named `receiver`. It is **not a receiver parameter**, and must be called with a `Worker` argument. Therefore, if a programmer wants a receiver parameter, they must write `Worker this`, and cannot rename it to `Worker receiver`. The forms `Object this` and `Worker worker.this` are invalid receiver parameter forms in this context.
 
-### 3.3. Instance method trong lớp generic
+### 3.3. Instance methods in generic classes
 
-Nếu lớp có tham số kiểu, receiver phải mô tả đúng kiểu lớp trong ngữ cảnh phù hợp. Ví dụ:
+If a class has type parameters, the receiver must accurately describe the class type in the appropriate context. Example:
 
 ```java
 class Holder<T> {
@@ -171,13 +171,13 @@ class Holder<T> {
 }
 ```
 
-Đoạn này minh họa rằng receiver có thể dùng kiểu tham số hóa của chính lớp. Nó không cho phép gán một kiểu receiver tùy ý, chẳng hạn biến `Holder<T> this` thành một lớp không liên quan. Với mã generic phức tạp, ưu tiên viết cú pháp tối giản và dùng compiler/JLS để kiểm tra tính đúng đắn.
+This snippet illustrates that a receiver can use the parameterized type of its own class. It does not permit assigning an arbitrary receiver type, such as changing `Holder<T> this` to an unrelated class. For complex generic code, prefer minimal syntax and rely on the compiler/JLS to verify correctness.
 
-## 4. Constructor của inner class: receiver là enclosing instance
+## 4. Inner-Class Constructors: The Receiver Is the Enclosing Instance
 
-Receiver parameter trong constructor **khác với receiver của instance method**. Đối với constructor của **non-static inner member class**, receiver parameter biểu diễn **instance của lớp/interface bao ngoài trực tiếp** (immediately enclosing instance) của đối tượng inner class đang được tạo.
+A receiver parameter in a constructor **differs from the receiver of an instance method**. For the constructor of a **non-static inner member class**, the receiver parameter represents the **immediately enclosing instance** of the inner class object being constructed.
 
-Ví dụ:
+Example:
 
 ```java
 class Outer {
@@ -189,54 +189,54 @@ class Outer {
 }
 ```
 
-Đây là cú pháp hợp lệ. `Outer Outer.this` **không** có nghĩa đang truyền một đối tượng `Inner` vào constructor. Nó mô tả enclosing `Outer` đã gắn với instance `Inner`.
+This is valid syntax. `Outer Outer.this` does **not** mean an `Inner` object is being passed into the constructor. It describes the enclosing `Outer` attached to the `Inner` instance.
 
-Caller tạo đối tượng theo cú pháp bình thường:
+Callers instantiate the object using normal syntax:
 
 ```java
 Outer outer = new Outer();
 Outer.Inner inner = outer.new Inner("A");
 ```
 
-Trong source code, caller vẫn chỉ viết đối số `"A"` cho tham số hình thức `String name`. Không viết `outer.new Inner(outer, "A")` để “truyền thêm receiver”.
+In source code, the caller still provides only the argument `"A"` for the formal parameter `String name`. Do not write `outer.new Inner(outer, "A")` to "pass an extra receiver".
 
-### 4.1. Vì sao tên `Outer.this` quan trọng?
+### 4.1. Why does the name `Outer.this` matter?
 
-Trong non-static inner class, Java có khái niệm instance bao ngoài và qualified `Outer.this`. Receiver parameter của constructor dùng:
+In a non-static inner class, Java has the concept of an enclosing instance and qualified `Outer.this`. A constructor's receiver parameter uses:
 
 ```text
 Outer Outer.this
 ^^^^^ ^^^^^^^^^^
-type  tên receiver: tên đơn giản của lớp bao ngoài + .this
+type  receiver name: simple name of the enclosing class + .this
 ```
 
-Các quy tắc JLS cho constructor của inner class yêu cầu:
+The JLS rules for inner-class constructors require:
 
-- Kiểu receiver là kiểu bao ngoài trực tiếp chứa declaration của inner class.
-- Tên receiver dùng **tên đơn giản của kiểu bao ngoài** nối với `.this`.
-- Nó đứng ở đầu danh sách nếu constructor còn có formal parameters.
-- Nó chỉ hợp lệ ở constructor của inner class trong ngữ cảnh cho phép (không phải mọi constructor Java).
+- The receiver type is the immediately enclosing type containing the inner class declaration.
+- The receiver name uses the **simple name of the enclosing type** followed by `.this`.
+- It appears first in the list if the constructor also has formal parameters.
+- It is valid only on inner-class constructors in permitted contexts (not on every Java constructor).
 
-Trong cấu trúc nhiều cấp lồng nhau, cách viết kiểu có thể cần qualified type name phù hợp; không tự đoán receiver luôn là lớp ngoài cùng.
+In multi-level nested structures, writing the type may require an appropriate qualified type name; do not assume the receiver is always the outermost class.
 
-### 4.2. Không hợp lệ với constructor của top-level hoặc static nested class
+### 4.2. Invalid on constructors of top-level or static nested classes
 
-Một lớp top-level thông thường không có enclosing instance, nên không thể tự thêm `ClassName this` vào constructor để làm receiver:
+An ordinary top-level class has no enclosing instance, so you cannot add `ClassName this` to its constructor as a receiver:
 
 ```java
 class TopLevel {
-    // KHÔNG BIÊN DỊCH nếu bỏ comment:
+    // DOES NOT COMPILE if uncommented:
     // TopLevel(TopLevel this) {}
 }
 ```
 
-Tương tự, constructor của `static nested class` không có immediately enclosing instance theo nghĩa trên; không dùng `Outer Outer.this`. Theo tài liệu Reflection API, constructor của top-level, static member, local hoặc anonymous class không có receiver type khả dụng cho `getAnnotatedReceiverType()`.
+Similarly, a constructor of a `static nested class` has no immediately enclosing instance in that sense; do not write `Outer Outer.this`. According to the Reflection API documentation, constructors of top-level, static member, local, or anonymous classes have no receiver type available for `getAnnotatedReceiverType()`.
 
-**Đừng nhầm** khả năng một inner-class constructor có tham số synthetic/mandated ở bytecode với receiver parameter trong cú pháp nguồn. Chúng là hai khái niệm khác nhau: receiver parameter là vị trí cú pháp cho type annotation, còn chi tiết chuyển đổi enclosing instance thành tham số thực thi phản ánh cách compiler biểu diễn inner class.
+**Do not confuse** the possibility of an inner-class constructor having a synthetic/mandated parameter in bytecode with a receiver parameter in source syntax. They are two different concepts: a receiver parameter is a syntactic position for type annotations, whereas compiling the enclosing instance into an execution parameter reflects how the compiler represents inner classes.
 
-## 5. Khai báo type annotation để gắn vào receiver
+## 5. Declaring a Type Annotation to Attach to the Receiver
 
-Để gắn annotation vào *type use* của receiver, hãy khai báo annotation với `ElementType.TYPE_USE`:
+To attach an annotation to the *type use* of a receiver, declare the annotation with `ElementType.TYPE_USE`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -251,20 +251,20 @@ import java.lang.annotation.Target;
 }
 ```
 
-Giải thích từng annotation:
+Explanation of each annotation:
 
-- `@Target(ElementType.TYPE_USE)` cho phép `@ReceiverLabel` xuất hiện ở vị trí sử dụng kiểu, trong đó có kiểu receiver.
-- `@Retention(RetentionPolicy.RUNTIME)` yêu cầu metadata còn khả dụng cho Reflection API lúc chạy.
-- `String value()` là giá trị nhãn do ứng dụng quy định; khi viết `@ReceiverLabel("service")`, chuỗi `"service"` là annotation element `value`.
-- Bản thân annotation **không tự kiểm tra logic nghiệp vụ**. Nếu muốn ý nghĩa “receiver không null”, “receiver an toàn luồng”, hoặc “đang giữ lock”, bạn cần một công cụ phân tích, bộ xử lý annotation hay chính sách kiểm tra phù hợp.
+- `@Target(ElementType.TYPE_USE)` allows `@ReceiverLabel` to appear in type-use positions, including receiver types.
+- `@Retention(RetentionPolicy.RUNTIME)` requests that metadata remain available to the Reflection API at runtime.
+- `String value()` is an application-defined label value; when writing `@ReceiverLabel("service")`, the string `"service"` is the `value` annotation element.
+- The annotation itself **does not automatically enforce business logic**. If you want semantics like "non-null receiver", "thread-safe receiver", or "lock held", you need an analysis tool, annotation processor, or appropriate verification policy.
 
-Trong chương trình chạy độc lập ở mục 11, annotation được khai báo dưới dạng nested annotation để tránh tạo nhiều tệp.
+In the standalone program in Section 10, the annotation is declared as a nested annotation to avoid creating multiple files.
 
-### 5.1. `TYPE_USE` không giống `PARAMETER`
+### 5.1. `TYPE_USE` is not the same as `PARAMETER`
 
-`@Target(ElementType.PARAMETER)` dùng cho **declaration annotation trên formal parameter**. Receiver parameter **không phải formal parameter**, nên không thể suy luận rằng annotation chỉ có `PARAMETER` là đủ để gắn lên receiver type.
+`@Target(ElementType.PARAMETER)` is for **declaration annotations on formal parameters**. A receiver parameter **is not a formal parameter**, so you cannot assume an annotation with only `PARAMETER` can attach to a receiver type.
 
-Ví dụ minh họa (các khai báo cần đặt trong ngữ cảnh hợp lệ):
+Illustrative example (declarations must be placed in a valid context):
 
 ```java
 @Target(ElementType.PARAMETER)
@@ -281,64 +281,64 @@ class Sample {
 }
 ```
 
-`@ReceiverNote` ở đây áp dụng cho **kiểu của receiver**, còn `@ArgumentNote` áp dụng cho **khai báo tham số `text`**. Đừng nhầm vì cả hai đều xuất hiện trong cặp ngoặc của method.
+Here `@ReceiverNote` applies to the **receiver's type**, whereas `@ArgumentNote` applies to the **declaration of parameter `text`**. Do not confuse them simply because both appear inside the method's parentheses.
 
-Một annotation có thể khai báo nhiều `ElementType` nếu thật sự cần dùng ở nhiều loại vị trí, nhưng hãy thiết kế target theo mục đích và đọc đúng Reflection API.
+An annotation can declare multiple `ElementType` values if it genuinely needs to appear in multiple kinds of positions, but design targets according to intent and read with the matching Reflection API.
 
-### 5.2. Retention quyết định nơi metadata còn tồn tại
+### 5.2. Retention determines where metadata persists
 
-| Retention | Tình trạng metadata | Có đọc được bằng core reflection tại runtime không? |
+| Retention | Metadata status | Readable via core reflection at runtime? |
 | --- | --- | --- |
-| `SOURCE` | Chỉ cần trong source; compiler không lưu như runtime metadata | Không |
-| `CLASS` | Lưu trong class file theo luật Java, nhưng không có yêu cầu phơi bày qua core reflection | Không, đối với annotation dùng trực tiếp qua Reflection API thông thường |
-| `RUNTIME` | Có thể đọc bằng Reflection API nếu annotation nằm ở target và API hỗ trợ | Có |
+| `SOURCE` | Needed only in source; compiler does not store it as runtime metadata | No |
+| `CLASS` | Stored in the class file under Java rules, but not required to be exposed via core reflection | No, for annotations read directly via ordinary Reflection APIs |
+| `RUNTIME` | Readable via the Reflection API if the annotation is at a supported target and API | Yes |
 
-Nếu không khai báo retention rõ, mặc định là `CLASS`. Do đó, để chương trình dùng `getAnnotatedReceiverType().getAnnotation(...)` hoạt động theo mong đợi, cần `@Retention(RetentionPolicy.RUNTIME)`.
+If retention is not explicitly declared, the default is `CLASS`. Therefore, for a program using `getAnnotatedReceiverType().getAnnotation(...)` to work as expected, `@Retention(RetentionPolicy.RUNTIME)` is required.
 
-Annotation gắn vào kiểu receiver là **metadata mô tả vị trí type-use**, không tự kích hoạt kiểm tra null hoặc chặn gọi method. Một thư viện phân tích tĩnh có thể chọn diễn giải metadata đó, nhưng hành vi không đến từ core Java chỉ nhờ annotation xuất hiện trong source.
+An annotation attached to a receiver type is **metadata describing a type-use position**; it does not automatically trigger null checks or block method calls. A static analysis library may choose to interpret that metadata, but enforcement behavior does not come from core Java merely because the annotation appears in source.
 
-## 6. Metadata trong class file dành cho receiver
+## 6. Class-File Metadata for Receivers
 
-Java Virtual Machine Specification định nghĩa cấu trúc metadata cho **type annotation**. Với annotation có retention phù hợp, compiler có thể ghi thuộc tính:
+The Java Virtual Machine Specification defines metadata structures for **type annotations**. With appropriate retention, the compiler can emit attributes:
 
-- `RuntimeVisibleTypeAnnotations` cho annotation khả dụng tại runtime.
-- `RuntimeInvisibleTypeAnnotations` cho annotation được lưu trong class file nhưng không phơi bày bởi cơ chế reflection thông thường.
+- `RuntimeVisibleTypeAnnotations` for annotations available at runtime.
+- `RuntimeInvisibleTypeAnnotations` for annotations stored in the class file but not exposed by ordinary reflection mechanisms.
 
-Trong bảng `target_type` của JVM specification:
+In the `target_type` table of the JVM specification:
 
-| `target_type` | Vị trí type annotation |
+| `target_type` | Type annotation position |
 | --- | --- |
-| `0x14` | Kiểu trả về của method hoặc kiểu đối tượng được tạo |
-| **`0x15`** | **Kiểu receiver của method hoặc constructor** |
-| `0x16` | Kiểu của formal parameter của method, constructor hoặc lambda |
+| `0x14` | Return type of a method or type of a newly constructed object |
+| **`0x15`** | **Receiver type of a method or constructor** |
+| `0x16` | Type of a formal parameter of a method, constructor, or lambda |
 
-Vì vậy, type annotation trên receiver được phân biệt với annotation trên kiểu của tham số hình thức thông thường. `0x15` là thông tin về **vị trí metadata**, không phải mã opcode khiến phương thức chạy khác đi.
+Thus, a type annotation on a receiver is distinguished from an annotation on the type of a regular formal parameter. `0x15` indicates **metadata location**, not an opcode that changes how the method executes.
 
-Đối với receiver type, phần `target_info` dùng dạng `empty_target` theo JVMS. Các chi tiết bytecode cụ thể là mức nâng cao; thường bạn chỉ cần Reflection API hoặc một thư viện đọc class file khi phát triển công cụ phân tích.
+For receiver types, `target_info` uses the `empty_target` form per the JVMS. Specific bytecode details are advanced; usually you only need the Reflection API or a class-file reading library when developing analysis tools.
 
-### 6.1. Xem metadata bằng `javap`
+### 6.1. Inspecting metadata with `javap`
 
-Sau khi biên dịch tệp có type annotation trên receiver, có thể dùng:
+After compiling a file containing a type annotation on a receiver, you can run:
 
 ```bash
 javap -v ReceiverMetadataDemo$Service
 ```
 
-Trên shell có xử lý ký tự `$`, hãy đặt tên lớp nested trong dấu nháy thích hợp, chẳng hạn `'ReceiverMetadataDemo$Service'` trên shell Unix, để không bị shell mở rộng biến môi trường. Trên Windows PowerShell, có thể dùng dấu nháy đơn tương tự.
+In shells that interpret the `$` character, wrap the nested class name in appropriate quotes, such as `'ReceiverMetadataDemo$Service'` in Unix shells, so the shell does not expand it as an environment variable. In Windows PowerShell, you can similarly use single quotes.
 
-Đầu ra của `javap -v` khá dài và phụ thuộc bản compiler/JDK; không nên viết test phụ thuộc hoàn toàn vào cách trình bày văn bản của lệnh này. Mục tiêu là kiểm tra các thuộc tính `RuntimeVisibleTypeAnnotations` hoặc `RuntimeInvisibleTypeAnnotations` và target receiver tương ứng.
+`javap -v` output is verbose and depends on the compiler/JDK version; do not write tests that depend strictly on the exact text formatting of this command. The goal is to inspect `RuntimeVisibleTypeAnnotations` or `RuntimeInvisibleTypeAnnotations` attributes and the corresponding receiver target.
 
 ## 7. Reflection: `Executable.getAnnotatedReceiverType()`
 
-Từ Java 8, `java.lang.reflect.Executable` có phương thức:
+Since Java 8, `java.lang.reflect.Executable` provides the method:
 
 ```java
 AnnotatedType getAnnotatedReceiverType()
 ```
 
-`Method` và `Constructor` kế thừa khả năng này. Nó trả về một `AnnotatedType` mô tả **type use của receiver**, hoặc `null` khi executable thuộc loại **không thể có receiver parameter** theo quy tắc API.
+`Method` and `Constructor` inherit this capability. It returns an `AnnotatedType` describing the **type use of the receiver**, or `null` when the executable is of a kind that **cannot have a receiver parameter** under the API rules.
 
-Cách truy vấn:
+How to query it:
 
 ```java
 Method m = Service.class.getDeclaredMethod(
@@ -349,30 +349,30 @@ ReceiverLabel label =
         receiverType.getAnnotation(ReceiverLabel.class);
 ```
 
-Đây là đoạn minh họa cần `Service` và `ReceiverLabel` được định nghĩa, cùng import `java.lang.reflect.Method` và `java.lang.reflect.AnnotatedType`. Không phải tệp độc lập.
+This is an illustrative snippet requiring `Service` and `ReceiverLabel` to be defined, along with imports for `java.lang.reflect.Method` and `java.lang.reflect.AnnotatedType`. It is not a standalone file.
 
-### 7.1. Ba trạng thái quan trọng của receiver metadata
+### 7.1. Three important states of receiver metadata
 
-**Trường hợp A — instance method có annotation trên receiver type:** `getAnnotatedReceiverType()` thường là `AnnotatedType` không null, và `getAnnotation(ReceiverLabel.class)` trả annotation được giữ ở `RUNTIME`.
+**Case A — instance method with an annotation on the receiver type:** `getAnnotatedReceiverType()` is typically a non-null `AnnotatedType`, and `getAnnotation(ReceiverLabel.class)` returns the annotation retained at `RUNTIME`.
 
-**Trường hợp B — instance method không có receiver parameter hoặc không annotation vào receiver type:** theo tài liệu `Executable`, API vẫn trả **`AnnotatedType` không null**, mô tả một kiểu receiver có **không có annotation**. Do đó, **không thể lấy `getAnnotatedReceiverType() != null` làm bằng chứng source code đã viết receiver parameter**.
+**Case B — instance method with no receiver parameter or no annotation on the receiver type:** per the `Executable` documentation, the API still returns a **non-null `AnnotatedType`**, representing a receiver type with **no annotations**. Consequently, **you cannot use `getAnnotatedReceiverType() != null` as proof that source code explicitly wrote a receiver parameter**.
 
-**Trường hợp C — static method hoặc constructor của top-level/static nested/local/anonymous class:** API trả **`null`** vì loại executable đó không thể có receiver parameter.
+**Case C — static method or constructor of a top-level/static nested/local/anonymous class:** the API returns **`null`** because that executable kind cannot have a receiver parameter.
 
 | Executable | `getAnnotatedReceiverType()` |
 | --- | --- |
-| Instance method có receiver annotation runtime | `AnnotatedType` chứa annotation khi truy vấn đúng target |
-| Instance method không khai báo receiver parameter | `AnnotatedType` không có annotation |
-| Instance method có receiver nhưng không có annotation runtime | `AnnotatedType` không có annotation runtime |
+| Instance method with runtime receiver annotation | `AnnotatedType` containing the annotation when queried with the right target |
+| Instance method without a declared receiver parameter | `AnnotatedType` with no annotations |
+| Instance method with a receiver but no runtime annotation | `AnnotatedType` with no runtime annotations |
 | Static method | `null` |
-| Constructor của non-static inner member class | `AnnotatedType` mô tả enclosing receiver type; có thể có annotation |
-| Constructor của top-level hoặc static nested class | `null` |
+| Constructor of a non-static inner member class | `AnnotatedType` describing the enclosing receiver type; may have annotations |
+| Constructor of a top-level or static nested class | `null` |
 
-**Cảnh báo quan trọng:** `getAnnotatedReceiverType() == null` **không phải** kiểm tra đối tượng receiver khi gọi có null hay không. Đây là trạng thái metadata của **khai báo method/constructor**.
+**Important warning:** `getAnnotatedReceiverType() == null` does **not** check whether the receiver object at call time is null. It is a metadata state of the **method/constructor declaration**.
 
-### 7.2. Đọc annotation đúng vị trí
+### 7.2. Reading the annotation from the right place
 
-`getAnnotations()` trên `Method` dùng để đọc **declaration annotations** của chính method. Annotation trên *receiver type* có vị trí riêng. Vì thế:
+`getAnnotations()` on `Method` reads **declaration annotations** of the method itself. Annotations on the *receiver type* have a separate location. Therefore:
 
 ```java
 Method m = Service.class.getDeclaredMethod(
@@ -382,18 +382,18 @@ ReceiverLabel receiverAnnotation =
         m.getAnnotatedReceiverType()
                 .getAnnotation(ReceiverLabel.class);
 
-// Không tương đương với:
+// Not equivalent to:
 ReceiverLabel methodAnnotation =
         m.getAnnotation(ReceiverLabel.class);
 ```
 
-Trong ví dụ `@ReceiverLabel` được khai báo `TYPE_USE` và gắn vào `Service this`, nên truy vấn `getAnnotatedReceiverType()` mới phản ánh vị trí cần đọc. Không lấy `m.getAnnotation(...)` rồi kết luận receiver annotation bị mất.
+In this example `@ReceiverLabel` is declared `TYPE_USE` and attached to `Service this`, so querying `getAnnotatedReceiverType()` reflects the position to read. Do not call `m.getAnnotation(...)` and conclude the receiver annotation was lost.
 
-Cũng không nên tìm receiver trong `m.getParameterAnnotations()`: phương thức đó trả declaration annotations theo **formal parameters**, không đại diện cho receiver type-use.
+Nor should you look for the receiver in `m.getParameterAnnotations()`: that method returns declaration annotations for **formal parameters**, not the receiver type-use.
 
-### 7.3. `Method.getParameterCount()` không cộng thêm receiver
+### 7.3. `Method.getParameterCount()` does not add the receiver
 
-Giả sử method là:
+Suppose the method is:
 
 ```java
 String process(@ReceiverLabel("service") Service this,
@@ -402,7 +402,7 @@ String process(@ReceiverLabel("service") Service this,
 }
 ```
 
-Khi reflection:
+When reflecting:
 
 ```java
 Method m = Service.class.getDeclaredMethod(
@@ -411,105 +411,105 @@ Method m = Service.class.getDeclaredMethod(
 int count = m.getParameterCount(); // 1
 ```
 
-Chỉ có formal parameter `String input`, do đó `count == 1`. Receiver parameter là metadata syntax, **không thêm đối số Java cho method**.
+There is only one formal parameter, `String input`, so `count == 1`. The receiver parameter is syntax metadata and **does not add a Java argument to the method**.
 
-Đối với constructor của inner member class, reflection có thể hiển thị một **enclosing-instance parameter** do compiler biểu diễn. Đừng dùng sự khác nhau này để kết luận receiver parameter nguồn là một formal parameter; đó là chi tiết khác của việc biên dịch inner class.
+For constructors of inner member classes, reflection may expose an **enclosing-instance parameter** represented by the compiler. Do not use that difference to conclude that a source receiver parameter is a formal parameter; that is a separate compilation detail of inner classes.
 
-## 8. Receiver parameter và các lỗi cú pháp phổ biến
+## 8. Receiver Parameters and Common Syntax Mistakes
 
-### 8.1. Không cho phép receiver trong static method
+### 8.1. Receivers are not allowed in static methods
 
-`static` method không nhận một instance `this` như instance method, nên khai báo sau sai:
+A `static` method does not receive a `this` instance like an instance method, so the following declaration is invalid:
 
 ```java
 class Utility {
-    // KHÔNG BIÊN DỊCH:
+    // DOES NOT COMPILE:
     // static void process(Utility this, String input) {}
 }
 ```
 
-Bạn cũng không thể viết `this` trong thân static method. Khi cần một đối tượng phục vụ tính toán ở static method, hãy khai báo formal parameter bình thường với tên như `service`; không được giả vờ nó là receiver parameter.
+You also cannot write `this` inside a static method body. When a static method needs an object for computation, declare an ordinary formal parameter named something like `service`; do not pretend it is a receiver parameter.
 
-### 8.2. Không cho phép receiver trong top-level constructor
+### 8.2. Receivers are not allowed in top-level constructors
 
 ```java
 class RecordHolder {
-    // KHÔNG BIÊN DỊCH:
+    // DOES NOT COMPILE:
     // RecordHolder(RecordHolder this) {}
 }
 ```
 
-Receiver parameter ở constructor chỉ dùng cho các trường hợp inner-class constructor được JLS cho phép, không phải “một cách khác để khai báo `this` cho mọi constructor”.
+A receiver parameter in a constructor is only for inner-class constructor cases permitted by the JLS, not "an alternative way to declare `this` for every constructor".
 
-### 8.3. Không thể đổi tên receiver
+### 8.3. A receiver cannot be renamed
 
-`this` trong receiver parameter là từ khóa bắt buộc. `Service current` chỉ là formal parameter thông thường, không thể đại diện receiver nếu khai báo sai mục đích.
+`this` in a receiver parameter is a mandatory keyword. `Service current` is merely an ordinary formal parameter and cannot represent the receiver if declared with the wrong intent.
 
-### 8.4. Không thể tùy tiện thay đổi kiểu receiver
+### 8.4. The receiver type cannot be arbitrarily changed
 
-Trong instance method của `Service`, viết `Object this` không hợp lệ vì `Object` không phải kiểu khai báo phương thức theo luật receiver parameter. Với phương thức trong interface, kiểu receiver phải là interface nơi method được khai báo.
+In an instance method of `Service`, writing `Object this` is invalid because `Object` is not the method's declaring type under receiver parameter rules. For methods in an interface, the receiver type must be the interface where the method is declared.
 
-### 8.5. Không thể đặt receiver sau tham số thường
+### 8.5. A receiver cannot be placed after ordinary parameters
 
-Receiver parameter phải đứng đầu danh sách. Nếu method `process` đã nhận `String input`, hãy đặt `Service this` trước `String input`, không đặt cuối.
+A receiver parameter must appear first in the list. If method `process` takes `String input`, place `Service this` before `String input`, never at the end.
 
-### 8.6. Annotation `PARAMETER` không thay thế `TYPE_USE`
+### 8.6. A `PARAMETER` annotation does not replace `TYPE_USE`
 
-Nếu annotation chỉ được cho phép ở `ElementType.PARAMETER`, nó dành cho **formal parameter declaration**, không phải vị trí receiver type-use. Hãy xác định đúng `@Target`.
+If an annotation is only allowed at `ElementType.PARAMETER`, it is for **formal parameter declarations**, not receiver type-use positions. Verify the `@Target` properly.
 
-### 8.7. `CLASS` retention nhưng lại mong reflection nhìn thấy
+### 8.7. Using `CLASS` retention while expecting reflection to see it
 
-Metadata có thể đã được ghi vào class file theo retention, nhưng core reflection không có nghĩa vụ cung cấp annotation `CLASS`. Nếu cần truy vấn khi chạy, chọn `RetentionPolicy.RUNTIME`.
+Metadata may have been written into the class file per retention, yet core reflection is not obligated to expose `CLASS`-retained annotations. If runtime querying is needed, choose `RetentionPolicy.RUNTIME`.
 
-### 8.8. Nhầm khái niệm với method reference `TypeName::method`
+### 8.8. Confusing the concept with method references `TypeName::method`
 
-Khi thấy `String::length`, một đối tượng `String` được cung cấp như receiver theo hợp đồng functional interface tại lúc gọi callback. Đây là **method reference**.
+When seeing `String::length`, a `String` object is supplied as the receiver per the functional interface contract when the callback is invoked. That is a **method reference**.
 
-Ngược lại, `void work(Service this)` là **receiver parameter declaration** trong header instance method. Hai cơ chế khác nhau dù đều dùng từ “receiver”. Không suy luận rằng khai báo receiver parameter thay đổi chữ ký SAM, thứ tự đối số của lambda hoặc cách chọn overload.
+By contrast, `void work(Service this)` is a **receiver parameter declaration** in an instance method header. The two mechanisms are different even though both use the term "receiver". Do not infer that declaring a receiver parameter changes SAM signatures, lambda argument order, or overload resolution.
 
-## 9. Ứng dụng thực tế và giới hạn của metadata
+## 9. Practical Applications and Metadata Limits
 
-Receiver annotation hữu ích khi bạn muốn mô tả **ràng buộc về đối tượng nhận lời gọi** ở mức type-use để công cụ phân tích hoặc framework tự định nghĩa có thể hiểu được:
+Receiver annotations are useful when you want to describe **constraints on the receiving object** at the type-use level for an analysis tool or custom framework to understand:
 
-- Một hệ thống kiểm tra tĩnh muốn ghi chú kỳ vọng về trạng thái hoặc quyền sở hữu của receiver.
-- Công cụ phân tích nullness hoặc thread confinement có quy ước type annotation riêng.
-- Công cụ build/documentation cần đọc type annotation để sinh báo cáo kỹ thuật về method receiver.
-- Công cụ bytecode hoặc reflection cần phân biệt annotation trên receiver với annotation trên formal parameter và return type.
+- A static checking system wants to record expectations about the receiver's state or ownership.
+- A nullness or thread-confinement analysis tool has its own type annotation conventions.
+- A build/documentation tool needs to read type annotations to generate technical reports on method receivers.
+- A bytecode or reflection tool needs to distinguish annotations on the receiver from annotations on formal parameters and return types.
 
-Ví dụ một annotation mang tên `@HoldingLock` có thể biểu thị rằng caller cần giữ một lock trước khi gọi method. Nhưng **tên annotation không tự tạo ra kiểm tra lock**. Cần một tool hoặc runtime interceptor có hiểu biết cụ thể để kiểm chứng; không được kết luận annotation làm JVM tự đồng bộ.
+For instance, an annotation named `@HoldingLock` might indicate that callers must hold a lock before calling a method. However, **the annotation name does not automatically create lock checking**. You need a specific tool or runtime interceptor that understands it to verify; do not conclude that the annotation makes the JVM synchronize automatically.
 
-Cách thiết kế đúng:
+Proper design approach:
 
-1. Xác định metadata cần biểu thị điều gì và bên nào sẽ đọc.
-2. Chọn `@Target(TYPE_USE)` phù hợp, retention đáp ứng nhu cầu.
-3. Gắn annotation lên đúng receiver type trong instance method hoặc inner-class constructor.
-4. Viết test cho metadata bằng reflection (khi `RUNTIME`) hoặc công cụ đọc class file.
-5. Tách biệt quy tắc được **mô tả** với quy tắc được **thực thi** bởi code hoặc tooling.
-6. Không phụ thuộc vào thứ tự hoặc formatting của output `javap` để đưa ra kết luận nghiệp vụ.
+1. Determine what the metadata represents and who will read it.
+2. Choose the appropriate `@Target(TYPE_USE)` and matching retention.
+3. Attach the annotation to the proper receiver type in an instance method or inner-class constructor.
+4. Write tests for the metadata using reflection (when `RUNTIME`) or a class-file reading tool.
+5. Separate rules that are **described** from rules that are **enforced** by code or tooling.
+6. Do not rely on the ordering or formatting of `javap` output to draw business conclusions.
 
-### 9.1. Receiver parameter không cung cấp “đối tượng mới” cho framework
+### 9.1. Receiver parameters do not supply a "new object" to frameworks
 
-Một framework muốn inject service vào method thường dùng constructor parameter, field, hoặc formal parameter thông thường, với chiến lược dependency injection rõ ràng. Receiver parameter **không** đại diện cho một đối số do framework truyền thêm. Nó chỉ mô tả `this` hoặc immediately enclosing instance đã có.
+A framework wanting to inject a service into a method usually uses constructor parameters, fields, or ordinary formal parameters, with an explicit dependency injection strategy. A receiver parameter does **not** represent an extra argument passed in by a framework. It only describes the existing `this` or immediately enclosing instance.
 
-### 9.2. Receiver annotation không tự “truyền” theo override
+### 9.2. Receiver annotations do not automatically "propagate" across overrides
 
-Khi một lớp override instance method, mỗi khai báo method có bộ metadata riêng. Đừng giả định annotation trên receiver type của superclass/interface mặc nhiên xuất hiện trong kết quả `getAnnotatedReceiverType()` của method override trong lớp con. Muốn suy ra quan hệ metadata giữa các method override, công cụ phải xét hệ phân cấp và chính sách kế thừa/annotation cụ thể.
+When a class overrides an instance method, each method declaration has its own metadata. Do not assume an annotation on the superclass/interface receiver type automatically appears in `getAnnotatedReceiverType()` on the overriding method in a subclass. To infer metadata relationships across overridden methods, tooling must inspect the hierarchy and specific inheritance/annotation policies.
 
-`@Inherited` trong `java.lang.annotation` áp dụng cho một số trường hợp annotation trên **class declaration**, không phải cơ chế chung để receiver type-use annotation tự động lan truyền.
+`@Inherited` in `java.lang.annotation` applies to certain cases of annotations on **class declarations**, not as a general mechanism for receiver type-use annotations to propagate automatically.
 
-## 10. Chương trình Java hoàn chỉnh: method và inner-class receiver
+## 10. Complete Java Program: Method and Inner-Class Receivers
 
-Chương trình dưới đây dùng hoàn toàn API/cú pháp hợp lệ từ **Java 8**, biên dịch được trên JDK 17+ và không cần thư viện ngoài JDK. Nó kiểm tra:
+The program below uses entirely valid APIs/syntax from **Java 8**, compiles on JDK 17+, and needs no libraries outside the JDK. It verifies:
 
-1. Một instance method có receiver annotation giữ ở `RUNTIME`.
-2. Một instance method thông thường **không có** receiver annotation.
-3. Static method không có receiver type khả dụng.
-4. `Method.getParameterCount()` không đếm receiver parameter.
-5. Constructor của non-static inner member class có annotation trên enclosing receiver.
-6. Constructor top-level không có receiver parameter khả dụng.
-7. `Method.getAnnotation(...)` không thay thế `getAnnotatedReceiverType().getAnnotation(...)`.
+1. An instance method with a receiver annotation retained at `RUNTIME`.
+2. An ordinary instance method **without** a receiver annotation.
+3. A static method having no available receiver type.
+4. `Method.getParameterCount()` not counting the receiver parameter.
+5. A constructor of a non-static inner member class having an annotation on the enclosing receiver.
+6. A top-level constructor having no available receiver parameter.
+7. `Method.getAnnotation(...)` not substituting for `getAnnotatedReceiverType().getAnnotation(...)`.
 
-Tạo tệp **`ReceiverMetadataDemo.java`**:
+Create the file **`ReceiverMetadataDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -609,14 +609,14 @@ public class ReceiverMetadataDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ReceiverMetadataDemo.java
 java ReceiverMetadataDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Expected exact stdout:**
 
 ```text
 run:clean
@@ -631,41 +631,41 @@ Inner id: M1
 Top-level receiver null: true
 ```
 
-**Giải thích từng dòng:**
+**Line-by-line explanation:**
 
-1. `service.process(" clean ")` in `run:clean`, vì chỉ truyền chuỗi và method `trim` chuỗi đầu vào.
-2. `process.getAnnotatedReceiverType()` nhận được type-use annotation `@ReceiverLabel("service-instance")` từ receiver `Service this`.
-3. `getParameterCount()` bằng 1: method chỉ có formal parameter `String input`, không cộng receiver.
-4. `process.getAnnotation(ReceiverLabel.class)` trả null vì annotation đặt trên receiver type-use, không phải declaration của method.
-5. Instance method `plain()` vẫn có một `AnnotatedType` biểu thị receiver type, dù không khai báo receiver parameter trong source. Danh sách annotation trên type đó có độ dài 0.
-6. Static method `helper()` có `getAnnotatedReceiverType() == null` vì không có receiver instance để biểu thị.
-7. Constructor `Inner` khai báo `ReceiverMetadataDemo ReceiverMetadataDemo.this` với type annotation `"enclosing-instance"`. Reflection đọc metadata đó từ receiver type của constructor.
-8. `owner.new Inner("M1")` vẫn chỉ cung cấp đối số hình thức `String id` trong source; `id()` trả lại `M1`.
-9. Constructor của top-level class `ReceiverMetadataDemo` không có receiver type khả dụng, nên reflection trả null.
+1. `service.process(" clean ")` prints `run:clean`, because only the string is passed and the method trims the input string.
+2. `process.getAnnotatedReceiverType()` retrieves the type-use annotation `@ReceiverLabel("service-instance")` from receiver `Service this`.
+3. `getParameterCount()` equals 1: the method only has formal parameter `String input`, not counting the receiver.
+4. `process.getAnnotation(ReceiverLabel.class)` returns null because the annotation is placed on the receiver type-use, not the method declaration.
+5. Instance method `plain()` still has an `AnnotatedType` representing the receiver type, even without declaring a receiver parameter in source. The annotation array on that type has length 0.
+6. Static method `helper()` has `getAnnotatedReceiverType() == null` because there is no receiver instance to represent.
+7. Constructor `Inner` declares `ReceiverMetadataDemo ReceiverMetadataDemo.this` with the type annotation `"enclosing-instance"`. Reflection reads that metadata from the constructor's receiver type.
+8. `owner.new Inner("M1")` still supplies only formal argument `String id` in source; `id()` returns `M1`.
+9. The constructor of top-level class `ReceiverMetadataDemo` has no available receiver type, so reflection returns null.
 
-Ví dụ cố ý không in danh sách `getDeclaredConstructors()` hoặc thứ tự tham số synthetic của bytecode, vì các chi tiết đó không cần để minh họa receiver parameter và có thể gây hiểu nhầm. Trong class `Inner` chỉ có một constructor được khai báo, nên việc lấy phần tử `[0]` ở đây rõ nghĩa.
+The example intentionally avoids printing `getDeclaredConstructors()` or synthetic bytecode parameter ordering, as those details are unnecessary to demonstrate receiver parameters and could cause confusion. In class `Inner` only one constructor is declared, so indexing element `[0]` here is unambiguous.
 
-### 10.1. Có thể dùng Reflection API trên interface và superclass không?
+### 10.1. Can the Reflection API be used on interfaces and superclasses?
 
-Có. Ví dụ `Method` được lấy từ một interface hoặc superclass vẫn có phương thức `getAnnotatedReceiverType()` nếu method là instance method. Tuy nhiên, hãy luôn xác định rõ **method declaration nào** được lấy, vì metadata của từng declaration không phải lúc nào cũng được “kế thừa” như hành vi dispatch instance method.
+Yes. For example, a `Method` retrieved from an interface or superclass still has `getAnnotatedReceiverType()` if it is an instance method. However, always confirm **which method declaration** is retrieved, since per-declaration metadata is not always "inherited" the way instance method dispatch is.
 
-## 11. Kiểm thử thực tế cho receiver annotations
+## 11. Practical Testing for Receiver Annotations
 
-### 11.1. Kiểm thử retention và target
+### 11.1. Testing retention and target
 
-Khi tạo annotation dùng trong nhiều module, viết test đảm bảo:
+When creating an annotation used across multiple modules, write tests ensuring:
 
-- Annotation type có `@Target(ElementType.TYPE_USE)`.
-- Nếu dùng reflection ở runtime, annotation có `@Retention(RUNTIME)`.
-- Reflection truy vấn chính xác method/constructor muốn kiểm tra.
-- `AnnotatedType.getAnnotation(ReceiverLabel.class)` trả đúng value.
-- Annotation không bị đọc nhầm từ method-level hoặc parameter-level.
+- The annotation type has `@Target(ElementType.TYPE_USE)`.
+- If used via runtime reflection, the annotation has `@Retention(RUNTIME)`.
+- Reflection queries the exact method/constructor to inspect.
+- `AnnotatedType.getAnnotation(ReceiverLabel.class)` returns the expected value.
+- The annotation is not mistakenly read at the method level or parameter level.
 
-Không nên kiểm tra chỉ bằng `Method.getAnnotations().length` rồi suy luận receiver metadata. Truy vấn đó thuộc một loại annotation khác.
+Do not test solely with `Method.getAnnotations().length` and draw conclusions about receiver metadata. That query belongs to a different kind of annotation.
 
-### 11.2. Kiểm tra trường hợp không có annotation
+### 11.2. Testing the unannotated case
 
-`getAnnotatedReceiverType() != null` ở instance method không có annotation vẫn hoàn toàn hợp lệ. Để hỏi receiver có `@ReceiverLabel` không, dùng:
+`getAnnotatedReceiverType() != null` on an unannotated instance method is completely valid. To ask whether a receiver has `@ReceiverLabel`, use:
 
 ```java
 AnnotatedType receiver = method.getAnnotatedReceiverType();
@@ -673,55 +673,55 @@ boolean hasLabel = receiver != null
         && receiver.isAnnotationPresent(ReceiverLabel.class);
 ```
 
-Đoạn này minh họa cần `method` và `ReceiverLabel` có sẵn. Với static method, `receiver == null`; với unannotated instance method, `receiver != null` nhưng `hasLabel == false`.
+This illustrative snippet assumes `method` and `ReceiverLabel` exist. For a static method, `receiver == null`; for an unannotated instance method, `receiver != null` yet `hasLabel == false`.
 
-### 11.3. Kiểm tra constructor của inner class
+### 11.3. Testing inner-class constructors
 
-Khi phản chiếu constructor inner class, không đồng nhất ba thứ:
+When reflecting an inner-class constructor, do not conflate three things:
 
-- **Enclosing-instance receiver type** (đọc qua `getAnnotatedReceiverType()`).
-- **Formal parameters** được khai báo trong source, như `String id`.
-- **Tham số synthetic/mandated** mà compiler có thể biểu diễn trong bytecode để mang enclosing instance.
+- **Enclosing-instance receiver type** (read via `getAnnotatedReceiverType()`).
+- **Formal parameters** declared in source, such as `String id`.
+- **Synthetic/mandated parameters** that the compiler may represent in bytecode to pass the enclosing instance.
 
-Hãy dựa trên API Reflection và JLS cho loại thông tin bạn cần, thay vì cố suy ra toàn bộ từ số lượng tham số ở bytecode.
+Rely on the Reflection API and JLS for the kind of information you need, rather than trying to infer everything from the bytecode parameter count.
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Điều sai | Cách đúng |
+| Mistake | What is wrong | Correct approach |
 | --- | --- | --- |
-| Nghĩ `Service this` là một đối số bắt buộc của `service.run(...)` | Receiver parameter không phải formal parameter | Chỉ truyền đối số formal như bình thường |
-| Khai báo `void f(Service receiver)` rồi gọi đó là receiver parameter | Đây là formal parameter tên receiver | Muốn receiver parameter thì phải viết `Service this` |
-| Viết receiver parameter ở static method | Static method không có receiver instance | Chuyển thành instance method hoặc dùng formal parameter |
-| Viết receiver parameter ở top-level constructor | Không thuộc phạm vi constructor được JLS cho phép | Chỉ dùng cho non-static inner member class constructor phù hợp |
-| Viết `Inner this` ở inner constructor muốn mô tả outer instance | Constructor receiver phải biểu thị immediately enclosing type | Dùng `Outer Outer.this` |
-| Đặt receiver sau `String value` | Receiver parameter phải đứng đầu | Đưa receiver lên trước |
-| Dùng `@Target(PARAMETER)` thay cho `TYPE_USE` | Receiver không phải formal parameter declaration | Cho phép annotation trên `TYPE_USE` |
-| Dùng `@Retention(CLASS)` rồi mong `getAnnotation` thấy được | Core reflection không trả annotation CLASS-retained | Dùng `RUNTIME` nếu cần đọc lúc chạy |
-| `Method.getAnnotation(Tag.class)` trả null nên tưởng metadata mất | Receiver annotation nằm trên receiver type | Dùng `getAnnotatedReceiverType().getAnnotation(Tag.class)` |
-| `getAnnotatedReceiverType() != null` nên nghĩ source có khai báo receiver | Instance method không annotation vẫn có AnnotatedType trống | Kiểm tra annotation trên AnnotatedType |
-| `getAnnotatedReceiverType() == null` nên nghĩ receiver runtime là null | Đây là phân loại executable, không phải giá trị đối tượng khi gọi | Phân biệt reflection metadata và runtime receiver |
-| Nghĩ receiver annotation tự kiểm tra null/lock | Annotation không tự áp đặt chính sách | Dùng checker/framework có hiểu annotation |
-| Nhầm receiver parameter với method reference `Type::method` | Hai cú pháp phục vụ hai mục đích | Phân biệt declaration metadata và callback expression |
-| Coi `@Inherited` làm receiver annotation tự lan sang override | Không phải cơ chế kế thừa type-use annotation chung | Xét từng declaration theo công cụ và chính sách riêng |
+| Thinking `Service this` is a mandatory argument to `service.run(...)` | A receiver parameter is not a formal parameter | Pass only formal arguments as usual |
+| Declaring `void f(Service receiver)` and calling it a receiver parameter | That is a formal parameter named `receiver` | For a receiver parameter, you must write `Service this` |
+| Writing a receiver parameter on a static method | Static methods have no receiver instance | Make it an instance method or use a formal parameter |
+| Writing a receiver parameter on a top-level constructor | Outside the constructors permitted by the JLS | Use only on suitable non-static inner member class constructors |
+| Writing `Inner this` in an inner constructor when intending the outer instance | Constructor receivers must represent the immediately enclosing type | Use `Outer Outer.this` |
+| Placing the receiver after `String value` | Receiver parameters must come first | Move the receiver to the front |
+| Using `@Target(PARAMETER)` instead of `TYPE_USE` | A receiver is not a formal parameter declaration | Allow the annotation on `TYPE_USE` |
+| Using `@Retention(CLASS)` and expecting `getAnnotation` to find it | Core reflection does not return `CLASS`-retained annotations | Use `RUNTIME` if reading at runtime is needed |
+| `Method.getAnnotation(Tag.class)` returns null and thinking metadata was lost | Receiver annotations live on the receiver type | Use `getAnnotatedReceiverType().getAnnotation(Tag.class)` |
+| Seeing `getAnnotatedReceiverType() != null` and thinking source declared a receiver | Unannotated instance methods still have an empty `AnnotatedType` | Check the annotation on the `AnnotatedType` |
+| Seeing `getAnnotatedReceiverType() == null` and thinking the runtime receiver is null | That is an executable classification, not the runtime object value at call time | Distinguish reflection metadata from runtime receivers |
+| Thinking receiver annotations check null/locks automatically | Annotations do not enforce policies on their own | Use a checker/framework that understands the annotation |
+| Confusing receiver parameters with method references `Type::method` | Two syntaxes serving two purposes | Distinguish declaration metadata from callback expressions |
+| Expecting `@Inherited` to propagate receiver annotations to overrides | Not a general type-use annotation inheritance mechanism | Inspect each declaration per specific tooling and policies |
 
-## 13. Checklist áp dụng vào dự án
+## 13. Project Application Checklist
 
-1. **Bạn thật sự cần metadata receiver không?** Nếu không có tool/phần code nào đọc nó, bỏ receiver parameter cho code gọn.
-2. **Method có phải instance method?** Nếu static, không dùng receiver parameter.
-3. **Constructor có thuộc non-static inner member class được phép?** Nếu là top-level/static nested, không dùng.
-4. **Kiểu và tên receiver có đúng JLS?** Trong method dùng kiểu khai báo cùng `this`; trong inner constructor dùng enclosing type cùng `Outer.this`.
-5. **Receiver ở vị trí đầu danh sách?** Không để sau formal parameters.
-6. **Annotation đặt trên type use?** Kiểm tra `@Target(TYPE_USE)`.
-7. **Tool chạy lúc runtime có cần metadata không?** Nếu có, dùng `@Retention(RUNTIME)`.
-8. **Đang đọc annotation từ đâu?** Receiver: `getAnnotatedReceiverType()`; formal parameter: `getAnnotatedParameterTypes()`/`getParameterAnnotations()` tùy mục đích; method declaration: `Method.getAnnotations()`.
-9. **Đã phân biệt không annotation với không có receiver type chưa?** Instance method unannotated vẫn có thể có `AnnotatedType` không null.
-10. **Đã kiểm thử trên JDK/source level dự án chưa?** Receiver parameter/type annotations có từ Java 8 và vẫn hợp lệ; không cần tính năng preview hay thư viện đã ngừng hỗ trợ.
-11. **Tooling đọc class file có phân biệt target không?** Kiểu receiver dùng `target_type=0x15`, khác formal parameter `0x16`.
-12. **Đã mô tả rõ annotation có tác dụng gì?** Metadata chỉ mang thông tin; việc enforce cần cơ chế riêng.
+1. **Do you actually need receiver metadata?** If no tool or code reads it, omit the receiver parameter to keep code clean.
+2. **Is the method an instance method?** If static, do not use a receiver parameter.
+3. **Does the constructor belong to an eligible non-static inner member class?** If top-level/static nested, do not use it.
+4. **Are the receiver type and name compliant with the JLS?** In methods use the declaring type with `this`; in inner constructors use the enclosing type with `Outer.this`.
+5. **Is the receiver first in the parameter list?** Do not place it after formal parameters.
+6. **Is the annotation placed on a type use?** Verify `@Target(TYPE_USE)`.
+7. **Does runtime tooling need the metadata?** If yes, use `@Retention(RUNTIME)`.
+8. **Where are you reading the annotation from?** Receiver: `getAnnotatedReceiverType()`; formal parameter: `getAnnotatedParameterTypes()`/`getParameterAnnotations()` as intended; method declaration: `Method.getAnnotations()`.
+9. **Did you distinguish unannotated from absent receiver type?** Unannotated instance methods can still have a non-null `AnnotatedType`.
+10. **Tested on the project's target JDK/source level?** Receiver parameters/type annotations date from Java 8 and remain valid; no preview features or discontinued libraries are required.
+11. **Does class-file tooling distinguish targets?** Receiver types use `target_type=0x15`, unlike formal parameters `0x16`.
+12. **Have you clearly documented what the annotation does?** Metadata only carries information; enforcement requires a separate mechanism.
 
-**Kết luận:** Receiver parameter (`TypeName this` trong instance method, `Outer Outer.this` trong constructor của non-static inner member class) là một **vị trí cú pháp dành cho metadata về receiver type**. Nó không tạo biến mới, không tăng số formal parameters, không thay đổi cách gọi method. Khi annotation là `TYPE_USE` và có `RUNTIME` retention, bạn có thể truy vấn qua `Executable.getAnnotatedReceiverType()`. Đây là phần của hệ thống type annotation được giới thiệu từ Java 8 và tiếp tục có giá trị trong việc xây dựng công cụ phân tích Java hiện đại.
+**Conclusion:** A receiver parameter (`TypeName this` in instance methods, `Outer Outer.this` in non-static inner member class constructors) is a **syntactic position for metadata about the receiver type**. It creates no new variable, does not increase the formal parameter count, and does not change how methods are called. When an annotation is `TYPE_USE` with `RUNTIME` retention, you can query it via `Executable.getAnnotatedReceiverType()`. This is part of the type annotation system introduced in Java 8 and continues to be valuable for building modern Java analysis tools.
 
-## Tài liệu tham khảo chuẩn
+## Standard References
 
 - Java Language Specification, **`8.4 Method Declarations / receiver parameter**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4
 - Java Language Specification, **`8.4.1 Formal Parameters**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1

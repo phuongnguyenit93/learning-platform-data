@@ -1,21 +1,21 @@
-# HTTP Response: BodyHandlers.ofByteArray() và discarding() trong Java 11+
+# HTTP Response: BodyHandlers.ofByteArray() and discarding() in Java 11+
 
-> **Phạm vi:** Hai cách xử lý thân phản hồi HTTP bằng API chuẩn `java.net.http.HttpResponse.BodyHandlers`: **`ofByteArray()`** khi cần giữ byte phản hồi, và **`discarding()`** khi chỉ cần thông tin như mã trạng thái hoặc headers. Cả hai xuất hiện trong **Java 11**, tiếp tục được hỗ trợ trên các JDK hiện đại và không phụ thuộc thư viện HTTP bên thứ ba.
+> **Scope:** Two ways to handle an HTTP response body using the standard `java.net.http.HttpResponse.BodyHandlers` API: **`ofByteArray()`** when you need to retain response bytes, and **`discarding()`** when you only need metadata such as status code or headers. Both were introduced in **Java 11**, continue to be supported on modern JDKs, and do not depend on third-party HTTP libraries.
 
-## 1. Mục tiêu và bức tranh tổng thể
+## 1. Objectives and big picture
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn chính xác `HttpResponse.BodyHandlers.ofByteArray()` hoặc `HttpResponse.BodyHandlers.discarding()` theo mục đích đọc response.
-2. Hiểu ý nghĩa kiểu `HttpResponse<byte[]>` so với `HttpResponse<Void>` và giá trị của `response.body()`.
-3. Biết khi nào `HttpClient.send` trả về: với hai handler này, dữ liệu response đã được xử lý xong trước khi có kết quả bình thường.
-4. Phân biệt **response body rỗng**, **response body bị loại bỏ**, và **HTTP status lỗi** như `404`.
-5. Thử GET đến HTTP server cục bộ, kiểm mã `200`, `404`, `204` mà không cần Internet.
-6. Phân tích khác biệt về **RAM, băng thông và xử lý byte**; tránh dùng `ofByteArray()` cho nội dung rất lớn/không đáng tin.
-7. Xử lý timeout, I/O, interrupt, charset, content length và resource lifecycle hợp lý.
-8. Viết test có assert rõ ràng thay vì chỉ kiểm lệnh `send` không ném ngoại lệ.
+1. Choose `HttpResponse.BodyHandlers.ofByteArray()` or `HttpResponse.BodyHandlers.discarding()` accurately based on how the response will be read.
+2. Understand the meaning of `HttpResponse<byte[]>` versus `HttpResponse<Void>` and the value of `response.body()`.
+3. Know when `HttpClient.send` returns: with these two handlers, the response data has already been processed before a normal result is returned.
+4. Distinguish an **empty response body**, a **discarded response body**, and **error HTTP statuses** such as `404`.
+5. Test GET requests against a local HTTP server checking codes `200`, `404`, and `204` without needing the Internet.
+6. Analyze differences in **RAM, bandwidth, and byte processing**; avoid using `ofByteArray()` for very large or untrusted content.
+7. Handle timeouts, I/O, interrupts, charsets, content length, and resource lifecycles sensibly.
+8. Write tests with explicit assertions rather than only checking that `send` does not throw an exception.
 
-Một lời gọi đồng bộ điển hình có dạng:
+A typical synchronous call looks like:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -23,7 +23,7 @@ HttpResponse<byte[]> response = client.send(
         HttpResponse.BodyHandlers.ofByteArray());
 ~~~
 
-Còn khi không muốn giữ body:
+And when you do not want to retain the body:
 
 ~~~java
 HttpResponse<Void> response = client.send(
@@ -31,13 +31,13 @@ HttpResponse<Void> response = client.send(
         HttpResponse.BodyHandlers.discarding());
 ~~~
 
-Đây là **hai đoạn minh họa** trong một phương thức đã có `client`, `request` và xử lý `IOException`, `InterruptedException`; chúng không phải chương trình độc lập.
+These are **two illustrative snippets** inside a method that already has `client`, `request`, and handling for `IOException` and `InterruptedException`; they are not standalone programs.
 
-**Điểm giống nhau:** Dù dùng handler nào, bạn vẫn có `statusCode()`, `headers()`, `uri()`, `version()` và `request()` của phản hồi. Điểm khác nhau lớn nhất là **giá trị `body()` được giữ lại**.
+**Common ground:** Regardless of which handler you use, you still have `statusCode()`, `headers()`, `uri()`, `version()`, and `request()` on the response. The biggest difference is **whether `body()` is retained**.
 
-## 2. Đọc hợp đồng API: BodyHandler, BodySubscriber và HttpResponse<T>
+## 2. Reading the API contract: BodyHandler, BodySubscriber, and HttpResponse<T>
 
-Trong Java 11, `HttpClient` cung cấp:
+In Java 11, `HttpClient` provides:
 
 ~~~java
 <T> HttpResponse<T> send(
@@ -46,57 +46,57 @@ Trong Java 11, `HttpClient` cung cấp:
         throws IOException, InterruptedException;
 ~~~
 
-Đây là chữ ký **rút gọn để giải thích API**, không phải phương thức cần tự khai báo trong chương trình.
+This is a **simplified signature to explain the API**, not a method to declare in your own program.
 
-Khi client nhận được response status và headers, `BodyHandler<T>` quyết định `BodySubscriber<T>` sẽ tiêu thụ nội dung thân phản hồi thế nào. Sau đó `HttpResponse<T>` chứa thông tin phản hồi cùng `T` tương ứng.
+Once the client receives the response status and headers, `BodyHandler<T>` decides which `BodySubscriber<T>` will consume the response body content. Afterward, `HttpResponse<T>` holds the response metadata along with the corresponding `T`.
 
-Hai factory method:
+Two factory methods:
 
 ~~~java
-// Trả BodyHandler<byte[]>: lưu nội dung vào mảng byte.
+// Returns BodyHandler<byte[]>: stores content into a byte array.
 HttpResponse.BodyHandlers.ofByteArray();
 
-// Trả BodyHandler<Void>: tiêu thụ rồi bỏ nội dung.
+// Returns BodyHandler<Void>: consumes and discards the content.
 HttpResponse.BodyHandlers.discarding();
 ~~~
 
-- **`ofByteArray()`** tạo subscriber thu thập body thành `byte[]`. Khi `send` trả bình thường với handler này, mảng byte đã có toàn bộ body mà handler nhận được.
-- **`discarding()`** tạo subscriber không giữ nội dung body và hoàn thành với kết quả kiểu `Void`. Trong việc sử dụng thông thường, `response.body()` trả **`null`**.
-- **`HttpResponse<T>`** vẫn cho biết mã HTTP và headers **bất kể** handler có giữ body hay không.
-- Các handler dựng sẵn này **không tự phân loại status** là 2xx, 4xx hay 5xx để thay đổi cách xử lý. Chúng chấp nhận body theo handler được chỉ định; ứng dụng kiểm `statusCode()` riêng.
-- Khác với handler trả `InputStream`, hai handler trên **không trả một luồng body còn phải tự đọc** cho caller. Một lời gọi `send` sử dụng chúng hoàn tất việc tiêu thụ/loại bỏ thân phản hồi trước khi trả kết quả thành công.
+- **`ofByteArray()`** creates a subscriber that collects the body into a `byte[]`. When `send` returns normally with this handler, the byte array already holds the entire body received by the handler.
+- **`discarding()`** creates a subscriber that does not retain body content and completes with a result of type `Void`. In normal usage, `response.body()` returns **`null`**.
+- **`HttpResponse<T>`** still exposes the HTTP status code and headers **regardless** of whether the handler retains the body.
+- These built-in handlers **do not classify statuses** as 2xx, 4xx, or 5xx to alter handling. They accept the body per the specified handler; the application checks `statusCode()` separately.
+- Unlike a handler returning `InputStream`, these two handlers **do not return a body stream that the caller must still read**. A `send` call using them finishes consuming/discarding the response body before returning a successful result.
 
-### Kiểu generic quan trọng thế nào?
+### How important is the generic type?
 
-| Handler | Kiểu kết quả của `send` | `response.body()` | Mục đích chính |
+| Handler | Return type of `send` | `response.body()` | Primary purpose |
 | --- | --- | --- | --- |
-| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Mảng `byte[]` chứa body | Đọc nội dung byte để xử lý |
-| `BodyHandlers.discarding()` | `HttpResponse<Void>` | `null` theo hành vi subscriber bỏ body | Chỉ cần status/headers, không giữ dữ liệu |
-| `BodyHandlers.ofString(charset)` | `HttpResponse<String>` | Chuỗi đã giải mã | Văn bản nhỏ và biết charset |
-| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Luồng để caller đọc/đóng | Streaming và giới hạn byte |
-| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Đường dẫn file đích | Lưu body ra đĩa |
+| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | `byte[]` array containing the body | Reading byte content for processing |
+| `BodyHandlers.discarding()` | `HttpResponse<Void>` | `null` per body-discarding subscriber behavior | Only need status/headers, do not keep data |
+| `BodyHandlers.ofString(charset)` | `HttpResponse<String>` | Decoded string | Small text with known charset |
+| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Stream for caller to read/close | Streaming and byte limits |
+| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Destination file path | Saving body to disk |
 
-Không thể làm:
+You cannot write:
 
 ~~~java
-// Sai kiểu generic:
+// Wrong generic type:
 HttpResponse<String> r = client.send(
         request, HttpResponse.BodyHandlers.ofByteArray());
 ~~~
 
-Vì `ofByteArray` tạo `BodyHandler<byte[]>` chứ không tạo `BodyHandler<String>`. Type-safety giúp phát hiện nhầm kiểu ngay khi biên dịch.
+Because `ofByteArray` creates a `BodyHandler<byte[]>`, not a `BodyHandler<String>`. Type safety catches type mismatches at compile time.
 
-## 3. Khi nào nên dùng ofByteArray()?
+## 3. When should you use ofByteArray()?
 
-Dùng `ofByteArray()` khi **phải xử lý dữ liệu phản hồi** và có thể giữ toàn bộ nội dung trong bộ nhớ một cách an toàn, ví dụ:
+Use `ofByteArray()` when you **must process response data** and can safely hold the entire content in memory, for example:
 
-- Tệp nhị phân **nhỏ**: ảnh thumbnail, chữ ký số, tài liệu có ngưỡng kích thước nghiêm ngặt.
-- Dữ liệu cần tính checksum/hash sau khi nhận xong.
-- Nội dung văn bản **nhỏ** mà muốn chủ động chọn charset để chuyển từ byte sang `String`.
-- Gọi một API có response nhỏ, muốn lưu lại toàn bộ byte để phân tích giao thức riêng.
-- Bài kiểm thử muốn so sánh chính xác các byte do server trả về.
+- **Small** binary files: thumbnails, digital signatures, documents with strict size thresholds.
+- Data whose checksum/hash must be computed after receiving everything.
+- **Small** text content where you want to explicitly choose the charset to convert bytes to `String`.
+- Calling an API with a small response where you want to retain all bytes for custom protocol inspection.
+- Tests that need to compare the exact bytes returned by the server.
 
-Ví dụ từ một method đã có `client` và `request`:
+Example inside a method that already has `client` and `request`:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -107,34 +107,34 @@ int status = response.statusCode();
 byte[] content = response.body();
 
 if (status >= 200 && status < 300) {
-    // Chỉ parse khi đúng hợp đồng API.
+    // Only parse when matching the API contract.
     System.out.println("Received bytes: " + content.length);
 } else {
     System.err.println("HTTP status: " + status);
 }
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-- `content.length` là **số byte**, không phải số ký tự Unicode.
-- Với dữ liệu hợp lệ, `byte[]` chứa body **sau khi Java HTTP Client đã xử lý tầng HTTP cần thiết**. Không dùng mảng này làm bằng chứng rằng ta có raw wire bytes y hệt trên socket, chẳng hạn HTTP framing/chunk metadata.
-- `ofByteArray` không xem xét MIME type hoặc `Content-Type` để tự chuyển thành object JSON. Muốn parse JSON, cần parser và schema phù hợp.
-- `ofByteArray` **không áp đặt một giới hạn kích thước có thể cấu hình bằng tham số**. Nếu server gửi body lớn, client có thể tích lũy nhiều dữ liệu trong heap.
-- `byte[]` đã nhận thuộc về caller để xử lý; không cần `close()` cho chính mảng byte. Nhưng giữ tham chiếu quá lâu vẫn khiến dữ liệu tiếp tục chiếm bộ nhớ.
+- `content.length` is the **byte count**, not the Unicode character count.
+- With valid data, `byte[]` contains the body **after the Java HTTP Client has handled the necessary HTTP layer**. Do not treat this array as proof you have the exact raw wire bytes on the socket, such as HTTP framing/chunk metadata.
+- `ofByteArray` does not inspect MIME type or `Content-Type` to convert to a JSON object automatically. To parse JSON, you need an appropriate parser and schema.
+- `ofByteArray` **does not enforce a configurable size limit via parameter**. If the server sends a large body, the client can accumulate lots of data on the heap.
+- The received `byte[]` belongs to the caller to process; there is no `close()` needed on the byte array itself. However, holding a reference too long keeps the data occupying memory.
 
-**Không đọc body của nguồn không đáng tin một cách vô hạn rồi mới kiểm `body.length`.** Đến khi `send` trả về, mảng lớn có thể đã được cấp phát. Việc kiểm kích thước **sau khi đọc xong** hữu ích cho validation nhưng không phải biện pháp chặn tăng RAM kịp thời.
+**Do not read an unbounded body from an untrusted source and only check `body.length` afterward.** By the time `send` returns, the large array has already been allocated. Checking size **after reading finishes** is useful for validation, not for preventing RAM growth in time.
 
-## 4. Khi nào nên dùng discarding()?
+## 4. When should you use discarding()?
 
-Dùng `discarding()` khi **thân phản hồi không cần cho quyết định tiếp theo**, ví dụ:
+Use `discarding()` when the **response body is unnecessary for the next decision**, for example:
 
-- Kiểm tra endpoint có phản hồi và lấy mã status.
-- Lấy một header do server trả về, không cần nội dung.
-- Gọi API mà chỉ cần biết thành công/thất bại qua status và không cần body.
-- Response chứa thông tin không cần giữ lại trong RAM hoặc đưa vào log.
-- Những request kiểu `HEAD`, khi response theo giao thức không có body.
+- Checking whether an endpoint responds and reading its status code.
+- Reading a header returned by the server without needing the body content.
+- Calling an API where you only need success/failure via status and do not need the body.
+- Responses containing data that should not be kept in RAM or logged.
+- Requests like `HEAD`, where the response has no body by protocol.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpResponse<Void> response = client.send(
@@ -151,36 +151,36 @@ System.out.println("requestId=" + traceId);
 System.out.println("bodyIsNull=" + (response.body() == null));
 ~~~
 
-**Đoạn mã minh họa**: cần `client`, `request`, import và xử lý exception; giá trị `X-Request-Id` phụ thuộc server.
+**Illustrative snippet:** requires `client`, `request`, imports, and exception handling; the `X-Request-Id` value depends on the server.
 
-### discarding() có làm server ngừng gửi body không?
+### Does discarding() make the server stop sending the body?
 
-**Không.** `discarding()` nói rằng **client không giữ body dưới dạng đối tượng kết quả**. Nó **không** biến GET thành HEAD, không làm server tự biết bạn không cần dữ liệu, và **không cam kết tiết kiệm băng thông**.
+**No.** `discarding()` states that **the client does not keep the body as a result object**. It does **not** turn GET into HEAD, does not tell the server you do not want the data, and **does not guarantee bandwidth savings**.
 
-Cụ thể:
+Specifically:
 
-- Server có thể vẫn gửi toàn bộ body theo HTTP; phía client nhận các byte rồi bỏ đi.
-- `discarding()` tiết kiệm **bộ nhớ tích lũy body** so với `ofByteArray()`, nhưng **không đồng nghĩa** chi phí mạng, thời gian hoặc CPU bằng không.
-- Với request GET đến file rất lớn, discarding vẫn có thể phải nhận lượng dữ liệu mạng lớn trước khi `send` hoàn tất. Nếu không cần body, cân nhắc **HEAD** khi endpoint hỗ trợ và khi ngữ nghĩa phù hợp.
-- Nếu chỉ muốn dừng hẳn việc tải một phần cụ thể, cần cơ chế hủy/cancel hoặc chiến lược request riêng; đừng coi discarding như thao tác cancel.
+- The server may still send the full body over HTTP; the client receives the bytes and throws them away.
+- `discarding()` saves **body-accumulation memory** compared to `ofByteArray()`, yet **does not mean** zero network, time, or CPU cost.
+- With a GET request to a very large file, discarding may still receive substantial network data before `send` completes. If you do not need the body, consider **HEAD** when the endpoint supports it and the semantics fit.
+- If you actually want to halt downloading a specific payload, you need a cancellation mechanism or a different request strategy; do not treat `discarding` as a cancel operation.
 
-### Void và null khác byte[0]
+### Void and null differ from byte[0]
 
-- `HttpResponse<Void>` là kiểu đúng cho discarding; `body() == null` là giá trị thông thường.
-- `HttpResponse<byte[]>` từ `ofByteArray()` có thể chứa mảng **độ dài 0** khi response không có body, ví dụ status 204.
-- **`null` và `new byte[0]` không phải cùng ý nghĩa** trong Java. Vì thế không gọi `response.body().length` trên kết quả discarding.
+- `HttpResponse<Void>` is the right type for discarding; `body() == null` is the normal value.
+- `HttpResponse<byte[]>` from `ofByteArray()` can contain a **zero-length** array when a response has no body, such as status 204.
+- **`null` and `new byte[0]` do not mean the same thing** in Java. Therefore, do not call `response.body().length` on a discarding result.
 
-## 5. Chương trình Java 11+ hoàn chỉnh: so sánh cả hai handler
+## 5. Complete Java 11+ program: comparing both handlers
 
-Ví dụ này khởi tạo **HTTP server cục bộ** trên `127.0.0.1`, dùng cổng do hệ điều hành cấp, sau đó gửi GET qua `HttpClient`. Nó không cần DNS, Internet hoặc API bên ngoài nên có thể chạy/kiểm thử lặp lại.
+This example starts a **local HTTP server** on `127.0.0.1`, using an OS-assigned port, then sends GET requests via `HttpClient`. It needs no DNS, Internet, or external APIs, so it can run and be tested repeatably.
 
-Server mô phỏng ba nhánh:
+The server simulates three routes:
 
-- `/data` → `200` và thân phản hồi văn bản `Hello Java`.
-- `/missing` → `404` cùng body `Not found`.
-- `/empty` → `204 No Content`, không có body.
+- `/data` → `200` with text response body `Hello Java`.
+- `/missing` → `404` with body `Not found`.
+- `/empty` → `204 No Content`, no body.
 
-Tạo tệp **`ResponseBodyHandlersDemo.java`**:
+Create the file **`ResponseBodyHandlersDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -245,7 +245,7 @@ public class ResponseBodyHandlersDemo {
                     .version(HttpClient.Version.HTTP_1_1)
                     .build();
 
-            // A. Giữ body thành byte[].
+            // A. Retain body as byte[].
             HttpResponse<byte[]> full = client.send(
                     request(base, "/data"),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -258,7 +258,7 @@ public class ResponseBodyHandlersDemo {
                     "data.text=" + new String(
                             full.body(), StandardCharsets.UTF_8));
 
-            // B. Bỏ body: chỉ giữ status/headers và metadata.
+            // B. Discard body: keep only status/headers and metadata.
             HttpResponse<Void> ignored = client.send(
                     request(base, "/data"),
                     HttpResponse.BodyHandlers.discarding());
@@ -269,7 +269,7 @@ public class ResponseBodyHandlersDemo {
                     "discard.bodyIsNull="
                             + (ignored.body() == null));
 
-            // C. HTTP 404 vẫn là một response HTTP có thể đọc body.
+            // C. HTTP 404 is still an HTTP response whose body can be read.
             HttpResponse<byte[]> missing = client.send(
                     request(base, "/missing"),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -280,7 +280,7 @@ public class ResponseBodyHandlersDemo {
                     "missing.text=" + new String(
                             missing.body(), StandardCharsets.UTF_8));
 
-            // D. HTTP 204 không chứa body.
+            // D. HTTP 204 contains no body.
             HttpResponse<byte[]> empty = client.send(
                     request(base, "/empty"),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -296,16 +296,16 @@ public class ResponseBodyHandlersDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and running
 
-JDK đầy đủ có module `jdk.httpserver` dùng riêng để **dựng server test**. Mã phía client chỉ dùng module tiêu chuẩn `java.net.http`. Bạn có thể chạy bằng:
+A full JDK includes module `jdk.httpserver` specifically for **building a test server**. Client-side code uses only the standard `java.net.http` module. You can run it with:
 
 ~~~bash
 javac --add-modules jdk.httpserver ResponseBodyHandlersDemo.java
 java --add-modules jdk.httpserver ResponseBodyHandlersDemo
 ~~~
 
-**Stdout đã đối chiếu với chương trình chạy trên JDK:**
+**Verified stdout from running the program on the JDK:**
 
 ~~~text
 data.status=200
@@ -319,20 +319,20 @@ empty.status=204
 empty.bytes=0
 ~~~
 
-### Phân tích từng kết quả
+### Analyzing each output
 
-1. `"Hello Java"` có **10 ký tự ASCII và 10 byte UTF-8**, nên `full.body().length == 10`; `new String(..., UTF_8)` tạo lại đúng chuỗi.
-2. Cùng endpoint `/data` được gọi lần hai bằng `discarding()`. Lần này status vẫn là **200** nhưng `body()` là **null** vì subscriber không lưu thân phản hồi.
-3. `/missing` trả **404** và body `Not found`. `ofByteArray()` vẫn thu thập byte của body lỗi; `send` không tự ném exception chỉ vì 404.
-4. `/empty` trả **204 No Content**; với `ofByteArray()` thì body có **0 byte**. Đây là phản hồi hoàn tất nhưng không chứa nội dung, khác với body `null` do discarding.
-5. `HttpClient` được tái sử dụng cho các request; `server.stop(0)` chạy trong `finally`. Ví dụ dùng `throws Exception` để phần trình diễn gọn; trong ứng dụng thực tế nên xử lý `IOException` và `InterruptedException` theo tầng.
-6. `HttpClient.Version.HTTP_1_1` chỉ nhằm khiến fixture HTTP server nhỏ tương thích/dễ dự đoán. Ứng dụng thật có thể dùng HTTP/2 khi cả client và server hỗ trợ.
+1. `"Hello Java"` has **10 ASCII characters and 10 UTF-8 bytes**, so `full.body().length == 10`; `new String(..., UTF_8)` reconstructs the exact string.
+2. The same `/data` endpoint is called a second time with `discarding()`. This time the status is still **200**, but `body()` is **null** because the subscriber does not store the response body.
+3. `/missing` returns **404** and body `Not found`. `ofByteArray()` still collects the bytes of the error body; `send` does not throw an exception just for 404.
+4. `/empty` returns **204 No Content**; with `ofByteArray()`, the body has **0 bytes**. This is a completed response containing no content, distinct from a `null` body due to discarding.
+5. `HttpClient` is reused across requests; `server.stop(0)` runs in `finally`. The example uses `throws Exception` to keep the demonstration concise; in real applications, handle `IOException` and `InterruptedException` per layer.
+6. `HttpClient.Version.HTTP_1_1` is only used to keep the minimal HTTP server fixture compatible/predictable. Real applications can use HTTP/2 when both client and server support it.
 
-**Lưu ý:** `com.sun.net.httpserver.HttpServer` nằm trong module JDK `jdk.httpserver`, phục vụ minh họa/test, không phải một phần của `java.net.http.HttpClient`. Nếu runtime đã bị cắt bỏ module này, demo không chạy cho tới khi module được cung cấp. Trong production, server HTTP thường được quản lý bằng framework/cấu hình triển khai chuyên dụng.
+**Note:** `com.sun.net.httpserver.HttpServer` lives in JDK module `jdk.httpserver` for demos/tests, and is not part of `java.net.http.HttpClient`. If a runtime image strips this module, the demo will not run until the module is provided. In production, HTTP servers are typically managed by dedicated frameworks and deployment setups.
 
-## 6. Status, headers và body là ba thông tin độc lập
+## 6. Status, headers, and body are three independent pieces of information
 
-Hai handler không quyết định request thành công theo nghiệp vụ. Người gọi phải kiểm HTTP status:
+Neither handler determines business success for the request. The caller must check the HTTP status:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -347,9 +347,9 @@ if (response.statusCode() >= 200
 }
 ~~~
 
-**Đây là đoạn mã minh họa**, không chạy độc lập: `processBytes` và `reportFailure` là các helper giả định; cần khai báo `client`, `request` và xử lý exceptions.
+**This is illustrative code**, not standalone: `processBytes` and `reportFailure` are hypothetical helpers; you must declare `client`, `request`, and handle exceptions.
 
-Với `discarding()`:
+With `discarding()`:
 
 ~~~java
 HttpResponse<Void> response = client.send(
@@ -362,21 +362,21 @@ if (response.statusCode() == 204) {
 }
 ~~~
 
-Bạn vẫn nhận được metadata ngay cả khi không giữ body:
+You still receive metadata even when not retaining the body:
 
-| Thông tin | Cả hai handler có giữ được không? | Ghi chú |
+| Information | Retained by both handlers? | Notes |
 | --- | --- | --- |
-| `statusCode()` | **Có** | Phân loại 2xx, 3xx, 4xx, 5xx theo API đích |
-| `headers()` | **Có** | Lấy qua `firstValue`/`allValues`, không giả định header nào cũng có |
-| `uri()` | **Có** | Có thể khác request URI nếu client cho phép redirect |
-| `version()` | **Có** | Phiên bản HTTP thực tế |
-| `request()` | **Có** | Request tương ứng |
-| Body dưới dạng `byte[]` | **Chỉ ofByteArray()** | Chỉ nên dùng khi payload đủ nhỏ |
-| Không giữ body trong response | **discarding()** | Body dạng `Void`, thông thường `null` |
+| `statusCode()` | **Yes** | Classify 2xx, 3xx, 4xx, 5xx per target API |
+| `headers()` | **Yes** | Read via `firstValue`/`allValues`; do not assume every header exists |
+| `uri()` | **Yes** | May differ from request URI if the client allows redirects |
+| `version()` | **Yes** | Actual HTTP version |
+| `request()` | **Yes** | Corresponding request |
+| Body as `byte[]` | **Only `ofByteArray()`** | Only use when payload is small enough |
+| No body retained in response | **`discarding()`** | Body of type `Void`, normally `null` |
 
-### 6.1. Phản hồi lỗi vẫn có thể có body
+### 6.1. Error responses can still have bodies
 
-Server có thể trả:
+The server may return:
 
 ~~~text
 HTTP/1.1 404 Not Found
@@ -385,25 +385,25 @@ Content-Type: application/json
 {"error":"item_not_found"}
 ~~~
 
-Đoạn trên là **mẫu minh họa phản hồi HTTP**, không phải kết quả cố định của chương trình ở mục 5.
+The snippet above is an **illustrative HTTP response sample**, not a fixed output of the program in section 5.
 
-- `ofByteArray()`: body chứa byte biểu diễn JSON lỗi; application có thể giải mã/parsing sau khi kiểm status.
-- `discarding()`: vẫn thấy `404` và headers, nhưng **không còn nội dung lỗi** để hiển thị hoặc parse.
-- Cả hai đều **không tự ném `IOException` chỉ vì status=404`**. Ngoại lệ `IOException` biểu thị lỗi I/O thực sự hoặc vấn đề trong quá trình xử lý phản hồi.
+- `ofByteArray()`: `body` holds the bytes representing the error JSON; the application can decode/parse it after checking status.
+- `discarding()`: still sees `404` and headers, but **no longer has the error content** to display or parse.
+- Both **do not automatically throw `IOException` just because `status == 404`**. An `IOException` indicates a real I/O error or an issue while processing the response.
 
-**Chọn handler theo nhu cầu chẩn đoán:** nếu hệ thống cần body lỗi từ API, dùng một handler giữ body **với cap thích hợp**, hoặc tự chọn subscriber dựa trên status. Đừng gọi `discarding` rồi cố parse body từ `response.body()` sau đó.
+**Choose the handler based on diagnostic needs:** if the system needs error bodies from the API, use a body-retaining handler **with an appropriate cap**, or select a subscriber based on status. Do not call `discarding` and then try to parse a body from `response.body()` afterward.
 
-### 6.2. 204 và 304: không có body theo ngữ nghĩa giao thức
+### 6.2. 204 and 304: no body by protocol semantics
 
-Một response `204 No Content` không có body. `304 Not Modified` cũng là status không có response content theo HTTP semantics. Với `ofByteArray` trên response bình thường không chứa body, mảng byte rỗng là kết quả phù hợp. Trong demo, `204` cho `empty.body().length == 0`.
+A `204 No Content` response has no body. `304 Not Modified` is also a status without response content per HTTP semantics. With `ofByteArray` on a normal response containing no body, an empty byte array is the appropriate result. In the demo, `204` yields `empty.body().length == 0`.
 
-**Không đánh đồng** response trống với failure: `204` có thể là kết quả thành công. Ngược lại, một `200` có body rỗng có thể hợp lệ hoặc bất thường tùy hợp đồng endpoint.
+**Do not equate** an empty response with failure: `204` can be a success result. Conversely, a `200` with an empty body may be valid or abnormal depending on the endpoint contract.
 
-### 6.3. HEAD khác với GET + discarding
+### 6.3. HEAD differs from GET + discarding
 
-`HEAD` yêu cầu server chỉ trả metadata/headers như một GET tương ứng mà **không** có nội dung response. `GET` với `BodyHandlers.discarding()` vẫn là GET, server có thể truyền body bình thường và client bỏ đi.
+`HEAD` asks the server to return only metadata/headers like a corresponding GET **without** a response body. `GET` with `BodyHandlers.discarding()` is still a GET; the server can transmit the body normally and the client discards it.
 
-Nếu chỉ cần `Content-Length`, `ETag`, `Last-Modified` hoặc kiểm tra metadata mà endpoint hỗ trợ HEAD đúng cách, có thể dùng:
+If you only need `Content-Length`, `ETag`, `Last-Modified`, or to inspect metadata and the endpoint properly supports HEAD, you can use:
 
 ~~~java
 HttpRequest head = HttpRequest.newBuilder(
@@ -415,33 +415,33 @@ HttpResponse<Void> response = client.send(
         head, HttpResponse.BodyHandlers.discarding());
 ~~~
 
-Đây là **mã minh họa**, cần import và client đã tạo. Một số endpoint không hỗ trợ HEAD, và headers như `Content-Length` có thể thiếu hoặc không đại diện đúng payload sau biến đổi; đừng dùng header như một bảo đảm duy nhất về kích thước nhận được.
+This is **illustrative code**, requiring imports and an initialized `client`. Some endpoints do not support HEAD, and headers like `Content-Length` may be missing or fail to reflect transformed payloads; do not rely on a header as the sole guarantee of received size.
 
-## 7. Byte, charset và phân biệt dữ liệu văn bản với nhị phân
+## 7. Bytes, charsets, and distinguishing text from binary data
 
-`ofByteArray()` trả byte thô của **HTTP response body được nhận**, không tự giải mã văn bản. Nếu server trả UTF-8:
+`ofByteArray()` returns the raw bytes of the **received HTTP response body** without automatically decoding text. If the server returns UTF-8:
 
 ~~~java
 byte[] bytes = response.body();
 String text = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-Đây là đoạn minh họa. Phải chọn charset theo hợp đồng server hoặc header `Content-Type` đã xác thực; `ofByteArray()` không tự áp dụng `Content-Type: charset=...`.
+This is an illustrative snippet. Choose the charset per the server contract or a validated `Content-Type` header; `ofByteArray()` does not automatically apply `Content-Type: charset=...`.
 
-### 7.1. Không phải một ký tự bằng một byte
+### 7.1. One character is not always one byte
 
-Với chuỗi `"Chào"`, Java `String.length()` là **4 đơn vị UTF-16**, nhưng encoding UTF-8 dùng **5 byte**, vì `à` được mã hóa thành hai byte. Vì thế:
+For `"Chào"`, Java's `String.length()` is **4 UTF-16 units**, whereas UTF-8 encoding uses **5 bytes**, because `à` encodes to two bytes. Therefore:
 
 ~~~java
 byte[] data = "Chào".getBytes(StandardCharsets.UTF_8);
 System.out.println(data.length); // 5
 ~~~
 
-Đây là đoạn minh họa trong một method có import `StandardCharsets`. Khi muốn đếm kích thước body, dùng `byte[].length` chứ không dùng `String.length()`. Dữ liệu emoji hoặc ký tự ngoài BMP còn có sự khác biệt giữa UTF-16 code unit, Unicode code point và số byte.
+This is an illustrative snippet inside a method importing `StandardCharsets`. When measuring body size, use `byte[].length`, not `String.length()`. Emoji or non-BMP characters also differ across UTF-16 code units, Unicode code points, and byte count.
 
-### 7.2. Byte của ảnh/file không nên chuyển sang String tùy ý
+### 7.2. Image/file bytes should not be converted to String arbitrarily
 
-Với body là PNG, PDF, ZIP hoặc định dạng binary khác:
+When the body is PNG, PDF, ZIP, or another binary format:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -449,39 +449,39 @@ HttpResponse<byte[]> response = client.send(
         HttpResponse.BodyHandlers.ofByteArray());
 byte[] binary = response.body();
 
-// Sử dụng binary để kiểm magic bytes / checksum / ghi file,
-// không gọi new String(binary, UTF_8) một cách tùy ý.
+// Use binary to check magic bytes / checksum / write file;
+// do not call new String(binary, UTF_8) arbitrarily.
 ~~~
 
-Đoạn trên chưa là chương trình độc lập và giả định payload đã được kiểm kích thước.
+The snippet above is not a standalone program and assumes the payload size has been bounded.
 
-Chuyển binary sang String bằng charset bất kỳ rồi mã hóa lại có thể **thay đổi byte**, khiến checksum sai hoặc file hỏng. Nếu cần lưu file lớn, cân nhắc `BodyHandlers.ofFile(path)` thay vì giữ `byte[]`.
+Converting binary data to a `String` using any charset and re-encoding it can **alter bytes**, breaking checksums or corrupting files. If you need to save large files, consider `BodyHandlers.ofFile(path)` instead of holding a `byte[]`.
 
-### 7.3. Cấp phát bộ nhớ khi giải mã
+### 7.3. Memory allocation when decoding
 
-Sau khi `ofByteArray()` trả về, `new String(bytes, charset)` thường tạo một biểu diễn chuỗi bổ sung. Trong thời điểm cả mảng byte lẫn chuỗi cùng tồn tại, bộ nhớ sử dụng cao hơn chỉ riêng kích thước file. Đây là lý do không mặc định dùng `ofByteArray` rồi `new String` cho mọi response JSON/text, nhất là khi kết quả có thể lớn.
+After `ofByteArray()` returns, `new String(bytes, charset)` usually creates an additional string representation. While both the byte array and the string coexist, memory usage exceeds the file size alone. This is why you should not default to `ofByteArray` followed by `new String` for every JSON/text response, especially when results can be large.
 
-Nếu chỉ cần text nhỏ và charset rõ, `BodyHandlers.ofString(StandardCharsets.UTF_8)` cho `HttpResponse<String>` trực tiếp.
+If you only need small text with a known charset, `BodyHandlers.ofString(StandardCharsets.UTF_8)` gives `HttpResponse<String>` directly.
 
-## 8. Giới hạn bộ nhớ: yếu tố quyết định khi chọn handler
+## 8. Memory limits: the deciding factor when choosing a handler
 
-**`ofByteArray` giữ toàn bộ body trong heap.** Với response 50 MiB, bạn có thể có mảng `byte[]` xấp xỉ 50 MiB, chưa kể buffer trung gian, vùng nhớ của Java HTTP Client, chuỗi tạo thêm, parser, các request khác và chi phí JVM.
+**`ofByteArray` holds the entire body on the heap.** With a 50 MiB response, you may have a `byte[]` of roughly 50 MiB, not counting intermediate buffers, Java HTTP Client buffers, extra strings, parsers, other requests, and JVM overhead.
 
-Bảng so sánh chi phí:
+Cost comparison table:
 
-| Yếu tố | `ofByteArray()` | `discarding()` |
+| Factor | `ofByteArray()` | `discarding()` |
 | --- | --- | --- |
-| Lưu toàn bộ body trong kết quả | Có | Không |
-| Lấy được nội dung để parse/kiểm tra | Có | Không |
-| Cần bộ nhớ tỉ lệ kích thước body | Có, có thể rất lớn | Không cần tích lũy body vào kết quả |
-| Có thể vẫn nhận nhiều byte qua mạng | Có | **Có** |
-| Giữ status và headers | Có | Có |
-| Phù hợp response lớn không cần body | Không | Thường phù hợp nếu vẫn chấp nhận chi phí truyền body |
-| Phù hợp response lớn *cần* xử lý | Không nên | Không vì bỏ dữ liệu; cân nhắc streaming/file |
+| Stores full body in result | Yes | No |
+| Retrieves content to parse/inspect | Yes | No |
+| Memory proportional to body size | Yes, potentially huge | Does not accumulate body into result |
+| May still receive many bytes over network | Yes | **Yes** |
+| Retains status and headers | Yes | Yes |
+| Suitable for large response not needing body | No | Often suitable if body transfer cost is acceptable |
+| Suitable for large response *needing* processing | Not recommended | No because data is discarded; consider streaming/file |
 
-### 8.1. Content-Length không phải cơ chế giới hạn đủ mạnh
+### 8.1. Content-Length is not a strong enough limit mechanism
 
-Một phép kiểm header:
+A header check:
 
 ~~~java
 long claimed = response.headers()
@@ -489,20 +489,20 @@ long claimed = response.headers()
         .orElse(-1L);
 ~~~
 
-chỉ đọc **con số do server công bố**, nếu có. Giá trị này có thể thiếu hoặc khác dữ liệu thực tế do encoding/đường truyền/bất nhất của nguồn. Kiểm `Content-Length` có thể hữu ích để từ chối sớm nhưng **không thay thế việc giới hạn số byte thực nhận trong quá trình xử lý**.
+only reads **the number declared by the server**, if present. This value may be missing or differ from actual data due to encoding, transport, or source inconsistency. Checking `Content-Length` can be helpful for early rejection, yet **does not replace capping actual received bytes during processing**.
 
-Quan trọng hơn: với `ofByteArray()`, đến lúc bạn có `HttpResponse<byte[]> response` thì body **đã được tích lũy trong RAM**. Kiểm `response.body().length > maxBytes` ở thời điểm đó **quá muộn để ngăn cấp phát**.
+More importantly: with `ofByteArray()`, by the time you have `HttpResponse<byte[]> response`, the body **has already been accumulated in RAM**. Checking `response.body().length > maxBytes` at that point is **too late to prevent allocation**.
 
-### 8.2. Nếu response lớn và vẫn cần xử lý
+### 8.2. If the response is large and still needs processing
 
-Thay vì mặc định dùng `ofByteArray`:
+Instead of defaulting to `ofByteArray`:
 
-- `BodyHandlers.ofInputStream()` cho phép tự đọc theo chunk, đếm byte và đóng stream khi vượt cap. Đọc streaming **có thể chặn** khi dữ liệu chưa đến và phải dùng `try-with-resources`.
-- `BodyHandlers.ofFile(Path)` ghi body ra file thay vì tạo một mảng lớn trong heap; ứng dụng vẫn cần kiểm đĩa trống, định dạng, quyền ghi, kích thước và cleanup.
-- Một `BodyHandler/BodySubscriber` tùy chỉnh có thể áp chính sách ngay khi xử lý body, nhưng cần hiểu rõ `Flow.Subscription`, backpressure và cancellation.
-- Giới hạn request đồng thời, timeout và kích thước sau giải nén/parse; chỉ cap file/byte chưa đủ bảo vệ CPU và bộ nhớ của parser.
+- `BodyHandlers.ofInputStream()` lets you read in chunks, count bytes, and close the stream when a cap is exceeded. Streaming reads **can block** while data is in transit and must use `try-with-resources`.
+- `BodyHandlers.ofFile(Path)` writes the body to a file instead of creating a huge array on the heap; the application still needs checks for free disk space, format, write permissions, size, and cleanup.
+- A custom `BodyHandler/BodySubscriber` can enforce policies while processing the body, though it requires understanding `Flow.Subscription`, backpressure, and cancellation.
+- Bound concurrent requests, timeouts, and post-decompression/parse sizes; capping raw file/byte counts alone does not protect parser CPU and memory.
 
-Minh họa cách nhận stream (trong method có `client`, `request` và xử lý ngoại lệ):
+Illustrating stream reading (inside a method with `client`, `request`, and exception handling):
 
 ~~~java
 HttpResponse<java.io.InputStream> response = client.send(
@@ -530,30 +530,30 @@ try (java.io.InputStream stream = response.body()) {
         }
 
         total += n;
-        // Xử lý buffer[0..n), không tích lũy toàn bộ body.
+        // Process buffer[0..n) without accumulating the entire body.
     }
 }
 ~~~
 
-**Đây là đoạn minh họa, không phải chương trình độc lập**. Nó dùng bộ đệm cố định và thử thêm 1 byte khi đã đạt cap để phát hiện response dài hơn cap. Trong ứng dụng thực, cần chính sách thời gian/hủy, cleanup dữ liệu đã ghi và giới hạn các tầng parser. Đoạn `stream.read(...)` có thể chặn; cấu hình timeout/deadline phải phù hợp loại BodyHandler và môi trường.
+**This is an illustrative snippet, not a standalone program.** It uses a fixed buffer and probes 1 extra byte once the cap is reached to detect responses exceeding the cap. In real applications, add time/cancellation policies, cleanup for written data, and parser-layer limits. `stream.read(...)` can block; timeout/deadline configuration must match the `BodyHandler` type and environment.
 
-### 8.3. Khi nhiều request cùng chạy
+### 8.3. When many requests run concurrently
 
-Nếu đồng thời có 20 response, mỗi response cần tích lũy 10 MiB, chỉ các mảng kết quả đã khoảng **200 MiB**, chưa tính buffer trung gian, parser và ứng dụng. Vì vậy giới hạn theo request cần đi cùng:
+If 20 responses run concurrently and each accumulates 10 MiB, the result arrays alone total roughly **200 MiB**, excluding intermediate buffers, parsers, and application state. Therefore, per-request limits must be paired with:
 
-- Ngưỡng body tối đa tin cậy;
-- Số lượng request đồng thời;
-- Timeout và hủy tác vụ;
-- Xử lý theo luồng khi dữ liệu lớn;
-- Metrics về peak heap, số request lỗi và kích thước body.
+- Reliable maximum body thresholds;
+- Concurrency limits on in-flight requests;
+- Timeouts and task cancellation;
+- Streaming processing for large data;
+- Metrics on peak heap, failed request counts, and body sizes.
 
-`discarding()` bỏ chi phí lưu toàn bộ body vào mảng kết quả nhưng vẫn có chi phí mạng, buffer I/O và tài nguyên kết nối. Đừng xem nó là công cụ chống mọi dạng quá tải.
+`discarding()` removes the cost of storing the entire body in a result array, yet still incurs network, I/O buffer, and connection-resource costs. Do not treat it as protection against every form of overload.
 
-## 9. Timeout, ngoại lệ và cách xử lý đúng
+## 9. Timeouts, exceptions, and proper handling
 
-Cả hai handler được dùng với `HttpClient.send(...)` hoặc `sendAsync(...)`. Việc chọn handler **không thay thế** chính sách timeout và lỗi.
+Both handlers work with `HttpClient.send(...)` or `sendAsync(...)`. Choosing a handler **does not replace** timeout and error policies.
 
-Một cách tạo client và request:
+One way to build a client and request:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -567,15 +567,15 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-Đây là **mã minh họa**, không có kết quả cố định nếu kết nối dịch vụ thật.
+This is **illustrative code** with no fixed output if connecting to a real service.
 
-- `connectTimeout` liên quan thời gian tạo **kết nối mới**, không phải deadline duy nhất của toàn bộ request.
-- `HttpRequest.timeout` giới hạn thời gian nhận phản hồi theo hợp đồng request; ứng dụng vẫn phải cân nhắc body handler dạng streaming và timeout tầng mạng.
-- `send` khai báo `IOException` và `InterruptedException`. `HttpTimeoutException` là một dạng `IOException`.
-- Khi `send` nhận `404` hay `500` như một HTTP response hợp lệ, nó **không tự ném IOException chỉ vì status**.
-- Nếu đã bắt `InterruptedException` mà không truyền tiếp, thông thường cần khôi phục interrupt flag bằng `Thread.currentThread().interrupt()` rồi dừng tác vụ.
+- `connectTimeout` relates to the time to establish a **new connection**, not the sole deadline for the entire request.
+- `HttpRequest.timeout` bounds receiving the response per the request contract; applications must still account for streaming body handlers and network-layer timeouts.
+- `send` declares `IOException` and `InterruptedException`. `HttpTimeoutException` is a subtype of `IOException`.
+- When `send` receives `404` or `500` as a valid HTTP response, it **does not automatically throw IOException just for the status**.
+- If you catch `InterruptedException` without rethrowing it, normally restore the interrupt flag via `Thread.currentThread().interrupt()` and stop the task.
 
-Ví dụ xử lý ở tầng ứng dụng:
+Application-layer handling example:
 
 ~~~java
 try {
@@ -598,42 +598,42 @@ try {
 }
 ~~~
 
-**Mã minh họa**: đặt trong method có biến `client` và `request`. Nó không cần đọc body, nhưng vẫn xử lý status. Trật tự catch đúng vì `HttpTimeoutException` là lớp con của `IOException`.
+**Illustrative code:** placed in a method with `client` and `request`. It does not need to read the body, yet still checks status. The catch order is correct because `HttpTimeoutException` is a subclass of `IOException`.
 
-### Ngoại lệ không phụ thuộc handler mà chỉ phụ thuộc thành công request
+### Exceptions depend on request success, not on the handler
 
-| Trường hợp | Có thể xảy ra | Cách hiểu |
+| Case | What can happen | How to interpret |
 | --- | --- | --- |
-| HTTP 200/204 | `send` trả response | Kiểm điều kiện nghiệp vụ; body có thể rỗng |
-| HTTP 404/500 | `send` trả response | Không tự coi là lỗi I/O; đọc `statusCode()` |
-| DNS/TCP/TLS thất bại | `IOException`/lớp con | Không có HTTP response hoàn chỉnh để xử lý |
-| Request timeout | `HttpTimeoutException`/lớp con | Deadline hết; không bảo đảm server chưa xử lý |
-| Thread bị interrupt | `InterruptedException` | Xử lý hủy hoặc truyền lên |
-| Body handler/stream xử lý lỗi | Có thể kết thúc bất thường | Giữ nguyên nguyên nhân, dọn tài nguyên liên quan |
+| HTTP 200/204 | `send` returns response | Check business conditions; body may be empty |
+| HTTP 404/500 | `send` returns response | Do not treat automatically as I/O error; read `statusCode()` |
+| DNS/TCP/TLS failure | `IOException`/subclass | No complete HTTP response available to process |
+| Request timeout | `HttpTimeoutException`/subclass | Deadline expired; does not guarantee server did not process |
+| Thread interrupted | `InterruptedException` | Handle cancellation or propagate upward |
+| Error while handler/stream processes body | May terminate abnormally | Preserve root cause, clean up related resources |
 
-**Chú ý:** Timeout sau khi gửi POST không chứng minh server chưa xử lý nội dung. Không retry mù request thay đổi dữ liệu nếu chưa có idempotency policy.
+**Note:** A timeout after sending POST does not prove the server did not process the content. Do not blindly retry state-changing requests without an idempotency policy.
 
-## 10. So sánh với những handler khác của Java 11
+## 10. Comparison with other Java 11 handlers
 
-Mặc dù bài này tập trung vào hai handler, việc nắm ranh giới giúp chọn đúng:
+Although this lesson focuses on two handlers, knowing the boundaries helps pick the right one:
 
-| Handler | `HttpResponse<T>` | Khi dùng |
+| Handler | `HttpResponse<T>` | When to use |
 | --- | --- | --- |
-| `ofByteArray()` | `HttpResponse<byte[]>` | Cần byte, kích thước nhỏ và đã được giới hạn |
-| `discarding()` | `HttpResponse<Void>` | Chỉ cần status/headers, không quan tâm body |
-| `ofString()` / `ofString(charset)` | `HttpResponse<String>` | Text nhỏ, charset xác định; có thể xử lý `Content-Type` |
-| `ofFile(path)` | `HttpResponse<Path>` | Tải body ra file, tránh mảng lớn trong heap |
-| `ofInputStream()` | `HttpResponse<InputStream>` | Streaming, byte limit, caller đọc và đóng |
-| `ofLines()` | `HttpResponse<Stream<String>>` | Xử lý chuỗi theo dòng; quản lý stream |
-| `replacing(U value)` | `HttpResponse<U>` | Bỏ body và thay bằng một giá trị caller chọn |
+| `ofByteArray()` | `HttpResponse<byte[]>` | Need bytes, small and already bounded size |
+| `discarding()` | `HttpResponse<Void>` | Only need status/headers, do not care about body |
+| `ofString()` / `ofString(charset)` | `HttpResponse<String>` | Small text, defined charset; may inspect `Content-Type` |
+| `ofFile(path)` | `HttpResponse<Path>` | Download body to file, avoid large arrays on heap |
+| `ofInputStream()` | `HttpResponse<InputStream>` | Streaming, byte limit, caller reads and closes |
+| `ofLines()` | `HttpResponse<Stream<String>>` | Process strings line by line; manage stream lifecycle |
+| `replacing(U value)` | `HttpResponse<U>` | Discard body and substitute a caller-chosen value |
 
-Đặc biệt, `discarding()` **không có tham số** và trả body `Void`. Nếu cần bỏ body nhưng muốn response chứa một giá trị hằng, `replacing(value)` là handler khác đã có từ Java 11. Không giả định `replacing` có thể biến body thành dữ liệu thật; nó **chỉ thay giá trị kết quả sau khi loại bỏ byte**.
+In particular, `discarding()` **takes no parameters** and returns a `Void` body. If you want to discard the body yet have the response carry a constant value, `replacing(value)` is another handler available since Java 11. Do not assume `replacing` turns the body into real data; it **only substitutes the result value after discarding the bytes**.
 
-### Chọn handler sau khi nhận status?
+### Choosing a handler after receiving status?
 
-`HttpResponse.BodyHandler<T>` là functional interface: khi được gọi, nó nhìn thấy `HttpResponse.ResponseInfo` chứa status và headers **trước khi body được nhận**. Điều này cho phép application tự chọn `BodySubscriber` dựa trên HTTP status.
+`HttpResponse.BodyHandler<T>` is a functional interface: when invoked, it sees `HttpResponse.ResponseInfo` containing status and headers **before the body is received**. This allows an application to select a `BodySubscriber` based on HTTP status.
 
-Ví dụ sau giữ byte với status 2xx, còn với các status khác **bỏ body và trả mảng rỗng**:
+The following example keeps bytes for 2xx statuses, while for other statuses it **discards the body and returns an empty array**:
 
 ~~~java
 HttpResponse.BodyHandler<byte[]> handler = info -> {
@@ -648,37 +648,37 @@ HttpResponse.BodyHandler<byte[]> handler = info -> {
 HttpResponse<byte[]> response = client.send(request, handler);
 ~~~
 
-**Đoạn minh họa** nằm trong method có `client` và `request`, cần xử lý exceptions. Quan trọng: đây không phải cơ chế giới hạn RAM cho body **2xx**, vì nhánh thành công vẫn tích lũy toàn bộ dữ liệu; và body rỗng ở nhánh lỗi **không có nghĩa** server không gửi nội dung lỗi. Ứng dụng phải kiểm status trước khi diễn giải mảng kết quả.
+**Illustrative snippet** placed in a method with `client` and `request`, requiring exception handling. Important: this is not a RAM-limiting mechanism for **2xx** bodies, because the success branch still accumulates all data; and an empty array on the error branch **does not mean** the server sent no error content. The application must check status before interpreting the returned array.
 
-Nếu chỉ cần status/headers ở tất cả trường hợp, `discarding()` đơn giản và rõ ý hơn nhiều so với custom handler.
+If you only need status/headers in all cases, `discarding()` is much simpler and clearer than a custom handler.
 
-## 11. Kiểm thử đúng kết quả của từng handler
+## 11. Properly testing each handler's outcome
 
-Dù demo ở mục 5 đã chạy được, trong một test suite thực tế nên **assert** hành vi chứ không chỉ nhìn console.
+Even though the demo in section 5 runs, a real test suite should **assert** behavior rather than only visually inspecting console output.
 
-### Ma trận test trọng tâm
+### Core test matrix
 
-| Tình huống | Handler | Kỳ vọng |
+| Scenario | Handler | Expectation |
 | --- | --- | --- |
-| HTTP 200, body `Hello Java` | `ofByteArray` | `statusCode()==200`, `body().length==10`, decode UTF-8 đúng |
-| HTTP 200, cùng body | `discarding` | `statusCode()==200`, `body()==null` |
-| HTTP 404, body `Not found` | `ofByteArray` | `statusCode()==404`, vẫn có byte của body lỗi |
+| HTTP 200, body `Hello Java` | `ofByteArray` | `statusCode()==200`, `body().length==10`, UTF-8 decodes correctly |
+| HTTP 200, same body | `discarding` | `statusCode()==200`, `body()==null` |
+| HTTP 404, body `Not found` | `ofByteArray` | `statusCode()==404`, error body bytes still retained |
 | HTTP 404, body `Not found` | `discarding` | `statusCode()==404`, `body()==null` |
-| HTTP 204, không body | `ofByteArray` | `statusCode()==204`, `body().length==0` |
-| HTTP 204, không body | `discarding` | `statusCode()==204`, `body()==null` |
-| Body là UTF-8 có dấu | `ofByteArray` | So sánh byte hoặc decode bằng cùng charset; không dùng số ký tự làm kích thước |
-| Body nhị phân | `ofByteArray` | So sánh byte nguyên bản, không decode tùy tiện |
-| Header bất kỳ được server trả | Cả hai | `headers()` vẫn đọc được |
-| Server trả 500 | Cả hai | Response HTTP vẫn có status; không mặc định có IOException |
-| Server đóng kết nối bất thường | Cả hai | Có thể có lỗi I/O |
-| Body rất lớn | `ofByteArray` | Không dùng trong test stress vô hạn; kiểm phương án streaming/cap thay thế |
+| HTTP 204, no body | `ofByteArray` | `statusCode()==204`, `body().length==0` |
+| HTTP 204, no body | `discarding` | `statusCode()==204`, `body()==null` |
+| Body is accented UTF-8 | `ofByteArray` | Compare bytes or decode with same charset; do not use char count as size |
+| Binary body | `ofByteArray` | Compare exact bytes, do not decode arbitrarily |
+| Any server-returned header | Both | `headers()` still readable |
+| Server returns 500 | Both | HTTP response still has status; no default `IOException` |
+| Server closes connection abnormally | Both | May produce I/O error |
+| Very large body | `ofByteArray` | Do not use in unbounded stress tests; test streaming/cap alternatives |
 
-### Cách viết assertion không phụ thuộc Internet
+### Writing assertions without Internet access
 
-Với server loopback có dữ liệu cố định như demo:
+With a loopback server returning fixed data like the demo:
 
 ~~~java
-// Minh họa các assertion bên trong test method.
+// Illustrating assertions inside a test method.
 if (full.statusCode() != 200 || full.body().length != 10) {
     throw new AssertionError("Wrong byte[] response");
 }
@@ -692,87 +692,87 @@ if (empty.statusCode() != 204 || empty.body().length != 0) {
 }
 ~~~
 
-Đây là **đoạn mã minh họa** với các biến `full`, `ignored`, `empty` được tạo trong demo; nó không phải một chương trình riêng. Trong JUnit, có thể dùng `assertEquals`, `assertArrayEquals`, `assertNull` và `assertTrue`; nhớ khai báo dependency/test runner chứ không giả định JUnit là thành phần Java SE.
+This is an **illustrative code snippet** using `full`, `ignored`, and `empty` variables created in the demo; it is not a separate program. In JUnit, you can use `assertEquals`, `assertArrayEquals`, `assertNull`, and `assertTrue`; remember to declare the dependency/test runner rather than assuming JUnit is part of Java SE.
 
-Ưu tiên test dùng dữ liệu cố định trong tiến trình thay vì gọi endpoint công khai: kết quả ổn định, không phụ thuộc DNS, TLS hay rate limit. Test E2E với server thật nên là một lớp riêng.
+Prefer tests using fixed in-process data instead of calling public endpoints: results are deterministic and independent of DNS, TLS, or rate limits. E2E tests against real servers should be a separate layer.
 
-## 12. Các lỗi phổ biến và cách tránh
+## 12. Common bugs and how to avoid them
 
-| Nhầm lẫn | Hậu quả | Cách xử lý |
+| Misconception | Consequence | How to handle |
 | --- | --- | --- |
-| “`ofByteArray()` trả `String`.” | Sai kiểu generic / giải mã sai | Nó trả `byte[]`; decode riêng nếu là text |
-| “`discarding()` trả mảng byte rỗng.” | Có thể gọi `.length` trên `null` | Dùng `HttpResponse<Void>`; `body() == null` |
-| “`discarding()` tiết kiệm cả băng thông.” | Server vẫn có thể gửi body lớn | Nếu không cần body, cân nhắc HEAD hoặc thay hợp đồng API |
-| “`ofByteArray()` chỉ đọc tối đa Content-Length.” | Dễ chấp nhận dữ liệu khổng lồ trong RAM | Có cap khi streaming; không tin tuyệt đối header |
-| “`ofByteArray()` tự parse JSON theo Content-Type.” | Không có object JSON như kỳ vọng | Parse theo schema sau khi nhận byte, với giới hạn |
-| “HTTP 404 làm `send` luôn ném IOException.” | Không đọc được response lỗi | Kiểm `statusCode()` và body theo nhu cầu |
-| “HTTP 204 phải có body null với mọi handler.” | Nhầm empty byte array với null | `ofByteArray` có `byte[0]`, `discarding` có `null` |
-| “Cần gọi `close()` trên `byte[]`.” | Hiểu sai resource lifecycle | Mảng không có `close`; quản lý reference và bộ nhớ |
-| “Chỉ cần đổi sang discarding là request không chặn.” | `send` vẫn là đồng bộ và tiêu thụ body | Dùng `sendAsync` nếu cần API bất đồng bộ |
-| “Dùng `new String(bytes)` luôn đúng.” | Dựa vào charset mặc định, dễ sai nội dung | Chỉ rõ `StandardCharsets.UTF_8` hoặc charset theo contract |
-| “Client trả response thì nghiệp vụ đã thành công.” | Có thể nhận 4xx/5xx | Phân loại HTTP status trước khi xử lý |
-| “File lớn cứ đọc thành `byte[]` rồi ghi xuống đĩa.” | Dùng RAM không cần thiết | Dùng `ofFile` hoặc xử lý theo stream |
-| “`HEAD` và `GET + discarding` giống nhau.” | Nhầm số byte và semantics HTTP | Dùng đúng phương thức HTTP theo API |
-| “`Content-Length` là kích thước luôn đúng.” | Bị sai khi thiếu/header không đáng tin | Đếm byte thực tế và đặt giới hạn |
-| “Body của 404 lúc nào cũng trống.” | Bỏ lỡ thông báo lỗi hữu ích | Dựa hợp đồng server và chọn handler giữ body nếu cần |
+| "`ofByteArray()` returns `String`." | Generic type error / wrong decoding | It returns `byte[]`; decode separately if text |
+| "`discarding()` returns an empty byte array." | Can call `.length` on `null` | Use `HttpResponse<Void>`; `body() == null` |
+| "`discarding()` also saves bandwidth." | Server may still send a large body | If body isn't needed, consider HEAD or changing API contract |
+| "`ofByteArray()` reads at most `Content-Length`." | Risk of accepting huge payloads in RAM | Cap while streaming; do not blindly trust header |
+| "`ofByteArray()` auto-parses JSON from `Content-Type`." | No JSON object as expected | Parse per schema after receiving bytes, with size bounds |
+| "HTTP 404 makes `send` always throw `IOException`." | Fails to read error responses | Check `statusCode()` and body as needed |
+| "HTTP 204 must yield a null body for all handlers." | Confusing empty byte array with null | `ofByteArray` gives `byte[0]`, `discarding` gives `null` |
+| "Need to call `close()` on `byte[]`." | Misunderstanding resource lifecycle | Arrays have no `close`; manage references and memory |
+| "Switching to discarding makes the request non-blocking." | `send` is still synchronous and consumes body | Use `sendAsync` if an async API is needed |
+| "Using `new String(bytes)` is always fine." | Relies on default charset, easily corrupts content | Specify `StandardCharsets.UTF_8` or contract charset |
+| "Client returned a response, so business logic succeeded." | May have received 4xx/5xx | Classify HTTP status before processing |
+| "Just read big files into `byte[]` and then write to disk." | Wastes unnecessary RAM | Use `ofFile` or process via stream |
+| "`HEAD` and `GET + discarding` are identical." | Confuses byte transfer and HTTP semantics | Use the right HTTP method per API |
+| "`Content-Length` is always accurate." | Breaks when missing or untrusted | Count actual bytes and enforce limits |
+| "404 bodies are always empty." | Misses helpful error messages | Follow server contract and choose a retaining handler if needed |
 
-## 13. Checklist khi code review HTTP Response
+## 13. HTTP Response code-review checklist
 
-- [ ] Chọn handler dựa trên việc **có cần body hay không**, không chỉ theo thói quen.
-- [ ] `HttpResponse<T>` có kiểu generic đúng: `byte[]` hoặc `Void`.
-- [ ] Không dùng `body()` của discarding như thể đó là mảng/chuỗi.
-- [ ] HTTP status và header được xử lý độc lập với body; đặc biệt với 204/404/500.
-- [ ] Nếu giữ byte, kích thước body được giới hạn **trước/trong lúc nhận**, không chỉ sau `send`.
-- [ ] Với text, charset được xác định rõ; với binary, không decode tùy ý.
-- [ ] Không giả định discarding giảm băng thông hoặc thay GET bằng HEAD.
-- [ ] Với response lớn cần đọc, dùng `ofInputStream` hoặc `ofFile` theo vòng đời tài nguyên.
-- [ ] Có timeout, kiểm I/O, xử lý `InterruptedException` và quản lý concurrency.
-- [ ] HTTP client được tái sử dụng theo cấu hình; test không cần Internet khi có thể dùng loopback.
-- [ ] Mã tương thích mức Java 11 yêu cầu; không dùng API mới chỉ có trên JDK khác mà không ghi rõ.
+- [ ] Handler chosen based on whether **the body is actually needed**, not out of habit.
+- [ ] `HttpResponse<T>` has the matching generic type: `byte[]` or `Void`.
+- [ ] `discarding()`'s `body()` is never used as if it were an array or string.
+- [ ] HTTP status and headers are handled independently of body; especially for 204/404/500.
+- [ ] When retaining bytes, body size is bounded **before/during receipt**, not just after `send`.
+- [ ] For text, charset is explicitly defined; for binary, bytes are never decoded arbitrarily.
+- [ ] No assumption that discarding saves bandwidth or turns GET into HEAD.
+- [ ] For large responses that must be read, `ofInputStream` or `ofFile` is used with proper resource lifecycle.
+- [ ] Timeouts, I/O checks, `InterruptedException` handling, and concurrency controls are present.
+- [ ] `HttpClient` is reused per configuration; tests run offline with loopback when possible.
+- [ ] Code conforms to the required Java 11 level; no newer-JDK APIs are used without noting so.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge check
 
-**Câu 1.** Hai lời gọi sau cho kiểu kết quả gì?
+**Question 1.** What return types do the following two calls produce?
 
 ~~~java
 client.send(request, HttpResponse.BodyHandlers.ofByteArray());
 client.send(request, HttpResponse.BodyHandlers.discarding());
 ~~~
 
-**Đáp án:** Lời gọi đầu trả `HttpResponse<byte[]>`, lời gọi sau trả `HttpResponse<Void>`. Cả hai vẫn cho phép truy cập `statusCode()` và `headers()`.
+**Answer:** The first returns `HttpResponse<byte[]>`, and the second returns `HttpResponse<Void>`. Both still allow accessing `statusCode()` and `headers()`.
 
-**Câu 2.** Server gửi HTTP 200 và 8 MiB body. Dùng `discarding()` có chắc chỉ dùng 0 byte mạng không?
+**Question 2.** The server sends HTTP 200 with an 8 MiB body. Does using `discarding()` guarantee using 0 bytes of network traffic?
 
-**Không.** Server vẫn có thể gửi toàn bộ body. Discarding loại bỏ dữ liệu thay vì giữ mảng byte kết quả; nó không phải phương thức giảm bandwidth.
+**No.** The server may still send the entire body. Discarding drops the data instead of storing a result byte array; it is not a bandwidth-reduction mechanism.
 
-**Câu 3.** Server trả HTTP 404 với JSON lỗi. `ofByteArray()` có ném exception ngay vì status không thuộc 2xx?
+**Question 3.** The server returns HTTP 404 with an error JSON. Does `ofByteArray()` immediately throw an exception because the status is not 2xx?
 
-**Không.** Nếu việc truyền/nhận không lỗi, `send` trả `HttpResponse<byte[]>` và status là 404. Bạn có thể đọc byte lỗi, còn application quyết định có parse hay không.
+**No.** If transmission/receipt succeeds, `send` returns `HttpResponse<byte[]>` with status 404. You can read the error bytes, and the application decides whether to parse them.
 
-**Câu 4.** Body của `HttpResponse<Void>` tạo bởi `discarding()` có thể được đọc bằng `new String(response.body())` không?
+**Question 4.** Can the body of `HttpResponse<Void>` produced by `discarding()` be read with `new String(response.body())`?
 
-**Không.** Body là `Void` và thông thường là `null`; nội dung đã bị bỏ, không thể khôi phục từ response.
+**No.** The body type is `Void` and is normally `null`; the content has been discarded and cannot be recovered from the response.
 
-**Câu 5.** `ofByteArray()` trên response `204 No Content` trả mảng có chiều dài bao nhiêu trong demo?
+**Question 5.** What array length does `ofByteArray()` return on a `204 No Content` response in the demo?
 
-**0 byte.** Response không chứa thân dữ liệu; điều này khác với việc body bị bỏ bởi discarding.
+**0 bytes.** The response contains no body; this differs from a body discarded by `discarding`.
 
-**Câu 6.** Muốn lấy metadata từ server mà không yêu cầu body, có thể cân nhắc điều gì ngoài discarding?
+**Question 6.** To get metadata from the server without requesting a body, what can you consider besides `discarding`?
 
-**Dùng HEAD** khi server hỗ trợ. Nó có ngữ nghĩa HTTP khác GET+discarding và có thể tránh việc truyền body, nhưng phải kiểm hỗ trợ endpoint.
+**Use HEAD** when supported by the server. It has different HTTP semantics from GET+discarding and can avoid transmitting the body, though endpoint support must be verified.
 
-**Câu 7.** Vì sao kiểm `response.body().length <= max` sau `send(...ofByteArray())` không đủ bảo vệ RAM?
+**Question 7.** Why is checking `response.body().length <= max` after `send(...ofByteArray())` insufficient to protect RAM?
 
-**Vì** body đã được tích lũy thành mảng trước khi `send` trả về. Để tránh cấp phát quá lớn, phải kiểm giới hạn trong quá trình nhận với streaming/custom subscriber.
+**Because** the body has already been accumulated into an array before `send` returns. To prevent excessive allocation, you must enforce limits during receipt using streaming or a custom subscriber.
 
-## Tài liệu chính thức — kiến thức còn áp dụng
+## Official documentation — still applicable
 
-- [Java SE 11: `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — `ofByteArray()`, `discarding()` và hành vi của các handler dựng sẵn.
+- [Java SE 11: `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — `ofByteArray()`, `discarding()`, and behavior of built-in handlers.
 - [Java SE 11: `HttpResponse`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html) — `statusCode`, `headers`, `body`, `uri`, `version`.
-- [Java SE 11: `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `send`, `sendAsync`, ngoại lệ và cách cấu hình client.
-- [Java SE 11: `HttpResponse.BodyHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html) — lựa chọn subscriber sau khi có status/headers.
-- [Java SE 11: `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html) — `ofByteArray`, `discarding` và `replacing`.
-- [Java SE 26: `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — các handler cốt lõi vẫn được hỗ trợ trên JDK hiện đại.
-- [JDK 11: `HttpServer`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html) — HTTP server cục bộ dùng trong chương trình ví dụ.
+- [Java SE 11: `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `send`, `sendAsync`, exceptions, and client configuration.
+- [Java SE 11: `HttpResponse.BodyHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html) — choosing a subscriber once status/headers arrive.
+- [Java SE 11: `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html) — `ofByteArray`, `discarding`, and `replacing`.
+- [Java SE 26: `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — core handlers remain supported on modern JDKs.
+- [JDK 11: `HttpServer`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html) — local HTTP server used in the example program.
 
-**Ghi nhớ:** `ofByteArray()` = **giữ toàn bộ byte body trong `HttpResponse<byte[]>`**, phù hợp khi cần nội dung **đủ nhỏ**. `discarding()` = **tiêu thụ rồi bỏ body với `HttpResponse<Void>`**, phù hợp khi chỉ cần status/headers. Cả hai **không tự coi 4xx/5xx là lỗi I/O**, và discarding **không tự cắt dữ liệu truyền qua mạng**. Các nguyên tắc này đúng từ Java 11 và vẫn áp dụng trên JDK hiện đại.
+**Key takeaway:** `ofByteArray()` = **retain all body bytes in `HttpResponse<byte[]>`**, suitable when the content is **small enough**. `discarding()` = **consume and discard the body with `HttpResponse<Void>`**, suitable when only status/headers are needed. Neither **automatically treats 4xx/5xx as I/O errors**, and `discarding` **does not automatically stop network data transfer**. These principles have held since Java 11 and still apply on modern JDKs.

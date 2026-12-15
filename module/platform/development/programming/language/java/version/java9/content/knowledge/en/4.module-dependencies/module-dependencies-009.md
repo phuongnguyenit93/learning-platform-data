@@ -1,50 +1,50 @@
-# Kiểm tra phụ thuộc thật của giao diện công khai trong JPMS
+# Checking the True Dependencies of a Public Interface in JPMS
 
-Trong JPMS (Java Platform Module System), một mô-đun có thể phụ thuộc vào mô-đun khác để biên dịch và chạy. Tuy nhiên, không phải mọi phụ thuộc đều nên được truyền tiếp cho các mô-đun sử dụng API của nó. Điểm cần xác định là: **kiểu của mô-đun phụ thuộc có xuất hiện trong giao diện công khai mà client nhìn thấy hay chỉ được dùng bên trong phần triển khai?**
+In JPMS (Java Platform Module System), a module can depend on another module to compile and run. However, not every dependency should be propagated to modules using its API. The key point to determine is: **do types from the dependent module appear in the public interface seen by clients, or are they used only inside the implementation?**
 
-Phân biệt đúng hai trường hợp này giúp chọn giữa **requires** và **requires transitive**, tránh công khai phụ thuộc không cần thiết và giữ module graph gọn, dễ bảo trì.
+Distinguishing these two cases properly helps choose between **requires** and **requires transitive**, avoids exposing unnecessary dependencies, and keeps the module graph lean and maintainable.
 
-Bài học dùng **jdeps** của JDK để phân tích phụ thuộc từ bytecode, kết hợp việc kiểm tra module descriptor và chữ ký API. Các lệnh được trình bày vẫn có trong JDK hiện hành.
+This lesson uses the JDK's **jdeps** tool to analyze dependencies from bytecode, combined with inspecting module descriptors and API signatures. The commands shown remain available in current JDKs.
 
-## 1. Phụ thuộc triển khai và phụ thuộc API
+## 1. Implementation Dependencies and API Dependencies
 
-Giả sử mô-đun A sử dụng mô-đun B.
+Suppose module A uses module B.
 
-- **Phụ thuộc triển khai (implementation dependency):** mã bên trong A gọi hoặc tạo đối tượng của B, nhưng các kiểu của B không xuất hiện trong API công khai của A. Client chỉ cần đọc A, không cần biết B để gọi API của A.
-- **Phụ thuộc API (API dependency):** một kiểu của B xuất hiện trong chữ ký API công khai của A. Client muốn sử dụng API đó cũng cần đọc được B và package chứa kiểu đó phải được B export.
+- **Implementation dependency:** code inside A calls or instantiates types from B, yet types of B do not appear in A's public API. Clients only need to read A and do not need to know about B to call A's API.
+- **API dependency:** a type from B appears in A's public API signatures. Clients wishing to use that API also need to read B, and the package containing that type must be exported by B.
 
-Ví dụ, nếu giao diện công khai có phương thức:
+For example, if the public interface has the method:
 
 ~~~java
 public Customer findById(CustomerId id);
 ~~~
 
-và **CustomerId** thuộc mô-đun B, thì B là một phần của hợp đồng API mà A công khai. Một client chỉ khai báo **requires A** vẫn cần đọc được kiểu **CustomerId** để biên dịch mã gọi phương thức này. Đây là trường hợp cần cân nhắc **requires transitive B** trong descriptor của A.
+and **CustomerId** belongs to module B, then B is part of the API contract exposed by A. A client declaring only **requires A** still needs to read the **CustomerId** type to compile code calling this method. This is a case where **requires transitive B** should be considered in A's descriptor.
 
-Ngược lại, nếu A chỉ dùng **AuditLogger** của B bên trong một lớp triển khai, còn API công khai chỉ nhận và trả về kiểu thuộc A hoặc JDK, thì B là phụ thuộc triển khai. A thường chỉ cần **requires B**.
+Conversely, if A only uses **AuditLogger** from B inside an implementation class, while the public API only accepts and returns types belonging to A or the JDK, then B is an implementation dependency. A typically only needs **requires B**.
 
-## 2. Những vị trí có thể làm lộ phụ thuộc trong API
+## 2. Places Where Dependencies Can Leak into the API
 
-Khi kiểm tra một mô-đun, không chỉ tìm các câu lệnh import. Hãy xem các kiểu xuất hiện trong chữ ký của những lớp và thành viên mà client thực sự có thể truy cập.
+When inspecting a module, do not just look for import statements. Look at the types appearing in the signatures of classes and members that clients can actually access.
 
-Các vị trí cần rà soát gồm:
+Places to review include:
 
-- Kiểu của trường public hoặc protected.
-- Kiểu tham số và kiểu trả về của phương thức public hoặc protected.
-- Kiểu ngoại lệ checked được khai báo trong throws.
-- Lớp cha và interface mà kiểu công khai kế thừa hoặc triển khai.
-- Các kiểu xuất hiện trong chữ ký generic, chẳng hạn kiểu phần tử của List hoặc giới hạn của type parameter.
-- Các kiểu được tham chiếu bởi API công khai khác như constructor, nested type hoặc annotation trong hợp đồng API.
+- Types of public or protected fields.
+- Parameter types and return types of public or protected methods.
+- Checked exception types declared in throws clauses.
+- Superclasses and interfaces that public types extend or implement.
+- Types appearing in generic signatures, such as element types of a List or type parameter bounds.
+- Types referenced by other parts of the public API such as constructors, nested types, or annotations in the API contract.
 
-Với named module, cần xét thêm package chứa API có được export hay không. Một lớp public nằm trong package không export không tự động trở thành API thông thường cho các mô-đun khác. Vì vậy, hãy bắt đầu từ các package được export trong module-info.java, rồi kiểm tra chữ ký public/protected của các kiểu thuộc những package đó.
+For named modules, also consider whether the package containing the API is exported. A public class in an unexported package does not automatically become a normal API for other modules. Therefore, start from the packages exported in module-info.java, then inspect the public/protected signatures of types belonging to those packages.
 
-**Import không đồng nghĩa với API dependency.** Một import có thể chỉ phục vụ phần thân phương thức, biến cục bộ hoặc chi tiết triển khai. Ngược lại, một kiểu có thể bị lộ qua superclass, interface hoặc chữ ký generic dù việc tìm kiếm import đơn giản không cho thấy đầy đủ ý nghĩa của hợp đồng.
+**An import does not equal an API dependency.** An import may serve only method bodies, local variables, or implementation details. Conversely, a type can be exposed via a superclass, interface, or generic signature even when a simple search for imports does not reveal the full contract meaning.
 
-## 3. Khi nào dùng requires và requires transitive?
+## 3. When to Use requires vs. requires transitive?
 
-### 3.1. requires thông thường
+### 3.1. Regular requires
 
-Dùng **requires** khi mô-đun hiện tại cần đọc một mô-đun phụ thuộc để triển khai chức năng, nhưng không chủ định truyền khả năng đọc đó cho các mô-đun phụ thuộc vào mình.
+Use **requires** when the current module needs to read a dependent module to implement functionality, yet does not intend to propagate that readability to modules depending on it.
 
 ~~~java
 module com.example.service {
@@ -53,9 +53,9 @@ module com.example.service {
 }
 ~~~
 
-Nếu các lớp trong phần triển khai của **com.example.service** gọi **AuditLogger**, khai báo trên là phù hợp khi kiểu **AuditLogger** không xuất hiện trong API công khai của service.
+If classes in the implementation of **com.example.service** call **AuditLogger**, the declaration above is appropriate when the **AuditLogger** type does not appear in the service's public API.
 
-Client chỉ cần:
+Clients only need:
 
 ~~~java
 module com.example.client {
@@ -63,11 +63,11 @@ module com.example.client {
 }
 ~~~
 
-Client không cần khai báo thêm **requires com.example.audit** chỉ để sử dụng API service, miễn là API đó không làm lộ kiểu của audit module.
+Clients do not need to declare an extra **requires com.example.audit** just to use the service API, as long as that API does not expose types from the audit module.
 
 ### 3.2. requires transitive
 
-Dùng **requires transitive** khi mô-đun hiện tại công khai các kiểu thuộc một mô-đun phụ thuộc và muốn client đọc mô-đun đó thông qua quan hệ phụ thuộc vào mô-đun hiện tại.
+Use **requires transitive** when the current module exposes types belonging to a dependent module and wants clients to read that module through their dependency on the current module.
 
 ~~~java
 module com.example.api {
@@ -76,90 +76,90 @@ module com.example.api {
 }
 ~~~
 
-Khi mô-đun client khai báo **requires com.example.api**, module system cũng cho phép client đọc **com.example.model** thông qua cạnh phụ thuộc transitive.
+When a client module declares **requires com.example.api**, the module system also allows the client to read **com.example.model** through the transitive dependency edge.
 
-Điều này giúp client sử dụng kiểu **CustomerId** xuất hiện trong chữ ký API của **com.example.api** mà không phải tự khai báo một phụ thuộc riêng chỉ để đọc kiểu đó.
+This enables clients to use the **CustomerId** type appearing in **com.example.api**'s API signatures without declaring a separate dependency just to read that type.
 
-### 3.3. Điều requires transitive không làm
+### 3.3. What requires transitive Does Not Do
 
-**requires transitive** không export tất cả package của mô-đun phụ thuộc. Mô-đun B vẫn phải export package chứa kiểu mà client cần sử dụng.
+**requires transitive** does not export all packages of the dependent module. Module B must still export the package containing the type that clients need to use.
 
-Ví dụ, nếu API công khai của A trả về **com.example.model.CustomerId**, mô-đun B phải export package **com.example.model**. A phải đọc được B; client phải đọc được A và cần có khả năng đọc B. **requires transitive** trên A giải quyết phần truyền khả năng đọc, còn **exports** trên B giải quyết quyền truy cập package.
+For example, if A's public API returns **com.example.model.CustomerId**, module B must export the **com.example.model** package. A must read B; the client must read A and needs readability to B. **requires transitive** on A handles propagating readability, while **exports** on B handles package accessibility.
 
-Nó cũng không biến các lớp triển khai private hoặc package nội bộ thành API công khai. Quyền truy cập vẫn chịu các quy tắc đóng gói và truy cập của Java.
+It also does not turn private implementation classes or internal packages into public APIs. Access remains governed by Java's encapsulation and access rules.
 
-### 3.4. Bảng quyết định
+### 3.4. Decision Table
 
-| Tình huống | Khai báo thường phù hợp | Lý do |
+| Situation | Usually Appropriate Declaration | Reason |
 |---|---|---|
-| Chỉ phần thân phương thức hoặc lớp nội bộ dùng kiểu B | **requires B** | B là phụ thuộc triển khai |
-| API public/protected của A làm lộ kiểu B và client cần dùng kiểu đó | **requires transitive B** | B là phụ thuộc của hợp đồng API |
-| A không làm lộ kiểu B; client không cần biết B | **requires B** | Không truyền phụ thuộc không cần thiết |
-| API của A cố ý che giấu B bằng interface/DTO riêng của A | **requires B** thường đủ | Client chỉ làm việc với kiểu của A |
+| Only method bodies or internal classes use type B | **requires B** | B is an implementation dependency |
+| Public/protected API of A exposes type B and clients need to use that type | **requires transitive B** | B is a dependency of the API contract |
+| A does not expose type B; clients do not need to know B | **requires B** | Avoid propagating unnecessary dependencies |
+| A's API intentionally hides B behind A's own interfaces/DTOs | **requires B** is usually sufficient | Clients work only with A's types |
 
-Không nên biến mọi **requires** thành **requires transitive** chỉ để tránh lỗi biên dịch ở một client cụ thể. Trước tiên hãy xác định client có thật sự cần đọc kiểu B vì kiểu đó thuộc API công khai của A hay không.
+Do not turn every **requires** into **requires transitive** just to avoid a compilation error in one specific client. First determine whether clients genuinely need to read type B because that type belongs to A's public API.
 
-## 4. Quy trình kiểm tra phụ thuộc thật của API
+## 4. Workflow for Inspecting True API Dependencies
 
-Một quy trình thực tế có thể thực hiện theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Xác định module descriptor và package được export.** Ghi nhận các package là API của mô-đun, không đánh đồng mọi package trong artifact với API.
-2. **Rà soát chữ ký public/protected.** Kiểm tra kiểu tham số, kiểu trả về, trường, superclass, interface, ngoại lệ và generic type.
-3. **Chạy jdeps ở chế độ API-only.** Đối chiếu các phụ thuộc xuất hiện từ chữ ký public/protected với danh sách phụ thuộc tổng thể.
-4. **Kiểm tra module descriptor.** Dùng **jdeps --check** để xem descriptor, kết quả phân tích phụ thuộc và đồ thị phụ thuộc sau khi rút gọn các cạnh đọc được suy ra.
-5. **Thử một client độc lập.** Tạo mô-đun chỉ khai báo **requires A**, rồi biên dịch mã sử dụng API công khai của A. Nếu API cố ý làm lộ kiểu B, client phải đọc được B thông qua descriptor của A hoặc khai báo B trực tiếp theo thiết kế đã chọn.
-6. **Quyết định phạm vi phụ thuộc.** Giữ **requires** cho chi tiết triển khai; dùng **requires transitive** khi B thực sự là một phần của hợp đồng API cần truyền cho client.
+1. **Identify the module descriptor and exported packages.** Note which packages constitute the module's API, rather than equating every package in the artifact with the API.
+2. **Review public/protected signatures.** Inspect parameter types, return types, fields, superclasses, interfaces, exceptions, and generic types.
+3. **Run jdeps in API-only mode.** Cross-check dependencies emerging from public/protected signatures against the overall dependency list.
+4. **Inspect the module descriptor.** Use **jdeps --check** to view the descriptor, dependency analysis results, and the dependency graph after reducing implied readability edges.
+5. **Test an independent client.** Create a module declaring only **requires A**, then compile code using A's public API. If the API intentionally exposes type B, the client must be able to read B via A's descriptor or declare B directly according to the chosen design.
+6. **Decide dependency scope.** Keep **requires** for implementation details; use **requires transitive** when B is genuinely part of the API contract to propagate to clients.
 
 ### 4.1. jdeps --api-only
 
-**jdeps** phân tích phụ thuộc ở cấp class/package/module từ các tệp class, thư mục hoặc JAR. Tùy chọn **--api-only** giới hạn phân tích vào các phụ thuộc từ chữ ký của thành viên public và protected trong lớp public. Phạm vi này bao gồm kiểu trường, kiểu tham số, kiểu trả về và kiểu ngoại lệ checked.
+**jdeps** analyzes dependencies at the class/package/module level from class files, directories, or JARs. The **--api-only** option restricts analysis to dependencies from signatures of public and protected members in public classes. This scope covers field types, parameter types, return types, and checked exception types.
 
-Ví dụ với mô-đun đã biên dịch:
+Example with a compiled module:
 
 ~~~bash
 jdeps --api-only -verbose:class --module-path out --module com.example.api
 ~~~
 
-Trong đó:
+Where:
 
-- **--api-only** chỉ phân tích các phụ thuộc từ API public/protected.
-- **-verbose:class** hiển thị phụ thuộc ở cấp lớp để dễ xác định kiểu nào làm lộ mô-đun khác.
-- **--module-path out** chỉ đường dẫn chứa các mô-đun cần phân tích và phụ thuộc của chúng.
-- **--module com.example.api** chọn mô-đun gốc cần kiểm tra.
+- **--api-only** analyzes only dependencies from public/protected APIs.
+- **-verbose:class** displays class-level dependencies to easily identify which type exposes another module.
+- **--module-path out** specifies the path containing the modules to analyze and their dependencies.
+- **--module com.example.api** selects the root module to inspect.
 
-Nếu cần xem cả phụ thuộc được dùng bên ngoài chữ ký API, chạy thêm chế độ phân tích thông thường:
+If you need to view dependencies used outside API signatures as well, run regular analysis mode additionally:
 
 ~~~bash
 jdeps -verbose:class --module-path out --module com.example.api
 ~~~
 
-So sánh hai kết quả giúp phân biệt phụ thuộc từ API với các tham chiếu chỉ xuất hiện trong phần triển khai. Kết quả API-only là tín hiệu để rà soát, không phải quyết định tự động rằng mọi mô-đun được liệt kê đều phải trở thành **requires transitive**.
+Comparing the two outputs helps distinguish API dependencies from references appearing only in the implementation. API-only results are a signal for review, not an automatic verdict that every listed module must become **requires transitive**.
 
 ### 4.2. jdeps --check
 
-Dùng **--check** để kiểm tra descriptor và đồ thị phụ thuộc của một hoặc nhiều mô-đun:
+Use **--check** to inspect the descriptor and dependency graph of one or more modules:
 
 ~~~bash
 jdeps --check com.example.api --module-path out
 ~~~
 
-Kết quả cung cấp:
+The output provides:
 
-- Module descriptor hiện tại.
-- Suggested module descriptor do công cụ phân tích.
-- Transitive reduced graph, tức đồ thị đã lược bỏ các cạnh đọc được suy ra từ quan hệ transitive khác.
+- Current module descriptor.
+- Suggested module descriptor generated by the analysis tool.
+- Transitive reduced graph, meaning the graph with readability edges implied by other transitive relationships omitted.
 
-Lệnh này hữu ích để phát hiện descriptor chưa phản ánh đúng cấu trúc phụ thuộc và xem các cạnh đọc được thực tế. Tuy nhiên, nó không thay thế việc đọc chữ ký API và quyết định ranh giới công khai. Một phụ thuộc kỹ thuật có mặt trong module graph không mặc nhiên là một phần của hợp đồng API.
+This command is useful for catching descriptors that do not accurately reflect the dependency structure and viewing actual readability edges. However, it does not replace reading API signatures and deciding public boundaries. A technical dependency present in the module graph is not automatically part of the API contract.
 
-## 5. Ví dụ hoàn chỉnh: kiểm tra một API làm lộ kiểu từ mô-đun khác
+## 5. Complete Example: Checking an API That Exposes a Type from Another Module
 
-Ví dụ gồm ba mô-đun:
+The example has three modules:
 
-- **com.example.model** cung cấp kiểu dữ liệu **CustomerId**.
-- **com.example.api** công khai interface **CustomerService**, trong đó chữ ký phương thức dùng **CustomerId**.
-- **com.example.client** chỉ phụ thuộc vào API nhưng vẫn cần sử dụng **CustomerId**.
+- **com.example.model** provides the **CustomerId** data type.
+- **com.example.api** exposes the **CustomerService** interface, whose method signature uses **CustomerId**.
+- **com.example.client** depends only on the API yet still needs to use **CustomerId**.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -174,9 +174,9 @@ src/
     └── com/example/client/Main.java
 ~~~
 
-### 5.1. Mô-đun model
+### 5.1. Model Module
 
-Tệp **src/com.example.model/module-info.java**:
+File **src/com.example.model/module-info.java**:
 
 ~~~java
 module com.example.model {
@@ -184,7 +184,7 @@ module com.example.model {
 }
 ~~~
 
-Tệp **src/com.example.model/com/example/model/CustomerId.java**:
+File **src/com.example.model/com/example/model/CustomerId.java**:
 
 ~~~java
 package com.example.model;
@@ -192,11 +192,11 @@ package com.example.model;
 public record CustomerId(String value) { }
 ~~~
 
-Package **com.example.model** được export để mô-đun khác có thể dùng kiểu **CustomerId** theo quy tắc truy cập thông thường.
+The **com.example.model** package is exported so other modules can use the **CustomerId** type under normal access rules.
 
-### 5.2. Mô-đun API
+### 5.2. API Module
 
-Tệp **src/com.example.api/module-info.java**:
+File **src/com.example.api/module-info.java**:
 
 ~~~java
 module com.example.api {
@@ -205,7 +205,7 @@ module com.example.api {
 }
 ~~~
 
-Tệp **src/com.example.api/com/example/api/CustomerService.java**:
+File **src/com.example.api/com/example/api/CustomerService.java**:
 
 ~~~java
 package com.example.api;
@@ -217,11 +217,11 @@ public interface CustomerService {
 }
 ~~~
 
-Đây là phụ thuộc API thực sự: **CustomerId** xuất hiện cả trong kiểu tham số lẫn kiểu trả về của interface công khai. Vì vậy, mô-đun API khai báo **requires transitive com.example.model**.
+This is a true API dependency: **CustomerId** appears in both the parameter type and return type of the public interface. Therefore, the API module declares **requires transitive com.example.model**.
 
-### 5.3. Mô-đun client
+### 5.3. Client Module
 
-Tệp **src/com.example.client/module-info.java**:
+File **src/com.example.client/module-info.java**:
 
 ~~~java
 module com.example.client {
@@ -229,9 +229,9 @@ module com.example.client {
 }
 ~~~
 
-Client không cần khai báo **requires com.example.model** trong ví dụ này, vì **com.example.api** đã truyền khả năng đọc mô-đun model qua **requires transitive**.
+The client does not need to declare **requires com.example.model** in this example, because **com.example.api** already propagated readability of the model module via **requires transitive**.
 
-Tệp **src/com.example.client/com/example/client/Main.java**:
+File **src/com.example.client/com/example/client/Main.java**:
 
 ~~~java
 package com.example.client;
@@ -248,57 +248,57 @@ public final class Main {
 }
 ~~~
 
-Client có thể tham chiếu **CustomerId** dù module descriptor của nó chỉ yêu cầu **com.example.api**. Đó là hiệu quả của quan hệ readability transitive.
+The client can reference **CustomerId** even though its module descriptor only requires **com.example.api**. That is the effect of transitive readability.
 
-### 5.4. Biên dịch và chạy
+### 5.4. Compile and Run
 
-Yêu cầu JDK 17 trở lên. Chạy lệnh từ thư mục chứa **src**:
+Requires JDK 17 or later. Run the commands from the directory containing **src**:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.model,com.example.api,com.example.client
 java --module-path out -m com.example.client/com.example.client.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 C-42
 ~~~
 
-### 5.5. Phân tích API bằng jdeps
+### 5.5. Analyzing the API with jdeps
 
-Chạy:
+Run:
 
 ~~~bash
 jdeps --api-only -verbose:class --module-path out --module com.example.api
 ~~~
 
-Trong kết quả, phần quan trọng sẽ có dạng:
+In the output, the key portion looks like:
 
 ~~~text
 com.example.api -> com.example.model
    com.example.api.CustomerService -> com.example.model.CustomerId com.example.model
 ~~~
 
-Dòng phụ thuộc giữa **CustomerService** và **CustomerId** cho thấy kiểu từ model xuất hiện trong API của mô-đun API. Đây là bằng chứng trực tiếp để kiểm tra khai báo **requires transitive**.
+The dependency line between **CustomerService** and **CustomerId** shows that a type from model appears in the API module's API. This is direct evidence to verify the **requires transitive** declaration.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 jdeps --check com.example.api --module-path out
 ~~~
 
-Kiểm tra phần **Module descriptor**, **Suggested module descriptor** và **Transitive reduced graph**. Với ví dụ này, descriptor đề xuất vẫn thể hiện:
+Inspect the **Module descriptor**, **Suggested module descriptor**, and **Transitive reduced graph** sections. For this example, the suggested descriptor still shows:
 
 ~~~java
 requires transitive com.example.model;
 ~~~
 
-Như vậy, kết quả phân tích bytecode, descriptor và phép thử client đều thống nhất: model là một phụ thuộc API cần truyền tiếp.
+Thus, bytecode analysis, the descriptor, and the client test all agree: model is an API dependency that needs to be propagated.
 
-## 6. Trường hợp đối lập: phụ thuộc chỉ dùng trong triển khai
+## 6. Opposite Case: Dependency Used Only in the Implementation
 
-Giả sử một mô-đun service sử dụng mô-đun audit để ghi log, nhưng API công khai không nhận, trả về hoặc kế thừa bất kỳ kiểu nào của audit.
+Suppose a service module uses an audit module for logging, yet the public API does not accept, return, or inherit any types from audit.
 
 ~~~java
 module com.example.service {
@@ -307,7 +307,7 @@ module com.example.service {
 }
 ~~~
 
-Ví dụ interface công khai chỉ sử dụng kiểu của chính service:
+For example, the public interface uses only the service's own types:
 
 ~~~java
 package com.example.service.api;
@@ -317,54 +317,54 @@ public interface OrderService {
 }
 ~~~
 
-Lớp triển khai có thể gọi **AuditLogger** trong phần thân phương thức, nhưng client không cần biết kiểu đó để gọi **OrderService**.
+The implementation class may call **AuditLogger** inside method bodies, yet the client does not need to know that type to call **OrderService**.
 
-Trong trường hợp này:
+In this case:
 
-- **com.example.service** cần **requires com.example.audit** để biên dịch và chạy phần triển khai.
-- Client chỉ cần **requires com.example.service**.
-- Không nên thêm **requires transitive com.example.audit** nếu không có lý do API nào khác.
+- **com.example.service** needs **requires com.example.audit** to compile and run the implementation.
+- The client only needs **requires com.example.service**.
+- Do not add **requires transitive com.example.audit** if there is no other API reason.
 
-Nếu sau này một phương thức công khai được đổi thành trả về **AuditRecord** hoặc nhận **AuditContext**, phụ thuộc audit đã trở thành một phần của chữ ký API. Khi đó cần đánh giá lại descriptor và khả năng tương thích của client.
+If a public method is later changed to return **AuditRecord** or accept **AuditContext**, the audit dependency has become part of the API signature. At that point, re-evaluate the descriptor and client compatibility.
 
-## 7. Giới hạn của công cụ và các lỗi thường gặp
+## 7. Tool Limitations and Common Errors
 
-### 7.1. Xem mọi import là phụ thuộc API
+### 7.1. Treating Every Import as an API Dependency
 
-Import có thể chỉ được dùng trong phương thức private hoặc trong phần thân triển khai. Hãy kiểm tra vị trí sử dụng thực tế và chữ ký API thay vì chuyển mọi import thành **requires transitive**.
+An import may be used only in a private method or inside an implementation body. Inspect actual usage locations and API signatures instead of turning every import into **requires transitive**.
 
-### 7.2. Dùng jdeps --api-only như một quyết định tự động
+### 7.2. Treating jdeps --api-only as an Automatic Decision
 
-**jdeps --api-only** cho biết phụ thuộc từ chữ ký public/protected của các lớp public. Công cụ không hiểu toàn bộ ý đồ thiết kế API và không thể tự quyết định mô-đun nào nên được công khai như một hợp đồng ổn định.
+**jdeps --api-only** reports dependencies from public/protected signatures of public classes. The tool does not understand the full API design intent and cannot automatically decide which modules should be exposed as a stable contract.
 
-Hãy đối chiếu kết quả với package được export và module descriptor. Đặc biệt, kiểm tra các phụ thuộc qua reflection, tên lớp dạng chuỗi, cấu hình tài nguyên hoặc cơ chế nạp lớp động riêng; những quan hệ này không nhất thiết xuất hiện như phụ thuộc kiểu thông thường trong chữ ký bytecode.
+Cross-check the results with exported packages and the module descriptor. In particular, check dependencies via reflection, string-based class names, resource configuration, or custom dynamic class-loading mechanisms; those relationships do not necessarily appear as ordinary type dependencies in bytecode signatures.
 
-### 7.3. Nhầm requires transitive với exports
+### 7.3. Confusing requires transitive with exports
 
-**requires transitive B** truyền khả năng đọc B cho client của A. Nó không export package của B. Nếu package chứa kiểu B không được export, client vẫn không thể dùng kiểu đó theo cách truy cập thông thường.
+**requires transitive B** propagates readability of B to clients of A. It does not export B's packages. If the package containing B's type is not exported, clients still cannot use that type via normal access.
 
-### 7.4. Bỏ qua client kiểm chứng
+### 7.4. Skipping a Verification Client
 
-Một descriptor có thể biên dịch được bên trong mô-đun nhưng vẫn chưa phù hợp với cách client sử dụng API. Hãy thử một client tối thiểu chỉ khai báo **requires A**. Nếu client cần kiểu B từ API của A mà không đọc được B, hãy xem lại quan hệ transitive hoặc thiết kế API.
+A descriptor may compile inside the module yet still not fit how clients use the API. Try a minimal client declaring only **requires A**. If the client needs type B from A's API and cannot read B, review the transitive relationship or API design.
 
-### 7.5. Phân tích nhầm artifact
+### 7.5. Analyzing the Wrong Artifact
 
-Chạy **jdeps** trên đúng output được tạo từ phiên bản mã nguồn và descriptor dự định phát hành. Nếu phân tích JAR cũ hoặc output chưa được build lại, kết quả có thể không phản ánh API hiện tại.
+Run **jdeps** on the exact output built from the source version and descriptor intended for release. Analyzing an old JAR or un-rebuilt output may produce results that do not reflect the current API.
 
-### 7.6. Truyền tiếp quá nhiều phụ thuộc
+### 7.6. Propagating Too Many Dependencies
 
-**requires transitive** làm tăng phạm vi module graph mà client có thể đọc và gắn client chặt hơn với các kiểu của mô-đun phụ thuộc. Nếu muốn giữ phụ thuộc ở mức triển khai, hãy dùng **requires** và cân nhắc thiết kế API bằng interface, DTO hoặc abstraction thuộc mô-đun của mình.
+**requires transitive** expands the module graph scope that clients can read and ties clients more tightly to types of the dependent module. If you want to keep a dependency at the implementation level, use **requires** and consider designing the API with interfaces, DTOs, or abstractions belonging to your own module.
 
-## 8. Checklist trước khi quyết định requires transitive
+## 8. Checklist Before Deciding on requires transitive
 
-- Xác định đúng mô-đun và package đang export.
-- Kiểm tra kiểu của trường, tham số, giá trị trả về, ngoại lệ, superclass, interface và generic type trong API public/protected.
-- Phân biệt kiểu xuất hiện trong chữ ký API với kiểu chỉ được dùng trong phần thân triển khai.
-- Chạy **jdeps --api-only -verbose:class** trên artifact vừa build.
-- Dùng **jdeps --check** để kiểm tra descriptor và module graph.
-- Đảm bảo package chứa kiểu phụ thuộc được mô-đun sở hữu export nếu client cần truy cập thông thường.
-- Thử biên dịch client chỉ yêu cầu mô-đun API.
-- Chỉ dùng **requires transitive** khi việc truyền khả năng đọc phản ánh đúng hợp đồng API mà client cần sử dụng.
-- Giữ **requires** thông thường cho phụ thuộc triển khai không cần lộ ra bên ngoài.
+- Identify the exact module and exported packages.
+- Inspect types of fields, parameters, return values, exceptions, superclasses, interfaces, and generic types in public/protected APIs.
+- Distinguish types appearing in API signatures from types used only in implementation bodies.
+- Run **jdeps --api-only -verbose:class** on the freshly built artifact.
+- Use **jdeps --check** to inspect the descriptor and module graph.
+- Ensure the package containing the dependent type is exported by its owning module if clients need normal access.
+- Try compiling a client that requires only the API module.
+- Use **requires transitive** only when propagating readability accurately reflects the API contract clients need to use.
+- Keep regular **requires** for implementation dependencies that do not need external exposure.
 
-Nguyên tắc cốt lõi: **hãy để module descriptor phản ánh API thực sự, không phản ánh mọi chi tiết triển khai**. Kết hợp rà soát chữ ký, **jdeps --api-only**, **jdeps --check** và một client kiểm chứng sẽ giúp xác định chính xác phụ thuộc nào cần truyền tiếp trong JPMS.
+Core principle: **let the module descriptor reflect the actual API, not every implementation detail**. Combining signature review, **jdeps --api-only**, **jdeps --check**, and a verification client will help accurately identify which dependencies need to be propagated in JPMS.

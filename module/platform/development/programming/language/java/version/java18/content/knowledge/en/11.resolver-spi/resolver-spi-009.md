@@ -1,41 +1,41 @@
-# `Configuration.builtinResolver()`: ủy quyền đến resolver tích hợp mà không gọi lặp InetAddress
+# `Configuration.builtinResolver()`: Delegating to the Built-in Resolver Without Re-entering InetAddress
 
-> **Phạm vi:** Chương **Resolver SPI** của Java 18 (JEP 418). Bài giải thích cách dùng `InetAddressResolverProvider.Configuration.builtinResolver()` trên JDK hiện đại để custom resolver ủy quyền các hostname và địa chỉ IP ngoài phạm vi quản lý cho resolver tích hợp của JDK. Trọng tâm là tránh vòng lặp khi gọi lại `InetAddress`, xử lý cả forward/reverse lookup và giữ đúng hợp đồng lỗi của API. Chỉ sử dụng Resolver SPI công khai còn được hỗ trợ.
+> **Scope:** **Resolver SPI** chapter of Java 18 (JEP 418). This lesson explains how to use `InetAddressResolverProvider.Configuration.builtinResolver()` on modern JDKs so a custom resolver can delegate hostnames and IP addresses outside its managed scope to the JDK's built-in resolver. The focus is on avoiding re-entrant loops back into `InetAddress`, handling both forward/reverse lookups, and preserving the API error contract. Only supported public Resolver SPI APIs are used.
 
-## 1. Vì sao cần resolver tích hợp?
+## 1. Why Do We Need the Built-in Resolver?
 
-Một ứng dụng có thể chỉ muốn can thiệp một phần việc phân giải tên:
+An application may only want to intercept part of name resolution:
 
-- Hostname nội bộ được ánh xạ từ cấu hình hoặc service discovery của ứng dụng.
-- Hostname bên ngoài vẫn cần dùng cơ chế phân giải mặc định của hệ điều hành/JDK.
-- Reverse lookup của một số địa chỉ nội bộ cần tên riêng, các địa chỉ khác dùng resolver tích hợp.
+- Internal hostnames are mapped from the application's configuration or service discovery.
+- External hostnames still need to use the OS/JDK default resolution mechanism.
+- Reverse lookups for certain internal addresses need custom names, while other addresses use the built-in resolver.
 
-JEP 418 cung cấp Internet-Address Resolution SPI để tùy biến cách `InetAddress` phân giải tên. Khi viết provider, phương thức `get(Configuration)` nhận một đối tượng `Configuration`. Phương thức `builtinResolver()` của đối tượng này trả về resolver tích hợp mà JDK cung cấp.
+JEP 418 provides the Internet-Address Resolution SPI to customize how `InetAddress` resolves names. When writing a provider, the `get(Configuration)` method receives a `Configuration` object. Its `builtinResolver()` method returns the built-in resolver supplied by the JDK.
 
-Mối quan hệ:
+Relationship:
 
 ~~~text
-Ứng dụng
+Application
   │
   │ InetAddress.getAllByName(host)
   ▼
 Custom InetAddressResolver
   │
-  ├── Host/IP do ứng dụng quản lý
-  │       └── Trả kết quả từ dữ liệu riêng
+  ├── Host/IP managed by the application
+  │       └── Return results from custom data
   │
-  └── Host/IP ngoài phạm vi
+  └── Out-of-scope Host/IP
           └── builtinResolver.lookupByName / lookupByAddress
                     │
                     ▼
-             Resolver tích hợp của JDK
+             JDK built-in resolver
 ~~~
 
-Điểm quan trọng: custom resolver và resolver tích hợp đều triển khai `InetAddressResolver`. Custom resolver có thể giữ tham chiếu đến resolver tích hợp và gọi trực tiếp các phương thức SPI của nó. Nhờ vậy, phần không được quản lý vẫn hoạt động theo cơ chế mặc định.
+Key point: both the custom resolver and the built-in resolver implement `InetAddressResolver`. The custom resolver can hold a reference to the built-in resolver and call its SPI methods directly. Consequently, unmanaged lookups continue working via the default mechanism.
 
-## 2. Lấy builtin resolver đúng cách trong get(Configuration)
+## 2. Obtaining the Built-in Resolver Properly in get(Configuration)
 
-Chữ ký provider:
+Provider signature:
 
 ~~~java
 @Override
@@ -43,26 +43,26 @@ public InetAddressResolver get(Configuration configuration) {
     InetAddressResolver builtin = configuration.builtinResolver();
 
     return new InetAddressResolver() {
-        // lookupByName và lookupByAddress
+        // lookupByName and lookupByAddress
     };
 }
 ~~~
 
-`configuration.builtinResolver()` trả về `InetAddressResolver` tích hợp. Nên lấy tham chiếu này khi tạo custom resolver rồi đóng kín nó trong implementation được trả về.
+`configuration.builtinResolver()` returns the built-in `InetAddressResolver`. Capture this reference when creating the custom resolver and close over it in the returned implementation.
 
-Cách này có ba lợi ích:
+This approach has three benefits:
 
-1. **Ủy quyền đúng tầng:** gọi thẳng SPI của resolver tích hợp, không đi vòng qua API cấp cao `InetAddress`.
-2. **Giữ hành vi nền tảng:** các hostname/địa chỉ không được custom resolver quản lý vẫn được xử lý bởi cơ chế tích hợp.
-3. **Tránh đệ quy:** không kích hoạt lại resolver toàn JVM mà custom provider vừa đăng ký.
+1. **Right-layer delegation:** calls the built-in resolver's SPI directly instead of looping through the high-level `InetAddress` API.
+2. **Preserves platform behavior:** hostnames/addresses not managed by the custom resolver are still handled by the built-in mechanism.
+3. **Avoids recursion:** does not re-trigger the JVM-wide resolver that the custom provider just registered.
 
-Không cần tạo một `ServiceLoader` khác để tìm resolver tích hợp. `Configuration` đã cung cấp chính resolver mà JDK muốn custom provider dùng làm nền.
+There is no need to create another `ServiceLoader` to locate the built-in resolver. `Configuration` already provides the exact resolver the JDK intends custom providers to build upon.
 
-## 3. Vì sao gọi lại InetAddress có thể tạo vòng lặp?
+## 3. Why Calling Back into InetAddress Can Create a Loop?
 
-Khi custom provider đang được dùng, các API cấp cao như `InetAddress.getByName(host)` và `InetAddress.getAllByName(host)` đi qua cơ chế phân giải của `InetAddress`. Cơ chế đó lại gọi custom resolver.
+When a custom provider is active, high-level APIs like `InetAddress.getByName(host)` and `InetAddress.getAllByName(host)` go through `InetAddress`'s resolution mechanism. That mechanism, in turn, invokes the custom resolver.
 
-Nếu trong chính `lookupByName` ta gọi `InetAddress.getAllByName(host)` để fallback, luồng có thể trở thành:
+If inside `lookupByName` itself we call `InetAddress.getAllByName(host)` as a fallback, the flow can become:
 
 ~~~text
 InetAddress.getAllByName("external.example")
@@ -70,37 +70,37 @@ InetAddress.getAllByName("external.example")
           ▼
 CustomResolver.lookupByName(...)
           │
-          │ gọi lại InetAddress.getAllByName(...)
+          │ calls back into InetAddress.getAllByName(...)
           ▼
 InetAddress.getAllByName("external.example")
           │
           ▼
 CustomResolver.lookupByName(...)
           │
-          └── lặp lại ...
+          └── repeats ...
 ~~~
 
-Kết quả là đệ quy không có điểm dừng, có thể gây stack overflow hoặc làm tiến trình phân giải bị kẹt.
+The result is unbounded recursion, which can cause a stack overflow or hang the resolution process.
 
-Với reverse lookup, lỗi tương tự có thể xuất hiện khi gọi `InetAddress.getByAddress(addr).getCanonicalHostName()` từ bên trong `lookupByAddress`. Factory `getByAddress` tạo đối tượng địa chỉ từ byte, nhưng `getCanonicalHostName()` có thể cần tra cứu tên ngược và quay lại resolver đang hoạt động.
+For reverse lookups, a similar bug can appear when calling `InetAddress.getByAddress(addr).getCanonicalHostName()` from inside `lookupByAddress`. The `getByAddress` factory constructs an address object from bytes, yet `getCanonicalHostName()` can trigger reverse name lookup and loop back into the active resolver.
 
-**Quy tắc:** trong custom resolver, fallback trực tiếp qua tham chiếu `builtin`:
+**Rule:** inside a custom resolver, fall back directly through the `builtin` reference:
 
 ~~~java
 return builtin.lookupByName(host, policy);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 return builtin.lookupByAddress(addr);
 ~~~
 
-Không gọi vòng lại `InetAddress` để thực hiện cùng loại lookup.
+Do not loop back through `InetAddress` to perform the same kind of lookup.
 
-## 4. Ủy quyền forward lookup
+## 4. Delegating Forward Lookups
 
-`lookupByName(host, policy)` nhận hostname và policy. Custom resolver nên xác định rõ phạm vi tên mà nó sở hữu:
+`lookupByName(host, policy)` receives a hostname and a policy. The custom resolver should clearly define the scope of names it owns:
 
 ~~~java
 @Override
@@ -119,29 +119,29 @@ public Stream<InetAddress> lookupByName(
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `isManagedHost(host)` quyết định hostname thuộc vùng quản lý của ứng dụng hay không.
-- `lookupManagedHost(host, policy)` phân giải từ dữ liệu riêng và phải tuân thủ `LookupPolicy`.
-- Tên ngoài vùng quản lý được chuyển nguyên `host` và `policy` cho resolver tích hợp.
+- `isManagedHost(host)` decides whether the hostname falls under the application's managed zone.
+- `lookupManagedHost(host, policy)` resolves from custom data and must obey `LookupPolicy`.
+- Out-of-scope names pass `host` and `policy` unchanged to the built-in resolver.
 
-Không được bỏ qua policy khi fallback. Nếu caller yêu cầu riêng IPv6, resolver tích hợp phải nhận đúng policy đó để lọc kết quả theo hợp đồng.
+Do not drop the policy when falling back. If the caller requests IPv6 only, the built-in resolver must receive that exact policy to filter results per contract.
 
-### Không nuốt UnknownHostException
+### Do Not Swallow UnknownHostException
 
-Nếu resolver tích hợp không tìm thấy hostname, nó ném `UnknownHostException`. Thông thường hãy để exception đó truyền về caller:
+If the built-in resolver does not find the hostname, it throws `UnknownHostException`. Normally, let that exception propagate to the caller:
 
 ~~~java
 return builtin.lookupByName(host, policy);
 ~~~
 
-Không nên bắt `UnknownHostException` rồi trả `Stream.empty()`, `null` hoặc một địa chỉ giả. Điều đó biến lỗi không tìm thấy thành một kết quả không đúng hợp đồng.
+Do not catch `UnknownHostException` and return `Stream.empty()`, `null`, or a fake address. That turns a not-found error into a contract-violating result.
 
-Chỉ thực hiện thêm fallback khác nếu ứng dụng có một nguồn dữ liệu thứ hai được xác định rõ. Khi ấy phải quy định thứ tự nguồn, điều kiện retry và cách giữ nguyên nguyên nhân lỗi.
+Only perform additional fallback if the application has a well-defined secondary data source. In that case, specify source ordering, retry conditions, and how to preserve the underlying cause of errors.
 
-## 5. Ủy quyền reverse lookup
+## 5. Delegating Reverse Lookups
 
-`lookupByAddress(byte[])` nhận mảng byte địa chỉ IP và trả hostname:
+`lookupByAddress(byte[])` takes an IP address byte array and returns a hostname:
 
 ~~~java
 @Override
@@ -163,21 +163,21 @@ public String lookupByAddress(byte[] addr)
 }
 ~~~
 
-Trình tự hợp lý:
+Logical sequence:
 
-1. Kiểm tra `null`.
-2. Kiểm tra độ dài 4 byte (IPv4) hoặc 16 byte (IPv6).
-3. Kiểm tra địa chỉ thuộc phạm vi custom.
-4. Nếu thuộc phạm vi custom, trả tên tương ứng.
-5. Nếu không, gọi `builtin.lookupByAddress(addr)`.
+1. Check `null`.
+2. Check 4-byte (IPv4) or 16-byte (IPv6) length.
+3. Check whether the address falls within custom scope.
+4. If within custom scope, return the corresponding name.
+5. Otherwise, call `builtin.lookupByAddress(addr)`.
 
-Không gọi `InetAddress.getByAddress(addr).getCanonicalHostName()` để thay thế bước 5. `getCanonicalHostName()` có thể quay lại cơ chế reverse lookup toàn JVM và gây đệ quy tương tự forward lookup.
+Do not call `InetAddress.getByAddress(addr).getCanonicalHostName()` in place of step 5. `getCanonicalHostName()` can re-enter the JVM-wide reverse lookup mechanism and cause recursion just like forward lookup.
 
-Nếu resolver tích hợp không tìm thấy tên, để `UnknownHostException` được truyền về caller. Địa chỉ có độ dài sai vẫn là `IllegalArgumentException`; không chuyển lỗi cấu trúc đầu vào thành lỗi không tìm thấy.
+If the built-in resolver finds no name, let `UnknownHostException` propagate to the caller. Invalid-length addresses remain `IllegalArgumentException`; do not turn structural input errors into not-found errors.
 
-## 6. Ví dụ hoàn chỉnh: custom hostname và fallback cho phần còn lại
+## 6. Complete Example: Custom Hostname with Fallback for Everything Else
 
-Ví dụ sau quản lý hostname `service.lab.invalid` với địa chỉ IPv4 `203.0.113.9` (dải dành cho tài liệu). Mọi hostname và địa chỉ khác được ủy quyền cho resolver tích hợp.
+The following example manages the hostname `service.lab.invalid` with IPv4 address `203.0.113.9` (documentation range). All other hostnames and addresses are delegated to the built-in resolver.
 
 ### 6.1. Provider
 
@@ -213,7 +213,7 @@ public final class DelegatingResolverProvider
     public InetAddressResolver get(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
 
-        // Lấy resolver tích hợp một lần khi tạo custom resolver.
+        // Obtain the built-in resolver once when creating the custom resolver.
         InetAddressResolver builtin = configuration.builtinResolver();
 
         return new InetAddressResolver() {
@@ -225,19 +225,19 @@ public final class DelegatingResolverProvider
                 Objects.requireNonNull(policy, "policy");
 
                 if (!CUSTOM_HOST.equalsIgnoreCase(host)) {
-                    // Fallback trực tiếp, không gọi InetAddress.getAllByName.
+                    // Direct fallback without calling InetAddress.getAllByName.
                     return builtin.lookupByName(host, policy);
                 }
 
                 int flags = policy.characteristics();
 
-                // Host custom chỉ có IPv4.
+                // Custom host only has IPv4.
                 if ((flags & LookupPolicy.IPV4) == 0) {
                     throw new UnknownHostException(
                             CUSTOM_HOST + " has no address for this policy");
                 }
 
-                // Tạo InetAddress từ byte, không phát sinh DNS lookup.
+                // Construct InetAddress from bytes without triggering DNS lookup.
                 return Stream.of(
                         InetAddress.getByAddress(CUSTOM_HOST, CUSTOM_IP));
             }
@@ -256,7 +256,7 @@ public final class DelegatingResolverProvider
                     return CUSTOM_HOST;
                 }
 
-                // Fallback trực tiếp, không gọi getCanonicalHostName.
+                // Direct fallback without calling getCanonicalHostName.
                 return builtin.lookupByAddress(addr);
             }
         };
@@ -264,18 +264,18 @@ public final class DelegatingResolverProvider
 }
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-- `builtin` được lấy từ `Configuration` trong `get(...)`, sau đó giữ trong anonymous resolver.
-- Hostname custom được xử lý riêng.
-- Hostname khác chuyển nguyên policy cho resolver tích hợp.
-- Reverse lookup của IP custom trả hostname custom.
-- Reverse lookup của IP khác được ủy quyền.
-- Không có lời gọi ngược đến `InetAddress.getByName`, `getAllByName` hoặc `getCanonicalHostName` trong các phương thức fallback.
+- `builtin` is retrieved from `Configuration` inside `get(...)`, then captured by the anonymous resolver.
+- The custom hostname is handled separately.
+- Other hostnames pass the policy unchanged to the built-in resolver.
+- Reverse lookup of the custom IP returns the custom hostname.
+- Reverse lookup of other IPs is delegated.
+- There are no reverse calls to `InetAddress.getByName`, `getAllByName`, or `getCanonicalHostName` in the fallback methods.
 
-### 6.2. Đăng ký provider bằng JPMS
+### 6.2. Registering the Provider with JPMS
 
-Tệp `module-info.java`:
+File `module-info.java`:
 
 ~~~java
 module demo.resolver {
@@ -284,7 +284,7 @@ module demo.resolver {
 }
 ~~~
 
-Ứng dụng sử dụng API thông thường:
+Application using standard APIs:
 
 ~~~java
 import java.net.InetAddress;
@@ -302,73 +302,73 @@ public class Demo {
 }
 ~~~
 
-Hostname `service.lab.invalid` được custom resolver xử lý. `example.com` được chuyển cho resolver tích hợp; kết quả cụ thể phụ thuộc DNS và mạng của môi trường chạy.
+The hostname `service.lab.invalid` is handled by the custom resolver. `example.com` is forwarded to the built-in resolver; exact results depend on the runtime environment's DNS and network.
 
-Khi chạy với ứng dụng trên classpath, module provider phải được resolve, ví dụ:
+When running with a classpath application, the provider module must be resolved, for example:
 
 ~~~shell
 java --module-path mods --add-modules demo.resolver -cp out Demo
 ~~~
 
-Có thể dùng service descriptor `META-INF/services/java.net.spi.InetAddressResolverProvider` khi triển khai provider trên classpath thay vì module descriptor.
+You can use the `META-INF/services/java.net.spi.InetAddressResolverProvider` service descriptor when deploying the provider on the classpath instead of a module descriptor.
 
-## 7. lookupLocalHostName không phải resolver fallback
+## 7. lookupLocalHostName Is Not a Fallback Resolver
 
-`Configuration` còn cung cấp `lookupLocalHostName()`. Phương thức này trả tên máy local theo cấu hình hệ thống; nó hữu ích khi custom resolver cần nhận diện tên máy cục bộ.
+`Configuration` also provides `lookupLocalHostName()`. This method returns the local hostname per system configuration; it is useful when a custom resolver needs to recognize the local machine's name.
 
-Không nhầm hai phương thức:
+Do not confuse the two methods:
 
-| Phương thức | Trả về | Mục đích |
+| Method | Return Value | Purpose |
 |---|---|---|
-| `builtinResolver()` | `InetAddressResolver` | Ủy quyền forward/reverse lookup. |
-| `lookupLocalHostName()` | `String` hostname | Lấy tên máy cục bộ theo cấu hình hệ thống. |
+| `builtinResolver()` | `InetAddressResolver` | Delegating forward/reverse lookups. |
+| `lookupLocalHostName()` | `String` hostname | Obtaining the local hostname per system configuration. |
 
-`lookupLocalHostName()` không trả về một resolver và không thay thế `builtinResolver()`. Cũng không nên giả định tên local này là địa chỉ IP hoặc là bằng chứng xác thực danh tính máy chủ.
+`lookupLocalHostName()` does not return a resolver and does not replace `builtinResolver()`. Nor should you assume this local name is an IP address or proof of host identity authentication.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Gọi `InetAddress.getAllByName(host)` bên trong `lookupByName` | Có thể quay lại custom resolver và đệ quy. | Gọi `builtin.lookupByName(host, policy)`. |
-| Gọi `getCanonicalHostName()` bên trong `lookupByAddress` | Có thể kích hoạt reverse lookup quay lại custom resolver. | Gọi `builtin.lookupByAddress(addr)`. |
-| Không truyền policy khi fallback | Resolver tích hợp không nhận đúng yêu cầu IPv4/IPv6 và thứ tự. | Truyền nguyên `policy`. |
-| Trả `Stream.empty()` khi builtin không tìm thấy | Che giấu `UnknownHostException`. | Để exception truyền về caller. |
-| Bắt `UnknownHostException` rồi trả hostname giả | Caller nhận kết quả sai. | Giữ nguyên lỗi hoặc gắn cause khi ánh xạ lỗi có chủ đích. |
-| Dùng `builtinResolver()` như một provider thứ hai | Nhầm tầng service loading và tầng resolver. | Dùng trực tiếp đối tượng `InetAddressResolver` trả về. |
-| Lấy resolver tích hợp bằng cách tạo `ServiceLoader` khác | Không bảo đảm nhận được resolver tích hợp của JDK. | Dùng `Configuration.builtinResolver()`. |
-| Bỏ kiểm tra null/độ dài trước fallback | Lỗi đầu vào có thể bị xử lý khác với hợp đồng custom. | Kiểm tra đầu vào theo đúng hợp đồng của phương thức. |
+| Calling `InetAddress.getAllByName(host)` inside `lookupByName` | Can loop back into the custom resolver and recurse. | Call `builtin.lookupByName(host, policy)`. |
+| Calling `getCanonicalHostName()` inside `lookupByAddress` | Can trigger reverse lookup back into the custom resolver. | Call `builtin.lookupByAddress(addr)`. |
+| Dropping policy during fallback | Built-in resolver does not receive the requested IPv4/IPv6 and ordering rules. | Pass `policy` unchanged. |
+| Returning `Stream.empty()` when builtin finds nothing | Masks `UnknownHostException`. | Let the exception propagate to the caller. |
+| Catching `UnknownHostException` and returning a fake hostname | Caller receives incorrect results. | Preserve the error or attach cause when intentionally mapping errors. |
+| Using `builtinResolver()` as a second provider | Confuses the service-loading layer with the resolver layer. | Use the returned `InetAddressResolver` object directly. |
+| Obtaining the built-in resolver by creating another `ServiceLoader` | Not guaranteed to yield the JDK's built-in resolver. | Use `Configuration.builtinResolver()`. |
+| Skipping null/length checks before fallback | Input errors may be handled differently from the custom contract. | Validate inputs per the method's contract. |
 
-## 9. Checklist kiểm chứng
+## 9. Verification Checklist
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Hostname custom | Trả địa chỉ từ dữ liệu custom. |
-| Hostname ngoài phạm vi | Gọi `builtin.lookupByName(host, policy)`. |
-| Hostname custom nhưng policy không chấp nhận IPv4 | `UnknownHostException`. |
-| IP custom reverse lookup | Trả hostname custom. |
-| IP ngoài phạm vi | Gọi `builtin.lookupByAddress(addr)`. |
-| Mảng reverse lookup là `null` | `NullPointerException`. |
-| Mảng reverse lookup không dài 4/16 byte | `IllegalArgumentException`. |
-| Builtin không tìm thấy hostname/IP | Để `UnknownHostException` truyền về caller. |
-| Fallback forward | Không gọi `InetAddress.getAllByName`. |
-| Fallback reverse | Không gọi `getCanonicalHostName`. |
-| Runtime | Kiểm thử provider trong JVM mới sau khi thay đổi đăng ký service. |
+| Custom hostname | Returns addresses from custom data. |
+| Out-of-scope hostname | Calls `builtin.lookupByName(host, policy)`. |
+| Custom hostname, yet policy disallows IPv4 | `UnknownHostException`. |
+| Custom IP reverse lookup | Returns custom hostname. |
+| Out-of-scope IP | Calls `builtin.lookupByAddress(addr)`. |
+| Reverse lookup array is `null` | `NullPointerException`. |
+| Reverse lookup array is not 4/16 bytes | `IllegalArgumentException`. |
+| Builtin finds no hostname/IP | Propagates `UnknownHostException` to caller. |
+| Forward fallback | Does not call `InetAddress.getAllByName`. |
+| Reverse fallback | Does not call `getCanonicalHostName`. |
+| Runtime | Test the provider in a fresh JVM after changing service registration. |
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-1. `Configuration.builtinResolver()` trả về loại đối tượng nào?
-2. Vì sao gọi `InetAddress.getAllByName(host)` từ bên trong `lookupByName` có thể đệ quy?
-3. Cách fallback đúng cho reverse lookup là gì?
-4. Vì sao cần truyền nguyên `LookupPolicy` khi ủy quyền forward lookup?
-5. `lookupLocalHostName()` khác `builtinResolver()` như thế nào?
-6. Khi resolver tích hợp ném `UnknownHostException`, custom resolver có nên đổi thành `Stream.empty()` không? Vì sao?
-7. Nếu custom resolver chỉ quản lý một hostname, làm sao vẫn giữ hành vi phân giải mặc định cho phần còn lại?
+1. What type of object does `Configuration.builtinResolver()` return?
+2. Why can calling `InetAddress.getAllByName(host)` from inside `lookupByName` recurse?
+3. What is the proper fallback for reverse lookups?
+4. Why must `LookupPolicy` be passed unchanged when delegating forward lookups?
+5. How does `lookupLocalHostName()` differ from `builtinResolver()`?
+6. When the built-in resolver throws `UnknownHostException`, should a custom resolver turn it into `Stream.empty()`? Why?
+7. If a custom resolver manages only one hostname, how do you preserve default resolution behavior for everything else?
 
-**Ghi nhớ:** Lấy resolver tích hợp bằng `configuration.builtinResolver()` trong `get(Configuration)`, giữ tham chiếu đó trong custom resolver và gọi trực tiếp `builtin.lookupByName(host, policy)` hoặc `builtin.lookupByAddress(addr)` cho phần ngoài phạm vi. Không gọi ngược API `InetAddress` để fallback vì có thể quay lại custom resolver và tạo đệ quy. Giữ nguyên policy và exception của resolver tích hợp.
+**Takeaway:** Retrieve the built-in resolver via `configuration.builtinResolver()` inside `get(Configuration)`, hold that reference in the custom resolver, and call `builtin.lookupByName(host, policy)` or `builtin.lookupByAddress(addr)` directly for out-of-scope queries. Never call back into `InetAddress` APIs for fallback, as doing so can route back into the custom resolver and cause recursion. Preserve the policy and exceptions from the built-in resolver.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 26: `InetAddressResolverProvider.Configuration` – `builtinResolver()` và `lookupLocalHostName()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).
-- [Java SE 26: `InetAddressResolver` – `lookupByName` và `lookupByAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 26: `InetAddressResolverProvider.Configuration` – `builtinResolver()` and `lookupLocalHostName()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).
+- [Java SE 26: `InetAddressResolver` – `lookupByName` and `lookupByAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
 - [Java SE 26: `InetAddressResolverProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).

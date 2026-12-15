@@ -1,34 +1,34 @@
-# String.splitWithDelimiters và giữ lại dấu phân tách
+# String.splitWithDelimiters and Preserving Delimiters
 
-`String.splitWithDelimiters(String regex, int limit)` là API được bổ sung trong Java 21 để tách chuỗi theo biểu thức chính quy (regular expression) và giữ lại cả các đoạn văn bản lẫn dấu phân tách khớp với biểu thức đó. Kết quả là một mảng `String[]` có các đoạn nội dung xen kẽ với delimiter theo đúng thứ tự xuất hiện trong chuỗi đầu vào.
+`String.splitWithDelimiters(String regex, int limit)` is an API added in Java 21 to split a string by a regular expression while preserving both the text segments and the delimiters matching that expression. The result is a `String[]` array containing content segments alternating with delimiters in the exact order they appear in the input string.
 
-Khác với `split(regex, limit)`, vốn loại bỏ delimiter khỏi kết quả, `splitWithDelimiters` giữ delimiter như một phần tử riêng. Điều này hữu ích khi phân tích cú pháp đơn giản, tô màu cú pháp, hiển thị dấu phân tách, xử lý log hoặc cần dựng lại chuỗi từ các token mà không phải tìm delimiter lần nữa.
+Unlike `split(regex, limit)`, which removes delimiters from the result, `splitWithDelimiters` keeps each delimiter as a separate element. This is useful for simple parsing, syntax highlighting, displaying delimiters, log processing, or reconstructing a string from tokens without having to search for delimiters again.
 
-## 1. Cú pháp và ý nghĩa
+## 1. Syntax and meaning
 
-Cú pháp trong Java 21:
+Syntax in Java 21:
 
 ```java
 String[] parts = input.splitWithDelimiters(regex, limit);
 ```
 
-Tham số:
+Parameters:
 
-- `input`: chuỗi cần tách; đây là đối tượng String gọi phương thức.
-- `regex`: biểu thức chính quy mô tả delimiter cần tìm.
-- `limit`: giới hạn số lần áp dụng biểu thức và ảnh hưởng đến số phần tử kết quả.
+- `input`: the string to split; this is the `String` instance on which the method is called.
+- `regex`: the regular expression describing the delimiter to match.
+- `limit`: controls how many times the expression is applied and affects the number of result elements.
 
-Mảng trả về chứa các đoạn theo thứ tự:
+The returned array contains segments in the following order:
 
-1. Đoạn nội dung trước delimiter đầu tiên.
-2. Toàn bộ chuỗi con khớp với delimiter.
-3. Đoạn nội dung giữa delimiter hiện tại và delimiter tiếp theo.
-4. Tiếp tục xen kẽ nội dung và delimiter.
-5. Đoạn cuối cùng sau delimiter cuối, nếu có.
+1. The content segment before the first delimiter.
+2. The entire substring matching the delimiter.
+3. The content segment between the current delimiter and the next delimiter.
+4. Continuing to alternate between content and delimiter.
+5. The final segment after the last delimiter, if any.
 
-Phần tử cuối cùng luôn là phần nội dung còn lại và không có delimiter theo sau. Nếu regex không khớp ở bất kỳ vị trí nào, mảng chỉ có một phần tử là chuỗi ban đầu.
+The last element is always the remaining content and has no delimiter following it. If the regex does not match anywhere, the array contains a single element: the original string.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -45,11 +45,11 @@ class Main {
 }
 ```
 
-Kết quả có năm phần tử: `"red"`, `","`, `"green"`, `";"` và `"blue"`. Dấu phẩy và dấu chấm phẩy được giữ lại thành token riêng.
+The result has five elements: `"red"`, `","`, `"green"`, `";"`, and `"blue"`. The comma and semicolon are preserved as separate tokens.
 
-## 2. So sánh split và splitWithDelimiters
+## 2. Comparing split and splitWithDelimiters
 
-Hai phương thức đều tách chuỗi bằng regex, nhưng khác nhau ở việc có giữ delimiter trong mảng kết quả hay không.
+Both methods split a string using regex, but they differ in whether delimiters are retained in the resulting array.
 
 ```java
 String input = "one,two;three";
@@ -58,20 +58,20 @@ String[] withoutDelimiters = input.split("[,;]", -1);
 String[] withDelimiters = input.splitWithDelimiters("[,;]", -1);
 ```
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
 | `split("[,;]", -1)` | `["one", "two", "three"]` |
 | `splitWithDelimiters("[,;]", -1)` | `["one", ",", "two", ";", "three"]` |
 
-Dùng `split` khi chỉ cần các trường dữ liệu. Dùng `splitWithDelimiters` khi delimiter cũng mang ý nghĩa cần được giữ lại, ví dụ dấu câu, toán tử, ký hiệu hoặc dấu phân cách trong một định dạng văn bản.
+Use `split` when you only need the data fields. Use `splitWithDelimiters` when the delimiter also carries meaning that must be preserved, such as punctuation, operators, symbols, or separators in a text format.
 
-Không nên chọn `splitWithDelimiters` chỉ vì nó mới hơn. Nếu ứng dụng không cần delimiter, `split` tạo kết quả đơn giản hơn và tránh phải bỏ qua các phần tử delimiter ở bước xử lý sau.
+Do not choose `splitWithDelimiters` merely because it is newer. If the application does not need the delimiters, `split` produces a simpler result and avoids having to skip delimiter elements in subsequent processing.
 
-## 3. Regex quyết định delimiter nào được giữ lại
+## 3. Regex determines which delimiters are kept
 
-Tham số `regex` là biểu thức chính quy, không phải chuỗi delimiter literal. Phần tử delimiter trong kết quả là toàn bộ chuỗi con khớp với regex tại vị trí đó.
+The `regex` parameter is a regular expression, not a literal delimiter string. The delimiter element in the result is the entire substring matching the regex at that position.
 
-Ví dụ dùng một hoặc nhiều dấu hai chấm làm delimiter:
+Example using one or more colons as the delimiter:
 
 ```java
 String input = "name:::value::status";
@@ -81,11 +81,11 @@ String[] parts = input.splitWithDelimiters(":+", -1);
 // ["name", ":::", "value", "::", "status"]
 ```
 
-Regex `:+` khớp một hoặc nhiều dấu hai chấm liên tiếp. Vì vậy, ba dấu hai chấm liên tiếp được giữ thành một token `":::"`, không bị tách thành ba token riêng.
+The regex `:+` matches one or more consecutive colons. Therefore, three consecutive colons are kept as a single token `":::"`, rather than being split into three separate tokens.
 
-### 3.1. Delimiter gồm nhiều ký tự
+### 3.1. Multi-character delimiters
 
-Có thể dùng regex mô tả delimiter dài hơn một ký tự:
+You can use a regex describing a delimiter longer than one character:
 
 ```java
 String input = "A<->B<->C";
@@ -95,13 +95,13 @@ String[] parts = input.splitWithDelimiters("<->", -1);
 // ["A", "<->", "B", "<->", "C"]
 ```
 
-Toàn bộ chuỗi `"<->"` được giữ lại trong mỗi lần khớp.
+The entire string `"<->"` is preserved in each match.
 
-### 3.2. Dùng literal delimiter an toàn
+### 3.2. Using literal delimiters safely
 
-Một số ký tự có ý nghĩa đặc biệt trong regex, chẳng hạn dấu chấm `.`, dấu cộng `+`, dấu ngoặc vuông và dấu ngoặc tròn. Nếu muốn tách theo chính ký tự đó, cần escape hoặc quote ký tự.
+Some characters have special meaning in regex, such as the dot `.`, plus `+`, square brackets, and parentheses. If you want to split on the character itself, you must escape or quote it.
 
-Ví dụ dấu chấm literal:
+Example with a literal dot:
 
 ```java
 String version = "21.0.2";
@@ -111,7 +111,7 @@ String[] parts = version.splitWithDelimiters("\\.", -1);
 // ["21", ".", "0", ".", "2"]
 ```
 
-Nếu delimiter đến từ biến hoặc dữ liệu người dùng, có thể dùng `Pattern.quote` để biến chuỗi đó thành regex literal:
+If the delimiter comes from a variable or user data, you can use `Pattern.quote` to turn that string into a literal regex:
 
 ```java
 import java.util.regex.Pattern;
@@ -127,11 +127,11 @@ String[] parts = input.splitWithDelimiters(
 // ["left", ".*", "middle", ".*", "right"]
 ```
 
-Cách này tránh việc các ký tự regex trong delimiter đầu vào bị diễn giải thành toán tử hoặc mẫu đặc biệt.
+This prevents regex metacharacters in the input delimiter from being interpreted as operators or special patterns.
 
-### 3.3. Regex có khoảng trắng trong delimiter
+### 3.3. Regex with whitespace in the delimiter
 
-Regex quyết định chính xác phần nào được xem là delimiter. Nếu mẫu bao gồm khoảng trắng xung quanh dấu phẩy, các khoảng trắng đó cũng nằm trong token delimiter:
+The regex determines exactly what counts as the delimiter. If the pattern includes whitespace around a comma, that whitespace is also included in the delimiter token:
 
 ```java
 String input = "alpha , beta , gamma";
@@ -141,7 +141,7 @@ String[] parts = input.splitWithDelimiters("\\s*,\\s*", -1);
 // ["alpha", " , ", "beta", " , ", "gamma"]
 ```
 
-Nếu muốn giữ khoảng trắng như nội dung riêng, hãy dùng regex chỉ khớp dấu phẩy:
+If you want to keep whitespace as part of the content segments, use a regex that matches only the comma:
 
 ```java
 String[] parts = input.splitWithDelimiters(",", -1);
@@ -149,49 +149,49 @@ String[] parts = input.splitWithDelimiters(",", -1);
 // ["alpha ", ",", " beta ", ",", " gamma"]
 ```
 
-Vì vậy, khi thiết kế regex, cần quyết định delimiter có bao gồm khoảng trắng hoặc ký tự lân cận hay không.
+Therefore, when designing the regex, you must decide whether the delimiter includes surrounding whitespace or adjacent characters.
 
-## 4. Quy tắc limit
+## 4. The limit rules
 
-Tham số `limit` điều khiển số lần regex được áp dụng. Đây là điểm quan trọng vì `splitWithDelimiters` giữ cả delimiter nên số phần tử kết quả có thể nhiều hơn số lần tách.
+The `limit` parameter controls how many times the regex is applied. This is an important point because `splitWithDelimiters` preserves delimiters, so the number of resulting elements can exceed the number of splits.
 
-| Giá trị limit | Cách hoạt động |
+| Limit value | Behavior |
 |---|---|
-| `limit > 0` | Regex được áp dụng tối đa `limit - 1` lần; mảng có tối đa `2 * limit - 1` phần tử; phần tử cuối chứa toàn bộ nội dung còn lại |
-| `limit == 0` | Tách nhiều lần nhất có thể; các chuỗi rỗng ở cuối kết quả, gồm token nội dung hoặc delimiter rỗng, bị loại bỏ |
-| `limit < 0` | Tách nhiều lần nhất có thể; giữ cả các chuỗi rỗng ở cuối kết quả |
+| `limit > 0` | The regex is applied at most `limit - 1` times; the array has at most `2 * limit - 1` elements; the last element contains all remaining content |
+| `limit == 0` | Splits as many times as possible; trailing empty strings at the end of the result, including empty content tokens or empty delimiters, are discarded |
+| `limit < 0` | Splits as many times as possible; trailing empty strings at the end of the result are preserved |
 
-Ví dụ với chuỗi:
+Example with the string:
 
 ```java
 String input = "boo:::and::foo";
 ```
 
-Và regex:
+And the regex:
 
 ```java
 String regex = ":+";
 ```
 
-Các kết quả tiêu biểu:
+Typical results:
 
-| Lệnh | Kết quả |
+| Call | Result |
 |---|---|
 | `input.splitWithDelimiters(regex, 2)` | `["boo", ":::", "and::foo"]` |
 | `input.splitWithDelimiters(regex, 5)` | `["boo", ":::", "and", "::", "foo"]` |
 | `input.splitWithDelimiters(regex, -1)` | `["boo", ":::", "and", "::", "foo"]` |
 
-Với `limit = 2`, regex chỉ được áp dụng tối đa một lần. Mảng có thể có ba phần tử: đoạn trước delimiter, delimiter và phần còn lại. Đây là lý do giới hạn số phần tử của phương thức là `2 * limit - 1`, thay vì `limit` như `split`.
+With `limit = 2`, the regex is applied at most once. The array can have three elements: the segment before the delimiter, the delimiter, and the remainder. This is why the method's element limit is `2 * limit - 1`, rather than `limit` as in `split`.
 
-### 4.1. limit bằng 0 và số phần tử rỗng ở cuối
+### 4.1. limit equal to 0 and trailing empty elements
 
-Giả sử chuỗi kết thúc bằng delimiter:
+Suppose the string ends with a delimiter:
 
 ```java
 String input = "a,b,";
 ```
 
-Kết quả:
+Results:
 
 ```java
 input.splitWithDelimiters(",", 0);
@@ -201,13 +201,13 @@ input.splitWithDelimiters(",", -1);
 // ["a", ",", "b", ",", ""]
 ```
 
-Với `limit = 0`, phần tử rỗng ở cuối bị loại bỏ. Với `limit = -1`, phần tử rỗng đó được giữ lại. Token delimiter cuối cùng vẫn được giữ vì nó không phải chuỗi rỗng.
+With `limit = 0`, the trailing empty element is discarded. With `limit = -1`, that empty element is preserved. The final delimiter token is still kept because it is not an empty string.
 
-Nếu cần giữ chính xác cả trường rỗng cuối cùng để phân biệt dữ liệu thiếu với dữ liệu không có, hãy dùng `limit = -1`.
+If you need to accurately preserve the trailing empty field to distinguish missing data from absent data, use `limit = -1`.
 
-### 4.2. limit bằng 1
+### 4.2. limit equal to 1
 
-Với `limit = 1`, số lần áp dụng regex tối đa là 0:
+With `limit = 1`, the maximum number of regex applications is 0:
 
 ```java
 String input = "a,b,c";
@@ -217,11 +217,11 @@ String[] parts = input.splitWithDelimiters(",", 1);
 // ["a,b,c"]
 ```
 
-Kết quả là toàn bộ chuỗi đầu vào trong một phần tử. Không có delimiter nào được tìm và tách.
+The result is the entire input string in a single element. No delimiter is searched for or split.
 
-## 5. Delimiter liên tiếp và phần nội dung rỗng
+## 5. Consecutive delimiters and empty content segments
 
-Khi hai delimiter xuất hiện liền nhau, đoạn nội dung nằm giữa chúng có độ dài bằng 0. `splitWithDelimiters` giữ đoạn rỗng này khi limit cho phép.
+When two delimiters appear adjacent to each other, the content segment between them has length 0. `splitWithDelimiters` preserves this empty segment when `limit` allows.
 
 ```java
 String input = "a,,b";
@@ -231,13 +231,13 @@ String[] parts = input.splitWithDelimiters(",", -1);
 // ["a", ",", "", ",", "b"]
 ```
 
-Phần tử rỗng ở giữa là kết quả có ý nghĩa: nó cho biết hai dấu phẩy không có nội dung nào nằm giữa.
+The empty element in the middle is a meaningful result: it indicates there is no content between the two commas.
 
-Nếu ứng dụng loại bỏ mọi chuỗi rỗng sau khi tách, cần cân nhắc vì có thể làm mất thông tin về trường trống hoặc delimiter liên tiếp.
+If an application strips all empty strings after splitting, be careful because doing so can lose information about blank fields or consecutive delimiters.
 
-### 5.1. Delimiter ở đầu chuỗi
+### 5.1. Delimiter at the start of the string
 
-Nếu regex khớp một delimiter có độ dài dương ngay tại đầu chuỗi, kết quả có một phần tử rỗng ở đầu trước delimiter:
+If the regex matches a positive-width delimiter right at the beginning of the string, the result has a leading empty element before the delimiter:
 
 ```java
 String input = ",alpha,beta";
@@ -247,13 +247,13 @@ String[] parts = input.splitWithDelimiters(",", -1);
 // ["", ",", "alpha", ",", "beta"]
 ```
 
-Phần tử rỗng biểu thị rằng chuỗi bắt đầu bằng delimiter, tức không có nội dung trước nó.
+The empty element indicates that the string starts with a delimiter, meaning there is no content before it.
 
-Một regex khớp độ dài bằng 0 tại đầu chuỗi có quy tắc khác: nó không tạo phần tử nội dung rỗng ở đầu và cũng không tạo token delimiter rỗng. Đây là quy tắc quan trọng khi dùng lookahead, lookbehind hoặc các regex zero-width.
+A regex matching zero length at the beginning of the string has a different rule: it does not produce a leading empty content element and does not produce an empty delimiter token. This is an important rule when using lookahead, lookbehind, or zero-width regexes.
 
-## 6. Xử lý mảng kết quả theo cặp nội dung và delimiter
+## 6. Processing the result array in content-and-delimiter pairs
 
-Với kết quả thông thường, các phần tử xen kẽ giữa nội dung và delimiter. Khi không có delimiter ở đầu chuỗi, chỉ số chẵn thường là nội dung và chỉ số lẻ là delimiter:
+In typical results, elements alternate between content and delimiter. When there is no leading delimiter, even indices are usually content and odd indices are delimiters:
 
 ```java
 String input = "A+B-C";
@@ -261,28 +261,28 @@ String[] parts = input.splitWithDelimiters("[+-]", -1);
 
 for (int i = 0; i < parts.length; i++) {
     if (i % 2 == 0) {
-        System.out.println("Nội dung: " + parts[i]);
+        System.out.println("Content: " + parts[i]);
     } else {
         System.out.println("Delimiter: " + parts[i]);
     }
 }
 ```
 
-Kết quả được phân loại:
+Classified output:
 
-- Nội dung: `A`
+- Content: `A`
 - Delimiter: `+`
-- Nội dung: `B`
+- Content: `B`
 - Delimiter: `-`
-- Nội dung: `C`
+- Content: `C`
 
-Nếu delimiter khớp ngay ở đầu chuỗi, phần tử đầu tiên là nội dung rỗng và delimiter đầu tiên nằm ở chỉ số 1. Vì vậy, quy tắc xen kẽ vẫn giữ nguyên: chỉ số chẵn là đoạn nội dung, chỉ số lẻ là delimiter, miễn là kết quả được tạo theo quy tắc positive-width match của API.
+If a delimiter matches right at the start of the string, the first element is empty content and the first delimiter is at index 1. Therefore, the alternating rule still holds: even indices are content segments and odd indices are delimiters, provided the result is produced under the API's positive-width match rule.
 
-Không nên giả định rằng mảng luôn có số phần tử lẻ. Nếu chuỗi kết thúc bằng delimiter và dùng `limit = -1`, phần tử rỗng cuối cùng cũng được giữ, làm số phần tử có thể thay đổi theo dữ liệu đầu vào.
+Do not assume the array always has an odd number of elements. If the string ends with a delimiter and `limit = -1` is used, the trailing empty element is also kept, so the element count can vary depending on input data.
 
-## 7. Dùng Pattern khi cần tách nhiều chuỗi theo cùng regex
+## 7. Using Pattern when splitting many strings with the same regex
 
-Nếu phải áp dụng cùng một biểu thức chính quy cho nhiều chuỗi, có thể biên dịch regex một lần thành `Pattern`, sau đó gọi `Pattern.splitWithDelimiters`:
+If the same regular expression must be applied to multiple strings, you can compile the regex once into a `Pattern` and then call `Pattern.splitWithDelimiters`:
 
 ```java
 import java.util.regex.Pattern;
@@ -297,13 +297,13 @@ class Main {
 }
 ```
 
-`Pattern.splitWithDelimiters(CharSequence input, int limit)` có semantics tương ứng với `String.splitWithDelimiters`. Cách này giúp tái sử dụng đối tượng Pattern thay vì biên dịch regex lại cho từng chuỗi.
+`Pattern.splitWithDelimiters(CharSequence input, int limit)` has semantics corresponding to `String.splitWithDelimiters`. This approach lets you reuse the `Pattern` object instead of recompiling the regex for each string.
 
-Trong ví dụ, dấu ngoặc capture quanh `[,;]` không làm nhóm con trở thành các phần tử riêng trong mảng. Token delimiter là toàn bộ chuỗi con khớp với pattern. Nếu pattern khớp cả nhiều ký tự, toàn bộ phần khớp được giữ làm một token.
+In the example, capturing parentheses around `[,;]` do not turn capturing groups into separate elements in the array. The delimiter token is the entire substring matched by the pattern. If the pattern matches multiple characters, the entire match is preserved as one token.
 
-## 8. Tái tạo chuỗi ban đầu từ kết quả
+## 8. Reconstructing the original string from the result
 
-Vì kết quả chứa cả đoạn nội dung lẫn delimiter theo đúng thứ tự, có thể nối các phần tử lại để thu được chuỗi đầu vào:
+Because the result contains both content segments and delimiters in their exact order, you can join the elements back together to obtain the input string:
 
 ```java
 String input = "alpha::beta:::gamma";
@@ -314,59 +314,59 @@ String reconstructed = String.join("", parts);
 System.out.println(reconstructed.equals(input)); // true
 ```
 
-Kết quả tái tạo đúng khi dùng limit âm để giữ cả phần nội dung rỗng ở cuối. Với `limit = 0`, các chuỗi rỗng cuối bị loại bỏ, nên nếu chuỗi gốc kết thúc bằng delimiter, việc nối kết quả có thể không còn tái tạo đúng chuỗi ban đầu.
+Reconstruction succeeds accurately when using a negative `limit` to preserve trailing empty content. With `limit = 0`, trailing empty strings are discarded, so if the original string ended with a delimiter, joining the result may no longer reconstruct the exact original string.
 
-Khả năng tái tạo hữu ích cho bộ phân tích văn bản đơn giản, formatter hoặc công cụ cần sửa một số token nhưng vẫn giữ delimiter gốc. Nếu thay đổi token nội dung, chỉ cần giữ nguyên các token delimiter còn lại rồi ghép theo thứ tự.
+Reconstructability is useful for simple text analyzers, formatters, or tools that need to modify certain tokens while keeping the original delimiters intact. If you modify content tokens, simply keep the remaining delimiter tokens unchanged and join them in order.
 
-## 9. Giới hạn khi dùng regex để phân tích văn bản
+## 9. Limitations when using regex to parse text
 
-`splitWithDelimiters` là công cụ tách theo regex, không phải parser tổng quát cho mọi định dạng.
+`splitWithDelimiters` is a regex-based splitting tool, not a general-purpose parser for every format.
 
-Ví dụ, tách CSV bằng dấu phẩy đơn giản có thể sai khi trường dữ liệu chứa dấu phẩy bên trong dấu ngoặc kép:
+For example, splitting CSV by a simple comma can fail when a data field contains a comma inside quotation marks:
 
 ```text
 id,name,description
 1,Alice,"Engineer, Platform"
 ```
 
-Regex tách theo dấu phẩy sẽ coi dấu phẩy trong `"Engineer, Platform"` là delimiter, dù trong CSV nó thuộc nội dung trường. Với CSV, JSON, ngôn ngữ lập trình hoặc định dạng có escape/nesting, nên dùng parser hiểu đầy đủ grammar của định dạng.
+A regex splitting on commas will treat the comma inside `"Engineer, Platform"` as a delimiter, even though in CSV it belongs to the field content. For CSV, JSON, programming languages, or formats with escaping/nesting, use a parser that understands the full grammar of the format.
 
-Ngoài ra:
+Additionally:
 
-- Regex delimiter có thể khớp nhiều ký tự hoặc zero-width; cần hiểu chính xác mẫu trước khi xử lý kết quả.
-- Một regex không hợp lệ sẽ gây `PatternSyntaxException`.
-- `splitWithDelimiters` không tự chuẩn hóa Unicode, không bỏ dấu và không phân đoạn văn bản thành grapheme cluster.
-- Nếu delimiter được lấy từ dữ liệu người dùng, dùng `Pattern.quote` khi ý định là khớp literal.
-- Với dữ liệu lớn hoặc regex phức tạp, cần cân nhắc chi phí biên dịch regex và số lượng token được tạo ra.
+- A delimiter regex can match multiple characters or be zero-width; understand the exact pattern before processing the result.
+- An invalid regex throws `PatternSyntaxException`.
+- `splitWithDelimiters` does not normalize Unicode, strip accents, or segment text into grapheme clusters.
+- If the delimiter comes from user data, use `Pattern.quote` when literal matching is intended.
+- For large inputs or complex regexes, consider regex compilation cost and the number of tokens generated.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Solution |
 |---|---|---|
-| Dùng `split` nhưng mong delimiter xuất hiện trong kết quả | `split` loại delimiter khỏi mảng | Dùng `splitWithDelimiters` |
-| Dùng delimiter literal như regex mà không escape | Ký tự có ý nghĩa đặc biệt trong regex | Escape ký tự hoặc dùng `Pattern.quote` |
-| Cho rằng limit là số phần tử tối đa | Với splitWithDelimiters, delimiter cũng là phần tử | Nhớ giới hạn tối đa là `2 * limit - 1` khi limit dương |
-| Mất trường rỗng cuối | Dùng `limit = 0` | Dùng `limit = -1` nếu cần giữ trailing empty strings |
-| Bỏ qua chuỗi rỗng giữa hai delimiter | Không kiểm tra các token rỗng | Giữ và xử lý chúng theo quy tắc dữ liệu |
-| Coi nhóm capture là các token riêng | API giữ toàn bộ delimiter match | Dùng parser hoặc xử lý riêng nếu cần từng nhóm |
-| Dùng regex đơn giản để parse CSV/JSON | Định dạng có quote, escape hoặc cấu trúc lồng nhau | Dùng parser chuyên dụng |
+| Calling `split` while expecting delimiters in the result | `split` strips delimiters from the array | Use `splitWithDelimiters` |
+| Using a literal delimiter as a regex without escaping | Characters have special meaning in regex | Escape the characters or use `Pattern.quote` |
+| Assuming `limit` is the maximum number of elements | With `splitWithDelimiters`, delimiters are also elements | Remember the maximum limit is `2 * limit - 1` when `limit` is positive |
+| Losing a trailing empty field | Using `limit = 0` | Use `limit = -1` if trailing empty strings must be kept |
+| Ignoring empty strings between two delimiters | Not checking empty tokens | Keep and process them according to data rules |
+| Treating capturing groups as separate tokens | The API keeps the entire delimiter match | Use a parser or process separately if individual groups are needed |
+| Using simple regex to parse CSV/JSON | Format has quotes, escapes, or nested structures | Use a dedicated parser |
 
-## 11. Hướng dẫn sử dụng trong Java 21
+## 11. Usage guidelines in Java 21
 
-Khi cần giữ delimiter trong quá trình tách chuỗi, có thể áp dụng các nguyên tắc sau:
+When you need to keep delimiters while splitting strings, you can apply the following principles:
 
-1. Dùng `splitWithDelimiters(regex, limit)` khi delimiter cần tồn tại trong mảng kết quả.
-2. Viết regex sao cho toàn bộ phần khớp đúng bằng delimiter mà ứng dụng muốn giữ.
-3. Dùng `limit = -1` nếu cần bảo toàn cả các token rỗng ở cuối.
-4. Dùng `limit = 0` khi muốn tách tối đa nhưng bỏ các chuỗi rỗng cuối.
-5. Dùng `Pattern.quote` khi delimiter là dữ liệu literal thay vì regex.
-6. Xử lý chuỗi rỗng giữa các delimiter và delimiter ở đầu chuỗi một cách có chủ đích.
-7. Chọn parser chuyên dụng nếu định dạng có quy tắc quote, escape hoặc nesting phức tạp.
-8. Dùng `Pattern.splitWithDelimiters` khi cần tái sử dụng cùng regex cho nhiều chuỗi.
+1. Use `splitWithDelimiters(regex, limit)` when delimiters need to appear in the resulting array.
+2. Write the regex so that the entire match equals the exact delimiter the application wants to keep.
+3. Use `limit = -1` if trailing empty tokens must be preserved.
+4. Use `limit = 0` when you want maximum splitting while discarding trailing empty strings.
+5. Use `Pattern.quote` when the delimiter is literal data rather than a regex.
+6. Handle empty strings between delimiters and leading delimiters intentionally.
+7. Choose a dedicated parser if the format has complex quoting, escaping, or nesting rules.
+8. Use `Pattern.splitWithDelimiters` when the same regex needs to be reused across multiple strings.
 
-`String.splitWithDelimiters` là API chính thức từ Java 21. Nó mở rộng khả năng tách chuỗi bằng regex bằng cách giữ lại delimiter như token riêng, giúp xử lý văn bản có cấu trúc dễ dàng hơn khi cần bảo toàn thứ tự và ký hiệu phân cách. Hiểu rõ quy tắc limit, chuỗi rỗng và cách regex khớp sẽ giúp tránh mất dữ liệu hoặc phân loại nhầm token.
+`String.splitWithDelimiters` is an official API starting in Java 21. It extends regex-based string splitting by preserving delimiters as separate tokens, making structured text processing easier when ordering and separator symbols must be retained. Understanding the `limit` rules, empty strings, and how the regex matches will help avoid data loss or misclassified tokens.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — String.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#splitWithDelimiters(java.lang.String,int))
 - [Oracle Java SE 21 API — Pattern.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html#splitWithDelimiters(java.lang.CharSequence,int))

@@ -1,28 +1,28 @@
-# Tổ chức khám phá plugin qua dịch vụ trong lớp mô-đun
+# Organizing Service-Based Plugin Discovery in Module Layers
 
-## Mục tiêu
+## Objectives
 
-JPMS cho phép ứng dụng nạp các mô-đun plugin ở runtime mà không cần đặt tất cả plugin trên module path của ứng dụng ngay từ lúc khởi động. Một cách tổ chức phù hợp là đặt hợp đồng plugin trong một mô-đun API ổn định, đặt các plugin trong thư mục riêng, tạo một **ModuleLayer** con từ những mô-đun tìm thấy ở thư mục đó, rồi dùng **ServiceLoader** để khám phá implementation.
+JPMS allows applications to load plugin modules at runtime without placing all plugins on the application's module path at startup. A suitable structure is to place the plugin contract in a stable API module, place plugins in a separate directory, create a child **ModuleLayer** from the modules found in that directory, and use **ServiceLoader** to discover implementations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế service API để host và plugin cùng sử dụng.
-- Khai báo phía tiêu thụ bằng uses và phía cung cấp bằng provides ... with ....
-- Quét module descriptor để tìm các mô-đun có cung cấp service.
-- Phân giải dependency và tạo ModuleLayer động ở runtime.
-- Dùng ServiceLoader.load(layer, Service.class) để tìm provider trong layer.
-- Xử lý trường hợp không có plugin, module resolution lỗi hoặc provider cấu hình sai.
-- Chọn chiến lược class loader và quản lý vòng đời plugin phù hợp.
+- Design a service API shared by the host and plugins.
+- Declare the consumer side with uses and the provider side with provides ... with ....
+- Scan module descriptors to locate modules providing a service.
+- Resolve dependencies and create a dynamic ModuleLayer at runtime.
+- Use ServiceLoader.load(layer, Service.class) to discover providers in a layer.
+- Handle scenarios with no plugins, failed module resolution, or misconfigured providers.
+- Choose an appropriate class loader strategy and manage plugin lifecycles.
 
-Ví dụ sử dụng API JPMS từ Java 9 và được biên dịch/chạy theo baseline Java 17 trở lên.
+Examples use JPMS APIs from Java 9 and are compiled/run against a Java 17 or later baseline.
 
-## 1. Kiến trúc plugin dựa trên service
+## 1. Service-Based Plugin Architecture
 
-Một kiến trúc plugin modular thường có ba phần:
+A modular plugin architecture typically has three parts:
 
-1. **Service API:** mô-đun định nghĩa interface hoặc abstract service type mà host và plugin cùng hiểu.
-2. **Host application:** mô-đun sử dụng service, tìm các plugin module và tạo layer để nạp chúng.
-3. **Plugin modules:** các mô-đun độc lập triển khai service và khai báo provider trong module descriptor.
+1. **Service API:** a module defining the interface or abstract service type understood by both host and plugins.
+2. **Host application:** the module consuming the service, discovering plugin modules, and creating layers to load them.
+3. **Plugin modules:** independent modules implementing the service and declaring providers in their module descriptors.
 
 ~~~text
 Boot layer
@@ -38,18 +38,18 @@ Plugin directory
 
 Child ModuleLayer
 └── com.acme.plugin.csv
-    └── provider của com.acme.plugin.api.Plugin
+    └── provider of com.acme.plugin.api.Plugin
 ~~~
 
-Service API và host được khởi chạy trong boot layer. Các plugin được tìm từ thư mục riêng, phân giải thành một configuration mới và nạp trong child layer. Plugin vẫn đọc được service API ở parent layer thông qua quan hệ mô-đun.
+The service API and host are launched in the boot layer. Plugins are discovered from a dedicated directory, resolved into a new configuration, and loaded in a child layer. Plugins can still read the service API in the parent layer through module relationships.
 
-Cách tổ chức này cho phép triển khai plugin riêng biệt, kiểm tra module descriptor trước khi khởi tạo và chọn thời điểm tạo layer.
+This organization allows plugins to be deployed independently, module descriptors to be inspected prior to instantiation, and layer creation timing to be controlled.
 
-## 2. Khai báo service contract
+## 2. Declaring the Service Contract
 
-Service API là hợp đồng ổn định giữa host và plugin. Interface nên thể hiện những thao tác mà host thực sự cần, tránh phụ thuộc vào class cụ thể của từng plugin.
+The service API is the stable contract between host and plugins. The interface should express the operations the host truly needs without depending on specific classes of individual plugins.
 
-Ví dụ Plugin.java:
+Example Plugin.java:
 
 ~~~java
 package com.acme.plugin.api;
@@ -60,7 +60,7 @@ public interface Plugin {
 }
 ~~~
 
-Mô-đun API xuất package chứa interface:
+The API module exports the package containing the interface:
 
 ~~~java
 module com.acme.plugin.api {
@@ -68,23 +68,23 @@ module com.acme.plugin.api {
 }
 ~~~
 
-Host và plugin đều khai báo requires com.acme.plugin.api. Nhờ vậy, cả hai cùng tham chiếu một định nghĩa service type được nạp từ parent layer.
+Both the host and plugins declare requires com.acme.plugin.api. As a result, both reference the single service type definition loaded from the parent layer.
 
-Hợp đồng service nên được thiết kế cẩn thận:
+The service contract should be designed carefully:
 
-- Giữ tên và ý nghĩa method ổn định qua các phiên bản.
-- Quy định rõ kiểu dữ liệu đầu vào, đầu ra và cách biểu diễn lỗi.
-- Không để API công khai phụ thuộc vào class implementation riêng của một plugin.
-- Nếu cần thay đổi không tương thích, xác định rõ version hoặc một service contract mới.
-- Tránh truyền object thuộc class loader riêng của plugin qua API nếu host không thể đọc kiểu đó.
+- Keep method names and semantics stable across versions.
+- Clearly specify input types, output types, and error representations.
+- Do not let the public API depend on a plugin's private implementation classes.
+- When incompatible changes are necessary, define explicit versioning or a new service contract.
+- Avoid passing objects belonging to a plugin-specific class loader across the API if the host cannot read that type.
 
-Service API là điểm kết nối giữa các mô-đun. Nếu host và plugin nạp hai bản khác nhau của cùng interface, object provider có thể không tương thích về kiểu dù tên class giống nhau. Vì vậy, hãy để service API ở layer cha và dùng chính lớp service đó khi gọi ServiceLoader.
+The service API is the connection point between modules. If the host and plugin load two separate copies of the same interface, provider objects may be type-incompatible despite having identical class names. Therefore, keep the service API in a parent layer and use that exact service class when calling ServiceLoader.
 
-## 3. Khai báo phía tiêu thụ bằng uses
+## 3. Declaring the Consumer Side with uses
 
-Mô-đun gọi ServiceLoader phải khai báo service mà nó sử dụng trong module-info.java.
+A module calling ServiceLoader must declare the service it consumes in module-info.java.
 
-Ví dụ module descriptor của com.acme.host:
+Example module descriptor for com.acme.host:
 
 ~~~java
 module com.acme.host {
@@ -93,18 +93,18 @@ module com.acme.host {
 }
 ~~~
 
-Hai chỉ thị có vai trò khác nhau:
+The two directives play distinct roles:
 
-- requires com.acme.plugin.api tạo quan hệ readability để host tham chiếu interface Plugin.
-- uses com.acme.plugin.api.Plugin khai báo host là consumer của service đó.
+- requires com.acme.plugin.api establishes readability so the host can reference the Plugin interface.
+- uses com.acme.plugin.api.Plugin declares the host as a consumer of that service.
 
-Với named module, nếu code gọi ServiceLoader cho một service nhưng module descriptor thiếu uses tương ứng, quá trình tìm provider có thể thất bại với ServiceConfigurationError. Khai báo uses là một phần của hợp đồng mô-đun, không phải một dòng tùy chọn chỉ để ghi chú.
+For a named module, if code invokes ServiceLoader for a service whose module descriptor lacks the corresponding uses directive, provider lookup can fail with ServiceConfigurationError. The uses declaration is part of the module contract, not an optional comment line.
 
-## 4. Khai báo phía cung cấp bằng provides
+## 4. Declaring the Provider Side with provides
 
-Mỗi plugin là một named module và khai báo service provider bằng provides ... with ....
+Each plugin is a named module and declares its service provider with provides ... with ....
 
-Ví dụ module descriptor của plugin CSV:
+Example module descriptor for the CSV plugin:
 
 ~~~java
 module com.acme.plugin.csv {
@@ -132,25 +132,25 @@ public final class CsvPlugin implements Plugin {
 }
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Plugin module phải đọc được service API, vì vậy nó khai báo requires com.acme.plugin.api.
-- provides chỉ ra service type và implementation provider.
-- Provider class theo dạng constructor phải là lớp public có public no-argument constructor.
-- Package chứa provider không cần exports nếu host không gọi trực tiếp lớp implementation.
-- ServiceLoader tạo provider khi cần; việc tìm module descriptor không đồng nghĩa mọi plugin đã được khởi tạo.
+- The plugin module must be able to read the service API, so it declares requires com.acme.plugin.api.
+- provides specifies the service type and the provider implementation.
+- A constructor-based provider class must be a public class with a public no-argument constructor.
+- The package containing the provider does not need to be exported if the host does not call the implementation class directly.
+- ServiceLoader instantiates providers on demand; finding a module descriptor does not mean all plugins have been initialized.
 
-JPMS cũng hỗ trợ provider method tĩnh theo quy tắc của ServiceLoader. Với cách đó, lớp được nêu trong provides có public static provider() trả về service type phù hợp. Cách constructor đơn giản trong ví dụ trên thường dễ hiểu và dễ kiểm thử hơn.
+JPMS also supports static provider methods under ServiceLoader rules. In that approach, the class named in provides has a public static provider() method returning a compatible service type. The simple constructor approach in the example above is usually easier to understand and test.
 
-## 5. Tìm plugin module bằng ModuleFinder
+## 5. Finding Plugin Modules with ModuleFinder
 
-ModuleFinder cung cấp cách tìm mô-đun từ các vị trí module path. Có thể tạo finder từ thư mục chứa modular JAR hoặc exploded module:
+ModuleFinder provides a way to locate modules from module path locations. You can create a finder from a directory containing modular JARs or exploded modules:
 
 ~~~java
 ModuleFinder finder = ModuleFinder.of(Path.of("plugins"));
 ~~~
 
-ModuleFinder.of(directory) tìm các mô-đun ở thư mục được chỉ định. Cách bố trí thông dụng là một thư mục phẳng chứa các modular JAR:
+ModuleFinder.of(directory) searches for modules in the specified directory. A common layout is a flat directory containing modular JARs:
 
 ~~~text
 application/
@@ -162,21 +162,21 @@ application/
     └── com.acme.plugin.json.jar
 ~~~
 
-Thư mục mods chứa host và service API được phân giải vào boot layer. Thư mục plugins chứa các plugin cần nạp động. Không đặt plugin vào module path khởi động của host nếu mục tiêu là tạo child layer riêng.
+The mods directory holds the host and service API resolved into the boot layer. The plugins directory holds plugins to be loaded dynamically. Do not place plugins on the host's startup module path if the goal is to create a separate child layer.
 
-Có thể liệt kê các module reference tìm được:
+You can list the discovered module references:
 
 ~~~java
 Set<ModuleReference> references = finder.findAll();
 ~~~
 
-Mỗi ModuleReference có descriptor để đọc tên mô-đun, requires, exports, uses và provides mà không cần khởi tạo class của plugin.
+Each ModuleReference has a descriptor to read the module name, requires, exports, uses, and provides without initializing any plugin classes.
 
-Đây là điểm hữu ích khi xây dựng plugin registry: host có thể kiểm tra metadata trước khi tạo layer hoặc gọi constructor provider.
+This is useful when building a plugin registry: the host can inspect metadata before creating layers or invoking provider constructors.
 
-## 6. Khám phá provider từ module descriptor
+## 6. Discovering Providers from Module Descriptors
 
-Để tìm plugin module cung cấp một service cụ thể, duyệt ModuleDescriptor.provides() của các module reference:
+To find plugin modules providing a specific service, iterate through ModuleDescriptor.provides() of the module references:
 
 ~~~java
 String serviceName = Plugin.class.getName();
@@ -188,16 +188,16 @@ Set<String> roots = finder.findAll().stream()
         .collect(Collectors.toSet());
 ~~~
 
-Đoạn code này:
+This snippet:
 
-1. Lấy descriptor của từng mô-đun trong thư mục plugin.
-2. Kiểm tra danh sách provides.
-3. Chỉ giữ mô-đun khai báo service type đúng bằng tên lớp Plugin.
-4. Thu thập tên mô-đun để dùng làm root khi resolve.
+1. Retrieves the descriptor of each module in the plugin directory.
+2. Inspects the provides list.
+3. Keeps only modules declaring a service type matching the Plugin class name.
+4. Collects module names to use as roots during resolution.
 
-Việc kiểm tra descriptor không cần nạp implementation class. Nhờ đó, host có thể phân biệt plugin module với thư viện phụ trợ chỉ nằm cùng thư mục.
+Inspecting descriptors does not require loading implementation classes. This allows the host to distinguish plugin modules from supporting library modules residing in the same directory.
 
-Nếu không tìm thấy root nào, ứng dụng nên xử lý rõ ràng:
+If no roots are found, the application should handle it explicitly:
 
 ~~~java
 if (roots.isEmpty()) {
@@ -206,11 +206,11 @@ if (roots.isEmpty()) {
 }
 ~~~
 
-Không nên tạo một layer rỗng rồi giả định rằng plugin đã được nạp. Trạng thái không có plugin là một trường hợp bình thường của hệ thống có thể mở rộng.
+Do not create an empty layer and assume plugins were loaded. Having no plugins present is a normal state in an extensible system.
 
-## 7. Phân giải dependency và tạo ModuleLayer con
+## 7. Resolving Dependencies and Creating a Child ModuleLayer
 
-Sau khi xác định root module, cần phân giải chúng cùng các dependency. Lấy configuration của boot layer làm parent:
+After identifying root modules, resolve them along with their dependencies. Use the boot layer's configuration as the parent:
 
 ~~~java
 ModuleLayer parent = ModuleLayer.boot();
@@ -219,15 +219,15 @@ Configuration configuration = parent.configuration()
         .resolve(finder, ModuleFinder.of(), roots);
 ~~~
 
-Tham số của resolve:
+Parameters of resolve:
 
-- finder là nơi tìm các mô-đun plugin và dependency của chúng.
-- ModuleFinder.of() là finder rỗng cho vị trí tìm kiếm thứ hai.
-- roots là tên các mô-đun plugin cần đưa vào configuration mới.
+- finder locates plugin modules and their dependencies.
+- ModuleFinder.of() is an empty finder for the second lookup location.
+- roots are the names of plugin modules to include in the new configuration.
 
-Configuration resolver kiểm tra requires và tạo đồ thị mô-đun có thể phân giải. Các dependency đã tồn tại trong parent configuration có thể được dùng từ parent; các mô-đun mới được tìm từ finder của plugin.
+The Configuration resolver checks requires and builds a resolvable module graph. Dependencies already present in the parent configuration can be reused from the parent; new modules are discovered via the plugin finder.
 
-Sau đó tạo layer:
+Then create the layer:
 
 ~~~java
 ModuleLayer pluginLayer =
@@ -238,38 +238,38 @@ ModuleLayer pluginLayer =
         .layer();
 ~~~
 
-Layer mới có parent là boot layer. Các mô-đun plugin trong configuration được định nghĩa và nạp bởi class loader do API tạo ra.
+The new layer has the boot layer as its parent. Plugin modules in the configuration are defined and loaded by the class loader created by the API.
 
-### Chọn chiến lược class loader
+### Choosing a Class Loader Strategy
 
-JPMS cung cấp các cách định nghĩa layer phổ biến:
+JPMS provides common ways to define layers:
 
-| API | Cách tổ chức class loader | Khi phù hợp |
+| API | Class Loader Organization | When Suitable |
 |---|---|---|
-| defineModulesWithOneLoader | Một class loader cho các mô-đun trong layer mới | Plugin có quan hệ chặt chẽ, chia sẻ dependency và không cần tách loader riêng |
-| defineModulesWithManyLoaders | Một class loader cho mỗi mô-đun trong layer mới | Cần tách phạm vi nạp lớp giữa các mô-đun |
-| defineModules | Ứng dụng cung cấp hàm ánh xạ tên mô-đun sang class loader | Hệ thống có chiến lược class loader riêng |
+| defineModulesWithOneLoader | One class loader for modules in the new layer | Plugins are closely related, share dependencies, and do not require separate loaders |
+| defineModulesWithManyLoaders | One class loader per module in the new layer | Class loading scope must be separated between modules |
+| defineModules | Application supplies a function mapping module names to class loaders | System has a custom class-loader strategy |
 
-Một loader cho tất cả plugin thường đơn giản hơn. Nhiều loader giúp tách việc nạp lớp nhưng làm cấu hình, giao tiếp và chẩn đoán phức tạp hơn.
+A single loader for all plugins is usually simpler. Multiple loaders separate class loading, but make configuration, communication, and diagnostics more complex.
 
-ModuleLayer và class loader không phải sandbox bảo mật. Plugin không đáng tin cậy không nên được chạy trực tiếp trong cùng tiến trình chỉ vì nó nằm trong một layer riêng. Nếu cần ranh giới tin cậy mạnh, hãy cân nhắc chạy plugin trong tiến trình hoặc môi trường hệ điều hành riêng.
+ModuleLayer and class loaders are not a security sandbox. Untrusted plugins should not be executed directly in the same process merely because they live in a separate layer. If strong trust boundaries are required, consider running plugins in separate processes or OS environments.
 
-## 8. Nạp provider từ đúng ModuleLayer
+## 8. Loading Providers from the Right ModuleLayer
 
-Khi plugin nằm trong child layer, dùng overload nhận ModuleLayer:
+When plugins reside in a child layer, use the overload accepting a ModuleLayer:
 
 ~~~java
 ServiceLoader<Plugin> loader =
         ServiceLoader.load(pluginLayer, Plugin.class);
 ~~~
 
-Đây là điểm quan trọng của mô hình plugin động. ServiceLoader.load(Plugin.class) thông thường dựa trên thread context class loader; nó không thay thế việc chỉ rõ layer khi provider nằm trong một ModuleLayer tùy chỉnh.
+This is an essential point of the dynamic plugin model. Standard ServiceLoader.load(Plugin.class) relies on the thread context class loader; it does not substitute for specifying the layer explicitly when providers live in a custom ModuleLayer.
 
-ServiceLoader.load(pluginLayer, Plugin.class) tìm provider trong layer được chỉ định và các parent layer của nó. Do đó, provider ở child layer có thể được khám phá, đồng thời service type vẫn là lớp Plugin đã được nạp ở parent layer.
+ServiceLoader.load(pluginLayer, Plugin.class) searches for providers in the specified layer and its parent layers. Consequently, providers in the child layer can be discovered while the service type remains the Plugin class loaded in the parent layer.
 
-Việc duyệt provider có tính lazy: provider thường được khởi tạo khi iterator yêu cầu phần tử tiếp theo. Vì vậy, lỗi cấu hình có thể chỉ xuất hiện khi duyệt ServiceLoader chứ không nhất thiết xuất hiện lúc tạo đối tượng ServiceLoader.
+Provider iteration is lazy: a provider is typically instantiated when the iterator requests the next element. Therefore, configuration errors might surface only while iterating the ServiceLoader rather than when creating the ServiceLoader object.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (Plugin plugin : ServiceLoader.load(pluginLayer, Plugin.class)) {
@@ -277,19 +277,19 @@ for (Plugin plugin : ServiceLoader.load(pluginLayer, Plugin.class)) {
 }
 ~~~
 
-Nếu cần xem metadata provider trước khi khởi tạo instance, có thể dùng ServiceLoader.stream() và ServiceLoader.Provider.type(). Điều này hữu ích cho registry muốn kiểm tra annotation hoặc class name trước khi gọi Provider.get().
+If you need to inspect provider metadata before instantiating instances, you can use ServiceLoader.stream() and ServiceLoader.Provider.type(). This is useful for registries that want to inspect annotations or class names before calling Provider.get().
 
-Thứ tự provider không nên được coi là thứ tự ưu tiên nghiệp vụ. Nếu ứng dụng cần thứ tự xác định, hãy lấy provider, đọc metadata như name hoặc priority, rồi sắp xếp theo quy tắc do ứng dụng định nghĩa.
+Provider iteration order should not be treated as business priority order. If an application requires deterministic ordering, retrieve providers, read metadata such as name or priority, and sort according to application-defined rules.
 
-## 9. Ví dụ hoàn chỉnh: host nạp plugin trong child layer
+## 9. Complete Example: Host Loading a Plugin in a Child Layer
 
-Ví dụ gồm ba mô-đun:
+The example consists of three modules:
 
 - com.acme.plugin.api: service interface.
-- com.acme.host: ứng dụng tiêu thụ service.
-- com.acme.plugin.csv: plugin triển khai service.
+- com.acme.host: application consuming the service.
+- com.acme.plugin.csv: plugin implementing the service.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ~~~text
 src/
@@ -325,7 +325,7 @@ public interface Plugin {
 }
 ~~~
 
-### Host module
+### Host Module
 
 src/com.acme.host/module-info.java:
 
@@ -413,9 +413,9 @@ public class Main {
 }
 ~~~
 
-Host thực hiện các bước theo thứ tự: tìm module reference, chọn root có provides đúng service, resolve dependency, tạo layer, rồi nạp provider bằng ServiceLoader overload nhận layer.
+The host performs the steps in sequence: find module references, select roots providing the target service, resolve dependencies, create the layer, and then load providers using the layer-accepting ServiceLoader overload.
 
-### Plugin module
+### Plugin Module
 
 src/com.acme.plugin.csv/module-info.java:
 
@@ -445,43 +445,43 @@ public final class CsvPlugin implements Plugin {
 }
 ~~~
 
-Package com.acme.plugin.csv không cần exports vì host chỉ tương tác qua interface Plugin. Provider được ServiceLoader tạo theo khai báo provides trong module descriptor.
+Package com.acme.plugin.csv does not need exports because the host only interacts through the Plugin interface. Providers are instantiated by ServiceLoader according to the provides declaration in the module descriptor.
 
-### Biên dịch và đóng gói
+### Compiling and Packaging
 
-Mở terminal tại thư mục chứa src/:
+Open a terminal in the directory containing src/:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.acme.plugin.api,com.acme.host,com.acme.plugin.csv
 ~~~
 
-Tạo thư mục chứa mô-đun khởi động và plugin:
+Create directories for startup modules and plugins:
 
 ~~~bash
 mkdir mods
 mkdir plugins
 ~~~
 
-Đóng gói service API và host vào mods:
+Package the service API and host into mods:
 
 ~~~bash
 jar --create --file mods/com.acme.plugin.api.jar -C out/com.acme.plugin.api .
 jar --create --file mods/com.acme.host.jar --main-class com.acme.host.Main -C out/com.acme.host .
 ~~~
 
-Đóng gói plugin riêng vào plugins:
+Package the plugin separately into plugins:
 
 ~~~bash
 jar --create --file plugins/com.acme.plugin.csv.jar -C out/com.acme.plugin.csv .
 ~~~
 
-Kiểm tra provider metadata:
+Verify provider metadata:
 
 ~~~bash
 jar --describe-module --file plugins/com.acme.plugin.csv.jar
 ~~~
 
-Kết quả cần có các dòng tương tự:
+The output should contain lines similar to:
 
 ~~~text
 com.acme.plugin.csv
@@ -490,95 +490,95 @@ requires java.base mandated
 provides com.acme.plugin.api.Plugin with com.acme.plugin.csv.CsvPlugin
 ~~~
 
-### Chạy host
+### Running the Host
 
-Tại thư mục gốc của ví dụ:
+At the root directory of the example:
 
 ~~~bash
 java --module-path mods -m com.acme.host plugins
 ~~~
 
-Host được nạp từ mods. Thư mục plugins được truyền như đối số ứng dụng, nên plugin JAR được tìm và nạp vào child layer lúc chạy.
+The host is loaded from mods. The plugins directory is passed as an application argument, so the plugin JAR is discovered and loaded into a child layer at runtime.
 
-Stdout chính xác với một plugin CSV:
+Exact stdout with one CSV plugin:
 
 ~~~text
 CSV: processed JPMS
 ~~~
 
-Nếu thư mục plugin rỗng, stdout là:
+If the plugin directory is empty, stdout is:
 
 ~~~text
 No plugins found
 ~~~
 
-Ví dụ đã được biên dịch bằng javac --release 17 và chạy trên JDK 24. Plugin CSV được phát hiện từ provides trong descriptor, nạp qua child ModuleLayer và gọi thành công qua service API ở parent layer.
+The example was compiled with javac --release 17 and run on JDK 24. The CSV plugin is discovered from provides in the descriptor, loaded through a child ModuleLayer, and invoked successfully through the service API in the parent layer.
 
-## 10. resolve và resolveAndBind
+## 10. resolve and resolveAndBind
 
-Hai phương thức thường gặp của Configuration là resolve và resolveAndBind.
+Two common methods on Configuration are resolve and resolveAndBind.
 
-- **resolve** phân giải các root module cùng dependency requires của chúng.
-- **resolveAndBind** thực hiện resolution và thêm bước service binding cho các service được sử dụng trong đồ thị mô-đun đang được phân giải.
+- **resolve** resolves root modules and their requires dependencies.
+- **resolveAndBind** performs resolution and adds a service binding step for services used within the module graph being resolved.
 
-Trong ví dụ, host chủ động quét provides để chọn root plugin module. Vì vậy, resolve là đủ: mỗi plugin đã được chọn rõ ràng, và các dependency của plugin được phân giải cùng nó.
+In the example, the host actively scans provides to select root plugin modules. Therefore, resolve is sufficient: each plugin is explicitly selected, and plugin dependencies are resolved alongside it.
 
-resolveAndBind hữu ích khi mô hình resolution cần tự động bổ sung provider cho service được dùng bởi các mô-đun trong đồ thị đang phân giải. Nó không thay thế việc thiết kế root module, kiểm tra plugin directory hoặc gọi ServiceLoader. Hãy chọn phương thức theo cách hệ thống xác định tập mô-đun cần nạp.
+resolveAndBind is useful when the resolution model needs to automatically add providers for services used by modules in the graph being resolved. It does not replace root module design, plugin directory checks, or calling ServiceLoader. Choose the method based on how the system determines the set of modules to load.
 
-## 11. Xử lý lỗi và vận hành plugin
+## 11. Error Handling and Plugin Operations
 
-### Không có plugin
+### No Plugins Present
 
-Không có provider là trạng thái hợp lệ. Host có thể tiếp tục chạy với chức năng cơ bản, hiển thị thông báo hoặc từ chối khởi động tùy yêu cầu sản phẩm.
+Having zero providers is a valid state. The host can continue running with baseline functionality, display a message, or refuse to start depending on product requirements.
 
-### Không tìm thấy dependency
+### Missing Dependencies
 
-ModuleFinder hoặc configuration resolution có thể thất bại nếu plugin thiếu mô-đun được yêu cầu, có module descriptor không hợp lệ hoặc có dependency xung đột.
+ModuleFinder or configuration resolution can fail if a plugin is missing a required module, has an invalid module descriptor, or has conflicting dependencies.
 
-Hãy ghi rõ tên mô-đun và đường dẫn plugin để việc chẩn đoán có thể truy nguyên. Tránh bắt mọi RuntimeException rồi bỏ qua, vì điều đó có thể che mất lỗi cấu hình thật.
+Log the module name and plugin path clearly so diagnostics are traceable. Avoid catching every RuntimeException and ignoring it, as that can mask real configuration bugs.
 
 ### ServiceConfigurationError
 
-ServiceLoader có thể phát sinh ServiceConfigurationError khi provider không hợp lệ, không thể khởi tạo, không đáp ứng service type hoặc khai báo service không nhất quán.
+ServiceLoader can throw ServiceConfigurationError when a provider is invalid, cannot be instantiated, does not satisfy the service type, or has inconsistent service declarations.
 
-Bắt lỗi quanh quá trình duyệt provider. Nếu một plugin bị lỗi, chính sách của host có thể là dừng toàn bộ quá trình nạp hoặc ghi nhận plugin lỗi và tiếp tục với các plugin khác. Chọn chính sách rõ ràng và nhất quán.
+Catch errors around provider iteration. If a plugin fails, host policy may be to halt the entire loading process or record the failing plugin and continue with other plugins. Choose a clear and consistent policy.
 
-### Lỗi khi thực thi plugin
+### Errors During Plugin Execution
 
-Một provider có thể khởi tạo thành công nhưng ném exception trong method nghiệp vụ. Xử lý lỗi này riêng cho từng plugin nếu các plugin độc lập và host cho phép tiếp tục.
+A provider may instantiate successfully yet throw an exception inside a business method. Handle these errors individually per plugin if plugins are independent and the host permits continuation.
 
-Không nên để một plugin làm hỏng toàn bộ quá trình chỉ vì một lỗi đầu vào hoặc lỗi xử lý có thể cô lập.
+One plugin should not break the entire pipeline merely because of an isolated input or processing error.
 
-### Vòng đời và nạp lại plugin
+### Lifecycle and Reloading Plugins
 
-ModuleLayer không có phương thức close để dỡ một plugin ngay lập tức. Việc một layer và class loader có thể được thu hồi phụ thuộc vào việc chúng không còn được tham chiếu, cùng với các thread, context class loader, callback, cache và resource mà plugin đã tạo.
+ModuleLayer has no close method to immediately unload a plugin. Whether a layer and class loader can be reclaimed depends on no references remaining to them, as well as to threads, context class loaders, callbacks, caches, and resources created by the plugin.
 
-Nếu cần reload:
+If reloading is needed:
 
-1. Ngừng gửi request mới đến plugin cũ.
-2. Yêu cầu plugin dừng công việc và đóng resource do nó quản lý.
-3. Dừng thread hoặc executor thuộc plugin theo hợp đồng lifecycle.
-4. Gỡ listener, callback và reference từ host.
-5. Tạo layer mới cho phiên bản plugin mới.
-6. Chỉ giữ reference đến layer cũ khi còn công việc thực sự cần nó.
+1. Stop sending new requests to the old plugin.
+2. Ask the plugin to stop its work and close resources it manages.
+3. Stop threads or executors belonging to the plugin per the lifecycle contract.
+4. Remove listeners, callbacks, and references from the host.
+5. Create a new layer for the new plugin version.
+6. Retain references to the old layer only while active work genuinely still needs it.
 
-Nếu yêu cầu reload hoặc cách ly nghiêm ngặt, chạy mỗi plugin hoặc nhóm plugin trong tiến trình riêng có thể dễ quản lý hơn. Một ModuleLayer riêng tự nó không bảo đảm khả năng unload tức thời hay cô lập bảo mật.
+If strict reloading or isolation is required, running each plugin or group of plugins in a separate process may be easier to manage. A separate ModuleLayer alone does not guarantee immediate unloading or security isolation.
 
-## 12. Những nguyên tắc thiết kế nên giữ
+## 12. Design Principles to Maintain
 
-- Đặt service interface trong mô-đun API ổn định ở parent layer.
-- Host khai báo requires và uses cho service type.
-- Plugin khai báo requires API và provides ... with ... trong module descriptor.
-- Quét metadata trước khi khởi tạo provider.
-- Chọn rõ root module và kiểm tra dependency khi resolve.
-- Dùng ServiceLoader.load(layer, service) cho provider trong custom layer.
-- Không dựa vào thứ tự provider để quyết định ưu tiên nghiệp vụ.
-- Xác định chính sách lỗi riêng cho module resolution, provider creation và lời gọi plugin.
-- Không coi ModuleLayer hoặc class loader là ranh giới bảo mật.
-- Thiết kế lifecycle để host có thể dừng plugin và giải phóng reference khi cần.
+- Place the service interface in a stable API module in a parent layer.
+- Host declares requires and uses for the service type.
+- Plugins declare requires API and provides ... with ... in their module descriptors.
+- Scan metadata before instantiating providers.
+- Explicitly select root modules and check dependencies during resolution.
+- Use ServiceLoader.load(layer, service) for providers in custom layers.
+- Do not rely on provider order to determine business priority.
+- Define separate error policies for module resolution, provider creation, and plugin invocations.
+- Do not treat ModuleLayer or class loaders as a security boundary.
+- Design lifecycles so the host can stop plugins and release references when needed.
 
-## Kết luận
+## Conclusion
 
-JPMS kết hợp module descriptor, ModuleFinder, Configuration, ModuleLayer và ServiceLoader để xây dựng cơ chế plugin động. Service API tạo hợp đồng chung; uses và provides khai báo phía tiêu thụ và cung cấp; ModuleFinder tìm plugin JAR; Configuration.resolve phân giải dependency; ModuleLayer tạo môi trường nạp mô-đun con; ServiceLoader.load(layer, service) tìm provider trong layer đó.
+JPMS combines module descriptors, ModuleFinder, Configuration, ModuleLayer, and ServiceLoader to build a dynamic plugin mechanism. The service API provides a shared contract; uses and provides declare consumer and provider sides; ModuleFinder locates plugin JARs; Configuration.resolve resolves dependencies; ModuleLayer creates the child module loading environment; ServiceLoader.load(layer, service) finds providers in that layer.
 
-Cách tổ chức này cho phép host kiểm soát thời điểm và tập mô-đun được nạp, giữ plugin tách khỏi boot layer và vẫn giao tiếp qua một service API ổn định. Khi triển khai thực tế, hãy bổ sung xử lý lỗi, quản lý vòng đời và kiểm thử dependency để hệ thống plugin hoạt động có thể dự đoán trên các JDK hiện đại.
+This organization gives the host control over when and which modules are loaded, keeps plugins separate from the boot layer, and communicates through a stable service API. In production implementations, add error handling, lifecycle management, and dependency testing so the plugin system behaves predictably on modern JDKs.

@@ -1,40 +1,40 @@
-# CAS mạnh, CAS yếu và thất bại giả trong Java
+# Strong CAS, Weak CAS, and Spurious Failure in Java
 
-## Mục tiêu
+## Goal
 
-Compare-and-set (CAS) là thao tác nguyên tử có điều kiện: chỉ cập nhật một biến khi giá trị hiện tại vẫn bằng giá trị mong đợi. Java cung cấp CAS mạnh và CAS yếu qua các lớp atomic và `VarHandle`.
+Compare-and-set (CAS) is a conditional atomic operation: it updates a variable only if the current value still equals the expected value. Java provides strong CAS and weak CAS through atomic classes and `VarHandle`.
 
-Khác biệt quan trọng nhất:
+The most important difference:
 
-- **CAS mạnh (strong CAS)** không thất bại giả. Nếu giá trị tại thời điểm thao tác bằng giá trị mong đợi, thao tác cập nhật thành công.
-- **CAS yếu (weak CAS)** có thể trả về `false` ngay cả khi giá trị hiện tại vẫn bằng giá trị mong đợi. Đây gọi là *spurious failure* (thất bại giả).
-- Cả hai đều thực hiện phép so sánh và cập nhật nguyên tử khi thành công. Khác biệt về độ mạnh không đồng nghĩa với khác biệt về tính nguyên tử.
-- CAS yếu thường được dùng trong vòng lặp thử lại. Không nên diễn giải một lần trả về `false` của weak CAS như bằng chứng chắc chắn rằng giá trị đã thay đổi.
+- **Strong CAS** does not fail spuriously. If the value at the time of the operation equals the expected value, the update succeeds.
+- **Weak CAS** may return `false` even when the current value still equals the expected value. This is called *spurious failure*.
+- Both perform an atomic comparison and update when they succeed. A difference in strength does not mean a difference in atomicity.
+- Weak CAS is typically used in a retry loop. Do not interpret a single `false` return from weak CAS as conclusive proof that the value has changed.
 
-Với Java 9, `VarHandle` cung cấp các access mode CAS và các biến thể memory ordering. Các lớp như `AtomicInteger`, `AtomicLong` và `AtomicReference` cũng có các phương thức weak CAS với tên nêu rõ thứ tự bộ nhớ.
+Starting in Java 9, `VarHandle` provides CAS access modes and memory ordering variants. Classes such as `AtomicInteger`, `AtomicLong`, and `AtomicReference` also provide weak CAS methods whose names explicitly state the memory ordering.
 
-## 1. CAS hoạt động như thế nào?
+## 1. How Does CAS Work?
 
-Một thao tác CAS nhận ba thành phần:
+A CAS operation takes three components:
 
-1. Biến cần cập nhật.
-2. Giá trị mong đợi (`expected`).
-3. Giá trị mới (`newValue`).
+1. The variable to update.
+2. The expected value (`expected`).
+3. The new value (`newValue`).
 
-Về mặt khái niệm:
+Conceptually:
 
 ~~~text
-nếu current == expected:
+if current == expected:
     current = newValue
-    trả về true
-ngược lại:
-    giữ nguyên current
-    trả về false
+    return true
+else:
+    leave current unchanged
+    return false
 ~~~
 
-Toàn bộ phép so sánh và cập nhật được thực hiện như một thao tác nguyên tử. Hai thread không thể cùng thành công trên cùng một giá trị cũ nếu thao tác của chúng cạnh tranh để thay thế giá trị đó.
+The entire comparison and update executes as a single atomic operation. Two threads cannot both succeed on the same old value if their operations compete to replace that value.
 
-Ví dụ với `AtomicInteger`:
+Example with `AtomicInteger`:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger(10);
@@ -44,62 +44,62 @@ System.out.println(changed);
 System.out.println(counter.get());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 11
 ~~~
 
-Nếu một thread khác đã thay đổi giá trị trước khi CAS diễn ra, `compareAndSet(10, 11)` trả về `false` và không ghi đè giá trị mới của thread kia.
+If another thread already changed the value before the CAS occurs, `compareAndSet(10, 11)` returns `false` and does not overwrite the other thread's new value.
 
-CAS không phải là một phép gán thông thường. Nó kết hợp kiểm tra điều kiện và cập nhật tại cùng một điểm nguyên tử, nhờ đó tránh kiểu lỗi đọc giá trị cũ rồi ghi đè thay đổi của thread khác.
+CAS is not an ordinary assignment. It combines the condition check and the update at a single atomic point, thereby avoiding the bug of reading an old value and overwriting another thread's change.
 
-## 2. CAS mạnh và CAS yếu khác nhau ở đâu?
+## 2. How Do Strong CAS and Weak CAS Differ?
 
-| Đặc điểm | Strong CAS | Weak CAS |
+| Characteristic | Strong CAS | Weak CAS |
 |---|---|---|
-| Cập nhật nguyên tử khi thành công | Có | Có |
-| Chỉ cập nhật nếu giá trị khớp expected | Có | Có |
-| Có thể thất bại giả khi giá trị vẫn khớp | Không | Có |
-| Kết quả false | Giá trị tại điểm nguyên tử không khớp expected | Không khớp expected hoặc thất bại giả |
-| Cách dùng điển hình | Một lần thử cần kết quả thành công/thất bại rõ ràng | Vòng lặp thử lại |
-| Bảo đảm nhanh hơn | Không có | Không có |
+| Atomic update on success | Yes | Yes |
+| Updates only if value matches expected | Yes | Yes |
+| May fail spuriously when value still matches | No | Yes |
+| `false` result | Value at atomic point did not match expected | Mismatch with expected or spurious failure |
+| Typical usage | Single attempt needing clear success/failure result | Retry loop |
+| Guaranteed to be faster | None | None |
 
-Với strong CAS, kết quả `false` cho biết điều kiện so sánh không đúng tại thời điểm thao tác. Với weak CAS, `false` có hai khả năng: giá trị không khớp hoặc thao tác thất bại giả.
+With strong CAS, a `false` result indicates the comparison condition did not hold at the time of the operation. With weak CAS, `false` has two possibilities: the value did not match, or the operation failed spuriously.
 
-Weak CAS được thiết kế để một số nền tảng có thể triển khai thao tác này hiệu quả hơn trong vòng lặp. Tuy nhiên, không có bảo đảm rằng weak CAS luôn nhanh hơn strong CAS trên mọi CPU, JVM hoặc workload. Hãy đo hiệu năng bằng benchmark đại diện trước khi lựa chọn vì lý do tốc độ.
+Weak CAS is designed so that some platforms can implement the operation more efficiently inside a loop. However, there is no guarantee that weak CAS is always faster than strong CAS across all CPUs, JVMs, or workloads. Measure performance with representative benchmarks before choosing it for speed.
 
-## 3. Spurious failure là gì?
+## 3. What Is Spurious Failure?
 
-Spurious failure là trường hợp weak CAS trả về `false` dù giá trị được đọc tại điểm so sánh vẫn bằng `expected`. Đây là hành vi được phép theo hợp đồng API, thường liên quan đến cách phần cứng hoặc runtime thực hiện thao tác nguyên tử dưới cạnh tranh bộ nhớ.
+Spurious failure is the case where weak CAS returns `false` even though the value read at the comparison point still equals `expected`. This is permitted behavior under the API contract, typically related to how hardware or the runtime implements atomic operations under memory contention.
 
-Ví dụ về tình huống có thể xảy ra:
+Example of a situation that can occur:
 
 ~~~text
-Giá trị hiện tại: 10
-expected:         10
-newValue:         11
+Current value: 10
+expected:      10
+newValue:      11
 
 weak CAS:
-    không cập nhật
-    trả về false
+    does not update
+    returns false
 
-Đọc lại:
-    giá trị hiện tại vẫn là 10
+Re-read:
+    current value is still 10
 
-Thử lại weak CAS:
-    cập nhật 10 thành 11
-    trả về true
+Retry weak CAS:
+    updates 10 to 11
+    returns true
 ~~~
 
-Không nên viết mã giả định rằng weak CAS chỉ trả về false khi thread khác đã cập nhật biến. Nếu không thử lại hoặc kiểm tra lại trạng thái, chương trình có thể bỏ qua một cập nhật hợp lệ.
+Do not write code assuming weak CAS only returns `false` when another thread has updated the variable. Without retrying or rechecking the state, a program could skip a valid update.
 
-Spurious failure không phải là mất tính nguyên tử. Mỗi lần gọi vẫn có kết quả nguyên tử: hoặc giá trị được cập nhật theo điều kiện, hoặc không được cập nhật. Điều yếu hơn nằm ở bảo đảm thành công khi điều kiện đang đúng.
+Spurious failure is not a loss of atomicity. Each call still has an atomic outcome: either the value is conditionally updated, or it is not updated. What is weaker is the guarantee of success when the condition holds.
 
-## 4. Strong CAS với VarHandle
+## 4. Strong CAS with VarHandle
 
-`VarHandle.compareAndSet(...)` là strong CAS. Nó cập nhật biến nếu giá trị hiện tại bằng expected và trả về boolean:
+`VarHandle.compareAndSet(...)` is a strong CAS. It updates the variable if the current value equals `expected` and returns a boolean:
 
 ~~~java
 boolean changed = VALUE.compareAndSet(
@@ -109,49 +109,49 @@ boolean changed = VALUE.compareAndSet(
 );
 ~~~
 
-Nếu trả về `true`, cập nhật đã diễn ra. Nếu trả về `false`, giá trị tại thời điểm thao tác không khớp expected; strong CAS không được phép trả về false chỉ vì thất bại giả.
+If it returns `true`, the update occurred. If it returns `false`, the value at the time of the operation did not match `expected`; strong CAS is not allowed to return `false` solely due to spurious failure.
 
-`VarHandle.compareAndSet` có memory effects kiểu volatile: thao tác đọc giá trị để so sánh và ghi giá trị mới tuân theo thứ tự bộ nhớ volatile. Vì vậy, đây là lựa chọn tổng quát khi cần một cập nhật CAS mạnh cùng ordering volatile.
+`VarHandle.compareAndSet` has volatile memory effects: reading the value for comparison and writing the new value follow volatile memory ordering. Therefore, it is the general-purpose choice when a strong CAS update with volatile ordering is needed.
 
-`VarHandle` có thể tham chiếu field instance, field static hoặc phần tử array. Kiểu tọa độ và kiểu giá trị phải khớp với VarHandle được tạo; nếu không, lời gọi có thể phát sinh lỗi kiểu lúc chạy.
+A `VarHandle` can reference an instance field, static field, or array element. The coordinate types and value type must match the `VarHandle` created; otherwise, the call can fail with a runtime type error.
 
-## 5. Weak CAS với VarHandle
+## 5. Weak CAS with VarHandle
 
-Java 9 cung cấp các access mode weak CAS trên `VarHandle`:
+Java 9 provides weak CAS access modes on `VarHandle`:
 
-| Phương thức | Memory effects khi đọc expected | Memory effects khi ghi newValue |
+| Method | Memory Effects Reading `expected` | Memory Effects Writing `newValue` |
 |---|---|---|
 | `weakCompareAndSetPlain` | Plain | Plain |
 | `weakCompareAndSetAcquire` | Acquire | Plain |
 | `weakCompareAndSetRelease` | Plain | Release |
 | `weakCompareAndSet` | Volatile | Volatile |
 
-Tất cả các phương thức trên đều có thể thất bại giả. Suffix mô tả thứ tự bộ nhớ, không biến weak CAS thành strong CAS.
+All of the methods above may fail spuriously. The suffix describes the memory ordering, not turning weak CAS into strong CAS.
 
-Ý nghĩa từng mode:
+Meaning of each mode:
 
-- **Plain:** không tạo ordering liên luồng ngoài các bảo đảm plain của biến.
-- **Acquire:** thao tác đọc có acquire semantics; các thao tác sau nó không được sắp xếp lại về trước lần đọc này.
-- **Release:** thao tác ghi có release semantics; các thao tác trước nó không được sắp xếp lại về sau lần ghi này.
-- **Volatile:** có ordering volatile cho cả phần đọc và ghi.
+- **Plain:** establishes no inter-thread ordering beyond the variable's plain guarantees.
+- **Acquire:** the read operation has acquire semantics; subsequent operations cannot be reordered before this read.
+- **Release:** the write operation has release semantics; preceding operations cannot be reordered after this write.
+- **Volatile:** has volatile ordering for both the read and the write.
 
-Chọn memory mode theo giao thức công bố và đọc dữ liệu giữa các thread. Không giảm ordering từ volatile xuống plain chỉ vì muốn dùng weak CAS; việc đó có thể làm mất quan hệ happens-before mà chương trình đang cần.
+Choose the memory mode according to the protocol for publishing and reading data across threads. Do not downgrade ordering from volatile to plain just to use weak CAS; doing so can break a happens-before relationship that the program relies on.
 
-Một lưu ý: access mode của VarHandle quyết định memory effects cho lần truy cập đó, kể cả khi field được khai báo `volatile`. Khi trộn plain, opaque, acquire/release và volatile trên cùng một biến, phải thiết kế cẩn thận theo Java Memory Model.
+Note: the `VarHandle` access mode determines the memory effects for that access, even when the field is declared `volatile`. When mixing plain, opaque, acquire/release, and volatile on the same variable, design carefully according to the Java Memory Model.
 
-## 6. Các phương thức CAS trong AtomicInteger và AtomicReference
+## 6. CAS Methods in AtomicInteger and AtomicReference
 
-Các lớp atomic cung cấp API dễ dùng hơn khi làm việc với một giá trị cụ thể:
+Atomic classes provide a simpler API when working with a specific value:
 
-- `compareAndSet(expected, newValue)`: strong CAS với volatile memory effects.
-- `weakCompareAndSetPlain(expected, newValue)`: weak CAS với plain effects.
-- `weakCompareAndSetAcquire(expected, newValue)`: weak CAS với acquire read và plain write.
-- `weakCompareAndSetRelease(expected, newValue)`: weak CAS với plain read và release write.
-- `weakCompareAndSetVolatile(expected, newValue)`: weak CAS với volatile effects.
+- `compareAndSet(expected, newValue)`: strong CAS with volatile memory effects.
+- `weakCompareAndSetPlain(expected, newValue)`: weak CAS with plain effects.
+- `weakCompareAndSetAcquire(expected, newValue)`: weak CAS with acquire read and plain write.
+- `weakCompareAndSetRelease(expected, newValue)`: weak CAS with plain read and release write.
+- `weakCompareAndSetVolatile(expected, newValue)`: weak CAS with volatile effects.
 
-Các phương thức weak có tên rõ ràng theo memory ordering giúp người đọc nhận biết hợp đồng bộ nhớ ngay tại chỗ gọi. Những overload này có từ Java 9.
+Weak methods with explicit memory ordering names allow readers to recognize the memory contract directly at the call site. These overloads have existed since Java 9.
 
-Ví dụ với `AtomicInteger`:
+Example with `AtomicInteger`:
 
 ~~~java
 AtomicInteger value = new AtomicInteger(0);
@@ -162,11 +162,11 @@ while (!value.weakCompareAndSetVolatile(expected, expected + 1)) {
 }
 ~~~
 
-Trong ví dụ này, mỗi lần thất bại đều đọc lại giá trị rồi tính expected và giá trị mới cho lần thử tiếp theo. Nếu chỉ cần cập nhật một lần và muốn kết quả false có nghĩa là điều kiện không khớp, dùng `compareAndSet`.
+In this example, each failure re-reads the value and computes `expected` and the new value for the next attempt. If you only need to attempt an update once and want `false` to mean the condition did not match, use `compareAndSet`.
 
-## 7. Dùng weak CAS trong vòng lặp thử lại
+## 7. Using Weak CAS in a Retry Loop
 
-Mẫu phổ biến nhất là đọc giá trị hiện tại, tính giá trị mới rồi thử cập nhật. Nếu weak CAS trả về false, đọc lại và tính lại:
+The most common pattern is to read the current value, compute the new value, and attempt the update. If weak CAS returns `false`, re-read and recompute:
 
 ~~~java
 int increment(AtomicInteger counter) {
@@ -182,15 +182,15 @@ int increment(AtomicInteger counter) {
 }
 ~~~
 
-Vòng lặp có ba bước:
+The loop has three steps:
 
-1. Đọc giá trị hiện tại.
-2. Tính kết quả dựa trên giá trị vừa đọc.
-3. Thử weak CAS; nếu thất bại, lặp lại từ bước đọc.
+1. Read the current value.
+2. Compute the result based on the value just read.
+3. Try weak CAS; if it fails, repeat from the read step.
 
-Không giữ nguyên `expected` và `newValue` cũ vô thời hạn. Nếu lần thử thất bại do cạnh tranh, giá trị mới có thể khác; lần thử tiếp theo phải tính lại dựa trên giá trị hiện tại.
+Do not keep the old `expected` and `newValue` indefinitely. If an attempt fails due to contention, the new value may differ; the next attempt must recompute from the current value.
 
-Có thể thêm `Thread.onSpinWait()` trong vòng lặp retry khi workload phù hợp:
+You can add `Thread.onSpinWait()` inside the retry loop when appropriate for the workload:
 
 ~~~java
 while (!counter.weakCompareAndSetVolatile(current, next)) {
@@ -200,11 +200,11 @@ while (!counter.weakCompareAndSetVolatile(current, next)) {
 }
 ~~~
 
-`Thread.onSpinWait()` là hint cho runtime/CPU trong vòng lặp chờ ngắn, không phải khóa, không bảo đảm thread khác chạy ngay và không thay thế cơ chế đồng bộ. Nếu phải retry quá lâu, cần đánh giá lại thuật toán, contention và khả năng dùng lock hoặc cấu trúc concurrent khác.
+`Thread.onSpinWait()` is a hint to the runtime/CPU during short wait loops; it is not a lock, does not guarantee another thread runs immediately, and does not replace synchronization mechanisms. If retries last too long, re-evaluate the algorithm, contention, and the possibility of using a lock or another concurrent structure.
 
-## 8. Strong CAS cũng thường được dùng trong retry loop
+## 8. Strong CAS Is Also Often Used in Retry Loops
 
-Strong CAS không thất bại giả, nhưng vẫn có thể trả về false do thread khác thay đổi giá trị giữa lần đọc và lần cập nhật. Vì vậy, strong CAS cũng thường xuất hiện trong vòng lặp:
+Strong CAS does not fail spuriously, but it can still return `false` because another thread changed the value between the read and the update. Therefore, strong CAS also frequently appears in loops:
 
 ~~~java
 int increment(AtomicInteger counter) {
@@ -220,16 +220,16 @@ int increment(AtomicInteger counter) {
 }
 ~~~
 
-Khác biệt nằm ở ý nghĩa của mỗi lần thất bại:
+The difference lies in the meaning of each failure:
 
-- Strong CAS thất bại vì giá trị không khớp tại điểm nguyên tử.
-- Weak CAS thất bại vì giá trị không khớp hoặc thao tác thất bại giả.
+- Strong CAS fails because the value did not match at the atomic point.
+- Weak CAS fails because the value did not match or the operation failed spuriously.
 
-Nếu cả hai đều nằm trong retry loop đúng cách, chúng có thể thực hiện cùng một cập nhật logic. Việc chọn weak hay strong phụ thuộc hợp đồng cần thiết, memory ordering và hiệu năng thực tế trên nền tảng triển khai.
+When both are placed in a proper retry loop, they can perform the same logical update. Choosing weak or strong depends on the required contract, memory ordering, and actual performance on the deployment platform.
 
-## 9. compareAndExchange và witness value
+## 9. compareAndExchange and the Witness Value
 
-Java 9 bổ sung `compareAndExchange` trên VarHandle và các lớp atomic tương ứng. Khác với `compareAndSet` trả về boolean, compare-and-exchange trả về giá trị quan sát được tại điểm nguyên tử (witness value).
+Java 9 added `compareAndExchange` on `VarHandle` and the corresponding atomic classes. Unlike `compareAndSet`, which returns a boolean, compare-and-exchange returns the value observed at the atomic point (the witness value).
 
 ~~~java
 int witness = (int) VALUE.compareAndExchange(
@@ -239,37 +239,37 @@ int witness = (int) VALUE.compareAndExchange(
 );
 
 if (witness == expected) {
-    // Cập nhật thành công.
+    // Update succeeded.
 } else {
-    // witness là giá trị quan sát được; dùng nó để tính lần thử tiếp.
+    // witness is the observed value; use it to compute the next attempt.
 }
 ~~~
 
-Đây là strong operation: không có spurious failure. Nếu witness bằng expected, cập nhật đã thành công; nếu khác, witness cung cấp giá trị mà thao tác quan sát được để caller có thể quyết định bước tiếp theo.
+This is a strong operation: there is no spurious failure. If `witness` equals `expected`, the update succeeded; otherwise, `witness` provides the value observed by the operation so the caller can decide the next step.
 
-Các biến thể `compareAndExchangeAcquire` và `compareAndExchangeRelease` cho phép chọn ordering phù hợp. Chọn chúng theo yêu cầu đồng bộ dữ liệu, không chỉ theo tên gọi hoặc giả định rằng ordering yếu hơn luôn nhanh hơn.
+The `compareAndExchangeAcquire` and `compareAndExchangeRelease` variants allow choosing appropriate ordering. Choose them based on data synchronization requirements, not just by name or the assumption that weaker ordering is always faster.
 
-## 10. ABA problem không phải là spurious failure
+## 10. The ABA Problem Is Not Spurious Failure
 
-CAS so sánh giá trị hiện tại với expected. Nếu giá trị thay đổi từ A sang B rồi quay lại A trước khi CAS chạy, phép so sánh có thể thấy A và thành công.
+CAS compares the current value with `expected`. If the value changes from A to B and back to A before CAS executes, the comparison can observe A and succeed.
 
 ~~~text
-Thread 1 đọc A
-Thread 2 đổi A -> B
-Thread 2 đổi B -> A
-Thread 1 CAS(expected=A, new=C) thành công
+Thread 1 reads A
+Thread 2 changes A -> B
+Thread 2 changes B -> A
+Thread 1 CAS(expected=A, new=C) succeeds
 ~~~
 
-Đây là ABA problem. CAS mạnh và CAS yếu đều có thể gặp vấn đề này; nó khác với spurious failure:
+This is the ABA problem. Both strong CAS and weak CAS can encounter this issue; it differs from spurious failure:
 
-- **Spurious failure:** weak CAS trả false dù giá trị vẫn khớp expected.
-- **ABA:** giá trị đã thay đổi trong khoảng thời gian giữa hai lần quan sát nhưng quay lại cùng giá trị expected trước CAS.
+- **Spurious failure:** weak CAS returns `false` even though the value still matches `expected`.
+- **ABA:** the value changed between two observations but returned to the same `expected` value before CAS.
 
-Nếu thuật toán cần phát hiện lịch sử thay đổi, có thể kết hợp giá trị với version/stamp, ví dụ `AtomicStampedReference`, hoặc dùng một thiết kế dữ liệu có version riêng. Việc thêm stamp cần được quản lý nhất quán và phải xem xét cả khả năng version quay vòng.
+If the algorithm needs to detect change history, you can combine the value with a version/stamp, such as `AtomicStampedReference`, or use a data design with a dedicated version. Adding a stamp must be managed consistently and must also account for possible version wrap-around.
 
-## 11. Ví dụ hoàn chỉnh có thể chạy
+## 11. Complete Runnable Example
 
-Tệp `CasStrengthDemo.java`:
+File `CasStrengthDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -316,14 +316,14 @@ public class CasStrengthDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all CasStrengthDemo.java
 java CasStrengthDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 strong CAS success: true
@@ -333,32 +333,32 @@ compareAndExchange witness: 2
 value after exchange: 7
 ~~~
 
-Ví dụ cho thấy strong CAS cập nhật 0 thành 1; lần strong CAS tiếp theo dùng expected cũ nên thất bại. Weak CAS được đặt trong vòng lặp và cập nhật 1 thành 2. Cuối cùng compareAndExchange quan sát witness 2, cập nhật thành 7 và trả về witness đó.
+The example shows strong CAS updating `0` to `1`; the next strong CAS uses the old `expected` and therefore fails. Weak CAS is placed in a loop and updates `1` to `2`. Finally, `compareAndExchange` observes witness `2`, updates to `7`, and returns that witness.
 
-Ví dụ chạy đơn luồng nên không nhất thiết quan sát được spurious failure. Việc không thấy thất bại giả trong một lần chạy không làm mất khả năng weak CAS thất bại giả theo hợp đồng API.
+Because the example runs single-threaded, it will not necessarily observe spurious failure. Not seeing spurious failure in a single run does not eliminate the possibility of weak CAS failing spuriously under the API contract.
 
-## 12. Lỗi thường gặp và checklist
+## 12. Common Pitfalls and Checklist
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Dùng weak CAS một lần rồi coi false là giá trị đã đổi | false có thể là spurious failure | Đọc lại và retry nếu thuật toán yêu cầu cập nhật |
-| Cho rằng strong CAS luôn thành công nếu vừa đọc thấy expected | Thread khác có thể thay đổi giá trị trước thao tác CAS | Kiểm tra boolean và retry theo giá trị mới |
-| Retry nhưng giữ expected cũ | Giá trị hiện tại có thể đã thay đổi | Đọc lại và tính lại newValue trong mỗi vòng |
-| Nhầm spurious failure với ABA | Một bên là false không do mismatch, một bên là giá trị đổi rồi quay lại | Phân tích lịch sử cập nhật và dùng stamp/version khi cần |
-| Chọn weak CAS vì nghĩ luôn nhanh hơn | Hiệu năng phụ thuộc CPU, JVM và contention | Benchmark trên workload thực tế |
-| Dùng plain mode khi cần công bố dữ liệu cho thread khác | Plain không tạo ordering liên luồng cần thiết | Chọn acquire/release hoặc volatile theo giao thức |
-| Nghĩ suffix Acquire/Release làm weak CAS thành strong | Suffix chỉ mô tả memory effects | Vẫn phải xử lý spurious failure |
-| Dùng một lần weak CAS cho quyết định không thể thử lại | Kết quả false không phân biệt mismatch và spurious failure | Dùng strong CAS nếu cần kết quả mismatch rõ ràng |
-| Giả định CAS tự giải quyết mọi vấn đề đồng thời | CAS chỉ bảo vệ một cập nhật có điều kiện | Thiết kế thêm invariant, ordering, retry và xử lý ABA |
+| Calling weak CAS once and treating `false` as value changed | `false` can be a spurious failure | Re-read and retry if the algorithm requires the update |
+| Assuming strong CAS always succeeds if `expected` was just read | Another thread may modify the value before the CAS | Check the boolean and retry with the new value |
+| Retrying while keeping the old `expected` | The current value may have changed | Re-read and recompute `newValue` on every iteration |
+| Confusing spurious failure with ABA | One is `false` without mismatch; the other is a value changing and returning | Analyze update history and use stamp/version when needed |
+| Choosing weak CAS assuming it is always faster | Performance depends on CPU, JVM, and contention | Benchmark on realistic workloads |
+| Using plain mode when publishing data to another thread | Plain lacks necessary inter-thread ordering | Choose acquire/release or volatile according to the protocol |
+| Thinking `Acquire`/`Release` suffixes make weak CAS strong | Suffixes only describe memory effects | Still must handle spurious failure |
+| Using a single weak CAS for a non-retriable decision | A `false` result does not distinguish mismatch from spurious failure | Use strong CAS when a clear mismatch result is needed |
+| Assuming CAS alone solves all concurrency issues | CAS only protects one conditional update | Design invariants, ordering, retries, and ABA handling |
 
-Trước khi chọn CAS, hãy xác định:
+Before choosing CAS, determine:
 
-- Có cần một lần thử với kết quả mismatch rõ ràng hay không.
-- Nếu dùng weak CAS, có thể retry an toàn hay không.
-- Giá trị mới có cần tính lại sau mỗi lần thất bại hay không.
-- Memory ordering cần plain, acquire, release hay volatile.
-- Thuật toán có nhạy với ABA hay không.
-- Contention có thể gây vòng lặp retry dài hay không.
-- Có cần benchmark so sánh strong/weak trên nền tảng chạy thực tế hay không.
+- Whether a single attempt with a clear mismatch result is needed.
+- If using weak CAS, whether retrying is safe.
+- Whether the new value must be recomputed after each failure.
+- Whether memory ordering requires plain, acquire, release, or volatile.
+- Whether the algorithm is sensitive to ABA.
+- Whether contention could cause long retry loops.
+- Whether benchmarking strong vs. weak on the actual runtime platform is needed.
 
-Strong CAS phù hợp khi một lần thử cần ngữ nghĩa thất bại rõ ràng. Weak CAS phù hợp với vòng lặp đã xử lý cả mismatch lẫn spurious failure. Dù chọn loại nào, phải giữ đúng memory ordering và invariant của thuật toán; độ mạnh CAS không thay thế thiết kế đồng bộ tổng thể.
+Strong CAS fits when a single attempt needs clear failure semantics. Weak CAS fits loops that handle both mismatch and spurious failure. Whichever is chosen, maintain the algorithm's memory ordering and invariants; CAS strength does not replace overall synchronization design.

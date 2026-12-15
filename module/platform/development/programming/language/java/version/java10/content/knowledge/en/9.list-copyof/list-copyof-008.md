@@ -1,48 +1,48 @@
-# Danh sách con và các đường sửa đổi qua iterator khi dùng `List.copyOf`
+# Sublists and Modification Paths via Iterators When Using `List.copyOf`
 
-*Chủ đề Java 10 — `List.copyOf`. Bài học sử dụng các quy tắc đang áp dụng trên Java 17+ và các bản Java hiện đại. Trọng tâm: `subList`, `Iterator`, `ListIterator`, các đường sửa đổi gián tiếp, và cách bảo vệ hợp đồng collection không thể sửa.*
+*Java 10 topic — `List.copyOf`. This lesson uses rules currently applicable in Java 17+ and modern Java releases. Focus: `subList`, `Iterator`, `ListIterator`, indirect modification paths, and protecting unmodifiable collection contracts.*
 
-## 1. Kết luận trọng tâm
+## 1. Core Takeaways
 
-`List.copyOf(collection)` (có từ Java 10) tạo một **danh sách không thể sửa** (*unmodifiable list*) chứa các phần tử từ collection nguồn, theo thứ tự duyệt của nguồn. Nếu nguồn bị thay đổi sau đó, nội dung danh sách kết quả **không phản ánh thay đổi ấy**. Những đặc điểm cần hiểu cùng nhau:
+`List.copyOf(collection)` (available since Java 10) creates an **unmodifiable list** containing the elements from the source collection in the source's iteration order. If the source is modified later, the contents of the resulting list **do not reflect those changes**. Key points to understand together:
 
-1. **Không sửa trực tiếp:** `add`, `remove`, `set`, `clear`, `replaceAll`, `sort` và các phương thức thay đổi danh sách không được hỗ trợ.
-2. **Không sửa qua danh sách con:** `subList(from, to)` của danh sách tạo bởi `List.copyOf` cũng là một **danh sách con không thể sửa**.
-3. **Không sửa qua iterator:** gọi `Iterator.remove()`; hoặc `ListIterator.remove()`, `set(...)`, `add(...)` từ iterator của danh sách/`subList` đều bị từ chối bằng `UnsupportedOperationException`.
-4. **Không thể dùng “đường vòng” qua `Collections` hoặc view để vượt qua hạn chế:** các thuật toán đòi thay đổi phần tử/cấu trúc vẫn không thể sửa danh sách đó.
-5. **Không phải deep immutable:** nếu **bản thân phần tử** là một đối tượng mutable, thay đổi đối tượng ấy qua tham chiếu khác có thể khiến giá trị quan sát qua list thay đổi. `List.copyOf` chỉ bảo vệ **cấu trúc/ánh xạ phần tử của danh sách**.
+1. **No direct modification:** `add`, `remove`, `set`, `clear`, `replaceAll`, `sort`, and list-mutating methods are unsupported.
+2. **No modification through a sublist:** `subList(from, to)` on a list created by `List.copyOf` is also an **unmodifiable sublist**.
+3. **No modification through an iterator:** calling `Iterator.remove()`, or `ListIterator.remove()`, `set(...)`, or `add(...)` from an iterator of the list or its `subList`, is rejected with `UnsupportedOperationException`.
+4. **No "workaround" via `Collections` or views to bypass restrictions:** algorithms requiring element or structural changes still cannot mutate that list.
+5. **Not deeply immutable:** if **an element itself** is a mutable object, mutating that object via another reference can change the value observed through the list. `List.copyOf` only protects **the list's structure and element mappings**.
 
-Ví dụ tối giản (các import `java.util.List` và `java.util.Iterator` khi đặt vào lớp Java):
+Minimal example (import `java.util.List` and `java.util.Iterator` when placing in a Java class):
 
 ~~~java
-var names = List.copyOf(List.of("An", "Bình", "Chi"));
-var middle = names.subList(1, 3);   // [Bình, Chi]
+var names = List.copyOf(List.of("An", "Binh", "Chi"));
+var middle = names.subList(1, 3);   // [Binh, Chi]
 var it = middle.iterator();
-System.out.println(it.next());      // Bình
-// it.remove();                      // Biên dịch được, ném UnsupportedOperationException
-// middle.clear();                   // Biên dịch được, ném UnsupportedOperationException
+System.out.println(it.next());      // Binh
+// it.remove();                      // Compiles, throws UnsupportedOperationException
+// middle.clear();                   // Compiles, throws UnsupportedOperationException
 ~~~
 
-Trong bài này, “không sửa được” có nghĩa **API không cho thay đổi cấu trúc/đổi phần tử**, không phải biến `names` hay `middle` thành hằng số ở mức cú pháp, cũng không có nghĩa các object phần tử bất biến sâu.
+In this lesson, "unmodifiable" means **the API forbids structural changes and element slot replacement**, not making `names` or `middle` compile-time constants, nor making element objects deeply immutable.
 
-## 2. Phân biệt ba khái niệm: snapshot, view và copy có thể sửa
+## 2. Distinguishing Three Concepts: Snapshot, View, and Modifiable Copy
 
-Để hiểu vì sao `subList` đôi khi sửa được, đôi khi không, trước tiên cần phân biệt rõ:
+To understand why `subList` is sometimes modifiable and sometimes not, first clearly distinguish:
 
-| Cách tạo | Vai trò | Có phản ánh thay đổi ở nguồn sau đó? | Sửa trực tiếp/qua iterator? |
+| Creation approach | Role | Reflects later changes in source? | Modifiable directly / via iterator? |
 | --- | --- | --- | --- |
-| `List.copyOf(source)` | Kết quả unmodifiable, dạng snapshot về các phần tử/ánh xạ tại lúc sao chép | **Không** đối với thay đổi cấu trúc hoặc thay thế phần tử của nguồn | **Không** |
-| `List.copyOf(source).subList(a,b)` | View phần được chọn của **danh sách đã unmodifiable** | Không phản ánh sửa đổi sau đó ở `source` | **Không** |
-| `source.subList(a,b)` với `source` là `ArrayList` mutable | View được hậu thuẫn bởi chính `source` | **Có**, theo hợp đồng view và giới hạn sửa đổi của backing list | **Có**, nếu thao tác được nguồn hỗ trợ |
-| `Collections.unmodifiableList(source)` | View không sửa được qua wrapper | **Có**; nội dung có thể phản ánh thay đổi ở `source` | **Không** qua wrapper |
-| `Collections.unmodifiableList(source).subList(a,b)` | Subview unmodifiable, dựa trên nguồn mutable | Có thể thấy **thay thế phần tử không làm đổi cấu trúc** của nguồn | **Không** qua subview |
-| `new ArrayList<>(source.subList(a,b))` | Bản sao mutable của phần được chọn | **Không** đối với sửa đổi cấu trúc/thay thế phần tử của nguồn | **Có** trên bản sao |
+| `List.copyOf(source)` | Unmodifiable result, acting as a snapshot of elements/mappings at copy time | **No** for structural changes or element replacements in source | **No** |
+| `List.copyOf(source).subList(a,b)` | View of a selected range of **an already unmodifiable list** | Does not reflect later edits to `source` | **No** |
+| `source.subList(a,b)` where `source` is a mutable `ArrayList` | View backed by `source` itself | **Yes**, per the view contract and backing list's modification limits | **Yes**, if the operation is supported by source |
+| `Collections.unmodifiableList(source)` | View that cannot be modified through the wrapper | **Yes**; contents can reflect changes in `source` | **No** through the wrapper |
+| `Collections.unmodifiableList(source).subList(a,b)` | Unmodifiable subview based on a mutable source | Can observe **non-structural element replacements** of the source | **No** through the subview |
+| `new ArrayList<>(source.subList(a,b))` | Mutable copy of the selected range | **No** for structural edits/element replacements on source | **Yes** on the copy |
 
-`List.copyOf` không nhất thiết **luôn tạo một object mới**: nếu nhận một danh sách đã unmodifiable phù hợp, implementation có thể tái sử dụng nó. Vì vậy, “snapshot” ở đây diễn tả **hợp đồng giá trị không thay đổi theo các sửa đổi của nguồn sau đó**, chứ không cam kết `original != copy` bằng toán tử `==`.
+`List.copyOf` does not necessarily **always create a new object**: if passed an already suitably unmodifiable list, the implementation may reuse it. Thus "snapshot" here describes **a contract where values do not track subsequent source edits**, rather than promising `original != copy` under the `==` operator.
 
-Một lựa chọn thiết kế quan trọng: `subList` **là view**, không tự động đồng nghĩa với **bản sao**. Khả năng sửa được thừa hưởng từ danh sách nền mà view dựa vào. Nếu nền là unmodifiable, view cũng không thể sửa; nếu nền là `ArrayList` mutable, subview có thể sửa trong các điều kiện API cho phép.
+An important design distinction: `subList` **is a view**, not automatically a **copy**. Mutability is inherited from the backing list on which the view is built. If the backing list is unmodifiable, the view is unmodifiable too; if the backing list is a mutable `ArrayList`, the subview can be modified under the conditions permitted by the API.
 
-## 3. `List.copyOf` rồi gọi `subList`: thao tác nào hợp lệ?
+## 3. Calling `List.copyOf` Followed by `subList`: Which Operations Are Valid?
 
 ~~~java
 var original = new ArrayList<>(List.of("A", "B", "C", "D"));
@@ -50,24 +50,24 @@ var stable = List.copyOf(original);  // [A, B, C, D]
 var middle = stable.subList(1, 3); // [B, C]
 ~~~
 
-Các thao tác **đọc** hợp lệ trên `middle`:
+Valid **read** operations on `middle`:
 
 ~~~java
 var first = middle.get(0);              // "B"
 var length = middle.size();             // 2
 var containsC = middle.contains("C");   // true
-var array = middle.toArray();           // Object[] chứa B, C
+var array = middle.toArray();           // Object[] containing B, C
 for (var name : middle) {
     System.out.println(name);
 }
 ~~~
 
-`subList(fromIndex, toIndex)` dùng **chỉ số đầu bao gồm, chỉ số cuối không bao gồm**: đoạn `(1,3)` có phần tử vị trí 1 và 2. `subList(2,2)` là danh sách con rỗng. Chỉ số âm, `toIndex > size` hoặc `fromIndex > toIndex` không hợp lệ, gây `IndexOutOfBoundsException`.
+`subList(fromIndex, toIndex)` uses **inclusive start index, exclusive end index**: range `(1,3)` contains elements at positions 1 and 2. `subList(2,2)` is an empty sublist. Negative indices, `toIndex > size`, or `fromIndex > toIndex` are invalid and throw `IndexOutOfBoundsException`.
 
-Các thao tác **ghi/sửa đổi** không được phép:
+Disallowed **write/modify** operations:
 
 ~~~java
-// Ví dụ CỐ Ý gây UnsupportedOperationException khi chạy:
+// Examples INTENTIONALLY causing UnsupportedOperationException at runtime:
 middle.add("E");
 middle.remove("B");
 middle.set(0, "X");
@@ -76,13 +76,13 @@ middle.replaceAll(String::toLowerCase);
 middle.sort(String::compareTo);
 ~~~
 
-Những dòng trên **không phải một chương trình chạy nối tiếp**: lệnh đầu đã ném ngoại lệ nên các lệnh sau không được thực hiện nếu không bắt lỗi. Mục đích là minh họa: thay vì sửa thành công, mỗi đường ghi sẽ bị từ chối. Đừng hiểu `subList` làm rơi mất tính unmodifiable của `List.copyOf`.
+Those lines **are not a sequential runnable program**: the first statement already throws an exception, so subsequent statements will not run unless caught. The goal is to illustrate that instead of succeeding, each write path is rejected. Do not assume `subList` strips away the unmodifiability of `List.copyOf`.
 
-**Chú ý đặc biệt:** các danh sách của `List.of` và `List.copyOf` là unmodifiable theo hợp đồng: bất kỳ method mutator nào trên chúng đều không được hỗ trợ. Không viết mã dựa trên việc mutator có thể “không làm gì” chỉ vì danh sách rỗng, phần tử không tồn tại hoặc thao tác trông như no-op.
+**Special note:** lists from `List.of` and `List.copyOf` are unmodifiable by contract: any mutator method on them is unsupported. Do not write code assuming a mutator will "do nothing" just because the list is empty, the element is absent, or the operation looks like a no-op.
 
-## 4. Vì sao `Iterator.remove()` không phải cách lách?
+## 4. Why Isn't `Iterator.remove()` a Workaround?
 
-`Iterator<E>` cung cấp `hasNext()`, `next()` và một method tùy chọn `remove()`. **Có method trong interface không có nghĩa collection nền cho phép thực thi**.
+`Iterator<E>` provides `hasNext()`, `next()`, and an optional method `remove()`. **Having a method in the interface does not mean the underlying collection allows executing it**.
 
 ~~~java
 var stable = List.copyOf(List.of("A", "B", "C"));
@@ -92,7 +92,7 @@ System.out.println(iterator.next()); // A
 // iterator.remove();                  // UnsupportedOperationException
 ~~~
 
-Lời gọi `iterator.next()` hợp lệ, nhưng `remove()` cố thay đổi collection mà iterator duyệt. Với list tạo bởi `List.copyOf`, điều đó không được hỗ trợ. Tương tự:
+Calling `iterator.next()` is valid, whereas `remove()` attempts to mutate the collection the iterator traverses. For a list created by `List.copyOf`, that is unsupported. Likewise:
 
 ~~~java
 var part = stable.subList(1, 3); // [B, C]
@@ -101,21 +101,21 @@ iterator.next();
 // iterator.remove();             // UnsupportedOperationException
 ~~~
 
-Không khác biệt giữa iterator của danh sách gốc và iterator của danh sách con về **quyền sửa đổi**. Dù tên phương thức là `iterator.remove` chứ không phải `list.remove`, nó vẫn là phép thay đổi cấu trúc.
+There is no difference between the original list's iterator and the sublist's iterator regarding **modification rights**. Even though the method name is `iterator.remove` rather than `list.remove`, it is still a structural modification.
 
-### Quy tắc vị trí vẫn tồn tại trên iterator mutable
+### Positional Rules Still Apply on Mutable Iterators
 
-Trên `ArrayList` mutable, `Iterator.remove()` chỉ hợp lệ sau `next()` phù hợp và không được gọi lặp `remove()` trước khi tiến sang phần tử khác. Nếu dùng sai trạng thái, có thể ném `IllegalStateException`. Với unmodifiable list, mục tiêu cần nhớ là **quyền sửa không có**; để minh họa chính xác `UnsupportedOperationException`, hãy gọi `next()` trước `remove()` trong bài kiểm thử.
+On a mutable `ArrayList`, `Iterator.remove()` is only valid after an appropriate `next()` call and must not be called repeatedly before advancing to another element. Calling it in the wrong state can throw `IllegalStateException`. With an unmodifiable list, the rule to remember is that **write permission does not exist**; to accurately demonstrate `UnsupportedOperationException`, call `next()` before `remove()` in tests.
 
-## 5. `ListIterator` có ba đường sửa đổi: `remove`, `set`, `add`
+## 5. `ListIterator` Has Three Modification Paths: `remove`, `set`, `add`
 
-`ListIterator<E>` mở rộng khả năng duyệt hai chiều: `next()`, `previous()`, `hasNext()`, `hasPrevious()`, `nextIndex()`, `previousIndex()`. Ngoài việc đọc, interface khai báo **ba** phương thức có thể thay đổi danh sách:
+`ListIterator<E>` extends traversal bidirectionally: `next()`, `previous()`, `hasNext()`, `hasPrevious()`, `nextIndex()`, and `previousIndex()`. Beyond reading, the interface declares **three** methods that can modify the list:
 
-- `remove()`: loại phần tử cuối cùng được trả về bởi `next()` hoặc `previous()` khi trạng thái iterator cho phép.
-- `set(E e)`: thay thế phần tử cuối cùng được trả về khi trạng thái iterator cho phép.
-- `add(E e)`: chèn phần tử mới tại vị trí hiện tại của iterator.
+- `remove()`: removes the last element returned by `next()` or `previous()` when iterator state allows.
+- `set(E e)`: replaces the last element returned when iterator state allows.
+- `add(E e)`: inserts a new element at the iterator's current position.
 
-Đối với `List.copyOf` hoặc `subList` của nó, **cả ba đều không được hỗ trợ**:
+For `List.copyOf` or its `subList`, **all three are unsupported**:
 
 ~~~java
 var stable = List.copyOf(List.of("A", "B", "C"));
@@ -133,11 +133,11 @@ var adder = view.listIterator();
 // adder.add("X");        // UnsupportedOperationException
 ~~~
 
-Các method duyệt `previous()`/`next()` vẫn dùng được khi vị trí hợp lệ. Danh sách unmodifiable không chặn **đọc**, chỉ chặn những cách sửa nó. Không nên đoán rằng `ListIterator.set` được phép vì nó “chỉ đổi phần tử chứ không thêm/xóa”: **thay thế phần tử cũng là sửa đổi**.
+Traversal methods `previous()`/`next()` still work at valid positions. Unmodifiable lists do not block **reading**, only ways of modifying them. Do not guess that `ListIterator.set` is allowed because it "only changes an element without adding/removing": **replacing an element is also modification**.
 
-## 6. Ví dụ hoàn chỉnh, biên dịch và chạy được trên Java 17+
+## 6. Complete Example, Compilable and Runnable on Java 17+
 
-Chương trình sau chứng minh đầy đủ: `List.copyOf` tạo danh sách ổn định khi nguồn bị thay phần tử; `subList` vẫn unmodifiable; cả bốn đường sửa đổi `Iterator.remove`, `ListIterator.set/remove/add` bị chặn; còn `ArrayList.subList` có thể sửa qua iterator và làm thay đổi nguồn.
+The following program thoroughly demonstrates: `List.copyOf` creates a stable list when source elements are replaced; `subList` remains unmodifiable; all four modification paths `Iterator.remove` and `ListIterator.set/remove/add` are blocked; whereas `ArrayList.subList` can modify via an iterator and mutate the source.
 
 ~~~java
 // File: CopyOfSubListDemo.java
@@ -206,14 +206,14 @@ public class CopyOfSubListDemo {
 }
 ~~~
 
-Lưu chính xác tên tệp `CopyOfSubListDemo.java`, chạy với JDK 17+:
+Save with the exact filename `CopyOfSubListDemo.java` and run with JDK 17+:
 
 ~~~bash
 javac --release 17 CopyOfSubListDemo.java
 java CopyOfSubListDemo
 ~~~
 
-Đầu ra chuẩn:
+Standard output:
 
 ~~~text
 snapshot = [A, B, C, D]
@@ -231,26 +231,26 @@ snapshot still = [A, B, C, D]
 readOnlyView subList = [Updated, D]
 ~~~
 
-**Diễn giải:**
+**Interpretation:**
 
-1. `source` lúc đầu là `ArrayList<String>` mutable. `snapshot` được tạo từ `List.copyOf(source)`; `middle` là đoạn phần tử 1..2 của snapshot.
-2. `source.set(1, "Changed")` **không** làm `snapshot` hay `middle` thay đổi. Mối quan hệ là snapshot giá trị, không phải view trực tiếp của `source`.
-3. `iterator.next()` đọc được `"B"`. `iterator.remove()` bị chặn dù iterator đã ở trạng thái có phần tử để xóa.
-4. `ListIterator.set`, `remove` và `add` mỗi thao tác được thử trên **một iterator mới**, tránh lẫn lỗi trạng thái với việc không hỗ trợ sửa.
-5. `middle.clear()` cũng bị chặn. Không thể dựa vào `subList` để xóa một đoạn của `snapshot`.
-6. Trái ngược, `editableSubList` lấy từ `source` mutable; gọi `mutableIterator.remove()` xóa phần tử `"Changed"` ngay ở `source`. Sau đó nguồn còn `[A, C, D]`.
-7. `new ArrayList<>(middle)` tạo một danh sách mutable tách biệt. Gọi `detached.add("E")` thành công, snapshot gốc vẫn là `[A, B, C, D]`.
-8. `Collections.unmodifiableList(source)` là wrapper/view; phần con `viewSubList` **quan sát** thay đổi `source.set(1, "Updated")` không làm đổi số phần tử. Bởi vậy nó in `[Updated, D]`. Đây là một ví dụ có chủ đích về **non-structural change**; đừng suy rộng ra rằng việc sửa cấu trúc backing list từ ngoài subList là an toàn.
+1. `source` starts as a mutable `ArrayList<String>`. `snapshot` is created from `List.copyOf(source)`; `middle` is the slice of elements 1..2 of `snapshot`.
+2. `source.set(1, "Changed")` does **not** alter `snapshot` or `middle`. The relationship is a value snapshot, not a direct view of `source`.
+3. `iterator.next()` reads `"B"`. `iterator.remove()` is blocked even though the iterator is in a state with an element available to remove.
+4. `ListIterator.set`, `remove`, and `add` are each tested on **a fresh iterator**, avoiding mixing state errors with unsupported modification.
+5. `middle.clear()` is also blocked. You cannot rely on `subList` to clear a range of `snapshot`.
+6. By contrast, `editableSubList` is taken from mutable `source`; calling `mutableIterator.remove()` removes `"Changed"` directly in `source`. Afterward the source has `[A, C, D]`.
+7. `new ArrayList<>(middle)` creates a detached mutable list. Calling `detached.add("E")` succeeds, while the original snapshot remains `[A, B, C, D]`.
+8. `Collections.unmodifiableList(source)` is a wrapper/view; its subview `viewSubList` **observes** the `source.set(1, "Updated")` change that does not alter element count. Therefore it prints `[Updated, D]`. This is an intentional example of a **non-structural change**; do not generalize that structurally modifying the backing list outside a `subList` is safe.
 
-Method `expectUoe` chỉ dùng cho ví dụ để phát hiện đúng loại ngoại lệ. Nó không in nội dung thông báo lỗi cụ thể, vì message/stack trace có thể khác giữa các phiên bản JDK.
+The `expectUoe` method is used solely in this example to detect the right exception type. It does not print specific error messages, since messages or stack traces may differ across JDK versions.
 
-## 7. `source.subList` của danh sách mutable: view có thể sửa nguồn
+## 7. `source.subList` on a Mutable List: A View That Can Modify the Source
 
-Với `ArrayList` mutable, `subList` cho phép nhiều thao tác thay đổi **được phép ở parent list**, ví dụ:
+On a mutable `ArrayList`, `subList` allows many modification operations **supported by the parent list**, for example:
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B", "C", "D", "E"));
-var range = source.subList(1, 4); // [B, C, D], là view
+var range = source.subList(1, 4); // [B, C, D], a view
 
 range.set(0, "X");       // source: [A, X, C, D, E]
 range.remove(1);         // source: [A, X, D, E]
@@ -261,7 +261,7 @@ it.next();               // X
 it.remove();             // source: [A, D, Y, E]
 ~~~
 
-`range` thay đổi cả parent vì đây là một view được backing bởi `source`. Trái lại, nếu chọn:
+`range` mutates the parent as well because it is a view backed by `source`. Conversely, if you do:
 
 ~~~java
 var stable = List.copyOf(source);
@@ -269,26 +269,26 @@ var range = stable.subList(1, 3);
 // range.remove(0); // UnsupportedOperationException
 ~~~
 
-thì khả năng sửa không xuất hiện chỉ vì method cùng tên `subList`. **Đối tượng list nền và hợp đồng mutability mới là điểm khác biệt**.
+then mutability does not magically appear just because the method shares the name `subList`. **The underlying list object and its mutability contract are what make the difference**.
 
-### Một lỗi đặc biệt: sửa backing list trực tiếp khi đang dùng `subList`
+### A Special Pitfall: Modifying the Backing List Directly While Using `subList`
 
-Theo `List.subList`, nếu list nền bị **thay đổi cấu trúc** theo cách không thực hiện thông qua sublist, ý nghĩa hành vi của sublist có thể trở nên **không xác định** theo hợp đồng API:
+According to `List.subList`, if the backing list is **structurally modified** in any way other than via the returned sublist, the semantics of the sublist become **undefined** under the API contract:
 
 ~~~java
 var base = new ArrayList<>(List.of("A", "B", "C"));
 var part = base.subList(0, 2); // View [A, B]
-base.add("D");                 // Sửa cấu trúc bên ngoài part
-// Không nên tiếp tục dùng part và giả định nó vẫn hợp lệ.
+base.add("D");                 // Structural edit outside part
+// Do not continue using part and assume it remains valid.
 ~~~
 
-Trên một số triển khai, thao tác tiếp theo trên `part` có thể gây `ConcurrentModificationException`; **không được viết code phụ thuộc chắc chắn sẽ có ngoại lệ đó**. Cảnh báo này là giới hạn của view mutable, **không phải** lỗi tồn tại ở một `List.copyOf(source)` độc lập sau khi nguồn thay đổi.
+On some implementations, subsequent operations on `part` may throw `ConcurrentModificationException`; **do not write code relying on that exception being guaranteed**. This warning is a limitation of mutable views, **not** a bug present in an independent `List.copyOf(source)` after the source changes.
 
-Nếu cần tính ổn định trước thay đổi của nguồn, hãy snapshot phần mong muốn thành một danh sách riêng, ví dụ `List.copyOf(base.subList(0, 2))`, trong khi nguồn còn ở trạng thái hợp lệ.
+If stability against source changes is needed, snapshot the desired range into a separate list, e.g. `List.copyOf(base.subList(0, 2))`, while the source is still in a valid state.
 
-## 8. Lấy snapshot của một đoạn thay vì lưu subview
+## 8. Taking a Snapshot of a Range Instead of Storing a Subview
 
-Giả sử chỉ cần phần tử vị trí `from` đến ngay trước `to` của nguồn:
+Suppose you only need elements from `from` up to just before `to` of the source:
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B", "C", "D"));
@@ -296,33 +296,33 @@ var selected = source.subList(1, 3); // Mutable view [B, C]
 var result = List.copyOf(selected);  // Unmodifiable snapshot [B, C]
 
 source.set(1, "Changed");
-// result vẫn là [B, C]
+// result is still [B, C]
 ~~~
 
-Đây thường là cách viết tốt khi một method muốn **trả về phần dữ liệu đã chọn, nhưng không cho caller sửa và không phản ánh thay đổi từ source sau đó**. Lưu ý:
+This is often a good idiom when a method wants to **return a selected slice of data without letting callers modify it and without reflecting later changes to `source`**. Notes:
 
-- `List.copyOf` từ chối `null`: nếu collection nguồn chứa một phần tử `null`, kết quả không được tạo và `NullPointerException` phát sinh.
-- `subList` có giới hạn chỉ số; cần xác định `from` và `to` hợp lệ trước khi gọi.
-- Nếu `source` mutable đang bị thay đổi đồng thời, việc lấy sublist rồi copy **không tự bảo đảm atomic**; bảo vệ truy cập nguồn theo chiến lược thread-safe phù hợp.
-- Snapshot không có nghĩa deep copy các object phần tử.
+- `List.copyOf` rejects `null`: if the source collection contains a `null` element, no result is created and `NullPointerException` is thrown.
+- `subList` has index bounds; ensure valid `from` and `to` before calling.
+- If mutable `source` is being modified concurrently, taking a sublist and copying **is not automatically atomic**; protect source access using an appropriate thread-safety strategy.
+- A snapshot does not mean deep-copying element objects.
 
-Phân biệt hai cách:
+Distinguish two approaches:
 
 ~~~java
 var selectedView = List.copyOf(source).subList(1, 3);
 var selectedCopy = List.copyOf(source.subList(1, 3));
 ~~~
 
-Cả hai đều cho kết quả unmodifiable và không phản ánh những thay đổi cấu trúc/thay thế phần tử được thực hiện sau đó trên `source`. Nhưng biểu thức đầu tạo/giữ một list unmodifiable đại diện toàn bộ nguồn rồi lấy view đoạn; biểu thức sau lấy view mutable của đoạn nguồn tại thời điểm sao chép và tạo snapshot cho đoạn. Không dựa vào giả định đối tượng trung gian nào được cấp phát hay `==` giữa các kết quả.
+Both produce an unmodifiable result that does not reflect structural edits or element replacements subsequently performed on `source`. However, the first expression creates/holds an unmodifiable list representing the entire source and then takes a range view; the second takes a mutable view of the source range at copy time and creates a snapshot of that range. Do not rely on assumptions about which intermediate objects are allocated or `==` between results.
 
-## 9. Muốn sửa một phần của `List.copyOf` thì làm thế nào?
+## 9. How Do You Edit Part of a `List.copyOf`?
 
-**Không thể sửa trực tiếp list đã xuất bản qua `subList` hoặc iterator**. Hãy tạo một danh sách mutable mới một cách chủ đích, sửa nó, rồi xuất bản lại nếu cần:
+**You cannot directly modify an already-published list via `subList` or an iterator**. Intentionally create a new mutable list, modify it, and republish if needed:
 
 ~~~java
 var published = List.copyOf(List.of("A", "B", "C", "D"));
-var editing = new ArrayList<>(published); // Bản sao mutable
-editing.subList(1, 3).clear();          // Xóa B, C ở bản sao
+var editing = new ArrayList<>(published); // Mutable copy
+editing.subList(1, 3).clear();          // Remove B, C in the copy
 editing.add("E");
 
 var updatedPublication = List.copyOf(editing);
@@ -330,14 +330,14 @@ var updatedPublication = List.copyOf(editing);
 // updatedPublication: [A, D, E]
 ~~~
 
-Đoạn này minh họa mẫu **copy → modify → publish**:
+This snippet illustrates the **copy → modify → publish** pattern:
 
-1. Tạo working copy mutable bằng `new ArrayList<>(published)`.
-2. Thực hiện thao tác cần sửa, ví dụ `subList.clear` hoặc `ListIterator.set/remove/add`, trên bản sao đó.
-3. Gọi `List.copyOf` để xuất bản một unmodifiable snapshot mới.
-4. Không ghi đè bằng suy nghĩ “`published` cũng đã sửa”; nó vẫn giữ giá trị cũ.
+1. Create a mutable working copy with `new ArrayList<>(published)`.
+2. Perform needed modifications, such as `subList.clear` or `ListIterator.set/remove/add`, on that copy.
+3. Call `List.copyOf` to publish a new unmodifiable snapshot.
+4. Do not mistakenly assume "`published` was modified too"; it retains its old values.
 
-Nếu chỉ cần sửa một đoạn:
+If only a slice needs editing:
 
 ~~~java
 var readOnly = List.copyOf(List.of("A", "B", "C", "D"));
@@ -345,30 +345,30 @@ var editableSegment = new ArrayList<>(readOnly.subList(1, 3));
 editableSegment.set(0, "X");
 editableSegment.add("Y");
 // editableSegment: [X, C, Y]
-// readOnly vẫn: [A, B, C, D]
+// readOnly still: [A, B, C, D]
 ~~~
 
-Đây là cách thay thế an toàn khi nhu cầu là **chỉnh sửa dữ liệu riêng** chứ không phải chọc thủng tính unmodifiable của đối tượng gốc.
+This is a safe alternative when the need is **editing a private copy of data** rather than breaking the original object's unmodifiability.
 
-## 10. Những đường sửa đổi gián tiếp khác cũng bị chặn
+## 10. Other Indirect Modification Paths Are Also Blocked
 
-Không chỉ `add` hoặc `remove` mới thay đổi danh sách. Với đối tượng trả từ `List.copyOf` và sublist của nó, không thể dùng những đường khác như:
+Not only `add` or `remove` modify a list. For an object returned by `List.copyOf` and its sublists, other paths cannot be used either:
 
-| Đường thử sửa | Ví dụ | Kết quả có ý nghĩa |
+| Attempted modification path | Example | Meaningful outcome |
 | --- | --- | --- |
-| API list | `list.set(0, "X")`, `list.clear()` | `UnsupportedOperationException` |
-| API sublist | `list.subList(1,3).clear()` | `UnsupportedOperationException` |
-| Iterator | `list.iterator().remove()` | Không hỗ trợ; để test đúng, gọi `next()` trước |
-| ListIterator | `set`, `remove`, `add` | Không hỗ trợ; với `set/remove`, nên gọi `next()` trước |
-| Default mutators | `replaceAll`, `sort`, `removeIf` | Không được phép sửa list unmodifiable |
-| API Collections | `Collections.sort(list)`, `Collections.reverse(list)`, `Collections.fill(list,"X")` | Không thể dùng để thay đổi phần tử của list unmodifiable |
-| Stream/lambda | `list.stream().forEach(...)` | Chỉ duyệt phần tử; không trao quyền sửa list |
-| Biến thứ hai trỏ cùng list | `var alias = list; alias.add("X")` | Alias không làm thay đổi quyền sửa |
-| Ép kiểu giao diện | `Collection<String> c = list; c.clear()` | Đổi kiểu tham chiếu không đổi mutability |
+| List API | `list.set(0, "X")`, `list.clear()` | `UnsupportedOperationException` |
+| Sublist API | `list.subList(1,3).clear()` | `UnsupportedOperationException` |
+| Iterator | `list.iterator().remove()` | Unsupported; to test properly, call `next()` first |
+| ListIterator | `set`, `remove`, `add` | Unsupported; for `set/remove`, call `next()` first |
+| Default mutators | `replaceAll`, `sort`, `removeIf` | Not permitted to modify an unmodifiable list |
+| Collections API | `Collections.sort(list)`, `Collections.reverse(list)`, `Collections.fill(list,"X")` | Cannot be used to modify elements of an unmodifiable list |
+| Stream/lambda | `list.stream().forEach(...)` | Only traverses elements; grants no list modification rights |
+| Second variable pointing to same list | `var alias = list; alias.add("X")` | Aliasing does not change modification permissions |
+| Casting to another interface | `Collection<String> c = list; c.clear()` | Changing reference type does not change mutability |
 
-Các thao tác đọc như `get`, `contains`, `indexOf`, `stream`, `forEach`, `iterator.next`, `ListIterator.previous` vẫn có thể thực hiện hợp lệ theo các điều kiện chỉ số/định vị của mỗi method.
+Read operations such as `get`, `contains`, `indexOf`, `stream`, `forEach`, `iterator.next`, and `ListIterator.previous` still execute validly subject to each method's index/position preconditions.
 
-**Về Collections.sort/reverse/shuffle:** đó là các thuật toán thay đổi thứ tự/phần tử thông qua các phép cập nhật. Nếu cần trình tự được sắp xếp, hãy sao chép:
+**Regarding `Collections.sort/reverse/shuffle`:** those are algorithms that mutate order/elements through updates. If a sorted sequence is needed, copy first:
 
 ~~~java
 var stable = List.copyOf(List.of("C", "A", "B"));
@@ -377,11 +377,11 @@ sorted.sort(String::compareTo);
 var sortedReadOnly = List.copyOf(sorted); // [A, B, C]
 ~~~
 
-Không truyền danh sách unmodifiable trực tiếp vào thuật toán yêu cầu thay đổi. Với `removeIf` và các default methods, chỉ dựa vào hợp đồng không sửa được của list; đừng dựa vào việc một số implementation có thể kiểm tra/đi qua các phần tử theo thứ tự khác nhau trước khi báo lỗi.
+Do not pass an unmodifiable list directly into algorithms requiring mutation. With `removeIf` and default methods, rely only on the list's unmodifiable contract; do not rely on whether some implementation inspects or traverses elements in a particular order before failing.
 
-## 11. “Unmodifiable” không đồng nghĩa “deep immutable” hoặc “thread-safe”
+## 11. "Unmodifiable" Does Not Mean "Deeply Immutable" or "Thread-Safe"
 
-Giả sử một phần tử là đối tượng có thể sửa:
+Suppose an element is a mutable object:
 
 ~~~java
 var item = new StringBuilder("A");
@@ -390,49 +390,49 @@ item.append("B");
 System.out.println(stable.get(0)); // AB
 ~~~
 
-`stable.set(0, new StringBuilder("X"))` không được phép, nhưng `StringBuilder` được giữ bên trong list vẫn thay đổi khi tham chiếu `item` bên ngoài gọi `append`. `subList` chứa phần tử đó cũng có thể quan sát thay đổi.
+`stable.set(0, new StringBuilder("X"))` is disallowed, yet the `StringBuilder` held inside the list still changes when the external `item` reference calls `append`. A `subList` containing that element will observe the change as well.
 
-Khi ứng dụng cần **bất biến sâu**, hãy thiết kế phần tử immutable hoặc sao chép cả phần tử theo chính sách cụ thể. Cũng đừng coi `List.copyOf` là giải pháp đồng bộ mọi tương tác giữa các luồng. Nó cung cấp hợp đồng unmodifiable với cấu trúc list; tính an toàn khi các object phần tử bị chia sẻ và sửa đồng thời vẫn cần được xem xét riêng.
+When an application requires **deep immutability**, design immutable elements or copy elements according to a specific policy. Likewise, do not treat `List.copyOf` as a solution for synchronizing all interactions across threads. It provides an unmodifiable contract for the list structure; safety when element objects are shared and mutated concurrently must still be evaluated separately.
 
-### Không dùng `==` làm kiểm thử snapshot
+### Do Not Use `==` as a Snapshot Test
 
-Kết quả của `List.of`/`List.copyOf` và sublist của chúng có đặc tính *value-based* trong tài liệu API. Không dựa vào danh tính object, không dùng chính list đó làm khóa để khóa đồng bộ, và không kiểm thử giả định hai lần gọi luôn có `==` khác nhau. Kiểm tra **giá trị/hành vi**, ví dụ `equals`, `size`, việc không bị ảnh hưởng bởi sửa đổi nguồn và việc mutator bị từ chối.
+Results of `List.of`/`List.copyOf` and their sublists are specified as *value-based* in the API documentation. Do not rely on object identity, do not use the list itself as a synchronization lock monitor, and do not write tests assuming two calls always yield different `==` references. Test **values/behavior**, such as `equals`, `size`, immunity to source edits, and rejection of mutators.
 
-### `null` và `copyOf`
+### `null` and `copyOf`
 
-`List.copyOf` không nhận một collection chứa phần tử `null`. Cũng không thể dùng `subList` của list đó để “tạo một giá trị null” rồi vẫn nói đây là list từ `copyOf`. Nếu nguồn là `ArrayList` cho phép null, `List.copyOf(source.subList(a,b))` sẽ từ chối nếu **đoạn được chọn** có null; chính sách cần rõ ở ranh giới dữ liệu.
+`List.copyOf` rejects a collection containing a `null` element. Nor can you use its `subList` to "produce a null value" and still call it a list from `copyOf`. If the source is an `ArrayList` that permits null, `List.copyOf(source.subList(a,b))` will reject it if **the selected range** contains null; policy must be clear at data boundaries.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Nhầm lẫn | Sửa lại cách hiểu |
+| Misconception | Corrected understanding |
 | --- | --- |
-| “`subList` luôn tạo ArrayList mới.” | Không. `subList` tạo view của một đoạn list, không phải lời cam kết tạo copy. |
-| “Danh sách con của `List.copyOf` sửa được vì nó là view.” | Sai. View đó vẫn unmodifiable như list nền. |
-| “Dùng `iterator.remove` sẽ lách được `List.copyOf`.” | Sai. Iterator không cấp quyền sửa vượt quá collection nền. |
-| “`ListIterator.set` chỉ thay phần tử nên cho phép.” | Sai. `set` là mutator và bị từ chối. |
-| “`ListIterator.add` không cần next nên chắc thêm được.” | Sai. Dù API cho phép gọi khi định vị phù hợp trên mutable list, nó vẫn bị từ chối trên unmodifiable list. |
-| “Không thể xóa dải bằng `subList.clear` trên ArrayList.” | Có thể. Nó sửa trực tiếp mutable backing list, nhưng không dùng được trên `List.copyOf`. |
-| “`Collections.unmodifiableList(source)` tạo snapshot.” | Không. Đó là read-only view và có thể phản ánh sửa đổi của backing list. |
-| “`List.copyOf` chắc chắn tạo object mới.” | Không được giả định; kết quả có thể tái sử dụng list unmodifiable phù hợp. |
-| “Unmodifiable đồng nghĩa phần tử immutable.” | Sai. Các phần tử tham chiếu tới object mutable vẫn có thể đổi trạng thái. |
-| “Cứ sửa backing ArrayList ngoài subList là subList cập nhật an toàn.” | Sai với sửa đổi cấu trúc: hợp đồng `subList` không bảo đảm hành vi. |
-| “`ConcurrentModificationException` luôn xuất hiện khi view bị invalid.” | Không được cam kết; fail-fast là cơ chế phát hiện best-effort ở nhiều implementation. |
-| “Dùng `var` làm list thành mutable.” | Sai. `var` chỉ suy luận kiểu tĩnh của biến cục bộ, không đổi hợp đồng API. |
+| "`subList` always creates a new `ArrayList`." | No. `subList` creates a view of a list range, not a promise to copy. |
+| "A sublist of `List.copyOf` is modifiable because it is a view." | False. That view remains unmodifiable like its backing list. |
+| "Using `iterator.remove` bypasses `List.copyOf`." | False. An iterator does not grant modification rights beyond the underlying collection. |
+| "`ListIterator.set` only replaces an element so it is allowed." | False. `set` is a mutator and is rejected. |
+| "`ListIterator.add` does not need `next` so it must be able to add." | False. Even though the API allows calling it when positioned appropriately on a mutable list, it is still rejected on an unmodifiable list. |
+| "You cannot clear a range using `subList.clear` on an `ArrayList`." | You can. It directly modifies the mutable backing list, though it does not work on `List.copyOf`. |
+| "`Collections.unmodifiableList(source)` creates a snapshot." | No. It is a read-only view and can reflect backing list edits. |
+| "`List.copyOf` definitely creates a new object." | Do not assume this; the result may reuse a suitable unmodifiable list. |
+| "Unmodifiable means elements are immutable." | False. Elements referencing mutable objects can still change state. |
+| "Editing the backing `ArrayList` outside `subList` always updates the `subList` safely." | False for structural edits: the `subList` contract does not guarantee behavior. |
+| "`ConcurrentModificationException` always appears when a view is invalidated." | Not guaranteed; fail-fast is a best-effort detection mechanism in many implementations. |
+| "Using `var` makes the list mutable." | False. `var` only infers the local variable's static type and does not alter the API contract. |
 
-## 13. Bài thực hành và đáp án
+## 13. Practice Exercises and Answers
 
-**Bài 1.** Cho:
+**Exercise 1.** Given:
 
 ~~~java
 var readOnly = List.copyOf(List.of("A", "B", "C"));
 var part = readOnly.subList(0, 2);
 ~~~
 
-Hỏi: `part.add("X")` và `part.listIterator().add("X")` có thành công không?
+Question: Do `part.add("X")` and `part.listIterator().add("X")` succeed?
 
-**Đáp án:** Không. Cả hai đều là phép sửa list/sublist unmodifiable và ném `UnsupportedOperationException` nếu được thực thi. `part` vẫn chứa `[A, B]`.
+**Answer:** No. Both are modifications to an unmodifiable list/sublist and throw `UnsupportedOperationException` if executed. `part` still contains `[A, B]`.
 
-**Bài 2.** Cho:
+**Exercise 2.** Given:
 
 ~~~java
 var src = new ArrayList<>(List.of(1, 2, 3));
@@ -440,11 +440,11 @@ var stable = List.copyOf(src);
 src.set(1, 99);
 ~~~
 
-Hỏi: `stable.get(1)` bằng gì?
+Question: What does `stable.get(1)` equal?
 
-**Đáp án:** `2`. `List.copyOf` đã tạo kết quả không phản ánh việc sau đó nguồn thay phần tử ở chỉ số 1.
+**Answer:** `2`. `List.copyOf` produced a result that does not reflect the subsequent replacement at index 1 in the source.
 
-**Bài 3.** Cho:
+**Exercise 3.** Given:
 
 ~~~java
 var src = new ArrayList<>(List.of("A", "B", "C"));
@@ -454,11 +454,11 @@ it.next();
 it.remove();
 ~~~
 
-Hỏi: `src` còn gì?
+Question: What remains in `src`?
 
-**Đáp án:** `[A, C]`. `part` là mutable backed view; iterator xóa phần tử đầu của sublist, tức `"B"` ở nguồn.
+**Answer:** `[A, C]`. `part` is a mutable-backed view; the iterator removes the first element of the sublist, which is `"B"` in the source.
 
-**Bài 4.** Cho:
+**Exercise 4.** Given:
 
 ~~~java
 var immutable = List.copyOf(List.of("X", "Y"));
@@ -467,59 +467,59 @@ it.next();
 // it.set("Z");
 ~~~
 
-Nếu bỏ chú thích ở dòng cuối?
+If the last line is uncommented?
 
-**Đáp án:** `UnsupportedOperationException`. `next` chỉ làm thay đổi trạng thái vị trí của iterator, không biến `set` thành phép hợp lệ trên unmodifiable list.
+**Answer:** `UnsupportedOperationException`. `next` only advances the iterator's position state; it does not make `set` valid on an unmodifiable list.
 
-**Bài 5.** Viết đoạn mã tạo một danh sách có thể sửa từ phần tử 1 tới 2 của snapshot:
+**Exercise 5.** Write a snippet creating a modifiable list from elements 1 through 2 of a snapshot:
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 var stable = List.copyOf(List.of("A", "B", "C", "D"));
 var editable = new ArrayList<>(stable.subList(1, 3));
-editable.add("E");  // [B, C, E], stable không đổi
+editable.add("E");  // [B, C, E], stable unchanged
 ~~~
 
-**Bài 6.** Đoạn sau an toàn không?
+**Exercise 6.** Is the following snippet safe?
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B", "C"));
 var view = source.subList(0, 2);
 source.add("D");
-// Tiếp tục sử dụng view
+// Continue using view
 ~~~
 
-**Đáp án:** Không nên. `source.add` là sửa đổi cấu trúc từ ngoài `view`; ý nghĩa thao tác với sublist sau đó không được bảo đảm. Thay bằng việc chỉ sửa qua view cho hoạt động mong muốn, hoặc tạo snapshot độc lập trước khi sửa source.
+**Answer:** It should not be done. `source.add` is a structural modification outside `view`; subsequent sublist behavior is not guaranteed. Instead, either modify solely through the view for the intended operation, or create an independent snapshot before modifying `source`.
 
-**Bài 7.** `Collections.unmodifiableList(source).subList(0,2)` và `List.copyOf(source).subList(0,2)` có giống nhau không?
+**Exercise 7.** Are `Collections.unmodifiableList(source).subList(0,2)` and `List.copyOf(source).subList(0,2)` the same?
 
-**Đáp án:** Cả hai đều không cho caller sửa qua sublist, nhưng **khác việc phản ánh thay đổi nguồn**: wrapper là view dựa vào `source`, còn kết quả `List.copyOf` không phản ánh sửa đổi của nguồn sau khi copy. Cần phân biệt ngữ cảnh non-structural và structural của backing list.
+**Answer:** Both prevent callers from modifying through the sublist, yet they **differ in reflecting source changes**: the wrapper is a view backed by `source`, whereas the `List.copyOf` result does not reflect source edits after copying. Distinguish non-structural and structural contexts of the backing list.
 
-**Bài 8.** Nếu `List.copyOf` chứa `StringBuilder`, gọi `append` trên `StringBuilder` gốc có ảnh hưởng giá trị in ra không?
+**Exercise 8.** If `List.copyOf` contains a `StringBuilder`, does calling `append` on the original `StringBuilder` affect the printed value?
 
-**Đáp án:** Có thể có. `List.copyOf` không tạo bản sao sâu của object phần tử, chỉ bảo vệ cấu trúc list.
+**Answer:** Potentially yes. `List.copyOf` does not deep-copy element objects; it only protects list structure.
 
-## 14. Checklist khi thiết kế API trả về một phần danh sách
+## 14. Checklist When Designing an API Returning Part of a List
 
-- Bạn cần **view có cập nhật theo nguồn** hay **snapshot ổn định**?
-- Đối tượng nguồn có thể sửa không? Có luồng nào khác đồng thời thay đổi không?
-- Bạn muốn bảo vệ khỏi cả `list.set`, `subList.clear`, `iterator.remove` và `listIterator.set/add/remove` chưa?
-- Chỉ số `from` và `to` đã được kiểm tra hợp lệ chưa?
-- Phần dữ liệu được chọn có chứa `null` (khi dùng `List.copyOf` sẽ bị từ chối) không?
-- Các phần tử có mutable không, và có cần snapshot sâu ở cấp phần tử không?
-- Có kiểm thử cả thao tác đọc được phép và thao tác sửa bị từ chối chưa?
-- Người gọi có thực sự cần sửa **bản sao** không? Khi đó trả `new ArrayList<>(...)` có thể phù hợp hơn.
-- Bạn đã tránh dựa vào `==`, thứ tự cấp phát, thông báo lỗi hoặc việc `ConcurrentModificationException` luôn xuất hiện chưa?
+- Do you need a **view updating with the source** or a **stable snapshot**?
+- Is the source object mutable? Can other threads modify it concurrently?
+- Have you protected against all of `list.set`, `subList.clear`, `iterator.remove`, and `listIterator.set/add/remove`?
+- Have the `from` and `to` indices been validated?
+- Does the selected slice contain `null` (which will be rejected when using `List.copyOf`)?
+- Are the elements mutable, and is a deep snapshot needed at the element level?
+- Have you tested both allowed read operations and rejected modification operations?
+- Do callers actually need to modify **a copy**? In that case returning `new ArrayList<>(...)` may fit better.
+- Have you avoided relying on `==`, allocation order, error messages, or `ConcurrentModificationException` always being thrown?
 
-## 15. Nguồn tham khảo chính thức còn hiệu lực
+## 15. Authoritative, Currently Applicable References
 
-- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): mô tả Unmodifiable Lists, `copyOf`, `subList`, các optional operations và quy tắc view. Đặc biệt, tài liệu xác nhận các sublist của danh sách từ `List.of`/`List.copyOf` cũng nằm trong nhóm unmodifiable, hỗ trợ `RandomAccess`.
-- [Java SE API — `ListIterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ListIterator.html): `next`/`previous`, `remove`, `set` và `add` cùng điều kiện trạng thái.
-- [Java SE API — `Iterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): phương thức `remove` là optional operation.
-- [Java SE API — `ArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): `subList` được hậu thuẫn bởi danh sách nguồn, sửa thông qua view và giới hạn khi sửa trực tiếp backing list.
-- [Java SE API — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): wrapper unmodifiable là read-only view, không phải snapshot.
-- [JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): bối cảnh unmodifiable collection factories, vẫn áp dụng trong JDK hiện đại.
-- [Java Language Specification — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): quy tắc dùng `var` cho biến cục bộ, không ảnh hưởng mutability của list.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): describes Unmodifiable Lists, `copyOf`, `subList`, optional operations, and view rules. In particular, the documentation confirms that sublists of lists from `List.of`/`List.copyOf` are also unmodifiable and support `RandomAccess`.
+- [Java SE API — `ListIterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ListIterator.html): `next`/`previous`, `remove`, `set`, and `add` along with state preconditions.
+- [Java SE API — `Iterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): the `remove` method is an optional operation.
+- [Java SE API — `ArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): `subList` backed by the source list, modifying through the view, and limitations when modifying the backing list directly.
+- [Java SE API — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): unmodifiable wrapper is a read-only view, not a snapshot.
+- [JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): background on unmodifiable collection factories, still applicable in modern JDKs.
+- [Java Language Specification — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): rules for `var` on local variables, which does not affect list mutability.
 
-**Ghi nhớ:** `List.copyOf` chặn cả **đường sửa trực tiếp** lẫn **đường sửa gián tiếp qua `subList`, `Iterator` và `ListIterator`**. Một `subList` chỉ có quyền sửa nếu list nền thực sự hỗ trợ thao tác đó. Muốn chỉnh sửa dữ liệu đã được xuất bản dưới dạng unmodifiable, hãy tạo **bản sao mutable riêng**, chỉnh sửa bản sao và xuất bản kết quả mới khi cần.
+**Remember:** `List.copyOf` blocks both **direct modification paths** and **indirect modification paths via `subList`, `Iterator`, and `ListIterator`**. A `subList` only permits modification if the underlying list actually supports that operation. To modify data already published as unmodifiable, create **a separate mutable copy**, modify that copy, and publish a new result when needed.

@@ -1,34 +1,34 @@
-# Thiết lập CPU, memory limit và heap phù hợp trong container
+# Setting Appropriate CPU, Memory Limits, and Heap in Containers
 
-Khi chạy Java 21 trong Docker hoặc Kubernetes, cần cấu hình CPU và memory limit sao cho JVM hiểu đúng tài nguyên container được cấp, đồng thời giữ đủ bộ nhớ cho heap và các vùng native. Heap không phải toàn bộ memory của process: metaspace, code cache, thread stack, direct buffer, thư viện native và hoạt động của garbage collector cũng tiêu thụ memory nằm trong giới hạn container.
+When running Java 21 in Docker or Kubernetes, CPU and memory limits must be configured so that the JVM accurately understands the container's allocated resources while leaving enough memory for both the heap and native regions. The heap is not the entire memory footprint of the process: metaspace, code cache, thread stacks, direct buffers, native libraries, and garbage collector activity also consume memory within the container limit.
 
-Một cấu hình tốt bắt đầu từ resource limit của container, sau đó đo workload thực tế để chọn heap, số processor JVM nhìn thấy và kích thước thread pool. Không có một tỷ lệ heap hoặc số CPU cố định phù hợp cho mọi ứng dụng. Hãy kiểm tra hành vi của JVM trong đúng runtime Java 21, dưới cùng giới hạn tài nguyên mà production sử dụng.
+A solid configuration starts from the container's resource limits, then measures the real workload to choose heap size, the number of processors visible to the JVM, and thread pool sizes. There is no single fixed heap ratio or CPU count that fits every application. Always verify JVM behavior in the exact Java 21 runtime under the same resource limits used in production.
 
-## 1. Phân biệt CPU request, CPU limit, memory request và memory limit
+## 1. Distinguishing CPU Request, CPU Limit, Memory Request, and Memory Limit
 
-Trong Kubernetes, `requests` và `limits` có vai trò khác nhau:
+In Kubernetes, `requests` and `limits` serve different roles:
 
-| Tài nguyên | Request | Limit |
+| Resource | Request | Limit |
 |---|---|---|
-| CPU | Lượng CPU dùng để lập lịch Pod và tính mức chia sẻ CPU khi tranh chấp | Giới hạn CPU qua quota; container có thể bị throttling khi vượt phần CPU được phép trong chu kỳ |
-| Memory | Lượng memory dùng để lập lịch Pod và tính mức ưu tiên khi node thiếu memory | Giới hạn memory cgroup; vượt giới hạn có thể khiến process bị kernel OOM killer kết thúc |
+| CPU | CPU amount used for Pod scheduling and calculating CPU share weights during contention | CPU cap enforced via quota; the container may be throttled when exceeding its allowed CPU share within a period |
+| Memory | Memory amount used for Pod scheduling and determining priority when a node runs low on memory | cgroup memory limit; exceeding the limit can cause the kernel OOM killer to terminate the process |
 
-Ví dụ:
+Example:
 
-- `requests.cpu: "500m"` tương đương nửa CPU theo đơn vị Kubernetes.
-- `limits.cpu: "2"` cho phép container dùng tối đa tương đương hai CPU theo quota.
-- `requests.memory: "512Mi"` dùng cho lập lịch.
-- `limits.memory: "1Gi"` đặt giới hạn memory của container.
+- `requests.cpu: "500m"` equals half a CPU in Kubernetes units.
+- `limits.cpu: "2"` allows the container to consume up to the equivalent of two CPUs under quota.
+- `requests.memory: "512Mi"` is used for scheduling.
+- `limits.memory: "1Gi"` sets the container's memory limit.
 
-CPU limit thường tạo ra throttling thay vì kết thúc process. Memory limit là giới hạn cứng hơn: khi memory bị tính vào cgroup vượt mức cho phép, kernel có thể kill process trong container.
+A CPU limit typically causes throttling rather than killing the process. A memory limit is a harder boundary: when memory charged to the cgroup exceeds the allowed limit, the kernel may kill processes inside the container.
 
-Không nhầm CPU request với số CPU JVM nhìn thấy. HotSpot thường dựa vào giới hạn CPU thực tế của container (quota/cpuset) để xác định processor count; request chủ yếu ảnh hưởng scheduler và CPU shares. Nếu request là 500m nhưng limit là 2 CPU, JVM có thể nhìn thấy giới hạn gần 2 CPU chứ không phải 0.5 CPU.
+Do not confuse CPU request with the number of CPUs the JVM sees. HotSpot typically uses the container's actual CPU limit (quota/cpuset) to determine processor count; requests mainly affect the scheduler and CPU shares. If the request is `500m` while the limit is `2` CPUs, the JVM can see a limit close to `2` CPUs rather than `0.5` CPU.
 
-## 2. Docker và cgroup giới hạn tài nguyên như thế nào?
+## 2. How Docker and cgroups Enforce Resource Limits
 
-Docker và Kubernetes trên Linux sử dụng cgroups để giới hạn và thống kê tài nguyên. JVM cần đọc được cgroup để tính toán ergonomics phù hợp với container.
+Docker and Kubernetes on Linux use cgroups to limit and account for resources. The JVM needs to read cgroup information to compute container-appropriate ergonomics.
 
-Ví dụ chạy container với giới hạn:
+Example running a container with limits:
 
 ```bash
 docker run --rm \
@@ -37,74 +37,74 @@ docker run --rm \
   my-java-app:21
 ```
 
-Trong ví dụ này, container có memory limit 1 GiB và CPU quota tương đương hai CPU. Docker cũng hỗ trợ cấu hình CPU affinity bằng `--cpuset-cpus` nếu cần giới hạn container chạy trên một tập CPU cụ thể.
+In this example, the container has a 1 GiB memory limit and a CPU quota equivalent to two CPUs. Docker also supports CPU affinity configuration via `--cpuset-cpus` if you need to restrict the container to a specific set of CPUs.
 
-Trên Linux, thông tin cgroup thường có các file như:
+On Linux, cgroup information commonly appears in files such as:
 
-| cgroup v2 | cgroup v1 thường gặp | Ý nghĩa |
+| cgroup v2 | Common cgroup v1 | Meaning |
 |---|---|---|
-| `memory.max` | `memory.limit_in_bytes` | Giới hạn memory |
-| `memory.current` | `memory.usage_in_bytes` | Memory đang được tính cho cgroup |
-| `cpu.max` | `cpu.cfs_quota_us` và `cpu.cfs_period_us` | CPU quota và period |
-| `cpu.stat` | `cpu.stat` | Thống kê sử dụng/throttling CPU |
-| `cpuset.cpus.effective` | `cpuset.cpus` | Tập CPU được phép chạy |
+| `memory.max` | `memory.limit_in_bytes` | Memory limit |
+| `memory.current` | `memory.usage_in_bytes` | Memory currently charged to the cgroup |
+| `cpu.max` | `cpu.cfs_quota_us` and `cpu.cfs_period_us` | CPU quota and period |
+| `cpu.stat` | `cpu.stat` | CPU usage and throttling statistics |
+| `cpuset.cpus.effective` | `cpuset.cpus` | Set of CPUs allowed to run on |
 
-Đường dẫn thực tế phụ thuộc cách runtime mount cgroup và namespace của container. Không nên giả định mọi image đều nhìn thấy cùng một cây thư mục cgroup.
+Actual paths depend on how the runtime mounts cgroups and configures container namespaces. Do not assume every image sees the exact same cgroup directory tree.
 
-Lưu ý rằng `memory.current`/`memory.usage_in_bytes` là số liệu của cgroup, không chỉ riêng Java heap hay RSS của một process. Tùy cấu hình, memory được tính còn có thể bao gồm process khác trong cùng cgroup và page cache. Vì vậy, khi so sánh số liệu JVM với container metrics, hãy xác định rõ phạm vi của từng chỉ số.
+Note that `memory.current`/`memory.usage_in_bytes` is a cgroup-level metric, not solely the Java heap or a single process's RSS. Depending on configuration, charged memory can also include other processes in the same cgroup and page cache. Therefore, when comparing JVM metrics against container metrics, clarify the scope of each measurement.
 
-## 3. Bật và xác minh container awareness của HotSpot
+## 3. Enabling and Verifying HotSpot Container Awareness
 
-HotSpot trên Linux có hỗ trợ nhận biết giới hạn container. Tùy chọn `-XX:+UseContainerSupport` được bật mặc định trong các cấu hình HotSpot Linux hiện hành, bao gồm Java 21. Khi hoạt động, JVM có thể dùng giới hạn CPU và memory từ cgroup cho các quyết định ergonomics.
+HotSpot on Linux supports recognizing container limits. The `-XX:+UseContainerSupport` option is enabled by default in current HotSpot Linux configurations, including Java 21. When active, the JVM can use cgroup CPU and memory limits for ergonomic decisions.
 
-Có thể chỉ định tường minh khi cần làm rõ cấu hình:
+You can specify it explicitly when you want the configuration to be unmistakable:
 
 ```bash
 java -XX:+UseContainerSupport -jar application.jar
 ```
 
-Nếu tùy chọn này bị tắt bằng `-XX:-UseContainerSupport`, JVM có thể dựa trên tài nguyên host thay vì giới hạn container. Điều đó có thể khiến heap hoặc số thread JVM tính toán lớn hơn mức container thực sự được cấp.
+If this option is disabled with `-XX:-UseContainerSupport`, the JVM may fall back to host resources instead of container limits. That can cause the JVM to size the heap or thread counts larger than what the container is actually granted.
 
-Để xem thông tin hệ thống và container mà JVM nhận diện:
+To inspect the system and container information detected by the JVM:
 
 ```bash
 java -XshowSettings:system -version
 ```
 
-Để kiểm tra khi ứng dụng đang chạy, có thể xem thông tin JVM:
+To inspect a running application, check JVM information with:
 
 ```bash
 jcmd <pid> VM.info
 jcmd <pid> VM.flags
 ```
 
-Khi cần chẩn đoán chi tiết quá trình phát hiện container, có thể bật unified logging trong một lần chạy điều tra:
+When detailed diagnostics of container detection are needed, enable unified logging during an investigative run:
 
 ```bash
 java -Xlog:os+container=trace -jar application.jar
 ```
 
-Mức trace tạo nhiều thông tin, vì vậy nên dùng trong thời gian chẩn đoán và giảm log sau khi đã xác nhận JVM nhận đúng giới hạn.
+The trace level produces a large volume of output, so use it during investigation and lower the log level once you confirm the JVM detects the expected limits.
 
-## 4. CPU limit ảnh hưởng đến JVM như thế nào?
+## 4. How CPU Limits Affect the JVM
 
-CPU limit thường được thực thi bằng quota trong một khoảng thời gian. Nếu container dùng hết quota trước khi chu kỳ mới bắt đầu, các thread có thể bị throttled dù host vẫn còn CPU rảnh.
+CPU limits are usually enforced via quota over a time period. If a container exhausts its quota before the next period begins, threads can be throttled even when the host still has idle CPU capacity.
 
-Điều này ảnh hưởng đến:
+This affects:
 
-- Thread xử lý request và các executor của ứng dụng.
-- Các thread GC chạy song song hoặc concurrent.
-- JIT compiler và các tác vụ runtime.
-- ForkJoinPool và những framework lấy số processor để chọn parallelism.
-- Độ trễ khi tải tăng hoặc có nhiều thread cạnh tranh CPU.
+- Application request-handling threads and executors.
+- Parallel or concurrent GC threads.
+- JIT compilers and runtime background tasks.
+- `ForkJoinPool` and frameworks that read the processor count to set parallelism.
+- Latency when load rises or multiple threads compete for CPU.
 
-Khi CPU quota quá thấp, pause GC có thể dài hơn do collector có ít CPU để hoàn thành pha song song. Tác vụ concurrent của GC cũng có thể cạnh tranh với business thread, khiến throughput và latency thay đổi.
+When CPU quota is too low, GC pauses may lengthen because the collector has fewer CPU cycles to complete parallel phases. Concurrent GC work can also contend with business threads, changing throughput and latency.
 
-CPU limit không phải là cấu hình số thread của ứng dụng. Một container có hai CPU vẫn có thể tạo hàng trăm thread; số thread cần được kiểm soát theo loại workload, blocking behavior và memory headroom.
+A CPU limit does not configure the application's thread count. A container with two CPUs can still spawn hundreds of threads; thread counts must be controlled based on workload type, blocking behavior, and memory headroom.
 
-## 5. Kiểm soát số processor JVM sử dụng
+## 5. Controlling the Number of Processors Used by the JVM
 
-`Runtime.getRuntime().availableProcessors()` trả về số processor mà JVM đang sử dụng cho một số quyết định runtime. Đây là số hữu ích để kiểm tra JVM có nhận giới hạn container hay không:
+`Runtime.getRuntime().availableProcessors()` returns the number of processors the JVM uses for certain runtime decisions. This is a useful value to check whether the JVM recognizes container limits:
 
 ```java
 public class RuntimeResources {
@@ -122,75 +122,75 @@ public class RuntimeResources {
 }
 ```
 
-Nếu JVM nhìn thấy số CPU lớn hơn mong đợi, hãy kiểm tra cgroup, CPU quota, cpuset và trạng thái `UseContainerSupport`.
+If the JVM sees more CPUs than expected, check cgroups, CPU quota, cpuset, and the `UseContainerSupport` status.
 
-### 5.1. Dùng ActiveProcessorCount khi cần override
+### 5.1. Using ActiveProcessorCount when an override is needed
 
-`-XX:ActiveProcessorCount=N` cho phép chỉ định số processor mà JVM dùng cho ergonomics, kể cả khi JVM đang chạy trong container:
+`-XX:ActiveProcessorCount=N` lets you specify the processor count the JVM uses for ergonomics, even when running inside a container:
 
 ```bash
 java -XX:ActiveProcessorCount=2 -jar application.jar
 ```
 
-Tùy chọn này ảnh hưởng đến các quyết định như số worker của GC và parallelism mà một số API runtime báo cáo. Nó không tạo thêm CPU, không thay đổi quota cgroup và không ngăn container bị throttled.
+This option affects decisions such as the number of GC workers and the parallelism reported by some runtime APIs. It does not create extra CPUs, change cgroup quota, or prevent container throttling.
 
-Chỉ override khi có lý do đo được, chẳng hạn JVM nhận số CPU không phù hợp với quota thực tế hoặc ứng dụng cần cố định parallelism. Giá trị nên nhất quán với CPU limit và cách phân bổ tải. Không đặt số lớn hơn quota chỉ để tăng thread; nhiều thread hơn không làm tăng năng lực CPU khi container đã bị giới hạn.
+Only override when there is a measured reason, such as the JVM detecting an unsuitable CPU count for the actual quota or the application requiring fixed parallelism. The value should align with the CPU limit and load distribution. Do not set a value higher than the quota just to spawn more threads; more threads do not increase CPU capacity once the container is capped.
 
-### 5.2. CPU quota nhỏ hơn một core
+### 5.2. CPU quota smaller than one core
 
-Ví dụ Kubernetes đặt CPU limit `500m`. Đây là quota tương đương nửa CPU, nhưng `availableProcessors()` là số nguyên. JVM có thể biểu diễn năng lực CPU theo số processor nguyên dựa trên quy tắc ergonomics của phiên bản runtime.
+Suppose Kubernetes sets a CPU limit of `500m`. That is a quota equivalent to half a CPU, yet `availableProcessors()` returns an integer. The JVM represents CPU capacity as an integer processor count according to the runtime version's ergonomic rules.
 
-Vì vậy, cần kiểm tra giá trị thực tế và hành vi throttling thay vì suy luận rằng `500m` chắc chắn làm `availableProcessors()` trả về 0.5. Nếu cần điều chỉnh parallelism cho phù hợp với quota, cân nhắc `-XX:ActiveProcessorCount=1`, sau đó đo throughput và latency dưới tải đại diện.
+Therefore, verify the actual value and throttling behavior rather than assuming `500m` somehow makes `availableProcessors()` return `0.5`. If you need to align parallelism with the quota, consider `-XX:ActiveProcessorCount=1`, then measure throughput and latency under representative load.
 
-## 6. Heap không phải toàn bộ memory của container
+## 6. Heap Is Not All Container Memory
 
-Memory limit của container bao phủ nhiều loại bộ nhớ ngoài Java heap. Một process Java có thể dùng:
+A container's memory limit covers many memory regions beyond the Java heap. A Java process can use:
 
-- **Java heap:** object được quản lý bởi garbage collector.
-- **Metaspace:** metadata của class.
-- **Code cache:** mã máy do JIT compiler sinh.
-- **Thread stacks:** stack native của platform thread. Virtual thread không giữ một native stack riêng cho toàn bộ vòng đời; stack của chúng được lưu dưới dạng dữ liệu trên heap, còn carrier platform thread vẫn có native stack.
-- **Direct buffers:** vùng memory ngoài heap, ví dụ NIO.
-- **Native memory:** thư viện JNI, runtime, allocator và các thành phần native khác.
-- **GC internal structures:** dữ liệu và cấu trúc phục vụ collector.
-- **Agent và profiler:** bộ nhớ do công cụ giám sát hoặc instrumentation sử dụng.
+- **Java heap:** objects managed by the garbage collector.
+- **Metaspace:** class metadata.
+- **Code cache:** native machine code generated by the JIT compiler.
+- **Thread stacks:** native stacks of platform threads. Virtual threads do not hold a dedicated native stack for their entire lifetime; their stacks are stored as data on the heap, while carrier platform threads still have native stacks.
+- **Direct buffers:** off-heap memory regions, such as NIO buffers.
+- **Native memory:** JNI libraries, runtime internals, allocators, and other native components.
+- **GC internal structures:** data and structures supporting the collector.
+- **Agents and profilers:** memory used by monitoring or instrumentation tools.
 
-Do đó, đặt `-Xmx` bằng memory limit của container là cấu hình nguy hiểm. Heap có thể chưa chạm Xmx nhưng tổng process memory vẫn vượt giới hạn cgroup, dẫn đến OOM kill.
+Consequently, setting `-Xmx` equal to the container memory limit is dangerous. Total process memory can exceed the cgroup limit before the heap even reaches `Xmx`, resulting in an OOM kill.
 
-Có thể hình dung ngân sách:
+Think of the budget as:
 
 `Container memory limit >= heap + non-heap/native + safety headroom`
 
-Trong đó non-heap/native phải được đo dưới workload gần production. Headroom dành cho dao động allocation, thread tăng, tải đột biến, JIT, GC và các thành phần native.
+Here, non-heap/native memory must be measured under a near-production workload. Headroom accounts for allocation spikes, thread growth, traffic bursts, JIT, GC, and native components.
 
-## 7. Chọn heap bằng Xms và Xmx
+## 7. Choosing Heap Size with Xms and Xmx
 
-Hai tùy chọn phổ biến:
+Two common options:
 
-- `-Xms`: kích thước heap ban đầu.
-- `-Xmx`: kích thước heap tối đa.
+- `-Xms`: initial heap size.
+- `-Xmx`: maximum heap size.
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xms256m -Xmx640m -jar application.jar
 ```
 
-Trong cấu hình này, heap ban đầu là 256 MiB và không tăng vượt 640 MiB. Các giá trị trên chỉ minh họa; cần chọn dựa trên live set, allocation rate, GC behavior và memory limit.
+In this configuration, the initial heap is 256 MiB and will not grow past 640 MiB. These values are illustrative only; choose them based on live set size, allocation rate, GC behavior, and the memory limit.
 
-Không nên đặt `-Xmx` bằng toàn bộ memory limit. Ví dụ container có limit 1 GiB nhưng heap max cũng 1 GiB thì JVM không còn đủ khoảng trống cho metaspace, thread stack, direct buffer và native memory.
+Do not set `-Xmx` equal to the entire memory limit. For example, if a container has a 1 GiB limit and max heap is also 1 GiB, the JVM has insufficient room for metaspace, thread stacks, direct buffers, and native memory.
 
-Đặt `-Xms` bằng `-Xmx` có thể giảm việc thay đổi kích thước heap trong runtime, nhưng cũng có thể khiến JVM commit nhiều heap sớm hơn. Chỉ dùng khi đã hiểu tác động tới memory footprint và thời gian khởi động. Với container có memory limit chặt, cần kiểm tra mức memory thực tế sau startup.
+Setting `-Xms` equal to `-Xmx` can reduce runtime heap resizing, but it can also cause the JVM to commit more heap earlier. Use it only when you understand the impact on memory footprint and startup time. For containers with tight memory limits, check actual memory usage after startup.
 
-## 8. Dùng MaxRAMPercentage để đặt heap theo memory container
+## 8. Using MaxRAMPercentage to Size Heap Relative to Container Memory
 
-Thay vì cố định `-Xmx`, HotSpot hỗ trợ các tùy chọn percentage:
+Instead of hardcoding `-Xmx`, HotSpot supports percentage options:
 
-- `-XX:MaxRAMPercentage`: tỷ lệ memory tối đa JVM dùng để tính maximum heap.
-- `-XX:InitialRAMPercentage`: tỷ lệ dùng để tính initial heap khi không chỉ định `-Xms`.
-- `-XX:MinRAMPercentage`: tỷ lệ tối đa dùng để tính heap trong các cấu hình memory nhỏ theo quy tắc ergonomics của HotSpot; đây không phải kích thước heap tối thiểu.
+- `-XX:MaxRAMPercentage`: maximum percentage of memory the JVM uses to calculate maximum heap.
+- `-XX:InitialRAMPercentage`: percentage used to calculate initial heap when `-Xms` is not specified.
+- `-XX:MinRAMPercentage`: maximum percentage used to calculate heap in small-memory configurations under HotSpot ergonomics; this is not a minimum heap size.
 
-Ví dụ:
+Example:
 
 ```bash
 java \
@@ -198,43 +198,43 @@ java \
   -jar application.jar
 ```
 
-Với container memory limit 1 GiB, 60% tương đương khoảng 614 MiB maximum heap. Phần còn lại khoảng 410 MiB dành cho các vùng memory khác và headroom. Đây chỉ là ví dụ tính toán; tỷ lệ phù hợp phải dựa trên đo đạc.
+With a 1 GiB container memory limit, 60% corresponds to roughly 614 MiB of maximum heap. The remaining ~410 MiB is left for other memory regions and headroom. This is only an arithmetic example; the right percentage must be determined by measurement.
 
-Nếu chỉ định `-Xmx`, giá trị heap max tuyệt đối đó sẽ quyết định maximum heap; không nên kỳ vọng `MaxRAMPercentage` tiếp tục giới hạn thấp hơn `-Xmx`. Hãy chọn một chiến lược rõ ràng:
+If `-Xmx` is specified, that absolute maximum heap value takes precedence; do not expect `MaxRAMPercentage` to cap it lower than `-Xmx`. Pick a clear strategy:
 
-- Dùng `-Xmx` khi cần giới hạn heap tuyệt đối, có thể dự đoán.
-- Dùng `MaxRAMPercentage` khi muốn heap tự điều chỉnh theo giới hạn memory container.
-- Dùng `-Xms` hoặc `InitialRAMPercentage` để kiểm soát initial heap sau khi đã cân nhắc startup và memory commitment.
+- Use `-Xmx` when you need an absolute, predictable heap ceiling.
+- Use `MaxRAMPercentage` when you want the heap to scale automatically with the container memory limit.
+- Use `-Xms` or `InitialRAMPercentage` to control initial heap after considering startup behavior and memory commitment.
 
-Không sao chép một tỷ lệ từ ứng dụng khác. Ứng dụng có nhiều thread, direct buffer, JNI hoặc agent có thể cần tỷ lệ heap thấp hơn ứng dụng thuần Java.
+Do not copy a percentage blindly from another service. An application with many threads, direct buffers, JNI, or agents may need a lower heap percentage than a pure-Java application.
 
-## 9. Ví dụ tính ngân sách memory cho container 1 GiB
+## 9. Example Memory Budget for a 1 GiB Container
 
-Giả sử container có memory limit 1 GiB. Một cách bắt đầu để benchmark là dành khoảng 60% cho heap max:
+Suppose a container has a 1 GiB memory limit. One starting point for benchmarking is allocating around 60% for maximum heap:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative budget |
 |---|---:|
 | Maximum Java heap | 614 MiB |
 | Metaspace, code cache, GC native | 100 MiB |
 | Thread stacks | 80 MiB |
-| Direct buffers và native libraries | 100 MiB |
-| Headroom cho biến động và overhead chưa dự đoán | 130 MiB |
-| **Tổng** | **1.024 MiB** |
+| Direct buffers and native libraries | 100 MiB |
+| Headroom for spikes and unforeseen overhead | 130 MiB |
+| **Total** | **1,024 MiB** |
 
-Đây là ví dụ phân bổ để minh họa cách suy nghĩ, không phải định mức JVM. Memory non-heap thay đổi theo số class được load, số platform thread, kích thước stack, direct buffer, agent và thư viện native.
+This breakdown illustrates the budgeting approach, not fixed JVM quotas. Non-heap memory varies with loaded class count, platform thread count, stack size, direct buffers, agents, and native libraries.
 
-Để chọn con số thực tế:
+To choose realistic numbers:
 
-1. Chạy workload đại diện và đo RSS/container memory.
-2. Theo dõi heap used, committed, max và mức heap sau GC.
-3. Đo số thread và cấu hình stack.
-4. Theo dõi direct buffer và native memory nếu ứng dụng sử dụng.
-5. Tăng tải tới mức peak dự kiến và quan sát headroom.
-6. Chọn Xmx hoặc MaxRAMPercentage sao cho vẫn còn khoảng an toàn dưới memory limit.
+1. Run a representative workload and measure RSS/container memory.
+2. Monitor heap used, committed, max, and post-GC heap levels.
+3. Measure thread count and stack configuration.
+4. Track direct buffers and native memory if the application uses them.
+5. Ramp load to expected peak and observe remaining headroom.
+6. Choose `Xmx` or `MaxRAMPercentage` so a safe margin remains below the memory limit.
 
-## 10. Ví dụ Docker cho Java 21
+## 10. Docker Example for Java 21
 
-Một cấu hình đơn giản:
+A straightforward configuration:
 
 ```bash
 docker run --rm \
@@ -244,15 +244,15 @@ docker run --rm \
   my-java-app:21
 ```
 
-`JAVA_TOOL_OPTIONS` được JVM đọc khi khởi tạo, nên có thể dùng để truyền JVM flags khi entrypoint của image không hỗ trợ biến `JAVA_OPTS` theo cách mong muốn.
+`JAVA_TOOL_OPTIONS` is read by the JVM at initialization, so it can pass JVM flags when the image entrypoint does not honor `JAVA_OPTS` as expected.
 
-Trong ví dụ, JVM được cấu hình heap max theo 60% memory container và dùng hai processor cho ergonomics. Trên Linux với container support đang bật, JVM cũng có thể tự nhận giới hạn CPU; `ActiveProcessorCount` được đặt rõ để cố định số processor mà JVM sử dụng cho runtime ergonomics.
+In the example, the JVM sets max heap to 60% of container memory and uses two processors for ergonomics. On Linux with container support enabled, the JVM can also detect the CPU limit automatically; `ActiveProcessorCount` is set explicitly here to fix the processor count used for runtime ergonomics.
 
-Trước khi áp dụng, xác minh rằng image thực sự chạy Java 21 và không có biến môi trường hoặc script khác thêm `-Xmx` hay override flags.
+Before applying this, verify that the image actually runs Java 21 and that no other environment variable or startup script injects `-Xmx` or overrides flags.
 
-## 11. Ví dụ Kubernetes Deployment
+## 11. Kubernetes Deployment Example
 
-Ví dụ cấu hình một container Java 21 với memory limit 1 GiB và CPU limit 2:
+Example configuration of a Java 21 container with a 1 GiB memory limit and 2 CPU limit:
 
 ```yaml
 apiVersion: apps/v1
@@ -284,77 +284,77 @@ spec:
               memory: "1Gi"
 ```
 
-Trong ví dụ:
+In this example:
 
-- Kubernetes dành tài nguyên lập lịch theo request.
-- CPU limit là hai CPU theo quota.
-- Memory limit là 1 GiB.
-- JVM được cấu hình heap max theo tỷ lệ 60% và sử dụng hai processor trong ergonomics.
+- Kubernetes reserves scheduling resources according to `requests`.
+- The CPU limit is two CPUs via quota.
+- The memory limit is 1 GiB.
+- The JVM is configured for a 60% max heap ratio and uses two processors in ergonomics.
 
-Request memory nhỏ hơn limit không làm JVM tự lấy request làm heap limit. Với HotSpot container support, memory limit là dữ liệu quan trọng để tính heap ergonomics. Hãy đảm bảo request phản ánh mức memory mà workload thường cần để scheduler đặt Pod lên node phù hợp.
+Setting a memory request smaller than the limit does not make the JVM treat the request as the heap limit. With HotSpot container support, the memory limit is the key input for heap ergonomics. Ensure the request reflects the memory the workload typically needs so the scheduler places Pods on suitable nodes.
 
-Trong môi trường production, nên quản lý JVM flags qua cấu hình deployment/version control, tránh chỉnh tay trong container đang chạy khiến các replica có hành vi khác nhau.
+In production, manage JVM flags through deployment configuration and version control, avoiding ad-hoc edits inside running containers that cause replicas to behave inconsistently.
 
-## 12. Điều chỉnh CPU và thread pool của ứng dụng
+## 12. Tuning Application CPU Usage and Thread Pools
 
-Sau khi xác định số processor JVM nhìn thấy, cần rà soát các thread pool do ứng dụng quản lý:
+After verifying how many processors the JVM sees, review application-managed thread pools:
 
-- Thread pool CPU-bound nên được thiết kế quanh số CPU thực tế và benchmark.
-- Thread pool I/O-bound có thể có nhiều thread hơn vì phần lớn thời gian chờ I/O, nhưng cần giới hạn queue và concurrency.
-- Connection pool phải phù hợp với giới hạn database và số replica.
-- Không tạo thread platform không giới hạn theo số request.
-- Theo dõi queue depth, rejected task, context switching và CPU throttling.
+- CPU-bound thread pools should be sized around actual CPU capacity and benchmarked.
+- I/O-bound thread pools can have more threads since they spend most of their time waiting on I/O, but queues and concurrency must still be bounded.
+- Connection pools must match database limits and replica counts.
+- Do not create unbounded platform threads per request.
+- Monitor queue depth, rejected tasks, context switching, and CPU throttling.
 
-Virtual thread trong Java 21 có thể giúp triển khai mô hình thread-per-request cho workload blocking I/O. Tuy nhiên, virtual thread không làm tăng CPU quota. Các tác vụ CPU-bound vẫn cạnh tranh trên số CPU được cấp; giới hạn concurrency cho công việc CPU-heavy vẫn cần được kiểm soát.
+Virtual threads in Java 21 enable a thread-per-request model for blocking I/O workloads. However, virtual threads do not increase CPU quota. CPU-bound tasks still contend for the allocated CPUs; concurrency for CPU-heavy work still needs to be bounded.
 
-Không dùng `availableProcessors()` như công thức duy nhất để đặt mọi thread pool. Nó là đầu vào hữu ích, nhưng số worker tối ưu còn phụ thuộc blocking ratio, latency dependency, queueing và memory mỗi task.
+Do not use `availableProcessors()` as the sole formula for sizing every thread pool. It is a useful input, but optimal worker counts also depend on blocking ratio, latency dependencies, queueing, and per-task memory.
 
-## 13. GC cần được đánh giá trong giới hạn CPU và memory
+## 13. Evaluating GC Within CPU and Memory Limits
 
-G1 và Generational ZGC có đặc tính sử dụng CPU và memory khác nhau. Khi container bị giới hạn CPU, các pha GC song song hoặc concurrent có thể bị ảnh hưởng bởi quota và throttling.
+G1 and Generational ZGC have different CPU and memory usage profiles. When a container is CPU-constrained, parallel or concurrent GC phases can be impacted by quota and throttling.
 
-Với G1:
+With G1:
 
-- Số GC worker chịu ảnh hưởng bởi processor count JVM nhận diện.
-- CPU quota thấp có thể làm pha evacuation kéo dài.
-- Heap quá nhỏ so với allocation rate có thể khiến GC xảy ra thường xuyên.
+- The number of GC workers is influenced by the processor count detected by the JVM.
+- A low CPU quota can prolong evacuation phases.
+- A heap that is too small relative to the allocation rate can trigger frequent GC cycles.
 
-Với Generational ZGC:
+With Generational ZGC:
 
-- Phần lớn công việc thu gom diễn ra concurrent, nên cần CPU headroom để GC tiến triển trong khi ứng dụng vẫn chạy.
-- Heap cần đủ khoảng trống để ứng dụng tiếp tục cấp phát trong lúc GC thu gom.
-- Pause thấp không có nghĩa tổng CPU hoặc memory footprint thấp.
+- Most collection work runs concurrently, so CPU headroom is needed for GC to keep pace while the application runs.
+- The heap needs enough headroom for the application to continue allocating while GC collects.
+- Low pause times do not mean low total CPU or memory footprint.
 
-Trên Java 21, Generational ZGC được bật bằng:
+On Java 21, Generational ZGC is enabled with:
 
 ```bash
 -XX:+UseZGC -XX:+ZGenerational
 ```
 
-Khi benchmark collector, giữ nguyên container limit và workload. Theo dõi GC log, pause, allocation stall, throughput, CPU throttling và memory usage cùng lúc. Không đổi GC chỉ để xử lý một container thiếu memory headroom.
+When benchmarking collectors, keep container limits and workloads constant. Monitor GC logs, pauses, allocation stalls, throughput, CPU throttling, and memory usage together. Do not switch GCs merely to mask a container lacking memory headroom.
 
-## 14. Giám sát memory và CPU trong container
+## 14. Monitoring Memory and CPU in Containers
 
-Cần theo dõi cả JVM metrics và container metrics.
+Monitor both JVM metrics and container metrics.
 
-| Chỉ số | Nguồn quan sát | Mục đích |
+| Metric | Observation source | Purpose |
 |---|---|---|
-| Heap used/committed/max | MemoryMXBean, JFR, `jcmd GC.heap_info` | Theo dõi heap |
-| Process RSS/working set | Container runtime, cAdvisor, hệ điều hành | Đo memory process/container thực tế |
-| Cgroup memory current/limit | cgroup files, container metrics | Xem mức sử dụng so với giới hạn |
-| CPU usage | Container metrics | Đo CPU thực dùng |
-| CPU throttled periods/time | cgroup `cpu.stat`, cAdvisor/Prometheus | Phát hiện CPU quota gây throttling |
-| Available processors | `Runtime.availableProcessors()` | Kiểm tra CPU count JVM nhìn thấy |
-| Thread count | JMX, JFR, thread dump | Phát hiện thread tăng và stack memory |
-| Direct buffer usage | BufferPoolMXBean | Theo dõi memory ngoài heap của NIO |
+| Heap used/committed/max | `MemoryMXBean`, JFR, `jcmd GC.heap_info` | Track heap usage |
+| Process RSS/working set | Container runtime, cAdvisor, OS | Measure actual process/container memory |
+| cgroup memory current/limit | cgroup files, container metrics | Check usage against the limit |
+| CPU usage | Container metrics | Measure actual CPU consumption |
+| CPU throttled periods/time | cgroup `cpu.stat`, cAdvisor/Prometheus | Detect throttling caused by CPU quota |
+| Available processors | `Runtime.availableProcessors()` | Verify the CPU count detected by the JVM |
+| Thread count | JMX, JFR, thread dumps | Detect thread growth and stack memory usage |
+| Direct buffer usage | `BufferPoolMXBean` | Track off-heap NIO memory |
 
-Có thể lấy heap info từ process:
+You can query heap info from the process:
 
 ```bash
 jcmd <pid> GC.heap_info
 ```
 
-Để xem thống kê direct buffer trong ứng dụng:
+To inspect direct buffer statistics inside the application:
 
 ```java
 import java.lang.management.BufferPoolMXBean;
@@ -372,87 +372,87 @@ for (BufferPoolMXBean pool :
 }
 ```
 
-Không chỉ dựa vào heap chart. Nếu heap ổn định nhưng RSS/container memory tăng, điều tra direct buffer, thread stack, metaspace, code cache và native allocations.
+Do not rely solely on heap charts. If heap stays flat while RSS or container memory grows, investigate direct buffers, thread stacks, metaspace, code cache, and native allocations.
 
-## 15. Phân biệt Java OutOfMemoryError và container OOM kill
+## 15. Distinguishing Java OutOfMemoryError from Container OOM Kill
 
-Có ít nhất hai kiểu sự cố cần phân biệt:
+There are at least two distinct failure modes to separate:
 
-**Java OutOfMemoryError:** JVM không thể cấp phát trong một vùng quản lý cụ thể, ví dụ `Java heap space`, `Metaspace`, `Direct buffer memory` hoặc không tạo được native thread. JVM có thể ném exception và ghi stack trace tùy trường hợp.
+**Java OutOfMemoryError:** The JVM cannot allocate within a specific managed region, such as `Java heap space`, `Metaspace`, `Direct buffer memory`, or fails to create a native thread. Depending on the case, the JVM may throw an exception and log a stack trace.
 
-**Container bị OOM kill:** tổng memory bị tính vào cgroup vượt limit, kernel có thể gửi SIGKILL cho process. Ứng dụng có thể bị kết thúc mà không có cơ hội ném hoặc ghi `OutOfMemoryError`. Heap chưa chạm Xmx vẫn có thể xảy ra OOM kill nếu non-heap/native memory hoặc memory khác trong cgroup quá lớn.
+**Container OOM kill:** Total memory charged to the cgroup exceeds the limit, and the kernel may send `SIGKILL` to the process. The application can be terminated without a chance to throw or log `OutOfMemoryError`. Even when heap has not reached `Xmx`, an OOM kill can occur if non-heap/native memory or other memory in the cgroup grows too large.
 
-Dấu hiệu cần kiểm tra:
+Signals to check:
 
-- Kubernetes Pod có trạng thái `OOMKilled` hay không.
-- Container exit code và event của Pod.
-- Memory usage ngay trước thời điểm process kết thúc.
-- cgroup memory usage và memory limit.
-- Heap, metaspace, thread count, direct buffer và native memory.
-- CPU throttling hoặc memory pressure đồng thời.
+- Whether the Kubernetes Pod has status `OOMKilled`.
+- Container exit code and Pod events.
+- Memory usage immediately prior to process termination.
+- cgroup memory usage and memory limit.
+- Heap, metaspace, thread count, direct buffers, and native memory.
+- Concurrent CPU throttling or memory pressure.
 
-Exit code 137 thường tương ứng process bị SIGKILL, nhưng riêng con số này chưa đủ chứng minh nguyên nhân là OOM. Hãy đối chiếu Pod status, event và cgroup/kernel metrics.
+Exit code `137` commonly corresponds to a process receiving `SIGKILL`, though that number alone does not prove OOM was the cause. Cross-check Pod status, events, and cgroup/kernel metrics.
 
-## 16. Dùng Native Memory Tracking khi cần điều tra sâu
+## 16. Using Native Memory Tracking for Deep Investigation
 
-Native Memory Tracking (NMT) có thể giúp phân tích các nhóm native memory do JVM quản lý. Cần bật khi JVM khởi động:
+Native Memory Tracking (NMT) helps analyze native memory categories managed by the JVM. It must be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ```
 
-Sau đó truy vấn:
+Then query it with:
 
 ```bash
 jcmd <pid> VM.native_memory summary
 ```
 
-Có thể tạo baseline và xem chênh lệch:
+You can capture a baseline and view diffs:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-NMT có overhead và không bao phủ mọi allocation native do thư viện bên thứ ba hoặc kernel thực hiện. Dùng nó cùng RSS, cgroup metrics và heap metrics; không coi NMT là phép đo tổng memory duy nhất.
+NMT introduces overhead and does not cover all native allocations performed by third-party libraries or the kernel. Use it alongside RSS, cgroup metrics, and heap metrics; do not treat NMT as the sole total-memory measurement.
 
-Nếu cần heap dump để phân tích object retention, hãy kiểm tra dung lượng volume và chính sách dữ liệu trước khi bật `-XX:+HeapDumpOnOutOfMemoryError`. Heap dump có thể lớn, chứa dữ liệu nhạy cảm và không được tạo kịp nếu process bị SIGKILL bởi kernel.
+If you need a heap dump to analyze object retention, check volume capacity and data sensitivity policies before enabling `-XX:+HeapDumpOnOutOfMemoryError`. Heap dumps can be large, contain sensitive data, and will not be written in time if the kernel terminates the process with `SIGKILL`.
 
-## 17. Quy trình chọn CPU limit và heap
+## 17. Workflow for Choosing CPU Limits and Heap Size
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định memory limit và CPU limit thực tế của container, không chỉ đọc request.
-2. Xác minh HotSpot nhận container limits bằng `-XshowSettings:system`, `jcmd VM.info` và `availableProcessors()`.
-3. Đo memory ngoài heap và RSS trong workload peak.
-4. Chọn Xmx hoặc MaxRAMPercentage sao cho heap cộng non-heap/native và headroom vẫn nằm dưới memory limit.
-5. Chọn CPU limit dựa trên throughput và latency mục tiêu; theo dõi throttling khi tải cao.
-6. Điều chỉnh `ActiveProcessorCount` chỉ khi CPU count JVM nhận diện không phù hợp với cấu hình mong muốn.
-7. Điều chỉnh thread pool, connection pool và concurrency theo CPU, I/O và memory mỗi task.
-8. Chạy benchmark với G1 hoặc Generational ZGC dưới cùng resource limits.
-9. Kiểm tra OOMKilled, Java OOME, GC pause, allocation stall và p99 latency.
-10. Lưu JVM flags và resource configuration cùng version ứng dụng để mọi replica chạy nhất quán.
+1. Identify the container's actual memory limit and CPU limit, not just the requests.
+2. Verify HotSpot detects container limits using `-XshowSettings:system`, `jcmd VM.info`, and `availableProcessors()`.
+3. Measure off-heap memory and RSS under peak workload.
+4. Choose `Xmx` or `MaxRAMPercentage` so that heap plus non-heap/native plus headroom stays safely below the memory limit.
+5. Select the CPU limit based on target throughput and latency; monitor throttling under high load.
+6. Override `ActiveProcessorCount` only if the JVM's detected CPU count does not fit your desired configuration.
+7. Tune thread pools, connection pools, and concurrency based on CPU, I/O, and per-task memory.
+8. Benchmark with G1 or Generational ZGC under the same resource limits.
+9. Check for `OOMKilled`, Java OOME, GC pauses, allocation stalls, and p99 latency.
+10. Store JVM flags and resource configuration alongside the application version so all replicas run consistently.
 
-Khi nâng JDK hoặc thay đổi base image/container runtime, chạy lại kiểm tra container awareness. Không giả định CPU/memory detection giữ nguyên nếu thay đổi kernel, cgroup mode, JVM vendor hoặc runtime.
+Whenever upgrading the JDK or changing the base image/container runtime, re-run container awareness checks. Never assume CPU/memory detection remains identical across changes to the kernel, cgroup mode, JVM vendor, or runtime.
 
-## 18. Các lỗi cấu hình thường gặp
+## 18. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `-Xmx` bằng memory limit | Heap chiếm hết ngân sách, process có thể bị OOM kill | Dành headroom cho non-heap/native |
-| Dùng CPU request như CPU limit | Hiểu sai quota thực tế | Kiểm tra cả request, limit và cgroup |
-| Tắt `UseContainerSupport` mà không chủ đích | JVM có thể dùng thông tin host | Giữ container support bật và xác minh runtime |
-| Đặt `ActiveProcessorCount` quá cao | Thread/GC parallelism vượt CPU được cấp, tăng contention | Căn theo quota và đo thực tế |
-| Đặt `ActiveProcessorCount` quá thấp | Không tận dụng CPU quota | Benchmark và kiểm tra processor count |
-| Chỉ xem heap usage | Bỏ qua direct/native/thread memory | Theo dõi RSS và cgroup memory |
-| Tăng heap để chữa OOM kill | Có thể làm memory pressure nặng hơn | Xác định vùng memory thực sự tăng |
-| Cho rằng virtual thread cần CPU riêng | Tính sai capacity cho CPU-bound task | Giới hạn CPU concurrency theo quota |
-| Chỉ theo dõi CPU usage trung bình | Bỏ qua throttling theo chu kỳ | Theo dõi throttled periods/time |
-| Dùng một tỷ lệ MaxRAMPercentage cho mọi service | Không tính đến native footprint khác nhau | Đo từng workload và đặt heap riêng |
+| Setting `-Xmx` equal to the memory limit | Heap consumes the entire budget; process risks OOM kill | Leave headroom for non-heap/native memory |
+| Treating CPU request as CPU limit | Misjudging actual CPU quota | Check requests, limits, and cgroup settings |
+| Disabling `UseContainerSupport` unintentionally | JVM may size using host resources | Keep container support enabled and verify at runtime |
+| Setting `ActiveProcessorCount` too high | Thread/GC parallelism exceeds allocated CPUs, increasing contention | Align with quota and measure empirically |
+| Setting `ActiveProcessorCount` too low | Underutilizing available CPU quota | Benchmark and verify processor count |
+| Monitoring only heap usage | Missing direct/native/thread memory growth | Track RSS and cgroup memory |
+| Increasing heap to fix an OOM kill | Can worsen memory pressure | Identify which memory region is actually growing |
+| Assuming virtual threads need dedicated CPUs | Mis-sizing capacity for CPU-bound tasks | Limit CPU concurrency according to quota |
+| Monitoring only average CPU usage | Missing periodic throttling spikes | Track throttled periods and throttled time |
+| Using one `MaxRAMPercentage` across all services | Ignores differing native footprints | Measure each workload and size heap separately |
 
-## 19. Cấu hình khởi điểm và cách xác nhận
+## 19. Starting Configuration and Validation Criteria
 
-Với một container Linux chạy Java 21, có thể bắt đầu bằng cấu hình minh họa sau rồi điều chỉnh theo đo đạc:
+For a Linux container running Java 21, you can start with the following illustrative configuration and refine it based on measurements:
 
 ```bash
 java \
@@ -463,18 +463,18 @@ java \
   -jar application.jar
 ```
 
-Ở đây:
+Here:
 
-- Container support giúp JVM nhận giới hạn cgroup.
-- Maximum heap được tính theo tỷ lệ memory container.
-- Active processor count được cố định ở hai cho ergonomics.
-- GC log được lưu để kiểm tra hành vi thu gom.
+- Container support enables the JVM to detect cgroup limits.
+- Maximum heap is calculated as a percentage of container memory.
+- Active processor count is pinned to two for ergonomics.
+- GC logs are written to inspect collector behavior.
 
-Không dùng nguyên cấu hình này cho production nếu chưa đo memory headroom và CPU throttling. Nếu JVM đã tự nhận đúng hai CPU và không cần cố định processor count, có thể bỏ `ActiveProcessorCount`. Nếu heap cần giới hạn tuyệt đối, dùng `-Xmx` thay cho percentage. Nếu workload có native/direct memory lớn, giảm tỷ lệ heap.
+Do not deploy this configuration verbatim to production without measuring memory headroom and CPU throttling. If the JVM already detects two CPUs accurately and you do not need to pin processor count, you can omit `ActiveProcessorCount`. If the heap needs an absolute ceiling, use `-Xmx` instead of a percentage. If the workload has large native/direct memory requirements, lower the heap ratio.
 
-Tiêu chí đạt nên bao gồm: không OOM kill, không Java OOME, RSS có headroom ở tải peak, CPU throttling nằm trong mức chấp nhận, throughput đáp ứng mục tiêu và p95/p99 latency nằm trong SLO.
+Acceptance criteria should include: zero OOM kills, zero Java OOMEs, sufficient RSS headroom at peak load, acceptable CPU throttling, target throughput met, and p95/p99 latency within SLO.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Java launcher options](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
 - [Oracle Java SE 21 — Container Awareness](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#advanced-container-options)

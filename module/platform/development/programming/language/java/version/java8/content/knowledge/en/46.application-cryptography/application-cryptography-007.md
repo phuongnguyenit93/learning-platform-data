@@ -1,45 +1,45 @@
-# PKIXRevocationChecker, OCSP và CRL trong Java
+# `PKIXRevocationChecker`, OCSP, and CRL in Java
 
-**Chủ đề cha:** Mật mã ứng dụng. **Trọng tâm:** Kiểm tra chứng thư X.509 đã bị thu hồi hay chưa trong quá trình xác thực đường dẫn PKIX bằng Java 8+, sử dụng `PKIXRevocationChecker`, `OCSP` và `CRL`. Bài học phân biệt cơ chế mặc định của provider với checker được cấu hình tường minh, giải thích các tùy chọn `PREFER_CRLS`, `NO_FALLBACK`, `ONLY_END_ENTITY`, `SOFT_FAIL`, cách lấy thông tin OCSP/CRL, và cách vận hành kiểm tra thu hồi an toàn.
+**Parent topic:** Application Cryptography. **Focus:** Checking whether X.509 certificates have been revoked during PKIX path validation in Java 8+ using `PKIXRevocationChecker`, `OCSP`, and `CRL`. This lesson distinguishes provider default mechanisms from an explicitly configured checker, explains the `PREFER_CRLS`, `NO_FALLBACK`, `ONLY_END_ENTITY`, and `SOFT_FAIL` options, how OCSP/CRL status information is obtained, and how to operate revocation checking safely.
 
-**Phiên bản:** `PKIXRevocationChecker`, `CertPathValidator`, `PKIXParameters`, `CertStore` và các tùy chọn trong bài có từ Java 8, vẫn được hỗ trợ trong Java hiện hành. Các chương trình hoàn chỉnh dùng **Java 17+**. Nội dung tham chiếu Java SE 26 và các chuẩn IETF còn hiệu lực; `RFC 6960` đã thay thế `RFC 2560` cho giao thức OCSP.
+**Versions:** `PKIXRevocationChecker`, `CertPathValidator`, `PKIXParameters`, `CertStore`, and the options in this lesson have been available since Java 8 and remain supported in current Java. Complete runnable programs use **Java 17+**. Content references Java SE 26 and active IETF standards; `RFC 6960` replaced `RFC 2560` for the OCSP protocol.
 
-> **Điểm cần nhớ:** Chữ ký hợp lệ và chứng thư còn hạn **chưa đủ** để kết luận chứng thư vẫn đáng tin. CA có thể thu hồi chứng thư trước ngày hết hạn. PKIX revocation checking bổ sung bước hỏi trạng thái qua OCSP hoặc kiểm tra CRL. `PKIXRevocationChecker` cho phép chọn cơ chế, thứ tự ưu tiên và chính sách khi không lấy được dữ liệu trạng thái. `SOFT_FAIL` chỉ nới lỏng một số lỗi kết nối/khả dụng được chỉ định; nó không biến một chứng thư có trạng thái `revoked` thành hợp lệ.
+> **Key takeaway:** A valid signature and unexpired validity window **are not enough** to conclude a certificate remains trustworthy. A CA may revoke a certificate before its expiration date. PKIX revocation checking adds a step to query status via OCSP or inspect a CRL. `PKIXRevocationChecker` lets you configure the mechanism, preference order, and policy when status data is unavailable. `SOFT_FAIL` relaxes only specified connectivity/availability errors; it never turns a `revoked` certificate into a valid one.
 
-## 1. Vì sao cần kiểm tra thu hồi chứng thư?
+## 1. Why Is Certificate Revocation Checking Necessary?
 
-Một chứng thư X.509 thường có:
-- Chủ thể (subject) và khóa công khai.
-- Nhà phát hành (issuer), thường là CA.
-- Số sê-ri (serial number).
-- Thời điểm bắt đầu và kết thúc hiệu lực (`notBefore`, `notAfter`).
-- Chữ ký số của issuer.
-- Các extension như `KeyUsage`, `BasicConstraints`, `AuthorityInformationAccess` và `CRLDistributionPoints`.
+An X.509 certificate typically contains:
+- Subject and public key.
+- Issuer, typically a CA.
+- Serial number.
+- Validity start and end timestamps (`notBefore`, `notAfter`).
+- Digital signature of the issuer.
+- Extensions such as `KeyUsage`, `BasicConstraints`, `AuthorityInformationAccess`, and `CRLDistributionPoints`.
 
-Chữ ký số xác nhận nội dung chứng thư được ký bởi khóa của issuer. Khoảng thời gian hiệu lực xác nhận chứng thư chưa đến ngày bắt đầu hoặc quá ngày kết thúc. Nhưng CA vẫn có thể phải thu hồi chứng thư trong khoảng thời gian đó, chẳng hạn:
+The digital signature confirms the certificate contents were signed by the issuer's key. The validity period confirms the certificate is neither before its start date nor past its expiration date. Yet a CA may still have to revoke a certificate within that period, for instance:
 
-- Khóa riêng của chủ thể bị lộ hoặc nghi ngờ bị sao chép.
-- Chủ thể thay đổi vai trò hoặc không còn được phép dùng chứng thư.
-- CA cấp chứng thư nhầm thông tin hoặc sai chính sách.
-- Hệ thống phát hiện một chứng thư được cấp không đúng quy trình.
-- Chứng thư bị thay thế và CA muốn vô hiệu hóa chứng thư cũ.
+- The subject's private key was compromised or suspected of being copied.
+- The subject changed roles or is no longer permitted to use the certificate.
+- The CA issued the certificate with erroneous info or against policy.
+- The system discovers a certificate was improperly issued.
+- The certificate was replaced and the CA wants to invalidate the old one.
 
-Nếu ứng dụng chỉ kiểm tra chữ ký và ngày hết hạn, chứng thư đã bị thu hồi vẫn có thể vượt qua các bước đó. Vì vậy xác thực PKIX thường cần kiểm tra trạng thái thu hồi theo chính sách bảo mật của ứng dụng.
+If an application checks only signatures and expiration dates, revoked certificates can still pass those checks. Thus PKIX validation often needs revocation status checking according to the application's security policy.
 
-### 1.1. Bốn câu hỏi khác nhau khi xác thực
+### 1.1. Four Distinct Questions During Validation
 
-| Kiểm tra | Câu hỏi | Cơ chế thường dùng |
+| Check | Question | Typical Mechanism |
 | --- | --- | --- |
-| Path building | Có tìm được chuỗi issuer nối chứng thư đích tới trust anchor không? | `CertPathBuilder` |
-| Path validation | Chữ ký, thời hạn, constraints, policy và các quy tắc PKIX có hợp lệ không? | `CertPathValidator` |
-| Revocation | Chứng thư trong đường dẫn có bị thu hồi không? | OCSP hoặc CRL qua PKIX |
-| Identity/hostname | Chứng thư có đại diện đúng máy chủ mà client kết nối không? | Kiểm tra tên máy chủ trong TLS/JSSE |
+| Path building | Can an issuer chain be found connecting the target certificate to a trust anchor? | `CertPathBuilder` |
+| Path validation | Are signatures, validity periods, constraints, policies, and PKIX rules valid? | `CertPathValidator` |
+| Revocation | Has any certificate in the path been revoked? | OCSP or CRL via PKIX |
+| Identity/hostname | Does the certificate represent the exact server the client connected to? | Hostname verification in TLS/JSSE |
 
-Các bước này liên quan nhưng không thay thế nhau. Một chứng thư không bị thu hồi vẫn có thể hết hạn, sai hostname, sai EKU, sai policy hoặc không nối được tới trust anchor. Ngược lại, một chứng thư có chữ ký và hostname đúng vẫn có thể bị thu hồi.
+These steps are related but do not replace each other. An unrevoked certificate can still be expired, fail hostname matching, fail EKU/policy, or fail to chain to a trust anchor. Conversely, a certificate with a valid signature and matching hostname can still be revoked.
 
-### 1.2. Certification path và trust anchor
+### 1.2. Certification Path and Trust Anchor
 
-Một đường dẫn X.509 thông thường có thứ tự từ chứng thư đích về phía CA:
+A typical X.509 path is ordered from the target certificate toward the CA:
 
 ```text
 End-entity certificate
@@ -51,89 +51,89 @@ Intermediate CA certificate
 Intermediate CA certificate
         |
         v
-Trust anchor (CA được ứng dụng tin cậy)
+Trust anchor (CA trusted by the application)
 ```
 
-`CertPath` thường chứa chứng thư đích và các intermediate cần thiết. Trust anchor được cung cấp riêng qua `PKIXParameters`; chứng thư trust anchor không được đưa vào `CertPath` theo quy ước X.509 PKIX.
+`CertPath` normally contains the target certificate and necessary intermediates. The trust anchor is supplied separately via `PKIXParameters`; the trust anchor certificate is omitted from `CertPath` per X.509 PKIX convention.
 
-Revocation checking tập trung vào các chứng thư thuộc đường dẫn mà provider cần xác minh. Trust anchor được ứng dụng tin cậy trực tiếp thường không được xử lý như một chứng thư trung gian trong path; nếu tổ chức muốn thay đổi hoặc thu hồi một trust anchor, cần cập nhật trust store/trust policy tương ứng.
+Revocation checking focuses on the certificates in the path that the provider must validate. A trust anchor directly trusted by the application is generally not treated as an intermediate certificate in the path; if an organization wishes to replace or revoke a trust anchor, it must update the corresponding trust store/trust policy.
 
-## 2. Hai nguồn dữ liệu trạng thái: CRL và OCSP
+## 2. Two Status Data Sources: CRL and OCSP
 
 ### 2.1. CRL — Certificate Revocation List
 
-`CRL` là danh sách có chữ ký số, do CA hoặc một CRL issuer được ủy quyền phát hành. Danh sách chứa số sê-ri của những chứng thư đã bị thu hồi, cùng thông tin về issuer, thời gian và các extension liên quan.
+A `CRL` is a digitally signed list issued by a CA or an authorized CRL issuer. The list contains serial numbers of revoked certificates along with issuer info, timestamps, and relevant extensions.
 
-Một CRL thường có:
-- `issuer`: tên nhà phát hành CRL.
-- `thisUpdate`: thời điểm trạng thái trong CRL được biết là đúng.
-- `nextUpdate`: thời điểm dự kiến có bản cập nhật mới.
-- `revokedCertificates`: danh sách entry gồm serial number, thời điểm thu hồi và lý do nếu có.
-- `CRL number`: số phiên bản của CRL nếu extension được sử dụng.
-- Chữ ký của CRL issuer.
+A CRL typically contains:
+- `issuer`: name of the CRL issuer.
+- `thisUpdate`: timestamp when the status in the CRL was known to be accurate.
+- `nextUpdate`: timestamp when the next update is expected.
+- `revokedCertificates`: list of entries containing serial number, revocation time, and reason if present.
+- `CRL number`: version number of the CRL if the extension is used.
+- Signature of the CRL issuer.
 
-Ứng dụng tải CRL, xác minh chữ ký và issuer, kiểm tra thời hạn cũng như phạm vi CRL, rồi tìm serial number của chứng thư cần xác minh. Nếu serial nằm trong CRL phù hợp, chứng thư bị thu hồi.
+The application downloads the CRL, verifies its signature and issuer, checks its validity window and scope, and searches for the target certificate's serial number. If the serial appears in an applicable CRL, the certificate is revoked.
 
-**CRL Distribution Points** là extension trong chứng thư, có thể chỉ ra nơi lấy CRL. Một CRL có thể chỉ bao phủ một nhóm chứng thư hoặc một số lý do thu hồi; không được coi bất kỳ CRL nào có thể tải về là bằng chứng đầy đủ cho mọi chứng thư.
+**CRL Distribution Points** is a certificate extension that can indicate where to fetch the CRL. A CRL may cover only a subset of certificates or a subset of revocation reasons; never assume any downloadable CRL is complete proof for every certificate.
 
-CRL thường được cập nhật theo chu kỳ. Ưu điểm là nhiều chứng thư được kiểm tra từ một bản tải chung và có thể cache. Hạn chế là CRL có thể lớn, dữ liệu thu hồi mới có độ trễ cho tới lần phát hành tiếp theo, và client phải quản lý freshness/caching đúng cách.
+CRLs are typically updated periodically. An advantage is checking many certificates from one shared download that can be cached. Drawbacks are that CRLs can grow large, newly revoked certificates experience a delay until the next issuance, and clients must handle freshness/caching properly.
 
 ### 2.2. OCSP — Online Certificate Status Protocol
 
-`OCSP` cho phép client hỏi trạng thái của một chứng thư cụ thể từ OCSP responder. Thông tin định danh thường bao gồm issuer và serial number của chứng thư.
+`OCSP` lets a client query the status of a specific certificate from an OCSP responder. Identifying information typically includes the certificate's issuer and serial number.
 
-Một OCSP response có trạng thái:
-- `good`: theo mức tối thiểu của RFC 6960, responder cho biết hiện không có chứng thư mang serial được hỏi bị thu hồi trong phạm vi kiểm tra. Trạng thái này **không nhất thiết chứng minh chứng thư từng được cấp**.
-- `revoked`: chứng thư đã bị thu hồi; response có thể kèm thời điểm và lý do.
-- `unknown`: responder không biết trạng thái, thường vì không quản lý issuer/chứng thư đó.
+An OCSP response reports a status:
+- `good`: at a minimum under RFC 6960, the responder indicates no certificate with the queried serial is currently revoked within the scope checked. This status **does not necessarily prove the certificate was ever issued**.
+- `revoked`: the certificate has been revoked; the response may include revocation time and reason.
+- `unknown`: the responder does not know the status, typically because it does not manage that issuer/certificate.
 
-`unknown` không đồng nghĩa `good`. RFC 6960 cho phép client cân nhắc nguồn trạng thái khác, chẳng hạn CRL, khi responder trả `unknown`.
+`unknown` does not mean `good`. RFC 6960 allows clients to consider alternative status sources, such as CRLs, when a responder returns `unknown`.
 
-OCSP response còn có thông tin thời gian:
-- `thisUpdate`: lần gần nhất trạng thái được xác nhận là đúng.
-- `nextUpdate`: mốc dự kiến có dữ liệu mới; trường này có thể không xuất hiện.
-- `producedAt`: thời điểm response được tạo.
+An OCSP response also includes timestamps:
+- `thisUpdate`: most recent time the status was confirmed accurate.
+- `nextUpdate`: expected time newer data will be available; this field may be absent.
+- `producedAt`: timestamp when the response was generated.
 
-Client phải xác minh response, chữ ký và thẩm quyền của responder, cũng như thời gian hiệu lực. Responder có thể được CA ủy quyền ký response bằng một chứng thư responder phù hợp. Không chấp nhận một chuỗi văn bản hoặc HTTP response chưa xác minh như bằng chứng trạng thái.
+The client must verify the response, the responder's signature and authorization, and validity timestamps. A responder may be delegated by the CA to sign responses using an appropriate responder certificate. Never accept an unverified text string or HTTP response as status proof.
 
-OCSP thường cung cấp thông tin mới hơn CRL và response cho một chứng thư thường nhỏ. Đổi lại, client cần kết nối tới responder, có thể làm lộ thông tin chứng thư mà client đang kiểm tra cho bên vận hành responder, và phải xử lý độ trễ/lỗi mạng.
+OCSP generally supplies fresher status than CRLs, and single-certificate responses are typically small. In exchange, the client must connect to the responder, may reveal which certificate it is checking to the responder operator, and must handle network latency/failures.
 
-### 2.3. So sánh CRL và OCSP
+### 2.3. Comparing CRL and OCSP
 
-| Tiêu chí | CRL | OCSP |
+| Criterion | CRL | OCSP |
 | --- | --- | --- |
-| Dữ liệu | Danh sách nhiều chứng thư bị thu hồi | Trạng thái cho từng chứng thư được hỏi |
-| Nơi chỉ định | CRL Distribution Points | Authority Information Access (AIA), access method OCSP |
-| Cập nhật | Theo chu kỳ phát hành CRL | Responder trả response cho request |
-| Cache | Cache CRL theo issuer/phạm vi/thời gian | Cache response theo CertID và validity interval |
-| Kích thước | Có thể lớn khi issuer cấp nhiều chứng thư | Thường nhỏ hơn cho một chứng thư |
-| Tính riêng tư | Tải CRL có thể không tiết lộ chứng thư cụ thể đang được kiểm tra | Responder có thể thấy client đang hỏi chứng thư nào |
-| Khi không kết nối được | Không lấy được CRL mới hoặc không có CRL phù hợp | Không lấy được response |
-| Cách dự phòng | Có thể thử OCSP tùy policy | Có thể thử CRL tùy policy |
+| Data | List of many revoked certificates | Status for each queried certificate |
+| Where specified | CRL Distribution Points | Authority Information Access (AIA), OCSP access method |
+| Updates | Periodic CRL issuance schedule | Responder returns response per request |
+| Caching | Cache CRL by issuer/scope/time | Cache response by CertID and validity interval |
+| Size | Can be large when an issuer issues many certificates | Usually smaller for one certificate |
+| Privacy | Downloading a CRL may avoid revealing which specific certificate is checked | Responder can observe which certificate the client queries |
+| When unreachable | Cannot fetch fresh CRL or no matching CRL available | Cannot obtain response |
+| Fallback option | Can try OCSP depending on policy | Can try CRL depending on policy |
 
-OCSP stapling là một cách phân phối response trong TLS: máy chủ gửi kèm response đã lấy trước, để client không phải tự hỏi responder trong mọi lần handshake. Đây là cơ chế tích hợp TLS, khác với việc chỉ cấu hình URL OCSP cho một lần xác thực PKIX độc lập. Nếu ứng dụng lấy được response DER từ một nguồn đã xác minh phù hợp, API `setOcspResponses` có thể nhận response theo từng chứng thư.
+OCSP stapling is a distribution mechanism in TLS: the server attaches a pre-fetched response so the client need not query the responder on every handshake. That is a TLS integration mechanism, distinct from merely configuring an OCSP URL for standalone PKIX validation. If an application obtains DER-encoded responses from a properly verified source, `setOcspResponses` can accept responses per certificate.
 
-## 3. PKIXRevocationChecker trong Java
+## 3. `PKIXRevocationChecker` in Java
 
-`java.security.cert.PKIXRevocationChecker` là một triển khai mở rộng của `PKIXCertPathChecker` dành cho kiểm tra trạng thái thu hồi trong PKIX.
+`java.security.cert.PKIXRevocationChecker` is an extended `PKIXCertPathChecker` implementation for PKIX revocation checking.
 
-Các API quan trọng:
+Key APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `CertPathValidator.getInstance("PKIX")` | Tạo validator cho thuật toán PKIX |
-| `CertPathValidator.getRevocationChecker()` | Lấy revocation checker từ validator |
-| `CertPathBuilder.getInstance("PKIX")` | Tạo builder cho thuật toán PKIX |
-| `CertPathBuilder.getRevocationChecker()` | Lấy checker từ builder |
-| `PKIXRevocationChecker.setOptions(...)` | Cấu hình lựa chọn revocation |
-| `PKIXRevocationChecker.setOcspResponder(URI)` | Chỉ định OCSP responder |
-| `PKIXRevocationChecker.setOcspResponderCert(...)` | Chỉ định chứng thư OCSP responder |
-| `PKIXRevocationChecker.setOcspExtensions(...)` | Đặt extension trong OCSP request |
-| `PKIXRevocationChecker.setOcspResponses(...)` | Cung cấp sẵn OCSP response dạng DER |
-| `PKIXParameters.addCertPathChecker(...)` | Gắn checker vào tham số xác thực |
-| `CertPathValidator.validate(...)` | Xác thực đường dẫn đã có |
+| `CertPathValidator.getInstance("PKIX")` | Create a validator for the PKIX algorithm |
+| `CertPathValidator.getRevocationChecker()` | Obtain a revocation checker from the validator |
+| `CertPathBuilder.getInstance("PKIX")` | Create a builder for the PKIX algorithm |
+| `CertPathBuilder.getRevocationChecker()` | Obtain a checker from the builder |
+| `PKIXRevocationChecker.setOptions(...)` | Configure revocation options |
+| `PKIXRevocationChecker.setOcspResponder(URI)` | Specify an OCSP responder |
+| `PKIXRevocationChecker.setOcspResponderCert(...)` | Specify the OCSP responder certificate |
+| `PKIXRevocationChecker.setOcspExtensions(...)` | Set extensions in OCSP requests |
+| `PKIXRevocationChecker.setOcspResponses(...)` | Provide pre-fetched DER-encoded OCSP responses |
+| `PKIXParameters.addCertPathChecker(...)` | Attach checker to validation parameters |
+| `CertPathValidator.validate(...)` | Validate an existing path |
 
-Checker lấy từ validator hoặc builder phải được ép kiểu về `PKIXRevocationChecker` nếu provider trả đúng loại này:
+The checker obtained from a validator or builder must be cast to `PKIXRevocationChecker` if the provider returns that subtype:
 
 ```java
 CertPathValidator validator =
@@ -143,18 +143,18 @@ PKIXRevocationChecker checker =
         (PKIXRevocationChecker) validator.getRevocationChecker();
 ```
 
-Đây là đoạn mã cấu hình, chưa thực hiện xác thực vì chưa có `CertPath` và trust anchors.
+This is a configuration snippet; it does not yet perform validation because there is no `CertPath` or trust anchors.
 
-### 3.1. Trình tự cấu hình đúng
+### 3.1. Proper Configuration Sequence
 
-1. Tạo `CertPathValidator` hoặc `CertPathBuilder` cho PKIX.
-2. Lấy `PKIXRevocationChecker` từ đối tượng đó.
-3. Cấu hình options và thông tin OCSP/response trước khi gắn checker.
-4. Tạo `PKIXParameters` hoặc `PKIXBuilderParameters` với trust anchors.
-5. Thêm checker vào parameters.
-6. Gọi `validate` hoặc `build`.
+1. Create a `CertPathValidator` or `CertPathBuilder` for PKIX.
+2. Obtain `PKIXRevocationChecker` from that object.
+3. Configure options and OCSP/response details before attaching the checker.
+4. Create `PKIXParameters` or `PKIXBuilderParameters` with trust anchors.
+5. Add the checker to parameters.
+6. Call `validate` or `build`.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 CertPathValidator validator =
@@ -169,8 +169,8 @@ checker.setOptions(EnumSet.of(
 PKIXParameters parameters = new PKIXParameters(trustAnchors);
 parameters.addCertPathChecker(checker);
 
-// Khi đã gắn checker tường minh, có thể tắt cơ chế revocation mặc định
-// của provider để tránh chạy thêm một cơ chế mặc định song song.
+// Once an explicit checker is attached, the provider's default revocation
+// mechanism can be disabled to avoid running a parallel default check.
 parameters.setRevocationEnabled(false);
 
 PKIXCertPathValidatorResult result =
@@ -178,68 +178,68 @@ PKIXCertPathValidatorResult result =
                 validator.validate(certPath, parameters);
 ```
 
-Đây là **mẫu tích hợp trong ứng dụng**. `trustAnchors` là tập `TrustAnchor` đã cấu hình; `certPath` là đường dẫn X.509 theo thứ tự từ chứng thư đích về phía issuer, không chứa trust anchor. Mẫu chỉ chạy khi ứng dụng cung cấp đường dẫn và trust anchors thật.
+This is an **application integration pattern**. `trustAnchors` is the configured set of `TrustAnchor` instances; `certPath` is the X.509 path ordered from target certificate toward issuer, excluding the trust anchor. The pattern runs only when the application supplies a real path and trust anchors.
 
-### 3.2. Vì sao có thể đặt revocationEnabled=false khi đã gắn checker?
+### 3.2. Why Can `revocationEnabled=false` Be Set Once a Checker Is Attached?
 
-`PKIXParameters` mặc định bật cơ chế revocation mặc định của provider. Nhưng khi một `PKIXRevocationChecker` được thêm qua `addCertPathChecker` hoặc `setCertPathCheckers`, checker đó vẫn được dùng **bất kể** giá trị `revocationEnabled`.
+`PKIXParameters` enables the provider's default revocation mechanism by default. However, when a `PKIXRevocationChecker` is added via `addCertPathChecker` or `setCertPathCheckers`, that checker is still invoked **regardless** of the `revocationEnabled` flag.
 
-Vì vậy, khi ứng dụng đã chọn checker tường minh, đặt:
+Therefore, once an application attaches an explicit checker, setting:
 
 ```java
 parameters.setRevocationEnabled(false);
 ```
 
-sẽ tắt cơ chế mặc định của provider, trong khi checker tường minh vẫn thực hiện kiểm tra thu hồi. Đây là cách tránh chạy thêm cơ chế mặc định ngoài cấu hình mà ứng dụng đã chủ động chọn.
+disables the provider's default mechanism while the explicit checker still performs revocation checking. This prevents running an extra default mechanism alongside the configuration explicitly chosen by the application.
 
-**Cảnh báo:** Nếu không gắn `PKIXRevocationChecker` hoặc checker thay thế nào, gọi `setRevocationEnabled(false)` sẽ tắt kiểm tra thu hồi mặc định. Không dùng dòng này như một cách "bỏ lỗi OCSP" trong production.
+**Warning:** if no `PKIXRevocationChecker` or alternative checker is attached, calling `setRevocationEnabled(false)` disables default revocation checking. Never use this line as a way to "bypass OCSP errors" in production.
 
-### 3.3. Checker được clone khi thêm vào parameters
+### 3.3. Checkers Are Cloned When Added to Parameters
 
-`PKIXParameters.addCertPathChecker` clone checker để bảo vệ khỏi việc caller sửa đối tượng gốc sau đó. `getCertPathCheckers()` cũng trả các bản clone.
+`PKIXParameters.addCertPathChecker` clones the checker to protect against the caller mutating the original object afterward. `getCertPathCheckers()` also returns clones.
 
-Do đó:
-- Hãy gọi `setOptions`, `setOcspResponder` và các setter khác **trước khi** thêm checker.
-- Đừng sửa checker ban đầu sau khi đã thêm và kỳ vọng parameters thay đổi.
-- Đừng chia sẻ một checker có trạng thái cho nhiều luồng xác thực đồng thời.
-- Tạo checker/parameters phù hợp cho từng lượt xác thực hoặc dùng cơ chế quản lý riêng đã kiểm chứng.
+Consequently:
+- Call `setOptions`, `setOcspResponder`, and other setters **before** adding the checker.
+- Do not modify the original checker after adding it expecting `parameters` to update.
+- Do not share a stateful checker across multiple concurrent validation threads.
+- Create appropriate checkers/parameters per validation or use a verified management mechanism.
 
-Các đối tượng trong API CertPath nói chung không được bảo đảm thread-safe trừ khi tài liệu chỉ rõ. `PKIXParameters` và các method instance của `CertPathValidator` cũng cần được dùng theo quy tắc thread-safety tương ứng.
+Objects in the `CertPath` API are generally not guaranteed thread-safe unless explicitly documented. `PKIXParameters` and instance methods of `CertPathValidator` must also follow corresponding thread-safety rules.
 
-## 4. Các Option của PKIXRevocationChecker
+## 4. `PKIXRevocationChecker` Options
 
-`PKIXRevocationChecker.Option` có bốn lựa chọn chính:
+`PKIXRevocationChecker.Option` provides four main options:
 
-| Option | Ý nghĩa | Khi cân nhắc |
+| Option | Meaning | When to Consider |
 | --- | --- | --- |
-| `PREFER_CRLS` | Ưu tiên CRL thay vì OCSP | Môi trường có hạ tầng CRL ổn định hoặc muốn giảm truy vấn OCSP |
-| `NO_FALLBACK` | Tắt cơ chế dự phòng giữa OCSP và CRL | Khi policy yêu cầu chỉ dùng một nguồn trạng thái |
-| `ONLY_END_ENTITY` | Chỉ kiểm tra chứng thư cuối (leaf/end-entity) | Chỉ khi policy chấp nhận không kiểm tra revocation của intermediate CA |
-| `SOFT_FAIL` | Cho phép tiếp tục trong một số trường hợp không lấy được trạng thái do lỗi mạng/OCSP service tạm thời | Chỉ khi risk policy cho phép và có monitoring |
+| `PREFER_CRLS` | Prefer CRLs over OCSP | Environments with stable CRL infrastructure or wanting fewer OCSP queries |
+| `NO_FALLBACK` | Disable fallback between OCSP and CRL | When policy requires using only one status source |
+| `ONLY_END_ENTITY` | Check only the leaf/end-entity certificate | Only when policy permits skipping intermediate CA revocation checks |
+| `SOFT_FAIL` | Allow succeeding in certain cases where status is unreachable due to temporary network/OCSP service errors | Only when risk policy permits and monitoring is in place |
 
-### 4.1. Mặc định của checker
+### 4.1. Checker Defaults
 
-Nếu không đặt option:
-- OCSP được ưu tiên.
-- CRL là cơ chế dự phòng khi OCSP gặp vấn đề theo chính sách provider.
-- Tất cả các chứng thư thuộc phạm vi checker phải được xử lý theo quy tắc PKIX/provider, trừ khi có option giới hạn.
+When no options are set:
+- OCSP is preferred.
+- CRL serves as fallback if OCSP encounters issues per provider policy.
+- All certificates within the checker's scope must be processed according to PKIX/provider rules unless restricted by an option.
 
-`checker.getOptions()` có thể trả một tập rỗng khi ứng dụng chưa chọn option nào. Điều này **không có nghĩa** revocation checking bị tắt; đó là cấu hình mặc định của checker.
+`checker.getOptions()` may return an empty set when no options have been selected. This **does not mean** revocation checking is disabled; it represents the checker's default configuration.
 
-### 4.2. PREFER_CRLS
+### 4.2. `PREFER_CRLS`
 
-`PREFER_CRLS` đổi thứ tự ưu tiên để CRL được thử trước OCSP. Nếu không có `NO_FALLBACK`, cơ chế còn lại vẫn có thể là nguồn dự phòng theo quy tắc của provider.
+`PREFER_CRLS` reverses the preference order so CRLs are tried before OCSP. Without `NO_FALLBACK`, the remaining mechanism can still act as a fallback per provider rules.
 
-Ví dụ:
+Example:
 
 ```java
 checker.setOptions(EnumSet.of(
         PKIXRevocationChecker.Option.PREFER_CRLS));
 ```
 
-Đây là cấu hình **CRL ưu tiên, còn fallback vẫn được phép**.
+This configures **CRLs preferred, with fallback still permitted**.
 
-Nếu cần CRL-only trong checker tường minh:
+For CRL-only in an explicit checker:
 
 ```java
 checker.setOptions(EnumSet.of(
@@ -247,76 +247,76 @@ checker.setOptions(EnumSet.of(
         PKIXRevocationChecker.Option.NO_FALLBACK));
 ```
 
-Đây là lựa chọn chặt hơn: khi CRL không thể cung cấp trạng thái theo policy, checker không chuyển sang OCSP.
+This is a stricter choice: when CRLs cannot supply status per policy, the checker does not switch to OCSP.
 
-### 4.3. NO_FALLBACK
+### 4.3. `NO_FALLBACK`
 
-`NO_FALLBACK` tắt nguồn dự phòng. Nếu không dùng `PREFER_CRLS`, mặc định OCSP được ưu tiên và không chuyển sang CRL. Nếu dùng cả hai option, CRL được ưu tiên và không chuyển sang OCSP.
+`NO_FALLBACK` disables the fallback source. Without `PREFER_CRLS`, OCSP is preferred by default and does not fall back to CRL. With both options, CRL is preferred and does not fall back to OCSP.
 
-Không đặt `NO_FALLBACK` chỉ để giảm network traffic nếu hệ thống vẫn yêu cầu độ sẵn sàng của revocation status. Một nguồn dữ liệu duy nhất có thể tạo điểm lỗi tập trung; policy cần xác định rõ cách xử lý khi nguồn đó không hoạt động.
+Do not set `NO_FALLBACK` merely to cut network traffic if the system still depends on revocation status availability. A single data source can create a single point of failure; policy must explicitly define behavior when that source is down.
 
-### 4.4. ONLY_END_ENTITY
+### 4.4. `ONLY_END_ENTITY`
 
-`ONLY_END_ENTITY` giới hạn revocation checking vào chứng thư đích. Khi dùng option này, intermediate CA không được kiểm tra trạng thái thu hồi qua checker đó.
+`ONLY_END_ENTITY` restricts revocation checking to the target certificate. When enabled, intermediate CAs are not checked for revocation by that checker.
 
-Một intermediate CA bị thu hồi có thể ảnh hưởng nhiều chứng thư phía dưới. Chỉ bật option khi policy/kiến trúc PKI xác định rõ rằng việc kiểm tra intermediate được xử lý ở một lớp khác hoặc không thuộc yêu cầu của ứng dụng.
+A revoked intermediate CA can compromise many certificates below it. Enable this option only when PKI policy/architecture explicitly handles intermediate checking in another layer or excludes it from application requirements.
 
-### 4.5. SOFT_FAIL
+### 4.5. `SOFT_FAIL`
 
-`SOFT_FAIL` cho phép revocation check thành công trong một số trường hợp không thể xác định trạng thái vì:
-- Không lấy được CRL hoặc OCSP response do lỗi mạng.
-- OCSP responder trả `internalError` hoặc `tryLater` theo giao thức.
+`SOFT_FAIL` allows the revocation check to succeed in certain situations where status cannot be determined because:
+- CRL or OCSP response cannot be retrieved due to network errors.
+- The OCSP responder returns `internalError` or `tryLater` per the protocol.
 
-Nếu fallback đang bật, Java chỉ cho phép soft-fail khi **cả hai cơ chế** đều thất bại vì các điều kiện được chỉ định. Nếu `NO_FALLBACK` được bật, điều kiện được áp dụng cho cơ chế duy nhất được chọn.
+When fallback is enabled, Java permits soft-fail only when **both mechanisms** fail due to the specified conditions. When `NO_FALLBACK` is enabled, those conditions apply to the single selected mechanism.
 
-`SOFT_FAIL` **không** phải tùy chọn "bỏ qua mọi lỗi revocation":
-- Một response xác nhận `revoked` không được coi là hợp lệ.
-- Response sai chữ ký, sai issuer hoặc không hợp lệ không trở thành `good` chỉ vì có SOFT_FAIL.
-- Một status `unknown` không phải `good`; phải tuân theo xử lý/fallback của provider và policy.
-- Lỗi cấu hình trust, sai đường dẫn chứng thư hoặc sai thuật toán không phải lỗi mạng được SOFT_FAIL cho phép bỏ qua.
+`SOFT_FAIL` **is not** an option to "ignore all revocation errors":
+- A response confirming `revoked` is never treated as valid.
+- Responses with invalid signatures, wrong issuers, or invalid structure do not become `good` just because `SOFT_FAIL` is set.
+- An `unknown` status is not `good`; it must follow provider and policy handling/fallback.
+- Trust misconfigurations, invalid certificate paths, or disallowed algorithms are not network errors skipped by `SOFT_FAIL`.
 
-Dùng SOFT_FAIL là một quyết định **fail-open có giới hạn**. Với hệ thống xác thực, thanh toán, ký số hoặc quyền truy cập nhạy cảm, thường cần cân nhắc fail-closed: nếu không xác định được trạng thái thu hồi, không chấp nhận chứng thư cho đến khi có dữ liệu đáng tin.
+Using `SOFT_FAIL` is a **bounded fail-open** decision. For authentication, payments, digital signing, or sensitive access control, prefer fail-closed: if revocation status cannot be verified, reject the certificate until reliable status is obtained.
 
-## 5. Hai loại mặc định cần phân biệt trong Oracle JDK
+## 5. Two Defaults to Distinguish in Oracle JDK
 
-Có một khác biệt dễ gây nhầm giữa **cơ chế mặc định của SUN PKIX provider** và **checker được ứng dụng lấy rồi gắn tường minh**.
+There is an easily confused difference between **the SUN PKIX provider's default mechanism** and **a checker explicitly retrieved and attached by the application**.
 
-### 5.1. Khi chỉ dùng revocation mặc định của provider
+### 5.1. When Using Only the Provider's Default Revocation
 
-Trong Oracle JDK/SUN provider hiện hành:
-- `PKIXParameters` mặc định có `revocationEnabled=true`.
-- Security property `ocsp.enable` mặc định là `false`.
-- Với revocation mặc định bật và `ocsp.enable=false`, provider dùng CRL.
-- Khi `ocsp.enable=true`, provider dùng OCSP và có thể fallback sang CRL nếu OCSP gặp vấn đề.
+In current Oracle JDK / SUN provider:
+- `PKIXParameters` defaults to `revocationEnabled=true`.
+- Security property `ocsp.enable` defaults to `false`.
+- With default revocation enabled and `ocsp.enable=false`, the provider uses CRLs.
+- With `ocsp.enable=true`, the provider uses OCSP and can fall back to CRLs if OCSP encounters issues.
 
-`ocsp.enable` là **security property**, không phải tên system property thông thường. Có thể cấu hình trong file `java.security` hoặc qua cơ chế `Security.setProperty` ở thời điểm cấu hình thích hợp.
+`ocsp.enable` is a **security property**, not an ordinary system property name. It can be configured in `java.security` or via `Security.setProperty` at an appropriate initialization point.
 
-Bảng hành vi mặc định của SUN provider:
+SUN provider default behavior table:
 
-| revocationEnabled | ocsp.enable | Cơ chế |
+| `revocationEnabled` | `ocsp.enable` | Mechanism |
 | --- | --- | --- |
 | `true` | `false` | CRL |
-| `true` | `true` | OCSP, fallback CRL |
-| `false` | `false` | Không kiểm tra thu hồi |
-| `false` | `true` | Không kiểm tra thu hồi |
+| `true` | `true` | OCSP, CRL fallback |
+| `false` | `false` | No revocation checking |
+| `false` | `true` | No revocation checking |
 
-Đây là hành vi được tài liệu Oracle JDK mô tả cho SUN provider; provider khác có thể có chính sách riêng.
+This describes behavior documented by Oracle JDK for the SUN provider; other providers may have their own policies.
 
-### 5.2. Khi ứng dụng gắn PKIXRevocationChecker tường minh
+### 5.2. When the Application Attaches an Explicit `PKIXRevocationChecker`
 
-Với checker tường minh, API `PKIXRevocationChecker` mô tả mặc định:
-- OCSP được ưu tiên.
-- CRL là fallback.
-- `PREFER_CRLS` đổi thứ tự ưu tiên.
-- `NO_FALLBACK` tắt fallback.
+For an explicit checker, the `PKIXRevocationChecker` API documents defaults:
+- OCSP is preferred.
+- CRL is fallback.
+- `PREFER_CRLS` reverses preference.
+- `NO_FALLBACK` disables fallback.
 
-Đây là cấu hình riêng của checker. Đừng suy luận rằng `ocsp.enable=false` sẽ tự biến một checker tường minh thành CRL-only. Nếu muốn kiểm soát chính xác, hãy cấu hình `setOptions`.
+This is the checker's own configuration. Do not infer that `ocsp.enable=false` automatically turns an explicit checker into CRL-only. For exact control, configure `setOptions`.
 
-## 6. Java 17+ runnable: Cấu hình checker và gắn vào PKIXParameters
+## 6. Runnable Java 17+: Configuring a Checker and Attaching to `PKIXParameters`
 
-Chương trình này kiểm tra việc lấy checker, đặt options, cấu hình OCSP responder và gắn checker vào `PKIXParameters`. Nó **không** gọi OCSP/CRL và **không** xác thực chứng thư thật; trust anchor được tạo bằng khóa ngẫu nhiên chỉ để minh họa việc khởi tạo parameters.
+This program tests retrieving the checker, setting options, configuring an OCSP responder, and attaching the checker to `PKIXParameters`. It **does not** call OCSP/CRL and **does not** validate a real certificate; the trust anchor uses a random key purely to illustrate parameter setup.
 
-Tạo file **`RevocationCheckerConfigDemo.java`**:
+Create **`RevocationCheckerConfigDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -391,7 +391,7 @@ public class RevocationCheckerConfigDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 RevocationCheckerConfigDemo.java
@@ -411,59 +411,59 @@ Revocation flag after custom checker: false
 Installed checker prefers CRLs: true
 ```
 
-**Giải thích:**
-1. `getRevocationChecker()` trả checker do provider PKIX cung cấp.
-2. `getOptions()` ban đầu rỗng vì chưa có option nào được đặt.
-3. `PREFER_CRLS` yêu cầu CRL được ưu tiên; không đặt `NO_FALLBACK` nên fallback vẫn bật.
-4. `setOcspResponder` ghi đè địa chỉ responder được suy ra từ certificate AIA hoặc property mặc định. Trong demo CRL được ưu tiên, URL này chỉ có ý nghĩa khi cơ chế OCSP được dùng.
-5. `PKIXParameters` mặc định bật revocation.
-6. Sau khi thêm checker tường minh, `setRevocationEnabled(false)` tắt cơ chế mặc định của provider; checker được gắn vẫn hoạt động.
-7. Chương trình không gọi `validate`, vì chưa có certificate path và CA thật. Không coi stdout này là bằng chứng một chứng thư đã vượt qua revocation check.
+**Explanation:**
+1. `getRevocationChecker()` returns the checker provided by the PKIX provider.
+2. `getOptions()` is initially empty because no options have been set.
+3. `PREFER_CRLS` prioritizes CRLs; `NO_FALLBACK` is unset, so fallback remains enabled.
+4. `setOcspResponder` overrides responder addresses inferred from certificate AIA or default properties. In this CRL-preferred demo, that URL only matters if OCSP is actually used.
+5. `PKIXParameters` enables revocation by default.
+6. After adding the explicit checker, `setRevocationEnabled(false)` disables the provider's default mechanism; the attached checker stays active.
+7. The program does not call `validate` because there is no real certificate path or CA. Do not treat this stdout as proof that any certificate passed revocation checking.
 
-## 7. Cấu hình OCSP responder và response có sẵn
+## 7. Configuring the OCSP Responder and Pre-Fetched Responses
 
 ### 7.1. Responder URI
 
-`PKIXRevocationChecker.setOcspResponder(URI)` đặt địa chỉ OCSP responder. Nếu không đặt, provider có thể tìm URL từ Authority Information Access extension của chứng thư hoặc từ cấu hình bảo mật tương ứng.
+`PKIXRevocationChecker.setOcspResponder(URI)` sets the OCSP responder address. If unset, the provider can look up the URL from the certificate's Authority Information Access extension or corresponding security configuration.
 
-`setOcspResponder` ghi đè:
-- URL được đặt qua security property `ocsp.responderURL`.
-- URL OCSP được chỉ định trong certificate AIA.
+`setOcspResponder` overrides:
+- URL set via the `ocsp.responderURL` security property.
+- OCSP URL specified in the certificate AIA.
 
-Ví dụ:
+Example:
 
 ```java
 checker.setOcspResponder(
         URI.create("https://ocsp.example.test"));
 ```
 
-Đây là đoạn cấu hình với URI minh họa. URL này không tự tạo ra trust. Client vẫn phải xác minh OCSP response và thẩm quyền của signer.
+This is a configuration snippet with an illustrative URI. This URL does not itself create trust. The client must still verify the OCSP response and signer authority.
 
-### 7.2. Responder certificate
+### 7.2. Responder Certificate
 
-Trong một số deployment, responder dùng chứng thư được CA ủy quyền ký response. Có thể chỉ định chứng thư responder:
+In some deployments, the responder signs responses using a CA-authorized certificate. You can specify the responder certificate:
 
 ```java
 checker.setOcspResponderCert(authorizedResponderCertificate);
 ```
 
-Đây là đoạn cấu hình; `authorizedResponderCertificate` phải là chứng thư responder hợp lệ theo policy của CA. Không lấy một chứng thư bất kỳ từ mạng rồi gắn vào như trust anchor.
+This is a configuration snippet; `authorizedResponderCertificate` must be a valid responder certificate per CA policy. Never grab an arbitrary certificate off the network and plug it in as a trust anchor.
 
-### 7.3. OCSP request extensions
+### 7.3. OCSP Request Extensions
 
-`setOcspExtensions(List<Extension>)` cho phép thêm extension vào request. Một ví dụ quan trọng là nonce extension. Nonce có thể liên kết request với response để giảm nguy cơ dùng lại response cũ trong một số mô hình.
+`setOcspExtensions(List<Extension>)` allows adding extensions to the request. One key example is the nonce extension. A nonce binds a request to a response to reduce replay of stale responses in certain models.
 
-Nonce có trade-off:
-- Tăng khả năng phát hiện response bị phát lại.
-- Có thể làm giảm hiệu quả cache/pre-produced response.
-- Cần responder hỗ trợ và xử lý đúng extension.
-- Cần tránh vừa tự cung cấp nonce vừa bật cơ chế provider tự sinh nonce theo cấu hình có thể xung đột.
+Nonces carry trade-offs:
+- Increases ability to detect replayed responses.
+- Can reduce effectiveness of caching/pre-produced responses.
+- Requires responder support and proper extension handling.
+- Avoid simultaneously supplying a custom nonce and enabling provider auto-nonce generation if configurations conflict.
 
-Không tự xây ASN.1 extension bằng chuỗi tùy ý. Dùng OID, DER encoding và cấu hình đúng theo RFC 6960 cùng provider đang chạy.
+Never build ASN.1 extensions from arbitrary strings. Use proper OIDs, DER encoding, and configuration matching RFC 6960 and the active provider.
 
-### 7.4. Cung cấp OCSP response đã lấy trước
+### 7.4. Providing Pre-Fetched OCSP Responses
 
-`setOcspResponses(Map<X509Certificate, byte[]>)` nhận map từ chứng thư sang OCSP response đã mã hóa DER:
+`setOcspResponses(Map<X509Certificate, byte[]>)` takes a map from certificates to DER-encoded OCSP responses:
 
 ```java
 Map<X509Certificate, byte[]> responses =
@@ -472,15 +472,15 @@ Map<X509Certificate, byte[]> responses =
 checker.setOcspResponses(responses);
 ```
 
-Đây là đoạn trong phương thức. `derResponse` phải là response OCSP DER phù hợp cho chính chứng thư đó. Việc cung cấp bytes không bỏ qua xác minh chữ ký, responder authorization, freshness hoặc các kiểm tra PKIX còn lại.
+This is an in-method snippet. `derResponse` must be a valid DER OCSP response for that specific certificate. Supplying raw bytes does not skip signature verification, responder authorization, freshness, or remaining PKIX checks.
 
-API này hữu ích khi ứng dụng quản lý cache/response sẵn có hoặc có lớp TLS thu thập response trước đó. Không dùng bytes tùy ý hoặc response không được xác minh.
+This API is useful when the application manages its own response cache or has a TLS layer that collected responses earlier. Never pass arbitrary bytes or unverified responses.
 
-## 8. CRL và CertStore trong Java
+## 8. CRL and `CertStore` in Java
 
-`CertStore` là abstraction để PKIX implementation tìm chứng thư và CRL. `PKIXParameters.addCertStore` có thể thêm một store vào danh sách nguồn dữ liệu được validator/builder sử dụng.
+`CertStore` is an abstraction allowing the PKIX implementation to locate certificates and CRLs. `PKIXParameters.addCertStore` adds a store to the data sources consulted by the validator/builder.
 
-Một `CollectionCertStore` có thể chứa CRL đã được ứng dụng tải hoặc đọc từ file. Ví dụ đọc một CRL DER/PEM phù hợp bằng `CertificateFactory`:
+A `CollectionCertStore` can hold CRLs downloaded or read from files by the application. Example reading an appropriate DER/PEM CRL using `CertificateFactory`:
 
 ```java
 CertificateFactory factory =
@@ -500,49 +500,49 @@ CertStore store = CertStore.getInstance(
 parameters.addCertStore(store);
 ```
 
-Đây là đoạn tích hợp; cần import `java.io.InputStream`, `java.nio.file.Files`, `java.nio.file.Path` và các lớp `java.security.cert` tương ứng. `parameters` là `PKIXParameters` hoặc `PKIXBuilderParameters` đã được tạo với trust anchors.
+This is an integration snippet requiring imports for `java.io.InputStream`, `java.nio.file.Files`, `java.nio.file.Path`, and `java.security.cert` classes. `parameters` is a `PKIXParameters` or `PKIXBuilderParameters` already initialized with trust anchors.
 
-### 8.1. CRL phải phù hợp với chứng thư cần kiểm tra
+### 8.1. The CRL Must Match the Certificate Under Check
 
-Chỉ đọc được file CRL không có nghĩa CRL đó đủ để xác minh mọi certificate. Provider phải xác định CRL:
-- Được ký bởi issuer hoặc CRL issuer được ủy quyền hợp lệ.
-- Có issuer/authority phù hợp với certificate.
-- Có phạm vi phân phối và lý do thu hồi phù hợp.
-- Còn hiệu lực theo `thisUpdate`/`nextUpdate` và thời điểm validation.
-- Không chứa critical extension chưa được xử lý.
-- Có chữ ký và thuật toán được policy/provider chấp nhận.
+Merely reading a CRL file does not mean that CRL suffices to validate every certificate. The provider must determine that the CRL:
+- Is signed by the issuer or a legitimately authorized CRL issuer.
+- Has an issuer/authority matching the certificate.
+- Covers the right distribution point and revocation reasons.
+- Is valid per `thisUpdate`/`nextUpdate` and the validation timestamp.
+- Contains no unhandled critical extensions.
+- Uses signatures and algorithms permitted by policy/provider.
 
-Không tự viết logic "nếu serial không có trong file thì certificate tốt". Nếu CRL sai issuer, stale, chỉ bao phủ một phạm vi khác hoặc không đủ reason coverage, việc không tìm thấy serial không chứng minh certificate chưa bị thu hồi.
+Never write ad-hoc logic saying "if the serial isn't in the file, the certificate is good." If the CRL has the wrong issuer, is stale, covers a different scope, or lacks full reason coverage, absence of a serial proves nothing.
 
 ### 8.2. CRL Distribution Points
 
-Certificate có thể chứa extension `CRLDistributionPoints` chỉ ra URI hoặc vị trí lưu CRL. Với Oracle SUN provider, hỗ trợ tải CRL từ extension này được cấu hình qua system property `com.sun.security.enableCRLDP`; tài liệu Oracle JDK 26 ghi cơ chế này mặc định tắt vì tương thích.
+Certificates may contain a `CRLDistributionPoints` extension specifying a URI or CRL location. In the Oracle SUN provider, fetching CRLs from this extension is controlled via the `com.sun.security.enableCRLDP` system property; Oracle JDK 26 documentation notes this mechanism is disabled by default for compatibility.
 
-Khi dùng:
+When used:
 
 ```bash
 java -Dcom.sun.security.enableCRLDP=true MyCertificateValidationApp
 ```
 
-Đây là cấu hình provider cụ thể, không phải API portable cho mọi provider. Cần kiểm tra network, proxy, URI allowlist, firewall và timeout. Có thể thay thế/ bổ sung nguồn CRL bằng `CertStore` được ứng dụng quản lý.
+This is a provider-specific setting, not a portable API across all providers. Check networking, proxies, URI allowlists, firewalls, and timeouts. CRL sources can be supplemented or replaced with an application-managed `CertStore`.
 
-### 8.3. Delta CRL và provider support
+### 8.3. Delta CRLs and Provider Support
 
-RFC 5280 mô tả delta CRL và extension liên quan. Tuy nhiên, không giả định mọi PKIX provider đều hỗ trợ mọi CRL extension. Tài liệu Oracle JDK 26 về SUN CertPath implementation nêu các giới hạn hỗ trợ đối với `freshestCRL` và delta CRL extensions. Nếu hệ thống dựa vào delta CRL, phải kiểm chứng provider/version thực tế hoặc dùng giải pháp PKI có hỗ trợ được công bố rõ.
+RFC 5280 describes delta CRLs and related extensions. However, do not assume every PKIX provider supports every CRL extension. Oracle JDK 26 documentation on the SUN CertPath implementation notes support limitations for `freshestCRL` and delta CRL extensions. If a system relies on delta CRLs, verify the actual provider/version or use a PKI solution with explicitly documented support.
 
-## 9. Cấu hình và thực hiện validation thực tế
+## 9. Configuring and Executing Real Validation
 
-Một ứng dụng thật cần:
-- Trust anchors được quản lý rõ ràng.
-- CertPath đã được xây dựng hoặc một builder có target constraints.
-- Các chứng thư intermediate/target đúng thứ tự.
-- Nguồn OCSP/CRL truy cập được theo policy.
-- Timeout và proxy phù hợp.
-- Revocation checker được cấu hình trước khi thêm vào parameters.
+A real application needs:
+- Explicitly managed trust anchors.
+- A built `CertPath` or a builder with target constraints.
+- Intermediate/target certificates in proper order.
+- Accessible OCSP/CRL sources per policy.
+- Appropriate timeouts and proxies.
+- Revocation checker configured before adding to parameters.
 
-### 9.1. Validate một CertPath đã có
+### 9.1. Validating an Existing `CertPath`
 
-`CertPathValidator` xác thực một đường dẫn đã được tạo. Cấu trúc tích hợp:
+`CertPathValidator` validates an already-constructed path. Integration structure:
 
 ```java
 CertPathValidator validator =
@@ -574,11 +574,11 @@ try {
 }
 ```
 
-Đây là đoạn tích hợp trong ứng dụng với `trustAnchors` và `certPath` đã được tải. Nó thể hiện vị trí gắn checker vào quy trình; kết quả thực tế phụ thuộc certificate, CRL/OCSP, provider và network.
+This is an application integration snippet assuming `trustAnchors` and `certPath` are already loaded. It shows where to wire the checker into the workflow; actual outcomes depend on certificates, CRLs/OCSP, provider, and networking.
 
-### 9.2. Build và validate một CertPath
+### 9.2. Building and Validating a `CertPath`
 
-Khi ứng dụng chưa có đường dẫn đầy đủ, `CertPathBuilder` có thể tìm đường dẫn dựa trên target constraints, trust anchors và các CertStore:
+When the application lacks a full path, `CertPathBuilder` can discover a path from target constraints, trust anchors, and `CertStore` instances:
 
 ```java
 CertPathBuilder builder =
@@ -601,43 +601,43 @@ PKIXCertPathBuilderResult result =
                 builder.build(parameters);
 ```
 
-Đây là đoạn tích hợp với `trustAnchors` và `targetSelector` đã được khai báo. `PKIXBuilderParameters` kế thừa các thiết lập từ `PKIXParameters`, bao gồm revocation và CertStore.
+This is an integration snippet assuming `trustAnchors` and `targetSelector` are declared. `PKIXBuilderParameters` inherits settings from `PKIXParameters`, including revocation and `CertStore`.
 
-Builder có thể thử các path khác nhau khi một candidate path không hợp lệ. Provider quyết định chi tiết thuật toán build/backtracking; hãy tham khảo tài liệu provider nếu ứng dụng phụ thuộc vào hành vi cụ thể.
+The builder can try different candidate paths when one candidate fails validation. The provider dictates build/backtracking algorithm details; consult provider docs if the application depends on specific path-building behavior.
 
-### 9.3. Bắt và phân tích CertPathValidatorException
+### 9.3. Catching and Analyzing `CertPathValidatorException`
 
-Một validation failure có thể đến từ:
-- Chữ ký certificate không hợp lệ.
-- Certificate hết hạn hoặc chưa tới ngày hiệu lực.
-- Không nối được path tới trust anchor.
-- Revocation status là revoked hoặc không thể xác định theo policy.
-- CRL/OCSP response không hợp lệ hoặc không đủ freshness.
-- Algorithm/key size bị security policy chặn.
-- Critical extension không được xử lý.
+A validation failure can arise from:
+- Invalid certificate signature.
+- Expired or not-yet-valid certificate.
+- Unable to chain path to a trust anchor.
+- Revocation status is `revoked` or undeterminable per policy.
+- Invalid or stale CRL/OCSP response.
+- Algorithm/key size blocked by security policy.
+- Unhandled critical extension.
 
-Dùng `CertPathValidatorException.getIndex()` và `getReason()` để biết vị trí/lý do theo API. Kết hợp cause và provider debug output để phân biệt path failure, network failure và revocation failure. Không bắt mọi exception rồi trả kết quả "certificate hợp lệ".
+Use `CertPathValidatorException.getIndex()` and `getReason()` to inspect the failing certificate position and API reason. Combine causes and provider debug output to distinguish path failures, network failures, and revocation failures. Never catch all exceptions and return "certificate valid."
 
-## 10. OCSP/CRL mặc định trong Oracle JDK: Các property vận hành
+## 10. Default OCSP/CRL in Oracle JDK: Operational Properties
 
-Những property sau là cấu hình **provider cụ thể**. Chúng không phải một API chung bảo đảm giống nhau trên mọi JDK vendor.
+The following properties are **provider-specific** settings. They are not a universal API guaranteed across all JDK vendors.
 
-| Property | Loại | Tác dụng |
+| Property | Type | Effect |
 | --- | --- | --- |
-| `ocsp.enable` | Security property | Bật OCSP trong cơ chế revocation mặc định của SUN provider; mặc định false |
-| `ocsp.responderURL` | Security property | Chỉ định OCSP responder mặc định khi cần override URL từ AIA |
-| `com.sun.security.enableCRLDP` | System property | Cho phép SUN provider dùng CRL Distribution Points trong certificate để tìm CRL |
-| `com.sun.security.ocsp.timeout` | System property | Timeout kết nối OCSP |
-| `com.sun.security.ocsp.readtimeout` | System property | Timeout đọc response OCSP |
-| `com.sun.security.crl.timeout` | System property | Timeout kết nối lấy CRL |
-| `com.sun.security.crl.readtimeout` | System property | Timeout đọc CRL |
-| `com.sun.security.cert.timeout` | System property | Timeout kết nối khi lấy certificate theo AIA |
-| `com.sun.security.cert.readtimeout` | System property | Timeout đọc certificate lấy qua AIA |
-| `jdk.certpath.disabledAlgorithms` | Security property | Hạn chế thuật toán/key size yếu trong quá trình CertPath validation của provider hỗ trợ property này |
+| `ocsp.enable` | Security property | Enables OCSP in the SUN provider's default revocation mechanism; default `false` |
+| `ocsp.responderURL` | Security property | Specifies default OCSP responder when overriding URL from AIA |
+| `com.sun.security.enableCRLDP` | System property | Allows SUN provider to use CRL Distribution Points in certificates to find CRLs |
+| `com.sun.security.ocsp.timeout` | System property | OCSP connect timeout |
+| `com.sun.security.ocsp.readtimeout` | System property | OCSP response read timeout |
+| `com.sun.security.crl.timeout` | System property | CRL connect timeout |
+| `com.sun.security.crl.readtimeout` | System property | CRL read timeout |
+| `com.sun.security.cert.timeout` | System property | Connect timeout when fetching certificates via AIA |
+| `com.sun.security.cert.readtimeout` | System property | Read timeout for certificates fetched via AIA |
+| `jdk.certpath.disabledAlgorithms` | Security property | Restricts weak algorithms/key sizes during `CertPath` validation in providers supporting this property |
 
-Tài liệu Oracle JDK 26 mô tả timeout mặc định 15 giây cho các kết nối/đọc CRL và OCSP tương ứng; giá trị 0 có nghĩa timeout vô hạn. Không đặt vô hạn một cách tùy tiện vì validation có thể bị treo khi endpoint không phản hồi.
+Oracle JDK 26 documentation describes a 15-second default timeout for corresponding CRL and OCSP connect/read timeouts; `0` means infinite timeout. Never set infinite timeouts casually because validation can hang when an endpoint stops responding.
 
-Các security property thường được cấu hình trong file `java.security` hoặc bằng API `Security.setProperty` ở thời điểm khởi tạo thích hợp. Các system property được truyền khi khởi chạy JVM, ví dụ:
+Security properties are normally configured in `java.security` or via `Security.setProperty` at an appropriate initialization point. System properties are passed at JVM launch, for example:
 
 ```bash
 java -Dcom.sun.security.enableCRLDP=true \
@@ -646,222 +646,222 @@ java -Dcom.sun.security.enableCRLDP=true \
      MyCertificateValidationApp
 ```
 
-Đây là ví dụ cấu hình cho Oracle/SUN provider; hãy xác minh tên property, đơn vị và hỗ trợ trên runtime thực tế. Không sao chép nguyên cấu hình provider-specific sang một JDK vendor khác mà không kiểm tra tài liệu.
+This is a configuration example for the Oracle/SUN provider; verify property names, units, and support on the target runtime. Never blindly copy provider-specific settings to another JDK vendor without checking documentation.
 
-## 11. SOFT_FAIL và quyết định fail-open/fail-closed
+## 11. `SOFT_FAIL` and Fail-Open / Fail-Closed Decisions
 
-Revocation checking phụ thuộc vào hệ thống bên ngoài: OCSP responder, HTTP/LDAP repository, CRL issuer, DNS, proxy và network. Một chứng thư có thể không bị thu hồi nhưng client không lấy được dữ liệu để xác định trạng thái.
+Revocation checking depends on external systems: OCSP responders, HTTP/LDAP repositories, CRL issuers, DNS, proxies, and networks. A certificate may be unrevoked yet the client cannot fetch status data.
 
-Hai chính sách phổ biến:
+Two common policies:
 
-- **Fail-closed / hard-fail:** nếu không xác minh được trạng thái theo yêu cầu, không chấp nhận chứng thư. Bảo mật cao hơn khi việc dùng certificate không hợp lệ có hậu quả lớn; đổi lại dịch vụ phụ thuộc availability của hệ thống trạng thái.
-- **Soft-fail / fail-open có giới hạn:** chấp nhận một số trường hợp trạng thái không xác định do lỗi khả dụng đã được chỉ định. Dịch vụ sẵn sàng hơn nhưng có thể tiếp tục dùng chứng thư mà trạng thái thu hồi mới chưa biết.
+- **Fail-closed / hard-fail:** if status cannot be verified per requirements, reject the certificate. Higher security when accepting an invalid certificate carries high consequences; in return, service availability depends on the status system.
+- **Soft-fail / bounded fail-open:** accept certain undetermined-status cases caused by specified availability errors. Higher service availability, yet risks continuing to use a certificate whose fresh revocation status is unknown.
 
-`SOFT_FAIL` chỉ bao phủ các điều kiện được Java API mô tả. Nó không phải cách bỏ qua mọi lỗi chứng thư. Nếu dùng, cần:
-1. Ghi nhận exception bị bỏ qua qua cơ chế diagnostics phù hợp, chẳng hạn `getSoftFailExceptions()` của checker.
-2. Theo dõi tỷ lệ lỗi mạng/OCSP/CRL và thời gian response.
-3. Có cảnh báo khi không lấy được trạng thái kéo dài.
-4. Đặt policy riêng theo mức độ nhạy cảm của thao tác.
-5. Kiểm tra rằng một response `revoked` vẫn bị từ chối.
+`SOFT_FAIL` covers only the conditions documented by the Java API. It is not a way to bypass arbitrary certificate errors. If enabled, you must:
+1. Record suppressed exceptions via appropriate diagnostics, such as the checker's `getSoftFailExceptions()`.
+2. Monitor network/OCSP/CRL failure rates and response latencies.
+3. Alert when status retrieval fails continuously.
+4. Set distinct policies based on operation sensitivity.
+5. Verify that a `revoked` response is still rejected.
 
-Không dùng SOFT_FAIL để che lỗi cấu hình trust store, lỗi ký CRL, response hết hạn, sai issuer hoặc thuật toán không còn được phép.
+Never use `SOFT_FAIL` to hide trust store misconfigurations, CRL signing errors, expired responses, wrong issuers, or disallowed algorithms.
 
-## 12. OCSP status, freshness và xác minh response
+## 12. OCSP Status, Freshness, and Response Verification
 
-### 12.1. Good không có nghĩa là mọi điều kiện certificate đều hợp lệ
+### 12.1. `Good` Does Not Mean Every Certificate Condition Is Valid
 
-OCSP `good` trả lời câu hỏi trạng thái thu hồi theo phạm vi response. Nó không thay thế:
-- Xác minh chữ ký certificate.
-- Kiểm tra validity period.
-- Xác minh certificate chain và trust anchor.
-- Kiểm tra hostname/subject identity.
-- Kiểm tra key usage/EKU/policy.
-- Kiểm tra algorithm constraints.
+OCSP `good` answers only the revocation status question within the response's scope. It does not replace:
+- Certificate signature verification.
+- Validity period checks.
+- Certificate chain and trust anchor verification.
+- Hostname/subject identity checks.
+- Key usage/EKU/policy checks.
+- Algorithm constraint checks.
 
-RFC 6960 nói rõ `good` tối thiểu chỉ cho biết không có certificate mang serial được hỏi đang bị thu hồi trong phạm vi status inquiry; nó không nhất thiết chứng minh certificate từng được cấp.
+RFC 6960 states explicitly that `good` indicates at a minimum that no certificate with the queried serial is revoked within the status inquiry scope; it does not necessarily prove the certificate was ever issued.
 
-### 12.2. Revoked và unknown
+### 12.2. `Revoked` and `Unknown`
 
-- `revoked`: phải xử lý như trạng thái bị thu hồi, từ chối certificate theo policy.
-- `unknown`: responder không xác định được trạng thái. Client có thể thử CRL hoặc nguồn khác nếu policy cho phép. Không tự đổi unknown thành good.
-- OCSP protocol error như `tryLater` hoặc `internalError`: thể hiện lỗi dịch vụ; đây là các trường hợp có thể liên quan tới SOFT_FAIL theo option của Java, nhưng phải xem fallback và policy cụ thể.
+- `revoked`: must be treated as revoked and the certificate rejected per policy.
+- `unknown`: the responder cannot determine status. The client can try CRLs or another source if policy permits. Never automatically turn `unknown` into `good`.
+- OCSP protocol errors such as `tryLater` or `internalError`: indicate service errors; these can interact with `SOFT_FAIL` per Java options, subject to fallback and explicit policy.
 
-### 12.3. Freshness và replay
+### 12.3. Freshness and Replay
 
-Response OCSP cũ có thể không phản ánh lần thu hồi vừa xảy ra. Vì vậy cần kiểm tra:
-- `thisUpdate` có hợp lý với thời điểm validation không.
-- `nextUpdate` nếu có, chưa vượt qua thời điểm hết hạn.
-- `producedAt` có hợp lý và phù hợp policy không.
-- Chữ ký response, signer và responder authorization hợp lệ.
-- Nonce nếu policy sử dụng request-response binding.
+Stale OCSP responses may not reflect a recent revocation. Therefore check:
+- `thisUpdate` is reasonable relative to validation time.
+- `nextUpdate`, if present, has not passed.
+- `producedAt` is reasonable and policy-compliant.
+- Response signature, signer, and responder authorization are valid.
+- Nonce if policy uses request-response binding.
 
-Nonce giúp ràng buộc request và response để hạn chế replay trong các deployment hỗ trợ. Tuy nhiên, response pre-produced/caching có thể không tương thích với nonce theo cách triển khai của responder. Thiết kế nonce, cache lifetime và freshness phải được kiểm thử với CA/responder thật.
+Nonces help bind requests and responses to curb replay in supporting deployments. However, pre-produced/cached responses may be incompatible with nonces depending on responder design. Nonce usage, cache lifetimes, and freshness must be tested against real CAs/responders.
 
-## 13. OCSP stapling và TLS/JSSE
+## 13. OCSP Stapling and TLS/JSSE
 
-OCSP stapling cho phép TLS server gửi kèm OCSP response đã lấy trước trong handshake. Cách này có thể:
-- Giảm số request trực tiếp từ client tới OCSP responder.
-- Giảm latency cho client.
-- Giảm việc responder quan sát từng client đang hỏi chứng thư nào.
-- Chuyển chi phí lấy response sang server.
+OCSP stapling allows a TLS server to include a pre-fetched OCSP response during the handshake. This can:
+- Reduce direct client requests to the OCSP responder.
+- Reduce client latency.
+- Reduce responder visibility into which certificates individual clients are checking.
+- Shift response-fetching overhead to the server.
 
-Client vẫn phải xác minh response và freshness. Stapling không làm certificate tự hợp lệ; response stapled cũ hoặc sai chữ ký không được chấp nhận.
+The client must still verify the response and its freshness. Stapling does not automatically make a certificate valid; stale or invalidly signed stapled responses must be rejected.
 
-**Phân biệt API:** `PKIXRevocationChecker.setOcspResponder` chỉ cấu hình URL responder cho checker. Nó không tự bật toàn bộ TLS stapling hoặc tự cấu hình mọi `SSLContext`/`TrustManager` của ứng dụng. Nếu ứng dụng dùng JSSE, phải cấu hình trust manager/SSL parameters theo tài liệu JSSE của JDK và kiểm thử handshake thực tế.
+**API distinction:** `PKIXRevocationChecker.setOcspResponder` only configures the responder URL for the checker. It does not enable full TLS stapling or configure every `SSLContext`/`TrustManager` in an application. If using JSSE, configure trust managers/SSL parameters per the JDK's JSSE guide and test actual handshakes.
 
-Ngoài revocation, HTTPS client cần kiểm tra endpoint identification (hostname) theo chính sách. Revocation check không thay thế hostname verification.
+Beyond revocation, HTTPS clients must perform endpoint identification (hostname verification) per policy. Revocation checking does not replace hostname verification.
 
-## 14. Hiệu năng, cache và độ sẵn sàng
+## 14. Performance, Caching, and Availability
 
-Revocation checking có thể thêm network round-trip vào quá trình xác thực certificate. Tác động phụ thuộc số chứng thư trong chain, cache, số request đồng thời, responder latency và cách provider lấy CRL.
+Revocation checking can add network round-trips to certificate validation. Impact depends on chain length, caching, concurrency, responder latency, and how the provider fetches CRLs.
 
-Các điểm vận hành:
-- Cache CRL/OCSP response theo issuer, certificate ID và thời hạn hợp lệ; không dùng cache quá `nextUpdate`.
-- Đồng bộ clock của máy; sai giờ có thể khiến response hoặc CRL bị xem là stale/not-yet-valid.
-- Cấu hình timeout kết nối và đọc hữu hạn.
-- Kiểm tra proxy, DNS, firewall và egress policy tới các URL AIA/CRL DP.
-- Không fetch URL tùy tiện từ certificate mà không có kiểm soát mạng/egress phù hợp.
-- Theo dõi lỗi responder, HTTP status, timeout, cache hit, response age và soft-fail.
-- Với hệ thống tải cao, cân nhắc OCSP stapling, CRL cache tập trung hoặc nguồn status nội bộ được vận hành đúng.
+Operational guidelines:
+- Cache CRLs/OCSP responses keyed by issuer, certificate ID, and validity window; never use cached entries past `nextUpdate`.
+- Synchronize machine clocks; clock drift can make valid responses or CRLs appear stale or not-yet-valid.
+- Configure finite connect and read timeouts.
+- Verify proxies, DNS, firewalls, and egress policies toward AIA/CRL DP URLs.
+- Do not fetch arbitrary URLs from certificates without proper network/egress controls.
+- Monitor responder failures, HTTP statuses, timeouts, cache hits, response age, and soft-fails.
+- For high-load systems, consider OCSP stapling, centralized CRL caching, or properly operated internal status sources.
 
-CRL cache thường tái sử dụng được cho nhiều chứng thư cùng issuer/phạm vi; OCSP cache thường gắn với certificate ID và response validity interval. Cache sai có thể kéo dài thời gian dùng dữ liệu trạng thái cũ sau khi certificate đã bị thu hồi.
+CRL caches are typically reusable across many certificates sharing the same issuer/scope; OCSP caches typically bind to certificate ID and response validity interval. Improper caching can prolong acceptance of stale status after a certificate is revoked.
 
-### 14.1. Đừng đặt timeout vô hạn
+### 14.1. Never Set Infinite Timeouts
 
-Oracle JDK 26 mô tả giá trị 0 cho các timeout CRL/OCSP là vô hạn. Trong ứng dụng server, timeout vô hạn có thể giữ thread, connection hoặc request trong thời gian không giới hạn. Hãy đặt deadline phù hợp với SLA và policy bảo mật; không được tự động biến timeout thành "good" trừ khi policy cho phép soft-fail.
+Oracle JDK 26 documents `0` as infinite for CRL/OCSP timeouts. In server applications, infinite timeouts can pin threads, connections, or requests indefinitely. Set finite deadlines aligned with SLAs and security policy; never automatically convert timeouts into `"good"` unless policy explicitly permits soft-fail.
 
-### 14.2. Không phải provider nào cũng hỗ trợ mọi extension
+### 14.2. Not Every Provider Supports Every Extension
 
-PKIX là chuẩn, nhưng provider có thể khác nhau về:
-- Extension certificate/CRL được hỗ trợ.
-- Cách lấy CRL từ distribution point.
+PKIX is a standard, yet providers can differ in:
+- Supported certificate/CRL extensions.
+- How CRLs are retrieved from distribution points.
 - Delta CRL support.
-- Cache, network timeout và responder fallback.
-- Debug output và property riêng.
+- Caching, network timeouts, and responder fallback.
+- Debug output and custom properties.
 
-Tài liệu của provider là một phần của thiết kế triển khai. Kiểm thử trên đúng JDK vendor/version được deploy, không chỉ dựa vào chương trình chạy trên máy phát triển.
+Provider documentation is part of deployment design. Test on the exact JDK vendor/version deployed, not only on a developer workstation.
 
-## 15. Debugging và kiểm tra lỗi
+## 15. Debugging and Troubleshooting
 
-Với Oracle/SUN provider, có thể bật trace CertPath:
+With the Oracle/SUN provider, CertPath tracing can be enabled via:
 
 ```bash
 java -Djava.security.debug=certpath MyCertificateValidationApp
 ```
 
-Trace này có thể cung cấp thông tin về quá trình path building/validation. Không bật debug chi tiết thường trực trên production nếu log volume hoặc thông tin chứng thư gây ảnh hưởng vận hành.
+This trace can reveal details of path building/validation. Do not leave verbose debugging permanently enabled in production if log volume or certificate details pose operational concerns.
 
-Khi nhận `CertPathValidatorException`:
-- Đọc `getIndex()` để biết certificate nào trong path gây lỗi.
-- Đọc `getReason()` và `getCause()`.
-- Phân biệt lỗi signature/path, expired certificate, revocation status và network/CertStore.
-- Kiểm tra chain có intermediate đúng issuer hay không.
-- Kiểm tra OCSP responder/CRL endpoint có truy cập được không.
-- Kiểm tra response/CRL có đúng issuer, đúng thời gian và còn freshness không.
-- Kiểm tra system clock và timeout/proxy.
+When catching `CertPathValidatorException`:
+- Read `getIndex()` to see which certificate in the path failed.
+- Read `getReason()` and `getCause()`.
+- Distinguish signature/path errors, expired certificates, revocation status, and network/`CertStore` errors.
+- Check whether the chain includes intermediates matching the issuer.
+- Check whether OCSP responder/CRL endpoints are reachable.
+- Check whether the response/CRL matches the issuer, timestamps, and freshness.
+- Check system clock and timeouts/proxies.
 
-Không bắt exception rồi trả `true` hoặc bỏ qua mọi `CertPathValidatorException`. Cần phân loại lỗi theo reason và policy đã được phê duyệt.
+Never catch exceptions and return `true` or ignore all `CertPathValidatorException` failures. Classify errors by reason and approved policy.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-1. **Chỉ kiểm tra chữ ký và ngày hết hạn:** certificate vẫn có thể bị thu hồi trước ngày hết hạn.
-2. **Nghĩ OCSP và CRL là hai kiểu certificate:** đây là hai cơ chế phân phối thông tin revocation.
-3. **Nghĩ `ocsp.enable` mặc định true:** trong Oracle JDK 26, security property này mặc định false cho cơ chế mặc định của SUN provider.
-4. **Nghĩ `PKIXParameters` mặc định tắt revocation:** flag mặc định là true.
-5. **Nhầm default provider với checker explicit:** cấu hình mặc định của SUN provider và mặc định của `PKIXRevocationChecker` là hai lớp khác nhau.
-6. **Gọi `setRevocationEnabled(false)` mà không thêm checker khác:** vô tình tắt kiểm tra revocation.
-7. **Nghĩ `setRevocationEnabled(false)` vô hiệu hóa checker đã gắn:** checker explicit vẫn được sử dụng theo hợp đồng API.
-8. **Gắn checker rồi mới sửa options:** checker đã được clone; sửa đối tượng ban đầu không thay đổi bản đã lưu trong parameters.
-9. **Dùng một checker cho nhiều thread:** các method checker không được bảo đảm thread-safe.
-10. **Dùng `ONLY_END_ENTITY` mà không đánh giá intermediate CA:** bỏ qua trạng thái thu hồi của intermediate.
-11. **Bật `SOFT_FAIL` cho mọi ứng dụng:** có thể làm tăng rủi ro khi responder không khả dụng.
-12. **Nghĩ `SOFT_FAIL` chấp nhận chứng thư bị revoked:** option chỉ cho một số lỗi không lấy được status.
-13. **Coi OCSP `unknown` là `good`:** unknown nghĩa responder không biết trạng thái.
-14. **Coi OCSP `good` là chứng thư chắc chắn từng được cấp:** RFC 6960 không bảo đảm điều đó.
-15. **Không kiểm tra `thisUpdate`/`nextUpdate`:** response cũ có thể không phản ánh trạng thái mới.
-16. **Không xác minh chữ ký/ủy quyền responder:** response chưa xác minh không phải bằng chứng.
-17. **Tự tải CRL rồi chỉ tìm serial:** bỏ qua issuer, signature, scope, reason coverage và freshness.
-18. **Dùng CRL không đúng issuer hoặc distribution point:** có thể kết luận sai về trạng thái certificate.
-19. **Nghĩ CRL nào cũng bao phủ tất cả lý do thu hồi:** CRL có thể bị giới hạn phạm vi.
-20. **Nghĩ mọi provider hỗ trợ delta CRL:** extension/provider support phải được kiểm chứng.
-21. **Không thêm CRL vào CertStore khi cần nguồn cục bộ:** provider có thể không tìm thấy dữ liệu.
-22. **Nhầm CertStore với TrustStore:** CertStore cung cấp certificates/CRLs để build/validate; trust anchors xác định CA được tin cậy.
-23. **Tin rằng setOcspResponder là bắt buộc:** nếu AIA đã có URL phù hợp, provider có thể tự lấy từ certificate.
-24. **Nghĩ setOcspResponder tự bật TLS stapling:** đây là cấu hình responder cho checker, không phải toàn bộ TLS.
-25. **Đặt URL OCSP là trust anchor:** URL chỉ định nơi hỏi, không chứng minh responder được ủy quyền.
-26. **Không đặt timeout hữu hạn:** network failure có thể giữ request quá lâu.
-27. **Đặt timeout 0 mà không biết nghĩa là vô hạn:** có thể làm thread bị giữ không giới hạn.
-28. **Cache response vượt nextUpdate:** có thể dùng status quá cũ.
-29. **Bỏ qua đồng hồ hệ thống:** clock skew có thể làm response/CRL bị coi là stale hoặc chưa có hiệu lực.
-30. **Dùng checker demo với trust anchor ngẫu nhiên như bằng chứng path thật:** cấu hình checker không đồng nghĩa đã xác thực một certificate.
-31. **Nghĩ PKIX revocation check kiểm tra hostname:** hostname verification là bước khác trong TLS.
-32. **Nghĩ CertPathValidator tự tìm mọi intermediate certificate:** validator xác thực path đã có; builder dùng để tìm path.
-33. **Bỏ qua lỗi CertPathValidatorException:** có thể biến path không hợp lệ thành trusted.
-34. **Không kiểm tra provider/version production:** behavior mạng và extension support có thể khác runtime phát triển.
-35. **Dùng RFC 2560 làm tài liệu giao thức hiện hành:** RFC 6960 đã thay thế RFC 2560.
-36. **Cho rằng OCSP error response là trạng thái good:** internalError/tryLater/unauthorized là lỗi giao thức, không phải xác nhận không bị thu hồi.
-37. **Bật soft-fail nhưng không giám sát:** hệ thống có thể âm thầm vận hành trong thời gian dài mà không có revocation evidence.
-38. **Chỉ test một certificate chưa bị thu hồi:** cần test revoked, unknown, stale response và network outage.
-39. **Không kiểm tra CRL signature hoặc delegated CRL issuer:** có thể tin dữ liệu từ nguồn không được ủy quyền.
-40. **Nhầm revocation với hết hạn:** certificate hết hạn và certificate bị thu hồi là hai trạng thái độc lập.
+1. **Checking only signatures and expiration dates:** certificates can still be revoked before expiration.
+2. **Thinking OCSP and CRL are two types of certificates:** they are two revocation status distribution mechanisms.
+3. **Thinking `ocsp.enable` defaults to `true`:** in Oracle JDK 26, this security property defaults to `false` for the SUN provider's default mechanism.
+4. **Thinking `PKIXParameters` disables revocation by default:** the flag defaults to `true`.
+5. **Confusing provider defaults with an explicit checker:** SUN provider defaults and `PKIXRevocationChecker` defaults are two different layers.
+6. **Calling `setRevocationEnabled(false)` without attaching another checker:** unintentionally disables revocation checking.
+7. **Thinking `setRevocationEnabled(false)` disables an attached explicit checker:** the explicit checker still runs per API contract.
+8. **Attaching the checker and then modifying options:** the checker is cloned on add; mutating the original object does not update the copy inside `parameters`.
+9. **Sharing one checker across threads:** checker methods are not guaranteed thread-safe.
+10. **Using `ONLY_END_ENTITY` without evaluating intermediate CAs:** skips intermediate revocation status.
+11. **Enabling `SOFT_FAIL` for every application:** increases risk when responders are unavailable.
+12. **Thinking `SOFT_FAIL` accepts revoked certificates:** the option applies only to certain retrieval failures.
+13. **Treating OCSP `unknown` as `good`:** `unknown` means the responder does not know the status.
+14. **Treating OCSP `good` as proof the certificate was definitely issued:** RFC 6960 makes no such guarantee.
+15. **Ignoring `thisUpdate`/`nextUpdate`:** stale responses may miss recent revocations.
+16. **Skipping responder signature/authorization verification:** unverified responses are not evidence.
+17. **Downloading a CRL manually and searching only for serial:** skips issuer, signature, scope, reason coverage, and freshness checks.
+18. **Using a CRL with the wrong issuer or distribution point:** yields false conclusions about certificate status.
+19. **Assuming every CRL covers all revocation reasons:** CRLs can be scoped to specific reasons.
+20. **Assuming every provider supports delta CRLs:** extension/provider support must be verified.
+21. **Omitting a CRL from `CertStore` when offline/local sources are needed:** the provider may not find the data.
+22. **Confusing `CertStore` with `TrustStore`:** `CertStore` supplies certificates/CRLs for building/validating; trust anchors define trusted CAs.
+23. **Believing `setOcspResponder` is mandatory:** if AIA already contains a proper URL, the provider can extract it from the certificate.
+24. **Thinking `setOcspResponder` automatically enables TLS stapling:** it configures the checker's responder, not full TLS behavior.
+25. **Treating an OCSP URL as a trust anchor:** the URL specifies where to query, not proof that the responder is authorized.
+26. **Not setting finite timeouts:** network failures can stall requests too long.
+27. **Setting timeout `0` without knowing it means infinite:** can hold threads indefinitely.
+28. **Caching responses past `nextUpdate`:** risks using stale status.
+29. **Ignoring system clocks:** clock skew can make valid responses/CRLs appear stale or not-yet-valid.
+30. **Treating a config demo with a random trust anchor as real path proof:** configuring a checker does not validate a certificate.
+31. **Thinking PKIX revocation checking verifies hostnames:** hostname verification is a separate TLS step.
+32. **Thinking `CertPathValidator` finds all intermediate certificates automatically:** the validator checks an existing path; the builder finds paths.
+33. **Ignoring `CertPathValidatorException`:** turns invalid paths into trusted ones.
+34. **Failing to test on production provider/version:** network behavior and extension support may differ from dev runtimes.
+35. **Treating RFC 2560 as the current protocol spec:** RFC 6960 replaced RFC 2560.
+36. **Treating OCSP error responses as `good`:** `internalError`/`tryLater`/`unauthorized` are protocol errors, not confirmations of non-revocation.
+37. **Enabling soft-fail without monitoring:** the system can silently run for long periods without revocation evidence.
+38. **Testing only an unrevoked certificate:** must also test revoked, unknown, stale responses, and network outages.
+39. **Skipping CRL signature or delegated CRL issuer verification:** risks trusting unauthorized data.
+40. **Confusing revocation with expiration:** an expired certificate and a revoked certificate are two independent states.
 
-## 17. Checklist triển khai
+## 17. Deployment Checklist
 
-- [ ] Trust anchors có nguồn gốc và vòng đời quản lý rõ ràng?
-- [ ] CertPath đúng thứ tự target → intermediate, không đưa trust anchor vào path?
-- [ ] Dùng `CertPathValidator` cho path đã có hay `CertPathBuilder` khi cần tìm path?
-- [ ] Revocation có được bật rõ ràng trong policy?
-- [ ] Ứng dụng dùng cơ chế mặc định của provider hay gắn `PKIXRevocationChecker` tường minh?
-- [ ] Nếu gắn checker, options được cấu hình trước khi add vào parameters?
-- [ ] Có hiểu checker được clone khi add không?
-- [ ] Có chọn rõ OCSP ưu tiên hay CRL ưu tiên?
-- [ ] Có biết fallback được bật/tắt như thế nào?
-- [ ] Có giới hạn `ONLY_END_ENTITY` chỉ khi policy cho phép?
-- [ ] Có quyết định fail-closed hay soft-fail theo rủi ro?
-- [ ] Nếu dùng SOFT_FAIL, có monitoring và cảnh báo không?
-- [ ] OCSP responder lấy từ AIA hay URL override đã được kiểm soát?
-- [ ] Response signer/authorized responder được xác minh?
-- [ ] OCSP response freshness được kiểm tra?
-- [ ] Có xử lý status `unknown` khác `good`?
-- [ ] CRL issuer, signature, distribution point, scope và freshness hợp lệ?
-- [ ] CRL/OCSP retrieval có timeout, proxy và network egress rõ?
-- [ ] CertStore có nguồn CRL/certificate phù hợp nếu dùng offline?
-- [ ] Provider/version có hỗ trợ các extension PKI mà deployment dựa vào?
-- [ ] Có kiểm thử revoked, unknown, stale, malformed, network outage và fallback?
-- [ ] TLS hostname verification được thực hiện riêng?
-- [ ] Log/debug có đủ thông tin chẩn đoán mà không làm lộ dữ liệu không cần thiết?
-- [ ] JDK security properties/algorithm constraints được giữ theo baseline an toàn?
+- [ ] Do trust anchors have clear provenance and lifecycle management?
+- [ ] Is `CertPath` ordered target → intermediate, with no trust anchor inside the path?
+- [ ] Using `CertPathValidator` for existing paths or `CertPathBuilder` when path discovery is needed?
+- [ ] Is revocation explicitly enabled in policy?
+- [ ] Is the application using provider defaults or an explicit `PKIXRevocationChecker`?
+- [ ] If attaching a checker, are options configured before adding to `parameters`?
+- [ ] Is it understood that the checker is cloned when added?
+- [ ] Is OCSP priority vs CRL priority explicitly chosen?
+- [ ] Is fallback enable/disable behavior understood?
+- [ ] Is `ONLY_END_ENTITY` restricted strictly to cases allowed by policy?
+- [ ] Was fail-closed vs soft-fail decided based on risk?
+- [ ] If `SOFT_FAIL` is used, are monitoring and alerting configured?
+- [ ] Is the OCSP responder taken from AIA or a controlled override URL?
+- [ ] Are response signers / authorized responders verified?
+- [ ] Is OCSP response freshness checked?
+- [ ] Is `unknown` status handled distinctly from `good`?
+- [ ] Are CRL issuer, signature, distribution point, scope, and freshness valid?
+- [ ] Do CRL/OCSP retrievals have explicit timeouts, proxies, and network egress rules?
+- [ ] Does `CertStore` hold appropriate CRL/certificate sources if operating offline?
+- [ ] Does the provider/version support the PKI extensions the deployment relies on?
+- [ ] Are revoked, unknown, stale, malformed, network outage, and fallback cases tested?
+- [ ] Is TLS hostname verification performed separately?
+- [ ] Do logs/debug outputs give adequate diagnostics without exposing unnecessary data?
+- [ ] Are JDK security properties / algorithm constraints kept at a secure baseline?
 
-## 18. Các tình huống kiểm thử cần có
+## 18. Test Scenarios to Cover
 
-| Kịch bản | Kết quả cần kiểm chứng |
+| Scenario | Expected Verified Outcome |
 | --- | --- |
-| Certificate hợp lệ, OCSP good | Path được chấp nhận nếu các kiểm tra PKIX khác đều đạt |
-| Certificate revoked theo OCSP | Path bị từ chối |
-| OCSP unknown, CRL có dữ liệu phù hợp | Provider/policy xử lý fallback đúng |
-| OCSP responder timeout, CRL truy cập được | Fallback CRL hoạt động nếu được bật |
-| OCSP timeout và CRL timeout, SOFT_FAIL tắt | Revocation check thất bại theo hard-fail policy |
-| OCSP timeout và CRL timeout, SOFT_FAIL bật | Chỉ soft-fail trong các điều kiện API cho phép; ghi nhận exception |
-| NO_FALLBACK bật, nguồn ưu tiên lỗi | Không chuyển sang nguồn còn lại |
-| PREFER_CRLS bật | CRL được thử trước theo provider |
-| ONLY_END_ENTITY bật | Intermediate không được checker kiểm tra |
-| CRL hết nextUpdate | Không coi CRL cũ là trạng thái hiện hành |
-| CRL sai issuer hoặc chữ ký | Validation thất bại |
-| OCSP response chữ ký không hợp lệ | Validation thất bại |
-| OCSP response stale | Không chấp nhận response stale |
-| Intermediate CA bị revoked | Path thất bại nếu policy kiểm tra intermediate |
-| Trust anchor thay đổi | Cập nhật trust store/trust policy |
-| OCSP endpoint không truy cập được qua proxy | Timeout/soft-fail/fallback đúng policy |
-| Network outage kéo dài | Metrics/alert hiển thị, không âm thầm bỏ qua |
-| TLS hostname sai nhưng certificate chưa bị revoked | Hostname check vẫn phải từ chối |
-| OCSP response được cache | Không dùng sau freshness interval |
-| JDK/provider thay đổi | Regression test revocation trên runtime mới |
+| Valid certificate, OCSP `good` | Path accepted if all other PKIX checks pass |
+| Certificate revoked via OCSP | Path rejected |
+| OCSP `unknown`, matching CRL available | Provider/policy executes fallback properly |
+| OCSP responder timeout, CRL reachable | CRL fallback works if enabled |
+| Both OCSP and CRL timeout, `SOFT_FAIL` off | Revocation check fails per hard-fail policy |
+| Both OCSP and CRL timeout, `SOFT_FAIL` on | Soft-fails only under API-permitted conditions; exception recorded |
+| `NO_FALLBACK` on, preferred source fails | Does not switch to remaining source |
+| `PREFER_CRLS` on | CRL tried first per provider |
+| `ONLY_END_ENTITY` on | Intermediates not checked by checker |
+| CRL past `nextUpdate` | Stale CRL not treated as current status |
+| CRL wrong issuer or invalid signature | Validation fails |
+| OCSP response invalid signature | Validation fails |
+| Stale OCSP response | Stale response rejected |
+| Intermediate CA revoked | Path fails if policy checks intermediates |
+| Trust anchor changed | Update trust store / trust policy |
+| OCSP endpoint unreachable via proxy | Timeout/soft-fail/fallback follows policy |
+| Prolonged network outage | Metrics/alerts fire, never silently ignored |
+| Wrong TLS hostname yet unrevoked certificate | Hostname check still rejects |
+| Cached OCSP response | Never used past freshness interval |
+| JDK/provider upgrade | Revocation regression tests on new runtime |
 
-## 19. Java 17+: Bộ kiểm tra cấu hình checker
+## 19. Java 17+: Checker Configuration Verification Suite
 
-Chương trình này kiểm tra các bất biến cấu hình mà không cần kết nối OCSP hoặc tải CRL. Nó không xác thực certificate path; các test path thực tế cần certificate/CRL/OCSP fixture của môi trường thử nghiệm.
+This program verifies configuration invariants without connecting to OCSP or fetching CRLs. It does not validate a certificate path; real path tests require test-environment certificate/CRL/OCSP fixtures.
 
-Tạo file **`RevocationCheckerConfigChecks.java`**:
+Create **`RevocationCheckerConfigChecks.java`**:
 
 ```java
 import java.net.URI;
@@ -951,7 +951,7 @@ public class RevocationCheckerConfigChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 RevocationCheckerConfigChecks.java
@@ -967,50 +967,50 @@ Custom checker retained: PASS
 All checks: PASS
 ```
 
-Bài test xác nhận checker có thể được lấy từ PKIX provider, options/URI được cấu hình, và checker được giữ lại trong parameters sau khi clone. Nó **không** xác nhận responder thật đang hoạt động hoặc CRL/OCSP response thật hợp lệ.
+The test confirms a checker can be obtained from the PKIX provider, options/URI can be configured, and the checker is retained in `parameters` after cloning. It **does not** verify a live responder is reachable or real CRL/OCSP responses are valid.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. Vì sao chữ ký certificate hợp lệ và chưa hết hạn vẫn chưa đủ để tin cậy?
-2. CRL chứa dữ liệu gì và được xác minh bằng cách nào?
-3. OCSP trả những trạng thái nào?
-4. Vì sao `unknown` không đồng nghĩa `good`?
-5. `good` theo RFC 6960 có chứng minh certificate từng được cấp không?
-6. `CertPathValidator` khác `CertPathBuilder` thế nào?
-7. Trust anchor có nằm trong `CertPath` theo quy ước X.509 không?
-8. `PKIXRevocationChecker` có từ phiên bản Java nào?
-9. Lấy checker từ `CertPathValidator` bằng API nào?
-10. `PREFER_CRLS` thay đổi điều gì?
-11. `NO_FALLBACK` có tác dụng gì?
-12. `ONLY_END_ENTITY` bỏ qua loại chứng thư nào?
-13. `SOFT_FAIL` cho phép bỏ qua những loại lỗi nào theo API?
-14. SOFT_FAIL có chấp nhận certificate đã bị revoked không?
-15. Vì sao có thể đặt `revocationEnabled=false` khi đã gắn checker tường minh?
-16. Vì sao phải cấu hình checker trước khi gọi `addCertPathChecker`?
-17. `setOcspResponder` ghi đè nguồn URL nào?
-18. `setOcspResponses` nhận dữ liệu response ở định dạng nào?
-19. `CertStore` có thể lưu CRL không?
-20. Vì sao chỉ tìm serial number trong một file CRL chưa đủ?
-21. `ocsp.enable` là system property hay security property?
-22. Trong Oracle JDK 26, giá trị mặc định của `ocsp.enable` là gì?
-23. `PKIXParameters` mặc định bật hay tắt revocation?
-24. Vì sao phải kiểm tra `thisUpdate` và `nextUpdate`?
-25. OCSP stapling có thay thế mọi bước xác minh response không?
-26. Revocation checking có thay thế hostname verification không?
-27. Khi nào nên chọn fail-closed?
-28. Nếu dùng SOFT_FAIL, cần theo dõi những chỉ số nào?
+1. Why are a valid certificate signature and unexpired validity window insufficient for trust?
+2. What data does a CRL contain and how is it verified?
+3. What statuses can OCSP return?
+4. Why does `unknown` not mean `good`?
+5. Under RFC 6960, does `good` prove a certificate was ever issued?
+6. How does `CertPathValidator` differ from `CertPathBuilder`?
+7. Does a trust anchor belong inside `CertPath` per X.509 convention?
+8. Since which Java version has `PKIXRevocationChecker` existed?
+9. Which API retrieves the checker from `CertPathValidator`?
+10. What does `PREFER_CRLS` change?
+11. What does `NO_FALLBACK` do?
+12. Which certificates does `ONLY_END_ENTITY` skip?
+13. Which error categories does `SOFT_FAIL` permit skipping per API?
+14. Does `SOFT_FAIL` accept a `revoked` certificate?
+15. Why can `revocationEnabled=false` be set once an explicit checker is attached?
+16. Why must the checker be configured before calling `addCertPathChecker`?
+17. Which URL sources does `setOcspResponder` override?
+18. In what format does `setOcspResponses` accept response data?
+19. Can `CertStore` hold CRLs?
+20. Why is searching only for a serial number in a CRL file insufficient?
+21. Is `ocsp.enable` a system property or a security property?
+22. In Oracle JDK 26, what is the default value of `ocsp.enable`?
+23. Does `PKIXParameters` enable or disable revocation by default?
+24. Why must `thisUpdate` and `nextUpdate` be checked?
+25. Does OCSP stapling skip response verification by the client?
+26. Does revocation checking replace hostname verification?
+27. When should fail-closed be chosen?
+28. If using `SOFT_FAIL`, which metrics should be monitored?
 
-**Gợi ý đáp án:** (1) CA có thể thu hồi trước ngày hết hạn. (2) Danh sách serial/reason/time có chữ ký; cần xác minh issuer, signature, scope và freshness. (3) good, revoked, unknown. (4) Responder không xác định được trạng thái. (5) Không. (6) Validator kiểm tra path có sẵn; builder tìm path. (7) Không. (8) Java 8. (9) `getRevocationChecker()`. (10) Ưu tiên CRL. (11) Tắt fallback giữa OCSP và CRL. (12) Intermediate CA. (13) Một số lỗi mạng và OCSP internalError/tryLater. (14) Không. (15) Checker tường minh vẫn được dùng; flag tắt cơ chế mặc định provider. (16) Parameters clone checker khi thêm. (17) ocsp.responderURL và URL trong AIA. (18) DER-encoded OCSP response. (19) Có. (20) Cần xác minh issuer, signature, scope, reason coverage và freshness. (21) Security property. (22) false. (23) Bật. (24) Để tránh response/CRL stale. (25) Không. (26) Không. (27) Khi không xác minh được trạng thái thì không được chấp nhận chứng thư. (28) Timeout, response age, soft-fail exceptions, CRL/OCSP errors và fallback frequency.
+**Suggested answers:** (1) The CA can revoke before expiration. (2) Signed list of serials/reasons/times; must verify issuer, signature, scope, and freshness. (3) `good`, `revoked`, `unknown`. (4) The responder could not determine status. (5) No. (6) Validator checks an existing path; builder discovers a path. (7) No. (8) Java 8. (9) `getRevocationChecker()`. (10) Prefers CRLs. (11) Disables fallback between OCSP and CRL. (12) Intermediate CAs. (13) Certain network errors and OCSP `internalError`/`tryLater`. (14) No. (15) The explicit checker still runs; the flag disables the provider's default mechanism. (16) Parameters clone the checker on add. (17) `ocsp.responderURL` and the URL in AIA. (18) DER-encoded OCSP response. (19) Yes. (20) Must verify issuer, signature, scope, reason coverage, and freshness. (21) Security property. (22) `false`. (23) Enabled. (24) To avoid stale responses/CRLs. (25) No. (26) No. (27) Whenever undetermined status must cause certificate rejection. (28) Timeouts, response age, soft-fail exceptions, CRL/OCSP errors, and fallback frequency.
 
-**Kết luận:** `PKIXRevocationChecker` giúp ứng dụng kiểm soát revocation trong PKIX bằng OCSP hoặc CRL. Hiểu rõ sự khác nhau giữa checker explicit và cơ chế mặc định của provider, lựa chọn fallback, phạm vi certificate được kiểm tra và giới hạn của SOFT_FAIL là điều kiện để cấu hình đúng. Dùng trust anchors và CertPath thật, xác minh chữ ký/freshness của OCSP/CRL, đặt timeout hữu hạn, kiểm thử cả trạng thái revoked lẫn lỗi mạng, và giữ revocation tách biệt với hostname verification. Các API này có từ Java 8 và vẫn dùng được trong Java hiện hành; khi triển khai, luôn kiểm tra behavior của provider/JDK thực tế.
+**Conclusion:** `PKIXRevocationChecker` gives applications control over PKIX revocation via OCSP or CRL. Understanding the difference between an explicit checker and provider defaults, fallback choices, checked certificate scope, and `SOFT_FAIL` limits is essential for correct configuration. Use real trust anchors and `CertPath`s, verify OCSP/CRL signatures and freshness, set finite timeouts, test both revoked states and network errors, and keep revocation separate from hostname verification. These APIs have existed since Java 8 and remain current; when deploying, always verify real JDK/provider behavior.
 
-## Tài liệu tham khảo chính thức hiện hành
+## Current Official References
 
 - `PKIXRevocationChecker` — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXRevocationChecker.html
-- `PKIXRevocationChecker.Option` — Java SE 26 API, PREFER_CRLS/NO_FALLBACK/ONLY_END_ENTITY/SOFT_FAIL: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXRevocationChecker.Option.html
-- `PKIXParameters` — Java SE 26 API, revocationEnabled, CertStore và checker cloning: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXParameters.html
+- `PKIXRevocationChecker.Option` — Java SE 26 API, `PREFER_CRLS`/`NO_FALLBACK`/`ONLY_END_ENTITY`/`SOFT_FAIL`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXRevocationChecker.Option.html
+- `PKIXParameters` — Java SE 26 API, `revocationEnabled`, `CertStore`, and checker cloning: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXParameters.html
 - `CertPathValidator` — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/CertPathValidator.html
 - `CertPathBuilder` — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/CertPathBuilder.html
 - Oracle `Java PKI Programmer's Guide` — CertPath, CRL, OCSP, provider behavior and configuration: https://docs.oracle.com/en/java/javase/26/security/java-pki-programmers-guide.html
-- **RFC 6960** — X.509 Online Certificate Status Protocol (OCSP), thay thế RFC 2560: https://www.rfc-editor.org/rfc/rfc6960
+- **RFC 6960** — X.509 Online Certificate Status Protocol (OCSP), obsoleting RFC 2560: https://www.rfc-editor.org/rfc/rfc6960
 - **RFC 5280** — Internet X.509 PKI Certificate and Certificate Revocation List (CRL) Profile: https://www.rfc-editor.org/rfc/rfc5280

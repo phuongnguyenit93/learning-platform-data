@@ -1,256 +1,256 @@
-# Trạng thái experimental của JFR CPU-Time Profiling trong JDK 25
+# Experimental Status of JFR CPU-Time Profiling in JDK 25
 
-> **Chương:** CPU-time profiling
+> **Chapter:** CPU-time profiling
 >
-> **Phạm vi:** JDK 25, JEP 509 — **JFR CPU-Time Profiling (Experimental)**. Đây là một tính năng thử nghiệm có thể bật để đánh giá trong môi trường Linux. Bài học giải thích trạng thái hỗ trợ, khác biệt với `jdk.ExecutionSample`, cách thu thập và cách đọc dữ liệu để tránh coi kết quả thử nghiệm như một số đo CPU tuyệt đối.
+> **Scope:** JDK 25, JEP 509 — **JFR CPU-Time Profiling (Experimental)**. This is an experimental feature that can be enabled for evaluation in a Linux environment. This lesson explains its support status, differences from `jdk.ExecutionSample`, how to collect recordings, and how to interpret the data so that experimental results are not treated as an absolute CPU measurement.
 
-## 1. Vì sao JFR cần CPU-time profiling?
+## 1. Why does JFR need CPU-time profiling?
 
-JFR đã có method sampling để cho biết thread đang ở đâu trong lúc chạy. Tuy nhiên, **thời gian thực thi (wall-clock/execution time) và thời gian CPU (CPU time) là hai đại lượng khác nhau**:
+JFR already has method sampling to show where threads are while running. However, **execution time (wall-clock/execution time) and CPU time are two different quantities**:
 
-- Một method tính toán ma trận có thể chạy liên tục trên CPU. Wall-clock time và CPU time của nó thường gần nhau.
-- Một method gọi dịch vụ HTTP có thể mất 800 ms vì chờ mạng nhưng chỉ tiêu thụ vài ms CPU. Wall-clock time cao không có nghĩa method đó đốt nhiều CPU.
-- Một ứng dụng dùng JNI hoặc Foreign Function & Memory API có thể tiêu thụ CPU trong native code. Method sampling truyền thống của JFR không phản ánh đầy đủ các frame native theo cách của CPU-time sampler mới.
+- A matrix-computation method may run continuously on the CPU. Its wall-clock time and CPU time are usually close.
+- A method calling an HTTP service may take 800 ms waiting on the network while consuming only a few milliseconds of CPU. High wall-clock time does not mean the method burns a lot of CPU.
+- An application using JNI or the Foreign Function & Memory API may consume CPU in native code. Traditional JFR method sampling does not fully reflect native frames in the way the new CPU-time sampler does.
 
-JEP 509 bổ sung event `jdk.CPUTimeSample` để lấy mẫu theo **CPU time của từng thread** trên Linux. Event này có thể ghi nhận stack khi thread đang thực thi Java hoặc native code, nhờ đó giúp tìm method thực sự tiêu thụ CPU trong những tình huống mà thời gian chờ I/O làm sai lệch cách đọc profile.
+JEP 509 adds the `jdk.CPUTimeSample` event to sample according to **each thread's CPU time** on Linux. This event can capture the stack when a thread is executing Java or native code, helping identify methods that genuinely consume CPU in situations where I/O wait time skews how a profile is read.
 
-Tính năng này bổ sung một góc nhìn cho JFR hiện có. Nó không thay thế các event `jdk.ExecutionSample`, `jdk.CPULoad`, `jdk.ThreadCPULoad` hay các công cụ đo CPU ở cấp hệ điều hành.
+This feature adds another perspective to existing JFR capabilities. It does not replace `jdk.ExecutionSample`, `jdk.CPULoad`, `jdk.ThreadCPULoad`, or OS-level CPU measurement tools.
 
-## 2. Trạng thái của JEP 509 trong Java 25
+## 2. Status of JEP 509 in Java 25
 
-**Trạng thái trong JDK 25: Experimental.**
+**Status in JDK 25: Experimental.**
 
-**JFR CPU-Time Profiling là tính năng experimental trong JDK 25.** Oracle ghi rõ trạng thái này trong tài liệu các thay đổi của JDK 25. Tài liệu migration của Oracle JDK 26 (tháng 3/2026), ở phần tóm tắt các thay đổi của JDK 25, vẫn ghi nhận CPU-Time Profiling là experimental; vì vậy không nên coi đây là một API đã ổn định chỉ vì JEP 509 đã được tích hợp vào bản phát hành.
+**JFR CPU-Time Profiling is an experimental feature in JDK 25.** Oracle explicitly documents this status in the JDK 25 changes documentation. The Oracle JDK 26 Migration Guide (March 2026), in its summary of JDK 25 changes, still notes CPU-Time Profiling as experimental; therefore, it should not be treated as a stable API merely because JEP 509 was integrated into the release.
 
-Các hệ quả thực tế:
+Practical implications:
 
-1. Event liên quan được đánh dấu bằng annotation `@Experimental`.
-2. Cấu trúc event, cách lấy mẫu hoặc cách cấu hình có thể thay đổi giữa các bản JDK.
-3. Công cụ hiển thị JFR có thể ẩn event experimental theo mặc định hoặc yêu cầu người dùng bật hiển thị.
-4. Tính năng chỉ có trên Linux trong JDK 25; không giả định lệnh tương tự sẽ hoạt động trên Windows hoặc macOS.
-5. Event bị tắt mặc định. Muốn thử phải bật rõ ràng trong recording.
+1. The related event is marked with the `@Experimental` annotation.
+2. Event structure, sampling behavior, or configuration may change across JDK releases.
+3. JFR visualization tools may hide experimental events by default or require the user to enable displaying them.
+4. The feature is available only on Linux in JDK 25; do not assume the same command will work on Windows or macOS.
+5. The event is disabled by default. To evaluate it, you must enable it explicitly in the recording.
 
-Đây là **JFR event experimental**, không phải một tùy chọn VM experimental thông thường. Không cần thêm `-XX:+UnlockExperimentalVMOptions` để bật event. Chỉ cần cấu hình `jdk.CPUTimeSample#enabled=true` trong recording.
+This is an **experimental JFR event**, not a typical experimental VM option. You do not need to add `-XX:+UnlockExperimentalVMOptions` to enable the event. You only need to configure `jdk.CPUTimeSample#enabled=true` in the recording.
 
-Nếu ứng dụng cần một cơ chế profiling ổn định cho mọi nền tảng, tiếp tục dùng các event JFR đã được hỗ trợ rộng rãi và công cụ profiling đã được tổ chức phê duyệt. Chỉ bật JEP 509 trong thử nghiệm có kiểm soát, sau khi chấp nhận rõ rủi ro thay đổi.
+If an application requires a stable profiling mechanism across all platforms, continue using widely supported JFR events and profiling tools approved by your organization. Only enable JEP 509 in controlled experiments after explicitly accepting the risk of change.
 
-## 3. CPUTimeSample khác ExecutionSample như thế nào?
+## 3. How does CPUTimeSample differ from ExecutionSample?
 
-| Đặc điểm | `jdk.ExecutionSample` | `jdk.CPUTimeSample` |
+| Characteristic | `jdk.ExecutionSample` | `jdk.CPUTimeSample` |
 | --- | --- | --- |
-| Cách lấy mẫu | Theo chu kỳ thời gian thực của method sampler | Theo lượng CPU time thread đã tiêu thụ |
-| Phạm vi code | Chủ yếu stack của thread đang chạy Java code | Stack của thread chạy Java hoặc native code |
-| Thread chờ I/O/lock | Không phải mục tiêu lấy mẫu khi thread không chạy Java code | Không phát sinh CPU time trong lúc chờ; vì vậy không được xem như thời gian chờ |
-| Nền tảng trong JDK 25 | Có trên các nền tảng JDK hỗ trợ JFR | Linux-only |
-| Trạng thái | Event JFR hiện hành | Experimental |
-| Cấu hình mặc định | Được bật trong các recording profile chuẩn | Tắt mặc định, cần opt-in |
+| Sampling mechanism | On a wall-clock interval of the method sampler | According to the amount of CPU time the thread has consumed |
+| Code scope | Primarily stacks of threads running Java code | Stacks of threads running Java or native code |
+| Threads waiting on I/O/lock | Not a sampling target when the thread is not running Java code | Does not accrue CPU time while waiting; therefore not counted as waiting time |
+| Platforms in JDK 25 | Available on JDK platforms that support JFR | Linux-only |
+| Status | Current standard JFR event | Experimental |
+| Default configuration | Enabled in standard recording profiles | Disabled by default, opt-in required |
 
-`ExecutionSample` trả lời câu hỏi: *Trong các lần lấy mẫu, chương trình thường đang chạy ở method nào?* `CPUTimeSample` trả lời gần hơn với câu hỏi: *Khi thread thực sự tiêu thụ CPU, stack nào xuất hiện trong các lần lấy mẫu theo CPU time?*
+`ExecutionSample` answers the question: *During the sampling ticks, which method was the program most often executing?* `CPUTimeSample` answers closer to: *When threads were actually consuming CPU, which stacks appeared in the CPU-time samples?*
 
-Ví dụ, hai method sau có thời gian hoàn tất gần nhau:
+For example, the following two methods have similar completion times:
 
-- `oneSlowRequest()` gửi một request và chờ phản hồi lâu.
-- `tenFastRequests()` gửi mười request nhỏ, xử lý nhiều dữ liệu hơn nhưng hoàn tất trong khoảng thời gian tương tự.
+- `oneSlowRequest()` sends one request and waits a long time for the response.
+- `tenFastRequests()` sends ten small requests, processes more data, and completes in a similar elapsed time.
 
-Execution-time profile có thể cho thấy cả hai chiếm thời gian tương đương. CPU-time profile có thể cho thấy `tenFastRequests()` dùng nhiều CPU hơn vì thực hiện nhiều công việc tính toán hơn. Đây là lý do hữu ích để có thêm góc nhìn CPU time.
+An execution-time profile may show both taking comparable time. A CPU-time profile can show that `tenFastRequests()` uses more CPU because it performs more computational work. This is why having an additional CPU-time perspective is useful.
 
-**Lưu ý:** `CPUTimeSample` vẫn là sampling. Nó không đo và cộng chính xác từng chu kỳ CPU cho từng method như một bộ đếm phần cứng toàn diện. Hãy diễn giải số sample như bằng chứng thống kê, kết hợp với metric và workload thật.
+**Note:** `CPUTimeSample` is still sampling. It does not measure and sum every exact CPU cycle per method like a comprehensive hardware counter. Interpret sample counts as statistical evidence, combined with real metrics and workload data.
 
-## 4. Cơ chế hoạt động ở mức khái niệm
+## 4. Conceptual mechanism of operation
 
-JDK 25 sử dụng cơ chế CPU timer của Linux để tạo yêu cầu lấy mẫu theo CPU time. JFR nhận yêu cầu, thu thập stack an toàn bằng cơ chế cooperative stack walking liên quan tới JEP 518, rồi ghi event `jdk.CPUTimeSample`.
+JDK 25 uses the Linux CPU timer mechanism to issue sampling requests based on CPU time. JFR receives the request, safely collects the stack via cooperative stack walking related to JEP 518, and writes the `jdk.CPUTimeSample` event.
 
 ~~~mermaid
 flowchart TD
-    A["Thread chạy Java hoặc native code trên Linux"] --> B["CPU time của thread tăng"]
-    B --> C["Linux CPU timer phát yêu cầu lấy mẫu"]
-    C --> D["JFR yêu cầu thu thập stack"]
-    D --> E["Cooperative stack walking tại safepoint"]
-    E --> F["Ghi jdk.CPUTimeSample"]
-    F --> G["File .jfr"]
+    A["Thread runs Java or native code on Linux"] --> B["Thread CPU time increases"]
+    B --> C["Linux CPU timer emits sampling request"]
+    C --> D["JFR requests stack collection"]
+    D --> E["Cooperative stack walking at safepoint"]
+    E --> F["Record jdk.CPUTimeSample"]
+    F --> G[".jfr file"]
     G --> H["jfr view / JDK Mission Control"]
 ~~~
 
-Điểm khác biệt là thời điểm lấy mẫu được gắn với **CPU time đã tiêu thụ**, không chỉ là một khoảng thời gian trên đồng hồ. Thread bị block chờ I/O không tiêu thụ CPU trong thời gian chờ nên không liên tục tạo sample như một thread đang tính toán.
+The difference is that the sampling moment is tied to **consumed CPU time**, not merely a wall-clock interval. A thread blocked waiting on I/O does not consume CPU while waiting and therefore does not continually generate samples like a thread doing computation.
 
-JEP 518 giúp JFR đi bộ stack tại safepoint an toàn hơn và giảm sai lệch safepoint bias. Dù vậy, event CPU-time vẫn có field `biased` để người phân tích nhận diện những sample còn gắn với safepoint bias.
+JEP 518 helps JFR walk stacks at safepoints more safely and reduces safepoint bias. Even so, the CPU-time event still includes a `biased` field so analysts can identify samples that remain associated with safepoint bias.
 
-## 5. Các event liên quan và ý nghĩa từng field
+## 5. Related events and meaning of each field
 
 ### 5.1. `jdk.CPUTimeSample`
 
-Event này ghi một lần lấy mẫu CPU-time. Trong JDK 25, các field chính gồm:
+This event records one CPU-time sample. In JDK 25, the main fields include:
 
-| Field | Ý nghĩa | Khi phân tích |
+| Field | Meaning | When analyzing |
 | --- | --- | --- |
-| `eventThread` | Thread được lấy mẫu | Nhóm sample theo thread để xem thread nào đang tiêu thụ CPU. |
-| `stackTrace` | Stack trace tại thời điểm lấy mẫu; có thể không có | Tìm method và chuỗi lời gọi liên quan. |
-| `failed` | Cho biết thao tác lấy stack có thất bại hay không | Nếu `true`, không diễn giải event đó như một stack thành công. |
-| `samplingPeriod` | CPU-time sampling period thực tế | Kiểm tra tần suất lấy mẫu thực tế. |
-| `biased` | Cho biết sample có safepoint-biased hay không | Xem mức ảnh hưởng của bias khi đánh giá độ tin cậy. |
+| `eventThread` | Sampled thread | Group samples by thread to see which threads consume CPU. |
+| `stackTrace` | Stack trace at the time of sampling; may be absent | Identify the methods and call chains involved. |
+| `failed` | Indicates whether stack capture failed | If `true`, do not interpret the event as a successful stack. |
+| `samplingPeriod` | Actual CPU-time sampling period | Check the effective sampling frequency. |
+| `biased` | Indicates whether the sample is safepoint-biased | Assess the impact of bias when evaluating reliability. |
 
-Nếu `failed=true`, stack trace có thể là `null`. Không loại bỏ thông tin này khi đánh giá chất lượng recording; tỷ lệ failed sample cao có thể làm profile thiếu đại diện.
+If `failed=true`, the stack trace may be `null`. Do not discard this information when assessing recording quality; a high rate of failed samples can make a profile unrepresentative.
 
 ### 5.2. `jdk.CPUTimeSamplesLost`
 
-JDK 25 còn có event `jdk.CPUTimeSamplesLost`, ghi số sample bị mất. Bộ lấy mẫu dùng hàng đợi có giới hạn; nếu không xử lý kịp, một số sample có thể bị mất.
+JDK 25 also includes the `jdk.CPUTimeSamplesLost` event, which records the number of lost samples. The sampler uses a bounded queue; if samples cannot be processed in time, some may be lost.
 
-Field `lostSamples` cho biết số sample bị mất được báo cáo trong event. Khi xem profile, phải xét cả:
+The `lostSamples` field indicates the number of lost samples reported in the event. When reviewing a profile, you must inspect all of the following:
 
-- Tổng số sample thành công.
-- Sample thất bại khi lấy stack.
-- Sample có safepoint bias.
-- Sample bị mất.
+- Total successful samples.
+- Samples that failed stack capture.
+- Samples with safepoint bias.
+- Lost samples.
 
-Một flame graph đẹp nhưng có nhiều sample thất bại hoặc bị mất vẫn có thể thiếu phần quan trọng của workload.
+A nice-looking flame graph with many failed or lost samples can still miss an important part of the workload.
 
-## 6. Bật CPU-time profiling khi khởi động JVM
+## 6. Enabling CPU-time profiling at JVM startup
 
-Ví dụ tối thiểu trên Linux với JDK 25:
+Minimal example on Linux with JDK 25:
 
 ~~~bash
 java -XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,filename=cpu-time.jfr -jar checkout-service.jar
 ~~~
 
-Tùy chọn `jdk.CPUTimeSample#enabled=true` bật event trong recording. File `cpu-time.jfr` chứa các sample được thu thập khi ứng dụng chạy.
+The option `jdk.CPUTimeSample#enabled=true` enables the event in the recording. The file `cpu-time.jfr` contains the samples collected while the application runs.
 
-Có thể thu đồng thời execution-time sample để đối chiếu:
+You can collect execution-time samples concurrently for comparison:
 
 ~~~bash
 java -XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,jdk.ExecutionSample#enabled=true,filename=cpu-and-execution.jfr -jar checkout-service.jar
 ~~~
 
-Hai event có thể được thu cùng recording; bật CPU-time event không tự tắt hoặc thay đổi ý nghĩa của `jdk.ExecutionSample`.
+Both events can be collected in the same recording; enabling the CPU-time event does not disable or change the meaning of `jdk.ExecutionSample`.
 
-Nếu cần một phiên thử ngắn, đặt thời lượng:
+If you need a short test run, set a duration:
 
 ~~~bash
 java -XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,duration=2m,filename=cpu-time-2m.jfr -jar checkout-service.jar
 ~~~
 
-Không bật event trên production chỉ để “xem thử”. Hãy chạy một workload đại diện trên môi trường Linux thử nghiệm trước, kiểm tra event count, overhead và sample quality.
+Do not enable the event in production just to "try it out." Run a representative workload in a Linux test environment first, and check the event count, overhead, and sample quality.
 
-## 7. Bật event cho JVM đang chạy bằng custom JFC
+## 7. Enabling the event on a running JVM with a custom JFC
 
-Nếu ứng dụng đã chạy, có thể tạo file JFC riêng để bật event rồi dùng `jcmd` bắt đầu recording.
+If the application is already running, you can create a custom JFC file to enable the event and then use `jcmd` to start the recording.
 
-Tạo cấu hình dựa trên `profile.jfc`:
+Create a configuration based on `profile.jfc`:
 
 ~~~bash
 jfr configure --input profile.jfc --output cpu-time-profile.jfc jdk.CPUTimeSample#enabled=true jdk.CPUTimeSample#throttle=500/s
 ~~~
 
-Sau đó attach vào PID của JVM:
+Then attach to the JVM PID:
 
 ~~~bash
 jcmd <pid> JFR.start name=cpu-time-profile settings=cpu-time-profile.jfc duration=2m filename=cpu-time-profile.jfr
 ~~~
 
-Kiểm tra recording:
+Check the recording:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Khi hết thời lượng, recording được ghi ra file. Nếu muốn dừng sớm, dùng `JFR.stop` và chỉ định `filename` để bảo toàn dữ liệu:
+When the duration expires, the recording is written to the file. To stop early, use `JFR.stop` and specify `filename` to preserve the data:
 
 ~~~bash
 jcmd <pid> JFR.stop name=cpu-time-profile filename=cpu-time-profile-final.jfr
 ~~~
 
-Giữ custom JFC cùng hồ sơ thử nghiệm để có thể tái lập kết quả. Không chỉnh trực tiếp `default.jfc` hoặc `profile.jfc` trong thư mục JDK.
+Keep the custom JFC alongside the test artifacts so results can be reproduced. Do not edit `default.jfc` or `profile.jfc` directly inside the JDK directory.
 
-## 8. Điều chỉnh throttle để kiểm soát số event
+## 8. Adjusting throttle to control event volume
 
-`jdk.CPUTimeSample` có setting `throttle`. Có thể cấu hình theo một trong hai cách:
+`jdk.CPUTimeSample` has a `throttle` setting. It can be configured in one of two ways:
 
-| Kiểu giá trị | Ý nghĩa | Ví dụ |
+| Value type | Meaning | Example |
 | --- | --- | --- |
-| Khoảng CPU-time | Lấy mẫu mỗi thread sau một khoảng CPU time đã tiêu thụ | `10ms` |
-| Giới hạn tốc độ event | Giới hạn tổng tốc độ phát event | `500/s` |
+| CPU-time interval | Sample each thread after a consumed amount of CPU time | `10ms` |
+| Event rate limit | Limit the overall event emission rate | `500/s` |
 
-Với `10ms`, một thread CPU-bound có thể tạo tối đa khoảng 100 sample mỗi giây. Khi có nhiều hardware thread, tổng event rate có thể tăng theo số thread đang thực sự dùng CPU. Với `500/s`, sampler điều chỉnh khoảng lấy mẫu để giới hạn tổng số event gần mức 500 event mỗi giây.
+With `10ms`, a CPU-bound thread can produce up to about 100 samples per second. When there are many hardware threads, the total event rate can scale with the number of threads actively using CPU. With `500/s`, the sampler adjusts the sampling interval to keep the total event rate near 500 events per second.
 
-JDK 25 cung cấp các giá trị cấu hình mặc định khác nhau giữa recording templates:
+JDK 25 provides different default settings across recording templates:
 
 | Template | `jdk.CPUTimeSample#enabled` | `throttle` |
 | --- | --- | --- |
 | `default.jfc` | `false` | `500/s` |
 | `profile.jfc` | `false` | `10ms` |
 
-Cả hai template đều để event tắt. Bật event là lựa chọn riêng của người vận hành. Với lần thử đầu tiên, giới hạn tốc độ event bằng một giá trị như `500/s` giúp tránh tạo quá nhiều dữ liệu trên máy có nhiều hardware thread. Nếu cần độ phân giải cao hơn, hãy tăng dần mức lấy mẫu trong một workload có kiểm soát.
+Both templates leave the event disabled. Enabling the event is an explicit choice by the operator. For an initial test, capping the event rate with a value like `500/s` helps avoid generating excessive data on machines with many hardware threads. If higher resolution is needed, gradually increase the sampling level under a controlled workload.
 
-Không coi `throttle` là cam kết overhead cố định. Số event thực tế còn phụ thuộc số thread CPU-bound, phần cứng, thời gian recording và khả năng lấy stack.
+Do not treat `throttle` as a fixed overhead guarantee. The actual event count also depends on the number of CPU-bound threads, hardware, recording duration, and stack-capture capability.
 
-## 9. Đọc recording bằng công cụ JFR
+## 9. Reading recordings with JFR tools
 
-Trước hết kiểm tra file:
+First inspect the file:
 
 ~~~bash
 jfr summary cpu-time.jfr
 ~~~
 
-Xem danh sách view có sẵn:
+List the available views:
 
 ~~~bash
 jfr view all-views cpu-time.jfr
 ~~~
 
-Các bản JDK 25 có view dành cho CPU-time profiling:
+JDK 25 builds provide views for CPU-time profiling:
 
 ~~~bash
 jfr view cpu-time-hot-methods cpu-time.jfr
 jfr view cpu-time-statistics cpu-time.jfr
 ~~~
 
-`cpu-time-hot-methods` xếp các method xuất hiện nhiều nhất ở đỉnh stack trong CPU-time samples. `cpu-time-statistics` tổng hợp sample thành công, sample thất bại, sample biased, tổng số sample và sample bị mất.
+`cpu-time-hot-methods` ranks the methods that appear most frequently at the top of the stack in CPU-time samples. `cpu-time-statistics` summarizes successful samples, failed samples, biased samples, total samples, and lost samples.
 
-Có thể xem trực tiếp event:
+You can also inspect events directly:
 
 ~~~bash
 jfr print --events jdk.CPUTimeSample,jdk.CPUTimeSamplesLost cpu-time.jfr
 ~~~
 
-Nếu view không có trong bản JDK đang dùng, kiểm tra bằng `jfr view all-views` và `jfr metadata`. Không giả định mọi vendor hoặc bản cập nhật đều có cùng danh sách view.
+If a view is missing in your JDK build, check with `jfr view all-views` and `jfr metadata`. Do not assume every vendor or update release ships the exact same list of views.
 
-### Cách diễn giải kết quả
+### How to interpret results
 
-1. Bắt đầu từ `cpu-time-hot-methods` để tìm các method có nhiều sample.
-2. Mở stack trace của method đứng đầu để hiểu caller và công việc liên quan.
-3. Xem `cpu-time-statistics` để đánh giá failed, biased và lost samples.
-4. Nhóm theo `eventThread` nếu cần tìm thread tiêu thụ CPU.
-5. Đối chiếu với CPU utilization, request throughput, latency và workload trong cùng khoảng thời gian.
+1. Start with `cpu-time-hot-methods` to find methods with high sample counts.
+2. Open the stack traces of the top methods to understand the callers and related work.
+3. Check `cpu-time-statistics` to evaluate failed, biased, and lost samples.
+4. Group by `eventThread` if you need to identify which threads consume CPU.
+5. Correlate with CPU utilization, request throughput, latency, and workload during the same time window.
 
-Số sample là ước lượng thống kê. Không diễn giải `Percent` trong view như phần trăm CPU của toàn máy hoặc phần trăm CPU của toàn process nếu view không định nghĩa mẫu số như vậy.
+Sample counts are statistical estimates. Do not interpret `Percent` in a view as a percentage of total machine CPU or total process CPU unless the view defines the denominator that way.
 
-## 10. Đánh giá chất lượng profile
+## 10. Evaluating profile quality
 
-Trước khi dùng profile để quyết định tối ưu, kiểm tra chất lượng dữ liệu:
+Before using a profile to make optimization decisions, check data quality:
 
-| Dấu hiệu | Ý nghĩa | Hành động |
+| Signal | Meaning | Action |
 | --- | --- | --- |
-| `failed` nhiều | Nhiều lần lấy sample không thu được stack | Kiểm tra workload, thời gian recording và JDK/provider; không coi profile là đầy đủ. |
-| `biased` nhiều | Nhiều stack gắn với safepoint frame thay vì vị trí lấy mẫu dự kiến | Xem xét bias khi đọc hot method; đối chiếu recording khác. |
-| `lostSamples` tăng | Sampler đã mất event | Giảm event rate bằng `throttle` thấp hơn hoặc rút ngắn khoảng thử. |
-| Tổng sample quá ít | Workload quá ngắn hoặc CPU không bận | Thu lại trong thời gian workload đại diện và đủ dài. |
-| Hot method thay đổi mạnh giữa các lần chạy | Workload hoặc sample count không ổn định | Chuẩn hóa input, tải đồng thời, thời gian đo và cấu hình. |
+| High `failed` count | Many sampling attempts failed to capture a stack | Check workload, recording duration, and JDK/provider; do not treat the profile as complete. |
+| High `biased` count | Many stacks reflect safepoint frames rather than the expected sampling site | Account for bias when reading hot methods; cross-check with another recording. |
+| Rising `lostSamples` | The sampler dropped events | Lower the event rate with a lower `throttle` or shorten the test window. |
+| Too few total samples | Workload too short or CPU idle | Re-record over a sufficiently long, representative workload. |
+| Hot methods swing sharply between runs | Unstable workload or sample count | Standardize input, concurrency, measurement duration, and configuration. |
 
-Không đặt ngưỡng pass/fail phổ quát cho failed, biased hoặc lost samples. Hãy xác định ngưỡng theo mục tiêu, tải thực tế và mức độ chấp nhận sai số của phép điều tra.
+Do not set a universal pass/fail threshold for failed, biased, or lost samples. Define thresholds based on your goal, actual load, and error tolerance for the investigation.
 
-## 11. Thử nghiệm so sánh CPU time với execution time
+## 11. Experiment: comparing CPU time with execution time
 
-Tạo một ứng dụng thử nghiệm có hai đường xử lý:
+Create a test application with two processing paths:
 
-- Một đường tính toán CPU-bound, ví dụ xử lý mảng lớn trong vòng lặp.
-- Một đường chờ I/O, ví dụ gọi một HTTP endpoint chậm rồi xử lý ít dữ liệu.
+- A CPU-bound computation path, such as processing a large array in a loop.
+- An I/O-waiting path, such as calling a slow HTTP endpoint and doing minimal data processing.
 
-Thu cùng recording với cả hai event:
+Collect both events in the same recording:
 
 ~~~bash
 java -XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,jdk.ExecutionSample#enabled=true,filename=compare-sampling.jfr -jar profiling-lab.jar
 ~~~
 
-Phân tích:
+Analyze:
 
 ~~~bash
 jfr view cpu-time-hot-methods compare-sampling.jfr
@@ -258,88 +258,88 @@ jfr view cpu-time-statistics compare-sampling.jfr
 jfr print --events jdk.ExecutionSample compare-sampling.jfr
 ~~~
 
-**Câu hỏi cần trả lời:**
+**Questions to answer:**
 
-1. Method nào đứng đầu trong CPU-time profile?
-2. Method chờ I/O xuất hiện như thế nào trong execution-time profile?
-3. Kết quả có thay đổi khi tăng số request đồng thời không?
-4. Có bao nhiêu sample failed, biased hoặc lost?
-5. Khi thay `throttle=500/s` bằng `throttle=10ms`, event volume và thời gian thu thập thay đổi ra sao?
+1. Which method tops the CPU-time profile?
+2. How does the I/O-waiting method appear in the execution-time profile?
+3. Do the results change when concurrent requests increase?
+4. How many samples are failed, biased, or lost?
+5. When changing `throttle=500/s` to `throttle=10ms`, how do event volume and collection overhead change?
 
-Mục tiêu là hiểu sự khác nhau giữa thời gian thread thực thi và lượng CPU thread tiêu thụ. Không dùng một lần chạy duy nhất để kết luận method nào luôn là bottleneck.
+The goal is to understand the difference between thread execution time and thread CPU consumption. Do not use a single run to conclude which method is always the bottleneck.
 
-## 12. Giới hạn và rủi ro của tính năng experimental
+## 12. Limitations and risks of an experimental feature
 
-### Phạm vi nền tảng
+### Platform scope
 
-- Chỉ dùng được trên Linux trong JDK 25.
-- Không giả định hỗ trợ tương đương trên Windows, macOS hoặc các runtime không cung cấp cùng HotSpot implementation.
-- Kiểm tra bản JDK vendor và patch level đang triển khai trước khi chạy.
+- Only usable on Linux in JDK 25.
+- Do not assume equivalent support on Windows, macOS, or runtimes that do not provide the same HotSpot implementation.
+- Verify the deployed JDK vendor and patch level before running.
 
-### Độ ổn định và khả năng tương thích
+### Stability and compatibility
 
-- JFR event được đánh dấu `@Experimental`; cấu trúc hoặc hành vi có thể thay đổi.
-- Công cụ đọc JFR có thể ẩn event experimental theo mặc định.
-- Không thiết kế format lưu trữ dài hạn hoặc hợp đồng giữa hệ thống dựa trên event này như thể schema đã ổn định.
-- Không phụ thuộc vào `cpu-time-hot-methods` hay `cpu-time-statistics` nếu chưa xác minh chúng tồn tại trong bản JDK đích.
+- The JFR event is marked `@Experimental`; its structure or behavior may change.
+- JFR reader tools may hide experimental events by default.
+- Do not design long-term storage formats or cross-system contracts around this event as if its schema were stable.
+- Do not rely on `cpu-time-hot-methods` or `cpu-time-statistics` without verifying they exist in the target JDK build.
 
-### Chất lượng và chi phí đo
+### Measurement quality and overhead
 
-- Sampling là phương pháp thống kê, không phải phép đếm chính xác từng instruction hoặc CPU cycle của từng method.
-- Event rate cao có thể làm recording lớn và tăng chi phí xử lý.
-- Failed, biased và lost samples làm dữ liệu thiếu hoặc lệch.
-- Kết quả chịu ảnh hưởng bởi workload, số hardware thread, JDK build và môi trường Linux.
+- Sampling is a statistical method, not an exact counter of every instruction or CPU cycle per method.
+- High event rates can produce large recordings and increase processing cost.
+- Failed, biased, and lost samples make data incomplete or skewed.
+- Results are affected by workload, hardware thread count, JDK build, and the Linux environment.
 
-Do đó, không bật CPU-time profiling như cấu hình always-on mặc định cho production Java 25. Nếu một incident cần thử nghiệm trên production, hãy giới hạn thời lượng và throttle, ghi nhận rủi ro, có phương án quay lại recording JFR thông thường và không dùng kết quả làm căn cứ duy nhất cho quyết định tối ưu.
+Therefore, do not enable CPU-time profiling as a default always-on configuration in Java 25 production. If an incident requires testing in production, cap the duration and throttle, document the risks, have a fallback to standard JFR recordings, and do not use the results as the sole basis for optimization decisions.
 
-## 13. Khi nào nên dùng và khi nào không?
+## 13. When to use and when not to use?
 
-| Tình huống | Lựa chọn |
+| Scenario | Choice |
 | --- | --- |
-| Muốn biết method Java nào thường xuất hiện khi thread chạy | Bắt đầu với `jdk.ExecutionSample` và `profile.jfc`. |
-| Muốn phân biệt method tính toán CPU với method chủ yếu chờ I/O trên Linux | Có thể thử `jdk.CPUTimeSample` trong môi trường kiểm soát. |
-| Cần profile ổn định trên nhiều hệ điều hành | Dùng các event JFR đã hỗ trợ rộng rãi hoặc công cụ profiling được hỗ trợ trên nền tảng đích. |
-| Cần đo CPU utilization của process/máy | Dùng `jdk.CPULoad`, `jdk.ThreadCPULoad` và công cụ hệ điều hành; CPUTimeSample không thay thế các metric này. |
-| Cần một hợp đồng event ổn định cho telemetry lâu dài | Không phụ thuộc vào event experimental. |
-| Cần khảo sát native code trong một ứng dụng Linux | CPU-time profiling có thể hữu ích nếu JDK build hỗ trợ và chấp nhận trạng thái experimental. |
+| Need to know which Java methods appear most when threads run | Start with `jdk.ExecutionSample` and `profile.jfc`. |
+| Need to distinguish CPU-computing methods from mostly I/O-waiting methods on Linux | Try `jdk.CPUTimeSample` in a controlled environment. |
+| Need stable profiling across multiple operating systems | Use widely supported JFR events or profiling tools supported on the target platform. |
+| Need process/machine CPU utilization | Use `jdk.CPULoad`, `jdk.ThreadCPULoad`, and OS tools; CPUTimeSample does not replace these metrics. |
+| Need a stable event contract for long-term telemetry | Do not depend on an experimental event. |
+| Need to inspect native code in a Linux application | CPU-time profiling can help if the JDK build supports it and experimental status is accepted. |
 
-## 14. Các lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không có `jdk.CPUTimeSample` trong file | Event chưa được bật hoặc runtime không hỗ trợ | Kiểm tra Linux/JDK build và setting `jdk.CPUTimeSample#enabled=true`. |
-| Không thấy event trên Windows/macOS | Tính năng JDK 25 chỉ dành cho Linux | Dùng event sampling thông thường trên nền tảng đó. |
-| `jfr view cpu-time-hot-methods` báo không có view | Bản JDK/vendor không cung cấp view đó | Chạy `jfr view all-views` hoặc dùng `jfr print`. |
-| Không có stack trace | `failed=true` hoặc stack trace không thu được | Kiểm tra event fields và chất lượng recording; không diễn giải sample này như stack hợp lệ. |
-| Có nhiều sample bị mất | Event rate cao hoặc sampler không theo kịp | Tăng throttle period hoặc giảm rate; thu ngắn hơn rồi so sánh. |
-| Profile lệch nhiều | `biased` cao hoặc workload không đại diện | Kiểm tra statistics và chạy lại workload chuẩn hóa. |
-| Thêm `-XX:+UnlockExperimentalVMOptions` nhưng vẫn không thấy event | Đang nhầm event experimental với VM option experimental | Bật event bằng `jdk.CPUTimeSample#enabled=true`; unlock VM options không thay thế setting này. |
-| Công cụ GUI không hiển thị event | Viewer có thể ẩn event `@Experimental` | Kiểm tra cấu hình hiển thị experimental event hoặc dùng `jfr print`. |
+| No `jdk.CPUTimeSample` in the file | Event was not enabled or runtime does not support it | Check Linux/JDK build and the `jdk.CPUTimeSample#enabled=true` setting. |
+| No events seen on Windows/macOS | JDK 25 feature is Linux-only | Use standard execution sampling events on those platforms. |
+| `jfr view cpu-time-hot-methods` reports missing view | JDK/vendor build does not provide that view | Run `jfr view all-views` or use `jfr print`. |
+| Missing stack trace | `failed=true` or stack trace could not be captured | Inspect event fields and recording quality; do not interpret such samples as valid stacks. |
+| Many lost samples | High event rate or sampler cannot keep up | Increase throttle period or lower rate; record shorter windows and compare. |
+| Heavily skewed profile | High `biased` count or unrepresentative workload | Check statistics and rerun with a standardized workload. |
+| Added `-XX:+UnlockExperimentalVMOptions` but still no events | Confusing an experimental event with an experimental VM option | Enable the event with `jdk.CPUTimeSample#enabled=true`; unlocking VM options does not replace this setting. |
+| GUI tool does not display the event | Viewer may hide `@Experimental` events | Check experimental-event display settings or use `jfr print`. |
 
-## 15. Checklist thử nghiệm an toàn
+## 15. Safe experimentation checklist
 
-- [ ] Xác nhận đang chạy JDK 25 trên Linux.
-- [ ] Xác nhận vendor/build JDK có event `jdk.CPUTimeSample`.
-- [ ] Hiểu rõ tính năng vẫn experimental; không xem là hợp đồng ổn định.
-- [ ] Bật event rõ ràng bằng `jdk.CPUTimeSample#enabled=true`.
-- [ ] Không thêm `-XX:+UnlockExperimentalVMOptions` như một bước bắt buộc.
-- [ ] Đặt `throttle` phù hợp để giới hạn event volume.
-- [ ] Chạy workload đại diện và thu đủ lâu để có sample hữu ích.
-- [ ] Kiểm tra `jdk.CPUTimeSamplesLost`, `failed`, `biased` và `samplingPeriod`.
-- [ ] Đối chiếu với `jdk.ExecutionSample`, metric CPU và dữ liệu hệ điều hành.
-- [ ] Không dùng một flame graph hoặc một lần chạy làm kết luận duy nhất.
-- [ ] Không bật always-on production nếu chưa chấp nhận rõ rủi ro experimental.
-- [ ] Ghi lại JDK build, kernel/platform, JFC, throttle và thời gian đo để tái lập kết quả.
+- [ ] Confirmed running JDK 25 on Linux.
+- [ ] Confirmed the JDK vendor/build includes the `jdk.CPUTimeSample` event.
+- [ ] Understood the feature is still experimental; do not treat it as a stable contract.
+- [ ] Enabled the event explicitly with `jdk.CPUTimeSample#enabled=true`.
+- [ ] Did not add `-XX:+UnlockExperimentalVMOptions` as a required step.
+- [ ] Set an appropriate `throttle` to limit event volume.
+- [ ] Ran a representative workload and collected long enough for useful samples.
+- [ ] Checked `jdk.CPUTimeSamplesLost`, `failed`, `biased`, and `samplingPeriod`.
+- [ ] Correlated with `jdk.ExecutionSample`, CPU metrics, and OS data.
+- [ ] Did not treat a single flame graph or single run as the sole conclusion.
+- [ ] Did not enable always-on in production without explicitly accepting experimental risk.
+- [ ] Recorded JDK build, kernel/platform, JFC, throttle, and measurement duration for reproducibility.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): mục tiêu và trạng thái experimental của tính năng.
-2. [Oracle — Significant Changes in JDK 25 Release](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): xác nhận CPU-Time Profiling trên Linux và trạng thái experimental trong JDK 25.
-3. [Oracle — JDK Migration Guide 26](https://docs.oracle.com/en/java/javase/26/migrate/jdk-migration-guide.pdf): tài liệu migration tháng 3/2026 tiếp tục ghi nhận CPU-Time Profiling là experimental.
-4. [JDK 25 JFR Event Reference — CPUTimeSample](https://sap.github.io/jfrevents/25.html): field, cấu hình `throttle`, event `CPUTimeSamplesLost` và phạm vi nền tảng của event trong JDK 25.
-5. [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): cơ chế cooperative stack walking hỗ trợ lấy mẫu stack an toàn.
-6. [Oracle Java 25 — `jfr` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): cách xem, in và tổng hợp recording.
-7. [Oracle Java 25 — JFR API and Event Settings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): cấu trúc setting event dạng `event-name#setting-name`.
-8. [Red Hat — JDK 25 Release Notes: JFR CPU-Time Profiling](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_red_hat_build_of_openjdk_25.0.1/openjdk25-features): event được đánh dấu `@Experimental` và không cần `-XX:+UnlockExperimentalVMOptions`.
+1. [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): goals and experimental status of the feature.
+2. [Oracle — Significant Changes in JDK 25 Release](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): confirms CPU-Time Profiling on Linux and its experimental status in JDK 25.
+3. [Oracle — JDK Migration Guide 26](https://docs.oracle.com/en/java/javase/26/migrate/jdk-migration-guide.pdf): March 2026 migration guide still notes CPU-Time Profiling as experimental.
+4. [JDK 25 JFR Event Reference — CPUTimeSample](https://sap.github.io/jfrevents/25.html): fields, `throttle` configuration, `CPUTimeSamplesLost` event, and platform scope in JDK 25.
+5. [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): cooperative stack walking mechanism supporting safe stack sampling.
+6. [Oracle Java 25 — `jfr` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): how to view, print, and summarize recordings.
+7. [Oracle Java 25 — JFR API and Event Settings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event setting syntax `event-name#setting-name`.
+8. [Red Hat — JDK 25 Release Notes: JFR CPU-Time Profiling](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_red_hat_build_of_openjdk_25.0.1/openjdk25-features): event is marked `@Experimental` and does not require `-XX:+UnlockExperimentalVMOptions`.
 
-**Ghi nhớ:** JEP 509 đưa một event CPU-time mới vào JFR của JDK 25, nhưng event này vẫn **experimental, Linux-only và tắt mặc định**. Hãy bật nó chỉ trong thử nghiệm có kiểm soát, giới hạn tốc độ sample, đọc cả failed/biased/lost samples và đối chiếu với metric khác. Đây là một góc nhìn bổ sung để tìm nơi tiêu thụ CPU; không phải bộ đếm CPU tuyệt đối hay nền tảng ổn định cho mọi ứng dụng.
+**Remember:** JEP 509 brings a new CPU-time event into JDK 25 JFR, but it remains **experimental, Linux-only, and disabled by default**. Enable it only in controlled experiments, limit the sample rate, inspect failed/biased/lost samples, and correlate with other metrics. It is a complementary lens for finding where CPU is consumed, not an absolute CPU counter or a stable foundation for every application.

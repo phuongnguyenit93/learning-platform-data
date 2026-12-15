@@ -1,55 +1,55 @@
-# `java.util.Objects` — Tiện ích dùng chung cho hợp đồng đối tượng trong Java
+# `java.util.Objects` — Shared Utilities for Object Contracts in Java
 
-## 1. `Objects` dùng để làm gì?
+## 1. What is `Objects` used for?
 
-Trong Java, các đối tượng tham gia vào một số hợp đồng quan trọng: **so sánh bằng nhau**, **mã băm tương ứng với quan hệ bằng nhau**, **biểu diễn dưới dạng chuỗi**, **chấp nhận hoặc từ chối `null`**, và **kiểm tra các đối số hợp lệ**. Việc tự lặp các kiểm tra này ở nhiều lớp có thể tạo ra sai sót.
+In Java, objects participate in several important contracts: **equality comparison**, **hash codes consistent with equality**, **string representation**, **accepting or rejecting `null`**, and **validating valid arguments**. Manually repeating these checks across many classes can introduce errors.
 
-Lớp tiện ích **`java.util.Objects`**, được giới thiệu từ **Java 7**, cung cấp các phương thức `static` để diễn đạt những thao tác thường gặp:
+The **`java.util.Objects`** utility class, introduced in **Java 7**, provides `static` methods to express these common operations:
 
 ```java
 import java.util.Objects;
 
 boolean same = Objects.equals("A", "A");    // true
-int hash = Objects.hash("A", 7);             // mã băm tổng hợp
+int hash = Objects.hash("A", 7);             // composite hash code
 String name = Objects.toString(null, "?");   // "?"
 String value = Objects.requireNonNull("ok"); // "ok"
 ```
 
-Đây là các **câu lệnh minh họa** đặt trong phương thức hoặc môi trường tương ứng. Trong Java hiện đại, `Objects` vẫn là tiện ích hữu dụng và không phải API legacy. Tuy nhiên, **không phải tất cả phương thức của lớp xuất hiện cùng lúc trong Java 7**: `isNull`/`nonNull` được bổ sung ở Java 8; `requireNonNullElse`, `requireNonNullElseGet` và các phương thức kiểm tra phạm vi `checkIndex`/`checkFrom...` có từ Java 9. Các ví dụ chạy đầy đủ trong bài sử dụng **Java 17+**, đồng thời chú thích tính tương thích phiên bản.
+These are **illustrative statements** placed within a corresponding method or context. In modern Java, `Objects` remains a useful utility and is not a legacy API. However, **not all methods of the class appeared at the same time in Java 7**: `isNull`/`nonNull` were added in Java 8; `requireNonNullElse`, `requireNonNullElseGet`, and the range-checking methods `checkIndex`/`checkFrom...` have been available since Java 9. The complete runnable examples in this lesson use **Java 17+**, with version compatibility noted alongside.
 
-> `Objects` giúp triển khai và sử dụng hợp đồng đối tượng **rõ ràng hơn**, chứ không tự chứng minh rằng việc override `equals`, `hashCode` hay tính bất biến của đối tượng đã đúng. Người viết lớp vẫn chịu trách nhiệm về tính nhất quán của hợp đồng.
+> `Objects` helps make the implementation and usage of object contracts **clearer**, rather than proving on its own that overriding `equals`, `hashCode`, or object immutability is correct. The class author remains responsible for the consistency of the contract.
 
-## 2. `Objects.equals(a, b)` — so sánh bằng nhau an toàn với `null`
+## 2. `Objects.equals(a, b)` — null-safe equality comparison
 
-### 2.1. Vì sao không luôn gọi trực tiếp `a.equals(b)`?
+### 2.1. Why not always call `a.equals(b)` directly?
 
-Lệnh:
+Statement:
 
 ```java
 String a = null;
 String b = "hello";
 
-// a.equals(b); // Ném NullPointerException.
+// a.equals(b); // Throws NullPointerException.
 boolean same = Objects.equals(a, b); // false
 ```
 
-`Objects.equals(a, b)` xử lý được `null` ở cả hai vế:
+`Objects.equals(a, b)` handles `null` on both sides:
 
-| `a` | `b` | Kết quả `Objects.equals(a, b)` |
+| `a` | `b` | Result of `Objects.equals(a, b)` |
 | --- | --- | --- |
 | `null` | `null` | `true` |
-| `null` | đối tượng khác `null` | `false` |
-| đối tượng khác `null` | `null` | `false` |
-| Cả hai tham chiếu cùng một đối tượng | Cùng tham chiếu | `true` |
-| Hai đối tượng khác nhau | Đều khác `null` | Theo `a.equals(b)` |
+| `null` | non-`null` object | `false` |
+| non-`null` object | `null` | `false` |
+| Both reference the same object | Same reference | `true` |
+| Two different objects | Both non-`null` | According to `a.equals(b)` |
 
-Về ý nghĩa, cách tính gần với:
+Semantically, the calculation is close to:
 
 ```java
 boolean same = (a == b) || (a != null && a.equals(b));
 ```
 
-Trong đoạn trên, `a` và `b` là các biến đã khai báo trong ngữ cảnh phương thức. **`Objects.equals` không đồng nghĩa với `==`**: `==` trên tham chiếu kiểm tra hai biến có trỏ đến cùng đối tượng hay không, còn `equals` có thể so sánh **giá trị logic** do lớp định nghĩa.
+In the snippet above, `a` and `b` are variables already declared in the method context. **`Objects.equals` is not synonymous with `==`**: `==` on references checks whether two variables point to the same object, whereas `equals` can compare **logical values** defined by the class.
 
 ```java
 String a = new String("same");
@@ -59,38 +59,38 @@ System.out.println(a == b);              // false
 System.out.println(Objects.equals(a, b)); // true
 ```
 
-Ở đây `new String(...)` được dùng có chủ đích để tạo hai đối tượng khác nhau phục vụ minh họa; đây không phải cách tạo `String` nên dùng cho nhu cầu thông thường.
+Here `new String(...)` is used intentionally to create two distinct objects for illustration; this is not how `String` should be created for general use.
 
-### 2.2. `Objects.equals` không sửa được `equals` bị viết sai
+### 2.2. `Objects.equals` cannot fix a broken `equals` implementation
 
-Nếu lớp tự triển khai `equals` mà phá vỡ **tính đối xứng**, **tính bắc cầu** hoặc sự **nhất quán**, `Objects.equals(a,b)` vẫn sử dụng implementation ấy. Trong trường hợp hai tham chiếu khác nhau, phép so sánh sẽ gọi `a.equals(b)` — tức kết quả còn phụ thuộc **phía trái**.
+If a class implements `equals` itself in a way that breaks **symmetry**, **transitivity**, or **consistency**, `Objects.equals(a,b)` still uses that implementation. In the case of two different references, the comparison calls `a.equals(b)` — meaning the result also depends on the **left-hand side**.
 
-Vì vậy, không được kết luận rằng việc thay tất cả `a.equals(b)` thành `Objects.equals(a,b)` sẽ tự sửa các lỗi hợp đồng đối tượng. Nó chủ yếu giải quyết **null-safety** và cung cấp cách viết nhất quán.
+Therefore, do not conclude that replacing every `a.equals(b)` with `Objects.equals(a,b)` will automatically fix object contract bugs. It primarily solves **null-safety** and provides a consistent way to write the comparison.
 
-## 3. Hợp đồng `equals` và `hashCode`: bộ đôi không thể tách rời
+## 3. The `equals` and `hashCode` contract: an inseparable pair
 
-Khi một lớp có khái niệm “hai đối tượng bằng nhau theo giá trị”, hai phương thức `equals` và `hashCode` phải tương thích:
+When a class has the concept of "two objects being equal by value", the two methods `equals` and `hashCode` must be compatible:
 
-1. `equals` phải có các tính chất **phản xạ**, **đối xứng**, **bắc cầu** và **nhất quán**; với mọi đối tượng khác `null`, `x.equals(null)` phải là `false`.
-2. **Nếu `a.equals(b) == true` thì `a.hashCode() == b.hashCode()` bắt buộc đúng.**
-3. Hai đối tượng **có cùng hash code không nhất thiết bằng nhau**; va chạm băm là hợp lệ.
-4. Giá trị dùng cho `equals`/`hashCode` nên ổn định trong thời gian đối tượng được dùng làm khóa trong `HashMap` hoặc phần tử `HashSet`. Đối tượng đổi trạng thái sau khi thêm vào cấu trúc băm có thể khiến thao tác tìm kiếm trở nên sai lệch.
+1. `equals` must satisfy **reflexivity**, **symmetry**, **transitivity**, and **consistency**; for any non-`null` object, `x.equals(null)` must be `false`.
+2. **If `a.equals(b) == true`, then `a.hashCode() == b.hashCode()` must hold.**
+3. Two objects **having the same hash code are not necessarily equal**; hash collisions are valid.
+4. Values used for `equals`/`hashCode` should remain stable while the object is used as a key in a `HashMap` or an element in a `HashSet`. An object changing state after being added to a hash structure can cause lookup operations to behave erroneously.
 
-`Objects` có hai tiện ích khác nhau:
+`Objects` provides two distinct utilities:
 
 ```java
 int one = Objects.hashCode(sku);
 int many = Objects.hash(sku, label);
 ```
 
-Trong ví dụ, `sku` và `label` là hai biến tham chiếu được khai báo trước đó.
+In the example, `sku` and `label` are two previously declared reference variables.
 
-- **`Objects.hashCode(obj)`**: nếu `obj == null`, trả `0`; nếu khác `null`, trả `obj.hashCode()`.
-- **`Objects.hash(values...)`**: tạo **một hash code tổng hợp từ nhiều giá trị**, dựa trên cách băm mảng đối số được truyền vào. Nó thích hợp khi `equals` xét nhiều trường.
+- **`Objects.hashCode(obj)`**: if `obj == null`, returns `0`; if non-`null`, returns `obj.hashCode()`.
+- **`Objects.hash(values...)`**: generates **a composite hash code from multiple values**, based on hashing the array of passed arguments. It is suitable when `equals` examines multiple fields.
 
-**Đừng đánh đồng** `Objects.hashCode(x)` với `Objects.hash(x)`. Phương thức thứ hai nhận **varargs** nên cách tổng hợp không nhất thiết giống `x.hashCode()`, ngay cả khi chỉ truyền một giá trị.
+**Do not equate** `Objects.hashCode(x)` with `Objects.hash(x)`. The second method accepts **varargs**, so the way it combines values is not necessarily the same as `x.hashCode()`, even when only a single value is passed.
 
-### 3.1. Mẫu lớp triển khai đúng hợp đồng
+### 3.1. Template class implementing the contract properly
 
 ```java
 import java.util.Objects;
@@ -101,7 +101,7 @@ final class Product {
 
     Product(String sku, String label) {
         this.sku = Objects.requireNonNull(sku, "sku");
-        this.label = label; // Cho phép null theo hợp đồng lớp.
+        this.label = label; // Allows null per class contract.
     }
 
     @Override
@@ -119,24 +119,24 @@ final class Product {
 }
 ```
 
-Đây là **lớp minh họa** viết theo Java 17+ vì sử dụng cú pháp `instanceof Product p`. Cách này giúp hai phương thức `equals` và `hashCode` xét **cùng tập trường** `sku` và `label`.
+This is an **illustrative class** written for Java 17+ because it uses the `instanceof Product p` syntax. This approach ensures that `equals` and `hashCode` examine **the same set of fields**, `sku` and `label`.
 
-- `sku` bắt buộc khác `null` nhờ `requireNonNull`, nên có thể dùng `sku.equals(p.sku)`.
-- `label` được phép `null`, vì vậy `Objects.equals(label,p.label)` tránh `NullPointerException`.
-- `hashCode` dùng `Objects.hash(sku,label)` theo đúng những trường dùng để so sánh bằng nhau.
-- Các trường `final` làm tham chiếu không đổi sau khi khởi tạo; `String` cũng bất biến, giúp đối tượng này có khóa băm ổn định.
+- `sku` is guaranteed non-`null` thanks to `requireNonNull`, so `sku.equals(p.sku)` can be used.
+- `label` is allowed to be `null`, so `Objects.equals(label,p.label)` avoids `NullPointerException`.
+- `hashCode` uses `Objects.hash(sku,label)` matching the exact fields used for equality comparison.
+- The `final` fields keep the references unchanged after initialization; `String` is also immutable, giving this object a stable hash key.
 
-**Chú ý thiết kế:** không phải mọi lớp `Product` đều nên so sánh cả `sku` và `label`. Nếu nghiệp vụ định nghĩa hai sản phẩm cùng `sku` là bằng nhau bất kể nhãn, thì **cả `equals` lẫn `hashCode`** cần dùng riêng `sku`. Điều quan trọng là **cùng một hợp đồng**, không phải một tập trường cố định cho mọi lớp.
+**Design note:** not every `Product` class should compare both `sku` and `label`. If business logic defines two products with the same `sku` as equal regardless of label, then **both `equals` and `hashCode`** need to use `sku` alone. What matters is **the same contract**, not a fixed set of fields for every class.
 
-### 3.2. Lớp `record` và tiện ích `Objects`
+### 3.2. `record` classes and `Objects` utilities
 
-Với Java 16+, `record` tự sinh các phương thức `equals`, `hashCode` và `toString` phù hợp với các thành phần của record:
+With Java 16+, a `record` automatically generates `equals`, `hashCode`, and `toString` methods corresponding to the record components:
 
 ```java
 record Point(int x, int y) {}
 ```
 
-Nếu chỉ cần một kiểu dữ liệu giữ giá trị đơn giản, record có thể giảm mã lặp và tránh sai sót override. Dù vậy, `Objects.requireNonNull` vẫn hữu ích trong constructor hoặc compact constructor khi record cần ràng buộc dữ liệu:
+If you only need a simple data-holding value type, a record can reduce boilerplate code and avoid overriding mistakes. Even so, `Objects.requireNonNull` remains useful in a constructor or compact constructor when a record needs data constraints:
 
 ```java
 record Customer(String id, String name) {
@@ -147,11 +147,11 @@ record Customer(String id, String name) {
 }
 ```
 
-Các đoạn record trên là ví dụ **Java 17+**, không thuộc cú pháp Java 7. Record **không tự ngăn** một trường tham chiếu trỏ tới đối tượng mutable; thiết kế bất biến sâu vẫn cần kiểm soát riêng.
+The record snippets above are **Java 17+** examples and are not part of Java 7 syntax. A record **does not automatically prevent** a reference field from pointing to a mutable object; deep immutability design still requires separate control.
 
-## 4. `Objects.deepEquals(a, b)`: khác gì `Objects.equals`?
+## 4. `Objects.deepEquals(a, b)`: how is it different from `Objects.equals`?
 
-Mảng Java mặc định không so sánh nội dung bằng phương thức `equals` kế thừa từ `Object`; hai mảng mới có cùng phần tử vẫn không bằng nhau theo `Objects.equals` nếu không phải cùng tham chiếu.
+Java arrays by default do not compare contents using the `equals` method inherited from `Object`; two newly created arrays with the same elements are still not equal according to `Objects.equals` if they are not the same reference.
 
 ```java
 int[] x = {1, 2};
@@ -161,9 +161,9 @@ System.out.println(Objects.equals(x, y));     // false
 System.out.println(Objects.deepEquals(x, y)); // true
 ```
 
-`Objects.deepEquals` được dùng để so sánh nội dung mảng, bao gồm các cấp mảng lồng nhau (và đối chiếu các kiểu mảng nguyên thủy thích hợp). Nếu hai đối tượng không phải mảng, nó dùng phép so sánh giá trị tương đương `equals`.
+`Objects.deepEquals` is used to compare array contents, including nested array levels (and comparing the appropriate primitive array types). If the two objects are not arrays, it uses value comparison equivalent to `equals`.
 
-Ví dụ mảng lồng nhiều kiểu:
+Example of a nested array with multiple types:
 
 ```java
 Object[] left  = {new int[] {1, 2}, new String[] {"A", "B"}};
@@ -173,59 +173,59 @@ boolean shallow = Objects.equals(left, right);     // false
 boolean deep = Objects.deepEquals(left, right);    // true
 ```
 
-**Cần nhớ ba điểm:**
+**Three points to remember:**
 
-- `deepEquals` không đồng nghĩa với so sánh “toàn bộ graph đối tượng” theo mọi thuộc tính. Nó xử lý **mảng** theo quy tắc đệ quy; đối tượng phần tử không phải mảng vẫn chịu hợp đồng `equals` của lớp tương ứng.
-- Nếu dữ liệu là collection như `List<String>`, `List.equals` đã so sánh phần tử theo hợp đồng của collection; thường chỉ cần `Objects.equals(listA,listB)`.
-- Nếu một lớp dùng **nội dung mảng** trong `equals`, thì `hashCode` cũng phải băm tương ứng **theo nội dung**, ví dụ `Arrays.hashCode(int[])`, `Arrays.deepHashCode(Object[])`, thay vì dùng hash theo danh tính của chính mảng.
+- `deepEquals` does not mean comparing "an entire object graph" across all properties. It handles **arrays** recursively; non-array element objects remain subject to the `equals` contract of their respective classes.
+- If the data is a collection such as `List<String>`, `List.equals` already compares elements according to the collection's contract; `Objects.equals(listA,listB)` is usually sufficient.
+- If a class uses **array contents** in `equals`, then `hashCode` must also hash accordingly **by contents**, for example `Arrays.hashCode(int[])` or `Arrays.deepHashCode(Object[])`, rather than using the identity hash of the array itself.
 
-### Bẫy mảng với `Objects.hash`
+### The array pitfall with `Objects.hash`
 
-`Objects.hash(Object... values)` sử dụng cơ chế varargs. Khi truyền **một mảng**, việc ép kiểu, overload và cách mảng được coi là **một đối tượng** hay **nhiều đối số varargs** sẽ ảnh hưởng kết quả. Đừng mặc định rằng `Objects.hash(array)` luôn là “hash sâu” của mảng.
+`Objects.hash(Object... values)` uses the varargs mechanism. When passing **an array**, casting, overload resolution, and whether the array is treated as **a single object** or **multiple varargs arguments** will affect the result. Do not assume `Objects.hash(array)` is always a "deep hash" of the array.
 
-Ví dụ khi xét nội dung một mảng `int[]`:
+Example when inspecting the contents of an `int[]` array:
 
 ```java
 int[] numbers = {1, 2, 3};
 
 int byContent = java.util.Arrays.hashCode(numbers);
-int byIdentity = Objects.hashCode(numbers); // Dựa trên hashCode() của mảng.
+int byIdentity = Objects.hashCode(numbers); // Based on the array's hashCode().
 ```
 
-Hai biến trên **không diễn đạt cùng hợp đồng băm**. Khi thực hiện `equals` theo nội dung mảng, dùng các phương thức `Arrays.hashCode` hoặc `Arrays.deepHashCode` phù hợp. Đó là công cụ bổ sung quan trọng bên cạnh `java.util.Objects`.
+The two variables above **do not express the same hashing contract**. When implementing `equals` based on array contents, use the appropriate `Arrays.hashCode` or `Arrays.deepHashCode` methods. They are important complementary tools alongside `java.util.Objects`.
 
-## 5. `requireNonNull`: kiểm tra hợp đồng đầu vào và thất bại sớm
+## 5. `requireNonNull`: checking input contracts and failing fast
 
-Trong constructor hoặc API không chấp nhận tham số `null`, cách kiểm tra rõ ràng là:
+In a constructor or API that does not accept a `null` parameter, the explicit check is:
 
 ```java
 this.id = Objects.requireNonNull(id, "id");
 ```
 
-Nếu `id != null`, trả lại **chính tham chiếu `id`**; nếu `id == null`, ném `NullPointerException` với thông điệp `"id"`. Phương thức này giúp các lỗi của hợp đồng đầu vào lộ diện **ngay tại ranh giới API**, thay vì ném lỗi ở một vị trí xa hơn.
+If `id != null`, it returns **the `id` reference itself**; if `id == null`, it throws `NullPointerException` with the message `"id"`. This method makes input contract violations surface **right at the API boundary**, instead of throwing an error at a more distant location.
 
-Các overload thường dùng:
+Common overloads:
 
-| Phương thức | Hành vi khi đối tượng là `null` | Từ phiên bản |
+| Method | Behavior when object is `null` | Since version |
 | --- | --- | --- |
-| `requireNonNull(obj)` | Ném `NullPointerException` | Java 7 |
-| `requireNonNull(obj, "id")` | Ném `NullPointerException` với thông điệp | Java 7 |
-| `requireNonNull(obj, () -> expensiveMessage())` | Tạo thông điệp bằng `Supplier<String>` khi cần | Java 8 |
+| `requireNonNull(obj)` | Throws `NullPointerException` | Java 7 |
+| `requireNonNull(obj, "id")` | Throws `NullPointerException` with message | Java 7 |
+| `requireNonNull(obj, () -> expensiveMessage())` | Generates message via `Supplier<String>` when needed | Java 8 |
 
-Ví dụ có thông điệp lười (*lazy message*):
+Example with a *lazy message*:
 
 ```java
 String value = Objects.requireNonNull(input,
         () -> "Missing input for request " + requestId);
 ```
 
-Đây là đoạn minh họa trong phương thức có biến `input`, `requestId` thích hợp. Supplier chỉ cần được đánh giá khi đối tượng bị `null`; vì vậy nó hữu ích khi tạo thông điệp tốn chi phí. Đừng tạo thông điệp chứa token, mật khẩu hoặc thông tin nhạy cảm chỉ để debug.
+This is an illustrative snippet inside a method with appropriate `input` and `requestId` variables. The supplier only needs to be evaluated when the object is `null`; thus it is useful when building the message is expensive. Do not construct messages containing tokens, passwords, or sensitive information just for debugging.
 
-**Khi nào không dùng `requireNonNull`?** Nếu `null` là giá trị hợp lệ theo hợp đồng, đừng ném `NullPointerException` chỉ vì “muốn code sạch”. Nếu dữ liệu đầu vào hợp lệ về mặt kỹ thuật nhưng vi phạm quy tắc nghiệp vụ (ví dụ tuổi âm), một `IllegalArgumentException` hoặc kiểu lỗi chuyên biệt thường diễn đạt rõ hơn. `requireNonNull` **không thay thế** mọi loại validation.
+**When should you not use `requireNonNull`?** If `null` is a valid value according to the contract, do not throw `NullPointerException` just to "keep code clean". If input data is technically valid but violates a business rule (for example, negative age), an `IllegalArgumentException` or a specialized error type usually expresses the issue more clearly. `requireNonNull` **does not replace** all kinds of validation.
 
-## 6. Giá trị mặc định khi `null`: Java 9+
+## 6. Default values on `null`: Java 9+
 
-Java 9 bổ sung hai phương thức tiện lợi:
+Java 9 added two convenience methods:
 
 ```java
 String title = Objects.requireNonNullElse(inputTitle, "untitled");
@@ -236,13 +236,13 @@ String generated = Objects.requireNonNullElseGet(
 );
 ```
 
-Đây là các câu lệnh minh họa; `inputTitle` và `loadDefaultTitle()` cần được khai báo trong ứng dụng.
+These are illustrative statements; `inputTitle` and `loadDefaultTitle()` need to be declared in the application.
 
-- `requireNonNullElse(obj, fallback)`: nếu `obj` khác `null`, trả lại nó; nếu `obj` là `null`, trả `fallback`. **Giá trị được trả không được là `null`**; nếu fallback cần dùng mà lại `null`, sẽ ném `NullPointerException`.
-- `requireNonNullElseGet(obj, supplier)`: nếu `obj` khác `null`, trả lại nó **mà không gọi supplier**; nếu `obj == null`, gọi `Supplier.get()` để lấy fallback. Supplier được sử dụng phải hợp lệ và không được trả về `null` trong trường hợp cần giá trị.
-- Đây là hai phương thức **đặt hợp đồng kết quả khác `null`**, không phải hàm xử lý exception hay tự kiểm tra ngữ nghĩa của chuỗi (chuỗi rỗng vẫn khác `null`).
+- `requireNonNullElse(obj, fallback)`: if `obj` is non-`null`, returns it; if `obj` is `null`, returns `fallback`. **The returned value must not be `null`**; if the fallback needs to be used and is itself `null`, a `NullPointerException` is thrown.
+- `requireNonNullElseGet(obj, supplier)`: if `obj` is non-`null`, returns it **without invoking the supplier**; if `obj == null`, calls `Supplier.get()` to obtain the fallback. The supplier used must be valid and must not return `null` when a value is needed.
+- These two methods **establish a non-`null` result contract**; they are not exception-handling functions nor do they automatically check string semantics (an empty string is still non-`null`).
 
-So sánh:
+Comparison:
 
 ```java
 String name = Objects.requireNonNullElse(null, "guest"); // "guest"
@@ -250,58 +250,58 @@ String lazy = Objects.requireNonNullElseGet(
         null, () -> "generated");                         // "generated"
 ```
 
-**Bẫy hiệu năng nhỏ:** trong `requireNonNullElse(obj, computeFallback())`, Java đánh giá **đối số phương thức** trước khi gọi, nên `computeFallback()` vẫn chạy ngay cả khi `obj` khác `null`. Khi giá trị dự phòng tốn chi phí và chỉ nên tính khi cần, dùng `requireNonNullElseGet(obj, () -> computeFallback())`.
+**Minor performance pitfall:** in `requireNonNullElse(obj, computeFallback())`, Java evaluates **method arguments** before calling the method, so `computeFallback()` still runs even when `obj` is non-`null`. When the fallback value is expensive and should only be computed when needed, use `requireNonNullElseGet(obj, () -> computeFallback())`.
 
-Nếu muốn cho phép fallback là `null` theo hợp đồng, có thể dùng toán tử điều kiện phù hợp:
+If you want to allow the fallback to be `null` per the contract, you can use the appropriate conditional operator:
 
 ```java
 String result = inputTitle != null ? inputTitle : nullableDefault;
 ```
 
-`Objects.requireNonNullElse` **không phù hợp** khi kết quả được phép là `null`, bởi nó ràng buộc giá trị được chọn phải tồn tại.
+`Objects.requireNonNullElse` is **unsuitable** when the result is allowed to be `null`, because it requires the chosen value to exist.
 
-## 7. `Objects.toString`: biểu diễn giá trị khi có `null`
+## 7. `Objects.toString`: representing values when `null` is present
 
-Hai overload quan trọng:
+Two important overloads:
 
 ```java
 String a = Objects.toString(null);            // "null"
 String b = Objects.toString(null, "(missing)"); // "(missing)"
 ```
 
-- `Objects.toString(obj)` trả chuỗi `"null"` khi `obj == null`; trường hợp khác thì dùng `obj.toString()`.
-- `Objects.toString(obj, nullDefault)` trả `nullDefault` nếu `obj == null`; nếu không, dùng `obj.toString()`.
-- Khác với `requireNonNullElse`, `nullDefault` trong `Objects.toString(obj, nullDefault)` có thể là `null`; vậy kết quả cũng có thể là `null`.
+- `Objects.toString(obj)` returns the string `"null"` when `obj == null`; otherwise it uses `obj.toString()`.
+- `Objects.toString(obj, nullDefault)` returns `nullDefault` if `obj == null`; otherwise it uses `obj.toString()`.
+- Unlike `requireNonNullElse`, `nullDefault` in `Objects.toString(obj, nullDefault)` can be `null`; thus the result can also be `null`.
 
-Ứng dụng phổ biến là xây dựng thông điệp:
+A common use is building messages:
 
 ```java
 String displayed = Objects.toString(nickname, "(no nickname)");
 ```
 
-Đây là đoạn minh họa với biến `nickname`. **Đừng coi `toString` là serialization chuẩn**, JSON encoder hay cơ chế tự làm sạch dữ liệu nhạy cảm. Implementation `toString()` của lớp có thể thay đổi định dạng, chứa dữ liệu không nên log hoặc thậm chí có lỗi. Khi log, chỉ đưa những trường được phép hiển thị và giữ thông điệp dễ hiểu.
+This is an illustrative snippet with the variable `nickname`. **Do not treat `toString` as standard serialization**, a JSON encoder, or an automatic sensitive-data sanitization mechanism. A class's `toString()` implementation may change format, contain data that should not be logged, or even have bugs. When logging, include only permitted fields and keep messages understandable.
 
-### Có nên override `toString` cùng với `equals` và `hashCode`?
+### Should `toString` be overridden alongside `equals` and `hashCode`?
 
-Ba phương thức có vai trò khác nhau:
+The three methods serve different roles:
 
-- `equals`: định nghĩa quan hệ bằng nhau theo giá trị.
-- `hashCode`: giữ nhất quán với `equals` trong các bảng băm.
-- `toString`: tạo biểu diễn dễ đọc; **không bắt buộc** phải chứa đúng tất cả trường dùng trong `equals`.
+- `equals`: defines value-based equality.
+- `hashCode`: maintains consistency with `equals` in hash tables.
+- `toString`: creates a human-readable representation; it is **not required** to contain the exact same fields used in `equals`.
 
-`Objects.toString` giúp xử lý `null`, nhưng **không tự sinh** một implementation `toString` đầy đủ cho lớp của bạn. Khi viết `toString`, hãy ưu tiên các trường cần cho chẩn đoán mà không lộ thông tin riêng tư.
+`Objects.toString` helps handle `null`, but **does not auto-generate** a complete `toString` implementation for your class. When writing `toString`, prioritize fields needed for diagnostics without exposing private information.
 
-## 8. `Objects.compare(a, b, comparator)`: so sánh thứ tự có kiểm soát
+## 8. `Objects.compare(a, b, comparator)`: controlled order comparison
 
-Phương thức:
+The method:
 
 ```java
 int order = Objects.compare(a, b, comparator);
 ```
 
-trả một số âm, 0 hoặc số dương theo quan hệ thứ tự. `comparator` phải biểu diễn luật so sánh phù hợp đối với **các cặp đối tượng khác tham chiếu**; nếu `a == b` (kể cả cả hai cùng `null`), `Objects.compare` trả `0` mà không cần gọi `Comparator.compare`.
+returns a negative number, 0, or a positive number according to the ordering relation. `comparator` must express an appropriate comparison rule for **pairs of objects with different references**; if `a == b` (including when both are `null`), `Objects.compare` returns `0` without calling `Comparator.compare`.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.util.Comparator;
@@ -311,9 +311,9 @@ boolean firstComesEarlier =
         Objects.compare("An", "Binh", Comparator.naturalOrder()) < 0;
 ```
 
-Đây là đoạn minh họa trong phương thức. `firstComesEarlier` là `true` vì thứ tự từ điển của hai chuỗi như vậy. Không nên dựa vào **giá trị tuyệt đối** của kết quả `compare`; thông thường chỉ xét dấu âm/0/dương.
+This is an illustrative snippet inside a method. `firstComesEarlier` is `true` due to the lexicographical order of the two strings. You should not rely on the **absolute value** of the `compare` result; typically only the negative/0/positive sign is examined.
 
-**Lưu ý quan trọng về `null`:** `Objects.compare` **không tự đưa `null` lên đầu hoặc cuối**. Nếu một tham chiếu `null` và tham chiếu kia không, comparator được gọi và phải xử lý tình huống này. Ví dụ:
+**Important note about `null`:** `Objects.compare` **does not automatically place `null` first or last**. If one reference is `null` and the other is not, the comparator is called and must handle this situation. For example:
 
 ```java
 Comparator<String> nullableNames =
@@ -322,18 +322,18 @@ Comparator<String> nullableNames =
 int result = Objects.compare(null, "An", nullableNames); // < 0
 ```
 
-Nếu comparator không hỗ trợ `null`, so sánh một bên `null` có thể ném lỗi. `Objects.compare` hữu ích khi kết hợp logic so sánh có kiểm soát, nhưng không thay thế hợp đồng `Comparator`. Comparator cũng nên nhất quán với `equals` khi được sử dụng trong các cấu trúc cần quan hệ bằng nhau tương thích (chẳng hạn `TreeSet`/`TreeMap`), nếu không có chủ đích khác.
+If the comparator does not support `null`, comparing with one side `null` may throw an exception. `Objects.compare` is useful when combining controlled comparison logic, but it does not replace the `Comparator` contract. The comparator should also be consistent with `equals` when used in structures requiring a compatible equality relation (such as `TreeSet`/`TreeMap`), unless otherwise intended.
 
-## 9. `Objects.isNull` và `Objects.nonNull`: Java 8+
+## 9. `Objects.isNull` and `Objects.nonNull`: Java 8+
 
-Các phương thức:
+The methods:
 
 ```java
-Objects.isNull(value);   // tương đương kiểm tra value == null
-Objects.nonNull(value);  // tương đương kiểm tra value != null
+Objects.isNull(value);   // equivalent to checking value == null
+Objects.nonNull(value);  // equivalent to checking value != null
 ```
 
-không có “phép kiểm tra sâu” nào khác. Với kiểm tra trực tiếp, `value == null` thường dễ đọc hơn; các phương thức này đặc biệt hợp với **method reference** trong API chức năng:
+perform no other "deep check". For direct checks, `value == null` is usually easier to read; these methods are especially suited as **method references** in functional APIs:
 
 ```java
 import java.util.List;
@@ -346,21 +346,21 @@ List<String> names = raw.stream()
         .toList(); // Java 16+
 ```
 
-Đây là đoạn minh họa Java 17+. `names` chứa `["An", "Binh"]`. `Stream.toList()` trả một danh sách không hỗ trợ các thao tác sửa cấu trúc; nó được bổ sung ở Java 16. Nếu chương trình cần `ArrayList` có thể sửa, có thể dùng `collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new))`.
+This is an illustrative Java 17+ snippet. `names` contains `["An", "Binh"]`. `Stream.toList()` returns a list that does not support structural modification operations; it was added in Java 16. If the program needs a mutable `ArrayList`, it can use `collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new))`.
 
-**Không sử dụng `Objects::nonNull` để thay cho xác thực nghiệp vụ.** Nó chỉ loại bỏ giá trị `null`; chuỗi rỗng, chuỗi toàn dấu cách, ID không hợp lệ hoặc dữ liệu sai định dạng vẫn có thể đi qua bộ lọc.
+**Do not use `Objects::nonNull` in place of business validation.** It only filters out `null` values; empty strings, whitespace-only strings, invalid IDs, or malformed data can still pass through the filter.
 
-## 10. Kiểm tra chỉ số và khoảng: Java 9+
+## 10. Index and range checking: Java 9+
 
-Các phương thức sau được bổ sung ở Java 9 và hữu ích khi viết API thao tác mảng, buffer hoặc vùng con của cấu trúc dữ liệu:
+The following methods were added in Java 9 and are useful when writing APIs that manipulate arrays, buffers, or subranges of data structures:
 
-| Phương thức | Điều kiện hợp lệ | Kết quả nếu hợp lệ |
+| Method | Valid condition | Result if valid |
 | --- | --- | --- |
-| `Objects.checkIndex(index, length)` | `0 <= index < length` | Trả lại `index` |
-| `Objects.checkFromToIndex(from, to, length)` | `0 <= from <= to <= length` | Trả lại `from` |
-| `Objects.checkFromIndexSize(from, size, length)` | `from >= 0`, `size >= 0` và `from + size <= length` (không tràn số khi đánh giá hợp đồng) | Trả lại `from` |
+| `Objects.checkIndex(index, length)` | `0 <= index < length` | Returns `index` |
+| `Objects.checkFromToIndex(from, to, length)` | `0 <= from <= to <= length` | Returns `from` |
+| `Objects.checkFromIndexSize(from, size, length)` | `from >= 0`, `size >= 0`, and `from + size <= length` (without integer overflow when evaluating the contract) | Returns `from` |
 
-Nếu không hợp lệ, chúng ném `IndexOutOfBoundsException`. Chỉ số `to` là **cận trên loại trừ** trong `checkFromToIndex`, phù hợp nhiều API Java. Khoảng rỗng (ví dụ `from == to`) vẫn có thể hợp lệ.
+If invalid, they throw `IndexOutOfBoundsException`. The index `to` is an **exclusive upper bound** in `checkFromToIndex`, matching many Java APIs. An empty range (for example `from == to`) can still be valid.
 
 ```java
 int valid = Objects.checkIndex(1, 3);         // 1
@@ -368,15 +368,15 @@ int from = Objects.checkFromToIndex(1, 3, 3); // 1
 int start = Objects.checkFromIndexSize(1, 2, 3); // 1
 ```
 
-Đây là các câu lệnh minh họa trong phương thức. Dùng chúng khi tự triển khai logic kiểm tra phạm vi; nếu gọi `list.get(i)` hay `arraycopy` qua API chuẩn, các API đó thường đã có kiểm tra của riêng mình. Không phải thêm `checkIndex` trùng lặp ở mọi vị trí.
+These are illustrative statements inside a method. Use them when implementing range-checking logic yourself; if calling `list.get(i)` or `arraycopy` via standard APIs, those APIs usually have their own checks already. There is no need to add redundant `checkIndex` calls everywhere.
 
-Điều kiện chỉ số không tự kiểm tra **nội dung phần tử** và không thể xác thực ID hoặc độ dài dữ liệu nghiệp vụ. Phân biệt kiểm tra chỉ số với kiểm tra `null` và hợp đồng `equals`/`hashCode`.
+Index conditions do not inspect **element contents** and cannot validate IDs or business data lengths. Distinguish index checks from `null` checks and `equals`/`hashCode` contracts.
 
-## 11. Ví dụ độc lập Java 17+: kiểm tra nhiều hợp đồng trong một chương trình
+## 11. Standalone Java 17+ example: checking multiple contracts in one program
 
-Ví dụ này sử dụng `Objects` ở những điểm có giá trị rõ ràng: ràng buộc `null` khi tạo đối tượng, so sánh giá trị, hash code đồng nhất, biểu diễn chuỗi, xử lý mảng, default value, thứ tự và chỉ số.
+This example uses `Objects` where it provides clear value: enforcing `null` constraints upon object creation, value comparison, consistent hash codes, string representation, array handling, default values, ordering, and indices.
 
-Tạo tệp **`ObjectsContractDemo.java`**:
+Create the file **`ObjectsContractDemo.java`**:
 
 ```java
 import java.util.Comparator;
@@ -451,14 +451,14 @@ public final class ObjectsContractDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 ObjectsContractDemo.java
 java ObjectsContractDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 strings equal = true
@@ -476,110 +476,110 @@ compare less = true
 valid index = 1
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-1. Hai đối tượng `String` được tạo mới có giá trị bằng nhau theo `equals` dù khác tham chiếu.
-2. `Objects.equals(null,null)` là `true`; điều này không có nghĩa `null` là đối tượng.
-3. Hai mảng ngoài khác nhau nên `Objects.equals(left,right)` là `false`, trong khi `deepEquals` so sánh được nội dung mảng lồng nhau và trả `true`.
-4. Hai sản phẩm có cùng `sku` và `label` được xem là bằng nhau; `hashCode` nhất quán nên `HashSet` giữ một phần tử.
-5. `Objects.toString(label,"(none)")` tạo thông điệp an toàn với `label == null`.
-6. Hai giá trị mặc định Java 9+ trả kết quả đúng khi đầu vào là `null`; cách thứ hai chỉ chạy supplier khi cần.
-7. `Objects.compare` sử dụng comparator để xác định thứ tự, còn `checkIndex(1,3)` xác nhận chỉ số nằm trong `[0,3)`.
+1. Two newly created `String` objects have equal values according to `equals` despite having different references.
+2. `Objects.equals(null,null)` is `true`; this does not mean `null` is an object.
+3. The two outer arrays are distinct, so `Objects.equals(left,right)` is `false`, whereas `deepEquals` compares the nested array contents and returns `true`.
+4. Two products with the same `sku` and `label` are considered equal; `hashCode` is consistent so `HashSet` retains one element.
+5. `Objects.toString(label,"(none)")` creates a safe message when `label == null`.
+6. Both Java 9+ default-value calls return the expected result when the input is `null`; the second only runs the supplier when needed.
+7. `Objects.compare` uses the comparator to determine order, while `checkIndex(1,3)` verifies the index lies within `[0,3)`.
 
-Dù ví dụ dùng `Java 17+` (có pattern matching `instanceof`), những tiện ích cốt lõi của `Objects` như `equals`, `deepEquals`, `hash`, `hashCode`, `compare`, `toString`, `requireNonNull` đã có từ Java 7. Chỉ mang các đoạn sử dụng API mới sang JDK cũ khi phiên bản thực sự hỗ trợ.
+Although the example uses `Java 17+` (with pattern matching `instanceof`), the core utilities of `Objects` such as `equals`, `deepEquals`, `hash`, `hashCode`, `compare`, `toString`, and `requireNonNull` have existed since Java 7. Only port snippets using newer APIs to older JDKs when the version actually supports them.
 
-## 12. Chọn đúng tiện ích theo ý định
+## 12. Choosing the right utility by intent
 
-| Bạn muốn | Phương thức nên cân nhắc | Lưu ý |
+| You want to | Method to consider | Note |
 | --- | --- | --- |
-| So sánh hai tham chiếu có thể `null` theo giá trị | `Objects.equals(a,b)` | Còn phụ thuộc hợp đồng `equals` của lớp |
-| So sánh mảng theo nội dung/lồng nhau | `Objects.deepEquals(a,b)` | Kết hợp hash tương thích khi override |
-| Lấy hash của một đối tượng có thể `null` | `Objects.hashCode(obj)` | `null` cho `0` |
-| Tạo hash từ nhiều trường | `Objects.hash(a,b,c)` | Tránh nhầm ngữ nghĩa với hash nội dung mảng |
-| Chặn `null` tại ranh giới API | `Objects.requireNonNull(obj, "field")` | Ném `NullPointerException` |
-| Mặc định khác `null` khi đầu vào `null` | `Objects.requireNonNullElse` / `ElseGet` | Java 9+, hỗ trợ tính lazy ở `ElseGet` |
-| In một đối tượng có thể `null` | `Objects.toString(obj, "(missing)")` | Không tự kiểm soát nội dung nhạy cảm |
-| So sánh thứ tự qua comparator | `Objects.compare(a,b,cmp)` | Xử lý `null` bằng comparator phù hợp |
-| Lọc phần tử `null` trong Stream | `Objects::nonNull` | Java 8+ |
-| Kiểm tra chỉ số/khoảng trước truy cập | `checkIndex`, `checkFromToIndex`, `checkFromIndexSize` | Java 9+; ném `IndexOutOfBoundsException` |
+| Compare two potentially `null` references by value | `Objects.equals(a,b)` | Still depends on the class's `equals` contract |
+| Compare arrays by content / nested structure | `Objects.deepEquals(a,b)` | Combine with compatible hashing when overriding |
+| Get the hash of a potentially `null` object | `Objects.hashCode(obj)` | `null` gives `0` |
+| Create a hash from multiple fields | `Objects.hash(a,b,c)` | Avoid confusing its semantics with array content hashing |
+| Reject `null` at API boundaries | `Objects.requireNonNull(obj, "field")` | Throws `NullPointerException` |
+| Provide a non-`null` default when input is `null` | `Objects.requireNonNullElse` / `ElseGet` | Java 9+; `ElseGet` supports lazy evaluation |
+| Print a potentially `null` object | `Objects.toString(obj, "(missing)")` | Does not automatically sanitize sensitive content |
+| Compare ordering via a comparator | `Objects.compare(a,b,cmp)` | Handle `null` with an appropriate comparator |
+| Filter `null` elements in a Stream | `Objects::nonNull` | Java 8+ |
+| Check index/range before access | `checkIndex`, `checkFromToIndex`, `checkFromIndexSize` | Java 9+; throws `IndexOutOfBoundsException` |
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Vì sao sai/nguy hiểm | Cách làm đúng |
+| Mistake | Why it is wrong/dangerous | Right approach |
 | --- | --- | --- |
-| Coi `Objects.equals(a,b)` là `a == b` | So sánh giá trị có thể khác so sánh tham chiếu | Dùng theo đúng mục đích: giá trị hoặc danh tính |
-| Nghĩ `Objects.equals` tự sửa lớp có `equals` sai | Nó vẫn dùng implementation của lớp | Kiểm tra phản xạ, đối xứng, bắc cầu, nhất quán |
-| Override `equals` nhưng quên `hashCode` | `HashSet`/`HashMap` có thể sai hành vi tìm kiếm | Giữ cùng tập trường và hợp đồng băm |
-| Cho rằng hash code bằng nhau nghĩa là đối tượng bằng nhau | Va chạm hash là bình thường | Gọi `equals` để xác nhận |
-| Sửa trường khóa sau khi thêm đối tượng vào `HashMap` | Khóa có thể chuyển sang bucket logic khác | Ưu tiên khóa bất biến |
-| Gọi `Objects.equals` với hai mảng khác nhau nhưng cùng nội dung | Mảng mặc định so sánh tham chiếu | Dùng `Objects.deepEquals` hoặc `Arrays.equals` tương ứng |
-| Dùng `Objects.hashCode(array)` để băm theo nội dung mảng | Thường dựa trên hash của chính đối tượng mảng | Dùng `Arrays.hashCode`/`deepHashCode` |
-| Nhầm `Objects.hash(x)` với `Objects.hashCode(x)` | `hash` tổng hợp varargs, không nhất thiết bằng hash một đối tượng | Chọn đúng phương thức |
-| Gọi `requireNonNull` lên trường mà `null` được cho phép | Tự thay đổi hợp đồng dữ liệu | Chỉ chặn `null` khi cần |
-| Nghĩ `requireNonNullElseGet` luôn gọi supplier | Supplier chỉ chạy khi phải lấy fallback | Dùng để tính default lười |
-| Nghĩ `Objects.compare` tự xử lý `null` hai phía khác nhau | Comparator được gọi khi hai tham chiếu khác nhau | Chọn `Comparator.nullsFirst/nullsLast` |
-| Coi `Objects.toString` là serialization an toàn | Phụ thuộc `toString` của đối tượng | Dùng encoder/serializer phù hợp và bảo vệ dữ liệu |
-| Dùng `Objects::nonNull` để kiểm tra dữ liệu nghiệp vụ | Chỉ loại bỏ `null` | Kết hợp validation theo hợp đồng |
-| Dùng `checkIndex` với cận trên inclusive | Chỉ số hợp lệ là `[0,length)` | Cẩn thận khoảng nửa mở |
-| Dùng phương thức Java 9 hoặc cú pháp Java 17 trên JDK 7 | Không tương thích phiên bản | Ghi rõ baseline Java của dự án |
+| Treating `Objects.equals(a,b)` as `a == b` | Value comparison can differ from reference comparison | Use according to intent: value or identity |
+| Thinking `Objects.equals` fixes a broken `equals` class | It still uses the class's implementation | Verify reflexivity, symmetry, transitivity, consistency |
+| Overriding `equals` but forgetting `hashCode` | `HashSet`/`HashMap` can exhibit wrong lookup behavior | Keep the same field set and hashing contract |
+| Assuming equal hash codes mean equal objects | Hash collisions are normal | Call `equals` to confirm |
+| Mutating key fields after adding object to `HashMap` | Key can move to a different logical bucket | Prefer immutable keys |
+| Calling `Objects.equals` on two distinct arrays with same content | Arrays compare by reference by default | Use `Objects.deepEquals` or corresponding `Arrays.equals` |
+| Using `Objects.hashCode(array)` to hash array contents | Usually hashes based on the array object itself | Use `Arrays.hashCode`/`deepHashCode` |
+| Confusing `Objects.hash(x)` with `Objects.hashCode(x)` | `hash` aggregates varargs, not necessarily equal to single-object hash | Choose the right method |
+| Calling `requireNonNull` on a field where `null` is allowed | Silently alters the data contract | Only reject `null` when required |
+| Thinking `requireNonNullElseGet` always calls the supplier | Supplier only runs when fallback is needed | Use for lazy default computation |
+| Thinking `Objects.compare` handles `null` on two different sides automatically | Comparator is invoked when references differ | Choose `Comparator.nullsFirst/nullsLast` |
+| Treating `Objects.toString` as safe serialization | Depends on the object's `toString` | Use an appropriate encoder/serializer and protect data |
+| Using `Objects::nonNull` for business data validation | Only removes `null` | Combine with contract-based validation |
+| Using `checkIndex` with an inclusive upper bound | Valid indices are `[0,length)` | Mind the half-open interval |
+| Using Java 9 methods or Java 17 syntax on JDK 7 | Version incompatibility | Document the project's Java baseline clearly |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and answers
 
-### Bài 1 — So sánh `null`
+### Exercise 1 — Comparing `null`
 
-Giả sử `String a = null; String b = null;`. `Objects.equals(a,b)` trả gì? `a.equals(b)` có an toàn không?
+Suppose `String a = null; String b = null;`. What does `Objects.equals(a,b)` return? Is `a.equals(b)` safe?
 
-**Đáp án:** `Objects.equals(a,b)` là `true`. `a.equals(b)` ném `NullPointerException` vì `a` là `null`.
+**Answer:** `Objects.equals(a,b)` is `true`. `a.equals(b)` throws `NullPointerException` because `a` is `null`.
 
-### Bài 2 — Hợp đồng hash
+### Exercise 2 — Hash contract
 
-Một lớp `Order` có `equals` dựa trên `orderId` và `customerId`, nhưng `hashCode` chỉ dựa trên `orderId`. Có nhất thiết sai không? Khi nào nên thay đổi?
+An `Order` class has `equals` based on `orderId` and `customerId`, while `hashCode` is based only on `orderId`. Is this necessarily wrong? When should it be changed?
 
-**Đáp án:** Không nhất thiết **vi phạm hợp đồng**: hai đối tượng bằng nhau sẽ có cùng `orderId`, nên mã băm cũng như nhau. Tuy nhiên, bỏ `customerId` có thể tăng va chạm; nếu dùng `Objects.hash(orderId,customerId)` thì phân tán tốt hơn trong nhiều tình huống. Điều quan trọng là *tính nhất quán bắt buộc*, không phải hash phải sử dụng chính xác mọi trường `equals`. Nếu ngược lại, `hashCode` dựa vào trường có thể khác giữa hai đối tượng mà `equals` xem là bằng nhau, đó mới là vi phạm.
+**Answer:** It does not necessarily **violate the contract**: two equal objects will have the same `orderId`, so their hash codes are also the same. However, omitting `customerId` can increase collisions; using `Objects.hash(orderId,customerId)` distributes better in many situations. What matters is *mandatory consistency*, not that the hash must use every exact field of `equals`. Conversely, if `hashCode` depended on a field that could differ between two objects `equals` treats as equal, that would be a violation.
 
-### Bài 3 — So sánh mảng
+### Exercise 3 — Array comparison
 
 ```java
 String[] a = {"A", "B"};
 String[] b = {"A", "B"};
 ```
 
-**Câu hỏi:** `Objects.equals(a,b)` và `Objects.deepEquals(a,b)` trả gì?
+**Question:** What do `Objects.equals(a,b)` and `Objects.deepEquals(a,b)` return?
 
-**Đáp án:** `false` và `true`, vì hai mảng là hai đối tượng riêng, còn `deepEquals` xét nội dung.
+**Answer:** `false` and `true`, because the two arrays are separate objects, whereas `deepEquals` inspects contents.
 
-### Bài 4 — Phân biệt hai phương thức băm
+### Exercise 4 — Distinguishing the two hash methods
 
-`Objects.hashCode(null)` và `Objects.hash((Object) null)` có luôn bằng nhau không?
+Are `Objects.hashCode(null)` and `Objects.hash((Object) null)` always equal?
 
-**Đáp án:** Không. `Objects.hashCode(null)` là `0`; `Objects.hash((Object) null)` truyền **một phần tử `null` vào varargs** để băm mảng các đối số, cho ra `31` theo cơ chế `Arrays.hashCode(Object[])`. Đây là ví dụ cụ thể vì sao không hoán đổi hai phương thức.
+**Answer:** No. `Objects.hashCode(null)` is `0`; `Objects.hash((Object) null)` passes **a single `null` element into varargs** to hash the argument array, yielding `31` via the `Arrays.hashCode(Object[])` mechanism. This is a concrete example of why the two methods are not interchangeable.
 
-### Bài 5 — Kiểm tra chỉ số
+### Exercise 5 — Index checking
 
-`Objects.checkIndex(3,3)` hợp lệ không? `Objects.checkFromToIndex(1,3,3)` thì sao?
+Is `Objects.checkIndex(3,3)` valid? What about `Objects.checkFromToIndex(1,3,3)`?
 
-**Đáp án:** `checkIndex(3,3)` ném `IndexOutOfBoundsException` vì chỉ số tối đa hợp lệ là `2`; `checkFromToIndex(1,3,3)` hợp lệ vì cận `to` là cận loại trừ và được phép bằng `length`.
+**Answer:** `checkIndex(3,3)` throws `IndexOutOfBoundsException` because the maximum valid index is `2`; `checkFromToIndex(1,3,3)` is valid because the `to` bound is exclusive and is allowed to equal `length`.
 
-### Bài 6 — Default lười
+### Exercise 6 — Lazy default
 
-`Objects.requireNonNullElseGet("ready", () -> costlyCall())` có gọi `costlyCall()` không?
+Does `Objects.requireNonNullElseGet("ready", () -> costlyCall())` call `costlyCall()`?
 
-**Đáp án:** Không, vì giá trị thứ nhất khác `null`; supplier không cần chạy. Đây là khác biệt với truyền kết quả `costlyCall()` như một đối số được đánh giá trước vào `requireNonNullElse`.
+**Answer:** No, because the first value is non-`null`; the supplier does not need to run. This differs from passing the pre-evaluated result of `costlyCall()` into `requireNonNullElse`.
 
-### Bài 7 — Comparator và `null`
+### Exercise 7 — Comparator and `null`
 
-`Objects.compare(null, "An", Comparator.naturalOrder())` có chắc an toàn không?
+Is `Objects.compare(null, "An", Comparator.naturalOrder())` guaranteed to be safe?
 
-**Đáp án:** Không. Hai tham chiếu khác nhau nên comparator được gọi; `naturalOrder` không chấp nhận `null` theo cách đó. Muốn cho phép `null`, có thể dùng `Comparator.nullsFirst(Comparator.naturalOrder())`.
+**Answer:** No. The two references differ so the comparator is called; `naturalOrder` does not accept `null` in that way. To allow `null`, you can use `Comparator.nullsFirst(Comparator.naturalOrder())`.
 
-### Bài 8 — Cần `Objects` hay `Arrays`?
+### Exercise 8 — `Objects` or `Arrays`?
 
-Bạn cần viết `equals` và `hashCode` cho lớp chứa trường `int[] data` và muốn so sánh **nội dung mảng**. Cặp phương thức nào nên sử dụng?
+You need to write `equals` and `hashCode` for a class containing an `int[] data` field and want to compare **array contents**. Which pair of methods should you use?
 
-**Đáp án:** `Arrays.equals(data, other.data)` kết hợp với `Arrays.hashCode(data)` (và xử lý `null` theo hợp đồng lớp). Nếu có mảng đối tượng nhiều cấp cần so sánh sâu, cân nhắc `Arrays.deepEquals` và `Arrays.deepHashCode`. Không dùng `Objects.hashCode(data)` để băm nội dung `int[]`.
+**Answer:** `Arrays.equals(data, other.data)` paired with `Arrays.hashCode(data)` (handling `null` per the class contract). If there are multi-level object arrays needing deep comparison, consider `Arrays.deepEquals` and `Arrays.deepHashCode`. Do not use `Objects.hashCode(data)` to hash `int[]` contents.
 
-## 15. Kết luận
+## 15. Conclusion
 
-`java.util.Objects` là bộ công cụ chung để **diễn đạt hợp đồng đối tượng ngắn gọn và nhất quán**: `equals` cho so sánh an toàn với `null`; `deepEquals` cho mảng; `hashCode` và `hash` cho mã băm; `requireNonNull` và các lựa chọn mặc định để quy định đầu vào; `toString` để trình bày; `compare` để dùng comparator; `isNull`/`nonNull` và các kiểm tra phạm vi hỗ trợ những tình huống hiện đại.
+`java.util.Objects` is a shared toolkit for **expressing object contracts concisely and consistently**: `equals` for null-safe comparison; `deepEquals` for arrays; `hashCode` and `hash` for hash codes; `requireNonNull` and default options for specifying inputs; `toString` for presentation; `compare` for using comparators; and `isNull`/`nonNull` plus range checks to support modern scenarios.
 
-Hãy chọn **đúng phương thức cho đúng hợp đồng**, đặc biệt ở ranh giới **tham chiếu vs giá trị**, **array identity vs array content**, **`hashCode` vs `hash`** và **`null` hợp lệ vs `null` bị từ chối**. Java 7 giới thiệu lớp `Objects`; các tiện ích bổ sung từ Java 8/9 vẫn được sử dụng trên Java 17+ và những phiên bản Java hiện đại.
+Choose **the right method for the right contract**, especially at the boundaries of **reference vs. value**, **array identity vs. array content**, **`hashCode` vs. `hash`**, and **valid `null` vs. rejected `null`**. Java 7 introduced the `Objects` class; the utilities added in Java 8/9 remain in active use in Java 17+ and modern Java releases.

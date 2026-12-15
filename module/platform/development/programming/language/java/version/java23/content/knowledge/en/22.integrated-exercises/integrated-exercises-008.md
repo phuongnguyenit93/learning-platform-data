@@ -1,85 +1,85 @@
-# Phân tích, biến đổi rồi kiểm tra class file bằng API JDK 24 trở lên
+# Parsing, Transforming, and Verifying Class Files with the JDK 24+ API
 
-Bài thực hành này đưa một class file qua trọn quy trình: biên dịch mã nguồn, đọc cấu trúc class, kiểm tra method và bytecode, thay đổi đúng một hằng số trong một method, xác minh class file mới, nạp class đã biến đổi để chạy thử và dùng `javap` kiểm tra bytecode sau cùng.
+This exercise takes a class file through the complete workflow: compiling source code, reading class structure, inspecting methods and bytecode, changing a single constant in one method, verifying the new class file, loading the transformed class in isolation to run it, and using `javap` to inspect the resulting bytecode.
 
-Công cụ sử dụng **Class-File API** trong package `java.lang.classfile`. API này được hoàn thiện trong **JDK 24 qua JEP 484**, vì vậy ví dụ chạy trên JDK 24 trở lên, gồm JDK 27, không cần `--enable-preview` hoặc `--enable-native-access`.
+The tool uses the **Class-File API** in package `java.lang.classfile`. This API was finalized in **JDK 24 under JEP 484**, so the example runs on JDK 24 and later, including JDK 27, without `--enable-preview` or `--enable-native-access`.
 
-Bài thuộc nhóm thực hành tổng hợp trong module Java 23, nơi khảo sát các cải tiến quanh Java 23 còn áp dụng với Java hiện đại. Vì Class-File API đã chuyển từ preview sang API ổn định ở JDK 24, bài chỉ sử dụng chữ ký API đã được chuẩn hóa và tài liệu JDK 27; không dùng ví dụ preview cũ của JDK 22/23.
+This exercise belongs to the integrated practice set in the Java 23 module, exploring improvements around Java 23 that remain relevant in modern Java. Because the Class-File API graduated from preview to a stable API in JDK 24, this lesson uses only the standardized API signatures and JDK 27 documentation; it does not use old preview examples from JDK 22/23.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biên dịch một class Java thành file `.class`.
-2. Dùng `ClassFile.parse(Path)` đọc class file mà không cần nạp class vào JVM.
-3. Duyệt `ClassModel` để xem phiên bản class, method name, descriptor và các hằng được nạp trong bytecode.
-4. Dùng `ClassTransform.transformingMethodBodies(...)` chọn đúng một method cần sửa.
-5. Dùng `CodeTransform` thay một constant instruction và chuyển mọi code element khác qua builder.
-6. Ghi class file mới, gọi `ClassFile.verify(byte[])` và đọc lại kết quả.
-7. Nạp class file đã biến đổi bằng class loader cô lập để xác nhận hành vi runtime.
-8. Dùng `javap -c -p` để kiểm tra bytecode sau biến đổi.
+1. Compile a Java class into a `.class` file.
+2. Use `ClassFile.parse(Path)` to read a class file without loading the class into the JVM.
+3. Traverse `ClassModel` to inspect class version, method names, descriptors, and constants loaded in bytecode.
+4. Use `ClassTransform.transformingMethodBodies(...)` to target a single method for modification.
+5. Use `CodeTransform` to replace a constant instruction while forwarding all other code elements through the builder.
+6. Write the new class file, call `ClassFile.verify(byte[])`, and re-parse the result.
+7. Load the transformed class file using an isolated class loader to confirm runtime behavior.
+8. Use `javap -c -p` to inspect the transformed bytecode.
 
-Kết quả mong đợi: `answer()` trả về `42` sau biến đổi, trong khi `unchanged()` vẫn trả về `7` và method `label()` vẫn trả về chuỗi ban đầu.
+Expected outcome: `answer()` returns `42` after transformation, while `unchanged()` still returns `7` and `label()` still returns its original string.
 
-## 2. Trạng thái của Class-File API theo phiên bản
+## 2. Status of the Class-File API Across Releases
 
-Class-File API là API thao tác class file của Java Virtual Machine. API mô hình hóa cấu trúc class file thành các element bất biến, cho phép đọc, tạo và biến đổi class mà không phải tự tính offset byte, constant-pool index hay độ dài instruction.
+The Class-File API is an API for manipulating Java Virtual Machine class files. It models class-file structures as immutable elements, enabling you to read, build, and transform classes without manually computing byte offsets, constant-pool indices, or instruction lengths.
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| JDK 22 | JEP 457 | Preview lần đầu |
-| JDK 23 | JEP 466 | Preview lần thứ hai |
-| JDK 24 | JEP 484 | Final, API ổn định |
-| JDK 25–27 | — | Tiếp tục là API ổn định; API được mở rộng theo từng JDK |
+| JDK 22 | JEP 457 | First Preview |
+| JDK 23 | JEP 466 | Second Preview |
+| JDK 24 | JEP 484 | Final, stable API |
+| JDK 25–27 | — | Continues as a stable API; expanded across JDK releases |
 
-Từ JDK 24, package chính là `java.lang.classfile`. Các package liên quan gồm:
+Since JDK 24, the primary package is `java.lang.classfile`. Related packages include:
 
-- `java.lang.classfile.attribute`: mô hình hóa attribute như `Code`, `Exceptions`, annotations và metadata.
-- `java.lang.classfile.constantpool`: mô hình hóa constant-pool entries.
-- `java.lang.classfile.instruction`: mô hình hóa bytecode instructions.
+- `java.lang.classfile.attribute`: models attributes such as `Code`, `Exceptions`, annotations, and metadata.
+- `java.lang.classfile.constantpool`: models constant-pool entries.
+- `java.lang.classfile.instruction`: models bytecode instructions.
 
-Các abstraction quan trọng:
+Key abstractions:
 
-| Abstraction | Vai trò |
+| Abstraction | Role |
 |---|---|
-| `ClassFile` | Context để parse, build, transform và verify class file |
-| `ClassModel` | Mô hình bất biến của một class file |
-| `MethodModel` / `FieldModel` | Mô hình method và field |
-| `CodeModel` | Các code element trong method body |
-| `ClassTransform` / `CodeTransform` | Quy tắc biến đổi class hoặc bytecode |
-| `ClassBuilder` / `CodeBuilder` | Builder tạo cấu trúc class hoặc code mới |
+| `ClassFile` | Context for parsing, building, transforming, and verifying class files |
+| `ClassModel` | Immutable model of a class file |
+| `MethodModel` / `FieldModel` | Models of methods and fields |
+| `CodeModel` | Code elements within a method body |
+| `ClassTransform` / `CodeTransform` | Rules for transforming a class or bytecode |
+| `ClassBuilder` / `CodeBuilder` | Builders for constructing new class or code structures |
 
-### Vì sao không dùng API preview cũ?
+### Why Not Use Older Preview APIs?
 
-Ví dụ từ JDK 22/23 có thể dùng tên method, factory hoặc cách duyệt khác với API cuối cùng. Khi biên dịch trên JDK 24 trở lên:
+Examples from JDK 22/23 may use method names, factories, or traversal styles that differ from the final API. When compiling on JDK 24 and later:
 
-- Dùng import từ `java.lang.classfile`.
-- Không bật `--enable-preview` cho Class-File API.
-- Không sao chép nguyên ví dụ JEP 457 hoặc JEP 466 nếu chữ ký đã thay đổi.
-- Đối chiếu tài liệu của đúng JDK đang dùng, nhất là khi chạy tool trên class file được biên dịch bởi JDK mới hơn.
+- Import from `java.lang.classfile`.
+- Do not enable `--enable-preview` for the Class-File API.
+- Do not copy JEP 457 or JEP 466 snippets verbatim where signatures have changed.
+- Cross-check the documentation of the exact JDK in use, especially when running tools on class files compiled by newer JDKs.
 
-## 3. Bài toán thực hành
+## 3. Exercise Problem Statement
 
-Ta có class `demo.Sample` với ba method:
+We have a class `demo.Sample` with three methods:
 
-- `answer()` trả về số nguyên `41`.
-- `unchanged()` trả về số nguyên `7`.
-- `label()` trả về chuỗi `"class-file-api"`.
+- `answer()` returns integer `41`.
+- `unchanged()` returns integer `7`.
+- `label()` returns string `"class-file-api"`.
 
-Nhiệm vụ là thay hằng số `41` thành `42` **chỉ bên trong bytecode của `answer()I`**. Không thay đổi hai method còn lại, field, access flags, superclass hay class metadata.
+The task is to replace the constant `41` with `42` **only inside the bytecode of `answer()I`**. Do not alter the other two methods, fields, access flags, superclass, or class metadata.
 
-| Thành phần | Giá trị |
+| Item | Value |
 |---|---|
 | Method name | `answer` |
 | Method descriptor | `()I` |
-| Constant ban đầu | `41` |
-| Constant sau biến đổi | `42` |
+| Original constant | `41` |
+| Transformed constant | `42` |
 
-Descriptor `()I` nghĩa là method không có tham số và trả về `int`. Việc dùng descriptor giúp tránh chọn nhầm một overload khác có cùng tên.
+Descriptor `()I` means a method taking no parameters and returning `int`. Using the descriptor prevents accidentally matching another overload with the same name.
 
-## 4. Chuẩn bị project
+## 4. Preparing the Project
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ~~~text
 class-file-lab/
@@ -113,23 +113,23 @@ public class Sample {
 }
 ~~~
 
-Đây là class đầu vào. Ta sẽ biên dịch nó thành `out/demo/Sample.class`, sau đó tạo một class file đã biến đổi ở `transformed/demo/Sample.class`.
+This is the input class. We will compile it into `out/demo/Sample.class`, then emit a transformed class file at `transformed/demo/Sample.class`.
 
 
-## 5. Đọc và phân tích class file
+## 5. Reading and Inspecting a Class File
 
-`ClassFile.of()` tạo một context với cấu hình mặc định. Có thể đọc class file trực tiếp từ `Path`:
+`ClassFile.of()` creates a context with default options. A class file can be parsed directly from a `Path`:
 
 ~~~java
 ClassFile classFile = ClassFile.of();
 ClassModel model = classFile.parse(Path.of("out/demo/Sample.class"));
 ~~~
 
-`parse(Path)` trả về `ClassModel`. Đây là mô hình bất biến, không phải một object `Class<?>` đã được JVM nạp. Có thể đọc metadata mà không chạy static initializer của class đang phân tích.
+`parse(Path)` returns a `ClassModel`. This is an immutable model, not a `Class<?>` object loaded by the JVM. You can inspect metadata without executing the analyzed class's static initializer.
 
-Việc parse được thực hiện theo nhu cầu (lazy). Với class file malformed, `IllegalArgumentException` có thể chỉ xuất hiện khi gọi accessor của model hoặc một element con, không nhất thiết ngay tại lời gọi `parse`. Vì vậy, hãy xử lý lỗi trong cả lúc parse lẫn lúc duyệt model.
+Parsing is performed lazily on demand. For malformed class files, `IllegalArgumentException` may be thrown only when accessing model accessors or child elements, not necessarily during the `parse` call itself. Therefore, handle errors during both parsing and model traversal.
 
-### Đọc class metadata và danh sách method
+### Reading Class Metadata and Method Lists
 
 ~~~java
 System.out.println("Major version: " + model.majorVersion());
@@ -143,13 +143,13 @@ for (MethodModel method : model.methods()) {
 }
 ~~~
 
-`ClassModel` cung cấp `thisClass()`, `superclass()`, `interfaces()`, `fields()`, `methods()`, `majorVersion()` và `minorVersion()`.
+`ClassModel` provides `thisClass()`, `superclass()`, `interfaces()`, `fields()`, `methods()`, `majorVersion()`, and `minorVersion()`.
 
-`MethodModel` cung cấp `methodName()`, `methodType()`, `flags()`, `attributes()` và `code()`. `code()` trả về `Optional<CodeModel>` vì abstract/native method không có bytecode body.
+`MethodModel` provides `methodName()`, `methodType()`, `flags()`, `attributes()`, and `code()`. `code()` returns `Optional<CodeModel>` because abstract/native methods have no bytecode body.
 
-### Duyệt constant instructions
+### Traversing Constant Instructions
 
-Các instruction nạp hằng được biểu diễn bằng `ConstantInstruction`. Giá trị hằng được đọc qua `constantValue()`:
+Instructions that load constants are represented by `ConstantInstruction`. The constant value is read via `constantValue()`:
 
 ~~~java
 for (MethodModel method : model.methods()) {
@@ -170,9 +170,9 @@ for (MethodModel method : model.methods()) {
 }
 ~~~
 
-Không phải mọi bytecode instruction đều là `ConstantInstruction`. Ví dụ `invokevirtual`, `getfield`, branch và return có các model riêng. Pattern matching cho phép xử lý loại instruction cần quan tâm, trong khi các element còn lại được chuyển tiếp nguyên trạng.
+Not all bytecode instructions are `ConstantInstruction`. For example, `invokevirtual`, `getfield`, branches, and returns have their own models. Pattern matching lets you handle the instructions of interest while forwarding all remaining elements unchanged.
 
-Với class mẫu, phần output quan trọng trước biến đổi sẽ tương tự:
+For the sample class, the key output before transformation looks like:
 
 ~~~text
 answer()I
@@ -183,14 +183,14 @@ label()Ljava/lang/String;
   constant = class-file-api
 ~~~
 
-Ngoài các constant instruction, method body còn có thể chứa label, exception handler, line number, local-variable metadata và các pseudo-instruction. Không được xóa chúng chỉ vì bài toán chỉ sửa một constant.
+Besides constant instructions, a method body may contain labels, exception handlers, line numbers, local-variable metadata, and pseudo-instructions. Do not drop them just because the task only edits one constant.
 
-## 6. Viết CodeTransform thay đúng hằng số
+## 6. Writing a CodeTransform to Replace the Target Constant
 
-`CodeTransform` là một functional interface nhận `CodeBuilder` và `CodeElement`. Ta viết quy tắc:
+`CodeTransform` is a functional interface accepting `CodeBuilder` and `CodeElement`. We define the rule:
 
-- Nếu element là `ConstantInstruction` có giá trị `Integer.valueOf(41)`, ghi constant `42` vào builder.
-- Với mọi element khác, gọi `builder.accept(element)` để giữ nguyên element đó.
+- If the element is a `ConstantInstruction` with value `Integer.valueOf(41)`, emit constant `42` into the builder.
+- For all other elements, call `builder.accept(element)` to preserve them as-is.
 
 ~~~java
 int[] replacementCount = {0};
@@ -208,13 +208,13 @@ CodeTransform replace41With42 = (builder, element) -> {
 };
 ~~~
 
-`CodeBuilder.loadConstant(42)` yêu cầu API sinh instruction nạp giá trị `int` thích hợp. Tool không cần tự chọn `iconst`, `bipush` hay `sipush`; builder chịu trách nhiệm chọn encoding phù hợp.
+`CodeBuilder.loadConstant(42)` instructs the API to emit the appropriate instruction to load that `int` value. The tool does not have to choose between `iconst`, `bipush`, or `sipush`; the builder handles selecting the right encoding.
 
-Mảng `replacementCount` được dùng để bảo đảm bài toán thực sự thay đúng một hằng số. Nếu source thay đổi hoặc compiler tạo bytecode khác khiến không có constant `41` trong method mục tiêu, tool sẽ báo lỗi thay vì âm thầm tạo một output không như mong đợi.
+The `replacementCount` array ensures the exercise actually replaces exactly one constant. If the source changes or the compiler generates different bytecode lacking constant `41` in the target method, the tool fails loudly rather than silently producing an unexpected output.
 
-## 7. Chỉ áp dụng CodeTransform cho method mục tiêu
+## 7. Applying the CodeTransform Only to the Target Method
 
-Không đưa `CodeTransform` trực tiếp lên tất cả method. Dùng `ClassTransform.transformingMethodBodies(Predicate<MethodModel>, CodeTransform)` để chọn method bằng tên và descriptor:
+Do not apply `CodeTransform` across every method. Use `ClassTransform.transformingMethodBodies(Predicate<MethodModel>, CodeTransform)` to select the method by name and descriptor:
 
 ~~~java
 ClassTransform transform =
@@ -226,28 +226,28 @@ ClassTransform transform =
         );
 ~~~
 
-Overload này chỉ áp dụng code transform với `MethodModel` thỏa predicate. Các method khác và các class element không thuộc code body được chuyển tiếp cho builder.
+This overload applies the code transform only to `MethodModel` instances matching the predicate. Other methods and non-code class elements are forwarded to the builder.
 
-Đây là điểm giữ nguyên cấu trúc quan trọng của bài:
+This preserves the structural invariants of the exercise:
 
-- Chỉ method `answer()I` được duyệt bằng `replace41With42`.
-- Các code element không phải hằng `41` vẫn được `builder.accept(element)` chuyển tiếp.
-- Method `unchanged()I` không bị transform.
-- Method `label()Ljava/lang/String;` không bị transform.
-- Class attributes, field và các method element khác được giữ theo quy tắc transform.
+- Only `answer()I` is transformed with `replace41With42`.
+- Code elements other than constant `41` are forwarded via `builder.accept(element)`.
+- Method `unchanged()I` is untouched.
+- Method `label()Ljava/lang/String;` is untouched.
+- Class attributes, fields, and other method elements are preserved according to the transform rules.
 
-## 8. Chuyển đổi class file và xác minh
+## 8. Transforming and Verifying the Class File
 
-Sau khi có `ClassModel` và `ClassTransform`, gọi:
+Once you have `ClassModel` and `ClassTransform`, invoke:
 
 ~~~java
 byte[] transformedBytes =
         classFile.transformClass(original, transform);
 ~~~
 
-`transformClass` tạo bytes của class file mới. Nó không ghi đè file đầu vào. Có thể lưu output vào một đường dẫn khác để so sánh, rollback hoặc kiểm tra độc lập.
+`transformClass` produces the bytes of the new class file. It does not overwrite the input file. You can write the output to a separate path for comparison, rollback, or independent inspection.
 
-Trước khi ghi và nạp class, dùng `verify(byte[])`:
+Before writing and loading the class, call `verify(byte[])`:
 
 ~~~java
 List<VerifyError> errors = classFile.verify(transformedBytes);
@@ -259,20 +259,20 @@ if (!errors.isEmpty()) {
 }
 ~~~
 
-Nếu danh sách rỗng, Class-File API không tìm thấy lỗi verify trong lần kiểm tra này. Đây là một bước kiểm tra cấu trúc và bytecode; nó không thay thế việc nạp class trên JVM thật, kiểm thử hành vi hoặc xác nhận tương thích của toàn bộ dependency.
+If the list is empty, the Class-File API found no verification errors in this check. This is a structural and bytecode verification step; it does not replace loading the class on a real JVM, behavioral testing, or verifying compatibility across all dependencies.
 
-Sau khi verify thành công, ghi file:
+After verification succeeds, write the file:
 
 ~~~java
 Files.createDirectories(outputClass.toAbsolutePath().getParent());
 Files.write(outputClass, transformedBytes);
 ~~~
 
-Đọc lại output bằng `classFile.parse(transformedBytes)` để kiểm tra model sau biến đổi. Có thể chạy lại hàm `printModel` để xác nhận `answer()` có constant `42` và các method còn lại vẫn giữ constant cũ.
+Re-parse the output with `classFile.parse(transformedBytes)` to inspect the transformed model. You can run `printModel` again to confirm `answer()` has constant `42` while the remaining methods keep their original constants.
 
-## 9. Chương trình ClassFileExercise hoàn chỉnh
+## 9. Complete ClassFileExercise Program
 
-Tạo file `src/tool/ClassFileExercise.java`:
+Create `src/tool/ClassFileExercise.java`:
 
 ~~~java
 package tool;
@@ -309,13 +309,13 @@ public final class ClassFileExercise {
 
         ClassFile classFile = ClassFile.of();
 
-        // 1. Parse class file đầu vào.
+        // 1. Parse the input class file.
         ClassModel original = classFile.parse(inputClass);
 
         System.out.println("== Original class ==");
         printModel(original);
 
-        // 2. Xác nhận method mục tiêu tồn tại.
+        // 2. Confirm the target method exists.
         boolean targetFound = original.methods().stream()
                 .anyMatch(method ->
                         method.methodName().stringValue().equals("answer")
@@ -328,7 +328,7 @@ public final class ClassFileExercise {
             );
         }
 
-        // 3. Chỉ thay constant int 41 thành 42.
+        // 3. Replace only int constant 41 with 42.
         int[] replacementCount = {0};
 
         CodeTransform replace41With42 = (builder, element) -> {
@@ -340,12 +340,12 @@ public final class ClassFileExercise {
                 builder.loadConstant(42);
 
             } else {
-                // Giữ nguyên mọi code element khác.
+                // Preserve all other code elements.
                 builder.accept(element);
             }
         };
 
-        // 4. Chỉ áp dụng CodeTransform trong answer()I.
+        // 4. Apply CodeTransform only inside answer()I.
         ClassTransform transform =
                 ClassTransform.transformingMethodBodies(
                         method ->
@@ -356,7 +356,7 @@ public final class ClassFileExercise {
                         replace41With42
                 );
 
-        // 5. Sinh class file mới.
+        // 5. Generate the new class file.
         byte[] transformedBytes =
                 classFile.transformClass(original, transform);
 
@@ -367,7 +367,7 @@ public final class ClassFileExercise {
             );
         }
 
-        // 6. Verify trước khi ghi và nạp class.
+        // 6. Verify before writing and loading the class.
         List<VerifyError> errors =
                 classFile.verify(transformedBytes);
 
@@ -377,13 +377,13 @@ public final class ClassFileExercise {
             );
         }
 
-        // 7. Ghi class file đã biến đổi ra output riêng.
+        // 7. Write the transformed class file to a separate output path.
         Files.createDirectories(
                 outputClass.toAbsolutePath().getParent()
         );
         Files.write(outputClass, transformedBytes);
 
-        // 8. Parse lại output để kiểm tra cấu trúc sau transform.
+        // 8. Re-parse the output to check the structure after transformation.
         ClassModel transformed = classFile.parse(transformedBytes);
 
         System.out.println();
@@ -392,7 +392,7 @@ public final class ClassFileExercise {
         System.out.println("ClassFile.verify: OK");
         System.out.println("Replacements: " + replacementCount[0]);
 
-        // 9. Nạp class đã biến đổi bằng loader cô lập và chạy thử.
+        // 9. Load the transformed class via an isolated loader and invoke it.
         loadAndInvoke(outputRoot);
     }
 
@@ -429,8 +429,8 @@ public final class ClassFileExercise {
 
         URL outputUrl = outputRoot.toAbsolutePath().toUri().toURL();
 
-        // Parent là platform loader để không lấy demo.Sample
-        // từ application class path đang chứa class gốc.
+        // Parent is platform loader so we do not load the original demo.Sample
+        // from the application class path.
         try (URLClassLoader loader = new URLClassLoader(
                 new URL[]{outputUrl},
                 ClassLoader.getPlatformClassLoader())) {
@@ -464,11 +464,11 @@ public final class ClassFileExercise {
 }
 ~~~
 
-Class loader dùng `ClassLoader.getPlatformClassLoader()` làm parent. Cách này ngăn parent application class loader lấy nhầm `demo.Sample` gốc từ thư mục `out`. Nhờ vậy, lời gọi reflection thực sự chạy class file mới trong thư mục `transformed`.
+The class loader uses `ClassLoader.getPlatformClassLoader()` as its parent. This prevents the parent application class loader from picking up the original `demo.Sample` from `out`. As a result, reflective invocation actually executes the new class file in `transformed`.
 
-## 10. Biên dịch và chạy trên Windows PowerShell
+## 10. Compiling and Running on Windows PowerShell
 
-Mở PowerShell tại thư mục `class-file-lab`. Kiểm tra JDK đang được sử dụng:
+Open PowerShell in the `class-file-lab` directory. Verify the JDK in use:
 
 ~~~powershell
 java -version
@@ -476,7 +476,7 @@ javac -version
 javap -version
 ~~~
 
-Dùng JDK 24 trở lên cho cả compiler và runtime. Tạo thư mục output và biên dịch hai source file:
+Use JDK 24 or later for both compiler and runtime. Create the output directory and compile both source files:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -484,27 +484,27 @@ New-Item -ItemType Directory -Force out | Out-Null
 javac -d out src/demo/Sample.java src/tool/ClassFileExercise.java
 ~~~
 
-Chạy tool với ba tham số:
+Run the tool with three arguments:
 
-1. Class file gốc.
-2. Đường dẫn class file sau biến đổi.
-3. Root directory dùng để nạp class đã biến đổi.
+1. Input class file.
+2. Output path for the transformed class file.
+3. Root directory used to load the transformed class.
 
 ~~~powershell
 java -cp out tool.ClassFileExercise out/demo/Sample.class transformed/demo/Sample.class transformed
 ~~~
 
-Tool sẽ parse class đầu vào, in method và constant, thay `41` thành `42`, verify output, ghi file mới và nạp class để gọi method.
+The tool parses the input class, prints methods and constants, replaces `41` with `42`, verifies the output, writes the new file, and loads the class to invoke its methods.
 
-Cuối cùng, xem bytecode của class đã biến đổi:
+Finally, inspect the bytecode of the transformed class:
 
 ~~~powershell
 javap -classpath transformed -c -p demo.Sample
 ~~~
 
-## 11. Lệnh tương đương trên Linux/macOS
+## 11. Equivalent Commands on Linux/macOS
 
-Tại thư mục `class-file-lab`:
+From the `class-file-lab` directory:
 
 ~~~shell
 mkdir -p out
@@ -513,11 +513,11 @@ java -cp out tool.ClassFileExercise out/demo/Sample.class transformed/demo/Sampl
 javap -classpath transformed -c -p demo.Sample
 ~~~
 
-Không cần thêm `--enable-preview`. Class-File API là API ổn định trong `java.base` từ JDK 24.
+Do not add `--enable-preview`. The Class-File API is a stable API in `java.base` since JDK 24.
 
-## 12. Kết quả mong đợi
+## 12. Expected Output
 
-Phần output của tool trước biến đổi sẽ cho thấy:
+The tool's pre-transformation output shows:
 
 ~~~text
 == Original class ==
@@ -529,7 +529,7 @@ method label()Ljava/lang/String;
   constant = class-file-api
 ~~~
 
-Sau biến đổi:
+After transformation:
 
 ~~~text
 == Transformed class ==
@@ -548,21 +548,21 @@ unchanged() = 7
 label() = class-file-api
 ~~~
 
-Thứ tự in method và các constant khác có thể phụ thuộc thứ tự element trong class file. Các dòng kết quả quan trọng phải đúng:
+The order in which methods and constants print may depend on element ordering in the class file. The critical checks must match:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected result |
 |---|---|
-| Constant trong `answer()I` trước transform | `41` |
-| Constant trong `answer()I` sau transform | `42` |
-| Constant trong `unchanged()I` | Vẫn là `7` |
-| String trong `label()` | Vẫn là `class-file-api` |
-| `ClassFile.verify` | Danh sách lỗi rỗng |
+| Constant in `answer()I` before transform | `41` |
+| Constant in `answer()I` after transform | `42` |
+| Constant in `unchanged()I` | Still `7` |
+| String in `label()` | Still `class-file-api` |
+| `ClassFile.verify` | Empty error list |
 | Runtime `answer()` | `42` |
 | Runtime `unchanged()` | `7` |
 
-### Kiểm tra bằng javap
+### Inspecting with javap
 
-Trong output của `javap -c -p demo.Sample`, method `answer()` phải có instruction nạp `42`, ví dụ:
+In the output of `javap -c -p demo.Sample`, `answer()` must contain an instruction loading `42`, for example:
 
 ~~~text
 public int answer();
@@ -571,57 +571,57 @@ public int answer();
      2: ireturn
 ~~~
 
-Method `unchanged()` vẫn phải nạp `7`. Tên opcode hoặc offset có thể khác nếu compiler hoặc phiên bản JDK chọn encoding khác, nhưng giá trị trả về phải được giữ nguyên.
+Method `unchanged()` must still load `7`. Exact opcode names or bytecode offsets may differ if the compiler or JDK version picks another encoding, but the returned value must remain preserved.
 
-## 13. Hiểu vì sao các thành phần khác được giữ nguyên
+## 13. Understanding Why Other Components Are Preserved
 
-`ClassTransform.transformingMethodBodies(filter, codeTransform)` được thiết kế để biến đổi `CodeAttribute` của method thỏa predicate và chuyển tiếp các element còn lại. Trong `CodeTransform`, lệnh:
+`ClassTransform.transformingMethodBodies(filter, codeTransform)` is designed to transform the `CodeAttribute` of methods matching the predicate while forwarding all remaining elements. Inside `CodeTransform`, the call:
 
 ~~~java
 builder.accept(element);
 ~~~
 
-chuyển code element hiện tại sang builder mà không thay đổi nội dung của element đó.
+passes the current code element to the builder without altering that element's content.
 
-Nếu bỏ nhánh `builder.accept(element)` và chỉ ghi constant mới, code body có thể mất instruction, label, exception handler hoặc metadata khác. Một transform đúng phải xử lý cả hai nhánh: thay element cần đổi và giữ tất cả element còn lại.
+If you omit the `builder.accept(element)` branch and emit only the new constant, the code body can lose instructions, labels, exception handlers, or other metadata. A proper transform handles both branches: replacing elements that need changes and forwarding all remaining elements.
 
-Class-File API dùng element bất biến, builder và transform. Quá trình serialize có thể viết lại constant pool index, bytecode offset, instruction encoding hoặc thứ tự dữ liệu nội bộ. Vì vậy, yêu cầu “giữ nguyên” ở bài này có nghĩa **giữ nguyên ngữ nghĩa và cấu trúc không thuộc phạm vi biến đổi**, không yêu cầu file output phải giống từng byte với file input.
+The Class-File API uses immutable elements, builders, and transforms. Serialization may rewrite constant-pool indices, bytecode offsets, instruction encodings, or internal data ordering. Thus, "preserving" in this exercise means **preserving semantics and structures outside the scope of the transformation**, not requiring byte-for-byte identity with the input file.
 
-## 14. Đọc class file, verify và nạp class là ba bước khác nhau
+## 14. Parsing, Verifying, and Loading Are Three Distinct Steps
 
-| Bước | Công cụ | Điều nó xác nhận |
+| Step | Tool | What it confirms |
 |---|---|---|
-| Parse | `ClassFile.parse` | Có thể đọc cấu trúc class file và truy cập model |
-| Verify | `ClassFile.verify` | Class-File API không tìm thấy lỗi verify trong dữ liệu đã tạo |
-| Load và invoke | `ClassLoader` / reflection | JVM thực sự nạp class và method chạy theo hành vi mong đợi |
-| Inspect bytecode | `javap -c -p` | Có thể quan sát bytecode đã được ghi ra file |
+| Parse | `ClassFile.parse` | Class-file structure can be read and the model traversed |
+| Verify | `ClassFile.verify` | The Class-File API finds no verification errors in the generated bytes |
+| Load and invoke | `ClassLoader` / reflection | The JVM actually loads the class and methods execute with expected behavior |
+| Inspect bytecode | `javap -c -p` | Emitted bytecode written to disk can be observed directly |
 
-Không dùng một bước để thay thế các bước còn lại:
+Do not substitute any single step for the others:
 
-- Parse thành công không chứng minh bytecode chạy đúng.
-- Verify thành công không chứng minh logic nghiệp vụ đúng.
-- Load thành công không chứng minh các method khác không bị thay đổi ngoài ý muốn.
-- `javap` hiển thị bytecode nhưng không thực thi class.
+- Parsing successfully does not prove the bytecode runs correctly.
+- Verifying successfully does not prove business logic is correct.
+- Loading successfully does not prove other methods were not accidentally altered.
+- `javap` displays bytecode without executing the class.
 
-Trong pipeline build hoặc instrumentation thực tế, nên giữ cả kiểm tra cấu trúc, verify, test runtime và kiểm tra output.
+In real build or instrumentation pipelines, keep structural checks, verification, runtime tests, and output inspection together.
 
-## 15. Những lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| `package java.lang.classfile does not exist` | Đang biên dịch bằng JDK 23 hoặc thấp hơn | Kiểm tra `javac -version`; dùng JDK 24+ |
-| Phải thêm `--enable-preview` theo ví dụ cũ | Đang dùng sample preview từ JDK 22/23 | Chuyển sang API final JEP 484 |
-| `IllegalArgumentException` khi parse/accessor | Class file lỗi, constant pool sai hoặc version vượt quá runtime hỗ trợ | Xác nhận file đầu vào, JDK tool và `javap -verbose` |
-| Không có constant `41` được thay | Method descriptor không khớp hoặc compiler không sinh constant như giả định | In method name, descriptor và constant instructions trước transform |
-| Thay nhầm overload | Chỉ lọc theo tên method | Lọc thêm method descriptor |
-| Class file mới verify lỗi | Transform bỏ element cần thiết hoặc thay instruction sai kiểu stack | Chuyển tiếp mọi element khác qua builder và kiểm tra stack semantics |
-| Class load vẫn trả `41` | Parent class loader nạp class gốc trước class đã biến đổi | Dùng loader cô lập và kiểm tra class path |
-| `javap` hiển thị class gốc | Dùng sai `-classpath` hoặc output path | Chạy `javap -classpath transformed -c -p demo.Sample` |
-| Class file dùng custom attribute bị lỗi hoặc mất metadata | Attribute mapper/options mặc định không phù hợp với class file đó | Cấu hình `ClassFile.AttributeMapperOption` và kiểm tra `AttributesProcessingOption` theo tài liệu |
+| `package java.lang.classfile does not exist` | Compiling with JDK 23 or earlier | Check `javac -version`; use JDK 24+ |
+| Forced to add `--enable-preview` from older examples | Using preview samples from JDK 22/23 | Switch to the final JEP 484 API |
+| `IllegalArgumentException` on parse/accessor | Malformed class file, invalid constant pool, or version newer than runtime supports | Check input file, JDK tools, and `javap -verbose` |
+| Constant `41` was not replaced | Method descriptor mismatch or compiler did not emit expected constant instruction | Print method names, descriptors, and constant instructions before transforming |
+| Wrong overload transformed | Filtered only by method name | Filter by method descriptor as well |
+| Transformed class file fails verification | Transform dropped needed elements or replaced instruction with wrong stack type | Forward all other elements via builder and check stack semantics |
+| Loaded class still returns `41` | Parent class loader loaded the original class ahead of transformed class | Use an isolated loader and check the class path |
+| `javap` displays original class | Wrong `-classpath` or output path | Run `javap -classpath transformed -c -p demo.Sample` |
+| Class file with custom attributes fails or drops metadata | Default attribute mapper/options unsuitable for that class file | Configure `ClassFile.AttributeMapperOption` and check `AttributesProcessingOption` per docs |
 
-### Giới hạn phiên bản class file
+### Class-File Version Limits
 
-Class-File API chỉ parse được class-file version mà runtime hiện tại hỗ trợ. Ví dụ:
+The Class-File API can only parse class-file versions supported by the current runtime. For example:
 
 | JDK | Major version |
 |---|---:|
@@ -630,40 +630,40 @@ Class-File API chỉ parse được class-file version mà runtime hiện tại 
 | JDK 26 | 70 |
 | JDK 27 | 71 |
 
-Nếu tool chạy trên JDK 24 nhưng đầu vào được biên dịch thành class file JDK 27, parser JDK 24 không được bảo đảm hiểu version mới hơn. Hãy chạy tool bằng JDK bằng hoặc mới hơn JDK đã tạo class file.
+If the tool runs on JDK 24 while the input was compiled to a JDK 27 class file, the JDK 24 parser is not guaranteed to understand the newer version. Run the tool with a JDK equal to or newer than the JDK that produced the class file.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-Sau khi hoàn thành bài chính, có thể tiếp tục:
+After completing the main exercise, you can continue with:
 
-1. Thay đổi một string constant trong method `label()` mà không thay đổi method khác.
-2. Duyệt `FieldModel` để in tên field, descriptor và access flags.
-3. Chỉ transform method static có descriptor xác định.
-4. Thay đổi nhiều constant nhưng giới hạn trong một method.
-5. Thêm một class-level marker attribute hoặc annotation và kiểm tra bằng `javap -v`.
-6. Thử parse class file có lambda, record, sealed class hoặc annotation để quan sát các attribute khác nhau.
-7. So sánh class file trước/sau bằng `javap -v` và phân loại khác biệt nào là do transform, khác biệt nào là do serializer.
+1. Change a string constant in `label()` without altering any other method.
+2. Traverse `FieldModel` to print field names, descriptors, and access flags.
+3. Transform only static methods having a specific descriptor.
+4. Change multiple constants while scoping the change to a single method.
+5. Add a class-level marker attribute or annotation and inspect it with `javap -v`.
+6. Parse class files containing lambdas, records, sealed classes, or annotations to observe their different attributes.
+7. Compare before/after class files with `javap -v` and classify which differences come from your transform versus the serializer.
 
-Khi thay đổi bytecode phức tạp hơn, cần chú ý operand stack, local-variable slots, branch targets, exception table, stack-map frames và các attribute phụ thuộc offset. Không nên sửa instruction theo cách thủ công nếu chưa hiểu các ràng buộc của JVM verifier.
+When making more complex bytecode edits, pay attention to the operand stack, local-variable slots, branch targets, exception tables, stack-map frames, and offset-dependent attributes. Do not edit instructions manually without understanding the JVM verifier's constraints.
 
-## 17. Checklist hoàn thành
+## 17. Completion Checklist
 
-- [ ] Xác nhận đang dùng JDK 24 trở lên và `javac`, `java`, `javap` cùng version.
-- [ ] Biên dịch `Sample.java` thành class file.
-- [ ] Parse class bằng `ClassFile.of().parse(Path)`.
-- [ ] In major/minor version, method names, descriptors và constant instructions.
-- [ ] Chọn method bằng cả name và descriptor.
-- [ ] Thay đúng một constant `41` thành `42`.
-- [ ] Chuyển tiếp mọi code element không cần thay đổi bằng `builder.accept(element)`.
-- [ ] Transform chỉ áp dụng cho method body được chọn.
-- [ ] Kiểm tra replacement count bằng 1.
-- [ ] Ghi output thành class file riêng.
-- [ ] `ClassFile.verify` trả về danh sách lỗi rỗng.
-- [ ] Nạp output bằng class loader cô lập.
-- [ ] Xác nhận `answer()` trả `42`, `unchanged()` trả `7` và `label()` không đổi.
-- [ ] Dùng `javap -c -p` xác nhận bytecode đã ghi ra file.
+- [ ] Confirm JDK 24 or later is used and `javac`, `java`, `javap` match versions.
+- [ ] Compile `Sample.java` into a class file.
+- [ ] Parse the class with `ClassFile.of().parse(Path)`.
+- [ ] Print major/minor versions, method names, descriptors, and constant instructions.
+- [ ] Select the target method using both name and descriptor.
+- [ ] Replace exactly one constant `41` with `42`.
+- [ ] Forward all unchanged code elements using `builder.accept(element)`.
+- [ ] Apply the transform only to the selected method body.
+- [ ] Assert the replacement count equals 1.
+- [ ] Write output to a separate class file.
+- [ ] `ClassFile.verify` returns an empty error list.
+- [ ] Load the output using an isolated class loader.
+- [ ] Verify `answer()` returns `42`, `unchanged()` returns `7`, and `label()` is unchanged.
+- [ ] Use `javap -c -p` to verify the bytecode written to disk.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 484 — Class-File API (Final, JDK 24)](https://openjdk.org/jeps/484)
 - [JEP 466 — Class-File API (Second Preview, JDK 23)](https://openjdk.org/jeps/466)
@@ -678,7 +678,3 @@ Khi thay đổi bytecode phức tạp hơn, cần chú ý operand stack, local-v
 - [ConstantInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/ConstantInstruction.html)
 - [JVM APIs — Java SE 27, Class-File API overview](https://docs.oracle.com/en/java/javase/27/vm/jvm-apis.html)
 - [javap — Java SE 27 command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html)
-
-
-
-

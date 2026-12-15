@@ -1,31 +1,31 @@
-# Phương thức private static và ngữ cảnh gọi trong interface
+# Private Static Methods and Call Contexts in Interfaces
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao interface cần phương thức **private static**.
-- Phân biệt phương thức **private static** với phương thức **private** thông thường và phương thức **static** công khai.
-- Xác định phương thức nào có thể gọi helper trong từng ngữ cảnh: static, default và instance.
-- Hiểu phạm vi truy cập, khả năng kế thừa và dispatch của phương thức private trong interface.
-- Viết và chạy một ví dụ Java 17 sử dụng private static helper đúng cách.
+- Explain why an interface needs **private static** methods.
+- Distinguish **private static** methods from regular **private** methods and public **static** methods.
+- Identify which methods can call a helper in each context: static, default, and instance.
+- Understand access scope, inheritability, and dispatch of private methods in interfaces.
+- Write and run a Java 17 example that uses private static helpers properly.
 
-## 1. Vì sao interface có private static method?
+## 1. Why Do Interfaces Have Private Static Methods?
 
-Từ Java 9, interface được phép khai báo phương thức private, bao gồm cả dạng private static. Khả năng này giúp các phương thức public static và default dùng chung phần xử lý nội bộ mà không phải lặp code hoặc đưa helper thành API công khai.
+Since Java 9, interfaces are allowed to declare private methods, including the private static form. This capability allows public static and default methods to share internal processing without duplicating code or turning the helper into a public API.
 
-Một interface có thể cung cấp nhiều điểm gọi:
+An interface can expose multiple entry points:
 
-- Phương thức public static là API được gọi bằng tên interface.
-- Phương thức default là hành vi instance mà lớp triển khai nhận được.
-- Phương thức private static là helper dùng chung, không phải API bên ngoài.
-- Phương thức private instance là helper cần ngữ cảnh của một đối tượng.
+- A public static method is an API called via the interface name.
+- A default method is instance behavior that implementing classes receive.
+- A private static method is a shared helper, not an external API.
+- A private instance method is a helper that requires an object context.
 
-Ví dụ, một interface có thể chuẩn hóa chuỗi ở cả phương thức static lẫn phương thức default. Phần kiểm tra null và chuẩn hóa khoảng trắng có thể đặt trong private static method để hai luồng xử lý cùng sử dụng.
+For example, an interface may normalize strings in both static methods and default methods. Null checking and whitespace normalization can be placed in a private static method so both processing flows use it together.
 
-## 2. Cú pháp và quy tắc
+## 2. Syntax and Rules
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~java
 interface TextPolicy {
@@ -35,28 +35,28 @@ interface TextPolicy {
 }
 ~~~
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-1. **Private interface methods có từ Java 9.** Khi biên dịch, source level phải từ Java 9 trở lên. Ví dụ trong bài dùng Java 17.
-2. **Phương thức phải có thân hàm.** Private method trong interface không thể là abstract. Dạng private static cũng phải có phần triển khai.
-3. **Private giới hạn quyền truy cập.** Chỉ code bên trong interface khai báo method mới được gọi helper đó. Lớp triển khai, lớp gọi bên ngoài và subinterface không được gọi trực tiếp.
-4. **Static gắn method với interface.** Private static method không có đối tượng nhận lời gọi, không dùng được **this** hoặc **super**, và không truy cập trực tiếp thành viên instance.
-5. **Không được kế thừa hoặc override.** Private method không được kế thừa bởi class triển khai hay subinterface, vì vậy nó không tham gia dispatch đa hình.
-6. **Có thể overload.** Có thể khai báo nhiều private static method cùng tên nếu danh sách tham số khác nhau, theo quy tắc overload thông thường của Java.
-7. **Có thể gọi helper từ nhiều method trong cùng interface.** Một private static method có thể được gọi từ public static method, default method, private instance method hoặc private static method khác của chính interface đó.
+1. **Private interface methods exist since Java 9.** When compiling, the source level must be Java 9 or higher. The examples in this lesson use Java 17.
+2. **The method must have a body.** A private method in an interface cannot be abstract. The private static form must also have an implementation.
+3. **Private restricts access.** Only code inside the interface declaring the method can call that helper. Implementing classes, external callers, and subinterfaces cannot call it directly.
+4. **Static binds the method to the interface.** A private static method has no receiver object, cannot use **this** or **super**, and cannot directly access instance members.
+5. **Not inherited or overridden.** A private method is not inherited by implementing classes or subinterfaces, so it does not participate in polymorphic dispatch.
+6. **Can be overloaded.** Multiple private static methods can be declared with the same name if their parameter lists differ, following standard Java overloading rules.
+7. **Can be called from multiple methods in the same interface.** A private static method can be called from a public static method, a default method, a private instance method, or another private static method of that same interface.
 
-**private static** kết hợp hai ý nghĩa độc lập:
+**private static** combines two independent meanings:
 
-- **private**: giới hạn nơi được phép gọi.
-- **static**: method không cần instance và không có **this**.
+- **private**: restricts where calls are allowed from.
+- **static**: the method needs no instance and has no **this**.
 
-Do đó, private static helper phù hợp với xử lý dùng chung nhưng không cần trạng thái của một đối tượng.
+Therefore, a private static helper is suited for shared processing that does not need an object's state.
 
-## 3. Ngữ cảnh gọi quyết định cách dùng
+## 3. Call Context Determines Usage
 
-### 3.1. Từ một static method trong cùng interface
+### 3.1. From a static method in the same interface
 
-Một static method có thể gọi private static helper trực tiếp:
+A static method can call a private static helper directly:
 
 ~~~java
 interface TextPolicy {
@@ -77,19 +77,19 @@ interface TextPolicy {
 }
 ~~~
 
-Ở đây, **normalize** là điểm gọi công khai. Hai method private static chỉ phục vụ quá trình xử lý nội bộ.
+Here, **normalize** is the public entry point. The two private static methods solely serve internal processing.
 
-Code bên ngoài gọi API bằng tên interface:
+External code calls the API using the interface name:
 
 ~~~java
 String result = TextPolicy.normalize("  Java   17  ");
 ~~~
 
-Kết quả là **Java 17**.
+The result is **Java 17**.
 
-### 3.2. Từ default method hoặc private instance method
+### 3.2. From a default method or private instance method
 
-Một default method có ngữ cảnh instance nên có thể gọi private instance helper. Private instance helper vẫn có thể gọi private static helper vì static helper không cần receiver.
+A default method has an instance context, so it can call a private instance helper. A private instance helper can still call a private static helper because static helpers do not need a receiver.
 
 ~~~java
 interface TextPolicy {
@@ -114,57 +114,57 @@ interface TextPolicy {
 }
 ~~~
 
-Luồng gọi:
+Call flow:
 
-1. Code gọi **toDisplayText** trên một instance triển khai interface.
-2. Default method gọi private instance method **clean**.
-3. **clean** gọi hai private static helper để kiểm tra và chuẩn hóa dữ liệu.
-4. Kết quả được trả về cho default method.
+1. Code calls **toDisplayText** on an instance implementing the interface.
+2. The default method calls the private instance method **clean**.
+3. **clean** calls the two private static helpers to validate and normalize the data.
+4. The result is returned to the default method.
 
-Cách tổ chức này giữ phần xử lý chung trong interface, trong khi helper instance vẫn có thể dùng ngữ cảnh của đối tượng nếu cần.
+This organization keeps shared processing inside the interface while allowing the instance helper to still use object context if needed.
 
-### 3.3. Từ bên ngoài interface hoặc lớp triển khai
+### 3.3. From outside the interface or an implementing class
 
-Private static helper không phải thành viên API có thể truy cập từ bên ngoài. Các lời gọi sau không hợp lệ:
+Private static helpers are not externally accessible API members. The following calls are invalid:
 
 ~~~java
-TextPolicy.requireText("Java");       // Lỗi: method private
-BasicTextPolicy.requireText("Java");  // Lỗi: method không được kế thừa
+TextPolicy.requireText("Java");       // Error: private method
+BasicTextPolicy.requireText("Java");  // Error: method is not inherited
 ~~~
 
-Lớp triển khai chỉ sử dụng các method mà interface công khai, chẳng hạn default method. Nó không thể gọi hoặc override private helper.
+An implementing class only uses the methods the interface exposes publicly, such as default methods. It cannot call or override private helpers.
 
-Với static method công khai của interface, dùng tên interface:
+For a public static method of an interface, use the interface name:
 
 ~~~java
 TextPolicy.normalize("  Java   17  ");
 ~~~
 
-Static method khai báo trong interface không được kế thừa như instance method. Vì vậy, hãy gọi nó qua interface đã khai báo method, không gọi qua tên lớp triển khai.
+Static methods declared in an interface are not inherited like instance methods. Therefore, call them through the interface that declared the method, not through the name of an implementing class.
 
-## 4. Ví dụ hoàn chỉnh có thể chạy
+## 4. Complete Runnable Example
 
-Tạo file **PrivateStaticInterfaceDemo.java**:
+Create the file **PrivateStaticInterfaceDemo.java**:
 
 ~~~java
 interface TextPolicy {
 
-    // API công khai ở cấp interface.
+    // Public API at the interface level.
     static String normalize(String raw) {
         return normalizeSpaces(requireText(raw));
     }
 
-    // Hành vi instance mà lớp triển khai nhận được.
+    // Instance behavior received by implementing classes.
     default String toDisplayText(String raw) {
         return "[" + clean(raw) + "]";
     }
 
-    // Helper instance: chỉ được gọi bên trong TextPolicy.
+    // Instance helper: only callable inside TextPolicy.
     private String clean(String raw) {
         return normalizeSpaces(requireText(raw));
     }
 
-    // Helper static: không phụ thuộc vào instance.
+    // Static helper: does not depend on an instance.
     private static String requireText(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("raw must not be null");
@@ -172,14 +172,14 @@ interface TextPolicy {
         return raw;
     }
 
-    // Có thể dùng từ cả static và instance method trong interface.
+    // Usable from both static and instance methods in the interface.
     private static String normalizeSpaces(String value) {
         return value.strip().replaceAll("\\s+", " ");
     }
 }
 
 final class BasicTextPolicy implements TextPolicy {
-    // Không cần triển khai lại default method.
+    // No need to re-implement the default method.
 }
 
 public class PrivateStaticInterfaceDemo {
@@ -196,83 +196,82 @@ public class PrivateStaticInterfaceDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 PrivateStaticInterfaceDemo.java
 java PrivateStaticInterfaceDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 Java 9
 [private static]
 ~~~
 
-Điều cần quan sát:
+What to observe:
 
-- **TextPolicy.normalize** được gọi qua tên interface và gọi hai private static helper.
-- **toDisplayText** là default method, nên được gọi trên instance **policy**.
-- **toDisplayText** gọi private instance helper **clean**.
-- **clean** tiếp tục gọi private static helper.
-- **BasicTextPolicy** không nhìn thấy và không cần triển khai các helper private.
+- **TextPolicy.normalize** is called via the interface name and invokes two private static helpers.
+- **toDisplayText** is a default method, so it is called on the instance **policy**.
+- **toDisplayText** calls the private instance helper **clean**.
+- **clean** in turn calls the private static helpers.
+- **BasicTextPolicy** does not see and does not need to implement the private helpers.
 
-## 5. Phân biệt các loại method
+## 5. Distinguishing Method Kinds
 
-| Loại method | Có instance receiver? | Nơi được gọi | Có được lớp triển khai kế thừa? |
+| Method kind | Has instance receiver? | Where callable | Inherited by implementing class? |
 |---|---|---|---|
-| **public static** trong interface | Không | Bên ngoài qua tên interface; bên trong interface | Không |
-| **private static** trong interface | Không | Chỉ trong interface khai báo nó | Không |
-| **default** trong interface | Có | Qua instance; được code trong interface sử dụng | Có |
-| **private** instance trong interface | Có | Chỉ trong interface khai báo nó | Không |
+| **public static** in interface | No | Outside via interface name; inside the interface | No |
+| **private static** in interface | No | Only inside the interface declaring it | No |
+| **default** in interface | Yes | Via instance; used by code in the interface | Yes |
+| **private** instance in interface | Yes | Only inside the interface declaring it | No |
 
-Điểm quan trọng là static và private giải quyết hai vấn đề khác nhau. Static xác định method không phụ thuộc instance; private xác định method không được dùng như API bên ngoài.
+The key point is that static and private solve two different problems. Static specifies that a method does not depend on an instance; private specifies that a method must not be used as an external API.
 
-## 6. Những lỗi dễ gặp
+## 6. Common Pitfalls
 
-### Gọi private helper từ lớp triển khai
+### Calling a private helper from an implementing class
 
-Không thể gọi private static helper bằng tên interface hoặc tên lớp triển khai từ code bên ngoài. Quyền truy cập private vẫn được áp dụng dù method là static.
+You cannot call a private static helper using the interface name or implementing class name from external code. Private access still applies even though the method is static.
 
-### Nhầm static method của interface với static method của class
+### Confusing interface static methods with class static methods
 
-Static method trong interface không được lớp triển khai kế thừa. Nếu API là **TextPolicy.normalize**, hãy gọi **TextPolicy.normalize(...)**. Không giả định rằng **BasicTextPolicy.normalize(...)** tồn tại.
+Static methods in an interface are not inherited by implementing classes. If the API is **TextPolicy.normalize**, call **TextPolicy.normalize(...)**. Do not assume **BasicTextPolicy.normalize(...)** exists.
 
-### Gọi private instance method từ static context
+### Calling a private instance method from a static context
 
-Static method không có **this**, nên không thể gọi trực tiếp private instance helper. Nếu xử lý cần dữ liệu instance, hãy để nó trong default/instance method hoặc truyền một đối tượng phù hợp vào helper static.
+Static methods have no **this**, so they cannot call private instance helpers directly. If processing requires instance data, keep it in a default/instance method or pass an appropriate object into a static helper.
 
-### Dùng private static cho xử lý cần trạng thái instance
+### Using private static for processing that needs instance state
 
-Private static method không thể đọc trực tiếp trạng thái instance. Nếu logic cần gọi method instance hoặc cần ngữ cảnh đối tượng, dùng private instance method.
+A private static method cannot read instance state directly. If the logic needs to call instance methods or needs an object context, use a private instance method.
 
-### Đưa helper thành public chỉ để tái sử dụng nội bộ
+### Making a helper public just for internal reuse
 
-Nếu helper chỉ phục vụ các method của một interface, public sẽ mở rộng API không cần thiết. Private static giữ helper ở phạm vi nội bộ và cho phép thay đổi triển khai mà không buộc caller phụ thuộc vào helper đó.
+If a helper only serves methods of a single interface, making it public unnecessarily expands the API. Private static keeps the helper internal and allows changing the implementation without forcing callers to depend on that helper.
 
-## 7. Khi nào nên dùng?
+## 7. When Should You Use Them?
 
-Dùng **private static** khi:
+Use **private static** when:
 
-- Nhiều method trong cùng interface cần chung một đoạn xử lý.
-- Logic helper không phụ thuộc vào instance.
-- Không muốn công khai helper như một phần API.
-- Cần chia nhỏ một static method hoặc default method để code dễ đọc và dễ bảo trì.
+- Multiple methods in the same interface need a shared block of processing.
+- The helper logic does not depend on an instance.
+- You do not want to expose the helper as part of the API.
+- You need to break down a static method or default method so code is easier to read and maintain.
 
-Dùng **private instance** khi helper cần ngữ cảnh instance hoặc cần gọi các hành vi instance khác của interface.
+Use **private instance** when the helper needs an instance context or needs to call other instance behaviors of the interface.
 
-Dùng **public static** khi method thực sự là API cấp interface mà code bên ngoài cần gọi.
+Use **public static** when the method is genuinely an interface-level API that external code needs to call.
 
-Không cần tạo private static method cho một biểu thức đơn giản chỉ xuất hiện một lần nếu việc tách method làm code khó đọc hơn. Mục tiêu là đặt đúng ranh giới trách nhiệm và quyền truy cập.
+There is no need to create a private static method for a simple expression that appears only once if extracting it makes the code harder to read. The goal is to set proper boundaries for responsibility and access.
 
 ## 8. Checklist
 
-- [ ] Project dùng Java 9 trở lên.
-- [ ] Private static method có thân hàm.
-- [ ] Helper chỉ được gọi từ bên trong interface khai báo nó.
-- [ ] Static helper không dùng **this**, **super** hoặc truy cập trực tiếp instance member.
-- [ ] Caller bên ngoài sử dụng public API của interface.
-- [ ] Không giả định private/static interface method được lớp triển khai kế thừa.
-- [ ] Dùng private instance method khi logic thực sự cần ngữ cảnh instance.
-
+- [ ] Project uses Java 9 or later.
+- [ ] Private static method has a body.
+- [ ] Helper is only called from within the interface declaring it.
+- [ ] Static helper does not use **this**, **super**, or directly access instance members.
+- [ ] External callers use the interface's public API.
+- [ ] Do not assume private/static interface methods are inherited by implementing classes.
+- [ ] Use a private instance method when logic genuinely needs an instance context.

@@ -1,61 +1,61 @@
-# Java 10 – Thực hành tổng hợp: Đối chiếu suy luận var với các kiểu khai báo tường minh
+# Java 10 – Hands-on Project: Comparing `var` Type Inference with Explicit Declarations
 
-> **Ngữ cảnh:** Java 10 → **Thực hành tổng hợp** → **Đối chiếu suy luận `var` với các kiểu khai báo tường minh**. Tính năng *local variable type inference* có từ **Java 10 (JEP 286)** và vẫn hữu ích trên JDK hiện đại. Bài thực hành này đặt hai cách viết cạnh nhau, phân tích **static type, generic inference, overload resolution, null/lambda, tính dễ đọc và ranh giới API**. Code đã thử với **`javac --release 10` và `javac --release 17`** trên Zulu OpenJDK 24.0.2. Java 10 ở đây là mốc ngôn ngữ, **không phải khuyến nghị triển khai JDK 10 không còn được hỗ trợ bảo mật**.
+> **Context:** Java 10 → **Hands-on Project** → **Comparing `var` Type Inference with Explicit Declarations**. The *local variable type inference* feature has existed since **Java 10 (JEP 286)** and remains useful on modern JDKs. This hands-on lesson places both styles side by side and analyzes **static type, generic inference, overload resolution, null/lambda, readability, and API boundaries**. The code was tested with **`javac --release 10` and `javac --release 17`** on Zulu OpenJDK 24.0.2. Java 10 here serves as the language baseline, **not a recommendation to deploy JDK 10, which no longer receives security support**.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Hiểu `var` là **suy luận kiểu cục bộ tại compile time**, không phải dynamic typing.
-2. So static type của biến `var` với biến khai báo tường minh có cùng initializer.
-3. Nhận diện việc kiểu tường minh `List<String>`/`Map<String,Integer>` giữ **interface contract**, còn `var` có thể suy concrete class.
-4. Phân tích vì sao `var xs = new ArrayList<>()` suy `ArrayList<Object>` nếu không có target typing phù hợp.
-5. Hiểu generic factory methods và type witness cho `Collections.emptyList()`, `List.of()`, `Optional.empty()`.
-6. Chứng minh overload resolution có thể đổi dù runtime object giữ nguyên.
-7. Xác định type của literal số, conditional expression, array, null-cast, anonymous class.
-8. Dùng `var` hợp lệ trong block, classic/enhanced `for` và try-with-resources.
-9. Hiểu `final var` không làm object immutable.
-10. Phân biệt local variable inference Java 10 với cú pháp `(var x) -> ...` trong lambda parameters xuất hiện **Java 11**.
-11. Nhận diện khai báo `var` không hợp lệ và sửa bằng kiểu tường minh/initializer.
-12. Biên dịch chương trình hoàn chỉnh, đọc stdout đã kiểm chứng và làm bài tập refactor.
+1. Understand that `var` is **compile-time local variable type inference**, not dynamic typing.
+2. Compare the static type of a `var` variable against an explicitly typed variable with the same initializer.
+3. Recognize that explicit types such as `List<String>`/`Map<String,Integer>` preserve the **interface contract**, whereas `var` may infer a concrete class.
+4. Analyze why `var xs = new ArrayList<>()` infers `ArrayList<Object>` without a suitable target type.
+5. Understand generic factory methods and type witnesses for `Collections.emptyList()`, `List.of()`, and `Optional.empty()`.
+6. Demonstrate that overload resolution can change even when the runtime object stays the same.
+7. Determine the type of numeric literals, conditional expressions, arrays, null-casts, and anonymous classes.
+8. Use `var` validly in blocks, classic/enhanced `for` loops, and try-with-resources.
+9. Understand that `final var` does not make an object immutable.
+10. Distinguish Java 10 local variable inference from the `(var x) -> ...` syntax in lambda parameters introduced in **Java 11**.
+11. Identify invalid `var` declarations and fix them with explicit types or initializers.
+12. Compile a complete program, read verified stdout, and perform refactoring exercises.
 
-**Nguyên tắc:** `var` **chỉ bỏ phần type viết bên trái**, còn compiler vẫn gán cho biến một **kiểu tĩnh xác định từ initializer**. Thay `Object value = "a"` bằng `var value = "a"` có thể đổi static type từ Object sang String; do đó **không phải mọi phép thay type bằng var đều type-neutral**.
+**Principle:** `var` **only omits the type written on the left-hand side**, while the compiler still assigns the variable a **deterministic static type from the initializer**. Replacing `Object value = "a"` with `var value = "a"` can change the static type from `Object` to `String`; therefore, **not every substitution of an explicit type with `var` is type-neutral**.
 
-## 2. `var` có phải là một kiểu dữ liệu?
+## 2. Is `var` a Data Type?
 
-Không. Java 10 có một **restricted type name** `var` được compiler hiểu ở những vị trí khai báo biến cục bộ được phép. Nó không phải class `java.lang.Var` và không chuyển Java thành ngôn ngữ kiểu động.
+No. Java 10 has a **restricted type name** `var` recognized by the compiler at permitted local variable declaration sites. It is not a `java.lang.Var` class and does not turn Java into a dynamically typed language.
 
 ~~~java
 String message = "hello";
-var sameMessage = "hello"; // compiler suy String
+var sameMessage = "hello"; // compiler infers String
 ~~~
 
-Hai biến có cùng static type `String`. Một phép gán không tương thích:
+Both variables have the same static type `String`. An incompatible assignment:
 
 ~~~java
 var number = 42;   // int
-// number = "42";  // KHÔNG BIÊN DỊCH: int không nhận String
+// number = "42";  // DOES NOT COMPILE: int cannot accept String
 ~~~
 
-Sau khai báo, compiler kiểm từng assignment/lời gọi method theo static type đã biết. Các lần gán về sau **không được dùng để suy lại type**.
+After the declaration, the compiler checks every assignment and method call against the known static type. Subsequent assignments **are not used to re-infer the type**.
 
-### 2.1. Ví dụ type-neutral và không type-neutral
+### 2.1. Type-Neutral and Non-Type-Neutral Examples
 
-| Bản tường minh | Bản dùng var | Kiểu giống nhau? |
+| Explicit version | Version using `var` | Same type? |
 | --- | --- | --- |
-| `String x = "A";` | `var x = "A";` | Có, String |
-| `int x = 1;` | `var x = 1;` | Có, int |
-| `double x = 1.0;` | `var x = 1.0;` | Có, double |
-| `long x = 1L;` | `var x = 1L;` | Có, long |
-| `int[] x = new int[]{1,2};` | `var x = new int[]{1,2};` | Có, int[] |
-| `Object x = "A";` | `var x = "A";` | Không, Object vs String |
-| `List<String> x = new ArrayList<String>();` | `var x = new ArrayList<String>();` | Không, List vs ArrayList |
-| `List<String> x = new ArrayList<>();` | `var x = new ArrayList<>();` | Không, List<String> vs ArrayList<Object> |
-| `List<String> x = Collections.emptyList();` | `var x = Collections.emptyList();` | Không, List<String> vs List<Object> |
+| `String x = "A";` | `var x = "A";` | Yes, String |
+| `int x = 1;` | `var x = 1;` | Yes, int |
+| `double x = 1.0;` | `var x = 1.0;` | Yes, double |
+| `long x = 1L;` | `var x = 1L;` | Yes, long |
+| `int[] x = new int[]{1,2};` | `var x = new int[]{1,2};` | Yes, int[] |
+| `Object x = "A";` | `var x = "A";` | No, Object vs String |
+| `List<String> x = new ArrayList<String>();` | `var x = new ArrayList<String>();` | No, List vs ArrayList |
+| `List<String> x = new ArrayList<>();` | `var x = new ArrayList<>();` | No, List<String> vs ArrayList<Object> |
+| `List<String> x = Collections.emptyList();` | `var x = Collections.emptyList();` | No, List<String> vs List<Object> |
 
-Để refactor, so sánh **static type thực**, không chỉ xem dữ liệu in ra giống nhau.
+To refactor, compare the **actual static types**, rather than just checking whether the printed output looks the same.
 
-## 3. Trường hợp 1 – Literal và primitive types
+## 3. Case 1 – Literals and Primitive Types
 
 ~~~java
 int explicitInt = 10;
@@ -71,9 +71,9 @@ float explicitFloat = 1.0f;
 var inferredFloat = 1.0f; // float
 ~~~
 
-`long explicitLong = 10;` gán một int literal sang long bằng **widening conversion** dựa trên type đích; `var inferredInt = 10;` không có target long, nên giữ static type int.
+`long explicitLong = 10;` assigns an int literal to long via **widening conversion** based on the target type; `var inferredInt = 10;` has no long target, so it keeps the static type int.
 
-| Initializer | Type của `var` |
+| Initializer | Type of `var` |
 | --- | --- |
 | `10` | int |
 | `10L` | long |
@@ -84,130 +84,130 @@ var inferredFloat = 1.0f; // float
 | `"a"` | String |
 | `new int[]{3, 5}` | int[] |
 
-### 3.1. Ảnh hưởng đến method overload
+### 3.1. Impact on Method Overloading
 
 ~~~java
 static String overload(int value) { return "int"; }
 static String overload(long value) { return "long"; }
 ~~~
 
-Nếu khai báo `long value = 10;`, compiler chọn overload(long); nếu đổi thành `var value = 10;`, compiler chọn overload(int). Muốn giữ kiểu long với var, dùng `var value = 10L;`.
+If declared as `long value = 10;`, the compiler selects `overload(long)`; if changed to `var value = 10;`, the compiler selects `overload(int)`. To keep the long type with `var`, use `var value = 10L;`.
 
-Do đó hai biến cùng hiển thị `10` **chưa đủ** chứng minh chúng có cùng type.
+Therefore, two variables both displaying `10` are **not enough** to prove they have the same type.
 
-### 3.2. Conditional expression
+### 3.2. Conditional Expression
 
 ~~~java
 var choice = true ? 1 : 2L; // long
 ~~~
 
-Type của toàn bộ biểu thức điều kiện được xác định tại compile time theo numeric promotion; **không** chọn type phụ thuộc nhánh nào chạy ở runtime. Với hai overload bên trên, `overload(choice)` trả `long`.
+The type of the entire conditional expression is determined at compile time according to numeric promotion; it **does not** choose a type depending on which branch executes at runtime. With the two overloads above, `overload(choice)` returns `long`.
 
-## 4. Trường hợp 2 – Interface type so với concrete class
+## 4. Case 2 – Interface Type vs. Concrete Class
 
 ~~~java
 List<String> names = new ArrayList<String>();
 var names2 = new ArrayList<String>();
 ~~~
 
-Đoạn đầu có static type `List<String>`, đoạn sau là `ArrayList<String>`. Dù runtime object đều là ArrayList, biến thứ nhất giữ **abstraction interface**, còn biến thứ hai phụ thuộc concrete class.
+The first snippet has static type `List<String>`, while the second has `ArrayList<String>`. Even though the runtime objects are both ArrayList, the first variable preserves the **interface abstraction**, whereas the second depends on the concrete class.
 
 ~~~java
 List<String> names = new ArrayList<String>();
-names = new LinkedList<String>(); // Hợp lệ
+names = new LinkedList<String>(); // Valid
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~java
 var names2 = new ArrayList<String>();
-// names2 = new LinkedList<String>(); // KHÔNG BIÊN DỊCH
+// names2 = new LinkedList<String>(); // DOES NOT COMPILE
 ~~~
 
-Compiler không tự suy interface `List` “vì về mặt thiết kế đó là interface đẹp nhất”. Nó suy kiểu initializer, ở đây là ArrayList<String>.
+The compiler does not automatically infer the `List` interface "because from a design standpoint it is the cleanest interface." It infers the type of the initializer, which here is `ArrayList<String>`.
 
-**Khi nào dùng khai báo tường minh?** Khi muốn thay đổi implementation, giảm coupling hoặc biểu đạt một contract như `List`/`Map`/`Set`.
+**When to use an explicit declaration?** When you want to swap implementations, reduce coupling, or express a contract such as `List`/`Map`/`Set`.
 
-**Khi nào var phù hợp?** Khi constructor đã cho đủ thông tin, concrete type là đúng chủ đích, và loại bỏ phần type lặp lại giúp code dễ đọc.
+**When is `var` appropriate?** When the constructor already provides enough information, the concrete type is intentional, and removing the redundant type improves readability.
 
-## 5. Trường hợp 3 – Diamond `<>` dễ mất generic type
+## 5. Case 3 – Diamond `<>` Can Easily Lose the Generic Type
 
-Đây là bẫy quan trọng của bài.
+This is a key pitfall of this lesson.
 
-### 5.1. Có target type
+### 5.1. With a Target Type
 
 ~~~java
 List<String> names = new ArrayList<>();
 names.add("Lan");
-// names.add(10); // KHÔNG BIÊN DỊCH
+// names.add(10); // DOES NOT COMPILE
 ~~~
 
-Compiler nhận target type `List<String>` ở bên trái, suy constructor generic parameter là `String`.
+The compiler receives the target type `List<String>` on the left-hand side and infers the constructor generic parameter as `String`.
 
-### 5.2. Dùng `var` không có type arguments
+### 5.2. Using `var` Without Type Arguments
 
 ~~~java
 var names = new ArrayList<>();
 names.add("Lan");
-names.add(10); // HỢP LỆ: static type ArrayList<Object>
+names.add(10); // VALID: static type ArrayList<Object>
 ~~~
 
-Ở trường hợp này `var` không cung cấp target `String` như khai báo tường minh. Type được suy thành **`ArrayList<Object>`**. Compiler **không nhìn các lệnh add ở dòng sau** để tự giới hạn lại `String`.
+In this case, `var` does not supply a `String` target as an explicit declaration does. The type is inferred as **`ArrayList<Object>`**. The compiler **does not inspect `add` statements on subsequent lines** to narrow it back to `String`.
 
-Bản dùng var giữ type String:
+A `var` version that preserves the String type:
 
 ~~~java
 var names = new ArrayList<String>();
 ~~~
 
-Bản giữ abstraction:
+A version that preserves abstraction:
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-### 5.3. Cùng vấn đề với Map
+### 5.3. Same Issue with Map
 
 ~~~java
 Map<String, Integer> explicit = new HashMap<>();
 explicit.put("one", 1);
 ~~~
 
-nhưng:
+but:
 
 ~~~java
 var inferred = new HashMap<>();
 inferred.put("one", 1);
-inferred.put(2, "two"); // HỢP LỆ: HashMap<Object,Object>
+inferred.put(2, "two"); // VALID: HashMap<Object,Object>
 ~~~
 
-Nếu bạn muốn type arguments chính xác:
+If you want exact type arguments:
 
 ~~~java
 var inferred = new HashMap<String, Integer>();
 ~~~
 
-**Đừng** dùng type suy Object chỉ vì tiện mà business contract yêu cầu String/Integer.
+**Do not** settle for an inferred `Object` type out of convenience when the business contract requires `String`/`Integer`.
 
-### 5.4. Generic invariance
+### 5.4. Generic Invariance
 
 ~~~java
 var values = new ArrayList<>();
-List<String> strings = values; // KHÔNG BIÊN DỊCH
+List<String> strings = values; // DOES NOT COMPILE
 ~~~
 
-`values` có kiểu ArrayList<Object>. Java không coi `List<Object>` là subtype của `List<String>`; nếu cho phép điều này, type safety sẽ mất. Chọn type tường minh/constructor type arguments phù hợp tại khai báo thay vì dùng unchecked cast để che sai sót.
+`values` has type `ArrayList<Object>`. Java does not treat `List<Object>` as a subtype of `List<String>`; if this were allowed, type safety would be lost. Choose an appropriate explicit type or constructor type arguments at the declaration instead of using an unchecked cast to hide mistakes.
 
-## 6. Trường hợp 4 – Generic factory và target typing
+## 6. Case 4 – Generic Factories and Target Typing
 
 ~~~java
 List<String> explicit = Collections.emptyList();
 var inferred = Collections.emptyList();
 ~~~
 
-Với khai báo tường minh, `Collections.emptyList()` nhận type target `List<String>` và suy generic argument String. Khi dùng var, expression không có target như vậy, thông thường suy `List<Object>` trong trường hợp này.
+With an explicit declaration, `Collections.emptyList()` receives the target type `List<String>` and infers the generic argument String. When using `var`, the expression has no such target, so it typically infers `List<Object>` in this case.
 
-Một cách kiểm:
+A way to verify:
 
 ~~~java
 static int countStrings(List<String> values) {
@@ -222,69 +222,69 @@ static int countObjects(List<Object> values) {
 List<String> first = Collections.emptyList();
 var second = Collections.emptyList();
 
-countStrings(first); // Hợp lệ
-countObjects(second); // Hợp lệ
-// countStrings(second); // Không biên dịch
+countStrings(first); // Valid
+countObjects(second); // Valid
+// countStrings(second); // Does not compile
 ~~~
 
-Cách dùng var có type witness:
+Using `var` with a type witness:
 
 ~~~java
 var empty = Collections.<String>emptyList();
 ~~~
 
-hoặc giữ bản tường minh vì rõ ý hơn:
+or keep the explicit version because it states the intent more clearly:
 
 ~~~java
 List<String> empty = Collections.emptyList();
 ~~~
 
-### 6.1. Các factory khác
+### 6.1. Other Factories
 
 ~~~java
-var list = List.of();              // thường List<Object> ở ngữ cảnh này
-var absent = Optional.empty();     // thường Optional<Object>
+var list = List.of();              // typically List<Object> in this context
+var absent = Optional.empty();     // typically Optional<Object>
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~java
 List<String> list = List.of();
 Optional<String> absent = Optional.empty();
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 var list = List.<String>of();
 var absent = Optional.<String>empty();
 ~~~
 
-đều cung cấp type argument String.
+all supply the `String` type argument.
 
-`var list = List.of("A", "B");` có thông tin type từ arguments nên suy `List<String>`. Collection unmodifiable do contract `List.of`/`List.copyOf`, **không phải do var**.
+`var list = List.of("A", "B");` has type information from its arguments and therefore infers `List<String>`. The unmodifiable collection comes from the contract of `List.of`/`List.copyOf`, **not from `var`**.
 
-## 7. Trường hợp 5 – Overload resolution có thể đổi behavior
+## 7. Case 5 – Overload Resolution Can Change Behavior
 
-Hai overload:
+Two overloads:
 
 ~~~java
 static String pick(Object value) { return "Object"; }
 static String pick(String value) { return "String"; }
 ~~~
 
-Hai biến:
+Two variables:
 
 ~~~java
 Object explicit = "java";
 var inferred = "java";
 ~~~
 
-Giá trị runtime của cả hai đều là String, nhưng static types là Object và String. Vì vậy `pick(explicit)` chọn `pick(Object)`, còn `pick(inferred)` chọn `pick(String)`.
+The runtime value of both is `String`, but the static types are `Object` and `String`. Therefore `pick(explicit)` selects `pick(Object)`, while `pick(inferred)` selects `pick(String)`.
 
-### 7.1. Ví dụ runnable độc lập đã kiểm
+### 7.1. Verified Standalone Runnable Example
 
-Lưu `OverloadStaticTypes.java`:
+Save `OverloadStaticTypes.java`:
 
 ~~~java
 public class OverloadStaticTypes {
@@ -307,7 +307,7 @@ javac --release 10 -encoding UTF-8 OverloadStaticTypes.java
 java OverloadStaticTypes
 ~~~
 
-Stdout đã kiểm:
+Verified stdout:
 
 ~~~text
 explicit-overload=Object
@@ -315,101 +315,101 @@ var-overload=String
 same-runtime-class=true
 ~~~
 
-Đây là **overloading chọn chữ ký khi compile**, không phải overriding/dynamic dispatch. Khi review thay `Object x` bằng `var x`, phải kiểm các overload phía sau ngay cả khi code vẫn compile.
+This is **overloading selecting the signature at compile time**, not overriding/dynamic dispatch. When reviewing a change from `Object x` to `var x`, you must check downstream overloads even if the code still compiles.
 
-## 8. Trường hợp 6 – `null` literal và cast
-
-~~~java
-String name = null; // Hợp lệ
-// var name = null; // Không biên dịch
-~~~
-
-Initializer `null` literal đơn thuần không cung cấp static type hợp lệ cho local-variable inference.
-
-Có thể cung cấp type bằng cast:
+## 8. Case 6 – `null` Literal and Casts
 
 ~~~java
-var name = (String) null; // Hợp lệ, suy String
+String name = null; // Valid
+// var name = null; // Does not compile
 ~~~
 
-Nhưng khai báo `String name = null;` thường dễ đọc hơn. Sau khi đã có reference type, biến var vẫn có thể nhận null nếu không final:
+A bare `null` literal initializer does not provide a valid static type for local-variable inference.
+
+You can supply a type with a cast:
+
+~~~java
+var name = (String) null; // Valid, infers String
+~~~
+
+However, declaring `String name = null;` is usually more readable. Once a `var` variable has a reference type, it can still be assigned `null` if it is not `final`:
 
 ~~~java
 var name = "A"; // String
-name = null;    // Hợp lệ
+name = null;    // Valid
 ~~~
 
-`var` không áp đặt non-null contract.
+`var` does not enforce a non-null contract.
 
-## 9. Trường hợp 7 – Array literal
+## 9. Case 7 – Array Literals
 
 ~~~java
-int[] values = {1, 2};         // Hợp lệ
-// var values = {1, 2};        // Không biên dịch
-var values = new int[]{1, 2};  // Hợp lệ, type int[]
+int[] values = {1, 2};         // Valid
+// var values = {1, 2};        // Does not compile
+var values = new int[]{1, 2};  // Valid, type int[]
 ~~~
 
-Dạng `{1, 2}` cần target array type; expression `new int[]{1, 2}` đã có type. Nếu muốn giữ cách viết ngắn dạng `{...}` thì sử dụng khai báo `int[]` tường minh.
+The `{1, 2}` form requires a target array type; the `new int[]{1, 2}` expression already carries a type. If you want to keep the short `{...}` syntax, use an explicit `int[]` declaration.
 
-## 10. Trường hợp 8 – Lambda expressions và method references
+## 10. Case 8 – Lambda Expressions and Method References
 
-Lambda expression cần **target functional interface**.
+A lambda expression requires a **target functional interface**.
 
 ~~~java
 Predicate<String> isShort = s -> s.length() < 4;
 ~~~
 
-Nhưng:
+But:
 
 ~~~java
-// var isShort = s -> s.length() < 4; // Không biên dịch
+// var isShort = s -> s.length() < 4; // Does not compile
 ~~~
 
-Bản có cast hợp lệ:
+A version with a cast is valid:
 
 ~~~java
 var isShort =
         (Predicate<String>) s -> s.length() < 4;
 ~~~
 
-Song bản `Predicate<String> isShort = ...` thường rõ contract hơn.
+Still, `Predicate<String> isShort = ...` usually expresses the contract more clearly.
 
-Method reference cũng vậy:
+The same applies to method references:
 
 ~~~java
 ToIntFunction<String> length = String::length;
-// var length = String::length; // Không biên dịch, thiếu target
+// var length = String::length; // Does not compile, missing target
 ~~~
 
-### 10.1. Var lambda parameters từ Java 11, không phải Java 10
+### 10.1. `var` in Lambda Parameters Is from Java 11, Not Java 10
 
 ~~~java
 Predicate<String> nonempty = (var s) -> !s.isEmpty();
 ~~~
 
-Đây là cú pháp **Java 11/JEP 323**, không phải tính năng Java 10 nguyên gốc. Thí nghiệm: `javac --release 10` từ chối lambda parameter var này, trong khi `javac --release 17` cho biên dịch thành công.
+This is **Java 11 / JEP 323** syntax, not an original Java 10 feature. Experiment: `javac --release 10` rejects this lambda parameter `var`, whereas `javac --release 17` compiles it successfully.
 
-Không trộn cách khai báo lambda parameters, ví dụ `(var x, y)` hoặc `(var x, String y)` là không hợp lệ. Và có var bên trong lambda parameters cũng **không** cho phép bare `var f = x -> ...;`.
+Do not mix lambda parameter declaration styles; for example, `(var x, y)` or `(var x, String y)` is invalid. And having `var` inside lambda parameters also **does not** permit bare `var f = x -> ...;`.
 
-## 11. Trường hợp 9 – `final var` và mutability
+## 11. Case 9 – `final var` and Mutability
 
 ~~~java
 final List<String> explicit = new ArrayList<>();
 final var inferred = new ArrayList<String>();
 
-explicit.add("a"); // Hợp lệ
-inferred.add("b"); // Hợp lệ
+explicit.add("a"); // Valid
+inferred.add("b"); // Valid
 
-// inferred = new ArrayList<>(); // Không biên dịch, final reference
+// inferred = new ArrayList<>(); // Does not compile, final reference
 ~~~
 
-`final` cấm **gán lại local variable**, không cấm thay đổi object được trỏ tới. `var` không biến ArrayList thành immutable collection. Muốn unmodifiable list, dùng API như `List.copyOf`/`List.of` với các điều kiện phù hợp; đó là **API contract** khác biệt.
+`final` forbids **reassigning the local variable**, not mutating the referenced object. `var` does not turn an `ArrayList` into an immutable collection. To get an unmodifiable list, use APIs like `List.copyOf`/`List.of` under the appropriate preconditions; that is a different **API contract**.
 
-## 12. Trường hợp 10 – Vòng lặp và try-with-resources
+## 12. Case 10 – Loops and try-with-resources
 
-`var` trong Java 10 được phép ở các local declaration forms phù hợp.
+In Java 10, `var` is allowed in the appropriate local declaration forms.
 
-Classic for:
+Classic `for`:
 
 ~~~java
 int sum = 0;
@@ -419,7 +419,7 @@ for (var i = 0; i < 3; i++) {
 System.out.println(sum); // 3
 ~~~
 
-Enhanced for:
+Enhanced `for`:
 
 ~~~java
 Map<String, Integer> data = Map.of("only", 7);
@@ -428,7 +428,7 @@ for (var entry : data.entrySet()) {
 }
 ~~~
 
-Trong ví dụ trên `entry` suy `Map.Entry<String,Integer>`; output `only:7`.
+In the example above, `entry` infers `Map.Entry<String,Integer>`; output is `only:7`.
 
 Try-with-resources:
 
@@ -438,9 +438,9 @@ try (var reader = new StringReader("ok")) {
 }
 ~~~
 
-`reader` suy `StringReader` và vẫn được đóng khi thoát try block. Cơ chế resource closing/checked exceptions không đổi do dùng var.
+`reader` infers `StringReader` and is still closed when exiting the `try` block. Resource closing and checked exception handling do not change when using `var`.
 
-## 13. Trường hợp 11 – Anonymous class giữ type cụ thể
+## 13. Case 11 – Anonymous Classes Retain Their Concrete Type
 
 ~~~java
 var anonymous = new Object() {
@@ -449,43 +449,43 @@ var anonymous = new Object() {
 System.out.println(anonymous.label());
 ~~~
 
-Compiler có thể suy type anonymous class, cho phép gọi method mới `label()` qua biến local.
+The compiler can infer the anonymous class type, allowing the new `label()` method to be called through the local variable.
 
-Nếu viết:
+If written as:
 
 ~~~java
 Object anonymous = new Object() {
     String label() { return "anonymous-member"; }
 };
-// anonymous.label(); // Không biên dịch: Object không có label()
+// anonymous.label(); // Does not compile: Object does not have label()
 ~~~
 
-thì static type tường minh `Object` che thành viên ấy. Đây là **thay đổi static API có thể truy cập**, không phải `var` tạo động lực gọi method ở runtime. Đừng thiết kế public API dựa vào anonymous class methods chỉ để tận dụng var.
+then the explicit static type `Object` hides that member. This is a **change in the accessible static API**, not `var` enabling dynamic method invocation at runtime. Do not design public APIs around anonymous class methods just to take advantage of `var`.
 
-## 14. Các hạn chế cần biết ở declaration site
+## 14. Declaration-Site Restrictions to Know
 
-| Code | Hợp lệ? | Vì sao |
+| Code | Valid? | Why |
 | --- | --- | --- |
-| `var x = 1;` | Có | Initializer int |
-| `var x = null;` | Không | Null literal không suy type |
-| `var x;` | Không | Thiếu initializer |
-| `var a = 1, b = 2;` | Không | Compound var declaration |
-| `var x = {1, 2};` | Không | Array shorthand không có target type |
-| `var x = new int[]{1,2};` | Có | Có expression type int[] |
-| `var x = x;` | Không | Self-reference trong initializer |
-| `var a[] = new int[2];` | Không | Bracket pairs sau tên không được phép |
-| `class C { var x = 1; }` | Không | Field type không dùng var |
-| `void f(var x){}` | Không | Method parameter type không dùng var |
-| `var f(){return 1;}` | Không | Return type không dùng var |
-| `var p = s -> true;` | Không | Bare lambda thiếu target |
-| `var p = String::length;` | Không | Bare method reference thiếu target |
-| `final var x = new ArrayList<String>();` | Có | Final local var |
-| `for(var e : list)` | Có | Enhanced for suy element type |
-| `try(var r = new StringReader("x"))` | Có | Resource AutoCloseable có type rõ |
+| `var x = 1;` | Yes | `int` initializer |
+| `var x = null;` | No | Null literal cannot infer a type |
+| `var x;` | No | Missing initializer |
+| `var a = 1, b = 2;` | No | Compound `var` declaration |
+| `var x = {1, 2};` | No | Array shorthand lacks a target type |
+| `var x = new int[]{1,2};` | Yes | Expression has type `int[]` |
+| `var x = x;` | No | Self-reference in initializer |
+| `var a[] = new int[2];` | No | Bracket pairs after the name are not allowed |
+| `class C { var x = 1; }` | No | Field types cannot use `var` |
+| `void f(var x){}` | No | Method parameter types cannot use `var` |
+| `var f(){return 1;}` | No | Return types cannot use `var` |
+| `var p = s -> true;` | No | Bare lambda lacks a target |
+| `var p = String::length;` | No | Bare method reference lacks a target |
+| `final var x = new ArrayList<String>();` | Yes | Final local `var` |
+| `for(var e : list)` | Yes | Enhanced `for` infers element type |
+| `try(var r = new StringReader("x"))` | Yes | `AutoCloseable` resource has a clear type |
 
-**Lưu ý:** Những dòng lỗi là ví dụ để nghiên cứu compiler, **không copy vào file runnable** bên dưới.
+**Note:** The error lines are examples for studying the compiler; **do not copy them into the runnable file** below.
 
-### 14.1. Không suy ngược từ các lệnh sau
+### 14.1. No Backward Inference from Later Statements
 
 ~~~java
 var items = new ArrayList<>();
@@ -493,11 +493,11 @@ items.add("A");
 items.add("B");
 ~~~
 
-Type vẫn là `ArrayList<Object>`, không trở thành `ArrayList<String>`.
+The type remains `ArrayList<Object>`; it does not become `ArrayList<String>`.
 
-### 14.2. Public API boundaries cần type rõ
+### 14.2. Public API Boundaries Require Clear Types
 
-Field, method parameter và return type phải có type tường minh:
+Fields, method parameters, and return types must have explicit types:
 
 ~~~java
 private List<String> names;
@@ -511,11 +511,11 @@ public void replaceNames(List<String> next) {
 }
 ~~~
 
-Đoạn trên là **các thành viên minh họa của một class**, không phải standalone file. Sự rõ ràng của API contract không nên bị thay bởi suy luận local var.
+The snippet above shows **illustrative members of a class**, not a standalone file. The clarity of an API contract should not be replaced by local `var` inference.
 
-## 15. Chương trình thực hành đầy đủ: `VarVsExplicitDemo.java`
+## 15. Complete Hands-on Program: `VarVsExplicitDemo.java`
 
-Lưu đúng file `VarVsExplicitDemo.java`. Chương trình đã biên dịch thành công bằng `--release 10` và `--release 17`, cho kết quả ổn định dưới đây.
+Save the exact file `VarVsExplicitDemo.java`. The program compiled successfully with `--release 10` and `--release 17`, producing the stable output below.
 
 ~~~java
 import java.io.StringReader;
@@ -613,7 +613,7 @@ public final class VarVsExplicitDemo {
 }
 ~~~
 
-### 15.1. Build target Java 10
+### 15.1. Build Targeting Java 10
 
 ~~~bash
 mkdir -p out10
@@ -622,16 +622,16 @@ javap -verbose -classpath out10 VarVsExplicitDemo
 java -cp out10 VarVsExplicitDemo
 ~~~
 
-Trên JDK24 thử nghiệm, `javap` xác nhận:
+On the tested JDK 24, `javap` confirms:
 
 ~~~text
 minor version: 0
 major version: 54
 ~~~
 
-Class-file major 54 là target **Java 10**. `--release 10` không khiến compiler thực đổi version và không chứng minh code đã được thử trên một runtime Java 10 thật.
+Class-file major version 54 is the **Java 10** target. `--release 10` does not change the actual compiler version and does not prove the code was tested on a real Java 10 runtime.
 
-### 15.2. Build target Java 17
+### 15.2. Build Targeting Java 17
 
 ~~~bash
 mkdir -p out17
@@ -640,16 +640,16 @@ javap -verbose -classpath out17 VarVsExplicitDemo
 java -cp out17 VarVsExplicitDemo
 ~~~
 
-Header đã xác minh:
+Verified header:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-Để tuyên bố compatibility với runtime Java17, chạy tests trên runtime17 thật. Kết quả class major61 là xác minh **bytecode target**, không thay thế integration tests.
+To claim compatibility with a Java 17 runtime, run tests on an actual Java 17 runtime. A class major version 61 result verifies the **bytecode target**, not a substitute for integration tests.
 
-### 15.3. Stdout chính xác đã kiểm
+### 15.3. Exact Verified Stdout
 
 ~~~text
 explicit-int-overload=int
@@ -678,31 +678,31 @@ array-element-sum=8
 copyof-size=1
 ~~~
 
-### 15.4. Bằng chứng các phép so sánh
+### 15.4. Evidence for the Comparisons
 
-- ``explicit-int-overload` và `var-int-overload`: cùng int.
-- `explicit-long-overload` và `var-long-overload`: cùng long.
-- `explicit-list-type-size` và `var-typed-list-size`: hai cách vẫn tương thích method nhận List<String>, nhưng static types List/ArrayList khác nhau.
-- `var-diamond-object-list=2`: chấp nhận String và Integer, type ArrayList<Object>.
-- `explicit-diamond-string-list=1`: target type List<String> bảo vệ generic constraint.
-- `var-diamond-map-size=2`: HashMap<Object,Object> chấp nhận key/value khác kiểu.
-- `explicit-generic-empty` và `var-generic-empty`: cùng size 0 nhưng static generic types khác.
-- `final-var-mutable-object=1`: final không làm object bất biến.
-- `anonymous-access`: type anonymous class được giữ đủ để gọi method.
-- `conditional-overload=long`: conditional expression type long.
-- `cast-null-accepted=true`: cast cho type tường minh để infer.
-- `for-index-sum`, `foreach-entry`, `resource-first-char`: ba vị trí hợp lệ của var.
-- `explicit-lambda` và `var-lambda-cast`: lambda có functional-interface target.
-- `array-element-sum`: initializer new int[] suy int[].
-- `copyof-size`: List.copyOf giữ API unmodifiable, không liên quan biến có viết var.
+- `explicit-int-overload` and `var-int-overload`: both `int`.
+- `explicit-long-overload` and `var-long-overload`: both `long`.
+- `explicit-list-type-size` and `var-typed-list-size`: both forms remain compatible with a method accepting `List<String>`, but their static types `List`/`ArrayList` differ.
+- `var-diamond-object-list=2`: accepts `String` and `Integer`, type `ArrayList<Object>`.
+- `explicit-diamond-string-list=1`: target type `List<String>` protects the generic constraint.
+- `var-diamond-map-size=2`: `HashMap<Object,Object>` accepts keys/values of different types.
+- `explicit-generic-empty` and `var-generic-empty`: both size 0, but different static generic types.
+- `final-var-mutable-object=1`: `final` does not make the object immutable.
+- `anonymous-access`: the anonymous class type is preserved enough to invoke the method.
+- `conditional-overload=long`: conditional expression has type `long`.
+- `cast-null-accepted=true`: cast gives an explicit type for inference.
+- `for-index-sum`, `foreach-entry`, `resource-first-char`: three valid locations for `var`.
+- `explicit-lambda` and `var-lambda-cast`: lambdas have a functional-interface target.
+- `array-element-sum`: the `new int[]` initializer infers `int[]`.
+- `copyof-size`: `List.copyOf` keeps the API unmodifiable, unrelated to whether the variable is written with `var`.
 
-Stdout không in HashMap iteration order, tránh phụ thuộc thứ tự không được bảo đảm.
+Stdout does not print `HashMap` iteration order, avoiding reliance on unguaranteed ordering.
 
-## 16. Mười hai compile-negative tests đã xác minh
+## 16. Twelve Verified Compile-Negative Tests
 
-Mỗi đoạn sau **cố ý không biên dịch** và đã được kiểm riêng với `javac --release 10`; không dán chúng vào chương trình ở phần 15. Các trường hợp:
+Each snippet below **intentionally fails to compile** and was checked individually with `javac --release 10`; do not paste them into the program in Section 15. The cases:
 
-### 16.1. Null hoặc thiếu initializer
+### 16.1. Null or Missing Initializer
 
 ~~~java
 class Null {
@@ -720,7 +720,7 @@ class NoInitializer {
 }
 ~~~
 
-### 16.2. Compound, array shorthand, self-reference
+### 16.2. Compound, Array Shorthand, Self-Reference
 
 ~~~java
 class Compound {
@@ -746,7 +746,7 @@ class SelfReference {
 }
 ~~~
 
-### 16.3. Thiếu target lambda hoặc method reference
+### 16.3. Missing Target for Lambda or Method Reference
 
 ~~~java
 class LambdaWithoutTarget {
@@ -764,7 +764,7 @@ class MethodRefWithoutTarget {
 }
 ~~~
 
-### 16.4. Field, method parameter, return type
+### 16.4. Field, Method Parameter, Return Type
 
 ~~~java
 class VarField {
@@ -784,7 +784,7 @@ class VarReturn {
 }
 ~~~
 
-### 16.5. Gán sai generic type sau var
+### 16.5. Assigning Incompatible Generic Type After `var`
 
 ~~~java
 import java.util.*;
@@ -806,9 +806,9 @@ class EmptyListMismatch {
 }
 ~~~
 
-Cả 12 ca được compiler từ chối đúng mong đợi. Wording của diagnostics khác theo javac version/locale, nên kiểm **exit code không thành công**, không so error text nguyên văn.
+All 12 cases were rejected by the compiler as expected. Diagnostic wording varies by `javac` version and locale, so check for a **non-zero exit code**, rather than matching exact error text verbatim.
 
-### 16.6. Biên dịch var lambda parameters theo release
+### 16.6. Compiling `var` Lambda Parameters by Release
 
 ~~~java
 import java.util.function.Predicate;
@@ -817,89 +817,89 @@ class LambdaVar11 {
 }
 ~~~
 
-Đã kiểm: `javac --release 10` thất bại, `javac --release 17` thành công, phù hợp JEP323 (Java 11). Đây là khác biệt phiên bản cần nêu rõ, không phải một “cách dùng var không hợp lệ trên mọi JDK”.
+Verified: `javac --release 10` fails, while `javac --release 17` succeeds, matching JEP 323 (Java 11). This is a version difference to note explicitly, not a "usage of `var` invalid on every JDK."
 
-## 17. Hướng dẫn code review: dùng var hay tường minh?
+## 17. Code Review Guidelines: `var` or Explicit?
 
-**Ưu tiên var khi:**
+**Prefer `var` when:**
 
-- Initializer cho type rõ: `var amount = 10L;`, `var file = Path.of("a.txt");`.
-- Constructor đã viết đầy đủ generic arguments và concrete type thực sự được cần: `var map = new HashMap<String, Integer>();`.
-- Loop/resource có type dài nhưng nguồn rõ: `for (var entry : map.entrySet())`, `try (var reader = ...)`.
-- Tên biến diễn đạt ý nghĩa và type tĩnh không cần lặp.
-- Không thay đổi static abstraction, generic constraints hay overload semantics một cách vô ý.
+- The initializer makes the type obvious: `var amount = 10L;`, `var file = Path.of("a.txt");`.
+- The constructor states full generic arguments and the concrete type is genuinely needed: `var map = new HashMap<String, Integer>();`.
+- A loop or resource has a long type whose source is clear: `for (var entry : map.entrySet())`, `try (var reader = ...)`.
+- The variable name conveys the meaning and repeating the static type adds no value.
+- It does not unintentionally alter static abstraction, generic constraints, or overload semantics.
 
-**Ưu tiên khai báo tường minh khi:**
+**Prefer explicit declarations when:**
 
-- Muốn contract interface: `List<String> data = new ArrayList<>();`.
-- Factory generic cần type target: `List<String> empty = Collections.emptyList();`.
-- Initializer như `process()` không cho người đọc dễ suy type.
-- Cần supertype để cho phép gán implementation khác hoặc chọn overload có chủ đích.
-- Lambda/method reference cần functional-interface type.
-- Type có ý nghĩa ở ranh giới API hoặc trong code review.
+- You want an interface contract: `List<String> data = new ArrayList<>();`.
+- A generic factory needs a target type: `List<String> empty = Collections.emptyList();`.
+- An initializer like `process()` does not let the reader easily infer the type.
+- A supertype is needed to allow assigning a different implementation or intentionally selecting an overload.
+- A lambda or method reference needs a functional-interface target type.
+- The type matters at API boundaries or during code review.
 
-Không có quy tắc “càng ít ký tự càng sạch”; OpenJDK Amber style guide nhấn mạnh **type clues, readability và người đọc code**.
+There is no rule that "fewer characters is cleaner"; the OpenJDK Amber style guide emphasizes **type clues, readability, and the human reader**.
 
-## 18. Quy trình refactor an toàn
+## 18. Safe Refactoring Workflow
 
-1. Ghi static type cũ, ví dụ `List<String>`.
-2. Tính type của initializer trong **standalone context** khi chuyển sang var.
-3. Kiểm diamond `<>`/generic factory có dựa vào target cũ không.
-4. Nếu type mới khác, quyết định thay đổi ấy có chủ đích hay không.
-5. Kiểm các overload/assignments/method calls dùng biến phía sau.
-6. Giữ kiểu tường minh nếu đang bảo vệ abstraction hoặc giao diện module.
-7. Nếu var hữu ích, thêm type arguments phía constructor/method khi cần.
-8. Biên dịch đúng target bằng `javac --release`.
-9. Chạy tests, đặc biệt khi overload hoặc generic behavior có thể khác.
-10. Review lại tên biến và độ dễ suy type của initializer.
+1. Note the old static type, such as `List<String>`.
+2. Determine the initializer's type in a **standalone context** when switching to `var`.
+3. Check whether diamond `<>` or a generic factory relied on the old target type.
+4. If the new type differs, decide whether that change is intentional.
+5. Check downstream overloads, assignments, and method calls that use the variable.
+6. Keep the explicit type if it guards an abstraction or module interface.
+7. If `var` is beneficial, add type arguments on the constructor or method where needed.
+8. Compile for the right target with `javac --release`.
+9. Run tests, especially when overloads or generic behavior may differ.
+10. Re-review the variable name and how easily the initializer's type can be deduced.
 
-### 18.1. Ví dụ refactor type-neutral
+### 18.1. Type-Neutral Refactor Example
 
 ~~~java
 String title = "Java";
 ~~~
 
-thành:
+to:
 
 ~~~java
 var title = "Java";
 ~~~
 
-Cùng static type String, là một refactor local an toàn nếu code style chấp nhận.
+Same static type `String`; a safe local refactor if the code style permits it.
 
-### 18.2. Ví dụ refactor không type-neutral
+### 18.2. Non-Type-Neutral Refactor Example
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-thành:
+to:
 
 ~~~java
 var names = new ArrayList<>();
 ~~~
 
-là thay đổi sang ArrayList<Object> trong ngữ cảnh này. Đây có thể là bug compiler chấp nhận code rộng hơn ý định, vì phần tử Integer được đưa vào mà không bị từ chối.
+changes the type to `ArrayList<Object>` in this context. This can introduce a bug where the compiler accepts broader code than intended, allowing `Integer` elements to be inserted without rejection.
 
-### 18.3. Trường hợp overload không bị compiler cảnh báo
+### 18.3. Overload Case Without a Compiler Warning
 
 ~~~java
 Object value = "java";
 pick(value);
 ~~~
 
-đổi thành:
+changed to:
 
 ~~~java
 var value = "java";
 pick(value);
 ~~~
 
-có thể chọn overload khác nhưng **vẫn biên dịch thành công**. Đây là lý do unit tests có giá trị hơn việc chỉ check compile trong một số refactors.
+may select a different overload while **still compiling successfully**. This is why unit tests are more valuable than compile checks alone for some refactors.
 
-## 19. Tình huống ứng dụng cần nghĩ kỹ
+## 19. Application Scenarios Requiring Careful Thought
 
-### 19.1. Repository/service method returns
+### 19.1. Repository/Service Method Returns
 
 ~~~java
 static List<String> loadNames() {
@@ -907,134 +907,134 @@ static List<String> loadNames() {
 }
 ~~~
 
-Bản:
+Both:
 
 ~~~java
 List<String> names = loadNames();
 var names2 = loadNames();
 ~~~
 
-có static type **List<String> cho cả hai**, vì method invocation có static return type tường minh. `var` không suy “runtime concrete type” từ implementation bên trong method. Khi method name và return semantics rõ, var thường hợp lý.
+have static type **`List<String>`**, because the method invocation has an explicit static return type. `var` does not infer a "runtime concrete type" from inside the method implementation. When the method name and return semantics are clear, `var` is often reasonable.
 
-### 19.2. Abstraction và khả năng đổi implementation
+### 19.2. Abstraction and Swapping Implementations
 
-Nếu code cần đổi `ArrayList` sang `LinkedList` mà không sửa các dòng khác, `List<String>` tường minh là lựa chọn đúng. Nếu var suy concrete ArrayList thì khả năng đổi implementation có thể bị thu hẹp.
+If code needs to switch from `ArrayList` to `LinkedList` without editing other lines, explicit `List<String>` is the right choice. If `var` infers concrete `ArrayList`, the ability to swap implementations can be narrowed.
 
-### 19.3. Đặt tên biến khi dùng var
+### 19.3. Naming Variables When Using `var`
 
-So sánh:
+Compare:
 
 ~~~java
 var x = service.compute();
 ~~~
 
-với:
+with:
 
 ~~~java
 ResultSummary summary = service.compute();
 ~~~
 
-Bản tường minh làm thông tin type rõ dù `compute()` mơ hồ. Nếu đổi tên method/biến cho giàu ngữ nghĩa, `var summary = service.createSummary();` có thể đủ rõ. **Cân nhắc ngữ cảnh thật**, không ép mọi chỗ dùng var.
+The explicit version clarifies type information even when `compute()` is vague. If the method and variable are renamed for richer semantics, `var summary = service.createSummary();` may be clear enough. **Consider the real context** rather than forcing `var` everywhere.
 
-### 19.4. Type declaration giúp type-checking tại chỗ
+### 19.4. Type Declarations Provide Local Type-Checking
 
 ~~~java
 List<String> names = repository.load();
 ~~~
 
-Nếu method `load()` trả type không tương thích, compiler từ chối ngay khi khai báo. Bản `var names = repository.load();` có thể nhận một type “rộng hơn” hoặc khác ý định, rồi lỗi xuất hiện xa hơn hoặc không lộ nếu code chỉ gọi API chung. Type tường minh đôi khi là **documentation và một compile-time assertion** hữu ích.
+If `load()` returns an incompatible type, the compiler rejects it immediately at the declaration. `var names = repository.load();` might accept a "broader" or unintended type, causing errors to surface farther away or go unnoticed if the code only calls general APIs. An explicit type is sometimes useful **documentation and a compile-time assertion**.
 
-## 20. Bài tập có lời giải
+## 20. Exercises with Solutions
 
-**Câu 1.** `var` có khiến Java chuyển sang dynamic typing? — **Không**, type được suy ở compile time.
+**Q1.** Does `var` switch Java to dynamic typing? — **No**, the type is inferred at compile time.
 
-**Câu 2.** `var n = 1` là int hay long? — **int**.
+**Q2.** Is `var n = 1` an `int` or a `long`? — **`int`**.
 
-**Câu 3.** Dùng var mà muốn long literal? — `var n = 1L;`.
+**Q3.** How to use `var` and get a `long` literal? — `var n = 1L;`.
 
-**Câu 4.** `long n = 1;` và `var n = 1;` có cùng type? — **Không**, lần lượt long và int.
+**Q4.** Do `long n = 1;` and `var n = 1;` have the same type? — **No**, `long` and `int` respectively.
 
-**Câu 5.** `var xs = new ArrayList<>()` type gì? — `ArrayList<Object>` trong ngữ cảnh không target khác.
+**Q5.** What is the type of `var xs = new ArrayList<>()`? — `ArrayList<Object>` in a context with no other target.
 
-**Câu 6.** `List<String> xs = new ArrayList<>()` type gì? — `List<String>`, constructor suy generic String.
+**Q6.** What is the type of `List<String> xs = new ArrayList<>()`? — `List<String>`, with the constructor inferring the generic `String`.
 
-**Câu 7.** `var xs = new ArrayList<String>()` type gì? — `ArrayList<String>`.
+**Q7.** What is the type of `var xs = new ArrayList<String>()`? — `ArrayList<String>`.
 
-**Câu 8.** Vì sao `List<String> xs = varListOfObject` không được? — Generic invariance: List<Object> không phải List<String>.
+**Q8.** Why does `List<String> xs = varListOfObject` fail? — Generic invariance: `List<Object>` is not a `List<String>`.
 
-**Câu 9.** `var xs = Collections.emptyList()` type gì? — `List<Object>` trong ví dụ.
+**Q9.** What is the type of `var xs = Collections.emptyList()`? — `List<Object>` in the example.
 
-**Câu 10.** Muốn var với emptyList String? — `Collections.<String>emptyList()`.
+**Q10.** How to use `var` with an empty `List` of `String`? — `Collections.<String>emptyList()`.
 
-**Câu 11.** `Object x = "A"` và `var x = "A"` cùng type? — **Không**, Object/String.
+**Q11.** Do `Object x = "A"` and `var x = "A"` have the same type? — **No**, `Object` vs `String`.
 
-**Câu 12.** Vì sao hai biến đó có thể gọi overload khác? — Overload được chọn theo static type.
+**Q12.** Why can those two variables call different overloads? — Overloads are selected based on static type.
 
-**Câu 13.** `var x = null` biên dịch? — **Không**.
+**Q13.** Does `var x = null` compile? — **No**.
 
-**Câu 14.** `var x = (String)null` biên dịch? — **Có**, nhưng thường kém rõ hơn String x=null.
+**Q14.** Does `var x = (String)null` compile? — **Yes**, though it is usually less clear than `String x = null`.
 
-**Câu 15.** `var x = {1,2}` biên dịch? — **Không**; cần `new int[]{1,2}` hoặc int[] tường minh.
+**Q15.** Does `var x = {1,2}` compile? — **No**; requires `new int[]{1,2}` or an explicit `int[]`.
 
-**Câu 16.** Bare lambda `var p = x -> ...` biên dịch? — **Không**, cần functional-interface target.
+**Q16.** Does a bare lambda `var p = x -> ...` compile? — **No**, it requires a functional-interface target.
 
-**Câu 17.** `(var x) -> ...` là Java 10 hay Java 11? — **Java 11**, JEP 323.
+**Q17.** Is `(var x) -> ...` Java 10 or Java 11? — **Java 11**, JEP 323.
 
-**Câu 18.** `final var list` làm object bất biến? — **Không**, chỉ ngăn gán lại biến.
+**Q18.** Does `final var list` make the object immutable? — **No**, it only prevents reassigning the variable.
 
-**Câu 19.** `for (var i=0;...)` hợp lệ? — **Có**.
+**Q19.** Is `for (var i=0;...)` valid? — **Yes**.
 
-**Câu 20.** `for (var entry : map.entrySet())` hợp lệ? — **Có**.
+**Q20.** Is `for (var entry : map.entrySet())` valid? — **Yes**.
 
-**Câu 21.** `try (var r = new StringReader("x"))` hợp lệ? — **Có**, resource type rõ.
+**Q21.** Is `try (var r = new StringReader("x"))` valid? — **Yes**, the resource type is clear.
 
-**Câu 22.** `var` có dùng cho method return type? — **Không**.
+**Q22.** Can `var` be used as a method return type? — **No**.
 
-**Câu 23.** `var` có dùng cho class fields hoặc method parameters? — **Không**.
+**Q23.** Can `var` be used for class fields or method parameters? — **No**.
 
-**Câu 24.** `var anonymous = new Object(){ String f(){return "a";}};` có thể gọi f? — **Có**, type anonymous được suy.
+**Q24.** Can `var anonymous = new Object(){ String f(){return "a";}};` call `f`? — **Yes**, the anonymous type is inferred.
 
-**Câu 25.** `var x = true ? 1 : 2L` type gì? — **long**.
+**Q25.** What is the type of `var x = true ? 1 : 2L`? — **`long`**.
 
-**Câu 26.** `var` có suy lại type theo assignments sau khai báo? — **Không**.
+**Q26.** Does `var` re-infer its type from assignments after declaration? — **No**.
 
-**Câu 27.** Tại sao `List<String> xs = ...` có thể tốt hơn var? — Nó thể hiện abstraction/interface và type target rõ.
+**Q27.** Why can `List<String> xs = ...` be better than `var`? — It expresses the abstraction/interface and provides a clear target type.
 
-**Câu 28.** Chỉ compile thành công sau refactor thì đã giữ behavior? — **Chưa chắc**, overload có thể đổi.
+**Q28.** Does compiling cleanly after a refactor guarantee behavior is preserved? — **Not necessarily**; overload selection may have changed.
 
-## 21. Checklist thực hành trước khi chốt một refactor
+## 21. Practical Checklist Before Finalizing a Refactor
 
-- [ ] Kiểu suy luận từ initializer được xác định chính xác.
-- [ ] So static type của khai báo cũ và mới.
-- [ ] Đánh giá abstraction/interface còn đúng ý định.
-- [ ] Kiểm diamond `<>` và factory generic cần type target.
-- [ ] Kiểm overloads, assignments và generic method arguments.
-- [ ] Kiểm suffix của primitive literals và conditional expression.
-- [ ] Không dùng var ở field, method parameter/return.
-- [ ] Không bare `null`, lambda, method reference, array shorthand.
-- [ ] Không multiple variable declarators hoặc self-reference trong var.
-- [ ] Hiểu `final var` không làm object immutable.
-- [ ] Phân biệt Java10 var với Java11 lambda-parameter var.
-- [ ] Kiểm type và tên biến rõ với người đọc.
-- [ ] Biên dịch, chạy tests trên JDK/runtime phù hợp.
-- [ ] Phân biệt các ví dụ cố ý lỗi với chương trình runnable.
-- [ ] Không giới thiệu cú pháp/flags Java lỗi thời thay cho kiến thức hiện hành.
+- [ ] Accurately determined the inferred type from the initializer.
+- [ ] Compared static types of the old and new declarations.
+- [ ] Evaluated whether the abstraction/interface still matches intent.
+- [ ] Checked diamond `<>` and generic factories that require a target type.
+- [ ] Checked overloads, assignments, and generic method arguments.
+- [ ] Checked suffixes of primitive literals and conditional expressions.
+- [ ] Did not use `var` on fields, method parameters, or return types.
+- [ ] No bare `null`, lambda, method reference, or array shorthand.
+- [ ] No multiple variable declarators or self-reference in `var`.
+- [ ] Understood that `final var` does not make an object immutable.
+- [ ] Distinguished Java 10 `var` from Java 11 lambda-parameter `var`.
+- [ ] Verified types and variable names are clear to readers.
+- [ ] Compiled and ran tests on the appropriate JDK/runtime.
+- [ ] Separated intentional compile-error examples from runnable programs.
+- [ ] Did not introduce obsolete Java syntax/flags in place of current knowledge.
 
-## 22. Tài liệu chính thức còn áp dụng
+## 22. Official Current References
 
-1. [OpenJDK JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): mục tiêu, cơ chế, các vị trí và điều kiện áp dụng trong Java10.
-2. [Oracle Java SE 17 – Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): syntax và style guidance còn áp dụng.
-3. [Java SE 25 JLS `14.4 – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): quy định initializer, array shorthand, multiple declarators và self-reference.
-4. [OpenJDK Amber – Style Guidelines for Local Variable Type Inference](https://openjdk.org/projects/amber/guides/lvti-style-guide): readability/type clues và lựa chọn var hay type tường minh.
-5. [OpenJDK JEP 323 – Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): cú pháp Java11 `(var x) -> ...`.
-6. [Java SE 25 JLS `15 – Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html): overload resolution, poly expressions và conditional types.
-7. [Java SE 25 JLS `5 – Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html): assignment/widening contexts và conversions.
-8. [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): compile `--release` và diagnostics.
+1. [OpenJDK JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): goals, mechanism, allowed sites, and conditions in Java 10.
+2. [Oracle Java SE 17 – Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): syntax and applicable style guidance.
+3. [Java SE 25 JLS `14.4 – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): rules for initializers, array shorthand, multiple declarators, and self-references.
+4. [OpenJDK Amber – Style Guidelines for Local Variable Type Inference](https://openjdk.org/projects/amber/guides/lvti-style-guide): readability/type clues and choosing between `var` and explicit types.
+5. [OpenJDK JEP 323 – Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): Java 11 `(var x) -> ...` syntax.
+6. [Java SE 25 JLS `15 – Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html): overload resolution, poly expressions, and conditional types.
+7. [Java SE 25 JLS `5 – Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html): assignment/widening contexts and conversions.
+8. [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release` compilation and diagnostics.
 9. [Oracle Java SE 17 – javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): class-file inspection.
 10. [Java SE 17 – Collections.emptyList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#emptyList()): generic factory.
-11. [Java SE 17 – List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): List.of và List.copyOf.
+11. [Java SE 17 – List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): `List.of` and `List.copyOf`.
 12. [Java SE 17 – ArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html): concrete generic list implementation.
 13. [Java SE 17 – HashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html): concrete generic map implementation.
-14. [Java SE 17 – Predicate](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Predicate.html): target của lambda.
+14. [Java SE 17 – Predicate](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Predicate.html): lambda target.
 
-**Tổng kết:** Dùng `var` để giảm thông tin lặp khi initializer đã rõ và static type suy ra là type mong muốn. Nếu khai báo tường minh đang giữ interface, tạo target cho generic factory/diamond, hoặc quyết định overload, thay bằng var có thể đổi compile-time behavior. Hãy chọn giữa **`var` và type tường minh theo type safety, tính rõ ràng, abstraction và tests**, không theo số ký tự ít nhất.
+**Summary:** Use `var` to reduce repetitive type noise when the initializer is already clear and the inferred static type is the desired type. If an explicit declaration preserves an interface, provides a target for a generic factory or diamond, or determines overload selection, replacing it with `var` can change compile-time behavior. Choose between **`var` and explicit types based on type safety, clarity, abstraction, and tests**, not minimum character count.

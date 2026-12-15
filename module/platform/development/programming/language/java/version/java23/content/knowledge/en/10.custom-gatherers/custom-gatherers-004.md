@@ -1,12 +1,12 @@
-# `Downstream.push`, tín hiệu từ chối và dừng sớm
+# `Downstream.push`, Rejection Signals, and Short-Circuiting
 
-Khi viết một `Gatherer` tùy biến, `Downstream.push(...)` gửi kết quả tới bước tiếp theo trong Stream pipeline và trả về một tín hiệu quan trọng: bước tiếp theo còn nhận thêm phần tử hay không. Integrator phải chuyển tín hiệu này thành quyết định có tiếp tục đọc phần tử đầu vào hay dừng.
+When writing a custom `Gatherer`, `Downstream.push(...)` sends results to the next stage in the Stream pipeline and returns a crucial signal: whether the next stage will still accept more elements. The integrator must translate this signal into the decision of whether to continue reading input elements or stop.
 
-Stream Gatherers là API ổn định từ Java 24 theo JEP 485. Java 22 (JEP 461) và Java 23 (JEP 473) chỉ là hai giai đoạn preview trước khi API được hoàn thiện. Trên JDK 24 trở lên, dùng `Stream.gather(...)`, `Gatherer` và `Gatherer.Downstream` như API Java chuẩn, không bật `--enable-preview`.
+Stream Gatherers became a stable API in Java 24 via JEP 485. Java 22 (JEP 461) and Java 23 (JEP 473) were merely two preview phases before the API was finalized. On JDK 24 and later, use `Stream.gather(...)`, `Gatherer`, and `Gatherer.Downstream` as standard Java APIs without enabling `--enable-preview`.
 
-## 1. Hai tín hiệu boolean có ý nghĩa khác nhau
+## 1. Two Boolean Signals with Different Meanings
 
-Một integrator có dạng tổng quát:
+An integrator has the general form:
 
 ```java
 boolean integrate(
@@ -16,26 +16,26 @@ boolean integrate(
 )
 ```
 
-Nó có thể xử lý phần tử đầu vào, cập nhật state và gửi không, một hoặc nhiều kết quả qua `downstream.push(...)`. Có hai giá trị boolean cần phân biệt:
+It can process the input element, update state, and send zero, one, or many results via `downstream.push(...)`. There are two boolean values to distinguish:
 
-| Tín hiệu | Ai trả về? | Ý nghĩa |
+| Signal | Who returns it? | Meaning |
 | --- | --- | --- |
-| `downstream.push(result)` | Downstream | `true` nếu bước tiếp theo còn có thể nhận thêm kết quả; `false` nếu không còn nhận thêm. |
-| Kết quả của `integrate(...)` | Integrator | `true` nếu Gatherer muốn xử lý phần tử đầu vào tiếp theo; `false` nếu Gatherer muốn dừng nhận đầu vào. |
+| `downstream.push(result)` | Downstream | `true` if the next stage can still accept more results; `false` if it accepts no more. |
+| Return value of `integrate(...)` | Integrator | `true` if the Gatherer wants to process the next input element; `false` if the Gatherer wants to stop receiving input. |
 
-Hai tín hiệu liên quan nhưng không đồng nhất. Downstream có thể từ chối kết quả, khiến Gatherer phải dừng đọc đầu vào. Ngoài ra, chính Gatherer cũng có thể quyết định dừng vì đã gặp điều kiện nghiệp vụ, ngay cả khi downstream vẫn sẵn sàng nhận thêm kết quả.
+The two signals are related but not identical. Downstream can reject results, forcing the Gatherer to stop reading input. In addition, the Gatherer itself can decide to stop because a domain condition has been met, even when downstream is still willing to accept more results.
 
-## 2. Hợp đồng của `Downstream.push(...)`
+## 2. Contract of `Downstream.push(...)`
 
-`push(element)` cố gắng chuyển phần tử tới bước tiếp theo trong pipeline:
+`push(element)` attempts to pass an element to the next stage in the pipeline:
 
-- Trả về `true` khi downstream còn nhận thêm phần tử.
-- Trả về `false` khi downstream không nhận thêm phần tử nào nữa.
-- Sau khi một lần gọi trả về `false`, các lần gọi tiếp theo trên cùng downstream cũng sẽ trả về `false`.
+- Returns `true` when downstream still accepts more elements.
+- Returns `false` when downstream no longer accepts any elements.
+- Once one call returns `false`, subsequent calls on the same downstream will also return `false`.
 
-Một số bước phía sau có thể dừng sớm, chẳng hạn `limit(...)` đã nhận đủ phần tử hoặc terminal operation như `findFirst()` đã có kết quả. Khi đó downstream từ chối phần tử tiếp theo và Gatherer cần truyền tín hiệu dừng ngược về phía nguồn.
+Some later stages may terminate early, such as `limit(...)` having received enough elements or a terminal operation like `findFirst()` already having a result. When that happens, downstream rejects the next element, and the Gatherer needs to propagate the stop signal back toward the source.
 
-Với phép biến đổi một đầu vào thành một đầu ra, cách viết đúng thường là trả thẳng kết quả của `push`:
+For a transformation producing one output from one input, the right way is usually to return the result of `push` directly:
 
 ```java
 Gatherer<Integer, ?, Integer> duplicateValue() {
@@ -47,11 +47,11 @@ Gatherer<Integer, ?, Integer> duplicateValue() {
 }
 ```
 
-Nếu `push` trả về `false`, integrator cũng trả về `false`. Stream implementation sẽ không chuyển thêm phần tử nguồn tới integrator đó.
+If `push` returns `false`, the integrator also returns `false`. The Stream implementation will not pass any further source elements to that integrator.
 
-## 3. Ví dụ: phát phần tử cuối cùng rồi dừng theo điều kiện riêng
+## 3. Example: Emit the Final Element and Then Stop on a Custom Condition
 
-Giả sử muốn phát các số từ đầu stream cho đến hết phần tử đầu tiên lớn hơn hoặc bằng một ngưỡng. Phần tử chạm ngưỡng vẫn được phát ra; sau đó Gatherer dừng.
+Suppose we want to emit numbers from the start of a stream up through the first element greater than or equal to a threshold. The element hitting the threshold is still emitted; after that, the Gatherer stops.
 
 ```java
 import java.util.List;
@@ -63,10 +63,10 @@ static Gatherer<Integer, ?, Integer> throughInclusive(int stopAt) {
         (Void unused, Integer element,
          Gatherer.Downstream<? super Integer> downstream) -> {
 
-            // Trước hết gửi phần tử hiện tại xuống downstream.
+            // First push the current element downstream.
             boolean downstreamAcceptsMore = downstream.push(element);
 
-            // Dừng nếu downstream từ chối hoặc Gatherer đã chạm ngưỡng.
+            // Stop if downstream rejects or the Gatherer reached the threshold.
             return downstreamAcceptsMore && element < stopAt;
         }
     );
@@ -79,13 +79,13 @@ List<Integer> result = Stream.of(1, 2, 3, 4, 5, 6)
 System.out.println(result); // [1, 2, 3, 4]
 ```
 
-Ở phần tử `4`, `push(4)` vẫn trả về `true` vì downstream còn nhận kết quả. Tuy nhiên, điều kiện `element < stopAt` là `false`, nên integrator trả về `false` và không đọc `5`, `6` nữa. Đây là quyết định dừng của chính Gatherer.
+At element `4`, `push(4)` still returns `true` because downstream is still accepting results. However, the condition `element < stopAt` is `false`, so the integrator returns `false` and does not read `5` or `6`. This is a stop decision made by the Gatherer itself.
 
-Nếu downstream từ chối sớm hơn, ví dụ pipeline phía sau có `.limit(2)`, `push` trả về `false`; biểu thức `&&` khiến integrator trả về `false` ngay cả khi ngưỡng riêng chưa đạt.
+If downstream rejects earlier—for example, if the pipeline has `.limit(2)` afterward—`push` returns `false`; the `&&` expression makes the integrator return `false` even before its own threshold is reached.
 
-## 4. Truyền tín hiệu từ `.limit(...)` ngược về nguồn
+## 4. Propagating Signals from `.limit(...)` Back to the Source
 
-Ví dụ sau cho thấy Gatherer dừng đọc nguồn ngay khi downstream đã nhận đủ hai phần tử:
+The following example shows the Gatherer stopping source consumption as soon as downstream has received two elements:
 
 ```java
 import java.util.List;
@@ -104,40 +104,40 @@ System.out.println(firstTwo);       // [1, 2]
 System.out.println(visited.get());  // 2
 ```
 
-`limit(2)` nhận hai kết quả. Khi Gatherer cố gửi kết quả thứ hai, downstream báo rằng không cần thêm phần tử. Integrator trả về `false`, vì vậy nguồn vô hạn không tiếp tục sinh phần tử thứ ba. `peek` ở đây chỉ dùng để quan sát số phần tử nguồn đã đi qua trong ví dụ; không nên dựa vào side effect của `peek` cho logic nghiệp vụ.
+`limit(2)` accepts two results. When the Gatherer sends the second result, downstream reports that it needs no more elements. The integrator returns `false`, so the infinite source does not continue generating a third element. `peek` here is used solely to observe how many source elements passed through in the example; do not rely on side effects in `peek` for business logic.
 
-## 5. Lỗi thường gặp: bỏ qua kết quả của `push`
+## 5. Common Mistake: Ignoring the Return Value of `push`
 
-Đoạn mã sau sai về cách phối hợp với downstream:
+The following code violates proper coordination with downstream:
 
 ```java
 Gatherer<Integer, ?, Integer> ignoresRejection() {
     return Gatherer.of(
         (Void unused, Integer element,
          Gatherer.Downstream<? super Integer> downstream) -> {
-            downstream.push(element); // Bỏ qua false
-            return true;               // Vẫn yêu cầu đọc đầu vào tiếp
+            downstream.push(element); // Ignores false
+            return true;               // Still requests more input
         }
     );
 }
 ```
 
-Nếu pipeline phía sau đã gọi `.limit(2)`, những lần `push` tiếp theo đều bị từ chối. Nhưng integrator luôn trả về `true`, nên Gatherer vẫn tiếp tục tiêu thụ đầu vào và thực hiện công việc không còn tạo ra kết quả hữu ích. Với nguồn vô hạn, pipeline có thể không kết thúc.
+If the downstream pipeline has called `.limit(2)`, subsequent `push` calls are all rejected. Yet the integrator always returns `true`, so the Gatherer keeps consuming inputs and doing work that no longer produces useful results. With an infinite source, the pipeline may never terminate.
 
-Hãy truyền trực tiếp tín hiệu khi mỗi đầu vào tạo một đầu ra:
+Propagate the signal directly when each input produces one output:
 
 ```java
 return downstream.push(element);
 ```
 
-Nếu có điều kiện dừng riêng sau khi phát phần tử hiện tại:
+If there is a custom stop condition after emitting the current element:
 
 ```java
 boolean accepted = downstream.push(element);
 return accepted && !shouldStop(element);
 ```
 
-Khi một integrator phát nhiều kết quả cho một đầu vào, phải ngừng vòng lặp ngay khi một lần `push` trả về `false`:
+When an integrator emits multiple results for one input, exit the loop immediately as soon as any `push` call returns `false`:
 
 ```java
 for (Integer output : outputs) {
@@ -148,9 +148,9 @@ for (Integer output : outputs) {
 return true;
 ```
 
-## 6. Khi không phát kết quả, vẫn có thể tiếp tục
+## 6. When Emitting No Result, You Can Still Continue
 
-Không phải mỗi đầu vào đều tạo ra đầu ra. Với một Gatherer lọc phần tử, nếu phần tử hiện tại không thỏa điều kiện thì chưa có lý do dừng stream:
+Not every input produces an output. For a filtering Gatherer, if the current element does not satisfy the condition, there is no reason to stop the stream:
 
 ```java
 static Gatherer<Integer, ?, Integer> positiveOnly() {
@@ -158,7 +158,7 @@ static Gatherer<Integer, ?, Integer> positiveOnly() {
         (Void unused, Integer element,
          Gatherer.Downstream<? super Integer> downstream) -> {
             if (element <= 0) {
-                // Không phát kết quả, nhưng đầu vào tiếp theo vẫn có thể phù hợp.
+                // Emit no result, but subsequent inputs may still match.
                 return true;
             }
 
@@ -168,23 +168,23 @@ static Gatherer<Integer, ?, Integer> positiveOnly() {
 }
 ```
 
-Quy tắc là: nếu không gọi `push`, integrator tự quyết định có muốn xử lý đầu vào kế tiếp hay không. Nếu có gọi `push`, cần xét giá trị trả về của nó và thường phải truyền `false` lên upstream khi downstream từ chối.
+The rule is: if `push` is not called, the integrator decides for itself whether it wants to process the next input. If `push` is called, examine its return value and typically propagate `false` upstream when downstream rejects.
 
-## 7. `isRejecting()` dùng để làm gì?
+## 7. What Is `isRejecting()` Used For?
 
-`downstream.isRejecting()` cho biết downstream **được biết là** không còn muốn nhận phần tử. Đây là thông tin best-effort:
+`downstream.isRejecting()` indicates whether downstream **is known to** no longer want elements. This is best-effort information:
 
-- Nếu trả về `true`, downstream đã được biết là đang từ chối; trạng thái này không quay lại `false` trên cùng instance.
-- Nếu trả về `false`, điều đó không bảo đảm lần `push` tiếp theo sẽ thành công. Cài đặt mặc định của phương thức trả về `false`, kể cả khi nó không biết downstream có chấp nhận thêm hay không.
-- Kết quả của `push` mới là tín hiệu trực tiếp cho lần phát phần tử hiện tại. Luôn xử lý giá trị trả về của `push`.
+- If it returns `true`, downstream is already known to be rejecting; this state will not revert to `false` on the same instance.
+- If it returns `false`, that does not guarantee the next `push` call will succeed. The default implementation of this method returns `false`, even when it does not know whether downstream will accept more.
+- The return value of `push` is the direct signal for the current emission. Always handle the return value of `push`.
 
-Trong integrator, cách đơn giản và chính xác là truyền kết quả `push` về upstream. Nếu integrator đã làm đúng điều này, nó sẽ không được gọi lại sau khi downstream từ chối; vì vậy kiểm tra `isRejecting()` ở đầu mỗi lần tích hợp thường không cần thiết.
+Inside the integrator, the simplest and most accurate approach is to propagate the result of `push` upstream. If the integrator already does this properly, it will not be called again after downstream rejects; therefore, checking `isRejecting()` at the beginning of each integration call is usually unnecessary.
 
-`isRejecting()` hữu ích hơn trong finisher. Finisher có thể chạy sau khi integrator đã kết thúc, kể cả khi integrator trả về `false`. Nếu downstream đã từ chối trong lúc tích hợp, finisher có thể bỏ qua phép tính tốn kém hoặc không tạo thêm kết quả.
+`isRejecting()` is more useful inside a finisher. The finisher may run after the integrator has finished, even if the integrator returned `false`. If downstream already rejected during integration, the finisher can skip expensive computations or avoid producing extra results.
 
-## 8. Ví dụ: finisher kiểm tra downstream trước khi phát tổng kết
+## 8. Example: Finisher Checks Downstream Before Emitting the Final Summary
 
-Gatherer dưới đây phát tổng lũy kế sau mỗi đầu vào, sau đó phát tổng cuối cùng trong finisher:
+The Gatherer below emits a running total after each input, then emits the final total in the finisher:
 
 ```java
 import java.util.stream.Gatherer;
@@ -201,7 +201,7 @@ static Gatherer<Integer, long[], Long> runningValuesAndFinalSum() {
             }
         ),
         (long[] sum, Gatherer.Downstream<? super Long> downstream) -> {
-            // Tránh phát tổng cuối và làm thêm việc khi downstream đã dừng.
+            // Avoid emitting the final total and doing extra work when downstream has stopped.
             if (!downstream.isRejecting()) {
                 downstream.push(sum[0]);
             }
@@ -223,38 +223,38 @@ System.out.println(
 ); // [1, 3]
 ```
 
-Ở pipeline thứ hai, lần `push` thứ hai bị downstream từ chối vì `limit(2)` đã đủ phần tử. Integrator trả về `false`; sau đó finisher vẫn được gọi. `isRejecting()` cho biết downstream đã từ chối nên finisher bỏ qua việc phát tổng cuối cùng.
+In the second pipeline, the second `push` call is rejected by downstream because `limit(2)` already has enough elements. The integrator returns `false`; afterward, the finisher is still invoked. `isRejecting()` indicates that downstream has rejected, so the finisher skips emitting the final total.
 
-Nếu finisher phát nhiều phần tử, hãy kiểm tra kết quả của từng lần `push` và dừng vòng lặp khi nhận `false`. `isRejecting()` có thể giúp bỏ qua bước chuẩn bị tốn kém trước vòng lặp, nhưng không thay thế việc kiểm tra từng lần `push`.
+If the finisher emits multiple elements, check the result of each `push` call and stop the loop when `false` is returned. `isRejecting()` can help skip expensive preparation before the loop, but it does not replace checking each `push`.
 
-## 9. Chọn đúng loại Integrator
+## 9. Choosing the Right Integrator Type
 
-`Gatherer.Integrator.of(...)` dùng cho integrator có thể trả về `false` để dừng sớm. `Gatherer.Integrator.ofGreedy(...)` đánh dấu một integrator sẽ tiêu thụ toàn bộ đầu vào; loại greedy chỉ có thể truyền tiếp tín hiệu rằng downstream không muốn thêm kết quả.
+`Gatherer.Integrator.of(...)` is used for an integrator that can return `false` to stop early. `Gatherer.Integrator.ofGreedy(...)` marks an integrator that will consume all inputs; a greedy integrator can only forward the signal that downstream wants no more results.
 
-Vì vậy:
+Therefore:
 
-- Dùng `Integrator.of(...)` nếu Gatherer có điều kiện dừng riêng, như ví dụ dừng khi gặp ngưỡng.
-- Dùng `Integrator.ofGreedy(...)` nếu integrator chắc chắn không tự dừng sớm và chỉ cần truyền tín hiệu từ downstream.
-- Không đánh dấu greedy cho một integrator có thể trả về `false` theo điều kiện nghiệp vụ.
+- Use `Integrator.of(...)` if the Gatherer has its own stop condition, such as stopping when hitting a threshold.
+- Use `Integrator.ofGreedy(...)` if the integrator is guaranteed not to self-short-circuit and only needs to forward signals from downstream.
+- Do not mark an integrator as greedy if it can return `false` based on business conditions.
 
-## 10. Checklist khi viết Gatherer
+## 10. Checklist When Writing a Gatherer
 
-- [ ] Mỗi lần gọi `downstream.push(...)` đều được xử lý kết quả trả về.
-- [ ] Khi `push` trả về `false`, integrator trả về `false` và không cố phát thêm kết quả.
-- [ ] Khi Gatherer đạt điều kiện dừng riêng, integrator trả về `false` dù lần `push` gần nhất có thể trả về `true`.
-- [ ] Khi không phát kết quả cho đầu vào hiện tại, chỉ trả về `true` nếu vẫn cần xem đầu vào tiếp theo.
-- [ ] Finisher kiểm tra `isRejecting()` trước công việc tốn kém có thể không còn cần thiết.
-- [ ] Vòng lặp phát nhiều kết quả trong finisher dừng khi `push` trả về `false`.
-- [ ] Chỉ dùng `Integrator.ofGreedy(...)` khi integrator không có điều kiện dừng riêng.
-- [ ] Chỉ thêm combiner khi có thể kết hợp state đúng ngữ nghĩa; nếu không, dùng gatherer tuần tự.
+- [ ] Every call to `downstream.push(...)` handles its return value.
+- [ ] When `push` returns `false`, the integrator returns `false` and does not attempt to emit more results.
+- [ ] When the Gatherer meets its own stop condition, the integrator returns `false` even if the latest `push` returned `true`.
+- [ ] When emitting no result for the current input, return `true` only if you still need to inspect the next input.
+- [ ] The finisher checks `isRejecting()` before expensive work that may no longer be needed.
+- [ ] A loop emitting multiple results in the finisher stops when `push` returns `false`.
+- [ ] Only use `Integrator.ofGreedy(...)` when the integrator has no custom stop condition.
+- [ ] Only add a combiner when states can be merged semantically; otherwise, use a sequential gatherer.
 
-## Trạng thái và tài liệu tham khảo
+## Status and References
 
-Stream Gatherers được hoàn thiện trong Java 24 theo JEP 485. Trên JDK 24 trở lên, ví dụ trong bài không cần cờ preview. JEP 461 (Java 22) và JEP 473 (Java 23) chỉ có ý nghĩa khi đọc hoặc duy trì mã preview cũ.
+Stream Gatherers were finalized in Java 24 via JEP 485. On JDK 24 and later, the examples in this article require no preview flags. JEP 461 (Java 22) and JEP 473 (Java 23) are only relevant when reading or maintaining legacy preview code.
 
-- [JEP 485 – Stream Gatherers](https://openjdk.org/jeps/485): phiên bản chính thức từ Java 24.
-- [Oracle JDK 24 Release Notes – Stream Gatherers](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): xác nhận Stream Gatherers được đưa vào thư viện Java 24.
-- [Java SE 27 API – Gatherer.Downstream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): hợp đồng của `push` và `isRejecting`.
-- [Java SE 27 API – Gatherer.Integrator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): ý nghĩa giá trị boolean của integrator và `ofGreedy`.
-- [Java SE 27 API – Gatherer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): vòng đời initializer, integrator, combiner, finisher và quy tắc short-circuit.
-- [Dev.java – The Gatherer API](https://dev.java/learn/api/streams/gatherers/): cách truyền tín hiệu từ downstream, xử lý từ chối và dùng `isRejecting()` trong finisher.
+- [JEP 485 – Stream Gatherers](https://openjdk.org/jeps/485): official release starting in Java 24.
+- [Oracle JDK 24 Release Notes – Stream Gatherers](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): confirms Stream Gatherers inclusion in the Java 24 library.
+- [Java SE 27 API – Gatherer.Downstream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): contract of `push` and `isRejecting`.
+- [Java SE 27 API – Gatherer.Integrator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): meaning of integrator boolean return values and `ofGreedy`.
+- [Java SE 27 API – Gatherer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): lifecycle of initializer, integrator, combiner, finisher, and short-circuit rules.
+- [Dev.java – The Gatherer API](https://dev.java/learn/api/streams/gatherers/): propagating signals from downstream, handling rejection, and using `isRejecting()` in finishers.

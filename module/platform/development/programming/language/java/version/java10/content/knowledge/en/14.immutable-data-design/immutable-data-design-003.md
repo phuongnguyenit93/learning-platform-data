@@ -1,30 +1,30 @@
-# Ranh giới giữa quyền sở hữu cấu trúc và quyền sở hữu phần tử trong thiết kế dữ liệu chỉ đọc (Java 10+)
+# Boundary Between Structural Ownership and Element Ownership in Read-Only Data Design (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi thiết kế API Java trả về một `List`, `Set` hoặc `Map` **chỉ đọc**, câu hỏi “người gọi có thể sửa collection không?” mới giải quyết **một phần** vấn đề. Cần hỏi thêm: “**ai còn quyền thay đổi các object được chứa trong collection?**”.
+When designing a Java API that returns a **read-only** `List`, `Set`, or `Map`, asking “can the caller modify the collection?” only solves **part** of the problem. You must also ask: “**who still has the right to mutate the objects contained in the collection?**”
 
-Ví dụ:
+Example:
 
 ```java
-var item = new MutableItem("P1", "Bản nháp");
+var item = new MutableItem("P1", "Draft");
 var items = java.util.List.of(item);
 ```
 
-`List.of` (Java 9+) trả về một `List` không thể thay đổi cấu trúc qua API `List`. Nhưng nếu `MutableItem` có phương thức `rename`, người đang giữ reference `item` vẫn có thể thay đổi tên mà người đọc `items.get(0)` quan sát được. Vì vậy, **collection không sửa được không đồng nghĩa đồ thị dữ liệu bên trong đã bất biến**.
+`List.of` (Java 9+) returns a `List` whose structure cannot be changed through the `List` API. However, if `MutableItem` has a `rename` method, anyone still holding the `item` reference can change the name observed by readers of `items.get(0)`. Therefore, **an unmodifiable collection does not mean the internal data graph is immutable**.
 
-Từ Java 10, `List.copyOf`, `Set.copyOf` và `Map.copyOf` giúp lấy kết quả *unmodifiable* từ một collection/map nguồn; tuy vậy các phương thức này **không thực hiện deep copy** mọi phần tử. Bài học phân biệt rạch ròi:
+Since Java 10, `List.copyOf`, `Set.copyOf`, and `Map.copyOf` provide *unmodifiable* results from a source collection/map; however, these methods **do not deep-copy** every element. This lesson draws a clear distinction between:
 
-- **Quyền sở hữu cấu trúc (*structural ownership*)**: ai được thêm, xóa, đổi vị trí, thay phần tử hoặc sửa ánh xạ khóa–giá trị?
-- **Quyền sở hữu phần tử (*element ownership*)**: ai đang giữ reference đến các object nằm trong collection, và ai có quyền thay đổi trạng thái các object đó?
-- **Ranh giới API**: khi dữ liệu đi từ bên gọi vào một đối tượng, hoặc được trả ra ngoài, những reference nào vẫn được chia sẻ?
-- **Giá trị snapshot thực tế**: muốn một kết quả ổn định chỉ về *cấu trúc*, hay cả về *trạng thái lồng nhau*?
+- **Structural ownership**: who may add, remove, reorder, replace elements, or modify key–value mappings?
+- **Element ownership**: who holds references to objects inside the collection, and who has the right to mutate those objects' state?
+- **API boundaries**: when data enters an object from a caller, or is returned outward, which references remain shared?
+- **Practical snapshot value**: do you want a result stable only in *structure*, or also in *nested state*?
 
-Đây là nguyên tắc thiết kế vẫn áp dụng với Java hiện hành, không phụ thuộc lớp triển khai nội bộ của JDK.
+These design principles still apply in current Java and do not depend on internal JDK implementation classes.
 
-## 2. Java không có cơ chế ownership tự động cho mọi reference
+## 2. Java Has No Automatic Ownership Mechanism for Every Reference
 
-Trong Java, các biến có kiểu tham chiếu trỏ tới object. Khi hai biến trỏ đến cùng object, đây là tình huống **aliasing**:
+In Java, reference-typed variables point to objects. When two variables point to the same object, this is **aliasing**:
 
 ```java
 var source = new java.util.ArrayList<String>();
@@ -34,60 +34,60 @@ alias.add("A");
 System.out.println(source); // [A]
 ```
 
-`source` và `alias` cùng tham chiếu một `ArrayList`, nên sửa qua biến nào cũng thay đổi cùng object.
+`source` and `alias` reference the same `ArrayList`, so modifying through either variable changes the same object.
 
-Từ “quyền sở hữu” trong bài là **quy ước thiết kế và hợp đồng API**, không phải một từ khóa `owner` của Java hay cơ chế bắt buộc tương tự *linear types*. Java không tự cấm mọi alias; muốn bảo vệ dữ liệu, lập trình viên phải thiết kế **hợp đồng mutability**, encapsulation và defensive copying phù hợp.
+The word “ownership” in this lesson is a **design convention and API contract**, not a Java `owner` keyword or an enforced mechanism like *linear types*. Java does not automatically forbid aliasing; to protect data, developers must design appropriate **mutability contracts**, encapsulation, and defensive copying.
 
-Đối với collection, cần nhìn hai tầng:
+For collections, look at two layers:
 
 ```text
-Reference của người gọi
+Caller's reference
        |
        v
-Collection / cấu trúc danh sách
-       |-- tham chiếu --> Element A (có thể mutable)
-       |-- tham chiếu --> Element B (có thể mutable)
-       |-- tham chiếu --> Element C (có thể mutable)
+Collection / list structure
+       |-- reference --> Element A (possibly mutable)
+       |-- reference --> Element B (possibly mutable)
+       |-- reference --> Element C (possibly mutable)
               ^
               |
-    Reference khác vẫn có thể giữ Element C
+    Another reference may still hold Element C
 ```
 
-Dù reference của người gọi không được quyền `add`/`remove`, reference khác đến **Element C** vẫn có thể sửa object đó. Vì vậy, “đã chặn sửa List” và “đã chặn sửa trạng thái của các phần tử” là **hai bảo đảm khác nhau**.
+Even if the caller's reference is denied `add`/`remove`, another reference to **Element C** can still modify that object. Thus, “blocking List modification” and “blocking modification of element state” are **two different guarantees**.
 
-## 3. Các thao tác nào thuộc về cấu trúc, thao tác nào thuộc về phần tử?
+## 3. Which Operations Belong to Structure, and Which Belong to Elements?
 
-Giả sử có `List<MutableItem>` với các object `MutableItem` có trường `label` có thể thay đổi.
+Suppose we have a `List<MutableItem>` with `MutableItem` objects having a mutable `label` field.
 
-| Thao tác | Nó tác động lên tầng nào? | Nếu dùng `List.copyOf` thì sao? |
+| Operation | Which layer does it affect? | What happens with `List.copyOf`? |
 | --- | --- | --- |
-| `list.add(item)` | Cấu trúc List: thêm một phần tử | Bị từ chối với `UnsupportedOperationException` |
-| `list.remove(0)` | Cấu trúc List: xóa reference | Bị từ chối |
-| `list.set(0, another)` | Cấu trúc List: thay reference tại vị trí | Bị từ chối |
-| `list.sort(...)` | Thứ tự các reference trong List | Bị từ chối với List không sửa được |
-| `list.get(0)` | Đọc reference của phần tử | Hợp lệ |
-| `list.get(0).rename("Mới")` | **Trạng thái bên trong phần tử** | Có thể hợp lệ nếu `MutableItem.rename` cho phép |
-| `item.rename("Mới")` qua một alias khác | Trạng thái phần tử, ngoài List | Vẫn có thể thay đổi thứ mà List quan sát |
-| `list.get(0).details().put(...)` | Dữ liệu lồng bên trong phần tử | Có thể thay đổi nếu accessor trả ra một Map mutable |
+| `list.add(item)` | List structure: adds an element | Rejected with `UnsupportedOperationException` |
+| `list.remove(0)` | List structure: removes a reference | Rejected |
+| `list.set(0, another)` | List structure: replaces the reference at position | Rejected |
+| `list.sort(...)` | Order of references in the List | Rejected on an unmodifiable List |
+| `list.get(0)` | Reads the element reference | Allowed |
+| `list.get(0).rename("New")` | **Internal state of the element** | Allowed if `MutableItem.rename` permits it |
+| `item.rename("New")` via another alias | Element state, outside the List | Can still change what the List observes |
+| `list.get(0).details().put(...)` | Nested data inside the element | Can mutate if the accessor returns a mutable Map |
 
-Điểm mấu chốt: một unmodifiable List **không có quyền ngăn mọi phương thức của object phần tử**. Nó chỉ đảm bảo các phép thay đổi List theo hợp đồng của nó không được thực hiện.
+Key takeaway: an unmodifiable `List` **has no authority to block methods on element objects**. It only ensures that List-modifying operations under its own contract are not performed.
 
-Với `Map<K,V>`, ngoài cấu trúc ánh xạ (`put`, `remove`, `replace`), còn có trạng thái của **khóa** và **giá trị**. Với `Set<E>`, object phần tử chính là thứ dùng cho kiểm tra membership/uniqueness. Các tầng sở hữu này phải được xem xét riêng.
+For `Map<K,V>`, beyond mapping structure (`put`, `remove`, `replace`), there is the state of **keys** and **values**. For `Set<E>`, element objects are themselves what membership/uniqueness checks rely on. These ownership layers must be examined separately.
 
-## 4. Ba kiểu chia sẻ collection cần phân biệt
+## 4. Three Ways of Sharing a Collection to Distinguish
 
-### 4.1. Alias trực tiếp của collection mutable
+### 4.1. Direct Alias to a Mutable Collection
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A"));
-var exposed = source; // Cùng một object
+var exposed = source; // Same object
 exposed.add("B");
 System.out.println(source); // [A, B]
 ```
 
-Người gọi có thể sửa **cấu trúc** qua `exposed`. Đây không phải API chỉ đọc. Cả hai bên đều nắm reference đến cùng collection.
+The caller can modify **structure** via `exposed`. This is not a read-only API. Both sides hold references to the same collection.
 
-### 4.2. `Collections.unmodifiableList`: khóa thao tác qua view, không tách cấu trúc
+### 4.2. `Collections.unmodifiableList`: Locks Operations Through the View, Does Not Detach Structure
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A"));
@@ -97,11 +97,11 @@ source.add("B");
 System.out.println(view); // [A, B]
 ```
 
-`view.add("C")` sẽ ném `UnsupportedOperationException`. Nhưng nguồn `source` vẫn thuộc bên đang nắm nó và có thể sửa; view **đọc xuyên qua (*read through*)** tới backing list. Khi `source` thêm `"B"`, `view` nhìn thấy.
+`view.add("C")` throws `UnsupportedOperationException`. Yet `source` still belongs to whoever holds it and can be modified; the view **reads through** to the backing list. When `source` adds `"B"`, `view` sees it.
 
-Đây là lựa chọn hợp lý nếu API **chủ động muốn cung cấp một view chỉ đọc nhưng luôn phản ánh trạng thái cập nhật của nguồn**. Nó **không** phải lựa chọn đúng nếu API hứa rằng dữ liệu không đổi kể từ lúc trả về.
+This is a reasonable choice if the API **intentionally wants to provide a read-only view that always reflects source updates**. It is **not** the right choice if the API promises the data will not change after being returned.
 
-### 4.3. `List.copyOf`: tách cấu trúc nguồn sau thời điểm copy
+### 4.3. `List.copyOf`: Detaches Source Structure After Copy Time
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A"));
@@ -111,25 +111,25 @@ source.add("B");
 System.out.println(snapshot); // [A]
 ```
 
-`List.copyOf` (Java 10+) trả một List **không sửa được** chứa các phần tử theo thứ tự duyệt của nguồn tại thời điểm tạo. Thay đổi **cấu trúc** của `source` sau đó không được phản ánh vào `snapshot`.
+`List.copyOf` (Java 10+) returns an **unmodifiable** List containing elements in the source's iteration order at creation time. Later **structural** changes to `source` are not reflected in `snapshot`.
 
-Tuy nhiên, `snapshot` chỉ có bảo đảm snapshot ở **tầng cấu trúc**. Nếu phần tử chứa object mutable, các **reference phần tử** vẫn được chia sẻ. Không được gọi đây là deep copy.
+However, `snapshot` only provides a snapshot guarantee at the **structural layer**. If elements contain mutable objects, **element references** are still shared. This must not be called a deep copy.
 
-### 4.4. Bảng chọn theo hợp đồng
+### 4.4. Contract-Based Selection Table
 
-| Cách tạo reference trả ra | Người gọi có thể sửa cấu trúc qua kết quả? | Nguồn thêm/xóa phần tử sau đó có phản ánh vào kết quả? | Object phần tử được sao chép sâu? |
+| How the returned reference is created | Can the caller modify structure via the result? | Are later source additions/removals reflected in the result? | Are element objects deep-copied? |
 | --- | --- | --- | --- |
-| `return source;` với `ArrayList` mutable | Có | Có, vì cùng object | Không |
-| `return Collections.unmodifiableList(source);` | Không | **Có thể có**, vì backing vẫn là `source` | Không |
-| `return List.copyOf(source);` | Không | **Không** đối với thay đổi cấu trúc sau khi copy | Không |
-| `return Collections.unmodifiableList(new ArrayList<>(source));` | Không | Không với thay đổi cấu trúc của `source` sau copy, nếu bản copy không bị lộ ra ngoài | Không |
-| Chuyển phần tử thành **immutable value/DTO**, rồi `List.copyOf` | Không | Không với cấu trúc nguồn; trạng thái DTO cũng có thể ổn định | Chỉ phần dữ liệu đã chủ động chuyển thành value bất biến |
+| `return source;` with mutable `ArrayList` | Yes | Yes, because it is the same object | No |
+| `return Collections.unmodifiableList(source);` | No | **Possibly yes**, because the backing list is still `source` | No |
+| `return List.copyOf(source);` | No | **No** for structural changes after copying | No |
+| `return Collections.unmodifiableList(new ArrayList<>(source));` | No | No for structural changes to `source` after copying, if the copy is not exposed | No |
+| Convert elements to **immutable value/DTO**, then `List.copyOf` | No | No for source structure; DTO state can also be stable | Only the data intentionally converted into immutable values |
 
-**Lưu ý:** nếu `source` vốn là unmodifiable List phù hợp, `List.copyOf(source)` **được phép tái sử dụng chính object List**, không bảo đảm tạo instance mới. Điều đó không làm yếu hợp đồng về nội dung và tính unmodifiable. Đừng assert `snapshot != source` như một yêu cầu của API.
+**Note:** if `source` is already a suitable unmodifiable List, `List.copyOf(source)` **is allowed to reuse the same List object** and does not guarantee creating a new instance. That does not weaken the content or unmodifiability contract. Do not assert `snapshot != source` as an API requirement.
 
-## 5. Vì sao `List.copyOf` vẫn có thể cho thấy phần tử thay đổi?
+## 5. Why `List.copyOf` Can Still Show Changed Elements
 
-Xét một object với thuộc tính mutable:
+Consider an object with a mutable property:
 
 ```java
 class MutableItem {
@@ -149,35 +149,35 @@ class MutableItem {
 }
 ```
 
-Trong một phương thức chứa các lệnh sau:
+Inside a method containing these statements:
 
 ```java
-var item = new MutableItem("Cũ");
+var item = new MutableItem("Old");
 var source = new java.util.ArrayList<MutableItem>();
 source.add(item);
 
 var snapshot = java.util.List.copyOf(source);
 
-source.clear();        // Cấu trúc source thay đổi
-item.rename("Mới");    // Trạng thái object item thay đổi
+source.clear();        // Source structure changes
+item.rename("New");    // State of object item changes
 
 System.out.println(snapshot.size());         // 1
-System.out.println(snapshot.get(0).label()); // Mới
+System.out.println(snapshot.get(0).label()); // New
 ```
 
-Hai đoạn trên là **mã minh họa**, cần đặt định nghĩa lớp và câu lệnh vào ngữ cảnh Java thích hợp; chương trình độc lập hoàn chỉnh ở phần sau.
+These two snippets are **illustrative code**; the class definition and statements must be placed in a suitable Java context, and a complete standalone program follows later.
 
-Vì sao có kết quả đó?
+Why does that happen?
 
-1. `List.copyOf` tách cấu trúc khỏi thao tác `source.clear()` nên snapshot vẫn có một phần tử.
-2. `snapshot.get(0)` là reference tới **chính object `item`** đã có trước đó.
-3. `item.rename("Mới")` đổi trạng thái object đó, nên `snapshot.get(0).label()` đọc được `"Mới"`.
+1. `List.copyOf` detached the structure from `source.clear()`, so `snapshot` still has one element.
+2. `snapshot.get(0)` is a reference to **the exact same `item` object** created earlier.
+3. `item.rename("New")` mutated that object's state, so `snapshot.get(0).label()` reads `"New"`.
 
-Do đó, **sao chép một collection không đồng nghĩa sao chép object được chứa**. Đây là sự khác nhau giữa *shallow copy* (sao chép cấu trúc/references) và *deep copy* hoặc *immutable projection* (xử lý toàn bộ dữ liệu cần giữ ổn định).
+Hence, **copying a collection is not the same as copying the objects it holds**. This is the difference between a *shallow copy* (copying structure/references) and a *deep copy* or *immutable projection* (handling all data that must stay stable).
 
-## 6. Ranh giới ownership khi nhận dữ liệu vào một class
+## 6. Ownership Boundaries When Receiving Data into a Class
 
-Giả sử một class xây dựng cấu hình từ danh sách đầu vào:
+Suppose a class builds configuration from an input list:
 
 ```java
 final class BadCatalog {
@@ -189,11 +189,11 @@ final class BadCatalog {
 }
 ```
 
-Dù `items` được khai báo `final`, điều đó chỉ có nghĩa **field không thể được gán sang reference khác sau khi khởi tạo**. Nó **không** làm object List hoặc các phần tử của List bất biến. Người gọi vẫn có thể `input.add(...)`, `input.remove(...)` hoặc sửa trạng thái phần tử; `BadCatalog` thấy cùng dữ liệu thay đổi.
+Even though `items` is declared `final`, that only means **the field cannot be reassigned to another reference after initialization**. It does **not** make the List object or its elements immutable. The caller can still call `input.add(...)`, `input.remove(...)`, or mutate element state; `BadCatalog` observes the same changing data.
 
-### 6.1. Bảo vệ cấu trúc đầu vào
+### 6.1. Protecting Input Structure
 
-Một bước cải thiện:
+One step better:
 
 ```java
 final class ShallowCatalog {
@@ -205,19 +205,19 @@ final class ShallowCatalog {
 }
 ```
 
-`ShallowCatalog` không phản ánh thay đổi thêm/xóa phần tử trên `input` sau khi khởi tạo. Tuy nhiên, **nó vẫn chia sẻ các object `MutableItem`** với người gọi.
+`ShallowCatalog` does not reflect additions or removals on `input` after initialization. However, **it still shares the `MutableItem` objects** with the caller.
 
-Nếu yêu cầu là “Catalog luôn hiển thị nhãn tại thời điểm khởi tạo”, thiết kế này **chưa đủ**.
+If the requirement is “Catalog always displays the labels as of initialization time,” this design is **not enough**.
 
-### 6.2. Bảo vệ cả trạng thái được công bố
+### 6.2. Protecting the Published State as Well
 
-Thay vì giữ reference đến object mutable bên ngoài, ta chuyển các dữ liệu cần thiết thành một giá trị bất biến:
+Instead of holding references to external mutable objects, convert the needed data into an immutable value:
 
 ```java
 record ItemView(String code, String label) {}
 ```
 
-`ItemView` ở đây chỉ chứa hai `String` vốn bất biến. Trong constructor, thay mỗi `MutableItem` nguồn bằng một `ItemView` mới lấy giá trị hiện có:
+`ItemView` here holds only two `String` values, which are inherently immutable. In the constructor, replace each source `MutableItem` with a new `ItemView` capturing the current values:
 
 ```java
 var converted = new java.util.ArrayList<ItemView>();
@@ -227,31 +227,31 @@ for (var item : input) {
 var snapshot = java.util.List.copyOf(converted);
 ```
 
-Khi người gọi sửa một `MutableItem` nguồn sau đó, `ItemView` đã tạo **không đổi**. Bây giờ ta bảo vệ cả:
+When the caller mutates a source `MutableItem` afterward, the created `ItemView` **does not change**. Now we protect both:
 
-- **cấu trúc**: `snapshot` không cho thay đổi phần tử;
-- **các giá trị thuộc API này**: `ItemView` giữ `code` và `label` bằng những `String` không thể sửa nội tại.
+- **structure**: `snapshot` disallows changing elements;
+- **values belonging to this API**: `ItemView` stores `code` and `label` as intrinsically unmodifiable `String`s.
 
-Đây là một **immutable projection**: chỉ trích xuất dữ liệu cần thiết thành kiểu mới, không nhất thiết phải sao chép toàn bộ đồ thị object nguồn. Nếu object còn chứa collection lồng nhau, mảng hoặc component mutable khác, phải xử lý từng tầng cần bảo vệ; chỉ dùng `record` không làm chúng bất biến sâu.
+This is an **immutable projection**: extracting only the needed data into a new type without necessarily copying the entire source object graph. If the object also contains nested collections, arrays, or other mutable components, each layer requiring protection must be handled; merely using `record` does not make them deeply immutable.
 
-**Quan trọng với đồng thời:** việc đọc nguồn để xây snapshot cần được thực hiện trong thời điểm nguồn ổn định hoặc dưới cơ chế phối hợp phù hợp; `List.copyOf` và vòng lặp chuyển đổi không tự tạo một snapshot nguyên tử nếu bên khác đang sửa dữ liệu cùng lúc.
+**Important for concurrency:** reading the source to build a snapshot must happen while the source is stable or under proper coordination; `List.copyOf` and the conversion loop do not automatically produce an atomic snapshot if another party is modifying the data at the same time.
 
-## 7. Ranh giới ownership khi trả dữ liệu ra khỏi class
+## 7. Ownership Boundaries When Returning Data from a Class
 
-Sau khi lưu một danh sách dữ liệu nội bộ, class có thể thiết kế accessor theo hợp đồng:
+After storing an internal data list, a class can design its accessor according to the contract:
 
-### 7.1. Trả trực tiếp danh sách mutable nội bộ — rò rỉ cấu trúc
+### 7.1. Returning the Internal Mutable List Directly — Structural Leak
 
 ```java
-// Không nên dùng nếu class cần sở hữu cấu trúc độc quyền:
+// Avoid if the class needs exclusive structural ownership:
 List<ItemView> getItems() {
     return mutableInternalItems;
 }
 ```
 
-Người nhận có thể `add`/`clear` và làm thay đổi state của class từ bên ngoài.
+Recipients can call `add`/`clear` and mutate the class's state from outside.
 
-### 7.2. Trả một view không sửa được của danh sách nội bộ
+### 7.2. Returning an Unmodifiable View of the Internal List
 
 ```java
 List<ItemView> getItems() {
@@ -259,9 +259,9 @@ List<ItemView> getItems() {
 }
 ```
 
-Người nhận không sửa qua view được; nhưng nếu class chủ sở hữu vẫn sửa `mutableInternalItems`, người nhận **có thể thấy những cập nhật đó**. Đây là hợp đồng *live read-only view*, không phải snapshot.
+Recipients cannot modify through the view; however, if the owning class continues to modify `mutableInternalItems`, recipients **can see those updates**. This is a *live read-only view* contract, not a snapshot.
 
-### 7.3. Trả snapshot cấu trúc
+### 7.3. Returning a Structural Snapshot
 
 ```java
 List<ItemView> getItems() {
@@ -269,17 +269,17 @@ List<ItemView> getItems() {
 }
 ```
 
-Kết quả không phản ánh thêm/xóa phần tử sau đó từ `mutableInternalItems`. Với các `ItemView` bất biến như ví dụ này, kết quả là một **snapshot giá trị ổn định của những trường đã được mô hình hóa**.
+The result does not reflect later additions/removals from `mutableInternalItems`. With immutable `ItemView` elements like in this example, the result is a **stable value snapshot of the modeled fields**.
 
-### 7.4. Đã lưu dữ liệu bất biến thì có thể trả cùng reference
+### 7.4. If Immutable Data Is Already Stored, the Same Reference Can Be Returned
 
-Nếu class đã khởi tạo:
+If the class has already initialized:
 
 ```java
 private final List<ItemView> items;
 ```
 
-và **không có alias mutable của cấu trúc/phần tử** làm sai hợp đồng, accessor có thể trả:
+and **no mutable alias to the structure/elements exists** that could violate the contract, the accessor can return:
 
 ```java
 List<ItemView> items() {
@@ -287,39 +287,39 @@ List<ItemView> items() {
 }
 ```
 
-Không cần sao chép mỗi lần chỉ để “cho chắc”; điều cốt lõi là **đối tượng đã được bảo vệ đúng từ lúc tạo** và không có đường sửa ngầm khác. Nếu `ItemView` chứa một `List` mutable hoặc `byte[]` mà accessor trả nguyên trạng, đánh giá phải thay đổi.
+There is no need to copy on every call just “to be safe”; the key is that **the object was properly protected at creation** and there is no hidden mutation path. If `ItemView` contained a mutable `List` or `byte[]` that its accessor returned as-is, that assessment would change.
 
-## 8. Mảng, List lồng nhau và record: `final` không đủ
+## 8. Arrays, Nested Lists, and Records: `final` Is Not Enough
 
-### 8.1. Mảng luôn có thể thay đổi phần tử
+### 8.1. Array Elements Can Always Be Mutated
 
 ```java
 final class Packet {
     private final byte[] data;
 
     Packet(byte[] input) {
-        this.data = input.clone(); // Sao chép lúc nhận vào
+        this.data = input.clone(); // Copy on receipt
     }
 
     byte[] data() {
-        return data.clone();       // Sao chép khi trả ra
+        return data.clone();       // Copy on return
     }
 }
 ```
 
-Đây là một class minh họa độc lập về ownership mảng. Nếu constructor chỉ gán `this.data = input`, người gọi vẫn sửa mảng bên trong bằng reference `input`. Nếu accessor trả `return data;`, người nhận sửa được chính mảng nội bộ. **Sao chép ở cả hai ranh giới** tránh hai đường rò rỉ đó.
+This is a standalone illustrative class on array ownership. If the constructor only assigns `this.data = input`, the caller can still mutate the internal array via the `input` reference. If the accessor returns `return data;`, the recipient can mutate the internal array directly. **Copying at both boundaries** closes both leak paths.
 
-Phép `clone()` ở đây phù hợp cho `byte[]` vì các phần tử là primitive. Với mảng chứa object mutable, clone mảng **chỉ sao chép cấu trúc mảng**, còn phần tử vẫn dùng chung reference; cần đánh giá từng object.
+`clone()` is suitable here for `byte[]` because the elements are primitives. For an array containing mutable objects, cloning the array **only copies the array structure**, while elements still share references; each object must be evaluated.
 
-### 8.2. Record có field `final` nhưng component có thể mutable
+### 8.2. Records Have `final` Fields, but Components Can Be Mutable
 
-`record` trở thành tính năng chính thức từ Java 16. Nó rất hữu ích để biểu diễn dữ liệu, nhưng:
+`record` became a standard feature in Java 16. It is very useful for representing data, yet:
 
 ```java
 record UnsafeRecord(java.util.List<String> tags) {}
 ```
 
-Record này có field `tags` final nhưng **không tự bảo vệ List đầu vào**:
+This record has a final `tags` field, yet **does not automatically protect the input List**:
 
 ```java
 var input = new java.util.ArrayList<>(
@@ -331,7 +331,7 @@ input.add("beta");
 System.out.println(unsafe.tags()); // [alpha, beta]
 ```
 
-Một cách làm tốt hơn với component List là defensive copy trong compact constructor:
+A better approach for a `List` component is defensive copying in a compact constructor:
 
 ```java
 record SafeRecord(java.util.List<String> tags) {
@@ -341,13 +341,13 @@ record SafeRecord(java.util.List<String> tags) {
 }
 ```
 
-Khi đó `SafeRecord` cất một List không sửa được, tách khỏi việc thêm/xóa phần tử trên `input` sau khi tạo. Vì phần tử là `String` bất biến, ví dụ này đạt hợp đồng dữ liệu ổn định theo giá trị. Với `List<MutableItem>`, vẫn phải chuyển phần tử mutable hoặc tạo bản sao đúng nghĩa cho từng phần tử.
+Then `SafeRecord` stores an unmodifiable List, detached from additions/removals on `input` after creation. Because elements are immutable `String`s, this example achieves a value-stable data contract. With `List<MutableItem>`, you still need to convert mutable elements or make proper copies of each element.
 
-**Phân biệt phiên bản:** `List.copyOf` có từ Java 10; `record` có từ Java 16 và được dùng trong ví dụ Java 17+ vì là tính năng ổn định, còn áp dụng hiện nay. Với codebase bắt buộc chạy Java 10, có thể thay record bằng class `final` có các field private final, constructor và accessor được thiết kế tương đương.
+**Version note:** `List.copyOf` has existed since Java 10; `record` has existed since Java 16 and is used in Java 17+ examples because it is a stable feature still applicable today. For a codebase constrained to Java 10, you can replace the record with a `final` class having private final fields, constructor, and accessor designed equivalently.
 
-## 9. Ví dụ Java 17+ đầy đủ: ba ranh giới, ba kết quả
+## 9. Complete Java 17+ Example: Three Boundaries, Three Outcomes
 
-Lưu toàn bộ nội dung sau vào tệp **`OwnershipBoundaryDemo.java`**:
+Save the entire content below into the file **`OwnershipBoundaryDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -379,7 +379,7 @@ public class OwnershipBoundaryDemo {
         }
     }
 
-    // Hai String là giá trị bất biến.
+    // Both Strings are immutable values.
     record ItemView(String code, String label) {}
 
     static final class Catalog {
@@ -414,13 +414,13 @@ public class OwnershipBoundaryDemo {
         var input = new ArrayList<MutableItem>();
         input.add(item);
 
-        // View thấy thay đổi của backing list.
+        // View sees changes to the backing list.
         var liveView = Collections.unmodifiableList(input);
 
-        // Snapshot cấu trúc nhưng vẫn giữ reference MutableItem.
+        // Structural snapshot, yet still holds the MutableItem reference.
         var shallow = List.copyOf(input);
 
-        // Snapshot các giá trị thành ItemView bất biến.
+        // Value snapshot into immutable ItemView instances.
         var catalog = new Catalog(input);
 
         input.add(new MutableItem("P2", "second"));
@@ -434,7 +434,7 @@ public class OwnershipBoundaryDemo {
         System.out.println(
                 "catalogLabel=" + catalog.entries().get(0).label());
 
-        // Record không mặc nhiên sao chép List component.
+        // Record does not automatically copy a List component.
         var tags = new ArrayList<>(List.of("alpha"));
         var unsafe = new UnsafeRecord(tags);
         var safe = new SafeRecord(tags);
@@ -458,14 +458,14 @@ public class OwnershipBoundaryDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 OwnershipBoundaryDemo.java
 java OwnershipBoundaryDemo
 ```
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ```text
 inputSize=2
@@ -480,133 +480,133 @@ shallowAddRejected=true
 recordAddRejected=true
 ```
 
-### Phân tích theo từng tầng ownership
+### Analysis by Ownership Layer
 
-1. `inputSize=2`: chủ sở hữu `input` đã thêm sản phẩm thứ hai.
-2. `viewSize=2`: `Collections.unmodifiableList(input)` chỉ chặn sửa qua view, **không tách** khỏi list nguồn.
-3. `shallowSize=1`: `List.copyOf(input)` đã tách **cấu trúc** tại thời điểm sao chép; việc thêm phần tử về sau không được phản ánh.
-4. `shallowLabel=new`: object `MutableItem` đầu tiên vẫn được chia sẻ giữa `item` và `shallow.get(0)`; thay đổi trường `label` được nhìn thấy.
-5. `catalogSize=1` và `catalogLabel=old`: `Catalog` tạo `ItemView` mới, chứa hai chuỗi bất biến được chụp tại thời điểm khởi tạo, rồi khóa cấu trúc bằng `List.copyOf`. Những thay đổi sau đó của `input` hoặc `item` không ảnh hưởng các giá trị đã công bố.
-6. `recordUnsafe=[alpha, beta]`: record không tự sao chép List component, nên giữ alias mutable. `recordSafe=[alpha]`: compact constructor đã tạo snapshot bằng `List.copyOf`.
-7. Hai dòng cuối chứng minh `shallow` và `safe.tags()` đều **không sửa được qua reference trả về**.
+1. `inputSize=2`: the owner of `input` added a second product.
+2. `viewSize=2`: `Collections.unmodifiableList(input)` only blocks modification through the view; it **does not detach** from the source list.
+3. `shallowSize=1`: `List.copyOf(input)` detached the **structure** at copy time; later element additions are not reflected.
+4. `shallowLabel=new`: the first `MutableItem` object is still shared between `item` and `shallow.get(0)`; the `label` field change is visible.
+5. `catalogSize=1` and `catalogLabel=old`: `Catalog` created new `ItemView` objects holding two immutable strings captured at initialization, then locked the structure with `List.copyOf`. Later changes to `input` or `item` do not affect the published values.
+6. `recordUnsafe=[alpha, beta]`: the record did not automatically copy its `List` component, so it retained the mutable alias. `recordSafe=[alpha]`: the compact constructor created a snapshot using `List.copyOf`.
+7. The last two lines prove that both `shallow` and `safe.tags()` **cannot be modified through the returned reference**.
 
-Ví dụ này có thể chạy ổn định trên Java 17+, không dùng tính năng preview. Các factory `List.of`/`List.copyOf` vẫn thuộc API hiện hành.
+This example runs reliably on Java 17+ and uses no preview features. The `List.of`/`List.copyOf` factories belong to current APIs.
 
-## 10. Với `Map` và `Set`, ownership phần tử có thể làm sai cả tra cứu
+## 10. With `Map` and `Set`, Element Ownership Can Break Lookups Too
 
-### 10.1. Mutable key của Map
+### 10.1. Mutable Keys in a Map
 
-`Map.copyOf` (Java 10+) trả một Map unmodifiable; tuy nhiên nó **không clone khóa và giá trị**. Nếu khóa là object mutable và việc sửa object làm thay đổi `equals`/`hashCode`, khả năng tra cứu có thể bị phá vỡ.
+`Map.copyOf` (Java 10+) returns an unmodifiable Map; however, it **does not clone keys and values**. If a key is a mutable object and mutating the object changes `equals`/`hashCode`, lookup behavior can break.
 
 ```java
-// Ví dụ về thiết kế cần tránh:
-// key có hashCode() dựa trên trường code mutable.
-// Map.copyOf(source) không làm key trở nên bất biến.
-// Nếu code bị sửa sau khi tạo Map, việc get(key) có thể bất thường.
+// Example of a design to avoid:
+// a key whose hashCode() depends on a mutable code field.
+// Map.copyOf(source) does not make the key immutable.
+// If code is modified after creating the Map, get(key) may behave abnormally.
 ```
 
-Java `Map` cũng cảnh báo không được dựa vào hành vi khi một key bị sửa theo cách ảnh hưởng so sánh `equals` lúc đang được dùng làm khóa. Để API chỉ đọc ổn định, ưu tiên **khóa bất biến về mặt giá trị** (ví dụ `String`), hoặc ánh xạ object nguồn sang một kiểu khóa bất biến trước khi tạo bản sao.
+Java's `Map` also warns against relying on behavior when a key is mutated in a manner that affects `equals` comparisons while serving as a key. For a stable read-only API, prefer **value-immutable keys** (such as `String`), or map the source object to an immutable key type before creating the copy.
 
-### 10.2. Mutable value của Map
+### 10.2. Mutable Values in a Map
 
-`Map.copyOf` không cho thay ánh xạ qua `put`, nhưng một giá trị `V` là object mutable vẫn có thể đổi trạng thái qua reference khác. Nếu nhu cầu là snapshot các giá trị, hãy chuyển giá trị sang immutable DTO trước khi gọi `Map.copyOf`.
+`Map.copyOf` forbids changing mappings via `put`, yet a `V` value that is a mutable object can still change state through another reference. If a value snapshot is needed, convert values to immutable DTOs before calling `Map.copyOf`.
 
-### 10.3. Mutable element của Set
+### 10.3. Mutable Elements in a Set
 
-`Set.copyOf` chặn thêm/xóa phần tử qua Set mới, **không** làm các object phần tử bất biến. Nếu `equals`/`hashCode` của một phần tử phụ thuộc state mutable, sửa state có thể làm sai membership/deduplication. Vì thế, vấn đề sở hữu phần tử thường **nguy hiểm hơn** khi object được dùng làm key hoặc phần tử Set so với một phần tử List chỉ đọc theo chỉ số.
+`Set.copyOf` blocks adding/removing elements through the new Set, **not** making element objects immutable. If an element's `equals`/`hashCode` depends on mutable state, mutating state can corrupt membership/deduplication. For this reason, element ownership issues are often **more dangerous** when objects are used as keys or Set elements than as List elements read by index.
 
-**Lưu ý:** `Set.of`/`Map.of` và các bản `copyOf` không cho `null` theo hợp đồng tương ứng; đừng dùng chúng nếu chính sách dữ liệu bắt buộc cho phép `null` mà chưa có cách biểu diễn khác.
+**Note:** `Set.of`/`Map.of` and their `copyOf` counterparts disallow `null` by contract; do not use them if the data policy requires allowing `null` without an alternative representation.
 
-## 11. Thread safety và thời điểm tạo snapshot
+## 11. Thread Safety and Snapshot Creation Timing
 
-Một collection chỉ đọc **không đồng nghĩa tất cả tác vụ với nó đều thread-safe**:
+A read-only collection **does not mean all operations involving it are thread-safe**:
 
-- `Collections.unmodifiableList(mutable)` là view; nếu backing bị sửa đồng thời mà không phối hợp, các thao tác đọc/duyệt có thể gặp trạng thái không nhất quán hoặc ngoại lệ theo đặc tính của collection nguồn.
-- `List.copyOf(source)` cho snapshot cấu trúc sau khi tạo, **nhưng không tự bảo đảm snapshot nguyên tử** khi nguồn đang bị sửa trong lúc copy. Cần bảo đảm nguồn ổn định hoặc áp dụng chính sách đồng bộ phù hợp khi tạo dữ liệu.
-- Nếu phần tử là mutable và được nhiều luồng chia sẻ, thay đổi trạng thái của phần tử vẫn cần các quy tắc visibility và đồng bộ của Java.
-- Một đối tượng chứa `private final List<T>` có lợi cho thiết kế, nhưng `final` không biến mọi object được trỏ đến thành immutable. Cần đóng các đường alias mutable và công bố object an toàn theo Java Memory Model.
+- `Collections.unmodifiableList(mutable)` is a view; if the backing list is modified concurrently without coordination, reads/iterations may see inconsistent state or throw exceptions depending on the source collection's behavior.
+- `List.copyOf(source)` provides a structural snapshot after creation, **but does not automatically guarantee an atomic snapshot** when the source is being modified during copying. Ensure the source is stable or apply an appropriate synchronization policy when creating the data.
+- If elements are mutable and shared across threads, mutating element state still requires Java's visibility and synchronization rules.
+- An object with `private final List<T>` is helpful for design, yet `final` does not make every referenced object immutable. Mutable alias paths must be closed and the object safely published under the Java Memory Model.
 
-Nếu dữ liệu đã thực sự được biểu diễn bằng các phần tử bất biến và collection không sửa được, các thao tác **đọc** thông thường có thể đơn giản hơn nhiều; vẫn phải bảo đảm **safe publication** của object và hiểu đúng API được sử dụng.
+If data is genuinely represented by immutable elements and unmodifiable collections, ordinary **reads** can be much simpler; **safe publication** of the object and an accurate understanding of the API used are still required.
 
-Không dùng việc một test chạy đồng thời “có vẻ ổn” làm bằng chứng rằng ownership đã được giải quyết.
+Do not use a concurrent test that “seems to work” as proof that ownership has been solved.
 
-## 12. Checklist thiết kế API chỉ đọc
+## 12. Read-Only API Design Checklist
 
-Trước khi trả dữ liệu ra ngoài module, kiểm tra những câu hỏi sau:
+Before returning data outside a module, check the following questions:
 
-1. **Ai sở hữu cấu trúc gốc?** Có nơi nào khác giữ `ArrayList`, `HashMap` hoặc một collection mutable và có thể sửa nó sau khi API trả kết quả không?
-2. **Hợp đồng muốn view hay snapshot?** Nếu muốn cập nhật live qua nguồn, `Collections.unmodifiableX` có thể phù hợp; nếu muốn không phản ánh thay đổi cấu trúc nguồn, chọn `List.copyOf`/`Set.copyOf`/`Map.copyOf` hoặc bản sao tương ứng.
-3. **Những phần tử có mutable không?** Kiểm tra field, mảng, collection lồng nhau, đối tượng do thư viện bên ngoài sở hữu và các accessor trả về mutable reference.
-4. **Cần snapshot ở độ sâu nào?** Chỉ số lượng/thứ tự phần tử, hay phải giữ nguyên cả giá trị của từng object? Dùng immutable projection hoặc bản sao ở đúng tầng.
-5. **Có rò rỉ khi nhận dữ liệu?** Constructor có lưu thẳng list/mảng của người gọi vào field không?
-6. **Có rò rỉ khi trả dữ liệu?** Accessor có trả trực tiếp list/mảng mutable nội bộ hoặc object mutable đang được chia sẻ không?
-7. **Có quy tắc `null` và thứ tự không?** Các factory `of`/`copyOf` có thể từ chối `null`; `List` có thứ tự, còn `Set.of` và `Map.of` không hứa một thứ tự duyệt cố định.
-8. **Có đồng thời không?** Tạo snapshot phải đọc nguồn nhất quán; đối tượng mutable được chia sẻ giữa các thread cần chiến lược phù hợp.
-9. **Có phụ thuộc identity hay lớp triển khai không?** Các kết quả factory unmodifiable có thể là value-based, không hứa đối tượng mới hoặc class nội bộ cụ thể. Chỉ dựa trên hợp đồng công khai.
-10. **Lỗi có được kiểm thử theo đúng tầng?** Kiểm thử thao tác `add`/`put` bị từ chối **và** kiểm thử việc sửa nguồn hoặc object phần tử ở bên ngoài không làm sai hợp đồng mong muốn.
+1. **Who owns the underlying structure?** Does anywhere else hold an `ArrayList`, `HashMap`, or mutable collection that might be modified after the API returns?
+2. **Does the contract want a view or a snapshot?** If live updates from the source are desired, `Collections.unmodifiableX` may fit; if source structural changes must not be reflected, pick `List.copyOf`/`Set.copyOf`/`Map.copyOf` or an equivalent copy.
+3. **Are the elements mutable?** Check fields, arrays, nested collections, objects owned by external libraries, and accessors returning mutable references.
+4. **How deep must the snapshot be?** Only element count/order, or must each object's values also stay unchanged? Use immutable projections or copies at the right layer.
+5. **Is there an inbound leak?** Does the constructor store the caller's list/array directly into a field?
+6. **Is there an outbound leak?** Does an accessor return an internal mutable list/array directly, or a shared mutable object?
+7. **Are there `null` and ordering rules?** The `of`/`copyOf` factories may reject `null`; `List` is ordered, whereas `Set.of` and `Map.of` do not promise a fixed iteration order.
+8. **Is there concurrency?** Creating a snapshot must read a consistent source; mutable objects shared across threads need a proper strategy.
+9. **Does anything depend on identity or implementation class?** Unmodifiable factory results can be value-based, promising no new object or specific internal class. Rely only on public contracts.
+10. **Are failures tested at the right layer?** Test that `add`/`put` operations are rejected **and** test that modifying the source or element objects externally does not violate the intended contract.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-**Ngộ nhận 1: “`List.copyOf` là deep copy.”**  
-Sai. Nó tạo kết quả tách cấu trúc khỏi những sửa đổi nguồn sau đó, nhưng vẫn chia sẻ reference object phần tử.
+**Misconception 1: “`List.copyOf` is a deep copy.”**  
+False. It produces a result structurally detached from later source modifications, yet still shares element object references.
 
-**Ngộ nhận 2: “`Collections.unmodifiableList` là snapshot bất biến.”**  
-Sai. Nó là **view** được backing bởi nguồn. Người khác vẫn có thể sửa nguồn qua reference gốc.
+**Misconception 2: “`Collections.unmodifiableList` is an immutable snapshot.”**  
+False. It is a **view** backed by the source. Someone else can still modify the source via the original reference.
 
-**Ngộ nhận 3: “`private final List<T>` đủ khiến cả dữ liệu bất biến.”**  
-Sai. `final` bảo vệ việc gán lại field, không khóa trạng thái của List hoặc các object bên trong.
+**Misconception 3: “`private final List<T>` is enough to make the whole data immutable.”**  
+False. `final` protects against reassigning the field; it does not lock the state of the List or the objects inside it.
 
-**Ngộ nhận 4: “Record luôn bất biến sâu.”**  
-Sai. Record có component fields final, nhưng component kiểu `List`, `Map`, array hoặc object mutable có thể vẫn chia sẻ state. Dùng defensive copy ở constructor/accessor khi cần.
+**Misconception 4: “Records are always deeply immutable.”**  
+False. Records have final component fields, yet components of type `List`, `Map`, array, or mutable object can still share state. Use defensive copies in constructors/accessors when needed.
 
-**Ngộ nhận 5: “Không sửa được cấu trúc thì thay đổi `item.rename(...)` cũng bị chặn.”**  
-Sai. Mutator của phần tử hoạt động trên **object phần tử**, không phải phương thức mutator của List.
+**Misconception 5: “If structure cannot be modified, calling `item.rename(...)` is also blocked.”**  
+False. Element mutators operate on the **element object**, not on the List's mutator methods.
 
-**Ngộ nhận 6: “Đã tạo snapshot thì đọc đồng thời luôn an toàn.”**  
-Sai. Thời điểm copy có thể không nhất quán nếu nguồn bị sửa trong lúc đọc; phần tử mutable vẫn có thể có data race.
+**Misconception 6: “Once a snapshot is created, concurrent reads are always safe.”**  
+False. Copy timing can be inconsistent if the source is modified while reading; mutable elements can still suffer data races.
 
-**Ngộ nhận 7: “Dùng `var` làm mất quyền kiểm tra kiểu.”**  
-Sai. `var snapshot = List.copyOf(source);` suy luận một kiểu tĩnh như `List<MutableItem>`. `var` không kiểm soát ownership hoặc mutability, cũng không khiến Java trở thành ngôn ngữ kiểu động.
+**Misconception 7: “Using `var` loses type checking.”**  
+False. `var snapshot = List.copyOf(source);` infers a static type such as `List<MutableItem>`. `var` neither controls ownership or mutability nor makes Java dynamically typed.
 
-**Ngộ nhận 8: “Dùng `==` để kiểm tra đã sao chép hay chưa.”**  
-Sai. Các factory không hứa identity mới; so sánh nội dung bằng `equals` và kiểm tra hành vi được đặc tả.
+**Misconception 8: “Use `==` to check whether a copy was made.”**  
+False. Factories do not promise new identity; compare contents with `equals` and test the specified behavior.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**Câu 1:** `var snapshot = List.copyOf(source);`; sau đó `source.add(x)`. `snapshot` có tự thêm `x` không?  
-**Đáp án:** Không. Thay đổi cấu trúc `source` sau thời điểm copy không được phản ánh trong kết quả.
+**Question 1:** `var snapshot = List.copyOf(source);`; then `source.add(x)`. Will `snapshot` automatically gain `x`?  
+**Answer:** No. Structural changes to `source` after copy time are not reflected in the result.
 
-**Câu 2:** `snapshot.get(0).rename("Mới")` có thể biên dịch và chạy không?  
-**Đáp án:** Có thể, nếu kiểu phần tử có phương thức `rename` và quyền truy cập phù hợp. `List.copyOf` chỉ cấm sửa **collection**, không cấm phương thức của phần tử.
+**Question 2:** Can `snapshot.get(0).rename("New")` compile and run?  
+**Answer:** Possibly yes, if the element type has a `rename` method with appropriate visibility. `List.copyOf` only forbids modifying the **collection**, not element methods.
 
-**Câu 3:** Nếu `Collections.unmodifiableList(source)` được trả cho API, phía giữ `source` có thể làm cho view thấy phần tử mới không?  
-**Đáp án:** Có. View đọc qua backing list; cấu trúc nguồn thay đổi có thể xuất hiện ở kết quả.
+**Question 3:** If `Collections.unmodifiableList(source)` is returned by an API, can the party holding `source` make the view show new elements?  
+**Answer:** Yes. The view reads through to the backing list; structural source changes can appear in the result.
 
-**Câu 4:** Muốn snapshot các nhãn của `MutableItem`, có đủ nếu chỉ dùng `List.copyOf(List<MutableItem>)` không?  
-**Đáp án:** Không. Cần sao chép hoặc chuyển **giá trị nhãn** sang một kiểu bất biến như `ItemView(String code, String label)`, rồi khóa cấu trúc của danh sách kết quả.
+**Question 4:** To snapshot the labels of `MutableItem`, is `List.copyOf(List<MutableItem>)` alone sufficient?  
+**Answer:** No. You need to copy or convert **the label values** into an immutable type like `ItemView(String code, String label)`, then lock the structure of the resulting list.
 
-**Câu 5:** `record SafeRecord(List<String> tags)` có chắc chắn an toàn không nếu không có constructor tùy chỉnh?  
-**Đáp án:** Không. Record không tự defensive-copy List component. Có thể viết compact constructor `tags = List.copyOf(tags)`; vì `String` bất biến, cách này ổn định cả cấu trúc lẫn các giá trị chuỗi.
+**Question 5:** Is `record SafeRecord(List<String> tags)` guaranteed safe without a custom constructor?  
+**Answer:** No. Records do not automatically defensively copy a `List` component. You can write a compact constructor `tags = List.copyOf(tags);`; since `String` is immutable, this stabilizes both structure and string values.
 
-**Câu 6:** Vì sao mutable key trong `Map.copyOf` có thể gây lỗi logic?  
-**Đáp án:** `Map.copyOf` không clone key. Nếu `equals`/`hashCode` của key thay đổi, tính nhất quán của tra cứu có thể bị phá vỡ dù map không thể `put`.
+**Question 6:** Why can a mutable key in `Map.copyOf` cause logic bugs?  
+**Answer:** `Map.copyOf` does not clone keys. If a key's `equals`/`hashCode` changes, lookup consistency can break even though the map forbids `put`.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-1. **Quyền sở hữu cấu trúc** và **quyền sở hữu object phần tử** là hai ranh giới khác nhau. Java không tự động cưỡng chế ownership chỉ bằng kiểu `List` hay `var`.
-2. `Collections.unmodifiableList` là **view**; `List.copyOf` (Java 10+) tạo kết quả không phản ánh sửa đổi cấu trúc sau đó; **cả hai đều không deep-copy phần tử**.
-3. Khi bảo vệ API, đánh giá **cả đầu vào và đầu ra**: sao chép hoặc chuyển đổi dữ liệu phù hợp lúc nhận, không làm lộ mutable reference khi trả.
-4. `final` và `record` không tự tạo bất biến sâu. Dùng giá trị bất biến, immutable projection, defensive copies của các collection/mảng lồng nhau khi cần.
-5. `Map`/`Set` với key/element mutable có thêm rủi ro về `equals`/`hashCode`, không chỉ rủi ro hiển thị thông tin mới.
-6. Một snapshot muốn ổn định phải có **nguồn đọc nhất quán** và **phần tử được bảo vệ đúng độ sâu**. Read-only không tự bảo đảm thread safety.
-7. Thiết kế theo **hợp đồng quan sát được**, không phụ thuộc lớp triển khai, identity hoặc hành vi ngẫu nhiên của một bản JDK.
+1. **Structural ownership** and **element object ownership** are two distinct boundaries. Java does not automatically enforce ownership via `List` or `var`.
+2. `Collections.unmodifiableList` is a **view**; `List.copyOf` (Java 10+) produces a result that does not reflect subsequent structural edits; **neither deep-copies elements**.
+3. When protecting an API, evaluate **both input and output**: copy or convert data appropriately on receipt, and do not expose mutable references on return.
+4. `final` and `record` do not automatically create deep immutability. Use immutable values, immutable projections, and defensive copies of nested collections/arrays when needed.
+5. `Map`/`Set` with mutable keys/elements carry extra `equals`/`hashCode` risks, not merely the risk of displaying updated data.
+6. For a snapshot to be stable, it must have a **consistent source read** and **elements protected to the right depth**. Read-only does not automatically ensure thread safety.
+7. Design around **observable contracts**, not implementation classes, object identity, or incidental behavior of a particular JDK release.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Current Official References
 
-- Java SE 26 — `List`, *Unmodifiable Lists*, `List.copyOf` và quy tắc khi phần tử mutable: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html
-- Java SE 26 — `Collections.unmodifiableList` và ý nghĩa của view được backing bởi List nguồn: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html
-- Java SE 26 — `Map`, cảnh báo về mutable keys và unmodifiable maps: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
-- Java SE 26 — `Set`, unmodifiable sets và các rủi ro khi phần tử mutable: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
-- Java SE 25 — Record Classes và compact canonical constructors: https://docs.oracle.com/en/java/javase/25/language/records.html
-- Dev.java — Using Records to Model Immutable Data, defensive copy mutable component: https://dev.java/learn/using-record-to-model-immutable-data/
+- Java SE 26 — `List`, *Unmodifiable Lists*, `List.copyOf`, and rules with mutable elements: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html
+- Java SE 26 — `Collections.unmodifiableList` and the meaning of views backed by a source List: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html
+- Java SE 26 — `Map`, warning on mutable keys and unmodifiable maps: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- Java SE 26 — `Set`, unmodifiable sets and risks with mutable elements: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
+- Java SE 25 — Record Classes and compact canonical constructors: https://docs.oracle.com/en/java/javase/25/language/records.html
+- Dev.java — Using Records to Model Immutable Data, defensive copying mutable components: https://dev.java/learn/using-record-to-model-immutable-data/
 - OpenJDK JEP 286 — Local-Variable Type Inference (Java 10): https://openjdk.org/jeps/286

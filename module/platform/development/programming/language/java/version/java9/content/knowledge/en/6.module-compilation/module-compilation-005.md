@@ -1,59 +1,59 @@
-# Chạy mô-đun bằng java --module hoặc -m
+# Running Modules with java --module or -m
 
-## Mục tiêu
+## Objective
 
-Sau khi biên dịch một ứng dụng modular, bạn cần khởi chạy đúng mô-đun chính, để Java tìm được các dependency trên module path và gọi đúng lớp chứa phương thức main. Java launcher cung cấp hai cách viết cho cùng một tùy chọn:
+After compiling a modular application, you need to launch the right main module so that Java locates dependencies on the module path and invokes the class containing the `main` method. The Java launcher provides two forms for the same option:
 
-- **-m** là dạng ngắn.
-- **--module** là dạng đầy đủ.
+- **-m** is the short form.
+- **--module** is the full form.
 
-Cả hai đều chỉ định mô-đun cần chạy. Bạn có thể ghi rõ lớp main sau dấu gạch chéo, hoặc để launcher lấy main class đã được khai báo trong metadata của modular JAR.
+Both specify the module to run. You can explicitly write the main class after a forward slash, or let the launcher use the main class declared in the modular JAR's metadata.
 
-Bài này tập trung vào cách chạy ứng dụng JPMS trên JDK hiện đại, với ví dụ tương thích Java 17 trở lên.
+This guide focuses on running JPMS applications on modern JDKs, with examples compatible with Java 17 and later.
 
-## 1. Cú pháp cơ bản
+## 1. Basic Syntax
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~bash
 java [options] --module module[/mainclass] [application-args...]
 ~~~
 
-Dạng viết ngắn tương đương:
+Equivalent short form:
 
 ~~~bash
 java [options] -m module[/mainclass] [application-args...]
 ~~~
 
-Trong đó:
+Where:
 
-- **java** là launcher khởi động môi trường chạy Java.
-- **options** chứa các tùy chọn như module path, cấu hình runtime hoặc tùy chọn chẩn đoán.
-- **module** là tên mô-đun cần khởi chạy, lấy từ module descriptor.
-- **mainclass** là tên đầy đủ của lớp chứa phương thức main, được ngăn cách với tên mô-đun bằng dấu gạch chéo.
-- **application-args** là các tham số được truyền vào phương thức main.
+- **java** is the launcher that starts the Java runtime environment.
+- **options** contains options such as module path, runtime configuration, or diagnostic flags.
+- **module** is the name of the module to launch, taken from the module descriptor.
+- **mainclass** is the fully qualified name of the class containing the `main` method, separated from the module name by a forward slash.
+- **application-args** are the arguments passed into the `main` method.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --module-path mods -m com.acme.app/com.acme.app.Main
 ~~~
 
-Lệnh trên yêu cầu launcher tìm mô-đun com.acme.app trong module path mods, sau đó gọi lớp com.acme.app.Main.
+The command above instructs the launcher to find the `com.acme.app` module on the `mods` module path, then invoke the `com.acme.app.Main` class.
 
-Có thể viết tương đương:
+An equivalent way to write this:
 
 ~~~bash
 java -p mods --module com.acme.app/com.acme.app.Main
 ~~~
 
--p là dạng ngắn của --module-path. -m và --module là hai dạng viết của cùng một tùy chọn; chúng không phải hai chế độ chạy khác nhau.
+`-p` is the short form of `--module-path`. `-m` and `--module` are two forms of the exact same option; they are not two different execution modes.
 
-## 2. Module path và cách launcher phân giải mô-đun
+## 2. Module Path and How the Launcher Resolves Modules
 
-Một ứng dụng modular thường gồm nhiều mô-đun. Mô-đun chính có thể yêu cầu các mô-đun khác thông qua requires trong module-info.java.
+A modular application typically consists of multiple modules. The main module can require other modules via `requires` in `module-info.java`.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.acme.app {
@@ -61,23 +61,23 @@ module com.acme.app {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 java --module-path mods -m com.acme.app/com.acme.app.Main
 ~~~
 
-launcher tìm mô-đun gốc com.acme.app, đọc module descriptor, rồi phân giải các dependency mà mô-đun này yêu cầu. Các mô-đun phụ thuộc cũng phải có sẵn trên module path hoặc thuộc các mô-đun nền tảng mà runtime cung cấp.
+the launcher locates the root module `com.acme.app`, reads its module descriptor, and resolves the dependencies that this module requires. Dependency modules must also be available on the module path or belong to the platform modules provided by the runtime.
 
-### Module path chứa những gì?
+### What can the module path contain?
 
-Module path có thể trỏ đến:
+The module path can point to:
 
-- Thư mục chứa các thư mục mô-đun đã biên dịch (exploded modules), mỗi thư mục có module-info.class.
-- Thư mục chứa các modular JAR.
-- Các đầu vào mô-đun khác được module finder hỗ trợ, bao gồm automatic module trong trường hợp thư viện chưa có module descriptor.
+- A directory containing compiled module directories (exploded modules), each with `module-info.class`.
+- A directory containing modular JARs.
+- Other module inputs supported by the module finder, including automatic modules when a library lacks a module descriptor.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -96,90 +96,90 @@ project/
     └── com.acme.app.jar
 ~~~
 
-Với cấu trúc này:
+With this structure:
 
-- out là module path cho các mô-đun đã biên dịch dạng thư mục.
-- mods là module path cho các modular JAR.
+- `out` is the module path for compiled modules in directory form.
+- `mods` is the module path for modular JARs.
 
-Tên mô-đun được xác định từ module descriptor hoặc quy tắc đặt tên automatic module. Không nên suy ra tên mô-đun chỉ từ tên file JAR.
+A module's name is determined from its module descriptor or automatic module naming rules. You should not infer a module name solely from the JAR filename.
 
-### Module path khác classpath
+### Module path vs. classpath
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| --module-path hoặc -p | Cung cấp các mô-đun để module resolver tìm và phân giải |
-| --class-path hoặc -cp | Cung cấp lớp và JAR trên classpath, thuộc unnamed module trong ngữ cảnh JPMS |
+| --module-path or -p | Supplies modules for the module resolver to locate and resolve |
+| --class-path or -cp | Supplies classes and JARs on the classpath, belonging to the unnamed module in a JPMS context |
 
-Khi chạy một named module bằng -m, hãy đặt các mô-đun modular và dependency của chúng trên module path. Classpath vẫn hữu ích cho thư viện hoặc phần mã chưa chuyển sang JPMS, nhưng nó không thay thế quan hệ requires của một named module.
+When running a named module with `-m`, place the modular modules and their dependencies on the module path. The classpath remains useful for libraries or code not yet migrated to JPMS, but it does not satisfy the `requires` relationship of a named module.
 
-Nếu đặt modular JAR trên classpath, module descriptor không được dùng để phân giải như một named module. Vì vậy, một lệnh có -m cần module path phù hợp.
+If a modular JAR is placed on the classpath, its module descriptor is not used to resolve it as a named module. Therefore, a command using `-m` needs an appropriate module path.
 
-## 3. Chỉ định lớp main tường minh
+## 3. Specifying the Main Class Explicitly
 
-Cách rõ ràng nhất khi chạy một mô-đun đã biên dịch là ghi cả tên mô-đun và tên lớp main:
+The clearest way to run a compiled module is to write both the module name and the main class name:
 
 ~~~bash
 java -p out -m com.acme.app/com.acme.app.Main
 ~~~
 
-Phần trước dấu gạch chéo là tên mô-đun. Phần sau dấu gạch chéo là tên đầy đủ của lớp Java, bao gồm package.
+The part before the forward slash is the module name. The part after the slash is the fully qualified Java class name, including the package.
 
-Lớp main phải nằm trong mô-đun được chỉ định và có phương thức main phù hợp với launcher. Với ứng dụng Java thông thường, chữ ký được dùng phổ biến là:
+The main class must reside in the specified module and have a `main` method suitable for the launcher. For typical Java applications, the commonly used signature is:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Tên lớp phải được ghi đầy đủ. Ví dụ, nếu lớp khai báo package com.acme.app và tên lớp là Main, tên cần truyền là com.acme.app.Main, không chỉ là Main.
+The class name must be fully qualified. For example, if the class declares `package com.acme.app` and the class name is `Main`, the name to pass is `com.acme.app.Main`, not just `Main`.
 
-### Trường hợp module không có main class metadata
+### When a module lacks main class metadata
 
-Với mô-đun dạng thư mục đã biên dịch hoặc modular JAR chưa khai báo main class, hãy chỉ định main class trực tiếp:
+For compiled module directories or modular JARs that have not declared a main class, specify the main class directly:
 
 ~~~bash
 java --module-path out --module com.acme.app/com.acme.app.Main
 ~~~
 
-Nếu bỏ phần /mainclass mà mô-đun không có main class metadata, launcher không biết lớp nào cần gọi và sẽ báo lỗi không tìm thấy main class của mô-đun.
+If you omit `/mainclass` when the module lacks main class metadata, the launcher does not know which class to invoke and reports an error stating that the module does not have a main class.
 
-## 4. Chạy mô-đun mà không ghi tên lớp main
+## 4. Running a Module Without Writing the Main Class Name
 
-Có thể chạy bằng tên mô-đun đơn thuần nếu modular JAR đã khai báo main class. Dùng tùy chọn --main-class của công cụ jar khi đóng gói:
+You can run using just the module name if the modular JAR already declares a main class. Use the `--main-class` option of the `jar` tool during packaging:
 
 ~~~bash
 jar --create --file mods/com.acme.app.jar --main-class com.acme.app.Main -C out/com.acme.app .
 ~~~
 
-Tùy chọn này ghi main class của mô-đun vào metadata của modular JAR. Sau đó có thể chạy:
+This option writes the module's main class into the modular JAR's metadata. Afterward, you can run:
 
 ~~~bash
 java --module-path mods --module com.acme.app
 ~~~
 
-Hoặc dạng ngắn:
+Or the short form:
 
 ~~~bash
 java -p mods -m com.acme.app
 ~~~
 
-Launcher lấy main class từ metadata đã đóng gói và gọi phương thức main. Đây là cách thuận tiện để phân phối một ứng dụng modular có điểm bắt đầu đã được xác định.
+The launcher retrieves the main class from the packaged metadata and invokes its `main` method. This is a convenient way to distribute a modular application with a predefined entry point.
 
-Có thể kiểm tra metadata của JAR:
+You can inspect the JAR's metadata:
 
 ~~~bash
 jar --describe-module --file mods/com.acme.app.jar
 ~~~
 
-Thông tin mô-đun sẽ cho biết tên mô-đun, các dependency, package và main class nếu metadata đó được khai báo. Nếu JAR không có main class metadata, hãy dùng cú pháp có /mainclass.
+The module description will show the module name, dependencies, packages, and main class if that metadata was declared. If the JAR has no main class metadata, use the `/mainclass` syntax.
 
-## 5. Ví dụ hoàn chỉnh với hai mô-đun
+## 5. Complete Example with Two Modules
 
-Ví dụ gồm hai mô-đun:
+The example consists of two modules:
 
-- com.acme.greeter xuất package API chứa lớp Greeter.
-- com.acme.app yêu cầu com.acme.greeter và gọi lớp Main.
+- `com.acme.greeter` exports an API package containing the `Greeter` class.
+- `com.acme.app` requires `com.acme.greeter` and invokes the `Main` class.
 
-Cấu trúc mã nguồn:
+Source structure:
 
 ~~~text
 src/
@@ -191,9 +191,9 @@ src/
     └── com/acme/app/Main.java
 ~~~
 
-### Mô-đun cung cấp thư viện
+### Library module
 
-Tệp src/com.acme.greeter/module-info.java:
+File `src/com.acme.greeter/module-info.java`:
 
 ~~~java
 module com.acme.greeter {
@@ -201,7 +201,7 @@ module com.acme.greeter {
 }
 ~~~
 
-Tệp src/com.acme.greeter/com/acme/greeter/api/Greeter.java:
+File `src/com.acme.greeter/com/acme/greeter/api/Greeter.java`:
 
 ~~~java
 package com.acme.greeter.api;
@@ -213,9 +213,9 @@ public final class Greeter {
 }
 ~~~
 
-### Mô-đun ứng dụng
+### Application module
 
-Tệp src/com.acme.app/module-info.java:
+File `src/com.acme.app/module-info.java`:
 
 ~~~java
 module com.acme.app {
@@ -223,7 +223,7 @@ module com.acme.app {
 }
 ~~~
 
-Tệp src/com.acme.app/com/acme/app/Main.java:
+File `src/com.acme.app/com/acme/app/Main.java`:
 
 ~~~java
 package com.acme.app;
@@ -238,24 +238,24 @@ public class Main {
 }
 ~~~
 
-### Biên dịch các mô-đun
+### Compiling the modules
 
-Mở terminal tại thư mục chứa src/ và chạy:
+Open a terminal in the directory containing `src/` and run:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.acme.greeter,com.acme.app
 ~~~
 
-Giải thích:
+Explanation:
 
-- --release 17 chọn mức ngôn ngữ, API Java SE và class file tương thích Java 17.
-- -d out đặt các tệp .class vào thư mục out.
-- --module-source-path src chỉ định nơi chứa source của các mô-đun.
-- -m com.acme.greeter,com.acme.app yêu cầu javac biên dịch hai mô-đun được liệt kê.
+- `--release 17` selects the language level, Java SE APIs, and class file format compatible with Java 17.
+- `-d out` places the `.class` files into the `out` directory.
+- `--module-source-path src` specifies where the module sources are located.
+- `-m com.acme.greeter,com.acme.app` instructs `javac` to compile the two listed modules.
 
-Lưu ý: ở lệnh javac, -m/--module dùng để chọn mô-đun cần biên dịch. Ở lệnh java, -m/--module dùng để chọn mô-đun cần khởi chạy. Ý nghĩa phụ thuộc vào công cụ đang gọi.
+Note: in the `javac` command, `-m`/`--module` selects the modules to compile. In the `java` command, `-m`/`--module` selects the module to launch. The meaning depends on the tool being invoked.
 
-Sau khi biên dịch, cấu trúc out có dạng:
+After compilation, the `out` structure looks like:
 
 ~~~text
 out/
@@ -267,33 +267,33 @@ out/
     └── com/acme/app/Main.class
 ~~~
 
-### Chạy bằng tên mô-đun và lớp main
+### Running with module name and main class
 
 ~~~bash
 java --module-path out --module com.acme.app/com.acme.app.Main Ada
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Có thể dùng dạng ngắn:
+You can use the short form:
 
 ~~~bash
 java -p out -m com.acme.app/com.acme.app.Main Linh
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, Linh!
 ~~~
 
-### Đóng gói thành modular JAR
+### Packaging into modular JARs
 
-Tạo thư mục mods và đóng gói từng mô-đun:
+Create the `mods` directory and package each module:
 
 ~~~bash
 mkdir mods
@@ -301,43 +301,43 @@ jar --create --file mods/com.acme.greeter.jar -C out/com.acme.greeter .
 jar --create --file mods/com.acme.app.jar --main-class com.acme.app.Main -C out/com.acme.app .
 ~~~
 
-JAR của greeter chứa module descriptor và package API. JAR của app chứa module descriptor, lớp Main và metadata main class.
+The greeter JAR contains the module descriptor and the API package. The app JAR contains the module descriptor, the `Main` class, and the main class metadata.
 
-Chạy ứng dụng bằng tên mô-đun:
+Run the application using the module name:
 
 ~~~bash
 java --module-path mods --module com.acme.app Minh
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, Minh!
 ~~~
 
-Có thể dùng -m thay cho --module:
+You can use `-m` instead of `--module`:
 
 ~~~bash
 java -p mods -m com.acme.app
 ~~~
 
-Khi không có tham số ứng dụng, chương trình dùng giá trị mặc định Java và in:
+When no application argument is provided, the program uses the default value `Java` and prints:
 
 ~~~text
 Hello, Java!
 ~~~
 
-Ví dụ đã được biên dịch với javac --release 17 và chạy trên JDK 24. Cả hai dạng -m và --module đều chạy đúng với lớp main chỉ định; modular JAR có main class metadata cũng chạy được khi chỉ ghi tên mô-đun.
+The example was compiled with `javac --release 17` and run on JDK 24. Both `-m` and `--module` forms run properly with the specified main class; a modular JAR with main class metadata also runs when only the module name is given.
 
-## 6. Truyền tham số cho ứng dụng
+## 6. Passing Arguments to the Application
 
-Các tham số nằm sau phần chỉ định mô-đun và lớp main được truyền vào args của phương thức main:
+Arguments placed after the module and main class specification are passed into `args` of the `main` method:
 
 ~~~bash
 java -p mods -m com.acme.app/com.acme.app.Main --name Ada --verbose
 ~~~
 
-Trong trường hợp này, args nhận các chuỗi:
+In this case, `args` receives the strings:
 
 ~~~text
 args[0] = --name
@@ -345,69 +345,69 @@ args[1] = Ada
 args[2] = --verbose
 ~~~
 
-Launcher xử lý các tùy chọn của chính Java trước phần chỉ định mô-đun. Các đối số đứng sau module selector được chuyển cho ứng dụng. Vì vậy, đặt đúng vị trí dấu gạch chéo và phần tham số để tránh nhầm tùy chọn của JVM với đối số của chương trình.
+The launcher processes Java's own options before the module specification. Arguments appearing after the module selector are forwarded to the application. Therefore, place the forward slash and arguments in the right positions to avoid confusing JVM options with program arguments.
 
-Nếu ứng dụng cần nhận tham số cấu hình, hãy phân tích args trong main hoặc chuyển nó cho thư viện xử lý command line. java -m chỉ chọn điểm khởi chạy; nó không tự phân tích các tùy chọn nghiệp vụ của ứng dụng.
+If the application needs configuration arguments, parse `args` inside `main` or pass them to a command-line parsing library. `java -m` only selects the entry point; it does not parse application business options on its own.
 
-## 7. Các tùy chọn launcher hữu ích khi chạy mô-đun
+## 7. Useful Launcher Options When Running Modules
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| --module-path, -p | Chỉ định nơi tìm mô-đun |
-| --module, -m | Chỉ định mô-đun cần chạy |
-| --show-module-resolution | In thông tin các mô-đun được phân giải |
-| --list-modules | Liệt kê các mô-đun mà runtime quan sát được |
-| --describe-module | Hiển thị mô tả một mô-đun |
-| --add-modules | Thêm các mô-đun gốc vào quá trình phân giải khi cần |
-| --add-reads | Bổ sung quan hệ readability trong tình huống chuyển đổi hoặc tích hợp đặc biệt |
-| --add-exports | Bổ sung quyền xuất package ở runtime cho mô-đun đích |
+| --module-path, -p | Specifies where to locate modules |
+| --module, -m | Specifies the module to run |
+| --show-module-resolution | Prints information about resolved modules |
+| --list-modules | Lists modules observable by the runtime |
+| --describe-module | Displays a description of a module |
+| --add-modules | Adds root modules to the resolution process when needed |
+| --add-reads | Supplements readability relationships in migration or special integration scenarios |
+| --add-exports | Supplements package export access at runtime for a target module |
 
-Ví dụ chẩn đoán quá trình phân giải:
+Example of diagnosing the resolution process:
 
 ~~~bash
 java --show-module-resolution --module-path mods -m com.acme.app/com.acme.app.Main
 ~~~
 
-Liệt kê mô-đun:
+Listing modules:
 
 ~~~bash
 java --list-modules
 ~~~
 
-Xem mô-đun cụ thể:
+Inspecting a specific module:
 
 ~~~bash
 java --describe-module com.acme.app
 ~~~
 
-Các tùy chọn --add-reads và --add-exports có thể hữu ích khi chuyển đổi hệ thống hoặc xử lý tương thích tạm thời. Trong ứng dụng modular ổn định, nên thể hiện dependency và API trong module descriptor để cấu hình runtime dễ hiểu và có thể tái lập.
+`--add-reads` and `--add-exports` can be helpful during system migration or temporary compatibility workarounds. In stable modular applications, dependencies and APIs should be expressed in the module descriptor so runtime configuration remains clear and reproducible.
 
-## 8. Lỗi thường gặp khi dùng -m hoặc --module
+## 8. Common Errors When Using -m or --module
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Error: Module ... not found | Module path không chứa mô-đun hoặc tên mô-đun sai | Kiểm tra -p/--module-path và tên trong module descriptor |
-| Module ... does not have a main class | Không chỉ định /mainclass và modular JAR không khai báo main class | Ghi /com.example.Main hoặc đóng gói bằng jar --main-class |
-| Main class không tìm thấy | Tên lớp sai, thiếu package hoặc lớp không nằm trong mô-đun | Kiểm tra package, tên lớp và nội dung đầu ra biên dịch |
-| Package không đọc được | Thiếu requires hoặc dependency không được phân giải | Kiểm tra module-info.java và module path |
-| Package không được truy cập | Mô-đun cung cấp chưa exports package cần dùng | Kiểm tra exports hoặc qualified exports |
-| NoClassDefFoundError khi chạy | Dependency runtime thiếu hoặc cấu hình module path/classpath sai | Kiểm tra dependency đã được đóng gói và có mặt khi chạy |
-| Chạy nhầm lớp main | Dùng sai module selector hoặc main class metadata | Chỉ định rõ module/mainclass hoặc kiểm tra jar --describe-module |
+| Error: Module ... not found | The module path does not contain the module or the module name is wrong | Check `-p`/`--module-path` and the name in the module descriptor |
+| Module ... does not have a main class | `/mainclass` was omitted and the modular JAR does not declare a main class | Specify `/com.example.Main` or package with `jar --main-class` |
+| Main class not found | Wrong class name, missing package, or class is not inside the module | Check the package, class name, and compiled output contents |
+| Package not readable | Missing `requires` or dependency was not resolved | Check `module-info.java` and the module path |
+| Package not accessible | Providing module has not exported the required package | Check `exports` or qualified `exports` |
+| NoClassDefFoundError at runtime | Runtime dependency is missing or module path/classpath configuration is wrong | Verify dependencies are packaged and present at runtime |
+| Wrong main class executed | Wrong module selector or main class metadata used | Specify `module/mainclass` explicitly or check `jar --describe-module` |
 
-Khi chẩn đoán, hãy tách các câu hỏi: launcher có tìm thấy mô-đun không, mô-đun có được phân giải không, lớp main có tồn tại không, và ứng dụng có truy cập được dependency không. Mỗi bước tương ứng một phần cấu hình khác nhau.
+When diagnosing issues, separate the questions: did the launcher find the module, was the module resolved, does the main class exist, and can the application access the dependency? Each step corresponds to a different part of the configuration.
 
-## 9. Checklist trước khi triển khai
+## 9. Pre-Deployment Checklist
 
-- Xác định đúng tên mô-đun từ module descriptor hoặc kết quả jar --describe-module.
-- Đảm bảo mọi dependency được yêu cầu đều có trên module path.
-- Chọn main class rõ ràng bằng /mainclass hoặc khai báo main class khi đóng gói modular JAR.
-- Kiểm tra lệnh chạy trên đúng JDK/runtime mà sản phẩm hỗ trợ.
-- Đặt tham số ứng dụng sau module selector để chúng được truyền vào args.
-- Kiểm tra module resolution khi ứng dụng không khởi chạy như dự kiến.
-- Dùng --release khi biên dịch để kiểm soát baseline Java SE; đồng thời xác minh dependency bên ngoài tương thích với baseline đó.
+- Verify the exact module name from the module descriptor or `jar --describe-module` output.
+- Ensure all required dependencies are present on the module path.
+- Specify the main class explicitly using `/mainclass` or declare the main class when packaging the modular JAR.
+- Test the launch command on the exact JDK/runtime supported by the product.
+- Place application arguments after the module selector so they are passed into `args`.
+- Inspect module resolution when the application fails to launch as expected.
+- Use `--release` during compilation to control the Java SE baseline, and verify that external dependencies are compatible with that baseline.
 
-## Kết luận
+## Conclusion
 
-java -m và java --module là hai cách viết tương đương để khởi chạy một named module. Module path cung cấp các mô-đun và dependency cho quá trình phân giải. Có thể chỉ định lớp main trực tiếp bằng module/mainclass; nếu modular JAR đã ghi main class metadata bằng jar --main-class, launcher có thể chạy chỉ với tên mô-đun.
+`java -m` and `java --module` are two equivalent ways to launch a named module. The module path provides modules and dependencies for resolution. You can specify the main class directly with `module/mainclass`; if the modular JAR already records main class metadata via `jar --main-class`, the launcher can run using just the module name.
 
-Khi triển khai, hãy kiểm tra đồng thời module path, tên mô-đun, main class và dependency runtime. Nắm vững bốn yếu tố này giúp lệnh chạy modular rõ ràng, dễ chẩn đoán và phù hợp với cách tổ chức JPMS trong Java hiện đại.
+When deploying, check the module path, module name, main class, and runtime dependencies together. Mastering these four elements keeps modular launch commands clear, easy to diagnose, and aligned with JPMS organization in modern Java.

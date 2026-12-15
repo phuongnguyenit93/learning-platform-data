@@ -1,12 +1,12 @@
-# So sánh `Stream.toList()` với `Collectors.toUnmodifiableList()` về null
+# Comparing `Stream.toList()` and `Collectors.toUnmodifiableList()` on Null Handling
 
-`Stream.toList()` và `Collectors.toUnmodifiableList()` đều tạo ra danh sách không sửa đổi được, nhưng chính sách đối với phần tử `null` khác nhau. `Stream.toList()` giữ các phần tử mà stream phát ra, kể cả `null`. `Collectors.toUnmodifiableList()` từ chối `null` và ném `NullPointerException` nếu collector nhận phần tử này.
+`Stream.toList()` and `Collectors.toUnmodifiableList()` both produce unmodifiable lists, but their policies regarding `null` elements differ. `Stream.toList()` retains the elements emitted by the stream, including `null`. `Collectors.toUnmodifiableList()` rejects `null` and throws `NullPointerException` if the collector receives it.
 
-Khác biệt đó quyết định API nào phù hợp với dữ liệu. Nếu `null` là một giá trị cần được giữ lại, dùng `Stream.toList()`. Nếu `null` vi phạm hợp đồng dữ liệu và cần bị từ chối ngay khi thu thập, dùng `Collectors.toUnmodifiableList()`. Cả hai đều không cho phép thay đổi cấu trúc danh sách sau khi tạo.
+That difference determines which API fits your data. If `null` is a value that needs to be kept, use `Stream.toList()`. If `null` violates the data contract and must be rejected immediately upon collecting, use `Collectors.toUnmodifiableList()`. Neither allows modifying the list structure after creation.
 
-## 1. Hai API có cùng tính unmodifiable nhưng khác chính sách null
+## 1. Two APIs with the same unmodifiability but different null policies
 
-Ví dụ với stream phát ra một phần tử null:
+Example with a stream emitting a null element:
 
 ```java
 import java.util.List;
@@ -18,25 +18,25 @@ System.out.println(withNull); // [An, null, Chi]
 
 List<String> withoutNull = Stream.of("An", null, "Chi")
     .collect(Collectors.toUnmodifiableList());
-// Ném NullPointerException khi collector nhận null
+// Throws NullPointerException when the collector receives null
 ```
 
-Hai pipeline có cùng nguồn dữ liệu. Pipeline đầu hoàn tất và giữ null trong kết quả. Pipeline thứ hai thất bại vì collector có hợp đồng từ chối null.
+Both pipelines share the same data source. The first pipeline completes and keeps null in the result. The second pipeline fails because the collector has a contract that rejects null.
 
-| Tiêu chí | `stream.toList()` | `stream.collect(Collectors.toUnmodifiableList())` |
+| Criterion | `stream.toList()` | `stream.collect(Collectors.toUnmodifiableList())` |
 | --- | --- | --- |
-| Có từ phiên bản | Java 16 | Java 10 |
-| Kết quả | `List<T>` unmodifiable | `List<T>` unmodifiable |
-| Phần tử `null` | Được giữ trong kết quả | Bị từ chối, ném `NullPointerException` |
-| Mutator như `add`, `set`, `remove` | Ném `UnsupportedOperationException` | Ném `UnsupportedOperationException` |
-| Encounter order | Giữ nếu stream có encounter order | Tích lũy theo encounter order nếu stream có thứ tự |
-| Mục đích thể hiện | Thu phần tử stream thành danh sách không sửa đổi được | Thu danh sách không sửa đổi được và xác nhận không có null |
+| Available since | Java 16 | Java 10 |
+| Result | Unmodifiable `List<T>` | Unmodifiable `List<T>` |
+| `null` elements | Retained in the result | Rejected; throws `NullPointerException` |
+| Mutators like `add`, `set`, `remove` | Throws `UnsupportedOperationException` | Throws `UnsupportedOperationException` |
+| Encounter order | Preserved if the stream has an encounter order | Accumulates in encounter order if the stream is ordered |
+| Expressed intent | Collect stream elements into an unmodifiable list | Collect an unmodifiable list and enforce no nulls |
 
-Điểm cần nhớ: *unmodifiable* nói về khả năng thay đổi danh sách; chính sách null là một thuộc tính riêng. Không thể suy ra một danh sách không sửa đổi được thì nhất thiết phải từ chối null.
+Key point to remember: *unmodifiable* is about list mutability; null policy is a separate property. You cannot infer that an unmodifiable list must necessarily reject null.
 
-## 2. `Stream.toList()` giữ null trong kết quả
+## 2. `Stream.toList()` retains null in the result
 
-`Stream.toList()` thu các phần tử mà pipeline phát ra. Nếu stream phát ra một phần tử null, phần tử đó vẫn có mặt trong danh sách:
+`Stream.toList()` collects the elements emitted by the pipeline. If the stream emits a null element, that element remains present in the list:
 
 ```java
 import java.util.List;
@@ -49,7 +49,7 @@ System.out.println(values.get(1) == null); // true
 System.out.println(values); // [Java, null, Stream]
 ```
 
-Danh sách này không sửa đổi được. Bạn có thể đọc phần tử null, kiểm tra `value == null`, duyệt danh sách hoặc tạo stream mới từ danh sách. Những thao tác thay đổi cấu trúc như `add`, `remove`, `set` và `clear` vẫn ném `UnsupportedOperationException`:
+This list is unmodifiable. You can read the null element, check `value == null`, iterate over the list, or create a new stream from the list. Operations that modify structure—such as `add`, `remove`, `set`, and `clear`—still throw `UnsupportedOperationException`:
 
 ```java
 import java.util.List;
@@ -59,7 +59,7 @@ List<String> values = Stream.of("Java", null, "Stream").toList();
 values.add("API"); // UnsupportedOperationException
 ```
 
-Nếu cần một stream có đúng một phần tử null, hãy định kiểu rõ ràng:
+If you need a stream with exactly one null element, specify the type explicitly:
 
 ```java
 import java.util.List;
@@ -69,7 +69,7 @@ List<String> oneNull = Stream.of((String) null).toList();
 System.out.println(oneNull); // [null]
 ```
 
-Điều này khác với stream rỗng:
+This differs from an empty stream:
 
 ```java
 import java.util.List;
@@ -79,11 +79,11 @@ List<String> empty = Stream.<String>empty().toList();
 System.out.println(empty); // []
 ```
 
-Stream rỗng không phát ra phần tử; stream một phần tử null phát ra một phần tử có giá trị null.
+An empty stream emits no elements; a stream of a single null element emits one element whose value is null.
 
-## 3. `Collectors.toUnmodifiableList()` từ chối null
+## 3. `Collectors.toUnmodifiableList()` rejects null
 
-Hợp đồng của `Collectors.toUnmodifiableList()` quy định collector không chấp nhận giá trị null. Khi một phần tử null được chuyển tới collector, quá trình thu thập ném `NullPointerException`:
+The contract of `Collectors.toUnmodifiableList()` states that the collector does not accept null values. When a null element is passed to the collector, collection throws `NullPointerException`:
 
 ```java
 import java.util.List;
@@ -95,15 +95,15 @@ List<String> names = Stream.of("An", null, "Bình")
 // NullPointerException
 ```
 
-Đây là lựa chọn phù hợp khi danh sách kết quả theo hợp đồng phải chứa các giá trị khác null. Collector vừa thu thập dữ liệu vừa thực thi chính sách null đã được API quy định.
+This is a suitable choice when the resulting list must, by contract, contain non-null values. The collector both collects the data and enforces the API-defined null policy.
 
-Không nên xem exception này như một cách thay thế cho việc xác thực dữ liệu ở biên hệ thống. Nếu cần thông báo lỗi cụ thể, ghi nhận bản ghi vi phạm hoặc xử lý theo quy tắc nghiệp vụ, hãy xác thực trước khi gọi collector.
+Do not treat this exception as a substitute for data validation at system boundaries. If you need a specific error message, logging of invalid records, or handling per business rules, validate before calling the collector.
 
-## 4. Phân biệt lỗi do collector với lỗi trong pipeline
+## 4. Distinguishing collector errors from pipeline errors
 
-`NullPointerException` có thể phát sinh ở nhiều vị trí. Cần xác định null bị từ chối bởi collector hay bị sử dụng sai trong một intermediate operation.
+`NullPointerException` can arise in several places. You need to determine whether null was rejected by the collector or misused in an intermediate operation.
 
-**Trường hợp collector từ chối null:**
+**Case where the collector rejects null:**
 
 ```java
 import java.util.List;
@@ -112,10 +112,10 @@ import java.util.stream.Stream;
 
 List<String> values = Stream.of("An", null, "Chi")
     .collect(Collectors.toUnmodifiableList());
-// NullPointerException khi collector nhận phần tử null
+// NullPointerException when the collector receives the null element
 ```
 
-**Trường hợp mapper dereference null trước khi collector nhận phần tử:**
+**Case where a mapper dereferences null before the collector receives the element:**
 
 ```java
 import java.util.List;
@@ -125,12 +125,12 @@ import java.util.stream.Stream;
 List<String> normalized = Stream.of(" An ", null, " Chi ")
     .map(String::trim)
     .collect(Collectors.toUnmodifiableList());
-// NullPointerException khi String::trim được gọi trên null
+// NullPointerException when String::trim is called on null
 ```
 
-Trong ví dụ thứ hai, exception xảy ra ở hàm ánh xạ `String::trim`. Collector chưa nhận được giá trị null từ mapper. Đổi terminal operation sang `toList()` cũng không khắc phục lỗi này, vì mapper vẫn phải gọi `trim()` trên null.
+In the second example, the exception occurs inside the `String::trim` mapping function. The collector never receives a null value from the mapper. Switching the terminal operation to `toList()` will not fix this error either, because the mapper still attempts to call `trim()` on null.
 
-Nếu muốn bỏ qua null trước khi gọi phương thức trên phần tử, lọc chúng trước:
+If you want to skip null before calling methods on elements, filter them out beforehand:
 
 ```java
 import java.util.List;
@@ -146,11 +146,11 @@ List<String> normalized = Stream.of(" An ", null, " Chi ")
 System.out.println(normalized); // [An, Chi]
 ```
 
-## 5. Xử lý dữ liệu trước khi dùng collector từ chối null
+## 5. Processing data before using a null-rejecting collector
 
-Khi nghiệp vụ không cho phép null, có thể chọn cách xử lý theo yêu cầu.
+When business logic does not allow null, you can choose how to handle it based on requirements.
 
-**Lọc phần tử null:** phù hợp khi null có thể được bỏ qua mà không làm sai ý nghĩa kết quả.
+**Filter out null elements:** suitable when null can be ignored without distorting the meaning of the result.
 
 ```java
 import java.util.List;
@@ -165,7 +165,7 @@ List<String> names = Stream.of("An", null, "Bình", null, "Chi")
 System.out.println(names); // [An, Bình, Chi]
 ```
 
-**Từ chối null với thông báo rõ ràng:** phù hợp khi null là dữ liệu sai và cần báo lỗi tại bước xác thực.
+**Reject null with a clear message:** suitable when null is invalid data and must raise an error at a validation step.
 
 ```java
 import java.util.List;
@@ -174,13 +174,13 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 List<String> names = Stream.of("An", null, "Bình")
-    .map(name -> Objects.requireNonNull(name, "Tên không được null"))
+    .map(name -> Objects.requireNonNull(name, "Name must not be null"))
     .collect(Collectors.toUnmodifiableList());
 ```
 
-Ở đây `Objects.requireNonNull` ném exception có thông điệp được chỉ định trước khi collector nhận phần tử. Nếu không có null, collector tiếp tục tạo danh sách unmodifiable.
+Here `Objects.requireNonNull` throws an exception with the specified message before the collector receives the element. If there is no null, the collector proceeds to build the unmodifiable list.
 
-**Chuyển null thành giá trị miền nghiệp vụ:** phù hợp khi cần bảo toàn số lượng và vị trí phần tử nhưng không muốn null xuất hiện trong kết quả.
+**Transform null into a domain value:** suitable when you need to preserve element count and positions without letting null appear in the result.
 
 ```java
 import java.util.List;
@@ -188,17 +188,17 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 List<String> displayNames = Stream.of("An", null, "Chi")
-    .map(name -> name == null ? "(chưa nhập)" : name)
+    .map(name -> name == null ? "(not entered)" : name)
     .collect(Collectors.toUnmodifiableList());
 
-System.out.println(displayNames); // [An, (chưa nhập), Chi]
+System.out.println(displayNames); // [An, (not entered), Chi]
 ```
 
-Không chọn cách lọc chỉ để làm collector hết lỗi nếu null biểu thị một trạng thái cần giữ lại. Chính sách phải xuất phát từ ý nghĩa dữ liệu.
+Do not choose filtering merely to silence collector errors if null represents a state that must be preserved. Policy must come from the meaning of the data.
 
-## 6. Nếu cần giữ null nhưng vẫn muốn collection mutable
+## 6. If you need to keep null yet still want a mutable collection
 
-`Stream.toList()` giữ null nhưng trả về danh sách unmodifiable. Nếu vừa cần giữ null vừa cần thêm, xóa hoặc thay thế phần tử, hãy chỉ định collection mutable:
+`Stream.toList()` keeps null but returns an unmodifiable list. If you need both to keep null and to add, remove, or replace elements, specify a mutable collection:
 
 ```java
 import java.util.ArrayList;
@@ -209,38 +209,38 @@ import java.util.stream.Stream;
 List<String> editable = Stream.of("An", null, "Chi")
     .collect(Collectors.toCollection(ArrayList::new));
 
-editable.add("Dung"); // Hợp lệ
-editable.set(1, "Bình"); // Hợp lệ
+editable.add("Dung"); // Valid
+editable.set(1, "Bình"); // Valid
 System.out.println(editable); // [An, Bình, Chi, Dung]
 ```
 
-`Collectors.toCollection(ArrayList::new)` làm rõ cả hai yêu cầu: collection kết quả là `ArrayList` mutable và `ArrayList` chấp nhận null. `Collectors.toList()` không cam kết mutability hay lớp triển khai, nên không nên dùng nó chỉ vì một JDK hiện tại thường trả về `ArrayList`.
+`Collectors.toCollection(ArrayList::new)` makes both requirements clear: the resulting collection is a mutable `ArrayList`, and `ArrayList` accepts null. `Collectors.toList()` does not guarantee mutability or implementation class, so do not use it just because a current JDK happens to return `ArrayList`.
 
-## 7. Chọn API theo hợp đồng dữ liệu
+## 7. Choosing an API based on the data contract
 
-| Yêu cầu | Cách thu thập phù hợp | Kết quả |
+| Requirement | Appropriate collection approach | Result |
 | --- | --- | --- |
-| Giữ null, chỉ cần đọc danh sách | `stream.toList()` | Unmodifiable, giữ null. |
-| Từ chối null, chỉ cần đọc danh sách | `collect(Collectors.toUnmodifiableList())` | Unmodifiable, ném NPE khi nhận null. |
-| Bỏ null, chỉ cần đọc danh sách | `filter(Objects::nonNull).toList()` | Unmodifiable, không còn null. |
-| Báo lỗi null với thông điệp cụ thể | `map(value -> Objects.requireNonNull(value, "Tên không được null")).collect(Collectors.toUnmodifiableList())` | Ném NPE tại bước xác thực nếu gặp null. |
-| Giữ null và cần sửa danh sách | `collect(Collectors.toCollection(ArrayList::new))` | Mutable `ArrayList`, cho phép null. |
-| Không nhận null và cần sửa danh sách | Xác thực/lọc trước rồi `collect(Collectors.toCollection(ArrayList::new))` | Mutable `ArrayList`, dữ liệu được làm sạch theo chính sách đã chọn. |
+| Keep null, read-only list | `stream.toList()` | Unmodifiable, keeps null. |
+| Reject null, read-only list | `collect(Collectors.toUnmodifiableList())` | Unmodifiable, throws NPE on null. |
+| Drop null, read-only list | `filter(Objects::nonNull).toList()` | Unmodifiable, no nulls remaining. |
+| Fail on null with specific message | `map(value -> Objects.requireNonNull(value, "Name must not be null")).collect(Collectors.toUnmodifiableList())` | Throws NPE at validation step if null is encountered. |
+| Keep null and need to modify list | `collect(Collectors.toCollection(ArrayList::new))` | Mutable `ArrayList`, allows null. |
+| Disallow null and need to modify list | Validate/filter first then `collect(Collectors.toCollection(ArrayList::new))` | Mutable `ArrayList`, data sanitized per chosen policy. |
 
-Khi thiết kế API, ghi rõ hai thuộc tính riêng trong tài liệu phương thức: danh sách trả về có sửa đổi được không và phần tử null có được phép không. Kiểu trả về `List<T>` không thể hiện đầy đủ hai điều đó.
+When designing APIs, document both separate properties in method documentation: whether the returned list is modifiable and whether null elements are allowed. The return type `List<T>` does not express these two aspects completely.
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-- `Stream.toList()` có từ Java 16, trả về danh sách unmodifiable và giữ null nếu stream phát ra null.
-- `Collectors.toUnmodifiableList()` có từ Java 10, trả về danh sách unmodifiable nhưng từ chối null bằng `NullPointerException`.
-- Cả hai đều ném `UnsupportedOperationException` khi gọi mutator trên danh sách kết quả.
-- NPE có thể xảy ra trong mapper trước khi collector nhận dữ liệu; hãy phân biệt nguyên nhân theo stack trace.
-- Lọc null khi nghiệp vụ cho phép bỏ phần tử; dùng `requireNonNull` khi null vi phạm hợp đồng.
-- Nếu cần mutable và cho phép null, chỉ định `ArrayList` bằng `Collectors.toCollection(ArrayList::new)`.
+- `Stream.toList()` has been available since Java 16, returns an unmodifiable list, and keeps null if the stream emits null.
+- `Collectors.toUnmodifiableList()` has been available since Java 10, returns an unmodifiable list, yet rejects null with `NullPointerException`.
+- Both throw `UnsupportedOperationException` when mutators are called on the resulting list.
+- NPE can occur inside a mapper before the collector receives data; distinguish the cause from the stack trace.
+- Filter null when business logic permits dropping elements; use `requireNonNull` when null violates the contract.
+- If mutability and null allowance are needed, specify `ArrayList` via `Collectors.toCollection(ArrayList::new)`.
 
-Hãy chọn API dựa trên cả chính sách null và yêu cầu mutability. `Stream.toList()` phù hợp khi muốn giữ nguyên các phần tử stream trong một danh sách không sửa đổi được; `Collectors.toUnmodifiableList()` phù hợp khi null phải bị từ chối ngay trong bước thu thập.
+Choose the API based on both null policy and mutability requirements. `Stream.toList()` fits when you want to preserve stream elements in an unmodifiable list; `Collectors.toUnmodifiableList()` fits when null must be rejected right in the collection step.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Collectors.toUnmodifiableList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableList())

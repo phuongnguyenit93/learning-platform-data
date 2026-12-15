@@ -1,10 +1,10 @@
-# Lựa chọn provider, thuật toán theo chính sách JDK hiện hành
+# Selecting Providers and Algorithms Under Current JDK Policies
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Java cung cấp các API mật mã chuẩn thông qua **Java Cryptography Architecture (JCA)** và **Java Cryptography Extension (JCE)**. Ứng dụng yêu cầu một dịch vụ như hash, ký số, mã hóa, MAC hoặc sinh số ngẫu nhiên; JDK tìm một implementation tương ứng trong các **Cryptographic Service Provider (CSP)** đã đăng ký.
+Java provides standard cryptographic APIs through the **Java Cryptography Architecture (JCA)** and **Java Cryptography Extension (JCE)**. An application requests a service such as hashing, digital signing, encryption, MAC, or random number generation; the JDK locates a matching implementation among registered **Cryptographic Service Providers (CSPs)**.
 
-Ví dụ:
+Example:
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -12,88 +12,88 @@ Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 Signature signature = Signature.getInstance("Ed25519");
 ```
 
-*Các lời gọi minh họa cần imports tương ứng và xử lý exception.*
+*Illustrative calls require corresponding imports and exception handling.*
 
-Khi xây ứng dụng mật mã, có hai quyết định riêng:
+When building cryptographic applications, there are two separate decisions:
 
-- **Chọn thuật toán:** AES-GCM, ChaCha20-Poly1305, SHA-256, HmacSHA256, Ed25519, X25519, ML-KEM, v.v.
-- **Chọn implementation/provider:** SunJCE, SunEC, SUN, SunRsaSign, SunJSSE, SunPKCS11 hoặc provider bên thứ ba.
+- **Algorithm selection:** AES-GCM, ChaCha20-Poly1305, SHA-256, HmacSHA256, Ed25519, X25519, ML-KEM, etc.
+- **Implementation/provider selection:** `SunJCE`, `SunEC`, `SUN`, `SunRsaSign`, `SunJSSE`, `SunPKCS11`, or third-party providers.
 
-Provider không làm một thuật toán yếu trở nên an toàn. Thuật toán tốt cũng không giúp ích nếu provider bắt buộc không được cài hoặc không đáp ứng policy trên môi trường triển khai.
+A provider does not make a weak algorithm secure. Equally, a strong algorithm does not help if a required provider is missing or violates policy in the deployment environment.
 
-Bài học thuộc module **Mật mã ứng dụng**, với đề bài **“Lựa chọn provider, thuật toán theo chính sách JDK hiện hành”**. Mốc tham chiếu cập nhật là **Oracle JDK 27**, phát hành ngày 15/09/2026. Những ví dụ API phổ thông nhắm Java 17+; phần hậu lượng tử ghi rõ yêu cầu JDK mới hơn. Nội dung chỉ tập trung vào API và chính sách còn hiệu lực.
+This lesson belongs to the **Application Cryptography** module, titled **"Selecting providers and algorithms under current JDK policies"**. The updated reference baseline is **Oracle JDK 27**, released on September 15, 2026. General-purpose API examples target Java 17+; post-quantum sections note newer JDK requirements. Content focuses strictly on active APIs and policies.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Hiểu engine class, provider, preference order và cách JCA tìm implementation.
-2. Dùng standard algorithm names thay vì alias riêng của provider.
-3. Biết khi nào để JCA chọn provider, khi nào cần chỉ định provider vì HSM/compliance.
-4. Phân biệt thuật toán được cung cấp, thuật toán được policy cho phép và thuật toán phù hợp với threat model.
-5. Đọc security properties của JDK và biết phạm vi của từng property.
-6. Chọn đúng primitive: encryption, hash, MAC, signature, key agreement, KDF, password hashing và SecureRandom.
-7. Tránh ECB, nonce reuse, hash mật khẩu một lượt, random không mật mã và tự thiết kế protocol.
-8. Hiểu các dịch vụ ML-KEM/ML-DSA và TLS hybrid key exchange trong JDK 27.
-9. Kiểm tra provider/algorithm trên đúng runtime thay vì suy đoán từ tên JDK.
-10. Kiểm thử, vận hành và nâng cấp mật mã mà không bật lại thuật toán yếu.
+1. Understand engine classes, providers, preference order, and how JCA resolves implementations.
+2. Use standard algorithm names rather than provider-specific aliases.
+3. Know when to let JCA choose the provider and when to specify a provider for HSM/compliance.
+4. Distinguish available algorithms, policy-permitted algorithms, and algorithms suited to the threat model.
+5. Read JDK security properties and understand each property's scope.
+6. Choose the right primitive: encryption, hash, MAC, signature, key agreement, KDF, password hashing, and `SecureRandom`.
+7. Avoid ECB, nonce reuse, single-pass password hashing, non-cryptographic randomness, and custom protocols.
+8. Understand ML-KEM/ML-DSA services and TLS hybrid key exchange in JDK 27.
+9. Verify providers/algorithms on the actual target runtime instead of guessing from a JDK name.
+10. Test, operate, and upgrade cryptography without re-enabling weak algorithms.
 
-## 2. JCA, JCE và Provider Architecture
+## 2. JCA, JCE, and Provider Architecture
 
-JCA định nghĩa API cấp cao (*engine classes*). Provider chứa implementation cụ thể cho các engine đó.
+JCA defines high-level APIs (*engine classes*). Providers supply concrete implementations for those engines.
 
-| Engine/API | Mục đích | Ví dụ tên |
+| Engine / API | Purpose | Example Names |
 | --- | --- | --- |
-| `MessageDigest` | Hash không khóa | `SHA-256`, `SHA3-256` |
+| `MessageDigest` | Unkeyed hashing | `SHA-256`, `SHA3-256` |
 | `Mac` | Message Authentication Code | `HmacSHA256` |
-| `Cipher` | Mã hóa/giải mã | `AES/GCM/NoPadding`, `ChaCha20-Poly1305` |
-| `Signature` | Ký và xác minh | `Ed25519`, `RSASSA-PSS`, `ML-DSA` |
-| `SecureRandom` | Sinh dữ liệu ngẫu nhiên mật mã | `DRBG` |
-| `KeyGenerator` | Tạo secret key | `AES`, `HmacSHA256` |
-| `KeyPairGenerator` | Tạo public/private key pair | `RSA`, `Ed25519`, `X25519` |
-| `KeyAgreement` | Thỏa thuận shared secret | `X25519`, `ECDH` |
-| `KEM` | Encapsulation/decapsulation secret | `ML-KEM` |
-| `KDF` | Dẫn xuất key | `HKDF-SHA256` |
-| `KeyStore` | Lưu trữ key/certificate | `PKCS12` |
-| `CertPathValidator` | Kiểm tra certificate path | `PKIX` |
+| `Cipher` | Encryption/decryption | `AES/GCM/NoPadding`, `ChaCha20-Poly1305` |
+| `Signature` | Signing and verification | `Ed25519`, `RSASSA-PSS`, `ML-DSA` |
+| `SecureRandom` | Cryptographic random generation | `DRBG` |
+| `KeyGenerator` | Generate secret keys | `AES`, `HmacSHA256` |
+| `KeyPairGenerator` | Generate public/private key pairs | `RSA`, `Ed25519`, `X25519` |
+| `KeyAgreement` | Agree on shared secrets | `X25519`, `ECDH` |
+| `KEM` | Secret encapsulation/decapsulation | `ML-KEM` |
+| `KDF` | Key derivation | `HKDF-SHA256` |
+| `KeyStore` | Key/certificate storage | `PKCS12` |
+| `CertPathValidator` | Certificate path validation | `PKIX` |
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-Ứng dụng
+Application
    |
    | Cipher.getInstance("AES/GCM/NoPadding")
    v
 JCA engine API
    |
-   | tìm provider theo preference order
+   | search providers in preference order
    v
-Provider có service phù hợp
+Provider with matching service
    |
-   | khởi tạo với key + parameters
+   | initialize with key + parameters
    v
-Implementation thực hiện crypto operation
+Implementation performs crypto operation
 ```
 
-Nếu nhiều provider cùng hỗ trợ một thuật toán, lời gọi không chỉ định provider sẽ chọn implementation đầu tiên theo **provider preference order**. Vì vậy hai JDK vendor hoặc hai môi trường có thể dùng implementation khác nhau dù code giống nhau.
+If multiple providers support an algorithm, calls that omit a provider select the first implementation in **provider preference order**. Thus two JDK vendors or environments may run different implementations despite identical code.
 
-### 2.1. Provider thường gặp trong Oracle JDK 27
+### 2.1. Common Providers in Oracle JDK 27
 
-| Provider | Dịch vụ tiêu biểu |
+| Provider | Typical Services |
 | --- | --- |
-| `SUN` | MessageDigest, SecureRandom, certificate/path, keystore, ML-DSA |
-| `SunJCE` | Cipher, MAC, key generator, PBKDF2, HKDF, KEM |
-| `SunEC` | Elliptic curve, EdDSA, XDH/X25519/X448, ECDH/ECDSA |
+| `SUN` | `MessageDigest`, `SecureRandom`, certificates/paths, keystores, `ML-DSA` |
+| `SunJCE` | `Cipher`, `MAC`, key generators, PBKDF2, HKDF, KEM |
+| `SunEC` | Elliptic curves, EdDSA, XDH/`X25519`/`X448`, ECDH/ECDSA |
 | `SunRsaSign` | RSA signature services |
 | `SunJSSE` | TLS/DTLS |
-| `SunPKCS11` | Bridge tới native PKCS#11 module, HSM hoặc smart card |
-| `SunMSCAPI` | Tích hợp Windows crypto provider trên môi trường hỗ trợ |
+| `SunPKCS11` | Bridge to native PKCS#11 modules, HSMs, or smart cards |
+| `SunMSCAPI` | Integration with Windows crypto providers on supported environments |
 
-Danh sách này là tham khảo theo Oracle JDK 27. Không giả định mọi JDK vendor đều có cùng provider, tên provider hoặc preference order.
+This list is a reference for Oracle JDK 27. Do not assume every JDK vendor shares identical providers, provider names, or preference orders.
 
-`SunPKCS11` là **cầu nối**, không tự chứa toàn bộ thuật toán. Nó chuyển lời gọi JCA tới PKCS#11 module phía dưới. Thuật toán và trạng thái compliance phụ thuộc module/token được cấu hình.
+`SunPKCS11` is a **bridge**, not a self-contained implementation of all algorithms. It delegates JCA calls to the underlying PKCS#11 module. Algorithms and compliance status depend on the configured module/token.
 
-## 3. Mặc định để JCA chọn provider
+## 3. Letting JCA Choose the Provider by Default
 
-Với ứng dụng phổ thông, thường gọi:
+For general applications, typically call:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -101,27 +101,27 @@ Signature signer = Signature.getInstance("Ed25519");
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 ```
 
-JCA tìm provider phù hợp theo thứ tự ưu tiên. Cách này tăng portability và cho phép runtime chọn implementation có tối ưu phần cứng/nền tảng.
+JCA selects a matching provider according to preference order. This improves portability and allows the runtime to choose hardware/platform-optimized implementations.
 
-Không nên gắn tên provider vào mọi lời gọi nếu không có yêu cầu:
+Do not hard-code provider names into every call unless required:
 
 ```java
 Cipher cipher = Cipher.getInstance(
         "AES/GCM/NoPadding", "SunJCE");
 ```
 
-*Ví dụ chỉ để minh họa overload chỉ định provider; không phải default cho ứng dụng general-purpose.*
+*Example solely illustrates the provider-specifying overload; not a default for general-purpose applications.*
 
-### 3.1. Khi nào phải chỉ định provider?
+### 3.1. When Must a Provider Be Specified?
 
-Có thể cần chỉ định khi:
+Specifying a provider may be required when:
 
-- Policy bắt buộc dùng một cryptographic module đã được kiểm định.
-- Private key phải ở HSM/smart card và không được export.
-- Ứng dụng phải chạy với provider đã được tổ chức phê duyệt.
-- Cần một native provider hoặc một implementation đã được kiểm thử cho môi trường cụ thể.
+- Policy mandates a specific validated cryptographic module.
+- Private keys reside in an HSM/smart card and must not be exported.
+- The application must run against an organization-approved provider.
+- A specific native provider or environment-tested implementation is required.
 
-Ví dụ:
+Example:
 
 ```java
 Provider approved = Security.getProvider(configuredProviderName);
@@ -131,21 +131,21 @@ if (approved == null) {
 Signature signature = Signature.getInstance("Ed25519", approved);
 ```
 
-*Snippet yêu cầu `configuredProviderName` đến từ cấu hình deployment đã được kiểm soát.*
+*Snippet requires `configuredProviderName` from controlled deployment configuration.*
 
-Nếu provider cụ thể không có, JCA không tự fallback sang provider khác. Lời gọi có thể ném `NoSuchProviderException` hoặc `NoSuchAlgorithmException`.
+If the specified provider is absent, JCA will not automatically fall back to another provider. The call may throw `NoSuchProviderException` or `NoSuchAlgorithmException`.
 
-**Compliance không chỉ là tên provider.** Cần xác minh exact module/version, certificate/validation status, approved mode, phần cứng, cấu hình và danh sách thuật toán được phép. Một provider có khả năng FIPS nhưng đang chạy ngoài approved mode không tự đáp ứng yêu cầu FIPS.
+**Compliance is not just a provider name.** Verify the exact module/version, certificate/validation status, approved mode, hardware, configuration, and permitted algorithm list. A FIPS-capable provider running outside approved mode does not automatically satisfy FIPS requirements.
 
-### 3.2. Provider order là trạng thái toàn JVM
+### 3.2. Provider Order Is JVM-Wide State
 
-`Security.getProviders()` trả các provider đã đăng ký theo preference order. `Security.insertProviderAt`/`addProvider` có thể thay đổi danh sách. Đây là cấu hình toàn process, ảnh hưởng nhiều lời gọi `getInstance`.
+`Security.getProviders()` returns registered providers in preference order. `Security.insertProviderAt`/`addProvider` can alter the list. This is process-wide state affecting many `getInstance` calls.
 
-Không đổi provider order theo từng request. Cấu hình provider một lần trong startup, ghi lại JDK/provider versions và test toàn bộ ứng dụng trong cấu hình đó.
+Never modify provider order per request. Configure providers once at startup, record JDK/provider versions, and test the entire application under that configuration.
 
-## 4. Khám phá provider và service đang dùng
+## 4. Discovering Active Providers and Services
 
-Không đoán provider từ tên class. Kiểm tra object thực tế:
+Do not guess providers from class names. Inspect the actual object:
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -153,9 +153,9 @@ System.out.println(digest.getProvider().getName());
 System.out.println(digest.getAlgorithm());
 ```
 
-*Snippet minh họa.*
+*Illustrative snippet.*
 
-Có thể xem các service mà provider công bố:
+You can inspect services advertised by providers:
 
 ```java
 for (Provider provider : Security.getProviders()) {
@@ -168,9 +168,9 @@ for (Provider provider : Security.getProviders()) {
 }
 ```
 
-*Snippet minh họa; không nên dump toàn bộ service list vào log production thường xuyên.*
+*Illustrative snippet; avoid dumping full service lists into production logs routinely.*
 
-Lưu `ProviderInventoryDemo.java`:
+Save as `ProviderInventoryDemo.java`:
 
 ```java
 import java.security.MessageDigest;
@@ -211,13 +211,13 @@ sha256ProviderRegistered = true
 aesGcmProviderRegistered = true
 ```
 
-Tên provider cụ thể không được hard-code vì danh sách phụ thuộc runtime. Khi troubleshooting, ghi nhận provider thực tế, JDK vendor/build, OS, provider config và transformation đang dùng.
+Specific provider names are not hard-coded because the list depends on runtime. When troubleshooting, record the actual provider, JDK vendor/build, OS, provider config, and transformation in use.
 
-## 5. Standard algorithm names và cipher transformation
+## 5. Standard Algorithm Names and Cipher Transformations
 
-Java Security Standard Algorithm Names quy định tên thuật toán dùng với JCA. Tên chuẩn không phân biệt chữ hoa/thường, nhưng nên viết đúng spelling chuẩn để code dễ đọc và portable.
+Java Security Standard Algorithm Names defines the algorithm names used with JCA. Standard names are case-insensitive, yet using standard casing keeps code readable and portable.
 
-Ví dụ tên chuẩn:
+Examples of standard names:
 
 - Digest: `SHA-256`, `SHA-384`, `SHA3-256`.
 - MAC: `HmacSHA256`, `HmacSHA384`.
@@ -228,71 +228,71 @@ Ví dụ tên chuẩn:
 - SecureRandom: `DRBG`.
 - Keystore: `PKCS12`.
 
-Provider có thể hỗ trợ alias khác nhau. Hãy ưu tiên standard name thay vì alias riêng của một implementation.
+Providers may support various aliases. Prefer standard names over implementation-specific aliases.
 
-### 5.1. Cipher transformation phải ghi đầy đủ
+### 5.1. Cipher Transformations Must Be Fully Qualified
 
-`Cipher.getInstance` thường nhận transformation theo dạng:
+`Cipher.getInstance` typically accepts transformations of the form:
 
 ```text
 algorithm/mode/padding
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 Cipher.getInstance("AES/GCM/NoPadding");
 Cipher.getInstance("AES/CBC/PKCS5Padding");
 ```
 
-*CBC chỉ nên xuất hiện trong bối cảnh tương thích có thiết kế authentication riêng.*
+*CBC should appear only in compatibility contexts with a separate authentication design.*
 
-Không gọi `Cipher.getInstance("AES")` rồi dựa vào default mode. Default có thể phụ thuộc provider. Oracle JDK providers documentation nêu rằng SunJCE/SunPKCS11 có thể dùng ECB/PKCS5Padding làm default cho nhiều block cipher khi mode/padding bị bỏ qua.
+Never call `Cipher.getInstance("AES")` and rely on default modes. Defaults can vary by provider. Oracle JDK provider docs note that `SunJCE`/`SunPKCS11` may default to `ECB/PKCS5Padding` for many block ciphers when mode/padding are omitted.
 
-**Không chọn ECB cho mã hóa nhiều block dữ liệu.** ECB làm lộ pattern của plaintext. Với ứng dụng mới, ưu tiên authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305.
+**Never choose ECB for encrypting multi-block data.** ECB leaks plaintext patterns. For new applications, prefer authenticated encryption like AES-GCM or ChaCha20-Poly1305.
 
-## 6. Chọn thuật toán theo mục đích
+## 6. Choosing Algorithms by Purpose
 
-| Nhu cầu | Lựa chọn hiện hành thường gặp | Lưu ý |
+| Need | Common Current Choice | Notes |
 | --- | --- | --- |
-| Mã hóa đối xứng | `AES/GCM/NoPadding` hoặc `ChaCha20-Poly1305` | AEAD, nonce duy nhất theo key |
-| Hash | `SHA-256`, `SHA-384`, `SHA3-256` | Hash không khóa không xác thực nguồn |
-| Xác thực message | `HmacSHA256` hoặc `HmacSHA384` | Secret key phải được quản lý |
-| Chữ ký số | `Ed25519`, `RSASSA-PSS`, `SHA256withECDSA` | Theo interoperability/policy |
-| Key agreement | `X25519` hoặc `ECDH` | Cần xác thực peer và KDF |
-| Dẫn xuất subkey | `HKDF-SHA256`/`HKDF-SHA384` | Input phải có entropy phù hợp |
-| Mật khẩu | Password KDF như Argon2id/PBKDF2 theo policy | Salt riêng, work factor phù hợp |
-| KEM hậu lượng tử | `ML-KEM` | Tạo shared secret, không mã hóa payload trực tiếp |
-| Signature hậu lượng tử | `ML-DSA` | Peer/protocol cần hỗ trợ |
-| Kết nối mạng | JSSE với `TLS`/`TLSv1.3` | Để TLS quản lý handshake và negotiation |
+| Symmetric encryption | `AES/GCM/NoPadding` or `ChaCha20-Poly1305` | AEAD, unique nonce per key |
+| Hashing | `SHA-256`, `SHA-384`, `SHA3-256` | Unkeyed hashes do not authenticate origin |
+| Message authentication | `HmacSHA256` or `HmacSHA384` | Secret key must be managed |
+| Digital signatures | `Ed25519`, `RSASSA-PSS`, `SHA256withECDSA` | Per interoperability/policy |
+| Key agreement | `X25519` or `ECDH` | Needs peer authentication and KDF |
+| Subkey derivation | `HKDF-SHA256`/`HKDF-SHA384` | Input must have adequate entropy |
+| Passwords | Password KDF such as Argon2id/PBKDF2 per policy | Unique salt, proper work factor |
+| Post-quantum KEM | `ML-KEM` | Produces shared secret, does not encrypt payload directly |
+| Post-quantum signature | `ML-DSA` | Peer/protocol must support it |
+| Network connections | JSSE with `TLS`/`TLSv1.3` | Let TLS manage handshake and negotiation |
 
-### 6.1. Hash, MAC và signature không thay thế nhau
+### 6.1. Hash, MAC, and Signature Do Not Substitute for Each Other
 
-- **Hash:** ai cũng có thể tính digest; không chứng minh ai tạo message.
-- **HMAC:** dùng secret key để xác thực integrity và possession of key.
-- **Digital signature:** private key ký, public key xác minh; phù hợp xác thực nguồn và kiểm tra độc lập.
+- **Hash:** anyone can compute a digest; does not prove who created the message.
+- **HMAC:** uses a secret key to authenticate integrity and key possession.
+- **Digital signature:** private key signs, public key verifies; suited for origin authentication and independent verification.
 
-Không dùng `SHA-256(message)` thay HMAC. Attacker có thể sửa message và tính lại hash công khai.
+Never use `SHA-256(message)` in place of HMAC. An attacker can modify the message and recompute the public hash.
 
-### 6.2. Password không phải random key
+### 6.2. A Password Is Not a Random Key
 
-Không lưu password bằng `SHA-256(password)` một lượt. Password thường có entropy thấp và dễ bị dò offline. Dùng password hashing/KDF có salt ngẫu nhiên và work factor đủ cao theo policy, ví dụ Argon2id qua thư viện được kiểm định hoặc PBKDF2-HMAC-SHA-256 khi môi trường yêu cầu.
+Never store passwords via a single pass of `SHA-256(password)`. Passwords typically have low entropy and are vulnerable to offline guessing. Use a password hashing/KDF function with a random salt and sufficient work factor per policy, such as Argon2id via a vetted library or PBKDF2-HMAC-SHA-256 where required.
 
-`HKDF` dùng để dẫn xuất key từ secret có entropy, không thay password hashing.
+`HKDF` derives keys from high-entropy secrets and does not replace password hashing.
 
-## 7. AEAD: AES-GCM và ChaCha20-Poly1305
+## 7. AEAD: AES-GCM and ChaCha20-Poly1305
 
-AEAD (*Authenticated Encryption with Associated Data*) cung cấp confidentiality và integrity/authentication. AAD không bị mã hóa nhưng được bảo vệ toàn vẹn, phù hợp cho metadata như version, record type hoặc identifier không bí mật.
+AEAD (*Authenticated Encryption with Associated Data*) provides confidentiality and integrity/authentication. AAD is not encrypted yet is integrity-protected, suited for non-secret metadata like version, record type, or identifiers.
 
-Hai lựa chọn phổ biến trên Oracle JDK 27:
+Two common choices on Oracle JDK 27:
 
 - `AES/GCM/NoPadding`.
 - `ChaCha20-Poly1305`.
 
-**Không bao giờ tái sử dụng cùng nonce/IV với cùng AES-GCM key.** Nonce reuse có thể phá vỡ bảo mật và xác thực của GCM. 12 byte (96 bit) là IV size thông dụng; tag 128 bit là lựa chọn phổ biến. Hệ thống mã hóa số lượng lớn cần giới hạn key usage và thiết kế nonce uniqueness rõ ràng.
+**Never reuse the same nonce/IV with the same AES-GCM key.** Nonce reuse can break GCM confidentiality and authentication. 12 bytes (96 bits) is the standard IV size; a 128-bit tag is a common choice. High-volume encryption systems must enforce per-key usage limits and explicit nonce uniqueness designs.
 
 ```text
-Key + nonce unique + AAD + plaintext
+Key + unique nonce + AAD + plaintext
                  |
                  v
            AEAD encryption
@@ -300,17 +300,17 @@ Key + nonce unique + AAD + plaintext
           ciphertext + tag
                  |
                  v
-       decrypt với đúng key,
-          nonce và AAD
+       decrypt with right key,
+           nonce, and AAD
                  |
-        tag verification?
+         tag verification?
              /       \
            pass       fail
             |           |
         plaintext    reject
 ```
 
-Lưu `AesGcmRoundTripDemo.java`:
+Save as `AesGcmRoundTripDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -381,11 +381,11 @@ nonceBytes = 12
 tagBits = 128
 ```
 
-Đây là demo một lần mã hóa với key mới. Production cần thiết kế nonce uniqueness trên toàn bộ phạm vi sử dụng key: nhiều process, restart, distributed writers, giới hạn số lần mã hóa và key rotation.
+This is a single-encryption demo with a fresh key. Production requires designing nonce uniqueness across the entire scope of key usage: multiple processes, restarts, distributed writers, encryption caps, and key rotation.
 
 ### 7.1. ChaCha20-Poly1305
 
-Lưu `ChaCha20Poly1305Demo.java`:
+Save as `ChaCha20Poly1305Demo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -454,13 +454,13 @@ tamperRejected = true
 nonceBytes = 12
 ```
 
-ChaCha20-Poly1305 cũng yêu cầu nonce unique theo key. Việc lựa chọn giữa AES-GCM và ChaCha20-Poly1305 phụ thuộc phần cứng, protocol interoperability, provider và policy.
+ChaCha20-Poly1305 also requires unique nonces per key. Choosing between AES-GCM and ChaCha20-Poly1305 depends on hardware, protocol interoperability, providers, and policy.
 
-## 8. Hash và HMAC
+## 8. Hashing and HMAC
 
-### 8.1. SHA-256 digest
+### 8.1. SHA-256 Digest
 
-Lưu `Sha256DigestDemo.java`:
+Save as `Sha256DigestDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -493,11 +493,11 @@ digestBytes = 32
 knownVector = true
 ```
 
-Digest không có secret key. Dùng cho checksum/fingerprint trong bối cảnh phù hợp; để xác thực message dùng HMAC hoặc signature.
+Digests have no secret key. Use for checksums/fingerprints in suitable contexts; for message authentication use HMAC or signatures.
 
 ### 8.2. HMAC-SHA-256
 
-Lưu `HmacSha256Demo.java`:
+Save as `HmacSha256Demo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -546,20 +546,20 @@ valid = true
 modifiedMessageValid = false
 ```
 
-Production cần key management, rotation và key separation. Không dùng cùng một key tùy tiện cho AES encryption và HMAC. Dùng KDF/context để tạo subkey độc lập nếu protocol cần nhiều mục đích.
+Production needs key management, rotation, and key separation. Never arbitrarily share the same key for AES encryption and HMAC. Use a KDF/context to derive independent subkeys when a protocol needs multiple purposes.
 
-## 9. Chữ ký số: Ed25519 và RSA-PSS
+## 9. Digital Signatures: Ed25519 and RSA-PSS
 
-Chọn signature dựa trên protocol, key lifecycle, interoperability, certificate ecosystem và compliance:
+Choose signature algorithms based on protocol, key lifecycle, interoperability, certificate ecosystem, and compliance:
 
-- **Ed25519:** chữ ký elliptic-curve hiện đại, ít tham số cấu hình.
-- **RSASSA-PSS:** chữ ký RSA với padding PSS; phải thống nhất hash, MGF và salt length.
-- **ECDSA:** vẫn có trong nhiều certificate/protocol; chọn curve/hash theo policy.
-- **ML-DSA:** chữ ký hậu lượng tử được hỗ trợ trong JDK 27 provider hiện hành.
+- **Ed25519:** modern elliptic-curve signature with minimal configuration parameters.
+- **RSASSA-PSS:** RSA signature with PSS padding; hash, MGF, and salt length must match on both ends.
+- **ECDSA:** still widespread across certificates/protocols; choose curve/hash per policy.
+- **ML-DSA:** post-quantum signature supported in current JDK 27 providers.
 
 ### 9.1. Ed25519
 
-Lưu `Ed25519SignatureDemo.java`:
+Save as `Ed25519SignatureDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -611,11 +611,11 @@ verified = true
 modifiedRejected = true
 ```
 
-Private key phải được bảo vệ; public key phải được xác thực nguồn trước khi tin. Signature đúng về toán học với một public key không đáng tin **không** chứng minh danh tính người ký.
+Private keys must be protected; public keys must have verified provenance before being trusted. A mathematically valid signature under an untrusted public key **does not** prove signer identity.
 
 ### 9.2. RSASSA-PSS
 
-Lưu `RsaPssSignatureDemo.java`:
+Save as `RsaPssSignatureDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -672,13 +672,13 @@ signatureBytes = 256
 verified = true
 ```
 
-RSA 2048 trong ví dụ chỉ minh họa API. Kích thước key thực tế phải theo policy, thời gian cần bảo vệ dữ liệu, certificate profile và đối tác. Không xem ngưỡng tối thiểu trong disabled-algorithm policy là khuyến nghị cho thiết kế mới.
+RSA 2048 in the example only illustrates the API. Actual key sizes must follow policy, data protection lifetime, certificate profiles, and partner requirements. Do not treat minimum thresholds in disabled-algorithm policies as recommendations for new designs.
 
-## 10. Key agreement và KDF
+## 10. Key Agreement and KDF
 
-`X25519` hoặc `ECDH` giúp hai bên tạo shared secret. Shared secret không nên được dùng trực tiếp như key cho mọi mục đích. Đưa nó qua KDF như HKDF với context phù hợp để tạo subkey riêng.
+`X25519` or `ECDH` enables two parties to establish a shared secret. The shared secret should not be used directly as a key for every purpose. Pass it through a KDF such as HKDF with proper context to derive separate subkeys.
 
-Lưu `X25519AgreementDemo.java`:
+Save as `X25519AgreementDemo.java`:
 
 ```java
 import java.security.KeyPair;
@@ -725,19 +725,19 @@ secretBytes = 32
 sharedSecretEqual = true
 ```
 
-Demo không xác thực public key của peer, không tự chống MITM và không ràng buộc protocol transcript. Protocol thực tế cần certificate/signature hoặc cơ chế xác thực phù hợp.
+This demo does not authenticate the peer's public key, does not itself prevent MITM, and does not bind a protocol transcript. Real protocols need certificates/signatures or an appropriate authentication mechanism.
 
 ### 10.1. HKDF
 
-HKDF dùng HMAC làm thành phần extract/expand để dẫn xuất key từ secret có entropy. Có thể tạo key riêng cho từng hướng truyền, từng protocol version hoặc từng mục đích.
+HKDF uses HMAC for extract/expand to derive keys from high-entropy secrets. It can generate distinct keys per transmission direction, protocol version, or purpose.
 
-Oracle JDK 27 SunJCE liệt kê `HKDF-SHA256`, `HKDF-SHA384` và `HKDF-SHA512`. Đây là capability theo JDK/provider; hãy kiểm tra runtime khác trước khi triển khai.
+Oracle JDK 27 `SunJCE` lists `HKDF-SHA256`, `HKDF-SHA384`, and `HKDF-SHA512`. These are JDK/provider capabilities; verify other runtimes before deploying.
 
-Không dùng HKDF để biến password yếu thành key an toàn. Password cần password KDF có work factor hoặc memory cost.
+Never use HKDF to turn a weak password into a secure key. Passwords require a password KDF with work factor or memory cost.
 
-### 10.2. PBKDF2 khi policy yêu cầu
+### 10.2. PBKDF2 When Policy Requires It
 
-Java provider có thể cung cấp `PBKDF2WithHmacSHA256`. Luồng tổng quát:
+Java providers can supply `PBKDF2WithHmacSHA256`. General flow:
 
 ```java
 byte[] salt = new byte[16];
@@ -753,15 +753,15 @@ byte[] derived = factory.generateSecret(spec).getEncoded();
 spec.clearPassword();
 ```
 
-*Snippet minh họa. `configuredPasswordWorkFactor` phải được chọn theo policy và benchmark; lưu salt, algorithm, parameters/version cùng password hash để có thể verify và migrate.*
+*Illustrative snippet. `configuredPasswordWorkFactor` must be chosen per policy and benchmarks; store salt, algorithm, and parameters/version alongside the password hash for verification and migration.*
 
-Mỗi password cần salt riêng, ngẫu nhiên. Không hard-code salt, không dùng một iteration count cũ vĩnh viễn và không tự chế password hashing algorithm.
+Each password needs a unique random salt. Never hard-code salts, lock into an outdated iteration count forever, or invent custom password hashing algorithms.
 
-## 11. SecureRandom
+## 11. `SecureRandom`
 
-Dùng `SecureRandom` cho key generation, nonce/IV, salt, token và challenge. Không dùng `java.util.Random` hoặc `ThreadLocalRandom` cho key/token/salt/nonce.
+Use `SecureRandom` for key generation, nonces/IVs, salts, tokens, and challenges. Never use `java.util.Random` or `ThreadLocalRandom` for keys/tokens/salts/nonces.
 
-Lưu `SecureRandomSelectionDemo.java`:
+Save as `SecureRandomSelectionDemo.java`:
 
 ```java
 import java.security.SecureRandom;
@@ -792,29 +792,29 @@ algorithmPresent = true
 providerPresent = true
 ```
 
-`new SecureRandom()` để runtime chọn implementation theo provider preference. `SecureRandom.getInstanceStrong()` lấy implementation theo security property `securerandom.strongAlgorithms`; nó có thể có latency/behavior khác. Chọn theo yêu cầu thực tế và test trên môi trường triển khai.
+`new SecureRandom()` lets the runtime pick an implementation by provider preference. `SecureRandom.getInstanceStrong()` selects according to `securerandom.strongAlgorithms`; it may exhibit different latency/behavior. Choose per actual requirements and test on the deployment environment.
 
-Không seed thủ công bằng timestamp, PID, chuỗi cố định hoặc số tự tạo. `SecureRandom` tự khởi tạo entropy; `setSeed` không phải cách “tăng độ ngẫu nhiên” bằng một giá trị đoán được.
+Never manually seed with timestamps, PIDs, fixed strings, or invented numbers. `SecureRandom` self-initializes entropy; `setSeed` is not a way to "add randomness" using a predictable value.
 
-## 12. Thuật toán hậu lượng tử trong JDK 27
+## 12. Post-Quantum Algorithms in JDK 27
 
-Oracle JDK 27 provider documentation liệt kê:
+Oracle JDK 27 provider documentation lists:
 
-- **ML-KEM** cho key encapsulation.
-- **ML-DSA** cho chữ ký số.
-- ML-KEM-512/768/1024 và ML-DSA-44/65/87.
-- Các dịch vụ KEM/KDF liên quan để kết hợp với crypto đối xứng.
+- **ML-KEM** for key encapsulation.
+- **ML-DSA** for digital signatures.
+- `ML-KEM-512`/`768`/`1024` and `ML-DSA-44`/`65`/`87`.
+- Related KEM/KDF services for pairing with symmetric crypto.
 
-Các API này phụ thuộc JDK/provider. Không giả định Java 17 hoặc mọi JDK vendor đều hỗ trợ. Oracle/OpenJDK 24+ có ML-KEM và ML-DSA trong provider; JDK 27 tiếp tục hỗ trợ.
+These APIs are JDK/provider-dependent. Do not assume Java 17 or every JDK vendor supports them. Oracle/OpenJDK 24+ includes `ML-KEM` and `ML-DSA` in providers; JDK 27 continues support.
 
-### 12.1. ML-KEM tạo shared secret, không mã hóa payload trực tiếp
+### 12.1. ML-KEM Creates a Shared Secret, Does Not Encrypt Payloads Directly
 
-ML-KEM encapsulation tạo một encapsulation và shared secret. Receiver decapsulate bằng private key để có cùng secret. Sau đó dùng KDF để dẫn xuất key, rồi AEAD để mã hóa dữ liệu.
+ML-KEM encapsulation produces an encapsulation and a shared secret. The receiver decapsulates using its private key to obtain the same secret. Then a KDF derives keys, and AEAD encrypts data.
 
 ```text
-Receiver tạo ML-KEM key pair
+Receiver generates ML-KEM key pair
           |
-          | gửi public key
+          | sends public key
           v
 Sender encapsulate(public key)
           |
@@ -840,7 +840,7 @@ Receiver decapsulate(private key, encapsulation)
       AEAD decrypt + verify tag
 ```
 
-Lưu `PostQuantumAlgorithmsDemo.java`:
+Save as `PostQuantumAlgorithmsDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -902,7 +902,7 @@ javac PostQuantumAlgorithmsDemo.java
 java PostQuantumAlgorithmsDemo
 ```
 
-Stdout trên Oracle/OpenJDK 24+ có hỗ trợ ML-KEM/ML-DSA:
+Stdout on Oracle/OpenJDK 24+ supporting ML-KEM/ML-DSA:
 
 ```text
 kemSecretMatches = true
@@ -910,37 +910,37 @@ mlKemEncapsulationBytes = 1088
 mlDsaVerified = true
 ```
 
-Kích thước encapsulation 1088 bytes trong ví dụ tương ứng ML-KEM-768. Demo chỉ kiểm tra API, không phải protocol production. Production còn cần xác thực public key, protocol framing, KDF context, key rotation, interoperability và xử lý lỗi.
+The 1088-byte encapsulation size in the example corresponds to `ML-KEM-768`. The demo only exercises the API, not a production protocol. Production additionally needs public key authentication, protocol framing, KDF context, key rotation, interoperability, and error handling.
 
-### 12.2. TLS hybrid key exchange trong JDK 27
+### 12.2. TLS Hybrid Key Exchange in JDK 27
 
-Oracle JDK 27 JSSE hỗ trợ post-quantum hybrid key exchange cho TLS 1.3. Named group `X25519MLKEM768` được ưu tiên mặc định; nếu peer hỗ trợ, handshake có thể dùng kết hợp X25519 và ML-KEM-768. Một số hybrid group khác có thể được bật theo cấu hình.
+Oracle JDK 27 JSSE supports post-quantum hybrid key exchange for TLS 1.3. The named group `X25519MLKEM768` is preferred by default; if the peer supports it, the handshake can use the combination of X25519 and ML-KEM-768. Additional hybrid groups can be enabled via configuration.
 
-Ứng dụng dùng `javax.net.ssl` nên để JSSE xử lý handshake và negotiation. Không tự ghép X25519 + ML-KEM thành protocol transport riêng. JDK 27 cho phép tùy chỉnh named groups qua `jdk.tls.namedGroups` hoặc `SSLParameters.setNamedGroups`; chỉ thay đổi khi có lý do interoperability/policy và đã test cả hai phía.
+Applications using `javax.net.ssl` should let JSSE handle handshake and negotiation. Never manually stitch X25519 + ML-KEM into a custom transport protocol. JDK 27 allows customizing named groups via `jdk.tls.namedGroups` or `SSLParameters.setNamedGroups`; change only for verified interoperability/policy reasons and test both sides.
 
-## 13. TLS và security properties
+## 13. TLS and Security Properties
 
-Đối với giao tiếp mạng, dùng JSSE với `SSLContext`, `SSLSocket` hoặc `SSLEngine` và TLS hiện hành. Đừng tự chọn từng primitive rồi lắp thành protocol thay TLS.
+For network communication, use JSSE with `SSLContext`, `SSLSocket`, or `SSLEngine` and current TLS. Never pick primitives individually and assemble a custom protocol to replace TLS.
 
-### 13.1. Các security properties quan trọng
+### 13.1. Key Security Properties
 
-| Property | Phạm vi | Ý nghĩa |
+| Property | Scope | Meaning |
 | --- | --- | --- |
-| `jdk.crypto.disabledAlgorithms` | JCA/JCE services | Có thể chặn service/algorithm cụ thể |
-| `jdk.certpath.disabledAlgorithms` | Certificate path | Giới hạn thuật toán/key khi kiểm tra certificate chain |
-| `jdk.tls.disabledAlgorithms` | TLS/DTLS | Chặn protocol version, cipher suite, key exchange hoặc điều kiện key yếu |
-| `jdk.tls.legacyAlgorithms` | TLS/DTLS negotiation | Thuật toán legacy thường chỉ được chọn khi không còn ứng viên khác |
-| `jdk.tls.keyLimits` | TLS record protection | Giới hạn lượng dữ liệu dùng với một key/cipher trong TLS |
+| `jdk.crypto.disabledAlgorithms` | JCA/JCE services | Can block specific services/algorithms |
+| `jdk.certpath.disabledAlgorithms` | Certificate paths | Restricts algorithms/keys when validating certificate chains |
+| `jdk.tls.disabledAlgorithms` | TLS/DTLS | Blocks protocol versions, cipher suites, key exchanges, or weak key conditions |
+| `jdk.tls.legacyAlgorithms` | TLS/DTLS negotiation | Legacy algorithms normally chosen only when no other candidate remains |
+| `jdk.tls.keyLimits` | TLS record protection | Limits data volume encrypted under one key/cipher in TLS |
 
-**Disabled khác legacy.** Một thuật toán trong `jdk.tls.disabledAlgorithms` bị cấm trong phạm vi policy tương ứng. Một thuật toán trong `jdk.tls.legacyAlgorithms` được đánh dấu là lựa chọn cuối khi không còn lựa chọn khác. Không diễn giải legacy list thành khuyến nghị dùng cho hệ thống mới.
+**Disabled differs from legacy.** An algorithm in `jdk.tls.disabledAlgorithms` is prohibited within its policy scope. An algorithm in `jdk.tls.legacyAlgorithms` is marked as a last resort when no other choice exists. Never interpret the legacy list as a recommendation for new systems.
 
-Oracle JDK 27 liệt kê các TLS restrictions mặc định bao gồm SSLv3, TLSv1, TLSv1.1, DTLSv1.0, RC4, DES, MD5withRSA, 3DES, anonymous/NULL cipher suites và một số key exchange/signature/key-size conditions. CertPath policy cũng có điều kiện với MD2/MD5/SHA-1 trong một số ngữ cảnh và các key size thấp.
+Oracle JDK 27 lists default TLS restrictions including `SSLv3`, `TLSv1`, `TLSv1.1`, `DTLSv1.0`, `RC4`, `DES`, `MD5withRSA`, `3DES`, anonymous/NULL cipher suites, and several key-exchange/signature/key-size conditions. CertPath policy also places conditions on `MD2`/`MD5`/`SHA-1` in certain contexts and small key sizes.
 
-Các giá trị đó là policy của Oracle JDK 27, không phải quy tắc bất biến của mọi JDK vendor. File `<java-home>/conf/security/java.security` là nơi kiểm tra giá trị thực tế. JDK update có thể thay đổi danh sách.
+Those values represent Oracle JDK 27 policy, not immutable rules across all JDK vendors. Inspect `<java-home>/conf/security/java.security` for actual runtime values. JDK updates can revise the lists.
 
-### 13.2. Đọc policy runtime
+### 13.2. Reading Runtime Policies
 
-`Security.getProperty` đọc security properties; chúng khác với system properties thông thường.
+`Security.getProperty` reads security properties; they differ from ordinary system properties.
 
 ```java
 String tlsDisabled =
@@ -949,11 +949,11 @@ String certDisabled =
         Security.getProperty("jdk.certpath.disabledAlgorithms");
 ```
 
-*Snippet minh họa.*
+*Illustrative snippet.*
 
-Không copy giá trị property từ blog cũ rồi áp vào production. Hãy kiểm tra đúng JDK vendor/build, security configuration và command line. Một số property chỉ được Oracle JSSE/provider cụ thể sử dụng; không bảo đảm mọi JDK implementation áp dụng giống nhau.
+Never copy property values from old blog posts into production. Inspect the exact JDK vendor/build, security configuration, and command line. Some properties apply only to specific Oracle JSSE/providers; uniform enforcement across all JDK implementations is not guaranteed.
 
-Lưu `CryptoPolicyInspectionDemo.java`:
+Save as `CryptoPolicyInspectionDemo.java`:
 
 ```java
 import java.security.Security;
@@ -990,28 +990,28 @@ javac CryptoPolicyInspectionDemo.java
 java CryptoPolicyInspectionDemo
 ```
 
-Ví dụ kiểm tra sự tồn tại của property, không xác định một algorithm cụ thể có được phép hay không. `jdk.crypto.disabledAlgorithms` có thể không được đặt trong một số cấu hình mặc định; hãy đọc giá trị thật của runtime.
+The example checks whether properties exist, not whether a specific algorithm is allowed. `jdk.crypto.disabledAlgorithms` may be unset in some default configurations; inspect actual runtime values.
 
-### 13.3. Kiểm tra TLS defaults
+### 13.3. Inspecting TLS Defaults
 
-Oracle JDK cung cấp:
+Oracle JDK provides:
 
 ```bash
 java -XshowSettings:security:tls -version
 keytool -showinfo -tls
 ```
 
-Output phản ánh runtime đang chạy. Đối chiếu với disabled-algorithm policy vì một cipher suite có thể được provider implement nhưng không được negotiation policy cho phép.
+Output reflects the running runtime. Cross-check against disabled-algorithm policies because a cipher suite may be implemented by a provider yet disallowed by negotiation policy.
 
-Nếu ứng dụng cần giới hạn bổ sung, `SSLParameters.setAlgorithmConstraints` cho phép đặt `AlgorithmConstraints` của ứng dụng. Đây là lớp bổ sung, không thay thế việc cập nhật JDK hoặc hiểu security properties.
+If an application needs additional restrictions, `SSLParameters.setAlgorithmConstraints` sets application-level `AlgorithmConstraints`. This is an extra layer, not a replacement for keeping the JDK updated or understanding security properties.
 
-## 14. Keystore và quản lý key
+## 14. Keystores and Key Management
 
-`KeyStore` là container lưu key/certificate, không phải thuật toán mã hóa payload.
+`KeyStore` is a container storing keys/certificates, not a payload encryption algorithm.
 
-Từ JDK 9, `PKCS12` là default/recommended keystore type. Oracle JDK 27 cảnh báo `JKS` và `JCEKS` sẽ bị loại bỏ trong tương lai vì dùng thuật toán cũ; tài liệu khuyến nghị migrate sang PKCS12.
+Since JDK 9, `PKCS12` is the default/recommended keystore type. Oracle JDK 27 warns that `JKS` and `JCEKS` will be removed in the future because they rely on older algorithms; documentation recommends migrating to `PKCS12`.
 
-Lưu `Pkcs12RoundTripDemo.java`:
+Save as `Pkcs12RoundTripDemo.java`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -1054,89 +1054,89 @@ roundTrip = true
 aliases = 0
 ```
 
-Demo dùng keystore rỗng để kiểm tra format. Production phải quản lý password/secret, quyền file, backup, rotation và certificate chain. Không ghi password vào source hoặc command-line logs.
+The demo uses an empty keystore to test the format. Production must manage passwords/secrets, file permissions, backups, rotation, and certificate chains. Never put passwords in source code or command-line logs.
 
-### 14.1. Không nhầm keystore format với provider
+### 14.1. Do Not Confuse Keystore Format with Provider
 
-`KeyStore.getInstance("PKCS12")` yêu cầu format PKCS12; JCA vẫn chọn provider hỗ trợ format đó. `KeyStore.getInstance("PKCS11")` có ý nghĩa khác: truy cập token/hardware qua PKCS#11 provider. Phân biệt file keystore với hardware keystore.
+`KeyStore.getInstance("PKCS12")` requests the `PKCS12` format; JCA still picks a provider supporting that format. `KeyStore.getInstance("PKCS11")` has a different meaning: accessing tokens/hardware through a PKCS#11 provider. Distinguish file-based keystores from hardware keystores.
 
-## 15. Availability không đồng nghĩa policy permission
+## 15. Availability Does Not Equal Policy Permission
 
-Một lần `getInstance` thành công chỉ chứng minh JCA tìm được service. Nó chưa chứng minh:
+A successful `getInstance` call proves only that JCA found a service. It does not prove:
 
-- key size/type/curve phù hợp;
-- parameters hợp lệ;
-- security constraints cho phép;
-- provider đang ở compliance mode cần thiết;
-- peer/protocol hỗ trợ cùng thuật toán;
-- certificate path hợp lệ;
-- cipher suite được negotiation.
+- Key size/type/curve is appropriate;
+- Parameters are valid;
+- Security constraints permit it;
+- The provider is operating in a required compliance mode;
+- The peer/protocol supports the same algorithm;
+- The certificate path is valid;
+- The cipher suite will be negotiated.
 
-| Lỗi | Cần kiểm tra |
+| Error | What to Check |
 | --- | --- |
-| `NoSuchAlgorithmException` | Standard name, provider service, JDK version |
-| `NoSuchProviderException` | Provider đã cài/đăng ký và tên đúng chưa |
-| `InvalidKeyException` | Key type/size/format có tương thích không |
-| `InvalidAlgorithmParameterException` | IV, nonce, tag size, curve hoặc parameter spec |
-| `AEADBadTagException` | Key/nonce/AAD/ciphertext có khớp? Tampering? |
+| `NoSuchAlgorithmException` | Standard name, provider services, JDK version |
+| `NoSuchProviderException` | Whether provider is installed/registered and spelled accurately |
+| `InvalidKeyException` | Whether key type/size/format is compatible |
+| `InvalidAlgorithmParameterException` | IV, nonce, tag size, curve, or parameter spec |
+| `AEADBadTagException` | Do key/nonce/AAD/ciphertext match? Tampering? |
 | TLS handshake failure | Protocol/cipher/key exchange/certificate/peer policy |
 | CertPath validation failure | Chain, validity, trust anchor, revocation, disabled constraints |
 
-Không catch mọi exception rồi fallback sang thuật toán yếu hơn. Nếu AES-GCM thất bại vì nonce parameters sai, chuyển xuống ECB không sửa nguyên nhân và còn làm giảm bảo mật.
+Never catch all exceptions and fall back to a weaker algorithm. If AES-GCM fails due to bad nonce parameters, downgrading to ECB does not fix the root cause and weakens security.
 
-## 16. Những lựa chọn không nên dùng cho thiết kế mới
+## 16. Choices to Avoid for New Designs
 
-| Không nên dùng | Vấn đề | Hướng thay thế |
+| Avoid | Issue | Replacement Direction |
 | --- | --- | --- |
-| DES, RC4, 3DES | Legacy, bảo mật không còn phù hợp | AES-GCM hoặc ChaCha20-Poly1305 |
-| AES/ECB | Làm lộ pattern plaintext | AEAD |
-| CBC không authentication | Không tự bảo vệ integrity | AEAD; nếu legacy phải có design Encrypt-then-MAC đã review |
-| MD5/SHA-1 cho signature mới | Không phù hợp yêu cầu collision resistance | SHA-256/SHA-384/SHA-3 và signature phù hợp |
-| SHA-256(password) một lượt | Dò password offline nhanh | Password KDF có work factor |
-| `new Random()` cho token/key | Không phải CSPRNG | `SecureRandom` |
-| GCM nonce reuse | Phá vỡ AEAD security | Nonce unique per key, usage limits, rotation |
-| Shared secret dùng trực tiếp cho mọi key | Thiếu key separation/context | KDF và subkey theo purpose |
-| Tự ghép primitives thành protocol | Dễ thiếu authentication/replay defense | TLS hoặc protocol đã được review |
+| DES, RC4, 3DES | Legacy, security no longer adequate | AES-GCM or ChaCha20-Poly1305 |
+| AES/ECB | Leaks plaintext patterns | AEAD |
+| Unauthenticated CBC | Does not protect integrity automatically | AEAD; if legacy, requires reviewed Encrypt-then-MAC design |
+| MD5/SHA-1 for new signatures | Inadequate collision resistance | SHA-256/SHA-384/SHA-3 and appropriate signatures |
+| Single-pass `SHA-256(password)` | Fast offline password guessing | Password KDF with work factor |
+| `new Random()` for tokens/keys | Not a CSPRNG | `SecureRandom` |
+| GCM nonce reuse | Breaks AEAD security | Unique nonces per key, usage limits, rotation |
+| Using shared secrets directly for all keys | Lacks key separation/context | KDF and per-purpose subkeys |
+| Rolling primitives into custom protocols | Easy to miss authentication/replay defenses | TLS or reviewed protocols |
 
-Một số thuật toán cũ vẫn có trong JDK để đọc dữ liệu legacy. Có mặt trong provider **không** có nghĩa được khuyến nghị hoặc policy cho phép ở mọi ngữ cảnh.
+Some legacy algorithms remain in the JDK to read legacy data. Presence in a provider **does not** mean they are recommended or permitted by policy in all contexts.
 
-Không sửa `java.security` để bật lại MD5/SHA-1/DES/TLS cũ chỉ nhằm làm peer chưa cập nhật tiếp tục hoạt động. Hãy nâng cấp peer, certificate, protocol hoặc xây migration có thời hạn và được security team phê duyệt.
+Never edit `java.security` to re-enable old MD5/SHA-1/DES/TLS just to keep an un-updated peer working. Upgrade the peer, certificates, or protocol, or establish a time-bounded migration approved by the security team.
 
-## 17. Hiệu năng, compatibility và vận hành
+## 17. Performance, Compatibility, and Operations
 
-Khi chọn provider/algorithm, xem xét:
+When selecting providers/algorithms, consider:
 
-- JDK vendor/build và OS.
-- Provider/service availability và preference order.
-- Hardware acceleration, HSM, PKCS#11 và native provider.
-- Compliance, FIPS validation và approved mode.
-- Key type/size, storage, rotation, revocation.
-- Peer interoperability và protocol versions.
-- Disabled algorithm properties và key-size constraints.
-- Throughput, latency, allocations, HSM round trips.
-- Migration dữ liệu mã hóa/certificate cũ.
+- JDK vendor/build and OS.
+- Provider/service availability and preference order.
+- Hardware acceleration, HSM, PKCS#11, and native providers.
+- Compliance, FIPS validation, and approved mode.
+- Key types/sizes, storage, rotation, and revocation.
+- Peer interoperability and protocol versions.
+- Disabled algorithm properties and key-size constraints.
+- Throughput, latency, allocations, and HSM round trips.
+- Migration of legacy encrypted data/certificates.
 
-Không benchmark một thuật toán bằng một lần chạy trong `main`. Dùng JMH hoặc workload tích hợp, warmup và nhiều lần chạy; đo throughput, latency p95/p99 và allocation khi cần.
+Never benchmark an algorithm via a single run in `main`. Use JMH or integrated workloads with warmup and multiple iterations; measure throughput, p95/p99 latency, and allocations as needed.
 
-### 17.1. Khi nâng JDK
+### 17.1. When Upgrading the JDK
 
-Bản JDK mới có thể thêm algorithm/service, đổi provider preference, siết security property, tắt protocol cũ hoặc thêm post-quantum key exchange. Sau khi nâng JDK, chạy regression tests cho decrypt dữ liệu cũ, signature verification, CertPath, TLS handshake, keystore load, HSM connectivity và interoperability.
+A new JDK release can add algorithms/services, alter provider preference, tighten security properties, disable old protocols, or introduce post-quantum key exchange. After upgrading the JDK, run regression tests for decrypting legacy data, signature verification, CertPath, TLS handshakes, keystore loading, HSM connectivity, and interoperability.
 
-### 17.2. Compatibility matrix tối thiểu
+### 17.2. Minimal Compatibility Matrix
 
-| Hạng mục | Ghi nhận |
+| Item | Record |
 | --- | --- |
 | JDK | Vendor, major version, update/build |
-| Provider | Tên, version, preference order, native module |
+| Provider | Name, version, preference order, native module |
 | Algorithm | Standard name, transformation, parameters |
 | Key | Type, size, curve, origin, lifecycle |
 | Policy | Security properties, FIPS mode, constraints |
 | Peer | Protocol, signature schemes, named groups |
 | Tests | Positive, negative, tampering, rotation, migration |
 
-## 18. Chương trình kiểm tra availability phổ thông
+## 18. Common Availability Check Program
 
-Lưu `CurrentCryptoAvailabilityDemo.java`:
+Save as `CurrentCryptoAvailabilityDemo.java`:
 
 ```java
 import java.security.MessageDigest;
@@ -1172,57 +1172,57 @@ ed25519 = Ed25519
 allResolved = true
 ```
 
-Đây là availability smoke test. Trên runtime khác, một service có thể không có; hãy xử lý `NoSuchAlgorithmException` và chọn giải pháp theo policy đã thiết kế, không tự động downgrade.
+This is an availability smoke test. On another runtime, a service may be unavailable; handle `NoSuchAlgorithmException` and follow a designed policy solution rather than automatically downgrading.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-**Bài 1 — Provider:** Chạy `ProviderInventoryDemo` trên hai JDK vendor. So sánh provider list và provider thực tế cho SHA-256/AES-GCM. Vì sao không nên hard-code SunJCE nếu không có policy?
+**Exercise 1 — Providers:** Run `ProviderInventoryDemo` on two JDK vendors. Compare the provider list and active providers for SHA-256/AES-GCM. Why should `SunJCE` not be hard-coded without a policy?
 
-**Bài 2 — Availability và policy:** `Cipher.getInstance("AES/GCM/NoPadding")` thành công. Nêu ba kiểm tra cần thiết trước khi kết luận operation production hợp lệ.
+**Exercise 2 — Availability vs Policy:** `Cipher.getInstance("AES/GCM/NoPadding")` succeeds. State three checks needed before concluding a production operation is valid.
 
-**Bài 3 — AEAD:** Sửa AAD trong `AesGcmRoundTripDemo` khi decrypt. Vì sao tag verification thất bại dù ciphertext không đổi?
+**Exercise 3 — AEAD:** Change AAD during decryption in `AesGcmRoundTripDemo`. Why does tag verification fail even though the ciphertext is unchanged?
 
-**Bài 4 — Nonce:** Hai process cùng mã hóa bằng một key. Vì sao cần xem xét nonce collision/coordination, key usage limits và rotation?
+**Exercise 4 — Nonces:** Two processes encrypt with the same key. Why must nonce collisions/coordination, key usage limits, and rotation be considered?
 
-**Bài 5 — HMAC:** Vì sao `MessageDigest.isEqual` phù hợp để so sánh tag hơn một vòng lặp dừng ngay ở byte khác đầu tiên?
+**Exercise 5 — HMAC:** Why is `MessageDigest.isEqual` better suited for comparing tags than a loop stopping at the first differing byte?
 
-**Bài 6 — Signature:** Ed25519 verify thành công nhưng public key đến từ nguồn không xác thực. Điều gì vẫn chưa được chứng minh?
+**Exercise 6 — Signatures:** Ed25519 verification succeeds, yet the public key came from an unauthenticated source. What remains unproven?
 
-**Bài 7 — Key agreement:** X25519 tạo cùng shared secret ở hai phía. Cần cơ chế nào để chống MITM và ràng buộc protocol context?
+**Exercise 7 — Key Agreement:** X25519 produces the same shared secret on both sides. What mechanism is required to prevent MITM and bind protocol context?
 
-**Bài 8 — Policy:** Phân biệt `jdk.crypto.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.disabledAlgorithms` và `jdk.tls.legacyAlgorithms`.
+**Exercise 8 — Policy:** Distinguish `jdk.crypto.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.disabledAlgorithms`, and `jdk.tls.legacyAlgorithms`.
 
-**Bài 9 — Hậu lượng tử:** Vì sao ML-KEM output cần qua KDF rồi mới dùng làm key AES-GCM? ML-KEM có phải cipher mã hóa file không?
+**Exercise 9 — Post-Quantum:** Why must ML-KEM output pass through a KDF before serving as an AES-GCM key? Is ML-KEM a cipher for encrypting files?
 
-**Bài 10 — TLS 1.3:** Trên Oracle JDK 27, `X25519MLKEM768` được ưu tiên trong trường hợp nào? Vì sao không tự triển khai handshake?
+**Exercise 10 — TLS 1.3:** On Oracle JDK 27, when is `X25519MLKEM768` preferred? Why should you not implement handshakes yourself?
 
-**Bài 11 — FIPS:** Liệt kê thông tin cần xác minh trước khi tuyên bố ứng dụng đang chạy trong FIPS approved mode.
+**Exercise 11 — FIPS:** List what must be verified before claiming an application runs in FIPS approved mode.
 
-**Bài 12 — Migration:** Dịch vụ còn ciphertext AES-CBC cũ. Mô tả kế hoạch decrypt/migrate sang AEAD mà không dùng CBC cho dữ liệu mới.
+**Exercise 12 — Migration:** A service still holds legacy AES-CBC ciphertexts. Describe a plan to decrypt/migrate to AEAD without using CBC for new data.
 
-## 20. Checklist trước khi release
+## 20. Pre-Release Checklist
 
-- Mục đích là encryption, digest, MAC, signature, key agreement, KDF hay password storage?
-- Tên thuật toán chuẩn và transformation đã ghi đầy đủ?
-- Thuật toán phù hợp threat model và policy hiện hành?
-- Provider thực tế đã được ghi nhận; có yêu cầu compliance/HSM/FIPS?
-- Nếu pin provider, đã xác minh exact version, registration và approved mode?
-- Key type/size/curve, generation, storage, rotation và revocation có rõ?
-- Random values dùng `SecureRandom`, không seed bằng dữ liệu đoán được?
-- AEAD nonce unique per key; tag và AAD được verify?
-- Digest không bị dùng thay HMAC/signature/password KDF?
-- Shared secret qua KDF với context và purpose-specific subkeys?
-- Password hashing có salt riêng, work factor và migration policy?
-- TLS dùng JSSE và policy phù hợp; không bật protocol/cipher cũ để né lỗi?
-- Security properties được đọc từ JDK vendor/build đang triển khai?
-- Có integration test với provider/HSM/PKCS#11 thật?
-- Có test tampering, invalid parameters, wrong key, certificate expiry và policy rejection?
-- Có test với peer/protocol/client version production?
-- Nâng JDK đã test algorithms, providers, disabled properties và TLS negotiation?
-- Có kế hoạch migration ciphertext, certificate, key store và signatures cũ?
-- Không có key/password/token thật trong source, log hoặc test fixtures?
+- Is the purpose encryption, digest, MAC, signature, key agreement, KDF, or password storage?
+- Are standard algorithm names and full transformations specified?
+- Does the algorithm match the threat model and current policy?
+- Is the active provider recorded; are there compliance/HSM/FIPS requirements?
+- If pinning a provider, are exact version, registration, and approved mode verified?
+- Are key type/size/curve, generation, storage, rotation, and revocation clear?
+- Do random values use `SecureRandom` without predictable seeds?
+- Are AEAD nonces unique per key; are tags and AAD verified?
+- Are digests never misused in place of HMAC/signatures/password KDFs?
+- Do shared secrets pass through a KDF with context and purpose-specific subkeys?
+- Does password hashing have unique salts, work factors, and a migration policy?
+- Does TLS use JSSE and proper policy without enabling legacy protocols/ciphers to dodge errors?
+- Are security properties read from the deployed JDK vendor/build?
+- Are there integration tests with real providers/HSM/PKCS#11?
+- Are tampering, invalid parameters, wrong keys, certificate expiry, and policy rejections tested?
+- Are production peer/protocol/client versions tested?
+- When upgrading the JDK, were algorithms, providers, disabled properties, and TLS negotiation tested?
+- Is there a migration plan for legacy ciphertexts, certificates, key stores, and signatures?
+- Are there zero real keys/passwords/tokens in source code, logs, or test fixtures?
 
-## 21. Tài liệu chính thức hiện hành
+## 21. Current Official Documentation
 
 - Oracle Java SE 27 — JCA Reference Guide: https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html
 - Oracle Java SE 27 — JDK Providers Documentation: https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html
@@ -1234,4 +1234,4 @@ allResolved = true
 - NIST FIPS 203 — ML-KEM: https://csrc.nist.gov/pubs/fips/203/final
 - NIST FIPS 204 — ML-DSA: https://csrc.nist.gov/pubs/fips/204/final
 
-**Ghi nhớ:** Provider là implementation; thuật toán là primitive; security properties là policy; protocol và key lifecycle quyết định cách kết hợp. Với ứng dụng phổ thông, dùng standard algorithm names và để JCA chọn provider. Chỉ pin provider khi có yêu cầu đã được xác minh. Với thiết kế mới, ưu tiên AEAD, SHA-2/SHA-3, HMAC, Ed25519/RSASSA-PSS hoặc lựa chọn phù hợp policy; dùng SecureRandom; bảo vệ nonce và key. Đọc runtime security properties thay vì copy danh sách cũ. Trên Oracle JDK 27, ML-KEM/ML-DSA và hybrid TLS key exchange là những khả năng hiện hành cần đưa vào kế hoạch interoperability và migration.
+**Takeaway:** A provider is the implementation; an algorithm is the primitive; security properties are the policy; protocols and key lifecycles dictate how they combine. For general applications, use standard algorithm names and let JCA select the provider. Pin providers only for verified requirements. For new designs, prefer AEAD, SHA-2/SHA-3, HMAC, Ed25519/RSASSA-PSS, or policy-compliant choices; use `SecureRandom`; protect nonces and keys. Read runtime security properties instead of copying old lists. On Oracle JDK 27, ML-KEM/ML-DSA and hybrid TLS key exchange are current capabilities to factor into interoperability and migration plans.

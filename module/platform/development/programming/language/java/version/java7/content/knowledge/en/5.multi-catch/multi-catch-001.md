@@ -1,14 +1,14 @@
-# Nhận diện các nhánh catch có cách xử lý giống nhau (Multi-catch)
+# Identifying Catch Clauses with Identical Handling (Multi-catch)
 
-> **Bài học thuộc Java 7 – Multi-catch.** Java 7 bổ sung cú pháp `catch (A | B e)` để nhiều loại ngoại lệ dùng chung một khối xử lý. Giá trị lâu dài của tính năng này trong Java hiện đại là diễn đạt rõ **khi nào các lỗi khác loại có cùng chính sách xử lý**, tránh lặp code mà vẫn giữ nguyên ngữ nghĩa, kiểu ngoại lệ và khả năng chẩn đoán. Các ví dụ dùng Java 17+ và ghi rõ API xuất hiện sau Java 7 nếu có.
+> **Lesson from Java 7 – Multi-catch.** Java 7 introduced the `catch (A | B e)` syntax so multiple exception types can share a single handling block. The lasting value of this feature in modern Java is clearly expressing **when exceptions of different types share the same handling policy**, avoiding code duplication while preserving semantics, exception types, and diagnostic capability. The examples use Java 17+ and explicitly note APIs introduced after Java 7 where applicable.
 
-## 1. Vấn đề cần giải quyết: các nhánh catch trùng hành vi
+## 1. The problem to solve: catch clauses with duplicate behavior
 
-Một khối `try` có thể phát sinh nhiều loại exception. Khi xử lý từng loại, ta có thể vô tình lặp lại cùng một quyết định:
+A `try` block can throw multiple kinds of exceptions. When handling each type individually, you can inadvertently repeat the exact same decision:
 
 ```java
 try {
-    // Đọc và phân tích dữ liệu đầu vào.
+    // Read and parse input data.
 } catch (NumberFormatException error) {
     return "INVALID_INPUT";
 } catch (DateTimeParseException error) {
@@ -16,52 +16,52 @@ try {
 }
 ```
 
-Hai nhánh có cùng hành vi: trả về một mã lỗi dữ liệu đầu vào không hợp lệ. Nếu đây là **hợp đồng thực sự của tầng validation**, có thể gộp:
+Both clauses have the same behavior: returning an invalid-input error code. If this is the **true contract of the validation layer**, they can be combined:
 
 ```java
 try {
-    // Đọc và phân tích dữ liệu đầu vào.
+    // Read and parse input data.
 } catch (NumberFormatException | DateTimeParseException error) {
     return "INVALID_INPUT";
 }
 ```
 
-Hai khối trên là **mã minh họa trong một method trả `String`**, không phải chương trình Java độc lập. `NumberFormatException` có từ lâu; `DateTimeParseException` thuộc `java.time` (Java 8). Cú pháp `catch (A | B e)` được đưa vào từ Java 7 và vẫn sử dụng đầy đủ trong Java 17+.
+The two blocks above are **illustrative snippets inside a method returning `String`**, not standalone Java programs. `NumberFormatException` has existed since early Java; `DateTimeParseException` belongs to `java.time` (Java 8). The `catch (A | B e)` syntax was introduced in Java 7 and remains fully valid in Java 17+.
 
-**Quy tắc cốt lõi:** chỉ gộp khi cả hai ngoại lệ cần **cùng một chính sách xử lý** ở tầng hiện tại. Multi-catch không có nhiệm vụ tự suy ra rằng hai lỗi là tương đương; việc đánh giá thuộc về người thiết kế ứng dụng.
+**Core rule:** combine only when both exceptions require **the same handling policy** at the current layer. Multi-catch is not responsible for inferring on its own that two errors are equivalent; that judgment belongs to the application designer.
 
-## 2. Thế nào là “xử lý giống nhau”?
+## 2. What counts as “identical handling”?
 
-Hai nhánh catch được xem là tương đương khi, đối với **cùng một tầng xử lý**, chúng có cùng quyết định và cùng các tác động quan trọng.
+Two catch clauses are considered equivalent when, for **the same handling layer**, they produce the same decision and the same significant effects.
 
-| Khía cạnh cần so sánh | Có thể gộp khi | Nên giữ riêng khi |
+| Aspect to compare | Can combine when | Should keep separate when |
 | --- | --- | --- |
-| Phân loại lỗi | Cùng một nhóm lỗi tại ranh giới hiện tại | Một lỗi do người dùng, một lỗi do hạ tầng |
-| Kết quả với caller | Cùng response, cùng trạng thái hoặc cùng kiểu lỗi domain | Mã HTTP, thông điệp hoặc hợp đồng trả về khác nhau |
-| Phục hồi | Cùng fallback, quyết định retry và giới hạn retry | Chỉ một lỗi cần retry/backoff |
-| Giao dịch | Cùng quyết định rollback/bù trừ | Một lỗi cần rollback, lỗi kia có thể tiếp tục |
-| Quan sát | Cùng severity, metric, audit policy | Một loại cần cảnh báo vận hành riêng |
-| Thông tin subtype | Không cần method riêng của từng exception | Phải đọc `SQLException.getSQLState()` hoặc thuộc tính riêng |
-| Quan hệ kế thừa | Các alternative không là subtype của nhau | Một exception kế thừa exception kia |
+| Error classification | Same error category at the current boundary | One error is caused by user input, the other by infrastructure |
+| Outcome for caller | Same response, same status, or same domain error type | Different HTTP status codes, messages, or return contracts |
+| Recovery | Same fallback, retry decision, and retry limit | Only one error requires retry/backoff |
+| Transaction | Same rollback/compensation decision | One error requires rollback while the other can continue |
+| Observability | Same severity, metric, and audit policy | One type requires a dedicated operational alert |
+| Subtype information | No subtype-specific methods needed | Must read `SQLException.getSQLState()` or specific properties |
+| Inheritance relationship | Alternatives are not subtypes of one another | One exception inherits from the other |
 
-**Chỉ có các dòng code giống nhau vẫn chưa đủ.** Hai nhánh cùng ghi `log.error(...)` nhưng một nhánh retry và nhánh kia trả lỗi vĩnh viễn thì không cùng chính sách. Ngược lại, hai exception khác nguồn có thể hợp nhất nếu tại ranh giới hiện tại chúng đều đại diện cho “bản ghi nhập vào không hợp lệ” và có cùng cách xử lý.
+**Having identical lines of code is not enough.** Two clauses that both call `log.error(...)`, where one retries and the other returns a permanent failure, do not share the same policy. Conversely, two exceptions from different sources can be merged if at the current boundary they both represent an “invalid input record” and have the same handling.
 
-### 2.1. Quy trình review một chuỗi catch
+### 2.1. Process for reviewing a catch chain
 
-1. Đọc toàn bộ khối `try` và xác định lời gọi nào có thể ném từng loại ngoại lệ.
-2. Đọc **toàn bộ** nội dung từng nhánh `catch`: có `return`, `throw`, retry, rollback, ghi log/metric hay thay đổi trạng thái nào?
-3. So sánh tác động đối với caller và hệ thống. Không chỉ so sánh văn bản dòng code.
-4. Kiểm tra hệ phân cấp exception: cặp cha–con không thể cùng xuất hiện trong multi-catch.
-5. Xác nhận mã trong thân catch chỉ dùng các method chung của những loại lỗi đã gộp.
-6. Refactor thành `catch (A | B e)` nếu hợp lệ, rồi chạy test cho **từng đường lỗi**.
+1. Read the entire `try` block and identify which calls can throw each exception type.
+2. Read the **entire** body of each `catch` clause: are there any `return`, `throw`, retry, rollback, log/metric recording, or state mutations?
+3. Compare the effects on the caller and the system. Do not compare just the literal lines of code.
+4. Check the exception hierarchy: a parent–child pair cannot appear together in a multi-catch.
+5. Confirm that the code inside the catch body only uses methods common to the combined error types.
+6. Refactor into `catch (A | B e)` if valid, then run tests for **every error path**.
 
-Nếu một điều kiện không đạt, giữ riêng các nhánh hoặc chỉ trích phần code chung thành helper.
+If any condition is not met, keep the clauses separate or extract only the common code into a helper.
 
-## 3. Ví dụ thực tế: cùng từ chối bản ghi có dữ liệu sai
+## 3. Practical example: uniformly rejecting records with invalid data
 
-Giả sử nhận chuỗi `yyyy-MM-dd,quantity`. Một bản ghi bị từ chối khi ngày không parse được hoặc số lượng không parse được. Tại tầng validation này, hai lỗi cùng mang ý nghĩa **bản ghi không hợp lệ**, vì vậy có thể gộp.
+Suppose we receive a `yyyy-MM-dd,quantity` string. A record is rejected when the date cannot be parsed or the quantity cannot be parsed. At this validation layer, both errors carry the meaning **invalid record**, so they can be combined.
 
-Lưu thành `RecordValidationDemo.java`:
+Save as `RecordValidationDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -96,7 +96,7 @@ public class RecordValidationDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 RecordValidationDemo.java
@@ -112,27 +112,27 @@ REJECTED
 REJECTED
 ```
 
-**Phân tích cơ chế:**
+**Mechanism breakdown:**
 
-- `LocalDate.parse` ném `DateTimeParseException` khi chuỗi ngày không hợp lệ; `Integer.parseInt` ném `NumberFormatException` khi chuỗi không phải số nguyên hợp lệ.
-- Đây là hai lớp ngoại lệ **không có quan hệ cha–con**, nên hợp lệ khi dùng `DateTimeParseException | NumberFormatException`.
-- Cả hai cùng trả `REJECTED`. Đây là chính sách cụ thể của ví dụ, không phải quy tắc rằng mọi lỗi parse đều luôn phải gộp.
-- Số lượng âm được kiểm tra trực tiếp, không cần ném ngoại lệ để mô tả một điều kiện nghiệp vụ dự đoán được.
-- `raw.split` nằm ngoài khối `try`; truyền `null` vẫn ném `NullPointerException`. Việc không bắt lỗi lập trình đó trong multi-catch là có chủ đích.
-- `LocalDate`/`DateTimeParseException` là API Java 8, còn cách khai báo multi-catch xuất hiện từ Java 7. Sự kết hợp này vẫn là cách viết phù hợp trong dự án hiện đại.
+- `LocalDate.parse` throws `DateTimeParseException` when the date string is invalid; `Integer.parseInt` throws `NumberFormatException` when the string is not a valid integer.
+- These are two exception classes with **no parent–child relationship**, so `DateTimeParseException | NumberFormatException` is valid.
+- Both return `REJECTED`. This is the specific policy of this example, not a rule that all parse errors must always be combined.
+- Negative quantity is checked directly without throwing an exception to represent an expected business condition.
+- `raw.split` is outside the `try` block; passing `null` still throws `NullPointerException`. Not catching that programming bug in the multi-catch is intentional.
+- `LocalDate`/`DateTimeParseException` are Java 8 APIs, while the multi-catch declaration syntax was introduced in Java 7. This combination remains an appropriate style in modern projects.
 
-Nếu ứng dụng cần trả lỗi **theo từng trường** như `INVALID_DATE` và `INVALID_QUANTITY`, chính sách đã khác; lúc đó nên bắt riêng hoặc biểu diễn thông tin lỗi chi tiết hơn.
+If the application needs to return **per-field** errors such as `INVALID_DATE` and `INVALID_QUANTITY`, the policy has changed; in that case, catch them separately or represent more detailed error information.
 
-## 4. Ví dụ ngược lại: hai catch không thể gộp về mặt nghiệp vụ
+## 4. Counterexample: two catches that cannot be combined from a business perspective
 
-Một thao tác đọc port từ file cấu hình có hai nhóm lỗi:
+Reading a port from a configuration file has two error groups:
 
-- `NumberFormatException`: đọc được dữ liệu, nhưng nội dung không biểu diễn được số nguyên → cấu hình sai.
-- `IOException`: file không đọc được → filesystem hoặc quyền truy cập có vấn đề.
+- `NumberFormatException`: the data was read, but its content does not represent an integer → invalid configuration.
+- `IOException`: the file could not be read → filesystem or permission problem.
 
-Hai tình huống đòi hỏi hành động khác nhau. Nếu gộp thành một trạng thái lỗi chung, caller mất khả năng phân biệt **sửa dữ liệu cấu hình** với **khắc phục môi trường**.
+The two situations require different actions. If combined into a single generic error status, the caller loses the ability to distinguish **fixing configuration data** from **remediating the environment**.
 
-Lưu thành `ConfigPolicyDemo.java`:
+Save as `ConfigPolicyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -184,25 +184,25 @@ INVALID_CONFIG
 UNAVAILABLE
 ```
 
-`Files.readString` và `Files.writeString` có từ **Java 11**, dựa trên nền `Path`/`Files` của Java 7. Trong ví dụ, file tạm được xóa ở `finally`, rồi lần đọc cuối đi qua nhánh `IOException`. Dòng in không phụ thuộc tên file tạm.
+`Files.readString` and `Files.writeString` were introduced in **Java 11**, built on the `Path`/`Files` foundation from Java 7. In the example, the temporary file is deleted in `finally`, and the final read goes through the `IOException` clause. The printed output does not depend on the temporary file name.
 
-Cặp `NumberFormatException | IOException` **hợp lệ về cú pháp**, nhưng không nên dùng multi-catch ở đây vì kết quả khác nhau. Nếu một tác vụ thử nghiệm thật sự cho phép bỏ qua cả file không có lẫn dữ liệu sai, đó là **chính sách mới cần được xác nhận**, không thể suy ra chỉ từ danh sách ngoại lệ.
+The pair `NumberFormatException | IOException` is **syntactically valid**, but multi-catch should not be used here because the outcomes differ. If an experimental task genuinely permits ignoring both a missing file and invalid data, that is a **new policy that must be confirmed**, not something inferred solely from the exception list.
 
-## 5. Luật cú pháp của multi-catch trong Java 7+
+## 5. Syntax rules for multi-catch in Java 7+
 
-Cú pháp:
+Syntax:
 
 ```java
 try {
-    // Những thao tác có thể ném nhiều loại exception.
+    // Operations that may throw multiple exception types.
 } catch (FirstException | SecondException error) {
-    // Cùng một chính sách xử lý cho mọi alternative.
+    // The same handling policy for every alternative.
 }
 ```
 
-Trong khai báo catch dùng **`|`**, không dùng `||`. Có thể khai báo hơn hai alternative, miễn là hợp lệ và các kiểu exception **không kế thừa lẫn nhau**.
+The catch declaration uses **`|`**, not `||`. You can declare more than two alternatives as long as they are valid and the exception types **do not inherit from one another**.
 
-### 5.1. Hai kiểu ngang hàng: hợp lệ về cú pháp
+### 5.1. Two sibling types: syntactically valid
 
 ```java
 try {
@@ -212,75 +212,75 @@ try {
 }
 ```
 
-Đây là **snippet minh họa**, giả định `executeImport` có thể ném hai loại checked exception và `reportImportFailure` đã được định nghĩa. Cần import `java.io.IOException` và `java.sql.SQLException`. Hai kiểu này không có quan hệ subtype. Tuy nhiên, chúng chỉ nên gộp khi cả lỗi file và lỗi SQL được xử lý giống nhau tại ranh giới nhập dữ liệu.
+This is an **illustrative snippet**, assuming `executeImport` can throw both checked exceptions and `reportImportFailure` is already defined. `java.io.IOException` and `java.sql.SQLException` must be imported. These two types have no subtype relationship. However, they should only be combined when both file errors and SQL errors are handled identically at the data import boundary.
 
-### 5.2. Hai kiểu cha–con: không hợp lệ
+### 5.2. Two parent–child types: invalid
 
-Ví dụ **cố ý không biên dịch**:
+Example **intentionally not compiling**:
 
 ```java
-// FileNotFoundException là subtype của IOException:
+// FileNotFoundException is a subtype of IOException:
 catch (FileNotFoundException | IOException error) {
-    // ERROR: alternative kế thừa lẫn nhau.
+    // ERROR: alternatives inherit from each other.
 }
 
-// NumberFormatException là subtype của IllegalArgumentException:
+// NumberFormatException is a subtype of IllegalArgumentException:
 catch (NumberFormatException | IllegalArgumentException error) {
-    // ERROR: alternative kế thừa lẫn nhau.
+    // ERROR: alternatives inherit from each other.
 }
 ```
 
-Nếu toàn bộ `IOException` có cùng chính sách, một catch kiểu cha đủ dùng:
+If all `IOException`s share the same policy, a single parent-type catch suffices:
 
 ```java
 catch (IOException error) {
-    // Bắt IOException và các subtype, gồm FileNotFoundException.
+    // Catches IOException and its subtypes, including FileNotFoundException.
 }
 ```
 
-Nếu `FileNotFoundException` cần phản ứng riêng, đặt nhánh cụ thể trước nhánh tổng quát:
+If `FileNotFoundException` needs a separate response, place the specific clause before the general one:
 
 ```java
 catch (FileNotFoundException error) {
-    // Phân loại thiếu file.
+    // Classify missing file.
 } catch (IOException error) {
-    // Các lỗi I/O khác.
+    // Other I/O errors.
 }
 ```
 
-Đây là các đoạn catch minh họa cần đặt sau khối `try` phù hợp. Đặt `catch (IOException)` trước `catch (FileNotFoundException)` khiến nhánh con phía sau không thể tới và là lỗi biên dịch.
+These are illustrative catch fragments that must follow an appropriate `try` block. Placing `catch (IOException)` before `catch (FileNotFoundException)` makes the trailing subclass clause unreachable and causes a compile error.
 
-**Kết luận của bước này:** cần phân biệt **tương đương về chính sách** với **quan hệ kế thừa**. Khi hai subtype có cùng cha và cùng chính sách cho mọi subtype thuộc nhóm đó, catch kiểu cha có thể hợp lý. Nếu chỉ muốn bắt một vài subtype, có thể dùng multi-catch giữa các subtype **không có quan hệ cha–con** để tránh bắt những lỗi ngoài dự kiến.
+**Takeaway from this step:** distinguish **policy equivalence** from **inheritance relationship**. When two subtypes share a parent and all subtypes in that group share the same policy, catching the parent type may make sense. If you only want to catch a few subtypes, you can use multi-catch among subtypes with **no parent–child relationship** to avoid catching unintended errors.
 
-## 6. Biến exception trong multi-catch và giới hạn truy cập method
+## 6. The exception variable in multi-catch and method access limits
 
-Với `catch (IOException | SQLException error)`, compiler suy luận một **kiểu chung** cho biến `error`. Mã xử lý bên trong có thể gọi các method có trên kiểu chung, ví dụ `getMessage()`, `getCause()`, `getSuppressed()` của `Throwable`.
+With `catch (IOException | SQLException error)`, the compiler infers a **common type** for the variable `error`. Handling code inside can call methods available on that common type, such as `getMessage()`, `getCause()`, and `getSuppressed()` from `Throwable`.
 
-Không thể mặc định gọi `error.getSQLState()` vì method đó thuộc `SQLException`, không thuộc `IOException`. Nếu SQL state quyết định retry hoặc mapping lỗi, nên giữ catch riêng để truy cập subtype phù hợp.
+You cannot directly call `error.getSQLState()` because that method belongs to `SQLException`, not `IOException`. If SQL state determines retry or error mapping, keep separate catch clauses to access the appropriate subtype.
 
-**Biến multi-catch là implicitly final:** không được gán lại:
+**The multi-catch parameter is implicitly final:** it cannot be reassigned:
 
 ```java
 catch (IOException | SQLException error) {
-    error = new IOException("replacement"); // ERROR: không thể gán lại
+    error = new IOException("replacement"); // ERROR: cannot reassign
 }
 ```
 
-Đây là lỗi compile-time có chủ đích, không phải đoạn code để chạy. Nếu muốn tạo lỗi ở tầng nghiệp vụ, hãy ném exception mới và **giữ nguyên cause**:
+This is an intentional compile-time error, not code to run. If you want to create an application-layer error, throw a new exception and **preserve the cause**:
 
 ```java
 catch (IOException | SQLException error) {
-    throw new ImportFailureException("Import không thành công", error);
+    throw new ImportFailureException("Import failed", error);
 }
 ```
 
-Đoạn thứ hai là snippet, giả định ứng dụng có `ImportFailureException(String, Throwable)`. Nếu cùng một lỗi domain được sử dụng cho hai nguyên nhân này theo hợp đồng caller, dùng multi-catch giúp tránh lặp translation. Khi debug, `getCause()` của exception mới vẫn dẫn đến loại lỗi gốc.
+The second snippet assumes the application has `ImportFailureException(String, Throwable)`. If the same domain error is used for both causes under the caller's contract, using multi-catch avoids duplicating the translation. During debugging, `getCause()` on the new exception still points to the original error type.
 
-## 7. Các nhánh có đoạn code chung nhưng hành vi khác nhau
+## 7. Clauses with shared code but different behavior
 
-Không phải mọi đoạn lặp đều nên xóa bằng multi-catch.
+Not every piece of duplication should be eliminated with multi-catch.
 
-**Ví dụ A: cùng log nhưng khác kết quả.**
+**Example A: same logging, different outcome.**
 
 ```java
 catch (NumberFormatException error) {
@@ -292,9 +292,9 @@ catch (NumberFormatException error) {
 }
 ```
 
-Đây là snippet với helper/hằng trạng thái do ứng dụng định nghĩa. Dù cùng gọi `logFailure`, một lỗi phải trả bad request, lỗi còn lại báo service unavailable. Nên giữ riêng catch; việc gọi một helper chung đã giải quyết sự lặp lại của log.
+This is a snippet using application-defined helpers/status constants. Although both call `logFailure`, one error must return bad request while the other reports service unavailable. Keep the catches separate; calling a shared helper already resolves the logging duplication.
 
-**Ví dụ B: cùng trạng thái nhưng khác side effect.**
+**Example B: same status, different side effect.**
 
 ```java
 catch (SocketTimeoutException error) {
@@ -306,9 +306,9 @@ catch (SocketTimeoutException error) {
 }
 ```
 
-Đây là snippet có helper/hằng giả định. Nhánh timeout cần retry; nhánh thiếu quyền cần cảnh báo vận hành. Trả cùng một trạng thái chưa đủ để coi hai hành vi là giống nhau. `SocketTimeoutException` và `AccessDeniedException` đều kế thừa `IOException` nhưng không kế thừa lẫn nhau; có thể gộp về cú pháp, song làm vậy sẽ mất sự khác biệt quan trọng.
+This is a snippet with hypothetical helpers/constants. The timeout branch requires a retry; the permission-denied branch requires alerting operations. Returning the same status is not enough to consider the two behaviors identical. `SocketTimeoutException` and `AccessDeniedException` both extend `IOException` without inheriting from each other; combining them is syntactically valid, yet doing so would lose a critical distinction.
 
-**Ví dụ C: cùng kết quả, cùng side effect.**
+**Example C: same outcome, same side effect.**
 
 ```java
 catch (NumberFormatException error) {
@@ -320,7 +320,7 @@ catch (NumberFormatException error) {
 }
 ```
 
-Nếu cả hai thực sự cùng nghĩa “bản ghi bị từ chối”, có thể thay bằng:
+If both genuinely mean “record rejected”, they can be replaced with:
 
 ```java
 catch (NumberFormatException | DateTimeParseException error) {
@@ -329,99 +329,99 @@ catch (NumberFormatException | DateTimeParseException error) {
 }
 ```
 
-Hai đoạn ở ví dụ C là snippet trong method trả boolean, với biến `rejectedCount` đã được khai báo. Sau refactor, việc tăng bộ đếm đúng **một lần** cho mỗi lỗi không thay đổi. Nếu biến được chia sẻ giữa nhiều thread, cần xử lý an toàn luồng riêng; multi-catch không tự bảo đảm atomicity.
+The two snippets in Example C belong inside a method returning `boolean`, with `rejectedCount` already declared. After refactoring, incrementing the counter exactly **once** per error remains unchanged. If the variable is shared across multiple threads, thread safety must be handled separately; multi-catch does not guarantee atomicity.
 
-## 8. Khi nào nên tách phạm vi try thay vì gộp catch?
+## 8. When to split try scopes instead of combining catches?
 
-Một method đôi khi thực hiện nhiều giai đoạn: parse input, mở file, gọi database. Nếu bao quanh tất cả bằng một khối `try` rất lớn rồi `catch (Exception e)`, tầng xử lý có thể nhầm lỗi do code nội bộ với lỗi đầu vào người dùng.
+A method sometimes performs multiple phases: parsing input, opening a file, calling a database. If you wrap everything in one huge `try` block and `catch (Exception e)`, the handler may confuse internal code bugs with user input errors.
 
-Một giải pháp là đặt ranh giới xử lý theo trách nhiệm:
+One solution is to place handling boundaries by responsibility:
 
 ```java
 int quantity;
 try {
     quantity = Integer.parseInt(rawQuantity);
 } catch (NumberFormatException error) {
-    throw new IllegalArgumentException("Số lượng không hợp lệ", error);
+    throw new IllegalArgumentException("Invalid quantity", error);
 }
 
-// Chỉ sau khi parse thành công mới đi đến thao tác file/database.
+// Proceed to file/database operations only after parsing succeeds.
 ```
 
-Snippet này nằm trong method có biến `rawQuantity` và các lệnh I/O tiếp theo. Nó tách lỗi parse dữ liệu người dùng khỏi các lỗi hạ tầng có chính sách khác.
+This snippet belongs in a method with a `rawQuantity` variable and subsequent I/O statements. It separates user-data parsing errors from infrastructure errors that have a different policy.
 
-Nếu một khối `try` mở tài nguyên (file stream, JDBC connection, reader...), hãy dùng `try-with-resources` khi phù hợp để đóng chúng. Multi-catch quyết định **xử lý loại ngoại lệ nào**, còn try-with-resources giải quyết **vòng đời tài nguyên**. Hai cơ chế đều có từ Java 7 và tiếp tục được dùng trong Java hiện đại.
+If a `try` block opens resources (file streams, JDBC connections, readers, etc.), use `try-with-resources` where appropriate to close them. Multi-catch decides **which exception types to handle**, whereas try-with-resources solves **resource lifecycle**. Both mechanisms have existed since Java 7 and continue to be used in modern Java.
 
-Không nên gộp các nhánh vào `catch (Exception error)` chỉ để làm code ngắn. Một catch quá rộng có thể che lỗi lập trình như `NullPointerException` hoặc phân loại sai lỗi hạ tầng thành lỗi dữ liệu.
+Do not collapse clauses into `catch (Exception error)` just to shorten code. An overly broad catch can mask programming errors such as `NullPointerException` or misclassify infrastructure failures as data errors.
 
-## 9. Xử lý exception gốc và việc truyền lỗi
+## 9. Handling the original exception and error propagation
 
-Có ba chiến lược phổ biến, nhưng chỉ gộp khi cùng chiến lược áp dụng cho mọi alternative:
+There are three common strategies, but combine catches only when the same strategy applies to every alternative:
 
-1. **Fallback có nghĩa:** trả giá trị thay thế khi cả hai tình huống đều được phép sử dụng fallback đó.
-2. **Error result:** trả mã/đối tượng thất bại theo hợp đồng, ví dụ `REJECTED` hoặc `INVALID_INPUT`.
-3. **Exception translation:** ném exception domain mới nhưng giữ `cause` để truy vết.
+1. **Meaningful fallback:** return a substitute value when both situations are permitted to use that fallback.
+2. **Error result:** return a failure code/object according to the contract, such as `REJECTED` or `INVALID_INPUT`.
+3. **Exception translation:** throw a new domain exception while preserving `cause` for traceability.
 
-Ví dụ translation trước khi gộp:
+Translation example before combining:
 
 ```java
 catch (IOException error) {
-    throw new ImportException("Không nhập được dữ liệu", error);
+    throw new ImportException("Failed to import data", error);
 } catch (SQLException error) {
-    throw new ImportException("Không nhập được dữ liệu", error);
+    throw new ImportException("Failed to import data", error);
 }
 ```
 
-Nếu mọi loại lỗi trên đều cần cùng một `ImportException`:
+If all of the error types above require the same `ImportException`:
 
 ```java
 catch (IOException | SQLException error) {
-    throw new ImportException("Không nhập được dữ liệu", error);
+    throw new ImportException("Failed to import data", error);
 }
 ```
 
-Đây là minh họa hai phiên bản thay thế của chuỗi catch; `ImportException` là lớp ứng dụng cần định nghĩa riêng. **Không bỏ `error` khỏi constructor** nếu cần truy tìm nguyên nhân ban đầu.
+This illustrates two alternative versions of a catch chain; `ImportException` is an application-defined class. **Do not omit `error` from the constructor** if tracing the original cause is needed.
 
-Java 7 còn có cải tiến *precise rethrow* giúp compiler suy luận tập checked exceptions hợp lý khi bắt rồi ném lại chính biến exception không bị gán lại. Tuy vậy, điều đó không thay thế việc quyết định chính sách: caller vẫn phải hiểu những lỗi nào có thể được truyền lên.
+Java 7 also introduced *precise rethrow*, allowing the compiler to infer a tighter set of checked exceptions when catching and rethrowing an unmodified exception variable. Even so, that does not replace policy decisions: the caller must still understand which errors can be propagated.
 
-### 9.1. Logging và metric
+### 9.1. Logging and metrics
 
-Khi gộp hai nhánh, mức log và thông điệp cho người dùng có thể giống nhau, nhưng vẫn nên giữ thông tin loại exception thực tế cho việc điều tra. Không nên ghi nguyên message từ dữ liệu đầu vào không tin cậy vào các kênh công khai; log/audit theo chuẩn bảo vệ dữ liệu của hệ thống.
+When combining two clauses, the log level and user-facing message may be identical, but the actual exception type should still be preserved for investigation. Do not log raw messages from untrusted input data into public channels; log/audit according to the system's data protection standards.
 
-Nếu hai lỗi cần **mức độ nghiêm trọng hoặc nhãn metric khác nhau**, có thể giữ riêng catch rồi gọi helper chung. Đừng thay mọi lỗi thành một chuỗi `"error"` vì điều đó làm mất khả năng phân tích vận hành.
+If two errors require **different severity levels or metric labels**, you can keep the catch clauses separate and call a shared helper. Do not turn every error into a single `"error"` string, as that destroys operational diagnostic value.
 
-## 10. Kiểm thử refactor multi-catch
+## 10. Testing a multi-catch refactoring
 
-Refactor chỉ hoàn tất khi đã kiểm tra từng đường lỗi, thay vì chỉ chạy happy path:
+A refactoring is complete only after testing every error path, rather than running only the happy path:
 
-- Cố ý tạo **ngoại lệ A** và xác nhận response, exception trả lên, retry, rollback, side effects.
-- Cố ý tạo **ngoại lệ B** và xác nhận cùng các thuộc tính.
-- Xác nhận exception không nằm trong danh sách bắt **không bị nuốt nhầm**.
-- Xác nhận việc giữ cause và đóng tài nguyên đúng như trước.
-- Với refactor từ hai catch riêng sang một catch chung, so sánh hành vi quan sát được trước/sau ở caller.
+- Deliberately trigger **exception A** and verify the response, propagated exception, retry, rollback, and side effects.
+- Deliberately trigger **exception B** and verify the same properties.
+- Verify that exceptions not in the catch list **are not accidentally swallowed**.
+- Verify that cause preservation and resource closing work just as before.
+- When refactoring from two separate catches to a single combined catch, compare observable behavior at the caller before and after.
 
-Hai chương trình ở trên tạo bài test đối chiếu cụ thể: `RecordValidationDemo` chứng minh cả lỗi ngày và số đều `REJECTED`; `ConfigPolicyDemo` chứng minh lỗi nội dung và lỗi filesystem phải đi theo hai kết quả khác nhau.
+The two programs above provide concrete verification tests: `RecordValidationDemo` demonstrates that both date and number errors produce `REJECTED`; `ConfigPolicyDemo` demonstrates that content errors and filesystem errors must take two different outcomes.
 
-Không nhất thiết kiểm thử bằng cách so từng dòng log. Hãy kiểm tra những gì hợp đồng công bố: loại lỗi/domain status, dữ liệu trả về, quyết định retry và side effect thiết yếu.
+It is not necessary to test by matching log output line by line. Test what the contract specifies: error type/domain status, returned data, retry decisions, and essential side effects.
 
-## 11. Các lỗi phổ biến
+## 11. Common mistakes
 
-| Lỗi thường gặp | Hậu quả | Cách xử lý |
+| Common mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Gộp chỉ vì hai nhánh cùng log | Mất khác biệt về retry/status/rollback | So sánh chính sách đầy đủ |
-| Dùng `catch (Exception e)` để thay mọi catch | Bắt lỗi ngoài trách nhiệm của tầng hiện tại | Bắt đúng các loại lỗi đã biết cách xử lý |
-| Viết `IOException \| FileNotFoundException` | Lỗi compile do quan hệ cha–con | Dùng kiểu cha nếu cùng policy; tách catch con trước nếu khác |
-| Đặt catch kiểu cha trước kiểu con | Nhánh kiểu con không thể đến | Đặt specific catch trước |
-| Gọi method riêng subtype trên biến multi-catch | Không bảo đảm method tồn tại | Tách nhánh khi cần xử lý đặc thù |
-| Gán lại biến `error` | Biến multi-catch implicitly final | Tạo exception mới khi cần translation |
-| Chỉ test trường hợp thành công | Không phát hiện thay đổi đường lỗi | Test từng loại exception được gộp |
-| Nuốt mọi ngoại lệ rồi trả thành công | Che lỗi và phá hợp đồng | Trả lỗi rõ ràng hoặc truyền exception |
-| Quên giữ exception gốc | Khó chẩn đoán nguyên nhân | Giữ `cause` khi wrap |
-| Nhầm dấu `|` với `||` | Không đúng cú pháp khai báo catch | Dùng `catch (A \| B e)` |
+| Combining solely because both clauses log | Loses differences in retry/status/rollback | Compare the full policy |
+| Using `catch (Exception e)` to replace all catches | Catches errors outside the current layer's responsibility | Catch only the error types you know how to handle |
+| Writing `IOException \| FileNotFoundException` | Compile error due to parent–child relationship | Use the parent type if the policy is identical; separate the child catch first if different |
+| Placing a parent catch before a child catch | The child clause becomes unreachable | Place the specific catch first |
+| Calling subtype-specific methods on a multi-catch variable | No guarantee the method exists | Split clauses when specialized handling is required |
+| Reassigning the `error` variable | The multi-catch variable is implicitly final | Create a new exception when translation is needed |
+| Testing only the success case | Fails to detect altered error paths | Test every exception type combined |
+| Swallowing all exceptions and returning success | Masks failures and breaks the contract | Return an explicit error or propagate the exception |
+| Forgetting to preserve the original exception | Hard to diagnose root cause | Preserve `cause` when wrapping |
+| Confusing `\|` with `\|\|` | Invalid catch declaration syntax | Use `catch (A \| B e)` |
 
-## 12. Bài tập thực hành có đáp án
+## 12. Practice exercises with solutions
 
-**Bài 1.** Có nên gộp hai nhánh này không?
+**Exercise 1.** Should these two clauses be combined?
 
 ```java
 catch (NumberFormatException error) {
@@ -431,33 +431,33 @@ catch (NumberFormatException error) {
 }
 ```
 
-**Đáp án:** Có, nếu cả hai là lỗi dữ liệu cùng một hợp đồng validation. Dùng `catch (NumberFormatException | DateTimeParseException error)` rồi `return "INVALID";`.
+**Answer:** Yes, if both are data errors under the same validation contract. Use `catch (NumberFormatException | DateTimeParseException error)` and `return "INVALID";`.
 
-**Bài 2.** Hai catch đều gọi `logFailure(error)` nhưng lần lượt trả `BAD_REQUEST` và `SERVICE_UNAVAILABLE`.  
-**Đáp án:** Giữ hai nhánh vì khác hành vi với caller; helper log đã có thể dùng chung.
+**Exercise 2.** Both catches call `logFailure(error)` but return `BAD_REQUEST` and `SERVICE_UNAVAILABLE`, respectively.  
+**Answer:** Keep two clauses because caller-facing behavior differs; the logging helper can already be shared.
 
-**Bài 3.** Có thể dùng `catch (IOException | FileNotFoundException e)` không?  
-**Đáp án:** Không. `FileNotFoundException` kế thừa `IOException`. Dùng catch kiểu cha nếu mọi IOException cùng policy.
+**Exercise 3.** Can `catch (IOException | FileNotFoundException e)` be used?  
+**Answer:** No. `FileNotFoundException` inherits from `IOException`. Use the parent-type catch if all `IOException`s share the same policy.
 
-**Bài 4.** Khi cần đọc `SQLException.getSQLState()` cho riêng lỗi SQL, nên gộp với `IOException` không?  
-**Đáp án:** Thường không. Nên xử lý `SQLException` riêng để truy cập thuộc tính và quyết định retry/mapping đúng.
+**Exercise 4.** When you need to read `SQLException.getSQLState()` specifically for SQL errors, should it be combined with `IOException`?  
+**Answer:** Usually no. Handle `SQLException` separately to access its property and make accurate retry/mapping decisions.
 
-**Bài 5.** Có thể gán lại `error` bên trong `catch (IOException | SQLException error)` không?  
-**Đáp án:** Không. Tham số multi-catch implicitly final. Khi cần exception domain mới, khởi tạo đối tượng khác và truyền `error` làm cause.
+**Exercise 5.** Can `error` be reassigned inside `catch (IOException | SQLException error)`?  
+**Answer:** No. A multi-catch parameter is implicitly final. When a new domain exception is needed, instantiate another object and pass `error` as the cause.
 
-**Bài 6.** Hai nhánh trả cùng `FAILED`, nhưng một nhánh lên lịch retry còn nhánh kia gửi cảnh báo.  
-**Đáp án:** Không nên gộp, vì side effect và mục đích phục hồi khác nhau.
+**Exercise 6.** Two clauses return the same `FAILED`, but one schedules a retry while the other sends an alert.  
+**Answer:** Do not combine them, because the side effects and recovery goals differ.
 
-**Bài 7 – Thực hành.** Viết hàm nhận `yyyy-MM-dd,quantity`, gộp hai lỗi parse thành `REJECTED`, kiểm thử ngày sai và số sai. Sau đó đổi yêu cầu thành trả `INVALID_DATE` hoặc `INVALID_QUANTITY` để xác định khi nào phải tách catch.
+**Exercise 7 – Hands-on.** Write a function that accepts `yyyy-MM-dd,quantity`, combines both parse errors into `REJECTED`, and tests invalid dates and invalid numbers. Then change the requirement to return `INVALID_DATE` or `INVALID_QUANTITY` to identify when catches must be separated.
 
-**Bài 8 – Thực hành.** Viết hàm đọc file cấu hình và parse port. Thiết kế hai chính sách: (a) công cụ import thử cho phép bỏ qua cả lỗi đọc lẫn lỗi format; (b) server production phân biệt “cấu hình hỏng” với “không đọc được file”. Giải thích lý do gộp hoặc tách.
+**Exercise 8 – Hands-on.** Write a function that reads a config file and parses a port. Design two policies: (a) a prototype import tool that allows ignoring both read errors and format errors; (b) a production server that distinguishes “corrupt config” from “unable to read file”. Explain why you combine or separate them.
 
-**Bài 9 – Thực hành.** Đặt `catch (FileNotFoundException)` và `catch (IOException)` đúng thứ tự, rồi thử đảo thứ tự để đọc lỗi compiler. Giải thích dựa trên quan hệ kế thừa.
+**Exercise 9 – Hands-on.** Place `catch (FileNotFoundException)` and `catch (IOException)` in the proper order, then try reversing the order to read the compiler error. Explain based on the inheritance relationship.
 
-## 13. Tài liệu chuẩn
+## 13. Official references
 
-- [Java Language Specification 17 — `14.20, The `try` Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): quy tắc bắt ngoại lệ, nhiều alternative và biến exception.
-- [Java Language Specification 17 — `11, Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): checked exceptions và các quy tắc xử lý/lan truyền lỗi.
-- [Oracle Java Tutorials — Catching and Handling Exceptions](https://docs.oracle.com/javase/tutorial/essential/exceptions/catch.html): tổng quan catch và multi-catch.
+- [Java Language Specification 17 — §14.20, The `try` Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): rules for catching exceptions, multiple alternatives, and exception variables.
+- [Java Language Specification 17 — §11, Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): checked exceptions and rules for error handling/propagation.
+- [Oracle Java Tutorials — Catching and Handling Exceptions](https://docs.oracle.com/javase/tutorial/essential/exceptions/catch.html): overview of catch and multi-catch.
 
-**Ghi nhớ:** Hãy gộp `catch` khi nhiều loại exception thực sự cần **cùng kết quả, cùng cách phục hồi và cùng tác động** tại tầng đang xét. Khi chính sách khác nhau, giữ nhánh riêng; khi kiểu có quan hệ cha–con, tuân thủ luật catch theo thứ tự và kiểu cha. Java 7 đã cung cấp công cụ này, và những nguyên tắc đó vẫn hoàn toàn áp dụng cho Java hiện đại.
+**Remember:** Combine `catch` clauses when multiple exception types genuinely require **the same outcome, the same recovery, and the same effects** at the layer under consideration. When policies differ, keep separate clauses; when types have a parent–child relationship, follow catch ordering and parent-type rules. Java 7 provided this tool, and these principles apply just as fully in modern Java.

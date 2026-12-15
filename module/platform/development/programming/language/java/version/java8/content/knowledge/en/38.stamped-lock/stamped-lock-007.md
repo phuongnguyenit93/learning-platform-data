@@ -1,27 +1,27 @@
-# Try lock, timeout và phản hồi interrupt trong StampedLock
+# Try Lock, Timeout, and Interrupt Handling in `StampedLock`
 
-> **Chủ đề:** Java 8 → StampedLock → Try lock, timeout và phản hồi interrupt. Bài tập trung vào cách **thử lấy khóa không chờ**, **chờ có giới hạn thời gian**, **thoát khi thread bị interrupt**, và **quản lý stamp/giải phóng khóa an toàn**. Các API chính được dùng đã có từ Java 8 và vẫn được hỗ trợ trong các JDK hiện hành.
+> **Topic:** Java 8 → `StampedLock` → Try lock, timeout, and interrupt handling. This lesson focuses on **non-blocking lock attempts**, **time-bounded waiting**, **exiting when a thread is interrupted**, and **safe stamp management and lock release**. The core APIs used have been present since Java 8 and remain supported in current JDKs.
 
-## 1. Vì sao ba yêu cầu “try”, “timeout”, “interrupt” khác nhau?
+## 1. Why are the three requirements "try", "timeout", and "interrupt" different?
 
-Khi nhiều thread chia sẻ trạng thái, một thread có thể phải đợi thread khác hoàn thành thao tác ghi hoặc đọc. Giả sử một service có hai yêu cầu:
+When multiple threads share state, one thread may have to wait for another to finish writing or reading. Suppose a service has two types of requests:
 
-- **Request xem thông tin:** nếu dữ liệu đang bị giữ khóa ghi, có thể trả kết quả “bận”, dùng cache hoặc bỏ qua thay vì chặn thread vô thời hạn.
-- **Request cập nhật:** có thể chờ khóa ghi tối đa 100 ms; nếu không có khóa thì trả thông báo đang quá tải.
-- **Request đã bị hủy:** khi user ngắt request hoặc hệ thống shutdown, thread đang chờ nên có khả năng kết thúc sớm khi nhận tín hiệu `interrupt`.
+- **Information lookup request:** if data is currently write-locked, it can return "busy", serve from cache, or skip rather than blocking the thread indefinitely.
+- **Update request:** may wait for the write lock up to 100 ms; if unavailable, return an overload message.
+- **Cancelled request:** when a user cancels a request or the system shuts down, a waiting thread should be able to exit early upon receiving an `interrupt` signal.
 
-Ba ý định tương ứng những nhóm API riêng:
+These three intents map to distinct API groups:
 
-1. **Try lock tức thời:** `tryReadLock()`, `tryWriteLock()`. Thử lấy ngay; nếu thất bại trả **`0L`** thay vì chờ.
-2. **Try lock có timeout:** `tryReadLock(long,TimeUnit)`, `tryWriteLock(long,TimeUnit)`. Có thể đợi tới thời hạn; nếu hết thời gian mà chưa lấy được khóa, trả **`0L`**; nếu bị interrupt, ném **`InterruptedException`**.
-3. **Chờ có thể bị interrupt, không đặt timeout:** `readLockInterruptibly()` và `writeLockInterruptibly()`. Chờ đến khi lấy được khóa hoặc bị interrupt.
-4. **Chờ thông thường:** `readLock()` và `writeLock()`. Chờ đến khi lấy được khóa theo hợp đồng thông thường; không có checked `InterruptedException` từ các method này.
+1. **Immediate try lock:** `tryReadLock()`, `tryWriteLock()`. Attempts immediately; returns **`0L`** on failure instead of waiting.
+2. **Timed try lock:** `tryReadLock(long,TimeUnit)`, `tryWriteLock(long,TimeUnit)`. Waits up to the deadline; if time expires without acquiring the lock, returns **`0L`**; if interrupted, throws **`InterruptedException`**.
+3. **Interruptible waiting without a timeout:** `readLockInterruptibly()` and `writeLockInterruptibly()`. Waits until the lock is acquired or the thread is interrupted.
+4. **Standard waiting:** `readLock()` and `writeLock()`. Waits until the lock is acquired under the normal contract; no checked `InterruptedException` is thrown by these methods.
 
-**`StampedLock` không reentrant:** cùng một thread có thể tự chặn nếu giữ read stamp rồi gọi `writeLock()` mà không có protocol upgrade/release, hoặc giữ write stamp rồi lại gọi `readLock()`. Thời hạn và interruption là hai công cụ quan trọng để tránh chờ vô hạn, nhưng **không thay thế thiết kế thứ tự khóa đúng**.
+**`StampedLock` is non-reentrant:** the same thread can block on itself if it holds a read stamp and calls `writeLock()` without an upgrade/release protocol, or holds a write stamp and calls `readLock()` again. Deadlines and interruption are important tools to avoid infinite waits, but they **do not replace proper lock-ordering design**.
 
-### 1.1. Đầu ra của các method là một stamp, không phải boolean
+### 1.1. Method output is a stamp, not a boolean
 
-Khác `ReentrantLock.tryLock()` trả `boolean`, `StampedLock.tryWriteLock()` trả `long`.
+Unlike `ReentrantLock.tryLock()` which returns `boolean`, `StampedLock.tryWriteLock()` returns `long`.
 
 ~~~java
 StampedLock lock = new StampedLock();
@@ -29,64 +29,64 @@ StampedLock lock = new StampedLock();
 long stamp = lock.tryWriteLock();
 
 if (stamp == 0L) {
-    // Không lấy được khóa.
+    // Failed to acquire the lock.
 } else {
     try {
-        // Đã giữ write lock; có thể cập nhật trạng thái được bảo vệ.
+        // Write lock held; safe to update protected state.
     } finally {
         lock.unlockWrite(stamp);
     }
 }
 ~~~
 
-Đây là **đoạn minh họa** Java 8, cần import `java.util.concurrent.locks.StampedLock`.
+This is an **illustrative Java 8 snippet** requiring `import java.util.concurrent.locks.StampedLock;`.
 
-**Quy tắc:** stamp bằng `0L` nghĩa là thao tác thử lấy khóa **không thành công**. Không dùng `unlockWrite(0L)`, `unlockRead(0L)`, hoặc `unlock(0L)`. Chỉ giải phóng khi đã lấy được stamp hợp lệ và đúng mode.
+**Rule:** a stamp of `0L` means the acquisition attempt **failed**. Never call `unlockWrite(0L)`, `unlockRead(0L)`, or `unlock(0L)`. Release only when you have obtained a valid stamp in the right mode.
 
-### 1.2. Stamp là khả năng (capability), không phải số đếm hay ID
+### 1.2. A stamp is a capability, not a counter or ID
 
-`StampedLock` dùng một số `long` đại diện cho version/mode của trạng thái khóa. Không tự phân tích bit, tăng/giảm, lưu stamp lâu như identifier nghiệp vụ, hay giả định các stamp luôn tăng 1. Dùng nó làm đối số cho method unlock, convert hoặc validate phù hợp **của đúng instance khóa đã tạo stamp đó**.
+`StampedLock` uses a `long` representing the version/mode of the lock state. Do not parse bits, increment/decrement, persist stamps long-term as business identifiers, or assume stamps always increment by 1. Pass it only to the matching unlock, convert, or validate method **of the exact lock instance that created it**.
 
-Khác một số lớp lock khác, StampedLock **không gắn ownership với thread**; về nguyên tắc, một stamp lấy ở thread này có thể được bàn giao và giải phóng ở thread khác. Tuy nhiên, việc bàn giao phải được đồng bộ hóa đúng, tránh double unlock hoặc mất quyền truy cập trạng thái được bảo vệ. Pattern an toàn mặc định là giữ stamp cục bộ và release trong `finally` của cùng logic đang bảo vệ.
+Unlike some other lock classes, `StampedLock` **does not bind ownership to a thread**; in principle, a stamp acquired in one thread can be handed off and released in another. However, handoffs must be properly synchronized to avoid double unlocks or losing access protection for the guarded state. The safe default pattern is keeping stamps local and releasing in `finally` within the same guarded logic.
 
-## 2. Bảng API: lấy ngay, chờ, timeout và interrupt
+## 2. API table: immediate, blocking, timed, and interruptible
 
-| Method | Mục tiêu | Chờ khi bận? | Hết hạn | Bị interrupt trong lúc chờ |
+| Method | Purpose | Waits when busy? | Expiration | Interrupted while waiting |
 | --- | --- | --- | --- | --- |
-| `tryReadLock()` | Lấy read lock ngay | Không | Không có timeout | Không ném `InterruptedException` |
-| `tryWriteLock()` | Lấy write lock ngay | Không | Không có timeout | Không ném `InterruptedException` |
-| `tryReadLock(t,unit)` | Read lock có deadline tương đối | Tối đa thời hạn | Trả `0L` | Ném `InterruptedException` |
-| `tryWriteLock(t,unit)` | Write lock có deadline tương đối | Tối đa thời hạn | Trả `0L` | Ném `InterruptedException` |
-| `readLockInterruptibly()` | Read lock, hủy bằng interrupt | Có, không đặt timeout | Không có deadline | Ném `InterruptedException` |
-| `writeLockInterruptibly()` | Write lock, hủy bằng interrupt | Có, không đặt timeout | Không có deadline | Ném `InterruptedException` |
-| `readLock()` | Read lock thông thường | Có | Không có deadline | Không chủ động thoát bằng `InterruptedException` |
-| `writeLock()` | Write lock thông thường | Có | Không có deadline | Không chủ động thoát bằng `InterruptedException` |
-| `tryOptimisticRead()` | Lấy optimistic stamp để kiểm chứng | Không | Không có timeout | Không ném `InterruptedException` |
+| `tryReadLock()` | Acquire read lock immediately | No | No timeout | Does not throw `InterruptedException` |
+| `tryWriteLock()` | Acquire write lock immediately | No | No timeout | Does not throw `InterruptedException` |
+| `tryReadLock(t,unit)` | Read lock with relative deadline | Up to deadline | Returns `0L` | Throws `InterruptedException` |
+| `tryWriteLock(t,unit)` | Write lock with relative deadline | Up to deadline | Returns `0L` | Throws `InterruptedException` |
+| `readLockInterruptibly()` | Read lock, cancellable by interrupt | Yes, no timeout | No deadline | Throws `InterruptedException` |
+| `writeLockInterruptibly()` | Write lock, cancellable by interrupt | Yes, no timeout | No deadline | Throws `InterruptedException` |
+| `readLock()` | Standard read lock | Yes | No deadline | Does not actively exit via `InterruptedException` |
+| `writeLock()` | Standard write lock | Yes | No deadline | Does not actively exit via `InterruptedException` |
+| `tryOptimisticRead()` | Obtain optimistic stamp to validate | No | No timeout | Does not throw `InterruptedException` |
 
-**Lưu ý:** `tryOptimisticRead()` **không thực sự giữ read lock**. Nó khác hoàn toàn `tryReadLock()`; caller phải kiểm tra `validate(stamp)` sau khi copy các trường phù hợp vào biến cục bộ. Phần 10 trình bày ngắn để tránh nhầm hai method có tên “try”.
+**Note:** `tryOptimisticRead()` **does not actually hold a read lock**. It is completely different from `tryReadLock()`; the caller must check `validate(stamp)` after copying the relevant fields into local variables. Section 10 covers this briefly to avoid confusing the two "`try`" methods.
 
-### 2.1. Ý nghĩa của t và unit
+### 2.1. Meaning of `t` and `unit`
 
-Các overload có thời hạn nhận:
+The timed overloads accept:
 
 ~~~java
 long stamp = lock.tryWriteLock(100, TimeUnit.MILLISECONDS);
 ~~~
 
-Đây là **đoạn minh họa**; cần import `java.util.concurrent.TimeUnit`. Giá trị `100` là thời gian đợi tối đa theo đơn vị `MILLISECONDS`, không phải timestamp tuyệt đối, không phải 100 nanosecond, và không phải một `Duration` object.
+This is an **illustrative snippet** requiring `import java.util.concurrent.TimeUnit;`. The value `100` is the maximum wait duration in `MILLISECONDS`, not an absolute timestamp, not 100 nanoseconds, and not a `Duration` object.
 
-Timeout là **chính sách mức chờ**: hết khoảng thời gian mà lock chưa được cấp thì method trả `0L`. Không nên viết logic phụ thuộc kết quả đo chính xác bằng `100.000000 ms`; scheduling, clock granularity và hệ thống có thể khiến thời điểm method trở về biến động.
+Timeout is a **wait-level policy**: if the duration elapses without the lock being granted, the method returns `0L`. Do not write logic depending on an exact elapsed measurement of `100.000000 ms`; scheduling, clock granularity, and system load cause return timing to vary.
 
-### 2.2. Cả timeout và interrupt đều không chứng minh “lỗi khóa”
+### 2.2. Neither timeout nor interrupt proves a "broken lock"
 
-- `0L` không phải exception. Nó báo lần thử hiện tại **không nhận được stamp**, chưa đủ để kết luận lock bị hỏng.
-- `InterruptedException` là tín hiệu **thread đang chờ được yêu cầu ngắt**, không có nghĩa dữ liệu bên trong khóa sai.
-- Một lần try thất bại **không chứng minh** thread khác đang giữ write lock ngay tại thời điểm caller xử lý kết quả, vì trạng thái có thể đã đổi.
-- Tên API không hứa fairness. Đừng thiết kế business logic dựa vào việc waiter lâu nhất sẽ được chọn trước.
+- `0L` is not an exception. It reports that the current attempt **did not receive a stamp**, which is not enough to conclude the lock is corrupted.
+- `InterruptedException` signals that **the waiting thread was asked to interrupt**, not that the data inside the lock is invalid.
+- A failed `try` **does not prove** another thread is still holding the write lock at the moment the caller handles the result, because the state may already have changed.
+- API names do not promise fairness. Never design business logic relying on the longest-waiting thread being picked first.
 
-## 3. tryReadLock(): đọc ngay nếu được, không thì đi đường dự phòng
+## 3. `tryReadLock()`: read immediately if possible, otherwise take a fallback
 
-Một read lock cho phép nhiều reader cùng truy cập, nhưng không đồng tồn tại với write lock của cùng StampedLock. Try read tức thời phù hợp với tác vụ ngắn không chấp nhận block.
+A read lock allows multiple readers concurrently, but cannot coexist with a write lock on the same `StampedLock`. Immediate `try` read suits short tasks that must not block.
 
 ~~~java
 public String tryReadStatus() {
@@ -95,16 +95,16 @@ public String tryReadStatus() {
         return "BUSY";
     }
     try {
-        return status; // Trạng thái do cùng lock bảo vệ.
+        return status; // State protected by the same lock.
     } finally {
         lock.unlockRead(stamp);
     }
 }
 ~~~
 
-Đây là **method minh họa bên trong class** có field `StampedLock lock` và `String status`. Method không phải một file độc lập. Cần xác nhận mọi writer của `status` cũng dùng cùng protocol; một lock không bảo vệ được dữ liệu bị thay đổi bên ngoài protocol.
+This is an **illustrative method inside a class** with fields `StampedLock lock` and `String status`. The method is not a standalone file. Confirm that every writer of `status` follows the same protocol; a lock cannot protect data modified outside the protocol.
 
-### 3.1. Khi có writer, thử read thường thất bại
+### 3.1. When a writer holds the lock, `try` read normally fails
 
 ~~~java
 StampedLock lock = new StampedLock();
@@ -118,22 +118,22 @@ try {
 }
 ~~~
 
-Trong đoạn trên, write lock đã được giữ nên read lock không thể được cấp. Vì thử **không chờ**, phương thức trở lại với zero.
+Above, the write lock is held so a read lock cannot be granted. Because it attempts **without waiting**, the method returns zero.
 
-### 3.2. Không coi thiếu dữ liệu do bận là dữ liệu thật
+### 3.2. Do not treat missing data due to busyness as real data
 
-Nếu không lấy được khóa, caller nên chọn chính sách tường minh:
+If the lock cannot be acquired, the caller should choose an explicit policy:
 
-- Trả result loại `BUSY` hoặc `RETRY_LATER`.
-- Dùng một cache đã được công bố an toàn và chấp nhận staleness.
-- Bỏ qua phép lấy metrics không quan trọng.
-- Retry sau một khoảng thời gian có giới hạn hoặc dùng timed try.
+- Return a result such as `BUSY` or `RETRY_LATER`.
+- Serve a safely published cache that accepts staleness.
+- Skip collecting non-critical metrics.
+- Retry after a bounded interval or use timed `try`.
 
-**Không** tự đọc field đang được bảo vệ khi `tryReadLock()==0L` như thể đã có quyền; đó là vi phạm protocol đồng bộ. Nếu có sẵn một giá trị immutable/volatile snapshot độc lập, phải bảo đảm tính nhất quán của snapshot bằng thiết kế riêng.
+**Never** read protected fields anyway when `tryReadLock() == 0L` as if access were granted; that violates the synchronization protocol. If an independent immutable/volatile snapshot is available, snapshot consistency must be ensured by its own design.
 
-## 4. tryWriteLock(): cập nhật ngay nếu không có reader/writer cạnh tranh
+## 4. `tryWriteLock()`: update immediately if no competing readers/writers
 
-Write lock là **exclusive**: khi đã được giữ, một write lock khác và các read lock khác không được cấp.
+A write lock is **exclusive**: once held, no other write lock and no read locks are granted.
 
 ~~~java
 public boolean trySetStatus(String newStatus) {
@@ -150,9 +150,9 @@ public boolean trySetStatus(String newStatus) {
 }
 ~~~
 
-Đây là **method minh họa** cùng class ở mục 3. Boolean business trả false chỉ để báo **không nhận được quyền cập nhật**, không đánh đồng với lỗi validation của `newStatus`.
+This is an **illustrative method** in the same class from Section 3. Returning business boolean `false` only reports **write permission could not be obtained**, not a validation failure on `newStatus`.
 
-### 4.1. Khi reader đang giữ khóa, write thử ngay trả zero
+### 4.1. When a reader holds the lock, an immediate write attempt returns zero
 
 ~~~java
 StampedLock lock = new StampedLock();
@@ -164,50 +164,50 @@ try {
 }
 ~~~
 
-Đây là đoạn chạy ngắn Java 8 minh họa. Với read lock còn giữ, writer không thể lấy quyền exclusive.
+This is a short illustrative Java 8 snippet. While a read lock is held, a writer cannot acquire exclusive access.
 
-### 4.2. Đừng retry trong vòng while không giới hạn
+### 4.2. Do not retry in an unbounded `while` loop
 
 ~~~java
-// PHẢN VÍ DỤ: đốt CPU và không có chính sách dừng.
+// COUNTEREXAMPLE: burns CPU and has no stop policy.
 while (lock.tryWriteLock() == 0L) {
-    // Spin vô hạn nếu lock luôn bận.
+    // Spins forever if the lock stays busy.
 }
 ~~~
 
-Còn một vấn đề nghiêm trọng: nếu vòng lặp cuối cùng lấy được stamp, đoạn code phản ví dụ **đánh mất stamp thành công**, không có cách unlock. Đây là lý do không được dùng try lock như một boolean check rồi bỏ kết quả.
+There is another severe bug: if the loop eventually acquires a stamp, the counterexample **loses the successful stamp**, leaving no way to unlock. This is why `try` locks must never be used as a boolean check that discards the return value.
 
-Nếu thật sự cần retry, quản lý deadline/backoff/cancellation và **giữ stamp trả về**:
+If retrying is truly required, manage deadlines/backoff/cancellation and **preserve the returned stamp**:
 
 ~~~java
 long stamp = lock.tryWriteLock();
 if (stamp != 0L) {
     try {
-        // Thực hiện tác vụ ngắn.
+        // Perform short task.
     } finally {
         lock.unlockWrite(stamp);
     }
 }
 ~~~
 
-Với các ứng dụng cần chờ giới hạn, overload timed thường rõ ràng hơn một busy-spin tùy tiện.
+For applications needing bounded waiting, timed overloads are usually much clearer than an ad-hoc busy-spin.
 
-## 5. tryReadLock(timeout, TimeUnit): chờ read có giới hạn
+## 5. `tryReadLock(timeout, TimeUnit)`: bounded wait for read access
 
-Chữ ký Java 8:
+Java 8 signature:
 
 ~~~java
 public long tryReadLock(long time, TimeUnit unit)
         throws InterruptedException
 ~~~
 
-Nó có thể:
+It can:
 
-1. **Trả stamp khác zero** nếu lấy được read lock trong khoảng chờ.
-2. **Trả `0L`** nếu không lấy được khóa trong giới hạn.
-3. **Ném `InterruptedException`** nếu thread bị ngắt trước khi lấy được khóa, theo semantics của `Lock.tryLock(timeout,unit)`.
+1. **Return a nonzero stamp** if the read lock is acquired within the wait window.
+2. **Return `0L`** if the lock could not be acquired within the limit.
+3. **Throw `InterruptedException`** if the thread is interrupted before acquiring the lock, following `Lock.tryLock(timeout,unit)` semantics.
 
-Một ví dụ method gọi dịch vụ:
+Example service method:
 
 ~~~java
 public String readWithTimeout(long timeoutMillis)
@@ -225,51 +225,51 @@ public String readWithTimeout(long timeoutMillis)
 }
 ~~~
 
-Đây là **method minh họa** với field `lock` và `status` trong cùng class. Nếu bị interrupt, method ném exception cho caller; nó **không** âm thầm chuyển interrupt thành chuỗi `"READ_TIMEOUT"`.
+This is an **illustrative method** with fields `lock` and `status` in the same class. If interrupted, the method throws the exception to its caller; it **does not** silently convert an interrupt into `"READ_TIMEOUT"`.
 
-### 5.1. Timeout và interrupt là hai lối ra riêng
+### 5.1. Timeout and interrupt are two distinct exit paths
 
 ~~~text
        tryReadLock(timeout, unit)
                  |
        +---------+---------+
        |                   |
-    được cấp            chưa được cấp
+    granted           not granted
        |                   |
    stamp != 0      +-------+--------+
-       |            |               |
-     try/finally   hết hạn        bị interrupt
-       |            |               |
-   unlockRead     trả 0L       InterruptedException
+       |           |                |
+  try/finally   expired        interrupted
+       |           |                |
+   unlockRead   returns 0L   InterruptedException
 ~~~
 
-Nếu xây API HTTP hoặc message processing, hai loại có thể dẫn đến hai response khác:
+When building HTTP APIs or message processing, these two outcomes often map to different responses:
 
-- **Timeout chờ lock:** trả busy, retryable hoặc metric lock contention.
-- **Interrupt:** giữ ý nghĩa cancellation/shutdown, thường phải dừng thao tác và propagate.
+- **Lock-wait timeout:** return busy, retryable, or record a lock-contention metric.
+- **Interrupt:** indicates cancellation/shutdown; usually stop the operation and propagate.
 
-### 5.2. Timeout 0/âm không có nghĩa luôn thất bại
+### 5.2. Zero/negative timeout does not mean guaranteed failure
 
-Overload timed có thể thử lấy khóa ngay nếu có thể; nếu khóa đã sẵn sàng và thread không bị interrupt, việc nhận stamp thành công có thể xảy ra dù thời gian đợi là 0. Khi timeout không dương, không nên mong có một giai đoạn chờ dài.
+Timed overloads may still try acquiring the lock immediately if possible; if the lock is already free and the thread is not interrupted, obtaining a valid stamp can succeed even with a timeout of 0. With a non-positive timeout, do not expect any sustained wait period.
 
-Nếu mục tiêu **hoàn toàn không chờ và không có checked exception**, dùng `tryReadLock()` không tham số thay vì dựa vào `tryReadLock(0,unit)`.
+If the goal is **zero waiting and no checked exception**, use the parameterless `tryReadLock()` instead of relying on `tryReadLock(0,unit)`.
 
-### 5.3. Không nên giữ khóa lâu sau khi đã mất thời gian đợi
+### 5.3. Do not hold the lock long after spending time waiting
 
-Khi đã lấy được read lock, caller nên xử lý nhanh phần thực sự cần bảo vệ, copy dữ liệu hoặc tạo snapshot hợp lệ rồi unlock. **Đặt timeout chỉ giới hạn thời gian chờ lấy khóa**, không giới hạn thời gian **công việc bên trong critical section**.
+Once the read lock is acquired, the caller should quickly perform the work that actually needs protection, copy data or build a valid snapshot, and unlock. **Setting a timeout only limits how long you wait to acquire the lock**, not the duration of **the work inside the critical section**.
 
-Ví dụ `tryReadLock(100, MILLISECONDS)` thành công không có nghĩa phần code trong `try/finally` sẽ tự dừng sau 100 ms.
+For example, `tryReadLock(100, MILLISECONDS)` succeeding does not mean code inside `try/finally` automatically stops after 100 ms.
 
-## 6. tryWriteLock(timeout, TimeUnit): chờ quyền ghi có giới hạn
+## 6. `tryWriteLock(timeout, TimeUnit)`: bounded wait for write access
 
-Chữ ký:
+Signature:
 
 ~~~java
 public long tryWriteLock(long time, TimeUnit unit)
         throws InterruptedException
 ~~~
 
-Mẫu Java 8:
+Java 8 pattern:
 
 ~~~java
 public boolean updateWithinBudget(int nextValue, long waitMillis)
@@ -288,27 +288,27 @@ public boolean updateWithinBudget(int nextValue, long waitMillis)
 }
 ~~~
 
-Đây là **method minh họa** có fields `lock` và `value`. Trả false ở đây nghĩa là **không cấp được quyền ghi trong thời hạn**, chứ không có nghĩa dữ liệu đã được cập nhật thất bại sau khi ghi.
+This is an **illustrative method** with fields `lock` and `value`. Returning `false` here means **write access was not granted within the deadline**, not that the data update failed after writing.
 
-### 6.1. Không được nhầm thời hạn của lock với deadline nghiệp vụ
+### 6.1. Do not confuse lock timeout with the business deadline
 
-Giả sử cả request có ngân sách 250 ms, trong đó dành 150 ms cho I/O và tối đa 100 ms chờ lock. Nếu trước khi tới bước lock request đã mất 240 ms, chờ khóa thêm đủ 100 ms sẽ **vượt ngân sách tổng**.
+Suppose an entire request has a 250 ms budget, allocating 150 ms for I/O and up to 100 ms waiting for a lock. If before reaching the lock step the request has already spent 240 ms, waiting another full 100 ms for the lock will **exceed the total budget**.
 
-Nếu ứng dụng cần deadline end-to-end:
+If the application needs an end-to-end deadline:
 
-- Tính thời gian còn lại theo clock đơn điệu phù hợp cho đo khoảng thời gian.
-- Chỉ cấp cho `tryWriteLock` phần **ngân sách còn lại**, không luôn chờ timeout cố định.
-- Sau khi lấy lock vẫn phải tự kiểm tra deadline/cancellation khi cần.
-- Dùng try/finally để release stamp dù nghiệp vụ phát hiện deadline đã qua.
+- Compute remaining time using a monotonic clock suitable for measuring elapsed intervals.
+- Grant `tryWriteLock` only the **remaining budget**, rather than always waiting a fixed timeout.
+- After acquiring the lock, still check deadline/cancellation as needed.
+- Use `try/finally` to release the stamp even if business logic discovers the deadline has passed.
 
-Không biến timeout của lock thành cam kết SLA toàn request; đó chỉ là một chặng.
+Do not turn a lock timeout into a full-request SLA guarantee; it covers only one stage.
 
-### 6.2. Nếu timeout, không thực hiện thao tác ghi
+### 6.2. On timeout, do not perform the write operation
 
 ~~~java
 long stamp = lock.tryWriteLock(75, TimeUnit.MILLISECONDS);
 if (stamp == 0L) {
-    // Ghi metric timeout, trả status hoặc retry theo policy.
+    // Record timeout metric, return status, or retry per policy.
     return;
 }
 try {
@@ -318,20 +318,20 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa bên trong method**, cần field `sharedValue` và `lock`, cùng import `TimeUnit`. Sau khi stamp zero, không được thực hiện update thiếu khóa. Sau khi thành công, unlock ngay cả khi phần tăng ném exception runtime.
+This is an **illustrative snippet inside a method**, requiring fields `sharedValue` and `lock`, plus `import TimeUnit`. After a zero stamp, never perform an unlocked update. After success, unlock even if the increment throws a runtime exception.
 
-## 7. readLockInterruptibly và writeLockInterruptibly
+## 7. `readLockInterruptibly` and `writeLockInterruptibly`
 
-Khi caller muốn **chờ cho tới lúc có khóa** nhưng phải phản hồi cancellation, dùng:
+When the caller wants to **wait until the lock is available** while responding to cancellation, use:
 
 ~~~java
 long readStamp = lock.readLockInterruptibly();
 long writeStamp = lock.writeLockInterruptibly();
 ~~~
 
-Hai method đều khai báo `throws InterruptedException`. **Không gọi cả hai liên tiếp và giữ stamp đầu** trong code thực khi không có protocol chuyển mode: StampedLock không reentrant, việc lấy write khi đã giữ read có thể tự chờ mãi.
+Both methods declare `throws InterruptedException`. **Never call both sequentially while holding the first stamp** in real code without a mode-conversion protocol: `StampedLock` is non-reentrant, so acquiring write while holding read can block forever.
 
-### 7.1. Mẫu read interruptible
+### 7.1. Interruptible read pattern
 
 ~~~java
 public int readInterruptibly() throws InterruptedException {
@@ -344,9 +344,9 @@ public int readInterruptibly() throws InterruptedException {
 }
 ~~~
 
-Đây là **method minh họa**. `InterruptedException` xảy ra **trước khi stamp được cấp** và làm lời gọi không nhận lock. Vì vậy, đặt `try/finally` **sau khi** đã nhận stamp, không unlock khi acquisition chưa thành công.
+This is an **illustrative method**. `InterruptedException` occurs **before the stamp is issued** and prevents the call from receiving the lock. Therefore, place `try/finally` **after** receiving the stamp, never unlocking when acquisition did not succeed.
 
-### 7.2. Mẫu write interruptible
+### 7.2. Interruptible write pattern
 
 ~~~java
 public void writeInterruptibly(int nextValue)
@@ -360,99 +360,99 @@ public void writeInterruptibly(int nextValue)
 }
 ~~~
 
-Những method này phù hợp với worker bị cancel, executor shutdown, hoặc một protocol yêu cầu thread ngừng chờ khi đã không còn lý do tiếp tục.
+These methods suit cancellable workers, executor shutdowns, or protocols requiring threads to stop waiting when there is no longer a reason to proceed.
 
-### 7.3. InterruptedException có nghĩa gì?
+### 7.3. What does `InterruptedException` mean?
 
-Khi thread đang chờ trong một thao tác interruptible:
+While a thread waits inside an interruptible operation:
 
-- Một thread khác có thể gọi `waitingThread.interrupt()`.
-- Việc chờ có thể dừng bằng `InterruptedException`.
-- Theo hành vi của các interruptible waits trong Java, interrupt status thường **được xóa khi exception được ném**.
-- Nếu bắt exception và không truyền lên caller, ứng dụng thường cần **khôi phục interrupt flag** để các tầng cao hơn nhận biết tín hiệu.
+- Another thread may call `waitingThread.interrupt()`.
+- Waiting can stop by throwing `InterruptedException`.
+- Per Java's interruptible wait semantics, the interrupt status is typically **cleared when the exception is thrown**.
+- If catching the exception without propagating it to the caller, the application typically needs to **restore the interrupt flag** so higher layers observe the signal.
 
 ~~~java
 try {
     long stamp = lock.readLockInterruptibly();
     try {
-        // Đọc dữ liệu.
+        // Read data.
     } finally {
         lock.unlockRead(stamp);
     }
 } catch (InterruptedException ex) {
-    Thread.currentThread().interrupt(); // Khôi phục tín hiệu.
-    // Trở về hoặc ngừng task, không tiếp tục chờ lặp vô hạn.
+    Thread.currentThread().interrupt(); // Restore signal.
+    // Return or stop task; do not keep waiting in an infinite loop.
 }
 ~~~
 
-Đây là **đoạn minh họa** trong method. Không có một xử lý interruption chung đúng cho mọi ứng dụng; có thể chọn **propagate InterruptedException** lên caller nếu method khai báo throws, hoặc restore flag và thoát nếu không thể throw.
+This is an **illustrative snippet** inside a method. There is no single interrupt handling rule right for every application; either **propagate `InterruptedException`** to the caller if the method declares `throws`, or restore the flag and exit if throwing is not possible.
 
-### 7.4. Bắt xong rồi tiếp tục loop là hành vi nguy hiểm
+### 7.4. Catching and continuing to loop is dangerous behavior
 
 ~~~java
-// PHẢN VÍ DỤ: làm mất ý nghĩa yêu cầu ngắt.
+// COUNTEREXAMPLE: defeats the cancellation request.
 while (true) {
     try {
         lock.readLockInterruptibly();
         break;
     } catch (InterruptedException ignored) {
-        // Nuốt interrupt rồi cứ chờ tiếp.
+        // Swallows interrupt and keeps waiting.
     }
 }
 ~~~
 
-Ví dụ còn bỏ qua stamp thành công và không unlock, khiến thiết kế càng sai. Nếu hệ thống đang shutdown, loop sẽ chống lại cancellation. **Không** nuốt interrupt, không bỏ stamp, và không tự retry vô hạn.
+The example also discards the successful stamp and fails to unlock, making the design even worse. If the system is shutting down, the loop fights cancellation. **Never** swallow interrupts, never discard stamps, and never retry infinitely.
 
-### 7.5. Đã lấy được khóa rồi, interrupt có tự unlock không?
+### 7.5. Once the lock is acquired, does interrupting automatically unlock it?
 
-**Không.** Interruption là cơ chế báo cho thread, không phải cơ chế thu hồi stamp đã cấp. Nếu caller đang làm việc trong critical section rồi bị interrupt, code cần tự xử lý theo contract và vẫn phải chạy `finally` để release stamp.
+**No.** Interruption is a thread notification mechanism, not a mechanism that revokes issued stamps. If a caller is already executing inside a critical section when interrupted, the code must handle it per contract and still run `finally` to release the stamp.
 
-Nếu có một tác vụ I/O lâu chạy dưới write lock, timeout của lần acquisition **không giới hạn thời gian I/O**. Nên tránh giữ khóa xuyên network I/O khi có thể và tách tính toán ngoài lock khỏi cập nhật trạng thái nhỏ gọn trong lock.
+If a slow I/O operation runs under a write lock, an acquisition timeout **does not bound the I/O duration**. Avoid holding locks across network I/O whenever possible and separate out-of-lock computation from compact in-lock state updates.
 
-## 8. readLock() và writeLock() thông thường không phải phiên bản interruptible
+## 8. Standard `readLock()` and `writeLock()` are not interruptible variants
 
 ~~~java
 long stamp = lock.readLock();
 try {
-    // Đọc trạng thái được bảo vệ.
+    // Read protected state.
 } finally {
     lock.unlockRead(stamp);
 }
 ~~~
 
-`readLock()` có thể chờ nhưng **không khai báo `InterruptedException`**. `writeLock()` tương tự cho ghi. Khi đang cần chờ có thể bị hủy, chọn phiên bản `...Interruptibly()` hoặc timed try.
+`readLock()` can block but **does not declare `InterruptedException`**. `writeLock()` behaves similarly for writes. When cancellable waiting is needed, choose the `...Interruptibly()` or timed `try` variants.
 
-**Không giả định** gọi `interrupt()` sẽ làm một thread chờ trong `readLock()` hoặc `writeLock()` lập tức ném `InterruptedException` rồi thoát. Hãy xác định đúng method đã sử dụng.
+**Do not assume** calling `interrupt()` will immediately cause a thread waiting in `readLock()` or `writeLock()` to throw `InterruptedException` and exit. Be certain which method you called.
 
-### 8.1. Không reentrant: tự gây deadlock
+### 8.1. Non-reentrant: causing self-deadlock
 
 ~~~java
 StampedLock lock = new StampedLock();
 long read = lock.readLock();
 try {
-    // PHẢN VÍ DỤ: đừng gọi writeLock() ngay khi vẫn giữ read.
-    // long write = lock.writeLock(); // Có thể chờ vô hạn.
+    // COUNTEREXAMPLE: never call writeLock() while still holding read.
+    // long write = lock.writeLock(); // May wait forever.
 } finally {
     lock.unlockRead(read);
 }
 ~~~
 
-Không thể chuyển từ read sang write một cách tùy tiện như reentrant lock. Nếu cần nâng quyền, cân nhắc `tryConvertToWriteLock(stamp)` và xử lý trả `0L`; hoặc release read rồi chờ write **và kiểm tra lại điều kiện** sau khi lấy được khóa.
+You cannot transition from read to write arbitrarily like a reentrant lock. If escalation is required, consider `tryConvertToWriteLock(stamp)` and handle a `0L` return; or release read, wait for write, **and re-check the condition** after acquiring the lock.
 
-### 8.2. Chọn ReentrantLock khi cần mô hình khác
+### 8.2. Choosing `ReentrantLock` when a different model is needed
 
-Nếu bạn cần:
+If you need:
 
 - Reentrancy.
-- `Condition` với giao thức await/signal.
-- Lock có ownership của thread theo mô hình `Lock`.
-- Chính sách fair mode cụ thể.
+- `Condition` with an await/signal protocol.
+- Thread-owned locks following the `Lock` model.
+- A specific fair mode policy.
 
-Hãy cân nhắc `ReentrantLock` hoặc `ReentrantReadWriteLock`, tùy mục tiêu. **StampedLock không phải thay thế mặc định cho mọi loại Lock**. Nó được thiết kế cho các thuật toán nội bộ với read/write/optimistic modes và đòi hỏi người viết hiểu protocol.
+Consider `ReentrantLock` or `ReentrantReadWriteLock`, depending on the goal. **`StampedLock` is not a default replacement for every `Lock`**. It is designed for internal algorithms using read/write/optimistic modes where the author understands the protocol.
 
-## 9. Phản hồi interrupt trong timed try lock
+## 9. Interrupt handling in timed try locks
 
-Hai timed overload đều là **interruptible methods**. Caller phải phân biệt hai nhánh thất bại:
+Both timed overloads are **interruptible methods**. Callers should distinguish the two failure paths:
 
 ~~~java
 public boolean attemptWrite(long timeoutMillis) {
@@ -463,11 +463,11 @@ public boolean attemptWrite(long timeoutMillis) {
         if (stamp == 0L) {
             return false; // TIMEOUT/BUSY
         }
-        // Nếu chỉ thử lấy khóa, làm việc khi đã giữ quyền ghi ở đây.
+        // Perform work while holding write access here.
         return true;
     } catch (InterruptedException ex) {
         Thread.currentThread().interrupt();
-        return false; // Sản phẩm thật nên biểu diễn CANCEL khác TIMEOUT.
+        return false; // Production code should distinguish CANCEL from TIMEOUT.
     } finally {
         if (stamp != 0L) {
             lock.unlockWrite(stamp);
@@ -476,9 +476,9 @@ public boolean attemptWrite(long timeoutMillis) {
 }
 ~~~
 
-Đây là **method minh họa**, không phải mẫu domain API khuyến nghị vì kiểu trả về boolean **không phân biệt timeout với cancellation**. Nên cân nhắc kiểu kết quả có trạng thái tường minh, ví dụ enum `SUCCESS`, `TIMEOUT`, `CANCELLED`, hoặc propagate InterruptedException cho caller.
+This is an **illustrative method**, not a recommended domain API pattern because the boolean return **fails to distinguish timeout from cancellation**. Prefer an explicit result type, such as an enum `SUCCESS`, `TIMEOUT`, `CANCELLED`, or propagate `InterruptedException` to the caller.
 
-### 9.1. Mẫu giữ nguyên hai outcome trong Java 8
+### 9.1. Pattern preserving both outcomes in Java 8
 
 ~~~java
 enum AcquireResult {
@@ -493,7 +493,7 @@ AcquireResult runTimedRead(StampedLock lock, long waitMillis) {
             return AcquireResult.TIMEOUT;
         }
         try {
-            // Copy/read dữ liệu phù hợp trong critical section.
+            // Copy/read needed data inside the critical section.
             return AcquireResult.SUCCESS;
         } finally {
             lock.unlockRead(stamp);
@@ -505,23 +505,23 @@ AcquireResult runTimedRead(StampedLock lock, long waitMillis) {
 }
 ~~~
 
-Đây là **đoạn minh họa cần đặt enum và method trong class**, không phải file chạy độc lập. Dù ở đây outcome `SUCCESS` được trả, critical section vẫn chỉ nên đọc field cần bảo vệ; method không giữ lại lock sau return.
+This is an **illustrative snippet whose enum and method belong inside a class**, not a standalone runnable file. Even though `SUCCESS` is returned here, the critical section should still read protected fields; the method does not retain the lock after returning.
 
-### 9.2. Kết hợp với Future và executor
+### 9.2. Combining with `Future` and executors
 
-Nếu một worker đang đợi `tryWriteLock(10,SECONDS)` và một thread khác gọi `Future.cancel(true)`, việc interruption **có thể** đánh thức worker đang chờ lock theo contract của timed try. Nhưng `Future.cancel(true)` không bảo đảm một kết quả ứng dụng cụ thể nếu task đã hoàn tất, chưa chạy hoặc xử lý interrupt không hợp tác.
+If a worker is waiting on `tryWriteLock(10,SECONDS)` and another thread calls `Future.cancel(true)`, interruption **can** wake the lock-waiting worker per the timed `try` contract. However, `Future.cancel(true)` does not guarantee a specific application outcome if the task already finished, has not started, or handles interrupts uncooperatively.
 
-Đừng viết test concurrency kiểu “sleep 50ms rồi cancel thì chắc chắn worker đang chờ”. Dùng synchronization gate/`CountDownLatch` để làm rõ pha bắt đầu và xác minh các bất biến cần thiết.
+Never write concurrency tests like "sleep 50ms then cancel so the worker is definitely waiting". Use a synchronization gate/`CountDownLatch` to make start phases explicit and assert required invariants.
 
-### 9.3. Nếu thread đã interrupted trước khi gọi timed try
+### 9.3. If the thread is already interrupted before calling timed `try`
 
-Theo hợp đồng interruptible của `Lock.tryLock(timeout,unit)`, interrupt có thể được ưu tiên làm lời gọi ném `InterruptedException` ngay cả khi lock có thể sẵn. Không dùng timed try để “xóa cờ interruption” hoặc ngầm coi thread bị cancel là một caller bình thường.
+Per the interruptible contract of `Lock.tryLock(timeout,unit)`, interruption may take precedence and throw `InterruptedException` even if the lock appears available. Do not use timed `try` to "clear the interrupt flag" or treat a cancelled thread as a normal caller.
 
-Nếu code nghiệp vụ **chủ động xóa interrupt flag** bằng `Thread.interrupted()`, phải hiểu hàm đó trả và **clear** cờ; đừng đưa vào retry loop nếu không có lý do rõ ràng. `Thread.currentThread().isInterrupted()` chỉ kiểm tra trạng thái mà không clear.
+If business code **intentionally clears the interrupt flag** via `Thread.interrupted()`, understand that it returns and **clears** the flag; never put it in a retry loop without an explicit reason. `Thread.currentThread().isInterrupted()` checks status without clearing it.
 
-## 10. Phân biệt tryOptimisticRead với tryReadLock
+## 10. Distinguishing `tryOptimisticRead` from `tryReadLock`
 
-`StampedLock` hỗ trợ **optimistic read**, nhưng nó không lấy read lock thật.
+`StampedLock` supports **optimistic reading**, which does not acquire an actual read lock.
 
 ~~~java
 long stamp = lock.tryOptimisticRead();
@@ -529,14 +529,14 @@ if (stamp != 0L) {
     int localX = x;
     int localY = y;
     if (lock.validate(stamp)) {
-        // localX/localY có thể dùng theo hợp đồng optimistic read.
+        // localX/localY may be used per the optimistic read contract.
     }
 }
 ~~~
 
-Đây là **đoạn minh họa trong class** với fields `lock`, `x`, `y`, giả định các writers cập nhật dưới write lock. Đọc dữ liệu optimistic có thể thấy trạng thái tạm thời không nhất quán; chỉ dùng bản sao cục bộ sau khi `validate(stamp)` thành công.
+This is an **illustrative snippet inside a class** with fields `lock`, `x`, `y`, assuming writers update under a write lock. Reading optimistically can observe transiently inconsistent state; use local copies only after `validate(stamp)` succeeds.
 
-Nếu cần fallback khi validation thất bại:
+If fallback is needed when validation fails:
 
 ~~~java
 int localX, localY;
@@ -556,37 +556,37 @@ if (optimistic == 0L || !lock.validate(optimistic)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, và các fields phải có kiểu/biểu diễn cho phép đọc optimistic an toàn theo thiết kế. Với object graph phức tạp, đọc một reference/array chưa được xác thực có thể nguy hiểm; Javadoc nhấn mạnh phải hiểu invariants và không gọi những method không chịu được dữ liệu tạm thời racy.
+This is an **illustrative snippet**, and fields must have types/representations allowing safe optimistic reads by design. For complex object graphs, reading unvalidated references/arrays can be dangerous; Javadoc emphasizes understanding invariants and avoiding methods that cannot tolerate transiently racy data.
 
-### 10.1. Optimistic stamp không được unlock như read lock
+### 10.1. An optimistic stamp must not be unlocked like a read lock
 
 ~~~java
 long optimistic = lock.tryOptimisticRead();
-// Không gọi lock.unlockRead(optimistic).
-// Dùng lock.validate(optimistic) để kiểm tra.
+// Do not call lock.unlockRead(optimistic).
+// Use lock.validate(optimistic) to check.
 ~~~
 
-Optimistic stamp là **token quan sát**, không đại diện cho một read lock thực đang giữ. Khi `tryOptimisticRead()` trả `0L` vì có writer, caller có thể chọn fallback read lock (timed hoặc interruptible) phù hợp.
+An optimistic stamp is an **observation token**, not representing an actively held read lock. When `tryOptimisticRead()` returns `0L` due to a writer, the caller can choose an appropriate read-lock fallback (timed or interruptible).
 
-### 10.2. Timeout không áp dụng trực tiếp cho optimistic read
+### 10.2. Timeouts do not apply directly to optimistic reads
 
-`tryOptimisticRead()` không có overload `(timeout,TimeUnit)` trong Java 8. Nó không chờ; caller có thể kiểm chứng và fallback. Nếu yêu cầu “chỉ chờ 100ms để đọc dữ liệu an toàn”, timed `tryReadLock(100,MILLISECONDS)` là lựa chọn rõ hơn.
+`tryOptimisticRead()` has no `(timeout,TimeUnit)` overload in Java 8. It does not wait; callers validate and fall back. If the requirement is "wait at most 100ms to read data safely", timed `tryReadLock(100,MILLISECONDS)` is the clearer choice.
 
-### 10.3. Kết quả validate có thể chuyển từ true sang false
+### 10.3. `validate` results can transition from true to false
 
-Một stamp optimistic được tạo khi không có writer có thể ban đầu `validate(stamp)==true`. Khi một writer lấy write lock rồi thay đổi trạng thái, `validate(stamp)` cũ về sau sẽ false. Hãy **validate sau khi đã lấy dữ liệu** chứ không chỉ trước, nếu muốn sử dụng optimistic read đúng.
+An optimistic stamp created when no writer is present may initially have `validate(stamp) == true`. Once a writer acquires the write lock and updates state, that old `validate(stamp)` will return false later. Always **`validate` after reading data** rather than only before, to use optimistic reads properly.
 
-## 11. Convert mode và zero: tránh quên stamp đang giữ
+## 11. Mode conversion and zero: avoid losing the currently held stamp
 
-Ngoài try lock trực tiếp, StampedLock có:
+Besides direct `try` locks, `StampedLock` offers:
 
 - `tryConvertToWriteLock(stamp)`.
 - `tryConvertToReadLock(stamp)`.
 - `tryConvertToOptimisticRead(stamp)`.
 
-Những method này **thử chuyển mode**, có thể trả **`0L`** khi không làm được. Nếu chuyển thành công, stamp mới phải được dùng cho các thao tác sau và khi unlock. Nếu thất bại, caller phải xử lý đúng stamp/mode cũ.
+These methods **attempt mode conversion**, potentially returning **`0L`** when unable to convert. If conversion succeeds, the new stamp must be used for subsequent operations and unlocking. If it fails, the caller must manage the old stamp/mode properly.
 
-### 11.1. Upgrade read sang write có thể thất bại
+### 11.1. Upgrading read to write can fail
 
 ~~~java
 long stamp = lock.readLock();
@@ -596,63 +596,63 @@ try {
     if (nextStamp != 0L) {
         stamp = nextStamp;
         upgraded = true;
-        // Có quyền write lock khi upgraded == true.
+        // Write lock held when upgraded == true.
     } else {
-        // Vẫn đang giữ read lock ban đầu; không được ghi.
+        // Still holding the original read lock; must not write.
     }
 } finally {
-    lock.unlock(stamp); // Unlock theo mode hiện hành của stamp.
+    lock.unlock(stamp); // Unlocks according to the current mode of stamp.
 }
 ~~~
 
-Đây là **đoạn minh họa**. `tryConvertToWriteLock` có thể không thành công vì còn reader khác. Không gọi `writeLock()` trong nhánh thất bại khi vẫn giữ read lock; StampedLock không reentrant, dễ deadlock.
+This is an **illustrative snippet**. `tryConvertToWriteLock` can fail because another reader is present. Never call `writeLock()` in the failure branch while still holding the read lock; `StampedLock` is non-reentrant and easily deadlocks.
 
-### 11.2. Nếu phải release read rồi lấy write thì đọc lại điều kiện
+### 11.2. If releasing read then acquiring write, re-read the condition
 
-Giữa lúc release read và lấy write, một thread khác có thể cập nhật dữ liệu. Không dùng kết luận tính dưới read lock cũ để thay đổi trạng thái sau khi lấy write mà **không re-check**.
+Between releasing read and acquiring write, another thread may have updated the data. Never carry a conclusion computed under the old read lock across to mutate state after acquiring write **without re-checking**.
 
-### 11.3. tryConvert khác timed tryLock
+### 11.3. `tryConvert` differs from timed `tryLock`
 
-Không có quy tắc “convert sẽ tự chờ 100ms” từ `tryConvertToWriteLock(stamp)`. Nếu muốn thời hạn lấy write sau khi chuyển đổi không thành công, phải thiết kế protocol: giải phóng đúng stamp cũ, thử timed write, kiểm tra lại state sau khi nhận lock, và xử lý timeout/interrupt bằng nhánh riêng.
+There is no rule that "`tryConvertToWriteLock(stamp)` will wait 100ms". To wait with a deadline for write access after conversion fails, implement a protocol: release the old stamp properly, try a timed write, re-check state after receiving the lock, and handle timeout/interrupt in separate branches.
 
-## 12. Fairness, starvation và hiệu năng
+## 12. Fairness, starvation, and performance
 
-### 12.1. StampedLock không hứa thứ tự phục vụ cụ thể
+### 12.1. `StampedLock` promises no specific service order
 
-Javadoc nêu rằng chính sách scheduling không nhất quán ưu tiên reader hoặc writer; các try methods là best-effort, không nhất thiết theo quy tắc fairness. Vì vậy:
+Javadoc notes the scheduling policy does not consistently favor readers or writers; `try` methods are best-effort and not strictly bound by fairness rules. Therefore:
 
-- Một caller đến trước có thể không được cấp trước.
-- Một thread retry liên tục có thể chiếm cơ hội không công bằng với thread khác.
-- `tryWriteLock()==0L` không chứng minh lock sẽ mãi không có.
-- Không cam kết writer cuối cùng luôn thắng sau một số lần retry cụ thể.
+- An earlier caller may not be granted the lock first.
+- A continuously retrying thread may unfairly starve another thread.
+- `tryWriteLock() == 0L` does not prove the lock will remain unavailable forever.
+- There is no guarantee a writer will eventually win after a fixed number of retries.
 
-### 12.2. Timed wait không phải bảo đảm fairness
+### 12.2. Timed waiting is not a fairness guarantee
 
-Một timeout như `tryWriteLock(100,MILLISECONDS)` bảo đảm caller **có đường thoát hữu hạn nếu chưa được cấp khóa trong khoảng chờ**, không bảo đảm caller sẽ được cấp khóa trước những thread đến sau. Bảo đảm này quan trọng cho worker có deadline, nhưng không giải quyết mọi trường hợp starvation.
+A timeout like `tryWriteLock(100,MILLISECONDS)` guarantees the caller **has a bounded exit if the lock is not granted within the wait window**, not that the caller will be granted the lock ahead of later threads. This guarantee matters for deadline-bound workers, but does not solve every starvation case.
 
-Nếu fairness là yêu cầu cứng, xem xét primitive có hỗ trợ policy phù hợp như `ReentrantLock(true)` trong những bài toán thích hợp và kiểm tra lại throughput/tradeoff.
+If fairness is a hard requirement, consider a primitive supporting an explicit policy such as `ReentrantLock(true)` where appropriate and re-verify throughput/tradeoffs.
 
-### 12.3. Không giữ lock qua network I/O nếu có thể tránh
+### 12.3. Avoid holding locks across network I/O whenever possible
 
-Một write lock giữ quá lâu có thể khiến nhiều readers/writers timed out. Tách:
+A write lock held too long can cause many readers/writers to time out. Separate:
 
-1. Chuẩn bị dữ liệu hoặc gọi dịch vụ ngoài lock khi an toàn.
-2. Lấy khóa với timeout.
-3. Kiểm tra lại điều kiện cần và cập nhật state được bảo vệ.
-4. Unlock trong finally.
-5. Thực hiện I/O còn lại ngoài lock nếu protocol cho phép.
+1. Prepare data or invoke external services outside the lock when safe.
+2. Acquire the lock with a timeout.
+3. Re-check necessary conditions and update protected state.
+4. Unlock in `finally`.
+5. Perform remaining I/O outside the lock if the protocol allows.
 
-Không tách một transaction nhiều biến theo kiểu làm hỏng invariant; việc giảm lock hold time phải đi cùng đúng mô hình consistency.
+Do not split a multi-variable transaction in a way that breaks invariants; reducing lock hold time must still preserve the consistency model.
 
-### 12.4. Không benchmark từ một lần chạy demo
+### 12.4. Do not benchmark from a single demo run
 
-StampedLock, ReentrantReadWriteLock và synchronized có tradeoff khác nhau tùy số reader/writer, critical-section length, contention, CPU và JDK. Benchmark phải đo workloads thật (như JMH), không dùng demo có chờ 50ms như thước đo performance.
+`StampedLock`, `ReentrantReadWriteLock`, and `synchronized` have different tradeoffs depending on reader/writer counts, critical-section length, contention, CPU, and JDK. Benchmarks must measure real workloads (such as via JMH), not a demo waiting 50ms as a performance gauge.
 
-## 13. Ví dụ hoàn chỉnh Java 8: thử tức thời, timeout, interrupt và unlock
+## 13. Complete Java 8 example: immediate try, timeout, interrupt, and unlock
 
-Lưu đoạn sau thành **StampedTryLockDemo.java**. Chương trình dùng một `StampedLock`, giữ write lock trong main để tạo contention có kiểm soát. Bốn worker được thử interrupt khi đang chuẩn bị chờ; dù interrupt đến **trước** hay **sau** lúc worker thực sự vào method, các method interruptible đều xử lý yêu cầu ngắt theo contract.
+Save the following as **StampedTryLockDemo.java**. The program uses one `StampedLock`, holding the write lock in `main` to create controlled contention. Four workers are interrupted while preparing to wait; whether the interrupt arrives **before** or **after** the worker enters the method, interruptible methods handle the interrupt request per contract.
 
-**Chương trình đã được biên dịch với `javac --release 8` và chạy; stdout được kiểm tra.** Nó không cần hệ thống mạng, DB, timezone hoặc GUI.
+**The program has been compiled with `javac --release 8` and run; stdout was verified.** It requires no network, DB, timezone, or GUI.
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -781,14 +781,14 @@ public final class StampedTryLockDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 8 StampedTryLockDemo.java
 java StampedTryLockDemo
 ~~~
 
-**Stdout được xác minh:**
+**Verified stdout:**
 
 ~~~text
 immediate read failed = true
@@ -809,52 +809,52 @@ optimistic invalidated by write = true
 stale stamp rejected = true
 ~~~
 
-### 13.1. Lời gọi try tức thời trong lúc có write lock
+### 13.1. Immediate try calls while holding a write lock
 
-Main giữ `heldWrite` nên hai lời gọi `tryReadLock()` và `tryWriteLock()` không được cấp, trả `0L`. `tryOptimisticRead()` cũng trả zero khi có write lock. Ba dòng đầu đều in true.
+`main` holds `heldWrite`, so both `tryReadLock()` and `tryWriteLock()` cannot be granted and return `0L`. `tryOptimisticRead()` also returns zero while a write lock is held. The first three lines all print `true`.
 
-### 13.2. Timed try bị buộc hết hạn
+### 13.2. Timed try forced to expire
 
-Trong lúc main vẫn giữ write lock, chính main gọi `tryReadLock(50,MILLISECONDS)` rồi `tryWriteLock(50,MILLISECONDS)`. Vì main **chưa giải phóng write stamp** trong toàn bộ giai đoạn đó, hai lời gọi không thể được cấp quyền và trả zero sau khi hết thời hạn.
+While `main` still holds the write lock, `main` calls `tryReadLock(50,MILLISECONDS)` and then `tryWriteLock(50,MILLISECONDS)`. Because `main` **never releases the write stamp** throughout that period, neither call can be granted and both return zero after expiring.
 
-Đây là bài test về semantics của timeout, **không** là bài kiểm tra một method mất chính xác bao nhiêu millisecond.
+This tests timeout semantics, **not** whether a method takes an exact number of milliseconds.
 
 ### 13.3. Interruptible waits
 
-Hàm `interruptWhileBlocked` tạo một worker và một `CountDownLatch`. Main đợi worker thông báo bắt đầu, gọi `interrupt()`, rồi `join(3000)` để xác minh worker dừng. Main vẫn giữ write lock, nên worker không thể lấy read/write lock trước khi thread được interrupt.
+`interruptWhileBlocked` spawns a worker and a `CountDownLatch`. `main` waits for the worker to signal startup, calls `interrupt()`, and `join(3000)` to verify the worker stops. `main` still holds the write lock, so the worker cannot acquire the read/write lock before being interrupted.
 
-Cả bốn mode `READ`, `WRITE`, `TIMED_READ` và `TIMED_WRITE` đều ném `InterruptedException`. Handler tự khôi phục interrupt flag bằng `Thread.currentThread().interrupt()` và kiểm tra lại bằng `isInterrupted()`. Vì vậy chuỗi kết quả là `INTERRUPTED_AND_RESTORED`.
+All four modes `READ`, `WRITE`, `TIMED_READ`, and `TIMED_WRITE` throw `InterruptedException`. The handler restores the interrupt flag via `Thread.currentThread().interrupt()` and re-checks via `isInterrupted()`. Thus the result string is `INTERRUPTED_AND_RESTORED`.
 
-**Không được hiểu đoạn mã bắt buộc interrupt phải xảy ra khi thread đã thực sự nằm trong hàng đợi.** Gate xác nhận worker bắt đầu, còn interrupt có thể đến ngay trước lời gọi acquisition; cả hai trường hợp đều hợp lệ và dự kiến được xử lý bởi method interruptible. Cách viết này tránh sleep hay giả định scheduling.
+**Do not interpret this code as requiring the interrupt to arrive only after the thread is already parked in the queue.** The gate confirms the worker started, while the interrupt may arrive right before the acquisition call; both cases are valid and expected to be handled by interruptible methods. This avoids `sleep` or scheduling assumptions.
 
-### 13.4. Thành công sau khi giải phóng write lock
+### 13.4. Succeeding after releasing the write lock
 
-Khi main unlock write:
+Once `main` unlocks write:
 
-- Timed read lấy được read stamp, in true.
-- Khi còn giữ read stamp, write try tức thời không lấy được exclusive lock, in true.
-- Sau khi unlock read, optimistic stamp không zero và ban đầu validate thành công.
-- Một timed write lock tiếp theo thành công và được unlock; optimistic stamp cũ không còn valid do đã có write acquisition.
+- Timed read acquires a read stamp, printing `true`.
+- While holding the read stamp, immediate write try cannot acquire an exclusive lock, printing `true`.
+- After unlocking read, the optimistic stamp is nonzero and initially validates `true`.
+- A subsequent timed write lock succeeds and unlocks; the old optimistic stamp is no longer valid due to the write acquisition.
 
-### 13.5. Double-unlock dùng stamp cũ
+### 13.5. Double-unlock using an old stamp
 
-Đoạn cuối cố gọi `unlockRead(finalRead)` lần thứ hai sau khi stamp đã được giải phóng. Java ném `IllegalMonitorStateException` nên in `stale stamp rejected = true`. Đây là **kiểm tra minh họa lỗi sử dụng API**, không phải luồng production nên lặp lại double-unlock.
+The final block intentionally calls `unlockRead(finalRead)` a second time after the stamp was released. Java throws `IllegalMonitorStateException`, printing `stale stamp rejected = true`. This is an **API misuse demonstration test**, not a flow production code should repeat.
 
-### 13.6. Giới hạn chương trình demo
+### 13.6. Demo program limitations
 
-- Không phải benchmark về throughput.
-- Không dùng service/network, nên không mô phỏng mọi cách cancellation từ HTTP hay executor.
-- Không kiểm thử fairness giữa hàng trăm waiters.
-- Không có critical section truy cập dữ liệu nghiệp vụ, bởi mục đích chính là xác minh acquire/release/timeout/interrupt.
-- Dùng assert logic và dữ liệu cố định, không đoán thứ tự luồng thắng.
+- Not a throughput benchmark.
+- Uses no services/network, so it does not simulate every HTTP or executor cancellation path.
+- Does not test fairness across hundreds of waiters.
+- Has no critical section accessing business data, since the main goal is verifying acquire/release/timeout/interrupt.
+- Uses logical assertions and deterministic data, without guessing winning thread order.
 
-## 14. Thiết kế ứng dụng thực: chính sách timeout và cancellation
+## 14. Real application design: timeout and cancellation policies
 
-### 14.1. Phân biệt ba trạng thái
+### 14.1. Distinguishing three states
 
-Nếu API nghiệp vụ chỉ trả `boolean`, `false` có thể bị hiểu sai là “điều kiện cập nhật không hợp lệ” trong khi nguyên nhân thực là lock busy, timeout hoặc request bị cancel.
+If a business API returns only `boolean`, `false` can be misinterpreted as "update condition invalid" when the actual cause was lock busyness, timeout, or request cancellation.
 
-Một result type gọn:
+A clean result type:
 
 ~~~java
 enum LockAttempt {
@@ -864,308 +864,308 @@ enum LockAttempt {
 }
 ~~~
 
-Đây là **enum minh họa Java 8**. Một hệ thống lớn có thể cần thêm `VALIDATION_FAILED` hoặc `BUSINESS_REJECTED`, nhưng đó là outcome của **nghiệp vụ sau khi đã có khóa**, không nên gộp vào việc acquire stamp.
+This is an **illustrative Java 8 enum**. A large system may also need `VALIDATION_FAILED` or `BUSINESS_REJECTED`, which are outcomes of **business logic after acquiring the lock** and should not be conflated with stamp acquisition.
 
-### 14.2. Retry khi timeout nên có giới hạn
+### 14.2. Timeout retries should be bounded
 
-Một policy retry hợp lý cân nhắc:
+A sensible retry policy considers:
 
-- Retry tối đa bao nhiêu lần?
-- Tổng deadline còn bao nhiêu?
-- Mỗi lần đợi bao lâu?
-- Có jitter/backoff tránh thundering herd không?
-- Nếu thread bị interrupt, có thoát ngay không?
-- Nếu đã lấy lock rồi, critical section có đủ ngắn không?
+- Maximum number of retries?
+- Remaining overall deadline?
+- How long per wait?
+- Jitter/backoff to prevent thundering herds?
+- If the thread is interrupted, exit immediately?
+- Once the lock is acquired, is the critical section short enough?
 
-**Không** viết loop vô hạn liên tục `tryWriteLock()`; nó tiêu CPU và không bảo đảm fairness, đồng thời tăng cạnh tranh khiến throughput tổng giảm.
+**Do not** write an unbounded loop repeatedly calling `tryWriteLock()`; it burns CPU, guarantees no fairness, and increases contention, reducing overall throughput.
 
-### 14.3. Ghi metrics để xác định vấn đề contention
+### 14.3. Recording metrics to diagnose contention
 
-Một vài metrics hữu ích:
+Useful metrics:
 
-- Số lần try lock thành công.
-- Số lần try lock trả zero.
-- Số lần timed try hết hạn.
-- Số lần bị interrupt.
-- Thời gian chờ lock theo phân phối, không chỉ trung bình.
-- Thời gian giữ write/read lock và số lượng người dùng đồng thời.
+- Count of successful `try` lock acquisitions.
+- Count of `try` locks returning zero.
+- Count of timed `try` expirations.
+- Count of interruptions.
+- Lock wait duration distribution, not just averages.
+- Write/read lock hold times and concurrent user count.
 
-Không chạy network logging chậm bên trong critical section nếu có thể tránh. Những số liệu này giúp quyết định có thực sự cần StampedLock hay phải cải thiện kích thước critical section.
+Avoid slow network logging inside critical sections whenever possible. These numbers help determine whether `StampedLock` is truly needed or critical-section size should be reduced.
 
-### 14.4. Không gộp mọi interrupt vào timeout
+### 14.4. Do not lump all interrupts into timeouts
 
-Đường `InterruptedException` có thể biểu diễn yêu cầu hủy task hoặc shutdown. Nếu chỉ log “lock timeout” sẽ làm hỏng khả năng phân tích. Hãy giữ nguyên thông tin cancellation, trả state phù hợp hoặc propagate exception.
+An `InterruptedException` path may represent task cancellation or shutdown. Logging it merely as "lock timeout" harms diagnostics. Preserve cancellation information, returning an appropriate state or propagating the exception.
 
-### 14.5. Đảm bảo release trong mọi nhánh thành công
+### 14.5. Ensure release across all success branches
 
-Những thao tác sau nên release stamp nếu đã lấy thành công:
+All of the following must release the stamp if acquisition succeeded:
 
-- Return sớm do validation.
-- Ném exception do xử lý.
-- Phát hiện deadline nghiệp vụ.
-- Thread bị interrupt **sau khi đã nhận lock**.
-- Nhánh không còn muốn cập nhật.
+- Early return due to validation.
+- Throwing an exception during processing.
+- Discovering a business deadline elapsed.
+- Thread interrupted **after receiving the lock**.
+- Branch deciding not to update after all.
 
-`try/finally` bao quanh critical section là khuôn đơn giản và dễ kiểm tra nhất.
+`try/finally` wrapping the critical section is the simplest and most auditable template.
 
-## 15. Những lỗi phổ biến và cách sửa
+## 15. Common mistakes and fixes
 
-### Lỗi 1 — Nghĩ tryReadLock trả boolean
+### Mistake 1 — Thinking `tryReadLock` returns `boolean`
 
-Sai: method trả `long stamp`. **Sửa:** kiểm tra `stamp == 0L`, lưu stamp thành công để unlock đúng.
+Wrong: the method returns `long stamp`. **Fix:** check `stamp == 0L`, and save the successful stamp for proper unlocking.
 
-### Lỗi 2 — Unlock khi stamp bằng zero
+### Mistake 2 — Unlocking when the stamp is zero
 
-Zero là thất bại acquire, không đại diện cho lock. **Sửa:** chỉ unlock khi `stamp != 0L`.
+Zero indicates acquisition failure, not a lock hold. **Fix:** unlock only when `stamp != 0L`.
 
-### Lỗi 3 — Unlock sai mode
+### Mistake 3 — Unlocking in the wrong mode
 
-Dùng `unlockRead(writeStamp)` hoặc `unlockWrite(readStamp)` có thể ném `IllegalMonitorStateException`. **Sửa:** lưu mode hiện hành hoặc dùng `unlock(stamp)` đúng protocol.
+Calling `unlockRead(writeStamp)` or `unlockWrite(readStamp)` can throw `IllegalMonitorStateException`. **Fix:** track the active mode or use `unlock(stamp)` per protocol.
 
-### Lỗi 4 — Double unlock
+### Mistake 4 — Double unlock
 
-Một stamp đã release không được dùng lần nữa để unlock. **Sửa:** một lần acquire được một nhánh `finally` unlock tương ứng duy nhất.
+A released stamp must never be used again to unlock. **Fix:** each acquisition has exactly one matching `finally` unlock branch.
 
-### Lỗi 5 — Không unlock khi phần xử lý throw
+### Mistake 5 — Failing to unlock when processing throws
 
-Nếu không có `finally`, lock có thể giữ mãi. **Sửa:** đặt critical section vào `try/finally` ngay sau khi acquire thành công.
+Without `finally`, the lock can remain held forever. **Fix:** enter `try/finally` immediately after successful acquisition.
 
-### Lỗi 6 — Dùng readLock() rồi tưởng có thể bị interrupt ngay
+### Mistake 6 — Using `readLock()` expecting immediate interruption
 
-`readLock()` không phải `readLockInterruptibly()`. **Sửa:** chọn đúng method cho tác vụ có cancellation.
+`readLock()` is not `readLockInterruptibly()`. **Fix:** choose the right method for cancellable tasks.
 
-### Lỗi 7 — Dùng writeLock() không deadline cho request ngắn
+### Mistake 7 — Using `writeLock()` without a deadline for short requests
 
-Nếu writer khác giữ khóa lâu, request có thể chờ ngoài ngân sách. **Sửa:** `tryWriteLock(timeout,unit)` và policy timeout rõ.
+If another writer holds the lock long, requests can wait past budget. **Fix:** `tryWriteLock(timeout,unit)` with an explicit timeout policy.
 
-### Lỗi 8 — Nghĩ timed try ném exception khi hết hạn
+### Mistake 8 — Thinking timed `try` throws on expiration
 
-Timeout thông thường trả `0L`. **Sửa:** tách nhánh zero và nhánh `InterruptedException`.
+Normal timeout returns `0L`. **Fix:** separate the zero branch from the `InterruptedException` branch.
 
-### Lỗi 9 — Nuốt InterruptedException
+### Mistake 9 — Swallowing `InterruptedException`
 
-Catch rồi không propagate/restore khiến shutdown không được đáp ứng. **Sửa:** propagate hoặc `Thread.currentThread().interrupt()` rồi thoát.
+Catching without propagating or restoring prevents shutdown responsiveness. **Fix:** propagate or call `Thread.currentThread().interrupt()` and exit.
 
-### Lỗi 10 — Chỉ restore interrupt rồi tiếp tục retry vô hạn
+### Mistake 10 — Restoring interrupt yet continuing an infinite retry loop
 
-Flag được khôi phục mà loop tiếp tục chạy không theo cancellation policy có thể tạo lỗi hoặc spin. **Sửa:** thoát sau khi xử lý interrupt, không âm thầm retry.
+Restoring the flag while looping contrary to cancellation policy can cause errors or spins. **Fix:** exit after handling interrupt rather than silently retrying.
 
-### Lỗi 11 — Nghĩ interrupt tự unlock một lock đã lấy
+### Mistake 11 — Thinking interrupt automatically unlocks an acquired lock
 
-Không. **Sửa:** unlock trong finally và điều khiển công việc sau khi nhận interrupt theo contract.
+No. **Fix:** unlock in `finally` and govern post-interrupt work per contract.
 
-### Lỗi 12 — Nghĩ timeout tự ngắt critical section
+### Mistake 12 — Thinking acquisition timeout interrupts the critical section
 
-Timeout chỉ áp dụng **chờ acquire**. **Sửa:** quản lý thời gian thực thi nghiệp vụ riêng.
+Timeout applies only to **waiting to acquire**. **Fix:** manage business execution duration separately.
 
-### Lỗi 13 — Dùng thời hạn lock như SLA toàn request
+### Mistake 13 — Treating lock timeout as full-request SLA
 
-Một lần chờ 100ms có thể làm request đã gần deadline quá hạn. **Sửa:** chia ngân sách và tính phần thời gian còn lại.
+Waiting 100ms can push a nearly expired request past its deadline. **Fix:** budget remaining time and pass only what remains.
 
-### Lỗi 14 — Self-deadlock vì StampedLock không reentrant
+### Mistake 14 — Self-deadlock because `StampedLock` is non-reentrant
 
-Giữ read rồi đợi write, hoặc giữ write rồi lại lấy read không theo protocol, có thể chặn chính mình. **Sửa:** thiết kế mode conversions hoặc release/reacquire với recheck.
+Holding read while waiting for write, or holding write and re-acquiring read off-protocol, can block yourself. **Fix:** design mode conversions or release/reacquire with recheck.
 
-### Lỗi 15 — Không recheck state sau khi release read rồi lấy write
+### Mistake 15 — Not re-checking state after releasing read and acquiring write
 
-State có thể bị thay đổi giữa hai khóa. **Sửa:** đọc lại điều kiện dưới write lock mới.
+State may have changed between locks. **Fix:** re-read the condition under the new write lock.
 
-### Lỗi 16 — Nghĩ tryOptimisticRead giữ read lock
+### Mistake 16 — Thinking `tryOptimisticRead` holds a read lock
 
-Không. **Sửa:** copy giá trị trong local, validate, fallback khóa thật khi thất bại.
+No. **Fix:** copy values to locals, `validate`, and fall back to a real lock on failure.
 
-### Lỗi 17 — Unlock optimistic stamp bằng unlockRead
+### Mistake 17 — Unlocking an optimistic stamp with `unlockRead`
 
-Optimistic stamp không đại diện cho read lock. **Sửa:** dùng `validate`; không release kiểu read.
+An optimistic stamp does not represent a read lock. **Fix:** call `validate`; do not release as read.
 
-### Lỗi 18 — Validate trước khi đọc rồi không validate sau
+### Mistake 18 — Validating before reading without validating afterward
 
-Writer có thể can thiệp giữa validate và field reads. **Sửa:** đọc dữ liệu vào locals rồi validate trước khi dùng.
+A writer can intervene between `validate` and field reads. **Fix:** read data into locals then `validate` before using.
 
-### Lỗi 19 — Retry busy spin bằng tryLock không có backoff
+### Mistake 19 — Busy-spin retrying `tryLock` without backoff
 
-Gây contention/CPU và không có fairness. **Sửa:** timed overload, bounded retries hoặc scheduling phù hợp.
+Causes contention/CPU burn with no fairness. **Fix:** timed overloads, bounded retries, or proper scheduling.
 
-### Lỗi 20 — Giả định fairness của StampedLock
+### Mistake 20 — Assuming fairness in `StampedLock`
 
-Javadoc không hứa ưu tiên cố định giữa readers/writers. **Sửa:** không phụ thuộc thứ tự cấp khóa; nếu cần fairness, chọn công cụ có contract rõ.
+Javadoc promises no fixed priority between readers/writers. **Fix:** never rely on lock-granting order; if fairness is needed, pick a tool with an explicit contract.
 
-### Lỗi 21 — Lưu stamp rồi dùng ở lock khác
+### Mistake 21 — Storing a stamp and using it on a different lock
 
-Stamp chỉ có ý nghĩa với instance StampedLock phù hợp. **Sửa:** giữ scope/capability đúng, không dùng stamp làm ID độc lập.
+A stamp has meaning only with its originating `StampedLock` instance. **Fix:** preserve scope/capability properly; do not treat stamps as standalone IDs.
 
-### Lỗi 22 — Gọi method có thể khóa lại trong critical section
+### Mistake 22 — Calling a method that might re-acquire the lock inside a critical section
 
-StampedLock không reentrant, nên method helper có thể vô tình yêu cầu cùng khóa lần nữa. **Sửa:** phân tách helper đã được bảo vệ hoặc truyền dữ liệu/stamp có kiểm soát.
+`StampedLock` is non-reentrant, so helpers can inadvertently request the same lock again. **Fix:** separate protected helpers or pass data/stamps under control.
 
-### Lỗi 23 — Dùng lock khi state còn bị ghi ngoài protocol
+### Mistake 23 — Using locks while state is still written off-protocol
 
-Reader có khóa vẫn có thể nhìn dữ liệu không nhất quán nếu writer không lấy đúng khóa. **Sửa:** kiểm soát tất cả access phù hợp với cùng protocol.
+Locked readers can still see inconsistent data if a writer skips the lock. **Fix:** enforce the same protocol across all accesses.
 
-### Lỗi 24 — Lạm dụng tryConvertToWriteLock
+### Mistake 24 — Misusing `tryConvertToWriteLock`
 
-Conversion có thể trả zero, không bảo đảm upgrade khi có reader khác. **Sửa:** xử lý thất bại, release/re-acquire và recheck state.
+Conversion can return zero and does not guarantee upgrade when other readers exist. **Fix:** handle failure, release/re-acquire, and re-check state.
 
-### Lỗi 25 — Coi lock zero là bằng chứng data đang hỏng
+### Mistake 25 — Treating lock zero as proof of corrupted data
 
-Zero chỉ báo không acquire trong lần thử. **Sửa:** phản hồi busy/timeout theo ngữ nghĩa, không đánh đồng corruption.
+Zero merely indicates no acquisition on that attempt. **Fix:** respond semantically with busy/timeout instead of equating to corruption.
 
-### Lỗi 26 — Test interrupt bằng sleep và kết luận tất cả lịch chạy đều như nhau
+### Mistake 26 — Testing interrupts with `sleep` assuming all schedules behave identically
 
-Scheduler khác nhau khiến test chập chờn. **Sửa:** dùng latch và assert invariant; không in hoặc assert thứ tự luồng ngẫu nhiên.
+Varying schedulers make tests flaky. **Fix:** use latches and assert invariants; never print or assert random thread ordering.
 
-### Lỗi 27 — Quên đóng worker/executor
+### Mistake 27 — Forgetting to shut down workers/executors
 
-Các thread chờ lock có thể giữ JVM sống hoặc rò tài nguyên. **Sửa:** xác định lifecycle, cancel/interrupt, join/awaitTermination và release locks.
+Lock-waiting threads can keep the JVM alive or leak resources. **Fix:** manage lifecycles, cancel/interrupt, `join`/`awaitTermination`, and release locks.
 
-### Lỗi 28 — Giả định StampedLock có Condition như ReentrantLock
+### Mistake 28 — Assuming `StampedLock` has `Condition` like `ReentrantLock`
 
-StampedLock không trực tiếp implement Lock/ReadWriteLock theo cách cung cấp mọi tính năng Condition; các view chỉ cung cấp tập con phù hợp. **Sửa:** nếu cần condition wait/signal, chọn `ReentrantLock`/`Condition` thích hợp.
+`StampedLock` does not directly implement `Lock`/`ReadWriteLock` with full `Condition` features; views expose only a matching subset. **Fix:** if condition wait/signal is needed, choose `ReentrantLock`/`Condition`.
 
-## 16. Checklist thiết kế và kiểm thử
+## 16. Design and testing checklist
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Không có writer, không có reader | `tryReadLock()` hoặc `tryWriteLock()` có thể nhận stamp hợp lệ |
-| Write lock đang giữ | `tryReadLock()` trả 0 |
-| Write lock đang giữ | `tryWriteLock()` trả 0 |
-| Write lock đang giữ | `tryOptimisticRead()` trả 0 |
-| Read lock đang giữ | `tryWriteLock()` trả 0 |
-| Timed read dưới write lock giữ xuyên timeout | Trả 0 |
-| Timed write dưới write lock giữ xuyên timeout | Trả 0 |
-| Timed try bị interrupt trước acquire | Ném `InterruptedException` |
-| Read interruptible bị interrupt | Ném `InterruptedException` |
-| Write interruptible bị interrupt | Ném `InterruptedException` |
-| Catch có restore flag | `Thread.currentThread().isInterrupted()` true sau catch |
-| Acquire thành công | Critical section chạy và unlock đúng stamp |
-| Acquire không thành công | Không truy cập state cần khóa và không unlock |
-| Read stamp đã unlock rồi bị unlock lại | Có thể ném `IllegalMonitorStateException` |
-| Optimistic stamp sau write | `validate` không còn chứng nhận snapshot cũ |
-| Reader nâng quyền với reader khác | `tryConvertToWriteLock` có thể thất bại |
-| Release read rồi acquire write | Phải recheck điều kiện |
-| Timeout tổng request | Thời gian chờ lock nằm trong ngân sách còn lại |
-| Concurrent access vào protected fields | Mọi writer tham gia protocol |
-| Nonreentrancy | Không giữ một mode rồi gọi lại method chờ khóa không phù hợp |
-| Fairness | Không assert thứ tự reader/writer cụ thể |
+| No writer, no reader | `tryReadLock()` or `tryWriteLock()` can obtain a valid stamp |
+| Write lock held | `tryReadLock()` returns 0 |
+| Write lock held | `tryWriteLock()` returns 0 |
+| Write lock held | `tryOptimisticRead()` returns 0 |
+| Read lock held | `tryWriteLock()` returns 0 |
+| Timed read while write lock held past timeout | Returns 0 |
+| Timed write while write lock held past timeout | Returns 0 |
+| Timed try interrupted before acquire | Throws `InterruptedException` |
+| Interruptible read interrupted | Throws `InterruptedException` |
+| Interruptible write interrupted | Throws `InterruptedException` |
+| Catch restoring flag | `Thread.currentThread().isInterrupted()` is true after catch |
+| Acquisition succeeded | Critical section runs and unlocks matching stamp |
+| Acquisition failed | Protected state untouched and no unlock called |
+| Unlocked read stamp unlocked again | May throw `IllegalMonitorStateException` |
+| Optimistic stamp after write | `validate` no longer validates old snapshot |
+| Reader upgrading with another reader | `tryConvertToWriteLock` can fail |
+| Release read then acquire write | Must re-check condition |
+| Overall request timeout | Lock wait time fits inside remaining budget |
+| Concurrent access to protected fields | Every writer participates in protocol |
+| Non-reentrancy | Never hold one mode and call a method waiting on an incompatible lock |
+| Fairness | Do not assert specific reader/writer ordering |
 
-### 16.1. Test “timeout thật” không cần đo chính xác từng ms
+### 16.1. Testing "real timeouts" without measuring exact milliseconds
 
-Một test có write lock được giữ tới sau lúc timed try hết hạn sẽ khiến timed read/write trả zero. Test nên assert **outcome**, không dùng `System.currentTimeMillis()` để so số milisecond chính xác.
+A test holding a write lock past a timed `try` expiration forces timed read/write to return zero. Tests should assert the **outcome**, not use `System.currentTimeMillis()` to check exact millisecond counts.
 
-### 16.2. Test interrupt mà không bị kẹt
+### 16.2. Testing interruption without getting stuck
 
-Một pattern:
+Pattern:
 
-1. Main lấy write lock và **chưa** release.
-2. Worker chạy method interruptible, báo đã bắt đầu qua latch.
-3. Main gọi `interrupt` trên worker.
-4. Đợi worker thoát bằng `join(timeout)`.
-5. Assert worker đã dừng, exception được bắt/propagate đúng, flag được restore theo policy.
-6. Main release write lock trong `finally` ngay cả khi test thất bại.
+1. `main` acquires the write lock and **does not** release it yet.
+2. Worker runs the interruptible method, signaling startup via a latch.
+3. `main` calls `interrupt` on the worker.
+4. Wait for the worker to exit via `join(timeout)`.
+5. Assert the worker stopped, the exception was caught/propagated properly, and the flag was restored per policy.
+6. `main` releases the write lock in `finally` even if the test fails.
 
-Bài runnable ở mục 13 dùng đúng pattern này.
+The runnable demo in Section 13 follows this exact pattern.
 
-### 16.3. Kiểm thử phải xác minh trách nhiệm unlock
+### 16.3. Tests must verify unlock responsibility
 
-Tạo test với một lần thành công và một lần thất bại của từng try API. Với case thất bại, assert **không** có unlock. Với case thành công, assert có unlock trong finally. Những lỗi double-unlock/stale stamp nên được kiểm thử tách biệt, không đưa vào đường production bình thường.
+Create tests with both a success case and a failure case for each `try` API. For failure cases, assert **no** unlock occurred. For success cases, assert unlock ran in `finally`. Double-unlock/stale-stamp errors should be tested separately rather than put into normal production flows.
 
-## 17. Bài tập tự kiểm tra và đáp án
+## 17. Self-check questions and answers
 
-**Câu 1.** `tryWriteLock()` trả gì khi lock bận?
+**Question 1.** What does `tryWriteLock()` return when the lock is busy?
 
-**Đáp án:** `0L`, không phải false hoặc `InterruptedException`.
+**Answer:** `0L`, not `false` or `InterruptedException`.
 
-**Câu 2.** `tryReadLock(100, TimeUnit.MILLISECONDS)` hết thời gian mà chưa có lock thì sao?
+**Question 2.** What happens when `tryReadLock(100, TimeUnit.MILLISECONDS)` expires without acquiring the lock?
 
-**Đáp án:** Trả `0L`. Đó là outcome timeout, khác với việc bị interrupt.
+**Answer:** Returns `0L`. That is a timeout outcome, distinct from being interrupted.
 
-**Câu 3.** Nếu thread bị interrupt trong `tryWriteLock(5,SECONDS)` thì trả 0 hay ném exception?
+**Question 3.** If a thread is interrupted during `tryWriteLock(5,SECONDS)`, does it return 0 or throw an exception?
 
-**Đáp án:** Theo hợp đồng interruptible, nó ném `InterruptedException` nếu ngắt trước khi cấp khóa; không dùng zero làm mã hóa cancellation.
+**Answer:** Under the interruptible contract, it throws `InterruptedException` if interrupted before granting the lock; zero is not used to encode cancellation.
 
-**Câu 4.** `writeLockInterruptibly()` khác `writeLock()` ở đâu?
+**Question 4.** How does `writeLockInterruptibly()` differ from `writeLock()`?
 
-**Đáp án:** Bản interruptible có thể thoát khi thread bị interrupt và khai báo `InterruptedException`, còn bản thường không có checked exception đó.
+**Answer:** The interruptible variant can exit when the thread is interrupted and declares `InterruptedException`, whereas the standard variant has no such checked exception.
 
-**Câu 5.** Có thể gọi `unlockRead(0L)` sau timed read timeout không?
+**Question 5.** Can you call `unlockRead(0L)` after a timed read timeout?
 
-**Đáp án:** Không. Zero không là stamp đã cấp; chỉ unlock sau khi acquire thành công.
+**Answer:** No. Zero is not an issued stamp; unlock only after successful acquisition.
 
-**Câu 6.** Vì sao phải đặt unlock trong finally?
+**Question 6.** Why must unlock be placed in `finally`?
 
-**Đáp án:** Để bảo đảm release stamp cả khi critical section return sớm hoặc ném runtime exception.
+**Answer:** To ensure stamp release even if the critical section returns early or throws a runtime exception.
 
-**Câu 7.** `tryReadLock()` có tương đương `tryOptimisticRead()` không?
+**Question 7.** Is `tryReadLock()` equivalent to `tryOptimisticRead()`?
 
-**Đáp án:** Không. Try read nhận read lock thật nếu thành công; optimistic read là quan sát cần validate và không giữ khóa.
+**Answer:** No. `try` read acquires a real read lock if successful; optimistic read is an observation requiring validation and holding no lock.
 
-**Câu 8.** Một optimistic stamp được validate trước khi đọc fields có đủ không?
+**Question 8.** Is validating an optimistic stamp before reading fields sufficient?
 
-**Đáp án:** Không. Cần copy dữ liệu phù hợp rồi validate **sau**, trước khi sử dụng kết quả.
+**Answer:** No. Copy the needed data and then validate **afterward**, before using the result.
 
-**Câu 9.** `readLockInterruptibly()` đã cấp stamp rồi thì interrupt có tự giải phóng không?
+**Question 9.** Once `readLockInterruptibly()` has issued a stamp, does an interrupt release it automatically?
 
-**Đáp án:** Không. Code giữ stamp vẫn phải unlock trong finally.
+**Answer:** No. Code holding the stamp must still unlock in `finally`.
 
-**Câu 10.** Vì sao không nên gọi `writeLock()` khi đang giữ read stamp?
+**Question 10.** Why shouldn't `writeLock()` be called while holding a read stamp?
 
-**Đáp án:** StampedLock không reentrant; caller có thể tự deadlock khi chờ quyền exclusive. Dùng conversion/release-reacquire đúng protocol.
+**Answer:** `StampedLock` is non-reentrant; the caller can self-deadlock waiting for exclusive access. Use conversion or release-reacquire per protocol.
 
-**Câu 11.** `tryConvertToWriteLock(stamp)` trả zero thì quyền read cũ có tự mất không?
+**Question 11.** If `tryConvertToWriteLock(stamp)` returns zero, is the old read hold automatically lost?
 
-**Đáp án:** Không mặc định. Nếu không chuyển được, caller vẫn cần quản lý stamp cũ đúng mode và release khi phù hợp.
+**Answer:** Not by default. When conversion fails, the caller still needs to manage the old stamp in the right mode and release when appropriate.
 
-**Câu 12.** Cùng một stamp có thể unlock hai lần?
+**Question 12.** Can the same stamp be unlocked twice?
 
-**Đáp án:** Không. Lần thứ hai với stamp stale có thể gây `IllegalMonitorStateException`.
+**Answer:** No. A second attempt with a stale stamp can cause `IllegalMonitorStateException`.
 
-**Câu 13.** Timed try 100ms có bảo đảm code trong critical section chỉ chạy 100ms không?
+**Question 13.** Does a 100ms timed `try` guarantee code in the critical section runs for at most 100ms?
 
-**Đáp án:** Không. Timeout chỉ là thời hạn chờ acquire. Sau khi lấy lock, việc giữ khóa do caller kiểm soát.
+**Answer:** No. Timeout is only the acquisition wait limit. Once acquired, hold duration is controlled by the caller.
 
-**Câu 14.** Interrupt có nên coi là timeout và retry tự động vô hạn không?
+**Question 14.** Should an interrupt be treated as a timeout and retried automatically forever?
 
-**Đáp án:** Không. Interrupt thường là cancellation; propagate hoặc restore flag rồi ngừng theo contract.
+**Answer:** No. An interrupt normally signals cancellation; propagate or restore the flag and stop per contract.
 
-**Câu 15.** Lấy được stamp có bảo đảm field được bảo vệ nếu writer khác không dùng lock không?
+**Question 15.** Does obtaining a stamp protect fields if another writer skips the lock?
 
-**Đáp án:** Không. Tất cả truy cập chia sẻ phải tham gia protocol phù hợp.
+**Answer:** No. All shared accesses must participate in the appropriate protocol.
 
-**Câu 16.** `StampedLock` có hứa writer sẽ được ưu tiên sau vài lần retry không?
+**Question 16.** Does `StampedLock` promise a writer will be prioritized after a few retries?
 
-**Đáp án:** Không. API không bảo đảm fairness ưu tiên readers/writers.
+**Answer:** No. The API guarantees no reader/writer priority fairness.
 
-**Câu 17.** Khi thread bị interrupt nhưng method không thể khai báo throws, cần cân nhắc gì?
+**Question 17.** When a thread is interrupted in a method that cannot declare `throws`, what should be considered?
 
-**Đáp án:** Bắt `InterruptedException`, khôi phục `Thread.currentThread().interrupt()` và thoát hoặc trả trạng thái cancellation tường minh.
+**Answer:** Catch `InterruptedException`, restore `Thread.currentThread().interrupt()`, and exit or return an explicit cancellation status.
 
-**Câu 18.** Một timeout nhỏ có thể giải quyết deadlock do code cố giữ read rồi lấy write không?
+**Question 18.** Can a small timeout fix a deadlock caused by holding read while acquiring write?
 
-**Đáp án:** Nó có thể giúp đường timed thoát khỏi chờ vô hạn, nhưng **không sửa lỗi thiết kế lock order/protocol**. Cần tránh tự re-acquire và recheck sau conversion/release.
+**Answer:** It can let the timed path escape waiting forever, but **it does not fix the broken lock-order/protocol design**. Avoid self-reacquisition and re-check after conversion/release.
 
-**Câu 19.** Vì sao zero trả về không khẳng định writer đang giữ lock ngay lúc hiện tại?
+**Question 19.** Why doesn't a returned zero prove a writer currently holds the lock right now?
 
-**Đáp án:** Try methods best-effort; trạng thái có thể đổi giữa lần thử và lúc xử lý, và zero không mã hóa nguyên nhân cụ thể.
+**Answer:** `try` methods are best-effort; state can change between the attempt and handling, and zero encodes no specific cause.
 
-**Câu 20.** Khi nào nên cân nhắc dùng ReentrantLock thay StampedLock?
+**Question 20.** When should `ReentrantLock` be considered instead of `StampedLock`?
 
-**Đáp án:** Khi code cần reentrancy, `Condition`, hoặc fairness policy có hợp đồng rõ hơn, không có lợi thế rõ ràng từ optimistic/stamped read.
+**Answer:** When code needs reentrancy, `Condition`, or a fairness policy with a clearer contract and gains no clear advantage from optimistic/stamped reads.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **`tryReadLock()` và `tryWriteLock()`** là nonblocking tries, trả **stamp khác zero** khi thành công hoặc **`0L`** khi thất bại.
-- **`tryReadLock(timeout,unit)` và `tryWriteLock(timeout,unit)`** cho phép chờ hữu hạn; **zero khi hết hạn**, **`InterruptedException` khi bị interrupt trước acquire**.
-- **`readLockInterruptibly()` và `writeLockInterruptibly()`** chờ không giới hạn thời gian nhưng có phản hồi interruption; khác với các bản `readLock()/writeLock()` thông thường.
-- **Không unlock zero hoặc stale stamp.** Luôn release đúng mode trong `finally` sau khi lấy khóa thành công.
-- **Bắt InterruptedException đúng cách:** propagate hoặc restore interrupt flag rồi ngừng; không tự nuốt tín hiệu và retry mãi.
-- **Timeout acquire không tự kết thúc critical section** và không phải deadline end-to-end. Đặt ngân sách chờ phù hợp.
-- **StampedLock không reentrant, không bảo đảm fairness**, không phải một thay thế chung cho mọi loại `Lock`.
-- **`tryOptimisticRead` không giữ khóa thật**; copy dữ liệu vào locals, validate sau đó và fallback khi cần.
-- **Các mode conversion cũng có thể trả zero**; quản lý stamp cũ/mới và recheck state nếu phải release/reacquire.
-- **Java 8 runnable demo đã được chạy xác minh** gồm immediate failure, timeout, interruption, successful acquire, optimistic validation và stale stamp detection.
-- Những API và quy tắc trên **vẫn còn áp dụng hiện nay**, phù hợp với Special Note tránh kiến thức legacy/lỗi thời.
+- **`tryReadLock()` and `tryWriteLock()`** are non-blocking tries, returning a **nonzero stamp** on success or **`0L`** on failure.
+- **`tryReadLock(timeout,unit)` and `tryWriteLock(timeout,unit)`** allow bounded waiting; **zero on expiration**, **`InterruptedException` if interrupted before acquire**.
+- **`readLockInterruptibly()` and `writeLockInterruptibly()`** wait indefinitely in time yet respond to interruption, unlike standard `readLock()/writeLock()`.
+- **Never unlock zero or stale stamps.** Always release in the right mode inside `finally` after successful acquisition.
+- **Handle `InterruptedException` properly:** propagate or restore the interrupt flag and stop; never swallow the signal and retry forever.
+- **Acquisition timeout does not terminate the critical section** and is not an end-to-end deadline. Budget waits appropriately.
+- **`StampedLock` is non-reentrant, has no fairness guarantee**, and is not a general replacement for every `Lock`.
+- **`tryOptimisticRead` holds no real lock**; copy data into locals, validate afterward, and fall back when needed.
+- **Mode conversions can also return zero**; manage old/new stamps and re-check state if releasing/re-acquiring.
+- **The runnable Java 8 demo was executed and verified** covering immediate failure, timeout, interruption, successful acquire, optimistic validation, and stale stamp detection.
+- These APIs and rules **remain applicable today**, aligning with the Special Note to avoid legacy/outdated knowledge.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Oracle Java SE 8 — StampedLock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/StampedLock.html)
 - [Oracle Java SE 8 — TimeUnit](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/TimeUnit.html)
@@ -1174,4 +1174,4 @@ Tạo test với một lần thành công và một lần thất bại của t�
 - [Oracle Java SE 8 — Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html)
 - [Oracle Java SE 8 — CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html)
 - [Oracle Java SE 8 — ReentrantLock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/ReentrantLock.html)
-- [Oracle Java SE 26 — StampedLock (API hiện hành)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)
+- [Oracle Java SE 26 — StampedLock (current API)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)

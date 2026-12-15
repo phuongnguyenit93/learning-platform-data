@@ -1,16 +1,16 @@
-# Giới hạn lưu, khôi phục đối tượng dựa trên tên lớp ẩn (Java 15+)
+# Limits of Persisting and Restoring Objects Based on Hidden Class Names (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Hiểu vì sao một **hidden class** có thể tạo và sử dụng bình thường trong JVM đang chạy, nhưng **không thể được khôi phục chỉ bằng cách lưu tên lớp**. Phân biệt việc giữ tham chiếu tới đối tượng/Class khi còn chạy với việc lưu dữ liệu để đọc ở lần chạy khác; biết giới hạn của **Class.getName()**, **Class.forName(...)**, **ClassLoader.loadClass(...)** và cơ chế **Java serialization** mặc định; áp dụng giải pháp **lưu trạng thái theo schema ổn định**, sau đó tạo lại đối tượng ở runtime nếu cần.
+Understand why a **hidden class** can be created and used normally inside a running JVM, yet **cannot be restored merely by saving the class name**. Distinguish retaining references to an object/`Class` while running from persisting data to read in another run; know the limits of **Class.getName()**, **Class.forName(...)**, **ClassLoader.loadClass(...)**, and default **Java serialization**; and apply the solution of **persisting state under a stable schema**, then recreating objects at runtime if needed.
 
-Hidden class được giới thiệu từ **Java 15** qua **MethodHandles.Lookup.defineHiddenClass(...)** và vẫn được hỗ trợ trong **Java 17+**. Các giới hạn về tên và cơ chế tra cứu nêu ở đây là hành vi hiện hành, không phải thủ thuật JVM cũ.
+Hidden classes were introduced in **Java 15** via **MethodHandles.Lookup.defineHiddenClass(...)** and remain supported in **Java 17+**. The naming and lookup limitations covered here are current behavior, not an outdated JVM quirk.
 
-## 1. Vấn đề cốt lõi: tên hiển thị không phải định danh bền vững
+## 1. Core problem: the display name is not a durable identifier
 
-Class file thông thường có **binary name** (ví dụ **demo.Message**); mã nguồn và nhiều công cụ có thể dùng tên đó để yêu cầu class loader tìm lớp. Với hidden class, JVM **không công bố một binary name để tra cứu danh nghĩa**.
+An ordinary class file has a **binary name** (for example **demo.Message**); source code and many tools can use that name to ask a class loader to find the class. For a hidden class, the JVM **does not publish a binary name for nominal lookup**.
 
-Một hidden class được tạo từ bytecode bằng:
+A hidden class is created from bytecode via:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup()
@@ -18,22 +18,22 @@ MethodHandles.Lookup lookup = MethodHandles.lookup()
 Class<?> hiddenClass = lookup.lookupClass();
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình chạy độc lập: classBytes phải là byte[] của class file hợp lệ và cùng package với lookup class; cần quyền Lookup thích hợp và xử lý các lỗi/ngoại lệ liên quan.
+This is an **illustrative snippet**, not a standalone runnable program: `classBytes` must be a `byte[]` of a valid class file in the same package as the lookup class; appropriate `Lookup` privileges are required and related errors/exceptions must be handled.
 
-Đối với hidden class:
+For a hidden class:
 
-- **hiddenClass.isHidden()** trả về **true**.
-- **hiddenClass.getName()** trả về tên mang tính mô tả runtime, có dạng gần như **tên gốc + "/" + hậu tố do JVM cấp**. Dấu **/** làm kết quả **không phải binary name**.
-- **Class.forName(hiddenClass.getName())** không tìm được hidden class đó.
-- **ClassLoader.loadClass(hiddenClass.getName())** cũng không tìm được nó theo cơ chế nạp lớp bằng tên.
-- **hiddenClass.getCanonicalName()** trả về **null**; **hiddenClass.describeConstable()** không thể tạo mô tả danh nghĩa (trả về Optional rỗng).
-- Khi đã có **Class<?>**, **MethodHandles.Lookup** hoặc **đối tượng** của lớp ẩn, chương trình vẫn có thể làm việc với nó theo các quyền hợp lệ.
+- **hiddenClass.isHidden()** returns **true**.
+- **hiddenClass.getName()** returns a runtime-descriptive name shaped roughly like **original name + "/" + JVM-assigned suffix**. The **/** character makes the result **not a binary name**.
+- **Class.forName(hiddenClass.getName())** cannot find that hidden class.
+- **ClassLoader.loadClass(hiddenClass.getName())** also cannot find it via name-based class loading.
+- **hiddenClass.getCanonicalName()** returns **null**; **hiddenClass.describeConstable()** cannot produce a nominal descriptor (returns an empty `Optional`).
+- Once you hold **Class<?>**, **MethodHandles.Lookup**, or an **instance** of the hidden class, the program can still work with it under valid privileges.
 
-**Vì vậy, getName() dùng được để hỗ trợ quan sát/debug, nhưng không phải khóa khôi phục hay ID lưu trữ.** Đừng ghi chuỗi getName() vào DB rồi dự định gọi Class.forName(...) để tái tạo kiểu dữ liệu sau khi ứng dụng khởi động lại.
+**Therefore, `getName()` is useful for observation/debugging, not as a restoration key or storage ID.** Do not write the `getName()` string to a database intending to call `Class.forName(...)` to reconstruct the data type after an application restart.
 
-## 2. Cùng bytecode nhưng không cùng lớp runtime
+## 2. Same bytecode does not mean the same runtime class
 
-Mỗi lần gọi **defineHiddenClass(...)** thành công, JVM định nghĩa **một Class runtime mới**. Hai lần dùng **cùng byte[]** không biến chúng thành một kiểu dùng chung:
+Each successful call to **defineHiddenClass(...)** causes the JVM to define **a new runtime `Class`**. Calling it twice with the **same `byte[]`** does not merge them into a shared type:
 
 ~~~java
 Class<?> first = lookup.defineHiddenClass(bytes, true).lookupClass();
@@ -42,130 +42,130 @@ Class<?> second = lookup.defineHiddenClass(bytes, true).lookupClass();
 System.out.println(first == second); // false
 ~~~
 
-Đây là đoạn minh họa trong phương thức đã có biến **lookup** và **bytes**, với điều kiện bytecode/Lookup hợp lệ.
+This is an illustrative snippet inside a method that already has **lookup** and **bytes**, assuming valid bytecode and `Lookup`.
 
-**Lý do:** identity của một lớp trong JVM không phải là “các byte trong class file giống nhau”. Hidden class mới do JVM định nghĩa là thực thể khác với hidden class trước. Nếu cùng bytes sinh ra hai lớp cùng triển khai một interface, đối tượng của cả hai có thể được xử lý thông qua interface ấy, nhưng **kiểu runtime cụ thể của chúng khác nhau**.
+**Reason:** class identity in the JVM is not "having identical bytes in the class file." A new hidden class defined by the JVM is a distinct entity from the previous hidden class. If identical bytes generate two classes implementing the same interface, objects of both can be handled through that interface, yet **their concrete runtime types are different**.
 
-Điều này ảnh hưởng tới:
+This affects:
 
-- **Cache theo Class<?>**: một mục cache gắn với hidden Class cũ không tự áp dụng cho hidden Class mới.
-- **Trạng thái static**: mỗi hidden Class có bộ trường static riêng.
-- **Reflection/MethodHandle**: handle hoặc Constructor của lớp cũ không tự trở thành handle của lớp mới.
-- **Ghi log và lưu tên**: chuỗi tên runtime khác nhau không chứng minh rằng hai lớp có hành vi khác nhau; ngược lại, cùng template bytecode cũng không bảo đảm cùng Class identity.
-- **Khôi phục sau restart**: sau khi JVM kết thúc, Class object và các tham chiếu runtime không còn tồn tại để dùng lại.
+- **Caches keyed by `Class<?>`**: a cache entry tied to an old hidden `Class` does not automatically apply to a new hidden `Class`.
+- **Static state**: each hidden `Class` has its own set of static fields.
+- **Reflection/MethodHandle**: a handle or `Constructor` from the old class does not automatically become a handle for the new class.
+- **Logging and saving names**: different runtime name strings do not prove two classes have different behavior; conversely, using the same bytecode template does not guarantee the same `Class` identity.
+- **Restoration after restart**: once the JVM exits, `Class` objects and runtime references no longer exist to be reused.
 
-Một **ID nghiệp vụ** như **"message-v1"** hoặc **"pricing-rule-v2"**, do ứng dụng quản lý, phù hợp hơn tên runtime nếu cần lưu một loại đối tượng hoặc một kiểu xử lý.
+An application-managed **business ID** such as **"message-v1"** or **"pricing-rule-v2"** is much more suitable than a runtime name if you need to persist an object kind or handler type.
 
-## 3. Liên hệ với vòng đời và dỡ lớp
+## 3. Connection to lifecycle and class unloading
 
-Hidden class được thiết kế hữu ích cho các lớp hỗ trợ sinh động ở runtime, không cần xuất bản tên để chương trình khác tra cứu. Theo mặc định, một hidden class **có thể được dỡ** ngay cả khi class loader định nghĩa nó vẫn còn được giữ, nếu không còn các tham chiếu thích hợp giữ lớp tồn tại.
+Hidden classes are designed to be useful for dynamically generated runtime helper classes that do not need to publish a name for external lookup. By default, a hidden class **can be unloaded** even while the class loader that defined it is still retained, if no suitable references keep the class alive.
 
-Tùy chọn **MethodHandles.Lookup.ClassOption.STRONG** có thể yêu cầu quan hệ mạnh với class loader. Nhưng:
+The **MethodHandles.Lookup.ClassOption.STRONG** option can request a strong relationship with the class loader. However:
 
-1. **Không có thời điểm dỡ lớp chắc chắn**: JVM/GC quyết định theo quy tắc và tình trạng tham chiếu.
-2. **STRONG không khiến hidden class có binary name**: nó không làm Class.forName hoặc ClassLoader.loadClass tìm được hidden class.
-3. **Giữ Class<?> hoặc instance trong một registry** có thể giúp truy cập lớp khi **cùng JVM còn chạy**; registry không phải lưu trữ bền vững qua restart.
-4. **Sinh lớp lại không hồi sinh identity của lớp cũ**: chỉ tạo được một lớp mới có hành vi tương đương khi bytes và môi trường phù hợp.
+1. **There is no guaranteed unloading timestamp**: the JVM/GC decides based on rules and reference state.
+2. **`STRONG` does not give a hidden class a binary name**: it does not make `Class.forName` or `ClassLoader.loadClass` able to find the hidden class.
+3. **Keeping `Class<?>` or an instance in a registry** enables accessing the class while **the same JVM is running**; a registry is not durable storage across restarts.
+4. **Regenerating a class does not resurrect the old class's identity**: it only creates a new class with equivalent behavior when bytes and environment match.
 
-Nói cách khác, **quản lý vòng đời trong bộ nhớ** và **lưu dữ liệu bền vững** là hai việc khác nhau. Không dùng tùy chọn vòng đời lớp như một cơ chế khôi phục đối tượng sau khi JVM dừng.
+In other words, **in-memory lifecycle management** and **durable data persistence** are two separate concerns. Do not treat class lifecycle options as an object-restoration mechanism after the JVM stops.
 
-## 4. Giới hạn của lưu trữ dựa trên tên lớp
+## 4. Limitations of persistence based on class names
 
-Giả sử một hệ thống cũ lưu hai trường:
+Suppose a legacy system saves two fields:
 
 ~~~text
 className = "com.example.GeneratedTask/0x0000000800abcd00"
-payload   = "Xin chào"
+payload   = "Hello"
 ~~~
 
-Đây chỉ là **dữ liệu minh họa**, hậu tố không phải tên lớp ổn định.
+This is only **illustrative data**; the suffix is not a stable class name.
 
-Nếu lúc đọc dùng:
+If on read it uses:
 
 ~~~java
 Class<?> type = Class.forName(savedClassName);
 ~~~
 
-thì với **savedClassName là tên runtime của hidden class**, thao tác không tìm được lớp đó. Điều này xảy ra **ngay cả trong cùng JVM** nếu gọi theo tên như vậy, không cần chờ lớp bị GC hoặc khởi động lại.
+then with **savedClassName being the runtime name of a hidden class**, the operation cannot find that class. This happens **even within the same JVM** when looking up by that name—without waiting for the class to be GC'd or restarting.
 
-### Vì sao không “sửa” bằng cách bỏ hậu tố /...?
+### Why not "fix" it by stripping the `/...` suffix?
 
-Bỏ phần hậu tố có thể thu được tên nhị phân ghi trong **class file gốc**; nó **không** trở thành tên để tìm lại hidden class đã định nghĩa. Nếu có một lớp thông thường chứa bytecode tương tự trên classpath, Class.forName có thể tìm **lớp thông thường**, nhưng đó vẫn là **Class khác** với hidden class.
+Stripping the suffix may yield the binary name recorded in the **original class file**; it does **not** become a name to find the defined hidden class again. If an ordinary class containing similar bytecode happens to exist on the classpath, `Class.forName` may find **that ordinary class**, which is still a **different `Class`** from the hidden class.
 
-### Vì sao không lưu thêm bytecode rồi coi là cùng đối tượng?
+### Why not also save the bytecode and treat it as the same object?
 
-Lưu bytecode có thể giúp **tái tạo một định nghĩa lớp mới** nếu bảo đảm bytecode hợp lệ, quyền Lookup, package, class-file version và các phụ thuộc tại runtime. Tuy nhiên:
+Saving bytecode can help **recreate a new class definition** provided valid bytecode, `Lookup` privileges, package, class-file version, and runtime dependencies are guaranteed. However:
 
-- Bytecode **không phải trạng thái của một instance**: trường dữ liệu của đối tượng cần được lưu riêng.
-- Hidden class tạo lại là **Class mới**, không thể giữ đúng identity runtime cũ.
-- Việc định nghĩa lại bytes phụ thuộc phiên bản JVM và môi trường tương thích.
-- Cần xem bytecode đầu vào như mã thực thi có rủi ro; **không nạp bytecode không tin cậy** với quyền Lookup cao.
+- Bytecode is **not the state of an instance**: an object's field data must be persisted separately.
+- The recreated hidden class is a **new `Class`** and cannot preserve the old runtime identity.
+- Redefining bytes depends on JVM version and environment compatibility.
+- Input bytecode must be treated as potentially risky executable code; **never load untrusted bytecode** with high `Lookup` privileges.
 
-Vì vậy, lưu bytecode và trạng thái là một **cơ chế triển khai/khôi phục tùy biến**, không phải phép tra cứu theo tên và không được khuyến nghị cho dữ liệu nghiệp vụ thông thường nếu có thể dùng DTO/schema ổn định.
+Hence, saving bytecode and state is a **custom deployment/restoration mechanism**, not a name-based lookup, and is not recommended for ordinary business data when a stable DTO/schema can be used.
 
-## 5. Java serialization mặc định có giải quyết được không?
+## 5. Can default Java serialization solve this?
 
-**Không nên coi Serializable + ObjectOutputStream/ObjectInputStream mặc định là giải pháp khôi phục hidden class.**
+**Do not treat `Serializable` + default `ObjectOutputStream`/`ObjectInputStream` as a solution for restoring hidden classes.**
 
-Một hidden class **có thể implements java.io.Serializable**, và với các trường/điều kiện thích hợp, **ObjectOutputStream.writeObject(...) có thể ghi** instance ra byte stream. Nhưng cơ chế **ObjectInputStream.resolveClass(...) mặc định** cần tìm **Class tương ứng bằng tên** trong stream, về bản chất dùng **Class.forName(...)**. Hidden class không thể được tìm theo tên ấy, nên đọc lại bằng cơ chế mặc định **không hoạt động như với lớp thông thường**.
+A hidden class **can implement `java.io.Serializable`**, and with appropriate fields/conditions, **`ObjectOutputStream.writeObject(...)` can write** the instance to a byte stream. However, the default **`ObjectInputStream.resolveClass(...)`** mechanism must look up the **corresponding `Class` by name** in the stream, essentially using **`Class.forName(...)`**. A hidden class cannot be found by that name, so reading it back via the default mechanism **does not work like an ordinary class**.
 
-Trong ví dụ ở mục 7, việc ghi đối tượng hidden class thành công, nhưng **ObjectInputStream.readObject()** trong cùng JVM ném **ClassNotFoundException**. Không phải chỉ do chưa triển khai lại ứng dụng; lỗi xuất phát từ bản chất không tra cứu danh nghĩa của hidden class.
+In the example in section 7, writing the hidden class object succeeds, yet **`ObjectInputStream.readObject()`** inside the same JVM throws **`ClassNotFoundException`**. This is not merely because the application wasn't redeployed; the error stems from the non-nominal lookup nature of hidden classes.
 
-**Phân biệt một số trường hợp:**
+**Distinguish several cases:**
 
-| Trường hợp | Hành vi cần mong đợi |
+| Case | Expected behavior |
 | --- | --- |
-| Lớp thông thường **implements Serializable**, phiên bản và classpath phù hợp | Có thể ghi/đọc bằng serialization mặc định theo hợp đồng Java serialization |
-| Hidden class **không** implements Serializable | Ghi trực tiếp đối tượng bằng ObjectOutputStream thường ném **NotSerializableException** |
-| Hidden class **implements Serializable** với trạng thái ghi được | Có thể ghi ra stream, nhưng **khôi phục mặc định không tìm được lớp ẩn theo tên** |
-| Lưu **Class.getName()** của hidden class | Không thể dùng lại làm khóa **Class.forName** |
-| Tự viết cơ chế serialization thay thế bằng **DTO/proxy/ID loại ổn định** | Có thể khôi phục dữ liệu hoặc tạo đối tượng runtime mới theo thiết kế, **không giữ Class identity cũ** |
+| Ordinary class **implements `Serializable`**, compatible version and classpath | Can be written/read with default serialization under the Java serialization contract |
+| Hidden class **does not** implement `Serializable` | Writing the object directly with `ObjectOutputStream` typically throws **`NotSerializableException`** |
+| Hidden class **implements `Serializable`** with serializable state | Can be written to a stream, yet **default restoration cannot find the hidden class by name** |
+| Saving **`Class.getName()`** of a hidden class | Cannot be reused as a **`Class.forName`** key |
+| Writing a custom serialization alternative using **DTO/proxy/stable type ID** | Can restore data or create a new runtime object by design, **without preserving the old `Class` identity** |
 
-**serialVersionUID không phải cách khắc phục**: nó giúp kiểm soát tương thích phiên bản serializable class trong cơ chế Java serialization, nhưng không biến tên hidden class thành binary name có thể tìm.
+**`serialVersionUID` is not a fix**: it helps check version compatibility of a serializable class recognized by Java serialization, but it does not turn a hidden class name into a lookable binary name.
 
-Một thiết kế tùy biến có thể dùng **writeReplace** để thay object hidden bằng một **serialization proxy** thuộc lớp thông thường, rồi dùng logic đọc tương ứng để phục hồi dữ liệu hoặc gọi factory. Tuy nhiên, nó đòi hỏi một hợp đồng lưu trữ ổn định, kiểm tra phiên bản và quản lý an toàn; không thể chỉ thêm Serializable rồi trông chờ round-trip mặc định.
+A custom design can use **`writeReplace`** to replace the hidden object with a **serialization proxy** of an ordinary class, then use corresponding read logic to restore data or invoke a factory. However, that requires a stable storage contract, version checks, and security management; you cannot simply add `Serializable` and expect a default round-trip.
 
-**An toàn:** giải tuần tự hóa dữ liệu Java không tin cậy có rủi ro. Không dùng ObjectInputStream tùy tiện cho dữ liệu người dùng gửi lên; nên dùng định dạng dữ liệu với schema rõ, kiểm soát loại dữ liệu, kích thước và quyền truy cập.
+**Security:** deserializing untrusted Java data carries risks. Do not use `ObjectInputStream` indiscriminately on user-submitted data; prefer data formats with explicit schemas, enforcing type, size, and access controls.
 
-## 6. Cách thiết kế phù hợp: lưu dữ liệu, không lưu tên lớp runtime
+## 6. Proper design: persist data, not runtime class names
 
-Với hệ thống cần lưu trạng thái bền vững, chọn một **schema độc lập với lớp được sinh**, ví dụ:
+For a system needing durable state persistence, choose a **schema independent of generated classes**, for example:
 
 ~~~text
 version = 1
 kind    = "message"
-text    = "Xin chào"
+text    = "Hello"
 ~~~
 
-Ở thời điểm ghi:
+At write time:
 
-1. Đọc **trạng thái nghiệp vụ cần lưu** từ đối tượng dưới một interface hoặc API rõ ràng.
-2. Chuyển thành **DTO/snapshot** gồm những trường ổn định và **schema version**.
-3. Ghi DTO bằng một định dạng có đặc tả: JSON, CBOR, Protocol Buffers hoặc một định dạng nhị phân riêng được quản lý chặt.
-4. Không ghi **hiddenClass.getName()** như thông tin bắt buộc để giải mã.
+1. Read the **business state to persist** from the object via an explicit interface or API.
+2. Convert it into a **DTO/snapshot** containing stable fields and a **schema version**.
+3. Write the DTO using a specified format: JSON, CBOR, Protocol Buffers, or a strictly managed custom binary format.
+4. Do not record **`hiddenClass.getName()`** as mandatory information for decoding.
 
-Ở thời điểm đọc:
+At read time:
 
-1. Đọc dữ liệu, kiểm tra **version**, **kind**, kiểu và giới hạn kích thước.
-2. Chuyển đổi schema cũ nếu có migration đã được hỗ trợ.
-3. Xây dựng **DTO/đối tượng có tên** từ dữ liệu; hoặc nếu thực sự cần generated runtime class, gọi một **factory đang được triển khai** để tạo hidden class mới.
-4. Gán lại trạng thái hợp lệ; không dựa vào tên hoặc Class identity runtime của lần chạy trước.
+1. Read the data, validating **version**, **kind**, types, and size limits.
+2. Migrate older schemas if supported migrations exist.
+3. Construct a **DTO/named object** from the data; or if a dynamically generated runtime class is genuinely needed, invoke a **deployed factory** to create a new hidden class.
+4. Restore valid state without relying on the runtime name or `Class` identity from a previous run.
 
-Nếu mục tiêu chỉ là lưu dữ liệu, việc tạo lại hidden class **không bắt buộc**. Có thể khôi phục trực tiếp một object thông thường hoặc DTO. Nếu hệ thống thực sự cần sinh mã runtime, factory sẽ tạo lớp mới **từ định nghĩa/cấu hình hiện hành**, rồi nhận payload đã đọc.
+If the goal is solely persisting data, recreating a hidden class is **not mandatory**. You can restore an ordinary object or DTO directly. If the system truly needs runtime code generation, the factory creates a new class **from current definitions/configurations**, then accepts the decoded payload.
 
-**Định danh bền vững nên do nghiệp vụ quản lý**, không do Class.getName() của một hidden class tình cờ được JVM tạo.
+**Durable identifiers should be business-managed**, not `Class.getName()` of a hidden class incidentally generated by the JVM.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: lưu snapshot rồi tạo lại đối tượng
+## 7. Complete Java 17+ example: persisting a snapshot and recreating an object
 
-Chương trình sau kiểm chứng tất cả ý chính:
+The following program verifies all the main points:
 
-- Định nghĩa hidden class từ bytecode hợp lệ của một lớp mẫu **Template**.
-- Tạo hai hidden class từ cùng bytecode, nhận hai Class object khác nhau.
-- Xác nhận **Class.forName** không tìm được hidden class theo getName().
-- Cho Template **implements Serializable**; ghi hidden object bằng ObjectOutputStream rồi thử đọc mặc định, quan sát **ClassNotFoundException**.
-- Lưu **version/kind/text** bằng **DataOutputStream** (dữ liệu độc lập với tên lớp), đọc lại bằng DataInputStream, rồi tạo **hidden instance mới** từ factory.
+- Defines a hidden class from valid bytecode of a template class **Template**.
+- Creates two hidden classes from the same bytecode, obtaining two distinct `Class` objects.
+- Confirms **`Class.forName`** cannot find the hidden class via `getName()`.
+- Makes `Template` **implement `Serializable`**; writes the hidden object via `ObjectOutputStream` and then tries default deserialization, observing **`ClassNotFoundException`**.
+- Persists **version/kind/text** using **`DataOutputStream`** (data independent of class name), reads it back via `DataInputStream`, and creates a **new hidden instance** from the factory.
 
-Lưu vào **HiddenRestoreDemo.java**:
+Save to **HiddenRestoreDemo.java**:
 
 ~~~java
 import java.io.*;
@@ -232,18 +232,18 @@ public class HiddenRestoreDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        MessageView first = newHidden("Xin chào");
-        MessageView second = newHidden("Xin chào");
+        MessageView first = newHidden("Hello");
+        MessageView second = newHidden("Hello");
         System.out.println("Hidden: " + first.getClass().isHidden());
-        System.out.println("Tên chứa /: " + first.getClass().getName().contains("/"));
-        System.out.println("Hai Class giống nhau: "
+        System.out.println("Name contains /: " + first.getClass().getName().contains("/"));
+        System.out.println("Same Class: "
                 + (first.getClass() == second.getClass()));
 
         try {
             Class.forName(first.getClass().getName());
-            System.out.println("Tra theo tên: thành công");
+            System.out.println("Lookup by name: success");
         } catch (ClassNotFoundException ex) {
-            System.out.println("Tra theo tên: ClassNotFoundException");
+            System.out.println("Lookup by name: ClassNotFoundException");
         }
 
         ByteArrayOutputStream serialized = new ByteArrayOutputStream();
@@ -253,7 +253,7 @@ public class HiddenRestoreDemo {
         try (ObjectInputStream in = new ObjectInputStream(
                 new ByteArrayInputStream(serialized.toByteArray()))) {
             in.readObject();
-            System.out.println("ObjectInputStream: thành công");
+            System.out.println("ObjectInputStream: success");
         } catch (ClassNotFoundException ex) {
             System.out.println("ObjectInputStream: ClassNotFoundException");
         }
@@ -264,105 +264,105 @@ public class HiddenRestoreDemo {
         MessageView recreated = newHidden(loaded.text());
 
         System.out.println("Schema: v" + loaded.version() + "/" + loaded.kind());
-        System.out.println("Khôi phục dữ liệu: " + recreated.text());
-        System.out.println("Class mới: "
+        System.out.println("Restored data: " + recreated.text());
+        System.out.println("New Class: "
                 + (recreated.getClass() != first.getClass()));
     }
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên** tại thư mục có tệp:
+Compile and run with **JDK 17 or newer** in the directory containing the file:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenRestoreDemo.java
 java HiddenRestoreDemo
 ~~~
 
-**Stdout chính xác**, đã kiểm tra bằng mã trên khi biên dịch Java 17 và chạy trên JDK 24:
+**Exact stdout**, verified with the code above compiled for Java 17 and run on JDK 24:
 
 ~~~text
 Hidden: true
-Tên chứa /: true
-Hai Class giống nhau: false
-Tra theo tên: ClassNotFoundException
+Name contains /: true
+Same Class: false
+Lookup by name: ClassNotFoundException
 ObjectInputStream: ClassNotFoundException
 Schema: v1/message
-Khôi phục dữ liệu: Xin chào
-Class mới: true
+Restored data: Hello
+New Class: true
 ~~~
 
-### Giải thích từng kết quả
+### Explanation of each output line
 
-1. **Hidden: true** — newHidden() dùng **Lookup.defineHiddenClass** để định nghĩa lớp mới từ bytecode của **HiddenRestoreDemo$Template.class**.
-2. **Tên chứa /** — getName() trả về tên mô tả runtime không phải binary name. Chương trình in giá trị boolean, tránh phụ thuộc hậu tố do JVM sinh.
-3. **Hai Class giống nhau: false** — hai lời gọi newHidden() tạo hai lớp runtime riêng biệt dù cùng bytecode và payload.
-4. **Tra theo tên: ClassNotFoundException** — Class.forName không tra cứu hidden class, kể cả khi instance vẫn còn tham chiếu.
-5. **ObjectInputStream: ClassNotFoundException** — vì Template implements Serializable, việc ghi đối tượng trong ví dụ thành công; nhưng đường đọc mặc định cố giải quyết class descriptor qua tên và thất bại.
-6. **Schema: v1/message** — dữ liệu lưu chỉ có schema version, kind và text, **không phụ thuộc tên runtime** của hidden class.
-7. **Khôi phục dữ liệu: Xin chào** — payload đọc lại được đưa cho factory, tạo đối tượng runtime có hành vi tương đương.
-8. **Class mới: true** — object sau khôi phục không có Class identity cũ, dù dữ liệu nghiệp vụ vẫn đúng.
+1. **Hidden: true** — `newHidden()` uses **`Lookup.defineHiddenClass`** to define a new class from the bytecode of **`HiddenRestoreDemo$Template.class`**.
+2. **Name contains /** — `getName()` returns a runtime-descriptive name, not a binary name. The program prints a boolean to avoid depending on the JVM-generated suffix.
+3. **Same Class: false** — two `newHidden()` calls create two separate runtime classes despite identical bytecode and payload.
+4. **Lookup by name: ClassNotFoundException** — `Class.forName` does not look up hidden classes, even while the instance is still referenced.
+5. **ObjectInputStream: ClassNotFoundException** — because `Template` implements `Serializable`, writing the object succeeds in the example; however, the default read path tries to resolve the class descriptor by name and fails.
+6. **Schema: v1/message** — the saved data contains only schema version, kind, and text, **independent of the runtime name** of the hidden class.
+7. **Restored data: Hello** — the decoded payload is passed to the factory, creating a runtime object with equivalent behavior.
+8. **New Class: true** — the restored object does not have the old `Class` identity, even though the business data is intact.
 
-**Chi tiết triển khai ví dụ:** Interface **MessageView** là kiểu có tên ổn định, để chương trình lấy trạng thái text của object mà không cần biết tên hidden class. Class **Template** cũng là lớp có tên trong mã nguồn, nhưng **hidden class được tạo từ bytes của Template là một lớp mới**. Để ví dụ chạy độc lập, Java compiler tạo resource **HiddenRestoreDemo$Template.class** trong thư mục classpath hiện hành.
+**Example implementation details:** the **`MessageView`** interface is a stably named type so the program can retrieve the object's text state without knowing the hidden class's name. Class **`Template`** is also a named class in source code, yet **the hidden class created from `Template`'s bytes is a brand-new class**. To make the example self-contained, the Java compiler generates the resource **`HiddenRestoreDemo$Template.class`** in the current classpath directory.
 
-**Giới hạn của DataOutputStream.writeUTF:** Đây là ví dụ lưu snapshot nhỏ, dùng **modified UTF-8** và có giới hạn độ dài cho mỗi giá trị UTF được ghi (mỗi trường tối đa 65.535 byte mã hóa). Nó không phải giao thức chung cho file lớn hoặc một chuẩn định dạng được ứng dụng khác mặc nhiên hiểu. Trong hệ thống thật, chọn schema/encoding rõ ràng như JSON UTF-8 hoặc định dạng nhị phân có framing, giới hạn kích thước, xác minh dữ liệu và hỗ trợ migration phiên bản.
+**Limitation of `DataOutputStream.writeUTF`:** this is a small-snapshot example using **modified UTF-8** with a length limit per written UTF value (at most 65,535 encoded bytes per field). It is not a general protocol for large files or a standard format implicitly understood by other applications. In real systems, choose an explicit schema/encoding such as UTF-8 JSON or a framed binary format with size bounds, data validation, and version-migration support.
 
-Dữ liệu đưa vào ObjectInputStream trong đoạn minh họa do **chính chương trình sinh ra**, không phải dữ liệu không tin cậy từ bên ngoài. Không dùng mẫu đọc Java serialization tùy tiện trên stream không rõ nguồn.
+The data fed to `ObjectInputStream` in the illustration was **generated by the program itself**, not untrusted external input. Never run arbitrary Java deserialization patterns on untrusted streams.
 
-## 8. Cách khôi phục nào phù hợp với từng nhu cầu?
+## 8. Which restoration approach fits each need?
 
-| Mục đích | Phương án nên dùng | Giới hạn cần nhớ |
+| Purpose | Recommended approach | Limitations to remember |
 | --- | --- | --- |
-| Truy cập hidden object **trong cùng JVM khi còn sống** | Giữ tham chiếu instance, Class<?> hoặc một handle hợp lệ | Chỉ có giá trị khi còn tham chiếu/runtime; có thể giữ lớp lâu trong bộ nhớ |
-| Lưu **trạng thái nghiệp vụ** qua restart | DTO/snapshot + schema version + kiểu dữ liệu ổn định | Cần quy tắc validate và migration |
-| Tái tạo **hành vi của generated class** sau restart | Factory từ cấu hình/metadata nghiệp vụ được kiểm soát, rồi tạo hidden class mới | Class identity mới; phải tương thích bytecode, JVM và quyền Lookup |
-| Dùng **tên lớp** để khôi phục như hệ thống plugin có tên | Một lớp thông thường với binary name ổn định và hợp đồng truy cập rõ ràng, nếu đúng kiến trúc | Không thể áp dụng trực tiếp cho hidden class |
-| Lưu object bằng **Java native serialization** | Chỉ khi có hợp đồng serialization phù hợp và nguồn tin cậy; ưu tiên proxy/DTO rõ ràng | Hidden class không được resolve theo tên bằng ObjectInputStream mặc định |
-| Muốn giảm bộ nhớ runtime | Quản lý tham chiếu và vòng đời lớp, cân nhắc tùy chọn STRONG khi thực sự cần | Không liên quan việc khôi phục đối tượng từ tên lớp |
+| Accessing a hidden object **in the same live JVM** | Retain a reference to the instance, `Class<?>`, or a valid handle | Valid only while references/runtime remain alive; may keep the class in memory longer |
+| Persisting **business state** across restarts | DTO/snapshot + schema version + stable data types | Requires validation and migration rules |
+| Recreating **generated class behavior** after restart | Factory from controlled business configuration/metadata, then define a new hidden class | New `Class` identity; bytecode, JVM, and `Lookup` privileges must remain compatible |
+| Using **class names** to restore like a named plugin system | An ordinary class with a stable binary name and explicit access contract, if architecturally appropriate | Cannot be applied directly to hidden classes |
+| Saving objects with **native Java serialization** | Only with an appropriate serialization contract and trusted source; prefer explicit proxy/DTO | Hidden classes cannot be resolved by name via default `ObjectInputStream` |
+| Reducing runtime memory | Manage references and class lifecycle; consider `STRONG` only when truly needed | Unrelated to restoring objects from class names |
 
-Khi dùng **lớp thông thường**, việc lưu tên lớp cũng chưa tự bảo đảm tương thích qua nhiều phiên bản phần mềm. Đổi package, đổi tên, đổi constructor, class loader khác, thay cấu trúc class hoặc thiếu phụ thuộc đều có thể làm khôi phục thất bại. Với dữ liệu bền vững, tách **định danh nghiệp vụ** khỏi **chi tiết triển khai Java** vẫn là thiết kế an toàn hơn.
+Even when using **ordinary classes**, saving class names does not automatically guarantee compatibility across software versions. Changing packages, renaming, altering constructors, different class loaders, structural class changes, or missing dependencies can all break restoration. For durable data, decoupling **business identifiers** from **Java implementation details** remains the safer design.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common errors and how to avoid them
 
-1. **Lưu hiddenClass.getName() như khóa DB.** Tên runtime không phải binary name; Class.forName không tìm được. Lưu ID nghiệp vụ và schema version thay thế.
-2. **Cho rằng cùng bytecode luôn trả về cùng Class.** Mỗi lần defineHiddenClass tạo Class runtime mới; identity, static fields và caches không được dùng chung.
-3. **Nhầm giữ reference với lưu trữ vĩnh viễn.** Registry trong bộ nhớ có thể giữ Class đang chạy, nhưng mất sau restart và không được phép coi là kho dữ liệu.
-4. **Dùng ClassOption.STRONG để “giữ tên lớp”.** STRONG ảnh hưởng quan hệ giữ lớp với class loader, không cấp binary name hoặc khả năng Class.forName.
-5. **Thêm Serializable rồi mặc định có thể deserialize.** Hidden class không được tra cứu theo tên như lớp thường. writeObject thành công không bảo đảm readObject mặc định thành công.
-6. **Nghĩ serialVersionUID sửa được ClassNotFoundException.** Nó chỉ hỗ trợ kiểm tra tương thích của class được nhận diện trong serialization; không tạo cơ chế tìm hidden class.
-7. **Sửa tên lưu bằng cách xóa hậu tố /**. Tên còn lại có thể trỏ đến class mẫu thông thường chứ không phải hidden class cũ.
-8. **Chỉ lưu bytecode mà không lưu trạng thái instance.** Bytecode mô tả hành vi/kiểu, không chứa giá trị trường riêng của từng object.
-9. **Dùng ObjectInputStream cho dữ liệu không tin cậy.** Có thể phát sinh rủi ro bảo mật; ưu tiên dữ liệu có schema và kiểm soát loại, kích thước, nội dung.
-10. **Không có schema version.** Khi yêu cầu nghiệp vụ thay đổi, dữ liệu cũ sẽ khó đọc hoặc âm thầm bị hiểu sai.
-11. **Khôi phục dữ liệu thành công rồi khẳng định đã khôi phục “đúng đối tượng cũ”.** Đối tượng và Class runtime mới khác identity cũ; chỉ **trạng thái/hành vi cần thiết** được xây dựng lại.
-12. **Gắn trực tiếp tên class vào giao thức truyền dữ liệu công khai.** Điều này tạo phụ thuộc vào chi tiết class loader và cách triển khai, khiến client khó tương thích dài hạn.
+1. **Saving `hiddenClass.getName()` as a DB key.** Runtime names are not binary names; `Class.forName` cannot find them. Save a business ID and schema version instead.
+2. **Assuming identical bytecode always returns the same `Class`.** Each `defineHiddenClass` creates a new runtime `Class`; identity, static fields, and caches are not shared.
+3. **Confusing holding references with durable storage.** An in-memory registry can hold a running `Class`, but disappears on restart and must not be treated as a data store.
+4. **Using `ClassOption.STRONG` to "preserve the class name."** `STRONG` affects the retention relationship with the class loader; it does not grant a binary name or `Class.forName` capability.
+5. **Adding `Serializable` and assuming default deserialization will work.** Hidden classes are not looked up by name like ordinary classes. `writeObject` succeeding does not guarantee default `readObject` will succeed.
+6. **Thinking `serialVersionUID` fixes `ClassNotFoundException`.** It only supports version compatibility checks for classes resolved during serialization; it creates no lookup mechanism for hidden classes.
+7. **Fixing saved names by stripping the `/` suffix.** The remaining name may point to the ordinary template class rather than the old hidden class.
+8. **Saving only bytecode without instance state.** Bytecode describes behavior/type, not per-object field values.
+9. **Using `ObjectInputStream` on untrusted data.** Can introduce security vulnerabilities; prefer schema-driven data with type, size, and content validation.
+10. **Omitting a schema version.** When business requirements evolve, old data becomes hard to read or silently misinterpreted.
+11. **Restoring data successfully and claiming the "exact old object" was restored.** The new object and runtime `Class` have a different identity from the old ones; only the **necessary state/behavior** is rebuilt.
+12. **Embedding class names directly in public wire protocols.** This introduces coupling to class loader and implementation details, making long-term client compatibility harder.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Giữ một Class<?> của hidden class trong registry có làm Class.forName(hidden.getName()) hoạt động không?  
-**Đáp án:** Không. Có tham chiếu Class object không thay đổi quy tắc không tra cứu hidden class theo binary name.
+**Question 1.** Does keeping a `Class<?>` of a hidden class in a registry make `Class.forName(hidden.getName())` work?  
+**Answer:** No. Having a reference to the `Class` object does not change the rule that hidden classes cannot be looked up by binary name.
 
-**Câu 2.** Hai lần defineHiddenClass từ cùng bytecode có thể khôi phục cùng Class identity không?  
-**Đáp án:** Không. Chúng tạo hai lớp runtime khác nhau. Có thể tái tạo hành vi, không lấy lại Class cũ bằng tên.
+**Question 2.** Can two calls to `defineHiddenClass` from identical bytecode restore the same `Class` identity?  
+**Answer:** No. They create two distinct runtime classes. Behavior can be recreated, not the old `Class` by name.
 
-**Câu 3.** Hidden class implements Serializable thì dùng ObjectOutputStream rồi ObjectInputStream mặc định luôn round-trip được không?  
-**Đáp án:** Không. Việc ghi có thể thành công, nhưng bước đọc mặc định dựa trên giải quyết tên lớp, nên không tìm được hidden class.
+**Question 3.** If a hidden class implements `Serializable`, does `ObjectOutputStream` followed by default `ObjectInputStream` always round-trip?  
+**Answer:** No. Writing may succeed, but default reading relies on resolving the class name and therefore cannot find the hidden class.
 
-**Câu 4.** Thay vì lưu getName(), cần lưu gì để khôi phục dữ liệu nghiệp vụ?  
-**Đáp án:** Một định danh loại nghiệp vụ ổn định (**kind**), **schema version** và **payload** đã xác thực, độc lập với lớp runtime.
+**Question 4.** Instead of saving `getName()`, what should be saved to restore business data?  
+**Answer:** A stable business type identifier (**kind**), a **schema version**, and a validated **payload**, independent of runtime classes.
 
-**Câu 5.** Khi ứng dụng cần thực sự chạy lại generated code sau restart, việc đọc snapshot có đủ không?  
-**Đáp án:** Cần factory/runtime tạo lớp mới từ cấu hình/bytecode đáng tin cậy tương thích, sau đó gán lại trạng thái hợp lệ. Class identity của lần chạy trước không được khôi phục.
+**Question 5.** When an application genuinely needs to run generated code again after a restart, is reading the snapshot enough?  
+**Answer:** A factory/runtime must create a new class from trusted compatible configuration/bytecode, then populate valid state. The `Class` identity from the previous run is not restored.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-**Hidden class có thể dùng trực tiếp khi đang giữ Class/instance, nhưng không thể khôi phục chỉ từ tên lớp.** getName() của hidden class không phải binary name; Class.forName và ClassLoader.loadClass không tìm được. Native serialization mặc định cũng dựa vào khả năng nhận diện lớp theo tên, nên **không phải giải pháp lưu/khôi phục trực tiếp hidden objects**.
+**A hidden class can be used directly while holding its `Class`/instance, yet cannot be restored solely from its class name.** A hidden class's `getName()` is not a binary name; `Class.forName` and `ClassLoader.loadClass` cannot find it. Default native serialization also relies on class-name resolution and is therefore **not a direct save/restore solution for hidden objects**.
 
-Đối với dữ liệu cần sống qua restart, **lưu schema ổn định thay vì tên lớp runtime**. Khi cần hành vi sinh động, tạo một hidden class mới qua factory và khôi phục **trạng thái**, không kỳ vọng hồi sinh đúng Class identity cũ.
+For data that must survive restarts, **persist a stable schema instead of runtime class names**. When dynamic behavior is required, create a new hidden class via a factory and restore **state**, without expecting to resurrect the exact old `Class` identity.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - Oracle, **Class — Hidden Classes, getName(), isHidden()**, Java SE 25: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html
 - Oracle, **MethodHandles.Lookup.defineHiddenClass()**, Java SE 25: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
 - Oracle, **ObjectInputStream.resolveClass()**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ObjectInputStream.html#resolveClass(java.io.ObjectStreamClass)
-- Oracle, **Serializable** và cảnh báo về deserialization, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html
+- Oracle, **Serializable** and deserialization warnings, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html
 - OpenJDK, **JEP 371 — Hidden Classes**: https://openjdk.org/jeps/371

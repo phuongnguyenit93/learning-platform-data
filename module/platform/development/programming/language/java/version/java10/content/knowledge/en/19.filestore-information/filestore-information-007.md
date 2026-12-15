@@ -1,30 +1,30 @@
-# Giới hạn dùng kích thước khối để suy đoán dung lượng cấp phát với `FileStore` (Java 10+)
+# Limits of Using Block Size to Infer Allocated Space with `FileStore` (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Java 10 bổ sung phương thức **`FileStore.getBlockSize()`** trong `java.nio.file`. Phương thức này cho biết **số byte trên mỗi khối** mà file store báo cáo. Đây là thông tin hữu ích về đơn vị lưu trữ của hệ thống tệp, nhưng rất dễ bị sử dụng sai khi muốn trả lời câu hỏi:
+Java 10 added **`FileStore.getBlockSize()`** in `java.nio.file`. This method reports the **number of bytes per block** advertised by the file store. It is useful information about a file system's storage unit, yet very easy to misuse when trying to answer:
 
-> “Tệp có kích thước 1 byte, block size là 4.096 byte, vậy tệp chắc chắn chiếm chính xác 4.096 byte trên đĩa?”
+> "A file is 1 byte long and the block size is 4,096 bytes, so the file definitely occupies exactly 4,096 bytes on disk?"
 
-**Không thể kết luận như vậy chỉ từ `getBlockSize()`.** Có thể xây dựng một **mô hình ước lượng làm tròn theo khối** trong điều kiện giả định đơn giản, nhưng Java không cam kết rằng kết quả ấy chính là **số byte đã cấp phát vật lý cho tệp**.
+**You cannot conclude that from `getBlockSize()` alone.** You can build a **block-rounded estimation model** under simplified assumptions, yet Java makes no promise that its result equals the **physical bytes allocated to the file**.
 
-Bài này thuộc chủ đề **Thông tin FileStore**, tập trung vào **giới hạn của phép suy đoán dung lượng cấp phát từ kích thước khối**. Nội dung giúp bạn:
+This lesson belongs to the **FileStore Information** topic and focuses on the **limits of inferring allocated space from block size**. It helps you:
 
-1. Hiểu `FileStore.getBlockSize()` từ Java 10 trả về gì, có thể thất bại như thế nào.
-2. Phân biệt **kích thước logic của tệp**, **kích thước khối**, **ước lượng theo khối** và **dung lượng thực sự được cấp phát**.
-3. Sử dụng công thức `ceil(fileSize / blockSize) × blockSize` **đúng như một mô hình có giả định**, không gán cho nó độ chính xác không tồn tại.
-4. Giải thích tác động của **sparse files**, nén, lưu trữ nội tuyến, copy-on-write, deduplication, metadata, snapshot và loại hệ thống tệp.
-5. Phân biệt các phương thức `FileStore.getTotalSpace()`, `getUsableSpace()` và `getUnallocatedSpace()` với thống kê riêng của một tệp.
-6. Viết mã Java 17+ chạy được, có ví dụ tính toán kết quả cố định và phần thăm dò `FileStore` thực tế.
-7. Thiết kế kiểm tra dung lượng theo nguyên tắc **best effort**, không hứa hẹn ghi thành công dựa vào những phép tính suy đoán.
+1. Understand what `FileStore.getBlockSize()` from Java 10 returns and how it can fail.
+2. Distinguish **logical file size**, **block size**, **block-rounded estimate**, and **actual allocated space**.
+3. Use `ceil(fileSize / blockSize) × blockSize` **properly as an assumption-based model**, without attributing nonexistent precision to it.
+4. Explain the impact of **sparse files**, compression, inline storage, copy-on-write, deduplication, metadata, snapshots, and file system types.
+5. Distinguish `FileStore.getTotalSpace()`, `getUsableSpace()`, and `getUnallocatedSpace()` from per-file statistics.
+6. Write runnable Java 17+ code featuring deterministic model calculations and an actual `FileStore` probe.
+7. Design space checks on a **best-effort** basis without promising write success based on speculative calculations.
 
-**Phiên bản và phạm vi:** `FileStore.getBlockSize()` có từ **Java 10** và vẫn được dùng trong các JDK hiện đại. Ví dụ đầy đủ sử dụng **JDK 17+**, không cần API legacy hoặc tính năng preview.
+**Version and scope:** `FileStore.getBlockSize()` has existed since **Java 10** and remains used in modern JDKs. Complete examples use **JDK 17+**, without legacy APIs or preview features.
 
-## 2. `FileStore` là gì?
+## 2. What Is `FileStore`?
 
-`FileStore` là biểu diễn trừu tượng của một vùng lưu trữ theo cách nhìn của `FileSystemProvider`. Tùy hệ thống, nó có thể tương ứng với phân vùng, volume, một file system hoặc một cơ chế lưu trữ khác do provider định nghĩa.
+`FileStore` is an abstract representation of a storage region from the perspective of a `FileSystemProvider`. Depending on the system, it can correspond to a partition, volume, file system, or another provider-defined storage mechanism.
 
-Ví dụ lấy `FileStore` của đường dẫn:
+Example retrieving a path's `FileStore`:
 
 ~~~java
 import java.nio.file.FileStore;
@@ -35,40 +35,40 @@ Path path = Path.of(".");
 FileStore store = Files.getFileStore(path);
 ~~~
 
-Đây là **đoạn mã minh họa trong phương thức**, cần xử lý `IOException`. `Path.of(".")` trỏ đến thư mục làm việc hiện tại; nó không bắt buộc nằm trên một ổ đĩa vật lý riêng.
+This is an **illustrative snippet inside a method**, requiring `IOException` handling. `Path.of(".")` points to the current working directory; it is not guaranteed to lie on a separate physical disk.
 
-Những API liên quan:
+Related APIs:
 
-| API | Ý nghĩa | Không nên suy ra |
+| API | Meaning | Should Not Be Inferred |
 | --- | --- | --- |
-| `Files.getFileStore(path)` | Lấy file store gắn với đường dẫn do provider nhận diện | Mọi đường dẫn trên toàn hệ thống đều có cùng block size |
-| `store.getBlockSize()` | Số byte trên một khối được file store báo cáo | Số byte vật lý chính xác của một tệp hoặc kích thước buffer Java bắt buộc |
-| `store.getTotalSpace()` | Dung lượng tổng được file store báo cáo, tính theo byte | Một tệp có thể tự mình dùng toàn bộ mức ấy |
-| `store.getUnallocatedSpace()` | Số byte chưa cấp phát ở cấp file store, mang tính thời điểm | Dung lượng khả dụng chắc chắn cho tài khoản hiện tại |
-| `store.getUsableSpace()` | Số byte khả dụng với JVM hiện tại tại thời điểm kiểm tra, có tính gợi ý | Bảo đảm rằng một thao tác ghi tiếp theo sẽ thành công |
-| `Files.size(path)` | Kích thước logic theo byte của tệp | Dung lượng chiếm trên thiết bị lưu trữ |
-| `Files.readAttributes(path, BasicFileAttributes.class).size()` | Thuộc tính kích thước theo provider, tương tự kích thước logic với tệp thường | Một API đo số block thật được cấp phát |
+| `Files.getFileStore(path)` | Retrieves the file store associated with the path as recognized by the provider | Every path on the whole system shares the same block size |
+| `store.getBlockSize()` | Bytes per block reported by the file store | Exact physical bytes of a file or mandatory Java buffer size |
+| `store.getTotalSpace()` | Total capacity reported by the file store, in bytes | A single file can consume all of that amount by itself |
+| `store.getUnallocatedSpace()` | Unallocated bytes at the file store level, point-in-time | Guaranteed usable capacity for the current account |
+| `store.getUsableSpace()` | Bytes usable by the current JVM at check time, advisory | Guarantee that a subsequent write operation will succeed |
+| `Files.size(path)` | Logical size of the file in bytes | Space occupied on the storage device |
+| `Files.readAttributes(path, BasicFileAttributes.class).size()` | Size attribute per provider, matching logical size for regular files | An API measuring real allocated block count |
 
-Tài liệu `Files.size` và `BasicFileAttributes.size` nêu rõ kích thước logic **có thể khác với kích thước thực trên file system**, chẳng hạn do nén hoặc sparse files. Với đối tượng không phải regular file, ngữ nghĩa thuộc tính kích thước có thể tùy implementation.
+The `Files.size` and `BasicFileAttributes.size` documentation states clearly that logical size **may differ from actual size on the file system**, for instance due to compression or sparse files. For non-regular files, the semantics of the size attribute may be implementation-specific.
 
-## 3. `FileStore.getBlockSize()` thực sự cam kết điều gì?
+## 3. What Does `FileStore.getBlockSize()` Actually Guarantee?
 
-Chữ ký:
+Signature:
 
 ~~~java
 public long getBlockSize() throws IOException
 ~~~
 
-Theo Java API:
-- Trả về **một giá trị dương**, đơn vị **byte**, biểu diễn số byte trên mỗi block của file store.
-- Có thể ném **`IOException`** khi không thể lấy thông tin do sự cố I/O.
-- Có thể ném **`UnsupportedOperationException`** nếu provider không hỗ trợ.
-- Phương thức có từ **Java 10**.
-- Implementation mặc định được định nghĩa trong lớp `FileStore` ném `UnsupportedOperationException`; các provider phải thực hiện hỗ trợ riêng nếu muốn trả block size.
+Per the Java API:
+- Returns **a positive value**, in **bytes**, representing bytes per block of the file store.
+- May throw **`IOException`** when info cannot be obtained due to an I/O failure.
+- May throw **`UnsupportedOperationException`** if the provider does not support it.
+- Available since **Java 10**.
+- The default implementation defined in the `FileStore` class throws `UnsupportedOperationException`; providers must supply their own implementation to return a block size.
 
-**Đặc điểm quan trọng:** `getBlockSize()` thuộc **file store**, không phải thuộc tính mô tả “số byte đã cấp phát cho tệp X”.
+**Key characteristic:** `getBlockSize()` belongs to the **file store**, not a property describing "bytes allocated to file X".
 
-Ví dụ:
+Example:
 
 ~~~java
 FileStore store = Files.getFileStore(path);
@@ -81,172 +81,172 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần có `Path path`, import `FileStore` và `Files`, và xử lý `IOException` ở phương thức bao ngoài. Giá trị in ra phụ thuộc hệ thống, vì vậy bài **không bịa một stdout cố định** cho phép gọi thực tế này.
+This is an **illustrative snippet** requiring `Path path`, `FileStore` and `Files` imports, and `IOException` handling in the enclosing method. Printed values depend on the system, so this lesson **does not fabricate fixed stdout** for this live call.
 
-### Block size có bắt buộc là 4.096 byte không?
+### Must Block Size Be 4,096 Bytes?
 
-Không. `4096` chỉ là con số giả định thường được dùng trong ví dụ học tập. Một file store cụ thể có thể báo kích thước khác, hoặc không hỗ trợ `getBlockSize()`.
+No. `4096` is only a hypothetical number commonly used in educational examples. A given file store may report a different size, or not support `getBlockSize()` at all.
 
-Ngay cả khi provider báo `4096`:
-- Không tự kết luận tệp 1 byte **chắc chắn** tốn đúng 4096 byte vật lý.
-- Không tự suy ra mức tiêu thụ metadata.
-- Không tự kết luận file system không có compression, sparse file, reflink hoặc lưu trữ nội tuyến.
-- Không tự suy ra `FileChannel.write`, `Files.write` hoặc `BufferedOutputStream` chỉ có thể xử lý từng đoạn đúng 4096 byte. Quy định về đơn vị block ở tầng lưu trữ **không đồng nghĩa** API I/O buffer ở tầng ứng dụng phải dùng kích thước ấy.
+Even when a provider reports `4096`:
+- Do not conclude a 1-byte file **definitely** costs exactly 4096 physical bytes.
+- Do not infer metadata consumption.
+- Do not conclude the file system lacks compression, sparse files, reflinks, or inline storage.
+- Do not infer `FileChannel.write`, `Files.write`, or `BufferedOutputStream` can only process 4096-byte chunks. Storage-layer block unit rules **do not mean** application-layer I/O buffer APIs must use that size.
 
-Khi dùng direct I/O hoặc tính toán alignment đặc thù, phải dựa vào **hợp đồng API và hệ điều hành cụ thể**. Không sử dụng `getBlockSize()` làm quy tắc alignment phổ quát cho mọi Java I/O.
+When using direct I/O or specialized alignment calculations, rely on **specific API and OS contracts**. Do not use `getBlockSize()` as a universal alignment rule for all Java I/O.
 
-## 4. Phân biệt bốn khái niệm thường bị trộn lẫn
+## 4. Distinguishing Four Frequently Conflated Concepts
 
-### 4.1. Kích thước logic (*logical file size*)
+### 4.1. Logical Size (*logical file size*)
 
-`Files.size(path)` cho biết kích thước tệp tính theo byte theo cách file system công bố. Ví dụ tệp thường có 5.000 byte dữ liệu, kích thước logic có thể là 5.000 byte.
+`Files.size(path)` reports file size in bytes as advertised by the file system. For example, a regular file with 5,000 bytes of data may have a logical size of 5,000 bytes.
 
-Nó **không tự cho biết**:
-- Có bao nhiêu byte/khối đã thực sự được cấp phát.
-- Bao nhiêu khối được chia sẻ với bản sao khác.
-- Có vùng thưa (*holes*) chưa cấp phát không.
-- Dữ liệu có được nén hoặc lưu nội tuyến không.
-- Metadata hay hệ thống snapshot có sử dụng thêm dung lượng không.
+By itself, it **does not tell you**:
+- How many bytes/blocks have actually been allocated.
+- How many blocks are shared with another copy.
+- Whether unallocated sparse regions (*holes*) exist.
+- Whether data is compressed or stored inline.
+- Whether metadata or snapshot systems consume extra space.
 
-### 4.2. Kích thước block (*reported block size*)
+### 4.2. Block Size (*reported block size*)
 
-`getBlockSize()` báo số byte trong một block theo file store. Nếu là 4096 byte, ta có thể dùng **4096** làm tham số cho **mô hình làm tròn giả định**. Con số đó không tự mô tả chiến lược cấp phát của từng tệp.
+`getBlockSize()` reports bytes per block according to the file store. If it is 4096 bytes, we can use **4096** as a parameter in a **hypothetical rounding model**. That number itself does not describe the allocation strategy of individual files.
 
-### 4.3. Kích thước làm tròn theo khối (*rounded model*)
+### 4.3. Block-Rounded Size (*rounded model*)
 
-Trong **một mô hình đơn giản** giả sử mọi byte dữ liệu phải chiếm các khối có kích thước cố định, mỗi tệp dùng khối riêng, không có nén, sparse, chia sẻ, lưu nội tuyến hoặc metadata:
+Under **a simplified model** assuming all data bytes must occupy fixed-size blocks, each file uses dedicated blocks, and there is no compression, sparsity, sharing, inline storage, or metadata:
 
 \[
 R(L,B)=\left\lceil\frac{L}{B}\right\rceil B
 \]
 
-Trong đó:
-- `L` = logical length, số byte của tệp, `L >= 0`.
-- `B` = block size giả định, `B > 0`.
-- `R` = số byte dữ liệu **làm tròn theo mô hình**, không phải quan sát allocation thực tế.
+Where:
+- `L` = logical length, file bytes, `L >= 0`.
+- `B` = assumed block size, `B > 0`.
+- `R` = data bytes **rounded under the model**, not an observation of real allocation.
 
-Với `L=0`, mô hình trả `0`. Điều này **không có nghĩa** một tệp rỗng chắc chắn không làm hệ thống tệp dùng bất kỳ byte metadata nào.
+For `L=0`, the model returns `0`. This **does not mean** creating an empty file definitely causes the file system to consume zero bytes of metadata.
 
-### 4.4. Dung lượng được cấp phát (*allocated / disk usage*)
+### 4.4. Allocated Space (*allocated / disk usage*)
 
-Đây là lượng dung lượng mà file system thực sự gán cho dữ liệu và có thể cho metadata, tùy phép đo cần thực hiện. Không có **một** phương thức Java SE `FileStore.getBlockSize()` nào trả trực tiếp lượng này cho một tệp.
+This is the amount of space the file system actually assigns to data and possibly metadata, depending on the desired measurement. There is no **single** Java SE `FileStore.getBlockSize()` method that directly returns this quantity for a file.
 
-Mức allocation thực còn chịu tác động của:
-- Cách provider/file system tổ chức dữ liệu và metadata.
-- Trạng thái extent, sparse regions và chiến lược delayed allocation.
-- Nén, deduplication, copy-on-write, snapshot hoặc clone.
-- Lưu trữ nội tuyến với tệp nhỏ và các tối ưu của file system.
-- Việc một khối dữ liệu có được nhiều tên/đối tượng tệp dùng chung hay không.
-- Thời điểm ghi, flush, quota, caching và các hoạt động đồng thời.
+Real allocation is also affected by:
+- How the provider/file system organizes data and metadata.
+- Extent state, sparse regions, and delayed allocation strategies.
+- Compression, deduplication, copy-on-write, snapshots, or clones.
+- Inline storage for small files and file system optimizations.
+- Whether a data block is shared across multiple names/file objects.
+- Write timing, flushes, quotas, caching, and concurrent operations.
 
-**Kết luận:** `L`, `B`, `R(L,B)` và allocation thực tế là các đại lượng **không được đánh đồng**.
+**Conclusion:** `L`, `B`, `R(L,B)`, and real allocation are quantities that **must not be equated**.
 
-## 5. Mô hình làm tròn theo khối: hữu ích nhưng có điều kiện
+## 5. Block-Rounding Model: Useful Yet Conditional
 
-Giả sử **chỉ để minh họa**, block size `B = 4096` byte:
+Assume **strictly for illustration** a block size `B = 4096` bytes:
 
-| Kích thước logic `L` | Số khối theo mô hình | `R(L,4096)` byte | Ý nghĩa |
+| Logical Size `L` | Modeled Blocks | `R(L,4096)` Bytes | Meaning |
 | ---: | ---: | ---: | --- |
-| 0 | 0 | 0 | Không cấp khối dữ liệu trong mô hình; metadata vẫn có thể tồn tại |
-| 1 | 1 | 4.096 | Làm tròn phần dữ liệu nhỏ hơn một khối |
-| 4.095 | 1 | 4.096 | Vẫn nằm trong một khối |
-| 4.096 | 1 | 4.096 | Bằng đúng một khối |
-| 4.097 | 2 | 8.192 | Vượt một khối đúng một byte |
-| 9.000 | 3 | 12.288 | Cần ba khối trong mô hình |
+| 0 | 0 | 0 | No data blocks allocated in model; metadata may still exist |
+| 1 | 1 | 4,096 | Rounds up data smaller than one block |
+| 4,095 | 1 | 4,096 | Still fits in one block |
+| 4,096 | 1 | 4,096 | Exactly one block |
+| 4,097 | 2 | 8,192 | Exceeds one block by one byte |
+| 9,000 | 3 | 12,288 | Needs three blocks in the model |
 
-Với một tệp có `L=4097` byte:
+For a file with `L=4097` bytes:
 
 ~~~text
-4097 / 4096 = 1 khối đầy + 1 byte dư
+4097 / 4096 = 1 full block + 1 remainder byte
 
-Theo mô hình:
-  1 khối đầy + 1 khối cho phần dư = 2 khối
-  2 × 4096 = 8192 byte
+Under the model:
+  1 full block + 1 block for remainder = 2 blocks
+  2 × 4096 = 8192 bytes
 ~~~
 
-Đó là phép tính về **làm tròn dung lượng dữ liệu giả định**, không phải lời khẳng định ổ đĩa thật đang sử dụng chính xác 8192 byte.
+That is a calculation of **hypothetical data-space rounding**, not an assertion that the real disk is using exactly 8192 bytes.
 
-### Hai tệp nhỏ và một tệp ghép
+### Two Small Files vs. One Combined File
 
-Với block size giả định 4096:
-- Hai tệp riêng, mỗi tệp 1 byte: `4096 + 4096 = 8192` byte **trong mô hình**.
-- Một tệp chứa chung 2 byte: `4096` byte **trong mô hình**.
+With an assumed 4096 block size:
+- Two separate files, 1 byte each: `4096 + 4096 = 8192` bytes **in the model**.
+- One file holding both 2 bytes: `4096` bytes **in the model**.
 
-Sự khác biệt mô hình giúp hiểu **internal fragmentation** khi không gian được cấp theo khối riêng biệt. Tuy nhiên:
-- Một file system có thể lưu dữ liệu rất nhỏ theo cách khác.
-- Các file có thể dùng chung block hoặc chia sẻ extent trong cơ chế đặc biệt.
-- Metadata của **hai file** không nhất thiết bằng metadata của **một file**.
-- Một kho lưu trữ object, hệ thống tệp mạng hoặc backend ảo hóa có thể có cách hạch toán khác hoàn toàn.
+The model difference helps explain **internal fragmentation** when space is assigned in separate blocks. However:
+- A file system may store very small data differently.
+- Files may share blocks or extents under special mechanisms.
+- Metadata for **two files** does not necessarily match metadata for **one file**.
+- Object stores, network file systems, or virtualized backends may account space completely differently.
 
-Vì vậy, không dùng ví dụ làm tròn để tuyên bố chắc chắn rằng **gộp hai file sẽ tiết kiệm đúng 4096 byte** trong mọi môi trường.
+Hence, do not use rounding examples to claim for certain that **merging two files will save exactly 4096 bytes** in every environment.
 
-### Điều kiện sử dụng một ước lượng
+### Conditions for Using an Estimate
 
-Nếu bài toán chỉ yêu cầu **ước lượng giáo dục hoặc mô hình kế hoạch có giả định** và bạn biết cấu trúc cấp phát phù hợp, `R(L,B)` có thể giúp giải thích độ lệch do làm tròn. Nhưng hãy công bố rõ:
-1. Đây là **mô hình giả định**, không phải số liệu đo.
-2. Giá trị `B` lấy từ cấu hình hay `getBlockSize()`.
-3. Những cơ chế file system đã bị **loại khỏi mô hình**.
-4. Không dùng ước lượng đó làm **bảo đảm capacity/quota** hoặc cơ sở hạch toán chính xác.
+If a problem only calls for an **educational estimate or assumption-based planning model** and you know the allocation structure fits, `R(L,B)` can help explain rounding overhead. Clearly state:
+1. This is a **hypothetical model**, not measured data.
+2. Whether `B` comes from configuration or `getBlockSize()`.
+3. Which file system mechanisms were **excluded from the model**.
+4. Do not use that estimate as a **capacity/quota guarantee** or exact billing basis.
 
-## 6. Vì sao công thức làm tròn không phản ánh allocation thực tế?
+## 6. Why Doesn't the Rounding Formula Reflect Actual Allocation?
 
-### 6.1. Sparse file: logical size lớn, dữ liệu thực có thể ít
+### 6.1. Sparse Files: Large Logical Size, Possibly Little Real Data
 
-Một **sparse file** có những vùng logic chưa thực sự được lưu bằng block dữ liệu vật lý. Chương trình có thể thấy độ dài logic rất lớn, nhưng nhiều đoạn chưa được cấp phát khối theo cách thông thường.
+A **sparse file** has logical regions that are not actually backed by physical data blocks. A program may see a huge logical length while many segments have not been allocated blocks in the usual way.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ~~~text
 Logical file length: 1 GiB
-Một số vùng có dữ liệu; nhiều vùng là lỗ thưa (holes).
-Dung lượng thực được cấp phát có thể thấp hơn nhiều so với 1 GiB.
+Some regions have data; many regions are sparse holes.
+Actual allocated space may be much lower than 1 GiB.
 ~~~
 
-**Không suy ra chính xác số byte cấp phát từ ví dụ này.** Mức tiết kiệm phụ thuộc file system, cách tạo tệp và thao tác ghi. `Files.size(path)` phản ánh chiều dài logic, không phải bản đồ extent.
+**Do not deduce exact allocated bytes from this example.** Savings depend on the file system, how the file was created, and write operations. `Files.size(path)` reflects logical length, not an extent map.
 
-### 6.2. Nén dữ liệu: kích thước logic không bằng byte sau nén
+### 6.2. Data Compression: Logical Size Differs from Post-Compression Bytes
 
-Một file system có thể nén dữ liệu trước khi lưu. Một tệp chứa các byte lặp lại có thể có kích thước logic rất lớn nhưng số byte thực được cấp phát ít hơn mô hình không nén.
+A file system may compress data before storing it. A file containing repetitive bytes can have a very large logical size while allocated bytes are fewer than in an uncompressed model.
 
-Ngược lại, metadata hoặc cơ chế lưu trữ bổ sung vẫn có thể tạo overhead. `getBlockSize()` **không cho biết tỉ lệ nén** hoặc lượng byte sau nén.
+Conversely, metadata or extra storage mechanisms can still create overhead. `getBlockSize()` **does not tell you the compression ratio** or post-compression byte count.
 
-### 6.3. Copy-on-write, reflink và deduplication
+### 6.3. Copy-on-Write, Reflink, and Deduplication
 
-Một số hệ thống cho phép nhiều bản sao logic **chia sẻ chung các extent hoặc block**. Hai tệp nhìn riêng có cùng kích thước logic, nhưng byte thực phải cấp thêm cho bản sao thứ hai có thể thấp hơn so với việc sao chép toàn bộ dữ liệu.
+Some systems allow multiple logical copies to **share common extents or blocks**. Two files appear separate with identical logical sizes, yet extra physical bytes needed for the second copy can be less than copying all data.
 
-Khi một bản sao được sửa, copy-on-write có thể dẫn đến cấp phát thêm. Vì vậy:
-- Không cộng đơn giản `R(L,B)` của mọi tệp rồi coi đó là lượng dung lượng vật lý duy nhất.
-- Không cố phân bổ “mỗi block vật lý thuộc riêng đúng một file” nếu file system có chia sẻ.
-- Không xem chênh lệch giữa hai lần đọc dung lượng rảnh là một phép đo riêng tư hoàn hảo cho tệp vừa copy.
+When one copy is modified, copy-on-write can trigger additional allocation. Therefore:
+- Do not blindly sum `R(L,B)` across all files and treat it as exclusive physical space.
+- Do not try to assign "each physical block belongs exclusively to one file" when the file system supports sharing.
+- Do not treat the difference between two free-space reads as a clean isolated measurement of a just-copied file.
 
-### 6.4. Inline data, metadata và chi phí cấu trúc
+### 6.4. Inline Data, Metadata, and Structural Overhead
 
-Một số file system có thể lưu dữ liệu nhỏ **nội tuyến trong metadata** thay vì cấp một data block thông thường. Ngược lại, một tệp còn có thể cần các cấu trúc metadata, extent tree, index, ACL hoặc thông tin quản lý khác.
+Some file systems store small data **inline inside metadata** instead of allocating a normal data block. Conversely, a file may also need metadata structures, extent trees, indexes, ACLs, or other management data.
 
-Mô hình `ceil(L/B) × B`:
-- Có thể **ước lượng cao hơn** dung lượng data block thực trong cơ chế inline/sparse/nén.
-- Có thể **ước lượng thấp hơn** khi tính toàn bộ footprint bao gồm metadata/overhead.
-- Không chỉ ra cách hạch toán block dùng chung và snapshot.
+The `ceil(L/B) × B` model:
+- Can **overestimate** real data-block space under inline/sparse/compression mechanisms.
+- Can **underestimate** the total footprint including metadata/overhead.
+- Does not account for shared blocks and snapshots.
 
-### 6.5. Delayed allocation và các thời điểm quan sát
+### 6.5. Delayed Allocation and Observation Timing
 
-Một số hệ thống trì hoãn quyết định cấp phát vật lý đến khi dữ liệu được đẩy xuống tầng lưu trữ. Ngay sau `write`, thống kê có thể chưa phản ánh cách cấp phát cuối cùng.
+Some systems defer physical allocation decisions until data is flushed to the storage layer. Right after a `write`, statistics may not yet reflect final allocation.
 
-Dữ liệu có thể bị thay đổi bởi các luồng khác, tiến trình khác hoặc hoạt động nền. Cho nên việc đọc thông số ở hai thời điểm gần nhau **không mặc nhiên phản ánh chỉ một phép ghi** mà chương trình thực hiện.
+Data can also be altered by other threads, processes, or background activities. Thus reading metrics at two close points in time **does not automatically reflect solely the single write** executed by your program.
 
-### 6.6. Provider trừu tượng, ổ đĩa mạng và cloud
+### 6.6. Abstract Providers, Network Drives, and Cloud Storage
 
-`FileStore` là một abstraction của Java NIO. Đối với file system mạng, container, mount ảo hoặc provider tùy chỉnh, cách báo block size và hạch toán dung lượng có thể khác so với cách người học hình dung về ổ đĩa vật lý.
+`FileStore` is a Java NIO abstraction. For network file systems, containers, virtual mounts, or custom providers, how block size is reported and space accounted can differ from a learner's mental model of a physical disk.
 
-Nếu provider không hỗ trợ `getBlockSize()`, phương thức có thể ném `UnsupportedOperationException`. **Không tự thay bằng 4096 rồi tuyên bố đó là kích thước khối thật.**
+If a provider does not support `getBlockSize()`, the method can throw `UnsupportedOperationException`. **Do not substitute 4096 and declare it the real block size.**
 
-## 7. Chương trình Java 17+ hoàn chỉnh: mô hình và thông tin FileStore
+## 7. Complete Java 17+ Program: Model and FileStore Info
 
-Chương trình sau tách **hai việc**:
-- Phép tính giả định với block size cố định `4096` để stdout **tái lập được**.
-- Phép tra cứu `FileStore` thực nếu truyền thêm một `Path`, với kết quả **phụ thuộc hệ thống**; không trộn nó vào kết quả chuẩn.
+The following program separates **two tasks**:
+- Hypothetical calculations with a fixed block size of `4096` so stdout is **reproducible**.
+- A real `FileStore` lookup if a `Path` argument is passed, with **system-dependent** output kept separate from standard output.
 
-Tạo tệp **FileStoreAllocationLimitsDemo.java**:
+Create **FileStoreAllocationLimitsDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -256,7 +256,7 @@ import java.nio.file.Path;
 
 public class FileStoreAllocationLimitsDemo {
 
-    // Đây là số byte làm tròn THEO MÔ HÌNH, không phải disk usage.
+    // This is MODEL-rounded bytes, not disk usage.
     static long roundedModel(long logicalBytes, long blockBytes) {
         if (logicalBytes < 0 || blockBytes <= 0) {
             throw new IllegalArgumentException(
@@ -271,7 +271,7 @@ public class FileStoreAllocationLimitsDemo {
             blockCount = Math.addExact(blockCount, 1);
         }
 
-        // Bắt ArithmeticException nếu kết quả vượt phạm vi long.
+        // Catch ArithmeticException if result exceeds long range.
         return Math.multiplyExact(blockCount, blockBytes);
     }
 
@@ -330,7 +330,7 @@ public class FileStoreAllocationLimitsDemo {
         System.out.println("two 1-byte files model = " + twoFiles);
         System.out.println("one 2-byte file model = " + oneFile);
 
-        // Tùy chọn: chỉ khi có đối số Path.
+        // Optional: only when a Path argument is given.
         if (args.length > 0) {
             inspectRealStore(Path.of(args[0]));
         }
@@ -338,14 +338,14 @@ public class FileStoreAllocationLimitsDemo {
 }
 ~~~
 
-Biên dịch và chạy mô hình bằng **JDK 17 trở lên**:
+Compile and run the model with **JDK 17 or later**:
 
 ~~~bash
 javac FileStoreAllocationLimitsDemo.java
 java FileStoreAllocationLimitsDemo
 ~~~
 
-**Đầu ra chính xác khi KHÔNG truyền đối số:**
+**Exact output when NO arguments are passed:**
 
 ~~~text
 === Illustrative rounding model ===
@@ -360,45 +360,45 @@ two 1-byte files model = 8192
 one 2-byte file model = 4096
 ~~~
 
-Để thử đọc thông số thực của thư mục làm việc hiện tại:
+To try reading real parameters of the current working directory:
 
 ~~~bash
 java FileStoreAllocationLimitsDemo .
 ~~~
 
-**Kết quả của lệnh có đối số `.` thay đổi theo hệ điều hành, file system, mount, quota và provider.** Nó sẽ in thông tin như tên/type store, block size nếu được hỗ trợ, tổng/usable/unallocated space và nhận định rằng lượng byte cấp phát **cho từng tệp** chưa được đo. Không có một bảng số chính xác hợp lệ cho mọi máy.
+**The output of the command with argument `.` varies by OS, file system, mount, quota, and provider.** It prints store name/type, block size if supported, total/usable/unallocated space, and states that allocated bytes **per file** were not measured. No single table of exact numbers holds on every machine.
 
-Nếu provider không hỗ trợ `getBlockSize()`, chương trình in thông báo `unsupported` thay vì giả định 4096. Nếu phép lấy `FileStore` hoặc đọc dung lượng phát sinh `IOException`, chương trình để lỗi truyền ra theo khai báo `throws IOException`.
+If the provider does not support `getBlockSize()`, the program prints `unsupported` instead of assuming 4096. If `Files.getFileStore` or space reads throw `IOException`, the program lets the error propagate per `throws IOException`.
 
-### Giải thích mã và ý nghĩa phép tính
+### Code Explanation and Calculation Meaning
 
-1. `roundedModel` kiểm tra `logicalBytes >= 0`, `blockBytes > 0`. Hai điều kiện này tránh kích thước vô nghĩa và chia cho 0.
-2. Thay vì dùng ngay `(logicalBytes + blockBytes - 1) / blockBytes` (có thể **tràn `long`** khi cộng), hàm tính thương và số dư, cộng thêm một khối khi có dư.
-3. `Math.addExact` và `Math.multiplyExact` phát hiện phép tính vượt phạm vi số nguyên `long`, thay vì âm thầm nhận giá trị sai.
-4. Với `B=4096`, file logic 1 byte được mô hình hóa thành 4096 byte dữ liệu; 4097 byte thành 8192 byte.
-5. Tổng `28672` là **tổng số byte theo mô hình** cho năm độ dài đã cho, không phải lượng byte đã được cấp phát cho năm tệp thật.
-6. `Files.getFileStore(path)` nhận diện store của đường dẫn, không tự cấp phát byte hay tạo tệp.
-7. `FileStore.getBlockSize()` có thể được hỗ trợ hoặc không. `getTotalSpace`, `getUsableSpace`, `getUnallocatedSpace` phản ánh thông số ở **cấp store**, không trả allocation riêng của tệp.
-8. `Files.isRegularFile(path)` là bước kiểm tra loại file để tránh dùng kích thước các đối tượng đặc biệt như một con số có nghĩa chung. Lời gọi này là phép kiểm tra theo thời điểm; đường dẫn có thể bị thay đổi đồng thời.
-9. Câu cuối `per-file allocated bytes = not measured` cố ý khẳng định ranh giới: chương trình **không đo allocation vật lý** bằng mô hình làm tròn.
+1. `roundedModel` checks `logicalBytes >= 0` and `blockBytes > 0`. These two conditions avoid nonsensical sizes and division by zero.
+2. Instead of directly using `(logicalBytes + blockBytes - 1) / blockBytes` (which can **overflow `long`** during addition), the function computes quotient and remainder and adds one block when there is a remainder.
+3. `Math.addExact` and `Math.multiplyExact` detect integer calculations exceeding `long` range instead of silently accepting wrong values.
+4. With `B=4096`, a 1-byte logical file is modeled as 4096 data bytes; 4097 bytes becomes 8192 bytes.
+5. The sum `28672` is the **sum of modeled bytes** for the five given lengths, not bytes allocated for five real files.
+6. `Files.getFileStore(path)` identifies the path's store without allocating bytes or creating files.
+7. `FileStore.getBlockSize()` may or may not be supported. `getTotalSpace`, `getUsableSpace`, and `getUnallocatedSpace` reflect **store-level** metrics, not per-file allocation.
+8. `Files.isRegularFile(path)` checks file type to avoid using special-object sizes as general numbers. This call is a point-in-time check; the path can be modified concurrently.
+9. The final line `per-file allocated bytes = not measured` intentionally states the boundary: the program **does not measure physical allocation** using the rounding model.
 
-**Tính portable:** ví dụ không yêu cầu quyền ghi vào ổ đĩa, không tạo file lớn và không giả định hệ thống có sparse file hoặc provider hỗ trợ một thuộc tính hệ điều hành riêng.
+**Portability:** the example requires no disk write permissions, creates no huge files, and assumes neither sparse file support nor OS-specific attributes.
 
-## 8. Lỗi số học khi ước lượng từ block size
+## 8. Arithmetic Pitfalls When Estimating from Block Size
 
-Công thức đơn giản thường gặp:
+Common simple formula:
 
 ~~~java
 long rounded = ((size + blockSize - 1) / blockSize) * blockSize;
 ~~~
 
-Đây là **đoạn minh họa**, không phải lời khuyên dùng trực tiếp cho mọi `long`. Nó dễ sai theo hai hướng:
+This is an **illustrative snippet**, not a recommendation for arbitrary `long` values. It fails in two ways:
 
-1. Nếu `size + blockSize - 1` vượt `Long.MAX_VALUE`, phép cộng có thể **tràn số** trước phép chia.
-2. Nếu `blockSize <= 0`, phép tính có thể sai hoặc chia cho 0.
-3. Ngay cả khi số học không tràn, kết quả vẫn chỉ là **rounded model**.
+1. If `size + blockSize - 1` exceeds `Long.MAX_VALUE`, addition can **overflow** before division.
+2. If `blockSize <= 0`, the calculation can be wrong or divide by 0.
+3. Even without arithmetic overflow, the result remains merely a **rounded model**.
 
-Một cách an toàn về tràn số cho `long` không âm:
+An overflow-safe version for non-negative `long`:
 
 ~~~java
 static long roundUpAssumingBlocks(long size, long blockSize) {
@@ -415,258 +415,258 @@ static long roundUpAssumingBlocks(long size, long blockSize) {
 }
 ~~~
 
-`Math.multiplyExact` ném `ArithmeticException` nếu kết quả làm tròn thực sự **không biểu diễn được bằng `long`**. Đây là hướng xử lý tốt hơn việc trả ra một số âm như thể nó là số byte hợp lệ.
+`Math.multiplyExact` throws `ArithmeticException` if the rounded result genuinely **cannot be represented as a `long`**. That is better than returning a negative number as if it were a valid byte count.
 
-**Vẫn không phải số byte thực tế của tệp.** Bài học chủ yếu là diễn đạt đúng **giả định**, rồi mới quan tâm đến việc tính toán an toàn.
+**Still not actual file bytes.** The lesson's primary focus is stating **assumptions** accurately first, and then computing safely.
 
-### Khi cộng mô hình của nhiều tệp
+### When Summing the Model Across Multiple Files
 
-Với một danh sách độ dài file, có thể tổng các `roundUpAssumingBlocks`. Nhưng điều đó chỉ có ý nghĩa nếu:
-- Mỗi file được mô hình hóa là dùng khối riêng.
-- Các file không chia sẻ extent.
-- Các file không bị nén hoặc cấp phát sparse.
-- Không có metadata hoặc các chi phí khác trong số đo cần trả lời.
+Given a list of file lengths, you can sum `roundUpAssumingBlocks`. However, that only makes sense if:
+- Each file is modeled as using dedicated blocks.
+- Files do not share extents.
+- Files are not compressed or sparsely allocated.
+- Metadata and other overhead are excluded from the metric being answered.
 
-Đối với hệ thống hỗ trợ hard link, copy-on-write hoặc deduplication, “cộng dung lượng của từng file” còn gặp câu hỏi **đếm block dùng chung thế nào**. Hệ thống quản lý phải có chính sách kế toán rõ ràng, thay vì coi phép cộng này là một đại lượng vật lý duy nhất.
+For systems supporting hard links, copy-on-write, or deduplication, "summing per-file space" also raises the question of **how shared blocks are counted**. The management system must have an explicit accounting policy rather than treating this sum as a single unique physical quantity.
 
-## 9. Vì sao `getUsableSpace()` không xác nhận được công thức?
+## 9. Why Can't `getUsableSpace()` Validate the Formula?
 
-Một người học có thể thử:
+A learner might try:
 
 ~~~java
 long before = store.getUsableSpace();
 
-// Ghi một tệp vào file store...
+// Write a file to the file store...
 
 long after = store.getUsableSpace();
 long delta = before - after;
 ~~~
 
-Đây là đoạn **minh họa không độc lập**: biến `store` phải được khai báo và thao tác ghi tệp phải được xác định.
+This is a **non-standalone illustrative snippet**: `store` must be declared and the file write operation defined.
 
-Sai lầm là coi `delta` luôn bằng **allocation byte của tệp vừa tạo**.
+The mistake is treating `delta` as always equal to the **allocated bytes of the newly created file**.
 
-Những nguyên nhân khiến chênh lệch không đáng tin tuyệt đối:
-- Tiến trình khác cũng có thể ghi hoặc xóa dữ liệu giữa hai lần đo.
-- Có thể có quota, reserved space hoặc chính sách quyền của hệ thống.
-- File system có cơ chế cache/delayed allocation hoặc snapshot.
-- Việc tạo tệp có thể thêm metadata riêng.
-- Một file mới có thể dùng các block được chia sẻ hoặc nén.
-- Các lời gọi về free/usable space chỉ phản ánh **ảnh chụp tại thời điểm gọi**.
+Reasons the difference is not strictly reliable:
+- Other processes may also write or delete data between the two measurements.
+- Quotas, reserved space, or system permission policies may apply.
+- The file system may have caching/delayed allocation or snapshots.
+- Creating a file may add separate metadata.
+- A new file may use shared or compressed blocks.
+- Free/usable space calls reflect only **snapshots at call time**.
 
-Theo Java API, `getUsableSpace()` và `getUnallocatedSpace()` mang tính **gợi ý**, không bảo đảm rằng bạn có thể sử dụng phần lớn hoặc toàn bộ các byte được báo cáo; thông số có thể nhanh chóng mất chính xác khi I/O bên ngoài thay đổi hệ thống.
+Per the Java API, `getUsableSpace()` and `getUnallocatedSpace()` are **hints**, not guarantees that you can use most or all of the reported bytes; metrics can quickly become inaccurate as external I/O modifies the system.
 
-**Không nên dùng `getUsableSpace()` như một lời hứa “ghi được N byte chắc chắn thành công”.** Một thao tác ghi thực vẫn có thể thất bại vì quota, quyền, dung lượng, cấu hình hay lỗi I/O khác.
+**Do not use `getUsableSpace()` as a promise "writing N bytes will definitely succeed".** An actual write operation can still fail due to quotas, permissions, space, configuration, or other I/O errors.
 
-### Phân biệt ba loại câu hỏi về dung lượng
+### Distinguishing Three Kinds of Space Questions
 
-| Câu hỏi | Thông tin nên xem | Giới hạn |
+| Question | Info to Check | Limitation |
 | --- | --- | --- |
-| “Tệp có bao nhiêu byte logic?” | `Files.size(path)` với regular file | Không cho biết byte thực cấp phát |
-| “Store báo một block có bao nhiêu byte?” | `Files.getFileStore(path).getBlockSize()` | Có thể không hỗ trợ; không là allocation per-file |
-| “JVM hiện có thể sử dụng khoảng bao nhiêu dung lượng?” | `getUsableSpace()` | Chỉ là hint ở một thời điểm; không đảm bảo ghi thành công |
-| “Tổng dung lượng store là bao nhiêu?” | `getTotalSpace()` | Không phải kích thước một file |
-| “Có bao nhiêu byte chưa cấp phát trên store?” | `getUnallocatedSpace()` | Không đồng nghĩa còn có thể ghi toàn bộ dưới mọi quota/quyền |
-| “Tệp X thực sự chiếm bao nhiêu byte?” | API/thuộc tính hoặc công cụ chuyên biệt của filesystem | Không được Java SE bảo đảm bằng `getBlockSize` + `Files.size` |
+| "How many logical bytes does the file have?" | `Files.size(path)` for regular files | Does not reveal actual allocated bytes |
+| "How many bytes per block does the store report?" | `Files.getFileStore(path).getBlockSize()` | May be unsupported; not per-file allocation |
+| "Roughly how much space can the JVM currently use?" | `getUsableSpace()` | Only a point-in-time hint; does not guarantee write success |
+| "What is the store's total capacity?" | `getTotalSpace()` | Not a single file's size |
+| "How many unallocated bytes are on the store?" | `getUnallocatedSpace()` | Does not mean all of it is writable under all quotas/permissions |
+| "How many bytes does file X actually occupy?" | Filesystem-specific API/attribute or specialized tool | Not guaranteed by Java SE via `getBlockSize` + `Files.size` |
 
-## 10. Muốn đo dung lượng cấp phát thật thì làm thế nào?
+## 10. How Do You Measure Real Allocated Space?
 
-**Bắt đầu bằng cách xác định chính xác câu hỏi:**
-- Bạn muốn **logical bytes** của một file?
-- Muốn **data blocks allocated** của file đó?
-- Muốn tính cả **metadata**?
-- Muốn **bytes charged to a quota**?
-- Muốn **marginal cost** khi copy hoặc xóa file?
-- Muốn biết dung lượng **còn có thể ghi** cho một tài khoản?
+**Start by defining the exact question:**
+- Do you want **logical bytes** of a file?
+- Do you want **data blocks allocated** for that file?
+- Do you want to include **metadata**?
+- Do you want **bytes charged to a quota**?
+- Do you want the **marginal cost** of copying or deleting a file?
+- Do you want to know space **still writable** for an account?
 
-Những đại lượng này không nhất thiết trùng nhau.
+These quantities do not necessarily coincide.
 
-### 10.1. Dùng API/thuộc tính đặc thù file system khi cần
+### 10.1. Use File-System-Specific APIs/Attributes When Needed
 
-Một số hệ điều hành/file system cung cấp thống kê block cấp phát hoặc độ dài vật lý qua các API ngoài Java SE. Ví dụ hệ thống dạng Unix có thể cung cấp thống kê block trong kết quả file status, và một số công cụ hệ điều hành hiển thị **allocated size** khác với logical size.
+Some OSes/file systems expose allocated block statistics or physical length via APIs outside Java SE. For example, Unix-like systems can expose block counts in file status results, and some OS utilities display **allocated size** separately from logical size.
 
-Tuy nhiên:
-- Không có một thuộc tính **portable được cam kết trên mọi `FileSystemProvider`** trong Java SE chỉ bằng `FileStore.getBlockSize`.
-- Tên attribute, đơn vị tính, hành vi với symbolic link và quyền truy cập có thể khác nhau.
-- Nếu block/extent được chia sẻ, số liệu per-file có thể không biểu thị đúng **dung lượng tăng thêm do file**.
-- Đối với cloud/network storage, dữ liệu ghi nợ theo quota/billing có thể khác thống kê lưu trữ tại một thời điểm.
+However:
+- There is no **portable attribute guaranteed across all `FileSystemProvider`s** in Java SE solely through `FileStore.getBlockSize`.
+- Attribute names, measurement units, symbolic-link behavior, and access permissions can vary.
+- If blocks/extents are shared, per-file metrics may not accurately express **incremental space added by the file**.
+- For cloud/network storage, quota/billing figures can differ from point-in-time storage metrics.
 
-Nếu cần số liệu đáng tin cho hệ thống cụ thể, hãy chọn API thống kê được file system/provider đó hỗ trợ, ghi rõ đơn vị tính và kiểm thử trên **đúng môi trường triển khai**. Tránh sử dụng tên attribute “unix” hoặc lệnh shell của một hệ điều hành rồi coi đó là chuẩn chung của Java.
+If reliable numbers are needed for a specific system, pick statistics APIs supported by that file system/provider, document units clearly, and test on the **actual deployment environment**. Avoid using `"unix"` attribute names or one OS's shell commands and treating them as a Java-wide standard.
 
-### 10.2. Đo mức thay đổi của một workload có kiểm soát
+### 10.2. Measuring Change Over a Controlled Workload
 
-Trong một môi trường thử nghiệm được cô lập, có thể đo các chỉ số cấp file store trước/sau một workload và so sánh với dữ liệu đo từ OS. Nhưng vẫn phải ghi rõ:
-- Mức đo theo thời điểm, có thể có tác động từ tiến trình ngoài và hoạt động nền.
-- Workload có thể tạo cả metadata.
-- Số liệu có thể phụ thuộc nén, snapshot, quota, flush và thời điểm đồng bộ.
-- Kết quả không tự động áp dụng sang một file system khác.
+In an isolated test environment, you can measure store-level metrics before/after a workload and compare against OS tools. Still, note explicitly:
+- Measurements are point-in-time and subject to external processes and background activity.
+- Workloads can also create metadata.
+- Figures can depend on compression, snapshots, quotas, flushes, and sync timing.
+- Results do not automatically transfer to another file system.
 
-Đây là **phương pháp thử nghiệm phục vụ đánh giá**, không phải thuật toán xác định allocation chính xác chỉ từ `getBlockSize`.
+This is an **experimental evaluation method**, not an exact allocation-determination algorithm from `getBlockSize` alone.
 
-### 10.3. Đối với bài toán giới hạn dung lượng/quota
+### 10.3. For Space/Quota Limit Requirements
 
-Nếu phải giới hạn tổng dữ liệu do ứng dụng nhận:
-1. Dùng **kích thước logic** hoặc **tổng số byte được chấp nhận** làm chỉ số nghiệp vụ khi chính sách nói về upload/download size.
-2. Với quota của hệ thống lưu trữ, dựa vào API quota hoặc thống kê thực tế của backend, không tự thay thế bằng `ceil(L/B) × B`.
-3. Kiểm tra điều kiện trước thao tác ghi nếu hữu ích, **nhưng vẫn xử lý lỗi tại chính thao tác ghi**.
-4. Không hứa hẹn dung lượng trống tồn tại cho tới lúc ghi xong; có thể bị thay đổi đồng thời.
+If you must cap total data accepted by an application:
+1. Use **logical size** or **total accepted bytes** as the business metric when policy speaks of upload/download size.
+2. For storage system quotas, rely on quota APIs or actual backend statistics instead of substituting `ceil(L/B) × B`.
+3. Check preconditions before writing if helpful, **yet still handle errors at the write operation itself**.
+4. Do not promise free space persists until writing finishes; it can change concurrently.
 
-## 11. Block size có giúp tối ưu I/O không?
+## 11. Does Block Size Help Optimize I/O?
 
-**Có thể là một tín hiệu**, nhưng cần đặt đúng bối cảnh.
+**It can be a signal**, provided it is placed in the right context.
 
-Giả sử `getBlockSize()` báo 4096 byte. Điều này **không yêu cầu** mọi lần gọi:
+Suppose `getBlockSize()` reports 4096 bytes. This **does not require** every call to:
 
 ~~~java
 Files.write(path, bytes);
 ~~~
 
-hoặc
+or:
 
 ~~~java
 channel.write(buffer);
 ~~~
 
-phải có `bytes.length` hay `buffer.remaining()` là bội của 4096. Những ví dụ chỉ là lời gọi minh họa với biến `path`, `bytes`, `channel`, `buffer` đã được khai báo; API Java I/O thông thường có hợp đồng riêng về lượng dữ liệu đọc/ghi.
+to have `bytes.length` or `buffer.remaining()` be a multiple of 4096. These are only illustrative calls with `path`, `bytes`, `channel`, and `buffer` already declared; standard Java I/O APIs have their own contracts for bytes read/written.
 
-Một số ngữ cảnh direct I/O đặc thù có các ràng buộc alignment của hệ điều hành/provider. **Không suy ra các ràng buộc đó cho tất cả các `FileChannel` từ mỗi giá trị `getBlockSize()`**.
+Certain specialized direct-I/O contexts have OS/provider alignment constraints. **Do not infer those constraints for all `FileChannel`s from `getBlockSize()` alone**.
 
-Để tối ưu thực tế:
-- Dùng buffer theo nhu cầu của ứng dụng và API đang dùng.
-- Benchmark với loại file, kích thước dữ liệu và môi trường triển khai thực.
-- Đừng giả định buffer bằng đúng block size luôn nhanh nhất.
-- Phân biệt **kích thước file system block**, **page cache**, **sector/physical device**, **I/O request size** và **application buffer**.
+For practical optimization:
+- Choose buffers based on application needs and the API in use.
+- Benchmark with real file types, data sizes, and deployment environments.
+- Do not assume a buffer equal to block size is always fastest.
+- Distinguish **file system block size**, **page cache**, **sector/physical device**, **I/O request size**, and **application buffer**.
 
-Chủ đề của bài vẫn là **giới hạn suy đoán allocation**; tối ưu I/O là một ứng dụng phụ cần kiểm chứng độc lập.
+This lesson's core topic remains **limits of inferring allocation**; I/O optimization is a secondary application requiring independent verification.
 
-## 12. Các lỗi và hiểu lầm phổ biến
+## 12. Common Mistakes and Misconceptions
 
-### Lỗi 1 — “FileStore báo 4096 thì file 1 byte chắc chắn chiếm 4096 byte”
+### Mistake 1 — "If FileStore reports 4096, a 1-byte file definitely occupies 4096 bytes"
 
-Không thể kết luận chắc chắn. `4096` là block size được báo cáo, không phải thống kê allocation riêng của file. Sparse/nén/inline/shared blocks/metadata có thể làm số thực khác.
+You cannot conclude that for certain. `4096` is the reported block size, not per-file allocation stats. Sparse/compressed/inline/shared blocks/metadata can make the actual number differ.
 
-### Lỗi 2 — “`Files.size(file)` là số byte trên đĩa”
+### Mistake 2 — "`Files.size(file)` is bytes on disk"
 
-Không. Nó mô tả kích thước logic. Java API nêu rõ kích thước có thể khác kích thước thực trên file system khi có nén, sparse file hoặc những lý do khác.
+No. It describes logical size. The Java API states clearly that size can differ from actual file system size due to compression, sparse files, or other reasons.
 
-### Lỗi 3 — “Cứ lấy `ceil(Files.size/B) × B` là được kết quả chính xác”
+### Mistake 3 — "Just taking `ceil(Files.size/B) × B` gives the exact result"
 
-Chỉ đúng **trong mô hình đã giả định**. Không có cam kết Java SE rằng mọi provider dùng block size báo cáo làm đơn vị cấp phát riêng cho mọi byte dữ liệu của từng tệp.
+Only valid **within the assumed model**. Java SE provides no guarantee that every provider uses the reported block size as a dedicated allocation unit for every data byte of each file.
 
-### Lỗi 4 — “Kết quả 0 byte theo mô hình nghĩa là tạo tệp rỗng không tốn bộ nhớ”
+### Mistake 4 — "A 0-byte model result means creating an empty file uses no storage"
 
-Không. Mô hình chỉ tính data blocks theo độ dài logic. Một tệp rỗng vẫn có thể cần metadata và các cấu trúc quản lý khác.
+No. The model only counts data blocks based on logical length. An empty file can still require metadata and other management structures.
 
-### Lỗi 5 — “`getBlockSize()` luôn hỗ trợ trên mọi FileStore”
+### Mistake 5 — "`getBlockSize()` is always supported on every FileStore"
 
-Không. Phương thức có thể ném `UnsupportedOperationException`. Code production cần xử lý trường hợp không có thông tin.
+No. The method can throw `UnsupportedOperationException`. Production code must handle missing info.
 
-### Lỗi 6 — “Nếu không hỗ trợ thì mặc định 4096”
+### Mistake 6 — "If unsupported, default to 4096"
 
-Một giả định tùy ý có thể hữu ích **chỉ khi được ghi rõ là giả định của mô hình**. Không được báo “measured block size = 4096” khi provider không trả được thông tin.
+An arbitrary assumption is helpful **only when clearly labeled as a model assumption**. Never report "measured block size = 4096" when the provider could not return the info.
 
-### Lỗi 7 — “`getUsableSpace()` là dung lượng còn chắc chắn có thể ghi”
+### Mistake 7 — "`getUsableSpace()` is space guaranteed writable"
 
-Không. Đây là thông tin gợi ý và có thể thay đổi ngay sau phép đọc; chính thao tác ghi vẫn có thể thất bại.
+No. It is an advisory hint that can change right after reading; the write operation itself can still fail.
 
-### Lỗi 8 — “Hiệu hai lần đo usable space là allocation của một tệp”
+### Mistake 8 — "The difference between two usable space reads is a file's allocation"
 
-Không nhất thiết. Nó có thể chịu ảnh hưởng bởi metadata, những tiến trình khác, quota, caching, snapshot hoặc cơ chế chia sẻ dữ liệu.
+Not necessarily. It can be affected by metadata, other processes, quotas, caching, snapshots, or data-sharing mechanisms.
 
-### Lỗi 9 — “Hai file mỗi file 1 byte luôn tiêu tốn gấp đôi một file 2 byte”
+### Mistake 9 — "Two 1-byte files always consume twice as much as one 2-byte file"
 
-Đó chỉ là kết quả của mô hình dùng block riêng. Các hệ thống tệp hiện đại có thể có chiến lược cấp phát khác; metadata và chia sẻ extent còn làm cách hạch toán phức tạp hơn.
+That is only the result of a dedicated-block model. Modern file systems can have different allocation strategies; metadata and extent sharing further complicate accounting.
 
-### Lỗi 10 — “Kết quả làm tròn không thể tràn vì FileStore dùng `long`”
+### Mistake 10 — "Rounded results cannot overflow because FileStore uses `long`"
 
-Có thể tràn `long` khi cộng `blockSize-1` hoặc nhân số khối với kích thước khối. Dùng số học có kiểm tra overflow và xác thực đầu vào.
+`long` overflow can occur when adding `blockSize-1` or multiplying block count by block size. Use overflow-checked arithmetic and validate inputs.
 
-### Lỗi 11 — “Kích thước block quyết định bộ đệm I/O bắt buộc”
+### Mistake 11 — "Block size dictates the mandatory I/O buffer"
 
-Không với I/O buffered thông thường. Block size của file store không phải đồng nghĩa kích thước buffer API, page cache hoặc mọi ràng buộc alignment.
+Not for standard buffered I/O. File store block size is not synonymous with API buffer size, page cache, or universal alignment constraints.
 
-### Lỗi 12 — “Đo đúng trên máy phát triển là đúng trên production”
+### Mistake 12 — "Measuring accurately on a dev machine means it's accurate in production"
 
-Không. Provider, file system, storage virtualization, nén, quota và hệ điều hành có thể khác; cần xác thực trong môi trường thực tế.
+No. Providers, file systems, storage virtualization, compression, quotas, and OSes can differ; verify in the real environment.
 
-## 13. Checklist trước khi dùng `getBlockSize()` trong một hệ thống
+## 13. Checklist Before Using `getBlockSize()` in a System
 
-1. **Mục đích số liệu là gì?** Thống kê block size, ước lượng mô hình, giới hạn upload hay đo allocated bytes thực?
-2. **FileStore nào đang được hỏi?** Lấy từ đúng `Path`; đừng giả định mọi mount đều giống nhau.
-3. **Provider có hỗ trợ `getBlockSize()` không?** Xử lý `UnsupportedOperationException`, `IOException`.
-4. **Đơn vị đang dùng là byte hay block?** Không trộn MB/MiB, byte và số block.
-5. **Đã phân biệt logical vs allocated chưa?** `Files.size` không phải allocated bytes.
-6. **Nếu áp dụng làm tròn, giả định nào được công bố?** Khối cố định, không sparse, không nén, không shared extent, không metadata?
-7. **Có dữ liệu sparse/compressed/reflink không?** Nếu có, mô hình làm tròn có thể sai đáng kể.
-8. **Có tính metadata và quota không?** Đừng bỏ qua nếu mục tiêu là billing hoặc năng lực ghi.
-9. **Có nhiều tiến trình cùng sử dụng store không?** Free/usable space là thông tin theo thời điểm, không phải bảo đảm.
-10. **Có thể tràn `long` không?** Sử dụng `Math.addExact`, `Math.multiplyExact` khi cần.
-11. **Nếu cần chính xác, có nguồn đo thích hợp không?** Dùng API/công cụ được file system hỗ trợ, không gắn nhãn đo cho phép suy đoán.
-12. **Đã kiểm thử trên đúng hệ thống triển khai chưa?** Đặc biệt với cloud, container, mount mạng và provider tùy chỉnh.
+1. **What is the metric's purpose?** Block-size stats, model estimate, upload limit, or real allocated bytes?
+2. **Which FileStore is being queried?** Retrieve from the right `Path`; do not assume all mounts are alike.
+3. **Does the provider support `getBlockSize()`?** Handle `UnsupportedOperationException` and `IOException`.
+4. **Is the unit bytes or blocks?** Do not mix MB/MiB, bytes, and block counts.
+5. **Have you separated logical vs. allocated?** `Files.size` is not allocated bytes.
+6. **If applying rounding, which assumptions are stated?** Fixed blocks, non-sparse, uncompressed, no shared extents, no metadata?
+7. **Is there sparse/compressed/reflink data?** If so, the rounding model can be substantially off.
+8. **Are metadata and quotas accounted for?** Do not ignore them when the goal is billing or write capacity.
+9. **Are multiple processes sharing the store?** Free/usable space is point-in-time info, not a guarantee.
+10. **Can `long` overflow?** Use `Math.addExact` and `Math.multiplyExact` when needed.
+11. **If precision is required, is there an appropriate measurement source?** Use file-system-supported APIs/tools; never label speculation as measured.
+12. **Tested on the actual deployment system?** Especially with cloud, containers, network mounts, and custom providers.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `FileStore.getBlockSize()` có từ Java phiên bản nào?
+**Question 1.** Since which Java version has `FileStore.getBlockSize()` existed?
 
-**Đáp án:** Java 10. Nó trả số byte trên mỗi block do file store báo cáo, hoặc có thể không hỗ trợ theo provider.
+**Answer:** Java 10. It returns bytes per block reported by the file store, or may be unsupported depending on the provider.
 
-**Câu 2.** Nếu `getBlockSize()` trả 4096, có thể kết luận file 1 byte chắc chắn chiếm đúng 4096 byte vật lý không?
+**Question 2.** If `getBlockSize()` returns 4096, can you conclude a 1-byte file definitely occupies exactly 4096 physical bytes?
 
-**Đáp án:** Không. Đó có thể là kết quả mô hình đơn giản, nhưng actual allocation phụ thuộc file system, metadata và các cơ chế như sparse/inline/compression.
+**Answer:** No. That may be the result of a simplified model, but actual allocation depends on the file system, metadata, and mechanisms such as sparse/inline/compression.
 
-**Câu 3.** Vì sao `Files.size(path)` có thể khác dung lượng thật đã cấp phát?
+**Question 3.** Why can `Files.size(path)` differ from actual allocated space?
 
-**Đáp án:** `Files.size` trả kích thước logic; sparse file, compression và cơ chế lưu trữ khác có thể khiến số byte thực khác.
+**Answer:** `Files.size` returns logical size; sparse files, compression, and other storage mechanisms can make actual bytes differ.
 
-**Câu 4.** Với mô hình `B=4096`, `L=4097`, phép làm tròn trả bao nhiêu?
+**Question 4.** In the model `B=4096`, `L=4097`, what does rounding return?
 
-**Đáp án:** `8192` byte (hai block theo mô hình), **không phải kết quả đo đĩa thật**.
+**Answer:** `8192` bytes (two modeled blocks), **not a real disk measurement**.
 
-**Câu 5.** Với mô hình `B=4096`, `L=0`, kết quả là bao nhiêu và có nghĩa file không tốn storage không?
+**Question 5.** In the model `B=4096`, `L=0`, what is the result and does it mean the file consumes no storage?
 
-**Đáp án:** Mô hình trả `0` byte data block. Không suy ra metadata của file là 0.
+**Answer:** The model returns `0` data-block bytes. Do not conclude the file's metadata is 0.
 
-**Câu 6.** Sparse file có thể khiến logical size và allocated bytes lệch như thế nào?
+**Question 6.** How can sparse files cause logical size and allocated bytes to diverge?
 
-**Đáp án:** File có chiều dài logic lớn nhưng các vùng chưa cấp phát có thể khiến dung lượng vật lý nhỏ hơn nhiều so với chiều dài logic.
+**Answer:** A file can have a large logical length while unallocated regions make physical space much smaller than the logical length.
 
-**Câu 7.** Vì sao `getUsableSpace()` không bảo đảm một file mới có thể ghi đầy đủ?
+**Question 7.** Why doesn't `getUsableSpace()` guarantee a new file can be fully written?
 
-**Đáp án:** Đây là hint tại một thời điểm. Quota, quyền, I/O đồng thời và các vấn đề thực tế có thể khiến thao tác ghi thất bại.
+**Answer:** It is a point-in-time hint. Quotas, permissions, concurrent I/O, and practical issues can cause the write operation to fail.
 
-**Câu 8.** Nếu `getBlockSize()` ném `UnsupportedOperationException`, có thể báo 4096 là block size đo được không?
+**Question 8.** If `getBlockSize()` throws `UnsupportedOperationException`, can you report 4096 as the measured block size?
 
-**Đáp án:** Không. Có thể chọn một giả định số học được ghi rõ, nhưng không được trình bày nó như thông số do provider trả về.
+**Answer:** No. You can choose an explicitly documented arithmetic assumption, but never present it as a metric returned by the provider.
 
-**Câu 9.** Tại sao tổng `R(L,B)` cho nhiều file không nhất thiết bằng dung lượng lưu trữ tăng thêm?
+**Question 9.** Why doesn't summing `R(L,B)` for multiple files necessarily equal added storage usage?
 
-**Đáp án:** Nó bỏ qua nén, sparse, metadata, khối dùng chung, snapshots và các chính sách cấp phát của file system.
+**Answer:** It ignores compression, sparsity, metadata, shared blocks, snapshots, and file system allocation policies.
 
-**Câu 10.** `FileStore.getBlockSize()` có buộc mọi `FileChannel.write` gửi đúng bội số khối không?
+**Question 10.** Does `FileStore.getBlockSize()` force every `FileChannel.write` to send exact block multiples?
 
-**Đáp án:** Không theo hợp đồng I/O Java thông thường. Direct I/O hoặc cơ chế đặc thù có yêu cầu riêng, không thể suy ra trực tiếp cho tất cả `FileChannel`.
+**Answer:** Not under standard Java I/O contracts. Direct I/O or specialized mechanisms have their own rules, which cannot be inferred directly for all `FileChannel`s.
 
-**Câu 11.** Nếu cần giới hạn upload 100 MiB, nên dùng block size để tính độ dài upload không?
+**Question 11.** If you need a 100 MiB upload limit, should you use block size to measure upload length?
 
-**Đáp án:** Thông thường không. Giới hạn về lượng dữ liệu nên dựa trên **byte logic thực sự được nhận**; giới hạn storage/quota phải dùng số liệu từ hệ thống lưu trữ theo hợp đồng riêng.
+**Answer:** Usually no. Data-volume limits should be based on **actual logical bytes received**; storage/quota limits should use storage-system metrics per their own contracts.
 
-**Câu 12.** Hai lần đọc `getUsableSpace()` trước/sau ghi có đo chính xác allocation của file vừa tạo không?
+**Question 12.** Do two `getUsableSpace()` reads before/after writing accurately measure the allocation of the newly created file?
 
-**Đáp án:** Không bảo đảm. Các hoạt động đồng thời, metadata, quota, caching và cơ chế lưu trữ có thể làm số chênh lệch khác per-file allocation.
+**Answer:** Not guaranteed. Concurrent activities, metadata, quotas, caching, and storage mechanisms can make the difference diverge from per-file allocation.
 
-## 15. Ghi nhớ cuối bài
+## 15. Final Takeaways
 
-1. **`FileStore.getBlockSize()` (Java 10+)** báo số byte trên mỗi block của file store; có thể không hỗ trợ hoặc phát sinh lỗi I/O.
-2. **`Files.size(path)` là kích thước logic**, không phải dung lượng vật lý được cấp phát cho file.
-3. **`ceil(L/B) × B` là mô hình ước lượng với giả định**, không phải thuật toán chuẩn xác của Java để đo allocation.
-4. Sparse files, nén, inline storage, metadata, reflink/copy-on-write, deduplication và snapshot có thể khiến dung lượng thực khác mô hình theo nhiều hướng.
-5. **Thông tin space ở cấp FileStore là số liệu tổng hợp và có tính thời điểm**; `getUsableSpace()` không bảo đảm thao tác ghi sau đó thành công.
-6. **Nếu cần đo allocation thật**, dùng các phép đo được file system/provider hỗ trợ và xác định chính xác cách hạch toán; không suy ra nó chỉ từ block size.
-7. **Không trộn kiến thức về block allocation với buffer/alignment I/O**, và không dựa vào việc “4096 là mặc định mọi nơi”.
-8. Với code tính ước lượng, bảo vệ đầu vào và **tràn `long`**, đồng thời ghi nhãn rõ kết quả là `model`, `estimate` hay `measured`.
+1. **`FileStore.getBlockSize()` (Java 10+)** reports bytes per block of a file store; it may be unsupported or encounter I/O errors.
+2. **`Files.size(path)` is logical size**, not physical space allocated to the file.
+3. **`ceil(L/B) × B` is an assumption-based estimation model**, not Java's exact algorithm for measuring allocation.
+4. Sparse files, compression, inline storage, metadata, reflink/copy-on-write, deduplication, and snapshots can cause real usage to diverge from the model in both directions.
+5. **FileStore-level space info is aggregate and point-in-time**; `getUsableSpace()` does not guarantee subsequent writes succeed.
+6. **When real allocation measurement is needed**, use metrics supported by the file system/provider and specify the exact accounting rules; never derive it solely from block size.
+7. **Do not conflate block allocation with I/O buffering/alignment**, and do not rely on "4096 is the default everywhere".
+8. When computing estimates in code, guard inputs and **`long` overflow**, and clearly label results as `model`, `estimate`, or `measured`.
 
-**Tài liệu chính thức và còn áp dụng:**
+**Official and still-applicable documentation:**
 - [Oracle Java SE 17 — `FileStore.getBlockSize()`, `getUsableSpace()`, `getUnallocatedSpace()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html).
-- [Oracle Java SE 10 — `FileStore`, phương thức `getBlockSize()` có từ Java 10](https://docs.oracle.com/javase/10/docs/api/java/nio/file/FileStore.html).
-- [Oracle Java SE 17 — `Files.size(Path)` và `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html).
+- [Oracle Java SE 10 — `FileStore`, `getBlockSize()` method introduced in Java 10](https://docs.oracle.com/en/java/javase/10/docs/api/java.base/java/nio/file/FileStore.html).
+- [Oracle Java SE 17 — `Files.size(Path)` and `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html).
 - [Oracle Java SE 17 — `BasicFileAttributes.size()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html).

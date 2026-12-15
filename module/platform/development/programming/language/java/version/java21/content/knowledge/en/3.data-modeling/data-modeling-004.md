@@ -1,35 +1,35 @@
-# Phân biệt record bất biến nông với dữ liệu thực sự bất biến
+# Distinguishing shallowly immutable records from truly immutable data
 
-## Mục tiêu
+## Objectives
 
-Trong Java 21, `record` là cách gọn để khai báo một kiểu dữ liệu mang các thành phần và cung cấp ngữ nghĩa giá trị. Các thành phần của record được lưu trong những field `final`, nhưng điều đó không có nghĩa mọi đối tượng mà record tham chiếu đến đều bất biến. Một record chứa `List`, `Map`, mảng hoặc một đối tượng có thể thay đổi vẫn có thể quan sát trạng thái khác sau khi được tạo.
+In Java 21, `record` is a concise way to declare a data type that carries components and provides value semantics. Record components are stored in `final` fields, but that does not mean every object a record references is immutable. A record containing a `List`, `Map`, array, or mutable object can still observe a different state after being created.
 
-Bài học này phân biệt tính bất biến nông của record với tính bất biến thực sự của toàn bộ dữ liệu, đồng thời trình bày cách thiết kế constructor, accessor và cấu trúc dữ liệu để tránh rò rỉ tham chiếu có thể thay đổi.
+This lesson distinguishes the shallow immutability of records from true immutability of the entire data structure, and presents how to design constructors, accessors, and data structures to avoid leaking mutable references.
 
-## 1. Record bảo đảm điều gì?
+## 1. What does a record guarantee?
 
-Ví dụ một record đơn giản:
+Consider a simple record example:
 
 ```java
 public record Customer(String id, String name) {
 }
 ```
 
-Khi khai báo record, Java tự cung cấp các thành phần chính:
+When declaring a record, Java automatically provides key members:
 
-- Một field `private final` cho mỗi component (`id` và `name`).
-- Constructor chuẩn (canonical constructor) để khởi tạo các component.
-- Accessor cùng tên component, chẳng hạn `id()` và `name()`.
-- Các triển khai `equals()`, `hashCode()` và `toString()` dựa trên component.
-- Bản thân kiểu record là `final`, vì vậy không thể tạo lớp con từ record đó.
+- A `private final` field for each component (`id` and `name`).
+- A canonical constructor to initialize the components.
+- Accessors with the same names as the components, such as `id()` and `name()`.
+- Implementations of `equals()`, `hashCode()`, and `toString()` based on the components.
+- The record type itself is `final`, so it cannot be subclassed.
 
-Sau khi khởi tạo, không thể gán lại field component của record. Với ví dụ trên, `String` cũng là kiểu bất biến, nên `Customer` không để lộ trạng thái có thể thay đổi thông qua hai component này.
+After initialization, a record's component fields cannot be reassigned. In the example above, `String` is also an immutable type, so `Customer` does not expose mutable state through these two components.
 
-Tuy nhiên, `final` chỉ cố định giá trị tham chiếu được lưu trong field. Nó không khóa đối tượng nằm ở phía sau tham chiếu. Nếu component là một đối tượng mutable, đối tượng đó vẫn có thể thay đổi trạng thái.
+However, `final` only fixes the reference value stored in the field. It does not lock the object behind that reference. If a component is a mutable object, that object can still change state.
 
-## 2. Vì sao record có thể chỉ bất biến nông?
+## 2. Why can a record be only shallowly immutable?
 
-Xét record chứa danh sách:
+Consider a record containing a list:
 
 ```java
 import java.util.List;
@@ -38,7 +38,7 @@ record Team(String name, List<String> members) {
 }
 ```
 
-Record này không tự sao chép hoặc khóa danh sách. Đoạn mã sau minh họa hai đường thay đổi trạng thái:
+This record does not automatically copy or lock the list. The following snippet illustrates two ways state can change:
 
 ```java
 import java.util.ArrayList;
@@ -58,27 +58,27 @@ public class ShallowRecordDemo {
 }
 ```
 
-Hai thao tác trên đều làm thay đổi dữ liệu mà `team` quan sát được:
+Both operations change the data observed by `team`:
 
-1. Mã bên ngoài giữ `source`, tức là vẫn giữ tham chiếu đến đúng danh sách được truyền vào constructor.
-2. Accessor `members()` trả về tham chiếu đến danh sách nội bộ, nên bên gọi có thể sửa danh sách đó.
+1. External code retains `source`, meaning it still holds a reference to the exact list passed into the constructor.
+2. The `members()` accessor returns a reference to the internal list, so callers can modify that list.
 
-Các field của `Team` vẫn là `final`; tham chiếu `members` không bị gán lại. Nhưng trạng thái của đối tượng `List` mà field trỏ tới đã thay đổi. Đây là **bất biến nông (shallow immutability)**: lớp hoặc record giữ cố định các tham chiếu của mình, trong khi các đối tượng được tham chiếu vẫn có thể thay đổi.
+The fields of `Team` remain `final`; the `members` reference is not reassigned. Yet the state of the `List` object the field points to has changed. This is **shallow immutability**: the class or record keeps its own references fixed, while the referenced objects can still mutate.
 
-**Bất biến thực sự ở cấp dữ liệu (deep immutability)** đòi hỏi trạng thái có thể quan sát của toàn bộ đồ thị đối tượng mà dữ liệu sở hữu không thể bị thay đổi sau khi tạo. Muốn đạt điều đó, các thành phần cần là kiểu bất biến hoặc phải được bảo vệ bằng sao chép phòng vệ phù hợp ở mọi ranh giới truy cập.
+**True immutability at the data level (deep immutability)** requires that the observable state of the entire object graph owned by the data cannot be modified after creation. To achieve that, components must be immutable types or be protected by appropriate defensive copying at every access boundary.
 
-## 3. Bắt đầu từ các kiểu dữ liệu bất biến
+## 3. Starting from immutable data types
 
-Thiết kế dễ kiểm soát nhất là dùng các component vốn đã bất biến. Những kiểu thường phù hợp gồm:
+The easiest design to control uses components that are already immutable. Suitable types typically include:
 
-- Các kiểu nguyên thủy như `int`, `long`, `boolean`.
-- Các wrapper như `Integer`, `Long`, `Boolean`.
-- `String` và các kiểu enum.
+- Primitive types such as `int`, `long`, `boolean`.
+- Wrapper types such as `Integer`, `Long`, `Boolean`.
+- `String` and enum types.
 - `BigInteger`, `BigDecimal`.
-- Các kiểu ngày giờ hiện đại trong `java.time`, chẳng hạn `LocalDate`, `Instant` và `LocalDateTime`.
-- Các record khác nếu chính những component bên trong chúng cũng bất biến.
+- Modern date/time types in `java.time`, such as `LocalDate`, `Instant`, and `LocalDateTime`.
+- Other records if the components inside them are also immutable.
 
-Ví dụ, các record sau tạo thành một cấu trúc dữ liệu chỉ chứa những giá trị bất biến:
+For example, the following records form a data structure containing only immutable values:
 
 ```java
 import java.math.BigDecimal;
@@ -107,13 +107,13 @@ record Product(String sku, String name, Price price) {
 }
 ```
 
-`Price` kiểm tra dữ liệu đầu vào trong compact canonical constructor. `BigDecimal` và `String` không cho phép thay đổi trạng thái của giá trị hiện có. `Product` tham chiếu đến `Price`, một record cũng chỉ chứa các giá trị bất biến. Vì vậy, người dùng không thể thay đổi giá của một `Product` thông qua các accessor của nó.
+`Price` validates input data in its compact canonical constructor. `BigDecimal` and `String` do not allow mutating the state of an existing value. `Product` references `Price`, a record that itself contains only immutable values. Therefore, users cannot alter the price of a `Product` through its accessors.
 
-Điểm quan trọng là phải xem xét đệ quy từng component. Một record chứa một record khác không tự động trở nên bất biến nếu record lồng bên trong lại chứa danh sách hoặc đối tượng mutable.
+The key point is to inspect each component recursively. A record containing another record does not automatically become immutable if the nested record contains a mutable list or object.
 
-## 4. Bảo vệ collection bằng bản sao không thể sửa đổi
+## 4. Protecting collections with unmodifiable copies
 
-Java cung cấp các factory method như `List.copyOf`, `Set.copyOf` và `Map.copyOf`. Chúng tạo ra collection không thể sửa đổi thông qua API collection thông thường. Với record, có thể chuẩn hóa và sao chép đầu vào ngay trong compact canonical constructor.
+Java provides factory methods such as `List.copyOf`, `Set.copyOf`, and `Map.copyOf`. They create collections that cannot be modified through standard collection APIs. With records, you can normalize and copy inputs directly inside the compact canonical constructor.
 
 ```java
 import java.util.List;
@@ -127,7 +127,7 @@ record Team(String name, List<String> members) {
 }
 ```
 
-Giờ đây, `Team` không giữ tham chiếu đến danh sách mutable mà bên gọi truyền vào. Ví dụ:
+Now, `Team` does not hold a reference to the mutable list passed in by the caller. Example:
 
 ```java
 import java.util.ArrayList;
@@ -141,12 +141,12 @@ public class TeamCopyDemo {
         source.add("Chi");
         System.out.println(team.members()); // [An, Binh]
 
-        team.members().add("Dung"); // ném UnsupportedOperationException
+        team.members().add("Dung"); // throws UnsupportedOperationException
     }
 }
 ```
 
-`List.copyOf` tạo một snapshot không thể sửa đổi của cấu trúc danh sách đầu vào. Việc thêm hoặc xóa phần tử trong danh sách nguồn sau đó không làm thay đổi cấu trúc danh sách được record giữ. Các factory method tương ứng có thể áp dụng cho `Set` và `Map`:
+`List.copyOf` creates an unmodifiable snapshot of the input list's structure. Adding or removing elements in the source list afterward does not alter the list structure held by the record. Corresponding factory methods can be applied to `Set` and `Map`:
 
 ```java
 import java.util.Map;
@@ -165,13 +165,13 @@ record Configuration(Map<String, String> values) {
 }
 ```
 
-Các phương thức `copyOf` từ chối collection đầu vào là `null`; chúng cũng từ chối phần tử `null` đối với `List` và `Set`, và từ chối khóa hoặc giá trị `null` đối với `Map`. Nếu mô hình dữ liệu cho phép `null`, cần xác định rõ quy tắc đó và chọn cách biểu diễn phù hợp thay vì vô tình dựa vào các factory method này.
+The `copyOf` methods reject a `null` input collection; they also reject `null` elements for `List` and `Set`, and reject `null` keys or values for `Map`. If your data model permits `null`, define that rule explicitly and choose an appropriate representation instead of inadvertently relying on these factory methods.
 
-### Collection không thể sửa đổi không đồng nghĩa với phần tử bất biến
+### An unmodifiable collection does not mean immutable elements
 
-`List.copyOf` chỉ bảo vệ cấu trúc collection. Đây là phép sao chép nông: các phần tử vẫn là những đối tượng được tham chiếu từ danh sách ban đầu. Nếu phần tử có thể thay đổi, người giữ tham chiếu đến phần tử đó vẫn có thể thay đổi trạng thái mà record quan sát được.
+`List.copyOf` only protects the collection structure. This is a shallow copy: the elements remain the same objects referenced from the original list. If an element is mutable, anyone holding a reference to that element can still alter the state observed by the record.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -199,9 +199,9 @@ record Group(List<MutableMember> members) {
 }
 ```
 
-Danh sách bên trong `Group` không thể thêm hoặc xóa phần tử, nhưng đối tượng `MutableMember` vẫn có thể đổi tên. Vì vậy, `List.copyOf` chưa đủ để làm `Group` bất biến sâu.
+Elements cannot be added to or removed from the list inside `Group`, yet a `MutableMember` object can still be renamed. Therefore, `List.copyOf` is not enough to make `Group` deeply immutable.
 
-Ưu tiên chuyển phần tử thành kiểu bất biến nếu có thể:
+Prefer converting elements into immutable types whenever possible:
 
 ```java
 import java.util.List;
@@ -216,11 +216,11 @@ record Group(List<Member> members) {
 }
 ```
 
-Với `Member` chỉ chứa `String`, danh sách không thể sửa đổi và các phần tử cũng bất biến. Khi đó, cấu trúc dữ liệu không còn đường thay đổi trạng thái thông qua các tham chiếu được công khai.
+With `Member` containing only `String`, the list is unmodifiable and the elements are also immutable. Thus, the data structure no longer has any path to mutate state through exposed references.
 
-### Phân biệt snapshot với unmodifiable view
+### Distinguishing a snapshot from an unmodifiable view
 
-`Collections.unmodifiableList(source)` tạo một view không cho phép sửa danh sách thông qua view đó, nhưng view vẫn dựa trên danh sách nguồn. Nếu mã khác sửa `source`, người đọc view sẽ thấy thay đổi đó.
+`Collections.unmodifiableList(source)` creates a view that disallows modifying the list through that view, yet the view is still backed by the source list. If other code modifies `source`, readers of the view will see those changes.
 
 ```java
 import java.util.ArrayList;
@@ -241,18 +241,18 @@ public class CollectionViewDemo {
 }
 ```
 
-Khi cần lưu trạng thái độc lập với collection mutable do bên gọi sở hữu, `copyOf` thường phù hợp hơn unmodifiable view. Dù chọn cách nào, vẫn cần xem xét khả năng thay đổi của từng phần tử.
+When you need to store state independent of a mutable collection owned by the caller, `copyOf` is usually more appropriate than an unmodifiable view. Regardless of which option you choose, you still need to consider the mutability of each element.
 
-## 5. Bảo vệ mảng và đối tượng mutable
+## 5. Protecting arrays and mutable objects
 
-Mảng trong Java luôn có thể thay đổi phần tử. Một record nhận mảng và trả mảng trực tiếp sẽ để lộ trạng thái nội bộ:
+Arrays in Java always allow their elements to be modified. A record that accepts an array and returns it directly exposes internal state:
 
 ```java
 record Digest(byte[] bytes) {
 }
 ```
 
-Để bảo vệ mảng, cần sao chép khi nhận đầu vào và sao chép một lần nữa khi trả dữ liệu ra ngoài:
+To protect an array, copy it when receiving input and copy it again when returning data externally:
 
 ```java
 import java.util.Objects;
@@ -269,37 +269,37 @@ public record Digest(byte[] bytes) {
 }
 ```
 
-- `clone()` trong constructor ngăn bên gọi sửa mảng nguồn để tác động đến record.
-- Accessor được override để mỗi lần đọc đều nhận một bản sao, không nhận mảng nội bộ.
-- Mã gọi có thể sửa bản sao nhận được mà không ảnh hưởng đến `Digest`.
+- `clone()` in the constructor prevents callers from modifying the source array to affect the record.
+- Overriding the accessor ensures each read receives a copy rather than the internal array.
+- Calling code can modify the copy it receives without affecting `Digest`.
 
-Đối với một lớp mutable khác, nguyên tắc tương tự: sao chép đối tượng đầu vào trước khi lưu và không trả tham chiếu trực tiếp đến đối tượng nội bộ. Bản sao phải đủ sâu để không còn dùng chung các đối tượng mutable lồng bên trong. Nếu kiểu đó không cung cấp cơ chế sao chép đáng tin cậy, hãy thiết kế một kiểu giá trị bất biến riêng hoặc chuyển đổi dữ liệu sang biểu diễn bất biến.
+For other mutable classes, the principle is similar: copy the input object before storing it and do not return a direct reference to the internal object. The copy must be deep enough so that no nested mutable objects remain shared. If that type does not provide a reliable copying mechanism, design a dedicated immutable value type or convert the data to an immutable representation.
 
-### Lưu ý về `equals()` và `hashCode()` với mảng
+### Note on `equals()` and `hashCode()` with arrays
 
-Các phương thức `equals()` và `hashCode()` do record sinh ra dựa trên cách so sánh component. Với component là mảng, phép so sánh thông thường của mảng không so sánh nội dung từng phần tử như `Arrays.equals`; hai mảng khác nhau nhưng có nội dung giống nhau vẫn không được xem là bằng nhau theo cách so sánh tham chiếu mặc định.
+The `equals()` and `hashCode()` methods generated by a record are based on comparing its components. For an array component, standard array comparison does not compare element contents like `Arrays.equals`; two different arrays with identical contents are still not considered equal under default reference comparison.
 
-Nếu record có mảng cần ngữ nghĩa giá trị theo nội dung, hãy cân nhắc một kiểu biểu diễn khác hoặc chủ động triển khai `equals()` và `hashCode()` phù hợp, chẳng hạn dùng `Arrays.equals()` và `Arrays.hashCode()`. Việc sao chép phòng vệ bảo vệ tính bất biến, nhưng tự nó không thay đổi ngữ nghĩa so sánh của mảng.
+If a record containing an array requires value semantics by content, consider another representation or explicitly implement `equals()` and `hashCode()` appropriately, such as using `Arrays.equals()` and `Arrays.hashCode()`. Defensive copying protects immutability, but by itself does not change array equality semantics.
 
-## 6. Quy tắc thiết kế record chứa dữ liệu phức hợp
+## 6. Rules for designing records with composite data
 
-Khi một record có component tham chiếu đến dữ liệu có thể thay đổi, hãy xem xét hai chiều rò rỉ tham chiếu:
+When a record has a component referencing mutable data, examine both directions of reference leakage:
 
-1. **Đầu vào (defensive copy on ingress):** bên gọi còn giữ tham chiếu đến đối tượng được truyền vào hay không? Nếu có, cần tạo bản sao hoặc chuyển đổi sang kiểu bất biến trước khi lưu.
-2. **Đầu ra (defensive copy on egress):** accessor có trả về tham chiếu trực tiếp đến trạng thái mutable bên trong hay không? Nếu có, cần trả bản sao hoặc một biểu diễn không thể sửa đổi và không bị ảnh hưởng bởi nguồn mutable bên ngoài.
+1. **Ingress (defensive copy on ingress):** does the caller still hold a reference to the object passed in? If so, create a copy or convert to an immutable type before storing.
+2. **Egress (defensive copy on egress):** does the accessor return a direct reference to internal mutable state? If so, return a copy or an unmodifiable representation unaffected by external mutable sources.
 
-Có thể áp dụng các nguyên tắc sau:
+You can apply the following guidelines:
 
-- Ưu tiên component là kiểu nguyên thủy, `String`, enum hoặc kiểu giá trị bất biến.
-- Dùng compact canonical constructor để kiểm tra `null`, xác thực điều kiện và chuẩn hóa dữ liệu đầu vào.
-- Với collection, dùng `List.copyOf`, `Set.copyOf` hoặc `Map.copyOf` khi hợp đồng dữ liệu phù hợp; đồng thời bảo đảm các phần tử, khóa và giá trị cũng bất biến.
-- Với mảng, sao chép trong constructor và override accessor để trả bản sao.
-- Với đối tượng mutable tùy chỉnh, xác định rõ quy tắc sao chép sâu và tránh để lộ tham chiếu đến trạng thái nội bộ.
-- Kiểm tra cả những component lồng nhau. Một record chỉ thực sự bất biến sâu khi toàn bộ dữ liệu có thể thay đổi mà nó sở hữu đều được bảo vệ.
+- Prefer components that are primitives, `String`, enums, or immutable value types.
+- Use a compact canonical constructor to check for `null`, validate conditions, and normalize input data.
+- For collections, use `List.copyOf`, `Set.copyOf`, or `Map.copyOf` when the data contract fits; also ensure elements, keys, and values are immutable.
+- For arrays, copy in the constructor and override the accessor to return a copy.
+- For custom mutable objects, clearly define deep-copying rules and avoid exposing references to internal state.
+- Check nested components as well. A record is truly deeply immutable only when all mutable data it owns is protected.
 
-## 7. Ví dụ tổng hợp: danh mục sản phẩm bất biến
+## 7. Combined example: immutable product catalog
 
-Có thể kết hợp record, kiểu giá trị bất biến và bản sao collection để xây dựng một mô hình dữ liệu có thể chia sẻ an toàn qua nhiều phần của ứng dụng:
+You can combine records, immutable value types, and collection copies to build a data model that can be safely shared across many parts of an application:
 
 ```java
 import java.math.BigDecimal;
@@ -345,27 +345,27 @@ public class CatalogExample {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `Price` chứa `BigDecimal` và `String`, đều là kiểu bất biến.
-- `Product` chứa `String` và một `Price` bất biến.
-- `Catalog` giữ một danh sách không thể sửa đổi được tạo bằng `List.copyOf`.
-- Các phần tử trong danh sách cũng bất biến, nên không thể sửa sản phẩm thông qua tham chiếu lấy từ accessor.
+- `Price` contains `BigDecimal` and `String`, both of which are immutable types.
+- `Product` contains `String` and an immutable `Price`.
+- `Catalog` holds an unmodifiable list created with `List.copyOf`.
+- The elements in the list are also immutable, so products cannot be modified through references obtained from the accessor.
 
-Do đó, toàn bộ cấu trúc dữ liệu được tạo thành từ các giá trị bất biến và collection không thể sửa đổi. Nếu mô hình sau này thêm một component mutable, cần đánh giá lại các quy tắc sao chép và accessor thay vì giả định `record` đã giải quyết tính bất biến.
+Therefore, the entire data structure is composed of immutable values and an unmodifiable collection. If the model later adds a mutable component, re-evaluate copying and accessor rules instead of assuming `record` has already solved immutability.
 
-## 8. Cách tự kiểm tra tính bất biến
+## 8. How to self-check immutability
 
-Khi review một record, hãy thử trả lời các câu hỏi sau:
+When reviewing a record, try answering the following questions:
 
-1. Có thể thay đổi trạng thái record thông qua một tham chiếu đầu vào mà bên gọi vẫn giữ không?
-2. Accessor có trả về một collection, mảng hoặc đối tượng mutable nội bộ không?
-3. Collection đã được sao chép chưa, và các phần tử bên trong có bất biến không?
-4. Đối tượng mutable lồng nhau có được sao chép sâu hoặc chuyển đổi sang kiểu bất biến không?
-5. Các quy tắc `equals()` và `hashCode()` có phù hợp với cách biểu diễn component, đặc biệt khi có mảng không?
+1. Can the record's state be modified through an input reference still held by the caller?
+2. Does any accessor return an internal collection, array, or mutable object?
+3. Has the collection been copied, and are its inner elements immutable?
+4. Are nested mutable objects deeply copied or converted to immutable types?
+5. Do the `equals()` and `hashCode()` rules match the component representation, especially when arrays are present?
 
-Một phép thử thực tế hữu ích là tạo record từ dữ liệu nguồn mutable, sau đó sửa dữ liệu nguồn và thử sửa dữ liệu đọc qua accessor. Nếu trạng thái mà record công khai thay đổi ngoài dự kiến, cấu trúc dữ liệu vẫn còn đường rò rỉ tham chiếu mutable.
+A useful practical test is to construct the record from mutable source data, then modify the source data and try modifying the data read from accessors. If the state exposed by the record changes unexpectedly, the data structure still has a mutable reference leak.
 
-## Kết luận
+## Conclusion
 
-Record trong Java 21 cố định các field component sau khi khởi tạo, nhưng chỉ cung cấp tính bất biến nông khi component tham chiếu đến đối tượng mutable. Để tạo dữ liệu thực sự bất biến, hãy ưu tiên các kiểu giá trị bất biến, sao chép collection và mảng ở ranh giới constructor/accessor, đồng thời kiểm tra toàn bộ các phần tử và đối tượng lồng nhau. Tính bất biến đến từ thiết kế của toàn bộ đồ thị dữ liệu, không chỉ từ từ khóa `record` hoặc `final`.
+Records in Java 21 fix component fields after initialization, yet provide only shallow immutability when components reference mutable objects. To create truly immutable data, prefer immutable value types, copy collections and arrays at the constructor/accessor boundaries, and check all nested elements and objects. Immutability comes from the design of the entire data graph, not merely from the `record` or `final` keywords.

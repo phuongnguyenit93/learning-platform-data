@@ -1,10 +1,10 @@
-# Nest host, nest member và nhóm lớp cùng một thực thể mã trong Java 11+
+# Nest host, nest members, and classes belonging to the same code entity in Java 11+
 
-## 1. Nest-based access là gì?
+## 1. What is nest-based access?
 
-Từ **Java 11**, JDK triển khai **JEP 181 — Nest-Based Access Control**. Một **nest** là một nhóm class/interface có quan hệ với nhau ở cấp JVM, thường tương ứng **một lớp hoặc interface top-level cùng các kiểu được khai báo lồng bên trong nó** trong mã nguồn Java. Các thành viên này có thể truy cập `private` field, method và constructor của nhau theo cơ chế kiểm tra truy cập của JVM.
+Starting with **Java 11**, the JDK implements **JEP 181 — Nest-Based Access Control**. A **nest** is a group of related classes/interfaces at the JVM level, typically corresponding to **a top-level class or interface together with the types declared nested inside it** in Java source code. These members can access each other's `private` fields, methods, and constructors under the JVM's access-checking mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 class Order {
@@ -18,48 +18,48 @@ class Order {
 }
 ```
 
-Đây là ví dụ **minh họa**, không có `main`. Trong source Java, `Order.Validator` được phép đọc `Order.code` mặc dù `code` là `private`. Java 11 giúp **bytecode và cơ chế kiểm tra quyền của JVM hiểu được quan hệ đó một cách trực tiếp**, thay vì bắt trình biên dịch tạo các phương thức truy cập trung gian chỉ để vượt ranh giới giữa các file `.class`.
+This is an **illustrative** example without a `main` method. In Java source, `Order.Validator` is allowed to read `Order.code` even though `code` is `private`. Java 11 enables **bytecode and the JVM's access-checking mechanism to understand that relationship directly**, instead of forcing the compiler to generate intermediate accessor methods just to cross the boundary between `.class` files.
 
-**Điểm cốt lõi:** nest là **nhóm lớp cùng một thực thể mã logic** ở mức class file và JVM, không phải synonym của package, một tệp `.java` hay quan hệ kế thừa. Một top-level class có thể là nest host của những nested classes, nhưng hai top-level classes chỉ nằm chung file nguồn hoặc chung package **không mặc nhiên là nestmates**.
+**Key takeaway:** a nest is a **group of classes belonging to the same logical code entity** at the class-file and JVM level, not a synonym for a package, a `.java` file, or an inheritance relationship. A top-level class can be the nest host of nested classes, but two top-level classes that merely reside in the same source file or the same package are **not automatically nestmates**.
 
-JEP 181 **không thay đổi quy tắc quyền truy cập của ngôn ngữ Java ở cấp source**: mã nguồn Java vốn đã cho phép outer/nested types truy cập các member riêng của nhau theo quy tắc lexical nesting. Thay đổi chính là cách JVM **biểu diễn và thi hành** quyền đó trong bytecode.
+JEP 181 **does not change the Java language's access rules at the source level**: Java source code already allowed outer/nested types to access each other's private members according to lexical nesting rules. The primary change is how the JVM **represents and enforces** that access in bytecode.
 
-## 2. Phân biệt nest host, nest member và nestmate
+## 2. Distinguishing nest host, nest member, and nestmate
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Nest host** | Class/interface giữ vai trò gốc, nhận diện nest và liệt kê những member được phép tham gia | `Invoice` là host |
-| **Nest member** | Class/interface thuộc cùng nest, có thể truy cập `private` của các nestmates theo quy tắc JVM | `Invoice.Line`, `Invoice.Checker` |
-| **Nestmate** | Hai class/interface **có cùng nest host** | `Invoice.Line` và `Invoice.Checker` là nestmates |
-| **Singleton nest** | Nest chỉ có chính class/interface làm host và member duy nhất | Một top-level `PackageHelper` không có nested type |
+| **Nest host** | The class/interface that serves as the root, identifies the nest, and lists the members permitted to participate | `Invoice` is the host |
+| **Nest member** | A class/interface belonging to the same nest that can access `private` members of its nestmates under JVM rules | `Invoice.Line`, `Invoice.Checker` |
+| **Nestmate** | Two classes/interfaces that **share the same nest host** | `Invoice.Line` and `Invoice.Checker` are nestmates |
+| **Singleton nest** | A nest that has only the class/interface itself as its sole host and member | A top-level `PackageHelper` with no nested types |
 
-Ví dụ tổ chức:
+Organizational example:
 
 ```text
 Invoice                 <-- nest host
 ├── Line                <-- nest member
-│   └── Detail          <-- nest member (lồng sâu hơn)
-├── Checker             <-- nest member, cùng nest với Line/Detail
+│   └── Detail          <-- nest member (deeper nesting)
+├── Checker             <-- nest member, same nest as Line/Detail
 └── Audit               <-- nest member
 
-PackageHelper           <-- top-level riêng, NẰM NGOÀI nest Invoice
+PackageHelper           <-- separate top-level, OUTSIDE the Invoice nest
 ```
 
-Sơ đồ chỉ minh họa quan hệ type trong mã nguồn, không phải cây kế thừa. Những type `Line`, `Detail`, `Checker` cùng thuộc nest của `Invoice`, mặc dù `Detail` có class bao quanh trực tiếp là `Line`.
+The diagram only illustrates type relationships in source code, not an inheritance tree. The types `Line`, `Detail`, and `Checker` all belong to the nest of `Invoice`, even though `Detail`'s immediate enclosing class is `Line`.
 
-**Một class/interface thuộc đúng một nest.** Nếu không được ghi nhận là thành viên của nest khác, nó làm host của nest một phần tử của chính nó. Nest host cũng **là thành viên** của nest đó; đừng hiểu `NestMembers` chỉ liệt kê member ngoài host.
+**A class/interface belongs to exactly one nest.** If it is not recorded as a member of another nest, it serves as the host of its own single-element nest. The nest host is also **a member** of that nest; do not assume `NestMembers` only means members exist apart from the host.
 
-**Lưu ý về cách nói “cùng thực thể mã”:** Java compiler thường dùng nest cho những lớp nằm trong cùng cấu trúc top-level ở source, bao gồm static nested class, non-static inner class, interface lồng và những lớp local/anonymous được tạo từ cấu trúc đó. Nhưng **JVM xác định nest bằng class-file metadata hợp lệ**, không chỉ dựa vào tên có ký tự `$`, file `.java`, cách format code hay việc cùng package.
+**Note on saying "same code entity":** The Java compiler typically uses a nest for classes within the same top-level construct in source, including static nested classes, non-static inner classes, nested interfaces, and local/anonymous classes generated from that construct. However, **the JVM determines a nest using valid class-file metadata**, not merely by names containing `$`, the `.java` file, code formatting, or sharing a package.
 
-## 3. Ba API phản chiếu của `java.lang.Class` từ Java 11
+## 3. Three reflection APIs on `java.lang.Class` since Java 11
 
-Các phương thức kiểm tra nest được bổ sung trực tiếp vào `Class<?>`, vẫn được dùng trên JDK hiện đại:
+The nest-inspection methods were added directly to `Class<?>` and continue to be used on modern JDKs:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 | --- | --- | --- |
-| `clazz.getNestHost()` | `Class<?>` | Trả về host của nest mà `clazz` thuộc về |
-| `clazz.getNestMembers()` | `Class<?>[]` | Trả về những class/interface thuộc cùng nest, **bao gồm host** |
-| `clazz.isNestmateOf(other)` | `boolean` | `true` nếu `clazz` và `other` có cùng nest host |
+| `clazz.getNestHost()` | `Class<?>` | Returns the host of the nest to which `clazz` belongs |
+| `clazz.getNestMembers()` | `Class<?>[]` | Returns the classes/interfaces belonging to the same nest, **including the host** |
+| `clazz.isNestmateOf(other)` | `boolean` | `true` if `clazz` and `other` have the same nest host |
 
 ### `getNestHost()`
 
@@ -67,11 +67,11 @@ Các phương thức kiểm tra nest được bổ sung trực tiếp vào `Clas
 Class<?> host = SomeNestedClass.class.getNestHost();
 ```
 
-Đoạn minh họa cần thay `SomeNestedClass` bằng một class có thật. Với một nested class thông thường do `javac --release 11` tạo, kết quả là **class host top-level**. Với chính host, `host.getNestHost() == host`.
+In this illustrative snippet, `SomeNestedClass` should be replaced with an actual class. For a typical nested class generated by `javac --release 11`, the result is the **top-level host class**. For the host itself, `host.getNestHost() == host`.
 
-Theo hợp đồng `Class`, các kiểu nguyên thủy như `int.class`, `void.class` và các kiểu mảng như `String[].class` trả về **chính Class object của chúng** làm nest host. Đây là singleton nest; không phải “mảng kế thừa nest của kiểu phần tử”.
+By the `Class` contract, primitive types such as `int.class`, `void.class`, and array types such as `String[].class` return **their own `Class` object** as their nest host. These are singleton nests; it is not the case that "an array inherits the nest of its element type."
 
-Nếu class-file nest metadata không hợp lệ hoặc không thể xác nhận host theo điều kiện nêu trong API, `getNestHost()` có thể coi class là host của chính nó. Không sử dụng một chuỗi ký tự tên class để “ép” kết quả thành host khác.
+If class-file nest metadata is invalid or the host cannot be validated under the conditions specified by the API, `getNestHost()` may treat the class as its own host. A class name string cannot be used to "force" the result to be a different host.
 
 ### `getNestMembers()`
 
@@ -79,9 +79,9 @@ Nếu class-file nest metadata không hợp lệ hoặc không thể xác nhận
 Class<?>[] members = Example.class.getNestMembers();
 ```
 
-Mảng kết quả chứa **host ở vị trí đầu**; các member sau đó **không có thứ tự được bảo đảm**, và đặc tả còn cho phép giá trị lặp. Vì vậy, không kiểm thử bằng việc cố định thứ tự liệt kê mặc định; nên chuyển sang `Set` hoặc sắp xếp theo tên khi cần báo cáo dễ đọc. Với singleton nest, mảng chỉ gồm một phần tử.
+The returned array contains **the host at the first position**; subsequent members have **no guaranteed order**, and the specification even permits duplicate values. Therefore, do not write tests that rely on a fixed default listing order; convert to a `Set` or sort by name when a readable report is needed. For a singleton nest, the array contains only one element.
 
-API có thể cần tải/xác minh member được khai báo trong metadata. Nếu class file thiếu, không tương thích hoặc không thể xác nhận thành viên, `getNestMembers()` có thể ném **`LinkageError`**; điều này khác với một nest hợp lệ không có nhiều member.
+The API may need to load/verify the members declared in metadata. If a class file is missing, incompatible, or a member cannot be validated, `getNestMembers()` can throw a **`LinkageError`**; this is different from a valid nest that has no additional members.
 
 ### `isNestmateOf(Class<?>)`
 
@@ -89,13 +89,13 @@ API có thể cần tải/xác minh member được khai báo trong metadata. N�
 boolean sameNest = Alpha.class.isNestmateOf(Beta.class);
 ```
 
-Kết quả phụ thuộc **cùng nest host** ở runtime. Phương thức không kiểm tra “có cùng package không?” và không kiểm tra “có kế thừa nhau không?”. Một class luôn là nestmate của chính nó. Với code kiểm thử, đây là cách rõ nhất để xác minh hai type có thực sự nằm chung nest.
+The result depends on having the **same nest host** at runtime. The method does not check "are they in the same package?" and does not check "do they inherit from each other?". A class is always a nestmate of itself. For test code, this is the clearest way to verify whether two types actually share a nest.
 
-## 4. Ví dụ Java hoàn chỉnh: outer, hai lớp lồng ngang hàng, inner và lớp cùng file
+## 4. Complete Java example: outer, two peer nested classes, inner, and a same-file class
 
-Ví dụ dưới đây làm rõ **quyền `private` hai chiều** và kiểm tra quan hệ nest bằng API Java 11. Điểm đặc biệt: `PackageNeighbor` là **top-level class thứ hai nằm trong cùng file `.java`**, nhưng không thuộc nest của `NestAccessDemo`.
+The example below demonstrates **bidirectional `private` access** and verifies nest relationships using the Java 11 APIs. A notable point: `PackageNeighbor` is a **second top-level class in the same `.java` file**, yet it does not belong to `NestAccessDemo`'s nest.
 
-Tạo file **`NestAccessDemo.java`**:
+Create the file **`NestAccessDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -109,11 +109,11 @@ public class NestAccessDemo {
         private String secret = "alpha-secret";
 
         static String readHost(NestAccessDemo host) {
-            return host.secret; // Đọc private field của host.
+            return host.secret; // Read private field of the host.
         }
 
         static String readBeta(Beta beta) {
-            return beta.secret; // Đọc private field của sibling.
+            return beta.secret; // Read private field of a sibling.
         }
     }
 
@@ -121,13 +121,13 @@ public class NestAccessDemo {
         private String secret = "beta-secret";
 
         static int advanceValue() {
-            return ++value; // Sửa private static field của host.
+            return ++value; // Modify private static field of the host.
         }
     }
 
     private class Inner {
         String readAlpha(Alpha alpha) {
-            return alpha.secret; // Inner đọc private của Alpha.
+            return alpha.secret; // Inner reads private field of Alpha.
         }
     }
 
@@ -154,7 +154,7 @@ public class NestAccessDemo {
         System.out.println("samePackageNotNestmate=" +
                 Alpha.class.isNestmateOf(PackageNeighbor.class));
 
-        // Sắp xếp tên vì getNestMembers() không cam kết thứ tự members.
+        // Sort names because getNestMembers() does not guarantee member order.
         String members = Arrays.stream(Alpha.class.getNestMembers())
                 .map(Class::getSimpleName)
                 .sorted()
@@ -165,18 +165,18 @@ public class NestAccessDemo {
     }
 }
 
-// Top-level khác, chỉ cùng package mặc định và cùng tệp mã nguồn.
+// Another top-level class, merely in the same default package and same source file.
 class PackageNeighbor { }
 ```
 
-Lệnh biên dịch/chạy (yêu cầu **JDK 17+** hoặc JDK 11 trở lên; dùng `--release 11` để xác nhận tính tương thích API/bytecode với Java 11):
+Compile/run commands (requires **JDK 17+** or JDK 11 and later; uses `--release 11` to verify API/bytecode compatibility with Java 11):
 
 ```bash
 javac --release 11 NestAccessDemo.java
 java NestAccessDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 alphaReadsHost=host-secret
@@ -193,139 +193,139 @@ nestMembers=Alpha,Beta,Inner,NestAccessDemo
 primitiveOwnNest=true
 ```
 
-**Đã kiểm tra thực tế:** chương trình trên biên dịch được bằng `javac --release 11` và cho đúng 12 dòng stdout như trên trên OpenJDK 24. Bytecode host có major version **55** và attribute `NestMembers`; `NestAccessDemo$Alpha.class` có attribute `NestHost: class NestAccessDemo`.
+**Verified in practice:** the program above compiles with `javac --release 11` and produces the exact 12 stdout lines shown above on OpenJDK 24. The host bytecode has major version **55** and the `NestMembers` attribute; `NestAccessDemo$Alpha.class` has the attribute `NestHost: class NestAccessDemo`.
 
-### Tại sao từng dòng quan trọng?
+### Why does each line matter?
 
-1. **`alphaReadsHost=host-secret`**: static nested class `Alpha` đọc field `private` của `NestAccessDemo` qua object `host`. “Static nested” có nghĩa không có implicit instance của outer, **không** có nghĩa mất quyền nestmate.
-2. **`alphaReadsBeta=beta-secret`**: `Alpha` và `Beta` là **sibling nested classes**. Cả hai có chung host, nên `Alpha` được phép đọc field `private` của `Beta`.
-3. **`hostReadsAlpha=alpha-secret`**: class host được phép truy cập field `private` của nested class theo chiều ngược lại.
-4. **`innerReadsAlpha=alpha-secret`**: non-static `Inner` cũng thuộc cùng nest. Cú pháp `host.new Inner()` tạo instance inner gắn với `host`.
-5. **`betaUpdatesHost=41`**: member `Beta` có thể cập nhật field `private static` của host; thành viên nest không chỉ được đọc private field mà còn có thể gọi private method/constructor hoặc ghi field nếu luật `final` cho phép.
-6. **`hostName=NestAccessDemo`**: `Alpha.class.getNestHost()` trả về host.
-7. **`hostIsOwnHost=true`**: host là thành viên của chính nest do nó làm host.
-8. **`siblingNestmates=true` và `innerNestmate=true`**: quan hệ cùng nest không đòi hỏi hai class có quan hệ cha-con theo `extends`.
-9. **`samePackageNotNestmate=false`**: `PackageNeighbor` có cùng file nguồn và package nhưng là top-level độc lập, nên **không tự nằm trong nest**.
-10. **`nestMembers=...`**: bao gồm host và cả `Alpha`/`Beta`/`Inner`; code sắp xếp tên để kết quả ổn định. Nếu không sắp xếp, thứ tự sau host do API không quy định.
-11. **`primitiveOwnNest=true`**: `int.class` là host của singleton nest chứa chính primitive class object đó.
+1. **`alphaReadsHost=host-secret`**: the static nested class `Alpha` reads the `private` field of `NestAccessDemo` through the `host` object. "Static nested" means there is no implicit instance of the outer class, **not** that nestmate access rights are lost.
+2. **`alphaReadsBeta=beta-secret`**: `Alpha` and `Beta` are **sibling nested classes**. Both share the same host, so `Alpha` is permitted to read `Beta`'s `private` field.
+3. **`hostReadsAlpha=alpha-secret`**: the host class is permitted to access the `private` field of a nested class in the reverse direction.
+4. **`innerReadsAlpha=alpha-secret`**: the non-static `Inner` also belongs to the same nest. The syntax `host.new Inner()` creates an inner instance bound to `host`.
+5. **`betaUpdatesHost=41`**: member `Beta` can update a `private static` field of the host; nest members can not only read private fields, but also invoke private methods/constructors or write fields if `final` rules allow it.
+6. **`hostName=NestAccessDemo`**: `Alpha.class.getNestHost()` returns the host.
+7. **`hostIsOwnHost=true`**: the host is a member of the very nest it hosts.
+8. **`siblingNestmates=true` and `innerNestmate=true`**: the same-nest relationship does not require two classes to have a parent-child relationship via `extends`.
+9. **`samePackageNotNestmate=false`**: `PackageNeighbor` is in the same source file and package, yet is an independent top-level class, so it **is not automatically in the nest**.
+10. **`nestMembers=...`**: includes the host as well as `Alpha`/`Beta`/`Inner`; the code sorts the names for a stable result. Without sorting, the order after the host is unspecified by the API.
+11. **`primitiveOwnNest=true`**: `int.class` is the host of the singleton nest containing that primitive class object itself.
 
-**Giới hạn:** chương trình không thử truy cập `PackageNeighbor` vào `Alpha.secret`, vì đoạn mã đó sẽ không được trình biên dịch chấp nhận nếu chỉ dùng cú pháp truy cập private thông thường. Không cần thử truy cập bất hợp lệ để chứng minh quan hệ không cùng nest; `isNestmateOf(...)` đã thể hiện chính xác điều kiện.
+**Limitation:** the program does not attempt to have `PackageNeighbor` access `Alpha.secret`, because that code would not be accepted by the compiler using ordinary private-access syntax. There is no need to attempt an invalid access to prove non-nestmate status; `isNestmateOf(...)` accurately expresses the condition.
 
-## 5. Nest host và member được ghi trong bytecode ra sao?
+## 5. How are the nest host and members recorded in bytecode?
 
-Trước Java 11, các type lồng nhau ở source Java đã có thể dùng `private` của nhau, nhưng ở JVM cấp class file, mỗi nested type là một class riêng. Trình biên dịch thường phải tạo **synthetic accessors** (phương thức truy cập trung gian có visibility rộng hơn private) để bytecode giao tiếp được. Java 11 giải quyết điểm lệch này bằng **nest-based access control** ở JVM: các class cùng nest có thể kiểm tra quyền và truy cập private trực tiếp.
+Before Java 11, nested types in Java source could already use each other's `private` members, yet at the JVM class-file level, each nested type is a separate class. The compiler often had to generate **synthetic accessors** (intermediate accessor methods with broader visibility than private) so that bytecode could communicate. Java 11 resolves this mismatch with **nest-based access control** in the JVM: classes in the same nest can perform access checks and access private members directly.
 
-Hai class-file attributes mới theo **JEP 181**:
+Two new class-file attributes per **JEP 181**:
 
-| Attribute | Thường nằm ở đâu | Nội dung |
+| Attribute | Where it usually resides | Content |
 | --- | --- | --- |
-| `NestMembers` | `.class` của **nest host** | Danh sách các member được host công nhận, **không tính host trong danh sách attribute** |
-| `NestHost` | `.class` của **nest member** không phải host | Trỏ tới tên class/interface làm nest host |
+| `NestMembers` | `.class` of the **nest host** | List of members recognized by the host, **not counting the host in the attribute list** |
+| `NestHost` | `.class` of a non-host **nest member** | Points to the name of the class/interface serving as the nest host |
 
-Ở runtime, **host tự nằm trong nest**, nên `getNestMembers()` đưa host vào kết quả dù `NestMembers` attribute thường chỉ liệt kê các member ngoài host.
+At runtime, **the host automatically belongs to the nest**, so `getNestMembers()` includes the host in the result even though the `NestMembers` attribute usually only lists non-host members.
 
-Java 11 class file có major version **55.0**. Những attributes trên được định nghĩa cho class file từ version 55; class files cũ hơn không dùng chúng. Với mã trên, chạy:
+Java 11 class files have major version **55.0**. These attributes are defined for class files starting at version 55; older class files do not use them. With the code above, run:
 
 ```bash
 javap -v NestAccessDemo
 javap -v 'NestAccessDemo$Alpha'
 ```
 
-Trong terminal kiểu Unix/Linux/macOS, đặt tên có `$` trong dấu nháy đơn để shell không tự khai triển biến. Trong PowerShell, cũng có thể dùng dấu nháy đơn. Phần output của `javap -v` rất dài, hãy tìm hai đoạn liên quan:
+In Unix/Linux/macOS terminals, enclose names containing `$` in single quotes so the shell does not expand them as variables. In PowerShell, single quotes can also be used. The `javap -v` output is very long; look for the two relevant sections:
 
 ```text
 major version: 55
 NestMembers:
 ```
 
-Ở class file của `NestAccessDemo$Alpha`, tìm:
+In the class file for `NestAccessDemo$Alpha`, look for:
 
 ```text
 NestHost: class NestAccessDemo
 ```
 
-Đây là **những dòng trích có ý nghĩa**, không phải toàn bộ stdout của `javap`. Thứ tự và thông tin constant-pool xung quanh có thể thay đổi theo JDK.
+These are **relevant excerpts**, not the full `javap` stdout. The ordering and surrounding constant-pool entries may vary across JDKs.
 
-**Cơ chế hai phía:** member **khai báo host** bằng `NestHost`, còn host **cho phép member** bằng `NestMembers`. JVM kiểm tra sự tương thích của mối quan hệ này, kể cả điều kiện cùng **runtime package**. Không thể lấy một class bất kỳ ở package khác rồi chỉ tự thêm `NestHost` để nhận quyền truy cập private từ host.
+**Two-way mechanism:** the member **declares the host** via `NestHost`, while the host **authorizes the member** via `NestMembers`. The JVM verifies the compatibility of this relationship, including the **same runtime package** requirement. You cannot take an arbitrary class in a different package and simply add `NestHost` to gain private access from the host.
 
-Các metadata `InnerClasses` và `EnclosingMethod` có thể mô tả quan hệ khai báo/enclosing của Java source, nhưng **không phải chính chúng** cấp quyền nestmate ở JVM Java 11+. Tránh suy ra nest bằng cách tách tên class theo dấu `$`: ký tự đó cũng có thể xuất hiện trong tên do ứng dụng tự tạo, và không phải định dạng chứng thực quyền truy cập.
+The `InnerClasses` and `EnclosingMethod` metadata can describe declaration/enclosing relationships in Java source, but **they do not by themselves** grant nestmate access in the Java 11+ JVM. Avoid inferring a nest by splitting class names on `$`: that character can also appear in application-generated names, and it is not an authorization format for access control.
 
-## 6. Các nhóm class thường thuộc cùng nest
+## 6. Groups of classes that typically belong to the same nest
 
-### 6.1. Static nested class
+### 6.1. Static nested classes
 
-`static class Helper` đặt trong một top-level class thường thuộc nest của top-level đó. Nó **không có** implicit outer instance; muốn đọc field instance của outer, phải có object reference. Ví dụ `Alpha.readHost(host)` ở trên.
+A `static class Helper` placed inside a top-level class typically belongs to that top-level class's nest. It **does not have** an implicit outer instance; to read an instance field of the outer class, it must have an object reference, such as `Alpha.readHost(host)` above.
 
-### 6.2. Non-static inner class
+### 6.2. Non-static inner classes
 
-`class Inner` không có `static`, thường gắn với một instance bao quanh và vẫn thuộc **cùng nest** như host và các sibling types. Quy tắc về outer instance là quy tắc khởi tạo/object model, **khác** với quyền truy cập private cấp JVM.
+A `class Inner` without `static` is typically tied to an enclosing instance and still belongs to the **same nest** as the host and sibling types. The outer-instance rule is an object-model/instantiation rule, **distinct** from JVM-level private access control.
 
-### 6.3. Lớp lồng nhiều tầng và nested interface
+### 6.3. Deeply nested classes and nested interfaces
 
-Một kiểu được khai báo trong nested class khác thường vẫn cùng **nest host top-level**, không tạo nest host mới ở mỗi tầng. Ví dụ `Outer.Middle.Deep` có thể có cùng host `Outer`. Một interface được khai báo lồng cũng có thể tham gia nest theo quy tắc class-file của Java 11.
+A type declared inside another nested class usually still shares the same **top-level nest host**, rather than creating a new nest host at each level. For example, `Outer.Middle.Deep` can share the host `Outer`. A nested interface can also participate in a nest according to Java 11 class-file rules.
 
-### 6.4. Local class và anonymous class
+### 6.4. Local classes and anonymous classes
 
-Trong mã nguồn, local class khai báo bên trong method và anonymous class tạo bằng cú pháp `new SomeType() { ... }` thường được `javac` ghi nhận là các nest members của top-level host liên quan. Tuy nhiên, tên class như `Outer$1` hoặc `Outer$1Local` do compiler sinh **không phải API ổn định** để viết logic nghiệp vụ. Nếu cần kiểm tra chính xác một class ở runtime, dùng `getNestHost()`/`isNestmateOf(...)` thay vì đoán từ tên.
+In source code, a local class declared inside a method and an anonymous class created with `new SomeType() { ... }` are typically recorded by `javac` as nest members of the corresponding top-level host. However, compiler-generated class names such as `Outer$1` or `Outer$1Local` are **not a stable API** for writing business logic. If you need to accurately check a class at runtime, use `getNestHost()`/`isNestmateOf(...)` instead of guessing from names.
 
-`getNestMembers()` không đồng nghĩa với `getDeclaredClasses()`:
+`getNestMembers()` is not synonymous with `getDeclaredClasses()`:
 
-- `getDeclaredClasses()` thông thường phản ánh những **member class/interface được khai báo trực tiếp** bên trong class đang xét; không dùng để liệt kê mọi local/anonymous class trong method.
-- `getNestMembers()` dựa vào metadata của **toàn nest**, có thể bao gồm nested types nhiều tầng, local/anonymous types, cùng host. Nó trả cả host và không hứa thứ tự member.
+- `getDeclaredClasses()` typically reflects the **member classes/interfaces declared directly** inside the class being inspected; it is not used to list all local/anonymous classes inside methods.
+- `getNestMembers()` relies on the metadata of the **entire nest**, which can include multi-level nested types, local/anonymous types, and the host. It also returns the host and makes no guarantee about member ordering.
 
-### 6.5. Các class không tự thành nestmate
+### 6.5. Classes that do not automatically become nestmates
 
-- Hai top-level class trong **một file** như `NestAccessDemo` và `PackageNeighbor`.
-- Hai class chỉ **cùng package**, không có nest relationship.
-- Một class con `extends Parent` nếu nó không nằm trong cùng nest của `Parent`.
-- Một class sinh động ở runtime (dynamic proxy hoặc bytecode tool) chỉ vì có tên “giống nested class”. Muốn quyền nestmate phải đáp ứng cơ chế class-definition và validation phù hợp, không chỉ đổi tên.
+- Two top-level classes in **one file**, such as `NestAccessDemo` and `PackageNeighbor`.
+- Two classes that are merely in the **same package**, with no nest relationship.
+- A subclass `extends Parent` if it is not in the same nest as `Parent`.
+- A dynamically generated class at runtime (dynamic proxy or bytecode tool) merely because it has a name "resembling a nested class." Gaining nestmate access requires satisfying the appropriate class-definition and validation mechanisms, not merely renaming.
 
-## 7. Quyền truy cập `private` và ranh giới bảo mật
+## 7. `private` access and security boundaries
 
-### Không phải “mọi class cùng package được đọc private”
+### It does not mean "every class in the same package can read private"
 
-Tại runtime, `private` member có thể được truy cập từ **chính declaring class** hoặc từ **nestmates hợp lệ** theo quy tắc JVM. Một package có thể chứa nhiều nest độc lập; `package-private` và `private` vẫn là hai mức kiểm soát khác nhau.
+At runtime, a `private` member can be accessed from the **declaring class itself** or from **valid nestmates** under JVM rules. A package can contain many independent nests; `package-private` and `private` remain two distinct access levels.
 
-Tương tự, **kế thừa** không làm `private` của superclass tự trở thành truy cập trực tiếp được từ subclass. Nếu một subclass cũng là nested class cùng nest của superclass thì quy tắc nest có thể áp dụng, nhưng **không phải vì `extends`**.
+Similarly, **inheritance** does not automatically make a superclass's `private` members directly accessible from a subclass. If a subclass also happens to be a nested class in the superclass's nest, nest rules may apply, **but not because of `extends`**.
 
-### Không phải “bỏ qua module system”
+### It does not mean "bypassing the module system"
 
-Java Platform Module System (**JPMS**) vẫn có các quy tắc về việc nhìn thấy class/module, `exports`/`opens` và quyền truy cập thông qua reflection. Nest-based access chỉ điều chỉnh việc JVM xem các class cùng nest khi kiểm tra `private`; nó **không phải một giấy phép mở mọi package của mọi module**.
+The Java Platform Module System (**JPMS**) still enforces rules on class/module visibility, `exports`/`opens`, and access via reflection. Nest-based access only adjusts how the JVM treats classes in the same nest when checking `private`; it is **not a license to open every package of every module**.
 
-Các API reflection/`MethodHandles.Lookup` cũng chịu ảnh hưởng của nestmate access theo quy tắc tương ứng, nhưng một thư viện ở class/module **bên ngoài nest** không tự có quyền đọc private chỉ bằng cách gọi `getDeclaredField(...)`. Các thao tác reflective sâu phải tuân theo ràng buộc access/module của JDK hiện hành; đừng coi `setAccessible(true)` như cách chung có thể vượt mọi ranh giới module.
+Reflection/`MethodHandles.Lookup` APIs are also affected by nestmate access under the corresponding rules, yet a library in a class/module **outside the nest** does not automatically gain permission to read private members simply by calling `getDeclaredField(...)`. Deep reflective operations must comply with the access/module constraints of the current JDK; do not treat `setAccessible(true)` as a universal way to cross all module boundaries.
 
-### Không chỉ nhìn vào tên hoặc file khi kiểm tra quyền
+### Do not look only at names or files when checking access
 
-JVM cần mối quan hệ **nest host/member hợp lệ**, có tham chiếu hai phía và cùng **runtime package** (trong đó runtime class identity/class-loader cũng có ý nghĩa). Đổi tên file `.class`, tên chứa `$` hoặc đặt file vào cùng thư mục không thay được việc xác minh class-file metadata hợp lệ.
+The JVM requires a **valid nest host/member relationship** with bidirectional references and the same **runtime package** (where runtime class identity/class loader also matters). Renaming `.class` files, having `$` in the name, or placing files in the same directory cannot substitute for valid class-file metadata verification.
 
-Một ứng dụng không nên tự chỉnh bytecode `NestMembers`/`NestHost` để truy cập dữ liệu riêng của thư viện khác. Đây là cơ chế **của ngôn ngữ/trình biên dịch và hệ thống lớp đáng tin**, không phải một API chia sẻ bí mật xuyên trust boundary.
+An application should not manually edit `NestMembers`/`NestHost` bytecode to access private data of another library. This is a mechanism **for the language/compiler and trusted class systems**, not an API for sharing secrets across trust boundaries.
 
-## 8. Phân biệt với các cách truy vấn cấu trúc class khác
+## 8. Distinguishing from other ways of querying class structure
 
-| API/khái niệm | Câu hỏi trả lời | Có cùng nghĩa nestmate không? |
+| API / concept | Question it answers | Same meaning as nestmate? |
 | --- | --- | --- |
-| `Class.getNestHost()` | Ai là host của nest này? | Có, trực tiếp |
-| `Class.getNestMembers()` | Các member của toàn nest là ai? | Có, trực tiếp |
-| `Class.isNestmateOf(other)` | Hai class có chung host không? | Có, trực tiếp |
-| `Class.getDeclaringClass()` | Class nào khai báo **member class** này? | Không; khai báo trực tiếp có thể khác host ở mức top-level |
-| `Class.getEnclosingClass()` | Class lexical enclosing của local/anonymous/nested class là gì? | Không; phản ánh quan hệ enclosing, không tự xác minh nest |
-| `Class.getDeclaredClasses()` | Những member types nào được khai báo trực tiếp trong class này? | Không; khác danh sách toàn nest |
-| `Class.getSuperclass()` | Class cha theo `extends` là gì? | Không; kế thừa không đồng nghĩa nestmate |
-| `Class.getPackageName()` | Tên package của class là gì? | Không; package chung chưa đủ |
+| `Class.getNestHost()` | Who is the host of this nest? | Yes, directly |
+| `Class.getNestMembers()` | Who are the members of the entire nest? | Yes, directly |
+| `Class.isNestmateOf(other)` | Do two classes share the same host? | Yes, directly |
+| `Class.getDeclaringClass()` | Which class declares this **member class**? | No; the immediate declaring class may differ from the top-level host |
+| `Class.getEnclosingClass()` | What is the lexical enclosing class of a local/anonymous/nested class? | No; reflects the enclosing relationship, does not verify a nest on its own |
+| `Class.getDeclaredClasses()` | Which member types are declared directly inside this class? | No; differs from the full nest list |
+| `Class.getSuperclass()` | What is the parent class via `extends`? | No; inheritance is not synonymous with nestmate |
+| `Class.getPackageName()` | What is the package name of the class? | No; a shared package is not enough |
 
-Ví dụ `Outer.Middle.Deep`: `Deep.class.getDeclaringClass()` có thể là `Middle.class`, trong khi `Deep.class.getNestHost()` là `Outer.class`. Do đó không dùng `getDeclaringClass()` để suy ra “host phải là declaring class trực tiếp”.
+Example `Outer.Middle.Deep`: `Deep.class.getDeclaringClass()` can be `Middle.class`, whereas `Deep.class.getNestHost()` is `Outer.class`. Therefore, do not use `getDeclaringClass()` to infer that "the host must be the immediate declaring class."
 
-## 9. Tương thích khi biên dịch và triển khai
+## 9. Compilation and deployment compatibility
 
-### 9.1. Source cũ vẫn hoạt động
+### 9.1. Old source still works
 
-JEP 181 không buộc bạn phải sửa lại mọi class lồng nhau; Java source đã cho phép outer/inner truy cập private của nhau. Mã biên dịch trước Java 11 có thể dùng **synthetic accessor methods** để đạt hành vi tương tự, và Java 11+ vẫn có thể chạy bytecode cũ phù hợp. Không có lý do để tự viết những accessor `package-private` chỉ để thay thế cơ chế nest của JDK hiện tại.
+JEP 181 does not force you to rewrite any nested classes; Java source already allowed outer/inner classes to access each other's private members. Code compiled prior to Java 11 may use **synthetic accessor methods** to achieve the same behavior, and Java 11+ can still run compatible older bytecode. There is no reason to write `package-private` accessors yourself just to replace the current JDK's nest mechanism.
 
-Khi cần chạy trên **Java 11**, biên dịch bằng `javac --release 11` (cùng API/bytecode target), hoặc dùng JDK 11 để biên dịch. `--release 11` tạo class file version 55, giúp compiler ghi các thuộc tính nest cần thiết. Không đánh đồng “chạy javac trên JDK 17/21/24” với “tự động cho bytecode tương thích JDK 11” nếu chưa đặt `--release` phù hợp.
+When targeting **Java 11**, compile with `javac --release 11` (matching API/bytecode target), or use JDK 11 to compile. `--release 11` produces class file version 55, enabling the compiler to emit the required nest attributes. Do not equate "running javac on JDK 17/21/24" with "automatically producing JDK 11-compatible bytecode" if `--release` is not set appropriately.
 
-### 9.2. Không triển khai lẫn lộn các file `.class`
+### 9.2. Do not deploy mixed `.class` files
 
-Một source top-level có thể tạo nhiều file `.class`, chẳng hạn:
+A top-level source file can produce multiple `.class` files, for instance:
 
 ```text
 NestAccessDemo.class
@@ -335,72 +335,72 @@ NestAccessDemo$Inner.class
 PackageNeighbor.class
 ```
 
-Nếu cập nhật **chỉ** class host nhưng để các nested class cũ (hoặc ngược lại), metadata của hai phía có thể lệch nhau. Tùy trường hợp, lúc tải/xác minh hoặc truy cập private có thể gặp `LinkageError`, trong đó có `IncompatibleClassChangeError` hoặc `IllegalAccessError`. Khi deploy, **đóng gói và triển khai cùng phiên bản** các class liên quan như một đơn vị, nhất là khi có bytecode weaving, shading hoặc class-loader riêng.
+If you update **only** the host class while leaving old nested classes (or vice versa), the metadata on the two sides can diverge. Depending on the case, loading/verification or private access may encounter `LinkageError`, including `IncompatibleClassChangeError` or `IllegalAccessError`. When deploying, **package and deploy the same build version** of related classes as a single unit, especially when bytecode weaving, shading, or custom class loaders are involved.
 
-Java 11 Javadoc có chi tiết: `getNestHost()` có thể trả chính class khi không thể công nhận host hợp lệ; `getNestMembers()` có thể ném `LinkageError` khi tải/validate member bị lỗi. Đừng biến những trường hợp lỗi classpath/classloader thành “nest đang trống hợp lệ” mà không chẩn đoán.
+The Java 11 Javadoc specifies: `getNestHost()` may return the class itself when a valid host cannot be recognized; `getNestMembers()` may throw `LinkageError` when loading/validating a member fails. Do not turn classpath/class-loader errors into "a valid empty nest" without diagnosing them.
 
-### 9.3. Kiểm tra bytecode thay vì dựa vào suy đoán
+### 9.3. Inspect bytecode instead of guessing
 
-Nếu cần biết compiler thực sự xuất ra attributes nào:
+If you need to know which attributes the compiler actually emitted:
 
 ```bash
 javap -v NestAccessDemo
 javap -v 'NestAccessDemo$Alpha'
 ```
 
-Chú ý `major version: 55`, `NestMembers` ở host và `NestHost` ở nested class. Việc có những attributes này và quan hệ hợp lệ ở runtime là cơ sở để JVM nhận biết nest; **không phải** chỉ vì IDE thể hiện các type cùng nằm trong một cây.
+Look for `major version: 55`, `NestMembers` on the host, and `NestHost` on the nested class. Having these attributes and a valid relationship at runtime is the basis for the JVM recognizing a nest; **not** merely because an IDE displays the types in the same tree.
 
-## 10. Các lỗi phổ biến
+## 10. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Nghĩ hai class trong cùng `.java` luôn cùng nest | File nguồn không định nghĩa ranh giới nest | Kiểm tra `getNestHost()` hoặc `isNestmateOf(...)` |
-| Nghĩ cùng package được truy cập `private` | `private` và package-private khác nhau | Chỉ class/nestmates hợp lệ hoặc cơ chế reflection được cấp quyền theo chuẩn |
-| Nghĩ `NestedA`/`NestedB` không thể đọc private của nhau | Chúng có thể là sibling nestmates cùng host | Dùng đúng tham chiếu object/static và biên dịch Java 11+ |
-| Nghĩ chỉ non-static inner class là nestmate | Static nested class cũng thuộc nest khi metadata hợp lệ | Phân biệt quyền truy cập với nhu cầu outer instance |
-| Lấy `getDeclaredClasses()` làm danh sách toàn nest | API đó không liệt kê mọi member của toàn nest | Dùng `getNestMembers()` |
-| Cố định thứ tự phần tử sau host của `getNestMembers()` | Thứ tự còn lại không được bảo đảm | Sort/so sánh tập nếu mục tiêu là kiểm thử |
-| Dựa vào ký tự `$` trong tên class để nhận dạng host | Tên không xác thực nest relationship | Dùng API `Class` hoặc classfile attributes |
-| Dùng `getDeclaringClass()` thay `getNestHost()` | Lớp declaring trực tiếp có thể không phải host top-level | Hỏi đúng API theo mục đích |
-| Kết luận `extends` tạo quyền `private` | Kế thừa không tự cấp quyền private | Kiểm tra nest và quyền truy cập tương ứng |
-| Triển khai host/member từ hai phiên bản build khác nhau | Metadata có thể thiếu hoặc không tương thích | Deploy nguyên bộ classfiles từ cùng build |
-| Cho rằng nestmate bỏ qua JPMS/`opens` | Module/reflection còn kiểm soát truy cập | Giữ ranh giới module và API reflection hợp lệ |
-| Gặp `LinkageError` rồi tự gắn thêm `NestHost` thủ công | Có thể vi phạm xác minh hai chiều/runtime package | Sửa build/package/classloader và metadata qua compiler/tool đáng tin |
+| Thinking two classes in the same `.java` file are always in the same nest | Source files do not define nest boundaries | Check `getNestHost()` or `isNestmateOf(...)` |
+| Thinking same-package classes can access `private` | `private` and package-private are different | Only the class/valid nestmates or properly authorized reflection mechanisms |
+| Thinking `NestedA`/`NestedB` cannot read each other's private members | They can be sibling nestmates sharing the same host | Use proper object/static references and compile on Java 11+ |
+| Thinking only non-static inner classes are nestmates | Static nested classes also belong to the nest when metadata is valid | Distinguish access rights from the need for an outer instance |
+| Treating `getDeclaredClasses()` as the full nest list | That API does not list every member of the whole nest | Use `getNestMembers()` |
+| Hardcoding the order of elements after the host in `getNestMembers()` | Remaining order is not guaranteed | Sort or compare as a set if the goal is testing |
+| Relying on the `$` character in a class name to identify the host | Names do not validate a nest relationship | Use `Class` APIs or class-file attributes |
+| Using `getDeclaringClass()` instead of `getNestHost()` | The immediate declaring class may not be the top-level host | Query the right API for your purpose |
+| Concluding that `extends` grants `private` access | Inheritance does not automatically grant private access | Check nest and corresponding access permissions |
+| Deploying host/member from two different build versions | Metadata may be missing or incompatible | Deploy the full set of class files from the same build |
+| Assuming nestmates bypass JPMS/`opens` | Module/reflection rules still govern access | Respect module boundaries and valid reflection APIs |
+| Seeing `LinkageError` and manually injecting `NestHost` | May violate bidirectional verification/runtime package checks | Fix build/package/classloader and metadata via trusted compiler/tools |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1:** `Outer` có `static class A` và `class B`. `A` và `B` có thể là nestmates không dù một lớp static và một lớp non-static?
+**Question 1:** `Outer` has `static class A` and `class B`. Can `A` and `B` be nestmates even though one is static and the other is non-static?
 
-**Đáp án:** Có. Cả hai thường được compiler Java 11+ đưa vào cùng nest có host `Outer`. Static/non-static ảnh hưởng đến outer instance, không quyết định riêng quyền nestmate.
+**Answer:** Yes. Both are typically placed by the Java 11+ compiler into the same nest with host `Outer`. Static vs. non-static affects the outer instance, not nestmate access rights by itself.
 
-**Câu 2:** Hai top-level classes `A` và `B` được khai báo trong cùng file `Test.java`, cùng package. Chắc chắn `A.class.isNestmateOf(B.class)` là `true` không?
+**Question 2:** Two top-level classes `A` and `B` are declared in the same file `Test.java`, in the same package. Is `A.class.isNestmateOf(B.class)` guaranteed to be `true`?
 
-**Đáp án:** Không. Chúng không tự cùng nest chỉ vì nằm chung file/package. Nếu không có metadata nest hợp lệ cùng host, mỗi top-level type thuộc nest riêng.
+**Answer:** No. They do not automatically share a nest merely because they are in the same file/package. Without valid nest metadata sharing a host, each top-level type belongs to its own nest.
 
-**Câu 3:** `getNestMembers()` có bao gồm host không? Có thể tin thứ tự các member không?
+**Question 3:** Does `getNestMembers()` include the host? Can you rely on the order of the members?
 
-**Đáp án:** Có **host ở phần tử đầu**; các member còn lại không có thứ tự bảo đảm. Đặc tả cho phép lặp, nên khi xử lý logic không được dựa vào thứ tự hay giả định tên không trùng.
+**Answer:** It has **the host as the first element**; the remaining members have no guaranteed order. The specification permits duplicates, so logic must not depend on order or assume unique names.
 
-**Câu 4:** `Outer.Middle.Deep.class.getDeclaringClass()` và `getNestHost()` có bắt buộc trả về cùng class không?
+**Question 4:** Must `Outer.Middle.Deep.class.getDeclaringClass()` and `getNestHost()` return the same class?
 
-**Đáp án:** Không. Declaring class trực tiếp có thể là `Middle`, nhưng nest host có thể là `Outer`.
+**Answer:** No. The immediate declaring class can be `Middle`, while the nest host can be `Outer`.
 
-**Câu 5:** Nest-based access từ Java 11 làm source Java có thêm quyền truy cập `private` hoàn toàn mới không?
+**Question 5:** Does nest-based access since Java 11 give Java source completely new `private` access capabilities?
 
-**Đáp án:** Không. Nó đưa mô hình quyền truy cập đã được ngôn ngữ cho phép cho nested types xuống JVM trực tiếp, nhờ hai classfile attributes `NestHost` và `NestMembers`.
+**Answer:** No. It brings the access model already permitted by the language for nested types directly down to the JVM, via the two class-file attributes `NestHost` and `NestMembers`.
 
-**Câu 6:** Vì sao JVM không chấp nhận một member bất kỳ tự khai `NestHost=SensitiveHost` rồi đọc private của host?
+**Question 6:** Why does the JVM not allow an arbitrary member to declare `NestHost=SensitiveHost` and then read the host's private members?
 
-**Đáp án:** Vì host phải xác nhận membership qua `NestMembers` và cùng runtime package hợp lệ; không chỉ dựa trên lời tự nhận/tên class của member.
+**Answer:** Because the host must confirm membership via `NestMembers` and share a valid runtime package; it is not based solely on a member's self-claim or class name.
 
-**Câu 7:** `int.class.getNestHost()` trả về gì?
+**Question 7:** What does `int.class.getNestHost()` return?
 
-**Đáp án:** Trả chính `int.class`. Primitive, `void` và array classes có singleton nest.
+**Answer:** It returns `int.class` itself. Primitive, `void`, and array classes have singleton nests.
 
-**Câu 8:** Một thư viện reflection bên ngoài nest có được mặc nhiên gọi private method chỉ vì có `getDeclaredMethod(...)` không?
+**Question 8:** Can a reflection library outside the nest implicitly invoke a private method just because it has `getDeclaredMethod(...)`?
 
-**Đáp án:** Không. Tra cứu member và quyền sử dụng member là hai việc khác nhau; Java access checks và module access vẫn áp dụng, cần cơ chế truy cập được cấp quyền phù hợp.
+**Answer:** No. Looking up a member and having permission to use the member are two separate things; Java access checks and module access still apply, requiring an appropriately authorized access mechanism.
 
-**Ghi nhớ:** **Nest host** là class/interface đại diện cho một **nhóm lớp cùng thực thể mã**, và **nest member** là class/interface có cùng host. Java 11+ dùng `NestHost`/`NestMembers` ở classfile để JVM cho phép những **nestmates hợp lệ** truy cập `private` của nhau mà không phải dựa vào synthetic accessors. Dùng **`getNestHost()`, `getNestMembers()`, `isNestmateOf()`** để kiểm tra; không nhầm nest với một file `.java`, package, superclass hoặc quan hệ enclosing trực tiếp.
+**Remember:** A **nest host** is the class/interface representing a **group of classes belonging to the same code entity**, and a **nest member** is a class/interface sharing that host. Java 11+ uses `NestHost`/`NestMembers` in class files so the JVM allows valid **nestmates** to access each other's `private` members without relying on synthetic accessors. Use **`getNestHost()`, `getNestMembers()`, and `isNestmateOf()`** to inspect; do not confuse a nest with a `.java` file, package, superclass, or immediate enclosing relationship.
 
-**Tài liệu chính thức:** [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181); [Oracle Java SE 11 — java.lang.Class](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html); [Java SE 11 Release Notes — JEP 181](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html); [Java SE 25 — java.lang.Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html); [Java Virtual Machine Specification — `4.7.28 và `4.7.29](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html).
+**Official references:** [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181); [Oracle Java SE 11 — java.lang.Class](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html); [Java SE 11 Release Notes — JEP 181](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html); [Java SE 25 — java.lang.Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html); [Java Virtual Machine Specification — §4.7.28 and §4.7.29](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html).

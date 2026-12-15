@@ -1,33 +1,33 @@
-# StAX nâng cao: Đánh giá bộ nhớ, tốc độ và vòng đời tài nguyên
+# Advanced StAX: Evaluating Memory, Speed, and Resource Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**StAX (Streaming API for XML)** là API đọc và ghi XML theo luồng thuộc module chuẩn **java.xml**. Thông qua **XMLStreamReader** hoặc **XMLEventReader**, chương trình có thể xử lý lần lượt các sự kiện XML thay vì phải tạo sẵn toàn bộ cây DOM. Nhưng **“streaming” không có nghĩa tự động ít RAM, nhanh nhất hoặc không bao giờ rò tài nguyên**.
+**StAX (Streaming API for XML)** is the streaming XML read/write API in the standard **`java.xml`** module. Using **`XMLStreamReader`** or **`XMLEventReader`**, a program can process XML events sequentially instead of materializing an entire DOM tree. Yet **"streaming" does not automatically mean low RAM, fastest speed, or zero resource leaks**.
 
-Muốn đánh giá đúng StAX trong một hệ thống Java, cần trả lời đồng thời ba nhóm câu hỏi:
+To evaluate StAX accurately in a Java system, you must answer three groups of questions together:
 
-1. **Bộ nhớ:** JVM sử dụng bao nhiêu heap, tạo bao nhiêu đối tượng, giữ lại bao nhiêu dữ liệu, peak heap/GC ra sao? Ứng dụng có vô tình gom tất cả XML vào String, DOM hoặc collection không?
-2. **Tốc độ:** Mỗi giây xử lý được bao nhiêu XML documents/items/MB? Độ trễ p50/p95/p99 ra sao? Thời gian đang đo là riêng parser hay còn gồm đọc file, network, XML validation, object mapping và output?
-3. **Vòng đời tài nguyên:** InputStream/Reader, XMLStreamReader/XMLEventReader, XMLStreamWriter/XMLEventWriter, OutputStream/Writer và temporary files được sở hữu, đóng và giải phóng đúng cả khi thành công, lỗi, timeout hoặc hủy tác vụ không?
+1. **Memory:** How much heap does the JVM use, how many objects are allocated, how much data is retained, and what do peak heap and GC look like? Does the application accidentally collect all XML into a `String`, DOM, or collection?
+2. **Speed:** How many XML documents/items/MB per second are processed? What are p50/p95/p99 latencies? Does the measured time cover only the parser, or also file reads, network I/O, XML validation, object mapping, and output?
+3. **Resource lifecycle:** Are `InputStream`/`Reader`, `XMLStreamReader`/`XMLEventReader`, `XMLStreamWriter`/`XMLEventWriter`, `OutputStream`/`Writer`, and temporary files properly owned, closed, and released on success, errors, timeouts, and cancellation?
 
-Bài học này đi sâu vào **đo và lý giải**, không chỉ minh họa một lời gọi XML parser. Sau bài, bạn có thể:
+This lesson focuses on **measuring and reasoning**, not merely demonstrating a single parser call. After this lesson, you will be able to:
 
-- Hiểu **đặc tính streaming** của XMLStreamReader và XMLEventReader cũng như các tình huống vô tình materialize cả tài liệu.
-- Phân biệt **latency, throughput, heap used snapshot, peak heap, allocation rate, GC pauses, RSS/native memory và số resources đang mở**.
-- Thiết kế một phép so sánh công bằng giữa **cursor-based XMLStreamReader** và **event-based XMLEventReader**, có cùng input, semantic result và điều kiện chạy.
-- Biết giới hạn của **System.nanoTime()** và **MemoryMXBean.getHeapMemoryUsage().getUsed()**: hữu ích cho demo nhưng không đủ để kết luận benchmark.
-- Hiểu vai trò của **OpenJDK JMH**, **Java Flight Recorder (JFR)**, **JDK Mission Control (JMC)** và OS/resource metrics trong performance profiling hiện hành.
-- Biết khi nào **getElementText(), getText(), getTextCharacters(), isCoalescing, DOM, StringWriter** tạo/copy nhiều dữ liệu hơn mong muốn.
-- Quản lý ownership/close/flush giữa StAX parser/writer và underlying streams, không dựa vào provider tự đóng nguồn.
-- Xây **XMLInputFactory** có cấu hình từ chối DTD và external entities, kết hợp quota về số bytes, elements, depth, attributes và text.
-- Biên dịch/chạy ví dụ Java 17+ tạo **5.000 item XML** ra temporary UTF-8 file, đọc bằng cả hai StAX styles, so sánh checksum/stats, kiểm tra cleanup và đo thời gian/heap snapshot.
-- Nhận biết những kết quả **deterministic** của chương trình và những con số **phụ thuộc môi trường**, tránh quảng bá một số đo đơn lẻ như quy luật.
+- Understand the **streaming characteristics** of `XMLStreamReader` and `XMLEventReader`, as well as scenarios that accidentally materialize the whole document.
+- Distinguish **latency, throughput, heap used snapshot, peak heap, allocation rate, GC pauses, RSS/native memory, and open resource counts**.
+- Design a fair comparison between **cursor-based `XMLStreamReader`** and **event-based `XMLEventReader`** with identical input, semantic results, and run conditions.
+- Recognize the limits of **`System.nanoTime()`** and **`MemoryMXBean.getHeapMemoryUsage().getUsed()`**: helpful for demos, insufficient for conclusive benchmarks.
+- Understand the roles of **OpenJDK JMH**, **Java Flight Recorder (JFR)**, **JDK Mission Control (JMC)**, and OS/resource metrics in modern performance profiling.
+- Know when **`getElementText()`, `getText()`, `getTextCharacters()`, `isCoalescing`, DOM, and `StringWriter`** allocate or copy more data than intended.
+- Manage ownership/close/flush across StAX parsers/writers and underlying streams without relying on providers to close sources automatically.
+- Build an **`XMLInputFactory`** configured to deny DTDs and external entities, paired with quotas for bytes, elements, depth, attributes, and text.
+- Compile and run a Java 17+ example that writes **5,000 XML items** to a temporary UTF-8 file, reads them with both StAX styles, compares checksums/stats, checks cleanup, and records timing/heap snapshots.
+- Separate **deterministic** program outputs from **environment-dependent** metrics, avoiding treating a single measurement as a universal rule.
 
-**Phạm vi hiện hành:** Các APIs trong ví dụ đều còn áp dụng với **Java 17+**, thuộc **java.xml** và **java.management**. Chương trình đã biên dịch và chạy trên **OpenJDK 24.0.2** với **javac --release 17**. Các công cụ profiling được đề cập đều là hướng thực hành hiện nay, không dùng cơ chế lỗi thời/legacy.
+**Current scope:** All APIs in the examples remain applicable on **Java 17+**, inside **`java.xml`** and **`java.management`**. The program was compiled and run on **OpenJDK 24.0.2** with **`javac --release 17`**. Profiling tools discussed are current best practices, using no obsolete/legacy mechanisms.
 
-## 1. Vì sao StAX có thể tiết kiệm bộ nhớ?
+## 1. Why Can StAX Save Memory?
 
-Với một XML document có hàng triệu bản ghi:
+Given an XML document with millions of records:
 
 ~~~xml
 <items>
@@ -42,9 +42,9 @@ Với một XML document có hàng triệu bản ghi:
 </items>
 ~~~
 
-Một parser dạng DOM thường xây dựng **cây node objects** cho document, lưu lại các elements/attributes/text cho đến khi ứng dụng giải phóng references. Với dữ liệu lớn, cây có thể tốn nhiều heap hơn dung lượng XML trên disk do object overhead, strings, nodes, references và metadata.
+A DOM parser typically builds a **tree of node objects** for the document, keeping elements/attributes/text in memory until the application drops references. For large data, that tree can consume much more heap than the XML's size on disk due to object overhead, strings, nodes, references, and metadata.
 
-StAX cho phép cách làm khác:
+StAX enables a different approach:
 
 ~~~text
 File / InputStream / Reader
@@ -56,64 +56,64 @@ XMLInputFactory → XMLStreamReader
      next() / getElementText()
              │
              ▼
-  Xử lý một item / một event
+  Process one item / one event
              │
              ├── Counter / aggregate / sink
              │
-             └── Bỏ reference tới item đã xử lý
+             └── Drop reference to processed item
              │
              ▼
-      Item tiếp theo
+       Next item
 ~~~
 
-Nếu chương trình chỉ giữ **parser buffers + trạng thái tầng phần tử + dữ liệu item hiện tại + một vài counters**, mức dữ liệu cần giữ **có thể không tăng tuyến tính theo toàn bộ kích thước tài liệu**.
+If the program keeps only **parser buffers + element-level state + current item data + a few counters**, retained memory **need not grow linearly with total document size**.
 
-Nhưng câu “StAX có O(1) memory” là **khẳng định quá mức**. Bộ nhớ thực tế còn phụ thuộc:
+However, claiming "StAX has O(1) memory" is **an overstatement**. Actual memory also depends on:
 
-- Độ sâu XML và namespace/element contexts mà parser phải theo dõi.
-- Kích thước một **text node/leaf element**: getElementText() có thể tạo String rất lớn.
-- Buffer của InputStream/Reader/charset decoder/provider.
-- Có bật coalescing, replacement of entities hoặc validation không.
-- App có giữ List/Map của mọi item hoặc StringBuilder dài không.
-- Kích thước buffers ở downstream, ví dụ message queue hoặc network sink.
-- JDK/provider, GC, concurrency, streaming transformations và XML schema semantics.
+- XML depth and namespace/element contexts tracked by the parser.
+- Size of a single **text node/leaf element**: `getElementText()` can build a massive `String`.
+- Buffers in `InputStream`/`Reader`/charset decoder/provider.
+- Whether coalescing, entity replacement, or validation is enabled.
+- Whether the app keeps a `List`/`Map` of every item or a long `StringBuilder`.
+- Downstream buffer sizes, e.g., message queues or network sinks.
+- JDK/provider, GC, concurrency, streaming transformations, and XML schema semantics.
 
-**Mô hình đúng là: streaming có thể giới hạn lượng dữ liệu ứng dụng giữ cùng lúc, nếu cả pipeline được thiết kế streaming.**
+**The accurate mental model: streaming can bound the amount of data held simultaneously by the application, provided the entire pipeline is designed to stream.**
 
-### 1.1. So sánh các lựa chọn
+### 1.1. Comparing Options
 
-| Cách đọc | Biểu diễn | Bộ nhớ có thể gặp | Đặc điểm tốc độ |
+| Reading Approach | Representation | Potential Memory Footprint | Speed Characteristics |
 | --- | --- | --- | --- |
-| **XMLStreamReader** | Cursor, next/getter | Parser buffers + dữ liệu xử lý hiện tại | Low-level; tránh tạo XMLEvent object ở app, nhưng phải đo |
-| **XMLEventReader** | Iterator của XMLEvent objects | Parser buffers + event objects và dữ liệu app giữ | Dễ dùng cho event transformation, có thể thêm allocations |
-| **DOM DocumentBuilder** | Cây Document/Node | Có thể tăng theo số nodes toàn tài liệu | Thuận tiện random access, có overhead cây |
-| **Đọc XML thành String rồi parse** | String toàn document + parser data | Ít nhất phải chứa nội dung String (ngoài buffers) | Đơn giản XML nhỏ, dễ làm tăng peak heap |
-| **Streaming Reader + List mọi item** | StAX nhưng giữ các DTOs | Tăng theo số items đã đọc | Mất ưu thế bounded retention |
-| **Streaming Reader + bounded sink** | StAX, downstream xử lý từng item | Có thể kiểm soát heap theo in-flight data | Phù hợp dữ liệu lớn nếu I/O và backpressure đúng |
+| **`XMLStreamReader`** | Cursor, `next`/getters | Parser buffers + current processing data | Low-level; avoids creating `XMLEvent` objects in app code, though must be measured |
+| **`XMLEventReader`** | Iterator of `XMLEvent` objects | Parser buffers + event objects and app-retained data | Convenient for event transformations; may add allocations |
+| **DOM `DocumentBuilder`** | `Document`/`Node` tree | Can scale with total node count across document | Convenient random access; carries tree overhead |
+| **Reading XML into `String` then parsing** | Whole-document `String` + parser data | Must hold at least the `String` content (plus buffers) | Simple for small XML; easily spikes peak heap |
+| **Streaming Reader + `List` of all items** | StAX yet retains DTOs | Grows with number of items read | Loses bounded-retention benefit |
+| **Streaming Reader + bounded sink** | StAX; downstream handles each item | Heap bounded by in-flight data | Suits large data when I/O and backpressure are right |
 
-Đừng kết luận XMLStreamReader **luôn** nhanh hơn XMLEventReader hoặc DOM trên mọi payload/provider. Với XML rất nhỏ, thời gian khởi tạo factory/JIT/I/O có thể áp đảo. DOM có thể phù hợp khi cần duyệt ngẫu nhiên nhiều lần trên cây nhỏ.
+Never conclude `XMLStreamReader` is **always** faster than `XMLEventReader` or DOM for every payload and provider. For tiny XML, factory startup, JIT, and I/O overhead can dominate. DOM can be appropriate when repeated random traversals over a small tree are needed.
 
-### 1.2. Quy mô dữ liệu cần đánh giá
+### 1.2. Data Scales to Evaluate
 
-Một phép thử 5 KB XML không đại diện cho một payload 5 GB. Nên có nhiều bộ dữ liệu với các đặc điểm khác nhau:
+A 5 KB XML test does not represent a 5 GB payload. Prepare datasets with diverse characteristics:
 
-- **Rất nhiều elements nhỏ**: kiểm tra overhead của event objects và per-node processing.
-- **Một element có text rất dài**: phát hiện getElementText/StringBuilder và memory pressure.
-- **Depth lớn**: kiểm tra parser stack, application recursion và depth limits.
-- **Attributes/namespaces nhiều**: kiểm tra chi phí lookup/metadata.
-- **CDATA/entity/Unicode/emoji**: kiểm tra correctness, decoder và text splitting.
-- **XML hợp lệ/không hợp lệ**: lỗi giữa luồng phải đóng tài nguyên đúng.
-- **Input từ disk vs memory vs network**: có các bottlenecks khác nhau.
+- **Many tiny elements**: checks event-object overhead and per-node processing.
+- **One element with very long text**: surfaces `getElementText`/`StringBuilder` memory pressure.
+- **Deep nesting**: tests parser stacks, application recursion, and depth limits.
+- **Many attributes/namespaces**: checks lookup and metadata cost.
+- **CDATA/entities/Unicode/emoji**: checks correctness, decoders, and text splitting.
+- **Valid/invalid XML**: mid-stream errors must still close resources cleanly.
+- **Disk vs. memory vs. network input**: exposes different bottlenecks.
 
-## 2. Đo đúng loại chỉ số, tránh diễn giải nhầm
+## 2. Measuring the Right Metrics, Avoiding Misinterpretation
 
-### 2.1. Latency và throughput
+### 2.1. Latency and Throughput
 
-**Latency:** thời gian để xử lý một document hoặc một request. Nên quan tâm phân bố **p50/p95/p99**, không chỉ một số trung bình.
+**Latency:** time to process a single document or request. Track distributions (**p50/p95/p99**), not just averages.
 
-**Throughput:** documents/s, items/s hoặc MB/s trong một khoảng đo đủ dài. Khi báo MB/s, cần ghi rõ **MB hệ 10 hay MiB hệ 2** và kích thước được tính theo **bytes thực** của input hay theo số ký tự XML đã decode.
+**Throughput:** documents/s, items/s, or MB/s over a sufficiently long measurement window. When reporting MB/s, state explicitly whether **decimal MB (base 10) or binary MiB (base 2)** is used and whether size counts **actual input bytes** or decoded XML characters.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input bytes:          50_000_000 bytes
@@ -124,46 +124,46 @@ Throughput bytes/s = 50_000_000 / 2.5 = 20_000_000 bytes/s
 Throughput items/s = 1_000_000 / 2.5 = 400_000 items/s
 ~~~
 
-Đây chỉ là **số tính minh họa**, không phải benchmark đã đo của StAX. Nếu XML được nén qua network, phải xác định đang đo bytes trước hay sau giải nén.
+These are **illustrative arithmetic numbers**, not measured StAX benchmarks. When XML arrives compressed over a network, specify whether bytes are measured pre- or post-decompression.
 
-### 2.2. Heap used, peak heap và allocation khác nhau
+### 2.2. Heap Used, Peak Heap, and Allocation Differ
 
-| Chỉ số | Ý nghĩa | Điều nó không tự chứng minh |
+| Metric | Meaning | What It Does Not Prove Alone |
 | --- | --- | --- |
-| **Heap used snapshot** | Dung lượng heap đang được JVM báo tại một thời điểm | Không phải peak heap, không phải tổng bytes allocated |
-| **Before-after heap delta** | Chênh lệch hai snapshots | Có thể nhỏ/âm do GC dù tạo rất nhiều objects |
-| **Peak heap trong quá trình** | Giá trị lớn nhất được quan sát theo một phương pháp sampling | Phụ thuộc sampling interval và GC |
-| **Allocated bytes/op** | Số bytes objects được cấp phát trên mỗi operation | Không đồng nghĩa với retained heap |
-| **Allocation rate** | Bytes allocated/s | Cao không nhất thiết là leak |
-| **Retained live set** | Đối tượng vẫn được giữ sống qua references | Không thể suy từ hai snapshots tùy ý |
-| **GC pauses** | Thời gian dừng do GC | Cần phân tích cùng workload và collector |
-| **Process RSS/native/direct** | Memory OS giữ cho process và native buffers | Không chỉ là Java heap |
+| **Heap used snapshot** | Heap used reported by the JVM at one instant | Not peak heap, not total bytes allocated |
+| **Before-after heap delta** | Difference between two snapshots | Can be small or negative due to GC despite heavy allocation |
+| **Peak heap during run** | Maximum observed via a sampling method | Depends on sampling interval and GC |
+| **Allocated bytes/op** | Bytes of objects allocated per operation | Does not equal retained heap |
+| **Allocation rate** | Bytes allocated/s | High rate does not necessarily mean a leak |
+| **Retained live set** | Objects kept alive by references | Cannot be inferred from two arbitrary snapshots |
+| **GC pauses** | Time spent paused in GC | Must be analyzed alongside workload and collector |
+| **Process RSS/native/direct** | OS memory held by process and native buffers | Not just Java heap |
 
-Ví dụ một parser tạo 500 MB đối tượng tạm thời rồi GC thu hồi trước snapshot cuối: **heapAfter - heapBefore có thể bằng 0 hoặc âm**, dù allocation rate đã cao.
+For instance, a parser might allocate 500 MB of short-lived objects that GC reclaims before the final snapshot: **`heapAfter - heapBefore` could be 0 or negative**, even though the allocation rate was high.
 
-Ngược lại, heap delta +20 MB sau một lần đọc không tự chứng minh memory leak; đó có thể là objects còn sống tạm thời hoặc GC chưa chạy. Cần xem **retained references**, live set sau những cycles hoạt động, allocation profiling và GC trends.
+Conversely, a +20 MB heap delta after one read does not prove a memory leak; those may simply be temporary live objects or uncollected garbage before the next GC cycle. Inspect **retained references**, live set across multiple work cycles, allocation profiling, and GC trends.
 
-### 2.3. Dùng System.nanoTime đúng cách
+### 2.3. Using `System.nanoTime` Properly
 
 ~~~java
-// Mảnh minh họa, operation do caller cung cấp.
+// Illustrative snippet; operation supplied by caller.
 long start = System.nanoTime();
 performXmlWork();
 long elapsedNanos = System.nanoTime() - start;
 double milliseconds = elapsedNanos / 1_000_000.0;
 ~~~
 
-**System.nanoTime()** phù hợp đo **elapsed time** trong cùng JVM. Nó không cho wall-clock timestamp, không dùng để so sánh trực tiếp giá trị tuyệt đối giữa processes/machines.
+**`System.nanoTime()`** is appropriate for measuring **elapsed time** inside the same JVM. It is not a wall-clock timestamp and must not be compared as an absolute value across processes or machines.
 
-**Một lần đo không phải benchmark đáng tin.** JIT warmup, GC, OS scheduling, CPU frequency, disk cache và provider initialization có thể làm các lần chạy khác nhau đáng kể.
+**A single measurement is not a reliable benchmark.** JIT warmup, GC, OS scheduling, CPU frequency scaling, disk caches, and provider initialization can cause runs to vary substantially.
 
-### 2.4. MemoryMXBean để quan sát nhanh
+### 2.4. `MemoryMXBean` for Quick Observation
 
 ~~~java
 long before = java.lang.management.ManagementFactory
         .getMemoryMXBean().getHeapMemoryUsage().getUsed();
 
-// Chạy workload.
+// Run workload.
 
 long after = java.lang.management.ManagementFactory
         .getMemoryMXBean().getHeapMemoryUsage().getUsed();
@@ -171,15 +171,15 @@ long after = java.lang.management.ManagementFactory
 long snapshotDelta = after - before;
 ~~~
 
-`before` và `after` là **hai lần lấy snapshot heap used**. Không dùng snapshotDelta để xếp hạng parser “ít RAM nhất” hoặc quảng bá như **peak memory**. Dùng JFR/heap profiler/OS counters khi cần bằng chứng thực sự.
+`before` and `after` are **two heap-used snapshots**. Never use `snapshotDelta` to rank which parser uses "the least RAM" or present it as **peak memory**. Use JFR/heap profilers/OS counters when real evidence is needed.
 
-### 2.5. Cách đọc một kết quả benchmark
+### 2.5. How to Report a Benchmark Result
 
-Một báo cáo có giá trị cần nêu:
+A meaningful report states:
 
 ~~~text
 JDK:                 version + vendor + GC flags
-OS / CPU / RAM:      mô tả máy
+OS / CPU / RAM:      machine description
 StAX provider:       implementation/version
 Input:               XML dataset, size bytes, depth, item count
 XML settings:        DTD/entities/coalescing/namespace
@@ -194,13 +194,13 @@ Resources:           open handles, closure on success/failure
 Correctness:         same semantic result for compared methods
 ~~~
 
-Nếu thiếu input/provider, chỉ nói “XMLStreamReader xử lý 2 ms” sẽ rất khó tái lập, và càng khó so sánh với một phương án khác.
+Without input/provider context, merely saying "`XMLStreamReader` took 2 ms" is hard to reproduce and even harder to compare against alternatives.
 
-## 3. Vòng đời tài nguyên trong StAX
+## 3. Resource Lifecycle in StAX
 
-### 3.1. Các resource owners khác nhau
+### 3.1. Different Resource Owners
 
-Một pipeline có thể giữ nhiều resources:
+A pipeline can hold multiple resources:
 
 ~~~text
 Files.newInputStream(path) ──── InputStream (owner: application)
@@ -212,16 +212,16 @@ XMLInputFactory.createXMLStreamReader(input)
 XMLStreamReader (owner: parser scope)
           │
           ▼
-Xử lý events / item
+Process events / item
           │
           ▼
-XMLStreamReader.close()   <─ đóng reader theo API
+XMLStreamReader.close()   <─ closes reader per API
           │
           ▼
-InputStream.close()       <─ application đóng nguồn của mình
+InputStream.close()       <─ application closes its own source
 ~~~
 
-Một output pipeline:
+An output pipeline:
 
 ~~~text
 Files.newOutputStream(path) ─── OutputStream (owner: application)
@@ -239,27 +239,27 @@ writeStartDocument → elements → writeEndDocument
 XMLStreamWriter.flush() / close()
           │
           ▼
-OutputStream.close()      <─ application đóng sink của mình
+OutputStream.close()      <─ application closes its own sink
 ~~~
 
-**Nguyên tắc ownership:** ai mở **InputStream/OutputStream** thì phải bảo đảm chúng được đóng, kể cả khi parser/writer có gọi close hoặc provider chủ động đóng nguồn trong một số trạng thái.
+**Ownership rule:** whoever opens the **`InputStream`/`OutputStream`** must ensure it is closed, even if the parser/writer calls close or a provider closes the source under certain states.
 
-### 3.2. Parser.close có đóng underlying source không?
+### 3.2. Does `Parser.close` Close the Underlying Source?
 
-Theo Javadoc Java SE hiện hành, **XMLStreamReader.close() và XMLEventReader.close() giải phóng tài nguyên parser nhưng không có trách nhiệm đóng underlying input source**. Vì thế **không dựa vào parser.close() để thay cho InputStream.close()**.
+Per current Java SE Javadocs, **`XMLStreamReader.close()` and `XMLEventReader.close()` free parser resources and are not responsible for closing the underlying input source**. Therefore, **never rely on `parser.close()` to substitute for `InputStream.close()`**.
 
-Lưu ý thực tế: một provider có thể giải phóng hoặc đóng underlying stream khi đọc tới cuối, trong error path hoặc lúc nội bộ dọn resources. Trong quá trình thử nghiệm trên OpenJDK 24.0.2, stream wrapper đã thấy `close()` được gọi trước khi owner scope kết thúc. Vì vậy **thời điểm stream bị đóng không phải thứ nên hardcode vào logic dùng chung đa providers**. Dù provider có đóng trước hay không, **try-with-resources của application vẫn bảo đảm gọi close trên stream mà nó sở hữu**.
+Practical note: a provider may release or close the underlying stream upon reaching EOF, on error paths, or during internal resource cleanup. During testing on OpenJDK 24.0.2, the stream wrapper observed `close()` being called before the owner scope ended. Hence, **the exact moment a stream closes should never be hardcoded in cross-provider logic**. Whether the provider closed it early or not, **the application's try-with-resources still guarantees calling `close` on the stream it owns**.
 
-Không viết test cho production bắt buộc `sourceStillOpenAfterParserClose=true` trên mọi provider; test quan trọng là **source được đóng đầy đủ khi thoát owner scope**, không có handles bị leak.
+Never write production tests requiring `sourceStillOpenAfterParserClose=true` across every provider; the important test is that **the source is cleanly closed upon exiting the owner scope**, with zero leaked handles.
 
-### 3.3. Writer.close không có nghĩa đóng output sink
+### 3.3. `Writer.close` Does Not Mean Closing the Output Sink
 
-`XMLStreamWriter.close()` giải phóng writer resources; tài liệu interface nói nó **không đóng underlying output stream**. Tương tự, đừng mặc định `XMLEventWriter.close()` thay `Writer/OutputStream.close()` do application sở hữu.
+`XMLStreamWriter.close()` frees writer resources; the interface documentation states it **does not close the underlying output stream**. Likewise, never assume `XMLEventWriter.close()` replaces closing an application-owned `Writer`/`OutputStream`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh minh họa với Path path.
+// Illustrative snippet with Path path.
 try (java.io.OutputStream output =
         java.nio.file.Files.newOutputStream(path)) {
     XMLStreamWriter xml = XMLOutputFactory.newFactory()
@@ -277,27 +277,27 @@ try (java.io.OutputStream output =
 }
 ~~~
 
-**Hai lớp tài nguyên được giải phóng theo thứ tự writer rồi stream**. Nếu XML output rất lớn, không giữ một `StringWriter` để lưu hết trong heap chỉ để sau đó ghi ra file.
+**Two resource layers are released in order: writer, then stream.** If XML output is huge, do not hold a `StringWriter` in heap just to write it to a file later.
 
-### 3.4. XMLStreamReader/XMLEventReader không phải AutoCloseable trong target Java 17
+### 3.4. `XMLStreamReader`/`XMLEventReader` Are Not `AutoCloseable` When Targeting Java 17
 
-Trong Java 17, các StAX reader/writer interfaces được dùng trong ví dụ **không tự implement AutoCloseable để sử dụng trực tiếp trong try-with-resources**. Vì thế có thể dùng:
+In Java 17, the StAX reader/writer interfaces used in the examples **do not implement `AutoCloseable` for direct use in try-with-resources**. Thus you can use:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
     XMLStreamReader xml = inputFactory.createXMLStreamReader(input, "UTF-8");
     try {
-        // Đọc tất cả dữ liệu cần thiết.
+        // Read all needed data.
     } finally {
         xml.close();
     }
 }
 ~~~
 
-Đây là **mảnh minh họa**; cần imports/variables tương ứng. Cách trên có nhược điểm: nếu body ném XMLStreamException, rồi xml.close cũng ném, finally có thể che lỗi ban đầu. Trong production, có thể dùng **AutoCloseable adapter** để try-with-resources giữ primary failure và suppressed close failure:
+This is an **illustrative snippet** requiring matching imports/variables. One drawback above: if the body throws `XMLStreamException` and `xml.close()` also throws, `finally` can mask the initial error. In production, use an **`AutoCloseable` adapter** so try-with-resources preserves the primary failure and attaches close failures as suppressed:
 
 ~~~java
-// Mảnh minh họa helper trong Java 17+.
+// Illustrative helper snippet in Java 17+.
 final class StaxReaderOwner implements AutoCloseable {
     private final XMLStreamReader reader;
 
@@ -311,116 +311,116 @@ final class StaxReaderOwner implements AutoCloseable {
     }
 }
 
-// Mảnh minh họa sử dụng.
+// Illustrative usage snippet.
 try (InputStream input = Files.newInputStream(path);
      StaxReaderOwner owner = new StaxReaderOwner(
              factory.createXMLStreamReader(input, "UTF-8"))) {
-    // Các lệnh parser qua reference do caller đã giữ nếu cần.
+    // Parser calls via a reference retained by caller if needed.
 }
 ~~~
 
-Với helper trên, ứng dụng vẫn phải có reference tới XMLStreamReader để đọc; wrapper chịu trách nhiệm close ở đúng thời điểm. Trong code production thực tế, bạn có thể thiết kế owner vừa expose reader vừa implement AutoCloseable, nhưng không bắt buộc mọi lesson demo có thêm abstraction này.
+With that helper, the application still holds a reference to `XMLStreamReader` to read, while the wrapper handles closing at the right time. In production code, you can design an owner that both exposes the reader and implements `AutoCloseable`, though not every lesson demo needs the extra abstraction.
 
-**Không gọi System.gc() để “giải phóng InputStream”**. GC không phải cơ chế đóng tài nguyên I/O deterministically. Close đúng ở mọi luồng thực thi là trách nhiệm application.
+**Never call `System.gc()` to "free an `InputStream`."** GC is not a deterministic mechanism for closing I/O resources. Closing properly on all execution paths is the application's responsibility.
 
-### 3.5. Các đường lỗi quan trọng
+### 3.5. Critical Failure Paths
 
-Kiểm thử cleanup khi:
+Test cleanup when:
 
-- XML malformed gây XMLStreamException giữa parse.
-- DTD bị từ chối.
-- Underlying file/network read trả IOException hoặc timeout.
-- Downstream consumer dừng giữa chừng.
-- Parser/writer.close cũng báo lỗi.
-- Writer không ghi được vì disk đầy hoặc client disconnect.
-- Tác vụ bị cancel/interrupt.
-- XML document quá lớn hoặc vượt depth/text quotas.
+- Malformed XML throws `XMLStreamException` mid-parse.
+- A DTD is rejected.
+- Underlying file/network reads throw `IOException` or time out.
+- The downstream consumer stops mid-stream.
+- `parser`/`writer.close()` also throws.
+- The writer fails due to a full disk or client disconnect.
+- The task is canceled or interrupted.
+- The XML document is oversized or exceeds depth/text quotas.
 
-Đừng chỉ test thành công rồi kết luận không rò handles.
+Never test only the happy path and conclude there are no handle leaks.
 
-## 4. Tối ưu cấp phát và giữ dữ liệu
+## 4. Optimizing Allocations and Data Retention
 
-### 4.1. XMLStreamReader: đọc cursor, tránh tạo DTOs không cần thiết
+### 4.1. `XMLStreamReader`: Cursor Reading, Avoiding Unnecessary DTOs
 
-Với `XMLStreamReader`, bạn có thể duyệt:
+With `XMLStreamReader`, you can iterate:
 
 ~~~java
 while (xml.hasNext()) {
     int event = xml.next();
     if (event == XMLStreamConstants.START_ELEMENT) {
-        // Xử lý cấu trúc theo current event.
+        // Process structure from current event.
     } else if (event == XMLStreamConstants.CHARACTERS) {
-        // Lấy text khi thực sự cần.
+        // Read text only when actually needed.
     }
 }
 ~~~
 
-Cursor API cho phép truy cập thuộc tính ngay tại event hiện tại mà không tạo một `XMLEvent` object ở application code. Javadoc mô tả XMLStreamReader là lựa chọn low-level hiệu quả, nhưng **chỉ số allocations cụ thể còn do implementation quyết định**.
+The cursor API lets you inspect attributes at the current event without allocating an `XMLEvent` object in application code. The Javadoc describes `XMLStreamReader` as an efficient low-level choice, though **exact allocation numbers depend on the implementation**.
 
-### 4.2. XMLEventReader: thuận lợi cho event transformations
+### 4.2. `XMLEventReader`: Convenient for Event Transformations
 
-`XMLEventReader.nextEvent()` trả event object. `XMLEventFactory` và `XMLEventWriter` làm việc theo event-oriented pipeline rất rõ ràng:
+`XMLEventReader.nextEvent()` returns an event object. `XMLEventFactory` and `XMLEventWriter` form very clean event-oriented pipelines:
 
 ~~~java
 while (events.hasNext()) {
     XMLEvent e = events.nextEvent();
     if (e.isStartElement()) {
         String local = e.asStartElement().getName().getLocalPart();
-        // Tùy ứng dụng, xử lý event.
+        // Handle event per application logic.
     }
 }
 ~~~
 
-**Có thể** có thêm allocation/virtual dispatch so với cursor, nhưng **không hardcode “chậm hơn x lần”**. Những tối ưu nội bộ/provider và mức độ phức tạp của logic xử lý đều ảnh hưởng. Nếu application đang cần transform/copy events, dùng event reader có thể giúp giảm mã chuyển đổi, đem lại hiệu quả tổng thể tốt hơn.
+There **may** be extra allocations or virtual dispatch compared to the cursor API, yet **never hardcode "slower by X times."** Internal/provider optimizations and business logic complexity both matter. If an application needs to transform or copy events, an event reader can reduce conversion code and yield better overall efficiency.
 
-### 4.3. getElementText() tạo String của cả leaf
+### 4.3. `getElementText()` Allocates a `String` for the Entire Leaf
 
-`XMLStreamReader.getElementText()` tiện khi con trỏ ở START_ELEMENT và element đó chỉ chứa text:
+`XMLStreamReader.getElementText()` is convenient when the cursor is at `START_ELEMENT` and the element holds only text:
 
 ~~~java
 String text = xml.getElementText();
-// Sau thành công, con trỏ ở END_ELEMENT tương ứng.
+// On success, the cursor stands at the matching END_ELEMENT.
 ~~~
 
-Nó trả **toàn bộ text của leaf** thành String đã coalesced. Nếu một `<blob>` chứa 200 MB text, bạn có thể đang tạo một String rất lớn, dù phần khác của chương trình dùng StAX.
+It returns the **entire leaf text** as a coalesced `String`. If a `<blob>` holds 200 MB of text, you end up allocating one giant `String` even while the rest of the program uses StAX.
 
-Với text dài, có thể dùng `next()` và xử lý các `CHARACTERS`/`CDATA` events lần lượt (cần duy trì depth/element scope đúng). **Không giả định mỗi leaf chỉ có một CHARACTERS event**.
+For long text, use `next()` and handle `CHARACTERS`/`CDATA` events sequentially (while maintaining proper depth/element scope). **Never assume each leaf has only one `CHARACTERS` event.**
 
-### 4.4. getTextCharacters() và buffer lifetime
+### 4.4. `getTextCharacters()` and Buffer Lifetime
 
-`XMLStreamReader.getTextCharacters()` có thể trả một char array nội bộ. Các giá trị `getTextStart()`/`getTextLength()` chỉ ra vùng hợp lệ. Buffer này **chỉ dùng trong current event**, không sửa và không giữ reference sau khi `next()` làm parser tiến trạng thái.
+`XMLStreamReader.getTextCharacters()` can return an internal `char` array. `getTextStart()`/`getTextLength()` mark the valid slice. That buffer is **valid only during the current event**—never mutate it or keep a reference to it after `next()` advances the parser.
 
 ~~~java
-// Mảnh minh họa tại một CHARACTERS event.
+// Illustrative snippet at a CHARACTERS event.
 char[] chars = xml.getTextCharacters();
 int offset = xml.getTextStart();
 int length = xml.getTextLength();
 
 for (int i = offset; i < offset + length; i++) {
-    // Xử lý chars[i] ngay trong event; không cache mảng.
+    // Process chars[i] immediately within the event; do not cache the array.
 }
 ~~~
 
-Lưu ý UTF-16: một Unicode code point ngoài BMP như **😀** có thể gồm **hai Java char units**. Nếu đo “số ký tự”, phải nói rõ đếm **UTF-16 code units**, **Unicode code points** hay **grapheme clusters**; chúng khác nhau. Demo sẽ dùng **UTF-16 char units và tổng char values** chỉ để kiểm tra kết quả nhất quán, không phải cryptographic checksum.
+UTF-16 note: a non-BMP Unicode code point such as **😀** can occupy **two Java `char` units**. When measuring "character count," specify whether you count **UTF-16 code units**, **Unicode code points**, or **grapheme clusters**; they differ. The demo uses **UTF-16 `char` units and a sum of `char` values** solely to check consistent results, not as a cryptographic checksum or sufficient proof of XML semantic equality in production.
 
-### 4.5. IS_COALESCING ảnh hưởng workload
+### 4.5. How `IS_COALESCING` Affects Workloads
 
-`XMLInputFactory.IS_COALESCING` có thể hợp nhất text/CDATA segments. Có thể làm application xử lý đơn giản hơn, nhưng cũng có thể làm buffer text lớn hơn. Cần:
+`XMLInputFactory.IS_COALESCING` can merge adjacent text/CDATA segments. That can simplify application logic, yet can also enlarge text buffers. You should:
 
-- Định nghĩa rõ workload và dữ liệu XML.
-- Đo với coalescing on/off trên provider thật khi phù hợp.
-- Vẫn xử lý text fragmentation theo API contract.
-- Không suy coalescing luôn nhanh hơn.
-- Với `getElementText`, phương thức tự trả coalesced text bất kể giá trị IS_COALESCING.
+- Clearly define your workload and XML data.
+- Measure with coalescing on/off on the real provider when relevant.
+- Still handle text fragmentation per the API contract.
+- Never assume coalescing is always faster.
+- Remember `getElementText` always returns coalesced text regardless of `IS_COALESCING`.
 
-Một performance test thay đổi đồng thời cả provider, coalescing và application logic sẽ không cô lập được tác động nào gây khác biệt.
+A performance test that changes provider, coalescing, and application logic all at once cannot isolate which factor caused the difference.
 
-### 4.6. Không để StringBuilder/List biến stream thành materialization
+### 4.6. Do Not Let `StringBuilder`/`List` Turn Streaming into Materialization
 
-Ví dụ làm mất lợi thế streaming:
+Example defeating streaming:
 
 ~~~java
-// Mã minh họa điều cần tránh với dữ liệu lớn.
+// Illustrative anti-pattern to avoid on large data.
 List<String> allNames = new ArrayList<>();
 while (xml.hasNext()) {
     int event = xml.next();
@@ -429,147 +429,147 @@ while (xml.hasNext()) {
         allNames.add(xml.getElementText());
     }
 }
-// allNames giữ toàn bộ dữ liệu.
+// allNames retains all the data.
 ~~~
 
-Nếu chỉ cần tổng số item, tổng lượng, checksum hoặc một output stream, hãy giữ counters và xử lý item xong thì bỏ reference. Nếu cần dedup hoặc join lớn, dùng một bounded cache, database index hoặc external storage theo thiết kế, không gom vô hạn vào JVM heap.
+If you only need total items, total quantities, checksums, or an output stream, keep counters and drop item references once processed. If deduplication or large joins are required, use a bounded cache, database index, or external storage by design rather than accumulating unboundedly on the JVM heap.
 
-## 5. Phương pháp so sánh đúng và công bằng
+## 5. Fair and Sound Comparison Methodology
 
-### 5.1. Cùng input, cùng semantic work
+### 5.1. Same Input, Same Semantic Work
 
-Để so **XMLStreamReader vs XMLEventReader**, cả hai phải:
+To compare **`XMLStreamReader` vs. `XMLEventReader`**, both must:
 
-- Đọc **cùng một XML file/bytes**.
-- Dùng security policy tương đương.
-- Trích **cùng dữ liệu nghiệp vụ** (items count, name chars, quantity sum...).
-- Không để một phương pháp chỉ đếm tags trong khi phương pháp kia validate/mapping toàn bộ.
-- Đóng resources đúng.
-- Không đo việc generate input ở một nhánh nhưng không ở nhánh còn lại.
-- Kiểm tra kết quả **bằng nhau** trước khi xem timings.
+- Read the **same XML file/bytes**.
+- Use equivalent security policies.
+- Extract the **same business data** (item counts, name chars, quantity sum, etc.).
+- Not let one branch merely count tags while the other validates and maps everything.
+- Close resources properly.
+- Not include input generation time in one branch while excluding it from the other.
+- Assert **equal results** before comparing timings.
 
-Một benchmark có số nhanh nhưng kết quả sai là vô ích. Vì thế bài này yêu cầu summary của hai reader bằng nhau trước khi in metrics.
+A fast benchmark producing wrong results is useless. That is why this article requires both readers' summaries to match before printing metrics.
 
-### 5.2. Tách parser-only và end-to-end
+### 5.2. Separating Parser-Only from End-to-End
 
-**Parser-only:** input bytes trong memory hoặc nguồn có I/O được kiểm soát; ít bị disk cache/network thay đổi. Nhưng nếu đưa toàn bộ file vào byte[] để tạo parser, **tổng memory footprint của pipeline** đã chứa file nên không thể xem đây là phép đo bounded-memory end-to-end.
+**Parser-only:** input bytes in memory or a controlled I/O source; less affected by disk caches or networks. However, if you load an entire file into `byte[]` to feed the parser, the **pipeline's total memory footprint** already includes the file, so it cannot be called a bounded-memory end-to-end measurement.
 
-**End-to-end:** mở file, decode charset, parse, map dữ liệu, đẩy xuống sink, đóng resources. Đây là dữ liệu quan trọng để tối ưu sản phẩm, nhưng timing sẽ gồm file I/O/cache, OS scheduling, potentially network latency, downstream backpressure.
+**End-to-end:** opening files, decoding charsets, parsing, mapping data, pushing to sinks, and closing resources. This is the key metric for optimizing production systems, yet timings include file I/O/caches, OS scheduling, potential network latency, and downstream backpressure.
 
-Nếu application đọc XML từ remote HTTP response, throughput có thể bị giới hạn chủ yếu bởi network chứ không phải parser. Đừng ưu tiên đổi XMLStreamReader sang XMLEventReader nếu vấn đề thực tế là upstream chậm.
+If an application reads XML from a remote HTTP response, throughput may be dominated by the network rather than the parser. Do not prioritize switching from `XMLStreamReader` to `XMLEventReader` when the real bottleneck is a slow upstream.
 
-### 5.3. Warmup, GC, JIT, forks
+### 5.3. Warmup, GC, JIT, Forks
 
-Một phép thử ngắn chỉ chạy một lần dễ sai do:
+A short single-shot test is easily skewed by:
 
-- JIT compilation chưa warmed up.
-- Class loading và provider discovery.
-- Filesystem cache chưa warmed up.
-- GC xảy ra ở một nhánh.
-- CPU thermal throttling hoặc thread scheduling.
-- Một phương pháp luôn chạy sau phương pháp khác, được hưởng cache.
+- Unwarmed JIT compilation.
+- Class loading and provider discovery.
+- Cold filesystem caches.
+- GC occurring during one branch.
+- CPU thermal throttling or thread scheduling.
+- One branch consistently running second and benefiting from warm caches.
 
-**JMH (Java Microbenchmark Harness)** là công cụ từ dự án **OpenJDK Code Tools**, phù hợp với microbenchmarks vì cung cấp warmup, measurement iterations, forks và harness kiểm soát. Tài liệu dự án khuyên dùng Maven archetype để thiết lập JMH đúng, và nhấn mạnh vẫn cần thiết kế benchmark hợp lý.
+**JMH (Java Microbenchmark Harness)**, from the **OpenJDK Code Tools** project, suits microbenchmarks because it manages warmup, measurement iterations, forks, and a controlled harness. Project docs recommend using its Maven archetype to configure JMH properly while emphasizing sound benchmark design.
 
-**Không nên coi `System.nanoTime()` trong một `main()` ngắn là thí nghiệm thống kê chính thức.** Demo sử dụng nó để học cách đo và quan sát variability; nếu muốn kết luận hiệu năng, chuyển phần parser operation vào JMH và báo cáo phân bố kết quả sau nhiều forks trên dữ liệu đã kiểm soát.
+**Never treat `System.nanoTime()` in a short `main()` as a formal statistical experiment.** The demo uses it to teach measurement and observe variability; for architectural performance decisions, move the parser operation into JMH and report distributions across multiple forks on controlled datasets.
 
-### 5.4. Không bỏ qua CPU/JVM flags
+### 5.4. Never Omit CPU/JVM Flags
 
-Cần ghi lại:
+Record:
 
-- Java version/vendor, JDK/JRE mode và StAX provider version.
-- JVM heap limits `-Xms`, `-Xmx`, GC collector và logging.
-- CPU, số cores, topology, hệ điều hành, filesystem.
-- XML input sizes và content distribution.
-- Warmup/measurement cycles và thread count.
-- Bảo mật XML factory properties.
-- Cách xử lý text (`getElementText` vs event text accumulation).
-- Có kích hoạt JFR/profiler hay logging nặng trong lúc đo không.
+- Java version/vendor, JDK/JRE mode, and StAX provider version.
+- JVM heap limits `-Xms`, `-Xmx`, GC collector, and logging.
+- CPU, core count, topology, OS, and filesystem.
+- XML input sizes and content distribution.
+- Warmup/measurement cycles and thread counts.
+- XML factory security properties.
+- Text-handling approach (`getElementText` vs. event text accumulation).
+- Whether JFR/profilers or heavy logging were active during measurement.
 
-So sánh hai lần với các flags khác nhau có thể phản ánh GC hoặc JIT hơn là lựa chọn StAX reader.
+Comparing two runs under different flags may reflect GC or JIT differences rather than the choice of StAX reader.
 
-## 6. Java Flight Recorder, GC logs và bộ nhớ thực
+## 6. Java Flight Recorder, GC Logs, and Real Memory
 
-### 6.1. JFR/JMC cho câu hỏi “RAM đi đâu?”
+### 6.1. JFR/JMC for "Where Did RAM Go?"
 
-**Java Flight Recorder** ghi lại các sự kiện JVM hữu ích cho CPU, allocations, GC, I/O, threads và pauses. **JDK Mission Control** cho phép phân tích các recordings để tìm hotspots, đối tượng được cấp phát nhiều và thời gian chờ I/O.
+**Java Flight Recorder** captures JVM events covering CPU, allocations, GC, I/O, threads, and pauses. **JDK Mission Control** lets you inspect recordings to pinpoint hotspots, heavily allocated types, and I/O waits.
 
-Với workload StAX cần quan tâm:
+For StAX workloads, inspect:
 
-- **Allocations:** `XMLEvent` objects, Strings, char[]/byte[], DTOs, caches.
-- **GC:** number/frequency of collections, pause times, old-gen pressure.
-- **File read/write:** thời gian chờ disk, tổng bytes/file.
+- **Allocations:** `XMLEvent` objects, `String`s, `char[]`/`byte[]`, DTOs, caches.
+- **GC:** collection counts/frequency, pause times, old-gen pressure.
+- **File read/write:** disk wait times, total bytes/files.
 - **Socket read/write:** network-bound XML consumption.
 - **CPU samples:** parser hot methods, XML validation, charset decoding.
-- **Memory:** used heap trend, native buffers và RSS.
+- **Memory:** used heap trends, native buffers, and RSS.
 
-**JFR có overhead**, phụ thuộc recording settings và workload. Oracle lưu ý rằng một số heap-statistics options có thể kích hoạt GC lớn làm méo phép đo, nên không bật mọi profiling option một cách mù quáng trong latency benchmark.
+**JFR has overhead**, depending on recording settings and workload. Oracle notes that certain heap-statistics options can trigger major GCs that distort timings, so do not blindly enable every profiling option during latency benchmarks.
 
-### 6.2. Ví dụ lệnh JFR
+### 6.2. JFR Command Example
 
 ~~~bash
 java -XX:StartFlightRecording=filename=stax-run.jfr,settings=profile -cp . StaxResourceMetricsDemo
 ~~~
 
-Mảnh lệnh này **minh họa cách chạy JFR với một Java program**. Output `stax-run.jfr` xuất hiện trong thư mục chạy nếu runtime hỗ trợ và quá trình thu thập hoàn tất; để đo một workload dài, cần thiết kế duration, dump policy và file size phù hợp.
+This command snippet **illustrates running JFR on a Java program**. `stax-run.jfr` appears in the working directory if supported by the runtime and collection finishes; for longer workloads, configure duration, dump policies, and file size limits.
 
-Có thể dùng công cụ `jfr` đi cùng JDK:
+You can inspect with the JDK's `jfr` tool:
 
 ~~~bash
 jfr summary stax-run.jfr
 ~~~
 
-Với input demo chỉ vài nghìn item và chương trình hoàn thành rất nhanh, JFR có thể không thu đủ samples để diễn giải hotspots. Với profiling thật, dùng workload chạy đủ lâu hoặc lập một JMH/integration load test có thời lượng và concurrency được kiểm soát. Không ghi file JFR chứa dữ liệu nhạy cảm vào thư mục công khai.
+With the demo's few thousand items finishing almost instantly, JFR may not gather enough samples to diagnose hotspots. For real profiling, use a sufficiently long workload or a JMH/integration load test with controlled duration and concurrency. Never write JFR files containing sensitive data into public directories.
 
-### 6.3. Theo dõi GC
+### 6.3. Monitoring GC
 
-Dùng JDK hỗ trợ unified logging:
+Use JDK unified logging:
 
 ~~~bash
 java -Xlog:gc* -cp . StaxResourceMetricsDemo
 ~~~
 
-Nếu chạy với heap nhỏ:
+When testing with a small heap:
 
 ~~~bash
 java -Xms64m -Xmx64m -Xlog:gc* StaxResourceMetricsDemo
 ~~~
 
-Các tham số GC chỉ là ví dụ để quan sát; đừng khẳng định 64 MiB là lựa chọn phù hợp cho mọi payload hay mọi GC. Để benchmark, chọn một cấu hình hợp lý, giữ cố định giữa các nhánh và ghi version/flags.
+GC flags are illustrative only; never claim 64 MiB fits every payload or GC algorithm. For benchmarking, pick a sensible configuration, keep it constant across branches, and document versions and flags.
 
-**Không tự ép `System.gc()` trước/sau mỗi iteration rồi nghĩ mình đã đo allocation chính xác.** Explicit GC có thể thay đổi workload, không phản ánh hệ thống production và làm mất khả năng so sánh thời gian parser thuần.
+**Never force `System.gc()` before/after each iteration and think you measured allocations accurately.** Explicit GC alters the workload, does not reflect production behavior, and invalidates pure parser timing comparisons.
 
-### 6.4. Đọc allocated bytes/op bằng công cụ chuyên dụng
+### 6.4. Measuring Allocated Bytes/Op with Dedicated Tools
 
-Khi cần số **allocated bytes/op** đáng tin hơn, có thể dùng:
+For reliable **allocated bytes/op**, use:
 
-- **JMH GC profiler** cho benchmark allocations khi môi trường hỗ trợ.
-- **JFR allocation profiling** để tìm classes và call sites.
-- **Java Mission Control** để xem allocation hotspots.
-- **JVM-specific ThreadMXBean allocation counters** khi được hỗ trợ (không phải thông tin portable bắt buộc của tất cả JVM).
+- **JMH GC profiler** for allocation benchmarks when supported.
+- **JFR allocation profiling** to find allocating classes and call sites.
+- **Java Mission Control** to inspect allocation hotspots.
+- **JVM-specific `ThreadMXBean` allocation counters** where supported (not mandatory portable information across every JVM).
 
-Không thay **allocated bytes** bằng hai lần gọi **getHeapMemoryUsage().getUsed()**.
+Never substitute two calls to **`getHeapMemoryUsage().getUsed()`** for **allocated bytes**.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: ghi 5.000 item, đọc hai kiểu và đo tài nguyên
+## 7. Complete Java 17+ Example: Writing 5,000 Items, Reading Both Styles, Measuring Resources
 
-Chương trình **StaxResourceMetricsDemo.java** sử dụng **chỉ thư viện đi kèm JDK**. Nó không cần Maven, Gradle, database hay file XML do bạn chuẩn bị.
+**`StaxResourceMetricsDemo.java`** uses **only JDK standard libraries**, needing no Maven, Gradle, database, or external XML files.
 
-Quy trình:
+Workflow:
 
-1. Tạo một temporary file được quản lý trong hệ thống.
-2. Dùng **XMLOutputFactory + XMLStreamWriter** ghi 5.000 `<item>` thành XML UTF-8; phần `<name>` chứa dấu tiếng Việt, dấu `&` và emoji.
-3. Dùng `TrackedOutput` để xác minh writer.close không thay owner close của OutputStream.
-4. Warmup hai lần đọc bằng **XMLStreamReader** và **XMLEventReader**; không xem warmup là benchmark.
-5. Dùng `System.nanoTime()` ghi elapsed time của từng parse operation.
-6. Gọi `MemoryMXBean` trước và sau từng operation để quan sát **heap snapshots**, không suy peak memory.
-7. Đọc bằng **cursor**: `getElementText()` cho leaf name/qty, giữ counters mà không lưu toàn bộ items.
-8. Đọc bằng **events**: thu từng Characters event theo current element, không gom toàn document; có một StringBuilder nhỏ cho giá trị qty.
-9. Xác nhận cả hai trả cùng Summary về item count, tổng UTF-16 units, tổng char values và tổng quantity.
-10. Đóng XML reader và InputStream do app sở hữu, kể cả khi parse lỗi.
-11. In kết quả deterministic lẫn hai dòng runtime-dependent metrics.
-12. Xóa temporary XML file trong `finally`, không để lại output dở.
+1. Creates a system-managed temporary file.
+2. Uses **`XMLOutputFactory` + `XMLStreamWriter`** to write 5,000 `<item>` elements as UTF-8 XML; `<name>` contains Vietnamese accents, `&`, and emoji.
+3. Uses `TrackedOutput` to verify `writer.close()` does not replace the owner closing `OutputStream`.
+4. Runs two warmup reads with **`XMLStreamReader`** and **`XMLEventReader`**; warmups are not treated as benchmarks.
+5. Uses `System.nanoTime()` to record elapsed time per parse operation.
+6. Calls `MemoryMXBean` before and after each operation to observe **heap snapshots**, without inferring peak memory.
+7. Reads via **cursor**: `getElementText()` for leaf `name`/`qty`, keeping counters without storing all items.
+8. Reads via **events**: collects `Characters` events per current element without retaining the whole document; reuses a small `StringBuilder` for `qty`.
+9. Verifies both return the exact same `Summary` for item count, total UTF-16 units, sum of char values, and quantity sum.
+10. Closes XML readers and application-owned `InputStream`s, even on parse errors.
+11. Prints deterministic results alongside two runtime-dependent metric lines.
+12. Deletes the temporary XML file in `finally` without leaving leftovers.
 
-**Giới hạn cố ý:** Đây là một **micro-experiment sư phạm**, không phải JMH benchmark chính thức. `getHeapMemoryUsage` chỉ cung cấp snapshots, elapsed time gồm tạo parser/đọc file và không tách GC/OS cache. Tính đúng đắn và cleanup được test độc lập với việc xếp hạng tốc độ.
+**Intentional limitations:** This is a **pedagogical micro-experiment**, not a formal JMH benchmark. `getHeapMemoryUsage` provides snapshots only, elapsed time includes factory creation and file reads, and GC/OS caching are not isolated. Correctness and cleanup are tested independently from speed rankings.
 
 ### 7.1. File StaxResourceMetricsDemo.java
 
@@ -799,22 +799,22 @@ public final class StaxResourceMetricsDemo {
 }
 ~~~
 
-### 7.2. Lệnh biên dịch và chạy
+### 7.2. Compile and Run Commands
 
-Lưu file với đúng tên **StaxResourceMetricsDemo.java** và dùng JDK 17 trở lên:
+Save the file with exact name **`StaxResourceMetricsDemo.java`** and use JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StaxResourceMetricsDemo.java
 java StaxResourceMetricsDemo
 ~~~
 
-Chương trình tạo tệp XML tạm trong thư mục temp của hệ điều hành rồi xóa sau khi chạy. Không cần thư viện ngoài JDK; nếu sandbox không cho phép tạo file tạm, cần chạy trong một thư mục được cấp quyền hoặc điều chỉnh path theo chính sách môi trường.
+The program creates a temporary XML file in the OS temp directory and deletes it afterwards. No libraries outside the JDK are needed; if a sandbox forbids temp-file creation, run inside a permitted directory or adjust the path per environment policy.
 
-**Kiểm thử code:** Chương trình đã được biên dịch và chạy thành công trên **OpenJDK 24.0.2** với `javac --release 17`. Thời gian, lượng heap sử dụng và provider behavior của môi trường khác có thể thay đổi.
+**Code verification:** The program was compiled and executed successfully on **OpenJDK 24.0.2** with `javac --release 17`. Timings, heap usage, and provider behavior may vary on other environments.
 
-### 7.3. Stdout: phần xác định và phần phụ thuộc runtime
+### 7.3. Stdout: Deterministic vs. Runtime-Dependent Parts
 
-**11 dòng đầu là kết quả xác định** của dữ liệu test trong chương trình:
+**The first 11 lines are deterministic results** of the program's test data:
 
 ~~~text
 rows=5000
@@ -830,40 +830,40 @@ elapsedPositive=true
 heapSnapshotsAvailable=true
 ~~~
 
-**Hai dòng cuối là measurements phụ thuộc môi trường**, ví dụ một lần chạy trên OpenJDK 24.0.2:
+**The final two lines are environment-dependent measurements**, e.g. from one run on OpenJDK 24.0.2:
 
 ~~~text
 cursorElapsedMs=6.909 heapDeltaBytes=+0
 eventElapsedMs=14.542 heapDeltaBytes=+16777216
 ~~~
 
-**Đừng coi 6.909 ms hay 14.542 ms là kết quả bạn luôn phải thấy**. Phần `heapDeltaBytes` có thể bằng 0, dương hoặc âm tùy GC timing. Hai dòng được kiểm thử bằng **định dạng và kiểu dữ liệu**; chỉ các dòng fixed được so khớp bằng giá trị cụ thể.
+**Never treat 6.909 ms or 14.542 ms as values you must always observe.** `heapDeltaBytes` can be zero, positive, or negative depending on GC timing. Those two lines are checked by **format and data type**; only the fixed lines are matched by exact value.
 
-**Điều tuyệt đối không được suy:** output trên không chứng minh XMLEventReader luôn chậm hơn XMLStreamReader gần hai lần, cũng không chứng minh XMLEventReader tiêu tốn thêm 16 MiB peak heap. Đây là một lần đọc file ngắn, có JIT/GC/disk cache, và hai snapshots heap không đo allocations hay peak.
+**What you must never infer:** the output above does not prove `XMLEventReader` is always roughly twice as slow as `XMLStreamReader`, nor does it prove `XMLEventReader` consumes 16 MiB more peak heap. It is a single short file read involving JIT/GC/disk cache, and two heap snapshots measure neither allocations nor peak.
 
-### 7.4. Tại sao nameUtf16Units=105000?
+### 7.4. Why Is nameUtf16Units=105000?
 
-Tên **Đà Nẵng & Việt Nam 😀** trong Java chiếm **21 UTF-16 code units**; emoji **😀** chiếm hai units. Có 5.000 item nên:
+The name **Đà Nẵng & Việt Nam 😀** occupies **21 UTF-16 code units** in Java; the **😀** emoji takes two units. With 5,000 items:
 
 ~~~text
 21 UTF-16 code units/item × 5_000 items = 105_000 units
 ~~~
 
-`nameCodeUnitSum` là tổng giá trị **Java char** qua tất cả names. Nó chỉ là **checksum giản đơn cho demo**, không phải hash an toàn hay bằng chứng đủ mạnh về XML semantic equality trong sản phẩm.
+`nameCodeUnitSum` sums Java `char` values across all names. It is merely a **simple demo checksum**, not a secure hash or sufficient proof of XML semantic equality in production.
 
-`qtySum=14995` vì các qty được tạo bằng `i % 7`, với i từ 0 đến 4999. Hai readers đều tính ra cùng tổng. `sameSummary=true` xác nhận cả hai đã thực hiện workload phù hợp với các trường được kiểm tra.
+`qtySum=14995` because quantities are generated as `i % 7` for `i` from 0 to 4,999. Both readers compute the same total. `sameSummary=true` confirms both performed matching work on the tested fields.
 
-### 7.5. Ý nghĩa của các kết quả resource
+### 7.5. Meaning of the Resource Results
 
-- **outputOpenAfterWriterClose=true**: trên provider đang thử, XMLStreamWriter.close() không đóng OutputStream wrapper, phù hợp contract.
-- **outputClosedAtScopeEnd=true**: sau `try (TrackedOutput out)`, ứng dụng đã bảo đảm output stream được đóng.
-- **cursorInputClosedAtScopeEnd=true**, **eventInputClosedAtScopeEnd=true**: InputStreams đều đã đóng khi owner scope kết thúc, bất kể provider có đóng trước trong internal parser path hay không.
-- **elapsedPositive=true**: thời gian đo có giá trị dương, không có nghĩa phép đo đã được thống kê đầy đủ.
-- **heapSnapshotsAvailable=true**: JVM trả heap values hợp lệ để demo, **không chứng minh leak/peak memory**.
+- **`outputOpenAfterWriterClose=true`**: on the tested provider, `XMLStreamWriter.close()` did not close the `OutputStream` wrapper, matching the contract.
+- **`outputClosedAtScopeEnd=true`**: after `try (TrackedOutput out)`, the application ensured the output stream was closed.
+- **`cursorInputClosedAtScopeEnd=true`**, **`eventInputClosedAtScopeEnd=true`**: both `InputStream`s are closed when their owner scopes end, regardless of whether the provider closed them earlier along internal parser paths.
+- **`elapsedPositive=true`**: measured duration is positive, without implying statistical rigor.
+- **`heapSnapshotsAvailable=true`**: the JVM returned valid heap values for the demo, **without proving leak freedom or peak memory**.
 
-### 7.6. Vì sao demo không giữ mọi item trong List?
+### 7.6. Why Does the Demo Not Keep Every Item in a List?
 
-Mỗi parser chỉ giữ counters:
+Each parser keeps only counters:
 
 ~~~text
 rows
@@ -872,80 +872,80 @@ nameUnitSum
 qtySum
 ~~~
 
-`XMLStreamReader` tạm tạo một String cho mỗi leaf name/qty bằng getElementText nhưng không lưu lâu dài. `XMLEventReader` xử lý từng Characters event, chỉ có một StringBuilder nhỏ dùng lại cho qty. Tổng summary không giữ danh sách 5.000 item.
+`XMLStreamReader` temporarily allocates a `String` for each leaf `name`/`qty` via `getElementText` without retaining it. `XMLEventReader` processes each `Characters` event using only one small reused `StringBuilder` for `qty`. The summary never retains a list of 5,000 items.
 
-Đây là hướng **bounded retention**, nhưng không có nghĩa parser/provider không tạo temporary objects. Để biết allocated bytes/op và peak heap, cần JMH/JFR/profile với dataset và concurrency thực.
+This demonstrates **bounded retention**, though it does not mean the parser/provider allocates zero temporary objects. To measure allocated bytes/op and peak heap, use JMH/JFR/profiling with realistic datasets and concurrency.
 
-### 7.7. Giới hạn code mẫu
+### 7.7. Limitations of the Sample Code
 
-- XML data là cấu trúc đơn giản, application tự tạo, không có namespace hay mixed content phức tạp.
-- Code giả định `<name>` là leaf text và `<qty>` là số; parser không phải một XML schema validator tổng quát.
-- Đo một iteration sau hai warmups, không có nhiều forks/measurement windows.
-- Timing gồm tạo XMLInputFactory, mở file, parse, đóng resources; không tách từng phase.
-- Memory snapshot không phải peak/allocated bytes.
-- `System.nanoTime` không đo CPU time trực tiếp.
-- Không có quota bytes/depth/attributes; XML source do ứng dụng tự tạo.
-- Không đo throughput dưới concurrency hoặc từ network.
-- `Files.deleteIfExists(temp)` là cleanup demonstration; production cần giữ primary failure nếu xóa temp file cũng lỗi.
-- Không so sánh với DOM hay các XML parsers khác; muốn thêm baseline phải kiểm soát cùng semantic work và security policy.
+- XML data is simple, self-generated, and lacks namespaces or complex mixed content.
+- Code assumes `<name>` is leaf text and `<qty>` is an integer; the parser is not a general XML schema validator.
+- Measures one iteration after two warmups, without multiple forks or measurement windows.
+- Timing includes `XMLInputFactory` creation, opening the file, parsing, and closing resources without separating phases.
+- Memory snapshots are neither peak heap nor allocated bytes.
+- `System.nanoTime` does not measure CPU time directly.
+- Lacks byte/depth/attribute quotas because the XML source is self-generated.
+- Does not measure throughput under concurrency or over a network.
+- `Files.deleteIfExists(temp)` is a cleanup demonstration; production must preserve the primary failure if deleting the temp file also fails.
+- Does not compare against DOM or other XML parsers; adding baselines requires matching semantic work and security policies.
 
-## 8. Cách chuyển ví dụ thành benchmark có giá trị
+## 8. Turning the Example into a Meaningful Benchmark
 
-### 8.1. Lập bộ dữ liệu và ma trận
+### 8.1. Designing Datasets and Matrix
 
-| Nhóm | Dữ liệu |
+| Category | Dataset |
 | --- | --- |
-| Small XML | Hàng chục KB, chủ yếu startup overhead |
-| Medium XML | Vài MB, có nhiều items |
-| Large XML | Hàng trăm MB đến GB theo giới hạn môi trường |
-| Many tiny elements | Cực nhiều START/END events |
-| Large text leaf | Một hoặc vài fields rất dài |
-| Deep nested XML | Rất sâu, kiểm tra stack/limits |
-| Namespace-heavy | Nhiều QName/attribute bindings |
-| Unicode | Tiếng Việt, emoji, special chars |
+| Small XML | Tens of KB, mostly startup overhead |
+| Medium XML | Several MB with many items |
+| Large XML | Hundreds of MB to GB within environment limits |
+| Many tiny elements | Very high `START`/`END` event counts |
+| Large text leaf | One or a few very long fields |
+| Deep nested XML | Very deep, testing stacks and limits |
+| Namespace-heavy | Many `QName`/attribute bindings |
+| Unicode | Vietnamese, emoji, special characters |
 | Malformed XML | Fail fast + close resources |
-| Hostile XML | DTD/external entities blocked |
-| Streaming output | Input parse → transform → output, không materialize |
+| Hostile XML | DTDs/external entities blocked |
+| Streaming output | Input parse → transform → output without materialization |
 
-**Phải cùng correctness contract**. Ví dụ một parser chỉ đếm START_ELEMENT trong khi parser khác giải mã text và chuyển đổi DTO sẽ không có workload tương đương.
+**Must share the same correctness contract.** For instance, one parser counting only `START_ELEMENT` while another decodes text and maps DTOs does not execute equivalent workloads.
 
-### 8.2. Bố trí JMH
+### 8.2. Structuring JMH
 
-Trong JMH, xác định rõ:
+In JMH, clearly define:
 
-- **@State** cho dataset/setup với đúng lifecycle.
-- **@Setup** để chuẩn bị dữ liệu ngoài vùng đo.
-- **@Warmup** và **@Measurement** để thu nhiều iterations.
-- **@Fork** để giảm ảnh hưởng JVM state của lượt trước.
-- **@Benchmark** chạy operation có cùng semantic result.
-- **Blackhole hoặc returning result** để compiler không tối ưu bỏ công việc.
-- **@Param** cho dataset sizes / provider / coalescing khi thiết kế phép thử.
-- GC allocation profiler khi môi trường hỗ trợ.
+- **`@State`** for datasets/setup with the right lifecycle.
+- **`@Setup`** to prepare data outside the measured region.
+- **`@Warmup`** and **`@Measurement`** to collect multiple iterations.
+- **`@Fork`** to isolate JVM state from prior runs.
+- **`@Benchmark`** running operations with identical semantic outputs.
+- **`Blackhole` or returning results** so the compiler cannot dead-code-eliminate the work.
+- **`@Param`** for dataset sizes / providers / coalescing in experimental matrices.
+- **GC allocation profiler** when supported by the environment.
 
-Không cần đưa một đoạn JMH code thiếu Maven setup và annotation processor vào README rồi tuyên bố có thể chạy bằng `javac` thuần. Nếu làm benchmark chính thức, theo **OpenJDK JMH official instructions** để tạo project riêng bằng Maven archetype, cài dependencies đúng và chạy generated benchmark jar.
+Do not paste a JMH snippet lacking Maven setup and annotation processors into a README and claim it runs with plain `javac`. For official benchmarks, follow **OpenJDK JMH official instructions** to generate a dedicated project via Maven archetype, install dependencies properly, and run the generated benchmark JAR.
 
-### 8.3. Đối chiếu hai phép đo
+### 8.3. Comparing Two Measurements
 
-Để kết luận hợp lý, cần có:
+To draw sound conclusions, gather:
 
-1. **Correctness assertion** của kết quả parser và escaped Unicode.
-2. **Latency distributions** qua nhiều runs/forks, không chỉ một sample.
-3. **Throughput** với cùng data volume.
-4. **Allocated bytes/op** từ profiler, phân tích classes sinh allocations.
-5. **GC pause/allocation rate** trong workload.
-6. **Heap peak/live set** theo measurement protocol.
-7. **Open file/socket handles** trước, trong và sau batch.
-8. **JVM & provider version** và hardware/environment details.
-9. **Confidence/variance**, không chỉ giá trị trung bình.
-10. **Resource behavior under failure/cancellation**, không chỉ success path.
+1. **Correctness assertions** for parser outputs and escaped Unicode.
+2. **Latency distributions** across multiple runs/forks, not a single sample.
+3. **Throughput** on identical data volumes.
+4. **Allocated bytes/op** from a profiler, analyzing allocating classes.
+5. **GC pauses/allocation rates** during the workload.
+6. **Peak heap/live set** per measurement protocol.
+7. **Open file/socket handles** before, during, and after batches.
+8. **JVM & provider versions** plus hardware/environment details.
+9. **Confidence/variance**, not merely means.
+10. **Resource behavior under failure/cancellation**, not only happy paths.
 
-**Một phương án “nhanh hơn” vài phần trăm nhưng rò FileInputStream dưới lỗi** không phù hợp production. Performance và resource correctness phải được xem cùng nhau.
+**An option that is a few percent "faster" yet leaks `FileInputStream` on errors** is unfit for production. Performance and resource correctness must be evaluated together.
 
-## 9. Giới hạn dữ liệu và bảo mật XML
+## 9. Data Limits and XML Security
 
-### 9.1. XMLInputFactory an toàn
+### 9.1. Secure XMLInputFactory
 
-Khi đọc XML từ upload/API/partner, không dùng default parser config rồi tin rằng StAX streaming tự chống XXE.
+When reading XML from uploads/APIs/partners, never use the default parser config and assume StAX streaming automatically stops XXE.
 
 ~~~java
 XMLInputFactory f = XMLInputFactory.newFactory();
@@ -957,25 +957,25 @@ f.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-Đây là chính sách được demo áp dụng. Nếu provider không hỗ trợ một security property bắt buộc, **fail closed**, không im lặng bỏ qua `IllegalArgumentException`. Tùy schema/security needs, còn cần từ chối DTD event và áp XML access limits.
+This is the policy applied in the demo. If a provider rejects a required security property, **fail closed**—never silently ignore `IllegalArgumentException`. Depending on schema/security needs, also reject `DTD` events and enforce XML access limits.
 
-### 9.2. Không tin streaming loại bỏ XML bombs
+### 9.2. Never Assume Streaming Eliminates XML Bombs
 
-Nếu parser không chặn DTD và entity expansion, một payload nhỏ có thể tạo lượng text khổng lồ. Nếu một XML có hàng triệu nested levels hoặc một text field rất lớn, XMLStreamReader cũng có thể cạn CPU/heap/stack.
+If the parser does not block DTDs and entity expansion, a tiny payload can expand into huge text. If an XML document has millions of nested levels or an enormous text field, `XMLStreamReader` can also exhaust CPU, heap, or stack.
 
-**Giới hạn cần có**:
+**Required limits:**
 
-- Bytes đầu vào (kể cả stream không có Content-Length).
+- Input bytes (even on streams lacking `Content-Length`).
 - Max element depth.
-- Max elements, namespaces và attributes.
-- Max text length per element và toàn document.
-- Timeout/deadline, cancellation và concurrency.
-- Total output bytes khi transform XML.
-- Configurable provider-specific entity limits được kiểm chứng.
+- Max elements, namespaces, and attributes.
+- Max text length per element and across the whole document.
+- Timeouts/deadlines, cancellation, and concurrency limits.
+- Total output bytes when transforming XML.
+- Verified configurable provider-specific entity limits.
 
-### 9.3. Giới hạn độ sâu
+### 9.3. Enforcing Depth Limits
 
-Với parser dùng `next()` toàn bộ events, có thể kiểm tra độ sâu:
+In a parser using `next()` for all events, you can track depth as:
 
 ~~~java
 int depth = 0;
@@ -995,17 +995,17 @@ while (xml.hasNext()) {
 }
 ~~~
 
-**Mảnh này là một parser loop độc lập với `getElementText()`**. Nếu bạn dùng getElementText() để tiêu thụ END_ELEMENT trong một lần gọi, phải cập nhật logic depth/element scope tương ứng; đừng trộn và đếm lệch.
+**This snippet is a standalone parser loop independent of `getElementText()`.** If you use `getElementText()` to consume `END_ELEMENT` in one call, update depth/element-scope logic accordingly; never mix them and drift depth counts.
 
-### 9.4. Giới hạn bytes stream
+### 9.4. Enforcing Stream Byte Limits
 
-Với network input không có Content-Length đáng tin, dùng **bounded stream** hoặc một wrapper đếm bytes đọc để từ chối sớm khi vượt quota. Chỉ kiểm tra `Files.size(...)` trước khi parse có thể giúp với file đã xác thực nhưng không đủ nếu nội dung bị thay đổi hoặc luồng đến từ network.
+For network inputs lacking reliable `Content-Length`, use a **bounded stream** or byte-counting wrapper to reject early when quota is exceeded. Checking `Files.size(...)` once before parsing helps on vetted files, yet fails if content changes or streams come over the network.
 
-Một parser chỉ dùng heap thấp nhưng chạy vô thời hạn trên XML vô hạn vẫn là vấn đề tài nguyên nghiêm trọng.
+A parser that uses tiny heap yet runs forever on unbounded XML is still a severe resource bug.
 
-## 10. Tài nguyên và hủy tác vụ trong pipeline thật
+## 10. Resources and Task Cancellation in Real Pipelines
 
-### 10.1. Pipeline XML streaming tới DB/network
+### 10.1. Streaming XML Pipeline to DB/Network
 
 ~~~text
 Incoming HTTP InputStream
@@ -1019,7 +1019,7 @@ Incoming HTTP InputStream
             ▼
        Database / Queue / OutputStream
             │
-      nếu downstream chậm
+      if downstream is slow
             ▼
    Backpressure / bounded queue
             │
@@ -1027,175 +1027,175 @@ Incoming HTTP InputStream
 Close reader and input on completion/error/cancel
 ~~~
 
-Nếu producer parse nhanh nhưng consumer ghi DB chậm, việc đưa item vào một unbounded queue làm heap tăng liên tục. Đây **không phải lỗi của StAX**, mà là một pipeline có **retention không giới hạn**.
+If the producer parses quickly while the consumer writes slowly to a DB, pushing items into an unbounded queue causes heap to grow continuously. That **is not a StAX bug**, but a pipeline with **unbounded retention**.
 
-Giải pháp gồm xử lý đồng bộ từng item, bounded queue, backpressure, batch kích thước hợp lý và cancellation token. Khi request đã bị hủy, dừng parser và đóng resources, không cố xử lý hết tài liệu chỉ vì hasNext còn true.
+Solutions include synchronous item-by-item handling, bounded queues, backpressure, sensible batch sizes, and cancellation tokens. When a request is canceled, stop the parser and close resources rather than finishing the document merely because `hasNext()` is still `true`.
 
-### 10.2. Không giữ parser/stream ngoài scope
+### 10.2. Never Keep Parsers/Streams Alive Outside Their Scope
 
-Đừng trả **XMLStreamReader** từ repository/helper rồi đóng InputStream trước khi caller thực sự đọc; một reader có state và thường phụ thuộc resource đang mở. Tốt hơn:
+Never return an **`XMLStreamReader`** from a repository/helper after closing the `InputStream` before the caller reads it; a reader is stateful and usually depends on an open source. Better alternatives:
 
-- Nhận một **callback/consumer** để xử lý trong owner scope.
-- Trả một **DTO/aggregate** đã độc lập với stream.
-- Nếu cần async stream, xác định ownership/cancellation/release rõ và không share parser mutable giữa threads.
+- Accept a **callback/consumer** that processes inside the owner scope.
+- Return a **DTO/aggregate** decoupled from the stream.
+- If async streaming is needed, define explicit ownership/cancellation/release and never share mutable parsers across threads.
 
-### 10.3. File descriptors và connection leaks
+### 10.3. File Descriptors and Connection Leaks
 
-Đo số handles/file descriptors và pool sockets đang mở qua OS/JVM monitoring. Đặc biệt kiểm tra **steady state sau nhiều vòng thành công và lỗi**. Khi file descriptors tăng mãi trong load test, xem mọi đường `close()` — không dùng heap snapshots đơn độc để tìm I/O leak.
+Monitor open handles/file descriptors and socket pools via OS/JVM telemetry. Specifically check **steady state after many successful and failed cycles**. When open file descriptors climb under load tests, audit every `close()` path—never rely on heap snapshots alone to hunt I/O leaks.
 
-### 10.4. Temporary files
+### 10.4. Temporary Files
 
-Nếu dùng file staging:
+When staging via files:
 
-1. Tạo file trong thư mục được phép.
-2. Quy định size/retention/permissions.
-3. Ghi hoàn chỉnh, đóng writer/stream.
-4. Validate thành phẩm khi cần.
-5. Publish/rename atomic nếu filesystem hỗ trợ.
-6. Cleanup khi thất bại hoặc cancel.
-7. Nếu cleanup cũng lỗi, giữ primary exception và log/suppress lỗi cleanup đúng policy.
+1. Create files in an approved directory.
+2. Enforce size/retention/permission rules.
+3. Finish writing, then close writer/stream.
+4. Validate the completed artifact if needed.
+5. Atomically publish/rename if supported by the filesystem.
+6. Clean up on failure or cancellation.
+7. If cleanup also fails, preserve the primary exception and log/suppress cleanup errors per policy.
 
-**XML parser.close không xóa file đầu vào.** Việc delete/retention là trách nhiệm riêng của application.
+**`parser.close()` never deletes input files.** Deletion and retention belong exclusively to the application.
 
-## 11. Đọc kết quả profiling và tối ưu có cơ sở
+## 11. Interpreting Profiling Results and Optimizing Based on Evidence
 
-| Dấu hiệu quan sát | Nguyên nhân khả dĩ | Hành động kiểm tra |
+| Observed Symptom | Likely Cause | Investigation Step |
 | --- | --- | --- |
-| Heap tăng tuyến tính theo số items | Lưu List/Map/DTOs không giới hạn | Kiểm tra retained references, bounded sink |
-| Heap tăng vọt ở một leaf | getElementText/StringBuilder rất lớn | Chuyển sang xử lý text chunks, đặt max text length |
-| Allocation rate cao ở event objects | XMLEventReader/event transformations tạo objects | Profile JFR/JMH; cân nhắc cursor nếu cùng semantics |
-| CPU cao ở XML parser | Nhiều tiny nodes, validation, namespace work | Profile hot methods, kiểm tra provider/config |
-| CPU thấp nhưng wall time cao | File/network I/O hoặc downstream blocking | JFR FileRead/SocketRead, thread states |
-| GC pause cao | Allocations lớn, retained set hoặc heap pressure | JFR/GC logs, giảm giữ data, tuning có cơ sở |
-| Độ trễ tăng khi concurrency cao | Contention, queue growth, pool saturation | Bounded concurrency, backpressure |
-| Thời gian đo dao động mạnh | Warmup/GC/OS scheduling/cache | JMH nhiều forks, kiểm soát setup |
-| Files open tăng theo requests | Thiếu InputStream/Reader.close | Kiểm tra owner scopes và error paths |
-| XML output không đủ sau lỗi | Writer/OutputStream chưa flush/close hoặc disk full | Atomic staging, validate/publish sau close |
-| Kết quả cursor/event khác | Một nhánh bỏ text/CDATA hoặc parse leaf khác | Correctness tests trước performance |
-| Test pass JDK này, fail JDK khác | Provider/serializer/coalescing differences | Pin/report versions và integration tests |
-| Heap snapshot delta âm | GC xảy ra giữa hai snapshots | Không diễn giải là “allocation âm” |
-| Thêm profiler rồi latency tăng | Profiling overhead | Đo baseline/no-profiler, chọn settings hợp lý |
-| Memory nhỏ nhưng process RSS lớn | Native buffers/metadata hoặc OS caching | Theo dõi native/process metrics |
+| Heap grows linearly with item count | Retaining unbounded `List`/`Map`/DTOs | Inspect retained references, use bounded sinks |
+| Heap spikes on a single leaf | Huge `getElementText`/`StringBuilder` | Switch to chunked text handling, cap max text length |
+| High allocation rate on event objects | `XMLEventReader`/event transforms allocating objects | Profile with JFR/JMH; consider cursor with identical semantics |
+| High CPU inside XML parser | Many tiny nodes, validation, namespace work | Profile hot methods, check provider/config |
+| Low CPU yet high wall time | File/network I/O or downstream blocking | JFR `FileRead`/`SocketRead`, thread states |
+| High GC pause times | Large allocations, retained set, or heap pressure | JFR/GC logs, cut retention, tune with evidence |
+| Latency rises under high concurrency | Contention, queue growth, pool saturation | Bound concurrency, apply backpressure |
+| Highly variable measurements | Warmup/GC/OS scheduling/caches | Run multi-fork JMH with controlled setup |
+| Open files grow with requests | Missing `InputStream`/`Reader.close()` | Audit owner scopes and error paths |
+| Truncated XML output after failure | Unflushed/unclosed writer/stream or disk full | Atomic staging, validate/publish after `close` |
+| Cursor/event outputs differ | One branch skips text/CDATA or parses leaf differently | Correctness tests before performance |
+| Test passes on one JDK, fails on another | Provider/serializer/coalescing differences | Pin/report versions and run integration tests |
+| Negative heap snapshot delta | GC ran between the two snapshots | Never interpret as "negative allocation" |
+| Enabling profiler increases latency | Profiling overhead | Measure baseline without profiler, pick sensible settings |
+| Low heap yet high process RSS | Native buffers/metadata or OS page cache | Track native/process metrics |
 
-### 11.1. Những “tối ưu” cần tránh
+### 11.1. "Optimizations" to Avoid
 
-- Chỉ vì cursor reader thường hiệu quả hơn mà **thay toàn bộ event pipeline** không đo.
-- Tắt security checks hoặc bật DTD để đạt throughput cao hơn với XML không đáng tin.
-- Bỏ parsing validation và chỉ đếm thẻ để benchmark “nhanh hơn”.
-- Cache `XMLStreamReader` và dùng chung giữa threads để tránh factory overhead.
-- Giữ `char[]` từ getTextCharacters sau khi parser tiến event.
-- Dùng `System.gc()` như cách dọn file handle hoặc đo peak memory.
-- Dùng StringWriter cho output lớn rồi quảng cáo “StAX streaming”.
-- Đổi input từ file sang byte[] ở một nhánh mà không đổi nhánh còn lại.
-- Đọc XML không có byte/depth/time limits.
-- Đóng InputStream ngay sau khi tạo reader nhưng trước khi đọc.
-- Coi “không ném exception” đồng nghĩa XML được parse/serialize đúng và an toàn.
+- Rewriting an entire event pipeline solely because cursor readers are "usually faster" without measuring.
+- Disabling security checks or enabling DTDs to boost throughput on untrusted XML.
+- Stripping parsing validation and only counting tags to benchmark "faster."
+- Caching and sharing `XMLStreamReader` across threads to avoid factory overhead.
+- Holding `char[]` from `getTextCharacters()` after advancing the parser.
+- Calling `System.gc()` to release file handles or measure peak memory.
+- Using `StringWriter` for huge outputs while advertising "StAX streaming."
+- Changing input from file to `byte[]` in one branch without matching the other.
+- Reading XML without byte/depth/time limits.
+- Closing `InputStream` right after creating the reader but before reading.
+- Treating "no exception thrown" as proof that XML was parsed/serialized accurately and safely.
 
-## 12. Kiểm thử đúng đắn và vòng đời
+## 12. Correctness and Lifecycle Testing
 
-| Case | Assertion nên có |
+| Case | Recommended Assertion |
 | --- | --- |
-| XML nhỏ hợp lệ | Cursor và event trả cùng semantic Summary |
-| XML lớn nhiều items | Không giữ List toàn bộ, heap/GC được profile |
-| Một text leaf lớn | Giới hạn text, không OOM không kiểm soát |
-| Unicode/emoji | Đúng UTF-8, phân biệt char units/code points |
-| `&amp;` và escaped markup | Hai readers decode text tương đương |
-| CDATA split | Các text events được cộng đủ |
-| Empty elements | Xử lý START_ELEMENT/END_ELEMENT đúng |
-| Namespace + attributes | So namespaceURI/localName, không raw prefix |
-| XML malformed | XMLStreamException, mọi resources được đóng |
-| DOCTYPE/external entities | Không đọc file/network, fail closed |
-| Vượt bytes/depth quotas | Dừng sớm và cleanup |
-| File I/O failure | Primary IOException/XMLStreamException được giữ |
-| Parser.close fail | Cleanup exception không che lỗi gốc |
-| Output writer.close fail | Underlying sink vẫn được đóng |
-| Cancel giữa document | Đóng network/file/pool resources, dừng xử lý |
-| Multiple concurrent parses | Parser instance riêng, no shared mutable cursor |
-| Test dưới GC/JIT conditions | Report version/flags và measurement variance |
+| Small valid XML | Cursor and event return identical semantic `Summary` |
+| Large XML with many items | No full `List` retained; heap/GC profiled |
+| Single large text leaf | Text capped; no uncontrolled OOM |
+| Unicode/emoji | Proper UTF-8; distinguish `char` units vs. code points |
+| `&amp;` and escaped markup | Both readers decode text identically |
+| Split CDATA | Text events summed completely |
+| Empty elements | `START_ELEMENT`/`END_ELEMENT` handled properly |
+| Namespaces + attributes | Match `namespaceURI`/`localName`, not raw prefixes |
+| Malformed XML | `XMLStreamException`, all resources closed |
+| `DOCTYPE`/external entities | Zero file/network access; fail closed |
+| Byte/depth quota exceeded | Stops early and cleans up |
+| File I/O failure | Primary `IOException`/`XMLStreamException` preserved |
+| `Parser.close()` failure | Cleanup exception does not mask primary error |
+| Output `writer.close()` failure | Underlying sink still closed |
+| Cancel mid-document | Network/file/pool resources closed, processing stops |
+| Concurrent parses | Separate parser instances, no shared mutable cursors |
+| Under GC/JIT conditions | Report versions/flags and measurement variance |
 | JMH benchmark | Warmup, forks, accuracy + allocations/op |
 | JFR profiling | CPU, allocations, GC pauses, I/O bottlenecks |
-| Temp file lifecycle | Không leak file sau pass/fail |
-| Production provider | Runtime/version thực tế được test |
+| Temp file lifecycle | Zero leaked files on pass or fail |
+| Production provider | Real deployed runtime/version tested |
 
-### 12.1. Test failure cleanup chủ động
+### 12.1. Actively Testing Failure Cleanup
 
-Trong unit/integration tests, nên tạo một **InputStream wrapper đếm close calls**, sau đó ném IOException ở một vị trí được kiểm soát. Kiểm tra rằng owner scope gọi close ngay cả khi `XMLStreamReader.next()` chưa tới END_DOCUMENT.
+In unit/integration tests, create an **`InputStream` wrapper counting `close` calls**, then throw `IOException` at a controlled offset. Verify the owner scope calls `close` even when `XMLStreamReader.next()` never reached `END_DOCUMENT`.
 
-Tương tự, một **OutputStream wrapper ném IOException sau N bytes** giúp test writer cleanup khi file/network write lỗi. Đây là cách đánh giá **lifecycle**, khác với chỉ đo heap. Không cần mở/đóng socket thật hoặc gây disk-full trên production để test.
+Similarly, an **`OutputStream` wrapper throwing `IOException` after N bytes** tests writer cleanup when file/network writes fail. This evaluates **lifecycle**, unlike heap snapshots alone. You do not need real sockets or a full disk in production to test this.
 
-### 12.2. Đo khi concurrency tăng
+### 12.2. Measuring Under Increasing Concurrency
 
-Dùng workload N concurrent parsers và một input data volume cố định, báo:
+Run `N` concurrent parsers against a fixed input volume and report:
 
-- Per-request latency distribution, not just aggregate throughput.
-- Heap/RSS growth, allocations and GC.
-- Open files/sockets/threads.
-- Timeout/cancellation behavior.
-- Downstream queue size và backpressure.
-- Error rates và partial output cleanup.
+- Per-request latency distributions, not only aggregate throughput.
+- Heap/RSS growth, allocations, and GC.
+- Open files, sockets, and threads.
+- Timeout and cancellation behavior.
+- Downstream queue sizes and backpressure.
+- Error rates and partial-output cleanup.
 
-Một parser chạy nhanh trong single-thread test nhưng tạo rất nhiều temporary objects có thể gây GC pressure mạnh khi N tăng. Đừng chọn theo benchmark đơn luồng nếu sản phẩm hoạt động dưới high concurrency.
+A parser that runs fast single-threaded yet allocates heavy temporary objects can trigger severe GC pressure as `N` scales. Never pick based solely on single-threaded benchmarks if the product runs under high concurrency.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-1. Chạy demo, giải thích vì sao 5.000 items tạo `nameUtf16Units=105000`.
-2. Thay tên bằng một chuỗi chứa nhiều emoji và kiểm tra khác biệt giữa UTF-16 length và code point count.
-3. Chạy nhiều lần, ghi timing/heapDelta và chứng minh hai dòng cuối thay đổi.
-4. Thử đảo thứ tự đo cursor/event để xem ảnh hưởng JIT/disk cache.
-5. Tăng ROWS lên 50.000 và 500.000 trong môi trường có tài nguyên cho phép, đo file size và runtime.
-6. Thêm validation với `Files.size(temp)` và báo throughput MiB/s.
-7. Thêm warmup/measurement iterations nhưng vẫn ghi rõ đây chưa phải JMH.
-8. Chuyển phép đo sang JMH với nhiều forks và output correctness assertion.
-9. Dùng JFR xem allocation hotspots trong XMLStreamReader và XMLEventReader.
-10. Thử XML text leaf rất lớn, so `getElementText` với xử lý `CHARACTERS` từng event.
-11. Thử `XMLInputFactory.IS_COALESCING` true/false, quan sát events và profiling results.
-12. Dùng `getTextCharacters` trong current event để giảm một số allocations, không cache buffer.
-13. Thêm một bounded queue giữa parser và consumer, đo heap khi consumer chậm.
-14. Tạo malformed XML và xác nhận InputStream được đóng trong exception path.
-15. Thử InputStream ném IOException giữa chừng và kiểm tra secondary close errors.
-16. Tạo XML có DOCTYPE và external entity trỏ tới path giả; xác nhận parser từ chối.
-17. Thêm giới hạn maxDepth và maxElementCount, giữ đúng element scope.
-18. Dùng XMLOutputFactory ghi thẳng vào file thay vì StringWriter, đo retained heap.
-19. Thêm profile với GC logs/JFR, so kết quả với/không có profiler.
-20. Tạo response HTTP streaming và kiểm tra hủy request đóng đủ parser/input/output.
-21. Thử parser event-driven có `XMLEventReader` rồi copy bằng XMLEventWriter; đo allocations và output correctness.
-22. Viết một integration test report có JVM/provider versions, dataset hash, throughput, p95/p99, allocations/op, heap peak và resource handle counts.
+1. Run the demo and explain why 5,000 items yield `nameUtf16Units=105000`.
+2. Replace the name with a string containing multiple emoji and verify the difference between UTF-16 length and code point count.
+3. Run multiple times, record timing/`heapDelta`, and demonstrate that the final two lines vary.
+4. Swap the measurement order of cursor and event readers to observe JIT/disk cache effects.
+5. Increase `ROWS` to 50,000 and 500,000 where resources permit, measuring file size and runtime.
+6. Add `Files.size(temp)` checks and report throughput in MiB/s.
+7. Add warmup and measurement iterations while noting it is still not JMH.
+8. Port the measurement into JMH with multiple forks and output correctness assertions.
+9. Use JFR to inspect allocation hotspots in `XMLStreamReader` and `XMLEventReader`.
+10. Test a huge XML text leaf, comparing `getElementText` against per-event `CHARACTERS` processing.
+11. Toggle `XMLInputFactory.IS_COALESCING` `true`/`false` and inspect events and profiling results.
+12. Use `getTextCharacters` within the current event to trim some allocations without caching the buffer.
+13. Place a bounded queue between parser and consumer and measure heap when the consumer is slow.
+14. Create malformed XML and verify `InputStream` is closed on the exception path.
+15. Make `InputStream` throw `IOException` mid-stream and inspect secondary close errors.
+16. Create XML with a `DOCTYPE` and external entity pointing to a mock path; verify the parser rejects it.
+17. Add `maxDepth` and `maxElementCount` limits while keeping element scope accurate.
+18. Use `XMLOutputFactory` to write straight to a file instead of `StringWriter`, measuring retained heap.
+19. Profile with GC logs/JFR and compare results with vs. without the profiler.
+20. Build a streaming HTTP response and verify request cancellation closes parser, input, and output.
+21. Test an event-driven parser with `XMLEventReader` piped into `XMLEventWriter`, measuring allocations and output correctness.
+22. Write an integration test report capturing JVM/provider versions, dataset hash, throughput, p95/p99, allocations/op, peak heap, and open handle counts.
 
-## 14. Checklist production
+## 14. Production Checklist
 
-- [ ] Định nghĩa performance goal: latency, throughput, memory, GC và tài nguyên I/O.
-- [ ] Tách timing parser-only khỏi timing end-to-end.
-- [ ] Hai phương án benchmark xử lý cùng XML và cùng semantic work.
-- [ ] Report input bytes, element counts, XML shape, provider/JDK, GC flags và I/O mode.
-- [ ] Không coi một lần nanoTime là benchmark thống kê.
-- [ ] Dùng JMH có warmup/measure/forks khi đưa ra kết luận về tốc độ.
-- [ ] Dùng JFR/JMC/GC logs để tìm allocations, heap/GC/CPU/I/O bottlenecks.
-- [ ] Không nhầm heap snapshot delta với peak memory hoặc allocated bytes.
-- [ ] XMLStreamReader hoặc XMLEventReader được chọn theo workload thực tế.
-- [ ] Tránh giữ toàn bộ XML/DTOs trong StringWriter, StringBuilder hoặc List không giới hạn.
-- [ ] Không gọi getElementText trên leaf có kích thước không giới hạn.
-- [ ] Kiểm soát việc dùng getTextCharacters và lifetime của parser-owned buffer.
-- [ ] XMLInputFactory chặn DTD/external entities; unsupported security settings phải fail closed.
-- [ ] Có byte/depth/text/event quotas và cancellation deadlines.
-- [ ] InputStream/Reader được đóng theo application ownership.
-- [ ] XML parser reader được close dù parse thành công hoặc lỗi.
-- [ ] Output writer được flush/close, underlying OutputStream/Writer được đóng riêng.
-- [ ] Parser.close không được coi là bảo đảm owner source được giải phóng theo mọi provider.
-- [ ] Cleanup failures được xử lý mà không che primary failure.
-- [ ] Temporary files được dọn đúng policy, không rò tài nguyên nhạy cảm.
-- [ ] Không share một mutable StAX reader/writer instance giữa threads khi không có contract rõ.
-- [ ] Resource leaks được kiểm tra qua handles/sockets và fail-path tests, không chỉ heap.
-- [ ] XML output được validate/roundtrip khi cần, encoding/declaration nhất quán.
-- [ ] Benchmark under concurrency và đúng production provider/runtime đã xác minh.
-- [ ] Không tắt các biện pháp an toàn XML để đạt tốc độ “tốt” giả tạo.
+- [ ] Define performance goals: latency, throughput, memory, GC, and I/O resources.
+- [ ] Separate parser-only timing from end-to-end timing.
+- [ ] Benchmark alternatives against the same XML and identical semantic work.
+- [ ] Report input bytes, element counts, XML shape, provider/JDK, GC flags, and I/O mode.
+- [ ] Never treat a single `nanoTime` measurement as a statistical benchmark.
+- [ ] Use JMH with warmup/measurement/forks before drawing speed conclusions.
+- [ ] Use JFR/JMC/GC logs to diagnose allocations and heap/GC/CPU/I/O bottlenecks.
+- [ ] Never confuse heap snapshot deltas with peak memory or allocated bytes.
+- [ ] Choose `XMLStreamReader` or `XMLEventReader` based on actual workload needs.
+- [ ] Avoid holding entire XML/DTOs in `StringWriter`, `StringBuilder`, or unbounded `List`s.
+- [ ] Never call `getElementText` on unbounded leaf elements.
+- [ ] Control `getTextCharacters` usage and the lifetime of parser-owned buffers.
+- [ ] Configure `XMLInputFactory` to block DTDs/external entities; fail closed on unsupported security settings.
+- [ ] Enforce byte/depth/text/event quotas and cancellation deadlines.
+- [ ] Close `InputStream`/`Reader` per application ownership.
+- [ ] Close XML parser readers on both success and error paths.
+- [ ] Flush/close output writers and close underlying `OutputStream`/`Writer` separately.
+- [ ] Never rely on `parser.close()` to guarantee releasing owner sources across every provider.
+- [ ] Handle cleanup failures without masking primary failures.
+- [ ] Clean up temporary files per policy without leaking sensitive data.
+- [ ] Never share mutable StAX reader/writer instances across threads without explicit guarantees.
+- [ ] Check resource leaks via open handles/sockets and failure-path tests, not heap alone.
+- [ ] Validate/round-trip XML output when needed, keeping encoding and declarations consistent.
+- [ ] Benchmark under concurrency on the verified production provider and runtime.
+- [ ] Never disable XML security controls just to achieve artificial speed.
 
-## Kết luận
+## Conclusion
 
-**StAX có thể giảm nhu cầu lưu toàn bộ XML trong bộ nhớ**, nhưng lợi ích chỉ xuất hiện khi **toàn pipeline streaming, không giữ data vô hạn** và một phần tử riêng lẻ không buộc materialize quá lớn. **XMLStreamReader** là API cursor low-level; **XMLEventReader** là API event-oriented thuận tiện; **không thể xếp hạng tốc độ/heap cho mọi hệ thống nếu không đo với cùng semantic workload**.
+**StAX can cut memory consumption for storing whole XML documents**, yet those gains materialize only when **the entire pipeline streams without unbounded retention** and individual elements do not force massive allocations. **`XMLStreamReader`** is the low-level cursor API; **`XMLEventReader`** is the convenient event-oriented API; **neither can be ranked universally on speed or heap across all systems without measuring under identical semantic workloads**.
 
-Hãy dùng **System.nanoTime/MemoryMXBean** để học cách quan sát nhanh, nhưng **không gọi heap delta là allocated bytes hoặc peak heap**. Khi cần quyết định kiến trúc, dùng **JMH** cho phép đo hiệu năng có warmup/forks và **JFR/JMC** cho allocations/GC/CPU/I/O. Cuối cùng, phải xử lý **InputStream/Reader, StAX parser, writer, OutputStream/Writer và temporary files** theo ownership, bảo đảm đóng cả ở success/failure/cancellation. **Hiệu năng tốt mà leak file handles hoặc cho XXE vẫn là thiết kế không đạt yêu cầu.**
+Use **`System.nanoTime`/`MemoryMXBean`** for quick learning observations, **never calling a heap delta "allocated bytes" or "peak heap."** For architectural decisions, use **JMH** with warmup/forks for throughput/latency and **JFR/JMC** for allocations/GC/CPU/I/O. Finally, manage **`InputStream`/`Reader`, StAX parsers, writers, `OutputStream`/`Writer`, and temporary files** by explicit ownership, ensuring closure across success, failure, and cancellation. **High speed that leaks file handles or allows XXE is still a broken design.**
 
-**Tài liệu chính thức và nguồn hiện hành:**
+**Current official documentation and resources:**
 
 - [XMLStreamReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html)
 - [XMLEventReader — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLEventReader.html)

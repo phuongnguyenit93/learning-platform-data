@@ -1,6 +1,6 @@
-# `Instant.until(Instant)` trả về `Duration` từ Java 23
+# `Instant.until(Instant)` Returns `Duration` Since Java 23
 
-Java 23 bổ sung overload `Instant.until(Instant endExclusive)` để lấy trực tiếp khoảng thời gian giữa hai mốc thời gian dưới dạng `Duration`. Phương thức này tương đương chính xác với `Duration.between(start, end)`, nhưng cách gọi đặt thao tác tính khoảng thời gian ngay trên `Instant` bắt đầu và không cần chỉ định `TemporalUnit`.
+Java 23 adds the `Instant.until(Instant endExclusive)` overload to directly obtain the duration between two instants as a `Duration`. This method is exactly equivalent to `Duration.between(start, end)`, except the call places the interval calculation directly on the starting `Instant` and does not require specifying a `TemporalUnit`.
 
 ```java
 Instant start = Instant.parse("2026-11-29T09:00:00Z");
@@ -10,57 +10,57 @@ Duration elapsed = start.until(end);
 System.out.println(elapsed); // PT2M30.25S
 ```
 
-`Duration` giữ độ chính xác đến nanosecond và có thể biểu diễn khoảng thời gian dương, âm hoặc bằng không. Kết quả âm khi `endExclusive` nằm trước `start`; kết quả bằng không khi hai `Instant` bằng nhau.
+`Duration` preserves nanosecond precision and can represent positive, negative, or zero intervals. The result is negative when `endExclusive` is before `start`; the result is zero when both `Instant` instances are equal.
 
-## Trạng thái và phiên bản
+## Status and Versions
 
-Overload này được bổ sung trong Java 23 và tiếp tục có trong JDK hiện hành:
+This overload was added in Java 23 and continues to be available in current JDK releases:
 
-| Phiên bản | Trạng thái |
+| Version | Status |
 |---|---|
-| Java 8–22 | Có `Duration.between(...)` và `Instant.until(Temporal, TemporalUnit)`; chưa có overload trả trực tiếp `Duration` |
-| Java 23 | Bổ sung `Instant.until(Instant)` |
-| Java 24–27 | API tiếp tục được hỗ trợ; không phải preview hay incubator |
+| Java 8–22 | `Duration.between(...)` and `Instant.until(Temporal, TemporalUnit)` exist; no overload returning `Duration` directly |
+| Java 23 | Added `Instant.until(Instant)` |
+| Java 24–27 | API remains supported; not preview or incubator |
 
-Javadoc Java SE 27 ghi `Since: 23`. `Instant` và `Duration` nằm trong package `java.time`, module `java.base`; không cần `--enable-preview` hoặc thêm module để sử dụng.
+The Java SE 27 Javadoc lists `Since: 23`. `Instant` and `Duration` are in the `java.time` package, module `java.base`; neither `--enable-preview` nor additional modules are required to use them.
 
-## Chữ ký và ý nghĩa tham số
+## Signature and Parameter Meaning
 
 ```java
 public Duration until(Instant endExclusive)
 ```
 
-- Đối tượng gọi phương thức (`this`) là mốc bắt đầu.
-- `endExclusive` là mốc kết thúc, không được là `null`.
-- Giá trị trả về là `Duration` từ mốc bắt đầu đến mốc kết thúc.
-- `Instant` ban đầu không bị thay đổi; cả `Instant` và `Duration` đều là kiểu bất biến.
+- The target object (`this`) is the start instant.
+- `endExclusive` is the end instant, and must not be `null`.
+- The return value is the `Duration` from the start instant to the end instant.
+- The original `Instant` is not modified; both `Instant` and `Duration` are immutable types.
 
-Javadoc xác nhận lời gọi:
+The Javadoc confirms that the call:
 
 ```java
 start.until(end)
 ```
 
-tương đương:
+is equivalent to:
 
 ```java
 Duration.between(start, end)
 ```
 
-Tên `endExclusive` nhấn mạnh đây là mốc cuối của khoảng. Phương thức tính độ dài giữa hai mốc trên timeline; nó không đếm số ngày lịch bao gồm cả ngày đầu và ngày cuối.
+The name `endExclusive` emphasizes that this is the exclusive end boundary of the interval. The method computes the length between two points on the timeline; it does not count calendar days inclusive of both the start and end dates.
 
-## Phân biệt hai overload `until()`
+## Distinguishing the Two `until()` Overloads
 
-`Instant` có hai overload cùng tên nhưng trả về kiểu khác nhau:
+`Instant` has two overloads with the same name but different return types:
 
-| Cách gọi | Kiểu trả về | Ý nghĩa |
+| Call | Return Type | Meaning |
 |---|---|---|
-| `start.until(end, ChronoUnit.SECONDS)` | `long` | Số giây nguyên hoàn chỉnh giữa hai mốc |
-| `start.until(end)` | `Duration` | Khoảng thời gian đầy đủ, giữ cả phần nano giây |
+| `start.until(end, ChronoUnit.SECONDS)` | `long` | Number of whole complete seconds between the two instants |
+| `start.until(end)` | `Duration` | Full time interval, preserving the nanosecond part |
 
-Overload nhận `TemporalUnit` đã tồn tại từ Java 8 thông qua interface `Temporal`. Overload nhận trực tiếp `Instant` được thêm ở Java 23 để trả về `Duration` mà không cần chọn đơn vị.
+The overload accepting a `TemporalUnit` has existed since Java 8 via the `Temporal` interface. The overload accepting an `Instant` directly was added in Java 23 to return a `Duration` without choosing a unit.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -77,19 +77,19 @@ System.out.println(exact);       // PT1.75S
 System.out.println(wholeSeconds); // 1
 ```
 
-Chọn overload trả `Duration` khi cần khoảng thời gian chính xác. Chọn overload có `TemporalUnit` khi nghiệp vụ thật sự cần số lượng đơn vị nguyên, chẳng hạn số giờ hoặc số ngày hoàn chỉnh.
+Choose the overload returning `Duration` when you need the exact time interval. Choose the overload with `TemporalUnit` when the business logic specifically needs a count of whole units, such as whole hours or whole days.
 
-## Khoảng dương, âm và bằng không
+## Positive, Negative, and Zero Intervals
 
-Hướng của `Duration` được xác định bởi thứ tự hai mốc:
+The sign of the `Duration` is determined by the order of the two instants:
 
-| Quan hệ giữa hai mốc | Kết quả | Kiểm tra |
+| Relationship Between the Two Instants | Result | Check |
 |---|---|---|
-| `end` sau `start` | Duration dương | `!duration.isNegative()` và `!duration.isZero()` |
-| `end` bằng `start` | `Duration.ZERO` | `duration.isZero()` |
-| `end` trước `start` | Duration âm | `duration.isNegative()` |
+| `end` after `start` | Positive duration | `!duration.isNegative()` and `!duration.isZero()` |
+| `end` equals `start` | `Duration.ZERO` | `duration.isZero()` |
+| `end` before `start` | Negative duration | `duration.isNegative()` |
 
-### Khoảng thời gian dương
+### Positive Duration
 
 ```java
 Instant start = Instant.parse("2026-11-29T09:00:00Z");
@@ -102,7 +102,7 @@ System.out.println(elapsed.isNegative()); // false
 System.out.println(elapsed.isZero());     // false
 ```
 
-### Khoảng thời gian bằng không
+### Zero Duration
 
 ```java
 Instant point = Instant.parse("2026-11-29T09:00:00Z");
@@ -113,9 +113,9 @@ System.out.println(elapsed);           // PT0S
 System.out.println(elapsed.isZero());  // true
 ```
 
-Không cần tự kiểm tra hai `Instant` bằng nhau trước khi gọi phương thức; API trả `Duration.ZERO`.
+There is no need to manually check if two `Instant` values are equal before calling the method; the API returns `Duration.ZERO`.
 
-### Khoảng thời gian âm
+### Negative Duration
 
 ```java
 Instant later = Instant.parse("2026-11-29T09:00:05Z");
@@ -127,17 +127,17 @@ System.out.println(elapsed);              // PT-3S
 System.out.println(elapsed.isNegative()); // true
 ```
 
-Phương thức không tự đảo hai mốc để tạo kết quả dương. Nếu nghiệp vụ cần độ lớn không dấu, hãy gọi `abs()` một cách có chủ đích:
+The method does not automatically swap the two instants to produce a positive result. If the business logic needs an unsigned magnitude, call `abs()` intentionally:
 
 ```java
 Duration magnitude = later.until(earlier).abs();
 ```
 
-Với hai `Instant` hợp lệ, khoảng cách luôn nằm trong miền biểu diễn của `Duration`, nên thao tác `abs()` trên kết quả `until()` cũng không gặp trường hợp cực tiểu `Duration.MIN`.
+For any two valid `Instant` instances, the distance always fits within the representable range of `Duration`, so calling `abs()` on the result of `until()` also avoids the `Duration.MIN` boundary case.
 
-## Độ chính xác nanosecond
+## Nanosecond Precision
 
-`Instant` lưu epoch seconds và nanoseconds-of-second. `Duration` cũng lưu hai phần: giây kiểu `long` và nano giây kiểu `int` trong khoảng từ `0` đến `999_999_999`. `Instant.until(Instant)` giữ phần nano giây, không tự làm tròn về millisecond hoặc second.
+`Instant` stores epoch seconds and nanoseconds-of-second. `Duration` also stores two parts: seconds as a `long` and nanoseconds as an `int` in the range `0` to `999_999_999`. `Instant.until(Instant)` preserves the nanosecond part and does not truncate or round to milliseconds or seconds.
 
 ```java
 Instant start = Instant.parse("2026-11-29T09:00:00.100000000Z");
@@ -150,7 +150,7 @@ System.out.println(elapsed.getSeconds()); // 1
 System.out.println(elapsed.getNano());    // 23456789
 ```
 
-`getSeconds()` và `getNano()` là hai thành phần lưu trữ đã chuẩn hóa, không phải hai phép chuyển đổi độc lập sang đơn vị khác. Với Duration âm, phần nano giây vẫn luôn không âm. Ví dụ khoảng `-1` nanosecond được lưu bằng `seconds = -1` và `nanos = 999_999_999`:
+`getSeconds()` and `getNano()` are two normalized storage components, not two independent conversions into different units. For a negative `Duration`, the nanosecond component is always non-negative. For example, an interval of `-1` nanosecond is stored with `seconds = -1` and `nanos = 999_999_999`:
 
 ```java
 Instant start = Instant.parse("2026-11-29T09:00:00Z");
@@ -161,11 +161,11 @@ System.out.println(negativeNano.getSeconds()); // -1
 System.out.println(negativeNano.getNano());    // 999999999
 ```
 
-Khi kiểm tra dấu, dùng `isNegative()` hoặc `isZero()` thay vì chỉ nhìn `getSeconds()`. Một Duration âm nhỏ hơn một giây có thể có `getSeconds()` bằng `-1` và `getNano()` gần một tỷ.
+When checking the sign, use `isNegative()` or `isZero()` instead of inspecting only `getSeconds()`. A negative `Duration` smaller than one second can have `getSeconds()` equal to `-1` and `getNano()` close to one billion.
 
-## So sánh với `Duration.between()`
+## Comparison with `Duration.between()`
 
-`Duration.between(start, end)` có từ Java 8 và nhận hai đối tượng `Temporal`. Java 23 bổ sung cách gọi chuyên biệt trên `Instant`:
+`Duration.between(start, end)` has existed since Java 8 and accepts two `Temporal` objects. Java 23 adds a specialized call on `Instant`:
 
 ```java
 Duration a = start.until(end);
@@ -174,44 +174,44 @@ Duration b = Duration.between(start, end);
 System.out.println(a.equals(b)); // true
 ```
 
-| Tiêu chí | `Instant.until(Instant)` | `Duration.between(Temporal, Temporal)` |
+| Criterion | `Instant.until(Instant)` | `Duration.between(Temporal, Temporal)` |
 |---|---|---|
-| Có từ | Java 23 | Java 8 |
-| Tham số | Hai mốc `Instant` theo receiver và argument | Hai `Temporal` |
-| Kết quả | `Duration` | `Duration` |
-| Ý nghĩa với Instant | Khoảng từ `this` đến `endExclusive` | Khoảng từ `startInclusive` đến `endExclusive` |
-| Độ chính xác | Giữ nano giây | Giữ độ chính xác mà hai temporal hỗ trợ |
-| Phạm vi sử dụng | Khi biến bắt đầu đã là `Instant` | Khi cần API tổng quát cho nhiều loại temporal |
+| Available since | Java 23 | Java 8 |
+| Parameters | Two `Instant` values as receiver and argument | Two `Temporal` instances |
+| Result | `Duration` | `Duration` |
+| Semantics for `Instant` | Interval from `this` to `endExclusive` | Interval from `startInclusive` to `endExclusive` |
+| Precision | Preserves nanoseconds | Preserves precision supported by the two temporals |
+| Scope of use | When the start variable is already an `Instant` | When needing a general API for multiple temporal types |
 
-Nên dùng `start.until(end)` khi cả hai giá trị là `Instant` và muốn thể hiện trực tiếp “từ mốc này đến mốc kia”. Dùng `Duration.between(start, end)` khi viết utility tổng quát hoặc khi đầu vào là các loại `Temporal` khác như `LocalTime`, `LocalDateTime` hay `ZonedDateTime`.
+Prefer `start.until(end)` when both values are `Instant` and you want to express "from this instant to that instant" directly. Use `Duration.between(start, end)` when writing a general-purpose utility or when inputs are other `Temporal` types such as `LocalTime`, `LocalDateTime`, or `ZonedDateTime`.
 
-Với `Duration.between()`, kiểu của đối số đầu tiên quyết định cách tính; đối số thứ hai có thể được chuyển đổi về kiểu của đối số đầu. Nếu hai temporal không hỗ trợ giây hoặc không cung cấp đủ độ chính xác nano giây, phương thức tổng quát có thể ném exception. `Instant.until(Instant)` giới hạn kiểu đầu vào ngay ở chữ ký nên tránh được việc truyền nhầm một loại temporal khác.
+With `Duration.between()`, the type of the first argument determines how the calculation is performed; the second argument may be converted to the type of the first. If the two temporals do not support seconds or cannot provide nanosecond precision, the general method may throw an exception. `Instant.until(Instant)` constrains the input type directly in its signature, preventing accidental passing of another temporal type.
 
-## Giới hạn biểu diễn và overflow
+## Representation Limits and Overflow
 
-### Khoảng giữa hai Instant hợp lệ vừa với Duration
+### The Interval Between Any Two Valid Instants Fits in `Duration`
 
-`Instant` hỗ trợ timeline từ:
+`Instant` supports a timeline from:
 
 - `Instant.MIN`: `-1000000000-01-01T00:00:00Z`.
 - `Instant.MAX`: `+1000000000-12-31T23:59:59.999999999Z`.
 
-Khoảng lớn nhất giữa hai Instant vì vậy xấp xỉ hai tỷ năm. `Duration` lưu số giây bằng `long`, có miền lớn hơn nhiều (xấp xỉ 292 tỷ năm), cùng phần nano giây. Do đó, hiệu giữa bất kỳ hai `Instant` hợp lệ nào đều nằm trong miền biểu diễn của `Duration`.
+The maximum span between two instants is therefore approximately two billion years. `Duration` stores seconds as a `long`, which has a much larger range (approximately 292 billion years), plus the nanosecond component. Consequently, the difference between any two valid `Instant` values fits within the representable range of `Duration`.
 
-Vì vậy, không có overflow chỉ do lấy `Instant.MIN.until(Instant.MAX)` hoặc chiều ngược lại. Đây là khác biệt quan trọng với việc chuyển Duration sang một số nguyên biểu diễn toàn bộ nano giây hoặc millisecond.
+Therefore, no overflow occurs simply from calling `Instant.MIN.until(Instant.MAX)` or the reverse. This is an important distinction from converting a `Duration` into a single integer representing total nanoseconds or milliseconds.
 
-### Chuyển Duration sang millisecond hoặc nanosecond có thể overflow
+### Converting `Duration` to Milliseconds or Nanoseconds Can Overflow
 
-`Duration.toMillis()` và `Duration.toNanos()` trả về `long`. Miền của `long` ở đơn vị millisecond/nanosecond nhỏ hơn rất nhiều so với miền Duration lưu bằng giây:
+`Duration.toMillis()` and `Duration.toNanos()` return a `long`. The range of `long` in milliseconds/nanoseconds is much smaller than the range of `Duration` stored in seconds:
 
-| Phép chuyển đổi | Giới hạn | Exception |
+| Conversion | Limit | Exception |
 |---|---|---|
-| `duration.getSeconds()` | Giây kiểu `long` | Không overflow với Duration hợp lệ |
-| `duration.toSeconds()` | Số giây nguyên kiểu `long` | Không overflow với Duration hợp lệ |
-| `duration.toMillis()` | Tổng millisecond kiểu `long` | `ArithmeticException` nếu quá lớn |
-| `duration.toNanos()` | Tổng nanosecond kiểu `long` | `ArithmeticException` nếu quá lớn |
+| `duration.getSeconds()` | Seconds as `long` | Does not overflow for valid `Duration` |
+| `duration.toSeconds()` | Whole seconds as `long` | Does not overflow for valid `Duration` |
+| `duration.toMillis()` | Total milliseconds as `long` | `ArithmeticException` if too large |
+| `duration.toNanos()` | Total nanoseconds as `long` | `ArithmeticException` if too large |
 
-Ví dụ, khoảng cách giữa hai Instant có thể hợp lệ dưới dạng Duration nhưng không thể đổi thành một số nanosecond kiểu `long`:
+For example, the distance between two instants can be valid as a `Duration` yet impossible to convert to a `long` nanosecond count:
 
 ```java
 Duration veryLong = Instant.MIN.until(Instant.MAX);
@@ -222,21 +222,21 @@ try {
     long nanos = veryLong.toNanos();
     System.out.println(nanos);
 } catch (ArithmeticException ex) {
-    System.out.println("Duration quá lớn để biểu diễn bằng long nanoseconds");
+    System.out.println("Duration is too large to represent as long nanoseconds");
 }
 ```
 
-Tương tự, `toMillis()` cũng có thể ném `ArithmeticException` nếu tổng millisecond vượt miền `long`. Không tự nhân `getSeconds()` với `1_000_000_000L` hoặc `1_000L` nếu chưa kiểm tra overflow; dùng API chuyển đổi và xử lý exception phù hợp.
+Similarly, `toMillis()` can also throw `ArithmeticException` if total milliseconds exceed the `long` range. Do not manually multiply `getSeconds()` by `1_000_000_000L` or `1_000L` without overflow checks; use the conversion API and handle the exception appropriately.
 
-### Null và exception
+### Null and Exceptions
 
-`endExclusive` phải khác `null`. Truyền `null` sẽ gây `NullPointerException`. Với hai Instant hợp lệ, overload này không có giới hạn `TemporalUnit` cần kiểm tra và Javadoc không khai báo `DateTimeException` hoặc `ArithmeticException` cho phép tính khoảng giữa chúng.
+`endExclusive` must not be `null`. Passing `null` throws `NullPointerException`. For two valid instants, this overload has no `TemporalUnit` constraints to check, and the Javadoc does not declare `DateTimeException` or `ArithmeticException` for computing the interval between them.
 
-Các exception thường xuất hiện ở bước sau, khi chuyển Duration sang đơn vị có miền nhỏ hơn, hoặc khi dùng `Duration.between()` với một temporal tổng quát không hỗ trợ các trường cần thiết.
+Exceptions usually occur in a later step when converting the `Duration` to a unit with a smaller range, or when using `Duration.between()` with a general `Temporal` that does not support the required fields.
 
-## Ví dụ thực tế: đo thời gian xử lý request
+## Practical Example: Measuring Request Processing Time
 
-`Instant` phù hợp để ghi nhận mốc sự kiện trên timeline. Có thể dùng `until()` để tính thời gian từ lúc nhận request đến lúc hoàn tất:
+`Instant` is suitable for recording event timestamps on the timeline. You can use `until()` to compute the time from receiving a request to completing it:
 
 ```java
 import java.time.Duration;
@@ -256,52 +256,52 @@ public class RequestTiming {
     }
 
     private static void handleRequest() {
-        // Xử lý request
+        // Handle request
     }
 }
 ```
 
-Với request thông thường, `toMillis()` nằm trong miền `long`. Tuy nhiên, nếu dùng Duration cho khoảng thời gian tùy ý rất dài, hãy nhớ việc chuyển đơn vị có thể overflow.
+For typical requests, `toMillis()` fits within the `long` range. However, if using `Duration` for arbitrarily long time spans, remember that unit conversions can overflow.
 
-Đối với đo thời gian thực thi cần đồng hồ đơn điệu (*monotonic clock*), chẳng hạn benchmark hoặc timeout nội bộ, nên dùng `System.nanoTime()` để đo hiệu giữa hai lần đọc. `Instant.now()` là đồng hồ thời gian thực (*wall clock*) có thể bị điều chỉnh; `Instant.until()` tính khoảng giữa hai timestamp nhưng không biến wall clock thành monotonic clock.
+For execution timing that requires a *monotonic clock*, such as benchmarks or internal timeouts, use `System.nanoTime()` to measure the difference between two readings. `Instant.now()` uses a *wall clock* that can be adjusted; `Instant.until()` computes the interval between two timestamps, but it does not turn a wall clock into a monotonic clock.
 
-## Phân biệt Duration với khoảng thời gian theo lịch
+## Distinguishing `Duration` from Calendar-Based Intervals
 
-`Duration` đo khoảng thời gian dựa trên giây và nano giây. Một ngày trong `Duration` luôn bằng chính xác 24 giờ. Nó không có khái niệm “ngày lịch” dài 23 hoặc 25 giờ khi chuyển đổi daylight saving time.
+`Duration` measures time intervals based on seconds and nanoseconds. One day in `Duration` is always exactly 24 hours. It has no concept of a "calendar day" that is 23 or 25 hours long during daylight saving time transitions.
 
-Nếu cần tính khoảng thời gian thực giữa hai thời điểm đã có múi giờ, chuyển chúng thành `Instant` rồi dùng `until()`:
+If you need to compute the actual elapsed time between two zoned date-times, convert them to `Instant` and call `until()`:
 
 ```java
 Duration elapsed = startZonedDateTime.toInstant()
         .until(endZonedDateTime.toInstant());
 ```
 
-Nếu nghiệp vụ cần số ngày/tháng lịch giữa hai ngày, hãy dùng `LocalDate`, `Period` hoặc các phép tính trên `ZonedDateTime` tùy yêu cầu. Không thay thế phép tính lịch bằng `Duration.ofDays(1)` khi một ngày địa phương có thể không dài đúng 24 giờ.
+If business requirements call for calendar days/months between two dates, use `LocalDate`, `Period`, or operations on `ZonedDateTime` as required. Do not substitute `Duration.ofDays(1)` for calendar calculations when a local day may not be exactly 24 hours long.
 
-## Cách chọn API
+## Choosing the Right API
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Tính Duration giữa hai Instant trên Java 23+ | `start.until(end)` |
-| Cần API tổng quát cho hai Temporal | `Duration.between(start, end)` |
-| Cần số giây nguyên hoàn chỉnh | `start.until(end, ChronoUnit.SECONDS)` hoặc `ChronoUnit.SECONDS.between(start, end)` |
-| Cần số millisecond/nanosecond kiểu long | `toMillis()` / `toNanos()` và xử lý `ArithmeticException` |
-| Cần đo thời gian thực thi đơn điệu | `System.nanoTime()` |
-| Cần tính ngày/tháng theo lịch | `Period`, `LocalDate`, `ZonedDateTime` |
+| Compute `Duration` between two `Instant` values on Java 23+ | `start.until(end)` |
+| Need a general API for two `Temporal` objects | `Duration.between(start, end)` |
+| Need whole complete seconds | `start.until(end, ChronoUnit.SECONDS)` or `ChronoUnit.SECONDS.between(start, end)` |
+| Need `long` milliseconds/nanoseconds | `toMillis()` / `toNanos()` and handle `ArithmeticException` |
+| Need monotonic execution timing | `System.nanoTime()` |
+| Need calendar day/month calculations | `Period`, `LocalDate`, `ZonedDateTime` |
 
-## Biên dịch và chạy
+## Compiling and Running
 
-`Instant.until(Instant)` là API chính thức từ Java 23, không phải preview. Biên dịch bằng JDK 23 trở lên:
+`Instant.until(Instant)` is a standard API since Java 23, not a preview feature. Compile with JDK 23 or later:
 
 ```bash
 javac --release 23 InstantUntilDemo.java
 java InstantUntilDemo
 ```
 
-Không cần `--enable-preview` hoặc thêm module. Nếu dự án cần chạy trên JDK 22 trở xuống, dùng `Duration.between(start, end)` để đạt cùng kết quả.
+No `--enable-preview` flag or extra modules are needed. If a project must run on JDK 22 or earlier, use `Duration.between(start, end)` to achieve the same result.
 
-## Tài liệu tham khảo
+## References
 
-- [Instant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — overload `until(Instant)`, kết quả âm khi end trước start và `Since: 23`.
-- [Duration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html) — miền seconds/nanos, giá trị âm, `between()`, `toMillis()` và `toNanos()`.
-- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — ghi nhận bổ sung `Instant.until(Instant)` trong Java 23 và lý do giúp API dễ khám phá hơn.
+- [Instant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — `until(Instant)` overload, negative result when end is before start, and `Since: 23`.
+- [Duration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html) — seconds/nanos range, negative values, `between()`, `toMillis()`, and `toNanos()`.
+- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — notes the addition of `Instant.until(Instant)` in Java 23 and why it improves API discoverability.

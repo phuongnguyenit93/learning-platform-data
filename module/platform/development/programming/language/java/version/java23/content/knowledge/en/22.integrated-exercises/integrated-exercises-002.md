@@ -1,45 +1,45 @@
-# Tạo chương trình nhỏ rồi chuyển thành lớp, package rõ ràng
+# Building a Small Program and Refactoring It into Clear Classes and Packages
 
-Bài thực hành này bắt đầu bằng một chương trình quản lý công việc (Task Tracker) trong một file Java. Sau khi chạy được, ta tách chương trình thành các lớp và package có trách nhiệm rõ ràng: model miền nghiệp vụ, service xử lý use case, interface lưu trữ, implementation lưu trữ và điểm vào CLI.
+This exercise starts with a Task Tracker program in a single Java file. Once it runs, we split the program into classes and packages with clear responsibilities: domain model, use-case service, storage interface, storage implementation, and CLI entry point.
 
-Mục tiêu không phải tạo thật nhiều file. Mục tiêu là biết **khi nào một kiểu dữ liệu cần trở thành lớp riêng, package nào sở hữu trách nhiệm nào, thành phần nào được phép gọi thành phần nào và constructor phải bảo vệ invariant ra sao**.
+The goal is not to create as many files as possible. The goal is to know **when a data type should become its own class, which package owns which responsibility, which components are allowed to call which, and how constructors must protect invariants**.
 
-Ví dụ dùng cú pháp Java ổn định từ Java 17: record, compact constructor, List.copyOf, Objects.requireNonNull và String.strip. Không dùng preview feature, incubator API hoặc thư viện ngoài. Có thể dùng JDK 17 trở lên; các lệnh javac --release 17 bên dưới cũng chạy được trên JDK 27.
+The examples use stable Java syntax available since Java 17: records, compact constructors, List.copyOf, Objects.requireNonNull, and String.strip. No preview features, incubator APIs, or external libraries are used. JDK 17 or later can be used; the javac --release 17 commands below also run on JDK 27.
 
-## 1. Chuẩn bị môi trường
+## 1. Environment Setup
 
-Kiểm tra JDK và compiler:
+Check the JDK and compiler:
 
 ```bash
 java --version
 javac --version
 ```
 
-Compiler phải hỗ trợ --release 17. Nếu máy đang dùng JDK 17, 21, 25 hoặc 27 thì đều có thể làm bài này. Mức --release 17 giữ source syntax, Java SE API và class-file target ở Java 17; nó không đổi JDK đang chạy compiler.
+The compiler must support --release 17. Any machine with JDK 17, 21, 25, or 27 can complete this exercise. Setting --release 17 keeps source syntax, Java SE APIs, and class-file target at Java 17; it does not change which JDK runs the compiler.
 
-Tạo một thư mục làm việc riêng:
+Create a dedicated working directory:
 
 ```text
 task-tracker/
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force task-tracker
 Set-Location task-tracker
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 mkdir -p task-tracker
 cd task-tracker
 ```
 
-## 2. Bước đầu: viết chương trình trong một file
+## 2. Initial Step: Writing the Program in One File
 
-Tạo file TaskApp.java ở thư mục gốc:
+Create TaskApp.java in the root directory:
 
 ```java
 import java.util.ArrayList;
@@ -83,64 +83,64 @@ public class TaskApp {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 TaskApp.java
 java TaskApp
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [x] #1 Read Java 27 release notes
 [ ] #2 Split application into packages
 ```
 
-Có thể chạy trực tiếp source file trên JDK 17 trở lên mà không tạo class file tường minh:
+On JDK 17 and later, you can also run the source file directly without explicitly generating class files:
 
 ```bash
 java TaskApp.java
 ```
 
-Source-file mode là một cách chạy tiện lợi cho chương trình nhỏ. Trong phần refactor, ta vẫn dùng javac -d để nhìn rõ output và package structure.
+Source-file mode is a convenient way to run small programs. During refactoring, we still use javac -d to see the output and package structure clearly.
 
-### Nhận xét bản một file
+### Observations on the Single-File Version
 
-Bản đầu có ưu điểm là ít cấu hình, dễ chạy và đủ cho một ví dụ nhỏ. Khi chức năng phát triển, một file sẽ nhanh chóng gom nhiều trách nhiệm:
+The initial version has the advantage of minimal setup, easy execution, and sufficiency for a small example. As functionality grows, a single file quickly accumulates multiple responsibilities:
 
-- Task biểu diễn dữ liệu và quy tắc của một công việc.
-- ArrayList đang đóng vai trò lưu trữ.
-- main vừa tạo dữ liệu, vừa điều phối nghiệp vụ, vừa in kết quả.
-- Không có ranh giới rõ giữa logic nghiệp vụ và cách lưu dữ liệu.
+- Task represents task data and rules.
+- ArrayList acts as storage.
+- main creates data, orchestrates business logic, and prints output.
+- There is no clear boundary between business logic and data storage.
 
-Nếu sau này thay danh sách trong bộ nhớ bằng database hoặc file, code nghiệp vụ sẽ phải biết thêm chi tiết lưu trữ. Khi muốn kiểm thử service độc lập, ta cũng khó thay thế phần lưu trữ.
+If in-memory storage is later replaced by a database or file, business code would need to know storage details. When testing the service independently, it is also hard to swap out the storage layer.
 
-## 3. Xác định trách nhiệm trước khi tạo package
+## 3. Identifying Responsibilities Before Creating Packages
 
-Tách chương trình theo lý do thay đổi, không tách theo số lượng dòng:
+Split the program by reasons to change, not by line count:
 
-| Thành phần | Trách nhiệm | Có nên được dùng từ package khác? |
+| Component | Responsibility | Should it be usable from other packages? |
 | --- | --- | --- |
-| domain.Task | Dữ liệu công việc và invariant của nó | Có; đây là kiểu miền nghiệp vụ được các tầng sử dụng. |
-| application.TaskRepository | Hợp đồng lưu và tìm công việc | Có; application cần hợp đồng, không cần biết implementation. |
-| application.TaskService | Use case thêm, hoàn tất và liệt kê công việc | Có; đây là API mà CLI gọi. |
-| infrastructure.InMemoryTaskRepository | Lưu dữ liệu trong bộ nhớ | Không; implementation là chi tiết nội bộ của package. |
-| infrastructure.TaskRepositories | Factory tạo repository mặc định | Có; đây là điểm công khai để composition root lấy implementation. |
-| cli.Main | Khởi tạo dependency và giao tiếp qua console | Có; đây là entry point của ứng dụng. |
+| domain.Task | Task data and its invariants | Yes; this is the domain type used across layers. |
+| application.TaskRepository | Contract for saving and finding tasks | Yes; application needs the contract without knowing the implementation. |
+| application.TaskService | Use cases to add, complete, and list tasks | Yes; this is the API called by the CLI. |
+| infrastructure.InMemoryTaskRepository | Stores data in memory | No; the implementation is an internal detail of the package. |
+| infrastructure.TaskRepositories | Factory creating the default repository | Yes; this is the public point for the composition root to obtain an implementation. |
+| cli.Main | Wires dependencies and interacts via console | Yes; this is the application entry point. |
 
-Ta sẽ dùng bốn package:
+We will use four packages:
 
-- com.example.tasks.domain: model và quy tắc nghiệp vụ.
-- com.example.tasks.application: use case và repository interface.
-- com.example.tasks.infrastructure: implementation kỹ thuật.
-- com.example.tasks.cli: điểm vào chương trình.
+- com.example.tasks.domain: domain model and business rules.
+- com.example.tasks.application: use cases and repository interface.
+- com.example.tasks.infrastructure: technical implementations.
+- com.example.tasks.cli: program entry point.
 
-Đây là cách chia nhỏ vừa đủ cho bài tập. Một ứng dụng rất nhỏ có thể chưa cần đủ bốn package; chỉ tạo ranh giới khi có trách nhiệm hoặc lý do thay đổi khác nhau.
+This level of separation is right-sized for the exercise. A tiny application may not need all four packages; only create boundaries when responsibilities or reasons to change differ.
 
-## 4. Cấu trúc thư mục sau refactor
+## 4. Directory Structure After Refactoring
 
-Tạo cấu trúc sau:
+Create the following layout:
 
 ```text
 task-tracker/
@@ -160,9 +160,9 @@ task-tracker/
                     └── Main.java
 ```
 
-Tên package viết thường và phản ánh namespace của ứng dụng. Đường dẫn thư mục khớp với dòng package ở đầu file. Mỗi top-level public class/interface/record nằm trong file cùng tên; một file có thể có thêm top-level type package-private nếu thật sự cần, nhưng bài này để mỗi implementation riêng nhằm dễ quan sát.
+Package names are lowercase and reflect the application namespace. Directory paths match the package declaration at the top of each file. Each top-level public class/interface/record resides in a file of the same name; a file may contain additional package-private top-level types if genuinely needed, but this exercise places each implementation in its own file for clarity.
 
-## 5. Tạo domain model và bảo vệ invariant
+## 5. Creating the Domain Model and Protecting Invariants
 
 File src/com/example/tasks/domain/Task.java:
 
@@ -190,20 +190,20 @@ public record Task(long id, String title, boolean completed) {
 }
 ```
 
-Task là public vì application service và CLI cần sử dụng kiểu này. Các component của record là private final field và accessor công khai được compiler tạo ra. Compact canonical constructor là nơi xác thực và chuẩn hóa dữ liệu trước khi record được khởi tạo.
+Task is public because the application service and CLI need to use this type. Record components become private final fields with public accessor methods generated by the compiler. The compact canonical constructor validates and normalizes data before the record is initialized.
 
-Invariant của Task:
+Invariants of Task:
 
-1. id phải lớn hơn 0.
-2. title không được null.
-3. title sau khi strip() không được rỗng.
-4. complete() trả về một Task mới đã hoàn tất; object cũ không bị thay đổi.
+1. id must be greater than 0.
+2. title must not be null.
+3. title after strip() must not be empty.
+4. complete() returns a new completed Task; the existing object is unchanged.
 
-Nhờ constructor bảo vệ invariant, mọi Task hợp lệ đều có thể được dùng mà không phải lặp lại kiểm tra title ở từng nơi. Không cung cấp setter để caller không thể tạo trạng thái không hợp lệ sau khi khởi tạo.
+Because the constructor protects invariants, any valid Task can be used without repeating title validation everywhere. No setters are provided so callers cannot create an invalid state after construction.
 
-record phù hợp với data carrier có trạng thái được xác định ngay khi tạo. Nếu model sau này có vòng đời phức tạp, identity, kế thừa hoặc state transition nhiều hơn, có thể chuyển thành final class với field private final và constructor tương ứng.
+A record fits data carriers whose state is fixed upon creation. If the model later acquires a complex lifecycle, identity semantics, inheritance, or richer state transitions, it can be converted into a final class with private final fields and appropriate constructors.
 
-## 6. Tạo repository interface ở application layer
+## 6. Creating the Repository Interface in the Application Layer
 
 File src/com/example/tasks/application/TaskRepository.java:
 
@@ -223,11 +223,11 @@ public interface TaskRepository {
 }
 ```
 
-TaskRepository là public vì application layer cần khai báo dependency với một hợp đồng mà infrastructure có thể implement. Interface không để lộ Map, TreeMap, SQL, JDBC hoặc tên database cụ thể.
+TaskRepository is public because the application layer needs to declare a dependency on a contract that infrastructure can implement. The interface does not expose Map, TreeMap, SQL, JDBC, or any specific database name.
 
-Hợp đồng của findById dùng Optional để thể hiện trường hợp không tìm thấy. findAll trả về một danh sách snapshot; implementation không nên đưa collection nội bộ có thể bị caller sửa trực tiếp ra ngoài.
+The contract of findById uses Optional to represent the not-found case. findAll returns a snapshot list; implementations should not leak internal mutable collections that callers could modify directly.
 
-## 7. Tạo application service
+## 7. Creating the Application Service
 
 File src/com/example/tasks/application/TaskService.java:
 
@@ -270,15 +270,15 @@ public final class TaskService {
 }
 ```
 
-TaskService là public vì CLI gọi các use case qua service. Constructor nhận TaskRepository, không nhận InMemoryTaskRepository; do đó service không phụ thuộc vào cách lưu trữ cụ thể.
+TaskService is public because the CLI invokes use cases through the service. Its constructor takes TaskRepository rather than InMemoryTaskRepository; thus the service does not depend on a specific storage mechanism.
 
-Constructor kiểm tra repository không null. Đây là invariant của service: một service được tạo thành công luôn có repository hợp lệ.
+The constructor validates that repository is non-null. This is a service invariant: any successfully constructed service always has a valid repository.
 
-AtomicLong chỉ tạo ID tăng dần trong một instance service của bài tập. Nó không phải cơ chế ID phân tán và cũng không tự đồng bộ việc lưu trữ. Trong hệ thống production, ID thường đến từ database sequence, UUID hoặc một dịch vụ cấp ID phù hợp.
+AtomicLong only generates sequential IDs within a single service instance for this exercise. It is not a distributed ID generator and does not automatically synchronize persistence. In production systems, IDs typically come from a database sequence, UUID, or a suitable ID generation service.
 
-List.copyOf tạo snapshot không thể sửa qua reference được trả về. Caller có thể duyệt danh sách nhưng không thể thêm/xóa phần tử trong snapshot để làm thay đổi repository.
+List.copyOf produces an unmodifiable snapshot through the returned reference. Callers can iterate over the list but cannot add or remove elements in the snapshot to mutate the repository.
 
-## 8. Tạo implementation package-private
+## 8. Creating a Package-Private Implementation
 
 File src/com/example/tasks/infrastructure/InMemoryTaskRepository.java:
 
@@ -315,15 +315,15 @@ final class InMemoryTaskRepository implements TaskRepository {
 }
 ```
 
-Điểm cần chú ý: InMemoryTaskRepository không có từ khóa public. Đây là top-level package-private class, chỉ code trong com.example.tasks.infrastructure mới có thể tham chiếu trực tiếp tên lớp này.
+Key point: InMemoryTaskRepository does not have the public keyword. It is a top-level package-private class, so only code inside com.example.tasks.infrastructure can reference its class name directly.
 
-Package trong Java không có quan hệ cha-con theo thư mục. Package com.example.tasks.infrastructure.internal là package khác, không được truy cập package-private type của com.example.tasks.infrastructure chỉ vì tên của nó có cùng tiền tố.
+Packages in Java do not have a parent-child relationship based on directory hierarchy. The package com.example.tasks.infrastructure.internal is a separate package and cannot access package-private types of com.example.tasks.infrastructure merely because their names share a prefix.
 
-Các method implement interface phải là public vì chúng triển khai method public của interface. Package-private ở đây áp dụng cho kiểu implementation, không làm giảm visibility của method cần implement.
+Methods implementing an interface must be public because they implement public methods of the interface. Package-private here applies to the implementation type, not to reducing the visibility of implemented methods.
 
-TreeMap giữ thứ tự theo ID để output của ví dụ ổn định. Field tasks là private để không ai có thể truy cập trực tiếp collection nội bộ.
+TreeMap maintains ordering by ID so the example output stays deterministic. The tasks field is private so no one can directly access the internal collection.
 
-## 9. Mở factory công khai cho infrastructure
+## 9. Exposing a Public Factory for Infrastructure
 
 File src/com/example/tasks/infrastructure/TaskRepositories.java:
 
@@ -343,18 +343,18 @@ public final class TaskRepositories {
 }
 ```
 
-TaskRepositories là public để package CLI có thể yêu cầu một TaskRepository. Factory trả về interface, còn class implementation vẫn package-private.
+TaskRepositories is public so the CLI package can request a TaskRepository. The factory returns the interface while the implementation class remains package-private.
 
-Đây là ranh giới API quan trọng:
+This is an important API boundary:
 
 ```text
 com.example.tasks.cli
         |
-        | gọi factory, nhận interface
+        | calls factory, receives interface
         v
 TaskRepositories.inMemory()
         |
-        | tạo object nội bộ
+        | instantiates internal object
         v
 InMemoryTaskRepository (package-private)
         |
@@ -363,9 +363,9 @@ InMemoryTaskRepository (package-private)
 TaskRepository (public interface)
 ```
 
-Nếu sau này thay InMemoryTaskRepository bằng JDBC hoặc file repository, có thể đổi factory mà không cần để CLI biết tên implementation. Với ứng dụng lớn, composition root có thể tự lắp dependency bằng dependency injection container; factory ở đây giữ ví dụ độc lập và dễ chạy.
+If InMemoryTaskRepository is later replaced by a JDBC or file repository, the factory can be updated without exposing implementation class names to the CLI. In larger applications, a composition root may wire dependencies via a dependency injection container; the factory here keeps the example self-contained and easy to run.
 
-## 10. Tạo CLI entry point
+## 10. Creating the CLI Entry Point
 
 File src/com/example/tasks/cli/Main.java:
 
@@ -399,24 +399,24 @@ public final class Main {
 }
 ```
 
-Main chỉ điều phối khởi tạo và gọi service. Nó không biết repository dùng TreeMap, không tự validate title và không tự thay đổi trạng thái task.
+Main only coordinates initialization and invokes the service. It does not know the repository uses TreeMap, does not validate titles itself, and does not directly mutate task state.
 
-Constructor của Main là private vì đây là utility/entry class chỉ cần static main. Không cần tạo object Main.
+Main's constructor is private because it is a utility/entry class that only needs static main. There is no need to instantiate Main.
 
-## 11. Biên dịch toàn bộ package bằng javac
+## 11. Compiling All Packages with javac
 
-Đứng tại thư mục task-tracker.
+Run these commands from the task-tracker directory.
 
 ### Linux/macOS
 
-Tạo argfile chứa danh sách source:
+Create an argfile listing the source files:
 
 ```bash
 find src -name '*.java' -print > sources.txt
 javac --release 17 -d out @sources.txt
 ```
 
-Chạy:
+Run:
 
 ```bash
 java -cp out com.example.tasks.cli.Main
@@ -432,7 +432,7 @@ javac --release 17 -d out $sourceFiles
 java -cp out com.example.tasks.cli.Main
 ```
 
--d out yêu cầu compiler đặt class file vào thư mục output và tự tạo cây thư mục package tương ứng. Ví dụ:
+-d out tells the compiler to place class files into the output directory and automatically create the matching package directory tree. For example:
 
 ```text
 out/
@@ -451,32 +451,32 @@ out/
                 └── Main.class
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [x] #1 Read Java 27 release notes
 [ ] #2 Split application into packages
 ```
 
-Không cần --enable-preview, --add-modules hoặc dependency bên ngoài. Tất cả source sử dụng Java SE API ổn định và cú pháp Java 17.
+No --enable-preview, --add-modules, or external dependencies are needed. All sources use stable Java SE APIs and Java 17 syntax.
 
-## 12. So sánh trước và sau refactor
+## 12. Before and After Refactoring Comparison
 
-| Tiêu chí | Một file | Sau refactor |
+| Criterion | Single file | After refactoring |
 | --- | --- | --- |
-| Entry point | TaskApp.main vừa điều phối vừa xử lý | cli.Main chỉ lắp dependency và gọi service. |
-| Domain model | Record lồng trong TaskApp | domain.Task độc lập và có invariant. |
-| Nghiệp vụ | Nằm trong main | application.TaskService. |
-| Lưu trữ | ArrayList nằm trong main | TaskRepository là hợp đồng, implementation nằm trong infrastructure. |
-| Thay đổi storage | Phải sửa code chính | Thay implementation/factory, service giữ nguyên hợp đồng. |
-| Visibility | Hầu hết logic bị gói trong một class | Chỉ public API cần thiết được public; implementation package-private. |
-| Kiểm thử | Khó thay storage hoặc gọi riêng use case | Có thể truyền fake/in-memory repository vào service. |
+| Entry point | TaskApp.main both wires and processes | cli.Main only wires dependencies and calls the service. |
+| Domain model | Nested record inside TaskApp | Independent domain.Task with invariants. |
+| Business logic | Inside main | application.TaskService. |
+| Storage | ArrayList inside main | TaskRepository contract with implementation in infrastructure. |
+| Swapping storage | Must edit core code | Swap implementation/factory; service keeps the same contract. |
+| Visibility | Most logic bundled in one class | Only necessary APIs are public; implementation is package-private. |
+| Testing | Hard to swap storage or call use cases independently | Can pass a fake/in-memory repository into the service. |
 
-Package không tự động tạo ra kiến trúc tốt. Nếu mọi lớp đều public, mọi package đều gọi chéo tùy ý và domain phụ thuộc trực tiếp database, ta chỉ chuyển code từ một file thành nhiều file. Ranh giới có ý nghĩa khi dependency đi theo chiều đã thiết kế và implementation được ẩn sau API nhỏ.
+Packages do not automatically produce good architecture. If every class is public, every package calls across arbitrarily, and the domain depends directly on a database, we have only moved code from one file into many files. Boundaries are meaningful when dependencies follow the designed direction and implementations are hidden behind small APIs.
 
-## 13. Kiểm tra invariant và API boundary
+## 13. Verifying Invariants and API Boundaries
 
-Sau khi chạy chương trình, thử tạo Task không hợp lệ trong một test nhỏ hoặc JShell:
+After running the program, try creating invalid Tasks in a small test or JShell:
 
 ```java
 import com.example.tasks.domain.Task;
@@ -486,11 +486,11 @@ new Task(1, "   ", false);
 new Task(1, null, false);
 ```
 
-Mỗi biểu thức phải ném IllegalArgumentException hoặc NullPointerException tương ứng. Không có object Task sai invariant được tạo thành công.
+Each expression must throw IllegalArgumentException or NullPointerException accordingly. No Task object violating invariants is created.
 
-Kiểm tra package-private bằng cách thử import InMemoryTaskRepository từ com.example.tasks.cli. Compiler phải báo lỗi vì class không public và không thể truy cập từ package khác. CLI chỉ được dùng TaskRepositories.inMemory() và TaskRepository.
+Verify package-private access by trying to import InMemoryTaskRepository from com.example.tasks.cli. The compiler must report an error because the class is not public and cannot be accessed from another package. The CLI may only use TaskRepositories.inMemory() and TaskRepository.
 
-Kiểm tra hợp đồng service:
+Verify the service contract:
 
 ```java
 TaskRepository repository = TaskRepositories.inMemory();
@@ -508,53 +508,53 @@ if (service.listTasks().size() != 1) {
 }
 ```
 
-Đoạn kiểm tra này có thể đặt tạm trong Main hoặc chuyển thành unit test ở bước học tiếp theo. Khi đã kiểm tra xong, giữ entry point gọn và tách test vào test source set.
+This check can temporarily live in Main or be moved into a unit test in the next learning step. Once verified, keep the entry point clean and move tests into a test source set.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| public class không khớp tên file | Tên file không khớp public top-level type. | Đặt Task.java cho Task, Main.java cho Main. |
-| package không tồn tại | Package declaration hoặc source path sai, hoặc compile thiếu file. | Kiểm tra dòng package, cây thư mục và danh sách source truyền cho javac. |
-| cannot find symbol | Thiếu import, source chưa compile hoặc gọi sai API. | Kiểm tra import và compile toàn bộ source cùng lúc. |
-| class không public và không thể truy cập | Đang gọi implementation package-private từ package khác. | Dùng public interface/factory thay vì mở implementation. |
-| Could not find or load main class | Chạy sai class name hoặc classpath root. | Dùng -cp out và tên đầy đủ com.example.tasks.cli.Main. |
-| Task nhận title rỗng hoặc null | Constructor chưa kiểm tra invariant. | Đặt validation trong canonical constructor, không rải kiểm tra ở CLI. |
-| Service phụ thuộc InMemoryTaskRepository | Application biết chi tiết infrastructure. | Constructor nhận TaskRepository interface. |
-| Danh sách trả ra bị caller sửa | Repository trả collection nội bộ trực tiếp. | Trả snapshot bằng List.copyOf. |
+| public class does not match filename | Filename does not match the public top-level type. | Name Task.java for Task, Main.java for Main. |
+| package does not exist | Incorrect package declaration or source path, or missing files in compilation. | Check the package line, directory tree, and source list passed to javac. |
+| cannot find symbol | Missing import, uncompiled source, or wrong API call. | Check imports and compile all sources together. |
+| class is not public and cannot be accessed | Referencing a package-private implementation from another package. | Use the public interface/factory instead of making the implementation public. |
+| Could not find or load main class | Wrong class name or classpath root. | Use -cp out and the fully qualified name com.example.tasks.cli.Main. |
+| Task accepts blank or null title | Constructor does not validate invariants. | Place validation in the canonical constructor, not scattered in the CLI. |
+| Service depends on InMemoryTaskRepository | Application knows infrastructure details. | Accept the TaskRepository interface in the constructor. |
+| Returned list modified by caller | Repository returns internal collection directly. | Return a snapshot via List.copyOf. |
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-1. Thêm deleteTask(long id) vào TaskRepository và TaskService; quyết định rõ hành vi khi ID không tồn tại.
-2. Thêm findTask(long id) cho service, trả Optional<Task> thay vì trả null.
-3. Viết FileTaskRepository trong infrastructure. Không sửa TaskService; chỉ thay factory hoặc lắp implementation mới tại Main.
-4. Viết fake repository trong test để kiểm tra service mà không cần filesystem/database.
-5. Thêm CLI argument add, complete và list, nhưng giữ parsing command line trong package cli.
-6. Tạo module Java sau khi package boundary ổn định; chỉ export package là public API cần thiết.
+1. Add deleteTask(long id) to TaskRepository and TaskService; clearly define behavior when the ID does not exist.
+2. Add findTask(long id) to the service, returning Optional<Task> instead of null.
+3. Write FileTaskRepository in infrastructure. Do not modify TaskService; only update the factory or wire the new implementation in Main.
+4. Write a fake repository in tests to test the service without a filesystem or database.
+5. Add CLI arguments add, complete, and list, keeping command-line parsing inside the cli package.
+6. Create a Java module once package boundaries stabilize; export only packages that form the necessary public API.
 
-Sau mỗi bước, chạy lại lệnh compile và chương trình. Nếu một thay đổi buộc application service phải import class implementation, hãy xem lại chiều dependency.
+After each step, re-run compilation and the program. If a change forces the application service to import an implementation class, re-examine the dependency direction.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-- [ ] Chương trình một file chạy và in đúng hai task.
-- [ ] Task từ chối ID không hợp lệ, title null hoặc blank.
-- [ ] Refactor tạo đúng bốn package domain, application, infrastructure, cli.
-- [ ] TaskService chỉ phụ thuộc TaskRepository.
-- [ ] InMemoryTaskRepository là package-private.
-- [ ] TaskRepositories công khai factory trả về TaskRepository.
-- [ ] Tất cả field đều private; model không có setter phá invariant.
-- [ ] Compile bằng javac --release 17 thành công.
-- [ ] Chạy bằng java -cp out com.example.tasks.cli.Main cho output như mong đợi.
-- [ ] Không dùng preview/incubator flag hoặc dependency ngoài.
+- [ ] Single-file program runs and prints the two tasks correctly.
+- [ ] Task rejects invalid IDs and null or blank titles.
+- [ ] Refactoring creates the four packages domain, application, infrastructure, and cli.
+- [ ] TaskService depends only on TaskRepository.
+- [ ] InMemoryTaskRepository is package-private.
+- [ ] TaskRepositories exposes a public factory returning TaskRepository.
+- [ ] All fields are private; the model has no setters that break invariants.
+- [ ] Compiles cleanly with javac --release 17.
+- [ ] Running java -cp out com.example.tasks.cli.Main produces the expected output.
+- [ ] No preview/incubator flags or external dependencies are used.
 
-Kết quả của bài tập là một chương trình nhỏ có thể chạy được, có API boundary dễ hiểu và có cấu trúc đủ rõ để thay storage hoặc thêm use case mà không làm main phình ra.
+The outcome of this exercise is a small runnable program with clear API boundaries and a structure explicit enough to swap storage or add use cases without bloating main.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 – javac command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): compile source, --release, class output và source file.
-- [Java SE 27 – java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): classpath và launcher.
-- [Java Language Specification – Packages](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html): package declaration, compilation units và package membership.
-- [Java Language Specification – Classes and Objects](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html): class declaration, constructor và access control.
-- [Java Language Specification – Records](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10): record declaration và canonical constructor.
+- [Java SE 27 – javac command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): compiling sources, --release, class output, and source files.
+- [Java SE 27 – java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): classpath and launcher.
+- [Java Language Specification – Packages](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html): package declarations, compilation units, and package membership.
+- [Java Language Specification – Classes and Objects](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html): class declarations, constructors, and access control.
+- [Java Language Specification – Records](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10): record declarations and canonical constructors.
 - [Java SE 27 API – List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): immutable list snapshot.
-- [Dev.java – Java source-file launch](https://dev.java/learn/launching-java-programs/): chạy một file source trực tiếp bằng launcher.
+- [Dev.java – Java source-file launch](https://dev.java/learn/launching-java-programs/): running a single source file directly with the launcher.

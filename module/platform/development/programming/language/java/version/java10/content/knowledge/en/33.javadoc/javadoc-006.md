@@ -1,35 +1,35 @@
-# Thứ tự nạp CSS và quy tắc ghi đè kiểu dáng trong Javadoc (Java 10+)
+# CSS Load Order and Style Override Rules in Javadoc (Java 10+)
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-`javadoc` là công cụ của JDK dùng source Java và các **documentation comments** để sinh tài liệu API dạng HTML. **Standard doclet** tạo cấu trúc HTML, navigation, bảng thành viên và những **stylesheet CSS** điều khiển màu sắc, phông chữ, khoảng cách, trạng thái hover/focus, cách hiển thị trên màn hình và khi in.
+`javadoc` is the JDK tool that uses Java sources and **documentation comments** to generate HTML API documentation. The **standard doclet** creates the HTML structure, navigation, member tables, and **CSS stylesheets** controlling colors, fonts, spacing, hover/focus states, screen rendering, and print rendering.
 
-Một nhu cầu thường gặp là thay màu thương hiệu hoặc kích cỡ chữ trong Javadoc nhưng **giữ nguyên layout, navigation và các quy tắc accessibility đang hoạt động**. Tại đây xuất hiện hai câu hỏi:
+A common need is changing brand colors or font sizes in Javadoc while **keeping the existing working layout, navigation, and accessibility rules**. Two questions arise here:
 
-1. **Javadoc nạp stylesheet theo thứ tự nào?** Khi dùng một hoặc nhiều tùy chọn `--add-stylesheet`, file nào xuất hiện trước/sau stylesheet mặc định?
-2. **Nếu nhiều rule cùng áp dụng, rule nào thắng?** Có phải cứ nạp sau là luôn ghi đè được mọi thứ?
+1. **In what order does Javadoc load stylesheets?** When using one or more `--add-stylesheet` options, which file appears before or after the default stylesheet?
+2. **If multiple rules apply, which rule wins?** Does loading later always override everything?
 
-Câu trả lời phải xét **hai tầng**:
+The answer must consider **two layers**:
 
-- **Tầng Javadoc:** standard doclet chọn và liên kết các tệp CSS trong HTML sinh ra.
-- **Tầng trình duyệt:** thuật toán **CSS cascade** quyết định giá trị cuối cho từng property dựa trên origin, `!important`, cascade layer, specificity và source order.
+- **Javadoc layer:** the standard doclet selects and links CSS files in the generated HTML.
+- **Browser layer:** the **CSS cascade** algorithm determines the final value for each property based on origin, `!important`, cascade layers, specificity, and source order.
 
-Kiến thức này đã có ý nghĩa từ **Java 10**, vì tài liệu `javadoc` của JDK 10 đã mô tả cả `--add-stylesheet` và `--main-stylesheet`. Các tùy chọn đó **vẫn có trong Oracle JDK 25/26**, nên không cần dựa vào các cách tùy biến doclet đã lỗi thời. Đối với cấu trúc CSS và tên biến trong Javadoc hiện đại, cần tham chiếu **đúng JDK đang tạo docs** thay vì giả định HTML/CSS của mọi phiên bản giống hệt nhau.
+This knowledge has been relevant since **Java 10**, because JDK 10's `javadoc` documentation already described both `--add-stylesheet` and `--main-stylesheet`. Those options **still exist in Oracle JDK 25/26**, so there is no need to rely on outdated doclet customization tricks. For CSS structure and variable names in modern Javadoc, refer to the **exact JDK generating the docs** rather than assuming every release's HTML/CSS is identical.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Dùng `--add-stylesheet` để **bổ sung** CSS mà không bỏ stylesheet mặc định.
-- Dùng `--main-stylesheet` để **thay thế** stylesheet chính, và hiểu khi nào không nên làm thế.
-- Đọc thứ tự các `<link rel="stylesheet">` trong HTML đầu ra.
-- Giải thích trường hợp **cùng specificity thì rule xuất hiện sau thắng**, cùng các ngoại lệ quan trọng.
-- Dùng **CSS custom properties** của Javadoc như `--body-font-size`, `--link-color` để đổi theme ít phụ thuộc DOM.
-- Tạo chương trình Java, hai tệp CSS và tài liệu Javadoc **độc lập, có thể chạy trên JDK 17+**.
-- Chẩn đoán lỗi CSS không áp dụng do selector, specificity, asset path, cache, chế độ dark/light, media query hoặc thiếu file.
-- Xây một quy trình kiểm thử Javadoc có thể lặp lại trong CI.
+- Use `--add-stylesheet` to **add** CSS without dropping the default stylesheet.
+- Use `--main-stylesheet` to **replace** the primary stylesheet, and understand when not to do so.
+- Read the order of `<link rel="stylesheet">` elements in the output HTML.
+- Explain why **with equal specificity, the later rule wins**, along with important exceptions.
+- Use Javadoc's **CSS custom properties** like `--body-font-size` and `--link-color` to adjust themes with low DOM coupling.
+- Create a standalone Java program, two CSS files, and Javadoc documentation **runnable on JDK 17+**.
+- Diagnose why CSS fails to apply due to selectors, specificity, asset paths, cache, dark/light modes, media queries, or missing files.
+- Build a repeatable Javadoc testing workflow in CI.
 
-## 2. Javadoc sinh ra những gì?
+## 2. What Does Javadoc Generate?
 
-Luồng tối giản:
+Minimal flow:
 
 ~~~text
 src/example/docs/Greeting.java
@@ -43,18 +43,18 @@ site/
       stylesheet.css
       01-brand.css
       02-overrides.css
-      ... các resource khác do doclet tạo
+      ... other doclet-generated resources
        |
-       |  Browser đọc HTML + CSS
+       |  Browser reads HTML + CSS
        v
-Trang API được trình bày theo CSS cascade
+API page styled by the CSS cascade
 ~~~
 
-Đây là **cấu trúc minh họa được kiểm chứng với OpenJDK 24**. Tên và vị trí một số resources được phép thay đổi giữa bản JDK; **không hard-code đường dẫn nội bộ** của generated docs làm giao diện tích hợp ổn định.
+This is an **illustrative structure verified with OpenJDK 24**. Names and locations of some resources may change between JDK releases; **do not hardcode internal paths** of generated docs as a stable integration interface.
 
-Javadoc không “chọn màu cuối cùng” cho một thẻ HTML. Nó tạo tài liệu có những liên kết đến CSS. **Trình duyệt** mới là nơi thực thi cascade, tính giá trị cuối cho `color`, `font-size`, `background-color`, v.v.
+Javadoc does not "pick the final color" for an HTML element. It generates documents containing links to CSS. The **browser** executes the cascade, computing final values for `color`, `font-size`, `background-color`, etc.
 
-**Ví dụ:**
+**Example:**
 
 ~~~html
 <link rel="stylesheet" href="../../resource-files/stylesheet.css">
@@ -62,69 +62,69 @@ Javadoc không “chọn màu cuối cùng” cho một thẻ HTML. Nó tạo t�
 <link rel="stylesheet" href="../../resource-files/02-overrides.css">
 ~~~
 
-Nếu các style rules liên quan cùng origin, cùng layer, cùng importance và cùng specificity, khai báo từ file được liên kết **sau** có thể thắng. Nhưng nếu selector cũ mạnh hơn, hoặc có `!important`, không được mặc định rule mới thắng.
+If the relevant style rules share the same origin, layer, importance, and specificity, declarations from the file linked **later** can win. However, if an earlier selector is stronger or uses `!important`, do not assume the newer rule automatically wins.
 
-## 3. Hai tùy chọn cấu hình CSS hiện hành
+## 3. Two Current CSS Configuration Options
 
-### 3.1. `--add-stylesheet`: thêm vào mặc định
+### 3.1. `--add-stylesheet`: Adding to the Default
 
-Ví dụ:
+Example:
 
 ~~~bash
 javadoc -d site --add-stylesheet css/01-brand.css src/example/docs/Greeting.java
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Standard doclet vẫn tạo/liên kết stylesheet mặc định.
-- File `css/01-brand.css` được thêm vào bộ CSS đầu ra.
-- CSS bổ sung có thể **ghi đè có chọn lọc** các property của theme mặc định.
-- Không cần sao chép toàn bộ stylesheet gốc vào repository.
-- Đây là **lựa chọn nên ưu tiên** khi chỉ đổi brand colors, fonts, spacing hoặc một số khu vực nhỏ.
+- The standard doclet still generates and links the default stylesheet.
+- `css/01-brand.css` is added to the output CSS set.
+- Additional CSS can **selectively override** properties of the default theme.
+- No need to copy the entire original stylesheet into the repository.
+- This is the **preferred choice** when changing only brand colors, fonts, spacing, or a few small areas.
 
-Tài liệu Oracle Javadoc CSS Themes mô tả chính mục tiêu này: tạo custom theme bằng cách **bổ sung** một stylesheet và chỉ override phần cần thiết.
+Oracle's Javadoc CSS Themes guide states this exact goal: creating a custom theme by **adding** a stylesheet and overriding only what is needed.
 
-### 3.2. `--main-stylesheet`: thay thế stylesheet chính
+### 3.2. `--main-stylesheet`: Replacing the Main Stylesheet
 
-Ví dụ:
+Example:
 
 ~~~bash
 javadoc -d site --main-stylesheet css/full-theme.css src/example/docs/Greeting.java
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- CSS mặc định của Javadoc bị **thay** bởi `full-theme.css` ở vị trí stylesheet chính.
-- File thay thế **phải chịu trách nhiệm** cho các style/layout cần thiết của toàn bộ tài liệu.
-- Nếu tệp chỉ có `:root { --link-color: ...; }`, bạn có thể mất layout, font sizing, navigation, bảng hoặc các hiệu ứng mà stylesheet gốc định nghĩa.
-- Dùng khi dự án thật sự cần một theme toàn diện và có quy trình kiểm thử nhiều trang/phiên bản JDK.
+- Javadoc's default CSS is **replaced** by `full-theme.css` in the main stylesheet slot.
+- The replacement file **must take responsibility** for styles/layout needed across the whole documentation site.
+- If the file only has `:root { --link-color: ...; }`, you may lose layout, font sizing, navigation, tables, or interactions defined by the original stylesheet.
+- Use when the project genuinely needs a comprehensive theme with multi-page/JDK-version test coverage.
 
-`--main-stylesheet` là hình thức được Oracle man page khuyến nghị. Dạng viết khác `-stylesheetfile` cũng được hỗ trợ trong tài liệu, nhưng ví dụ mới nên ưu tiên tên `--main-stylesheet` rõ ràng hơn.
+`--main-stylesheet` is the form recommended by the Oracle man page. The alternate `-stylesheetfile` syntax is also documented, though new examples should prefer the clearer `--main-stylesheet` name.
 
-### 3.3. So sánh cách chọn
+### 3.3. Comparing the Choices
 
-| Mục tiêu | Tùy chọn hợp lý | Ghi chú |
+| Goal | Reasonable Option | Notes |
 | --- | --- | --- |
-| Đổi link color | `--add-stylesheet` | Giữ nguyên CSS mặc định |
-| Tăng font size | `--add-stylesheet` | Ưu tiên CSS variable tương ứng |
-| Thêm một lớp theme cho dark/light mode | `--add-stylesheet` | Kiểm thử đủ môi trường |
-| Điều chỉnh một vài selectors | `--add-stylesheet` | Tránh phụ thuộc cấu trúc HTML quá sâu |
-| Thay toàn bộ visual design | `--main-stylesheet` | Cần CSS đầy đủ, bảo trì cùng JDK |
-| Thay main CSS và bổ sung lớp override cuối | Kết hợp hai tùy chọn | Kiểm tra thứ tự trong HTML generated |
-| Chỉ đổi một vùng code samples | `--add-stylesheet` | Dùng selector/variables tối thiểu |
-| Cần đổi nội dung/DOM của Javadoc | Không phải CSS | Chỉnh doc comments/doclet/template phù hợp |
+| Change link color | `--add-stylesheet` | Preserves default CSS |
+| Increase font size | `--add-stylesheet` | Prefer corresponding CSS variable |
+| Add a theme layer for dark/light mode | `--add-stylesheet` | Test across enough environments |
+| Adjust a few selectors | `--add-stylesheet` | Avoid deep coupling to HTML structure |
+| Replace the entire visual design | `--main-stylesheet` | Requires complete CSS, maintained alongside JDK |
+| Replace main CSS and append a final override layer | Combine both options | Check order in generated HTML |
+| Style only code sample areas | `--add-stylesheet` | Use minimal selectors/variables |
+| Need to alter Javadoc content/DOM | Not CSS | Edit doc comments/doclet/templates properly |
 
-**Không dùng** việc thay stylesheet chính như cách sửa mọi vấn đề style. Tùy chỉnh nhỏ nên bổ sung CSS để tiếp tục được hưởng các bản sửa tương thích, responsive và accessibility của Javadoc.
+**Do not** use replacing the main stylesheet as the fix for every styling issue. For small tweaks, add CSS so you continue benefiting from Javadoc's compatibility, responsive, and accessibility improvements.
 
-## 4. Nạp nhiều stylesheet: thứ tự thực tế
+## 4. Loading Multiple Stylesheets: Actual Order
 
-`--add-stylesheet` có thể được truyền nhiều lần:
+`--add-stylesheet` can be passed multiple times:
 
 ~~~bash
 javadoc -d site   --add-stylesheet css/01-brand.css   --add-stylesheet css/02-overrides.css   src/example/docs/Greeting.java
 ~~~
 
-Với **OpenJDK 24**, kiểm thử thực tế cho thấy trong trang class `example/docs/Greeting.html`:
+With **OpenJDK 24**, practical testing showed in the class page `example/docs/Greeting.html`:
 
 ~~~html
 <link rel="stylesheet" type="text/css"
@@ -137,58 +137,58 @@ Với **OpenJDK 24**, kiểm thử thực tế cho thấy trong trang class `exa
       href="../../resource-files/02-overrides.css" title="Style">
 ~~~
 
-Thứ tự rút ra:
+Resulting order:
 
-1. Có thể có resource CSS phục vụ thành phần giao diện của Javadoc, ví dụ `jquery-ui.min.css` ở bản đã kiểm thử.
-2. **`stylesheet.css`** là stylesheet chính mặc định.
-3. **`01-brand.css`** được liên kết sau stylesheet chính.
-4. **`02-overrides.css`** được liên kết sau `01-brand.css`.
+1. There may be CSS resources serving Javadoc UI components, such as `jquery-ui.min.css` in the tested build.
+2. **`stylesheet.css`** is the default main stylesheet.
+3. **`01-brand.css`** is linked after the main stylesheet.
+4. **`02-overrides.css`** is linked after `01-brand.css`.
 
-Javadoc đã **sao chép cả hai stylesheet tùy chỉnh** vào thư mục output `resource-files`. Khi HTML class nằm trong thư mục package con, đường dẫn `../../resource-files/...` là tương đối so với vị trí của trang.
+Javadoc **copied both custom stylesheets** into the output directory `resource-files`. Because the class HTML sits in a subpackage directory, the path `../../resource-files/...` is relative to that page's location.
 
-**Không khẳng định** mọi JDK đều tạo thêm chính xác `jquery-ui.min.css`, giữ đúng tên resource directory hoặc có cùng số lượng link. Những chi tiết này **là quan sát của JDK 24**, không phải giao diện public bất biến. Hãy kiểm tra HTML generated của JDK đang dùng.
+**Do not assume** every JDK creates `jquery-ui.min.css`, keeps the exact same resource directory name, or emits the same number of links. These details are **JDK 24 observations**, not an immutable public interface. Inspect the generated HTML of the JDK you use.
 
-### 4.1. Kết hợp main stylesheet với additional stylesheets
+### 4.1. Combining Main Stylesheet with Additional Stylesheets
 
-Lệnh:
+Command:
 
 ~~~bash
 javadoc -d site   --main-stylesheet css/full-theme.css   --add-stylesheet css/01-brand.css   --add-stylesheet css/02-overrides.css   src/example/docs/Greeting.java
 ~~~
 
-Ở **OpenJDK 24**, kết quả quan sát được là stylesheet chính `full-theme.css` nằm ở vị trí thay cho `stylesheet.css`, sau đó tới `01-brand.css`, `02-overrides.css`.
+In **OpenJDK 24**, the observed result placed the primary stylesheet `full-theme.css` in the slot replacing `stylesheet.css`, followed by `01-brand.css` and `02-overrides.css`.
 
 ~~~text
-... CSS resources nội bộ của Javadoc ...
+... internal Javadoc CSS resources ...
 full-theme.css
 01-brand.css
 02-overrides.css
 ~~~
 
-Phối hợp này hữu ích cho cấu trúc **base theme → brand → local overrides**, nhưng đừng tự thêm nhiều lớp nếu chỉ cần một file CSS đơn giản.
+This combination works well for a **base theme → brand → local overrides** hierarchy, though avoid adding unnecessary layers when a single CSS file suffices.
 
-### 4.2. “Nạp sau” không có nghĩa mạng tải xong sau
+### 4.2. “Loaded Later” Does Not Mean Finishes Downloading Later Over the Network
 
-CSS **source order** là thứ tự stylesheet được đặt trong tài liệu HTML và vị trí các rules tương ứng, **không phải** ai tải xuống xong trước trên mạng. Một request CSS có thể hoàn tất sớm/muộn vì cache hoặc kết nối, nhưng browser vẫn sử dụng **vị trí của stylesheet trong document order** khi xét trường hợp source order có ý nghĩa.
+CSS **source order** is the order of stylesheets placed in the HTML document and the positions of their rules, **not** which finishes downloading first over the network. One CSS request may finish earlier or later due to caching or connection speed, yet the browser still uses the **stylesheet's position in document order** wherever source order matters.
 
-Đừng dùng `setTimeout`, script hoặc sửa ngẫu nhiên thứ tự network requests để chữa cascade; hãy kiểm tra `<head>` và CSS rules.
+Do not use `setTimeout`, scripts, or random reordering of network requests to fix the cascade; inspect `<head>` and the CSS rules instead.
 
-## 5. CSS cascade: phải xét những lớp ưu tiên nào?
+## 5. CSS Cascade: Which Priority Layers Must Be Checked?
 
-Khi **hai hoặc nhiều declarations** cùng nhắm tới một property của cùng phần tử, trình duyệt không chỉ xét “dòng nào ở cuối”. Quy trình CSS cascade hiện hành có thể tóm tắt:
+When **two or more declarations** target the same property on the same element, the browser does not just check "which line is last". The modern CSS cascade pipeline can be summarized as:
 
-1. **Relevance:** rule có áp dụng không (selector, `@media`, `@supports`, scope)?
-2. **Origin và importance:** browser/user/author styles và `!important` hay không.
-3. **Cascade layers:** thứ tự `@layer`, kể cả khác biệt cho normal và important declarations.
-4. **Specificity:** độ ưu tiên selector, ví dụ ID, class, type.
-5. **Scoping proximity:** khi dùng `@scope` và các mức trên bằng nhau, xét khoảng tới scope root.
-6. **Source order:** nếu vẫn ngang nhau, khai báo có thứ tự xuất hiện **sau** thắng.
+1. **Relevance:** does the rule apply (selector, `@media`, `@supports`, scope)?
+2. **Origin and importance:** browser/user/author styles and whether `!important` is set.
+3. **Cascade layers:** `@layer` order, including the difference between normal and important declarations.
+4. **Specificity:** selector priority, e.g., ID, class, type.
+5. **Scoping proximity:** when using `@scope` and prior levels tie, distance to the scope root.
+6. **Source order:** if still tied, the declaration appearing **later** wins.
 
-Đây là các yếu tố **thuộc tiêu chuẩn CSS**, không phải thuật toán đặc biệt chỉ có trong Javadoc.
+These factors belong to the **CSS standard**, not a special algorithm unique to Javadoc.
 
-### 5.1. Trường hợp đơn giản: cùng selector, cùng layer, cùng importance
+### 5.1. Simple Case: Same Selector, Same Layer, Same Importance
 
-File được liên kết trước:
+File linked earlier:
 
 ~~~css
 /* 01-brand.css */
@@ -198,7 +198,7 @@ File được liên kết trước:
 }
 ~~~
 
-File được liên kết sau:
+File linked later:
 
 ~~~css
 /* 02-overrides.css */
@@ -208,22 +208,22 @@ File được liên kết sau:
 }
 ~~~
 
-Trong cả hai file:
+In both files:
 
-- Selector là cùng một `:root`.
-- Cả hai nằm ở author origin, mặc định không có layer riêng, không `!important`.
-- Chúng định nghĩa cùng custom properties trên cùng root element.
+- The selector is the identical `:root`.
+- Both are in the author origin, unlayered by default, with no `!important`.
+- They define the same custom properties on the same root element.
 
-Vì vậy ở trường hợp bình thường, **file nạp sau thắng do source order**:
+Therefore, in the normal case, **the file loaded later wins by source order**:
 
 ~~~text
 --body-font-size = 17px
 --link-color      = #7b1fa2
 ~~~
 
-Kết quả được áp dụng tới những nơi stylesheet của Javadoc **sử dụng** các biến đó bằng `var(...)`. Nếu CSS của phiên bản JDK đã thay cách dùng biến, cần kiểm tra lại computed styles thay vì chỉ đọc tên biến.
+The result takes effect wherever Javadoc's stylesheet **uses** those variables via `var(...)`. If a JDK version's CSS changed how variables are used, re-inspect computed styles instead of just checking variable names.
 
-### 5.2. Specificity mạnh hơn có thể thắng dù nạp trước
+### 5.2. Higher Specificity Can Win Even If Loaded Earlier
 
 ~~~css
 /* 01-brand.css */
@@ -239,38 +239,38 @@ a {
 }
 ~~~
 
-Nếu một link nằm trong `.content-container` và cả hai rules khớp:
+If a link sits inside `.content-container` and both rules match:
 
 - `.content-container a`: specificity **0-1-1**.
 - `a`: specificity **0-0-1**.
 
-Rule có class + element mạnh hơn, nên màu **#aa2200** có thể thắng dù nằm trong file nạp trước (giả sử cùng origin/layer/importance và không có rule khác).
+The rule with a class + element is stronger, so **#aa2200** can win even though it lives in the earlier-loaded file (assuming equal origin/layer/importance and no other rules).
 
-**Bài học:** Khi CSS cuối file không áp dụng, đừng cứ di chuyển rule xuống dưới; xem **specificity** trong DevTools.
+**Lesson:** When CSS at the end of a file fails to apply, do not keep moving the rule downward; inspect **specificity** in DevTools.
 
-### 5.3. `!important` quan trọng hơn source order thông thường
+### 5.3. `!important` Outranks Normal Source Order
 
 ~~~css
-/* Nằm ở file trước */
+/* In an earlier file */
 .example-link {
     color: #a00000 !important;
 }
 ~~~
 
 ~~~css
-/* Nằm ở file sau */
+/* In a later file */
 .example-link {
     color: #0055aa;
 }
 ~~~
 
-Ở cùng origin/layer, declaration có `!important` thắng declaration normal dù nó xuất hiện trước.
+Within the same origin/layer, a declaration with `!important` beats a normal declaration even if it appears earlier.
 
-Nhưng không nên “sửa” mọi thứ bằng việc thêm `!important` vào toàn bộ custom CSS. Cách đó dễ làm hỏng theme, accessibility, dark mode và maintenance. Hãy hiểu nguyên nhân, chọn đúng selector/custom property và chỉ dùng `!important` khi có lý do rõ ràng.
+Still, do not "fix" everything by slapping `!important` onto all custom CSS. That easily breaks themes, accessibility, dark mode, and maintenance. Understand the cause, choose the right selector/custom property, and reserve `!important` for clear reasons.
 
-### 5.4. Cascade layers làm thay đổi cách so thứ tự
+### 5.4. Cascade Layers Change Ordering Behavior
 
-CSS hiện hành hỗ trợ:
+Modern CSS supports:
 
 ~~~css
 @layer base {
@@ -284,25 +284,25 @@ CSS hiện hành hỗ trợ:
 }
 ~~~
 
-Với **normal declarations**, style **không ở layer** thường được ưu tiên **hơn** style nằm trong một layer thông thường, ngay cả khi layer có selector mạnh hơn. Nếu hai normal rules ở các layers khác nhau, **layer khai báo sau** được ưu tiên; với `!important`, thứ tự layers **đảo chiều**.
+For **normal declarations**, unlayered styles normally take priority **over** styles inside a regular layer, even if the layered rule has a higher specificity selector. If two normal rules sit in different layers, the **later-declared layer** takes priority; with `!important`, layer order **reverses**.
 
-Đối với Javadoc, nếu bạn bắt đầu dùng `@layer` để quản lý theme, hãy lập **layer order** rõ ràng và kiểm tra cả những rules mặc định vốn có thể chưa thuộc layer. Đừng chỉ suy luận “file của tôi tải sau, nên mọi thứ ở file đó cao nhất”.
+For Javadoc, if you start using `@layer` to manage a theme, establish an explicit **layer order** and account for default rules that may be unlayered. Never reason purely as "my file loads last, so everything in it wins".
 
-### 5.5. Inline styles và việc kế thừa giá trị
+### 5.5. Inline Styles and Value Inheritance
 
-HTML có thể có:
+HTML can contain:
 
 ~~~html
-<p style="color: #111111">Ví dụ</p>
+<p style="color: #111111">Example</p>
 ~~~
 
-Trong nhiều tình huống bình thường, inline style ở **author origin** ưu tiên hơn normal external stylesheet declaration cùng property. CSS inheritance còn có nghĩa một property trực tiếp trên phần tử có thể thắng giá trị được **kế thừa** từ parent, dù selector đặt ở parent nhìn có vẻ mạnh.
+In many ordinary scenarios, an inline style in the **author origin** outranks a normal external stylesheet declaration for the same property. CSS inheritance also means a property set directly on an element can beat a value **inherited** from a parent, even if the parent's selector looks strong.
 
-Javadoc standard doclet thường sinh rất nhiều HTML có class names và cấu trúc riêng. **Không dựa vào inline styles trong doc comments để tùy biến theme toàn cục**: khó bảo trì và có thể làm tài liệu không đáp ứng accessibility hoặc policy của tổ chức.
+Javadoc's standard doclet generates a great deal of HTML with its own class names and structure. **Do not rely on inline styles inside doc comments for global theme customization**: it is hard to maintain and can violate accessibility or organizational policies.
 
-## 6. CSS custom properties: cách override ít rủi ro
+## 6. CSS Custom Properties: A Low-Risk Override Mechanism
 
-Javadoc hiện đại sử dụng **CSS custom properties** cho màu sắc và typography. Trong Oracle Javadoc CSS Themes Guide, các ví dụ được khai báo tại `:root` để có thể được thừa kế bởi nhiều phần tử:
+Modern Javadoc uses **CSS custom properties** for colors and typography. In the Oracle Javadoc CSS Themes Guide, examples are declared on `:root` so they can be inherited by descendant elements:
 
 ~~~css
 :root {
@@ -314,29 +314,29 @@ Javadoc hiện đại sử dụng **CSS custom properties** cho màu sắc và t
 }
 ~~~
 
-Một số custom properties được hướng dẫn của Javadoc liệt kê:
+Some custom properties listed by Javadoc's guide:
 
-| Biến | Mục tiêu |
+| Variable | Target |
 | --- | --- |
-| `--body-font-family` | Font của văn bản thường |
-| `--code-font-family` | Font hiển thị code |
-| `--body-font-size` | Kích cỡ chữ nền |
-| `--code-font-size` | Kích cỡ chữ code |
-| `--body-background-color` | Màu nền chính |
-| `--body-text-color` | Màu chữ chính |
-| `--link-color` | Màu liên kết |
-| `--link-color-active` | Màu link ở một số trạng thái |
-| `--navbar-background-color` | Nền của navigation |
-| `--navbar-text-color` | Chữ trên navigation |
-| `--section-background-color` | Nền các vùng nội dung |
-| `--table-border-color` | Màu viền bảng |
-| `--snippet-background-color` | Nền đoạn snippet/code |
+| `--body-font-family` | Regular body text font |
+| `--code-font-family` | Code display font |
+| `--body-font-size` | Base font size |
+| `--code-font-size` | Code font size |
+| `--body-background-color` | Main background color |
+| `--body-text-color` | Main text color |
+| `--link-color` | Link color |
+| `--link-color-active` | Link color in certain states |
+| `--navbar-background-color` | Navigation background |
+| `--navbar-text-color` | Text on navigation |
+| `--section-background-color` | Content section backgrounds |
+| `--table-border-color` | Table border color |
+| `--snippet-background-color` | Snippet/code block background |
 
-Những tên trên đến từ **hướng dẫn Javadoc CSS themes chính thức**, và trong thí nghiệm JDK 24, `stylesheet.css` có `--body-font-size` cùng `--link-color`. Tuy nhiên **theme variables không phải Java source API ổn định mãi mãi**. Khi nâng JDK, nên tái kiểm tra stylesheet mặc định và các vùng hiển thị thực sự dùng từng biến.
+These names come from the **official Javadoc CSS themes guide**, and in the JDK 24 experiment, `stylesheet.css` contained both `--body-font-size` and `--link-color`. Nevertheless, **theme variables are not a permanently immutable Java source API**. When upgrading the JDK, recheck the default stylesheet and which regions actually use each variable.
 
-### 6.1. Vì sao `:root` phù hợp?
+### 6.1. Why Does `:root` Fit Well?
 
-`:root` chọn root element của HTML, thường là `html`, với specificity **0-1-0**. Đặt biến trên root giúp nó có thể được **kế thừa** bởi các phần tử con. Nếu Javadoc theme có:
+`:root` selects the root element of the HTML document, usually `html`, with specificity **0-1-0**. Defining variables on the root allows them to be **inherited** by child elements. If the Javadoc theme has:
 
 ~~~css
 a {
@@ -344,7 +344,7 @@ a {
 }
 ~~~
 
-thì custom CSS:
+then custom CSS:
 
 ~~~css
 :root {
@@ -352,11 +352,11 @@ thì custom CSS:
 }
 ~~~
 
-có thể đổi màu liên kết mà không cần biết toàn bộ selector cho các navigation/content links.
+can change link colors without needing to know every selector for navigation and content links.
 
-**Nhưng:** nếu có selector khác đặt `color` tường minh trên link với ưu tiên cao hơn, hoặc một CSS variable khác được dùng trong trạng thái cụ thể, đổi `--link-color` đơn lẻ không nhất thiết thay được mọi link.
+**However:** if another selector sets `color` explicitly on a link with higher priority, or a different CSS variable is used in a specific state, changing `--link-color` alone will not necessarily update every link.
 
-### 6.2. Custom property có phụ thuộc scope
+### 6.2. Custom Properties Are Scope-Dependent
 
 ~~~css
 :root {
@@ -368,11 +368,11 @@ có thể đổi màu liên kết mà không cần biết toàn bộ selector ch
 }
 ~~~
 
-Một link nằm trong `.special-section` có thể dùng giá trị `--link-color` được định nghĩa lại tại vùng đó do **inheritance**, không nhất thiết dùng root value. Vì vậy đừng nhìn mỗi `:root` rồi kết luận màu computed của tất cả link đều giống nhau.
+A link inside `.special-section` can receive the redefined `--link-color` for that region via **inheritance**, rather than using the root value. Therefore, do not look only at `:root` and assume every link's computed color is identical.
 
-### 6.3. Dùng `var()` với giá trị dự phòng
+### 6.3. Using `var()` with a Fallback Value
 
-Ví dụ ở custom CSS riêng:
+Example in custom CSS:
 
 ~~~css
 .example-callout {
@@ -380,13 +380,13 @@ Ví dụ ở custom CSS riêng:
 }
 ~~~
 
-Nếu `--table-border-color` không có giá trị hợp lệ theo cascade cho phần tử, fallback được dùng. Tuy nhiên fallback **không thay** việc kiểm tra tương thích: một variable đã được khai báo nhưng có giá trị không hợp lệ ở nơi sử dụng có thể dẫn tới kết quả khác dự định.
+If `--table-border-color` has no valid cascaded value for that element, the fallback is used. Still, fallbacks **do not replace** compatibility checks: a variable that is declared yet holds a value invalid in the usage context can yield unintended results.
 
-## 7. Ví dụ hoàn chỉnh: source Java, hai CSS files, tài liệu HTML
+## 7. Complete Example: Java Source, Two CSS Files, HTML Docs
 
-### 7.1. Cấu trúc project
+### 7.1. Project Structure
 
-Tạo các tệp sau:
+Create the following files:
 
 ~~~text
 javadoc-css-demo/
@@ -397,13 +397,13 @@ javadoc-css-demo/
   css/
     01-brand.css
     02-overrides.css
-  classes/        (tạo khi biên dịch)
-  site/           (Javadoc tạo)
+  classes/        (created on compile)
+  site/           (generated by Javadoc)
 ~~~
 
-Tên `01-brand.css`, `02-overrides.css` được đặt có chủ ý: dễ hiểu **vai trò** và **thứ tự mong muốn**, tránh trùng tên khi doclet sao chép vào output.
+The names `01-brand.css` and `02-overrides.css` are deliberate: easy to read their **role** and **intended order**, while avoiding filename collisions when the doclet copies them to output.
 
-### 7.2. Source Java thực sự chạy được
+### 7.2. Runnable Java Source
 
 File **`src/example/docs/Greeting.java`**:
 
@@ -439,9 +439,9 @@ public final class Greeting {
 }
 ~~~
 
-Chương trình này chỉ dùng cú pháp Java thông dụng và có thể chạy trên **JDK 17+**. Javadoc comments được viết đầy đủ, gồm `@param`/`@return`, nên có thể bật **DocLint** khi sinh tài liệu mà không cần tắt kiểm tra chất lượng.
+This program uses standard Java syntax and runs on **JDK 17+**. Javadoc comments are complete, including `@param`/`@return`, so **DocLint** can be enabled during doc generation without disabling quality checks.
 
-### 7.3. CSS file thứ nhất: brand variables
+### 7.3. First CSS File: Brand Variables
 
 File **`css/01-brand.css`**:
 
@@ -452,9 +452,9 @@ File **`css/01-brand.css`**:
 }
 ~~~
 
-File này là **lớp brand ban đầu**. Nó không copy lại layout Javadoc, không đụng vào internal DOM class names.
+This file is the **initial brand layer**. It does not duplicate Javadoc layout or touch internal DOM class names.
 
-### 7.4. CSS file thứ hai: override có chủ đích
+### 7.4. Second CSS File: Intentional Override
 
 File **`css/02-overrides.css`**:
 
@@ -465,60 +465,60 @@ File **`css/02-overrides.css`**:
 }
 ~~~
 
-Vì file thứ hai dùng **cùng selector `:root`** và cùng CSS properties ở cùng origin/layer/importance, khi liên kết sau, nó có ưu tiên source order cao hơn file đầu. Điều này tạo một thí nghiệm dễ kiểm chứng mà không phải dựa vào một CSS class nội bộ có thể thay tên ở JDK tiếp theo.
+Because the second file uses the **same `:root` selector** and same CSS properties with equal origin/layer/importance, when linked later it has higher source-order precedence than the first file. This creates an easily verifiable experiment without depending on an internal CSS class that might be renamed in the next JDK.
 
-### 7.5. Biên dịch và chạy chương trình
+### 7.5. Compiling and Running the Program
 
-Từ thư mục `javadoc-css-demo`:
+From the `javadoc-css-demo` directory:
 
 ~~~bash
 javac -d classes src/example/docs/Greeting.java
 java -cp classes example.docs.Greeting
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello, Java 10!
 ~~~
 
-Đã kiểm chứng thực tế trên OpenJDK 24. Phần này kiểm tra Java program, **không** tự kiểm tra tính đúng của trang CSS.
+Verified on OpenJDK 24. This step tests the Java program; it does **not** verify CSS page styling.
 
-### 7.6. Sinh tài liệu Javadoc với cả hai stylesheets
+### 7.6. Generating Javadoc Documentation with Both Stylesheets
 
 ~~~bash
 javadoc -Werror -Xdoclint:all -encoding UTF-8   -d site   --add-stylesheet css/01-brand.css   --add-stylesheet css/02-overrides.css   src/example/docs/Greeting.java
 ~~~
 
-Trên **Bash/sh**, ký tự `\` cuối dòng có tác dụng nối dòng. **Trên Windows PowerShell**, không dùng ký tự nối dòng kiểu Bash; hãy viết cả lệnh trên một dòng:
+On **Bash/sh**, a trailing `\` acts as line continuation. **On Windows PowerShell**, do not use Bash-style line continuation; write the whole command on one line:
 
 ~~~powershell
 javadoc -Werror -Xdoclint:all -encoding UTF-8 -d site --add-stylesheet css/01-brand.css --add-stylesheet css/02-overrides.css src/example/docs/Greeting.java
 ~~~
 
-Giải thích các tùy chọn:
+Option breakdown:
 
-| Phần lệnh | Tác dụng |
+| Command Part | Effect |
 | --- | --- |
-| `-d site` | Đặt thư mục đầu ra, thường được javadoc tạo |
-| `--add-stylesheet css/01-brand.css` | Thêm CSS thứ nhất |
-| `--add-stylesheet css/02-overrides.css` | Thêm CSS thứ hai |
-| `-encoding UTF-8` | Đọc source theo UTF-8; hữu ích với comments tiếng Việt |
-| `-Xdoclint:all` | Kiểm tra các nhóm DocLint cho tài liệu HTML |
-| `-Werror` | Coi cảnh báo Javadoc là lỗi build |
-| `src/example/docs/Greeting.java` | Source cần sinh docs |
+| `-d site` | Sets the output directory, typically created by javadoc |
+| `--add-stylesheet css/01-brand.css` | Adds the first CSS |
+| `--add-stylesheet css/02-overrides.css` | Adds the second CSS |
+| `-encoding UTF-8` | Reads sources as UTF-8; helpful for Vietnamese comments |
+| `-Xdoclint:all` | Runs all DocLint check groups on HTML docs |
+| `-Werror` | Treats Javadoc warnings as build errors |
+| `src/example/docs/Greeting.java` | Source to document |
 
-Lệnh đã được chạy thành công với **OpenJDK 24**: `javac` trả exit code 0, `java` in đúng stdout, `javadoc -Werror -Xdoclint:all` trả exit code 0 và sao chép đủ stylesheet mặc định cùng hai stylesheet custom. Đây là kết quả kiểm chứng **cú pháp sinh tài liệu và cấu trúc file**, không phải phép đo trực tiếp màu pixel trong browser.
+The command ran successfully on **OpenJDK 24**: `javac` returned exit code 0, `java` printed the exact stdout, `javadoc -Werror -Xdoclint:all` returned exit code 0 and copied the default stylesheet alongside both custom stylesheets. This verifies **documentation generation syntax and file structure**, not a direct pixel color measurement in a browser.
 
-### 7.7. Mở và kiểm tra tài liệu
+### 7.7. Opening and Inspecting the Documentation
 
-Trang class được sinh ra ở vị trí:
+The class page is generated at:
 
 ~~~text
 site/example/docs/Greeting.html
 ~~~
 
-Trên hệ điều hành có browser, mở file đó hoặc phục vụ `site/` qua một HTTP server nội bộ phù hợp. Trong phần **View Source** hoặc DevTools Elements, tìm các `<link rel="stylesheet">`:
+On a system with a browser, open that file or serve `site/` through a suitable local HTTP server. In **View Source** or DevTools Elements, find the `<link rel="stylesheet">` tags:
 
 ~~~text
 ... stylesheet.css ...
@@ -526,57 +526,57 @@ Trên hệ điều hành có browser, mở file đó hoặc phục vụ `site/` 
 ... 02-overrides.css ...
 ~~~
 
-Trên OpenJDK 24, hai custom stylesheets được copy vào:
+On OpenJDK 24, both custom stylesheets were copied into:
 
 ~~~text
 site/resource-files/01-brand.css
 site/resource-files/02-overrides.css
 ~~~
 
-Đây là **địa chỉ thực nghiệm** của bản đã kiểm tra. Nếu bạn dùng JDK khác, hãy để **HTML generated dẫn đường** tới file CSS tương ứng.
+These are the **observed paths** of the tested build. If you use a different JDK, let the **generated HTML point you** to the corresponding CSS files.
 
-## 8. Xác định rule nào thắng trong ví dụ
+## 8. Determining Which Rule Wins in the Example
 
-Các khai báo đối nghịch:
+Conflicting declarations:
 
-| Property | 01-brand.css | 02-overrides.css | Kết quả cascade dự kiến |
+| Property | `01-brand.css` | `02-overrides.css` | Expected Cascade Result |
 | --- | --- | --- | --- |
 | `--body-font-size` | `15px` | `17px` | **`17px`** |
 | `--link-color` | `#145a83` | `#7b1fa2` | **`#7b1fa2`** |
 
-**Điều kiện:** cùng selector `:root`, cùng origin, cùng cascade layer, không có declaration `!important` hoặc CSS rule khác có ưu tiên cao hơn. Custom property values được chọn từ source order, sau đó những CSS declarations `var(--body-font-size)`/`var(--link-color)` mới sử dụng các giá trị đã tính.
+**Condition:** same `:root` selector, same origin, same cascade layer, no `!important` declarations or higher-priority CSS rules. Custom property values are resolved by source order, and then declarations like `var(--body-font-size)`/`var(--link-color)` consume those computed values.
 
-Muốn chứng minh bằng browser:
+To prove it in the browser:
 
-1. Mở `Greeting.html`.
-2. Trong DevTools, chọn phần tử **`html`** và xem **Computed/Styles** để tìm `--body-font-size`, `--link-color`.
-3. Mở `01-brand.css` và `02-overrides.css` trong tab Sources/Network để xác nhận đúng nội dung.
-4. Xem rule `:root` của file cuối có ghi đè declaration cùng property trong file trước không.
-5. Chọn body hoặc một link cụ thể, xem property computed thật (ví dụ `font-size`, `color`) để xác nhận **nơi đó** có sử dụng variable hay có CSS rule khác can thiệp.
-6. Nếu chưa thấy kết quả, kiểm tra `@media`, cascade layers, rule specificity và browser cache.
+1. Open `Greeting.html`.
+2. In DevTools, select the **`html`** element and inspect **Computed/Styles** for `--body-font-size` and `--link-color`.
+3. Open `01-brand.css` and `02-overrides.css` in the Sources/Network tab to confirm their contents.
+4. Check whether the later file's `:root` rule overrides the earlier file's declaration for the same property.
+5. Select `body` or a specific link, inspect its actual computed properties (e.g., `font-size`, `color`) to confirm whether **that location** uses the variable or another CSS rule intervenes.
+6. If the expected result does not appear, check `@media`, cascade layers, rule specificity, and browser cache.
 
-**Không đồng nhất:** “Root variable bằng #7b1fa2” với “Mọi link đều buộc phải có màu #7b1fa2”. Một selector direct `color` khác hoặc dark-mode rule phù hợp có thể tác động tới một số link.
+**Do not equate:** "Root variable equals `#7b1fa2`" with "Every link is forced to be `#7b1fa2`". Another direct `color` selector or dark-mode rule may affect specific links.
 
-## 9. Thay thứ tự hai file: điều gì thay đổi?
+## 9. Swapping the Two Files' Order: What Changes?
 
-Thử đảo:
+Try reversing them:
 
 ~~~bash
 javadoc -d site-reversed   --add-stylesheet css/02-overrides.css   --add-stylesheet css/01-brand.css   src/example/docs/Greeting.java
 ~~~
 
-Trong Javadoc hiện hành, khi HTML generated liên kết CSS theo thứ tự đối nghịch, **`01-brand.css`** trở thành file xuất hiện sau. Với cùng `:root` selectors và các điều kiện cascade bằng nhau, kết quả dự kiến đổi thành:
+In current Javadoc, when the generated HTML links CSS in the reversed order, **`01-brand.css`** becomes the file appearing later. With identical `:root` selectors and equal cascade conditions, the expected result flips to:
 
 ~~~text
 --body-font-size = 15px
 --link-color      = #145a83
 ~~~
 
-Đây là một phép thử rất hữu ích để minh họa **source order**. Nếu kết quả computed vẫn không thay đổi, điều đó cho thấy có thể còn yếu tố CSS khác hoặc trình duyệt đang dùng tài nguyên đã cache. Đừng kết luận javadoc “bỏ qua file” khi chưa kiểm tra HTML links và Network.
+This is a very useful test for demonstrating **source order**. If the computed result still does not change, it indicates another CSS factor is at play or the browser is serving cached resources. Never conclude `javadoc` "ignored the file" without checking HTML links and Network first.
 
-### Tránh xây nhiều CSS files không cần thiết
+### Avoid Creating Multiple CSS Files Unnecessarily
 
-Nếu một dự án chỉ cần thay hai biến, một file:
+If a project only needs to change two variables, a single file:
 
 ~~~css
 :root {
@@ -585,45 +585,45 @@ Nếu một dự án chỉ cần thay hai biến, một file:
 }
 ~~~
 
-với một `--add-stylesheet` là đủ, dễ bảo trì hơn. Hai file trong bài được dùng để **làm rõ thứ tự và ghi đè**, không phải một yêu cầu bắt buộc của Javadoc.
+with one `--add-stylesheet` is sufficient and easier to maintain. Two files are used in this lesson to **clarify ordering and overriding**, not as a Javadoc requirement.
 
-## 10. Dùng `--main-stylesheet` đúng cách
+## 10. Using `--main-stylesheet` Properly
 
-Thử nghiệm:
+Experiment:
 
 ~~~bash
 javadoc -d site-full   --main-stylesheet css/full-theme.css   --add-stylesheet css/02-overrides.css   src/example/docs/Greeting.java
 ~~~
 
-`full-theme.css` **phải là stylesheet đầy đủ**, có các quy tắc layout/typography cần thiết. Không dùng một CSS chỉ chứa vài declarations `:root` rồi mong tài liệu tự giữ mọi style của `stylesheet.css` mặc định.
+`full-theme.css` **must be a complete stylesheet**, containing necessary layout/typography rules. Do not supply a CSS file containing just a few `:root` declarations and expect the docs to retain all styles from the default `stylesheet.css`.
 
-### 10.1. Hướng làm theme toàn diện
+### 10.1. Approach for a Comprehensive Theme
 
-1. Sinh bộ docs mẫu bằng chính **JDK đang triển khai**.
-2. Xem stylesheet chính mà Javadoc sinh ra.
-3. Nếu cần thay hoàn toàn, lấy nó làm **điểm xuất phát để chỉnh có kiểm soát** theo giấy phép/quy trình của dự án; không giả định cấu trúc CSS bất biến giữa các JDK.
-4. Thiết lập `--main-stylesheet` trỏ tới file đầy đủ.
-5. Chạy **DocLint**, kiểm tra index/package/class pages, search UI, detail/summary tables, dark/light, narrow viewport và print.
-6. Khi cập nhật JDK, so các thay đổi stylesheet HTML/CSS của JDK rồi cập nhật theme tương ứng.
+1. Generate sample docs using the exact **JDK being deployed**.
+2. Inspect the primary stylesheet generated by Javadoc.
+3. If a full replacement is required, use it as a **starting point for controlled edits** in line with your project's license/process; do not assume CSS structure stays invariant across JDKs.
+4. Set `--main-stylesheet` to point to the complete file.
+5. Run **DocLint**, inspect index/package/class pages, search UI, detail/summary tables, dark/light, narrow viewports, and print.
+6. When updating the JDK, diff the JDK's HTML/CSS stylesheet changes and update your theme accordingly.
 
-### 10.2. Một ví dụ sai về mặt thiết kế
+### 10.2. A Design-Flawed Example
 
 ~~~css
-/* Không đủ để THAY toàn bộ stylesheet mặc định: */
+/* Insufficient to REPLACE the entire default stylesheet: */
 :root {
     --link-color: #7b1fa2;
 }
 ~~~
 
-Nếu chỉ cần đổi màu, dùng **`--add-stylesheet`**, không dùng `--main-stylesheet` với file thiếu layout.
+If you only need to change colors, use **`--add-stylesheet`**, not `--main-stylesheet` with a file lacking layout rules.
 
-### 10.3. Kết hợp main và added CSS
+### 10.3. Combining Main and Added CSS
 
-Nếu dùng đầy đủ main stylesheet cùng added CSS, các **added** stylesheets trong JDK 24 được liên kết sau main stylesheet. Nhưng **một selector mạnh trong main** hoặc `!important` vẫn có thể thắng một selector yếu trong added CSS. Thứ tự link không tạo một quyền ưu tiên tuyệt đối.
+When using a complete main stylesheet alongside added CSS, **added** stylesheets in JDK 24 are linked after the main stylesheet. Even so, **a strong selector in main** or `!important` can still beat a weaker selector in added CSS. Link order does not grant absolute priority.
 
-## 11. `@import` khác `--add-stylesheet` ra sao?
+## 11. How Does `@import` Differ from `--add-stylesheet`?
 
-Bạn cũng có thể dùng CSS `@import`:
+You can also use CSS `@import`:
 
 ~~~css
 @import url("./tokens.css");
@@ -633,24 +633,24 @@ Bạn cũng có thể dùng CSS `@import`:
 }
 ~~~
 
-Theo CSS, một `@import` hợp lệ được xử lý trong **source order tại vị trí khai báo import**. Nó thường phải nằm trước các style rules thông thường (ngoại lệ hạn chế như `@charset` và một số `@layer` statements theo chuẩn).
+According to CSS rules, a valid `@import` is processed in **source order at the position of the import declaration**. It generally must precede ordinary style rules (with limited exceptions like `@charset` and certain `@layer` statements per standard).
 
-**Nhưng trong Javadoc build** có một bẫy:
+**However, in Javadoc builds** there is a trap:
 
-- `--add-stylesheet` sao chép những CSS files được chỉ định vào generated output.
-- Nếu custom CSS chứa `@import "./tokens.css"`, trình duyệt sẽ tìm `tokens.css` **tương đối với URL của bản CSS đã được sao chép**.
-- Javadoc **không nhất thiết tự tìm và đóng gói mọi file** được `@import`, `url(...)` hay font rules tham chiếu.
-- Nếu file phụ không xuất hiện ở vị trí URL mới, browser nhận 404/ERR_FILE_NOT_FOUND và style không như mong đợi.
+- `--add-stylesheet` copies the specified CSS files into generated output.
+- If custom CSS contains `@import "./tokens.css"`, the browser looks for `tokens.css` **relative to the URL of the copied CSS**.
+- Javadoc **does not necessarily discover and bundle every file** referenced by `@import`, `url(...)`, or font rules.
+- If the auxiliary file is missing at the new URL location, the browser gets 404/ERR_FILE_NOT_FOUND and styles fail to match expectations.
 
-Cách làm rõ ràng nhất trong ví dụ này là đưa mỗi CSS file trực tiếp qua `--add-stylesheet`. Nếu cần ảnh/font/CSS bổ sung, hãy thiết kế bước **copy assets** trong build pipeline và kiểm tra URL thực trên site xuất bản.
+The clearest approach in this example is passing each CSS file directly via `--add-stylesheet`. If additional images/fonts/CSS are needed, configure an explicit **copy assets** step in your build pipeline and verify real URLs on the published site.
 
-**Không nhầm** `@import` với option của Javadoc: một cái là CSS rule do browser xử lý, cái kia là tham số cho **doclet**.
+**Do not confuse** `@import` with Javadoc options: one is a CSS rule processed by the browser, the other is a parameter for the **doclet**.
 
-## 12. Specificity: bảng quyết định thực dụng
+## 12. Specificity: Practical Decision Table
 
-Trong các ví dụ sau, giả định **cùng author origin, không `@layer` riêng, không animation/transition và không `!important`**.
+In the following examples, assume **same author origin, no custom `@layer`, no animations/transitions, and no `!important`**.
 
-| Selector | Độ ưu tiên specificity |
+| Selector | Specificity |
 | --- | --- |
 | `a` | `0-0-1` |
 | `.member-signature` | `0-1-0` |
@@ -658,49 +658,49 @@ Trong các ví dụ sau, giả định **cùng author origin, không `@layer` ri
 | `.content a` | `0-1-1` |
 | `#details a` | `1-0-1` |
 
-Ba phần thường được biểu diễn dưới dạng **ID – class/attribute/pseudo-class – type/pseudo-element**.
+The three parts are commonly represented as **ID – class/attribute/pseudo-class – type/pseudo-element**.
 
-Ví dụ:
+Example:
 
 ~~~css
-/* Nạp trước nhưng mạnh hơn */
+/* Loaded earlier but stronger */
 .content a {
     color: #b00020;
 }
 
-/* Nạp sau nhưng yếu hơn */
+/* Loaded later but weaker */
 a {
     color: #145a83;
 }
 ~~~
 
-Nếu hai selectors cùng match, `.content a` có specificity cao hơn, nên declaration đầu có thể thắng.
+If both selectors match, `.content a` has higher specificity, so the first declaration can win.
 
-Khi debug, hãy trả lời tuần tự:
+When debugging, answer step by step:
 
-1. Selector của file custom có thực sự khớp phần tử?
-2. Property đó có bị rule khác **important** không?
-3. Có cascade layer nào thay đổi ưu tiên không?
-4. Specificity giữa hai rules chênh lệch ra sao?
-5. Nếu các mức bằng nhau, rule nào ở **sau** trong source order?
-6. Property là **direct value** hay một value dùng `var(...)` kế thừa từ parent?
+1. Does the custom file's selector actually match the element?
+2. Is that property overridden by an **`important`** rule elsewhere?
+3. Does any cascade layer alter precedence?
+4. How does specificity compare between the two rules?
+5. If those levels tie, which rule comes **later** in source order?
+6. Is the property a **direct value** or a value using `var(...)` inherited from a parent?
 
-**Đừng tăng specificity một cách ngẫu nhiên** bằng selectors rất dài hoặc lặp ID: có thể giải quyết một trang nhưng tạo khó khăn bảo trì khi Javadoc đổi DOM.
+**Do not inflate specificity haphazardly** with overly long selectors or repeated IDs: it may fix one page while creating maintenance headaches when Javadoc updates its DOM.
 
-## 13. Khi chỉnh màu, hãy kiểm tra accessibility và dark mode
+## 13. When Adjusting Colors, Check Accessibility and Dark Mode
 
-Javadoc mặc định được xây dựng với nhiều mục tiêu về khả năng đọc và accessibility. Một brand stylesheet nên bảo toàn:
+Default Javadoc is built with strong readability and accessibility goals. A brand stylesheet should preserve:
 
-- **Text contrast:** chữ/links dễ đọc trên nền sáng/tối.
-- **Keyboard focus visibility:** link và control còn có dấu hiệu focus rõ ràng.
-- **Hover/active/visited:** trạng thái vẫn phân biệt được, không chỉ dựa vào một màu.
-- **Text scaling:** tăng font size không làm cắt chữ/bảng.
-- **Responsive:** navigation và bảng không tràn vùng nhìn trên màn hình nhỏ.
-- **Print:** tài liệu vẫn dễ đọc khi in PDF/từ browser.
-- **High contrast/forced colors:** không ép màu làm mất thông tin.
-- **Reduced motion:** tránh hiệu ứng chuyển động không cần thiết.
+- **Text contrast:** text/links legible on light and dark backgrounds.
+- **Keyboard focus visibility:** links and controls keep clear focus indicators.
+- **Hover/active/visited:** states remain distinguishable, not relying on color alone.
+- **Text scaling:** increasing font size does not clip text or tables.
+- **Responsive:** navigation and tables do not overflow narrow viewports.
+- **Print:** documentation remains legible when printed/exported to PDF from a browser.
+- **High contrast/forced colors:** do not force colors in ways that hide information.
+- **Reduced motion:** avoid unnecessary animations.
 
-Một CSS ví dụ theo chế độ màu (chỉ thêm nếu được dự án kiểm thử):
+An example color-scheme CSS rule (add only if tested by the project):
 
 ~~~css
 @media (prefers-color-scheme: dark) {
@@ -712,72 +712,72 @@ Một CSS ví dụ theo chế độ màu (chỉ thêm nếu được dự án ki
 }
 ~~~
 
-Điều này **không bảo đảm** ghi đè mọi biến/cấu trúc dark theme của Javadoc hiện tại. Nếu Javadoc cũng có các media rules riêng, cần xem **Computed styles** trong browser với `prefers-color-scheme` thực tế. Không dùng một màu chữ cố định rồi bỏ qua màu nền, vì sẽ làm giảm contrast.
+This **does not guarantee** overriding every dark-theme variable/structure in current Javadoc. If Javadoc also defines its own media rules, inspect **Computed styles** in the browser with active `prefers-color-scheme`. Never set a fixed text color while ignoring background color, as that destroys contrast.
 
-**Cảnh báo bảo mật:** không chèn script hoặc HTML không tin cậy vào doc comments chỉ để thay CSS. Javadoc tạo tài liệu HTML từ source, và nội dung không phù hợp có thể ảnh hưởng tính an toàn của site docs. CSS chỉ nên lấy từ source/build assets được kiểm soát.
+**Security warning:** do not inject untrusted scripts or HTML into doc comments just to alter CSS. Javadoc builds HTML docs from source, and unsafe content can compromise the security of the docs site. CSS should come only from controlled source/build assets.
 
-## 14. Các lỗi CSS thường gặp trong Javadoc
+## 14. Common CSS Issues in Javadoc
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy custom CSS trong HTML | Lệnh `javadoc` thiếu `--add-stylesheet` hoặc build dùng option khác | Kiểm tra effective build args và HTML `<head>` |
-| HTML có link nhưng CSS 404 | File không được copy hoặc relative path sai | Kiểm tra `href`, file trong output và deployment |
-| Biến root thay nhưng link không đổi | Rule cụ thể đặt `color` khác, hoặc dùng biến khác | DevTools Computed/Styles ở link thật |
-| File cuối không thắng file trước | Specificity, `!important`, layers hoặc media | Đọc đầy đủ cascade |
-| `--main-stylesheet` làm layout mất | CSS thay thế không chứa base rules | Dùng `--add-stylesheet` cho override nhỏ |
-| Màu chỉ đổi ở một vài trang | DOM/selector khác hoặc CSS asset thiếu ở nested path | Test index, package, class và member detail |
-| Cùng trang nhưng dark mode khác | Media query và theme-specific variables | Thử light/dark và xem computed styles |
-| Browser hiển thị CSS cũ | Cache hoặc site CDN chưa cập nhật | Hard reload/disable cache và kiểm tra network response |
-| CSS bị ghi đè khi nâng JDK | Theme default vars/selector đổi | Diff stylesheet generated và test lại |
-| CSS `@import` không tác dụng | Relative imported file không được triển khai | Copy assets/kiểm tra URL thật |
-| Có hai file cùng tên | Collision khi copy tới resource location, cấu hình dễ nhầm | Dùng tên duy nhất, tránh duplicate basenames |
-| UI mất focus ring | Override `:focus`/`:focus-visible` không phù hợp | Khôi phục keyboard focus affordance |
-| Link có contrast kém | Brand color quá sát màu nền | Đo contrast cả normal/hover/visited |
-| Công cụ `javap` được dùng thay `javadoc` | Chọn sai JDK tool | `javap` đọc class files, `javadoc` tạo HTML docs |
-| Style thay nhưng package docs cũ | Site build/deploy copy nhầm thư mục | Clean output, xác minh artifact publish |
+| Custom CSS missing from HTML | `javadoc` command missed `--add-stylesheet` or build used another option | Check effective build args and HTML `<head>` |
+| HTML has link but CSS 404s | File not copied or wrong relative path | Check `href`, file in output, and deployment |
+| Root variable changed yet links stay same | Specific rule sets different `color` or uses another variable | DevTools Computed/Styles on the actual link |
+| Later file fails to beat earlier file | Specificity, `!important`, layers, or media | Check full cascade |
+| `--main-stylesheet` breaks layout | Replacement CSS lacks base rules | Use `--add-stylesheet` for small overrides |
+| Color changes on only some pages | Different DOM/selectors or CSS asset missing at nested paths | Test index, package, class, and member details |
+| Same page behaves differently in dark mode | Media queries and theme-specific variables | Test light/dark and inspect computed styles |
+| Browser shows stale CSS | Cache or un-updated CDN site | Hard reload/disable cache and check network response |
+| CSS overridden after JDK upgrade | Default theme vars/selectors changed | Diff generated stylesheet and retest |
+| CSS `@import` has no effect | Relative imported file was not deployed | Copy assets/verify real URL |
+| Two files share the same name | Collision when copying to resource location, confusing config | Use unique names, avoid duplicate basenames |
+| UI lost focus ring | Improper `:focus`/`:focus-visible` override | Restore keyboard focus affordance |
+| Links have poor contrast | Brand color too close to background | Measure contrast across normal/hover/visited |
+| `javap` was run instead of `javadoc` | Wrong JDK tool chosen | `javap` inspects class files; `javadoc` generates HTML docs |
+| Styling changed yet package docs look old | Site build/deploy copied wrong folder | Clean output, verify published artifact |
 
-Để tránh lỗi stale artifacts, trong CI hãy **sinh docs vào output directory sạch của build hiện tại**. Tuy nhiên **không xóa bừa thư mục** nếu đó là một đường dẫn dùng chung hoặc chứa tài liệu quan trọng; chỉ làm sạch đúng build output đã được xác định.
+To avoid stale artifact bugs, have CI **generate docs into a clean output directory for the current build**. However, **do not wipe directories indiscriminately** if a path is shared or contains important docs; clean only the designated build output.
 
-## 15. Debug CSS từ DevTools theo một trình tự tin cậy
+## 15. Debugging CSS in DevTools in a Reliable Order
 
-**Bước 1 — kiểm tra HTML thực được mở.** Ở trang class cần debug, mở View Source/Elements và tìm thứ tự các `<link rel="stylesheet">`. Nếu file không có link, đó là vấn đề của Javadoc/build, chưa phải specificity.
+**Step 1 — inspect the actual opened HTML.** On the class page being debugged, open View Source/Elements and check the order of `<link rel="stylesheet">` tags. If the file is missing a link, it is a Javadoc/build issue, not specificity.
 
-**Bước 2 — kiểm tra resource thực tải.** Trong tab Network, tìm `stylesheet.css`, `01-brand.css`, `02-overrides.css`. Xác nhận status/response body. Khi chạy offline qua `file://`, hành vi tải font/resource hoặc CORS có thể khác HTTP deployment, nên kiểm thử thêm trên site được phục vụ đúng cách.
+**Step 2 — inspect the actual loaded resources.** In the Network tab, check `stylesheet.css`, `01-brand.css`, `02-overrides.css`. Confirm status and response body. When opening offline via `file://`, font/resource loading or CORS can differ from HTTP deployment, so also test via a properly served site.
 
-**Bước 3 — xem computed styles.** Chọn phần tử `html`, body và link đang có vấn đề. Xem declaration nào áp dụng và declaration nào bị gạch bỏ; DevTools thường hiển thị file, line và nguyên nhân override.
+**Step 3 — inspect computed styles.** Select `html`, `body`, and the problematic link. See which declaration applies and which is struck through; DevTools typically displays file, line, and override reason.
 
-**Bước 4 — phân biệt biến và thuộc tính thực.** Nếu `--link-color` đã đúng nhưng `color` của link sai, tìm rule trực tiếp của link hoặc custom property shadow ở một ancestor.
+**Step 4 — distinguish variables from actual properties.** If `--link-color` is right yet the link's `color` is wrong, look for a direct rule on the link or a shadowed custom property on an ancestor.
 
-**Bước 5 — kiểm tra các điều kiện.** Toggle light/dark, media width, zoom và keyboard focus. Một rule `@media print` sẽ không áp dụng trong chế độ screen, dù nằm trong file cuối.
+**Step 5 — check conditions.** Toggle light/dark, viewport width, zoom, and keyboard focus. An `@media print` rule will not apply on screen, even in the very last file.
 
-**Bước 6 — kiểm tra kết quả build với browser thật.** Một lần `javadoc` exit code 0 chỉ xác nhận sinh tài liệu thành công; **không đủ** để nói màu hiện ra đúng, contrast đạt yêu cầu hoặc bố cục không tràn.
+**Step 6 — verify the build result in a real browser.** A `javadoc` exit code 0 only confirms doc generation succeeded; it is **not enough** to claim colors render right, contrast passes, or layout never overflows.
 
-**Bước 7 — ghi lại cách sửa.** Khi đã thấy lý do override, ưu tiên thay đổi **custom properties/selector tối thiểu**, không thêm `!important` ở nhiều nơi để che vấn đề.
+**Step 7 — document the minimal fix.** Once you find why it was overridden, prefer **minimal custom-property/selector edits** rather than scattering `!important` to paper over the issue.
 
-## 16. Cấu hình lệnh Javadoc trong CI và build systems
+## 16. Configuring the Javadoc Command in CI and Build Systems
 
-Lệnh tổng quát cho một Java module đơn giản:
+General command for a simple Java module:
 
 ~~~bash
 javadoc -Werror -Xdoclint:all -encoding UTF-8   -d build/api-docs   --add-stylesheet css/01-brand.css   --add-stylesheet css/02-overrides.css   src/example/docs/Greeting.java
 ~~~
 
-Với project thực, có thể sinh theo package, source path hoặc module path; cấu hình cụ thể phụ thuộc Maven, Gradle hoặc hệ thống build. Điểm cần bảo đảm:
+In real projects, generation may target packages, source paths, or module paths; exact config depends on Maven, Gradle, or the build system. Ensure:
 
-1. **JDK version** của CI và developer thống nhất/được ghi lại.
-2. **CSS files được version hóa**, có sẵn ở đúng working directory.
-3. **Arguments giữ đúng thứ tự**, nhất là nhiều `--add-stylesheet`.
-4. `-d` trỏ tới **đúng output artifact** sẽ publish.
-5. CI kiểm tra **warnings**, HTML links, sự tồn tại của tài nguyên CSS.
-6. Có ít nhất một kiểm thử browser/visual khi thay theme hoặc nâng JDK.
-7. Khi thay stylesheet mặc định, có regression tests về navigation, search, package/class/member pages.
-8. Không giả định plugin build tự truyền options theo đúng thứ tự nếu chưa kiểm tra effective command line.
+1. **JDK version** across CI and developers is consistent/recorded.
+2. **CSS files are version-controlled** and present in the right working directory.
+3. **Arguments preserve order**, especially multiple `--add-stylesheet` flags.
+4. `-d` points to the **exact output artifact** to publish.
+5. CI checks **warnings**, HTML links, and existence of CSS resources.
+6. Include at least one browser/visual check when changing themes or upgrading the JDK.
+7. When replacing the default stylesheet, include regression tests for navigation, search, and package/class/member pages.
+8. Do not assume build plugins preserve option order without inspecting the effective command line.
 
-**Lưu ý về Maven/Gradle:** cú pháp plugin thay đổi giữa phiên bản plugin, nên bài này không bịa một snippet plugin có thể đã lỗi thời. Hãy kiểm tra tài liệu **phiên bản plugin đang cài** để ánh xạ `--add-stylesheet` vào task Javadoc, và xác nhận command/output thực được tạo.
+**Note on Maven/Gradle:** plugin syntax changes across plugin versions, so this lesson avoids fabricating a plugin snippet that may already be outdated. Check the documentation of the **installed plugin version** to map `--add-stylesheet` into the Javadoc task, and inspect the actual generated command/output.
 
-### 16.1. Test file existence và source order
+### 16.1. Testing File Existence and Source Order
 
-Với dự án ví dụ:
+For the example project:
 
 ~~~text
 site/example/docs/Greeting.html
@@ -786,7 +786,7 @@ site/resource-files/01-brand.css
 site/resource-files/02-overrides.css
 ~~~
 
-Có thể kiểm tra output:
+You can check output with:
 
 ~~~bash
 test -f site/example/docs/Greeting.html
@@ -794,7 +794,7 @@ test -f site/resource-files/01-brand.css
 test -f site/resource-files/02-overrides.css
 ~~~
 
-Lệnh `test -f` dành cho Unix shell. Trên PowerShell:
+`test -f` is for Unix shells. On PowerShell:
 
 ~~~powershell
 Test-Path site/example/docs/Greeting.html
@@ -802,50 +802,50 @@ Test-Path site/resource-files/01-brand.css
 Test-Path site/resource-files/02-overrides.css
 ~~~
 
-**Cần kiểm tra cả thứ tự trong HTML** thay vì chỉ file tồn tại. Ví dụ, đọc các `link` elements trong `Greeting.html` và đối chiếu thứ tự tên file. Tránh viết regex dựa tuyệt đối vào mọi attribute của `<link>` vì Javadoc có thể thay formatting hoặc thêm attributes giữa các JDK.
+**Also check the order in HTML** rather than only file existence. For instance, read the `link` elements in `Greeting.html` and verify the filename sequence. Avoid regexes strictly tied to every attribute of `<link>` because Javadoc may alter formatting or add attributes across JDKs.
 
-### 16.2. Cảnh báo là lỗi build
+### 16.2. Treating Warnings as Build Errors
 
-`-Werror` hữu ích nếu muốn giữ Javadoc sạch warnings, nhưng không thay thế kiểm tra nội dung web. `-Xdoclint:all` sẽ phát hiện nhiều lỗi documentation comments; đầu ra `javadoc` vẫn có thể chứa lỗi CSS không phải lỗi Java/DocLint.
+`-Werror` is useful if you want Javadoc clean of warnings, yet does not replace web content inspection. `-Xdoclint:all` catches many doc-comment issues; `javadoc` output can still contain CSS problems that are not Java/DocLint errors.
 
-## 17. Những quy tắc ghi đè nên/không nên dùng
+## 17. Override Dos and Don'ts
 
-| Nên | Không nên |
+| Do | Don't |
 | --- | --- |
-| Giữ stylesheet mặc định bằng `--add-stylesheet` nếu chỉ đổi vài property | Dùng `--main-stylesheet` với CSS vài dòng rồi làm mất layout |
-| Dùng `:root` variables được Javadoc tài liệu hóa | Sao chép selectors nội bộ quá dài mà không kiểm tra phiên bản |
-| Đặt một file override cuối khi cần layers rõ ràng | Dựa vào thứ tự download network |
-| Kiểm tra CSS cascade toàn diện | Kết luận “nạp sau luôn thắng” |
-| Giữ contrast, focus, responsiveness | Dùng `!important` tràn lan |
-| Dùng tên CSS không trùng | Có nhiều file cùng basename trong output |
-| Kiểm tra generated HTML và CSS assets | Chỉ dựa vào thành công của `javac` hoặc `javadoc` |
-| Kiểm tra lại sau nâng JDK | Coi Javadoc CSS class names và vars bất biến |
-| Kiểm thử nhiều trang + browser | Chỉ nhìn một screenshot index |
-| Đóng gói thêm assets cần thiết khi dùng `@import` | Giả định doclet tự copy mọi file được CSS tham chiếu |
+| Keep default stylesheet via `--add-stylesheet` when changing only a few properties | Use `--main-stylesheet` with a few-line CSS file and lose layout |
+| Use `:root` variables documented by Javadoc | Copy long internal selectors without version checks |
+| Place a final override file when clear layering is needed | Rely on network download order |
+| Check the full CSS cascade | Conclude "later load always wins" |
+| Preserve contrast, focus, responsiveness | Scatter `!important` everywhere |
+| Use non-colliding CSS filenames | Have multiple files share the same basename in output |
+| Inspect generated HTML and CSS assets | Rely solely on `javac` or `javadoc` succeeding |
+| Re-test after JDK upgrades | Treat Javadoc CSS class names and vars as immutable |
+| Test across multiple pages and browsers | Judge from a single index screenshot |
+| Package extra assets needed by `@import` | Assume the doclet auto-copies every CSS-referenced file |
 
-## 18. Tình huống: override một màu nhưng kết quả không đổi
+## 18. Scenario: Overriding a Color Yet Nothing Changes
 
-Giả sử bạn thêm:
+Suppose you add:
 
 ~~~css
-/* custom.css - liên kết sau default */
+/* custom.css - linked after default */
 a {
     color: #0055aa;
 }
 ~~~
 
-Nhưng màu navigation links không đổi. Các hướng điều tra:
+Yet navigation link colors do not change. Investigation paths:
 
-1. **Selector không khớp**: navigation link có thể dùng rule khác.
-2. **Specificity**: Javadoc default có selector cụ thể hơn, ví dụ class + descendant.
-3. **State**: link ở trạng thái `:hover`, `:active`, `:visited` hoặc focus với rule khác.
-4. **Custom property**: theme có thể dùng `var(--navbar-text-color)`, không phải `--link-color`.
-5. **Media query**: người dùng đang ở dark mode, browser áp một set variables khác.
-6. **Layer/importance**: file custom không nằm trong origin/layer priority như bạn tưởng.
-7. **Cache**: browser chưa tải bản CSS mới.
-8. **Missing copy**: site được publish thiếu `custom.css`.
+1. **Selector mismatch**: navigation links may use another rule.
+2. **Specificity**: Javadoc default has a more specific selector, such as class + descendant.
+3. **State**: link is in `:hover`, `:active`, `:visited`, or focus with a different rule.
+4. **Custom property**: the theme may use `var(--navbar-text-color)`, not `--link-color`.
+5. **Media query**: the user is in dark mode, so the browser applies a different variable set.
+6. **Layer/importance**: the custom file lacks the origin/layer priority you assumed.
+7. **Cache**: browser has not fetched the new CSS.
+8. **Missing copy**: published site is missing `custom.css`.
 
-Một cách sửa ít phụ thuộc DOM hơn là xác định Javadoc theme dùng biến nào cho vùng đó, rồi override custom property phù hợp:
+A less DOM-coupled fix is identifying which variable the Javadoc theme uses for that region and overriding the right custom property:
 
 ~~~css
 :root {
@@ -854,119 +854,119 @@ Một cách sửa ít phụ thuộc DOM hơn là xác định Javadoc theme dùn
 }
 ~~~
 
-Sau đó kiểm tra link trong navigation có contrast phù hợp và các state còn hiển thị rõ. **Không mặc định** hai biến này giải quyết mọi cấu trúc navigation của mọi JDK — vẫn cần kiểm chứng trên bản đang dùng.
+Then verify that navigation links have sufficient contrast and states remain clearly visible. **Do not assume** these two variables fit every navigation structure in every JDK — verify on your active version.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-### Câu 1 — lựa chọn tùy chọn
+### Question 1 — Choosing an Option
 
-**Hỏi:** Chỉ muốn đổi font size và link color nhưng giữ layout Javadoc. Nên chọn `--add-stylesheet` hay `--main-stylesheet`?
+**Q:** You only want to change font size and link color while keeping Javadoc's layout. Should you choose `--add-stylesheet` or `--main-stylesheet`?
 
-**Đáp án:** **`--add-stylesheet`**, vì bổ sung CSS mà giữ mặc định. `--main-stylesheet` thay thế toàn bộ main CSS và cần theme đủ đầy.
+**A:** **`--add-stylesheet`**, because it adds CSS while keeping the default. `--main-stylesheet` replaces the entire main CSS and requires a complete theme.
 
-### Câu 2 — thứ tự hai CSS files
+### Question 2 — Order of Two CSS Files
 
-`01-brand.css` và `02-overrides.css` cùng khai báo `:root { --body-font-size: ... }` không `!important` hay layer đặc biệt. File nào thắng nếu Javadoc link 01 trước, 02 sau?
+`01-brand.css` and `02-overrides.css` both declare `:root { --body-font-size: ... }` without `!important` or special layers. Which file wins if Javadoc links `01` before `02`?
 
-**Đáp án:** **02-overrides.css**, do source order khi các mức cascade khác bằng nhau.
+**A:** **`02-overrides.css`**, by source order when other cascade levels tie.
 
-### Câu 3 — không phải luôn nạp sau thắng
+### Question 3 — Not Always "Last Loaded Wins"
 
-File trước có `.content a { color: red; }`, file sau có `a { color: blue; }`; link nằm trong `.content`. Có chắc màu xanh không?
+The earlier file has `.content a { color: red; }`, the later file has `a { color: blue; }`; the link is inside `.content`. Is it guaranteed to be blue?
 
-**Đáp án:** **Không.** `.content a` có specificity cao hơn nên có thể thắng.
+**A:** **No.** `.content a` has higher specificity and can win.
 
-### Câu 4 — `!important`
+### Question 4 — `!important`
 
-File trước khai báo `a { color: red !important; }`, file sau `a { color: blue; }`. Ở cùng origin/layer, màu nào thắng?
+The earlier file declares `a { color: red !important; }`, the later file `a { color: blue; }`. In the same origin/layer, which color wins?
 
-**Đáp án:** **Đỏ**, vì important thắng normal. Không cần chuyển file.
+**A:** **Red**, because important beats normal. Moving files is unnecessary.
 
-### Câu 5 — CSS variables
+### Question 5 — CSS Variables
 
-`--link-color` đã đổi thành tím trong Computed styles trên root, nhưng một link vẫn xanh. Có phải Javadoc không nhận CSS mới?
+`--link-color` changed to purple in Computed styles on `:root`, yet one link remains blue. Did Javadoc ignore the new CSS?
 
-**Đáp án:** Không nhất thiết. Link có thể có **direct color declaration** hoặc custom property override khác. Kiểm tra computed `color` của chính link.
+**A:** Not necessarily. The link may have a **direct `color` declaration** or another custom property override. Check computed `color` on the link itself.
 
-### Câu 6 — Javadoc 10 và JDK hiện nay
+### Question 6 — Javadoc 10 and Current JDKs
 
-`--add-stylesheet` chỉ có thể dùng trong Java 10 và đã bị bỏ từ Java 11?
+Was `--add-stylesheet` usable only in Java 10 and removed in Java 11?
 
-**Đáp án:** **Không.** Nó có trong tài liệu JDK 10 và vẫn hiện diện ở Oracle JDK 25/26.
+**A:** **No.** It appeared in JDK 10 documentation and remains present in Oracle JDK 25/26.
 
-### Câu 7 — thứ tự nạp và mạng
+### Question 7 — Load Order and Network
 
-Một CSS file tải xong nhanh hơn có được browser xếp cuối source order hay không?
+Does a CSS file that finishes downloading faster get placed at the end of source order by the browser?
 
-**Đáp án:** **Không.** Source order do vị trí rules trong stylesheet/HTML imports/links quyết định, không phải thời điểm network completion.
+**A:** **No.** Source order is determined by rule/HTML link/import positions, not network completion timing.
 
-### Câu 8 — `--main-stylesheet`
+### Question 8 — `--main-stylesheet`
 
-Nếu chỉ cung cấp `:root { --link-color: purple; }` với `--main-stylesheet`, có bảo đảm Javadoc giữ nguyên mọi layout mặc định không?
+If you pass only `:root { --link-color: purple; }` with `--main-stylesheet`, is Javadoc guaranteed to keep all default layout?
 
-**Đáp án:** **Không.** Main CSS mặc định đã bị thay, nhiều layout/style khác có thể mất.
+**A:** **No.** The default main CSS was replaced, so many layouts/styles can be lost.
 
-### Câu 9 — `@import`
+### Question 9 — `@import`
 
-File custom được Javadoc copy tới `resource-files/custom.css`; bên trong có `@import "./colors.css"`. Browser tìm `colors.css` ở đâu?
+The custom file is copied by Javadoc to `resource-files/custom.css`; inside it is `@import "./colors.css"`. Where does the browser look for `colors.css`?
 
-**Đáp án:** **Tương đối với URL của custom.css được copy**, không phải đường dẫn source CSS ban đầu. Phải đảm bảo colors.css được đóng gói ở đúng nơi.
+**A:** **Relative to the URL of the copied `custom.css`**, not the original source CSS path. You must ensure `colors.css` is packaged in the right place.
 
-### Câu 10 — vấn đề cache
+### Question 10 — Caching Issues
 
-HTML có đúng link và server đã update CSS, nhưng browser hiển thị giá trị cũ. Bước tiếp theo?
+HTML has the right link and the server updated the CSS, yet the browser displays old values. Next step?
 
-**Đáp án:** Xem Network response của file CSS, kiểm tra cache, hard reload/disable cache và nguồn site thực đang mở.
+**A:** Inspect the Network response of the CSS file, check caching, hard reload/disable cache, and verify which site URL is open.
 
-### Câu 11 — màu dark mode
+### Question 11 — Dark Mode Colors
 
-Một custom theme chỉ kiểm thử light mode. Có thể khẳng định đạt accessibility ở dark mode không?
+A custom theme was tested only in light mode. Can you claim it passes accessibility in dark mode?
 
-**Đáp án:** **Không.** Phải kiểm tra các `@media`, computed color/background, contrast và các trạng thái focus/hover.
+**A:** **No.** Check `@media` rules, computed color/background, contrast, and focus/hover states.
 
-### Câu 12 — kiểm thử Java và Javadoc
+### Question 12 — Testing Java vs. Javadoc
 
-Lệnh `java -cp classes example.docs.Greeting` cho `Hello, Java 10!`. Có chứng minh CSS override đã hiện màu tím không?
+Running `java -cp classes example.docs.Greeting` prints `Hello, Java 10!`. Does that prove the CSS override shows purple?
 
-**Đáp án:** **Không.** Chạy Java kiểm tra logic program; CSS cần kiểm tra generated HTML, assets và browser Computed styles riêng.
+**A:** **No.** Running Java tests program logic; CSS requires separately checking generated HTML, assets, and browser Computed styles.
 
-## 20. Checklist cuối bài
+## 20. End-of-Lesson Checklist
 
-- [ ] Xác định đúng **JDK version** và standard doclet đang sử dụng.
-- [ ] Chọn `--add-stylesheet` nếu chỉ cần thêm CSS; dùng `--main-stylesheet` khi có theme đầy đủ.
-- [ ] Nếu nhiều CSS files, đặt tên không trùng và truyền options theo thứ tự có chủ đích.
-- [ ] Kiểm tra HTML generated có `stylesheet.css`/main CSS và added files theo thứ tự mong muốn.
-- [ ] Kiểm tra CSS files đã được copy tới output và URLs của các trang nested package truy cập được.
-- [ ] Khi CSS không áp dụng, xét **origin, importance, layers, specificity, scope và source order**.
-- [ ] Ưu tiên Javadoc **CSS custom properties** trước khi override internal selectors.
-- [ ] Không coi `!important` là giải pháp mặc định.
-- [ ] Không coi tải file từ network nhanh/chậm là source order.
-- [ ] Kiểm tra `@import`/`url(...)` sau khi copy stylesheet vào output.
-- [ ] Chạy `javadoc -Werror -Xdoclint:all` với source comments đúng cú pháp.
-- [ ] Kiểm tra Java stdout **và** generated HTML/CSS bằng các phép thử khác nhau.
-- [ ] Test index, package, class, method detail, search/navigation, mobile, print, dark/light, keyboard focus.
-- [ ] Sau khi đổi JDK hoặc build plugin, kiểm tra lại effective CSS variable names và site asset paths.
-- [ ] Bảo vệ accessibility/contrast, không chèn script hoặc external CSS không đáng tin vào tài liệu.
+- [ ] Identified the exact **JDK version** and standard doclet in use.
+- [ ] Chose `--add-stylesheet` when only adding CSS; used `--main-stylesheet` when supplying a full theme.
+- [ ] With multiple CSS files, used non-colliding names and passed options in deliberate order.
+- [ ] Verified generated HTML includes `stylesheet.css`/main CSS and added files in intended order.
+- [ ] Verified CSS files were copied to output and URLs from nested package pages are reachable.
+- [ ] When CSS fails to apply, checked **origin, importance, layers, specificity, scope, and source order**.
+- [ ] Preferred Javadoc **CSS custom properties** before overriding internal selectors.
+- [ ] Did not treat `!important` as the default fix.
+- [ ] Did not confuse fast/slow network downloads with source order.
+- [ ] Checked `@import`/`url(...)` after copying stylesheets into output.
+- [ ] Ran `javadoc -Werror -Xdoclint:all` with syntactically valid source comments.
+- [ ] Verified Java stdout **and** generated HTML/CSS with distinct checks.
+- [ ] Tested index, package, class, method detail, search/navigation, mobile, print, dark/light, keyboard focus.
+- [ ] After changing JDK or build plugins, rechecked effective CSS variable names and site asset paths.
+- [ ] Protected accessibility/contrast and avoided injecting scripts or untrusted external CSS into docs.
 
-## 21. Tóm tắt
+## 21. Summary
 
-- **Thứ tự từ Javadoc:** stylesheet chính được nạp trước, các `--add-stylesheet` được nạp sau theo thứ tự đã kiểm chứng ở OpenJDK 24; `--main-stylesheet` thay stylesheet chính.
-- **Thứ tự từ CSS:** “rule đến sau thắng” chỉ đúng khi mọi yếu tố cascade ưu tiên cao hơn **đã bằng nhau**. Specificity, important, layers và scope có thể thay đổi kết quả.
-- **Chiến lược khuyến nghị:** giữ CSS mặc định và chỉnh **custom properties** qua `--add-stylesheet`, vì ít làm hỏng cấu trúc tài liệu hơn việc thay toàn bộ stylesheet.
-- **Quy trình kiểm chứng:** chạy code Java → sinh docs → kiểm tra HTML link order + CSS files → kiểm tra computed styles trên browser → kiểm tra accessibility và regression khi nâng JDK.
-- Các ví dụ **đã được kiểm chứng bằng OpenJDK 24**: Java stdout `Hello, Java 10!`; `javadoc -Werror -Xdoclint:all` exit 0; các file CSS được copy; link order main stylesheet → 01-brand → 02-overrides. Trình duyệt mới là nơi xác minh visual outcome chính xác.
+- **Javadoc ordering:** the primary stylesheet loads first, followed by `--add-stylesheet` entries in order as verified on OpenJDK 24; `--main-stylesheet` replaces the primary stylesheet.
+- **CSS ordering:** "later rule wins" holds only when all higher-priority cascade factors **already tie**. Specificity, `!important`, layers, and scope can change the outcome.
+- **Recommended strategy:** keep default CSS and adjust **custom properties** via `--add-stylesheet`, as it is far less likely to break doc structure than replacing the entire stylesheet.
+- **Verification workflow:** run Java code → generate docs → check HTML link order + CSS files → inspect computed styles in browser → verify accessibility and regressions on JDK upgrades.
+- The examples **were verified on OpenJDK 24**: Java stdout `Hello, Java 10!`; `javadoc -Werror -Xdoclint:all` exit 0; CSS files copied; link order main stylesheet → 01-brand → 02-overrides. The browser remains the place to verify exact visual outcomes.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-1. [Oracle Java 10 — javadoc tool options](https://docs.oracle.com/javase/10/tools/javadoc.htm) — xác nhận `--add-stylesheet`, `--main-stylesheet` đã được tài liệu hóa.
-2. [Oracle JDK 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html) — cú pháp và hành vi các tùy chọn hiện hành.
-3. [Oracle JDK 26 — The javadoc Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html) — đối chiếu bản phát hành mới.
-4. [Oracle Javadoc CSS Themes Guide (JDK 22)](https://docs.oracle.com/en/java/javase/22/javadoc/programmers-guide-javadoc-css-themes.html) — CSS custom properties, override so với replace.
-5. [MDN — Introduction to the CSS cascade](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Cascade/Introduction) — relevance, origin, importance, layers, specificity, scope và order.
-6. [MDN — CSS specificity](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Cascade/Specificity) — cách tính selector priority.
+1. [Oracle Java 10 — javadoc tool options](https://docs.oracle.com/javase/10/tools/javadoc.htm) — confirms `--add-stylesheet` and `--main-stylesheet` were documented.
+2. [Oracle JDK 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html) — syntax and behavior of current options.
+3. [Oracle JDK 26 — The javadoc Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html) — cross-check for newer release.
+4. [Oracle Javadoc CSS Themes Guide (JDK 22)](https://docs.oracle.com/en/java/javase/22/javadoc/programmers-guide-javadoc-css-themes.html) — CSS custom properties, overriding vs. replacing.
+5. [MDN — Introduction to the CSS cascade](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Cascade/Introduction) — relevance, origin, importance, layers, specificity, scope, and order.
+6. [MDN — CSS specificity](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Cascade/Specificity) — calculating selector priority.
 7. [MDN — CSS cascade layers](https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Styling_basics/Cascade_layers) — normal/important layer ordering.
-8. [MDN — CSS `@import`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/%40import) — imported stylesheet và file URL resolution.
-9. [WHATWG HTML — The `link` element](https://html.spec.whatwg.org/multipage/semantics.html#the-link-element) — HTML liên kết external stylesheets.
-10. [W3C CSS Cascading and Inheritance](https://www.w3.org/TR/css-cascade-5/) — chuẩn CSS cascade.
+8. [MDN — CSS `@import`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/%40import) — imported stylesheets and file URL resolution.
+9. [WHATWG HTML — The `link` element](https://html.spec.whatwg.org/multipage/semantics.html#the-link-element) — HTML linking external stylesheets.
+10. [W3C CSS Cascading and Inheritance](https://www.w3.org/TR/css-cascade-5/) — CSS cascade specification.
 
-**Kết luận:** muốn kiểm soát kiểu dáng Javadoc, hãy **kiểm tra thứ tự `<link>` mà doclet thật sự sinh ra**, bổ sung CSS qua **`--add-stylesheet`**, và áp dụng đầy đủ **CSS cascade** trước khi kết luận rule nào ghi đè. Một file được liên kết sau chỉ thắng rule trước khi những yếu tố như `!important`, layer, specificity và scoping không còn phân biệt. Đây là cách tạo theme ít lỗi và bảo trì được khi nâng JDK.
+**Conclusion:** to control Javadoc styling, **inspect the `<link>` order actually generated by the doclet**, add CSS via **`--add-stylesheet`**, and apply the full **CSS cascade** before concluding which rule overrides. A file linked later only beats an earlier rule when factors such as `!important`, layers, specificity, and scoping do not differentiate them. This is how to build themes that are low-error and maintainable across JDK upgrades.

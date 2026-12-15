@@ -1,26 +1,26 @@
-# Cấu hình mã nguồn, tài nguyên và encoding nhất quán
+# Configuring Consistent Source Code, Resources, and Encoding
 
-Một dự án Java 21 cần đọc và ghi văn bản giống nhau trên máy lập trình viên, máy build và môi trường chạy. Nếu IDE lưu mã nguồn theo UTF-8 nhưng compiler đọc theo charset khác, hoặc build xử lý tài nguyên theo một encoding còn ứng dụng đọc theo encoding khác, chữ có dấu có thể bị lỗi dù logic chương trình hoàn toàn đúng.
+A Java 21 project must read and write text identically across developer machines, build servers, and runtime environments. If the IDE saves source files in UTF-8 while the compiler reads them using another charset, or if the build processes resources with one encoding while the application reads them with another, accented characters can be corrupted even when the program logic is completely correct.
 
-Quy ước nên dùng cho dự án mới là **UTF-8 cho mã nguồn và tài nguyên văn bản**. Hãy khai báo quy ước này ở editor, compiler, build tool và các điểm đọc/ghi dữ liệu. Mỗi lớp cấu hình giải quyết một phần khác nhau; cấu hình charset cho compiler không tự động cấu hình cách ứng dụng đọc file lúc chạy.
+The convention to follow for new projects is **UTF-8 for source code and text resources**. Declare this convention in the editor, compiler, build tool, and data read/write boundaries. Each configuration layer handles a different part; configuring the compiler charset does not automatically configure how the application reads files at runtime.
 
-## 1. Phân biệt các vị trí cần cấu hình
+## 1. Distinguishing Places That Require Configuration
 
-Encoding là quy tắc chuyển đổi giữa chuỗi byte được lưu trữ và ký tự Unicode mà chương trình xử lý. Trong một dự án Java, cần phân biệt ít nhất ba luồng:
+Encoding is the rule for converting between stored byte sequences and the Unicode characters a program processes. In a Java project, distinguish at least three streams:
 
-| Luồng dữ liệu | Thành phần xử lý | Điều cần thống nhất |
+| Data Stream | Processing Component | What Must Be Aligned |
 |---|---|---|
-| Mã nguồn (.java) | Editor và Java compiler | Editor lưu UTF-8; compiler giải mã source bằng UTF-8 |
-| Tài nguyên văn bản như .properties, .json, .xml, .sql, .txt | Build tool và ứng dụng | Build filtering và mã đọc tài nguyên phải dùng đúng encoding của file |
-| Dữ liệu bên ngoài như file người dùng, HTTP hoặc message | API I/O và giao thức | Chọn charset theo hợp đồng dữ liệu; không đoán từ máy đang chạy |
+| Source code (.java) | Editor and Java compiler | Editor saves UTF-8; compiler decodes sources using UTF-8 |
+| Text resources such as .properties, .json, .xml, .sql, .txt | Build tool and application | Build filtering and resource-reading code must use the file's actual encoding |
+| External data such as user files, HTTP, or messages | I/O and protocol APIs | Choose charset per the data contract; do not guess from the host machine |
 
-Tệp nhị phân như ảnh, PDF hoặc file nén không phải tài nguyên văn bản. Không áp dụng bộ lọc thay thế chuỗi hoặc xử lý encoding văn bản lên các tệp này.
+Binary files such as images, PDFs, or archives are not text resources. Do not apply string-replacement filtering or text encoding transformations to these files.
 
-## 2. Chọn UTF-8 làm quy ước chung
+## 2. Standardizing on UTF-8
 
-UTF-8 biểu diễn đầy đủ Unicode và phù hợp với mã nguồn có tiếng Việt, tên, thông báo và dữ liệu đa ngôn ngữ. Lưu các tệp văn bản bằng UTF-8 ngay từ editor để tránh việc chuyển đổi qua lại giữa nhiều bảng mã.
+UTF-8 represents all of Unicode and handles source code containing Vietnamese text, names, messages, and multilingual data properly. Save text files as UTF-8 directly in the editor to avoid converting back and forth between character encodings.
 
-Từ JDK 18, UTF-8 là charset mặc định của các Java SE API trên các hệ điều hành; vì vậy Java 21 cũng mặc định UTF-8 khi gọi các API sử dụng default charset. Có thể kiểm tra giá trị runtime bằng:
+Since JDK 18, UTF-8 is the default charset for Java SE APIs across operating systems; therefore, Java 21 also defaults to UTF-8 when calling APIs that rely on the default charset. You can inspect the runtime value with:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -32,13 +32,13 @@ public class CharsetInfo {
 }
 ~~~
 
-Default charset giúp hành vi của Java 21 nhất quán hơn giữa các máy, nhưng không thay thế việc khai báo encoding tại ranh giới dữ liệu. Một file do hệ thống khác tạo ra vẫn có thể dùng charset riêng; giao thức hoặc định dạng file mới là căn cứ để giải mã. Luồng **System.out** và **System.err** cũng có quy tắc encoding của console riêng, vì vậy lỗi hiển thị ở terminal không nhất thiết có nghĩa file nguồn bị sai.
+The default charset makes Java 21 behavior more consistent across machines, but it does not replace declaring encoding at data boundaries. A file produced by an external system may still use its own charset; the protocol or file format determines how to decode it. The **System.out** and **System.err** streams also have their own console encoding rules, so terminal display issues do not necessarily mean the source file is wrong.
 
-Không dùng thay đổi thuộc tính hệ thống **file.encoding** như cách sửa encoding cho từng dự án. Hãy cấu hình compiler và API I/O ngay tại nơi sử dụng để quy ước được thể hiện rõ trong mã nguồn và build.
+Do not rely on modifying the **file.encoding** system property as a per-project encoding fix. Configure the compiler and I/O APIs directly at the point of use so the convention is explicit in the source code and build.
 
-## 3. Cấu hình editor và mã nguồn
+## 3. Configuring the Editor and Source Files
 
-Trong IDE, đặt encoding của project và các tệp văn bản là UTF-8. Khi làm việc nhóm, nên lưu quy ước này trong **.editorconfig** để các editor hỗ trợ EditorConfig áp dụng cùng thiết lập:
+In the IDE, set project and text file encoding to UTF-8. When working in a team, store this convention in **.editorconfig** so editors supporting EditorConfig apply the same settings:
 
 ~~~ini
 root = true
@@ -49,21 +49,21 @@ end_of_line = lf
 insert_final_newline = true
 ~~~
 
-**charset** xác định encoding; **end_of_line** chỉ quy định ký tự kết thúc dòng. Hai thiết lập giải quyết hai vấn đề khác nhau. Quy tắc line ending giúp diff ổn định giữa Windows, macOS và Linux, nhưng không chuyển một file từ bảng mã này sang bảng mã khác.
+**charset** specifies the encoding; **end_of_line** only defines the line-ending character. These two settings solve different problems. Line-ending rules keep diffs clean across Windows, macOS, and Linux, but they do not convert a file from one character encoding to another.
 
-### Biên dịch trực tiếp bằng javac
+### Compiling Directly with `javac`
 
-Tùy chọn **-encoding** chỉ định charset để compiler đọc các file .java. Tùy chọn **--release** xác định phiên bản ngôn ngữ, bytecode và API Java mục tiêu. Với dự án Java 21, có thể cấu hình cả hai:
+The **-encoding** option specifies the charset the compiler uses to read `.java` files. The **--release** option specifies the target Java language, bytecode, and API version. For a Java 21 project, configure both:
 
 ~~~bash
 javac --release 21 -encoding UTF-8 -d out src/main/java/com/example/Main.java
 ~~~
 
-Nếu bỏ **-encoding**, **javac** dùng default charset của môi trường compiler. Khai báo UTF-8 trực tiếp giúp lệnh build diễn đạt rõ quy ước của repository và tránh phụ thuộc vào cấu hình máy.
+If **-encoding** is omitted, **javac** uses the compiler environment's default charset. Specifying UTF-8 explicitly makes the build command express the repository's convention clearly and avoids relying on machine configuration.
 
-## 4. Cấu hình Maven
+## 4. Configuring Maven
 
-Với Maven, khai báo **project.build.sourceEncoding** là UTF-8. Maven Compiler Plugin dùng thuộc tính này làm encoding mặc định cho compiler; Maven Resources Plugin cũng dùng nó khi xử lý tài nguyên được filtering. Đồng thời đặt **maven.compiler.release** để build nhắm đúng Java 21.
+With Maven, set **project.build.sourceEncoding** to UTF-8. The Maven Compiler Plugin uses this property as the default compiler encoding; the Maven Resources Plugin also uses it when processing filtered resources. Also set **maven.compiler.release** so the build targets Java 21 accurately.
 
 ~~~xml
 <properties>
@@ -85,13 +85,13 @@ Với Maven, khai báo **project.build.sourceEncoding** là UTF-8. Maven Compile
 </build>
 ~~~
 
-Việc khai báo rõ **encoding** trong compiler plugin làm cho cấu hình source dễ đọc khi xem riêng phần plugin. Thuộc tính **project.build.sourceEncoding** vẫn cần thiết vì nó là quy ước chung mà các plugin xử lý văn bản của Maven có thể sử dụng.
+Explicitly declaring **encoding** in the compiler plugin makes the source configuration clear when reading the plugin section on its own. The **project.build.sourceEncoding** property is still required because it is the shared convention used by Maven text-processing plugins.
 
-Nếu dự án bật resource filtering để thay placeholder trong file cấu hình, hãy giữ encoding của tài nguyên đồng nhất với UTF-8. Với trường hợp một nhóm tài nguyên thực sự có encoding riêng, cấu hình riêng cho nhóm đó và ghi lại lý do; không đổi encoding toàn dự án để xử lý một file ngoại lệ.
+If the project enables resource filtering to substitute placeholders in configuration files, keep resource encoding aligned with UTF-8. When a specific set of resources genuinely uses a different encoding, configure that group separately and document why; do not change the project-wide encoding to handle an exceptional file.
 
-## 5. Cấu hình Gradle
+## 5. Configuring Gradle
 
-Gradle Java Toolchain chọn JDK dùng cho các tác vụ compile, test và Javadoc. **options.release** giới hạn việc biên dịch theo Java 21, còn **options.encoding** xác định cách đọc source file. Có thể cấu hình trong **build.gradle.kts**:
+Gradle Java Toolchain selects the JDK for compile, test, and Javadoc tasks. **options.release** restricts compilation to Java 21, while **options.encoding** specifies how source files are read. You can configure this in **build.gradle.kts**:
 
 ~~~kotlin
 plugins {
@@ -114,13 +114,13 @@ tasks.processResources {
 }
 ~~~
 
-**filteringCharset** quy định charset Gradle dùng khi đọc và ghi file có áp dụng filtering. Nếu tài nguyên chỉ được sao chép nguyên trạng và không qua bộ lọc, thao tác copy không cần giải mã rồi mã hóa lại nội dung. Khi dùng **filter**, **expand** hoặc một phép biến đổi văn bản, hãy đặt **filteringCharset** rõ ràng để kết quả không phụ thuộc default charset của JVM đang chạy Gradle.
+**filteringCharset** specifies the charset Gradle uses when reading and writing files during filtering. If resources are simply copied verbatim without filtering, the copy operation does not decode and re-encode the content. When using **filter**, **expand**, or another text transformation, set **filteringCharset** explicitly so results do not depend on the default charset of the JVM running Gradle.
 
-Với dự án dùng Groovy DSL (**build.gradle**), các thuộc tính tương ứng cũng có thể đặt trong **java**, **tasks.withType(JavaCompile)** và **tasks.processResources**; tên cấu hình vẫn là **languageVersion**, **options.encoding**, **options.release** và **filteringCharset**.
+For projects using Groovy DSL (**build.gradle**), the corresponding properties are likewise placed in **java**, **tasks.withType(JavaCompile)**, and **tasks.processResources**; the setting names remain **languageVersion**, **options.encoding**, **options.release**, and **filteringCharset**.
 
-## 6. Đọc và ghi văn bản rõ charset trong Java 21
+## 6. Reading and Writing Text with Explicit Charsets in Java 21
 
-Khi ứng dụng làm việc với file hoặc byte stream, chỉ định charset tại API I/O. Ví dụ dưới đây đọc và ghi file UTF-8:
+When the application works with files or byte streams, specify the charset in the I/O API. The example below reads and writes a UTF-8 file:
 
 ~~~java
 import java.io.IOException;
@@ -144,16 +144,16 @@ public class TextFileExample {
 }
 ~~~
 
-**StandardCharsets.UTF_8** là hằng số có sẵn trong JDK, tránh lỗi gõ sai tên charset và không cần tra cứu charset bằng chuỗi. Với **InputStream**, dùng **InputStreamReader** có truyền charset; với **OutputStream**, dùng **OutputStreamWriter** có truyền charset. Không nên để việc chuyển đổi byte sang ký tự phụ thuộc ngầm vào default charset khi đọc dữ liệu từ hệ thống khác.
+**StandardCharsets.UTF_8** is a constant built into the JDK, avoiding charset name typos and string lookups. With **InputStream**, use **InputStreamReader** with an explicit charset; with **OutputStream**, use **OutputStreamWriter** with an explicit charset. Avoid letting byte-to-character conversion rely implicitly on the default charset when reading data from external systems.
 
-### Lưu ý riêng với java.util.Properties
+### Special Note for `java.util.Properties`
 
-Hai overload của **Properties.load** có hợp đồng encoding khác nhau:
+The two overloads of **Properties.load** have different encoding contracts:
 
-- **load(InputStream)** diễn giải byte theo ISO-8859-1.
-- **load(Reader)** nhận ký tự đã được giải mã; ứng dụng kiểm soát charset khi tạo **Reader**.
+- **load(InputStream)** interprets bytes as ISO-8859-1.
+- **load(Reader)** accepts decoded characters; the application controls the charset when creating the **Reader**.
 
-Nếu file .properties được lưu bằng UTF-8 và được đọc trực tiếp bằng **Properties**, hãy dùng **Reader**:
+If a `.properties` file is saved in UTF-8 and read directly via **Properties**, use **Reader**:
 
 ~~~java
 import java.io.IOException;
@@ -177,51 +177,51 @@ public class PropertiesExample {
 }
 ~~~
 
-Không giả định mọi API đọc .properties đều có cùng quy tắc. Hãy kiểm tra overload đang dùng và định dạng đầu vào; nếu gọi **load(InputStream)** với nội dung UTF-8 có ký tự ngoài ISO-8859-1, giá trị đọc được có thể bị sai.
+Do not assume every API reading `.properties` files follows the same rule. Check which overload is used and what the input format is; calling **load(InputStream)** on UTF-8 content containing characters outside ISO-8859-1 can produce corrupted values.
 
-## 7. Kiểm tra tính nhất quán trong nhóm và CI
+## 7. Checking Consistency Across the Team and CI
 
-Một cấu hình chỉ thực sự hữu ích khi được áp dụng trong cả môi trường phát triển và pipeline:
+A configuration is only truly effective when applied in both development environments and the pipeline:
 
-1. Lưu file .java và tài nguyên văn bản bằng UTF-8 trong editor.
-2. Đưa **.editorconfig** vào repository và kiểm tra encoding của project trong IDE.
-3. Đặt encoding cho compiler và resource filtering trong build file.
-4. Dùng JDK 21 toolchain hoặc cấu hình JDK 21 tương ứng trong CI; không để mỗi máy tự chọn compiler khác nhau.
-5. Thêm một chuỗi kiểm thử có tiếng Việt, ví dụ **Xin chào, thế giới!**, vào test đọc/ghi tài nguyên để phát hiện lỗi giải mã.
-6. Kiểm tra nội dung tài nguyên sau bước filtering hoặc đóng gói khi dự án có biến đổi tài nguyên.
+1. Save `.java` files and text resources as UTF-8 in the editor.
+2. Commit **.editorconfig** to the repository and verify project encoding in the IDE.
+3. Configure encoding for both the compiler and resource filtering in the build file.
+4. Use a JDK 21 toolchain or matching JDK 21 setup in CI; do not let different machines pick different compilers.
+5. Add a test string containing Vietnamese characters, such as **Xin chào, thế giới!**, to resource read/write tests to catch decoding errors.
+6. Verify resource contents after filtering or packaging when the project transforms resources.
 
-Có thể xem các thuộc tính JVM trong lúc chạy bằng:
+You can inspect JVM properties at runtime with:
 
 ~~~bash
 java -XshowSettings:properties -version
 ~~~
 
-Tìm thuộc tính **file.encoding** trong kết quả để kiểm tra default charset. Đây là thông tin chẩn đoán runtime; cấu hình build vẫn cần thể hiện rõ UTF-8 để compiler và bước xử lý tài nguyên có hợp đồng riêng.
+Look for the **file.encoding** property in the output to check the default charset. This is runtime diagnostic information; the build configuration must still state UTF-8 explicitly so the compiler and resource-processing steps have their own clear contract.
 
-## 8. Nhận diện lỗi encoding thường gặp
+## 8. Identifying Common Encoding Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | How to Fix |
 |---|---|---|
-| Compiler báo ký tự không hợp lệ hoặc không thể ánh xạ | Source file lưu bằng charset khác với charset compiler đang dùng | Lưu source thành UTF-8 và đặt **-encoding UTF-8** hoặc **options.encoding = "UTF-8"** |
-| Tiếng Việt trong resource bị biến thành ký tự lạ sau build | Resource filtering dùng charset khác với encoding file gốc | Cấu hình **project.build.sourceEncoding** hoặc **filteringCharset** là UTF-8 |
-| File đọc bằng Java bị sai dấu | Charset ở API đọc không khớp encoding thực của file | Chọn charset theo hợp đồng của file và truyền rõ vào API |
-| **Properties** đọc sai giá trị tiếng Việt | Dùng **load(InputStream)** cho file UTF-8 | Dùng **load(Reader)** với Reader UTF-8, hoặc bảo đảm đầu vào đúng hợp đồng ISO-8859-1 |
-| Terminal hiển thị sai nhưng nội dung file vẫn đúng | Charset của console không trùng với encoding của dữ liệu | Kiểm tra cấu hình terminal và console; không vội chuyển mã source file |
+| Compiler reports illegal or unmappable characters | Source file was saved with a different charset than the compiler expects | Save sources as UTF-8 and set **-encoding UTF-8** or **options.encoding = "UTF-8"** |
+| Vietnamese characters in resources turn into garbled text after build | Resource filtering uses a different charset than the original file encoding | Configure **project.build.sourceEncoding** or **filteringCharset** to UTF-8 |
+| Files read by Java show corrupted diacritics | Charset in the reading API does not match the file's actual encoding | Select the charset matching the file contract and pass it explicitly to the API |
+| **Properties** reads Vietnamese values incorrectly | Using **load(InputStream)** on a UTF-8 file | Use **load(Reader)** with a UTF-8 Reader, or ensure the input follows the ISO-8859-1 contract |
+| Terminal displays garbled text, though file content is intact | Console charset does not match the data's encoding | Check terminal and console configuration; do not hastily re-encode source files |
 
-Không sửa lỗi bằng cách chuyển đổi encoding lặp đi lặp lại trên cùng một file. Trước tiên xác định byte của file đang được tạo ra theo encoding nào, thành phần nào giải mã byte đó và cấu hình hiện tại của thành phần ấy.
+Do not try to fix errors by repeatedly converting the encoding of the same file. First determine which encoding produced the file's bytes, which component decodes those bytes, and what that component's current configuration is.
 
-## 9. Checklist cấu hình
+## 9. Configuration Checklist
 
-- [ ] Source .java được lưu bằng UTF-8.
-- [ ] Editor và IDE dùng UTF-8 cho project.
-- [ ] Compiler được cấu hình **-encoding UTF-8** hoặc tùy chọn tương đương.
-- [ ] Build nhắm Java 21 bằng toolchain và/hoặc **--release 21**.
-- [ ] Resource filtering dùng UTF-8.
-- [ ] API đọc/ghi dữ liệu bên ngoài chỉ định charset theo định dạng hoặc giao thức.
-- [ ] Các file .properties được đọc bằng overload phù hợp với encoding thực tế.
-- [ ] CI kiểm tra build trên JDK 21 và có test với nội dung tiếng Việt.
+- [ ] `.java` source files are saved as UTF-8.
+- [ ] Editor and IDE use UTF-8 for the project.
+- [ ] Compiler is configured with **-encoding UTF-8** or the equivalent option.
+- [ ] Build targets Java 21 via a toolchain and/or **--release 21**.
+- [ ] Resource filtering uses UTF-8.
+- [ ] APIs reading/writing external data specify charsets according to the format or protocol.
+- [ ] `.properties` files are read using the overload matching their actual encoding.
+- [ ] CI tests the build on JDK 21 and includes tests with Vietnamese text.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: Charset](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/Charset.html)
 - [Java SE 21: javac command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html)

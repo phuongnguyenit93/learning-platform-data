@@ -1,24 +1,24 @@
-# Xây tài nguyên giả lập để kiểm chứng thứ tự và lỗi đóng (AutoCloseable)
+# Building a Mock Resource to Verify Close Order and Close Failures (AutoCloseable)
 
-> **Chủ đề:** Thực hành tự xây một tài nguyên `AutoCloseable` có thể ghi lại thứ tự cấp phát/giải phóng và chủ động phát sinh lỗi. Dùng nó để kiểm chứng trực tiếp quy tắc `try-with-resources` trong Java 17+: mở từ trái sang phải, đóng từ phải sang trái, đóng trước `catch`/`finally`, giữ ngoại lệ chính và ghi nhận lỗi đóng bằng `getSuppressed()`. Cú pháp bắt đầu từ Java 7 nhưng **vẫn là cơ chế chuẩn của Java hiện đại**, không phải API legacy.
+> **Topic:** Hands-on construction of an `AutoCloseable` resource that can record allocation/release order and deliberately trigger errors. Use it to directly verify `try-with-resources` rules in Java 17+: open left to right, close right to left, close before `catch`/`finally`, preserve the primary exception, and record close errors via `getSuppressed()`. The syntax started in Java 7 but **remains a standard mechanism of modern Java**, not a legacy API.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tự viết một class implements `AutoCloseable` với phương thức `close()` quan sát được.
-2. Thiết kế **event log có thứ tự** thay vì chỉ dựa vào console hoặc thời gian thực.
-3. Mô phỏng lỗi ở **ba vị trí riêng**: khi cấp phát, trong thân `try` và khi đóng.
-4. Dự đoán **loại ngoại lệ chính (primary)**, danh sách **suppressed exceptions** và thứ tự của chúng.
-5. Viết các **assertions** để một kết quả sai làm chương trình test thất bại, không chỉ in dòng “có vẻ đúng”.
-6. Xác định bẫy ownership và vòng đời: đóng trùng, khởi tạo ngoài header, resource chưa được tạo thành công, `return` sớm, `catch`/`finally` và lỗi khi `close()`.
-7. Chuyển cùng chiến lược kiểm chứng sang unit test cho file, channel, JDBC hoặc session tự định nghĩa mà **không cần mở các tài nguyên bên ngoài chỉ để test ngữ nghĩa đóng**.
+1. Write a class implementing `AutoCloseable` with an observable `close()` method.
+2. Design an **ordered event log** instead of relying solely on console output or wall-clock time.
+3. Simulate errors in **three distinct places**: during allocation, inside the `try` body, and during closing.
+4. Predict the **primary exception type**, the **suppressed exceptions** list, and their order.
+5. Write **assertions** so an incorrect result makes the test program fail, rather than just printing lines that "look right".
+6. Identify ownership and lifecycle pitfalls: duplicate close, initialization outside the header, resources not successfully created, early `return`, `catch`/`finally`, and errors during `close()`.
+7. Transfer the same verification strategy to unit tests for files, channels, JDBC, or custom sessions **without opening external resources just to test closing semantics**.
 
-Cách làm: tạo một lớp giả lập `Probe`. Mỗi lần mở, làm việc hoặc đóng, lớp ghi một chuỗi vào `List<String>`. Một số instance được cấu hình để `close()` ném `IOException` có thể dự đoán. Mọi kịch bản sẽ được chạy riêng và đối chiếu **chính xác** với thứ tự mong đợi.
+Approach: create a mock class `Probe`. On every open, work, or close, it appends a string to a `List<String>`. Some instances are configured so `close()` throws a predictable `IOException`. Every scenario will be run separately and compared **exactly** against the expected order.
 
-## 2. Cơ chế Java mà phép thử phải chứng minh
+## 2. Java mechanics the test must prove
 
-Cấu trúc nhiều tài nguyên:
+Multi-resource structure:
 
 ```java
 try (
@@ -30,7 +30,7 @@ try (
 }
 ```
 
-Đây là **snippet minh họa**, `Resource` và các helper phải là class/method do ứng dụng định nghĩa. Khi mọi bước đều thành công, ngôn ngữ bảo đảm trình tự tương đương:
+This is an **illustrative snippet**; `Resource` and the helpers must be application-defined classes/methods. When all steps succeed, the language guarantees a sequence equivalent to:
 
 ```text
 acquire first
@@ -42,55 +42,55 @@ close second
 close first
 ```
 
-Lý do: danh sách trong header được **khởi tạo từ trái sang phải**, nhưng việc cleanup được thực hiện **theo thứ tự ngược**, giống ngăn xếp LIFO (*last in, first out*).
+Reason: entries in the header are **initialized from left to right**, whereas cleanup executes **in reverse order**, like a LIFO (*last in, first out*) stack.
 
-Tài nguyên phải có kiểu triển khai `AutoCloseable`. Phương thức được sử dụng để dọn dẹp là `close()`. Khi thân `try` kết thúc bình thường, ném ngoại lệ hoặc gặp `return`, Java vẫn cố đóng những tài nguyên đã khởi tạo thành công, trừ các tình huống kết thúc bất thường nằm ngoài bảo đảm thực thi thông thường (chẳng hạn tiến trình bị cưỡng bức dừng).
+Resources must have a type implementing `AutoCloseable`. The method used for cleanup is `close()`. Whether the `try` body finishes normally, throws an exception, or hits `return`, Java still attempts to close the successfully initialized resources, barring abnormal termination outside normal execution guarantees (such as the process being forcibly killed).
 
-### 2.1. Tại sao cần mô phỏng lỗi?
+### 2.1. Why simulate errors?
 
-Chỉ kiểm tra một đường “không lỗi” **chưa đủ** để biết code quản lý tài nguyên đúng. Một hệ thống cần biết:
+Testing only an "error-free" path is **not enough** to know resource-management code is correct. A system needs to know:
 
-- B.close ném lỗi thì A.close có còn được gọi không? **Có, Java vẫn cố đóng A.**
-- Thân try ném lỗi và B.close cũng ném thì caller nhận lỗi nào? **Lỗi thân try là primary**, B.close trở thành suppressed.
-- Thân try bình thường nhưng B.close và A.close đều lỗi thì sao? **B.close là primary**, A.close là suppressed.
-- Mở A thành công, mở B thất bại thì A có bị bỏ quên không? **Không, A được đóng**, nếu A được đăng ký thành công trong header.
-- Có `return` sớm, hay vào `catch`/`finally`, thì close chạy khi nào? **Trước khi trả kết quả ra caller và trước các nhánh catch/finally gắn với statement ấy.**
+- If `B.close` throws an error, is `A.close` still called? **Yes, Java still attempts to close A.**
+- If the `try` body throws an error and `B.close` also throws, which error does the caller receive? **The `try` body error is primary**, and `B.close` becomes suppressed.
+- What if the `try` body is normal yet both `B.close` and `A.close` fail? **`B.close` is primary**, and `A.close` is suppressed.
+- If opening A succeeds and opening B fails, is A forgotten? **No, A is closed**, provided A was successfully registered in the header.
+- With an early `return`, or entering `catch`/`finally`, when does close run? **Before returning the result to the caller and before the `catch`/`finally` branches attached to that statement.**
 
-Các câu trên là những mệnh đề **có thể biến thành assertions thực thi được**. Đây chính là mục tiêu của tài nguyên giả lập.
+The statements above are claims **that can be turned into executable assertions**. That is the exact goal of a mock resource.
 
-## 3. Thiết kế một `Probe` có thể quan sát và gây lỗi có kiểm soát
+## 3. Designing an observable `Probe` with controlled failure
 
-Một đối tượng giả lập nên có những thành phần sau:
+A mock object should have these components:
 
-| Thành phần | Tác dụng trong phép thử |
+| Component | Purpose in the test |
 | --- | --- |
-| `name` | Phân biệt A, B, C; không phụ thuộc ID ngẫu nhiên |
-| `events: List<String>` | Lưu thứ tự sự kiện chính xác |
-| `failClose` | Bật/tắt việc `close()` ném lỗi theo từng instance |
-| `closed` | Phát hiện việc gọi `close()` lặp |
-| Constructor | Ghi `open:A`, `open:B`… khi tạo thành công |
-| `close()` | Ghi `close:A`… rồi tùy chọn ném `IOException` |
-| Factory `acquire(...)` | Ghi `acquire:A`, mô phỏng lỗi mở **trước khi** trả resource |
-| `checkEvents(...)` | So sánh danh sách sự kiện thực tế và dự kiến |
-| `checkFailure(...)` | Kiểm tra loại, message và thứ tự suppressed exceptions |
+| `name` | Distinguishes A, B, C; does not depend on random IDs |
+| `events: List<String>` | Records exact event ordering |
+| `failClose` | Toggles whether `close()` throws an error per instance |
+| `closed` | Detects repeated `close()` calls |
+| Constructor | Records `open:A`, `open:B`... upon successful creation |
+| `close()` | Records `close:A`... then optionally throws `IOException` |
+| Factory `acquire(...)` | Records `acquire:A`, simulates open failure **before** returning the resource |
+| `checkEvents(...)` | Compares actual vs. expected event lists |
+| `checkFailure(...)` | Verifies primary type, message, and order of suppressed exceptions |
 
-### 3.1. Vì sao dùng `List<String>`, không dùng thời gian?
+### 3.1. Why use `List<String>` instead of timestamps?
 
-`System.nanoTime()`, timestamps, thread scheduling hay log từ nhiều process có thể làm test khó tái lập và không chứng minh tốt thứ tự của **một luồng thực thi đồng bộ**. Trong demo này, tất cả chạy trong một thread, danh sách `ArrayList` ghi các sự kiện ngay khi xảy ra nên thứ tự trong list chính là thứ tự quan sát.
+`System.nanoTime()`, timestamps, thread scheduling, or logs from multiple processes can make tests flaky and fail to prove the order of **synchronous single-threaded execution**. In this demo, everything runs on one thread; an `ArrayList` records events immediately as they happen, so list order is the exact observed order.
 
-Mỗi kịch bản dùng **list mới**, để dữ liệu giữa hai test không trộn lẫn. Nội dung log là chuỗi cố định như `open:A`, `close:B`, không phụ thuộc filesystem, database, locale hoặc địa chỉ bộ nhớ.
+Each scenario uses a **fresh list** so data between tests never mixes. Log entries are fixed strings like `open:A`, `close:B`, independent of filesystem, database, locale, or memory addresses.
 
-### 3.2. Ghi nhận “đã cố đóng” khác “đóng thành công”
+### 3.2. Recording "attempted to close" differs from "closed successfully"
 
-Trong `close()`, event `close:A` được ghi **trước** khi ném lỗi. Do đó log chứng minh Java **đã gọi close**, không chứng minh tài nguyên ngoài đời thật đã được giải phóng hoàn toàn. Khi dùng API thực tế, `close()` có thể thất bại; ứng dụng phải phân tích loại exception và trạng thái tài nguyên thay vì kết luận “close đã chạy thì chắc chắn thành công”.
+Inside `close()`, the event `close:A` is recorded **before** throwing the error. Thus the log proves Java **called close**, not that a real-world resource was completely released. With real APIs, `close()` can fail; applications must analyze exception types and resource state rather than concluding "close ran so it definitely succeeded".
 
-### 3.3. Kiểm tra đóng trùng
+### 3.3. Checking for duplicate closes
 
-`AutoCloseable` **không bảo đảm mọi implementation đều cho phép close nhiều lần mà không có hậu quả**. Trong mock, lần `close()` thứ hai bị phát hiện bằng `closed` và ném `IllegalStateException`. Đây là lựa chọn thiết kế của **Probe**, nhằm giúp test phát hiện double-close. Không phải quy tắc rằng Java luôn ném đúng exception này khi đóng lặp một tài nguyên thật.
+`AutoCloseable` **does not guarantee every implementation allows closing multiple times without consequences**. In the mock, a second `close()` call is detected via `closed` and throws `IllegalStateException`. This is a design choice of **`Probe`** to help tests catch double-close. It is not a rule that Java always throws this exact exception when repeatedly closing a real resource.
 
-## 4. Chương trình đầy đủ: sáu kịch bản có assertions
+## 4. Complete program: six scenarios with assertions
 
-Chương trình sau **độc lập, chạy trên JDK 17+**, không cần thư viện kiểm thử bên ngoài. Nó bao gồm cả tài nguyên giả lập và bộ kiểm tra. Lưu toàn bộ vào tệp `ResourceLifecycleLab.java`.
+The following program is **standalone, runs on JDK 17+**, and requires no external testing libraries. It includes both the mock resource and the test suite. Save everything to `ResourceLifecycleLab.java`.
 
 ```java
 import java.io.IOException;
@@ -269,14 +269,14 @@ public class ResourceLifecycleLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 --release 17 ResourceLifecycleLab.java
 java ResourceLifecycleLab
 ```
 
-**Stdout chính xác** (đã kiểm tra bằng biên dịch và thực thi với JDK):
+**Exact stdout** (verified by compiling and executing with the JDK):
 
 ```text
 PASS normal: open:A | open:B | open:C | body | close:C | close:B | close:A
@@ -294,13 +294,13 @@ PASS return: open:A | open:B | return | close:B | close:A | caller:OK
 PASS catch-finally: open:A | open:B | body | close:B | close:A | catch | finally
 ```
 
-**Ý nghĩa chữ `PASS`:** Mỗi dòng `PASS` được in **sau khi `checkEvents` xác nhận sự kiện đúng từng vị trí**. Nếu thứ tự khác, hàm ném `AssertionError`, tiến trình không hoàn thành như trên. `checkFailure` còn xác nhận exception chính và danh sách suppressed. Đây là một phép thử thực thụ, không chỉ là minh họa in log.
+**Meaning of `PASS`:** Each `PASS` line is printed **after `checkEvents` confirms every event matches position by position**. If the order differs, the function throws `AssertionError` and execution does not finish as above. `checkFailure` also confirms the primary exception and suppressed list. This is a genuine test, not merely illustrative log printing.
 
-**Giới hạn của demo:** mọi tình huống giả lập đều có chuỗi thông báo cố định để dễ so sánh. Đối với exception từ API thật, không nên phụ thuộc tuyệt đối vào văn bản `getMessage()`, vì message có thể thay đổi theo driver, nền tảng hoặc phiên bản. Khi test hệ thống, hãy ưu tiên kiểm tra **type, trạng thái hợp đồng, cause và các side effect có ý nghĩa**; so message chỉ khi chính message là một phần của hợp đồng do bạn kiểm soát.
+**Demo limitation:** all simulated cases use fixed message strings for easy comparison. For exceptions from real APIs, do not rely strictly on `getMessage()` text, as messages can vary by driver, platform, or version. When testing systems, prefer checking **type, contract state, cause, and meaningful side effects**; compare messages only when the message itself is part of a contract you control.
 
-## 5. Đọc kết quả kịch bản 1: khởi tạo xuôi, đóng ngược
+## 5. Reading scenario 1 output: forward init, reverse close
 
-Kịch bản `normal()` tạo ba `Probe` trong cùng header:
+The `normal()` scenario creates three `Probe` instances in the same header:
 
 ```java
 try (Probe a = new Probe("A", events, false);
@@ -310,32 +310,32 @@ try (Probe a = new Probe("A", events, false);
 }
 ```
 
-Đây là **đoạn trích của chương trình đầy đủ ở mục 4**, không biên dịch độc lập. Các constructor thêm `open:A`, `open:B`, `open:C` vào log. Sau body, Java gọi `c.close()`, `b.close()`, `a.close()` đúng thứ tự ngược.
+This is an **excerpt from the full program in Section 4** and does not compile standalone. The constructors append `open:A`, `open:B`, `open:C` to the log. After the body, Java calls `c.close()`, `b.close()`, `a.close()` in exact reverse order.
 
-| Bước | Sự kiện | Giải thích |
+| Step | Event | Explanation |
 | --- | --- | --- |
-| 1 | `open:A` | Resource đầu được tạo |
-| 2 | `open:B` | Resource thứ hai được tạo |
-| 3 | `open:C` | Resource thứ ba được tạo |
-| 4 | `body` | Bắt đầu và hoàn tất công việc |
-| 5 | `close:C` | Đóng tài nguyên cuối khai báo |
-| 6 | `close:B` | Đóng tài nguyên ở giữa |
-| 7 | `close:A` | Đóng tài nguyên đầu khai báo |
+| 1 | `open:A` | First resource created |
+| 2 | `open:B` | Second resource created |
+| 3 | `open:C` | Third resource created |
+| 4 | `body` | Work begins and completes |
+| 5 | `close:C` | Last declared resource closed |
+| 6 | `close:B` | Middle resource closed |
+| 7 | `close:A` | First declared resource closed |
 
-**Điều test chứng minh:** chính sách LIFO, không phải thời điểm biến được dùng lần cuối. Nếu bạn đổi vị trí khai báo A và C, thứ tự mở và đóng tương ứng sẽ đổi. Việc dùng thử resource trong thân theo thứ tự khác **không tự thay đổi** thứ tự đóng đã được quy định bởi header.
+**What the test proves:** LIFO policy, not the time a variable was last used. If you swap the declaration positions of A and C, the open and close orders change accordingly. Using resources inside the body in a different order **does not change** the close order established by the header.
 
-## 6. Kịch bản 2: body lỗi, hai `close()` cũng lỗi
+## 6. Scenario 2: body fails, both `close()` calls also fail
 
-Trong `bodyFailure()`:
+In `bodyFailure()`:
 
-- A và B được tạo; cả hai `failClose = true`.
-- Body ném `IllegalStateException("body-failed")`.
-- Java đóng B trước; B.close ném `IOException("close-failed:B")`.
-- Java vẫn cố đóng A; A.close ném `IOException("close-failed:A")`.
-- Exception từ body được giữ làm **primary**.
-- Hai IOException do cleanup được lưu làm **suppressed**, theo thứ tự B rồi A.
+- A and B are created; both have `failClose = true`.
+- The body throws `IllegalStateException("body-failed")`.
+- Java closes B first; `B.close` throws `IOException("close-failed:B")`.
+- Java still attempts to close A; `A.close` throws `IOException("close-failed:A")`.
+- The exception from the body is preserved as **primary**.
+- The two cleanup `IOException`s are stored as **suppressed**, in order B then A.
 
-Phần quan sát:
+Observed output:
 
 ```text
 PASS body-error: open:A | open:B | body | close:B | close:A
@@ -344,33 +344,33 @@ suppressed=IOException:close-failed:B
 suppressed=IOException:close-failed:A
 ```
 
-### 6.1. Primary exception có ý nghĩa gì?
+### 6.1. What does primary exception mean?
 
-Primary là đối tượng `Throwable` chính được truyền đến handler ngoài. Trong trường hợp này, nó là `IllegalStateException` từ thân try. `close()` không thay thế đối tượng ấy bằng `IOException` đóng tài nguyên. Người chẩn đoán lỗi vẫn thấy nguyên nhân đầu tiên của công việc thất bại.
+Primary is the main `Throwable` object delivered to the outer handler. In this case, it is `IllegalStateException` from the `try` body. `close()` does not replace that object with a resource-closing `IOException`. Someone diagnosing the failure still sees the initial root cause of the failed work.
 
-`Throwable.getSuppressed()` trả mảng chứa các exception xảy ra **khi Java đóng resource trong lúc primary đã tồn tại**. Nhờ cơ chế này, một lỗi cleanup không âm thầm làm mất lỗi body.
+`Throwable.getSuppressed()` returns an array containing exceptions that occurred **when Java closed resources while a primary already existed**. Thanks to this mechanism, a cleanup error does not silently erase the body error.
 
-### 6.2. Tại sao vẫn tiếp tục đóng A khi B.close ném lỗi?
+### 6.2. Why continue closing A when `B.close` throws an error?
 
-Nếu dừng ngay tại B.close, A có thể vẫn giữ file/socket/connection. Java tiếp tục cố đóng các resource đã được khởi tạo và đăng ký, theo thứ tự ngược. Lỗi sau đó được ghi nhận dưới dạng suppressed nếu có primary.
+If it stopped right at `B.close`, A could still hold a file/socket/connection. Java continues attempting to close already initialized and registered resources in reverse order. Subsequent errors are recorded as suppressed if a primary exists.
 
-**Phân biệt:** log `close:A` chỉ chứng minh A.close đã được gọi. Trong test, `failClose = true` có nghĩa lời gọi cũng ném lỗi. Với resource thật, có những trường hợp cleanup chỉ giải phóng một phần; việc đóng đã được **thử**, không có nghĩa mọi handle đã được giải phóng thành công.
+**Distinction:** the `close:A` log entry only proves `A.close` was invoked. In the test, `failClose = true` means the call also threw an error. With real resources, cleanup can sometimes release only partially; closing was **attempted**, which does not mean every handle was successfully released.
 
-### 6.3. Suppressed khác cause
+### 6.3. Suppressed differs from cause
 
-- **`getCause()`** mô tả chuỗi nguyên nhân giữa các exception, thường được thiết lập khi wrap: `new DomainFailure("...", original)`.
-- **`getSuppressed()`** ghi những exception phụ phát sinh trong quá trình cleanup khi một primary đã tồn tại.
-- Trong kịch bản này, không có constructor wrap lỗi body; hai lỗi close nằm ở `getSuppressed()`, **không phải** `getCause()` của `IllegalStateException`.
+- **`getCause()`** describes a causal chain between exceptions, typically set when wrapping: `new DomainFailure("...", original)`.
+- **`getSuppressed()`** records secondary exceptions arising during cleanup when a primary already exists.
+- In this scenario, no constructor wrapped the body error; the two close errors live in `getSuppressed()`, **not** in `getCause()` of `IllegalStateException`.
 
-Đừng tìm lỗi close bằng cách chỉ duyệt `getCause()`. Với stack trace chuẩn, Java có thể hiện các dòng `Suppressed: ...` giúp phân biệt.
+Do not search for close errors by traversing only `getCause()`. In standard stack traces, Java prints `Suppressed: ...` lines to distinguish them.
 
-## 7. Kịch bản 3: body thành công nhưng các resource đóng thất bại
+## 7. Scenario 3: body succeeds, yet resources fail to close
 
-Trong `closeFailure()`, body chỉ ghi `body`, không ném exception. Sau đó:
+In `closeFailure()`, the body only records `body` and throws no exception. Afterward:
 
-1. B.close chạy trước và ném `IOException("close-failed:B")`. Vì chưa có primary từ body, lỗi đóng B trở thành **primary**.
-2. A.close vẫn được gọi và ném `IOException("close-failed:A")`; lỗi này trở thành **suppressed** của lỗi B.
-3. Handler ngoài nhận lỗi B, với A đính kèm.
+1. `B.close` runs first and throws `IOException("close-failed:B")`. Since there was no primary from the body, B's close error becomes **primary**.
+2. `A.close` is still called and throws `IOException("close-failed:A")`; this error becomes **suppressed** on B's error.
+3. The outer handler receives B's error, with A attached.
 
 ```text
 PASS close-error: open:A | open:B | body | close:B | close:A
@@ -378,13 +378,13 @@ primary=IOException:close-failed:B
 suppressed=IOException:close-failed:A
 ```
 
-**Điều đáng nhớ:** body không ném lỗi **không đồng nghĩa toàn bộ try-with-resources thành công**. Một phương thức có `return` dự kiến cũng có thể bị thay thế bằng exception từ `close()`; caller không nhất thiết nhận kết quả thành công nếu cleanup thất bại.
+**Important takeaway:** the body throwing no error **does not mean the entire try-with-resources succeeded**. A method with an expected `return` can also be replaced by an exception from `close()`; the caller does not necessarily receive a successful result if cleanup fails.
 
-Với file output, buffered writer, database cursor hoặc tài nguyên phải flush, lỗi từ close có thể rất quan trọng. Khi thiết kế dịch vụ, cần thống nhất liệu close failure có khiến toàn bộ thao tác được coi là thất bại hay không. `try-with-resources` báo lỗi theo luật ngôn ngữ; quyết định mức nghiệp vụ thuộc về ứng dụng.
+For output files, buffered writers, database cursors, or resources needing a flush, errors from close can be critical. When designing services, agree on whether a close failure marks the whole operation as failed. `try-with-resources` reports errors per language rules; business-level decisions belong to the application.
 
-## 8. Kịch bản 4: mở B lỗi, A đã mở vẫn được đóng
+## 8. Scenario 4: opening B fails, already-opened A is still closed
 
-`initializationFailure()` dùng factory `acquire`:
+`initializationFailure()` uses the `acquire` factory:
 
 ```java
 static Probe acquire(String name, List<String> events,
@@ -397,13 +397,13 @@ static Probe acquire(String name, List<String> events,
 }
 ```
 
-Đây là **đoạn trích từ chương trình đầy đủ**, ghi sự kiện `acquire` trước khi có thể ném. Trình tự trong test:
+This is an **excerpt from the full program**, logging the `acquire` event before potentially throwing. Sequence in the test:
 
-- `acquire("A", ..., false, true)` được gọi; A được tạo và ghi `open:A`.
-- `acquire("B", ..., true, false)` được gọi; ghi `acquire:B` rồi ném `IOException("open-failed:B")` **trước khi trả B**.
-- Java không chạy tiếp phép acquire C, và **không chạy body**.
-- A đã được khởi tạo thành công trong header, nên Java gọi A.close. A.close được cấu hình ném `IOException("close-failed:A")`.
-- Lỗi mở B là **primary**; lỗi đóng A là **suppressed**.
+- `acquire("A", ..., false, true)` is called; A is created and logs `open:A`.
+- `acquire("B", ..., true, false)` is called; it logs `acquire:B` and throws `IOException("open-failed:B")` **before returning B**.
+- Java does not run acquiring C, and **does not run the body**.
+- A was successfully initialized in the header, so Java calls `A.close`. `A.close` is configured to throw `IOException("close-failed:A")`.
+- The error opening B is **primary**; the error closing A is **suppressed**.
 
 ```text
 PASS init-error: acquire:A | open:A | acquire:B | close:A
@@ -411,28 +411,28 @@ primary=IOException:open-failed:B
 suppressed=IOException:close-failed:A
 ```
 
-**Không có `open:B`, `acquire:C` hoặc `body`:** đây là các điều cần test **không xảy ra**, chứ không chỉ test sự kiện có xảy ra. Chương trình đối chiếu toàn bộ list nên một sự kiện thừa sẽ làm test thất bại.
+**No `open:B`, `acquire:C`, or `body`:** these are things you must test **did not happen**, not just test events that did happen. The program checks the entire list, so an extra event fails the test.
 
-### 8.1. Nếu một constructor đã cấp phát nội bộ rồi mới thất bại?
+### 8.1. What if a constructor allocates internally and then fails?
 
-Giả sử một factory mở file descriptor rồi ném exception **trước khi trả lại đối tượng `AutoCloseable`**. Vì đối tượng chưa khởi tạo/được đăng ký thành công trong header, Java không thể tự nhận quyền quản lý nó. Factory/constructor phải có cơ chế dọn phần tài nguyên nội bộ đã cấp phát.
+Suppose a factory opens a file descriptor and then throws an exception **before returning the `AutoCloseable` object**. Because the object was not successfully constructed/registered in the header, Java cannot take over managing it. The factory/constructor must clean up the internal resources it already allocated.
 
-Vì thế hai tầng trách nhiệm khác nhau:
+Thus, two layers of responsibility differ:
 
-- `try-with-resources` đảm bảo đóng **các resource đã đăng ký thành công** trong header khi bước tiếp theo thất bại.
-- Mỗi factory/constructor phải đảm bảo **tự cleanup phần cấp phát dang dở của chính nó** nếu không thể trả về resource hoàn chỉnh.
+- `try-with-resources` guarantees closing **resources successfully registered** in the header when a later step fails.
+- Each factory/constructor must guarantee **cleaning up its own partial allocations** if it cannot return a complete resource.
 
-Đừng suy ra rằng đặt mọi `new SomeResource(...)` vào header tự xử lý được mọi tình huống rò rỉ trong constructor.
+Do not conclude that putting every `new SomeResource(...)` in the header automatically handles all leaks inside constructors.
 
-### 8.2. Tại sao nên acquire tài nguyên ngay trong header?
+### 8.2. Why acquire resources directly inside the header?
 
-Nếu mở A, B bên ngoài rồi mới viết `try (a; b)`, một lỗi khi tạo B xảy ra **trước khi** statement try-with-resources bắt đầu. A có thể bị bỏ quên. Khi các tài nguyên cùng thuộc một tác vụ, viết phép acquire trực tiếp trong header thường bảo vệ tốt đường lỗi khởi tạo từng phần.
+If you open A and B outside and then write `try (a; b)`, an error while creating B happens **before** the try-with-resources statement begins. A may be left behind. When resources belong to the same task, placing acquisitions directly in the header usually protects partial-initialization error paths well.
 
-Dạng `try (existingVariable)` chỉ hợp lệ từ Java 9 với biến `final` hoặc *effectively final*; đây vẫn là cú pháp hợp lệ trong Java hiện đại nhưng phải cẩn thận về **khoảng trống cleanup trước try**.
+The `try (existingVariable)` form is valid only since Java 9 for `final` or *effectively final* variables; it remains valid syntax in modern Java, but watch out for **the cleanup gap before `try`**.
 
-## 9. Kịch bản 5: `return` sớm vẫn phải đóng trước khi caller nhận giá trị
+## 9. Scenario 5: early `return` still closes before the caller receives the value
 
-Hàm `earlyReturn(...)` làm:
+The `earlyReturn(...)` method does:
 
 ```java
 static String earlyReturn(List<String> events) throws IOException {
@@ -444,7 +444,7 @@ static String earlyReturn(List<String> events) throws IOException {
 }
 ```
 
-Đây là **đoạn trích đã biên dịch được trong chương trình ở mục 4**, với `Probe` và các import đã có. Vì `Probe.close()` khai báo `throws IOException`, method khai báo `throws IOException` dù trong kịch bản này cả A và B được cấu hình đóng không lỗi.
+This is a **compilable excerpt from the program in Section 4**, with `Probe` and imports present. Because `Probe.close()` declares `throws IOException`, the method declares `throws IOException` even though in this scenario both A and B are configured to close without error.
 
 Stdout:
 
@@ -452,13 +452,13 @@ Stdout:
 PASS return: open:A | open:B | return | close:B | close:A | caller:OK
 ```
 
-Tại thời điểm method gặp `return "OK"`, Java vẫn cần thực hiện việc đóng B rồi A. Chỉ khi cleanup hoàn tất bình thường, caller mới nhận chuỗi và ghi `caller:OK`.
+At the moment the method reaches `return "OK"`, Java still must execute closing B then A. Only when cleanup finishes normally does the caller receive the string and record `caller:OK`.
 
-Trong chương trình thật, các lối thoát như `break`, `continue` hoặc một exception cũng dẫn đến cleanup theo quy tắc của try-with-resources. Trường hợp close ném exception có thể khiến `return` không hoàn tất như dự kiến; vì vậy không nên kiểm tra duy nhất “đã vào câu return” mà bỏ qua lỗi đóng.
+In real programs, exits like `break`, `continue`, or an exception also trigger cleanup per `try-with-resources` rules. If close throws an exception, `return` may not complete as expected; therefore do not test only "reached the return statement" while ignoring close errors.
 
-## 10. Kịch bản 6: `close()` chạy trước `catch` và `finally`
+## 10. Scenario 6: `close()` runs before `catch` and `finally`
 
-Đoạn code:
+Code snippet:
 
 ```java
 try (Probe a = new Probe("A", events, false);
@@ -472,70 +472,70 @@ try (Probe a = new Probe("A", events, false);
 }
 ```
 
-Đây là **đoạn trích trong method `catchFinally()` của chương trình đầy đủ**. Nó xác nhận chính xác:
+This is an **excerpt inside `catchFinally()` of the full program**. It confirms exactly:
 
 ```text
 PASS catch-finally: open:A | open:B | body | close:B | close:A | catch | finally
 ```
 
-Tức là:
+That means:
 
-- Thân try ném `IllegalArgumentException`.
-- Java đóng B, sau đó A.
-- **Chỉ sau đó** mới vào catch phù hợp.
-- `finally` của cùng statement chạy sau catch.
+- The `try` body throws `IllegalArgumentException`.
+- Java closes B, then A.
+- **Only afterward** does it enter the matching `catch`.
+- `finally` of the same statement runs after `catch`.
 
-Điều này quan trọng nếu bạn muốn ghi log trạng thái cleanup trong catch: tại thời điểm catch chạy, Java **đã thử** đóng các resource do statement quản lý.
+This matters if you want to log cleanup state inside `catch`: by the time `catch` runs, Java **has already attempted** to close the resources managed by the statement.
 
-**Không hiểu nhầm:** `finally` ở đây vẫn có thể ném exception mới và thay đổi đường thoát. Java không bảo đảm mọi logic trong finally là vô hại. Khi chỉ cần đóng `AutoCloseable`, thường không cần viết lại `close` thủ công trong finally.
+**Do not misunderstand:** `finally` here can still throw a new exception and alter the exit path. Java does not guarantee all logic in `finally` is harmless. When you only need to close an `AutoCloseable`, manually writing `close` in `finally` is usually unnecessary.
 
-## 11. Biên dịch, assertions và kiểm tra chất lượng
+## 11. Compilation, assertions, and quality checks
 
-### 11.1. Tại sao dùng `AssertionError` tự viết?
+### 11.1. Why use a custom `AssertionError`?
 
-Các hàm `checkEvents` và `checkFailure` chủ động ném `AssertionError` khi khác kỳ vọng. Chúng **không** dùng câu lệnh `assert` của Java, vốn phụ thuộc cờ bật assertions `-ea` khi chạy JVM. Vì thế chạy lệnh `java ResourceLifecycleLab` đã đủ để kiểm tra các điều kiện.
+`checkEvents` and `checkFailure` explicitly throw `AssertionError` when actual results differ from expectations. They **do not** use Java's `assert` statement, which depends on enabling `-ea` when running the JVM. Thus running `java ResourceLifecycleLab` suffices to verify all conditions.
 
-Trong dự án dùng JUnit 5, có thể đổi chúng thành `assertEquals`/`assertThrows`/`assertArrayEquals` và chạy bằng test runner, nhưng phần học này **không phụ thuộc thư viện kiểm thử ngoài JDK**. Kịch bản chạy lặp lại được ở môi trường có JDK 17+.
+In projects using JUnit 5, you can replace them with `assertEquals`/`assertThrows`/`assertArrayEquals` and run via a test runner, yet this lesson **does not depend on testing libraries outside the JDK**. Scenarios are reproducibly runnable in any JDK 17+ environment.
 
-### 11.2. Những điều assertion đang chứng minh
+### 11.2. What the assertions prove
 
-| Kịch bản | Điều assertion phải xác minh |
+| Scenario | What the assertion must verify |
 | --- | --- |
-| Normal | A/B/C được mở, body chạy, đóng C/B/A; không thêm sự kiện |
-| Body failure | Body là primary, B/A close vẫn được gọi, suppressed theo B→A |
-| Close-only failure | B.close là primary, A.close là suppressed |
-| Partial initialization | Có acquire B nhưng không open B/C; A được đóng |
-| Early return | B/A đóng trước khi caller quan sát `OK` |
-| Catch + finally | B/A đóng trước catch và finally |
-| No duplicate close | Mỗi resource trong ví dụ chỉ có một sự kiện close; mock có guard nếu bị gọi lặp |
-| Error details | Đúng class, message do test tự tạo và số/thứ tự suppressed |
+| Normal | A/B/C opened, body runs, C/B/A closed; no extra events |
+| Body failure | Body is primary, B/A close still called, suppressed in B→A order |
+| Close-only failure | `B.close` is primary, `A.close` is suppressed |
+| Partial initialization | Acquire B happened, no open B/C; A was closed |
+| Early return | B/A closed before caller observes `OK` |
+| Catch + finally | B/A closed before catch and finally |
+| No duplicate close | Each resource in the example has only one close event; mock guards against repeated calls |
+| Error details | Exact class, test-created message, and suppressed count/order |
 
-**Một test chỉ in log không mạnh bằng assertion.** Nếu sửa `checkEvents` thành `System.out.println(events)`, chương trình vẫn chạy thành công cả khi thứ tự sai. Hãy giữ các so sánh chính xác và khiến CI thất bại khi có regression.
+**A test that only prints logs is weaker than assertions.** If you change `checkEvents` to `System.out.println(events)`, the program still succeeds even when the order is wrong. Keep exact comparisons and make CI fail on regressions.
 
-### 11.3. Vì sao không cần sleep, thread hay tài nguyên thật?
+### 11.3. Why no sleep, threads, or real resources are needed
 
-Test này đang kiểm chứng **ngữ nghĩa đóng theo cấu trúc Java**, là quy tắc đồng bộ. Không cần `Thread.sleep`, độ trễ mạng, transaction database hoặc thời gian thực. Dùng nguồn giả giúp tests nhanh, cô lập, không flaky và dễ truy vết.
+This test verifies **Java's structural closing semantics**, which are synchronous rules. No `Thread.sleep`, network latency, database transactions, or wall-clock time are needed. Using a fake source makes tests fast, isolated, non-flaky, and easy to trace.
 
-Khi chuyển sang kiểm thử tích hợp file/JDBC, cần thêm test riêng để xác nhận hành vi thật của API đó, ví dụ dữ liệu đã ghi hoặc connection được trả pool. Mock không chứng minh mọi driver hay filesystem đều hoạt động đúng.
+When moving to file/JDBC integration tests, add separate tests to confirm real API behavior, such as data written or connections returned to a pool. Mocks do not prove every driver or filesystem works properly.
 
-## 12. Mở rộng mock: kiểm thử đóng đúng một lần
+## 12. Extending the mock: testing close-exactly-once
 
-Trong chương trình, `Probe.closed` dùng để phát hiện gọi `close()` lặp. Có thể thêm riêng một test **cố ý gây lỗi**:
+In the program, `Probe.closed` detects repeated `close()` calls. You can add a separate **intentionally failing** test:
 
 ```java
 List<String> events = new ArrayList<>();
 Probe probe = new Probe("X", events, false);
 probe.close();
-probe.close(); // Mock ném IllegalStateException("double-close:X").
+probe.close(); // Mock throws IllegalStateException("double-close:X").
 ```
 
-Đây là **snippet cần đặt trong một method đã có class Probe và khai báo/handle IOException**. Không đưa đoạn này vào `main` của bài chạy bình thường vì nó cố tình kết thúc bằng lỗi. Mục tiêu: cho thấy class giả lập có thể biến double-close thành tín hiệu chẩn đoán.
+This is a **snippet to place in a method with `Probe` available and `IOException` declared/handled**. Do not put this snippet in the normal `main` run because it intentionally ends in an error. Goal: demonstrate how a mock class can turn double-close into a diagnostic signal.
 
-**Quan trọng:** khi dùng `try (Probe p = ...)`, **không** tự gọi `p.close()` trong body rồi kỳ vọng JVM tự động biết là đã đóng. Thoát scope, Java vẫn gọi `close()`, dẫn đến lần gọi thứ hai. Với mock có guard, điều này được phát hiện. Trong resource thật, đóng trùng có thể không làm gì, hoặc ném lỗi, hoặc ảnh hưởng trạng thái; không có một hành vi thống nhất cho toàn bộ `AutoCloseable`.
+**Important:** when using `try (Probe p = ...)`, **do not** manually call `p.close()` in the body expecting the JVM to automatically know it is closed. Exiting scope, Java still calls `close()`, resulting in a second call. With a guarded mock, this is caught. In real resources, duplicate closing may do nothing, throw an error, or affect state; there is no single uniform behavior across all `AutoCloseable`s.
 
-### 12.1. Nếu muốn một `close()` idempotent?
+### 12.1. What if you want an idempotent `close()`?
 
-Bạn có thể thiết kế custom resource sao cho lần gọi `close()` thứ hai là no-op. Ví dụ:
+You can design a custom resource so the second `close()` call is a no-op. Example:
 
 ```java
 @Override
@@ -551,11 +551,11 @@ public void close() throws IOException {
 }
 ```
 
-Đây là **mã thay thế để nghiên cứu**, đặt trong class Probe có các field tương ứng. Lưu ý rằng đoạn code đặt `closed = true` trước khi cleanup hoàn tất. Với resource thật, trạng thái “đã cố đóng” có thể khác “đã đóng thành công”, nên cần thiết kế state machine phù hợp (open/closing/closed/failed) thay vì sao chép cơ học logic này.
+This is **alternative code for study**, placed inside a `Probe` class with corresponding fields. Notice the snippet sets `closed = true` before cleanup completes. With real resources, "already attempted to close" can differ from "successfully closed", so design an appropriate state machine (open/closing/closed/failed) instead of mechanically copying this logic.
 
-## 13. Mở rộng mock: đóng khi resource là `null`
+## 13. Extending the mock: closing when a resource is `null`
 
-Java cho phép biểu thức tài nguyên có giá trị `null`, và cơ chế tự động đóng **không gọi `close()` trên null**. Chẳng hạn:
+Java allows resource expressions evaluating to `null`, and the auto-close mechanism **does not call `close()` on null**. For example:
 
 ```java
 Probe absent = null;
@@ -564,34 +564,34 @@ try (absent) {
 }
 ```
 
-Đây là **snippet Java 9+** dùng biến `absent` final/effectively final, với `events` đã có và trong method phù hợp. Nó không tự ném `NullPointerException` chỉ vì tài nguyên null khi đóng. Tuy nhiên, **gọi method trên null trong thân try** vẫn có thể gây `NullPointerException`. Trong thiết kế API, đừng dựa vào tài nguyên null làm “cách bình thường” để bỏ qua cleanup nếu có thể thể hiện logic rõ bằng nhánh điều kiện.
+This is a **Java 9+ snippet** using a `final`/effectively final variable `absent`, with `events` available inside a suitable method. It does not throw `NullPointerException` merely because the resource is null when closing. However, **calling a method on null inside the `try` body** can still trigger `NullPointerException`. In API design, do not rely on null resources as a "normal way" to skip cleanup when conditional branches can express the logic clearly.
 
-Nếu biến được **gán lại**, nó không còn effectively final nên dạng `try (absent)` không hợp lệ. Cú pháp resource đã khai báo bên ngoài được bổ sung trong Java 9; với resource được khai báo trong header, có thể dùng `try (Probe absent = null)` theo cú pháp từ Java 7.
+If the variable is **reassigned**, it is no longer effectively final so `try (absent)` is invalid. The syntax for pre-declared resources was added in Java 9; for resources declared in the header, `try (Probe absent = null)` works under Java 7+ syntax.
 
-## 14. Mở rộng kiểm chứng cho lỗi khi mở tài nguyên
+## 14. Extending verification for resource-opening errors
 
-Trong `acquire`, cờ `failOpen` được kiểm tra **trước khi constructor trả về Probe**. Đây là tình huống đơn giản, nhưng đủ để khẳng định quy tắc dọn tài nguyên trước đó.
+In `acquire`, the `failOpen` flag is checked **before the constructor returns `Probe`**. This is a simple setup, yet sufficient to verify the rule for cleaning up prior resources.
 
-Có thể tạo thêm các kịch bản:
+Additional scenarios can be created:
 
-- A.open lỗi ngay: event chỉ có `acquire:A`; không có resource đã đăng ký để đóng.
-- A.open thành công, B.open lỗi, A.close thành công: primary là `open-failed:B` và suppressed rỗng.
-- A.open và B.open thành công, C.open lỗi, B.close và A.close đều lỗi: primary là `open-failed:C`, suppressed lần lượt `close-failed:B` rồi `close-failed:A`.
-- A/B/C đều mở thành công nhưng B.close lỗi: B là lỗi đầu tiên trong cleanup **chỉ nếu C.close thành công**, hoặc là suppressed của lỗi trước đó nếu C.close đã ném.
+- `A.open` fails immediately: events contain only `acquire:A`; no registered resources to close.
+- `A.open` succeeds, `B.open` fails, `A.close` succeeds: primary is `open-failed:B` and suppressed is empty.
+- `A.open` and `B.open` succeed, `C.open` fails, `B.close` and `A.close` both fail: primary is `open-failed:C`, suppressed are `close-failed:B` then `close-failed:A`.
+- A/B/C all open successfully yet `B.close` fails: B is the first cleanup error **only if `C.close` succeeds**, or becomes suppressed on the prior error if `C.close` already threw.
 
-Một phương pháp test rõ ràng là dùng bảng tham số có các cột `failOpenA/B/C`, `failCloseA/B/C`, `bodyFailure`, sau đó đối chiếu expected event sequence, primary và suppressed. Tránh sinh nhiều kịch bản ngẫu nhiên mà không biết kết quả kỳ vọng; test deterministically trước, rồi mới mở rộng sang property-based testing nếu có framework phù hợp.
+A clean testing method uses a parameterized table with columns `failOpenA/B/C`, `failCloseA/B/C`, `bodyFailure`, and then asserts the expected event sequence, primary, and suppressed exceptions. Avoid generating random scenarios without knowing expected outputs; test deterministically first before expanding to property-based testing if an appropriate framework is used.
 
-### 14.1. Trường hợp open thất bại trước khi trả đối tượng
+### 14.1. When open fails before returning the object
 
-Nếu có file handle hoặc socket được cấp phát **bên trong constructor** rồi constructor ném lỗi, `try-with-resources` không đóng được một đối tượng mà nó chưa nhận thành công. Để kiểm chứng tầng đó, factory cần một phép thử riêng đối với cleanup nội bộ. Không dùng kết quả `initializationFailure()` của mock để kết luận mọi constructor ngoài đời đều leak-free.
+If a file handle or socket is allocated **inside a constructor** and the constructor throws an error, `try-with-resources` cannot close an object it never successfully received. To verify that layer, the factory needs a separate test for internal cleanup. Do not use `initializationFailure()` on the mock to conclude every real-world constructor is leak-free.
 
-## 15. Một cái nhìn về kiểu checked exception của `close()`
+## 15. A note on `close()`'s checked exception type
 
-`AutoCloseable.close()` ở interface tổng quát khai báo `throws Exception`. Class Probe override thành `close() throws IOException`, là loại checked exception **hẹp hơn**, hợp lệ theo quy tắc override.
+`AutoCloseable.close()` on the general interface declares `throws Exception`. `Probe` overrides it as `close() throws IOException`, which is a **narrower** checked exception type, valid under overriding rules.
 
-Vì sao `normal()`, `earlyReturn()`, `catchFinally()` trong chương trình khai báo `throws IOException` dù không cấu hình failClose? Compiler xét **khả năng ném ngoại lệ từ chữ ký method `close()`**, không chỉ giá trị cờ `failClose` lúc runtime.
+Why do `normal()`, `earlyReturn()`, and `catchFinally()` in the program declare `throws IOException` even when `failClose` is not set? The compiler inspects **the possibility of throwing exceptions from the `close` method signature**, not just the runtime value of `failClose`.
 
-Nếu Probe khai báo:
+If `Probe` declares:
 
 ```java
 @Override
@@ -600,153 +600,153 @@ public void close() {
 }
 ```
 
-thì đoạn close riêng này không ném checked exception, và code chỉ dùng tài nguyên ấy có thể không cần `throws IOException` vì lý do cleanup. Nhưng các lời gọi khác trong thân try vẫn phải được xét độc lập. Khi mock bắt lỗi bằng `catch (Exception)`, đó là lựa chọn của chương trình thử; ứng dụng thật nên bắt loại exception đúng phạm vi trách nhiệm.
+then this specific `close` throws no checked exception, and code using only that resource may omit `throws IOException` for cleanup reasons. However, other calls inside the `try` body must still be evaluated independently. Catching errors via `catch (Exception)` in the mock is a choice of the test program; real applications should catch exception types matching their scope of responsibility.
 
-**Không dùng `catch (Throwable)` như mặc định trong logic nghiệp vụ** để “bắt hết mọi thứ”. `Error` thường biểu hiện vấn đề không nên phục hồi tại tầng thông thường. Bộ kiểm thử có thể dùng các API assertion đặc thù, nhưng không vì thế mà thay đổi chính sách xử lý lỗi của production.
+**Do not use `catch (Throwable)` by default in business logic** to "catch everything". `Error` usually indicates issues that should not be recovered at ordinary layers. Test suites may use specific assertion APIs, but never alter production error-handling policies because of that.
 
-## 16. Nhầm lẫn thường gặp giữa primary, suppressed và cause
+## 16. Common confusion among primary, suppressed, and cause
 
-| Thắc mắc | Cách hiểu đúng |
+| Question | Correct understanding |
 | --- | --- |
-| Body ném lỗi rồi close cũng ném: exception nào đến catch? | Thường là **body exception** (primary) |
-| Body bình thường, close B rồi A đều ném: exception nào đến catch? | **B.close** (close đầu tiên theo LIFO) là primary |
-| Close B ném, A có còn được đóng? | Java vẫn cố đóng A |
-| Lỗi close nằm ở đâu khi đã có primary? | `primary.getSuppressed()` |
-| Lỗi close có tự thành `getCause()` của primary? | Không. Cause và suppressed là hai quan hệ khác nhau |
-| `close()` được gọi có chứng minh giải phóng thành công không? | Không, nếu close ném lỗi hoặc resource có trạng thái phức tạp |
-| Có phải mọi `AutoCloseable.close()` đều idempotent? | Không |
-| Có thể dùng event timestamps để suy ra thứ tự tốt hơn list không? | Không cần cho luồng đồng bộ này; list xác định hơn |
-| Có phải chạy `java -ea` mới kiểm tra được chương trình trong bài? | Không; code dùng `throw new AssertionError` trực tiếp |
+| Body throws error then close also throws: which exception reaches `catch`? | Normally the **body exception** (primary) |
+| Body is normal, close B then A both throw: which exception reaches `catch`? | **`B.close`** (first close in LIFO order) is primary |
+| `B.close` throws, is A still closed? | Java still attempts to close A |
+| Where do close errors live when a primary already exists? | `primary.getSuppressed()` |
+| Does a close error automatically become `primary.getCause()`? | No. Cause and suppressed are two separate relationships |
+| Does calling `close()` prove release succeeded? | No, if close throws an error or the resource has complex state |
+| Is every `AutoCloseable.close()` idempotent? | No |
+| Can event timestamps infer order better than a list? | Unnecessary for this synchronous flow; a list is deterministic |
+| Must you run `java -ea` to check the program in this lesson? | No; the code uses `throw new AssertionError` directly |
 
-**Lưu ý kỹ thuật:** với các loại `Throwable` đặc biệt được tạo mà suppression bị vô hiệu hóa, `getSuppressed()` có thể không phản ánh các lỗi đóng theo cách thông thường. Các exception được tạo trong demo (`IOException`, `IllegalStateException`) sử dụng suppression chuẩn. Khi phát triển resource custom, tránh tự tái sử dụng cùng một đối tượng `Throwable` cho nhiều lần ném theo cách khó kiểm soát.
+**Technical note:** with special `Throwable` types constructed with suppression disabled, `getSuppressed()` may not reflect close errors in the usual way. The exceptions created in the demo (`IOException`, `IllegalStateException`) use standard suppression. When developing custom resources, avoid reusing the same `Throwable` instance across multiple throws in hard-to-control ways.
 
-## 17. Kiểm chứng trong ứng dụng thực tế: mock và integration test khác nhau
+## 17. Verification in real applications: mocks vs. integration tests
 
-**Unit test bằng Probe** có thể khẳng định:
+**Unit tests with `Probe`** can confirm:
 
-- Client code của bạn sử dụng `try-with-resources` theo phạm vi dự kiến.
-- Lệnh `close()` được gọi theo thứ tự kỳ vọng.
-- Các nhánh lỗi vẫn đóng resource đã mở.
-- Exception từ body/close được ưu tiên và gắn suppressed theo ngữ nghĩa Java.
+- Your client code uses `try-with-resources` with the intended scope.
+- `close()` is called in the expected order.
+- Failure branches still close opened resources.
+- Exceptions from body/close are prioritized and attached as suppressed per Java semantics.
 
-**Nhưng nó không tự khẳng định**:
+**However, it does not by itself confirm:**
 
-- File đã được ghi bền vững xuống ổ đĩa.
-- Channel/socket đã hoàn thành tác vụ bất đồng bộ.
-- Kết nối JDBC đã được trả pool mà không rò rỉ hoặc transaction đã commit.
-- Một class bên thứ ba thực hiện `close()` đúng hợp đồng đã công bố.
+- A file was durably flushed to disk.
+- A channel/socket completed asynchronous tasks.
+- A JDBC connection was returned to the pool without leaking or a transaction committed.
+- A third-party class implements `close()` per its published contract.
 
-Đối với file, có thể thêm integration test ghi tệp tạm trong `try`, sau đó đọc lại và xóa theo cleanup đáng tin. Đối với JDBC, tạo database test, gọi DAO rồi kiểm tra số connection active/idle hoặc trạng thái transaction theo API của pool. Đối với custom resource, xác minh state cuối hoặc số lần release. Mock chính là lớp **kiểm chứng thứ tự và đường lỗi**, không thay mọi kiểm tra hệ thống.
+For files, add an integration test writing a temporary file inside `try`, then reading it back and deleting via reliable cleanup. For JDBC, create a test database, call the DAO, and inspect active/idle connection counts or transaction status per the pool's API. For custom resources, verify final state or release counts. Mocks are the layer for **verifying order and error paths**, not a replacement for all system checks.
 
-### 17.1. Không test trên log sản xuất khi có phương án tốt hơn
+### 17.1. Do not test against production logs when a better option exists
 
-Log dùng trong production có thể bị xử lý không đồng bộ, gom nhóm hoặc thay định dạng. Trong unit test, truyền một `List<String>`/event sink nội bộ vào resource khiến dữ liệu dễ assert hơn việc dò `stdout`. Với nhiều thread, thay `ArrayList` bằng recorder an toàn luồng theo yêu cầu test, và đừng giả định thứ tự giữa các thread không được đồng bộ.
+Production logs may be processed asynchronously, batched, or reformatted. In unit tests, injecting an internal `List<String>`/event sink into the resource makes data much easier to assert than scraping `stdout`. Across multiple threads, replace `ArrayList` with a thread-safe recorder per test needs, and do not assume ordering across unsynchronized threads.
 
-### 17.2. Mock kiểm chứng thử đóng, không tự kiểm chứng ownership
+### 17.2. Mocks verify close attempts, not ownership
 
-Một resource được gọi close đúng thứ tự nhưng **không thuộc quyền sở hữu của method** vẫn có thể là lỗi thiết kế. Ví dụ caller mượn một stream, nhưng callee vô ý đặt stream đó vào `try-with-resources` khiến caller không thể tiếp tục dùng. Unit test về ownership phải xác định ai chịu trách nhiệm đóng, không chỉ đếm lời gọi.
+A resource closed in the right order that **is not owned by the method** can still be a design bug. For instance, if a caller lends a stream and the callee inadvertently wraps it in `try-with-resources`, the caller can no longer continue using it. Unit tests for ownership must verify who holds closing responsibility, not just count calls.
 
-## 18. Các lỗi thường gặp khi xây phép thử tài nguyên giả lập
+## 18. Common mistakes when building mock resource tests
 
-| Sai lầm | Vì sao có vấn đề | Cách khắc phục |
+| Mistake | Why it is problematic | Fix |
 | --- | --- | --- |
-| Chỉ in `open/close`, không có assertion | Test vẫn “thành công” khi thứ tự sai | So sánh full event list, ném `AssertionError` nếu khác |
-| Dùng timestamps và `sleep` để xác định thứ tự trong một thread | Có nhiễu, tăng thời gian test | Dùng `List<String>` ghi theo thứ tự thực thi |
-| Chỉ kiểm tra body không lỗi | Bỏ sót close/initialization failures | Có case body, close và init lỗi độc lập |
-| Giả định B.close lỗi thì A.close không được gọi | Đọc sai cơ chế LIFO và suppressed | Assert A.close vẫn xảy ra |
-| Chỉ kiểm tra primary message | Bỏ mất lỗi đóng resource | Assert cả `getSuppressed()` |
-| Nhầm lỗi đóng với `getCause()` | Debug không thấy suppressed | Đọc hai quan hệ riêng |
-| Gọi `close()` thủ công trong body của resource được quản lý | Java sẽ tiếp tục close khi ra scope, có thể double-close | Một owner, một cơ chế quản lý lifetime |
-| Mở A, B ngoài header rồi mới `try (a; b)` | Nếu B.open ném, A có thể leak trước scope | Acquire trong header hoặc cleanup trước try |
-| Test mock không có quyền phát sinh lỗi | Không kiểm tra được nhánh close failure | Dùng cờ `failClose` cố định |
-| Ném cùng một exception object lặp lại từ nhiều nơi | Khó xác định primary/cause/suppressed; có edge case | Tạo exception mới theo mỗi lần lỗi |
-| Cho rằng constructor thất bại vẫn được try tự close | Đối tượng chưa đăng ký thành công | Factory chịu cleanup phần cấp phát nội bộ |
-| So sánh nguyên message từ driver/file system | Test dễ hỏng theo môi trường | Assert type/status/cause; message chỉ khi tự kiểm soát |
-| Nhầm `AssertionError` của test với lỗi người dùng | Test failure bị chuyển thành response nghiệp vụ | Để test runner/CI báo thất bại |
-| Xem mock thay cho tích hợp thực tế | Không phát hiện lỗi driver, transaction hay filesystem | Bổ sung integration test ở ranh giới cần thiết |
-| Đóng resource trước khi async hoàn tất | Tác vụ dùng handle đã đóng | Thiết kế lifetime phù hợp với completion |
+| Only printing `open/close` with no assertions | Test still "passes" when order is wrong | Compare full event list, throw `AssertionError` on mismatch |
+| Using timestamps and `sleep` to determine single-thread order | Introduces noise, slows tests | Use `List<String>` recording in execution order |
+| Testing only an error-free body | Misses close/initialization failures | Have independent body, close, and init failure cases |
+| Assuming `B.close` failing prevents `A.close` | Misreading LIFO and suppression mechanics | Assert `A.close` still happens |
+| Checking only the primary message | Misses resource-closing errors | Assert `getSuppressed()` as well |
+| Confusing close errors with `getCause()` | Debugging fails to find suppressed errors | Inspect both relationships separately |
+| Calling `close()` manually inside the body of a managed resource | Java still closes when exiting scope, risking double-close | One owner, one lifetime-management mechanism |
+| Opening A, B outside the header before `try (a; b)` | If `B.open` throws, A may leak before scope | Acquire in the header or clean up before `try` |
+| Mock test has no way to trigger errors | Cannot test close-failure branches | Use a deterministic `failClose` flag |
+| Throwing the same exception object repeatedly from multiple sites | Hard to determine primary/cause/suppressed; edge cases | Create a new exception per failure |
+| Assuming a failing constructor is auto-closed by `try` | Object was never successfully registered | Factory handles cleanup of internal allocations |
+| Comparing raw driver/filesystem messages | Tests break easily across environments | Assert type/status/cause; messages only when self-controlled |
+| Confusing test `AssertionError` with user errors | Test failure gets turned into a business response | Let test runner/CI report the failure |
+| Treating mocks as a substitute for real integration | Misses driver, transaction, or filesystem bugs | Add integration tests at necessary boundaries |
+| Closing resources before async work finishes | Tasks use an already closed handle | Design lifetime to match completion |
 
-## 19. Bài tập thực hành có lời giải định hướng
+## 19. Practical exercises with guided solutions
 
-**Bài 1 — Đổi thứ tự A/B/C.**  
-Trong `normal()`, khai báo thứ tự `C, A, B`; điều chỉnh expected events.
+**Exercise 1 — Reorder A/B/C.**  
+In `normal()`, declare order `C, A, B`; adjust expected events.
 
-**Đáp án:** Constructor ghi `open:C`, `open:A`, `open:B`; sau body, đóng `B`, `A`, `C`. Không quan trọng bạn tham chiếu resource theo thứ tự nào trong body.
+**Answer:** Constructors record `open:C`, `open:A`, `open:B`; after the body, closes occur in `B`, `A`, `C`. The order in which you reference resources inside the body does not matter.
 
-**Bài 2 — B.close lỗi, A.close thành công.**  
-Chạy body bình thường với `Probe A` có `failClose=false`, `Probe B` có `failClose=true`.
+**Exercise 2 — `B.close` fails, `A.close` succeeds.**  
+Run a normal body with `Probe A` having `failClose=false` and `Probe B` having `failClose=true`.
 
-**Đáp án:** Timeline `open:A → open:B → body → close:B → close:A`. Primary là `IOException("close-failed:B")`. `getSuppressed()` không có lỗi từ A.
+**Answer:** Timeline `open:A → open:B → body → close:B → close:A`. Primary is `IOException("close-failed:B")`. `getSuppressed()` has no error from A.
 
-**Bài 3 — A.close lỗi, B.close thành công.**  
-Đặt `A.failClose=true`, `B.failClose=false`.
+**Exercise 3 — `A.close` fails, `B.close` succeeds.**  
+Set `A.failClose=true`, `B.failClose=false`.
 
-**Đáp án:** Vẫn đóng B trước A; vì B.close thành công, lỗi A.close trở thành primary. Suppressed rỗng.
+**Answer:** Still closes B before A; because `B.close` succeeds, `A.close`'s error becomes primary. Suppressed is empty.
 
-**Bài 4 — Mở C lỗi sau khi A/B thành công.**  
-Dùng `acquire("A", ..., false, true)`, `acquire("B", ..., false, true)` và `acquire("C", ..., true, false)`.
+**Exercise 4 — Opening C fails after A/B succeed.**  
+Use `acquire("A", ..., false, true)`, `acquire("B", ..., false, true)`, and `acquire("C", ..., true, false)`.
 
-**Đáp án:** Có `acquire:C` nhưng không `open:C`/`body`. Đóng B, A. Primary là `IOException("open-failed:C")`, suppressed theo thứ tự `close-failed:B`, `close-failed:A`.
+**Answer:** Has `acquire:C` but no `open:C`/`body`. Closes B, A. Primary is `IOException("open-failed:C")`, suppressed in order `close-failed:B`, `close-failed:A`.
 
-**Bài 5 — Body ném lỗi, close không lỗi.**  
-Đặt `failClose=false` cho cả A/B, nhưng trong body ném `IllegalStateException`.
+**Exercise 5 — Body throws error, close succeeds.**  
+Set `failClose=false` for both A/B, yet throw `IllegalStateException` in the body.
 
-**Đáp án:** Body exception là primary, suppressed rỗng; hai event close vẫn xuất hiện.
+**Answer:** Body exception is primary, suppressed is empty; both close events still appear.
 
-**Bài 6 — Body chạy thành công nhưng `return` và close lỗi.**  
-Trong `earlyReturn()`, cấu hình B.failClose=true.
+**Exercise 6 — Body succeeds, yet `return` and close fail.**  
+In `earlyReturn()`, configure `B.failClose=true`.
 
-**Đáp án:** Thân đạt câu lệnh `return "OK"` nhưng B.close ném `IOException`, nên caller không nhận `OK` như lần chạy thành công. A vẫn được cố đóng. Thiết kế test caller bắt ngoại lệ và assert đúng type.
+**Answer:** The body reaches `return "OK"` but `B.close` throws `IOException`, so the caller does not receive `OK` as in a successful run. A is still attempted to close. Design a caller test that catches the exception and asserts the exact type.
 
-**Bài 7 — Trường hợp `null`.**  
-Đặt resource cuối là null và chạy khối try.
+**Exercise 7 — The `null` case.**  
+Set the last resource to `null` and run the `try` block.
 
-**Đáp án:** Java không gọi `close()` trên giá trị null; các resource khác vẫn đóng theo thứ tự ngược. Nếu thân try gọi method trên null thì có thể phát sinh `NullPointerException` độc lập.
+**Answer:** Java does not call `close()` on a `null` value; other resources still close in reverse order. If the `try` body calls a method on `null`, an independent `NullPointerException` can occur.
 
-**Bài 8 — Đóng trùng.**  
-Trong body, gọi `a.close()` thủ công rồi để try-with-resources kết thúc.
+**Exercise 8 — Duplicate close.**  
+In the body, call `a.close()` manually and let `try-with-resources` finish.
 
-**Đáp án:** Với `Probe` trong bài, lần đóng thứ hai gây `IllegalStateException("double-close:A")`. Ngữ nghĩa cụ thể của lần đóng lặp do implementation quyết định; không dựa vào tình cờ không lỗi trên một tài nguyên khác.
+**Answer:** With `Probe` in this lesson, the second close triggers `IllegalStateException("double-close:A")`. Exact repeated-close semantics depend on the implementation; do not rely on a different resource happening not to error.
 
-**Bài 9 — Quan sát catch/finally.**  
-Thêm event `catch`, `finally` vào một scenario có nhiều resource.
+**Exercise 9 — Observing `catch`/`finally`.**  
+Add `catch` and `finally` events to a scenario with multiple resources.
 
-**Đáp án:** Đóng resource trước khi vào catch/finally của cùng try-with-resources statement. Cần assert toàn bộ timeline, không chỉ dòng cuối.
+**Answer:** Resources close before entering `catch`/`finally` of the same `try-with-resources` statement. Assert the entire timeline, not just the last line.
 
-**Bài 10 — Viết unit test theo mẫu production.**  
-Biến `Probe` thành một tài nguyên `Lease implements AutoCloseable`. Trong `close()`, gọi `release()` của mock lease provider. Viết test cho một release thành công, một release lỗi, và trường hợp công việc trước đó cũng lỗi.
+**Exercise 10 — Writing production-style unit tests.**  
+Turn `Probe` into a resource `Lease implements AutoCloseable`. Inside `close()`, call `release()` on a mock lease provider. Write tests for a successful release, a failed release, and when prior work also failed.
 
-**Hướng giải:** đo số lần release; không đóng tài nguyên do caller sở hữu; assert primary/suppressed khi đồng thời có lỗi, và assert cleanup được thử dù tác vụ ném exception.
+**Guided solution:** measure release count; do not close caller-owned resources; assert primary/suppressed when simultaneous failures occur, and assert cleanup is attempted even when work throws an exception.
 
-**Bài 11 — Tự mở rộng.**  
-Đổi `Probe.close()` sang `throws Exception` (kiểu rộng của `AutoCloseable`), sau đó biên dịch lại các method đang `throws IOException`. Quan sát nơi compiler buộc phải handle hoặc khai báo kiểu rộng hơn.
+**Exercise 11 — Self-extension.**  
+Change `Probe.close()` to `throws Exception` (the broad type of `AutoCloseable`), then recompile the methods declaring `throws IOException`. Observe where the compiler forces wider handling or declarations.
 
-**Hướng giải:** Đây là tác động của **kiểu checked exception trong chữ ký `close`**, không phải thay đổi thứ tự đóng. Khi thực tế chỉ có lỗi I/O, khai báo `throws IOException` cụ thể hơn giúp API rõ ràng.
+**Guided solution:** This is the effect of **the checked exception type in `close`'s signature**, not a change in close order. When only I/O errors actually occur, declaring a more specific `throws IOException` keeps the API clearer.
 
-**Bài 12 — Thiết kế test matrix.**  
-Lập bảng các cờ `failOpen`, `failClose` và `bodyFailure`, nhưng chỉ chọn những tổ hợp có kết quả kỳ vọng rõ: tất cả thành công; lỗi init đầu/giữa/cuối; body lỗi; close lỗi; body+close lỗi; return+close lỗi.
+**Exercise 12 — Designing a test matrix.**  
+Tabulate flags `failOpen`, `failClose`, and `bodyFailure`, selecting combinations with clear expected outcomes: all succeed; first/middle/last init failure; body error; close error; body+close error; return+close error.
 
-**Hướng giải:** Với từng dòng, viết ba đầu ra kỳ vọng: **event sequence**, **primary type/message**, **ordered suppressed list**. Test đạt khi cả ba cùng đúng.
+**Guided solution:** For each row, write three expected outputs: **event sequence**, **primary type/message**, **ordered suppressed list**. A test passes when all three match together.
 
-## 20. Checklist áp dụng ngay khi review code
+## 20. Checklist for immediate application in code review
 
-- Có một class implements `AutoCloseable` với `close()` thực hiện cleanup thật và dễ theo dõi không?
-- Mock có ghi event **trong constructor/factory và trong close**, không chỉ trong body không?
-- Mỗi scenario có list độc lập và assert **đúng cả thứ tự lẫn số lượng** sự kiện không?
-- Lỗi khởi tạo xảy ra **trước khi resource được trả về** hay lỗi đóng một resource đã tồn tại? Hai tình huống cần phân biệt.
-- Các resource đã khởi tạo có được cố đóng theo LIFO khi một resource khác lỗi không?
-- Body exception, close exception và init exception có được kiểm tra primary/suppressed chính xác không?
-- Mỗi resource do scope sở hữu có một nơi chịu trách nhiệm close? Có nguy cơ double-close hoặc đóng resource mượn không?
-- API `close()` khai báo checked exception gì, ảnh hưởng đến method `throws` ra sao?
-- Test có chạy trên JDK mục tiêu và thất bại bằng assertion thực, không chỉ phụ thuộc `stdout`?
-- Sau unit test, có integration test cần thiết cho file/channel/JDBC thực tế không?
+- Is there a class implementing `AutoCloseable` whose `close()` performs real cleanup and is easy to trace?
+- Does the mock record events **in constructor/factory and in close**, not just in the body?
+- Does each scenario have an independent list and assert **both exact order and count** of events?
+- Did an initialization failure occur **before the resource was returned** or was it a failure closing an already existing resource? The two situations must be distinguished.
+- Are already initialized resources attempted to close in LIFO order when another resource fails?
+- Are body exceptions, close exceptions, and init exceptions verified accurately for primary/suppressed?
+- Does each scope-owned resource have one place responsible for closing? Is there risk of double-close or closing a borrowed resource?
+- Which checked exception does the `close()` API declare, and how does it affect method `throws`?
+- Do tests run on the target JDK and fail via real assertions rather than relying only on `stdout`?
+- Beyond unit tests, are necessary integration tests in place for real files/channels/JDBC?
 
-## 21. Tài liệu chuẩn để đối chiếu
+## 21. Official reference documentation
 
-- [Java Language Specification 17 — `14.20.3, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): thứ tự khởi tạo/đóng, completion và suppression.
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): chữ ký `close()`, hợp đồng vòng đời và lưu ý về idempotence.
-- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()`, `getCause()` và thông tin lỗi.
-- [Java SE 17 — IOException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOException.html): ngoại lệ I/O checked dùng để mô phỏng close failure.
-- [Java SE 17 — List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): danh sách event dùng cho assertions.
+- [Java Language Specification 17 — §14.20.3, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): initialization/closing order, completion, and suppression.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close()` signature, lifecycle contract, and idempotence note.
+- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()`, `getCause()`, and error details.
+- [Java SE 17 — IOException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOException.html): checked I/O exception used to simulate close failure.
+- [Java SE 17 — List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): event list used for assertions.
 
-**Ghi nhớ:** Để kiểm chứng `AutoCloseable`, hãy làm tài nguyên **quan sát được** (log sự kiện), **gây lỗi được** (fail open/close) và **kiểm tra được** (assert timeline + primary + suppressed). Khi ba điều kiện này được thực hiện, bạn có thể chứng minh bằng chương trình Java 17+ rằng **mở xuôi, đóng ngược, tiếp tục cleanup khi có lỗi và không làm mất ngoại lệ chính** — những quy tắc vẫn áp dụng trong Java hiện đại.
+**Remember:** To verify `AutoCloseable`, make resources **observable** (log events), **failable** (fail open/close), and **assertable** (assert timeline + primary + suppressed). When those three conditions are met, you can prove with a Java 17+ program that **opening runs forward, closing runs in reverse, cleanup continues on error, and primary exceptions are never lost** — rules that remain applicable in modern Java.

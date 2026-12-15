@@ -1,84 +1,84 @@
-# Desktop: sự kiện mở tệp, URI và yêu cầu thoát trong Java
+# Desktop: File Open, URI, and Quit Events in Java
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Java có giao diện desktop thường nhận thao tác từ **hệ điều hành** chứ không chỉ từ các nút trong cửa sổ: người dùng nhấp đúp một tài liệu đã được liên kết với ứng dụng; bấm một liên kết URI tùy biến (deep link); hoặc chọn **Quit/Thoát** từ menu hệ thống. Những yêu cầu này cần được chuyển tới đúng xử lý trong ứng dụng, đồng thời không làm mất tài liệu chưa lưu.
+A Java desktop application often receives requests from the **operating system** rather than solely from buttons inside its window: a user double-clicks a document associated with the app, clicks a custom URI link (deep link), or chooses **Quit** from the system menu. These requests need to be routed to the proper application logic without losing unsaved documents.
 
-Từ **Java 9**, module `java.desktop` cung cấp các giao diện xử lý sự kiện ứng dụng tại gói **`java.awt.desktop`** thông qua lớp **`java.awt.Desktop`**. Đây là API tiêu chuẩn của Java SE còn được hỗ trợ trên các JDK hiện đại, thay cho việc ứng dụng tự gọi API cũ của một hãng/OS để xử lý cùng loại sự kiện.
+Since **Java 9**, the `java.desktop` module has provided application event handler interfaces in the **`java.awt.desktop`** package via **`java.awt.Desktop`**. This is the standard Java SE API still supported in modern JDKs, replacing vendor- or OS-specific legacy APIs for the same events.
 
-Ba trường hợp của bài:
+Three scenarios covered in this lesson:
 
-1. **Mở tệp:** hệ điều hành yêu cầu *ứng dụng của chúng ta* mở một hoặc nhiều tệp → `Desktop.setOpenFileHandler(...)` nhận `OpenFilesEvent`.
-2. **Mở URI:** hệ điều hành gửi một URI tới *ứng dụng của chúng ta* → `Desktop.setOpenURIHandler(...)` nhận `OpenURIEvent`.
-3. **Yêu cầu thoát:** hệ điều hành muốn ứng dụng dừng → `Desktop.setQuitHandler(...)` nhận `QuitEvent` cùng một `QuitResponse` để ứng dụng chấp thuận hoặc hủy.
+1. **File open:** the OS asks *our application* to open one or more files → `Desktop.setOpenFileHandler(...)` receives `OpenFilesEvent`.
+2. **URI open:** the OS dispatches a URI to *our application* → `Desktop.setOpenURIHandler(...)` receives `OpenURIEvent`.
+3. **Quit request:** the OS wants the application to exit → `Desktop.setQuitHandler(...)` receives `QuitEvent` along with a `QuitResponse` to approve or cancel the exit.
 
-**Điều kiện quan trọng:** các sự kiện trên chỉ đến khi **OS và bộ đóng gói/đăng ký ứng dụng thực sự hỗ trợ**. Gọi `setOpenFileHandler` không tự động liên kết đuôi tệp của người dùng; gọi `setOpenURIHandler` không tự đăng ký URI scheme ở hệ điều hành; chạy bằng `java MainClass` cũng không bảo đảm menu Quit của OS được chuyển vào handler. Vì thế phải kiểm tra tính năng khả dụng và thử trên bản ứng dụng được đóng gói đúng.
+**Important prerequisite:** these events arrive only when **the OS and the app packaging/registration actually support them**. Calling `setOpenFileHandler` does not automatically register file extensions for the user; calling `setOpenURIHandler` does not automatically register a URI scheme with the OS; running via `java MainClass` also does not guarantee the OS Quit menu routes into your handler. Always check feature availability and test on a properly packaged application.
 
-### Luồng tổng thể
+### Overall flow
 
 ```text
 [File Manager / Browser / OS application menu]
           |
           |  file association / URI association / native quit request
           v
-[OS gửi sự kiện cho ứng dụng được đăng ký]
+[OS dispatches event to the registered application]
           |
           v
 [java.awt.Desktop + java.awt.desktop handlers]
           |
-          +-- OpenFilesEvent  --> kiểm tra danh sách File --> mở tài liệu phù hợp
-          +-- OpenURIEvent    --> kiểm tra scheme/route --> xử lý deep link
-          +-- QuitEvent       --> kiểm tra dữ liệu chưa lưu --> QuitResponse
+          +-- OpenFilesEvent  --> validate File list --> open matching documents
+          +-- OpenURIEvent    --> validate scheme/route --> handle deep link
+          +-- QuitEvent       --> check unsaved data --> QuitResponse
           |
           v
-[UI trên Event Dispatch Thread + nghiệp vụ ứng dụng]
+[UI on the Event Dispatch Thread + application logic]
 ```
 
-Các luồng native event, UI và I/O có yêu cầu khác nhau: chuyển thao tác thay đổi Swing UI về **Event Dispatch Thread (EDT)**; nếu phải đọc file lớn hoặc truy cập mạng, thực hiện công việc nặng bên ngoài EDT và chỉ cập nhật UI sau khi có kết quả.
+Native event, UI, and I/O threads have different requirements: dispatch Swing UI updates to the **Event Dispatch Thread (EDT)**; if reading large files or accessing the network, perform heavy work off the EDT and update the UI only once results are ready.
 
-## 2. API và dữ liệu sự kiện hiện hành
+## 2. Current APIs and Event Data
 
-| Nhu cầu | Điều kiện hỗ trợ | Cách đăng ký | Handler, event và dữ liệu |
+| Requirement | Support check | Registration | Handler, event, and payload |
 | --- | --- | --- | --- |
-| Nhận yêu cầu mở tệp | `Desktop.Action.APP_OPEN_FILE` | `desktop.setOpenFileHandler(handler)` | `OpenFilesHandler.openFiles(OpenFilesEvent)`; `event.getFiles()` là `List<File>`, `event.getSearchTerm()` có thể có tùy OS |
-| Nhận yêu cầu mở URI | `Desktop.Action.APP_OPEN_URI` | `desktop.setOpenURIHandler(handler)` | `OpenURIHandler.openURI(OpenURIEvent)`; `event.getURI()` trả `java.net.URI` |
-| Nhận yêu cầu thoát | `Desktop.Action.APP_QUIT_HANDLER` | `desktop.setQuitHandler(handler)` | `QuitHandler.handleQuitRequestWith(QuitEvent, QuitResponse)`; gọi đúng một quyết định `performQuit()` hoặc `cancelQuit()` |
-| Đặt cách thoát mặc định | Hành vi `Desktop` của môi trường | `desktop.setQuitStrategy(strategy)` | `QuitStrategy.NORMAL_EXIT` (gọi `System.exit(0)`) hoặc `QuitStrategy.CLOSE_ALL_WINDOWS` |
-| Nghe hệ thống chuyển foreground, ẩn app, sleep… | Tùy loại listener/platform | `desktop.addAppEventListener(listener)` | `SystemEventListener` và các subtype chuyên biệt; **không thay** ba handler nói trên |
+| Receive file open requests | `Desktop.Action.APP_OPEN_FILE` | `desktop.setOpenFileHandler(handler)` | `OpenFilesHandler.openFiles(OpenFilesEvent)`; `event.getFiles()` is `List<File>`, `event.getSearchTerm()` may be present depending on OS |
+| Receive URI open requests | `Desktop.Action.APP_OPEN_URI` | `desktop.setOpenURIHandler(handler)` | `OpenURIHandler.openURI(OpenURIEvent)`; `event.getURI()` returns `java.net.URI` |
+| Receive quit requests | `Desktop.Action.APP_QUIT_HANDLER` | `desktop.setQuitHandler(handler)` | `QuitHandler.handleQuitRequestWith(QuitEvent, QuitResponse)`; invoke exactly one decision: `performQuit()` or `cancelQuit()` |
+| Configure default exit behavior | Environment's `Desktop` behavior | `desktop.setQuitStrategy(strategy)` | `QuitStrategy.NORMAL_EXIT` (calls `System.exit(0)`) or `QuitStrategy.CLOSE_ALL_WINDOWS` |
+| Listen for foreground, hide, sleep… | Listener/platform dependent | `desktop.addAppEventListener(listener)` | `SystemEventListener` and specialized subtypes; **does not replace** the three handlers above |
 
-### Phân biệt hành động “gửi ra ngoài” và “nhận từ OS”
+### Distinguishing "outbound" actions from "inbound from OS"
 
-Đây là lỗi rất phổ biến vì cùng dùng tên `Desktop`:
+This is a very common confusion because both use `Desktop`:
 
-| Lời gọi Java | Hướng giao tiếp | Chức năng |
+| Java call | Direction | Function |
 | --- | --- | --- |
-| `desktop.open(file)` | **Ứng dụng Java → OS** | Nhờ OS mở file bằng chương trình được liên kết |
-| `desktop.browse(uri)` | **Ứng dụng Java → OS** | Nhờ OS mở URI bằng browser/ứng dụng liên kết |
-| `desktop.setOpenFileHandler(...)` | **OS → ứng dụng Java** | Nhận sự kiện người dùng yêu cầu **app hiện tại** mở file |
-| `desktop.setOpenURIHandler(...)` | **OS → ứng dụng Java** | Nhận URI mà OS chuyển **vào app hiện tại** |
-| `desktop.setQuitHandler(...)` | **OS → ứng dụng Java** | Cho app cơ hội xử lý một yêu cầu thoát của OS |
+| `desktop.open(file)` | **Java app → OS** | Asks the OS to open a file using its associated program |
+| `desktop.browse(uri)` | **Java app → OS** | Asks the OS to open a URI using the associated browser/app |
+| `desktop.setOpenFileHandler(...)` | **OS → Java app** | Receives events asking **the current app** to open files |
+| `desktop.setOpenURIHandler(...)` | **OS → Java app** | Receives URIs forwarded by the OS **to the current app** |
+| `desktop.setQuitHandler(...)` | **OS → Java app** | Gives the app a chance to handle an OS quit request |
 
-`Desktop.Action.OPEN` và `Desktop.Action.BROWSE` **khác** `Desktop.Action.APP_OPEN_FILE`/`APP_OPEN_URI`. Kiểm tra `isSupported(OPEN)` không thể chứng minh handler nhận file được hệ điều hành hỗ trợ.
+`Desktop.Action.OPEN` and `Desktop.Action.BROWSE` are **different** from `Desktop.Action.APP_OPEN_FILE`/`APP_OPEN_URI`. Checking `isSupported(OPEN)` does not prove the OS supports the app's file-open handler.
 
-### Phân biệt event và method
+### Distinguishing events and methods
 
-- `OpenFilesEvent.getFiles()` có thể chứa **nhiều file trong một event**, nên xử lý danh sách; không tự chọn phần tử đầu tiên rồi bỏ qua phần còn lại nếu ứng dụng có nghĩa vụ mở cả tập.
-- `OpenFilesEvent.getSearchTerm()` có thể trả thông tin tìm kiếm từ OS (ví dụ ngữ cảnh mở file thông qua công cụ tìm kiếm), nhưng ứng dụng không được giả định nó luôn có.
-- `OpenURIEvent.getURI()` trả đối tượng URI, có thể là deep link do hệ thống chuyển đến. Đó là **đầu vào ngoài**; cần kiểm tra scheme, host, path, quyền hạn và tham số trước khi xử lý.
-- `QuitEvent` cho biết có yêu cầu thoát. Quyết định cuối cùng ở **`QuitResponse`**, không phải giá trị trả về của `handleQuitRequestWith`, vì phương thức đó trả `void`.
+- `OpenFilesEvent.getFiles()` may contain **multiple files in a single event**, so handle the whole list rather than taking only the first element and ignoring the rest when the app should open all items.
+- `OpenFilesEvent.getSearchTerm()` can return search context from the OS (e.g., opening a file from system search), though an application must not assume it is always present.
+- `OpenURIEvent.getURI()` returns a URI object, possibly a deep link forwarded by the system. That is **external input**; validate scheme, host, path, permissions, and parameters before acting on it.
+- `QuitEvent` signals a quit request. The final decision is made through **`QuitResponse`**, not via the return value of `handleQuitRequestWith`, which returns `void`.
 
-## 3. Kiểm tra khả năng hỗ trợ và đăng ký đúng thời điểm
+## 3. Checking Support and Registering at the Right Time
 
-Một ứng dụng desktop nên thực hiện theo thứ tự:
+A desktop application should follow this order:
 
-1. Kiểm tra môi trường có GUI bằng `GraphicsEnvironment.isHeadless()` khi định tạo Swing/AWT.
-2. Kiểm tra `Desktop.isDesktopSupported()` **trước** `Desktop.getDesktop()`.
-3. Lấy instance `Desktop`, sau đó kiểm tra từng `desktop.isSupported(Desktop.Action.APP_...)`. Một API có trên JDK không đồng nghĩa action tương ứng hoạt động trên OS.
-4. Đăng ký các handler **càng sớm càng tốt trong quá trình khởi tạo**, trước khi coi ứng dụng là sẵn sàng nhận tài liệu và trước khi người dùng thao tác nhiều.
-5. Chuyển nội dung event thành yêu cầu nghiệp vụ; tránh viết logic đọc/ghi file, mạng, hiển thị dialog chậm trực tiếp trong callback native.
-6. Có đường xử lý tương đương cho môi trường **không hỗ trợ native event**, ví dụ menu File → Open, nút mở tài liệu, tham số dòng lệnh hoặc `WindowListener` cho cửa sổ.
+1. Check for a GUI environment with `GraphicsEnvironment.isHeadless()` before creating Swing/AWT components.
+2. Check `Desktop.isDesktopSupported()` **before** `Desktop.getDesktop()`.
+3. Obtain the `Desktop` instance, then check each `desktop.isSupported(Desktop.Action.APP_...)`. Having the API in the JDK does not guarantee the action works on the OS.
+4. Register handlers **as early as possible during initialization**, before considering the app ready to receive documents and before user interaction begins.
+5. Translate event payloads into application commands; avoid performing file/network I/O or slow dialogs directly inside native callbacks.
+6. Provide equivalent paths for environments **lacking native event support**, such as a File → Open menu, an open button, command-line arguments, or a `WindowListener` on windows.
 
-Đoạn kiểm tra cấu hình cơ bản (đây là **mã minh họa**, cần thêm import và lớp chứa):
+Basic configuration check snippet (this is **illustrative code**; add imports and enclosing class):
 
 ```java
 if (!GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported()) {
@@ -86,7 +86,7 @@ if (!GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported()) {
 
     if (desktop.isSupported(Desktop.Action.APP_OPEN_FILE)) {
         desktop.setOpenFileHandler(event ->
-            System.out.println("Số tệp: " + event.getFiles().size())
+            System.out.println("File count: " + event.getFiles().size())
         );
     }
     if (desktop.isSupported(Desktop.Action.APP_OPEN_URI)) {
@@ -96,30 +96,30 @@ if (!GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported()) {
     }
     if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
         desktop.setQuitHandler((event, response) -> {
-            // Chỉ cho thoát nếu đã hoàn tất công việc cần thiết.
+            // Only allow quitting once necessary work is complete.
             response.performQuit();
         });
     }
 }
 ```
 
-Đoạn trên giúp nhận diện API, nhưng việc **luôn** `performQuit()` chỉ phù hợp với ứng dụng không có dữ liệu chưa lưu. Với editor thực tế cần hỏi người dùng, lưu trạng thái và có nhánh `cancelQuit()`.
+This snippet helps identify the API, though **always** calling `performQuit()` suits only applications with no unsaved state. A real editor should prompt the user, save state, and support a `cancelQuit()` branch.
 
-### Không được “tự chữa” thiếu hỗ trợ bằng catch rồi bỏ qua tùy tiện
+### Do not "patch over" missing support by catching and ignoring arbitrarily
 
-Một action có thể không hỗ trợ và `set...Handler` ném `UnsupportedOperationException`; xử lý bằng cách kiểm tra từng action là bước chính. Có thể ghi log chẩn đoán nếu nền tảng thay đổi giữa lúc kiểm tra và đăng ký. Tuy nhiên, không viết code phụ thuộc riêng vào một tên OS rồi bỏ qua `isSupported(...)`, vì khả năng native event còn phụ thuộc runtime/desktop session/packaging.
+An action can be unsupported and cause `set...Handler` to throw `UnsupportedOperationException`; checking each action beforehand is the primary guard. You can log diagnostics if platform availability changes between check and registration. However, do not hardcode checks against an OS name and skip `isSupported(...)`, because native event support also depends on runtime, desktop session, and packaging.
 
-## 4. Ví dụ Java 17+ chạy độc lập: nhận file, deep link và native Quit
+## 4. Standalone Java 17+ Example: Receiving Files, Deep Links, and Native Quit
 
-Chương trình **`DesktopEventsDemo.java`** có cửa sổ Swing ghi nhật ký sự kiện và ba nút:
+The program **`DesktopEventsDemo.java`** opens a Swing window that logs events and provides three buttons:
 
-- **Thử mở 2 tệp:** gọi trực tiếp phương thức xử lý danh sách file, để bạn kiểm tra phần ứng dụng **ngay cả khi OS không hỗ trợ native open-file**.
-- **Thử URI:** đưa `learnapp://lesson/start` vào cùng phương thức xử lý URI, kiểm tra chỉ chấp nhận route đã cho phép.
-- **Thoát cửa sổ:** đóng cửa sổ bình thường. Nút này là thao tác Swing, **không phải giả lập native `QuitEvent`**. Native Quit chỉ được thử bằng menu/hành vi Quit của hệ điều hành khi action/packaging hỗ trợ.
+- **Test Open 2 Files:** invokes the file-list handler method directly so you can test application behavior **even when the OS does not support native open-file**.
+- **Test URI:** feeds `learnapp://lesson/start` into the URI handler method, verifying only allowlisted routes are accepted.
+- **Close Window:** closes the window normally. This button is a Swing action, **not a simulation of a native `QuitEvent`**. Native Quit can only be tested via the OS Quit menu/action when the action and packaging support it.
 
-Ứng dụng thực hành **chỉ hiển thị đường dẫn file**, không đọc hoặc thực thi nội dung file, giúp tập trung vào cơ chế event và tránh nhầm file association với quyền tự động đọc mọi tệp.
+This practice app **only displays file paths** without reading or executing file contents, keeping focus on the event mechanism and avoiding conflating file association with automatic permission to read arbitrary files.
 
-**Tệp `DesktopEventsDemo.java`:**
+**File `DesktopEventsDemo.java`:**
 
 ```java
 import java.awt.BorderLayout;
@@ -146,7 +146,7 @@ public final class DesktopEventsDemo {
 
     public static void main(String[] args) {
         if (GraphicsEnvironment.isHeadless()) {
-            System.err.println("Cần môi trường đồ họa để chạy ví dụ Swing.");
+            System.err.println("A graphical environment is required to run the Swing example.");
             return;
         }
         SwingUtilities.invokeLater(() -> new DesktopEventsDemo().start());
@@ -159,20 +159,20 @@ public final class DesktopEventsDemo {
 
         JPanel controls = new JPanel();
 
-        JButton testFiles = new JButton("Thử mở 2 tệp");
+        JButton testFiles = new JButton("Test Open 2 Files");
         testFiles.addActionListener(e -> acceptFiles(List.of(
             new File("example-a.txt"),
             new File("example-b.txt")
         )));
         controls.add(testFiles);
 
-        JButton testUri = new JButton("Thử URI");
+        JButton testUri = new JButton("Test URI");
         testUri.addActionListener(e ->
             acceptUri(URI.create("learnapp://lesson/start"))
         );
         controls.add(testUri);
 
-        JButton close = new JButton("Thoát cửa sổ");
+        JButton close = new JButton("Close Window");
         close.addActionListener(e -> frame.dispose());
         controls.add(close);
 
@@ -180,7 +180,7 @@ public final class DesktopEventsDemo {
         frame.add(new JScrollPane(log), BorderLayout.CENTER);
         frame.add(controls, BorderLayout.SOUTH);
 
-        // Đăng ký native handlers trước khi hiển thị cửa sổ.
+        // Register native handlers before displaying the window.
         registerNativeHandlers();
 
         frame.pack();
@@ -190,20 +190,20 @@ public final class DesktopEventsDemo {
 
     private void registerNativeHandlers() {
         if (!Desktop.isDesktopSupported()) {
-            addLine("Desktop API không khả dụng trên môi trường này.");
+            addLine("Desktop API is unavailable in this environment.");
             return;
         }
         Desktop desktop = Desktop.getDesktop();
 
         if (desktop.isSupported(Desktop.Action.APP_OPEN_FILE)) {
             desktop.setOpenFileHandler(event -> {
-                // Chụp dữ liệu từ event trước khi chuyển sang EDT.
+                // Capture data from the event before switching to the EDT.
                 List<File> files = List.copyOf(event.getFiles());
                 SwingUtilities.invokeLater(() -> acceptFiles(files));
             });
-            addLine("Có hỗ trợ nhận yêu cầu mở tệp.");
+            addLine("Receiving open-file requests is supported.");
         } else {
-            addLine("OS/JDK không hỗ trợ APP_OPEN_FILE.");
+            addLine("OS/JDK does not support APP_OPEN_FILE.");
         }
 
         if (desktop.isSupported(Desktop.Action.APP_OPEN_URI)) {
@@ -211,14 +211,14 @@ public final class DesktopEventsDemo {
                 URI uri = event.getURI();
                 SwingUtilities.invokeLater(() -> acceptUri(uri));
             });
-            addLine("Có hỗ trợ nhận URI từ hệ điều hành.");
+            addLine("Receiving URIs from the OS is supported.");
         } else {
-            addLine("OS/JDK không hỗ trợ APP_OPEN_URI.");
+            addLine("OS/JDK does not support APP_OPEN_URI.");
         }
 
         if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
             desktop.setQuitHandler((event, response) -> {
-                // Native Quit có thể được yêu cầu nhiều lần trước khi đáp lời.
+                // Native Quit may be requested multiple times before a reply is sent.
                 if (!nativeQuitPending.compareAndSet(false, true)) {
                     return;
                 }
@@ -226,16 +226,16 @@ public final class DesktopEventsDemo {
                     () -> decideNativeQuit(response)
                 );
             });
-            addLine("Có hỗ trợ xử lý yêu cầu Quit của hệ điều hành.");
+            addLine("Handling OS Quit requests is supported.");
         } else {
-            addLine("OS/JDK không hỗ trợ APP_QUIT_HANDLER.");
+            addLine("OS/JDK does not support APP_QUIT_HANDLER.");
         }
     }
 
     private void acceptFiles(List<File> files) {
-        addLine("Yêu cầu mở " + files.size() + " tệp:");
+        addLine("Requested to open " + files.size() + " files:");
         for (File file : files) {
-            // Bản demo chỉ ghi đường dẫn, không tự mở nội dung ngoài ý muốn.
+            // The demo only logs paths without opening unintended content.
             addLine("  " + file.toPath().toAbsolutePath().normalize());
         }
     }
@@ -248,9 +248,9 @@ public final class DesktopEventsDemo {
             && uri.getRawFragment() == null;
 
         if (allowed) {
-            addLine("Deep link hợp lệ: mở màn hình bài học /start");
+            addLine("Valid deep link: open lesson screen /start");
         } else {
-            addLine("Từ chối URI không thuộc route cho phép: " + uri);
+            addLine("Rejected URI outside allowed route: " + uri);
         }
     }
 
@@ -258,8 +258,8 @@ public final class DesktopEventsDemo {
         try {
             int choice = JOptionPane.showConfirmDialog(
                 frame,
-                "Hệ điều hành yêu cầu thoát ứng dụng. Tiếp tục?",
-                "Xác nhận thoát",
+                "The OS requested to quit the application. Continue?",
+                "Confirm Quit",
                 JOptionPane.YES_NO_OPTION
             );
 
@@ -267,7 +267,7 @@ public final class DesktopEventsDemo {
                 response.performQuit();
             } else {
                 response.cancelQuit();
-                addLine("Đã hủy yêu cầu Quit từ hệ điều hành.");
+                addLine("Cancelled Quit request from the OS.");
             }
         } finally {
             nativeQuitPending.set(false);
@@ -275,114 +275,114 @@ public final class DesktopEventsDemo {
     }
 
     private void addLine(String message) {
-        // Mọi lời gọi tới addLine() ở đây đều chạy trên Swing EDT.
+        // All calls to addLine() here run on the Swing EDT.
         log.append(message + System.lineSeparator());
         log.setCaretPosition(log.getDocument().getLength());
     }
 }
 ```
 
-Tại thư mục chứa file nguồn, dùng JDK 17 trở lên:
+In the directory containing the source file, using JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 DesktopEventsDemo.java
 java DesktopEventsDemo
 ```
 
-**Kết quả có thể xác minh:** một cửa sổ xuất hiện. Khi bấm **Thử mở 2 tệp**, vùng nhật ký ghi một dòng số tệp bằng `2`, rồi hai đường dẫn tuyệt đối (phần thư mục khác nhau trên từng máy). Khi bấm **Thử URI**, ứng dụng ghi đúng:
+**Verifiable outcome:** a window appears. Clicking **Test Open 2 Files** logs a line with file count `2` followed by two absolute paths (the directory prefix varies by machine). Clicking **Test URI** logs exactly:
 
 ```text
-Deep link hợp lệ: mở màn hình bài học /start
+Valid deep link: open lesson screen /start
 ```
 
-Các dòng hiển thị tính năng `APP_OPEN_FILE`, `APP_OPEN_URI` và `APP_QUIT_HANDLER` phụ thuộc OS/JDK. Vì là chương trình Swing, **không có stdout cố định trong terminal trên máy có GUI**. Trong môi trường headless, ví dụ in thông báo lỗi đồ họa ra **stderr** rồi kết thúc.
+The lines reporting `APP_OPEN_FILE`, `APP_OPEN_URI`, and `APP_QUIT_HANDLER` support depend on OS and JDK. Because this is a Swing program, **there is no fixed stdout in the terminal on a GUI machine**. In a headless environment, the example prints a graphics error message to **stderr** and exits.
 
-### 4.1. Vì sao code hoạt động đúng?
+### 4.1. Why does this code respect proper boundaries?
 
-- Các lambda của `setOpenFileHandler` và `setOpenURIHandler` nhận event, sao chép phần dữ liệu cần dùng và chuyển cập nhật UI về EDT bằng `SwingUtilities.invokeLater`; không giả định callback native luôn chạy trên EDT.
-- `acceptFiles` duyệt **tất cả file**; có thể thay mỗi lượt ghi log thành “xác thực loại file → kiểm tra quyền → đọc file qua worker thread → hiển thị từng tab” trong editor thật.
-- `acceptUri` chỉ chấp nhận **scheme + host + path + điều kiện query/fragment** đã định trước. Gọi `getURI()` chưa đồng nghĩa được phép tải URL hay mở một file tùy ý từ path.
-- `QuitResponse` là phản hồi **một lần** cho yêu cầu OS. `performQuit()` chấp thuận và thực hiện chiến lược thoát mặc định; `cancelQuit()` yêu cầu OS hủy lượt thoát đó.
-- `nativeQuitPending` ngăn tạo nhiều dialog cho các lời yêu cầu Quit lặp lại trong khi quyết định đầu tiên chưa hoàn tất; theo hợp đồng `QuitHandler`, các yêu cầu lặp lại trước khi phản hồi được chuyển cùng `QuitResponse` đang chờ.
-- Nút **Thoát cửa sổ** chỉ đóng `JFrame`. Nó **không** giả lập một `QuitEvent`/`QuitResponse` được hệ điều hành phát ra. Muốn bảo vệ tài liệu chưa lưu khi người dùng bấm nút X, cần cài riêng `WindowListener` và dùng chính quy trình hỏi lưu dữ liệu của ứng dụng.
+- The `setOpenFileHandler` and `setOpenURIHandler` lambdas extract the needed payload from the event and dispatch UI updates to the EDT via `SwingUtilities.invokeLater`, never assuming native callbacks always execute on the EDT.
+- `acceptFiles` iterates over **all files**; in a real editor, each entry can go through "validate file type → check permissions → read file on worker thread → open tab."
+- `acceptUri` accepts only a predefined **scheme + host + path + query/fragment constraint**. Receiving `getURI()` does not grant permission to fetch URLs or open arbitrary files from a path.
+- `QuitResponse` is a **one-shot** response to an OS request. `performQuit()` approves it and executes the default quit strategy; `cancelQuit()` asks the OS to abort that quit attempt.
+- `nativeQuitPending` prevents opening multiple dialogs for repeated Quit requests while the first decision is still pending; per the `QuitHandler` contract, repeated requests before a response are passed the same pending `QuitResponse`.
+- The **Close Window** button only disposes the `JFrame`. It **does not** simulate an OS-emitted `QuitEvent`/`QuitResponse`. To protect unsaved documents when a user clicks the window close button (X), install a `WindowListener` separately and invoke the same application save-prompt workflow.
 
-**Giới hạn minh họa:** đoạn ví dụ log đường dẫn, không xây editor, không có lưu trạng thái. Trong ứng dụng có tài liệu chưa lưu, phải nối `decideNativeQuit` với trạng thái của tài liệu và chỉ `performQuit` sau khi lưu thành công hoặc người dùng chủ động chọn bỏ thay đổi.
+**Demonstration scope:** the example logs paths without building an editor or managing unsaved state. In an application with unsaved documents, wire `decideNativeQuit` to document dirty state and call `performQuit` only after saving succeeds or the user explicitly chooses to discard changes.
 
-## 5. Cơ chế Quit: phản hồi một lần, hủy và hoàn tất
+## 5. The Quit Mechanism: One-Shot Response, Cancellation, and Completion
 
-`Desktop.setQuitHandler(...)` không giống `Runtime.addShutdownHook(...)`:
+`Desktop.setQuitHandler(...)` is not the same as `Runtime.addShutdownHook(...)`:
 
-- **QuitHandler** là một lần OS **đề nghị** ứng dụng thoát, có thể bị hủy. Người dùng có thể chọn giữ ứng dụng mở để lưu tài liệu.
-- **Shutdown hook** chạy trong nhiều tình huống JVM đang kết thúc nhưng không cung cấp phương tiện tiêu chuẩn để veto yêu cầu Quit của OS. Không dùng shutdown hook làm thay thế cho `QuitResponse.cancelQuit()`.
-- Một lệnh `System.exit(0)` gọi trực tiếp trong ứng dụng có thể kết thúc JVM mà **không tạo native QuitEvent**; không nên chờ `QuitHandler` tự chặn mọi đường thoát.
+- **QuitHandler** represents the OS **asking** the application to exit, which can be cancelled. The user can choose to keep the app open to save documents.
+- **Shutdown hooks** run in many JVM termination scenarios, yet provide no standard way to veto an OS Quit request. Never use a shutdown hook as a substitute for `QuitResponse.cancelQuit()`.
+- Calling `System.exit(0)` directly from within the app can terminate the JVM **without generating a native `QuitEvent`**; do not expect `QuitHandler` to intercept every exit path automatically.
 
-Theo hợp đồng của `QuitHandler.handleQuitRequestWith(...)`:
+According to the `QuitHandler.handleQuitRequestWith(...)` contract:
 
-1. Ứng dụng phải **gọi `performQuit()` hoặc `cancelQuit()`**, hoặc tự bảo đảm ứng dụng thực sự kết thúc.
-2. Nếu xử lý cần UI phức tạp, có thể giữ `QuitResponse` và trả lời từ một thread khác sau khi hoàn tất; không cần buộc callback native đợi trong thao tác blocking.
-3. OS có thể phát nhiều lời yêu cầu Quit **trước khi request đầu được trả lời**; handler có thể bị gọi nhiều lần với **cùng `QuitResponse`**.
-4. Một khi đã gọi một trong hai phương thức trên, `QuitResponse` đã dùng **không thể thay đổi quyết định**.
-5. `cancelQuit()` có thể **hủy cả quá trình đăng xuất/khởi động lại/tắt máy đang chờ** nếu hệ điều hành đang yêu cầu ứng dụng thoát trong quá trình đó. Không nên từ chối bừa bãi.
+1. The application must **call either `performQuit()` or `cancelQuit()`**, or otherwise ensure the application actually terminates.
+2. If handling requires complex UI, you may retain `QuitResponse` and respond from another thread once finished, rather than blocking inside the native callback.
+3. The OS may issue multiple Quit requests **before the first request is answered**; the handler may be called multiple times with the **same `QuitResponse`**.
+4. Once one of the two methods has been called, that `QuitResponse` **cannot change its decision**.
+5. `cancelQuit()` can **abort a pending system logout, restart, or shutdown** if the OS is asking applications to quit as part of that process. Do not refuse indiscriminately.
 
-Một quy trình thoát cho ứng dụng lưu tài liệu thường có ba nhánh:
+A quit workflow for a document-saving app typically has three branches:
 
-| Trạng thái / lựa chọn của người dùng | Hành động đúng |
+| State / user choice | Proper action |
 | --- | --- |
-| Không có dữ liệu chưa lưu | Chuẩn bị dừng, `response.performQuit()` |
-| Có dữ liệu chưa lưu, chọn **Lưu** | Lưu hoàn tất và kiểm tra thành công, sau đó `performQuit()` |
-| Chọn **Hủy**, hoặc thao tác lưu thất bại và người dùng muốn ở lại | `response.cancelQuit()` |
-| Chọn **Không lưu rồi thoát** | Ghi nhận quyết định rõ ràng và `performQuit()` |
+| No unsaved data | Prepare shutdown, `response.performQuit()` |
+| Unsaved data, user chooses **Save** | Finish saving and verify success, then `performQuit()` |
+| User chooses **Cancel**, or saving fails and user stays | `response.cancelQuit()` |
+| User chooses **Don't Save & Quit** | Record explicit choice and `performQuit()` |
 
-Khi gọi `performQuit()`, JSSE không liên quan; đây là API desktop. Hành động thực tế phụ thuộc `QuitStrategy`: `NORMAL_EXIT` gọi `System.exit(0)`, còn `CLOSE_ALL_WINDOWS` đóng các cửa sổ. Với chiến lược đóng cửa sổ, cần hiểu các `WindowListener` của ứng dụng có thể tham gia; không lẫn “đóng một JFrame” với “chấp nhận lệnh Quit toàn ứng dụng”.
+When `performQuit()` is called, JSSE is unrelated; this is a desktop API. Actual behavior follows `QuitStrategy`: `NORMAL_EXIT` calls `System.exit(0)`, whereas `CLOSE_ALL_WINDOWS` closes open windows. With the close-windows strategy, keep in mind that `WindowListener` instances may run; do not confuse "closing one JFrame" with "accepting an application-wide Quit command."
 
-### Tránh mất dữ liệu khi hệ điều hành chấm dứt đột ngột
+### Avoiding data loss on sudden OS termination
 
-Ngay cả khi đã đăng ký QuitHandler, hệ thống có thể cưỡng chế kết thúc tiến trình do crash, kill, hết tài nguyên hoặc một chính sách khởi động lại. `Desktop.enableSuddenTermination()` còn cho phép hệ thống trên nền tảng hỗ trợ dừng ứng dụng **mà không thông báo QuitHandler/shutdown hooks**. Vì thế không dùng thao tác đó nếu ứng dụng đang có trạng thái chưa lưu; hãy có autosave/khôi phục dữ liệu phù hợp.
+Even with a `QuitHandler` registered, the system can forcibly terminate a process due to crashes, kills, resource exhaustion, or restart policies. `Desktop.enableSuddenTermination()` further lets supported platforms terminate the app **without notifying QuitHandler or shutdown hooks**. Therefore, never enable sudden termination while unsaved state exists; implement appropriate autosave and recovery instead.
 
-Tất cả cơ chế này là quản trị vòng đời **desktop GUI**, không phải cách dừng dịch vụ backend/headless trong container.
+All of these mechanisms belong to **desktop GUI** lifecycle management, not stopping backend/headless services in containers.
 
-## 6. Mở file: xử lý nhiều mục, định dạng và quyền truy cập
+## 6. Opening Files: Multiple Items, Formats, and Permissions
 
-`OpenFilesEvent` là **yêu cầu từ OS**, không chứng minh nội dung file an toàn. Khi thay hàm `acceptFiles(...)` của demo bằng chức năng mở tài liệu thật, nên:
+`OpenFilesEvent` is an **OS request**, not proof that file contents are safe. When replacing the demo's `acceptFiles(...)` with real document opening:
 
-1. Kiểm tra `File` → `Path` hợp lệ, file tồn tại, file thường và ứng dụng được phép đọc.
-2. Chỉ chấp nhận định dạng mà ứng dụng hỗ trợ; **đuôi tệp là gợi ý**, không phải bằng chứng nội dung.
-3. Đặt giới hạn kích thước trước khi nạp file vào bộ nhớ; tránh khóa EDT khi đọc file lớn.
-4. Khi đọc tài liệu có thể chứa macro/script/serialization hoặc URI bên ngoài, sử dụng parser an toàn và chính sách nội dung của ứng dụng.
-5. Nếu event có nhiều file, mở từng tài liệu theo yêu cầu hoặc báo lỗi rõ cho từng file; tránh âm thầm bỏ qua file thứ hai.
-6. Khi file mở từ OS lúc ứng dụng mới khởi động, cần có mô hình tiếp nhận yêu cầu **trước khi tất cả cửa sổ/tab sẵn sàng**, có thể đưa vào queue ứng dụng rồi xử lý tuần tự.
+1. Convert `File` → `Path`, verify it is valid, exists, is a regular file, and is readable by the app.
+2. Accept only formats the application supports; **a file extension is a hint**, not proof of contents.
+3. Enforce size limits before loading files into memory; avoid blocking the EDT on large reads.
+4. When reading documents that may contain macros, scripts, serialization, or external URIs, use safe parsers and enforce application content policies.
+5. If an event delivers multiple files, open each requested document or report per-file errors clearly; do not silently drop the second file.
+6. When files are opened by the OS during app startup, buffer requests **until all windows/tabs are ready**, such as queueing them and processing sequentially.
 
-Đối với Swing, dùng `SwingWorker` hoặc `ExecutorService` để đọc file ngoài EDT, đưa phần kết quả hiển thị về EDT. Không để callback hệ điều hành tự gọi các hàm I/O kéo dài hàng giây.
+In Swing, use `SwingWorker` or `ExecutorService` to read files off the EDT and publish UI results back on the EDT. Never let native callbacks perform multi-second I/O synchronously.
 
-Một số nền tảng cung cấp `event.getSearchTerm()` khi người dùng mở file từ giao diện tìm kiếm. Chỉ dùng làm gợi ý hiển thị highlight; không dùng search term như tên file, quyền truy cập hoặc chuỗi để xây câu lệnh hệ thống.
+Some platforms supply `event.getSearchTerm()` when a user opens a file from a search UI. Use it only as a highlight hint; never treat a search term as a filename, authorization, or shell-command input.
 
-## 7. Mở URI: deep link cần được kiểm soát
+## 7. Opening URIs: Deep Links Must Be Validated
 
-`OpenURIEvent` hữu ích khi OS đã liên kết một URI với ứng dụng, ví dụ:
+`OpenURIEvent` is useful when the OS has associated a URI with the application, such as:
 
 ```text
 learnapp://lesson/start
 ```
 
-Nhưng `java.net.URI` chỉ phân tích cú pháp; URI của bên ngoài có thể chứa scheme, host, query, fragment hoặc mã hóa percent. Để tránh vô tình cho người khác yêu cầu mở đường dẫn hệ thống, tải URL độc hại hoặc thực hiện thao tác có quyền:
+However, `java.net.URI` only parses syntax; external URIs can contain arbitrary schemes, hosts, queries, fragments, or percent-encoding. To avoid unintentionally letting external callers open system paths, load malicious URLs, or trigger privileged operations:
 
-- Dùng **allowlist** cho scheme, route và loại hành động; không chuyển trực tiếp URI vào `Desktop.browse(uri)`, `ProcessBuilder` hoặc `Files.readString(Path.of(uri))` mà không xác thực.
-- Xác minh origin/người dùng và quyền nghiệp vụ nếu deep link dẫn tới chức năng nhạy cảm. Deep link không tự mang quyền xác thực; không làm thay đổi dữ liệu chỉ vì URI có `action=delete` hay tham số khác.
-- Nếu ứng dụng hỗ trợ URL HTTP(S), không biến việc nhận link thành proxy SSRF hoặc tải tài nguyên nội bộ tùy ý; kiểm soát địa chỉ và chính sách mạng như đối với input khác.
-- Hạn chế độ dài và định dạng tham số; không tự giải mã percent-encoding nhiều lần rồi dùng kết quả như một path đã kiểm chứng.
-- Định nghĩa hành vi khi ứng dụng đang mở, khi chưa đăng nhập, khi link không hợp lệ và khi app được kích hoạt nhiều lần.
+- Use an **allowlist** for schemes, routes, and action types; never pass raw URIs directly into `Desktop.browse(uri)`, `ProcessBuilder`, or `Files.readString(Path.of(uri))` without validation.
+- Verify user/origin and authorization if a deep link leads to sensitive functionality. A deep link does not carry authentication by itself; never mutate data simply because a URI carries `action=delete` or similar parameters.
+- If the app handles HTTP(S) URLs, do not turn link handling into an SSRF proxy or arbitrary internal resource loader; enforce address and network policies just like any untrusted input.
+- Restrict parameter length and format; do not repeatedly percent-decode and treat the result as a verified path.
+- Define behavior when the app is already open, when not logged in, when the link is invalid, and when activated multiple times.
 
-Mẫu trong `acceptUri` chủ động chỉ chấp nhận một route chính xác. Một ứng dụng lớn hơn nên dùng router có parse/validate rõ ràng và test cho các đường dẫn, query và URI bị từ chối.
+The pattern in `acceptUri` intentionally accepts only one exact route. Larger applications should use an explicit router with strict parsing/validation and unit tests covering rejected paths, queries, and URIs.
 
-**Đừng đồng nhất URI với URL:** `URI` là định danh tài nguyên tổng quát, có thể dùng scheme tự định nghĩa; `URL` thường gắn với thao tác định vị/truy cập tài nguyên và các protocol handler. `OpenURIEvent` không có nghĩa JDK đã tự truy cập mạng hoặc tải tài nguyên đích.
+**Do not equate URI with URL:** a `URI` is a general resource identifier that can use a custom scheme; a `URL` typically implies location/retrieval mechanics and protocol handlers. Receiving `OpenURIEvent` does not mean the JDK has accessed the network or downloaded any target resource.
 
-## 8. Kết nối với hệ điều hành và đóng gói ứng dụng
+## 8. OS Integration and Application Packaging
 
-### Mở tệp bằng liên kết OS
+### Opening files via OS file associations
 
-Trên hệ điều hành desktop, người dùng thường chọn “Open With…” hoặc nhấp đôi vào đuôi file đã liên kết với ứng dụng. Việc đăng ký liên kết là **công việc của hệ điều hành hoặc bộ cài**, không nằm trong `setOpenFileHandler(...)`.
+On desktop operating systems, users often choose "Open With…" or double-click a file extension associated with an app. Registering associations is **the job of the OS or installer**, not `setOpenFileHandler(...)`.
 
-Với JDK hiện hành, công cụ **`jpackage`** hỗ trợ `--file-associations` để mô tả loại file mà ứng dụng xử lý. Ví dụ file thuộc tính:
+With current JDKs, **`jpackage`** supports `--file-associations` to describe file types handled by the app. Example properties file:
 
 **`association.properties`:**
 
@@ -392,75 +392,75 @@ mime-type=application/x-demo-document
 description=Demo document
 ```
 
-Một lệnh **minh họa** khi đã có JAR ở thư mục `app-input`:
+An **illustrative** command when the JAR resides in `app-input`:
 
 ```bash
 jpackage --name DesktopEventsDemo --input app-input --main-jar DesktopEventsDemo.jar --file-associations association.properties
 ```
 
-Lệnh thực tế cần chọn kiểu package, quyền và thao tác cài đặt thích hợp trên từng OS; việc tạo/cài bộ package phải kiểm tra trên **chính nền tảng đích**. Trong demo, app chỉ ghi đường dẫn `.demo` vào log; một editor thật cần tự triển khai đọc file. `jpackage` tạo liên kết file không đồng nghĩa bản Java chạy thẳng từ terminal sẽ nhận native event tương tự.
+Real commands require choosing package type, permissions, and installation steps per OS; building and installing packages must be verified on **the actual target platform**. In the demo, the app merely logs `.demo` paths; a real editor must implement file reading itself. Using `jpackage` to create file associations does not imply that running Java directly from a terminal will receive the same native events.
 
-**Đặc thù macOS:** theo Javadoc `Desktop.setOpenFileHandler(...)`, thông báo mở file qua desktop integration của JDK chỉ đến khi Java app là **bundled application** và có `CFBundleDocumentTypes` tương ứng trong `Info.plist`. Vì vậy chỉ thử `java DesktopEventsDemo` và thấy callback không được gọi **chưa đủ** để kết luận code sai.
+**macOS particularity:** per the `Desktop.setOpenFileHandler(...)` Javadoc, file-open notifications via JDK desktop integration arrive only when the Java app is a **bundled application** with matching `CFBundleDocumentTypes` in `Info.plist`. Therefore, merely running `java DesktopEventsDemo` and seeing no callback **is not sufficient** to conclude the code is broken.
 
-### URI scheme tùy chỉnh
+### Custom URI schemes
 
-Đối với `learnapp://...`, cần đăng ký ứng dụng là handler cho scheme đó trong hệ điều hành. Trên **macOS**, `Info.plist` sử dụng `CFBundleURLTypes`/`CFBundleURLSchemes` để mô tả scheme. Trên Windows/Linux có các cơ chế đăng ký giao thức ứng dụng riêng; cấu hình association cho **đuôi file** bằng `--file-associations` **không tự thay thế** đăng ký URI scheme.
+For `learnapp://...`, the app must be registered with the OS as handler for that scheme. On **macOS**, `Info.plist` uses `CFBundleURLTypes`/`CFBundleURLSchemes` to declare schemes. Windows and Linux have their own protocol registration mechanisms; configuring `--file-associations` for **file extensions does not replace** URI scheme registration.
 
-Chỉ khi OS đã định tuyến URI về ứng dụng và nền tảng Java hỗ trợ `APP_OPEN_URI` thì handler mới có cơ hội nhận `OpenURIEvent`. Một số launcher có thể chuyển đường dẫn/URI qua **tham số dòng lệnh** hoặc kích hoạt một process thứ hai thay vì gửi event vào process đang chạy; thiết kế ứng dụng phải xét mô hình single-instance/multiple-instance của bộ đóng gói thực tế.
+Only when the OS routes the URI to the application and the Java platform supports `APP_OPEN_URI` will the handler have a chance to receive `OpenURIEvent`. Some launchers pass file paths or URIs via **command-line arguments** or spawn a second process instead of sending events to a running instance; application design must account for the single-instance vs. multi-instance model of the actual packaging.
 
-### Yêu cầu Quit từ menu OS
+### Quit requests from the OS menu
 
-Menu Quit của macOS hoặc thao tác thoát do OS gửi có thể tạo sự kiện native. Trên những nền tảng khác, các action `APP_QUIT_HANDLER` có thể không khả dụng. Đóng cửa sổ bằng nút X, người dùng gọi lệnh Quit của ứng dụng và `System.exit(...)` là các đường khác nhau; nếu cần quy trình xác nhận lưu tài liệu nhất quán, hãy gom logic nghiệp vụ thành **một hàm** rồi gọi từ `WindowListener`, menu File → Exit và native `QuitHandler` tương ứng.
+The macOS Quit menu or OS-initiated quit commands can trigger native events. On other platforms, `APP_QUIT_HANDLER` may be unavailable. Closing a window via X, invoking an in-app Quit command, and `System.exit(...)` are separate paths; to keep unsaved-data prompts consistent, extract the business logic into **one shared function** called from `WindowListener`, File → Exit, and the native `QuitHandler`.
 
-## 9. Kiểm thử và QA theo đúng phạm vi
+## 9. Testing and QA Within Appropriate Scope
 
-### Kiểm thử không cần đóng gói
+### Testing without packaging
 
-Chạy `DesktopEventsDemo` từ terminal có giao diện:
+Run `DesktopEventsDemo` from a GUI terminal:
 
-1. Cửa sổ tạo được, không có ngoại lệ `HeadlessException`.
-2. Bấm **Thử mở 2 tệp** → thấy số lượng `2` và hai đường dẫn riêng.
-3. Bấm **Thử URI** → thấy route `/start` được chấp nhận.
-4. Bấm **Thoát cửa sổ** → cửa sổ được đóng.
-5. Đọc ba dòng thông tin hỗ trợ action để biết những native handler nào **có thể** đăng ký trên runtime này.
+1. The window opens without `HeadlessException`.
+2. Click **Test Open 2 Files** → observe count `2` and two distinct paths.
+3. Click **Test URI** → observe route `/start` accepted.
+4. Click **Close Window** → the window closes.
+5. Read the three action-support lines to see which native handlers **can** be registered on this runtime.
 
-Những kiểm thử này **chưa chứng minh OS đã gửi event**; chúng xác nhận phần xử lý nội bộ và quá trình đăng ký không gây lỗi trong môi trường hiện tại.
+These tests **do not prove the OS delivers native events**; they verify internal handling and registration succeed without errors in the current environment.
 
-### Kiểm thử native integration trên app được đóng gói
+### Testing native integration on the packaged app
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected observation |
 | --- | --- |
-| Mở file loại đã liên kết từ file manager | OS định tuyến đến app; handler nhận `OpenFilesEvent` khi nền tảng hỗ trợ |
-| Mở nhiều file một lần | `getFiles()` được xử lý đầy đủ hoặc app nhận các yêu cầu mở tương ứng theo cách OS chuyển |
-| Mở URI scheme đã đăng ký | `OpenURIEvent.getURI()` nhận đúng URI; router từ chối link ngoài allowlist |
-| Tạo file/URI mở lúc app chưa có cửa sổ | Đăng ký đủ sớm; không mất yêu cầu khi UI chưa sẵn sàng |
-| Chọn Quit khi không có dữ liệu chưa lưu | `performQuit()` và ứng dụng thoát theo chiến lược mong muốn |
-| Chọn Hủy tại hộp thoại Quit | `cancelQuit()` và ứng dụng tiếp tục chạy |
-| Gửi nhiều yêu cầu Quit liên tục | Không mở nhiều hộp thoại trùng, không dùng `QuitResponse` đã trả lời lần hai |
-| Thử trên OS không hỗ trợ action | Vẫn có menu/nút nội bộ, không crash do `UnsupportedOperationException` |
+| Open an associated file from the file manager | OS routes to the app; handler receives `OpenFilesEvent` when supported by the platform |
+| Open multiple files at once | `getFiles()` handles all files, or the app receives corresponding open requests per OS delivery |
+| Open a registered URI scheme | `OpenURIEvent.getURI()` receives the URI; router rejects links outside the allowlist |
+| Trigger file/URI open before a window exists | Registered early enough; requests are not lost while UI initializes |
+| Choose Quit with no unsaved data | `performQuit()` runs and the app exits per the chosen strategy |
+| Choose Cancel in the Quit dialog | `cancelQuit()` runs and the app keeps running |
+| Send rapid repeated Quit requests | No duplicate dialogs open, and an already-answered `QuitResponse` is never reused |
+| Test on an OS lacking action support | Internal menus/buttons still work; no crash from `UnsupportedOperationException` |
 
-Khi test luồng native Quit, hãy dùng một tài liệu thử nghiệm; không thử can thiệp logout/shutdown của máy đang làm việc thật chỉ để tạo event.
+When testing native Quit flows, use a scratch test document; never trigger logout/shutdown on a live workstation merely to generate an event.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `Desktop.getDesktop()` ném lỗi hoặc không có GUI | Headless/container hoặc nền tảng thiếu Desktop API | Kiểm tra `GraphicsEnvironment.isHeadless()` và `Desktop.isDesktopSupported()` trước |
-| `setOpenFileHandler`/`setOpenURIHandler` bị từ chối | Action không được platform/JDK hỗ trợ | Kiểm tra **đúng** `APP_OPEN_FILE`/`APP_OPEN_URI`; cung cấp lối mở file/URI khác |
-| Đã đăng ký handler nhưng nhấp đôi file không có callback | Chưa đăng ký file association, app chưa được đóng gói đúng, launcher đưa path qua args | Kiểm tra bộ cài, `Info.plist`/file association và cách OS phát sự kiện |
-| Deep link không gọi ứng dụng | Scheme chưa đăng ký với OS; chỉ thiết lập Java handler | Thiết lập đăng ký URI scheme theo nền tảng, kiểm thử app bundled |
-| Tưởng `desktop.open(file)` là nhận event của app hiện tại | Nhầm chiều API | Phân biệt `open`/`browse` gửi ra OS và `setOpen...Handler` nhận vào |
-| Ứng dụng treo khi mở file lớn | Đọc/parse file ngay trên EDT hoặc callback native | Đưa I/O sang worker thread, cập nhật UI trên EDT |
-| App bỏ sót file thứ hai | Chỉ đọc `getFiles().get(0)` | Duyệt toàn bộ `List<File>` hoặc báo rõ chính sách nhiều file |
-| Quit bị treo hoặc giữ OS trong trạng thái chờ | Handler chưa gọi `performQuit()` hay `cancelQuit()` | Bảo đảm mỗi request có một quyết định, kể cả khi lỗi/lưu bị hủy |
-| Sau khi bấm Hủy app vẫn thoát | Đã tự gọi `System.exit(0)` hoặc `frame.dispose()` ở nhánh hủy | Chỉ thoát sau khi người dùng chấp thuận và hoàn tất lưu |
-| Native Quit không chạy khi bấm X | `WindowEvent` khác native `QuitEvent` | Thêm `WindowListener`/menu Exit riêng, dùng chung hàm kiểm tra dữ liệu chưa lưu |
-| Native Quit không được gọi dù đã set handler | OS không hỗ trợ hoặc cho phép sudden termination | Kiểm tra action, đóng gói và chính sách sudden termination |
-| Các URI ngoài ý muốn kích hoạt tính năng | Không kiểm tra scheme/route/đăng nhập | Dùng allowlist và xác thực/ủy quyền trước khi thực thi nghiệp vụ |
+| `Desktop.getDesktop()` throws or GUI missing | Headless/container or platform lacks Desktop API | Check `GraphicsEnvironment.isHeadless()` and `Desktop.isDesktopSupported()` first |
+| `setOpenFileHandler`/`setOpenURIHandler` rejected | Action unsupported by platform/JDK | Check the **exact** `APP_OPEN_FILE`/`APP_OPEN_URI` action; provide alternate open paths |
+| Handler registered, but double-clicking file triggers no callback | Missing file association, unpackaged app, launcher passes path via args | Verify installer, `Info.plist`/file associations, and OS delivery mechanism |
+| Deep link fails to launch app | Scheme unregistered with OS; only Java handler was set | Configure platform URI scheme registration and test bundled app |
+| Confusing `desktop.open(file)` with receiving events for current app | Inverted API direction | Distinguish outbound `open`/`browse` from inbound `setOpen...Handler` |
+| App freezes when opening large files | Reading/parsing directly on the EDT or native callback | Move I/O to a worker thread and update UI on the EDT |
+| App drops the second file | Only reading `getFiles().get(0)` | Iterate over the entire `List<File>` or clearly enforce a multi-file policy |
+| Quit hangs or leaves OS waiting | Handler called neither `performQuit()` nor `cancelQuit()` | Ensure every request receives one decision, even on errors or cancelled saves |
+| App still exits after clicking Cancel | Calling `System.exit(0)` or `frame.dispose()` in the cancel branch | Exit only after user approval and completed save |
+| Native Quit doesn't trigger on clicking X | `WindowEvent` is distinct from native `QuitEvent` | Add a `WindowListener`/Exit menu sharing the unsaved-data check |
+| Native Quit skipped despite registered handler | OS unsupported or sudden termination enabled | Verify action support, packaging, and sudden-termination policy |
+| Unintended URIs trigger features | Missing scheme/route/auth validation | Use an allowlist and authenticate/authorize before executing logic |
 
-## 11. Ghi nhớ về thiết kế hiện đại
+## 11. Modern Design Takeaways
 
-**Handler nhận sự kiện OS chỉ nên là một adapter mỏng.** Tách rõ:
+**An OS event handler should only be a thin adapter.** Keep layers distinct:
 
 ```text
 Native/Desktop adapter:
@@ -474,22 +474,22 @@ Application commands:
 Validation, model, persistence, UI state
                 |
                 v
-EDT cho UI; worker thread cho I/O; QuitResponse cho native Quit
+EDT for UI; worker thread for I/O; QuitResponse for native Quit
 ```
 
-Kiến trúc đó giúp hành vi mở file/URI hoạt động từ menu Swing, tham số dòng lệnh, deep link và OS native event theo cùng quy tắc. Nó cũng giúp kiểm thử nghiệp vụ mà không cần giả mạo event hệ điều hành.
+That architecture lets file/URI opening behave identically from Swing menus, command-line arguments, deep links, and native OS events. It also makes business logic testable without faking OS events.
 
-Trong Java 9+, ưu tiên `java.awt.desktop` và `java.awt.Desktop` chuẩn, chạy trên JDK đang được hỗ trợ. Không xây code mới dựa trên bộ giao diện cũ chỉ có ở một hệ điều hành; không coi APIs của Swing/AWT hay Desktop là bảo đảm chạy trong server/headless. Tương lai của desktop integration phụ thuộc bản JDK, OS, provider desktop session và cơ chế cài đặt ứng dụng cụ thể, vì vậy **khả năng thực tế luôn cần kiểm thử trên bản đóng gói cuối**.
+In Java 9+, prefer standard `java.awt.desktop` and `java.awt.Desktop` on supported JDKs. Do not build new code around legacy single-OS interfaces; do not assume Swing/AWT or Desktop APIs work in headless/server environments. Future desktop integration behavior depends on the JDK version, OS, desktop session provider, and packaging mechanism, so **actual capability must always be verified on the final packaged build**.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 25: `java.awt.Desktop`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html) — `isDesktopSupported`, `isSupported`, ba `set...Handler`, `setQuitStrategy` và giới hạn macOS.
-- [Java SE 25: `OpenFilesHandler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/OpenFilesHandler.html) — hợp đồng callback mở file.
+- [Java SE 25: `java.awt.Desktop`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html) — `isDesktopSupported`, `isSupported`, the three `set...Handler` methods, `setQuitStrategy`, and macOS constraints.
+- [Java SE 25: `OpenFilesHandler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/OpenFilesHandler.html) — file-open callback contract.
 - [Java SE 25: `OpenFilesEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/OpenFilesEvent.html) — `getFiles`, `getSearchTerm`.
 - [Java SE 25: `OpenURIEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/OpenURIEvent.html) — `getURI`.
-- [Java SE 25: `QuitHandler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitHandler.html) và [`QuitResponse`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitResponse.html) — một lần trả lời, các yêu cầu trùng và tác động của hủy Quit.
-- [Java SE 25: `QuitStrategy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitStrategy.html) — chiến lược kết thúc ứng dụng.
-- [Oracle: jpackage, hỗ trợ file associations](https://docs.oracle.com/en/java/javase/23/jpackage/support-application-features.html) — đăng ký đuôi file thông qua bộ đóng gói.
-- [Apple: `CFBundleURLTypes`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleurltypes) — đăng ký URI scheme tùy biến với macOS.
+- [Java SE 25: `QuitHandler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitHandler.html) and [`QuitResponse`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitResponse.html) — single response, duplicate requests, and effect of cancelling Quit.
+- [Java SE 25: `QuitStrategy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/desktop/QuitStrategy.html) — application termination strategy.
+- [Oracle: jpackage, file associations support](https://docs.oracle.com/en/java/javase/23/jpackage/support-application-features.html) — registering file extensions via the packager.
+- [Apple: `CFBundleURLTypes`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleurltypes) — registering custom URI schemes on macOS.
 
-Các ví dụ dùng API chuẩn có từ Java 9 và còn được duy trì; bài thực hành chọn **Java 17+** để biên dịch trên môi trường hiện đại.
+The examples use standard APIs available since Java 9 and still maintained; the walkthrough targets **Java 17+** for compilation in modern environments.

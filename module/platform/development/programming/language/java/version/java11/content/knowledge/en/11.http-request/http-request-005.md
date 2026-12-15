@@ -1,8 +1,8 @@
-# Header nhiều giá trị và quy tắc tên, nội dung trong HTTP Request (Java 11+)
+# Multi-Value Headers and Name/Content Rules in HTTP Requests (Java 11+)
 
-## 1. Tại sao HTTP Request cần hiểu header nhiều giá trị?
+## 1. Why Must HTTP Requests Understand Multi-Value Headers?
 
-Một HTTP request thường mang metadata dưới dạng **header name/value**, ví dụ:
+An HTTP request often carries metadata as **header name/value** pairs, for example:
 
 ```http
 GET /api/items HTTP/1.1
@@ -11,9 +11,9 @@ Accept: text/plain
 X-Trace: request-123
 ```
 
-Mỗi dòng có **tên header** (ở trái dấu hai chấm) và **giá trị** (ở phải dấu hai chấm). Một số header, ví dụ `Accept`, cho phép nhiều giá trị. Nhưng không phải header nào cũng được lặp tùy ý: ý nghĩa của mỗi header phụ thuộc vào **định nghĩa của chính trường đó** theo chuẩn HTTP.
+Each line has a **header name** (to the left of the colon) and a **value** (to the right of the colon). Some headers, such as `Accept`, allow multiple values. However, not every header may be repeated arbitrarily: the meaning of each header depends on **that specific field's definition** under HTTP standards.
 
-Từ **Java 11**, mô-đun tiêu chuẩn `java.net.http` cung cấp `HttpRequest`, `HttpRequest.Builder`, `HttpHeaders` và `HttpClient`. Đây vẫn là API hiện hành để xây dựng HTTP request.
+Since **Java 11**, the standard `java.net.http` module provides `HttpRequest`, `HttpRequest.Builder`, `HttpHeaders`, and `HttpClient`. This remains the current API for building HTTP requests.
 
 ```java
 import java.net.URI;
@@ -26,19 +26,19 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-`HttpRequest.newBuilder(...)` xây dựng cấu hình request; `build()` tạo đối tượng `HttpRequest` bất biến. **Chỉ `build()` chưa gửi request lên mạng**. Để gửi cần dùng `HttpClient.send(...)` hoặc `sendAsync(...)`; ví dụ kiểm chứng ở bài này chỉ build và đọc header nên chạy được khi không có mạng.
+`HttpRequest.newBuilder(...)` constructs the request configuration; `build()` produces an immutable `HttpRequest`. **Calling `build()` alone does not send the request over the network.** Sending requires `HttpClient.send(...)` or `sendAsync(...)`; the verification examples in this lesson only build and inspect headers, so they run offline.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Biết khi nào `header()` **thêm** giá trị và khi nào `setHeader()` **thay thế** giá trị.
-2. Dùng `headers(String...)` đúng định dạng các cặp tên–giá trị.
-3. Truy xuất `HttpHeaders.allValues`, `firstValue` và `map`.
-4. Hiểu **tên header không phân biệt hoa–thường**, nhưng **giá trị không được tự diễn giải/split**.
-5. Viết đúng **quy tắc tên**, **quy tắc nội dung**, tránh header injection và các header do HTTP client quản lý.
+1. Know when `header()` **adds** values and when `setHeader()` **replaces** values.
+2. Use `headers(String...)` with proper name-value pair formatting.
+3. Read `HttpHeaders.allValues`, `firstValue`, and `map`.
+4. Understand that **header names are case-insensitive**, whereas **values are not automatically parsed/split**.
+5. Follow **naming rules** and **content rules**, avoiding header injection and HTTP-client-managed headers.
 
-## 2. Ba phương thức trên HttpRequest.Builder
+## 2. Three Methods on HttpRequest.Builder
 
-### 2.1. `header(String name, String value)` — thêm một giá trị
+### 2.1. `header(String name, String value)` — Append One Value
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -48,16 +48,16 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Mỗi lần `header("Accept", ...)` **thêm** một giá trị vào danh sách của cùng tên, không thay giá trị trước. Khi đọc lại:
+Each `header("Accept", ...)` call **appends** a value to the list for the same name without replacing previous values. When read back:
 
 ```java
 System.out.println(request.headers().allValues("Accept"));
 // [application/json, text/plain]
 ```
 
-Đặc biệt, `header("X-Trace", "one")` và `header("x-trace", "two")` có **cùng tên về mặt HTTP**. Tên header không phân biệt chữ hoa/chữ thường; không tạo hai khóa logic độc lập chỉ vì cách viết khác nhau.
+Specifically, `header("X-Trace", "one")` and `header("x-trace", "two")` have the **same name in HTTP**. Header names are case-insensitive; do not assume different casing creates two independent logical keys.
 
-### 2.2. `headers(String... headers)` — nhiều cặp tên/giá trị
+### 2.2. `headers(String... headers)` — Multiple Name/Value Pairs
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -69,25 +69,25 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-`headers(...)` nhận một dãy `String` với **vị trí chẵn là tên, vị trí lẻ là giá trị**, bắt đầu từ phần tử đầu. Để thêm nhiều giá trị của một tên, phải **lặp lại tên trong từng cặp**.
+`headers(...)` accepts a sequence of `String`s where **even indices are names and odd indices are values**, starting from the first element. To add multiple values for one name, you must **repeat the name in each pair**.
 
-Đúng:
+Correct:
 
 ```java
 .headers("Accept", "application/json",
          "Accept", "text/plain")
 ```
 
-Sai về số lượng phần tử:
+Wrong argument count:
 
 ```java
-// CỐ Ý SAI: 3 chuỗi, không tạo đủ cặp tên–giá trị.
+// INTENTIONALLY WRONG: 3 strings, fails to form complete name-value pairs.
 .headers("Accept", "application/json", "X-Mode")
 ```
 
-Với số lượng đối số lẻ hoặc tên/giá trị không hợp lệ, API ném `IllegalArgumentException`. Không có cơ chế `headers("Accept", "a", "b")` tự hiểu `"b"` là giá trị thứ hai của `Accept`.
+With an odd number of arguments or an invalid name/value, the API throws `IllegalArgumentException`. There is no mechanism where `headers("Accept", "a", "b")` automatically treats `"b"` as the second value of `Accept`.
 
-### 2.3. `setHeader(String name, String value)` — thay các giá trị cùng tên
+### 2.3. `setHeader(String name, String value)` — Replace Values of the Same Name
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -101,23 +101,23 @@ System.out.println(request.headers().allValues("x-trace"));
 // [replacement]
 ```
 
-`setHeader(...)` **ghi đè mọi giá trị đã có của tên đó**, đối chiếu tên theo quy tắc không phân biệt hoa–thường. Nếu sau `setHeader` lại gọi `header(...)`, giá trị mới sẽ tiếp tục được **thêm** vào danh sách.
+`setHeader(...)` **overwrites all existing values for that name**, matching the name case-insensitively. If `header(...)` is called again after `setHeader`, the new value will continue to be **appended** to the list.
 
-Dùng `setHeader` cho các trường nghiệp vụ phải có **một giá trị cuối cùng**; dùng `header` khi ý nghĩa của trường cho phép nhiều giá trị. Không mặc định rằng một header bất kỳ có thể mang nhiều giá trị chỉ vì Java hỗ trợ thao tác thêm.
+Use `setHeader` for business fields that must have **a single final value**; use `header` when the field's semantics allow multiple values. Do not assume an arbitrary header may carry multiple values merely because Java supports appending.
 
-### 2.4. Bảng so sánh nhanh
+### 2.4. Quick Comparison Table
 
-| API trên Builder | Nếu tên chưa có | Nếu tên đã có |
+| Builder API | If Name Not Yet Present | If Name Already Present |
 | --- | --- | --- |
-| `header(name, value)` | Tạo danh sách một giá trị | **Thêm** giá trị |
-| `headers(name1, value1, name2, value2, ...)` | Thêm từng cặp | **Thêm** từng giá trị theo cặp; tên có thể lặp |
-| `setHeader(name, value)` | Tạo danh sách một giá trị | **Thay tất cả** giá trị của tên đó |
+| `header(name, value)` | Creates single-value list | **Appends** value |
+| `headers(name1, value1, name2, value2, ...)` | Adds each pair | **Appends** each value by pair; names may repeat |
+| `setHeader(name, value)` | Creates single-value list | **Replaces all** values for that name |
 
-Đây là **các phương thức chỉnh cấu hình request** trước `build()`. Sau `build()`, đối tượng `HttpRequest` là bất biến; muốn thay header phải cấu hình một request mới hoặc làm việc với một Builder khác. `HttpRequest.Builder` có thể chỉnh sửa nhưng **không được thiết kế để nhiều thread thay đổi đồng thời khi chưa đồng bộ hóa**.
+These are **methods for editing request configuration** before `build()`. After `build()`, the `HttpRequest` object is immutable; changing headers requires configuring a new request or working with another Builder. `HttpRequest.Builder` is mutable, but **not designed for concurrent modification by multiple threads without synchronization**.
 
-## 3. Quy tắc tên HTTP header (field-name)
+## 3. HTTP Header Naming Rules (`field-name`)
 
-Theo **RFC 9110 `5.1**, tên trường HTTP là một **token**, **không phân biệt chữ hoa–chữ thường**. Các tên đơn giản dễ tương tác nhất thường gồm **chữ cái ASCII, chữ số, dấu gạch nối `-` và dấu chấm `.`**, nên ưu tiên tên mô tả rõ chức năng, ví dụ:
+Under **RFC 9110 §5.1**, an HTTP field name is a **token**, **case-insensitive**. The simplest, most interoperable names usually consist of **ASCII letters, digits, hyphens `-`, and dots `.`**, preferring clear descriptive names such as:
 
 ```text
 Accept
@@ -127,26 +127,26 @@ Trace-Id
 Cache-Control
 ```
 
-Tập token hợp lệ trong HTTP rộng hơn (theo ngữ pháp `tchar`). Tuy nhiên để dễ tương tác với proxy, gateway và hệ thống ghi log, **không cần dùng những dấu câu ít phổ biến chỉ vì chuẩn cho phép**.
+The valid token set in HTTP is broader (per the `tchar` grammar). However, for clean interoperability with proxies, gateways, and logging systems, **there is no need to use obscure punctuation simply because the specification permits it**.
 
-Các ví dụ **sai** về tên:
+Examples of **invalid** names:
 
-| Tên đưa vào | Vấn đề |
+| Supplied Name | Problem |
 | --- | --- |
-| `Bad Name` | Có dấu cách trong tên |
-| `Bad:Name` | Có dấu hai chấm `:`, vốn phân tách tên và giá trị trong cú pháp HTTP/1.1 |
-| `Ten Có Dấu` | Tên không phải token ASCII hợp lệ |
-| Chuỗi rỗng `""` | Không có tên |
+| `Bad Name` | Contains a space in the name |
+| `Bad:Name` | Contains a colon `:`, which separates name and value in HTTP/1.1 syntax |
+| `Ten Có Dấu` | Name is not a valid ASCII token |
+| Empty string `""` | Missing name |
 
-`HttpRequest.Builder.header`, `headers` và `setHeader` kiểm tra tên được cung cấp. Tên không hợp lệ gây `IllegalArgumentException`. Khi xử lý chuỗi do người dùng kiểm soát, **không ghép trực tiếp dữ liệu bất kỳ thành tên header**; nên dùng danh sách tên đã định nghĩa bởi ứng dụng.
+`HttpRequest.Builder.header`, `headers`, and `setHeader` validate the supplied name. Invalid names throw `IllegalArgumentException`. When handling user-controlled strings, **never concatenate arbitrary input directly into a header name**; use a whitelist of application-defined names instead.
 
-**Tên không phân biệt hoa–thường, nhưng không nên phụ thuộc vào cách viết được lưu hay truyền trên mạng.** `HttpHeaders.allValues("ACCEPT")` và `allValues("accept")` truy xuất cùng nhóm giá trị. Với HTTP/2, tên trường trên wire được biểu diễn chữ thường; đừng viết test phụ thuộc nguyên dạng chữ hoa của tên header.
+**Names are case-insensitive, so do not depend on a specific casing being stored or transmitted on the network.** `HttpHeaders.allValues("ACCEPT")` and `allValues("accept")` retrieve the same group of values. With HTTP/2, field names on the wire are encoded in lowercase; do not write tests depending on exact uppercase header name preservation.
 
-## 4. Quy tắc nội dung (field-value): hợp lệ về cú pháp vẫn phải đúng ngữ nghĩa
+## 4. Content Rules (`field-value`): Syntactic Validity Still Requires Semantic Correctness
 
-Theo **RFC 9110 `5.5**, mỗi header có **ngữ pháp giá trị riêng**. Giá trị có thể là media type, ngôn ngữ, số, danh sách token, thông tin xác thực, v.v. Vì vậy ngoài kiểm tra ký tự, phải đáp ứng **quy tắc riêng của từng trường**.
+Under **RFC 9110 §5.5**, each header has **its own value syntax**. Values may be media types, languages, numbers, token lists, credentials, etc. Therefore, beyond character checks, values must satisfy the **rules of each specific field**.
 
-Ví dụ:
+Examples:
 
 ```java
 .header("Accept", "application/json")
@@ -154,41 +154,41 @@ Ví dụ:
 .header("Content-Type", "application/json; charset=utf-8")
 ```
 
-Tất cả đều là ví dụ giá trị ASCII rõ ràng. Nhưng `Content-Type` phải **phù hợp với kiểu dữ liệu thực tế trong body**; gắn nhãn JSON không tự biến body thành JSON.
+All of these are clean ASCII value examples. However, `Content-Type` must **match the actual data type in the body**; labeling something JSON does not turn the body into JSON.
 
-### 4.1. Không có CR, LF hoặc NUL trong giá trị
+### 4.1. No CR, LF, or NUL in Values
 
-Những ký tự điều khiển như:
+Control characters such as:
 
 - `\r`: carriage return (CR),
 - `\n`: line feed (LF),
 - `\0`: NUL,
 
-là **không hợp lệ và nguy hiểm trong nội dung header** vì có thể tạo cách hiểu sai ranh giới header, dẫn tới **HTTP header injection / response splitting** hoặc các vấn đề phân tích HTTP.
+are **invalid and dangerous in header content** because they can confuse header boundaries, leading to **HTTP header injection / response splitting** or HTTP parsing vulnerabilities.
 
-Ví dụ Java sẽ bị từ chối:
+Example rejected by Java:
 
 ```java
-// CỐ Ý SAI: chứa CRLF, có vẻ cố chèn thêm header.
+// INTENTIONALLY WRONG: contains CRLF, seemingly attempting header injection.
 HttpRequest.newBuilder(URI.create("https://example.com"))
         .header("X-Note", "ok\r\nInjected: yes");
 ```
 
-Bộ kiểm thử Java ở mục 7 xác nhận lỗi `IllegalArgumentException` trong trường hợp này.
+The Java test suite in Section 7 verifies `IllegalArgumentException` in this case.
 
-**Không xử lý bằng cách tự nối header thành chuỗi raw như `"X-Note: " + userInput + "\r\n"` rồi gửi qua socket**. Hãy dùng API builder, kiểm tra dữ liệu đầu vào theo chính sách ứng dụng và **từ chối** giá trị không hợp lệ thay vì âm thầm loại ký tự nguy hiểm khiến ý nghĩa dữ liệu bị thay đổi.
+**Do not handle headers by manually concatenating raw strings like `"X-Note: " + userInput + "\r\n"` and sending them over a socket.** Use the builder API, validate input per application policy, and **reject** invalid values rather than silently stripping dangerous characters in ways that alter data meaning.
 
-### 4.2. Unicode và encoding trong header
+### 4.2. Unicode and Encoding in Headers
 
-HTTP header **không phải nơi mặc định có thể ghi bất cứ chuỗi Unicode nào** như body UTF-8. Những trường cần biểu diễn chữ ngoài ASCII phải theo **quy tắc mã hóa của chính trường đó** (ví dụ cơ chế mở rộng cho một số tham số trường). Không mặc định rằng truyền trực tiếp emoji hoặc tiếng Việt có dấu vào `header(name, value)` sẽ truyền/đọc được đồng nhất trên HTTP/1.1, HTTP/2 và mọi server.
+HTTP headers are **not a place where arbitrary Unicode strings can be written by default** like a UTF-8 body. Fields needing non-ASCII text must follow the **encoding rules of that specific field** (e.g., extension mechanisms for certain field parameters). Do not assume passing emoji or accented Vietnamese characters directly into `header(name, value)` will transmit/decode uniformly across HTTP/1.1, HTTP/2, and all servers.
 
-Nếu cần gửi văn bản UTF-8 có dấu, thông thường hãy đặt trong **request body**, chọn `BodyPublisher` phù hợp và khai báo `Content-Type` tương ứng. Nếu cần đặt nội dung phức tạp trong **custom header**, phải quy định một encoding an toàn, không nhập nhằng cho phía nhận và giới hạn độ dài hợp lý.
+If you need to send accented UTF-8 text, normally put it in the **request body**, choose an appropriate `BodyPublisher`, and declare the corresponding `Content-Type`. If complex content must be placed in a **custom header**, specify a safe, unambiguous encoding for the receiver and enforce a reasonable length limit.
 
-### 4.3. Không hiểu sai khoảng trắng và dấu phẩy
+### 4.3. Do Not Misunderstand Whitespace and Commas
 
-Theo ngữ pháp HTTP, phần whitespace bao quanh nội dung có quy tắc xử lý riêng. **Không dựa vào khoảng trắng đầu/cuối như dữ liệu nghiệp vụ** của một header. Đối với dữ liệu ứng dụng cần giữ nguyên whitespace, body thường là nơi phù hợp hơn.
+Per HTTP grammar, surrounding whitespace on values has specific handling rules. **Do not rely on leading/trailing whitespace as business data** in a header. For application data requiring whitespace preservation, the body is usually the right place.
 
-Quan trọng hơn, `HttpHeaders` **không tự tách** chuỗi giá trị theo dấu phẩy:
+More importantly, `HttpHeaders` **does not automatically split** values on commas:
 
 ```java
 HttpRequest oneEntry = HttpRequest.newBuilder(
@@ -199,17 +199,17 @@ HttpRequest oneEntry = HttpRequest.newBuilder(
 System.out.println(oneEntry.headers().allValues("Accept").size()); // 1
 ```
 
-Một giá trị chứa dấu phẩy vẫn là **một `String` trong `List<String>` của Java**. Nếu thêm hai lần `header("Accept", ...)`, kết quả `allValues` có **hai phần tử**. Hai cách biểu diễn có thể tương đương về ngữ nghĩa HTTP với một header dạng danh sách như `Accept`, nhưng **không giống cấu trúc lưu trong `HttpHeaders`**. Việc chia/tách giá trị cần dựa vào cú pháp riêng của header, không tùy tiện `split(",")`.
+A single value containing a comma remains **one `String` in Java's `List<String>`**. Calling `header("Accept", ...)` twice yields **two elements** in `allValues`. Both representations may be semantically equivalent in HTTP for a list-based header like `Accept`, but they **differ in the structure stored inside `HttpHeaders`**. Splitting values must follow the header's own syntax, not an arbitrary `split(",")`.
 
-## 5. Header nhiều giá trị không có nghĩa header nào cũng được lặp
+## 5. Multi-Value Headers Do Not Mean Every Header Can Be Repeated
 
-**RFC 9110 `5.3** chỉ cho phép gửi nhiều field line cùng tên theo cách có thể kết hợp thành danh sách phân tách bằng dấu phẩy **khi định nghĩa của trường cho phép**. Do đó cần phân biệt:
+**RFC 9110 §5.3** only permits sending multiple field lines with the same name in a way that can be combined into a comma-separated list **when the field's definition allows it**. Thus distinguish:
 
-- **Header dạng danh sách:** `Accept` cho phép nhiều media range; có thể khai báo nhiều giá trị theo đúng ngữ nghĩa.
-- **Header mang giá trị đơn:** các trường như `Content-Type` biểu diễn một media type; không nên gửi nhiều giá trị xung đột.
-- **Trường có ngữ nghĩa đặc biệt:** `Set-Cookie` thường xuất hiện **trong HTTP response**, mỗi cookie một field line và **không được gộp bừa bằng dấu phẩy**. Đây là ví dụ ngoại lệ phía **response**, không phải chỉ dẫn thêm `Set-Cookie` vào request.
+- **List-based headers:** `Accept` permits multiple media ranges; multiple values can be declared semantically.
+- **Single-value headers:** fields like `Content-Type` represent a single media type; conflicting values should not be sent.
+- **Fields with special semantics:** `Set-Cookie` normally appears **in HTTP responses**, with one field line per cookie, and **must not be arbitrarily folded with commas**. This is an example exception on the **response** side, not an instruction to add `Set-Cookie` to requests.
 
-Ví dụ danh sách `Accept`:
+Example `Accept` list:
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -219,19 +219,19 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-`req.headers().allValues("Accept")` là hai phần tử. Tuy nhiên khi thật sự gửi, HTTP client hoặc phiên bản HTTP có thể biểu diễn field line theo cách tương đương quy định bởi giao thức. **Đừng viết test khẳng định có đúng hai dòng văn bản trên wire chỉ vì `allValues` có hai phần tử.**
+`req.headers().allValues("Accept")` has two elements. However, when actually sent, the HTTP client or HTTP version may encode field lines in any protocol-equivalent manner. **Do not write tests asserting an exact number of raw text lines on the wire just because `allValues` has two elements.**
 
-### Bảo toàn thứ tự trong nhóm giá trị cùng tên
+### Preserving Order Within Same-Name Value Groups
 
-`HttpHeaders` bảo toàn **thứ tự các giá trị cùng tên khi xây dựng request**. Thứ tự đó có thể quan trọng với header dạng danh sách. Ngược lại, `HttpHeaders.map()` **không cam kết thứ tự duyệt các tên header khác nhau**.
+`HttpHeaders` preserves the **insertion order of values sharing the same name** when constructing the request. That order can matter for list-based headers. Conversely, `HttpHeaders.map()` **does not guarantee iteration order across different header names**.
 
-Ví dụ: nếu gọi `header("Accept", "application/json")` rồi `header("Accept", "text/plain")`, `allValues("Accept")` trả lần lượt theo thứ tự đã thêm. Không suy ra rằng khi in toàn bộ `map()`, tên `Accept` sẽ luôn xuất hiện trước tên `X-Mode`.
+For example, calling `header("Accept", "application/json")` followed by `header("Accept", "text/plain")` causes `allValues("Accept")` to return them in insertion order. Do not assume that printing the whole `map()` will always show `Accept` before `X-Mode`.
 
-## 6. Header bị hạn chế và header do HTTP client quản lý
+## 6. Restricted Headers and HTTP-Client-Managed Headers
 
-Không phải mọi tên header hợp lệ về cú pháp đều được phép đặt trực tiếp bằng `HttpRequest.Builder`. Java HTTP Client có thể tự xác định hoặc quản lý một số trường.
+Not every syntactically valid header name is allowed to be set directly via `HttpRequest.Builder`. The Java HTTP Client may determine or manage certain fields itself.
 
-Với triển khai JDK HTTP Client tiêu chuẩn, các tên thường **bị hạn chế mặc định** gồm:
+In the standard JDK HTTP Client implementation, names commonly **restricted by default** include:
 
 - `Connection`
 - `Content-Length`
@@ -239,23 +239,23 @@ Với triển khai JDK HTTP Client tiêu chuẩn, các tên thường **bị h�
 - `Host`
 - `Upgrade`
 
-Ví dụ `Content-Length` phụ thuộc vào cách `BodyPublisher` gửi request body; tự ép sai độ dài có thể phá cấu trúc thông điệp. Trong cấu hình mặc định, câu lệnh sau thường ném `IllegalArgumentException`:
+For example, `Content-Length` depends on how the `BodyPublisher` sends the request body; forcing an incorrect length can break message framing. Under default configuration, the following usually throws `IllegalArgumentException`:
 
 ```java
-// CỐ Ý SAI trong cấu hình JDK mặc định:
+// INTENTIONALLY WRONG under default JDK configuration:
 HttpRequest.newBuilder(URI.create("https://example.com"))
         .header("Content-Length", "5");
 ```
 
-Một số header khác như `Authorization`, chuyển hướng và cookie có thể được quản lý bởi API chuyên biệt hoặc bị hạn chế **tùy cấu hình `HttpClient`** (chẳng hạn khi có `Authenticator`). Không kết luận mọi JDK và mọi request đều chấp nhận chỉnh những trường này chỉ vì tên hợp lệ.
+Other headers such as `Authorization`, redirects, and cookies may be managed by dedicated APIs or restricted **depending on `HttpClient` configuration** (such as when an `Authenticator` is set). Do not conclude every JDK and every request allows editing these fields merely because the names are valid.
 
-Cấu hình triển khai `jdk.httpclient.allowRestrictedHeaders` có thể cho phép **một số** header vốn bị giới hạn, nhưng tài liệu JDK nói rõ thuộc tính này phục vụ **kiểm thử**, **không khuyến nghị dùng trong triển khai sản xuất** vì có thể dẫn tới lỗi giao thức/hành vi không xác định. Bài học không sử dụng nó để lách hạn chế.
+The implementation property `jdk.httpclient.allowRestrictedHeaders` can allow **certain** otherwise restricted headers, but JDK documentation explicitly states this property is for **testing** and is **not recommended for production** because it can lead to protocol errors or undefined behavior. This lesson does not use it to bypass restrictions.
 
-Đối với header truyền thông số xác thực (`Authorization`, cookie, token), phải tránh log nguyên giá trị và tránh đưa dữ liệu nhạy cảm vào thông báo lỗi. Cấu hình xác thực đúng tầng thường phù hợp hơn việc chèn thủ công tất cả trường liên quan.
+For headers carrying authentication material (`Authorization`, cookies, tokens), avoid logging raw values and avoid putting sensitive data into error messages. Configuring authentication at the proper layer is generally better than manually injecting all related fields.
 
-## 7. Chương trình Java 11 hoàn chỉnh, kiểm chứng tất cả cơ chế
+## 7. Complete Java 11 Program Verifying All Mechanisms
 
-Tạo tệp **`HttpRequestHeadersDemo.java`**. Mã chỉ **xây dựng request và kiểm tra headers**, **không gửi request tới `example.com`**, vì vậy không cần mạng hoặc thư viện ngoài JDK.
+Create file **`HttpRequestHeadersDemo.java`**. The code only **constructs a request and inspects headers** without sending requests to `example.com`, so it needs no network or external libraries.
 
 ```java
 import java.net.URI;
@@ -318,14 +318,14 @@ public class HttpRequestHeadersDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 11 trở lên. `--release 11` bảo đảm mã được kiểm tra với API/mức ngôn ngữ Java 11, ngay cả khi máy đang cài JDK mới:
+Compile and run on JDK 11 or later. `--release 11` ensures the code is checked against Java 11 APIs/language level even on a newer JDK:
 
 ```bash
 javac --release 11 HttpRequestHeadersDemo.java
 java HttpRequestHeadersDemo
 ```
 
-**Đầu ra đã kiểm chứng trên JDK tiêu chuẩn với cấu hình mặc định:**
+**Verified output on a standard JDK with default configuration:**
 
 ```text
 trace = [replaced, last]
@@ -343,36 +343,36 @@ restricted Content-Length = rejected
 ALL CHECKS PASSED
 ```
 
-**Phân tích từng nhóm kiểm thử:**
+**Analysis of each test group:**
 
-1. `X-Trace` được thêm bằng `header` hai lần, không phân biệt hoa–thường; `setHeader("X-TRACE", "replaced")` thay cả hai. Sau cùng `header("X-Trace", "last")` nối thêm nên danh sách là `[replaced, last]`.
-2. `headers(...)` thêm hai giá trị `Accept` theo thứ tự `application/json` rồi `text/plain`; `firstValue` lấy giá trị đầu.
-3. Truy xuất với `ACCEPT`, `accept`, `X-MODE` và `x-TrAcE` đều hoạt động **không phân biệt hoa–thường**.
-4. Header không có tên `X-Missing` cho danh sách rỗng `[]`, không trả `null`.
-5. `HttpHeaders.map()` cho tra cứu tên không phân biệt hoa–thường, nhưng chỉ là **view bất biến**. Cố thêm vào danh sách trả về gây `UnsupportedOperationException`.
-6. Tên chứa khoảng trắng, dấu hai chấm, giá trị có CRLF, và danh sách cặp bị lẻ bị từ chối bằng `IllegalArgumentException`.
-7. Trong cấu hình JDK HTTP Client mặc định, `Content-Length` bị hạn chế nên cũng bị từ chối. Nếu môi trường chủ động bật thuộc tính kiểm thử cho restricted header, ca này có thể khác; **không dùng cấu hình đó** khi học cách viết request sản xuất.
+1. `X-Trace` is added twice via `header`, case-insensitively; `setHeader("X-TRACE", "replaced")` replaces both. Finally `header("X-Trace", "last")` appends, resulting in `[replaced, last]`.
+2. `headers(...)` adds two `Accept` values in order `application/json` then `text/plain`; `firstValue` retrieves the first value.
+3. Lookups with `ACCEPT`, `accept`, `X-MODE`, and `x-TrAcE` all work **case-insensitively**.
+4. Missing header `X-Missing` yields an empty list `[]`, not `null`.
+5. `HttpHeaders.map()` provides case-insensitive key lookup, but is an **immutable view**. Attempting to add to the returned list throws `UnsupportedOperationException`.
+6. Names with spaces, colons, values with CRLF, and odd-length argument lists are rejected with `IllegalArgumentException`.
+7. Under default JDK HTTP Client configuration, `Content-Length` is restricted and therefore rejected as well. If an environment explicitly enables the testing property for restricted headers, this case may differ; **do not use that configuration** when learning production request code.
 
-**Lưu ý:** `expectInvalid` được viết để ném `AssertionError` nếu một trường hợp đáng lẽ bị từ chối lại được chấp nhận. Lỗi test khi thiết lập restricted headers khác mặc định phản ánh môi trường chạy; bốn test cú pháp còn lại dựa trên quy tắc tên/giá trị/đối số của API.
+**Note:** `expectInvalid` is written to throw `AssertionError` if an operation expected to be rejected is accepted instead. A test failure under a non-default restricted-header setup reflects the runtime environment; the other four syntax checks rely on API name/value/argument rules.
 
-## 8. Đọc nhiều giá trị qua HttpHeaders
+## 8. Reading Multiple Values via HttpHeaders
 
-Sau khi `build`, truy xuất:
+After `build`, retrieve:
 
 ```java
 HttpHeaders h = request.headers();
 ```
 
-`HttpHeaders` là **đối tượng bất biến** cung cấp view chỉ đọc. Nó cũng được dùng cho header của `HttpResponse`. Những phương thức cần nhớ:
+`HttpHeaders` is an **immutable object** providing a read-only view. It is also used for `HttpResponse` headers. Methods to remember:
 
-| Phương thức | Trả về | Khi nào dùng |
+| Method | Returns | When to Use |
 | --- | --- | --- |
-| `allValues(String name)` | `List<String>` bất biến; có thể rỗng | Cần toàn bộ giá trị cùng tên |
-| `firstValue(String name)` | `Optional<String>` | Chỉ cần giá trị đầu (nếu có) |
-| `firstValueAsLong(String name)` | `OptionalLong` | Muốn đọc giá trị đầu thành số nguyên dài nếu trường có ngữ nghĩa số |
-| `map()` | `Map<String, List<String>>` bất biến | Xem toàn bộ nhóm tên–danh sách giá trị |
+| `allValues(String name)` | Immutable `List<String>`; may be empty | Need all values for the same name |
+| `firstValue(String name)` | `Optional<String>` | Only need the first value (if present) |
+| `firstValueAsLong(String name)` | `OptionalLong` | Want to parse the first value as a long integer when the field has numeric semantics |
+| `map()` | Immutable `Map<String, List<String>>` | Inspect all name–value-list entries |
 
-Ví dụ:
+Example:
 
 ```java
 List<String> accept = h.allValues("accept");
@@ -382,13 +382,13 @@ System.out.println(accept); // [application/json, text/plain]
 System.out.println(first);  // application/json
 ```
 
-Mảnh mã này thuộc phạm vi chương trình có biến `h` từ mục 7 và import `java.util.List`. Với `firstValueAsLong(...)`, một giá trị có mặt nhưng không phải số nguyên dài hợp lệ có thể gây `NumberFormatException`; không nên áp dụng cho mọi loại header.
+This snippet belongs within the scope of the program containing variable `h` from Section 7 and importing `java.util.List`. With `firstValueAsLong(...)`, a present value that is not a valid long integer may throw `NumberFormatException`; it should not be applied to arbitrary headers.
 
-**Không tự sửa kết quả `allValues` hoặc `map`.** Đây là các view bất biến. Muốn đổi header, thực hiện trên Builder trước khi xây dựng request mới.
+**Do not attempt to mutate the results of `allValues` or `map`.** They are immutable views. To change headers, modify the Builder before building a new request.
 
-### Dấu phẩy vẫn là một phần của một giá trị String
+### Commas Remain Part of a Single String Value
 
-Ví dụ:
+Example:
 
 ```java
 HttpRequest onlyOne = HttpRequest.newBuilder(
@@ -397,21 +397,21 @@ HttpRequest onlyOne = HttpRequest.newBuilder(
         .build();
 
 System.out.println(onlyOne.headers().allValues("Accept"));
-// [application/json, text/plain] nhưng List chỉ có MỘT phần tử
+// [application/json, text/plain] yet the List has only ONE element
 System.out.println(onlyOne.headers().allValues("Accept").size()); // 1
 ```
 
-**Đừng dựa vào `List.toString()` để phân biệt số phần tử** vì hình thức hiển thị có thể gây nhầm. Khi cần biết có bao nhiêu giá trị builder lưu, dùng `size()`. `HttpHeaders` không tự parse giá trị ngăn bằng dấu phẩy.
+**Do not rely on `List.toString()` to judge element count**, as its printed representation can mislead. When checking how many values the builder stored, use `size()`. `HttpHeaders` does not parse comma-delimited values automatically.
 
-### Request headers không nhất thiết là mọi byte trên wire
+### Request Headers Are Not Necessarily Every Byte on the Wire
 
-`HttpRequest.headers()` cho thấy các header mà request biểu diễn và ứng dụng có thể truy cập. Khi **gửi**, HTTP Client có thể quản lý hoặc thêm các trường thuộc giao thức như độ dài body hoặc kết nối. Đừng khẳng định rằng danh sách `request.headers().map()` là **bản chụp chính xác tất cả header truyền trên mạng**, hoặc dựa vào nó để kiểm thử casing/định dạng HTTP/2.
+`HttpRequest.headers()` shows the headers represented by the request and accessible to the application. When **sending**, the HTTP Client may manage or add protocol-level fields such as body length or connection headers. Do not assert that `request.headers().map()` is an **exact snapshot of all headers transmitted on the network**, or rely on it to test HTTP/2 casing or wire formatting.
 
-## 9. Kỹ thuật dùng header đúng trong ứng dụng
+## 9. Techniques for Using Headers Properly in Applications
 
-### 9.1. Một giá trị cuối cùng cho header đơn
+### 9.1. A Single Final Value for Single-Value Headers
 
-Khi ứng dụng biết header chỉ nên có một giá trị, `setHeader` thể hiện rõ ý định:
+When the application knows a header should have only one value, `setHeader` states that intent clearly:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -420,57 +420,57 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Việc đặt `Content-Type` như trên chỉ có ý nghĩa khi body thật sự là JSON UTF-8. Nếu dùng `GET` không có body thì header Content-Type thường không cần thiết; đoạn mã chỉ minh họa thao tác Builder.
+Setting `Content-Type` like this only makes sense when the body is actually UTF-8 JSON. On a bodyless `GET`, a `Content-Type` header is normally unnecessary; the snippet merely illustrates the Builder operation.
 
-### 9.2. Một danh sách ưu tiên cho header dạng list
+### 9.2. A Preference List for List-Based Headers
 
-`Accept` có cú pháp nhiều media range. Có thể dùng:
+`Accept` supports multi-media-range syntax. You can use:
 
 ```java
 .header("Accept", "application/json")
 .header("Accept", "text/plain")
 ```
 
-Hoặc, khi muốn chủ động biểu diễn thành **một giá trị**, dùng:
+Or, when explicitly preferring to represent it as **one value**, use:
 
 ```java
 .setHeader("Accept", "application/json, text/plain")
 ```
 
-Cả hai có thể diễn đạt danh sách media range, nhưng cấu trúc `HttpHeaders.allValues` tương ứng khác nhau. Nên chọn một quy ước nhất quán để dễ kiểm thử và bảo trì.
+Both can express a media-range list, though the resulting `HttpHeaders.allValues` structure differs. Choose one consistent convention for easier testing and maintenance.
 
-### 9.3. Dynamic headers: whitelist tên, kiểm tra giá trị
+### 9.3. Dynamic Headers: Whitelist Names, Validate Values
 
-Nếu ứng dụng nhận tên hoặc giá trị header từ cấu hình/đầu vào bên ngoài, hãy:
+If an application receives header names or values from configuration or external input:
 
-1. Chỉ cho phép **những tên đã biết** hoặc thỏa điều kiện ứng dụng (thường đơn giản hơn ngữ pháp token đầy đủ).
-2. Từ chối ký tự điều khiển, đặc biệt `CR`, `LF` và `NUL`; không tạo header raw bằng phép nối chuỗi.
-3. Giới hạn kích thước, số lượng header; server/proxy thường có **giới hạn thực tế** dù HTTP không đặt một mức chung cho tất cả.
-4. Dựa vào đặc tả của từng header để quyết định có được thêm nhiều giá trị hay không.
-5. Không đưa mật khẩu, token, cookie, thông tin bí mật vào log hoặc exception message.
+1. Allow only **known names** or names satisfying application constraints (usually stricter than the full token grammar).
+2. Reject control characters, especially `CR`, `LF`, and `NUL`; never build raw headers via string concatenation.
+3. Bound header size and count; servers/proxies usually enforce **practical limits** even though HTTP sets no single global cap.
+4. Check each header's specification to decide whether multiple values are permitted.
+5. Never put passwords, tokens, cookies, or secrets into logs or exception messages.
 
-Ngay cả khi `Builder` kiểm tra cú pháp, vẫn phải kiểm tra **ngữ nghĩa nghiệp vụ**: ví dụ giá trị số phải hợp lệ, media type phải đúng, token phải có định dạng ứng dụng cho phép. API xây dựng request **không thay thế bước validate dữ liệu người dùng**.
+Even when the `Builder` validates syntax, **business semantics** must still be validated: e.g., numbers must be valid, media types must match, and tokens must fit the application's expected format. The request-building API **does not replace user input validation**.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Triệu chứng/sai lầm | Nguyên nhân | Cách sửa |
+| Symptom / Mistake | Cause | Fix |
 | --- | --- | --- |
-| Header xuất hiện nhiều giá trị ngoài ý muốn | Gọi `header` nhiều lần cho cùng tên | Dùng `setHeader` khi chỉ cần một giá trị cuối |
-| Các giá trị cũ biến mất | Dùng `setHeader` thay vì `header` | Chọn `header` nếu trường cho phép nhiều giá trị |
-| `IllegalArgumentException` với `headers(...)` | Truyền số lượng `String` lẻ | Truyền từng cặp tên, giá trị |
-| `IllegalArgumentException` với tên | Có khoảng trắng, dấu `:`, ký tự không hợp lệ hoặc tên bị restricted | Dùng tên token hợp lệ và xem danh sách restricted |
-| `IllegalArgumentException` với giá trị | Có CR/LF, ký tự điều khiển hoặc nội dung bị hạn chế | Validate và từ chối input sai; không ghép header raw |
-| `allValues("accept")` trả danh sách có một phần tử chứa dấu phẩy | Java không tự split danh sách theo dấu phẩy | Parse theo cú pháp riêng của header nếu cần |
-| Tra cứu với case khác rồi tưởng không tìm được | Dùng một Map riêng có so sánh phân biệt hoa–thường | Dùng `HttpHeaders` / map view của nó; tra cứu tên không phân biệt hoa–thường |
-| Không thể `add`/`put` vào header map | `HttpHeaders` là bất biến | Chỉnh Builder trước khi `build` |
-| `Content-Length` bị từ chối | HTTP client tự xác định độ dài body | Để `BodyPublisher` và HTTP client quản lý; không bật override trong production |
-| Trùng `Content-Type` hoặc header đơn | Thêm nhiều giá trị khi trường chỉ chấp nhận một cấu trúc | Dùng `setHeader` và bảo đảm body/ý nghĩa thống nhất |
-| Kỳ vọng y hệt số dòng header trên HTTP/2 | Nhầm `HttpHeaders` với wire encoding | Kiểm thử ngữ nghĩa thay vì casing/dòng wire |
-| Gộp `Set-Cookie` bằng dấu phẩy | Không hiểu ngoại lệ của trường response này | Giữ mỗi giá trị response `Set-Cookie` riêng, không gộp tùy tiện |
+| Header unexpectedly has multiple values | Called `header` multiple times for the same name | Use `setHeader` when only one final value is needed |
+| Previous values disappeared | Used `setHeader` instead of `header` | Choose `header` if the field allows multiple values |
+| `IllegalArgumentException` with `headers(...)` | Passed an odd number of `String`s | Pass pairs of name and value |
+| `IllegalArgumentException` on name | Contains space, `:`, illegal characters, or restricted name | Use a valid token name and check the restricted list |
+| `IllegalArgumentException` on value | Contains CR/LF, control characters, or restricted content | Validate and reject bad input; never build raw headers manually |
+| `allValues("accept")` returns a single-element list containing a comma | Java does not auto-split comma-separated lists | Parse per the header's own syntax if needed |
+| Lookup with different casing seemed to fail | Used a separate case-sensitive `Map` | Use `HttpHeaders` / its map view; lookups are case-insensitive |
+| Cannot `add`/`put` into header map | `HttpHeaders` is immutable | Edit the Builder before `build` |
+| `Content-Length` rejected | HTTP client determines body length itself | Let `BodyPublisher` and HTTP client manage it; do not enable overrides in production |
+| Duplicate `Content-Type` or single-value header | Appended multiple values to a single-structure field | Use `setHeader` and ensure body/semantics match |
+| Expecting exact header line count over HTTP/2 | Confused `HttpHeaders` with wire encoding | Test semantics rather than wire casing/line layout |
+| Merging `Set-Cookie` with commas | Misunderstood the exception for this response field | Keep each response `Set-Cookie` value separate; do not merge arbitrarily |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Bài 1.** Đoạn dưới cho kết quả `allValues("X-Id")` là gì?
+**Exercise 1.** What does `allValues("X-Id")` return for the snippet below?
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -482,47 +482,47 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-**Đáp án:** `[3, 4]`. `setHeader` đã thay `1` và `2`, còn `header` cuối thêm `4`.
+**Answer:** `[3, 4]`. `setHeader` replaced `1` and `2`, and the final `header` appended `4`.
 
-**Bài 2.** `headers("Accept", "application/json", "X-Mode")` có hợp lệ không?
+**Exercise 2.** Is `headers("Accept", "application/json", "X-Mode")` valid?
 
-**Đáp án:** Không. Có **ba** `String`, không đủ cặp; ném `IllegalArgumentException`.
+**Answer:** No. There are **three** `String`s, not complete pairs; throws `IllegalArgumentException`.
 
-**Bài 3.** Tên `Bad Name` có hợp lệ không? `X-Correlation-Id` có hợp lệ không?
+**Exercise 3.** Is the name `Bad Name` valid? Is `X-Correlation-Id` valid?
 
-**Đáp án:** `Bad Name` không, vì có khoảng trắng. `X-Correlation-Id` là tên token hợp lệ về cú pháp; vẫn cần kiểm tra quy ước nghiệp vụ.
+**Answer:** `Bad Name` is not, because it contains a space. `X-Correlation-Id` is a syntactically valid token name; business conventions should still be checked.
 
-**Bài 4.** Tại sao `.header("X-Note", "ok\r\nOther: 1")` bị từ chối?
+**Exercise 4.** Why is `.header("X-Note", "ok\r\nOther: 1")` rejected?
 
-**Đáp án:** Giá trị có CRLF có thể phá ranh giới field và tạo header injection. Không được đưa CR/LF/NUL vào giá trị.
+**Answer:** A value containing CRLF can break field boundaries and cause header injection. CR/LF/NUL must never be placed in values.
 
-**Bài 5.** `.header("Accept", "application/json, text/plain")` tạo bao nhiêu phần tử trong `allValues("Accept")`?
+**Exercise 5.** How many elements does `.header("Accept", "application/json, text/plain")` create in `allValues("Accept")`?
 
-**Đáp án:** **Một** phần tử `String` chứa dấu phẩy. `HttpHeaders` không tự tách chuỗi.
+**Answer:** **One** `String` element containing the comma. `HttpHeaders` does not split strings automatically.
 
-**Bài 6.** Có nên thêm `Content-Length` bằng `header(...)` để điều khiển độ dài request body?
+**Exercise 6.** Should you add `Content-Length` using `header(...)` to control request body length?
 
-**Đáp án:** Thông thường không. JDK HTTP Client hạn chế mặc định vì độ dài được xác định theo `BodyPublisher` và giao thức; không dùng cấu hình kiểm thử để lách giới hạn trong môi trường thật.
+**Answer:** Normally no. The JDK HTTP Client restricts it by default because length is determined from `BodyPublisher` and the protocol; do not use testing configurations to bypass restrictions in production environments.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Với HTTP Request trên Java 11+:
+For HTTP Requests in Java 11+:
 
-- `header(name, value)` **thêm** một giá trị.
-- `headers(name1, value1, ...)` **thêm nhiều cặp** tên–giá trị; số đối số phải **chẵn**.
-- `setHeader(name, value)` **thay mọi giá trị cũ** của tên tương ứng.
-- **Tên** header không phân biệt hoa–thường và phải là token hợp lệ; tránh tên có khoảng trắng hoặc dấu `:`.
-- **Giá trị** phải hợp lệ về ký tự lẫn **ngữ nghĩa từng header**; không chứa CR/LF/NUL.
-- `HttpHeaders.allValues` trả danh sách **bất biến**, giữ thứ tự giá trị cùng tên và **không tự tách chuỗi dấu phẩy**.
-- Không gửi trùng bừa các trường chỉ có một giá trị; đặc biệt không gộp `Set-Cookie` response như danh sách CSV.
-- Để HTTP client quản lý những header hạn chế, điển hình `Content-Length`; không phụ thuộc dạng biểu diễn trên wire.
+- `header(name, value)` **appends** one value.
+- `headers(name1, value1, ...)` **appends multiple** name-value pairs; the argument count must be **even**.
+- `setHeader(name, value)` **replaces all old values** of the corresponding name.
+- Header **names** are case-insensitive and must be valid tokens; avoid names with spaces or `:`.
+- **Values** must be valid both in characters and in **per-header semantics**; never include CR/LF/NUL.
+- `HttpHeaders.allValues` returns an **immutable** list preserving value order for the same name and **does not split comma-separated strings**.
+- Do not arbitrarily duplicate single-value fields; in particular, never merge response `Set-Cookie` headers as CSV.
+- Let the HTTP client manage restricted headers, notably `Content-Length`; do not depend on exact wire representation.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Java 11 — HttpRequest.Builder: header, headers, setHeader](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
 - [Java 11 — HttpHeaders: allValues, firstValue, map](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html)
 - [Java 11 — HttpRequest.headers()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html)
-- [Java 25 — HttpRequest.Builder (API tiếp tục được hỗ trợ)](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
-- [Java 25 — HttpHeaders (API hiện hành)](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpHeaders.html)
-- [RFC 9110 — HTTP Semantics, ``5.1–5.5: tên, nhiều giá trị và cú pháp trường](https://www.rfc-editor.org/rfc/rfc9110.html#section-5)
-- [Java 11 Networking — jdk.httpclient.allowRestrictedHeaders và các hạn chế](https://docs.oracle.com/en/java/javase/11/core/java-networking.html)
+- [Java 25 — HttpRequest.Builder (API continues to be supported)](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
+- [Java 25 — HttpHeaders (current API)](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpHeaders.html)
+- [RFC 9110 — HTTP Semantics, §5.1–5.5: names, multiple values, and field syntax](https://www.rfc-editor.org/rfc/rfc9110.html#section-5)
+- [Java 11 Networking — jdk.httpclient.allowRestrictedHeaders and restrictions](https://docs.oracle.com/en/java/javase/11/core/java-networking.html)

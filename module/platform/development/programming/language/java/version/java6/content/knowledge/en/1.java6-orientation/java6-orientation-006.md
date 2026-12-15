@@ -1,141 +1,141 @@
-# Lựa chọn API theo nhu cầu và kiểm chứng giới hạn sử dụng
+# Choosing APIs by Need and Verifying Usage Limits
 
-## 1. Bắt đầu từ việc cần làm, không bắt đầu từ tên phiên bản
+## 1. Start from the Task at Hand, Not from a Version Name
 
-Khi học các API xuất hiện trong Java 6, mục tiêu không phải đưa càng nhiều lớp mới vào chương trình càng tốt. Một API hữu ích khi nó diễn đạt đúng yêu cầu, có hợp đồng phù hợp và hoạt động trong môi trường sẽ triển khai.
+When learning APIs introduced in Java 6, the goal is not to cram as many new classes into a program as possible. An API is useful when it directly expresses the requirement, has a suitable contract, and works in the deployment environment.
 
-Ví dụ, yêu cầu “tìm mức thưởng có ngưỡng lớn nhất không vượt quá điểm hiện tại” khác với “tìm phần tử bằng khóa”. Cả hai đều liên quan bảng khóa–giá trị, nhưng phép toán cần thiết khác nhau. Chọn đúng API giúp giảm mã tự viết và làm quy tắc rõ hơn.
+For example, the requirement "find the reward tier with the greatest threshold not exceeding the current score" differs from "look up an element by key." Both involve key–value tables, yet the required operation differs. Choosing the right API reduces hand-written code and makes rules clearer.
 
-Một chuỗi suy luận nên dùng:
+A reasoning chain to follow:
 
 ```text
-nhu cầu
-  -> phép toán và dữ liệu
-    -> hợp đồng API
-      -> thành phần triển khai cần có
-        -> điều kiện môi trường
-          -> thử đúng, thử biên và thử lỗi
+need
+  -> operation and data
+    -> API contract
+      -> required implementation component
+        -> environmental conditions
+          -> test happy path, boundaries, and errors
 ```
 
-Bài tập trung phương pháp lựa chọn các API còn hữu ích trên Java hiện đại. Ví dụ dùng Java 17+; tên nhóm “Java 6” chỉ ngữ cảnh học các khả năng được giới thiệu từ giai đoạn đó, không phải yêu cầu triển khai bằng JDK 6.
+This lesson focuses on selecting APIs that remain useful in modern Java. Examples use Java 17+; the group name "Java 6" only indicates the learning context of capabilities introduced in that era, not a requirement to deploy on JDK 6.
 
-## 2. Viết yêu cầu đủ cụ thể để chọn được API
+## 2. State Requirements Specifically Enough to Choose an API
 
-Trước khi tra cứu lớp, trả lời những câu sau:
+Before looking up classes, answer these questions:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| Đầu vào/đầu ra là gì? | Điểm nguyên và tên mức thưởng |
-| Phép toán chính là gì? | Tìm ngưỡng gần nhất ở phía nhỏ hơn hoặc bằng |
-| Có yêu cầu thứ tự không? | Các ngưỡng phải có thứ tự theo số |
-| Khi không có kết quả thì sao? | Báo không hỗ trợ, không tự lấy mức đầu tiên |
-| Có dùng đồng thời không? | Một luồng cấu hình hay nhiều luồng vừa đọc vừa cập nhật |
-| Có phụ thuộc môi trường không? | Cần driver cơ sở dữ liệu, trình biên dịch, script engine hay giao diện đồ họa |
-| Có giới hạn tài nguyên không? | Kích thước dữ liệu, số kết nối, thời gian chờ, bộ nhớ |
-| Ai đóng tài nguyên và xử lý lỗi? | Phạm vi sử dụng phải quản lý kết nối/luồng/tệp tương ứng |
+| What are the inputs/outputs? | Integer score and reward tier name |
+| What is the primary operation? | Find closest threshold on the less-than-or-equal side |
+| Is ordering required? | Thresholds must be ordered numerically |
+| What if no match exists? | Report unsupported, do not silently pick the first tier |
+| Is there concurrent use? | Single configuration thread or multiple threads reading and updating |
+| Are there environment dependencies? | Need database driver, compiler, script engine, or GUI |
+| Are there resource limits? | Data size, connection count, timeouts, memory |
+| Who closes resources and handles errors? | Usage scope must manage corresponding connections/streams/files |
 
-Nếu yêu cầu chỉ là tìm theo khóa chính xác, một `Map` thông thường có thể đủ. Nếu cần tìm khóa lân cận theo thứ tự, `NavigableMap` mới diễn đạt đúng vấn đề. Không chọn cấu trúc phức tạp hơn chỉ vì nó nằm trong danh sách cần học.
+If the requirement is simply exact-key lookup, a regular `Map` may suffice. If ordered neighbor key lookup is needed, `NavigableMap` expresses the problem accurately. Do not pick a more complex structure just because it appears on a study list.
 
-Yêu cầu cũng có thể cho thấy không cần một API nào đó: tính một biểu thức cố định không nhất thiết cần nhúng cả ngôn ngữ script; đọc cấu hình đơn giản không nhất thiết cần biên dịch mã Java khi chạy.
+Requirements may also reveal that an API is unnecessary: evaluating a fixed expression does not necessarily require embedding an entire scripting language; reading simple config does not necessarily require compiling Java code at runtime.
 
-## 3. Tách hợp đồng API khỏi thành phần triển khai
+## 3. Separate API Contracts from Implementation Components
 
-Có thể hiểu một khả năng qua ba lớp:
+A capability can be understood in three layers:
 
-1. **Hợp đồng API:** kiểu, phương thức, tham số và hành vi được tài liệu cam kết.
-2. **Thành phần triển khai (provider):** mã thực hiện khả năng đó.
-3. **Môi trường chạy:** module, thư viện, hệ điều hành, bộ nạp lớp, cấu hình và quyền truy cập.
+1. **API contract:** types, methods, parameters, and behavior promised by documentation.
+2. **Implementation component (provider):** code fulfilling that capability.
+3. **Runtime environment:** modules, libraries, OS, class loaders, configuration, and permissions.
 
-Một lời gọi biên dịch được mới chứng minh API có mặt trên đường biên dịch. Nó chưa chứng minh provider có mặt, kết nối thành công hoặc dữ liệu đầu vào được hỗ trợ.
+A call that compiles only proves the API is present at compile time. It does not prove a provider is present, connections succeed, or input data is supported.
 
-Ví dụ:
+For example:
 
-- Có `java.sql` không đồng nghĩa JDK có sẵn driver cho mọi hệ quản trị cơ sở dữ liệu.
-- Có `javax.script` không đồng nghĩa có engine cho tên ngôn ngữ bạn yêu cầu.
-- Có `javax.tools.JavaCompiler` không đồng nghĩa mọi runtime image đều chứa trình biên dịch.
-- Có `Desktop` không đồng nghĩa máy chủ có giao diện đồ họa và ứng dụng liên kết với mọi loại tệp.
+- Having `java.sql` does not mean the JDK includes drivers for every database management system.
+- Having `javax.script` does not mean an engine exists for the language name you request.
+- Having `javax.tools.JavaCompiler` does not mean every runtime image contains a compiler.
+- Having `Desktop` does not mean a server has a GUI and associated applications for every file type.
 
-Vì vậy, cần xác định provider và môi trường như một phần của thiết kế, thay vì chỉ xử lý chúng khi gặp lỗi lúc triển khai.
+Thus, providers and environments must be identified as part of design rather than handled only when deployment errors occur.
 
-## 4. Bản đồ lựa chọn một số nhóm API
+## 4. Selection Map for Several API Groups
 
-| Nhu cầu thực tế | API/khả năng phù hợp để khảo sát | Giới hạn phải kiểm chứng |
+| Practical Need | Suitable API/Capability to Explore | Limits to Verify |
 | --- | --- | --- |
-| Tìm khóa lân cận hoặc khoảng theo thứ tự | `NavigableMap`, `NavigableSet` | Bao gồm/loại trừ biên, không có kết quả, comparator, truy cập đồng thời |
-| Phát hiện nhiều bản triển khai của một dịch vụ | `ServiceLoader` | Provider được đóng gói và nhìn thấy đúng chưa; khi không có/nhiều provider thì chọn thế nào |
-| Biên dịch mã Java từ công cụ Java | `JavaCompiler`, `ToolProvider` | Runtime có trình biên dịch không; phiên bản nguồn, phụ thuộc và chẩn đoán lỗi |
-| Nhúng một ngôn ngữ script | `ScriptEngineManager`, `ScriptEngine` | Engine nào được cài, tên tra cứu, tính đồng thời và quyền truy cập của mã script |
-| Làm việc với cơ sở dữ liệu quan hệ | JDBC và driver tương ứng | Driver, kết nối, giao dịch, SQL và từng khả năng thực sự được hỗ trợ |
-| Mở trình duyệt/tệp bằng ứng dụng trên máy người dùng | `Desktop` | Nền tảng, phiên làm việc đồ họa, hành động và ứng dụng liên kết |
+| Find neighbor keys or ranges by order | `NavigableMap`, `NavigableSet` | Inclusive/exclusive bounds, missing match, comparator, concurrent access |
+| Discover multiple implementations of a service | `ServiceLoader` | Provider packaged and visible properly; policy when zero/many providers exist |
+| Compile Java code from a Java tool | `JavaCompiler`, `ToolProvider` | Does runtime have compiler; source level, dependencies, and diagnostics |
+| Embed a scripting language | `ScriptEngineManager`, `ScriptEngine` | Which engines are installed, lookup name, concurrency, script permissions |
+| Work with relational databases | JDBC and corresponding driver | Driver, connection, transactions, SQL, and which features are actually supported |
+| Open browser/file with user's desktop app | `Desktop` | Platform, graphical session, action support, and associated application |
 
-Đây là bản đồ định hướng, không thay thế hợp đồng chi tiết của từng API. Một bài học không cần dùng hết bảng. Chọn nhánh tương ứng nhu cầu rồi kiểm chứng nhánh đó.
+This map is a guide, not a replacement for each API's detailed contract. A single lesson does not need to use the whole table. Pick the branch matching the need and verify that branch.
 
-### Ví dụ: NavigableMap thay vòng lặp tự tìm ngưỡng
+### Example: NavigableMap Instead of a Hand-Written Threshold Loop
 
-Với các ngưỡng `0`, `100`, `500`, nếu quy tắc là “mức cao nhất không vượt quá điểm”:
+With thresholds `0`, `100`, `500`, if the rule is "highest tier not exceeding score":
 
-- `floorEntry(120)` chọn ngưỡng `100`.
-- `floorEntry(100)` vẫn chọn `100`, vì có bao gồm biên bằng.
-- `lowerEntry(100)` chọn phía nhỏ hơn hẳn, nên cho kết quả khác.
-- Khi không có ngưỡng phù hợp, `floorEntry` trả `null`.
+- `floorEntry(120)` selects threshold `100`.
+- `floorEntry(100)` still selects `100`, because equality is included.
+- `lowerEntry(100)` selects strictly smaller, giving a different result.
+- When no matching threshold exists, `floorEntry` returns `null`.
 
-Lựa chọn giữa `floor` và `lower` là quyết định nghiệp vụ, không phải chi tiết tên phương thức. Hợp đồng quan hệ thứ tự xem [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+Choosing between `floor` and `lower` is a business decision, not a method-naming detail. For ordering relation contracts, see [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-## 5. Đọc tài liệu theo các câu hỏi có thể kiểm chứng
+## 5. Read Documentation with Verifiable Questions
 
-Đừng chỉ đọc phần mô tả ngắn và ví dụ thành công. Với phương thức quan trọng, kiểm tra:
+Do not read only the brief description and happy-path examples. For key methods, check:
 
-- **Điều kiện đầu vào:** có chấp nhận `null`, giá trị rỗng, số âm hoặc kiểu không so sánh được không?
-- **Kết quả khi không có dữ liệu:** trả `null`, tập rỗng, giá trị mặc định hay ném ngoại lệ?
-- **Tác dụng phụ:** có sửa dữ liệu, mở tài nguyên, khởi tạo provider hoặc chạy mã bên ngoài không?
-- **Quan hệ sở hữu:** kết quả là bản sao, ảnh chụp một thời điểm hay một khung nhìn gắn với dữ liệu gốc?
-- **Tính đồng thời:** đối tượng có dùng chung an toàn được không, thao tác nhiều bước có nguyên tử không?
-- **Ngoại lệ:** loại nào biểu diễn dữ liệu sai, thiếu khả năng, lỗi cấu hình hoặc lỗi môi trường?
-- **Phiên bản và module:** API có mặt từ đâu, có bị ngừng khuyến nghị dùng không, runtime thực tế có module cần thiết không?
+- **Input conditions:** does it accept `null`, empty values, negative numbers, or incomparable types?
+- **Result when no data matches:** return `null`, empty collection, default value, or throw an exception?
+- **Side effects:** does it mutate data, open resources, initialize providers, or execute external code?
+- **Ownership relationship:** is the result a copy, a point-in-time snapshot, or a view backed by the original data?
+- **Concurrency:** can the object be safely shared, are multi-step operations atomic?
+- **Exceptions:** which types represent bad input, missing capability, configuration error, or environment error?
+- **Version and module:** since when is the API present, is it deprecated, does the target runtime include the required module?
 
-Ví dụ, một khung nhìn khoảng của map không mặc nhiên là bản sao độc lập. Một thư viện nêu “an toàn khi dùng đồng thời” cũng không tự làm chuỗi “kiểm tra rồi cập nhật” thành một giao dịch nguyên tử.
+For example, a range view of a map is not implicitly an independent copy. A library stating "thread-safe" also does not make a "check-then-update" sequence an atomic transaction.
 
-Dùng tài liệu của JDK/driver/provider thực sự triển khai. Không lấy kết quả thử ở một JDK làm hợp đồng chung cho tất cả JDK.
+Use documentation for the JDK/driver/provider actually deployed. Do not treat test results on one JDK as a universal contract for all JDKs.
 
-## 6. Kiểm tra khả năng trước khi sử dụng
+## 6. Check Capabilities Before Use
 
-### Trình biên dịch Java
+### Java Compiler
 
-`ToolProvider.getSystemJavaCompiler()` có thể trả `null` nếu môi trường không cung cấp trình biên dịch. Trên bản triển khai JDK được mô tả, nó liên quan sự có mặt của `jdk.compiler`.
+`ToolProvider.getSystemJavaCompiler()` can return `null` if the environment provides no compiler. On the described JDK implementation, this relates to the presence of `jdk.compiler`.
 
-Do đó, công cụ cần biên dịch khi chạy phải kiểm tra giá trị này và có thông báo/cách xử lý phù hợp. Máy phát triển có `javac` không chứng minh runtime image dùng để triển khai cũng có khả năng tương tự. Xem [ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html).
+Therefore, tools needing runtime compilation must check this value and have an appropriate message/fallback. Having `javac` on a developer machine does not prove the deployment runtime image has the same capability. See [ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html).
 
-Biên dịch thành công cũng chưa có nghĩa chạy mã đó an toàn. Nếu đầu vào là mã không đáng tin, phải có thiết kế cách ly/quyền hạn riêng; Compiler API không tự cung cấp một sandbox.
+Successful compilation also does not mean running that code is safe. If input is untrusted code, separate isolation/permission design is required; the Compiler API does not provide a sandbox.
 
-### Script engine
+### Script Engine
 
-`ScriptEngineManager` phát hiện các `ScriptEngineFactory` nhìn thấy theo cơ chế provider. `getEngineByName(...)` có thể không tìm được engine; không được nối ngay `.eval(...)` mà bỏ qua kết quả không có engine.
+`ScriptEngineManager` discovers visible `ScriptEngineFactory` instances via the provider mechanism. `getEngineByName(...)` may find no engine; do not immediately chain `.eval(...)` ignoring missing-engine results.
 
-Không giả định JavaScript engine luôn được đóng gói cùng mọi JDK hiện đại. Nếu ứng dụng cần một ngôn ngữ cụ thể, chọn và đóng gói provider còn được duy trì, kiểm chứng đúng phiên bản và kiểm tra cách provider giới hạn truy cập mã Java/tài nguyên.
+Do not assume a JavaScript engine is bundled with every modern JDK. If the app needs a specific language, choose and package a maintained provider, verify exact versions, and check how the provider restricts Java/resource access.
 
-Một danh sách engine không rỗng cũng chưa chứng minh có đúng engine bạn cần. Xem [ScriptEngineManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.scripting/javax/script/ScriptEngineManager.html).
+A non-empty engine list also does not prove the exact engine you need is present. See [ScriptEngineManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.scripting/javax/script/ScriptEngineManager.html).
 
 ### ServiceLoader
 
-`ServiceLoader` giúp ứng dụng tìm các bản triển khai của một dịch vụ; nó không tự tải một thư viện còn thiếu từ Internet.
+`ServiceLoader` helps applications locate implementations of a service; it does not automatically download a missing library from the Internet.
 
-Cần xử lý cả không có provider, có nhiều provider hoặc cấu hình provider lỗi. Nếu dùng module có tên, kiểm tra khai báo `uses`/`provides` liên quan. Không chọn “provider đầu tiên” nếu yêu cầu thực sự cần một khả năng hoặc phiên bản cụ thể. Xem [ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).
+Handle zero providers, multiple providers, or broken provider configuration. If using named modules, verify corresponding `uses`/`provides` declarations. Do not pick the "first provider" if requirements actually call for a specific capability or version. See [ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).
 
 ### JDBC
 
-Cơ chế tự phát hiện driver giảm nhu cầu gọi tên lớp driver thủ công trong trường hợp cấu hình đúng; nó không loại bỏ nhu cầu cung cấp JAR driver.
+Automatic driver discovery reduces the need to invoke driver class names manually in properly configured setups; it does not eliminate supplying the driver JAR.
 
-Kết nối thành công chưa chứng minh mọi kiểu dữ liệu, mức cô lập giao dịch hoặc tính năng JDBC đều dùng được. Đọc metadata thích hợp và thử trên đúng driver/cơ sở dữ liệu; xử lý `SQLException` và các trường hợp tính năng không được hỗ trợ theo hợp đồng. Trong ứng dụng, còn phải xác định cách lấy kết nối, thời gian chờ, giao dịch và đóng tài nguyên. Xem [DriverManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html).
+A successful connection does not prove every data type, transaction isolation level, or JDBC feature works. Inspect appropriate metadata and test on the exact driver/database; handle `SQLException` and unsupported features per contract. Applications must also define connection acquisition, timeouts, transactions, and resource closing. See [DriverManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html).
 
 ### Desktop
 
-Kiểm tra hỗ trợ Desktop và hành động cụ thể trước khi gọi. Dù hành động được hỗ trợ, thao tác vẫn có thể thất bại khi không có ứng dụng liên kết hoặc môi trường không cho phép.
+Check Desktop and specific action support before calling. Even when an action is supported, the operation can still fail when no associated application exists or the environment forbids it.
 
-Lệnh mở trình duyệt/tệp chạy trên **máy đang chạy ứng dụng Java**. Một backend gọi `Desktop.browse` không mở trình duyệt của người dùng từ xa. Xem [Desktop](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html).
+Commands to open a browser/file run on **the machine running the Java application**. A backend calling `Desktop.browse` does not open a remote user's browser. See [Desktop](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html).
 
-## 7. Ví dụ chạy được: lựa chọn phép toán và thăm dò môi trường
+## 7. Runnable Example: Choosing Operations and Probing the Environment
 
-Tệp `ApiSelectionDemo.java`:
+File `ApiSelectionDemo.java`:
 
 ```java
 import java.util.Map;
@@ -169,14 +169,14 @@ public final class ApiSelectionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 ApiSelectionDemo.java
 java ApiSelectionDemo
 ```
 
-Stdout trên Zulu OpenJDK 24.0.2, không bổ sung thư viện script engine:
+Stdout on Zulu OpenJDK 24.0.2, with no additional script engine library:
 
 ```text
 score=120 -> SILVER
@@ -186,68 +186,68 @@ compilerAvailable=true
 scriptFactories=0
 ```
 
-Ba dòng đầu kiểm chứng hợp đồng của quy tắc tìm ngưỡng:
+The first three lines verify the threshold lookup contract:
 
-- Điểm nằm giữa hai ngưỡng dùng ngưỡng phía dưới.
-- Điểm đúng ngưỡng được tính vào mức tương ứng.
-- Điểm thấp hơn mọi ngưỡng được xử lý rõ ràng, không gây `NullPointerException`.
+- Scores between thresholds use the lower threshold.
+- Scores equal to a threshold count toward the corresponding tier.
+- Scores below all thresholds are handled explicitly without causing `NullPointerException`.
 
-Hai dòng cuối là kết quả **của môi trường thử**, không phải stdout cố định trên mọi máy. Nếu runtime không có compiler thì giá trị có thể là `false`; nếu bổ sung provider script nhìn thấy được thì số factory có thể tăng.
+The last two lines are results **from the test environment**, not fixed stdout across every machine. If the runtime lacks a compiler, the value may be `false`; if a visible script provider is added, the factory count may increase.
 
-Thăm dò khả năng không đồng nghĩa đã kiểm thử chức năng hoàn chỉnh: `compilerAvailable=true` chưa chứng minh biên dịch được một dự án có phụ thuộc cụ thể, và `scriptFactories>0` chưa chứng minh engine hỗ trợ cú pháp/cấu hình bạn cần.
+Probing a capability does not mean full functional testing: `compilerAvailable=true` does not prove a project with specific dependencies compiles, and `scriptFactories>0` does not prove the engine supports the syntax/configuration you need.
 
-Ví dụ không dùng cơ sở dữ liệu hoặc mở ứng dụng desktop để giữ phép kiểm chứng độc lập, không cần dịch vụ ngoài.
+The example avoids databases or launching desktop apps to keep verification self-contained without external services.
 
-## 8. Thử giới hạn theo bốn nhóm
+## 8. Testing Limits Across Four Categories
 
-Sau khi một ví dụ thành công, tiếp tục các phép thử có ý nghĩa:
+After an example succeeds, proceed with meaningful checks:
 
-| Nhóm thử | Câu hỏi | Ví dụ |
+| Test Group | Question | Example |
 | --- | --- | --- |
-| Đúng nhu cầu | API có tạo kết quả nghiệp vụ mong muốn không? | Điểm `120` chọn mức `100` |
-| Biên dữ liệu | Khi chạm hoặc vượt giới hạn thì sao? | Đúng ngưỡng, dưới ngưỡng thấp nhất, map rỗng |
-| Thiếu điều kiện | Khi provider/tài nguyên không có thì sao? | Không có engine, không có compiler, không có driver phù hợp |
-| Điều kiện vận hành | Có còn đúng trong môi trường thật không? | Nhiều luồng, mạng chậm, runtime image khác, hệ điều hành không có desktop |
+| Right need | Does the API produce the desired business outcome? | Score `120` selects tier `100` |
+| Data boundaries | What happens at or beyond limits? | Exact threshold, below lowest threshold, empty map |
+| Missing conditions | What when a provider/resource is absent? | Missing engine, missing compiler, missing suitable driver |
+| Operating conditions | Still right in real environments? | Multiple threads, slow network, different runtime image, headless OS |
 
-Không tự động chuyển mọi lỗi thành một giá trị mặc định. Ví dụ, “không có mức thưởng cho điểm âm” có thể là dữ liệu đầu vào không hợp lệ; còn “không có script engine bắt buộc” là lỗi cấu hình triển khai. Hai trường hợp cần thông báo và phản ứng khác nhau.
+Do not automatically convert every error into a default value. For example, "no reward tier for negative score" might be invalid input data, whereas "missing required script engine" is a deployment configuration error. The two cases require different messages and responses.
 
-Đối với ví dụ map, `TreeMap` không phải một lựa chọn cho cập nhật đồng thời không đồng bộ hóa. Nếu nhu cầu thay đổi, xem xét thiết kế truy cập và bản triển khai phù hợp thay vì chỉ thêm nhiều luồng vào đoạn mã mẫu.
+For the map example, `TreeMap` is not a choice for unsynchronized concurrent updates. If requirements change, revisit the access design and choose an appropriate implementation rather than simply adding threads to the sample code.
 
-Đối với API giữ tài nguyên, chứng minh cả đường thành công và đường lỗi đều giải phóng đúng. Với Java hiện đại, dùng `try-with-resources` khi đối tượng thực sự có hợp đồng `AutoCloseable`; đừng suy ra mọi interface đều có thể đưa vào khối đó.
+For APIs holding resources, prove both success and failure paths release them properly. In modern Java, use `try-with-resources` when the object genuinely implements the `AutoCloseable` contract; do not assume every interface fits in that block.
 
-## 9. Ghi lại quyết định để có thể thay đổi đúng lúc
+## 9. Recording Decisions So They Can Be Changed at the Right Time
 
-Một quyết định chọn API nên đủ ngắn để đọc nhưng đủ cụ thể để kiểm tra lại:
+An API selection decision should be brief enough to read yet specific enough to re-verify:
 
 ```text
-Nhu cầu: chọn mức theo ngưỡng lớn nhất không vượt quá điểm.
-Lựa chọn: NavigableMap.floorEntry trên TreeMap.
-Lý do: diễn đạt trực tiếp quan hệ <= theo thứ tự khóa.
-Giới hạn: không tìm thấy trả null; truy cập đồng thời cần thiết kế riêng.
-Bằng chứng: thử giữa ngưỡng, đúng ngưỡng, dưới ngưỡng thấp nhất và map rỗng.
+Need: choose tier by greatest threshold not exceeding score.
+Choice: NavigableMap.floorEntry on TreeMap.
+Rationale: directly expresses <= relation in key order.
+Limits: returns null when not found; concurrent access needs separate design.
+Evidence: tested between thresholds, on threshold, below lowest threshold, and empty map.
 ```
 
-Đây là ví dụ bản ghi kỹ thuật, không phải cấu hình chương trình.
+This is an example technical record, not program configuration.
 
-Nếu lựa chọn phụ thuộc provider, bổ sung phiên bản provider, module/thư viện cần có và cách kiểm tra khi thiếu. Nếu phụ thuộc hệ điều hành, ghi rõ phạm vi nền tảng đã thử.
+If the choice depends on a provider, add provider version, required modules/libraries, and how missing providers are checked. If OS-dependent, record the tested platform scope.
 
-Không ghi “chọn vì có từ Java 6” như lý do thiết kế chính. Năm xuất hiện giúp định hướng lịch sử; nhu cầu và hợp đồng mới giải thích vì sao API phù hợp.
+Do not list "chosen because it is from Java 6" as a primary design rationale. The introduction year gives historical orientation; requirements and contracts explain why the API fits.
 
-## 10. Các lỗi lựa chọn cần tránh
+## 10. Selection Mistakes to Avoid
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Chọn API theo tên nghe mạnh hơn | Viết phép toán và yêu cầu trước, rồi đối chiếu hợp đồng |
-| Có thể import thì chắc chắn chạy được | Kiểm tra provider, module và môi trường thực tế |
-| Chạy thành công một lần là đã hiểu giới hạn | Thử biên, thiếu điều kiện và lỗi vận hành |
-| Dùng ví dụ cũ như cấu hình triển khai mặc định | Đối chiếu tài liệu và provider còn được hỗ trợ trên JDK đang dùng |
-| Gặp lỗi thì bắt mọi ngoại lệ và trả kết quả rỗng | Phân biệt lỗi dữ liệu, thiếu khả năng và lỗi hệ thống |
-| API có cơ chế mở rộng nên tin mọi plugin/script | Kiểm chứng nguồn, quyền hạn và phạm vi thực thi của thành phần mở rộng |
+| Choosing an API because its name sounds more powerful | Write down the operation and requirements first, then match contracts |
+| If it imports, it will definitely run | Check providers, modules, and the actual environment |
+| Succeeding once means limits are understood | Test boundaries, missing conditions, and operational failures |
+| Using old examples as default deployment config | Verify docs and supported providers on the active JDK |
+| Catching all exceptions and returning empty results | Distinguish data errors, missing capabilities, and system failures |
+| API has extension hooks so trusting all plugins/scripts | Verify source, permissions, and execution scope of extensions |
 
-Tự thực hành:
+Self-practice:
 
-1. Đổi `floorEntry` thành `lowerEntry` trong ví dụ; giải thích vì sao kết quả ở điểm `100` thay đổi.
-2. Xóa toàn bộ ngưỡng rồi chạy; xác định vì sao đoạn mã vẫn xử lý được trường hợp không có kết quả.
-3. Viết bản ghi lựa chọn cho một công cụ cần biên dịch Java khi chạy: điều kiện môi trường và lỗi nào phải được kiểm chứng?
-4. Phân biệt “không phát hiện script factory nào” với “có factory nhưng engine không đáp ứng ngôn ngữ/cấu hình cần dùng”.
-5. Với một API dự định dùng, liệt kê một điều kiện đầu vào, một giới hạn môi trường và một phép thử lỗi trước khi tích hợp.
+1. Change `floorEntry` to `lowerEntry` in the example; explain why the result for score `100` changes.
+2. Remove all thresholds and run; identify why the snippet still handles the no-match case.
+3. Write a selection record for a tool needing runtime Java compilation: which environment conditions and failures must be verified?
+4. Distinguish "no script factories discovered" from "factories exist but no engine satisfies the needed language/configuration."
+5. For an API you plan to use, list one input condition, one environment limit, and one error test before integrating.

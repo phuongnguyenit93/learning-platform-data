@@ -1,167 +1,167 @@
-# Các biến thể acquire, release của thao tác cập nhật
+# Acquire and Release Variants of Update Operations
 
-`VarHandle` trong Java 9 cung cấp các thao tác đọc-sửa-ghi nguyên tử (*atomic read-modify-write*) cùng nhiều memory access mode. Với các thao tác cập nhật, ngoài biến thể mặc định có volatile semantics, API còn có các biến thể **acquire** và **release** như `getAndAddAcquire()`, `getAndAddRelease()`, `getAndSetAcquire()`, `getAndSetRelease()`, `compareAndExchangeAcquire()` và `compareAndExchangeRelease()`.
+`VarHandle` in Java 9 provides atomic read-modify-write (*atomic RMW*) operations along with multiple memory access modes. For update operations, in addition to the default variant with volatile semantics, the API also offers **acquire** and **release** variants such as `getAndAddAcquire()`, `getAndAddRelease()`, `getAndSetAcquire()`, `getAndSetRelease()`, `compareAndExchangeAcquire()`, and `compareAndExchangeRelease()`.
 
-Điểm cần tách bạch là **tính nguyên tử của thao tác cập nhật** và **thứ tự bộ nhớ mà thao tác tạo ra**. Hậu tố `Acquire` hoặc `Release` thay đổi ordering semantics; nó không biến một thao tác cập nhật nguyên tử thành thao tác không nguyên tử. Ngược lại, nó cũng không cung cấp đầy đủ cả hai chiều ordering như biến thể volatile mặc định.
+The key distinction to keep separate is **the atomicity of the update operation** versus **the memory ordering the operation establishes**. The `Acquire` or `Release` suffix changes ordering semantics; it does not turn an atomic update operation into a non-atomic one. Conversely, it also does not provide full bidirectional ordering like the default volatile variant.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu acquire và release trong Java Memory Model.
-- Phân biệt acquire/release với volatile semantics.
-- Dùng các biến thể acquire/release của thao tác read-modify-write.
-- Hiểu `getAndAddAcquire/Release()` và `getAndSetAcquire/Release()`.
-- Dùng `compareAndExchangeAcquire/Release()` để cập nhật có điều kiện.
-- Nhận biết `weakCompareAndSetAcquire/Release()` và khả năng thất bại giả.
-- Chọn đúng mode theo hướng truyền dữ liệu giữa các thread.
+- Understand acquire and release in the Java Memory Model.
+- Distinguish acquire/release from volatile semantics.
+- Use acquire/release variants of read-modify-write operations.
+- Understand `getAndAddAcquire/Release()` and `getAndSetAcquire/Release()`.
+- Use `compareAndExchangeAcquire/Release()` for conditional updates.
+- Recognize `weakCompareAndSetAcquire/Release()` and the possibility of spurious failure.
+- Choose the appropriate mode according to the direction of data transfer between threads.
 
-## 1. Tách atomicity khỏi memory ordering
+## 1. Separating Atomicity from Memory Ordering
 
-Thao tác read-modify-write thực hiện đọc giá trị hiện tại, tính giá trị mới và ghi lại như một thao tác nguyên tử đối với các thread cạnh tranh. Ví dụ:
+A read-modify-write operation reads the current value, computes the new value, and writes it back as an atomic operation with respect to competing threads. For example:
 
 ~~~java
 int previous = (int) COUNTER.getAndAdd(1);
 ~~~
 
-Giá trị cũ được trả về, còn biến được tăng thêm một. Hai thread cùng gọi thao tác này không làm mất lần tăng theo kiểu lost update như khi viết `counter++` thông thường.
+The old value is returned, while the variable is incremented by one. Two threads calling this operation concurrently do not suffer lost updates as they would with an ordinary `counter++`.
 
-Memory ordering là một câu hỏi khác: các lần đọc/ghi khác trước hoặc sau thao tác cập nhật có thể được quan sát theo thứ tự nào giữa các thread? VarHandle cho phép chọn mức ordering cần thiết.
+Memory ordering is a separate question: in what order can other reads/writes before or after the update operation be observed across threads? `VarHandle` lets you select the required ordering level.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Atomicity | Các thread có thể chen vào giữa phần đọc và phần ghi của thao tác cập nhật không? |
-| Acquire/release/volatile ordering | Các truy cập bộ nhớ khác trước hoặc sau thao tác được sắp thứ tự thế nào? |
+| Atomicity | Can other threads interleave between the read part and the write part of the update operation? |
+| Acquire/release/volatile ordering | How are other memory accesses before or after the operation ordered? |
 
-Vì vậy, `getAndAddAcquire()` vẫn là một phép cộng nguyên tử; `getAndAddRelease()` cũng vậy. Sự khác nhau nằm ở ràng buộc thứ tự bộ nhớ.
+Thus, `getAndAddAcquire()` is still an atomic addition; `getAndAddRelease()` is as well. The difference lies in the memory ordering constraints.
 
-## 2. Acquire và release có ý nghĩa gì?
+## 2. What Do Acquire and Release Mean?
 
 ### 2.1. Acquire
 
-Acquire là ordering ở phía sau thao tác. Các truy cập bộ nhớ sau acquire không được di chuyển lên trước acquire theo cách vi phạm memory semantics.
+Acquire is ordering on the trailing side of the operation. Memory accesses after the acquire cannot move before the acquire in a way that violates memory semantics.
 
-Acquire thường được dùng ở phía đọc/tiêu thụ: thread quan sát trạng thái được publish bởi thread khác, sau đó đọc dữ liệu mà thread kia đã chuẩn bị trước đó.
+Acquire is typically used on the reading/consuming side: a thread observes state published by another thread, and then reads the data that the other thread prepared earlier.
 
-Ví dụ, reader đọc cờ bằng `getAcquire()`; khi nó quan sát giá trị được publisher ghi bằng release, các lần đọc payload tiếp theo có thể nhìn thấy dữ liệu đã được publish.
+For example, a reader reads a flag via `getAcquire()`; when it observes the value written by a publisher using release, subsequent payload reads can see the published data.
 
 ### 2.2. Release
 
-Release là ordering ở phía trước thao tác. Các truy cập bộ nhớ trước release không được di chuyển xuống sau release theo cách vi phạm memory semantics.
+Release is ordering on the leading side of the operation. Memory accesses before the release cannot move after the release in a way that violates memory semantics.
 
-Release thường được dùng ở phía ghi/công bố: thread chuẩn bị dữ liệu, rồi thực hiện release operation để thông báo trạng thái mới. Reader dùng acquire operation tương ứng để quan sát trạng thái đó.
+Release is typically used on the writing/publishing side: a thread prepares data, then performs a release operation to announce the new state. The reader uses a corresponding acquire operation to observe that state.
 
-### 2.3. So sánh với volatile
+### 2.3. Comparison with volatile
 
-| Mode | Ràng buộc chính | Hướng sử dụng thường gặp |
+| Mode | Main Constraint | Common Usage Direction |
 | --- | --- | --- |
-| Plain | Không tạo ordering liên thread | Thread-confined hoặc đã có synchronization khác |
-| Acquire | Bảo vệ các truy cập sau thao tác | Bên đọc/tiêu thụ dữ liệu đã publish |
-| Release | Bảo vệ các truy cập trước thao tác | Bên ghi/công bố dữ liệu |
-| Volatile | Có cả ordering acquire và release | Khi cần semantics volatile đầy đủ |
+| Plain | Creates no inter-thread ordering | Thread-confined or already protected by other synchronization |
+| Acquire | Protects accesses after the operation | Reading/consuming side of published data |
+| Release | Protects accesses before the operation | Writing/publishing side of data |
+| Volatile | Has both acquire and release ordering | When full volatile semantics are needed |
 
-Biến thể không có hậu tố như `getAndAdd()` hoặc `compareAndExchange()` dùng volatile memory semantics. Biến thể `Acquire` chỉ có ordering acquire; biến thể `Release` chỉ có ordering release. Không xem hai biến thể này là từ đồng nghĩa hoặc thay thế tùy ý cho volatile.
+Unsuffixed variants such as `getAndAdd()` or `compareAndExchange()` use volatile memory semantics. The `Acquire` variant provides only acquire ordering; the `Release` variant provides only release ordering. Do not treat these two variants as synonyms or arbitrary replacements for volatile.
 
-## 3. Các biến thể acquire/release của thao tác cập nhật
+## 3. Acquire/Release Variants of Update Operations
 
-VarHandle cung cấp các nhóm thao tác sau với những biến thể memory mode tương ứng:
+`VarHandle` provides the following operation groups with corresponding memory mode variants:
 
-| Nhóm thao tác | Volatile mặc định | Acquire | Release |
+| Operation Group | Default Volatile | Acquire | Release |
 | --- | --- | --- | --- |
-| Đổi giá trị | `getAndSet()` | `getAndSetAcquire()` | `getAndSetRelease()` |
-| Cộng giá trị | `getAndAdd()` | `getAndAddAcquire()` | `getAndAddRelease()` |
-| AND bit | `getAndBitwiseAnd()` | `getAndBitwiseAndAcquire()` | `getAndBitwiseAndRelease()` |
-| OR bit | `getAndBitwiseOr()` | `getAndBitwiseOrAcquire()` | `getAndBitwiseOrRelease()` |
-| XOR bit | `getAndBitwiseXor()` | `getAndBitwiseXorAcquire()` | `getAndBitwiseXorRelease()` |
+| Swap value | `getAndSet()` | `getAndSetAcquire()` | `getAndSetRelease()` |
+| Add value | `getAndAdd()` | `getAndAddAcquire()` | `getAndAddRelease()` |
+| Bitwise AND | `getAndBitwiseAnd()` | `getAndBitwiseAndAcquire()` | `getAndBitwiseAndRelease()` |
+| Bitwise OR | `getAndBitwiseOr()` | `getAndBitwiseOrAcquire()` | `getAndBitwiseOrRelease()` |
+| Bitwise XOR | `getAndBitwiseXor()` | `getAndBitwiseXorAcquire()` | `getAndBitwiseXorRelease()` |
 | Compare-and-exchange | `compareAndExchange()` | `compareAndExchangeAcquire()` | `compareAndExchangeRelease()` |
 
-`weakCompareAndSet()` cũng có các biến thể `weakCompareAndSetAcquire()` và `weakCompareAndSetRelease()`; ngoài ra Java 9 còn có `weakCompareAndSetPlain()`.
+`weakCompareAndSet()` also has `weakCompareAndSetAcquire()` and `weakCompareAndSetRelease()` variants; additionally, Java 9 provides `weakCompareAndSetPlain()`.
 
-Không phải mọi thao tác đều áp dụng cho mọi kiểu biến. Ví dụ, phép cộng chỉ phù hợp với các kiểu số được VarHandle hỗ trợ; các thao tác bitwise chỉ phù hợp với kiểu số nguyên tương ứng. Dùng `isAccessModeSupported()` nếu cần kiểm tra một mode trên handle cụ thể.
+Not every operation applies to every variable type. For example, addition applies only to numeric types supported by `VarHandle`; bitwise operations apply only to appropriate integer types. Use `isAccessModeSupported()` if you need to check a mode on a specific handle.
 
-## 4. getAndAddAcquire() và getAndAddRelease()
+## 4. getAndAddAcquire() and getAndAddRelease()
 
-`getAndAddAcquire(delta)` cộng `delta` vào biến và trả về giá trị trước cập nhật. Toàn bộ read-modify-write là nguyên tử và có acquire semantics.
+`getAndAddAcquire(delta)` adds `delta` to the variable and returns the pre-update value. The entire read-modify-write is atomic and has acquire semantics.
 
 ~~~java
 int previous = (int) COUNTER.getAndAddAcquire(2);
 ~~~
 
-Acquire ordering hữu ích khi kết quả của thao tác cập nhật được dùng để nhận biết một trạng thái đã được publish và các truy cập tiếp theo cần được giữ sau thao tác acquire.
+Acquire ordering is useful when the result of the update operation is used to recognize that state has been published and subsequent accesses must stay after the acquire operation.
 
-`getAndAddRelease(delta)` thực hiện cùng phép cập nhật nguyên tử nhưng có release semantics:
+`getAndAddRelease(delta)` performs the same atomic update but with release semantics:
 
 ~~~java
 int previous = (int) COUNTER.getAndAddRelease(3);
 ~~~
 
-Release ordering hữu ích khi các lần ghi trước thao tác cập nhật cần được công bố trước khi trạng thái/counter được cập nhật.
+Release ordering is useful when writes prior to the update operation need to be published before the state/counter is updated.
 
-### 4.1. Giá trị trả về
+### 4.1. Return Value
 
-Cả hai biến thể đều trả về giá trị cũ trước khi cộng:
+Both variants return the old value before addition:
 
 ~~~java
 int oldValue = (int) COUNTER.getAndAddRelease(5);
 int newValue = oldValue + 5;
 ~~~
 
-Giá trị trả về là giá trị trước cập nhật, không phải giá trị mới. Nếu cần đọc lại giá trị sau cập nhật, có thể thực hiện một lần đọc riêng với memory mode phù hợp.
+The return value is the value prior to the update, not the new value. If you need to re-read the post-update value, you can perform a separate read with an appropriate memory mode.
 
-### 4.2. Atomicity không có nghĩa là ordering hai chiều
+### 4.2. Atomicity Does Not Mean Bidirectional Ordering
 
-`getAndAddAcquire()` không tự cung cấp release ordering cho các truy cập trước thao tác. `getAndAddRelease()` không tự cung cấp acquire ordering cho các truy cập sau thao tác. Nếu thuật toán cần cả hai chiều, dùng biến thể volatile mặc định hoặc thiết kế protocol rõ ràng với các thao tác acquire/release riêng.
+`getAndAddAcquire()` does not automatically provide release ordering for accesses prior to the operation. `getAndAddRelease()` does not automatically provide acquire ordering for accesses after the operation. If the algorithm needs both directions, use the default volatile variant or design an explicit protocol with separate acquire/release operations.
 
-## 5. getAndSetAcquire() và getAndSetRelease()
+## 5. getAndSetAcquire() and getAndSetRelease()
 
-`getAndSet()` thay giá trị hiện tại bằng giá trị mới một cách nguyên tử và trả về giá trị cũ. Hai biến thể ordering:
+`getAndSet()` atomically replaces the current value with a new value and returns the old value. Two ordering variants:
 
 ~~~java
 int oldAcquire = (int) STATE.getAndSetAcquire(READY);
 int oldRelease = (int) STATE.getAndSetRelease(DONE);
 ~~~
 
-- `getAndSetAcquire()` có acquire semantics; phù hợp khi cần lấy giá trị cũ và bảo đảm các truy cập tiếp theo không đi trước thao tác.
-- `getAndSetRelease()` có release semantics; phù hợp khi cần công bố các thao tác ghi trước đó cùng với việc cập nhật trạng thái.
+- `getAndSetAcquire()` has acquire semantics; suitable when retrieving the old value and ensuring subsequent accesses do not precede the operation.
+- `getAndSetRelease()` has release semantics; suitable when publishing prior writes along with updating the state.
 
-Ví dụ publication: writer chuẩn bị payload rồi dùng `getAndSetRelease(true)` trên cờ. Reader dùng `getAcquire()` để chờ cờ và sau đó đọc payload. Thao tác cập nhật cờ là atomic; release/acquire cung cấp ordering cần thiết cho payload.
+Publication example: the writer prepares `payload` and then calls `getAndSetRelease(true)` on the flag. The reader uses `getAcquire()` to wait for the flag and then reads `payload`. The flag update is atomic; release/acquire provides the ordering needed for `payload`.
 
-## 6. compareAndExchangeAcquire() và compareAndExchangeRelease()
+## 6. compareAndExchangeAcquire() and compareAndExchangeRelease()
 
-`compareAndExchange(expected, newValue)` là thao tác so sánh-và-trao-đổi nguyên tử. Nó đọc giá trị hiện tại; nếu giá trị bằng `expected`, nó ghi `newValue`. Phương thức trả về **witness value** — giá trị đã quan sát trước khi quyết định có cập nhật hay không.
+`compareAndExchange(expected, newValue)` is an atomic compare-and-exchange operation. It reads the current value; if the value equals `expected`, it writes `newValue`. The method returns the **witness value** — the value observed before deciding whether to update.
 
 ~~~java
 int witness = (int) STATE.compareAndExchangeRelease(0, 1);
 if (witness == 0) {
-    // Giá trị cũ là 0 và thao tác đã cập nhật thành 1.
+    // Old value was 0 and the operation updated it to 1.
 } else {
-    // Giá trị không phải 0; không có trao đổi.
+    // Value was not 0; no exchange occurred.
 }
 ~~~
 
-`compareAndExchangeAcquire()` dùng acquire semantics. `compareAndExchangeRelease()` dùng release semantics. Cả hai vẫn thực hiện thao tác compare-and-exchange nguyên tử; hậu tố xác định ordering.
+`compareAndExchangeAcquire()` uses acquire semantics. `compareAndExchangeRelease()` uses release semantics. Both still perform an atomic compare-and-exchange; the suffix specifies the ordering.
 
-### 6.1. So sánh với compareAndSet()
+### 6.1. Comparison with compareAndSet()
 
-| API | Kết quả trả về | Memory semantics |
+| API | Return Value | Memory Semantics |
 | --- | --- | --- |
-| `compareAndSet(expected, update)` | `boolean` thành công/thất bại | Volatile |
-| `compareAndExchange(expected, update)` | Giá trị witness | Volatile |
-| `compareAndExchangeAcquire(expected, update)` | Giá trị witness | Acquire |
-| `compareAndExchangeRelease(expected, update)` | Giá trị witness | Release |
+| `compareAndSet(expected, update)` | `boolean` success/failure | Volatile |
+| `compareAndExchange(expected, update)` | Witness value | Volatile |
+| `compareAndExchangeAcquire(expected, update)` | Witness value | Acquire |
+| `compareAndExchangeRelease(expected, update)` | Witness value | Release |
 
-Java 9 không cung cấp các phương thức strong `compareAndSetAcquire()` và `compareAndSetRelease()`. Khi cần strong compare-and-exchange với ordering một chiều, dùng các biến thể `compareAndExchangeAcquire/Release()` và kiểm tra witness.
+Java 9 does not provide strong `compareAndSetAcquire()` and `compareAndSetRelease()` methods. When a strong compare-and-exchange with one-way ordering is needed, use the `compareAndExchangeAcquire/Release()` variants and inspect the witness.
 
-## 7. weakCompareAndSetAcquire() và weakCompareAndSetRelease()
+## 7. weakCompareAndSetAcquire() and weakCompareAndSetRelease()
 
-`weakCompareAndSet()` trả về boolean nhưng có thể thất bại giả (*spurious failure*): nó có thể trả `false` ngay cả khi giá trị hiện tại bằng expected. Đây là điểm khác với strong `compareAndSet()`.
+`weakCompareAndSet()` returns a boolean but may fail spuriously (*spurious failure*): it can return `false` even when the current value equals `expected`. This distinguishes it from strong `compareAndSet()`.
 
-Java 9 có các biến thể:
+Java 9 includes the variants:
 
-- `weakCompareAndSetPlain(expected, update)`: không cung cấp ordering volatile/acquire/release.
+- `weakCompareAndSetPlain(expected, update)`: provides no volatile/acquire/release ordering.
 - `weakCompareAndSet(expected, update)`: volatile semantics.
 - `weakCompareAndSetAcquire(expected, update)`: acquire semantics.
 - `weakCompareAndSetRelease(expected, update)`: release semantics.
 
-Vì có thể thất bại giả, thường dùng weak CAS trong vòng lặp:
+Because it can fail spuriously, weak CAS is normally used inside a loop:
 
 ~~~java
 int observed = (int) VALUE.getAcquire();
@@ -170,40 +170,40 @@ while (!VALUE.weakCompareAndSetRelease(observed, observed + 1)) {
 }
 ~~~
 
-Trong ví dụ này, mỗi lần thất bại đều đọc lại giá trị rồi thử cập nhật. `getAcquire()` giữ ordering cho phần đọc; `weakCompareAndSetRelease()` công bố cập nhật theo release semantics. Nếu không cần tối ưu chuyên biệt, strong operation như `compareAndExchange()` thường dễ đọc và dễ reasoning hơn.
+In this example, each failure re-reads the value and retries the update. `getAcquire()` maintains ordering for the read; `weakCompareAndSetRelease()` publishes the update with release semantics. Unless specialized optimization is required, strong operations like `compareAndExchange()` are usually easier to read and reason about.
 
-## 8. Chọn acquire, release hay volatile?
+## 8. Choosing Acquire, Release, or Volatile?
 
-Hãy bắt đầu từ dữ liệu cần truyền và hướng của quan hệ ordering:
+Start from the data being transferred and the direction of the ordering relationship:
 
-### Dùng acquire khi
+### Use acquire when
 
-- Thread hiện tại cần đọc trạng thái được công bố bởi thread khác.
-- Sau khi quan sát trạng thái, thread sẽ đọc thêm dữ liệu liên quan.
-- Thuật toán chỉ cần ràng buộc acquire ở phía tiêu thụ.
+- The current thread needs to read state published by another thread.
+- After observing the state, the thread will read additional related data.
+- The algorithm only needs an acquire constraint on the consuming side.
 
-### Dùng release khi
+### Use release when
 
-- Thread hiện tại đã chuẩn bị dữ liệu và muốn công bố trạng thái mới.
-- Các thao tác ghi trước đó phải được giữ trước lần cập nhật.
-- Thuật toán chỉ cần ràng buộc release ở phía công bố.
+- The current thread has prepared data and wants to publish the new state.
+- Preceding writes must be kept before the update.
+- The algorithm only needs a release constraint on the publishing side.
 
-### Dùng volatile khi
+### Use volatile when
 
-- Cần cả ordering phía trước và phía sau thao tác.
-- Độ rõ ràng và correctness quan trọng hơn việc giảm memory ordering.
-- Chưa có bằng chứng hiệu năng cho thấy acquire/release một chiều cần thiết.
+- Ordering is needed both before and after the operation.
+- Clarity and correctness matter more than reducing memory ordering.
+- There is no performance evidence showing one-way acquire/release is required.
 
-Không chọn acquire/release chỉ vì tên nghe nhẹ hơn. Một mode yếu hơn nhưng đặt sai phía có thể làm hỏng protocol visibility. Cần xác định rõ writer nào publish, reader nào observe và thao tác nào ghép cặp.
+Do not pick acquire/release simply because the name sounds lighter. A weaker mode placed on the wrong side can break the visibility protocol. Clearly identify which writer publishes, which reader observes, and which operations pair together.
 
-## 9. Ví dụ hoàn chỉnh chạy trên Java 9
+## 9. Complete Runnable Example on Java 9
 
-Ví dụ sau minh họa hai điều:
+The example below illustrates two things:
 
-1. `getAndAddAcquire()` và `getAndAddRelease()` đều cập nhật counter nguyên tử và trả về giá trị trước cập nhật.
-2. Writer ghi payload rồi dùng `getAndSetRelease(true)` để công bố trạng thái; reader dùng `getAcquire()` để quan sát trạng thái trước khi đọc payload.
+1. `getAndAddAcquire()` and `getAndAddRelease()` both update a counter atomically and return the pre-update value.
+2. The writer writes `payload` and then uses `getAndSetRelease(true)` to publish the state; the reader uses `getAcquire()` to observe the state before reading `payload`.
 
-**Tệp:** `VarHandleAcquireReleaseDemo.java`
+**File:** `VarHandleAcquireReleaseDemo.java`
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -257,7 +257,7 @@ public class VarHandleAcquireReleaseDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 VarHandleAcquireReleaseDemo.java
@@ -274,22 +274,22 @@ counter after release: 5
 published payload: 42
 ~~~
 
-Trong phần counter, giá trị cũ lần lượt là `0` và `2`, còn giá trị sau cập nhật lần lượt là `2` và `5`. Phần publication sử dụng một writer và một reader: reader chỉ đọc `payload` sau khi acquire read quan sát cờ được release update.
+In the counter section, the old values are `0` and `2`, and the post-update values are `2` and `5`, respectively. The publication section uses one writer and one reader: the reader only reads `payload` after the acquire read observes the flag updated by the release update.
 
-`Thread.onSpinWait()` là hint cho vòng lặp chờ, không tự tạo synchronization. Quan hệ ordering trong ví dụ đến từ `getAndSetRelease()` và `getAcquire()` trên cùng cờ `published`.
+`Thread.onSpinWait()` is a hint for the wait loop and does not create synchronization itself. The ordering relationship in the example comes from `getAndSetRelease()` and `getAcquire()` on the same `published` flag.
 
-## 10. Lưu ý về kiểu biến và access mode
+## 10. Notes on Variable Types and Access Modes
 
-`VarHandle` là signature-polymorphic API. Kiểu đối số và kiểu trả về phải phù hợp với biến mà handle đại diện.
+`VarHandle` is a signature-polymorphic API. Argument types and return types must match the variable represented by the handle.
 
-- Field static: tạo handle bằng `findStaticVarHandle()`; không truyền receiver khi gọi access mode.
-- Field instance: tạo handle bằng `findVarHandle()`; truyền object receiver làm đối số đầu tiên.
-- `getAndAdd` cần kiểu biến số được hỗ trợ.
-- Các thao tác bitwise chỉ áp dụng cho kiểu số nguyên phù hợp.
-- `compareAndExchange` và compare-and-set yêu cầu expected/update tương thích với kiểu biến.
-- Lookup phải có quyền truy cập field; nếu không, việc tạo handle thất bại.
+- Static field: create the handle with `findStaticVarHandle()`; do not pass a receiver when calling access modes.
+- Instance field: create the handle with `findVarHandle()`; pass the object receiver as the first argument.
+- `getAndAdd` requires a supported numeric variable type.
+- Bitwise operations apply only to appropriate integer types.
+- `compareAndExchange` and compare-and-set require `expected`/`update` compatible with the variable type.
+- The `Lookup` must have access rights to the field; otherwise, creating the handle fails.
 
-Kiểm tra hỗ trợ của một mode:
+Checking support for a mode:
 
 ~~~java
 boolean supported = handle.isAccessModeSupported(
@@ -297,47 +297,47 @@ boolean supported = handle.isAccessModeSupported(
 );
 ~~~
 
-Nếu mode không được hỗ trợ cho handle cụ thể, lời gọi access mode tương ứng có thể ném `UnsupportedOperationException`. Không giả định một thao tác hợp lệ cho mọi loại field.
+If a mode is unsupported for a specific handle, invoking the corresponding access mode may throw `UnsupportedOperationException`. Do not assume an operation is valid for every kind of field.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Nghĩ acquire/release làm mất atomicity | Nhầm ordering với atomicity | Các read-modify-write variant vẫn atomic; hậu tố chỉ đổi memory ordering |
-| Dùng acquire ở phía writer để publish | Acquire chủ yếu bảo vệ truy cập sau thao tác | Dùng release ở phía công bố |
-| Dùng release ở phía reader để nhận dữ liệu | Release bảo vệ truy cập trước thao tác | Dùng acquire ở phía tiêu thụ |
-| Nghĩ acquire và release tương đương volatile | Mỗi mode chỉ cung cấp một hướng ordering | Dùng volatile khi cần cả hai chiều |
-| Nghĩ `getAndAddAcquire()` cung cấp release semantics | Acquire variant không có release ordering | Chọn `getAndAddRelease()` hoặc volatile khi cần publish thao tác trước đó |
-| Nghĩ `getAndAddRelease()` cung cấp acquire semantics | Release variant không có acquire ordering | Chọn acquire hoặc volatile nếu các truy cập sau cần ordering |
-| Nghĩ `compareAndExchangeAcquire()` trả boolean | API trả witness value | So sánh witness với expected để biết trao đổi có xảy ra |
-| Dùng weak CAS một lần rồi coi `false` là chắc chắn mismatch | Weak CAS có thể thất bại giả | Retry trong vòng lặp và đọc lại giá trị |
-| Dùng read rồi set thay cho RMW | Hai thao tác riêng lẻ có thể bị thread khác chen vào | Dùng `getAndAdd`, compare-and-exchange hoặc CAS phù hợp |
-| Dùng access mode không hỗ trợ cho kiểu biến | Không phải mọi mode áp dụng cho mọi handle | Kiểm tra kiểu field và `isAccessModeSupported()` |
+| Thinking acquire/release loses atomicity | Confusing ordering with atomicity | Read-modify-write variants remain atomic; suffixes only change memory ordering |
+| Using acquire on the writer side to publish | Acquire mainly protects accesses after the operation | Use release on the publishing side |
+| Using release on the reader side to receive data | Release protects accesses before the operation | Use acquire on the consuming side |
+| Thinking acquire and release equal volatile | Each mode only provides one direction of ordering | Use volatile when both directions are needed |
+| Thinking `getAndAddAcquire()` provides release semantics | The acquire variant has no release ordering | Choose `getAndAddRelease()` or volatile when prior operations need publishing |
+| Thinking `getAndAddRelease()` provides acquire semantics | The release variant has no acquire ordering | Choose acquire or volatile if subsequent accesses need ordering |
+| Thinking `compareAndExchangeAcquire()` returns a boolean | The API returns a witness value | Compare witness with `expected` to know whether the exchange happened |
+| Using weak CAS once and treating `false` as definite mismatch | Weak CAS can fail spuriously | Retry in a loop and re-read the value |
+| Using read then set instead of RMW | Two separate operations can be interleaved by another thread | Use `getAndAdd`, compare-and-exchange, or an appropriate CAS |
+| Using an access mode unsupported for the variable type | Not every mode applies to every handle | Check field type and `isAccessModeSupported()` |
 
-## 12. Quy tắc thực hành
+## 12. Practical Rules
 
-1. Xác định rõ thao tác cập nhật cần atomicity và ordering nào.
-2. Dùng biến thể acquire ở phía tiêu thụ khi cần bảo vệ các truy cập sau thao tác.
-3. Dùng biến thể release ở phía công bố khi cần bảo vệ các truy cập trước thao tác.
-4. Dùng biến thể volatile mặc định khi cần cả acquire và release semantics.
-5. Nhớ `getAndAddAcquire/Release()` vẫn là read-modify-write nguyên tử và trả về giá trị cũ.
-6. Dùng `compareAndExchangeAcquire/Release()` khi cần compare-and-exchange strong với ordering một chiều.
-7. Dùng weak CAS trong vòng lặp và xử lý khả năng thất bại giả.
-8. Không thay thế atomic update bằng chuỗi `get()` rồi `set()` khi có cạnh tranh.
-9. Không suy luận ordering chỉ từ kết quả một lần chạy; hãy reasoning theo Java Memory Model.
-10. Kiểm tra access mode được hỗ trợ và đo hiệu năng trên workload thực tế.
+1. Clearly determine which atomicity and ordering the update operation needs.
+2. Use an acquire variant on the consuming side when protecting accesses after the operation.
+3. Use a release variant on the publishing side when protecting accesses before the operation.
+4. Use the default volatile variant when both acquire and release semantics are needed.
+5. Remember `getAndAddAcquire/Release()` are still atomic read-modify-write operations and return the old value.
+6. Use `compareAndExchangeAcquire/Release()` when strong compare-and-exchange with one-way ordering is needed.
+7. Use weak CAS inside a loop and handle the possibility of spurious failure.
+8. Do not replace an atomic update with a `get()` then `set()` sequence under contention.
+9. Do not infer ordering solely from a single run's result; reason under the Java Memory Model.
+10. Check supported access modes and measure performance on realistic workloads.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-- Acquire ordering bảo vệ truy cập ở phía nào? Các truy cập sau acquire không được di chuyển lên trước.
-- Release ordering bảo vệ truy cập ở phía nào? Các truy cập trước release không được di chuyển xuống sau.
-- `getAndAddAcquire()` có atomic không? Có, đây vẫn là thao tác read-modify-write nguyên tử.
-- `getAndAddRelease()` trả về giá trị nào? Giá trị trước khi cộng.
-- Khi nào dùng volatile variant? Khi cần cả acquire và release ordering.
-- `compareAndExchangeRelease()` trả về gì? Witness value đã quan sát trước khi quyết định cập nhật.
-- Java 9 có `compareAndSetAcquire()` không? Không; strong compare-and-exchange có các biến thể acquire/release.
-- Weak compare-and-set có thể thất bại dù expected vẫn khớp không? Có, do spurious failure.
-- Vì sao weak CAS thường nằm trong vòng lặp? Để thử lại khi có cạnh tranh hoặc thất bại giả.
-- `Thread.onSpinWait()` có tạo happens-before không? Không; nó chỉ là hint cho vòng lặp chờ.
+- Which side's accesses does acquire ordering protect? Accesses after acquire cannot move before it.
+- Which side's accesses does release ordering protect? Accesses before release cannot move after it.
+- Is `getAndAddAcquire()` atomic? Yes, it is still an atomic read-modify-write operation.
+- What value does `getAndAddRelease()` return? The value before the addition.
+- When should the volatile variant be used? When both acquire and release ordering are needed.
+- What does `compareAndExchangeRelease()` return? The witness value observed before deciding whether to update.
+- Does Java 9 have `compareAndSetAcquire()`? No; strong compare-and-exchange provides the acquire/release variants.
+- Can weak compare-and-set fail even when `expected` still matches? Yes, due to spurious failure.
+- Why is weak CAS usually inside a loop? To retry on contention or spurious failure.
+- Does `Thread.onSpinWait()` establish happens-before? No; it is only a hint for wait loops.
 
-Điểm cốt lõi: **Acquire và release thay đổi ordering của thao tác cập nhật, còn atomicity của read-modify-write vẫn được giữ.** Dùng acquire ở phía nhận, release ở phía công bố và volatile khi cần cả hai chiều ordering.
+Core takeaway: **Acquire and release change the ordering of an update operation, while the atomicity of read-modify-write is preserved.** Use acquire on the receiving side, release on the publishing side, and volatile when both ordering directions are required.

@@ -1,8 +1,8 @@
-# Biến mẫu có thể gán lại: quy tắc chính thức của Java hiện đại
+# Reassignable Pattern Variables: Official Rules of Modern Java
 
-## 1. Kết luận quan trọng và mốc phiên bản
+## 1. Key Conclusion and Version Milestone
 
-Trong cú pháp **pattern matching for `instanceof`**, Java cho phép vừa kiểm tra kiểu, vừa khai báo một **biến mẫu** (*pattern variable*):
+In **pattern matching for `instanceof`** syntax, Java lets you simultaneously check a type and declare a **pattern variable**:
 
 ```java
 if (input instanceof String text) {
@@ -10,53 +10,53 @@ if (input instanceof String text) {
 }
 ```
 
-Ví dụ này là **đoạn mã trong một phương thức** có biến `input` với kiểu phù hợp, ví dụ `Object input`. Khi phép kiểm tra thành công, `text` có **kiểu tĩnh `String`** và tham chiếu tới object được kiểm tra.
+This example is a **snippet inside a method** with an `input` variable of an appropriate type, such as `Object input`. When the check succeeds, `text` has **static type `String`** and references the tested object.
 
-Điểm cần nhớ trong Java hiện đại: **biến mẫu mặc định không phải là `final`, nên có thể gán lại một giá trị tương thích kiểu ở những nơi biến đó đang nằm trong phạm vi**. Ví dụ sau là hợp lệ:
+Key point to remember in modern Java: **a pattern variable is not `final` by default, so it can be reassigned a type-compatible value wherever it is in scope**. The following example is valid:
 
 ```java
 if (input instanceof String text) {
-    text = text.strip();             // Hợp lệ trên Java 16+.
+    text = text.strip();             // Valid on Java 16+.
     System.out.println(text);
 }
 ```
 
-**Lịch sử cần phân biệt:** type pattern của `instanceof` được giới thiệu **preview ở Java 14** (JEP 305), trải qua preview Java 15, và trở thành **tính năng ngôn ngữ chính thức từ Java 16** (JEP 394). **JEP 394 bỏ hạn chế biến mẫu mặc nhiên `final`** của những phiên bản preview. Hạn chế cũ **không còn là quy tắc phải áp dụng** khi viết Java 17, 21, 25 hoặc các JDK mới hơn hỗ trợ đặc tả tương ứng.
+**History to distinguish:** `instanceof` type patterns were introduced as a **preview in Java 14** (JEP 305), went through Java 15 preview, and became an **official language feature in Java 16** (JEP 394). **JEP 394 removed the restriction making pattern variables implicitly `final`** from those preview versions. That old restriction **is no longer a rule to follow** when writing Java 17, 21, 25, or newer JDKs supporting the corresponding specification.
 
-Bài này chỉ dùng **cú pháp ổn định Java 17+**, biên dịch với `javac --release 17`. Không cần `--enable-preview`; không sử dụng cách viết hoặc API preview đã lỗi thời.
+This lesson uses only **stable Java 17+ syntax**, compiled with `javac --release 17`. No `--enable-preview` is needed; outdated preview idioms or APIs are not used.
 
-Sau bài học, bạn sẽ phân biệt được:
+After this lesson, you will be able to distinguish:
 
-- **Gán lại biến mẫu** với **thay đổi object được tham chiếu**.
-- Tính **không mặc nhiên `final`** với việc có thể khai báo `final` tường minh.
-- **Phạm vi theo luồng điều khiển (*flow scoping*)** với quyền được gán giá trị khi biến nằm trong phạm vi.
-- **Tham chiếu có kiểu tĩnh** với object runtime: gán lại vẫn bị kiểm tra kiểu Java.
-- **Effectively final** khi dùng pattern variable trong lambda/lớp cục bộ.
-- Các ví dụ gán lại hợp lệ và các lỗi biên dịch thường gặp.
+- **Reassigning a pattern variable** vs. **mutating the referenced object**.
+- Being **not implicitly `final`** vs. explicitly declaring `final`.
+- **Control-flow-based scope (*flow scoping*)** vs. permission to assign a value when the variable is in scope.
+- **Statically typed reference** vs. runtime object: reassignment is still type-checked by Java.
+- **Effectively final** when capturing a pattern variable in a lambda or local class.
+- Valid reassignment examples and common compile errors.
 
-## 2. Biến mẫu là gì và nó được khởi tạo khi nào?
+## 2. What Is a Pattern Variable and When Is It Initialized?
 
-Mẫu cơ bản:
+Basic form:
 
 ```java
 expression instanceof ReferenceType variableName
 ```
 
-Với `Object value = "Java";`, biểu thức `value instanceof String text` làm ba việc: kiểm tra object runtime có phù hợp `String` không; trả một giá trị `boolean`; và khi **match thành công**, khởi tạo biến mẫu `text` bằng tham chiếu tới object đã match.
+With `Object value = "Java";`, the expression `value instanceof String text` does three things: checks whether the runtime object conforms to `String`; returns a `boolean` value; and when **the match succeeds**, initializes pattern variable `text` with a reference to the matched object.
 
-**Giải thích từng thành phần:**
+**Component breakdown:**
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `value` | Biểu thức đầu vào cần kiểm tra kiểu |
-| `instanceof` | Toán tử kiểm tra runtime và pattern match |
-| `String` | Kiểu tham chiếu được kiểm tra (*pattern type*) |
-| `text` | Biến mẫu mới, có kiểu tĩnh `String` khi pattern match |
-| `if (...) { ... }` | Cấu trúc điều khiển bảo đảm nhánh true chỉ chạy khi pattern khớp |
+| `value` | Input expression whose type is checked |
+| `instanceof` | Runtime check and pattern-matching operator |
+| `String` | Reference type being tested (*pattern type*) |
+| `text` | New pattern variable, with static type `String` when matched |
+| `if (...) { ... }` | Control structure ensuring the true branch runs only when the pattern matches |
 
-`null` không match type pattern tham chiếu thông thường: `value == null` thì `value instanceof String text` trả `false`; `text` không được sử dụng ở đường đi đó. Biến mẫu được **khởi tạo bởi quá trình pattern matching**, không cần viết thêm `String text = ...`. Theo JLS, nó không phải một biến chưa khởi tạo rồi được phép đọc tùy tiện.
+`null` does not match an ordinary reference type pattern: when `value == null`, `value instanceof String text` returns `false`; `text` cannot be used on that path. The pattern variable is **initialized by pattern matching**, with no need to write `String text = ...`. Per the JLS, it is not an uninitialized variable arbitrarily readable anywhere.
 
-**Trước khi dùng pattern:**
+**Before using patterns:**
 
 ```java
 if (value instanceof String) {
@@ -65,7 +65,7 @@ if (value instanceof String) {
 }
 ```
 
-**Dùng pattern trong Java hiện đại:**
+**Using patterns in modern Java:**
 
 ```java
 if (value instanceof String text) {
@@ -73,11 +73,11 @@ if (value instanceof String text) {
 }
 ```
 
-Dạng thứ hai loại bỏ cast thủ công, tránh lặp lại tên biến và khiến compiler quản lý đúng kiểu. Cả hai ví dụ trong mục này là **đoạn mã tích hợp**, không phải chương trình độc lập.
+The second form eliminates the manual cast, avoids repeating variable names, and lets the compiler manage the proper type. Both examples in this section are **embedded snippets**, not standalone programs.
 
-## 3. Gán lại hợp lệ: thao tác trên biến, không phải trên pattern
+## 3. Valid Reassignment: Operating on the Variable, Not the Pattern
 
-Xét:
+Consider:
 
 ```java
 Object obj = "  Java  ";
@@ -89,63 +89,63 @@ if (obj instanceof String text) {
 }
 ```
 
-Hai lệnh in lần lượt cho `"  Java  "` và `"Java"` (giả sử giữ nguyên các dấu cách trong output). Khi pattern match, compiler xác định `text` có kiểu `String`. Sau đó:
+The two print statements output `"  Java  "` and `"Java"` respectively (preserving spaces in the output). When the pattern matches, the compiler determines `text` has type `String`. Then:
 
-1. `String before = text;` lưu tham chiếu trước khi gán lại.
-2. `text.strip()` trả một giá trị `String` đã loại bỏ khoảng trắng đầu/cuối.
-3. `text = ...` gán **một tham chiếu mới** cho chính biến local `text`, theo quy tắc gán biến bình thường.
-4. `before` và `obj` **không bị gán lại** bởi thao tác `text = ...`.
-5. Trong phần còn lại của phạm vi hợp lệ, `text` vẫn **có kiểu tĩnh `String`**; phép gán không biến một pattern variable thành biến kiểu động.
+1. `String before = text;` saves the reference before reassignment.
+2. `text.strip()` returns a `String` value with leading and trailing whitespace removed.
+3. `text = ...` assigns **a new reference** to the local variable `text` itself, following normal variable assignment rules.
+4. `before` and `obj` **are not reassigned** by `text = ...`.
+5. Throughout the rest of its valid scope, `text` still **has static type `String`**; assignment does not turn a pattern variable into a dynamically typed variable.
 
-Việc một pattern đã match **không khóa tham chiếu ban đầu**. Cũng đừng nghĩ gán lại có thể “chạy lại” điều kiện `instanceof` hoặc đổi kết quả boolean đã được dùng để chọn nhánh. Điều kiện được đánh giá tại thời điểm chương trình đi qua nó; lệnh gán sau đó chỉ thay giá trị biến.
+Matching a pattern **does not lock the initial reference**. Nor should you think reassignment "re-runs" the `instanceof` condition or changes the boolean outcome already used to pick the branch. The condition is evaluated when execution passes through it; the assignment afterward simply changes the variable's value.
 
-### 3.1. Giá trị mới phải tương thích với kiểu khai báo của pattern
+### 3.1. The new value must be compatible with the pattern's declared type
 
 ```java
 Object obj = "hello";
 
 if (obj instanceof CharSequence chars) {
-    chars = new StringBuilder("updated");  // Hợp lệ: thực thi CharSequence.
+    chars = new StringBuilder("updated");  // Valid: implements CharSequence.
     System.out.println(chars.length());
 }
 ```
 
-Dạng này có thể gán một `StringBuilder` vì kiểu tĩnh của `chars` là `CharSequence`. Nhưng với:
+This form can assign a `StringBuilder` because `chars` has static type `CharSequence`. However, with:
 
 ```java
-// KHÔNG biên dịch — String không nhận Integer.
+// DOES NOT COMPILE — String does not accept Integer.
 if (obj instanceof String text) {
     text = Integer.valueOf(5);
 }
 ```
 
-Compiler báo lỗi tương thích kiểu. **Gán lại được** không có nghĩa có thể đưa bất kỳ object nào vào biến mẫu. Những quy tắc kiểm tra kiểu của biến local vẫn áp dụng.
+The compiler reports a type compatibility error. **Being reassignable** does not mean any object can be placed into the pattern variable. Normal local-variable type-checking rules still apply.
 
-### 3.2. Có thể gán `null`, nhưng không có bảo đảm an toàn khi dùng tiếp
+### 3.2. `null` can be assigned, with no safety guarantee on subsequent use
 
 ```java
 Object obj = "ok";
 
 if (obj instanceof String text) {
-    text = null;                 // Hợp lệ: String là kiểu tham chiếu.
-    // System.out.println(text.length()); // NPE nếu bỏ comment.
+    text = null;                 // Valid: String is a reference type.
+    // System.out.println(text.length()); // NPE if uncommented.
 }
 ```
 
-Ở đầu nhánh, match `String` bảo đảm `text` khác `null`. Sau lệnh `text = null`, **biến mới mang `null`**; lời gọi `text.length()` sẽ ném `NullPointerException` nếu được thực thi. Compiler **không tái thực hiện pattern matching** để ngăn lỗi này. Vì vậy, đừng lạm dụng gán lại vào giá trị có thể null nếu phía sau giả định luôn non-null.
+At the start of the branch, matching `String` guarantees `text` is non-null. After `text = null`, **the variable now holds `null`**; calling `text.length()` throws `NullPointerException` if executed. The compiler **does not re-run pattern matching** to prevent this error. Therefore, avoid carelessly reassigning potentially null values if later code assumes non-null.
 
-### 3.3. Gán lại biến không có nghĩa sửa dữ liệu trong object
+### 3.3. Reassigning a variable does not mean modifying data inside the object
 
-Cùng là một tên biến nhưng có hai thao tác hoàn toàn khác:
+With the same variable name, there are two completely different operations:
 
-- **Thay đổi object**: `buffer.append("-x")` làm thay đổi trạng thái của `StringBuilder` hiện đang được tham chiếu.
-- **Thay đổi tham chiếu**: `buffer = new StringBuilder("fresh")` khiến biến `buffer` trỏ sang object khác; object cũ không tự biến mất hay bị thay đổi vì phép gán này.
+- **Mutating the object**: `buffer.append("-x")` modifies the state of the `StringBuilder` currently referenced.
+- **Changing the reference**: `buffer = new StringBuilder("fresh")` makes `buffer` point to another object; the old object does not disappear or change due to this assignment.
 
-Với `String`, các thao tác như `strip()` trả một giá trị String, không sửa nội dung String hiện có. Khi học quy tắc biến mẫu, luôn phân biệt **biến local** và **object**.
+For `String`, operations such as `strip()` return a new String value rather than modifying the existing String's contents. When learning pattern variable rules, always distinguish **the local variable** from **the object**.
 
-## 4. Chương trình đầy đủ: gán lại biến mẫu trong nhiều ngữ cảnh
+## 4. Complete Program: Reassigning Pattern Variables Across Contexts
 
-**Tệp `PatternReassignmentDemo.java` — Java 17+:**
+**File `PatternReassignmentDemo.java` — Java 17+:**
 
 ```java
 import java.util.Locale;
@@ -212,14 +212,14 @@ public class PatternReassignmentDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PatternReassignmentDemo.java
 java PatternReassignmentDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 before=[  Java  ]
@@ -235,18 +235,18 @@ lambda=HI
 final=2
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `normalize("  Java  ")` cho thấy biến mẫu `text` được **gán lại hai lần**: lần đầu `strip()`, lần sau `toUpperCase(Locale.ROOT)`. Mọi phép gán đều sinh ra `String`, nên hợp lệ. Giá trị `before` và `input` bên ngoài giữ nguyên.
-- `normalize(15)` không match String và trả `"not a String"`; biến `text` của nhánh true không xuất hiện ở đường đi này.
-- `guardedLength(...)` dùng nhánh phủ định `!(input instanceof String text)` để loại dữ liệu không phải String. Khi đi tiếp sau `if`, compiler biết match đã xảy ra, nên `text` vừa có phạm vi vừa có thể gán lại.
-- `validLabel(...)` minh họa `&&`: `text.isBlank()` chỉ được đánh giá sau khi `instanceof` thành công. Trong thân true, gán lại `text` để chuẩn hóa là hợp lệ.
-- `withLambda(...)` dùng **một biến riêng `normalized`** làm đầu vào cho lambda, giúp giữ biến được capture ở trạng thái *effectively final*. Phần 7 giải thích vì sao cách này an toàn hơn việc gán lại biến được lambda capture.
-- `finalPattern(...)` chứng minh rằng cú pháp `instanceof final String text` có thể dùng để **cấm gán lại** khi cần.
+- `normalize("  Java  ")` shows pattern variable `text` **reassigned twice**: first `strip()`, then `toUpperCase(Locale.ROOT)`. Every assignment produces a `String`, so it is valid. `before` and outer `input` remain unchanged.
+- `normalize(15)` does not match String and returns `"not a String"`; `text` from the true branch does not exist on this path.
+- `guardedLength(...)` uses the negated branch `!(input instanceof String text)` to filter out non-String data. Continuing past `if`, the compiler knows the match occurred, so `text` is both in scope and reassignable.
+- `validLabel(...)` illustrates `&&`: `text.isBlank()` is evaluated only after `instanceof` succeeds. Inside the true body, reassigning `text` to normalize it is valid.
+- `withLambda(...)` uses **a separate variable `normalized`** as input to the lambda, keeping the captured variable *effectively final*. Section 7 explains why this is safer than reassigning a variable captured by a lambda.
+- `finalPattern(...)` proves that `instanceof final String text` syntax can be used to **disallow reassignment** when desired.
 
-## 5. Ví dụ đầy đủ: gán lại tham chiếu và thay đổi object
+## 5. Complete Example: Reassigning the Reference vs. Mutating the Object
 
-**Tệp `PatternReferenceDemo.java` — Java 17+:**
+**File `PatternReferenceDemo.java` — Java 17+:**
 
 ```java
 public class PatternReferenceDemo {
@@ -273,7 +273,7 @@ javac --release 17 -encoding UTF-8 PatternReferenceDemo.java
 java PatternReferenceDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 first=seed-x
@@ -281,66 +281,66 @@ rebound=fresh-y
 original=seed-x
 ```
 
-- `buffer.append("-x")` sửa **StringBuilder ban đầu**. Biến `input` và `buffer` lúc đó cùng tham chiếu một object, nên `input` về sau thấy `seed-x`.
-- `buffer = new StringBuilder("fresh")` đổi giá trị của **biến mẫu** sang một object khác. Nó không tác động tới tham chiếu đang có trong `input`.
-- `buffer.append("-y")` chỉ sửa object mới. Vì thế `buffer` in `fresh-y`, còn `input` vẫn in `seed-x`.
+- `buffer.append("-x")` mutates the **original StringBuilder**. `input` and `buffer` referenced the same object at that point, so `input` later sees `seed-x`.
+- `buffer = new StringBuilder("fresh")` changes the **pattern variable's** value to a different object. It does not affect the reference held in `input`.
+- `buffer.append("-y")` mutates only the new object. Thus `buffer` prints `fresh-y`, while `input` still prints `seed-x`.
 
-Đây là ví dụ cho thấy quy tắc “pattern variable có thể gán lại” nói về **biến**, không trực tiếp về tính bất biến của object được match. Ngay cả khi biến được khai báo `final`, trạng thái một object mutable có thể vẫn thay đổi qua phương thức; `final` chỉ cấm gán lại **tham chiếu** của biến đó.
+This example shows that the rule "pattern variables can be reassigned" is about **the variable**, not directly about immutability of the matched object. Even if the variable is declared `final`, a mutable object's state can still change via methods; `final` only forbids reassigning that variable's **reference**.
 
-## 6. Flow scoping: điều kiện để gán lại không chỉ là đúng kiểu
+## 6. Flow Scoping: Conditions for Reassignment Are Not Just Type Correctness
 
-Một biến mẫu chỉ có ý nghĩa trong những vùng mà compiler chứng minh việc pattern matching **đã thành công**. Đây là **flow scoping**: phạm vi phụ thuộc vào điều kiện boolean và đường điều khiển chứ không đơn thuần là cặp dấu ngoặc `{...}`.
+A pattern variable is meaningful only in regions where the compiler proves pattern matching **has succeeded**. This is **flow scoping**: scope depends on boolean conditions and control flow, not merely `{...}` braces.
 
-### 6.1. Bên trong `if` match thành công
+### 6.1. Inside a successfully matched `if`
 
 ```java
 if (obj instanceof String text) {
-    text = text.strip();       // Hợp lệ.
+    text = text.strip();       // Valid.
     System.out.println(text);
 } else {
-    // Không thể gán hay đọc text tại đây: pattern có thể không match.
+    // Cannot assign or read text here: pattern may not have matched.
 }
-// Không thể đọc hoặc gán text ở đây nếu if có thể đi theo nhánh false.
+// Cannot read or assign text here if the if can follow the false branch.
 ```
 
-Đoạn này là **snippet** cần biến `obj` trong phương thức. `text` tồn tại ở nhánh true, nhưng không còn ở vùng sau `if` nếu chương trình có thể đi qua cả true lẫn false. Gán lại **không kéo dài phạm vi**.
+This is a **snippet** requiring `obj` inside a method. `text` exists in the true branch, but not after the `if` if execution can pass through both true and false. Reassignment **does not extend scope**.
 
-### 6.2. Sau guard clause phủ định
+### 6.2. After a negated guard clause
 
 ```java
 static String tidy(Object obj) {
     if (!(obj instanceof String text)) {
         return "not-text";
     }
-    text = text.strip();       // Hợp lệ: đường đi này phải đã match.
+    text = text.strip();       // Valid: this path must have matched.
     return text;
 }
 ```
 
-Khi đi tới dòng `text = ...`, nhánh không khớp đã `return`. Do đó biến mẫu được đưa vào scope ở phần sau. Mẫu guard này thường giúp tránh nhiều mức `if` lồng nhau.
+When reaching `text = ...`, the unmatched branch already returned. Thus the pattern variable is brought into scope afterward. This guard pattern often helps avoid multiple nested `if` levels.
 
-Nếu nhánh phủ định chỉ ghi log và tiếp tục chạy, thì match **không được đảm bảo** ở phần sau; compiler không cho dùng `text` tại đó.
+If the negated branch only logs and continues, the match **is not guaranteed** afterward; the compiler forbids using `text` there.
 
-### 6.3. Toán tử `&&`: biến đã được match ở vế phải
+### 6.3. The `&&` operator: variable is already matched on the RHS
 
 ```java
 if (obj instanceof String text && text.length() > 0) {
-    text = text.strip();       // Hợp lệ trong thân.
+    text = text.strip();       // Valid inside body.
     System.out.println(text);
 }
 ```
 
-Toán tử `&&` **short-circuit**: vế phải chỉ chạy khi vế trái `true`. Vì vậy `text.length()` hợp lệ. Thậm chí về mặt cú pháp, trong Java 17+ có thể gán lại ngay trong vế phải:
+The `&&` operator **short-circuits**: the RHS runs only when the LHS is `true`. Hence `text.length()` is valid. Syntactically, in Java 17+ you can even reassign right inside the RHS:
 
 ```java
-// HỢP LỆ, nhưng khó đọc vì có side effect trong điều kiện.
+// VALID, but hard to read due to side effect in condition.
 if (obj instanceof String text &&
         (text = text.strip()).length() > 0) {
     System.out.println(text);
 }
 ```
 
-Cách viết này đã hợp lệ ở **Java 17**, nhưng **không phải khuyến nghị mặc định**. Để dễ bảo trì, nên đặt phần chuẩn hóa thành một lệnh rõ ràng trong thân `if` hoặc dùng helper có tên. Nếu điều kiện thực sự phải kiểm tra chuỗi **sau chuẩn hóa**, hãy đặt kiểm tra ở vị trí phản ánh đúng ý nghĩa:
+This style is valid in **Java 17**, yet **not recommended by default**. For maintainability, put normalization as a clear statement inside the `if` body or use a named helper. If the condition genuinely must check the string **after normalization**, place the check where it reflects the intent cleanly:
 
 ```java
 if (obj instanceof String text) {
@@ -351,20 +351,20 @@ if (obj instanceof String text) {
 }
 ```
 
-Tránh kết hợp quá nhiều phép gán và toán tử boolean khiến reviewer phải suy luận phức tạp về side effects.
+Avoid combining too many assignments and boolean operators in a way that forces reviewers to trace side effects.
 
-### 6.4. Toán tử `||`: không phải lúc nào biến cũng sẵn có
+### 6.4. The `||` operator: the variable is not always available
 
 ```java
-// KHÔNG BIÊN DỊCH.
+// DOES NOT COMPILE.
 if (obj instanceof String text || text.length() > 0) {
     System.out.println("test");
 }
 ```
 
-Vế phải `||` chạy **khi vế trái false**, nên compiler không thể bảo đảm `text` đã được match. Không được đọc **hoặc gán** `text` trong đường đi không có scope.
+The RHS of `||` runs **when the LHS is false**, so the compiler cannot guarantee `text` matched. You cannot read **or assign** `text` along a path where it is out of scope.
 
-Ví dụ ngược lại với phủ định có thể hợp lệ:
+The inverse example with negation can be valid:
 
 ```java
 if (!(obj instanceof String text) || text.isBlank()) {
@@ -372,49 +372,49 @@ if (!(obj instanceof String text) || text.isBlank()) {
 }
 ```
 
-Ở ví dụ này, khi chạy vế phải của `||`, vế trái phủ định phải đã false; có nghĩa `instanceof String text` đã match thành công. Tuy nhiên, viết rõ ràng bằng guard thường dễ hiểu hơn.
+Here, when the RHS of `||` runs, the negated LHS must have been false; meaning `instanceof String text` matched successfully. Even so, writing an explicit guard is often easier to follow.
 
-### 6.5. Phạm vi không bị “mở rộng” bằng một phép gán
+### 6.5. Scope is not "extended" by an assignment
 
 ```java
-// KHÔNG BIÊN DỊCH.
+// DOES NOT COMPILE.
 if (obj instanceof String text) {
     text = text.strip();
 }
-return text; // Biến không có phạm vi ở đây.
+return text; // Variable is not in scope here.
 ```
 
-Dù đã gán cho `text` ở nhánh true, đường đi false vẫn có thể đến `return`. Quy tắc scope của pattern variable **không phụ thuộc vào** việc bạn cố gán nó một lần hoặc nhiều lần; nó phụ thuộc vào việc pattern matching đã được chứng minh ở **mọi đường đến điểm sử dụng**.
+Even though `text` was assigned in the true branch, the false path can still reach `return`. Pattern variable scoping **does not depend on** whether you assign to it once or many times; it depends on pattern matching being proven on **every path reaching the point of use**.
 
-## 7. `final` và *effectively final*: hai giới hạn khác nhau
+## 7. `final` and *Effectively Final*: Two Distinct Constraints
 
-### 7.1. Biến mẫu mặc định không `final`, nhưng có thể khai báo `final` tường minh
+### 7.1. Pattern variables are not `final` by default, yet can be declared explicitly `final`
 
-Cú pháp hiện đại hợp lệ:
+Valid modern syntax:
 
 ```java
 if (obj instanceof final String text) {
     System.out.println(text.strip());
-    // text = "new";  // Lỗi: biến text đã được khai báo final.
+    // text = "new";  // Error: variable text was declared final.
 }
 ```
 
-Nếu có từ khóa `final` thì mọi lệnh gán lại `text` sau khi pattern đã khởi tạo đều là lỗi biên dịch, kể cả phép gán cho một `String` khác. Điều này **không mâu thuẫn** với JEP 394: JEP 394 bỏ `final` **ngầm định**, không cấm người lập trình **tự khai báo** `final`.
+If the `final` keyword is present, any reassignment to `text` after the pattern initializes it is a compile error, even assigning another `String`. This **does not contradict** JEP 394: JEP 394 removed **implicit** `final`, without forbidding programmers from **explicitly declaring** `final`.
 
-| Cú pháp | Gán lại trong phạm vi hợp lệ? | Vì sao |
+| Syntax | Reassignable within valid scope? | Why |
 | --- | --- | --- |
-| `obj instanceof String text` | **Có** | Biến mẫu mặc định không final |
-| `obj instanceof final String text` | **Không** | Đã khai báo `final` |
-| `obj instanceof CharSequence text` | **Có**, với giá trị tương thích `CharSequence` | Kiểu của biến là `CharSequence` |
-| `obj instanceof String text` rồi `text = Integer.valueOf(1)` | **Không** | Bất tương thích kiểu `Integer` → `String` |
-| Biến mẫu được gán lại nhưng dùng bên ngoài scope | **Không** | Không còn được phép tham chiếu biến mẫu |
-| Biến mẫu đã gán lại, sau đó lambda muốn capture | **Không**, nếu không *effectively final* | Quy tắc capture của local variables |
+| `obj instanceof String text` | **Yes** | Pattern variable is not final by default |
+| `obj instanceof final String text` | **No** | Explicitly declared `final` |
+| `obj instanceof CharSequence text` | **Yes**, with `CharSequence`-compatible value | Variable's type is `CharSequence` |
+| `obj instanceof String text` then `text = Integer.valueOf(1)` | **No** | Type incompatibility `Integer` → `String` |
+| Reassigned pattern variable used outside scope | **No** | Referencing the pattern variable is no longer allowed |
+| Reassigned pattern variable later captured by lambda | **No**, if not *effectively final* | Capture rule for local variables |
 
-### 7.2. *Effectively final* khi capture trong lambda
+### 7.2. *Effectively final* when captured in a lambda
 
-Một biến local hoặc pattern variable được lambda sử dụng từ scope bao ngoài phải là **`final` hoặc *effectively final***. *Effectively final* nghĩa là dù không ghi `final`, biến không bị gán lại theo quy tắc ngôn ngữ.
+A local variable or pattern variable used by a lambda from an enclosing scope must be **`final` or *effectively final***. *Effectively final* means that even without writing `final`, the variable is never reassigned under language rules.
 
-**Ví dụ đúng**:
+**Valid example**:
 
 ```java
 if (obj instanceof String text) {
@@ -424,10 +424,10 @@ if (obj instanceof String text) {
 }
 ```
 
-`text` không bị gán lại nên có thể capture. **Ví dụ sai**:
+`text` is not reassigned, so it can be captured. **Invalid example**:
 
 ```java
-// KHÔNG BIÊN DỊCH.
+// DOES NOT COMPILE.
 if (obj instanceof String text) {
     text = text.strip();
     java.util.function.Supplier<String> task =
@@ -435,9 +435,9 @@ if (obj instanceof String text) {
 }
 ```
 
-Compiler báo tương đương `local variables referenced from a lambda expression must be final or effectively final`. Dù phép gán lại xảy ra **trước khi tạo lambda**, biến `text` đã mất tính effectively final của nó. Không có cơ chế cho rằng “lệnh gán đã chạy xong nên lambda được phép capture”.
+The compiler reports an error equivalent to `local variables referenced from a lambda expression must be final or effectively final`. Even though reassignment occurred **before creating the lambda**, `text` lost its effectively final status. There is no rule saying "the assignment already finished so the lambda may capture it."
 
-**Cách sửa rõ ràng:**
+**Clear fix:**
 
 ```java
 if (obj instanceof String text) {
@@ -448,33 +448,33 @@ if (obj instanceof String text) {
 }
 ```
 
-`normalized` được khởi tạo một lần và không gán lại, nên đủ điều kiện capture. Hoặc khai báo `final String normalized = text.strip();` để thể hiện chủ đích.
+`normalized` is initialized once and never reassigned, so it is eligible for capture. Or declare `final String normalized = text.strip();` to express intent.
 
-Quy tắc tương tự áp dụng khi một local/anonymous class tham chiếu local variable từ scope bên ngoài. **Gán lại biến mẫu là hợp lệ tự thân**, nhưng nó có thể khiến một **cách sử dụng khác** của biến ấy không hợp lệ.
+The same rule applies when a local or anonymous class references a local variable from an enclosing scope. **Reassigning a pattern variable is valid in itself**, yet it can render **another usage** of that variable invalid.
 
-## 8. Biến mẫu nhận kiểu tĩnh cố định; đừng nhầm với object runtime
+## 8. Pattern Variables Receive a Fixed Static Type; Do Not Confuse with the Runtime Object
 
-Dù pattern variable có thể nhận một tham chiếu mới, **kiểu khai báo không đổi**. Ví dụ:
+Although a pattern variable can receive a new reference, its **declared type does not change**. For example:
 
 ```java
 Object input = "abc";
 
 if (input instanceof CharSequence chars) {
     chars = new StringBuilder("xyz");
-    System.out.println(chars.length()); // Hợp lệ vì CharSequence có length().
-    // chars.strip(); // KHÔNG BIÊN DỊCH: CharSequence không có strip().
+    System.out.println(chars.length()); // Valid because CharSequence has length().
+    // chars.strip(); // DOES NOT COMPILE: CharSequence does not have strip().
 }
 ```
 
-`chars` luôn có kiểu tĩnh `CharSequence` dù object ban đầu là `String` và object mới là `StringBuilder`. Java kiểm tra phương thức dựa trên kiểu tĩnh; muốn gọi phương thức riêng của implementation thì cần cấu trúc kiểu phù hợp.
+`chars` always has static type `CharSequence`, even though the initial object was `String` and the new object is `StringBuilder`. Java checks methods based on the static type; calling implementation-specific methods requires an appropriate typed construct.
 
-**Biến `input` và biến `chars` là hai biến khác nhau.** Việc đổi `chars` không thay đổi `input`, trừ khi bạn chủ động gán cho `input` hoặc dùng object có trạng thái thay đổi thông qua một tham chiếu chung như ví dụ `StringBuilder`.
+**`input` and `chars` are two different variables.** Changing `chars` does not change `input`, unless you explicitly assign to `input` or use a mutable object through a shared reference as in the `StringBuilder` example.
 
-Gán lại không tạo một instance có kiểu runtime mới tự động; chỉ **lưu một tham chiếu tới object đang tồn tại hoặc object bạn vừa tạo**. Trong ứng dụng, đừng lạm dụng cùng một tên cho quá nhiều trạng thái trung gian; điều đó làm mất lợi ích dễ đọc của pattern matching.
+Reassignment does not automatically create an instance of a new runtime type; it only **stores a reference to an existing object or one you just created**. In applications, avoid overusing one name for too many intermediate states; doing so erodes the readability benefits of pattern matching.
 
-## 9. Khi nào nên gán lại, khi nào nên dùng biến mới?
+## 9. When to Reassign vs. When to Use a New Variable?
 
-**Nên cân nhắc gán lại** khi chỉ có một ý nghĩa xuyên suốt (ví dụ loại bỏ khoảng trắng của `text`), không cần giá trị gốc trong phần còn lại của nhánh và không có lambda/inner class cần capture biến mẫu:
+**Consider reassigning** when there is a single concept throughout (e.g., stripping whitespace from `text`), the original value is not needed in the rest of the branch, and no lambda or inner class captures the pattern variable:
 
 ```java
 if (obj instanceof String text) {
@@ -483,9 +483,9 @@ if (obj instanceof String text) {
 }
 ```
 
-Đây là **snippet minh họa bên trong phương thức trả `String`**; `obj` được khai báo phù hợp.
+This is an **illustrative snippet inside a method returning `String`**; `obj` is suitably declared.
 
-**Nên tạo biến mới** khi cần so sánh trước/sau, nhiều bước transform có thể làm khó theo dõi, hoặc cần bảo toàn giá trị nguồn, bảo đảm *effectively final* cho lambda:
+**Create a new variable** when you need to compare before/after, multiple transformation steps could be hard to trace, you need to preserve the source value, or you must guarantee *effectively final* for a lambda:
 
 ```java
 if (obj instanceof String text) {
@@ -496,7 +496,7 @@ if (obj instanceof String text) {
 }
 ```
 
-**Nên khai báo `final` tường minh** nếu convention dự án nhấn mạnh việc không gán lại tham chiếu hoặc đoạn logic dài và bạn muốn compiler bắt mọi thao tác thay tham chiếu:
+**Declare `final` explicitly** if project conventions emphasize non-reassignment of references or the logic block is long and you want the compiler to catch any reference change:
 
 ```java
 if (obj instanceof final String text) {
@@ -504,47 +504,47 @@ if (obj instanceof final String text) {
 }
 ```
 
-Dù chọn phương án nào, nhớ rằng **kiểu dữ liệu không quyết định toàn bộ bất biến nghiệp vụ**. Với `StringBuilder`, `List` hay object mutable, `final` chỉ bảo vệ **tham chiếu của biến**, không bảo vệ trạng thái của object.
+Whichever option you pick, remember that **the variable type alone does not dictate full business immutability**. With `StringBuilder`, `List`, or mutable objects, `final` protects only **the variable's reference**, not the object's state.
 
-## 10. Những lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-### 10.1. Nhầm quy tắc từ giai đoạn Java 14 preview
+### 10.1. Confusing rules from the Java 14 preview era
 
-Một số bài viết preview cũ cho rằng pattern variable **mặc nhiên `final`** nên không được gán lại. Điều này không còn đúng theo **JEP 394 / Java 16+**. Khi dự án dùng Java 17+, viết `text = text.strip()` là hợp lệ trong scope. Chỉ giới thiệu hành vi **đã chính thức**, không giữ lại giới hạn preview cũ.
+Some old preview articles stated that pattern variables are **implicitly `final`** and cannot be reassigned. This is no longer true under **JEP 394 / Java 16+**. When a project uses Java 17+, writing `text = text.strip()` is valid within scope. Present only the **finalized** behavior, without carrying over obsolete preview restrictions.
 
-### 10.2. Gán sai kiểu
+### 10.2. Assigning an incompatible type
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 if (obj instanceof String text) {
     text = 123;
 }
 ```
 
-Biến mẫu có kiểu tĩnh `String`. Một literal `int` không thể được gán làm `String`. Sửa thành một biểu thức trả String như `Integer.toString(123)` nếu đó là mục tiêu nghiệp vụ.
+The pattern variable has static type `String`. An `int` literal cannot be assigned as a `String`. Fix with an expression returning String such as `Integer.toString(123)` if that is the business goal.
 
-### 10.3. Gán ngoài phạm vi match
+### 10.3. Assigning outside the match scope
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 if (obj instanceof String text) {
     System.out.println(text);
 }
 text = "after";
 ```
 
-Khi điều kiện false, biến không tồn tại ở đường đi sau `if`. Sửa bằng cách giữ phép gán ở nhánh match đúng hoặc khai báo một biến mới bên ngoài và gán theo các nhánh phù hợp.
+When the condition is false, the variable does not exist on the path after `if`. Fix by keeping the assignment inside the true match branch or declaring a new outer variable and assigning in appropriate branches.
 
-### 10.4. Nhầm `&&` với `||`
+### 10.4. Confusing `&&` with `||`
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 if (obj instanceof String text || text.isEmpty()) {
     System.out.println("invalid");
 }
 ```
 
-`||` không bảo đảm pattern match trước khi dùng biến ở vế phải. Sửa bằng logic rõ:
+`||` does not guarantee the pattern matched before using the variable on the RHS. Fix with clear logic:
 
 ```java
 if (obj instanceof String text && text.isEmpty()) {
@@ -552,75 +552,75 @@ if (obj instanceof String text && text.isEmpty()) {
 }
 ```
 
-Hoặc nếu muốn xử lý cả “không phải String” và “String rỗng”, dùng guard phủ định phù hợp.
+Or if you want to handle both "not a String" and "empty String", use a proper negated guard.
 
-### 10.5. Gán lại biến đã khai báo `final`
+### 10.5. Reassigning a variable declared `final`
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 if (obj instanceof final String text) {
     text = text.strip();
 }
 ```
 
-Sửa bằng một tên khác như `String normalized = text.strip();` hoặc bỏ `final` nếu thật sự cần gán lại.
+Fix with another name like `String normalized = text.strip();` or remove `final` if reassignment is genuinely needed.
 
-### 10.6. Gán lại rồi capture trong lambda
+### 10.6. Reassigning and then capturing in a lambda
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 if (obj instanceof String text) {
     text = text.strip();
     Runnable task = () -> System.out.println(text);
 }
 ```
 
-Muốn lambda dùng giá trị đã chuẩn hóa, gán vào một biến riêng **không bị gán lại** rồi capture biến đó.
+For a lambda to use the normalized value, assign it to a separate variable **that is not reassigned** and capture that variable.
 
-### 10.7. Gán `null` rồi cho rằng pattern bảo vệ mọi phép gọi sau đó
+### 10.7. Assigning `null` and assuming the pattern protects all subsequent calls
 
-Pattern bảo đảm lúc match thành công giá trị có kiểu phù hợp và khác `null`. Sau đó bạn vẫn có thể gán `null` (nếu biến không `final`); mọi phép gọi method cần kiểm tra lại giả định non-null. Đừng xem type pattern là hệ thống theo dõi tất cả trạng thái tham chiếu về sau.
+The pattern guarantees that when matching succeeds, the value has the right type and is non-null. Afterward you can still assign `null` (if not `final`); subsequent method calls need to re-verify non-null assumptions. Do not treat type patterns as tracking all future reference state.
 
-### 10.8. Cùng tên với một local variable khác đang trong phạm vi
+### 10.8. Same name as another local variable already in scope
 
 ```java
-// SAI, không biên dịch.
+// INVALID, does not compile.
 String text = "outer";
 if (obj instanceof String text) {
     System.out.println(text);
 }
 ```
 
-Đây là lỗi **trùng khai báo tên trong scope**, khác với việc gán lại một biến đã có. Sửa bằng tên biến mẫu khác (`matchedText`) hoặc tổ chức lại phạm vi.
+This is a **duplicate name declaration in scope** error, distinct from reassigning an existing variable. Fix with a different pattern variable name (`matchedText`) or reorganize scopes.
 
-### 10.9. Nhầm gán lại với thay đổi dữ liệu
+### 10.9. Confusing reassignment with mutating data
 
-`buffer.append(...)` sửa object được tham chiếu; `buffer = otherBuffer` đổi object mà biến mẫu trỏ tới. Nếu nhiều tham chiếu cùng trỏ object mutable, một lệnh gọi method có thể ảnh hưởng tất cả người quan sát. Khi code cần snapshot độc lập, hãy copy dữ liệu phù hợp; không chỉ dựa vào `final` hay pattern.
+`buffer.append(...)` modifies the referenced object; `buffer = otherBuffer` changes which object the pattern variable points to. If multiple references point to a mutable object, a method call affects all observers. When code needs an independent snapshot, copy the data appropriately; do not rely solely on `final` or patterns.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. **Gán lại hợp lệ:** viết `Object value = "  Hello  ";`, dùng `if (value instanceof String text)` rồi `text = text.strip();`. In cả `text` và `value`. Giải thích vì sao hai biến hiển thị khác nhau.
-2. **Thử với `final`:** đổi pattern thành `instanceof final String text`, giữ dòng gán lại; dự đoán thông báo lỗi compiler. Sửa bằng `String normalized = text.strip();`.
-3. **Sai kiểu:** trong pattern `String text`, thử gán `Integer.valueOf(12)`. Chọn một API chuyển đổi hợp lệ nếu thật sự cần chuỗi.
-4. **Flow scoping:** viết nhánh `if (obj instanceof String text)`, gán lại bên trong; thử dùng `text` sau `if`. Giải thích vì sao gán lại không kéo dài scope.
-5. **Guard clause:** viết phương thức trả độ dài của String đã trim, trả `-1` cho kiểu khác, dùng `if (!(obj instanceof String text)) return -1;` rồi `text = text.strip();`.
-6. **Short circuit:** thử `obj instanceof String text && text.length() > 2` và `obj instanceof String text || text.length() > 2`. Giải thích chỉ một biểu thức hợp lệ.
-7. **Lambda:** tạo `Supplier<String>` từ biến mẫu không gán lại, sau đó thêm một phép `text = ...` và quan sát lỗi *effectively final*. Sửa bằng biến `normalized`.
-8. **Tham chiếu và object:** dùng pattern `StringBuilder buffer`, gọi `append()`, rồi gán `buffer = new StringBuilder("new")`. Dự đoán đầu ra của biến `Object input` ban đầu.
-9. **Kiểu tĩnh:** match `CharSequence chars` từ `String`, sau đó gán cho nó `new StringBuilder("x")`. Giải thích vì sao `chars.length()` hợp lệ nhưng `chars.strip()` không.
-10. **Cập nhật code cũ:** tìm một đoạn mã cho rằng mọi pattern variables đều `final`. Trình bày quy tắc đúng từ Java 16 và tiêu chí để chọn gán lại, biến mới hoặc `final` tường minh.
+1. **Valid reassignment:** write `Object value = "  Hello  ";`, use `if (value instanceof String text)` then `text = text.strip();`. Print both `text` and `value`. Explain why the two variables show different values.
+2. **Trying with `final`:** change the pattern to `instanceof final String text`, keep the reassignment line; predict the compiler error message. Fix with `String normalized = text.strip();`.
+3. **Wrong type:** in a `String text` pattern, try assigning `Integer.valueOf(12)`. Pick a valid conversion API if a string is actually needed.
+4. **Flow scoping:** write an `if (obj instanceof String text)` branch, reassign inside; try using `text` after `if`. Explain why reassignment does not extend scope.
+5. **Guard clause:** write a method returning the trimmed String's length, or `-1` for other types, using `if (!(obj instanceof String text)) return -1;` followed by `text = text.strip();`.
+6. **Short-circuit:** try `obj instanceof String text && text.length() > 2` and `obj instanceof String text || text.length() > 2`. Explain why only one expression is valid.
+7. **Lambda:** create a `Supplier<String>` from an unreassigned pattern variable, then add `text = ...` and observe the *effectively final* error. Fix using `normalized`.
+8. **Reference vs. object:** use pattern `StringBuilder buffer`, call `append()`, then assign `buffer = new StringBuilder("new")`. Predict the output of the original `Object input` variable.
+9. **Static type:** match `CharSequence chars` from a `String`, then assign `new StringBuilder("x")` to it. Explain why `chars.length()` is valid but `chars.strip()` is not.
+10. **Updating legacy code:** find a snippet assuming all pattern variables are `final`. Present the current Java 16+ rule and criteria for choosing reassignment, a new variable, or explicit `final`.
 
-**Đáp án gợi ý:** (1) `text` được gán lại, còn `value` không; (2) `final` cấm gán lại; (3) phải tương thích với `String`; (4) scope theo luồng match không đổi do assignment; (5) phủ định thoát sớm chứng minh match cho phần còn lại; (6) `&&` dùng biến khi match true; (7) lambda cần biến `final` hoặc *effectively final*; (8) đổi tham chiếu khác với mutate object; (9) kiểu tĩnh `CharSequence` quyết định API gọi được; (10) JEP 394 bỏ implicit-final nhưng không bỏ các kiểm tra kiểu, scope và capture.
+**Suggested answers:** (1) `text` is reassigned while `value` is not; (2) `final` forbids reassignment; (3) must be compatible with `String`; (4) flow-based match scope does not change due to assignment; (5) early-exit negation proves the match for the remainder; (6) `&&` uses the variable when match is true; (7) lambdas require `final` or *effectively final* variables; (8) changing a reference differs from mutating an object; (9) static type `CharSequence` determines callable APIs; (10) JEP 394 removed implicit-final without removing type, scope, or capture checks.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
-- **OpenJDK JEP 394 — Pattern Matching for `instanceof` (Java 16):** quy tắc chính thức, bỏ trạng thái *implicitly final* cho pattern variable: https://openjdk.org/jeps/394
-- **Oracle Java 16 Language Changes:** xác nhận pattern matching for `instanceof` trở thành tính năng vĩnh viễn từ Java 16 và biến mẫu không còn implicitly final: https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html
-- **Oracle Java 17 — Pattern Matching for `instanceof`:** hướng dẫn type patterns, phạm vi biến mẫu trong `if`, `&&`, `||` và guard: https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html
-- **JLS Java SE 25, `14.30 — Patterns:** pattern variables là biến local được khởi tạo khi match thành công: https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30
-- **JLS Java SE 25, `6.3 — Scope of Pattern Variable Declarations:** quy tắc phạm vi phụ thuộc luồng điều khiển: https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3
-- **JLS Java SE 25, `4.12.4 — `final` Variables:** khác biệt giữa final và effectively final, ý nghĩa gán lại tham chiếu: https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4
-- **JLS Java SE 25, `15.27.2 — Lambda Body:** yêu cầu về local variable được lambda capture: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2
-- **OpenJDK JEP 305:** bối cảnh tính năng từng là preview ở Java 14; chỉ dùng để phân biệt lịch sử, không áp dụng giới hạn preview vào code hiện đại: https://openjdk.org/jeps/305
+- **OpenJDK JEP 394 — Pattern Matching for `instanceof` (Java 16):** finalized rules, removing *implicitly final* for pattern variables: https://openjdk.org/jeps/394
+- **Oracle Java 16 Language Changes:** confirms pattern matching for `instanceof` became permanent in Java 16 and pattern variables are no longer implicitly final: https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html
+- **Oracle Java 17 — Pattern Matching for `instanceof`:** guide to type patterns, pattern variable scope in `if`, `&&`, `||`, and guards: https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html
+- **JLS Java SE 25, `14.30 — Patterns:** pattern variables are local variables initialized when matching succeeds: https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30
+- **JLS Java SE 25, `6.3 — Scope of Pattern Variable Declarations:** control-flow-dependent scoping rules: https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3
+- **JLS Java SE 25, `4.12.4 — `final` Variables:** difference between final and effectively final, meaning of reassigning references: https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4
+- **JLS Java SE 25, `15.27.2 — Lambda Body:** requirements for local variables captured by a lambda: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2
+- **OpenJDK JEP 305:** context that the feature was a preview in Java 14; use only for historical distinction, do not apply preview limits to modern code: https://openjdk.org/jeps/305
 
-**Ghi nhớ:** pattern matching **khởi tạo** biến mẫu khi điều kiện match thành công. Sau đó, trên Java 16+ biến ấy **được phép gán lại** như một biến local thông thường, **nếu** vẫn nằm trong scope, phép gán tương thích kiểu, không bị khai báo `final` và không vi phạm yêu cầu *effectively final* khi capture. Quy tắc này giúp code linh hoạt, nhưng việc dùng tên biến riêng cho giá trị đã chuẩn hóa thường dễ đọc hơn khi logic lớn dần.
+**Remember:** pattern matching **initializes** a pattern variable when the condition matches. Afterward, on Java 16+, that variable **can be reassigned** like a normal local variable, **provided** it remains in scope, the assignment is type-compatible, it is not declared `final`, and it does not violate *effectively final* requirements when captured. This rule makes code flexible, though using a separate variable name for a normalized value is often easier to read as logic grows.

@@ -1,38 +1,38 @@
-# Cấu hình preview và đánh giá lại API khi chuyển sang phiên bản JDK khác
+# Configuring Preview and Re-evaluating the API When Moving to Another JDK Version
 
-**Structured Concurrency** giúp nhóm các tác vụ con có quan hệ với một tác vụ cha thành một đơn vị công việc. Phạm vi của các tác vụ được biểu diễn bằng `StructuredTaskScope`: tác vụ cha mở scope, fork các tác vụ con, join kết quả và đóng scope. Nếu một tác vụ con thất bại hoặc chính sách join đã đạt điều kiện kết thúc, các tác vụ còn lại có thể bị hủy; scope không đóng xong cho đến khi các thread con đã kết thúc.
+**Structured Concurrency** helps group subtasks related to a parent task into a single unit of work. The scope of the tasks is represented by `StructuredTaskScope`: the parent task opens the scope, forks subtasks, joins results, and closes the scope. If a subtask fails or the join policy reaches a termination condition, remaining tasks can be cancelled; the scope does not finish closing until child threads have finished.
 
-Trong **Java 25**, Structured Concurrency vẫn là **preview API lần thứ năm**, theo **JEP 505**. Vì vậy, mã nguồn phải được biên dịch và chạy với `--enable-preview` trên đúng JDK 25. API này tiếp tục thay đổi ở Java 26 và Java 27. Đến nhánh JDK 28, **JEP 543** hoàn tất tính năng với hình dạng API đã được định hình ở JDK 27; JDK 28 vẫn là Early Access tại thời điểm biên soạn bài này (27-11-2026).
+In **Java 25**, Structured Concurrency remains a **fifth preview API**, under **JEP 505**. Therefore, source code must be compiled and run with `--enable-preview` on the exact JDK 25. This API continued changing in Java 26 and Java 27. By the JDK 28 branch, **JEP 543** finalized the feature with the API shape shaped in JDK 27; JDK 28 was still Early Access at the time of writing this article (27-11-2026).
 
-Bài thuộc chương **Structured Concurrency** của module `JAVA_VERSION_JAVA25`, tập trung vào cách cấu hình preview trong Java 25 và cách đánh giá thay đổi API khi nâng cấp JDK. Mục tiêu là giúp bạn nhận biết chính xác phiên bản đang biên dịch/chạy, hiểu vì sao class file preview không thể mang sang JDK khác, và lập kế hoạch chuyển từ API Java 25 sang API hiện hành.
+This article belongs to the **Structured Concurrency** chapter of module `JAVA_VERSION_JAVA25`, focusing on how to configure preview in Java 25 and how to evaluate API changes when upgrading JDKs. The goal is to help you accurately identify the compiling/running version, understand why preview class files cannot be carried over to another JDK, and plan the migration from the Java 25 API to the current API.
 
-> **Lưu ý phiên bản:** Ví dụ có `--enable-preview` trong bài được biên dịch và chạy bằng JDK 25. Không dùng ví dụ này như cấu hình mặc định cho JDK 26/27/28. Khi chuyển JDK, hãy biên dịch lại bằng toolchain đích và điều chỉnh API theo JEP của phiên bản đó.
+> **Version note:** Examples with `--enable-preview` in this article are compiled and run using JDK 25. Do not treat these examples as default configurations for JDK 26/27/28. When switching JDKs, recompile using the target toolchain and adjust the API according to that version's JEP.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Structured Concurrency trong Java 25 vẫn cần preview flag.
-2. Cấu hình `javac`, `java`, Maven, Gradle, test runner và IDE để dùng preview nhất quán.
-3. Phân biệt `--enable-preview` với `--release`, `--source` và `--target`.
-4. Hiểu giới hạn tương thích của class file được biên dịch bằng preview feature.
-5. Sử dụng đúng API Java 25: `StructuredTaskScope.open`, `fork`, `join`, `Subtask` và `Joiner`.
-6. Nhận diện các thay đổi API giữa JDK 25, 26, 27 và JDK 28.
-7. Điều chỉnh exception handling, custom `Joiner`, timeout và kiểu generic khi nâng cấp.
-8. Thiết kế CI kiểm tra đúng JDK compiler và runtime.
-9. Quyết định khi nào nên tiếp tục thử nghiệm preview và khi nào nên chuyển sang API đã final.
+1. Explain why Structured Concurrency in Java 25 still requires a preview flag.
+2. Configure `javac`, `java`, Maven, Gradle, test runners, and IDEs to use preview consistently.
+3. Distinguish `--enable-preview` from `--release`, `--source`, and `--target`.
+4. Understand compatibility limits of class files compiled with preview features.
+5. Properly use the Java 25 API: `StructuredTaskScope.open`, `fork`, `join`, `Subtask`, and `Joiner`.
+6. Identify API changes across JDK 25, 26, 27, and JDK 28.
+7. Adjust exception handling, custom `Joiner` implementations, timeouts, and generic types when upgrading.
+8. Design CI pipelines that verify the exact JDK compiler and runtime.
+9. Decide when to keep experimenting with preview and when to move to the finalized API.
 
-## 2. Structured Concurrency giải quyết vấn đề gì?
+## 2. What Problem Does Structured Concurrency Solve?
 
-Một request thường cần gọi nhiều nguồn dữ liệu độc lập: hồ sơ người dùng, đơn hàng, hạn mức và khuyến nghị. Nếu dùng các thread hoặc `Future` rời rạc, code phải tự quản lý việc chờ, hủy và thu gom kết quả. Khi request cha lỗi hoặc timeout, tác vụ con có thể tiếp tục chạy nếu không được hủy đúng cách.
+A request often needs to call multiple independent data sources: user profile, orders, limits, and recommendations. If isolated threads or `Future`s are used, code must manually manage waiting, cancelling, and collecting results. When the parent request fails or times out, child tasks may keep running if not properly cancelled.
 
-Structured Concurrency tạo quan hệ cha-con có phạm vi rõ ràng:
+Structured Concurrency creates a parent–child relationship with an explicit scope:
 
-- Tác vụ cha mở một scope.
-- Tác vụ cha fork các tác vụ con trong scope đó.
-- Các tác vụ con chạy đồng thời, mặc định trên virtual thread.
-- Tác vụ cha join theo chính sách của scope.
-- Scope đóng và chờ các tác vụ con kết thúc trước khi luồng điều khiển rời khỏi khối `try`.
+- The parent task opens a scope.
+- The parent task forks subtasks within that scope.
+- Subtasks run concurrently, on virtual threads by default.
+- The parent task joins according to the scope's policy.
+- The scope closes and waits for subtasks to finish before control flow leaves the `try` block.
 
 ```mermaid
 flowchart TD
@@ -51,87 +51,87 @@ flowchart TD
     K --> L["All child threads have terminated"]
 ```
 
-### 2.1. Những bảo đảm quan trọng
+### 2.1. Important Guarantees
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 |---|---|
-| Scope có owner thread | Chỉ thread mở scope được gọi `fork`, `join` và `close` |
-| Tác vụ con nằm trong scope | Vòng đời của chúng gắn với thao tác cha |
-| Join áp dụng một chính sách | Chờ tất cả thành công, lấy kết quả đầu tiên thành công hoặc chính sách tùy chỉnh |
-| Hủy có truyền tới tác vụ con | Các thread chưa hoàn thành được interrupt khi scope bị hủy |
-| Close chờ thread con kết thúc | Tác vụ cha không rời scope khi child thread còn chạy |
-| Scoped Values được kế thừa | Binding hiện hành được truyền vào các tác vụ con theo quy tắc của scope |
+| Scope has an owner thread | Only the thread that opened the scope may call `fork`, `join`, and `close` |
+| Child tasks stay within scope | Their lifecycles are tied to the parent operation |
+| Join applies a policy | Wait for all to succeed, take first successful result, or custom policy |
+| Cancellation propagates to subtasks | Incomplete threads are interrupted when the scope is cancelled |
+| Close waits for child threads to finish | The parent task does not leave the scope while child threads are still running |
+| Scoped Values are inherited | Active bindings are propagated into subtasks per scope rules |
 
-Tác vụ con phải phản hồi interruption. Nếu một subtask mắc kẹt trong thao tác không thể interrupt hoặc bỏ qua interrupt, `close()` có thể phải chờ rất lâu. Structured Concurrency không tự biến một lời gọi I/O không thể hủy thành lời gọi có thể hủy.
+Subtasks must respond to interruption. If a subtask gets stuck in an uninterruptible operation or ignores interrupts, `close()` can wait a very long time. Structured Concurrency does not automatically turn an uncancellable I/O call into a cancellable one.
 
-### 2.2. Khi nào nên dùng?
+### 2.2. When Should It Be Used?
 
-Phù hợp khi một thao tác cha cần một nhóm công việc con có quan hệ vòng đời, ví dụ:
+Suitable when a parent operation needs a group of subtasks with a shared lifecycle, for example:
 
-- Một request cần gọi đồng thời nhiều service rồi tổng hợp kết quả.
-- Một tác vụ cần truy vấn nhiều replica và chấp nhận kết quả đầu tiên hoặc đủ quorum.
-- Một workflow có các bước song song nhưng cần hủy phần còn lại khi một nhánh thất bại.
-- Một tác vụ cần truyền context bất biến qua cây tác vụ, kết hợp `ScopedValue`.
+- A request needs to call multiple services concurrently and then aggregate results.
+- A task needs to query multiple replicas and accept the first result or reach a quorum.
+- A workflow has parallel steps that need to cancel the rest if one branch fails.
+- A task needs to propagate immutable context through a task tree, combined with `ScopedValue`.
 
-Không nên dùng scope để tạo background job sống lâu hơn request đã tạo nó. Với công việc cần tiếp tục sau khi request kết thúc, hãy dùng hàng đợi công việc, scheduler hoặc cơ chế xử lý nền có vòng đời riêng.
+Do not use a scope to create background jobs that outlive the request that created them. For work that must continue after the request finishes, use a job queue, scheduler, or background processor with its own lifecycle.
 
-## 3. Vì sao Structured Concurrency trong Java 25 vẫn là preview?
+## 3. Why Is Structured Concurrency in Java 25 Still Preview?
 
-Structured Concurrency là một API thư viện mới trong `java.util.concurrent`. Java 25 đưa API này vào lần preview thứ năm qua **JEP 505**. Preview có nghĩa là API đã có implementation để thử nghiệm và thu thập phản hồi, nhưng hợp đồng chưa được cam kết ổn định.
+Structured Concurrency is a new library API in `java.util.concurrent`. Java 25 placed this API in its fifth preview via **JEP 505**. Preview means an API already has an implementation for experimentation and feedback, yet its contract is not committed to stability.
 
-Preview feature có thể:
+A preview feature may:
 
-- Được giữ nguyên và trở thành permanent.
-- Được điều chỉnh rồi preview lại trong bản JDK tiếp theo.
-- Bị thay đổi đáng kể về kiểu dữ liệu, method hoặc exception.
-- Bị rút khỏi một bản JDK tương lai.
+- Be kept as-is and become permanent.
+- Be adjusted and re-previewed in the next JDK release.
+- Undergo significant changes to types, methods, or exceptions.
+- Be withdrawn from a future JDK release.
 
-Trong Java 25, `StructuredTaskScope`, `StructuredTaskScope.Joiner`, `StructuredTaskScope.Subtask`, `Configuration` và các exception preview đều được đánh dấu là preview API. Tính năng không tự bật mặc định.
+In Java 25, `StructuredTaskScope`, `StructuredTaskScope.Joiner`, `StructuredTaskScope.Subtask`, `Configuration`, and preview exceptions are all marked as preview APIs. The feature is not enabled automatically by default.
 
-### 3.1. Lịch sử phiên bản cần biết
+### 3.1. Version History to Know
 
-| JDK | JEP | Trạng thái Structured Concurrency | Điều cần ghi nhớ |
+| JDK | JEP | Structured Concurrency Status | What to Remember |
 |---|---|---|---|
-| JDK 21 | JEP 453 | Preview lần đầu | API đời đầu dựa trên class và các chính sách shutdown |
-| JDK 22 | JEP 462 | Preview lần hai | API tiếp tục được thử nghiệm |
-| JDK 23 | JEP 480 | Preview lần ba | Tiếp tục điều chỉnh |
-| JDK 24 | JEP 499 | Preview lần bốn | Còn thuộc giai đoạn preview |
-| **JDK 25** | **JEP 505** | **Preview lần năm** | API chuyển sang `StructuredTaskScope` dạng interface, factory `open` và `Joiner` |
-| JDK 26 | JEP 525 | Preview lần sáu | Điều chỉnh kết quả `Joiner` và callback timeout |
-| JDK 27 | JEP 533 | Preview lần bảy | Bổ sung kiểu exception `R_X`, thay đổi exception/timeout và overload `open` |
-| JDK 28 | JEP 543 | Final được tích hợp vào nhánh JDK 28 | Không đổi hình dạng API so với JDK 27; bỏ trạng thái preview |
+| JDK 21 | JEP 453 | First Preview | Early class-based API with shutdown policies |
+| JDK 22 | JEP 462 | Second Preview | API continued being tested |
+| JDK 23 | JEP 480 | Third Preview | Continued refinement |
+| JDK 24 | JEP 499 | Fourth Preview | Still in preview phase |
+| **JDK 25** | **JEP 505** | **Fifth Preview** | API switched to interface-based `StructuredTaskScope`, `open` factory, and `Joiner` |
+| JDK 26 | JEP 525 | Sixth Preview | Adjusted `Joiner` results and timeout callbacks |
+| JDK 27 | JEP 533 | Seventh Preview | Added exception type `R_X`, changed exception/timeout, and added `open` overload |
+| JDK 28 | JEP 543 | Final integrated into JDK 28 branch | Same API shape as JDK 27; preview status removed |
 
-Không lấy ví dụ cũ từ các preview JDK 21–24 rồi dùng trực tiếp trong Java 25. Những kiểu như `ShutdownOnFailure`/`ShutdownOnSuccess` thuộc các vòng API trước. Với Java 25, hãy bắt đầu từ `StructuredTaskScope.open()` và `Joiner`.
+Do not take old examples from JDK 21–24 previews and use them directly in Java 25. Types such as `ShutdownOnFailure`/`ShutdownOnSuccess` belong to earlier API rounds. With Java 25, start from `StructuredTaskScope.open()` and `Joiner`.
 
-### 3.2. Trạng thái tại thời điểm hiện tại
+### 3.2. Current Status
 
-Tại ngày 27-11-2026:
+As of 27-11-2026:
 
-- JDK 25: Structured Concurrency là preview lần năm.
-- JDK 26: preview lần sáu.
-- JDK 27: preview lần bảy.
-- JDK 28: JEP 543 đã được tích hợp để final hóa API; JDK 28 vẫn đang ở giai đoạn Early Access, chưa phải bản GA.
+- JDK 25: Structured Concurrency is fifth preview.
+- JDK 26: sixth preview.
+- JDK 27: seventh preview.
+- JDK 28: JEP 543 has been integrated to finalize the API; JDK 28 is still in Early Access, not yet a GA release.
 
-Khi JDK 28 GA được phát hành, kiểm tra lại release notes và API docs của đúng build triển khai. Không dùng một ad-hoc API build để khẳng định mọi vendor/build JDK 28 đã phát hành có cùng trạng thái.
+When JDK 28 GA ships, re-check the release notes and API docs of the exact deployed build. Do not use an ad-hoc API build to claim all released JDK 28 vendors/builds share the exact same status.
 
-## 4. Cấu hình preview bằng javac và java trên JDK 25
+## 4. Configuring Preview with javac and java on JDK 25
 
-Để sử dụng preview API, cần bật preview ở **cả compile time và runtime**.
+To use a preview API, preview must be enabled at **both compile time and runtime**.
 
-### 4.1. Kiểm tra toolchain
+### 4.1. Checking the Toolchain
 
-Xác nhận `java` và `javac` đang trỏ tới JDK 25:
+Verify `java` and `javac` point to JDK 25:
 
 ```bash
 java --version
 javac --version
 ```
 
-Kết quả cần cho biết cả hai công cụ thuộc JDK 25. Trong CI, kiểm tra thêm `JAVA_HOME` hoặc cấu hình toolchain của build tool; không chỉ dựa vào phiên bản Java hiển thị trong terminal tương tác.
+The output must indicate both tools belong to JDK 25. In CI, also verify `JAVA_HOME` or the build tool's toolchain configuration; do not rely solely on the Java version displayed in an interactive terminal.
 
-### 4.2. Biên dịch
+### 4.2. Compiling
 
-Giả sử source nằm ở `src/main/java/example/ParallelProfile.java`:
+Suppose the source is at `src/main/java/example/ParallelProfile.java`:
 
 ```bash
 javac --enable-preview --release 25 \
@@ -139,31 +139,31 @@ javac --enable-preview --release 25 \
       src/main/java/example/ParallelProfile.java
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--enable-preview`: cho phép compiler chấp nhận preview feature của JDK đang dùng.
-- `--release 25`: biên dịch theo Java SE 25 và API của Java 25.
-- `-d out`: ghi class file vào thư mục `out`.
+- `--enable-preview`: allows the compiler to accept preview features of the current JDK.
+- `--release 25`: compiles targeting Java SE 25 and Java 25 APIs.
+- `-d out`: writes class files into the `out` directory.
 
-Khi dùng preview, release phải khớp với JDK đang cung cấp preview feature. Không thể dùng `javac` JDK 28 với `--enable-preview --release 25` để biên dịch lại preview API Java 25. Hãy dùng JDK 25 toolchain cho source preview 25.
+When using preview, the release must match the JDK providing the preview feature. You cannot use JDK 28's `javac` with `--enable-preview --release 25` to recompile the Java 25 preview API. Use a JDK 25 toolchain for Java 25 preview sources.
 
-### 4.3. Chạy
+### 4.3. Running
 
 ```bash
 java --enable-preview -cp out example.ParallelProfile
 ```
 
-Nếu chạy ứng dụng đóng gói thành JAR:
+If running an application packaged as a JAR:
 
 ```bash
 java --enable-preview -jar app.jar
 ```
 
-Runtime cũng cần `--enable-preview`. Chỉ bật flag lúc biên dịch là chưa đủ. Khi chạy class file phụ thuộc preview feature mà preview chưa được bật, JVM từ chối tải hoặc thực thi class file đó.
+The runtime also requires `--enable-preview`. Enabling the flag only at compile time is insufficient. When running a class file that depends on a preview feature without preview enabled, the JVM refuses to load or execute that class file.
 
-### 4.4. Bật cảnh báo preview
+### 4.4. Enabling Preview Warnings
 
-Có thể yêu cầu compiler cung cấp chi tiết cảnh báo:
+You can ask the compiler for detailed preview warnings:
 
 ```bash
 javac --enable-preview --release 25 -Xlint:preview \
@@ -171,13 +171,13 @@ javac --enable-preview --release 25 -Xlint:preview \
       src/main/java/example/ParallelProfile.java
 ```
 
-Cảnh báo giúp xác định vị trí source sử dụng preview API. Hãy giữ cảnh báo trong CI để nhóm phát triển nhận biết phần code phụ thuộc preview.
+Warnings help locate where source code uses preview APIs. Keep warnings enabled in CI so the development team knows which code depends on preview features.
 
-## 5. Cấu hình preview trong Maven
+## 5. Configuring Preview in Maven
 
-Dùng Maven compiler plugin để truyền `--release 25` và `--enable-preview` cho compiler. Test JVM cũng cần bật preview.
+Use the Maven compiler plugin to pass `--release 25` and `--enable-preview` to the compiler. The test JVM also needs preview enabled.
 
-Ví dụ phần cấu hình trong `pom.xml`:
+Example configuration snippet in `pom.xml`:
 
 ```xml
 <properties>
@@ -217,23 +217,23 @@ Ví dụ phần cấu hình trong `pom.xml`:
 </build>
 ```
 
-Chạy kiểm thử:
+Run tests:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Lưu ý:
+Notes:
 
-- Maven process, compiler toolchain và test runtime phải dùng JDK 25.
-- `maven-compiler-plugin` phải hỗ trợ JDK đang dùng.
-- Surefire và Failsafe chạy test trong JVM riêng; thêm `--enable-preview` vào runtime của các plugin này.
-- Nếu dùng plugin khác để chạy ứng dụng, cấu hình preview cho JVM của plugin đó hoặc chạy launcher với flag tương ứng.
-- Không đưa `--enable-preview` vào cấu hình cho mọi JDK vô điều kiện. Khi chuyển sang JDK có API final, hãy bỏ flag sau khi đã sửa source và test.
+- The Maven process, compiler toolchain, and test runtime must use JDK 25.
+- `maven-compiler-plugin` must support the JDK in use.
+- Surefire and Failsafe run tests in separate JVMs; add `--enable-preview` to the runtime of those plugins.
+- If using other plugins to run the application, configure preview on that plugin's JVM or launch with the corresponding flag.
+- Do not put `--enable-preview` unconditionally into configs for all JDKs. When migrating to a JDK with the final API, remove the flag after updating source code and tests.
 
-## 6. Cấu hình preview trong Gradle
+## 6. Configuring Preview in Gradle
 
-Ví dụ dùng Groovy DSL trong `build.gradle`:
+Example using Groovy DSL in `build.gradle`:
 
 ```groovy
 java {
@@ -257,13 +257,13 @@ tasks.withType(JavaExec).configureEach {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean test
 ```
 
-Với Kotlin DSL (`build.gradle.kts`), cách cấu hình tương đương:
+With Kotlin DSL (`build.gradle.kts`), the equivalent configuration is:
 
 ```kotlin
 java {
@@ -287,11 +287,11 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-Kiểm tra thêm các task chạy integration test, application plugin hoặc custom JavaExec. Một cấu hình `Test` đúng không tự động bật preview cho mọi JVM do plugin khác khởi chạy.
+Also check tasks running integration tests, the application plugin, or custom `JavaExec` tasks. A valid `Test` configuration does not automatically enable preview for every JVM launched by other plugins.
 
-## 7. Ví dụ Structured Concurrency đúng API Java 25
+## 7. Structured Concurrency Example Accurate to the Java 25 API
 
-Ví dụ sau tải hồ sơ và danh sách đơn hàng song song. Cả hai kết quả đều cần thiết để tạo response.
+The following example loads a profile and order list concurrently. Both results are required to build the response.
 
 ```java
 import java.util.List;
@@ -304,12 +304,12 @@ record ProfileResponse(UserProfile user, List<Order> orders) {}
 public class ParallelProfile {
 
     static UserProfile findUser(String userId) {
-        // Thay bằng lời gọi service thực tế.
+        // Replace with actual service call.
         return new UserProfile("Duke");
     }
 
     static List<Order> findOrders(String userId) {
-        // Thay bằng lời gọi service thực tế.
+        // Replace with actual service call.
         return List.of(new Order("order-1001"));
     }
 
@@ -320,14 +320,14 @@ public class ParallelProfile {
             var user = scope.fork(() -> findUser(userId));
             var orders = scope.fork(() -> findOrders(userId));
 
-            // Chính sách mặc định: chờ tất cả thành công,
-            // hủy scope nếu một subtask thất bại.
+            // Default policy: wait for all to succeed,
+            // cancel scope if one subtask fails.
             scope.join();
 
             return new ProfileResponse(user.get(), orders.get());
         } catch (StructuredTaskScope.FailedException e) {
             throw new IllegalStateException(
-                "Không thể tải đầy đủ dữ liệu hồ sơ",
+                "Unable to load complete profile data",
                 e.getCause()
             );
         }
@@ -339,27 +339,27 @@ public class ParallelProfile {
 }
 ```
 
-Biên dịch và chạy bằng JDK 25:
+Compile and run with JDK 25:
 
 ```bash
 javac --enable-preview --release 25 -d out ParallelProfile.java
 java --enable-preview -cp out ParallelProfile
 ```
 
-### 7.1. Diễn giải vòng đời
+### 7.1. Lifecycle Explanation
 
-1. `StructuredTaskScope.open()` tạo scope và gắn owner là thread hiện tại.
-2. Mỗi `fork` khởi chạy một subtask trên thread mới; mặc định là virtual thread.
-3. `join()` đợi theo chính sách của `Joiner` mặc định.
-4. Nếu tất cả thành công, `Subtask.get()` lấy kết quả sau khi join.
-5. Nếu một subtask thất bại, chính sách mặc định hủy scope và `join()` báo `FailedException`.
-6. Khi rời `try`, `close()` bảo đảm các thread con đã kết thúc.
+1. `StructuredTaskScope.open()` creates a scope and sets the current thread as the owner.
+2. Each `fork` starts a subtask on a new thread; a virtual thread by default.
+3. `join()` waits per the default `Joiner` policy.
+4. If all succeed, `Subtask.get()` retrieves results after joining.
+5. If one subtask fails, the default policy cancels the scope and `join()` reports `FailedException`.
+6. Upon leaving `try`, `close()` ensures child threads have finished.
 
-### 7.2. Subtask cần phản hồi interruption
+### 7.2. Subtasks Must Respond to Interruption
 
-Một subtask nên dừng nhanh khi bị interrupt. Với lời gọi I/O, dùng API có khả năng timeout/cancel phù hợp; không nuốt `InterruptedException`.
+A subtask should stop quickly when interrupted. For I/O calls, use timeout/cancellation-capable APIs; do not swallow `InterruptedException`.
 
-Ví dụ xử lý interruption trong một tác vụ:
+Example handling interruption in a task:
 
 ```java
 static Result callRemote() throws InterruptedException {
@@ -372,23 +372,23 @@ static Result callRemote() throws InterruptedException {
 }
 ```
 
-Nếu API được gọi ném `InterruptedException`, giữ trạng thái interrupt khi chuyển đổi hoặc xử lý exception theo hợp đồng của ứng dụng. Không viết vòng lặp bỏ qua interrupt, vì scope có thể không đóng được trong thời gian hợp lý.
+If the called API throws `InterruptedException`, preserve the interrupt status when converting or handling the exception per application contract. Do not write loops that ignore interrupts, as the scope may fail to close within a reasonable time.
 
-## 8. Joiner trong Java 25
+## 8. Joiner in Java 25
 
-Java 25 dùng `StructuredTaskScope.Joiner<T,R>` để định nghĩa chính sách hoàn thành và kết quả của `join()`. Đây là hướng thiết kế composition: scope nhận một joiner thay vì phải tạo subclass cho từng chính sách.
+Java 25 uses `StructuredTaskScope.Joiner<T,R>` to define the completion policy and return type of `join()`. This is a composition-based design: the scope accepts a joiner rather than requiring subclassing for each policy.
 
-Một số factory method của Java 25:
+Some factory methods in Java 25:
 
-| Joiner | Hành vi | Giá trị trả về từ `join()` |
+| Joiner | Behavior | Return Value from `join()` |
 |---|---|---|
-| `awaitAllSuccessfulOrThrow()` | Chờ mọi subtask thành công; hủy scope khi có lỗi | `null` |
-| `allSuccessfulOrThrow()` | Chờ mọi subtask thành công; hủy scope khi có lỗi | `Stream<Subtask<T>>` |
-| `anySuccessfulResultOrThrow()` | Dừng khi có một subtask thành công; hủy các subtask còn lại | Kết quả đầu tiên thành công |
-| `awaitAll()` | Chờ tất cả hoàn tất, không hủy chỉ vì một subtask lỗi | `null` |
-| `allUntil(predicate)` | Hủy khi predicate trên subtask hoàn tất trả về `true` | `Stream<Subtask<T>>` |
+| `awaitAllSuccessfulOrThrow()` | Waits for all subtasks to succeed; cancels scope on error | `null` |
+| `allSuccessfulOrThrow()` | Waits for all subtasks to succeed; cancels scope on error | `Stream<Subtask<T>>` |
+| `anySuccessfulResultOrThrow()` | Stops when one subtask succeeds; cancels remaining subtasks | First successful result |
+| `awaitAll()` | Waits for all to complete; does not cancel just because one subtask fails | `null` |
+| `allUntil(predicate)` | Cancels when predicate on completed subtask returns `true` | `Stream<Subtask<T>>` |
 
-Ví dụ thu thập kết quả cùng kiểu bằng `allSuccessfulOrThrow()` trong Java 25:
+Example collecting same-type results with `allSuccessfulOrThrow()` in Java 25:
 
 ```java
 import java.util.List;
@@ -402,7 +402,7 @@ static List<String> searchAll(List<String> terms)
 
         terms.forEach(term -> scope.fork(() -> search(term)));
 
-        // Java 25: join trả Stream<Subtask<String>>.
+        // Java 25: join returns Stream<Subtask<String>>.
         return scope.join()
                     .map(StructuredTaskScope.Subtask::get)
                     .toList();
@@ -410,13 +410,13 @@ static List<String> searchAll(List<String> terms)
 }
 ```
 
-Tạo một `Joiner` mới cho mỗi scope. Không chia sẻ một joiner chứa state giữa nhiều scope. Các callback `onComplete` có thể được gọi đồng thời từ nhiều thread, vì vậy custom joiner phải thread-safe. Giữ logic nghiệp vụ trong code gọi scope; joiner nên tập trung vào chính sách hoàn tất và tổng hợp kết quả.
+Create a new `Joiner` for each scope. Do not share a stateful joiner across multiple scopes. `onComplete` callbacks can be invoked concurrently from multiple threads, so custom joiners must be thread-safe. Keep business logic in the code calling the scope; joiners should focus on completion policy and result aggregation.
 
-## 9. Cấu hình tên scope, thread factory và timeout trong Java 25
+## 9. Configuring Scope Name, Thread Factory, and Timeout in Java 25
 
-Java 25 cho phép truyền hàm cấu hình vào factory `open`. Cấu hình mặc định tạo virtual thread không tên và không đặt timeout.
+Java 25 allows passing a configuration function into the `open` factory. The default configuration creates unnamed virtual threads and sets no timeout.
 
-Ví dụ đặt tên scope và timeout:
+Example setting scope name and timeout:
 
 ```java
 import java.time.Duration;
@@ -437,25 +437,25 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Tên scope hỗ trợ quan sát và quản lý. Timeout bắt đầu khi scope được mở. Trong Java 25, timeout khiến scope bị hủy và `join()` ném `StructuredTaskScope.TimeoutException` nếu timeout hết trước hoặc trong lúc join.
+Scope names support observability and management. Timeouts start when the scope is opened. In Java 25, a timeout cancels the scope and `join()` throws `StructuredTaskScope.TimeoutException` if the timeout expires before or during join.
 
-Timeout không bảo đảm mọi subtask lập tức dừng. Các thread con vẫn cần phản hồi interrupt; `close()` chờ chúng kết thúc.
+Timeouts do not guarantee every subtask stops immediately. Child threads still need to respond to interrupts; `close()` waits for them to finish.
 
-## 10. Khác biệt API từ Java 25 sang Java 26
+## 10. API Differences from Java 25 to Java 26
 
-JDK 26 tiếp tục Structured Concurrency qua **JEP 525 — Sixth Preview**. Mô hình scope và joiner vẫn được giữ, nhưng một số kiểu trả về và tên API thay đổi.
+JDK 26 continued Structured Concurrency via **JEP 525 — Sixth Preview**. The scope and joiner model remained, while some return types and API names changed.
 
-### 10.1. Các thay đổi cần xử lý
+### 10.1. Changes to Address
 
-| Java 25 (JEP 505) | Java 26 (JEP 525) | Tác động khi nâng cấp |
+| Java 25 (JEP 505) | Java 26 (JEP 525) | Upgrade Impact |
 |---|---|---|
-| `Joiner.allSuccessfulOrThrow()` trả `Stream<Subtask<T>>` | Trả `List<T>` | Bỏ bước `map(Subtask::get).toList()`; kết quả đã là list |
-| `Joiner.anySuccessfulResultOrThrow()` | Đổi thành `Joiner.anySuccessfulOrThrow()` | Sửa tên factory method |
-| `Joiner` chưa có callback timeout riêng | Thêm `onTimeout()` | Custom joiner có thể xử lý khi scope timeout |
-| `TimeoutException` vẫn được dùng | Vẫn có `TimeoutException` | Xử lý callback và kết quả partial theo hợp đồng mới |
-| `Joiner<T,R>` | Vẫn là `Joiner<T,R>` | Chưa có generic exception thứ ba |
+| `Joiner.allSuccessfulOrThrow()` returns `Stream<Subtask<T>>` | Returns `List<T>` | Drop `.map(Subtask::get).toList()`; result is already a list |
+| `Joiner.anySuccessfulResultOrThrow()` | Renamed to `Joiner.anySuccessfulOrThrow()` | Update factory method name |
+| `Joiner` has no dedicated timeout callback | Adds `onTimeout()` | Custom joiners can handle scope timeouts |
+| `TimeoutException` still used | `TimeoutException` remains | Handle callbacks and partial results per new contract |
+| `Joiner<T,R>` | Still `Joiner<T,R>` | No third generic exception parameter yet |
 
-Ví dụ Java 25:
+Java 25 example:
 
 ```java
 var results = scope.join()
@@ -463,73 +463,73 @@ var results = scope.join()
     .toList();
 ```
 
-Tương ứng Java 26, `allSuccessfulOrThrow()` trả thẳng danh sách kết quả:
+Java 26 equivalent, where `allSuccessfulOrThrow()` directly returns a list of results:
 
 ```java
 List<String> results = scope.join();
 ```
 
-Đây là thay đổi source-level. Đừng chỉ đổi JDK chạy mà giữ nguyên class file preview Java 25; hãy biên dịch lại với JDK 26 và preview flag của JDK 26.
+This is a source-level change. Do not just swap the runtime JDK while keeping Java 25 preview class files; recompile with JDK 26 and JDK 26's preview flag.
 
-### 10.2. Callback timeout ở Java 26
+### 10.2. Timeout Callback in Java 26
 
-Java 26 thêm `Joiner.onTimeout()`. Callback này được gọi khi timeout của scope hết trước hoặc trong lúc `join()` chờ. Joiner có thể xử lý dữ liệu đã hoàn thành trước deadline hoặc ném `TimeoutException` theo hợp đồng.
+Java 26 adds `Joiner.onTimeout()`. This callback is invoked when the scope timeout expires before or while `join()` is waiting. The Joiner can process data already completed before the deadline or throw `TimeoutException` per contract.
 
-Nếu custom joiner cần trả partial result, hãy xác định rõ:
+If a custom joiner needs to return partial results, explicitly determine:
 
-- Subtask nào đã hoàn thành trước deadline.
-- Subtask nào chưa có kết quả.
-- Kết quả partial có hợp lệ cho nghiệp vụ hay không.
-- Caller có cần phân biệt timeout với lỗi subtask không.
+- Which subtasks completed before the deadline.
+- Which subtasks lack results.
+- Whether partial results are valid for business logic.
+- Whether the caller needs to distinguish timeout from subtask errors.
 
-Không biến timeout thành thành công giả bằng cách trả về một danh sách thiếu dữ liệu mà không có trạng thái thể hiện partial result.
+Do not turn a timeout into a fake success by returning an incomplete list with no status indicating a partial result.
 
-## 11. Khác biệt API từ Java 26 sang Java 27
+## 11. API Differences from Java 26 to Java 27
 
-JDK 27 tiếp tục Structured Concurrency qua **JEP 533 — Seventh Preview**. Đây là lần thay đổi quan trọng hơn đối với exception typing và timeout.
+JDK 27 continued Structured Concurrency via **JEP 533 — Seventh Preview**. This was a more significant change to exception typing and timeouts.
 
-### 11.1. Generic thứ ba R_X
+### 11.1. Third Generic Parameter R_X
 
-Trong Java 25/26:
+In Java 25/26:
 
 ```text
 StructuredTaskScope<T, R>
 StructuredTaskScope.Joiner<T, R>
 ```
 
-Từ Java 27, API thêm generic `R_X extends Throwable` để mô tả kiểu exception mà `join()` có thể ném:
+From Java 27 onward, the API adds the generic parameter `R_X extends Throwable` to describe the exception type that `join()` may throw:
 
 ```text
 StructuredTaskScope<T, R, R_X extends Throwable>
 StructuredTaskScope.Joiner<T, R, R_X extends Throwable>
 ```
 
-Điều này giúp custom joiner khai báo checked exception riêng. Kiểu kết quả và kiểu lỗi của `join()` được mô tả trong type system, thay vì gói mọi lỗi custom trong một exception preview tổng quát.
+This lets custom joiners declare their own checked exceptions. Both the result type and failure type of `join()` are represented in the type system, instead of wrapping all custom errors in a general preview exception.
 
-### 11.2. Exception khi subtask thất bại
-
-| Java 25/26 | Java 27 |
-|---|---|
-| Default joiner ném `StructuredTaskScope.FailedException` | Default throwing joiner ném `ExecutionException` |
-| `FailedException.getCause()` chứa lỗi subtask | `ExecutionException.getCause()` chứa lỗi subtask |
-| Custom `Joiner.result()` có thể ném `Throwable`, được bọc bởi `FailedException` | `R_X` cho phép khai báo exception cụ thể; custom joiner có thể ném kiểu đã khai báo |
-
-Khi chuyển sang JDK 27, sửa `catch (StructuredTaskScope.FailedException)` thành xử lý exception phù hợp với joiner đang dùng, thường là `ExecutionException` cho default throwing joiner. Nếu dùng custom joiner, đọc kiểu `R_X` mà joiner khai báo; không giả định tất cả lỗi đều là `ExecutionException`.
-
-### 11.3. Thay đổi timeout
+### 11.2. Exceptions When a Subtask Fails
 
 | Java 25/26 | Java 27 |
 |---|---|
-| `StructuredTaskScope.TimeoutException` | Bỏ exception này |
-| `Joiner.onTimeout()` | Thay bằng method trừu tượng `Joiner.timeout()` |
-| Timeout thường được biểu diễn bằng exception preview riêng | `CancelledByTimeoutException` được dùng làm cause trong đường lỗi mặc định |
-| Custom joiner xử lý timeout bằng callback `onTimeout` | Custom joiner triển khai `timeout()` và khai báo kiểu lỗi qua `R_X` |
+| Default joiner throws `StructuredTaskScope.FailedException` | Default throwing joiner throws `ExecutionException` |
+| `FailedException.getCause()` holds subtask failure | `ExecutionException.getCause()` holds subtask failure |
+| Custom `Joiner.result()` may throw `Throwable`, wrapped by `FailedException` | `R_X` allows declaring specific exceptions; custom joiner can throw its declared type |
 
-JDK 27 cũng loại bỏ `Joiner.awaitAll()`. Nếu code dùng `awaitAll`, hãy đánh giá lại mục tiêu: chờ các tác vụ có side effect, thu thập kết quả hay xử lý fan-in. Chọn joiner còn được hỗ trợ và kiểm tra lại semantics khi một subtask thất bại.
+When moving to JDK 27, change `catch (StructuredTaskScope.FailedException)` to handle the exception appropriate for the joiner used—typically `ExecutionException` for default throwing joiners. If using a custom joiner, read the `R_X` type declared by the joiner; do not assume every error is `ExecutionException`.
 
-### 11.4. Overload cấu hình scope
+### 11.3. Timeout Changes
 
-JDK 27 bổ sung overload `open(UnaryOperator<Configuration>)`, cho phép cấu hình scope mà không cần truyền joiner rõ ràng:
+| Java 25/26 | Java 27 |
+|---|---|
+| `StructuredTaskScope.TimeoutException` | This exception removed |
+| `Joiner.onTimeout()` | Replaced with abstract method `Joiner.timeout()` |
+| Timeouts usually represented by dedicated preview exception | `CancelledByTimeoutException` used as cause in default error path |
+| Custom joiner handles timeout via `onTimeout` callback | Custom joiner implements `timeout()` and declares error type via `R_X` |
+
+JDK 27 also removed `Joiner.awaitAll()`. If code uses `awaitAll`, re-evaluate the goal: waiting for tasks with side effects, collecting results, or handling fan-in. Choose a still-supported joiner and re-verify semantics when a subtask fails.
+
+### 11.4. Scope Configuration Overload
+
+JDK 27 adds the `open(UnaryOperator<Configuration>)` overload, allowing scope configuration without passing an explicit joiner:
 
 ```java
 try (var scope = StructuredTaskScope.open(
@@ -545,21 +545,21 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Đây là API JDK 27 preview; khi chuyển sang JDK 27, biên dịch bằng JDK 27 với preview flag và kiểm tra chính xác kiểu exception của `join()`.
+This is a JDK 27 preview API; when moving to JDK 27, compile with JDK 27 using the preview flag and check the exact exception types of `join()`.
 
-## 12. JDK 28: Structured Concurrency được final hóa
+## 12. JDK 28: Structured Concurrency Is Finalized
 
-**JEP 543 — Structured Concurrency** được tích hợp vào nhánh JDK 28 để đưa API ra khỏi trạng thái preview. Hình dạng API final giữ nguyên hình dạng đã được định hình ở JDK 27; việc final hóa không tạo thêm một vòng đổi API source.
+**JEP 543 — Structured Concurrency** was integrated into the JDK 28 branch to take the API out of preview status. The final API shape retains the shape established in JDK 27; finalization did not introduce another round of source API changes.
 
-Khi dùng JDK 28 build có JEP 543:
+When using a JDK 28 build containing JEP 543:
 
-- `StructuredTaskScope` không còn là preview API.
-- `Joiner` và các thành phần liên quan không còn yêu cầu preview flag.
-- Không truyền `--enable-preview` khi compile/run chỉ để dùng Structured Concurrency.
-- Dùng generic `R_X`, exception typing và timeout API theo hình dạng JDK 27.
-- Biên dịch lại source bằng JDK 28; không dùng lại class file preview từ JDK 25–27.
+- `StructuredTaskScope` is no longer a preview API.
+- `Joiner` and related components no longer require preview flags.
+- Do not pass `--enable-preview` when compiling/running solely to use Structured Concurrency.
+- Use the generic `R_X`, exception typing, and timeout API following the JDK 27 shape.
+- Recompile source code with JDK 28; do not reuse preview class files from JDK 25–27.
 
-Ví dụ dạng API final trên JDK 28:
+Example of the final API shape on JDK 28:
 
 ```java
 import java.util.List;
@@ -580,121 +580,121 @@ static ProfileResponse load(String userId)
 }
 ```
 
-Ví dụ này dùng default joiner; nếu subtask thất bại, `join()` ném `ExecutionException`. Nếu ứng dụng dùng custom joiner, khai báo `R_X` và kiểu lỗi cụ thể tương ứng. Với JDK 28 GA, xác nhận lại signature từ Java SE 28 API docs của đúng vendor/build trước khi xóa hoàn toàn cấu hình preview khỏi pipeline.
+This example uses the default joiner; if a subtask fails, `join()` throws `ExecutionException`. If the application uses a custom joiner, declare `R_X` and the corresponding concrete exception type. With JDK 28 GA, confirm signatures against the Java SE 28 API docs of the exact vendor/build before completely removing preview configuration from pipelines.
 
-## 13. Bảng đối chiếu nhanh Java 25–28
+## 13. Quick Comparison Table Java 25–28
 
-| Thành phần | JDK 25 | JDK 26 | JDK 27 | JDK 28 |
+| Component | JDK 25 | JDK 26 | JDK 27 | JDK 28 |
 |---|---|---|---|---|
 | JEP | 505 | 525 | 533 | 543 |
-| Trạng thái | Preview 5 | Preview 6 | Preview 7 | Final được tích hợp |
-| `StructuredTaskScope` generic | `<T,R>` | `<T,R>` | `<T,R,R_X>` | `<T,R,R_X>` |
-| `Joiner` generic | `<T,R>` | `<T,R>` | `<T,R,R_X>` | `<T,R,R_X>` |
+| Status | Preview 5 | Preview 6 | Preview 7 | Final integrated |
+| `StructuredTaskScope` generics | `<T,R>` | `<T,R>` | `<T,R,R_X>` | `<T,R,R_X>` |
+| `Joiner` generics | `<T,R>` | `<T,R>` | `<T,R,R_X>` | `<T,R,R_X>` |
 | `allSuccessfulOrThrow()` | `Stream<Subtask<T>>` | `List<T>` | `List<T>` | `List<T>` |
 | First-success joiner | `anySuccessfulResultOrThrow()` | `anySuccessfulOrThrow()` | `anySuccessfulOrThrow()` | `anySuccessfulOrThrow()` |
-| Exception default | `FailedException` | `FailedException` | `ExecutionException` | `ExecutionException` |
-| Timeout callback | Chưa có | `onTimeout()` | `timeout()` | `timeout()` |
-| Timeout exception | `TimeoutException` | `TimeoutException` | `CancelledByTimeoutException` làm cause | `CancelledByTimeoutException` làm cause |
-| `Joiner.awaitAll()` | Có | Có | Bị loại bỏ | Không có |
-| `open(config)` không joiner | Chưa có | Chưa có | Có | Có |
-| `--enable-preview` | Bắt buộc | Bắt buộc | Bắt buộc | Không cần cho Structured Concurrency |
+| Default exception | `FailedException` | `FailedException` | `ExecutionException` | `ExecutionException` |
+| Timeout callback | None | `onTimeout()` | `timeout()` | `timeout()` |
+| Timeout exception | `TimeoutException` | `TimeoutException` | `CancelledByTimeoutException` as cause | `CancelledByTimeoutException` as cause |
+| `Joiner.awaitAll()` | Present | Present | Removed | Not present |
+| `open(config)` without joiner | Not present | Not present | Present | Present |
+| `--enable-preview` | Required | Required | Required | Not needed for Structured Concurrency |
 
-Bảng này tóm tắt các thay đổi source-level quan trọng nhất cho migration. Khi nâng cấp thư viện hoặc vendor JDK, vẫn cần đọc API docs và release notes của bản build cụ thể.
+This table summarizes the most important source-level changes for migration. When upgrading libraries or JDK vendors, still read the API docs and release notes of the specific build.
 
-## 14. Quy trình đánh giá API khi nâng cấp JDK
+## 14. Process for Evaluating the API When Upgrading JDK
 
-Đừng nâng JDK chỉ bằng cách đổi `JAVA_HOME` rồi chạy lại ứng dụng. Với preview API, cần kiểm tra cả compiler, bytecode, runtime, dependency và semantics.
+Do not upgrade the JDK merely by changing `JAVA_HOME` and rerunning the application. For preview APIs, inspect the compiler, bytecode, runtime, dependencies, and semantics.
 
-### 14.1. Bước 1 — Ghi nhận baseline
+### 14.1. Step 1 — Record the Baseline
 
-Trước khi nâng cấp, ghi lại:
+Before upgrading, document:
 
-- Vendor và full version của JDK.
-- JEP/preview round mà code đang sử dụng.
+- JDK vendor and full version.
+- JEP/preview round currently used by the code.
 - Compiler flags (`--release`, `--enable-preview`).
-- Runtime flags của application, test và integration test.
-- Các class/API preview được dùng.
-- Custom `Joiner`, timeout, exception handling và cách hủy subtask.
-- Bộ test concurrency, timeout, cancellation và failure hiện có.
+- Runtime flags for application, tests, and integration tests.
+- Preview classes/APIs in use.
+- Custom `Joiner`s, timeouts, exception handling, and how subtasks are cancelled.
+- Existing concurrency, timeout, cancellation, and failure test suite.
 
-### 14.2. Bước 2 — Đọc JEP và API diff
+### 14.2. Step 2 — Read JEPs and API Diffs
 
-Với mỗi lần nâng cấp:
+For each upgrade:
 
-1. Đọc JEP của preview mới hoặc JEP finalization.
-2. Đọc API docs của `StructuredTaskScope`, `Joiner`, `Subtask`, `Configuration` và exception.
-3. So sánh method signature, generic parameter, return type và checked exception.
-4. Đọc release notes và migration guide.
-5. Tìm tất cả nơi source dùng API preview bằng IDE hoặc tìm kiếm code.
+1. Read the JEP for the new preview or the finalization JEP.
+2. Read the API docs for `StructuredTaskScope`, `Joiner`, `Subtask`, `Configuration`, and exceptions.
+3. Compare method signatures, generic parameters, return types, and checked exceptions.
+4. Read release notes and migration guides.
+5. Find every location in source code using the preview API via IDE or code search.
 
-Đừng chỉ đọc tiêu đề JEP. Nhiều thay đổi ảnh hưởng trực tiếp tới cách xử lý lỗi và timeout, dù mục tiêu tổng thể của API không đổi.
+Do not read only the JEP title. Many changes directly affect error handling and timeouts, even though the overall purpose of the API stays the same.
 
-### 14.3. Bước 3 — Biên dịch bằng JDK đích
+### 14.3. Step 3 — Compile with the Target JDK
 
-Với JDK 26/27 preview, dùng toolchain đúng phiên bản:
+For JDK 26/27 preview, use the exact toolchain version:
 
 ```bash
 javac --enable-preview --release 26 -d out-26 src/main/java/example/*.java
 java --enable-preview -cp out-26 example.Main
 ```
 
-Khi chuyển sang JDK 27, thay `26` bằng `27` và sửa API trước khi biên dịch. Với JDK 28 có JEP 543 final, bỏ preview flag sau khi đã chuyển code sang API final.
+When moving to JDK 27, replace `26` with `27` and update the API before compiling. With JDK 28 containing final JEP 543, remove the preview flag after adapting code to the final API.
 
-### 14.4. Bước 4 — Kiểm thử semantics, không chỉ compile
+### 14.4. Step 4 — Test Semantics, Not Just Compilation
 
-Tối thiểu cần test:
+At minimum, test:
 
-- Một subtask thành công và tất cả thành công.
-- Một subtask thất bại trong khi sibling còn đang chạy.
-- Nhiều subtask thất bại gần như đồng thời.
-- Timeout xảy ra trước khi join và trong lúc join.
-- Owner thread bị interrupt.
-- Subtask phản hồi và không phản hồi interrupt.
-- Scope lồng nhau.
-- Scoped Value binding được kế thừa vào subtask.
-- Custom Joiner có state được truy cập đồng thời.
-- Scope đóng khi có tác vụ chưa hoàn tất.
+- Single subtask succeeds and all succeed.
+- One subtask fails while siblings are still running.
+- Multiple subtasks fail almost simultaneously.
+- Timeout occurs before join and during join.
+- Owner thread is interrupted.
+- Subtasks responding and not responding to interrupts.
+- Nested scopes.
+- `ScopedValue` bindings inherited into subtasks.
+- Custom `Joiner` whose state is accessed concurrently.
+- Scope closing when tasks remain incomplete.
 
-Compile thành công chỉ chứng minh source phù hợp với signature API. Nó không chứng minh hành vi cancellation, timeout và exception vẫn đúng với nghiệp vụ.
+Successful compilation only proves source code matches API signatures. It does not prove cancellation, timeout, and exception behaviors remain correct for business requirements.
 
-### 14.5. Bước 5 — Đánh giá runtime và observability
+### 14.5. Step 5 — Evaluate Runtime and Observability
 
-Kiểm tra:
+Check:
 
-- Thread dump có thể hiện cây scope/tác vụ theo kỳ vọng không.
-- Timeout có dừng đúng các lời gọi downstream không.
-- Không còn child thread chạy sau khi request kết thúc.
-- Latency và resource usage không tăng bất thường.
-- Log/metric phân biệt được lỗi subtask, timeout và interruption.
-- Các APM agent, profiler và framework hỗ trợ đúng JDK mục tiêu.
+- Whether thread dumps show the expected scope/task tree.
+- Whether timeouts properly stop downstream calls.
+- Whether zero child threads continue running after the request finishes.
+- Whether latency and resource usage show no abnormal spikes.
+- Whether logs/metrics distinguish subtask failures, timeouts, and interruptions.
+- Whether APM agents, profilers, and frameworks support the target JDK.
 
-### 14.6. Bước 6 — Bỏ preview flag đúng thời điểm
+### 14.6. Step 6 — Remove Preview Flags at the Right Time
 
-Chỉ bỏ `--enable-preview` khi runtime đích cung cấp API final và source đã được điều chỉnh theo API đó. Khi chuyển từ Java 27 sang JDK 28 final, biên dịch lại toàn bộ source và test suite; không giữ class file preview cũ trong artifact.
+Remove `--enable-preview` only when the target runtime provides the final API and the source has been updated to that API. When moving from Java 27 to JDK 28 final, recompile all source and test suites; do not retain old preview class files in artifacts.
 
-## 15. Những lỗi thường gặp khi cấu hình preview và nâng cấp
+## 15. Common Pitfalls When Configuring Preview and Upgrading
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler báo preview feature disabled | Thiếu `--enable-preview` lúc compile | Thêm flag vào compiler |
-| Runtime từ chối class preview | Thiếu `--enable-preview` lúc chạy | Thêm flag vào JVM runtime cùng phiên bản |
-| Preview class Java 25 chạy trên JDK 26 thất bại | Preview class file gắn với release đã biên dịch | Biên dịch lại bằng JDK 26 và sửa API |
-| `--enable-preview` không dùng được với `--release 25` trên JDK mới hơn | Preview chỉ bật cho release của compiler hiện tại | Dùng JDK 25 toolchain cho preview 25 |
-| Maven compile được nhưng Surefire lỗi | Test JVM không có preview flag | Cấu hình `argLine` cho Surefire/Failsafe |
-| Gradle test lỗi dù compile được | Test/JavaExec task thiếu preview flag | Cấu hình JVM args cho từng task |
-| Không tìm thấy `FailedException` khi chuyển JDK 27 | API đã chuyển sang exception typing mới | Dùng `ExecutionException` hoặc exception `R_X` phù hợp |
-| `join()` không còn trả đúng kiểu cũ | `Joiner.allSuccessfulOrThrow()` đổi từ stream sang list ở JDK 26 | Sửa xử lý kết quả |
-| Không tìm thấy `anySuccessfulResultOrThrow()` | Factory method đã đổi tên ở JDK 26 | Dùng `anySuccessfulOrThrow()` |
-| Custom Joiner không compile ở JDK 27 | Generic thứ ba `R_X` và `timeout()` mới | Cập nhật type parameter và callback |
-| `TimeoutException` không còn ở JDK 27 | Timeout API đã thay đổi | Xử lý `CancelledByTimeoutException` theo cause |
-| Scope đóng rất lâu | Subtask không phản hồi interrupt hoặc bị kẹt ở I/O | Thiết kế cancellation/timeout cho lời gọi bên dưới |
-| Test pass nhưng request vẫn treo | Test chưa bao phủ cancellation và close semantics | Bổ sung test interruption/timeout thực tế |
+| Compiler reports preview feature disabled | Missing `--enable-preview` at compile time | Add flag to compiler |
+| Runtime rejects preview class | Missing `--enable-preview` at runtime | Add flag to JVM runtime of the same version |
+| Java 25 preview class fails on JDK 26 | Preview class files are tied to the compiled release | Recompile with JDK 26 and update API |
+| `--enable-preview` cannot be used with `--release 25` on newer JDK | Preview is only enabled for the current compiler's release | Use JDK 25 toolchain for preview 25 |
+| Maven compiles, yet Surefire fails | Test JVM lacks preview flag | Configure `argLine` for Surefire/Failsafe |
+| Gradle tests fail even though compile succeeds | Test/JavaExec tasks lack preview flag | Configure JVM args on each task |
+| Cannot find `FailedException` when moving to JDK 27 | API moved to new exception typing | Use `ExecutionException` or appropriate `R_X` exception |
+| `join()` no longer returns the old type | `Joiner.allSuccessfulOrThrow()` changed from stream to list in JDK 26 | Update result handling |
+| Cannot find `anySuccessfulResultOrThrow()` | Factory method renamed in JDK 26 | Use `anySuccessfulOrThrow()` |
+| Custom Joiner fails to compile on JDK 27 | New third generic `R_X` and `timeout()` | Update type parameters and callbacks |
+| `TimeoutException` no longer exists in JDK 27 | Timeout API changed | Handle `CancelledByTimeoutException` via cause |
+| Scope takes a very long time to close | Subtask does not respond to interrupts or is stuck in I/O | Design cancellation/timeout for underlying calls |
+| Tests pass yet requests still hang | Tests do not cover cancellation and close semantics | Add realistic interruption/timeout tests |
 
-## 16. Chiến lược tổ chức code khi API còn preview
+## 16. Code Organization Strategy While the API Remains Preview
 
-Nếu ứng dụng phải thử Structured Concurrency trên Java 25, cô lập phần phụ thuộc preview để migration không lan ra toàn bộ codebase.
+If an application must evaluate Structured Concurrency on Java 25, isolate the preview dependency so migration does not ripple across the entire codebase.
 
-Một hướng tổ chức:
+One organizational structure:
 
 ```text
 application/
@@ -707,129 +707,129 @@ application/
     SequentialCoordinator.java
 ```
 
-`ProfileService` gọi một abstraction điều phối. Adapter Java 25 dùng `StructuredTaskScope`; adapter khác có thể dùng `ExecutorService` hoặc implementation phù hợp với JDK đích. Khi API final xuất hiện, chỉ cần thay adapter và kiểm tra contract.
+`ProfileService` calls a coordination abstraction. The Java 25 adapter uses `StructuredTaskScope`; another adapter can use `ExecutorService` or an implementation matching the target JDK. When the final API arrives, only the adapter needs to be swapped and the contract verified.
 
-Không expose `StructuredTaskScope`, `Joiner` hoặc `Subtask` trong public API của thư viện dùng chung nếu consumer không thể đảm bảo cùng JDK preview. Public API nên dùng kiểu ổn định của ứng dụng như record, interface và exception riêng.
+Do not expose `StructuredTaskScope`, `Joiner`, or `Subtask` in the public API of shared libraries if consumers cannot guarantee the same preview JDK. Public APIs should use stable application types like records, interfaces, and custom exceptions.
 
-Đây là biện pháp giảm phạm vi migration; nó không làm preview API trở thành stable API.
+This limits migration blast radius; it does not turn a preview API into a stable API.
 
-## 17. Checklist trước khi bật preview trong CI hoặc môi trường triển khai
+## 17. Checklist Before Enabling Preview in CI or Deployment Environments
 
-- [ ] JDK compiler và runtime đúng cùng một release.
-- [ ] `javac` dùng `--enable-preview --release 25`.
-- [ ] Runtime dùng `--enable-preview`.
-- [ ] Maven Surefire/Failsafe hoặc Gradle Test/JavaExec được cấu hình tương ứng.
-- [ ] IDE dùng đúng JDK 25 và bật preview.
-- [ ] CI log ghi rõ `java --version` và `javac --version`.
-- [ ] Source không dùng API Structured Concurrency từ preview cũ.
-- [ ] Custom Joiner thread-safe.
-- [ ] Subtask phản hồi interruption.
-- [ ] Test có failure, cancellation, timeout và nested scopes.
-- [ ] Có kế hoạch cập nhật source khi JDK preview tiếp theo thay đổi API.
-- [ ] Có kế hoạch rollback nếu API mới làm thay đổi semantics hoặc hiệu năng.
-- [ ] Không publish artifact phụ thuộc preview như một thư viện ổn định cho consumer dùng JDK bất kỳ.
+- [ ] JDK compiler and runtime match the exact same release.
+- [ ] `javac` uses `--enable-preview --release 25`.
+- [ ] Runtime uses `--enable-preview`.
+- [ ] Maven Surefire/Failsafe or Gradle Test/JavaExec are configured accordingly.
+- [ ] IDE uses the exact JDK 25 and has preview enabled.
+- [ ] CI logs explicitly print `java --version` and `javac --version`.
+- [ ] Source does not use Structured Concurrency APIs from older previews.
+- [ ] Custom Joiners are thread-safe.
+- [ ] Subtasks respond to interruption.
+- [ ] Tests cover failures, cancellation, timeouts, and nested scopes.
+- [ ] Plan in place to update source when the next JDK preview changes the API.
+- [ ] Rollback plan in place if the new API alters semantics or performance.
+- [ ] Do not publish preview-dependent artifacts as stable libraries for consumers on arbitrary JDKs.
 
-## 18. Ma trận nghiệm thu
+## 18. Acceptance Matrix
 
-| Mã | Kịch bản | Kết quả kỳ vọng |
+| Code | Scenario | Expected Result |
 |---|---|---|
-| SC-PRE-01 | Xác nhận `java --version` và `javac --version` là JDK 25 | Compiler/runtime cùng release |
-| SC-PRE-02 | Compile với `--enable-preview --release 25` | Source dùng StructuredTaskScope biên dịch được |
-| SC-PRE-03 | Compile không có `--enable-preview` | Compiler từ chối preview API |
-| SC-PRE-04 | Run class preview có `--enable-preview` | JVM tải và chạy class |
-| SC-PRE-05 | Run class preview không có flag | JVM từ chối class phụ thuộc preview |
-| SC-PRE-06 | Maven compile và Surefire | Cả compiler lẫn test JVM đều bật preview |
-| SC-PRE-07 | Gradle compile và Test | Cả JavaCompile lẫn test runtime đều bật preview |
-| SC-PRE-08 | Fork hai subtask và join | Scope trả kết quả đúng |
-| SC-PRE-09 | Một subtask thất bại | Scope áp dụng chính sách hủy và báo lỗi đúng |
-| SC-PRE-10 | Timeout scope | Các subtask được interrupt và kết quả timeout được xử lý |
-| SC-PRE-11 | Subtask không phản hồi interrupt | Phát hiện close có thể bị trì hoãn |
-| SC-PRE-12 | Scoped Value được bind ở owner | Subtask kế thừa binding theo quy tắc |
-| SC-PRE-13 | Custom Joiner chạy đồng thời | Không có race condition |
-| SC-PRE-14 | Chuyển JDK 25 sang JDK 26 | Sửa return type, tên joiner và timeout callback |
-| SC-PRE-15 | Chuyển JDK 26 sang JDK 27 | Sửa `R_X`, exception và timeout API |
-| SC-PRE-16 | Chuyển JDK 27 sang JDK 28 final | Biên dịch lại và bỏ preview flag |
-| SC-PRE-17 | Kiểm tra artifact sau nâng cấp | Không còn class file preview của release cũ |
-| SC-PRE-18 | Chạy integration test trên JDK đích | Cancellation, timeout và close đúng semantics |
+| SC-PRE-01 | Verify `java --version` and `javac --version` are JDK 25 | Compiler/runtime match release |
+| SC-PRE-02 | Compile with `--enable-preview --release 25` | Source using StructuredTaskScope compiles |
+| SC-PRE-03 | Compile without `--enable-preview` | Compiler rejects preview API |
+| SC-PRE-04 | Run preview class with `--enable-preview` | JVM loads and runs class |
+| SC-PRE-05 | Run preview class without flag | JVM rejects preview-dependent class |
+| SC-PRE-06 | Maven compile and Surefire | Both compiler and test JVM have preview enabled |
+| SC-PRE-07 | Gradle compile and Test | Both JavaCompile and test runtime have preview enabled |
+| SC-PRE-08 | Fork two subtasks and join | Scope returns expected result |
+| SC-PRE-09 | One subtask fails | Scope applies cancellation policy and reports failure properly |
+| SC-PRE-10 | Scope timeout | Subtasks are interrupted and timeout outcome is handled |
+| SC-PRE-11 | Subtask ignores interrupts | Observe that close may be delayed |
+| SC-PRE-12 | Scoped Value bound on owner | Subtasks inherit binding per rules |
+| SC-PRE-13 | Custom Joiner runs concurrently | No race conditions |
+| SC-PRE-14 | Move JDK 25 to JDK 26 | Update return types, joiner name, and timeout callback |
+| SC-PRE-15 | Move JDK 26 to JDK 27 | Update `R_X`, exceptions, and timeout API |
+| SC-PRE-16 | Move JDK 27 to JDK 28 final | Recompile and remove preview flag |
+| SC-PRE-17 | Inspect artifacts after upgrade | No preview class files from older releases remain |
+| SC-PRE-18 | Run integration tests on target JDK | Cancellation, timeout, and close match semantics |
 
-## 19. Bài thực hành tổng hợp
+## 19. Capstone Practice Exercises
 
-### Bài A — Cấu hình preview Java 25
+### Exercise A — Configure Java 25 Preview
 
-Tạo một ứng dụng nhỏ dùng `StructuredTaskScope.open()` và hai tác vụ con.
+Create a small application using `StructuredTaskScope.open()` and two child tasks.
 
-1. Xác nhận JDK 25.
-2. Biên dịch với `javac --enable-preview --release 25`.
-3. Chạy với `java --enable-preview`.
-4. Bỏ flag ở compile và ghi lại lỗi.
-5. Giữ compile flag nhưng bỏ runtime flag và ghi lại lỗi.
-6. Thêm cấu hình tương đương vào Maven hoặc Gradle.
+1. Verify JDK 25.
+2. Compile with `javac --enable-preview --release 25`.
+3. Run with `java --enable-preview`.
+4. Remove the compile flag and record the error.
+5. Keep the compile flag but remove the runtime flag and record the error.
+6. Add equivalent configuration to Maven or Gradle.
 
-**Sản phẩm:** source, lệnh compile/run, log compiler và test.
+**Deliverable:** source, compile/run commands, compiler logs, and tests.
 
-### Bài B — Đánh giá khác biệt Java 25 và Java 26
+### Exercise B — Evaluate Differences Between Java 25 and Java 26
 
-Dùng `Joiner.allSuccessfulOrThrow()` để thu thập kết quả từ nhiều subtask.
+Use `Joiner.allSuccessfulOrThrow()` to collect results from multiple subtasks.
 
-1. Biên dịch Java 25 và ghi nhận kiểu `Stream<Subtask<T>>`.
-2. Chuyển toolchain sang JDK 26 preview.
-3. Sửa code để dùng `List<T>`.
-4. Đổi `anySuccessfulResultOrThrow()` sang `anySuccessfulOrThrow()`.
-5. Thử custom timeout handler bằng `onTimeout()`.
+1. Compile Java 25 and note the `Stream<Subtask<T>>` type.
+2. Switch toolchain to JDK 26 preview.
+3. Update code to use `List<T>`.
+4. Rename `anySuccessfulResultOrThrow()` to `anySuccessfulOrThrow()`.
+5. Try a custom timeout handler using `onTimeout()`.
 
-**Sản phẩm:** diff source và test xác nhận kết quả.
+**Deliverable:** source diff and tests verifying results.
 
-### Bài C — Đánh giá khác biệt Java 26 và Java 27
+### Exercise C — Evaluate Differences Between Java 26 and Java 27
 
-1. Chuyển sang JDK 27 preview.
-2. Cập nhật `StructuredTaskScope` và `Joiner` với generic `R_X`.
-3. Chuyển xử lý lỗi mặc định từ `FailedException` sang `ExecutionException`.
-4. Chuyển callback `onTimeout()` sang `timeout()`.
-5. Xử lý `CancelledByTimeoutException` theo cause.
-6. Thay `Joiner.awaitAll()` nếu code đang sử dụng.
+1. Switch to JDK 27 preview.
+2. Update `StructuredTaskScope` and `Joiner` with generic `R_X`.
+3. Migrate default error handling from `FailedException` to `ExecutionException`.
+4. Migrate the `onTimeout()` callback to `timeout()`.
+5. Handle `CancelledByTimeoutException` via cause.
+6. Replace `Joiner.awaitAll()` if code uses it.
 
-**Sản phẩm:** diff source, exception tests và timeout tests.
+**Deliverable:** source diff, exception tests, and timeout tests.
 
-### Bài D — Chuyển sang JDK 28 final
+### Exercise D — Migrate to JDK 28 Final
 
-Dùng JDK 28 build có JEP 543:
+Use a JDK 28 build containing JEP 543:
 
-1. Biên dịch lại source theo API final.
-2. Bỏ `--enable-preview` khỏi compile/test/runtime.
-3. Xác nhận không còn import hoặc exception preview cũ.
-4. Chạy toàn bộ test concurrency.
-5. Ghi lại JDK vendor/build và API docs đã đối chiếu.
+1. Recompile source against the final API.
+2. Remove `--enable-preview` from compile/test/runtime.
+3. Verify no old preview imports or exceptions remain.
+4. Run the entire concurrency test suite.
+5. Record the JDK vendor/build and verified API docs.
 
-**Sản phẩm:** build log, test report và danh sách thay đổi migration.
+**Deliverable:** build log, test report, and list of migration changes.
 
-### Bài E — Kiểm tra cancellation thực tế
+### Exercise E — Verify Real Cancellation
 
-Tạo hai subtask: một task hoàn thành nhanh, một task chờ I/O hoặc sleep có thể interrupt. Làm task nhanh thất bại để scope hủy task còn lại. Kiểm tra thời gian đóng scope, trạng thái thread và cách ứng dụng ghi nhận nguyên nhân hủy. Sau đó thay task chậm bằng một lời gọi không phản hồi interruption để quan sát rủi ro close bị trì hoãn trong môi trường test có kiểm soát.
+Create two subtasks: one task finishing quickly, and one task waiting on interruptible I/O or sleep. Make the fast task fail so the scope cancels the remaining task. Check scope close duration, thread states, and how the application logs cancellation reasons. Afterward, replace the slow task with a call that ignores interruption to observe the risk of delayed close in a controlled test environment.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Vì sao Structured Concurrency trong Java 25 vẫn cần preview flag?
-2. Vì sao phải bật preview ở cả compile time và runtime?
-3. `--enable-preview` có cho phép biên dịch preview Java 25 bằng compiler JDK 28 không?
-4. Vì sao class file preview của một release không nên được tái sử dụng trên release tiếp theo?
-5. `StructuredTaskScope.open()` và `fork()` có vai trò gì?
-6. Owner thread là gì và vì sao chỉ owner được điều khiển scope?
-7. `join()` khác `close()` như thế nào?
-8. Vì sao subtask phải phản hồi interruption?
-9. `Joiner` trong Java 25 thay đổi thiết kế API so với các preview cũ như thế nào?
-10. Vì sao `allSuccessfulOrThrow()` đổi từ `Stream<Subtask<T>>` sang `List<T>` ở Java 26?
-11. `anySuccessfulResultOrThrow()` đổi thành tên nào ở Java 26?
-12. JDK 27 thêm generic `R_X` để giải quyết vấn đề gì?
-13. Vì sao `FailedException` được thay bằng `ExecutionException` ở default joiner trong JDK 27?
-14. `onTimeout()` và `timeout()` khác nhau ở những phiên bản nào?
-15. Vì sao cần kiểm tra `CancelledByTimeoutException` trong JDK 27?
-16. JEP 543 thay đổi điều gì khi Structured Concurrency được final hóa trong JDK 28?
-17. Khi nào cần bỏ `--enable-preview` khỏi Maven/Gradle?
-18. Vì sao nên cô lập preview API trong adapter thay vì public API của thư viện?
+1. Why does Structured Concurrency in Java 25 still require a preview flag?
+2. Why must preview be enabled at both compile time and runtime?
+3. Does `--enable-preview` allow compiling Java 25 preview code with a JDK 28 compiler?
+4. Why should preview class files from one release not be reused on the next release?
+5. What roles do `StructuredTaskScope.open()` and `fork()` play?
+6. What is the owner thread and why may only the owner control the scope?
+7. How does `join()` differ from `close()`?
+8. Why must subtasks respond to interruption?
+9. How does `Joiner` in Java 25 change the API design compared to older previews?
+10. Why did `allSuccessfulOrThrow()` change from `Stream<Subtask<T>>` to `List<T>` in Java 26?
+11. What name did `anySuccessfulResultOrThrow()` change to in Java 26?
+12. What problem did JDK 27 add the generic `R_X` to solve?
+13. Why was `FailedException` replaced by `ExecutionException` on the default joiner in JDK 27?
+14. In which versions do `onTimeout()` and `timeout()` differ?
+15. Why must `CancelledByTimeoutException` be checked in JDK 27?
+16. What did JEP 543 change when Structured Concurrency was finalized in JDK 28?
+17. When should `--enable-preview` be removed from Maven/Gradle?
+18. Why should preview APIs be isolated behind an adapter instead of exposed in a library's public API?
 
-**Tiêu chí hoàn thành:** Bạn cấu hình được Structured Concurrency preview trên đúng JDK 25, biên dịch và chạy được ví dụ, hiểu các thay đổi source-level qua JDK 26/27, và có quy trình chuyển sang JDK 28 final mà không tái sử dụng class file preview cũ hoặc bỏ sót thay đổi về exception, timeout và kết quả `Joiner`.
+**Completion criteria:** You can configure Structured Concurrency preview on the exact JDK 25, compile and run examples, understand source-level changes through JDK 26/27, and follow a process to migrate to JDK 28 final without reusing old preview class files or missing changes to exceptions, timeouts, and `Joiner` results.
 
-## 21. Nguồn tham khảo chính thức
+## 21. Official Sources
 
 - [OpenJDK JEP 505 — Structured Concurrency (Fifth Preview, JDK 25)](https://openjdk.org/jeps/505)
 - [OpenJDK JEP 525 — Structured Concurrency (Sixth Preview, JDK 26)](https://openjdk.org/jeps/525)
@@ -845,4 +845,4 @@ Tạo hai subtask: một task hoàn thành nhanh, một task chờ I/O hoặc sl
 - [Oracle JDK 27 Release Notes — Structured Concurrency (Seventh Preview)](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [OpenJDK core-libs-dev — JEP 543 implementation and finalization discussion](https://www.mail-archive.com/core-libs-dev@openjdk.org/msg75711.html)
 
-**Điểm cần nhớ:** Trên Java 25, Structured Concurrency vẫn là preview nên phải bật `--enable-preview` ở cả compiler và runtime cùng JDK 25. Khi nâng cấp, hãy đọc API diff theo từng JEP: Java 26 thay đổi kiểu trả về và timeout callback, Java 27 thay đổi exception typing và timeout contract, còn JDK 28 final hóa API theo hình dạng JDK 27. Luôn biên dịch lại bằng toolchain đích và chạy lại test cancellation, timeout, failure trước khi triển khai rộng.
+**Key takeaway:** On Java 25, Structured Concurrency remains preview, so `--enable-preview` must be enabled at both compiler and runtime with JDK 25. When upgrading, read the API diff for each JEP: Java 26 changes return types and the timeout callback, Java 27 changes exception typing and the timeout contract, and JDK 28 finalizes the API following the JDK 27 shape. Always recompile with the target toolchain and re-run cancellation, timeout, and failure tests before rolling out broadly.

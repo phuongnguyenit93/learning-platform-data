@@ -1,45 +1,45 @@
-# Quy tắc không kế thừa và không ghi đè của private method trong interface
+# Non-Inheritance and Non-Overriding Rules for Private Interface Methods
 
-Trong Java, **private method của interface là phương thức nội bộ thuộc chính interface khai báo nó**. Từ Java 9, interface có thể khai báo private instance method và private static method có thân hàm. Những phương thức này giúp gom phần xử lý dùng chung bên trong các default method hoặc static method mà không mở rộng API công khai.
+In Java, **a private method of an interface is an internal method belonging to the interface that declares it**. Since Java 9, an interface can declare private instance methods and private static methods with bodies. These methods help consolidate shared processing inside default methods or static methods without expanding the public API.
 
-Quy tắc cốt lõi là: **private method không được kế thừa và không thể bị override**. Lớp triển khai hoặc interface con không nhận được phương thức private đó như một thành viên có thể gọi; nếu chúng khai báo một phương thức cùng tên và chữ ký, đó là một khai báo độc lập.
+The core rule is: **private methods are not inherited and cannot be overridden**. Implementing classes or subinterfaces do not receive that private method as a callable member; if they declare a method with the same name and signature, it is an independent declaration.
 
-## 1. Phạm vi truy cập của private method
+## 1. Access Scope of Private Methods
 
-Một private method chỉ có thể được gọi từ mã thuộc interface đang khai báo nó. Mã bên ngoài interface không thể gọi helper này qua biến tham chiếu kiểu interface, kể cả khi đối tượng thực tế là một lớp triển khai.
+A private method can only be called from code belonging to the interface that declares it. Code outside the interface cannot call this helper through an interface-typed reference variable, even when the actual object is an implementing class.
 
-Ví dụ, nếu interface khai báo private method tên là `normalizeInternal`, các default method và private method khác trong chính interface có thể dùng nó. Lớp triển khai không thể gọi `normalizeInternal` như một phương thức được kế thừa, và interface con cũng không thể gọi nó như thành viên của interface cha.
+For example, if an interface declares a private method named `normalizeInternal`, default methods and other private methods in that same interface can use it. An implementing class cannot call `normalizeInternal` as an inherited method, and a subinterface cannot call it as a member of the parent interface.
 
-Private method không phải một phần của hợp đồng mà lớp triển khai phải cung cấp. Nó cũng không phải API công khai để code bên ngoài phụ thuộc vào.
+A private method is not part of the contract that implementing classes must provide. Nor is it a public API for external code to depend on.
 
-## 2. Vì sao private method không được kế thừa?
+## 2. Why Are Private Methods Not Inherited?
 
-Trong Java, thành viên private chỉ thuộc phạm vi khai báo của kiểu chứa nó. Cơ chế kế thừa không truyền private method của interface cha xuống interface con hoặc lớp triển khai.
+In Java, private members belong solely to the declaration scope of their enclosing type. The inheritance mechanism does not pass a parent interface's private methods down to subinterfaces or implementing classes.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-- Lớp triển khai không nhận private method như một phương thức được kế thừa.
-- Interface con không nhận private method của interface cha và không thể gọi helper đó trực tiếp.
-- Private method không tham gia tập phương thức mà Java dùng để xác định việc override hoặc giải quyết xung đột giữa các default method.
+- Implementing classes do not receive the private method as an inherited method.
+- Subinterfaces do not receive the parent interface's private method and cannot call that helper directly.
+- Private methods do not participate in the set of methods Java uses to determine overriding or to resolve conflicts between default methods.
 
-Một lớp vẫn có thể tự khai báo phương thức public hoặc package-private cùng tên và cùng tham số với helper private của interface. Phương thức của lớp là thành viên riêng của lớp; nó không override helper private. Tương tự, interface con có thể khai báo phương thức riêng cùng chữ ký với helper private của interface cha. Hai khai báo không có quan hệ override với nhau.
+A class can still declare its own public or package-private method with the same name and parameters as the interface's private helper. The class's method is its own member; it does not override the private helper. Similarly, a subinterface can declare its own method with the same signature as a parent interface's private helper. The two declarations have no overriding relationship with each other.
 
-Lời gọi helper bên trong default method của interface cha vẫn gắn với private method được khai báo trong interface cha. Một phương thức trùng tên trong lớp triển khai không thay thế lời gọi đó.
+A call to the helper inside a default method of the parent interface remains bound to the private method declared in the parent interface. A method with the same name in an implementing class does not replace that call.
 
-## 3. Hai dạng private method
+## 3. Two Forms of Private Methods
 
-| Dạng | Nơi có thể gọi | Cách dùng |
+| Form | Where callable | Usage |
 |---|---|---|
-| Private instance method | Từ default method hoặc private instance method trong cùng interface | Tách phần xử lý cần ngữ cảnh instance |
-| Private static method | Từ static method, default method hoặc private method khác trong cùng interface | Tách phần xử lý không cần instance |
+| Private instance method | From default methods or private instance methods in the same interface | Extract processing that needs an instance context |
+| Private static method | From static methods, default methods, or other private methods in the same interface | Extract processing that does not need an instance |
 
-Cả hai dạng đều có thân hàm, chỉ dùng nội bộ trong interface khai báo chúng, không được kế thừa và không bị override.
+Both forms have bodies, are used only internally within the interface declaring them, are not inherited, and are not overridden.
 
-Private instance method không thể được gọi trực tiếp từ static method vì static context không có instance của interface. Private static method không phụ thuộc vào instance nên có thể được gọi từ cả static method lẫn instance method trong cùng interface.
+A private instance method cannot be called directly from a static method because a static context has no instance of the interface. A private static method does not depend on an instance, so it can be called from both static methods and instance methods in the same interface.
 
-## 4. Ví dụ chạy được: phương thức cùng chữ ký không override helper private
+## 4. Runnable Example: Same-Signature Method Does Not Override a Private Helper
 
-Tạo file **InterfacePrivateMethodsDemo.java**:
+Create the file **InterfacePrivateMethodsDemo.java**:
 
 ~~~java
 import java.util.Locale;
@@ -77,7 +77,7 @@ interface TextRules {
 }
 
 final class CustomTextRules implements TextRules {
-    // Phương thức này độc lập, không override helper private của TextRules.
+    // This method is independent; it does not override TextRules's private helper.
     public String trimToNull(String value) {
         return "class:" + value;
     }
@@ -96,14 +96,14 @@ public class InterfacePrivateMethodsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac InterfacePrivateMethodsDemo.java
 java InterfacePrivateMethodsDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Java 9
@@ -111,71 +111,71 @@ JAVA-9
 class:Java
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `displayName` là default method của `TextRules`. Lời gọi `trimToNull` và `collapseWhitespace` bên trong nó sử dụng hai private instance method do chính `TextRules` khai báo.
-2. `normalizeKey` là static method. Nó dùng private static helper `requireNonBlank` để kiểm tra và chuẩn hóa đầu vào.
-3. `CustomTextRules` tự khai báo một phương thức public tên `trimToNull`. Phương thức này không override helper private của interface. Vì vậy, lời gọi từ `displayName` vẫn dùng logic trong `TextRules`, còn lời gọi qua biến kiểu `CustomTextRules` dùng phương thức public của lớp.
+1. `displayName` is a default method of `TextRules`. The calls to `trimToNull` and `collapseWhitespace` inside it use the two private instance methods declared by `TextRules` itself.
+2. `normalizeKey` is a static method. It uses the private static helper `requireNonBlank` to validate and normalize the input.
+3. `CustomTextRules` declares its own public method named `trimToNull`. This method does not override the interface's private helper. Therefore, the call from `displayName` still uses the logic in `TextRules`, while the call through the `CustomTextRules`-typed variable uses the class's public method.
 
-Nếu đổi kiểu tham chiếu thành `TextRules`, code bên ngoài vẫn không thể gọi helper private. Việc lớp có một phương thức public trùng tên không làm helper private trở thành thành viên của kiểu interface.
+If you change the reference type to `TextRules`, external code still cannot call the private helper. Having a same-named public method in the class does not make the private helper a member of the interface type.
 
-## 5. Những giới hạn khi khai báo
+## 5. Declaration Restrictions
 
-Private method trong interface phải có phần thân. Các quy tắc cần nhớ:
+A private method in an interface must have a body. Rules to remember:
 
-- Có thể khai báo private instance method hoặc private static method.
-- Không thể kết hợp `private` với `abstract`, vì abstract method không có thân hàm.
-- Không thể kết hợp `private` với `default`; default method là phương thức được cung cấp cho kiểu triển khai, còn private method chỉ là helper nội bộ.
-- Không khai báo đồng thời các mức truy cập mâu thuẫn như `public private` hoặc `protected private`.
-- Lớp triển khai không có nghĩa vụ cài đặt private method và không thể gọi helper đó qua interface.
+- You can declare a private instance method or a private static method.
+- You cannot combine `private` with `abstract`, because an abstract method has no body.
+- You cannot combine `private` with `default`; a default method is a method provided to implementing types, whereas a private method is only an internal helper.
+- Do not declare conflicting access levels together, such as `public private` or `protected private`.
+- Implementing classes have no obligation to implement private methods and cannot call those helpers through the interface.
 
-Một phương thức cùng chữ ký trong lớp chỉ có thể override một phương thức có thể được kế thừa và có thể được override. Private helper của interface không đáp ứng điều kiện này. Vì thế, thêm `@Override` lên phương thức chỉ trùng chữ ký với helper private sẽ không hợp lệ, trừ khi phương thức đó đồng thời override một thành viên khác có thể truy cập và kế thừa.
+A method with the same signature in a class can only override a method that can be inherited and overridden. An interface's private helper does not meet this condition. Therefore, adding `@Override` to a method that only matches the signature of a private helper is invalid, unless that method simultaneously overrides another accessible and inheritable member.
 
-## 6. Khi nào nên dùng?
+## 6. When Should You Use Them?
 
-Dùng private instance method khi nhiều default method trong cùng interface cần chia sẻ một đoạn xử lý có ngữ cảnh instance. Dùng private static method khi nhiều static hoặc instance method cần chung một hàm tiện ích không phụ thuộc trạng thái instance.
+Use a private instance method when multiple default methods in the same interface need to share a block of processing that has an instance context. Use a private static method when multiple static or instance methods need a common utility function that does not depend on instance state.
 
-Ví dụ về phần xử lý phù hợp để tách thành helper:
+Examples of processing suited to extract into helpers:
 
-- Kiểm tra đầu vào và chuẩn hóa chuỗi.
-- Ghép hoặc định dạng một phần dữ liệu dùng chung trong nhiều default method.
-- Chia nhỏ một thuật toán nội bộ để các default method dễ đọc hơn.
-- Dùng chung quy tắc kiểm tra trong static method của interface.
+- Validating input and normalizing strings.
+- Concatenating or formatting a piece of data shared across multiple default methods.
+- Breaking down an internal algorithm so default methods are easier to read.
+- Sharing validation rules across static methods of an interface.
 
-Không dùng private method nếu lớp triển khai cần gọi hoặc thay thế hành vi đó. Khi nhiều kiểu bên ngoài cần dùng chung một chức năng, hãy thiết kế nó thành API có phạm vi truy cập phù hợp hoặc chuyển logic sang một thành phần tiện ích riêng.
+Do not use a private method if implementing classes need to call or replace that behavior. When multiple external types need to share a capability, design it as an API with an appropriate access scope or move the logic to a separate utility component.
 
-## 7. Lỗi hiểu thường gặp
+## 7. Common Misconceptions
 
-**Nhầm rằng lớp triển khai có thể gọi helper private của interface**
+**Assuming an implementing class can call an interface's private helper**
 
-Không thể gọi helper đó qua biến kiểu interface. Private method không được kế thừa, nên nó không xuất hiện trong hợp đồng công khai của interface.
+You cannot call that helper through an interface-typed reference variable. Private methods are not inherited, so they do not appear in the interface's public contract.
 
-**Nhầm rằng phương thức cùng tên trong lớp sẽ override helper private**
+**Assuming a same-named method in a class overrides the private helper**
 
-Không có quan hệ override. Default method của interface vẫn gọi helper private thuộc interface đó. Phương thức cùng tên trong lớp chỉ được gọi khi code truy cập trực tiếp phương thức của lớp.
+There is no overriding relationship. Default methods of the interface still call the private helper belonging to that interface. The same-named method in the class is only called when code directly accesses the class's method.
 
-**Dùng private method như một điểm mở rộng cho interface con**
+**Using a private method as an extension point for subinterfaces**
 
-Interface con không kế thừa helper private và không thể ghi đè nó để thay đổi cách default method của interface cha hoạt động. Nếu cần hành vi có thể tùy biến, hãy dùng một phương thức public/default phù hợp với hợp đồng.
+Subinterfaces do not inherit private helpers and cannot override them to change how the parent interface's default methods work. If customizable behavior is needed, use a public/default method that fits the contract.
 
-**Khai báo private method không có thân hàm**
+**Declaring a private method without a body**
 
-Private method không thể là abstract. Hãy cung cấp phần thân cho phương thức.
+A private method cannot be abstract. Provide a body for the method.
 
-**Gọi private instance method từ static method**
+**Calling a private instance method from a static method**
 
-Static method không có instance để gọi private instance helper. Nếu logic không cần instance, chuyển helper thành private static method.
+A static method has no instance on which to call a private instance helper. If the logic does not need an instance, turn the helper into a private static method.
 
-## 8. Khả năng tương thích và checklist
+## 8. Compatibility and Checklist
 
-Private method trong interface được hỗ trợ từ Java 9 và tiếp tục là một phần hợp lệ của Java hiện đại. Ví dụ trên dùng các API chuỗi có trong Java 11 trở lên và có thể chạy bằng Java 17+.
+Private methods in interfaces have been supported since Java 9 and remain a valid part of modern Java. The example above uses string APIs available in Java 11 or later and can be run with Java 17+.
 
-Trước khi dùng, kiểm tra:
+Before using them, check:
 
-- Interface cần chia sẻ logic giữa các method nội bộ.
-- Helper không cần được lớp triển khai hoặc interface con gọi.
-- Helper có thân hàm và chọn đúng dạng instance hoặc static.
-- Không kỳ vọng lớp triển khai override helper để thay đổi hành vi của default method.
-- Mức Java source/release của dự án hỗ trợ private method trong interface.
+- The interface needs to share logic among internal methods.
+- The helper does not need to be called by implementing classes or subinterfaces.
+- The helper has a body and uses the right instance or static form.
+- Implementing classes are not expected to override the helper to alter the behavior of default methods.
+- The project's Java source/release level supports private methods in interfaces.
 
-Hãy nhớ: **private method thuộc riêng interface khai báo nó; nó không được kế thừa, không bị override và chỉ giúp tổ chức phần cài đặt bên trong interface.**
+Remember: **a private method belongs exclusively to the interface that declares it; it is not inherited, not overridden, and only helps organize implementation logic inside the interface.**

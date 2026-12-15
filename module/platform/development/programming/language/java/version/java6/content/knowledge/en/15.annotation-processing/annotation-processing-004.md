@@ -1,37 +1,37 @@
-# Annotation processing: Khai báo annotation type, option và source version được hỗ trợ
+# Annotation Processing: Declaring Supported Annotation Types, Options, and Source Version
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **annotation mà mã nguồn sử dụng** (ví dụ `@Marked`) với **metadata trên annotation processor** (ví dụ `@SupportedAnnotationTypes`, `@SupportedOptions`, `@SupportedSourceVersion`).
-- Khai báo chính xác annotation type mà processor xử lý, các option `-Akey=value` mà nó nhận, và phiên bản ngôn ngữ Java tối đa nó hỗ trợ.
-- Hiểu cách `AbstractProcessor` dùng ba annotation metadata để triển khai `getSupportedAnnotationTypes()`, `getSupportedOptions()` và `getSupportedSourceVersion()`.
-- Đọc option trong `ProcessingEnvironment.getOptions()`, phân biệt option **không có giá trị** với option không được cung cấp và biết cách xử lý input sai.
-- Viết, biên dịch và chạy thử một processor với JDK 17+; chỉ định processor **tường minh** để hoạt động nhất quán trên JDK hiện đại, bao gồm JDK 23+.
-- Nhận biết khác biệt giữa `SourceVersion.RELEASE_17`, `SourceVersion.latestSupported()`, `processingEnv.getSourceVersion()` và `javac --release 17`.
+- Distinguish **annotations used by source code** (such as `@Marked`) from **metadata on an annotation processor** (such as `@SupportedAnnotationTypes`, `@SupportedOptions`, and `@SupportedSourceVersion`).
+- Correctly declare the annotation types a processor handles, the `-Akey=value` options it accepts, and the maximum Java language version it supports.
+- Understand how `AbstractProcessor` uses those three metadata annotations to implement `getSupportedAnnotationTypes()`, `getSupportedOptions()`, and `getSupportedSourceVersion()`.
+- Read options via `ProcessingEnvironment.getOptions()`, distinguish an option **without a value** from an omitted option, and handle invalid inputs properly.
+- Write, compile, and run a processor on JDK 17+, specifying the processor **explicitly** so it behaves consistently across modern JDKs, including JDK 23+.
+- Recognize the differences among `SourceVersion.RELEASE_17`, `SourceVersion.latestSupported()`, `processingEnv.getSourceVersion()`, and `javac --release 17`.
 
-**Phạm vi:** Bài thuộc *Annotation processing* của Java. Các API `javax.annotation.processing`, `javax.lang.model`, `javax.tools` và cách đăng ký processor nêu ở đây **vẫn được hỗ trợ trong Java hiện đại**. Không dựa vào việc javac tự động quét processor trên classpath như một giả định mặc định lỗi thời.
+**Scope:** This lesson belongs to Java *Annotation processing*. The `javax.annotation.processing`, `javax.lang.model`, and `javax.tools` APIs and the processor registration approaches covered here **remain supported in modern Java**. Do not rely on `javac` automatically scanning processors on the classpath as an outdated default assumption.
 
-## 1. Bối cảnh: processor khai báo “tôi xử lý cái gì?”
+## 1. Context: A Processor Declares "What Do I Handle?"
 
-Annotation processing là cơ chế cho phép công cụ biên dịch khám phá và chạy các bộ xử lý annotation trên **mô hình mã nguồn**. Processor có thể kiểm tra điều kiện, phát diagnostic hoặc tạo thêm Java source/resource, thường trong lúc javac đang biên dịch.
+Annotation processing is the mechanism that enables compiler tools to discover and run annotation processors over the **source code model**. A processor can check conditions, emit diagnostics, or generate additional Java sources or resources, typically while `javac` is compiling.
 
-Có hai nhóm annotation khác nhau:
+There are two distinct groups of annotations:
 
-1. **Annotation của chương trình đang được biên dịch**, ví dụ `@Marked` trên lớp `Example`. Chúng đại diện cho thông tin mà người viết source muốn cung cấp.
-2. **Annotation khai báo khả năng của processor**, ví dụ `@SupportedAnnotationTypes("demo.Marked")`. Chúng nằm trên lớp kế thừa `AbstractProcessor` và cho công cụ xử lý biết processor này có thể làm việc với annotation nào, nhận option gì và hỗ trợ source version nào.
+1. **Annotations in the program being compiled**, such as `@Marked` on class `Example`. They represent metadata supplied by the source author.
+2. **Annotations declaring a processor's capabilities**, such as `@SupportedAnnotationTypes("demo.Marked")`. They are placed on the subclass extending `AbstractProcessor` and inform the processing tool which annotations the processor handles, which options it accepts, and which source version it supports.
 
 ```text
-Mã nguồn đang biên dịch:
+Source code being compiled:
    @demo.Marked class Example {}
               |
               v
          javac / JSR 269
               |
-              +--> chọn processor qua cấu hình -processor / processor path
+              +--> select processor via -processor / processor path configuration
               |
-              +--> hỏi processor:
+              +--> query processor:
               |       getSupportedAnnotationTypes()
               |       getSupportedOptions()
               |       getSupportedSourceVersion()
@@ -44,63 +44,63 @@ Mã nguồn đang biên dịch:
               +--> Messager / Filer
 ```
 
-Ba thông tin **supported metadata** là một phần hợp đồng `Processor`, không phải “comment” để IDE hiển thị. Nếu khai báo sai, processor có thể không được gọi, bị cảnh báo version hoặc không nhận được những option mong đợi.
+These three pieces of **supported metadata** are part of the `Processor` contract, not "comments" for IDE display. If declared improperly, a processor may never be invoked, may trigger version warnings, or may fail to receive expected options.
 
-**Mục tiêu chính của bài:** khai báo đúng ba phần metadata này, quan sát chúng được API đọc ra và kiểm thử processor thực sự được gọi.
+**Primary goal of this lesson:** declare all three metadata items properly, observe them being read via APIs, and verify that the processor actually executes.
 
-## 2. Ba annotation metadata chuẩn
+## 2. The Three Standard Metadata Annotations
 
-| Annotation đặt trên lớp processor | Dữ liệu khai báo | API đọc tương ứng |
+| Annotation placed on processor class | Declared data | Corresponding API reader |
 | --- | --- | --- |
-| `@SupportedAnnotationTypes({...})` | Tên đầy đủ của annotation types mà processor hỗ trợ | `getSupportedAnnotationTypes()` → `Set<String>` |
-| `@SupportedOptions({...})` | Tên các processor options được hỗ trợ | `getSupportedOptions()` → `Set<String>` |
-| `@SupportedSourceVersion(SourceVersion.RELEASE_17)` | **Phiên bản source cao nhất** processor tuyên bố có thể xử lý | `getSupportedSourceVersion()` → `SourceVersion` |
+| `@SupportedAnnotationTypes({...})` | Fully qualified names of annotation types the processor supports | `getSupportedAnnotationTypes()` → `Set<String>` |
+| `@SupportedOptions({...})` | Names of supported processor options | `getSupportedOptions()` → `Set<String>` |
+| `@SupportedSourceVersion(SourceVersion.RELEASE_17)` | **Highest source version** the processor claims it can handle | `getSupportedSourceVersion()` → `SourceVersion` |
 
-Các annotation trên thuộc package `javax.annotation.processing`. Kiểu `SourceVersion` nằm trong `javax.lang.model`.
+These annotations belong to the `javax.annotation.processing` package. `SourceVersion` resides in `javax.lang.model`.
 
-Cả ba metadata annotation được thiết kế để đặt trên **lớp processor**. Với processor kế thừa `AbstractProcessor`, các getter có implementation mặc định đọc chính annotation này. Nếu thay bằng implementation tự viết của `Processor`, bạn phải tự triển khai các getter theo hợp đồng tương ứng.
+All three metadata annotations are intended to be placed on the **processor class**. For a processor extending `AbstractProcessor`, the default getter implementations read these very annotations. If you write a direct implementation of `Processor` instead, you must implement the getters yourself according to the contract.
 
-Một ví dụ rút gọn:
+A concise example:
 
 ```java
 @SupportedAnnotationTypes("demo.Marked")
 @SupportedOptions({"demo.mode", "demo.audit"})
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
 public final class MarkedProcessor extends AbstractProcessor {
-    // process(...) được triển khai trong ví dụ chạy đầy đủ bên dưới.
+    // process(...) is implemented in the full runnable example below.
 }
 ```
 
-Đây **chỉ là minh họa khai báo**, chưa phải một chương trình hoàn chỉnh; chương trình đầy đủ có đủ import, `process(...)` và lệnh biên dịch tại mục 6.
+This is **only an illustration of the declarations**, not a complete program; the full program with all imports, `process(...)`, and compile commands is in Section 6.
 
-### Thế nào là supported metadata?
+### What Is Supported Metadata?
 
-- **Supported annotation types**: processor quan tâm tới những annotation *nào*.
-- **Supported options**: processor hiểu những cấu hình *nào* được truyền qua javac.
-- **Supported source version**: processor cam kết hiểu mô hình mã nguồn Java tới *phiên bản nào*.
+- **Supported annotation types**: *which* annotations the processor cares about.
+- **Supported options**: *which* configuration options passed via `javac` the processor understands.
+- **Supported source version**: up to *which* Java language version the processor commits to understanding the source model.
 
-Chúng không thay thế `@Target`/`@Retention` của annotation nghiệp vụ, không tự kích hoạt một processor chưa được khai báo với công cụ biên dịch và không bảo đảm processor thực sự triển khai đúng logic.
+They do not replace `@Target`/`@Retention` on domain annotations, do not automatically activate a processor that was not configured with the compiler tool, and do not guarantee the processor's own logic is bug-free.
 
-## 3. Khai báo supported annotation types
+## 3. Declaring Supported Annotation Types
 
-Cú pháp thường dùng:
+Common syntax:
 
 ```java
 @SupportedAnnotationTypes("demo.Marked")
 ```
 
-`"demo.Marked"` là **chuỗi tên đầy đủ (canonical name)** của annotation interface được xử lý, không phải `Marked.class` và cũng không phải tên lớp processor. Trong ví dụ, mã nguồn chứa `@demo.Marked` hoặc dùng `import demo.Marked; @Marked`.
+`"demo.Marked"` is the **canonical name string** of the annotation interface being processed, not `Marked.class` and not the processor class name. In the example, source code uses `@demo.Marked` or `import demo.Marked; @Marked`.
 
-Có một số cách diễn đạt khác theo hợp đồng `Processor`:
+Other valid patterns under the `Processor` contract:
 
-| Chuỗi | Ý nghĩa |
+| String | Meaning |
 | --- | --- |
-| `"demo.Marked"` | Chỉ annotation type cụ thể này. |
-| `"demo.*"` | Những annotation interface có tên đầy đủ bắt đầu bằng `demo.`. |
-| `"*"` | Tất cả annotation types, kể cả tình huống tập annotation rỗng. |
-| `"my.module/demo.Marked"` | Chỉ annotation cụ thể trong named module `my.module` khi môi trường hỗ trợ module. |
+| `"demo.Marked"` | Only this specific annotation type. |
+| `"demo.*"` | Any annotation interface whose canonical name starts with `demo.`. |
+| `"*"` | All annotation types, including cases where the annotation set is empty. |
+| `"my.module/demo.Marked"` | Only the specific annotation in named module `my.module` when the environment supports modules. |
 
-**Không lạm dụng `"*"`** để “cho chắc”. Processor sẽ nhận nhiều trường hợp không liên quan, có thể làm tăng công việc và ảnh hưởng cách các processor khác được gọi nếu nhận claim không hợp lý. Với nhiệm vụ cụ thể, dùng danh sách type tên đầy đủ, có thể mở rộng bằng nhiều chuỗi:
+**Do not overuse `"*"`** "just to be safe." The processor will receive unrelated cases, potentially increasing overhead and affecting how other processors are called if it claims annotations indiscriminately. For targeted tasks, list fully qualified type names, expandable with multiple strings:
 
 ```java
 @SupportedAnnotationTypes({
@@ -109,28 +109,28 @@ Có một số cách diễn đạt khác theo hợp đồng `Processor`:
 })
 ```
 
-Nếu annotation type không trùng với danh sách supported, processor có thể không được gọi cho type đó. Với `AbstractProcessor`, thiếu `@SupportedAnnotationTypes` khiến getter mặc định trả tập rỗng — không phải lời hứa “hỗ trợ hết”.
+If an annotation type does not match the supported list, the processor may not be invoked for that type. With `AbstractProcessor`, omitting `@SupportedAnnotationTypes` causes the default getter to return an empty set—not a promise to "support everything."
 
-**Khác biệt cần nhớ:** `@SupportedAnnotationTypes` đặt **trên processor**. Annotation được xử lý, như `@Marked`, có thể tự khai báo `@Target(ElementType.TYPE)` và `@Retention(RetentionPolicy.SOURCE)`. Đây là metadata khác, có mục đích khác.
+**Key distinction to remember:** `@SupportedAnnotationTypes` goes **on the processor**. The handled annotation, such as `@Marked`, may independently declare `@Target(ElementType.TYPE)` and `@Retention(RetentionPolicy.SOURCE)`. Those are different metadata with a different purpose.
 
-## 4. Khai báo supported options và truyền `-A`
+## 4. Declaring Supported Options and Passing `-A`
 
-Processor có thể cho người sử dụng cấu hình hành vi, ví dụ bật chế độ kiểm tra và ghi log:
+A processor can allow users to configure behavior—for instance, enabling validation mode and audit logging:
 
 ```java
 @SupportedOptions({"demo.mode", "demo.audit"})
 ```
 
-Tên được khai báo ở đây là **key thuần túy**, không gồm tiền tố `-A` và không gồm phần `=value`.
+The names declared here are **bare keys**, without the `-A` prefix and without the `=value` suffix.
 
-Trong javac, có thể truyền:
+With `javac`, you can pass:
 
 ```text
 -Ademo.mode=strict
 -Ademo.audit
 ```
 
-Với các option đó, processor đọc:
+Inside the processor, read them with:
 
 ```java
 String mode = processingEnv.getOptions()
@@ -140,44 +140,44 @@ boolean audit = processingEnv.getOptions()
         .containsKey("demo.audit");
 ```
 
-Theo hợp đồng API, `processingEnv.getOptions()` là `Map<String,String>`. Với option **có key nhưng không có value** (như `-Ademo.audit`), giá trị map ứng với key có thể là `null`; do đó `containsKey("demo.audit")` mới trả lời chắc chắn có bật flag hay không. Chỉ gọi `get("demo.audit") != null` có thể cho kết luận sai.
+Per the API contract, `processingEnv.getOptions()` returns a `Map<String, String>`. For an option passed **with a key but no value** (such as `-Ademo.audit`), the mapped value may be `null`; therefore, `containsKey("demo.audit")` is what reliably answers whether the flag is enabled. Checking only `get("demo.audit") != null` can lead to the wrong conclusion.
 
-| Trường hợp | `containsKey("demo.mode")` | `get("demo.mode")` |
+| Case | `containsKey("demo.mode")` | `get("demo.mode")` |
 | --- | --- | --- |
-| Không truyền option | `false` | `null` |
+| Option omitted | `false` | `null` |
 | `-Ademo.mode=strict` | `true` | `"strict"` |
 | `-Ademo.mode` | `true` | `null` |
-| `-Ademo.mode=` | `true` | Thường là chuỗi rỗng, tùy công cụ/triển khai |
+| `-Ademo.mode=` | `true` | Usually empty string, depending on tool/implementation |
 
-**Khai báo option được hỗ trợ không tự kiểm tra giá trị.** Nếu `demo.mode` chỉ chấp nhận `strict` hoặc `normal`, processor phải tự kiểm tra và phát `Diagnostic.Kind.ERROR` khi giá trị ngoài danh sách. Một tên option lạ có thể làm javac cảnh báo “unrecognized processor option”, nhưng không nên xem việc cảnh báo đó thay thế validation nghiệp vụ.
+**Declaring a supported option does not automatically validate its value.** If `demo.mode` only accepts `strict` or `normal`, the processor must validate it explicitly and emit `Diagnostic.Kind.ERROR` for unsupported values. An unrecognized option name may cause `javac` to emit an "unrecognized processor option" warning, but you should not treat that warning as a substitute for domain validation.
 
-Theo `Processor.getSupportedOptions()`, mỗi tên option phải là chuỗi các định danh hợp lệ phân tách bằng dấu chấm. `demo.mode` hợp lệ; tên chứa dấu gạch ngang như `demo-mode` không tuân theo dạng này.
+According to `Processor.getSupportedOptions()`, each option name must be a dot-separated sequence of valid identifiers. `demo.mode` is valid; a hyphenated name like `demo-mode` does not conform to this format.
 
-## 5. Khai báo source version được hỗ trợ
+## 5. Declaring the Supported Source Version
 
-Ví dụ cố định Java 17:
+Example pinned to Java 17:
 
 ```java
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
 ```
 
-Nghĩa là processor tuyên bố phiên bản source **cao nhất đã hỗ trợ** là Java 17. Đây không phải “phiên bản Java tối thiểu để chạy processor” và không thay thế các options của compiler.
+This means the processor declares its **highest supported source version** is Java 17. It does not mean "minimum Java version required to run the processor," and it does not replace compiler options.
 
-Có ba khái niệm dễ nhầm:
+Three concepts that are easily confused:
 
-| Giá trị | Câu hỏi được trả lời |
+| Value | Question Answered |
 | --- | --- |
-| `processor.getSupportedSourceVersion()` | Processor này *tuyên bố xử lý tới Java language level nào*? |
-| `processingEnv.getSourceVersion()` | Lượt annotation processing hiện tại *đang được cấu hình cho source version nào*? |
-| `SourceVersion.latestSupported()` | Runtime/model API hiện tại *hỗ trợ đầy đủ source version nào*? |
+| `processor.getSupportedSourceVersion()` | *Up to which Java language level* does this processor claim to handle? |
+| `processingEnv.getSourceVersion()` | *Which source version* is the current annotation processing run configured for? |
+| `SourceVersion.latestSupported()` | *Which source version* does the current runtime/model API fully support? |
 
-Nếu chạy `javac --release 17 ...` trên JDK 24, processor khai báo `RELEASE_17` và compiler xử lý source Java 17 là nhất quán. `RELEASE_17` không được tự cập nhật thành phiên bản JDK host.
+If you run `javac --release 17 ...` on JDK 24, a processor declaring `RELEASE_17` and the compiler targeting Java 17 source are consistent. `RELEASE_17` does not automatically update to the host JDK version.
 
-Nếu build thay thành `--release 21` nhưng processor vẫn khai báo `RELEASE_17`, javac có thể phát **cảnh báo processor hỗ trợ source version thấp hơn source đang biên dịch**. Đây là dấu hiệu cần kiểm tra khả năng tương thích, không phải lý do nên tắt mọi cảnh báo.
+If the build changes to `--release 21` while the processor still declares `RELEASE_17`, `javac` may emit a **warning that the processor supports a source version lower than the source being compiled**. This is a prompt to verify compatibility, not a reason to suppress all warnings.
 
-### Cố định version hay chọn version động?
+### Fixed Version vs. Dynamic Version Selection
 
-**Cách cố định:**
+**Fixed approach:**
 
 ```java
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
@@ -186,9 +186,9 @@ public final class MarkedProcessor extends AbstractProcessor {
 }
 ```
 
-Ưu điểm: hợp đồng rõ ràng và compiler cảnh báo khi ứng dụng nâng source level mà processor chưa được chứng nhận tương thích. Nhược điểm: khi nâng target Java, đội phát triển phải kiểm thử processor và cập nhật metadata nếu thích hợp.
+Advantage: the contract is explicit and the compiler warns when the application raises its source level before the processor is certified compatible. Drawback: when upgrading the Java target, the team must test the processor and update its metadata accordingly.
 
-**Cách động** (khi processor thực sự hỗ trợ mô hình source do JDK hiện hành cung cấp):
+**Dynamic approach** (when the processor genuinely supports the source model provided by the current JDK):
 
 ```java
 @Override
@@ -197,29 +197,29 @@ public SourceVersion getSupportedSourceVersion() {
 }
 ```
 
-Đây là **đoạn minh họa thay thế**, không nên đặt cùng `@SupportedSourceVersion(RELEASE_17)` rồi hy vọng annotation vẫn quyết định; getter được override sẽ là giá trị thực trả ra. `latestSupported()` trả phiên bản được môi trường thực thi hỗ trợ đầy đủ, không có nghĩa processor của bạn tự nhiên hiểu mọi cú pháp mới. **Chỉ dùng cách động nếu logic processor đã được thiết kế và kiểm thử cho các bản Java mới.**
+This is an **alternative snippet**—do not place it alongside `@SupportedSourceVersion(RELEASE_17)` expecting the annotation to take precedence; the overridden getter supplies the actual returned value. `latestSupported()` returns the version fully supported by the execution environment, which does not automatically mean your processor understands every new language construct. **Only use the dynamic approach if the processor logic is designed and tested for newer Java releases.**
 
-Để nhận biết source level của một lượt xử lý hiện tại:
+To inspect the source level of the current processing run:
 
 ```java
 SourceVersion currentSource = processingEnv.getSourceVersion();
 ```
 
-Lời gọi này chỉ dùng khi processor đã được công cụ khởi tạo bằng `init(...)`, vì `processingEnv` do `AbstractProcessor` thiết lập. Đọc `processingEnv` ngay trong constructor chưa đúng vòng đời.
+Only call this after the processor has been initialized by the tool via `init(...)`, because `processingEnv` is set by `AbstractProcessor`. Reading `processingEnv` inside the constructor violates the lifecycle.
 
-**Đặc biệt:** `--release 17` là option của compiler để biên dịch *source mục tiêu* theo Java 17. `@SupportedSourceVersion(RELEASE_17)` là metadata của *processor*. Dùng cả hai phù hợp giúp demo tránh cảnh báo version không cần thiết; không đánh đồng chúng.
+**Specifically:** `--release 17` is a compiler option for compiling the *target sources* as Java 17. `@SupportedSourceVersion(RELEASE_17)` is metadata of the *processor*. Aligning both keeps the demo free of unnecessary version warnings; do not conflate them.
 
-## 6. Ví dụ Java 17+ chạy đầy đủ: annotation, processor, option và kiểm tra metadata
+## 6. Complete Runnable Java 17+ Example: Annotation, Processor, Options, and Metadata Inspection
 
-Ta xây ví dụ gồm:
+We will build an example containing:
 
-- `demo.Marked`: annotation trong source code.
-- `demo.Example`: lớp được gắn `@Marked`.
-- `demo.processor.MarkedProcessor`: annotation processor nhận annotation type `demo.Marked`, hai option `demo.mode` và `demo.audit`, source version `RELEASE_17`.
-- `demo.processor.MetadataCheck`: chương trình Java đọc trực tiếp ba getter để chứng minh metadata.
-- Processor tạo file kiểm tra `processor-proof.txt` bằng `Filer`; nội dung file cho biết đã xử lý lớp nào và option có được nhận hay không.
+- `demo.Marked`: the annotation used in source code.
+- `demo.Example`: a class annotated with `@Marked`.
+- `demo.processor.MarkedProcessor`: an annotation processor accepting annotation type `demo.Marked`, two options `demo.mode` and `demo.audit`, and source version `RELEASE_17`.
+- `demo.processor.MetadataCheck`: a Java program that directly reads the three getters to prove the metadata.
+- The processor creates a verification file `processor-proof.txt` via `Filer`, recording which class was processed and whether the options were received.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Structure
 
 ```text
 annotation-demo/
@@ -233,13 +233,13 @@ annotation-demo/
 │       ├── Marked.java
 │       └── Example.java
 └── out/
-    ├── processor/      (được tạo khi build)
-    └── classes/        (được tạo khi build)
+    ├── processor/      (created during build)
+    └── classes/        (created during build)
 ```
 
-Lưu file đúng tên package/public class. Khi bắt đầu, `out` có thể chưa tồn tại; tạo hai thư mục đầu ra như lệnh phía dưới.
+Save each file matching its exact package and public class name. Initially `out` may not exist; create the two output directories using the commands below.
 
-### 6.2. Annotation trong source: `src/demo/Marked.java`
+### 6.2. Source Annotation: `src/demo/Marked.java`
 
 ```java
 package demo;
@@ -254,11 +254,11 @@ import java.lang.annotation.Target;
 public @interface Marked {}
 ```
 
-`@Target(ElementType.TYPE)` giới hạn chỗ áp dụng annotation này cho những declaration kiểu thích hợp, ví dụ class. `@Retention(RetentionPolicy.SOURCE)` cho biết annotation phục vụ kiểm tra/biên dịch và không cần giữ trong bytecode để reflection runtime tìm thấy.
+`@Target(ElementType.TYPE)` restricts where this annotation can be applied to appropriate type declarations, such as classes. `@Retention(RetentionPolicy.SOURCE)` indicates the annotation is used for compile-time checks/processing and does not need to be retained in bytecode for runtime reflection.
 
-**Đây không phải `@SupportedAnnotationTypes`**: `@Marked` nằm trên các declaration của người dùng; còn `@SupportedAnnotationTypes` nằm trên processor và cho javac biết processor đó xử lý `@Marked`.
+**This is not `@SupportedAnnotationTypes`**: `@Marked` goes on user declarations; `@SupportedAnnotationTypes` goes on the processor and tells `javac` that the processor handles `@Marked`.
 
-### 6.3. Mã sử dụng annotation: `src/demo/Example.java`
+### 6.3. Code Using the Annotation: `src/demo/Example.java`
 
 ```java
 package demo;
@@ -267,9 +267,9 @@ package demo;
 public class Example {}
 ```
 
-`Example` có một annotation. Khi javac nhận source này và processor được cấu hình, `MarkedProcessor` có thể tìm `Example` qua `roundEnv.getElementsAnnotatedWith(...)`.
+`Example` bears one annotation. When `javac` receives this source with the processor configured, `MarkedProcessor` finds `Example` via `roundEnv.getElementsAnnotatedWith(...)`.
 
-### 6.4. Processor đầy đủ: `processor/demo/processor/MarkedProcessor.java`
+### 6.4. Full Processor: `processor/demo/processor/MarkedProcessor.java`
 
 ```java
 package demo.processor;
@@ -332,21 +332,21 @@ public final class MarkedProcessor extends AbstractProcessor {
 }
 ```
 
-Đọc những dòng quyết định:
+Key lines explained:
 
-1. Ba annotation `@Supported...` công bố **supported metadata** của processor.
-2. Lớp kế thừa `AbstractProcessor` để dùng các getter mặc định và `processingEnv`.
-3. `process(...)` nhận tập các `TypeElement` annotation mà compiler quyết định cung cấp trong một round và `RoundEnvironment` chứa những phần tử tương ứng.
-4. `roundEnv.processingOver()` cho biết vòng xử lý cuối; demo không tạo thêm resource ở vòng cuối.
-5. `getOptions()` lấy hai option. `demo.audit` được phát hiện bằng `containsKey` nên hoạt động kể cả khi truyền flag không có value.
-6. `getElementsAnnotatedWith(annotation)` truy cập các declaration có annotation tương ứng; trong demo là `Example`.
-7. `Filer.createResource(StandardLocation.CLASS_OUTPUT, ... )` ghi một file **báo cáo** vào output của compiler. Đây là hiệu ứng kiểm chứng processor đã chạy, không phải hành vi bắt buộc của mọi annotation processor.
-8. `Messager.printMessage(ERROR,...)` chuyển lỗi ghi resource thành diagnostic compilation thay vì nuốt ngoại lệ.
-9. `return true` báo cho infrastructure rằng processor **đã claim** các annotation types được nhận trong lượt xử lý; không tự làm các processor khác chạy hay tự bỏ qua lỗi compile.
+1. The three `@Supported...` annotations publish the processor's **supported metadata**.
+2. The class extends `AbstractProcessor` to use the default getters and `processingEnv`.
+3. `process(...)` receives the set of annotation `TypeElement`s the compiler delivers for the round and a `RoundEnvironment` containing matching elements.
+4. `roundEnv.processingOver()` indicates the final round; the demo creates no extra resources in the final round.
+5. `getOptions()` reads both options. `demo.audit` is detected via `containsKey`, so it works even when passed as a valueless flag.
+6. `getElementsAnnotatedWith(annotation)` retrieves declarations bearing the annotation; in the demo this is `Example`.
+7. `Filer.createResource(StandardLocation.CLASS_OUTPUT, ...)` writes a **report** file to the compiler's class output. This serves as proof that the processor ran, not a mandatory behavior for every annotation processor.
+8. `Messager.printMessage(ERROR, ...)` converts resource-writing failures into compilation diagnostics instead of swallowing exceptions.
+9. `return true` informs the infrastructure that the processor **claims** the annotation types received in this round; it does not by itself cause other processors to run or ignore compile errors.
 
-**Giới hạn có chủ đích của ví dụ:** chỉ có một lớp `@Marked`. Resource `processor-proof.txt` được tạo **một lần** cho mục tiêu minh họa. Khi xây processor hỗ trợ hàng chục phần tử, cần tổng hợp dữ liệu và phát file đúng một lần, đồng thời lưu ý `Filer` không cho tạo lại cùng một file trong cùng lượt processing. `generated` ngăn tạo lại ở round sau; ứng dụng production cũng phải tránh ghi trùng giữa nhiều phần tử trong **cùng round**.
+**Intentional limitation of this example:** there is only one `@Marked` class. `processor-proof.txt` is created **once** for demonstration purposes. When building a processor supporting dozens of elements, aggregate data and emit the file once, keeping in mind that `Filer` forbids recreating the same file within one processing run. `generated` prevents recreation in a later round; production applications must also avoid duplicate writes across multiple elements in the **same round**.
 
-### 6.5. Chương trình đọc metadata: `processor/demo/processor/MetadataCheck.java`
+### 6.5. Program Reading Metadata: `processor/demo/processor/MetadataCheck.java`
 
 ```java
 package demo.processor;
@@ -366,13 +366,13 @@ public final class MetadataCheck {
 }
 ```
 
-Chương trình này **chỉ đọc metadata**, không tự thực hiện annotation processing. Việc khởi tạo `MarkedProcessor` chỉ để gọi ba getter hợp lệ trong trường hợp này; `process(...)` cần được javac khởi tạo processor bằng `init(...)` và cung cấp rounds.
+This program **only reads metadata**; it does not perform annotation processing itself. Instantiating `MarkedProcessor` directly is valid for calling these three getters here; `process(...)` requires `javac` to initialize the processor via `init(...)` and supply rounds.
 
-`TreeSet` sắp xếp option names để output ổn định, vì `Set` nói chung không bảo đảm thứ tự.
+`TreeSet` sorts option names for deterministic output, since `Set` does not generally guarantee iteration order.
 
-### 6.6. Build và chạy trên Windows PowerShell
+### 6.6. Building and Running on Windows PowerShell
 
-Từ thư mục gốc `annotation-demo`, chạy:
+From the `annotation-demo` root directory, run:
 
 ```powershell
 New-Item -ItemType Directory -Force out\processor, out\classes | Out-Null
@@ -386,9 +386,9 @@ Get-Content out\classes\processor-proof.txt
 Test-Path out\classes\demo\Example.class
 ```
 
-**Lưu ý PowerShell:** Các tham số bắt đầu `-A` được đặt trong dấu nháy đơn như `'-Ademo.mode=strict'` để được chuyển thành **một argument nguyên vẹn** đến `javac`. Trên một số cách gọi PowerShell/Windows native commands, bỏ dấu nháy có thể làm tham số bị tách không như mong muốn.
+**PowerShell note:** Arguments starting with `-A` are enclosed in single quotes such as `'-Ademo.mode=strict'` so they are passed as **a single intact argument** to `javac`. In some PowerShell/Windows native command invocations, omitting quotes can split the argument unexpectedly.
 
-### 6.7. Lệnh tương đương trên Linux/macOS
+### 6.7. Equivalent Commands on Linux/macOS
 
 ```bash
 mkdir -p out/processor out/classes
@@ -410,11 +410,11 @@ cat out/classes/processor-proof.txt
 test -f out/classes/demo/Example.class && echo class.exists=true
 ```
 
-Cả hai đường lệnh đều **chủ động nêu tên processor**. `-processorpath out/processor` chứa `MarkedProcessor.class`; `-processor demo.processor.MarkedProcessor` chọn đúng processor. Vì đã cấu hình tường minh, ví dụ không phụ thuộc vào việc javac có tự scan processor trên classpath hay không.
+Both command sequences **explicitly name the processor**. `-processorpath out/processor` holds `MarkedProcessor.class`; `-processor demo.processor.MarkedProcessor` selects that exact processor. Because it is explicitly configured, the example does not depend on whether `javac` automatically scans processors on the classpath.
 
-### 6.8. Kết quả đã xác minh với JDK 24
+### 6.8. Output Verified with JDK 24
 
-Ba dòng `MetadataCheck`:
+The three lines from `MetadataCheck`:
 
 ```text
 annotations=[demo.Marked]
@@ -422,7 +422,7 @@ options=[demo.audit, demo.mode]
 source=RELEASE_17
 ```
 
-Nội dung `out/classes/processor-proof.txt`:
+Contents of `out/classes/processor-proof.txt`:
 
 ```text
 type=Example
@@ -430,48 +430,48 @@ mode=strict
 audit=true
 ```
 
-Lệnh kiểm tra class cho kết quả `True` trong PowerShell hoặc `class.exists=true` ở lệnh `bash` phía trên.
+The class existence check returns `True` in PowerShell or `class.exists=true` in the `bash` command above.
 
-Những kết quả này chứng minh **cả ba phần metadata** được đọc đúng và processor **đã thực sự được chạy**. Tệp `Example.class` được tạo vì lệnh dùng phương án annotation processing **và biên dịch** — không phải `-proc:only`.
+These outputs confirm that **all three metadata components** are read properly and that the processor **actually executed**. `Example.class` is produced because the command performs annotation processing **and compilation**—not `-proc:only`.
 
-Không có thông báo tùy ý hoặc vị trí dòng/cột nào được dùng làm điều kiện dự đoán stdout. Mã `MetadataCheck`, tên resource và nội dung do processor ghi được kiểm tra thực tế; tài liệu không phụ thuộc vào text compiler warning có thể khác giữa JDK.
+No arbitrary compiler warnings or line/column positions are used to predict stdout. `MetadataCheck` output, the resource name, and the content written by the processor are verified directly; the documentation does not rely on compiler warning wording that may vary across JDK versions.
 
-## 7. Cách javac phát hiện và kích hoạt processor trong Java hiện đại
+## 7. How javac Discovers and Activates Processors in Modern Java
 
-Từ JDK 23, javac **không tự thực hiện annotation processing chỉ vì tình cờ thấy processor trên classpath** mà không có cấu hình kích hoạt phù hợp. Cơ chế cũ từng dễ tạo ra những build không lường trước; với hệ thống mới hãy chọn processor và processor path rõ ràng.
+Starting in JDK 23, `javac` **does not automatically run annotation processors simply because they happen to be present on the classpath** without explicit activation configuration. The old behavior could easily cause unintended builds; with modern toolchains, select processors and processor paths explicitly.
 
-Các lựa chọn cần biết:
+Options to know:
 
-| Lựa chọn javac | Tác dụng |
+| `javac` Option | Effect |
 | --- | --- |
-| `-processor demo.processor.MarkedProcessor` | Chọn trực tiếp processor cần chạy. |
-| `-processorpath out/processor` / `--processor-path out/processor` | Chỉ ra nơi tìm processor trong mô hình classpath. |
-| `--processor-module-path <path>` | Nơi tìm processor trong mô hình module khi sử dụng JPMS thích hợp. |
-| `-proc:only` | Chỉ chạy annotation processing, không thực hiện giai đoạn biên dịch thành class file sau đó. |
-| `-proc:full` | Thực hiện annotation processing và biên dịch. |
-| `-proc:none` | Không chạy annotation processing. |
-| `-Akey=value` / `-Aflag` | Truyền processor-specific options. |
+| `-processor demo.processor.MarkedProcessor` | Directly select the processor to run. |
+| `-processorpath out/processor` / `--processor-path out/processor` | Specify where to locate processors in classpath mode. |
+| `--processor-module-path <path>` | Specify where to locate processors in module mode when using JPMS appropriately. |
+| `-proc:only` | Run annotation processing only, without performing the subsequent class compilation phase. |
+| `-proc:full` | Perform annotation processing and compilation. |
+| `-proc:none` | Do not run annotation processing. |
+| `-Akey=value` / `-Aflag` | Pass processor-specific options. |
 
-Trong ví dụ, chỉ định `-processor` là cấu hình explicit để javac biết processor phải chạy, bao gồm trên JDK 23+. `-proc:full` cũng là một lựa chọn tường minh khi bạn muốn processing và compilation, nhưng **không nên chỉ bật discovery một cách rộng rãi** nếu ứng dụng phải kiểm soát chính xác processor nào được phép thực thi. Với mã nguồn và dependency không đáng tin cậy, quyền chạy processor nên được quản lý chặt chẽ.
+In the example, specifying `-processor` is an explicit configuration telling `javac` which processor must run, including on JDK 23+. `-proc:full` is also an explicit choice when you want processing and compilation, yet **you should not enable broad discovery indiscriminately** when an application must strictly control which processors are permitted to execute. With untrusted sources or dependencies, processor execution privileges should be tightly governed.
 
-**Phân biệt khả năng và khám phá:**
+**Distinguishing capability from discovery:**
 
-- `@SupportedAnnotationTypes` **không tự đăng ký** processor với compiler.
-- `-processor ...` chọn processor cụ thể; processor đó khai báo annotation types mà nó xử lý.
-- Khi không chỉ rõ tên processor, công cụ có thể khám phá processor thông qua cơ chế service provider cấu hình đúng, ví dụ `META-INF/services/javax.annotation.processing.Processor` trên processor path. Đây vẫn là một cơ chế hiện hành, nhưng build hiện đại nên chủ động cấu hình processor path hoặc danh sách processor được tin cậy.
-- `@SupportedOptions` chỉ khai báo option được processor nhận; nó không có tác dụng bật annotation processing.
+- `@SupportedAnnotationTypes` **does not register** a processor with the compiler.
+- `-processor ...` selects a concrete processor; that processor declares which annotation types it handles.
+- When processor names are not explicitly listed, the tool may discover processors via a properly configured service provider mechanism, such as `META-INF/services/javax.annotation.processing.Processor` on the processor path. This remains a supported mechanism, though modern builds should explicitly configure processor paths or approved processor lists.
+- `@SupportedOptions` only declares options accepted by the processor; it does not enable annotation processing.
 
-Nếu build dự án Maven/Gradle, dùng cấu hình annotation processor riêng của công cụ build tương ứng, bảo đảm processor classpath tách với dependency runtime khi phù hợp. Không dựa vào giả định mọi plugin build/version sẽ tự quét processor theo cùng một cách.
+When building Maven/Gradle projects, use the build tool's dedicated annotation processor configuration so the processor classpath stays separate from runtime dependencies when appropriate. Do not assume every build plugin/version scans processors identically.
 
-## 8. Option có giá trị, option dạng cờ và xử lý lỗi
+## 8. Valued Options, Flag Options, and Error Handling
 
-Một processor cần dùng option thường nên đưa ra ba quy tắc:
+A processor accepting options should generally follow three rules:
 
-1. **Tên chính xác** và có namespace, ví dụ `demo.mode` thay vì `mode` để tránh va chạm.
-2. **Giá trị có thể nhận** và giá trị mặc định, ví dụ `normal` hoặc `strict`.
-3. **Cách xử lý option sai**, ví dụ phát `Diagnostic.Kind.ERROR` để compiler dừng thay vì im lặng dùng giá trị lạ.
+1. **Exact, namespaced names**, such as `demo.mode` instead of `mode` to prevent collisions.
+2. **Accepted values and defaults**, such as `normal` or `strict`.
+3. **Invalid option handling**, such as emitting `Diagnostic.Kind.ERROR` to stop the compiler rather than silently falling back on an unknown value.
 
-Đoạn minh họa thêm vào `process(...)` để kiểm tra `demo.mode`:
+Snippet to add inside `process(...)` to validate `demo.mode`:
 
 ```java
 String mode = processingEnv.getOptions()
@@ -485,124 +485,124 @@ if (!"normal".equals(mode) && !"strict".equals(mode)) {
 }
 ```
 
-Đây là **đoạn bổ sung**, không phải một lớp chạy độc lập. Thêm nó nếu thực sự cần ràng buộc option; không ghép bản demo nguyên trạng thành một chương trình mới chỉ từ đoạn này.
+This is an **optional extension snippet**, not a standalone runnable class. Add it if you truly need to constrain the option; do not assemble a new program from this snippet alone.
 
-Đối với `-Ademo.audit`, cách đúng để kiểm tra **có truyền cờ hay không** là:
+For `-Ademo.audit`, the proper way to check **whether the flag was passed** is:
 
 ```java
 boolean auditEnabled =
         processingEnv.getOptions().containsKey("demo.audit");
 ```
 
-Nếu chỉ gọi `get("demo.audit")`, bạn có thể nhận `null` trong cả trường hợp không có key lẫn trường hợp key được truyền không có value.
+If you only call `get("demo.audit")`, you will receive `null` both when the key is absent and when the key is passed without a value.
 
-Cũng không được mặc định mọi option javac đều là processor option. Ví dụ `--release 17` và `-d out/classes` là **compiler options**; không phải các key trong `getOptions()`. Chỉ các processor-specific options đi qua hợp đồng `-A`/API tương đương mới nằm trong map.
+Also do not assume every `javac` option is a processor option. For example, `--release 17` and `-d out/classes` are **compiler options**; they are not keys in `getOptions()`. Only processor-specific options passed via `-A` or the equivalent API appear in that map.
 
-## 9. Source version: chính sách nâng Java và kiểm thử tương thích
+## 9. Source Version: Java Upgrade Policy and Compatibility Testing
 
-### 9.1. Vì sao nên khai báo version cụ thể trong library dùng lâu dài?
+### 9.1. Why Declare a Specific Version in Long-Lived Libraries?
 
-Một processor có thể duyệt `TypeElement`, `ExecutableElement`, `AnnotationMirror`, type hierarchy, record component hoặc các construct Java mới. Nếu processor chỉ được kiểm thử với Java 17, khai báo `RELEASE_17` làm giới hạn đó minh bạch.
+A processor may inspect `TypeElement`, `ExecutableElement`, `AnnotationMirror`, type hierarchies, record components, or newer Java constructs. If a processor has only been tested against Java 17, declaring `RELEASE_17` makes that boundary explicit.
 
-Khi ứng dụng nâng compiler/source target lên Java 21, 24 hoặc 27, cần:
+When an application upgrades its compiler/source target to Java 21, 24, or 27, you should:
 
-- Chạy integration tests với source level mới thực sự cần hỗ trợ.
-- Kiểm tra cách xử lý annotation trên các construct mới khi liên quan.
-- Cập nhật `@SupportedSourceVersion` **sau khi kiểm chứng** processor tương thích, hoặc override getter với chiến lược được kiểm soát.
-- Phân biệt JDK **chạy processor** với source/bytecode **mà compiler tạo cho ứng dụng**.
+- Run integration tests with the new source level you actually need to support.
+- Verify how annotations on new language constructs are handled where relevant.
+- Update `@SupportedSourceVersion` **after verifying** processor compatibility, or override the getter with a controlled strategy.
+- Distinguish the JDK **running the processor** from the source/bytecode level **the compiler targets for the application**.
 
-### 9.2. `SourceVersion.latestSupported()` không phải lời hứa tự động
+### 9.2. `SourceVersion.latestSupported()` Is Not an Automatic Guarantee
 
-`SourceVersion.latestSupported()` là API hiện hành, trả source version được execution environment hỗ trợ đầy đủ. Override getter để trả giá trị này là hợp lệ **khi processor thật sự xử lý đúng mô hình ngôn ngữ mới**.
+`SourceVersion.latestSupported()` is a current API returning the source version fully supported by the execution environment. Overriding the getter to return it is valid **when the processor genuinely handles newer language models correctly**.
 
-Nếu processor phụ thuộc cấu trúc AST đặc thù hoặc giả định cú pháp Java 17, việc luôn báo `latestSupported()` có thể **che mất cảnh báo tương thích**. Đừng dùng nó chỉ để “hết warning”. Ngược lại, processor chỉ tìm annotation trên types qua các API chuẩn rất ổn định có thể phù hợp với chiến lược hỗ trợ rộng hơn — nhưng vẫn phải kiểm thử.
+If a processor relies on specific AST patterns or assumes Java 17 syntax, always returning `latestSupported()` can **suppress compatibility warnings**. Do not use it merely to "silence warnings." Conversely, a processor that inspects annotations on types using very stable standard APIs may suit a broader support strategy—but still requires testing.
 
-### 9.3. Vì sao `processingEnv.getSourceVersion()` lại khác?
+### 9.3. Why Is `processingEnv.getSourceVersion()` Different?
 
-`@SupportedSourceVersion` là **khả năng công bố của processor**. `processingEnv.getSourceVersion()` là **môi trường lượt biên dịch đang xử lý**. Processor có thể so sánh hai giá trị để chọn nhánh xử lý, phát cảnh báo hoặc kiểm tra các tính năng yêu cầu source version tối thiểu.
+`@SupportedSourceVersion` is the **processor's declared capability**. `processingEnv.getSourceVersion()` is the **configured source version of the current compilation run**. A processor can compare the two to select processing branches, emit warnings, or verify minimum source version requirements for features.
 
-Trong named module, các lớp xử lý annotation nằm ở module chuẩn `java.compiler`. Nếu một processor được đóng gói như named module thì cấu hình service provider/module path khác với ví dụ classpath, nhưng ba metadata getter của `Processor` vẫn mang ý nghĩa tương tự.
+In named modules, annotation processing classes live in the standard `java.compiler` module. If a processor is packaged as a named module, its service provider and module path configuration differ from the classpath example, but the three metadata getters on `Processor` carry the same semantics.
 
-## 10. Rounds, claim và vòng đời của processor
+## 10. Rounds, Claiming, and Processor Lifecycle
 
-Compiler có thể gọi `process(...)` qua **nhiều rounds** nếu có tệp source mới được generated. Cần hiểu rõ:
+The compiler may invoke `process(...)` over **multiple rounds** if new source files are generated. Keep in mind:
 
-- Processor được công cụ khởi tạo (`init(ProcessingEnvironment)`), rồi ba getter supported metadata được hỏi trong quy trình xử lý; không phải mỗi lần `process(...)` đều tạo một instance mới.
-- `roundEnv.getElementsAnnotatedWith(...)` cung cấp elements liên quan đến annotation trong round.
-- `roundEnv.processingOver()` cho biết vòng cuối; thông thường không tạo thêm source/file mới ở vòng này.
-- `return true` thể hiện processor **claim** các annotation types mà nó xử lý trong round; `false` để chúng không được claim, cho phép các processor khác tiếp tục xử lý theo quy trình.
-- `Filer` giữ nguyên tắc tạo file có tên duy nhất; không gọi `createResource(...)` nhiều lần cho cùng một file trong một run.
+- The processor is instantiated and initialized (`init(ProcessingEnvironment)`), and its three supported metadata getters are queried by the processing infrastructure; a new instance is not created for each `process(...)` call.
+- `roundEnv.getElementsAnnotatedWith(...)` supplies elements relevant to annotations in the current round.
+- `roundEnv.processingOver()` indicates the final round; normally no new sources or files should be created in this round.
+- Returning `true` indicates the processor **claims** the annotation types it handled in the round; `false` leaves them unclaimed so other processors may still process them.
+- `Filer` enforces unique file creation; do not call `createResource(...)` multiple times for the same file within one run.
 
-Mẫu demo có một lớp `@Marked` và một report; nó không phải framework tổng hợp nhiều annotation. Khi mở rộng, hãy lưu state thích hợp qua các rounds, gom những elements cần xử lý và ghi resource/generate source đúng một lần theo vòng đời phù hợp.
+The demo has one `@Marked` class and one report; it is not an aggregating multi-annotation framework. When scaling up, store appropriate state across rounds, collect elements to process, and write resources or generated sources once at the appropriate lifecycle point.
 
-Không dùng `process(...)` để chạy những thao tác tùy ý vào runtime ứng dụng. Đây là giai đoạn **compiler time**, có thể làm tăng thời gian biên dịch và sinh file mà công cụ build phải quản lý.
+Do not use `process(...)` to execute arbitrary application runtime logic. This is **compile time**; it can slow down builds and create files that build tools must manage.
 
-## 11. Những lỗi hay gặp và cách xử lý
+## 11. Common Mistakes and How to Fix Them
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng sửa |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| Processor không được gọi | Chưa chọn/khám phá processor hoặc processor path sai. | Dùng `-processor <fqcn>` và `-processorpath <path>`, xác nhận file `.class` của processor tồn tại. |
-| `process(...)` không nhận `@Marked` | `@SupportedAnnotationTypes` khai báo sai tên, ví dụ chỉ `"Marked"` khi type là `demo.Marked`. | Dùng tên annotation canonical, có package đúng. |
-| Không nhận `demo.mode` | Quên `-A` hoặc sai key. | Truyền `-Ademo.mode=strict`, khai báo `@SupportedOptions("demo.mode")` và đọc `getOptions()`. |
-| Cờ `-Ademo.audit` bị coi là tắt | `get("demo.audit")` trả `null` dù key được truyền không có value. | Dùng `containsKey("demo.audit")`. |
-| javac cảnh báo unrecognized processor option | Key chưa được processor nào khai báo hỗ trợ, hoặc nhập sai tên. | Kiểm tra danh sách trong `@SupportedOptions`. |
-| javac cảnh báo supported source version thấp | Processor khai báo `RELEASE_17` nhưng compiler xử lý source version mới hơn. | Kiểm thử rồi cập nhật version hỗ trợ; không tắt cảnh báo vô điều kiện. |
-| Không có `processor-proof.txt` | Processor chưa chạy, không tìm thấy annotation, hoặc không có permission/output location phù hợp. | Kiểm tra `-processor`, supported types, `-d` và diagnostics. |
-| Có report nhưng không có `Example.class` | Biên dịch dùng `-proc:only` hoặc lỗi trong các giai đoạn compile khác. | Dùng processing + compile, xem status và diagnostics; không suy ra class phải có sau `-proc:only`. |
-| `FilerException` hoặc lỗi tạo resource trùng | Tạo cùng tên file nhiều lần qua elements/rounds. | Gộp dữ liệu, chỉ tạo resource một lần. |
-| `processingEnv` chưa có dữ liệu | Truy cập từ constructor hoặc tự gọi `process` trước khi `init`. | Để compiler quản lý lifecycle hoặc chủ động `init` theo API nếu viết harness thích hợp. |
+| Processor is not invoked | Processor not selected/discovered or wrong processor path. | Pass `-processor <fqcn>` and `-processorpath <path>`, verifying processor `.class` files exist. |
+| `process(...)` does not receive `@Marked` | Wrong name in `@SupportedAnnotationTypes`, e.g., `"Marked"` when the type is `demo.Marked`. | Use the canonical annotation name with the exact package. |
+| `demo.mode` is not received | Forgot `-A` or typo in key. | Pass `-Ademo.mode=strict`, declare `@SupportedOptions("demo.mode")`, and read `getOptions()`. |
+| Flag `-Ademo.audit` treated as disabled | `get("demo.audit")` returns `null` even when the key is passed without a value. | Use `containsKey("demo.audit")`. |
+| `javac` warns about unrecognized processor option | Key not declared as supported by any processor, or misspelled. | Check the list in `@SupportedOptions`. |
+| `javac` warns about low supported source version | Processor declares `RELEASE_17` while compiler processes a newer source version. | Test and then update the supported version; do not blindly suppress warnings. |
+| `processor-proof.txt` is missing | Processor did not run, found no annotations, or lacked permissions/valid output location. | Check `-processor`, supported types, `-d`, and diagnostics. |
+| Report exists but `Example.class` is missing | Compilation used `-proc:only` or failed in another compilation phase. | Run processing + compilation; inspect exit status and diagnostics; do not expect `.class` after `-proc:only`. |
+| `FilerException` or duplicate resource error | Created the same file name multiple times across elements or rounds. | Aggregate data and create the resource once. |
+| `processingEnv` is uninitialized | Accessed in constructor or `process` called manually before `init`. | Let the compiler manage the lifecycle or explicitly call `init` in an appropriate test harness. |
 
-## 12. Checklist sử dụng trong dự án thật
+## 12. Production Project Checklist
 
-1. **Xác định annotation type:** package và canonical name đầy đủ của annotation mà processor sẽ xử lý.
-2. **Đặt `@SupportedAnnotationTypes` trên processor**, không nhầm với `@Target`/`@Retention` đặt trên annotation nghiệp vụ.
-3. **Khai báo đúng `@SupportedOptions`**, chỉ gồm key; document cách truyền `-Akey=value` hoặc `-Aflag`, validate các giá trị có ý nghĩa.
-4. **Khai báo version thực sự được kiểm thử** bằng `@SupportedSourceVersion` hoặc override `getSupportedSourceVersion()` có chủ đích.
-5. **Chọn processor tường minh:** cấu hình `-processor` / processor path hoặc cấu hình build tool phù hợp, không dựa vào discovery ngầm.
-6. **Phân biệt `--release` và supported source version:** một bên là target của compiler, một bên là khả năng processor công bố.
-7. **Kiểm thử metadata và hành vi:** gọi getters trực tiếp rồi biên dịch source có annotation, xác nhận output/diagnostics.
-8. **Quản lý rounds và file generation:** tránh ghi lại cùng resource nhiều lần.
-9. **Đóng gói đúng vị trí:** processor nằm trong dependency dành cho compiler, không đưa vào runtime classpath của ứng dụng nếu không cần.
-10. **An toàn:** annotation processors là mã Java **có thể chạy trong quá trình build**. Chỉ cho compiler dùng processor đã tin cậy; cô lập build với code/dependency không đáng tin khi có yêu cầu bảo mật.
+1. **Identify annotation types:** exact package and canonical name of annotations the processor will handle.
+2. **Place `@SupportedAnnotationTypes` on the processor**, not confusing it with `@Target`/`@Retention` on domain annotations.
+3. **Declare `@SupportedOptions` accurately**, keys only; document how to pass `-Akey=value` or `-Aflag`, and validate meaningful values.
+4. **Declare only versions actually tested** via `@SupportedSourceVersion` or a deliberate `getSupportedSourceVersion()` override.
+5. **Select processors explicitly:** configure `-processor` / processor path or appropriate build tool configuration rather than relying on implicit discovery.
+6. **Distinguish `--release` from supported source version:** one is the compiler's target; the other is the processor's declared capability.
+7. **Test metadata and behavior:** invoke getters directly and compile annotated sources, verifying outputs and diagnostics.
+8. **Manage rounds and file generation:** avoid writing the same resource multiple times.
+9. **Package in the right scope:** keep processors in compiler-only dependencies, out of the application's runtime classpath when unnecessary.
+10. **Security:** annotation processors are Java code **that executes during the build**. Only allow trusted processors; isolate builds with untrusted code or dependencies when security policies require it.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** `@SupportedAnnotationTypes("demo.Marked")` nên đặt trên `demo.Marked` hay lớp `MarkedProcessor`?
+**Question 1.** Should `@SupportedAnnotationTypes("demo.Marked")` be placed on `demo.Marked` or on the `MarkedProcessor` class?
 
-**Đáp:** Trên `MarkedProcessor`. `demo.Marked` là annotation được dùng trong source; metadata `@SupportedAnnotationTypes` khai báo processor hỗ trợ type nào.
+**Answer:** On `MarkedProcessor`. `demo.Marked` is the annotation used in source code; `@SupportedAnnotationTypes` metadata declares which types the processor handles.
 
-**Câu 2.** Trên processor có `@SupportedOptions("demo.mode")`. Để bật chế độ strict khi chạy javac, truyền gì?
+**Question 2.** A processor declares `@SupportedOptions("demo.mode")`. What should be passed to `javac` to enable strict mode?
 
-**Đáp:** `-Ademo.mode=strict`. Trong processor đọc `processingEnv.getOptions().get("demo.mode")` và kiểm tra giá trị. Không thêm tiền tố `-A` vào tên trong `@SupportedOptions`.
+**Answer:** `-Ademo.mode=strict`. Inside the processor, read `processingEnv.getOptions().get("demo.mode")` and validate the value. Do not include the `-A` prefix in `@SupportedOptions`.
 
-**Câu 3.** Vì sao `getOptions().get("demo.audit") == null` không chứng minh flag không được truyền?
+**Question 3.** Why doesn't `getOptions().get("demo.audit") == null` prove the flag was not passed?
 
-**Đáp:** Option có thể được truyền chỉ với key (`-Ademo.audit`) và value `null`. Dùng `containsKey(...)` để phân biệt không có key với key có mặt nhưng không có value.
+**Answer:** An option can be passed with a key only (`-Ademo.audit`), yielding a `null` value. Use `containsKey(...)` to distinguish an absent key from a present key with no value.
 
-**Câu 4.** `@SupportedSourceVersion(RELEASE_17)` nói rằng processor chỉ chạy trên JDK 17?
+**Question 4.** Does `@SupportedSourceVersion(RELEASE_17)` mean the processor can only run on JDK 17?
 
-**Đáp:** Không. Nó nói **source version cao nhất được processor công bố hỗ trợ** là Java 17, không phải yêu cầu phiên bản JVM tối thiểu/tối đa để chạy. Processor vẫn có thể chạy trên JDK 24 để xử lý source `--release 17`.
+**Answer:** No. It states that the **highest source version the processor claims to support** is Java 17, not a minimum/maximum JVM requirement for running it. The processor can run on JDK 24 while processing `--release 17` sources.
 
-**Câu 5.** Trên JDK hiện đại, chỉ cần chép processor vào classpath là luôn tự chạy?
+**Question 5.** On modern JDKs, is copying a processor onto the classpath enough for it to run automatically?
 
-**Đáp:** Không. Từ JDK 23 cần cấu hình annotation processing tường minh. Ví dụ sử dụng `-processor demo.processor.MarkedProcessor` và `-processorpath out/processor`.
+**Answer:** No. Starting in JDK 23, explicit annotation processing configuration is required. For example, pass `-processor demo.processor.MarkedProcessor` and `-processorpath out/processor`.
 
-**Câu 6.** Vì sao `SourceVersion.latestSupported()` không nên được sử dụng chỉ để “dẹp cảnh báo”?
+**Question 6.** Why shouldn't `SourceVersion.latestSupported()` be used merely to "silence warnings"?
 
-**Đáp:** Nó phản ánh khả năng của execution environment, không tự chứng minh processor của bạn tương thích mọi tính năng Java mới. Chỉ công bố version đã được thiết kế/kiểm thử.
+**Answer:** It reflects the capabilities of the execution environment, not proof that your processor is compatible with every new Java feature. Declare only versions that have been designed for and tested.
 
-**Câu 7.** Nếu dùng `-proc:only` thì không thấy `Example.class` có nghĩa processor không chạy?
+**Question 7.** If `-proc:only` is used and `Example.class` is not generated, does that mean the processor failed to run?
 
-**Đáp:** Không. `-proc:only` chủ động không chạy giai đoạn compilation tạo class thông thường. Cần kiểm tra diagnostics hoặc report processor tạo ra và dùng `-proc:full` hay cấu hình explicit compilation nếu muốn có `.class`.
+**Answer:** No. `-proc:only` intentionally skips normal class compilation. Check diagnostics or reports produced by the processor, and use `-proc:full` or explicit compilation configuration when `.class` files are needed.
 
-## Tài liệu đối chiếu chính thức, vẫn còn áp dụng
+## Currently Applicable Official Reference Documentation
 
-- [Java SE 27 — `Processor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html): hợp đồng supported annotation types/options/source version, quy trình `init` và các rounds.
-- [Java SE 26 — `AbstractProcessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): implementation mặc định của ba getter dựa trên `@Supported...`.
-- [Java SE 26 — `SupportedAnnotationTypes`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedAnnotationTypes.html): cú pháp metadata annotation.
-- [Java SE 26 — `SupportedOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedOptions.html): khai báo processor-specific options.
-- [Java SE 26 — `SupportedSourceVersion`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedSourceVersion.html): khai báo source level tối đa.
-- [Java SE 27 — `SourceVersion`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/lang/model/SourceVersion.html): `RELEASE_17`, `latest()` và `latestSupported()`.
-- [Oracle JDK 23 Release Notes — thay đổi kích hoạt annotation processing](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): yêu cầu cấu hình explicit từ JDK 23.
+- [Java SE 27 — `Processor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html): contract for supported annotation types/options/source version, `init`, and rounds.
+- [Java SE 26 — `AbstractProcessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): default implementation of the three getters based on `@Supported...`.
+- [Java SE 26 — `SupportedAnnotationTypes`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedAnnotationTypes.html): metadata annotation syntax.
+- [Java SE 26 — `SupportedOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedOptions.html): declaring processor-specific options.
+- [Java SE 26 — `SupportedSourceVersion`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedSourceVersion.html): declaring maximum source level.
+- [Java SE 27 — `SourceVersion`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/lang/model/SourceVersion.html): `RELEASE_17`, `latest()`, and `latestSupported()`.
+- [Oracle JDK 23 Release Notes — annotation processing activation change](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): requirement for explicit configuration starting in JDK 23.
 
-**Ghi nhớ:** `@SupportedAnnotationTypes` trả lời *annotation nào*, `@SupportedOptions` trả lời *option nào*, và `@SupportedSourceVersion` trả lời *tới Java source version nào*. Khai báo trên processor, đối chiếu qua getter của `AbstractProcessor`, kiểm tra hoạt động bằng source có annotation và luôn cấu hình processor rõ ràng trên JDK hiện đại.
+**Remember:** `@SupportedAnnotationTypes` answers *which annotations*, `@SupportedOptions` answers *which options*, and `@SupportedSourceVersion` answers *up to which Java source version*. Declare them on the processor, verify via `AbstractProcessor` getters, test behavior against annotated sources, and always configure processors explicitly on modern JDKs.

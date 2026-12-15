@@ -1,12 +1,12 @@
-# Phân biệt `@Serial` với việc tự động thay đổi dữ liệu lúc chạy
+# Distinguishing `@Serial` from Automatic Runtime Data Mutation
 
-> **Chủ đề:** Java 14 → *Annotation Serial* → **Phân biệt @Serial với việc tự động thay đổi dữ liệu lúc chạy**. Annotation `java.io.Serial` có từ **Java 14** và vẫn được hỗ trợ trong **Java SE 25**. Nó phục vụ **kiểm tra khai báo khi biên dịch**, không phải một bộ chuyển đổi dữ liệu runtime. Bài sử dụng ví dụ **Java 17+** và cơ chế Java Object Serialization hiện hành, không dựa vào API legacy hay tính năng preview.
+> **Topic:** Java 14 → *Serial Annotation* → **Distinguishing `@Serial` from Automatic Runtime Data Mutation**. The `java.io.Serial` annotation has existed since **Java 14** and remains supported in **Java SE 25**. It serves **compile-time declaration checking**, not a runtime data transformer. This lesson uses **Java 17+** examples and current Java Object Serialization mechanisms, without relying on legacy APIs or preview features.
 
-## 1. Kết luận cốt lõi
+## 1. Core Conclusion
 
-**`@Serial` không tự động mã hóa, làm sạch, chuẩn hóa, lọc, ẩn, đổi kiểu, cập nhật hay thay đổi nội dung object khi ứng dụng chạy.** Nó không tự bật serialization và không làm một phương thức được gọi nếu phương thức ấy sai chữ ký mà giao thức serialization đòi hỏi.
+**`@Serial` does not automatically encrypt, sanitize, normalize, filter, mask, convert types, update, or modify object contents at runtime.** It does not enable serialization on its own, nor does it cause a method to be invoked if that method lacks the signature required by the serialization protocol.
 
-Annotation có khai báo:
+The annotation has the declaration:
 
 ~~~java
 @Target({ElementType.METHOD, ElementType.FIELD})
@@ -15,70 +15,70 @@ public @interface Serial {
 }
 ~~~
 
-Đây là **dạng mô tả rút gọn** của định nghĩa chuẩn, không phải mã cần tự khai báo; trong chương trình hãy import `java.io.Serial` của JDK. Từ `@Retention(SOURCE)` rút ra một điểm quan trọng: **dấu `@Serial` được dùng ở mức mã nguồn/biên dịch, không được giữ làm annotation runtime để reflection tìm ra**.
+This is an **abbreviated description** of the standard definition, not code you need to declare yourself; in your program, import `java.io.Serial` from the JDK. From `@Retention(SOURCE)` follows an important point: **the `@Serial` marker is used at the source/compile level and is not kept as a runtime annotation for reflection to find**.
 
-**Bảng phân biệt nhanh:**
+**Quick Comparison Table:**
 
-| Câu hỏi | `@Serial` tự làm? | Thành phần thực sự quyết định |
+| Question | Does `@Serial` do it itself? | What actually decides? |
 | --- | --- | --- |
-| Đánh dấu khai báo nào có chủ đích tham gia Java serialization? | **Có**, cho compiler/tool phân tích mã nguồn | Annotation `@Serial` |
-| Hỗ trợ cảnh báo sai tên/chữ ký/type của một số serialization members? | **Có thể**, tùy compiler và lint settings | Trình biên dịch kiểm tra khai báo, ví dụ `javac -Xlint:serial` |
-| Làm class trở thành `Serializable`? | **Không** | `implements java.io.Serializable` hoặc cơ chế khác theo loại class |
-| Quyết định trường nào được lưu mặc định? | **Không** | Quy tắc Java Serialization: non-static, non-transient; hoặc `serialPersistentFields` hợp lệ |
-| Tự bỏ qua token/mật khẩu khi ghi object? | **Không** | Thiết kế field, `transient`, custom serialization, không đưa secrets vào stream |
-| Tự gọi hay tự sinh `readObject`/`writeObject`? | **Không** | Những method thật có **đúng chữ ký** và giao thức `ObjectInputStream`/`ObjectOutputStream` |
-| Tự chuẩn hóa chuỗi bằng `strip()` khi đọc? | **Không** | Mã lập trình viên viết trong `readObject` hoặc logic khác |
-| Tự quyết định object thay thế khi serialize/deserialize? | **Không** | `writeReplace` / `readResolve` có chữ ký hợp lệ và kết quả thực thi |
-| Tự tăng `serialVersionUID` khi lớp thay đổi? | **Không** | Giá trị field `serialVersionUID` hoặc cách tính UID mặc định của serialization |
-| Bảo vệ ứng dụng khỏi deserialization của dữ liệu không đáng tin? | **Không** | Tránh deserialization không tin cậy, `ObjectInputFilter` và chính sách bảo mật |
+| Marks which declarations are intended to participate in Java serialization? | **Yes**, for the compiler/source-analysis tools | The `@Serial` annotation |
+| Helps warn on wrong name/signature/type of certain serialization members? | **Possibly**, depending on compiler and lint settings | Compiler declaration checking, e.g. `javac -Xlint:serial` |
+| Makes a class `Serializable`? | **No** | `implements java.io.Serializable` or another mechanism per class kind |
+| Decides which fields are saved by default? | **No** | Java Serialization rules: non-`static`, non-`transient`; or valid `serialPersistentFields` |
+| Automatically omits tokens/passwords when writing an object? | **No** | Field design, `transient`, custom serialization, keeping secrets out of the stream |
+| Automatically invokes or generates `readObject`/`writeObject`? | **No** | Real methods with the **exact signature** and `ObjectInputStream`/`ObjectOutputStream` protocol |
+| Automatically normalizes strings with `strip()` on read? | **No** | Code written by the developer inside `readObject` or other logic |
+| Automatically chooses a replacement object on serialize/deserialize? | **No** | `writeReplace` / `readResolve` with valid signatures and execution result |
+| Automatically increments `serialVersionUID` when the class changes? | **No** | Value of the `serialVersionUID` field or serialization's default UID computation |
+| Protects the application from deserializing untrusted data? | **No** | Avoiding untrusted deserialization, `ObjectInputFilter`, and security policies |
 
-**Nhận xét đúng:** `@Serial` giúp diễn đạt ý định và phát hiện một số lỗi **khi viết code**. Còn các thay đổi trong byte stream và object khi chạy do **giao thức cùng những khai báo/hàm thực sự có hiệu lực** quyết định.
+**Accurate takeaway:** `@Serial` helps express intent and catch certain mistakes **when writing code**. Actual changes in the byte stream and runtime objects are determined by **the protocol together with declarations/methods that are genuinely effective**.
 
-## 2. Vì sao annotation này dễ bị hiểu nhầm?
+## 2. Why Is This Annotation Easy to Misunderstand?
 
-Nhiều người quen với các annotation của framework có thể ảnh hưởng xử lý runtime, ví dụ annotation được framework tra cứu để chọn cách chuyển JSON. Thấy `@Serial` đặt trên `readObject` hoặc `serialVersionUID`, người học có thể cho rằng:
+Many developers are accustomed to framework annotations that influence runtime processing—for example, annotations inspected by a framework to choose JSON conversion behavior. Seeing `@Serial` placed on `readObject` or `serialVersionUID`, a learner might assume:
 
-> “Nhờ thêm `@Serial`, JVM mới bắt đầu gọi hàm hoặc tự thay đổi dữ liệu.”
+> "Thanks to adding `@Serial`, the JVM starts calling the method or transforming the data automatically."
 
-**Điều đó sai.** Java Object Serialization đã có quy tắc nhận diện **những tên, modifiers và signatures đặc biệt** từ trước. `@Serial` được thêm để người đọc và công cụ biên dịch biết rằng khai báo đó *được dự định* dùng trong cơ chế serialization.
+**That is false.** Java Object Serialization already had rules recognizing **special names, modifiers, and signatures** long before. `@Serial` was added so human readers and compiler tools know that a declaration is *intended* for use in the serialization mechanism.
 
-Hình dung hai giai đoạn:
+Picture two phases:
 
 ~~~text
-GIAI ĐOẠN BIÊN DỊCH
+COMPILE PHASE
     source code
       @Serial private void readObject(...)
         |
-        +-- compiler có thể kiểm tra tên, kiểu, ngữ cảnh
+        +-- compiler can check name, type, context
         |
-        +-- biên dịch ra class file
-             (@Serial có retention SOURCE)
+        +-- compiles into class file
+             (@Serial has SOURCE retention)
 
-GIAI ĐOẠN CHẠY
+RUNTIME PHASE
     ObjectInputStream.readObject()
         |
-        +-- giao thức tra cứu method thực sự hợp lệ
-        +-- đọc field dữ liệu
-        +-- gọi hook hợp lệ nếu class định nghĩa hook
-        +-- chạy chính những câu lệnh do developer viết
+        +-- protocol looks up genuinely valid methods
+        +-- reads data fields
+        +-- invokes valid hook if class defines one
+        +-- runs exact statements written by the developer
         |
-        +-- object được phục hồi / có thể được thay thế
-             KHÔNG phải do presence của @Serial
+        +-- object is restored / possibly replaced
+             NOT due to presence of @Serial
 ~~~
 
-Dù annotation được giữ trong source code để compiler kiểm tra, phần runtime **không đi tìm `@Serial` trên phương thức** rồi mới quyết định dùng phương thức ấy. Nếu bỏ annotation nhưng giữ nguyên phương thức, chữ ký và logic, hành vi Java serialization vẫn theo những khai báo đang có.
+Even though the annotation is present in source code for compiler checking, the runtime **does not search for `@Serial` on a method** to decide whether to use that method. If you remove the annotation while keeping the method, signature, and logic intact, Java serialization behavior still follows those declarations.
 
-### So sánh với `@Override`
+### Comparison with `@Override`
 
-`@Override` giúp compiler kiểm tra ý định override, nhưng không phải chính nó tạo quan hệ override ở runtime. Tương tự, `@Serial` hỗ trợ kiểm tra ý định khai báo serialization member, nhưng **không phải chính annotation khởi động serialization hay thay đổi stream dữ liệu**.
+`@Override` helps the compiler verify override intent, but it does not itself create the override relationship at runtime. Similarly, `@Serial` assists in checking serialization-member declaration intent, but **the annotation itself does not trigger serialization or alter the data stream**.
 
-Không được diễn giải phép so sánh này thành “mọi annotation Java đều chỉ phục vụ compiler”. **Có các annotation khác được giữ đến runtime và được framework xử lý.** Nhận định “không có runtime effect” ở đây áp dụng cho **`java.io.Serial`**, theo định nghĩa `RetentionPolicy.SOURCE` của chính annotation đó.
+Do not generalize this comparison to "all Java annotations exist only for the compiler." **Other annotations are retained until runtime and processed by frameworks.** The statement "no runtime effect" here applies specifically to **`java.io.Serial`**, per its `RetentionPolicy.SOURCE` definition.
 
-## 3. Những khai báo nào được `@Serial` hỗ trợ?
+## 3. Which Declarations Are Supported by `@Serial`?
 
-Theo Javadoc Java SE 25, có **hai field** và **năm method** liên quan đến cơ chế Java Object Serialization được dự định đánh dấu bằng `@Serial`.
+According to the Java SE 25 Javadoc, there are **two fields** and **five methods** related to Java Object Serialization that are intended to be marked with `@Serial`.
 
-### 3.1. Hai field đặc biệt
+### 3.1. Two Special Fields
 
 ~~~java
 @Serial
@@ -90,26 +90,26 @@ private static final ObjectStreamField[] serialPersistentFields = {
 };
 ~~~
 
-Đoạn này nằm **trong một lớp phù hợp có `implements Serializable`**, và cần import `java.io.Serial`, `java.io.ObjectStreamField`. Không nên chép hai field này vào mọi lớp mà không có nhu cầu.
+This snippet belongs **inside an appropriate class that `implements Serializable`**, and requires importing `java.io.Serial` and `java.io.ObjectStreamField`. Do not copy these two fields into every class without a real need.
 
-- `serialVersionUID` xác định **UID phục vụ kiểm tra tính tương thích của lớp với stream**. Kiểu và modifiers có ý nghĩa thực sự là `private static final long`. `@Serial` không chọn giá trị `1L`, không tự tăng version.
-- `serialPersistentFields` khai báo **bộ trường của serialized form** thay cho danh sách field mặc định khi dùng đúng cơ chế và thực hiện mapping thích hợp. Chính array `ObjectStreamField[]` cùng các method serialization mới có thể làm serialized form khác đi; annotation chỉ đánh dấu ý định.
+- `serialVersionUID` specifies the **UID used to verify compatibility between the class and the stream**. The actually meaningful type and modifiers are `private static final long`. `@Serial` does not choose `1L`, nor does it auto-increment the version.
+- `serialPersistentFields` declares the **set of serialized-form fields** instead of the default field list when used properly with matching mapping logic. It is the `ObjectStreamField[]` array together with serialization methods that can alter the serialized form; the annotation merely marks intent.
 
-**Phân biệt:** xóa riêng `@Serial` nhưng giữ nguyên giá trị `serialVersionUID` và trường `serialPersistentFields` hợp lệ **không tự đổi serialization protocol**. Ngược lại, chỉ đổi `serialVersionUID` từ `1L` thành `2L` có thể làm stream cũ không tương thích, **dù `@Serial` giữ nguyên**.
+**Distinction:** removing `@Serial` alone while keeping valid `serialVersionUID` and `serialPersistentFields` **does not alter the serialization protocol**. Conversely, changing `serialVersionUID` from `1L` to `2L` can make old streams incompatible, **even while `@Serial` stays untouched**.
 
-### 3.2. Năm method đặc biệt
+### 3.2. Five Special Methods
 
-| Method có chữ ký dự kiến | Vai trò khi runtime dùng đúng quy tắc | `@Serial` đóng vai trò gì? |
+| Method with Expected Signature | Role When Runtime Applies Rules | What Role Does `@Serial` Play? |
 | --- | --- | --- |
-| `private void writeObject(ObjectOutputStream out) throws IOException` | Ghi state tùy biến của lớp | Đánh dấu/kiểm tra khai báo, **không tự ghi dữ liệu** |
-| `private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException` | Đọc state, có thể kiểm tra hay chuyển đổi dữ liệu | Đánh dấu/kiểm tra khai báo, **không tự gọi nếu sai signature** |
-| `private void readObjectNoData() throws ObjectStreamException` | Xử lý tình huống không có dữ liệu cho lớp này khi khôi phục class hierarchy | Không tự tạo default values hoặc gọi method tùy ý |
-| `Object writeReplace() throws ObjectStreamException` | Cho phép thay object được ghi ra stream bằng object khác | Không tự chọn object thay thế |
-| `Object readResolve() throws ObjectStreamException` | Có thể trả object thay thế sau khi đọc | Không tự tạo singleton/đổi danh tính object |
+| `private void writeObject(ObjectOutputStream out) throws IOException` | Writes customized state of the class | Marks/checks declaration; **does not write data itself** |
+| `private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException` | Reads state; may validate or transform data | Marks/checks declaration; **does not invoke if signature is wrong** |
+| `private void readObjectNoData() throws ObjectStreamException` | Handles missing data for this class when restoring a class hierarchy | Does not generate default values or invoke arbitrary methods |
+| `Object writeReplace() throws ObjectStreamException` | Allows replacing the object written to the stream with another object | Does not choose the replacement object itself |
+| `Object readResolve() throws ObjectStreamException` | Can return a replacement object after reading | Does not create singletons or alter object identity itself |
 
-Trong bảng, tên kiểu `ObjectOutputStream`/`ObjectInputStream`/`ObjectStreamException` thuộc `java.io`; bảng là **mẫu chữ ký**, không phải mọi method bắt buộc phải có ở một lớp. Với `writeReplace` và `readResolve`, Javadoc cho phép **nhiều mức access** theo quy tắc riêng thay vì chỉ `private`; đừng áp đặt quy tắc modifier của `writeObject` lên hai method ấy.
+In the table, `ObjectOutputStream`/`ObjectInputStream`/`ObjectStreamException` reside in `java.io`; the table shows **signature templates**, not methods every class is forced to have. For `writeReplace` and `readResolve`, the Javadoc permits **multiple access levels** under specific rules rather than only `private`; do not impose `writeObject`'s modifier rule onto those two methods.
 
-Ví dụ một method **thật** có xử lý dữ liệu:
+Example of a **real** method that processes data:
 
 ~~~java
 @Serial
@@ -120,13 +120,13 @@ private void readObject(ObjectInputStream in)
 }
 ~~~
 
-Đây là **đoạn method đặt trong class có field `String name`**, không phải file tự chạy. Việc bỏ khoảng trắng hai đầu xảy ra vì **câu lệnh `name = name.strip();` do lập trình viên viết**, **không phải** vì có `@Serial`. `in.defaultReadObject()` thực hiện khôi phục các field serialization mặc định trước khi logic tùy biến chạy.
+This is a **method snippet placed in a class with a `String name` field**, not a standalone runnable file. Trimming leading/trailing whitespace happens because of **the `name = name.strip();` statement written by the developer**, **not** because `@Serial` is present. `in.defaultReadObject()` restores the default serializable fields before the custom logic runs.
 
-**Sai chữ ký thì không được khắc phục chỉ bằng annotation.** Ví dụ `readObject(String text)` không phải serialization callback mà `ObjectInputStream` dự kiến; `@Serial` có thể giúp compiler cảnh báo sai lệch, nhưng nó **không đổi `String` thành `ObjectInputStream`** hoặc tạo ra một hook hợp lệ.
+**Wrong signatures are not fixed by adding the annotation.** For example, `readObject(String text)` is not the serialization callback expected by `ObjectInputStream`; `@Serial` may help the compiler warn about the mismatch, but it **does not convert `String` into `ObjectInputStream`** or turn it into a valid hook.
 
-## 4. Cơ chế runtime thực sự làm gì?
+## 4. What Does the Runtime Mechanism Actually Do?
 
-### 4.1. Một lớp phải tham gia serialization theo quy tắc của Java
+### 4.1. A Class Must Participate in Serialization per Java's Rules
 
 ~~~java
 import java.io.Serializable;
@@ -142,63 +142,63 @@ final class Invoice implements Serializable {
 }
 ~~~
 
-Đây là **một lớp minh họa có thể biên dịch**, không bao gồm main method. `implements Serializable` đánh dấu khả năng tham gia protocol Java serialization. Chỉ có `@Serial` trên một field hoặc method **không biến một class thông thường thành Serializable**.
+This is an **illustrative compilable class**, without a `main` method. `implements Serializable` marks eligibility to participate in the Java serialization protocol. Merely having `@Serial` on a field or method **does not turn an ordinary class into `Serializable`**.
 
-Với default serialization của một lớp serializable thông thường:
+With default serialization of an ordinary serializable class:
 
-- **Non-static, non-transient fields** được coi là phần serialized state theo quy tắc; `customer` và `amount` là ví dụ.
-- **`transient` fields** bị bỏ qua khi lưu mặc định; `accessToken` **không được khôi phục từ stream** theo cơ chế mặc định.
-- **Static fields** thuộc lớp, không phải state mỗi instance, nên không được ghi như instance fields trong default serialization.
-- Sau khi deserialization, field `transient` chưa được khôi phục có giá trị mặc định của kiểu (ví dụ reference là `null`), trừ khi logic code gán lại.
+- **Non-`static`, non-`transient` fields** are treated as part of the serialized state per the rules; `customer` and `amount` are examples.
+- **`transient` fields** are skipped during default writing; `accessToken` **is not restored from the stream** by the default mechanism.
+- **`static` fields** belong to the class rather than per-instance state, so they are not written as instance fields in default serialization.
+- After deserialization, an unrestored `transient` field holds its type's default value (e.g., `null` for a reference), unless code logic reassigns it.
 
-**Đừng nghĩ `@Serial` tự quyết định ẩn thông tin nhạy cảm.** `transient` là một điều kiện của serialized form mặc định, không phải giải pháp bảo mật duy nhất: custom `writeObject` vẫn có thể cố tình ghi dữ liệu nhạy cảm vào stream, nên cần code review.
+**Do not think `@Serial` automatically hides sensitive data.** `transient` is a rule of the default serialized form, not a complete security solution: custom `writeObject` can still explicitly write sensitive data to the stream, so code review is required.
 
-### 4.2. Điều gì làm dữ liệu thay đổi lúc đọc?
+### 4.2. What Makes Data Change When Read?
 
-Nếu lớp có `readObject` **hợp lệ** và trong đó có:
+If a class has a **valid** `readObject` containing:
 
 ~~~java
 in.defaultReadObject();
 name = name.strip();
 ~~~
 
-thì object khi đọc có thể có `name` đã loại bỏ khoảng trắng. Có hai điều **khác nhau**:
+then the read object may have `name` stripped of whitespace. Two **separate** things occur:
 
-1. Runtime nhận diện method theo **tên, chữ ký và quyền truy cập** được Java Serialization Specification định nghĩa.
-2. Mã `name.strip()` thay đổi state sau khi phục hồi.
+1. The runtime recognizes the method by the **name, signature, and accessibility** defined by the Java Serialization Specification.
+2. The statement `name.strip()` mutates the state after restoration.
 
-`@Serial` có thể xuất hiện trên method đó để compiler nhận biết ý định, **nhưng không tham gia vào hai thao tác runtime này**. Xóa annotation không xóa câu lệnh `strip()` và cũng không xóa method.
+`@Serial` may appear on that method so the compiler knows the intent, **but it takes no part in either of those two runtime actions**. Removing the annotation does not delete the `strip()` statement and does not delete the method.
 
-Ngược lại, nếu chỉ khai báo:
+Conversely, if you only declare:
 
 ~~~java
 @Serial
 private static final long serialVersionUID = 1L;
 ~~~
 
-thì không có câu lệnh nào nói rằng `name` phải được trim, chuyển thành chữ hoa, mã hóa hay gán lại. Kết quả round-trip của `name` không tự thay đổi chỉ vì field UID được annotate.
+then no statement says `name` should be trimmed, uppercased, encrypted, or reassigned. The round-trip result of `name` does not spontaneously change just because the UID field is annotated.
 
-### 4.3. Tại sao `serialVersionUID` không phải bộ sửa dữ liệu?
+### 4.3. Why Is `serialVersionUID` Not a Data-Migration Tool?
 
-`serialVersionUID` tham gia **kiểm tra sự tương thích** giữa class descriptor của stream và class runtime; khi không tương thích có thể xảy ra `InvalidClassException`. Nó **không** phải version migration engine:
+`serialVersionUID` participates in **compatibility checking** between the stream's class descriptor and the runtime class; incompatibility can cause `InvalidClassException`. It is **not** a version migration engine:
 
-- Không tự map tên field cũ sang tên mới.
-- Không tự chuẩn hóa/cập nhật giá trị đã ghi.
-- Không tự tạo `readObject` để vá schema.
-- Không bảo đảm thay đổi cấu trúc lớp luôn backward-compatible.
+- It does not automatically map old field names to new ones.
+- It does not automatically normalize or update recorded values.
+- It does not automatically generate `readObject` to patch schemas.
+- It does not guarantee that class structure changes are backward-compatible.
 
-Nếu cần thay đổi serialized form giữa các phiên bản, phải thiết kế tương thích theo Java Object Serialization Specification, sử dụng những hook/field đặc biệt khi phù hợp hoặc chọn format có schema/versioning rõ ràng. `@Serial` **chỉ cho compiler biết đây là một khai báo serialization-related**.
+If the serialized form must evolve across versions, design compatibility according to the Java Object Serialization Specification, using special hooks/fields when appropriate or choosing a format with explicit schema/versioning. `@Serial` **only tells the compiler that this is a serialization-related declaration**.
 
-## 5. Ví dụ chạy đầy đủ: có và không có `@Serial` vẫn xử lý như nhau
+## 5. Complete Runnable Example: With and Without `@Serial` Behave Identically
 
-Bài thực hành sau **không dùng tệp ngoài hoặc dữ liệu không đáng tin**. Nó serialize object vào `byte[]` trong memory rồi deserialize lại **những byte do chính chương trình tạo ra**. Mục tiêu là chứng minh một quan hệ nhân quả:
+The following exercise **uses no external files or untrusted data**. It serializes objects into an in-memory `byte[]` and deserializes **bytes created by the program itself**. The goal is to demonstrate a causal relationship:
 
-- Có `@Serial` trên `serialVersionUID` nhưng không có custom `readObject` → chuỗi `text` **không tự bị trim**; field `transient` thành `null`.
-- Có `@Serial` trên `readObject` và code `strip()` → chuỗi bị trim vì code thực tế.
-- **Bỏ `@Serial` trên `readObject` nhưng giữ đúng signature và cùng code `strip()`** → kết quả runtime **vẫn bị trim như trên**.
-- Reflection không tìm thấy `@Serial` ở runtime vì retention là `SOURCE`.
+- Having `@Serial` on `serialVersionUID` without custom `readObject` → `text` **is not automatically trimmed**; `transient` field becomes `null`.
+- Having `@Serial` on `readObject` with `strip()` code → string is trimmed because of the actual code.
+- **Removing `@Serial` from `readObject` while keeping the exact signature and `strip()` code** → runtime result **is still trimmed identically**.
+- Reflection cannot find `@Serial` at runtime because retention is `SOURCE`.
 
-**File duy nhất: `SerialBehaviorDemo.java`**
+**Single file: `SerialBehaviorDemo.java`**
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -240,6 +240,7 @@ public class SerialBehaviorDemo {
     }
 
     private static final class UnmarkedHook implements Serializable {
+        @Serial
         private static final long serialVersionUID = 1L;
         private String text;
 
@@ -247,7 +248,7 @@ public class SerialBehaviorDemo {
             this.text = text;
         }
 
-        // Có đúng chữ ký nhưng KHÔNG có @Serial.
+        // Exact signature, but WITHOUT @Serial.
         private void readObject(ObjectInputStream in)
                 throws IOException, ClassNotFoundException {
             in.defaultReadObject();
@@ -290,14 +291,14 @@ public class SerialBehaviorDemo {
 }
 ~~~
 
-**Biên dịch và chạy với JDK 17 trở lên:**
+**Compile and run with JDK 17 or later:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SerialBehaviorDemo.java
 java SerialBehaviorDemo
 ~~~
 
-**Stdout chính xác đã kiểm tra trên JDK 24:**
+**Exact stdout verified on JDK 24:**
 
 ~~~text
 plain=[  An  ]
@@ -307,30 +308,30 @@ unmarkedHook=[An]
 annotationVisibleAtRuntime=false
 ~~~
 
-### 5.1. Giải thích từng dòng kết quả
+### 5.1. Explaining Each Output Line
 
-**`plain=[  An  ]`:** `Plain` có `@Serial` trên `serialVersionUID`, nhưng không có method nào chuyển đổi `text`. Giá trị chuỗi giữ nguyên **hai khoảng trắng ở mỗi đầu** sau round-trip.
+**`plain=[  An  ]`:** `Plain` has `@Serial` on `serialVersionUID`, but no method transforming `text`. The string value keeps **both leading and trailing spaces** after the round-trip.
 
-**`transientToken=null`:** field `token` không được ghi bởi default serialization vì khai báo `transient`. Đây là cơ chế khác hoàn toàn với `@Serial`. Nếu bạn bỏ `transient` và không thay đổi gì khác, field có thể trở thành một phần serialized state mặc định (trừ khi class định nghĩa serialized form riêng).
+**`transientToken=null`:** field `token` is not written by default serialization because it is declared `transient`. That mechanism is completely unrelated to `@Serial`. If you remove `transient` and change nothing else, the field can become part of the default serialized state (unless the class defines a custom serialized form).
 
-**`markedHook=[An]`:** `MarkedHook` có `readObject` hợp lệ; sau `in.defaultReadObject()`, chương trình gọi `text.strip()`. Giá trị thành `An` là tác dụng của **method body**.
+**`markedHook=[An]`:** `MarkedHook` has a valid `readObject`; after `in.defaultReadObject()`, the program calls `text.strip()`. Becoming `An` is the effect of the **method body**.
 
-**`unmarkedHook=[An]`:** `UnmarkedHook` có **cùng kiểu method và logic**, chỉ không có `@Serial`. Runtime vẫn gọi hook và trim như vậy. Đây là bằng chứng trực tiếp rằng annotation **không phải công tắc thực thi**.
+**`unmarkedHook=[An]`:** `UnmarkedHook` has the **same method signature and logic**, only without `@Serial`. The runtime still invokes the hook and trims identically. This is direct proof that the annotation **is not an execution switch**.
 
-**`annotationVisibleAtRuntime=false`:** reflection đối với field đã có `@Serial` trong source **không nhìn thấy annotation này**, vì `java.io.Serial` có retention `SOURCE`. Điều đó không chứng minh method/field serialization không tồn tại — chỉ chứng minh annotation không được lưu để phản chiếu tại runtime.
+**`annotationVisibleAtRuntime=false`:** reflection on the field that had `@Serial` in source **cannot see this annotation**, because `java.io.Serial` has `SOURCE` retention. That does not prove the serialization field/method is absent—only that the annotation is not kept for runtime reflection.
 
-### 5.2. Điều ví dụ KHÔNG chứng minh
+### 5.2. What the Example Does NOT Prove
 
-- Hai class `MarkedHook` và `UnmarkedHook` **có tên khác nhau**, nên **không** suy ra hai byte streams của hai class khác nhau phải giống từng byte.
-- Không suy ra mọi class `Serializable` đều nên viết custom `readObject`; mặc định thường đơn giản hơn nếu không có nhu cầu đặc biệt.
-- Không dùng ví dụ này như công thức deserialize dữ liệu nhận từ mạng/người dùng: `ObjectInputStream` đọc dữ liệu không đáng tin có rủi ro bảo mật, cần tránh hoặc kiểm soát chặt.
-- Không kết luận rằng dữ liệu Java serialization luôn phù hợp cho API public, JSON, thông điệp liên dịch vụ hoặc persisted schema lâu dài.
+- `MarkedHook` and `UnmarkedHook` have **different class names**, so do **not** infer that the two byte streams of two differently named classes are byte-for-byte identical.
+- Do not infer that every `Serializable` class should write a custom `readObject`; default serialization is simpler when no special behavior is needed.
+- Do not use this example as a recipe for deserializing network/user data: `ObjectInputStream` reading untrusted data carries security risks and must be avoided or strictly controlled.
+- Do not conclude that Java serialization data is generally suitable for public APIs, JSON, cross-service messaging, or long-term persisted schemas.
 
-**Kết luận của phép thử là tương đương về hành vi xử lý `strip()`, không phải đồng nhất stream format cho hai tên class.**
+**The test proves behavioral equivalence regarding `strip()`, not identical stream formats across different class names.**
 
-## 6. Compiler giúp gì khi có `@Serial`?
+## 6. How Does the Compiler Help When `@Serial` Is Present?
 
-Annotation này được thêm để hỗ trợ **kiểm tra khai báo** giống tinh thần `@Override`, đặc biệt vì Java serialization sử dụng một số **special methods** thường ít được gọi trực tiếp từ code. Nếu viết sai:
+This annotation was added to assist **declaration checking** in the spirit of `@Override`, especially because Java serialization relies on **special methods** rarely invoked directly from code. If miswritten:
 
 ~~~java
 import java.io.Serial;
@@ -346,51 +347,51 @@ class BadSerialDeclaration implements Serializable {
 }
 ~~~
 
-Đây là **ví dụ cố ý sai**, **không nên sao chép vào production**. Có ít nhất hai vấn đề:
+This is an **intentionally wrong example**, **not to be copied into production**. It has at least two issues:
 
-1. `serialVersionUID` phải có kiểu `long`, không phải `int`. Field sai kiểu không trở thành UID đặc biệt chỉ nhờ annotation.
-2. `readObject(String)` không phải special `readObject(ObjectInputStream)`. Java serialization không sử dụng method này để khôi phục state, dù có `@Serial`.
+1. `serialVersionUID` must have type `long`, not `int`. A wrongly typed field does not become the special UID merely because of the annotation.
+2. `readObject(String)` is not the special `readObject(ObjectInputStream)`. Java serialization does not use this method to restore state, even with `@Serial`.
 
-Trên JDK 24, khi chạy:
+On JDK 24, running:
 
 ~~~bash
 javac --release 17 -Xlint:serial BadSerialDeclaration.java
 ~~~
 
-compiler báo **hai cảnh báo** về UID không phải kiểu `long` và tham số của `readObject` không phải `ObjectInputStream`. **Exit code của lần biên dịch thử là 0** — đây là cảnh báo, không phải lỗi bắt buộc chặn build. Câu chữ chẩn đoán và mức kiểm tra có thể khác theo JDK/compiler.
+emits **two warnings** about the UID not having type `long` and `readObject`'s parameter not being `ObjectInputStream`. **The exit code of the test compile is 0** — these are warnings, not mandatory build-blocking errors. Exact diagnostic wording and checking depth vary by JDK/compiler.
 
-**Phân biệt ba điều:**
+**Distinguish three things:**
 
-- Javadoc `@Serial` **khuyến khích** compiler xác minh xem annotation đặt đúng vào field/method và đúng ngữ cảnh hay không. Đừng bảo đảm mọi compiler sẽ phát hiện toàn bộ sai lầm.
-- `-Xlint:serial` có thể giúp kiểm tra thêm các cảnh báo liên quan serialization, như class `Serializable` thiếu UID. Nó không phải công cụ kiểm thử runtime hay công cụ bảo mật.
-- Nếu dự án yêu cầu lint không có warning, có thể kết hợp chính sách CI nghiêm (chẳng hạn `-Werror` theo công cụ đang dùng), nhưng trước hết cần đọc hiểu warning và sửa nguyên nhân chứ không tắt bừa.
+- The `@Serial` Javadoc **encourages** compilers to verify whether the annotation is on a valid field/method and context. Do not assume every compiler catches every mistake.
+- `-Xlint:serial` can surface additional serialization warnings, such as a `Serializable` class missing a UID. It is neither a runtime test tool nor a security tool.
+- If a project requires zero-warning lint, a strict CI policy (such as `-Werror` per your tooling) can be combined, but first read and fix the root cause rather than suppressing warnings blindly.
 
-**Quan trọng:** code sai ở trên vẫn có thể **biên dịch và chạy** với hành vi serialization mặc định; điều đó càng cho thấy `@Serial` **không tự làm runtime nhận diện những khai báo sai**.
+**Important:** the broken code above can still **compile and run** with default serialization behavior; that further shows `@Serial` **does not make the runtime recognize invalid declarations**.
 
-## 7. Khi nào dữ liệu thực sự thay đổi? Bảng tác nhân
+## 7. When Does Data Actually Change? Table of Causes
 
-| Thay đổi trong source | Có thể thay đổi runtime/serialized form không? | Vì sao |
+| Source Change | Can Change Runtime / Serialized Form? | Why |
 | --- | --- | --- |
-| Thêm/bỏ riêng `@Serial` ở khai báo vốn hợp lệ | **Không**, tự thân annotation không thay đổi protocol | `SOURCE` retention, compiler-level intent |
-| Thêm `implements Serializable` vào class phù hợp | **Có** | Class tham gia Java serialization protocol |
-| Đổi một field thường thành `transient` | **Có** | Default serialized fields thay đổi |
-| Đổi một field instance thành `static` | **Có** | Static fields không thuộc default instance state |
-| Thêm method `readObject` đúng chữ ký và có code sửa field | **Có** | Runtime gọi hook; code trong body thay đổi state |
-| Đổi logic trong `readObject` nhưng giữ `@Serial` | **Có** | Logic thực thi mới khác |
-| Xóa `@Serial` nhưng giữ nguyên method `readObject` hợp lệ | **Không**, xét riêng annotation | Hook vẫn có tên/signature đúng |
-| Đổi `serialVersionUID` | **Có thể** thay đổi khả năng đọc stream cũ | Kiểm tra class descriptor compatibility |
-| Đổi `serialPersistentFields` hợp lệ | **Có** | Danh sách serialized fields có thể khác |
-| Thêm `writeReplace`/`readResolve` hợp lệ | **Có** | Có thể thay thế object viết/đọc |
-| Chỉ đổi comment hoặc Javadoc `@serial` | Không tự đổi runtime serialization | Tài liệu/metadata mô tả, không phải hook |
-| Thay đổi lớp `record` | Có thể đổi serialized form của record | Giao thức record có quy tắc riêng, không do `@Serial` |
+| Adding/removing `@Serial` alone on an already valid declaration | **No**, the annotation itself does not change the protocol | `SOURCE` retention, compiler-level intent |
+| Adding `implements Serializable` to an eligible class | **Yes** | Class joins the Java serialization protocol |
+| Making a regular field `transient` | **Yes** | Default serialized fields change |
+| Making an instance field `static` | **Yes** | `static` fields are excluded from default instance state |
+| Adding a validly signatured `readObject` with field-mutating code | **Yes** | Runtime calls hook; body code mutates state |
+| Changing logic inside `readObject` while keeping `@Serial` | **Yes** | Executed logic differs |
+| Removing `@Serial` while keeping a valid `readObject` method | **No**, considering only the annotation | Hook still has the right name/signature |
+| Changing `serialVersionUID` | **Can** change ability to read old streams | Class descriptor compatibility check |
+| Changing valid `serialPersistentFields` | **Yes** | Serialized fields list can differ |
+| Adding valid `writeReplace`/`readResolve` | **Yes** | Can substitute the object written/read |
+| Changing only comments or Javadoc `@serial` | Does not alter runtime serialization | Documentation/descriptive metadata, not a hook |
+| Modifying a `record` class | Can alter the record's serialized form | Record protocol has its own rules, not driven by `@Serial` |
 
-**Câu hỏi review hữu ích:** “Nếu tôi xóa riêng annotation `@Serial` và giữ nguyên mọi thứ khác, serialization behavior có thay đổi không?” Với `java.io.Serial`, **không**. Nếu có khác biệt, cần điều tra chỗ code/build khác đã thay đổi, không vội gán nguyên nhân cho annotation.
+**Useful review question:** "If I remove only the `@Serial` annotation and leave everything else untouched, will serialization behavior change?" With `java.io.Serial`, **no**. If there is a difference, investigate what other code or build change happened rather than blaming the annotation.
 
-## 8. Đừng nhầm `@Serial` với những thứ có tên gần giống
+## 8. Do Not Confuse `@Serial` with Similar Names
 
-### 8.1. `@Serial` (annotation) và `@serial` (Javadoc tag)
+### 8.1. `@Serial` (Annotation) vs. `@serial` (Javadoc Tag)
 
-Hai cú pháp khác nhau:
+Two different syntaxes:
 
 ~~~java
 /**
@@ -403,32 +404,32 @@ private String name;
 private static final long serialVersionUID = 1L;
 ~~~
 
-Đoạn này nằm trong class serializable có import `java.io.Serial`.
+This snippet sits inside a serializable class that imports `java.io.Serial`.
 
-- `@Serial` **chữ S hoa**, đứng trước một declaration, được Java compiler hiểu là annotation type `java.io.Serial`.
-- `@serial` **chữ s thường**, nằm **trong Javadoc comment**, dùng để tài liệu hóa serialized form; công cụ `javadoc` có thể dùng khi tạo serialized-form documentation.
-- Cả hai **không tự động biến đổi giá trị field**, nhưng phục vụ hai mục đích khác nhau: **kiểm tra khai báo** và **tài liệu hóa**.
+- `@Serial` with **uppercase S**, preceding a declaration, is understood by the Java compiler as the `java.io.Serial` annotation type.
+- `@serial` with **lowercase s**, inside a **Javadoc comment**, documents the serialized form; the `javadoc` tool can use it when generating serialized-form documentation.
+- Neither **automatically transforms field values**, and they serve two different purposes: **declaration checking** and **documentation**.
 
-### 8.2. `@Serial` và serialization của JSON framework
+### 8.2. `@Serial` vs. JSON Framework Serialization
 
-Một framework JSON có thể dùng annotation được giữ ở runtime hoặc thông tin cấu hình riêng để đổi tên property, bỏ trường, đổi định dạng thời gian, v.v. `java.io.Serial` **không phải** annotation của Jackson, Gson, JPA hay một cơ chế mã hóa JSON.
+A JSON framework may use runtime-retained annotations or its own configuration to rename properties, ignore fields, format dates, and so on. `java.io.Serial` is **not** an annotation for Jackson, Gson, JPA, or a JSON encoding mechanism.
 
-Ví dụ:
+For example:
 
 ~~~text
 Java Object Serialization:
     Serializable + ObjectOutputStream/ObjectInputStream
     + writeObject/readObject/serialPersistentFields/serialVersionUID
-    + @Serial là dấu hiệu hỗ trợ compiler
+    + @Serial is a compiler-assisting marker
 
 JSON serialization:
-    thư viện JSON và value model, cấu hình, mapping rules
-    + @Serial không tự quyết định JSON property
+    JSON library and value model, configuration, mapping rules
+    + @Serial does not decide JSON properties
 ~~~
 
-Một class có `@Serial` không mặc nhiên được tự động chuyển thành JSON theo một quy tắc đặc biệt. Muốn có JSON contract, dùng serializer/schema và cấu hình đúng với thư viện mà dự án sử dụng.
+A class with `@Serial` is not automatically serialized to JSON under any special rules. To define a JSON contract, use the serializer/schema and configuration suited to the library your project uses.
 
-### 8.3. `Serializable` (interface) và `@Serial` (annotation)
+### 8.3. `Serializable` (Interface) vs. `@Serial` (Annotation)
 
 ~~~java
 final class Data implements java.io.Serializable {
@@ -437,110 +438,110 @@ final class Data implements java.io.Serializable {
 }
 ~~~
 
-- `Serializable` là **marker interface**, có ý nghĩa runtime đối với cơ chế Java serialization.
-- `@Serial` là **source annotation** nhằm kiểm tra và diễn đạt vai trò của các field/method đặc biệt.
-- Lớp chỉ có `@Serial` nhưng **không serializable** không trở thành serializable.
-- Lớp đã implements `Serializable` vẫn có thể hoạt động **không có `@Serial`**; tuy nhiên dùng annotation đúng chỗ giúp code rõ ràng và phát hiện lỗi sớm hơn.
+- `Serializable` is a **marker interface**, meaningful at runtime for Java serialization.
+- `@Serial` is a **source annotation** for checking and expressing the role of special fields/methods.
+- A non-serializable class with only `@Serial` does not become serializable.
+- A class already implementing `Serializable` still works **without `@Serial`**; however, using the annotation in the right places makes code clearer and catches errors earlier.
 
-## 9. Các trường hợp đặc biệt còn hiện hành
+## 9. Special Cases Still Relevant Today
 
 ### 9.1. `Externalizable`
 
-`java.io.Externalizable` **extends `Serializable`** nhưng giao thức của nó dùng hai method `writeExternal(ObjectOutput)` và `readExternal(ObjectInput)` cùng các yêu cầu về constructor. Các method này **không phải** năm special methods để gắn `@Serial` theo bảng của Javadoc.
+`java.io.Externalizable` **extends `Serializable`**, but its protocol uses `writeExternal(ObjectOutput)` and `readExternal(ObjectInput)` along with constructor requirements. These methods are **not** among the five special methods for `@Serial` listed in the Javadoc table.
 
-Theo `java.io.Serial` Javadoc, trong một lớp `Externalizable`, các khai báo `writeObject`, `readObject`, `readObjectNoData` và `serialPersistentFields` **không được giao thức tương ứng sử dụng**. Annotate những khai báo vô hiệu ấy là sai về ý nghĩa; đừng cho rằng `@Serial` khiến chúng hoạt động trở lại.
+According to the `java.io.Serial` Javadoc, in an `Externalizable` class, declarations of `writeObject`, `readObject`, `readObjectNoData`, and `serialPersistentFields` **are not used by its protocol**. Annotating those ineffective declarations is semantically wrong; do not think `@Serial` brings them back into play.
 
-Nếu cần `Externalizable`, hiểu đầy đủ giao thức, quyền public constructor và rủi ro dữ liệu; nó **không** phải giải pháp đơn giản để tự động làm sạch dữ liệu.
+If `Externalizable` is needed, understand the full protocol, public no-arg constructor requirement, and data risks; it is **not** a shortcut for automatic data sanitization.
 
 ### 9.2. `enum`
 
-Java enum có cơ chế serialization đặc biệt. Theo Javadoc, `serialVersionUID` do enum khai báo **không điều khiển phiên bản như class serializable thông thường**; enum có UID cố định `0L`. Các special serialization methods `writeObject`/`readObject`/`readObjectNoData`/`writeReplace`/`readResolve` trong enum **không được sử dụng** như ở lớp thường.
+Java enums have a special serialization mechanism. According to the Javadoc, a `serialVersionUID` declared by an enum **does not govern versioning like an ordinary serializable class**; enums have a fixed UID of `0L`. Special serialization methods `writeObject`/`readObject`/`readObjectNoData`/`writeReplace`/`readResolve` in an enum **are not used** as in regular classes.
 
-Gắn `@Serial` lên một khai báo vốn không hiệu lực **không thể làm enum thay đổi giao thức serialization**. Khi cần hiểu giá trị khôi phục của enum, xem phần enum trong Java Serialization Specification, không áp quy tắc của class thông thường.
+Putting `@Serial` on an ineffective declaration **cannot make an enum change its serialization protocol**. To understand how enum values are restored, consult the enum section of the Java Serialization Specification rather than applying ordinary-class rules.
 
-### 9.3. `record` implement `Serializable`
+### 9.3. `record` Implementing `Serializable`
 
-**Record** có giao thức serialization riêng đã ổn định trong Java hiện hành. Các record components xác định dữ liệu; trong deserialization, **canonical constructor** được gọi để tạo record. Các method `writeObject`, `readObject` và `readObjectNoData` định nghĩa trên record **bị bỏ qua**, cũng như `serialPersistentFields`; nhưng `writeReplace` và `readResolve` vẫn có thể tham gia theo quy tắc áp dụng.
+**Records** have their own serialization protocol stabilized in modern Java. Record components define the data; during deserialization, the **canonical constructor** is invoked to instantiate the record. Methods `writeObject`, `readObject`, and `readObjectNoData` defined on a record **are ignored**, as is `serialPersistentFields`; however, `writeReplace` and `readResolve` can still participate under applicable rules.
 
-Vì vậy, ngay cả một annotation `@Serial` đúng kiểu source annotation cũng **không tự làm các method bị record serialization bỏ qua trở thành hook hoạt động**. Nếu record cần kiểm tra dữ liệu hợp lệ, nên thiết kế bất biến trong constructor và hiểu kỹ giao thức record/serialization hiện hành.
+Thus, even a syntactically valid `@Serial` source annotation **does not turn methods ignored by record serialization into active hooks**. If a record needs input validation, enforce invariants in its constructor and understand the current record/serialization protocol thoroughly.
 
-### 9.4. Nested class và thay đổi version
+### 9.4. Nested Classes and Version Evolution
 
-Khi dùng Java serialization cho class nested/inner, chú ý các giới hạn trên inner classes không static, cấu trúc enclosing instance và compatibility. Không lấy việc thêm `@Serial` làm cách khắc phục các lỗi về class evolution, UID hoặc serialized state. Khi phải lưu dữ liệu lâu dài, có kế hoạch versioning và test đọc dữ liệu cũ.
+When using Java serialization on nested/inner classes, pay attention to limitations of non-`static` inner classes, enclosing instance structures, and compatibility. Do not treat adding `@Serial` as a fix for class evolution, UID, or serialized-state bugs. When long-term data storage is required, plan versioning and test reading old data.
 
-## 10. Những lỗi suy luận phổ biến
+## 10. Common Reasoning Errors
 
-| Hiểu sai | Điều đúng | Cách kiểm chứng |
+| Misconception | Reality | How to Verify |
 | --- | --- | --- |
-| “`@Serial` làm field tự được mã hóa.” | Annotation không mã hóa nội dung. | Đọc source và round-trip một object mẫu. |
-| “Có `@Serial` thì class tự `Serializable`.” | Cần cơ chế serializability riêng. | Kiểm tra implements và thử `ObjectOutputStream`. |
-| “Thêm `@Serial` vào `readObject` khiến runtime bắt đầu gọi method.” | Runtime gọi vì method hợp lệ, không vì annotation. | Dùng demo `MarkedHook`/`UnmarkedHook`. |
-| “Bỏ `@Serial` thì hook ngừng chạy.” | Hook vẫn chạy nếu giữ đúng chữ ký. | So sánh output hai class trong ví dụ. |
-| “`@Serial` tự loại mật khẩu khỏi stream.” | Default serial fields và code ghi dữ liệu mới quyết định. | Dùng `transient`/data minimization, review custom hook. |
-| “`serialVersionUID` tự đổi dữ liệu theo version mới.” | UID chủ yếu kiểm tra tương thích. | Test đọc stream giữa phiên bản lớp. |
-| “`@Serial` xuất hiện khi reflection tìm annotation ở runtime.” | Retention `SOURCE`, không được giữ trong classfile. | `isAnnotationPresent(Serial.class) == false`. |
-| “Compiler nhất định báo lỗi nếu dùng `@Serial` sai.” | Javadoc khuyến khích kiểm tra/cảnh báo; policy tùy compiler/options. | Chạy `javac -Xlint:serial`, xem diagnostics. |
-| “`@Serial` thay thế `@serial` trong Javadoc.” | Một cái là annotation, cái kia là documentation tag. | Xem mã Java và serialized-form docs. |
-| “`@Serial` điều khiển JSON/JPA mapping.” | Không thuộc các framework đó. | Xem serializer/framework configuration. |
-| “Có `@Serial` thì `ObjectInputStream` an toàn trước dữ liệu lạ.” | Deserialization untrusted input có rủi ro lớn. | Tránh input lạ; thiết kế filter/chính sách dữ liệu. |
-| “Cứ thêm `@Serial` vào method của record/enum thì sẽ hoạt động.” | Record và enum có special serialization rules. | Đối chiếu spec và test đúng loại lớp. |
-| “Mọi field static hoặc transient được ghi chỉ vì có annotation.” | Default protocol không ghi chúng như instance state. | Round-trip, kiểm tra bytes/state và custom hook. |
+| "`@Serial` encrypts the field automatically." | The annotation does not encrypt content. | Read source and round-trip a sample object. |
+| "Having `@Serial` makes the class `Serializable`." | Requires its own serializability mechanism. | Check `implements` and test `ObjectOutputStream`. |
+| "Adding `@Serial` to `readObject` makes the runtime start calling it." | Runtime calls it because the signature is valid, not due to the annotation. | Use the `MarkedHook`/`UnmarkedHook` demo. |
+| "Removing `@Serial` stops the hook from running." | The hook still runs if the signature remains valid. | Compare output of both classes in the example. |
+| "`@Serial` removes passwords from the stream." | Default serial fields and writing code decide. | Use `transient`/data minimization; review custom hooks. |
+| "`serialVersionUID` transforms data to the new version." | UID primarily checks compatibility. | Test reading streams across class versions. |
+| "`@Serial` appears when reflection inspects annotations at runtime." | `SOURCE` retention; not stored in classfile. | `isAnnotationPresent(Serial.class) == false`. |
+| "The compiler definitely errors if `@Serial` is misused." | Javadoc encourages checking/warnings; policy varies by compiler/options. | Run `javac -Xlint:serial`, observe diagnostics. |
+| "`@Serial` replaces `@serial` in Javadoc." | One is an annotation; the other is a documentation tag. | Inspect Java source and serialized-form docs. |
+| "`@Serial` controls JSON/JPA mapping." | Unrelated to those frameworks. | Check serializer/framework configuration. |
+| "With `@Serial`, `ObjectInputStream` is safe for unknown data." | Deserializing untrusted input carries severe risk. | Avoid untrusted input; design filters/data policies. |
+| "Adding `@Serial` to a record/enum method makes it work." | Records and enums have special serialization rules. | Check the spec and test the specific type. |
+| "Every `static` or `transient` field gets written just because of the annotation." | Default protocol does not write them as instance state. | Round-trip, inspect bytes/state and custom hooks. |
 
-## 11. Nguyên tắc bảo mật khi dùng Java Object Serialization
+## 11. Security Principles When Using Java Object Serialization
 
-**`@Serial` không phải công cụ security.** Java Object Serialization có thể dựng lại object graph, tải class và kích hoạt các callback tương ứng khi deserialization. **Đọc byte stream không đáng tin bằng `ObjectInputStream` tiềm ẩn rủi ro lớn** và không nên là lựa chọn mặc định cho thông điệp từ người dùng hoặc service lạ.
+**`@Serial` is not a security tool.** Java Object Serialization can reconstruct object graphs, load classes, and trigger corresponding callbacks during deserialization. **Reading untrusted byte streams with `ObjectInputStream` carries major risks** and should not be the default choice for messages from users or untrusted services.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-1. **Tránh native deserialization đối với dữ liệu không tin cậy** khi có thể; dùng định dạng dữ liệu có schema rõ ràng và parser phù hợp.
-2. Nếu một hệ thống bắt buộc dùng Java serialization, áp dụng **`ObjectInputFilter`** phù hợp để giới hạn class, chiều sâu graph, số references, kích thước array/stream; dùng stream-specific hoặc JVM-wide filter theo kiến trúc.
-3. Đặt giới hạn resource và xác thực/ủy quyền cho nghiệp vụ; **filter không tự bảo đảm mọi logic an toàn**.
-4. Không nhúng secrets vào stream; `transient` có thể giúp default serialization bỏ một field, nhưng custom hook vẫn phải được review.
-5. Không tin rằng annotation `@Serial` làm dữ liệu được sanitize, validate, encrypt hoặc chống gadget attacks.
-6. Có test đọc dữ liệu cũ và kiểm tra bất biến object sau deserialization khi serialization form là hợp đồng thực tế.
+1. **Avoid native deserialization for untrusted data** whenever possible; use a data format with an explicit schema and an appropriate parser.
+2. If a system must use Java serialization, apply an appropriate **`ObjectInputFilter`** to restrict classes, graph depth, reference count, and array/stream sizes; use stream-specific or JVM-wide filters per your architecture.
+3. Enforce resource limits and business authentication/authorization; **filters do not automatically make all logic safe**.
+4. Do not embed secrets in streams; `transient` helps default serialization skip a field, but custom hooks must still be reviewed.
+5. Do not believe the `@Serial` annotation sanitizes, validates, encrypts, or blocks gadget attacks.
+6. Write tests reading old data and checking object invariants after deserialization when the serial form is a real contract.
 
-**Quan trọng:** ví dụ `roundTrip` ở mục 5 deserialize duy nhất **bytes do chính chương trình mới tạo trong memory**, nhằm học API. Không dùng đoạn mã đó làm endpoint đọc mọi byte từ mạng chỉ vì nó biên dịch và chạy đúng.
+**Important:** the `roundTrip` example in Section 5 deserializes only **bytes freshly generated by the program itself in memory**, to teach the API. Do not turn that snippet into an endpoint reading arbitrary network bytes simply because it compiles and runs.
 
-## 12. Checklist code review và CI
+## 12. Code Review and CI Checklist
 
-- [ ] Class thực sự là `Serializable` nếu dùng Java Object Serialization; `@Serial` không thay marker interface.
-- [ ] `@Serial` chỉ nằm trên những field/method serialization-related đã được Java định nghĩa, đúng chữ ký và ngữ cảnh.
-- [ ] `serialVersionUID` khi khai báo có kiểu `private static final long` và giá trị do nhóm chọn theo chính sách compatibility.
-- [ ] `serialPersistentFields` nếu sử dụng có đúng kiểu và được kết hợp với logic mapping tương ứng.
-- [ ] `writeObject`, `readObject`, `readObjectNoData` có chữ ký chính xác; `readResolve`/`writeReplace` đúng hợp đồng.
-- [ ] Không nhầm annotation `SOURCE` với runtime serialization hook.
-- [ ] Mọi hành vi chuyển đổi state đều có **câu lệnh và test rõ**, không chỉ có annotation.
-- [ ] Các fields `transient`/`static` được xét theo đúng quy tắc default serialization.
-- [ ] Có test cả trường hợp **hook có annotation và hook không annotation** nếu bài toán là chứng minh source annotation không tạo runtime behavior.
-- [ ] Biên dịch với `-Xlint:serial` trên JDK/toolchain đã khóa, xem và xử lý warnings cần thiết.
-- [ ] Không test cảnh báo bằng cách dựa vào chính xác wording từ một bản javac cụ thể.
-- [ ] Không áp quy tắc của regular class cho enum, Externalizable hoặc record một cách máy móc.
-- [ ] Với dữ liệu không đáng tin, hạn chế hoặc tránh Java native deserialization; dùng `ObjectInputFilter` và kiểm tra quyền/resource khi không tránh được.
-- [ ] Ghi tài liệu serialized form nếu nó là hợp đồng cần tương thích, không chỉ dựa vào việc thêm `@Serial`.
+- [ ] The class is actually `Serializable` if using Java Object Serialization; `@Serial` does not replace the marker interface.
+- [ ] `@Serial` is placed only on Java-defined serialization-related fields/methods with the exact signature and context.
+- [ ] `serialVersionUID`, when declared, is `private static final long` with a value chosen by the team per compatibility policy.
+- [ ] `serialPersistentFields`, if used, has the exact type and matching mapping logic.
+- [ ] `writeObject`, `readObject`, `readObjectNoData` have exact signatures; `readResolve`/`writeReplace` follow their contract.
+- [ ] Do not confuse a `SOURCE` annotation with a runtime serialization hook.
+- [ ] Every state transformation has **explicit code statements and tests**, not just an annotation.
+- [ ] `transient`/`static` fields follow default serialization rules properly.
+- [ ] Test both **annotated hooks and unannotated hooks** if demonstrating that the source annotation creates no runtime behavior.
+- [ ] Compile with `-Xlint:serial` on a pinned JDK/toolchain; inspect and resolve necessary warnings.
+- [ ] Do not write tests that depend on exact wording from one specific `javac` version.
+- [ ] Do not apply ordinary-class rules mechanically to enums, `Externalizable`, or records.
+- [ ] For untrusted data, restrict or avoid Java native deserialization; use `ObjectInputFilter` and permission/resource checks when unavoidable.
+- [ ] Document the serialized form if it is a compatibility contract, rather than relying solely on adding `@Serial`.
 
-## 13. Bài tập tự luyện
+## 13. Practice Exercises
 
-1. Chạy `SerialBehaviorDemo` trên JDK 17+, giải thích nguyên nhân thực sự của **từng** dòng stdout.
-2. Bỏ `@Serial` ở method `MarkedHook.readObject` nhưng không sửa chữ ký/thân hàm. Dự đoán và kiểm chứng kết quả runtime.
-3. Bỏ câu `text = text.strip();` nhưng giữ `@Serial`. Kết quả giá trị `text` thay đổi như thế nào? Vì sao?
-4. Bỏ `transient` ở `Plain.token`. Khi round-trip, giá trị `token` có thể được phục hồi không? Annotation `@Serial` có liên quan không?
-5. Dùng reflection kiểm tra `Plain.serialVersionUID` có `@Serial` tại runtime không. Vì sao `false` vẫn phù hợp với Javadoc?
-6. Biên dịch `BadSerialDeclaration.java` với `-Xlint:serial`, phân biệt warning ở compile-time và hook nào sẽ thực sự được serialization runtime nhận diện.
-7. Đổi giá trị `serialVersionUID` và thử đọc dữ liệu cũ đã lưu. Phân biệt **compatibility check** với **data migration**.
-8. Viết một class `Serializable` có `writeObject`/`readObject` để ghi và đọc một giá trị theo format riêng. Sau đó bỏ `@Serial` và kiểm tra cùng logic còn hoạt động.
-9. Mô tả sự khác nhau giữa `serialPersistentFields` hợp lệ và `@Serial` đặt trên field đó.
-10. Nêu cách xử lý dữ liệu không đáng tin nếu ứng dụng bắt buộc đọc Java serialized stream. Vì sao chỉ có `@Serial` không giúp?
-11. Vì sao `@serial` trong Javadoc không phải `@Serial` của Java code? Tìm ví dụ tài liệu hóa serialized form.
-12. So sánh một class bình thường với một `record implements Serializable`: vì sao không nên dùng `@Serial` để “kích hoạt” `readObject` trên record?
+1. Run `SerialBehaviorDemo` on JDK 17+ and explain the real cause of **each** stdout line.
+2. Remove `@Serial` from `MarkedHook.readObject` without changing the signature/body. Predict and verify the runtime result.
+3. Remove `text = text.strip();` while keeping `@Serial`. How does `text` change? Why?
+4. Remove `transient` from `Plain.token`. On round-trip, is `token` restored? Is the `@Serial` annotation involved?
+5. Use reflection to check whether `Plain.serialVersionUID` has `@Serial` at runtime. Why does `false` match the Javadoc?
+6. Compile `BadSerialDeclaration.java` with `-Xlint:serial`, distinguishing compile-time warnings from which hooks the serialization runtime will actually recognize.
+7. Change `serialVersionUID` and try reading previously saved data. Distinguish **compatibility checking** from **data migration**.
+8. Write a `Serializable` class with `writeObject`/`readObject` to write and read a value in a custom format. Then remove `@Serial` and verify the same logic still works.
+9. Describe the difference between a valid `serialPersistentFields` field and the `@Serial` placed on it.
+10. Explain how to handle untrusted data if an application must read a Java serialized stream. Why does `@Serial` alone not help?
+11. Why is `@serial` in Javadoc not `@Serial` in Java code? Find an example of documenting a serialized form.
+12. Compare an ordinary class with a `record implements Serializable`: why shouldn't `@Serial` be used to "activate" `readObject` on a record?
 
-## 14. Tài liệu chuẩn còn áp dụng
+## 14. Official Still-Applicable Documentation
 
-- [Oracle Java SE 25 – `java.io.Serial`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serial.html): phạm vi `METHOD/FIELD`, `Retention(SOURCE)`, hai field và năm method serialization-related, khuyến khích compiler warning cho khai báo không đúng.
-- [Oracle Java SE 25 – `Serializable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serializable.html): ý nghĩa marker interface và các special serialization methods.
-- [Oracle Java SE 25 – `ObjectInputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputStream.html): default deserialization, `readObject` và cảnh báo an toàn khi đọc dữ liệu không đáng tin.
-- [Oracle Java SE 25 – `ObjectOutputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectOutputStream.html): ghi state và giao thức tùy biến bằng `writeObject`.
-- [Oracle Java SE 25 – Java Object Serialization Specification, System Architecture](https://docs.oracle.com/en/java/javase/25/docs/specs/serialization/serial-arch.html): serialPersistentFields, special methods, quy tắc enum và record.
-- [Oracle Java SE 25 – `ObjectInputFilter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html): lọc các class và giới hạn resource khi deserialize.
-- [Oracle Java SE 25 – `javac` manual](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-Xlint:serial` và các lựa chọn kiểm soát cảnh báo.
+- [Oracle Java SE 25 – `java.io.Serial`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serial.html): `METHOD/FIELD` scope, `Retention(SOURCE)`, two serialization-related fields and five methods, encouraging compiler warnings for invalid declarations.
+- [Oracle Java SE 25 – `Serializable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serializable.html): meaning of the marker interface and special serialization methods.
+- [Oracle Java SE 25 – `ObjectInputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputStream.html): default deserialization, `readObject`, and security warnings when reading untrusted data.
+- [Oracle Java SE 25 – `ObjectOutputStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectOutputStream.html): writing state and custom protocols with `writeObject`.
+- [Oracle Java SE 25 – Java Object Serialization Specification, System Architecture](https://docs.oracle.com/en/java/javase/25/docs/specs/serialization/serial-arch.html): `serialPersistentFields`, special methods, enum and record rules.
+- [Oracle Java SE 25 – `ObjectInputFilter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html): filtering classes and limiting resources during deserialization.
+- [Oracle Java SE 25 – `javac` manual](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-Xlint:serial` and warning-control options.
 
-**Ghi nhớ:** **`@Serial` là một dấu hiệu ở source code nhằm giúp compiler nhận diện khai báo serialization-related.** Nó **không sửa dữ liệu runtime**. Nếu dữ liệu thay đổi sau serialize/deserialize, hãy tìm **`transient`, serialized fields, `serialVersionUID` compatibility, custom `writeObject`/`readObject`, `writeReplace`/`readResolve` hoặc logic application**. Đó mới là những thành phần quyết định behavior.
+**Takeaway:** **`@Serial` is a source-code marker helping the compiler recognize serialization-related declarations.** It **does not mutate runtime data**. If data changes after serialize/deserialize, look at **`transient`, serialized fields, `serialVersionUID` compatibility, custom `writeObject`/`readObject`, `writeReplace`/`readResolve`, or application logic**. Those are the components that determine behavior.

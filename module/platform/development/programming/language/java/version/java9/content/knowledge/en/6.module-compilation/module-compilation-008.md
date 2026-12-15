@@ -1,37 +1,37 @@
-# Phát hiện split package và xung đột tên mô-đun trong JPMS
+# Detecting Split Packages and Module Name Conflicts in JPMS
 
-## Mục tiêu
+## Objective
 
-Khi chuyển một ứng dụng Java sang Java Platform Module System (JPMS), các thư viện có thể mang theo package hoặc tên mô-đun trùng nhau. Một ứng dụng có thể biên dịch thành công nhưng vẫn không khởi tạo được module layer vì cấu trúc mô-đun không hợp lệ. Một trường hợp khác là hai JAR cùng khai báo một tên mô-đun, khiến một phiên bản bị che khuất trên module path.
+When migrating a Java application to the Java Platform Module System (JPMS), libraries can bring duplicate packages or module names. An application may compile successfully yet still fail to initialize a module layer because of an invalid module structure. Another case is two JARs declaring the same module name, causing one version to be shadowed on the module path.
 
-Bài này giúp bạn:
+This guide helps you:
 
-- Phân biệt split package với xung đột tên mô-đun.
-- Hiểu vì sao hai mô-đun có thể biên dịch riêng nhưng không thể cùng tồn tại trong một module layer.
-- Phát hiện module name bị trùng, kể cả khi một JAR là automatic module.
-- Dùng công cụ JDK hiện đại để kiểm tra module path và dependency.
-- Xử lý xung đột tại nguồn dependency hoặc ranh giới package một cách có kiểm soát.
+- Distinguish split packages from module name conflicts.
+- Understand why two modules can compile separately yet cannot coexist in the same module layer.
+- Detect duplicate module names, even when one JAR is an automatic module.
+- Use modern JDK tools to inspect the module path and dependencies.
+- Resolve conflicts at the dependency source or package boundary in a controlled manner.
 
-## 1. Hai loại xung đột khác nhau
+## 1. Two Different Types of Conflicts
 
-JPMS quản lý mô-đun và package như hai cấp tên riêng biệt. Vì vậy, cần phân biệt:
+JPMS manages modules and packages as two separate naming levels. Therefore, it is necessary to distinguish:
 
-| Vấn đề | Điều bị trùng | Hậu quả thường gặp |
+| Issue | What Is Duplicated | Typical Consequence |
 |---|---|---|
-| Split package | Tên package xuất hiện trong nhiều named module cùng được phân giải vào một module layer | Module layer không thể được khởi tạo hợp lệ |
-| Duplicate module name | Hai hoặc nhiều đầu vào trên module path khai báo cùng tên mô-đun | Một định nghĩa mô-đun có thể bị shadow bởi định nghĩa đứng trước trên module path |
-| Duplicate class | Cùng tên đầy đủ của lớp xuất hiện trong nhiều artifact | Có thể gây lỗi biên dịch, nạp lớp hoặc hành vi phụ thuộc vào classpath/module path |
+| Split package | A package name appears in multiple named modules resolved into the same module layer | The module layer cannot be validly initialized |
+| Duplicate module name | Two or more entries on the module path declare the same module name | One module definition can be shadowed by an earlier definition on the module path |
+| Duplicate class | The same fully qualified class name appears in multiple artifacts | Can cause compilation errors, class-loading issues, or classpath/module-path-dependent behavior |
 
-Hai khái niệm đầu tiên không giống nhau:
+The first two concepts are not the same:
 
-- **Split package** liên quan đến tên package, ví dụ **com.acme.shared**, xuất hiện trong cả **com.acme.alpha** và **com.acme.beta**.
-- **Duplicate module name** liên quan đến tên mô-đun, ví dụ cả hai JAR đều khai báo **module com.acme.logging**.
+- **Split package** concerns package names, such as **com.acme.shared**, appearing in both **com.acme.alpha** and **com.acme.beta**.
+- **Duplicate module name** concerns module names, such as both JARs declaring **module com.acme.logging**.
 
-Một dự án có thể gặp cả hai vấn đề cùng lúc. Cần kiểm tra package ownership và module identity độc lập.
+A project can encounter both issues simultaneously. Package ownership and module identity must be checked independently.
 
-## 2. Split package là gì?
+## 2. What Is a Split Package?
 
-Split package xảy ra khi cùng một tên package được chứa trong nhiều named module. Ví dụ:
+A split package occurs when the same package name is contained in multiple named modules. For example:
 
 ~~~text
 com.acme.alpha
@@ -43,10 +43,10 @@ com.acme.beta
     └── Beta.java
 ~~~
 
-Hai mô-đun có thể chứa các lớp khác nhau:
+The two modules may contain different classes:
 
 ~~~java
-// Trong mô-đun com.acme.alpha
+// In module com.acme.alpha
 package com.acme.shared;
 
 public class Alpha {
@@ -57,7 +57,7 @@ public class Alpha {
 ~~~
 
 ~~~java
-// Trong mô-đun com.acme.beta
+// In module com.acme.beta
 package com.acme.shared;
 
 public class Beta {
@@ -67,41 +67,41 @@ public class Beta {
 }
 ~~~
 
-Dù **Alpha** và **Beta** có tên lớp khác nhau, cả hai đều thuộc package **com.acme.shared**. Nếu hai mô-đun cùng được đưa vào một module layer, package đó bị chia sẻ giữa các named module và cấu hình không hợp lệ.
+Even though **Alpha** and **Beta** have different class names, both belong to the **com.acme.shared** package. If both modules are placed into the same module layer, that package is split across named modules and the configuration is invalid.
 
-Split package thường xuất hiện khi:
+Split packages commonly arise when:
 
-- Hai thư viện được phát triển độc lập nhưng vô tình dùng chung namespace package.
-- Một thư viện bị chia thành nhiều JAR trong khi các JAR vẫn chứa các lớp thuộc cùng package.
-- Một dependency được fork hoặc shade nhưng giữ nguyên package cũ.
-- Ứng dụng ghép nhiều phiên bản hoặc nhiều biến thể artifact của cùng một thư viện.
-- Quá trình chuyển từ classpath sang module path làm lộ ra ranh giới package vốn trước đó chưa được kiểm soát bởi JPMS.
+- Two libraries are developed independently but accidentally share a package namespace.
+- A library is split into multiple JARs while those JARs still contain classes belonging to the same package.
+- A dependency is forked or shaded while keeping its original package names.
+- An application combines multiple versions or artifact variants of the same library.
+- Migrating from the classpath to the module path exposes package boundaries that were previously unchecked by JPMS.
 
-### Vì sao classpath có thể che giấu vấn đề?
+### Why can the classpath hide this problem?
 
-Trên classpath, nhiều JAR có thể đóng góp các lớp thuộc cùng package vào unnamed module. Cách tổ chức đó vẫn có thể chạy, miễn là không phát sinh xung đột lớp hoặc vấn đề class loader khác.
+On the classpath, multiple JARs can contribute classes belonging to the same package into the unnamed module. That arrangement can still run, provided no class conflicts or other class loader issues occur.
 
-Khi chuyển các JAR thành named module hoặc automatic module trên module path, mỗi mô-đun có ranh giới package riêng. JPMS không cho phép cùng một package bị chia giữa nhiều named module trong cùng module layer.
+When moving JARs to become named modules or automatic modules on the module path, each module has its own package boundary. JPMS does not allow the same package to be split across multiple named modules within the same module layer.
 
-Vì vậy, việc một ứng dụng chạy được trên classpath không chứng minh rằng các artifact của nó có thể chuyển nguyên trạng sang module path.
+Therefore, the fact that an application runs on the classpath does not prove its artifacts can be moved as-is onto the module path.
 
-## 3. Split package được phát hiện ở giai đoạn nào?
+## 3. At What Stage Is a Split Package Detected?
 
-Một điểm quan trọng là bước biên dịch và bước phân giải mô-đun có trách nhiệm khác nhau.
+An important point is that compilation and module resolution have different responsibilities.
 
-Hai mô-đun có cùng package có thể được biên dịch thành công khi biên dịch nguồn của chúng. Tuy nhiên, khi module resolver cố gắng đưa cả hai vào cùng một module layer, kiểm tra package ownership sẽ phát hiện xung đột.
+Two modules sharing a package can compile successfully when compiling their sources. However, when the module resolver attempts to place both into the same module layer, the package ownership check detects the conflict.
 
-Do đó:
+Consequently:
 
-- **javac** thành công chưa đủ chứng minh module path hợp lệ.
-- **java --validate-modules** có thể phát hiện split package trước khi khởi chạy ứng dụng.
-- Khi launcher khởi tạo boot layer, split package có thể làm quá trình khởi chạy thất bại.
+- **javac** succeeding is not enough to prove the module path is valid.
+- **java --validate-modules** can detect split packages before launching the application.
+- When the launcher initializes the boot layer, a split package can cause startup to fail.
 
-Thông báo lỗi có thể khác theo phiên bản JDK và cách các mô-đun được cung cấp. Hãy tập trung vào tên package và mô-đun được nêu trong thông báo.
+Error messages may vary by JDK version and how modules are supplied. Focus on the package name and modules cited in the message.
 
-## 4. Xung đột tên mô-đun là gì?
+## 4. What Is a Module Name Conflict?
 
-Mỗi named module có một tên định danh. Với explicit module, tên này được khai báo trong **module-info.java**:
+Every named module has an identifier name. For an explicit module, this name is declared in **module-info.java**:
 
 ~~~java
 module com.acme.logging {
@@ -109,9 +109,9 @@ module com.acme.logging {
 }
 ~~~
 
-Một modular JAR chứa module descriptor đã biên dịch sẽ mang tên mô-đun được khai báo ở đó. Tên file JAR không quyết định tên explicit module.
+A modular JAR containing a compiled module descriptor carries the module name declared there. The JAR filename does not determine an explicit module's name.
 
-Ví dụ, hai file:
+For example, two files:
 
 ~~~text
 libs/
@@ -119,7 +119,7 @@ libs/
 └── logging-2.0.jar
 ~~~
 
-có thể cùng khai báo:
+may both declare:
 
 ~~~java
 module com.acme.logging {
@@ -127,21 +127,21 @@ module com.acme.logging {
 }
 ~~~
 
-Khi cả hai nằm trên cùng module path, chúng tạo ra hai định nghĩa cho tên mô-đun **com.acme.logging**.
+When both reside on the same module path, they create two definitions for the module name **com.acme.logging**.
 
-Module path không phải cơ chế để nạp đồng thời hai phiên bản của cùng một named module trong một module layer. Khi tìm thấy nhiều định nghĩa cùng tên, module finder có thể chọn định nghĩa xuất hiện trước và báo các định nghĩa sau bị **shadowed** (che khuất).
+The module path is not a mechanism for loading two versions of the same named module simultaneously in one module layer. When multiple definitions with the same name are found, the module finder may select the first definition encountered and report the subsequent definitions as **shadowed**.
 
-Đây là xung đột dependency dù không nhất thiết làm **java --validate-modules** trả về lỗi khác 0. Kết quả thực tế có thể phụ thuộc thứ tự các mục trên module path. Nếu JAR đầu tiên không phải phiên bản ứng dụng mong đợi, chương trình có thể chạy với API hoặc implementation khác dự kiến.
+This is a dependency conflict even though it does not necessarily cause **java --validate-modules** to return a non-zero exit code. The actual outcome can depend on the order of entries on the module path. If the first JAR is not the version the application expects, the program may run with a different API or implementation than intended.
 
-Không nên dựa vào thứ tự module path để âm thầm chọn phiên bản. Hãy loại bỏ định nghĩa dư thừa và giữ một phiên bản dependency có chủ đích.
+Do not rely on module path ordering to silently pick a version. Remove the redundant definition and keep a single intentional dependency version.
 
-## 5. Tên mô-đun đến từ đâu?
+## 5. Where Do Module Names Come From?
 
-Có ba trường hợp thường gặp:
+There are three common cases:
 
 ### Explicit module
 
-Mô-đun có **module-info.java**, ví dụ:
+The module has **module-info.java**, for example:
 
 ~~~java
 module com.acme.payment {
@@ -149,80 +149,80 @@ module com.acme.payment {
 }
 ~~~
 
-Tên mô-đun là **com.acme.payment**. Tên JAR có thể khác, nhưng module descriptor xác định tên khi JAR được xử lý trên module path.
+The module name is **com.acme.payment**. The JAR filename may differ, but the module descriptor determines the name when the JAR is processed on the module path.
 
 ### Automatic module
 
-JAR không có module descriptor nhưng được đặt trên module path có thể trở thành automatic module. Tên của nó được xác định theo thứ tự:
+A JAR without a module descriptor placed on the module path can become an automatic module. Its name is determined in order:
 
-1. Thuộc tính manifest **Automatic-Module-Name**, nếu có.
-2. Nếu không có, tên được suy ra từ tên file JAR theo quy tắc đặt tên automatic module của Java.
+1. The manifest attribute **Automatic-Module-Name**, if present.
+2. Otherwise, the name is derived from the JAR filename according to Java's automatic module naming rules.
 
-Ví dụ, hai thư viện có thể có tên file khác nhau nhưng cùng khai báo **Automatic-Module-Name: com.acme.common**. Khi cùng xuất hiện trên module path, chúng vẫn xung đột tên mô-đun.
+For example, two libraries can have different filenames yet both declare **Automatic-Module-Name: com.acme.common**. When both appear on the module path, they still collide on module name.
 
-Với thư viện chưa có module descriptor nhưng cần giữ tên module ổn định cho người dùng JPMS, **Automatic-Module-Name** là cách khai báo tên tương thích trong manifest. Khi thư viện chuyển sang explicit module, tên trong **module-info.java** nên tiếp tục giữ đúng tên đã công bố.
+For libraries that do not yet have a module descriptor but need to maintain a stable module name for JPMS users, **Automatic-Module-Name** is the way to declare a compatible name in the manifest. When the library transitions to an explicit module, the name in **module-info.java** should continue using that same published name.
 
 ### Unnamed module
 
-Mã chạy từ classpath thuộc unnamed module của class loader tương ứng. Unnamed module không có tên explicit để so sánh như named module. Quy tắc split package giữa các named module cần được phân biệt với việc nhiều JAR cùng đóng góp package trên classpath.
+Code running from the classpath belongs to the unnamed module of the corresponding class loader. The unnamed module does not have an explicit name to compare like named modules. Split package rules among named modules must be distinguished from multiple JARs contributing packages on the classpath.
 
-Khi kiểm tra xung đột trên module path, hãy xác định JAR nào đang trở thành explicit hoặc automatic module.
+When checking for conflicts on the module path, identify which JARs are becoming explicit or automatic modules.
 
-## 6. Cách phát hiện split package và module name bị trùng
+## 6. How to Detect Split Packages and Duplicate Module Names
 
-### Bước 1: Kiểm tra module path
+### Step 1: Inspect the module path
 
-Xác định toàn bộ thư mục và JAR được truyền qua **--module-path** hoặc **-p**. Trên Windows, dấu phân cách giữa các mục path là dấu chấm phẩy **;**; trên Linux và macOS là dấu hai chấm **:**.
+Identify all directories and JARs passed via **--module-path** or **-p**. On Windows, the separator between path entries is a semicolon **;**; on Linux and macOS it is a colon **:**.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~powershell
 java --validate-modules --module-path "mods;libs"
 ~~~
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~bash
 java --validate-modules --module-path "mods:libs"
 ~~~
 
-Lệnh **--validate-modules** yêu cầu runtime kiểm tra tính hợp lệ của các mô-đun được tìm thấy trên module path rồi kết thúc. Đây là bước chẩn đoán hữu ích trước khi chạy ứng dụng.
+The **--validate-modules** command instructs the runtime to validate the modules found on the module path and then exit. This is a useful diagnostic step before running the application.
 
-### Bước 2: Đọc module descriptor của từng JAR
+### Step 2: Read the module descriptor of each JAR
 
-Dùng:
+Use:
 
 ~~~bash
 jar --describe-module --file libs/example.jar
 ~~~
 
-Lệnh này cho biết tên mô-đun, package được chứa, dependency, package được xuất và main class metadata nếu có.
+This command shows the module name, contained packages, dependencies, exported packages, and main class metadata if present.
 
-Thực hiện với các JAR nghi ngờ trùng tên. Nếu hai artifact có cùng tên mô-đun, cần xác định dependency nào thực sự được ứng dụng sử dụng.
+Run this on JARs suspected of having duplicate names. If two artifacts share the same module name, determine which dependency the application actually uses.
 
-### Bước 3: Kiểm tra dependency của mô-đun
+### Step 3: Check module dependencies
 
-Dùng **jdeps** để xem dependency và kiểm tra module descriptor:
+Use **jdeps** to inspect dependencies and check the module descriptor:
 
 ~~~bash
 jdeps --module-path mods --check com.acme.app
 ~~~
 
-**jdeps --check** giúp kiểm tra quan hệ dependency của mô-đun và đưa ra đồ thị dependency được đề xuất. Nó hỗ trợ phân tích module descriptor; khi cần phát hiện split package trên module path, hãy dùng thêm **java --validate-modules**.
+**jdeps --check** helps verify a module's dependency relationships and suggests a dependency graph. It assists in analyzing module descriptors; when you need to detect split packages on the module path, also use **java --validate-modules**.
 
-### Bước 4: Xem quá trình phân giải
+### Step 4: Observe the resolution process
 
-Khi chạy ứng dụng, có thể yêu cầu launcher hiển thị module resolution:
+When running the application, you can ask the launcher to display module resolution:
 
 ~~~bash
 java --show-module-resolution --module-path mods -m com.acme.app/com.acme.app.Main
 ~~~
 
-Thông tin này giúp xác định mô-đun nào được tìm thấy và được phân giải từ vị trí nào. Kết hợp với **jar --describe-module** để truy ngược artifact cung cấp mô-đun.
+This information helps determine which modules were found and from which locations they were resolved. Combine with **jar --describe-module** to trace back to the artifact providing the module.
 
-## 7. Ví dụ: hai mô-đun chia sẻ cùng package
+## 7. Example: Two Modules Sharing the Same Package
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 src/
@@ -234,7 +234,7 @@ src/
     └── com/acme/shared/Beta.java
 ~~~
 
-Tệp **src/com.acme.alpha/module-info.java**:
+File **src/com.acme.alpha/module-info.java**:
 
 ~~~java
 module com.acme.alpha {
@@ -242,7 +242,7 @@ module com.acme.alpha {
 }
 ~~~
 
-Tệp **src/com.acme.alpha/com/acme/shared/Alpha.java**:
+File **src/com.acme.alpha/com/acme/shared/Alpha.java**:
 
 ~~~java
 package com.acme.shared;
@@ -254,7 +254,7 @@ public class Alpha {
 }
 ~~~
 
-Tệp **src/com.acme.beta/module-info.java**:
+File **src/com.acme.beta/module-info.java**:
 
 ~~~java
 module com.acme.beta {
@@ -262,7 +262,7 @@ module com.acme.beta {
 }
 ~~~
 
-Tệp **src/com.acme.beta/com/acme/shared/Beta.java**:
+File **src/com.acme.beta/com/acme/shared/Beta.java**:
 
 ~~~java
 package com.acme.shared;
@@ -274,29 +274,29 @@ public class Beta {
 }
 ~~~
 
-Biên dịch cả hai mô-đun:
+Compile both modules:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.acme.alpha,com.acme.beta
 ~~~
 
-Trên JDK 24, bước biên dịch ví dụ này thành công. Sau đó kiểm tra module path:
+On JDK 24, this compilation step succeeds. Next, validate the module path:
 
 ~~~bash
 java --validate-modules --module-path out
 ~~~
 
-Kết quả chẩn đoán có dòng:
+The diagnostic output includes a line:
 
 ~~~text
 contains com.acme.shared conflicts with module com.acme.alpha
 ~~~
 
-và runtime báo validation module path thất bại. Đây là ví dụ cho thấy việc biên dịch thành công không đồng nghĩa các mô-đun có thể cùng tồn tại trong một module layer.
+and the runtime reports module path validation failure. This example demonstrates that successful compilation does not guarantee modules can coexist in the same module layer.
 
-### Sửa split package
+### Fixing the split package
 
-Nếu hai package thực sự đại diện cho hai API độc lập, hãy đổi namespace để mỗi mô-đun sở hữu package riêng:
+If the two packages genuinely represent two independent APIs, change the namespaces so each module owns its own package:
 
 ~~~text
 com.acme.alpha
@@ -306,7 +306,7 @@ com.acme.beta
 └── package com.acme.beta.api
 ~~~
 
-Cập nhật module descriptor tương ứng:
+Update the module descriptors accordingly:
 
 ~~~java
 module com.acme.alpha {
@@ -320,20 +320,20 @@ module com.acme.beta {
 }
 ~~~
 
-Sau đó di chuyển các lớp vào package mới và cập nhật import/caller. Khi biên dịch và chạy **java --validate-modules --module-path out**, module path không còn xung đột package.
+Then move the classes into the new packages and update imports/callers. When compiling and running **java --validate-modules --module-path out**, the module path no longer has a package conflict.
 
-Nếu hai nhóm lớp vốn thuộc cùng một API và cần ở cùng package, hãy gom chúng về một mô-đun sở hữu package đó. Đừng tạo hai named module chỉ để chia các lớp của một package thành hai phần.
+If the two groups of classes belong to the same API and must stay in the same package, consolidate them into a single module that owns that package. Do not create two named modules just to split the classes of one package into two parts.
 
-## 8. Ví dụ: hai JAR khai báo cùng tên mô-đun
+## 8. Example: Two JARs Declaring the Same Module Name
 
-Giả sử có hai JAR khác vị trí:
+Suppose there are two JARs in different locations:
 
 ~~~text
 vendor-a/shared-one.jar
 vendor-b/shared-two.jar
 ~~~
 
-Cả hai đều có module descriptor khai báo:
+Both have module descriptors declaring:
 
 ~~~java
 module com.acme.sharedmod {
@@ -341,73 +341,73 @@ module com.acme.sharedmod {
 }
 ~~~
 
-Kiểm tra từng JAR:
+Inspect each JAR:
 
 ~~~bash
 jar --describe-module --file vendor-a/shared-one.jar
 jar --describe-module --file vendor-b/shared-two.jar
 ~~~
 
-Sau đó kiểm tra cả hai cùng trên module path:
+Then validate both together on the module path:
 
 ~~~bash
 java --validate-modules --module-path "vendor-a;vendor-b"
 ~~~
 
-Trên hệ thống Unix-like, dùng dấu hai chấm để phân tách path. Nếu hai JAR có cùng module name, output có thể ghi nhận một JAR bị **shadowed by** JAR còn lại.
+On Unix-like systems, use a colon to separate paths. If two JARs share the same module name, the output may report that one JAR is **shadowed by** the other JAR.
 
-Thử đảo thứ tự module path có thể làm artifact bị shadow thay đổi. Điều đó chứng minh thứ tự tìm kiếm ảnh hưởng đến định nghĩa mô-đun được chọn. Đây là dấu hiệu cần sửa dependency graph thay vì coi kết quả thứ tự là một cơ chế chọn phiên bản đáng tin cậy.
+Swapping the order of entries on the module path can change which artifact gets shadowed. That proves the search order affects which module definition is chosen. This is a sign that you need to fix the dependency graph rather than treating path-order behavior as a reliable version-selection mechanism.
 
-## 9. Cách xử lý theo nguyên nhân
+## 9. Resolution Strategies by Root Cause
 
-| Nguyên nhân | Cách xử lý phù hợp |
+| Root Cause | Appropriate Resolution |
 |---|---|
-| Hai mô-đun sở hữu cùng package | Thiết kế lại namespace hoặc gom package về một mô-đun duy nhất |
-| Hai phiên bản của cùng thư viện cùng nằm trên module path | Chọn một phiên bản tương thích và loại phiên bản dư thừa khỏi runtime dependency |
-| Dependency bắc cầu kéo vào một artifact trùng | Dùng dependency insight/tree của Gradle hoặc Maven để tìm đường phụ thuộc, rồi exclude hoặc điều chỉnh dependency có chủ đích |
-| Hai JAR khác nhau nhưng cùng Automatic-Module-Name | Chọn một artifact hoặc yêu cầu nhà cung cấp dùng module name ổn định, duy nhất |
-| JAR chưa có module descriptor và tên tự suy ra bị trùng | Ưu tiên bản thư viện có module descriptor hoặc manifest Automatic-Module-Name ổn định |
-| Một thư viện bị fork nhưng giữ package gốc | Xác định package nào thuộc API chung; chọn một bản hoặc thực hiện relocation có kiểm soát nếu tương thích cho phép |
+| Two modules own the same package | Redesign the namespaces or consolidate the package into a single module |
+| Two versions of the same library are both on the module path | Choose one compatible version and exclude the redundant version from runtime dependencies |
+| Transitive dependency pulls in a duplicate artifact | Use Gradle or Maven dependency insight/tree to find the dependency path, then exclude or align intentionally |
+| Two different JARs share the same Automatic-Module-Name | Choose one artifact or ask the vendor to use a stable, unique module name |
+| JAR lacks a module descriptor and its derived name collides | Prefer a library version with a module descriptor or a stable `Automatic-Module-Name` manifest entry |
+| A library was forked while keeping original packages | Determine which package belongs to the common API; choose one variant or perform controlled relocation if compatibility permits |
 
-### Thận trọng khi relocation package
+### Caution with package relocation
 
-Relocation (đổi namespace package khi đóng gói, thường thông qua shading) có thể giải quyết xung đột package trong một số trường hợp. Tuy nhiên, đổi tên package làm thay đổi tên đầy đủ của lớp. Nó có thể ảnh hưởng đến:
+Relocation (renaming package namespaces during packaging, typically via shading) can resolve package conflicts in certain cases. However, renaming a package changes the fully qualified names of classes. It can affect:
 
-- Mã nguồn và binary consumer đang tham chiếu package cũ.
-- Reflection, cấu hình framework và tên lớp được lưu trong cấu hình.
-- Service provider metadata và resource đi kèm.
-- Dữ liệu serialization hoặc dữ liệu lưu trữ chứa tên lớp.
+- Source code and binary consumers referencing the old package.
+- Reflection, framework configurations, and class names stored in config files.
+- Service provider metadata and accompanying resources.
+- Serialized data or stored data containing class names.
 
-Chỉ relocation khi bạn kiểm soát được phạm vi tương thích và đã kiểm thử các đường sử dụng liên quan. Với thư viện công khai, chọn artifact/module variant phù hợp hoặc thay đổi package ở nguồn thường an toàn hơn.
+Only relocate when you control the compatibility scope and have tested all affected code paths. For public libraries, selecting the right artifact/module variant or changing packages at the source is usually safer.
 
-## 10. Quy trình kiểm tra trong dự án thực tế
+## 10. Verification Workflow in Real Projects
 
-Khi một ứng dụng gặp lỗi module resolution, thực hiện lần lượt:
+When an application encounters a module resolution error, follow these steps in order:
 
-1. Ghi lại chính xác module path mà lệnh chạy hoặc build tool tạo ra.
-2. Liệt kê các JAR và thư mục mô-đun thực sự có trên module path.
-3. Dùng **jar --describe-module** để lấy tên mô-đun và package của các artifact nghi ngờ.
-4. Chạy **java --validate-modules --module-path ...** để phát hiện split package và các vấn đề module path.
-5. Dùng **jdeps --check** để kiểm tra dependency descriptor của mô-đun.
-6. Xem dependency tree của Gradle/Maven để xác định artifact nào kéo phiên bản trùng vào runtime.
-7. Sửa dependency hoặc package ownership tại nguồn.
-8. Chạy lại compile, module validation và ứng dụng trên JDK baseline được hỗ trợ.
+1. Record the exact module path generated by the launch command or build tool.
+2. List the JARs and module directories actually present on the module path.
+3. Use **jar --describe-module** to obtain the module names and packages of suspected artifacts.
+4. Run **java --validate-modules --module-path ...** to detect split packages and module path issues.
+5. Use **jdeps --check** to inspect module dependency descriptors.
+6. Inspect the Gradle/Maven dependency tree to identify which artifact pulls the duplicate version into runtime.
+7. Fix the dependency or package ownership at the source.
+8. Re-run compilation, module validation, and the application on the supported baseline JDK.
 
-Không nên chỉ kiểm tra source code của project chính. Xung đột thường đến từ dependency bắc cầu hoặc các JAR được đóng gói ở một bước khác của pipeline.
+Do not inspect only the main project's source code. Conflicts often originate from transitive dependencies or JARs packaged in another step of the pipeline.
 
-## 11. Checklist trước khi phát hành ứng dụng modular
+## 11. Pre-Release Checklist for Modular Applications
 
-- Mỗi named module có tên định danh rõ ràng và duy nhất trong module path được triển khai.
-- Không có hai named module cùng sở hữu một package trong module layer.
-- Không có artifact cũ bị shadow bởi phiên bản khác cùng module name.
-- Automatic module có tên ổn định nếu được sử dụng lâu dài.
-- Các dependency bắc cầu được kiểm tra từ runtime dependency graph thực tế.
-- **java --validate-modules** chạy thành công trên tập mô-đun triển khai.
-- **jar --describe-module** xác nhận đúng module name và package của các JAR.
-- Ứng dụng được chạy thử bằng đúng module path và JDK mục tiêu.
+- Every named module has a clear, unique identifier on the deployed module path.
+- No two named modules share ownership of a package within a module layer.
+- No stale artifact is shadowed by another version with the same module name.
+- Automatic modules have stable names if used long-term.
+- Transitive dependencies are verified from the actual runtime dependency graph.
+- **java --validate-modules** runs cleanly on the deployed module set.
+- **jar --describe-module** confirms the expected module names and packages of JARs.
+- The application is test-run with the exact target module path and JDK.
 
-## Kết luận
+## Conclusion
 
-Split package là xung đột ở cấp package: nhiều named module cùng chứa một package trong một module layer. Duplicate module name là xung đột ở cấp định danh mô-đun: nhiều artifact cùng khai báo một tên, khiến một định nghĩa có thể bị shadow theo thứ tự module path.
+A split package is a package-level conflict: multiple named modules contain the same package within a module layer. A duplicate module name is a module-identity-level conflict: multiple artifacts declare the same name, causing one definition to be shadowed depending on module path order.
 
-Hãy dùng **java --validate-modules** để kiểm tra module path, **jar --describe-module** để xác nhận module name/package của từng JAR và **jdeps --check** để phân tích dependency. Khi tìm thấy xung đột, xử lý package ownership hoặc dependency graph tại nguồn. Cách này giúp module layer có cấu trúc rõ ràng và ứng dụng modular chạy nhất quán trên các JDK hiện đại.
+Use **java --validate-modules** to check the module path, **jar --describe-module** to confirm the module name/packages of each JAR, and **jdeps --check** to analyze dependencies. When conflicts are found, resolve package ownership or the dependency graph at the source. This approach keeps module layers cleanly structured and ensures modular applications run consistently on modern JDKs.

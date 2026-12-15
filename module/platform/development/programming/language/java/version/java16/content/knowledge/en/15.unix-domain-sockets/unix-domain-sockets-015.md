@@ -1,51 +1,51 @@
-# Quản lý channel và selector bằng try-with-resources
+# Managing Channels and Selectors with try-with-resources
 
-Unix-domain socket trong Java sử dụng các channel của NIO. Những đối tượng này giữ tài nguyên hệ điều hành như socket endpoint, file descriptor và selector resource, vì vậy cần xác định rõ ai sở hữu và đóng chúng. **try-with-resources** là cách phù hợp để bảo đảm channel và selector được đóng khi xử lý hoàn tất hoặc khi có exception.
+Unix-domain sockets in Java use NIO channels. These objects hold operating system resources such as socket endpoints, file descriptors, and selector resources, so you must clearly establish who owns and closes them. **try-with-resources** is the right tool to ensure channels and selectors are closed when processing finishes or when an exception occurs.
 
-Khi dùng Selector, cần phân biệt ba trách nhiệm: Selector quản lý việc chờ readiness và các SelectionKey; ServerSocketChannel/SocketChannel quản lý kết nối; ứng dụng quản lý vòng đời các channel đã mở. Đóng Selector không tự động đóng các channel đã đăng ký. Đóng một channel sẽ hủy đăng ký tương ứng, còn SelectionKey.cancel() chỉ yêu cầu hủy đăng ký chứ không đóng channel.
+When using a Selector, distinguish three responsibilities: Selector manages readiness waiting and SelectionKeys; ServerSocketChannel/SocketChannel manage connections; the application manages the lifecycle of opened channels. Closing a Selector does not automatically close registered channels. Closing a channel cancels its corresponding registrations, whereas SelectionKey.cancel() only requests deregistration and does not close the channel.
 
-Bài học tập trung vào API Unix-domain socket từ Java 16 vẫn dùng được trên JDK hiện đại: mở channel với StandardProtocolFamily.UNIX, cấu hình non-blocking, đăng ký Selector, xử lý selected keys và đóng tài nguyên đúng thứ tự.
+This lesson focuses on the Unix-domain socket APIs from Java 16 that remain usable on modern JDKs: opening channels with StandardProtocolFamily.UNIX, configuring non-blocking mode, registering with Selector, processing selected keys, and closing resources in the right order.
 
-## 1. Các đối tượng cần quản lý vòng đời
+## 1. Objects Requiring Lifecycle Management
 
-Một server Unix-domain socket thường sử dụng:
+A Unix-domain socket server typically uses:
 
-| Đối tượng | Vai trò | Cần đóng? |
+| Object | Role | Needs closing? |
 |---|---|---|
-| ServerSocketChannel | Bind pathname và accept kết nối | Có, để đóng listening socket |
-| SocketChannel | Giao tiếp với một client | Có, mỗi client channel cần được đóng |
-| Selector | Chờ channel sẵn sàng đọc, ghi hoặc accept | Có, để giải phóng tài nguyên selector |
-| SelectionKey | Đại diện đăng ký channel với Selector | Không phải AutoCloseable; cancel khi cần hủy đăng ký |
-| UnixDomainSocketAddress | Giá trị mô tả pathname | Không giữ tài nguyên cần đóng |
-| Socket file trên filesystem | Tên endpoint do hệ điều hành tạo khi bind | Thường phải xóa sau khi server đã đóng, theo chính sách ownership |
+| ServerSocketChannel | Binds pathname and accepts connections | Yes, to close the listening socket |
+| SocketChannel | Communicates with one client | Yes, each client channel must be closed |
+| Selector | Waits for channels ready to read, write, or accept | Yes, to release selector resources |
+| SelectionKey | Represents channel registration with a Selector | Not AutoCloseable; cancel when deregistering |
+| UnixDomainSocketAddress | Value describing the pathname | Holds no closeable resources |
+| Socket file on filesystem | Endpoint name created by OS on bind | Usually must be deleted after the server closes, per ownership policy |
 
-Channel và Selector triển khai Closeable/AutoCloseable nên có thể quản lý bằng try-with-resources. SelectionKey không phải resource độc lập; vòng đời của key gắn với channel và selector đã đăng ký nó.
+Channels and Selector implement Closeable/AutoCloseable and can therefore be managed with try-with-resources. SelectionKey is not an independent resource; a key's lifecycle is tied to the channel and selector it was registered with.
 
-## 2. Quy tắc đóng tài nguyên của try-with-resources
+## 2. Resource Closing Rules of try-with-resources
 
-Các resource được khởi tạo từ trái sang phải và đóng theo thứ tự ngược lại. Ví dụ:
+Resources are initialized from left to right and closed in reverse order. For example:
 
 ~~~java
 try (Selector selector = Selector.open();
      ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
 
-    // Cấu hình, bind, đăng ký và xử lý sự kiện.
+    // Configure, bind, register, and handle events.
 }
 ~~~
 
-Khi rời khối try:
+Upon leaving the try block:
 
-1. ServerSocketChannel được đóng trước.
-2. Selector được đóng sau.
+1. ServerSocketChannel is closed first.
+2. Selector is closed second.
 
-Thứ tự này phù hợp khi channel được đăng ký với selector: channel ngừng hoạt động trước, sau đó selector giải phóng các tài nguyên chờ sự kiện và đăng ký còn lại.
+This order fits when the channel is registered with the selector: the channel stops operating first, and then the selector releases remaining wait resources and registrations.
 
-Nếu resource thứ hai hoặc các resource sau đó khởi tạo thất bại, những resource đã mở trước đó vẫn được đóng. Nếu thân try ném exception và close cũng ném exception, exception khi close được gắn dưới dạng suppressed exception theo quy tắc try-with-resources.
+If the second or a later resource fails to initialize, previously opened resources are still closed. If the try body throws an exception and close also throws an exception, the close exception is attached as a suppressed exception per try-with-resources rules.
 
-## 3. Server blocking đơn giản với try-with-resources
+## 3. Simple Blocking Server with try-with-resources
 
-Nếu server chỉ cần xử lý một client tại một thời điểm, có thể dùng blocking channel và không cần Selector:
+If a server only needs to handle one client at a time, blocking channels can be used without a Selector:
 
 ~~~java
 import java.io.IOException;
@@ -81,7 +81,7 @@ public class BlockingUnixServer {
                 }
             }
         } finally {
-            // Chỉ xóa path nếu instance này bind thành công.
+            // Only delete the path if this instance bound successfully.
             if (bound) {
                 java.nio.file.Files.deleteIfExists(socketPath);
             }
@@ -90,22 +90,22 @@ public class BlockingUnixServer {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- ServerSocketChannel được mở với protocol family UNIX.
-- server.bind(address) tạo endpoint tại socket path.
-- server.accept() chờ một client kết nối.
-- SocketChannel của client được đóng khi kết thúc khối try bên trong.
-- ServerSocketChannel được đóng khi kết thúc khối try bên ngoài.
-- Socket path được xóa trong finally sau khi server đã đóng.
+- ServerSocketChannel is opened with the UNIX protocol family.
+- server.bind(address) creates the endpoint at the socket path.
+- server.accept() waits for one client to connect.
+- The client SocketChannel closes at the end of the inner try block.
+- ServerSocketChannel closes at the end of the outer try block.
+- The socket path is deleted in finally after the server closes.
 
-Đây là ví dụ blocking tối giản. Nó chỉ đọc một lần và phản hồi dữ liệu nhận được trong lần đọc đó; ứng dụng thực tế cần xử lý partial read/write, nhiều request, framing và timeout theo giao thức.
+This is a minimal blocking example. It reads only once and echoes back the data received in that single read; real applications must handle partial reads/writes, multiple requests, framing, and protocol timeouts.
 
-Không xóa một socket path tồn tại từ trước một cách mù quáng trước khi bind. Path đó có thể thuộc một instance server khác. Nếu bind thất bại, hãy kiểm tra ownership và trạng thái process trước khi dọn socket cũ.
+Never blindly delete a pre-existing socket path before binding. That path might belong to another server instance. If binding fails, check ownership and process status before cleaning up old sockets.
 
-## 4. Client blocking cũng cần đóng SocketChannel
+## 4. Blocking Clients Must Also Close SocketChannel
 
-Client kết nối tới server bằng UnixDomainSocketAddress:
+A client connects to the server using UnixDomainSocketAddress:
 
 ~~~java
 import java.io.IOException;
@@ -146,30 +146,30 @@ public class BlockingUnixClient {
 }
 ~~~
 
-SocketChannel được đóng kể cả khi connect, write hoặc read phát sinh IOException. Không nên giữ channel mở lâu hơn nhu cầu giao tiếp nếu không có một component quản lý lifecycle rõ ràng.
+SocketChannel is closed even if connect, write, or read throws an IOException. Do not keep channels open longer than communication requires unless a dedicated component explicitly manages their lifecycle.
 
-## 5. Khi nào cần Selector?
+## 5. When Is a Selector Needed?
 
-Selector cho phép một thread theo dõi readiness của nhiều channel non-blocking. Thay vì một thread bị chặn trong read() cho từng client, server có thể chờ nhiều channel và xử lý channel nào sẵn sàng.
+Selector allows a single thread to monitor the readiness of multiple non-blocking channels. Instead of dedicating a thread blocked in read() for every client, a server can wait across many channels and handle whichever ones are ready.
 
-Các bước cơ bản:
+Basic steps:
 
-1. Mở Selector.
-2. Mở ServerSocketChannel với StandardProtocolFamily.UNIX.
-3. Chuyển server channel sang non-blocking.
-4. Bind socket path.
-5. Đăng ký server với OP_ACCEPT.
-6. Gọi select() để chờ sự kiện.
-7. Duyệt selectedKeys(), xử lý key và xóa key khỏi selected set.
-8. Với client mới, cấu hình non-blocking rồi đăng ký OP_READ.
-9. Đóng từng client khi hoàn tất hoặc khi lỗi.
-10. Đóng toàn bộ tài nguyên khi server dừng.
+1. Open a Selector.
+2. Open ServerSocketChannel with StandardProtocolFamily.UNIX.
+3. Switch the server channel to non-blocking.
+4. Bind the socket path.
+5. Register the server with OP_ACCEPT.
+6. Call select() to wait for events.
+7. Iterate selectedKeys(), handle each key, and remove it from the selected set.
+8. For new clients, configure non-blocking and register OP_READ.
+9. Close each client upon completion or error.
+10. Close all resources when the server stops.
 
-Channel phải ở non-blocking mode trước khi đăng ký với Selector. SocketChannel được trả về từ ServerSocketChannel.accept() ban đầu ở blocking mode, vì vậy cần gọi configureBlocking(false) trước register().
+A channel must be in non-blocking mode before registering with a Selector. A SocketChannel returned by ServerSocketChannel.accept() starts in blocking mode, so call configureBlocking(false) before register().
 
-## 6. Đăng ký ServerSocketChannel với Selector
+## 6. Registering ServerSocketChannel with a Selector
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
 Selector selector = Selector.open();
@@ -181,9 +181,9 @@ server.bind(address);
 server.register(selector, SelectionKey.OP_ACCEPT);
 ~~~
 
-OP_ACCEPT báo rằng server channel có thể accept kết nối mà không phải chờ. Một server channel đã đăng ký với Selector phải ở non-blocking mode.
+OP_ACCEPT indicates the server channel can accept a connection without blocking. A server channel registered with a Selector must be in non-blocking mode.
 
-Có thể gộp lifecycle vào try-with-resources:
+Lifecycle management can be combined into try-with-resources:
 
 ~~~java
 try (Selector selector = Selector.open();
@@ -198,13 +198,13 @@ try (Selector selector = Selector.open();
 }
 ~~~
 
-Khi khối try kết thúc, server channel và selector đều được đóng ngay cả khi vòng lặp ném exception.
+When the try block finishes, both the server channel and the selector close even if the loop throws an exception.
 
-## 7. Selector loop và selectedKeys
+## 7. Selector Loop and selectedKeys
 
-Một Selector giữ tập SelectionKey đã sẵn sàng trong selectedKeys(). Tập này không tự xóa các key sau khi ứng dụng xử lý; ứng dụng cần gọi iterator.remove() để tránh xử lý lại key cũ ở vòng sau.
+A Selector keeps the set of ready SelectionKeys in selectedKeys(). This set does not automatically remove keys after the application processes them; the application must call iterator.remove() to avoid re-processing stale keys on the next iteration.
 
-Mẫu vòng lặp:
+Loop pattern:
 
 ~~~java
 while (running) {
@@ -222,27 +222,27 @@ while (running) {
         }
 
         if (key.isAcceptable()) {
-            // Accept một hoặc nhiều client.
+            // Accept one or more clients.
         } else if (key.isReadable()) {
-            // Đọc dữ liệu client.
+            // Read client data.
         } else if (key.isWritable()) {
-            // Ghi dữ liệu đang chờ.
+            // Write pending data.
         }
     }
 }
 ~~~
 
-Sau select(), nên kiểm tra key.isValid() trước khi truy cập ready operation. Key có thể đã bị cancel hoặc channel đã đóng. Nếu selected key không bị remove, nó vẫn nằm trong selected set và có thể khiến vòng lặp xử lý lặp lại.
+After select(), check key.isValid() before accessing ready operations. The key might have been canceled or the channel closed. If a selected key is not removed, it remains in the selected set and can cause repeated processing.
 
-select() có thể trả về vì có key sẵn sàng, vì selector.wakeup() được gọi hoặc vì thread bị interrupt. Không giả định mỗi lần select() trả về đều có selected key; vòng lặp vẫn cần xử lý trường hợp selected set rỗng.
+select() can return because keys are ready, because selector.wakeup() was called, or because the thread was interrupted. Never assume every select() return contains selected keys; the loop must still handle an empty selected set cleanly.
 
-## 8. Quản lý accepted SocketChannel
+## 8. Managing Accepted SocketChannels
 
-Selector không tự sở hữu vòng đời các channel được đăng ký. Đóng Selector làm các key đăng ký bị invalid và channel được deregister, nhưng các SocketChannel không tự động đóng chỉ vì Selector đóng.
+Selector does not own the lifecycle of registered channels. Closing a Selector invalidates registered keys and deregisters channels, yet SocketChannels do not close automatically simply because the Selector closed.
 
-Vì thế, server cần quản lý các client channel đã accept. Nếu client tồn tại qua nhiều vòng select(), không thể đặt mỗi channel trong một try-with-resources cục bộ rồi đóng ngay sau khi đăng ký. Cần một registry hoặc connection object sở hữu channel đến khi client hoàn tất.
+Therefore, the server must manage accepted client channels. If a client persists across multiple select rounds, you cannot wrap each channel in a local try-with-resources and close it immediately after registration. You need a registry or connection object that owns the channel until the client finishes.
 
-Ví dụ registry đơn giản:
+Simple registry example:
 
 ~~~java
 import java.io.IOException;
@@ -286,13 +286,13 @@ final class ClientChannels implements AutoCloseable {
 }
 ~~~
 
-Registry này được dùng bởi một selector thread nên HashSet không cần hỗ trợ truy cập đồng thời. Nếu nhiều thread có thể thêm hoặc xóa channel, phải thiết kế đồng bộ hóa hoặc chuyển quyền sở hữu lifecycle về một event loop duy nhất.
+This registry is used by a single selector thread, so HashSet does not need concurrent access support. If multiple threads can add or remove channels, you must design synchronization or route lifecycle ownership back to a single event loop.
 
-ClientChannels triển khai AutoCloseable, do đó có thể đưa vào try-with-resources. Khi server dừng, tất cả client channel còn mở được đóng trước server channel và Selector nếu chúng được khai báo theo thứ tự phù hợp.
+ClientChannels implements AutoCloseable, so it can be placed in try-with-resources. When the server stops, all remaining open client channels close before the server channel and Selector if declared in the proper order.
 
-## 9. Ví dụ selector server echo với lifecycle rõ ràng
+## 9. Selector Echo Server Example with Explicit Lifecycle
 
-Ví dụ sau minh họa một server echo non-blocking. Mỗi client có một ByteBuffer làm attachment của SelectionKey. Server đọc dữ liệu vào buffer, chuyển sang OP_WRITE để gửi lại, rồi quay về OP_READ sau khi ghi hết.
+The example below illustrates a non-blocking echo server. Each client has a ByteBuffer as its SelectionKey attachment. The server reads data into the buffer, switches to OP_WRITE to echo it back, and returns to OP_READ once fully written.
 
 ~~~java
 import java.io.IOException;
@@ -387,7 +387,7 @@ public class SelectorUnixEchoServer {
                 selectorReference.compareAndSet(selector, null);
             }
         } finally {
-            // Resource server đã đóng trước khi xóa path.
+            // Server resources are closed before deleting the path.
             if (bound) {
                 java.nio.file.Files.deleteIfExists(socketPath);
             }
@@ -396,9 +396,9 @@ public class SelectorUnixEchoServer {
 }
 ~~~
 
-Đây là ví dụ vòng lặp phục vụ mục đích học lifecycle và readiness. Trong ứng dụng production, nên bổ sung logging, giới hạn số client, giao thức framing, xử lý lỗi riêng cho từng client và chính sách socket path. AtomicBoolean cho phép thread điều khiển yêu cầu dừng; AtomicReference cung cấp Selector đang chờ để thread đó gọi wakeup().
+This is an example loop intended for learning lifecycle and readiness. In production applications, add logging, client limits, protocol framing, per-client error isolation, and socket path policies. AtomicBoolean allows a control thread to request stopping; AtomicReference provides the waiting Selector so that thread can call wakeup().
 
-Ví dụ yêu cầu dừng từ thread điều khiển:
+Example stop request from a control thread:
 
 ~~~java
 running.set(false);
@@ -408,27 +408,27 @@ if (current != null) {
 }
 ~~~
 
-Sau khi select() được đánh thức, event loop kiểm tra running và thoát. Thread đang sở hữu try-with-resources sẽ đóng registry client, server channel và selector.
+Once select() wakes up, the event loop checks running and exits. The thread owning try-with-resources closes the client registry, server channel, and selector.
 
-Khi accept client:
+When accepting a client:
 
-- Channel được thêm vào registry trước khi cấu hình và đăng ký.
-- Nếu configureBlocking hoặc register ném exception, try-with-resources cuối cùng vẫn đóng client thông qua registry.
-- Client channel được giữ mở qua nhiều lần select.
-- Khi client đóng kết nối bình thường, read() trả -1; server cancel key và đóng channel.
-- Khi server dừng, registry đóng mọi client còn lại.
+- The channel is added to the registry before configuring and registering.
+- If configureBlocking or register throws an exception, try-with-resources still closes the client via the registry.
+- The client channel remains open across multiple select iterations.
+- When the client closes normally, read() returns -1; the server cancels the key and closes the channel.
+- When the server stops, the registry closes all remaining clients.
 
-Ví dụ đang fail-fast khi IOException xảy ra trong selector loop: lỗi truyền ra ngoài, các resource được đóng và server dừng. Một server thực tế có thể cô lập lỗi của từng client để các client khác tiếp tục hoạt động, nhưng phải giữ quy tắc close và cleanup tương tự.
+The example fails fast if an IOException occurs in the selector loop: the error propagates out, resources close, and the server stops. A real server can isolate per-client errors so other clients keep running, while preserving the same close and cleanup rules.
 
-## 10. Thứ tự khai báo resource khi có nhiều client
+## 10. Resource Declaration Order with Multiple Clients
 
-Trong selector server, có ít nhất ba nhóm resource cần đóng:
+In a selector server, there are at least three resource groups to close:
 
-1. Các SocketChannel của client đã accept.
-2. ServerSocketChannel đang listen.
-3. Selector đang theo dõi các channel.
+1. Accepted client SocketChannels.
+2. Listening ServerSocketChannel.
+3. Selector monitoring the channels.
 
-Có thể đưa một registry client vào try-with-resources:
+A client registry can be included in try-with-resources:
 
 ~~~java
 try (Selector selector = Selector.open();
@@ -436,83 +436,83 @@ try (Selector selector = Selector.open();
              ServerSocketChannel.open(StandardProtocolFamily.UNIX);
      ClientChannels clients = new ClientChannels()) {
 
-    // Event loop sử dụng cả ba resource.
+    // Event loop uses all three resources.
 }
 ~~~
 
-Thứ tự đóng là:
+The closing order is:
 
-1. ClientChannels.close() đóng các client còn mở.
-2. ServerSocketChannel.close() dừng listener.
-3. Selector.close() hủy các đăng ký còn lại và giải phóng selector resource.
+1. ClientChannels.close() closes open clients.
+2. ServerSocketChannel.close() stops the listener.
+3. Selector.close() cancels remaining registrations and releases selector resources.
 
-Đây là thứ tự dễ hiểu vì resource cấp cao được tạo sau và đóng trước. Selector không thay thế ClientChannels; registry vẫn cần đóng channel thực tế.
+This order is intuitive because higher-level resources are created later and closed first. Selector does not replace ClientChannels; the registry is still needed to close actual channels.
 
-Nếu khai báo thêm một resource quản lý socket path trước Selector, nó sẽ được đóng cuối cùng. Có thể dùng cách này để xóa pathname sau khi server channel đã đóng, như phần tiếp theo.
+If you declare an additional resource managing the socket path before Selector, it closes last. You can use that approach to delete the pathname after the server channel has closed, as shown next.
 
-## 11. Hủy SelectionKey không đồng nghĩa đóng channel
+## 11. Canceling a SelectionKey Does Not Close the Channel
 
-SelectionKey.cancel() yêu cầu selector hủy đăng ký key. Việc deregister thường được hoàn tất trong lần selection operation tiếp theo. Nó không gọi close() trên channel.
+SelectionKey.cancel() asks the selector to deregister the key. Deregistration typically finishes during the next selection operation. It does not call close() on the channel.
 
-Ví dụ:
+Example:
 
 ~~~java
 key.cancel();
 ~~~
 
-Sau khi cancel:
+After cancel:
 
-- key không còn hợp lệ cho thao tác readiness.
-- key có thể vẫn còn xuất hiện tạm thời trong selectedKeys hoặc tập key cho đến khi selector xử lý cancellation.
-- channel vẫn có thể đang mở.
-- ứng dụng vẫn phải đóng channel nếu không dùng nó nữa.
+- The key is no longer valid for readiness operations.
+- The key may still temporarily appear in selectedKeys or the key set until the selector processes cancellation.
+- The channel may still be open.
+- The application must still close the channel if no longer needed.
 
-Khi client kết thúc, có thể làm rõ cả hai hành động:
+When a client finishes, both actions can be made explicit:
 
 ~~~java
 key.cancel();
 clients.close(client);
 ~~~
 
-Đóng SocketChannel cũng tự hủy các key mà channel đã đăng ký. Việc gọi cancel trước khi close giúp thể hiện ý định dừng theo dõi; close mới là hành động giải phóng socket channel.
+Closing SocketChannel also cancels all keys registered by that channel. Calling cancel before close expresses intent to stop monitoring; close is the action that actually releases the socket channel.
 
-Không giữ key đã cancel rồi tiếp tục gọi interestOps hoặc truy cập readiness như thể key vẫn hoạt động. Luôn kiểm tra isValid() ở nơi có khả năng key đã bị hủy.
+Do not retain a canceled key and continue calling interestOps or checking readiness as if the key were still active. Always check isValid() wherever a key might have been canceled.
 
-## 12. Selector.close() không đóng các channel đã đăng ký
+## 12. Selector.close() Does Not Close Registered Channels
 
-Đây là điểm ownership dễ bị hiểu nhầm. Selector quản lý registration và tài nguyên chờ sự kiện; channel là đối tượng độc lập.
+This ownership point is easy to misunderstand. Selector manages registrations and event-waiting resources; channels are independent objects.
 
-Khi Selector đóng:
+When Selector closes:
 
-- Các SelectionKey đã đăng ký bị invalid.
-- Các channel được deregister khỏi selector.
-- Tài nguyên gắn với selector được giải phóng.
-- Các ServerSocketChannel/SocketChannel vẫn cần được đóng riêng bởi owner của chúng.
+- Registered SelectionKeys become invalid.
+- Channels are deregistered from the selector.
+- Resources tied to the selector are released.
+- ServerSocketChannel/SocketChannel instances must still be closed separately by their owners.
 
-Vì vậy, đoạn code sau không đủ để đóng toàn bộ server và client:
+Therefore, the code below is insufficient to close the entire server and clients:
 
 ~~~java
 try (Selector selector = Selector.open()) {
-    // Đăng ký nhiều channel.
+    // Register multiple channels.
 }
-// Các channel không tự động bị đóng chỉ vì selector đã đóng.
+// Channels are not automatically closed merely because the selector closed.
 ~~~
 
-Hãy đặt các channel vào try-with-resources hoặc một registry AutoCloseable do ứng dụng sở hữu.
+Put channels in try-with-resources or an application-owned AutoCloseable registry.
 
-## 13. Đóng channel sẽ hủy registration liên quan
+## 13. Closing a Channel Cancels Associated Registrations
 
-Khi channel được đóng, các key đăng ký channel đó với selector sẽ bị cancel. Selector xử lý việc deregistration trong selection operation tiếp theo. Nếu channel được đăng ký với nhiều selector, việc đóng channel ảnh hưởng tất cả registration liên quan.
+When a channel closes, keys registering that channel with selectors are canceled. The selector processes deregistration in the next selection operation. If a channel is registered with multiple selectors, closing the channel affects all associated registrations.
 
-Ví dụ:
+Example:
 
 ~~~java
 client.close();
 ~~~
 
-Sau khi channel đóng, không được tiếp tục dùng key để đọc/ghi hoặc đăng ký lại channel đã đóng. Nếu cần kết nối mới, mở SocketChannel mới và đăng ký key mới.
+After a channel closes, never continue using its key for reading/writing or re-registering the closed channel. If a new connection is needed, open a new SocketChannel and register a new key.
 
-Trong event loop, khi đọc EOF:
+In the event loop, upon reading EOF:
 
 ~~~java
 int count = client.read(buffer);
@@ -522,13 +522,13 @@ if (count < 0) {
 }
 ~~~
 
-Việc remove key khỏi selectedKeys bằng iterator.remove() vẫn cần được thực hiện cho key đang xử lý. Cancel key và remove khỏi selected set là hai thao tác khác nhau.
+Removing the key from selectedKeys via iterator.remove() must still be done for the key being processed. Canceling a key and removing it from the selected set are two separate actions.
 
-## 14. Shutdown Selector loop bằng wakeup()
+## 14. Shutting Down the Selector Loop with wakeup()
 
-Selector.select() có thể chặn thread cho đến khi có sự kiện. Nếu một thread điều khiển muốn yêu cầu server dừng, nó cần đánh thức selector thread.
+Selector.select() can block a thread until events arrive. If a control thread wants to ask the server to stop, it must wake up the selector thread.
 
-Selector.wakeup() là cơ chế phù hợp:
+Selector.wakeup() is the right mechanism:
 
 ~~~java
 running.set(false);
@@ -539,19 +539,19 @@ if (current != null) {
 }
 ~~~
 
-Selector thread đang ở trong select() sẽ được đánh thức, kiểm tra cờ running và rời vòng lặp. Sau đó thread sở hữu khối try-with-resources đóng client registry, server channel và selector theo thứ tự.
+The selector thread waiting in select() wakes up, checks the running flag, and exits the loop. Then the thread owning try-with-resources closes the client registry, server channel, and selector in order.
 
-Nên để thread sở hữu event loop thực hiện việc đóng resource. Thread điều khiển chỉ thay đổi trạng thái và gọi wakeup(), tránh đóng một phần resource từ nhiều thread mà không có quy tắc ownership.
+Let the thread owning the event loop perform resource closing. The control thread only updates state and calls wakeup(), avoiding closing partial resources from multiple threads without ownership rules.
 
-Nếu selector được đóng từ thread khác, lời gọi select() đang chờ sẽ được đánh thức và trả về; các thao tác tiếp theo trên selector đã đóng sẽ ném ClosedSelectorException. Đó là một cách đóng cưỡng bức, nhưng shutdown có điều phối bằng running flag và wakeup() thường dễ quản lý hơn.
+If the selector is closed from another thread, a waiting select() wakes up and returns; subsequent operations on the closed selector throw ClosedSelectorException. That is a forced close, whereas coordinated shutdown via a running flag and wakeup() is usually easier to manage.
 
-## 15. Quản lý socket path cùng vòng đời ServerSocketChannel
+## 15. Managing the Socket Path Alongside the ServerSocketChannel Lifecycle
 
-Đóng ServerSocketChannel giải phóng channel và listener, nhưng pathname socket trên filesystem có thể vẫn tồn tại. Nếu ứng dụng bind một path cố định, cần có chính sách dọn path sau khi server đã đóng.
+Closing ServerSocketChannel releases the channel and listener, yet the socket pathname on the filesystem may still exist. If the application binds a fixed path, it needs a policy to clean up the path after the server has closed.
 
-Không xóa path cũ trước khi xác minh ownership. Nếu path đang được server khác sử dụng, xóa nó có thể làm mất tên endpoint mà process kia đang dùng hoặc gây hành vi khó dự đoán.
+Never delete an old path before verifying ownership. If another server is using the path, deleting it can remove the endpoint name used by that process or cause unpredictable behavior.
 
-Có thể gói việc dọn path thành một resource:
+Path cleanup can be wrapped into a resource:
 
 ~~~java
 import java.io.IOException;
@@ -583,7 +583,7 @@ final class BoundSocketPath implements AutoCloseable {
 }
 ~~~
 
-Khai báo resource theo thứ tự:
+Declare resources in order:
 
 ~~~java
 try (BoundSocketPath socketPath = new BoundSocketPath(path);
@@ -601,30 +601,30 @@ try (BoundSocketPath socketPath = new BoundSocketPath(path);
 }
 ~~~
 
-Khi rời khối try, ClientChannels đóng trước, sau đó server đóng, Selector đóng và cuối cùng BoundSocketPath xóa pathname. Nếu bind thất bại trước markBound(), resource path không xóa một file mà ứng dụng chưa chứng minh là mình đã tạo.
+Upon leaving the try block, ClientChannels closes first, then server closes, Selector closes, and finally BoundSocketPath deletes the pathname. If bind fails before markBound(), the path resource does not delete a file the application has not proven it created.
 
-Trong ứng dụng thực tế, cần kiểm soát trường hợp process crash vì finally/try-with-resources không chạy khi process bị kill cưỡng bức hoặc máy mất điện. Startup recovery phải xác định socket stale một cách an toàn, không xóa path chỉ dựa vào việc file tồn tại.
+In real applications, account for process crashes because finally/try-with-resources does not run if the process is forcefully killed or power is lost. Startup recovery must identify stale sockets safely rather than deleting paths solely because a file exists.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Quên đóng ServerSocketChannel | Listener và file descriptor còn mở | Đưa server channel vào try-with-resources |
-| Quên đóng Selector | Tài nguyên selector không được giải phóng đúng lúc | Đưa Selector vào try-with-resources |
-| Nghĩ đóng Selector sẽ đóng mọi channel | Client/server channel vẫn còn mở | Quản lý channel bằng resource riêng hoặc registry |
-| Chỉ gọi SelectionKey.cancel() | Registration bị hủy nhưng channel vẫn mở | Đóng channel khi không còn dùng |
-| Đóng client ngay sau khi register | Channel biến mất trước khi event loop xử lý | Giữ ownership trong registry/connection object |
-| Đăng ký channel ở blocking mode | Registration không hợp lệ | Gọi configureBlocking(false) trước register |
-| Không remove selected key | Key cũ bị xử lý lặp lại | Gọi iterator.remove() khi lấy key |
-| Không kiểm tra key.isValid() | Thao tác trên key đã cancel/đóng | Kiểm tra validity trước khi xử lý |
-| Dùng forEach để duyệt selectedKeys và sửa set | Có thể gặp lỗi sửa collection khi duyệt | Dùng Iterator và remove đúng cách |
-| Dùng một channel mutable từ nhiều thread | Race condition và lifecycle khó xác định | Giao ownership cho event loop hoặc đồng bộ hóa rõ ràng |
-| Xóa socket path trước khi bind mà không kiểm tra | Có thể ảnh hưởng server instance khác | Chỉ cleanup path do instance hiện tại sở hữu |
-| Đóng channel từ thread ngoài trong lúc xử lý key | Event loop gặp key invalid hoặc ClosedChannelException | Dùng trạng thái shutdown và wakeup để điều phối |
+| Forgetting to close ServerSocketChannel | Listener and file descriptor stay open | Put server channel in try-with-resources |
+| Forgetting to close Selector | Selector resources are not released promptly | Put Selector in try-with-resources |
+| Thinking closing Selector closes all channels | Client/server channels remain open | Manage channels via separate resources or a registry |
+| Calling only SelectionKey.cancel() | Registration is canceled yet channel remains open | Close the channel when no longer needed |
+| Closing client right after registering | Channel disappears before event loop handles it | Keep ownership in a registry/connection object |
+| Registering channel in blocking mode | Invalid registration | Call configureBlocking(false) before register |
+| Not removing selected key | Stale key processed repeatedly | Call iterator.remove() when taking key |
+| Not checking key.isValid() | Operating on a canceled/closed key | Check validity before processing |
+| Using forEach to iterate selectedKeys and mutating set | May encounter concurrent modification error | Use Iterator and remove properly |
+| Using a mutable channel from multiple threads | Race conditions and unclear lifecycle | Assign ownership to event loop or synchronize explicitly |
+| Deleting socket path before bind without checks | May affect another server instance | Clean up only paths owned by the current instance |
+| Closing channel from external thread while handling key | Event loop hits invalid key or ClosedChannelException | Use shutdown state and wakeup to coordinate |
 
-## 17. Kiểm thử lifecycle của channel và selector
+## 17. Testing Channel and Selector Lifecycles
 
-Test nên xác nhận cả trạng thái channel lẫn hành vi của selector:
+Tests should verify both channel states and selector behavior:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -670,9 +670,9 @@ class UnixChannelLifecycleTest {
 }
 ~~~
 
-Test này kiểm tra server channel và selector đều đóng sau khối try. Socket path được xóa sau khi server đã đóng.
+This test verifies both the server channel and selector close after the try block. The socket path is deleted after the server has closed.
 
-Có thể kiểm tra rằng selector close không tự đóng channel:
+You can also verify that closing the selector does not automatically close the channel:
 
 ~~~java
 @Test
@@ -691,54 +691,54 @@ void closingSelectorDoesNotCloseRegisteredChannel() throws Exception {
 }
 ~~~
 
-Test thứ hai làm rõ ownership: sau khi selector đóng, server channel vẫn mở cho đến khi khối try của server kết thúc.
+The second test clarifies ownership: after the selector closes, the server channel remains open until the server's try block ends.
 
-Trong test tích hợp, nên kiểm tra thêm:
+In integration tests, also verify:
 
-- Client được đóng khi nhận EOF.
-- Client registry đóng mọi client còn mở khi server shutdown.
-- SelectionKey không còn hợp lệ sau cancel/close.
-- Socket path được dọn sau khi server channel đóng.
-- Lỗi khi accept/register vẫn dẫn tới cleanup client vừa accept.
-- Selector được wakeup khi có yêu cầu shutdown từ thread khác.
+- Clients close upon receiving EOF.
+- Client registry closes all remaining open clients on server shutdown.
+- SelectionKey is invalid after cancel/close.
+- Socket path is cleaned up after the server channel closes.
+- Errors during accept/register still clean up the newly accepted client.
+- Selector wakes up when shutdown is requested from another thread.
 
-## 18. Checklist review
+## 18. Review Checklist
 
-- [ ] Selector và server channel có nằm trong try-with-resources không?
-- [ ] Channel được cấu hình non-blocking trước khi register không?
-- [ ] Mỗi accepted SocketChannel có owner rõ ràng không?
-- [ ] Client registry có đóng mọi channel còn mở khi server dừng không?
-- [ ] Đóng Selector có bị nhầm là đóng channel không?
-- [ ] Khi cancel key, channel có được đóng nếu không còn dùng không?
-- [ ] Selected key có được remove khỏi selectedKeys() không?
-- [ ] Code có kiểm tra key.isValid() trước khi xử lý không?
-- [ ] Client EOF và exception có dẫn tới close đúng cách không?
-- [ ] Shutdown có wakeup selector và để owner thread đóng tài nguyên không?
-- [ ] Socket path chỉ bị xóa sau khi server đã đóng và đã xác nhận ownership không?
-- [ ] Test có bao phủ đóng bình thường và cleanup khi exception không?
+- [ ] Are Selector and server channel inside try-with-resources?
+- [ ] Are channels configured non-blocking before register?
+- [ ] Does every accepted SocketChannel have a clear owner?
+- [ ] Does the client registry close all remaining open channels when the server stops?
+- [ ] Is closing Selector ever mistaken for closing channels?
+- [ ] When canceling a key, is the channel closed if no longer needed?
+- [ ] Are selected keys removed from selectedKeys()?
+- [ ] Does the code check key.isValid() before processing?
+- [ ] Do client EOF and exceptions lead to proper close?
+- [ ] Does shutdown wake up the selector and let the owner thread close resources?
+- [ ] Is the socket path deleted only after the server closes and ownership is verified?
+- [ ] Do tests cover normal closing and exception cleanup?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- ServerSocketChannel, SocketChannel và Selector đều cần được đóng.
-- try-with-resources đóng resource theo thứ tự ngược với thứ tự khai báo.
-- Channel phải ở non-blocking mode trước khi đăng ký với Selector.
-- Accepted SocketChannel ban đầu ở blocking mode; hãy cấu hình lại trước register.
-- Selector quản lý readiness và SelectionKey, không sở hữu vòng đời channel.
-- Selector.close() invalidates keys và deregisters channel, nhưng không tự đóng các channel.
-- SelectionKey.cancel() hủy đăng ký, không thay thế channel.close().
-- Đóng channel sẽ hủy registration liên quan.
-- selectedKeys() cần được duyệt bằng Iterator và remove key đã xử lý.
-- Với nhiều client, dùng registry hoặc connection object để đóng các channel còn mở khi shutdown.
-- Dùng Selector.wakeup() để đánh thức event loop; để thread sở hữu loop đóng tài nguyên.
-- Socket pathname có thể còn sau khi server channel đóng; chỉ xóa path mà instance đã bind và sở hữu.
+- ServerSocketChannel, SocketChannel, and Selector must all be closed.
+- try-with-resources closes resources in reverse order of declaration.
+- Channels must be in non-blocking mode before registering with Selector.
+- Accepted SocketChannels start in blocking mode; reconfigure before registering.
+- Selector manages readiness and SelectionKeys, not channel lifecycles.
+- Selector.close() invalidates keys and deregisters channels, yet does not close channels automatically.
+- SelectionKey.cancel() cancels registration and does not replace channel.close().
+- Closing a channel cancels associated registrations.
+- selectedKeys() must be iterated via Iterator with processed keys removed.
+- With multiple clients, use a registry or connection object to close open channels on shutdown.
+- Use Selector.wakeup() to wake the event loop; let the loop-owning thread close resources.
+- Socket pathnames may remain after the server channel closes; delete only paths bound and owned by the instance.
 
-Quản lý channel và selector an toàn bắt đầu từ việc xác định ownership. Đưa Selector, server channel và registry client vào try-with-resources, đóng từng client khi kết thúc, xử lý cancellation đúng cách và dọn socket path sau khi server đóng sẽ giúp server Unix-domain socket giải phóng tài nguyên ổn định cả khi chạy bình thường lẫn khi có lỗi.
+Safe channel and selector management starts with defining ownership. Putting Selector, the server channel, and the client registry in try-with-resources, closing each client when done, handling cancellation properly, and cleaning up the socket path after the server closes will ensure a Unix-domain socket server releases resources reliably during both normal operation and failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 Selector API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html) — vòng đời selector, selection và wakeup.
-- [Java SE 26 SelectionKey API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html) — cancellation, validity, interest operations và attachments.
-- [Java SE 26 ServerSocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — bind, accept và blocking mode.
-- [Java SE 26 SocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html) — connect, read, write và close.
-- [Java SE 26 Channel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Channel.html) — đóng channel và trạng thái open.
-- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — hỗ trợ Unix-domain socket channels được chuẩn hóa trong Java 16.
+- [Java SE 26 Selector API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html) — selector lifecycle, selection, and wakeup.
+- [Java SE 26 SelectionKey API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html) — cancellation, validity, interest operations, and attachments.
+- [Java SE 26 ServerSocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — bind, accept, and blocking mode.
+- [Java SE 26 SocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html) — connect, read, write, and close.
+- [Java SE 26 Channel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Channel.html) — closing channels and open state.
+- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — Unix-domain socket channel support standardized in Java 16.

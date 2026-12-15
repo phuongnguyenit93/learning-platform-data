@@ -1,85 +1,85 @@
-# Chọn cổng bằng `-p` hoặc `--port` và chẩn đoán lỗi cổng đã được sử dụng
+# Selecting the Port with `-p` or `--port` and Diagnosing Port-Already-in-Use Errors
 
-## 1. Cổng HTTP của Simple Web Server
+## 1. HTTP Port of Simple Web Server
 
-Từ **Java 18**, JDK cung cấp công cụ **Simple Web Server** qua lệnh `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Tính năng này vẫn được hỗ trợ trên JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides the **Simple Web Server** tool via the `jwebserver` command to serve static resources during development, testing, and debugging. This feature continues to be supported on modern JDKs, including JDK 27.
 
-Mỗi HTTP server cần một địa chỉ và một cổng để nhận kết nối. Với `jwebserver`, cổng mặc định là **`8000`**. Bạn có thể thay đổi bằng tùy chọn dạng ngắn **`-p`** hoặc dạng dài **`--port`**:
+Every HTTP server needs an address and a port to accept connections. With `jwebserver`, the default port is **`8000`**. You can change it using the short option **`-p`** or the long option **`--port`**:
 
 ```sh
 jwebserver -p 8080
 ```
 
-Tương đương:
+Equivalent:
 
 ```sh
 jwebserver --port 8080
 ```
 
-Cả hai lệnh đều yêu cầu Simple Web Server lắng nghe trên cổng TCP `8080`, trong khi các tùy chọn khác giữ giá trị mặc định. Khi server khởi động thành công, terminal in ra địa chỉ và cổng thực tế cùng URL để truy cập.
+Both commands instruct Simple Web Server to listen on TCP port `8080`, while the other options keep their default values. When the server starts successfully, the terminal prints the actual address and port along with the URL to access.
 
-> **Phạm vi:** `jwebserver` phục vụ tệp tĩnh qua HTTP/1.1, thích hợp cho phát triển, thử nghiệm và gỡ lỗi. Công cụ không cung cấp HTTPS, HTTP/2, xác thực hay xử lý nghiệp vụ web động; không dùng làm máy chủ production.
+> **Scope:** `jwebserver` serves static files over HTTP/1.1, suitable for development, testing, and debugging. The tool does not provide HTTPS, HTTP/2, authentication, or dynamic web business logic processing; do not use it as a production server.
 
-## 2. Cú pháp và cách chọn cổng
+## 2. Syntax and How to Choose a Port
 
-Cú pháp chính của công cụ:
+Main syntax of the tool:
 
 ```text
 jwebserver [-b bind-address] [-p port] [-d directory]
            [-o none|info|verbose] [-h] [-version]
 ```
 
-| Tùy chọn | Ý nghĩa | Mặc định |
+| Option | Meaning | Default |
 | --- | --- | --- |
-| `-p`, `--port` | Cổng TCP mà HTTP server lắng nghe. | `8000` |
-| `-b`, `--bind-address` | Địa chỉ mạng server bind vào. | Loopback: `127.0.0.1` hoặc `::1` |
-| `-d`, `--directory` | Thư mục gốc phục vụ tài nguyên tĩnh. | Thư mục làm việc hiện tại |
-| `-o`, `--output` | Mức log yêu cầu. | `info` |
+| `-p`, `--port` | TCP port that the HTTP server listens on. | `8000` |
+| `-b`, `--bind-address` | Network address the server binds to. | Loopback: `127.0.0.1` or `::1` |
+| `-d`, `--directory` | Root directory for serving static resources. | Current working directory |
+| `-o`, `--output` | Request logging level. | `info` |
 
-Giá trị cổng được truyền ngay sau tùy chọn, thường là một số nguyên thập phân. Ví dụ:
+The port value is passed immediately after the option, typically as a decimal integer. Examples:
 
 ```sh
-# Cổng 8080:
+# Port 8080:
 jwebserver -p 8080
 
-# Cổng 8181 với tên tùy chọn dài:
+# Port 8181 with long option name:
 jwebserver --port 8181
 
-# Chọn cả địa chỉ bind, cổng và thư mục phục vụ:
+# Specify bind address, port, and served directory:
 jwebserver -b 127.0.0.1 -p 8080 -d ./public
 ```
 
-Cổng `8000` không phải cổng HTTP mặc định của trình duyệt. Khi URL không ghi cổng, HTTP thường ngầm dùng cổng `80`; do đó phải dùng URL có cổng đã chọn, ví dụ `http://127.0.0.1:8080/`.
+Port `8000` is not the browser's default HTTP port. When a URL omits the port, HTTP normally defaults to port `80`; therefore, you must use a URL with the chosen port, such as `http://127.0.0.1:8080/`.
 
-### 2.1. Chọn cổng phù hợp
+### 2.1. Choosing an appropriate port
 
-Khi phát triển trên máy cá nhân, các cổng như `8000`, `8080` hoặc `8181` thường dễ dùng và không yêu cầu quyền đặc biệt trên các hệ điều hành phổ biến. Hãy kiểm tra xem ứng dụng khác đã dùng cổng dự kiến hay chưa.
+When developing on a personal machine, ports such as `8000`, `8080`, or `8181` are usually easy to use and do not require special privileges on common operating systems. Check whether another application is already using the intended port.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-- Dùng một cổng dễ nhận biết và ghi lại trong lệnh chạy, tài liệu hoặc script phát triển.
-- Nếu chạy nhiều server cùng lúc, gán mỗi server một cổng khác nhau.
-- Tránh chọn cổng thấp cần quyền đặc biệt trên hệ điều hành, trừ khi bạn hiểu rõ yêu cầu và quyền cần thiết.
-- Không giả định một cổng luôn rảnh chỉ vì lần chạy trước đã thành công; ứng dụng khác có thể bắt đầu lắng nghe sau đó.
-- Nếu cổng mong muốn đang được sử dụng, chọn cổng khác hoặc dừng đúng tiến trình đang chiếm cổng.
+- Use an easily recognizable port and document it in your run command, docs, or dev script.
+- If running multiple servers simultaneously, assign a different port to each server.
+- Avoid low-numbered ports that require special privileges on the OS, unless you clearly understand the requirements and necessary permissions.
+- Do not assume a port is always free just because a previous run succeeded; another application may have started listening since then.
+- If the desired port is in use, pick another port or stop the exact process occupying it.
 
-Cổng TCP có miền số từ `0` đến `65535`; giá trị `0` thường được dùng ở tầng socket để yêu cầu hệ điều hành chọn một cổng tạm thời. Với bài thực hành CLI này, hãy chọn một cổng cụ thể như `8000`, `8080` hoặc `8181` để dễ đọc URL và kiểm tra. Không dùng số cổng của một dịch vụ khác theo thói quen mà không kiểm tra xung đột.
+TCP ports range from `0` to `65535`; the value `0` is often used at the socket layer to ask the OS to pick an ephemeral port. For this CLI practice, choose a specific port such as `8000`, `8080`, or `8181` for readable URLs and easy testing. Do not habitually reuse another service's port number without checking for conflicts.
 
-### 2.2. Phân biệt cổng server với cổng của client
+### 2.2. Distinguishing server port from client port
 
-Khi trình duyệt truy cập `http://127.0.0.1:8080/`:
+When a browser accesses `http://127.0.0.1:8080/`:
 
-- `8080` là cổng server đang lắng nghe.
-- Trình duyệt thường tự dùng một cổng nguồn tạm thời cho kết nối TCP.
-- Cổng nguồn tạm thời đó không phải cổng mà bạn truyền bằng `-p`.
+- `8080` is the port the server is listening on.
+- The browser automatically uses a temporary source port for the TCP connection.
+- That temporary source port is not the port you pass via `-p`.
 
-Vì vậy, không cần và không nên cố định cổng client của trình duyệt để cấu hình `jwebserver`. Tùy chọn `-p` điều khiển cổng **phía server**.
+Therefore, you do not need to—and should not—fix the browser's client port to configure `jwebserver`. The `-p` option controls the **server-side** port.
 
-## 3. Chạy server với cổng được chọn
+## 3. Running the Server with a Chosen Port
 
-### 3.1. Ví dụ với cổng 8080
+### 3.1. Example with port 8080
 
-Giả sử bạn có thư mục:
+Suppose you have the directory:
 
 ```text
 demo/
@@ -88,151 +88,151 @@ demo/
     └── style.css
 ```
 
-Từ thư mục cha của `public`, chạy:
+From the parent directory of `public`, run:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Nếu thành công, server hiển thị thông tin tương tự:
+If successful, the server displays information similar to:
 
 ```text
 Serving /path/to/demo/public and subdirectories on 127.0.0.1 port 8080
 URL http://127.0.0.1:8080/
 ```
 
-Đường dẫn tuyệt đối và nội dung log thực tế có thể khác theo hệ điều hành và phiên bản JDK. Hãy sử dụng URL mà terminal in ra. Mở `http://127.0.0.1:8080/` trong trình duyệt.
+The actual absolute path and log output may differ depending on the OS and JDK version. Use the URL printed by the terminal. Open `http://127.0.0.1:8080/` in your browser.
 
-Kiểm tra từ terminal thứ hai:
+Verify from a second terminal:
 
 ```sh
-# Xem HTTP status, header và body:
+# View HTTP status, headers, and body:
 curl -i http://127.0.0.1:8080/
 
-# Kiểm tra một tài nguyên con:
+# Check a sub-resource:
 curl -I http://127.0.0.1:8080/style.css
 ```
 
-Khi server đang chạy, terminal thứ nhất ghi log yêu cầu theo mức `info`. Nhấn **Ctrl+C** trong terminal đó để dừng server.
+While the server is running, the first terminal logs requests at the `info` level. Press **Ctrl+C** in that terminal to stop the server.
 
-### 3.2. Dùng cổng khác khi chạy song song
+### 3.2. Using another port when running side by side
 
-Nếu một server khác đang dùng cổng `8080`, có thể chọn `8181`:
+If another server is already using port `8080`, you can pick `8181`:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8181 -d ./public
 ```
 
-Truy cập:
+Access:
 
 ```text
 http://127.0.0.1:8181/
 ```
 
-Hai tiến trình có thể phục vụ các website khác nhau trên cùng máy nếu chúng bind vào các địa chỉ/cổng không xung đột. Khi dùng cùng địa chỉ bind và cùng cổng, thông thường chỉ một tiến trình có thể lắng nghe tại endpoint đó.
+Two processes can serve different websites on the same machine if they bind to non-conflicting addresses/ports. When using the same bind address and port, typically only one process can listen on that endpoint.
 
-### 3.3. Dùng tên tùy chọn dài
+### 3.3. Using long option names
 
-Lệnh sau có cùng ý nghĩa với ví dụ đầu tiên:
+The following command has the same meaning as the first example:
 
 ```sh
 jwebserver --bind-address 127.0.0.1 --port 8080 --directory ./public --output info
 ```
 
-Dạng dài hữu ích khi đọc script vì tên tùy chọn mô tả mục đích rõ hơn. Dạng ngắn thường tiện khi gõ trực tiếp trong terminal.
+The long form is helpful when reading scripts because the option names describe their intent more clearly. The short form is usually convenient when typing directly in a terminal.
 
-### 3.4. Nếu chạy qua module Java
+### 3.4. When running via the Java module
 
-Simple Web Server cũng có thể được khởi chạy bằng module `jdk.httpserver`:
+Simple Web Server can also be launched via the `jdk.httpserver` module:
 
 ```sh
 java -m jdk.httpserver -p 8080
 ```
 
-Đặt tùy chọn `-p 8080` **sau tên module** để đối số được chuyển cho chương trình Simple Web Server. Nếu viết `java -p 8080 -m jdk.httpserver`, Java launcher hiểu `-p` là tùy chọn `--module-path`, không phải cổng HTTP.
+Place `-p 8080` **after the module name** so the argument is passed to the Simple Web Server program. If you write `java -p 8080 -m jdk.httpserver`, the Java launcher interprets `-p` as the `--module-path` option, not the HTTP port.
 
-## 4. Hiểu lỗi cổng đã được sử dụng
+## 4. Understanding Port-Already-in-Use Errors
 
-Một tình huống phổ biến là khởi chạy:
+A common scenario is running:
 
 ```sh
 jwebserver -p 8080
 ```
 
-nhưng server không thể bind cổng. Thông báo lỗi có thể chứa nội dung như:
+but the server cannot bind the port. The error message may contain text such as:
 
 ```text
 java.net.BindException: Address already in use
 ```
 
-Thông điệp chính là **địa chỉ/cổng mà server muốn lắng nghe đã không thể được bind**. Nguyên nhân thường gặp:
+The core message is that **the address/port the server wants to listen on could not be bound**. Common causes:
 
-1. Một phiên `jwebserver` khác vẫn đang chạy trên cùng địa chỉ và cổng.
-2. Một ứng dụng khác như web server, IDE, container hoặc tiến trình phát triển frontend đã chiếm cổng.
-3. Một tiến trình khác bind vào địa chỉ wildcard, khiến địa chỉ cụ thể mà server muốn dùng bị xung đột.
-4. Bạn khởi chạy lại server trong terminal khác mà quên dừng phiên trước.
+1. Another `jwebserver` session is still running on the same address and port.
+2. Another application such as a web server, IDE, container, or frontend dev process already occupies the port.
+3. Another process bound to a wildcard address, causing a conflict with the specific address the server wants to use.
+4. You restarted the server in another terminal and forgot to stop the previous session.
 
-### 4.1. Vì sao hai server cùng cổng có thể xung đột?
+### 4.1. Why can two servers on the same port conflict?
 
-Một endpoint TCP được xác định bởi địa chỉ IP và cổng. Nếu hai tiến trình cùng cố lắng nghe trên cùng endpoint, hệ điều hành thường từ chối lần bind sau. Trường hợp một tiến trình bind wildcard như `0.0.0.0` có thể ảnh hưởng đến bind trên địa chỉ IPv4 cụ thể của cùng máy.
+A TCP endpoint is identified by an IP address and a port. If two processes try to listen on the same endpoint simultaneously, the OS usually rejects the later bind attempt. A case where a process binds a wildcard like `0.0.0.0` can affect binding on a specific IPv4 address of the same machine.
 
-Ví dụ:
+Example:
 
 ```text
-Server A: 127.0.0.1:8080  -> đang lắng nghe
-Server B: 127.0.0.1:8080  -> xung đột
+Server A: 127.0.0.1:8080  -> listening
+Server B: 127.0.0.1:8080  -> conflict
 ```
 
-Nếu Server A đang chạy ở cổng `8080`, có thể để A tiếp tục và chạy B trên cổng `8181`:
+If Server A is running on port `8080`, you can let A continue and run B on port `8181`:
 
 ```sh
 jwebserver -p 8181
 ```
 
-Việc bind vào một địa chỉ IP khác có thể tạo endpoint riêng trong một số cấu hình, nhưng cần hiểu rõ giao diện mạng và wildcard bind. Với bài thực hành thông thường, chọn cổng khác là cách đơn giản nhất.
+Binding to a different IP address can create a separate endpoint in some configurations, though it requires understanding network interfaces and wildcard binds. For ordinary practice, choosing a different port is the simplest approach.
 
-## 5. Tìm tiến trình đang chiếm cổng
+## 5. Finding the Process Occupying the Port
 
-Trước tiên, xác định chính xác cổng gây lỗi. Ví dụ dưới đây kiểm tra cổng `8080`. Các lệnh chỉ đọc trạng thái socket và thông tin tiến trình; chúng không tự dừng ứng dụng.
+First, identify the exact port causing the error. The examples below inspect port `8080`. These commands only read socket states and process info; they do not stop any application.
 
 ### 5.1. Windows PowerShell
 
-Có thể dùng `Get-NetTCPConnection` để tìm kết nối ở trạng thái lắng nghe:
+You can use `Get-NetTCPConnection` to find connections in the listening state:
 
 ```powershell
 Get-NetTCPConnection -State Listen -LocalPort 8080 |
   Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Cột `OwningProcess` là PID của tiến trình sở hữu socket. Tra cứu tên tiến trình bằng PID vừa tìm được:
+The `OwningProcess` column is the PID of the process owning the socket. Look up the process name using the PID found:
 
 ```powershell
 Get-Process -Id 1234
 ```
 
-Thay `1234` bằng PID thực tế. Nếu cmdlet `Get-NetTCPConnection` không có trong môi trường của bạn, có thể dùng:
+Replace `1234` with the actual PID. If the `Get-NetTCPConnection` cmdlet is unavailable in your environment, you can use:
 
 ```powershell
 netstat -ano -p TCP | findstr ":8080" | findstr "LISTENING"
 ```
 
-Cột cuối của kết quả `netstat -ano` là PID. Kiểm tra PID bằng `Get-Process` trước khi quyết định hành động.
+The last column of `netstat -ano` output is the PID. Inspect the PID with `Get-Process` before deciding what action to take.
 
 ### 5.2. Linux
 
-Dùng `ss` để xem socket TCP đang lắng nghe tại cổng:
+Use `ss` to view TCP sockets listening on the port:
 
 ```sh
 sudo ss -ltnp 'sport = :8080'
 ```
 
-Các cột cho biết trạng thái, địa chỉ/cổng local và thông tin tiến trình (nếu quyền hiện tại cho phép xem). Có thể bỏ `sudo` khi thông tin tiến trình đã hiển thị đầy đủ cho tài khoản hiện tại:
+The columns show state, local address/port, and process info (if current permissions allow viewing it). You can omit `sudo` if process info is already fully displayed for the current account:
 
 ```sh
 ss -ltnp 'sport = :8080'
 ```
 
-Nếu hệ thống không có `ss`, có thể kiểm tra bằng `lsof` nếu đã cài:
+If the system lacks `ss`, you can inspect with `lsof` if installed:
 
 ```sh
 sudo lsof -nP -iTCP:8080 -sTCP:LISTEN
@@ -240,120 +240,120 @@ sudo lsof -nP -iTCP:8080 -sTCP:LISTEN
 
 ### 5.3. macOS
 
-Trên macOS, `lsof` thường có sẵn:
+On macOS, `lsof` is usually available:
 
 ```sh
 lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
-Nếu không thấy thông tin tiến trình do giới hạn quyền, thử chạy với quyền phù hợp:
+If process info is missing due to permission restrictions, try running with appropriate privileges:
 
 ```sh
 sudo lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
-Kết quả thường cho biết tên tiến trình, PID và socket đang lắng nghe.
+The output typically shows the process name, PID, and listening socket.
 
-### 5.4. Đọc kết quả trước khi xử lý
+### 5.4. Reading the output before acting
 
-| Thông tin | Cần xác định |
+| Information | What to determine |
 | --- | --- |
-| Local address | Tiến trình bind vào `127.0.0.1`, `::1`, địa chỉ IP cụ thể hay wildcard? |
-| Local port | Có đúng cổng `8080` mà bạn muốn dùng không? |
-| PID | Tiến trình nào sở hữu socket? |
-| Process name | Đó có phải phiên `jwebserver` cũ, IDE, web server hoặc dịch vụ khác không? |
-| Trạng thái | Có đang là `LISTEN`/`LISTENING` không? |
+| Local address | Is the process bound to `127.0.0.1`, `::1`, a specific IP, or a wildcard? |
+| Local port | Is it indeed port `8080` that you want to use? |
+| PID | Which process owns the socket? |
+| Process name | Is it an old `jwebserver` session, IDE, web server, or another service? |
+| State | Is it `LISTEN`/`LISTENING`? |
 
-Chỉ từ số cổng không thể kết luận tiến trình nào an toàn để dừng. Hãy xác định PID và tên ứng dụng, sau đó kiểm tra bạn có quyền và có chủ đích dừng ứng dụng đó hay không.
+From the port number alone, you cannot conclude which process is safe to stop. Identify the PID and application name, then verify whether you have permission and actually intend to stop that application.
 
-## 6. Khắc phục lỗi cổng đã được sử dụng
+## 6. Resolving Port-Already-in-Use Errors
 
-Sau khi xác định tiến trình, chọn cách xử lý phù hợp:
+After identifying the process, pick the appropriate resolution:
 
-### Trường hợp A: phiên jwebserver cũ vẫn đang chạy
+### Case A: an old jwebserver session is still running
 
-Nếu đó là terminal bạn đã mở trước đó, chuyển về terminal này và nhấn **Ctrl+C**. Sau đó chạy lại lệnh mong muốn:
+If it is in a terminal you opened earlier, switch to that terminal and press **Ctrl+C**. Then run your desired command again:
 
 ```sh
 jwebserver -p 8080
 ```
 
-Đây là cách dừng phù hợp cho phiên server do chính bạn khởi chạy tương tác.
+This is the proper way to stop a server session you started interactively.
 
-### Trường hợp B: tiến trình thuộc ứng dụng khác mà bạn cần giữ
+### Case B: the process belongs to another application you need to keep
 
-Không cần dừng ứng dụng. Chọn một cổng khác cho Simple Web Server:
+There is no need to stop that application. Choose a different port for Simple Web Server:
 
 ```sh
 jwebserver -p 8181
 ```
 
-Dùng URL mới, ví dụ `http://127.0.0.1:8181/`. Nếu cổng `8181` cũng bận, kiểm tra nó theo quy trình tương tự hoặc chọn một cổng khác chưa được sử dụng.
+Use the new URL, e.g., `http://127.0.0.1:8181/`. If port `8181` is also busy, inspect it with the same procedure or pick another unused port.
 
-### Trường hợp C: tiến trình thuộc dịch vụ bạn quản lý
+### Case C: the process belongs to a service you manage
 
-Dùng cơ chế dừng bình thường của chính ứng dụng/dịch vụ đó, ví dụ nút Stop trong IDE, lệnh dừng server của dự án hoặc trình quản lý dịch vụ của hệ điều hành. Sau khi dừng, kiểm tra lại trạng thái LISTEN trước khi chạy `jwebserver`.
+Use the normal stop mechanism of that application/service itself, such as the Stop button in your IDE, the project's server stop command, or the OS service manager. After stopping it, recheck the LISTEN state before running `jwebserver`.
 
-Không nên kết thúc một PID chỉ vì nó đang chiếm cổng. PID có thể thuộc dịch vụ hệ thống, ứng dụng khác của bạn hoặc tiến trình dùng chung. Chỉ dừng tiến trình sau khi xác định đúng chủ sở hữu và hiểu ảnh hưởng của thao tác.
+Do not terminate a PID solely because it occupies a port. The PID might belong to a system service, another one of your apps, or a shared process. Only stop a process after confirming its owner and understanding the impact of the action.
 
-### Trường hợp D: không thể giải phóng cổng
+### Case D: cannot free the port
 
-Nếu không có quyền dừng tiến trình, hoặc cổng do một dịch vụ dùng chung quản lý, hãy chọn cổng khác trong phạm vi được phép. Không cần thay đổi cấu hình hệ thống chỉ để hoàn thành một bài thử nghiệm tệp tĩnh.
+If you lack permission to stop the process, or the port is managed by a shared service, choose another port within your allowed range. There is no need to alter system configuration just to complete a static file test.
 
-## 7. Phân biệt các thông báo mạng thường gặp
+## 7. Distinguishing Common Network Messages
 
-Không phải mọi lỗi khởi động đều có nghĩa là cổng bị chiếm.
+Not every startup failure means the port is occupied.
 
-| Thông báo/triệu chứng | Ý nghĩa có thể có | Hướng kiểm tra |
+| Message/symptom | Possible meaning | How to check |
 | --- | --- | --- |
-| `Address already in use` | Địa chỉ/cổng cần bind đang xung đột. | Tìm socket LISTEN và PID bằng công cụ hệ điều hành. |
-| `Cannot assign requested address` | Địa chỉ bind được chỉ định không thuộc giao diện mạng hiện có hoặc hiện không thể gán cho máy. | Kiểm tra địa chỉ IP của máy; thử địa chỉ loopback phù hợp hoặc một địa chỉ đang được gắn trên giao diện mạng. |
-| `Permission denied` hoặc `Access is denied` | Tiến trình không có quyền bind địa chỉ/cổng hoặc bị chính sách hệ thống chặn. | Kiểm tra cổng, quyền và chính sách; thử một cổng phát triển thông thường như `8080`. |
-| `UnknownHostException` hoặc lỗi phân giải tên | Địa chỉ bind dạng hostname không phân giải được. | Kiểm tra tên/địa chỉ và thử địa chỉ loopback cụ thể. |
-| Server khởi động nhưng trình duyệt không kết nối | URL sai host/cổng, server bind vào địa chỉ khác, hoặc server đã dừng. | Đọc URL trong log, kiểm tra LISTEN và dùng đúng địa chỉ. |
-| HTTP `404 Not Found` | Kết nối tới server được nhưng tài nguyên không có trong document root. | Kiểm tra `-d` và đường dẫn URL; đây không phải lỗi chiếm cổng. |
-| HTTP `405` hoặc `501` với method ghi | Method đó không được Simple Web Server hỗ trợ như API ghi dữ liệu. | Dùng `GET`/`HEAD` hoặc một backend phù hợp cho nghiệp vụ động. |
+| `Address already in use` | The address/port to bind is conflicting. | Find the LISTEN socket and PID using OS tools. |
+| `Cannot assign requested address` | The specified bind address does not belong to an existing network interface or cannot currently be assigned to the machine. | Check the machine's IP addresses; try an appropriate loopback address or an address assigned to a network interface. |
+| `Permission denied` or `Access is denied` | The process lacks permission to bind the address/port or is blocked by system policy. | Check port, permissions, and policies; try a typical dev port like `8080`. |
+| `UnknownHostException` or name resolution error | Hostname-style bind address cannot be resolved. | Check the name/address and try an explicit loopback address. |
+| Server starts but browser fails to connect | URL has wrong host/port, server bound to a different address, or server stopped. | Read the URL in the log, verify LISTEN, and use the exact address. |
+| HTTP `404 Not Found` | Connection to server succeeds, but the resource is not in the document root. | Check `-d` and URL path; this is not a port conflict error. |
+| HTTP `405` or `501` on write methods | That method is not supported by Simple Web Server as a data-writing API. | Use `GET`/`HEAD` or an appropriate backend for dynamic business logic. |
 
-Phân biệt **lỗi bind lúc khởi động** với **lỗi HTTP sau khi kết nối** giúp thu hẹp nguyên nhân nhanh hơn. `Address already in use` xảy ra trước khi server sẵn sàng phục vụ; `404` là phản hồi từ một server đã nhận được request.
+Distinguishing **startup bind errors** from **post-connection HTTP errors** helps narrow down causes faster. `Address already in use` occurs before the server is ready to serve; `404` is a response from a server that has already received the request.
 
-## 8. Kiểm chứng sau khi khắc phục
+## 8. Verifying After Resolution
 
-Sau khi chọn cổng mới hoặc giải phóng cổng cũ, chạy lại:
+After picking a new port or freeing the old port, run again:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8181 -d ./public -o info
 ```
 
-Xác nhận terminal hiển thị địa chỉ và cổng `8181`. Trong terminal thứ hai:
+Confirm the terminal displays the address and port `8181`. In a second terminal:
 
 ```sh
 curl -i http://127.0.0.1:8181/
 ```
 
-Trên Windows PowerShell, có thể kiểm tra khả năng mở kết nối TCP trước khi gửi HTTP:
+On Windows PowerShell, you can test TCP connectivity before sending HTTP:
 
 ```powershell
 Test-NetConnection -ComputerName 127.0.0.1 -Port 8181
 ```
 
-Khi `TcpTestSucceeded` là `True`, kết nối TCP tới địa chỉ/cổng đó thành công. Điều này chưa chứng minh nội dung HTTP đúng; tiếp tục dùng trình duyệt hoặc `curl -i` để xác minh status và body.
+When `TcpTestSucceeded` is `True`, a TCP connection to that address/port succeeds. This does not yet prove the HTTP content is right; continue using a browser or `curl -i` to verify status and body.
 
-Nếu muốn xác minh cổng cũ đã được giải phóng, chạy lại lệnh liệt kê socket LISTEN của hệ điều hành. Đừng chỉ dựa vào việc terminal cũ đã đóng; tiến trình khác có thể đã bắt đầu sử dụng cổng đó.
+If you want to verify the old port has been freed, rerun the OS command to list LISTEN sockets. Do not rely solely on the old terminal being closed; another process might have started using that port.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Chạy `jwebserver` không tham số và ghi lại cổng mặc định. Sau đó chạy với `-p 8080` và so sánh URL.
-2. Viết lại cùng một lệnh bằng `--port`. Giải thích vì sao hai cách viết có cùng tác dụng.
-3. Khởi chạy một phiên `jwebserver -p 8080`, để phiên đó tiếp tục chạy rồi mở terminal thứ hai và chạy lại cùng lệnh. Quan sát lỗi bind.
-4. Dùng công cụ phù hợp hệ điều hành để tìm PID đang LISTEN trên cổng `8080`. Xác định tên tiến trình mà không dừng nó.
-5. Giữ server đầu tiên chạy ở `8080`, chạy server thứ hai ở `8181`. Truy cập cả hai URL và giải thích vì sao hai server có thể cùng hoạt động.
-6. So sánh thông báo `Address already in use` với phản hồi HTTP `404 Not Found`. Ở giai đoạn nào mỗi lỗi xuất hiện?
+1. Run `jwebserver` without arguments and note the default port. Then run with `-p 8080` and compare the URLs.
+2. Rewrite the same command using `--port`. Explain why both forms have the same effect.
+3. Launch a `jwebserver -p 8080` session, leave it running, then open a second terminal and run the same command again. Observe the bind error.
+4. Use the appropriate OS tool to find the PID listening (LISTEN) on port `8080`. Identify the process name without stopping it.
+5. Keep the first server running on `8080` and run a second server on `8181`. Access both URLs and explain why both servers can operate simultaneously.
+6. Compare the `Address already in use` message with the HTTP `404 Not Found` response. At what stage does each error occur?
 
-**Tiêu chí hoàn thành:** bạn có thể chọn cổng bằng `-p`/`--port`, đọc URL có cổng, nhận diện lỗi bind, tìm tiến trình LISTEN bằng công cụ của hệ điều hành, xác minh PID trước khi xử lý và kiểm tra lại server sau khi đổi cổng.
+**Completion criteria:** you can choose a port with `-p`/`--port`, read URLs with ports, recognize bind errors, find LISTEN processes using OS tools, verify PIDs before taking action, and re-verify the server after changing the port.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): cú pháp `-p`/`--port`, giá trị mặc định và cách khởi chạy Simple Web Server.
-- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module cung cấp công cụ HTTP server đơn giản trong JDK.
-- [Java SE 27 API — BindException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/BindException.html): ý nghĩa lỗi khi socket không thể bind vào địa chỉ/cổng do xung đột.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): nguồn gốc Simple Web Server từ Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): `-p`/`--port` syntax, default values, and launching Simple Web Server.
+- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module providing the simple HTTP server tool in the JDK.
+- [Java SE 27 API — BindException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/BindException.html): meaning of the error when a socket cannot bind to an address/port due to conflict.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): origin of Simple Web Server from Java 18.

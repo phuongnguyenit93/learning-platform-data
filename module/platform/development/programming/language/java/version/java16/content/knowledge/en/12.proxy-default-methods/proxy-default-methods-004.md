@@ -1,12 +1,12 @@
-# Gọi default method qua invokeDefault với đúng proxy, method và args
+# Invoking default methods via invokeDefault with proper proxy, method, and args
 
-Java 16 bổ sung `InvocationHandler.invokeDefault` để `InvocationHandler` có thể gọi phần thân của một default method trên dynamic proxy. Khi dùng API này, ba đầu vào `proxy`, `method` và `args` phải mô tả đúng lời gọi đang được xử lý: đối tượng proxy hiện tại, default method thuộc hệ interface của proxy và các đối số đúng thứ tự, đúng kiểu.
+Java 16 added `InvocationHandler.invokeDefault` so that an `InvocationHandler` can invoke the body of a default method on a dynamic proxy. When using this API, the three inputs `proxy`, `method`, and `args` must accurately describe the call being handled: the current proxy instance, a default method belonging to the proxy's interface hierarchy, and the arguments in the exact order and types expected.
 
-API này vẫn được hỗ trợ trong các JDK hiện đại. Nó đặc biệt hữu ích khi handler cần ghi log, kiểm tra quyền hoặc bổ sung chính sách chung rồi vẫn muốn chạy hành vi mặc định đã được định nghĩa trong interface.
+This API remains supported in modern JDKs. It is especially useful when a handler needs to perform logging, authorization checks, or apply cross-cutting policies while still executing the default behavior defined in the interface.
 
-## 1. Chữ ký và ý nghĩa của ba tham số
+## 1. Signature and meaning of the three parameters
 
-Chữ ký API:
+API signature:
 
 ```java
 public static Object invokeDefault(
@@ -15,13 +15,13 @@ public static Object invokeDefault(
         Object... args) throws Throwable
 ```
 
-| Tham số | Giá trị cần truyền | Vai trò |
+| Parameter | Value to pass | Role |
 |---|---|---|
-| `proxy` | Đối số `proxy` nhận được trong `InvocationHandler.invoke` | Đối tượng dynamic proxy mà default method sẽ chạy trên đó. |
-| `method` | Đối số `method` nhận được trong `InvocationHandler.invoke` | `Method` đại diện cho default method cần gọi. |
-| `args` | Đối số `args` nhận được trong `InvocationHandler.invoke` | Các tham số thực tế của lời gọi, giữ nguyên thứ tự và cấu trúc. |
+| `proxy` | The `proxy` argument received in `InvocationHandler.invoke` | The dynamic proxy instance on which the default method will run. |
+| `method` | The `method` argument received in `InvocationHandler.invoke` | The `Method` representing the default method to invoke. |
+| `args` | The `args` argument received in `InvocationHandler.invoke` | The actual arguments of the call, preserving order and structure. |
 
-Trong một handler thông thường, cách chuyển tiếp an toàn là:
+In a typical handler, a safe forwarding pattern is:
 
 ```java
 if (method.isDefault()) {
@@ -30,11 +30,11 @@ if (method.isDefault()) {
 }
 ```
 
-Điều kiện `method.isDefault()` giúp handler chỉ gọi API này cho default method. Chuẩn hóa `args == null` thành mảng rỗng thể hiện rõ trường hợp phương thức không có tham số và tránh truyền một mảng `null` vào tham số varargs.
+The `method.isDefault()` check ensures the handler only calls this API for default methods. Normalizing `args == null` to an empty array explicitly represents a zero-argument method and avoids passing a `null` array reference to the varargs parameter.
 
-## 2. Truyền đúng proxy
+## 2. Passing the right proxy
 
-Đối số `proxy` phải là chính đối tượng proxy mà JDK chuyển vào `InvocationHandler.invoke`. Đây là đối tượng nhận lời gọi và là đối tượng mà phần thân default method nhìn thấy qua `this`.
+The `proxy` argument must be the exact proxy instance that the JDK passed into `InvocationHandler.invoke`. This is the receiver object and the object that the default method body observes via `this`.
 
 ```java
 InvocationHandler handler = (proxy, method, args) -> {
@@ -43,18 +43,18 @@ InvocationHandler handler = (proxy, method, args) -> {
         return InvocationHandler.invokeDefault(proxy, method, actualArgs);
     }
 
-    // Xử lý các phương thức còn lại.
+    // Handle the remaining methods.
     return null;
 };
 ```
 
-Không thay `proxy` bằng đối tượng implementation thật mà handler đang giữ. `invokeDefault` chạy phần thân default method trên proxy; nó không dùng để gọi phương thức trên target. Nếu truyền một đối tượng thông thường thay cho dynamic proxy, lời gọi không hợp lệ.
+Do not replace `proxy` with the real implementation object that the handler holds. `invokeDefault` runs the default method body on the proxy; it is not meant for invoking methods on a target. Passing a regular object instead of a dynamic proxy makes the call invalid.
 
-Điều này ảnh hưởng đến các lời gọi bên trong default method. Ví dụ, nếu default method gọi `this.load()`, lời gọi `load()` tiếp tục đi qua proxy và được chuyển đến handler. Handler có thể xử lý `load()` hoặc ủy quyền đến target theo chính sách của ứng dụng.
+This affects calls made inside the default method. For example, if a default method calls `this.load()`, the `load()` call goes through the proxy and is dispatched to the handler. The handler can handle `load()` directly or delegate to the target according to application policy.
 
-## 3. Truyền đúng Method
+## 3. Passing the right Method
 
-`method` phải đại diện cho default method thuộc một interface mà proxy triển khai trực tiếp hoặc thông qua kế thừa. Trong `InvocationHandler.invoke`, JDK đã cung cấp `Method` tương ứng với lời gọi được chuyển đến handler, vì vậy thông thường nên dùng chính đối số này.
+`method` must represent a default method belonging to an interface that the proxy implements directly or through inheritance. Inside `InvocationHandler.invoke`, the JDK already supplies the `Method` corresponding to the call dispatched to the handler, so you should normally use this argument directly.
 
 ```java
 if (method.isDefault()) {
@@ -65,7 +65,7 @@ if (method.isDefault()) {
 }
 ```
 
-Nếu cần chọn một default method cụ thể theo chính sách riêng, có thể lấy `Method` từ interface tương ứng:
+If you need to select a specific default method according to a custom policy, you can retrieve the `Method` from the corresponding interface:
 
 ```java
 Method defaultMethod = Greeting.class.getMethod("greeting", String.class);
@@ -73,15 +73,15 @@ Object result = InvocationHandler.invokeDefault(
         proxy, defaultMethod, "An");
 ```
 
-Trong ví dụ này, `Greeting` phải thuộc hệ interface mà proxy triển khai và `greeting(String)` phải là default method hợp lệ. Khi lấy `Method` thủ công, cần kiểm tra đúng tên, kiểu tham số và interface khai báo phương thức; không chỉ chọn theo tên vì interface có thể có overload.
+In this example, `Greeting` must belong to the interface hierarchy implemented by the proxy, and `greeting(String)` must be a valid default method. When retrieving a `Method` manually, verify the exact name, parameter types, and declaring interface; do not select solely by name because an interface may have overloads.
 
-Các trường hợp sau không phù hợp:
+The following cases are invalid:
 
-- `method` mô tả phương thức trừu tượng, phương thức static hoặc phương thức của class thay vì default method.
-- Interface khai báo `method` không thuộc các interface mà proxy triển khai hoặc kế thừa.
-- Dùng một `Method` khác chữ ký với lời gọi mà handler đang xử lý, dẫn đến truyền đối số không tương thích.
+- `method` describes an abstract method, static method, or class method rather than a default method.
+- The interface declaring `method` is not among the interfaces implemented or inherited by the proxy.
+- Using a `Method` with a different signature than the call the handler is currently handling, resulting in incompatible arguments.
 
-Có thể kiểm tra metadata trước khi gọi:
+You can inspect metadata before invoking:
 
 ```java
 System.out.println(method.isDefault());
@@ -89,13 +89,13 @@ System.out.println(method.getDeclaringClass().getName());
 System.out.println(java.util.Arrays.toString(method.getParameterTypes()));
 ```
 
-`isDefault()` xác nhận loại phương thức, `getDeclaringClass()` cho biết interface khai báo nó và `getParameterTypes()` giúp xác nhận chữ ký cần truyền đối số.
+`isDefault()` confirms the method kind, `getDeclaringClass()` tells you the declaring interface, and `getParameterTypes()` helps verify the signature for passing arguments.
 
-## 4. Truyền đúng args, kể cả phương thức không có tham số và varargs
+## 4. Passing the right args, including zero-argument and varargs methods
 
-`args` của `InvocationHandler.invoke` là mảng các đối số của lời gọi. Mảng có thể là `null` khi phương thức không có tham số. Với phương thức có tham số, mỗi phần tử phải đúng thứ tự và tương thích với kiểu tham số tương ứng.
+The `args` parameter of `InvocationHandler.invoke` is the array of call arguments. The array may be `null` when the method has no parameters. For methods with parameters, each element must be in the right order and compatible with the corresponding parameter type.
 
-Ví dụ:
+For example:
 
 ```java
 public interface Greeting {
@@ -109,9 +109,9 @@ public interface Greeting {
 }
 ```
 
-Khi handler nhận lời gọi `greeting("An", 2)`, `args` có hai phần tử: chuỗi `"An"` và giá trị số được đóng gói thành `Integer`. Khi nhận lời gọi `status()`, `args` có thể là `null`; hãy chuyển thành `new Object[0]` trước khi gọi `invokeDefault`.
+When the handler receives the call `greeting("An", 2)`, `args` contains two elements: the string `"An"` and the numeric value boxed as an `Integer`. When receiving `status()`, `args` may be `null`; convert it to `new Object[0]` before calling `invokeDefault`.
 
-Phương thức varargs cần chú ý thêm một cấp mảng:
+Varargs methods require attention to an extra level of array wrapping:
 
 ```java
 public interface LabelService {
@@ -121,18 +121,18 @@ public interface LabelService {
 }
 ```
 
-Với lời gọi `proxy.join("A", "B")`, phương thức có một tham số kiểu `String[]`. Mảng `args` nhận trong handler là mảng ngoài chứa một phần tử; phần tử đó là `String[] {"A", "B"}`. Hãy chuyển tiếp nguyên mảng `args` này. Không tự tách các phần tử của `String[]` thành nhiều phần tử ở cấp ngoài, vì như vậy chữ ký lời gọi sẽ sai.
+For the call `proxy.join("A", "B")`, the method has one parameter of type `String[]`. The `args` array received in the handler is an outer array containing one element; that element is `String[] {"A", "B"}`. Forward this `args` array as-is. Do not unpack the elements of `String[]` into multiple top-level elements, as doing so breaks the method signature.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Không có tham số: dùng `new Object[0]`.
-- Có tham số thông thường: giữ nguyên mảng `args` nhận được.
-- Có tham số varargs: giữ nguyên cả mảng ngoài và mảng varargs nằm trong phần tử tương ứng.
-- Chỉ thay đổi đối số khi logic nghiệp vụ chủ đích yêu cầu; bảo đảm số lượng, thứ tự và kiểu tương thích với `Method`.
+- Zero parameters: use `new Object[0]`.
+- Regular parameters: preserve the received `args` array.
+- Varargs parameters: preserve both the outer array and the inner varargs array in its corresponding element.
+- Only modify arguments when business logic intentionally requires it; ensure the count, order, and types remain compatible with `Method`.
 
-## 5. Ví dụ hoàn chỉnh trong InvocationHandler
+## 5. Complete example in InvocationHandler
 
-Ví dụ sau minh họa cả ba trường hợp: default method gọi phương thức trừu tượng, default method không có tham số và default method dùng varargs. Handler dùng đúng đối tượng proxy, `Method` do JDK cung cấp và mảng đối số nhận được.
+The following example illustrates all three cases: a default method calling an abstract method, a zero-argument default method, and a varargs default method. The handler uses the exact proxy object, the JDK-provided `Method`, and the received argument array.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -185,7 +185,7 @@ public class InvokeDefaultArgumentsDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello AN
@@ -193,39 +193,39 @@ READY
 A-B
 ```
 
-Khi gọi `greeting("An")`, handler chuyển lời gọi đến default method. Phần thân `greeting` gọi `normalize` trên `this`, tức proxy, nên handler nhận thêm lời gọi `normalize` và xử lý theo nhánh nghiệp vụ. Khi gọi `status()`, handler chuyển mảng rỗng. Khi gọi `join("A", "B")`, handler chuyển nguyên cấu trúc đối số varargs.
+When calling `greeting("An")`, the handler dispatches the call to the default method. The `greeting` body calls `normalize` on `this`, i.e., the proxy, so the handler receives another call for `normalize` and handles it in the business branch. When calling `status()`, the handler passes an empty array. When calling `join("A", "B")`, the handler passes the varargs argument structure intact.
 
-## 6. Điều kiện và lỗi khi truyền sai tham số
+## 6. Requirements and errors when passing invalid arguments
 
-Để `invokeDefault` hoạt động, cần thỏa mãn các điều kiện chính:
+For `invokeDefault` to succeed, the following main conditions must hold:
 
-1. `proxy` là dynamic proxy được tạo bởi cơ chế `Proxy` của Java.
-2. `method` là default method được khai báo trong một interface mà proxy triển khai trực tiếp hoặc kế thừa.
-3. Số lượng và kiểu của `args` phù hợp với danh sách tham số của `method`.
-4. Default method có thể được truy cập và gọi trong ngữ cảnh module/class loader của ứng dụng.
+1. `proxy` is a dynamic proxy created by Java's `Proxy` mechanism.
+2. `method` is a default method declared in an interface that the proxy implements directly or inherits.
+3. The number and types of `args` match the parameter list of `method`.
+4. The default method is accessible and invocable within the application's module/class loader context.
 
-Nếu truyền đối tượng không phải proxy, phương thức không phải default method hoặc interface khai báo phương thức không thuộc hệ interface của proxy, lời gọi không hợp lệ và có thể ném `IllegalArgumentException`. Nếu truyền số lượng hoặc kiểu đối số không phù hợp, lời gọi cũng thất bại thay vì tự chuyển đổi theo ý muốn của ứng dụng.
+If you pass a non-proxy object, a non-default method, or a method whose declaring interface is not part of the proxy's interface hierarchy, the call is invalid and may throw `IllegalArgumentException`. Passing an incompatible argument count or type also fails rather than performing arbitrary application-level conversions.
 
-`invokeDefault` khai báo `throws Throwable`. Ngoại lệ do chính default method ném ra được truyền ra từ lời gọi này; API không bọc ngoại lệ của phương thức đích trong `InvocationTargetException` như `Method.invoke`. Handler có thể chuyển tiếp ngoại lệ bằng cách để nó thoát khỏi lambda hoặc dùng `try/catch` để áp dụng chính sách riêng. Sau đó, dynamic proxy vẫn áp dụng quy tắc của Java đối với checked exception không được khai báo trong `throws` của phương thức interface; trường hợp không tương thích có thể dẫn đến `UndeclaredThrowableException` ở phía client.
+`invokeDefault` declares `throws Throwable`. Exceptions thrown by the default method itself are propagated out of this call; the API does not wrap target method exceptions in `InvocationTargetException` like `Method.invoke` does. The handler can propagate exceptions by letting them escape the lambda or use `try/catch` to apply custom policies. Afterward, the dynamic proxy still enforces Java's rule for checked exceptions not declared in the interface method's `throws` clause; incompatible cases can result in `UndeclaredThrowableException` on the client side.
 
-## 7. Những cách gọi dễ sai
+## 7. Common mistakes when calling
 
-| Cách gọi | Vấn đề | Cách làm đúng |
+| Call pattern | Issue | Correct approach |
 |---|---|---|
-| `invokeDefault(target, method, args)` | `target` là implementation thông thường, không phải proxy đang xử lý lời gọi. | Truyền `proxy` nhận từ handler. |
-| `invokeDefault(proxy, abstractMethod, args)` | Phương thức không có phần thân default. | Kiểm tra `method.isDefault()` trước khi gọi. |
-| `invokeDefault(proxy, method, null)` cho phương thức không tham số | Truyền mảng varargs `null`, làm ý nghĩa đối số không rõ ràng. | Dùng `new Object[0]`. |
-| Bỏ hoặc đổi thứ tự phần tử `args` | Đối số không còn khớp chữ ký phương thức. | Chuyển tiếp nguyên mảng nếu không cần biến đổi. |
-| Tách mảng varargs thành nhiều phần tử cấp ngoài | Sai cấu trúc: phương thức varargs vẫn có một tham số mảng ở cấp chữ ký. | Giữ nguyên mảng đối số nhận từ handler. |
-| `method.invoke(proxy, args)` | Lời gọi lại phương thức proxy và có thể quay lại handler vô hạn. | Dùng `InvocationHandler.invokeDefault`. |
+| `invokeDefault(target, method, args)` | `target` is a regular implementation, not the proxy handling the call. | Pass the `proxy` received from the handler. |
+| `invokeDefault(proxy, abstractMethod, args)` | The method has no default body. | Check `method.isDefault()` before calling. |
+| `invokeDefault(proxy, method, null)` for zero-arg method | Passes a `null` varargs array, making the argument intent unclear. | Use `new Object[0]`. |
+| Dropping or reordering elements in `args` | Arguments no longer match the method signature. | Forward the array as-is unless transformation is needed. |
+| Unpacking a varargs array into multiple outer elements | Wrong structure: a varargs method still has one array parameter at the signature level. | Preserve the argument array received from the handler. |
+| `method.invoke(proxy, args)` | Invokes the proxy method again and can loop back into the handler infinitely. | Use `InvocationHandler.invokeDefault`. |
 
-## 8. Ghi nhớ khi triển khai
+## 8. Implementation checklist
 
-- Lấy `proxy`, `method`, `args` trực tiếp từ `InvocationHandler.invoke` trong trường hợp chuyển tiếp thông thường.
-- Kiểm tra `method.isDefault()` trước khi gọi `invokeDefault`.
-- Chuẩn hóa `args == null` thành mảng rỗng; giữ nguyên thứ tự và cấu trúc các đối số còn lại.
-- Truyền đúng proxy vì default method chạy trên proxy và lời gọi tiếp theo trên `this` có thể quay lại handler.
-- Chỉ chọn `Method` thủ công khi có lý do rõ ràng; xác nhận interface khai báo nó thuộc hệ interface của proxy và chữ ký phù hợp.
-- Dùng `InvocationHandler.invokeDefault` trên Java 16 trở lên; đây là API công khai, ổn định để gọi default method trong dynamic proxy.
+- Take `proxy`, `method`, and `args` directly from `InvocationHandler.invoke` for standard forwarding.
+- Check `method.isDefault()` before calling `invokeDefault`.
+- Normalize `args == null` to an empty array; preserve the order and structure of all other arguments.
+- Pass the right proxy because the default method runs on the proxy and subsequent calls on `this` can route back to the handler.
+- Only select `Method` manually when there is a clear reason; verify that its declaring interface belongs to the proxy's interface hierarchy and its signature matches.
+- Use `InvocationHandler.invokeDefault` on Java 16 and later; it is the public, stable API for invoking default methods in dynamic proxies.
 
-Khi ba tham số được truyền đúng, handler có thể gọi phần thân default method một cách tường minh, giữ nguyên hành vi của interface và kết hợp nó với các chính sách xử lý của ứng dụng.
+When the three parameters are passed properly, the handler can invoke the default method body explicitly, preserving interface behavior while combining it with application-level handling policies.

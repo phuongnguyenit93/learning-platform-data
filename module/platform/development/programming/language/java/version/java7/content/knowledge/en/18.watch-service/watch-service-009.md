@@ -1,38 +1,38 @@
-# WatchService trong Java: Đóng dịch vụ, ngắt chờ và dừng có kiểm soát
+# WatchService in Java: Closing the Service, Interrupting Waits, and Controlled Shutdown
 
-## 1. Vấn đề thực tế: một luồng đang chờ sự kiện thì làm sao dừng?
+## 1. Real-World Problem: How Do You Stop a Thread Waiting for Events?
 
-Một ứng dụng Java theo dõi thư mục nhận tệp mới và đẩy chúng vào hàng đợi xử lý. Ở phần lớn thời gian, thư mục không thay đổi và luồng consumer đang bị chặn tại:
+A Java application monitors a directory for new files and pushes them into a processing queue. Most of the time, the directory is idle and the consumer thread is blocked at:
 
 ```java
 WatchKey key = watchService.take();
 ```
 
-Đây là **câu lệnh minh họa trong phương thức có xử lý `InterruptedException`**, với `watchService` đã được mở và còn hợp lệ. Nếu người vận hành yêu cầu shutdown, chỉ thay một biến `running = false` có thể **không đủ**: luồng đang chờ trong `take()` không thức dậy chỉ vì một biến ứng dụng thay đổi.
+This is an **illustrative statement inside a method handling `InterruptedException`**, with `watchService` open and valid. If an operator requests shutdown, merely flipping a `running = false` flag may **not suffice**: a thread blocked inside `take()` does not wake up just because an application variable changed.
 
-Java NIO.2 cung cấp hai cơ chế cốt lõi để thoát khỏi phép chờ:
+Java NIO.2 provides two core mechanisms to break out of the wait:
 
-1. **Đóng dịch vụ** bằng `WatchService.close()`: làm dịch vụ không còn hoạt động, các đăng ký bị vô hiệu hóa và các luồng đang chờ lấy key được đánh thức bằng `ClosedWatchServiceException`.
-2. **Ngắt thread đang chờ** bằng `Thread.interrupt()`: phép `take()` hoặc `poll(timeout,unit)` đang chờ có thể kết thúc bằng `InterruptedException`. Việc ngắt luồng **không tự đóng `WatchService`**, cũng không mặc định hủy các `WatchKey`.
+1. **Closing the service** via `WatchService.close()`: renders the service inactive, invalidates registrations, and wakes threads waiting for keys with `ClosedWatchServiceException`.
+2. **Interrupting the waiting thread** via `Thread.interrupt()`: a waiting `take()` or `poll(timeout,unit)` call can terminate with `InterruptedException`. Interrupting the thread **does not close `WatchService`**, nor does it cancel `WatchKey`s by default.
 
-Có lựa chọn thứ ba: dùng **`poll(timeout,unit)`** để định kỳ thức dậy và đọc cờ shutdown. Tùy ứng dụng, có thể phối hợp các cách này.
+There is a third option: using **`poll(timeout,unit)`** to wake periodically and check a shutdown flag. Depending on the application, these approaches can be combined.
 
-Những API trong phạm vi bài — `WatchService`, `WatchKey`, `take`, `poll`, `close`, `cancel`, `reset`, `ClosedWatchServiceException` — đều có từ **Java 7** và vẫn áp dụng trong Java hiện đại. Ví dụ chạy độc lập được kiểm thử bằng **JDK 17**.
+The APIs in scope—`WatchService`, `WatchKey`, `take`, `poll`, `close`, `cancel`, `reset`, `ClosedWatchServiceException`—all date from **Java 7** and remain applicable in modern Java. The standalone runnable example is verified on **JDK 17**.
 
-**Kết luận cần nhớ ngay:** “Đóng dịch vụ”, “ngắt một thread” và “hủy một key” là **ba hành động khác nhau**. Chọn cơ chế đúng với phạm vi muốn dừng và với trách nhiệm sở hữu tài nguyên.
+**Key conclusion to remember immediately:** "Closing the service," "interrupting a thread," and "cancelling a key" are **three distinct actions**. Choose the mechanism matching the scope you want to stop and resource ownership responsibilities.
 
-## 2. Bốn đối tượng và phạm vi trách nhiệm
+## 2. Four Objects and Their Scopes of Responsibility
 
-| Đối tượng/cơ chế | Nó quản lý gì? | Khi dừng/đóng thì ảnh hưởng gì? |
+| Object / Mechanism | What Does It Manage? | What Is the Effect on Stop / Close? |
 | --- | --- | --- |
-| `WatchService` | Hàng đợi các key được signal và những đăng ký đang liên kết với service | `close()` đóng cả dịch vụ, vô hiệu hóa các key được đăng ký |
-| `WatchKey` | Một đăng ký theo dõi và tập sự kiện đang chờ của nó | `cancel()` hủy **một đăng ký**, không mặc định đóng service |
-| Thread gọi `take()`/`poll(timeout)` | Luồng tiêu thụ thông báo | `interrupt()` đánh thức phép chờ theo cơ chế `InterruptedException`; service có thể tiếp tục dùng |
-| Cờ shutdown của ứng dụng | Ý định nghiệp vụ: nên tiếp tục hay ngừng vòng lặp | Không tự khiến thread đang blocking trên `take()` thức dậy |
+| `WatchService` | Queue of signalled keys and registrations bound to the service | `close()` closes the whole service and invalidates registered keys |
+| `WatchKey` | One watch registration and its pending event set | `cancel()` cancels **one registration**; does not close the service |
+| Thread calling `take()`/`poll(timeout)` | Thread consuming notifications | `interrupt()` wakes the wait via `InterruptedException`; service remains usable |
+| Application shutdown flag | Business intent: continue or exit loop | Does not automatically wake a thread blocked in `take()` |
 
-Các khái niệm này không hoán đổi được. Ví dụ, một watcher đăng ký ba thư mục, người dùng chỉ bỏ theo dõi một thư mục: gọi `cancel()` của key tương ứng là hợp lý hơn đóng toàn bộ service. Ngược lại, khi ứng dụng đóng hẳn subsystem giám sát, `WatchService.close()` là bước quản lý tài nguyên thích hợp.
+These concepts are not interchangeable. For example, if a watcher has three registered directories and the user stops watching only one: calling `cancel()` on that key is more appropriate than closing the whole service. Conversely, when shutting down the entire monitoring subsystem, `WatchService.close()` is the proper resource-management step.
 
-### 2.1. Tạo một service và đăng ký thư mục
+### 2.1. Creating a Service and Registering a Directory
 
 ```java
 import java.nio.file.FileSystems;
@@ -44,7 +44,7 @@ import java.nio.file.WatchService;
 
 Path directory = Path.of("incoming");
 
-// Đoạn minh họa nằm trong phương thức khai báo throws IOException.
+// Illustrative snippet inside a method declaring throws IOException.
 try (WatchService watcher = FileSystems.getDefault().newWatchService()) {
     WatchKey registered = directory.register(
             watcher, StandardWatchEventKinds.ENTRY_CREATE);
@@ -52,51 +52,51 @@ try (WatchService watcher = FileSystems.getDefault().newWatchService()) {
 }
 ```
 
-`Path.of` có từ **Java 11**; trên Java 7/8 có thể dùng `Paths.get`. Trong chương trình thật, thư mục phải tồn tại và provider phải hỗ trợ đăng ký; khối `try-with-resources` phải bao trùm **toàn bộ vòng đời giám sát**, không kết thúc ngay sau lệnh register như đoạn nhỏ minh họa ở trên.
+`Path.of` was added in **Java 11**; on Java 7/8, use `Paths.get`. In real programs, the directory must exist and the provider must support registration; the `try-with-resources` block must encompass **the entire monitoring lifetime**, not end immediately after `register` as in this small snippet.
 
-`Files.exists` hoặc việc tạo `Path` không bảo đảm `register` sẽ thành công. Đăng ký có thể gặp `IOException`, `UnsupportedOperationException` hoặc lỗi khác theo điều kiện/provider. Xử lý lỗi ở lời gọi thực tế thay vì chỉ kiểm tra đường dẫn một lần rồi tin là an toàn.
+`Files.exists` or constructing a `Path` does not guarantee `register` will succeed. Registration can fail with `IOException`, `UnsupportedOperationException`, or other errors depending on conditions/providers. Handle errors at the actual call site rather than checking the path once and assuming safety.
 
-## 3. Các cách lấy key và hành vi khi không có sự kiện
+## 3. Ways to Retrieve Keys and Behavior When Idle
 
-`WatchService` có ba cách lấy key thường gặp:
+`WatchService` has three common key-retrieval methods:
 
-| API | Khi chưa có key | Giá trị trả về | Phản ứng với shutdown |
+| API | When No Key Is Available | Return Value | Reaction to Shutdown |
 | --- | --- | --- | --- |
-| `take()` | Chờ cho đến khi có key hoặc xảy ra điều kiện ngắt/đóng | `WatchKey` | Có thể ném `InterruptedException` hoặc `ClosedWatchServiceException` |
-| `poll()` | **Không chờ** | `WatchKey` hoặc `null` | Khi service đóng, có thể ném `ClosedWatchServiceException` |
-| `poll(timeout, unit)` | Chờ tối đa khoảng thời gian yêu cầu | `WatchKey` hoặc `null` nếu hết hạn | Có thể ném `InterruptedException` hoặc `ClosedWatchServiceException` |
+| `take()` | Waits until a key arrives or interrupt/close occurs | `WatchKey` | May throw `InterruptedException` or `ClosedWatchServiceException` |
+| `poll()` | **Does not wait** | `WatchKey` or `null` | When service is closed, may throw `ClosedWatchServiceException` |
+| `poll(timeout, unit)` | Waits up to the requested duration | `WatchKey` or `null` on expiration | May throw `InterruptedException` or `ClosedWatchServiceException` |
 
-### 3.1. `take()` là phép chờ có thể bị ngắt
+### 3.1. `take()` Is an Interruptible Blocking Wait
 
 ```java
 WatchKey key = watcher.take();
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws InterruptedException` hoặc một `catch` tương ứng. Không có key không có nghĩa phương thức trả `null`: với service còn mở, `take()` sẽ chờ thay vì trả `null` vì timeout.
+This is an illustrative snippet inside a method with `throws InterruptedException` or a matching `catch`. Having no key does not make it return `null`: on an open service, `take()` waits rather than returning `null` on timeout.
 
-Vì vậy mã sau **không phải shutdown an toàn**:
+Therefore the following code **is not safe shutdown**:
 
 ```java
 while (running) {
     WatchKey key = watcher.take();
-    // Khi không có event, không bao giờ quay lại đầu while để thấy running=false.
+    // Without events, never reaches the top of while to see running=false.
 }
 ```
 
-Đoạn trên là **ví dụ thiếu cơ chế đánh thức**. `running` dù là `volatile` hoặc `AtomicBoolean` vẫn chỉ cung cấp khả năng quan sát trạng thái khi thread thực thi tiếp; biến không tự mở khóa một phép chờ của WatchService.
+The snippet above is **an example lacking a wakeup mechanism**. Even if `running` is `volatile` or `AtomicBoolean`, it only provides visibility once the thread executes again; a variable does not unblock a `WatchService` wait.
 
-### 3.2. `poll()` không chờ nhưng dễ thành busy loop
+### 3.2. `poll()` Does Not Wait, Yet Risks a Busy Loop
 
 ```java
 WatchKey key = watcher.poll();
 if (key == null) {
-    // Hiện chưa có key.
+    // No key available right now.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `watcher`. Nếu chạy liên tục trong `while` không sleep/không có công việc khác, có thể gây **busy waiting** và tiêu tốn CPU. `poll()` phù hợp nếu ứng dụng đã có event loop khác và chủ động kiểm tra queue theo một nhịp được điều phối.
+This is an illustrative snippet inside a method with `watcher`. If run continuously in a `while` loop without sleeping or other work, it can cause **busy waiting** and burn CPU. `poll()` fits when the application already has another event loop and checks the queue on a coordinated cadence.
 
-### 3.3. `poll(timeout, unit)` giúp kiểm tra cờ shutdown
+### 3.3. `poll(timeout, unit)` Allows Checking a Shutdown Flag
 
 ```java
 while (!stopRequested.get()) {
@@ -104,109 +104,109 @@ while (!stopRequested.get()) {
             500, java.util.concurrent.TimeUnit.MILLISECONDS);
 
     if (key == null) {
-        continue; // Hết thời gian chờ; kiểm tra cờ lần nữa.
+        continue; // Wait timed out; re-check flag.
     }
-    // Lấy event, xử lý, reset key.
+    // Poll events, process, reset key.
 }
 ```
 
-Đây là đoạn minh họa có `stopRequested` kiểu `AtomicBoolean` và cần xử lý `InterruptedException`, `ClosedWatchServiceException`; **chưa phải vòng lặp production hoàn chỉnh**. Giá trị 500 ms chỉ là **chính sách độ trễ shutdown** của ứng dụng, không phải ngưỡng do JDK bắt buộc.
+This is an illustrative snippet with `stopRequested` as an `AtomicBoolean` and requires handling `InterruptedException` and `ClosedWatchServiceException`; it is **not yet a complete production loop**. The 500 ms value is only an **application shutdown-latency policy**, not a JDK-mandated threshold.
 
-Khi `poll(timeout, unit)` trả `null`, đó **không phải** bằng chứng directory bị xóa hoặc WatchKey mất hiệu lực: chỉ là không nhận key trong khoảng thời gian đó.
+When `poll(timeout, unit)` returns `null`, that **is not** proof the directory was deleted or the `WatchKey` became invalid: only that no key was received within that window.
 
-## 4. `WatchService.close()`: đóng toàn bộ dịch vụ
+## 4. `WatchService.close()`: Closing the Entire Service
 
-`WatchService` implement `Closeable` và có thể đóng bằng:
+`WatchService` implements `Closeable` and can be closed via:
 
 ```java
 watcher.close();
 ```
 
-Đây là lệnh nằm trong phương thức có xử lý `IOException`. Khi đóng:
+This call belongs in a method handling `IOException`. When closed:
 
-- Các đăng ký đang gắn với service không còn hiệu lực: `WatchKey.isValid()` trở thành `false` cho các key liên quan.
-- Những thread đang blocking trong `take()` hoặc timed `poll` được đánh thức theo hợp đồng của service; các phép chờ/đọc queue trên service đã đóng có thể kết thúc bằng **`ClosedWatchServiceException`**.
-- Không thể mở lại cùng object `WatchService` bằng `register` hay `reset` trên key đã bị invalid. Muốn theo dõi lại, tạo **service mới** và đăng ký lại.
-- `close()` có thể được gọi nhiều lần; một service đã đóng thì lần đóng tiếp không có tác dụng hữu ích, nhưng vẫn nên thiết kế ownership rõ ràng.
+- Registrations bound to the service become invalid: `WatchKey.isValid()` becomes `false` for associated keys.
+- Threads blocked in `take()` or timed `poll` are woken per the service contract; waiting/queue-reading calls on a closed service can terminate with **`ClosedWatchServiceException`**.
+- You cannot reopen the same `WatchService` object via `register` or `reset` on invalidated keys. To watch again, create a **new service** and re-register.
+- `close()` is idempotent; calling close again on an already closed service does nothing useful, though clear ownership should still be designed.
 
-**Điểm quan trọng:** `close()` là cơ chế giải phóng **nguồn event**. Nó không có nghĩa các tệp được theo dõi bị xóa, dữ liệu đầu ra đã flush xong, hay mọi tác vụ ứng dụng phát sinh từ event đã hoàn thành.
+**Key point:** `close()` releases the **event source**. It does not mean watched files are deleted, output data is flushed, or all application tasks spawned from events have finished.
 
-### 4.1. Đóng từ thread khác có thể đánh thức `take()`
+### 4.1. Closing from Another Thread Can Wake `take()`
 
-Ví dụ ý tưởng gồm hai thread:
+Conceptual two-thread example:
 
 ```java
 // Thread A: consumer
 try {
     watcher.take();
 } catch (ClosedWatchServiceException ex) {
-    // WatchService đã đóng; dừng vòng tiêu thụ.
+    // WatchService closed; exit consumer loop.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Rời khỏi worker theo chính sách hủy.
+    // Exit worker per cancellation policy.
 }
 
-// Thread B: chủ sở hữu WatchService quyết định shutdown.
+// Thread B: WatchService owner decides to shut down.
 watcher.close();
 ```
 
-Đây là **hai đoạn mã minh họa ở hai ngữ cảnh thực thi**, không phải chương trình được ghép và chạy như một khối; `watcher` phải được chia sẻ đúng cách và thao tác `close()` xử lý `IOException`. Chương trình đầy đủ ở mục 11 kiểm thử hành vi này bằng hai thread thực tế.
+These are **two illustrative snippets in two execution contexts**, not a program meant to be pasted and run as one block; `watcher` must be properly shared and `close()` must handle `IOException`. The complete program in Section 11 tests this behavior using two real threads.
 
-### 4.2. `ClosedWatchServiceException` là unchecked
+### 4.2. `ClosedWatchServiceException` Is Unchecked
 
-`ClosedWatchServiceException` thuộc `java.nio.file` và là **unchecked exception**, không phải `IOException`. Nếu chỉ catch `IOException` hoặc chỉ catch `InterruptedException`, bạn **không** tự động bắt được trường hợp WatchService đã đóng.
+`ClosedWatchServiceException` belongs to `java.nio.file` and is an **unchecked exception**, not an `IOException`. If you catch only `IOException` or only `InterruptedException`, you will **not** automatically catch the closed-WatchService case.
 
 ```java
 try {
     WatchKey key = watcher.take();
     // ...
 } catch (ClosedWatchServiceException closed) {
-    // Phân biệt shutdown có chủ đích và đóng ngoài dự kiến.
+    // Distinguish intentional shutdown from unexpected closure.
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    // Dừng theo chính sách interruption.
+    // Stop per interruption policy.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức đã có `watcher` hợp lệ, với các import tương ứng. **Không coi mọi `ClosedWatchServiceException` là “thành công”**: nếu ứng dụng chưa yêu cầu shutdown mà service đã đóng, đó có thể là lỗi lifecycle cần được báo cáo.
+This is an illustrative snippet inside a method with a valid `watcher` and appropriate imports. **Do not treat every `ClosedWatchServiceException` as "success"**: if the application had not requested shutdown yet and the service closed, that may be a lifecycle error to report.
 
-### 4.3. Đóng trong `try-with-resources`
+### 4.3. Closing in `try-with-resources`
 
-Với **một watcher chỉ được một component sở hữu**, cách quản lý phổ biến:
+When **a watcher is owned by a single component**, the common pattern is:
 
 ```java
 try (WatchService watcher =
              java.nio.file.FileSystems.getDefault().newWatchService()) {
-    // Register và chạy vòng tiêu thụ trong phạm vi này.
-} // WatchService được đóng khi ra khỏi phạm vi.
+    // Register and run consumer loop within this scope.
+} // WatchService is closed upon exiting scope.
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws IOException`. Nếu một worker thread khác đang `take()`, việc owner rời khối try đóng watcher sẽ yêu cầu worker kết thúc phép chờ. Sau đó **vẫn cần join/await worker** nếu component phải bảo đảm worker đã chấm dứt trước khi được xem là shutdown hoàn tất.
+This is an illustrative snippet inside a method with `throws IOException`. If another worker thread is calling `take()`, the owner exiting the `try` block closes the watcher and signals the worker to end its wait. You **still need to join/await the worker** afterward if the component must guarantee the worker has terminated before shutdown is considered complete.
 
-Đóng resource không tự đảm bảo một thread khác đã kịp chạy catch/finally và giải phóng mọi resource **do thread ấy sở hữu**.
+Closing a resource does not guarantee another thread has already finished running its catch/finally blocks and releasing every resource **owned by that thread**.
 
-## 5. `Thread.interrupt()`: ngắt thread mà không đóng WatchService
+## 5. `Thread.interrupt()`: Interrupting a Thread Without Closing WatchService
 
-Cơ chế interruption của Java là một yêu cầu hợp tác gửi tới thread. Với các phương thức chờ có hỗ trợ interruption như `WatchService.take()` và `WatchService.poll(timeout,unit)`, thread có thể nhận **`InterruptedException`** và thoát khỏi phép chờ.
+Java interruption is a cooperative request sent to a thread. For blocking methods that support interruption such as `WatchService.take()` and `WatchService.poll(timeout,unit)`, the thread can receive **`InterruptedException`** and exit the wait.
 
 ```java
-Thread worker = /* thread đang chạy vòng lặp WatchService */;
+Thread worker = /* thread running the WatchService loop */;
 worker.interrupt();
 ```
 
-Đây là mã minh họa cần một đối tượng `worker` thật; không phải Java có cú pháp gán `/* ... */` thành giá trị. Khi viết code chạy được, `worker` phải được khởi tạo với một `Runnable`/`Thread` cụ thể.
+This is illustrative code requiring a real `worker` object; Java does not have syntax assigning `/* ... */` as a value. When writing runnable code, `worker` must be initialized with a concrete `Runnable`/`Thread`.
 
-**`interrupt` khác `close`:**
+**`interrupt` differs from `close`:**
 
-- Thread bị ngắt có thể dừng vòng chờ của nó.
-- WatchService **không tự bị đóng** chỉ vì một thread bị interrupt.
-- Một `WatchKey` đang valid **không tự bị hủy** chỉ vì consumer thread nhận `InterruptedException`.
-- Thread khác có thể tiếp tục dùng watcher nếu lifecycle của ứng dụng cho phép.
-- Nếu owner quyết định shutdown toàn bộ subsystem, nó vẫn phải đóng watcher khi hết vòng đời.
+- The interrupted thread can stop its wait loop.
+- `WatchService` **is not closed** merely because a thread was interrupted.
+- A valid `WatchKey` **is not cancelled** merely because a consumer thread received `InterruptedException`.
+- Another thread can continue using the watcher if application lifecycle permits.
+- If the owner decides to shut down the entire subsystem, it must still close the watcher at lifecycle end.
 
-### 5.1. Trả lại interrupt status trong `catch`
+### 5.1. Restoring Interrupt Status in `catch`
 
-Khi một phương thức blocking ném `InterruptedException`, interrupt status của thread thường đã được **xóa** như một phần của việc nhận interruption. Nếu tầng gọi cần biết yêu cầu hủy đã xảy ra, code thường khôi phục cờ:
+When a blocking method throws `InterruptedException`, the thread's interrupt status is normally **cleared** as part of delivering the interruption. If callers need to know cancellation was requested, code typically restores the flag:
 
 ```java
 try {
@@ -217,19 +217,19 @@ try {
 }
 ```
 
-Đây là đoạn minh họa **nằm trong một phương thức trả `void`**; `watcher` phải được khai báo. Tùy thiết kế API, có thể truyền `InterruptedException` lên caller bằng `throws InterruptedException` thay vì bắt. Không nên vừa nuốt exception vừa chạy tiếp một vòng lặp vô hạn, vì việc đó có thể làm tín hiệu shutdown bị mất.
+This is an illustrative snippet **inside a `void` method**; `watcher` must be declared. Depending on API design, you can propagate `InterruptedException` via `throws InterruptedException` instead of catching it. Do not both swallow the exception and continue an infinite loop, as that can lose the shutdown signal.
 
-### 5.2. Interruption không ép thread dừng ngay lập tức
+### 5.2. Interruption Does Not Force a Thread to Stop Immediately
 
-`interrupt()` không phải một lệnh “kill thread”. Nó yêu cầu hợp tác; hiệu quả phụ thuộc thread đang làm gì. Khi thread đang gọi `take()`/timed `poll`, cơ chế blocking hỗ trợ `InterruptedException`. Nếu thread đang xử lý nội dung file hoặc chạy phép tính không kiểm tra cờ, nó có thể chưa dừng ngay.
+`interrupt()` is not a "kill thread" command. It requests cooperation; effectiveness depends on what the thread is doing. When the thread is inside `take()`/timed `poll`, blocking supports `InterruptedException`. If the thread is processing file contents or running computations without checking the flag, it may not stop right away.
 
-Đừng sử dụng các kỹ thuật dừng thread cưỡng bức đã lỗi thời hoặc nguy hiểm. Hãy thiết kế vòng lặp tôn trọng interruption, trạng thái shutdown, timeout và ownership của tài nguyên.
+Do not use obsolete or unsafe forceful thread-stopping techniques. Design loops that respect interruption, shutdown state, timeouts, and resource ownership.
 
-### 5.3. Không tự đánh đồng interrupt với một lỗi I/O
+### 5.3. Do Not Equate Interrupts with I/O Errors
 
-`InterruptedException` là tín hiệu về **luồng thực thi**, không phải bằng chứng rằng file thiếu hoặc quyền truy cập thất bại. Tương tự, `ClosedWatchServiceException` cho biết lifecycle của watcher, không phải một event `ENTRY_DELETE`.
+`InterruptedException` is a signal about the **execution thread**, not evidence of a missing file or failed permission check. Similarly, `ClosedWatchServiceException` indicates watcher lifecycle, not an `ENTRY_DELETE` event.
 
-Báo cáo trạng thái hợp lý có thể gồm:
+Reasonable status reporting might include:
 
 ```text
 RUNNING
@@ -238,80 +238,80 @@ STOPPED
 FAILED
 ```
 
-Đây là mô hình trạng thái minh họa của ứng dụng, **không phải enum do `WatchService` trả về**. Khi worker nhận interrupt trong quá trình shutdown, kết quả có thể là STOPPED; nếu interrupt bất ngờ làm mất dữ liệu bắt buộc, cần báo cáo theo hợp đồng nghiệp vụ.
+This is an illustrative application state model, **not an enum returned by `WatchService`**. When a worker receives an interrupt during shutdown, the outcome may be `STOPPED`; if an unexpected interrupt causes loss of mandatory work, report it according to the business contract.
 
-## 6. So sánh ba chiến lược dừng
+## 6. Comparing Three Stop Strategies
 
-| Chiến lược | Cách thực hiện | Ưu điểm | Lưu ý |
+| Strategy | How to Perform | Advantages | Caveats |
 | --- | --- | --- | --- |
-| **Close service** | `watcher.close()` từ owner | Đánh thức phép chờ, vô hiệu hóa mọi registration, giải phóng watcher | Dừng **toàn bộ** WatchService; phải tạo service mới nếu muốn watch tiếp |
-| **Interrupt worker** | `worker.interrupt()` | Đánh thức phép chờ của **một thread**; service có thể còn dùng được | Worker phải xử lý `InterruptedException`; owner vẫn cần quản lý watcher |
-| **Timed poll + flag** | `poll(timeout,unit)` và `AtomicBoolean` | Có cơ hội kiểm tra shutdown/health định kỳ, không cần close ngay | Độ trễ tối đa phụ thuộc timeout, phải tránh busy loop và xử lý lỗi/interrupt |
+| **Close service** | `watcher.close()` from owner | Wakes waits, invalidates all registrations, frees watcher | Stops the **entire** WatchService; must create a new service to watch again |
+| **Interrupt worker** | `worker.interrupt()` | Wakes **one thread's** wait; service can stay usable | Worker must handle `InterruptedException`; owner still manages watcher |
+| **Timed poll + flag** | `poll(timeout,unit)` and `AtomicBoolean` | Opportunity to check shutdown/health periodically without closing immediately | Max latency depends on timeout; avoid busy loops and handle errors/interrupts |
 
-Các cách có thể phối hợp. Ví dụ, trong một subsystem có **WatchService thuộc sở hữu của worker**, lúc dừng: đặt cờ stop, đóng watcher để đánh thức `take()`, rồi chờ thread hoàn thành. Với một watcher được dùng chung cho nhiều directory và nhiều consumer, phải xác định ownership trước khi đóng: đóng service vì một tác vụ nhỏ sẽ làm các tác vụ khác mất toàn bộ registration.
+Strategies can be combined. For example, in a subsystem where **WatchService is owned by the worker**, on stop: set stop flag, close watcher to wake `take()`, then join the thread. With a watcher shared across multiple directories and consumers, clarify ownership before closing: closing the service for one small task invalidates registrations for all others.
 
-### 6.1. Chọn cách nào cho một worker duy nhất?
+### 6.1. Which Choice for a Single Worker?
 
-Nếu worker và watcher có vòng đời như nhau, **close service + join worker** là chiến lược đơn giản, dễ làm rõ cleanup. Nếu dịch vụ cần tiếp tục cho luồng khác, **interrupt riêng worker** hoặc timed poll có thể phù hợp hơn.
+If worker and watcher share the same lifecycle, **close service + join worker** is simple and makes cleanup clear. If the service must stay alive for other threads, **interrupting the individual worker** or timed poll may fit better.
 
-### 6.2. Vì sao không chỉ `cancel`?
+### 6.2. Why Not Just `cancel`?
 
-`WatchKey.cancel()` hủy **một registration**. Nó không mặc định gửi một thông báo shutdown tới thread đang blocking trong `watcher.take()`. Nếu watcher không có key khác được signal, thread có thể vẫn chờ.
+`WatchKey.cancel()` cancels **one registration**. It does not send a general shutdown notification to a thread blocked in `watcher.take()`. If the watcher has no other signalled keys, the thread can remain waiting.
 
-Do đó, **`cancel()` không phải cách chung để đánh thức `take()`** khi ứng dụng đóng toàn bộ subsystem. Nếu muốn chỉ bỏ theo dõi một directory trong watcher dùng chung, cancel là đúng; muốn worker không chờ nữa thì phải có cơ chế đánh thức/dừng tương ứng.
+Hence, **`cancel()` is not a general way to wake `take()`** when shutting down an entire subsystem. To stop watching just one directory in a shared watcher, cancel is right; to unblock a worker, use the appropriate wakeup/stop mechanism.
 
-### 6.3. Vì sao không chỉ `key.reset()`?
+### 6.3. Why Not Just `key.reset()`?
 
-`reset()` phục hồi vòng đời **signal** của key valid sau khi consumer lấy event. Nó không có nghĩa gửi tín hiệu shutdown, không mở lại key invalid và không đảm bảo đánh thức một thread chờ khi không có event. Nhánh lifecycle cần được quản lý độc lập.
+`reset()` restores the **signal** lifecycle of a valid key after a consumer retrieves events. It does not send a shutdown signal, reopen invalid keys, or guarantee waking a waiting thread when no events exist. Lifecycle control must be managed independently.
 
-## 7. Quy trình shutdown có kiểm soát cho một component
+## 7. Controlled Shutdown Procedure for a Component
 
-Một chiến lược có thể dùng trong service backend:
+A strategy usable in a backend service:
 
-1. **Định nghĩa owner** của `WatchService`, worker thread và các đăng ký.
-2. Khi nhận yêu cầu shutdown, **đánh dấu `STOP_REQUESTED`** bằng trạng thái thread-safe.
-3. **Ngừng nhận công việc mới** từ event consumer theo chính sách. Nếu task đang xử lý dở, quyết định có hoàn tất, hủy hoặc đưa vào hàng đợi bền vững không.
-4. **Đánh thức phép chờ:** đóng WatchService nếu toàn subsystem dừng; hoặc interrupt worker/timed poll nếu watcher còn dùng cho thành phần khác.
-5. Worker xử lý `ClosedWatchServiceException` hoặc `InterruptedException` **như tín hiệu dừng khi đã có yêu cầu shutdown**; nếu xảy ra ngoài dự kiến, báo lifecycle failure.
-6. Đóng/cleanup các resource khác do worker sở hữu trong `finally` hoặc `try-with-resources`.
-7. **Chờ worker kết thúc** bằng `Thread.join(timeout)` hoặc cơ chế tương đương, có chính sách nếu vượt giới hạn thời gian.
-8. Đánh dấu `STOPPED` chỉ khi điều kiện dừng mà ứng dụng hứa hẹn đã được đáp ứng. Không coi gọi `close()` là đủ để khẳng định tất cả task phụ đã hoàn thành.
+1. **Define the owner** of `WatchService`, the worker thread, and registrations.
+2. When receiving a shutdown request, **mark `STOP_REQUESTED`** using thread-safe state.
+3. **Stop accepting new work** from the event consumer per policy. Decide whether in-flight tasks finish, cancel, or move to a durable queue.
+4. **Wake the wait:** close `WatchService` if the whole subsystem stops; or interrupt worker / use timed poll if the watcher remains in use elsewhere.
+5. The worker handles `ClosedWatchServiceException` or `InterruptedException` **as a stop signal when shutdown was requested**; if unexpected, report a lifecycle failure.
+6. Close/clean up other worker-owned resources in `finally` or `try-with-resources`.
+7. **Wait for the worker to finish** via `Thread.join(timeout)` or equivalent, with a policy if the deadline expires.
+8. Mark `STOPPED` only after the stop conditions promised by the application are met. Do not assume calling `close()` means all secondary tasks have finished.
 
-Một ví dụ khái niệm cho owner:
+A conceptual owner example:
 
 ```java
-// Ví dụ đặt trong component có watcher, worker, stopRequested.
+// Example inside a component holding watcher, worker, stopRequested.
 void requestStop() throws java.io.IOException {
     stopRequested.set(true);
-    watcher.close();  // Đánh thức consumer và đóng registration.
+    watcher.close();  // Wakes consumer and closes registrations.
 }
 
-// Sau requestStop: code điều phối chờ worker dừng.
-// Không gọi join vô hạn nếu hệ thống yêu cầu deadline shutdown.
+// After requestStop: coordinator code waits for worker to stop.
+// Do not call unbounded join if the system enforces a shutdown deadline.
 ```
 
-Đây là **đoạn minh họa chưa độc lập**, vì `stopRequested`, `watcher`, `worker` và phương thức giám sát worker là phần của lớp ứng dụng; không phải code chạy trực tiếp từ một file.
+This is a **non-standalone illustrative snippet**, because `stopRequested`, `watcher`, `worker`, and worker-monitoring methods belong to an application class; it is not runnable as a standalone file.
 
-### 7.1. Khi đã quyết định shutdown thì có cần gọi `reset()` nữa?
+### 7.1. Once Shutdown Is Decided, Must `reset()` Still Be Called?
 
-Tùy chính sách. Trong loop thông thường, sau khi xử lý pending events cần `reset()` để tiếp tục nhận notification. Nhưng khi owner đã yêu cầu shutdown và sắp đóng watcher, **không nên coi `reset()==true` là điều kiện để hủy shutdown**. Key có thể đã invalid sau `close()`.
+Depends on policy. In a normal loop, after processing pending events you call `reset()` to continue receiving notifications. However, once the owner requests shutdown and is closing the watcher, **do not treat `reset()==true` as a reason to abort shutdown**. The key may already be invalid after `close()`.
 
-Nếu code đang xử lý một batch event trong lúc shutdown đến, cần xác định: hoàn tất batch, xếp lại phần chưa làm, hay dừng ngay. Kết quả reset chỉ phản ánh registration còn valid, không phản ánh tình trạng tác vụ nghiệp vụ.
+If code is mid-batch when shutdown arrives, decide whether to finish the batch, re-queue remaining items, or stop immediately. The `reset` return value only reflects registration validity, not business task status.
 
-### 7.2. Shutdown graceful khác với “đóng ngay, bỏ pending events”
+### 7.2. Graceful Shutdown vs. "Close Immediately, Drop Pending Events"
 
-`close()` đóng cơ chế notification và các registration; nó **không phải thao tác drain có bảo đảm**. Nếu bắt buộc không mất một tác vụ đã nhận, cần tách rõ:
+`close()` shuts down the notification mechanism and registrations; it **is not a guaranteed drain operation**. If not losing received tasks is mandatory, separate:
 
-- **Event đã nhận:** đã đưa vào queue/DB hay chưa? Có thể xử lý tiếp sau khi watcher đóng không?
-- **Event đang pending nhưng chưa đọc:** có thể bị bỏ khi service đóng; không được giả định sẽ được replay sau restart.
-- **Thay đổi xảy ra giữa shutdown và restart:** không có watcher để quan sát, cần rescan/đối soát trạng thái thư mục.
-- **Kết quả downstream:** muốn chờ hoàn tất, phải quản lý worker pool và queue riêng.
+- **Received events:** already placed into a queue/DB or not? Can processing continue after watcher close?
+- **Pending unread events:** may be lost when the service closes; do not assume they will be replayed after restart.
+- **Changes between shutdown and restart:** no watcher is observing; require rescan/reconciliation of directory state.
+- **Downstream results:** to wait for completion, manage the worker pool and queue separately.
 
-WatchService không phải hệ thống message queue bền vững, và không thay thế một giao thức publish tệp an toàn hoặc file-system snapshot nếu nghiệp vụ yêu cầu tính chính xác cao.
+`WatchService` is not a durable message queue and does not replace a safe file-publication protocol or file-system snapshot when high accuracy is required.
 
-## 8. Event loop mẫu: catch đúng exception và reset đúng lúc
+## 8. Sample Event Loop: Catch the Right Exceptions and Reset at the Right Time
 
-Khung một watcher có **một consumer thread**:
+Skeleton for a watcher with **one consumer thread**:
 
 ```java
 static void consume(WatchService watcher) {
@@ -320,7 +320,7 @@ static void consume(WatchService watcher) {
         try {
             key = watcher.take();
         } catch (ClosedWatchServiceException closed) {
-            break; // Nếu shutdown có chủ đích; nếu không, cần báo lỗi.
+            break; // If intentional shutdown; otherwise report error.
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             break;
@@ -329,88 +329,88 @@ static void consume(WatchService watcher) {
         try {
             for (WatchEvent<?> event : key.pollEvents()) {
                 if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-                    // Đánh dấu chỉ mục cần đối soát lại.
+                    // Mark index as needing reconciliation.
                     continue;
                 }
-                // Đưa event vào hệ thống xử lý, không làm việc quá nặng ở đây.
+                // Dispatch event to processing system; avoid heavy work here.
             }
         } finally {
             if (!key.reset()) {
-                // Key invalid: cập nhật mapping và quyết định có
-                // đăng ký lại hoặc dừng, tùy ứng dụng.
+                // Key invalid: update mapping and decide whether to
+                // re-register or stop, depending on the app.
             }
         }
     }
 }
 ```
 
-Đây là **phương thức minh họa để đặt trong lớp có import tương ứng**. Nó còn cần trạng thái shutdown, lifecycle của watcher, chính sách xử lý lỗi và quản lý nhiều key trước khi dùng như production code. Đặt `reset()` trong `finally` giúp thử rearm key khi xử lý một batch bị ngắt bất thường, nhưng **không được nuốt lỗi từ xử lý event** và không nên reset mù quáng rồi tiếp tục nếu trạng thái nghiệp vụ đã hỏng.
+This is an **illustrative method to place inside a class with appropriate imports**. It still needs shutdown state, watcher lifecycle, error-handling policy, and multi-key management before production use. Putting `reset()` in `finally` attempts to rearm the key if batch processing aborts unexpectedly, yet **must not swallow event-processing errors** or blindly reset and continue if business state is corrupted.
 
-### 8.1. Không gộp exception với `IOException`
+### 8.1. Do Not Lump Exceptions Together with `IOException`
 
-`take()` khai báo `InterruptedException`, trong khi đóng service gây `ClosedWatchServiceException` **unchecked**. `key.pollEvents()` lấy pending events, `key.reset()` có boolean về tính hợp lệ; mỗi API trả một kiểu tín hiệu khác nhau.
+`take()` declares `InterruptedException`, whereas closing the service throws **unchecked** `ClosedWatchServiceException`. `key.pollEvents()` retrieves pending events, and `key.reset()` returns a validity boolean; each API uses a different signal.
 
-Phân biệt bốn trường hợp:
+Distinguish four cases:
 
-| Tình huống | Tín hiệu | Ý nghĩa |
+| Situation | Signal | Meaning |
 | --- | --- | --- |
-| WatchService đã đóng | `ClosedWatchServiceException` | Đóng toàn bộ nguồn notification |
-| Thread bị interrupt khi chờ | `InterruptedException` | Yêu cầu hủy/điều phối thread, watcher có thể vẫn mở |
-| Registration invalid | `key.reset() == false` | Không dùng tiếp key đó; service có thể còn hoạt động |
-| Hết thời gian chờ nhưng watcher mở | `poll(timeout)==null` | Chưa có key, không phải lỗi |
+| WatchService closed | `ClosedWatchServiceException` | Entire notification source closed |
+| Thread interrupted while waiting | `InterruptedException` | Thread cancellation/coordination request; watcher may remain open |
+| Registration invalid | `key.reset() == false` | Stop using that key; service may still be active |
+| Wait timed out while watcher open | `poll(timeout)==null` | No key yet, not an error |
 
-### 8.2. `OVERFLOW` không biến mất chỉ vì shutdown đúng
+### 8.2. `OVERFLOW` Does Not Vanish Just Because Shutdown Is Clean
 
-Kể cả khi đóng watcher đúng quy trình, bạn có thể đã bỏ lỡ event trước đó vì `OVERFLOW`, event coalescing hoặc directory bị thay đổi khi không có registration. Nếu hệ thống phải tái dựng trạng thái tệp đáng tin, thiết kế **rescan/reconciliation** khi startup và sau overflow; không đồng nhất graceful shutdown với việc không mất event.
+Even when closing a watcher cleanly, you may have missed events earlier due to `OVERFLOW`, event coalescing, or directory changes while unregistered. If the system must rebuild reliable file state, design **rescan/reconciliation** at startup and after overflow; do not equate graceful shutdown with zero event loss.
 
-### 8.3. Lỗi callback/consumer phải được phân loại
+### 8.3. Callback/Consumer Errors Must Be Classified
 
-Nếu code xử lý event ném unchecked exception, ví dụ lỗi parser hoặc lỗi mapping, `finally` có thể reset key nhưng **ngoại lệ vẫn truyền ra** và worker chấm dứt. Đây có thể là hành vi đúng nếu cần fail-fast; owner phải biết worker đã chết bất thường. Nếu muốn tiếp tục, cần catch cụ thể, kiểm tra idempotency và báo lỗi đầy đủ.
+If event-handling code throws an unchecked exception, such as a parser or mapping error, `finally` may reset the key while **the exception still propagates** and terminates the worker. That may be the right fail-fast behavior; the owner must know the worker died abnormally. To continue instead, catch specifically, ensure idempotency, and report the error completely.
 
-Không dùng một `catch (Exception)` chung để bỏ qua tất cả, vì nó có thể che lỗi lập trình và khiến người vận hành tin watcher vẫn khỏe trong khi event bị mất.
+Avoid a broad `catch (Exception)` ignoring everything, as it can hide programming bugs and lead operators to believe the watcher is healthy while events are being lost.
 
-## 9. Thread interruption, cờ stop và thứ tự thao tác
+## 9. Thread Interruption, Stop Flags, and Operation Ordering
 
-### 9.1. `AtomicBoolean` phù hợp để truyền ý định shutdown
+### 9.1. `AtomicBoolean` Suits Communicating Shutdown Intent
 
 ```java
 private final java.util.concurrent.atomic.AtomicBoolean stopRequested =
         new java.util.concurrent.atomic.AtomicBoolean();
 ```
 
-Đây là **field minh họa trong một lớp**, không phải câu lệnh độc lập ở top-level Java. `stopRequested.set(true)` tạo tín hiệu trạng thái có thể đọc từ thread khác. Nhưng nếu consumer đang `take()`, vẫn cần một cơ chế đánh thức.
+This is an **illustrative field inside a class**, not a standalone top-level Java statement. `stopRequested.set(true)` creates a state signal readable from another thread. Still, if the consumer is in `take()`, a wakeup mechanism is required.
 
-### 9.2. Thứ tự: báo stop trước, đánh thức sau
+### 9.2. Ordering: Signal Stop First, Wake Up Second
 
-Một trình tự thường dễ điều tra:
+An order that is easy to reason about:
 
 ```java
 stopRequested.set(true);
 watcher.close();
 ```
 
-Khi consumer catch `ClosedWatchServiceException`, có thể xem `stopRequested.get()` để xác định đóng có chủ đích hay bất ngờ. Đây vẫn không phải chứng minh tuyệt đối mọi race đã biến mất, nhưng giúp phân biệt trạng thái nghiệp vụ.
+When the consumer catches `ClosedWatchServiceException`, it can check `stopRequested.get()` to distinguish intentional vs. unexpected closure. This still does not prove every race disappears, yet helps separate business states.
 
-Nếu đảo thứ tự và đóng trước khi đặt cờ, consumer có thể thức dậy, thấy chưa có yêu cầu stop và báo lỗi shutdown “bất ngờ” một cách không cần thiết.
+If you reverse the order and close before setting the flag, the consumer might wake up, see no stop request yet, and falsely report an "unexpected" shutdown error.
 
-### 9.3. `Thread.interrupt` và cờ stop có thể kết hợp
+### 9.3. `Thread.interrupt` and Stop Flag Can Combine
 
 ```java
 stopRequested.set(true);
 worker.interrupt();
 ```
 
-Đây là đoạn minh họa với worker đã được khởi tạo. Cờ stop diễn đạt **ý định**, interruption đánh thức **phép chờ hiện tại**. Nếu watcher vẫn dùng chung, owner không nhất thiết đóng service. Nếu worker chính là owner duy nhất, vẫn cần đóng service trong cleanup để không rò rỉ tài nguyên.
+This is an illustrative snippet with an initialized `worker`. The stop flag expresses **intent**, while interruption wakes **the current wait**. If the watcher is shared, the owner does not have to close the service. If the worker is the sole owner, it must still close the service during cleanup to avoid leaking resources.
 
-### 9.4. Không reset interrupt status một cách tùy tiện
+### 9.4. Do Not Clear Interrupt Status Arbitrarily
 
-Khi catch `InterruptedException` trong worker, thường khôi phục status rồi thoát. Tuy nhiên, có những API quản lý interruption khác nhau; caller phải quyết định **truyền exception lên** hay **tự xử lý rồi dừng**. Không gọi `Thread.interrupted()` chỉ để “xóa cờ ngắt” rồi tiếp tục vòng lặp giám sát nếu không có hợp đồng rõ, vì `Thread.interrupted()` đọc và **xóa** status của thread hiện tại.
+When catching `InterruptedException` in a worker, usually restore status and exit. However, different APIs manage interruption differently; callers must decide whether to **propagate the exception** or **handle it and stop**. Do not call `Thread.interrupted()` merely to "clear the interrupt flag" and continue a watch loop without an explicit contract, since `Thread.interrupted()` reads and **clears** the current thread's status.
 
-## 10. Tài nguyên: service owner, executor và luồng kết thúc
+## 10. Resources: Service Owner, Executors, and Terminating Threads
 
-### 10.1. WatchService đóng không đồng nghĩa worker đã join
+### 10.1. Closing WatchService Does Not Mean the Worker Has Joined
 
-`watcher.close()` có thể đánh thức thread chờ, nhưng thread vẫn cần được scheduler cho chạy, thực hiện `catch`, dọn dẹp và kết thúc. Vì vậy nếu một component cần cam kết “không còn worker thread sống” khi trả về từ shutdown, phải **chờ**:
+`watcher.close()` can wake a waiting thread, yet the thread still needs CPU scheduling to run `catch`, clean up, and exit. Thus if a component promises "no live worker threads remain" upon returning from shutdown, it must **wait**:
 
 ```java
 worker.join(3000);
@@ -419,44 +419,44 @@ if (worker.isAlive()) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws InterruptedException` và một `Thread worker` đã được tạo. `3000` ms là thời hạn của ứng dụng, không phải thời hạn mặc định của JVM. Nếu worker còn sống sau timeout, phải có chính sách báo lỗi/giám sát, không tuyên bố shutdown hoàn tất.
+This is an illustrative snippet inside a method with `throws InterruptedException` and a created `Thread worker`. `3000` ms is an application deadline, not a JVM default. If the worker is still alive after timeout, have an error-reporting/monitoring policy rather than claiming shutdown succeeded.
 
-### 10.2. Tránh deadlock khi shutdown
+### 10.2. Avoid Deadlocks During Shutdown
 
-Nếu worker đang giữ một lock mà owner cần để gọi close, và owner lại giữ một lock khác rồi `join()` worker, có thể tạo deadlock. Thiết kế shutdown nên tránh giữ lock dài hạn trong lúc chờ thread. Không gọi `join()` trên **chính thread hiện tại**.
+If the worker holds a lock that the owner needs to call close, while the owner holds another lock and calls `join()` on the worker, deadlock can occur. Shutdown designs should avoid holding long-lived locks while waiting on threads. Never call `join()` on the **current thread itself**.
 
-Nếu worker đang làm công việc nặng ngoài `take`, `close` không tự hủy công việc đó. Hãy thiết kế task có thể bị hủy, deadline phù hợp và cơ chế đóng các resource nội bộ.
+If the worker is busy doing heavy work outside `take`, `close` does not cancel that work automatically. Design cancellable tasks, suitable deadlines, and internal resource cleanup.
 
-### 10.3. ExecutorService cũng cần xử lý shutdown
+### 10.3. `ExecutorService` Also Needs Shutdown Handling
 
-Nếu watcher chạy trong `ExecutorService`:
+If the watcher runs inside an `ExecutorService`:
 
-- `shutdown()` ngừng nhận task mới nhưng **không nhất thiết interrupt** một task đang blocked ở `take()`.
-- `shutdownNow()` cố gắng interrupt các task đang chạy nhưng **không bảo đảm** chúng đã dừng; vẫn cần chờ bằng `awaitTermination` và xử lý task không hợp tác.
-- Một `Future.cancel(true)` có thể gửi yêu cầu interrupt task chạy dưới `ExecutorService`, nhưng hiệu quả phụ thuộc trạng thái/task và không thay thế việc đóng WatchService do component sở hữu.
-- Nếu việc xử lý event được đẩy sang pool khác, cần quyết định có ngừng nhận task mới, drain queue, hay hủy task còn chạy; đóng watcher **không tự dừng pool xử lý**.
+- `shutdown()` stops accepting new tasks yet **does not necessarily interrupt** a task blocked in `take()`.
+- `shutdownNow()` attempts to interrupt running tasks yet **does not guarantee** they stopped; you still need `awaitTermination` and handling for uncooperative tasks.
+- `Future.cancel(true)` can request interrupting a task running under `ExecutorService`, though effectiveness depends on task state and does not replace closing a component-owned `WatchService`.
+- If event processing is dispatched to another pool, decide whether to reject new tasks, drain queues, or cancel running tasks; closing the watcher **does not stop the processing pool**.
 
-Không xem một lời gọi shutdown đơn lẻ là transaction đảm bảo mọi byte file đã được xử lý.
+Do not treat a single shutdown call as a transaction guaranteeing every file byte was processed.
 
-### 10.4. Vòng đời dài hạn
+### 10.4. Long-Lived Lifecycles
 
-Trong server, gắn watcher vào lifecycle của module hoặc service rõ ràng. Khi module đóng, giải phóng đăng ký, đóng service, chờ worker, rồi cập nhật health/status. Không chỉ dựa vào JVM shutdown hook để hoàn thành mọi công việc quan trọng: hook có giới hạn thời gian và không đảm bảo chạy trong mọi tình huống dừng tiến trình.
+In servers, bind the watcher to an explicit module or service lifecycle. When the module shuts down, release registrations, close the service, await the worker, and update health/status. Do not rely solely on a JVM shutdown hook to finish critical work: hooks have limited runtime and are not guaranteed to run on every kind of process termination.
 
-## 11. Ví dụ Java 17+ hoàn chỉnh: đóng để đánh thức, interrupt để thoát, rồi tiếp tục watcher
+## 11. Complete Java 17+ Example: Close to Wake, Interrupt to Exit, and Continue Using Watcher
 
-Chương trình này thực hiện **hai kiểm thử độc lập** trên một thư mục tạm:
+This program runs **two independent tests** on a temporary directory:
 
-1. Tạo watcher thứ nhất, register `ENTRY_CREATE`, khởi chạy thread gọi `watcher.take()`.
-2. Từ thread điều phối, gọi `watcher.close()`; consumer kết thúc bằng `ClosedWatchServiceException`, key mất hiệu lực.
-3. Tạo watcher thứ hai, register trên cùng directory; khởi chạy thread khác gọi `take()`.
-4. Điều phối gọi `worker.interrupt()`; consumer kết thúc bằng `InterruptedException` và khôi phục interrupt flag. **Key của watcher thứ hai vẫn valid**.
-5. Gọi `poll(timeout)` trước khi tạo file để minh họa trả `null` khi chưa có event.
-6. Tạo `created.txt`, nhận `ENTRY_CREATE`, gọi `pollEvents()` và `reset()` thành công: watcher thứ hai vẫn dùng được sau khi một consumer bị interrupt.
-7. Đóng service thứ hai qua `try-with-resources`, xóa tệp và thư mục tạm, không sửa dữ liệu có sẵn.
+1. Create the first watcher, register `ENTRY_CREATE`, start a thread calling `watcher.take()`.
+2. From the coordinator thread, call `watcher.close()`; the consumer exits with `ClosedWatchServiceException`, and the key becomes invalid.
+3. Create the second watcher, register on the same directory; start another thread calling `take()`.
+4. The coordinator calls `worker.interrupt()`; the consumer exits with `InterruptedException` and restores its interrupt flag. **The second watcher's key remains valid**.
+5. Call `poll(timeout)` before creating a file to show `null` when no events exist yet.
+6. Create `created.txt`, receive `ENTRY_CREATE`, call `pollEvents()` and `reset()` successfully: the second watcher remains usable after a consumer was interrupted.
+7. Close the second service via `try-with-resources`, delete the temporary file and directory without modifying existing data.
 
-Cả hai thread phụ đều có **`CountDownLatch`** để báo đã bắt đầu và **`join` có timeout** để test không chờ vô hạn. `CountDownLatch` không phải công cụ tự chứng minh thread đã ở đúng trạng thái scheduler WAITING khi owner tác động; nó xác nhận luồng được khởi chạy, còn kết quả exception và event được kiểm tra trực tiếp.
+Both helper threads use **`CountDownLatch`** to signal startup and **timed `join`** so the test never hangs indefinitely. `CountDownLatch` does not itself prove the thread entered the scheduler `WAITING` state when the owner acted; it confirms the thread started, while exception and event outcomes are asserted directly.
 
-Tạo tệp **`WatchShutdownDemo.java`**:
+Create file **`WatchShutdownDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -593,14 +593,14 @@ public final class WatchShutdownDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 WatchShutdownDemo.java
 java WatchShutdownDemo
 ```
 
-**Stdout chính xác đã kiểm thử trên Windows với file-system provider mặc định hỗ trợ `ENTRY_CREATE`:**
+**Exact stdout verified on Windows with a default file-system provider supporting `ENTRY_CREATE`:**
 
 ```text
 close wakes take = service closed
@@ -613,47 +613,47 @@ event after interrupt = true
 cleanup = done
 ```
 
-### 11.1. Vì sao ví dụ đóng watcher thứ nhất theo cách tường minh?
+### 11.1. Why Does the Example Close the First Watcher Explicitly?
 
-Mục tiêu kiểm thử là gọi `close()` **trong lúc worker vẫn đang sử dụng service** rồi xác minh kết quả. Vì thế phương thức `demonstrateClose` chủ động gọi `watcher.close()` và đặt một lần đóng bảo đảm trong `finally`. Điều này cũng tránh cảnh báo của `javac -Xlint:try` về việc gọi `close` tường minh **ngay bên trong một khối `try-with-resources` đang quản lý cùng resource**.
+The test objective is to call `close()` **while the worker is actively using the service** and verify the outcome. Thus `demonstrateClose` explicitly calls `watcher.close()` and puts a safety close in `finally`. This also avoids the `javac -Xlint:try` warning about calling `close` explicitly **directly inside a `try-with-resources` block managing the same resource**.
 
-Với code production mà không cần chủ động đóng trước thời điểm kết thúc scope, `try-with-resources` vẫn là cách quản lý watcher tốt. Trong cả hai phương án, owner phải hiểu khi nào scope watcher kết thúc.
+In production code that does not need to close early before scope exit, `try-with-resources` remains the best way to manage a watcher. In either case, the owner must know when the watcher's scope ends.
 
-### 11.2. Vì sao `key valid after close = false`?
+### 11.2. Why Is `key valid after close = false`?
 
-`WatchService.close()` làm mọi registration gắn với service không còn hợp lệ. `WatchKey.reset()` không thể hồi sinh key invalid. Nếu ứng dụng cần theo dõi lại, phải tạo WatchService mới, đăng ký lại và đối soát những thay đổi trong khoảng thời gian không watch.
+`WatchService.close()` invalidates every registration attached to the service. `WatchKey.reset()` cannot revive an invalid key. If the application needs to watch again, create a new `WatchService`, re-register, and reconcile changes that occurred during the unmonitored gap.
 
-### 11.3. Vì sao sau interrupt khóa thứ hai vẫn valid?
+### 11.3. Why Is the Second Key Still Valid After Interrupt?
 
-`worker.interrupt()` tác động vào thread đang chờ; code catch `InterruptedException`, khôi phục status rồi kết thúc. WatchService thứ hai **chưa bị đóng**, và key đăng ký thư mục vẫn tồn tại.
+`worker.interrupt()` acts on the waiting thread; the code catches `InterruptedException`, restores status, and exits. The second `WatchService` **was not closed**, and the directory registration key remains intact.
 
-Chính vì vậy sau đó chương trình có thể tạo một file mới, dùng `watcher.poll(3,SECONDS)` để nhận key, drain event, reset và in `event after interrupt = true`. Trường hợp này minh họa rõ rằng **interrupt thread không đồng nghĩa cancel key**.
+That is why the program can subsequently create a new file, use `watcher.poll(3,SECONDS)` to retrieve the key, drain events, reset, and print `event after interrupt = true`. This clearly illustrates that **interrupting a thread does not mean cancelling keys**.
 
-### 11.4. Vì sao `timed poll empty = true`?
+### 11.4. Why Is `timed poll empty = true`?
 
-Tại bước này test chưa tạo file và không có sự kiện khác trong fixture. `poll(100,MILLISECONDS)` đợi tối đa 100 ms, rồi trả `null` khi không có key. Đó là hành vi timeout hợp lệ, **không phải watcher hỏng**.
+At this step the test has not created any file and no other events exist in the fixture. `poll(100,MILLISECONDS)` waits up to 100 ms and returns `null` when no key arrives. That is valid timeout behavior, **not a broken watcher**.
 
-Trong môi trường có sự kiện ngoài dự kiến hoặc provider khác, test có thể nhận key bất ngờ và kết thúc với assertion; kết quả stdout được nêu là kết quả thực tế của môi trường đã kiểm thử, không phải mọi provider đều phát đúng sự kiện và thời điểm như nhau.
+In an environment with unexpected external events or a different provider, the test could receive an unexpected key and fail an assertion; the printed stdout is the actual result of the tested environment, not a guarantee that all providers emit identical events and timings.
 
-### 11.5. Vì sao `joinOrFail` quan trọng?
+### 11.5. Why Is `joinOrFail` Important?
 
-Không thể kết luận thread phụ đã chết chỉ vì owner vừa gọi `watcher.close()` hoặc `worker.interrupt()`. `joinOrFail` chờ tối đa 3 giây rồi kiểm tra `!worker.isAlive()`; nếu worker còn sống, test thất bại thay vì in thành công giả.
+You cannot conclude a helper thread has terminated merely because the owner called `watcher.close()` or `worker.interrupt()`. `joinOrFail` waits up to 3 seconds and checks `!worker.isAlive()`; if the worker is still alive, the test fails instead of printing a false success.
 
-Ngưỡng 3 giây là chính sách test, không phải cam kết Java về thời gian thực thi/scheduler. Trong ứng dụng thực, có thể cần thời hạn dài hơn, báo cáo timeout, hủy các task phụ hoặc đưa sự cố vào giám sát.
+The 3-second threshold is a test policy, not a Java guarantee about execution/scheduler timing. In real applications, longer deadlines, timeout reporting, secondary task cancellation, or monitoring alerts may be needed.
 
-### 11.6. Vì sao dùng `AtomicReference` và `AtomicBoolean`?
+### 11.6. Why Use `AtomicReference` and `AtomicBoolean`?
 
-Các biến này chứa kết quả **được viết bởi worker và đọc từ thread điều phối**. Chúng cung cấp khả năng truy cập thread-safe rõ ràng, và `join` cũng tạo quan hệ đồng bộ cần thiết khi thread đã kết thúc. Dùng các biến thường mà không có đồng bộ rõ ràng có thể dẫn tới logic shutdown khó chứng minh trong code nhiều thread phức tạp.
+These variables hold results **written by the worker and read from the coordinator thread**. They provide clear thread-safe access, and `join` also establishes the required synchronization relationship once the thread terminates. Using plain variables without clear synchronization can produce shutdown logic that is hard to reason about in complex multi-threaded code.
 
-### 11.7. Giới hạn môi trường và cleanup
+### 11.7. Environment Limitations and Cleanup
 
-Thí nghiệm dùng thư mục tạm do chương trình tạo, không thao tác dữ liệu người dùng. Nếu provider không hỗ trợ đăng ký/watch hoặc không gửi `ENTRY_CREATE` trong thời hạn, chương trình có thể ném lỗi và không in stdout như ví dụ. Đây là giới hạn môi trường/event delivery, không phải một khác biệt về cú pháp Java.
+The experiment uses a temporary directory created by the program without touching user data. If the provider does not support registration/watching or does not deliver `ENTRY_CREATE` within the deadline, the program may throw an error and not print the sample stdout. This is an environment/event-delivery limitation, not a Java syntax difference.
 
-Phần `finally` cố xóa file và thư mục tạm. Nếu hệ điều hành từ chối xóa hoặc có một tác nhân khác tạo thêm file trong fixture, cleanup có thể ném `IOException`; ứng dụng không nên tự nuốt rồi báo thành công.
+The `finally` block attempts to delete the temporary file and directory. If the OS refuses deletion or another actor creates extra files inside the fixture, cleanup may throw `IOException`; applications should not swallow that and report success.
 
-## 12. Một watcher nhiều thư mục: dừng một phần hay dừng toàn bộ?
+## 12. One Watcher, Multiple Directories: Partial Stop vs. Full Stop?
 
-Giả sử cùng một service có:
+Suppose a single service has:
 
 ```text
 WatchService
@@ -662,230 +662,230 @@ WatchService
   └── keyC → incoming/logs
 ```
 
-Cần phân biệt ba yêu cầu:
+Distinguish three requests:
 
-| Yêu cầu | Thao tác thường hợp lý |
+| Request | Usually Appropriate Action |
 | --- | --- |
-| Ngừng theo dõi **orders** nhưng vẫn nhận images/logs | `keyA.cancel()`, loại mapping; không đóng service |
-| Dừng **consumer thread** nhưng giữ service cho consumer khác | `worker.interrupt()` hoặc timed poll + cờ stop, phối hợp ownership |
-| Ngừng toàn bộ bộ phận theo dõi | `watcher.close()`, đánh thức phép chờ, chờ worker kết thúc và cleanup |
+| Stop watching **orders** while keeping images/logs | `keyA.cancel()`, remove mapping; do not close service |
+| Stop **consumer thread** while keeping service for another consumer | `worker.interrupt()` or timed poll + stop flag, coordinate ownership |
+| Stop the entire watching subsystem | `watcher.close()`, wake waits, await worker exit, and clean up |
 
-`WatchKey.cancel()` có thể làm key invalid nhưng nếu key đã được queue trước lúc cancel, consumer vẫn có thể nhận nó về sau. **Nhận key từ queue không chứng minh key đang valid**. Kiểm tra `key.isValid()`, `reset()` và ngữ cảnh trạng thái registration.
+`WatchKey.cancel()` invalidates the key, yet if the key was already queued prior to cancel, the consumer may still receive it afterward. **Receiving a key from the queue does not prove the key is valid**. Check `key.isValid()`, `reset()`, and registration state context.
 
-Nếu owner close toàn bộ service, **mọi key của service đó mất hiệu lực**. Không cố “giữ keyB để dùng tiếp” sau khi watcher đóng; phải tạo service và registration mới.
+If the owner closes the entire service, **every key of that service becomes invalid**. Do not attempt to "keep keyB for continued use" after closing the watcher; create a new service and new registrations.
 
-### 12.1. Mapping key–directory
+### 12.1. Key–Directory Mapping
 
-Ứng dụng nhiều directory thường quản lý:
+Multi-directory applications commonly maintain:
 
 ```java
 Map<WatchKey, Path> registrations = new HashMap<>();
 ```
 
-Đây là field/biến minh họa cần import `Map`, `HashMap`, `WatchKey`, `Path`. Khi `reset() == false`, loại key tương ứng khỏi map và quyết định có đăng ký lại. Khi dừng một key có chủ đích, xóa mapping **theo chính sách thread-safety** nếu nhiều luồng cùng truy cập.
+This is an illustrative field/variable requiring imports for `Map`, `HashMap`, `WatchKey`, and `Path`. When `reset() == false`, remove that key from the map and decide whether to re-register. When intentionally stopping one key, remove the mapping **under a thread-safety policy** if multiple threads access it.
 
-Đừng đóng WatchService chỉ vì một key invalid nếu những directory khác vẫn đang được giám sát và nghiệp vụ yêu cầu tiếp tục.
+Do not close `WatchService` merely because one key became invalid while other directories remain monitored and business logic expects continuation.
 
-## 13. Vì sao `close` không phải bảo đảm xử lý đủ event?
+## 13. Why `close` Does Not Guarantee All Events Were Processed
 
-`WatchService` là cơ chế **nhận notification**, không phải event log có thể replay mọi thay đổi một cách bền vững. Khi shutdown, có thể xuất hiện:
+`WatchService` is a **notification-receiving** mechanism, not a durable event log capable of replaying every change. During shutdown, the following can happen:
 
-- Event đã được queue vào WatchService nhưng consumer chưa `take()`.
-- Một WatchKey đang SIGNALLED, consumer đã lấy key nhưng chưa gọi `pollEvents()`.
-- Event đã được lấy nhưng chưa đưa vào hàng đợi xử lý nghiệp vụ.
-- File đang ghi dở, event `ENTRY_CREATE` đã có nhưng nội dung chưa sẵn sàng.
-- Thay đổi xảy ra sau khi service đóng và trước khi watcher mới đăng ký.
-- `OVERFLOW` trước shutdown khiến event bị mất dù key vẫn valid.
+- Events were queued in `WatchService` but the consumer hadn't called `take()` yet.
+- A `WatchKey` was SIGNALLED and retrieved by the consumer, which hadn't called `pollEvents()` yet.
+- Events were polled but not yet placed onto the business-processing queue.
+- A file was still being written; `ENTRY_CREATE` arrived, yet contents weren't ready.
+- Changes happened after the service closed and before a new watcher registered.
+- `OVERFLOW` before shutdown caused event loss even while keys stayed valid.
 
-Vì vậy, nếu hệ thống cần **không bỏ sót file mới**, không thể coi `close()` hay `interrupt()` là cơ chế bảo đảm toàn vẹn dữ liệu. Cần:
+Therefore, if a system must **never miss new files**, neither `close()` nor `interrupt()` can be treated as a data-completeness guarantee. You need:
 
-1. Có nguồn sự thật về file hiện tồn tại, không chỉ lịch sử notification.
-2. Quét/đối soát bằng `Files.walkFileTree` hoặc API phù hợp vào lúc startup và sau restart/overflow.
-3. Tách ingestion event với xử lý nội dung file qua queue/DB có cơ chế xác nhận nếu cần bảo đảm.
-4. Dùng chiến lược **idempotent** để xử lý được các event trùng/coalesced mà không tạo dữ liệu trùng.
-5. Xác định thời điểm file được coi “sẵn sàng” theo giao thức producer/consumer.
-6. Ghi nhận trạng thái partial khi không thể bảo đảm đã quan sát mọi thay đổi.
+1. A source of truth about currently existing files, not just notification history.
+2. Scanning/reconciliation via `Files.walkFileTree` or suitable APIs at startup and after restart/overflow.
+3. Separation of event ingestion from file content processing via a queue/DB with acknowledgement if guarantees are required.
+4. **Idempotent** strategies to handle duplicate/coalesced events without creating duplicate data.
+5. Clear readiness determination per producer/consumer protocol.
+6. Partial-status reporting when observing all changes cannot be guaranteed.
 
-### 13.1. Stop-accepting khác stop-processing
+### 13.1. Stop-Accepting vs. Stop-Processing
 
-Một dịch vụ có thể ngừng **nhận event mới** bằng cách đóng watcher, nhưng cho phép những task đã nhận chạy đến hết. Cũng có thể yêu cầu hủy task đang chạy nếu SLA shutdown bắt buộc. Hai chính sách có sự đánh đổi:
+A service can stop **accepting new events** by closing the watcher while letting already-received tasks finish. Or it can cancel running tasks if shutdown SLAs mandate it. Each policy has trade-offs:
 
-- **Drain có kiểm soát:** giảm công việc dở dang, nhưng mất thời gian và cần deadline.
-- **Cancel nhanh:** giảm độ trễ shutdown, nhưng phải có retry/recovery khi khởi động lại.
-- **Stop ngay bằng close:** ngắt nguồn notification, không đảm bảo cả hai mục trên đã xong.
+- **Controlled drain:** reduces half-done work, yet takes time and requires a deadline.
+- **Fast cancel:** reduces shutdown latency, yet requires retry/recovery on restart.
+- **Immediate stop via close:** cuts off the notification source without guaranteeing either of the above finished.
 
-Không gọi toàn bộ ba thao tác bằng một tên “graceful shutdown” nếu không xác định cụ thể đã bảo đảm điều gì.
+Do not group all three under the single label "graceful shutdown" without specifying what is actually guaranteed.
 
-## 14. Những trường hợp biên và rủi ro khi shutdown
+## 14. Edge Cases and Shutdown Risks
 
-### 14.1. Close và interrupt có thể chạy cạnh tranh
+### 14.1. Close and Interrupt Can Race
 
-Một thread gọi `watcher.close()` đồng thời thread khác gọi `worker.interrupt()`. Kết quả quan sát bởi consumer có thể phụ thuộc thời điểm: nó có thể nhận `ClosedWatchServiceException` hoặc `InterruptedException`. Không nên viết unit test yêu cầu **một loại exception cố định** khi cả hai tín hiệu được kích hoạt cạnh tranh.
+One thread calls `watcher.close()` while another calls `worker.interrupt()`. What the consumer observes may depend on timing: it may catch `ClosedWatchServiceException` or `InterruptedException`. Do not write unit tests demanding **one fixed exception type** when both signals are triggered concurrently.
 
-Nếu cả hai đều là tín hiệu shutdown hợp lệ, consumer nên xử lý cả hai như kết quả dừng theo chính sách, đồng thời bảo toàn interrupt status khi bắt `InterruptedException`.
+If both are valid shutdown signals, the consumer should treat both as stop outcomes per policy, while preserving interrupt status when catching `InterruptedException`.
 
-### 14.2. Close không chờ worker hoàn thành mọi callback
+### 14.2. Close Does Not Wait for Workers to Finish All Callbacks
 
-`close()` làm WatchService đóng; nó không thay `Thread.join()` hay `ExecutorService.awaitTermination()`. Thread có thể còn đang xử lý event hoặc bị nghẽn bởi I/O khác. Nếu hệ thống đòi hỏi hết worker trước khi báo stop, phải chờ/hạn chế thời gian và kiểm tra kết quả.
+`close()` closes the `WatchService`; it does not replace `Thread.join()` or `ExecutorService.awaitTermination()`. A thread may still be processing an event or blocked on other I/O. If the system requires all workers finished before reporting stopped, wait with a timeout and inspect the result.
 
-### 14.3. Interrupt khi không có blocking call
+### 14.3. Interrupting Without a Blocking Call
 
-Nếu thread đang xử lý CPU mà không kiểm tra `Thread.currentThread().isInterrupted()`, `interrupt()` chỉ đặt cờ, không cưỡng bức dừng ngay. Tích hợp cancellation checks ở các bước xử lý dài khi thích hợp, không tự ý dùng thread stop/suspend cưỡng bức.
+If a thread is CPU-bound without checking `Thread.currentThread().isInterrupted()`, `interrupt()` only sets the flag and does not force an immediate stop. Integrate cancellation checks in long processing steps where appropriate, and never use forceful thread stop/suspend.
 
-### 14.4. Exception từ xử lý event và mất reset
+### 14.4. Event-Processing Exceptions and Missing Reset
 
-Một callback xử lý event có thể ném `RuntimeException`. Nếu vòng lặp dự định tiếp tục nhưng không reset key do exit bất ngờ, WatchService có thể mất nhịp thông báo. Hãy quản lý reset với `try/finally` khi lựa chọn **tiếp tục consumer**, và có chính sách fail-fast hợp lý nếu callback bị lỗi nghiêm trọng.
+An event-processing callback can throw `RuntimeException`. If the loop intends to continue yet skips resetting the key on an unexpected exit, `WatchService` can lose its notification cadence. Manage reset with `try/finally` when choosing to **keep the consumer alive**, and have a fail-fast policy if callbacks encounter severe errors.
 
-### 14.5. Provider không hỗ trợ watcher
+### 14.5. Provider Does Not Support Watchers
 
-Tạo watcher hoặc đăng ký directory có thể thất bại hoặc có giới hạn theo file system. Không phải mọi môi trường gửi event theo cùng độ trễ, thứ tự hoặc mức độ đầy đủ. Hệ thống cần cân nhắc fallback polling file metadata, reconciliation và báo trạng thái không hỗ trợ thay vì retry vô hạn.
+Creating a watcher or registering a directory can fail or face limits depending on the file system. Not every environment delivers events with the same latency, order, or completeness. Consider fallback polling of file metadata, reconciliation, and unsupported-status reporting instead of endless retries.
 
-### 14.6. Shutdown hook không phải nguồn đảm bảo duy nhất
+### 14.6. Shutdown Hooks Are Not the Sole Source of Reliability
 
-JVM shutdown hook hữu ích để yêu cầu đóng tài nguyên khi kết thúc thông thường, nhưng không nên dựa vào nó làm cơ chế duy nhất để bảo đảm dữ liệu đã ghi xong: không phải mọi cách tiến trình bị chấm dứt đều chạy hook thành công. Phần mềm nên có **lifecycle shutdown rõ ràng ngay trong ứng dụng**.
+JVM shutdown hooks are helpful for requesting resource cleanup on normal termination, yet should not be relied upon as the sole mechanism guaranteeing data is flushed: not all process terminations run hooks to completion. Software should have **explicit in-application lifecycle shutdown**.
 
-### 14.7. Không dùng `System.exit` để giải quyết một thread stuck
+### 14.7. Do Not Use `System.exit` to Fix a Stuck Thread
 
-Gọi `System.exit` vì không biết cách đánh thức `take()` là lựa chọn quá rộng, có thể bỏ qua cleanup hoặc hủy tác vụ khác. Thay vào đó, dùng `watcher.close` hoặc interruption đúng scope, rồi chờ thread theo deadline và quản lý lỗi.
+Calling `System.exit` because you don't know how to wake `take()` is overly broad and can skip cleanup or kill other tasks. Instead, use `watcher.close` or properly scoped interruption, then join the thread with a deadline and handle errors.
 
-## 15. Bảng lỗi hiểu sai thường gặp
+## 15. Common Misconceptions Table
 
-| Nhận định sai | Vì sao sai | Cách làm đúng |
+| Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Đặt `running=false` sẽ đánh thức `take` | Biến không giải phóng blocking call | Dùng close/interrupt hoặc timed poll |
-| `take()` trả `null` khi không có event | Nó chờ thay vì timeout | Nếu cần timeout, dùng `poll(timeout,unit)` |
-| `poll(timeout)==null` nghĩa watcher bị đóng | Chỉ hết hạn chờ | Phân biệt timeout và ClosedWatchServiceException |
-| `WatchService.close` chỉ hủy một key | Nó đóng toàn bộ service | Dùng `key.cancel` để hủy một registration |
-| `key.cancel` luôn đánh thức thread đang take | Không phải tín hiệu shutdown tổng quát | Dùng close/interrupt |
-| `key.reset` giúp thoát take | Reset quản lý vòng đời signal của key | Chọn cơ chế đánh thức thực sự |
-| `interrupt()` cũng đóng WatchService | Không tự đóng watcher | Owner vẫn cần đóng khi hết lifecycle |
-| `InterruptedException` không cần xử lý status | Có thể mất tín hiệu hủy | Rethrow hoặc restore interrupt rồi dừng |
-| `ClosedWatchServiceException` là `IOException` | Đây là unchecked exception | Bắt/nhận diện riêng ở worker boundary |
-| `close` đồng nghĩa worker đã kết thúc | Thread cần chạy catch/finally/join | Chờ worker, kiểm tra timeout |
-| `close` đồng nghĩa pending events đã được xử lý hết | Nguồn notification đã đóng, chưa bảo đảm drain | Quản lý queue và đối soát |
-| `reset()==true` bảo đảm file đã xử lý xong | Chỉ key vẫn valid | Tách state nghiệp vụ khỏi WatchKey |
-| `isValid()==false` luôn vì directory bị xóa | Có thể cancel/close/mất provider | Xem ngữ cảnh và chính sách |
-| Hễ catch ClosedWatchServiceException là thành công | Có thể là close bất ngờ | Kiểm tra có stop request hay không |
-| `shutdownNow` của executor bảo đảm mọi task đã dừng | Chỉ gửi yêu cầu best effort | awaitTermination và kiểm tra trạng thái |
-| Dừng watcher một lần nghĩa là không mất file | Không có notification trong khoảng downtime | Rescan sau restart, xử lý idempotent |
-| Bỏ qua `OVERFLOW` vì đã reset key | Reset không khôi phục event đã mất | Đánh dấu dirty và reconcile |
-| Dùng loop `poll()` không pause là tối ưu shutdown | Có thể busy spin CPU | Timed poll hoặc blocking wait |
-| Cho rằng mọi provider gửi notification như test Windows | Event delivery phụ thuộc file system | Test tích hợp trên môi trường thực |
-| Đóng watcher khi một component nhỏ ngừng | Làm các registration khác mất hiệu lực | Xác định ownership/service sharing |
-| Chỉ dựa vào shutdown hook | Không bảo đảm ở mọi kiểu dừng tiến trình | Thiết kế lifecycle và recovery |
-| Dùng thread stop cưỡng bức | Rủi ro trạng thái không nhất quán | Interruption/close hợp tác |
+| Setting `running=false` wakes `take` | A variable does not unblock a blocking call | Use close/interrupt or timed poll |
+| `take()` returns `null` when no events exist | It waits rather than timing out | If timeout is needed, use `poll(timeout,unit)` |
+| `poll(timeout)==null` means watcher is closed | Only wait expiration | Distinguish timeout from `ClosedWatchServiceException` |
+| `WatchService.close` cancels only one key | It closes the entire service | Use `key.cancel` to cancel one registration |
+| `key.cancel` always wakes a thread in `take` | Not a general shutdown signal | Use close/interrupt |
+| `key.reset` exits `take` | Reset manages the key's signal lifecycle | Choose an actual wakeup mechanism |
+| `interrupt()` also closes WatchService | Does not close watcher automatically | Owner must still close at lifecycle end |
+| `InterruptedException` requires no status handling | Cancellation signal can be lost | Rethrow or restore interrupt then stop |
+| `ClosedWatchServiceException` is an `IOException` | It is an unchecked exception | Catch/recognize separately at worker boundary |
+| `close` means worker has terminated | Thread still needs to run catch/finally/join | Join worker, check timeout |
+| `close` means all pending events finished processing | Notification source closed; drain unguaranteed | Manage queues and reconciliation |
+| `reset()==true` guarantees file finished processing | Only means key is still valid | Separate business state from WatchKey |
+| `isValid()==false` always means directory deleted | Could be cancel/close/provider loss | Inspect context and policy |
+| Catching `ClosedWatchServiceException` always means success | May be unexpected close | Check if stop was requested |
+| Executor `shutdownNow` guarantees all tasks stopped | Best-effort request only | `awaitTermination` and check state |
+| Stopping watcher once means zero lost files | No notifications during downtime | Rescan after restart, idempotent handling |
+| Ignoring `OVERFLOW` because key was reset | Reset does not recover lost events | Mark dirty and reconcile |
+| Unpaused `poll()` loop is optimal for shutdown | Can busy-spin CPU | Timed poll or blocking wait |
+| Assuming every provider notifies like Windows test | Event delivery depends on file system | Integration test on target environment |
+| Closing watcher when one small component stops | Invalidates all other registrations | Clarify ownership/service sharing |
+| Relying solely on shutdown hooks | Not guaranteed across all terminations | Design lifecycle and recovery |
+| Using forceful thread stop | Risks inconsistent state | Cooperative interruption/close |
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-### Bài 1 — Vì sao vòng lặp không dừng?
+### Exercise 1 — Why Doesn't the Loop Stop?
 
-Code chỉ dùng `while (!stopRequested.get())` rồi gọi `watcher.take()`. Owner set `stopRequested=true` nhưng không có file thay đổi. Vì sao thread vẫn có thể đứng im?
+Code uses only `while (!stopRequested.get())` and calls `watcher.take()`. The owner sets `stopRequested=true`, yet no files change. Why can the thread remain stuck?
 
-**Đáp án:** `take()` đang blocking và không nhận thông báo chỉ vì biến đổi cờ. Cần đánh thức bằng `watcher.close()` hoặc `worker.interrupt()`, hoặc đổi sang timed poll để kiểm tra cờ theo chu kỳ.
+**Answer:** `take()` is blocking and receives no notification merely because a flag changed. Wake it via `watcher.close()` or `worker.interrupt()`, or switch to timed poll to check the flag periodically.
 
-### Bài 2 — Close và loại exception
+### Exercise 2 — Close and Exception Type
 
-Owner đóng `WatchService` khi thread consumer đang `take()`. Loại exception nào consumer cần xử lý?
+The owner closes `WatchService` while a consumer thread is in `take()`. Which exception must the consumer handle?
 
-**Đáp án:** `ClosedWatchServiceException`, một **unchecked** exception. Không coi nó là `IOException` hoặc `InterruptedException`. Nếu đang shutdown có chủ đích, có thể coi đây là tín hiệu thoát worker; nếu watcher đóng bất ngờ thì cần báo lifecycle failure.
+**Answer:** `ClosedWatchServiceException`, an **unchecked** exception. Do not assume it is `IOException` or `InterruptedException`. During intentional shutdown, treat it as a worker exit signal; if closed unexpectedly, report a lifecycle failure.
 
-### Bài 3 — Interrupt có hủy key không?
+### Exercise 3 — Does Interrupt Cancel Keys?
 
-Thread consumer đang `watcher.take()` bị `interrupt`. Sau khi catch `InterruptedException`, `key.isValid()` có bắt buộc trở thành false không?
+A consumer thread in `watcher.take()` is `interrupt`ed. After catching `InterruptedException`, must `key.isValid()` become false?
 
-**Đáp án:** Không. Interruption tác động thread chờ, không tự đóng service hoặc cancel registration. Nếu key vẫn valid, watcher có thể được sử dụng bởi consumer khác hoặc tiếp tục theo lifecycle của ứng dụng.
+**Answer:** No. Interruption affects the waiting thread, not closing the service or cancelling registrations. If the key remains valid, the watcher can be used by another consumer or continue per application lifecycle.
 
-### Bài 4 — Cờ interrupt
+### Exercise 4 — Interrupt Flag
 
-Trong catch `InterruptedException`, khi muốn xử lý tại tầng hiện tại rồi thoát thread, vì sao thường gọi `Thread.currentThread().interrupt()`?
+Inside `catch (InterruptedException)`, when handling at the current layer and exiting the thread, why is `Thread.currentThread().interrupt()` normally called?
 
-**Đáp án:** Vì interrupt status có thể đã được xóa khi phương thức chờ ném `InterruptedException`. Khôi phục status cho tầng điều phối biết yêu cầu hủy đã xảy ra; sau đó **thoát hoặc chuyển điều khiển** đúng hợp đồng.
+**Answer:** Because the interrupt status may have been cleared when the waiting method threw `InterruptedException`. Restoring status informs coordinating layers that cancellation occurred; then **exit or yield control** per contract.
 
-### Bài 5 — Watcher nhiều thư mục
+### Exercise 5 — Multi-Directory Watcher
 
-Một service theo dõi ba directory, chỉ muốn ngừng theo dõi một directory. Dùng `watcher.close()` hay `key.cancel()`?
+A service watches three directories and wants to stop watching just one. Use `watcher.close()` or `key.cancel()`?
 
-**Đáp án:** `key.cancel()` cho registration tương ứng, giữ những registration khác nếu service còn dùng. `close()` đóng toàn bộ WatchService.
+**Answer:** `key.cancel()` for that registration, keeping the others if the service stays in use. `close()` closes the entire `WatchService`.
 
-### Bài 6 — Timed poll trả `null`
+### Exercise 6 — Timed Poll Returns `null`
 
-`watcher.poll(500, MILLISECONDS)` trả `null`. Có thể kết luận directory đã bị xóa hoặc key invalid không?
+`watcher.poll(500, MILLISECONDS)` returns `null`. Can you conclude the directory was deleted or the key is invalid?
 
-**Đáp án:** Không. Nó chỉ cho biết chưa có key được trả trong khoảng chờ đó. Thư mục/key có thể vẫn bình thường.
+**Answer:** No. It only indicates no key was returned during that wait window. The directory/key may still be completely fine.
 
-### Bài 7 — Close đã đủ graceful chưa?
+### Exercise 7 — Is Close Graceful Enough?
 
-Ứng dụng gọi `watcher.close()` rồi in “đã xử lý xong tất cả tệp” mà không kiểm tra worker/queue. Vấn đề gì?
+An application calls `watcher.close()` and prints "all files processed" without checking workers/queues. What is the problem?
 
-**Đáp án:** `close` chỉ đóng nguồn notification. Worker đang xử lý, queue downstream và pending events có thể chưa hoàn tất; thiếu đối soát sau downtime. Cần quản lý task, join/await, trạng thái và quy trình reconciliation.
+**Answer:** `close` only closes the notification source. In-flight workers, downstream queues, and pending events may be unfinished, and downtime reconciliation is missing. Manage tasks, join/await, state, and reconciliation.
 
-### Bài 8 — Dừng và timeout
+### Exercise 8 — Stopping and Timeout
 
-Owner gọi `worker.join(3000)` nhưng sau 3 giây `worker.isAlive() == true`. Có thể báo shutdown thành công không?
+The owner calls `worker.join(3000)`, yet after 3 seconds `worker.isAlive() == true`. Can shutdown be reported as successful?
 
-**Đáp án:** Không theo hợp đồng “worker đã dừng”. Phải báo timeout hoặc áp dụng chính sách escalation, không giả định thread đã kết thúc. Không dùng `Thread.stop` cưỡng bức.
+**Answer:** Not under a "worker stopped" contract. Report timeout or apply escalation policies rather than assuming the thread stopped. Never use forceful `Thread.stop`.
 
-### Bài 9 — Close và interrupt đồng thời
+### Exercise 9 — Concurrent Close and Interrupt
 
-Hai thread lần lượt gọi `watcher.close()` và `worker.interrupt()` gần như cùng lúc. Consumer có chắc luôn nhận `ClosedWatchServiceException` không?
+Two threads call `watcher.close()` and `worker.interrupt()` nearly simultaneously. Is the consumer guaranteed to always receive `ClosedWatchServiceException`?
 
-**Đáp án:** Không. Race có thể dẫn đến nhận `InterruptedException` hoặc `ClosedWatchServiceException`, tùy thứ tự diễn ra. Chính sách shutdown nên xử lý cả hai.
+**Answer:** No. A race can yield either `InterruptedException` or `ClosedWatchServiceException`, depending on execution order. Shutdown policy should handle both.
 
-### Bài 10 — Restart watcher
+### Exercise 10 — Restarting Watcher
 
-Watcher đã đóng vì deploy lại ứng dụng. Có thể sử dụng WatchKey cũ bằng `key.reset()` không?
+The watcher closed due to application redeploy. Can an old `WatchKey` be reused via `key.reset()`?
 
-**Đáp án:** Không. Key gắn với service đã đóng sẽ invalid, reset không làm nó valid lại. Cần tạo WatchService mới, đăng ký directory và đối soát thay đổi trong khoảng không được theo dõi.
+**Answer:** No. Keys bound to a closed service are invalid, and reset cannot make them valid again. Create a new `WatchService`, re-register directories, and reconcile changes from the unmonitored gap.
 
-### Bài 11 — ExecutorService
+### Exercise 11 — `ExecutorService`
 
-Một task watcher đang `take()` trong executor. Caller gọi `executor.shutdown()` rồi thấy thread không thoát. Vì sao?
+A watcher task is calling `take()` inside an executor. The caller invokes `executor.shutdown()` and sees the thread does not exit. Why?
 
-**Đáp án:** `shutdown()` thường chỉ ngừng nhận task mới, không tự interrupt task đang chạy. Cần cơ chế dừng watcher/task riêng như đóng service, interrupt/cancel phù hợp và `awaitTermination` có timeout.
+**Answer:** `shutdown()` normally only stops accepting new tasks without interrupting running tasks. An explicit mechanism to stop the watcher/task is needed, such as closing the service, proper interrupt/cancel, and timed `awaitTermination`.
 
-### Bài 12 — Event bị mất sau close
+### Exercise 12 — Events Lost After Close
 
-Vì sao khi restart cần quét lại directory thay vì tin WatchService sẽ replay mọi event xảy ra lúc nó đóng?
+Why rescan directories on restart rather than expecting `WatchService` to replay every event that occurred while closed?
 
-**Đáp án:** WatchService là nguồn notification thời gian chạy, không phải transaction log bền vững. Những thay đổi trong khoảng downtime hoặc lúc overflow không tự được replay; quét đối soát và xử lý idempotent giúp xây dựng lại trạng thái.
+**Answer:** `WatchService` is a runtime notification source, not a durable transaction log. Changes during downtime or overflow are not automatically replayed; rescanning and idempotent processing rebuild state.
 
-### Bài 13 — Khác biệt với `reset()`
+### Exercise 13 — Difference from `reset()`
 
-Một `WatchKey` invalid vì watcher đóng. Gọi `key.reset()` liên tục có giải quyết được không?
+A `WatchKey` is invalid because the watcher closed. Can calling `key.reset()` repeatedly fix it?
 
-**Đáp án:** Không. `reset` quản lý việc signal lại của key còn valid; invalid registration không sống lại bằng reset. Muốn theo dõi lại cần service và key mới.
+**Answer:** No. `reset` manages re-signalling of a still-valid key; an invalid registration cannot be revived by reset. Watching again requires a new service and key.
 
-### Bài 14 — Test hai chiến lược
+### Exercise 14 — Testing Both Strategies
 
-Vì sao `WatchShutdownDemo` kiểm tra riêng watcher thứ nhất đóng service và watcher thứ hai interrupt thread?
+Why does `WatchShutdownDemo` test closing the service on the first watcher separately from interrupting the thread on the second watcher?
 
-**Đáp án:** Để tách tác động: close vô hiệu hóa registration và làm waiting take kết thúc với ClosedWatchServiceException; interrupt làm thread thoát qua InterruptedException nhưng watcher thứ hai vẫn nhận sự kiện tạo file sau đó.
+**Answer:** To isolate effects: close invalidates registrations and terminates a waiting `take` with `ClosedWatchServiceException`; interrupt exits the thread via `InterruptedException` while the second watcher still receives a file-create event afterward.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Xác định watcher thuộc component nào và ai chịu trách nhiệm gọi `close()`.
-- [ ] Xác định mong muốn dừng **một key**, **một worker** hay **toàn bộ WatchService**.
-- [ ] Nếu dùng `take()`, có cách đánh thức khi stop: `close` hoặc `interrupt`.
-- [ ] Nếu dùng timed `poll`, có timeout hợp lý và xử lý kết quả `null` đúng nghĩa.
-- [ ] Phân biệt `ClosedWatchServiceException` và `InterruptedException`; không đồng nhất với lỗi thiếu file.
-- [ ] Nếu catch `InterruptedException` để thoát, khôi phục interrupt status hoặc truyền exception theo hợp đồng.
-- [ ] Không nghĩ `interrupt()` tự đóng watcher hay hủy key.
-- [ ] Không nghĩ `cancel()` của một key đóng cả service hoặc luôn đánh thức `take()`.
-- [ ] Dùng `key.pollEvents()` và `key.reset()` khi tiếp tục theo dõi, đồng thời xử lý `reset()==false`.
-- [ ] Có xử lý `OVERFLOW` và đối soát lại trạng thái khi cần đầy đủ dữ liệu.
-- [ ] Đặt cờ `STOP_REQUESTED` trước khi đánh thức worker để phân biệt shutdown có chủ đích.
-- [ ] Khi watcher dùng chung nhiều directory, tránh đóng toàn bộ vì một registration.
-- [ ] Quản lý worker thread bằng `join`/`awaitTermination` với deadline và kiểm tra có thực sự dừng.
-- [ ] Không giữ lock tùy tiện khi chờ worker, tránh deadlock.
-- [ ] Quản lý queue/worker downstream; close notification source không bảo đảm xử lý hết công việc.
-- [ ] Phân biệt dừng graceful có drain với dừng nhanh có cancellation.
-- [ ] Test close khi chờ, interrupt khi chờ, timed poll rỗng, key invalid sau close, key còn valid sau interrupt.
-- [ ] Dùng fixture directory tạm, không xóa/sửa file người dùng trong demo.
-- [ ] Nếu môi trường không hỗ trợ `WatchService`, có fallback/monitoring phù hợp.
-- [ ] Ghi rõ API nền tảng từ Java 7; chương trình hoàn chỉnh dùng cú pháp Java 17 (pattern matching `instanceof`) và biên dịch với `--release 17`.
+- [ ] Identify which component owns the watcher and who is responsible for calling `close()`.
+- [ ] Distinguish whether you want to stop **one key**, **one worker**, or **the entire WatchService**.
+- [ ] If using `take()`, provide a wakeup on stop: `close` or `interrupt`.
+- [ ] If using timed `poll`, pick a reasonable timeout and treat `null` properly.
+- [ ] Distinguish `ClosedWatchServiceException` and `InterruptedException`; do not equate them with missing-file errors.
+- [ ] If catching `InterruptedException` to exit, restore interrupt status or propagate per contract.
+- [ ] Do not assume `interrupt()` closes the watcher or cancels keys.
+- [ ] Do not assume `cancel()` on one key closes the whole service or always wakes `take()`.
+- [ ] Use `key.pollEvents()` and `key.reset()` while continuing to watch, handling `reset()==false`.
+- [ ] Handle `OVERFLOW` and reconcile state when complete data is required.
+- [ ] Set `STOP_REQUESTED` before waking the worker to distinguish intentional shutdown.
+- [ ] When a watcher is shared across directories, avoid closing the whole service for one registration.
+- [ ] Manage worker threads via `join`/`awaitTermination` with deadlines and verify termination.
+- [ ] Do not hold arbitrary locks while waiting on workers, avoiding deadlocks.
+- [ ] Manage downstream queues/workers; closing the notification source does not guarantee all work finished.
+- [ ] Distinguish graceful drain shutdown from fast-cancel shutdown.
+- [ ] Test close while waiting, interrupt while waiting, empty timed poll, invalid key after close, valid key after interrupt.
+- [ ] Use temporary directory fixtures without deleting/modifying user files in demos.
+- [ ] If an environment does not support `WatchService`, provide appropriate fallbacks/monitoring.
+- [ ] Note core APIs are from Java 7; complete programs use Java 17 syntax (`instanceof` pattern matching) and compile with `--release 17`.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Đối với `WatchService` trong Java, một luồng đang `take()` không tự thức dậy khi ta chỉ đổi cờ trạng thái. **`WatchService.close()`** là cơ chế đóng toàn bộ service, làm những key đã đăng ký mất hiệu lực và đánh thức các phép chờ bằng **`ClosedWatchServiceException`**. **`Thread.interrupt()`** là cơ chế yêu cầu hủy **một thread**, có thể làm `take()` ném **`InterruptedException`** nhưng không tự đóng watcher hoặc cancel key. **`poll(timeout, unit)`** là lựa chọn khác để kiểm tra cờ stop có chu kỳ.
+For `WatchService` in Java, a thread blocked in `take()` does not wake up merely when a state flag changes. **`WatchService.close()`** closes the entire service, invalidates registered keys, and wakes waits with **`ClosedWatchServiceException`**. **`Thread.interrupt()`** requests cancelling **a single thread**, can cause `take()` to throw **`InterruptedException`**, and does not itself close the watcher or cancel keys. **`poll(timeout, unit)`** is an alternative for checking stop flags periodically.
 
-Shutdown có kiểm soát còn đòi hỏi **ownership rõ ràng, thông báo ý định dừng, deadline, chờ worker hoàn thành, giải phóng tài nguyên và quản lý event/tác vụ chưa xử lý**. `WatchService` không phải log bền vững để replay mọi thay đổi, nên nếu yêu cầu độ đầy đủ cao cần **rescan/reconciliation** sau restart và overflow. Những nguyên tắc này dùng được từ Java 7 đến Java hiện đại và giúp các hệ thống theo dõi thư mục dừng sạch, ít rò rỉ tài nguyên, không nhầm tín hiệu ngắt thread với lỗi file-system và có hành vi phục hồi rõ ràng.
+Controlled shutdown also requires **clear ownership, communicating stop intent, deadlines, awaiting worker completion, releasing resources, and managing pending events/tasks**. `WatchService` is not a durable log replaying every change, so when high completeness is required, add **rescan/reconciliation** after restarts and overflows. These principles work from Java 7 through modern Java and help directory-watching systems shut down cleanly without leaking resources, confusing thread-interrupt signals with file-system errors, or lacking clear recovery behavior.

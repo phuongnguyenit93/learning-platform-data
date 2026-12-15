@@ -1,87 +1,87 @@
-# Chuyển yêu cầu cách ly sang process, container và quyền hệ điều hành
+# Moving Isolation Requirements to Processes, Containers, and Operating System Permissions
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Security Manager bị vô hiệu hóa.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Security Manager Disabled.
 >
-> **Mục tiêu:** chuyển các quy tắc cách ly từng dựa trên Java Security Manager sang ranh giới bảo mật có thể thực thi ở **tiến trình, container, máy ảo và hệ điều hành**; nhận diện rủi ro nếu tiếp tục tin `java.policy` hoặc `SecurityManager.checkPermission`; thiết kế môi trường chạy code/plugin không tin cậy, kiểm thử quyền theo mô hình *deny by default* và nâng cấp được lên những JDK đang được duy trì.
+> **Objective:** translate isolation rules previously based on the Java Security Manager into security boundaries enforceable at the **process, container, virtual machine, and operating system** levels; identify risks of continuing to trust `java.policy` or `SecurityManager.checkPermission`; design environments for running untrusted code/plugins, test permissions under a *deny-by-default* model, and upgrade cleanly to maintained JDKs.
 
-**Trạng thái hiện hành (29/11/2026):** **JEP 486 — Permanently Disable the Security Manager** được áp dụng từ **JDK 24**. Không thể bật lại Security Manager bằng `-Djava.security.manager=allow`, `default`, tên class hoặc cờ khởi động cũ; cố làm vậy khiến **JVM từ chối khởi động**. `System.setSecurityManager(...)` luôn ném `UnsupportedOperationException`, còn `System.getSecurityManager()` luôn trả `null`. Những hành vi này cũng được tài liệu **JDK 27** xác nhận. API Security Manager vẫn hiện diện dưới dạng **deprecated for removal**, không còn chức năng sandbox và dự kiến bị xóa trong một bản Java tương lai.
+**Current status (29/11/2026):** **JEP 486 — Permanently Disable the Security Manager** took effect in **JDK 24**. The Security Manager cannot be re-enabled via `-Djava.security.manager=allow`, `default`, a class name, or legacy startup flags; attempting to do so causes **the JVM to refuse startup**. `System.setSecurityManager(...)` always throws `UnsupportedOperationException`, and `System.getSecurityManager()` always returns `null`. These behaviors are also confirmed by **JDK 27** documentation. Security Manager APIs remain present as **deprecated for removal**, have no sandbox functionality, and are planned for removal in a future Java release.
 
-**Nguyên tắc thiết kế:** không có một API Java đơn lẻ thay thế toàn bộ Security Manager. Nếu cần hạn chế phần mềm không tin cậy đọc file, gọi mạng, khởi chạy lệnh, chiếm CPU hoặc kết thúc host, phải **đưa phần mềm vào một miền quyền khác được OS/container runtime/hypervisor thực thi**. Một process riêng là bước tách lỗi và vòng đời; **process chạy cùng UID, cùng credentials và cùng filesystem permissions chưa phải một security boundary đủ mạnh**.
+**Design principle:** no single Java API replaces the entire Security Manager. If you must restrict untrusted software from reading files, making network calls, spawning commands, consuming CPU, or terminating the host, you must **place that software in a separate privilege domain enforced by the OS/container runtime/hypervisor**. A separate process separates faults and lifecycles; **a process running with the same UID, credentials, and filesystem permissions is not yet a strong enough security boundary**.
 
-## 1. Từ permission checks trong JVM sang ranh giới được hệ điều hành bảo vệ
+## 1. From In-JVM Permission Checks to OS-Enforced Boundaries
 
-Trong mô hình cũ, Security Manager có thể kiểm tra các hành động nhạy cảm như đọc file, kết nối mạng hoặc gọi `System.exit`. Một policy file phân quyền theo code source/protection domain ngay **bên trong một JVM**.
+In the legacy model, the Security Manager could check sensitive actions such as reading files, opening network connections, or calling `System.exit`. A policy file granted permissions by code source/protection domain **inside a single JVM**.
 
-Từ JDK 24, mô hình đó **không còn có thể sử dụng làm cơ chế cưỡng chế quyền**:
+As of JDK 24, that model **can no longer be used as a permission-enforcement mechanism**:
 
 ```text
-MÔ HÌNH CŨ — chỉ để nhận biết hệ thống cần migrate
-┌────────────────────────── JVM duy nhất ─────────────────────────┐
-│  App đáng tin       Plugin/JAR không tin cậy                     │
-│         │                     │                                  │
-│         └──── SecurityManager / code-source Policy ────────────┤
-│                             (không còn hoạt động JDK 24+)       │
-└──────────────────────────────────────────────────────────────────┘
+LEGACY MODEL — only to identify systems needing migration
+┌────────────────────────── Single JVM ───────────────────────────┐
+│  Trusted app          Untrusted plugin/JAR                      │
+│         │                     │                                 │
+│         └──── SecurityManager / code-source Policy ─────────────┤
+│                          (no longer functional in JDK 24+)      │
+└─────────────────────────────────────────────────────────────────┘
 
-MÔ HÌNH MỚI — nhiều lớp thực thi
-                    App/điều phối đáng tin
+NEW MODEL — multi-layer enforcement
+                    Trusted app/orchestrator
                               │
-                     API/IPC có kiểm soát
+                      Controlled API/IPC
                               │
         ┌───────────────┴────────────────────┐
         │                                    │
    Worker process A                     Worker process B
    UID/credentials A                    UID/credentials B
-   readonly mounts                      readonly mounts
-   giới hạn CPU/RAM/PIDs                 giới hạn CPU/RAM/PIDs
-   egress policy                         egress policy
+   read-only mounts                     read-only mounts
+   CPU/RAM/PIDs limits                  CPU/RAM/PIDs limits
+   egress policy                        egress policy
         │                                    │
         └────────── OS kernel / VM boundary ──┘
 ```
 
-Trong mô hình mới, chính **kernel/namespace/ACL/seccomp/mandatory access control**, hoặc hypervisor ở mức cô lập cao hơn, thực thi chính sách. Java application vẫn phải **xác thực và phân quyền nghiệp vụ**; ranh giới OS không tự biết quyền nào thuộc tenant, người dùng hoặc công việc.
+In the new model, the **kernel/namespaces/ACLs/seccomp/mandatory access control**, or a hypervisor for higher isolation, enforces the policy. The Java application must still perform **authentication and business authorization**; OS boundaries do not inherently know which rights belong to a tenant, user, or job.
 
-### 1.1. Vì sao phải coi Java bytecode từ plugin là code có thể gây hại?
+### 1.1. Why must Java bytecode from plugins be treated as potentially harmful code?
 
-Một plugin chạy trong cùng JVM thường có thể:
+A plugin running in the same JVM can typically:
 
-- Đọc tài nguyên của process theo quyền OS user (trừ giới hạn khác được áp riêng).
-- Truy cập nhiều Java APIs, gọi native code theo khả năng runtime và nắm các tham chiếu đã được cung cấp.
-- Gây lỗi toàn process qua `System.exit`, `Runtime.halt`, OOM hoặc làm cạn threads/bộ nhớ.
-- Tương tác với cấu hình, environment variables, secrets hoặc các files đã mount vào process.
-- Lạm dụng kết nối mạng, tài nguyên database hoặc downstream credentials mà host đã có.
+- Read process resources accessible to the OS user (unless separate restrictions apply).
+- Access many Java APIs, call native code as permitted by the runtime, and hold onto references passed to it.
+- Crash the entire process via `System.exit`, `Runtime.halt`, OOM, or thread/memory exhaustion.
+- Interact with configuration, environment variables, secrets, or files mounted into the process.
+- Abuse network connections, database resources, or downstream credentials already held by the host.
 
-**ClassLoader, Java module, custom `ProtectionDomain` hoặc tên package riêng không tạo sandbox OS.** JPMS giúp đóng gói API và kiểm soát strong encapsulation, nhưng không thay thế quyền đọc file, chính sách outbound network hay quotas của hệ điều hành.
+**`ClassLoader`, Java modules, custom `ProtectionDomain`s, or separate package names do not create an OS sandbox.** JPMS provides API encapsulation and strong encapsulation controls, but does not replace OS file read permissions, outbound network policies, or quotas.
 
-## 2. Hành vi chính xác của JEP 486 trên JDK 24+
+## 2. Exact Behavior of JEP 486 on JDK 24+
 
-| Tính năng/cơ chế cũ | Hành vi trên JDK 24–27 | Ý nghĩa chuyển đổi |
+| Legacy feature/mechanism | Behavior on JDK 24–27 | Migration implication |
 | --- | --- | --- |
-| `-Djava.security.manager=allow` | **JVM khởi động lỗi**, không chuyển thành warning | Xóa khỏi mọi startup flags |
-| `-Djava.security.manager=default`, tên class hoặc giá trị rỗng | **JVM khởi động lỗi** | Không cố tìm cú pháp để bật lại |
-| `System.setSecurityManager(...)` | Luôn ném `UnsupportedOperationException` | Bỏ phương án cài custom manager lúc chạy |
-| `System.getSecurityManager()` | Luôn trả `null` | `if (sm != null) check...` không còn tạo permission guard |
-| `AccessController.doPrivileged(...)` | Chạy action ngay, **không nâng/hạ quyền** | Không dùng làm isolation boundary |
-| `AccessController.checkPermission(...)` | Luôn ném `AccessControlException` | Không thể dùng làm permission engine tùy biến |
-| `SecurityManager.check*` nếu gọi trực tiếp | Ném `SecurityException` theo API bị vô hiệu | Không thay bằng `new SecurityManager().checkRead(...)` |
-| `Policy.setPolicy(...)` | Ném `UnsupportedOperationException` | Không còn cài được Java permission policy |
-| `Policy.getPolicy()` | Policy không cấp quyền nào | Không được coi đây là OS denial policy |
-| `java.security.policy` | Thuộc tính cũ không còn được dùng để kiểm soát quyền | Gỡ cấu hình policy đã lỗi thời |
-| `$JAVA_HOME/conf/security/java.policy` | **Bị loại bỏ** khỏi JDK | Không sao chép policy cũ vào runtime image |
-| RMI remote code downloading truyền thống | Cơ chế mặc định bị loại bỏ cùng Security Manager | Rà soát đường nạp mã từ xa |
+| `-Djava.security.manager=allow` | **JVM startup error**, not downgraded to a warning | Remove from all startup flags |
+| `-Djava.security.manager=default`, class name, or empty value | **JVM startup error** | Do not search for syntax to re-enable |
+| `System.setSecurityManager(...)` | Always throws `UnsupportedOperationException` | Drop runtime custom-manager installation |
+| `System.getSecurityManager()` | Always returns `null` | `if (sm != null) check...` no longer acts as a permission guard |
+| `AccessController.doPrivileged(...)` | Runs action immediately, **no privilege elevation/reduction** | Do not use as an isolation boundary |
+| `AccessController.checkPermission(...)` | Always throws `AccessControlException` | Cannot be used as a custom permission engine |
+| `SecurityManager.check*` if called directly | Throws `SecurityException` per disabled API | Do not replace with `new SecurityManager().checkRead(...)` |
+| `Policy.setPolicy(...)` | Throws `UnsupportedOperationException` | Java permission policies can no longer be installed |
+| `Policy.getPolicy()` | Policy grants no permissions | Must not be treated as an OS denial policy |
+| `java.security.policy` | Legacy property no longer used to control permissions | Remove obsolete policy configs |
+| `$JAVA_HOME/conf/security/java.policy` | **Removed** from the JDK | Do not copy legacy policy into runtime images |
+| Traditional RMI remote code downloading | Default mechanism removed along with Security Manager | Audit remote code-loading paths |
 
-**Phân biệt:** file `java.security` dùng để cấu hình **security providers/algorithms** của JDK **không đồng nghĩa** với file `java.policy` cũ. JEP 486 không xóa các API mật mã chuẩn như TLS, JCA/JCE, `KeyStore`, `Signature` hay `Permission` với tư cách một cấu trúc dữ liệu; nó xóa **khả năng dùng Security Manager để cưỡng chế permission**.
+**Distinction:** the `java.security` file used to configure JDK **security providers/algorithms** is **not the same** as the legacy `java.policy` file. JEP 486 does not remove standard cryptographic APIs such as TLS, JCA/JCE, `KeyStore`, `Signature`, or `Permission` as a data structure; it removes **the ability to use Security Manager to enforce permissions**.
 
-### 2.1. Kiểm thử cờ startup bằng JDK thật
+### 2.1. Testing startup flags with a real JDK
 
 ```bash
 java --version
 
-# KHÔNG phải lệnh production: chỉ để nhìn thấy hành vi JDK 24+.
+# NOT a production command: only to observe JDK 24+ behavior.
 java -Djava.security.manager=allow -version
 ```
 
-Trên JDK 24+, lệnh thứ hai sẽ **thất bại khi khởi tạo VM**, với thông điệp gần dạng:
+On JDK 24+, the second command will **fail during VM initialization**, with a message similar to:
 
 ```text
 Error occurred during initialization of VM
@@ -89,74 +89,74 @@ java.lang.Error: A command line option has attempted to allow or enable
 the Security Manager. Enabling a Security Manager is not supported.
 ```
 
-Không có option còn được hỗ trợ để biến lỗi này thành warning hoặc khôi phục sandbox Security Manager. Một lời gọi `System.setSecurityManager` ở source cũng không tạo bảo vệ; nó ném lỗi lúc chạy.
+There is no supported option to turn this error into a warning or restore the Security Manager sandbox. A `System.setSecurityManager` call in source code provides no protection either; it throws at runtime.
 
-### 2.2. Đừng hiểu nhầm trạng thái deprecation
+### 2.2. Do not misinterpret deprecation status
 
-- **JDK 17 / JEP 411:** Security Manager được deprecate for removal; một số cấu hình cũ còn có thể hoạt động ở các JDK trung gian.
-- **JDK 24 / JEP 486:** cơ chế **bị vô hiệu hóa vĩnh viễn**, bất kể code cũ còn compile được vì lớp API chưa bị xóa.
-- **JDK 25–27:** tài liệu tiếp tục khẳng định Security Manager không thể bật; API chỉ tồn tại để giảm đứt gãy chuyển tiếp và có thể bị xóa trong tương lai.
+- **JDK 17 / JEP 411:** Security Manager was deprecated for removal; some legacy configs could still work on intermediate JDKs.
+- **JDK 24 / JEP 486:** the mechanism is **permanently disabled**, even though old code still compiles because the API classes have not been deleted yet.
+- **JDK 25–27:** documentation continues to confirm the Security Manager cannot be enabled; APIs exist solely to reduce transition breakage and may be removed in the future.
 
-Do đó, **đừng viết code mới dựa trên `java.security.Permission` và `AccessController` để sandbox code**. Đó là hướng legacy, trái yêu cầu tương thích với những JDK mới.
+Therefore, **do not write new code based on `java.security.Permission` and `AccessController` to sandbox code**. That is a legacy direction incompatible with modern JDK requirements.
 
-## 3. Lập bảng chuyển đổi từng nhu cầu cách ly
+## 3. Mapping Each Isolation Requirement
 
-Hãy bắt đầu bằng **yêu cầu bảo mật nghiệp vụ**, không bằng cách tìm một API có tên tương đương.
+Start from the **business security requirement**, not by looking for an API with a similar name.
 
-| Nhu cầu mà Java policy cũ từng giải quyết | Ranh giới hiện hành nên dùng | Điều phải kiểm chứng |
+| Requirement previously addressed by legacy Java policy | Current boundary to use | What must be verified |
 | --- | --- | --- |
-| Plugin chỉ được đọc một thư mục input | **UID/GID riêng, ACL/permissions, bind mount read-only** | Plugin không đọc được secret, home directory hay paths ngoài vùng mount |
-| Chặn ghi source/config và file hệ thống | **Read-only root filesystem**, vùng scratch riêng và OS DAC/MAC | Ghi vào paths không cấp phép thất bại |
-| Chỉ được gọi một số endpoint | **Network namespace/egress policy/firewall**, network credentials tối thiểu | Kết nối tới metadata service, database nội bộ hoặc Internet không được phép thất bại |
-| Không được thực hiện OS commands nhạy cảm | **Separate process, syscall filtering (seccomp), capabilities, AppArmor/SELinux** | Đường exec/process injection bị chặn bằng policy OS phù hợp |
-| Không cho `System.exit` kết thúc host | Chạy plugin trong **worker process/container riêng** | Worker chết, parent chỉ nhận exit status và tiếp tục |
-| Không làm cạn RAM/CPU/thread | **cgroups/container CPU, memory, PIDs limits**, deadline/timeout | Workload gây quá tải bị giới hạn và không đổ sang host |
-| Không được đọc secrets của dịch vụ chính | **OS principal khác, credential scope riêng, secret không được mount/truyền** | Worker không nhìn thấy token/credential của parent |
-| Tách code của các tenant | **Process/containers theo mức độ tin cậy**, VM/microVM nếu cần | Không có shared filesystem, keys, network hoặc tenant state không chủ đích |
-| Kiểm soát quyền nghiệp vụ (truy cập hóa đơn) | **AuthN/AuthZ trong application/service/API gateway** | Người dùng không đọc được tenant khác dù OS cho phép process đọc DB |
-| Giám sát/quarantine plugin độc hại | **Orchestrator, audit events, logs, restart policy, image scanning** | Phát hiện hành vi bị từ chối, chặn và rollback được |
+| Plugin may only read one input directory | **Dedicated UID/GID, ACL/permissions, read-only bind mount** | Plugin cannot read secrets, home directories, or paths outside the mount |
+| Prevent writing to source/config and system files | **Read-only root filesystem**, dedicated scratch area, and OS DAC/MAC | Writes to unpermitted paths fail |
+| Allowed to call only specific endpoints | **Network namespace/egress policy/firewall**, minimal network credentials | Connections to metadata services, internal databases, or disallowed Internet fail |
+| Forbidden from running sensitive OS commands | **Separate process, syscall filtering (seccomp), capabilities, AppArmor/SELinux** | Exec/process injection paths are blocked by appropriate OS policies |
+| Prevent `System.exit` from terminating the host | Run plugin in a **separate worker process/container** | Worker exits; parent simply receives exit status and continues |
+| Prevent exhausting RAM/CPU/threads | **cgroups/container CPU, memory, PIDs limits**, deadline/timeout | Overloading workloads are throttled and do not topple the host |
+| Prevent reading main service secrets | **Different OS principal, scoped credentials, secrets not mounted/passed** | Worker cannot see parent's tokens/credentials |
+| Isolate tenant code | **Processes/containers by trust tier**, VM/microVM if needed | No unintended shared filesystem, keys, network, or tenant state |
+| Control business permissions (accessing invoices) | **AuthN/AuthZ in application/service/API gateway** | Users cannot read another tenant even if the OS permits the process to read the DB |
+| Monitor/quarantine malicious plugins | **Orchestrator, audit events, logs, restart policy, image scanning** | Denied behavior is detected, blocked, and can be rolled back |
 
-**Không có phép ánh xạ 1:1 cho mọi permission cũ.** Cơ chế cũ có thể cấp quyền cho **một JAR trong một JVM**; OS thường cấp quyền cho **process/UID/container**. Muốn code A và B có quyền khác nhau, cần **tách chúng khỏi cùng process**, rồi cấp credential và policy khác nhau.
+**There is no 1:1 mapping for every legacy permission.** The old mechanism could grant rights to **a JAR inside a JVM**; OSes normally grant rights to a **process/UID/container**. To give code A and code B different privileges, **separate them from the same process**, then assign separate credentials and policies.
 
-## 4. Chọn ranh giới tin cậy theo mô hình đe dọa
+## 4. Choosing Trust Boundaries by Threat Model
 
-Trước khi quyết định chọn process hay VM, trả lời những câu hỏi:
+Before choosing between a process and a VM, answer these questions:
 
-1. **Ai sở hữu code?** Plugin do chính đội phát triển, thư viện third-party đã kiểm toán, script do khách hàng tải lên hay chương trình từ Internet?
-2. **Kẻ tấn công có thể sửa gì?** Nội dung input, logic plugin, native library, image chạy, request, environment?
-3. **Tài sản cần bảo vệ?** API keys, DB credentials, tài liệu khách hàng, host filesystem, network trong VPC, service availability?
-4. **Giới hạn quyền nào?** File read/write, network egress, quyền thực thi, CPU/RAM, đồng hồ xử lý, shared memory, syscall?
-5. **Mức tác động khi thoát sandbox?** Mất một request, một container, một node, hoặc truy cập dữ liệu nhiều tenant?
-6. **Cần khôi phục thế nào?** Timeout, kill/restart worker, audit, invalidation of credentials, rollback artifact?
+1. **Who owns the code?** A team-built plugin, an audited third-party library, a customer-uploaded script, or a program from the Internet?
+2. **What can an attacker modify?** Input contents, plugin logic, native libraries, runtime image, requests, environment?
+3. **What assets need protection?** API keys, DB credentials, customer documents, host filesystem, VPC network, service availability?
+4. **Which privileges must be restricted?** File read/write, network egress, execution rights, CPU/RAM, wall-clock time, shared memory, syscalls?
+5. **What is the blast radius of a sandbox escape?** Losing one request, one container, one node, or accessing multi-tenant data?
+6. **How is recovery handled?** Timeout, killing/restarting worker, auditing, credential revocation, artifact rollback?
 
-### 4.1. Bảng chọn cấp độ cô lập
+### 4.1. Isolation tier comparison table
 
-| Mức | Cơ chế | Phù hợp | Điểm yếu cần biết |
+| Tier | Mechanism | Suitable for | Weaknesses to know |
 | --- | --- | --- | --- |
-| **Trong cùng JVM** | API boundary, module, classloader | **Code đáng tin**, plugin do đội mình kiểm soát | Không phải sandbox với code chủ động độc hại; chung process/UID/secrets |
-| **Process riêng, cùng UID** | IPC và vòng đời tách biệt | Tách crash, timeout, resource accounting ở mức cơ bản | Cùng quyền filesystem và credentials nếu không cấu hình thêm |
-| **Process riêng, UID/GID riêng** | OS DAC/ACL, cgroups/limits, network policy | Worker không tin cậy ở mức hạn chế, có chính sách OS phù hợp | Cần thiết kế filesystem, syscalls, credentials và network; vẫn chung kernel |
-| **Container hardening** | Namespaces + cgroups + seccomp + MAC + readonly mounts | Nhiều workload backend và job batch | **Không phải VM**; chia sẻ kernel host, cấu hình sai dễ mở rộng quyền |
-| **VM/microVM riêng** | Hypervisor + guest OS + policy chéo tầng | Code không tin cậy mạnh, multi-tenant host rủi ro cao | Chi phí image/khởi động/vận hành cao hơn; vẫn phải cấu hình trong guest |
-| **Dịch vụ cô lập/managed sandbox** | Runtime/worker pool có hợp đồng và audit | Hệ thống nhiều nhóm dùng chung | Phải kiểm tra mô hình trust, egress, data retention và isolation guarantee |
+| **Same JVM** | API boundaries, modules, classloaders | **Trusted code**, plugins controlled by your team | Not a sandbox for actively malicious code; shares process/UID/secrets |
+| **Separate process, same UID** | Isolated IPC and lifecycle | Isolating crashes, timeouts, basic resource accounting | Shares filesystem rights and credentials unless configured further |
+| **Separate process, separate UID/GID** | OS DAC/ACL, cgroups/limits, network policies | Moderately untrusted workers with proper OS policies | Must design filesystem, syscalls, credentials, and network; still shares kernel |
+| **Hardened container** | Namespaces + cgroups + seccomp + MAC + read-only mounts | Many backend workloads and batch jobs | **Not a VM**; shares host kernel, misconfigurations can widen access |
+| **Dedicated VM/microVM** | Hypervisor + guest OS + cross-layer policies | Strongly untrusted code, high-risk multi-tenant hosts | Higher image/startup/operational cost; still requires in-guest configuration |
+| **Managed isolation/sandbox service** | Runtime/worker pool with contracts and auditing | Multi-team shared platforms | Must verify trust model, egress, data retention, and isolation guarantees |
 
-**Khuyến nghị theo mức độ rủi ro:** code plugin hoàn toàn không tin cậy không nên được “sandbox” chỉ bằng một classloader hoặc một `ProcessBuilder` chạy dưới cùng UID với ứng dụng chính. Với môi trường hostile multi-tenant, cân nhắc VM/microVM hoặc một sandbox chuyên dụng đã được kiểm toán, kết hợp policy OS và kiểm thử thoát ranh giới.
+**Risk-based recommendation:** completely untrusted plugin code should not be “sandboxed” with only a classloader or a `ProcessBuilder` running under the main application's UID. For hostile multi-tenant environments, consider a VM/microVM or an audited dedicated sandbox combined with OS policies and breakout testing.
 
-## 5. Một process khác chưa đủ: tách vòng đời khác với tách quyền
+## 5. Another Process Alone Is Not Enough: Lifecycle Separation Differs from Privilege Separation
 
-Giả sử ứng dụng Java gọi:
+Suppose a Java application calls:
 
 ```java
 new ProcessBuilder("java", "-jar", "untrusted-plugin.jar").start();
 ```
 
-Đây là **tách process**, giúp plugin không thể trực tiếp gọi `System.exit` để kết thúc JVM cha; tuy nhiên child process **mặc định thừa hưởng user identity và nhiều environment variables**, đồng thời có thể đọc/ghi những files mà user đó được phép truy cập. Vì vậy **không phải một sandbox an toàn hoàn chỉnh**.
+This is **process separation**, preventing the plugin from directly calling `System.exit` to kill the parent JVM; however, the child process **inherits the user identity and many environment variables by default**, and can read/write files that user is permitted to access. Thus it is **not a complete security sandbox**.
 
-### 5.1. Ví dụ Java 24: tách worker và áp timeout
+### 5.1. Java 24 example: separating a worker and enforcing a timeout
 
-Ví dụ này minh họa **cơ chế tổ chức process**, không giả vờ có sandbox bằng Java API. Chỉ chạy worker demo do chính bạn tin cậy; OS/container policy vẫn phải được cấu hình **bên ngoài**.
+This example illustrates **process orchestration**, without pretending Java APIs provide a sandbox. Run only a worker demo you trust yourself; OS/container policies must still be configured **externally**.
 
-**Tệp:** `WorkerProcessDemo.java`
+**File:** `WorkerProcessDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -179,7 +179,7 @@ public class WorkerProcessDemo {
                 "ExampleWorker"
         );
 
-        // Tránh bít pipe nếu worker ghi output (demo này bỏ output).
+        // Avoid blocking pipes if the worker writes output (this demo discards output).
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 
@@ -212,34 +212,34 @@ class ExampleWorker {
 }
 ```
 
-Thực hành:
+Practice:
 
 ```bash
 javac --release 24 WorkerProcessDemo.java
 java WorkerProcessDemo
 ```
 
-Output kỳ vọng:
+Expected output:
 
 ```text
 Worker completed successfully
 ```
 
-**Giới hạn an toàn:** ví dụ trên chỉ chứng minh **worker chạy process khác và parent có timeout**. Nó **không** áp UID riêng, không chặn network, không giấu env secrets và không thiết lập cgroups. Không sao chép thẳng nó để chạy bytecode tải lên từ Internet dưới user của server.
+**Safety limitations:** the example above only proves **a worker runs in another process and the parent enforces a timeout**. It **does not** apply a separate UID, block network access, hide env secrets, or configure cgroups. Do not copy it verbatim to execute bytecode uploaded from the Internet under the server's user.
 
-**Trong production**, nên để một **job runner/container orchestrator** tạo worker với identity và policy riêng. Java parent chỉ gửi request có cấu trúc qua IPC hoặc queue, nhận kết quả được kiểm tra, theo dõi deadline và hủy worker khi cần. Dùng process riêng với cùng UID nhưng cấp toàn bộ token của parent sẽ không đạt mục tiêu cách ly.
+**In production**, have a **job runner/container orchestrator** spawn workers with their own identity and policies. The Java parent simply sends structured requests over IPC or a queue, receives validated results, tracks deadlines, and kills the worker when needed. Spawning a separate process with the same UID while passing all parent tokens fails the isolation goal.
 
-### 5.2. Giới hạn IPC giữa parent và worker
+### 5.2. Restricting IPC between parent and worker
 
-Một giao thức an toàn tối thiểu cần:
+A minimal secure protocol requires:
 
-- **Message schema cố định**: không truyền Java serialized arbitrary objects nếu không có trust boundary đã đánh giá; dùng JSON/Protobuf/CBOR có limits và validation.
-- **Input size/CPU/time quotas**: số bytes, số tác vụ đồng thời, độ sâu object, tổng RAM, deadline.
-- **Authentication của worker**: local socket/mTLS/service identity đúng policy; không tin mọi process cùng network namespace.
-- **Explicit output allowlist**: chỉ nhận result có type/format hợp lệ; không nạp class hoặc thực thi lệnh mà worker trả về.
-- **Secrets tách biệt**: không chuyển environment của parent và DB credentials toàn hệ thống sang worker.
-- **Audit trace**: lưu requestId, tenantId, workerId, image digest, thời gian và kết quả mà không log dữ liệu mật.
-- **Kill/restart**: worker có thể crash/OOM hoặc bị kill mà không làm mất trạng thái của process chính.
+- **Fixed message schema**: do not pass arbitrary Java serialized objects without an evaluated trust boundary; use JSON/Protobuf/CBOR with limits and validation.
+- **Input size/CPU/time quotas**: byte counts, concurrent task counts, object depth, total RAM, deadlines.
+- **Worker authentication**: local socket/mTLS/service identity per policy; do not trust every process in the same network namespace.
+- **Explicit output allowlist**: accept only results matching valid types/formats; never load classes or execute commands returned by the worker.
+- **Separated secrets**: do not pass the parent's environment or system-wide DB credentials to the worker.
+- **Audit trace**: record `requestId`, `tenantId`, `workerId`, image digest, timestamps, and outcomes without logging secret data.
+- **Kill/restart**: the worker can crash/OOM or be killed without corrupting the main process's state.
 
 ```text
 Trusted API
@@ -250,9 +250,9 @@ Job queue / IPC
    ▼
 Isolated worker
    │
-   ├── input riêng, read-only
-   ├── output vào khu vực riêng
-   ├── không có host credentials
+   ├── dedicated input, read-only
+   ├── output to dedicated area
+   ├── no host credentials
    ├── OS/namespace/cgroup/network controls
    └── deadline + logs
    │
@@ -263,45 +263,45 @@ Result validation + policy check
 Application/DB
 ```
 
-## 6. Cấp quyền hệ điều hành thay vì Java `.policy`
+## 6. Granting OS Permissions Instead of Java `.policy`
 
-### 6.1. Linux: UID/GID và file permissions
+### 6.1. Linux: UID/GID and file permissions
 
-Thay vì “cho phép JAR A đọc file X” bằng `java.policy`, hãy tạo **OS principal riêng cho worker** và cấp quyền theo nguyên tắc **ít nhất có thể**:
+Instead of “allowing JAR A to read file X” via `java.policy`, create a **dedicated OS principal for the worker** and grant permissions following **least privilege**:
 
-- Worker chạy bằng UID/GID không có quyền root, không thuộc nhóm cấp quyền nhạy cảm.
-- Parent và worker có **home directories** và **secrets** riêng, quyền sở hữu/ACL khác nhau.
-- Worker chỉ thấy input đã chọn qua read-only bind mount hoặc bản sao có kiểm soát.
-- Output được ghi vào thư mục riêng có quota; parent validate trước khi nhập lại.
-- Không mount `/var/run/docker.sock`, host root, SSH keys, service-account tokens toàn quyền hoặc `/proc` của host.
-- Linux namespaces, cgroups, seccomp, SELinux/AppArmor cung cấp lớp cưỡng chế khác nhau: không một lớp nào đủ thay cho toàn bộ phần còn lại.
+- The worker runs under a non-root UID/GID belonging to no sensitive privileged groups.
+- Parent and worker have separate **home directories** and **secrets**, with distinct ownership/ACLs.
+- The worker sees only selected input via a read-only bind mount or controlled copy.
+- Output is written to a dedicated directory with a quota; the parent validates it before ingestion.
+- Do not mount `/var/run/docker.sock`, host root, SSH keys, full-privilege service-account tokens, or host `/proc`.
+- Linux namespaces, cgroups, seccomp, and SELinux/AppArmor provide different enforcement layers: no single layer replaces the rest.
 
-**Lưu ý:** file permission của OS không hiểu “JAR nào đọc file”; mọi code trong **cùng process chạy dưới cùng UID** thường chia sẻ quyền OS đó. Đó là lý do phải tách process/identity khi yêu cầu phân quyền giữa plugin và host.
+**Note:** OS file permissions do not understand “which JAR reads the file”; all code in the **same process running under the same UID** typically shares those OS permissions. That is why process/identity separation is required when distinct permissions are needed between a plugin and the host.
 
-### 6.2. Các cơ chế Linux giải quyết vấn đề khác nhau
+### 6.2. Linux mechanisms solve different problems
 
-| Công cụ | Kiểm soát chủ yếu | Không giải quyết một mình |
+| Tool | Primary control | Does not solve alone |
 | --- | --- | --- |
-| **UID/GID, mode bits, ACL** | Quyền trên file/process objects | Network egress hoặc tài nguyên toàn cục |
-| **Mount namespace + read-only mount** | Filesystem nào hiện diện và có thể ghi | Quyền tới mạng hoặc secrets đã mount nhầm |
-| **User namespace** | Ánh xạ quyền user trong container sang host | Quyền truy cập bị lộ qua bind mount |
-| **Network namespace + firewall/CNI policy** | Reachability và outbound destinations | Tính đúng đắn của authorization nghiệp vụ |
-| **cgroups** | Memory, CPU, PIDs và accounting | Chặn truy cập file, syscall hoặc exfiltration |
-| **seccomp** | Cho phép/từ chối **syscalls** | Thường không làm ACL chi tiết theo path/domain |
-| **SELinux/AppArmor** | Mandatory Access Control theo label/profile | Thay thế hoàn toàn xác thực service/user |
-| **no_new_privs, capabilities drop** | Giảm khả năng nâng quyền hoặc dùng capabilities | Tự tắt mọi syscall nguy hiểm nếu thiếu profile |
+| **UID/GID, mode bits, ACLs** | Permissions on file/process objects | Network egress or global resources |
+| **Mount namespace + read-only mount** | Which filesystems are visible and writable | Network access or mistakenly mounted secrets |
+| **User namespace** | Maps container user privileges to the host | Access exposed via bind mounts |
+| **Network namespace + firewall/CNI policy** | Reachability and outbound destinations | Correctness of business authorization |
+| **cgroups** | Memory, CPU, PIDs, and accounting | Blocking file access, syscalls, or exfiltration |
+| **seccomp** | Allowing/denying **syscalls** | Typically not fine-grained path/domain ACLs |
+| **SELinux/AppArmor** | Label/profile-based Mandatory Access Control | Completely replacing service/user authentication |
+| **`no_new_privs`, capability dropping** | Reduces privilege escalation or capability usage | Automatically blocking all dangerous syscalls without a profile |
 
-**Không coi seccomp như danh sách “domain nào được truy cập”**: seccomp lọc syscalls, còn chính sách network cần firewall, namespace/CNI egress hoặc lớp tương ứng.
+**Do not treat seccomp as a list of “which domains may be accessed”**: seccomp filters syscalls, while network policy requires firewalls, namespaces/CNI egress, or equivalent layers.
 
-### 6.3. Windows và macOS
+### 6.3. Windows and macOS
 
-- **Windows:** dùng separate user/Restricted Tokens, file ACLs, **Job Objects** để theo dõi/giới hạn process, và **AppContainer** hoặc sandbox primitives phù hợp mức tin cậy; kết hợp firewall policy.
-- **macOS:** áp dụng **App Sandbox**, quyền filesystem và network theo entitlements/profiles phù hợp deployment; tách process/user khi cần.
-- **Khi chạy nhiều OS:** không sao chép cờ `--cap-drop` hay seccomp của Linux sang Windows; chọn enforcement phù hợp từng hệ điều hành và kiểm thử tương ứng.
+- **Windows:** use separate users/Restricted Tokens, file ACLs, **Job Objects** to monitor/limit processes, and **AppContainer** or sandbox primitives suited to the trust level, combined with firewall policies.
+- **macOS:** apply **App Sandbox**, filesystem and network permissions via entitlements/profiles suited to the deployment; separate processes/users where needed.
+- **When targeting multiple OSes:** do not copy Linux `--cap-drop` or seccomp flags to Windows; pick enforcement native to each OS and test accordingly.
 
-## 7. Ví dụ Docker: chạy worker Java với quyền hạn hẹp
+## 7. Docker Example: Running a Java Worker with Narrow Privileges
 
-**Chỉ là mẫu có điều kiện**, giả định đã có Docker image `example/java-worker:1.0` chứa một ứng dụng đáng tin ở `/app/worker.jar` và có thể chạy bằng UID 10001. Lệnh dùng **Docker Engine Linux**, không phải bản Windows container. Không coi việc chạy đúng lệnh là bằng chứng đã hoàn thành threat model.
+**Conditional template only**, assuming an existing Docker image `example/java-worker:1.0` containing a trusted application at `/app/worker.jar` capable of running as UID 10001. The command uses **Linux Docker Engine**, not Windows containers. Running the command successfully is not proof that a threat model is complete.
 
 ```bash
 docker run --rm \
@@ -318,36 +318,36 @@ docker run --rm \
   java -Xmx256m -Djava.io.tmpdir=/tmp -jar /app/worker.jar
 ```
 
-### 7.1. Tác dụng và giới hạn của từng option
+### 7.1. Effect and limits of each option
 
-| Option | Tác dụng | Lưu ý |
+| Option | Effect | Notes |
 | --- | --- | --- |
-| `--user 10001:10001` | Không chạy Java process dưới root trong container | Phải bảo đảm image/volume cho phép UID này đọc app/JDK và ghi vùng cần thiết |
-| `--read-only` | Root filesystem chỉ đọc | Vẫn có thể ghi vào volumes/tmpfs được mount riêng |
-| `--cap-drop=ALL` | Bỏ các Linux capabilities được cấp | Kiểm thử ứng dụng có yêu cầu đặc quyền nào thật sự không |
-| `--security-opt no-new-privileges=true` | Ngăn tăng đặc quyền qua một số cơ chế exec | Không tự chặn mọi syscall/network |
-| `--network none` | Không cấp network interface thông thường ngoài loopback | Nếu worker cần API cụ thể, phải cấu hình egress allowlist có kiểm soát thay vì mở toàn bộ |
-| `--memory=512m` | Giới hạn bộ nhớ container | JVM còn native memory, metaspace, threads; `-Xmx` phải để headroom |
-| `--cpus=1` | Giới hạn CPU | Không thay deadline theo wall-clock |
-| `--pids-limit=128` | Giới hạn số process/threads theo PID accounting | Điều chỉnh theo số thread JVM thực tế |
-| `--tmpfs /tmp:...` | Scratch memory/filesystem tạm, có quota | `noexec` có thể ảnh hưởng thư viện/agent cần thực thi file từ `/tmp` |
+| `--user 10001:10001` | Does not run the Java process as root inside the container | Ensure the image/volumes allow this UID to read the app/JDK and write where required |
+| `--read-only` | Read-only root filesystem | Writes are still possible to separately mounted volumes/tmpfs |
+| `--cap-drop=ALL` | Drops granted Linux capabilities | Test whether the app truly requires any specific privilege |
+| `--security-opt no-new-privileges=true` | Prevents privilege escalation via certain exec mechanisms | Does not itself block all syscalls/networking |
+| `--network none` | Provides no regular network interfaces other than loopback | If the worker needs specific APIs, configure a controlled egress allowlist instead of opening everything |
+| `--memory=512m` | Caps container memory | The JVM also uses native memory, metaspace, threads; `-Xmx` must leave headroom |
+| `--cpus=1` | Caps CPU | Does not replace a wall-clock deadline |
+| `--pids-limit=128` | Limits process/thread count via PID accounting | Tune for actual JVM thread count |
+| `--tmpfs /tmp:...` | Temporary scratch memory/filesystem with quota | `noexec` can affect libraries/agents needing to execute files from `/tmp` |
 
-**Lưu ý vận hành:** đổi `example/java-worker:1.0` thành image do tổ chức sở hữu và kiểm soát **digest/vulnerability scanning**. Không coi image tag là định danh immutable. Nếu worker cần input, mount **đúng file/thư mục cần thiết** ở chế độ read-only thay vì đưa toàn bộ host filesystem vào container.
+**Operational note:** replace `example/java-worker:1.0` with an organization-owned image and enforce **digest/vulnerability scanning**. Do not treat image tags as immutable identifiers. If the worker needs input, mount **only the required file/directory** read-only rather than exposing the entire host filesystem.
 
-### 7.2. Các trường hợp container vẫn không an toàn
+### 7.2. Cases where a container is still insecure
 
-- `--privileged`, `--network host`, `--pid host` hay `--cap-add=SYS_ADMIN` làm mất nhiều lớp cách ly.
-- Mount Docker/CRI socket hoặc host filesystem vào container có thể cho phép container quản lý/chạm tài nguyên host.
-- Worker được cấp cùng **database master password** với service chính thì dù file system bị hạn chế, nó vẫn có thể gây hại qua database.
-- Không đặt **egress restrictions**, worker có thể gọi API nội bộ, cloud metadata endpoints hoặc exfiltrate dữ liệu.
-- Container và host **chia sẻ kernel**, vì vậy lỗi kernel/runtime có thể vượt ranh giới; dùng VM/microVM cho trust level cao.
-- Image không được vá hoặc có công cụ/debug binaries không cần thiết sẽ tăng attack surface.
+- `--privileged`, `--network host`, `--pid host`, or `--cap-add=SYS_ADMIN` strip away multiple isolation layers.
+- Mounting the Docker/CRI socket or host filesystem into the container can let the container manage/touch host resources.
+- A worker given the same **database master password** as the main service can still cause damage via the database despite filesystem restrictions.
+- Without **egress restrictions**, the worker can call internal APIs, cloud metadata endpoints, or exfiltrate data.
+- Containers and the host **share a kernel**, so kernel/runtime bugs can cross the boundary; use VMs/microVMs for higher trust requirements.
+- Unpatched images or unnecessary debugging tools/binaries expand the attack surface.
 
-## 8. Kubernetes: hardening Job cho code không tin cậy
+## 8. Kubernetes: Hardening a Job for Untrusted Code
 
-Một Pod/Job được tạo chỉ để xử lý công việc ngắn hạn là mô hình phù hợp hơn việc load JAR không tin cậy vào server JVM chính. Ví dụ sau giả định image `registry.example/worker:1.0` đã tồn tại và startup không cần quyền root, đồng thời **không cần network**.
+A Pod/Job created strictly for short-lived processing is a better model than loading untrusted JARs into the main server JVM. The example below assumes `registry.example/worker:1.0` exists, starts without root, and **needs no network**.
 
-**Ví dụ cấu hình tham khảo `Job` (Linux):**
+**Reference `Job` configuration example (Linux):**
 
 ```yaml
 apiVersion: batch/v1
@@ -396,9 +396,9 @@ spec:
             sizeLimit: "64Mi"
 ```
 
-**Giải thích:** `securityContext` của Pod chọn UID, non-root và seccomp; `securityContext` của container cấm privilege escalation, bỏ capabilities và root FS chỉ đọc. `resources.limits` giới hạn CPU/memory; `automountServiceAccountToken: false` tránh tự đưa API credential Kubernetes vào worker. `Job` có `backoffLimit: 0` tránh chạy lại một task không an toàn vô hạn và có TTL dọn dẹp theo policy.
+**Explanation:** the Pod `securityContext` sets UID, non-root, and seccomp; the container `securityContext` blocks privilege escalation, drops capabilities, and sets a read-only root FS. `resources.limits` caps CPU/memory; `automountServiceAccountToken: false` avoids injecting Kubernetes API credentials into the worker. The `Job` sets `backoffLimit: 0` to avoid endlessly retrying an unsafe task and sets a TTL for cleanup per policy.
 
-**Nhưng YAML này chưa tự khóa network egress.** Nếu cluster cần từ chối toàn bộ ingress/egress cho worker, thêm **NetworkPolicy** riêng trong **cùng namespace**:
+**However, this YAML does not lock down network egress by itself.** If the cluster must deny all ingress/egress for the worker, add a separate **NetworkPolicy** in the **same namespace**:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -414,232 +414,232 @@ spec:
     - Egress
 ```
 
-Vì không có các rule `ingress` hoặc `egress`, policy không thêm đường kết nối nào cho Pod được chọn. **Cần CNI/network plugin hỗ trợ NetworkPolicy** và kiểm tra **những NetworkPolicies khác có thể cho phép thêm đường** (policies có tính cộng dồn); không coi policy là firewall host cho mọi protocol. Nó có thể ngăn DNS, metrics hoặc callbacks; nếu cần network, thiết kế allowlist có kiểm soát và kiểm thử trong cluster thật.
+With no `ingress` or `egress` rules, the policy permits no connections for the selected Pod. **Requires a CNI/network plugin supporting NetworkPolicy**, and you must check **other NetworkPolicies that might add allowed paths** (policies are additive); do not treat the policy as a host firewall for every protocol. It may block DNS, metrics, or callbacks; if networking is needed, design a controlled allowlist and test in a real cluster.
 
-### 8.1. Pod Security Standards không tự thay cho NetworkPolicy
+### 8.1. Pod Security Standards do not replace NetworkPolicy
 
-Kubernetes **Restricted Pod Security Standard** có các yêu cầu như non-root, `allowPrivilegeEscalation: false`, bỏ `ALL` capabilities, seccomp `RuntimeDefault/Localhost`. Nhưng:
+The Kubernetes **Restricted Pod Security Standard** mandates requirements such as non-root, `allowPrivilegeEscalation: false`, dropping `ALL` capabilities, and seccomp `RuntimeDefault/Localhost`. However:
 
-- **Admission** áp/kiểm tra policy Pod security, không tự tạo deny-all network egress.
-- `readOnlyRootFilesystem` là biện pháp nên đặt tường minh theo nhu cầu; đừng suy từ tên “Restricted” rằng mọi root FS đã readonly.
-- Secrets volume, RBAC, ServiceAccount, egress và host policies cần kiểm tra riêng.
-- Container image phải phù hợp UID, file permissions, filesystem readonly và tmp writable; nếu không workload sẽ fail dù policy bảo mật đúng.
+- **Admission** enforces/validates Pod security policy; it does not create deny-all network egress.
+- `readOnlyRootFilesystem` should be set explicitly as needed; do not infer from the name “Restricted” that every root FS is read-only.
+- Secret volumes, RBAC, ServiceAccounts, egress, and host policies must be checked separately.
+- The container image must support the UID, file permissions, read-only filesystem, and writable `/tmp`; otherwise the workload will fail even with sound security policies.
 
-## 9. Cách bảo vệ secrets và tài nguyên chung
+## 9. Protecting Secrets and Shared Resources
 
-**Một ranh giới bảo mật chỉ mạnh bằng quyền đã trao cho worker.** Nếu worker có token cho phép đọc toàn bộ dữ liệu tenant, việc không thể đọc `/etc/passwd` không giúp bảo vệ tenant data.
+**A security boundary is only as strong as the privileges handed to the worker.** If a worker holds a token able to read all tenant data, being unable to read `/etc/passwd` does not protect tenant data.
 
-### 9.1. Tách danh tính máy và ứng dụng
+### 9.1. Separating machine and application identities
 
-- Service chính và worker **không dùng chung cloud service account** nếu phạm vi truy cập khác.
-- Mỗi job/tenant chỉ nhận **credential ngắn hạn, có audience/scope cụ thể**, khi thật sự cần.
-- Không nhét credentials vào image layer, command-line args, job annotations hoặc log.
-- Tắt auto-mount những credentials không dùng; rà file descriptors/environment inherited khi dùng `ProcessBuilder`.
-- Data store: có **authorization ở tầng API/SQL/row-level policy** chứ không chỉ network reachability.
-- Revocation/rotation: worker có thể bị tắt mà token cũ vẫn sống; cần TTL/thu hồi phù hợp.
+- The main service and the worker **must not share a cloud service account** if their access scopes differ.
+- Each job/tenant receives only **short-lived credentials with specific audience/scope**, when truly necessary.
+- Do not bake credentials into image layers, command-line args, job annotations, or logs.
+- Disable auto-mounting of unused credentials; audit inherited file descriptors/environment variables when using `ProcessBuilder`.
+- Data store: enforce **authorization at the API/SQL/row-level policy layer**, not just network reachability.
+- Revocation/rotation: a worker may exit while an old token stays valid; configure appropriate TTLs/revocation.
 
-### 9.2. Chỉ cho phép file và network theo bài toán
+### 9.2. Allow files and network strictly per problem scope
 
-Ví dụ một worker chuyển ảnh không cần Internet:
+Example of an image-conversion worker needing no Internet access:
 
 ```text
-Input:  một file ảnh đã được kiểm tra, mount read-only
-Output: một thư mục kết quả riêng, quota 100 MiB
-Network: deny all
-CPU:    quota 1 core
-RAM:    giới hạn 512 MiB
-Time:   30 giây cho mỗi job
-Identity: UID riêng, không có credentials production
+Input:    a validated image file, mounted read-only
+Output:   a dedicated result directory, 100 MiB quota
+Network:  deny all
+CPU:      1 core quota
+RAM:      512 MiB limit
+Time:     30 seconds per job
+Identity: dedicated UID, no production credentials
 ```
 
-Dịch vụ chính **không** chuyển nguyên cây `/var/data` chứa dữ liệu mọi tenant vào worker. Sau khi job chạy, parent kiểm tra kích thước, nội dung, MIME/type và quyền truy cập của output trước khi đưa kết quả vào dữ liệu thật.
+The main service **does not** pass the entire `/var/data` tree containing all tenants' data into the worker. After the job finishes, the parent validates the output's size, contents, MIME/type, and permissions before admitting the result into real data.
 
-## 10. Cần kiểm soát quyền nghiệp vụ dù đã dùng container
+## 10. Business Authorization Is Still Needed Even with Containers
 
-Một số rủi ro không thể chỉ giải bằng kernel sandbox:
+Some risks cannot be solved solely by a kernel sandbox:
 
-- **SQL injection** trong API được worker gọi có thể truy cập dữ liệu vượt tenant.
-- **Thiếu kiểm tra authorization** có thể cho một user dùng endpoint truy cập tài liệu người khác.
-- **SSRF** qua backend proxy có network rộng dù worker không có network trực tiếp.
-- **Logic bug** trong application có thể ghi sai dữ liệu dù tất cả process chạy non-root.
-- **Credential reuse** giữa tenant cho phép worker gọi API hợp lệ nhưng vượt phạm vi.
+- **SQL injection** in an API called by the worker can access data across tenants.
+- **Missing authorization checks** can let a user call an endpoint to read another user's documents.
+- **SSRF** through a backend proxy with broad network access even though the worker has no direct network.
+- **Logic bugs** in the application can corrupt data even when all processes run non-root.
+- **Credential reuse** across tenants lets a worker call valid APIs out of scope.
 
-Do đó, chuyển policy Java cũ sang OS phải đi cùng:
+Therefore, migrating legacy Java policies to the OS must be paired with:
 
-1. Xác thực caller và service identity.
-2. Authorization tường minh theo tenant/resource/action.
-3. Input/output validation theo schema.
-4. Egress filtering, deny metadata endpoints và chỉ cấp API destinations bắt buộc.
-5. Token scope ngắn hạn, rate limits, audit và anomaly detection.
-6. Test phá ranh giới từ góc nhìn một plugin hoặc người dùng có quyền tối thiểu.
+1. Caller and service identity authentication.
+2. Explicit authorization by tenant/resource/action.
+3. Schema-based input/output validation.
+4. Egress filtering, denying metadata endpoints, and allowing only mandatory API destinations.
+5. Short-lived token scopes, rate limits, auditing, and anomaly detection.
+6. Breakout testing from the perspective of a plugin or least-privilege user.
 
-**OS sandbox không thay việc viết đúng code bảo mật; app authorization cũng không thay OS sandbox.** Hai lớp phối hợp theo defense-in-depth.
+**An OS sandbox does not replace writing secure code; application authorization does not replace an OS sandbox.** Both layers work together in defense-in-depth.
 
-## 11. Kiểm toán cấu hình Security Manager cũ
+## 11. Auditing Legacy Security Manager Configurations
 
-Các trường hợp cần tìm trong code và deployment:
+Cases to look for in code and deployments:
 
-| Dấu hiệu | Nguy cơ trong JDK 24+ | Hướng xử lý |
+| Indicator | Risk in JDK 24+ | Remediation |
 | --- | --- | --- |
-| `-Djava.security.manager=allow/default` | **JVM lỗi ngay khi startup** | Xóa flag và thay kiến trúc |
-| `-Djava.security.manager=com.vendor.Manager` | **JVM lỗi startup** | Gỡ manager, phân tích chức năng quyền mà nó từng áp |
-| `System.setSecurityManager(...)` | `UnsupportedOperationException` | Bỏ call, không dùng custom Manager |
-| `System.getSecurityManager()!=null` | Luôn **false** | Không dùng làm điều kiện quyết định bảo vệ dữ liệu |
-| `AccessController.doPrivileged` | Không tạo thêm quyền hoặc sandbox | Nâng thư viện, bỏ wrapper obsolete |
-| `Policy.setPolicy`, `java.security.policy` | Không còn tác dụng hoặc ném lỗi | Tách chính sách sang OS và application |
-| `checkPermission`/custom `ProtectionDomain` | Có thể **luôn từ chối** hoặc không làm nhiệm vụ như cũ | Viết lại permission model bằng authZ/OS |
-| `SecurityException` chỉ dùng làm “permission denied” | Các APIs khác có thể không còn ném lỗi đó vì Security Manager | Test denial thực tế ở OS/application |
-| RMI remote class downloading | Cơ chế mặc định đã bị xóa | Chuyển sang triển khai artifact đã xác minh, không tự tải code lạ |
-| Java sandbox cho script/tenant | Không còn ranh giới trong JVM | Worker process/container/VM có quyền riêng |
+| `-Djava.security.manager=allow/default` | **JVM errors immediately at startup** | Remove flag and change architecture |
+| `-Djava.security.manager=com.vendor.Manager` | **JVM startup error** | Remove manager, analyze the permission logic it enforced |
+| `System.setSecurityManager(...)` | `UnsupportedOperationException` | Remove call; do not use a custom Manager |
+| `System.getSecurityManager()!=null` | Always **false** | Do not use as a condition governing data protection |
+| `AccessController.doPrivileged` | Creates no extra permissions or sandbox | Upgrade libraries, remove obsolete wrappers |
+| `Policy.setPolicy`, `java.security.policy` | No longer effective or throws error | Split policies into OS and application layers |
+| `checkPermission`/custom `ProtectionDomain` | May **always deny** or no longer perform prior role | Rewrite permission model via authZ/OS |
+| `SecurityException` used solely as “permission denied” | Other APIs may no longer throw it via Security Manager | Test actual denials at OS/application levels |
+| RMI remote class downloading | Default mechanism was removed | Move to deploying verified artifacts; never auto-load unknown code |
+| Java sandbox for scripts/tenants | No boundary left inside the JVM | Separate worker process/container/VM with distinct privileges |
 
-### 11.1. Tìm trong cấu hình thực tế, không chỉ mã nguồn
+### 11.1. Search actual configs, not only source code
 
-Trong repo **do đội sở hữu**, tìm các literal:
+In a repository **owned by your team**, search for literals:
 
 ```bash
 grep -R -n -E 'java\.security\.manager|java\.security\.policy|SecurityManager|AccessController|Policy\.setPolicy' \
   ./src ./scripts ./deploy
 ```
 
-Các đường `./src`, `./scripts`, `./deploy` là **ví dụ**, cần chỉnh theo repo thật. Trên Windows/PowerShell có thể dùng `Select-String`. Đồng thời kiểm tra Helm values, Dockerfile, Kubernetes manifests, systemd units, IDE launcher, Maven/Gradle test JVM arguments, `JAVA_TOOL_OPTIONS` và `JDK_JAVA_OPTIONS`.
+The paths `./src`, `./scripts`, `./deploy` are **examples** and must match your actual repository. On Windows/PowerShell, `Select-String` can be used. Also inspect Helm values, Dockerfiles, Kubernetes manifests, systemd units, IDE launchers, Maven/Gradle test JVM arguments, `JAVA_TOOL_OPTIONS`, and `JDK_JAVA_OPTIONS`.
 
-**Không ghi dump toàn bộ environment** của production vào log chỉ để tìm option; nó có thể chứa token/credentials. Chỉ đọc và báo những key/config entries liên quan.
+**Do not dump the entire production environment** to logs just to hunt for options; it may contain tokens/credentials. Only read and report relevant keys/config entries.
 
-### 11.2. Tìm API deprecated bằng `jdeprscan`
+### 11.2. Finding deprecated APIs with `jdeprscan`
 
-Trong môi trường có JDK 24:
+In an environment with JDK 24:
 
 ```bash
-# Quét ứng dụng/JAR được quyền phân tích, tìm Java SE API for removal.
+# Scan an application/JAR you are authorized to analyze for Java SE APIs marked for removal.
 jdeprscan --for-removal --release 24 app.jar
 
-# Nếu phụ thuộc chưa có trong classpath phân tích:
+# If dependencies are not yet on the analysis classpath:
 jdeprscan --for-removal --release 24 \
           --class-path "lib/*" app.jar
 ```
 
-`jdeprscan` là **static scanner**: tìm reference trực tiếp trong bytecode; không bảo đảm phát hiện reflection, code generation, JAR lồng trong fat JAR hoặc plugin chỉ tải runtime. Lời khuyên của Oracle còn nêu có thể chạy `jdeprscan` trên JDK 17–23 để khảo sát lịch sử, nhưng hướng nâng cấp hiện tại vẫn phải thử trực tiếp trên **JDK 24+** và source/dependencies mới.
+`jdeprscan` is a **static scanner**: it finds direct bytecode references and cannot guarantee detecting reflection, code generation, JARs nested inside fat JARs, or runtime-loaded plugins. Oracle advice also notes `jdeprscan` can run on JDK 17–23 for historical surveying, but current upgrade paths still must test directly on **JDK 24+** and updated source/dependencies.
 
-Không dùng `jdeprscan` như permission enforcer; nó chỉ cung cấp thông tin để sửa code. Nếu thấy `SecurityManager` trong một thư viện được duy trì, tìm bản đã loại bỏ phụ thuộc vào API đó; tránh thay thế bằng reflection hoặc các mẹo cấu hình để “khôi phục” sandbox.
+Do not treat `jdeprscan` as a permission enforcer; it only informs code fixes. If `SecurityManager` appears in a maintained library, look for a release that dropped the dependency; avoid using reflection or config tricks to “restore” the sandbox.
 
-## 12. Kiểm thử âm tính: làm sao biết ranh giới thực sự cưỡng chế quyền?
+## 12. Negative Testing: How Do You Know the Boundary Actually Enforces Rights?
 
-**Một dịch vụ vẫn chạy không có nghĩa sandbox an toàn.** Phải thực hiện các kiểm thử **bị từ chối** trong môi trường thử nghiệm, có scope và tài nguyên giả lập.
+**A service still running does not mean the sandbox is secure.** You must execute **denial** tests in a test environment with scoped, simulated resources.
 
-| Test | Kỳ vọng nếu policy đúng | Cần quan sát |
+| Test | Expected if policy is correct | What to observe |
 | --- | --- | --- |
-| Worker đọc file ngoài input mount | Permission denied / file không tồn tại trong namespace | Exit status và audit OS |
-| Worker ghi root filesystem readonly | Ghi thất bại | Image layer không thay đổi |
-| Worker thử gọi Internet/metadata endpoint | Kết nối bị từ chối hoặc timeout theo chính sách | Egress logs, firewall/network policy |
-| Worker tạo quá nhiều threads/processes | Bị PIDs/cgroups limit | Container events, không ảnh hưởng host |
-| Worker dùng quá quota RAM | OOM/kill **trong sandbox** theo policy | Job failure, parent và cluster vẫn ổn |
-| Worker chạy vô hạn | Bị deadline/timeout kill | Không còn process tree/tài nguyên bị giữ |
-| Worker `System.exit(1)` | Chỉ worker dừng | Parent xử lý job failure, không dừng server |
-| Worker có token không đủ quyền | API/DB từ chối | Không có dữ liệu tenant khác bị lộ |
-| Worker thay input/output path ngoài allowlist | Bị validation/OS policy từ chối | Không có traversal/symlink escape |
-| Image/worker restart | Credentials được thu hồi/giới hạn thời gian | Không reuse token không đúng scope |
+| Worker reads file outside input mount | Permission denied / file does not exist in namespace | Exit status and OS audit |
+| Worker writes to read-only root filesystem | Write fails | Image layer unchanged |
+| Worker tries calling Internet/metadata endpoint | Connection refused or times out per policy | Egress logs, firewall/network policy |
+| Worker spawns excessive threads/processes | Hit by PIDs/cgroups limit | Container events; host unaffected |
+| Worker exceeds RAM quota | OOM/kill **inside sandbox** per policy | Job failure; parent and cluster stay healthy |
+| Worker loops forever | Killed by deadline/timeout | No lingering process tree/held resources |
+| Worker calls `System.exit(1)` | Only the worker stops | Parent handles job failure; server stays up |
+| Worker presents under-privileged token | API/DB rejects | No cross-tenant data leaked |
+| Worker alters input/output path outside allowlist | Rejected by validation/OS policy | No traversal/symlink escape |
+| Image/worker restart | Credentials revoked/time-bounded | Out-of-scope tokens cannot be reused |
 
-**Với container**, chạy các negative tests bằng đúng image, namespace, service account, Linux security context và network policy của production. Test theo yêu cầu từng tenant/job và cả trường hợp cấu hình fail-open.
+**For containers**, run negative tests using the exact production image, namespace, service account, Linux security context, and network policy. Test per-tenant/job requirements as well as fail-open misconfigurations.
 
-### 12.1. Các lỗi thiết kế dễ bỏ sót
+### 12.1. Design mistakes easily overlooked
 
-- Chỉ thử file permission bằng `Files.isReadable` — kết quả có thể thay đổi; phải kiểm tra thao tác thật trong namespace sandbox.
-- Dùng path normalization nhưng bỏ qua symlink/hardlink, race condition và mount behavior.
-- Chỉ kiểm tra container CPU/RAM metrics mà không đặt wall-clock deadline và process cleanup.
-- Chạy application bằng root trong container rồi tin `readOnlyRootFilesystem` là đủ.
-- Đặt deny-all NetworkPolicy trong YAML nhưng **cluster CNI không triển khai network enforcement**.
-- Dùng same UID và mount secrets của parent vào worker rồi gọi đó là sandbox.
-- Chỉ test `java --version` của worker mà không test code paths liên quan filesystem/network.
-- Giữ một “bản JDK cũ có Security Manager” vô thời hạn thay vì xây isolation mới.
+- Testing file permissions only via `Files.isReadable` — results can differ; test actual operations inside the sandbox namespace.
+- Relying on path normalization while ignoring symlinks/hardlinks, race conditions, and mount behavior.
+- Monitoring only container CPU/RAM metrics without setting wall-clock deadlines and process cleanup.
+- Running the application as root in the container and trusting `readOnlyRootFilesystem` is enough.
+- Defining a deny-all `NetworkPolicy` in YAML when **the cluster CNI does not enforce network policies**.
+- Using the same UID and mounting parent secrets into the worker while calling it a sandbox.
+- Testing only `java --version` in the worker without testing filesystem/network code paths.
+- Keeping an “old JDK with Security Manager” indefinitely instead of building new isolation.
 
-## 13. Lộ trình migration theo từng giai đoạn
+## 13. Phased Migration Roadmap
 
-### Giai đoạn A — Inventory và xác định threat model
+### Phase A — Inventory and threat-model definition
 
-1. Xác định những phần mềm chạy **không cùng mức tin cậy**: plugins, uploaded scripts, templates, tenant code, build jobs, tài liệu xử lý bởi native libraries.
-2. Rà flag cũ, Java policy files, `System.setSecurityManager`, `AccessController` và custom security hooks.
-3. Phân loại từng permission cũ theo **file/network/process/secret/authZ/resources**.
-4. Xác định tài sản, data classification, user/tenant trust và rủi ro khi worker bị chiếm quyền.
+1. Identify software running at **different trust levels**: plugins, uploaded scripts, templates, tenant code, build jobs, documents processed by native libraries.
+2. Audit legacy flags, Java policy files, `System.setSecurityManager`, `AccessController`, and custom security hooks.
+3. Categorize each legacy permission into **file/network/process/secret/authZ/resources**.
+4. Identify assets, data classification, user/tenant trust, and compromise impact if a worker is taken over.
 
-### Giai đoạn B — Thiết kế boundary và enforcement
+### Phase B — Boundary and enforcement design
 
-1. Đưa code không tin cậy sang worker process, container hoặc VM theo threat model.
-2. Cấp **OS user/service account riêng**, mounts cần thiết và credentials tối thiểu.
-3. Chặn network egress mặc định, mở rõ endpoints thật sự cần; bảo vệ metadata/management plane.
-4. Áp limits về CPU/RAM/PIDs/disk/time; thiết kế deadline/kill/retry có kiểm soát.
-5. Tạo protocol IPC rõ schema, xác thực, audit và result validation.
-6. Chỉ giữ JDK/security providers đang được vendor vá bảo mật.
+1. Move untrusted code into a worker process, container, or VM per the threat model.
+2. Provision **dedicated OS users/service accounts**, required mounts, and minimal credentials.
+3. Deny network egress by default, explicitly opening only truly needed endpoints; protect metadata/management planes.
+4. Apply CPU/RAM/PIDs/disk/time limits; design controlled deadlines/kills/retries.
+5. Define an IPC protocol with clear schemas, authentication, auditing, and result validation.
+6. Retain only JDKs/security providers receiving vendor security patches.
 
-### Giai đoạn C — Chuyển đổi và kiểm thử
+### Phase C — Migration and verification
 
-1. Bỏ JVM flags bật Security Manager gây lỗi khởi động.
-2. Thay custom permission checks bằng **application authorization** và **OS policies**.
-3. Nâng các thư viện còn phụ thuộc vào `SecurityManager`, `Policy`, `AccessController`.
-4. Thử sandbox trên JDK 24+ và cả bản JDK đích mới hơn; không cần preview flags.
-5. Thực hiện negative tests về filesystem, network, subprocess, creds, quota, exit và replay.
-6. Benchmark cost của process/container startup, IPC, memory, CPU, concurrency và p95/p99; điều chỉnh pool và limits nếu cần.
+1. Remove Security Manager-enabling JVM flags that cause startup errors.
+2. Replace custom permission checks with **application authorization** and **OS policies**.
+3. Upgrade libraries that still depend on `SecurityManager`, `Policy`, and `AccessController`.
+4. Test the sandbox on JDK 24+ as well as newer target JDKs; no preview flags needed.
+5. Execute negative tests for filesystem, network, subprocesses, credentials, quotas, exit, and replay.
+6. Benchmark process/container startup, IPC, memory, CPU, concurrency, and p95/p99 costs; adjust pools and limits as needed.
 
-### Giai đoạn D — Release và vận hành
+### Phase D — Release and operations
 
-1. Deploy canary với audit/alert cho deny events và unusual egress.
-2. Quan sát timeout, OOM, container restarts, policy violations và kết quả nghiệp vụ.
-3. Pin/scan image, xoay credentials, cập nhật kernel/container runtime/JDK định kỳ.
-4. Không tự động retry vô hạn job không tin cậy; xử lý duplicate/replay và idempotency.
-5. Đảm bảo có kill switch, rollback và playbook xử lý sandbox breakout hoặc leaked token.
+1. Deploy canary with audits/alerts for deny events and unusual egress.
+2. Monitor timeouts, OOMs, container restarts, policy violations, and business results.
+3. Pin/scan images, rotate credentials, and update kernels/container runtimes/JDKs regularly.
+4. Never infinitely auto-retry untrusted jobs; handle duplicates/replay and idempotency.
+5. Ensure kill switches, rollbacks, and playbooks exist for sandbox breakouts or leaked tokens.
 
-## 14. Những quan niệm sai thường gặp
+## 14. Common Misconceptions
 
-| Quan niệm | Vì sao sai | Cách làm đúng |
+| Misconception | Why it is wrong | Proper practice |
 | --- | --- | --- |
-| “JDK 24 chỉ cảnh báo Security Manager, vẫn bật `allow` được.” | JEP 486 **từ chối VM startup** khi cố bật | Gỡ flag và migrate isolation |
-| “`java.policy` vẫn chặn quyền nếu đặt đúng đường dẫn.” | Policy cũ bị vô hiệu và file hệ thống bị xóa | OS filesystem permissions + sandbox |
-| “JDK 27 đã loại sạch class `SecurityManager`.” | API vẫn deprecated for removal theo docs, nhưng **không hoạt động** | Không viết code mới dùng API này |
-| “`System.getSecurityManager()==null` chứng minh app an toàn.” | Nó **luôn null** | Test OS/worker isolation thực tế |
-| “Bọc thao tác trong `doPrivileged` sẽ giới hạn quyền của plugin.” | Chỉ thực hiện action; không cưỡng chế policy | Chuyển sang boundary được OS áp quyền |
-| “ClassLoader riêng là đủ để sandbox code từ Internet.” | Cùng UID/process/secrets, không cô lập OS | Worker process/container/VM riêng |
-| “ProcessBuilder tạo sandbox hoàn chỉnh.” | Child mặc định dùng user/env/capability của parent | Dùng identity riêng và enforcement OS |
-| “Container mặc định không có network.” | Nhiều runtime cho outbound network theo mặc định | Egress deny/allowlist có kiểm chứng |
-| “Một NetworkPolicy deny-all luôn hoạt động trên mọi cluster.” | Phụ thuộc CNI và các policies khác có thể bổ sung allow | Kiểm tra enforcement thực tế |
-| “`--read-only` chặn worker đọc secrets.” | Read-only chặn ghi, không chặn **đọc** secrets đã mount | Không đưa secrets vào worker hoặc dùng ACL riêng |
-| “Bật `--privileged` giúp FFM/Java chạy tương thích hơn.” | Mở rộng khả năng tấn công, không phải giải pháp chuẩn | Cấp đúng permissions cần thiết, dùng JDK và API được hỗ trợ |
-| “OS quotas sẽ tự giải quyết authZ giữa tenants.” | Cgroups giới hạn tài nguyên, không kiểm tra quyền nghiệp vụ | Ràng buộc tenant/identity tại API và DB |
-| “VM là tuyệt đối an toàn.” | VM vẫn có lỗ hổng và cấu hình yếu | Hardening guest/hypervisor, patching, test |
+| “JDK 24 only warns about Security Manager; `allow` still works.” | JEP 486 **rejects VM startup** when attempting to enable | Remove flag and migrate isolation |
+| “`java.policy` still blocks permissions if placed at the right path.” | Legacy policy is disabled and the system file was removed | OS filesystem permissions + sandbox |
+| “JDK 27 completely deleted the `SecurityManager` class.” | APIs remain deprecated for removal per docs, yet **non-functional** | Do not write new code using these APIs |
+| “`System.getSecurityManager()==null` proves the app is safe.” | It is **always null** | Test real OS/worker isolation |
+| “Wrapping operations in `doPrivileged` restricts plugin privileges.” | Simply executes the action; enforces no policy | Move to OS-enforced boundaries |
+| “A separate `ClassLoader` suffices to sandbox code from the Internet.” | Shares UID/process/secrets; no OS isolation | Separate worker process/container/VM |
+| “`ProcessBuilder` creates a complete sandbox.” | Child inherits parent's user/env/capabilities by default | Use separate identity and OS enforcement |
+| “Containers have no network by default.” | Many runtimes permit outbound networking by default | Verified egress deny/allowlist |
+| “A deny-all `NetworkPolicy` always works on every cluster.” | Depends on CNI and other policies that may add allow rules | Test actual enforcement |
+| “`--read-only` prevents the worker from reading secrets.” | Read-only blocks writes, not **reading** mounted secrets | Do not mount secrets into workers or use separate ACLs |
+| “Enabling `--privileged` helps FFM/Java run more compatibly.” | Expands attack capabilities, not a standard solution | Grant exact needed permissions; use supported JDKs and APIs |
+| “OS quotas automatically solve authZ between tenants.” | Cgroups cap resources; they do not check business rights | Enforce tenant/identity at API and DB layers |
+| “VMs are completely immune.” | VMs can still have vulnerabilities and weak configs | Harden guest/hypervisor, patch, test |
 
-## 15. Bài tập và tình huống thực tế
+## 15. Exercises and Practical Scenarios
 
-**Bài 1 — trạng thái JDK 24.** Nêu kết quả khi chạy `java -Djava.security.manager=allow -version`, gọi `System.getSecurityManager()` và `System.setSecurityManager(...)`. Vì sao không thể “giữ một policy file cũ rồi bật lại sau”?
+**Exercise 1 — JDK 24 status.** State the result of running `java -Djava.security.manager=allow -version`, calling `System.getSecurityManager()`, and calling `System.setSecurityManager(...)`. Why can't you “keep an old policy file and re-enable it later”?
 
-**Bài 2 — chuyển file permission.** Trước đây một plugin chỉ được đọc `/data/tenant-A/in`. Vẽ mô hình worker process dưới UID riêng, read-only mount input và output directory; thử truy cập `/data/tenant-B` phải thất bại.
+**Exercise 2 — Translating file permissions.** Previously a plugin could read only `/data/tenant-A/in`. Sketch a worker process model under a separate UID with read-only input mount and an output directory; attempting to access `/data/tenant-B` must fail.
 
-**Bài 3 — process không phải sandbox.** Chạy `WorkerProcessDemo` và giải thích điểm nào được tách (PID/vòng đời), điểm nào chưa được tách (UID/env/network/filesystem). Đề xuất cách chạy worker trong container có chính sách quyền riêng.
+**Exercise 3 — A process is not a sandbox.** Run `WorkerProcessDemo` and explain what is separated (PID/lifecycle) vs. what is not separated (UID/env/network/filesystem). Propose how to run the worker inside a container with dedicated privilege policies.
 
-**Bài 4 — Docker hardening.** Phân tích từng cờ của ví dụ Docker. Khi bỏ `--network none`, `--cap-drop=ALL` hoặc `--read-only`, những rủi ro nào xuất hiện? Kiểm tra ứng dụng có chạy được với scratch tmpfs và `-Xmx` hợp lý không.
+**Exercise 4 — Docker hardening.** Analyze every flag in the Docker example. If you drop `--network none`, `--cap-drop=ALL`, or `--read-only`, what risks emerge? Verify whether the app runs with scratch tmpfs and an appropriate `-Xmx`.
 
-**Bài 5 — Kubernetes.** Áp mô hình `Job` ở mục 8 và `NetworkPolicy` cho một workload giả lập; xác nhận CNI thực thi egress deny, ServiceAccount token không được mount, quyền non-root và read-only FS có hiệu lực.
+**Exercise 5 — Kubernetes.** Apply the `Job` model in section 8 and `NetworkPolicy` to a mock workload; verify CNI enforces egress deny, the ServiceAccount token is not mounted, and non-root and read-only FS are effective.
 
-**Bài 6 — bảo vệ secrets.** Một worker chạy non-root nhưng nhận nguyên `AWS_SECRET_ACCESS_KEY` và database admin credential của parent. Hệ thống đã cách ly đủ chưa? Đề xuất token scope/TTL và API broker riêng.
+**Exercise 6 — Protecting secrets.** A worker runs non-root yet receives the parent's full `AWS_SECRET_ACCESS_KEY` and database admin credentials. Is the system sufficiently isolated? Propose token scoping/TTL and a separate API broker.
 
-**Bài 7 — xử lý file kết quả.** Worker không tin cậy tạo một file JSON và trả path cho parent. Vì sao parent phải validate file bytes/schema/size và chống symlink/path traversal/TOCTOU thay vì mở path tùy ý?
+**Exercise 7 — Handling output files.** An untrusted worker writes a JSON file and returns its path to the parent. Why must the parent validate file bytes/schema/size and defend against symlinks/path traversal/TOCTOU rather than opening arbitrary paths?
 
-**Bài 8 — xác thực nghiệp vụ.** Một user gọi API yêu cầu worker xử lý hóa đơn của tenant khác. Container của worker được cấu hình rất chặt; còn thiếu kiểm tra nào ở gateway và data service?
+**Exercise 8 — Business authentication/authorization.** A user calls an API asking a worker to process another tenant's invoice. The worker's container is tightly locked down; what checks are still missing at the gateway and data service?
 
-**Bài 9 — scanner.** Dùng `jdeprscan --for-removal --release 24` trên JAR của chính ứng dụng, kết hợp quét launch scripts/dependency. Phân loại phần nào phải sửa ở source, phần nào phải đổi kiến trúc runtime.
+**Exercise 9 — Scanner.** Run `jdeprscan --for-removal --release 24` on your own application's JAR, combined with scanning launch scripts/dependencies. Classify what requires source edits vs. runtime architecture changes.
 
-**Bài 10 — chọn VM/microVM.** Một nền tảng cho hàng nghìn người dùng tải code Java bất kỳ để chấm bài. Vì sao không nên dùng chung JVM/classloader? Xây mô hình chạy trên worker có quota, OS/VM isolation, network restrictions, audit và cleanup.
+**Exercise 10 — Choosing VM/microVM.** A grading platform lets thousands of users upload arbitrary Java code to run. Why shouldn't you share a JVM/classloader? Design an execution model using quota-enforced workers, OS/VM isolation, network restrictions, auditing, and cleanup.
 
-## 16. Nguồn tham khảo chính thức, còn áp dụng
+## 16. Official and Currently Applicable References
 
-1. [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): quyết định vô hiệu hóa Security Manager từ JDK 24, mục tiêu và các thay đổi API.
-2. [Oracle JDK 24 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/24/security/security-manager-is-permanently-disabled.html): bảng hành vi `System`, `AccessController`, `Policy`, lệnh startup lỗi, tình huống migration và cách ly process/container/VM.
-3. [Oracle JDK 27 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html): đối chiếu trạng thái vẫn không thể bật trên JDK mới; API còn deprecated for removal.
-4. [OpenJDK JEP 411 — Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411): ngữ cảnh lịch sử để hiểu mục tiêu migration; không dùng làm hướng dẫn bật legacy sandbox.
-5. [Oracle JDK 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): xác nhận no replacement API và hướng chuyển khỏi Security Manager.
-6. [Oracle JDK 24 — `jdeprscan` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html): quét static references tới APIs deprecated for removal.
-7. [Docker CLI — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): các flags về user, root FS read-only, capabilities, security options, network và resource limits.
-8. [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): yêu cầu Restricted cho non-root, capabilities, seccomp và privilege escalation.
-9. [Kubernetes — Configure a Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/): `runAsNonRoot`, `allowPrivilegeEscalation`, `readOnlyRootFilesystem` và OS security controls.
-10. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): egress/ingress deny, yêu cầu CNI hỗ trợ, policies cộng dồn và giới hạn DNS.
-11. [Kubernetes — Linux Kernel Security Constraints](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/): capabilities, seccomp, user namespaces và process privileges.
-12. [OWASP — Kubernetes Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html): hướng dẫn hardening, admission và defense-in-depth.
+1. [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): decision to disable the Security Manager as of JDK 24, goals, and API changes.
+2. [Oracle JDK 24 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/24/security/security-manager-is-permanently-disabled.html): behavior tables for `System`, `AccessController`, `Policy`, startup errors, migration scenarios, and process/container/VM isolation.
+3. [Oracle JDK 27 — The Security Manager Is Permanently Disabled](https://docs.oracle.com/en/java/javase/27/security/security-manager-is-permanently-disabled.html): cross-reference confirming it remains impossible to enable on newer JDKs; APIs remain deprecated for removal.
+4. [OpenJDK JEP 411 — Deprecate the Security Manager for Removal](https://openjdk.org/jeps/411): historical context for understanding migration goals; do not use as instructions to enable a legacy sandbox.
+5. [Oracle JDK 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): confirms no replacement API and guidance for moving away from Security Manager.
+6. [Oracle JDK 24 — `jdeprscan` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html): scanning static references to APIs deprecated for removal.
+7. [Docker CLI — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): flags for user, read-only root FS, capabilities, security options, networking, and resource limits.
+8. [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): Restricted requirements for non-root, capabilities, seccomp, and privilege escalation.
+9. [Kubernetes — Configure a Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/): `runAsNonRoot`, `allowPrivilegeEscalation`, `readOnlyRootFilesystem`, and OS security controls.
+10. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): egress/ingress deny, CNI support requirements, additive policies, and DNS considerations.
+11. [Kubernetes — Linux Kernel Security Constraints](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/): capabilities, seccomp, user namespaces, and process privileges.
+12. [OWASP — Kubernetes Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html): hardening, admission, and defense-in-depth guidance.
 
-**Ghi nhớ:** kể từ **JDK 24**, **Security Manager không còn là sandbox** và không thể bật lại bằng cờ hoặc code. Muốn plugin/code không tin cậy có quyền thấp hơn ứng dụng chính, hãy tách nó thành **worker process với identity riêng**, dùng **container và chính sách kernel/OS** để hạn chế filesystem, network, syscalls, secrets và resources; nếu threat model đòi bảo vệ đa tenant mạnh hơn, cân nhắc **VM/microVM**. Sau đó áp **authorization nghiệp vụ, audit, test từ chối truy cập và bản vá vận hành**. Đây là những kiểm soát thực thi có thể kiểm chứng trên JDK 24–27, thay vì dựa trên `java.policy` hoặc permission checks đã lỗi thời.
+> **Remember:** since **JDK 24**, the **Security Manager is no longer a sandbox** and cannot be re-enabled by flags or code. To give untrusted plugins/code lower privileges than the main application, isolate them into a **worker process with a separate identity**, use **containers and kernel/OS policies** to restrict filesystem, network, syscalls, secrets, and resources; if the threat model demands stronger multi-tenant protection, consider **VMs/microVMs**. Then enforce **business authorization, auditing, denial testing, and operational patching**. These are enforceable controls verifiable on JDK 24–27, rather than relying on `java.policy` or obsolete permission checks.

@@ -1,50 +1,50 @@
-# Thay API preview cũ bằng hợp đồng API hiện hành đã chọn
+# Replacing Old Preview APIs with Chosen Current API Contracts
 
-Khi nâng cấp Java, không thể chỉ đổi JDK rồi kỳ vọng mã dùng preview hoặc incubator API sẽ tiếp tục biên dịch và chạy. Preview API có thể đổi chữ ký, ngữ nghĩa hoặc bị rút; incubator API được cung cấp qua module riêng và cũng có thể thay đổi hoặc bị loại bỏ. Cách migration an toàn là xác định vòng đời của từng JEP, chọn API final phù hợp với JDK đích, chuyển đổi ngữ nghĩa, cập nhật module/dependency và kiểm tra lại trên chính runtime sẽ triển khai.
+When upgrading Java, you cannot simply swap the JDK and expect code using preview or incubator APIs to continue compiling and running. Preview APIs can change signatures, semantics, or be withdrawn; incubator APIs are delivered in separate modules and can also change or be removed. The safe migration path is to determine each JEP's lifecycle, select the appropriate final API for the target JDK, adapt semantics, update modules/dependencies, and re-verify on the exact deployment runtime.
 
-Phạm vi bài này là quy trình nâng cấp các hướng cải tiến quanh Java 23 còn có giá trị trên JDK 27. Một số API đã final ở JDK mới hơn Java 23; một số vẫn đang preview/incubator trên JDK 27; một số đã bị rút. Trạng thái được xác định theo tài liệu JDK 27, không suy luận từ tên JEP hoặc từ việc một JEP đã được tích hợp vào một bản JDK.
+The scope of this lesson is the upgrade process for Java 23–era improvements that remain relevant on JDK 27. Some APIs became final in JDKs newer than Java 23; some remain preview/incubator on JDK 27; some were withdrawn. Status is determined from JDK 27 documentation, not inferred from a JEP title or from the fact that a JEP was integrated into a JDK build.
 
-## 1. Phân biệt vòng đời JEP và trạng thái API
+## 1. Distinguishing JEP Lifecycle and API Status
 
-JEP (JDK Enhancement Proposal) mô tả một thay đổi được đề xuất cho JDK. JEP giúp theo dõi thiết kế, mục tiêu và lịch sử, nhưng chỉ đọc tiêu đề hoặc trạng thái của JEP chưa đủ để kết luận API có ổn định hay không. Cần kiểm tra cả release notes và API specification của JDK mục tiêu.
+A JEP (JDK Enhancement Proposal) describes a proposed change to the JDK. JEPs help track design, goals, and history, but reading only the title or status of a JEP is insufficient to conclude an API is stable. You must check both the release notes and API specification of the target JDK.
 
-| Trạng thái | Ý nghĩa khi migration | Cách quyết định |
+| Status | Meaning During Migration | How to Decide |
 | --- | --- | --- |
-| **Final / permanent** | Được đưa vào Java SE hoặc JDK API ổn định; API có thể tiếp tục được mở rộng nhưng không còn là preview/incubator | Dùng hợp đồng của release final; biên dịch theo baseline đích và bỏ cờ preview nếu không còn preview khác |
-| **Preview** | Được triển khai đầy đủ trong một release để lấy phản hồi, nhưng có thể thay đổi hoặc bị rút | Chỉ dùng khi chấp nhận rủi ro; cần `--enable-preview` khi biên dịch và chạy đúng release đó |
-| **Incubator** | API thử nghiệm thường được đặt trong module `jdk.incubator.*`; có thể thay đổi hoặc bị loại bỏ | Cần thêm module khi biên dịch/chạy; giữ API sau một ranh giới nội bộ và chuẩn bị phương án thay thế |
-| **Withdrawn** | Đề xuất đã bị rút, không được phát hành như tính năng của release dự kiến | Xóa cách dùng preview đó và thiết kế lại bằng API ổn định hoặc thư viện phù hợp |
-| **Deprecated / for removal** | API vẫn tồn tại nhưng được khuyến nghị ngừng dùng hoặc dự kiến loại bỏ | Chuyển sang API thay thế được tài liệu chỉ định; không nhầm trạng thái này với preview |
+| **Final / permanent** | Incorporated into stable Java SE or JDK APIs; the API may continue to evolve but is no longer preview/incubator | Use the final release's contract; compile against the target baseline and drop preview flags if no other preview remains |
+| **Preview** | Fully implemented in a release for feedback, but subject to change or withdrawal | Use only when accepting risk; requires `--enable-preview` when compiling and running that exact release |
+| **Incubator** | Experimental API typically placed in a `jdk.incubator.*` module; subject to change or removal | Requires adding the module at compile/run time; keep behind an internal boundary and prepare an alternative |
+| **Withdrawn** | Proposal withdrawn, not shipped as a feature of the planned release | Remove that preview usage and redesign with a stable API or suitable library |
+| **Deprecated / for removal** | API still exists but is recommended against or scheduled for removal | Migrate to the replacement API specified in documentation; do not confuse this status with preview |
 
-Một JEP có thể được giao vào một JDK nhưng tính năng vẫn là preview. Ví dụ Structured Concurrency trong JDK 27 là preview lần thứ bảy; việc JEP 533 có trong JDK 27 không biến API đó thành final. Tương tự, Vector API trong JDK 27 vẫn là incubator lần thứ mười hai.
+A JEP may be delivered into a JDK while the feature remains preview. For instance, Structured Concurrency in JDK 27 is Seventh Preview; JEP 533 being in JDK 27 does not make that API final. Similarly, the Vector API in JDK 27 remains Twelfth Incubator.
 
-## 2. Xác định đúng trạng thái trên JDK 27
+## 2. Confirming Exact Status on JDK 27
 
-Trước khi sửa mã, lập bảng kiểm kê cho từng API đang dùng. Những ví dụ sau là các mốc quan trọng của nhóm tính năng được giới thiệu hoặc phát triển quanh Java 23:
+Before modifying code, build an inventory table for each API in use. The following examples mark key milestones for features introduced or developed around Java 23:
 
-| Tính năng | Lịch sử liên quan | Trạng thái trên JDK 27 | Hướng migration |
+| Feature | Relevant History | Status on JDK 27 | Migration Direction |
 | --- | --- | --- | --- |
-| Class-File API | Preview JDK 22 (JEP 457), preview lần hai JDK 23 (JEP 466), final JDK 24 (JEP 484) | Final, package `java.lang.classfile`, `Since: 24` | Chuyển sang API final; bỏ `--enable-preview` nếu không còn preview khác |
-| Stream Gatherers | Preview JDK 22 (JEP 461), preview lần hai JDK 23 (JEP 473), final JDK 24 (JEP 485) | Final, `java.util.stream.Gatherer` và `Gatherers`, `Since: 24` | Chuyển sang API final; bỏ preview flag nếu không còn preview khác |
-| Scoped Values | Trải qua các vòng preview trước Java 25; final Java 25 (JEP 506) | Final, `java.lang.ScopedValue`, `Since: 25` | Dùng API final; đánh giá lại ngữ nghĩa trước khi thay `ThreadLocal` |
-| Foreign Function & Memory API | Các vòng incubator/preview trước Java 22; final Java 22 (JEP 454) | Final, `java.lang.foreign`, `Since: 22` | Dùng `Arena`, `MemorySegment`, `Linker`; vẫn cấp native access cho restricted methods |
-| Structured Concurrency | Preview nhiều lần; JDK 27 là preview lần thứ bảy (JEP 533) | Vẫn là preview API | Giữ `--enable-preview` trên đúng JDK 27 hoặc dùng `ExecutorService`/`CompletableFuture` ổn định |
-| Vector API | Incubator qua nhiều release; JDK 27 là incubator lần thứ mười hai (JEP 537) | Vẫn là incubator module `jdk.incubator.vector` | Giữ module flag và cô lập dependency, hoặc dùng scalar Java/giải pháp khác |
-| Primitive Types in Patterns | JDK 27 là preview lần thứ năm (JEP 532) | Vẫn là preview language feature | Chỉ dùng với preview flags của JDK 27; nếu cần mã ổn định, viết kiểm tra wrapper/unboxing tường minh |
-| Lazy Constants | JDK 27 là preview lần thứ ba (JEP 531) | Vẫn là preview API | Dùng `static final` hoặc initialization-on-demand holder nếu ngữ nghĩa phù hợp |
-| String Templates | Preview JDK 21 (JEP 430), preview lần hai JDK 22 (JEP 459); dự kiến preview lần ba JDK 23 nhưng đã bị rút | Không được đưa vào JDK 23; không có API String Template final trên JDK 27 | Dùng concatenation/formatting cho văn bản; dùng API tham số hóa như `PreparedStatement` cho SQL |
+| Class-File API | Preview JDK 22 (JEP 457), Second Preview JDK 23 (JEP 466), Final JDK 24 (JEP 484) | Final, package `java.lang.classfile`, `Since: 24` | Move to final API; drop `--enable-preview` if no other preview remains |
+| Stream Gatherers | Preview JDK 22 (JEP 461), Second Preview JDK 23 (JEP 473), Final JDK 24 (JEP 485) | Final, `java.util.stream.Gatherer` and `Gatherers`, `Since: 24` | Move to final API; drop preview flag if no other preview remains |
+| Scoped Values | Preview rounds before Java 25; Final Java 25 (JEP 506) | Final, `java.lang.ScopedValue`, `Since: 25` | Use final API; re-evaluate semantics before replacing `ThreadLocal` |
+| Foreign Function & Memory API | Incubator/preview rounds before Java 22; Final Java 22 (JEP 454) | Final, `java.lang.foreign`, `Since: 22` | Use `Arena`, `MemorySegment`, `Linker`; still grant native access for restricted methods |
+| Structured Concurrency | Multiple previews; JDK 27 is Seventh Preview (JEP 533) | Still a preview API | Keep `--enable-preview` on exact JDK 27 or use stable `ExecutorService`/`CompletableFuture` |
+| Vector API | Incubator across releases; JDK 27 is Twelfth Incubator (JEP 537) | Still incubator module `jdk.incubator.vector` | Keep module flag and isolate dependency, or use scalar Java/other solution |
+| Primitive Types in Patterns | JDK 27 is Fifth Preview (JEP 532) | Still a preview language feature | Use only with JDK 27 preview flags; for stable code, write explicit wrapper/unboxing checks |
+| Lazy Constants | JDK 27 is Third Preview (JEP 531) | Still a preview API | Use `static final` or initialization-on-demand holder if semantics fit |
+| String Templates | Preview JDK 21 (JEP 430), Second Preview JDK 22 (JEP 459); planned Third Preview JDK 23 but withdrawn | Not included in JDK 23; no final String Template API on JDK 27 | Use concatenation/formatting for text; use parameterized APIs such as `PreparedStatement` for SQL |
 
-Các mốc `Since:` trong JDK 27 API specification là bằng chứng hữu ích cho API final. Với preview, xem trang preview features và release notes của đúng JDK; với incubator, xem module summary và nhãn `Incubating Feature`. Không lấy trạng thái của một bản ad-hoc build hoặc một JDK khác làm trạng thái phát hành GA.
+`Since:` tags in the JDK 27 API specification are helpful evidence for final APIs. For previews, consult the preview features page and release notes of the exact JDK; for incubators, check the module summary and `Incubating Feature` label. Never treat the status of an ad-hoc build or a different JDK as the GA release status.
 
-## 3. Quy trình migration có thể lặp lại
+## 3. Repeatable Migration Process
 
-Thực hiện theo thứ tự sau cho từng nhóm API. Không sửa cờ build trước khi xác định code nào thực sự phụ thuộc vào cờ đó.
+Follow this sequence for each API group. Do not change build flags before identifying which code actually depends on those flags.
 
-### Bước 1: Chốt JDK đích và baseline hỗ trợ
+### Step 1: Lock the Target JDK and Support Baseline
 
-Ghi rõ JDK dùng để build, JDK dùng để test và phiên bản runtime thấp nhất mà sản phẩm phải hỗ trợ. API final ở JDK 24 vẫn không thể dùng nếu sản phẩm phải chạy trên JDK 21. Nếu cần hỗ trợ nhiều runtime, chọn API có mặt trong baseline thấp nhất hoặc tách implementation theo runtime.
+Record the JDK used to build, the JDK used to test, and the lowest runtime version the product must support. An API finalized in JDK 24 still cannot be used if the product must run on JDK 21. If multiple runtimes must be supported, choose APIs present in the lowest baseline or split implementations by runtime.
 
-Kiểm tra toolchain đang dùng:
+Check the active toolchain:
 
 ```bash
 java -version
@@ -52,76 +52,76 @@ javac -version
 mvn -version
 ```
 
-Với Gradle, kiểm tra cả Gradle JVM và Java toolchain. Build tool, compiler, test worker và tiến trình chạy ứng dụng có thể đang dùng các JDK khác nhau.
+With Gradle, check both the Gradle JVM and Java toolchain. The build tool, compiler, test worker, and application process may be using different JDKs.
 
-### Bước 2: Tìm toàn bộ nơi phụ thuộc vào preview/incubator
+### Step 2: Find Every Preview/Incubator Dependency
 
-Tìm trong source, module descriptor, cấu hình build, script chạy, container image và pipeline triển khai. Ví dụ các lệnh tìm kiếm trong repository:
+Search source code, module descriptors, build configurations, run scripts, container images, and deployment pipelines. Example search commands in a repository:
 
 ```bash
 rg -n --glob "*.java" "StructuredTaskScope|ScopedValue|Gatherer|ClassFile|java\.lang\.foreign|jdk\.incubator\.vector|StringTemplate|LazyConstant" .
 rg -n "enable-preview|add-modules|enable-native-access|jdk\.incubator|preview" -g "pom.xml" -g "build.gradle" -g "build.gradle.kts" -g "module-info.java" -g "Dockerfile" -g "*.sh" -g "*.ps1" .
 ```
 
-Tìm cả dependency và module descriptor. Một thư viện có thể dùng preview/incubator API dù source của ứng dụng không import trực tiếp. Dùng dependency tree của Maven/Gradle và `jdeps` để tìm phụ thuộc trong JAR:
+Check dependencies and module descriptors as well. A library may use preview/incubator APIs even if application source does not import them directly. Use Maven/Gradle dependency trees and `jdeps` to inspect JAR dependencies:
 
 ```bash
 jdeps --jdk-internals --multi-release 27 application.jar
 jdeps --print-module-deps --multi-release 27 application.jar
 ```
 
-`jdeps` là phân tích tĩnh; nó không phát hiện đầy đủ mọi đường gọi reflection, cấu hình hoặc tên class được tạo động. Kết hợp kết quả với tìm kiếm source, dependency tree và kiểm thử runtime.
+`jdeps` is static analysis; it does not fully detect reflective calls, configuration, or dynamically constructed class names. Combine its output with source search, dependency trees, and runtime testing.
 
-### Bước 3: Xác nhận lifecycle bằng tài liệu chính thức
+### Step 3: Confirm Lifecycle Using Official Documentation
 
-Với mỗi API được tìm thấy:
+For each API found:
 
-1. Tìm JEP gốc và các JEP preview/incubator tiếp theo.
-2. Mở JDK 27 Release Notes và mục Language/Library Updates để biết tính năng có trong release hay không.
-3. Mở API specification JDK 27; kiểm tra package, module, nhãn `PREVIEW`/`Incubating Feature` và thẻ `Since:`.
-4. Với tính năng đã bị rút, kiểm tra ghi chú của release rút tính năng; không tiếp tục dùng class file preview cũ chỉ vì một JDK trước đó từng biên dịch được.
-5. Ghi lại trạng thái của **JDK đích**, không chỉ trạng thái của JDK nơi code ban đầu được viết.
+1. Locate the original JEP and subsequent preview/incubator JEPs.
+2. Open the JDK 27 Release Notes and Language/Library Updates sections to see whether the feature is present in the release.
+3. Open the JDK 27 API specification; inspect the package, module, `PREVIEW`/`Incubating Feature` label, and `Since:` tag.
+4. For withdrawn features, check the release notes where the feature was withdrawn; do not keep using old preview class files merely because a previous JDK compiled them.
+5. Record the status in the **target JDK**, not only the status in the JDK where the code was originally written.
 
-### Bước 4: Chọn một trong ba hướng
+### Step 4: Choose One of Three Paths
 
-- **Dùng API final:** thay import, chữ ký, kiểu dữ liệu và xử lý lỗi theo API final; sau đó bỏ preview flag nếu không còn preview khác.
-- **Giữ API đang preview/incubator:** chỉ giữ khi có lý do rõ ràng và chấp nhận nâng cấp theo từng release. Cô lập API trong module/package nội bộ, không để kiểu preview/incubator lọt vào public API hoặc serialized contract dài hạn.
-- **Thay bằng API ổn định khác:** viết lại hành vi bằng API Java SE đã final hoặc thư viện có chính sách tương thích phù hợp. Không giả định có một thay thế một-một cho mọi tính năng.
+- **Use the final API:** update imports, signatures, types, and error handling per the final API; then drop preview flags if no other preview remains.
+- **Keep a preview/incubator API:** retain only with clear justification and acceptance of per-release upgrades. Isolate the API inside an internal module/package; do not let preview/incubator types leak into public APIs or long-lived serialized contracts.
+- **Replace with another stable API:** reimplement the behavior using a finalized Java SE API or a library with a suitable compatibility policy. Do not assume a one-to-one replacement exists for every feature.
 
-### Bước 5: Chuyển đổi ngữ nghĩa, không chỉ đổi tên class
+### Step 5: Migrate Semantics, Not Just Class Names
 
-Đọc kỹ hợp đồng API mới. Kiểm tra kiểu trả về, exception, cancellation, ownership/lifetime, thread-safety, thứ tự xử lý, khả năng chạy song song và các giới hạn mới. Thêm test cho hành vi cũ trước khi thay code; sau migration, dùng cùng test để xác nhận hành vi mới đáp ứng yêu cầu.
+Read the new API contract carefully. Verify return types, exceptions, cancellation, ownership/lifetime, thread safety, processing order, parallelism, and new limits. Add tests for existing behavior before modifying code; after migration, use the same tests to confirm the new behavior meets requirements.
 
-### Bước 6: Cập nhật module flags và dependency
+### Step 6: Update Module Flags and Dependencies
 
-Phân biệt ba cờ thường bị nhầm:
+Distinguish three commonly confused flags:
 
-| Cờ | Dùng cho | Khi nào bỏ |
+| Flag | Purpose | When to Remove |
 | --- | --- | --- |
-| `--enable-preview` | Preview feature của đúng release | Chỉ bỏ khi toàn bộ source và dependency không còn dùng preview API/language feature |
-| `--add-modules jdk.incubator.*` | Module incubator không được resolve mặc định | Bỏ khi không còn tham chiếu tới module đó; nếu giữ API incubator, giữ cờ cả compile và runtime |
-| `--enable-native-access=...` | Cho phép module gọi restricted native methods, ví dụ một số thao tác FFM | Chỉ bỏ khi module không còn thực hiện native access cần cấp quyền |
+| `--enable-preview` | Preview features of the exact release | Remove only when all sources and dependencies no longer use preview APIs/language features |
+| `--add-modules jdk.incubator.*` | Incubator modules not resolved by default | Remove when no references to that module remain; if keeping incubator APIs, keep the flag at both compile and runtime |
+| `--enable-native-access=...` | Permits modules to call restricted native methods, e.g., some FFM operations | Remove only when the module no longer performs restricted native access |
 
-Stable API trong `java.base`, như `java.lang.classfile`, `java.lang.foreign`, `java.lang.ScopedValue` và `java.util.stream.Gatherer`, không cần `--add-modules` hay `requires java.base`; mọi named module đều đọc `java.base` mặc định. Tuy nhiên, FFM vẫn có thể cần `--enable-native-access` vì native access là một điều kiện riêng.
+Stable APIs in `java.base`, such as `java.lang.classfile`, `java.lang.foreign`, `java.lang.ScopedValue`, and `java.util.stream.Gatherer`, do not need `--add-modules` or `requires java.base`; every named module reads `java.base` by default. However, FFM may still require `--enable-native-access` because native access is a separate requirement.
 
-### Bước 7: Build, kiểm thử và xác minh trên runtime đích
+### Step 7: Build, Test, and Verify on the Target Runtime
 
-Biên dịch bằng `--release` đúng baseline để compiler không vô tình cho phép API mới hơn runtime. Chạy test bằng đúng JDK đích, sau đó kiểm tra JAR, module graph, log cảnh báo và class file preview. Với preview, compiler và runtime phải cùng release; không chỉ bật cờ ở một phía.
+Compile with `--release` matching the baseline so the compiler does not accidentally permit APIs newer than the runtime. Run tests on the exact target JDK, then inspect JARs, the module graph, warning logs, and preview class files. With previews, compiler and runtime must use the same release; never enable the flag on only one side.
 
-## 4. Migration các API đã trở thành final
+## 4. Migrating APIs That Became Final
 
-### 4.1 Class-File API: preview JDK 23 sang final JDK 24+
+### 4.1 Class-File API: JDK 23 Preview to JDK 24+ Final
 
-Class-File API được preview trong JDK 22 và JDK 23; JEP 484 hoàn tất API trong JDK 24. Trên JDK 27, package `java.lang.classfile` thuộc `java.base` và có `Since: 24`.
+The Class-File API was previewed in JDK 22 and JDK 23; JEP 484 finalized the API in JDK 24. On JDK 27, package `java.lang.classfile` belongs to `java.base` and has `Since: 24`.
 
-Nếu dự án đang dùng preview Class-File API của JDK 23:
+If a project is using the JDK 23 preview Class-File API:
 
-- Cập nhật code theo chữ ký final của JDK 24+; không giữ source hoặc class file được biên dịch từ preview cũ.
-- Bỏ `--enable-preview` nếu không còn preview feature khác.
-- Bỏ các dependency ASM/Byte Buddy hoặc công cụ khác chỉ khi dự án đã chuyển hết các use case tương ứng và không còn module khác cần chúng.
-- Không thêm `requires java.lang.classfile`; package thuộc module `java.base`.
+- Update code to the JDK 24+ final signatures; do not retain sources or class files compiled against the old preview.
+- Remove `--enable-preview` if no other preview features remain.
+- Remove ASM/Byte Buddy or other bytecode dependencies only when the project has migrated all corresponding use cases and no other module needs them.
+- Do not add `requires java.lang.classfile`; the package is in module `java.base`.
 
-Ví dụ đọc class file bằng API final:
+Example reading a class file with the final API:
 
 ```java
 import java.io.IOException;
@@ -139,13 +139,13 @@ public class InspectClass {
 }
 ```
 
-API final vẫn có các điều kiện kỹ thuật riêng: model được inflate lazy, vì vậy lỗi class file sai định dạng có thể chỉ xuất hiện khi gọi accessor; model có thể không thread-safe do lazy parsing. Migration không có nghĩa là có thể bỏ qua việc kiểm tra file đầu vào.
+The final API has its own technical caveats: models are inflated lazily, so malformed class-file errors may appear only when calling accessors; models may not be thread-safe due to lazy parsing. Migration does not remove the need to validate input files.
 
-### 4.2 Stream Gatherers: preview JDK 23 sang final JDK 24+
+### 4.2 Stream Gatherers: JDK 23 Preview to JDK 24+ Final
 
-Stream Gatherers được preview trong JDK 22 và preview lần hai trong JDK 23; JEP 485 hoàn tất API trong JDK 24. Trên JDK 27, `Gatherer` và `Gatherers` là API final trong `java.util.stream`.
+Stream Gatherers was previewed in JDK 22 and second-previewed in JDK 23; JEP 485 finalized the API in JDK 24. On JDK 27, `Gatherer` and `Gatherers` are final APIs in `java.util.stream`.
 
-Ví dụ dùng `windowFixed`:
+Example using `windowFixed`:
 
 ```java
 import java.util.List;
@@ -159,15 +159,15 @@ List<List<Integer>> batches = List.of(1, 2, 3, 4, 5, 6, 7)
 // [[1, 2, 3], [4, 5, 6], [7]]
 ```
 
-Khi chuyển từ preview, kiểm tra lại các thay đổi chữ ký và generic type của custom gatherer. Với gatherer song song, cần kiểm tra `combiner` có thực sự kết hợp được state của các partition; nếu không, chỉ dùng sequential gatherer. Không đổi một pipeline đang phụ thuộc thứ tự hoặc side effect sang parallel chỉ vì Gatherer có hỗ trợ combiner.
+When migrating from preview, review signature and generic type changes on custom gatherers. For parallel gatherers, verify that the `combiner` truly merges partition states; otherwise, use only a sequential gatherer. Do not convert a pipeline that depends on order or side effects to parallel merely because `Gatherer` supports a combiner.
 
-API final nằm trong `java.base`; không cần preview flag hoặc module flag.
+The final API resides in `java.base`; no preview flag or module flag is needed.
 
-### 4.3 Scoped Values: preview sang final Java 25+
+### 4.3 Scoped Values: Preview to Java 25+ Final
 
-Scoped Values trải qua nhiều vòng preview trước khi JEP 506 hoàn tất API trong Java 25. Trên JDK 27, `java.lang.ScopedValue` là API final và có `Since: 25`.
+Scoped Values went through multiple preview rounds before JEP 506 finalized the API in Java 25. On JDK 27, `java.lang.ScopedValue` is a final API with `Since: 25`.
 
-Ví dụ truyền request context qua call stack:
+Example passing request context down the call stack:
 
 ```java
 import java.lang.ScopedValue;
@@ -185,20 +185,20 @@ final class RequestContext {
 }
 ```
 
-Khi chuyển từ preview, dùng đúng API final và bỏ `--enable-preview` nếu không còn preview khác. Không thay mọi `ThreadLocal` bằng `ScopedValue` một cách máy móc:
+When migrating from preview, use the final API and remove `--enable-preview` if no other preview remains. Do not mechanically replace every `ThreadLocal` with `ScopedValue`:
 
-- `ScopedValue` phù hợp cho truyền dữ liệu một chiều, bất biến trong một dynamic scope.
-- `ThreadLocal` vẫn có trường hợp dùng hợp lý khi cần mutable state gắn với thread hoặc API hiện có yêu cầu nó.
-- Binding của `ScopedValue` kết thúc khi scope thực thi kết thúc, kể cả khi có exception; không có thao tác `remove()` như `ThreadLocal`.
-- Khi chia sẻ giá trị sang thread con, giá trị nên immutable hoặc phải đồng bộ mọi truy cập.
+- `ScopedValue` fits one-way, immutable data transmission within a dynamic scope.
+- `ThreadLocal` still has legitimate uses when mutable per-thread state is required or existing APIs demand it.
+- A `ScopedValue` binding ends when the execution scope finishes, even if an exception occurs; there is no `remove()` operation as in `ThreadLocal`.
+- When sharing values with child threads, values should be immutable or have all access synchronized.
 
-`ScopedValue` final không làm Structured Concurrency final theo. Trên JDK 27, Scoped Values đã final nhưng `StructuredTaskScope` vẫn là preview; hai API có lifecycle riêng.
+`ScopedValue` becoming final does not make Structured Concurrency final as well. On JDK 27, Scoped Values is final while `StructuredTaskScope` remains preview; the two APIs have separate lifecycles.
 
-### 4.4 Foreign Function & Memory API: final từ Java 22, nhưng native access vẫn cần cấp quyền
+### 4.4 Foreign Function & Memory API: Final Since Java 22, but Native Access Still Requires Permission
 
-JEP 454 hoàn tất Foreign Function & Memory API trong Java 22. Trên JDK 27, package `java.lang.foreign` thuộc `java.base`; các API chính gồm `Arena`, `MemorySegment`, `MemoryLayout`, `FunctionDescriptor`, `Linker` và `SymbolLookup`.
+JEP 454 finalized the Foreign Function & Memory API in Java 22. On JDK 27, package `java.lang.foreign` belongs to `java.base`; primary APIs include `Arena`, `MemorySegment`, `MemoryLayout`, `FunctionDescriptor`, `Linker`, and `SymbolLookup`.
 
-Ví dụ cấp phát native memory có lifetime rõ ràng:
+Example allocating native memory with an explicit lifetime:
 
 ```java
 import java.lang.foreign.Arena;
@@ -215,12 +215,12 @@ public class NativeMemoryExample {
             }
 
             System.out.println(segment.getAtIndex(ValueLayout.JAVA_INT, 9));
-        } // Arena đóng và vùng native memory được giải phóng.
+        } // Arena closes and native memory is freed.
     }
 }
 ```
 
-Nếu gọi native function hoặc load native library, các restricted methods có thể yêu cầu native access. Ví dụ gọi `strlen` trên Linux/x64:
+When calling native functions or loading native libraries, restricted methods may require native access. Example calling `strlen` on Linux/x64:
 
 ```java
 import java.lang.foreign.Arena;
@@ -250,32 +250,32 @@ public class NativeCallExample {
 }
 ```
 
-Ví dụ dùng `JAVA_LONG` cho `size_t` trên Linux/x64; khi viết code đa nền tảng, lấy canonical layout của ABI từ `linker.canonicalLayouts()` thay vì giả định kích thước C type giống nhau trên mọi hệ điều hành.
+The example uses `JAVA_LONG` for `size_t` on Linux/x64; when writing cross-platform code, obtain canonical ABI layouts from `linker.canonicalLayouts()` instead of assuming C types have identical sizes across all operating systems.
 
-Chạy mã trên classpath cần cấp native access cho unnamed module:
+Running code on the classpath requires granting native access to the unnamed module:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED NativeCallExample
 ```
 
-Với named module, dùng tên module thực tế, ví dụ `--enable-native-access=com.example.app`. Đây không phải preview flag và **không được xóa chỉ vì FFM đã final**. Các restricted methods có thể ném `IllegalCallerException` nếu module gọi chúng chưa được cấp native access. FFM là API ổn định nhưng việc gọi native vẫn không an toàn nếu mô tả ABI sai hoặc quản lý lifetime của memory segment không đúng; có thể gây crash hoặc memory corruption.
+For named modules, use the actual module name, e.g., `--enable-native-access=com.example.app`. This is not a preview flag and **must not be deleted merely because FFM is final**. Restricted methods may throw `IllegalCallerException` if the calling module has not been granted native access. FFM is a stable API, yet native calls remain unsafe if the ABI description is wrong or memory segment lifetimes are mismanaged; this can cause crashes or memory corruption.
 
-## 5. API vẫn preview/incubator trên JDK 27
+## 5. APIs Still Preview/Incubator on JDK 27
 
-Không phải mọi tính năng mới đều đã có bản final. Nếu target là JDK 27, hãy quyết định rõ giữ preview/incubator trong một vùng thử nghiệm hay chuyển sang cách triển khai ổn định.
+Not every new feature has a final release yet. If targeting JDK 27, decide explicitly whether to retain preview/incubator in an experimental boundary or migrate to a stable implementation.
 
-### 5.1 Structured Concurrency: JDK 27 vẫn là preview lần thứ bảy
+### 5.1 Structured Concurrency: Still Seventh Preview in JDK 27
 
-JEP 533 đưa Structured Concurrency vào JDK 27 ở trạng thái preview lần thứ bảy. API `StructuredTaskScope` vẫn được đánh dấu preview trong JDK 27 API preview list. Không coi nó là stable chỉ vì đã trải qua nhiều vòng preview.
+JEP 533 delivers Structured Concurrency in JDK 27 in Seventh Preview status. The `StructuredTaskScope` API remains marked preview in the JDK 27 preview API list. Do not treat it as stable simply because it has gone through many preview rounds.
 
-Nếu cần thử nghiệm API JDK 27, phải dùng compiler và runtime JDK 27:
+If experimenting with the JDK 27 API, you must use the JDK 27 compiler and runtime:
 
 ```bash
 javac --enable-preview --release 27 -d out src/App.java
 java --enable-preview -cp out App
 ```
 
-Nếu ứng dụng cần một hợp đồng ổn định, có thể dùng `ExecutorService` và `Future`. Đây không phải thay thế một-một: ứng dụng phải tự quản lý cancellation, gom kết quả, timeout và exception propagation.
+If the application needs a stable contract, `ExecutorService` and `Future` can be used. This is not a one-to-one replacement: the application must manage cancellation, result gathering, timeouts, and exception propagation itself.
 
 ```java
 import java.util.List;
@@ -305,20 +305,20 @@ static Dashboard loadDashboard(String id)
 }
 ```
 
-`newVirtualThreadPerTaskExecutor()` là API final từ Java 21. `ExecutorService` đóng bằng try-with-resources; khi một task thất bại, ví dụ chủ động cancel các task còn lại. Task phải phản hồi interruption để dừng kịp thời. Nếu ứng dụng cần chính sách fail-fast, timeout và join semantics giống Structured Concurrency, hãy viết test riêng cho từng trường hợp; không giả định executor tự cung cấp cùng hợp đồng.
+`newVirtualThreadPerTaskExecutor()` has been a final API since Java 21. `ExecutorService` closes via try-with-resources; when one task fails, the example explicitly cancels remaining tasks. Tasks must respond to interruption to stop promptly. If the application requires fail-fast policies, timeouts, and join semantics like Structured Concurrency, write dedicated tests for each case; do not assume the executor automatically provides the same contract.
 
-### 5.2 Vector API: incubator module, không phải preview
+### 5.2 Vector API: Incubator Module, Not Preview
 
-Trong JDK 27, Vector API tiếp tục là incubator lần thứ mười hai theo JEP 537 và nằm trong module `jdk.incubator.vector`. Module summary ghi rõ đây là incubating feature có thể bị loại khỏi một release tương lai.
+In JDK 27, the Vector API continues as Twelfth Incubator under JEP 537 and resides in module `jdk.incubator.vector`. The module summary explicitly states this is an incubating feature that may be removed in a future release.
 
-Nếu tiếp tục thử nghiệm Vector API, thêm module ở cả compile và runtime:
+If continuing to experiment with the Vector API, add the module at both compile and run time:
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out src/VectorKernel.java
 java --add-modules jdk.incubator.vector -cp out VectorKernel
 ```
 
-Với named module, khai báo:
+With a named module, declare:
 
 ```java
 module com.example.vectorapp {
@@ -326,13 +326,13 @@ module com.example.vectorapp {
 }
 ```
 
-Không cần `--enable-preview` chỉ vì dùng Vector API; incubator module và preview feature là hai trạng thái khác nhau. Nếu cần API ổn định dài hạn, hiện không có Vector API final tương đương trong Java SE 27. Có thể dùng vòng lặp scalar Java để JIT tự tối ưu, hoặc chọn thư viện/native implementation có cam kết tương thích phù hợp. Nếu giữ Vector API, chỉ để các kiểu `jdk.incubator.vector` bên trong implementation và không đưa chúng ra public API.
+`--enable-preview` is not needed merely for using the Vector API; incubator module and preview feature are two distinct statuses. If a long-term stable API is required, there is currently no equivalent final Vector API in Java SE 27. You can write scalar Java loops for the JIT to auto-vectorize, or choose a library/native implementation with appropriate compatibility guarantees. If retaining the Vector API, keep `jdk.incubator.vector` types internal to the implementation and do not expose them in public APIs.
 
-### 5.3 Primitive Types in Patterns: JDK 27 vẫn preview
+### 5.3 Primitive Types in Patterns: Still Preview in JDK 27
 
-Primitive Types in Patterns, `instanceof`, and `switch` là preview lần thứ năm trong JDK 27 theo JEP 532. Nếu mã dùng primitive pattern preview, không thể bỏ `--enable-preview` rồi kỳ vọng source đó trở thành Java ổn định.
+Primitive Types in Patterns, `instanceof`, and `switch` is in Fifth Preview in JDK 27 under JEP 532. If code uses preview primitive patterns, you cannot drop `--enable-preview` and expect that source to become stable Java.
 
-Khi cần mã ổn định, dùng kiểm tra wrapper và unboxing tường minh:
+When stable code is needed, use explicit wrapper checks and unboxing:
 
 ```java
 static String describe(Object value) {
@@ -348,11 +348,11 @@ static String describe(Object value) {
 }
 ```
 
-Nếu dữ liệu đã có kiểu primitive, dùng `switch` trên biến primitive theo cú pháp ổn định hiện hành. Nếu dữ liệu là `Object`, việc kiểm tra `Integer`, `Long`, `Double` và unbox phải phản ánh đúng chính sách nghiệp vụ; đừng tự thêm chuyển đổi số học hoặc narrowing conversion mà preview pattern trước đó không thực hiện.
+If the data already has a primitive type, use `switch` over primitive variables with current stable syntax. If the data is `Object`, checking `Integer`, `Long`, `Double`, and unboxing must reflect exact business rules; do not silently introduce numeric conversions or narrowing conversions that the prior preview pattern did not perform.
 
-### 5.4 Lazy Constants: preview, không có thay thế một-một
+### 5.4 Lazy Constants: Preview, No One-to-One Replacement
 
-Lazy Constants là preview API lần thứ ba trong JDK 27 theo JEP 531. Nếu cần lazy initialization bằng API ổn định, cân nhắc initialization-on-demand holder:
+Lazy Constants is in Third Preview in JDK 27 under JEP 531. If lazy initialization with a stable API is needed, consider the initialization-on-demand holder idiom:
 
 ```java
 final class ExpensiveConfig {
@@ -372,37 +372,37 @@ final class ExpensiveConfig {
 }
 ```
 
-Class initialization được JVM đồng bộ và chỉ diễn ra khi holder được sử dụng lần đầu. Đây là lazy singleton theo cơ chế class initialization, không phải hợp đồng giống hệt Lazy Constants; đặc biệt cần xem xét failure của static initializer và việc không thể reset giá trị sau khi khởi tạo.
+Class initialization is synchronized by the JVM and occurs only when the holder is first used. This is a lazy singleton via class initialization, not an identical contract to Lazy Constants; in particular, consider static initializer failures and the inability to reset the value after initialization.
 
-### 5.5 String Templates: đã bị rút khỏi JDK 23
+### 5.5 String Templates: Withdrawn from JDK 23
 
-String Templates được preview trong Java 21 và preview lần hai trong Java 22. Dự kiến preview lần ba trong Java 23 nhưng bị rút sau phản hồi và thảo luận thiết kế; JDK 23 không phát hành tính năng này. Không tiếp tục dùng `STR`, `StringTemplate` hoặc `Processor` từ class file preview cũ.
+String Templates was previewed in Java 21 and second-previewed in Java 22. A third preview was planned for Java 23, but it was withdrawn following feedback and design discussions; JDK 23 did not ship this feature. Do not continue using `STR`, `StringTemplate`, or `Processor` from old preview class files.
 
-Với văn bản hiển thị, dùng concatenation, `String.formatted()` hoặc `String.format()`:
+For display text, use concatenation, `String.formatted()`, or `String.format()`:
 
 ```java
 String message = "Hello, %s. You have %d messages.".formatted(name, count);
 ```
 
-Với SQL, không thay template processor bằng nối chuỗi. Dùng parameterized query để tách dữ liệu khỏi câu lệnh:
+For SQL, do not replace a template processor with string concatenation. Use parameterized queries to separate data from statements:
 
 ```java
 String sql = "SELECT name FROM users WHERE id = ?";
 try (var statement = connection.prepareStatement(sql)) {
     statement.setLong(1, userId);
     try (var result = statement.executeQuery()) {
-        // Đọc kết quả.
+        // Read results.
     }
 }
 ```
 
-Với JSON, HTML, shell command hoặc nội dung có quy tắc escaping riêng, chọn thư viện/encoder chuyên dụng. String concatenation chỉ ghép text; nó không tự tạo escaping an toàn cho ngữ cảnh.
+For JSON, HTML, shell commands, or content with specific escaping rules, choose dedicated libraries/encoders. String concatenation only joins text; it does not provide context-safe escaping.
 
-## 6. Cập nhật build configuration
+## 6. Updating Build Configuration
 
-### 6.1 Maven: bật preview khi thực sự còn dùng preview
+### 6.1 Maven: Enable Preview Only When Preview Is Still Actually Used
 
-Nếu project còn dùng preview feature của JDK 27, cấu hình compiler và JVM chạy test cùng bật preview:
+If the project still uses JDK 27 preview features, configure both the compiler and test JVM to enable preview:
 
 ```xml
 <plugin>
@@ -425,11 +425,11 @@ Nếu project còn dùng preview feature của JDK 27, cấu hình compiler và 
 </plugin>
 ```
 
-Nếu đã chuyển hết sang API final, xóa `--enable-preview` khỏi compiler và mọi test/runtime task. Không xóa cờ ở compiler nhưng quên Surefire/Failsafe hoặc lệnh chạy production; cũng không giữ cờ chỉ vì một module khác không liên quan còn có cấu hình cũ.
+Once everything is migrated to final APIs, remove `--enable-preview` from the compiler and every test/runtime task. Do not remove the flag from the compiler while forgetting Surefire/Failsafe or the production launch command; likewise, do not keep the flag merely because an unrelated module still has legacy configuration.
 
-### 6.2 Maven: incubator module và native access
+### 6.2 Maven: Incubator Modules and Native Access
 
-Nếu còn dùng Vector API incubator trên classpath, thêm module ở compiler và JVM chạy test:
+If still using the incubating Vector API on the classpath, add the module to the compiler and test JVM:
 
 ```xml
 <compilerArgs>
@@ -442,11 +442,11 @@ Nếu còn dùng Vector API incubator trên classpath, thêm module ở compiler
 <argLine>--add-modules=jdk.incubator.vector</argLine>
 ```
 
-Nếu đồng thời còn preview, incubator và native access, hợp nhất các cờ cần thiết vào đúng tiến trình thay vì ghi đè `argLine` từ plugin khác. Với FFM, dùng `--enable-native-access=ALL-UNNAMED` cho code trên classpath hoặc tên module cho named module.
+If preview, incubator, and native access coexist, merge the necessary flags into the appropriate process instead of overwriting `argLine` from another plugin. For FFM, use `--enable-native-access=ALL-UNNAMED` for classpath code or the module name for named modules.
 
-### 6.3 Gradle: preview feature
+### 6.3 Gradle: Preview Features
 
-Ví dụ với Gradle Groovy DSL khi còn preview JDK 27:
+Example with Gradle Groovy DSL while still using JDK 27 preview:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -463,131 +463,131 @@ tasks.withType(JavaExec).configureEach {
 }
 ```
 
-Khi migration sang final API, bỏ các dòng thêm `--enable-preview`, giữ `options.release` theo baseline cần hỗ trợ. Nếu còn incubator module hoặc FFM native access, cấu hình riêng `--add-modules` hoặc `--enable-native-access` cho compiler/runtime tương ứng.
+When migrating to final APIs, remove the lines adding `--enable-preview` and keep `options.release` at the required support baseline. If incubator modules or FFM native access remain, configure `--add-modules` or `--enable-native-access` separately for the corresponding compiler/runtime tasks.
 
-### 6.4 Cập nhật `module-info.java` và dependency
+### 6.4 Updating `module-info.java` and Dependencies
 
-Khi thay incubator API bằng API final trong `java.base`, xóa `requires jdk.incubator...` nếu module không còn dùng. Nếu giữ Vector API, giữ `requires jdk.incubator.vector;`. Không thêm `requires` cho package `java.lang.foreign`, `java.lang.classfile`, `java.lang.ScopedValue` hoặc `java.util.stream` vì chúng thuộc `java.base`.
+When replacing an incubator API with a final API in `java.base`, remove `requires jdk.incubator...` if the module no longer uses it. If retaining the Vector API, keep `requires jdk.incubator.vector;`. Do not add `requires` for `java.lang.foreign`, `java.lang.classfile`, `java.lang.ScopedValue`, or `java.util.stream` because they belong to `java.base`.
 
-Chỉ xóa dependency bên ngoài sau khi kiểm tra toàn bộ source, module graph, service provider, reflection/configuration và các module con. Một dependency có thể vẫn được dùng cho chức năng khác dù phần preview API đã được thay thế.
+Remove external dependencies only after checking all sources, the module graph, service providers, reflection/configuration, and submodules. A dependency may still be used for other functionality even though the preview API portion was replaced.
 
-## 7. Loại bỏ cờ cũ đúng cách
+## 7. Removing Old Flags Properly
 
-Sau khi code đã migrate, kiểm tra lại từng cờ:
+After migrating code, audit every flag:
 
 ```bash
 rg -n "enable-preview|add-modules|enable-native-access|add-exports|add-opens" .
 ```
 
-Quy tắc:
+Rules:
 
-- Xóa `--enable-preview` khỏi compiler, test, dev run, container và production command chỉ khi không còn preview feature nào trong code hoặc dependency.
-- Xóa `--add-modules jdk.incubator.vector` và `requires jdk.incubator.vector` chỉ khi không còn tham chiếu module đó.
-- Giữ `--enable-native-access` nếu module vẫn gọi restricted native methods của FFM; API final không tự động cấp quyền native.
-- Không dùng `--add-exports` hoặc `--add-opens` như một cách thay thế API ổn định. Chúng mở quyền truy cập vào package/module và có thể tạo phụ thuộc implementation khó nâng cấp.
-- Không xóa cờ chỉ vì source hiện tại không có import; kiểm tra dependency JAR, service loader, reflection và script khởi động.
+- Remove `--enable-preview` from compiler, test, dev run, container, and production commands only when no preview feature remains in code or dependencies.
+- Remove `--add-modules jdk.incubator.vector` and `requires jdk.incubator.vector` only when no references to that module remain.
+- Keep `--enable-native-access` if a module still calls restricted FFM native methods; a final API does not automatically grant native access.
+- Do not use `--add-exports` or `--add-opens` as a substitute for stable APIs. They open access to packages/modules and create implementation dependencies that are hard to upgrade.
+- Do not remove flags solely because current source lacks imports; check dependency JARs, service loaders, reflection, and startup scripts.
 
-## 8. Xác minh class file và compatibility trên JDK đích
+## 8. Verifying Class Files and Compatibility on the Target JDK
 
-Preview class file bị gắn với release đã biên dịch. JVM Specification quy định class file dùng preview có minor version `65535`; nó chỉ được nạp với đúng release Java mà preview đó thuộc về. Bật `--enable-preview` trên JDK mới hơn không làm class file preview cũ trở nên tương thích.
+Preview class files are bound to the release that compiled them. The JVM Specification states that class files using preview features have minor version `65535`; they are only loaded with the exact Java release that the preview belongs to. Enabling `--enable-preview` on a newer JDK does not make old preview class files compatible.
 
-Kiểm tra bytecode bằng `javap`:
+Inspect bytecode with `javap`:
 
 ```bash
 javap -verbose -classpath target/classes com.example.MyClass
 ```
 
-Nếu class file có minor version `65535`, xác minh nó có chủ ý dùng preview của đúng JDK đó hay không. Sau migration, biên dịch lại toàn bộ source bằng compiler đích; không giữ class file preview được tạo bởi pipeline cũ.
+If a class file has minor version `65535`, verify whether it intentionally uses that exact JDK's preview. After migration, recompile all source with the target compiler; do not keep preview class files produced by an old pipeline.
 
-Build stable code theo target release:
+Build stable code for the target release:
 
 ```bash
 javac --release 27 -d out src/com/example/App.java
 java -cp out com.example.App
 ```
 
-Nếu sản phẩm cần chạy trên Java 25, dùng `--release 25` và chỉ dùng API có mặt trong Java 25. Ví dụ Scoped Values final từ Java 25 có thể dùng ở baseline này; Class-File API và Gatherers final từ Java 24 cũng có thể dùng; FFM final từ Java 22 cũng có thể dùng. Nếu chọn API chỉ có từ Java 27, không thể tuyên bố tương thích với runtime 25 chỉ vì code đã biên dịch thành công trên JDK 27.
+If the product must run on Java 25, use `--release 25` and use only APIs present in Java 25. For example, final Scoped Values from Java 25 can be used on this baseline; final Class-File API and Gatherers from Java 24 can also be used; final FFM from Java 22 can also be used. If you select an API introduced in Java 27, you cannot claim compatibility with a 25 runtime merely because code compiled successfully on JDK 27.
 
-Sau khi build:
+After building:
 
-1. Chạy unit/integration tests trên đúng JDK đích và trên JDK thấp nhất được hỗ trợ.
-2. Chạy smoke test trong môi trường module path/classpath gần production.
-3. Chạy `jdeps --jdk-internals` để phát hiện phụ thuộc JDK internal API; thay bằng API được hỗ trợ nếu có.
-4. Chạy `jdeprscan --release 27` trên JAR để rà soát deprecated API cần migration.
-5. Kiểm tra log khởi động để tìm cảnh báo preview, incubator, native access, obsolete VM option hoặc module resolution.
-6. Kiểm tra hành vi thực tế, không chỉ việc ứng dụng khởi động thành công.
+1. Run unit/integration tests on the exact target JDK and on the lowest supported JDK.
+2. Run smoke tests in a module path/classpath environment close to production.
+3. Run `jdeps --jdk-internals` to detect JDK internal API dependencies; replace with supported APIs where available.
+4. Run `jdeprscan --release 27` on JARs to review deprecated APIs needing migration.
+5. Check startup logs for warnings about preview, incubator, native access, obsolete VM options, or module resolution.
+6. Verify actual behavior, not just that the application starts successfully.
 
-## 9. Kiểm thử ngữ nghĩa sau migration
+## 9. Testing Semantics After Migration
 
-Các API cùng giải quyết một nhu cầu có thể có hợp đồng khác nhau. Chọn test theo đặc tính của API đã thay:
+APIs addressing the same need may have different contracts. Choose tests matching the properties of the replaced API:
 
-| Nhóm migration | Những điều cần kiểm thử |
+| Migration Group | What to Test |
 | --- | --- |
-| Class-File API | Class/field/method metadata, attributes, bytecode transformation, verifier, class file version và class loader đích |
-| Stream Gatherers | Thứ tự encounter, state, finisher, short-circuit, parallel combiner và kích thước window cuối |
-| Scoped Values | Binding lồng nhau, exception khi scope kết thúc, thread inheritance và tính immutable/synchronization của value |
-| FFM | ABI, layout, alignment, pointer lifetime, arena close, native access permission, lỗi native và xử lý resource |
-| Structured Concurrency sang ExecutorService | Cancel sibling khi lỗi, interrupt, timeout, exception propagation, task không phản hồi interrupt và shutdown |
-| Vector API sang scalar/library | Độ chính xác số học, overflow, NaN, infinity, hiệu năng trên CPU đích và kích thước dữ liệu biên |
-| String Templates sang formatting | Locale, escaping, null handling, định dạng số/ngày giờ và chống SQL injection/XSS theo ngữ cảnh |
-| Primitive Patterns sang wrapper checks | Boxing/unboxing, null, kiểu wrapper được chấp nhận, widening/narrowing và thứ tự nhánh |
-| Lazy Constants sang holder/static final | Thời điểm khởi tạo, thread safety, exception khởi tạo và lifetime của giá trị |
+| Class-File API | Class/field/method metadata, attributes, bytecode transformations, verifier, class-file version, and target class loader |
+| Stream Gatherers | Encounter order, state, finisher, short-circuiting, parallel combiner, and final window size |
+| Scoped Values | Nested bindings, exceptions when scope ends, thread inheritance, and value immutability/synchronization |
+| FFM | ABI, layout, alignment, pointer lifetime, arena close, native access permission, native errors, and resource handling |
+| Structured Concurrency to ExecutorService | Sibling cancellation on error, interrupts, timeouts, exception propagation, unresponsive tasks, and shutdown |
+| Vector API to scalar/library | Numerical precision, overflow, NaN, infinity, performance on target CPUs, and boundary data sizes |
+| String Templates to formatting | Locale, escaping, null handling, number/date formatting, and context-appropriate SQL injection/XSS prevention |
+| Primitive Patterns to wrapper checks | Boxing/unboxing, null, accepted wrapper types, widening/narrowing, and branch ordering |
+| Lazy Constants to holder/static final | Initialization timing, thread safety, initialization exceptions, and value lifetime |
 
-Đặc biệt, kiểm thử failure path. Một migration có thể giữ kết quả thành công nhưng thay đổi exception type, thời điểm ném exception, cancellation hoặc cleanup. Những thay đổi đó thường gây lỗi vận hành dù unit test chỉ kiểm tra happy path vẫn xanh.
+In particular, test failure paths. A migration may preserve success results while changing exception types, when exceptions are thrown, cancellation, or cleanup. Such changes often cause operational failures even while happy-path unit tests remain green.
 
-## 10. Các lỗi migration thường gặp
+## 10. Common Migration Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nghĩ JEP đã delivered nghĩa là API final | Source vẫn cần preview flag hoặc module incubator | Kiểm tra release notes, preview list và API specification |
-| Chỉ xóa `--enable-preview` ở lệnh `java` | Compiler/test worker vẫn không nhất quán hoặc không build được | Cập nhật cả compile, test, dev run và production run |
-| Giữ class file preview cũ | JVM đích từ chối nạp do preview bytecode gắn với release cũ | Recompile toàn bộ bằng target JDK |
-| Nhầm incubator với preview | Bật sai cờ; module không được resolve | Dùng `--add-modules`/`requires` cho incubator |
-| Xóa native access flag sau khi FFM final | `IllegalCallerException` khi gọi restricted methods | Giữ `--enable-native-access` cho module cần quyền |
-| Thay API nhưng không đổi ngữ nghĩa | Sai cancellation, lifetime, ordering hoặc error handling | Viết test hợp đồng trước/sau migration |
-| Dùng API final mới hơn baseline runtime | `NoSuchMethodError`, `NoClassDefFoundError` hoặc không biên dịch theo release | Chọn `--release` theo runtime thấp nhất cần hỗ trợ |
-| Xóa dependency chỉ vì một import đã biến mất | Module khác hoặc service loader vẫn cần dependency | Kiểm tra dependency graph và toàn bộ module |
-| Coi `String.formatted()` là SQL template an toàn | Có nguy cơ SQL injection | Dùng `PreparedStatement` và bind parameter |
-| Giả định scalar loop luôn chậm hơn Vector API | Tối ưu phức tạp mà không có lợi ích đo được | Benchmark trên phần cứng đích; JIT có thể tự vectorize |
+| Assuming a delivered JEP means a final API | Source still requires preview flags or incubator modules | Check release notes, preview lists, and API specifications |
+| Removing `--enable-preview` only from the `java` command | Compiler/test workers remain inconsistent or fail to build | Update compile, test, dev run, and production run together |
+| Keeping old preview class files | Target JVM refuses to load because preview bytecode is tied to old release | Recompile everything with the target JDK |
+| Confusing incubator with preview | Wrong flags enabled; module not resolved | Use `--add-modules`/`requires` for incubators |
+| Deleting native access flags after FFM becomes final | `IllegalCallerException` when calling restricted methods | Keep `--enable-native-access` for modules needing permission |
+| Changing APIs without adapting semantics | Broken cancellation, lifetime, ordering, or error handling | Write contract tests before and after migration |
+| Using a final API newer than the runtime baseline | `NoSuchMethodError`, `NoClassDefFoundError`, or fails to compile for release | Choose `--release` matching the lowest supported runtime |
+| Deleting a dependency just because one import disappeared | Other modules or service loaders still need the dependency | Inspect the dependency graph and all modules |
+| Treating `String.formatted()` as a safe SQL template | Risk of SQL injection | Use `PreparedStatement` and bind parameters |
+| Assuming scalar loops are always slower than Vector API | Complex optimization without measured benefit | Benchmark on target hardware; JIT may auto-vectorize |
 
-## 11. Checklist migration trước khi phát hành
+## 11. Pre-Release Migration Checklist
 
-- [ ] Đã chốt JDK build, runtime thấp nhất và toolchain trong CI.
-- [ ] Đã kiểm kê preview/incubator APIs trong source, dependencies, module descriptors và startup scripts.
-- [ ] Đã kiểm tra JEP lifecycle cùng release notes và API specification JDK đích.
-- [ ] Mỗi API được phân loại final, preview, incubator, withdrawn hoặc deprecated.
-- [ ] Đã chọn API final hoặc ghi rõ lý do tiếp tục dùng preview/incubator.
-- [ ] Đã chuyển đổi semantics và cập nhật exception/cancellation/resource lifetime.
-- [ ] Đã cập nhật `--release`, `--enable-preview`, `--add-modules`, `requires` và dependencies.
-- [ ] Đã giữ `--enable-native-access` khi FFM vẫn gọi restricted methods.
-- [ ] Đã biên dịch lại toàn bộ source; không dùng class file preview của release cũ.
-- [ ] Đã chạy tests trên target JDK và runtime thấp nhất hỗ trợ.
-- [ ] Đã chạy `jdeps`/`jdeprscan` và xem cảnh báo lúc khởi động.
-- [ ] Đã kiểm tra module graph, service loading, reflection và cấu hình triển khai.
-- [ ] Đã lưu lại quyết định migration và phiên bản JDK/API dùng làm baseline.
+- [ ] Locked build JDK, lowest runtime, and CI toolchain.
+- [ ] Inventoried preview/incubator APIs across source, dependencies, module descriptors, and startup scripts.
+- [ ] Checked JEP lifecycles along with target JDK release notes and API specification.
+- [ ] Classified every API as final, preview, incubator, withdrawn, or deprecated.
+- [ ] Selected final APIs or documented explicit rationale for continuing preview/incubator usage.
+- [ ] Migrated semantics and updated exception/cancellation/resource lifetimes.
+- [ ] Updated `--release`, `--enable-preview`, `--add-modules`, `requires`, and dependencies.
+- [ ] Retained `--enable-native-access` where FFM still calls restricted methods.
+- [ ] Recompiled all sources; no old-release preview class files remain.
+- [ ] Ran tests on target JDK and lowest supported runtime.
+- [ ] Ran `jdeps`/`jdeprscan` and reviewed startup warnings.
+- [ ] Verified module graph, service loading, reflection, and deployment configuration.
+- [ ] Recorded migration decisions and baseline JDK/API versions.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html): quy trình chạy thử trên JDK mới, cập nhật third-party libraries, compile và dùng `jdeps`.
-- [Preparing for Migration — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): `--release`, kiểm tra thư viện và tìm JDK internal API.
-- [Preview Features — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): lifecycle preview, cách bật ở compiler/runtime và khả năng bị thay đổi hoặc rút.
-- [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Primitive Types in Patterns, Lazy Constants và Structured Concurrency vẫn preview trong JDK 27.
-- [JDK 27 Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html): danh sách API preview trong Java SE 27.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484): Class-File API final trong Java 24.
-- [Class-File API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): API final `java.lang.classfile`, đọc/ghi/biến đổi class file.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485): Stream Gatherers final trong Java 24.
-- [Gatherer — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): hợp đồng Gatherer final từ Java 24.
-- [Gatherers — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html): các gatherer dựng sẵn và hành vi window/fold/scan/mapConcurrent.
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506): Scoped Values final trong Java 25.
-- [ScopedValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): API final, dynamic scope, binding và inheritance.
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API final trong Java 22.
-- [Foreign Function & Memory API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html): Arena, MemorySegment, Linker và SymbolLookup.
-- [Linker — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): restricted methods và yêu cầu native access.
-- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): trạng thái preview của Structured Concurrency trong JDK 27.
-- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): trạng thái incubator của Vector API trong JDK 27.
-- [Vector API module — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html): module `jdk.incubator.vector` và cảnh báo incubator.
-- [JDK 27 Java Language Changes](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): lịch sử preview, permanent và withdrawn của các language feature.
-- [JDK 23 Significant Changes](https://docs.oracle.com/en/java/javase/23/migrate/significant-changes-jdk-release.html): ghi nhận String Templates bị rút khỏi JDK 23.
-- [JVM Specification — Preview Features](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html): class file preview gắn với major/minor version của release tương ứng.
-- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `--enable-preview` và module options.
-- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--enable-preview`, `--add-modules` và `--enable-native-access`.
+- [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html): process for running on a new JDK, updating third-party libraries, compiling, and using `jdeps`.
+- [Preparing for Migration — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): `--release`, checking libraries, and finding JDK internal APIs.
+- [Preview Features — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): preview lifecycle, enabling at compile/runtime, and possibility of change or withdrawal.
+- [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Primitive Types in Patterns, Lazy Constants, and Structured Concurrency remaining preview in JDK 27.
+- [JDK 27 Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html): list of preview APIs in Java SE 27.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484): Class-File API final in Java 24.
+- [Class-File API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): final `java.lang.classfile` API for reading/writing/transforming class files.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485): Stream Gatherers final in Java 24.
+- [Gatherer — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): final Gatherer contract since Java 24.
+- [Gatherers — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html): built-in gatherers and window/fold/scan/mapConcurrent behavior.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506): Scoped Values final in Java 25.
+- [ScopedValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): final API, dynamic scope, binding, and inheritance.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API final in Java 22.
+- [Foreign Function & Memory API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html): Arena, MemorySegment, Linker, and SymbolLookup.
+- [Linker — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): restricted methods and native access requirements.
+- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): preview status of Structured Concurrency in JDK 27.
+- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): incubator status of Vector API in JDK 27.
+- [Vector API module — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html): `jdk.incubator.vector` module and incubator warning.
+- [JDK 27 Java Language Changes](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): preview, permanent, and withdrawn history of language features.
+- [JDK 23 Significant Changes](https://docs.oracle.com/en/java/javase/23/migrate/significant-changes-jdk-release.html): records String Templates withdrawn from JDK 23.
+- [JVM Specification — Preview Features](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html): preview class files tied to major/minor version of the corresponding release.
+- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `--enable-preview`, and module options.
+- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--enable-preview`, `--add-modules`, and `--enable-native-access`.

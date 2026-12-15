@@ -1,87 +1,87 @@
-# ConcurrentNavigableMap: kết hợp sắp xếp với truy cập đồng thời
+# ConcurrentNavigableMap: combining sorting with concurrent access
 
-## 1. Hai yêu cầu cần được đáp ứng cùng lúc
+## 1. Two requirements that must be met at the same time
 
-Một ứng dụng nhiều luồng có thể vừa cần dùng chung dữ liệu, vừa cần hỏi theo thứ tự khóa:
+A multi-threaded application may need both to share data and to query by key order:
 
-- Mốc gần nhất không vượt một thời điểm là gì?
-- Các khóa nào nằm trong một khoảng?
-- Chỉ thêm ánh xạ nếu khóa chưa được luồng khác đăng ký.
-- Chỉ thay giá trị nếu trạng thái hiện tại còn đúng như đã dự kiến.
+- What is the closest milestone not exceeding a timestamp?
+- Which keys fall within a range?
+- Add a mapping only if the key has not already been registered by another thread.
+- Replace a value only if the current state is still as expected.
 
-Map hỗ trợ đồng thời nhưng không có thứ tự không tự đáp ứng truy vấn hàng xóm hoặc khoảng. Map có thứ tự nhưng thiếu cơ chế truy cập đồng thời lại cần giao thức bảo vệ từ bên ngoài.
+A map that supports concurrency without ordering does not by itself satisfy neighbor or range queries. An ordered map that lacks concurrent access mechanisms requires an external protection protocol.
 
-`ConcurrentNavigableMap<K, V>` kết hợp hai nhóm hợp đồng: `ConcurrentMap` và `NavigableMap`. `ConcurrentSkipListMap` là triển khai trong JDK thường dùng khi cần cả hai khả năng. Đây vẫn là API hiện hành, không chỉ là một đặc điểm lịch sử của Java 6. Xem [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
+`ConcurrentNavigableMap<K, V>` combines two contract groups: `ConcurrentMap` and `NavigableMap`. `ConcurrentSkipListMap` is the JDK implementation commonly used when both capabilities are needed. This is still a current API, not merely a historical feature of Java 6. See [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
 
-## 2. Giao diện, triển khai và vai trò của skip list
+## 2. Interface, implementation, and the role of skip lists
 
-Có thể khai báo theo giao diện:
+You can declare it using the interface:
 
 ```java
 ConcurrentNavigableMap<Integer, String> map =
         new ConcurrentSkipListMap<>();
 ```
 
-Trong đó:
+Where:
 
-- `ConcurrentNavigableMap` mô tả khả năng cần sử dụng.
-- `ConcurrentSkipListMap` cung cấp cách triển khai cụ thể.
-- Khóa được sắp theo thứ tự tự nhiên hoặc comparator truyền vào constructor.
-- Cấu trúc hỗ trợ các phép đọc, thêm, cập nhật và xóa được thực hiện an toàn bởi nhiều luồng.
+- `ConcurrentNavigableMap` describes the capabilities to be used.
+- `ConcurrentSkipListMap` provides the concrete implementation.
+- Keys are sorted according to natural ordering or a comparator passed to the constructor.
+- The structure supports reads, insertions, updates, and deletions executed safely by multiple threads.
 
-Triển khai này dựa trên biến thể skip list đồng thời. Tài liệu quy định chi phí trung bình kỳ vọng `O(log n)` cho những thao tác chính như `get/put/remove/containsKey` và các biến thể. Đây không phải lời hứa rằng mọi lời gọi hoàn tất sau cùng một thời gian hay nhanh hơn mọi lựa chọn khác ở mọi tải. Xem [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+This implementation is based on a concurrent skip list variant. The documentation specifies expected average cost `O(log n)` for primary operations such as `get/put/remove/containsKey` and their variants. This is not a promise that every call finishes in the same amount of time or is faster than every other option under all workloads. See [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-Đổi tên biến hoặc khai báo một map thường qua kiểu `Map` không tạo thêm cơ chế đồng thời cho đối tượng. Cần chọn đúng triển khai và tuân theo hợp đồng của từng thao tác.
+Renaming a variable or declaring a regular map through the `Map` type does not add concurrency to the object. You must choose the right implementation and follow the contract of each operation.
 
-## 3. Hai nhóm API bổ sung cho nhau
+## 3. Two complementary API groups
 
-### Điều hướng theo khóa
+### Key-based navigation
 
-Từ `NavigableMap`, có các truy vấn như:
+From `NavigableMap`, there are queries such as:
 
-| Cần tìm | API thường dùng |
+| Need to find | Commonly used API |
 | --- | --- |
-| Khóa lớn nhất không vượt mốc | `floorKey(x)` |
-| Khóa nhỏ nhất không thấp hơn mốc | `ceilingKey(x)` |
-| Ánh xạ ở phía trước/sau | `lowerEntry(x)`, `higherEntry(x)` |
-| Các ánh xạ trong một khoảng | `subMap(...)` |
-| Phần trước/sau một biên | `headMap(...)`, `tailMap(...)` |
-| Duyệt chiều ngược | `descendingMap()` |
+| Greatest key not exceeding the bound | `floorKey(x)` |
+| Least key not lower than the bound | `ceilingKey(x)` |
+| Mapping immediately before/after | `lowerEntry(x)`, `higherEntry(x)` |
+| Mappings within a range | `subMap(...)` |
+| Portion before/after a bound | `headMap(...)`, `tailMap(...)` |
+| Reverse-order traversal | `descendingMap()` |
 
-Thứ tự luôn là thứ tự **khóa**, không phải thứ tự giá trị hay thứ tự các luồng hoàn thành.
+The ordering is always **key** ordering, not value ordering or the order in which threads complete.
 
-### Cập nhật nguyên tử theo điều kiện
+### Conditional atomic updates
 
-Từ `ConcurrentMap`, có những thao tác tránh lỗi tách riêng kiểm tra và cập nhật:
+From `ConcurrentMap`, there are operations that avoid the bug of separating checking and updating:
 
-| API | Ý định |
+| API | Intent |
 | --- | --- |
-| `putIfAbsent(k, v)` | Chỉ chèn nếu chưa có ánh xạ |
-| `replace(k, expected, replacement)` | Chỉ thay nếu giá trị hiện tại bằng expected |
-| `remove(k, expected)` | Chỉ xóa nếu giá trị hiện tại bằng expected |
+| `putIfAbsent(k, v)` | Insert only if no mapping exists yet |
+| `replace(k, expected, replacement)` | Replace only if the current value equals expected |
+| `remove(k, expected)` | Remove only if the current value equals expected |
 
-Phép kiểm tra và thay đổi tương ứng được thực hiện với bảo đảm nguyên tử của thao tác. Giá trị trả về cho biết thao tác có đạt điều kiện hay không. Xem [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+The check and the corresponding modification are performed with the operation's atomicity guarantee. The return value indicates whether the operation met the condition. See [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-Ví dụ cần tránh khi có nhiều luồng:
+Example to avoid when multiple threads are present:
 
 ```java
-// Khong dung hai buoc nay de bao dam "chi mot luong chen".
+// Do not use these two steps to guarantee "only one thread inserts".
 if (!map.containsKey(key)) {
     map.put(key, candidate);
 }
 ```
 
-Hai luồng có thể cùng thấy chưa có khóa rồi cùng gọi `put`. Thay bằng `putIfAbsent` diễn đạt đúng một phép kiểm tra–chèn cần nguyên tử.
+Two threads can both see that the key is absent and then both call `put`. Replacing it with `putIfAbsent` expresses the exact check-and-insert that needs to be atomic.
 
-Trong `ConcurrentSkipListMap`, khóa và giá trị không được null. Vì vậy `putIfAbsent` trả null biểu thị lời gọi vừa chèn thành công khi trước đó chưa có ánh xạ; trả giá trị khác null biểu thị đã có ánh xạ. Hạn chế null thuộc hợp đồng của triển khai này.
+In `ConcurrentSkipListMap`, keys and values cannot be null. Therefore, `putIfAbsent` returning null indicates that the call just succeeded in inserting when there was no prior mapping; returning a non-null value indicates a mapping already existed. The null restriction is part of this implementation's contract.
 
-## 4. Ví dụ chạy được: hai luồng tranh một khóa
+## 4. Runnable example: two threads contending for one key
 
-Tệp `ConcurrentSortedMapDemo.java` chạy trên Java 17+.
+The file `ConcurrentSortedMapDemo.java` runs on Java 17+.
 
-Hai luồng cùng được phép bắt đầu sau một chốt, rồi gọi `putIfAbsent` cho khóa 10. Không có luồng nào xóa khóa trong giai đoạn này, nên chính xác một lần chèn thành công.
+Two threads are allowed to start together after a latch, then call `putIfAbsent` for key 10. No thread removes the key during this phase, so exactly one insertion succeeds.
 
-Chương trình không dự đoán A hay B thắng. Sau khi hai luồng kết thúc, nó chuẩn hóa giá trị thành `READY` để phần stdout còn lại ổn định.
+The program does not predict whether A or B wins. After both threads finish, it normalizes the value to `READY` so that the remaining stdout stays stable.
 
 ```java
 import java.util.concurrent.ConcurrentNavigableMap;
@@ -156,14 +156,14 @@ public class ConcurrentSortedMapDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 ConcurrentSortedMapDemo.java
 java ConcurrentSortedMapDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 successful insertions=1
@@ -179,110 +179,110 @@ remove matching value=true
 final map={10=READY, 15=MIDDLE, 30=THIRTY}
 ```
 
-## 5. Tại sao ví dụ cho kết quả đó?
+## 5. Why does the example produce that output?
 
-### Chốt phối hợp thời điểm bắt đầu
+### Latches coordinate the start time
 
-`ready` cho luồng chính biết cả hai luồng đã sẵn sàng. `start` cho phép chúng tiến tới lời gọi tranh khóa từ cùng một giai đoạn.
+`ready` lets the main thread know both threads are ready. `start` lets them proceed to the key-contending call from the same phase.
 
-Điều này không ép CPU chạy hai lệnh đúng cùng một thời điểm và cũng không quyết định luồng thắng. Bảo đảm chỉ một lần chèn đến từ `putIfAbsent`, không phải từ việc dùng chốt.
+This does not force the CPU to run two instructions at the exact same instant and does not determine which thread wins. The guarantee of only one insertion comes from `putIfAbsent`, not from using the latches.
 
-### Bộ đếm đo số lần chèn thành công
+### Counter measures successful insertions
 
-`installed` là `AtomicInteger` vì hai luồng có thể cập nhật bộ đếm. Nó đếm kết quả lời gọi có `previous == null`, không suy diễn từ giá trị cuối cùng của map.
+`installed` is an `AtomicInteger` because two threads can update the counter. It counts calls whose result has `previous == null`, rather than inferring from the final map value.
 
-Sau `join()`, không còn luồng tranh khóa chạy. Khi đó việc xác nhận `installed == 1` và `map.size() == 1` diễn ra trên dữ liệu đã ổn định. Không dùng phép kiểm tra kích thước giữa lúc đang có thay đổi để tạo một quy tắc giới hạn dung lượng.
+After `join()`, no contending threads are running anymore. At that point, verifying `installed == 1` and `map.size() == 1` happens on stabilized data. Do not use a size check during ongoing modifications to enforce a capacity-limit rule.
 
-### Cập nhật có điều kiện
+### Conditional updates
 
-Luồng chính đọc giá trị thắng và gọi `replace(10, winner, "READY")`. Trong giai đoạn này không còn luồng khác sửa nên kết quả là true.
+The main thread reads the winning value and calls `replace(10, winner, "READY")`. During this phase no other thread is modifying the map, so the result is true.
 
-Nếu trong ứng dụng thực tế có luồng khác thay giá trị trước phép replace, thao tác có thể trả false. Nơi gọi phải xử lý thất bại ấy thay vì coi giá trị vừa đọc là luôn còn đúng.
+If in a real application another thread changes the value before the replace, the operation can return false. The caller must handle that failure instead of assuming the value just read is still valid.
 
-Hai lần `remove` cuối thể hiện cùng nguyên tắc: giá trị mong đợi sai thì không xóa; giá trị khớp thì xóa.
+The last two `remove` calls demonstrate the same principle: if the expected value is wrong, it does not remove; if the value matches, it removes.
 
-### Sắp xếp không phụ thuộc thứ tự chèn
+### Sorting is independent of insertion order
 
-Dù chèn khóa 30 trước 20, dãy khóa vẫn là `[10, 20, 30]`. Tra cứu `floorKey(25)` trả 20, `ceilingKey(25)` trả 30 vì quan hệ thứ tự khóa, không vì thứ tự tác vụ được thực thi.
+Even though key 30 was inserted before 20, the key sequence is still `[10, 20, 30]`. Looking up `floorKey(25)` returns 20, and `ceilingKey(25)` returns 30 because of the key ordering relation, not because of the order in which tasks executed.
 
-## 6. Khung nhìn khoảng vẫn giữ khả năng đồng thời
+## 6. Range views still preserve concurrency
 
-Trong chương trình:
+In the program:
 
 ```java
 ConcurrentNavigableMap<Integer, String> range =
         map.subMap(10, true, 30, false);
 ```
 
-Kiểu trả về vẫn là `ConcurrentNavigableMap`, nên có thể tiếp tục dùng `putIfAbsent`, `replace` và các phép điều hướng trên khoảng. Đây là điểm kết hợp giữa giới hạn phạm vi và hợp đồng đồng thời.
+The return type is still `ConcurrentNavigableMap`, so you can continue using `putIfAbsent`, `replace`, and navigation operations on the range. This is the point where range bounding meets the concurrency contract.
 
-`range.putIfAbsent(15, "MIDDLE")` thêm vào chính map gốc. Khóa 30 không được thêm qua range vì biên trên bị loại. Khung nhìn là dữ liệu đang hoạt động, không phải bản sao cố định; thay đổi trong phạm vi phản ánh qua cả hai đường truy cập. Xem [ConcurrentNavigableMap.subMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
+`range.putIfAbsent(15, "MIDDLE")` inserts into the original map itself. Key 30 is not added through the range because the upper bound is excluded. The view is live data, not a fixed copy; changes within the range are reflected through both access paths. See [ConcurrentNavigableMap.subMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
 
-Các khung nhìn `headMap/tailMap/descendingMap` cũng bảo toàn khả năng truy cập đồng thời theo hợp đồng. Chúng không tạo một giao dịch riêng bao trọn mọi thao tác thực hiện trên phạm vi.
+The `headMap/tailMap/descendingMap` views also preserve concurrent access according to the contract. They do not create a separate transaction spanning all operations performed on the range.
 
-## 7. An toàn từng thao tác không có nghĩa an toàn cho mọi chuỗi thao tác
+## 7. Per-operation safety does not mean safety for every sequence of operations
 
-### Đọc rồi cập nhật là hai thời điểm
+### Read then update are two separate points in time
 
-Mã dưới đây vẫn có lỗi nếu mong muốn một bước tăng nguyên tử:
+The code below still has a bug if an atomic increment step is intended:
 
 ```java
-// Minh hoa: map dang luu Integer va khoa da co.
+// Illustration: map stores Integer and the key already exists.
 Integer oldValue = counters.get(key);
 counters.put(key, oldValue + 1);
 ```
 
-Hai luồng có thể cùng đọc một giá trị cũ rồi ghi cùng kết quả. Cấu trúc map vẫn hoạt động đúng nhưng quy tắc đếm của ứng dụng bị sai.
+Two threads can read the same old value and write the same result. The map structure still works properly, but the application's counting rule is broken.
 
-Cần chọn một thao tác cập nhật thích hợp hoặc một cơ chế phối hợp đáp ứng toàn bộ quy tắc. Khi dùng các API nhận hàm như `compute/merge`, cũng phải đọc hợp đồng triển khai; không mặc định hàm luôn chỉ được gọi đúng một lần dưới tranh chấp.
+You need to choose an appropriate update operation or a coordination mechanism that satisfies the entire rule. When using function-taking APIs such as `compute/merge`, you must also read the implementation contract; do not assume the function is always invoked only once under contention.
 
-### Quy tắc nhiều khóa cần thiết kế riêng
+### Multi-key rules require dedicated design
 
-Hai cập nhật vào hai khóa khác nhau không tự thành một giao dịch. Ví dụ “chuyển một đơn vị từ khóa A sang B” đòi hỏi bảo toàn tổng trên hai ánh xạ; map đồng thời không tự gộp chuỗi ấy thành một bước bất khả phân.
+Two updates to two different keys do not automatically form a transaction. For example, "transfer one unit from key A to B" requires preserving the sum across two mappings; a concurrent map does not automatically combine that sequence into an indivisible step.
 
-Tương tự, `if (map.size() < limit) map.put(...)` không bảo đảm giới hạn cứng khi có nhiều luồng chèn. Không nên dùng một quan sát tạm thời làm quyền cập nhật độc quyền.
+Similarly, `if (map.size() < limit) map.put(...)` does not guarantee a hard limit when multiple threads are inserting. You should not use a transient observation as an exclusive update right.
 
-Nếu dùng khóa ngoài để bảo vệ một quy tắc, mọi đường liên quan phải cùng tuân thủ giao thức đó. `synchronized(map)` ở một nơi không tự chặn các luồng khác đang gọi API map mà không lấy cùng khóa.
+If an external lock is used to protect a rule, every related path must follow that same protocol. `synchronized(map)` in one place does not automatically block other threads calling map APIs without acquiring the same lock.
 
-## 8. Duyệt nhất quán yếu và thao tác hàng loạt
+## 8. Weakly consistent traversal and bulk operations
 
-Iterator của `ConcurrentSkipListMap` có tính **nhất quán yếu** (weak consistency). Có thể duyệt trong khi cấu trúc được cập nhật, nhưng không được hiểu kết quả là ảnh chụp toàn bộ map tại một thời điểm duy nhất.
+The iterator of `ConcurrentSkipListMap` is **weakly consistent**. You can traverse while the structure is being updated, but you must not interpret the result as a snapshot of the entire map at a single point in time.
 
-Ví dụ nếu luồng khác thêm nhiều mục trong lúc duyệt, vòng lặp có thể quan sát một phần thay đổi. Không dựa vào việc không có `ConcurrentModificationException` để kết luận dữ liệu đã đứng yên.
+For example, if another thread adds many entries during traversal, the loop may observe part of the changes. Do not rely on the absence of `ConcurrentModificationException` to conclude that the data has stayed still.
 
-Các thao tác hàng loạt như `putAll` và `clear` không được bảo đảm nguyên tử như một giao dịch trên toàn map. Entry do `ConcurrentSkipListMap` và các khung nhìn của nó trả về là ảnh chụp ánh xạ, không hỗ trợ `setValue`. Muốn cập nhật, dùng API map thích hợp. Xem [quy tắc duyệt, entry và thao tác hàng loạt](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+Bulk operations such as `putAll` and `clear` are not guaranteed to be atomic like a transaction across the entire map. Entries returned by `ConcurrentSkipListMap` and its views are mapping snapshots and do not support `setValue`. To update, use the appropriate map API. See [traversal, entry, and bulk operation rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-Sao chép bằng `new TreeMap<>(map)` cho một cấu trúc mới tách khỏi cập nhật tương lai. Tuy nhiên, nếu nguồn đang thay đổi trong lúc sao chép, không mặc định bản sao ấy là ảnh chụp nhất quán của mọi khóa tại cùng một thời điểm. Nếu nghiệp vụ yêu cầu tính nhất quán đó, cần cơ chế tạo ảnh chụp phù hợp.
+Copying via `new TreeMap<>(map)` produces a new structure detached from future updates. However, if the source is changing during the copy, do not assume that copy is a consistent snapshot of all keys at the same point in time. If business logic requires that consistency, an appropriate snapshot mechanism is needed.
 
-## 9. Khả năng nhìn thấy dữ liệu và trạng thái bên trong giá trị
+## 9. Data visibility and internal state of values
 
-`ConcurrentMap` có bảo đảm về công bố dữ liệu: các hành động trước khi một luồng đặt đối tượng làm khóa hoặc giá trị có quan hệ happens-before với các hành động sau khi luồng khác truy cập hoặc lấy đối tượng ấy ra qua map. Xem [ConcurrentMap: Memory consistency effects](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+`ConcurrentMap` provides a data publication guarantee: actions before a thread places an object as a key or value have a happens-before relationship with actions after another thread accesses or retrieves that object through the map. See [ConcurrentMap: Memory consistency effects](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-Bảo đảm này không biến một đối tượng giá trị có thể thay đổi thành đối tượng an toàn luồng cho mọi thao tác về sau.
+This guarantee does not turn a mutable value object into a thread-safe object for all subsequent operations.
 
-Ví dụ nếu giá trị là một `ArrayList`, hai luồng gọi `map.get(key).add(...)` vẫn đang cùng sửa một danh sách thường. Map bảo vệ thao tác ánh xạ; nó không tự bao mọi phương thức của đối tượng bên trong bằng một khóa.
+For example, if the value is an `ArrayList`, two threads calling `map.get(key).add(...)` are still mutating the same plain list concurrently. The map protects mapping operations; it does not automatically wrap every method of the inner object with a lock.
 
-Các cách thiết kế thường dùng gồm giá trị bất biến và thay thế có điều kiện, hoặc giá trị tự có cơ chế đồng bộ phù hợp. Ví dụ của bài dùng `String` bất biến để tập trung vào hợp đồng map.
+Common design approaches include immutable values with conditional replacement, or values that have their own appropriate synchronization mechanism. This lesson's example uses immutable `String` to focus on the map contract.
 
-## 10. Chọn cấu trúc theo yêu cầu
+## 10. Choosing a structure by requirements
 
-| Nhu cầu chính | Lựa chọn để xem xét |
+| Primary need | Option to consider |
 | --- | --- |
-| Dữ liệu riêng một luồng hoặc có giao thức khóa ngoài rõ | `TreeMap` khi cần thứ tự |
-| Dùng chung nhiều luồng, không cần thứ tự khóa hay truy vấn khoảng | `ConcurrentHashMap` |
-| Dùng chung nhiều luồng, cần điều hướng và phạm vi theo khóa | `ConcurrentSkipListMap` |
+| Single-threaded data or with a clear external locking protocol | `TreeMap` when ordering is needed |
+| Shared across multiple threads, no key ordering or range queries needed | `ConcurrentHashMap` |
+| Shared across multiple threads, requiring key-based navigation and ranges | `ConcurrentSkipListMap` |
 
-`ConcurrentHashMap` không cung cấp các phép điều hướng theo thứ tự khóa như `floorKey/subMap`; xem [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html). `TreeMap` có thứ tự nhưng không tự đồng bộ; xem [TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
+`ConcurrentHashMap` does not provide key-order navigation operations such as `floorKey/subMap`; see [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html). `TreeMap` is ordered but not self-synchronizing; see [TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
 
-Không chọn chỉ theo tên hoặc một con số benchmark rời rạc. Cần xét số lượng phần tử, tần suất cập nhật, nhu cầu truy vấn khoảng, comparator và yêu cầu nhất quán của nghiệp vụ. Map có thứ tự đồng thời hữu ích khi chính thứ tự ấy phục vụ những truy vấn thực tế.
+Do not choose solely by name or an isolated benchmark number. Consider element count, update frequency, range query needs, the comparator, and business consistency requirements. A concurrent ordered map is useful when that ordering itself serves real queries.
 
-## 11. Kiểm thử và thực hành
+## 11. Testing and practice
 
-1. Chạy ví dụ nhiều lần, xác nhận luôn có một lần chèn thành công nhưng không yêu cầu A hay B thắng.
-2. Đổi hai luồng thành nhiều luồng cùng đăng ký khóa 10; vẫn không xóa khóa trong giai đoạn tranh chấp và xác nhận chỉ một lần chèn.
-3. Cho một luồng thay giá trị giữa lần đọc và `replace(expected,...)`; kiểm tra nơi gọi xử lý kết quả false đúng cách.
-4. Thêm dữ liệu qua `subMap`, kiểm tra map gốc thấy cập nhật và khóa ngoài phạm vi bị từ chối.
-5. Viết một vòng duyệt trong khi luồng khác cập nhật. Chỉ kiểm tra những tính chất được hợp đồng bảo đảm; không cố định một dãy stdout phụ thuộc lịch chạy.
-6. Phân tích quy tắc “giới hạn tối đa N khóa” hoặc “chuyển số lượng giữa hai khóa”. Chỉ ra vì sao an toàn từng lời gọi chưa giải quyết toàn bộ quy tắc.
+1. Run the example multiple times, verifying there is always one successful insertion without requiring A or B to win.
+2. Change two threads to many threads simultaneously registering key 10; still do not remove the key during the contention phase and verify only one insertion occurs.
+3. Have one thread change the value between the read and `replace(expected,...)`; verify the caller handles the false result properly.
+4. Add data through `subMap`, verify the original map sees the update and keys outside the range are rejected.
+5. Write a traversal loop while another thread updates. Check only the properties guaranteed by the contract; do not hardcode a schedule-dependent stdout sequence.
+6. Analyze the rule "limit to at most N keys" or "transfer a quantity between two keys". Explain why per-call safety does not solve the entire rule.
 
-Một lần chạy không gặp lỗi không thay cho lập luận dựa trên hợp đồng. Ví dụ tranh khóa kiểm tra một tính chất cụ thể; nó không chứng minh mọi chuỗi thao tác trong ứng dụng đều nguyên tử.
+An error-free single run is no substitute for reasoning based on the contract. The contention example tests one specific property; it does not prove every operation sequence in an application is atomic.

@@ -1,97 +1,97 @@
-# RoundEnvironment và các vòng xử lý trong Java Annotation Processing
+# RoundEnvironment and Processing Rounds in Java Annotation Processing
 
-## 1. Mục tiêu: hiểu vì sao một lần compile có nhiều processing rounds
+## 1. Objective: Understanding Why One Compilation Has Multiple Processing Rounds
 
-Annotation processing theo chuẩn Java (JSR 269) cho phép một công cụ chạy **trong lúc biên dịch** để đọc mô hình mã nguồn, kiểm tra annotation, tạo thêm source hoặc class file, và báo diagnostics. Điều này khác hẳn với reflection của JVM sau khi chương trình đã chạy.
+Standard Java annotation processing (JSR 269) allows a tool to run **during compilation** to read a source code model, validate annotations, generate additional source or class files, and emit diagnostics. This differs fundamentally from JVM reflection after a program is already running.
 
-Một câu hỏi then chốt: nếu processor tạo ra một file Java mới, file mới đó có thể chứa annotation cần xử lý tiếp. Java giải quyết bằng một chuỗi **vòng xử lý — processing rounds**. Ở mỗi vòng, compiler cung cấp cho processor một đối tượng `RoundEnvironment` mô tả những phần tử thuộc vòng hiện tại và trạng thái xử lý.
+A key question: if a processor generates a new Java file, that new file might itself contain annotations requiring further processing. Java solves this with a sequence of **processing rounds**. In each round, the compiler passes the processor a `RoundEnvironment` object describing the elements belonging to the current round and the processing state.
 
-**Mental model đúng:**
+**The right mental model:**
 
 ~~~text
-Đầu vào ban đầu: Seed.java có @Generate(2)
+Initial input: Seed.java with @Generate(2)
              |
              v
-Round 1: compiler đưa Seed vào RoundEnvironment
-         processor tạo Stage1.java có @Generate(1)
+Round 1: compiler passes Seed in RoundEnvironment
+         processor generates Stage1.java with @Generate(1)
              |
              v
-Round 2: compiler xét Stage1.java vừa được tạo
-         processor tạo Stage2.java có @Generate(0)
+Round 2: compiler inspects newly generated Stage1.java
+         processor generates Stage2.java with @Generate(0)
              |
              v
-Round 3: compiler xét Stage2.java
-         processor không tạo file mới
+Round 3: compiler inspects Stage2.java
+         processor creates no new files
              |
              v
 Final round: processingOver() == true
              |
              v
-javac hoàn tất bước biên dịch các nguồn phù hợp
+javac completes compiling all eligible sources
              |
              v
-.class sẵn sàng cho ứng dụng nạp và chạy
+.class files ready for the application to load and run
 ~~~
 
-Bài này tập trung vào **`RoundEnvironment`, cơ chế rounds và trách nhiệm của processor**. Tất cả ví dụ sử dụng các API `javax.annotation.processing`, `javax.lang.model` và `javax.tools` **vẫn được hỗ trợ ở Java hiện đại**; không dựa vào công cụ `apt` độc lập cũ. Ví dụ biên dịch tương thích **Java 17 trở lên**, với cách bật processing rõ ràng để dùng được cả trên JDK 23+.
+This lesson focuses on **`RoundEnvironment`, the round mechanism, and processor responsibilities**. All examples use the `javax.annotation.processing`, `javax.lang.model`, and `javax.tools` APIs **still supported in modern Java**; none rely on the obsolete standalone `apt` tool. Examples are compatible with **Java 17 and later**, with explicit processing activation so they work on JDK 23+ as well.
 
-## 2. Các đối tượng trong một tác vụ annotation processing
+## 2. Objects Involved in an Annotation Processing Task
 
-Một processor thường kế thừa `AbstractProcessor` và có vòng đời:
+A processor typically extends `AbstractProcessor` and follows this lifecycle:
 
-1. Compiler tìm và tạo instance processor đã được cấu hình.
-2. Compiler gọi `init(ProcessingEnvironment)` **một lần** cho instance; với `AbstractProcessor`, môi trường được lưu ở `processingEnv`.
-3. Compiler thực hiện lần lượt các processing rounds, có thể gọi `process(Set<? extends TypeElement>, RoundEnvironment)` nhiều lần trên **cùng processor instance**.
-4. Processor truy vấn `RoundEnvironment`, dùng `Element`/`TypeMirror` để hiểu mô hình, và có thể tạo file qua `processingEnv.getFiler()`.
-5. Khi không còn input cần xử lý ở vòng tiếp theo, compiler gọi **final round**; xử lý kết thúc.
+1. The compiler locates and instantiates the configured processor.
+2. The compiler calls `init(ProcessingEnvironment)` **once** per instance; in `AbstractProcessor`, the environment is stored in `processingEnv`.
+3. The compiler runs successive processing rounds, potentially calling `process(Set<? extends TypeElement>, RoundEnvironment)` multiple times on the **same processor instance**.
+4. The processor queries `RoundEnvironment`, uses `Element`/`TypeMirror` to inspect the model, and may create files via `processingEnv.getFiler()`.
+5. When no more inputs require processing in a subsequent round, the compiler invokes a **final round**; processing concludes.
 
-| Khái niệm/API | Vai trò chính |
+| Concept / API | Primary Role |
 | --- | --- |
-| `Processor` / `AbstractProcessor` | Khai báo các annotation được hỗ trợ, xử lý chúng trong nhiều vòng |
-| `ProcessingEnvironment` | Dịch vụ dùng xuyên suốt tác vụ compile: `Filer`, `Messager`, `Elements`, `Types`, options |
-| `RoundEnvironment` | Góc nhìn **riêng của vòng hiện tại**, không phải toàn bộ project trong mọi vòng |
-| `Element`, `TypeElement` | Mô hình khai báo mã Java; không phải một instance ứng dụng hay `Class<?>` runtime |
-| `Filer` | Tạo source/class/resource, phối hợp với compiler để đưa source/class mới vào rounds sau |
-| `Messager` | Phát NOTE/WARNING/ERROR có gắn ngữ cảnh phần tử |
-| `@SupportedAnnotationTypes` | Công bố annotation types mà processor hỗ trợ |
-| `@SupportedSourceVersion` hoặc `getSupportedSourceVersion()` | Công bố phiên bản ngôn ngữ được processor hỗ trợ |
+| `Processor` / `AbstractProcessor` | Declares supported annotations and processes them across rounds |
+| `ProcessingEnvironment` | Services shared across the compilation task: `Filer`, `Messager`, `Elements`, `Types`, options |
+| `RoundEnvironment` | View **scoped to the current round**, not the entire project in every round |
+| `Element`, `TypeElement` | Model of Java declarations; not an application instance or runtime `Class<?>` |
+| `Filer` | Creates sources/classes/resources and coordinates with the compiler to feed new sources/classes into later rounds |
+| `Messager` | Emits NOTE/WARNING/ERROR messages attached to element context |
+| `@SupportedAnnotationTypes` | Declares the annotation types the processor supports |
+| `@SupportedSourceVersion` or `getSupportedSourceVersion()` | Declares the language version supported by the processor |
 
-`RoundEnvironment` **không phải một biến lưu trạng thái toàn cục**. Mỗi lần `process` được gọi với thông tin của vòng đang xét. Ngược lại, field instance trong processor có thể lưu dữ liệu qua các vòng, vì cùng instance có thể được gọi lại.
+`RoundEnvironment` **is not a global state holder**. Each `process` call receives information for the round currently being evaluated. Conversely, instance fields on the processor can retain data across rounds, since the same instance may be invoked repeatedly.
 
-## 3. Bốn API quan trọng của RoundEnvironment
+## 3. Four Key APIs of RoundEnvironment
 
-`javax.annotation.processing.RoundEnvironment` cung cấp:
+`javax.annotation.processing.RoundEnvironment` provides:
 
-| Phương thức | Ý nghĩa chính xác |
+| Method | Exact Meaning |
 | --- | --- |
-| `getRootElements()` | Trả các root elements **tham gia vòng hiện tại**, gồm các top-level declarations của compilation units liên quan. Đó có thể là type, package hoặc module; không chỉ class có annotation. |
-| `getElementsAnnotatedWith(SomeAnnotation.class)` | Trả các phần tử trong **phạm vi vòng hiện tại** được annotate bởi annotation được hỏi. Có thể gồm field/method/constructor/parameter/record component bên trong root types. |
-| `processingOver()` | `true` khi những type tạo ở vòng hiện tại **sẽ không được xét trong một processing round kế tiếp**; dùng để nhận diện final round. |
-| `errorRaised()` | `true` nếu **vòng xử lý trước đó** đã phát sinh lỗi; **không phải** trạng thái “có lỗi hay không” của chính vòng hiện tại. |
+| `getRootElements()` | Returns the root elements **participating in the current round**, including top-level declarations of the relevant compilation units. These can be types, packages, or modules—not solely annotated classes. |
+| `getElementsAnnotatedWith(SomeAnnotation.class)` | Returns elements within the **current round's scope** annotated with the queried annotation. May include fields, methods, constructors, parameters, or record components inside root types. |
+| `processingOver()` | `true` when types generated in the current round **will not be evaluated in a subsequent processing round**; used to identify the final round. |
+| `errorRaised()` | `true` if the **preceding processing round** raised an error; **not** an "any error in the current round" flag. |
 
-### 3.1. getRootElements() không có nghĩa “tất cả class của project”
+### 3.1. getRootElements() Does Not Mean "Every Class in the Project"
 
-Ở vòng đầu, tập roots thường chứa các declaration đầu vào mà tác vụ compiler đang xử lý. Khi processor sinh source mới, roots của vòng tiếp theo tương ứng với các declaration được tạo từ vòng trước đó. Một root có thể chứa nhiều member/annotation.
+In the first round, the root set typically contains the input declarations passed to the compiler task. When a processor generates new sources, the roots of the next round correspond to declarations generated in the previous round. A single root may contain many members and annotations.
 
-Ví dụ trong bài thực hành: pha compile thứ hai chỉ đưa `Seed.java` làm nguồn đầu vào nên `getRootElements()` lần lượt chứa `Seed`, `Stage1` rồi `Stage2` trong ba vòng không-final. Nếu đưa cả `Main.java` vào cùng lệnh compile ấy, round đầu có thể chứa thêm `Main`; không được lấy log một fixture làm quy luật bất biến cho mọi chương trình.
+In the hands-on example below: Phase B passes only `Seed.java` as source input, so `getRootElements()` successively contains `Seed`, `Stage1`, and `Stage2` across the three non-final rounds. If `Main.java` were also included in that same compile command, round 1 would include `Main` as well; never treat a single fixture's log as an invariant rule for every program.
 
-**Đừng dùng `getRootElements().isEmpty()` để suy ra chắc chắn đã đến final round.** Trạng thái kết thúc được công bố bằng `processingOver()`. Một vòng có thể không có phần tử được annotate mà processor đang quan tâm, và processor vẫn được gọi.
+**Do not use `getRootElements().isEmpty()` to infer the final round.** Completion status is explicitly communicated via `processingOver()`. A round may have no elements annotated with the annotations a processor cares about and the processor can still be invoked.
 
-### 3.2. getElementsAnnotatedWith() phụ thuộc vòng
+### 3.2. getElementsAnnotatedWith() Is Round-Scoped
 
-Với:
+With:
 
 ~~~java
 for (Element element : round.getElementsAnnotatedWith(Generate.class)) {
-    // Kiểm tra các phần tử được @Generate trong vòng này
+    // Inspect elements annotated with @Generate in this round
 }
 ~~~
 
-đây là **đoạn minh họa nằm trong `process(...)`**, không phải chương trình độc lập.
+this is an **illustrative snippet inside `process(...)`**, not a standalone program.
 
-Kết quả không phải toàn bộ các class từng được annotate trước đó. Vòng hai của ví dụ thấy `Stage1` mới sinh ra, chứ không bắt buộc lặp lại `Seed` ở vòng một. Nếu muốn tổng hợp thông tin qua nhiều vòng, processor phải **tự tích lũy trạng thái cần thiết** và giữ đủ thông tin cho đầu ra.
+The result is not every class annotated in earlier rounds. Round 2 of the example sees the newly generated `Stage1`, rather than repeating `Seed` from Round 1. If you need to aggregate information across rounds, the processor must **accumulate the required state itself** and keep sufficient data for its output.
 
-Hai overload thường dùng:
+Two common overloads:
 
 ~~~java
 round.getElementsAnnotatedWith(Generate.class);
@@ -99,56 +99,56 @@ round.getElementsAnnotatedWith(
         processingEnv.getElementUtils().getTypeElement("demo.Generate"));
 ~~~
 
-Đây là các **đoạn trích**. Overload đầu nhận đối tượng `Class<? extends Annotation>` của annotation type mà processor biết rõ; overload thứ hai nhận `TypeElement` từ mô hình compiler. Nếu processor phân tích các annotation type động hoặc không muốn phụ thuộc vào việc tải annotation class, hướng `TypeElement`/`AnnotationMirror` thường phù hợp hơn.
+These are **code excerpts**. The first overload takes a `Class<? extends Annotation>` for an annotation type known to the processor; the second takes a `TypeElement` from the compiler model. If a processor inspects annotation types dynamically or wants to avoid loading the annotation class itself, the `TypeElement`/`AnnotationMirror` approach is often preferable.
 
-Các phiên bản hiện đại còn có `getElementsAnnotatedWithAny(...)` để lấy hợp của nhiều loại annotation. Không cần tự diễn dịch một tập roots thành “mọi annotation ở mọi dependency”; `RoundEnvironment` giới hạn các declarations được **included in this round**.
+Modern releases also offer `getElementsAnnotatedWithAny(...)` to obtain the union across multiple annotation types. Do not interpret a set of roots as "every annotation across all dependencies"; `RoundEnvironment` scopes declarations to those **included in this round**.
 
-### 3.3. processingOver() chỉ tình trạng final round
+### 3.3. processingOver() Signals the Final Round
 
-Hãy xử lý final round trước khi sinh source:
+Handle the final round before generating sources:
 
 ~~~java
 if (round.processingOver()) {
-    // Có thể hoàn tất thống kê, kiểm tra và báo diagnostics.
+    // Finalize statistics, checks, and emit diagnostics if needed.
     return true;
 }
 ~~~
 
-Đây là **đoạn trong processor**. Những type được sinh trong final round **không có processing round tiếp theo để xử lý**, nên thiết kế an toàn là hoàn thành sinh các source cần vòng tiếp theo **trước final round**. Nếu muốn xuất một resource tổng hợp cuối cùng, có thể xem xét viết tài nguyên trong final round, miễn là tuân thủ các quy tắc của `Filer`, không dựa vào việc compiler xử lý annotation từ tài nguyên ấy.
+This is a **snippet inside a processor**. Types generated during the final round **have no subsequent processing round to inspect them**, so the safe design is to finish generating any sources that need further compilation or processing **before the final round**. If you need to write a final summary resource, you may do so in the final round as long as you obey `Filer` rules and do not expect the compiler to process annotations from that resource.
 
-Mốc “vòng cuối” không đơn giản là một số cố định như 2 hoặc 3. Số rounds phụ thuộc vào dữ liệu đầu vào, các processor đang chạy và những file được sinh ra.
+The "final round" is not simply a fixed number like 2 or 3. The number of rounds depends on inputs, active processors, and generated files.
 
-### 3.4. errorRaised() báo lỗi của vòng *trước*
+### 3.4. errorRaised() Reports Errors from the *Previous* Round
 
-`round.errorRaised()` theo hợp đồng trả về `true` khi **một lỗi phát sinh ở vòng trước**. Nó không hứa sẽ trả về `true` ngay khi processor vừa gọi `Messager.printMessage(Diagnostic.Kind.ERROR, ...)` trong chính vòng hiện tại.
+By contract, `round.errorRaised()` returns `true` when **an error was raised in the previous round**. It is not guaranteed to return `true` immediately after the processor calls `Messager.printMessage(Diagnostic.Kind.ERROR, ...)` in the current round.
 
-Ví dụ logic chẩn đoán:
+Diagnostic logic example:
 
 ~~~java
 System.out.println("previous-round-error=" + round.errorRaised());
 if (round.processingOver() && round.errorRaised()) {
-    // Phát hiện đã có lỗi từ vòng trước;
-    // không giả định kết quả build là hợp lệ.
+    // Detected an error from an earlier round;
+    // do not assume the build result is valid.
 }
 ~~~
 
-Trong bài thực hành không có lỗi compile nên mọi vòng đều in `errorPrevious=false`. Đừng dùng `errorRaised() == false` như một sự đảm bảo **toàn bộ lần biên dịch** sẽ thành công; compiler còn có thể phát hiện các lỗi khác sau bước processing.
+In our lab example there are no compile errors, so every round prints `errorPrevious=false`. Never rely on `errorRaised() == false` as a guarantee that the **entire compilation** will succeed; the compiler can still report other errors after processing finishes.
 
-## 4. Khi nào có một vòng mới?
+## 4. When Does a New Round Occur?
 
-Theo ngữ nghĩa `Processor` và `Filer`:
+Under `Processor` and `Filer` semantics:
 
-1. Đầu vào ban đầu của tác vụ được coi như kết quả của một **“vòng 0” giả định**; vòng processing đầu tiên nhận chúng.
-2. Processor có thể tạo Java source bằng `Filer.createSourceFile(...)` hoặc class file bằng `Filer.createClassFile(...)`.
-3. Sau khi writer/output stream tương ứng được **đóng**, những file source/class mới này được công cụ xử lý xem xét ở processing round sau.
-4. Các processor đã được gọi trong một vòng sẽ tiếp tục được gọi ở các vòng sau, bao gồm **final round**, kể cả khi không còn annotation type quan tâm trong vòng ấy.
-5. Khi không còn source/class mới cần xét qua một vòng tiếp theo, công cụ tiến đến vòng cuối rồi kết thúc annotation processing; nếu không chọn `-proc:only`, công việc biên dịch thích hợp tiếp tục hoàn tất.
+1. Initial task inputs are treated as the output of a hypothetical **"round 0"**; the first processing round receives them.
+2. Processors may create Java sources via `Filer.createSourceFile(...)` or class files via `Filer.createClassFile(...)`.
+3. Once the corresponding writer or output stream is **closed**, these new source/class files are examined by the tool in the next processing round.
+4. Processors already invoked in an earlier round continue to be called in later rounds, including the **final round**, even if no matching annotation types remain in that round.
+5. When no more new sources or classes need examination in another round, the tool runs the final round and concludes annotation processing; unless `-proc:only` is active, normal compilation continues to completion.
 
-**Quan trọng:** `Filer.createResource(...)` tạo tài nguyên phụ trợ (text, JSON, service file, ...) nhưng không đồng nghĩa thêm source/class cần xử lý ở round mới. Nếu cần tiếp tục annotation processing, sinh **Java source/class** với API dành cho nó, không kỳ vọng việc ghi một file resource tự gây ra vòng mới.
+**Important:** `Filer.createResource(...)` creates auxiliary resources (text, JSON, service files, etc.) and does not add new sources or classes requiring another processing round. When you need continued annotation processing, generate **Java sources or classes** using the dedicated APIs rather than expecting a resource write to trigger a new round.
 
-### 4.1. File phải được đóng đúng thời điểm
+### 4.1. Files Must Be Closed Promptly
 
-Khi tạo file:
+When creating a file:
 
 ~~~java
 try (Writer w = processingEnv.getFiler()
@@ -158,32 +158,32 @@ try (Writer w = processingEnv.getFiler()
 }
 ~~~
 
-Đây là **đoạn minh họa trong `process`**, có biến `originatingElement` là `Element` đã nhận từ compiler. `try-with-resources` bảo đảm writer được đóng, cho công cụ biết tệp đã viết xong và có thể xét trong vòng tiếp theo.
+This is an **illustrative snippet inside `process`**, where `originatingElement` is an `Element` obtained from the compiler. `try-with-resources` guarantees the writer is closed, signaling to the tool that the file is complete and eligible for the next round.
 
-`originatingElement` không làm file tự động có annotation; nó là thông tin xuất xứ có ích cho hệ thống build/incremental processing. Khi processor tổng hợp từ nhiều nguồn, có thể truyền nhiều originating elements phù hợp.
+`originatingElement` does not automatically annotate the file; it supplies provenance metadata helpful to build systems and incremental processing. When a processor aggregates from multiple sources, multiple appropriate originating elements can be passed.
 
-### 4.2. Một tên file chỉ tạo một lần trong mỗi lần chạy processing
+### 4.2. Each File Name Is Created Once per Processing Run
 
-`Filer` không cho một processor tạo lặp file cùng path/type trong cùng tác vụ processing. Gọi `createSourceFile("demo.Stage1", ...)` lần thứ hai cho cùng tên trong cùng run thường gây `FilerException`. Lỗi này có thể xuất hiện khi:
+`Filer` forbids a processor from recreating a file with the same path or type within the same processing run. Calling `createSourceFile("demo.Stage1", ...)` a second time for the same name in the same run typically throws `FilerException`. This error can occur when:
 
-- Processor xử lý lại element cũ mà không kiểm tra trạng thái;
-- Hai processor khác nhau cố tạo cùng fully-qualified type;
-- Tên generated type không đủ duy nhất;
-- Processor cố tạo file trùng với compilation unit đầu vào.
+- A processor re-processes an old element without tracking state;
+- Two different processors attempt to create the same fully qualified type;
+- Generated type names are not sufficiently unique;
+- A processor tries to create a file colliding with an input compilation unit.
 
-Đừng “sửa” bằng cách bắt `FilerException` rồi lặng lẽ bỏ qua mọi trường hợp. Nên tạo tên xác định, theo dõi thứ đã sinh và báo lỗi rõ ràng. Việc chạy **một build mới** trên artifact cũ là vấn đề khác: dọn output hoặc quản lý incremental build cho đúng để không lẫn source/class đời trước.
+Do not "fix" this by catching `FilerException` and silently ignoring every case. Instead, generate deterministic names, track what has been created, and report errors explicitly. Running **a fresh build** over stale artifacts on disk is a separate issue: clean outputs or manage incremental builds properly so previous-generation sources/classes do not linger.
 
-### 4.3. Đừng sinh mã vô hạn
+### 4.3. Avoid Infinite Generation Loops
 
-Nếu processor mỗi vòng đều sinh một class mới lại có annotation khiến processor tiếp tục sinh thêm class, compiler sẽ phải xử lý nhiều vòng không cần thiết, có thể dẫn tới tiêu thụ tài nguyên và lỗi build. Thiết kế generator phải có **điều kiện dừng**: giới hạn số bước, nhận dạng đã xử lý, hoặc tạo ra type không còn annotation kích hoạt generator.
+If a processor continually emits a new class in every round bearing an annotation that triggers the processor again, the compiler will execute excessive rounds, risking resource exhaustion and build failures. Generator design must include a **termination condition**: bounding steps, marking items processed, or generating types without annotations that re-trigger the generator.
 
-Ví dụ bên dưới dùng giá trị `@Generate(2)` rồi giảm còn `1` và `0`. Khi giá trị bằng `0`, processor không sinh file mới, nên vòng sau là final round.
+The example below uses `@Generate(2)`, decrementing to `1` and `0`. When the value reaches `0`, the processor emits no new file, making the subsequent round the final round.
 
-## 5. Bài thực hành đầy đủ: theo dõi bốn processing rounds
+## 5. Complete Hands-On Lab: Tracing Four Processing Rounds
 
-Bài lab sử dụng **5 file Java** trong hai pha compile và một pha chạy. Có thể chạy trên **JDK 17+**, không cần Maven/Gradle/thư viện ngoài.
+The lab uses **4 source Java files** across two compilation phases and one execution phase (producing 2 additional generated Java files). It runs on **JDK 17+**, requiring no Maven, Gradle, or external libraries.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 round-demo/
@@ -195,11 +195,11 @@ round-demo/
         └── Main.java
 ~~~
 
-Bốn file mã nguồn được liệt kê dưới đây; những file `Stage1.java` và `Stage2.java` sẽ được compiler tạo về sau trong thư mục `generated`, vì thế **không viết chúng bằng tay**.
+The four source files are listed below; `Stage1.java` and `Stage2.java` will later be generated by the compiler in `generated`, so **do not write them by hand**.
 
-### 5.1. Định nghĩa annotation chỉ dùng lúc compile
+### 5.1. Defining the Compile-Time-Only Annotation
 
-Tệp `src/demo/Generate.java`:
+File `src/demo/Generate.java`:
 
 ~~~java
 package demo;
@@ -213,11 +213,11 @@ public @interface Generate {
 }
 ~~~
 
-`@Retention(SOURCE)` đủ cho processor truy vấn annotation trong compile, dù Java reflection runtime không thấy annotation này trong `Seed.class`. `value()` là số bước còn được phép sinh để có điểm dừng.
+`@Retention(SOURCE)` is sufficient for the processor to query the annotation during compilation, even though runtime Java reflection will not see it on `Seed.class`. `value()` specifies the remaining generation steps to ensure termination.
 
-### 5.2. Processor ghi log mỗi round và sinh type kế tiếp
+### 5.2. Processor Logging Each Round and Generating the Next Type
 
-Tệp `src/demo/ChainProcessor.java`:
+File `src/demo/ChainProcessor.java`:
 
 ~~~java
 package demo;
@@ -278,24 +278,24 @@ public final class ChainProcessor extends AbstractProcessor {
 }
 ~~~
 
-**Giải thích từng phần quan trọng:**
+**Explaining each key piece:**
 
-- `@SupportedAnnotationTypes("demo.Generate")` cho compiler biết loại annotation mà processor xử lý. Nó **không** tự kích hoạt processor; vẫn phải cấu hình `javac` rõ ràng.
-- `getSupportedSourceVersion()` trả phiên bản mà processor hỗ trợ. Ví dụ dùng `latestSupported()` từ API chuẩn; lệnh compile sử dụng `--release 17` để giữ source/code output tương thích Java 17.
-- `roundNumber` là field của **processor instance**, không phải field của `RoundEnvironment`. Vì cùng instance được gọi qua nhiều vòng, counter lần lượt tăng 1 → 4 trong lab.
-- `getRootElements()` lấy danh sách roots của vòng hiện tại. `sorted()` giúp thứ tự log ổn định nếu có nhiều root; fixture này chỉ có một root ở mỗi vòng không-final.
-- `if (round.processingOver()) return true;` đảm bảo processor không cố tạo file trong final round.
-- `getElementsAnnotatedWith(Generate.class)` chọn các phần tử được annotate trong vòng hiện tại. `instanceof TypeElement` giới hạn generator vào khai báo kiểu, phù hợp `@Target(TYPE)`.
-- `remaining = ...value()` đọc giá trị annotation trong **compiler model**; không yêu cầu nạp class `Seed` tại runtime.
-- `name = "Stage" + (3 - remaining)` tạo tên `Stage1` khi `remaining=2`, và `Stage2` khi `remaining=1`. Với `remaining=0`, vòng đó không gọi `Filer`.
-- `createSourceFile(fqcn, e)` tạo một Java source mới, truyền `e` làm originating element. Writer được đóng ngay trong `try-with-resources` để generated source được xét trong vòng sau.
-- `return true` báo processor **claim annotation types** đang xử lý, **không** có nghĩa “compiler thành công” hoặc “kết thúc xử lý mọi rounds”.
+- `@SupportedAnnotationTypes("demo.Generate")` informs the compiler which annotation type this processor handles. It **does not** activate the processor automatically; `javac` must still be configured explicitly.
+- `getSupportedSourceVersion()` returns the version supported by the processor. The example uses `latestSupported()` from the standard API; the compile command specifies `--release 17` to keep source and bytecode output compatible with Java 17.
+- `roundNumber` is a field on the **processor instance**, not on `RoundEnvironment`. Because the same instance is invoked across rounds, the counter increments from 1 to 4 during the lab.
+- `getRootElements()` retrieves the roots of the current round. `sorted()` ensures deterministic log ordering when multiple roots exist; this fixture has a single root in each non-final round.
+- `if (round.processingOver()) return true;` prevents the processor from attempting to create files in the final round.
+- `getElementsAnnotatedWith(Generate.class)` selects annotated elements in the current round. `instanceof TypeElement` restricts generation to type declarations, matching `@Target(TYPE)`.
+- `remaining = ...value()` reads the annotation value from the **compiler model**; it does not require loading `Seed` at runtime.
+- `name = "Stage" + (3 - remaining)` constructs `Stage1` when `remaining=2` and `Stage2` when `remaining=1`. When `remaining=0`, that round does not invoke `Filer`.
+- `createSourceFile(fqcn, e)` creates a new Java source, passing `e` as the originating element. The writer is closed immediately via `try-with-resources` so the generated source enters the next round.
+- `return true` indicates the processor **claims the annotation types** being handled; it does **not** mean "compilation succeeded" or "all rounds are complete."
 
-Bài lab cố ý in ra `System.out` để dễ quan sát rounds. Trong processor production nên dùng `processingEnv.getMessager()` cho diagnostics có mức độ rõ ràng; không xây hệ thống CI dựa vào việc parse những dòng debug `System.out` như một giao diện bất biến.
+The lab intentionally prints to `System.out` to make rounds easy to observe. In production processors, use `processingEnv.getMessager()` for diagnostics with clear severity levels; never build CI checks that parse `System.out` debug lines as an immutable contract.
 
-### 5.3. Input duy nhất cho processor
+### 5.3. Sole Input to the Processor
 
-Tệp `src/demo/Seed.java`:
+File `src/demo/Seed.java`:
 
 ~~~java
 package demo;
@@ -304,11 +304,11 @@ package demo;
 public final class Seed {}
 ~~~
 
-`Seed` kích hoạt lần sinh thứ nhất. Processor sẽ tự tạo `Stage1` có `@Generate(1)`, sau đó `Stage2` có `@Generate(0)`. Không cần khai báo trước hai lớp này.
+`Seed` triggers the first generation step. The processor creates `Stage1` with `@Generate(1)`, then `Stage2` with `@Generate(0)`. Neither class needs to exist beforehand.
 
-### 5.4. Ứng dụng chạy sau khi compile hoàn tất
+### 5.4. Application Executed After Compilation Finishes
 
-Tệp `src/demo/Main.java`:
+File `src/demo/Main.java`:
 
 ~~~java
 package demo;
@@ -320,61 +320,61 @@ public final class Main {
 }
 ~~~
 
-`Main` chỉ dùng class `Stage2` sau khi quá trình processing và compilation đã tạo được `Stage2.class`. Việc chạy `Main` **không gọi lại processor**; compiler đã sinh và biên dịch class trước đó.
+`Main` simply uses class `Stage2` after processing and compilation have produced `Stage2.class`. Running `Main` **does not invoke the processor again**; the compiler already generated and compiled the class beforehand.
 
-## 6. Lệnh javac chuẩn và stdout đã kiểm chứng
+## 6. Standard javac Commands and Verified Stdout
 
-Từ thư mục `round-demo`, tạo hai output directories.
+From the `round-demo` directory, create the two output directories.
 
-Trên Linux/macOS (Bash):
+On Linux/macOS (Bash):
 
 ~~~bash
 mkdir -p out generated
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out, generated | Out-Null
 ~~~
 
-### Pha A — biên dịch annotation type và processor
+### Phase A — Compile Annotation Type and Processor
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -proc:none -d out src/demo/Generate.java src/demo/ChainProcessor.java
 ~~~
 
-`-proc:none` tắt annotation processing ở pha bootstrap. Pha này chỉ tạo `Generate.class` và `ChainProcessor.class` để compiler có thể dùng trong bước sau.
+`-proc:none` disables annotation processing during the bootstrap phase. This phase only creates `Generate.class` and `ChainProcessor.class` so the compiler can use them in the next step.
 
-### Pha B — bật processor tường minh và compile Seed
+### Phase B — Explicitly Enable the Processor and Compile Seed
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -cp out -processorpath out -processor demo.ChainProcessor -s generated -d out src/demo/Seed.java
 ~~~
 
-Các option:
+Options:
 
-| Option | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `--release 17` | Biên dịch theo API/source/bytecode của Java 17 |
-| `-cp out` | Giúp compiler resolve annotation type `demo.Generate` đã build |
-| `-processorpath out` | Nơi javac tìm chính processor và dependency của processor |
-| `-processor demo.ChainProcessor` | Chọn processor cụ thể và **bật annotation processing** |
-| `-s generated` | Nơi lưu file `.java` do `Filer` tạo |
-| `-d out` | Nơi compiler ghi các file `.class` |
+| `--release 17` | Compile targeting Java 17 API/source/bytecode |
+| `-cp out` | Allow the compiler to resolve the previously built `demo.Generate` annotation type |
+| `-processorpath out` | Where `javac` looks for the processor itself and its dependencies |
+| `-processor demo.ChainProcessor` | Select the specific processor and **enable annotation processing** |
+| `-s generated` | Where `.java` files created by `Filer` are written |
+| `-d out` | Where the compiler writes `.class` files |
 
-Không cần service descriptor `META-INF/services/javax.annotation.processing.Processor` vì lệnh đã nêu đích danh processor bằng `-processor`. Cách cấu hình rõ ràng này cũng phù hợp với thay đổi mặc định của `javac` từ JDK 23.
+No `META-INF/services/javax.annotation.processing.Processor` service descriptor is needed because the command names the processor directly with `-processor`. This explicit configuration also aligns with the `javac` default change introduced in JDK 23.
 
-### Pha C — biên dịch Main và chạy ứng dụng
+### Phase C — Compile Main and Run the Application
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -proc:none -cp out -d out src/demo/Main.java
 java -cp out demo.Main
 ~~~
 
-Chúng ta dùng `-proc:none` ở pha C vì không cần chạy lại annotation processor khi compile `Main`. Thư mục `out` đã có `Stage2.class` từ pha B.
+We use `-proc:none` in Phase C because we do not need to rerun the annotation processor when compiling `Main`. The `out` directory already contains `Stage2.class` from Phase B.
 
-**Output đúng của hai lệnh ở pha B và C**, theo thứ tự:
+**Exact output of the Phase B and Phase C commands**, in order:
 
 ~~~text
 round=1 over=false errorPrevious=false roots=Seed
@@ -386,9 +386,9 @@ round=4 over=true errorPrevious=false roots=none
 runtime=demo.Stage2
 ~~~
 
-Đây là kết quả đã được chạy với **OpenJDK 24** và các lệnh `--release 17`. Khi compiler dùng đúng fixture và chỉ processor này, không có lỗi, các round tiến triển như trên.
+This output was verified on **OpenJDK 24** with `--release 17`. When compiling this exact fixture with only this processor and no errors, the rounds progress as shown above.
 
-Sau pha B phải có:
+After Phase B, the following files must exist:
 
 ~~~text
 generated/demo/Stage1.java
@@ -398,7 +398,7 @@ out/demo/Stage1.class
 out/demo/Stage2.class
 ~~~
 
-Các file Java sinh ra về bản chất có nội dung:
+The generated Java files essentially contain:
 
 ~~~java
 // generated/demo/Stage1.java
@@ -414,45 +414,45 @@ package demo;
 public final class Stage2 {}
 ~~~
 
-Hai khối trên minh họa **hai file khác nhau** và tên file được ghi trong comment, không phải hai class public đặt chung một source file.
+These two blocks illustrate **two distinct files** whose paths are noted in comments, not two public classes inside one source file.
 
-## 7. Phân tích chính xác từng round
+## 7. Exact Breakdown of Each Round
 
-| Round | `processingOver()` | `getRootElements()` | `getElementsAnnotatedWith(Generate.class)` | Hành động |
+| Round | `processingOver()` | `getRootElements()` | `getElementsAnnotatedWith(Generate.class)` | Action |
 | --- | --- | --- | --- | --- |
-| 1 | `false` | `Seed` | `Seed` với `@Generate(2)` | Sinh `Stage1.java` chứa `@Generate(1)` |
-| 2 | `false` | `Stage1` | `Stage1` với `@Generate(1)` | Sinh `Stage2.java` chứa `@Generate(0)` |
-| 3 | `false` | `Stage2` | `Stage2` với `@Generate(0)` | Không tạo thêm file |
-| 4 — final | `true` | Trống (`none`) trong fixture này | Trống | Không sinh file; kết thúc processing |
+| 1 | `false` | `Seed` | `Seed` with `@Generate(2)` | Generates `Stage1.java` containing `@Generate(1)` |
+| 2 | `false` | `Stage1` | `Stage1` with `@Generate(1)` | Generates `Stage2.java` containing `@Generate(0)` |
+| 3 | `false` | `Stage2` | `Stage2` with `@Generate(0)` | Generates no additional files |
+| 4 — final | `true` | Empty (`none`) in this fixture | Empty | Generates no files; processing ends |
 
-**Vì sao vẫn có round 3?** Vì `Stage2.java` đã được tạo và đóng ở vòng 2 nên được compiler đem vào vòng 3, dù `@Generate(0)` không yêu cầu sinh tiếp.
+**Why does Round 3 still occur?** Because `Stage2.java` was created and closed in Round 2, so the compiler feeds it into Round 3 even though `@Generate(0)` does not trigger further generation.
 
-**Vì sao vẫn có round 4?** Sau một vòng không sinh thêm source/class cần processing, compiler tiến đến **final round** để kết thúc vòng đời processor. Processor từng tham gia các vòng trước vẫn được gọi ở vòng cuối. Trong ví dụ, `processingOver() == true` là tín hiệu chính xác; `roots=none` chỉ là đặc điểm của fixture.
+**Why does Round 4 still occur?** After a round that generates no new sources or classes requiring processing, the compiler proceeds to the **final round** to conclude the processor lifecycle. Processors invoked in earlier rounds are still called in the final round. In the example, `processingOver() == true` is the authoritative signal; `roots=none` is merely a property of this fixture.
 
-**Vì sao `errorPrevious=false` ở cả bốn vòng?** Không có processor nào phát diagnostics dạng ERROR trong fixture, nên không có lỗi của vòng trước để báo. Nếu ở một vòng processor gọi `Messager.printMessage(Diagnostic.Kind.ERROR, ...)`, tình trạng lỗi sẽ được báo ở vòng tiếp theo theo ngữ nghĩa `errorRaised()`, và compilation thất bại.
+**Why is `errorPrevious=false` in all four rounds?** No processor emitted `ERROR` diagnostics in the fixture, so there were no prior-round errors to report. If a processor calls `Messager.printMessage(Diagnostic.Kind.ERROR, ...)` in a round, the error condition is reflected in the subsequent round via `errorRaised()`, and compilation fails.
 
-**Vì sao processor được gọi ở round 4 dù không còn `@Generate`?** Vì hợp đồng `Processor` yêu cầu processor đã được hỏi xử lý ở một vòng phải tiếp tục được hỏi ở các vòng sau, kể cả vòng cuối. Tập `annotations` truyền vào `process` có thể rỗng; processor không nên ngầm giả định “không có annotation thì không bao giờ được gọi”.
+**Why is the processor called in Round 4 when no `@Generate` remains?** Because the `Processor` contract requires that a processor asked to process in an earlier round continue to be invoked in subsequent rounds, including the final round. The `annotations` set passed to `process` may be empty; processors must never implicitly assume "no annotations means never invoked."
 
-## 8. Khác nhau giữa ba điều kiện dễ nhầm
+## 8. Differences Among Three Easily Confused Checks
 
-| Kiểm tra | Nghĩa thực tế | Có phải điều kiện kết thúc rounds? |
+| Check | Actual Meaning | Is It the Round Termination Signal? |
 | --- | --- | --- |
-| `annotations.isEmpty()` | Trong lần gọi `process` hiện tại, không có annotation types được chỉ định để processor xử lý/claim | **Không** |
-| `round.getElementsAnnotatedWith(Generate.class).isEmpty()` | Không tìm thấy phần tử `@Generate` thuộc phạm vi vòng hiện tại | **Không** |
-| `round.processingOver()` | Những type sinh ở vòng này sẽ không được xử lý trong vòng kế tiếp; đây là final round | **Có**, đây là tín hiệu chính thức |
+| `annotations.isEmpty()` | In this `process` call, no annotation types were passed for the processor to handle/claim | **No** |
+| `round.getElementsAnnotatedWith(Generate.class).isEmpty()` | No `@Generate`-annotated elements exist within the scope of the current round | **No** |
+| `round.processingOver()` | Types created in this round will not be processed in any subsequent round; this is the final round | **Yes**, this is the official signal |
 
-Điều kiện thứ ba là thứ nên dùng để xác định phần code dành cho final round. Hai điều kiện đầu chỉ nói về dữ liệu mà processor quan sát trong một lần gọi, không quyết định toàn bộ tiến trình compile.
+The third check is the one to use to gate final-round logic. The first two only describe data observed in a single invocation, not the progress of the compilation as a whole.
 
-Một processor có thể được gọi với tập annotation rỗng trong final round hoặc một vòng tiếp theo dù không còn phần tử có annotation được hỗ trợ. Nếu cần phát hiện đúng loại dữ liệu quan trọng trong rounds, hãy kiểm tra bằng `getElementsAnnotatedWith(...)` thay vì dựa vào `annotations.size()` như “số phần tử code”.
+A processor may be called with an empty annotation set in the final round or in an intermediate round even when no elements carry supported annotations. To accurately detect relevant data across rounds, query `getElementsAnnotatedWith(...)` instead of treating `annotations.size()` as an "element count."
 
-## 9. Trạng thái xuyên rounds và thiết kế processor an toàn
+## 9. Cross-Round State and Safe Processor Design
 
-### 9.1. Có thể lưu thông tin từ nhiều rounds
+### 9.1. Retaining Information Across Rounds
 
-Vì cùng processor instance tiếp tục tham gia những vòng sau, bạn có thể lưu dữ liệu thu thập được ở field:
+Because the same processor instance participates across rounds, you can store collected data in instance fields:
 
 ~~~java
-// Một phần của lớp processor, không phải chương trình độc lập:
+// Part of a processor class, not a standalone program:
 private final java.util.Set<String> seenTypes =
         new java.util.TreeSet<>();
 
@@ -472,143 +472,143 @@ public boolean process(Set<? extends TypeElement> annotations,
 }
 ~~~
 
-Đoạn trên minh họa **tích lũy dữ liệu và báo kết quả ở vòng cuối**, chưa thực hiện code generation. `TreeSet` giúp đầu ra có thứ tự ổn định nếu nhiều `Element` được phát hiện.
+This snippet demonstrates **accumulating data and reporting results in the final round**, without code generation yet. `TreeSet` ensures deterministic output ordering if multiple `Element`s are discovered.
 
-Trong project thực tế, nên giữ thông tin **độc lập với các đối tượng vòng đời nhạy cảm** (ví dụ tên type, khóa metadata) thay vì cố dùng lại `RoundEnvironment` hay các `Element` cũ trong những ngữ cảnh công cụ không cam kết hỗ trợ. Nếu cần tạo một file tổng hợp, phải thiết kế nó đúng với quy tắc về final round và incremental processing.
+In production projects, store data **decoupled from lifecycle-sensitive objects** (for instance, type names or metadata keys) rather than attempting to reuse old `RoundEnvironment` or `Element` handles in contexts tools do not guarantee to support. If generating an aggregated file, design it carefully around final-round and incremental-processing rules.
 
-### 9.2. Tránh đoán thứ tự xử lý Element
+### 9.2. Avoid Assuming Element Processing Order
 
-`RoundEnvironment.getRootElements()` và `getElementsAnnotatedWith(...)` trả về **Set**. Khi nhiều elements cùng thuộc một vòng, không nên khẳng định thứ tự duyệt như là hợp đồng nghiệp vụ. Muốn code generation ổn định, sắp xếp theo tên nhị phân/qualified name phù hợp.
+`RoundEnvironment.getRootElements()` and `getElementsAnnotatedWith(...)` return **`Set`s**. When multiple elements appear in one round, do not rely on iteration order as a business contract. For reproducible code generation, sort by binary or qualified name as appropriate.
 
-Trong lab, chúng ta cố ý chỉ đưa một annotated root ở từng vòng, còn log `roots` được `sorted()` để tránh phụ thuộc vào thứ tự `Set`.
+In the lab, we intentionally supply a single annotated root per round, and `roots` logging uses `sorted()` to avoid depending on `Set` order.
 
-### 9.3. Tránh phụ thuộc vào thứ tự processor khác
+### 9.3. Avoid Depending on Another Processor's Execution Order
 
-Khi có nhiều annotation processors trong một lần compile, chúng cùng chia sẻ môi trường xử lý. Thiết kế tốt tránh giả định processor A chắc chắn sinh xong một loại file trước khi B kiểm tra nó trong cùng một vòng.
+When multiple annotation processors participate in one compilation, they share the processing environment. Good design avoids assuming processor A finishes generating a file before processor B inspects it in the same round.
 
-Nếu processor B cần phản ứng với source được A sinh, nó có thể nhìn thấy kết quả trong **vòng kế tiếp** sau khi file được đóng và được compiler đưa vào processing. Các processor nên độc lập, deterministic và tránh tạo output trùng tên.
+If processor B needs to react to sources generated by A, it can see the results in the **next round** after the file has been closed and ingested by the compiler. Processors should be independent, deterministic, and avoid colliding output names.
 
-### 9.4. Trạng thái giữa các lần build là chuyện khác
+### 9.4. State Across Separate Builds Is a Different Matter
 
-Field `roundNumber` và tập `seenTypes` chỉ sống trong **một processor instance của một tác vụ processing**. Không giả định field này được giữ lại qua các lần `javac` độc lập. Ngược lại, generated files nằm trên disk có thể còn lại sau nhiều lần build; vì thế test nên dùng output sạch, và build tool/incremental compiler cần tự quản lý cache, dependency và xóa output đã lỗi thời.
+Fields like `roundNumber` and `seenTypes` live only for **one processor instance during a single processing task**. Never assume these fields persist across independent `javac` invocations. Conversely, generated files on disk can linger across builds; therefore, tests should use clean output directories, and build tools/incremental compilers must manage caches, dependencies, and stale output cleanup.
 
-## 10. Báo lỗi đúng giai đoạn: Messager, errorRaised và kết quả compiler
+## 10. Reporting Errors at the Right Stage: Messager, errorRaised, and Compiler Result
 
-Khi phát hiện annotation bất hợp lệ, processor nên tạo **diagnostic** bằng `Messager`:
+When detecting invalid annotations, a processor should emit a **diagnostic** via `Messager`:
 
 ~~~java
-// Đoạn trong processor, e là Element cần báo lỗi:
+// Snippet inside a processor; e is the Element to report against:
 processingEnv.getMessager().printMessage(
         javax.tools.Diagnostic.Kind.ERROR,
         "@Generate value must be non-negative", e);
 ~~~
 
-Dùng `Diagnostic.Kind.ERROR` giúp báo lỗi gắn với source element, và có thể làm toàn bộ lần compile không thành công. So với `System.out.println`, diagnostic mang ý nghĩa chính thức hơn cho công cụ build và IDE.
+Using `Diagnostic.Kind.ERROR` attaches the error to the source element and causes the overall compilation to fail. Compared to `System.out.println`, diagnostics provide structured feedback to build tools and IDEs.
 
-Có ba khía cạnh khác nhau:
+Three distinct aspects:
 
-- `Messager.printMessage(ERROR, ...)` **phát hiện và báo một lỗi** trong vòng hiện tại.
-- `RoundEnvironment.errorRaised()` **báo rằng vòng trước đã có lỗi**; vì vậy không thể dùng nó để kiểm tra ngay chính dòng `printMessage(ERROR)` vừa thực thi.
-- `JavaCompiler.CompilationTask.call()` hoặc exit code của `javac` phản ánh **kết quả của toàn bộ compilation**. `process(...)` trả `true` hay `false` chỉ có ý nghĩa về việc **claim annotation types**, không phải trạng thái build.
+- `Messager.printMessage(ERROR, ...)` **detects and reports an error** in the current round.
+- `RoundEnvironment.errorRaised()` **reports that the previous round had an error**; therefore, it cannot be checked immediately after a `printMessage(ERROR)` call in the same round.
+- `JavaCompiler.CompilationTask.call()` or `javac`'s exit code reflects the **overall compilation outcome**. Returning `true` or `false` from `process(...)` only governs **claiming annotation types**, not build success.
 
-**Thực hành tốt khi có lỗi:** tránh sinh thêm nhiều type sau khi phát hiện dữ liệu sai trầm trọng; báo diagnostic có ngữ cảnh và để compiler hoàn thành cơ chế xử lý kết thúc. Không nuốt exception rồi in thông báo kiểu “success”.
+**Best practice on error:** avoid generating further types once fatal invalid data is detected; emit contextual diagnostics and let the compiler finish its termination flow. Do not swallow exceptions and print "success" messages.
 
-## 11. Lưu ý về cấu hình javac trên Java hiện đại
+## 11. Notes on javac Configuration in Modern Java
 
-Kể từ **JDK 23**, `javac` không còn tự động chạy annotation processors chỉ vì chúng vô tình xuất hiện trên classpath khi không có cấu hình processing tường minh. Hãy chỉ định processor/path hoặc một tùy chọn bật processing tương ứng:
+Starting in **JDK 23**, `javac` no longer automatically runs annotation processors merely because they happen to sit on the classpath when no explicit processing configuration is present. Specify the processor/path or an option enabling processing:
 
-- `-processor demo.ChainProcessor`: chọn processor đích danh (được dùng trong lab).
-- `-processorpath out` hay `--processor-path out`: cấu hình đường tìm processor classpath.
-- `--processor-module-path ...`: tìm processor triển khai trong named module.
-- `-proc:full`: yêu cầu annotation processing cùng compilation.
-- `-proc:only`: chỉ chạy processing, không thực hiện bước compile thông thường sau đó.
-- `-proc:none`: vô hiệu hóa annotation processing.
+- `-processor demo.ChainProcessor`: explicitly select the processor (used in the lab).
+- `-processorpath out` or `--processor-path out`: configure the classpath processor search path.
+- `--processor-module-path ...`: locate processors packaged as named modules.
+- `-proc:full`: request annotation processing along with compilation.
+- `-proc:only`: run processing only, without performing normal class compilation afterward.
+- `-proc:none`: disable annotation processing.
 
-Nếu một project dựa vào service descriptor `META-INF/services/javax.annotation.processing.Processor` để tự khám phá processor, resource đó chỉ giải quyết **khám phá**, không được xem là bảo đảm processing luôn bật theo mặc định trên JDK 23+. Cần thiết lập build toolchain và processor dependencies tường minh để bảo đảm các rounds thực sự được chạy.
+If a project relies on the `META-INF/services/javax.annotation.processing.Processor` service descriptor for automatic discovery, that resource only handles **discovery**, not a guarantee that processing is enabled by default on JDK 23+. Configure build toolchains and processor dependencies explicitly to ensure rounds actually execute.
 
-**Trong lab,** pha B vừa khai báo `-processorpath out`, vừa khai báo `-processor demo.ChainProcessor` nên trên JDK hiện đại hành vi là xác định. Pha A/C dùng `-proc:none` tránh kích hoạt processor không cần thiết.
+**In the lab,** Phase B specifies both `-processorpath out` and `-processor demo.ChainProcessor`, making behavior deterministic on modern JDKs. Phases A and C use `-proc:none` to avoid invoking processors unnecessarily.
 
-Có thể thêm `-XprintRounds` và `-XprintProcessorInfo` khi nghiên cứu hành vi của `javac`. Đây là **tùy chọn chẩn đoán của javac**, không phải API ổn định để chương trình parse output; nếu dùng, không viết test phụ thuộc tuyệt đối vào định dạng log nội bộ của compiler.
+You can add `-XprintRounds` and `-XprintProcessorInfo` while investigating `javac` behavior. These are **diagnostic `javac` flags**, not stable APIs for programmatic output parsing; do not write tests tightly coupled to internal compiler log formatting.
 
-## 12. Kiểm thử nhiều rounds và các lỗi phổ biến
+## 12. Testing Multiple Rounds and Common Pitfalls
 
-### 12.1. Assertions có giá trị hơn chỉ quan sát stdout
+### 12.1. Assertions Are More Valuable Than Inspecting Stdout Alone
 
-Với bài lab có mục tiêu kiểm thử, kiểm tra:
+For a lab aimed at testing, verify:
 
-1. Lệnh biên dịch processor ở pha A **thành công**.
-2. Pha B được bật processor tường minh và **thành công**.
-3. `generated/demo/Stage1.java` và `generated/demo/Stage2.java` tồn tại, có annotation lần lượt `@Generate(1)` và `@Generate(0)`.
-4. `out/demo/Stage1.class` và `out/demo/Stage2.class` tồn tại.
-5. Trình tự rounds có trạng thái `false, false, false, true` ở `processingOver()` trong fixture này.
-6. Khi chạy `demo.Main`, chương trình in đúng `runtime=demo.Stage2`.
-7. Nếu đổi `@Generate(2)` thành `@Generate(0)` trên **output sạch**, không có file `Stage1.java` hoặc `Stage2.java` được sinh; processing vẫn có vòng kết thúc.
+1. Phase A processor compilation **succeeds**.
+2. Phase B runs with the processor explicitly enabled and **succeeds**.
+3. `generated/demo/Stage1.java` and `generated/demo/Stage2.java` exist, bearing `@Generate(1)` and `@Generate(0)` respectively.
+4. `out/demo/Stage1.class` and `out/demo/Stage2.class` exist.
+5. The round sequence has `processingOver()` states `false, false, false, true` in this fixture.
+6. Running `demo.Main` prints exactly `runtime=demo.Stage2`.
+7. Changing `@Generate(2)` to `@Generate(0)` on a **clean output directory** generates neither `Stage1.java` nor `Stage2.java`, while processing still runs a final round.
 
-Kiểm tra này phân biệt **annotation processing rounds** với **runtime loading** của `Main`. `Main` chỉ chứng minh class được compiler tạo ra có thể dùng sau khi build; nó không làm rounds chạy tiếp.
+These checks separate **annotation processing rounds** from **runtime loading** of `Main`. `Main` only demonstrates that the compiler-generated class can be used after the build; it does not trigger additional rounds.
 
-### 12.2. Các lỗi thường gặp
+### 12.2. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Processor không in round nào | Annotation processing chưa bật; sai `-processor`, classpath hoặc processor path | Kiểm tra lệnh `javac`; trên JDK 23+ luôn cấu hình tường minh |
-| Processor chỉ thấy input ban đầu | Không có source/class mới được tạo hoặc writer chưa được đóng | Dùng `Filer` đúng API; đóng writer/output stream trước khi kết thúc round |
-| `getElementsAnnotatedWith` rỗng | Không có annotation đó trong tập declarations của vòng này | Kiểm tra tên annotation, `@Target`, `@SupportedAnnotationTypes` và roots |
-| Processor tiếp tục sinh quá nhiều vòng | File mới vẫn chứa annotation làm trigger mà không có điểm dừng | Giới hạn các bước sinh, lưu trạng thái, tránh vòng lặp tạo source vô hạn |
-| `FilerException` | Tạo trùng file/type name trong cùng processing run | Thiết kế tên duy nhất, không tạo lại trong các vòng sau |
-| `round.errorRaised()` chưa báo `true` ngay khi vừa phát ERROR | Nó phản ánh trạng thái lỗi của **vòng trước** | Đừng đọc nó như biến trạng thái lỗi của vòng đang chạy |
-| Processor không thấy `Stage1` ở cùng vòng vừa tạo | Source/class mới được xem xét ở **vòng sau** | Chờ round tiếp theo; không coi file vừa tạo là root của round hiện tại |
-| Có file resource nhưng không có round mới | `createResource` không đưa resource làm source/class mới để xử lý | Nếu cần round mới, dùng `createSourceFile`/`createClassFile` đúng hợp đồng |
-| Generated code vẫn xuất hiện sau khi tắt processor | Còn output cũ hoặc incremental cache | Dùng thư mục test sạch, kiểm tra artifact thực tế |
-| Không thấy compilation failure dù processor trả `false` | `false` chỉ là “không claim annotation types” | Báo lỗi bằng `Messager` khi cần |
+| Processor prints no rounds | Annotation processing not enabled; wrong `-processor`, classpath, or processor path | Check the `javac` command; on JDK 23+ always configure explicitly |
+| Processor sees only initial inputs | No new source/class generated or writer not closed | Use `Filer` properly; close writer/output stream before the round finishes |
+| `getElementsAnnotatedWith` is empty | Annotation absent from declarations in this round | Verify annotation name, `@Target`, `@SupportedAnnotationTypes`, and roots |
+| Processor generates too many rounds | New files still bear triggering annotations with no stopping condition | Bound generation steps, track state, avoid infinite generation loops |
+| `FilerException` | Recreating duplicate file/type name within the same processing run | Design unique names and avoid regenerating in later rounds |
+| `round.errorRaised()` is not `true` right after emitting ERROR | It reflects the error status of the **previous round** | Do not read it as the error state of the current round |
+| Processor does not see `Stage1` in the same round it created it | New sources/classes are evaluated in the **next round** | Wait for the subsequent round; do not expect a just-created file to be a root of the current round |
+| Resource file created but no new round occurs | `createResource` does not introduce resources as new sources/classes to process | To trigger a new round, use `createSourceFile`/`createClassFile` per contract |
+| Generated code still appears after disabling processor | Stale output or incremental cache | Use clean test directories and check actual artifacts |
+| No compilation failure despite processor returning `false` | `false` only means "do not claim annotation types" | Report errors via `Messager` when needed |
 
-### 12.3. Không biến ví dụ thành hệ thống build production một cách máy móc
+### 12.3. Do Not Mechanically Copy the Example into Production Build Systems
 
-Bài lab tạo một chain cố ý để thấy cơ chế rounds; không phải mọi processor đều nên sinh file ở nhiều vòng. Trong thực tế, **sinh đầy đủ output có thể từ round đầu** thường đơn giản hơn khi thiết kế cho phép.
+The lab builds a multi-round chain deliberately to illustrate the round mechanism; not every processor should generate files across multiple rounds. In practice, **generating all required output in the first round** is usually simpler when design permits.
 
-Các processor tổng hợp nhiều source có thể cần đợi các types do processor khác tạo ra ở vòng tiếp theo. Khi đó cần quy tắc rõ ràng về naming, originating elements, mô hình cross-round state và không đụng output.
+Aggregating processors spanning multiple sources may need to wait for types created by other processors in subsequent rounds. In those cases, define clear rules for naming, originating elements, cross-round state, and non-overlapping outputs.
 
-Ngoài ra, processor là **Java code được thực thi trong quá trình build**. Chỉ bật các processor đáng tin cậy, dùng processor path/module path có kiểm soát, không coi “compile-time” là sandbox bảo mật.
+Moreover, a processor is **Java code executed during the build**. Enable only trusted processors, control processor/module paths, and never treat "compile time" as a security sandbox.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Trong lab, vì sao `Stage1` không nằm trong `getRootElements()` của round 1?
+**Question 1.** In the lab, why is `Stage1` not present in `getRootElements()` of Round 1?
 
-**Đáp án:** `Stage1.java` chỉ được `Filer` sinh và đóng **trong** round 1; nó được compiler đưa vào danh sách đầu vào của **round 2**.
+**Answer:** `Stage1.java` is generated and closed by `Filer` **during** Round 1; the compiler supplies it as an input to **Round 2**.
 
-**Câu 2.** `getElementsAnnotatedWith(Generate.class)` có tự động trả cả `Seed` và `Stage1` ở round 2 không?
+**Question 2.** Does `getElementsAnnotatedWith(Generate.class)` automatically return both `Seed` and `Stage1` in Round 2?
 
-**Đáp án:** Không. Phương thức truy vấn các phần tử annotate **thuộc phạm vi round 2**; trong fixture đó là `Stage1`. Nếu cần nhớ `Seed`, processor phải tự giữ dữ liệu từ round trước.
+**Answer:** No. The method queries annotated elements **within Round 2's scope**; in this fixture that is `Stage1`. If you need to remember `Seed`, the processor must store that data from the earlier round itself.
 
-**Câu 3.** Nếu trong một round `getElementsAnnotatedWith(...)` trả rỗng, có thể kết luận round đó là final không?
+**Question 3.** If `getElementsAnnotatedWith(...)` returns empty in a round, can you conclude that round is the final round?
 
-**Đáp án:** Không. Dùng `processingOver()` để nhận diện final; tập annotation rỗng chỉ nói về dữ liệu có trong vòng này.
+**Answer:** No. Use `processingOver()` to identify the final round; an empty annotation set only reflects the data present in that particular round.
 
-**Câu 4.** Khi processor phát `Diagnostic.Kind.ERROR` ở round hiện tại, `errorRaised()` có bắt buộc phản ánh lỗi ngay ở dòng code tiếp theo không?
+**Question 4.** When a processor emits `Diagnostic.Kind.ERROR` in the current round, must `errorRaised()` reflect that error on the very next line of code?
 
-**Đáp án:** Không. Theo hợp đồng, `errorRaised()` mô tả **vòng trước**. Việc báo lỗi thuộc `Messager`; kết quả build cần được kiểm tra ở cấp compiler.
+**Answer:** No. By contract, `errorRaised()` describes the **previous round**. Reporting belongs to `Messager`; overall build success must be checked at the compiler level.
 
-**Câu 5.** Processor trả `true` ở final round có giúp compiler bắt buộc build thành công không?
+**Question 5.** Does returning `true` in the final round force the compiler build to succeed?
 
-**Đáp án:** Không. Giá trị `true` chỉ báo claim annotation types. Compiler có thể thất bại vì diagnostics, source lỗi hoặc generated code lỗi.
+**Answer:** No. Returning `true` only claims annotation types. The compiler can still fail due to diagnostics, broken user sources, or broken generated code.
 
-**Câu 6.** Nếu trong `process` tạo một JSON resource bằng `Filer.createResource(...)`, có chắc nó kích hoạt processing round mới không?
+**Question 6.** If `process` creates a JSON resource via `Filer.createResource(...)`, is it guaranteed to trigger a new processing round?
 
-**Đáp án:** Không. Tài nguyên phụ trợ không được xử lý như source/class mới của các vòng annotation processing.
+**Answer:** No. Auxiliary resources are not processed as new sources or classes in annotation processing rounds.
 
-**Câu 7.** Trên JDK 23+, chỉ đặt `ChainProcessor.class` trong một thư viện phụ thuộc có đủ để processor luôn tự chạy không?
+**Question 7.** On JDK 23+, is placing `ChainProcessor.class` inside a dependency library enough for the processor to run automatically?
 
-**Đáp án:** Không. Cần cấu hình tường minh cho annotation processing, ví dụ `-processor` và processor path hoặc tùy chọn `-proc:full` kết hợp cơ chế khám phá thích hợp.
+**Answer:** No. Explicit configuration for annotation processing is required, such as `-processor` and a processor path, or `-proc:full` paired with an appropriate discovery mechanism.
 
-**Bài tập thực hành:** đổi `@Generate(2)` của `Seed` thành `@Generate(3)`, đồng thời sửa thuật toán đặt tên để sinh lần lượt ba stage theo cách tổng quát. Trước khi chạy hãy dự đoán số non-final rounds và số final rounds; sau đó chạy trên thư mục output sạch, kiểm tra files, stdout và điều kiện dừng. Đừng chỉ tăng số bước mà vẫn giữ công thức `3 - remaining` cứng của lab gốc.
+**Hands-on exercise:** Change `@Generate(2)` on `Seed` to `@Generate(3)` and update the naming logic to generate three stages sequentially in a general way. Before running, predict the number of non-final rounds and final rounds; then run on a clean output directory and verify the files, stdout, and termination condition. Do not simply increase the step count while leaving the original lab's hardcoded `3 - remaining` formula intact.
 
-## 14. Tài liệu chính thức còn được hỗ trợ
+## 14. Currently Supported Official Documentation
 
 - [Java SE 26 — RoundEnvironment](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): `processingOver`, `errorRaised`, `getRootElements`, `getElementsAnnotatedWith`.
-- [Java SE 26 — Processor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html): hợp đồng về rounds, processors được gọi ở rounds tiếp theo và final round.
-- [Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): lớp nền implement processor và lifecycle.
-- [Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): quy tắc file creation, subsequent rounds, originating elements, `FilerException`.
-- [Java SE 26 — Messager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html): diagnostics trong compiler.
-- [Java SE 26 — javac](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): cấu hình processor và các lựa chọn processing.
-- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): thay đổi mặc định của annotation processing trong `javac`.
+- [Java SE 26 — Processor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html): round contract, processors invoked in subsequent rounds and the final round.
+- [Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): base class for implementing processors and lifecycle.
+- [Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): file creation rules, subsequent rounds, originating elements, `FilerException`.
+- [Java SE 26 — Messager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html): compiler diagnostics.
+- [Java SE 26 — javac](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): processor configuration and processing options.
+- [JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): default annotation processing change in `javac`.
 
-**Ghi nhớ:** `RoundEnvironment` trả lời **“đang xử lý những phần tử nào trong vòng này, và đã đến vòng cuối chưa?”**. `Filer` quyết định source/class mới nào có thể xuất hiện ở vòng sau; `processingOver()` là tín hiệu kết thúc; `errorRaised()` báo lỗi của **vòng trước**. Thiết kế processor đúng vòng đời giúp generated code ổn định, dễ kiểm thử và phù hợp JDK hiện đại.
+**Remember:** `RoundEnvironment` answers **"which elements are being processed in this round, and is this the final round?"**. `Filer` determines which new sources or classes can appear in the next round; `processingOver()` is the termination signal; `errorRaised()` reports errors from the **previous round**. Designing a processor to match this lifecycle keeps generated code deterministic, testable, and compatible with modern JDKs.

@@ -1,18 +1,18 @@
-# Thực thi nhiều tác vụ bằng invokeAll trong Fork/Join của Java
+# Executing Multiple Tasks with invokeAll in Java Fork/Join
 
-**Chủ đề:** Java 7 — Fork/Join  
-**Bài học:** Thực thi nhiều tác vụ bằng `invokeAll`  
-**Phiên bản thực hành:** Java 17+; `java.util.concurrent.ForkJoinTask`, `RecursiveTask`, `RecursiveAction`, `ForkJoinPool` và `ExecutorService` vẫn là các API Java được hỗ trợ hiện nay. Bài chỉ sử dụng kiến thức còn áp dụng, không dùng API bị thay thế/legacy.
+**Topic:** Java 7 — Fork/Join  
+**Lesson:** Executing Multiple Tasks with `invokeAll`  
+**Practical Version:** Java 17+; `java.util.concurrent.ForkJoinTask`, `RecursiveTask`, `RecursiveAction`, `ForkJoinPool`, and `ExecutorService` remain currently supported Java APIs. This lesson uses only applicable knowledge, avoiding deprecated/legacy APIs.
 
-## 1. Vấn đề mà invokeAll giải quyết
+## 1. The Problem invokeAll Solves
 
-Hãy hình dung bạn cần tính tổng một mảng rất lớn. Một tác vụ có thể tự tính toàn bộ mảng; nhưng nếu có nhiều CPU cores và hai nửa mảng không phụ thuộc lẫn nhau, bạn có thể:
+Imagine you need to sum a very large array. One task could sum the whole array itself; however, if multiple CPU cores are available and the two array halves are independent, you can:
 
-1. Chia mảng thành hai dải `[lo, mid)` và `[mid, hi)`.
-2. Tạo hai `RecursiveTask<Long>` riêng.
-3. **Khởi chạy cả hai nhiệm vụ và đợi chúng kết thúc** bằng `ForkJoinTask.invokeAll(left, right)`.
-4. Đọc hai kết quả bằng `left.join()`, `right.join()`.
-5. Gộp hai partial sums theo đúng hợp đồng tính toán.
+1. Split the array into two ranges `[lo, mid)` and `[mid, hi)`.
+2. Create two separate `RecursiveTask<Long>` instances.
+3. **Launch both tasks and await their completion** with `ForkJoinTask.invokeAll(left, right)`.
+4. Read both results via `left.join()` and `right.join()`.
+5. Combine the two partial sums according to the computation contract.
 
 ```text
                       Root SumTask
@@ -32,86 +32,86 @@ Hãy hình dung bạn cần tính tổng một mảng rất lớn. Một tác v�
                     136
 ```
 
-`ForkJoinTask.invokeAll` là **tiện ích fork/join một nhóm task**, phù hợp khi các nhánh có thể được thực hiện độc lập và bước tiếp theo **cần kết quả của tất cả**.
+`ForkJoinTask.invokeAll` is a **utility to fork/join a group of tasks**, suitable when branches can run independently and the next step **needs the results of all of them**.
 
-**Điểm mấu chốt:** `invokeAll` **không có nghĩa mỗi task sở hữu một thread**, **không đảm bảo thứ tự chạy**, và **không tự kết hợp giá trị trả về**. Nó quản lý việc thực hiện và chờ hoàn thành; bạn vẫn phải viết logic `compute` và `combine`.
+**Key point:** `invokeAll` **does not mean each task owns a thread**, **does not guarantee execution order**, and **does not automatically combine return values**. It manages execution and awaits completion; you still write the `compute` and `combine` logic.
 
-Trong một `RecursiveTask` thường có hai lựa chọn hợp lệ:
+Inside a `RecursiveTask`, there are usually two valid choices:
 
 ```java
-// Cách 1: viết thủ công khi chỉ có hai nhánh.
+// Approach 1: written manually when there are only two branches.
 left.fork();
 Result rightValue = right.compute();
 Result leftValue = left.join();
 return combine(leftValue, rightValue);
 
-// Cách 2: tiện ích invokeAll.
+// Approach 2: invokeAll utility.
 ForkJoinTask.invokeAll(left, right);
 return combine(left.join(), right.join());
 ```
 
-Đây là **snippet minh họa**, `Result`, `left`, `right` và `combine` do ứng dụng định nghĩa. Hai phong cách có thể cho cùng logic tính toán, nhưng khác cách biểu đạt và chi tiết scheduling. Không ép luôn dùng cách 2 cho mọi nhánh, và không tự khẳng định cách nào nhanh hơn khi chưa benchmark.
+This is an **illustrative snippet**, where `Result`, `left`, `right`, and `combine` are defined by the application. Both styles express the same computational logic, differing in expressiveness and scheduling details. Do not force Approach 2 for every branch, and do not claim one is faster without benchmarking.
 
-### 1.1. Khi nào nên dùng?
+### 1.1. When Should It Be Used?
 
-- Có **hai hoặc nhiều** nhánh công việc độc lập.
-- Các nhánh có **điều kiện dừng** rõ ràng; lượng công việc đủ lớn để parallelism có ích.
-- Sau khi mọi nhánh hoàn tất, parent sẽ **đọc kết quả hoặc merge dữ liệu**.
-- Dữ liệu đầu vào không bị thay đổi bất ngờ, hoặc từng nhánh **sở hữu dải ghi riêng**.
-- Quan hệ phụ thuộc là một DAG không chu trình, không có child chờ ngược parent.
-- Task chủ yếu CPU-bound; không làm I/O/blocking lâu trong pool chỉ vì API có chữ “parallel”.
+- There are **two or more** independent branches of work.
+- Branches have clear **stopping conditions**; work volume is large enough for parallelism to pay off.
+- Once all branches finish, the parent will **read results or merge data**.
+- Input data is not mutated unexpectedly, or each branch **owns a disjoint write range**.
+- Dependencies form an acyclic DAG, with no child waiting back on its parent.
+- Tasks are primarily CPU-bound; avoid long I/O/blocking inside the pool merely because an API mentions "parallel."
 
-Ví dụ phù hợp: tổng, đếm, min/max, merge sort, phân tích nhiều phân đoạn độc lập, xử lý những ô ảnh không chồng lấp hoặc từng nhánh phân tích một cây con.
+Suitable examples: summing, counting, min/max, merge sort, analyzing independent segments, processing non-overlapping image tiles, or analyzing subtrees.
 
-Không nhất thiết dùng khi có chỉ vài giá trị, hoặc khi phần lớn thời gian nằm ở network/database latency; việc tách thành hàng nghìn task rất nhỏ thường chỉ thêm overhead.
+It is unnecessary when there are only a few values, or when most time is spent in network/database latency; splitting into thousands of tiny tasks usually just adds overhead.
 
-## 2. Cần phân biệt **hai họ invokeAll** trong Java
+## 2. Distinguishing **Two Families of invokeAll** in Java
 
-Đây là chỗ người học thường nhầm nhất.
+This is where learners make mistakes most often.
 
-| API | Nhận vào | Trả về | Ý nghĩa |
+| API | Accepts | Returns | Meaning |
 | --- | --- | --- | --- |
-| `ForkJoinTask.invokeAll(t1, t2)` — static | Hai `ForkJoinTask<?>` | `void` | Fork các task, chờ khi hoàn tất hoặc gặp exception |
-| `ForkJoinTask.invokeAll(tasks...)` — static | Varargs `ForkJoinTask<?>...` | `void` | Tiện ích thực thi nhiều ForkJoinTasks |
-| `ForkJoinTask.invokeAll(Collection<T>)` — static | Collection các `ForkJoinTask` | **Chính collection đã truyền vào** | Thực thi nhóm tasks và trả cùng collection để tiện sử dụng |
-| `ForkJoinPool.invokeAll(Collection<Callable<T>>)` — instance | Collection các `Callable<T>` | `List<Future<T>>` | API `ExecutorService` để thực thi/đợi một batch Callables |
+| `ForkJoinTask.invokeAll(t1, t2)` — static | Two `ForkJoinTask<?>` | `void` | Forks the tasks, waits for completion or an exception |
+| `ForkJoinTask.invokeAll(tasks...)` — static | Varargs `ForkJoinTask<?>...` | `void` | Utility to execute multiple ForkJoinTasks |
+| `ForkJoinTask.invokeAll(Collection<T>)` — static | Collection of `ForkJoinTask` | **The exact collection passed in** | Executes the task group and returns the same collection for convenience |
+| `ForkJoinPool.invokeAll(Collection<Callable<T>>)` — instance | Collection of `Callable<T>` | `List<Future<T>>` | `ExecutorService` API to execute/await a batch of Callables |
 
-**Không được viết** `List<Future<Integer>> fs = ForkJoinTask.invokeAll(tasks)`. Với overload collection của `ForkJoinTask`, kiểu trả về là `Collection<T>` của các **task gốc**, không phải một list Futures mới; hai overload còn lại **trả void**.
+**Do not write** `List<Future<Integer>> fs = ForkJoinTask.invokeAll(tasks)`. For `ForkJoinTask`'s collection overload, the return type is `Collection<T>` of the **original tasks**, not a new list of Futures; the other two overloads **return void**.
 
-`ForkJoinPool` là một `ExecutorService`, nên nó **có** `invokeAll(Collection<Callable<T>>)` như những executor khác. Đó là **một phương thức khác, với hợp đồng về lỗi, interruption và Future khác**. Bài có ví dụ so sánh riêng.
+`ForkJoinPool` is an `ExecutorService`, so it **also has** `invokeAll(Collection<Callable<T>>)` like other executors. That is **a different method with different contracts for errors, interruption, and Futures**. A separate comparison example appears below.
 
-### 2.1. Chữ invoke có nhiều vị trí
+### 2.1. The Word invoke Appears in Multiple Places
 
-Phân biệt bốn trường hợp thường gặp:
+Distinguish four common cases:
 
-- `pool.invoke(rootTask)`: chạy **một root `ForkJoinTask`**, đợi và nhận kết quả.
-- `rootTask.invoke()`: bản thân một `ForkJoinTask` bắt đầu chạy và đợi hoàn tất.
-- `ForkJoinTask.invokeAll(left, right)`: tiện ích thực thi **nhiều ForkJoinTasks** và đợi hoàn tất/lỗi.
-- `pool.invokeAll(callables)`: API của `ExecutorService`, nhận **Callable collection**, trả `List<Future<T>>`.
+- `pool.invoke(rootTask)`: runs **one root `ForkJoinTask`**, waits, and returns its result.
+- `rootTask.invoke()`: a `ForkJoinTask` itself begins execution and awaits completion.
+- `ForkJoinTask.invokeAll(left, right)`: utility executing **multiple ForkJoinTasks** and awaiting completion/errors.
+- `pool.invokeAll(callables)`: `ExecutorService` API accepting a **Callable collection** and returning `List<Future<T>>`.
 
-Đừng đoán ý nghĩa chỉ từ chữ “invoke”; hãy xem **class đứng trước dấu chấm**, **kiểu tham số** và **kiểu trả về**.
+Never guess meaning solely from the word "invoke"; check the **class before the dot**, **parameter types**, and **return type**.
 
-### 2.2. Vì sao nên gọi static invokeAll bên trong compute?
+### 2.2. Why Call Static invokeAll Inside compute?
 
-Pattern tự nhiên là root task được `ForkJoinPool` thực thi, rồi `compute()` tạo subtasks và gọi `ForkJoinTask.invokeAll`. Khi đó tasks được fork/join như một phần của cây công việc và có thể tận dụng worker scheduling/work stealing của pool.
+The natural pattern is for a root task to be executed by `ForkJoinPool`, and `compute()` then creates subtasks and calls `ForkJoinTask.invokeAll`. That way tasks are forked/joined as part of the work tree and leverage the pool's worker scheduling and work-stealing.
 
-Không tạo một `new ForkJoinPool` trong mỗi leaf hoặc mỗi lần `invokeAll`. Chủ sở hữu pool nên quản lý lifecycle ở cấp service/main và chỉ fork/compute/join trong cây.
+Do not create a `new ForkJoinPool` inside every leaf or every `invokeAll` call. The pool owner should manage lifecycle at the service/main level and only fork/compute/join inside the tree.
 
-## 3. Overload hai task: invokeAll(left, right)
+## 3. Two-Task Overload: invokeAll(left, right)
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 public static void invokeAll(ForkJoinTask<?> t1, ForkJoinTask<?> t2);
 ```
 
-Đây là **chữ ký API**, không phải chương trình runnable. Nó nhận hai task và **không trả kết quả dạng object**. Sau khi lời gọi hoàn tất **bình thường**, cả hai tasks đều đã có trạng thái `isDone()==true`, và bạn có thể gọi `join()` để lấy kết quả typed.
+This is an **API signature**, not a runnable program. It takes two tasks and **returns no result object**. Once the call completes **normally**, both tasks have `isDone()==true`, and you can call `join()` to get typed results.
 
-Nếu một nhánh thất bại bằng unchecked exception, `invokeAll` có thể **ném lại exception**; khi đó **không** được suy mọi siblings đều hoàn tất bình thường. Các task khác **có thể** bị cancel, đang chạy, hoàn tất hoặc chưa xử lý; cần kiểm tra trạng thái cụ thể nếu recovery cần biết.
+If one branch fails with an unchecked exception, `invokeAll` can **rethrow the exception**; in that case, do **not** assume all siblings completed normally. Other tasks **may** be cancelled, still running, completed, or unstarted; check individual status if recovery needs to know.
 
-### 3.1. Ví dụ runnable: tổng từ 1 đến 16
+### 3.1. Runnable Example: Sum from 1 to 16
 
-Tạo file `InvokeAllPairSumDemo.java`:
+Create `InvokeAllPairSumDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -153,14 +153,14 @@ public class InvokeAllPairSumDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all InvokeAllPairSumDemo.java
 java InvokeAllPairSumDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 sum=136
@@ -168,31 +168,31 @@ leaves=4
 parallelism=4
 ```
 
-Giải thích:
+Explanation:
 
-1. Mỗi task sở hữu dải **[lo, hi)**, nghĩa là bao gồm `lo` và không bao gồm `hi`.
-2. Nếu dải còn không quá 4 phần tử, leaf tự tính tổng; biến `leaves` dùng `AtomicInteger` để đếm chính xác qua nhiều worker threads.
-3. Nếu dải lớn hơn, task chia tại `mid=lo+(hi-lo)/2`, tạo `left` và `right`.
-4. `ForkJoinTask.invokeAll(left,right)` điều phối **hai** subtask; parent đợi chúng hoàn tất bình thường trước khi đọc partial sums.
-5. `left.join()`/`right.join()` cung cấp kết quả `long` theo `RecursiveTask<Long>`, không chạy lại các computations đã thành công.
-6. `Math.addExact` phát hiện tràn số theo chính sách demo, thay vì để số học `long` wrap âm thầm.
-7. `pool.invoke(root)` là ranh giới main thread chờ toàn cây; dedicated pool được shutdown trong `finally`.
+1. Each task owns the range **[lo, hi)**, meaning inclusive of `lo` and exclusive of `hi`.
+2. If the range has at most 4 elements, the leaf sums it directly; `leaves` uses `AtomicInteger` to count accurately across multiple worker threads.
+3. If the range is larger, the task splits at `mid=lo+(hi-lo)/2`, creating `left` and `right`.
+4. `ForkJoinTask.invokeAll(left,right)` coordinates **both** subtasks; the parent waits for them to complete normally before reading partial sums.
+5. `left.join()`/`right.join()` provide the `long` results per `RecursiveTask<Long>`, without re-running already succeeded computations.
+6. `Math.addExact` detects overflow per the demo's policy instead of letting `long` arithmetic wrap silently.
+7. `pool.invoke(root)` is the boundary where the main thread awaits the whole tree; the dedicated pool is shut down in `finally`.
 
-**Vì sao đúng 4 leaves?** Từ 16 phần tử: 16 → hai dải 8 → bốn dải 4. Tổng `1+2+...+16=136`. Lịch worker khác nhau không ảnh hưởng số leaves hoặc tổng vì partition cố định.
+**Why exactly 4 leaves?** From 16 elements: 16 → two 8-element ranges → four 4-element ranges. Total `1+2+...+16=136`. Different worker schedules do not alter leaf count or sum because partitioning is fixed.
 
-**Cần tránh diễn giải sai:** `parallelism=4` chỉ là mục tiêu parallelism của pool riêng, không chứng minh 4 threads đã thực sự chạy đồng thời. `invokeAll` không cam kết thứ tự leaf hoặc thứ tự hoàn tất.
+**Misinterpretation to avoid:** `parallelism=4` is only the target parallelism of the private pool, not proof that 4 threads ran simultaneously. `invokeAll` does not guarantee leaf order or completion order.
 
-### 3.2. Có cần join sau invokeAll?
+### 3.2. Do You Need join After invokeAll?
 
-Có **nếu muốn lấy typed result**. Với `RecursiveTask<Long>`, `join()` trả `Long`. `invokeAll` hai task trả `void`, không tạo biến kết quả cho bạn.
+Yes, **if you want to retrieve typed results**. With `RecursiveTask<Long>`, `join()` returns `Long`. Two-task `invokeAll` returns `void` and does not create result variables for you.
 
-Khi `invokeAll` đã **trả về bình thường**, các lần `join` thành công thông thường chỉ lấy kết quả đã có; không phải “fork lần hai”. Nếu overload đã **ném exception**, code sau lời gọi không được chạy như thể các results đều có sẵn.
+Once `invokeAll` **returns normally**, normal `join` calls simply fetch the already-computed results; they do not "fork a second time." If `invokeAll` **threw an exception**, code after the call must not run as if results were available.
 
-Nếu mục tiêu chỉ là chờ hai `RecursiveAction` cập nhật hai dải dữ liệu, có thể không cần gọi `join` riêng sau `invokeAll` thành công.
+If the goal is solely waiting for two `RecursiveAction`s updating two data ranges, separate `join` calls are unnecessary after a normal `invokeAll` return.
 
-### 3.3. So với fork-one/compute-one/join-one
+### 3.3. Compared to fork-one/compute-one/join-one
 
-Mẫu thủ công:
+Manual pattern:
 
 ```java
 left.fork();
@@ -201,23 +201,23 @@ long leftSum = left.join();
 return Math.addExact(leftSum, rightSum);
 ```
 
-Đây là snippet, cần class và biến thích hợp. Nó biểu lộ rõ ý định **fork một nhánh, tận dụng thread hiện tại tính nhánh kia, rồi join**. `ForkJoinTask.invokeAll(left,right)` gọn hơn khi bạn muốn **cùng một bước điều phối và chờ nhiều tasks**.
+This is a snippet needing proper class and variables. It clearly expresses the intent to **fork one branch, use the current thread to compute the other, then join**. `ForkJoinTask.invokeAll(left,right)` is more concise when you want to **coordinate and await multiple tasks in a single step**.
 
-Không mặc định overload `invokeAll` luôn nhanh hơn mẫu thủ công. Cần đo với kích thước dữ liệu, threshold, số cores và implementation thực tế.
+Do not assume `invokeAll` is always faster than the manual pattern. Measure with your actual data size, threshold, core count, and implementation.
 
 ## 4. Varargs: invokeAll(task1, task2, task3, ...)
 
-Có thể có ba hoặc nhiều nhánh:
+There can be three or more branches:
 
 ```java
 ForkJoinTask.invokeAll(taskA, taskB, taskC);
 ```
 
-Đây là snippet. Overload varargs nhận `ForkJoinTask<?>...`, trả `void`, và chờ tới khi tất cả tasks hoàn tất hoặc exception theo API. Nhóm tasks **không bắt buộc có cùng generic result type**, vì varargs dùng wildcard; nhưng nếu muốn cộng kết quả, thường nên dùng tasks có type tương thích và semantics gộp rõ.
+This is a snippet. The varargs overload takes `ForkJoinTask<?>...`, returns `void`, and awaits completion or exception per API. The group of tasks **does not have to share the same generic result type**, because varargs uses a wildcard; however, if you plan to add results together, use tasks with compatible types and clear combine semantics.
 
-### 4.1. Ví dụ runnable: ba phép bình phương
+### 4.1. Runnable Example: Three Squaring Tasks
 
-Tạo `InvokeAllVarargsDemo.java`:
+Create `InvokeAllVarargsDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -251,7 +251,7 @@ javac -encoding UTF-8 -Xlint:all InvokeAllVarargsDemo.java
 java InvokeAllVarargsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 all-done=true
@@ -259,36 +259,36 @@ squares=4,9,16
 total=29
 ```
 
-Phân tích:
+Analysis:
 
-- Ba `SquareTask` trả 4, 9, 16.
-- Lời gọi varargs **không trả list**; các đối tượng `a`, `b`, `c` vẫn giữ results.
-- Khi `invokeAll` trả thành công, `isDone` true cho cả ba.
-- `join` lấy từng giá trị, tổng được tính `4+9+16=29`.
-- Thứ tự xuất hiện của `squares` trong stdout là **thứ tự code nối chuỗi `a,b,c`**, không phải thứ tự tasks chạy.
+- Three `SquareTask`s return 4, 9, 16.
+- The varargs call **does not return a list**; objects `a`, `b`, and `c` themselves hold the results.
+- Once `invokeAll` returns normally, `isDone` is true for all three.
+- `join` retrieves each value, and the total is `4+9+16=29`.
+- The order of `squares` in stdout is the **code concatenation order `a,b,c`**, not the order tasks ran.
 
-**Chú ý với in log:** nếu từng child tự in tên thread hoặc thứ tự bắt đầu, stdout sẽ thay đổi giữa các runs. Trong ví dụ, output in từ root **sau khi invokeAll thành công**, vì thế kết quả là deterministic.
+**Note on logging:** if each child prints its thread name or start order, stdout will vary across runs. In this example, output is printed from root **after `invokeAll` succeeds**, making the output deterministic.
 
-### 4.2. Hạn chế của cách viết varargs rất lớn
+### 4.2. Limits of Massive Varargs Calls
 
-Nếu có 10.000 branches, đừng nhồi 10.000 tham số vào một lệnh hoặc tạo một task cho mỗi phần tử. Nên dùng **Collection overload**, hoặc thiết kế partition tree có leaf work đủ lớn. Varargs tiện khi số task nhỏ, rõ ngay tại nơi gọi.
+If you have 10,000 branches, do not stuff 10,000 arguments into one call or create one task per element. Use the **Collection overload**, or design a partition tree with large enough leaves. Varargs is convenient when task count is small and fixed at the call site.
 
-Với một task duy nhất, `task.invoke()` hoặc `task.compute()` trong đúng ngữ cảnh có thể dễ hiểu hơn một lời gọi `invokeAll` chỉ để thể hiện một nhánh.
+For a single task, `task.invoke()` or `task.compute()` in the appropriate context is clearer than an `invokeAll` call wrapping one branch.
 
-## 5. Collection: invokeAll(Collection<T>) khi số nhánh thay đổi
+## 5. Collection: invokeAll(Collection<T>) When Branch Count Varies
 
-Chữ ký khái niệm:
+Conceptual signature:
 
 ```java
 public static <T extends ForkJoinTask<?>>
 Collection<T> invokeAll(Collection<T> tasks);
 ```
 
-Đây là chữ ký API, không phải chương trình độc lập. Overload nhận **Collection các ForkJoinTasks**, và **trả lại chính collection đó** để tiện code chaining. Nó không thay thế mỗi task bằng một `Future` mới.
+This is an API signature, not a standalone program. The overload takes a **Collection of ForkJoinTasks** and **returns that same collection** for fluent chaining. It does not wrap each task in a new `Future`.
 
-### 5.1. Ví dụ runnable: một collection bốn task
+### 5.1. Runnable Example: A Collection of Four Tasks
 
-Tạo `InvokeAllCollectionDemo.java`:
+Create `InvokeAllCollectionDemo.java`:
 
 ```java
 import java.util.*;
@@ -326,7 +326,7 @@ javac -encoding UTF-8 -Xlint:all InvokeAllCollectionDemo.java
 java InvokeAllCollectionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 same-collection=true
@@ -335,33 +335,33 @@ task-count=4
 sum=20
 ```
 
-Bốn task nhân đôi các giá trị 1, 2, 3, 4 → 2, 4, 6, 8 → tổng 20. Biểu thức `returned == tasks` chứng minh **cùng một collection object** được trả về, đúng contract của overload này.
+Four tasks double 1, 2, 3, 4 → 2, 4, 6, 8 → sum 20. `returned == tasks` proves the **exact same collection object** is returned, matching the overload's contract.
 
-**Không được thêm/xóa phần tử collection trong lúc `invokeAll` đang thực thi** rồi phụ thuộc vào kết quả. Tạo collection hoàn chỉnh trước khi fork, đảm bảo các task references không `null` và không chia sẻ task đang chạy trong cây khác.
+**Never add/remove elements in the collection while `invokeAll` is running** and expect reliable results. Build the complete collection before calling, ensure no task references are `null`, and never share a task already running in another tree.
 
-### 5.2. Collection chứa các task khác kiểu kết quả
+### 5.2. Collections Holding Tasks of Different Result Types
 
-Do generic bound `T extends ForkJoinTask<?>`, bạn có thể dùng collection các ForkJoinTasks khác nhau. Tuy nhiên, khi trộn `RecursiveTask<Integer>` và `RecursiveTask<String>` trong một collection của `ForkJoinTask<?>`, việc gộp kết quả sẽ kém tiện/khó type-safe.
+Because of the generic bound `T extends ForkJoinTask<?>`, you can pass a collection of heterogeneous ForkJoinTasks. However, mixing `RecursiveTask<Integer>` and `RecursiveTask<String>` in a `Collection<ForkJoinTask<?>>` makes combining results awkward and less type-safe.
 
-**Khuyến nghị:** nếu tất cả subtasks cùng loại công việc, dùng `List<RangeSumTask>` hoặc `List<ParseChunkTask>`, không trộn tùy tiện rồi cast results. Nếu khác loại, cân nhắc adapter record/typed result hoặc tách các loại nhiệm vụ.
+**Recommendation:** if all subtasks represent the same kind of work, use `List<RangeSumTask>` or `List<ParseChunkTask>` instead of mixing types and casting results. If types differ, consider a record/typed result adapter or separate task groups.
 
-## 6. RecursiveAction: invokeAll chỉ để hoàn tất nhiều nhánh
+## 6. RecursiveAction: invokeAll Just to Complete Multiple Branches
 
-`RecursiveAction` là `ForkJoinTask<Void>` thực hiện tác động (ví dụ biến đổi một vùng mảng), không trả kết quả để parent cộng. Khi các regions không chồng lấp, `invokeAll` rất rõ nghĩa:
+`RecursiveAction` is a `ForkJoinTask<Void>` performing actions (such as transforming an array region) without returning values for the parent to add. When regions do not overlap, `invokeAll` is very clear:
 
 ```java
 ForkJoinTask.invokeAll(
     new ChangeSegment(data, 0, 2),
     new ChangeSegment(data, 2, 4)
 );
-// Sau khi trở về bình thường: cả hai vùng đã được cập nhật xong.
+// Upon normal return: both regions have finished updating.
 ```
 
-Đây là snippet, `ChangeSegment` do ứng dụng định nghĩa.
+This is a snippet where `ChangeSegment` is application-defined.
 
-### 6.1. Ví dụ runnable: bốn phân đoạn không chồng lấp
+### 6.1. Runnable Example: Four Non-Overlapping Segments
 
-Tạo `InvokeAllActionDemo.java`:
+Create `InvokeAllActionDemo.java`:
 
 ```java
 import java.util.*;
@@ -402,51 +402,51 @@ javac -encoding UTF-8 -Xlint:all InvokeAllActionDemo.java
 java InvokeAllActionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 done=true
 values=[3, 6, 9, 12, 15, 18, 21, 24]
 ```
 
-Mỗi `ChangeSegment` xử lý một dải riêng của mảng, và không có hai task cùng viết một index. Parent dùng `ForkJoinTask.invokeAll(chunks)` để đợi cả bốn task **hoàn tất bình thường**; sau đó main đọc kết quả mảng.
+Each `ChangeSegment` handles a disjoint slice of the array, and no two tasks write the same index. The parent uses `ForkJoinTask.invokeAll(chunks)` to wait for all four tasks to **complete normally**; only then does main read the array.
 
-### 6.2. Điều kiện an toàn khi các nhánh sửa dữ liệu
+### 6.2. Safety Conditions When Branches Mutate Data
 
-**Không được suy “ForkJoinTask là thread-safe” ⇒ tất cả dữ liệu mà task chạm vào cũng thread-safe.** Pool quản lý queue/scheduling; còn array, `ArrayList`, `HashMap` và object mutable vẫn cần cơ chế sở hữu/synchronization.
+**Never infer "`ForkJoinTask` is thread-safe" ⇒ all data touched by tasks is automatically thread-safe.** The pool manages queues and scheduling; arrays, `ArrayList`, `HashMap`, and mutable objects still require ownership or synchronization rules.
 
-Với mảng trong ví dụ:
+For the array in this example:
 
-- `[0,2)`, `[2,4)`, `[4,6)` và `[6,8)` là **disjoint**.
-- Mỗi phần tử được nhân **một lần** bởi task sở hữu.
-- `pool.invoke(root)` trả về sau khi các nhánh cần thiết hoàn tất.
-- Không có consumer đọc mảng trong khi những nhánh vẫn đang ghi.
-- `Math.multiplyExact` có thể ném lỗi; nếu fail giữa chừng, **một phần mảng có thể đã bị sửa** — Fork/Join không rollback.
+- `[0,2)`, `[2,4)`, `[4,6)`, and `[6,8)` are **disjoint**.
+- Every element is multiplied **once** by its owning task.
+- `pool.invoke(root)` returns only after required branches finish.
+- No consumer reads the array while branches are writing.
+- `Math.multiplyExact` can throw; if it fails mid-way, **part of the array may already be modified** — Fork/Join does not roll back.
 
-Nếu cần “all-or-nothing”, tính trên output array riêng rồi **publish kết quả sau thành công**, hoặc dùng giao thức transaction thích hợp. Chỉ dựa vào `invokeAll` để có atomic transaction là sai.
+If "all-or-nothing" is needed, write to a separate output array and **publish the result only after success**, or use an appropriate transaction protocol. Relying on `invokeAll` alone for atomic transactions is wrong.
 
-## 7. Nếu một task thất bại: invokeAll sẽ như thế nào?
+## 7. If One Task Fails: How Does invokeAll Behave?
 
-Theo JavaDoc của `ForkJoinTask.invokeAll`, các overload:
+Per `ForkJoinTask.invokeAll` Javadoc, the overloads:
 
-- Fork các tasks được truyền vào.
-- Trả về khi `isDone` đúng với từng task **hoặc một unchecked exception được phát hiện**; exception đó được ném lại.
-- Nếu nhiều tasks ném exception, có thể ném **bất kỳ một exception trong số đó**.
-- Khi một task fail, những tasks khác **có thể bị cancel**.
-- Sau khi lời gọi **trả về bằng exception**, trạng thái từng task **không được bảo đảm**: có thể hoàn tất bình thường, thất bại, bị cancel hoặc chưa xử lý.
+- Fork the supplied tasks.
+- Return when `isDone` holds for every task **or an unchecked exception is encountered**, in which case that exception is rethrown.
+- If multiple tasks throw exceptions, **any one of them** may be thrown.
+- When one task fails, other tasks **may be cancelled**.
+- Upon **exceptional return**, the state of individual tasks **is not guaranteed**: some may have completed normally, failed, been cancelled, or remain unprocessed.
 
-**Đặc biệt:** không viết code như sau rồi nghĩ đã có transaction:
+**Specifically:** do not write code like the following and assume you have a transaction:
 
 ```java
 ForkJoinTask.invokeAll(updateA, updateB, updateC);
-// Không có nghĩa "hoặc tất cả cùng commit hoặc không cập nhật gì".
+// Does NOT mean "either all commit or nothing is updated."
 ```
 
-Đây là snippet minh họa; thao tác có side effects có thể đã sửa một phần dữ liệu dù một task khác fail.
+This is an illustrative snippet; operations with side effects may have already modified partial data even if another task fails.
 
-### 7.1. Ví dụ runnable: exception truyền về root caller
+### 7.1. Runnable Example: Exception Propagating to Root Caller
 
-Tạo `InvokeAllFailureDemo.java`:
+Create `InvokeAllFailureDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -486,55 +486,55 @@ javac -encoding UTF-8 -Xlint:all InvokeAllFailureDemo.java
 java InvokeAllFailureDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 failure-propagated=true
 pool-still-running=true
 ```
 
-`bad` chủ động ném `IllegalArgumentException` nên lời gọi từ root thất bại. Main catch `RuntimeException` và xử lý. Pool **không tự shutdown** chỉ vì một task fail; `finally` của owner vẫn phải shutdown pool riêng.
+`bad` intentionally throws `IllegalArgumentException`, so the root call fails. Main catches `RuntimeException` and handles it. The pool **does not shut itself down** just because one task failed; the owner's `finally` block still shuts down the private pool.
 
-**Không kiểm tra status của siblings trong stdout.** Theo JavaDoc, khi một task fail, `invokeAll` không cam kết số phận mỗi task còn lại. Một test portable **không nên** assert `good.isCompletedNormally()==true` hoặc `other.isCancelled()==true` mà không điều phối bổ sung.
+**Do not assert sibling statuses in stdout.** Per Javadoc, when one task fails, `invokeAll` makes no promise about the fate of remaining tasks. A portable test **should not** assert `good.isCompletedNormally()==true` or `other.isCancelled()==true` without additional coordination.
 
-**Trong production:** ghi nhận lỗi với correlation ID, mark job failed, không publish aggregate output sai, và dùng status/recovery policy nếu có side effects. Với tính toán thuần không ghi shared state, việc bỏ partial results thường dễ dàng hơn rollback hoạt động bên ngoài.
+**In production:** log the error with a correlation ID, mark the job failed, do not publish invalid aggregate output, and apply a status/recovery policy if side effects occurred. For pure computations without shared-state writes, discarding partial results is far easier than rolling back external side effects.
 
-### 7.2. Cách xem trạng thái từng task nếu phải dọn dẹp
+### 7.2. Checking Individual Task Status When Cleanup Is Needed
 
-`ForkJoinTask` cung cấp:
+`ForkJoinTask` provides:
 
-- `isDone()`: task đạt trạng thái terminal (thành công/bất thường).
-- `isCompletedNormally()`: task hoàn thành bình thường.
-- `isCompletedAbnormally()`: kết thúc bất thường, gồm exception hoặc cancel.
-- `isCancelled()`: task bị cancel.
-- `getException()`: chi tiết exception nếu có theo trạng thái.
+- `isDone()`: task reached a terminal state (normal or abnormal).
+- `isCompletedNormally()`: task completed normally.
+- `isCompletedAbnormally()`: completed abnormally, including exception or cancellation.
+- `isCancelled()`: task was cancelled.
+- `getException()`: exception details if applicable per state.
 
-Những calls này **không thay thế synchronization/recovery** cho side effects và không chứng minh dữ liệu bên ngoài đã được rollback. Cần định nghĩa state transition của job từ đầu.
+These calls **do not replace synchronization/recovery** for side effects and do not prove external data was rolled back. Define job state transitions up front.
 
-### 7.3. InterruptedException và cancellation có gì khác?
+### 7.3. How Do InterruptedException and Cancellation Differ?
 
-`ForkJoinTask.join()` thường ném unchecked failure và **không trả về bằng `InterruptedException`** chỉ vì thread đợi bị interrupt. `ForkJoinTask.get()`, theo hợp đồng `Future`, có thể ném `InterruptedException`/`ExecutionException`.
+`ForkJoinTask.join()` typically throws unchecked failures and **does not abort with `InterruptedException`** merely because the waiting thread was interrupted. `ForkJoinTask.get()`, per `Future` contract, can throw `InterruptedException`/`ExecutionException`.
 
-Mặt khác, `ExecutorService.invokeAll(Collection<Callable<T>>)` là API **khác**, được khai báo `throws InterruptedException` và có quy tắc cancel tasks chưa hoàn tất khi thread đợi bị interrupt. Không mang quy tắc đó áp vào static `ForkJoinTask.invokeAll`.
+Meanwhile, `ExecutorService.invokeAll(Collection<Callable<T>>)` is a **different** API, declared with `throws InterruptedException` and having rules to cancel unfinished tasks when the waiting thread is interrupted. Never apply those rules to static `ForkJoinTask.invokeAll`.
 
-Đồng thời, `ForkJoinTask.cancel(true)` **không bảo đảm interrupt một running worker** như nhiều người tưởng; cancellation thường cần code CPU kiểm tra một token riêng nếu muốn dừng có kiểm soát.
+Likewise, `ForkJoinTask.cancel(true)` **does not guarantee interrupting a running worker** as many assume; cancellation usually requires CPU code to poll a custom token if controlled termination is needed.
 
-## 8. Rất quan trọng: ForkJoinPool.invokeAll không phải ForkJoinTask.invokeAll
+## 8. Very Important: ForkJoinPool.invokeAll Is Not ForkJoinTask.invokeAll
 
-Khi bạn có tập các `Callable<T>` thay vì tự tạo `RecursiveTask<T>`, `ForkJoinPool` (qua `ExecutorService`) có phương thức instance:
+When you have a set of `Callable<T>` tasks instead of custom `RecursiveTask<T>`s, `ForkJoinPool` (via `ExecutorService`) has the instance method:
 
 ```java
 <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> tasks)
         throws InterruptedException;
 ```
 
-Đây là chữ ký API rút gọn. Phương thức thực thi các Callables và **trả list Futures theo thứ tự iterator của collection đầu vào** khi các tasks đã hoàn tất; từng `Future.get()` sẽ trả kết quả hoặc `ExecutionException` nếu task đó thất bại.
+This is an abbreviated API signature. It executes the Callables and **returns a list of Futures in the input collection's iterator order** once all tasks have finished; each `Future.get()` returns the result or throws `ExecutionException` if that task failed.
 
-**Khác biệt xử lý lỗi:** một Callable fail không làm `ExecutorService.invokeAll` (bản không timeout) tự ném ngay exception nghiệp vụ đó; nó **đợi tất cả tasks hoàn thành**, và bạn phải kiểm tra `Future.get()` của từng task để biết lỗi.
+**Error-handling difference:** one failing Callable does not cause `ExecutorService.invokeAll` (untimed version) to immediately throw that business exception; it **waits for all tasks to finish**, and you inspect each `Future.get()` to detect errors.
 
-### 8.1. Ví dụ runnable: batch Callable qua ForkJoinPool
+### 8.1. Runnable Example: Batch of Callables via ForkJoinPool
 
-Tạo `ExecutorInvokeAllContrastDemo.java`:
+Create `ExecutorInvokeAllContrastDemo.java`:
 
 ```java
 import java.util.*;
@@ -559,7 +559,7 @@ javac -encoding UTF-8 -Xlint:all ExecutorInvokeAllContrastDemo.java
 java ExecutorInvokeAllContrastDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 futures-count=3
@@ -567,40 +567,40 @@ all-done=true
 callables-sum=60
 ```
 
-Đây là **instance method `pool.invokeAll`**, với ba `Callable<Integer>`. Bạn nhận **List<Future<Integer>>** và phải gọi `get` để lấy `10+20+30=60`. Không có `RecursiveTask` tự định nghĩa và không dùng static `ForkJoinTask.invokeAll`.
+This is the **instance method `pool.invokeAll`**, with three `Callable<Integer>`s. You receive **`List<Future<Integer>>`** and call `get` to obtain `10+20+30=60`. There is no custom `RecursiveTask` and no static `ForkJoinTask.invokeAll`.
 
-**Bản có timeout:**
+**Timed overload:**
 
 ```java
 List<Future<Integer>> futures =
         pool.invokeAll(callables, 5, TimeUnit.SECONDS);
 ```
 
-Đây là snippet. Theo `ExecutorService`, khi method trở về, tasks chưa hoàn tất được cancel nếu đã hết timeout; mỗi `Future` có thể thành công, fail hoặc cancel. **Không suy kết quả đều thành công** chỉ vì `invokeAll` đã trả về. Trong sản phẩm cần kiểm tra `isCancelled`/`get` và policy cho incomplete work.
+This is a snippet. Per `ExecutorService`, when the method returns, unfinished tasks are cancelled if the timeout expired; each `Future` may have succeeded, failed, or been cancelled. **Do not assume all results succeeded** just because `invokeAll` returned. In production, check `isCancelled`/`get` and define a policy for incomplete work.
 
-### 8.2. Bảng so sánh xử lý kết quả và lỗi
+### 8.2. Comparison Table for Result and Error Handling
 
-| Thuộc tính | Static ForkJoinTask.invokeAll | ExecutorService/ForkJoinPool.invokeAll |
+| Property | Static ForkJoinTask.invokeAll | ExecutorService/ForkJoinPool.invokeAll |
 | --- | --- | --- |
-| Tham số | `ForkJoinTask` objects | `Callable<T>` objects |
-| Kết quả lời gọi | `void` hoặc cùng Collection tasks | `List<Future<T>>` |
-| Lấy giá trị task | `task.join()` | `future.get()` |
-| Một task ném unchecked exception | `invokeAll` có thể ném ngay; trạng thái siblings không bảo đảm | Method chờ hết batch; task failure nằm ở `Future.get` |
-| Bản timed overload | Không có tham số timeout cho static overloads cơ bản | Có `invokeAll(tasks,timeout,unit)` |
-| InterruptedException | `join` không ném checked InterruptedException | `invokeAll` và `Future.get` có thể ném |
-| Thứ tự trả kết quả | Người gọi duy trì references/Collection | Futures trong list theo iterator order |
-| Đầu vào tốt nhất | Cây `RecursiveTask/RecursiveAction` | Batch `Callable` độc lập |
-| Một root cho toàn job | Thường `pool.invoke(new Root(...))` | Trực tiếp `pool.invokeAll(callables)` |
+| Parameters | `ForkJoinTask` objects | `Callable<T>` objects |
+| Return value | `void` or the same task Collection | `List<Future<T>>` |
+| Retrieving task value | `task.join()` | `future.get()` |
+| One task throws unchecked exception | `invokeAll` can throw immediately; sibling states unguaranteed | Method awaits entire batch; task failure surfaces at `Future.get` |
+| Timed overload | No timeout parameter on basic static overloads | Has `invokeAll(tasks,timeout,unit)` |
+| InterruptedException | `join` does not throw checked InterruptedException | `invokeAll` and `Future.get` can throw |
+| Result ordering | Caller retains references/Collection | Futures in list follow iterator order |
+| Best input fit | `RecursiveTask/RecursiveAction` trees | Independent `Callable` batches |
+| Single root for whole job | Typically `pool.invoke(new Root(...))` | Directly `pool.invokeAll(callables)` |
 
-## 9. InvokeAll cho reduce phức hợp: một lần chia, nhiều thống kê
+## 9. invokeAll for Compound Reductions: One Split, Multiple Statistics
 
-Tổng số không phải reduction duy nhất. Bạn có thể tính cùng lúc `count`, `sum`, `min`, `max` bằng một `RecursiveTask<Stats>` rồi gộp hai `Stats` con.
+Summation is not the only reduction. You can compute `count`, `sum`, `min`, and `max` together with a `RecursiveTask<Stats>` and merge two child `Stats`.
 
-Một `record` Java là container bất biến tương đối gọn khi các components là primitive types. Records là tính năng Java hiện đại (đã ổn định trước Java 17), phù hợp với Java 17+.
+A Java `record` is a relatively concise immutable container when components are primitives. Records are a modern Java feature (stabilized before Java 17), fitting Java 17+ nicely.
 
-### 9.1. Ví dụ runnable: trả record Stats
+### 9.1. Runnable Example: Returning a Stats Record
 
-Tạo `InvokeAllStatsDemo.java`:
+Create `InvokeAllStatsDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -647,7 +647,7 @@ javac -encoding UTF-8 -Xlint:all InvokeAllStatsDemo.java
 java InvokeAllStatsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 count=6
@@ -656,21 +656,21 @@ min=-3
 max=10
 ```
 
-Đây là một cây `invokeAll(a,b)` đệ quy. Mỗi leaf trả một `Stats` cho phạm vi của mình; parent nhận hai records rồi merge theo các phép reduce. Không ghi chung vào một `ArrayList` hay shared non-thread-safe map.
+This is a recursive `invokeAll(a,b)` tree. Each leaf returns a `Stats` for its range; the parent receives two records and merges them via the reduction operations. Nothing writes to a shared `ArrayList` or non-thread-safe map.
 
-**Giới hạn:** `Stats(0,0,Integer.MAX_VALUE,Integer.MIN_VALUE)` dùng hai sentinels như identity cho min/max; đây là thiết kế nội bộ. Nếu API công khai cần phân biệt “không có min/max vì collection rỗng”, hãy quy định count=0 là trường hợp đặc biệt, dùng `OptionalInt` hoặc throw theo business contract — đừng biểu diễn một giá trị min giả.
+**Limitation:** `Stats(0,0,Integer.MAX_VALUE,Integer.MIN_VALUE)` uses two sentinels as identities for min/max; this is an internal design choice. If a public API needs to distinguish "no min/max because collection is empty," treat `count=0` specially, use `OptionalInt`, or throw per business contract — never expose fake sentinel min/max values.
 
-### 9.2. Tính kết hợp và độ chính xác
+### 9.2. Associativity and Precision
 
-`Math.min`/`Math.max` có tính kết hợp phù hợp với int. `sum` với `long` cần chọn cách xử lý overflow. `Math.addExact` phát hiện overflow trong quá trình combine, nhưng với tập vừa có giá trị dương/âm cực lớn, **một thứ tự gộp khác có thể overflow trung gian dù tổng toán học cuối vẫn hợp lệ**.
+`Math.min`/`Math.max` are properly associative for `int`. `sum` with `long` requires an overflow policy. `Math.addExact` catches overflow during combine, yet on datasets mixing huge positive and negative numbers, **a different grouping order might overflow intermediately even when the final mathematical sum fits**.
 
-Nếu đầu vào có miền rộng, bạn có thể dùng `BigInteger` hoặc thiết kế tính toán có chứng minh giới hạn, thay vì đổi cấu trúc cây rồi giả định mọi numeric semantics hoàn toàn không đổi.
+If inputs have wide ranges, use `BigInteger` or bounded-range proofs instead of changing tree shapes assuming all numeric semantics stay identical.
 
-Với `double`/`float`, sự khác nhau về thứ tự cộng có thể làm thay đổi rounding. Nếu cần reproducibility bit-for-bit, không tùy ý gộp theo thứ tự thực thi không xác định. Nếu chỉ cần sai số trong tolerance, định nghĩa tolerance/algorithm theo domain.
+For `double`/`float`, different addition order changes rounding. If bit-for-bit reproducibility is required, do not combine in non-deterministic execution order. If bounded error is acceptable, specify tolerance/algorithm per domain.
 
-## 10. Chia batch với collection: tránh task cho từng phần tử
+## 10. Batch Splitting with Collections: Avoiding Per-Element Tasks
 
-`invokeAll(Collection)` hữu ích khi số child tasks tính từ input, chẳng hạn mảng có N phần tử và mỗi task xử lý một khối `chunkSize`.
+`invokeAll(Collection)` is useful when child task count is computed from input, e.g., an array of N elements where each task processes a `chunkSize` block.
 
 ```text
 N = 24; chunkSize = 6
@@ -681,14 +681,14 @@ Task 3: [12, 18)
 Task 4: [18, 24)
 
 ForkJoinTask.invokeAll(List.of(t1, t2, t3, t4))
-Sau successful completion: join từng task rồi cộng results.
+After normal completion: join each task and sum results.
 ```
 
-**Bắt buộc validate** `chunkSize > 0`. Nếu chunkSize=0, vòng chia batch có thể không tiến và gây vòng lặp vô hạn; nếu chunkSize âm, còn có khả năng sai offset nghiêm trọng.
+**You must validate** `chunkSize > 0`. If `chunkSize=0`, the batch loop will not advance and will spin infinitely; if `chunkSize` is negative, severe offset bugs can occur.
 
-### 10.1. Ví dụ runnable: một collection được tạo động
+### 10.1. Runnable Example: Dynamically Built Collection
 
-Tạo `InvokeAllChunkBatchDemo.java`:
+Create `InvokeAllChunkBatchDemo.java`:
 
 ```java
 import java.util.*;
@@ -735,7 +735,7 @@ javac -encoding UTF-8 -Xlint:all InvokeAllChunkBatchDemo.java
 java InvokeAllChunkBatchDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 chunks=4
@@ -744,51 +744,51 @@ chunks=0
 empty-sum=0
 ```
 
-Đây là tổng các số từ 1 đến 24, bằng 300. Vì `24/6=4`, có đúng bốn task. Đầu vào mảng rỗng tạo **collection rỗng**, vẫn là trường hợp hợp lệ: `invokeAll(tasks)` không cần fork task nào, và tổng phần tử trung hòa là 0.
+This sums 1 through 24, yielding 300. Since `24/6=4`, there are four tasks. Empty array input builds an **empty collection**, which is valid: `invokeAll(tasks)` forks zero tasks, and the reduction identity is 0.
 
-**Chú ý:** bài toán này có thể giải bằng một vòng for rất nhanh với 24 phần tử. Mục đích demo là kiểm tra cơ chế collection và identity của reduce, không khẳng định Fork/Join tăng hiệu năng trên input nhỏ.
+**Note:** for 24 elements, a simple `for` loop is fast. The demo tests collection mechanics and reduction identity, not claiming Fork/Join speeds up tiny inputs.
 
-### 10.2. Granularity: chọn chunkSize như thế nào?
+### 10.2. Granularity: How to Choose chunkSize?
 
-Với `chunkSize=1` và hàng triệu phần tử, bạn có thể tạo **hàng triệu objects task**, làm GC, allocation và scheduling chiếm phần lớn chi phí. Với chunk quá lớn, chỉ một vài tasks có thể không tận dụng workers.
+With `chunkSize=1` and millions of elements, you create **millions of task objects**, letting GC, allocation, and scheduling dominate. With chunks too large, just a few tasks leave workers underutilized.
 
-Hãy cân bằng:
+Balance:
 
-- Chi phí xử lý mỗi phần tử.
-- Số lõi CPU thực tế và quota của container.
-- Chi phí tạo task/call `invokeAll`/join.
-- Cache locality, memory bandwidth và kích thước buffer.
-- Sự mất cân bằng tải giữa các chunks.
-- Chi phí gộp kết quả và type boxing.
-- Mức memory cần giữ cho collection tasks.
+- Per-element processing cost.
+- Real CPU cores and container quotas.
+- Cost of task creation, `invokeAll`, and joining.
+- Cache locality, memory bandwidth, and buffer size.
+- Load imbalance across chunks.
+- Result combining cost and type boxing.
+- Memory required to hold the task collection.
 
-Một nguyên tắc thực dụng là **mỗi leaf nên thực hiện đủ tính toán hữu ích để bù overhead**, và tổng số tasks nên đủ để workers có thể phân chia công việc. Tuy nhiên, **không có con số leaf/chunk chuẩn áp dụng cho mọi workload**: benchmark trên dữ liệu mục tiêu.
+A practical rule is that **each leaf should perform enough useful computation to offset overhead**, while total task count stays high enough for workers to share work. Still, **there is no universal leaf/chunk number for every workload**: benchmark on target data.
 
-### 10.3. Về scalability của một Collection khổng lồ
+### 10.3. Scalability of a Huge Collection
 
-Lời gọi `invokeAll` với một collection rất lớn vẫn cần tạo/giữ tất cả task objects và coordination state. Với dữ liệu cực lớn, cân nhắc:
+Calling `invokeAll` on an enormous collection still creates and holds all task objects and coordination state. For massive datasets, consider:
 
-- Một cây đệ quy theo threshold.
-- Chia thành batches có giới hạn.
-- Pipeline có backpressure và giới hạn jobs in-flight.
-- Một cách reduce khác (`IntStream`/`LongStream`/parallel stream) nếu đủ phù hợp.
-- Chọn xử lý tuần tự nếu computation đơn giản, data nhỏ hoặc memory bandwidth đang bão hòa.
+- A recursive tree guided by threshold.
+- Splitting into bounded batches.
+- Pipelines with backpressure and in-flight job limits.
+- Another reduction tool (`IntStream`/`LongStream`/parallel stream) if suitable.
+- Sequential execution when computation is simple, data is small, or memory bandwidth is saturated.
 
-Không hiểu `invokeAll` là cơ chế tự động điều tiết số task objects, giới hạn RAM hoặc input quotas.
+Do not think of `invokeAll` as automatically throttling task objects, RAM usage, or input quotas.
 
-## 11. Edge cases: collection rỗng và task null
+## 11. Edge Cases: Empty Collections and Null Tasks
 
-API có các validation quan trọng:
+The API enforces important validations:
 
 - `ForkJoinTask.invokeAll((Collection<T>)null)` → `NullPointerException`.
-- Collection chứa một task `null` → `NullPointerException`.
-- Overload hai task nhận `null` → `NullPointerException`.
-- Empty collection/empty varargs được chấp nhận; không có công việc cần thực hiện.
-- Task đã sử dụng hoàn tất trong cây khác không nên tái sử dụng tùy tiện như một command có thể chạy đi chạy lại; thường tạo **task instance mới cho mỗi lượt**.
+- Collection containing a `null` task → `NullPointerException`.
+- Two-task overload receiving `null` → `NullPointerException`.
+- Empty collection / empty varargs are accepted; zero work is performed.
+- A task already completed in another tree must not be arbitrarily reused like a repeatable command; generally create a **new task instance per run**.
 
-### 11.1. Ví dụ runnable: empty collection và null input
+### 11.1. Runnable Example: Empty Collections and Null Inputs
 
-Tạo `InvokeAllEmptyAndValidationDemo.java`:
+Create `InvokeAllEmptyAndValidationDemo.java`:
 
 ```java
 import java.util.*;
@@ -824,7 +824,7 @@ javac -encoding UTF-8 -Xlint:all InvokeAllEmptyAndValidationDemo.java
 java InvokeAllEmptyAndValidationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 empty-same-reference=true
@@ -833,170 +833,170 @@ null-rejected=true
 result=0
 ```
 
-Phần `null` được kiểm tra chủ động; chương trình **không** xem `null` là “bỏ qua task”. Trong thực tế, không nên dựa vào việc exception xảy ra tại một index cố định sau khi một vài tasks đã được fork. Validate toàn bộ collection trước khi gọi nếu side effects/partial execution là vấn đề.
+`null` elements are proactively checked; the program does **not** treat `null` as "skip task." In practice, do not rely on an exception happening at a fixed index after some tasks have already been forked. Validate the entire collection before calling if side effects or partial execution matter.
 
-### 11.2. Không mutate danh sách tasks trong khi chạy
+### 11.2. Do Not Mutate the Task List During Execution
 
-Với collection dùng chung, nếu thread khác thêm/xóa task trong lúc `invokeAll` đang chạy, bạn có thể gặp vấn đề consistency hoặc fail-fast tùy collection. API không hứa sẽ tạo một snapshot an toàn thay cho bạn.
+With a shared collection, if another thread adds/removes tasks while `invokeAll` runs, consistency issues or fail-fast exceptions can arise depending on the collection. The API does not promise to take a safe snapshot for you.
 
-Trong những hệ thống nhiều producer, hãy **gom dữ liệu thành một danh sách bất biến/snapshot** rồi submit batch; không cho producers chỉnh collection của một batch đang được thực thi.
+In multi-producer systems, **collect tasks into an immutable list/snapshot** before submitting the batch; never allow producers to mutate a batch collection while it executes.
 
-## 12. Kết quả, visibility và thứ tự
+## 12. Results, Visibility, and Ordering
 
-### 12.1. Task scheduling không bảo đảm thứ tự
+### 12.1. Task Scheduling Does Not Guarantee Order
 
-`invokeAll(taskA,taskB,taskC)` không bảo đảm:
+`invokeAll(taskA,taskB,taskC)` does not guarantee:
 
-- A luôn bắt đầu trước B.
-- B luôn hoàn tất trước C.
-- A chạy trên thread số 1.
-- Một task riêng phải tạo một thread mới.
-- Số task chạy đồng thời bằng số `getParallelism` trong mọi thời điểm.
-- Mỗi task luôn được “steal” đúng một lần hoặc bất kỳ lần nào.
+- A always starts before B.
+- B always finishes before C.
+- A runs on thread 1.
+- Each task spawns a new thread.
+- Concurrent tasks always equal `getParallelism`.
+- Every task is "stolen" once or at all.
 
-**Đừng in từng task vào stdout rồi assert đúng một thứ tự**. Test phần tính toán **đầu ra**; nếu business cần thứ tự, gộp theo index/offset đã định nghĩa.
+**Never print from inside each task to stdout and assert a fixed order**. Test the **computed output**; if business rules require order, combine by defined index/offset.
 
-### 12.2. Join cung cấp đồng bộ kết quả
+### 12.2. Join Provides Result Visibility
 
-Sau khi `ForkJoinTask.invokeAll` trở về **bình thường**, mỗi task đã `isDone` và `join` trả kết quả tương ứng. Bạn có thể đọc dữ liệu đã được cập nhật hợp lệ theo các quy tắc đồng bộ của `ForkJoinTask`, miễn là dữ liệu không bị một thread khác tiếp tục sửa ngoài protocol.
+Once `ForkJoinTask.invokeAll` returns **normally**, every task is `isDone` and `join` returns its result. You may read updated data safely per `ForkJoinTask` synchronization rules, provided no other thread keeps mutating the data outside the protocol.
 
-**Không** đọc shared output array trước khi root hoàn tất nếu những task con vẫn đang ghi. **Không** dùng một `ArrayList` thường để cho nhiều tasks đồng thời `add`, vì collection đó không thread-safe.
+**Never** read a shared output array before the root finishes while subtasks are still writing. **Never** have multiple tasks call `add` concurrently on a plain `ArrayList`, as it is not thread-safe.
 
-### 12.3. Kiểu trả về của RecursiveAction
+### 12.3. Return Type of RecursiveAction
 
-`RecursiveAction` không có kết quả application-level; nó là `ForkJoinTask<Void>`. Khi static `invokeAll` returns normally, công việc của action đã kết thúc. Không cần ép `join` trả một `String` hoặc một `Integer` để đánh dấu thành công.
+`RecursiveAction` has no application-level return value; it is `ForkJoinTask<Void>`. When static `invokeAll` returns normally, the action's work is done. Do not force `join` to return a `String` or `Integer` just to indicate completion.
 
-### 12.4. Thứ tự gộp khi cần reproducibility
+### 12.4. Combining Order When Reproducibility Matters
 
-Một phép combine với tính kết hợp thật sự (`Math.max`, sum integer trong miền không overflow) có thể gộp theo cây. Với nối String/byte arrays, thứ tự nhánh **quan trọng**: bạn cần gộp kết quả theo offset, không theo callback completion order.
+Truly associative combine operations (`Math.max`, bounded integer sum) can merge in tree order. For string or byte-array concatenation, branch order **matters**: combine results by offset, not callback completion order.
 
-Với floating-point, phép cộng chịu rounding, nên thay thứ tự reduce có thể thay bit-level result. Nếu yêu cầu ổn định tuyệt đối, định nghĩa thứ tự, numeric algorithm và chính sách so sánh.
+With floating-point, addition suffers rounding, so altering reduction order can change bit-level results. If strict stability is required, define evaluation order, numeric algorithm, and comparison policy.
 
-## 13. Work stealing, pool và performance
+## 13. Work-Stealing, Pool, and Performance
 
-`ForkJoinPool` dùng **work stealing**, giúp workers có thể lấy nhiệm vụ đang chờ từ workers khác. Mẫu divide-and-conquer thích hợp vì một task có thể fork nhánh còn lại rồi tự thực hiện công việc.
+`ForkJoinPool` uses **work stealing**, letting idle workers pull pending tasks from other workers. Divide-and-conquer fits because a task can fork one branch and run the other itself.
 
-`invokeAll` có thể giảm code điều phối khi nhiều tasks phải được thực thi. Tuy nhiên:
+`invokeAll` reduces coordination boilerplate when many tasks must execute. Still:
 
-- Nó vẫn có overhead scheduling và join.
-- Số task có thể rất nhiều hơn số workers.
-- Parallelism cao không bảo đảm tăng tốc nếu bộ nhớ là bottleneck.
-- Unbalanced branches có thể làm workers không đều việc.
-- Nếu trong leaf có blocking I/O, database wait hoặc lock contended, work stealing không thể tự giải quyết tài nguyên ngoài CPU.
-- Không suy tốc độ từ `getStealCount()` hay `getQueuedTaskCount()` tại một thời điểm duy nhất.
+- It incurs scheduling and join overhead.
+- Task count can vastly exceed worker count.
+- High parallelism does not guarantee speedup if memory is the bottleneck.
+- Unbalanced branches can leave workers unevenly loaded.
+- If leaves perform blocking I/O, database waits, or contended locks, work stealing cannot fix non-CPU bottlenecks.
+- Do not infer speed from `getStealCount()` or `getQueuedTaskCount()` at a single instant.
 
-### 13.1. Mẫu lựa chọn pool
+### 13.1. Pool Selection Pattern
 
-**Pool riêng** hợp khi subsystem cần isolation/quota/lifecycle rõ ràng:
+A **private pool** fits when a subsystem needs explicit isolation, quotas, or lifecycle:
 
 ```java
 ForkJoinPool pool = new ForkJoinPool(4);
 try {
     Result result = pool.invoke(rootTask);
-    // Sử dụng result đã hoàn tất.
+    // Use completed result.
 } finally {
     pool.shutdown();
 }
 ```
 
-Đây là snippet. Trong service dài hạn, tạo pool một lần rồi reuse; không tạo pool per request/per leaf. Với Java 17, dùng `shutdown`/`awaitTermination`; không dùng `ForkJoinPool.close()` trong ví dụ hứa chạy Java 17 vì overload `close` chỉ có trong các phiên bản mới hơn.
+This is a snippet. In a long-lived service, create the pool once and reuse it; never create a pool per request or per leaf. On Java 17, use `shutdown`/`awaitTermination`; avoid `ForkJoinPool.close()` in code targeting Java 17 since `close()` was added in newer versions.
 
-**Common pool:** `ForkJoinPool.commonPool()` được nhiều thành phần có thể chia sẻ. Nó thích hợp với một số jobs CPU ngắn và được quản lý JVM; module của bạn **không nên tự shutdown common pool**. Nếu SLA/tenant isolation quan trọng, dedicated pool có thể tốt hơn.
+**Common pool:** `ForkJoinPool.commonPool()` is shared across components. It suits short CPU jobs and is JVM-managed; your module **must not shut down the common pool**. When SLAs or tenant isolation matter, a dedicated pool is preferable.
 
-### 13.2. Cách benchmark có ý nghĩa
+### 13.2. How to Benchmark Meaningfully
 
-Đo **sequential baseline**, rồi thử `fork-one-compute-one-join`, `invokeAll`, parallel stream và những thresholds khác nhau. Khi đo:
+Measure a **sequential baseline**, then compare `fork-one-compute-one-join`, `invokeAll`, parallel streams, and various thresholds. When measuring:
 
-1. Dùng dữ liệu đủ lớn, đa dạng giống production.
-2. Warm up JIT và tránh đo lần class loading đầu tiên.
-3. Không trộn bước tạo mảng/random data với thời gian computation.
-4. Quan sát allocation/GC, CPU, throughput và tail latency.
-5. Kiểm tra input có cache locality/memory bandwidth thực tế.
-6. Đặt workload parallelism hợp với CPU quota/container, không chỉ số cores trên host.
-7. So correctness bằng baseline sau mỗi trial.
-8. Tránh kết luận từ một lần `System.nanoTime` trên bài demo nhỏ.
-9. Dùng JMH nếu cần microbenchmark có kiểm soát.
-10. Đo cả **chi phí gộp kết quả**, không chỉ thời gian children.
+1. Use large, varied data resembling production.
+2. Warm up JIT and avoid measuring initial class loading.
+3. Exclude array/random generation from computation timing.
+4. Track allocation/GC, CPU, throughput, and tail latency.
+5. Test inputs with realistic cache locality and memory bandwidth.
+6. Match workload parallelism to container/CPU quotas, not just host cores.
+7. Verify correctness against the baseline after each trial.
+8. Avoid concluding from a single `System.nanoTime` call on a tiny demo.
+9. Use JMH for controlled microbenchmarks.
+10. Measure **result-combining cost** as well, not just child execution time.
 
-**Không có bảo đảm** `invokeAll` nhanh hơn `fork()/compute()/join()` trong mọi bài toán. Chọn ngữ nghĩa rõ và đo performance trước khi “tối ưu” theo trực giác.
+**There is no guarantee** `invokeAll` outperforms `fork()/compute()/join()` in every problem. Choose clear semantics and measure before "optimizing" on intuition.
 
-## 14. Exception, cancellation và dữ liệu cập nhật một phần
+## 14. Exceptions, Cancellation, and Partially Updated Data
 
-Một lần `invokeAll` thất bại có hai tầng cần phân biệt.
+A failing `invokeAll` has two layers to distinguish.
 
-**Tầng task:** một child ném unchecked exception, bị cancel hoặc tạo partial side effects.
+**Task layer:** a child throws an unchecked exception, is cancelled, or causes partial side effects.
 
-**Tầng job:** root task có thể truyền lỗi tới caller, nhưng pool không tự rollback database/file/array; các siblings có thể đã làm việc xong hoặc chưa.
+**Job layer:** the root task can propagate the error to the caller, yet the pool does not automatically roll back databases, files, or arrays; siblings may or may not have completed.
 
-Các nguyên tắc production:
+Production guidelines:
 
-- Với **pure computations**, trả immutable partial result; chỉ publish khi toàn root thành công.
-- Với mutable arrays, chia **disjoint ranges**; nếu require atomic publish, dùng output array riêng.
-- Với database/network writes, Fork/Join không thay thế transaction/idempotency.
-- Khi exception xảy ra, không assume mọi sibling đều bị cancel hoặc đã hoàn tất.
-- Nếu có cancellation token, dùng `AtomicBoolean`/`volatile` theo yêu cầu visibility.
-- Không dùng `Thread.stop` hoặc các API legacy để ép dừng; chúng không an toàn.
-- Không re-run một `ForkJoinTask` đã completed bằng cách gọi lại `invokeAll` trên cùng object mà kỳ vọng `compute` chạy lại.
-- Định nghĩa failure policy: fail-fast, collect errors, best-effort partial result hay all-or-nothing tùy bài toán.
+- For **pure computations**, return immutable partial results; publish only when the entire root succeeds.
+- For mutable arrays, partition **disjoint ranges**; if atomic publishing is required, use a separate output array.
+- For database/network writes, Fork/Join does not replace transactions or idempotency.
+- When an exception occurs, do not assume every sibling was cancelled or finished.
+- If using a cancellation token, use `AtomicBoolean`/`volatile` for visibility.
+- Never use `Thread.stop` or legacy APIs to force-stop tasks; they are unsafe.
+- Never re-run a completed `ForkJoinTask` by passing the same object back to `invokeAll` expecting `compute` to run again.
+- Define a failure policy: fail-fast, collect errors, best-effort partial result, or all-or-nothing depending on the problem.
 
-### 14.1. Muốn thu tất cả lỗi thay vì fail-fast thì sao?
+### 14.1. What If You Want to Collect All Errors Instead of Fail-Fast?
 
-Static `ForkJoinTask.invokeAll` **không phải tiện ích “thu tất cả exceptions rồi đưa về list”**. Nếu muốn có một kết quả lỗi/đúng cho từng nhánh, bạn có thể:
+Static `ForkJoinTask.invokeAll` **is not a utility to "collect all exceptions into a list."** To obtain per-branch success/failure outcomes, you can:
 
-- Để mỗi task bắt **lỗi nghiệp vụ dự kiến** rồi trả một result kiểu `Success/Failure`, tránh làm task fail bất thường.
-- Dùng `ExecutorService.invokeAll` để có một `Future` cho mỗi Callable, rồi đọc mỗi `get` và thu `ExecutionException.getCause()` — vẫn cần xử lý interruption và không cho fail mọi job vì một error nếu domain cho phép.
-- Dùng `CompletableFuture.allOf` khi có những tác vụ được quản lý dưới dạng CompletableFuture và cần phối hợp chúng, nhưng lưu ý API/semantics khác, không tự giải quyết rollback/cancellation bên dưới.
-- Không bắt `Throwable` chung trong mọi leaf rồi lặng lẽ coi mọi Error là một dữ liệu thường. Phân biệt lỗi domain có thể phục hồi với lỗi hạ tầng/JVM nghiêm trọng.
+- Catch **expected business errors** inside each task and return a `Success/Failure` result type, avoiding abnormal task failure.
+- Use `ExecutorService.invokeAll` to get a `Future` per Callable, then inspect every `get` and collect `ExecutionException.getCause()` — still handling interruption and avoiding failing the entire job on one error if the domain permits.
+- Use `CompletableFuture.allOf` when tasks are managed as CompletableFutures needing coordination, noting different API/semantics and that it still does not handle rollback/cancellation underneath.
+- Never catch broad `Throwable` inside every leaf and silently treat JVM `Error`s as normal data. Distinguish recoverable domain errors from severe infrastructure/JVM errors.
 
-### 14.2. Không dùng join đợi một dependency có chu trình
+### 14.2. Never Join on a Cyclic Dependency
 
-Sai về cấu trúc:
+Structurally wrong:
 
 ```text
-Task A: invokeAll(B, C) → đợi B và C
-Task B: chờ Future A hoặc lock do A giữ
-Task C: hoàn tất nhanh
-Task A: không thể trở lại vì B không thể tiến
+Task A: invokeAll(B, C) → waits on B and C
+Task B: waits on Future A or a lock held by A
+Task C: completes quickly
+Task A: cannot return because B cannot progress
 ```
 
-ForkJoinPool có work stealing **không tự phá được dependency cycle**. Đảm bảo graph parent→children không chu trình, tránh giữ lock cần bởi children khi gọi `invokeAll`/`join`.
+`ForkJoinPool` with work stealing **cannot break dependency cycles automatically**. Keep the parent→children graph acyclic, and avoid holding locks needed by children when calling `invokeAll`/`join`.
 
-### 14.3. Bounded work và input không tin cậy
+### 14.3. Bounded Work and Untrusted Input
 
-Không cho request client tự do tạo hàng triệu tasks cho đến khi JVM hết RAM. Áp dụng:
+Never let client requests spawn millions of tasks until the JVM runs out of RAM. Enforce:
 
-- Quota input size (số phần tử, kích thước dữ liệu).
-- Chunk threshold dương được validate.
-- Giới hạn jobs đang active ở cấp service; **pool parallelism không tự giới hạn số task objects**.
-- Deadline của request, cancellation token và cleanup policy.
-- Metrics cho queue size, running workers, latency và exceptions.
-- Backpressure/rejection khi hệ thống bận.
-- Bảo vệ ownership của dữ liệu và validation trước khi publish output.
+- Input size quotas (element count, byte size).
+- Validated positive chunk thresholds.
+- Service-level caps on active jobs; **pool parallelism does not limit task object count**.
+- Request deadlines, cancellation tokens, and cleanup policies.
+- Metrics for queue size, running workers, latency, and exceptions.
+- Backpressure/rejection when the system is busy.
+- Data ownership protection and validation before publishing output.
 
-## 15. Kiểm thử và QA
+## 15. Testing and QA
 
-Khi viết test cho `invokeAll`, **không giả định thứ tự chạy threads**. Một bộ test tốt nên xác minh:
+When writing tests for `invokeAll`, **do not assume thread execution order**. A strong test suite should verify:
 
-1. Tổng mảng sau fork/join bằng baseline tuần tự.
-2. Hai overload hai-task và varargs cho kết quả đúng.
-3. Collection overload trả chính object collection đầu vào.
-4. Sau **normal return**, các tasks trong nhóm đã `isDone`.
-5. Hai `RecursiveAction`/nhiều segments không ghi chồng cùng index.
-6. Input rỗng hoạt động theo identity của bài toán, ví dụ sum=0.
-7. Null tasks bị từ chối, không bị coi là “skip”.
-8. Task lỗi khiến root báo lỗi, nhưng không assert tất cả siblings đã cancel.
-9. Kết quả không đổi với parallelism=1,2,4 nếu phép combine hợp lệ.
-10. Threshold=1/4/16 thay đổi số leaf, **không thay đổi correctness**.
-11. Negative input và trường hợp overflow được xử lý rõ.
-12. Multiple nested tasks không vô tình tạo cyclic waits.
-13. Task có side effects không tự động được coi là transaction.
-14. Dedicated pool được shutdown đúng, không làm common pool bị ngừng.
-15. Không phụ thuộc số steals hoặc task execution order.
-16. Với dữ liệu thực, benchmark và theo dõi resource use.
+1. Array sum after fork/join equals the sequential baseline.
+2. Both the two-task and varargs overloads yield accurate results.
+3. The collection overload returns the exact input collection object.
+4. After a **normal return**, all tasks in the group are `isDone`.
+5. Two `RecursiveAction`s / multiple segments never write overlapping indices.
+6. Empty inputs match the problem's identity, e.g., sum=0.
+7. Null tasks are rejected rather than treated as "skip."
+8. A failing task causes the root to report failure, without asserting all siblings were cancelled.
+9. Results stay identical across parallelism=1, 2, 4 when combine semantics are valid.
+10. Threshold=1/4/16 alters leaf count **without changing correctness**.
+11. Negative inputs and overflow cases are handled explicitly.
+12. Nested tasks never accidentally create cyclic waits.
+13. Tasks with side effects are never automatically treated as transactions.
+14. Dedicated pools shut down properly without stopping the common pool.
+15. Tests never rely on steal count or task execution order.
+16. With real data, benchmark and monitor resource usage.
 
-### 15.1. Chạy cả chín chương trình
+### 15.1. Running All Nine Programs
 
-Mỗi chương trình trong bài là một file `.java` độc lập, tên file đúng bằng tên `public class`. Biên dịch từng file:
+Each program in this lesson is a standalone `.java` file named identically to its `public class`. Compile each file:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all InvokeAllPairSumDemo.java
@@ -1010,146 +1010,146 @@ javac -encoding UTF-8 -Xlint:all InvokeAllChunkBatchDemo.java
 javac -encoding UTF-8 -Xlint:all InvokeAllEmptyAndValidationDemo.java
 ```
 
-Sau đó chạy class mong muốn:
+Then run the desired class:
 
 ```bash
 java InvokeAllPairSumDemo
 ```
 
-Mã dùng các API chuẩn của JDK 17+; không cần Maven/Gradle hoặc external dependency. Các stdout nêu ở từng chương trình đã được kiểm tra bằng cách chạy mã. Một số snippet rút gọn bên ngoài các `public class` là **minh họa**, không phải source hoàn chỉnh.
+The code uses standard JDK 17+ APIs without Maven/Gradle or external dependencies. All stdouts shown were verified by running the code. Shorter snippets outside the `public class` blocks are **illustrative**, not complete source files.
 
-### 15.2. Kiểm thử stress tránh false assumptions
+### 15.2. Stress Testing Without False Assumptions
 
-Không assert “task1 luôn chạy trước task2” — scheduling không được hứa. Không assert số active workers luôn bằng configured parallelism — worker availability biến thiên. Không sleep 10ms rồi kết luận tasks đã hoàn tất — hãy dùng `pool.invoke(root)`, `join` hoặc `Future.get(timeout)` ở harness phù hợp.
+Do not assert "task1 always runs before task2" — scheduling is unguaranteed. Do not assert active worker count always equals configured parallelism — worker availability fluctuates. Never `sleep(10)` and assume tasks finished — use `pool.invoke(root)`, `join`, or `Future.get(timeout)` in an appropriate harness.
 
-Với code có mutation disjoint ranges, so toàn bộ output array sau khi root hoàn tất. Với reduce, so exact result cho integer inputs trong miền bảo đảm hoặc so tolerance/domain contract cho floating-point.
+For disjoint-range mutation code, compare the entire output array after root completion. For reductions, compare exact results on bounded integers or domain tolerance contracts on floating-point.
 
-## 16. Các anti-pattern thường gặp
+## 16. Common Anti-Patterns
 
-| Anti-pattern | Vấn đề | Sửa |
+| Anti-Pattern | Issue | Fix |
 | --- | --- | --- |
-| Gọi `ForkJoinTask.invokeAll` rồi mong có `List<Future>` | Sai overload/return type | Dùng chính task references và `join` |
-| Nhầm `pool.invokeAll(callables)` là static task utility | Hai API khác nhau | Đọc class và parameter types |
-| Coi “invokeAll xong” là transaction all-or-nothing | Không rollback side effects | Output riêng, publish sau success |
-| Task fail nhưng vẫn đọc mọi siblings như đã thành công | Trạng thái sau exceptional return không bảo đảm | Kiểm tra status/recovery |
-| Assert sibling luôn bị cancel nếu một task fail | Javadoc không hứa | Không phụ thuộc cancellation order |
-| Tạo một task cho từng item nhỏ | Overhead/GC lớn | Chunk threshold, batching |
-| Không có base case trong RecursiveTask | Recursion vô tận/task explosion | Điều kiện dừng giảm kích thước |
-| Trộn task types rồi cast result mù | ClassCastException/khó bảo trì | Type-safe collection và explicit result |
-| Dùng collection mutable đang bị thread khác sửa | Không có batch snapshot nhất quán | Snapshot immutable before submit |
-| Gửi `null` task để chỉ “không có việc” | `NullPointerException` | Loại null trước, collection rỗng |
-| Dùng task đã completed cho một lượt tính mới | Không chạy lại như new task | Tạo task instance mới |
-| Gọi `new ForkJoinPool` trong mỗi compute | Cạn threads/resources | Dùng pool cấp service |
-| Shutdown common pool sau một batch | Ảnh hưởng tài nguyên chung hoặc vô hiệu | Chỉ shutdown dedicated pool |
-| Hai RecursiveAction cùng ghi một index | Data race/corruption | Disjoint ranges/synchronization |
-| Đọc array trước khi root complete | Thấy state chưa đầy đủ | Join/invoke root rồi đọc |
-| Mọi leaf ghi `ArrayList.add` không khóa | Collection không thread-safe | Partial results rồi merge |
-| Nhiều task giữ cùng lock khi tính | Gần như tuần tự, có nguy cơ deadlock | Giảm shared mutation |
-| Gọi blocking I/O/JDBC trong hot leaf | CPU workers bị block | Executor/I/O model phù hợp |
-| Thêm workers vô hạn để “giải deadlock” | Không phá wait-for cycle | Sửa dependency graph |
-| Ignore overflow/reduction order | Sai dữ liệu nghiệp vụ | Numeric contract và tests |
-| Đo thời gian bằng một run trên 10 phần tử | Kết luận thiếu tin cậy | JMH/representative workload |
-| Dựa vào `getStealCount` làm correctness | Metric là quan sát runtime | So dữ liệu đầu ra |
-| Chạy task với input size do client quyết định vô hạn | DoS CPU/RAM | Quotas/backpressure |
+| Calling `ForkJoinTask.invokeAll` expecting `List<Future>` | Wrong overload/return type | Keep task references and call `join` |
+| Mistaking `pool.invokeAll(callables)` for the static task utility | Two distinct APIs | Check class and parameter types |
+| Treating "invokeAll finished" as an all-or-nothing transaction | Side effects are not rolled back | Separate output, publish after success |
+| Task fails yet reading all siblings as succeeded | Post-exception states are unguaranteed | Check status / recovery policy |
+| Asserting siblings always get cancelled on failure | Not promised by Javadoc | Do not rely on cancellation order |
+| Creating one task per tiny item | High overhead/GC | Chunk threshold, batching |
+| Missing base case in `RecursiveTask` | Infinite recursion / task explosion | Size-reducing stopping condition |
+| Mixing task types and blindly casting results | `ClassCastException` / brittle | Type-safe collections and explicit results |
+| Using a mutable collection modified by another thread | Inconsistent batch snapshot | Immutable snapshot before submit |
+| Passing a `null` task to mean "no work" | `NullPointerException` | Filter nulls up front, use empty collection |
+| Reusing a completed task for a new run | Does not re-execute like a fresh task | Create a new task instance |
+| Calling `new ForkJoinPool` inside every `compute` | Exhausts threads/resources | Use a service-level pool |
+| Shutting down the common pool after a batch | Affects shared resource or no-op | Only shut down dedicated pools |
+| Two `RecursiveAction`s writing the same index | Data race/corruption | Disjoint ranges / synchronization |
+| Reading array before root completes | Sees incomplete state | Join/invoke root before reading |
+| Every leaf calling unsynchronized `ArrayList.add` | Collection is not thread-safe | Partial results then merge |
+| Multiple tasks holding the same lock while computing | Near-sequential, deadlock risk | Minimize shared mutation |
+| Blocking I/O/JDBC inside hot leaves | Ties up CPU workers | Appropriate executor / I/O model |
+| Adding infinite workers to "fix deadlock" | Cannot break wait-for cycle | Fix dependency graph |
+| Ignoring overflow / reduction order | Wrong business data | Numeric contract and tests |
+| Timing a single run on 10 elements | Unreliable conclusion | JMH / representative workload |
+| Using `getStealCount` for correctness | Runtime diagnostic metric | Compare output data |
+| Letting clients choose unbounded task input sizes | CPU/RAM DoS | Quotas/backpressure |
 
-## 17. Checklist code review cho invokeAll
+## 17. Code Review Checklist for invokeAll
 
-1. Bạn đang gọi **static `ForkJoinTask.invokeAll`** hay **instance `ForkJoinPool.invokeAll`**?
-2. Tham số là `ForkJoinTask` objects hay `Callable`? Kiểu trả về nào?
-3. Mỗi task có nhiệm vụ độc lập hoặc dependency DAG không chu trình không?
-4. Có base case và threshold dương bảo đảm termination không?
-5. Mỗi lần chia có tạo intervals không chồng lấp không?
-6. Có `mid=lo+(hi-lo)/2` để tránh overflow trong tính midpoint không?
-7. Có tránh giữ lock khi đợi `invokeAll`/`join` không?
-8. Có biết `invokeAll` không tự gộp kết quả cho bạn không?
-9. Với `RecursiveTask`, có `join` đúng type để lấy result sau normal return không?
-10. Với `RecursiveAction`, có chờ hoàn tất trước khi đọc vùng shared output không?
-11. Có xử lý **exceptional return** mà không assume siblings đều kết thúc tốt không?
-12. Có không phụ thuộc thứ tự tasks chạy/hoàn tất không?
-13. Có bảo vệ dữ liệu shared mutable hoặc dùng disjoint ranges không?
-14. Có snapshot input hoặc quy tắc ownership nếu thread khác có thể mutate không?
-15. Có phần tử trung hòa/reduce semantics chính xác với input rỗng không?
-16. Có tránh `Math.max` dùng identity sai khi dữ liệu âm không?
-17. Có xét overflow/rounding và reproducibility yêu cầu bởi domain không?
-18. Có validate null collection/null elements trước khi tạo side effects không?
-19. Có tránh sửa collection trong lúc `invokeAll` chạy không?
-20. Có tránh reuse completed task object cho lần job mới không?
-21. Có chọn chunk threshold dựa trên đo lường, không copy ngẫu nhiên từ demo không?
-22. Có giới hạn số jobs/tasks in-flight và số bytes/objects được giữ không?
-23. Có không chạy blocking I/O dài trong CPU-bound fork/join pool không?
-24. Nếu dùng commonPool, có hiểu các workloads chia sẻ tài nguyên không?
-25. Nếu dedicated pool, có owner và shutdown/await hợp lệ không?
-26. Có không dùng API chỉ có JDK mới hơn khi hứa Java 17 không?
-27. Có dùng baseline tuần tự và cases cực trị để test correctness không?
-28. Có biết static invokeAll không có timed overload tương đương ExecutorService không?
-29. Có chính sách interruption/cancel phù hợp với từng API không?
-30. Có coi code thành công và thất bại là hai đường lifecycle riêng không?
-31. Có xác nhận bằng benchmark trước khi khẳng định đạt speedup không?
-32. Có đảm bảo dữ liệu/buffer/pool đều được dọn kể cả khi exception không?
+1. Are you calling **static `ForkJoinTask.invokeAll`** or **instance `ForkJoinPool.invokeAll`**?
+2. Are the arguments `ForkJoinTask` objects or `Callable`s? What is the return type?
+3. Does every task have independent work or an acyclic DAG dependency?
+4. Are there a base case and positive threshold guaranteeing termination?
+5. Does every split yield non-overlapping intervals?
+6. Is `mid=lo+(hi-lo)/2` used to avoid midpoint overflow?
+7. Do you avoid holding locks while awaiting `invokeAll`/`join`?
+8. Is it clear that `invokeAll` does not combine results for you?
+9. For `RecursiveTask`, do you `join` with the right type after normal return?
+10. For `RecursiveAction`, do you await completion before reading shared output?
+11. Is **exceptional return** handled without assuming all siblings finished cleanly?
+12. Is the code free of assumptions about task execution/completion order?
+13. Is shared mutable data protected or partitioned into disjoint ranges?
+14. Is input snapshotted or ownership enforced if other threads can mutate it?
+15. Are identity elements and reduction semantics exact for empty inputs?
+16. Does `Math.max` avoid wrong identities on negative data?
+17. Are overflow/rounding and domain reproducibility addressed?
+18. Are null collections/elements validated before causing side effects?
+19. Is modifying the collection while `invokeAll` executes avoided?
+20. Is reusing completed task objects for new jobs avoided?
+21. Is chunk threshold backed by measurements rather than copied blindly from demos?
+22. Are in-flight jobs/tasks and retained bytes/objects bounded?
+23. Is long blocking I/O kept out of the CPU-bound fork/join pool?
+24. If using `commonPool`, is resource sharing across workloads understood?
+25. If using a dedicated pool, is there proper ownership and shutdown/await?
+26. Are APIs exclusive to newer JDKs avoided when promising Java 17 compatibility?
+27. Are a sequential baseline and boundary cases used to test correctness?
+28. Is it understood that static `invokeAll` lacks a timed overload like `ExecutorService`?
+29. Are interruption/cancellation policies tailored to each API?
+30. Are success and failure treated as distinct lifecycle paths?
+31. Are speedup claims backed by benchmarks?
+32. Are data, buffers, and pools cleaned up even when exceptions occur?
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Hai task.** Chạy `InvokeAllPairSumDemo` với threshold=2. Dự đoán số leaves rồi đối chiếu stdout; giải thích tại sao tổng vẫn giữ 136.
+**Exercise 1 — Pair of tasks.** Run `InvokeAllPairSumDemo` with threshold=2. Predict leaf count and check stdout; explain why the sum remains 136.
 
-**Bài 2 — Chỉ một task trả result.** Sửa chương trình pair để một nhánh tính sum và nhánh kia tính số phần tử, trả một record chứa cả hai. Kiểm tra contract gộp.
+**Exercise 2 — Only one task returns a specific stat.** Modify the pair program so one branch computes sum and the other counts elements, returning a record holding both. Verify the merge contract.
 
-**Bài 3 — Varargs.** Chạy `InvokeAllVarargsDemo` với bốn `SquareTask` từ 2 đến 5. Kiểm tra tất cả `isDone` sau normal return và tổng bình phương.
+**Exercise 3 — Varargs.** Run `InvokeAllVarargsDemo` with four `SquareTask`s from 2 to 5. Verify all are `isDone` after normal return and check the sum of squares.
 
-**Bài 4 — Collection.** Chạy `InvokeAllCollectionDemo` với 10 task và kiểm tra `returned == tasks`. Vì sao nó không phải một `List<Future<Integer>>` mới?
+**Exercise 4 — Collection.** Run `InvokeAllCollectionDemo` with 10 tasks and check `returned == tasks`. Why isn't it a new `List<Future<Integer>>`?
 
-**Bài 5 — RecursiveAction.** Chạy `InvokeAllActionDemo` với mảng 100 phần tử chia thành các intervals có kích thước khác nhau. Xác minh mỗi phần tử được nhân đúng một lần.
+**Exercise 5 — RecursiveAction.** Run `InvokeAllActionDemo` on a 100-element array split into unevenly sized intervals. Verify every element is multiplied exactly once.
 
-**Bài 6 — Exception.** Chạy `InvokeAllFailureDemo`. Thử nhiều tasks cùng ném exception và giải thích vì sao API không cam kết ném một exception cụ thể hay trạng thái sibling cụ thể.
+**Exercise 6 — Exception.** Run `InvokeAllFailureDemo`. Have multiple tasks throw exceptions and explain why the API promises neither which specific exception is thrown nor exact sibling states.
 
-**Bài 7 — ExecutorService contrast.** Chạy `ExecutorInvokeAllContrastDemo`, thêm một Callable ném `IllegalArgumentException`; quan sát `pool.invokeAll` trả list Futures và `Future.get` nào ném `ExecutionException`.
+**Exercise 7 — ExecutorService contrast.** Run `ExecutorInvokeAllContrastDemo`, adding a Callable that throws `IllegalArgumentException`; observe `pool.invokeAll` returning the Futures list and which `Future.get` throws `ExecutionException`.
 
-**Bài 8 — Timed invokeAll của ExecutorService.** Thiết kế test có tasks đang chờ latch (đặt deadline, tránh CI treo); gọi overload `pool.invokeAll(tasks,timeout,unit)` và kiểm tra `isCancelled` theo contract. So sánh với static ForkJoinTask.invokeAll không có timed overload.
+**Exercise 8 — Timed ExecutorService.invokeAll.** Design a test with tasks awaiting a latch (use a deadline so CI never hangs); call `pool.invokeAll(tasks,timeout,unit)` and inspect `isCancelled` per contract. Contrast with static `ForkJoinTask.invokeAll` having no timed overload.
 
-**Bài 9 — Stats.** Chạy `InvokeAllStatsDemo` với mảng có số âm, số dương và trùng lặp. Thêm trường countPositive/average và định nghĩa chính xác behavior của mảng rỗng.
+**Exercise 9 — Stats.** Run `InvokeAllStatsDemo` with arrays containing negatives, positives, and duplicates. Add `countPositive` / `average` fields and explicitly define empty-array behavior.
 
-**Bài 10 — Merge sort.** Dùng `ForkJoinTask.invokeAll(leftSort,rightSort)` ở mỗi node, sau khi thành công merge hai phần đã sort. So với `Arrays.sort` trên dữ liệu ngẫu nhiên.
+**Exercise 10 — Merge sort.** Use `ForkJoinTask.invokeAll(leftSort,rightSort)` at each node, then merge the two sorted halves upon success. Compare against `Arrays.sort` on random data.
 
-**Bài 11 — Batching.** Chạy `InvokeAllChunkBatchDemo` với 25 phần tử và chunkSize=6. Xác định số chunks/intervals và sum chính xác, không đoán các tasks sẽ chạy theo thứ tự.
+**Exercise 11 — Batching.** Run `InvokeAllChunkBatchDemo` with 25 elements and `chunkSize=6`. Determine exact chunk count/intervals and sum without guessing task execution order.
 
-**Bài 12 — Invalid chunkSize.** Thử chunkSize=0 và -1, đảm bảo `IllegalArgumentException` được báo thay vì chạy vòng lặp không tiến.
+**Exercise 12 — Invalid chunkSize.** Try `chunkSize=0` and `-1`, ensuring `IllegalArgumentException` is thrown instead of running a non-advancing loop.
 
-**Bài 13 — Empty tasks.** Chạy `InvokeAllEmptyAndValidationDemo`. Giải thích khác nhau giữa empty collection hợp lệ và phần tử null không hợp lệ.
+**Exercise 13 — Empty tasks.** Run `InvokeAllEmptyAndValidationDemo`. Explain the difference between a valid empty collection and an invalid null element.
 
-**Bài 14 — Cancellation.** Cancel một `RecursiveTask` trước khi chạy rồi gọi `join()`; ghi nhận `CancellationException`. Không khẳng định cancel(true) sẽ interrupt running workers.
+**Exercise 14 — Cancellation.** Cancel a `RecursiveTask` before running and call `join()`; observe `CancellationException`. Do not claim `cancel(true)` interrupts running workers.
 
-**Bài 15 — Failure và side effects.** Thiết kế `RecursiveAction` ghi vào output array riêng; nếu một task lỗi, không publish array. Giải thích vì sao `invokeAll` không tự rollback dữ liệu đã sửa.
+**Exercise 15 — Failure and side effects.** Design a `RecursiveAction` writing to a separate output array; if one task fails, do not publish the array. Explain why `invokeAll` does not auto-rollback modified data.
 
-**Bài 16 — Associativity.** So phép cộng, max, phép trừ, string concatenation và double sum. Chọn phép gộp nào an toàn khi thay cấu trúc cây hoặc thứ tự combine?
+**Exercise 16 — Associativity.** Compare integer addition, max, subtraction, string concatenation, and double sum. Which combine operations are safe when changing tree shape or merge order?
 
-**Bài 17 — CommonPool vs dedicated pool.** Chạy cùng một cây trong `ForkJoinPool.commonPool()` và pool riêng, so correctness/metrics. Không gọi shutdown commonPool từ một module.
+**Exercise 17 — CommonPool vs. dedicated pool.** Run the same tree on `ForkJoinPool.commonPool()` and on a private pool, comparing correctness and metrics. Never call shutdown on `commonPool` from a module.
 
-**Bài 18 — Performance.** Dùng JMH, thử sequential loop, manual fork-one/compute-one/join-one, `ForkJoinTask.invokeAll` và parallel stream với N=10³/10⁶/10⁷; đo speedup, allocation và CPU utilization.
+**Exercise 18 — Performance.** Using JMH, compare a sequential loop, manual fork-one/compute-one/join-one, `ForkJoinTask.invokeAll`, and parallel stream for `N=10³/10⁶/10⁷`; measure speedup, allocations, and CPU utilization.
 
-**Bài 19 — Thread safety.** Tạo hai tasks ghi chồng index (sandbox), nhận diện data race, sửa bằng disjoint ranges hoặc immutable partial results.
+**Exercise 19 — Thread safety.** Create two tasks writing overlapping indices (sandbox), spot the data race, then fix it using disjoint ranges or immutable partial results.
 
-**Bài 20 — Production review.** Thiết kế batch CPU-bound xử lý đầu vào lớn do client cung cấp: validate size, chunk threshold, quota, executor ownership, exception aggregation, graceful shutdown, metrics và rollback/publish policy.
+**Exercise 20 — Production review.** Design a CPU-bound batch processor handling large client-supplied inputs: validate sizes, chunk thresholds, quotas, executor ownership, exception aggregation, graceful shutdown, metrics, and rollback/publish policy.
 
-## 19. Tổng kết
+## 19. Summary
 
-- `ForkJoinTask.invokeAll` là tiện ích **thực thi và phối hợp nhiều `ForkJoinTask`** theo mô hình divide-and-conquer.
-- Có **ba overload static**: hai task (`void`), varargs (`void`), và collection (**trả lại chính collection**).
-- Sau **normal return**, nhóm tasks đã hoàn tất; với `RecursiveTask<V>` dùng `join()` để lấy typed results, với `RecursiveAction` có thể chỉ cần biết tất cả actions xong.
-- Khi một task lỗi, `invokeAll` **có thể ném ngay unchecked exception** và trạng thái các siblings **không được bảo đảm**; không có transaction/rollback tự động.
-- **Đừng nhầm** với `ForkJoinPool.invokeAll(Collection<Callable<T>>)` từ `ExecutorService`, trả `List<Future<T>>` và có overload timeout/interruption khác.
-- Work stealing có thể giúp phân bố tasks, nhưng **không cam kết tốc độ, thứ tự, số threads hoạt động hay an toàn của shared mutable state**.
-- Threshold, non-overlap, kết hợp hợp lệ, overflow, lỗi và cancellation quyết định tính đúng đắn của bài toán.
-- Với collection lớn, phải quản lý chunking, task counts, quotas và backpressure; một task cho từng phần tử nhỏ thường gây overhead.
-- So với parallel stream, `Arrays.parallelSort` và vòng lặp tuần tự, chọn API theo nhu cầu thật và benchmark.
-- Những ví dụ dùng **Java 17+ hiện hành**, không dựa vào kỹ thuật legacy.
+- `ForkJoinTask.invokeAll` is a utility to **execute and coordinate multiple `ForkJoinTask`s** under divide and conquer.
+- There are **three static overloads**: two tasks (`void`), varargs (`void`), and collection (**returns the same collection**).
+- Upon **normal return**, the task group has completed; with `RecursiveTask<V>` call `join()` to retrieve typed results, while with `RecursiveAction` knowing all actions finished may suffice.
+- When one task fails, `invokeAll` **can throw an unchecked exception immediately** and sibling states **are not guaranteed**; there is no automatic transaction/rollback.
+- **Do not confuse** it with `ForkJoinPool.invokeAll(Collection<Callable<T>>)` from `ExecutorService`, which returns `List<Future<T>>` and has distinct timeout/interruption overloads.
+- Work stealing helps distribute tasks, yet **does not guarantee speedup, ordering, active thread counts, or safety of shared mutable state**.
+- Thresholds, non-overlap, valid combining, overflow, errors, and cancellation determine problem correctness.
+- For large collections, manage chunking, task counts, quotas, and backpressure; one task per tiny element causes heavy overhead.
+- Compare against parallel streams, `Arrays.parallelSort`, and sequential loops, choosing APIs by real requirements and benchmarks.
+- Examples use **current Java 17+ APIs**, avoiding legacy techniques.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [ForkJoinTask — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): ba overload static `invokeAll`, `join`, exception và cancellation semantics.
-- [ForkJoinTask — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): tài liệu cho các Java LTS hiện đại.
-- [ForkJoinPool — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): pool invoke, pool invokeAll, work stealing, parallelism và lifecycle.
-- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `invokeAll(Collection<Callable<T>>)`, timed overload và Future ordering.
-- [RecursiveTask — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): task trả giá trị.
-- [RecursiveAction — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): task không trả giá trị.
-- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, cancellation và errors.
+- [ForkJoinTask — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): three static `invokeAll` overloads, `join`, exception and cancellation semantics.
+- [ForkJoinTask — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): documentation for modern Java LTS releases.
+- [ForkJoinPool — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): pool invoke, pool invokeAll, work stealing, parallelism, and lifecycle.
+- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `invokeAll(Collection<Callable<T>>)`, timed overload, and Future ordering.
+- [RecursiveTask — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): value-returning task.
+- [RecursiveAction — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): non-value-returning task.
+- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, cancellation, and errors.
 - [Arrays — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `sort`, `parallelSort`.
-- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact` và chính sách phát hiện overflow.
+- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact`, and overflow detection policies.

@@ -1,29 +1,29 @@
-# Kết hợp region được trích xuất với markup highlight, link và replace
+# Combining Extracted Regions with Highlight, Link, and Replace Markup
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một file external snippet có thể chứa nhiều ví dụ, method hoặc phần cấu hình. Thuộc tính `region` của `{@snippet}` chọn đoạn cần đưa vào tài liệu; các markup tag `@highlight`, `@link` và `@replace` điều chỉnh cách đoạn đó được trình bày.
+An external snippet file can contain multiple examples, methods, or configuration sections. The `region` attribute of `{@snippet}` selects the slice to include in documentation; `@highlight`, `@link`, and `@replace` markup tags adjust how that slice is presented.
 
-Hai nhiệm vụ phối hợp với nhau:
+Two tasks work together:
 
-1. **Chọn nội dung:** marker `@start region="..."` và `@end region="..."` xác định đoạn external mà `{@snippet}` sẽ trích.
-2. **Định dạng nội dung:** markup comment nằm trong đoạn được chọn làm nổi bật văn bản, liên kết đến API hoặc thay placeholder trong bản HTML.
+1. **Content selection:** `@start region="..."` and `@end region="..."` markers identify the external segment that `{@snippet}` extracts.
+2. **Content formatting:** markup comments inside the selected segment highlight text, link to APIs, or replace placeholders in the HTML output.
 
-Cơ chế snippet được giới thiệu trong Java 18 qua JEP 413 và tiếp tục được hỗ trợ trong JDK hiện đại. Bài học thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Module khám phá các thay đổi Java 18 còn hữu ích trên JDK hiện đại, trong đó có UTF-8 mặc định, Simple Web Server và snippet trong Javadoc; bài này tập trung vào việc tạo ví dụ API có thể tái sử dụng, dễ đọc và dễ kiểm chứng.
+The snippet mechanism was introduced in Java 18 via JEP 413 and continues to be supported in modern JDKs. This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. The module explores Java 18 changes still useful on modern JDKs, including default UTF-8, Simple Web Server, and snippets in Javadoc; this lesson focuses on building reusable, readable, and verifiable API examples.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn một vùng external bằng `{@snippet file="..." region="..."}`.
-- Đặt `@highlight`, `@link` và `@replace` ngay trong vùng được trích.
-- Phân biệt marker chọn vùng external với region mở phạm vi cho markup action.
-- Kết hợp nhiều markup action trên các dòng khác nhau trong cùng snippet.
-- Dùng placeholder hợp lệ trong source rồi thay bằng văn bản dễ hiểu hơn ở HTML.
-- Kiểm tra target của hyperlink và nội dung sau replacement.
-- Sinh Javadoc và đối chiếu HTML với file external gốc.
+- Select an external region with `{@snippet file="..." region="..."}`.
+- Place `@highlight`, `@link`, and `@replace` directly inside the extracted region.
+- Distinguish external-region extraction markers from regions opened as markup-action scopes.
+- Combine multiple markup actions on different lines within the same snippet.
+- Keep valid placeholders in source and replace them with clearer presentation text in HTML.
+- Verify hyperlink targets and post-replacement content.
+- Build Javadoc and compare the HTML against the original external file.
 
-## 1. Hai nhiệm vụ: trích đoạn và trình bày
+## 1. Two Tasks: Extracting a Slice and Formatting It
 
-Giả sử file nguồn có nhiều phần:
+Suppose a source file has several parts:
 
 ~~~java
 public class ApiExamples {
@@ -34,12 +34,12 @@ public class ApiExamples {
     }
 
     public static void anotherExample() {
-        // Một ví dụ khác không liên quan
+        // Another unrelated example
     }
 }
 ~~~
 
-Tài liệu chỉ cần phần chuẩn hóa. Ta đánh dấu đoạn đó bằng region:
+Documentation needs only the normalization segment. We mark that slice with a region:
 
 ~~~java
 // @start region="normalize"
@@ -49,40 +49,40 @@ System.out.println(normalized);
 // @end region="normalize"
 ~~~
 
-Trong class đang được tạo tài liệu, dùng:
+In the documented class, use:
 
 ~~~java
 /**
- * Ví dụ chuẩn hóa chuỗi:
+ * String normalization example:
  * {@snippet file="ApiExamples.java" region="normalize"}
  */
 public class ApiDoc {
 }
 ~~~
 
-Thuộc tính `region="normalize"` chọn nội dung giữa hai marker. Các dòng nằm ngoài vùng không được đưa vào snippet này.
+`region="normalize"` selects the content between the two markers. Lines outside the region are excluded from this snippet.
 
-Sau khi đã chọn đúng đoạn, có thể thêm markup comment vào những dòng bên trong file external:
+Once the right slice is selected, you can add markup comments to lines inside the external file:
 
 ~~~java
 String normalized = raw.strip(); // @link substring="strip()" target="java.lang.String#strip()"
 System.out.println(normalized);   // @highlight substring="normalized" type=highlighted
 ~~~
 
-Các markup comment được Javadoc xử lý khi tạo snippet. Chúng không xuất hiện như comment trong mã hiển thị.
+Javadoc processes markup comments while building the snippet. They do not appear as comments in the rendered code.
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question Solved |
 | --- | --- |
-| `@start region` / `@end region` và thuộc tính `region` của `{@snippet}` | Đoạn nào của file được đưa vào tài liệu? |
-| `@highlight` | Phần văn bản nào cần được nhấn mạnh? |
-| `@link` | Phần văn bản nào cần liên kết đến declaration API? |
-| `@replace` | Phần văn bản nào cần được thay bằng nội dung trình bày khác? |
+| `@start region` / `@end region` and `{@snippet}`'s `region` attribute | Which part of the file is included in documentation? |
+| `@highlight` | Which text should be emphasized? |
+| `@link` | Which text should link to an API declaration? |
+| `@replace` | Which text should be replaced with different presentation content? |
 
-Một markup comment có thể chứa nhiều markup tag. Khi các action nhắm đến những dòng khác nhau, cách dễ đọc là đặt comment tương ứng ở cuối từng dòng; nếu comment đứng riêng và kết thúc bằng dấu hai chấm, các tag trong comment áp dụng lên dòng ngay sau đó.
+A single markup comment can contain multiple markup tags. When actions target different lines, putting the corresponding comment at the end of each line is readable; if a comment sits on its own line ending with a colon, its tags apply to the immediately following line.
 
-## 2. Cấu trúc external snippet có markup
+## 2. Structure of an External Snippet with Markup
 
-Một file Java external có thể chứa nhiều region và nhiều markup comment. Ví dụ cấu trúc:
+An external Java file can hold multiple regions and multiple markup comments. Example layout:
 
 ~~~text
 src/
@@ -118,26 +118,26 @@ File `ApiDoc.java`:
 package demo;
 
 /**
- * Chuẩn hóa đầu vào và trình bày kết quả:
+ * Normalizes input and displays the result:
  * {@snippet file="ApiExamples.java" region="normalize"}
  */
 public final class ApiDoc {
 }
 ~~~
 
-Trong ví dụ này, `normalize` là vùng được trích xuất. Ba markup comment bên trong vùng thực hiện ba nhiệm vụ riêng:
+In this example, `normalize` is the extracted region. Three markup comments inside the region perform three separate tasks:
 
-- `@link` gắn liên kết cho `strip()` đến method `String.strip()`.
-- `@replace` thay string literal `"placeholder"` bằng dấu ba chấm trong HTML.
-- `@highlight` làm nổi bật chữ `normalized` trong câu lệnh in.
+- `@link` attaches a link on `strip()` to the `String.strip()` method.
+- `@replace` substitutes the `"placeholder"` string literal with an ellipsis in HTML.
+- `@highlight` highlights `normalized` in the print statement.
 
-Nội dung source vẫn là mã Java hợp lệ. Các marker region và markup comment được xử lý khi sinh tài liệu; file external trên đĩa không bị chỉnh sửa.
+The source remains valid Java code. Region markers and markup comments are processed during documentation generation; the external file on disk is never edited.
 
-## 3. Kết hợp `@highlight` trong vùng được trích
+## 3. Combining `@highlight` Inside an Extracted Region
 
-`@highlight` có thể làm nổi bật một chuỗi literal bằng `substring` hoặc một mẫu bằng `regex`. Khi không có selector, toàn bộ dòng được làm nổi bật.
+`@highlight` can highlight a literal string via `substring` or a pattern via `regex`. Without a selector, the whole line is highlighted.
 
-Ví dụ trong file external:
+Example in the external file:
 
 ~~~java
 // @start region="validation"
@@ -150,7 +150,7 @@ if (input.isBlank()) {
 // @end region="validation"
 ~~~
 
-Muốn nhấn mạnh tên biến và các vị trí có chữ `input`, đặt markup comment trong region:
+To emphasize the variable name and occurrences of `input`, place markup comments inside the region:
 
 ~~~java
 // @start region="validation"
@@ -163,31 +163,31 @@ if (input.isBlank()) {
 // @end region="validation"
 ~~~
 
-Javadoc tham chiếu:
+Javadoc reference:
 
 ~~~java
 {@snippet file="ValidationExamples.java" region="validation"}
 ~~~
 
-Kết quả hiển thị vẫn có đầy đủ các dòng kiểm tra; những phần khớp selector trên dòng có markup được làm nổi bật. Markup comment chỉ áp dụng lên dòng chứa comment nếu không mở region cho action.
+The output still includes all validation lines; spans matching the selector on the marked line are highlighted. A markup comment applies only to its own line unless the action opens a region.
 
-### 3.1. Làm nổi bật nhiều lần xuất hiện trên cùng một dòng
+### 3.1. Highlighting Multiple Occurrences on the Same Line
 
 ~~~java
 System.out.println("input=" + input); // @highlight substring="input" type=highlighted
 ~~~
 
-Selector `substring` tìm các lần xuất hiện của chuỗi được chỉ định trong phạm vi của markup action trên dòng đó. Nếu muốn chọn một mẫu linh hoạt, dùng `regex`:
+The `substring` selector matches all occurrences of the specified string within the action's scope on that line. To match a flexible pattern, use `regex`:
 
 ~~~java
 System.out.println("status=ready"); // @highlight regex='".*"' type=italic
 ~~~
 
-Regex trong ví dụ khớp phần string literal nằm giữa dấu nháy kép. Khi dùng regex, hãy mở HTML sau khi sinh Javadoc để xác nhận chính xác đoạn được chọn.
+The regex in this example matches the string literal between double quotes. When using regex, open the HTML after building Javadoc to confirm the exact span selected.
 
-### 3.2. Dùng region cho phạm vi của một markup action
+### 3.2. Using a Region for a Markup Action's Scope
 
-Nếu cần áp dụng một highlight trên nhiều dòng trong nội dung snippet, markup action có thể tự mở region:
+To apply highlighting across multiple lines inside snippet content, the markup action can open its own region:
 
 ~~~java
 // @highlight region="names" substring="input" type=bold :
@@ -198,13 +198,13 @@ boolean blank = input.isBlank();
 // @end region="names"
 ~~~
 
-Đây là **region của action highlight**. Nó xác định phạm vi mà `@highlight` tìm selector. Khi snippet external còn cần một vùng trích xuất, hãy giữ marker `@start region="validation"` riêng để `{@snippet region="validation"}` chọn nội dung. Không dùng tên region của action như thể nó tự động thay thế marker `@start` dành cho việc trích external snippet.
+This is the **highlight action's region**. It bounds where `@highlight` searches for selectors. When the external snippet also needs an extraction slice, keep a separate `@start region="validation"` marker so `{@snippet region="validation"}` extracts content. Do not expect an action's region name to automatically act as a `@start` marker for external snippet extraction.
 
-## 4. Kết hợp `@link` để dẫn đến API
+## 4. Combining `@link` to Link to APIs
 
-`@link` tạo hyperlink từ văn bản trong snippet đến một declaration API. Thuộc tính `target` dùng cú pháp reference giống inline tag `{@link ...}` trong Javadoc.
+`@link` creates hyperlinks from snippet text to API declarations. The `target` attribute uses the same reference syntax as the inline Javadoc `{@link ...}` tag.
 
-Ví dụ external:
+External example:
 
 ~~~java
 // @start region="normalization"
@@ -219,23 +219,23 @@ Javadoc:
 {@snippet file="TextExamples.java" region="normalization"}
 ~~~
 
-Khi sinh HTML:
+When generating HTML:
 
-- Dòng khai báo `normalized` vẫn hiển thị.
-- Chữ `strip()` trở thành hyperlink đến `String.strip()`.
-- Các phần còn lại của dòng không bị thay đổi.
+- The `normalized` declaration line remains visible.
+- `strip()` becomes a hyperlink to `String.strip()`.
+- The rest of the line stays unchanged.
 
-### 4.1. Chọn chính xác phần cần liên kết
+### 4.1. Selecting the Exact Text to Link
 
-Nên dùng `substring` để chọn đúng tên API:
+Use `substring` to select the exact API name:
 
 ~~~java
 var result = String.join(" ", values); // @link substring="String.join" target="java.lang.String#join(java.lang.CharSequence, java.lang.CharSequence[])"
 ~~~
 
-Nếu target có overload, hãy ghi đúng parameter list. Không đưa tên tham số hoặc kiểu trả về vào reference. Với API trong module hoặc package khác, có thể dùng tên class đầy đủ để tránh mơ hồ.
+If the target is overloaded, write the exact parameter list. Do not include parameter names or return types in the reference. For APIs in other modules or packages, use fully qualified class names to avoid ambiguity.
 
-Ví dụ target:
+Example targets:
 
 ~~~text
 java.lang.String#strip()
@@ -243,25 +243,25 @@ java.util.List#of(java.lang.Object[])
 java.lang.String#join(java.lang.CharSequence, java.lang.CharSequence[])
 ~~~
 
-Tên và kiểu tham số phải khớp declaration API. Javadoc phân giải target theo quy tắc reference; nó không dựa vào giá trị runtime của đối số.
+Method names and parameter types must match the API declaration. Javadoc resolves targets by reference rules, not from runtime argument values.
 
-### 4.2. Khi target không phân giải
+### 4.2. When a Target Fails to Resolve
 
-Nếu Javadoc báo không tìm thấy target:
+If Javadoc reports that a target cannot be found:
 
-1. Kiểm tra tên class và package.
-2. Kiểm tra tên method và chữ hoa/thường.
-3. Nếu method overloaded, kiểm tra số lượng, kiểu và thứ tự parameter list.
-4. Dùng tên đầy đủ như `java.lang.String` nếu tên ngắn không phân giải được.
-5. Sinh lại Javadoc và kiểm tra hyperlink trong HTML.
+1. Check class and package names.
+2. Check method name and casing.
+3. If the method is overloaded, check parameter count, types, and order.
+4. Use fully qualified names like `java.lang.String` if short names fail to resolve.
+5. Regenerate Javadoc and check the hyperlink in HTML.
 
-Một dòng snippet có thể hiển thị đúng nhưng target link vẫn sai. Vì vậy, kiểm tra cả nội dung mã lẫn URL của anchor.
+A snippet line can render visually fine while its link target is still wrong. Inspect both code text and anchor URLs.
 
-## 5. Kết hợp `@replace` để thay placeholder
+## 5. Combining `@replace` to Substitute Placeholders
 
-`@replace` thay văn bản trong snippet hiển thị. Đây là cách giữ source hợp lệ nhưng trình bày một giá trị tượng trưng hoặc dấu ba chấm cho người đọc.
+`@replace` substitutes text in the rendered snippet. This keeps source valid while presenting a symbolic value or ellipsis to readers.
 
-Ví dụ external:
+External example:
 
 ~~~java
 // @start region="configuration"
@@ -276,52 +276,52 @@ Javadoc:
 {@snippet file="ConfigExamples.java" region="configuration"}
 ~~~
 
-Nội dung hiển thị có dạng:
+Displayed content takes the form:
 
 ~~~java
 String endpoint = BASE_URL;
 int timeoutSeconds = DEFAULT_TIMEOUT;
 ~~~
 
-File external vẫn giữ hai literal ban đầu. Replacement chỉ tác động lên văn bản được trình bày trong HTML.
+The external file retains both original literals. Replacement affects only the text rendered in HTML.
 
-### 5.1. Dùng placeholder hợp lệ để thay bằng dấu ba chấm
+### 5.1. Using a Valid Placeholder to Display an Ellipsis
 
 ~~~java
 String token = "placeholder"; // @replace substring='"placeholder"' replacement="..."
 ~~~
 
-Kết quả:
+Result:
 
 ~~~java
 String token = ...;
 ~~~
 
-`"placeholder"` là string literal hợp lệ trong source. Dấu ba chấm ở bản hiển thị cho biết giá trị cụ thể không phải trọng tâm của ví dụ.
+`"placeholder"` is a valid string literal in source. The ellipsis in the rendered output signals that the concrete value is not the example's focus.
 
-### 5.2. Dùng regex replacement
+### 5.2. Using Regex Replacement
 
-Khi phần cần thay có dạng biến đổi, `@replace` có thể dùng `regex`:
+When the text to replace follows a varying pattern, `@replace` can use `regex`:
 
 ~~~java
 String version = "release-18"; // @replace regex='release-([0-9]+)' replacement="$1"
 ~~~
 
-Kết quả hiển thị:
+Rendered result:
 
 ~~~java
 String version = "18";
 ~~~
 
-`$1` tham chiếu capture group đầu tiên theo quy tắc replacement của Java regex. Khi dùng dấu dollar hoặc backslash trong replacement, cần tuân theo quy tắc escape của replacement, không nhầm với cú pháp string literal Java.
+`$1` references the first capture group under Java regex replacement rules. When using dollar signs or backslashes in replacements, follow replacement escaping rules rather than confusing them with Java string literal syntax.
 
-### 5.3. Replacement không sửa source và không che bí mật
+### 5.3. Replacement Does Not Edit Source and Does Not Hide Secrets
 
-`@replace` chỉ biến đổi bản trình bày. File external vẫn chứa source gốc; vì vậy, không dùng replacement rỗng hoặc dấu ba chấm để che mật khẩu, token, private key hay dữ liệu nhạy cảm. Hãy loại bỏ dữ liệu bí mật khỏi source trước khi đưa file vào tài liệu.
+`@replace` transforms presentation only. The external file still contains the original source; therefore, never use empty replacements or ellipses to hide passwords, tokens, private keys, or sensitive data. Remove secret values from source before including the file in documentation.
 
-## 6. Kết hợp cả ba markup action trong cùng một extracted region
+## 6. Combining All Three Markup Actions in One Extracted Region
 
-Đây là ví dụ tổng hợp. Một region external được chọn một lần; bên trong region, mỗi dòng có thể có markup action phù hợp.
+Here is a combined example. One external region is selected once; inside the region, each line carries its corresponding markup action.
 
 File `TextExamples.java`:
 
@@ -349,22 +349,22 @@ File `TextApiDoc.java`:
 package demo;
 
 /**
- * Chuẩn hóa và trình bày một giá trị:
+ * Normalizes and displays a value:
  * {@snippet file="TextExamples.java" region="text-flow"}
  */
 public final class TextApiDoc {
 }
 ~~~
 
-Ba markup action phối hợp như sau:
+The three markup actions coordinate as follows:
 
-| Dòng trong source | Markup | Kết quả trình bày |
+| Line in Source | Markup | Presentation Result |
 | --- | --- | --- |
-| `String normalized = raw.strip();` | `@link substring="strip()" target="java.lang.String#strip()"` | `strip()` trở thành liên kết đến API. |
-| `String label = "placeholder";` | `@replace substring='"placeholder"' replacement="DISPLAY_LABEL"` | Literal được thay bằng tên tượng trưng. |
-| `System.out.println(normalized + ": " + label);` | `@highlight substring="normalized" type=bold` | Chữ `normalized` được làm nổi bật. |
+| `String normalized = raw.strip();` | `@link substring="strip()" target="java.lang.String#strip()"` | `strip()` becomes a link to the API. |
+| `String label = "placeholder";` | `@replace substring='"placeholder"' replacement="DISPLAY_LABEL"` | Literal is replaced with a symbolic name. |
+| `System.out.println(normalized + ": " + label);` | `@highlight substring="normalized" type=bold` | `normalized` is highlighted. |
 
-Nội dung mã hiển thị có dạng:
+Displayed code content looks like:
 
 ~~~java
 String raw = args.length == 0 ? "  Java  " : args[0];
@@ -373,13 +373,13 @@ String label = DISPLAY_LABEL;
 System.out.println(normalized + ": " + label);
 ~~~
 
-Trong HTML thực tế, ngoài văn bản mã còn có kiểu hiển thị của highlight và anchor hyperlink. Code block ở trên chỉ mô tả phần văn bản sau khi replacement; nó không thể hiện kiểu chữ hoặc URL của liên kết.
+In actual HTML, beyond the code text there are also highlight styling and anchor hyperlinks. The code block above shows only the text after replacement; it cannot depict typography or link URLs.
 
-## 7. Nhiều extracted region trong một file, mỗi vùng có markup riêng
+## 7. Multiple Extracted Regions in One File, Each with Its Own Markup
 
-Một file external có thể định nghĩa nhiều region. Mỗi tag `{@snippet}` chọn một vùng khác nhau; các markup comment trong từng vùng được áp dụng khi tạo snippet tương ứng.
+One external file can define multiple regions. Each `{@snippet}` tag picks a different region; markup comments inside each region apply when building the corresponding snippet.
 
-Ví dụ file `WorkflowExamples.java`:
+Example file `WorkflowExamples.java`:
 
 ~~~java
 package demo;
@@ -399,42 +399,42 @@ public final class WorkflowExamples {
 }
 ~~~
 
-File tài liệu:
+Documentation file:
 
 ~~~java
 /**
- * Chuẩn bị dữ liệu:
+ * Prepare data:
  * {@snippet file="WorkflowExamples.java" region="prepare"}
  *
- * Trình bày kết quả:
+ * Display result:
  * {@snippet file="WorkflowExamples.java" region="display"}
  */
 public class WorkflowApiDoc {
 }
 ~~~
 
-Mỗi snippet có phạm vi riêng:
+Each snippet has its own scope:
 
-- `prepare` hiển thị bước chuẩn hóa và liên kết đến `String.strip()`.
-- `display` hiển thị placeholder được thay và tên biến được làm nổi bật.
-- Các dòng ngoài vùng được chọn không xuất hiện trong snippet tương ứng.
+- `prepare` shows the normalization step and links to `String.strip()`.
+- `display` shows the substituted placeholder and highlighted variable name.
+- Lines outside the selected region do not appear in the corresponding snippet.
 
-Cách tổ chức này hữu ích khi cùng một file chứa ví dụ hoàn chỉnh nhưng tài liệu muốn giải thích từng bước ở các phần khác nhau.
+This organization helps when one file holds a complete example while documentation explains each step across separate sections.
 
-## 8. Phân biệt region trích xuất và region của markup action
+## 8. Distinguishing Extraction Regions from Markup-Action Regions
 
-Trong một external snippet, hai kiểu region có vai trò khác nhau:
+In an external snippet, the two kinds of regions serve different roles:
 
-| Cú pháp | Vai trò |
+| Syntax | Role |
 | --- | --- |
-| `@start region="text-flow"` ... `@end region="text-flow"` | Đánh dấu đoạn external để `{@snippet region="text-flow"}` trích ra. |
-| `@highlight region="focus"` ... `@end region="focus"` | Mở phạm vi nhiều dòng để action highlight tìm selector. |
-| `@replace region="details"` ... `@end region="details"` | Mở phạm vi nhiều dòng để action replace tìm nội dung. |
-| `@link region="apiCalls"` ... `@end region="apiCalls"` | Mở phạm vi nhiều dòng để action link tìm văn bản. |
+| `@start region="text-flow"` ... `@end region="text-flow"` | Marks an external slice for `{@snippet region="text-flow"}` to extract. |
+| `@highlight region="focus"` ... `@end region="focus"` | Opens a multi-line scope for a highlight action to match selectors. |
+| `@replace region="details"` ... `@end region="details"` | Opens a multi-line scope for a replace action to match content. |
+| `@link region="apiCalls"` ... `@end region="apiCalls"` | Opens a multi-line scope for a link action to match text. |
 
-Không dùng tên của action region thay cho tên vùng được chọn bởi thuộc tính `region` của `{@snippet}`. Nếu cần cả hai cơ chế, hãy đặt tên khác nhau và giữ marker mở/đóng rõ ràng.
+Do not use an action region's name in place of the region name selected by `{@snippet}`'s `region` attribute. When both mechanisms are needed, give them distinct names and keep start/end markers clear.
 
-Ví dụ:
+Example:
 
 ~~~java
 // @start region="whole-example"
@@ -447,26 +447,26 @@ String result = normalized;
 // @end region="whole-example"
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `whole-example` là vùng external mà tag `{@snippet file=... region="whole-example"}` lựa chọn.
-- `variable-uses` là vùng action để highlight các lần xuất hiện của `raw`.
-- Hai tên phục vụ hai mục đích khác nhau và có cặp marker riêng.
+- `whole-example` is the external region selected by `{@snippet file=... region="whole-example"}`.
+- `variable-uses` is the action region used to highlight occurrences of `raw`.
+- Both names serve different purposes and have their own marker pairs.
 
-## 9. Comment và marker phải phù hợp định dạng file
+## 9. Comments and Markers Must Match the File Format
 
-Markup comment được viết theo cú pháp comment của ngôn ngữ hoặc định dạng chứa snippet.
+Markup comments follow the comment syntax of the snippet's language or format.
 
-| Định dạng | Marker region và markup comment |
+| Format | Region Markers and Markup Comments |
 | --- | --- |
 | Java | `// @start region="name"`, `// @end region="name"`, `// @highlight ...` |
 | Properties | `# @start region="name"`, `# @end region="name"`, `# @replace ...` |
 | XML | `<!-- @start region="name" -->`, `<!-- @end region="name" -->` |
 | HTML | `<!-- @start region="name" -->`, `<!-- @end region="name" -->` |
 
-Với file không phải Java, dùng thuộc tính `file` để tham chiếu và đặt `lang` phù hợp nếu cần chỉ định ngôn ngữ hiển thị. Đừng chèn cú pháp comment Java vào properties hoặc XML nếu nó không phải comment hợp lệ của định dạng.
+For non-Java files, reference via `file` and set `lang` appropriately if needed to specify the display language. Never insert Java comment syntax into properties or XML if it is not a valid comment in that format.
 
-Ví dụ file properties:
+Properties file example:
 
 ~~~properties
 # @start region="server"
@@ -483,15 +483,15 @@ Javadoc:
 {@snippet lang="properties" file="application.properties" region="server"}
 ~~~
 
-Dòng `# @highlight ... :` là markup comment đứng riêng. Dấu hai chấm chuyển action sang dòng thuộc tính ngay sau nó; comment và marker không xuất hiện trong khối mã hiển thị.
+The `# @highlight ... :` line is a standalone markup comment. The colon shifts the action to the immediately following property line; the comment and markers do not appear in the rendered code block.
 
-Lưu ý: cú pháp comment của từng định dạng có thể có quy tắc riêng về vị trí comment. Hãy đặt markup comment ở vị trí hợp lệ và kiểm tra output thực tế. Với properties, ký tự `#` bắt đầu comment; không dùng `//` như trong Java.
+Note: each format's comment syntax may impose rules on where comments can sit. Place markup comments in valid positions and inspect actual output. In properties, `#` starts comments; do not use `//` as in Java.
 
-## 10. Đường dẫn file và cấu hình tìm external snippet
+## 10. File Paths and Lookup Configuration for External Snippets
 
-File external thường được đặt trong thư mục `snippet-files` dưới package chứa class có documentation comment.
+External files normally reside in a `snippet-files` directory under the package containing the class with documentation comments.
 
-Cấu trúc ví dụ:
+Example layout:
 
 ~~~text
 src/
@@ -502,20 +502,20 @@ src/
         └── application.properties
 ~~~
 
-Trong Javadoc:
+In Javadoc:
 
 ~~~java
 {@snippet file="TextExamples.java" region="text-flow"}
 {@snippet file="application.properties" region="server"}
 ~~~
 
-Chạy Javadoc từ thư mục gốc:
+Run Javadoc from the root directory:
 
 ~~~bash
 javadoc -d docs -sourcepath src demo
 ~~~
 
-Nếu file external nằm ở một thư mục khác, dùng `--snippet-path`:
+If external files live in a separate directory, use `--snippet-path`:
 
 ~~~text
 project/
@@ -530,78 +530,78 @@ project/
 javadoc -d docs -sourcepath src --snippet-path snippets demo
 ~~~
 
-Đường dẫn trong thuộc tính `file` là đường dẫn tương đối theo thư mục snippet được tìm kiếm. Không dùng đường dẫn tuyệt đối tùy tiện trong tag.
+The path in the `file` attribute is relative to the searched snippet directories. Do not put arbitrary absolute paths in the tag.
 
-## 11. Quy trình kiểm chứng đầu ra
+## 11. Output Verification Workflow
 
-Khi kết hợp extraction và markup, cần xác nhận cả ba việc: chọn đúng region, áp dụng đúng markup và source vẫn phù hợp mục tiêu.
+When combining extraction and markup, verify three things: the right region was selected, the right markup applied, and the source still satisfies its purpose.
 
-### 11.1. Biên dịch file external Java
+### 11.1. Compiling External Java Files
 
-Từ thư mục gốc:
+From the root directory:
 
 ~~~bash
 javac -d out src/demo/snippet-files/TextExamples.java
 ~~~
 
-Nếu lệnh thành công, source external là một compilation unit Java hợp lệ. Markup comment không thay đổi cú pháp chương trình vì compiler xem chúng là comment.
+If the command succeeds, the external source is a valid Java compilation unit. Markup comments do not alter program syntax because the compiler treats them as comments.
 
-### 11.2. Sinh Javadoc
+### 11.2. Generating Javadoc
 
 ~~~bash
 javadoc -d docs -sourcepath src demo
 ~~~
 
-Nếu Javadoc không tìm thấy file, kiểm tra:
+If Javadoc cannot find the file, check:
 
-- File có nằm trong `snippet-files` đúng package không?
-- Thuộc tính `file` có đúng tên và phần mở rộng không?
-- Nếu dùng thư mục riêng, `--snippet-path` đã được truyền chưa?
-- Tên region trong `{@snippet}` có khớp `@start`/`@end` không?
+- Is the file inside `snippet-files` under the right package?
+- Does the `file` attribute match the exact filename and extension?
+- If using a separate directory, was `--snippet-path` passed?
+- Does the `region` name in `{@snippet}` match `@start`/`@end`?
 
-### 11.3. Kiểm tra HTML
+### 11.3. Inspecting HTML
 
-Mở `docs/demo/TextApiDoc.html` và xác nhận:
+Open `docs/demo/TextApiDoc.html` and confirm:
 
-1. Chỉ nội dung nằm giữa `@start region="text-flow"` và `@end region="text-flow"` được trích.
-2. Marker chọn vùng không xuất hiện trong khối mã.
-3. `strip()` có hyperlink và URL đích trỏ đến declaration `String.strip()`.
-4. Literal `"placeholder"` được thay bằng `...`.
-5. Chữ `normalized` được làm nổi bật.
-6. Các dòng ngoài vùng `text-flow` không xuất hiện trong snippet.
-7. File external trên đĩa vẫn giữ source gốc.
+1. Only content between `@start region="text-flow"` and `@end region="text-flow"` is extracted.
+2. Region-selection markers do not appear in the code block.
+3. `strip()` has a hyperlink whose target URL points to the `String.strip()` declaration.
+4. The `"placeholder"` literal is replaced with `...`.
+5. `normalized` is highlighted.
+6. Lines outside region `text-flow` do not appear in the snippet.
+7. The external file on disk keeps its original source.
 
-Trong trình duyệt, có thể dùng Inspect để xem anchor và thuộc tính `href`. Để kiểm tra nội dung replacement, so sánh HTML với file external ban đầu.
+In a browser, use Inspect to check anchors and `href` attributes. To verify replacement content, compare the HTML against the original external file.
 
-### 11.4. Nếu một markup không hoạt động
+### 11.4. If Any Markup Does Not Work
 
-- **Không có highlight:** kiểm tra selector, chính tả và dòng chứa markup comment.
-- **Không có hyperlink:** kiểm tra `target`, parameter list nếu method overloaded và link trong HTML.
-- **Không có replacement:** kiểm tra `substring`/`regex` có khớp chính xác văn bản source không, và replacement có hợp lệ không.
-- **Sai đoạn được trích:** kiểm tra `region` trong `{@snippet}` với cặp `@start`/`@end`.
-- **Markup comment xuất hiện như code:** kiểm tra comment syntax có đúng ngôn ngữ và tên markup tag có được nhận diện không.
+- **No highlight:** check the selector, spelling, and which line holds the markup comment.
+- **No hyperlink:** check `target`, the parameter list if the method is overloaded, and links in HTML.
+- **No replacement:** check whether `substring`/`regex` matches exact source text and whether replacement is valid.
+- **Wrong slice extracted:** check `region` in `{@snippet}` against the `@start`/`@end` pair.
+- **Markup comment appears as code:** check that the comment syntax matches the language and the markup tag name is recognized.
 
-Javadoc báo lỗi khi markup tag đã nhận diện nhưng thuộc tính hoặc cú pháp không hợp lệ. Nếu comment bắt đầu bằng một tên không được nhận diện như markup tag, nó có thể được giữ lại như comment thông thường trong output. Vì vậy, kiểm tra spelling của tag và sinh lại tài liệu sau mỗi lần sửa.
+Javadoc reports errors when a markup tag is recognized yet has invalid attributes or syntax. If a comment begins with an unrecognized name instead of a known markup tag, it may be kept as an ordinary comment in output. Always verify tag spelling and regenerate docs after each edit.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng `@highlight region` để chọn vùng external cho `{@snippet}`. | Region của action và region được trích có vai trò khác nhau. | Dùng `@start region`/`@end region` cho vùng external; đặt markup action bên trong. |
-| Đặt markup comment ngoài vùng được trích. | Markup không nằm trong nội dung snippet đang chọn. | Di chuyển comment vào bên trong cặp marker external phù hợp. |
-| Dùng sai tên ở thuộc tính `region`. | Javadoc không tìm được vùng có tên tương ứng. | Đối chiếu `@start`, `@end` và `{@snippet region=...}`. |
-| Dùng `@replace` nhưng selector không khớp. | Chuỗi source có thể khác dấu nháy, khoảng trắng hoặc chữ hoa/thường. | Sao chép đúng chuỗi cần thay hoặc dùng regex được kiểm tra. |
-| Dùng `@link` nhưng target sai overload. | Tên method đúng nhưng parameter list không khớp declaration. | Kiểm tra kiểu và thứ tự tham số; dùng tên class đầy đủ. |
-| Nghĩ replacement sửa file external. | Replacement chỉ tác động lên bản HTML. | Mở file source để xác nhận nó còn nguyên. |
-| Dùng replacement để che secret. | Giá trị gốc vẫn tồn tại trong file external. | Loại bỏ secret khỏi source trước khi sinh tài liệu. |
-| Dùng `//` trong properties. | Properties dùng `#` để bắt đầu comment. | Dùng `# @start`, `# @end` và `# @highlight`/`# @replace` khi phù hợp. |
-| Chỉ kiểm tra source mà không mở HTML. | Source không cho biết chắc Javadoc đã trích và định dạng đúng chưa. | Sinh Javadoc và kiểm tra anchor, highlight, replacement trong HTML. |
+| Using `@highlight region` to select an external region for `{@snippet}`. | Action regions and extracted regions have different roles. | Use `@start region`/`@end region` for external slices; place markup actions inside. |
+| Placing a markup comment outside the extracted region. | The markup falls outside the selected snippet content. | Move the comment inside the matching external marker pair. |
+| Using the wrong name in the `region` attribute. | Javadoc cannot find a matching named region. | Compare `@start`, `@end`, and `{@snippet region=...}`. |
+| Using `@replace` with a non-matching selector. | Source text may differ in quotes, whitespace, or casing. | Copy the exact string to replace or use a tested regex. |
+| Using `@link` with a target pointing to the wrong overload. | Method name matches, yet parameter list does not match the declaration. | Check parameter types and order; use fully qualified class names. |
+| Thinking replacement edits the external file. | Replacement affects only HTML output. | Open the source file to verify it remains untouched. |
+| Using replacement to hide secrets. | Original values remain in the external file. | Remove secrets from source before generating documentation. |
+| Using `//` in properties files. | Properties files use `#` to start comments. | Use `# @start`, `# @end`, and `# @highlight`/`# @replace` as appropriate. |
+| Checking only source without opening HTML. | Source alone does not prove Javadoc extracted and formatted properly. | Build Javadoc and inspect anchors, highlights, and replacements in HTML. |
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Check Exercises
 
-### Bài 1 — Chọn region và làm nổi bật
+### Exercise 1 — Select a Region and Highlight
 
-File external:
+External file:
 
 ~~~java
 // @start region="usage"
@@ -610,9 +610,9 @@ System.out.println(normalized);
 // @end region="usage"
 ~~~
 
-Muốn trích vùng và làm nổi bật `normalized` trên dòng in kết quả. Viết tag `{@snippet}` và markup comment thế nào?
+Extract the region and highlight `normalized` on the print line. How should you write the `{@snippet}` tag and markup comment?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 // @start region="usage"
@@ -625,70 +625,70 @@ System.out.println(normalized); // @highlight substring="normalized" type=bold
 {@snippet file="Examples.java" region="usage"}
 ~~~
 
-### Bài 2 — Thêm liên kết API
+### Exercise 2 — Add an API Link
 
-Muốn liên kết `strip()` đến method của `java.lang.String`:
+Link `strip()` to the method on `java.lang.String`:
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 String normalized = input.strip(); // @link substring="strip()" target="java.lang.String#strip()"
 ~~~
 
-### Bài 3 — Thay placeholder mà vẫn giữ source hợp lệ
+### Exercise 3 — Replace a Placeholder While Keeping Source Valid
 
-Source có:
+Source contains:
 
 ~~~java
 String token = "placeholder";
 ~~~
 
-Muốn HTML hiển thị dấu ba chấm:
+Make HTML display an ellipsis:
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 String token = "placeholder"; // @replace substring='"placeholder"' replacement="..."
 ~~~
 
-### Bài 4 — Vì sao snippet không được trích?
+### Exercise 4 — Why Did the Snippet Fail to Extract?
 
-Documentation comment dùng:
+Documentation comment uses:
 
 ~~~java
 {@snippet file="Examples.java" region="main"}
 ~~~
 
-Nhưng file external chỉ có `@start region="usage"` và `@end region="usage"`.
+Yet the external file has only `@start region="usage"` and `@end region="usage"`.
 
-**Đáp án:** Tên region không khớp. Đổi thuộc tính thành `region="usage"` hoặc đổi tên marker ở file external để thống nhất.
+**Answer:** Region names do not match. Change the attribute to `region="usage"` or update the marker names in the external file consistently.
 
-### Bài 5 — Phân biệt hai loại region
+### Exercise 5 — Distinguishing Two Kinds of Regions
 
-`@start region="example"` và `@highlight region="focus"` có cùng nhiệm vụ không?
+Do `@start region="example"` and `@highlight region="focus"` perform the same job?
 
-**Đáp án:** Không. `@start region` đánh dấu nội dung external để `{@snippet region=...}` trích. `@highlight region` mở phạm vi mà action highlight tìm selector. Hai region có thể cùng tồn tại nhưng nên dùng tên riêng.
+**Answer:** No. `@start region` marks external content for `{@snippet region=...}` to extract. `@highlight region` opens the scope where a highlight action searches for selectors. Both regions can coexist, though they should use distinct names.
 
-### Bài 6 — Kiểm tra source và output
+### Exercise 6 — Checking Source and Output
 
-Sau khi Javadoc sinh HTML, dòng `String token = ...;` không biên dịch được. Điều này có chứng minh file external sai không?
+After Javadoc builds HTML, the line `String token = ...;` fails to compile. Does this prove the external file is broken?
 
-**Đáp án:** Không. `@replace` có thể thay literal hợp lệ trong source bằng dấu ba chấm ở HTML. Hãy biên dịch file external gốc bằng `javac` và kiểm tra riêng output bằng `javadoc`.
+**Answer:** No. `@replace` can substitute a valid literal in source with an ellipsis in HTML. Compile the original external file with `javac` and check rendered output separately with `javadoc`.
 
-## Tổng kết
+## Summary
 
-- Thuộc tính `region` của `{@snippet file=...}` chọn đoạn external được hiển thị; cặp `@start region`/`@end region` đánh dấu đoạn đó.
-- Markup comment `@highlight`, `@link` và `@replace` có thể được đặt bên trong vùng được trích để điều chỉnh cách trình bày.
-- `@highlight` chọn văn bản bằng `substring` hoặc `regex`; `@link` dùng `target` để liên kết đến declaration API; `@replace` thay placeholder trong HTML.
-- Region trích xuất và region của markup action có nhiệm vụ khác nhau. Khi kết hợp, đặt tên và marker rõ ràng để tránh chọn nhầm phạm vi.
-- Một file external có thể có nhiều region và mỗi region có markup riêng; nhiều `{@snippet}` có thể tham chiếu cùng file ở các phần tài liệu khác nhau.
-- Markup comment phải dùng đúng comment syntax của ngôn ngữ/định dạng chứa snippet.
-- `@replace` không sửa source và không che bí mật; source gốc vẫn được giữ.
-- Dùng `javac` để kiểm tra file Java external, `javadoc` để sinh tài liệu và đọc HTML để xác nhận region, highlight, hyperlink và replacement.
+- `{@snippet file=...}`'s `region` attribute selects the external slice to display; `@start region`/`@end region` pairs delimit that slice.
+- `@highlight`, `@link`, and `@replace` markup comments can sit inside the extracted region to customize presentation.
+- `@highlight` selects text via `substring` or `regex`; `@link` uses `target` to link to API declarations; `@replace` swaps placeholders in HTML.
+- Extraction regions and markup-action regions serve distinct roles. When combining them, assign clear names and markers to avoid scoping mistakes.
+- An external file can contain multiple regions, each with its own markup; multiple `{@snippet}` tags can reference the same file across different documentation sections.
+- Markup comments must use the comment syntax of the snippet's language or format.
+- `@replace` does not edit source and does not conceal secrets; original source remains intact.
+- Use `javac` to check external Java files, `javadoc` to generate docs, and inspect HTML to confirm regions, highlights, hyperlinks, and replacements.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Guide: Snippets, JDK 26, mục External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): kết hợp vùng external được chọn với markup comment để sửa văn bản hiển thị.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, mục External snippets, Markup tags và Regions](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): cú pháp external snippet, các markup tag và vai trò của region.
-3. [Oracle — JavaDoc Guide, JDK 26, chương External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf): ví dụ chọn named region và đặt `@replace` bên trong vùng external.
-4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): tính năng snippet được đưa vào Java 18 và tiếp tục được hỗ trợ trong JDK hiện đại.
+1. [Oracle — JavaDoc Guide: Snippets, JDK 26, section External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): combining selected external regions with markup comments to modify displayed text.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, section External snippets, Markup tags, and Regions](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): external snippet syntax, markup tags, and role of regions.
+3. [Oracle — JavaDoc Guide, JDK 26, chapter External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf): examples selecting named regions and placing `@replace` inside external regions.
+4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): the snippet feature introduced in Java 18 and still supported in modern JDKs.

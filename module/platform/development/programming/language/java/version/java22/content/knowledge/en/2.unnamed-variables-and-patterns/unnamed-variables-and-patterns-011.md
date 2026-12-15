@@ -1,42 +1,42 @@
-# Phạm vi hợp lệ của dấu gạch dưới, khai báo lặp lại và lỗi khi cố đọc biến không tên
+# Valid Scope of the Underscore, Repeated Declarations, and Errors When Attempting to Read Unnamed Variables
 
-Từ Java 22, ký tự gạch dưới đơn (`_`) có thể đại diện cho một biến hoặc tham số không tên trong một số vị trí được Java quy định. Giá trị vẫn được tính toán và khởi tạo, nhưng chương trình không thể tham chiếu giá trị đó bằng tên. Điều này hữu ích khi cú pháp yêu cầu khai báo một biến, nhưng phần thân chương trình chỉ cần tác dụng phụ hoặc chỉ cần kiểm tra kiểu của giá trị.
+Starting in Java 22, the single underscore character (`_`) can represent an unnamed variable or parameter in specific positions prescribed by Java. The value is still computed and initialized, but the program cannot reference that value by name. This is useful when syntax requires declaring a variable, yet the program body only needs the side effect or only needs to check the value's type.
 
-Quy tắc này thuộc JEP 456, *Unnamed Variables & Patterns*. Tính năng đã trở thành một phần chính thức của Java SE 22, vì vậy code dùng `_` theo các ngữ cảnh hợp lệ không cần bật preview. Các quy tắc về vị trí khai báo và khả năng tham chiếu vẫn được giữ trong Java hiện đại.
+This rule belongs to JEP 456, *Unnamed Variables & Patterns*. The feature has become an official part of Java SE 22, so code using `_` in valid contexts does not require enabling preview. Rules regarding declaration positions and referenceability remain preserved in modern Java.
 
-## 1. `_` là từ khóa có ngữ cảnh sử dụng giới hạn
+## 1. `_` Is a Keyword with Restricted Usage Contexts
 
-Trong Java, `_` là từ khóa dành riêng, không phải tên biến thông thường. Java cho phép dùng nó trong một số dạng khai báo để thể hiện rõ rằng giá trị không cần được đặt tên.
+In Java, `_` is a reserved keyword, not an ordinary variable name. Java allows using it in certain declaration forms to clearly express that a value does not need to be named.
 
 ```java
-String _ = loadConfiguration(); // Hợp lệ: biến cục bộ không tên
+String _ = loadConfiguration(); // Valid: unnamed local variable
 
-String _cache = loadConfiguration(); // Hợp lệ: đây là identifier có nhiều ký tự
+String _cache = loadConfiguration(); // Valid: this is a multi-character identifier
 ```
 
-Chỉ dấu gạch dưới đơn mới là từ khóa. Các identifier như `_cache`, `user_name` hoặc `value_` vẫn là tên thông thường theo quy tắc identifier của Java.
+Only the single underscore is a keyword. Identifiers such as `_cache`, `user_name`, or `value_` remain normal names under Java identifier rules.
 
-Một khai báo dùng `_` vẫn có kiểu và vẫn được khởi tạo. Điểm khác biệt là nó không đưa một tên có thể tra cứu vào phạm vi tên của chương trình. Vì vậy, không thể dùng `_` để đọc giá trị, gán lại giá trị hoặc truyền giá trị đó sang một lời gọi khác.
+A declaration using `_` still has a type and is still initialized. The difference is that it does not introduce a lookupable name into the program's name scope. Therefore, you cannot use `_` to read the value, reassign the value, or pass that value into another call.
 
-## 2. Những vị trí được phép khai báo biến không tên
+## 2. Positions Allowed for Declaring Unnamed Variables
 
-Java cho phép dùng `_` trong các nhóm khai báo sau:
+Java allows using `_` in the following declaration categories:
 
-| Vị trí | Ví dụ | Quy tắc cần nhớ |
+| Position | Example | Rule to Remember |
 | --- | --- | --- |
-| Khai báo biến cục bộ trong block | `int _ = calculate();` | Phải có initializer. |
-| Phần khởi tạo của vòng lặp `for` thường | `for (int i = 0, _ = start(); ...)` | Biến không tên phải được khởi tạo. |
-| Biến lặp của enhanced `for` | `for (Order _ : orders)` | Mỗi phần tử được gán cho biến không tên ở mỗi lượt. |
-| Khai báo resource của `try-with-resources` | `try (var _ = openFile())` | Resource phải được khởi tạo và phải triển khai `AutoCloseable`. |
-| Tham số của `catch` | `catch (IOException _)` | Ngoại lệ được bắt nhưng không thể đọc qua tên. |
-| Tham số lambda | `(_, _) -> ...` | Có thể có nhiều tham số không tên. |
-| Pattern | `instanceof String _`, `Point(_, _)` | Phải tuân theo quy tắc riêng của type pattern và record pattern. |
+| Local variable declaration in a block | `int _ = calculate();` | Must have an initializer. |
+| Initialization section of a basic `for` loop | `for (int i = 0, _ = start(); ...)` | Unnamed variable must be initialized. |
+| Iteration variable of an enhanced `for` | `for (Order _ : orders)` | Each element is assigned to the unnamed variable on each iteration. |
+| Resource declaration of `try-with-resources` | `try (var _ = openFile())` | Resource must be initialized and must implement `AutoCloseable`. |
+| Parameter of `catch` | `catch (IOException _)` | Exception is caught but cannot be read by name. |
+| Lambda parameters | `(_, _) -> ...` | Multiple unnamed parameters are allowed. |
+| Patterns | `instanceof String _`, `Point(_, _)` | Must follow the respective rules of type patterns and record patterns. |
 
-Các ví dụ dưới đây minh họa cách sử dụng ở từng vị trí.
+The examples below illustrate usage in each position.
 
-### 2.1. Biến cục bộ trong block
+### 2.1. Local Variable in a Block
 
-Khi cần thực hiện một lời gọi và cố ý bỏ qua giá trị trả về, có thể khai báo một biến không tên:
+When you need to execute a call and intentionally discard the return value, an unnamed variable can be declared:
 
 ```java
 static void removeNext(Queue<String> queue) {
@@ -45,20 +45,20 @@ static void removeNext(Queue<String> queue) {
 }
 ```
 
-`queue.remove()` vẫn được thực thi. Nếu hàng đợi rỗng, ngoại lệ của `remove()` vẫn xảy ra như bình thường. Biến `_` không làm mất tác dụng phụ và cũng không thay đổi cách biểu thức khởi tạo hoạt động.
+`queue.remove()` is still executed. If the queue is empty, the exception from `remove()` still occurs as normal. The `_` variable does not eliminate side effects and does not change how the initializer expression behaves.
 
-Với biến cục bộ không tên trong block, initializer là bắt buộc:
+For an unnamed local variable in a block, an initializer is mandatory:
 
 ```java
-int _ = calculate(); // Hợp lệ
-int _;                // Lỗi biên dịch: thiếu initializer
+int _ = calculate(); // Valid
+int _;                // Compile error: missing initializer
 ```
 
-Quy tắc này khác với biến cục bộ có tên, vốn có thể được khai báo trước rồi gán giá trị sau nếu chương trình bảo đảm definite assignment trước khi đọc. Biến không tên không có trường hợp sử dụng để đọc về sau, nên Java yêu cầu khởi tạo ngay tại khai báo.
+This rule differs from named local variables, which can be declared first and assigned later if the program guarantees definite assignment before reading. Unnamed variables have no case where they are read later, so Java requires initialization directly at declaration.
 
-### 2.2. Phần khởi tạo của vòng lặp `for` thường
+### 2.2. Initialization Section of a Basic `for` Loop
 
-Một khai báo trong phần khởi tạo của `for` cũng có thể dùng `_`. Ví dụ, chương trình cần gọi một hàm khởi tạo trước vòng lặp nhưng không dùng giá trị hàm trả về:
+A declaration in the initialization section of `for` can also use `_`. For example, the program needs to call an initialization function before the loop without using its return value:
 
 ```java
 for (int index = 0, _ = initializeBatch(); index < 3; index++) {
@@ -66,11 +66,11 @@ for (int index = 0, _ = initializeBatch(); index < 3; index++) {
 }
 ```
 
-`initializeBatch()` chạy đúng một lần khi bắt đầu vòng lặp. Biến `index` được dùng để điều khiển vòng lặp; biến `_` nhận giá trị trả về nhưng không thể được tham chiếu. Biến không tên trong phần khởi tạo của `for` cũng phải có initializer.
+`initializeBatch()` runs exactly once when the loop begins. The `index` variable is used to control the loop; the `_` variable receives the return value but cannot be referenced. An unnamed variable in the initialization section of `for` must also have an initializer.
 
-### 2.3. Biến lặp của enhanced `for`
+### 2.3. Iteration Variable of an Enhanced `for`
 
-Khi chỉ cần số lượt lặp hoặc cần thực hiện tác dụng phụ cho từng phần tử, không cần đặt tên cho phần tử hiện tại:
+When only the iteration count or performing a side effect per element is needed, there is no need to name the current element:
 
 ```java
 static int countOrders(List<Order> orders) {
@@ -84,23 +84,23 @@ static int countOrders(List<Order> orders) {
 }
 ```
 
-Ở mỗi lượt, Java lấy phần tử tiếp theo từ `orders` và khởi tạo biến lặp không tên. Phần thân vòng lặp không thể đọc phần tử hiện tại qua `_`. Cách viết này thể hiện trực tiếp rằng phần tử chỉ được duyệt qua, còn điều cần quan tâm là số lượt hoặc tác dụng phụ trong thân vòng lặp.
+On each iteration, Java takes the next element from `orders` and initializes the unnamed iteration variable. The loop body cannot read the current element through `_`. This style directly expresses that the element is merely iterated over, while what matters is the iteration count or side effects in the loop body.
 
-### 2.4. Resource trong `try-with-resources`
+### 2.4. Resources in `try-with-resources`
 
-Resource không tên phù hợp khi cần mở tài nguyên để kích hoạt một hành động hoặc kiểm tra, nhưng không cần gọi phương thức trên resource bên trong block:
+Unnamed resources are suitable when opening a resource to trigger an action or check, without needing to call methods on the resource inside the block:
 
 ```java
 static void checkFile(Path path) throws IOException {
     try (var _ = Files.newInputStream(path)) {
-        // Mở được file là đủ cho thao tác kiểm tra này.
+        // Being able to open the file suffices for this check.
     }
 }
 ```
 
-Initializer vẫn được thực thi. Khi rời khỏi `try`, Java tự động đóng resource như với resource có tên. Kiểu của resource phải là subtype của `AutoCloseable`.
+The initializer is still executed. Upon leaving `try`, Java automatically closes the resource just like a named resource. The resource type must be a subtype of `AutoCloseable`.
 
-Một resource specification có thể khai báo nhiều resource không tên:
+A resource specification can declare multiple unnamed resources:
 
 ```java
 try (var _ = openInput();
@@ -109,11 +109,11 @@ try (var _ = openInput();
 }
 ```
 
-Hai resource được khởi tạo và đóng theo đúng quy tắc `try-with-resources`. Việc cả hai cùng dùng ký tự `_` không tạo ra xung đột tên.
+Both resources are initialized and closed according to `try-with-resources` rules. Having both use `_` creates no name conflict.
 
-### 2.5. Tham số `catch`
+### 2.5. `catch` Parameters
 
-Nếu chương trình chỉ cần phản ứng khi một loại ngoại lệ xảy ra mà không cần kiểm tra nội dung ngoại lệ, có thể dùng tham số `catch` không tên:
+If the program only needs to react when a type of exception occurs without inspecting the exception details, an unnamed `catch` parameter can be used:
 
 ```java
 static int parseOrDefault(String input) {
@@ -125,38 +125,38 @@ static int parseOrDefault(String input) {
 }
 ```
 
-`NumberFormatException` vẫn được bắt và luồng điều khiển vẫn đi vào block `catch`. Chương trình chỉ không có tên để đọc thông tin ngoại lệ, chẳng hạn message hoặc cause. Nếu cần log hoặc phân tích ngoại lệ, hãy đặt một tên có ý nghĩa như `exception`.
+`NumberFormatException` is still caught and control flow still enters the `catch` block. The program simply has no name to read exception details such as message or cause. If you need to log or analyze the exception, give it a meaningful name like `exception`.
 
-### 2.6. Tham số lambda
+### 2.6. Lambda Parameters
 
-Lambda có thể khai báo một hoặc nhiều tham số không tên:
+A lambda can declare one or more unnamed parameters:
 
 ```java
 BiFunction<String, Integer, String> ignoredArguments = (_, _) -> "processed";
 ```
 
-Hai đối số vẫn được truyền vào lambda và vẫn có kiểu do target type xác định. Thân lambda chỉ không tham chiếu đến chúng.
+Both arguments are still passed into the lambda and still have types determined by the target type. The lambda body simply does not reference them.
 
-Nếu khai báo kiểu tường minh cho tham số, tất cả tham số phải dùng kiểu tường minh:
+If explicit types are declared for parameters, all parameters must use explicit types:
 
 ```java
 BiFunction<String, Integer, String> ignoredArguments =
         (String _, Integer _) -> "processed";
 ```
 
-Không trộn tham số có kiểu tường minh với tham số suy luận kiểu trong cùng một lambda:
+Do not mix explicitly typed parameters with type-inferred parameters in the same lambda:
 
 ```java
-// Lỗi biên dịch: trộn tham số khai báo kiểu và tham số suy luận kiểu
+// Compile error: mixing explicitly typed and type-inferred parameters
 BiFunction<String, Integer, String> invalid =
         (String _, _) -> "processed";
 ```
 
-## 3. Phạm vi của biến không tên và việc khai báo lặp lại
+## 3. Scope of Unnamed Variables and Repeated Declarations
 
-Biến cục bộ có tên đưa một identifier vào phạm vi tên. Java áp dụng các quy tắc về scope và shadowing để tránh hai khai báo có cùng tên gây mơ hồ. Khai báo không tên bằng `_` không đưa identifier vào phạm vi tên đó.
+A named local variable introduces an identifier into a name scope. Java enforces scope and shadowing rules to prevent two declarations with the same name from causing ambiguity. An unnamed declaration using `_` does not introduce an identifier into that name scope.
 
-Vì không có tên để tra cứu hoặc shadow, nhiều biến không tên có thể xuất hiện trong cùng một block hoặc cùng phạm vi khai báo. Ví dụ sau hợp lệ:
+Because there is no name to look up or shadow, multiple unnamed variables can appear in the same block or the same declaration scope. The following example is valid:
 
 ```java
 static List<Caller> selectEveryFifth(Queue<Caller> queue, int prizes) {
@@ -172,83 +172,83 @@ static List<Caller> selectEveryFifth(Queue<Caller> queue, int prizes) {
             prizes--;
         }
     } catch (NoSuchElementException _) {
-        // Hàng đợi đã hết phần tử.
+        // Queue has run out of elements.
     }
 
     return winners;
 }
 ```
 
-Bốn khai báo `Caller _` trong cùng block đều hợp lệ. Mỗi lần gọi `queue.remove()` vẫn lấy ra một phần tử; chương trình chỉ bỏ qua giá trị của bốn phần tử đó. Đây là một khác biệt quan trọng so với khai báo lặp lại một tên biến thông thường.
+All four `Caller _` declarations in the same block are valid. Each call to `queue.remove()` still takes an element out; the program simply discards the values of those four elements. This is an important difference compared to repeating an ordinary variable name.
 
-| Khai báo | Kết quả | Lý do |
+| Declaration | Result | Reason |
 | --- | --- | --- |
-| `int count = 1; int count = 2;` trong cùng block | Lỗi | Hai khai báo tạo cùng identifier `count` trong một phạm vi không cho phép. |
-| `int _ = first(); int _ = second();` trong cùng block | Hợp lệ | Không khai báo identifier có thể tra cứu. |
-| `(_, _) -> "ok"` | Hợp lệ | Cả hai tham số lambda đều không tên. |
-| `try (var _ = first(); var _ = second()) { ... }` | Hợp lệ | Resource specification cho phép nhiều resource không tên. |
+| `int count = 1; int count = 2;` in the same block | Error | Two declarations introduce the same identifier `count` in a scope where that is disallowed. |
+| `int _ = first(); int _ = second();` in the same block | Valid | Does not declare a lookupable identifier. |
+| `(_, _) -> "ok"` | Valid | Both lambda parameters are unnamed. |
+| `try (var _ = first(); var _ = second()) { ... }` | Valid | Resource specification allows multiple unnamed resources. |
 
-Điều này không có nghĩa Java cho phép khai báo lặp mọi biến. Các quy tắc thông thường vẫn áp dụng cho identifier có tên. Ví dụ, không thể khai báo hai biến cùng tên `count` trong cùng phạm vi chỉ bằng cách đổi một trong các biến thành `_` ở biểu thức sử dụng sau đó.
+This does not mean Java permits redeclaring any variable. Standard rules still apply to named identifiers. For instance, you cannot declare two variables with the same name `count` in the same scope just by changing one of them to `_` in a later usage expression.
 
-## 4. Cố đọc hoặc gán biến không tên sẽ gây lỗi biên dịch
+## 4. Attempting to Read or Assign an Unnamed Variable Causes a Compile Error
 
-`_` là từ khóa dùng trong vị trí khai báo hoặc pattern được cho phép. Nó không phải một tên biến có thể xuất hiện trong biểu thức. Vì vậy, những cách viết sau không hợp lệ:
+`_` is a keyword used in allowed declaration or pattern positions. It is not a variable name that can appear in expressions. Therefore, the following forms are invalid:
 
 ```java
 static void invalidExamples() {
     int _ = calculate();
 
-    System.out.println(_); // Lỗi: không thể đọc biến không tên
-    _ = 10;                // Lỗi: không có biến tên _ để gán
+    System.out.println(_); // Error: cannot read unnamed variable
+    _ = 10;                // Error: no variable named _ to assign to
 }
 ```
 
-Nếu cần sử dụng giá trị về sau, phải đặt tên cho biến:
+If you need to use the value later, give the variable a name:
 
 ```java
 int result = calculate();
 System.out.println(result);
 ```
 
-Không thể dùng `_` như tham số hoặc field thông thường:
+You cannot use `_` as an ordinary parameter or field:
 
 ```java
 class InvalidDeclarations {
-    private int _;           // Lỗi: field phải có identifier
+    private int _;           // Error: field must have an identifier
 
-    void process(int _) {    // Lỗi: tham số method phải có identifier
+    void process(int _) {    // Error: method parameter must have an identifier
     }
 }
 
-record Point(int _) { }      // Lỗi: record component phải có identifier
+record Point(int _) { }      // Error: record component must have an identifier
 ```
 
-Constructor parameters cũng phải có tên. `_` không phải cách viết tắt chung để bỏ tên cho mọi biến hoặc tham số trong Java.
+Constructor parameters must also have names. `_` is not a general shorthand to omit names for arbitrary variables or parameters in Java.
 
-Một khai báo không tên ở block hoặc basic `for` không được bỏ initializer:
+An unnamed declaration in a block or basic `for` cannot omit its initializer:
 
 ```java
-int _;                         // Lỗi
+int _;                         // Error
 
-for (int _; hasNext(); step()) { // Lỗi
+for (int _; hasNext(); step()) { // Error
     process();
 }
 ```
 
-Với `var`, quy tắc suy luận kiểu vẫn được áp dụng: phải có initializer và chỉ được có một declarator trong khai báo đó.
+With `var`, type inference rules still apply: it must have an initializer and only one declarator in that declaration.
 
 ```java
-var _ = calculate();       // Hợp lệ
-var _ = first(), _ = next(); // Lỗi: var không cho phép nhiều declarator
+var _ = calculate();       // Valid
+var _ = first(), _ = next(); // Error: var does not allow multiple declarators
 ```
 
-## 5. Phân biệt biến không tên với pattern không tên
+## 5. Distinguishing Unnamed Variables from Unnamed Patterns
 
-JEP 456 bao gồm cả unnamed variables và unnamed patterns. Cả hai đều dùng `_`, nhưng chúng có vai trò khác nhau.
+JEP 456 covers both unnamed variables and unnamed patterns. Both use `_`, yet they serve different roles.
 
-### 5.1. Type pattern có biến không tên
+### 5.1. Type Patterns with an Unnamed Variable
 
-Trong type pattern, kiểu vẫn được kiểm tra nhưng chương trình không giữ giá trị dưới một tên có thể truy cập:
+In a type pattern, the type is still checked, while the program does not keep the value under an accessible name:
 
 ```java
 static boolean isText(Object value) {
@@ -259,7 +259,7 @@ static boolean isText(Object value) {
 }
 ```
 
-`instanceof String _` vẫn kiểm tra `value` có phải `String` hay không. Khi khớp, không có biến `String` nào để đọc trong block. Dạng tương tự cũng có thể dùng trong pattern của `switch`:
+`instanceof String _` still checks whether `value` is a `String`. When matched, there is no `String` variable to read inside the block. The same form can also be used in `switch` patterns:
 
 ```java
 static String describe(Object value) {
@@ -271,9 +271,9 @@ static String describe(Object value) {
 }
 ```
 
-### 5.2. Unnamed pattern trong record pattern
+### 5.2. Unnamed Patterns in Record Patterns
 
-Trong record pattern, `_` có thể thay cho cả type pattern của một component khi chương trình không cần kiểm tra hoặc sử dụng component đó:
+In a record pattern, `_` can replace the entire type pattern of a component when the program does not need to check or use that component:
 
 ```java
 record Point(int x, int y) { }
@@ -283,9 +283,9 @@ static boolean isPoint(Object value) {
 }
 ```
 
-Hai component của `Point` vẫn được lấy ra để kiểm tra record pattern, nhưng không có pattern variable nào được tạo ra. Unnamed pattern này khớp với component tương ứng, kể cả khi component có giá trị `null`.
+Both components of `Point` are still extracted to match the record pattern, yet no pattern variables are created. This unnamed pattern matches the corresponding component even when that component has the value `null`.
 
-Nếu muốn kiểm tra kiểu component nhưng không cần dùng giá trị, có thể giữ type pattern và bỏ tên:
+If you want to check the component's type without needing to use its value, keep the type pattern and omit the name:
 
 ```java
 record ColoredPoint(Point point, String color) { }
@@ -295,29 +295,29 @@ static boolean hasTextColor(Object value) {
 }
 ```
 
-Ở ví dụ này, component thứ nhất được bỏ qua hoàn toàn; component thứ hai phải khớp với `String`, nhưng giá trị chuỗi không được giữ lại dưới tên nào.
+In this example, the first component is ignored completely; the second component must match `String`, while the string value is not kept under any name.
 
-Không thể dùng một unnamed pattern trần làm top-level pattern:
+You cannot use a bare unnamed pattern as a top-level pattern:
 
 ```java
-if (value instanceof _) { // Lỗi biên dịch
+if (value instanceof _) { // Compile error
     // ...
 }
 ```
 
-Ký hiệu `_` đứng một mình chỉ được dùng làm unnamed pattern trong danh sách component của record pattern. Với top-level type pattern, phải ghi kiểu, ví dụ `value instanceof String _`.
+Standalone `_` can only be used as an unnamed pattern in the component list of a record pattern. For a top-level type pattern, you must write the type, such as `value instanceof String _`.
 
-## 6. Những điểm cần nhớ khi áp dụng
+## 6. Key Points to Remember When Applying
 
-- Dùng `_` khi giá trị thực sự không cần được tham chiếu. Nếu cần log, kiểm tra, trả về hoặc truyền giá trị đi nơi khác, hãy đặt tên có ý nghĩa.
-- Khai báo không tên vẫn đánh giá initializer. Các ngoại lệ, tác dụng phụ và quy tắc đóng resource vẫn hoạt động bình thường.
-- Nhiều khai báo `_` có thể cùng tồn tại trong một block, lambda parameter list hoặc resource specification vì chúng không tạo identifier.
-- Biến không tên không thể được đọc hoặc gán lại bằng `_`. Từ khóa này chỉ hợp lệ ở các vị trí khai báo hoặc pattern mà ngôn ngữ cho phép.
-- Biến không tên trong block và basic `for` phải có initializer. Enhanced `for`, `catch`, lambda và pattern được khởi tạo theo cơ chế riêng của cấu trúc tương ứng.
-- Phân biệt `String _` với `_` trong record pattern: dạng thứ nhất vẫn kiểm tra kiểu; dạng thứ hai bỏ qua component mà không tạo pattern variable.
-- JEP 456 là tính năng chính thức từ Java 22. Không cần `--enable-preview` khi biên dịch chương trình Java 22 trở lên sử dụng các quy tắc này.
+- Use `_` when the value genuinely does not need to be referenced. If you need to log, inspect, return, or pass the value elsewhere, give it a meaningful name.
+- Unnamed declarations still evaluate their initializer. Exceptions, side effects, and resource-closing rules still operate normally.
+- Multiple `_` declarations can coexist in a block, lambda parameter list, or resource specification because they create no identifier.
+- Unnamed variables cannot be read or reassigned via `_`. This keyword is only valid in declaration or pattern positions permitted by the language.
+- Unnamed variables in blocks and basic `for` loops must have an initializer. Enhanced `for`, `catch`, lambdas, and patterns are initialized via their respective constructs' mechanisms.
+- Distinguish `String _` from `_` in record patterns: the first still checks the type; the second ignores the component without creating a pattern variable.
+- JEP 456 is an official feature since Java 22. `--enable-preview` is not required when compiling Java 22 or newer programs using these rules.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Oracle Java SE 27 — Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/27/language/unnamed-variables-patterns.html)

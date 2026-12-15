@@ -1,21 +1,21 @@
-# Arrays.parallelSetAll và giới hạn tác dụng phụ (Java 8)
+# Arrays.parallelSetAll and Side-Effect Limits (Java 8)
 
-`Arrays.parallelSetAll` là một phương thức của `java.util.Arrays`, có từ Java 8 và **vẫn được hỗ trợ trong Java hiện đại**. Nó gán giá trị cho **từng vị trí trong một mảng có sẵn**, dùng hàm `generator(index)` để tính phần tử tương ứng. Khác với vòng `for` thông thường hay `Arrays.setAll` chạy tuần tự, `Arrays.parallelSetAll` **cho phép nhiều chỉ số được xử lý song song**.
+`Arrays.parallelSetAll` is a method in `java.util.Arrays`, available since Java 8 and **still supported in modern Java**. It assigns values to **each position in an existing array**, using a `generator(index)` function to compute the corresponding element. Unlike a regular `for` loop or sequential `Arrays.setAll`, `Arrays.parallelSetAll` **allows multiple indices to be processed in parallel**.
 
-Cách dùng an toàn nhất là để generator trở thành một hàm **xác định, không có tác dụng phụ không được kiểm soát**, chỉ phụ thuộc vào chỉ số và dữ liệu đọc **ổn định**. Một generator đọc những vị trí đang bị cập nhật, tăng một bộ đếm dùng để định giá trị, thêm vào `ArrayList` chung hoặc ghi database theo thứ tự sẽ khiến kết quả phụ thuộc lịch thực thi, tạo data race, mất dữ liệu hoặc làm hiệu năng kém đi.
+The safest way to use it is to make the generator a **deterministic function with no uncontrolled side effects**, depending only on the index and **stable** read-only data. A generator that reads positions currently being updated, increments a counter to determine values, appends to a shared `ArrayList`, or writes to a database in order will make results depend on execution scheduling, create data races, lose data, or degrade performance.
 
-Bài học tập trung vào **cơ chế hoạt động**, **những side effect được phép và không được phép dựa vào**, **cách viết generator an toàn**, **xử lý exception**, **lựa chọn giữa tuần tự và song song**, và **kiểm thử kết quả độc lập với thứ tự chạy**. Các ví dụ độc lập sử dụng API Java 8, đã kiểm tra biên dịch/chạy ở mức `--release 8`.
+This lesson focuses on **how it works**, **which side effects are allowed and which must not be relied upon**, **how to write safe generators**, **exception handling**, **choosing between sequential and parallel**, and **testing results independently of execution order**. The standalone examples use Java 8 APIs and have been verified to compile and run at `--release 8`.
 
-## 1. Mô hình tư duy: mỗi index quyết định một phần tử
+## 1. Mental Model: Each Index Determines One Element
 
-Giả sử có mảng độ dài 8 và muốn tạo các giá trị bình phương chỉ số:
+Suppose you have an array of length 8 and want to generate squared index values:
 
 ```java
 int[] squares = new int[8];
 Arrays.parallelSetAll(squares, index -> index * index);
 ```
 
-Khi thành công, mảng có giá trị:
+When successful, the array contains:
 
 ```text
 index:     0  1  2  3   4   5   6   7
@@ -23,44 +23,44 @@ generator: 0  1  4  9  16  25  36  49
 result:    0  1  4  9  16  25  36  49
 ```
 
-**Điều được bảo đảm về kết quả** là mỗi vị trí tương ứng với giá trị generator dành cho chỉ số đó, giả sử generator tính đúng, không gây xung đột hoặc exception. **Điều không được bảo đảm** là generator cho index 0 chạy trước index 1, hoặc callback chạy trên một thread cố định. Hai tác vụ có thể hoàn thành theo thứ tự khác, trong khi mảng cuối vẫn đúng.
+**What is guaranteed about the result** is that each position corresponds to the generator value for that index, assuming the generator computes properly without conflicts or exceptions. **What is not guaranteed** is that the generator for index 0 runs before index 1, or that the callback runs on a fixed thread. Two tasks may finish in a different order while the final array remains correct.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-Mảng target:     [ ?, ?, ?, ?, ?, ?, ?, ? ]
+Target array:    [ ?, ?, ?, ?, ?, ?, ?, ? ]
                      │
-        chia các chỉ số 0..length-1
+        split indices 0..length-1
                      │
           ┌──────────┼──────────┐
-        nhóm A      nhóm B      nhóm C
+       group A    group B    group C
           │           │           │
       generator    generator    generator
       (index)      (index)      (index)
           └──────────┼──────────┘
                      │
-       ghi giá trị tại chính array[index]
+       write value at array[index] itself
                      │
-                target hoàn tất
+                target complete
 ```
 
-Sơ đồ **không phải lịch thực thi bắt buộc** của một JDK. Số worker, cách chia index và thứ tự callback là chi tiết triển khai; không viết logic dựa trên các giả định đó.
+This diagram is **not a mandatory execution schedule** of any JDK. Worker count, index partitioning, and callback ordering are implementation details; do not write logic relying on those assumptions.
 
-## 2. Bốn overload được hỗ trợ và kiểu generator
+## 2. Four Supported Overloads and Generator Types
 
-Trong Java 8, `Arrays.parallelSetAll` có bốn overload chính:
+In Java 8, `Arrays.parallelSetAll` has four primary overloads:
 
-| Mảng đích | Kiểu hàm generator | Giá trị trả từ lambda |
+| Target array | Generator function type | Return value from lambda |
 | --- | --- | --- |
-| `T[]` | `IntFunction<? extends T>` | Đối tượng kiểu T hoặc subtype |
+| `T[]` | `IntFunction<? extends T>` | Object of type `T` or subtype |
 | `int[]` | `IntUnaryOperator` | `int` |
 | `long[]` | `IntToLongFunction` | `long` |
 | `double[]` | `IntToDoubleFunction` | `double` |
 
-Chữ ký API:
+API signatures:
 
 ```java
-// Chữ ký API rút gọn, không phải class Java độc lập.
+// Abbreviated API signatures, not a standalone Java class.
 static <T> void parallelSetAll(
     T[] array, IntFunction<? extends T> generator);
 
@@ -74,32 +74,32 @@ static void parallelSetAll(
     double[] array, IntToDoubleFunction generator);
 ```
 
-**Chi tiết dễ nhầm:**
+**Easily confused details:**
 
-- Đối số của **tất cả generator đều là chỉ số kiểu `int`**, không phải giá trị hiện tại của mảng.
-- Phương thức thay đổi **chính mảng truyền vào**, không tạo mảng mới và trả về `void`.
-- Chỉ số hợp lệ chạy từ `0` đến `array.length - 1`. Không có chỉ số cần xử lý nếu độ dài bằng 0.
-- Với `T[]`, generator có thể trả `null` nếu kiểu mảng và nghiệp vụ cho phép. Với `int[]`, `long[]`, `double[]`, phần tử là kiểu nguyên thủy nên không có `null`.
-- Không có overload tương ứng trực tiếp cho `byte[]`, `short[]`, `char[]`, `boolean[]` hoặc `float[]` trong API này. Khi cần xử lý các loại đó, chọn vòng lặp hoặc cách tiếp cận khác phù hợp.
-- Mảng hoặc generator không hợp lệ có thể làm phương thức ném exception; tài liệu `Arrays` quy định `NullPointerException` cho array null (trừ ngoại lệ được nêu) và nêu riêng generator null.
-- Phương thức không tự định nghĩa các phép xử lý như sắp xếp hoặc cộng dồn. Nó chỉ hỏi "giá trị tại index này là gì?".
+- The argument to **all generators is the `int` index**, not the current value in the array.
+- The method mutates **the passed-in array itself**, does not create a new array, and returns `void`.
+- Valid indices run from `0` to `array.length - 1`. There are no indices to process if length is 0.
+- For `T[]`, the generator may return `null` if the array type and business rules allow it. For `int[]`, `long[]`, `double[]`, elements are primitives so `null` does not apply.
+- There are no direct overloads for `byte[]`, `short[]`, `char[]`, `boolean[]`, or `float[]` in this API. When those types need handling, choose a loop or another suitable approach.
+- An invalid array or generator can cause the method to throw an exception; `Arrays` documentation specifies `NullPointerException` for a null array (unless stated otherwise) and separately notes a null generator.
+- The method does not define operations like sorting or accumulation. It only asks "what is the value at this index?".
 
-### Phân biệt chỉ số và phần tử
+### Distinguishing Index and Element
 
 ```java
 int[] numbers = {100, 200, 300};
 Arrays.parallelSetAll(numbers, i -> i + 10);
-// Kết quả: [10, 11, 12], KHÔNG phải [110, 210, 310].
+// Result: [10, 11, 12], NOT [110, 210, 310].
 ```
 
-Trong lời gọi trên, `i` là **0, 1, 2**, không phải **100, 200, 300**. Nếu muốn biến đổi dựa trên giá trị cũ, cần chủ động bảo toàn nguồn trước khi ghi, như ví dụ ở phần sau.
+In the call above, `i` is **0, 1, 2**, not **100, 200, 300**. If you want to transform based on old values, you must actively preserve the source before writing, as shown in a later example.
 
-## 3. So sánh Arrays.setAll với Arrays.parallelSetAll
+## 3. Comparing Arrays.setAll with Arrays.parallelSetAll
 
-Java 8 cung cấp cặp API tương đương về ý nghĩa **tính giá trị theo chỉ số**:
+Java 8 provides a pair of APIs equivalent in **computing values by index**:
 
 ```java
-// Hai mảng khác nhau, cùng generator thuần.
+// Two separate arrays, same pure generator.
 int[] a = new int[8];
 int[] b = new int[8];
 
@@ -107,23 +107,23 @@ Arrays.setAll(a, i -> i * i);
 Arrays.parallelSetAll(b, i -> i * i);
 ```
 
-Khi thành công và generator xác định, cả `a` và `b` có cùng nội dung. Khác biệt chính là cách thực thi.
+Upon success with a deterministic generator, both `a` and `b` hold identical contents. The main difference is execution strategy.
 
-| Khía cạnh | `Arrays.setAll` | `Arrays.parallelSetAll` |
+| Aspect | `Arrays.setAll` | `Arrays.parallelSetAll` |
 | --- | --- | --- |
-| Cách xử lý | Tuần tự theo chỉ số | Có thể thực hiện nhiều index song song |
-| Thứ tự gọi generator | Đọc theo tiến trình tuần tự | Không được dựa vào thứ tự cụ thể |
-| Generator có side effect phụ thuộc thứ tự | Dù có thể quan sát được, vẫn khó bảo trì | **Không an toàn** nếu dựa vào thứ tự |
-| Dữ liệu nhỏ/tính toán nhẹ | Thường đơn giản, ít overhead | Có thể chậm hơn vì chi phí phối hợp |
-| Tính toán nặng, độc lập theo index | Không khai thác parallel ở bước này | Có thể có lợi, phải benchmark |
-| Đầu ra | Ghi vào mảng đã truyền | Ghi vào mảng đã truyền |
-| Khi generator lỗi | Mảng có thể cập nhật một phần | Mảng ở trạng thái không xác định theo hợp đồng |
+| Processing model | Sequential by index | Can process multiple indices in parallel |
+| Generator call order | Follows sequential progression | Must not rely on a specific order |
+| Order-dependent side-effect generator | Even if observable, hard to maintain | **Unsafe** if relying on order |
+| Small data / light computation | Usually simple, low overhead | May be slower due to coordination cost |
+| Heavy, index-independent computation | Does not exploit parallelism here | May be beneficial, must benchmark |
+| Output | Writes into the passed array | Writes into the passed array |
+| On generator error | Array may be partially updated | Array is in an indeterminate state per contract |
 
-**Không nên chỉ đổi `setAll` thành `parallelSetAll` mà giữ nguyên một generator có mutable state.** Một hàm hoạt động đúng khi chạy tuần tự có thể không còn đúng khi nhiều callback chạy đồng thời.
+**Do not simply swap `setAll` to `parallelSetAll` while keeping a generator with mutable state.** A function that works sequentially may break when multiple callbacks run concurrently.
 
-## 4. Ví dụ chạy được: int, long, double và Object[]
+## 4. Runnable Example: int, long, double, and Object[]
 
-Tệp **`ParallelSetAllBasicsDemo.java`** tạo các giá trị chỉ từ chỉ số. Nó đối chiếu setAll/parallelSetAll bằng `Arrays.equals`, kiểm tra bốn kiểu mảng và cả mảng độ dài 0.
+The file **`ParallelSetAllBasicsDemo.java`** generates values purely from indices. It compares `setAll`/`parallelSetAll` via `Arrays.equals`, checks all four array types, and tests a zero-length array.
 
 ```java
 import java.util.*;
@@ -180,21 +180,21 @@ public class ParallelSetAllBasicsDemo {
 }
 ```
 
-Chạy với JDK 8 trở lên:
+Run with JDK 8 or higher:
 
 ```bash
 javac -encoding UTF-8 ParallelSetAllBasicsDemo.java
 java ParallelSetAllBasicsDemo
 ```
 
-Hoặc khi dùng JDK mới nhưng muốn kiểm tra chỉ dùng API của Java 8:
+Or when using a newer JDK and verifying Java 8 API compatibility:
 
 ```bash
 javac --release 8 -encoding UTF-8 ParallelSetAllBasicsDemo.java
 java ParallelSetAllBasicsDemo
 ```
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 sequential=[0, 1, 4, 9, 16, 25, 36, 49]
@@ -206,43 +206,43 @@ emptyCalls=0
 PASS
 ```
 
-### Đọc kết quả
+### Reading the Results
 
-1. Bình phương index cho hai mảng `int[]` bằng nhau. Không có lý do kết quả phụ thuộc vào cách chia tác vụ vì biểu thức `index * index` chỉ dùng index.
-2. Với mảng `long[]`, số `1_000_000_000L` là long literal; tích được tính trong miền `long`. Không dùng phép nhân `int` rồi mới ép sang long khi giá trị có thể tràn.
-3. Với `double[]`, các giá trị 0.0, 0.25, 0.5, 0.75 có biểu diễn nhị phân chính xác ở ví dụ, nên in ổn định.
-4. Với `String[]`, việc trả null ở index lẻ là **kết quả được cho phép**, nhưng ứng dụng thực tế cần xác định có muốn cho null đi vào downstream hay không.
-5. Với mảng độ dài 0, không có index để xử lý; generator không được gọi. Bộ đếm trong ví dụ chỉ phục vụ **kiểm thử**, không phải đề nghị dùng shared counter để tính kết quả mảng.
+1. Squaring the index produces equal `int[]` arrays. There is no reason the result should depend on task splitting because `index * index` uses only the index.
+2. For `long[]`, `1_000_000_000L` is a `long` literal; the product is computed in `long` arithmetic. Do not multiply in `int` and then cast to `long` when values can overflow.
+3. For `double[]`, values `0.0, 0.25, 0.5, 0.75` have exact binary representations in this example, so printing is stable.
+4. For `String[]`, returning `null` at odd indices is a **permitted result**, though a real application must decide whether downstream code accepts nulls.
+5. For a length-0 array, there are no indices to process; the generator is never called. The counter in the example serves only for **testing**, not as a recommendation to use a shared counter for array values.
 
-## 5. "Giới hạn tác dụng phụ" nghĩa là gì?
+## 5. What Does "Limiting Side Effects" Mean?
 
-Phương thức `Arrays.parallelSetAll` tự nó **phải ghi mảng đích** — đó là side effect chủ đích. Cảnh báo về side effect tập trung vào **hàm generator**.
+The `Arrays.parallelSetAll` method itself **must write to the target array** — that is its intended side effect. Side-effect warnings focus on the **generator function**.
 
-Một generator lý tưởng:
+An ideal generator:
 
-- Nhận chỉ số `index` và tính giá trị cần đặt ở vị trí đó.
-- Chỉ đọc những dữ liệu **không thay đổi trong suốt lời gọi**.
-- Không ghi sang index khác, không thay đổi mảng nguồn đang được các callback khác đọc.
-- Không cập nhật collection mutable chia sẻ hoặc biến đếm để quyết định giá trị.
-- Không phụ thuộc vào thứ tự callback, thread chạy hoặc thời điểm các callback hoàn thành.
-- Không làm I/O hoặc side effect bên ngoài không được thiết kế cho việc gọi song song.
-- Dễ kiểm tra bằng một hàm tham chiếu: `expected[i] = f(i)`.
+- Receives `index` and computes the value to store at that position.
+- Reads only data that **does not change during the call**.
+- Does not write to other indices and does not mutate a source array being read by other callbacks.
+- Does not update shared mutable collections or counters to decide values.
+- Does not depend on callback order, executing thread, or callback completion timing.
+- Does not perform I/O or external side effects not designed for parallel invocation.
+- Is easy to verify against a reference function: `expected[i] = f(i)`.
 
-Ta có thể gọi đây là tính **stateless/pure tương đối của generator**. Nó vẫn có thể đọc một bảng cấu hình bất biến, một mảng nguồn chỉ-đọc hoặc các hằng số; không nhất thiết chỉ có phép toán số học. Mục tiêu là việc gọi generator ở index nào trước cũng không làm thay đổi giá trị đúng của các index còn lại.
+We can call this **relative statelessness/purity of the generator**. It can still read an immutable configuration table, a read-only source array, or constants; it does not have to be limited to arithmetic. The goal is that invoking the generator at any index first never alters the correct value of any remaining index.
 
-### Mẫu an toàn
+### Safe Pattern
 
 ```java
-// Trong ngữ cảnh có int[] result và final int multiplier.
+// In a context with int[] result and final int multiplier.
 Arrays.parallelSetAll(result, index -> index * multiplier);
 ```
 
-Ở đây, mỗi index độc lập. Nếu `multiplier` không đổi, kết quả ổn định. Nếu phép nhân có thể tràn int thì cần xác định chính sách số học, ví dụ dùng `Math.multiplyExact` hoặc đổi mảng đích sang `long[]`.
+Here, each index is independent. If `multiplier` is constant, the result is stable. If multiplication can overflow `int`, define an arithmetic policy such as `Math.multiplyExact` or switching the target array to `long[]`.
 
-### Mẫu không an toàn: kết quả phụ thuộc vào counter chung
+### Unsafe Pattern: Result Depending on a Shared Counter
 
 ```java
-// PHẢN VÍ DỤ: không dùng làm logic sinh ID theo vị trí.
+// COUNTER-EXAMPLE: do not use as position-based ID generation logic.
 AtomicInteger next = new AtomicInteger();
 int[] ids = new int[1000];
 
@@ -250,89 +250,89 @@ Arrays.parallelSetAll(
     ids, index -> next.incrementAndGet());
 ```
 
-`AtomicInteger` làm mỗi phép tăng **atomic**, nhưng **không bảo đảm ID 1 được gán index 0, ID 2 vào index 1**. Index nào gọi `incrementAndGet` trước tùy lịch thực thi. Kết quả có thể là một hoán vị của các số được cấp, chứ không có ánh xạ vị trí như mong muốn.
+`AtomicInteger` makes each increment **atomic**, yet **does not guarantee ID 1 goes to index 0 and ID 2 goes to index 1**. Which index calls `incrementAndGet` first depends on execution scheduling. The result can be an arbitrary permutation of issued numbers rather than the desired positional mapping.
 
-Nếu muốn `ids[i] = i + 1`, hãy viết trực tiếp:
+If you want `ids[i] = i + 1`, write it directly:
 
 ```java
 Arrays.parallelSetAll(ids, index -> index + 1);
 ```
 
-**Thread-safe không đồng nghĩa deterministic theo index.** Sử dụng công cụ đồng bộ chỉ giải quyết tính an toàn của một phép cập nhật; nó không cho thứ tự callback cố định.
+**Thread-safe does not mean deterministic by index.** Using synchronization primitives only ensures the safety of an individual update; it does not provide a fixed callback order.
 
-## 6. Không ghi vào ArrayList/HashMap chung trong generator
+## 6. Do Not Write to Shared ArrayList/HashMap Inside the Generator
 
-Một lỗi rất phổ biến là dùng generator để vừa sinh mảng vừa thu thập "log" hoặc "kết quả phụ" vào một collection:
+A very common mistake is using the generator both to populate the array and to collect a "log" or "side result" in a collection:
 
 ```java
-// PHẢN VÍ DỤ: side effect lên ArrayList chung.
+// COUNTER-EXAMPLE: side effect on a shared ArrayList.
 List<Integer> visited = new ArrayList<>();
 int[] output = new int[10000];
 
 Arrays.parallelSetAll(output, index -> {
-    visited.add(index); // Không thread-safe.
+    visited.add(index); // Not thread-safe.
     return index * 2;
 });
 ```
 
-`ArrayList.add` không an toàn khi nhiều thread cùng gọi trên một instance không được đồng bộ. Hậu quả có thể là thiếu dữ liệu, trạng thái collection không nhất quán hoặc exception; **không có bảo đảm** chỉ vì mọi callback đều ghi phần tử khác nhau trong mảng đích.
+`ArrayList.add` is unsafe when multiple threads call it concurrently on an unsynchronized instance. Consequences include lost elements, inconsistent collection state, or exceptions; **there is no safety guarantee** just because each callback writes to a distinct slot in the target array.
 
-Nếu thay bằng `Collections.synchronizedList(...)` hoặc concurrent collection, có thể tránh một số data race nhưng vẫn phát sinh hai vấn đề:
+Replacing it with `Collections.synchronizedList(...)` or a concurrent collection may avoid some data races, yet still introduces two issues:
 
-1. **Thứ tự insert không phải thứ tự index.** Không được dùng danh sách log để suy ra `0, 1, 2, ...` theo thứ tự.
-2. **Tranh chấp/overhead.** Các callback phải chia sẻ một tài nguyên, giảm lợi ích chia việc.
+1. **Insertion order is not index order.** Do not use the log list to infer `0, 1, 2, ...` in order.
+2. **Contention/overhead.** Callbacks must share a single resource, reducing the benefit of splitting work.
 
-Nếu thật sự cần dữ liệu phụ có quan hệ một-một với index, hãy dùng **mảng phụ** và chỉ ghi `aux[index]` theo quy tắc độc lập, hoặc thiết kế một giai đoạn thu thập riêng sau khi tính toán. Việc thêm side effect vào generator chỉ để tiết kiệm một lượt duyệt có thể làm ứng dụng khó kiểm soát hơn rất nhiều.
+If you genuinely need auxiliary data in a one-to-one relationship with indices, use an **auxiliary array** and write only `aux[index]` independently, or design a separate collection phase after computation. Adding side effects to a generator just to save one pass can make the application far harder to reason about.
 
-### Việc ghi vào những index khác cũng sai về quyền sở hữu
+### Writing to Other Indices Also Violates Ownership
 
-`Arrays.parallelSetAll` đã có trách nhiệm gán `array[index]`. Nếu generator tự viết:
+`Arrays.parallelSetAll` is already responsible for assigning `array[index]`. If the generator writes:
 
 ```java
-// PHẢN VÍ DỤ: không được ghi bừa sang ô của callback khác.
+// COUNTER-EXAMPLE: do not write into another callback's slot.
 Arrays.parallelSetAll(array, i -> {
     if (i + 1 < array.length) {
-        array[i + 1] = 0;  // Callback khác có thể ghi cùng ô.
+        array[i + 1] = 0;  // Another callback may write the same slot.
     }
     return i * 10;
 });
 ```
 
-thì giá trị ở index `i+1` có thể bị hai callback tranh nhau ghi. Mảng cuối **không còn bảo đảm phản ánh generator chỉ số** mà bạn mong muốn.
+then the value at index `i+1` can be raced on by two callbacks. The final array **is no longer guaranteed to reflect the index generator** you intended.
 
-**Hạn chế side effect an toàn:** để API ghi đúng vị trí được giao; generator không chủ động cập nhật target hoặc dữ liệu mutable dùng chung khác.
+**Safe side-effect boundary:** let the API write to the assigned slot; the generator should not actively mutate the target or other shared mutable data.
 
-## 7. Đọc giá trị cũ trong chính mảng đang được ghi là rủi ro lớn
+## 7. Reading Old Values from the Array Being Written Is a Major Risk
 
-Mục tiêu: từ mảng đầu vào `[2, 4, 6, 8, 10]`, muốn tạo mảng mới bằng cách nhân ba giá trị cũ và cộng chỉ số.
+Goal: from input array `[2, 4, 6, 8, 10]`, create a new array by multiplying the old value by three and adding the index.
 
-Cách **không nên** làm:
+How **not** to do it:
 
 ```java
-// PHẢN VÍ DỤ: đọc từ cùng mảng đang bị parallelSetAll thay đổi.
+// COUNTER-EXAMPLE: reading from the same array being modified by parallelSetAll.
 int[] data = {2, 4, 6, 8, 10};
 Arrays.parallelSetAll(
     data, i -> data[i] * 3 + i);
 ```
 
-Với câu lệnh này, lambda đọc `data[i]` trong khi chính lời gọi `parallelSetAll` đang cập nhật mảng đó. Với từng index độc lập, có thể tình cờ ra kết quả mong muốn trong một số triển khai, nhưng thiết kế không đưa ra một **snapshot dữ liệu đầu vào bất biến** và trở nên rất nguy hiểm khi mở rộng công thức sang giá trị ở những index khác hoặc thêm writer khác.
+With this statement, the lambda reads `data[i]` while the `parallelSetAll` call itself is updating that array. For independent per-index lookups, it might happen to produce the expected result in some implementations, yet the design provides no **immutable input snapshot** and becomes very dangerous when extending the formula to values at other indices or adding another writer.
 
-Lỗi rõ ràng hơn khi tính tổng phần tử lân cận:
+The bug becomes obvious when summing adjacent elements:
 
 ```java
-// PHẢN VÍ DỤ: không dùng để tính dựa trên giá trị cũ của hàng xóm.
+// COUNTER-EXAMPLE: do not use to compute from a neighbor's old value.
 int[] data = {1, 2, 3, 4};
 
 Arrays.parallelSetAll(data, i ->
     i == 0 ? data[i] : data[i - 1] + data[i]);
 ```
 
-Nếu callback index 1 đã thay đổi `data[1]` trước khi callback index 2 đọc `data[1]`, index 2 có thể dùng **giá trị mới**; nếu chưa, nó có thể dùng **giá trị cũ**. Các lần chạy có thể tạo kết quả khác nhau. Việc đó khác với phép biến đổi "dựa trên snapshot ban đầu", vốn phải tạo `[1, 3, 5, 7]` cho ví dụ.
+If the callback for index 1 has already updated `data[1]` before the callback for index 2 reads `data[1]`, index 2 may read the **new value**; otherwise, it may read the **old value**. Different runs can produce different results. That differs from an "initial-snapshot transformation", which must produce `[1, 3, 5, 7]` in this example.
 
-### Cách đúng: cố định đầu vào, ghi sang đầu ra riêng
+### The Right Way: Fix the Input, Write to a Separate Output
 
 ```java
-// Mã minh họa: biến source không được thay đổi khi chạy.
+// Illustrative code: source is not modified while running.
 int[] source = {2, 4, 6, 8, 10};
 int[] snapshot = Arrays.copyOf(source, source.length);
 int[] result = new int[source.length];
@@ -341,19 +341,19 @@ Arrays.parallelSetAll(
     result, i -> snapshot[i] * 3 + i);
 ```
 
-Lợi ích:
+Benefits:
 
-- `snapshot` **không bị thay đổi** trong suốt phép tính.
-- Mỗi callback chỉ đọc `snapshot[i]` và trả giá trị của `result[i]`.
-- Các callback không chia sẻ trạng thái ghi ngoài các vị trí đích riêng.
-- `source` được giữ nguyên. Nếu generator thất bại, source không bị biến thành mảng nửa cũ nửa mới.
-- Có thể kiểm tra `result` độc lập với `source` và với phép xử lý tuần tự.
+- `snapshot` **is never modified** during the computation.
+- Each callback reads only `snapshot[i]` and returns the value for `result[i]`.
+- Callbacks share no write state beyond their distinct target positions.
+- `source` is preserved. If the generator fails, `source` is not turned into a half-old, half-new array.
+- `result` can be verified independently against `source` and sequential execution.
 
-Nếu nguồn vốn đã bất biến và không có nơi nào khác sửa nó, không cần tạo bản copy chỉ để chứng minh tính bất biến. Trong ví dụ, copy làm điều kiện ownership rõ ràng. Nếu các đối tượng trong mảng nguồn cũng là mutable, copy mảng tham chiếu là **shallow copy**, không tự khiến các object bên trong bất biến.
+If the source is already immutable and nothing else modifies it, copying just to prove immutability is unnecessary. In the example, copying makes the ownership condition explicit. If objects inside a reference source array are themselves mutable, copying the reference array is a **shallow copy** and does not make inner objects immutable.
 
-## 8. Ví dụ hoàn chỉnh: generator độc lập và kiểm thử mảng lớn
+## 8. Complete Example: Independent Generator and Large-Array Testing
 
-Tệp **`IndependentGeneratorDemo.java`** kết hợp mô hình snapshot với kiểm tra 10.000 index. Nó sử dụng một bộ đếm AtomicInteger **chỉ để xác minh số lần callback trong test**, không dùng bộ đếm đó để tính giá trị mảng.
+The file **`IndependentGeneratorDemo.java`** combines the snapshot pattern with testing 10,000 indices. It uses an `AtomicInteger` counter **solely to verify callback count in the test**, not to compute array values.
 
 ```java
 import java.util.*;
@@ -418,7 +418,7 @@ javac -encoding UTF-8 IndependentGeneratorDemo.java
 java IndependentGeneratorDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 source=[2, 4, 6, 8, 10]
@@ -428,38 +428,38 @@ generatorCalls=10000
 PASS
 ```
 
-Các assertion có ý nghĩa:
+Meaningful assertions:
 
-1. **Đúng giá trị từng index.** `sourceSnapshot[index] * 3 + index` tạo `[6, 13, 20, 27, 34]`, có kết quả xác định.
-2. **Nguồn không bị thay đổi.** `source` vẫn bằng snapshot, nên việc tạo kết quả mới không phá dữ liệu đầu vào.
-3. **Song song tương đương tuần tự.** Hai mảng 10.000 phần tử, một mảng dùng `Arrays.parallelSetAll` và một dùng `Arrays.setAll`, có kết quả bằng nhau với cùng phép tính theo index.
-4. **Số lần gọi có thể xác minh được trong ca thành công.** Bộ đếm dùng AtomicInteger vì các callback có thể chạy đồng thời; không sử dụng một `int calls++` đơn thuần trong callback song song, vì cập nhật không atomic.
-5. **Không kiểm tra thứ tự callback.** Kết quả của array được xác định theo index, không theo index nào được xử lý trước.
+1. **Exact per-index value.** `sourceSnapshot[index] * 3 + index` produces `[6, 13, 20, 27, 34]`, a deterministic result.
+2. **Source untouched.** `source` still equals `sourceSnapshot`, so producing the new result does not corrupt input data.
+3. **Parallel equals sequential.** Two 10,000-element arrays, one using `Arrays.parallelSetAll` and one using `Arrays.setAll`, yield equal contents for the same index calculation.
+4. **Verifiable call count on success.** The counter uses `AtomicInteger` because callbacks can execute concurrently; do not use a plain `int calls++` inside a parallel callback, as updates are non-atomic.
+5. **No assertion on callback order.** Array results are determined by index, not by which index was processed first.
 
-Test này tăng độ tin cậy về **tính đúng đắn**, chứ không chứng minh parallel nhanh hơn. Muốn đo hiệu năng cần thí nghiệm riêng với workload và cỡ mảng đại diện.
+This test increases confidence in **correctness**, not that parallel is faster. Measuring performance requires a dedicated experiment with representative workloads and array sizes.
 
-## 9. Khi generator ném exception, mảng không có tính giao dịch
+## 9. When the Generator Throws an Exception, the Array Is Not Transactional
 
-Một quy tắc trực tiếp từ tài liệu Java SE 8 `Arrays.parallelSetAll`: nếu generator ném exception, phương thức ném ra một **unchecked exception** và mảng được để lại ở **trạng thái không xác định theo hợp đồng**.
+A direct rule from the Java SE 8 `Arrays.parallelSetAll` documentation: if the generator throws an exception, the method throws an **unchecked exception** and the array is left in an **indeterminate state per the contract**.
 
-Điều đó có nghĩa:
+This means:
 
-- Không có rollback tự động về toàn bộ giá trị trước khi gọi.
-- Không có cam kết toàn bộ mảng đã được cập nhật hay chưa.
-- Không nên khẳng định "chỉ các phần tử trước index lỗi được cập nhật": callback không chạy theo thứ tự index cố định.
-- Không có bảo đảm rằng mọi callback khác dừng ngay ở một thời điểm xác định khi một callback thất bại.
-- Không sử dụng mảng đang có thể bị cập nhật một phần như một kết quả thành công.
-- Nếu callback đã ghi dữ liệu ngoài Map/file/database, những side effect đó cũng không tự rollback.
+- There is no automatic rollback to all pre-call values.
+- There is no guarantee whether the entire array was updated or not.
+- Do not claim "only elements before the failing index were updated": callbacks do not execute in a fixed index order.
+- There is no guarantee that all other callbacks stop immediately at a deterministic point when one callback fails.
+- Do not use an array that may be partially updated as a successful result.
+- If a callback wrote external data to a Map, file, or database, those side effects are not automatically rolled back either.
 
-Bởi vậy, quy tắc an toàn khi generator có thể thất bại là **không xuất bản mảng mới cho người dùng trước khi phép tính hoàn tất thành công**. Nếu cần giữ nguyên mảng cũ, tạo mảng đích khác, chạy parallelSetAll trên mảng mới, rồi chỉ thay tham chiếu sau khi không còn exception.
+Therefore, the safe rule when a generator can fail is **not to publish the new array to consumers before computation completes successfully**. If the old array must remain intact, create a separate target array, run `parallelSetAll` on the new array, and swap the reference only after no exceptions occur.
 
-### Không viết test dựa trên "chắc đã cập nhật x phần tử"
+### Do Not Write Tests Assuming "x Elements Must Have Updated"
 
-Giả sử bạn cố ý ném exception ở index 3. Mã test có thể **xác minh rằng có exception**, nhưng không được dựa vào nội dung cụ thể của mảng sau lỗi để suy ra tiến độ chung. Đừng in mảng sau exception và coi stdout là contract giữa các JVM.
+Suppose you intentionally throw an exception at index 3. Test code can **verify that an exception is thrown**, but must not rely on specific array contents after failure to infer overall progress. Do not print the array after an exception and treat stdout as a cross-JVM contract.
 
-## 10. Ví dụ hoàn chỉnh: exception và generator null
+## 10. Complete Example: Exceptions and Null Generator
 
-Tệp **`ParallelSetAllFailureDemo.java`** minh họa cách kiểm thử exception **mà không suy đoán trạng thái mảng khi thất bại**.
+The file **`ParallelSetAllFailureDemo.java`** illustrates testing exceptions **without assuming array state upon failure**.
 
 ```java
 import java.util.*;
@@ -487,8 +487,8 @@ public class ParallelSetAllFailureDemo {
             throw new AssertionError("generator must fail");
         }
 
-        // Không kiểm tra các phần tử values sau lỗi:
-        // Nội dung mảng không có bảo đảm theo hợp đồng.
+        // Do not inspect values elements after failure:
+        // array contents have no contract guarantee.
 
         boolean nullGeneratorCaught = false;
         try {
@@ -516,7 +516,7 @@ javac -encoding UTF-8 ParallelSetAllFailureDemo.java
 java ParallelSetAllFailureDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 errorCaught=true
@@ -525,161 +525,161 @@ nullGeneratorCaught=true
 PASS
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- Với generator ném `IllegalStateException` ở index 3, test chỉ kiểm **phương thức không hoàn tất bình thường**. Việc catch `RuntimeException` phù hợp với điều kiện API có thể truyền một unchecked exception; không áp đặt giả định không cần thiết rằng wrapper/thông điệp exception phải giống nhau ở mọi cách thực thi.
-- Test **không** kiểm `values[0]`, `values[3]` hay những index khác sau lỗi, vì hợp đồng không cho phép tin rằng mảng có một trạng thái hoàn chỉnh nhất định.
-- Truyền generator null được kiểm bằng cách ép kiểu rõ sang `IntUnaryOperator`, tránh hiểu nhầm overload. Java SE 8 quy định generator null dẫn tới `NullPointerException`.
-- Hai ca exception độc lập nhau; chúng không có tác động giao dịch nào lên hệ thống bên ngoài.
+- With a generator throwing `IllegalStateException` at index 3, the test checks only **that the method did not complete normally**. Catching `RuntimeException` aligns with the API propagating an unchecked exception; avoid unnecessary assumptions that exception wrappers or messages are identical across implementations.
+- The test **does not** check `values[0]`, `values[3]`, or other indices after failure, because the contract does not permit assuming a specific completion state for the array.
+- Passing a null generator is tested by explicitly casting to `IntUnaryOperator`, avoiding overload ambiguity. Java SE 8 specifies that a null generator results in `NullPointerException`.
+- The two exception cases are independent; neither has transactional effects on external systems.
 
-Nếu ứng dụng cần bảo đảm **"thất bại thì mảng cũ giữ nguyên"**, giải pháp là giữ mảng cũ riêng, không sửa trực tiếp nó trong lời gọi có thể thất bại:
+If the application must guarantee **"on failure, the old array remains intact"**, the solution is to keep the old array separate and avoid modifying it directly in a call that can fail:
 
 ```java
-// Mã minh họa: oldData là int[] do ứng dụng đang dùng.
+// Illustrative code: oldData is an int[] currently in use by the application.
 int[] candidate = new int[oldData.length];
 Arrays.parallelSetAll(candidate, i -> safeCompute(i));
-// Chỉ publish candidate nếu phương thức hoàn tất thành công.
-// oldData được giữ nguyên.
+// Publish candidate only if the method completes successfully.
+// oldData remains intact.
 ```
 
-Phương thức `safeCompute` vẫn phải tuân thủ điều kiện về shared state và side effect. Nếu nó ghi database rồi exception, thay mảng đích cũng **không thể rollback database**.
+The `safeCompute` method must still obey rules on shared state and side effects. If it writes to a database and then throws, replacing the target array **cannot roll back the database**.
 
-## 11. Side effect kiểu logging, I/O và gọi dịch vụ
+## 11. Side Effects Like Logging, I/O, and Service Calls
 
-Giả sử mỗi generator cần gọi một HTTP API, ghi một hàng database hoặc in một dòng log:
+Suppose each generator needs to call an HTTP API, write a database row, or print a log line:
 
 ```java
-// PHẢN VÍ DỤ: hành động bên ngoài phụ thuộc lịch chạy.
-// Chỉ minh họa rủi ro, không phải chương trình độc lập.
+// COUNTER-EXAMPLE: schedule-dependent external actions.
+// Illustrates risk only, not a standalone program.
 Arrays.parallelSetAll(data, i -> {
-    remoteService.update(i);    // side effect bên ngoài
+    remoteService.update(i);    // external side effect
     return calculate(i);
 });
 ```
 
-Các vấn đề có thể xảy ra:
+Potential issues:
 
-- Lời gọi bên ngoài diễn ra **đồng thời và không theo thứ tự index**.
-- Service có thể bị giới hạn tốc độ, connection pool cạn, timeout hoặc rate-limit.
-- Nếu một callback thất bại, những side effect khác có thể đã hoàn thành; API không bảo đảm rollback.
-- Ghi log có thể xuất hiện ngoài thứ tự, khiến người đọc tưởng thứ tự xử lý dữ liệu bị hỏng.
-- Việc khóa tuần tự trong generator để "ép đúng thứ tự" thường phá hủy lợi ích parallel và có thể gây deadlock nếu có nhiều khóa.
+- External calls execute **concurrently and out of index order**.
+- Services can be rate-limited, exhaust connection pools, or time out.
+- If one callback fails, other side effects may already have completed; the API provides no rollback.
+- Logs may appear out of order, misleading readers into thinking data processing order broke.
+- Serializing with a lock inside the generator to "force order" usually destroys parallel benefits and risks deadlock if multiple locks exist.
 
-Nếu công việc là **I/O hoặc nghiệp vụ có side effect**, dùng một phương án được thiết kế riêng: giới hạn concurrency, quản lý timeout/retry, idempotency, thứ tự và bù trừ. `parallelSetAll` thích hợp nhất cho **phép tính mỗi index độc lập**, không phải bộ điều phối hàng nghìn hoạt động bên ngoài.
+If the work involves **I/O or business operations with side effects**, use a purpose-built pipeline: concurrency limits, timeout/retry management, idempotency, ordering, and compensation. `parallelSetAll` is best suited for **independent per-index computations**, not orchestrating thousands of external actions.
 
-### Có được ghi log trong lúc debug không?
+### Can We Log While Debugging?
 
-Có thể in log **để quan sát**, nhưng không được viết test mong thấy các dòng log theo thứ tự `0,1,2,...`. Nên đính kèm index trong thông điệp để truy dấu. Nếu log ảnh hưởng lớn đến chi phí, tách nó khỏi phần benchmark vì overhead I/O có thể lấn át lợi ích parallel.
+You can print logs **for observation**, but never write tests expecting log lines in `0,1,2,...` order. Include the index in messages for tracing. If logging adds major overhead, remove it from benchmarks because I/O overhead can drown out parallel gains.
 
-### Có được dùng AtomicInteger trong generator không?
+### Can We Use AtomicInteger Inside a Generator?
 
-Có thể dùng một bộ đếm atomic cho **instrumentation** giống ví dụ mục 8, nhưng không lấy giá trị trả về của counter làm kết quả đòi hỏi thứ tự vị trí. Atomicity không cấp guarantee về lịch chạy. Ngoài ra, contention trên một counter chung cũng có thể khiến throughput kém đi.
+An atomic counter can be used for **instrumentation** like in section 8, yet never use the counter's returned value as a result requiring positional order. Atomicity provides no scheduling guarantees. Furthermore, contention on a shared counter can degrade throughput.
 
-## 12. Chọn kiểu số và xử lý tràn
+## 12. Choosing Numeric Types and Handling Overflow
 
-Dù chỉ số luôn là `int`, kiểu kết quả tùy overload. Hãy lưu ý:
+Although the index is always `int`, the result type depends on the overload. Keep in mind:
 
 ```java
-// Với int[]: phép nhân được tính trong miền int, có thể tràn.
+// For int[]: multiplication runs in int arithmetic, can overflow.
 Arrays.parallelSetAll(intValues, i -> i * i);
 
-// Với long[]: ép/chọn kiểu long trước khi nhân.
+// For long[]: cast/promote to long before multiplying.
 Arrays.parallelSetAll(longValues, i -> (long) i * i);
 ```
 
-Nếu `i` đủ lớn, `i*i` trên `int` có thể tràn trước khi gán; việc chỉ dùng `long[]` làm đích nhưng vẫn viết biểu thức `i * i` có thể khiến phép toán tràn ở int trước khi chuyển sang long. Chọn kiểu hoặc dùng `Math.multiplyExact` phù hợp, và xác định hành vi exception theo nghiệp vụ.
+If `i` is large enough, `i*i` in `int` can overflow before assignment; merely using `long[]` as the target while keeping the expression `i * i` can still overflow in `int` before conversion to `long`. Choose the type or `Math.multiplyExact` appropriately, and define exception behavior according to business rules.
 
-Với `double[]`, mỗi index có thể được tính độc lập nhưng kết quả vẫn tuân theo quy tắc dấu phẩy động IEEE 754, gồm làm tròn và các giá trị đặc biệt như NaN/Infinity. Nếu cần tính chính xác tiền tệ, mảng `double[]` không tự bảo đảm độ chính xác nghiệp vụ; cân nhắc `BigDecimal` trong một mảng object hoặc biểu diễn đơn vị nhỏ nhất bằng số nguyên phù hợp.
+For `double[]`, each index can be computed independently, yet results follow IEEE 754 floating-point rules, including rounding and special values like `NaN`/`Infinity`. If exact monetary decimal arithmetic is needed, `double[]` does not guarantee business precision; consider `BigDecimal` in an object array or integer representation in the smallest unit.
 
-Một ví dụ có generator trả null cho `String[]` là hợp lệ về kiểu, nhưng cần kiểm tra downstream có chấp nhận null hay không. Với các mảng object, việc tạo object mới cho từng index có thể phát sinh nhiều allocation và áp lực garbage collector.
+An example where a generator returns `null` for `String[]` is type-valid, yet verify whether downstream consumers tolerate nulls. For object arrays, creating a new object per index can cause heavy allocation and garbage collector pressure.
 
-## 13. Khi nào parallelSetAll có thể nhanh hơn setAll?
+## 13. When Can parallelSetAll Be Faster Than setAll?
 
-**Không có bảo đảm `parallelSetAll` luôn nhanh hơn.** Song song có chi phí chia việc, lập lịch và phối hợp. Lợi ích phụ thuộc vào lượng công việc **trong mỗi index**.
+**There is no guarantee `parallelSetAll` is always faster.** Parallelism incurs work-splitting, scheduling, and coordination costs. Any benefit depends on the amount of work **per index**.
 
-Các câu hỏi thực dụng:
+Practical questions:
 
-1. **Mảng có đủ lớn không?** Với vài phần tử hoặc generator chỉ trả `i`, vòng `for` hoặc `Arrays.setAll` thường dễ hiểu hơn và có thể nhanh hơn.
-2. **Phép tính mỗi index có đủ tốn CPU không?** Ví dụ một phép mô phỏng toán học thuần, độc lập theo index có thể khai thác nhiều lõi tốt hơn phép `i * 2` rất rẻ.
-3. **Có phụ thuộc giữa các index không?** Nếu index i cần kết quả đã ghi ở i-1, bạn đang gặp một bài toán có phụ thuộc và không thể tự động song song bằng generator độc lập.
-4. **Có ghi/chia sẻ trạng thái ở bên ngoài không?** Lock, counter tranh chấp và I/O có thể xóa hết lợi ích parallel.
-5. **Có dùng nhiều bộ nhớ không?** Object allocations, cache locality, memory bandwidth và garbage collection có thể trở thành nút thắt.
-6. **Ứng dụng đã có nhiều công việc concurrent khác chưa?** Thêm phép parallel có thể cạnh tranh CPU hoặc bộ nhớ với các tác vụ khác.
-7. **Có thể đo đầu ra đúng và thời gian ổn định không?** Benchmark phải xác minh kết quả trước rồi mới so thời gian.
+1. **Is the array large enough?** For a few elements or a generator returning just `i`, a `for` loop or `Arrays.setAll` is usually easier to understand and may be faster.
+2. **Is the per-index calculation CPU-intensive enough?** For instance, a pure, index-independent mathematical simulation can utilize multiple cores better than a trivial `i * 2`.
+3. **Are there cross-index dependencies?** If index `i` needs the value written at `i-1`, you have a sequential dependency problem and cannot parallelize it via an independent generator.
+4. **Is external state written or shared?** Locks, contended counters, and I/O can wipe out parallel gains.
+5. **Is memory usage heavy?** Object allocations, cache locality, memory bandwidth, and garbage collection can become bottlenecks.
+6. **Is the application already running lots of concurrent work?** Adding parallel tasks can compete for CPU or memory with other operations.
+7. **Can you measure both correct output and stable timing?** Benchmarks must verify output correctness before comparing speeds.
 
-Không khẳng định số thread, ngưỡng kích thước hay chiến lược chia index là cố định giữa các JDK. Nếu cần mô hình tính toán với executor riêng, chính sách thread pool riêng hoặc giới hạn số tác vụ chính xác, hãy thiết kế với các công cụ concurrency phù hợp thay vì giả định `parallelSetAll` cung cấp toàn bộ cấu hình đó.
+Do not claim that thread counts, size thresholds, or index-splitting strategies are fixed across JDKs. If a computation model needs a dedicated executor, custom thread pool policy, or exact task limits, design it with suitable concurrency tools instead of assuming `parallelSetAll` exposes all those controls.
 
-## 14. Thiết kế benchmark có ý nghĩa
+## 14. Designing Meaningful Benchmarks
 
-Một microbenchmark có ích nên:
+A useful microbenchmark should:
 
-- Chạy cả `Arrays.setAll` và `Arrays.parallelSetAll` với **cùng generator** xác định và cùng dữ liệu.
-- Có nhiều kích thước, từ nhỏ đến lớn; phép đo trên 8 phần tử không đại diện cho 10 triệu phần tử.
-- Có nhiều độ nặng CPU của generator: cực nhẹ, trung bình, tốn CPU nhưng không có I/O.
-- Tạo/chuẩn bị mảng mục tiêu tương đương cho hai phương án; quyết định có tính chi phí cấp phát mảng vào phép đo hay không.
-- Kiểm tra kết quả bằng `Arrays.equals` hoặc oracle theo index. Một phép chạy nhanh nhưng cho mảng sai không phải tối ưu.
-- Warm up JVM, chạy nhiều lượt/fork, quan sát GC và contention. Với microbenchmark Java nghiêm túc, có thể dùng **JMH** thay vì một lần `System.nanoTime()`.
-- Không ghi `System.out.println` ở mỗi callback khi đo; I/O làm thay đổi workload và lịch chạy.
-- Xem xét tác động lên latency/throughput của ứng dụng toàn cục, không chỉ một phép cập nhật mảng.
+- Run both `Arrays.setAll` and `Arrays.parallelSetAll` with the **same deterministic generator** and same data.
+- Cover multiple sizes, from small to large; measuring 8 elements does not represent 10 million elements.
+- Test varying generator CPU weights: ultra-light, moderate, CPU-heavy without I/O.
+- Prepare equivalent target arrays for both approaches; decide explicitly whether array allocation cost is included in the measurement.
+- Verify output with `Arrays.equals` or an index oracle. A fast run producing the wrong array is not an optimization.
+- Warm up the JVM, run multiple iterations/forks, and watch GC and contention. For serious Java microbenchmarks, use **JMH** instead of a single `System.nanoTime()`.
+- Do not call `System.out.println` inside every callback while measuring; I/O alters workload and scheduling.
+- Consider impact on overall application latency/throughput, not just one isolated array update.
 
-Kết quả benchmark **phụ thuộc môi trường**: JDK, phần cứng, số lõi, dữ liệu, bộ nhớ, các ứng dụng cùng chạy. Bài này không tuyên bố `parallelSetAll` nhanh hơn một con số cố định.
+Benchmark results **depend on the environment**: JDK, hardware, core count, data, memory, and co-running applications. This lesson does not claim `parallelSetAll` is faster by any fixed multiplier.
 
-## 15. Phân biệt parallelSetAll với parallelSort và parallelPrefix
+## 15. Distinguishing parallelSetAll from parallelSort and parallelPrefix
 
-Các phương thức của `Arrays` có chữ `parallel` không phục vụ cùng mục đích:
+`Arrays` methods containing `parallel` do not serve the same purpose:
 
-| API | Tác dụng | Hàm đầu vào |
+| API | Effect | Input function |
 | --- | --- | --- |
-| `Arrays.parallelSetAll(array, generator)` | **Gán từng vị trí theo chỉ số**, có thể song song | Hàm `index → value` |
-| `Arrays.setAll(array, generator)` | Cũng gán từng vị trí theo chỉ số nhưng **tuần tự** | Hàm `index → value` |
-| `Arrays.parallelSort(array)` | **Sắp xếp** các phần tử đã có trong mảng | Comparator hoặc thứ tự tự nhiên tùy overload |
-| `Arrays.parallelPrefix(array, op)` | Tính **prefix tích lũy** theo một phép toán kết hợp | Hàm hai đối số cho việc kết hợp các giá trị |
-| `IntStream.range(0,n).parallel()` | Tạo một luồng index, có thể phối hợp nhiều thao tác khác | Lambda theo Stream operation |
+| `Arrays.parallelSetAll(array, generator)` | **Assigns each slot by index**, possibly in parallel | `index → value` function |
+| `Arrays.setAll(array, generator)` | Also assigns each slot by index, but **sequentially** | `index → value` function |
+| `Arrays.parallelSort(array)` | **Sorts** existing elements in the array | `Comparator` or natural ordering depending on overload |
+| `Arrays.parallelPrefix(array, op)` | Computes **cumulative prefix** using an associative operation | Two-argument function combining values |
+| `IntStream.range(0,n).parallel()` | Creates an index stream, composable with other operations | Lambdas per Stream operation |
 
-**Không dùng `parallelSetAll` để làm phép prefix có phụ thuộc giữa các index.** Nếu bài toán cần tổng tích lũy theo tiền tố, `Arrays.parallelPrefix` có semantics và yêu cầu phép toán riêng; không thay bằng lambda đọc `array[i-1]` đang bị update.
+**Do not use `parallelSetAll` for prefix operations with cross-index dependencies.** If the problem needs cumulative prefix totals, `Arrays.parallelPrefix` has its own semantics and operator requirements; do not replace it with a lambda reading `array[i-1]` while it is being updated.
 
-**Không dùng `parallelSetAll` để sắp xếp.** Giá trị generator chỉ theo index, không có tác dụng tự thu thập và so sánh dữ liệu toàn mảng. Dùng `Arrays.sort` hoặc `Arrays.parallelSort` khi mục tiêu thật là sort.
+**Do not use `parallelSetAll` for sorting.** Generator values depend only on index, not on collecting and comparing whole-array data. Use `Arrays.sort` or `Arrays.parallelSort` when sorting is the actual goal.
 
-Nếu chỉ cần thiết lập một **đoạn con** của mảng, phương thức `parallelSetAll` không có overload nhận `fromIndex/toIndex`. Một cách minh họa tương đương theo chỉ số là:
+If you only need to populate a **subrange** of an array, `parallelSetAll` has no `fromIndex/toIndex` overload. An illustrative index-based equivalent is:
 
 ```java
-// Mã minh họa; start/end được kiểm tra hợp lệ.
+// Illustrative code; start/end are validated.
 IntStream.range(start, end)
     .parallel()
     .forEach(i -> array[i] = generator.applyAsInt(i));
 ```
 
-Điều này **không cấp quyền** để thêm side effect tùy ý: mỗi index vẫn cần được ghi độc lập, dữ liệu đọc ổn định và exception vẫn cần được xử lý. Với các nguồn hoặc ranh giới đặc thù, có thể chọn cách chia công việc khác.
+This **does not grant permission** to add arbitrary side effects: each index still needs independent writes, stable read data, and proper exception handling. For specialized sources or boundaries, other work-splitting approaches may be chosen.
 
-## 16. Kiểm thử cho mảng khởi tạo song song
+## 16. Testing Parallel-Initialized Arrays
 
-Một bộ test tốt không chỉ xem `array.length`. Nó phải đối chiếu giá trị tại từng index, nguồn bất biến và hành vi lỗi.
+A good test suite does not check only `array.length`. It verifies per-index values, source immutability, and error behavior.
 
-| Tình huống | Input | Expected |
+| Scenario | Input | Expected |
 | --- | --- | --- |
-| Mảng rỗng | `new int[0]` | Không có callback, kết quả độ dài 0 |
-| Một phần tử | `new int[1]` | index 0 được sinh đúng |
-| Mảng nhỏ | `new int[8]` | Mỗi `a[i] = f(i)` |
-| Mảng lớn | `new int[10000]` | Bằng kết quả tuần tự/oracle |
-| Chỉ số biên | 0 và `length-1` | Không off-by-one |
-| Kiểu primitive int | `int[]` | Biểu thức trả int hợp lệ, không tràn ngoài ý muốn |
-| Kiểu long | `long[]` | Phép nhân long đúng |
-| Kiểu double | `double[]` | Quy tắc số thực và tolerance thích hợp |
-| Kiểu object | `String[]` | Giá trị/nullable policy đúng |
-| Generator độc lập | Chỉ phụ thuộc index và snapshot | Bằng nhau qua nhiều lần chạy |
-| Nguồn snapshot | Source và target riêng | Source không đổi |
-| Generator ném lỗi | Một index gây exception | Có unchecked exception; **không assert nội dung mảng** |
-| Generator null | Null callback | `NullPointerException` |
-| Mutable shared state | Code anti-pattern | Tránh thiết kế; nếu có, test race/contract riêng |
-| Số lượng callback thành công | Test-only AtomicInteger | Một lần cho mỗi index được xử lý trong ca hoàn tất |
-| Nhiều luồng ghi cùng target từ bên ngoài | Trạng thái chia sẻ ngoài API | Không dùng nếu không có phối hợp riêng |
+| Empty array | `new int[0]` | No callbacks, result length 0 |
+| Single element | `new int[1]` | Index 0 generated properly |
+| Small array | `new int[8]` | Every `a[i] = f(i)` |
+| Large array | `new int[10000]` | Matches sequential/oracle result |
+| Boundary indices | `0` and `length-1` | No off-by-one errors |
+| Primitive `int` | `int[]` | Expression returns valid `int`, no unintended overflow |
+| `long` type | `long[]` | Proper `long` multiplication |
+| `double` type | `double[]` | Floating-point rules and appropriate tolerance |
+| Object type | `String[]` | Proper value/nullability policy |
+| Independent generator | Depends only on index and snapshot | Identical across repeated runs |
+| Source snapshot | Separate source and target | Source unchanged |
+| Throwing generator | One index throws exception | Unchecked exception thrown; **do not assert array contents** |
+| Null generator | Null callback | `NullPointerException` |
+| Mutable shared state | Anti-pattern code | Avoid design; if present, test races/contract explicitly |
+| Successful callback count | Test-only `AtomicInteger` | Once per processed index in completed run |
+| Multiple threads writing same target externally | Shared state outside API | Do not use without explicit coordination |
 
-### Oracle độc lập với thứ tự lịch chạy
+### Schedule-Independent Oracle
 
-Đối với hàm xác định `f(i)`, hãy tạo mảng expected bằng cách chạy tuần tự hoặc tính công thức riêng:
+For a deterministic function `f(i)`, compute the expected array sequentially or via a separate formula:
 
 ```java
-// Mã minh họa, không phải tệp độc lập.
+// Illustrative code, not a standalone file.
 int[] expected = new int[10000];
 int[] actual = new int[10000];
 
@@ -691,44 +691,44 @@ if (!Arrays.equals(expected, actual)) {
 }
 ```
 
-Nếu cả oracle và code đang thử dùng **cùng một hàm sai** (ví dụ tràn số), hai mảng vẫn có thể bằng nhau. Vì thế nên thêm một số **golden cases tính tay** ở input nhỏ cùng test biên. Trong ví dụ mục 8, array `[6,13,20,27,34]` là expected độc lập được viết rõ.
+If both the oracle and code under test use **the same buggy function** (e.g., integer overflow), both arrays can still match. Therefore, include **hand-calculated golden cases** on small inputs plus boundary tests. In section 8's example, `[6,13,20,27,34]` is an explicit independent expectation.
 
-### Đừng kiểm tra thứ tự callback
+### Do Not Test Callback Order
 
-Một test như "callback ở index i phải được gọi sau callback ở index i-1" là kiểm tra sai hợp đồng. Dùng `AtomicInteger` để đếm số lần callback có thể là công cụ chẩn đoán, nhưng không được so sequence giá trị counter với index rồi kết luận JDK lỗi.
+A test asserting "the callback at index `i` must be called after the callback at index `i-1`" tests the wrong contract. Using `AtomicInteger` to count callbacks can be a diagnostic aid, but never compare counter sequence values against indices and conclude the JDK has a bug.
 
-### Đừng dùng mảng có lỗi như kết quả thành công
+### Do Not Use a Failed Array as a Valid Result
 
-Nếu generator ném exception, trạng thái mảng không xác định. Test nên kiểm exception và xử lý lỗi, còn mảng bị ảnh hưởng phải được **loại bỏ, reset hoặc thay thế**, không so các phần tử với một prefix dự kiến.
+If the generator throws an exception, the array state is indeterminate. Tests should verify the exception and error handling, while the affected array must be **discarded, reset, or replaced**, not asserted against an expected prefix.
 
-## 17. Những lỗi phổ biến và cách xử lý
+## 17. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Nghĩ lambda nhận giá trị hiện tại | Công thức sai vì nó thực nhận index | Gọi tham số là `index`, test kết quả tay |
-| Nghĩ parallelSetAll trả mảng mới | Code không biên dịch vì phương thức trả void | Cấp phát mảng, gọi để cập nhật in-place |
-| Đọc phần tử lân cận đang thay đổi | Phụ thuộc lịch thực thi, data race | Đọc snapshot bất biến, ghi target riêng |
-| Viết sang `array[i+1]` từ generator của i | Hai callback tranh nhau cùng index | Chỉ trả giá trị cho index đang xử lý |
-| Gọi `sharedList.add(i)` trong generator | Collection mutable không thread-safe | Thu dữ liệu riêng sau phép tính hoặc dùng cấu trúc an toàn theo hợp đồng |
-| Dùng AtomicInteger để sinh số thứ tự theo index | Atomic nhưng thứ tự gán bất định | Trả `i+1` hoặc một hàm thuần của i |
-| Ghi log rồi assert log có thứ tự tăng dần | Callback không có encounter order được bảo đảm | Gắn index vào log, không test thứ tự |
-| Gọi HTTP/database từ mọi callback | Rate-limit, blocking, side effect không rollback | Dùng pipeline I/O/concurrency được thiết kế riêng |
-| Generator ném lỗi nhưng vẫn dùng mảng đích | Mảng có trạng thái không xác định | Chỉ publish kết quả khi hoàn tất, bỏ/reset mảng lỗi |
-| Dùng `int` để nhân các giá trị lớn rồi gán sang long | Tràn int trước khi gán | Ép/toán hạng long ngay từ đầu |
-| Dùng `parallelSetAll` cho mảng vài phần tử | Overhead có thể lớn hơn việc tính | Ưu tiên `setAll` hoặc vòng `for`, benchmark |
-| Tưởng parallelSetAll giúp sắp xếp | Sai mục đích | Dùng `sort/parallelSort` |
-| Tưởng parallelSetAll dùng để làm prefix sum | Sai ràng buộc phụ thuộc | Dùng `parallelPrefix` với toán tử đúng |
-| Trả null trong Object[] mà downstream không chấp nhận | NPE sau đó | Xác định hợp đồng nullable, kiểm thử |
-| Test chỉ kiểm không ném exception | Giá trị có thể sai nhưng test vẫn qua | So với oracle/golden từng index |
-| Tin vào số thread hoặc thứ tự hiện tại của một JDK | Code phụ thuộc implementation | Không dựa vào lịch chạy; đo hiệu năng riêng |
+| Thinking lambda receives current value | Formula is wrong because it receives index | Name parameter `index`, hand-verify small cases |
+| Thinking `parallelSetAll` returns a new array | Code fails to compile because method returns `void` | Allocate array, call to update in place |
+| Reading mutating neighbor elements | Schedule-dependent results, data race | Read immutable snapshot, write separate target |
+| Writing to `array[i+1]` from `i`'s generator | Two callbacks race on same index | Only return value for the assigned index |
+| Calling `sharedList.add(i)` inside generator | Non-thread-safe mutable collection | Collect separately afterward or use contract-safe structures |
+| Using `AtomicInteger` for index-based sequence | Atomic, yet assignment order is nondeterministic | Return `i+1` or a pure function of `i` |
+| Logging and asserting ascending log order | Callbacks have no guaranteed encounter order | Include index in logs, do not assert order |
+| Making HTTP/DB calls from every callback | Rate-limits, blocking, non-rollbackable side effects | Use a dedicated I/O/concurrency pipeline |
+| Generator throws yet target array still used | Array is in indeterminate state | Publish only upon completion, discard/reset failed array |
+| Using `int` multiplication before assigning to `long` | `int` overflows prior to assignment | Cast/use `long` operands from the start |
+| Using `parallelSetAll` for a few elements | Overhead may exceed computation | Prefer `setAll` or `for` loop, benchmark |
+| Thinking `parallelSetAll` sorts | Wrong purpose | Use `sort`/`parallelSort` |
+| Thinking `parallelSetAll` computes prefix sums | Violates dependency constraints | Use `parallelPrefix` with proper operator |
+| Returning `null` in `Object[]` when downstream forbids it | Later NPE | Define nullability contract, test it |
+| Testing only that no exception was thrown | Values can be wrong while test passes | Compare against per-index oracle/golden cases |
+| Relying on current JDK thread count or order | Implementation-dependent code | Do not rely on scheduling; measure performance separately |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Dựng một bảng bình phương
+### Exercise 1 — Build a Table of Squares
 
-**Đề bài:** dùng `parallelSetAll` tạo mảng 10 phần tử với `a[i] = i*i`. Kiểm tra mảng expected.
+**Prompt:** use `parallelSetAll` to create a 10-element array with `a[i] = i*i`. Verify the expected array.
 
-**Đáp án định hướng:**
+**Guided solution:**
 
 ```java
 int[] a = new int[10];
@@ -736,26 +736,26 @@ Arrays.parallelSetAll(a, i -> i * i);
 // Expected: [0,1,4,9,16,25,36,49,64,81].
 ```
 
-Sự đúng đắn dựa trên việc mỗi index độc lập. Không cần counter hoặc collection ngoài.
+Correctness relies on each index being independent. No counter or external collection is needed.
 
-### Bài 2 — Nâng số lượng dữ liệu mà không tràn int
+### Exercise 2 — Scaling Up Without `int` Overflow
 
-**Đề bài:** muốn lưu bình phương index tới giá trị lớn, kết quả có thể vượt miền int. Chọn mảng và biểu thức nào?
+**Prompt:** store squared indices up to large sizes where results can exceed the `int` range. Which array and expression should you choose?
 
-**Đáp án:**
+**Solution:**
 
 ```java
 long[] squares = new long[n];
 Arrays.parallelSetAll(squares, i -> (long) i * i);
 ```
 
-Không chỉ tạo `long[]` nhưng vẫn viết `i*i` mà không ép kiểu trước phép nhân.
+Do not just allocate `long[]` while writing `i*i` without casting before multiplying.
 
-### Bài 3 — Biến đổi dựa trên dữ liệu cũ
+### Exercise 3 — Transforming Based on Old Data
 
-**Đề bài:** với `[1,2,3,4]`, muốn tạo `b[0]=a[0]` và `b[i]=a[i-1]+a[i]` ở các index tiếp theo. Có được dùng `parallelSetAll(a, i -> a[i-1]+a[i])` không?
+**Prompt:** given `[1,2,3,4]`, produce `b[0]=a[0]` and `b[i]=a[i-1]+a[i]` for subsequent indices. Can you use `parallelSetAll(a, i -> a[i-1]+a[i])`?
 
-**Đáp án:** không, vì callback đọc những phần tử trong mảng đang bị cập nhật. Tạo mảng kết quả riêng:
+**Solution:** no, because the callback reads elements in the array currently being updated. Create a separate result array:
 
 ```java
 int[] source = {1, 2, 3, 4};
@@ -765,66 +765,66 @@ Arrays.parallelSetAll(result, i ->
 // Expected: [1, 3, 5, 7].
 ```
 
-Giữ `source` không thay đổi trong suốt phép tính.
+Keep `source` unmodified throughout the calculation.
 
-### Bài 4 — Vì sao AtomicInteger chưa đủ?
+### Exercise 4 — Why Isn't AtomicInteger Enough?
 
-**Đề bài:** `AtomicInteger counter` được dùng để trả số chạy cho index. Mọi increment là atomic. Có được khẳng định phần tử i sẽ bằng i+1?
+**Prompt:** an `AtomicInteger counter` is used to return running numbers for indices. Every increment is atomic. Can you assert element `i` will equal `i+1`?
 
-**Đáp án:** không. Các callback có thể chạy không theo thứ tự index. Atomic chỉ ngăn mất cập nhật trên counter, không quyết định index nào nhận số nào. Muốn giá trị theo index, dùng `i+1`.
+**Solution:** no. Callbacks can execute out of index order. Atomicity only prevents lost updates on the counter; it does not decide which index gets which number. To compute index-based values, use `i+1`.
 
-### Bài 5 — Cần rollback khi thất bại
+### Exercise 5 — Needing Rollback on Failure
 
-**Đề bài:** cập nhật mảng đang được người dùng tham chiếu, nhưng generator có thể ném exception. Làm sao tránh để người dùng thấy mảng bị ghi dở?
+**Prompt:** updating an array referenced by consumers, yet the generator can throw an exception. How do you prevent consumers from seeing a half-written array?
 
-**Đáp án định hướng:** dựng mảng `candidate` riêng, chạy `parallelSetAll(candidate, generator)`, kiểm tra thành công rồi mới công bố tham chiếu candidate. Cần bảo đảm quy tắc xuất bản và sở hữu dữ liệu đúng theo ngữ cảnh đa luồng, và không coi side effect ngoài mảng là đã rollback.
+**Guided solution:** build a separate `candidate` array, run `parallelSetAll(candidate, generator)`, verify success, and only then publish the `candidate` reference. Ensure proper publication and data-ownership rules for multithreaded contexts, and do not assume external side effects are rolled back.
 
-### Bài 6 — Đánh giá lợi ích parallel
+### Exercise 6 — Evaluating Parallel Benefit
 
-**Đề bài:** mảng có 100 phần tử, mỗi generator chỉ làm `i+1`. Có nên mặc định dùng `parallelSetAll` vì "parallel"?
+**Prompt:** an array has 100 elements, and each generator just computes `i+1`. Should you default to `parallelSetAll` because it says "parallel"?
 
-**Đáp án:** không. Chi phí chia và phối hợp có thể vượt phần tính toán rất nhỏ. Ưu tiên code dễ hiểu, so sánh với `Arrays.setAll` và chỉ dùng parallel khi benchmark đại diện cho thấy lợi ích.
+**Solution:** no. Splitting and coordination costs can outweigh tiny computations. Prefer clear code, compare against `Arrays.setAll`, and only use parallel when representative benchmarks show a benefit.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Generator của `Arrays.parallelSetAll` nhận index hay giá trị hiện tại?**  
-Nhận **index kiểu int**. Nó phải trả giá trị để gán vào đúng vị trí tương ứng.
+**1. Does the `Arrays.parallelSetAll` generator receive the index or the current value?**  
+It receives the **`int` index**. It must return the value to assign into that corresponding position.
 
-**2. `Arrays.parallelSetAll` có trả về mảng mới không?**  
-Không. Nó trả `void` và ghi trực tiếp lên mảng được truyền vào.
+**2. Does `Arrays.parallelSetAll` return a new array?**  
+No. It returns `void` and writes directly into the passed array.
 
-**3. Kết quả của generator thuần có phụ thuộc thứ tự callback không?**  
-Không, nếu mỗi kết quả chỉ phụ thuộc index và dữ liệu đọc ổn định. Giá trị cuối vẫn đúng theo index dù callback được thực hiện theo thứ tự khác.
+**3. Does a pure generator's result depend on callback execution order?**  
+No, if each result depends only on the index and stable read-only data. Final values remain right per index even when callbacks run in a different order.
 
-**4. Có được cập nhật một `ArrayList` chia sẻ trong generator không?**  
-Không an toàn nếu các callback cùng ghi không đồng bộ. Cần tách trách nhiệm thu thập dữ liệu hoặc dùng cấu trúc/chiến lược đồng bộ phù hợp, không phụ thuộc thứ tự chạy.
+**4. Is it safe to update a shared `ArrayList` inside the generator?**  
+Not safe if callbacks write without synchronization. Separate data collection responsibilities or use an appropriate synchronization structure/strategy without depending on execution order.
 
-**5. Dùng AtomicInteger trong generator có làm thứ tự kết quả đúng theo index không?**  
-Không. Atomicity của counter không quyết định callback nào được chạy trước.
+**5. Does using `AtomicInteger` inside the generator make results match index order?**  
+No. Atomicity of the counter does not determine which callback executes first.
 
-**6. Khi generator ném exception, nội dung mảng có bảo đảm chỉ cập nhật một prefix không?**  
-Không. Mảng ở trạng thái **không xác định theo hợp đồng**; không được suy ra prefix hoặc rollback.
+**6. When the generator throws an exception, is the array guaranteed to have updated only a prefix?**  
+No. The array is in an **indeterminate state per the contract**; do not infer a prefix or rollback.
 
-**7. Làm sao tính dựa trên giá trị cũ của các phần tử lân cận?**  
-Tách nguồn không đổi (snapshot hoặc mảng nguồn read-only) khỏi mảng đích; generator đọc nguồn và trả giá trị cho index được giao.
+**7. How do you compute from old values of neighboring elements?**  
+Separate the unchanging source (snapshot or read-only source array) from the target array; the generator reads the source and returns the value for its assigned index.
 
-**8. `parallelSetAll` hỗ trợ trực tiếp những loại mảng nào trong Java 8?**  
-`T[]`, `int[]`, `long[]` và `double[]`.
+**8. Which array types does `parallelSetAll` directly support in Java 8?**  
+`T[]`, `int[]`, `long[]`, and `double[]`.
 
-**9. Khi nào cần cân nhắc `Arrays.parallelPrefix` thay vì parallelSetAll?**  
-Khi bài toán thực sự là tính prefix tích lũy theo phép toán kết hợp, có phụ thuộc trên dãy các phần tử.
+**9. When should you consider `Arrays.parallelPrefix` instead of `parallelSetAll`?**  
+When the problem is genuinely computing a cumulative prefix using an associative operation with sequential dependencies across elements.
 
-**10. Có nên khẳng định parallelSetAll luôn nhanh hơn setAll?**  
-Không. Cần đo với cỡ mảng và chi phí mỗi index đại diện, đồng thời kiểm tra kết quả chính xác.
+**10. Should you claim `parallelSetAll` is always faster than `setAll`?**  
+No. Measure with representative array sizes and per-index costs, while verifying accurate output.
 
-## Tài liệu Java chính thức
+## Official Java Documentation
 
-- [Java SE 8 — Arrays](https://docs.oracle.com/javase/8/docs/api/java/util/Arrays.html): `parallelSetAll`/`setAll`, bốn overload và hợp đồng exception khi generator thất bại.
-- [Java SE 8 — IntUnaryOperator](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntUnaryOperator.html): hàm `int → int` dùng cho `int[]`.
-- [Java SE 8 — IntToLongFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntToLongFunction.html): hàm `int → long` dùng cho `long[]`.
-- [Java SE 8 — IntToDoubleFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntToDoubleFunction.html): hàm `int → double` dùng cho `double[]`.
-- [Java SE 8 — IntFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntFunction.html): hàm `int → T` dùng cho mảng object.
-- [Java SE 8 — java.util.stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): nguyên tắc non-interference, stateless behavior và bất định thứ tự side effect trong xử lý song song.
-- [Java SE 26 — Arrays (xác nhận API vẫn tồn tại)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): các overload `parallelSetAll` vẫn được hỗ trợ trên Java hiện đại.
+- [Java SE 8 — Arrays](https://docs.oracle.com/javase/8/docs/api/java/util/Arrays.html): `parallelSetAll`/`setAll`, four overloads, and exception contract when generator fails.
+- [Java SE 8 — IntUnaryOperator](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntUnaryOperator.html): `int → int` function used for `int[]`.
+- [Java SE 8 — IntToLongFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntToLongFunction.html): `int → long` function used for `long[]`.
+- [Java SE 8 — IntToDoubleFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntToDoubleFunction.html): `int → double` function used for `double[]`.
+- [Java SE 8 — IntFunction](https://docs.oracle.com/javase/8/docs/api/java/util/function/IntFunction.html): `int → T` function used for object arrays.
+- [Java SE 8 — java.util.stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): non-interference, stateless behavior, and nondeterministic side-effect ordering in parallel processing.
+- [Java SE 26 — Arrays (confirming API still exists)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): `parallelSetAll` overloads remain supported in modern Java.
 
-**Ghi nhớ:** `Arrays.parallelSetAll` hiệu quả nhất khi mỗi giá trị là **một hàm độc lập của index và dữ liệu bất biến**, còn việc ghi phần tử do API đảm nhiệm. Không dựa vào thứ tự callback, không mutate collection dùng chung, không đọc những giá trị đang bị ghi trong cùng mảng, và không giả định thao tác atomic khi generator thất bại. Hãy giữ nguồn ổn định, tạo mảng đích riêng nếu cần bảo toàn dữ liệu cũ, kiểm thử kết quả theo từng index và chỉ chọn xử lý song song khi đo lường thực tế cho thấy lợi ích.
+**Takeaway:** `Arrays.parallelSetAll` works best when each value is **an independent function of the index and immutable data**, while the API handles writing the elements. Do not rely on callback ordering, do not mutate shared collections, do not read values being written in the same array, and do not assume atomic behavior if the generator fails. Keep the source stable, create a separate target array if old data must be preserved, test results per index, and choose parallel execution only when real measurements show a gain.

@@ -1,102 +1,102 @@
-# Strong encapsulation mặc định từ Java 16 và ý nghĩa của JEP 396
+# Strong Encapsulation by Default from Java 16 and the Significance of JEP 396
 
-Java 16 thay đổi cách JDK đóng gói các API nội bộ: **strong encapsulation trở thành mặc định**. Các package nội bộ vốn từng có thể được truy cập nhờ cơ chế tương thích của các phiên bản JDK trước không còn tự động mở cho mã ứng dụng. Đây là thay đổi được mô tả trong JEP 396.
+Java 16 changes how the JDK encapsulates internal APIs: **strong encapsulation becomes the default**. Internal packages that were previously accessible via compatibility mechanisms in earlier JDK versions are no longer automatically open to application code. This is the change described in JEP 396.
 
-Điều này làm rõ ranh giới giữa API công khai được Java hỗ trợ và chi tiết triển khai nội bộ của JDK. Ứng dụng nên dùng API công khai, được tài liệu hóa. Nếu thư viện cũ cần truy cập nội bộ để hoạt động, hãy xác định package và mục đích truy cập cụ thể, sau đó lập kế hoạch di trú. Các cờ mở quyền truy cập rộng chỉ nên được xem là biện pháp chuyển tiếp.
+This clarifies the boundary between public APIs supported by Java and internal implementation details of the JDK. Applications should use documented public APIs. If a legacy library requires internal access to operate, identify the specific package and purpose of access, then plan a migration. Flags that grant broad access should only be treated as transitional measures.
 
-Trong Java 17, JEP 403 tiếp tục hoàn tất quá trình đóng gói mạnh các internals của JDK. Vì vậy, khi phát triển hoặc nâng cấp ứng dụng hiện đại, không nên dựa vào cách mở lại hàng loạt package nội bộ từng tồn tại ở các JDK cũ.
+In Java 17, JEP 403 continues and completes the strong encapsulation of JDK internals. Therefore, when developing or upgrading modern applications, you should not rely on reopening large sets of internal packages as existed in older JDKs.
 
-## 1. Strong encapsulation là gì?
+## 1. What is strong encapsulation?
 
-Encapsulation (đóng gói) giới hạn những thành phần mà mã bên ngoài có thể truy cập. Trong Java Platform Module System (JPMS), một module có thể khai báo package nào được công khai cho module khác và package nào được mở cho reflection.
+Encapsulation restricts which members external code can access. In the Java Platform Module System (JPMS), a module can declare which packages are exposed publicly to other modules and which packages are open for reflection.
 
-JDK cũng được chia thành các module như:
+The JDK itself is also divided into modules such as:
 
-- `java.base`: các API nền tảng như `java.lang`, `java.util`, `java.io` và nhiều package cốt lõi.
-- `java.sql`: API JDBC.
-- `java.logging`: API logging.
-- `java.net.http`: HTTP Client API.
-- `jdk.unsupported`: một số API nội bộ quan trọng còn được duy trì vì lý do tương thích.
+- `java.base`: foundational APIs such as `java.lang`, `java.util`, `java.io`, and many core packages.
+- `java.sql`: the JDBC API.
+- `java.logging`: the logging API.
+- `java.net.http`: the HTTP Client API.
+- `jdk.unsupported`: certain critical internal APIs retained for compatibility reasons.
 
-Một package thuộc module JDK có thể là:
+A package belonging to a JDK module can be:
 
-- **Exported package:** các kiểu public trong package được module khác truy cập theo quy tắc JPMS.
-- **Open package:** mã khác được phép dùng reflection sâu để truy cập thành viên không public theo các quy tắc truy cập của Java.
-- **Non-exported và non-open package:** mã bên ngoài không được truy cập trực tiếp như một API module thông thường, cũng không được tự do dùng deep reflection vào package đó.
+- **Exported package:** public types in the package are accessible to other modules according to JPMS rules.
+- **Open package:** other code is allowed to use deep reflection to access non-public members according to Java access rules.
+- **Non-exported and non-open package:** external code cannot access it directly as a normal module API, nor freely perform deep reflection into that package.
 
-Strong encapsulation nghĩa là ranh giới module được thực thi rõ ràng ở compile time và runtime. Một lớp nằm trong JDK không mặc nhiên là API công khai chỉ vì nó có thể được tìm thấy trong thư viện runtime hoặc tên package trông có vẻ quen thuộc.
+Strong encapsulation means module boundaries are clearly enforced at compile time and runtime. A class residing in the JDK is not implicitly a public API simply because it can be found in the runtime library or has a familiar-looking package name.
 
-## 2. Vì sao JDK cần đóng gói các API nội bộ?
+## 2. Why does the JDK need to encapsulate internal APIs?
 
-Trước hệ thống module, nhiều ứng dụng và thư viện đã truy cập các lớp không phải API công khai của JDK. Chúng có thể gọi trực tiếp các lớp trong package nội bộ hoặc dùng reflection để sửa trạng thái bên trong đối tượng JDK.
+Before the module system, many applications and libraries accessed classes that were not public JDK APIs. They could directly call classes in internal packages or use reflection to modify internal state of JDK objects.
 
-Cách làm này tạo ra một số vấn đề:
+This practice caused several problems:
 
-- **Phụ thuộc implementation:** mã ứng dụng gắn với cách JDK hiện thực một tính năng thay vì hợp đồng API công khai.
-- **Khó nâng cấp:** JDK có thể thay đổi hoặc xóa lớp nội bộ mà không phải giữ tương thích như API công khai.
-- **Khó bảo trì:** thư viện bên thứ ba phải xử lý khác biệt giữa nhiều phiên bản và nhà cung cấp JDK.
-- **Khó tối ưu:** JDK bị hạn chế khi thay đổi cấu trúc nội bộ vì ứng dụng đang dựa vào chi tiết không được hỗ trợ.
-- **Khó kiểm soát reflection:** framework có thể truy cập sâu vào trường và phương thức nội bộ mà module sở hữu không chủ định công khai.
+- **Implementation coupling:** application code became tied to how the JDK implemented a feature rather than a public API contract.
+- **Upgrade difficulty:** the JDK could change or remove internal classes without having to preserve compatibility like public APIs.
+- **Maintenance burden:** third-party libraries had to handle differences across multiple JDK versions and vendors.
+- **Optimization constraints:** the JDK was restricted when changing internal structures because applications depended on unsupported details.
+- **Uncontrolled reflection:** frameworks could deeply access internal fields and methods that the owning module never intended to expose.
 
-Đóng gói mạnh giúp JDK có thể thay đổi implementation mà không phải duy trì mọi chi tiết nội bộ như một cam kết tương thích.
+Strong encapsulation enables the JDK to evolve its implementation without having to maintain every internal detail as a compatibility commitment.
 
-## 3. JEP 396 thay đổi điều gì trong Java 16?
+## 3. What does JEP 396 change in Java 16?
 
-Từ Java 9, JPMS đã thiết lập ranh giới module và cung cấp cơ chế encapsulation. Tuy nhiên, các phiên bản đầu vẫn có một chế độ tương thích để ứng dụng cũ tiếp tục truy cập một số API nội bộ từng được sử dụng rộng rãi.
+Since Java 9, JPMS has established module boundaries and provided encapsulation mechanisms. However, early versions retained a compatibility mode so legacy applications could continue accessing certain widely used internal APIs.
 
-JEP 396 thay đổi mặc định đó trong Java 16:
+JEP 396 changes that default in Java 16:
 
-- Strong encapsulation của các package nội bộ JDK trở thành chế độ mặc định.
-- Cơ chế tương thích rộng của các JDK trước không còn được bật mặc định.
-- Ứng dụng có thể cần sửa dependency hoặc cấu hình truy cập nếu còn dùng internals.
-- Các trường hợp cần truy cập cụ thể có thể được xử lý bằng các tùy chọn module hẹp trong giai đoạn di trú.
+- Strong encapsulation of internal JDK packages becomes the default mode.
+- The broad compatibility mechanism of earlier JDKs is no longer enabled by default.
+- Applications may need to update dependencies or configure access if they still use internals.
+- Specific access cases can be handled with narrow module options during the migration period.
 
-JEP 396 cũng deprecate tùy chọn `--illegal-access`, vì đây chỉ là cơ chế tương thích tạm thời. Tùy chọn này vẫn có thể được dùng trong Java 16 để hỗ trợ một số ứng dụng cũ, nhưng không nên trở thành cấu hình lâu dài.
+JEP 396 also deprecates the `--illegal-access` option, as it was only a temporary compatibility mechanism. This option can still be used in Java 16 to support certain legacy applications, but it should not become a long-term configuration.
 
-JEP 396 vẫn để lại một số ngoại lệ cho các API nội bộ quan trọng vì lý do tương thích, ví dụ `sun.misc.Unsafe`. Việc một API đặc biệt vẫn truy cập được không biến nó thành API công khai được khuyến nghị cho ứng dụng mới.
+JEP 396 leaves a few exceptions for critical internal APIs for compatibility reasons, such as `sun.misc.Unsafe`. The fact that a special API remains accessible does not turn it into a recommended public API for new applications.
 
-Điểm cần nhớ là Java 16 thay đổi **mặc định truy cập**. Đây không phải thay đổi cú pháp ngôn ngữ Java và cũng không có nghĩa mọi package trong JDK đều bị đóng. Các API công khai đã export vẫn hoạt động theo hợp đồng của chúng.
+The key point to remember is that Java 16 changes the **access default**. This is not a Java language syntax change, nor does it mean every package in the JDK is closed. Exported public APIs continue to work according to their contracts.
 
-## 4. JEP 396 và JEP 403 trong các JDK hiện đại
+## 4. JEP 396 and JEP 403 in modern JDKs
 
-Hai JEP liên quan nhưng đánh dấu các giai đoạn khác nhau:
+The two JEPs are related but mark different stages:
 
-| JEP | Phiên bản | Ý nghĩa |
+| JEP | Version | Significance |
 |---|---:|---|
-| JEP 396 | Java 16 | Strong encapsulation trở thành mặc định; có thể dùng các tùy chọn chuyển tiếp để xử lý ứng dụng cũ |
-| JEP 403 | Java 17 | Hoàn tất việc đóng gói mạnh các internals của JDK; cơ chế mở rộng tương thích cũ không còn là cách khôi phục quyền truy cập |
+| JEP 396 | Java 16 | Strong encapsulation becomes the default; transitional options can be used to handle legacy applications |
+| JEP 403 | Java 17 | Completes strong encapsulation of JDK internals; the old broad compatibility mechanism is no longer a way to restore access |
 
-JEP 403 tiếp tục chính sách đã bắt đầu từ Java 16. Trên Java 17 trở lên, không thể dựa vào cờ `--illegal-access` để mở hàng loạt package nội bộ theo cơ chế cũ. Cờ này không còn tác dụng mở quyền truy cập như trước và chỉ phát cảnh báo về việc nó đã lỗi thời.
+JEP 403 continues the policy begun in Java 16. On Java 17 and later, you cannot rely on the `--illegal-access` flag to broadly open internal packages using the old mechanism. This flag no longer opens access as before and only emits a warning that it is obsolete.
 
-Đối với ứng dụng chạy trên JDK hiện đại, hãy xử lý dependency nội bộ bằng API công khai hoặc cấu hình mở đúng package và đúng module cần thiết. Không lấy hành vi của Java 8 hoặc Java 11 làm giả định cho runtime mới.
+For applications running on modern JDKs, handle internal dependencies using public APIs or by configuring access only for the exact package and module needed. Do not assume Java 8 or Java 11 behavior for newer runtimes.
 
-## 5. API công khai và API nội bộ của JDK khác nhau thế nào?
+## 5. How do public APIs and internal JDK APIs differ?
 
-Một API công khai được JDK tài liệu hóa và cam kết hỗ trợ theo chính sách tương thích của nền tảng. API nội bộ là chi tiết triển khai hoặc API không được công bố như một phần ổn định của Java SE.
+A public API is documented by the JDK and committed to under the platform's compatibility policy. An internal API is an implementation detail or an API not published as a stable part of Java SE.
 
-Ví dụ về lựa chọn nên dùng:
+Examples of preferred choices:
 
-| Nhu cầu | API công khai nên ưu tiên | Phụ thuộc nội bộ cần tránh |
+| Need | Preferred Public API | Internal Dependency to Avoid |
 |---|---|---|
-| HTTP client | `java.net.http.HttpClient` | Lớp triển khai HTTP nội bộ của JDK |
-| Xử lý ngày giờ | `java.time` | Lớp lịch hoặc định dạng nội bộ |
-| Collection | `java.util` | Cấu trúc triển khai cụ thể như package nội bộ |
-| Reflection | `java.lang.reflect` và `java.lang.invoke` | Truy cập private field của JDK bằng cách mở rộng |
-| Quản lý tiến trình | `java.lang.ProcessBuilder` | API nội bộ dùng để khởi chạy process |
-| File và I/O | `java.nio.file`, `java.nio.channels` | Lớp provider hoặc implementation nội bộ |
+| HTTP client | `java.net.http.HttpClient` | Internal JDK HTTP implementation classes |
+| Date and time handling | `java.time` | Internal calendar or formatting classes |
+| Collections | `java.util` | Specific implementation structures such as internal packages |
+| Reflection | `java.lang.reflect` and `java.lang.invoke` | Accessing private JDK fields via broad access flags |
+| Process management | `java.lang.ProcessBuilder` | Internal APIs used to launch processes |
+| Files and I/O | `java.nio.file`, `java.nio.channels` | Internal provider or implementation classes |
 
-Tên package không đủ để kết luận một API là công khai. Hãy xem tài liệu Java SE và module descriptor của JDK đang dùng. Các package thuộc namespace như `sun.*` hoặc các package triển khai bên trong module thường là dấu hiệu cần kiểm tra kỹ, nhưng quyết định cuối cùng phải dựa trên tài liệu và trạng thái export thực tế.
+A package name alone is not enough to conclude an API is public. Check the Java SE documentation and the module descriptor of the JDK in use. Packages under namespaces such as `sun.*` or implementation packages inside modules are usually signs to inspect closely, though the final decision must be based on documentation and actual export status.
 
-Không nên dùng reflection để truy cập trường private của một lớp JDK chỉ vì cách đó đang chạy trên một phiên bản cụ thể. Implementation có thể thay đổi và quyền truy cập có thể bị JPMS chặn.
+Do not use reflection to access private fields of a JDK class simply because it happens to work on a specific version. Implementations can change and access can be blocked by JPMS.
 
-## 6. Exports và opens trong JPMS
+## 6. Exports and opens in JPMS
 
-Hai khái niệm này phục vụ hai loại quyền truy cập khác nhau:
+These two concepts serve two different kinds of access:
 
-- `exports` cho phép module khác truy cập các kiểu public trong package được export.
-- `opens` cho phép reflection sâu vào package, kể cả các thành viên không public, theo quy tắc truy cập của Java.
+- `exports` allows other modules to access public types in the exported package.
+- `opens` allows deep reflection into the package, including non-public members, subject to Java access rules.
 
-Ví dụ module ứng dụng công khai một package API và mở một package model cho framework serialization:
+Example of an application module exposing an API package and opening a model package to a serialization framework:
 
 ```java
 module com.example.orders {
@@ -106,35 +106,35 @@ module com.example.orders {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Module `com.example.json` có thể truy cập các kiểu public trong package `com.example.orders.api` vì package này được export, với điều kiện module gọi cũng đọc được `com.example.orders`.
-- Framework trong module `com.example.json` có thể dùng deep reflection vào package `com.example.orders.model` vì package được mở có mục tiêu.
-- Các package khác của module `com.example.orders` vẫn được đóng theo mặc định nếu không có chỉ thị phù hợp.
+- The `com.example.json` module can access public types in the `com.example.orders.api` package because this package is exported, provided the calling module also reads `com.example.orders`.
+- The framework in module `com.example.json` can use deep reflection into the `com.example.orders.model` package because the package is opened specifically to it.
+- Other packages of module `com.example.orders` remain closed by default unless given appropriate directives.
 
-Tên package trong `exports` và `opens` là package chính xác; chúng không tự động bao gồm package con.
+Package names in `exports` and `opens` are exact package names; they do not automatically include subpackages.
 
-Nếu chỉ cần mở một package cho một framework cụ thể, dùng qualified opens với tên module đích sẽ giới hạn phạm vi tốt hơn mở toàn bộ module.
+If you only need to open a package to a specific framework, using qualified opens with the target module name restricts scope better than opening the entire module.
 
-## 7. Phân biệt exports với opens
+## 7. Distinguishing exports from opens
 
-Không thay `exports` bằng `opens` hoặc ngược lại:
+Do not substitute `exports` for `opens` or vice versa:
 
-| Nhu cầu | exports | opens |
+| Need | exports | opens |
 |---|---|---|
-| Truy cập kiểu public từ module khác theo JPMS | Có | Không tự cấp quyền truy cập compile-time |
-| Deep reflection vào private field/method | Không | Có |
-| Dùng trong module descriptor | Có | Có |
-| Mở toàn bộ module cho reflection | Không | Dùng `open module` |
-| Công khai API cho người dùng module | Phù hợp | Không thay thế exports |
+| Access public types from another module per JPMS | Yes | Does not automatically grant compile-time access |
+| Deep reflection into private fields/methods | No | Yes |
+| Used in module descriptor | Yes | Yes |
+| Open entire module for reflection | No | Use `open module` |
+| Expose API to module consumers | Appropriate | Does not replace exports |
 
-Một module có thể export package API nhưng không mở package đó cho deep reflection. Đây là cấu hình thường phù hợp với thư viện công khai: người dùng có thể gọi API public, nhưng không thể tùy ý sửa trạng thái nội bộ qua reflection.
+A module can export an API package without opening it for deep reflection. This is usually the right configuration for public libraries: consumers can call the public API, but cannot arbitrarily modify internal state via reflection.
 
-Ngược lại, một package model có thể được mở cho framework serialization mà không cần export như API công khai. Framework chỉ cần quyền reflection; người dùng module khác không nhất thiết được phép tham chiếu các kiểu trong package đó ở compile time.
+Conversely, a model package can be opened to a serialization framework without exporting it as a public API. The framework only needs reflection permission; consumers in other modules do not necessarily need permission to reference types in that package at compile time.
 
-## 8. open module không đồng nghĩa export mọi package
+## 8. open module does not mean exporting all packages
 
-Có thể khai báo một module là open:
+A module can be declared as open:
 
 ```java
 open module com.example.legacy.model {
@@ -142,9 +142,9 @@ open module com.example.legacy.model {
 }
 ```
 
-Một open module mở tất cả package của nó cho deep reflection. Tuy nhiên, điều này **không tự động export tất cả package** để module khác sử dụng kiểu public ở compile time.
+An open module opens all of its packages for deep reflection. However, this **does not automatically export all packages** for other modules to use public types at compile time.
 
-Chỉ dùng open module khi toàn bộ package thực sự cần mở cho reflection, chẳng hạn một ứng dụng legacy phụ thuộc framework reflection rộng. Với thiết kế mới, ưu tiên mở có mục tiêu:
+Use `open module` only when all packages genuinely need to be open for reflection, such as a legacy application that depends extensively on a reflection framework. For new designs, prefer targeted opens:
 
 ```java
 module com.example.orders {
@@ -154,13 +154,13 @@ module com.example.orders {
 }
 ```
 
-Cấu hình có mục tiêu giúp giới hạn bề mặt truy cập và làm rõ framework nào cần quyền reflection.
+Targeted configuration limits the access surface and makes clear which framework needs reflection permissions.
 
-## 9. Vì sao setAccessible(true) có thể thất bại?
+## 9. Why can setAccessible(true) fail?
 
-Trước khi có JPMS, nhiều framework dùng `AccessibleObject.setAccessible(true)` để truy cập private field hoặc method. Từ hệ thống module, thao tác này còn phải tuân theo việc package có được mở cho module gọi hay không.
+Before JPMS, many frameworks used `AccessibleObject.setAccessible(true)` to access private fields or methods. Since the module system, this operation must also comply with whether the package is open to the calling module.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Field;
@@ -169,9 +169,9 @@ Field valueField = SomeType.class.getDeclaredField("value");
 valueField.setAccessible(true);
 ```
 
-Nếu `SomeType` thuộc một module không mở package chứa lớp đó cho module gọi, lệnh `setAccessible(true)` có thể ném `InaccessibleObjectException`.
+If `SomeType` belongs to a module that does not open the package containing that class to the calling module, `setAccessible(true)` may throw `InaccessibleObjectException`.
 
-Có thể dùng `trySetAccessible()` khi muốn kiểm tra khả năng mở quyền truy cập mà không bắt buộc phải ném exception trong trường hợp bị từ chối:
+You can use `trySetAccessible()` when you want to check whether access can be enabled without having to throw an exception if denied:
 
 ```java
 import java.lang.reflect.Field;
@@ -181,154 +181,154 @@ Field valueField = SomeType.class.getDeclaredField("value");
 if (valueField.trySetAccessible()) {
     Object value = valueField.get(instance);
 } else {
-    // Không có quyền deep reflection; dùng API công khai hoặc báo lỗi.
+    // No deep reflection access; use a public API or report an error.
 }
 ```
 
-`trySetAccessible()` trả về `false` nếu không thể bật quyền truy cập. Nó không phải cách vượt qua strong encapsulation; nó chỉ cho phép ứng dụng xử lý kết quả bị từ chối một cách tường minh.
+`trySetAccessible()` returns `false` if access cannot be enabled. It is not a way to bypass strong encapsulation; it simply allows the application to handle denial explicitly.
 
-Nếu `SomeType` thuộc module của ứng dụng, hãy cân nhắc mở package cần thiết trong `module-info.java`. Nếu lớp thuộc JDK, ưu tiên API công khai thay vì mở package nội bộ.
+If `SomeType` belongs to an application module, consider opening the required package in `module-info.java`. If the class belongs to the JDK, prefer a public API instead of opening an internal package.
 
-## 10. --add-exports dùng khi nào?
+## 10. When to use --add-exports?
 
-`--add-exports` thêm một quan hệ export ở thời điểm chạy hoặc biên dịch cho một package cụ thể. Nó hữu ích trong giai đoạn di trú khi một ứng dụng cũ cần truy cập kiểu public trong package của module khác mà module đó không export mặc định.
+`--add-exports` adds an export relationship at runtime or compile time for a specific package. It is useful during migration when a legacy application needs to access public types in another module's package that is not exported by default.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 --add-exports module/package=target-module
 ```
 
-Ví dụ cú pháp với module ứng dụng có tên:
+Syntax example with a named application module:
 
 ```bash
 javac --add-exports java.base/some.internal.package=com.example.app ...
 ```
 
-Và khi chạy:
+And at runtime:
 
 ```bash
 java --add-exports java.base/some.internal.package=com.example.app -m com.example.app/com.example.Main
 ```
 
-Tên `some.internal.package` trong ví dụ là placeholder; thay bằng package thực tế mà công cụ phân tích đã xác định. Không sao chép nguyên văn placeholder vào lệnh chạy.
+The name `some.internal.package` in the example is a placeholder; replace it with the actual package identified by your analysis tool. Do not copy the placeholder literally into your command.
 
-Nếu mã nằm trên classpath và thuộc unnamed module, target có thể là `ALL-UNNAMED`:
+If code is on the classpath and belongs to the unnamed module, the target can be `ALL-UNNAMED`:
 
 ```bash
 java --add-exports java.base/some.internal.package=ALL-UNNAMED -jar app.jar
 ```
 
-`--add-exports` chỉ cho phép truy cập các kiểu public trong package được chỉ định. Nó không cho phép reflection sâu vào private field hoặc private method. Nó cũng không biến package nội bộ thành API ổn định được JDK cam kết duy trì.
+`--add-exports` only permits access to public types in the specified package. It does not permit deep reflection into private fields or private methods. Nor does it turn an internal package into a stable API guaranteed to be maintained by the JDK.
 
-Nếu cần truy cập kiểu ở compile time, phải truyền tùy chọn tương ứng cho `javac`; nếu chỉ thêm ở runtime, mã đã biên dịch có thể vẫn không biên dịch được từ đầu.
+If type access is needed at compile time, the corresponding option must be passed to `javac`; if added only at runtime, precompiled code may still fail to compile from scratch.
 
-## 11. --add-opens dùng khi nào?
+## 11. When to use --add-opens?
 
-`--add-opens` mở một package của module nguồn cho reflection sâu từ module đích tại runtime. Đây là lựa chọn chuyển tiếp khi framework cũ cần truy cập private field hoặc method qua reflection.
+`--add-opens` opens a source module's package for deep reflection from a target module at runtime. This is a transitional option when a legacy framework needs to access private fields or methods via reflection.
 
-Cú pháp:
+Syntax:
 
 ```bash
 --add-opens module/package=target-module
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 java --add-opens java.base/java.lang=com.example.framework -m com.example.app/com.example.Main
 ```
 
-Ví dụ này mở package `java.lang` của module `java.base` cho module `com.example.framework`. Chỉ dùng nếu framework thực sự cần deep reflection vào package đó và chưa có phiên bản mới giải quyết bằng API được hỗ trợ.
+This example opens the `java.lang` package of module `java.base` to module `com.example.framework`. Use it only if the framework genuinely requires deep reflection into that package and no newer version exists that resolves it using supported APIs.
 
-Nếu framework chạy trên classpath:
+If the framework runs on the classpath:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ```
 
-`--add-opens` là tùy chọn runtime. Nó không làm cho mã nguồn có thể import các kiểu trong package chưa export ở compile time. Nó cũng không cấp quyền cho mọi module trừ khi target là `ALL-UNNAMED` hoặc module đích được chỉ định phù hợp.
+`--add-opens` is a runtime option. It does not allow source code to import types in an unexported package at compile time. Nor does it grant permission to all modules unless the target is `ALL-UNNAMED` or an appropriately specified target module.
 
-## 12. So sánh --add-exports và --add-opens
+## 12. Comparing --add-exports and --add-opens
 
-Hai cờ này không thể thay thế nhau:
+These two flags are not interchangeable:
 
-| Tiêu chí | `--add-exports` | `--add-opens` |
+| Criterion | `--add-exports` | `--add-opens` |
 |---|---|---|
-| Mục đích | Cho phép truy cập kiểu public trong package | Cho phép deep reflection vào package |
-| Compile time | Có thể dùng với `javac` | Không thay thế export lúc biên dịch |
-| Runtime | Có | Có |
-| Private field/method qua reflection | Không cấp quyền deep reflection | Có |
-| Phạm vi | Một package tới module đích | Một package tới module đích |
-| Cách dùng hiện đại | Workaround chuyển tiếp có kiểm soát | Workaround chuyển tiếp cho framework reflection |
+| Purpose | Allow access to public types in a package | Allow deep reflection into a package |
+| Compile time | Can be used with `javac` | Does not replace export during compilation |
+| Runtime | Yes | Yes |
+| Private fields/methods via reflection | Does not grant deep reflection | Yes |
+| Scope | One package to target module | One package to target module |
+| Modern usage | Controlled transitional workaround | Transitional workaround for reflection frameworks |
 
-Nếu lỗi biên dịch nói package không được export hoặc không hiển thị, hãy kiểm tra nhu cầu `--add-exports` hoặc thay API nội bộ bằng API công khai.
+If a compile error states that a package is not exported or not visible, check whether `--add-exports` is needed or replace the internal API with a public API.
 
-Nếu lỗi runtime là `InaccessibleObjectException` khi framework truy cập private member, hãy kiểm tra nhu cầu `--add-opens`. Đừng thêm cả hai cờ một cách máy móc.
+If a runtime error is `InaccessibleObjectException` when a framework accesses a private member, check whether `--add-opens` is needed. Do not add both flags mechanically.
 
-## 13. Vì sao --illegal-access không còn là giải pháp hiện đại?
+## 13. Why is --illegal-access no longer a modern solution?
 
-Các JDK trước Java 16 có tùy chọn `--illegal-access` để hỗ trợ ứng dụng cũ truy cập một số package nội bộ. JEP 396 thay đổi mặc định trong Java 16 và đánh dấu cơ chế này là hướng chuyển tiếp.
+JDKs prior to Java 16 had the `--illegal-access` option to help legacy applications access certain internal packages. JEP 396 changed the default in Java 16 and marked this mechanism as transitional.
 
-Đến Java 17, JEP 403 khiến `--illegal-access` không còn khả năng mở lại hàng loạt package như các phiên bản cũ. Trên JDK 17 trở lên, cờ này chỉ phát cảnh báo rằng nó đã lỗi thời và không khôi phục cơ chế truy cập cũ.
+By Java 17, JEP 403 removed `--illegal-access`'s ability to broadly reopen packages as in earlier versions. On JDK 17 and later, this flag only emits a warning that it is obsolete and does not restore the old access mechanism.
 
-Không nên thêm các lệnh như:
+Do not add commands such as:
 
 ```bash
 java --illegal-access=permit -jar app.jar
 ```
 
-vào cấu hình production hiện đại với kỳ vọng chúng sửa được lỗi strong encapsulation. Hãy nâng cấp thư viện, chuyển sang API công khai hoặc dùng đúng một tùy chọn `--add-exports`/`--add-opens` có phạm vi hẹp trong thời gian di trú.
+to modern production configurations expecting them to fix strong encapsulation errors. Upgrade libraries, switch to public APIs, or use a properly scoped `--add-exports`/`--add-opens` option during migration.
 
-Các cờ mở package vẫn có thể hữu ích cho tương thích có kiểm soát, nhưng chúng làm giảm encapsulation và có thể phải thay đổi khi nâng cấp JDK. Cần ghi rõ lý do, module/package đích và kế hoạch loại bỏ.
+Package-opening flags can still be useful for controlled compatibility, but they weaken encapsulation and may need to change during future JDK upgrades. Document the reason, target module/package, and removal plan clearly.
 
-## 14. Tìm dependency vào JDK internals bằng jdeps
+## 14. Finding dependencies on JDK internals with jdeps
 
-`jdeps` là công cụ phân tích dependency trong JDK. Tùy chọn `--jdk-internals` giúp tìm các tham chiếu bytecode tới API nội bộ của JDK trong file class hoặc JAR.
+`jdeps` is the dependency analysis tool in the JDK. The `--jdk-internals` option helps find bytecode references to internal JDK APIs in class files or JARs.
 
-Ví dụ:
+Example:
 
 ```bash
 jdeps --jdk-internals app.jar
 ```
 
-Có thể dùng với các artifact của ứng dụng và thư viện phụ thuộc:
+It can be used on application artifacts and library dependencies:
 
 ```bash
 jdeps --jdk-internals application.jar libraries/legacy-library.jar
 ```
 
-Kết quả giúp xác định thư viện nào tham chiếu package nội bộ và gợi ý hướng thay thế khi công cụ nhận diện được API tương ứng.
+The output helps identify which library references an internal package and suggests alternatives when the tool recognizes a corresponding API.
 
-Cần hiểu giới hạn của phân tích tĩnh:
+Understand the limits of static analysis:
 
-- `jdeps` có thể phát hiện tham chiếu lớp/phương thức thể hiện trong bytecode.
-- Nó không thể bảo đảm phát hiện mọi truy cập reflection được tạo từ tên chuỗi lúc runtime.
-- Framework có thể tạo tên lớp hoặc field động, vì vậy cần đọc cấu hình và chạy integration test.
-- Một dependency có thể nằm sâu trong cây thư viện, không nằm trong source code ứng dụng.
+- `jdeps` can detect class/method references present in bytecode.
+- It cannot guarantee detection of all reflection accesses constructed from string names at runtime.
+- Frameworks may generate class or field names dynamically, so you must inspect configurations and run integration tests.
+- A dependency may lie deep in the library tree rather than in application source code.
 
-Hãy chạy công cụ trên toàn bộ artifact cần triển khai, không chỉ trên module chính. Khi nâng cấp dependency, kiểm tra lại để xác nhận tham chiếu nội bộ đã được loại bỏ.
+Run the tool on all deployable artifacts, not just the main module. When upgrading dependencies, recheck to confirm internal references have been removed.
 
-## 15. Quy trình di trú khi gặp lỗi strong encapsulation
+## 15. Migration workflow when encountering strong encapsulation errors
 
-Khi ứng dụng chuyển lên Java 16 hoặc JDK mới hơn và gặp lỗi truy cập nội bộ, xử lý theo thứ tự:
+When migrating an application to Java 16 or a newer JDK and encountering internal access errors, proceed in order:
 
-1. **Xác định lớp và package gây lỗi.** Đọc stack trace, đặc biệt tên module nguồn, package và module gọi.
-2. **Tìm thư viện sở hữu đoạn truy cập.** Lỗi có thể đến từ framework hoặc dependency, không phải mã trực tiếp của ứng dụng.
-3. **Kiểm tra phiên bản mới của thư viện.** Ưu tiên nâng cấp lên bản đã hỗ trợ JPMS và JDK mục tiêu.
-4. **Tìm API công khai thay thế.** Xem Java SE API hoặc API được nhà cung cấp JDK tài liệu hóa.
-5. **Nếu reflection nằm trong module của ứng dụng,** khai báo `opens` có mục tiêu trong module descriptor khi phù hợp.
-6. **Nếu cần workaround với JDK internals,** xác định đúng package và module đích rồi dùng `--add-exports` hoặc `--add-opens` tối thiểu.
-7. **Chạy test trên JDK triển khai.** Bao gồm unit test, integration test và luồng thực tế có framework reflection.
-8. **Ghi lại workaround.** Có owner, lý do, phạm vi, phiên bản dependency cần nâng cấp và điều kiện xóa cờ.
+1. **Identify the failing class and package.** Read the stack trace, especially the source module name, package, and calling module.
+2. **Find the library owning the access.** The error may come from a framework or dependency, not directly from application code.
+3. **Check for a newer library version.** Prefer upgrading to a version that already supports JPMS and the target JDK.
+4. **Find a public replacement API.** Check Java SE APIs or APIs documented by the JDK vendor.
+5. **If reflection targets an application module,** declare a targeted `opens` in the module descriptor when appropriate.
+6. **If a workaround with JDK internals is needed,** identify the exact package and target module and use minimal `--add-exports` or `--add-opens`.
+7. **Run tests on the deployment JDK.** Include unit tests, integration tests, and real flows involving reflection frameworks.
+8. **Document the workaround.** Include the owner, reason, scope, dependency version to upgrade to, and condition for removing the flag.
 
-Không nên xử lý bằng cách mở tất cả package của JDK. Một workaround rộng có thể che giấu nhiều dependency nội bộ và khiến việc nâng cấp về sau khó khăn hơn.
+Do not solve it by opening all JDK packages. A broad workaround can mask multiple internal dependencies and make future upgrades harder.
 
-## 16. Ví dụ xử lý một thư viện cần deep reflection
+## 16. Example of handling a library that needs deep reflection
 
-Giả sử ứng dụng có module `com.example.app` và framework `com.example.framework` cần truy cập private field trong package model của ứng dụng.
+Suppose an application has module `com.example.app` and framework `com.example.framework` needs to access private fields in the application's model package.
 
-Cấu hình có mục tiêu:
+Targeted configuration:
 
 ```java
 module com.example.app {
@@ -338,73 +338,72 @@ module com.example.app {
 }
 ```
 
-Framework chỉ được mở reflection vào package `com.example.app.model`. Các package còn lại của ứng dụng vẫn được đóng.
+The framework is only granted reflection access to the `com.example.app.model` package. The remaining packages of the application stay closed.
 
-Nếu framework cần reflection vào một package của JDK, không thể sửa module descriptor của `java.base` trong source ứng dụng. Trong thời gian di trú, có thể truyền một `--add-opens` cụ thể ở runtime nếu có lý do tương thích rõ ràng:
+If the framework needs reflection into a JDK package, you cannot edit the `java.base` module descriptor in application source. During migration, you can pass a specific `--add-opens` at runtime if there is a clear compatibility reason:
 
 ```bash
 java --add-opens java.base/java.lang=com.example.framework -m com.example.app/com.example.Main
 ```
 
-Sau đó, nâng cấp framework hoặc thay đổi cách tích hợp để loại bỏ cờ này. Không giữ workaround vô thời hạn mà không có kiểm tra tương thích.
+Afterward, upgrade the framework or change the integration approach to remove this flag. Do not keep workarounds indefinitely without compatibility checks.
 
-## 17. Strong encapsulation không phải sandbox bảo mật
+## 17. Strong encapsulation is not a security sandbox
 
-JPMS kiểm soát khả năng truy cập giữa các module và giúp bảo vệ ranh giới implementation. Tuy nhiên, module system không phải sandbox để chạy mã không đáng tin cậy.
+JPMS controls accessibility between modules and helps protect implementation boundaries. However, the module system is not a sandbox for running untrusted code.
 
-Không nên suy luận rằng:
+Do not infer that:
 
-- Module không export package là đã cô lập hoàn toàn mã độc.
-- `opens` có thể thay thế kiểm soát quyền hệ điều hành.
-- Strong encapsulation tự xác thực danh tính peer hoặc bảo vệ dữ liệu trên mạng.
-- Việc dùng module descriptor thay thế các biện pháp bảo mật ứng dụng.
+- A module not exporting a package has completely isolated malicious code.
+- `opens` can replace operating system permission controls.
+- Strong encapsulation itself authenticates peer identities or protects data over the network.
+- Using a module descriptor replaces application security measures.
 
-Đây là cơ chế thiết kế và kiểm soát truy cập API trong nền tảng Java. Bảo mật ứng dụng vẫn cần xác thực, phân quyền, kiểm tra đầu vào, quản lý secret và cấu hình hệ điều hành phù hợp.
+It is an API design and access control mechanism within the Java platform. Application security still requires proper authentication, authorization, input validation, secret management, and OS configuration.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-**Cho rằng mọi lớp có trong JDK đều là API công khai.** Chỉ dùng API được tài liệu hóa và export phù hợp; lớp nội bộ không có cam kết tương thích như Java SE API.
+**Assuming every class in the JDK is a public API.** Only use documented and properly exported APIs; internal classes carry no compatibility guarantee like Java SE APIs.
 
-**Nghĩ JEP 396 thay đổi cú pháp Java.** Đây là thay đổi mặc định encapsulation của JDK, không phải thay đổi cú pháp ngôn ngữ.
+**Thinking JEP 396 changes Java syntax.** It is a change to the JDK's encapsulation default, not a language syntax change.
 
-**Dùng --illegal-access=permit trên JDK hiện đại.** Cờ này không còn khôi phục cơ chế mở rộng cũ từ Java 17. Hãy xử lý dependency hoặc dùng tùy chọn cụ thể khi thật sự cần.
+**Using --illegal-access=permit on modern JDKs.** This flag no longer restores the old broad access mechanism as of Java 17. Address dependencies or use specific options when truly necessary.
 
-**Dùng --add-exports để truy cập private field.** Export cấp quyền truy cập kiểu public, không cấp deep reflection. Reflection sâu cần package được mở.
+**Using --add-exports to access private fields.** Export grants access to public types, not deep reflection. Deep reflection requires an open package.
 
-**Dùng --add-opens để sửa lỗi compile-time package not exported.** Opens dành cho runtime reflection; nó không thay thế exports khi biên dịch.
+**Using --add-opens to fix a compile-time package not exported error.** Opens is for runtime reflection; it does not replace exports during compilation.
 
-**Mở toàn bộ module cho framework dù chỉ một package cần thiết.** Dùng qualified opens để giới hạn phạm vi.
+**Opening an entire module to a framework when only one package is needed.** Use qualified opens to limit scope.
 
-**Cho rằng jdeps phát hiện được mọi reflection.** Phân tích tĩnh không bảo đảm nhận diện truy cập được tạo động; cần test và kiểm tra cấu hình framework.
+**Assuming jdeps detects all reflection.** Static analysis does not guarantee detecting dynamically constructed accesses; testing and framework configuration inspection are needed.
 
-**Coi --add-exports hoặc --add-opens là API ổn định.** Chúng là tùy chọn cấu hình truy cập, không biến JDK internal thành API được hỗ trợ lâu dài.
+**Treating --add-exports or --add-opens as stable APIs.** They are access configuration options, not guarantees that a JDK internal will remain a long-term supported API.
 
-**Bắt InaccessibleObjectException rồi tiếp tục như không có lỗi.** Nếu framework không đọc/ghi được dữ liệu, ứng dụng có thể tạo trạng thái sai. Hãy nâng cấp thư viện hoặc báo lỗi cấu hình rõ ràng.
+**Catching InaccessibleObjectException and continuing as if no error occurred.** If a framework cannot read/write data, the application may enter an invalid state. Upgrade the library or report a clear configuration error.
 
-**Coi strong encapsulation là sandbox bảo mật.** JPMS kiểm soát truy cập module, không thay thế cơ chế bảo mật ở tầng ứng dụng và hệ điều hành.
+**Treating strong encapsulation as a security sandbox.** JPMS controls module access and does not replace application-level and OS-level security mechanisms.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- JEP 396 đưa strong encapsulation thành mặc định trong Java 16.
-- JEP 403 tiếp tục hoàn tất đóng gói mạnh JDK trong Java 17.
-- API công khai được tài liệu hóa là lựa chọn ổn định cho ứng dụng.
-- `exports` cho phép module khác truy cập kiểu public trong package; `opens` cho phép deep reflection.
-- `open module` mở mọi package cho reflection nhưng không tự export mọi package.
-- `setAccessible(true)` có thể thất bại với `InaccessibleObjectException` nếu package không được mở.
-- `trySetAccessible()` cho phép kiểm tra khả năng deep reflection và trả về `false` khi không thể mở.
-- `--add-exports` phục vụ truy cập kiểu public trong package được chỉ định; `--add-opens` phục vụ deep reflection tại runtime.
-- `--illegal-access` là cơ chế chuyển tiếp cũ và không còn mở package theo cách cũ trên JDK 17 trở lên.
-- `jdeps --jdk-internals` giúp tìm tham chiếu bytecode tới JDK internals, nhưng không phát hiện chắc chắn mọi reflection động.
-- Khi di trú, nâng cấp dependency và thay API nội bộ trước; chỉ dùng workaround hẹp khi chưa thể loại bỏ ngay.
-- Strong encapsulation là ranh giới module, không phải sandbox bảo mật.
+- JEP 396 makes strong encapsulation the default in Java 16.
+- JEP 403 completes strong encapsulation of the JDK in Java 17.
+- Documented public APIs are the stable choice for applications.
+- `exports` allows other modules to access public types in a package; `opens` allows deep reflection.
+- `open module` opens all packages for reflection but does not automatically export all packages.
+- `setAccessible(true)` can fail with `InaccessibleObjectException` if the package is not open.
+- `trySetAccessible()` lets you check deep reflection capability and returns `false` when it cannot be opened.
+- `--add-exports` is for accessing public types in a specified package; `--add-opens` is for deep reflection at runtime.
+- `--illegal-access` is a legacy transitional mechanism and no longer opens packages the old way on JDK 17 and later.
+- `jdeps --jdk-internals` helps find bytecode references to JDK internals, but cannot reliably detect all dynamic reflection.
+- During migration, upgrade dependencies and replace internal APIs first; use narrow workarounds only when immediate removal is not possible.
+- Strong encapsulation is a module boundary, not a security sandbox.
 
-Strong encapsulation giúp ứng dụng phụ thuộc vào hợp đồng API rõ ràng và giúp JDK tự do cải tiến implementation. Hiểu sự khác nhau giữa exports, opens và các tùy chọn module giúp xử lý lỗi nâng cấp đúng nguyên nhân, đồng thời giữ mã Java hiện đại ổn định qua các phiên bản JDK.
+Strong encapsulation helps applications depend on clear API contracts and gives the JDK freedom to improve implementations. Understanding the differences between exports, opens, and module options helps resolve upgrade errors at their root cause while keeping modern Java code stable across JDK versions.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 396 – Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — thay đổi mặc định strong encapsulation trong Java 16.
-- [JEP 403 – Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — hoàn tất quá trình đóng gói mạnh trong Java 17.
-- [Java Platform Module System – Module Declaration](https://docs.oracle.com/javase/specs/jls/se16/html/jls-7.html#jls-7.7) — cú pháp `exports`, `opens` và module declaration.
-- [Java SE 16 – jdeps tool](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html) — phân tích dependency và tham chiếu tới JDK internals.
-- [Java SE 16 – java launcher](https://docs.oracle.com/en/java/javase/16/docs/specs/man/java.html) — tùy chọn `--add-exports`, `--add-opens` và `--illegal-access`.
-
+- [JEP 396 – Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — default strong encapsulation change in Java 16.
+- [JEP 403 – Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — completion of strong encapsulation in Java 17.
+- [Java Platform Module System – Module Declaration](https://docs.oracle.com/javase/specs/jls/se16/html/jls-7.html#jls-7.7) — `exports`, `opens`, and module declaration syntax.
+- [Java SE 16 – jdeps tool](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html) — dependency analysis and references to JDK internals.
+- [Java SE 16 – java launcher](https://docs.oracle.com/en/java/javase/16/docs/specs/man/java.html) — `--add-exports`, `--add-opens`, and `--illegal-access` options.

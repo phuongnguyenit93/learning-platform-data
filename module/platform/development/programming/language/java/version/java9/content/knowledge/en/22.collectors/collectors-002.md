@@ -1,14 +1,14 @@
-# Phân biệt lọc trước groupingBy với lọc bên trong nhóm
+# Distinguishing Filtering Before groupingBy from Filtering Inside Groups
 
-Khi dùng Stream API để nhóm dữ liệu, vị trí đặt điều kiện lọc có thể làm thay đổi cấu trúc kết quả. Lọc stream trước khi gọi `groupingBy` có thể loại bỏ hoàn toàn một nhóm nếu mọi phần tử của nhóm đó đều không đạt điều kiện. Dùng collector `filtering` bên trong `groupingBy` thì key của nhóm vẫn được tạo từ dữ liệu nguồn, còn collector phía dưới chỉ nhận những phần tử đạt điều kiện.
+When using the Stream API to group data, where you place the filter condition can change the structure of the result. Filtering a stream before calling `groupingBy` can completely remove a group if none of its elements satisfy the condition. Using the `filtering` collector inside `groupingBy` keeps the group key created from the source data, while the downstream collector receives only the elements that satisfy the condition.
 
-`Collectors.filtering` được bổ sung từ Java 9. Nó hữu ích khi muốn giữ lại các nhóm đã xuất hiện trong nguồn, kể cả khi một nhóm không có phần tử nào vượt qua điều kiện lọc.
+`Collectors.filtering` was added in Java 9. It is useful when you want to retain groups that appeared in the source, even when a group has no elements passing the filter condition.
 
-## 1. Hai vị trí đặt điều kiện lọc
+## 1. Two Places to Put the Filter Condition
 
-Giả sử có danh sách đơn hàng. Mỗi đơn hàng thuộc một phòng ban và có trạng thái được duyệt hoặc chưa được duyệt. Yêu cầu là nhóm các sản phẩm theo phòng ban, chỉ lấy đơn đã được duyệt.
+Suppose you have a list of orders. Each order belongs to a department and has an approved or unapproved status. The requirement is to group products by department, taking only approved orders.
 
-**Lọc trước khi nhóm**
+**Filtering before grouping**
 
 ```java
 orders.stream()
@@ -16,9 +16,9 @@ orders.stream()
         .collect(groupingBy(Order::department));
 ```
 
-`filter` chạy trên toàn bộ stream trước. Chỉ đơn hàng đã được duyệt mới đi tới `groupingBy`. Nếu một phòng ban không có đơn nào được duyệt, không có phần tử nào của phòng ban đó đến bước nhóm, vì vậy key của phòng ban không xuất hiện trong Map kết quả.
+`filter` runs on the entire stream first. Only approved orders reach `groupingBy`. If a department has no approved orders, none of its elements reach the grouping step, so that department's key does not appear in the resulting Map.
 
-**Lọc bên trong từng nhóm**
+**Filtering inside each group**
 
 ```java
 orders.stream()
@@ -28,11 +28,11 @@ orders.stream()
         ));
 ```
 
-Ở đây `groupingBy` phân loại từng đơn hàng theo phòng ban trước. Collector `filtering` nằm ở vị trí downstream nên chỉ quyết định đơn hàng nào được đưa vào collector `toList` của từng nhóm. Nếu phòng ban đã có đơn trong nguồn nhưng không có đơn nào được duyệt, Map vẫn có key của phòng ban đó và giá trị là danh sách rỗng.
+Here `groupingBy` classifies each order by department first. Because the `filtering` collector is in the downstream position, it only decides which orders are passed to each group's `toList` collector. If a department had orders in the source but none were approved, the Map still contains that department's key with an empty list as its value.
 
-## 2. Ví dụ đầy đủ chạy được
+## 2. Complete Runnable Example
 
-Ví dụ dùng `record` để biểu diễn đơn hàng. `record` có từ Java 16; `Collectors.filtering` có từ Java 9. Có thể biên dịch ví dụ bằng JDK 17 trở lên.
+The example uses a `record` to represent an order. `record` has been available since Java 16; `Collectors.filtering` has been available since Java 9. You can compile the example with JDK 17 or later.
 
 ```java
 import java.util.LinkedHashMap;
@@ -82,103 +82,103 @@ public class Main {
                         filtering(Order::approved, counting())
                 ));
 
-        System.out.println("Filter trước groupingBy: " + filteredBeforeGrouping);
-        System.out.println("filtering bên trong nhóm: " + filteredInsideGroup);
-        System.out.println("Số đơn được duyệt theo nhóm: " + approvedCountByDepartment);
-        System.out.println("Có key South ở cách 1: "
+        System.out.println("Filter before groupingBy: " + filteredBeforeGrouping);
+        System.out.println("filtering inside group: " + filteredInsideGroup);
+        System.out.println("Approved orders by group: " + approvedCountByDepartment);
+        System.out.println("Has South key in approach 1: "
                 + filteredBeforeGrouping.containsKey("South"));
-        System.out.println("Có key South ở cách 2: "
+        System.out.println("Has South key in approach 2: "
                 + filteredInsideGroup.containsKey("South"));
-        System.out.println("Nhóm South cách 2 rỗng: "
+        System.out.println("South group empty in approach 2: "
                 + filteredInsideGroup.get("South").isEmpty());
     }
 }
 ```
 
-Lưu thành `Main.java` rồi chạy:
+Save as `Main.java` and run:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
-Filter trước groupingBy: {North=[Keyboard], East=[Laptop]}
-filtering bên trong nhóm: {North=[Keyboard], South=[], East=[Laptop]}
-Số đơn được duyệt theo nhóm: {North=1, South=0, East=1}
-Có key South ở cách 1: false
-Có key South ở cách 2: true
-Nhóm South cách 2 rỗng: true
+Filter before groupingBy: {North=[Keyboard], East=[Laptop]}
+filtering inside group: {North=[Keyboard], South=[], East=[Laptop]}
+Approved orders by group: {North=1, South=0, East=1}
+Has South key in approach 1: false
+Has South key in approach 2: true
+South group empty in approach 2: true
 ```
 
-Trong dữ liệu nguồn:
+In the source data:
 
-- North có một đơn được duyệt (Keyboard) và một đơn chưa được duyệt (Mouse).
-- South chỉ có một đơn chưa được duyệt (Monitor).
-- East có một đơn được duyệt (Laptop) và một đơn chưa được duyệt (Dock).
+- North has one approved order (Keyboard) and one unapproved order (Mouse).
+- South has only one unapproved order (Monitor).
+- East has one approved order (Laptop) and one unapproved order (Dock).
 
-Kết quả cho thấy:
+The results show:
 
-1. Lọc trước khi nhóm loại đơn hàng South trước khi `groupingBy` nhận dữ liệu. Vì vậy key `South` không được tạo.
-2. Lọc bên trong nhóm vẫn để `groupingBy` nhận đơn hàng South và tạo nhóm tương ứng. Collector `filtering` loại Monitor khỏi downstream `toList`, nên giá trị của nhóm là `[]`.
-3. Khi downstream là `counting()`, nhóm South vẫn có mặt với giá trị `0`. Điều này hữu ích khi lập báo cáo số lượng theo từng nhóm.
+1. Filtering before grouping removes the South order before `groupingBy` receives the data. Therefore, the `South` key is not created.
+2. Filtering inside the group still lets `groupingBy` receive the South order and create the corresponding group. The `filtering` collector excludes Monitor from the downstream `toList`, so the group's value is `[]`.
+3. When the downstream collector is `counting()`, the South group is still present with a value of `0`. This is useful when generating count reports by group.
 
-Ví dụ truyền `LinkedHashMap::new` làm map factory để thứ tự key trong output ổn định theo lần đầu xuất hiện trong dữ liệu. Nếu dùng overload đơn giản `groupingBy(classifier, downstream)`, không nên phụ thuộc vào thứ tự duyệt key của Map kết quả.
+The example passes `LinkedHashMap::new` as the map factory so that key order in the output stays deterministic according to first appearance in the data. If you use the simpler `groupingBy(classifier, downstream)` overload, you should not rely on the iteration order of keys in the resulting Map.
 
-## 3. Hiểu đúng vai trò của downstream filtering
+## 3. Understanding the Role of Downstream filtering
 
-`groupingBy` nhận một classifier để xác định key cho mỗi phần tử và một downstream collector để tích lũy các phần tử trong từng nhóm.
+`groupingBy` takes a classifier to determine the key for each element and a downstream collector to accumulate the elements within each group.
 
-Dạng tổng quát:
+General form:
 
 ```java
 groupingBy(classifier, downstream)
 ```
 
-`filtering` tạo một downstream collector có nhiệm vụ kiểm tra predicate trước khi chuyển phần tử cho collector tiếp theo:
+`filtering` creates a downstream collector responsible for checking a predicate before forwarding elements to the next collector:
 
 ```java
 filtering(predicate, downstream)
 ```
 
-Khi kết hợp:
+When combined:
 
 ```java
 groupingBy(classifier, filtering(predicate, downstream))
 ```
 
-quá trình xử lý về mặt logic là:
+logically, the processing flow is:
 
-1. Nhận một phần tử từ stream nguồn.
-2. Chạy classifier để xác định nhóm của phần tử.
-3. Chuyển phần tử vào downstream collector của nhóm tương ứng.
-4. `filtering` kiểm tra predicate.
-5. Nếu predicate đúng, chuyển phần tử đến collector tiếp theo; nếu sai, không tích lũy phần tử đó.
+1. Receive an element from the source stream.
+2. Run the classifier to determine the element's group.
+3. Pass the element to the corresponding group's downstream collector.
+4. `filtering` tests the predicate.
+5. If the predicate is true, forward the element to the next collector; if false, do not accumulate that element.
 
-Vì collector của nhóm được tạo từ việc nhóm các phần tử nguồn, nhóm vẫn có thể tồn tại dù `filtering` không chuyển phần tử nào đến collector cuối.
+Because the group's collector is created from grouping the source elements, the group can still exist even when `filtering` forwards no elements to the final collector.
 
-Điểm này khác với `stream.filter` ở đầu pipeline: phần tử bị loại tại đó không còn đến `groupingBy` và không thể tạo key cho nhóm.
+This differs from `stream.filter` earlier in the pipeline: elements dropped there never reach `groupingBy` and cannot create a key for the group.
 
-## 4. So sánh kết quả trong các tình huống
+## 4. Comparing Results Across Scenarios
 
-| Tình huống của một nhóm trong nguồn | Lọc trước `groupingBy` | `filtering` downstream |
+| Group situation in source | Filtering before `groupingBy` | Downstream `filtering` |
 |---|---|---|
-| Có phần tử đạt điều kiện | Nhóm xuất hiện với các phần tử đạt điều kiện | Nhóm xuất hiện với các phần tử đạt điều kiện |
-| Có phần tử nguồn nhưng không phần tử nào đạt điều kiện | Nhóm không xuất hiện | Nhóm xuất hiện; giá trị phụ thuộc downstream, ví dụ list rỗng hoặc count bằng 0 |
-| Không có phần tử nào thuộc key đó trong nguồn | Nhóm không xuất hiện | Nhóm cũng không xuất hiện |
-| Tất cả phần tử của nguồn đều bị loại | Map có thể rỗng | Map cũng rỗng nếu nguồn không tạo ra bất kỳ nhóm nào |
+| Has matching elements | Group appears with matching elements | Group appears with matching elements |
+| Has source elements, but none match | Group does not appear | Group appears; value depends on downstream, e.g., empty list or count of 0 |
+| No elements for that key in source | Group does not appear | Group also does not appear |
+| All source elements are rejected | Map may be empty | Map is also empty if the source produces no groups |
 
-Một điểm cần phân biệt: `filtering` downstream chỉ giữ các key đã được classifier tạo ra từ ít nhất một phần tử nguồn. Nó không tự tạo những nhóm chưa từng xuất hiện trong nguồn.
+One point to distinguish: downstream `filtering` only keeps keys created by the classifier from at least one source element. It does not create groups that never appeared in the source.
 
-Ví dụ, nếu báo cáo phải luôn có đủ các phòng ban North, South, East, West kể cả khi nguồn không có đơn hàng của West, cả hai cách trên đều chưa đủ. Cần có danh sách nhóm chuẩn hoặc nguồn dữ liệu danh mục phòng ban, sau đó khởi tạo kết quả cho các nhóm đó và bổ sung kết quả tổng hợp tương ứng.
+For example, if a report must always include all departments North, South, East, and West even when the source has no orders for West, neither approach above is enough. You need a canonical list of groups or a department catalog data source, then initialize results for those groups and populate the corresponding aggregated results.
 
-## 5. Có thể kết hợp filtering với nhiều downstream collector
+## 5. Combining filtering with Multiple Downstream Collectors
 
-`filtering` không bị giới hạn ở `toList`. Nó có thể bọc một collector downstream khác để tính toán trên những phần tử đạt điều kiện trong từng nhóm.
+`filtering` is not limited to `toList`. It can wrap another downstream collector to compute results over the matching elements within each group.
 
-**Đếm phần tử đạt điều kiện**
+**Counting matching elements**
 
 ```java
 Map<String, Long> approvedCounts = orders.stream()
@@ -188,9 +188,9 @@ Map<String, Long> approvedCounts = orders.stream()
         ));
 ```
 
-Mỗi nhóm có số đơn được duyệt. Nhóm đã xuất hiện trong nguồn nhưng không có đơn được duyệt sẽ có giá trị `0L`.
+Each group gets the count of approved orders. A group that appeared in the source but has no approved orders will have a value of `0L`.
 
-**Chuyển đổi dữ liệu rồi thu thập thành danh sách**
+**Transforming data then collecting into a list**
 
 ```java
 Map<String, List<String>> approvedItems = orders.stream()
@@ -203,11 +203,11 @@ Map<String, List<String>> approvedItems = orders.stream()
         ));
 ```
 
-`filtering` quyết định đơn hàng nào được giữ. `mapping` chuyển đơn hàng thành tên sản phẩm. `toList` thu thập các tên sản phẩm vào danh sách của nhóm.
+`filtering` decides which orders are kept. `mapping` transforms an order into its item name. `toList` collects the item names into the group's list.
 
-**Tính tổng theo nhóm**
+**Summing by group**
 
-Nếu `Order` có thêm thuộc tính số tiền `amount`, có thể kết hợp `filtering` với `summingInt`:
+If `Order` also has an `amount` property, `filtering` can be combined with `summingInt`:
 
 ```java
 Map<String, Integer> approvedTotals = orders.stream()
@@ -220,39 +220,39 @@ Map<String, Integer> approvedTotals = orders.stream()
         ));
 ```
 
-Đây là một pipeline fragment dùng cùng nguồn `orders` ở ví dụ trước và giả định record `Order` có accessor `amount()`. Nhóm không có đơn được duyệt vẫn có thể có key và tổng bằng `0`. Tương tự, có thể dùng `averagingInt`, `maxBy`, `minBy` hoặc một collector tùy chỉnh phù hợp với kiểu kết quả cần tính.
+This is a pipeline fragment using the same `orders` source from the previous example and assuming the `Order` record has an `amount()` accessor. A group with no approved orders can still have its key and a sum of `0`. Similarly, you can use `averagingInt`, `maxBy`, `minBy`, or a custom collector suited to the target result type.
 
-Khi lồng collector, đọc từ ngoài vào trong: `groupingBy` quyết định nhóm; `filtering` quyết định phần tử được chuyển tiếp; collector trong cùng thực hiện phép tổng hợp cuối.
+When nesting collectors, read from the outside in: `groupingBy` determines the group; `filtering` decides which elements are forwarded; the innermost collector performs the final aggregation.
 
-## 6. Chọn cách đặt filter theo yêu cầu nghiệp vụ
+## 6. Choosing Where to Place the Filter Based on Business Requirements
 
-Dùng lọc trước `groupingBy` khi chỉ muốn báo cáo các nhóm có ít nhất một phần tử vượt qua điều kiện. Ví dụ: danh sách các phòng ban có đơn hàng đã duyệt, hoặc chỉ thống kê những khách hàng có giao dịch hợp lệ.
+Use filtering before `groupingBy` when you only want to report groups that have at least one element passing the condition. For example: a list of departments with approved orders, or statistics only for customers with valid transactions.
 
-Dùng `filtering` bên trong `groupingBy` khi muốn giữ các nhóm có dữ liệu nguồn nhưng có thể không có phần tử đạt điều kiện. Ví dụ: báo cáo mọi phòng ban đã phát sinh đơn hàng, kèm số đơn đã duyệt; phòng ban chưa có đơn được duyệt vẫn phải hiển thị với số lượng 0.
+Use `filtering` inside `groupingBy` when you want to preserve groups that have source data even though they may have no elements meeting the condition. For example: a report of every department that had orders, along with the number of approved orders; a department with no approved orders yet must still be shown with a count of 0.
 
-Có thể chọn theo câu hỏi:
+You can decide using these questions:
 
-- Kết quả có được phép bỏ nhóm nếu nhóm không có phần tử đạt điều kiện không? Nếu có, lọc trước có thể phù hợp.
-- Có cần giữ key nhóm đã xuất hiện trong nguồn và biểu diễn nhóm không có kết quả bằng list rỗng hoặc số 0 không? Dùng `filtering` downstream.
-- Có cần hiển thị cả những nhóm chưa từng xuất hiện trong nguồn không? Cần bổ sung danh mục nhóm hoặc nguồn chuẩn; `filtering` không giải quyết việc này.
+- Is the result allowed to omit a group if the group has no elements meeting the condition? If yes, filtering beforehand may be appropriate.
+- Do you need to keep group keys that appeared in the source and represent groups without results as an empty list or 0? Use downstream `filtering`.
+- Do you also need to display groups that never appeared in the source? You must supplement from a group catalog or canonical source; `filtering` does not solve this.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-- **Cho rằng hai cách chỉ khác vị trí viết code:** chúng có thể tạo ra Map với tập key khác nhau, ảnh hưởng trực tiếp đến báo cáo và xử lý tiếp theo.
-- **Dùng filter trước rồi mong nhóm rỗng vẫn tồn tại:** các phần tử bị loại không đến `groupingBy`. Dùng `filtering` downstream nếu cần giữ key đã xuất hiện.
-- **Cho rằng downstream filtering tạo mọi nhóm có thể có:** nó chỉ giữ nhóm có ít nhất một phần tử nguồn được phân loại vào key đó.
-- **Đặt filtering ở ngoài groupingBy:** `filtering` là collector, được dùng trong `collect`; thao tác lọc stream ở đầu pipeline là `filter`.
-- **Nhầm list rỗng với key không tồn tại:** kiểm tra `containsKey` để phân biệt nhóm không có trong Map và nhóm có trong Map nhưng không có phần tử phù hợp.
-- **Quên chọn downstream phù hợp:** `filtering(predicate, toList())` cho danh sách rỗng khi không có phần tử đạt điều kiện; `filtering(predicate, counting())` cho số 0.
-- **Dựa vào thứ tự key của Map mặc định:** nếu output cần thứ tự ổn định, chỉ định map factory như `LinkedHashMap::new` hoặc sắp xếp rõ ràng khi trình bày kết quả.
+- **Thinking the two approaches only differ in where the code is written:** they can produce Maps with different key sets, directly affecting reports and subsequent processing.
+- **Using `filter` beforehand while still expecting empty groups to remain:** rejected elements never reach `groupingBy`. Use downstream `filtering` if you need to keep keys that appeared.
+- **Assuming downstream `filtering` creates all possible groups:** it only keeps groups with at least one source element classified into that key.
+- **Placing `filtering` outside `groupingBy`:** `filtering` is a collector used inside `collect`; the stream filtering operation earlier in the pipeline is `filter`.
+- **Confusing an empty list with a missing key:** check `containsKey` to distinguish between a group absent from the Map and a group present in the Map with no matching elements.
+- **Forgetting to choose an appropriate downstream collector:** `filtering(predicate, toList())` yields an empty list when no elements match; `filtering(predicate, counting())` yields 0.
+- **Relying on the default Map key order:** if the output needs a deterministic order, specify a map factory such as `LinkedHashMap::new` or sort explicitly when presenting the results.
 
-## 8. Checklist khi thiết kế grouping pipeline
+## 8. Checklist When Designing a Grouping Pipeline
 
-- Điều kiện áp dụng cho toàn stream trước khi phân nhóm hay áp dụng riêng trong từng nhóm?
-- Nhóm không có phần tử phù hợp có cần tiếp tục xuất hiện không?
-- Nhóm chưa từng có phần tử trong nguồn có cần xuất hiện không?
-- Downstream cần trả danh sách, số lượng, tổng, trung bình hay một cấu trúc khác?
-- Có yêu cầu về thứ tự key hoặc thứ tự phần tử trong kết quả không?
-- Predicate và classifier có tránh side effect để pipeline hoạt động ổn định không?
+- Does the condition apply to the entire stream before grouping, or independently within each group?
+- Does a group with no matching elements still need to appear?
+- Does a group that never had elements in the source need to appear?
+- Should the downstream collector return a list, count, sum, average, or another structure?
+- Are there requirements on key order or element order in the result?
+- Do the predicate and classifier avoid side effects so the pipeline behaves reliably?
 
-`filter` và `Collectors.filtering` đều lọc phần tử theo predicate, nhưng vị trí của chúng quyết định việc nhóm được tạo ra như thế nào. Lọc trước `groupingBy` chỉ nhóm dữ liệu còn lại sau lọc; dùng `filtering` downstream giữ những nhóm đã xuất hiện trong nguồn ngay cả khi không có phần tử nào vượt qua điều kiện. Chọn đúng cách giúp kết quả tổng hợp phản ánh chính xác yêu cầu nghiệp vụ.
+Both `filter` and `Collectors.filtering` filter elements by a predicate, but their placement determines how groups are created. Filtering before `groupingBy` only groups the elements remaining after filtering; using downstream `filtering` preserves groups that appeared in the source even when no elements pass the condition. Choosing the right approach ensures the aggregated result accurately reflects the business requirements.

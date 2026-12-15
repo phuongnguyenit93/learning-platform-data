@@ -1,74 +1,74 @@
-# Tích hợp thư viện cần thread affinity và nhận diện giới hạn
+# Integrating Libraries Requiring Thread Affinity and Identifying Limitations
 
-Một số thư viện Java hoặc native library yêu cầu các thao tác trên cùng một tài nguyên phải được thực hiện bởi cùng một thread. Yêu cầu này thường được gọi là *thread affinity*. Ví dụ có thể gặp trong thư viện giao diện người dùng, event loop, driver native, context đồ họa, thư viện mã hóa hoặc framework lưu transaction context theo thread.
+Some Java or native libraries require operations on the same resource to be executed by the same thread. This requirement is commonly called *thread affinity*. Examples appear in UI libraries, event loops, native drivers, graphics contexts, cryptographic libraries, or frameworks that store transaction context per thread.
 
-Java 21 hỗ trợ virtual thread để tổ chức nhiều tác vụ blocking với chi phí thấp. Tuy nhiên, virtual thread không đồng nghĩa với một OS thread cố định: trong suốt vòng đời, nó có thể được mount lên các carrier thread khác nhau. Vì vậy, cần xác định thư viện đang yêu cầu cùng một đối tượng `Thread` của Java, cùng một vùng `ThreadLocal`, hay cùng một OS thread. Ba yêu cầu này không giống nhau và quyết định cách tích hợp.
+Java 21 supports virtual threads for organizing many blocking tasks at low cost. However, a virtual thread is not synonymous with a fixed OS thread: over its lifetime, it can be mounted onto different carrier threads. Therefore, you must determine whether a library requires the same Java `Thread` object, the same `ThreadLocal` storage, or the same OS thread. These three requirements are not identical and dictate how integration must be designed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thread affinity, thread confinement, thread safety và context propagation.
-- Giải thích mối quan hệ giữa virtual thread, carrier thread và `ThreadLocal` trong Java 21.
-- Nhận diện thư viện cần cùng Java thread hoặc cùng OS thread.
-- Chọn virtual thread, single-thread executor hoặc dedicated platform thread theo hợp đồng của thư viện.
-- Quản lý context gắn với thread và dọn `ThreadLocal` đúng thời điểm.
-- Xác minh giới hạn của thư viện bằng tài liệu nhà cung cấp, kiểm thử và công cụ chẩn đoán.
+- Distinguish thread affinity, thread confinement, thread safety, and context propagation.
+- Explain the relationship between virtual threads, carrier threads, and `ThreadLocal` in Java 21.
+- Identify libraries that require the same Java thread or the same OS thread.
+- Choose virtual threads, a single-thread executor, or a dedicated platform thread based on the library's contract.
+- Manage thread-bound context and clean up `ThreadLocal` at the right time.
+- Verify library constraints using vendor documentation, testing, and diagnostic tools.
 
-## 1. Bốn khái niệm không nên nhầm lẫn
+## 1. Four Concepts Not to Confuse
 
-### 1.1. Thread affinity
+### 1.1. Thread Affinity
 
-Thread affinity là yêu cầu một thao tác hoặc tài nguyên phải được truy cập từ một thread cụ thể hoặc từ cùng một thread đã tạo ra nó. Thư viện có thể kiểm tra thread hiện tại, lưu trạng thái theo thread, hoặc phụ thuộc vào trạng thái của OS thread.
+Thread affinity is the requirement that an operation or resource must be accessed from a specific thread or from the exact thread that created it. A library may check the current thread, store per-thread state, or depend on OS thread state.
 
-Ví dụ, một native context được tạo trên một OS thread có thể chỉ được phép sử dụng và giải phóng trên chính OS thread đó. Một thư viện khác có thể chỉ yêu cầu các lời gọi Java thực hiện trên cùng một đối tượng `Thread`.
+For example, a native context created on an OS thread may be allowed to be used and freed only on that exact OS thread. Another library might only require Java calls to run on the same `Thread` object.
 
-### 1.2. Thread confinement
+### 1.2. Thread Confinement
 
-Thread confinement là cách thiết kế trong đó một trạng thái mutable chỉ được một thread truy cập. Không có nhiều thread cùng thao tác trên trạng thái đó, vì vậy có thể giảm nhu cầu đồng bộ hóa. Thread confinement thường đi cùng thread affinity, nhưng trọng tâm là quyền sở hữu trạng thái.
+Thread confinement is a design pattern in which mutable state is accessed by only one thread. Because multiple threads never operate concurrently on that state, synchronization needs can be reduced. Thread confinement often accompanies thread affinity, though its focus is state ownership.
 
-### 1.3. Thread safety
+### 1.3. Thread Safety
 
-Thread safety cho biết một đối tượng có thể được nhiều thread sử dụng đồng thời mà vẫn giữ đúng hợp đồng hay không. Một thư viện thread-safe không nhất thiết có affinity; ngược lại, một thư viện có affinity có thể không cho phép truy cập đồng thời.
+Thread safety indicates whether an object can be used concurrently by multiple threads while upholding its contract. A thread-safe library does not necessarily have affinity; conversely, a library with affinity may prohibit concurrent access.
 
-### 1.4. Context propagation
+### 1.4. Context Propagation
 
-Context propagation là việc chuyển dữ liệu theo yêu cầu hoặc tác vụ qua các ranh giới thực thi, ví dụ request ID, security principal, tracing context hoặc transaction metadata. `ThreadLocal` chỉ gắn dữ liệu với một Java thread; nó không tự động bảo đảm context xuất hiện ở mọi thread mà tác vụ có thể chuyển sang.
+Context propagation is carrying request- or task-scoped data across execution boundaries, such as a request ID, security principal, tracing context, or transaction metadata. `ThreadLocal` only binds data to a single Java thread; it does not automatically ensure context appears on every thread a task might move to.
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 |---|---|
-| Thread affinity | Các thao tác có phải chạy trên cùng thread không? |
-| Thread confinement | Trạng thái mutable có chỉ được một thread sở hữu không? |
-| Thread safety | Nhiều thread có thể truy cập đồng thời an toàn không? |
-| Context propagation | Dữ liệu của tác vụ có được mang theo qua ranh giới thread/executor không? |
+| Thread affinity | Must operations run on the same thread? |
+| Thread confinement | Is mutable state owned by only one thread? |
+| Thread safety | Can multiple threads access it concurrently and safely? |
+| Context propagation | Does task data travel across thread/executor boundaries? |
 
-Trước khi tích hợp một thư viện, hãy đọc rõ hợp đồng của nó. Cụm từ “thread-safe”, “single-threaded”, “thread-local” và “must be called from the creating thread” mô tả những ràng buộc khác nhau.
+Before integrating a library, read its contract carefully. Phrases like "thread-safe", "single-threaded", "thread-local", and "must be called from the creating thread" describe distinct constraints.
 
-## 2. Virtual thread và carrier thread trong Java 21
+## 2. Virtual Threads and Carrier Threads in Java 21
 
-Virtual thread là một đối tượng `Thread` của Java, nhưng không sở hữu một OS thread cố định trong suốt vòng đời. JVM lập lịch virtual thread trên các platform thread được gọi là *carrier thread*. Khi virtual thread thực hiện một thao tác blocking được hỗ trợ và có thể unmount, JVM tạm dừng virtual thread, giải phóng carrier để chạy công việc khác. Khi tiếp tục, virtual thread có thể được mount trên một carrier khác.
+A virtual thread is a Java `Thread` object, but it does not own a fixed OS thread throughout its lifetime. The JVM schedules virtual threads onto platform threads called *carrier threads*. When a virtual thread executes a supported blocking operation that can unmount, the JVM suspends the virtual thread and frees the carrier to run other work. Upon resuming, the virtual thread may be mounted onto a different carrier.
 
 ```mermaid
 flowchart TD
-    V[Virtual thread: một Java Thread] --> M1[Mount trên carrier A]
-    M1 --> U[Unmount khi blocking có thể unmount]
-    U --> M2[Tiếp tục trên carrier B]
-    M2 --> D[Virtual thread hoàn tất]
+    V[Virtual thread: a Java Thread] --> M1[Mounted on carrier A]
+    M1 --> U[Unmounted on unmount-capable blocking]
+    U --> M2[Resumed on carrier B]
+    M2 --> D[Virtual thread completes]
 ```
 
-Điều quan trọng:
+Key facts:
 
-- Danh tính Java của virtual thread không đổi trong suốt vòng đời thread.
-- `Thread.currentThread()` bên trong tác vụ trả về virtual thread đang thực thi.
-- `ThreadLocal` gắn với virtual thread, không gắn với carrier hiện tại.
-- Carrier OS thread có thể thay đổi giữa các đoạn thực thi của cùng virtual thread.
-- Không được giả định `Thread.currentThread().threadId()` của virtual thread là OS thread ID.
+- The Java identity of a virtual thread stays constant over its lifetime.
+- `Thread.currentThread()` inside a task returns the executing virtual thread.
+- `ThreadLocal` attaches to the virtual thread, not the current carrier.
+- The carrier OS thread may change between execution segments of the same virtual thread.
+- Never assume a virtual thread's `Thread.currentThread().threadId()` is an OS thread ID.
 
-Vì vậy, thư viện dựa trên `ThreadLocal` của Java có thể hoạt động đúng trong một virtual thread nếu toàn bộ thao tác cần context diễn ra trong cùng virtual thread. Nhưng thư viện native cần cùng OS thread có thể không tương thích với mô hình carrier có thể thay đổi.
+Accordingly, a library relying on Java `ThreadLocal` can work properly inside a virtual thread if all context-dependent operations occur on that same virtual thread. By contrast, a native library requiring the same OS thread may be incompatible with a model where carriers can change.
 
-## 3. `ThreadLocal` không phải OS thread-local storage
+## 3. `ThreadLocal` Is Not OS Thread-Local Storage
 
-`ThreadLocal<T>` lưu một giá trị riêng cho từng đối tượng Java `Thread`. Khi một virtual thread gọi `set()`, giá trị đó thuộc về virtual thread, ngay cả khi virtual thread được mount lần lượt lên nhiều carrier khác nhau.
+`ThreadLocal<T>` stores a separate value per Java `Thread` object. When a virtual thread calls `set()`, that value belongs to the virtual thread, even if the virtual thread is mounted successively onto different carriers.
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -83,42 +83,42 @@ static void handleRequest(String requestId) {
 }
 ```
 
-Nếu `handleRequest` chạy trong một virtual thread và `callLibrary()` chạy đồng bộ trong cùng virtual thread, thư viện có thể đọc cùng giá trị `REQUEST_ID` thông qua `ThreadLocal`.
+If `handleRequest` runs in a virtual thread and `callLibrary()` runs synchronously in that same virtual thread, the library can read the same `REQUEST_ID` value via `ThreadLocal`.
 
-Tuy nhiên, `ThreadLocal` của Java không bảo đảm dữ liệu được đặt vào thread-local storage của OS thread đang làm carrier. Nếu thư viện native gọi `pthread_getspecific`, dùng TLS của C/C++ hoặc kiểm tra OS thread ID, nó đang sử dụng một cơ chế khác.
+However, Java's `ThreadLocal` does not place data into the thread-local storage of the OS thread acting as carrier. If a native library calls `pthread_getspecific`, uses C/C++ TLS, or inspects the OS thread ID, it is using a different mechanism.
 
-Không nên dùng `ThreadLocal` như bằng chứng rằng native library có thread affinity tương thích với virtual thread. Hãy kiểm tra tài liệu native API hoặc hỏi nhà cung cấp xem ràng buộc của họ áp dụng ở cấp Java thread hay OS thread.
+Do not treat `ThreadLocal` as proof that a native library's thread affinity is compatible with virtual threads. Check the native API documentation or ask the vendor whether their constraint applies at the Java thread level or the OS thread level.
 
-## 4. Nhận diện loại thư viện và ràng buộc của nó
+## 4. Identifying Library Types and Their Constraints
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Loại thư viện | Ràng buộc có thể gặp | Hướng tích hợp cần xem xét |
+| Library Type | Potential Constraint | Integration Approach to Consider |
 |---|---|---|
-| Thư viện dùng `ThreadLocal` Java | Context nằm trên Java `Thread` | Giữ chuỗi thao tác trong cùng Java thread; kiểm tra context propagation |
-| Framework transaction imperative | Transaction/context gắn với thread trong phạm vi lời gọi | Giữ transaction trong cùng luồng thực thi; không tự ý chuyển giữa executor |
-| UI toolkit | Chỉ UI thread được phép thao tác component | Dispatch về UI thread theo API của toolkit |
-| Event-loop framework | Channel hoặc event-loop state thuộc một event loop | Gửi thao tác về đúng event loop; tránh blocking event loop |
-| Native library dùng OS TLS hoặc OS thread ID | Tài nguyên gắn với OS thread cụ thể | Dedicated platform thread nếu nhà cung cấp yêu cầu |
-| Context đồ họa hoặc thiết bị | Context phải được current trên thread phù hợp | Tạo, sử dụng và giải phóng trên thread/context được chỉ định |
+| Library using Java `ThreadLocal` | Context resides on the Java `Thread` | Keep the operation sequence on the same Java thread; verify context propagation |
+| Imperative transaction framework | Transaction/context bound to thread during call scope | Keep transaction on one execution flow; avoid splitting arbitrarily across executors |
+| UI toolkit | Only the UI thread may manipulate components | Dispatch to the UI thread using the toolkit's API |
+| Event-loop framework | Channel or event-loop state belongs to one event loop | Submit operations to the owning event loop; avoid blocking the event loop |
+| Native library using OS TLS or OS thread ID | Resource bound to a specific OS thread | Dedicated platform thread if required by the vendor |
+| Graphics or device context | Context must be made current on the appropriate thread | Create, use, and release on the designated thread/context |
 
-Đây là các ví dụ về kiểu ràng buộc, không phải khẳng định rằng mọi thư viện trong một nhóm đều có cùng hợp đồng. Hãy xác minh tài liệu của đúng thư viện và phiên bản đang triển khai.
+These are examples of constraint patterns, not claims that every library in a category shares the same contract. Verify the documentation for the exact library and version you are deploying.
 
-### 4.1. Câu hỏi cần tìm trong tài liệu thư viện
+### 4.1. Questions to Look Up in Library Documentation
 
-- Đối tượng có thể được tạo trên một thread và dùng trên thread khác không?
-- Có thể dùng đồng thời từ nhiều thread không?
-- Việc đóng hoặc giải phóng tài nguyên phải diễn ra trên thread tạo ra nó không?
-- Thư viện lưu trạng thái bằng `ThreadLocal` Java, native TLS hay một event loop riêng?
-- Thư viện có hỗ trợ virtual thread trong JDK 21 không?
-- API blocking có thể unmount virtual thread, hay gọi native code/synchronization khiến virtual thread bị pin?
-- Có API dispatch, scheduler hoặc executor riêng để chuyển thao tác về thread sở hữu không?
+- Can an object be created on one thread and used on another?
+- Can it be used concurrently from multiple threads?
+- Must closing or releasing the resource happen on the thread that created it?
+- Does the library store state via Java `ThreadLocal`, native TLS, or its own event loop?
+- Does the library support virtual threads in JDK 21?
+- Do blocking APIs allow virtual threads to unmount, or do native calls/synchronization pin the virtual thread?
+- Is there a dedicated dispatch, scheduler, or executor API to route work onto the owning thread?
 
-Đừng suy luận từ việc thư viện biên dịch hoặc chạy được trong một test đơn giản rằng nó hỗ trợ mọi mô hình concurrency.
+Never infer from the fact that a library compiles or passes a simple test that it supports every concurrency model.
 
-## 5. Khi thư viện gắn context với Java Thread
+## 5. When a Library Binds Context to a Java Thread
 
-Nếu thư viện chỉ yêu cầu các lời gọi liên quan được thực hiện trong cùng Java thread và context của nó nằm trong `ThreadLocal`, virtual thread có thể là lựa chọn phù hợp. Hãy giữ toàn bộ chuỗi thao tác trong một tác vụ đồng bộ và dọn context khi hoàn tất.
+If a library only requires related calls to execute on the same Java thread and its context resides in `ThreadLocal`, virtual threads can be a good fit. Keep the entire sequence of operations within one synchronous task and clean up context upon completion.
 
 ```java
 static final ThreadLocal<ClientContext> CLIENT_CONTEXT = new ThreadLocal<>();
@@ -133,7 +133,7 @@ static Result executeWithContext(ClientContext context, Request request) {
 }
 ```
 
-Có thể gọi phương thức trên từ virtual thread:
+You can invoke that method from a virtual thread:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -143,28 +143,28 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-`ThreadLocal` thuộc về virtual thread xử lý tác vụ. Nếu thư viện chỉ dựa trên Java `ThreadLocal` và không đòi hỏi OS thread cố định, việc virtual thread chuyển carrier không làm thay đổi giá trị đó.
+`ThreadLocal` belongs to the virtual thread executing the task. If the library depends only on Java `ThreadLocal` and does not require a fixed OS thread, carrier switching by the virtual thread does not alter that value.
 
-### 5.1. Không để context rò rỉ qua vòng đời thread
+### 5.1. Do Not Let Context Leak Across the Thread Lifecycle
 
-Với platform thread pool, worker được tái sử dụng cho nhiều tác vụ. Nếu không gọi `remove()`, giá trị từ tác vụ trước có thể còn lại và bị tác vụ tiếp theo đọc nhầm. Vì vậy, đặt và xóa context trong `try/finally`.
+With platform thread pools, workers are reused for many tasks. Without calling `remove()`, a value from an earlier task can remain and be misread by the next task. Therefore, set and delete context in `try/finally`.
 
-Virtual thread thường kết thúc sau một tác vụ, nhưng vẫn nên giới hạn vòng đời context và gọi `remove()` trong `finally` khi dùng `ThreadLocal` để biểu diễn trạng thái tạm thời. Điều này làm hợp đồng cleanup rõ ràng và tránh giữ tham chiếu lâu hơn cần thiết.
+Virtual threads normally finish after one task, yet you should still bound context lifetimes and call `remove()` in `finally` when using `ThreadLocal` for temporary state. This keeps the cleanup contract explicit and avoids holding references longer than needed.
 
-Không nên dùng `ThreadLocal` để giữ một bản sao lớn hoặc một tài nguyên đắt tiền cho mọi virtual thread. Ứng dụng có thể tạo số lượng virtual thread rất lớn; mỗi thread có thể mang bộ giá trị thread-local riêng, làm tăng bộ nhớ hoặc số tài nguyên được tạo. Đặc biệt, không dùng `ThreadLocal` để giả lập pool connection theo virtual thread. Hãy lấy connection từ `DataSource`/pool theo từng tác vụ và trả lại đúng vòng đời.
+Do not use `ThreadLocal` to hold a large copy or expensive resource for every virtual thread. Applications can create huge numbers of virtual threads; each thread can carry its own set of thread-local values, inflating memory or created resource counts. In particular, do not use `ThreadLocal` to simulate a per-virtual-thread connection pool. Acquire connections from a `DataSource`/pool per task and return them according to their lifecycle.
 
-## 6. `InheritableThreadLocal` và giới hạn kế thừa context
+## 6. `InheritableThreadLocal` and Context Inheritance Limits
 
-`InheritableThreadLocal` truyền giá trị từ thread cha sang thread con khi thread con được tạo. Cơ chế này không tương đương với truyền context cho mọi tác vụ được submit vào một executor.
+`InheritableThreadLocal` passes values from parent thread to child thread when the child thread is created. This mechanism is not equivalent to propagating context to every task submitted to an executor.
 
-Điểm cần lưu ý:
+Key points to note:
 
-- Việc kế thừa xảy ra tại thời điểm tạo thread, không phải mỗi lần gửi task.
-- Giá trị mặc định của `childValue()` là cùng tham chiếu đối tượng; nó không tự deep-copy object mutable.
-- Thread pool có thể tạo worker trước khi request context được đặt, nên worker không tự nhận context của request gửi sau đó.
-- Virtual thread mới thường kế thừa inheritable thread-local theo cấu hình builder mặc định; có thể tắt việc này bằng `inheritInheritableThreadLocals(false)`.
+- Inheritance happens at thread creation time, not on each task submission.
+- The default `childValue()` returns the same object reference; it does not deep-copy mutable objects.
+- Thread pools may create workers before a request context is set, so workers do not automatically receive contexts of requests submitted later.
+- New virtual threads typically inherit inheritable thread-locals under default builder settings; this can be disabled via `inheritInheritableThreadLocals(false)`.
 
-Ví dụ tạo virtual thread không kế thừa inheritable thread-local:
+Example creating a virtual thread without inheriting inheritable thread-locals:
 
 ```java
 Thread thread = Thread.ofVirtual()
@@ -173,15 +173,15 @@ Thread thread = Thread.ofVirtual()
     .start(this::runTask);
 ```
 
-Chỉ tắt kế thừa khi ứng dụng đã có cách truyền context tường minh. Nếu thư viện cần context, hãy dùng tham số bất biến, wrapper task hoặc cơ chế context propagation được framework hỗ trợ.
+Disable inheritance only when the application already passes context explicitly. If a library needs context, use immutable parameters, task wrappers, or a framework-supported context-propagation mechanism.
 
-Tránh đặt object mutable dùng chung trong `InheritableThreadLocal` rồi cho nhiều thread con cùng sửa. Việc kế thừa tham chiếu không tạo ra bản sao an toàn.
+Avoid putting shared mutable objects into `InheritableThreadLocal` and letting multiple child threads mutate them. Inheriting a reference does not create a safe copy.
 
-## 7. Khi thư viện yêu cầu cùng OS thread: dùng dedicated platform thread
+## 7. When a Library Requires the Same OS Thread: Use a Dedicated Platform Thread
 
-Nếu nhà cung cấp xác nhận một native resource phải được tạo, sử dụng và giải phóng trên cùng OS thread, không chạy các thao tác đó trên virtual thread rồi giả định carrier sẽ giữ nguyên. Dùng một platform thread chuyên trách làm owner và gửi lệnh đến nó qua hàng đợi.
+If a vendor confirms a native resource must be created, used, and freed on the same OS thread, do not run those operations on virtual threads assuming the carrier will stay fixed. Use a dedicated platform thread as the owner and dispatch commands to it via a queue.
 
-Mô hình này thường được gọi là actor hoặc thread-affine worker:
+This pattern is commonly called an actor or thread-affine worker:
 
 ```mermaid
 flowchart LR
@@ -190,7 +190,7 @@ flowchart LR
     T --> N[Create / use / close native context]
 ```
 
-Ví dụ minh họa vòng đời tài nguyên trên một thread:
+Example illustrating resource lifecycle on a single thread:
 
 ```java
 interface NativeCommand {
@@ -215,37 +215,37 @@ Thread owner = Thread.ofPlatform()
     });
 ```
 
-Các request đưa lệnh vào `commands`; chỉ `owner` gọi phương thức trên `NativeSession`. Đoạn mã minh họa phần lõi của mô hình, nên ứng dụng thực tế cần bổ sung cơ chế đóng có kiểm soát, poison command hoặc shutdown signal, phản hồi kết quả cho bên gửi và chính sách khi owner thread lỗi.
+Request threads enqueue commands into `commands`; only `owner` calls methods on `NativeSession`. This snippet shows the core of the pattern, so a production application must add controlled shutdown, a poison command or shutdown signal, result delivery back to callers, and a policy when the owner thread fails.
 
-Vì `NativeSession.open()`, các lệnh `execute()` và `close()` đều chạy trong thân của cùng platform thread, thư viện có thể đáp ứng yêu cầu cùng OS thread nếu platform thread được ánh xạ một-một với OS thread như mô hình của Java. Không để request thread gọi trực tiếp vào `NativeSession`.
+Because `NativeSession.open()`, `execute()` calls, and `close()` all run in the body of the same platform thread, the library can satisfy its same-OS-thread requirement when platform threads map one-to-one with OS threads as in Java's model. Do not let request threads invoke `NativeSession` directly.
 
-### 7.1. Dùng single-thread executor khi hợp đồng phù hợp
+### 7.1. Using a Single-Thread Executor When the Contract Fits
 
-Một `Executors.newSingleThreadExecutor(threadFactory)` có thể tuần tự hóa các tác vụ trên một worker thread. Đây là lựa chọn tiện lợi khi thư viện chỉ cần các tác vụ được chạy tuần tự trên cùng worker.
+An `Executors.newSingleThreadExecutor(threadFactory)` can serialize tasks onto a single worker thread. This is a convenient choice when a library merely needs tasks to run sequentially on the same worker.
 
-Tuy nhiên, executor có thể thay worker nếu worker hiện tại kết thúc bất thường. Nếu native resource gắn chặt với thread đã tạo nó, đừng khởi tạo resource trong một task rồi giả định các task tương lai luôn chạy trên cùng thread sau mọi lỗi. Hãy quản lý resource và vòng đời worker như một đơn vị, hoặc dùng một vòng lặp owner dài hạn như ví dụ trước.
+However, the executor may replace the worker if the current worker terminates abnormally. If a native resource is strictly tied to the thread that created it, do not initialize the resource in one task and assume future tasks always run on that exact same thread after failures. Manage the resource and worker lifecycle as a single unit, or use a long-lived owner loop as in the earlier example.
 
-Đảm bảo việc tạo, sử dụng và đóng resource diễn ra trong cùng worker. Khi shutdown, gửi tín hiệu dừng và chờ owner hoàn tất trước khi ứng dụng giải phóng các dependency mà owner cần.
+Ensure creation, usage, and closing of the resource occur on the same worker. During shutdown, send a stop signal and wait for the owner to finish before the application releases dependencies needed by the owner.
 
-## 8. Không dùng pinning như cơ chế bảo đảm affinity
+## 8. Do Not Use Pinning as an Affinity Guarantee
 
-Trong Java 21, virtual thread có thể bị pin vào carrier khi blocking trong một số tình huống, chẳng hạn đang giữ intrinsic monitor (`synchronized`) hoặc đang thực thi native/foreign call. Khi bị pin, virtual thread không thể unmount carrier trong khoảng thời gian đó.
+In Java 21, a virtual thread can become pinned to its carrier when blocking in certain situations, such as holding an intrinsic monitor (`synchronized`) or executing a native/foreign call. While pinned, the virtual thread cannot unmount from its carrier during that interval.
 
-Pinning không phải hợp đồng giữ nguyên carrier cho toàn bộ vòng đời virtual thread. Sau khi thoát khỏi vùng pin, virtual thread vẫn có thể unmount và tiếp tục trên carrier khác. Vì vậy, không cố tình thêm `synchronized` hoặc native call để “giữ” virtual thread trên một OS thread.
+Pinning is not a contract keeping the same carrier for the virtual thread's entire lifetime. After exiting the pinned region, the virtual thread can still unmount and resume on another carrier. Therefore, never deliberately add `synchronized` or native calls to "hold" a virtual thread onto an OS thread.
 
-Có thể bật chẩn đoán trong JDK 21:
+Diagnostics can be enabled in JDK 21:
 
 ```bash
 java -Djdk.tracePinnedThreads=full -jar application.jar
 ```
 
-Java Flight Recorder cũng có event `jdk.VirtualThreadPinned`. Dùng các công cụ này để tìm vùng code pinning khi kiểm thử tải. Chúng giúp phát hiện chi phí hoặc vấn đề tương thích; chúng không chứng minh một thư viện đã đáp ứng thread affinity.
+Java Flight Recorder also emits the `jdk.VirtualThreadPinned` event. Use these tools to find pinning hotspots during load tests. They help uncover overhead or compatibility issues; they do not prove that a library satisfies thread affinity.
 
-## 9. Event loop và UI thread có owner riêng
+## 9. Event Loops and UI Threads Have Dedicated Owners
 
-Một số framework không yêu cầu một OS thread cố định cho từng tài nguyên, nhưng yêu cầu thao tác được thực hiện trên event loop hoặc UI thread cụ thể.
+Some frameworks do not require a fixed OS thread per resource, but require operations to execute on a specific event loop or UI thread.
 
-Ví dụ, với Swing, cập nhật component phải được chuyển về Event Dispatch Thread (EDT):
+For example, in Swing, component updates must be dispatched to the Event Dispatch Thread (EDT):
 
 ```java
 SwingUtilities.invokeLater(() -> {
@@ -253,17 +253,17 @@ SwingUtilities.invokeLater(() -> {
 });
 ```
 
-Virtual thread có thể thực hiện công việc nền, nhưng không thay thế EDT. Khi hoàn tất, gửi kết quả về UI thread bằng API dispatch của framework.
+Virtual threads can run background work, but they do not replace the EDT. Upon completion, post results back to the UI thread using the framework's dispatch API.
 
-Với framework event-loop như Netty, hãy dùng event loop hoặc executor gắn với channel để thực hiện thao tác yêu cầu đúng event loop. Không block event loop bằng truy vấn JDBC dài; chuyển blocking work sang executor phù hợp rồi quay lại event loop để cập nhật state.
+With event-loop frameworks such as Netty, use the event loop or executor bound to the channel for operations requiring that specific event loop. Do not block the event loop with long JDBC queries; offload blocking work to an appropriate executor and return to the event loop to update state.
 
-Luôn dùng API dispatch chính thức của framework. Tự tạo một platform thread riêng không tự động tương đương với UI thread hoặc event loop mà framework quản lý.
+Always use the framework's official dispatch API. Manually creating your own platform thread does not make it equivalent to the UI thread or event loop managed by the framework.
 
-## 10. Context transaction, logging và tracing qua ranh giới thread
+## 10. Transaction, Logging, and Tracing Context Across Thread Boundaries
 
-Nhiều framework imperative lưu transaction, logging MDC hoặc tracing context trong `ThreadLocal`. Khi toàn bộ lời gọi diễn ra đồng bộ trong cùng Java thread, context thường được đọc nhất quán. Khi gửi một phần công việc sang executor khác, context có thể không được truyền sang.
+Many imperative frameworks store transaction, logging MDC, or tracing context in `ThreadLocal`. When the entire call sequence runs synchronously on the same Java thread, context is usually read consistently. When offloading part of the work to another executor, context may not carry over.
 
-Ví dụ, không nên giả định đoạn mã sau luôn mang MDC của request sang worker:
+For instance, do not assume the following snippet always carries the request's MDC to the worker:
 
 ```java
 executor.submit(() -> {
@@ -271,11 +271,11 @@ executor.submit(() -> {
 });
 ```
 
-Nếu executor dùng worker đã tồn tại, `ThreadLocal` ở request thread không tự xuất hiện ở worker. Cần dùng cơ chế context propagation của logging/tracing framework hoặc truyền context tường minh.
+If the executor uses an existing worker, `ThreadLocal` on the request thread does not appear automatically on the worker. Use the logging/tracing framework's context propagation mechanism or pass context explicitly.
 
-Transaction imperative cũng thường gắn với thread trong phạm vi transaction. Không tách các câu lệnh của cùng transaction sang các virtual thread độc lập nếu framework không cung cấp cơ chế truyền transaction context được hỗ trợ. Giữ transaction trong một luồng thực thi đồng bộ hoặc dùng API transaction/context propagation chính thức.
+Imperative transactions are also often bound to the thread for the duration of the transaction. Do not split statements of the same transaction across independent virtual threads unless the framework provides a supported transaction-context propagation mechanism. Keep transactions on one synchronous execution flow or use official transaction/context propagation APIs.
 
-Với request context, cách đơn giản và dễ kiểm soát là truyền một value object bất biến qua tham số:
+For request context, a simple and controllable approach is passing an immutable value object as a parameter:
 
 ```java
 record RequestContext(String requestId, String tenantId) {}
@@ -283,25 +283,25 @@ record RequestContext(String requestId, String tenantId) {}
 executor.submit(() -> processOrder(context, order));
 ```
 
-Truyền context tường minh giúp phụ thuộc của phương thức rõ ràng, không phụ thuộc thread hiện tại hoặc thời điểm worker được tạo.
+Explicit context passing makes method dependencies clear, independent of the current thread or when a worker was created.
 
-## 11. Kiểm tra tương thích của thư viện
+## 11. Verifying Library Compatibility
 
-Trước khi chạy thư viện trên virtual thread hoặc đưa nó vào mô hình concurrency mới, hãy xác minh:
+Before running a library on virtual threads or adopting a new concurrency model, verify:
 
-1. **Đọc tài liệu:** tìm yêu cầu thread-safe, thread-confined, thread-affine, event-loop hoặc OS-thread affinity.
-2. **Xác định loại context:** thư viện dùng Java `ThreadLocal`, `InheritableThreadLocal`, native TLS, thread ID hay scheduler riêng.
-3. **Kiểm tra vòng đời:** tạo, sử dụng, reset và đóng tài nguyên có phải chạy trên cùng thread không.
-4. **Kiểm thử đồng bộ:** chạy nhiều lời gọi đồng thời và kiểm tra thư viện có hỗ trợ hay cần serialize.
-5. **Kiểm thử chuyển thread:** tạo resource trên một thread rồi thử sử dụng/đóng trên thread khác trong môi trường kiểm thử riêng.
-6. **Kiểm thử virtual thread:** chạy workload đại diện trên JDK 21 và quan sát kết quả, lỗi, latency và pinning.
-7. **Kiểm tra phiên bản:** xác nhận phiên bản thư viện, native dependency và framework hỗ trợ JDK 21 cũng như mô hình thread dự định dùng.
+1. **Read documentation:** look for thread-safe, thread-confined, thread-affine, event-loop, or OS-thread affinity requirements.
+2. **Identify context type:** does the library use Java `ThreadLocal`, `InheritableThreadLocal`, native TLS, thread IDs, or a custom scheduler?
+3. **Check lifecycle:** must creation, usage, reset, and closing all happen on the same thread?
+4. **Test concurrency:** run many concurrent calls and verify whether the library supports concurrency or requires serialization.
+5. **Test thread switching:** create the resource on one thread and attempt to use/close it on another in a dedicated test environment.
+6. **Test virtual threads:** run a representative workload on JDK 21 and observe results, errors, latency, and pinning.
+7. **Check versions:** confirm the exact library, native dependency, and framework versions support JDK 21 and your intended threading model.
 
-Không thử phá vỡ thread affinity trên dữ liệu production. Thử nghiệm chuyển thread cần dùng môi trường cô lập và tài nguyên có thể hủy bỏ.
+Never test breaking thread affinity against production data. Thread-switching experiments belong in isolated environments with disposable resources.
 
-### 11.1. Ghi nhận Java thread identity
+### 11.1. Recording Java Thread Identity
 
-Trong code Java, có thể ghi lại đối tượng thread hoặc `threadId()` để phát hiện một đoạn xử lý chuyển sang Java thread khác:
+In Java code, you can record the thread object or `threadId()` to detect when processing moves to a different Java thread:
 
 ```java
 Thread owner = Thread.currentThread();
@@ -309,46 +309,46 @@ long ownerId = owner.threadId();
 
 void verifyJavaThread() {
     if (Thread.currentThread() != owner) {
-        throw new IllegalStateException("Sai Java thread sở hữu tài nguyên");
+        throw new IllegalStateException("Wrong Java thread owns the resource");
     }
 }
 ```
 
-Đây chỉ là kiểm tra Java thread identity. `threadId()` không phải OS thread ID, vì vậy nó không đủ để xác minh yêu cầu native thread affinity. Nếu thư viện cần OS thread ID, dùng cơ chế kiểm tra hoặc diagnostic được nhà cung cấp hỗ trợ.
+This checks only Java thread identity. `threadId()` is not an OS thread ID, so it is insufficient to verify native thread affinity requirements. If a library requires OS thread identity, use vendor-supported checks or diagnostics.
 
-## 12. Ma trận quyết định
+## 12. Decision Matrix
 
-| Hợp đồng của thư viện | Mô hình nên cân nhắc | Điểm cần xác minh |
+| Library Contract | Model to Consider | What to Verify |
 |---|---|---|
-| Thread-safe, không có affinity | Virtual thread hoặc executor phù hợp | Giới hạn tài nguyên và concurrency |
-| Dùng Java `ThreadLocal`, chuỗi lời gọi nằm trong một task | Virtual thread có thể phù hợp | Context có được dọn và có qua ranh giới async không |
-| Cần cùng Java Thread cho nhiều lời gọi | Giữ toàn bộ thao tác trong cùng virtual hoặc platform thread | Không chia chuỗi thao tác sang executor khác |
-| Cần cùng OS thread | Dedicated platform thread | Tạo, dùng và đóng native resource trên owner thread |
-| Chỉ cho phép thao tác trên event loop/UI thread | Dispatch về event loop/UI thread chính thức | Không block event loop và không thay thế thread framework |
-| Không thread-safe nhưng không có affinity | Serialize truy cập bằng lock hoặc single-thread executor | Phạm vi khóa, thứ tự và throughput |
+| Thread-safe, no affinity | Virtual threads or suitable executor | Resource bounds and concurrency limits |
+| Uses Java `ThreadLocal`, call chain stays in one task | Virtual threads can fit | Whether context is cleaned up and crosses async boundaries |
+| Requires same Java Thread across multiple calls | Keep all operations on the same virtual or platform thread | Do not split the sequence across other executors |
+| Requires same OS thread | Dedicated platform thread | Create, use, and close native resource on the owner thread |
+| Allows operations only on event loop/UI thread | Dispatch to official event loop/UI thread | Never block event loop or substitute framework threads |
+| Not thread-safe, no affinity | Serialize access with locks or a single-thread executor | Lock scope, ordering, and throughput |
 
-Không chọn mô hình chỉ dựa vào việc virtual thread có thể chạy nhiều tác vụ. Hợp đồng của thư viện và tài nguyên mà nó quản lý mới là yếu tố quyết định.
+Do not pick a model solely because virtual threads can run many tasks. The library's contract and the resources it manages are the deciding factors.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Xác định thư viện cần cùng Java Thread hay cùng OS thread trước khi chọn executor.
-- Nhớ rằng virtual thread giữ Java identity và `ThreadLocal`, nhưng có thể chuyển carrier.
-- Không xem `ThreadLocal` là OS TLS hoặc cơ chế truyền context qua mọi executor.
-- Dùng `try/finally` để xóa context tạm thời và tránh rò rỉ qua worker được tái sử dụng.
-- Dùng dedicated platform thread cho native resource có OS-thread affinity đã được xác nhận.
-- Quản lý việc tạo, sử dụng và đóng resource trên cùng owner thread.
-- Dùng API dispatch của UI/event-loop framework thay vì tự tạo thread thay thế.
-- Không dựa vào pinning để cố định carrier; pinning chỉ là trạng thái thực thi có giới hạn.
-- Truyền context bất biến tường minh hoặc dùng cơ chế propagation được framework hỗ trợ.
-- Đọc tài liệu và kiểm thử đúng phiên bản thư viện trên JDK 21 trước khi triển khai.
+- Determine whether the library needs the same Java Thread or the same OS thread before choosing an executor.
+- Remember that virtual threads preserve Java identity and `ThreadLocal`, but can switch carriers.
+- Do not treat `ThreadLocal` as OS TLS or as automatic context propagation across all executors.
+- Use `try/finally` to clear temporary context and prevent leaks across reused workers.
+- Use a dedicated platform thread for native resources with confirmed OS-thread affinity.
+- Manage creation, usage, and closing of resources on the same owner thread.
+- Use the UI/event-loop framework's dispatch API instead of creating substitute threads.
+- Never rely on pinning to pin down a carrier; pinning is a limited execution condition.
+- Pass immutable context explicitly or use framework-supported propagation mechanisms.
+- Read documentation and test the exact library version on JDK 21 before deploying.
 
-Java 21 cho phép kết hợp virtual thread với nhiều thư viện blocking, nhưng không loại bỏ các hợp đồng thread affinity vốn có. Khi phân biệt được Java thread identity, OS thread identity và context propagation, ta có thể chọn đúng executor, bảo vệ vòng đời tài nguyên và tránh những lỗi chỉ xuất hiện khi ứng dụng chạy đồng thời ở quy mô lớn.
+Java 21 lets you combine virtual threads with many blocking libraries, but it does not eliminate inherent thread affinity contracts. Once you distinguish Java thread identity, OS thread identity, and context propagation, you can select the right executor, protect resource lifecycles, and avoid bugs that surface only under high concurrency.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): Java thread, platform thread, virtual thread và `threadId()`.
-- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): giá trị gắn với từng Java thread.
-- [Java SE 21 API — `InheritableThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InheritableThreadLocal.html): cơ chế kế thừa thread-local khi tạo thread con.
-- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): cấu hình kế thừa inheritable thread-local.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): single-thread executor và virtual-thread-per-task executor.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual thread, carrier thread, thread-local support và pinning trong Java 21.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): Java threads, platform threads, virtual threads, and `threadId()`.
+- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): values bound to individual Java threads.
+- [Java SE 21 API — `InheritableThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InheritableThreadLocal.html): thread-local inheritance mechanism on child thread creation.
+- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): configuring inheritable thread-local inheritance.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): single-thread executor and virtual-thread-per-task executor.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads, carrier threads, thread-local support, and pinning in Java 21.

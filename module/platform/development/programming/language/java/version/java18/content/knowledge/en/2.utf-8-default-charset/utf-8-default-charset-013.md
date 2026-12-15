@@ -1,70 +1,70 @@
-# Ảnh hưởng của terminal, IDE, chuyển hướng và pipe đến đường đi của dữ liệu văn bản
+# Impact of Terminals, IDEs, Redirection, and Pipes on the Path of Text Data
 
-## 1. Một chuỗi đi qua những lớp nào?
+## 1. Which Layers Does a String Pass Through?
 
-Một dòng chữ tiếng Việt nhìn thấy trong terminal đã đi qua nhiều thành phần. Khi nhập, dữ liệu thường bắt đầu từ bàn phím, được terminal hoặc môi trường chạy chuyển thành byte, đi vào tiến trình Java qua standard input rồi được giải mã thành ký tự. Khi xuất, Java chuyển ký tự thành byte qua standard output hoặc standard error; terminal, file, pipe hoặc IDE tiếp nhận byte đó và quyết định cách hiển thị hay chuyển tiếp.
+A line of Vietnamese text visible in a terminal has passed through multiple components. On input, data usually starts from the keyboard, is converted into bytes by the terminal or runtime environment, enters the Java process via standard input, and is decoded into characters. On output, Java converts characters into bytes via standard output or standard error; the terminal, file, pipe, or IDE receives those bytes and decides how to display or forward them.
 
 ```mermaid
 flowchart LR
-    A["Bàn phím / file / pipe / IDE"] --> B["Standard input<br/>System.in: byte"]
-    B -->|"decode bằng charset nguồn"| C["Reader / Console / Scanner"]
-    C --> D["String trong Java"]
-    D -->|"encode bằng charset đích"| E["System.out<br/>stdout.encoding"]
-    D -->|"encode bằng charset đích"| F["System.err<br/>stderr.encoding"]
+    A["Keyboard / file / pipe / IDE"] --> B["Standard input<br/>System.in: byte"]
+    B -->|"decode with source charset"| C["Reader / Console / Scanner"]
+    C --> D["String in Java"]
+    D -->|"encode with target charset"| E["System.out<br/>stdout.encoding"]
+    D -->|"encode with target charset"| F["System.err<br/>stderr.encoding"]
     E --> G["Terminal / IDE / file / pipe"]
     F --> H["Terminal / IDE / file / pipe"]
 ```
 
-Có ba lớp cần tách biệt:
+Three layers must be kept separate:
 
-1. **Dữ liệu trong Java:** sau khi giải mã, chương trình làm việc với `String`, `char` và các API văn bản.
-2. **Byte tại ranh giới tiến trình:** `System.in`, `System.out`, `System.err`, file và pipe vận chuyển byte.
-3. **Môi trường hiển thị hoặc chuyển tiếp:** terminal emulator, IDE, shell và chương trình nhận có thể giải mã, định dạng hoặc ghi lại byte theo quy tắc riêng.
+1. **Data inside Java:** once decoded, the program works with `String`, `char`, and text APIs.
+2. **Bytes at the process boundary:** `System.in`, `System.out`, `System.err`, files, and pipes transport bytes.
+3. **Display or forwarding environment:** the terminal emulator, IDE, shell, and receiving program may decode, format, or rewrite bytes according to their own rules.
 
-Một `String` đúng trong JVM không bảo đảm file redirect hoặc cửa sổ IDE hiển thị đúng. Ngược lại, terminal hiển thị đúng một dòng chữ cũng không chứng minh mọi file và giao thức mà ứng dụng tạo ra đều dùng UTF-8.
+A correct `String` inside the JVM does not guarantee that redirected files or IDE windows display it correctly. Conversely, a terminal displaying a line properly does not prove that every file and protocol produced by the application uses UTF-8.
 
-Bài này thuộc chương **UTF-8 mặc định** của mô-đun `JAVA_VERSION_JAVA18`. Từ JDK 18, JEP 400 chuẩn hóa default charset thông thường thành UTF-8. Tuy nhiên, terminal, IDE, redirection và pipe tạo ra các đường đi dữ liệu khác nhau; cần xác định charset ở từng ranh giới theo hợp đồng của nguồn và đích.
+This lesson belongs to the **UTF-8 by Default** chapter of the `JAVA_VERSION_JAVA18` module. Since JDK 18, JEP 400 standardizes the typical default charset to UTF-8. However, terminals, IDEs, redirection, and pipes create distinct data paths; charsets must be determined at each boundary according to the source and destination contracts.
 
-## 2. Phân biệt default charset với các standard streams trên JDK 24
+## 2. Distinguishing the Default Charset from Standard Streams on JDK 24
 
-### 2.1. Default charset không phải encoding của mọi luồng
+### 2.1. The Default Charset Is Not Every Stream's Encoding
 
-`Charset.defaultCharset()` trả về default charset mà JVM chọn. Từ JDK 18, giá trị mặc định thông thường là UTF-8 theo JEP 400. Nhiều API dùng charset này nếu không được truyền `Charset`, chẳng hạn `new String(bytes)`, `text.getBytes()`, `new FileReader(file)` hoặc `new InputStreamReader(stream)`.
+`Charset.defaultCharset()` returns the default charset selected by the JVM. Since JDK 18, the typical default is UTF-8 under JEP 400. Many APIs use this charset if no `Charset` is passed, such as `new String(bytes)`, `text.getBytes()`, `new FileReader(file)`, or `new InputStreamReader(stream)`.
 
-Ba standard streams có hợp đồng riêng:
+The three standard streams have their own contracts:
 
-| Luồng | Kiểu Java | Charset/encoding theo tài liệu Java SE 24 |
+| Stream | Java type | Charset/encoding per Java SE 24 documentation |
 | --- | --- | --- |
-| `System.in` | `InputStream` | Luồng byte; nếu bọc bằng `InputStreamReader`, tài liệu khuyên dùng `Console.charset()` hoặc dùng `Console.reader()` |
+| `System.in` | `InputStream` | Byte stream; if wrapped with `InputStreamReader`, docs recommend using `Console.charset()` or using `Console.reader()` |
 | `System.out` | `PrintStream` | `stdout.encoding` |
 | `System.err` | `PrintStream` | `stderr.encoding` |
 
-JDK 24 không xem `System.out` và `System.err` là các API dùng default charset. Vì vậy, dù `Charset.defaultCharset()` là UTF-8, không thể suy ra stdout và stderr chắc chắn cũng là UTF-8.
+JDK 24 does not treat `System.out` and `System.err` as APIs that use the default charset. Therefore, even when `Charset.defaultCharset()` is UTF-8, you cannot deduce that stdout and stderr are definitely UTF-8 as well.
 
-### 2.2. `stdout.encoding` và `stderr.encoding`
+### 2.2. `stdout.encoding` and `stderr.encoding`
 
-Hai thuộc tính này mô tả hai stream khác nhau:
+These two properties describe two separate streams:
 
-- `stdout.encoding` tương ứng với việc `System.out` chuyển ký tự thành byte.
-- `stderr.encoding` tương ứng với việc `System.err` chuyển ký tự thành byte.
+- `stdout.encoding` corresponds to how `System.out` converts characters to bytes.
+- `stderr.encoding` corresponds to how `System.err` converts characters to bytes.
 
-Giá trị mặc định phụ thuộc nền tảng và môi trường. Khi nền tảng không cung cấp console streams, tài liệu Java SE 24 nêu rằng giá trị mặc định của chúng lấy theo `native.encoding`.
+Default values depend on the platform and environment. When the platform does not provide console streams, Java SE 24 documentation states that their default values follow `native.encoding`.
 
-Trên JDK 24, runtime có thể được khởi chạy với `stdout.encoding=UTF-8` và `stderr.encoding=UTF-8`. Tài liệu `System` cảnh báo rằng khởi chạy với giá trị khác UTF-8 dẫn đến hành vi không được đặc tả. Không dùng các property này như cách portable để ép tùy ý một code page legacy.
+On JDK 24, the runtime can be started with `stdout.encoding=UTF-8` and `stderr.encoding=UTF-8`. `System` documentation warns that starting with values other than UTF-8 leads to unspecified behavior. Do not use these properties as a portable way to force an arbitrary legacy code page.
 
-Ví dụ cấu hình hai output streams khi khởi chạy:
+Example configuring both output streams at launch:
 
 ```bash
 java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar app.jar
 ```
 
-`file.encoding` vẫn là default charset cho các API phụ thuộc default charset. `stdout.encoding` và `stderr.encoding` quyết định encoding của hai output streams chuẩn. `native.encoding` cung cấp thông tin về encoding môi trường gốc; nó không thay thế hợp đồng của file hay giao thức.
+`file.encoding` remains the default charset for default-charset-dependent APIs. `stdout.encoding` and `stderr.encoding` govern the encodings of the two standard output streams. `native.encoding` provides host environment encoding info; it does not replace file or protocol contracts.
 
-### 2.3. Đọc `System.in` theo nguồn dữ liệu
+### 2.3. Reading `System.in` According to the Data Source
 
-`System.in` là `InputStream`, tức byte stream. Trên Java SE 24, tài liệu của trường `System.in` hướng dẫn dùng `Console.charset()` nếu bọc luồng này bằng `InputStreamReader`, hoặc cân nhắc `Console.reader()`.
+`System.in` is an `InputStream`, i.e., a byte stream. On Java SE 24, documentation for the `System.in` field advises using `Console.charset()` if wrapping this stream with `InputStreamReader`, or considering `Console.reader()`.
 
-Khi có console tương tác:
+When an interactive console is available:
 
 ```java
 import java.io.Console;
@@ -74,11 +74,11 @@ Console console = System.console();
 
 if (console != null) {
     Reader reader = console.reader();
-    // Đọc ký tự từ console qua Reader đã được cấu hình phù hợp.
+    // Read characters from the console via the appropriately configured Reader.
 }
 ```
 
-Khi đọc dữ liệu đã được chuyển hướng từ file hoặc pipe, hãy dùng charset mà bên tạo dữ liệu cam kết. Ví dụ, nếu hợp đồng của pipe quy định UTF-8:
+When reading data redirected from a file or pipe, use the charset committed to by the data producer. For example, if the pipe contract specifies UTF-8:
 
 ```java
 import java.io.BufferedReader;
@@ -91,31 +91,31 @@ BufferedReader input = new BufferedReader(
 String line = input.readLine();
 ```
 
-Không dùng `Charset.defaultCharset()` chỉ vì đó là giá trị mặc định của JVM. Bộ giải mã phải khớp với byte mà nguồn gửi.
+Do not use `Charset.defaultCharset()` merely because it is the JVM's default. The decoder must match the bytes sent by the source.
 
-**Lưu ý theo đúng phiên bản:** bảng system properties của Java SE 24 mô tả `stdout.encoding` và `stderr.encoding`; phần `System.in` hướng dẫn dùng `Console.charset()` hoặc `Console.reader()`. Đừng lấy tên property từ tài liệu một JDK khác rồi giả định nó là hợp đồng chuẩn của Java SE 24.
+**Version-accurate note:** Java SE 24's system properties table documents `stdout.encoding` and `stderr.encoding`; the `System.in` section advises using `Console.charset()` or `Console.reader()`. Do not take a property name from another JDK's documentation and assume it is the standard contract of Java SE 24.
 
-## 3. Khi chạy trong terminal tương tác
+## 3. When Running in an Interactive Terminal
 
-### 3.1. Terminal không chỉ là cửa sổ hiển thị
+### 3.1. A Terminal Is More Than Just a Display Window
 
-Terminal emulator thường đảm nhiệm nhiều việc:
+A terminal emulator typically handles several tasks:
 
-- Nhận thao tác bàn phím và chuyển thành dữ liệu đầu vào của tiến trình.
-- Gửi byte từ chương trình ra màn hình.
-- Diễn giải byte theo cấu hình encoding của terminal.
-- Xử lý điều khiển con trỏ, màu sắc, xuống dòng và các chuỗi điều khiển.
-- Chọn font hoặc font fallback để vẽ glyph.
+- Capturing keystrokes and turning them into process input data.
+- Rendering bytes emitted by the program onto the screen.
+- Interpreting bytes according to the terminal's encoding setting.
+- Handling cursor control, colors, line breaks, and control sequences.
+- Selecting fonts or font fallbacks to draw glyphs.
 
-Java gửi byte ra standard output. Terminal cần diễn giải byte theo encoding tương thích với encoding mà `System.out` sử dụng. Nếu hai phía không thống nhất, chữ có thể thành mojibake, ví dụ `Tiếng Việt` thành một chuỗi ký tự sai.
+Java sends bytes to standard output. The terminal must interpret those bytes using an encoding compatible with the one `System.out` used. If the two sides disagree, text can become mojibake—for example, `Tiếng Việt` turning into garbled characters.
 
-Một trường hợp khác là byte và ký tự đã đúng nhưng font không có glyph tương ứng. Khi đó terminal có thể hiện ô vuông hoặc ký hiệu thay thế. Đây là lỗi font/rendering, không nhất thiết là lỗi charset.
+Another case is when bytes and characters are both correct, yet the font lacks the corresponding glyph. The terminal may then display tofu boxes or replacement symbols. That is a font/rendering issue, not necessarily a charset bug.
 
-### 3.2. Kiểm tra có console và có terminal hay không
+### 3.2. Checking Whether a Console and Terminal Exist
 
-`System.console()` trả về `Console` nếu JVM được gắn với thiết bị console; nếu không, trả về `null`. Tài liệu Java SE 24 mô tả rằng khi JVM chạy từ dòng lệnh tương tác và không chuyển hướng standard input và output, console thường tồn tại. Một job nền hoặc scheduler có thể không có console.
+`System.console()` returns a `Console` if the JVM is attached to a console device; otherwise, it returns `null`. Java SE 24 documentation notes that when the JVM is launched from an interactive command line without redirecting standard input and output, a console generally exists. A background job or scheduler may have no console.
 
-Từ JDK 22, `Console.isTerminal()` cho biết thiết bị console có phải terminal hay không:
+Since JDK 22, `Console.isTerminal()` reports whether the console device is a terminal:
 
 ```java
 import java.io.Console;
@@ -123,19 +123,19 @@ import java.io.Console;
 Console console = System.console();
 
 if (console == null) {
-    System.out.println("JVM không có Console");
+    System.out.println("JVM has no Console");
 } else if (console.isTerminal()) {
-    System.out.println("Có terminal tương tác");
+    System.out.println("Interactive terminal present");
 } else {
-    System.out.println("Có Console nhưng thiết bị không phải terminal");
+    System.out.println("Console present, but device is not a terminal");
 }
 ```
 
-Hai phép kiểm tra trả lời hai câu hỏi khác nhau: `console != null` cho biết có đối tượng Console; `isTerminal()` cho biết thiết bị đó có phải terminal. `isTerminal()` có từ JDK 22, nên có sẵn trên JDK 24.
+These two checks answer different questions: `console != null` indicates whether a Console object exists; `isTerminal()` indicates whether that device is a terminal. `isTerminal()` has existed since JDK 22, so it is available on JDK 24.
 
-### 3.3. Dùng charset của Console
+### 3.3. Using the Console's Charset
 
-`Console.charset()` có từ JDK 17. Trên Java SE 24, charset này tương ứng với nguồn và đích input/output của console do môi trường cung cấp; mặc định dựa trên `stdout.encoding`. Nó có thể khác `Charset.defaultCharset()`.
+`Console.charset()` has existed since JDK 17. On Java SE 24, this charset corresponds to the console's input/output source and destination provided by the environment; by default it is based on `stdout.encoding`. It may differ from `Charset.defaultCharset()`.
 
 ```java
 import java.io.Console;
@@ -152,112 +152,112 @@ if (console != null) {
 }
 ```
 
-Khi có console, `console.readLine()` là lựa chọn thuận tiện cho input theo dòng; `console.printf()` hoặc `console.writer()` phù hợp cho output tương tác. Nếu cần bọc `System.in` thủ công, tài liệu `System.in` khuyên dùng `Console.charset()` hoặc `Console.reader()`.
+When a console is available, `console.readLine()` is convenient for line-based input; `console.printf()` or `console.writer()` suits interactive output. If manually wrapping `System.in`, `System.in`'s documentation recommends `Console.charset()` or `Console.reader()`.
 
-Hãy flush prompt trước khi chờ input để người dùng nhìn thấy lời nhắc ngay:
+Flush prompts before waiting for input so users see the prompt immediately:
 
 ```java
 System.out.print("Tên của bạn: ");
 System.out.flush();
 
-// Sau đó mới đọc dữ liệu.
+// Read input afterward.
 ```
 
-Buffering có thể làm prompt chưa xuất hiện nếu chương trình chưa flush. Đây là vấn đề thời điểm truyền dữ liệu, khác với encoding.
+Buffering can prevent a prompt from appearing if the program has not flushed. That is a data-transmission timing issue, distinct from encoding.
 
-## 4. Khi chạy trong IDE
+## 4. When Running in an IDE
 
-### 4.1. Cửa sổ Run không nhất thiết là Console của JVM
+### 4.1. The Run Window Is Not Necessarily a JVM Console
 
-IDE thường thu thập stdout và stderr của tiến trình rồi hiển thị trong một cửa sổ Run, Debug hoặc Test. Cửa sổ đó là giao diện của IDE; nó không nhất thiết là một thiết bị console gắn với JVM.
+IDEs typically capture a process's stdout and stderr and display them in a Run, Debug, or Test window. That window is an IDE UI panel; it is not necessarily a console device attached to the JVM.
 
-Vì vậy, có thể xảy ra tình huống:
+Therefore, the following situation can happen:
 
-- Ứng dụng ghi được `System.out.println(...)` và IDE hiển thị kết quả.
-- `System.console()` vẫn trả về `null`.
-- `Console.readLine()` hoặc `Console.readPassword()` không khả dụng.
-- Input phải được cấp qua cấu hình Run, test input, file hoặc pipe.
+- The application writes `System.out.println(...)` and the IDE displays the output.
+- `System.console()` still returns `null`.
+- `Console.readLine()` or `Console.readPassword()` is unavailable.
+- Input must be supplied via Run configurations, test input, files, or pipes.
 
-Một số IDE có tùy chọn chạy bằng terminal hoặc pseudo-terminal. Khi bật tùy chọn đó, kết quả `System.console()` và `Console.isTerminal()` có thể khác. Hãy kiểm tra trong chính cấu hình chạy của dự án thay vì giả định IDE luôn cấp console.
+Some IDEs have an option to run in a terminal or pseudo-terminal. When enabled, `System.console()` and `Console.isTerminal()` can yield different results. Check the project's actual run configuration rather than assuming an IDE always provides a console.
 
-### 4.2. IDE có thể có bước giải mã riêng
+### 4.2. The IDE May Have Its Own Decoding Step
 
-Luồng output của Java chứa byte được tạo bởi `System.out` và `System.err`. IDE tiếp nhận chúng rồi hiển thị thành chuỗi. Nếu IDE giải mã theo charset khác với charset mà Java dùng, cửa sổ Run có thể hiển thị sai dù chuỗi trong JVM hoàn toàn đúng.
+Java's output streams contain bytes generated by `System.out` and `System.err`. The IDE receives them and renders them as text. If the IDE decodes with a charset different from the one Java used, the Run window can display corrupted characters even when the string inside the JVM is completely valid.
 
-Khi chẩn đoán:
+When diagnosing:
 
-1. Kiểm tra `System.out.charset()` và `System.err.charset()` trên JDK 18+.
-2. Kiểm tra `stdout.encoding` và `stderr.encoding`.
-3. Kiểm tra cấu hình encoding của IDE và terminal tích hợp nếu có.
-4. So sánh byte được ghi ra file bằng một cách redirect bảo toàn byte.
-5. Kiểm tra font nếu chỉ một số glyph không hiển thị.
+1. Check `System.out.charset()` and `System.err.charset()` on JDK 18+.
+2. Check `stdout.encoding` and `stderr.encoding`.
+3. Check the IDE's encoding settings and integrated terminal configuration, if applicable.
+4. Compare bytes written to a file using a byte-preserving redirection method.
+5. Check fonts if only certain glyphs fail to render.
 
-Không thay đổi `file.encoding` chỉ để sửa cách IDE hiển thị. Trước tiên hãy xác định byte Java đã gửi và cách IDE giải mã byte đó.
+Do not change `file.encoding` just to fix how an IDE renders output. First determine the bytes Java sent and how the IDE decodes those bytes.
 
-### 4.3. Encoding của mã nguồn là một bước khác
+### 4.3. Source Code Encoding Is a Separate Step
 
-Mã nguồn `.java` được IDE hoặc `javac` đọc trước khi chương trình chạy. Encoding source file là cấu hình build/editor, không phải charset của `System.out`.
+`.java` source files are read by the IDE or `javac` before the program runs. Source file encoding is a build/editor configuration, not `System.out`'s charset.
 
-Nếu source file được lưu bằng UTF-8, có thể khai báo rõ khi biên dịch:
+If source files are saved in UTF-8, declare it explicitly when compiling:
 
 ```bash
 javac -encoding UTF-8 Main.java
 ```
 
-Việc JDK 18+ dùng UTF-8 làm default charset runtime không tự bảo đảm mọi IDE, plugin build hoặc file nguồn cũ đều được đọc theo UTF-8. Hãy giữ encoding của repository và cấu hình build nhất quán.
+JDK 18+ using UTF-8 as the runtime default charset does not automatically ensure every IDE, build plugin, or legacy source file is read as UTF-8. Keep repository and build encoding settings consistent.
 
-## 5. Khi chuyển hướng stdout và stderr ra file
+## 5. When Redirecting Stdout and Stderr to Files
 
-### 5.1. Redirect thay đích nhận byte
+### 5.1. Redirection Changes the Byte Destination
 
-Trong shell kiểu POSIX hoặc `cmd.exe`, có thể chạy:
+In a POSIX-style shell or `cmd.exe`, you can run:
 
 ```bash
 java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 App 1> output.txt 2> error.txt
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `1>` chuyển standard output sang `output.txt`.
-- `2>` chuyển standard error sang `error.txt`.
-- Java vẫn tạo byte theo charset của từng `PrintStream`.
-- Shell chuyển các byte đến file đích; bản thân redirection ở mức file descriptor không phải thao tác decode rồi encode lại văn bản.
+- `1>` redirects standard output to `output.txt`.
+- `2>` redirects standard error to `error.txt`.
+- Java still produces bytes using each `PrintStream`'s charset.
+- The shell forwards bytes to the target files; redirection at the file-descriptor level itself is not a text decode-and-reencode operation.
 
-Do đó, file `output.txt` cần được đọc bằng charset tương ứng với `stdout.encoding`; `error.txt` cần được đọc bằng charset tương ứng với `stderr.encoding`.
+Therefore, `output.txt` must be read using `stdout.encoding`; `error.txt` must be read using `stderr.encoding`.
 
-Đuôi `.txt` hoặc `.log` không nói lên encoding. Nếu không biết byte được tạo theo charset nào, đừng đoán từ tên file.
+`.txt` or `.log` extensions do not reveal encoding. If you do not know which charset produced the bytes, do not guess from the filename.
 
-### 5.2. Gộp stdout và stderr
+### 5.2. Merging Stdout and Stderr
 
-Lệnh:
+The command:
 
 ```bash
 java App > combined.log 2>&1
 ```
 
-đưa stderr vào cùng đích với stdout theo thứ tự shell xử lý. Nếu hai stream dùng charset khác nhau, file kết quả có thể chứa các đoạn byte thuộc hai encoding. Một chương trình đọc log bằng một charset duy nhất có thể giải mã sai một trong hai phần.
+sends stderr to the same destination as stdout per shell evaluation order. If the two streams use different charsets, the resulting file can contain byte segments in two encodings. A log reader using a single charset may misdecode one of the two parts.
 
-Nếu cần log hợp nhất dễ đọc, hãy bảo đảm hai stream cùng encoding theo cấu hình runtime được hỗ trợ, hoặc dùng một logging pipeline có charset thống nhất. Không nên dựa vào việc gộp stream để tự chuyển đổi encoding.
+If a readable unified log is needed, ensure both streams use the same encoding via a supported runtime setting, or use a logging pipeline with a unified charset. Do not rely on stream merging to convert encodings automatically.
 
-### 5.3. Redirect không tự thêm hoặc loại BOM
+### 5.3. Redirection Does Not Automatically Add or Strip a BOM
 
-BOM là một phần byte của nội dung file. Shell redirect ở mức byte không tự động thêm BOM UTF-8 hay loại bỏ BOM có sẵn. Nếu một công cụ trung gian xử lý output như văn bản, nó có thể có chính sách BOM riêng.
+A BOM is part of a file's byte contents. Byte-level shell redirection does not automatically prepend a UTF-8 BOM or remove an existing BOM. If an intermediate tool processes output as text, it may apply its own BOM policy.
 
-Khi file đầu ra được một hệ thống khác đọc, hợp đồng cần nói rõ có BOM hay không. Không suy ra BOM chỉ từ việc file có UTF-8.
+When an output file is read by another system, the contract must explicitly state whether a BOM is present. Do not infer a BOM merely because a file is UTF-8.
 
-## 6. PowerShell trên Windows: cần phân biệt phiên bản
+## 6. PowerShell on Windows: Version Matters
 
-PowerShell có pipeline và redirection riêng; không phải mọi lệnh `>` đều tương đương với redirect byte ở `cmd.exe` hoặc shell POSIX.
+PowerShell has its own pipeline and redirection semantics; not every `>` command is equivalent to byte redirection in `cmd.exe` or a POSIX shell.
 
 ### 6.1. Windows PowerShell 5.1
 
-Windows PowerShell 5.1 gọi `Out-File` khi dùng toán tử `>` hoặc `>>`. Theo tài liệu Microsoft, `Out-File` và hai toán tử này tạo file UTF-16LE theo mặc định. Khi chạy Java bằng PowerShell 5.1:
+Windows PowerShell 5.1 invokes `Out-File` when using the `>` or `>>` operators. Per Microsoft documentation, `Out-File` and these two operators create UTF-16LE files by default. When running Java in PowerShell 5.1:
 
 ```powershell
 java App > output.txt
 ```
 
-file `output.txt` không nhất thiết chứa nguyên byte mà Java đã ghi vào stdout. PowerShell xử lý output native như dữ liệu văn bản rồi ghi lại theo encoding của `Out-File`. Nếu cần kiểm tra byte gốc của Java, dùng redirection của `cmd.exe`:
+`output.txt` does not necessarily contain the raw bytes Java wrote to stdout. PowerShell processes native output as text data and rewrites it using `Out-File`'s encoding. To inspect Java's raw bytes, use `cmd.exe` redirection:
 
 ```powershell
 cmd.exe /c "java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 App 1>output.bin 2>error.bin"
@@ -265,63 +265,63 @@ Format-Hex .\output.bin
 Format-Hex .\error.bin
 ```
 
-`cmd.exe` chuyển hướng các handle của tiến trình; nó không dùng `Out-File` để viết lại output thành UTF-16LE.
+`cmd.exe` redirects the process handles directly; it does not use `Out-File` to rewrite output as UTF-16LE.
 
-Workspace hiện tại dùng Windows PowerShell 5.1.26100.9818, vì vậy cần lưu ý khác biệt này khi kiểm tra file được redirect từ Java.
+The current workspace runs Windows PowerShell 5.1.26100.9818, so keep this difference in mind when inspecting files redirected from Java.
 
-### 6.2. PowerShell 7.4 trở lên
+### 6.2. PowerShell 7.4 and Later
 
-PowerShell 7.4 thay đổi hành vi redirect stdout của chương trình native: byte stream được giữ nguyên khi redirect stdout ra file hoặc pipe byte stream sang stdin của chương trình native khác.
+PowerShell 7.4 changed stdout redirection behavior for native programs: byte streams are preserved as-is when redirecting stdout to a file or piping a byte stream to another native program's stdin.
 
-Ví dụ:
+Example:
 
 ```powershell
 java -Dstdout.encoding=UTF-8 App > output.bin
 Format-Hex .\output.bin
 ```
 
-Tính năng bảo toàn byte này áp dụng cho stdout native command. Khi gộp stderr vào stdout bằng `2>&1`, PowerShell xử lý luồng kết hợp như dữ liệu chuỗi; không dựa vào chế độ đó để bảo toàn một luồng byte hỗn hợp.
+This byte-preservation feature applies to native command stdout. When merging stderr into stdout with `2>&1`, PowerShell processes the combined stream as string data; do not rely on that mode to preserve a mixed byte stream.
 
-Đối với output từ cmdlet hoặc script PowerShell, `>` vẫn xử lý output theo mô hình stream/object của PowerShell và encoding của `Out-File`. PowerShell 7 mặc định dùng UTF-8 không BOM cho text output, nhưng đây là quy tắc của PowerShell, không phải charset của Java.
+For output from PowerShell cmdlets or scripts, `>` still processes output through PowerShell's stream/object model and `Out-File` encoding. PowerShell 7 defaults to UTF-8 without BOM for text output, though that is PowerShell's rule, not Java's charset.
 
-### 6.3. Khi PowerShell gửi chuỗi vào chương trình Java
+### 6.3. When PowerShell Sends Strings into a Java Program
 
-Nếu pipeline bắt đầu từ một chuỗi PowerShell:
+If a pipeline starts from a PowerShell string:
 
 ```powershell
 "Xin chào Việt Nam" | java Consumer
 ```
 
-PowerShell phải mã hóa chuỗi thành byte để gửi vào stdin của Java. Biến `$OutputEncoding` quyết định encoding PowerShell dùng khi gửi dữ liệu tới chương trình native. Nó không điều khiển encoding mà Java dùng cho stdout hoặc encoding file được tạo bởi `>`.
+PowerShell must encode the string into bytes to feed into Java's stdin. The `$OutputEncoding` variable determines the encoding PowerShell uses when sending data to native programs. It does not control the encoding Java uses for stdout or the file encoding created by `>`.
 
-Nếu hợp đồng của chương trình Java quy định stdin là UTF-8, hãy cấu hình `$OutputEncoding` tương ứng:
+If the Java program's contract specifies UTF-8 stdin, configure `$OutputEncoding` accordingly:
 
 ```powershell
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 "Xin chào Việt Nam" | java Consumer
 ```
 
-Phía Java cũng phải giải mã stdin bằng UTF-8 theo cùng hợp đồng. Kiểm tra `$OutputEncoding` trong session thực tế; đừng giả định mọi phiên bản PowerShell có cùng giá trị mặc định.
+The Java side must also decode stdin as UTF-8 under the same contract. Check `$OutputEncoding` in the actual session; do not assume all PowerShell versions share the same default.
 
-## 7. Khi dùng pipe giữa các tiến trình
+## 7. When Piping Between Processes
 
-### 7.1. Pipe truyền byte, hai chương trình phải thống nhất charset
+### 7.1. Pipes Transport Bytes; Both Programs Must Agree on the Charset
 
-Ví dụ trên shell POSIX hoặc `cmd.exe`:
+Example in a POSIX shell or `cmd.exe`:
 
 ```bash
 java -Dstdout.encoding=UTF-8 Producer | java Consumer
 ```
 
-Đường đi dữ liệu:
+Data path:
 
-1. `Producer` tạo `String`.
-2. `System.out` mã hóa chuỗi thành byte UTF-8 theo `stdout.encoding`.
-3. Pipe chuyển byte sang `System.in` của `Consumer`.
-4. `Consumer` giải mã byte bằng UTF-8.
-5. `Consumer` xử lý chuỗi Java.
+1. `Producer` creates a `String`.
+2. `System.out` encodes the string into UTF-8 bytes per `stdout.encoding`.
+3. The pipe transports bytes to `Consumer`'s `System.in`.
+4. `Consumer` decodes bytes as UTF-8.
+5. `Consumer` processes the Java string.
 
-Ví dụ consumer đọc UTF-8:
+Example consumer reading UTF-8:
 
 ```java
 import java.io.BufferedReader;
@@ -342,53 +342,53 @@ public class Consumer {
 }
 ```
 
-Nếu `Producer` phát Windows-1258 nhưng `Consumer` giải mã UTF-8, dữ liệu sẽ sai. Pipe không tự phát hiện charset hoặc tự chuyển mã.
+If `Producer` emits Windows-1258 while `Consumer` decodes UTF-8, data will be corrupted. Pipes do not automatically detect or transcode charsets.
 
-### 7.2. Pipeline PowerShell không phải lúc nào cũng là byte pipe
+### 7.2. A PowerShell Pipeline Is Not Always a Byte Pipe
 
-Có hai tình huống khác nhau:
+There are two distinct cases:
 
-- **Native command → native command:** trên PowerShell 7.4+, byte stream của native command được bảo toàn khi pipe stdout sang stdin của native command khác.
-- **PowerShell string/object → native command:** PowerShell chuyển đối tượng hoặc chuỗi thành byte theo cơ chế pipeline và `$OutputEncoding`.
+- **Native command → native command:** in PowerShell 7.4+, a native command's byte stream is preserved when piped from stdout to another native command's stdin.
+- **PowerShell string/object → native command:** PowerShell converts objects or strings into bytes via its pipeline mechanism and `$OutputEncoding`.
 
-Trong Windows PowerShell 5.1, không giả định pipeline native-to-native là đường truyền byte nguyên vẹn như POSIX shell. Khi cần kiểm thử byte chính xác, có thể dùng `cmd.exe /c` để tạo pipe ở mức tiến trình hoặc dùng một công cụ byte-aware.
+In Windows PowerShell 5.1, do not assume a native-to-native pipeline is a raw byte-preserving pipe like a POSIX shell. When exact byte testing is needed, use `cmd.exe /c` for process-level piping or use a byte-aware tool.
 
-### 7.3. Gộp stream trong pipeline
+### 7.3. Merging Streams in a Pipeline
 
-Một pipeline thông thường chỉ chuyển stdout của chương trình trước sang stdin của chương trình sau. stderr vẫn là luồng riêng và thường tiếp tục đi tới đích lỗi của tiến trình.
+A standard pipeline forwards only the preceding program's stdout to the next program's stdin. Stderr remains a separate stream and typically continues to the process's error target.
 
-Ví dụ:
+Example:
 
 ```bash
 java Producer | java Consumer
 ```
 
-Nếu muốn đưa cả stderr vào pipeline:
+If you want to send stderr into the pipeline as well:
 
 ```bash
 java Producer 2>&1 | java Consumer
 ```
 
-hãy hiểu rằng stderr lúc này trở thành một phần dữ liệu đầu vào của consumer. Nếu stdout và stderr có nội dung hoặc charset khác nhau, consumer có thể nhận cả log lỗi xen vào dữ liệu chính. Với pipeline dữ liệu máy đọc, nên dành stdout cho payload và stderr cho chẩn đoán.
+understand that stderr now becomes part of the consumer's input data. If stdout and stderr have different contents or charsets, the consumer may receive error logs mixed into primary data. For machine-readable data pipelines, reserve stdout for payloads and stderr for diagnostics.
 
-## 8. Đường đi của dữ liệu trong các môi trường thường gặp
+## 8. Data Paths in Common Environments
 
-| Môi trường | `System.console()` | Input | Output | Điều cần xác minh |
+| Environment | `System.console()` | Input | Output | What to verify |
 | --- | --- | --- | --- | --- |
-| Terminal tương tác | Thường khác `null` | Bàn phím/console | Terminal emulator | `Console.charset()`, `Console.isTerminal()`, charset terminal |
-| IDE Run/Debug | Có thể `null` | Run configuration hoặc stream IDE cấp | IDE thu stdout/stderr | Charset decode của IDE, cấu hình terminal tích hợp |
-| CI hoặc service nền | Thường `null` | File, pipe, cấu hình hoặc không có input | Log collector hoặc file | Charset hợp đồng của từng nguồn/đích |
-| Redirect ra file | Có thể `null` | File qua stdin hoặc file API | File qua stdout/stderr | Charset của stream và shell có chuyển đổi text không |
-| Pipe giữa hai tiến trình | Thường `null` nếu không có terminal | Byte từ producer | Byte tới consumer | Charset producer và decoder consumer phải khớp |
-| Container có TTY | Có thể khác `null` | Terminal hoặc pipe | Terminal hoặc log collector | Container có cấp TTY hay không, cấu hình runtime |
+| Interactive terminal | Usually non-`null` | Keyboard/console | Terminal emulator | `Console.charset()`, `Console.isTerminal()`, terminal charset |
+| IDE Run/Debug | May be `null` | Run configuration or IDE-supplied stream | IDE captures stdout/stderr | IDE decoding charset, integrated terminal config |
+| CI or background service | Usually `null` | File, pipe, config, or no input | Log collector or file | Contract charset of each source/destination |
+| Redirection to file | May be `null` | File via stdin or file API | File via stdout/stderr | Stream charset and whether shell converts text |
+| Pipe between two processes | Usually `null` if no terminal | Bytes from producer | Bytes to consumer | Producer charset and consumer decoder must match |
+| Container with TTY | May be non-`null` | Terminal or pipe | Terminal or log collector | Whether container allocates TTY, runtime config |
 
-Không có console không có nghĩa tiến trình không có standard streams. `System.in`, `System.out` và `System.err` vẫn có thể được nối với file, pipe hoặc thành phần host khác.
+Having no console does not mean the process has no standard streams. `System.in`, `System.out`, and `System.err` can still connect to files, pipes, or other host components.
 
-## 9. Ví dụ kiểm chứng byte thực tế
+## 9. Practical Byte-Verification Example
 
-### 9.1. Chương trình phát stdout và stderr
+### 9.1. Program Emitting Stdout and Stderr
 
-Lưu source file bằng UTF-8:
+Save the source file in UTF-8:
 
 ```java
 public class StreamProbe {
@@ -402,33 +402,33 @@ public class StreamProbe {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 StreamProbe.java
 ```
 
-Chương trình không thêm newline để byte đầu ra dễ đối chiếu. Với UTF-8, phần chuỗi `Cà 🙂` có byte:
+The program omits newlines so output bytes are easy to compare. In UTF-8, the substring `Cà 🙂` has bytes:
 
 ```text
 43 C3 A0 20 F0 9F 99 82
 ```
 
-Toàn bộ payload stdout dự kiến:
+Full expected stdout payload:
 
 ```text
 4F 55 54 3A 43 C3 A0 20 F0 9F 99 82
 ```
 
-stderr bắt đầu bằng `ERR:` nên có payload:
+Stderr starts with `ERR:` and therefore has payload:
 
 ```text
 45 52 52 3A 43 C3 A0 20 F0 9F 99 82
 ```
 
-### 9.2. Ghi byte nguyên bản ra file
+### 9.2. Capturing Raw Bytes to Files
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 StreamProbe 1>out.bin 2>err.bin
@@ -436,7 +436,7 @@ od -An -tx1 -c out.bin
 od -An -tx1 -c err.bin
 ```
 
-Trên Windows PowerShell 5.1, dùng `cmd.exe` để thực hiện redirect byte ở cấp tiến trình:
+In Windows PowerShell 5.1, use `cmd.exe` to perform process-level byte redirection:
 
 ```powershell
 cmd.exe /c "java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 StreamProbe 1>out.bin 2>err.bin"
@@ -444,18 +444,18 @@ Format-Hex .\out.bin
 Format-Hex .\err.bin
 ```
 
-Trên PowerShell 7.4 trở lên, có thể redirect stdout native command để bảo toàn byte:
+In PowerShell 7.4 and later, redirecting native command stdout preserves bytes:
 
 ```powershell
 java -Dstdout.encoding=UTF-8 StreamProbe > out.bin
 Format-Hex .\out.bin
 ```
 
-Ví dụ cuối chỉ redirect stdout. Nếu cần thu stderr thành byte độc lập, hãy kiểm tra đúng hành vi của phiên bản PowerShell đang dùng hoặc dùng `cmd.exe`/shell có redirection ở cấp process handle.
+The last example redirects only stdout. To capture stderr as independent raw bytes, verify the exact behavior of your PowerShell version or use `cmd.exe`/a shell with process-handle redirection.
 
-### 9.3. So sánh byte với nội dung được giải mã
+### 9.3. Comparing Bytes with Decoded Content
 
-Sau khi xác nhận byte đúng, đọc file bằng charset tương ứng:
+After verifying the bytes are correct, read the file using the corresponding charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -468,114 +468,114 @@ String text = Files.readString(
 System.out.println(text);
 ```
 
-Có thể tách hai bước kiểm chứng:
+You can split verification into two steps:
 
-- `Format-Hex` hoặc `od` xác nhận byte được ghi.
-- `Files.readString(..., UTF_8)` xác nhận cách byte được giải mã thành văn bản.
+- `Format-Hex` or `od` verifies the bytes written.
+- `Files.readString(..., UTF_8)` verifies how those bytes decode into text.
 
-Nếu byte đã đúng nhưng IDE hoặc terminal vẫn hiển thị sai, hãy kiểm tra lớp hiển thị/font thay vì thay đổi encoding của dữ liệu gốc.
+If the bytes are already right yet the IDE or terminal still displays them incorrectly, inspect the display/font layer rather than altering the source data's encoding.
 
-## 10. Các vấn đề phụ có thể làm pipeline trông như lỗi encoding
+## 10. Secondary Issues That Can Make a Pipeline Look Like an Encoding Bug
 
-### 10.1. Buffering và flush
+### 10.1. Buffering and Flushing
 
-Output có thể đang nằm trong buffer thay vì đã tới terminal hoặc pipe. Khi chương trình in prompt rồi chờ input, hãy flush rõ ràng:
+Output may still be sitting in a buffer rather than having reached the terminal or pipe. When a program prints a prompt and waits for input, flush explicitly:
 
 ```java
 System.out.print("Nhập lệnh: ");
 System.out.flush();
 ```
 
-Nếu producer ghi dữ liệu vào pipe, consumer có thể chờ đến khi nhận newline, đủ dữ liệu hoặc EOF. Hãy thiết kế framing và flush theo giao thức thay vì chờ terminal tự hiển thị dữ liệu.
+If a producer writes data to a pipe, the consumer may block until it receives a newline, enough data, or EOF. Design framing and flushing per the protocol instead of waiting for the terminal to flush automatically.
 
-### 10.2. Dấu xuống dòng
+### 10.2. Line Endings
 
-`println()` kết thúc dòng bằng line separator của hệ thống; `System.lineSeparator()` có thể là `\n` trên Unix hoặc `\r\n` trên Windows. Khi ghi vào file hoặc pipe, byte newline cũng là một phần của payload.
+`println()` ends lines with the system line separator; `System.lineSeparator()` can be `\n` on Unix or `\r\n` on Windows. When writing to a file or pipe, newline bytes are also part of the payload.
 
-Nếu giao thức yêu cầu LF cố định, hãy quy định và ghi LF rõ ràng. Nếu consumer dùng `BufferedReader.readLine()`, dấu kết thúc dòng được loại bỏ khi trả về chuỗi, nên không thể dùng cách đọc này nếu cần bảo toàn chính xác byte newline ban đầu.
+If a protocol requires fixed LF, specify and write LF explicitly. If the consumer uses `BufferedReader.readLine()`, line terminators are stripped when returning the string, so that read method cannot be used when exact original newline bytes must be preserved.
 
-### 10.3. Font và glyph
+### 10.3. Fonts and Glyphs
 
-Nếu byte UTF-8 đúng và chuỗi Java đúng nhưng terminal hiện ô vuông, kiểm tra font và khả năng hỗ trợ glyph. Encoding quyết định cách byte được giải mã; font quyết định ký tự đã giải mã có được vẽ hay không.
+If UTF-8 bytes are right and the Java string is right yet the terminal shows boxes, inspect the font and glyph coverage. Encoding determines how bytes are decoded; the font determines whether decoded characters can be drawn.
 
-### 10.4. Trộn dữ liệu và log
+### 10.4. Mixing Data and Logs
 
-Trong pipeline, stdout nên dành cho dữ liệu mà chương trình sau sẽ đọc. Ghi thông báo chẩn đoán vào stderr giúp tránh trộn log vào payload:
+In a pipeline, stdout should be reserved for data read by the downstream program. Writing diagnostic messages to stderr prevents mixing logs into the payload:
 
 ```java
-System.out.println("42"); // Dữ liệu cho chương trình tiếp theo
-System.err.println("Đã xử lý xong một bản ghi"); // Chẩn đoán
+System.out.println("42"); // Data for the next program
+System.err.println("Finished processing one record"); // Diagnostics
 ```
 
-Khi shell redirect hai stream riêng, có thể lưu log độc lập mà không làm consumer nhận nhầm nội dung chẩn đoán.
+When the shell redirects the two streams separately, logs can be stored independently without feeding diagnostic messages to the consumer.
 
-## 11. Quy trình chẩn đoán từ đầu đến cuối
+## 11. End-to-End Diagnostic Workflow
 
-Khi tiếng Việt hiển thị sai hoặc file redirect không đọc được, kiểm tra theo thứ tự:
+When Vietnamese text displays incorrectly or redirected files are unreadable, check in order:
 
-1. **Xác nhận JDK:** chạy `java -version` và xác định đúng JDK mà IDE/service thực sự dùng.
-2. **Kiểm tra default charset:** in `Charset.defaultCharset()`; từ JDK 18, mặc định thông thường là UTF-8.
-3. **Kiểm tra output streams:** trên JDK 18+, in `System.out.charset()` và `System.err.charset()`; đối chiếu `stdout.encoding` và `stderr.encoding`.
-4. **Kiểm tra console:** xem `System.console()` có `null` không; nếu có, kiểm tra `console.isTerminal()` và `console.charset()`.
-5. **Xác định input contract:** nếu đọc console, dùng `Console.reader()` hoặc `Console.charset()`; nếu đọc pipe/file, dùng charset mà producer/định dạng cam kết.
-6. **Xác định shell:** phân biệt POSIX/`cmd.exe` với Windows PowerShell 5.1 và PowerShell 7.4+.
-7. **Tách stdout và stderr:** redirect riêng để kiểm tra từng luồng; tránh gộp khi hai charset có thể khác nhau.
-8. **Kiểm tra byte:** dùng `Format-Hex` hoặc `od`; không chỉ nhìn file qua editor.
-9. **Kiểm tra decoder và font:** nếu byte đúng, kiểm tra nơi đọc/hiển thị và font.
-10. **Ghi rõ hợp đồng:** chọn UTF-8 hoặc charset đã được định nghĩa cho từng file, pipe và giao thức.
+1. **Confirm the JDK:** run `java -version` and identify the exact JDK used by the IDE/service.
+2. **Check the default charset:** print `Charset.defaultCharset()`; since JDK 18, the typical default is UTF-8.
+3. **Check output streams:** on JDK 18+, print `System.out.charset()` and `System.err.charset()`; cross-check `stdout.encoding` and `stderr.encoding`.
+4. **Check the console:** check whether `System.console()` is `null`; if present, inspect `console.isTerminal()` and `console.charset()`.
+5. **Identify the input contract:** if reading from a console, use `Console.reader()` or `Console.charset()`; if reading from a pipe/file, use the charset committed to by the producer/format.
+6. **Identify the shell:** distinguish POSIX/`cmd.exe` from Windows PowerShell 5.1 and PowerShell 7.4+.
+7. **Separate stdout and stderr:** redirect them separately to inspect each stream; avoid merging when the two charsets might differ.
+8. **Inspect raw bytes:** use `Format-Hex` or `od`; do not rely solely on viewing the file in an editor.
+9. **Check decoder and font:** if bytes are right, inspect the reader/viewer and font.
+10. **State the contract explicitly:** choose UTF-8 or the defined charset for each file, pipe, and protocol.
 
-### Các suy luận dễ sai
+### Common Misleading Assumptions
 
-| Suy luận | Thực tế |
+| Assumption | Reality |
 | --- | --- |
-| JDK 18+ default UTF-8 nên terminal chắc chắn UTF-8 | Terminal và standard streams có encoding riêng |
-| `System.console() == null` nghĩa là không có stdin/stdout | Các standard streams vẫn có thể nối với file hoặc pipe |
-| IDE có cửa sổ Console nên `System.console()` luôn khác `null` | Cửa sổ Run của IDE không nhất thiết là thiết bị console của JVM |
-| `>` luôn ghi nguyên byte Java ra file | Windows PowerShell 5.1 ghi qua `Out-File`; PowerShell 7.4+ có hành vi byte-preserving riêng cho native stdout |
-| Pipe tự chuyển producer output sang charset của consumer | Producer và consumer phải thống nhất encoding |
-| `2>&1` chỉ là gộp hai file mà không đổi dữ liệu | Shell có quy tắc riêng; PowerShell có thể xử lý luồng kết hợp như chuỗi |
-| Chữ hiện ô vuông chắc chắn là lỗi UTF-8 | Có thể là font thiếu glyph |
-| `stdout.encoding` và `stderr.encoding` luôn giống nhau | Đây là hai property riêng, phải kiểm tra riêng |
+| JDK 18+ defaults to UTF-8 so the terminal is definitely UTF-8 | Terminals and standard streams have their own encodings |
+| `System.console() == null` means there is no stdin/stdout | Standard streams can still connect to files or pipes |
+| The IDE has a Console window so `System.console()` is always non-`null` | An IDE Run window is not necessarily a JVM console device |
+| `>` always writes raw Java bytes to a file | Windows PowerShell 5.1 writes via `Out-File`; PowerShell 7.4+ has byte-preserving behavior specifically for native stdout |
+| A pipe automatically converts producer output to the consumer's charset | Producer and consumer must agree on the encoding |
+| `2>&1` merely combines two files without changing data | Shells have their own rules; PowerShell may process the combined stream as strings |
+| Text showing boxes is definitely a UTF-8 bug | It may be a font missing glyphs |
+| `stdout.encoding` and `stderr.encoding` are always identical | They are two separate properties and must be checked independently |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Trên JDK 24, `Charset.defaultCharset()` trả UTF-8 nhưng terminal hiển thị `Cà` thành ký tự sai. Cần kiểm tra những lớp nào?
+**Exercise 1.** On JDK 24, `Charset.defaultCharset()` returns UTF-8, yet the terminal displays `Cà` as garbled characters. Which layers need to be checked?
 
-*Đáp án:* Kiểm tra `System.out.charset()` và `stdout.encoding`, encoding mà terminal dùng để giải mã byte, rồi kiểm tra byte thực tế. Nếu byte UTF-8 đúng mà ký tự vẫn không hiện, kiểm tra font/glyph.
+*Answer:* Check `System.out.charset()` and `stdout.encoding`, the encoding the terminal uses to decode bytes, and then inspect the actual bytes. If the UTF-8 bytes are correct yet characters still do not render, check the font/glyphs.
 
-**Bài 2.** `System.console()` trả `null` khi chạy trong IDE. Điều đó có nghĩa chương trình không thể đọc input không?
+**Exercise 2.** `System.console()` returns `null` when running in an IDE. Does that mean the program cannot read input?
 
-*Đáp án:* Không. `System.in` vẫn có thể được IDE nối với input, file hoặc pipe. Chỉ API `Console` không khả dụng; cần xác định charset của nguồn input và dùng reader phù hợp.
+*Answer:* No. `System.in` can still be wired by the IDE to input, a file, or a pipe. Only the `Console` API is unavailable; determine the input source's charset and use an appropriate reader.
 
-**Bài 3.** Một chương trình Java ghi UTF-8 ra stdout. Khi chạy `java App > output.txt` trong Windows PowerShell 5.1, vì sao file có thể không còn chứa byte UTF-8 ban đầu?
+**Exercise 3.** A Java program writes UTF-8 to stdout. When running `java App > output.txt` in Windows PowerShell 5.1, why might the file no longer contain the original UTF-8 bytes?
 
-*Đáp án:* PowerShell 5.1 chuyển hướng qua `Out-File`, mặc định ghi UTF-16LE. Nó xử lý output như văn bản rồi ghi lại file, không bảo toàn byte gốc của Java. Dùng `cmd.exe` redirect nếu cần kiểm tra byte nguyên bản.
+*Answer:* PowerShell 5.1 redirects through `Out-File`, which defaults to UTF-16LE. It processes output as text and rewrites the file without preserving Java's raw bytes. Use `cmd.exe` redirection when inspecting raw bytes.
 
-**Bài 4.** Producer phát UTF-8 vào pipe, consumer giải mã bằng Windows-1258. Shell có tự sửa encoding để consumer nhận đúng không?
+**Exercise 4.** A producer emits UTF-8 into a pipe, and a consumer decodes with Windows-1258. Will the shell fix the encoding automatically so the consumer receives the right text?
 
-*Đáp án:* Không. Pipe truyền byte; consumer phải giải mã bằng UTF-8 theo hợp đồng mà producer sử dụng.
+*Answer:* No. Pipes transport bytes; the consumer must decode using UTF-8 per the contract used by the producer.
 
-**Bài 5.** Có thể gộp stdout và stderr vào cùng log nếu hai stream có encoding khác nhau không?
+**Exercise 5.** Can stdout and stderr be merged into the same log if the two streams have different encodings?
 
-*Đáp án:* Có thể gộp ở mức shell, nhưng file kết quả có thể chứa các đoạn byte theo hai encoding. Muốn đọc bằng một charset, hãy cấu hình hai stream cùng encoding theo cách runtime hỗ trợ hoặc dùng logging pipeline thống nhất.
+*Answer:* They can be merged at the shell level, but the resulting file can contain byte segments in two different encodings. To read it with a single charset, configure both streams with the same encoding in a runtime-supported way or use a unified logging pipeline.
 
-**Bài 6.** Trong PowerShell, `$OutputEncoding` có điều khiển encoding của file được tạo bởi `>` không?
+**Exercise 6.** In PowerShell, does `$OutputEncoding` control the encoding of a file created by `>`?
 
-*Đáp án:* Không. `$OutputEncoding` điều khiển cách PowerShell mã hóa chuỗi khi gửi vào chương trình native. Encoding file do redirection/`Out-File` xử lý; riêng redirect stdout của native command có hành vi bảo toàn byte từ PowerShell 7.4.
+*Answer:* No. `$OutputEncoding` controls how PowerShell encodes strings sent into native programs. File encoding is handled by redirection/`Out-File`; native command stdout redirection preserves bytes starting in PowerShell 7.4.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Đường đi văn bản qua terminal, IDE, file redirect và pipe luôn có ít nhất một ranh giới byte–ký tự. Default charset UTF-8 từ JDK 18 chỉ áp dụng cho các API phụ thuộc default charset; standard streams và Console có hợp đồng encoding riêng. Theo Java SE 24, `System.out` dùng `stdout.encoding`, `System.err` dùng `stderr.encoding`, còn khi bọc `System.in` để đọc console, hãy dùng `Console.charset()` hoặc `Console.reader()`.
+The path of text through terminals, IDEs, file redirection, and pipes always crosses at least one byte–character boundary. UTF-8 by default since JDK 18 applies only to APIs relying on the default charset; standard streams and `Console` have their own encoding contracts. Under Java SE 24, `System.out` uses `stdout.encoding`, `System.err` uses `stderr.encoding`, and when wrapping `System.in` to read a console, use `Console.charset()` or `Console.reader()`.
 
-Terminal emulator, IDE, shell và chương trình nhận có thể diễn giải hoặc ghi lại dữ liệu theo quy tắc riêng. Đặc biệt trên Windows, cần phân biệt `cmd.exe`, Windows PowerShell 5.1 và PowerShell 7.4+ khi redirect hoặc pipe output native. Cách chẩn đoán chắc chắn là kiểm tra charset thực tế, tách stdout/stderr, xác nhận byte bằng công cụ hex và đối chiếu charset của consumer với hợp đồng producer.
+Terminal emulators, IDEs, shells, and receiving programs may interpret or rewrite data using their own rules. Especially on Windows, distinguish `cmd.exe`, Windows PowerShell 5.1, and PowerShell 7.4+ when redirecting or piping native output. The reliable diagnostic approach is checking actual charsets, separating stdout/stderr, inspecting bytes with a hex tool, and matching the consumer's charset to the producer's contract.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
-- [Oracle Java SE 24 — System: standard input, output, error và system properties](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/System.html).
-- [Oracle Java SE 24 — Console: charset, terminal và reader/writer](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Console.html).
+- [Oracle Java SE 24 — System: standard input, output, error, and system properties](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/System.html).
+- [Oracle Java SE 24 — Console: charset, terminal, and reader/writer](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/Console.html).
 - [Oracle Java SE 24 — PrintStream: charset()](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/PrintStream.html).
-- [Oracle Java SE 24 — Supported Encodings: default charset và standard streams](https://docs.oracle.com/en/java/javase/24/intl/supported-encodings.html).
+- [Oracle Java SE 24 — Supported Encodings: default charset and standard streams](https://docs.oracle.com/en/java/javase/24/intl/supported-encodings.html).
 - [Microsoft Learn — about_Redirection](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection).
 - [Microsoft Learn — about_Character_Encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding).
 - [Microsoft Learn — about_Preference_Variables: $OutputEncoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_preference_variables).

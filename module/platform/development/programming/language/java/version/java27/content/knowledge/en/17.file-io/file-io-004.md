@@ -1,18 +1,18 @@
-# Sao chép, di chuyển nguyên tử và thuộc tính tệp
+# Copying, Atomic Moves, and File Attributes
 
-Trong Java 27, việc sao chép hoặc đổi tên một tệp không chỉ là thao tác với nội dung. Ứng dụng còn phải quyết định **có được ghi đè đích không**, **có cần giữ thời gian sửa đổi/quyền truy cập không**, **có theo symbolic link không**, và **người đọc có thể nhìn thấy một tệp đang ghi dở hay không**. Các API `Path`, `Files` và `java.nio.file.attribute` của Java NIO.2 cung cấp những công cụ hiện hành để diễn đạt các lựa chọn này.
+In Java 27, copying or renaming a file is more than just handling content. The application also has to decide **whether the target may be overwritten**, **whether modification times or permissions should be preserved**, **whether symbolic links should be followed**, and **whether readers could observe a half-written file**. Java NIO.2's `Path`, `Files`, and `java.nio.file.attribute` APIs provide the current tools to express these choices.
 
-Ba thao tác cần phân biệt:
+Three operations to distinguish:
 
-- **Sao chép (`Files.copy`):** tạo tệp đích từ nguồn; nguồn vẫn còn. Sao chép tệp **không được bảo đảm nguyên tử**.
-- **Di chuyển (`Files.move`):** đổi tên/vị trí một tệp hoặc thư mục; thành công thì đường dẫn nguồn không còn trỏ tới mục vừa được di chuyển. Có thể thực hiện bình thường hoặc yêu cầu `ATOMIC_MOVE`.
-- **Đọc/ghi thuộc tính:** lấy kích thước, loại tệp, dấu thời gian và, nếu hệ thống hỗ trợ, quyền POSIX/DOS, chủ sở hữu cùng những metadata khác.
+- **Copying (`Files.copy`):** creates a target file from a source; the source remains. File copying **is not guaranteed to be atomic**.
+- **Moving (`Files.move`):** renames or relocates a file or directory; on success, the source path no longer points to the moved entry. It can be performed normally or by requesting `ATOMIC_MOVE`.
+- **Reading/writing attributes:** retrieves size, file type, timestamps, and—if supported by the system—POSIX/DOS permissions, owner, and other metadata.
 
-Bài học thuộc chương **Tệp và nhập xuất** của module Java 27. Các ví dụ tập trung vào API chuẩn đang được hỗ trợ, tránh cách xử lý chỉ dựa trên `java.io.File` khi NIO.2 có hợp đồng rõ ràng hơn.
+This lesson belongs to the **File and I/O** chapter of the Java 27 module. Examples focus on currently supported standard APIs, avoiding approaches based solely on `java.io.File` where NIO.2 offers clearer contracts.
 
-## 1. Làm việc với `Path` và `Files`
+## 1. Working with `Path` and `Files`
 
-`Path` biểu diễn một đường dẫn trong một file system; `Files` chứa các phương thức tĩnh để thao tác với tệp, thư mục và metadata.
+`Path` represents a path in a file system; `Files` contains static methods for operating on files, directories, and metadata.
 
 ```java
 import java.nio.file.Files;
@@ -25,33 +25,33 @@ Files.createDirectories(target.getParent());
 Files.copy(source, target);
 ```
 
-Ví dụ minh họa giả định `data/input.csv` có sẵn và chương trình có quyền đọc/ghi. `createDirectories` tạo các thư mục cha còn thiếu; nó **không** có nghĩa thao tác sao chép sẽ được thực hiện nguyên tử.
+This illustrative example assumes `data/input.csv` already exists and the program has read/write permissions. `createDirectories` creates missing parent directories; it **does not** mean the copy operation will be performed atomically.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `source` | Đường dẫn nguồn được đọc hoặc chuyển đi |
-| `target` | Đường dẫn đích được tạo/thay thế |
-| `Path.resolve(...)` | Ghép một đường dẫn với đường dẫn con |
-| `Path.resolveSibling(...)` | Tạo đường dẫn cùng thư mục cha, thường dùng để đổi tên |
-| `Files.copy(...)` | Sao chép tệp hoặc mục thư mục; không tự duyệt đệ quy |
-| `Files.move(...)` | Di chuyển/đổi tên; có thể yêu cầu nguyên tử |
-| `BasicFileAttributes` | Nhóm thuộc tính cơ bản phổ biến trên các file system |
+| `source` | Source path being read or moved |
+| `target` | Destination path being created or replaced |
+| `Path.resolve(...)` | Joins a path with a child path |
+| `Path.resolveSibling(...)` | Creates a path with the same parent directory, often used for renaming |
+| `Files.copy(...)` | Copies a file or directory entry; does not traverse recursively |
+| `Files.move(...)` | Moves/renames; can request atomicity |
+| `BasicFileAttributes` | Common basic attribute group across file systems |
 
-Đường dẫn tương đối được diễn giải theo thư mục làm việc của tiến trình hoặc ngữ cảnh file system. Khi tạo đường dẫn từ dữ liệu người dùng, cần kiểm soát thư mục gốc, chuẩn hóa và kiểm tra chính sách truy cập; **chỉ gọi `normalize()` không đủ để phòng chống mọi tấn công path traversal hoặc symbolic link**.
+Relative paths are interpreted against the process working directory or file system context. When constructing paths from user input, control the root directory, normalize, and enforce access policies; **calling `normalize()` alone is not enough to defend against all path traversal or symbolic link attacks**.
 
-## 2. `Files.copy`: sao chép một tệp và kiểm soát ghi đè
+## 2. `Files.copy`: Copying a File and Controlling Overwrites
 
-Phương thức thông dụng:
+Common method signature:
 
 ```java
 Files.copy(Path source, Path target, CopyOption... options);
 ```
 
-Mặc định, nếu đích đã tồn tại, việc sao chép thất bại (thường là `FileAlreadyExistsException`). Để chủ động cho phép thay thế tệp đích, dùng `StandardCopyOption.REPLACE_EXISTING`.
+By default, if the target already exists, copying fails (typically with `FileAlreadyExistsException`). To explicitly allow replacing the target file, use `StandardCopyOption.REPLACE_EXISTING`.
 
-Ví dụ hoàn chỉnh, đặt trong file `FileCopyDemo.java`:
+Complete example, saved as `FileCopyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -68,63 +68,63 @@ public class FileCopyDemo {
         Path source = workspace.resolve("source.txt");
         Path target = workspace.resolve("copy.txt");
 
-        Files.writeString(source, "Nội dung mẫu Java 27\n",
+        Files.writeString(source, "Sample Java 27 content\n",
                 StandardCharsets.UTF_8);
 
-        // Tạo tệp đích, cố gắng sao chép metadata.
+        // Create target file and attempt to copy metadata.
         Files.copy(source, target, COPY_ATTRIBUTES);
 
         System.out.println(Files.readString(target, StandardCharsets.UTF_8));
-        System.out.println(Files.mismatch(source, target)); // -1: không lệch byte
+        System.out.println(Files.mismatch(source, target)); // -1: no byte mismatch
 
-        // Lần copy thứ hai: phải nói rõ nếu muốn ghi đè đích đã có.
-        Files.writeString(source, "Phiên bản mới\n",
+        // Second copy: must explicitly specify if overwriting existing target.
+        Files.writeString(source, "New version\n",
                 StandardCharsets.UTF_8);
         Files.copy(source, target, REPLACE_EXISTING, COPY_ATTRIBUTES);
 
         System.out.println(Files.readString(target, StandardCharsets.UTF_8));
-        System.out.println("Thư mục minh họa: " + workspace);
+        System.out.println("Demo directory: " + workspace);
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 27 FileCopyDemo.java
 java FileCopyDemo
 ```
 
-Kết quả nội dung lần lượt là “Nội dung mẫu Java 27” và “Phiên bản mới”; `Files.mismatch(source, target)` trả `-1L` khi hai tệp không có byte khác nhau. Đường dẫn thư mục tạm là giá trị do hệ thống tạo ra, không cố định. Ví dụ tạo file trong thư mục tạm riêng và không tự xóa để bạn có thể kiểm tra kết quả; ứng dụng thực tế cần chính sách dọn dẹp hợp lý.
+The resulting contents are "Sample Java 27 content" and "New version" respectively; `Files.mismatch(source, target)` returns `-1L` when the two files have no differing bytes. The temporary directory path is generated by the system and is not fixed. The example creates files in its own temporary directory without deleting them automatically so you can inspect the output; real applications need an appropriate cleanup policy.
 
-### Các tùy chọn sao chép chuẩn
+### Standard Copy Options
 
-| Tùy chọn | Ý nghĩa | Lưu ý |
+| Option | Meaning | Notes |
 |---|---|---|
-| Không truyền tùy chọn | Sao chép, mặc định không thay thế đích đã tồn tại | Đích đã tồn tại có thể gây `FileAlreadyExistsException` |
-| `REPLACE_EXISTING` | Thay thế đích nếu có thể | Không thay thế được một thư mục đích không rỗng |
-| `COPY_ATTRIBUTES` | Cố gắng sao chép thuộc tính sang đích | Bộ thuộc tính cụ thể phụ thuộc hệ điều hành/file system |
-| `LinkOption.NOFOLLOW_LINKS` | Không đi theo symbolic link nguồn | Sao chép chính liên kết nếu được hỗ trợ, không sao chép nội dung nơi nó trỏ đến |
+| No options passed | Copies without replacing an existing target by default | Existing target can cause `FileAlreadyExistsException` |
+| `REPLACE_EXISTING` | Replaces the target if possible | Cannot replace a non-empty target directory |
+| `COPY_ATTRIBUTES` | Attempts to copy attributes to the target | Exact attributes copied depend on OS/file system |
+| `LinkOption.NOFOLLOW_LINKS` | Does not follow a source symbolic link | Copies the link itself if supported, rather than the target's contents |
 
-Với `COPY_ATTRIBUTES`, Java cam kết cố gắng sao chép các thuộc tính; tối thiểu `last-modified-time` được sao chép nếu cả hai file store đều hỗ trợ. **Không có bảo đảm mọi thuộc tính POSIX, ACL, owner hay thời gian tạo đều giữ nguyên trên mọi hệ thống**. Dấu thời gian có thể bị giảm độ chính xác khi đi qua file system khác.
+With `COPY_ATTRIBUTES`, Java promises to attempt copying attributes; at a minimum, `last-modified-time` is copied if both file stores support it. **There is no guarantee that all POSIX attributes, ACLs, owners, or creation times are preserved across every system**. Timestamps may lose precision when crossing different file systems.
 
-Một trường hợp đặc biệt: nếu nguồn là **thư mục**, `Files.copy(sourceDir, targetDir)` chỉ tạo **thư mục đích rỗng**; nó không sao chép các mục con. Muốn sao chép cả cây thư mục cần thuật toán riêng, thường dùng `Files.walkFileTree`.
+A special case: if the source is a **directory**, `Files.copy(sourceDir, targetDir)` creates only an **empty target directory**; it does not copy child entries. To copy an entire directory tree, you need a custom algorithm, typically using `Files.walkFileTree`.
 
-### Sao chép không nguyên tử
+### Non-Atomic Copy
 
-Theo hợp đồng `Files.copy`, quá trình sao chép **không nguyên tử**: chương trình khác có thể nhìn thấy tệp đích trước khi việc sao chép hoàn tất. Nếu một `IOException` xảy ra, tệp đích có thể tồn tại nhưng **thiếu nội dung hoặc thiếu một số thuộc tính**.
+Per the `Files.copy` contract, copying is **not atomic**: another program can observe the target file before copying finishes. If an `IOException` occurs, the target file may exist with **incomplete contents or missing attributes**.
 
-Vì vậy, **không dùng `Files.copy` trực tiếp vào đường dẫn công khai** nếu yêu cầu người đọc chỉ được thấy bản hoàn chỉnh. Phần dưới trình bày mẫu “sao chép vào tệp tạm → di chuyển nguyên tử để công bố”.
+Therefore, **do not use `Files.copy` directly to a public path** when readers must only see a complete version. The next section shows the "copy to temp file → atomic move to publish" pattern.
 
-## 3. `Files.move`: đổi tên, di chuyển và ghi đè
+## 3. `Files.move`: Renaming, Moving, and Overwriting
 
-Cú pháp:
+Syntax:
 
 ```java
 Files.move(Path source, Path target, CopyOption... options);
 ```
 
-Ví dụ đổi tên trong cùng thư mục:
+Example renaming within the same directory:
 
 ```java
 Path oldPath = Path.of("reports", "draft.txt");
@@ -133,79 +133,79 @@ Path newPath = oldPath.resolveSibling("final.txt");
 Files.move(oldPath, newPath);
 ```
 
-Sau khi thao tác thành công, mục tệp ở đường dẫn `oldPath` đã được di chuyển tới `newPath`. Mặc định, nếu đích đã tồn tại, thao tác thường thất bại trừ khi nguồn và đích là cùng một tệp.
+After the operation succeeds, the file entry at `oldPath` has been moved to `newPath`. By default, if the target already exists, the operation usually fails unless source and target refer to the same file.
 
-Nếu chủ đích cho phép thay thế một tệp đích hiện có trong di chuyển **không yêu cầu nguyên tử**:
+If you intentionally allow replacing an existing target file in a **move that does not require atomicity**:
 
 ```java
 Files.move(source, target, REPLACE_EXISTING);
 ```
 
-`REPLACE_EXISTING` cũng không cho phép thay thế tùy ý một thư mục không rỗng. Nếu nguồn là symbolic link, `Files.move` di chuyển **bản thân liên kết**, không phải tệp mà liên kết trỏ tới.
+`REPLACE_EXISTING` likewise cannot arbitrarily replace a non-empty directory. If the source is a symbolic link, `Files.move` moves **the link itself**, not the file the link points to.
 
-### Move không phải lúc nào cũng là một lệnh đổi tên rẻ tiền
+### Move Is Not Always a Cheap Rename
 
-Trên cùng file store, một thao tác đổi tên thường có thể thực hiện bằng cách cập nhật mục thư mục của file system, nhưng **điều đó không phải bảo đảm của mọi `Files.move` thông thường**.
+Within the same file store, a rename can often be carried out by updating file system directory entries, yet **that is not guaranteed for every regular `Files.move`**.
 
-Khi đi qua các file store hoặc provider khác nhau, việc di chuyển có thể cần sao chép rồi xóa hoặc thất bại vì các giới hạn nền tảng. Với thư mục không rỗng, nếu buộc phải di chuyển toàn bộ các mục con, implementation **không bắt buộc** thực hiện và có thể ném `IOException`.
+When crossing different file stores or providers, moving may require copying followed by deletion, or may fail due to platform limitations. For a non-empty directory, if moving all children would be required, implementations are **not obligated** to perform it and may throw `IOException`.
 
-Đặc biệt, nếu một **move không nguyên tử** thất bại giữa chừng, trạng thái nguồn/đích có thể không được xác định: cả hai có thể còn tồn tại hoặc đích chưa đầy đủ. Đừng mặc định “ném exception thì dữ liệu vẫn y nguyên”. Cần quy trình kiểm tra và khôi phục phù hợp.
+In particular, if a **non-atomic move** fails halfway through, the state of source and target can be indeterminate: both may exist, or the target may be incomplete. Do not assume "throwing an exception means the data is untouched." An appropriate inspection and recovery procedure is needed.
 
-## 4. `ATOMIC_MOVE`: “nguyên tử” nghĩa là gì?
+## 4. `ATOMIC_MOVE`: What Does "Atomic" Mean?
 
-Khi gọi:
+When calling:
 
 ```java
 Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
 ```
 
-ta yêu cầu file system thực hiện thao tác di chuyển/đổi tên như **một thao tác nguyên tử**. Nếu được hỗ trợ, các quan sát về tên tệp không nhìn thấy một trạng thái trung gian “đích đang được tạo bằng cách sao chép dở” của chính thao tác di chuyển.
+you ask the file system to execute the move/rename as **an atomic operation**. If supported, observers of the target file name will not see an intermediate state where the target is being partially copied during the move itself.
 
-Đây là cơ sở quan trọng để công bố một tệp đã chuẩn bị hoàn chỉnh.
+This is an essential building block for publishing a fully prepared file.
 
-**Ba giới hạn bắt buộc ghi nhớ:**
+**Three mandatory limitations to remember:**
 
-1. `ATOMIC_MOVE` **không được hỗ trợ ở mọi tình huống**. Di chuyển qua file store/provider khác nhau thường không thể thực hiện như một thao tác nguyên tử; Java ném `AtomicMoveNotSupportedException`.
-2. Khi có `ATOMIC_MOVE`, **các tùy chọn di chuyển khác bị bỏ qua**. Đặc biệt, không nên giả định ghép `ATOMIC_MOVE` với `REPLACE_EXISTING` sẽ bảo đảm ghi đè theo cùng hợp đồng của `REPLACE_EXISTING`.
-3. **Nếu đích đã tồn tại, hành vi phụ thuộc implementation:** có file system thay thế đích, có trường hợp di chuyển thất bại bằng `IOException`. Không được dựa vào một quy tắc thống nhất trên mọi môi trường.
+1. `ATOMIC_MOVE` **is not supported in every situation**. Moving across different file stores or providers typically cannot be done atomically; Java throws `AtomicMoveNotSupportedException`.
+2. When `ATOMIC_MOVE` is specified, **other move options are ignored**. In particular, do not assume combining `ATOMIC_MOVE` with `REPLACE_EXISTING` guarantees overwriting under `REPLACE_EXISTING`'s contract.
+3. **If the target already exists, behavior is implementation-dependent:** some file systems replace the target, while in other cases the move fails with `IOException`. You must not rely on one uniform rule across all environments.
 
-Bảng so sánh:
+Comparison table:
 
-| Thao tác | Bảo đảm chính | Khi không thực hiện được |
+| Operation | Primary guarantee | When it cannot complete |
 |---|---|---|
-| `Files.copy(src, dst)` | Sao chép nội dung, không xóa nguồn | Có thể còn tệp đích chưa hoàn chỉnh |
-| `Files.move(src, dst)` | Cố di chuyển/đổi tên, không yêu cầu nguyên tử | Kết quả phụ thuộc thao tác/file system; khi thất bại không nguyên tử có thể khó khôi phục |
-| `Files.move(src, dst, ATOMIC_MOVE)` | Yêu cầu di chuyển như thao tác nguyên tử | Ném `AtomicMoveNotSupportedException` nếu không thể bảo đảm |
+| `Files.copy(src, dst)` | Copies content without deleting source | May leave an incomplete target file |
+| `Files.move(src, dst)` | Attempts move/rename without requiring atomicity | Outcome depends on operation/file system; non-atomic failures can be hard to recover from |
+| `Files.move(src, dst, ATOMIC_MOVE)` | Requests moving as an atomic operation | Throws `AtomicMoveNotSupportedException` if it cannot be guaranteed |
 
-### Nguyên tử khác với bền vững sau mất điện
+### Atomicity Is Different from Power-Loss Durability
 
-**Atomicity** ở đây là tính nguyên tử của thao tác đổi tên/di chuyển trong file system, không đồng nghĩa **durability**: dữ liệu và mục thư mục đã chắc chắn được ghi xuống thiết bị lưu trữ không mất sau sự cố nguồn điện.
+**Atomicity** here refers to the atomicity of the rename/move operation within the file system, not **durability**: guaranteeing that data and directory entries have been flushed to physical storage so they survive power failure.
 
-Nếu một hệ thống cần bảo đảm khôi phục sau crash hoặc mất điện, phải xem thêm khả năng ghi đồng bộ dữ liệu (ví dụ `FileChannel.force(...)`), metadata thư mục và các bảo đảm riêng của file system. `ATOMIC_MOVE` **không tự biến một quy trình nhiều bước thành giao dịch ACID** và không bảo vệ mọi tình huống phần cứng/hệ điều hành.
+If a system requires crash or power-loss recovery guarantees, you must also consider synchronous data writes (such as `FileChannel.force(...)`), directory metadata, and specific file system guarantees. `ATOMIC_MOVE` **does not turn a multi-step workflow into an ACID transaction** and does not protect against all hardware/OS scenarios.
 
 
-## 5. Công bố bản sao hoàn chỉnh bằng tệp tạm và atomic move
+## 5. Publishing a Complete Copy via Temporary File and Atomic Move
 
-Một nhu cầu phổ biến là sinh báo cáo, sao lưu cấu hình hoặc tạo artifact mà **chương trình đọc không được nhìn thấy nội dung ghi dở**. Có thể kết hợp `Files.copy` với `Files.move(..., ATOMIC_MOVE)` theo quy trình:
+A common requirement is generating reports, backing up configurations, or producing artifacts where **readers must never see half-written content**. You can combine `Files.copy` with `Files.move(..., ATOMIC_MOVE)` using this workflow:
 
-1. Tạo một **tệp tạm** ngay trong thư mục đích bằng `Files.createTempFile(parent, ...)`.
-2. Sao chép hoặc ghi hoàn chỉnh nội dung vào tệp tạm.
-3. Thực hiện kiểm tra nội dung và metadata nếu hợp đồng nghiệp vụ yêu cầu.
-4. Gọi `Files.move(staging, destination, ATOMIC_MOVE)` để công bố tên đích, **nếu file system hỗ trợ**.
-5. Dọn tệp tạm nếu có lỗi trước khi công bố.
+1. Create a **temporary file** right inside the target directory via `Files.createTempFile(parent, ...)`.
+2. Copy or write the complete content into the temporary file.
+3. Perform content and metadata validation if required by the business contract.
+4. Call `Files.move(staging, destination, ATOMIC_MOVE)` to publish the target name, **if supported by the file system**.
+5. Clean up the temporary file if an error occurs before publishing.
 
 ```mermaid
 flowchart TD
-    A["Tệp nguồn"] --> B["Copy vào staging gần đích"]
-    B --> C{"Copy và kiểm tra thành công?"}
-    C -- "Không" --> D["Dọn staging + báo lỗi"]
-    C -- "Có" --> E["move(staging, target, ATOMIC_MOVE)"]
-    E --> F{"Atomic move được hỗ trợ?"}
-    F -- "Có" --> G["Công bố đường dẫn đích"]
-    F -- "Không" --> H["Báo lỗi, không tự fallback"]
+    A["Source file"] --> B["Copy to staging near target"]
+    B --> C{"Copy and checks succeeded?"}
+    C -- "No" --> D["Clean staging + report error"]
+    C -- "Yes" --> E["move(staging, target, ATOMIC_MOVE)"]
+    E --> F{"Atomic move supported?"}
+    F -- "Yes" --> G["Target path published"]
+    F -- "No" --> H["Report error, do not auto-fallback"]
 ```
 
-Ví dụ tự chứa, lưu thành `AtomicPublishDemo.java`:
+Self-contained example, saved as `AtomicPublishDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -224,36 +224,36 @@ public class AtomicPublishDemo {
         Path source = workspace.resolve("prepared.txt");
         Path target = workspace.resolve("published.txt");
 
-        Files.writeString(source, "Dữ liệu đã hoàn chỉnh\n",
+        Files.writeString(source, "Complete data\n",
                 StandardCharsets.UTF_8);
 
         publishNewFile(source, target);
         System.out.println(Files.readString(target, StandardCharsets.UTF_8));
-        System.out.println("Thư mục minh họa: " + workspace);
+        System.out.println("Demo directory: " + workspace);
     }
 
-    // Ví dụ công bố một đường dẫn đích chưa tồn tại.
+    // Example publishing a target path that does not yet exist.
     static void publishNewFile(Path source, Path target) throws IOException {
         Path absoluteTarget = target.toAbsolutePath();
         Path parent = absoluteTarget.getParent();
         if (parent == null) {
-            throw new IllegalArgumentException("Đích phải có thư mục cha");
+            throw new IllegalArgumentException("Target must have a parent directory");
         }
 
         Files.createDirectories(parent);
 
-        // Tệp tạm nằm ngay trong thư mục của đường dẫn đích.
+        // Temp file resides directly in the target path's directory.
         Path staging = Files.createTempFile(parent, ".publishing-", ".tmp");
 
         try {
-            // Staging đã tồn tại, nên copy phải cho phép thay thế.
+            // Staging already exists, so copy must allow replacement.
             Files.copy(source, staging, REPLACE_EXISTING, COPY_ATTRIBUTES);
 
-            // Không chuyển sang move bình thường nếu atomicity bắt buộc.
+            // Do not fall back to regular move if atomicity is required.
             Files.move(staging, absoluteTarget, ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException unsupported) {
             throw new IOException(
-                    "File system không hỗ trợ atomic move tại đích",
+                    "File system does not support atomic move at target",
                     unsupported);
         } finally {
             Files.deleteIfExists(staging);
@@ -262,31 +262,31 @@ public class AtomicPublishDemo {
 }
 ```
 
-Chạy với JDK 27:
+Run with JDK 27:
 
 ```bash
 javac --release 27 AtomicPublishDemo.java
 java AtomicPublishDemo
 ```
 
-Mã minh họa tạo một đường dẫn đích ban đầu chưa tồn tại trong thư mục tạm. Nếu `ATOMIC_MOVE` không khả dụng, chương trình báo lỗi; tệp nguồn vẫn còn và tệp staging được cố gắng xóa. `finally` vẫn có thể phát sinh lỗi dọn dẹp, nên code production cần bảo toàn lỗi gốc và ghi nhận lỗi cleanup thích hợp.
+This demo creates an initially nonexistent target path in a temporary directory. If `ATOMIC_MOVE` is unavailable, the program reports an error; the source file remains intact and an attempt is made to delete the staging file. `finally` can still encounter cleanup errors, so production code should preserve the primary exception and log cleanup failures appropriately.
 
-### Giới hạn của mẫu công bố
+### Limitations of the Publishing Pattern
 
-- Staging nằm **cùng thư mục với đích**, thường giúp hai đường dẫn cùng file store, nhưng **không tự bảo đảm** atomic move luôn được hỗ trợ.
-- Chỉ việc công bố **tên đích** là nguyên tử khi move thành công; quá trình copy trước đó vẫn không nguyên tử. Điều này chấp nhận được khi staging chưa phải đường dẫn được người đọc sử dụng.
-- Với **đích đã tồn tại**, hành vi của `ATOMIC_MOVE` là **phụ thuộc implementation**: có thể thay thế hoặc từ chối. Mẫu này không phải cơ chế *compare-and-swap* hay *create-if-absent* di động giữa mọi hệ thống.
-- Nếu nguồn bị writer khác sửa trong lúc copy, bản sao không nhất thiết là snapshot nhất quán. Cần cơ chế phối hợp, snapshot hoặc kiểm tra riêng.
-- Mẫu trên không bảo đảm dữ liệu đã bền vững sau mất điện. Tính nguyên tử của thao tác file system không thay cho bảo đảm ghi xuống bộ nhớ lâu dài.
-- Nếu nhiều tiến trình cùng công bố một tên, dùng thêm chính sách phối hợp và xử lý xung đột. `if (!Files.exists(target))` trước `move` không loại bỏ race condition.
+- Placing staging **in the same directory as the target** usually keeps both paths on the same file store, yet **does not guarantee** that atomic move is always supported.
+- Only publishing the **target name** is atomic when the move succeeds; the preceding copy step is still non-atomic. This is acceptable as long as readers are not reading the staging path.
+- For an **existing target**, `ATOMIC_MOVE` behavior is **implementation-dependent**: it may replace or reject. This pattern is not a portable *compare-and-swap* or *create-if-absent* mechanism across all systems.
+- If the source is modified by another writer during copying, the copy is not necessarily a consistent snapshot. Dedicated coordination, snapshots, or verification are required.
+- The pattern above does not guarantee data durability after power failure. File system operation atomicity does not substitute for persistent storage synchronization.
+- If multiple processes publish to the same name concurrently, add coordination and conflict-handling policies. Calling `if (!Files.exists(target))` before `move` does not eliminate race conditions.
 
-**Không âm thầm fallback** sang `Files.move` không nguyên tử nếu hợp đồng yêu cầu atomicity. Nếu nghiệp vụ cho phép fallback, hãy ghi nhận điều kiện này, thông báo hoặc log rõ ràng và thiết kế xử lý trạng thái tệp có thể chưa hoàn chỉnh.
+**Do not silently fall back** to a non-atomic `Files.move` if the contract requires atomicity. If business rules allow fallback, document the condition, log/notify clearly, and handle potentially incomplete file states.
 
-## 6. Đọc thuộc tính cơ bản bằng `BasicFileAttributes`
+## 6. Reading Basic Attributes with `BasicFileAttributes`
 
-`Files.readAttributes(path, BasicFileAttributes.class)` đọc một nhóm thuộc tính cơ bản của tệp hoặc thư mục trong một lời gọi. Nếu đường dẫn là symbolic link, mặc định thao tác đi theo link; thêm `NOFOLLOW_LINKS` để đọc metadata của **chính link**.
+`Files.readAttributes(path, BasicFileAttributes.class)` reads a set of basic attributes of a file or directory in a single call. If the path is a symbolic link, the operation follows the link by default; add `NOFOLLOW_LINKS` to read metadata of the **link itself**.
 
-Ví dụ tự chứa, lưu thành `BasicAttributesDemo.java`:
+Self-contained example, saved as `BasicAttributesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -300,7 +300,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public class BasicAttributesDemo {
     public static void main(String[] args) throws IOException {
         Path file = Files.createTempFile("java27-attrs-", ".txt");
-        Files.writeString(file, "Xin chào tệp\n", StandardCharsets.UTF_8);
+        Files.writeString(file, "Hello file\n", StandardCharsets.UTF_8);
 
         BasicFileAttributes attrs = Files.readAttributes(
                 file, BasicFileAttributes.class, NOFOLLOW_LINKS);
@@ -318,23 +318,23 @@ public class BasicAttributesDemo {
 }
 ```
 
-Các phương thức của `BasicFileAttributes`:
+Methods of `BasicFileAttributes`:
 
-| Thuộc tính | Kiểu trả về | Diễn giải |
+| Attribute | Return type | Interpretation |
 |---|---|---|
-| `isRegularFile()` | `boolean` | Có phải regular file hay không |
-| `isDirectory()` | `boolean` | Có phải thư mục hay không |
-| `isSymbolicLink()` | `boolean` | Có phải symbolic link hay không |
-| `isOther()` | `boolean` | Thuộc loại khác các nhóm trên |
-| `size()` | `long` | Kích thước theo byte; với mục không phải regular file, cách tính có thể khác tùy hệ thống |
-| `lastModifiedTime()` | `FileTime` | Dấu thời gian sửa cuối |
-| `lastAccessTime()` | `FileTime` | Dấu thời gian truy cập gần nhất |
-| `creationTime()` | `FileTime` | Dấu thời gian tạo (nếu hệ thống cung cấp) |
-| `fileKey()` | `Object` hoặc `null` | Khóa nhận diện do provider cung cấp, không phải ID ổn định xuyên hệ thống |
+| `isRegularFile()` | `boolean` | Whether it is a regular file |
+| `isDirectory()` | `boolean` | Whether it is a directory |
+| `isSymbolicLink()` | `boolean` | Whether it is a symbolic link |
+| `isOther()` | `boolean` | Something other than the three types above |
+| `size()` | `long` | Size in bytes; for non-regular files, calculation may vary by system |
+| `lastModifiedTime()` | `FileTime` | Last modification timestamp |
+| `lastAccessTime()` | `FileTime` | Most recent access timestamp |
+| `creationTime()` | `FileTime` | Creation timestamp (if provided by the system) |
+| `fileKey()` | `Object` or `null` | Provider-supplied identifier key; not a stable cross-system ID |
 
-Không nên mặc định mọi file system có dấu thời gian tạo hoặc truy cập đáng tin cậy. Khi không hỗ trợ, một số trường có thể mang giá trị mặc định. `fileKey()` cũng có thể là `null`.
+Do not assume every file system provides reliable creation or access timestamps. When unsupported, some fields may carry default values. `fileKey()` can also be `null`.
 
-### API nhanh cho một số thuộc tính
+### Quick APIs for Individual Attributes
 
 ```java
 long bytes = Files.size(file);
@@ -342,11 +342,11 @@ var modified = Files.getLastModifiedTime(file);
 boolean regular = Files.isRegularFile(file);
 ```
 
-Các hàm tiện ích hữu ích khi chỉ cần một vài thông tin. Dù gọi `readAttributes` trong một lần, Java **không bảo đảm** mọi trường đều được đọc nguyên tử đối với hoạt động sửa đổi tệp từ tiến trình khác. Khi gọi nhiều phương thức riêng lẻ, nguy cơ quan sát các thời điểm khác nhau càng rõ.
+These helper methods are handy when you only need a few properties. Even when calling `readAttributes` in a single call, Java **does not guarantee** all fields are read atomically relative to concurrent file modifications by another process. Calling multiple separate methods makes observing inconsistent states even more likely.
 
-## 7. Đọc và thay đổi dấu thời gian của tệp
+## 7. Reading and Modifying File Timestamps
 
-`Files.setLastModifiedTime` cho phép cập nhật metadata `last-modified-time` khi quyền và file system cho phép:
+`Files.setLastModifiedTime` lets you update the `last-modified-time` metadata when permissions and the file system permit:
 
 ```java
 import java.nio.file.Files;
@@ -357,7 +357,7 @@ import java.time.Instant;
 
 Path file = Path.of("data", "report.csv");
 
-// Giả định file có sẵn và được phép chỉnh metadata.
+// Assumes the file exists and metadata modification is permitted.
 FileTime desired = FileTime.from(
         Instant.now().minus(Duration.ofDays(1)));
 Files.setLastModifiedTime(file, desired);
@@ -366,9 +366,9 @@ FileTime actual = Files.getLastModifiedTime(file);
 System.out.println(actual);
 ```
 
-Độ chính xác thời gian phụ thuộc file system; không bắt buộc giá trị đọc lại chính xác đến nano-giây. Khi kiểm thử, hãy tính tới độ phân giải hoặc cách làm tròn được nền tảng hỗ trợ.
+Time precision depends on the file system; the read-back value is not required to match to the nanosecond. In tests, account for the resolution or rounding supported by the platform.
 
-Ngoài API có kiểu `BasicFileAttributes.class`, Java cho phép lấy nhóm thuộc tính bằng chuỗi:
+In addition to the typed `BasicFileAttributes.class` API, Java allows reading a group of attributes by string name:
 
 ```java
 var attrs = Files.readAttributes(
@@ -378,22 +378,22 @@ System.out.println(attrs.get("size"));
 System.out.println(attrs.get("lastModifiedTime"));
 ```
 
-Cú pháp `basic:...` phù hợp khi chọn động các trường. Nếu biết trước cấu trúc dữ liệu, `BasicFileAttributes` thường dễ đọc và an toàn kiểu hơn. Việc thay đổi thời gian sửa file không nhất thiết giữ các metadata khác y nguyên.
+The `basic:...` syntax suits dynamically selecting fields. When the schema is known ahead of time, `BasicFileAttributes` is usually easier to read and more type-safe. Changing a file's modification time does not necessarily leave all other metadata untouched.
 
 
-## 8. Thuộc tính mở rộng: quyền POSIX, DOS và owner
+## 8. Extended Attributes: POSIX, DOS, and Owner
 
-Ngoài `BasicFileAttributes`, Java cung cấp **attribute views** để thao tác với những nhóm metadata được file system hỗ trợ.
+Beyond `BasicFileAttributes`, Java provides **attribute views** for interacting with metadata groups supported by the file system.
 
-| Attribute view | Cung cấp | Mức độ portable |
+| Attribute view | Provides | Portability |
 |---|---|---|
-| `BasicFileAttributeView` | Kích thước, loại tệp, dấu thời gian | Hỗ trợ rộng rãi |
-| `PosixFileAttributeView` | Owner, group, quyền đọc/ghi/thực thi POSIX | Khi file system hỗ trợ POSIX |
-| `DosFileAttributeView` | Các cờ read-only, hidden, system, archive | Tùy nền tảng/provider |
-| `FileOwnerAttributeView` | Chủ sở hữu tệp | Tùy file system |
-| `AclFileAttributeView` | Danh sách kiểm soát truy cập ACL | Không khả dụng trên mọi hệ thống |
+| `BasicFileAttributeView` | Size, file type, timestamps | Widely supported |
+| `PosixFileAttributeView` | Owner, group, POSIX read/write/execute permissions | When file system supports POSIX |
+| `DosFileAttributeView` | Read-only, hidden, system, archive flags | Platform/provider dependent |
+| `FileOwnerAttributeView` | File owner | File system dependent |
+| `AclFileAttributeView` | Access Control Lists (ACL) | Not available on all systems |
 
-Không nên suy từ tên hệ điều hành rằng chắc chắn một attribute view tồn tại. Kiểm tra trực tiếp tại runtime:
+Do not infer from the operating system name that an attribute view definitely exists. Check directly at runtime:
 
 ```java
 import java.io.IOException;
@@ -415,7 +415,7 @@ public class AttributeViewsDemo {
             System.out.println("Permissions: "
                     + PosixFilePermissions.toString(attrs.permissions()));
         } else {
-            System.out.println("Không hỗ trợ POSIX view");
+            System.out.println("POSIX view not supported");
         }
 
         DosFileAttributeView dos = Files.getFileAttributeView(
@@ -425,43 +425,43 @@ public class AttributeViewsDemo {
             System.out.println("Hidden: " + attrs.isHidden());
             System.out.println("Read-only: " + attrs.isReadOnly());
         } else {
-            System.out.println("Không hỗ trợ DOS view");
+            System.out.println("DOS view not supported");
         }
     }
 }
 ```
 
-`Files.getFileAttributeView(...)` có thể trả `null` khi view không được hỗ trợ; ngay cả khi có view, thao tác I/O vẫn có thể thất bại do quyền hoặc hạn chế từ provider. Với đường dẫn là symbolic link, các API này có các lựa chọn theo link hoặc không theo link tùy overload.
+`Files.getFileAttributeView(...)` may return `null` when a view is unsupported; even when a view is present, I/O operations can fail due to permissions or provider restrictions. For symbolic link paths, these APIs offer options to follow or not follow links depending on the overload.
 
-### Thay đổi quyền POSIX
+### Changing POSIX Permissions
 
 ```java
 var view = Files.getFileAttributeView(
         file, PosixFileAttributeView.class);
 
 if (view != null) {
-    // rw------- : owner đọc/ghi, các nhóm khác không được cấp quyền.
+    // rw------- : owner read/write, no permissions granted to other groups.
     view.setPermissions(PosixFilePermissions.fromString("rw-------"));
 }
 ```
 
-Ví dụ chỉ nên chạy với **tệp thử nghiệm có quyền sửa metadata**. Quyền POSIX không tương đương toàn bộ ACL trên mọi file system; thay đổi quyền có thể ảnh hưởng đến cách ứng dụng truy cập tệp. `COPY_ATTRIBUTES` không bảo đảm giữ nguyên toàn bộ permissions, owner và ACL.
+Run this example only on **test files where metadata modification is permitted**. POSIX permissions are not equivalent to full ACLs on every file system; changing permissions can affect how the application accesses the file. `COPY_ATTRIBUTES` does not guarantee preserving all permissions, owners, and ACLs.
 
-## 9. Symbolic links: theo link hay thao tác trên chính link?
+## 9. Symbolic Links: Following vs. Operating on the Link Itself
 
-**Symbolic link** là một mục hệ thống tệp tham chiếu tới một đường dẫn khác. Việc đi theo link có thể thay đổi cả đối tượng được đọc lẫn metadata quan sát được.
+A **symbolic link** is a file system entry that references another path. Following the link can change both the object read and the metadata observed.
 
-Giả sử `alias.txt` là link trỏ tới `real.txt`:
+Suppose `alias.txt` is a link pointing to `real.txt`:
 
-| Thao tác | Hành vi điển hình |
+| Operation | Typical behavior |
 |---|---|
-| `Files.copy(alias, dst)` | Mặc định theo link, sao chép nội dung của đối tượng cuối |
-| `Files.copy(alias, dst, NOFOLLOW_LINKS)` | Sao chép **chính link** nếu hỗ trợ |
-| `Files.move(alias, dst)` | Di chuyển/đổi tên link, không di chuyển đối tượng được tham chiếu |
-| `Files.readAttributes(alias, BasicFileAttributes.class)` | Đọc thuộc tính đối tượng cuối |
-| `Files.readAttributes(alias, BasicFileAttributes.class, NOFOLLOW_LINKS)` | Đọc thuộc tính của link |
+| `Files.copy(alias, dst)` | Follows the link by default, copying the final target's contents |
+| `Files.copy(alias, dst, NOFOLLOW_LINKS)` | Copies **the link itself** if supported |
+| `Files.move(alias, dst)` | Moves/renames the link without moving the referenced target |
+| `Files.readAttributes(alias, BasicFileAttributes.class)` | Reads attributes of the final target |
+| `Files.readAttributes(alias, BasicFileAttributes.class, NOFOLLOW_LINKS)` | Reads attributes of the link itself |
 
-Ví dụ kiểm tra một đường dẫn liên kết có sẵn:
+Example inspecting an existing link path:
 
 ```java
 import java.nio.file.Files;
@@ -476,20 +476,20 @@ BasicFileAttributes attrs = Files.readAttributes(
         link, BasicFileAttributes.class, NOFOLLOW_LINKS);
 
 if (attrs.isSymbolicLink()) {
-    System.out.println("Đây là một symbolic link");
-    System.out.println("Trỏ đến: " + Files.readSymbolicLink(link));
+    System.out.println("This is a symbolic link");
+    System.out.println("Points to: " + Files.readSymbolicLink(link));
 }
 ```
 
-Việc tạo symbolic link không phải lúc nào cũng được hệ thống cho phép. Nếu sao chép nguyên một **relative symlink** sang thư mục khác, đường dẫn đích mà nó tham chiếu có thể đổi ý nghĩa do vị trí mới khác trước. Đối với backup, cần lựa chọn có chủ đích giữa giữ link và theo link.
+Creating symbolic links is not always permitted by the system. If you copy a **relative symlink** as-is to another directory, the target path it references may change meaning because its new location differs from the old one. For backups, choose deliberately between preserving links and dereferencing (following) links.
 
-Khi xử lý đường dẫn do người dùng cung cấp, hãy lưu ý nguy cơ truy cập ra ngoài thư mục dự kiến qua symbolic link. `NOFOLLOW_LINKS` giảm một loại rủi ro ở mục cuối của đường dẫn, nhưng không tự giải quyết mọi race hoặc việc đi qua link ở các thành phần đường dẫn trung gian.
+When handling user-supplied paths, watch out for escaping outside the intended directory via symbolic links. `NOFOLLOW_LINKS` mitigates one class of risk on the final path component, but does not by itself eliminate all race conditions or traversal through symlinks in intermediate path components.
 
-## 10. Sao chép cả cây thư mục bằng `Files.walkFileTree`
+## 10. Copying an Entire Directory Tree with `Files.walkFileTree`
 
-`Files.copy(directory, target)` chỉ tạo một thư mục đích rỗng; **không copy đệ quy các mục con**. Để sao chép cả cây, dùng `Files.walkFileTree` và một `SimpleFileVisitor`.
+`Files.copy(directory, target)` only creates an empty destination directory; **it does not copy child entries recursively**. To copy a whole tree, use `Files.walkFileTree` and a `SimpleFileVisitor`.
 
-Ví dụ sau tạo cây mẫu trong thư mục tạm, duyệt **không theo symbolic links** và sao chép từng mục:
+The following example creates a sample tree in a temporary directory, traverses **without following symbolic links**, and copies each entry:
 
 ```java
 import java.io.IOException;
@@ -507,7 +507,7 @@ public class CopyTreeDemo {
     public static void main(String[] args) throws IOException {
         Path work = Files.createTempDirectory("java27-tree-");
         Path source = Files.createDirectory(work.resolve("source"));
-        Files.writeString(source.resolve("note.txt"), "Ví dụ cây thư mục");
+        Files.writeString(source.resolve("note.txt"), "Directory tree example");
         Path target = work.resolve("backup");
 
         copyTree(source, target);
@@ -517,7 +517,7 @@ public class CopyTreeDemo {
     static void copyTree(Path sourceRoot, Path targetRoot)
             throws IOException {
         if (!Files.isDirectory(sourceRoot, NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException("Nguồn phải là thư mục");
+            throw new IllegalArgumentException("Source must be a directory");
         }
         if (Files.exists(targetRoot, NOFOLLOW_LINKS)) {
             throw new FileAlreadyExistsException(targetRoot.toString());
@@ -545,88 +545,88 @@ public class CopyTreeDemo {
 }
 ```
 
-Những giới hạn của ví dụ:
+Limitations of this example:
 
-- Đường dẫn **đích phải nằm ngoài cây nguồn** để tránh sao chép chồng lên chính mình; ứng dụng thực tế cần xác minh vị trí và chính sách đường dẫn.
-- Kiểm tra `Files.exists` giúp báo lỗi sớm nhưng **không loại bỏ race**. Đích có thể xuất hiện ngay sau đó do một tiến trình khác.
-- Khi copy link với `NOFOLLOW_LINKS`, việc tạo lại link hoặc sao chép metadata của link có thể không được provider hỗ trợ.
-- Ví dụ sao chép thuộc tính **tệp** bằng `COPY_ATTRIBUTES`. Nếu cần giữ cả thời gian sửa đổi của **thư mục**, có thể cần cập nhật trong `postVisitDirectory` sau khi tạo các mục con.
-- Quá trình duyệt/copy toàn bộ cây **không nguyên tử**. Nếu lỗi giữa chừng, có thể còn một phần cây đích; hệ thống backup cần kế hoạch xác minh, phục hồi và dọn dẹp.
+- The **target path must lie outside the source tree** to avoid recursively copying onto itself; production applications must verify locations and path policies.
+- Checking `Files.exists` provides early error reporting but **does not eliminate race conditions**. The target may appear immediately afterward from another process.
+- When copying links with `NOFOLLOW_LINKS`, recreating the link or copying link metadata might not be supported by the provider.
+- The example copies **file** attributes with `COPY_ATTRIBUTES`. If you also need to preserve modification times on **directories**, you may need to update them in `postVisitDirectory` after creating child entries.
+- Traversing/copying the entire tree is **not atomic**. If an error occurs midway, a partial target tree may remain; backup systems need verification, recovery, and cleanup plans.
 
-## 11. Bắt lỗi theo ngữ nghĩa, không dựa vào trạng thái giả định
+## 11. Catching Errors Semantically Instead of Relying on Assumed State
 
-Các exception cần biết:
+Exceptions to know:
 
-| Exception | Tình huống thường gặp |
+| Exception | Common situation |
 |---|---|
-| `NoSuchFileException` | Nguồn hoặc đường dẫn cần thiết không còn tồn tại |
-| `FileAlreadyExistsException` | Đích đã có và không được phép thay thế |
-| `DirectoryNotEmptyException` | Cố thay/xóa một thư mục không rỗng |
-| `AccessDeniedException` | Không được phép thực hiện thao tác |
-| `AtomicMoveNotSupportedException` | Không thể bảo đảm di chuyển nguyên tử |
-| `IOException` | Các lỗi I/O hoặc file system khác |
-| `UnsupportedOperationException` | Tùy chọn hoặc attribute view không được hỗ trợ |
+| `NoSuchFileException` | Source or required path no longer exists |
+| `FileAlreadyExistsException` | Target already exists and replacement is not permitted |
+| `DirectoryNotEmptyException` | Attempted to replace/delete a non-empty directory |
+| `AccessDeniedException` | Operation not permitted |
+| `AtomicMoveNotSupportedException` | Atomic move cannot be guaranteed |
+| `IOException` | Other I/O or file system errors |
+| `UnsupportedOperationException` | Unsupported option or attribute view |
 
-Những exception chuyên biệt được liệt kê chủ yếu là subtype của `IOException`, ngoại trừ `UnsupportedOperationException`. Nhà cung cấp file system có thể chọn cách báo lỗi cụ thể khác nhau; không phải mọi lỗi sẽ luôn có cùng subclass.
+Most of the specific exceptions listed are subtypes of `IOException`, except `UnsupportedOperationException`. File system providers may choose different specific exceptions; not every failure will always produce the exact same subclass.
 
-Ví dụ xử lý xung đột:
+Conflict handling example:
 
 ```java
 try {
     Files.copy(source, target);
 } catch (java.nio.file.FileAlreadyExistsException conflict) {
-    System.err.println("Đường dẫn đích đã tồn tại: "
+    System.err.println("Target path already exists: "
             + conflict.getFile());
 }
 ```
 
-Đừng viết `if (!Files.exists(target)) Files.copy(source, target)` rồi tin rằng không còn xung đột. Kiểm tra và tạo tệp là hai thao tác khác nhau; giữa chúng có thể có tiến trình khác tạo đích.
+Do not write `if (!Files.exists(target)) Files.copy(source, target)` and trust that no conflict can occur. Checking and creating a file are two separate operations; another process can create the target in between.
 
-Với lỗi **copy** hoặc **non-atomic move**, cần kiểm tra lại nguồn/đích, do chúng có thể không ở trạng thái bạn dự đoán. Trong ứng dụng quan trọng, đừng xóa bản gốc chỉ vì một thao tác copy đã bắt đầu; hãy chỉ công nhận bản sao sau khi kiểm tra thành công theo hợp đồng.
+On **copy** or **non-atomic move** failures, re-check both source and target, as they may not be in the state you assumed. In critical applications, never delete the original just because a copy started; only acknowledge the copy after verifying success according to contract.
 
 
-## 12. Những ranh giới tính đúng đắn cần hiểu trước khi triển khai
+## 12. Correctness Boundaries to Understand Before Implementation
 
-### Atomic move không giải quyết việc đọc nguồn đang thay đổi
+### Atomic Move Does Not Solve Reading a Changing Source
 
-Giả sử `source.csv` đang được một tiến trình khác nối thêm dữ liệu. Một tiến trình backup dùng `Files.copy(source, staging)`, rồi công bố staging qua `ATOMIC_MOVE`. Mặc dù **tên tệp đích** được công bố nguyên tử, **nội dung staging** vẫn có thể phản ánh những thay đổi xen kẽ trong thời gian copy.
+Suppose `source.csv` is actively having data appended by another process. A backup process calls `Files.copy(source, staging)` and then publishes `staging` via `ATOMIC_MOVE`. Even though the **target file name** is published atomically, the **staging contents** may still reflect interleaved changes made during the copy.
 
-Nếu yêu cầu bản sao nhất quán, có thể cần nguồn được đóng băng trong lúc sao chép, snapshot do file system cung cấp, phiên bản immutable hoặc giao thức writer/reader riêng. `ATOMIC_MOVE` không thay thế các cơ chế này.
+If a consistent copy is required, you may need a frozen source during copying, file-system-provided snapshots, immutable versions, or a dedicated writer/reader protocol. `ATOMIC_MOVE` does not replace these mechanisms.
 
-### Atomic move không phải phép ghi đè có điều kiện
+### Atomic Move Is Not a Conditional Overwrite
 
-Với `ATOMIC_MOVE`, Java **bỏ qua mọi option khác**, và trạng thái đích đã tồn tại là phụ thuộc implementation. Do đó không được hiểu:
+With `ATOMIC_MOVE`, Java **ignores all other options**, and behavior when the target already exists is implementation-dependent. Therefore, never interpret:
 
 ```java
 Files.move(temp, target, ATOMIC_MOVE, REPLACE_EXISTING);
 ```
 
-là “luôn thay thế đích một cách nguyên tử trên mọi hệ điều hành”. Nếu cần tính di động và kiểm soát chính xác việc thay thế khi có nhiều writer, phải định nghĩa chiến lược xung đột và phối hợp phù hợp, kiểm thử trên provider đích và không dựa vào hành vi không được đặc tả bảo đảm.
+as "always atomically replace the target across all operating systems." If you need portability and exact control over replacement with multiple writers, define an appropriate conflict and coordination strategy, test on target providers, and do not rely on behavior not guaranteed by the specification.
 
-### Copy và metadata không tạo snapshot giao dịch
+### Copy and Metadata Do Not Create a Transactional Snapshot
 
-`COPY_ATTRIBUTES` cố gắng bảo tồn metadata, nhưng không bảo đảm mọi trường. Việc đọc `BasicFileAttributes` không tự khóa tệp, và `Files.exists` có thể trả `false` vì không xác định được trạng thái chứ không đơn giản là “chắc chắn tệp không tồn tại”. Ngay cả khi một phép kiểm tra thành công, trạng thái file system có thể thay đổi trước thao tác kế tiếp.
+`COPY_ATTRIBUTES` tries to preserve metadata, but does not guarantee all fields. Reading `BasicFileAttributes` does not lock the file, and `Files.exists` can return `false` because status cannot be determined rather than simply "the file definitely does not exist." Even when a check succeeds, file system state can change before the next operation.
 
-Một ví dụ nguy hiểm khác là copy tệp bằng tên từ thư mục không tin cậy; tệp có thể bị đổi thành symbolic link giữa các bước kiểm tra và mở. Đối với mã cần mức bảo mật cao, nên cân nhắc cơ chế truy cập gắn với directory handle, chẳng hạn `SecureDirectoryStream` **nếu provider hỗ trợ**, hoặc thiết kế cách ly file system và quyền truy cập ở cấp hệ điều hành. Chỉ chuẩn hóa chuỗi đường dẫn không giải quyết hết các race này.
+Another dangerous case is copying files by name from an untrusted directory; a file could be swapped for a symbolic link between checks and opening. For high-security code, consider directory-handle-relative access mechanisms such as `SecureDirectoryStream` **if supported by the provider**, or design file system isolation and OS-level access permissions. Path-string normalization alone does not eliminate these races.
 
-## 13. Chọn chiến lược theo yêu cầu nghiệp vụ
+## 13. Choosing a Strategy Based on Business Requirements
 
-| Yêu cầu | Chiến lược thường phù hợp | Giới hạn cần kiểm tra |
+| Requirement | Commonly suitable strategy | Limitations to verify |
 |---|---|---|
-| Tạo bản sao mới, không muốn ghi đè | `Files.copy(source, target)` không có `REPLACE_EXISTING` | Copy không nguyên tử; có thể cần dọn bản sao chưa hoàn chỉnh nếu lỗi |
-| Ghi đè một bản sao đã có | `Files.copy(..., REPLACE_EXISTING)` | Reader có thể nhìn thấy đích đang bị thay thế/ghi dở |
-| Giữ metadata tương thích | `Files.copy(..., COPY_ATTRIBUTES)` | Thuộc tính được sao chép phụ thuộc file system |
-| Đổi tên một tệp | `Files.move(source, target)` | Không mặc định nguyên tử; đích tồn tại có thể khiến lỗi |
-| Công bố file đã tạo hoàn chỉnh | Copy/ghi vào staging, rồi `Files.move(staging, target, ATOMIC_MOVE)` | Cần hỗ trợ atomic move, có chính sách khi đích tồn tại |
-| Sao chép cả thư mục | `Files.walkFileTree` + xử lý từng mục | Không phải một giao dịch nguyên tử, cần kiểm soát symlink và lỗi |
-| Đọc loại/kích thước/dấu thời gian | `Files.readAttributes(..., BasicFileAttributes.class)` | Một số trường phụ thuộc nền tảng; không bảo đảm snapshot |
-| Lấy quyền truy cập | Attribute views POSIX/DOS/ACL | Kiểm tra hỗ trợ, tránh giả định cơ chế quyền đồng nhất |
+| Create a new copy without overwriting | `Files.copy(source, target)` without `REPLACE_EXISTING` | Copy is non-atomic; may need to clean incomplete copy on failure |
+| Overwrite an existing copy | `Files.copy(..., REPLACE_EXISTING)` | Readers may observe the target being replaced/partially written |
+| Preserve compatible metadata | `Files.copy(..., COPY_ATTRIBUTES)` | Copied attributes depend on the file system |
+| Rename a file | `Files.move(source, target)` | Not atomic by default; existing target can cause failure |
+| Publish a fully written file | Copy/write to staging, then `Files.move(staging, target, ATOMIC_MOVE)` | Requires atomic move support and a policy for existing targets |
+| Copy an entire directory | `Files.walkFileTree` + per-entry handling | Not an atomic transaction; must control symlinks and errors |
+| Read file type/size/timestamps | `Files.readAttributes(..., BasicFileAttributes.class)` | Some fields are platform-dependent; no snapshot guarantee |
+| Retrieve access permissions | POSIX/DOS/ACL attribute views | Check support; avoid assuming uniform permission models |
 
-Một quy trình sao lưu/triển khai thực tế có thể kết hợp **cơ chế backup của file system**, snapshot nguồn, staging, checksum, retry và chính sách retention. Không nên dùng riêng một cờ `ATOMIC_MOVE` để mô tả toàn bộ hệ thống là “backup an toàn tuyệt đối”.
+A real backup/deployment pipeline may combine **file system backup mechanisms**, source snapshots, staging, checksums, retries, and retention policies. Do not use the `ATOMIC_MOVE` flag alone to describe an entire system as an "absolutely safe backup."
 
-## 14. Kiểm thử với thư mục tạm, không làm hỏng dữ liệu thật
+## 14. Testing with Temporary Directories Without Corrupting Real Data
 
-Thư mục tạm giúp giảm rủi ro khi kiểm tra copy/move:
+Temporary directories reduce risk when testing copy/move behavior:
 
 ```java
 Path workspace = Files.createTempDirectory("nio-test-");
@@ -637,64 +637,64 @@ Files.writeString(source, "A");
 Files.copy(source, target);
 
 if (Files.mismatch(source, target) != -1L) {
-    throw new AssertionError("Bản sao khác nguồn");
+    throw new AssertionError("Copy differs from source");
 }
 ```
 
-Đoạn trên kiểm tra các byte ở một thời điểm, **không** là một chứng minh mật mã hoặc snapshot nếu file còn bị sửa đồng thời. Có thể bổ sung hash theo yêu cầu integrity. Việc không xóa `workspace` trong ví dụ là để dễ xem kết quả; hệ thống kiểm thử tự động nên dọn thư mục tạm sau khi kết thúc và xử lý lỗi cleanup phù hợp.
+This snippet checks bytes at one point in time; it is **not** a cryptographic proof or snapshot if the file can be modified concurrently. You can add hashes according to integrity requirements. Not deleting `workspace` in the example makes inspecting results easier; automated test suites should clean up temporary directories afterward and handle cleanup errors properly.
 
-### Ma trận kiểm thử khuyến nghị
+### Recommended Test Matrix
 
-| Tình huống | Kết quả/quan sát cần kiểm tra |
+| Scenario | Result / observation to verify |
 |---|---|
-| Copy tệp nhỏ vào tên mới | Tệp nguồn còn, nội dung đích đúng |
-| Copy vào tên đã tồn tại, không `REPLACE_EXISTING` | Thao tác thất bại theo hợp đồng |
-| Copy với `REPLACE_EXISTING` | Đích phản ánh nội dung mới nếu thao tác thành công |
-| Copy với `COPY_ATTRIBUTES` | Kiểm tra những thuộc tính thực sự được file system hỗ trợ; không đòi mọi trường trùng tuyệt đối |
-| Copy một thư mục bằng một lệnh `Files.copy` | Đích chỉ là thư mục rỗng, không có file con |
-| Move cùng thư mục đến tên mới | Nếu thành công, mục nguồn chuyển sang đích |
-| Atomic move trong cùng thư mục | Thành công khi file system hỗ trợ; nếu không, báo `AtomicMoveNotSupportedException` |
-| Atomic move qua file store khác | Không giả định hỗ trợ; kiểm tra nhánh lỗi |
-| Đọc link có/không `NOFOLLOW_LINKS` | Phân biệt thuộc tính link với thuộc tính đối tượng đích, khi môi trường hỗ trợ link |
-| Đọc POSIX/DOS view | Có nhánh xử lý khi view không được hỗ trợ |
-| Lỗi I/O giữa quá trình copy | Kiểm tra/dọn đích có thể chưa hoàn chỉnh, không tự xóa nguồn |
+| Copy small file to a new name | Source remains, target content matches |
+| Copy to an existing name without `REPLACE_EXISTING` | Operation fails per contract |
+| Copy with `REPLACE_EXISTING` | Target reflects new content if operation succeeds |
+| Copy with `COPY_ATTRIBUTES` | Check attributes actually supported by the file system; do not require every field to match identically |
+| Copy a directory with a single `Files.copy` call | Target is only an empty directory without child files |
+| Move within the same directory to a new name | On success, source entry moves to target |
+| Atomic move within the same directory | Succeeds when supported by the file system; otherwise throws `AtomicMoveNotSupportedException` |
+| Atomic move across different file stores | Do not assume support; test the error branch |
+| Read link with/without `NOFOLLOW_LINKS` | Distinguish link attributes from target attributes when the environment supports links |
+| Read POSIX/DOS view | Have a fallback branch when the view is unsupported |
+| I/O error mid-copy | Check/clean potentially incomplete target; never auto-delete source |
 
-Đừng viết test giả định **mọi** hệ thống đều hỗ trợ symlink, permission POSIX hoặc atomic rename. Có thể chia test thành phần portable bắt buộc và phần tích hợp phụ thuộc nền tảng, với điều kiện bỏ qua rõ ràng.
+Do not write tests assuming **every** system supports symlinks, POSIX permissions, or atomic renames. Split tests into mandatory portable tests and platform-dependent integration tests with explicit skip conditions.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. **Sao chép có kiểm soát:** Viết hàm nhận `source`, `target` và tham số `overwrite`; gọi `Files.copy` với hoặc không có `REPLACE_EXISTING`. Thử cả đích chưa tồn tại và đã có.
-2. **So sánh metadata:** Copy một tệp với `COPY_ATTRIBUTES`, đọc `BasicFileAttributes` của nguồn/đích và nêu thuộc tính nào có thể không trùng. Giải thích vì sao timestamp không nên so sánh chính xác tới nano-giây.
-3. **Công bố bản sao:** Áp dụng `createTempFile` → `Files.copy` → `ATOMIC_MOVE` cho một tệp báo cáo. Không fallback khi không hỗ trợ; dọn staging khi lỗi. Thử với tên đích mới.
-4. **Symbolic links:** Trong môi trường hỗ trợ link, tạo một link tương đối, thử copy mặc định và `NOFOLLOW_LINKS`, rồi so sánh `isSymbolicLink` của các bản sao.
-5. **Quyền POSIX:** Nếu provider có `PosixFileAttributeView`, đọc owner/group/permissions; thử cập nhật quyền trên **tệp tạm** và đọc lại. Nếu không hỗ trợ, hiển thị thông báo thay vì làm hỏng ứng dụng.
-6. **Copy cây thư mục:** Mở rộng `CopyTreeDemo` để xử lý `postVisitDirectory` và ghi nhận lỗi từng mục. Đặt target ngoài cây source. Giải thích vì sao kết quả không phải bản sao nguyên tử toàn cây.
-7. **Phân tích tính đúng đắn:** Giả sử hai tiến trình cùng xuất `report.csv`; giải thích vì sao `Files.exists` trước `Files.move` không đủ và thiết kế chính sách xử lý xung đột.
-8. **Độ bền sau crash:** Phân biệt phát hành nguyên tử theo đường dẫn với bảo đảm dữ liệu đã thực sự được đồng bộ xuống thiết bị lưu trữ. Nêu trách nhiệm còn lại ngoài `ATOMIC_MOVE`.
+1. **Controlled copy:** Write a method taking `source`, `target`, and an `overwrite` flag; call `Files.copy` with or without `REPLACE_EXISTING`. Test both nonexistent and existing targets.
+2. **Metadata comparison:** Copy a file with `COPY_ATTRIBUTES`, read `BasicFileAttributes` of source and target, and list which attributes might not match. Explain why timestamps should not be compared to nanosecond precision.
+3. **Publishing a copy:** Apply `createTempFile` → `Files.copy` → `ATOMIC_MOVE` for a report file. Do not fall back when unsupported; clean up staging on failure. Test with a new target name.
+4. **Symbolic links:** In an environment supporting links, create a relative link, try copying with default options and with `NOFOLLOW_LINKS`, and compare `isSymbolicLink` on the copies.
+5. **POSIX permissions:** If the provider has `PosixFileAttributeView`, read owner/group/permissions; try updating permissions on a **temporary file** and reading them back. If unsupported, display a message instead of crashing the application.
+6. **Directory tree copy:** Extend `CopyTreeDemo` to handle `postVisitDirectory` and record per-entry errors. Place the target outside the source tree. Explain why the result is not a tree-wide atomic copy.
+7. **Correctness analysis:** Suppose two processes both export `report.csv`; explain why checking `Files.exists` before `Files.move` is insufficient and design a conflict-handling policy.
+8. **Crash durability:** Distinguish path-level atomic publishing from ensuring data is actually synchronized down to the storage device. State the remaining responsibilities beyond `ATOMIC_MOVE`.
 
-## 16. Checklist khi review mã File I/O
+## 16. Code Review Checklist for File I/O
 
-- [ ] Nguồn/đích có được giới hạn trong vị trí được phép không?
-- [ ] Có chính sách **không ghi đè / cho phép ghi đè** tường minh không?
-- [ ] Đã phân biệt copy không nguyên tử và move có tùy chọn nguyên tử chưa?
-- [ ] Nếu cần atomicity, có xử lý `AtomicMoveNotSupportedException` và **không tự fallback** không?
-- [ ] Đích đã tồn tại có được xử lý theo hợp đồng, không dựa vào hành vi provider chưa được bảo đảm không?
-- [ ] Staging nằm gần đích và được dọn khi lỗi không?
-- [ ] Đã xác định copy dữ liệu có cần snapshot nhất quán của nguồn không?
-- [ ] Metadata nào thật sự cần giữ, và có kiểm tra attribute view được hỗ trợ không?
-- [ ] Có xử lý symbolic link đúng ý định bằng `NOFOLLOW_LINKS` khi cần không?
-- [ ] Có phân biệt sao chép tệp với copy đệ quy thư mục không?
-- [ ] Có dọn bản sao chưa hoàn chỉnh và ghi nhận lỗi I/O chính xác không?
-- [ ] Đã kiểm thử trên file store/provider và quyền truy cập gần môi trường chạy thực chưa?
+- [ ] Are source and target restricted to allowed locations?
+- [ ] Is there an explicit **no-overwrite / allow-overwrite** policy?
+- [ ] Are non-atomic copy and move with optional atomicity properly distinguished?
+- [ ] If atomicity is required, is `AtomicMoveNotSupportedException` handled **without automatic fallback**?
+- [ ] Are existing targets handled according to contract rather than relying on unguaranteed provider behavior?
+- [ ] Is staging placed near the target and cleaned up on error?
+- [ ] Have you determined whether copying data requires a consistent snapshot of the source?
+- [ ] Which metadata truly needs to be preserved, and are supported attribute views checked?
+- [ ] Are symbolic links handled as intended using `NOFOLLOW_LINKS` when needed?
+- [ ] Is copying a file distinguished from recursively copying a directory?
+- [ ] Are incomplete copies cleaned up and I/O errors logged accurately?
+- [ ] Has the code been tested on file stores, providers, and permissions close to the real runtime environment?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Java SE 27 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): `copy`, `move`, `walkFileTree`, đọc/ghi metadata và giới hạn nguyên tử.
+- [Java SE 27 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): `copy`, `move`, `walkFileTree`, reading/writing metadata, and atomicity limits.
 - [Java SE 27 — `StandardCopyOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardCopyOption.html): `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `ATOMIC_MOVE`.
 - [Java SE 27 — `LinkOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [Java SE 27 — `BasicFileAttributes`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): size, loại tệp, dấu thời gian, file key.
-- [Java SE 27 — `PosixFileAttributeView`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner, group và permissions khi provider hỗ trợ POSIX.
-- [Java SE 27 — `DosFileAttributeView`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/DosFileAttributeView.html): các cờ thuộc tính DOS khi có.
-- [Java SE 27 — `SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác an toàn hơn khi phải xử lý đường dẫn có nguy cơ bị thay đổi qua symbolic link, nếu provider hỗ trợ.
+- [Java SE 27 — `BasicFileAttributes`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): size, file type, timestamps, file key.
+- [Java SE 27 — `PosixFileAttributeView`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner, group, and permissions when the provider supports POSIX.
+- [Java SE 27 — `DosFileAttributeView`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/DosFileAttributeView.html): DOS attribute flags when available.
+- [Java SE 27 — `SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): safer operations when handling paths at risk of changing via symbolic links, if supported by the provider.
 
-**Kết luận:** Với Java 27, `Files.copy` là công cụ sao chép tệp, nhưng **không nguyên tử**; `Files.move(..., ATOMIC_MOVE)` có thể công bố một bản đã hoàn chỉnh một cách nguyên tử khi file system hỗ trợ, nhưng **không tự bảo đảm ghi đè đồng nhất, snapshot nguồn hay độ bền khi mất điện**. Đọc metadata qua `BasicFileAttributes` và các attribute views phù hợp giúp xử lý kích thước, thời gian, permission và symbolic links có chủ đích. Thiết kế tốt là xác định rõ yêu cầu nguyên tử, chính sách lỗi và những bảo đảm thực sự mà file system cung cấp.
+**Conclusion:** In Java 27, `Files.copy` is the tool for copying files, though it is **not atomic**; `Files.move(..., ATOMIC_MOVE)` can publish a finished file atomically when supported by the file system, yet it **does not guarantee uniform overwriting, source snapshots, or power-loss durability**. Reading metadata via `BasicFileAttributes` and appropriate attribute views lets you handle sizes, timestamps, permissions, and symbolic links deliberately. Good design explicitly identifies atomicity requirements, error policies, and the actual guarantees provided by the file system.

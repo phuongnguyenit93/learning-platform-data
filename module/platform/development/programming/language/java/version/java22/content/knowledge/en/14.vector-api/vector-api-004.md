@@ -1,31 +1,31 @@
-# VectorSpecies, số lane và lựa chọn species phù hợp với nền tảng
+# VectorSpecies, Lane Count, and Choosing a Platform-Appropriate Species
 
-## 1. Vì sao không nên mặc định một vector luôn có 8 phần tử?
+## 1. Why Should You Not Assume a Vector Always Has 8 Elements?
 
-Khi cộng hai mảng `float`, một phép toán vector có thể xử lý nhiều phần tử ở cùng vị trí tương ứng. Nhưng số phần tử được xử lý trong một vector không cố định cho mọi máy và mọi kiểu dữ liệu. Vector 256 bit chứa 8 giá trị `float`, trong khi cùng độ rộng đó chỉ chứa 4 giá trị `double`.
+When adding two `float` arrays, a vector operation can process multiple elements at corresponding positions. However, the number of elements processed in one vector is not fixed across all machines and data types. A 256-bit vector holds 8 `float` values, whereas the same width holds only 4 `double` values.
 
-`VectorSpecies` mô tả định dạng của vector mà thuật toán sẽ dùng. Từ species, chương trình biết kiểu phần tử, độ rộng toàn vector, số lane và cách chia một mảng thành các khối xử lý phù hợp.
+`VectorSpecies` describes the vector format an algorithm will use. From a species, the program knows the element type, total vector width, lane count, and how to split an array into suitable processing chunks.
 
-Bài học thuộc module Java 22 và tập trung vào những khái niệm vẫn còn áp dụng: chọn species theo nền tảng, lấy số lane qua API và viết vòng lặp không phụ thuộc một độ rộng hardcode. Các thành phần cốt lõi được trình bày có trong [API Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) và tiếp tục được sử dụng trong [API Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+This lesson belongs to the Java 22 module and focuses on concepts that still apply: choosing a platform-appropriate species, querying lane count via the API, and writing loops that do not rely on a hardcoded width. The core components covered exist in the [Java 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) and continue to be used in the [Java 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-**Mốc đối chiếu hiện đại: JDK 27, ngày 25/11/2026.** Vector API vẫn thuộc module incubator `jdk.incubator.vector`. Incubator là trạng thái phát triển của API, khác với preview. Các ví dụ chỉ dùng Vector API trong bài cần thêm module lúc biên dịch và chạy; không cần `--enable-preview` chỉ để dùng các phép toán này. Tên package và hợp đồng của API cần được đối chiếu lại khi đổi JDK vì đây chưa phải API Java SE ổn định. Xem [module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
+**Modern reference baseline: JDK 27, November 25, 2026.** The Vector API still resides in the incubator module `jdk.incubator.vector`. Incubator is an API evolution status, distinct from preview. Examples in this lesson that only use the Vector API require adding the module at compile time and runtime; `--enable-preview` is not needed merely to use these operations. Package names and API contracts should be re-checked when switching JDKs because this is not yet a finalized Java SE API. See [module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
 
-## 2. Species được tạo từ kiểu phần tử và shape
+## 2. Species Is Formed from Element Type and Shape
 
-### 2.1. Ba khái niệm cần tách biệt
+### 2.1. Three Concepts to Keep Distinct
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Kiểu phần tử | Kiểu primitive của một giá trị trong vector | `float`, `double`, `int` |
-| Shape | Độ rộng tổng thể của vector | `VectorShape.S_256_BIT` |
-| Species | Tổ hợp kiểu phần tử và shape | `float` với shape 256 bit |
+| Element type | Primitive type of one value in a vector | `float`, `double`, `int` |
+| Shape | Total width of the vector | `VectorShape.S_256_BIT` |
+| Species | Combination of element type and shape | `float` with 256-bit shape |
 
-Một **lane** là một vị trí chứa một phần tử trong vector. Chỉ số lane bắt đầu từ 0 và kết thúc ở `species.length() - 1`.
+A **lane** is a slot holding one element in a vector. Lane indices start at 0 and end at `species.length() - 1`.
 
-Ví dụ, một vector `float` 256 bit có thể được hình dung như sau:
+For example, a 256-bit `float` vector can be visualized as:
 
 ```text
-Toàn vector: 256 bit = 32 byte
+Full vector: 256 bits = 32 bytes
 
 lane       0        1        2        3        4        5        6        7
        ┌────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┐
@@ -33,45 +33,45 @@ float  │ 32 bit │ 32 bit │ 32 bit │ 32 bit │ 32 bit │ 32 bit │ 32 
        └────────┴────────┴────────┴────────┴────────┴────────┴────────┴────────┘
 ```
 
-Lane là vị trí dữ liệu của mô hình SIMD. Nó không phải một Java thread, một CPU core hay một tác vụ được tạo qua executor.
+A lane is a data slot in the SIMD model. It is not a Java thread, a CPU core, or a task submitted through an executor.
 
-### 2.2. Công thức tính số lane
+### 2.2. Formula for Computing Lane Count
 
-Với species đã chọn:
+For a chosen species:
 
 ```text
-số lane = số bit toàn vector / số bit của một phần tử
+lane count = total vector bits / bits per element
 ```
 
-Trong API, quan hệ tương ứng là:
+In the API, the corresponding relationship is:
 
 ```text
 species.length() = species.vectorBitSize() / species.elementSize()
 ```
 
-| Độ rộng vector | Số byte toàn vector | Lane `byte` (8 bit) | Lane `short` (16 bit) | Lane `int` hoặc `float` (32 bit) | Lane `long` hoặc `double` (64 bit) |
+| Vector width | Total vector bytes | `byte` lanes (8-bit) | `short` lanes (16-bit) | `int` or `float` lanes (32-bit) | `long` or `double` lanes (64-bit) |
 | --- | --- | --- | --- | --- | --- |
-| 64 bit | 8 | 8 | 4 | 2 | 1 |
-| 128 bit | 16 | 16 | 8 | 4 | 2 |
-| 256 bit | 32 | 32 | 16 | 8 | 4 |
-| 512 bit | 64 | 64 | 32 | 16 | 8 |
+| 64 bits | 8 | 8 | 4 | 2 | 1 |
+| 128 bits | 16 | 16 | 8 | 4 | 2 |
+| 256 bits | 32 | 32 | 16 | 8 | 4 |
+| 512 bits | 64 | 64 | 32 | 16 | 8 |
 
-Bảng thể hiện số học của các định dạng, không khẳng định mọi tổ hợp đều được phần cứng của máy bạn tăng tốc.
+This table shows the arithmetic of the formats; it does not assert that every combination is hardware-accelerated on your machine.
 
-Không nên tự tính số lane tại mọi điểm sử dụng. Hãy lấy `species.length()` để mã làm việc với đúng species đang chọn. Cách này cũng tránh lỗi nhầm bit với byte.
+Do not compute the lane count manually at every usage site. Call `species.length()` so code works with the exact species selected. This also avoids mixing up bits and bytes.
 
-### 2.3. `VectorSpecies<Float>` vẫn biểu diễn các lane primitive
+### 2.3. `VectorSpecies<Float>` Still Represents Primitive Lanes
 
-Một khai báo thường gặp:
+A common declaration:
 
 ```java
 private static final VectorSpecies<Float> SPECIES =
         FloatVector.SPECIES_PREFERRED;
 ```
 
-Tham số generic là `Float` vì generic của Java dùng kiểu tham chiếu. Các lane của `FloatVector` chứa giá trị primitive `float`; khai báo này không yêu cầu tạo một đối tượng `Float` cho từng lane.
+The generic parameter is `Float` because Java generics require reference types. The lanes of `FloatVector` hold primitive `float` values; this declaration does not require allocating a `Float` object per lane.
 
-Khi truyền lớp kiểu phần tử vào factory, dùng primitive class:
+When passing an element-type class to a factory, use the primitive class:
 
 ```java
 VectorSpecies<Float> preferred = VectorSpecies.ofPreferred(float.class);
@@ -79,77 +79,77 @@ VectorSpecies<Float> fixed256 =
         VectorSpecies.of(float.class, VectorShape.S_256_BIT);
 ```
 
-`float.class` và `Float.class` có vai trò khác nhau. Các factory này yêu cầu kiểu phần tử primitive hợp lệ, không phải wrapper class. Chi tiết nằm trong [API `VectorSpecies`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+`float.class` and `Float.class` have different roles. These factories require a valid primitive element type, not a wrapper class. Details are in the [`VectorSpecies` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-## 3. Đọc đúng các thông số của species
+## 3. Reading Species Properties Correctly
 
-| Phương thức | Đại lượng trả về | Đơn vị hoặc dạng kết quả |
+| Method | Returned quantity | Unit or result form |
 | --- | --- | --- |
-| `elementType()` | Kiểu primitive của lane | Chẳng hạn `float.class` |
-| `elementSize()` | Kích thước một lane | Bit |
-| `length()` | Số lane trong một vector | Số phần tử |
-| `vectorBitSize()` | Kích thước toàn vector | Bit |
-| `vectorByteSize()` | Kích thước toàn vector | Byte |
-| `vectorShape()` | Shape của species | Một giá trị `VectorShape` |
+| `elementType()` | Primitive lane type | Such as `float.class` |
+| `elementSize()` | Size of one lane | Bits |
+| `length()` | Number of lanes in one vector | Element count |
+| `vectorBitSize()` | Total vector size | Bits |
+| `vectorByteSize()` | Total vector size | Bytes |
+| `vectorShape()` | Shape of the species | A `VectorShape` value |
 
-Với species `float` 256 bit:
+For a 256-bit `float` species:
 
 ```text
-elementSize()   = 32
-length()        = 8
-vectorBitSize() = 256
+elementSize()    = 32
+length()         = 8
+vectorBitSize()  = 256
 vectorByteSize() = 32
 ```
 
-Trong một vòng lặp trên `float[]`, chỉ số mảng được tính bằng **số phần tử**. Vì vậy, bước tiến thường là `length()`, không phải `vectorBitSize()` hay `vectorByteSize()`.
+In a loop over `float[]`, array indices are counted in **elements**. Therefore, the step size is usually `length()`, not `vectorBitSize()` or `vectorByteSize()`.
 
-Cũng cần phân biệt số phần tử của mảng và số lane của vector:
+Also distinguish between array element count and vector lane count:
 
 ```text
-array.length     = tổng số phần tử của dữ liệu đầu vào
-species.length() = số phần tử trong một khối vector
+array.length     = total number of elements in the input data
+species.length() = number of elements in one vector batch
 ```
 
-Một species có thể được dùng để xử lý nhiều mảng dài ngắn khác nhau. Mảng ngắn không tự làm species giảm độ rộng; thuật toán phải xử lý trường hợp không đủ một vector đầy.
+A single species can be used to process arrays of varying lengths. A short array does not shrink the species width; the algorithm must handle cases that have fewer elements than a full vector.
 
-## 4. Chọn species theo mục tiêu của thuật toán
+## 4. Choosing a Species Based on Algorithm Goals
 
-### 4.1. Bắt đầu với `SPECIES_PREFERRED`
+### 4.1. Start with `SPECIES_PREFERRED`
 
-Với phép tính trên `float`, điểm bắt đầu phù hợp là:
+For computations on `float`, an appropriate starting point is:
 
 ```java
 private static final VectorSpecies<Float> SPECIES =
         FloatVector.SPECIES_PREFERRED;
 ```
 
-Đây là species mà nền tảng chọn làm phương án ưu tiên. Khi cùng mã nguồn chạy trên môi trường có lựa chọn ưu tiên khác, `SPECIES.length()` có thể khác, còn thuật toán dùng `length()` và `loopBound()` vẫn thích nghi được.
+This is the species selected by the platform as the preferred choice. When the same source code runs in an environment with a different preferred choice, `SPECIES.length()` may differ, while an algorithm using `length()` and `loopBound()` still adapts cleanly.
 
-Không gắn ý nghĩa của `PREFERRED` với một số cụ thể như 8 lane hay 256 bit. Đây cũng không phải một hệ thống đo thử mọi thuật toán của bạn rồi chọn kết quả nhanh nhất.
+Do not tie the meaning of `PREFERRED` to a specific number such as 8 lanes or 256 bits. Nor is it a system that benchmarks all of your algorithms and picks the fastest result.
 
-Theo hợp đồng của `VectorSpecies.ofPreferred`, preferred species của các kiểu phần tử có chung shape. Ví dụ, preferred species của `float` và `double` có cùng tổng số bit, nhưng số lane khác nhau vì kích thước phần tử khác nhau. Đặc tính này hữu ích khi thuật toán cần làm việc với nhiều kiểu phần tử. Xem [API `ofPreferred`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofPreferred(java.lang.Class)).
+Per the contract of `VectorSpecies.ofPreferred`, preferred species across element types share a common shape. For instance, the preferred species for `float` and `double` have the same total bit width, but different lane counts because their element sizes differ. This property is useful when an algorithm needs to work with multiple element types. See the [`ofPreferred` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofPreferred(java.lang.Class)).
 
-Trong cùng lần chạy, một species cụ thể mô tả một định dạng xác định; nó không đổi số lane theo từng mảng hoặc từng vòng lặp. Sự thích nghi đến từ việc chọn species cho môi trường đang chạy và viết thuật toán theo các thuộc tính của species đó.
+Within a single run, a specific species describes a fixed format; it does not change its lane count per array or per loop. Adaptability comes from choosing the species for the execution environment and writing the algorithm in terms of that species' properties.
 
-### 4.2. Species cố định, `SPECIES_MAX` và `ofLargestShape`
+### 4.2. Fixed Species, `SPECIES_MAX`, and `ofLargestShape`
 
-| Lựa chọn | Ý nghĩa | Khi cần xem xét |
+| Choice | Meaning | When to consider |
 | --- | --- | --- |
-| `FloatVector.SPECIES_PREFERRED` | Species ưu tiên cho `float` trên nền tảng đang chạy | Thuật toán cần tính di động và điểm bắt đầu để đo hiệu năng |
-| `FloatVector.SPECIES_128`, `_256`, `_512` | Species có độ rộng cố định theo tên | Có yêu cầu độ rộng cụ thể hoặc đang so sánh các biến thể trên môi trường đích |
-| `FloatVector.SPECIES_MAX` | Species gắn với `VectorShape.S_Max_BIT` | Cần hiểu shape cực đại phụ thuộc nền tảng; không coi `MAX` là tên khác của 512 bit |
-| `VectorSpecies.ofLargestShape(float.class)` | Species có shape lớn nhất mà nền tảng chọn cho kiểu phần tử đó | Đánh giá một trường hợp có chủ đích, sau khi hiểu khác biệt với preferred species |
-| `VectorSpecies.of(float.class, shape)` | Species cho kiểu phần tử và shape chỉ định | Cần xây dựng định dạng từ thông tin shape tường minh |
+| `FloatVector.SPECIES_PREFERRED` | Preferred species for `float` on the current platform | Algorithms needing portability and a baseline for performance measurement |
+| `FloatVector.SPECIES_128`, `_256`, `_512` | Species with a fixed width by name | When a specific width is required or when comparing variants on a target environment |
+| `FloatVector.SPECIES_MAX` | Species tied to `VectorShape.S_Max_BIT` | Understanding platform-dependent maximum shape; do not treat `MAX` as an alias for 512-bit |
+| `VectorSpecies.ofLargestShape(float.class)` | Species with the largest shape chosen by the platform for that element type | Deliberate evaluation after understanding how it differs from the preferred species |
+| `VectorSpecies.of(float.class, shape)` | Species for a specified element type and shape | Constructing a format from explicit shape information |
 
-`ofLargestShape` xét kiểu phần tử cụ thể. Hợp đồng của `ofPreferred` chọn shape dùng chung được cho các kiểu phần tử. Trên nhiều nền tảng, hai lựa chọn có thể trùng nhau; không viết thuật toán dựa vào giả định chúng luôn trùng nhau.
+`ofLargestShape` considers the specific element type. The contract of `ofPreferred` selects a shape that can be shared across element types. On many platforms, the two choices may coincide; do not write algorithms assuming they always match.
 
-Không nên mặc định chọn độ rộng lớn nhất với lý do xử lý nhiều lane hơn chắc chắn nhanh hơn. Khả năng tăng tốc còn phụ thuộc phép toán, cách truy cập bộ nhớ và mã máy mà runtime tạo được.
+Do not blindly pick the largest width on the assumption that processing more lanes is always faster. Speedup also depends on the operation, memory access pattern, and machine code generated by the runtime.
 
-`VectorShape` cũng lưu ý rằng chọn shape cụ thể có thể làm giảm tính di động hoặc hiệu năng trên nền tảng khác. Tham khảo [API `VectorShape`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) và [API `ofLargestShape`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofLargestShape(java.lang.Class)).
+`VectorShape` also notes that choosing a specific shape can reduce portability or performance on other platforms. Consult the [`VectorShape` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) and [`ofLargestShape` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html#ofLargestShape(java.lang.Class)).
 
-## 5. Ví dụ hoàn chỉnh: xem species trên môi trường đang chạy
+## 5. Complete Example: Inspecting Species in the Running Environment
 
-Chương trình `SpeciesInfoDemo.java` in thông số thay vì đoán số lane từ tên CPU:
+The `SpeciesInfoDemo.java` program prints properties instead of guessing lane counts from a CPU name:
 
 ```java
 import jdk.incubator.vector.DoubleVector;
@@ -187,70 +187,70 @@ public class SpeciesInfoDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK có module Vector API, chẳng hạn JDK 27:
+Compile and run with a JDK that has the Vector API module, such as JDK 27:
 
 ```shell
 javac --add-modules jdk.incubator.vector -encoding UTF-8 SpeciesInfoDemo.java
 java --add-modules jdk.incubator.vector SpeciesInfoDemo
 ```
 
-Cảnh báo về việc dùng incubator module là thông tin về trạng thái API, không phải bằng chứng rằng thuật toán tính sai.
+A warning about using an incubator module conveys API status information, not evidence that the algorithm is wrong.
 
-Thông số của hai dòng preferred phụ thuộc môi trường. Nếu nền tảng chọn 256 bit, phần thông số chính sẽ là:
+The output of the two preferred lines depends on the environment. If the platform chooses 256 bits, the key metrics will be:
 
 ```text
 float preferred:  vectorBits=256, elementBits=32, lanes=8, vectorBytes=32
 double preferred: vectorBits=256, elementBits=64, lanes=4, vectorBytes=32
 ```
 
-Đây là ví dụ có điều kiện, không phải kết quả cố định của mọi máy. Hai species cố định trong chương trình mô tả lần lượt 4 và 8 lane `float`; việc in được metadata của chúng chưa chứng minh các phép toán trên chúng sẽ được phần cứng tăng tốc.
+This is a conditional example, not fixed output across all machines. The two fixed species in the program describe 4 and 8 `float` lanes respectively; being able to print their metadata does not prove that operations on them will be hardware-accelerated.
 
-Dùng `equals` khi cần so sánh species về mặt giá trị. Không dựa vào `==`, đồng nhất đối tượng hoặc khóa đồng bộ hóa trên các đối tượng của Vector API. Các đối tượng này có ngữ nghĩa dạng giá trị; xem phần [ghi chú hiệu năng của package Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+Use `equals` when comparing species by value. Do not rely on `==`, object identity, or synchronization locks on Vector API objects. These objects have value-based semantics; see the [Vector API package performance notes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-## 6. Viết vòng lặp theo số lane thực tế
+## 6. Writing Loops Driven by Actual Lane Count
 
-### 6.1. Chia mảng thành phần vector đầy và phần đuôi
+### 6.1. Splitting an Array into Full-Vector and Tail Parts
 
-Giả sử:
+Suppose:
 
 ```text
-n = số phần tử của mảng
+n = number of array elements
 L = species.length()
 bound = species.loopBound(n)
 ```
 
-Với `n` không âm, có thể suy luận:
+For non-negative `n`, we can deduce:
 
 ```text
 bound = floor(n / L) * L
-phần vector đầy: [0, bound)
-phần đuôi:       [bound, n)
+full-vector range: [0, bound)
+tail range:        [bound, n)
 ```
 
-Ví dụ với `n = 23`:
+Example with `n = 23`:
 
-| Số lane L | `loopBound(23)` | Số khối đầy | Số phần tử đuôi |
+| Lane count L | `loopBound(23)` | Full batches | Tail elements |
 | --- | --- | --- | --- |
 | 4 | 20 | 5 | 3 |
 | 8 | 16 | 2 | 7 |
 | 16 | 16 | 1 | 7 |
 | 32 | 0 | 0 | 23 |
 
-Bảng là ví dụ về cách chia dữ liệu theo độ dài vector, không phải danh sách lane count được máy hiện tại hỗ trợ.
+The table illustrates data partitioning by vector length, not a list of lane counts supported by the current machine.
 
-Khi `L = 8`, mảng được chia như sau:
+When `L = 8`, the array is split as follows:
 
 ```text
-Chỉ số:  0..7        8..15       16..22
+Indices: 0..7        8..15       16..22
         ├───────────┼───────────┼───────────┤
-        vector 1    vector 2    đuôi 7 phần tử
+        vector 1    vector 2    7-element tail
 ```
 
-`loopBound` giúp lần tải không có mask chỉ chạm vào các phần tử hợp lệ. Nó không tự xử lý phần đuôi thay cho bạn.
+`loopBound` ensures unmasked loads only touch valid elements. It does not handle the tail for you.
 
-### 6.2. Chương trình cộng hai mảng không hardcode độ rộng
+### 6.2. Adding Two Arrays Without Hardcoding Width
 
-Chương trình `VectorAdditionDemo.java`:
+Program `VectorAdditionDemo.java`:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -303,14 +303,14 @@ public class VectorAdditionDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --add-modules jdk.incubator.vector -encoding UTF-8 VectorAdditionDemo.java
 java --add-modules jdk.incubator.vector VectorAdditionDemo
 ```
 
-Nếu preferred species có 8 lane, kết quả dự kiến:
+If the preferred species has 8 lanes, the expected output is:
 
 ```text
 lanes = 8
@@ -319,29 +319,29 @@ first = 101.0
 last = 123.0
 ```
 
-Hai dòng về species có thể khác ở môi trường khác. Hai giá trị đầu và cuối của kết quả vẫn phải là `101.0` và `123.0` với dữ liệu trong ví dụ.
+The two species-related lines may differ in other environments. The first and last result values must still be `101.0` and `123.0` for the example data.
 
-Cùng phương thức `add` xử lý được mảng rỗng và mảng ngắn hơn một vector: phần vector không chạy khi `bound = 0`, còn vòng lặp scalar xử lý các phần tử hiện có. Mã in trong `main` dùng mảng 23 phần tử nên việc đọc phần tử đầu và cuối là hợp lệ.
+The same `add` method handles empty arrays and arrays shorter than one vector: the vector section does not execute when `bound = 0`, and the scalar loop processes the existing elements. The print statements in `main` use a 23-element array, so reading the first and last elements is valid.
 
-Một species duy nhất được dùng cho tải dữ liệu, phép cộng và bước tiến chỉ số. Khai báo species bằng `static final` cũng phù hợp với cách lưu trữ được tài liệu API khuyến nghị để hỗ trợ tối ưu hóa. Điều đó tạo cơ hội cho runtime tối ưu, không thay thế việc đo hiệu năng.
+A single species is used for loading data, adding, and advancing the index. Declaring the species `static final` also aligns with the storage pattern recommended by the API documentation to help optimization. That gives the runtime an opportunity to optimize; it does not replace benchmarking.
 
-### 6.3. Đừng tự thay `loopBound` bằng mẹo bit không có điều kiện
+### 6.3. Do Not Replace `loopBound` with an Unconditional Bit Trick
 
-Một công thức dễ gặp là:
+A commonly seen formula is:
 
 ```java
 int bound = n & ~(lanes - 1);
 ```
 
-Công thức này chỉ tương đương làm tròn xuống theo bội số lane khi `lanes` là lũy thừa của hai. Không nên biến giả định đó thành yêu cầu ẩn của mã dùng species phụ thuộc nền tảng.
+This formula only equals rounding down to a multiple of the lane count when `lanes` is a power of two. You should not turn that assumption into a hidden requirement of code using platform-dependent species.
 
-Chẳng hạn, nếu xét một species giả định có 12 lane `float`, tương ứng 384 bit, bội số lớn nhất của 12 không vượt 23 là 12. Mẹo bit trên cho 20, không phải một bội số hợp lệ của 12. Đây là ví dụ số học để thấy lỗi giả định, không khẳng định máy đang chạy sử dụng vector 384 bit.
+For instance, considering a hypothetical species with 12 `float` lanes, corresponding to 384 bits, the largest multiple of 12 not exceeding 23 is 12. The bit trick above yields 20, which is not a valid multiple of 12. This is an arithmetic example illustrating the flawed assumption, not a claim that the current machine uses 384-bit vectors.
 
-Dùng `species.loopBound(n)` thể hiện đúng ý định và không cần giả định lane count là lũy thừa của hai. Tài liệu package cũng nêu trường hợp shape phụ thuộc nền tảng có độ rộng khác các mốc thường gặp. Xem [hướng dẫn vòng lặp của Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+Using `species.loopBound(n)` expresses the intent directly and does not require assuming the lane count is a power of two. The package documentation also notes platform-dependent shapes with widths outside typical milestones. See the [Vector API loop guide](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-## 7. Mask xử lý lane hợp lệ, không thay đổi species
+## 7. Masks Handle Valid Lanes Without Changing the Species
 
-Một cách khác để xử lý đuôi là dùng mask. Sau vòng lặp vector đầy ở ví dụ trên, có thể thay vòng scalar bằng đoạn sau:
+Another way to handle the tail is with a mask. After the full-vector loop in the example above, you can replace the scalar loop with:
 
 ```java
 if (i < left.length) {
@@ -352,88 +352,88 @@ if (i < left.length) {
 }
 ```
 
-Đây là đoạn thay thế đặt bên trong phương thức `add`, nơi `i`, `left`, `right` và `result` đã được khai báo như phần trước.
+This replacement goes inside the `add` method, where `i`, `left`, `right`, and `result` are already declared as before.
 
-Nếu species có 8 lane và còn 3 phần tử:
+If the species has 8 lanes and 3 elements remain:
 
 ```text
-lane:       0 1 2 3 4 5 6 7
-mask:       T T T F F F F F
-số lane:    vẫn là 8
-lane hợp lệ: 3
+lane:        0 1 2 3 4 5 6 7
+mask:        T T T F F F F F
+lane count:  still 8
+valid lanes: 3
 ```
 
-Mask chọn các lane được đọc hoặc ghi. Nó không biến vector 8 lane thành một species mới có 3 lane. Các lần tải và ghi có mask tránh truy cập những phần tử nằm ngoài biên ở phần đuôi.
+The mask selects which lanes are read or written. It does not turn an 8-lane vector into a new 3-lane species. Masked loads and stores avoid accessing out-of-bounds elements in the tail.
 
-Cả mask và các vector phải có species tương thích. Tạo mask bằng `SPECIES.indexInRange(...)` ngay từ species đang dùng là cách giữ sự nhất quán. Tham khảo [API `VectorMask`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
+Both the mask and the vectors must have compatible species. Creating the mask via `SPECIES.indexInRange(...)` from the exact species in use is how you keep them consistent. See the [`VectorMask` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
 
-Với phép cộng ở đây, cả cách xử lý đuôi bằng scalar và bằng mask đều rõ ràng. Việc cách nào nhanh hơn cần được đo trong bối cảnh cụ thể; dùng mask ở mọi vòng lặp không mặc nhiên tốt hơn chỉ dùng ở phần đuôi.
+For addition here, both the scalar-tail and masked-tail approaches are clear. Which is faster must be measured in the specific context; using a mask in every loop iteration is not automatically better than using one only for the tail.
 
-## 8. Giữ species nhất quán trong một phép toán
+## 8. Keep Species Consistent Within an Operation
 
-Kiểu Java chưa diễn đạt hết mọi điều kiện tương thích. Hai biến đều có kiểu `FloatVector` vẫn có thể thuộc hai species khác nhau.
+Java's type system does not express all compatibility constraints. Two variables both typed as `FloatVector` can still belong to different species.
 
-| Cặp định dạng | Điều cần nhận ra |
+| Pair of formats | Point to recognize |
 | --- | --- |
-| `float` 128 bit và `float` 256 bit | Cùng kiểu lane nhưng khác shape và số lane |
-| `float` 256 bit và `double` 256 bit | Cùng tổng số bit nhưng khác kiểu phần tử và số lane |
-| `float` 256 bit và `double` 512 bit | Cùng 8 lane nhưng khác kiểu phần tử và shape |
-| Hai vector `float` được tải bằng cùng species | Có cùng định dạng để dùng trong phép cộng lane-wise thông thường |
+| 128-bit `float` and 256-bit `float` | Same lane type, different shape and lane count |
+| 256-bit `float` and 256-bit `double` | Same total bit width, different element type and lane count |
+| 256-bit `float` and 512-bit `double` | Same 8 lanes, different element type and shape |
+| Two `float` vectors loaded with the same species | Share the same format for standard lane-wise addition |
 
-Không cộng trực tiếp hai vector thuộc các species khác nhau rồi mong runtime tự mở rộng hoặc thu hẹp chúng. Nếu thuật toán cần đổi kiểu hoặc shape, phải dùng các phép chuyển đổi hoặc diễn giải lại được API quy định và hiểu rõ dữ liệu được ánh xạ thế nào.
+Do not directly add two vectors of different species expecting the runtime to widen or narrow them automatically. If an algorithm requires changing element types or shapes, you must use the conversion or reinterpretation operations defined by the API and understand how the data maps.
 
-Tương tự, `VectorMask<Float>` cho biết kiểu phần tử liên quan nhưng không có nghĩa mask của mọi shape đều dùng thay nhau được. Mask cho species 128 bit không tự trở thành mask cho species 256 bit.
+Likewise, `VectorMask<Float>` indicates the relevant element type, not that masks of all shapes are interchangeable. A mask for a 128-bit species does not automatically become a mask for a 256-bit species.
 
-Một cách tổ chức dễ duy trì là dùng cùng hằng `SPECIES` cho toàn bộ một kernel tính toán: tạo vector, tạo mask, xác định bound và tăng chỉ số. Khi thay lựa chọn species, các phần đó cùng thay đổi theo một nguồn.
+A maintainable organization is to use the same `SPECIES` constant across an entire computational kernel: vector creation, mask creation, bound calculation, and index increments. When the species choice changes, all of those pieces update from a single source.
 
-## 9. Chọn species là quyết định về tính di động và hiệu năng
+## 9. Choosing a Species Is a Portability and Performance Decision
 
-### 9.1. Nhiều lane hơn chưa đủ để kết luận nhanh hơn
+### 9.1. More Lanes Is Not Enough to Conclude It Is Faster
 
-Vector API biểu diễn các phép tính để runtime có thể biên dịch thành lệnh SIMD khi phần cứng và runtime hỗ trợ phù hợp. Một đối tượng vector rộng hơn trong mã Java không chứng minh đã có một lệnh phần cứng tương ứng được sử dụng.
+The Vector API expresses computations so the runtime can compile them to SIMD instructions when hardware and runtime support are appropriate. A wider vector object in Java code does not prove a corresponding hardware instruction was used.
 
-Những yếu tố cần xem xét:
+Factors to consider:
 
-| Yếu tố | Ảnh hưởng đến lựa chọn |
+| Factor | Impact on choice |
 | --- | --- |
-| Hỗ trợ phần cứng và runtime | Quyết định phép toán và shape có được tăng tốc phù hợp hay không |
-| Kích thước mảng | Dữ liệu ngắn có thể không đủ một khối vector đầy hoặc có chi phí điều phối lớn so với phần tính toán |
-| Truy cập bộ nhớ | Việc đọc, ghi và băng thông bộ nhớ có thể chi phối thời gian |
-| Loại phép toán | Một phép cộng đơn giản khác với phép cần chuyển đổi hoặc sắp xếp lại lane |
-| Phần đuôi | Thay species làm thay số phần tử cần xử lý bằng scalar hoặc mask |
-| Cách JIT tối ưu mã | Phụ thuộc cấu trúc kernel và thông tin species có sẵn cho compiler |
+| Hardware and runtime support | Determines whether the operation and shape are suitably accelerated |
+| Array size | Short data may not fill one vector batch or may incur high orchestration overhead relative to computation |
+| Memory access | Reads, writes, and memory bandwidth may dominate runtime |
+| Operation type | A simple addition differs from operations needing conversions or lane rearrangements |
+| Tail portion | Changing species alters how many elements are handled by scalar or masked code |
+| How JIT optimizes code | Depends on kernel structure and species information available to the compiler |
 
-Không suy ra vector có 8 lane sẽ làm toàn bộ ứng dụng nhanh gấp 8 lần. Số lane mô tả số phần tử trong định dạng vector; hiệu năng cuối cùng còn gồm nhiều chi phí khác.
+Do not deduce that an 8-lane vector will make the entire application 8 times faster. The lane count describes the number of elements in the vector format; final performance includes many other costs.
 
-### 9.2. Cách bắt đầu thực tế
+### 9.2. A Practical Starting Approach
 
-Trước hết, dùng `SPECIES_PREFERRED` và viết kernel đúng cho mọi lane count mà lựa chọn đó cung cấp. Giữ cách xử lý đuôi rõ ràng và xác nhận thuật toán không bỏ hoặc lặp phần tử.
+First, use `SPECIES_PREFERRED` and write the kernel correctly for whatever lane count that choice provides. Keep tail handling clear and verify the algorithm neither drops nor duplicates elements.
 
-Chỉ khi có nhu cầu hiệu năng cụ thể, hãy so sánh các species cố định hoặc lựa chọn lớn nhất trên môi trường đích. Mỗi biến thể phải thực hiện cùng công việc, bao gồm phần đuôi và các chi phí cần có trong ứng dụng thật.
+Only when there is a specific performance need should you compare fixed species or the largest choice on the target environment. Each variant must perform the exact same work, including the tail and any overhead needed in the real application.
 
-Khi đo, cần cho runtime đủ cơ hội tối ưu, dùng kích thước dữ liệu đại diện và bảo đảm kết quả tính toán được sử dụng. Tách mục đích in metadata khỏi mục đích đo thời gian; các chương trình trong bài minh họa hành vi API, không phải benchmark.
+When measuring, give the runtime adequate opportunity to optimize, use representative data sizes, and ensure computed results are consumed. Keep metadata printing separate from timing measurements; the programs in this lesson illustrate API behavior, not benchmarks.
 
-Nếu truyền `VectorSpecies` qua tham số để thuận tiện cho thử nghiệm, hãy đo cả cách gọi mà ứng dụng thực sự sử dụng. Không mặc định rằng một kernel nhận species thay đổi liên tục có cùng đặc tính tối ưu với kernel dùng một hằng `static final`.
+If passing `VectorSpecies` as a parameter for convenient experimentation, also measure the call pattern the application actually uses. Do not assume a kernel receiving a varying species has the same optimization characteristics as a kernel using a `static final` constant.
 
-### 9.3. Hai mức di động khác nhau
+### 9.3. Two Distinct Levels of Portability
 
-**Di động về thuật toán** nghĩa là cùng mã xử lý đúng khi lane count thay đổi: bước tiến theo `length()`, giới hạn theo `loopBound()` và phần đuôi được xử lý đầy đủ.
+**Algorithmic portability** means the same code executes correctly when lane count changes: step by `length()`, bound by `loopBound()`, and handle the tail completely.
 
-**Di động về hiệu năng** nghĩa là mã giữ được hiệu năng phù hợp trên các môi trường đích. `SPECIES_PREFERRED` giúp bắt đầu theo hướng này, nhưng vẫn cần đo trên những máy và runtime thực tế sẽ dùng. Việc một shape cố định chạy đúng chưa chứng minh nó là lựa chọn tốt ở mọi môi trường.
+**Performance portability** means the code maintains appropriate performance across target environments. `SPECIES_PREFERRED` helps start in that direction, yet you still must measure on the actual machines and runtimes you will deploy to. That a fixed shape runs correctly does not prove it is a good choice in every environment.
 
-## 10. Các lỗi dễ gặp khi sử dụng species
+## 10. Common Pitfalls When Using Species
 
-| Biểu hiện hoặc cách viết | Vấn đề | Cách sửa |
+| Symptom or coding pattern | Problem | Fix |
 | --- | --- | --- |
-| Tăng chỉ số mảng bằng `vectorBitSize()` | Nhầm số bit với số phần tử | Dùng `species.length()` |
-| Dùng `vectorByteSize()` làm số phần tử của `float[]` | Nhầm byte với lane `float` | Lấy số lane trực tiếp |
-| Hardcode `i += 8` với preferred species | Giả định độ rộng ưu tiên luôn có 8 lane | Tăng theo `species.length()` |
-| Chỉ chạy tới `loopBound(n)` rồi kết thúc | Bỏ sót phần tử đuôi | Thêm vòng scalar hoặc phần xử lý có mask |
-| Tải vector đầy tại mọi `i < n` | Lần cuối có thể đọc vượt mảng | Chỉ tải không mask trong phần vector đầy |
-| Dùng mẹo bit làm tròn mà không biết điều kiện | Phụ thuộc lane count là lũy thừa của hai | Dùng `loopBound(n)` |
-| Cộng hai `FloatVector` được tạo từ species khác nhau | Kiểu lớp giống nhau chưa đủ để bảo đảm tương thích | Giữ species nhất quán trong kernel |
-| Truyền `Float.class` cho factory yêu cầu kiểu lane | Wrapper không phải kiểu phần tử primitive được yêu cầu | Dùng `float.class` |
-| Luôn chọn 512 bit vì cho là nhanh nhất | Bỏ qua nền tảng, phép toán và chi phí thực tế | Bắt đầu với preferred rồi đo khi cần |
-| Chạy thiếu incubator module | JVM hoặc compiler không thấy API cần dùng | Thêm `--add-modules jdk.incubator.vector` ở đúng giai đoạn |
+| Incrementing array index by `vectorBitSize()` | Confusing bit count with element count | Use `species.length()` |
+| Using `vectorByteSize()` as the `float[]` element count | Confusing bytes with `float` lanes | Query lane count directly |
+| Hardcoding `i += 8` with preferred species | Assuming preferred width is always 8 lanes | Increment by `species.length()` |
+| Stopping right after `loopBound(n)` | Dropping trailing elements | Add a scalar loop or masked tail handling |
+| Loading a full vector for every `i < n` | Final iteration may read past array bounds | Use unmasked loads only within the full-vector section |
+| Using bit tricks for rounding without checking assumptions | Depends on lane count being a power of two | Use `loopBound(n)` |
+| Adding two `FloatVector` instances from different species | Identical class type does not guarantee compatibility | Keep species consistent within the kernel |
+| Passing `Float.class` to a factory requiring lane type | Wrapper is not the required primitive element type | Use `float.class` |
+| Always picking 512-bit assuming it is fastest | Ignores platform, operations, and actual overhead | Start with preferred, then measure if needed |
+| Running without the incubator module | JVM or compiler cannot see the required API | Add `--add-modules jdk.incubator.vector` at the right stages |
 
-Khi triển khai một phép tính mới, hãy xác định kiểu phần tử trước, chọn species, rồi để species cung cấp độ dài khối và giới hạn xử lý. Tách rõ số phần tử dữ liệu, số lane của vector và số lane đang được mask cho phép. Cách tổ chức đó giúp thuật toán vẫn đúng khi đổi nền tảng và giúp việc đánh giá hiệu năng dựa trên một kernel có vòng lặp đầy đủ.
+When implementing a new computation, determine the element type first, pick a species, and then let the species provide the batch length and processing bound. Keep data element count, vector lane count, and mask-enabled lane count clearly separated. Organizing code this way keeps the algorithm correct across platforms and ensures performance evaluation is grounded in a complete-loop kernel.

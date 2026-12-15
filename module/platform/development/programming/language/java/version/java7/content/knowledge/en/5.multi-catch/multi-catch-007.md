@@ -1,69 +1,69 @@
-# Java 7 — Multi-catch: Chọn xử lý chung, xử lý riêng hoặc chuyển đổi ngoại lệ
+# Java 7 — Multi-catch: Choosing Shared Handling, Separate Handling, or Exception Translation
 
-## Mục tiêu học tập
+## Learning objectives
 
-Từ Java 7, một `catch` có thể liệt kê **nhiều kiểu ngoại lệ** cách nhau bằng dấu `|`, ví dụ `catch (IOException | ParseException e)`. Cú pháp **multi-catch** này vẫn được Java hỗ trợ trên các JDK hiện đại. Nó giảm lặp code khi nhiều loại lỗi **thật sự có chung chính sách xử lý**, nhưng không thay thế việc suy nghĩ về ý nghĩa lỗi và hợp đồng của phương thức.
+Since Java 7, a `catch` clause can list **multiple exception types** separated by `|`, such as `catch (IOException | ParseException e)`. This **multi-catch** syntax remains supported on modern JDKs. It reduces code duplication when multiple error types **genuinely share the same handling policy**, without replacing careful thought about error semantics and method contracts.
 
-Bài học giải quyết ba quyết định thường gặp khi xử lý ngoại lệ:
+This lesson addresses three common decisions in exception handling:
 
-1. **Xử lý chung:** Hai hoặc nhiều ngoại lệ khác loại cần cùng một kết quả, thao tác hoặc chính sách, thì gom vào multi-catch.
-2. **Xử lý riêng:** Hai ngoại lệ dẫn tới các hành động nghiệp vụ khác nhau (ví dụ yêu cầu sửa dữ liệu so với báo nguồn dữ liệu không sẵn sàng), thì dùng các `catch` riêng.
-3. **Chuyển đổi ngoại lệ (exception translation):** Một tầng API cần che giấu chi tiết của tầng thấp và phát ra ngoại lệ mang ý nghĩa phù hợp với caller; giữ lại nguyên nhân gốc qua `cause`.
+1. **Shared handling:** Two or more distinct exceptions require the same outcome, action, or policy, so combine them in a multi-catch.
+2. **Separate handling:** Two exceptions lead to different business actions (for example, asking to fix data versus reporting that the data source is unavailable), so use separate `catch` blocks.
+3. **Exception translation:** An API layer needs to hide low-level details and emit an exception meaningful to the caller; preserve the original cause via `cause`.
 
-Ngoài ra, cần biết lúc nào **không xử lý tại đây** mà nên để ngoại lệ lan lên (propagate/rethrow). Đây là phương án hợp lệ, không phải thất bại trong thiết kế.
+Additionally, you need to know when **not to handle here** and instead let the exception propagate (propagate/rethrow). That is a valid option, not a design failure.
 
-Sau bài, bạn có thể viết và chạy các ví dụ trên **JDK 17+**, phân biệt việc nhóm cú pháp với việc ra quyết định nghiệp vụ, bảo toàn nguyên nhân lỗi và tránh các lỗi multi-catch thường gặp. Những kiến thức này đều còn áp dụng hiện nay.
+After this lesson, you will be able to write and run the examples on **JDK 17+**, distinguish syntactic grouping from business decision-making, preserve error causes, and avoid common multi-catch mistakes. All of this knowledge remains applicable today.
 
-## 1. Nền tảng: `catch` chỉ có ý nghĩa khi gắn với một chính sách
+## 1. Foundation: `catch` is only meaningful when tied to a policy
 
-Khi một thao tác đọc hoặc chuyển đổi dữ liệu có thể ném `IOException` hay `ParseException`, lập trình viên phải quyết định ai chịu trách nhiệm về lỗi. Hai kiểu ngoại lệ được bắt không có nghĩa mặc nhiên chúng cần cùng cách phản ứng.
+When an operation reading or converting data can throw `IOException` or `ParseException`, the developer must decide who is responsible for the error. Two caught exception types do not automatically imply they need the same response.
 
 ```java
 try {
     process();
 } catch (IOException | ParseException e) {
-    // Chỉ đúng khi cả hai lỗi có cùng chính sách xử lý.
+    // Valid only when both errors share the same handling policy.
 }
 ```
 
-Đây là **đoạn minh họa**, trong đó `process()` là một thao tác giả định có thể ném hai kiểu ngoại lệ; không phải lớp Java độc lập. Cú pháp `catch (A | B e)` chỉ làm một điều: nếu một ngoại lệ được ném ra **thuộc `A` hoặc `B` (kể cả lớp con tương ứng)** và tới được `catch` này, cùng một thân `catch` sẽ xử lý nó.
+This is an **illustrative snippet**, where `process()` is a hypothetical operation capable of throwing both exception types; it is not a standalone Java class. The `catch (A | B e)` syntax does just one thing: if a thrown exception **belongs to `A` or `B` (including their subclasses)** and reaches this `catch`, the same `catch` body handles it.
 
-Phần quan trọng nhất là **thân `catch` làm gì**:
+The most important part is **what the `catch` body does**:
 
-- Có đủ cơ sở để phục hồi/đưa ra phản hồi cuối cùng hay không?
-- Lỗi có phải tạm thời, lỗi dữ liệu, lỗi cấu hình hay lỗi lập trình? Đừng suy diễn chính sách chỉ từ tên lớp exception.
-- Caller có cần biết khác biệt giữa từng nguyên nhân không?
-- Có nên chuyển đổi lỗi thành một ngoại lệ cấp nghiệp vụ/tầng ứng dụng thay vì ném một `IOException` thấp tầng qua toàn bộ kiến trúc?
-- Nếu không xử lý được, giữ nguyên ngoại lệ và `throw e` có tốt hơn không?
-- Một lỗi đã được ghi log ở tầng nào? Tránh ghi lặp tại mọi tầng.
+- Is there enough information to recover or produce a final response?
+- Is the error transient, a data error, a configuration error, or a programming bug? Do not infer policy solely from exception class names.
+- Does the caller need to know the difference between the causes?
+- Should the error be translated into a business/application-layer exception instead of throwing a low-level `IOException` across the entire architecture?
+- If it cannot be handled here, is it better to keep the original exception and `throw e`?
+- At which layer is an error already logged? Avoid logging redundantly at every layer.
 
-**Quy tắc cốt lõi:** Nên chọn **chính sách xử lý trước, cú pháp `catch` sau**. Multi-catch là công cụ thể hiện quyết định, không tự quyết định thay người lập trình.
+**Core rule:** Choose the **handling policy first, and `catch` syntax second**. Multi-catch is a tool for expressing a decision; it does not make the decision for the programmer.
 
-## 2. Ma trận lựa chọn nhanh
+## 2. Quick decision matrix
 
-| Tình huống | Lựa chọn | Tại sao |
+| Situation | Choice | Why |
 | --- | --- | --- |
-| `IOException` và `ParseException` đều được phép trả cùng một kết quả `UNAVAILABLE` tại ranh giới hiện tại | Multi-catch với một thân xử lý chung | Giảm logic trùng nhau; có chủ ý không phân biệt hai lỗi tại boundary |
-| Đầu vào sai định dạng cần `FIX_INPUT`, lỗi nguồn tạm thời cần `RETRY_LATER` | Hai `catch` riêng | Chính sách và hướng dẫn phục hồi khác nhau |
-| Tầng truy cập dữ liệu ném exception thấp tầng, còn API công khai cam kết một `RequestLoadException` | Bắt và **chuyển đổi**, thường có thể dùng multi-catch | Giữ abstraction của API; tạo ngữ cảnh nghiệp vụ và giữ `cause` |
-| Tầng hiện tại không thể xử lý đúng, caller đã biết cách giải quyết `IOException`/`ParseException` | Rethrow/propagate, có thể multi-catch nếu cần thao tác chung trước khi ném | Không giả vờ xử lý hoặc làm mất thông tin gốc |
-| Một ngoại lệ cần retry, ngoại lệ khác phải dừng ngay; chỉ chung thao tác log | Có thể dùng `catch` riêng rồi gọi helper chung cho log | Không ép chung chính sách chỉ để tránh lặp vài dòng |
-| Có thể xử lý tất cả lỗi theo một fallback đã được hợp đồng định nghĩa | Có thể multi-catch **các kiểu đã xác định** | Tránh bắt quá rộng `Exception`/`Throwable` |
-| Cần xử lý riêng một subtype của `IOException` | `catch` subtype trước, `catch IOException` sau | Multi-catch không cho ghép một subtype với superclass của nó |
+| `IOException` and `ParseException` are both permitted to return the same `UNAVAILABLE` result at the current boundary | Multi-catch with one shared handling body | Reduces duplicate logic; intentionally does not distinguish the two errors at the boundary |
+| Malformed input requires `FIX_INPUT`, transient source failure requires `RETRY_LATER` | Two separate `catch` blocks | Policies and recovery guidance differ |
+| Data-access layer throws low-level exceptions, while public API promises `RequestLoadException` | Catch and **translate**, often using multi-catch | Preserves API abstraction; adds business context and retains `cause` |
+| Current layer cannot handle properly, caller knows how to resolve `IOException`/`ParseException` | Rethrow/propagate, optionally using multi-catch for shared pre-throw action | Avoids pretending to handle or losing original details |
+| One exception needs retry, the other must halt immediately; only logging is shared | Use separate `catch` blocks and call a shared logging helper | Does not force a shared policy just to avoid a few duplicate lines |
+| All errors can be handled using a contract-defined fallback | Multi-catch **the specific identified types** | Avoids overly broad `catch (Exception)`/`Throwable` |
+| Need special handling for one subtype of `IOException` | `catch` subtype first, `catch IOException` second | Multi-catch does not permit combining a subtype with its superclass |
 
-Ba hướng **không hoàn toàn loại trừ nhau**. Ví dụ, “chuyển đổi ngoại lệ” là **hành động**, còn “multi-catch” là **cách gom những kiểu ngoại lệ chịu cùng hành động**. Bạn có thể dùng `catch (IOException | ParseException e)` để ném cùng một exception cấp nghiệp vụ nếu hợp đồng mới cho phép.
+These three directions are **not mutually exclusive**. For instance, “exception translation” is an **action**, whereas “multi-catch” is a **way to group exception types that undergo the same action**. You can use `catch (IOException | ParseException e)` to throw the same business-level exception if the new contract permits.
 
-Trong ví dụ “lỗi I/O cần retry”, đó là **quy ước của bài toán giả lập**. Ngoài đời, không phải mọi `IOException` đều có thể retry an toàn. Lỗi đĩa hỏng, thiếu quyền truy cập hoặc kết nối tạm đứt có hướng xử lý khác nhau; chỉ retry khi nguồn lỗi, tính idempotent và giới hạn retry cho phép.
+In the example “I/O error needs retry”, that is a **convention of the simulated problem**. In production, not every `IOException` can be safely retried. A failed disk, missing permissions, or a transiently dropped connection have different remedies; retry only when error source, idempotency, and retry limits allow.
 
-## 3. Phương án A — Xử lý chung bằng multi-catch
+## 3. Option A — Shared handling via multi-catch
 
-### 3.1. Khi nào đúng?
+### 3.1. When is it right?
 
-Giả sử một bước thăm dò trạng thái cho phép trả `UNAVAILABLE` nếu **không đọc được nguồn** hoặc **không phân tích được bản ghi**. Ở đúng điểm gọi này, hợp đồng có thể cố ý gom cả hai thành một trạng thái không sẵn sàng; tầng khác vẫn có thể theo dõi nguyên nhân nếu cần.
+Suppose a health/status probe is allowed to return `UNAVAILABLE` if it **cannot read the source** or **cannot parse the record**. At this specific call site, the contract may intentionally merge both into a single unavailable status; other layers can still track root causes if needed.
 
-Nếu hai `catch` riêng đều chỉ `return "UNAVAILABLE";` thì multi-catch là cách diễn đạt gọn, tránh lặp. Nhưng nếu UI cần phân biệt “sửa dữ liệu” với “thử lại”, chính sách gom ấy là không phù hợp — hãy dùng phương án B.
+If two separate `catch` blocks would both just `return "UNAVAILABLE";`, multi-catch expresses this concisely without duplication. However, if the UI must distinguish “fix data” from “try again”, that merged policy is inappropriate—use Option B.
 
-### Chương trình đầy đủ: `SharedPolicyDemo.java`
+### Complete program: `SharedPolicyDemo.java`
 
 ```java
 import java.io.IOException;
@@ -97,14 +97,14 @@ public final class SharedPolicyDemo {
 }
 ```
 
-Chạy ở thư mục chứa tệp:
+Run in the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 SharedPolicyDemo.java
 java SharedPolicyDemo
 ```
 
-Output chính xác:
+Exact output:
 
 ```text
 io=UNAVAILABLE
@@ -112,43 +112,43 @@ parse=UNAVAILABLE
 ok=READY
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `execute("io")` ném `IOException` và `execute("parse")` ném `ParseException`.
-- `catch (IOException | ParseException e)` bắt đúng một trong hai kiểu ngoại lệ (hoặc subtype của một kiểu), không bắt mọi lỗi tồn tại trong chương trình.
-- Chính sách của `handle` trả cùng `UNAVAILABLE` cho cả hai nhánh. Không cần đoán loại lỗi tại runtime để quyết định, vì chính sách đã thống nhất.
-- Trường hợp `ok` đi qua `return "READY";` trong `try`, không vào `catch`.
-- Ví dụ chủ ý mô phỏng việc chuyển lỗi thành **trạng thái trả về**, phù hợp với hợp đồng giả định của một status probe. **Không áp dụng tùy tiện** cho các thao tác cần báo lỗi chính xác; nếu mất nguyên nhân gây khó sửa lỗi, hãy log ở một boundary phù hợp hoặc chuyển đổi ngoại lệ có `cause`.
+- `execute("io")` throws `IOException` and `execute("parse")` throws `ParseException`.
+- `catch (IOException | ParseException e)` catches strictly one of those two exception types (or a subtype of one), not every error that exists in the program.
+- `handle`'s policy returns the same `UNAVAILABLE` for both branches. There is no need to inspect the runtime error type to decide, because the policy is unified.
+- The `ok` case takes `return "READY";` inside `try` without entering `catch`.
+- The example deliberately simulates converting errors into a **return status**, fitting the hypothetical contract of a status probe. **Do not apply this indiscriminately** to operations that must report precise failures; if losing the cause hinders debugging, log at an appropriate boundary or translate the exception with `cause`.
 
-### 3.2. Multi-catch tốt hơn `catch (Exception e)` ở đâu?
+### 3.2. How is multi-catch better than `catch (Exception e)`?
 
 ```java
 catch (IOException | ParseException e) {
-    // Chỉ hai nhóm ngoại lệ đã được cân nhắc.
+    // Only the two deliberately chosen exception groups.
 }
 ```
 
-khác với:
+differs from:
 
 ```java
 catch (Exception e) {
-    // Rộng hơn, có thể bắt cả lỗi lập trình ngoài dự kiến.
+    // Broader; can catch unexpected programming bugs as well.
 }
 ```
 
-Hai đoạn trên đều là **minh họa đặt sau một `try`**, không phải chương trình hoàn chỉnh. `catch (Exception e)` có thể bắt thêm `NullPointerException`, `IllegalArgumentException` cùng nhiều loại khác vốn không thuộc chính sách fallback. Việc mở rộng phạm vi bắt có thể **che giấu bug**. Chỉ bắt những kiểu mà tầng hiện tại biết cách xử lý đúng.
+Both snippets above are **illustrations placed after a `try`**, not complete programs. `catch (Exception e)` can also catch `NullPointerException`, `IllegalArgumentException`, and many other types that do not belong to the fallback policy. Widening the catch scope can **hide bugs**. Catch only the types the current layer knows how to handle properly.
 
-## 4. Phương án B — Xử lý riêng khi ý nghĩa lỗi khác nhau
+## 4. Option B — Separate handling when error meanings differ
 
-Nếu hệ thống phân biệt **nguồn tạm thời không sẵn sàng** và **bản ghi sai định dạng**, người dùng hoặc tác vụ gọi có thể cần hai hành động khác nhau:
+If the system distinguishes **temporarily unavailable source** from **malformed record**, the user or calling task may need two different actions:
 
-- Lỗi nguồn I/O theo hợp đồng minh họa: đề nghị `RETRY_LATER`.
-- Lỗi định dạng: báo `FIX_INPUT` để sửa dữ liệu trước khi thử lại.
-- Thành công: `ACCEPTED`.
+- I/O source error under the illustrative contract: suggest `RETRY_LATER`.
+- Format error: report `FIX_INPUT` to correct the data before retrying.
+- Success: `ACCEPTED`.
 
-Dùng hai `catch` riêng giúp thân code diễn đạt trực tiếp sự khác biệt. Không gộp chúng chỉ vì cả hai cùng là checked exception.
+Using two separate `catch` clauses lets the code express the difference directly. Do not merge them just because both are checked exceptions.
 
-### Chương trình đầy đủ: `DistinctPolicyDemo.java`
+### Complete program: `DistinctPolicyDemo.java`
 
 ```java
 import java.io.IOException;
@@ -184,7 +184,7 @@ public final class DistinctPolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DistinctPolicyDemo.java
@@ -199,11 +199,11 @@ parse=FIX_INPUT
 ok=ACCEPTED
 ```
 
-**Giải thích:** Cùng hai ngoại lệ như `SharedPolicyDemo`, nhưng **chính sách mới tạo kết quả khác nhau**. `IOException` dẫn tới một kế hoạch retry theo hợp đồng giả lập; `ParseException` buộc sửa input. Cú pháp hai `catch` không phải “lỗi thời” — nó vẫn là lựa chọn đúng khi ý nghĩa nghiệp vụ khác nhau.
+**Explanation:** The same two exceptions as in `SharedPolicyDemo`, yet **different policies produce different outcomes**. `IOException` leads to a retry plan under the simulated contract; `ParseException` forces fixing the input. Two-`catch` syntax is not “outdated”—it remains the right choice when business meanings differ.
 
-Trong ứng dụng thật, đừng xem `IOException` đồng nghĩa với “mạng chập chờn”. Có thể cần phân loại chi tiết hơn theo **bối cảnh**, subtype, error code, tính lặp lại an toàn của thao tác và deadline. Nếu không đủ thông tin để quyết định retry, tốt hơn nên **propagate** hoặc dùng lỗi domain cụ thể, thay vì trả nhãn sai cho caller.
+In real applications, do not treat `IOException` as synonymous with “flaky network”. You may need finer classification by **context**, subtype, error code, safe repeatability of the operation, and deadlines. If there is insufficient information to decide on a retry, it is better to **propagate** or use a specific domain error instead of returning a misleading label to the caller.
 
-### 4.1. Hai `catch` có thể chia sẻ helper mà vẫn giữ chính sách riêng
+### 4.1. Two `catch` blocks can share a helper while keeping separate policies
 
 ```java
 try {
@@ -217,35 +217,35 @@ try {
 }
 ```
 
-Đây là đoạn mô tả **trong một ngữ cảnh có sẵn các helper `process`, `recordFailure`, `scheduleRetry`, `rejectInput`**, không phải chương trình chạy độc lập. Cả hai nhánh có thao tác chung `recordFailure` nhưng **chính sách phục hồi khác nhau**. Gọi một helper chung tốt hơn việc gộp thành một `catch` rồi viết chuỗi `if (e instanceof ...)` chỉ để chia tách lại ý nghĩa.
+This snippet assumes **a context with existing helpers `process`, `recordFailure`, `scheduleRetry`, and `rejectInput`**, not a standalone runnable program. Both branches share the `recordFailure` operation yet have **different recovery policies**. Calling a shared helper is better than combining into one `catch` and writing an `if (e instanceof ...)` chain only to split the meanings back apart.
 
-Các helper trong ứng dụng thật cần dùng một cơ chế quan sát lỗi nhất quán. Tránh log cùng một stack trace ở cả tầng repository, service và API nếu tầng bên ngoài đã chịu trách nhiệm báo cáo.
+Helpers in real applications should use a consistent observability mechanism. Avoid logging the same stack trace in the repository, service, and API layers if an outer layer is already responsible for reporting.
 
-### 4.2. Thứ tự bắt khi có quan hệ kế thừa
+### 4.2. Catch order when inheritance is involved
 
-Với các subtype khác nhau của cùng nhóm ngoại lệ, nhánh cụ thể phải đi trước nhánh bao quát:
+For different subtypes of the same exception family, the specific clause must precede the broader clause:
 
 ```java
 try {
     readFile();
 } catch (java.io.FileNotFoundException e) {
-    // Chính sách cho trường hợp không tìm thấy tệp.
+    // Policy for file-not-found cases.
 } catch (IOException e) {
-    // Chính sách cho các lỗi I/O còn lại.
+    // Policy for remaining I/O errors.
 }
 ```
 
-Đây là đoạn minh họa; `readFile()` phải được định nghĩa trong chương trình cụ thể. `FileNotFoundException` là subtype của `IOException`. Nếu đặt `catch (IOException e)` trước, nhánh `FileNotFoundException` phía sau sẽ không còn khả năng được chọn và gây lỗi biên dịch.
+This is an illustrative snippet; `readFile()` must be defined in a concrete program. `FileNotFoundException` is a subtype of `IOException`. If `catch (IOException e)` is placed first, the trailing `FileNotFoundException` clause becomes unselectable and causes a compile error.
 
-**Không viết** `catch (FileNotFoundException | IOException e)`. Multi-catch **không cho phép các lựa chọn có quan hệ subtype/supertype với nhau**; `IOException` đã bao gồm `FileNotFoundException`. Khi chỉ cần chính sách chung, `catch (IOException e)` là đủ. Khi cần chính sách riêng, dùng hai `catch` đúng thứ tự như trên.
+**Do not write** `catch (FileNotFoundException | IOException e)`. Multi-catch **does not allow alternatives with a subtype/supertype relationship**; `IOException` already includes `FileNotFoundException`. When a single shared policy is needed, `catch (IOException e)` suffices. When distinct policies are needed, use two `catch` clauses in proper order as shown above.
 
-## 5. Phương án C — Chuyển đổi ngoại lệ để giữ abstraction API
+## 5. Option C — Exception translation to preserve API abstraction
 
-Trong kiến trúc nhiều tầng, một tầng ứng dụng có thể không muốn caller biết `IOException` hay `ParseException` của tầng tải dữ liệu. Caller chỉ cần hiểu lỗi **không thể nạp yêu cầu**.
+In a layered architecture, an application layer may not want callers to know about `IOException` or `ParseException` from the data-loading layer. Callers only need to understand **unable to load request**.
 
-Khi đó, thay vì nuốt lỗi hoặc phơi bày chi tiết tầng thấp, có thể chuyển đổi thành `RequestLoadException`. Điều quan trọng là **giữ nguyên cause** qua constructor `super(message, cause)` để chẩn đoán vẫn truy ra ngoại lệ gốc.
+In that case, instead of swallowing the error or leaking low-level details, you can translate it into `RequestLoadException`. The key is **preserving the cause** via the `super(message, cause)` constructor so diagnostics can still trace back to the original exception.
 
-### Chương trình đầy đủ: `TranslatePolicyDemo.java`
+### Complete program: `TranslatePolicyDemo.java`
 
 ```java
 import java.io.IOException;
@@ -290,7 +290,7 @@ public final class TranslatePolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TranslatePolicyDemo.java
@@ -305,54 +305,54 @@ io=request load failed; cause=IOException
 parse=request load failed; cause=ParseException
 ```
 
-**Ý nghĩa của ba lớp:**
+**Role of the three layers:**
 
-1. `readRaw` là điểm có thể sinh checked exception gắn với thao tác thấp tầng.
-2. `load` quy đổi hai nguyên nhân thành một ngoại lệ **tầng ứng dụng**. Nó vẫn dùng multi-catch vì cả hai cùng dẫn tới chính sách “không nạp được yêu cầu”.
-3. Caller bắt `RequestLoadException` và không cần khai báo `throws IOException, ParseException` ở `load`, vì trong ví dụ `RequestLoadException` được định nghĩa là subclass của `RuntimeException`.
-4. `e.getCause()` vẫn cho biết lỗi gốc; điều này khác với `new RequestLoadException("request load failed", null)` hoặc tạo ngoại lệ mới mà bỏ qua cause.
+1. `readRaw` is the point capable of producing checked exceptions tied to low-level operations.
+2. `load` maps both causes into a single **application-layer** exception. It still uses multi-catch because both lead to the same “unable to load request” policy.
+3. The caller catches `RequestLoadException` and does not need `load` to declare `throws IOException, ParseException`, because in this example `RequestLoadException` is defined as a subclass of `RuntimeException`.
+4. `e.getCause()` still reveals the original error; this differs from `new RequestLoadException("request load failed", null)` or creating a new exception while dropping the cause.
 
-### 5.1. Khi nào chuyển thành checked, khi nào thành unchecked?
+### 5.1. When to translate to checked versus unchecked?
 
-Không có quy tắc “mọi exception thấp tầng phải biến thành runtime exception”. Đây là **quyết định hợp đồng của API**:
+There is no rule that “every low-level exception must become a runtime exception”. This is an **API contract decision**:
 
-- **Checked domain exception:** phù hợp nếu caller được thiết kế để nhận diện và có hành động phục hồi cụ thể bắt buộc cân nhắc; chữ ký phương thức ghi `throws YourCheckedException`.
-- **Unchecked domain exception:** có thể phù hợp khi caller không có cách phục hồi tại điểm gọi và chính sách thường được xử lý ở ranh giới request/job. Vẫn cần mô tả hợp đồng và tránh giấu lỗi ngoài dự kiến.
-- **Giữ nguyên loại gốc:** phù hợp khi giao diện của tầng đang gọi cố ý cung cấp thông tin kỹ thuật đó và caller thực sự xử lý được.
-- **Chuyển thành kết quả thường (`Result`/status/enum):** chỉ phù hợp nếu thất bại là một trạng thái nghiệp vụ được dự kiến, có biểu diễn minh bạch. Không tự động trả success giả.
+- **Checked domain exception:** appropriate if callers are designed to recognize it and have a mandatory recovery action to consider; the method signature declares `throws YourCheckedException`.
+- **Unchecked domain exception:** can be appropriate when the caller has no way to recover at the call site and policy is typically handled at a request/job boundary. Still document the contract and avoid hiding unexpected errors.
+- **Keep original type:** appropriate when the calling layer's interface intentionally exposes those technical details and the caller can genuinely handle them.
+- **Convert to a regular result (`Result`/status/enum):** appropriate only if failure is an expected business state with a transparent representation. Never return a fake success automatically.
 
-**Không đổi checked thành unchecked chỉ để “cho code compile”.** Hãy xác định caller cần biết điều gì, ở tầng nào có khả năng xử lý và yêu cầu của API là gì.
+**Do not convert checked to unchecked solely “to make the code compile”.** Determine what the caller needs to know, which layer can handle it, and what the API requires.
 
-### 5.2. Bảo toàn ngữ cảnh và tránh đánh mất cause
+### 5.2. Preserving context and avoiding loss of cause
 
-Một bản dịch tốt có thông điệp phù hợp cấp nghiệp vụ, ví dụ `"request load failed"`, và giữ nguyên `Throwable` gốc trong cause. Nếu cần thêm ID của yêu cầu hoặc tên nguồn để truy vết, chỉ đưa thông tin **không nhạy cảm** vào message/log. Tránh lộ dữ liệu nội bộ, đường dẫn bí mật hoặc chi tiết không phù hợp ra response công khai.
+A good translation carries a business-appropriate message, such as `"request load failed"`, and preserves the original `Throwable` in the cause. If you need to include a request ID or source name for traceability, put only **non-sensitive** details in the message/log. Avoid exposing internal data, secret paths, or inappropriate details in public responses.
 
-Hạn chế **dịch lặp qua nhiều tầng** khi không tăng thêm ngữ nghĩa, chẳng hạn liên tục bọc `AException` vào `BException` rồi `CException` mà không có ranh giới hợp đồng rõ. Nếu nhiều tầng đều log và bọc, stack trace khó đọc và cảnh báo bị nhân lên.
+Avoid **repeatedly translating across many layers** when it adds no semantic value—such as wrapping `AException` into `BException` and then `CException` without clear contract boundaries. If multiple layers all log and wrap, stack traces become hard to read and alerts multiply.
 
-### 5.3. Chuyển đổi khác với rethrow
+### 5.3. Translation differs from rethrow
 
 ```java
 catch (IOException | ParseException e) {
-    throw e; // Lan truyền cùng đối tượng ngoại lệ gốc.
+    throw e; // Propagates the exact same original exception object.
 }
 ```
 
-so với:
+versus:
 
 ```java
 catch (IOException | ParseException e) {
     throw new RequestLoadException("request load failed", e);
-    // Ném đối tượng ngoại lệ mới, loại mới, có cause trỏ đến e.
+    // Throws a new exception object, of a new type, with cause pointing to e.
 }
 ```
 
-Đây là **hai nhánh thay thế mang tính minh họa**; đoạn thứ hai cần lớp `RequestLoadException` như đã định nghĩa trong chương trình đầy đủ. `throw e` bảo toàn loại và đối tượng exception, nhưng caller vẫn phải xử lý checked exceptions theo quy tắc Java. `throw new ...` thay loại ngoại lệ mà caller thấy, vì vậy phải được chọn có chủ đích.
+These are **two illustrative alternative branches**; the second requires the `RequestLoadException` class as defined in the complete program. `throw e` preserves both the exception type and object, though callers must still handle checked exceptions per Java rules. `throw new ...` changes the exception type the caller sees, so it must be chosen deliberately.
 
-## 6. Phương án D — Không xử lý tại đây: rethrow có kiểm soát
+## 6. Option D — Not handling here: controlled rethrow
 
-Một tầng trung gian có thể cần thực hiện thao tác quan sát chung (ví dụ ghi metric) rồi để ngoại lệ **đến caller có đủ ngữ cảnh**. Java hỗ trợ rethrow mà không cần gói lại mọi lần.
+An intermediate layer may need to perform a shared observation step (such as recording a metric) and then let the exception **reach a caller with sufficient context**. Java supports rethrowing without wrapping every time.
 
-### Chương trình đầy đủ: `RethrowPolicyDemo.java`
+### Complete program: `RethrowPolicyDemo.java`
 
 ```java
 import java.io.IOException;
@@ -387,7 +387,7 @@ public final class RethrowPolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RethrowPolicyDemo.java
@@ -404,165 +404,165 @@ parse=PROPAGATED
 ok=OK
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `parse` quan sát loại exception nhưng không cố làm nó biến mất; `throw e` đẩy lỗi cho caller.
-- Caller `main` bắt cùng hai loại ngoại lệ và có thể đưa ra quyết định của mình.
-- Chữ ký `parse` ghi `throws IOException, ParseException`; đó là một phần của hợp đồng compile-time với checked exceptions.
-- Multi-catch từ Java 7 cho phép biểu diễn chung thân `catch`. Khi rethrow, trình biên dịch áp dụng phân tích checked exception theo những loại có thể được ném; ví dụ đã biên dịch được trên JDK 17.
-- Hãy thận trọng khi log trước `throw e`: nếu caller cũng log cùng stack trace, hệ thống có thể ghi lỗi hai lần. Một metric không chứa dữ liệu nhạy cảm có thể có ích, nhưng vẫn cần quy ước quan sát lỗi nhất quán.
+- `parse` observes the exception type without making it disappear; `throw e` passes the error to the caller.
+- Caller `main` catches the same two exception types and can make its own decision.
+- `parse`'s signature declares `throws IOException, ParseException`; that is part of the compile-time contract for checked exceptions.
+- Multi-catch from Java 7 allows expressing a shared `catch` body. On rethrow, the compiler applies checked-exception analysis based on the types that can be thrown; the example compiled on JDK 17.
+- Be cautious about logging before `throw e`: if the caller also logs the same stack trace, the system may log the failure twice. A metric free of sensitive data can be useful, yet a consistent observability convention is still needed.
 
-**Phương án “để ngoại lệ tự lan lên” cũng hợp lệ:** Nếu phương thức chỉ ủy quyền và không có việc gì cần làm tại đây, có thể không viết `try/catch` ở tầng trung gian, khai báo/để exception lan theo hợp đồng thích hợp. Đừng thêm `catch` chỉ để `throw e` mà không tạo thêm giá trị.
+**The “let the exception propagate directly” option is also valid:** If a method merely delegates and has nothing to do here, you can omit `try/catch` in the intermediate layer and declare/propagate exceptions per the proper contract. Do not add a `catch` just to `throw e` when it adds no value.
 
-## 7. Quy tắc cú pháp multi-catch cần nhớ
+## 7. Multi-catch syntax rules to remember
 
-### 7.1. Cú pháp và ý nghĩa của dấu `|`
+### 7.1. Syntax and meaning of `|`
 
 ```java
 catch (IOException | ParseException e) {
-    // Xử lý chung.
+    // Shared handling.
 }
 ```
 
-Đoạn này là một `catch` của một `try` bên ngoài; **không viết** `catch (IOException e | ParseException e)` vì chỉ có **một** tên biến `e` đứng sau danh sách các type thay thế.
+This snippet is one `catch` for an enclosing `try`; **do not write** `catch (IOException e | ParseException e)` because only **one** variable name `e` follows the list of alternative types.
 
-`IOException` và `ParseException` là hai loại không có quan hệ kế thừa trực tiếp. Mỗi loại có thể có các subtype phù hợp được bắt. Việc liệt kê hai loại là quy tắc **OR khi bắt ngoại lệ**, không phải giao kiểu dữ liệu hay phép toán bitwise trên giá trị số.
+`IOException` and `ParseException` are two types with no direct inheritance relationship. Each type can have matching subtypes caught. Listing both types is an **OR rule when catching exceptions**, not a data type intersection or a bitwise operation on numeric values.
 
-### 7.2. Không kết hợp hai lựa chọn có quan hệ kế thừa
+### 7.2. Do not combine two alternatives with an inheritance relationship
 
 ```java
-// CỐ Ý SAI: FileNotFoundException là subclass của IOException.
+// INTENTIONALLY WRONG: FileNotFoundException is a subclass of IOException.
 catch (java.io.FileNotFoundException | IOException e) {
     System.out.println(e.getMessage());
 }
 ```
 
-Ví dụ này chỉ là **mảnh mã cố ý sai** và không thể biên dịch. Theo Java Language Specification, nếu một kiểu trong danh sách là subtype của kiểu khác cũng trong danh sách, multi-catch bị từ chối. Thay bằng `catch (IOException e)` nếu muốn chung cách xử lý; hoặc viết hai `catch` riêng với nhánh cụ thể đứng trước nếu muốn chính sách khác nhau.
+This example is an **intentionally invalid fragment** and cannot compile. According to the Java Language Specification, if one type in the list is a subtype of another type also in the list, the multi-catch is rejected. Replace with `catch (IOException e)` if shared handling is desired, or write two separate `catch` clauses with the specific clause first if different policies are desired.
 
-### 7.3. Tham số multi-catch ngầm là `final`
+### 7.3. The multi-catch parameter is implicitly `final`
 
 ```java
-// CỐ Ý SAI: không được gán lại tham số multi-catch.
+// INTENTIONALLY WRONG: cannot reassign a multi-catch parameter.
 catch (IOException | ParseException e) {
     e = new IOException("replacement");
 }
 ```
 
-Đây là **mảnh code cố ý sai**. Biến `e` trong multi-catch **được xem như khai báo `final`**; compiler không cho gán lại. Điều này không cấm gọi `e.getMessage()`, `e.getCause()` hay `throw e`. Cũng không cấm tạo exception **mới** với `new DomainException(..., e)` và ném nó, vì đó không phải gán lại `e`.
+This is an **intentionally invalid code fragment**. The variable `e` in a multi-catch is **treated as declared `final`**; the compiler forbids reassignment. This does not prevent calling `e.getMessage()`, `e.getCause()`, or `throw e`. Nor does it prevent creating a **new** exception via `new DomainException(..., e)` and throwing it, because that does not reassign `e`.
 
-Trong multi-catch, kiểu tĩnh dùng được của `e` dựa trên kiểu chung phù hợp của các alternative. Không thể tùy tiện gọi method chỉ có trên riêng `IOException` mà không có ở nhóm type chung. Nếu hành vi của nhánh thật sự cần method riêng, hai `catch` thường dễ diễn đạt hơn.
+In a multi-catch, the usable static type of `e` is based on the appropriate common type of the alternatives. You cannot arbitrarily call a method present only on `IOException` and absent from the common type. If a branch's behavior genuinely requires a specific method, two `catch` blocks are usually clearer to express.
 
-### 7.4. Checked exceptions vẫn được kiểm tra
+### 7.4. Checked exceptions are still checked
 
-Multi-catch không vô hiệu hóa nguyên tắc checked exception:
+Multi-catch does not disable checked-exception rules:
 
-- Một phương thức có thể ném checked exception chưa được bắt phải khai báo `throws` tương ứng hoặc chuyển đổi thành loại exception khác phù hợp.
-- `catch (IOException | ParseException e)` chỉ bắt những loại được liệt kê hoặc subtype tương ứng, không tự xử lý một checked exception khác.
-- `throw e` có thể yêu cầu hợp đồng `throws IOException, ParseException` ở hàm bao quanh.
-- Việc đổi thành `catch (Exception e)` để tránh nghĩ về kiểu exception không phải cách làm tốt; còn có thể bắt nhầm các runtime exception chưa được dự kiến.
+- A method that can throw an uncaught checked exception must declare the corresponding `throws` or translate it into another appropriate exception type.
+- `catch (IOException | ParseException e)` catches only the listed types or their subtypes; it does not automatically handle a different checked exception.
+- `throw e` may require a `throws IOException, ParseException` contract on the enclosing method.
+- Switching to `catch (Exception e)` to avoid thinking about exception types is poor practice; it can also accidentally catch unexpected runtime exceptions.
 
-### 7.5. Thứ tự `catch` vẫn quan trọng
+### 7.5. `catch` ordering still matters
 
-Các `catch` của một `try` được xét theo thứ tự. Khi có nhánh subtype và supertype, đặt subtype trước. Với hai ngoại lệ không liên quan như `IOException` và `ParseException`, việc chọn chung hay riêng được quyết định bởi chính sách; không cần sắp xếp giả theo “độ nghiêm trọng” của class name.
+The `catch` clauses of a `try` are evaluated in order. When there are subtype and supertype clauses, put the subtype first. For two unrelated exceptions like `IOException` and `ParseException`, choosing shared or separate handling is dictated by policy; do not invent an artificial ordering by “severity” of class names.
 
-### 7.6. Thời điểm dọn tài nguyên
+### 7.6. When to clean up resources
 
-Nếu thao tác có file, stream hoặc resource `AutoCloseable`, dùng **try-with-resources** để đóng tài nguyên đúng cách; đừng xem multi-catch là cơ chế giải quyết việc đóng. Hai tính năng có thể phối hợp:
+If an operation uses files, streams, or `AutoCloseable` resources, use **try-with-resources** to close them properly; do not treat multi-catch as a closing mechanism. Both features work well together:
 
 ```java
 try (java.io.BufferedReader reader =
              java.nio.file.Files.newBufferedReader(path)) {
-    // Đọc/parse dữ liệu, có thể phát sinh IOException hoặc exception khác.
+    // Read/parse data; may throw IOException or another exception.
 } catch (IOException | ParseException e) {
-    // Áp dụng chính sách khi các ngoại lệ này thực sự có thể xảy ra.
+    // Apply policy when these exceptions can genuinely occur.
 }
 ```
 
-Đây là **minh họa có các biến/hành động `path` và phần parse chưa được định nghĩa**, không phải chương trình độc lập. Trong chương trình thực tế, `ParseException` phải có khả năng được ném từ phần try (hoặc từ method mà nó gọi) thì kiểu checked này mới thích hợp trong `catch`. Try-with-resources giải quyết vòng đời tài nguyên; multi-catch giải quyết nhóm ngoại lệ. Không dùng `finally` thủ công để đóng tài nguyên khi try-with-resources diễn đạt đúng yêu cầu.
+This is an **illustration with undefined `path` variable and parsing operations**, not a standalone program. In a real program, `ParseException` must be throwable from the `try` block (or from a method it calls) for that checked type to be valid in `catch`. Try-with-resources handles resource lifecycle; multi-catch handles exception grouping. Do not use a manual `finally` block to close resources when try-with-resources expresses the requirement cleanly.
 
-## 8. Cách quyết định qua một luồng câu hỏi
+## 8. How to decide via a sequence of questions
 
-Khi gặp nhiều `catch` lặp code, đừng ngay lập tức dùng `|`. Hãy trả lời theo thứ tự:
+When encountering multiple `catch` blocks with duplicate code, do not reach for `|` immediately. Answer in order:
 
-**Câu 1 — Tầng hiện tại có đủ ngữ cảnh để quyết định không?**
+**Question 1 — Does the current layer have enough context to decide?**
 
-- **Không:** để exception lan lên hoặc thêm thông tin cần thiết bằng một domain exception có `cause`.
-- **Có:** xác định chính xác hành động phục hồi/kết quả với từng nhóm exception.
+- **No:** let the exception propagate upward or add needed context with a domain exception carrying `cause`.
+- **Yes:** determine the exact recovery action/outcome for each exception group.
 
-**Câu 2 — Mọi kiểu ngoại lệ đang cân nhắc có thật sự cùng hành động?**
+**Question 2 — Do all exception types under consideration genuinely share the exact same action?**
 
-- **Có:** dùng multi-catch với danh sách type cụ thể nếu các loại không có quan hệ subtype với nhau.
-- **Không:** dùng nhiều `catch` riêng; chỉ gom phần phụ trợ (log/metric) vào helper nếu hữu ích.
+- **Yes:** use multi-catch with a specific type list if the types have no subtype relationship with each other.
+- **No:** use separate `catch` blocks; extract only auxiliary steps (logging/metrics) into a helper if useful.
 
-**Câu 3 — Caller có nên biết loại exception thấp tầng không?**
+**Question 3 — Should the caller know the low-level exception type?**
 
-- **Có, vì caller có logic xử lý đã định nghĩa:** giữ nguyên/rethrow các exception đó.
-- **Không, vì hợp đồng API mô tả lỗi nghiệp vụ/tầng ứng dụng:** chuyển đổi sang exception có tên phù hợp và gắn `cause`.
+- **Yes, because the caller has defined handling logic:** preserve/rethrow those exceptions.
+- **No, because the API contract describes business/application errors:** translate into an appropriately named exception and attach `cause`.
 
-**Câu 4 — Có đang vô tình che giấu lỗi không?**
+**Question 4 — Are you inadvertently masking errors?**
 
-- Trả kết quả success giả sau exception có thể khiến dữ liệu hỏng bị bỏ qua.
-- Bắt `Exception` rộng vì ngại khai báo type có thể làm mất tín hiệu lỗi lập trình.
-- Log rồi nuốt lỗi mà caller vẫn tưởng thành công có thể gây sai lệch giao dịch.
+- Returning a fake success result after an exception can cause corrupt data to be ignored.
+- Broadly catching `Exception` to avoid declaring types can lose signals of programming bugs.
+- Logging and swallowing an error while the caller assumes success can corrupt transactions.
 
-**Câu 5 — Cần test điều gì trước khi chấp nhận thiết kế?**
+**Question 5 — What must be tested before accepting the design?**
 
-- Phản hồi cho từng loại lỗi, không chỉ happy path.
-- Đúng kiểu ngoại lệ được propagate hoặc translate.
-- `getCause()` trỏ về lỗi gốc trong trường hợp translation.
-- Không có branch bắt trùng/hierarchy sai; checked exception được trình biên dịch xác nhận.
-- Không retry hoặc commit thao tác nhiều lần ngoài mong muốn.
+- Response for every error type, not only the happy path.
+- Exact exception type propagated or translated.
+- `getCause()` pointing to the original error in translation cases.
+- No duplicate catches or invalid hierarchy; checked types verified by the compiler.
+- No unintended repeated retries or commits.
 
-Có thể tóm lại:
+In summary:
 
-| Quyết định thực tế | Tín hiệu chọn |
+| Practical decision | Selection signal |
 | --- | --- |
-| Shared | Cùng mục đích nghiệp vụ, cùng action, cùng kết quả |
-| Distinct | Khác khả năng phục hồi, trách nhiệm caller, thông báo hoặc hành động |
-| Translate | Đổi từ mô hình lỗi nội bộ sang hợp đồng của tầng gọi, giữ cause |
-| Rethrow | Chưa xử lý được ở đây, giữ nguyên type/object và giao cho caller |
+| Shared | Same business intent, same action, same outcome |
+| Distinct | Different recoverability, caller responsibility, message, or action |
+| Translate | Convert from internal error model to calling layer's contract, preserving cause |
+| Rethrow | Cannot handle here yet; preserve type/object and delegate to caller |
 
-## 9. Ma trận kiểm thử bắt buộc và kết quả tham chiếu
+## 9. Mandatory test matrix and reference results
 
-Bốn chương trình trên sử dụng đầu vào cố định, không cần file thật hay mạng. Bạn có thể kiểm tra bằng lệnh `javac --release 17` để bảo đảm không dựa vào cú pháp quá mới so với mức tương thích Java 17.
+The four programs above use fixed inputs without requiring real files or network access. You can verify them with `javac --release 17` to ensure they do not rely on syntax newer than Java 17 compatibility.
 
-| Chương trình | Đầu vào/kịch bản | Kỳ vọng | Ý nghĩa |
+| Program | Input/scenario | Expected | Meaning |
 | --- | --- | --- | --- |
-| `SharedPolicyDemo` | `io` | `UNAVAILABLE` | Xử lý chung IOException |
-| `SharedPolicyDemo` | `parse` | `UNAVAILABLE` | Xử lý chung ParseException |
-| `SharedPolicyDemo` | `ok` | `READY` | Không vào catch khi thành công |
-| `DistinctPolicyDemo` | `io` | `RETRY_LATER` | Chính sách riêng cho nguồn |
-| `DistinctPolicyDemo` | `parse` | `FIX_INPUT` | Chính sách riêng cho định dạng |
-| `DistinctPolicyDemo` | `ok` | `ACCEPTED` | Không đánh đồng thành công/thất bại |
-| `TranslatePolicyDemo` | `io` | `RequestLoadException` có cause `IOException` | Dịch loại và giữ lỗi gốc |
-| `TranslatePolicyDemo` | `parse` | `RequestLoadException` có cause `ParseException` | Dịch loại và giữ lỗi gốc |
-| `TranslatePolicyDemo` | `ok` | `READY` | Không tạo exception khi thành công |
-| `RethrowPolicyDemo` | `io` và `parse` | Caller nhận cùng nhóm lỗi đã ném | Giữ nguyên ngoại lệ để caller xử lý |
-| `RethrowPolicyDemo` | `ok` | `OK` | Không phát sinh false failure |
+| `SharedPolicyDemo` | `io` | `UNAVAILABLE` | Shared handling of IOException |
+| `SharedPolicyDemo` | `parse` | `UNAVAILABLE` | Shared handling of ParseException |
+| `SharedPolicyDemo` | `ok` | `READY` | Does not enter catch on success |
+| `DistinctPolicyDemo` | `io` | `RETRY_LATER` | Separate policy for source error |
+| `DistinctPolicyDemo` | `parse` | `FIX_INPUT` | Separate policy for format error |
+| `DistinctPolicyDemo` | `ok` | `ACCEPTED` | Does not conflate success and failure |
+| `TranslatePolicyDemo` | `io` | `RequestLoadException` with cause `IOException` | Translates type and preserves original error |
+| `TranslatePolicyDemo` | `parse` | `RequestLoadException` with cause `ParseException` | Translates type and preserves original error |
+| `TranslatePolicyDemo` | `ok` | `READY` | Creates no exception on success |
+| `RethrowPolicyDemo` | `io` and `parse` | Caller receives the same thrown error types | Preserves original exception for caller handling |
+| `RethrowPolicyDemo` | `ok` | `OK` | Produces no false failure |
 
-### Kiểm chứng âm bằng `javac`
+### Negative verification with `javac`
 
-Ba lỗi sau cần được phát hiện bằng **compile test**, không phải chờ đến runtime:
+The following three errors should be caught via **compile tests**, without waiting for runtime:
 
-1. `catch (FileNotFoundException | IOException e)` — **FAIL** do hai alternative có quan hệ subclass/superclass.
-2. Gán `e = new IOException()` bên trong `catch (IOException | ParseException e)` — **FAIL** vì `e` là tham số ngầm `final`.
-3. Một phương thức `throws IOException` nhưng lại có `ParseException` chưa bị bắt và có thể thoát ra — **FAIL** do hợp đồng checked exceptions không đầy đủ.
+1. `catch (FileNotFoundException | IOException e)` — **FAIL** because the two alternatives have a subclass/superclass relationship.
+2. Assigning `e = new IOException()` inside `catch (IOException | ParseException e)` — **FAIL** because `e` is an implicitly `final` parameter.
+3. A method declaring `throws IOException` while an uncaught `ParseException` can escape — **FAIL** due to an incomplete checked-exception contract.
 
-Các tình huống cố ý sai nên thử trong **file độc lập** và biên dịch riêng từng ca. Thông điệp chẩn đoán của compiler khác nhau theo phiên bản; điều cần xác nhận là mã biên dịch trả trạng thái thất bại và đúng nguyên nhân. Không đưa chúng vào cùng file chứa các chương trình mẫu chạy thành công.
+Intentionally invalid cases should be tested in **standalone files** compiled separately one by one. Compiler diagnostics vary by version; what to verify is that compilation exits with failure and for the expected reason. Do not put them in the same file as the runnable sample programs.
 
-### Kiểm thử việc chuyển đổi cause
+### Testing cause translation
 
-Với `TranslatePolicyDemo`, thử sửa:
+With `TranslatePolicyDemo`, try changing:
 
 ```java
 throw new RequestLoadException("request load failed", e);
 ```
 
-thành phiên bản bỏ cause (nếu constructor cho phép). Hỏi: caller có còn quan sát được `IOException`/`ParseException` từ `getCause()` không? Với phiên bản chuẩn ở trên, có; đó là một điều kiện quan trọng của translation đáng tin cậy. Đừng thực hiện thay đổi này trong mã sản phẩm chỉ để “giảm thông tin lỗi”.
+to a version that drops the cause (if the constructor allows). Ask: can the caller still observe `IOException`/`ParseException` from `getCause()`? With the proper version above, yes; that is a crucial requirement for reliable translation. Never make that change in production code merely to “reduce error details”.
 
-## 10. Những anti-pattern quan trọng
+## 10. Important anti-patterns
 
-### 10.1. Gom vì “cho ngắn” dù chính sách khác nhau
+### 10.1. Grouping “for brevity” despite different policies
 
 ```java
 catch (IOException | ParseException e) {
@@ -570,9 +570,9 @@ catch (IOException | ParseException e) {
 }
 ```
 
-Nếu parse sai định dạng không thể tự hết khi retry, chính sách này có thể khiến hệ thống thử đi thử lại vô ích. Nó chỉ đúng khi **tài liệu nghiệp vụ** cho phép gộp cả hai vào retry; không thể suy ra từ cú pháp.
+If a format parse error cannot fix itself upon retry, this policy can cause the system to retry pointlessly. It is valid only when **business requirements** allow grouping both under retry; it cannot be inferred from syntax.
 
-### 10.2. Bắt `Exception` rồi trả thành công
+### 10.2. Catching `Exception` and returning success
 
 ```java
 catch (Exception e) {
@@ -580,85 +580,85 @@ catch (Exception e) {
 }
 ```
 
-Trong một workflow có side effect, đây là cách làm sai lệch trạng thái. Chỉ trả kết quả thành công khi nghiệp vụ thật sự đã hoàn tất theo hợp đồng, không phải vì muốn giấu stack trace hoặc làm test xanh.
+In a workflow with side effects, this corrupts state. Return a success result only when the business operation truly completed per contract, not to hide stack traces or make tests pass.
 
-### 10.3. Chuyển exception mà bỏ nguyên nhân
+### 10.3. Translating an exception while dropping the cause
 
 ```java
-// Mất nguyên nhân gốc nếu constructor không lưu cause.
+// Loses the original cause if the constructor does not store cause.
 throw new IllegalStateException("request load failed");
 ```
 
-Đặt trong `catch`, dòng này xóa mất liên kết nguyên nhân tới exception ban đầu. Khi chuyển đổi, ưu tiên constructor nhận `cause` phù hợp:
+Placed inside `catch`, this line erases the causal link to the initial exception. When translating, prefer a constructor accepting `cause`:
 
 ```java
 throw new IllegalStateException("request load failed", e);
 ```
 
-Hai dòng trên là ví dụ minh họa; dòng thứ hai phải ở scope có biến `e` là nguyên nhân thực tế.
+These two lines are illustrative examples; the second must be in a scope where `e` is the actual cause.
 
-### 10.4. Đổi mọi checked exception thành unchecked
+### 10.4. Converting all checked exceptions into unchecked ones
 
-Việc bọc mọi `IOException`, `ParseException` và exception khác trong `RuntimeException` chung có thể làm mất các quyết định phục hồi mà caller vốn phải xử lý. Chỉ translate tại ranh giới có ý nghĩa, với loại thông báo và hợp đồng rõ.
+Wrapping every `IOException`, `ParseException`, and other exception in a generic `RuntimeException` can lose recovery decisions that callers are supposed to handle. Translate only at meaningful boundaries, with clear exception types and contracts.
 
-### 10.5. Catch trùng quan hệ subclass
+### 10.5. Catching overlapping subclass relationships
 
-`catch (FileNotFoundException | IOException e)` là không hợp lệ. Đừng giải quyết bằng `catch (Exception e)`. Nếu cùng chính sách, dùng `catch (IOException e)`; nếu khác, tách hai nhánh với subtype trước.
+`catch (FileNotFoundException | IOException e)` is invalid. Do not solve it with `catch (Exception e)`. If they share a policy, use `catch (IOException e)`; if policies differ, split into two clauses with the subtype first.
 
-### 10.6. Ghi log ở mọi tầng hoặc nuốt lỗi hoàn toàn
+### 10.6. Logging at every layer or swallowing errors completely
 
-Một exception đi qua nhiều tầng có thể bị log lặp lại 3–4 lần dù chỉ là một sự cố. Ngược lại, `catch` rỗng không để lại dấu vết khiến hệ thống khó chẩn đoán. Chọn đúng nơi xử lý, quan sát và propagate theo kiến trúc ứng dụng.
+An exception traversing multiple layers can be logged 3–4 times for a single incident. Conversely, an empty `catch` leaves no trace and makes the system hard to diagnose. Choose the right places to handle, observe, and propagate according to the application architecture.
 
-### 10.7. Retry không kiểm soát
+### 10.7. Uncontrolled retries
 
-Trả `RETRY_LATER` hoặc gọi retry không đồng nghĩa với khả năng chạy lại an toàn. Phải cân nhắc giới hạn lần thử, backoff, timeout và idempotency. Exception type cung cấp **một phần** thông tin; không đủ thay thế quyết định về tác dụng phụ.
+Returning `RETRY_LATER` or triggering a retry does not mean re-execution is safe. You must consider attempt limits, backoff, timeouts, and idempotency. Exception type supplies **part** of the information; it is not enough to replace decisions about side effects.
 
-### 10.8. Dùng `instanceof` trong một multi-catch để xây lại hàng loạt nhánh
+### 10.8. Using `instanceof` inside a multi-catch to rebuild branches
 
 ```java
 catch (IOException | ParseException e) {
     if (e instanceof IOException) {
-        // Xử lý riêng cho I/O.
+        // Specific handling for I/O.
     } else {
-        // Xử lý riêng cho parsing.
+        // Specific handling for parsing.
     }
 }
 ```
 
-Đoạn minh họa này không sai cú pháp, nhưng khi hai hành động thật sự khác nhau và không có shared policy, **hai `catch` riêng** thường dễ đọc và bảo trì hơn. Nếu có một bước chung rồi bước riêng phức tạp, cân nhắc helper hoặc refactor ở tầng trách nhiệm thay vì dựng cây `instanceof` khó hiểu.
+This illustrative snippet is not a syntax error, yet when the two actions genuinely differ and have no shared policy, **two separate `catch` blocks** are usually easier to read and maintain. If there is a shared step followed by complex distinct steps, consider a helper or refactoring at the responsibility layer instead of building a confusing `instanceof` tree.
 
-## 11. Bài tập tự luyện
+## 11. Practice exercises
 
-**Bài 1 — Chọn shared hay distinct.** Một bộ đọc cấu hình gặp `IOException` vì file không sẵn sàng hoặc `ParseException` vì cấu trúc file sai. Caller có thể sửa file cấu hình, nhưng không thể sửa kết nối tới ổ lưu trữ. Có nên trả một mã `RETRY_LATER` chung? Giải thích điều kiện để dùng multi-catch.
+**Exercise 1 — Choose shared or distinct.** A configuration loader encounters `IOException` when the file is unavailable or `ParseException` when the file format is invalid. The caller can fix the config file, but cannot fix the connection to storage. Should a shared `RETRY_LATER` code be returned? Explain the condition for using multi-catch.
 
-**Bài 2 — Sửa chính sách.** Dùng `SharedPolicyDemo` làm cơ sở để tạo phiên bản trả `RETRY_LATER` cho `IOException` và `FIX_INPUT` cho `ParseException`. Đối chiếu stdout với `DistinctPolicyDemo` và giải thích vì sao không dùng chung một `catch`.
+**Exercise 2 — Adjust policy.** Using `SharedPolicyDemo` as a base, create a version that returns `RETRY_LATER` for `IOException` and `FIX_INPUT` for `ParseException`. Compare stdout with `DistinctPolicyDemo` and explain why a single shared `catch` is not used.
 
-**Bài 3 — Dịch exception.** Mở rộng `TranslatePolicyDemo` để thông điệp domain chứa tên thao tác an toàn như `"load request"`. Kiểm thử `getCause()` vẫn trả đúng loại ngoại lệ gốc. Vì sao không nên trả trực tiếp message kỹ thuật cho người dùng cuối?
+**Exercise 3 — Exception translation.** Extend `TranslatePolicyDemo` so the domain message includes a safe operation name such as `"load request"`. Test that `getCause()` still returns the exact original exception type. Why should technical messages not be returned directly to end users?
 
-**Bài 4 — Rethrow.** Trong `RethrowPolicyDemo`, bỏ toàn bộ `catch` tại tầng `parse`, để các lệnh trong phương thức trực tiếp ném lỗi theo khai báo `throws`. Quan sát output thay đổi ở các dòng `observed=...` nhưng caller vẫn nhận lỗi. Khi nào catch chỉ để log là không cần?
+**Exercise 4 — Rethrow.** In `RethrowPolicyDemo`, remove the entire `catch` at the `parse` layer so statements inside the method throw errors directly under the `throws` declaration. Observe how output changes on the `observed=...` lines while the caller still receives the errors. When is a log-only `catch` unnecessary?
 
-**Bài 5 — Subclass.** Thiết kế chính sách “file không tồn tại: báo `CREATE_FILE`; các lỗi I/O khác: báo `CHECK_SOURCE`”. Viết hai `catch` đúng thứ tự. Giải thích vì sao `FileNotFoundException | IOException` không được phép trong một multi-catch.
+**Exercise 5 — Subclass.** Design the policy “file does not exist: report `CREATE_FILE`; other I/O errors: report `CHECK_SOURCE`”. Write two `catch` clauses in proper order. Explain why `FileNotFoundException | IOException` is prohibited in a single multi-catch.
 
-**Bài 6 — Chẩn đoán.** Viết câu trả lời ngắn cho ba lỗi compile: quan hệ subclass, tham số catch ngầm final và thiếu checked exception trong `throws`. Phân biệt lỗi compiler với lỗi nghiệp vụ ở hai ví dụ `SharedPolicyDemo`/`DistinctPolicyDemo`.
+**Exercise 6 — Diagnostics.** Write short answers for three compile errors: subclass relationship, implicitly final catch parameter, and missing checked exception in `throws`. Distinguish compiler errors from business logic errors in `SharedPolicyDemo`/`DistinctPolicyDemo`.
 
-### Checklist cho code review
+### Code review checklist
 
-- [ ] Xác định rõ ai chịu trách nhiệm xử lý mỗi loại lỗi; không gom chỉ để code ngắn.
-- [ ] Nếu dùng multi-catch, các alternative độc lập về quan hệ subtype/supertype.
-- [ ] Shared handler chỉ có khi **chính sách của các loại lỗi giống nhau**.
-- [ ] Nếu chính sách khác, dùng các `catch` riêng và đặt subtype trước supertype khi cần.
-- [ ] Nếu translate exception, loại exception mới có ý nghĩa ở tầng API và **giữ cause**.
-- [ ] Không biến checked exception thành unchecked chỉ nhằm bỏ lỗi biên dịch.
-- [ ] Nếu chưa xử lý được, propagate/rethrow; không tạo kết quả success giả.
-- [ ] Không bắt quá rộng, không bắt rỗng, không log lặp, không retry mù quáng.
-- [ ] Có test cho từng loại lỗi và ca thành công; checked types đã được `javac` xác nhận.
-- [ ] Tài nguyên I/O được quản lý riêng bằng cơ chế đóng tài nguyên phù hợp.
+- [ ] Clearly identify who is responsible for handling each error type; do not group solely to shorten code.
+- [ ] If using multi-catch, alternatives are independent with respect to subtype/supertype relationships.
+- [ ] A shared handler exists only when **the policies for the error types are identical**.
+- [ ] If policies differ, use separate `catch` blocks and place subtype before supertype when needed.
+- [ ] If translating exceptions, the new exception type is meaningful at the API layer and **preserves cause**.
+- [ ] Do not turn checked exceptions into unchecked ones merely to silence compile errors.
+- [ ] If unable to handle here, propagate/rethrow; do not fabricate a fake success result.
+- [ ] Avoid catching too broadly, empty catches, duplicate logging, or blind retries.
+- [ ] Include tests for every error type and success case; checked types verified by `javac`.
+- [ ] Manage I/O resources separately using an appropriate resource-closing mechanism.
 
-## Tài liệu chính thức và vẫn áp dụng
+## Official documentation that still applies
 
-- [Java Language Specification 17 — `14.20: `try`, `catch` và multi-catch](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): type alternative, quan hệ subtype, tham số catch ngầm `final`, thứ tự catch.
-- [Java Language Specification 17 — Chapter 11: Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): checked exceptions, phân tích các ngoại lệ có thể được ném và bắt.
-- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): hướng dẫn Java hiện đại về các kiểu xử lý exception, multi-catch, propagation.
-- [Oracle — Catching Multiple Exception Types and Rethrowing Exceptions](https://docs.oracle.com/javase/8/docs/technotes/guides/language/catch-multiple.html): tài liệu gốc của tính năng từ Java 7, nêu multi-catch và precise rethrow; các quy tắc này vẫn được đặc tả Java hiện nay duy trì.
+- [Java Language Specification 17 — §14.20: `try`, `catch`, and multi-catch](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): type alternatives, subtype relationships, implicitly `final` catch parameter, catch ordering.
+- [Java Language Specification 17 — Chapter 11: Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): checked exceptions, analysis of throwable and catchable exceptions.
+- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): modern Java guide on exception handling patterns, multi-catch, propagation.
+- [Oracle — Catching Multiple Exception Types and Rethrowing Exceptions](https://docs.oracle.com/javase/8/docs/technotes/guides/language/catch-multiple.html): original Java 7 feature documentation describing multi-catch and precise rethrow; these rules remain maintained by current Java specifications.
 
-**Kết luận:** `catch (A | B e)` là lựa chọn tốt khi **A và B thực sự có cùng chính sách**; nếu hậu quả khác nhau, giữ `catch` riêng; nếu caller chỉ nên thấy lỗi ở cấp abstraction cao, **translate với cause**; nếu tầng hiện tại chưa thể quyết định, **rethrow/propagate**. Quyết định dựa trên hợp đồng và khả năng phục hồi, không chỉ trên việc làm code ngắn hơn.
+**Conclusion:** `catch (A | B e)` is a good choice when **A and B genuinely share the same policy**; if consequences differ, keep separate `catch`es; if the caller should only see a higher-abstraction error, **translate with cause**; if the current layer cannot decide yet, **rethrow/propagate**. Base the decision on contract and recoverability, not merely on shortening code.

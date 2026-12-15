@@ -1,16 +1,16 @@
-# Predicate và biểu diễn điều kiện trong Java
+# Predicate and Representing Conditions in Java
 
-## 1. Predicate là gì?
+## 1. What is Predicate?
 
-Trong Java, **`Predicate<T>`** là functional interface chuẩn của gói `java.util.function`, biểu diễn một **điều kiện đúng/sai áp dụng cho giá trị kiểu T**. Hợp đồng chức năng (SAM) của nó là:
+In Java, **`Predicate<T>`** is a standard functional interface in the `java.util.function` package, representing a **true/false condition applied to a value of type T**. Its functional contract (SAM) is:
 
 ~~~java
 boolean test(T value);
 ~~~
 
-Một `Predicate<Product>` có thể trả lời “sản phẩm này còn hàng không?”, `Predicate<String>` trả lời “chuỗi này có hợp lệ theo quy tắc đang xét không?”, và `Predicate<Integer>` trả lời “số này có lớn hơn 0 không?”. Khi truyền predicate cho phương thức, ta truyền **quy tắc kiểm tra**; phương thức nhận được phép chọn thời điểm và số lần gọi `test`.
+A `Predicate<Product>` can answer "is this product in stock?", `Predicate<String>` answers "is this string valid according to the rule under consideration?", and `Predicate<Integer>` answers "is this number greater than 0?". When passing a predicate to a method, we pass the **testing rule**; the receiving method is allowed to choose when and how many times to call `test`.
 
-Ví dụ tối giản (mảnh mã đặt bên trong một phương thức):
+Minimal example (code snippet placed inside a method):
 
 ~~~java
 java.util.function.Predicate<Integer> positive = n -> n > 0;
@@ -19,36 +19,36 @@ System.out.println(positive.test(12)); // true
 System.out.println(positive.test(-2)); // false
 ~~~
 
-Trong `n -> n > 0`, `n` là đối số đầu vào và `n > 0` tạo ra giá trị `boolean`. Kiểu `Integer` của `n` được suy ra từ kiểu đích `Predicate<Integer>`. Với kiểu tổng quát `T`, descriptor dễ hiểu của predicate là `(T) -> boolean`; sau khi chỉ định `T = Integer`, nó thành `(Integer) -> boolean`.
+In `n -> n > 0`, `n` is the input argument and `n > 0` produces a `boolean` value. The `Integer` type of `n` is inferred from the target type `Predicate<Integer>`. With a generic type `T`, the intuitive descriptor of a predicate is `(T) -> boolean`; after specifying `T = Integer`, it becomes `(Integer) -> boolean`.
 
-**Điều cần nhớ:** Java không có giá trị chân lý ngầm cho chuỗi hay số như một số ngôn ngữ khác. Phần thân predicate phải tạo ra kết quả kiểu `boolean` (có thể qua biểu thức trả `Boolean` rồi unboxing, nhưng nên tránh khả năng `null`). Một lambda như `n -> n + 1` không thể dùng làm `Predicate<Integer>`.
+**Keep in mind:** Java does not have implicit truthy values for strings or numbers like some other languages. A predicate body must produce a result of type `boolean` (it may do so via an expression returning `Boolean` followed by unboxing, though potential `null` should be avoided). A lambda like `n -> n + 1` cannot be used as a `Predicate<Integer>`.
 
-`Predicate` được giới thiệu từ Java 8 và vẫn là cách tiêu chuẩn để biểu diễn điều kiện trong Java hiện đại, đặc biệt với Collection, Stream, Optional và các API nhận callback.
+`Predicate` was introduced in Java 8 and remains the standard way to represent conditions in modern Java, especially with Collections, Streams, Optional, and APIs accepting callbacks.
 
-## 2. Khi nào nên truyền điều kiện thay vì viết nhiều phương thức?
+## 2. When should you pass a condition instead of writing multiple methods?
 
-Hãy hình dung một danh sách sản phẩm và các yêu cầu:
+Imagine a list of products and these requirements:
 
-- Lấy những sản phẩm có giá từ 100 trở lên.
-- Lấy sản phẩm đang có hàng.
-- Lấy sản phẩm **vừa** có giá từ 100 trở lên **vừa** có hàng.
-- Lấy sản phẩm thỏa **ít nhất một** trong hai điều kiện trên.
+- Get products priced at 100 or more.
+- Get products currently in stock.
+- Get products that **both** are priced at 100 or more **and** are in stock.
+- Get products satisfying **at least one** of the two conditions above.
 
-Nếu sao chép vòng lặp lọc thành nhiều phương thức, ta sẽ lặp lại phần duyệt danh sách và tạo danh sách kết quả. Có thể dùng `Predicate<Product>` để tách **quy trình lọc cố định** ra khỏi **điều kiện thay đổi**:
+If we copy the filtering loop into multiple methods, we repeat iterating over the list and creating the result list. We can use `Predicate<Product>` to separate the **fixed filtering process** from the **varying condition**:
 
 ~~~text
 filter(products, predicate)
     |
-    +-- duyệt lần lượt từng phần tử
+    +-- iterate over each element one by one
     +-- predicate.test(product) -> true/false
-    +-- true: giữ phần tử; false: bỏ qua
+    +-- true: keep element; false: skip
 ~~~
 
-Một phương thức nhận `Predicate<? super T>` có thể nhận nhiều quy tắc cho cùng kiểu phần tử, bao gồm cả predicate xử lý kiểu cha của `T`. Người gọi có thể viết lambda, truyền method reference hoặc kết hợp predicate có sẵn; việc dùng predicate **không yêu cầu tạo interface riêng cho mỗi điều kiện**.
+A method accepting `Predicate<? super T>` can accept many rules for the same element type, including predicates handling a supertype of `T`. Callers can write lambdas, pass method references, or combine existing predicates; using predicates **does not require creating a separate interface for each condition**.
 
-## 3. Ví dụ chạy đầy đủ: lọc một danh sách bằng các điều kiện khác nhau
+## 3. Complete runnable example: filtering a list with different conditions
 
-Tạo tệp **PredicateProductDemo.java**:
+Create the file **PredicateProductDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -132,14 +132,14 @@ public class PredicateProductDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+ (chương trình này cũng dùng được trên Java 8):
+Compile and run with JDK 17+ (this program also works on Java 8):
 
 ~~~bash
 javac PredicateProductDemo.java
 java PredicateProductDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 [Sach]
@@ -148,30 +148,30 @@ Kết quả chính xác:
 [Vo]
 ~~~
 
-Giải thích theo thứ tự:
+Step-by-step explanation:
 
-1. `expensive` là điều kiện `price >= 100`; `available` là method reference tương ứng với `p -> p.isAvailable()`.
-2. `expensive.and(available)` yêu cầu **cả hai điều kiện** đúng. Chỉ `Sach` vừa có giá từ 100 vừa còn hàng.
-3. `expensive.or(available)` yêu cầu **ít nhất một điều kiện** đúng; kết quả là `Sach`, `Vo`, `Cap` theo thứ tự xuất hiện trong danh sách đầu vào.
-4. `expensive.negate()` đảo điều kiện đắt thành giá dưới 100, cho `But` và `Vo`.
-5. Lambda ở lần gọi cuối thay điều kiện bằng độ dài tên không quá hai ký tự; chỉ `Vo` đạt điều kiện.
+1. `expensive` is the condition `price >= 100`; `available` is a method reference equivalent to `p -> p.isAvailable()`.
+2. `expensive.and(available)` requires **both conditions** to be true. Only `Sach` is both priced from 100 and in stock.
+3. `expensive.or(available)` requires **at least one condition** to be true; the result is `Sach`, `Vo`, `Cap` in the order they appear in the input list.
+4. `expensive.negate()` inverts the expensive condition to price under 100, yielding `But` and `Vo`.
+5. The lambda in the last call replaces the condition with a name length of at most two characters; only `Vo` meets the condition.
 
-Phương thức `filter` không phải biết “đắt”, “còn hàng” hoặc “tên ngắn”; nó chỉ gọi `criterion.test(item)` và quyết định giữ hay bỏ phần tử. Đó là giá trị của **truyền điều kiện như tham số hành vi**.
+The `filter` method does not need to know "expensive", "in stock", or "short name"; it only calls `criterion.test(item)` and decides whether to keep or discard the element. That is the value of **passing a condition as a behavior parameter**.
 
-## 4. Các thao tác chuẩn trên Predicate
+## 4. Standard operations on Predicate
 
-`Predicate<T>` cung cấp phương thức SAM `test` và các phương thức tổ hợp, vì vậy có thể xây điều kiện phức tạp từ các điều kiện nhỏ.
+`Predicate<T>` provides the SAM method `test` and composition methods, so complex conditions can be built from smaller ones.
 
-| Phương thức | Tính chất | Cách đọc |
+| Method | Nature | How to read it |
 | --- | --- | --- |
-| `test(T value)` | SAM, gọi điều kiện hiện tại | Giá trị có đạt quy tắc không? |
-| `and(Predicate<? super T> other)` | Kết hợp AND, có short-circuit | Cả điều kiện trái **và** phải |
-| `or(Predicate<? super T> other)` | Kết hợp OR, có short-circuit | Điều kiện trái **hoặc** phải |
-| `negate()` | Tạo phủ định của predicate | **Không** thỏa điều kiện hiện tại |
-| `Predicate.isEqual(targetRef)` | Static factory kiểm tra tương đương theo `Objects.equals` | Có bằng giá trị đích không? |
-| `Predicate.not(predicate)` | Static factory phủ định; có từ **Java 11** | Không thỏa predicate được truyền vào |
+| `test(T value)` | SAM, invokes the current condition | Does the value satisfy the rule? |
+| `and(Predicate<? super T> other)` | AND composition, short-circuiting | Both left **and** right conditions |
+| `or(Predicate<? super T> other)` | OR composition, short-circuiting | Left **or** right condition |
+| `negate()` | Creates negation of the predicate | Does **not** satisfy the current condition |
+| `Predicate.isEqual(targetRef)` | Static factory checking equality per `Objects.equals` | Is it equal to the target value? |
+| `Predicate.not(predicate)` | Static negation factory; available since **Java 11** | Does not satisfy the passed predicate |
 
-### 4.1. Phép AND: cả hai phải đúng
+### 4.1. AND operation: both must be true
 
 ~~~java
 Predicate<Integer> positive = n -> n > 0;
@@ -183,9 +183,9 @@ System.out.println(positiveEven.test(3));  // false
 System.out.println(positiveEven.test(-2)); // false
 ~~~
 
-`positive.and(even)` tạo ra một predicate mới; nó **không thay đổi** đối tượng `positive`. Khi kiểm tra, Java gọi predicate trái trước. Chỉ khi kết quả trái là `true`, predicate phải mới được đánh giá.
+`positive.and(even)` creates a new predicate; it **does not mutate** the `positive` object. When testing, Java calls the left predicate first. Only when the left result is `true` is the right predicate evaluated.
 
-### 4.2. Phép OR: ít nhất một điều kiện đúng
+### 4.2. OR operation: at least one condition is true
 
 ~~~java
 Predicate<Integer> negative = n -> n < 0;
@@ -197,9 +197,9 @@ System.out.println(special.test(20)); // true
 System.out.println(special.test(7));  // false
 ~~~
 
-Trong `negative.or(multipleOfTen)`, nếu vế trái trả `true`, Java **không cần gọi** vế phải. AND/OR của predicate hoạt động theo logic short-circuit giống `&&` và `||` trong Java.
+In `negative.or(multipleOfTen)`, if the left side returns `true`, Java **does not need to call** the right side. Predicate AND/OR operates with short-circuit logic just like `&&` and `||` in Java.
 
-### 4.3. Phủ định: `negate` và `Predicate.not`
+### 4.3. Negation: `negate` and `Predicate.not`
 
 ~~~java
 Predicate<String> empty = String::isEmpty;
@@ -209,16 +209,16 @@ System.out.println(notEmpty.test("Java")); // true
 System.out.println(notEmpty.test(""));     // false
 ~~~
 
-Với JDK 11+, có thêm cú pháp phù hợp khi truyền method reference vào Stream:
+With JDK 11+, there is additional syntax suitable for passing a method reference into a Stream:
 
 ~~~java
 java.util.function.Predicate<String> notBlank =
         java.util.function.Predicate.not(String::isBlank);
 ~~~
 
-`String.isBlank()` và `Predicate.not(...)` đều có từ Java 11. Phương thức `isBlank` kiểm tra chuỗi rỗng hoặc chỉ gồm ký tự trắng; khái niệm này khác với `isEmpty`, vốn chỉ kiểm tra độ dài bằng 0. Không đưa `isBlank` hoặc `Predicate.not` vào một dự án biên dịch trên đúng JDK 8 mà không thay thế API tương thích.
+`String.isBlank()` and `Predicate.not(...)` have both been available since Java 11. `isBlank` checks if a string is empty or contains only whitespace characters; this concept differs from `isEmpty`, which only checks for length 0. Do not introduce `isBlank` or `Predicate.not` into a project compiling strictly on JDK 8 without replacing them with compatible APIs.
 
-### 4.4. So sánh bằng `Predicate.isEqual`
+### 4.4. Equality comparison with `Predicate.isEqual`
 
 ~~~java
 Predicate<String> isJava = Predicate.isEqual("Java");
@@ -228,20 +228,20 @@ System.out.println(isJava.test("java")); // false
 System.out.println(isJava.test(null));   // false
 ~~~
 
-`Predicate.isEqual` dựa trên `Objects.equals(targetRef, candidate)`, nên xử lý `null` có chủ đích. Khi giá trị đích là `null`, predicate tương đương kiểm tra đầu vào có `null` hay không:
+`Predicate.isEqual` is based on `Objects.equals(targetRef, candidate)`, so it handles `null` intentionally. When the target value is `null`, the predicate is equivalent to checking whether the input is `null`:
 
 ~~~java
 Predicate<String> isNull = Predicate.isEqual(null);
 System.out.println(isNull.test(null)); // true
 ~~~
 
-Đối với các lớp tự định nghĩa, tính “bằng nhau” phụ thuộc cách lớp đó định nghĩa `equals`; hai đối tượng nhìn giống nhau chưa chắc bằng nhau nếu chưa có `equals` phù hợp.
+For custom-defined classes, "equality" depends on how that class defines `equals`; two objects that look alike are not necessarily equal without a proper `equals` implementation.
 
-## 5. Short-circuit và thứ tự đánh giá
+## 5. Short-circuiting and evaluation order
 
-Tổ hợp predicate không đơn thuần là phép toán đại số được chạy tự do theo mọi thứ tự. Với `a.and(b)`, `a.test(value)` được gọi trước; `b.test(value)` chỉ được gọi nếu `a` trả `true`. Với `a.or(b)`, `b` chỉ được gọi nếu `a` trả `false`.
+Predicate composition is not merely an algebraic operation executed freely in any order. With `a.and(b)`, `a.test(value)` is called first; `b.test(value)` is only called if `a` returns `true`. With `a.or(b)`, `b` is only called if `a` returns `false`.
 
-Ví dụ minh họa (đặt trong phương thức đã import `Predicate`):
+Illustrative example (placed inside a method that has imported `Predicate`):
 
 ~~~java
 Predicate<Integer> positive = n -> {
@@ -257,7 +257,7 @@ System.out.println(positive.and(even).test(-3));
 System.out.println(positive.and(even).test(4));
 ~~~
 
-Stdout của **đoạn minh họa**:
+Stdout of the **illustrative snippet**:
 
 ~~~text
 check positive
@@ -267,11 +267,11 @@ check even
 true
 ~~~
 
-Việc thêm `System.out.println` vào predicate ở đây **chỉ nhằm quan sát thứ tự đánh giá**. Trong code ứng dụng, nên ưu tiên predicate không tạo side effect, vì short-circuit khiến số lần gọi khác nhau theo dữ liệu.
+Adding `System.out.println` inside the predicate here is **only to observe evaluation order**. In application code, prefer predicates without side effects, because short-circuiting causes the number of calls to vary depending on data.
 
-### Thứ tự quan trọng khi phòng tránh `NullPointerException`
+### Order matters when preventing `NullPointerException`
 
-Điều kiện thường phải kiểm tra khác `null` trước khi truy cập phương thức trên đối tượng:
+A condition often must check for non-`null` before accessing methods on an object:
 
 ~~~java
 Predicate<String> nonNull = java.util.Objects::nonNull;
@@ -281,13 +281,13 @@ Predicate<String> safe = nonNull.and(longEnough);
 System.out.println(safe.test(null)); // false
 ~~~
 
-`safe` không gọi `text.length()` khi đầu vào `null`. Ngược lại, `longEnough.and(nonNull)` sẽ gọi `length()` trước và có thể ném `NullPointerException`.
+`safe` does not call `text.length()` when the input is `null`. Conversely, `longEnough.and(nonNull)` would call `length()` first and could throw `NullPointerException`.
 
-Thêm nữa, bản thân `and(null)` hoặc `or(null)` là không hợp lệ: tham số `other` không được `null`; khi tổ hợp, chúng ném `NullPointerException`. Short-circuit của `test` không thay đổi yêu cầu phải truyền một predicate hợp lệ.
+Furthermore, `and(null)` or `or(null)` themselves are invalid: the `other` parameter must not be `null`; when composing, they throw `NullPointerException`. Short-circuiting of `test` does not change the requirement to pass a valid predicate.
 
-## 6. Predicate trong Stream, Collection và Optional
+## 6. Predicate in Stream, Collection, and Optional
 
-### 6.1. `Stream.filter`: tạo kết quả chọn lọc
+### 6.1. `Stream.filter`: producing filtered results
 
 ~~~java
 List<String> names = java.util.Arrays.asList(
@@ -300,11 +300,11 @@ List<String> longNames = names.stream()
 System.out.println(longNames); // [Binh, Dung]
 ~~~
 
-`Stream.filter` nhận `Predicate<? super T>`. Nó dùng kết quả `test` để giữ hoặc loại phần tử trong pipeline. `filter` là **intermediate operation**, thường được thực thi lười (lazy): các phép kiểm tra không nhất thiết chạy ngay ở dòng khai báo pipeline, mà được xử lý khi terminal operation như `collect`, `count`, `findFirst` yêu cầu kết quả.
+`Stream.filter` accepts `Predicate<? super T>`. It uses the `test` result to keep or discard elements in the pipeline. `filter` is an **intermediate operation**, typically executed lazily: the checks do not necessarily run immediately on the line declaring the pipeline, but are processed when a terminal operation like `collect`, `count`, or `findFirst` requests a result.
 
-Đừng suy luận rằng predicate sẽ được gọi chính xác một lần cho mọi phần tử trong mọi pipeline. Chẳng hạn `findFirst` có thể dừng sau khi tìm thấy phần tử phù hợp; các thao tác tối ưu/short-circuit và cách xử lý song song thay đổi số lần và thứ tự callback thực tế. Hãy viết predicate đúng và ổn định, tránh phụ thuộc side effect.
+Do not assume a predicate will be called exactly once for every element in every pipeline. For instance, `findFirst` may stop after finding a matching element; optimizations/short-circuiting and parallel processing change the actual callback count and order. Write correct, stable predicates and avoid relying on side effects.
 
-### 6.2. `Collection.removeIf`: sửa trực tiếp collection
+### 6.2. `Collection.removeIf`: modifying a collection directly
 
 ~~~java
 java.util.List<String> names =
@@ -315,11 +315,11 @@ names.removeIf(name -> name.length() <= 2);
 System.out.println(names); // [Binh, Chi]
 ~~~
 
-`removeIf` nhận `Predicate<? super E>` và **xóa phần tử ngay trong collection có thể sửa đổi** nếu predicate trả `true`. Khác với `stream().filter(...)` vốn tạo pipeline để dẫn tới kết quả mới, `removeIf` có tác động lên collection gốc.
+`removeIf` accepts `Predicate<? super E>` and **removes elements in-place from a modifiable collection** if the predicate returns `true`. Unlike `stream().filter(...)` which builds a pipeline leading to a new result, `removeIf` mutates the original collection.
 
-Không phải collection nào cũng cho phép xóa: collection cố định kích thước hoặc không hỗ trợ thao tác remove có thể ném `UnsupportedOperationException`. Ví dụ chủ động dùng `ArrayList` có thể sửa đổi.
+Not all collections allow removal: fixed-size collections or those not supporting removal operations may throw `UnsupportedOperationException`. The example deliberately uses a modifiable `ArrayList`.
 
-### 6.3. `Optional.filter`: giữ giá trị nếu đạt điều kiện
+### 6.3. `Optional.filter`: keeping a value if it meets a condition
 
 ~~~java
 java.util.Optional<String> result =
@@ -329,13 +329,13 @@ java.util.Optional<String> result =
 System.out.println(result.orElse("none")); // Java
 ~~~
 
-`Optional.filter` trả lại Optional có giá trị nếu predicate đúng, hoặc Optional rỗng nếu sai. Với `Optional.empty()`, predicate **không được gọi**. Đây cũng là trường hợp cho thấy số lần gọi callback do API quyết định.
+`Optional.filter` returns an Optional containing the value if the predicate is true, or an empty Optional if false. For `Optional.empty()`, the predicate is **not called**. This is another case showing that the number of callback invocations is decided by the API.
 
-## 7. Ví dụ JDK 17+ đầy đủ: kiểm tra null, chuỗi trắng và điều kiện kết hợp
+## 7. Complete JDK 17+ example: checking null, blank strings, and combined conditions
 
-Ví dụ dưới dùng một số API hiện đại còn được hỗ trợ: `String.isBlank()` và `Predicate.not(...)` có từ Java 11. Chúng giúp biểu diễn điều kiện rõ nghĩa hơn khi làm việc với chuỗi.
+The example below uses some modern APIs that are still supported: `String.isBlank()` and `Predicate.not(...)` from Java 11. They help express conditions more clearly when working with strings.
 
-Tạo tệp **PredicateTextDemo.java**:
+Create the file **PredicateTextDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -370,14 +370,14 @@ public class PredicateTextDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac PredicateTextDemo.java
 java PredicateTextDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 [Java, Lambda]
@@ -386,29 +386,29 @@ false
 false
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `nonNull` bảo đảm không gọi các predicate dùng `String` trên giá trị `null`. Vì `and` short-circuit, `notBlank` và `atLeastFour` không chạy cho phần tử `null`.
-2. `Predicate.not(String::isBlank)` phủ định điều kiện rỗng/chuỗi chỉ chứa khoảng trắng. Chuỗi `"  "` không đạt điều kiện.
-3. `atLeastFour` yêu cầu tối thiểu bốn ký tự, vì vậy `"Java"` và `"Lambda"` được giữ, còn `"go"` bị loại.
-4. `Predicate.isEqual("Java")` cho phép so sánh an toàn với đầu vào `null`. Đối chiếu chuỗi `"Java"` đúng còn `null` sai.
+1. `nonNull` ensures `String`-based predicates are not called on a `null` value. Because `and` short-circuits, `notBlank` and `atLeastFour` do not run for the `null` element.
+2. `Predicate.not(String::isBlank)` negates the empty/whitespace-only condition. The string `"  "` does not pass.
+3. `atLeastFour` requires at least four characters, so `"Java"` and `"Lambda"` are kept while `"go"` is excluded.
+4. `Predicate.isEqual("Java")` enables safe comparison with a `null` input. Matching `"Java"` returns true while `null` returns false.
 
-**Giới hạn áp dụng:** Đây là ví dụ JDK 17+, không thể biên dịch nguyên văn trên JDK 8 vì `String.isBlank` và `Predicate.not` xuất hiện từ Java 11. Với JDK 8 có thể viết một predicate tự định nghĩa để kiểm tra chuỗi rỗng/khoảng trắng theo yêu cầu nghiệp vụ; không nên âm thầm giả định `trim().isEmpty()` giống hoàn toàn `isBlank()` với mọi ký tự Unicode.
+**Applicability limit:** This is a JDK 17+ example and cannot compile verbatim on JDK 8 because `String.isBlank` and `Predicate.not` were introduced in Java 11. On JDK 8, you can write a custom predicate to check empty/whitespace strings per business requirements; do not silently assume `trim().isEmpty()` behaves identically to `isBlank()` for all Unicode characters.
 
-## 8. Chọn Predicate hay một functional interface khác?
+## 8. Choosing Predicate or another functional interface?
 
-| Nhu cầu | Kiểu phù hợp | SAM | Lý do |
+| Need | Suitable type | SAM | Reason |
 | --- | --- | --- | --- |
-| Kiểm tra một đối tượng | `Predicate<T>` | `boolean test(T)` | Một đầu vào, trả đúng/sai |
-| Kiểm tra hai đối tượng | `BiPredicate<T,U>` | `boolean test(T,U)` | Hai đầu vào, trả đúng/sai |
-| Kiểm tra số `int` | `IntPredicate` | `boolean test(int)` | Tránh boxing `Integer` |
-| Kiểm tra số `long` | `LongPredicate` | `boolean test(long)` | Tránh boxing `Long` |
-| Kiểm tra số `double` | `DoublePredicate` | `boolean test(double)` | Tránh boxing `Double` |
-| Chuyển đổi dữ liệu | `Function<T,R>` | `R apply(T)` | Trả dữ liệu, không phải điều kiện |
-| Thực hiện một hành động | `Consumer<T>` | `void accept(T)` | Mục tiêu là tác động/hành động |
-| Tạo một giá trị không cần đầu vào | `Supplier<T>` | `T get()` | Không có đối số |
+| Test one object | `Predicate<T>` | `boolean test(T)` | One input, returns true/false |
+| Test two objects | `BiPredicate<T,U>` | `boolean test(T,U)` | Two inputs, returns true/false |
+| Test an `int` | `IntPredicate` | `boolean test(int)` | Avoids `Integer` boxing |
+| Test a `long` | `LongPredicate` | `boolean test(long)` | Avoids `Long` boxing |
+| Test a `double` | `DoublePredicate` | `boolean test(double)` | Avoids `Double` boxing |
+| Transform data | `Function<T,R>` | `R apply(T)` | Returns data, not a condition |
+| Perform an action | `Consumer<T>` | `void accept(T)` | Goal is an effect/action |
+| Produce a value with no input | `Supplier<T>` | `T get()` | No arguments |
 
-Ví dụ `BiPredicate` (mảnh mã trong phương thức):
+`BiPredicate` example (snippet inside a method):
 
 ~~~java
 java.util.function.BiPredicate<Integer, Integer> larger =
@@ -417,7 +417,7 @@ java.util.function.BiPredicate<Integer, Integer> larger =
 System.out.println(larger.test(9, 4)); // true
 ~~~
 
-Với luồng số nguyên nguyên thủy, `IntStream.filter` nhận `IntPredicate`:
+For primitive integer streams, `IntStream.filter` takes `IntPredicate`:
 
 ~~~java
 int sum = java.util.stream.IntStream.of(1, 2, 3, 4, 5)
@@ -427,15 +427,15 @@ int sum = java.util.stream.IntStream.of(1, 2, 3, 4, 5)
 System.out.println(sum); // 6
 ~~~
 
-Còn `Stream<Integer>.filter` nhận `Predicate<? super Integer>` và việc xử lý số thông qua đối tượng `Integer` có thể phát sinh boxing. Không cần tối ưu hóa trước khi đo lường; chọn kiểu theo ý nghĩa API và dữ liệu thực tế.
+Meanwhile `Stream<Integer>.filter` accepts `Predicate<? super Integer>`, and processing numbers via `Integer` objects may incur boxing. Do not optimize prematurely before measuring; choose the type based on API semantics and actual data.
 
-**Tránh nhầm `Function<T, Boolean>` với `Predicate<T>`:** về mặt hình thức, cả hai có thể tính một điều kiện. Tuy nhiên `Predicate` có hợp đồng `boolean` nguyên thủy, các phép tổ hợp `and/or/negate` chuẩn và truyền đạt rõ ý nghĩa “đây là điều kiện”. `Function<T, Boolean>` tạo/nhận `Boolean` có thể `null`, thường không phải lựa chọn tốt cho một phép lọc đơn thuần.
+**Avoid confusing `Function<T, Boolean>` with `Predicate<T>`:** formally, both can compute a condition. However, `Predicate` has a primitive `boolean` contract, standard `and/or/negate` combinators, and clearly communicates "this is a condition". `Function<T, Boolean>` produces/accepts a nullable `Boolean`, which is usually not a good choice for simple filtering.
 
-## 9. Thiết kế predicate dễ đọc và an toàn
+## 9. Designing readable and safe predicates
 
-### 9.1. Đặt tên theo quy tắc nghiệp vụ
+### 9.1. Name according to business rules
 
-Các điều kiện dùng nhiều lần nên có tên mang ý nghĩa:
+Conditions used multiple times should have meaningful names:
 
 ~~~java
 Predicate<String> hasText =
@@ -445,78 +445,78 @@ Predicate<String> isCode =
         text -> hasText.test(text) && text.startsWith("CODE-");
 ~~~
 
-Đây là mảnh mã dành cho JDK 11+ do dùng `String.isBlank`. Đặt tên `hasText`, `isCode` làm quy tắc dễ kiểm thử hơn một lambda dài có nhiều toán tử logic.
+This snippet is for JDK 11+ due to `String.isBlank`. Naming `hasText` and `isCode` makes rules easier to test than a long lambda with many logical operators.
 
-Khi điều kiện được dùng lặp lại trong nhiều chỗ, có thể trích thành phương thức `static boolean isCode(String text)` rồi dùng method reference `YourClass::isCode`, hoặc tạo predicate có tên tại ranh giới của module. Không nhất thiết tạo một lớp chỉ để chứa một predicate ngắn.
+When a condition is reused in multiple places, you can extract it into a `static boolean isCode(String text)` method and use the method reference `YourClass::isCode`, or create a named predicate at the module boundary. It is not necessary to create a class just to hold a short predicate.
 
-### 9.2. Ưu tiên hành vi ổn định, tránh side effect
+### 9.2. Prefer stable behavior, avoid side effects
 
-Một predicate lý tưởng trả lời cùng một câu hỏi với cùng đầu vào và không thay đổi trạng thái hệ thống. Java **không bắt buộc** predicate thuần (pure), nhưng predicate có side effect gây vấn đề:
+An ideal predicate answers the same question for the same input without altering system state. Java **does not enforce** pure predicates, but predicates with side effects cause problems:
 
-- Trong Stream, số lần và thứ tự gọi có thể thay đổi nếu pipeline short-circuit hoặc xử lý song song.
-- Trong `and/or`, điều kiện thứ hai có thể không được gọi.
-- Trong vòng lặp dùng lại, thay đổi dữ liệu nguồn có thể khiến kết quả lần sau khác lần trước.
-- Trong xử lý đồng thời, đọc/ghi trạng thái mutable bên ngoài có thể gây data race.
+- In Streams, the invocation count and order can change if the pipeline short-circuits or runs in parallel.
+- In `and/or`, the second condition might not be called.
+- In repeated loops, mutating source data can make subsequent results differ from previous ones.
+- In concurrent processing, reading/writing external mutable state can cause data races.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ~~~java
 int[] counter = {0};
 Predicate<String> counted = s -> {
-    counter[0]++; // Side effect bên ngoài điều kiện
+    counter[0]++; // Side effect outside the condition
     return s.length() > 2;
 };
 ~~~
 
-Đây là mảnh mã minh họa, không phải chương trình đầy đủ. Biến local `counter` effectively final, nên lambda được phép thay đổi phần tử mảng; tuy nhiên đây **không phải** lý do tốt để dùng mảng nhằm né ràng buộc capture. Nếu cần đếm phần tử đạt điều kiện, `stream().filter(predicate).count()` diễn đạt rõ hơn. Nếu thật sự cần thống kê thực thi, thiết kế một cơ chế theo dõi riêng và cân nhắc an toàn luồng.
+This is an illustrative snippet, not a complete program. The local variable `counter` is effectively final, so the lambda is allowed to mutate the array element; however, this is **not** a good reason to use an array to work around capture constraints. If you need to count matching elements, `stream().filter(predicate).count()` expresses that more clearly. If execution statistics are genuinely needed, design a separate tracking mechanism and consider thread safety.
 
-### 9.3. Xử lý null theo hợp đồng
+### 9.3. Handle null by contract
 
-`Predicate<T>` không tự cấm `null`: `test(null)` chỉ an toàn khi phần thân hỗ trợ. Hãy chọn và công bố một trong những chính sách:
+`Predicate<T>` does not forbid `null` by itself: `test(null)` is only safe when the body supports it. Choose and document one of these policies:
 
-- **Cho phép null**: ví dụ `Objects::nonNull`, `Objects::isNull`, `Predicate.isEqual(null)`.
-- **Từ chối null**: API nhận dữ liệu có thể kiểm tra `Objects.requireNonNull` và báo lỗi rõ.
-- **Loại null trước khi áp quy tắc khác**: `Objects::nonNull` đứng đầu chuỗi `and`.
+- **Allow null**: e.g. `Objects::nonNull`, `Objects::isNull`, `Predicate.isEqual(null)`.
+- **Reject null**: the receiving API can check `Objects.requireNonNull` and report a clear error.
+- **Filter out null before applying other rules**: `Objects::nonNull` at the start of an `and` chain.
 
-Không nhầm khả năng `Predicate` nhận `T` dạng reference với cam kết mọi lambda đều chịu được `null`.
+Do not confuse `Predicate`'s ability to accept a reference type `T` with a guarantee that every lambda tolerates `null`.
 
-### 9.4. Khi cần biết *vì sao* sai
+### 9.4. When you need to know *why* it failed
 
-Một predicate chỉ trả `true/false`; nó không tự giải thích nguyên nhân thất bại. Với form nhập liệu hoặc nghiệp vụ cần **danh sách lỗi cụ thể**, nên thiết kế các quy tắc có tên đi cùng thông báo, hoặc một kết quả validation chứa chi tiết. Dùng chuỗi `and` cho nhiều quy tắc có thể dừng ngay khi lỗi đầu tiên xuất hiện; nếu cần thu thập **tất cả** lỗi, hãy chủ động đánh giá từng quy tắc có liên quan theo đúng hợp đồng nghiệp vụ.
+A predicate only returns `true/false`; it does not explain the reason for failure. For input forms or business logic needing a **list of specific errors**, design named rules paired with messages, or a validation result containing details. Chaining multiple rules with `and` can stop as soon as the first error occurs; if you need to collect **all** errors, actively evaluate each relevant rule according to the business contract.
 
-### 9.5. Checked exception
+### 9.5. Checked exceptions
 
-SAM `Predicate.test(T)` **không khai báo checked exception**. Vì vậy lambda truyền vào `Predicate` không thể trực tiếp để một `IOException` chưa xử lý thoát ra. Có thể xử lý ngoại lệ tại lambda, hoặc nếu nghiệp vụ cần quy tắc có thể ném checked exception, thiết kế một functional interface riêng khai báo `throws` rõ ràng. Không bắt exception rồi tự động trả `false` nếu như vậy che giấu lỗi I/O hay lỗi hệ thống. Các unchecked exception vẫn có thể truyền ra ngoài và cần được xem xét trong hợp đồng API nhận predicate.
+The SAM `Predicate.test(T)` **does not declare checked exceptions**. Therefore a lambda passed to `Predicate` cannot directly let an unhandled `IOException` escape. You can handle the exception inside the lambda, or if business logic requires rules that may throw checked exceptions, design a custom functional interface declaring `throws` explicitly. Do not catch an exception and automatically return `false` if doing so hides I/O or system failures. Unchecked exceptions can still propagate out and should be accounted for in the contract of an API accepting predicates.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common mistakes and fixes
 
-1. **Trả về kiểu không phải boolean.** `Predicate<String> p = s -> s.length()` không hợp lệ vì `int` không chuyển thành `boolean`. Hãy viết điều kiện như `s -> s.length() > 0`.
-2. **Đảo logic của `removeIf`.** `removeIf(p)` **xóa** phần tử nếu `p.test` đúng; còn `Stream.filter(p)` **giữ** phần tử nếu `p.test` đúng.
-3. **Không xử lý null.** `String::isEmpty` hoặc `s -> s.length() > 3` sẽ ném `NullPointerException` khi được gọi trên null. Đặt `Objects::nonNull` trước khi ghép `and` nếu cần.
-4. **Dựa vào side effect của predicate.** `and`/`or` có short-circuit; Stream cũng có các tối ưu và terminal operation khác nhau. Đừng dựa vào số lần gọi predicate để cập nhật trạng thái nghiệp vụ.
-5. **Nhầm `isEmpty` và `isBlank`.** Chuỗi `"   "` không empty nhưng blank theo `String.isBlank()`; cần xác định đúng yêu cầu.
-6. **Dùng API theo phiên bản JDK sai.** `Predicate.not` và `String.isBlank` là Java 11+, còn `Predicate.test/and/or/negate/isEqual` đã có từ Java 8.
-7. **Dùng `==` để so sánh nội dung String.** `s -> s == "Java"` so reference, không diễn đạt bình đẳng nội dung; dùng `"Java".equals(s)` hoặc `Predicate.isEqual("Java")`.
-8. **Tổ hợp predicate quá dài, khó kiểm chứng.** Đặt tên các quy tắc nhỏ, dùng `and/or/negate` với ngoặc/tách biến hợp lý, và viết test cho các ranh giới như 0, null, giá trị bằng ngưỡng.
-9. **Xem predicate là cơ chế bảo mật hoàn chỉnh.** Điều kiện như `user -> user.isAdmin()` chỉ là kiểm tra tại một thời điểm; phân quyền thực tế còn cần kiểm soát nguồn dữ liệu, xác thực và thực thi chính sách ở điểm truy cập phù hợp.
-10. **Lẫn hành vi với thời điểm gọi.** `Predicate` mô tả điều kiện; API nhận predicate mới quyết định lúc nào gọi `test`. Không giả định mọi lambda chạy ngay khi được định nghĩa.
+1. **Returning a non-boolean type.** `Predicate<String> p = s -> s.length()` is invalid because `int` does not convert to `boolean`. Write a condition like `s -> s.length() > 0`.
+2. **Inverting the logic of `removeIf`.** `removeIf(p)` **removes** elements if `p.test` is true; whereas `Stream.filter(p)` **keeps** elements if `p.test` is true.
+3. **Not handling null.** `String::isEmpty` or `s -> s.length() > 3` will throw `NullPointerException` when called on null. Place `Objects::nonNull` before chaining `and` if needed.
+4. **Relying on predicate side effects.** `and`/`or` short-circuit; Streams also have various optimizations and terminal operations. Do not rely on predicate call counts to update business state.
+5. **Confusing `isEmpty` and `isBlank`.** The string `"   "` is not empty, yet is blank according to `String.isBlank()`; determine the exact requirement.
+6. **Using APIs for the wrong JDK version.** `Predicate.not` and `String.isBlank` are Java 11+, while `Predicate.test/and/or/negate/isEqual` have existed since Java 8.
+7. **Using `==` to compare String contents.** `s -> s == "Java"` compares references, not content equality; use `"Java".equals(s)` or `Predicate.isEqual("Java")`.
+8. **Overly long predicate compositions that are hard to verify.** Name small rules, use `and/or/negate` with sensible parentheses/variable extraction, and write tests for boundaries like 0, null, and threshold values.
+9. **Treating a predicate as a complete security mechanism.** A condition like `user -> user.isAdmin()` is only a point-in-time check; real authorization also requires data source control, authentication, and policy enforcement at appropriate access points.
+10. **Confusing behavior with invocation time.** `Predicate` describes the condition; the API receiving the predicate decides when to call `test`. Do not assume every lambda executes as soon as it is defined.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-**Bài 1 — Ghép điều kiện với AND/OR.** Với danh sách từ ví dụ phần 3, tạo predicate chọn sản phẩm **còn hàng hoặc giá dưới 50**. In tên kết quả và giải thích vì sao `Cap` không được chọn. Đáp án đối chiếu: `[Sach, But, Vo]`.
+**Exercise 1 — Combine conditions with AND/OR.** Using the list from the example in section 3, create a predicate selecting products that are **in stock or priced under 50**. Print the resulting names and explain why `Cap` is not selected. Reference answer: `[Sach, But, Vo]`.
 
-**Bài 2 — Đảo điều kiện.** Dùng `Predicate<String> startsWithA = s -> s.startsWith("A")` và `negate()` để chọn tên không bắt đầu bằng `A`. Nếu danh sách có `null`, hãy sửa điều kiện sao cho không ném exception và xác định rõ null có được giữ lại hay không.
+**Exercise 2 — Invert a condition.** Use `Predicate<String> startsWithA = s -> s.startsWith("A")` and `negate()` to select names not starting with `A`. If the list contains `null`, fix the condition so it does not throw an exception and clearly decide whether null should be kept.
 
-**Bài 3 — Phân biệt hai API lọc.** Từ danh sách `["A", "AB", "ABC"]`, hãy thực hiện (a) `stream().filter(s -> s.length() >= 2)` và (b) `removeIf(s -> s.length() >= 2)` trên một `ArrayList` riêng. So sánh kết quả và trạng thái collection ban đầu.
+**Exercise 3 — Distinguish two filtering APIs.** From the list `["A", "AB", "ABC"]`, perform (a) `stream().filter(s -> s.length() >= 2)` and (b) `removeIf(s -> s.length() >= 2)` on a separate `ArrayList`. Compare the results and the state of the original collection.
 
-**Bài 4 — Short-circuit và số lần gọi.** Viết hai predicate có in thông báo, rồi gọi `a.and(b).test(x)` cho một giá trị làm `a` trả false. Dự đoán thông báo nào xuất hiện. Lặp lại với `a.or(b)` khi `a` trả true.
+**Exercise 4 — Short-circuiting and call count.** Write two predicates that print messages, then call `a.and(b).test(x)` for a value making `a` return false. Predict which message appears. Repeat with `a.or(b)` when `a` returns true.
 
-**Bài 5 — Dùng `IntPredicate`.** Với `IntStream.rangeClosed(1, 10)`, dùng `filter` để lấy các số chia hết cho 3 rồi `sum()`. Kết quả cần được giải thích từ các số 3, 6, 9, có tổng bằng 18.
+**Exercise 5 — Use `IntPredicate`.** With `IntStream.rangeClosed(1, 10)`, use `filter` to take numbers divisible by 3 and then `sum()`. Explain the result from the numbers 3, 6, 9 totaling 18.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- `Predicate<T>` biểu diễn **điều kiện một đầu vào T, kết quả boolean** qua `test(T)`; đây là functional interface chuẩn vẫn được sử dụng trong Java hiện đại.
-- `and`, `or` và `negate` cho phép ghép điều kiện; AND/OR đánh giá từ trái sang phải và có short-circuit, nên thứ tự đặc biệt quan trọng khi cần kiểm tra null.
-- `Predicate.isEqual` tạo điều kiện bằng nhau an toàn theo `Objects.equals`; `Predicate.not` là cách phủ định có từ Java 11.
-- `Stream.filter` giữ phần tử phù hợp trong pipeline, `Collection.removeIf` xóa phần tử phù hợp khỏi collection có thể sửa đổi, `Optional.filter` giữ hoặc loại giá trị của Optional.
-- Để code dễ hiểu và tin cậy, hãy đặt tên quy tắc, kiểm thử điều kiện biên, hạn chế side effect, chọn chính sách null rõ ràng và phân biệt kiểm tra đúng/sai với cơ chế thu thập lỗi chi tiết.
+- `Predicate<T>` represents a **single-input condition on T returning boolean** via `test(T)`; it is a standard functional interface still used in modern Java.
+- `and`, `or`, and `negate` let you compose conditions; AND/OR evaluate left-to-right and short-circuit, so order is especially important when null checks are needed.
+- `Predicate.isEqual` creates a safe equality condition per `Objects.equals`; `Predicate.not` is a negation method available since Java 11.
+- `Stream.filter` keeps matching elements in a pipeline, `Collection.removeIf` removes matching elements from a modifiable collection, and `Optional.filter` keeps or discards the Optional's value.
+- For readable and reliable code, name rules, test boundary conditions, limit side effects, choose a clear null policy, and distinguish true/false checks from detailed error-collection mechanisms.

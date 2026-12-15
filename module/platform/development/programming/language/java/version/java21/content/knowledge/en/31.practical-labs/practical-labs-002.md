@@ -1,42 +1,42 @@
-# Xây bộ xử lý dữ liệu bằng record pattern lồng nhau và pattern switch
+# Building a Data Processor with Nested Record Patterns and Pattern Switch
 
-Bài thực hành này xây dựng một bộ xử lý sự kiện đơn hàng bằng các tính năng đã được hoàn thiện trong Java 21: **record**, **sealed interface**, **record pattern lồng nhau** và **pattern matching for switch**. Mục tiêu là nhận các sự kiện có cấu trúc, phân rã dữ liệu ngay trong nhánh `switch`, áp dụng điều kiện bằng `when` và tạo kết quả tương ứng với từng loại sự kiện.
+This lab builds an order event processor using finalized features in Java 21: **records**, **sealed interfaces**, **nested record patterns**, and **pattern matching for switch**. The goal is to receive structured events, deconstruct data directly inside `switch` branches, apply conditions with `when`, and produce results corresponding to each event type.
 
-Bộ xử lý dùng dữ liệu bất biến để mô hình hóa đơn hàng, khách hàng, tiền tệ, thanh toán và vận chuyển. Khi thêm một loại sự kiện mới vào sealed hierarchy, compiler có thể yêu cầu cập nhật switch expression, giúp phát hiện trường hợp xử lý còn thiếu ngay ở compile time.
+The processor uses immutable data to model orders, customers, currencies, payments, and shipments. When a new event type is added to the sealed hierarchy, the compiler can require updating the switch expression, catching missing cases at compile time.
 
-Các tính năng được sử dụng trong lab là tính năng chính thức của Java 21. Không cần bật preview flag.
+All features used in this lab are finalized in Java 21. No preview flags need to be enabled.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Thiết kế domain model bằng record và sealed interface.
-- Dùng record pattern để lấy component của record mà không phải gọi accessor thủ công.
-- Lồng record pattern để phân rã dữ liệu nhiều cấp.
-- Dùng pattern matching trong switch expression để xử lý nhiều kiểu sự kiện.
-- Dùng guard clause `when` để phân nhánh theo giá trị bên trong record.
-- Xử lý `null` tường minh trong switch.
-- Dùng tính exhaustive của switch trên sealed hierarchy.
-- Viết dữ liệu mẫu, xác minh output và mở rộng bộ xử lý.
+- Design a domain model using records and sealed interfaces.
+- Use record patterns to extract record components without manually calling accessors.
+- Nest record patterns to deconstruct multi-level data.
+- Use pattern matching in a switch expression to handle multiple event types.
+- Use `when` guard clauses to branch on values inside a record.
+- Handle `null` explicitly in a switch.
+- Rely on switch exhaustiveness over a sealed hierarchy.
+- Write sample data, verify output, and extend the processor.
 
-## 2. Bài toán
+## 2. Problem Statement
 
-Một dịch vụ đơn hàng nhận bốn loại domain event:
+An order service receives four types of domain events:
 
-| Sự kiện | Dữ liệu cần xử lý | Kết quả mong muốn |
+| Event | Data to Process | Expected Result |
 |---|---|---|
-| `OrderPlaced` | Mã đơn, khách hàng, tổng tiền, danh sách mặt hàng | Xác nhận đơn hoặc báo đơn không có mặt hàng |
-| `PaymentReceived` | Mã đơn, số tiền thanh toán, mã thanh toán | Chấp nhận khoản thanh toán dương hoặc từ chối khoản không hợp lệ |
-| `ShipmentSent` | Mã đơn, mã vận đơn, địa chỉ nhận | Tạo thông báo vận chuyển |
-| `CustomerChanged` | Thông tin khách hàng, các trường đã thay đổi | Tạo thông báo cập nhật hồ sơ |
+| `OrderPlaced` | Order ID, customer, total amount, line items list | Confirm the order or report an order with no items |
+| `PaymentReceived` | Order ID, payment amount, payment ID | Accept a positive payment or reject an invalid amount |
+| `ShipmentSent` | Order ID, tracking code, destination address | Generate a shipment notification |
+| `CustomerChanged` | Customer details, changed fields | Generate a profile update notification |
 
-Mỗi event là một kiểu dữ liệu riêng. Thay vì viết chuỗi `instanceof` rồi ép kiểu, ta dùng một switch expression để nhận diện kiểu event và phân rã record trực tiếp trong từng case.
+Each event is a distinct data type. Instead of writing a chain of `instanceof` checks followed by casts, we use a single switch expression to identify the event type and deconstruct the record directly in each case.
 
-Một số record chứa record khác. Ví dụ `OrderPlaced` có `Customer` và `Money`; `ShipmentSent` có `Address`. Đây là nơi record pattern lồng nhau giúp code thể hiện đúng cấu trúc dữ liệu.
+Some records contain other records. For example, `OrderPlaced` contains `Customer` and `Money`; `ShipmentSent` contains `Address`. This is where nested record patterns help code reflect the exact structure of the data.
 
-## 3. Thiết kế domain model
+## 3. Designing the Domain Model
 
-Tạo file `Main.java`. Trước tiên, khai báo các record dùng trong bài:
+Create a file named `Main.java`. First, declare the records used in the lab:
 
 ```java
 import java.math.BigDecimal;
@@ -53,7 +53,7 @@ record Customer(String id, String name, String email) {
 
         if (id.isBlank() || name.isBlank()) {
             throw new IllegalArgumentException(
-                    "Customer id và name không được để trống");
+                    "Customer id and name must not be blank");
         }
     }
 }
@@ -65,7 +65,7 @@ record Money(BigDecimal amount, String currency) {
 
         if (currency.isBlank()) {
             throw new IllegalArgumentException(
-                    "currency không được để trống");
+                    "currency must not be blank");
         }
     }
 }
@@ -77,7 +77,7 @@ record LineItem(String sku, int quantity, Money unitPrice) {
 
         if (sku.isBlank() || quantity <= 0) {
             throw new IllegalArgumentException(
-                    "sku phải có giá trị và quantity phải dương");
+                    "sku must not be blank and quantity must be positive");
         }
     }
 }
@@ -90,20 +90,20 @@ record Address(String city, String country) {
 }
 ```
 
-Các record này đại diện cho dữ liệu có cấu trúc:
+These records represent structured data:
 
-- `Customer` mô tả khách hàng.
-- `Money` giữ số tiền và đơn vị tiền tệ.
-- `LineItem` mô tả một mặt hàng trong đơn.
-- `Address` mô tả địa chỉ giao hàng.
+- `Customer` describes a customer.
+- `Money` holds an amount and a currency code.
+- `LineItem` describes a line item in an order.
+- `Address` describes a shipping destination.
 
-Compact constructor được dùng để xác thực dữ liệu khi tạo record. Điều này giúp bộ xử lý phía sau có thể dựa vào các invariant cơ bản, chẳng hạn `Customer.id` không null và `LineItem.quantity` phải lớn hơn 0.
+Compact constructors are used to validate data when creating a record. This allows downstream processing logic to rely on basic invariants, such as `Customer.id` being non-null and `LineItem.quantity` being greater than 0.
 
-Record cung cấp tính bất biến nông (shallow immutability): các component không thể được gán lại sau khi tạo record, nhưng nếu component tham chiếu tới collection mutable thì collection đó vẫn có thể bị thay đổi. Vì vậy, các event chứa collection sẽ sao chép phòng vệ bằng `List.copyOf` hoặc `Set.copyOf`.
+Records provide shallow immutability: components cannot be reassigned after creating the record, but if a component references a mutable collection, that collection can still be modified. Therefore, events containing collections perform defensive copies with `List.copyOf` or `Set.copyOf`.
 
-## 4. Khai báo sealed hierarchy cho các event
+## 4. Declaring the Sealed Hierarchy for Events
 
-Khai báo một sealed interface để giới hạn những loại event được phép xuất hiện:
+Declare a sealed interface to restrict which event types are permitted:
 
 ```java
 sealed interface DomainEvent
@@ -160,15 +160,15 @@ record CustomerChanged(
 }
 ```
 
-`DomainEvent` chỉ cho phép bốn kiểu con được liệt kê trong `permits`. Các record trong ví dụ nằm cùng package với sealed interface, phù hợp với quy tắc sealed type trong unnamed module.
+`DomainEvent` permits only the four subtypes listed in `permits`. The records in the example reside in the same package as the sealed interface, satisfying sealed type rules in an unnamed module.
 
-Các collection được sao chép trong constructor của event. Vì `LineItem`, `Customer`, `Money` và `Address` đều là record dữ liệu bất biến trong ví dụ này, việc sao chép danh sách và tập hợp giúp event không bị thay đổi gián tiếp qua collection mà caller giữ lại.
+Collections are copied in the event constructors. Because `LineItem`, `Customer`, `Money`, and `Address` are all immutable data records in this example, copying lists and sets prevents the event from being altered indirectly through a collection retained by the caller.
 
-Khi thêm một event mới, ví dụ `OrderCancelled`, cần thêm nó vào `permits`. Compiler sẽ giúp tìm các switch expression chưa xử lý kiểu mới nếu chúng dựa trên tính exhaustive của sealed hierarchy.
+When adding a new event, such as `OrderCancelled`, you must add it to `permits`. The compiler will help locate switch expressions that do not yet handle the new type if they rely on sealed hierarchy exhaustiveness.
 
-## 5. Viết switch expression với record pattern lồng nhau
+## 5. Writing a Switch Expression with Nested Record Patterns
 
-Phần quan trọng của lab là phương thức `describe`. Phương thức nhận một `DomainEvent` và trả về chuỗi mô tả phù hợp.
+The core of the lab is the `describe` method. It receives a `DomainEvent` and returns an appropriate descriptive string.
 
 ```java
 static String describe(DomainEvent event) {
@@ -239,34 +239,34 @@ static String describe(DomainEvent event) {
 }
 ```
 
-Đoạn switch có ba kỹ thuật quan trọng:
+This switch demonstrates three key techniques:
 
-1. **Pattern matching for switch:** mỗi `case` nhận diện kiểu event.
-2. **Record pattern lồng nhau:** `OrderPlaced` được phân rã cùng `Customer` và `Money`; `ShipmentSent` được phân rã cùng `Address`.
-3. **Guard clause:** `when items.isEmpty()` và `when amount.signum() <= 0` bổ sung điều kiện dựa trên dữ liệu đã được phân rã.
+1. **Pattern matching for switch:** each `case` identifies the event type.
+2. **Nested record patterns:** `OrderPlaced` is deconstructed along with `Customer` and `Money`; `ShipmentSent` is deconstructed along with `Address`.
+3. **Guard clauses:** `when items.isEmpty()` and `when amount.signum() <= 0` add conditions based on the deconstructed data.
 
-Các biến được khai báo bằng `var` trong record pattern sẽ nhận kiểu tĩnh từ component tương ứng. Ví dụ `amount` có kiểu `BigDecimal`, `items` có kiểu `List<LineItem>`, và `city` có kiểu `String`.
+Variables declared with `var` inside a record pattern receive the static type of the corresponding component. For example, `amount` has type `BigDecimal`, `items` has type `List<LineItem>`, and `city` has type `String`.
 
-### 5.1. Vì sao có hai case OrderPlaced?
+### 5.1. Why Are There Two OrderPlaced Cases?
 
-Hai case cùng phân rã một cấu trúc `OrderPlaced`, nhưng xử lý hai tình huống:
+Both cases deconstruct the same `OrderPlaced` structure, but handle two situations:
 
-- Case đầu có guard `items.isEmpty()`, nên chỉ khớp đơn không có mặt hàng.
-- Case sau không có guard, nên xử lý các đơn còn lại.
+- The first case has the guard `items.isEmpty()`, so it only matches orders without items.
+- The second case has no guard, so it handles all remaining orders.
 
-Guard không thay thế pattern. Nó chỉ bổ sung điều kiện sau khi pattern đã khớp. Nếu guard trả về false, switch tiếp tục xét case tiếp theo.
+A guard does not replace the pattern. It only adds an extra condition after the pattern has matched. If the guard evaluates to false, the switch continues checking subsequent cases.
 
-Thứ tự case vì vậy rất quan trọng: case có điều kiện cụ thể cần đứng trước case tổng quát hơn.
+Case ordering is therefore critical: a case with a more specific condition must come before a more general case.
 
-### 5.2. Vì sao dùng var pattern bên trong record?
+### 5.2. Why Use var Patterns Inside a Record?
 
-Ví dụ:
+For example:
 
 ```java
 Customer(var customerId, var name, var email)
 ```
 
-Cấu trúc này phân rã record `Customer` và gán các component vào biến có kiểu được suy ra. Nó giúp tránh phải viết:
+This construct deconstructs the `Customer` record and binds its components to variables with inferred types. It avoids having to write:
 
 ```java
 Customer customer = order.customer();
@@ -275,11 +275,11 @@ String name = customer.name();
 String email = customer.email();
 ```
 
-Record pattern đặc biệt hữu ích khi cấu trúc lồng nhau và cần lấy nhiều component trong cùng một nhánh xử lý.
+Record patterns are especially useful when structures are nested and multiple components are needed in the same branch.
 
-## 6. Bổ sung hàm định dạng mặt hàng
+## 6. Adding an Item Formatting Helper
 
-Phương thức `formatItems` nhận danh sách mặt hàng và tạo chuỗi dễ đọc:
+The `formatItems` method takes a list of line items and creates a readable string:
 
 ```java
 static String formatItems(List<LineItem> items) {
@@ -289,22 +289,22 @@ static String formatItems(List<LineItem> items) {
 }
 ```
 
-Ví dụ danh sách gồm hai mặt hàng:
+For example, a list with two line items:
 
-- SKU-1, số lượng 2.
-- SKU-2, số lượng 1.
+- SKU-1, quantity 2.
+- SKU-2, quantity 1.
 
-Kết quả là:
+Produces:
 
 ```text
 SKU-1x2,SKU-2x1
 ```
 
-Hàm này không phải phần bắt buộc của pattern matching, nhưng giúp nhánh xử lý event tập trung vào ý nghĩa nghiệp vụ thay vì lặp lại logic định dạng.
+This helper is not strictly required by pattern matching, but it keeps event-handling branches focused on business meaning instead of repeating formatting logic.
 
-## 7. Ghép thành chương trình hoàn chỉnh
+## 7. Assembling the Complete Program
 
-Thêm class `Main` và dữ liệu mẫu. Toàn bộ file `Main.java` có cấu trúc như sau:
+Add the `Main` class and sample data. The full `Main.java` file has the following structure:
 
 ```java
 import java.math.BigDecimal;
@@ -321,7 +321,7 @@ record Customer(String id, String name, String email) {
 
         if (id.isBlank() || name.isBlank()) {
             throw new IllegalArgumentException(
-                    "Customer id và name không được để trống");
+                    "Customer id and name must not be blank");
         }
     }
 }
@@ -333,7 +333,7 @@ record Money(BigDecimal amount, String currency) {
 
         if (currency.isBlank()) {
             throw new IllegalArgumentException(
-                    "currency không được để trống");
+                    "currency must not be blank");
         }
     }
 }
@@ -345,7 +345,7 @@ record LineItem(String sku, int quantity, Money unitPrice) {
 
         if (sku.isBlank() || quantity <= 0) {
             throw new IllegalArgumentException(
-                    "sku phải có giá trị và quantity phải dương");
+                    "sku must not be blank and quantity must be positive");
         }
     }
 }
@@ -593,32 +593,32 @@ public class Main {
 }
 ```
 
-Trong chương trình, `verify` ném `AssertionError` nếu kết quả thực tế khác kết quả mong đợi. Cách này giữ bài lab độc lập, không cần thêm test framework. Trong dự án thực tế, có thể chuyển các trường hợp kiểm tra sang JUnit Jupiter.
+In the program, `verify` throws an `AssertionError` if the actual result differs from the expected result. This keeps the lab self-contained without needing an external test framework. In a real project, you can move these checks into JUnit Jupiter.
 
-## 8. Biên dịch và chạy bằng Java 21
+## 8. Compiling and Running with Java 21
 
-Mở terminal tại thư mục chứa `Main.java` và xác minh JDK:
+Open a terminal in the directory containing `Main.java` and verify the JDK:
 
 ```bash
 java --version
 javac --version
 ```
 
-Biên dịch nhắm Java 21:
+Compile targeting Java 21:
 
 ```bash
 javac --release 21 Main.java
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 java Main
 ```
 
-Không cần các tùy chọn `--enable-preview` hoặc `--source 21` vì record patterns và pattern matching for switch đã là tính năng chính thức trong Java 21.
+Options such as `--enable-preview` or `--source 21` are not needed because record patterns and pattern matching for switch are finalized features in Java 21.
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 ORDER_INVALID order=O-100 reason=no-items
@@ -631,13 +631,13 @@ INVALID: null event
 All checks passed.
 ```
 
-Nếu kết quả khác, kiểm tra dữ liệu đầu vào, thứ tự case, guard clause và logic định dạng. Nếu compiler báo lỗi cú pháp ở `when` hoặc record pattern, xác nhận cả `java` và `javac` đang dùng JDK 21 thay vì một JDK cũ hơn.
+If the output differs, check the input data, case ordering, guard clauses, and formatting logic. If the compiler reports syntax errors on `when` or record patterns, verify that both `java` and `javac` point to JDK 21 rather than an older JDK.
 
-## 9. Hiểu tính exhaustive của switch
+## 9. Understanding Switch Exhaustiveness
 
-`DomainEvent` là sealed interface với bốn kiểu con được khai báo. Switch expression xử lý tất cả bốn kiểu này và có nhánh `null`, vì vậy không cần `default`.
+`DomainEvent` is a sealed interface with four declared subtypes. The switch expression handles all four subtypes and has a `null` branch, so no `default` branch is needed.
 
-Tính exhaustive giúp compiler kiểm tra cấu trúc xử lý. Thử thêm record mới:
+Exhaustiveness lets the compiler validate the processing structure. Try adding a new record:
 
 ```java
 record OrderCancelled(String orderId, String reason)
@@ -645,34 +645,34 @@ record OrderCancelled(String orderId, String reason)
 }
 ```
 
-Sau đó thêm `OrderCancelled` vào danh sách `permits` của `DomainEvent`. Switch expression hiện tại sẽ không còn exhaustive và compiler yêu cầu bổ sung case xử lý kiểu mới.
+Then add `OrderCancelled` to the `permits` list of `DomainEvent`. The existing switch expression will no longer be exhaustive, and the compiler will require adding a case to handle the new type.
 
-Đây là lợi ích quan trọng khi xử lý một tập kiểu dữ liệu được kiểm soát: thay đổi mô hình dữ liệu có thể được phát hiện ở compile time thay vì chờ một event mới xuất hiện trong production.
+This is a major advantage when handling a controlled set of data types: changes to the data model can be detected at compile time instead of waiting for a new event to appear in production.
 
-Nếu dùng `default` để gom mọi kiểu chưa biết, compiler không còn buộc switch phải liệt kê từng subtype. Với sealed hierarchy nội bộ, nên cân nhắc giữ switch exhaustive để phát hiện thay đổi domain model.
+If you use `default` to catch all unknown types, the compiler no longer forces the switch to list every subtype. For an internal sealed hierarchy, consider keeping the switch exhaustive so domain model changes are caught automatically.
 
-## 10. Vai trò của case null
+## 10. Role of case null
 
-Pattern switch không tự động xem `null` là một kiểu dữ liệu hợp lệ để match vào type pattern. Nếu selector là null và switch không có `case null`, switch ném `NullPointerException`.
+Pattern switches do not automatically treat `null` as a valid type to match against a type pattern. If the selector is null and the switch has no `case null`, the switch throws a `NullPointerException`.
 
-Trong bài lab, nhánh:
+In this lab, the branch:
 
 ```java
 case null -> "INVALID: null event";
 ```
 
-xác định chính sách rõ ràng cho đầu vào null. Trong hệ thống thực tế, có thể chọn một trong các cách:
+establishes an explicit policy for null input. In a real system, you can choose one of the following approaches:
 
-- Trả lỗi validation.
-- Ném exception nghiệp vụ.
-- Ghi nhận message không hợp lệ vào dead-letter flow.
-- Bỏ qua nếu hợp đồng đầu vào cho phép và có metric theo dõi.
+- Return a validation error.
+- Throw a domain exception.
+- Route the invalid message to a dead-letter flow.
+- Ignore it if the input contract allows it and metrics track it.
 
-Không nên xử lý null một cách im lặng nếu nó biểu thị lỗi dữ liệu hoặc lỗi tích hợp giữa các service.
+Do not silently ignore null if it indicates a data corruption or service integration bug.
 
-## 11. Hiểu guard clause when
+## 11. Understanding the when Guard Clause
 
-Guard clause bổ sung điều kiện cho một pattern đã khớp:
+A guard clause adds a condition to a matched pattern:
 
 ```java
 case PaymentReceived(
@@ -682,9 +682,9 @@ case PaymentReceived(
 ) when amount.signum() <= 0 -> "PAYMENT_REJECTED";
 ```
 
-Pattern xác định cấu trúc event. Guard kiểm tra giá trị amount sau khi đã phân rã. Nếu điều kiện đúng, case được chọn; nếu sai, switch tiếp tục xét case sau.
+The pattern determines the event structure. The guard checks the `amount` value after deconstruction. If the condition is true, the case is selected; if false, the switch continues evaluating the next case.
 
-Một guard có thể dùng nhiều điều kiện:
+A guard can combine multiple conditions:
 
 ```java
 case OrderPlaced(
@@ -696,13 +696,13 @@ case OrderPlaced(
         "ORDER_INVALID";
 ```
 
-Giữ guard dễ đọc và tránh nhồi toàn bộ quy tắc nghiệp vụ vào một biểu thức dài. Nếu điều kiện phức tạp, hãy chuyển thành method có tên rõ ràng, ví dụ `isValidOrder(amount, items)`.
+Keep guards readable and avoid cramming entire business rules into a long expression. If a condition becomes complex, extract it into a clearly named method such as `isValidOrder(amount, items)`.
 
-## 12. Record pattern lồng nhau và null component
+## 12. Nested Record Patterns and Null Components
 
-Record pattern kiểm tra cấu trúc record ở từng cấp. Nếu một component lồng nhau là null, nested record pattern không khớp.
+Record patterns check the record structure at every level. If a nested component is null, the nested record pattern does not match.
 
-Ví dụ:
+For example:
 
 ```java
 case OrderPlaced(
@@ -713,19 +713,19 @@ case OrderPlaced(
 ) -> ...
 ```
 
-Nếu component `customer` của `OrderPlaced` là null, pattern `Customer(...)` không khớp. Trong bài lab, compact constructor của `OrderPlaced` dùng `Objects.requireNonNull(customer)`, do đó invariant này được kiểm tra tại thời điểm tạo event.
+If the `customer` component of `OrderPlaced` is null, the `Customer(...)` pattern does not match. In this lab, `OrderPlaced`'s compact constructor uses `Objects.requireNonNull(customer)`, so this invariant is enforced when the event is created.
 
-Đối với dữ liệu đến từ JSON, database hoặc message broker, validation ở biên hệ thống vẫn cần thiết. Không giả định dữ liệu đã hợp lệ chỉ vì Java type khai báo component là một record khác.
+For data arriving from JSON, databases, or message brokers, validation at the system boundary is still essential. Never assume incoming data is valid simply because a Java type declares a component as another record.
 
-Nếu domain cho phép component tùy chọn, có thể dùng `Optional` hoặc thiết kế một subtype/record thể hiện trạng thái thiếu rõ ràng. Khi đó, pattern matching cần phản ánh các trường hợp null hoặc absent theo hợp đồng dữ liệu.
+If the domain allows an optional component, you can use `Optional` or design a subtype/record representing the missing state explicitly. Pattern matching should then reflect null or absent cases according to the data contract.
 
-## 13. Thử thách mở rộng
+## 13. Extension Challenges
 
-Sau khi chạy được chương trình cơ bản, thực hiện các bài tập sau.
+After running the basic program, complete the following exercises.
 
-### Bài tập A: Thêm OrderCancelled
+### Exercise A: Add OrderCancelled
 
-Tạo record:
+Create the record:
 
 ```java
 record OrderCancelled(
@@ -735,29 +735,29 @@ record OrderCancelled(
 }
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Thêm kiểu này vào `permits`.
-2. Bổ sung validation cho orderId và reason.
-3. Thêm case trong switch.
-4. Thêm một event mẫu.
-5. Cập nhật expected output và chạy lại.
+1. Add this type to `permits`.
+2. Add validation for `orderId` and `reason`.
+3. Add a case to the switch.
+4. Add a sample event.
+5. Update expected output and re-run.
 
-Mục tiêu là quan sát compiler phát hiện switch expression chưa exhaustive khi sealed hierarchy thay đổi.
+The goal is to observe the compiler detecting a non-exhaustive switch expression when the sealed hierarchy changes.
 
-### Bài tập B: Thêm guard cho đơn hàng giá trị cao
+### Exercise B: Add a Guard for High-Value Orders
 
-Với `OrderPlaced`, thêm một case có guard:
+For `OrderPlaced`, add a case with the guard:
 
 ```java
 when amount.compareTo(new BigDecimal("1000.00")) >= 0
 ```
 
-Trả về trạng thái `HIGH_VALUE_ORDER`. Đặt case này trước case `OrderPlaced` tổng quát và sau case xử lý đơn không có mặt hàng, để đơn rỗng vẫn được báo lỗi đúng.
+Return status `HIGH_VALUE_ORDER`. Place this case before the general `OrderPlaced` case and after the empty-items case so empty orders are still reported as invalid.
 
-### Bài tập C: Tính tổng giá trị mặt hàng
+### Exercise C: Calculate Total Line Item Value
 
-Viết method tính tổng từ `LineItem`:
+Write a method to compute the total from `LineItem` entries:
 
 ```java
 static BigDecimal calculateItemsTotal(List<LineItem> items) {
@@ -768,50 +768,50 @@ static BigDecimal calculateItemsTotal(List<LineItem> items) {
 }
 ```
 
-So sánh tổng tính từ danh sách mặt hàng với `OrderPlaced.total()`. Xác định rõ chính sách làm tròn và currency trước khi dùng trong nghiệp vụ thật.
+Compare the total calculated from the line items against `OrderPlaced.total()`. Define clear rounding and currency policies before using this in real business logic.
 
-### Bài tập D: Tách formatter khỏi dispatcher
+### Exercise D: Separate Formatters from the Dispatcher
 
-Chuyển phần định dạng từng loại event sang các method riêng như `describeOrder`, `describePayment` và `describeShipment`. Giữ switch làm nhiệm vụ dispatch và phân rã dữ liệu.
+Move per-event formatting into dedicated methods such as `describeOrder`, `describePayment`, and `describeShipment`. Keep the switch responsible only for dispatching and deconstructing data.
 
-Mục tiêu là cân bằng giữa lợi ích của pattern matching và khả năng bảo trì khi logic từng event phát triển lớn.
+The goal is to balance the conciseness of pattern matching with maintainability as per-event logic grows.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Dùng `instanceof` và ép kiểu thủ công ở mọi nhánh | Không tận dụng pattern switch và record pattern | Dùng switch pattern để dispatch và destructure |
-| Đặt case tổng quát trước case có guard | Case tổng quát có thể bắt mất tình huống cụ thể hoặc gây pattern dominance error | Đặt case cụ thể trước |
-| Quên xử lý subtype mới của sealed interface | Switch expression không còn exhaustive | Bổ sung case và kiểm tra compile |
-| Nghĩ `default` luôn cần thiết | Sealed hierarchy có thể được xử lý exhaustively | Liệt kê các subtype khi muốn compiler kiểm tra |
-| Nghĩ type pattern tự khớp null | Type pattern không khớp null | Thêm `case null` hoặc validate đầu vào |
-| Giả định nested record pattern khớp component null | Nested pattern thất bại nếu record component là null | Validate invariant hoặc xử lý null riêng |
-| Để collection mutable bên trong record | Record chỉ bất biến nông | Sao chép collection bằng `List.copyOf`/`Set.copyOf` |
-| Dùng guard quá dài | Quy tắc nghiệp vụ khó đọc và khó kiểm thử | Chuyển điều kiện phức tạp sang method có tên |
-| Bật preview flag không cần thiết | Nhầm tính năng Java 21 final với tính năng preview khác | Dùng JDK 21 và `--release 21` |
+| Using `instanceof` and manual casts in every branch | Not utilizing pattern switch and record patterns | Use a switch pattern to dispatch and destructure |
+| Placing a general case before a guarded case | The general case can shadow the specific case or cause a pattern dominance error | Place specific cases first |
+| Forgetting to handle a new sealed interface subtype | The switch expression is no longer exhaustive | Add the missing case and recompile |
+| Assuming `default` is always required | A sealed hierarchy can be handled exhaustively | List all subtypes when you want compiler verification |
+| Assuming type patterns match null automatically | Type patterns do not match null | Add `case null` or validate input |
+| Assuming nested record patterns match null components | Nested patterns fail if a record component is null | Validate invariants or handle null explicitly |
+| Leaving mutable collections inside a record | Records only provide shallow immutability | Copy collections using `List.copyOf`/`Set.copyOf` |
+| Writing overly long guards | Business rules become hard to read and test | Move complex conditions into a named method |
+| Enabling preview flags unnecessarily | Confusing final Java 21 features with preview features | Use JDK 21 and `--release 21` |
 
-## 15. Tiêu chí hoàn thành lab
+## 15. Lab Completion Criteria
 
-Bài thực hành được xem là hoàn thành khi:
+The lab is considered complete when:
 
-- [ ] Domain model có sealed interface và các record event.
-- [ ] Record constructor xác thực dữ liệu bắt buộc.
-- [ ] Collection trong event được sao chép phòng vệ.
-- [ ] Switch expression dùng nested record patterns.
-- [ ] Có ít nhất hai guard clause `when`.
-- [ ] Có chính sách rõ ràng cho `null`.
-- [ ] Switch xử lý exhaustive toàn bộ permitted event types.
-- [ ] Chương trình biên dịch bằng `javac --release 21`.
-- [ ] Output khớp dữ liệu mong đợi.
-- [ ] Đã thử thêm subtype để quan sát compiler phát hiện case còn thiếu.
+- [ ] The domain model has a sealed interface and event records.
+- [ ] Record constructors validate required data.
+- [ ] Collections inside events are defensively copied.
+- [ ] The switch expression uses nested record patterns.
+- [ ] There are at least two `when` guard clauses.
+- [ ] There is an explicit policy for `null`.
+- [ ] The switch exhaustively handles all permitted event types.
+- [ ] The program compiles with `javac --release 21`.
+- [ ] Output matches the expected data.
+- [ ] You tested adding a subtype to observe the compiler detecting missing cases.
 
-## 16. Kết luận thực hành
+## 16. Lab Conclusion
 
-Record pattern lồng nhau giúp biểu diễn trực tiếp cấu trúc dữ liệu của domain, còn pattern matching for switch giúp chọn hành vi dựa trên kiểu và nội dung của record. Kết hợp sealed interface, các tính năng này tạo nên bộ xử lý dữ liệu có cấu trúc rõ ràng và được compiler hỗ trợ kiểm tra tính đầy đủ.
+Nested record patterns express the domain's data structure directly, while pattern matching for switch selects behavior based on a record's type and contents. Combined with sealed interfaces, these features produce a data processor with clear structure and compiler-assisted exhaustiveness checking.
 
-Trong Java 21, record patterns và pattern matching for switch đã là tính năng chính thức. Có thể dùng chúng trong code production mà không cần preview flag. Hãy giữ record model có invariant rõ ràng, đặt guard cụ thể trước case tổng quát, xử lý null có chủ đích và tận dụng sealed hierarchy để compiler phát hiện khi mô hình event thay đổi.
+In Java 21, record patterns and pattern matching for switch are finalized features. You can use them in production code without preview flags. Keep record models with clear invariants, place specific guards before general cases, handle null intentionally, and leverage sealed hierarchies so the compiler detects event model changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Record Classes](https://docs.oracle.com/en/java/javase/21/language/records.html)
 - [Oracle Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)

@@ -1,58 +1,58 @@
-# Cân đối dung lượng runtime với locale, charset và công cụ chẩn đoán cần dùng
+# Balancing Runtime Size with Required Locales, Charsets, and Diagnostic Tools
 
-## 1. Vì sao runtime image cần được cân đối?
+## 1. Why Does a Runtime Image Need to Be Balanced?
 
-`jlink` cho phép tạo runtime image chỉ chứa module và tài nguyên mà ứng dụng cần. Một image nhỏ hơn thuận tiện cho phân phối, giảm dung lượng tải xuống và giảm số thành phần phải quản lý. Tuy nhiên, loại bỏ module chỉ để giảm kích thước có thể làm mất dữ liệu locale, bộ chuyển đổi charset hoặc công cụ chẩn đoán cần cho vận hành.
+`jlink` allows creating a runtime image containing only the modules and resources an application needs. A smaller image is convenient for distribution, reduces download size, and lowers the number of components to manage. However, removing modules purely to reduce size can strip out locale data, charset converters, or diagnostic tools needed in operations.
 
-Khi thiết kế runtime, hãy phân loại nhu cầu thành ba nhóm:
+When designing a runtime, categorize requirements into three groups:
 
-- **Locale:** dữ liệu định dạng ngày giờ, số, tiền tệ, quy tắc sắp xếp và quy tắc ngôn ngữ theo vùng.
-- **Charset:** bộ mã hóa/ký tự cần để đọc và ghi dữ liệu từ hệ thống bên ngoài.
-- **Chẩn đoán:** công cụ quan sát JVM, thu thập thông tin tiến trình và ghi nhận sự kiện khi điều tra sự cố.
+- **Locale:** formatting data for dates, times, numbers, currencies, collation rules, and regional language conventions.
+- **Charset:** character encodings/decoders required to read and write data from external systems.
+- **Diagnostics:** tools for observing the JVM, collecting process information, and recording events during incident investigation.
 
-Không phải ứng dụng nào cũng cần toàn bộ ba nhóm. Hãy xác định nhu cầu từ tính năng thực tế, tạo image tương ứng rồi kiểm thử trên chính runtime sẽ phát hành.
+Not every application needs all three groups. Identify requirements from actual features, build the corresponding image, and test on the exact runtime to be released.
 
-## 2. Các module thường liên quan
+## 2. Commonly Involved Modules
 
-| Nhu cầu | Module thường cần xem xét | Vai trò |
+| Requirement | Module to consider | Role |
 | --- | --- | --- |
-| Dữ liệu locale mở rộng | `jdk.localedata` | Cung cấp locale data ngoài locale US |
-| Charset bổ sung | `jdk.charsets` | Cung cấp các charset không nằm trong `java.base` |
-| Công cụ chẩn đoán JVM | `jdk.jcmd` | Cung cấp các công cụ như `jcmd`, `jps` và `jstat` |
-| Java Flight Recorder | `jdk.jfr` | API ghi và đọc sự kiện Flight Recorder |
-| Quản lý JVM | `jdk.management` | Các giao diện quản lý đặc thù của JDK |
-| JMX management agent | `jdk.management.agent` | Agent quản lý JMX khi ứng dụng cần cơ chế này |
-| Giao diện giám sát đồ họa | `jdk.jconsole` | Công cụ JConsole, chỉ cần khi môi trường vận hành thực sự dùng |
+| Extended locale data | `jdk.localedata` | Provides locale data beyond the US locale |
+| Additional charsets | `jdk.charsets` | Provides charsets not included in `java.base` |
+| JVM diagnostic tools | `jdk.jcmd` | Provides tools such as `jcmd`, `jps`, and `jstat` |
+| Java Flight Recorder | `jdk.jfr` | API for recording and reading Flight Recorder events |
+| JVM management | `jdk.management` | JDK-specific management interfaces |
+| JMX management agent | `jdk.management.agent` | JMX management agent when required by the application |
+| Graphical monitoring UI | `jdk.jconsole` | JConsole tool, needed only when operations actively use it |
 
-Các module JDK trên có mục đích riêng. Không thêm tất cả vào mọi runtime. Ví dụ, ứng dụng web không có giao diện đồ họa thường không cần `jdk.jconsole`; ứng dụng chỉ dùng UTF-8 cũng thường không cần `jdk.charsets`.
+Each JDK module above has a specific purpose. Do not include all of them in every runtime. For example, a headless web application usually does not need `jdk.jconsole`; an application using only UTF-8 usually does not need `jdk.charsets`.
 
-## 3. Locale data và module jdk.localedata
+## 3. Locale Data and the jdk.localedata Module
 
-`java.base` cung cấp dữ liệu nền tảng cần thiết cho locale mặc định và locale US. Module `jdk.localedata` cung cấp locale data cho các locale khác. Nếu ứng dụng cần định dạng tiếng Việt, Nhật, Pháp hoặc những vùng khác, hãy kiểm tra locale mà ứng dụng thực sự sử dụng.
+`java.base` provides the foundational data required for the default locale and US locale. The `jdk.localedata` module provides locale data for other locales. If the application must format Vietnamese, Japanese, French, or other regions, verify which locales the application actually uses.
 
-`jlink` có plugin `--include-locales` để giới hạn locale data được đưa vào runtime image. Giá trị là BCP 47 language tag và hỗ trợ locale matching theo RFC 4647. Khi dùng plugin này, phải thêm `jdk.localedata` vào module roots.
+`jlink` includes the `--include-locales` plugin to restrict which locale data is placed into the runtime image. Values are BCP 47 language tags supporting locale matching according to RFC 4647. When using this plugin, you must add `jdk.localedata` to the root modules.
 
-Ví dụ ứng dụng cần tiếng Việt Việt Nam và tiếng Anh Mỹ:
+Example for an application requiring Vietnamese (Vietnam) and English (US):
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,jdk.localedata --include-locales=vi-VN,en-US --compress=zip-6 --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `com.example.app` là module ứng dụng.
-- `jdk.localedata` cung cấp dữ liệu locale ngoài US.
-- `--include-locales=vi-VN,en-US` giới hạn dữ liệu locale theo nhu cầu.
-- `--compress=zip-6` nén tài nguyên trong runtime image bằng mức nén hiện hành.
-- `--no-header-files` và `--no-man-pages` bỏ các file header native và trang hướng dẫn không cần cho runtime ứng dụng.
+- `com.example.app` is the application module.
+- `jdk.localedata` provides locale data beyond US.
+- `--include-locales=vi-VN,en-US` restricts locale data to what is needed.
+- `--compress=zip-6` compresses resources in the runtime image using the current compression level.
+- `--no-header-files` and `--no-man-pages` omit native header files and man pages not needed for an application runtime.
 
-Nếu ứng dụng cần nhiều locale, hãy liệt kê các language tag cần hỗ trợ. Có thể dùng pattern được hỗ trợ bởi RFC 4647 khi yêu cầu triển khai bao gồm một nhóm locale; không dùng wildcard rộng nếu mục tiêu là giới hạn kích thước.
+If the application needs multiple locales, list the language tags to support. You can use patterns supported by RFC 4647 when deployment requirements cover a locale group; avoid broad wildcards if size reduction is a goal.
 
-Nếu bỏ `jdk.localedata`, việc chỉ ghi `--include-locales` không thể bổ sung dữ liệu locale còn thiếu. Nếu thêm `jdk.localedata` nhưng không giới hạn locale, image có thể mang theo nhiều locale data hơn nhu cầu.
+If `jdk.localedata` is omitted, specifying `--include-locales` alone cannot supply the missing locale data. If `jdk.localedata` is added without restricting locales, the image may carry more locale data than needed.
 
-## 4. Kiểm thử locale sau khi tạo runtime
+## 4. Testing Locales After Creating the Runtime
 
-Đừng chỉ xác nhận module `jdk.localedata` có trong image. Hãy kiểm tra các thao tác ứng dụng thực sự thực hiện:
+Do not merely confirm that `jdk.localedata` is in the image. Test the operations the application actually performs:
 
 ~~~java
 import java.text.NumberFormat;
@@ -82,29 +82,29 @@ public class LocaleSmokeTest {
 }
 ~~~
 
-Chạy chương trình bằng `java` nằm trong runtime image và xác nhận kết quả đúng với yêu cầu giao diện/nghiệp vụ. Nên kiểm tra thêm:
+Run the program using the `java` executable inside the runtime image and verify the output meets UI/business requirements. You should also check:
 
-- Định dạng số thập phân, phân nhóm và tiền tệ.
-- Định dạng ngày giờ và tên tháng.
-- So sánh/sắp xếp chuỗi nếu ứng dụng dùng `Collator`.
-- Locale được chọn từ cấu hình hoặc theo người dùng.
-- Hành vi fallback khi locale không có trong danh sách được đóng gói.
+- Decimal, grouping, and currency formatting.
+- Date/time and month-name formatting.
+- String comparison/sorting if the application uses `Collator`.
+- Locales selected from configuration or user preferences.
+- Fallback behavior when a locale is absent from the packaged list.
 
-Không so sánh chuỗi định dạng bằng một kết quả cố định nếu ứng dụng hỗ trợ nhiều phiên bản JDK hoặc nhà cung cấp runtime. Hãy kiểm tra ngữ nghĩa và các yêu cầu hiển thị cần thiết.
+Do not assert formatted strings against a fixed exact literal if the application supports multiple JDK versions or runtime vendors. Verify semantics and required display expectations.
 
-## 5. Charset cơ bản và module jdk.charsets
+## 5. Standard Charsets and the jdk.charsets Module
 
-`java.base` cung cấp các charset chuẩn thường dùng, trong đó có UTF-8 và UTF-16. Module `jdk.charsets` bổ sung các charset không nằm trong `java.base`, gồm một số bộ mã đa byte và bộ mã theo nhà cung cấp.
+`java.base` provides commonly used standard charsets, including UTF-8 and UTF-16. The `jdk.charsets` module adds charsets not present in `java.base`, including several multi-byte and vendor-specific encodings.
 
-Nếu ứng dụng chỉ trao đổi dữ liệu UTF-8, thường không cần thêm `jdk.charsets`. Hãy chỉ thêm module này khi một hệ thống tích hợp hoặc định dạng dữ liệu được hỗ trợ yêu cầu charset nằm ngoài `java.base`.
+If the application exchanges data solely in UTF-8, adding `jdk.charsets` is typically unnecessary. Add this module only when a supported integration or data format requires a charset outside `java.base`.
 
-Ví dụ thêm module charset vào runtime:
+Example adding the charset module to the runtime:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,jdk.charsets --compress=zip-6 --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Trước khi thêm module, xác định charset thực sự cần bằng API:
+Before adding the module, verify the actually needed charsets via the API:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -124,11 +124,11 @@ public class CharsetSmokeTest {
 }
 ~~~
 
-Nếu tích hợp yêu cầu một charset cụ thể ngoài `java.base`, thay `UTF-8` trong ví dụ bằng tên charset đã được hệ thống đích thống nhất, rồi kiểm tra `Charset.isSupported` trên runtime image.
+If an integration requires a specific charset outside `java.base`, replace `UTF-8` in the example with the charset name agreed upon by the target system, then check `Charset.isSupported` on the runtime image.
 
-## 6. Ghi rõ charset khi đọc và ghi dữ liệu
+## 6. Specify Charsets Explicitly When Reading and Writing Data
 
-Đừng để khả năng đọc/ghi file phụ thuộc ngầm vào charset mặc định của máy. Hãy chỉ rõ charset tại ranh giới dữ liệu:
+Do not let file reading/writing depend implicitly on the machine's default charset. Specify the charset explicitly at data boundaries:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -153,86 +153,86 @@ public class TextFileExample {
 }
 ~~~
 
-UTF-8 là charset chuẩn có trong `java.base`. JDK 18 trở lên mặc định dùng UTF-8 theo JEP 400, nhưng ứng dụng cần tương thích với runtime Java 16 hoặc môi trường có cấu hình khác vẫn nên chỉ định charset tường minh. Điều này giúp kết quả không phụ thuộc hệ điều hành hoặc cấu hình máy.
+UTF-8 is a standard charset included in `java.base`. JDK 18 and later default to UTF-8 per JEP 400, but applications needing compatibility with Java 16 runtimes or differently configured environments should still specify the charset explicitly. This ensures results do not depend on operating system or machine configuration.
 
-Module `jdk.charsets` không phải cách sửa lỗi mojibake do đọc file bằng charset sai. Trước tiên phải xác định encoding thật của dữ liệu và dùng đúng charset khi giải mã; chỉ thêm module khi charset đó không có trong `java.base`.
+The `jdk.charsets` module is not a fix for mojibake caused by reading files with the wrong charset. First determine the actual encoding of the data and decode using the matching charset; add the module only when that charset is not in `java.base`.
 
-## 7. Công cụ chẩn đoán JVM và module jdk.jcmd
+## 7. JVM Diagnostic Tools and the jdk.jcmd Module
 
-Một runtime image tối giản có thể không chứa các lệnh phục vụ điều tra sự cố. Module `jdk.jcmd` cung cấp nhóm công cụ chẩn đoán như `jcmd`, `jps` và `jstat`.
+A minimal runtime image may lack commands used for incident investigation. The `jdk.jcmd` module provides diagnostic tools such as `jcmd`, `jps`, and `jstat`.
 
-Các lệnh này hữu ích trong môi trường vận hành:
+These commands are useful in operational environments:
 
-- `jcmd` gửi diagnostic command tới JVM đang chạy và lấy thông tin như phiên bản VM, trạng thái hoặc dữ liệu phục vụ điều tra.
-- `jps` liệt kê các tiến trình Java mà người dùng hiện tại có thể quan sát.
-- `jstat` theo dõi một số chỉ số của JVM.
+- `jcmd` sends diagnostic commands to a running JVM and retrieves information such as VM version, status, or troubleshooting data.
+- `jps` lists Java processes observable by the current user.
+- `jstat` monitors selected JVM metrics.
 
-Nếu đội vận hành cần chạy công cụ trực tiếp từ runtime image, thêm `jdk.jcmd`:
+If operations staff need to run tools directly from the runtime image, include `jdk.jcmd`:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,jdk.jcmd --compress=zip-6 --no-header-files --no-man-pages --output build\diagnostic-runtime
 ~~~
 
-Sau khi tạo image, kiểm tra các lệnh thực sự có trong thư mục `bin`:
+After creating the image, inspect the commands actually present in the `bin` directory:
 
 ~~~powershell
 Get-ChildItem build\diagnostic-runtime\bin
 ~~~
 
-Không giả định chỉ cần thêm module là mọi native command đều được giữ lại. Nếu dùng `--strip-native-commands`, các lệnh native có thể bị loại khỏi image; hãy bỏ tùy chọn này trong diagnostic image và xác nhận các công cụ cần thiết còn tồn tại.
+Do not assume simply adding the module preserves all native commands. If `--strip-native-commands` is used, native commands may be removed from the image; omit that option in diagnostic images and verify that required tools still exist.
 
-## 8. Java Flight Recorder và quản lý JVM
+## 8. Java Flight Recorder and JVM Management
 
-`jdk.jfr` cung cấp API Java Flight Recorder để ghi nhận sự kiện JVM và ứng dụng. Nếu ứng dụng gọi trực tiếp API JFR hoặc đội vận hành cần khả năng ghi/đọc sự kiện bằng runtime phân phối, hãy đánh giá việc thêm module này.
+`jdk.jfr` provides the Java Flight Recorder API for recording JVM and application events. If the application calls the JFR API directly or operations need to record/read events using the distributed runtime, evaluate including this module.
 
-Ví dụ tạo image có JFR API và công cụ chẩn đoán:
+Example creating an image with the JFR API and diagnostic tools:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,jdk.jcmd,jdk.jfr,jdk.management --compress=zip-6 --no-header-files --no-man-pages --output build\observability-runtime
 ~~~
 
-Chỉ thêm `jdk.management.agent` nếu ứng dụng thực sự cần JMX management agent, chẳng hạn để hỗ trợ quản trị từ xa theo chính sách bảo mật đã cấu hình. Chỉ thêm `jdk.jconsole` nếu môi trường vận hành có nhu cầu sử dụng công cụ giao diện đồ họa và runtime đích hỗ trợ.
+Add `jdk.management.agent` only if the application truly requires the JMX management agent, such as supporting remote administration under configured security policies. Add `jdk.jconsole` only if operations have a need for the graphical monitoring tool and the target runtime supports it.
 
-Trong nhiều hệ thống production, lựa chọn hợp lý là giữ runtime ứng dụng gọn và dùng một JDK công cụ tương thích từ môi trường quản trị để chạy lệnh chẩn đoán. Không nhất thiết mọi máy người dùng phải nhận các công cụ phát triển hoặc giao diện giám sát.
+In many production systems, a sensible choice is to keep the application runtime lean and use a compatible tooling JDK from an administrative environment to run diagnostic commands. Every user machine does not necessarily need to receive development tools or monitoring GUIs.
 
-## 9. Không loại bỏ dữ liệu cần cho điều tra sự cố
+## 9. Do Not Strip Data Needed for Incident Investigation
 
-Một số tùy chọn giảm kích thước có ảnh hưởng đến khả năng chẩn đoán:
+Several size-reduction options affect diagnostic capabilities:
 
-| Tùy chọn | Tác động | Khi nên dùng |
+| Option | Effect | When to use |
 | --- | --- | --- |
-| `--compress=zip-6` | Nén tài nguyên trong image | Lựa chọn cân bằng thường phù hợp; đo lại kích thước và thời gian khởi động |
-| `--no-header-files` | Bỏ header phục vụ phát triển native | Thường phù hợp với runtime chỉ dùng để chạy ứng dụng |
-| `--no-man-pages` | Bỏ trang hướng dẫn công cụ | Phù hợp với image phân phối cho người dùng cuối |
-| `--strip-debug` | Loại thông tin debug như source file và line number khỏi class file | Chỉ dùng khi chấp nhận mất một phần thông tin hữu ích cho stack trace và debugger |
-| `--strip-native-commands` | Loại các native command khỏi runtime image | Không dùng nếu cần gọi `jcmd` hoặc công cụ native từ chính image |
+| `--compress=zip-6` | Compresses resources inside the image | Often a balanced choice; re-measure image size and startup time |
+| `--no-header-files` | Omits headers meant for native development | Usually suitable for runtimes used only to run applications |
+| `--no-man-pages` | Omits tool man pages | Suitable for end-user distributed images |
+| `--strip-debug` | Strips debug info such as source file and line numbers from class files | Use only when losing part of stack trace and debugger info is acceptable |
+| `--strip-native-commands` | Removes native commands from the runtime image | Do not use if `jcmd` or native tools must be invoked from the image itself |
 
-Đặc biệt, `--strip-debug` có thể khiến stack trace thiếu tên file nguồn và số dòng cho các lớp bị strip. Nếu đội vận hành dựa vào stack trace hoặc debugger để phân tích lỗi, hãy giữ debug information trong diagnostic image.
+In particular, `--strip-debug` can cause stack traces to lack source file names and line numbers for stripped classes. If operations rely on stack traces or debuggers to analyze failures, preserve debug information in diagnostic images.
 
-Có thể tạo hai cấu hình runtime:
+You can maintain two runtime configurations:
 
-- **Production image:** chỉ chứa module và locale/charset cần cho tính năng; tối ưu kích thước sau khi đã kiểm thử.
-- **Diagnostic image:** bổ sung `jdk.jcmd`, `jdk.jfr` và các module quản lý cần thiết; giữ native commands và debug information theo yêu cầu điều tra.
+- **Production image:** contains only the modules and locales/charsets required for features; optimized for size after testing.
+- **Diagnostic image:** adds `jdk.jcmd`, `jdk.jfr`, and needed management modules; keeps native commands and debug information according to investigation requirements.
 
-Hai image có thể dùng cùng mã ứng dụng và cùng quy trình build, nhưng phải được kiểm thử riêng để tránh khác biệt không mong muốn.
+Both images can use the same application code and build pipeline, but each must be tested separately to avoid unexpected differences.
 
-## 10. Ví dụ chọn module theo nhu cầu
+## 10. Example of Selecting Modules Based on Needs
 
-Ứng dụng có module chính `com.example.app`, cần locale Việt Nam và tiếng Anh Mỹ, chỉ dùng UTF-8, nhưng muốn giữ công cụ chẩn đoán cơ bản trong image:
+An application with main module `com.example.app` needs Vietnamese and US English locales, uses only UTF-8, and wants to retain basic diagnostic tools in the image:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,jdk.localedata,jdk.jcmd,jdk.jfr --include-locales=vi-VN,en-US --compress=zip-6 --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Nếu ứng dụng còn cần charset ngoài `java.base`, thêm `jdk.charsets` sau khi xác nhận bằng test. Nếu không cần công cụ chẩn đoán trong runtime, bỏ `jdk.jcmd` và `jdk.jfr` để giảm thành phần được phân phối.
+If the application also needs charsets outside `java.base`, add `jdk.charsets` after confirming via tests. If diagnostic tools are not needed in the runtime, omit `jdk.jcmd` and `jdk.jfr` to reduce distributed components.
 
-Nếu tạo diagnostic image, tránh `--strip-native-commands` và cân nhắc không dùng `--strip-debug`. Nếu tạo production image, chỉ bật các tùy chọn strip sau khi xác định rõ khả năng chẩn đoán mà hệ thống vẫn cần.
+When creating a diagnostic image, avoid `--strip-native-commands` and consider omitting `--strip-debug`. When creating a production image, enable strip options only after clearly identifying the diagnostic capabilities the system still requires.
 
-## 11. Đo kích thước và xác nhận nội dung runtime
+## 11. Measuring Image Size and Verifying Runtime Contents
 
-Không nên đánh giá image chỉ bằng số module. Dung lượng phụ thuộc module, tài nguyên locale, charset, native library, mức nén và nền tảng build.
+Do not evaluate an image purely by module count. Size depends on modules, locale resources, charsets, native libraries, compression level, and build platform.
 
-Trên Windows PowerShell, đo tổng dung lượng file trong image:
+On Windows PowerShell, measure total file size in the image:
 
 ~~~powershell
 $bytes = (Get-ChildItem build\runtime -Recurse -File |
@@ -240,32 +240,32 @@ $bytes = (Get-ChildItem build\runtime -Recurse -File |
 "Runtime size: {0:N1} MiB" -f ($bytes / 1MB)
 ~~~
 
-Sau đó xem module được liên kết:
+Then view linked modules:
 
 ~~~powershell
 build\runtime\bin\java.exe --list-modules
 ~~~
 
-Với runtime có công cụ chẩn đoán, kiểm tra thư mục `bin` để xác nhận `jcmd` và các lệnh cần thiết tồn tại. Với runtime locale, chạy chương trình định dạng ngày giờ/số cho từng locale đã chọn. Với runtime charset, chạy kiểm tra đọc/ghi bằng encoding thực tế.
+For runtimes with diagnostic tools, inspect the `bin` directory to confirm `jcmd` and required commands exist. For localized runtimes, run a date/time and number formatting program for each selected locale. For charset runtimes, run read/write checks with the actual encodings.
 
-Hãy lưu lại dung lượng image và kết quả smoke test cho từng profile build. Khi cập nhật JDK hoặc dependency, chạy lại kiểm tra vì module graph và nội dung runtime có thể thay đổi.
+Record the image size and smoke test results for each build profile. Whenever updating the JDK or dependencies, re-run verification because the module graph and runtime contents can change.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-- Xác định locale người dùng thực sự cần và thêm `jdk.localedata` khi cần.
-- Dùng `--include-locales` với BCP 47 tags phù hợp; không đóng gói tất cả locale nếu không có lý do.
-- Xác định charset của từng tích hợp; ưu tiên UTF-8 tường minh và chỉ thêm `jdk.charsets` khi cần charset ngoài `java.base`.
-- Xác định công cụ chẩn đoán cần có trong runtime; thêm `jdk.jcmd`, `jdk.jfr` hoặc module quản lý phù hợp.
-- Không strip native commands nếu cần chạy công cụ chẩn đoán từ image.
-- Không strip debug information nếu cần line number và source file trong stack trace hoặc debugger.
-- Kiểm tra module bằng `--list-modules` và lệnh thực tế trong thư mục `bin`.
-- Chạy test locale, charset, service và chức năng ứng dụng trên image cuối.
-- Đo dung lượng image trên đúng nền tảng sẽ phân phối.
-- Duy trì kế hoạch cập nhật runtime image khi nâng JDK hoặc dependency.
+- Identify the locales users actually need and add `jdk.localedata` when required.
+- Use `--include-locales` with appropriate BCP 47 tags; do not package all locales without reason.
+- Identify charsets for each integration; prefer explicit UTF-8 and add `jdk.charsets` only when charsets outside `java.base` are required.
+- Identify diagnostic tools needed inside the runtime; add `jdk.jcmd`, `jdk.jfr`, or management modules appropriately.
+- Do not strip native commands if diagnostic tools must run from the image.
+- Do not strip debug information if line numbers and source files are needed in stack traces or debuggers.
+- Check modules with `--list-modules` and inspect actual executables in the `bin` directory.
+- Run locale, charset, service, and application feature tests on the final image.
+- Measure image size on the exact platform to be distributed.
+- Maintain a plan to update the runtime image when upgrading the JDK or dependencies.
 
-**Ghi nhớ:** Runtime nhỏ cần đúng dữ liệu và công cụ cho môi trường sử dụng. `jdk.localedata` cùng `--include-locales` giúp giới hạn locale; `jdk.charsets` chỉ cần khi ứng dụng dùng charset ngoài `java.base`; `jdk.jcmd` và `jdk.jfr` phục vụ chẩn đoán. Đo kích thước, kiểm tra module và chạy smoke test trên runtime image thực tế trước khi phát hành.
+**Remember:** A small runtime needs the right data and tools for its operating environment. `jdk.localedata` with `--include-locales` constrains locales; `jdk.charsets` is needed only when using charsets outside `java.base`; `jdk.jcmd` and `jdk.jfr` support diagnostics. Measure size, verify modules, and run smoke tests on the actual runtime image before releasing.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [The jlink Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html)
 - [JDK 26 Module Summary](https://docs.oracle.com/en/java/javase/26/docs/api/)

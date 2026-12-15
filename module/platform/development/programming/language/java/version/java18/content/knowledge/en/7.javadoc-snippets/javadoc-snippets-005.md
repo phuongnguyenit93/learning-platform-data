@@ -1,33 +1,33 @@
-# Giới hạn của chuỗi kết thúc comment và Unicode escape trong comment chứa snippet
+# Comment-Closing Sequence and Unicode Escape Limitations in Snippet Comments
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-JEP 413 đưa thẻ `{@snippet ...}` vào Javadoc từ **JDK 18** để trình bày ví dụ mã trong tài liệu API. Tính năng này tiếp tục được hỗ trợ trên JDK hiện đại. Khi viết snippet trực tiếp trong chú thích tài liệu truyền thống `/** ... */`, phần thân chịu giới hạn từ cú pháp comment của Java và quy tắc dịch mã nguồn.
+JEP 413 added the `{@snippet ...}` tag to Javadoc in **JDK 18** to display code examples in API documentation. This feature continues to be supported on modern JDKs. When writing a snippet directly inside a traditional `/** ... */` documentation comment, its body is constrained by Java comment syntax and source translation rules.
 
-Bài học tập trung vào hai giới hạn:
+This lesson focuses on two limitations:
 
-- Chuỗi ký tự `*/` kết thúc chú thích truyền thống, kể cả khi nó xuất hiện trong string literal, biểu thức chính quy hoặc comment của mã ví dụ.
-- Unicode escape như `\u002a` được dịch trong bước xử lý mã nguồn trước khi Java nhận diện comment. Vì vậy, một chuỗi escape có thể biến thành chính ký tự kết thúc comment trước khi Javadoc đọc nội dung.
+- The character sequence `*/` terminates a traditional comment, even when it appears inside a string literal, regular expression, or example code comment.
+- Unicode escapes like `\u002a` are translated during source processing before Java identifies comments. Thus, an escape sequence can turn into the comment-closing character itself before Javadoc reads the content.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao không thể đặt `*/` trực tiếp trong inline snippet của comment `/** ... */`.
-- Nhận biết Unicode escape có thể tạo ra ký tự `*` và `/` như thế nào.
-- Phân biệt Unicode escape với escape sequence của string literal.
-- Chọn external snippet hoặc hình thức documentation comment phù hợp khi cần trình bày ký tự đặc biệt.
-- Kiểm tra tài liệu bằng Javadoc và kiểm chứng riêng mã nguồn ví dụ.
+- Explain why `*/` cannot be placed directly inside an inline snippet within a `/** ... */` comment.
+- Recognize how Unicode escapes can produce `*` and `/` characters.
+- Distinguish Unicode escapes from string literal escape sequences.
+- Choose an external snippet or an appropriate documentation comment form when presenting special characters.
+- Validate documentation with Javadoc and verify example source code separately.
 
-Phạm vi chính là **traditional documentation comment**. Một số JDK hiện đại còn hỗ trợ escape sequence riêng trong phần văn bản tài liệu; chúng có phạm vi áp dụng cụ thể và không xóa bỏ giới hạn của nội dung literal trong inline snippet.
+The main scope is **traditional documentation comments**. Some modern JDKs also support dedicated escape sequences in documentation prose; those have specific applicability rules and do not lift the restriction on literal content inside inline snippets.
 
-## 2. Vì sao `*/` kết thúc comment trước khi Javadoc xử lý snippet?
+## 2. Why Does `*/` Close the Comment Before Javadoc Processes the Snippet?
 
-Chú thích tài liệu truyền thống bắt đầu bằng `/**` và kết thúc bằng `*/`. Đây là quy tắc cú pháp comment của Java. Javadoc chỉ có thể phân tích nội dung tài liệu sau khi mã nguồn đã được xử lý thành comment.
+Traditional documentation comments start with `/**` and end with `*/`. This is a Java comment syntax rule. Javadoc can only parse documentation content after the source file has been lexed into comments.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 /**
- * Tài liệu cho API.
+ * API documentation.
  *
  * {@snippet :
  * String message = "ready";
@@ -38,7 +38,7 @@ public class StatusPrinter {
 }
 ~~~
 
-Nhưng nếu nội dung cần minh họa chính chuỗi kết thúc comment:
+However, if the content needs to illustrate the comment-closing sequence itself:
 
 ~~~java
 /**
@@ -50,38 +50,38 @@ public class CommentExample {
 }
 ~~~
 
-thì chuỗi `*/` trong string literal vẫn kết thúc comment bên ngoài. Trình biên dịch Java và Javadoc không chờ đến khi phân tích cú pháp string literal mới quyết định comment kết thúc ở đâu. Kết quả là phần còn lại của ví dụ không còn thuộc chú thích tài liệu như dự định; source có thể phát sinh lỗi cú pháp.
+then `*/` inside the string literal still terminates the outer comment. The Java compiler and Javadoc do not wait until string literal parsing to decide where the comment ends. As a result, the rest of the example falls outside the documentation comment, and the source file may fail to compile with syntax errors.
 
-**Quy tắc cần nhớ:** trong traditional documentation comment, không thể đưa cặp ký tự `*/` vào nội dung inline snippet. Điều này áp dụng cho mọi vị trí:
+**Rule to remember:** in a traditional documentation comment, you cannot include the `*/` character pair inside inline snippet content. This applies everywhere:
 
-| Vị trí xuất hiện | Ví dụ ý định | Vì sao không hợp lệ trong inline comment |
+| Occurrence Location | Intended Example | Why Invalid in an Inline Comment |
 | --- | --- | --- |
-| String literal | `"*/"` | Cặp ký tự vẫn kết thúc comment. |
-| Regex hoặc glob | `".*/reports"` | Chuỗi vẫn chứa cặp ký tự kết thúc comment. |
-| Line comment trong snippet | `// mẫu */` | Line comment không ngăn comment bên ngoài kết thúc. |
-| Block comment trong snippet | `/* ... */` | Dấu đóng block comment cũng đóng luôn comment tài liệu bao ngoài. |
-| Nội dung được ghép | Ký tự `*` và `/` đứng liền nhau | Parser nhận ra cặp ký tự sau khi source được dịch. |
+| String literal | `"*/"` | The character pair still terminates the comment. |
+| Regex or glob | `".*/reports"` | The string still contains the comment-closing pair. |
+| Line comment in snippet | `// sample */` | A line comment does not stop the outer comment from closing. |
+| Block comment in snippet | `/* ... */` | Closing the inner block comment also closes the outer doc comment. |
+| Adjacent content | `*` followed immediately by `/` | The lexer recognizes the pair after source translation. |
 
-Giới hạn này xuất phát từ **comment bao ngoài**, không phải riêng bộ xử lý snippet. Đổi `{@snippet ...}` thành `{@code ...}` hay đặt cặp ký tự đó trong inline tag khác cũng không làm traditional comment có thể chứa `*/`.
+This restriction comes from the **enclosing comment**, not specifically the snippet processor. Switching `{@snippet ...}` to `{@code ...}` or putting that pair inside another inline tag still does not allow a traditional comment to contain `*/`.
 
-## 3. Unicode escape được xử lý trước khi nhận diện comment
+## 3. Unicode Escapes Are Processed Before Comment Recognition
 
-Unicode escape trong Java có dạng một dấu gạch chéo ngược, chữ `u` và bốn chữ số thập lục phân, ví dụ `\u002a`. Một escape biểu diễn một UTF-16 code unit. Trong quá trình dịch mã nguồn, Java nhận diện và chuyển Unicode escape **trước bước phân loại ký tự thành comment, literal và token**.
+A Unicode escape in Java consists of a backslash, the letter `u`, and four hexadecimal digits, such as `\u002a`. Each escape represents a UTF-16 code unit. During source translation, Java recognizes and translates Unicode escapes **before classifying characters into comments, literals, and tokens**.
 
-Đây là lý do một chuỗi nhìn như văn bản bình thường vẫn có thể tạo ra dấu kết thúc comment.
+This is why text that looks like ordinary characters can still produce a comment-closing sequence.
 
-### 3.1. Từ escape đến dấu kết thúc comment
+### 3.1. From Escapes to a Comment Terminator
 
-Hai giá trị Unicode quan trọng:
+Two important Unicode values:
 
-| Escape | Ký tự sau dịch | Ý nghĩa |
+| Escape | Translated Character | Meaning |
 | --- | --- | --- |
-| `\u002a` | `*` | Ký tự sao |
-| `\u002f` | `/` | Ký tự gạch chéo xuôi |
+| `\u002a` | `*` | Asterisk character |
+| `\u002f` | `/` | Forward slash character |
 
-Nếu source chứa hai escape liền nhau `\u002a\u002f`, sau bước dịch Unicode, cặp ký tự thu được là `*/`.
+If source code contains `\u002a\u002f` consecutively, after Unicode translation the resulting character pair is `*/`.
 
-Ví dụ cố ý sai:
+Intentionally broken example:
 
 ~~~java
 /**
@@ -93,7 +93,7 @@ public class UnicodeCommentExample {
 }
 ~~~
 
-Dòng code có vẻ chỉ chứa các chữ số và ký tự `\u`. Nhưng Java dịch source trước khi nhận diện comment. Phần liên quan sau bước dịch tương đương:
+The line looks as if it only contains digits and `\u` sequences. Yet Java translates the source before recognizing comments. After translation, the relevant part is equivalent to:
 
 ~~~java
 /**
@@ -103,57 +103,57 @@ Dòng code có vẻ chỉ chứa các chữ số và ký tự `\u`. Nhưng Java 
  */
 ~~~
 
-Cặp ký tự mới được tạo ra kết thúc comment tài liệu. Vì thế, snippet bị cắt ngay tại vị trí đó.
+The newly formed character pair terminates the documentation comment, truncating the snippet right at that spot.
 
-### 3.2. Unicode escape không phải escape của string literal
+### 3.2. Unicode Escapes Are Not String Literal Escapes
 
-Có hai cơ chế khác nhau:
+There are two distinct mechanisms:
 
-| Cơ chế | Thời điểm xử lý | Ví dụ |
+| Mechanism | Processing Stage | Example |
 | --- | --- | --- |
-| Unicode escape của Java source | Trước khi nhận diện token, comment và literal | `\u0041` được dịch thành ký tự `A`. |
-| Escape sequence của string literal | Khi phân tích nội dung literal theo cú pháp Java | `\n` biểu diễn ký tự xuống dòng trong giá trị chuỗi. |
+| Java source Unicode escape | Before recognizing tokens, comments, and literals | `\u0041` is translated to the character `A`. |
+| String literal escape sequence | When parsing literal contents under Java syntax | `\n` represents a newline character in the string value. |
 
-Vì Unicode escape được dịch trước, đặt `\u002a\u002f` bên trong dấu nháy kép không bảo vệ nó khỏi việc trở thành `*/`. Dấu nháy kép chỉ có ý nghĩa khi Java phân tích string literal, tức là ở giai đoạn sau.
+Because Unicode escapes are translated earlier, placing `\u002a\u002f` inside double quotes does not protect it from becoming `*/`. Double quotes only matter when Java parses string literals at a later stage.
 
-Tương tự, không nên cho rằng dấu gạch chéo ngược thứ hai sẽ luôn vô hiệu hóa Unicode escape. JLS quy định **điều kiện một dấu gạch chéo ngược có đủ điều kiện mở đầu Unicode escape**, dựa trên các dấu gạch chéo ngược đứng liền trước và nguồn gốc ký tự. Quy tắc này tinh tế hơn cơ chế escape của string; thêm một dấu gạch chéo ngược một cách tùy tiện không phải giải pháp tổng quát.
+Similarly, do not assume a second backslash will always disable a Unicode escape. The JLS defines **when a backslash is eligible to introduce a Unicode escape**, based on preceding backslashes and character origin. These rules are subtler than string escaping; arbitrarily adding another backslash is not a general-purpose workaround.
 
-### 3.3. Không thể yêu cầu inline snippet giữ nguyên cách viết `\uNNNN`
+### 3.3. You Cannot Ask an Inline Snippet to Preserve `\uNNNN` Verbatim
 
-Giả sử mục tiêu của tài liệu là cho người học nhìn thấy chính xác chuỗi ký tự `\u0041`, thay vì ký tự `A`. Nếu viết trực tiếp trong source Java, Unicode escape có thể được dịch trước khi Javadoc lấy nội dung comment. Vì vậy, nội dung được xử lý có thể không còn giống chuỗi ký tự mà tác giả gõ.
+Suppose the documentation goal is to show learners the exact character sequence `\u0041`, rather than the character `A`. If written directly in Java source, the Unicode escape may be translated before Javadoc extracts the comment text. Hence, the processed content may no longer match the literal characters the author typed.
 
-Điều này không chỉ ảnh hưởng đến `\u002a\u002f`. Bất kỳ Unicode escape hợp lệ nào trong source comment cũng có thể được dịch thành ký tự tương ứng trước khi Javadoc đọc comment.
+This affects more than `\u002a\u002f`. Any valid Unicode escape in a source comment can be translated to its corresponding character before Javadoc reads the comment.
 
-Khi mục tiêu là **trình bày nguyên văn cách viết Unicode escape**, hãy dùng tệp snippet bên ngoài chứa nội dung văn bản cần hiển thị và kiểm tra kết quả Javadoc. Nếu tệp đó đồng thời là mã Java được biên dịch, nó vẫn chịu quy tắc Unicode escape của JLS; không được nhầm việc tách tệp với việc vô hiệu hóa quy tắc dịch mã nguồn.
+When the goal is to **present Unicode escape notation verbatim**, use an external snippet file containing the text to display and inspect the Javadoc output. If that external file is also compiled as Java source, it remains subject to JLS Unicode escape rules; do not confuse separating into a file with disabling Java source translation rules.
 
-## 4. Phạm vi của escape sequence trong Javadoc hiện đại
+## 4. Scope of Escape Sequences in Modern Javadoc
 
-Một số phiên bản Standard Doclet hiện đại có escape sequence riêng để biểu diễn ký tự đặc biệt trong **phần văn bản thông thường** của traditional documentation comment. Ví dụ, đặc tả JDK 26 hỗ trợ `*@/` để biểu diễn dấu gạch chéo xuôi trong ngữ cảnh cần tránh kết thúc comment; cách viết `*@/` có thể được dùng để biểu diễn `*/` trong văn bản tài liệu.
+Some modern Standard Doclet versions provide dedicated escape sequences to represent special characters in **ordinary prose** of traditional documentation comments. For example, the JDK 26 specification supports `*@/` to represent a forward slash in contexts where closing the comment must be avoided; `*@/` can thus be used to represent `*/` in documentation prose.
 
-Ví dụ phần văn bản:
+Prose example:
 
 ~~~java
 /**
- * Trong phần mô tả, chuỗi kết thúc comment được viết bằng dạng *@/.
+ * In the description, the comment terminator is written as *@/.
  */
 public class CommentTerminology {
 }
 ~~~
 
-Tuy nhiên, cần phân biệt hai ngữ cảnh:
+However, distinguish two contexts:
 
-- **Văn bản tài liệu thông thường:** escape sequence của Standard Doclet có thể được áp dụng theo quy tắc và phiên bản hỗ trợ.
-- **Inline tag chứa literal text:** đặc tả hiện hành nêu rõ escape sequence của documentation comment không được dùng bên trong các inline tag như `code`, `literal` và `snippet`.
+- **Ordinary documentation prose:** Standard Doclet escape sequences apply according to their rules and supported JDK versions.
+- **Inline tags containing literal text:** the current specification explicitly states that documentation comment escape sequences are not used inside inline tags such as `code`, `literal`, and `snippet`.
 
-Do đó, `*@/` không phải cách thay thế để chèn `*/` vào phần thân `{@snippet ...}`. Cần kiểm tra đúng phiên bản JDK mục tiêu khi dùng escape sequence này; đừng giả định mọi JDK đều hỗ trợ giống nhau.
+Therefore, `*@/` is not a way to insert `*/` into a `{@snippet ...}` body. Always check the target JDK version when using this escape sequence; do not assume all JDKs support it identically.
 
-Ngoài ra, escape sequence của Javadoc và Unicode escape của Java source là **hai tầng xử lý khác nhau**. Escape của Javadoc không ngăn Unicode escape được dịch trước đó bởi Java.
+Furthermore, Javadoc escape sequences and Java source Unicode escapes operate at **two different processing layers**. Javadoc escapes do not stop Java from translating Unicode escapes beforehand.
 
-## 5. External snippet giải quyết giới hạn của comment bao ngoài
+## 5. External Snippets Solve the Enclosing Comment Limitation
 
-Khi cần trình bày string literal, regex hoặc block comment có chứa `*/`, cách phù hợp là đưa mã ra một tệp riêng rồi tham chiếu bằng external snippet. Nội dung tệp ngoài không bị đặt bên trong comment `/** ... */` chứa thẻ.
+When you need to show string literals, regexes, or block comments containing `*/`, the proper approach is to put the code in a separate file and reference it as an external snippet. The external file's contents do not sit inside the `/** ... */` comment holding the tag.
 
-Cấu trúc thư mục ví dụ:
+Example directory layout:
 
 ~~~text
 src/main/java/
@@ -164,7 +164,7 @@ src/main/java/
         └── UnicodeEscapeText.txt
 ~~~
 
-Tệp `src/main/java/example/snippet-files/PatternSnippet.java`:
+File `src/main/java/example/snippet-files/PatternSnippet.java`:
 
 ~~~java
 package example;
@@ -177,7 +177,7 @@ public final class PatternSnippet {
 
     public static void main(String[] args) {
         // @start region=pattern
-        /* Đây là block comment trong tệp Java riêng. */
+        /* This is a block comment inside a separate Java file. */
         String regex = "a.*/reports";
         boolean matched = Pattern.compile(regex)
                 .matcher("abc/reports")
@@ -190,22 +190,22 @@ public final class PatternSnippet {
 }
 ~~~
 
-Tệp `src/main/java/example/snippet-files/UnicodeEscapeText.txt` chứa văn bản cần hiển thị nguyên văn:
+File `src/main/java/example/snippet-files/UnicodeEscapeText.txt` holds text to be displayed verbatim:
 
 ~~~text
-Unicode escape được viết trong tài liệu: \u002a\u002f
-Ký tự tương ứng sau khi dịch là dấu sao theo sau bởi dấu gạch chéo xuôi.
+Unicode escape written in documentation: \u002a\u002f
+The corresponding characters after translation are an asterisk followed by a forward slash.
 ~~~
 
-Trong Javadoc của lớp `PatternExamples`, tham chiếu từng tệp:
+In the Javadoc of class `PatternExamples`, reference each file:
 
 ~~~java
 /**
- * Mẫu biểu thức chính quy có chuỗi kết thúc comment:
+ * Regex pattern containing a comment-closing sequence:
  *
  * {@snippet file="PatternSnippet.java" region=pattern}
  *
- * Cách viết Unicode escape ở dạng văn bản:
+ * Writing a Unicode escape as plain text:
  *
  * {@snippet file="UnicodeEscapeText.txt"}
  */
@@ -213,68 +213,68 @@ public class PatternExamples {
 }
 ~~~
 
-Tệp Java bên ngoài cho phép ví dụ có block comment và chuỗi chứa `*/` vì nó không nằm trong comment bao ngoài. Tệp văn bản riêng thích hợp để trình bày nguyên văn chuỗi Unicode escape mà không biến nó thành mã Java cần biên dịch.
+The external Java file allows block comments and strings containing `*/` because it is outside the enclosing comment. The separate text file is ideal for showing Unicode escape notation verbatim without treating it as Java code to compile.
 
-Các tệp external snippet có thể đặt trong thư mục `snippet-files` của package chứa thẻ, hoặc trong đường dẫn bổ sung cấu hình bằng tùy chọn `--snippet-path` của Javadoc. Một tệp có thể chứa nhiều vùng `@start region=...` và `@end region=...` để tái sử dụng ở nhiều vị trí.
+External snippet files can be placed in the `snippet-files` folder of the package containing the tag, or in additional paths configured via the Javadoc `--snippet-path` option. A single file can define multiple `@start region=...` and `@end region=...` regions for reuse across locations.
 
-**Lưu ý về kiểm thử:** Javadoc trích nội dung và dựng tài liệu; nó không tự xác nhận mã Java trong external snippet chạy đúng. Nếu tệp Java ngoài được dùng như ví dụ thực thi, hãy biên dịch và chạy nó riêng. Nếu tệp văn bản chỉ dùng để hiển thị, không cần đưa nó vào bước biên dịch Java.
+**Testing note:** Javadoc extracts content and builds documentation; it does not verify that Java code in an external snippet runs properly. If the external Java file serves as an executable example, compile and run it separately. If a text file is only for display, do not include it in Java compilation.
 
-## 6. Khi nào dùng traditional comment, Markdown documentation comment và external snippet?
+## 6. When to Use Traditional Comments, Markdown Documentation Comments, and External Snippets
 
-Trên JDK hiện đại, Standard Doclet hỗ trợ cả traditional documentation comment `/** ... */` và Markdown documentation comment dùng các dòng `///`. Hai hình thức có cách bao comment khác nhau.
+On modern JDKs, the Standard Doclet supports both traditional `/** ... */` documentation comments and Markdown documentation comments using `///` lines. The two forms frame comments differently.
 
-| Nhu cầu | Lựa chọn phù hợp | Giới hạn cần nhớ |
+| Need | Suitable Choice | Limitation to Remember |
 | --- | --- | --- |
-| Tài liệu API thông thường, ví dụ ngắn | Traditional comment và inline snippet | Không thể có `*/` trong nội dung comment; Unicode escape được dịch trước. |
-| Ví dụ có block comment hoặc string chứa `*/` | External snippet | Mã được tách khỏi comment bao ngoài; vẫn kiểm tra riêng nếu biên dịch tệp Java. |
-| Tài liệu viết bằng Markdown trong source | Markdown documentation comment `///` trên JDK hỗ trợ | Không có dấu đóng comment `*/`; Unicode escape của Java source vẫn được xử lý trước. |
-| Hiển thị chính xác văn bản `\uNNNN` | External snippet từ tệp văn bản | Tránh để chuỗi cần hiển thị bị phân tích như Unicode escape của Java source. |
+| Ordinary API docs, short examples | Traditional comment and inline snippet | Cannot contain `*/` in comment content; Unicode escapes are translated beforehand. |
+| Examples with block comments or strings containing `*/` | External snippet | Code is separated from the enclosing comment; still test separately if compiling a Java file. |
+| Documentation written in Markdown in source | Markdown documentation comment `///` on supported JDKs | No `*/` closing marker; Java source Unicode escapes are still processed beforehand. |
+| Displaying `\uNNNN` text verbatim | External snippet from a text file | Prevents the text to display from being parsed as a Java source Unicode escape. |
 
-Markdown documentation comment dùng ký hiệu `///` ở đầu từng dòng, nên không dùng cặp `/** ... */` để bao nội dung. Đây là hình thức documentation comment hiện đại, hữu ích khi tài liệu cần có ví dụ chứa block comment hoặc chuỗi `*/`. Tuy nhiên, Unicode escape vẫn thuộc bước dịch source của Java; đổi sang `///` không biến chuỗi escape thành văn bản bất biến.
+Markdown documentation comments use `///` at the start of each line, so they do not wrap content in `/** ... */`. This is a modern documentation comment form useful when docs need examples with block comments or `*/` strings. However, Unicode escapes still belong to Java source translation; switching to `///` does not make escape sequences immutable text.
 
-Ví dụ dạng Markdown documentation comment:
+Example of a Markdown documentation comment:
 
 ~~~java
-/// Ví dụ về một chuỗi có dấu kết thúc comment:
+/// Example of a string with a comment-closing marker:
 ///
 ///     String marker = "*/";
 ///
-/// Tài liệu được viết bằng Markdown documentation comment.
+/// Documentation written using a Markdown documentation comment.
 public class MarkdownCommentExample {
 }
 ~~~
 
-Trong ví dụ này, `*/` xuất hiện trên dòng `///` nên không kết thúc một traditional block comment. Dạng Markdown documentation comment chỉ dùng được trên JDK hỗ trợ cú pháp này; nếu dự án cần tương thích JDK 18, hãy dùng external snippet cho ví dụ chứa ký tự đặc biệt.
+In this example, `*/` appears on a `///` line and therefore does not terminate a traditional block comment. Markdown documentation comments work only on JDKs that support that syntax; if your project needs compatibility with JDK 18, use external snippets for examples containing special characters.
 
-## 7. Quy trình kiểm tra trước khi xuất bản
+## 7. Pre-Publishing Checklist
 
-Khi một ví dụ có chuỗi đặc biệt hoặc Unicode escape, nên rà soát theo trình tự:
+When an example involves special sequences or Unicode escapes, check in order:
 
-1. **Xác định kiểu documentation comment:** source đang dùng `/** ... */` hay `///`?
-2. **Tìm cặp `*/` trong toàn bộ nội dung:** kiểm tra string literal, regex, line comment, block comment và dữ liệu mẫu; đừng chỉ tìm trong câu lệnh Java.
-3. **Tìm Unicode escape:** rà soát các chuỗi dạng `\uNNNN` trong source comment, nhất là escape tạo ra `*`, `/` hoặc line terminator.
-4. **Kiểm tra quy tắc eligible backslash của JLS:** không dùng mẹo nhân đôi dấu gạch chéo ngược khi chưa xác nhận kết quả sau bước dịch Unicode.
-5. **Chuyển nội dung phù hợp sang external snippet:** dùng tệp Java riêng cho mã có thể chạy, tệp văn bản riêng cho chuỗi cần hiển thị nguyên văn.
-6. **Sinh tài liệu:** chạy Javadoc với JDK mục tiêu để phát hiện comment bị kết thúc sớm, thẻ bị lỗi hoặc đường dẫn snippet sai.
-7. **Kiểm thử hành vi:** biên dịch và chạy ví dụ Java hoặc đưa ví dụ vào unit test nếu kết quả có ý nghĩa đối với hợp đồng API.
-8. **Xem HTML kết quả:** xác nhận chuỗi, dấu gạch chéo, ký tự Unicode và vùng snippet hiển thị đúng như mong đợi.
+1. **Identify the documentation comment style:** does the source use `/** ... */` or `///`?
+2. **Search for `*/` across all content:** check string literals, regexes, line comments, block comments, and sample data; do not check only Java statements.
+3. **Search for Unicode escapes:** inspect `\uNNNN` patterns in source comments, especially escapes producing `*`, `/`, or line terminators.
+4. **Check JLS eligible backslash rules:** do not rely on doubling backslashes without verifying the post-translation result.
+5. **Move suitable content to external snippets:** use separate Java files for runnable code and separate text files for strings shown verbatim.
+6. **Generate documentation:** run Javadoc on the target JDK to detect prematurely closed comments, broken tags, or invalid snippet paths.
+7. **Test behavior:** compile and run the Java example, or put it into unit tests if the output is meaningful to the API contract.
+8. **Inspect generated HTML:** verify strings, slashes, Unicode characters, and snippet regions render as expected.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Javadoc hoặc trình biên dịch báo lỗi ngay sau string literal. | Chuỗi chứa `*/` và đóng comment bao ngoài. | Chuyển ví dụ sang external snippet. |
-| Dòng snippet bị cắt khi dùng `\u002a\u002f`. | Unicode escape đã được dịch thành `*/` trước khi nhận diện comment. | Dùng external text snippet để hiển thị nguyên văn escape. |
-| Tăng số dấu gạch chéo ngược nhưng kết quả vẫn khác dự định. | Quy tắc eligible backslash của JLS phức tạp hơn escape của string. | Kiểm tra source sau dịch; không dựa vào phỏng đoán. |
-| Dùng `*@/` trong snippet nhưng Javadoc không hiển thị như mong muốn. | Escape sequence của documentation comment không áp dụng trong inline tag chứa literal text. | Chỉ dùng escape đó trong văn bản comment được hỗ trợ; dùng external snippet cho mã. |
-| External snippet hiển thị đúng nhưng chương trình không biên dịch. | Javadoc chỉ trích nội dung, không chạy ví dụ. | Biên dịch và chạy tệp Java riêng. |
-| Đổi sang `///` nhưng chuỗi Unicode escape vẫn thay đổi. | Unicode escape được dịch trước khi Java phân loại comment. | Dùng tệp văn bản external nếu cần giữ nguyên cách viết. |
+| Javadoc or compiler reports an error right after a string literal. | String contains `*/` and closes the outer comment. | Move the example to an external snippet. |
+| Snippet line is truncated when using `\u002a\u002f`. | Unicode escape was translated to `*/` before comment recognition. | Use an external text snippet to show the escape verbatim. |
+| Increasing the number of backslashes still gives unexpected results. | JLS eligible backslash rules differ from string escaping. | Verify translated source rather than guessing. |
+| Using `*@/` in a snippet does not render as intended. | Doc comment escape sequences do not apply inside inline tags containing literal text. | Use that escape only in supported prose; use external snippets for code. |
+| External snippet renders properly, but program does not compile. | Javadoc only extracts content; it does not run examples. | Compile and run the Java file separately. |
+| Switching to `///` still alters Unicode escape strings. | Unicode escapes are translated before Java classifies comments. | Use an external text file when preserving literal notation. |
 
-## 8. Bài tập thực hành
+## 8. Hands-On Practice
 
-### Bài tập 1: Xác định comment kết thúc ở đâu
+### Exercise 1: Identify Where the Comment Ends
 
-Cho đoạn mã:
+Given the code:
 
 ~~~java
 /**
@@ -287,11 +287,11 @@ public class PatternDoc {
 }
 ~~~
 
-Hãy xác định dòng nào chứa `*/` liên tiếp. Giải thích vì sao dấu nháy kép không bảo vệ cặp ký tự đó khỏi việc kết thúc comment. Viết lại bằng external snippet.
+Identify which line contains consecutive `*/`. Explain why double quotes do not protect that pair from terminating the comment. Rewrite it using an external snippet.
 
-### Bài tập 2: Theo dõi Unicode translation
+### Exercise 2: Trace Unicode Translation
 
-Cho source:
+Given the source:
 
 ~~~java
 /**
@@ -301,32 +301,31 @@ Cho source:
  */
 ~~~
 
-Hãy ghi kết quả sau bước dịch Unicode trước khi parser nhận diện comment. Giải thích vì sao Unicode escape không phải string escape và tại sao dấu nháy kép không giúp giữ comment mở.
+Write down the result after Unicode translation before the parser recognizes comments. Explain why Unicode escapes are not string escapes and why double quotes do not keep the comment open.
 
-### Bài tập 3: Chọn cách lưu ví dụ
+### Exercise 3: Choose How to Store Examples
 
-Bạn cần tài liệu thể hiện cả ba nội dung:
+You need documentation showing all three items:
 
-- Một block comment Java `/* ... */`.
-- Một regex có chứa `*/`.
-- Dòng ký tự `\u002a\u002f` để giải thích Unicode escape.
+- A Java block comment `/* ... */`.
+- A regex containing `*/`.
+- The literal text `\u002a\u002f` to explain Unicode escapes.
 
-Hãy quyết định nội dung nào đặt trong `PatternSnippet.java`, nội dung nào đặt trong `UnicodeEscapeText.txt` và viết các thẻ external snippet tham chiếu đến chúng. Sau đó tạo Javadoc, mở HTML và xác nhận cả ba nội dung xuất hiện đúng.
+Decide what belongs in `PatternSnippet.java` and what belongs in `UnicodeEscapeText.txt`, and write external snippet tags referencing them. Then generate Javadoc, open the HTML, and confirm all three items appear correctly.
 
-**Tự kiểm:** hiểu ranh giới của traditional comment; phân biệt Unicode translation với string escape; không dùng escape Javadoc bên trong snippet literal; biết khi nào cần external file; đã xem kết quả Javadoc và kiểm tra mã thực thi riêng.
+**Self-check:** understand traditional comment boundaries; distinguish Unicode translation from string escapes; avoid Javadoc escapes inside snippet literals; know when external files are needed; inspect Javadoc output and test executable code separately.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **`*/` kết thúc traditional documentation comment**, dù xuất hiện trong string literal, regex hoặc comment bên trong snippet.
-- **Unicode escape được dịch trước khi nhận diện comment.** `\u002a\u002f` có thể trở thành `*/` và đóng comment sớm.
-- **Unicode escape và escape sequence của string là hai cơ chế khác nhau.** Quy tắc eligible backslash của JLS khiến việc nhân đôi dấu gạch chéo không phải mẹo thay thế tổng quát.
-- **Escape sequence của Javadoc có phạm vi riêng.** `*@/` trong văn bản comment hiện đại không phải cách chèn `*/` vào nội dung literal của `{@snippet}`.
-- **External snippet tách ví dụ khỏi comment bao ngoài.** Dùng tệp Java cho mã có thể chạy và tệp văn bản cho nội dung cần giữ nguyên cách viết; kiểm thử riêng theo mục đích.
+- **`*/` terminates traditional documentation comments**, even inside string literals, regexes, or comments within a snippet.
+- **Unicode escapes are translated before comment recognition.** `\u002a\u002f` can turn into `*/` and close a comment prematurely.
+- **Unicode escapes and string escape sequences are two separate mechanisms.** JLS eligible backslash rules mean doubling backslashes is not a general workaround.
+- **Javadoc escape sequences have their own scope.** `*@/` in modern comment prose is not a way to embed `*/` inside `{@snippet}` literal content.
+- **External snippets separate examples from the enclosing comment.** Use Java files for runnable code and text files for content that must be kept verbatim; test separately as appropriate.
 
-## Tài liệu chính thống
+## Official References
 
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
 - [Oracle – JDK 26 Snippets Guide](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
-- [Oracle – JDK 26 Documentation Comment Specification, Inline Snippets và Escape Sequences](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – Java Language Specification, JDK 26, mục 3.2–3.3 Lexical Translations và Unicode Escapes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html).
-
+- [Oracle – JDK 26 Documentation Comment Specification, Inline Snippets and Escape Sequences](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
+- [Oracle – Java Language Specification, JDK 26, sections 3.2–3.3 Lexical Translations and Unicode Escapes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html).

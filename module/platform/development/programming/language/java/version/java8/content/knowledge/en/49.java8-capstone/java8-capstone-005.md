@@ -1,33 +1,33 @@
-# Đọc và xử lý tệp lớn bằng Stream có quản lý tài nguyên trong Java
+# Reading and Processing Large Files with Resource-Managed Streams in Java
 
-Khi tệp có hàng triệu dòng, cách đọc quyết định lượng bộ nhớ và độ ổn định của chương trình. Nếu gọi `Files.readAllLines` rồi giữ toàn bộ nội dung trong `List<String>`, bộ nhớ tăng theo kích thước tệp. Với tệp lớn, cách phù hợp hơn thường là **đọc lười từng dòng bằng `Files.lines`, xử lý trong pipeline và đóng stream đúng lúc**.
+When a file has millions of lines, how you read it determines memory usage and program stability. If you call `Files.readAllLines` and hold the entire content in a `List<String>`, memory grows with file size. For large files, a better approach is usually **reading lines lazily with `Files.lines`, processing them in a pipeline, and closing the stream promptly**.
 
-`Files.lines(Path, Charset)` trả về `Stream<String>` được nạp lười. API giữ một file đang mở và chỉ giải phóng file khi stream được đóng. Vì vậy terminal operation như `count()` hoặc `forEach()` **không thay thế việc đóng stream**. Hãy đặt stream trong `try-with-resources` để file được đóng cả khi xử lý thành công, có exception hoặc pipeline kết thúc sớm.
+`Files.lines(Path, Charset)` returns a lazily populated `Stream<String>`. The API keeps an open file handle and releases it only when the stream is closed. Therefore, terminal operations such as `count()` or `forEach()` **do not replace closing the stream**. Wrap the stream in `try-with-resources` so the file closes whether processing succeeds, throws an exception, or short-circuits early.
 
-Bài này giải thích cách đọc/ghi tệp lớn, quản lý vòng đời tài nguyên, xử lý lỗi I/O, chọn charset, giữ bộ nhớ ổn định, kiểm soát parallel stream và kiểm thử. Ví dụ hoàn chỉnh dùng API Java 8 và có thể compile bằng JDK hiện hành với `--release 8`.
+This lesson explains reading/writing large files, managing resource lifecycles, handling I/O errors, choosing charsets, keeping memory bounded, controlling parallel streams, and testing. The complete example uses Java 8 APIs and compiles on modern JDKs with `--release 8`.
 
-## 1. Chọn API đọc file phù hợp
+## 1. Choosing the Right File Reading API
 
-Các API đọc toàn bộ nội dung vẫn hữu ích với tệp nhỏ và trường hợp đơn giản:
+APIs that read the entire file remain useful for small files and simple cases:
 
 ~~~java
 List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
 String text = Files.readString(path, StandardCharsets.UTF_8); // Java 11+
 ~~~
 
-Nhưng chúng materialize toàn bộ nội dung thành collection hoặc String. Với tệp lớn, bộ nhớ cần thiết tăng theo số dòng và độ dài dữ liệu, cộng thêm overhead của object, collection và các bản sao trung gian. Tài liệu Java nói rõ `Files.readAllLines` và `Files.readString` không dành cho việc đọc tệp rất lớn; `Files.readString` chỉ có từ Java 11.
+However, they materialize the entire content into a collection or a `String`. For large files, required memory grows with line count and data length, plus object, collection, and intermediate copy overhead. Java documentation explicitly states that `Files.readAllLines` and `Files.readString` are not intended for reading very large files; `Files.readString` was added in Java 11.
 
-| API | Cách đọc | Resource cần đóng | Phù hợp với file lớn |
+| API | Reading Style | Resource to Close | Suitable for Large Files |
 |---|---|---|---|
-| `Files.lines` | Lazy Stream theo dòng | Đóng Stream | Có, nếu không gom toàn bộ |
-| `Files.newBufferedReader` | Đọc buffered thủ công | Đóng Reader | Có |
-| `BufferedReader.lines` | Lazy Stream theo dòng | Đóng Reader sở hữu | Có |
-| `Files.readAllLines` | Nạp thành List | API tự đóng file | Không nên |
-| `Files.readString` | Nạp thành String | API tự đóng file | Không nên |
-| `Files.newBufferedWriter` | Ghi buffered | Đóng Writer | Có |
-| `Files.newInputStream` | Đọc byte | Đóng InputStream | Có, cho dữ liệu byte |
+| `Files.lines` | Lazy Stream per line | Close Stream | Yes, if not collecting all lines |
+| `Files.newBufferedReader` | Manual buffered reading | Close Reader | Yes |
+| `BufferedReader.lines` | Lazy Stream per line | Close owning Reader | Yes |
+| `Files.readAllLines` | Loads into List | API closes file itself | Not recommended |
+| `Files.readString` | Loads into String | API closes file itself | Not recommended |
+| `Files.newBufferedWriter` | Buffered writing | Close Writer | Yes |
+| `Files.newInputStream` | Byte reading | Close InputStream | Yes, for byte data |
 
-### 1.1. Đọc lười bằng Files.lines
+### 1.1. Lazy reading with `Files.lines`
 
 ~~~java
 try (Stream<String> lines =
@@ -40,47 +40,47 @@ try (Stream<String> lines =
 }
 ~~~
 
-Pipeline không tạo `List<String>` chứa mọi dòng. Sau khi terminal operation hoàn tất, khối try kết thúc và stream được đóng.
+The pipeline does not allocate a `List<String>` containing every line. After the terminal operation completes, the try block exits and the stream closes.
 
-**Đọc lười không tự động bảo đảm bộ nhớ hằng số.** Nếu pipeline gọi `collect(toList())`, `toArray()` hoặc tích lũy mọi dòng vào collection, chương trình vẫn giữ toàn bộ dữ liệu. Bộ nhớ phụ thuộc vào pipeline và dữ liệu được giữ lại.
+**Lazy reading does not automatically guarantee constant memory.** If a pipeline calls `collect(toList())`, `toArray()`, or accumulates every line into a collection, the program still retains all data. Memory depends on the pipeline and retained results.
 
-### 1.2. Mô hình xử lý
+### 1.2. Processing model
 
 ~~~text
-File trên đĩa
+File on disk
     |
     v
 Files.lines(path, charset)
     |
     v
-Stream<String> đọc lười
+Lazily read Stream<String>
     |
     v
 filter -> map -> reduce / collect / forEach
     |
     v
-Kết quả nhỏ: count, sum, thống kê
+Small result: count, sum, statistics
     |
     v
-try-with-resources đóng stream và file
+try-with-resources closes stream and file
 ~~~
 
-Mục tiêu thường là xử lý mỗi dòng rồi bỏ nó đi, chỉ giữ kết quả cần thiết như bộ đếm, tổng, trạng thái hoặc một tập kết quả có giới hạn.
+The goal is usually to process each line and discard it, keeping only needed results such as counters, sums, state, or a bounded result set.
 
-## 2. Quản lý vòng đời của Files.lines
+## 2. Managing the Lifecycle of `Files.lines`
 
-### 2.1. Stream giữ file đang mở
+### 2.1. The stream holds an open file
 
-`Files.lines(path, charset)` có các đặc điểm:
+`Files.lines(path, charset)` has these characteristics:
 
-- Đọc dòng theo kiểu lazy; nội dung không được nạp toàn bộ vào List trước.
-- File được mở khi tạo stream; lỗi mở file được báo bằng `IOException`.
-- Stream giữ tham chiếu tới file đang mở.
-- Đóng stream sẽ đóng file.
-- Lỗi I/O phát sinh sau khi method trả về được bọc trong `UncheckedIOException`.
-- Nội dung file không được thay đổi trong khi terminal operation đang chạy; nếu bị sửa, kết quả terminal operation là không xác định.
+- Reads lines lazily; contents are not eagerly loaded into a `List` up front.
+- Opens the file when creating the stream; failure to open reports `IOException`.
+- The stream holds a reference to the open file.
+- Closing the stream closes the file.
+- I/O errors occurring after the method returns are wrapped in `UncheckedIOException`.
+- File contents must not be modified while a terminal operation is executing; if modified, the result of the terminal operation is undefined.
 
-### 2.2. Luôn dùng try-with-resources
+### 2.2. Always use `try-with-resources`
 
 ~~~java
 Path path = Paths.get("logs", "application.log");
@@ -92,21 +92,21 @@ try (Stream<String> lines =
 }
 ~~~
 
-`Stream` kế thừa `AutoCloseable` thông qua `BaseStream`. Try-with-resources gọi `close()` khi rời khỏi block, kể cả khi body ném exception. Cách này an toàn hơn việc tự gọi `close()` trong nhiều nhánh hoặc viết `finally` thủ công.
+`Stream` extends `AutoCloseable` via `BaseStream`. `try-with-resources` invokes `close()` on block exit, even if the body throws an exception. This is safer than manually calling `close()` across multiple branches or writing manual `finally` blocks.
 
-Không viết:
+Do not write:
 
 ~~~java
 Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8);
 lines.forEach(System.out::println);
-// File vẫn có thể đang mở vì stream chưa được đóng.
+// The file may remain open because the stream was never closed.
 ~~~
 
-Terminal operation tiêu thụ stream nhưng không tự đóng một stream có resource. Cần đóng bằng try-with-resources hoặc cơ chế quản lý tương đương.
+Terminal operations consume the stream but do not automatically close a resource-holding stream. Close it using `try-with-resources` or equivalent management.
 
-### 2.3. Pipeline kết thúc sớm vẫn phải đóng
+### 2.3. Short-circuiting pipelines must still be closed
 
-Các terminal operation như `findFirst()`, `anyMatch()`, `allMatch()` và `limit()` có thể khiến quá trình đọc dừng trước khi tới cuối file. Chúng không thay thế `close()`.
+Terminal operations like `findFirst()`, `anyMatch()`, `allMatch()`, and `limit()` may stop reading before reaching the end of the file. They do not replace `close()`.
 
 ~~~java
 try (Stream<String> lines =
@@ -116,24 +116,24 @@ try (Stream<String> lines =
 }
 ~~~
 
-Dù đã tìm thấy dòng phù hợp ở đầu file, try-with-resources vẫn đóng stream khi thoát block.
+Even when a matching line is found near the start of the file, `try-with-resources` still closes the stream upon leaving the block.
 
-### 2.4. Stream chỉ dùng một lần
+### 2.4. Streams are single-use
 
-Stream đã có terminal operation thì không thể tái sử dụng cho terminal operation khác. Nếu cần hai thống kê độc lập, có thể mở file hai lần hoặc tính nhiều thống kê trong một lượt bằng collector phù hợp.
+Once a stream has run a terminal operation, it cannot be reused for another terminal operation. If two independent statistics are required, either open the file twice or compute multiple statistics in a single pass using a suitable collector.
 
 ~~~java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     long count = lines.count();
-    // Không gọi lines.filter(...) ở đây: stream đã được tiêu thụ.
+    // Do not call lines.filter(...) here: the stream is already consumed.
 }
 ~~~
 
-Không lưu stream vào field hoặc chia sẻ cho nhiều method để sử dụng về sau. Hãy tạo stream trong scope xử lý, dùng nó một lần rồi đóng.
+Do not store a stream in a field or share it across methods for later reuse. Create the stream within the processing scope, use it once, and close it.
 
-## 3. Charset và cách tách dòng
+## 3. Charset and Line Splitting
 
-### 3.1. Nêu rõ charset
+### 3.1. Specify the charset explicitly
 
 ~~~java
 Stream<String> lines = Files.lines(path);
@@ -141,23 +141,23 @@ Stream<String> utf8Lines =
         Files.lines(path, StandardCharsets.UTF_8);
 ~~~
 
-Overload không có charset dùng UTF-8. Ghi rõ charset trong code giúp hợp đồng dữ liệu dễ đọc và tránh nhầm khi hệ thống trao đổi file với nguồn khác. Chỉ dùng charset phù hợp với định dạng nguồn; không đoán encoding khi nó đã được quy định.
+The overload without a charset uses UTF-8. Specifying the charset explicitly makes the data contract clear and prevents mismatches when exchanging files with other systems. Only use the charset matching the source format; never guess an encoding when one is specified.
 
-### 3.2. Line terminator và dòng trống
+### 3.2. Line terminators and blank lines
 
-`Files.lines` nhận biết các dấu kết thúc dòng phổ biến như CRLF (`\\r\\n`), LF (`\\n`) và CR (`\\r`). Phần tử String trả về không chứa ký tự kết thúc dòng. Một dòng trống vẫn là phần tử String rỗng. Không tự bỏ dòng trống hoặc trim khoảng trắng nếu định dạng nghiệp vụ yêu cầu giữ chúng.
+`Files.lines` recognizes common line terminators such as CRLF (`\\r\\n`), LF (`\\n`), and CR (`\\r`). Returned `String` elements do not include the line terminator characters. A blank line becomes an empty `String` element. Do not discard blank lines or trim whitespace if business format rules require keeping them.
 
-Nếu tệp UTF-8 có BOM, decoder UTF-8 có thể đưa ký tự `U+FEFF` vào đầu nội dung. `Files.lines` không phải parser CSV/JSON và không tự xử lý mọi quy tắc định dạng. Nếu format nguồn cho phép BOM, xử lý có chủ đích ở dòng đầu hoặc dùng parser phù hợp.
+If a UTF-8 file contains a BOM, the UTF-8 decoder may pass `U+FEFF` into the start of the content. `Files.lines` is not a CSV/JSON parser and does not handle format-specific rules automatically. If the source format allows a BOM, handle it deliberately on the first line or use an appropriate parser.
 
-### 3.3. Một dòng cực dài vẫn có thể tốn bộ nhớ
+### 3.3. A single extremely long line can still consume memory
 
-`Files.lines` chia nội dung theo dòng. Một dòng có kích thước hàng trăm MB vẫn cần được biểu diễn thành một String lớn khi dòng đó được đọc. Nếu định dạng không có line boundary đáng tin cậy hoặc một record có thể rất lớn, cân nhắc đọc theo byte/char buffer có kích thước cố định, parser streaming hoặc định dạng record có giới hạn.
+`Files.lines` splits content by line. A single line hundreds of MB long still must be represented as a large `String` when read. If the format lacks reliable line boundaries or a single record can be huge, consider reading via fixed-size byte/char buffers, a streaming parser, or a bounded record format.
 
-Streaming theo dòng tránh giữ toàn bộ file, nhưng không biến một dòng đơn lẻ thành chuỗi có bộ nhớ cố định.
+Line-based streaming avoids holding the entire file, but it does not turn a single massive line into a fixed-memory string.
 
-## 4. Giữ bộ nhớ ổn định khi xử lý
+## 4. Keeping Memory Stable During Processing
 
-### 4.1. Tích lũy kết quả nhỏ
+### 4.1. Accumulate small results
 
 ~~~java
 long errorCount;
@@ -169,9 +169,9 @@ try (Stream<String> lines =
 }
 ~~~
 
-`count()` chỉ trả về một số long. Pipeline xử lý từng dòng và không cần giữ toàn bộ nội dung trong một collection.
+`count()` returns only a `long`. The pipeline processes one line at a time without retaining the full contents in a collection.
 
-### 4.2. Một lượt đọc với nhiều thống kê
+### 4.2. Single pass for multiple statistics
 
 ~~~java
 long[] stats;
@@ -195,23 +195,23 @@ try (Stream<String> lines =
 }
 ~~~
 
-Accumulator có ba số đếm; mỗi dòng được kiểm tra rồi loại khỏi pipeline. Combiner cộng các accumulator khi stream được thực thi theo nhiều phần. Cách viết này không cần collection chứa tất cả dòng.
+The accumulator holds three counters; each line is inspected and then released from the pipeline. The combiner merges accumulators if the stream executes across multiple partitions. This avoids building a collection of all lines.
 
-Với stream tuần tự mặc định, collector vẫn chạy đúng. Nếu chuyển sang parallel, supplier/accumulator/combiner phải tuân thủ quy tắc reduction; không dùng một mảng dùng chung bên ngoài rồi tăng số đếm trong lambda.
+With the default sequential stream, this collector works cleanly. If switching to parallel, supplier/accumulator/combiner must obey reduction rules; never mutate a shared external array inside the lambda.
 
-### 4.3. Tránh thao tác giữ trạng thái lớn
+### 4.3. Avoid stateful operations that retain large data
 
-Các thao tác sau có thể cần giữ nhiều phần tử trong bộ nhớ:
+The following operations may retain many elements in memory:
 
-- `collect(Collectors.toList())` hoặc `toArray()` giữ toàn bộ kết quả.
-- `sorted()` thường phải giữ dữ liệu để sắp xếp.
-- `distinct()` phải theo dõi các phần tử đã gặp.
-- `groupingBy()` có thể tạo map chứa nhiều nhóm và giá trị.
-- Lưu mọi dòng vào field/static collection làm mất lợi ích streaming.
+- `collect(Collectors.toList())` or `toArray()` retains all results.
+- `sorted()` typically buffers elements to sort them.
+- `distinct()` must track seen elements.
+- `groupingBy()` can build a map holding many groups and values.
+- Storing every line in a field or static collection defeats streaming.
 
-Không phải những thao tác này luôn sai. Chỉ dùng khi kích thước dữ liệu được giới hạn hoặc có ngân sách bộ nhớ rõ ràng. Nếu cần sắp xếp toàn bộ tệp lớn, cân nhắc external sort hoặc xử lý phân vùng trên đĩa.
+These operations are not always wrong. Use them only when data size is bounded or fits within an explicit memory budget. If you need to sort an entire huge file, consider external sort or disk-partitioned processing.
 
-### 4.4. Dùng giới hạn cho tập kết quả
+### 4.4. Limit the result set
 
 ~~~java
 try (Stream<String> lines =
@@ -222,20 +222,20 @@ try (Stream<String> lines =
 }
 ~~~
 
-`limit` giới hạn số phần tử được tiêu thụ sau filter. Nó không bảo đảm file chỉ có 20 dòng được đọc nếu filter phải quét nhiều dòng mới tìm đủ kết quả.
+`limit` caps the number of elements consumed after the filter. It does not guarantee the file only reads 20 lines if the filter has to scan many lines to find enough matches.
 
-## 5. IOException và UncheckedIOException
+## 5. `IOException` and `UncheckedIOException`
 
-Lỗi lúc mở file và lỗi trong lúc đọc lazy khác nhau:
+Errors when opening the file differ from errors during lazy reading:
 
-| Thời điểm | Loại lỗi thường gặp | Cách xử lý |
+| Stage | Common Exception | Handling |
 |---|---|---|
-| Mở file trong `Files.lines` | `IOException` | Xử lý quyền, path, trạng thái file |
-| Đọc tiếp khi terminal operation chạy | `UncheckedIOException` | Xem `getCause()` và propagate |
-| Charset không giải mã được dữ liệu | `UncheckedIOException` sau khi stream trả về | Xác minh encoding và dữ liệu |
-| Đóng stream gặp lỗi I/O | `UncheckedIOException` | Giữ lại thông tin lỗi đóng |
+| Opening the file in `Files.lines` | `IOException` | Check permissions, path, file state |
+| Reading while terminal operation runs | `UncheckedIOException` | Inspect `getCause()` and propagate |
+| Charset cannot decode bytes | `UncheckedIOException` after stream returns | Verify encoding and input data |
+| Closing stream hits I/O error | `UncheckedIOException` | Preserve close error details |
 
-`Files.lines` có thể ném `IOException` ngay khi mở file, ví dụ file không tồn tại hoặc không có quyền truy cập. Sau khi stream được trả về, thao tác đọc diễn ra lazy. Nếu có lỗi I/O hoặc lỗi decode trong lúc terminal operation chạy, API bọc lỗi trong `UncheckedIOException` để truyền qua functional method không khai báo checked exception.
+`Files.lines` can throw `IOException` immediately upon opening, e.g., when the file does not exist or lacks read permissions. After the stream is returned, reading happens lazily. If an I/O or decoding failure occurs during a terminal operation, the API wraps it in `UncheckedIOException` to pass through functional methods that do not declare checked exceptions.
 
 ~~~java
 try (Stream<String> lines =
@@ -243,18 +243,18 @@ try (Stream<String> lines =
     lines.forEach(this::processLine);
 } catch (UncheckedIOException ex) {
     IOException cause = ex.getCause();
-    // Ghi path và operation để điều tra; giữ cause khi propagate.
+    // Log path and operation for diagnosis; preserve cause when propagating.
     throw ex;
 }
 ~~~
 
-`UncheckedIOException.getCause()` trả lại `IOException` gốc. Khi xử lý ở tầng boundary, ghi thêm path/operation phù hợp rồi propagate lỗi hoặc chuyển thành exception nghiệp vụ có cause. Không catch rồi bỏ qua, vì chương trình có thể báo thành công dù chỉ xử lý một phần file.
+`UncheckedIOException.getCause()` returns the original `IOException`. At boundary layers, add appropriate path/operation context and either rethrow or wrap in a business exception preserving the cause. Never catch and ignore it, or the program could report success after processing only part of the file.
 
-Nếu body của try ném exception và quá trình đóng resource cũng ném exception, lỗi từ quá trình đóng được gắn vào exception chính dưới dạng suppressed exception. Có thể xem chúng qua `Throwable.getSuppressed()`. Try-with-resources xử lý thứ tự đóng và giữ thông tin này.
+If the try body throws an exception and closing the resource also throws an exception, the close exception is attached to the primary exception as a suppressed exception. Inspect them via `Throwable.getSuppressed()`. `try-with-resources` manages closing order and preserves this information.
 
-## 6. BufferedReader.lines và quyền sở hữu tài nguyên
+## 6. `BufferedReader.lines` and Resource Ownership
 
-`Files.lines` là lựa chọn gọn khi muốn có Stream trực tiếp từ Path. Một cách khác là mở `BufferedReader` bằng `Files.newBufferedReader` rồi lấy stream từ `reader.lines()`.
+`Files.lines` is a concise choice when you want a `Stream` directly from a `Path`. Another approach is opening a `BufferedReader` with `Files.newBufferedReader` and calling `reader.lines()`.
 
 ~~~java
 try (BufferedReader reader =
@@ -265,15 +265,15 @@ try (BufferedReader reader =
 }
 ~~~
 
-`BufferedReader.lines()` cũng đọc lười và có thể bọc lỗi đọc trong `UncheckedIOException`. Trong cách này, **BufferedReader là resource owner** và phải được đóng bằng try-with-resources. Đừng giả định terminal operation hoặc việc stream kết thúc sẽ đóng reader thay bạn.
+`BufferedReader.lines()` also reads lazily and wraps read errors in `UncheckedIOException`. In this pattern, **`BufferedReader` is the resource owner** and must be closed with `try-with-resources`. Do not assume the terminal operation or stream completion closes the reader for you.
 
-Dùng BufferedReader khi cần đọc thêm theo API reader, cấu hình buffer hoặc phối hợp logic đọc tuần tự khác. Không gọi `reader.readLine()` đồng thời với terminal operation đang tiêu thụ `reader.lines()`; tài liệu quy định reader không được thao tác trong khi terminal operation của stream chạy.
+Use `BufferedReader` when you need additional reader APIs, custom buffer sizing, or coordination with other sequential reading logic. Do not call `reader.readLine()` concurrently while a terminal operation is consuming `reader.lines()`; the documentation specifies the reader must not be manipulated while the stream's terminal operation executes.
 
-Nếu record không phân tách theo dòng hoặc cần kiểm soát từng block ký tự, dùng `BufferedReader.read(char[])` hoặc byte stream/channel với buffer cố định. Khi đó chương trình tự quản lý buffer, encoding decoder và ranh giới record.
+If records are not line-delimited or require character-block control, use `BufferedReader.read(char[])` or a byte stream/channel with a fixed buffer. The program then manages buffers, character decoding, and record boundaries itself.
 
-## 7. Ghi kết quả lớn mà không tạo collection trung gian
+## 7. Writing Large Output Without Intermediate Collections
 
-Đọc streaming nhưng cuối cùng gom toàn bộ kết quả vào List rồi ghi file vẫn tiêu tốn bộ nhớ. Khi đầu ra cũng lớn, mở `BufferedWriter` trong try-with-resources và ghi từng phần.
+Streaming input only to collect all output into a `List` before writing still consumes memory. When output is also large, open a `BufferedWriter` inside `try-with-resources` and write incrementally.
 
 ~~~java
 try (Stream<String> lines =
@@ -293,28 +293,28 @@ try (Stream<String> lines =
 }
 ~~~
 
-Lambda của `forEach` không khai báo checked IOException, vì vậy ví dụ chuyển lỗi ghi thành `UncheckedIOException`. Resource declarations được đóng theo thứ tự ngược: writer trước, rồi stream đọc. Nếu cần chuyển đổi phức tạp, tách logic ghi thành helper để kiểm thử và xử lý lỗi dễ hơn.
+The `forEach` lambda cannot throw checked `IOException`, so the example translates write errors into `UncheckedIOException`. Resource declarations close in reverse order: `writer` first, then the input stream. If writing logic grows complex, extract a helper method for easier testing and error handling.
 
-Không mở writer trùng với input path nếu mục tiêu là đọc chính file đó; thao tác truncate output có thể phá nội dung đang đọc. Ghi ra file tạm rồi thay thế đích theo policy phù hợp nếu cần cập nhật nguyên tử.
+Do not open a writer pointing to the same `input` path you are reading; truncating the output can destroy the input being read. Write to a temporary file and replace the target according to an atomic update policy if needed.
 
-## 8. Parallel stream có nên dùng với file lớn?
+## 8. Should You Use Parallel Streams with Large Files?
 
-`Files.lines` hỗ trợ parallel splitting tốt với một số charset line-optimal như UTF-8, US-ASCII và ISO-8859-1. Với charset khác, khả năng chia có thể kém hơn. Khả năng split tốt **không có nghĩa parallel luôn nhanh hơn**.
+`Files.lines` supports parallel line splitting well for certain line-optimal charsets such as UTF-8, US-ASCII, and ISO-8859-1. With other charsets, splitting may be less effective. Good splittability **does not mean parallel is always faster**.
 
-Đọc file thường bị giới hạn bởi tốc độ storage, cache và chi phí decode. Nếu mỗi dòng chỉ thực hiện vài phép so sánh, chi phí scheduling/thread có thể lớn hơn lợi ích.
+File reading is often limited by storage speed, filesystem cache, and decoding cost. If each line only does a few simple checks, thread/scheduling overhead can outweigh any speedup.
 
-| Tình huống | Hướng xử lý |
+| Situation | Guidance |
 |---|---|
-| Đọc và filter nhẹ | Bắt đầu bằng stream tuần tự |
-| Tính toán CPU nặng, độc lập theo dòng | Benchmark parallel trên dữ liệu đại diện |
-| Cần thứ tự file | Giữ encounter order và kiểm tra operation |
-| Có side effect vào collection dùng chung | Tránh parallel mutation; dùng collector phù hợp |
-| Logic phụ thuộc dòng trước/sau | Thường xử lý tuần tự |
+| Lightweight reading and filtering | Start with a sequential stream |
+| Heavy per-line CPU work, independent per line | Benchmark parallel on representative data |
+| File order matters | Preserve encounter order and verify operations |
+| Side effects into a shared collection | Avoid parallel mutation; use an appropriate collector |
+| Logic depends on prior/next lines | Usually process sequentially |
 
-Không dùng một `ArrayList` hoặc `long[]` dùng chung rồi cập nhật từ nhiều worker:
+Do not update a shared `ArrayList` or `long[]` from multiple workers:
 
 ~~~java
-// Không an toàn nếu lines là parallel:
+// Unsafe if lines is parallel:
 List<String> errors = new ArrayList<String>();
 lines.parallel().forEach(line -> {
     if (line.startsWith("ERROR")) {
@@ -323,25 +323,25 @@ lines.parallel().forEach(line -> {
 });
 ~~~
 
-Dùng collector có supplier/accumulator/combiner phù hợp, concurrent collector khi đúng nhu cầu, hoặc giữ xử lý tuần tự. Đừng dùng `forEachOrdered` để che một thiết kế side effect không an toàn; nó có thể giảm lợi ích song song.
+Use a collector with proper supplier/accumulator/combiner, a concurrent collector where appropriate, or keep execution sequential. Do not use `forEachOrdered` to paper over an unsafe side-effect design; it can negate parallel benefits.
 
-Parallel pipeline có thể xử lý các dòng theo thứ tự khác nhau. Nếu kết quả cần giữ thứ tự file, dùng operation/collector bảo toàn encounter order và chỉ xuất theo cách API đảm bảo.
+Parallel pipelines can process lines out of order. If output must match file order, use operations/collectors that preserve encounter order and emit results only in guaranteed order.
 
-## 9. Tính nhất quán của file trong khi đọc
+## 9. File Consistency While Reading
 
-Tài liệu `Files.lines` nêu nội dung file không được sửa trong lúc terminal operation chạy; kết quả trong trường hợp đó là undefined. Không để tiến trình khác truncate, replace hoặc append đồng thời nếu thuật toán đòi hỏi snapshot nhất quán.
+The `Files.lines` documentation specifies that the file must not be modified during execution of the terminal operation; otherwise the result is undefined. Do not allow other processes to truncate, replace, or append concurrently if the algorithm requires a consistent snapshot.
 
-Các lựa chọn tùy hệ thống gồm:
-- Đọc file bất biến theo tên/version.
-- Copy sang file snapshot rồi xử lý.
-- Dùng cơ chế khóa hoặc quy trình publish file tạm rồi rename.
-- Kiểm tra metadata/version trước và sau nếu nghiệp vụ chấp nhận phát hiện thay đổi thay vì khóa.
+Options depending on your system include:
+- Reading immutable versioned/named files.
+- Copying to a snapshot file before processing.
+- Using a locking mechanism or temp-file-then-rename publishing workflow.
+- Checking metadata/version before and after if detecting concurrent changes is acceptable instead of locking.
 
-Không giả định `Files.lines` tự tạo snapshot của toàn bộ file. Stream là cách đọc lười từ resource đang mở, không phải transaction snapshot cho mọi filesystem.
+Do not assume `Files.lines` creates a snapshot of the whole file. The stream reads lazily from an open resource, not from a transactional filesystem snapshot.
 
-## 10. Chương trình Java hoàn chỉnh
+## 10. Complete Java Program
 
-File **`LargeFileStreamDemo.java`** dưới đây tương thích Java 8. Chương trình tạo file log tạm với năm dòng, đọc bằng `Files.lines` và tổng hợp ba số đếm bằng một collector nhỏ. Nó không lưu danh sách tất cả dòng vào bộ nhớ.
+The file **`LargeFileStreamDemo.java`** below is Java 8 compatible. It creates a temporary log file with five lines, reads it with `Files.lines`, and aggregates three counters with a compact collector. It does not retain a list of all lines in memory.
 
 ~~~java
 import java.io.IOException;
@@ -399,21 +399,21 @@ public class LargeFileStreamDemo {
 }
 ~~~
 
-Biên dịch trên JDK 8 hoặc JDK hiện hành:
+Compile on JDK 8 or a modern JDK:
 
 ~~~bash
 javac -encoding UTF-8 LargeFileStreamDemo.java
 java LargeFileStreamDemo
 ~~~
 
-Nếu dùng JDK 9 trở lên và muốn xác minh tương thích Java 8:
+If using JDK 9 or later and wanting to verify Java 8 compatibility:
 
 ~~~bash
 javac -Xlint:-options --release 8 -encoding UTF-8 LargeFileStreamDemo.java
 java LargeFileStreamDemo
 ~~~
 
-Stdout đã chạy kiểm chứng:
+Verified stdout:
 
 ~~~text
 Total lines: 5
@@ -423,27 +423,27 @@ Other lines: 2
 All checks passed
 ~~~
 
-Kết quả cho thấy tổng cộng 5 dòng, trong đó 2 dòng ERROR, 1 dòng WARN và 2 dòng còn lại. Collector chỉ giữ ba bộ đếm; mỗi String được xử lý rồi không được giữ lại trong một danh sách toàn file. File tạm được xóa trong finally.
+The output shows 5 lines total, with 2 `ERROR` lines, 1 `WARN` line, and 2 other lines. The collector holds only three counters; each `String` is processed and then not retained in a file-wide list. The temporary file is deleted in `finally`.
 
-### 10.1. Vì sao collector này phù hợp?
+### 10.1. Why does this collector fit?
 
-`collect(supplier, accumulator, combiner)` tạo accumulator mới, cập nhật nó với từng phần tử và kết hợp các accumulator khi cần. Với chương trình này, accumulator là mảng ba phần tử kiểu long, nên trạng thái tổng hợp có kích thước cố định.
+`collect(supplier, accumulator, combiner)` creates a fresh accumulator, updates it per element, and merges accumulators when needed. In this program, the accumulator is a three-element `long` array, so aggregation state has fixed size.
 
-Nếu thay collector bằng `collect(Collectors.toList())` thì tất cả dòng sẽ được giữ lại, làm mất mục tiêu kiểm soát bộ nhớ. Chọn cấu trúc kết quả nhỏ phù hợp với câu hỏi cần trả lời.
+Replacing the collector with `collect(Collectors.toList())` would retain every line and defeat bounded-memory control. Pick a small result structure matched to the question being answered.
 
-## 11. Kiểm thử và vận hành với tệp lớn
+## 11. Testing and Operating on Large Files
 
-### 11.1. Test file rỗng và file nhỏ
+### 11.1. Test empty and small files
 
-Kiểm tra file rỗng cho tổng 0, file một dòng không có newline cuối file, dòng trống và khoảng trắng, CRLF/LF/CR nếu định dạng nguồn có thể dùng chúng, dữ liệu UTF-8 có tiếng Việt và dòng ERROR/WARN ở đầu, giữa, cuối.
+Verify empty files produce total 0, single-line files without a trailing newline, blank lines and whitespace, CRLF/LF/CR if the source format allows them, UTF-8 data with Unicode characters, and `ERROR`/`WARN` lines at the start, middle, and end.
 
-### 11.2. Test lỗi và quyền truy cập
+### 11.2. Test errors and permissions
 
-Kiểm tra file không tồn tại, path là directory, không có quyền đọc, dữ liệu byte không hợp lệ với charset đã chọn và lỗi trong quá trình đọc nếu môi trường test hỗ trợ mô phỏng. Xác minh lỗi mở là IOException và lỗi phát sinh khi tiêu thụ stream có thể là UncheckedIOException.
+Verify missing files, paths pointing to a directory, missing read permissions, invalid byte sequences for the chosen charset, and mid-read I/O failures if the test environment supports simulating them. Verify opening errors raise `IOException` and lazy-read errors raise `UncheckedIOException`.
 
-### 11.3. Test quản lý resource
+### 11.3. Test resource management
 
-Dùng try-with-resources trong code production. Nếu viết test cho wrapper quản lý stream, có thể gắn `onClose` để đánh dấu callback đóng đã được gọi:
+Use `try-with-resources` in production code. When writing tests for a stream-managing wrapper, you can attach `onClose` to record whether the close callback ran:
 
 ~~~java
 AtomicBoolean closed = new AtomicBoolean(false);
@@ -455,133 +455,133 @@ try (Stream<String> lines =
 assertTrue(closed.get());
 ~~~
 
-Đây là mảnh test minh họa; cần import `AtomicBoolean` và assertion API tương ứng. `onClose` chỉ chạy khi `close()` được gọi; nó không tự chạy chỉ vì terminal operation hoàn tất.
+This is an illustrative test snippet; import `AtomicBoolean` and the corresponding assertion API. `onClose` runs only when `close()` is called; it does not run automatically merely because a terminal operation completed.
 
-### 11.4. Đo hiệu năng bằng dữ liệu đại diện
+### 11.4. Measure performance with representative data
 
-Đo thời gian và heap với file có số lượng dòng và kích thước gần production, độ dài dòng trung bình và dòng lớn nhất, charset thực tế, pipeline thực tế và sequential/parallel khi có lý do so sánh.
+Measure elapsed time and heap usage with files approximating production line counts and sizes, realistic average and maximum line lengths, real charsets, real pipelines, and sequential vs. parallel where comparison is warranted.
 
-Không dùng file vài KB để kết luận tốc độ trên file nhiều GB. Không dùng thời gian của lần chạy đầu tiên làm kết luận duy nhất; JVM warm-up, filesystem cache và môi trường I/O ảnh hưởng kết quả.
+Do not use a few-KB file to extrapolate throughput on multi-GB files. Do not judge by first-run timing alone; JVM warm-up, filesystem caching, and I/O conditions affect measurements.
 
-### 11.5. Quan sát tài nguyên và lỗi
+### 11.5. Monitor resources and errors
 
-Khi xử lý batch dài, theo dõi thời gian, số dòng, số lỗi, file đang xử lý và thời điểm bắt đầu/kết thúc. Tránh ghi toàn bộ nội dung dòng vào log nếu có dữ liệu cá nhân, secret hoặc payload lớn. Khi thất bại, giữ path, operation, cause và số dòng/offset nếu parser có thể xác định.
+For long-running batches, track elapsed time, line count, error count, active file, and start/end timestamps. Avoid logging raw line contents if they may contain personal data, secrets, or large payloads. On failure, preserve path, operation, cause, and line number/offset if the parser can determine it.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-**1. Dùng readAllLines cho tệp rất lớn.** Nó tạo List chứa toàn bộ dòng.
+**1. Using `readAllLines` for very large files.** It builds a `List` containing all lines.
 
-**2. Dùng readString để đọc file nhiều GB.** Toàn bộ nội dung thành một String.
+**2. Using `readString` to read multi-GB files.** Loads the entire content into one `String`.
 
-**3. Quên đóng Files.lines.** File handle có thể bị giữ lâu và cạn tài nguyên.
+**3. Forgetting to close `Files.lines`.** File handles can remain open and exhaust system resources.
 
-**4. Nghĩ terminal operation tự đóng stream.** Phải đóng rõ bằng try-with-resources.
+**4. Assuming terminal operations close the stream automatically.** Must close explicitly via `try-with-resources`.
 
-**5. Chỉ đóng stream khi thành công.** Exception hoặc short-circuit vẫn cần cleanup.
+**5. Closing the stream only on success.** Exceptions or short-circuiting still require cleanup.
 
-**6. Tái sử dụng stream sau terminal operation.** Stream đã bị tiêu thụ.
+**6. Reusing a stream after a terminal operation.** The stream is already consumed.
 
-**7. Dùng collect(toList()) rồi cho rằng đã streaming.** List vẫn giữ mọi dòng trong RAM.
+**7. Using `collect(toList())` and assuming it is streaming.** The `List` still retains every line in RAM.
 
-**8. Dùng sorted/distinct/groupingBy không tính bộ nhớ.** Stateful operation có thể giữ lượng dữ liệu lớn.
+**8. Using `sorted`/`distinct`/`groupingBy` without accounting for memory.** Stateful operations can retain large volumes of data.
 
-**9. Không chỉ rõ charset.** Có thể giải mã sai dữ liệu nguồn.
+**9. Omitting the charset.** Can decode source bytes incorrectly.
 
-**10. Nhầm IOException và UncheckedIOException.** Lỗi mở file khác lỗi đọc lazy sau khi stream trả về.
+**10. Confusing `IOException` and `UncheckedIOException`.** Open-time errors differ from lazy-read errors after stream creation.
 
-**11. Catch UncheckedIOException rồi bỏ qua.** File có thể chỉ được xử lý một phần.
+**11. Catching `UncheckedIOException` and ignoring it.** The file may have been only partially processed.
 
-**12. Dùng BufferedReader.lines rồi quên đóng reader.** Reader là resource owner.
+**12. Using `BufferedReader.lines` and forgetting to close the reader.** The reader owns the resource.
 
-**13. Đọc và sửa cùng file trong khi terminal operation chạy.** Kết quả không được bảo đảm.
+**13. Reading and modifying the same file while the terminal operation runs.** Results are undefined.
 
-**14. Parallel stream cập nhật ArrayList/long[] dùng chung.** Có race condition hoặc dữ liệu mất.
+**14. Updating a shared `ArrayList`/`long[]` in a parallel stream.** Causes race conditions or lost updates.
 
-**15. Giả định parallel luôn nhanh hơn.** I/O và scheduling có chi phí.
+**15. Assuming parallel is always faster.** I/O and scheduling have overhead.
 
-**16. Dùng line stream cho một record đơn cực lớn.** Một String vẫn có thể chiếm bộ nhớ lớn.
+**16. Using a line stream for a single huge record.** A single `String` can still occupy huge memory.
 
-**17. Dùng Files.lines cho binary.** Dùng byte stream/channel và parser binary phù hợp.
+**17. Using `Files.lines` for binary data.** Use byte streams/channels and an appropriate binary parser.
 
-**18. Ghi output vào chính file đang đọc.** Có thể truncate dữ liệu đang đọc.
+**18. Writing output back to the same file being read.** Opening the writer can truncate the input.
 
-**19. Bỏ qua lỗi đóng writer/reader.** Flush/close có thể phát sinh lỗi I/O.
+**19. Ignoring close errors on writers/readers.** Flushing/closing can surface I/O failures.
 
-**20. Test chỉ với file nhỏ.** Không phát hiện tích lũy bộ nhớ, file handle leak hoặc throughput issue.
+**20. Testing only with tiny files.** Fails to expose memory growth, file-handle leaks, or throughput bottlenecks.
 
-## 13. Checklist trước khi xử lý tệp lớn trong production
+## 13. Pre-Production Checklist for Large File Processing
 
-1. Tệp có cần đọc theo dòng hay theo byte/record cố định?
-2. Charset được xác định từ hợp đồng dữ liệu chưa?
-3. Dùng `Files.lines` hay `BufferedReader` đúng nhu cầu?
-4. Stream/resource được đóng bằng try-with-resources chưa?
-5. Pipeline có giữ toàn bộ dòng trong List/Map không?
-6. Stateful operations có thể làm bộ nhớ tăng theo file không?
-7. Một dòng cực lớn có thể vượt ngân sách bộ nhớ không?
-8. IOException lúc mở và UncheckedIOException lúc đọc được xử lý chưa?
-9. Có giữ cause và suppressed exception khi báo lỗi không?
-10. File có bị tiến trình khác sửa trong khi đọc không?
-11. Parallel stream có thực sự cần thiết và đã benchmark chưa?
-12. Shared state trong lambda có an toàn không?
-13. Output writer có được đóng và lỗi ghi được propagate không?
-14. Test có cover empty, Unicode, newline, malformed data và file lớn không?
-15. Có theo dõi tiến độ và tránh log raw dữ liệu nhạy cảm không?
+1. Does the file need line-based reading or fixed byte/record chunking?
+2. Is the charset determined from the data contract?
+3. Is `Files.lines` or `BufferedReader` chosen appropriately for the need?
+4. Are streams/resources closed with `try-with-resources`?
+5. Does the pipeline avoid retaining all lines in a `List`/`Map`?
+6. Could stateful operations cause memory to scale with file size?
+7. Could a single huge line exceed the memory budget?
+8. Are open-time `IOException` and read-time `UncheckedIOException` both handled?
+9. Are causes and suppressed exceptions preserved when reporting errors?
+10. Could another process modify the file during reading?
+11. Is a parallel stream genuinely needed and benchmarked?
+12. Is any state touched by lambdas thread-safe?
+13. Is the output writer closed and are write errors propagated?
+14. Do tests cover empty files, Unicode, line endings, malformed data, and large files?
+15. Is progress monitored without logging sensitive raw data?
 
-## 14. Bài tập tự luyện
+## 14. Practice Questions
 
-1. `Files.lines` khác `Files.readAllLines` thế nào về cách nạp dữ liệu?
-2. Vì sao `Files.lines` trả về một resource-owning stream?
-3. Terminal operation có tự đóng stream không?
-4. Cách nào bảo đảm stream được đóng khi exception xảy ra?
-5. Lỗi lúc mở file thường được báo bằng exception nào?
-6. Lỗi I/O khi đọc lazy thường được bọc trong exception nào?
-7. Vì sao nên chỉ rõ charset?
-8. `BufferedReader.lines` có thay thế trách nhiệm đóng reader không?
-9. Vì sao collect(toList()) làm mất lợi ích bộ nhớ của streaming?
-10. Những operation nào có thể giữ nhiều phần tử trong memory?
-11. Vì sao một dòng đơn cực dài vẫn có thể gây áp lực heap?
-12. Khi nào nên dùng byte/char buffer thay cho line stream?
-13. Vì sao parallel stream không được mặc định là nhanh hơn?
-14. Tại sao không cập nhật ArrayList dùng chung trong parallel forEach?
-15. `Files.lines` có bảo đảm snapshot nếu file bị sửa giữa lúc đọc không?
-16. Try-with-resources xử lý exception khi close như thế nào?
-17. `Stream.onClose` chạy lúc nào?
-18. Vì sao phải đóng stream dù findFirst đã tìm thấy kết quả?
-19. Cách nào tính nhiều thống kê trong một lần đọc mà không giữ mọi dòng?
-20. Vì sao không nên ghi output vào chính file đang đọc?
+1. How does `Files.lines` differ from `Files.readAllLines` in loading data?
+2. Why does `Files.lines` return a resource-owning stream?
+3. Does a terminal operation close the stream automatically?
+4. How do you ensure a stream is closed when an exception occurs?
+5. Which exception typically reports an error while opening the file?
+6. Which exception wraps I/O errors during lazy reading?
+7. Why should you specify the charset explicitly?
+8. Does `BufferedReader.lines` remove the responsibility to close the reader?
+9. Why does `collect(toList())` defeat streaming memory savings?
+10. Which operations may hold many elements in memory?
+11. Why can a single extremely long line still put pressure on the heap?
+12. When should you use a byte/char buffer instead of a line stream?
+13. Why should parallel streams not be assumed faster by default?
+14. Why must you not mutate a shared `ArrayList` in parallel `forEach`?
+15. Does `Files.lines` guarantee a snapshot if the file changes mid-read?
+16. How does `try-with-resources` handle exceptions thrown during `close`?
+17. When does `Stream.onClose` execute?
+18. Why must the stream still be closed even if `findFirst` already found a result?
+19. How do you compute multiple statistics in one pass without retaining every line?
+20. Why should you not write output to the same file being read?
 
-**Gợi ý đáp án:** (1) lines đọc lười qua Stream; readAllLines tạo List chứa tất cả dòng. (2) Nó giữ file đang mở. (3) Không. (4) try-with-resources. (5) IOException. (6) UncheckedIOException. (7) Tránh giải mã sai và làm rõ contract. (8) Không; reader vẫn phải được đóng. (9) List giữ mọi dòng. (10) sorted, distinct, groupingBy và collect toàn bộ. (11) Dòng đó vẫn được tạo thành String lớn. (12) Khi record không có line boundary hoặc cần xử lý chunk cố định. (13) I/O và scheduling có chi phí. (14) ArrayList không thread-safe. (15) Không; thay đổi file khi terminal operation chạy khiến kết quả undefined. (16) Exception khi close được thêm suppressed nếu body đã ném exception. (17) Khi Stream.close được gọi. (18) Terminal operation không giải phóng resource. (19) Collector có accumulator kích thước cố định. (20) Mở writer có thể truncate input.
+**Suggested answers:** (1) `lines` reads lazily via a Stream; `readAllLines` builds a `List` containing all lines. (2) It holds an open file handle. (3) No. (4) `try-with-resources`. (5) `IOException`. (6) `UncheckedIOException`. (7) Avoids misdecoding and clarifies the contract. (8) No; the reader must still be closed. (9) The `List` retains all lines. (10) `sorted`, `distinct`, `groupingBy`, and full collection. (11) That line is still materialized as a large `String`. (12) When records lack line boundaries or require fixed chunking. (13) I/O and scheduling incur overhead. (14) `ArrayList` is not thread-safe. (15) No; modifying the file during a terminal operation produces undefined results. (16) Close exceptions are added as suppressed exceptions if the try body already threw. (17) When `Stream.close` is called. (18) Terminal operations do not release resources. (19) A collector with a fixed-size accumulator. (20) Opening a writer can truncate the input.
 
-## Tổng kết
+## Summary
 
-Đọc tệp lớn bằng `Files.lines` giúp xử lý từng dòng theo kiểu lazy mà không materialize toàn bộ file thành List. Nhưng lợi ích đó chỉ còn khi pipeline không tích lũy mọi dòng vào collection. Vì stream giữ file đang mở, hãy **quản lý nó bằng try-with-resources**; phân biệt IOException lúc mở với UncheckedIOException khi đọc lazy, chỉ rõ charset và xử lý lỗi thay vì bỏ qua. Bắt đầu bằng stream tuần tự, accumulator nhỏ và output writer có quản lý tài nguyên; chỉ dùng parallel hoặc buffer tự quản khi đo đạc và yêu cầu dữ liệu cho thấy cần thiết.
+Reading large files with `Files.lines` lets you process lines lazily without materializing the whole file as a `List`. That benefit holds only when the pipeline does not accumulate every line into a collection. Because the stream holds an open file, **manage it with `try-with-resources`**; distinguish open-time `IOException` from lazy-read `UncheckedIOException`, specify the charset explicitly, and handle failures instead of ignoring them. Start with a sequential stream, a small accumulator, and a resource-managed output writer; introduce parallel execution or custom buffers only when measurements and data requirements justify them.
 
-## 15. Bảng tra nhanh
+## 15. Quick Reference
 
-| Nhu cầu | API/operation | Ghi nhớ |
+| Need | API / Operation | Remember |
 |---|---|---|
-| Đọc file theo dòng lazy | `Files.lines` | Đóng Stream |
-| Đọc buffered thủ công | `Files.newBufferedReader` | Đóng Reader |
-| Stream từ reader | `BufferedReader.lines` | Reader sở hữu resource |
-| Nạp mọi dòng | `Files.readAllLines` | Tránh với file rất lớn |
-| Nạp toàn bộ text | `Files.readString` | Java 11+, tránh file rất lớn |
-| Đếm dòng | `count()` | Kết quả nhỏ |
-| Lọc dòng | `filter()` | Không tự giữ toàn file |
-| Giới hạn kết quả | `limit()` | Vẫn phải đóng stream |
-| Tổng hợp thống kê | `collect` | Dùng accumulator nhỏ |
-| Sắp xếp | `sorted()` | Có thể cần nhiều bộ nhớ |
-| Loại trùng | `distinct()` | Phải nhớ phần tử đã gặp |
-| Đóng tài nguyên | `close()` | Dùng try-with-resources |
+| Read lines lazily | `Files.lines` | Close Stream |
+| Manual buffered read | `Files.newBufferedReader` | Close Reader |
+| Stream from reader | `BufferedReader.lines` | Reader owns resource |
+| Load all lines | `Files.readAllLines` | Avoid for very large files |
+| Load all text | `Files.readString` | Java 11+, avoid for very large files |
+| Count lines | `count()` | Small result |
+| Filter lines | `filter()` | Does not retain whole file |
+| Limit results | `limit()` | Must still close stream |
+| Aggregate stats | `collect` | Use small accumulator |
+| Sort | `sorted()` | May require large memory |
+| Deduplicate | `distinct()` | Must remember seen elements |
+| Close resources | `close()` | Use `try-with-resources` |
 
-| Tình huống | Exception/behavior | Phản ứng |
+| Situation | Exception / Behavior | Response |
 |---|---|---|
-| Không mở được path | IOException | Kiểm path/quyền |
-| Lỗi đọc sau khi tạo stream | UncheckedIOException | Kiểm cause |
-| Lỗi decode | UncheckedIOException | Xác minh charset/bytes |
-| Lỗi khi đóng | UncheckedIOException | Giữ lại lỗi close |
-| Body và close cùng lỗi | Suppressed exception | Kiểm getSuppressed() |
+| Cannot open path | `IOException` | Check path/permissions |
+| Read error after stream creation | `UncheckedIOException` | Inspect cause |
+| Decode error | `UncheckedIOException` | Verify charset/bytes |
+| Close error | `UncheckedIOException` | Preserve close error |
+| Both body and close fail | Suppressed exception | Check `getSuppressed()` |
 
-### Tài liệu chính thức hiện hành
+### Maintained Official Documentation
 
 - [Oracle Java SE 26 — Files.lines, readAllLines, newBufferedReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
 - [Oracle Java SE 26 — BufferedReader.lines](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html)

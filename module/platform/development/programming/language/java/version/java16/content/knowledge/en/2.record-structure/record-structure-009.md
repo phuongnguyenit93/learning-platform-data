@@ -1,10 +1,10 @@
-# Khai báo generic record và ràng buộc kiểu cho component
+# Declaring Generic Records and Component Type Bounds
 
-## 1. Vì sao record cần generic?
+## 1. Why Do Records Need Generics?
 
-Một record thường biểu diễn một tập giá trị có cấu trúc xác định. Khi kiểu dữ liệu cần mang những giá trị thuộc nhiều kiểu khác nhau, ta có thể khai báo record generic để tái sử dụng cùng một cấu trúc mà vẫn giữ kiểm tra kiểu ở thời điểm biên dịch.
+A record typically represents a set of values with a fixed structure. When a data type needs to carry values of different types, you can declare a generic record to reuse the same structure while preserving compile-time type checking.
 
-Ví dụ, một cặp giá trị có thể chứa hai kiểu khác nhau:
+For example, a pair of values can hold two different types:
 
 ~~~java
 record Pair<L, R>(L left, R right) {}
@@ -14,30 +14,30 @@ System.out.println(result.left());  // Created
 System.out.println(result.right()); // 201
 ~~~
 
-**Pair<L, R>** khai báo hai tham số kiểu: **L** và **R**. Component **left** có kiểu **L**; component **right** có kiểu **R**. Khi tạo **Pair<String, Integer>**, compiler thay **L** bằng **String** và **R** bằng **Integer** trong ngữ cảnh sử dụng.
+**Pair<L, R>** declares two type parameters: **L** and **R**. The **left** component has type **L**; the **right** component has type **R**. When creating **Pair<String, Integer>**, the compiler substitutes **L** with **String** and **R** with **Integer** in the usage context.
 
-Generic record là tính năng ngôn ngữ ổn định, có thể dùng từ Java 16 trở lên. Nó kết hợp quy tắc record với hệ thống generic của Java: component vẫn có accessor, canonical constructor và ngữ nghĩa bình đẳng theo component; kiểu cụ thể được kiểm tra tại compile time.
+Generic records are a stable language feature available from Java 16 onward. They combine record rules with Java's generic system: components still have accessors, a canonical constructor, and component-based equality semantics; concrete types are checked at compile time.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Khai báo tham số kiểu trên record header.
-- Dùng type parameter làm kiểu của component.
-- Khai báo nhiều tham số kiểu, generic lồng nhau và wildcard.
-- Đặt giới hạn kiểu bằng extends, nhiều bound và recursive bound.
-- Hiểu type inference, diamond operator và generic factory method.
-- Nhận diện giới hạn do type erasure và tránh raw type.
+- Declare type parameters on a record header.
+- Use type parameters as component types.
+- Declare multiple type parameters, nested generics, and wildcards.
+- Place type bounds using extends, multiple bounds, and recursive bounds.
+- Understand type inference, the diamond operator, and generic factory methods.
+- Recognize limitations caused by type erasure and avoid raw types.
 
-## 2. Cú pháp khai báo generic record
+## 2. Syntax for Declaring Generic Records
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~java
 record RecordName<T>(T value) {}
 ~~~
 
-Danh sách tham số kiểu nằm **sau tên record và trước record header**. Các component được khai báo trong ngoặc tròn như record thông thường.
+The type parameter list goes **after the record name and before the record header**. Components are declared inside parentheses just like a regular record.
 
-Ví dụ:
+Examples:
 
 ~~~java
 record Box<T>(T value) {}
@@ -45,23 +45,23 @@ record Pair<L, R>(L left, R right) {}
 record Triple<A, B, C>(A first, B second, C third) {}
 ~~~
 
-Một record có thể có một hoặc nhiều tham số kiểu. Mỗi tham số kiểu là một tên đại diện cho một kiểu cụ thể sẽ được cung cấp khi sử dụng record.
+A record can have one or more type parameters. Each type parameter is a name standing for a concrete type to be supplied when the record is used.
 
-Tên tham số kiểu thường dùng một chữ cái viết hoa theo convention Java:
+Type parameter names commonly use a single uppercase letter following Java convention:
 
-| Tên thường gặp | Ý nghĩa thường dùng |
+| Common Name | Common Meaning |
 | --- | --- |
-| **T** | Type, một kiểu tổng quát. |
-| **E** | Element, kiểu phần tử. |
-| **K** | Key, kiểu khóa. |
-| **V** | Value, kiểu giá trị. |
-| **N** | Number, kiểu số hoặc kiểu có liên quan đến số. |
-| **R** | Result hoặc kiểu kết quả. |
-| **S**, **U** | Các tham số kiểu bổ sung. |
+| **T** | Type, a general type. |
+| **E** | Element, element type. |
+| **K** | Key, key type. |
+| **V** | Value, value type. |
+| **N** | Number, numeric or number-related type. |
+| **R** | Result or result type. |
+| **S**, **U** | Additional type parameters. |
 
-Đây chỉ là quy ước đặt tên. Có thể dùng tên mô tả như **Payload**, **Key** hoặc **ResultType** nếu giúp API dễ đọc hơn.
+This is only a naming convention. You can use descriptive names such as **Payload**, **Key**, or **ResultType** if it makes the API easier to read.
 
-### Generic record với một component
+### Generic Record with One Component
 
 ~~~java
 record ApiResponse<T>(T data) {}
@@ -73,9 +73,9 @@ ApiResponse<Integer> count =
     new ApiResponse<>(25);
 ~~~
 
-Ở đây, cùng kiểu **ApiResponse** được sử dụng với hai kiểu component khác nhau. Với **ApiResponse<String>**, accessor **data()** có kiểu trả về **String**; với **ApiResponse<Integer>**, accessor **data()** có kiểu trả về **Integer**.
+Here, the same **ApiResponse** type is used with two different component types. For **ApiResponse<String>**, the **data()** accessor has return type **String**; for **ApiResponse<Integer>**, the **data()** accessor has return type **Integer**.
 
-### Generic record với nhiều component
+### Generic Record with Multiple Components
 
 ~~~java
 record Entry<K, V>(K key, V value) {}
@@ -87,11 +87,11 @@ Long id = entry.key();
 String label = entry.value();
 ~~~
 
-Mỗi component có thể sử dụng một tham số kiểu riêng. Kiểu được truyền vào khi tạo record phải phù hợp với tất cả vị trí sử dụng tương ứng.
+Each component can use its own type parameter. The types passed when creating the record must match all corresponding usage positions.
 
-## 3. Dùng type parameter làm kiểu component
+## 3. Using Type Parameters as Component Types
 
-Type parameter có thể xuất hiện trực tiếp làm kiểu component:
+A type parameter can appear directly as a component type:
 
 ~~~java
 record Result<T>(boolean successful, T data, String message) {}
@@ -103,9 +103,9 @@ Result<Long> idResult =
     new Result<>(true, 9001L, "Created");
 ~~~
 
-Trong ví dụ này, **successful** và **message** có kiểu cố định; **data** thay đổi theo tham số kiểu **T**.
+In this example, **successful** and **message** have fixed types; **data** varies according to the type parameter **T**.
 
-Có thể dùng type parameter nhiều lần trong header để thể hiện quan hệ kiểu giữa các component:
+You can use a type parameter multiple times in the header to express type relationships between components:
 
 ~~~java
 record SameTypePair<T>(T first, T second) {}
@@ -114,13 +114,13 @@ SameTypePair<String> names =
     new SameTypePair<>("An", "Binh");
 ~~~
 
-Hai component **first** và **second** phải cùng kiểu **T** trong một lần sử dụng. Nếu cần hai component độc lập về kiểu, khai báo hai tham số kiểu như **Pair<L, R>**.
+Both components **first** and **second** must have the same type **T** in a single usage. If you need two type-independent components, declare two type parameters such as **Pair<L, R>**.
 
-Type argument của generic Java phải là kiểu tham chiếu; không thể dùng primitive trực tiếp làm type argument. Ví dụ **Pair<int, long>** không hợp lệ. Hãy dùng wrapper tương ứng như **Pair<Integer, Long>**. Nếu cần tối ưu primitive và tránh boxing, có thể khai báo component primitive riêng trong record không generic hoặc kết hợp component primitive với component generic.
+Java generic type arguments must be reference types; primitives cannot be used directly as type arguments. For example, **Pair<int, long>** is invalid. Use the corresponding wrappers such as **Pair<Integer, Long>**. If you need to optimize primitives and avoid boxing, declare dedicated primitive components in a non-generic record or combine primitive components with generic components.
 
-### Component có kiểu generic lồng nhau
+### Components with Nested Generic Types
 
-Component không chỉ nhận trực tiếp **T**; nó còn có thể là một kiểu generic sử dụng **T**:
+A component does not only take **T** directly; it can also be a generic type using **T**:
 
 ~~~java
 import java.util.List;
@@ -136,9 +136,9 @@ Lookup<Long> lookup =
     new Lookup<>(Map.of("customer-1", 100L));
 ~~~
 
-Accessor trả về đúng kiểu đã khai báo: **Page<String>.items()** có kiểu **List<String>**, còn **Lookup<Long>.values()** có kiểu **Map<String, Long>**.
+Accessors return the exact declared types: **Page<String>.items()** has type **List<String>**, and **Lookup<Long>.values()** has type **Map<String, Long>**.
 
-Kiểu component cũng có thể chứa wildcard:
+Component types can also contain wildcards:
 
 ~~~java
 import java.util.List;
@@ -147,14 +147,14 @@ record ReadOnlyBatch<T>(List<? extends T> values) {}
 record Sink<T>(List<? super T> values) {}
 ~~~
 
-- **List<? extends T>** cho phép đọc các phần tử như **T** hoặc một subtype của **T**.
-- **List<? super T>** biểu diễn danh sách có kiểu phần tử là **T** hoặc một supertype của **T**; nó thường hữu ích cho vị trí nhận/ghi giá trị.
+- **List<? extends T>** allows reading elements as **T** or a subtype of **T**.
+- **List<? super T>** represents a list whose element type is **T** or a supertype of **T**; it is often useful for positions that accept/write values.
 
-Wildcard nằm trong một kiểu tham số hóa. Không thể dùng wildcard như một kiểu độc lập cho component; khai báo **record Invalid(? value) {}** là sai cú pháp.
+Wildcards live inside a parameterized type. You cannot use a wildcard as a standalone component type; the declaration **record Invalid(? value) {}** is a syntax error.
 
-## 4. Truyền kiểu và suy luận kiểu khi tạo generic record
+## 4. Supplying Types and Type Inference When Creating Generic Records
 
-Khi tạo một instance generic record, có thể ghi rõ kiểu tham số:
+When creating an instance of a generic record, you can specify the type arguments explicitly:
 
 ~~~java
 record Box<T>(T value) {}
@@ -163,7 +163,7 @@ Box<String> text = new Box<String>("Java");
 Box<Integer> number = new Box<Integer>(16);
 ~~~
 
-Nếu kiểu đích hoặc đối số cung cấp đủ thông tin, có thể dùng diamond operator **<>** để compiler suy luận kiểu:
+If the target type or arguments provide enough information, you can use the diamond operator **<>** so the compiler infers the type:
 
 ~~~java
 Box<String> text = new Box<>("Java");
@@ -172,30 +172,30 @@ Box<Integer> number = new Box<>(16);
 var dateBox = new Box<>(java.time.LocalDate.now());
 ~~~
 
-Với khai báo **Box<String> text**, compiler suy luận **T** là **String**. Với **var dateBox**, compiler suy luận kiểu biến từ biểu thức tạo đối tượng, nên kiểu của biến là **Box<LocalDate>**.
+With the declaration **Box<String> text**, the compiler infers **T** as **String**. With **var dateBox**, the compiler infers the variable type from the object creation expression, so the variable's type is **Box<LocalDate>**.
 
-Có thể truyền kiểu tường minh ở một biểu thức khi muốn làm rõ ý định:
+You can supply type arguments explicitly in an expression to make intent clear:
 
 ~~~java
 var result = new Pair<String, Integer>("OK", 200);
 ~~~
 
-Diamond operator không làm mất kiểm tra kiểu. Nếu kiểu đối số không tương thích với kiểu đích, compiler vẫn báo lỗi.
+The diamond operator does not remove type checking. If an argument type is incompatible with the target type, the compiler still reports an error.
 
-### Generic invariant và chuyển đổi kiểu
+### Generic Invariance and Type Conversions
 
-Generic trong Java là invariant. Ví dụ **Box<Integer>** không phải subtype của **Box<Number>**, dù **Integer** là subtype của **Number**.
+Generics in Java are invariant. For example, **Box<Integer>** is not a subtype of **Box<Number>**, even though **Integer** is a subtype of **Number**.
 
 ~~~java
 record Box<T>(T value) {}
 
 Box<Integer> integerBox = new Box<>(10);
 
-// Không hợp lệ: Box<Integer> không phải Box<Number>.
+// Invalid: Box<Integer> is not a Box<Number>.
 // Box<Number> numberBox = integerBox;
 ~~~
 
-Nếu muốn nhận nhiều kiểu con, có thể dùng wildcard ở vị trí tham số:
+If you want to accept multiple subtypes, use a wildcard in the parameter position:
 
 ~~~java
 static void printNumber(Box<? extends Number> box) {
@@ -204,13 +204,13 @@ static void printNumber(Box<? extends Number> box) {
 }
 ~~~
 
-**Box<? extends Number>** có thể nhận **Box<Integer>**, **Box<Double>** và các Box có **T** là subtype của **Number**. Wildcard này thuộc kiểu tham số của biến/phương thức; nó không thay đổi khai báo generic record gốc.
+**Box<? extends Number>** can accept **Box<Integer>**, **Box<Double>**, and other Boxes whose **T** is a subtype of **Number**. This wildcard belongs to the variable/method parameter type; it does not alter the original generic record declaration.
 
-## 5. Ràng buộc kiểu với extends
+## 5. Type Bounds with `extends`
 
-Không phải component generic nào cũng nên nhận mọi kiểu. Có thể giới hạn type parameter bằng **extends** để yêu cầu kiểu truyền vào phải thỏa mãn một hợp đồng.
+Not every generic component should accept arbitrary types. You can constrain a type parameter using **extends** to require passed types to satisfy a contract.
 
-Ví dụ chỉ nhận kiểu con của **Number**:
+Example accepting only subtypes of **Number**:
 
 ~~~java
 record NumericValue<T extends Number>(T value) {}
@@ -218,13 +218,13 @@ record NumericValue<T extends Number>(T value) {}
 NumericValue<Integer> integer = new NumericValue<>(42);
 NumericValue<Double> decimal = new NumericValue<>(3.14);
 
-// Không hợp lệ: String không extends Number.
+// Invalid: String does not extend Number.
 // NumericValue<String> text = new NumericValue<>("42");
 ~~~
 
-**T extends Number** cho phép **Number** và các subtype của **Number**, như **Integer**, **Long**, **Double** và **BigDecimal**. Nó không cho phép **String**.
+**T extends Number** allows **Number** and subtypes of **Number**, such as **Integer**, **Long**, **Double**, and **BigDecimal**. It does not allow **String**.
 
-Sau khi có bound, code có thể gọi những phương thức được khai báo trong bound:
+Once bounded, code can call methods declared in the bound:
 
 ~~~java
 record NumericValue<T extends Number>(T value) {
@@ -234,19 +234,19 @@ record NumericValue<T extends Number>(T value) {
 }
 ~~~
 
-Compiler biết mọi **T** đều là **Number** hoặc subtype nên lời gọi **doubleValue()** hợp lệ.
+The compiler knows every **T** is **Number** or a subtype, so calling **doubleValue()** is valid.
 
-Lưu ý: bound kiểm tra quan hệ kiểu lúc biên dịch. Nó không tự kiểm tra giá trị nghiệp vụ, chẳng hạn số âm, null hoặc giới hạn độ lớn. Những điều kiện đó cần được xác thực trong constructor.
+Note: bounds check type relationships at compile time. They do not automatically validate business values such as negative numbers, null, or magnitude limits. Those conditions must be validated in the constructor.
 
-## 6. Nhiều type bounds và intersection type
+## 6. Multiple Type Bounds and Intersection Types
 
-Một type parameter có thể bị giới hạn bởi nhiều bound. Cú pháp dùng dấu **&**:
+A type parameter can be constrained by multiple bounds. The syntax uses the **&** symbol:
 
 ~~~java
 record SortedValue<T extends Number & Comparable<T>>(T value) {}
 ~~~
 
-Trong ví dụ này, **T** phải vừa là subtype của **Number**, vừa triển khai **Comparable<T>**. Nhờ vậy, có thể gọi cả phương thức của **Number** và **Comparable<T>**:
+In this example, **T** must both be a subtype of **Number** and implement **Comparable<T>**. As a result, you can call methods of both **Number** and **Comparable<T>**:
 
 ~~~java
 record SortedValue<T extends Number & Comparable<T>>(T value) {
@@ -260,13 +260,13 @@ record SortedValue<T extends Number & Comparable<T>>(T value) {
 }
 ~~~
 
-Khi có nhiều bound:
+When there are multiple bounds:
 
-- Nếu có class bound, nó phải đứng đầu.
-- Các interface bound đứng sau, phân cách bằng **&**.
-- Một kiểu truyền vào phải thỏa mãn tất cả bound.
+- If there is a class bound, it must come first.
+- Interface bounds follow, separated by **&**.
+- Any supplied type must satisfy all bounds.
 
-Ví dụ với class và hai interface:
+Example with a class and two interfaces:
 
 ~~~java
 record AuditedNumber<T extends Number
@@ -274,28 +274,28 @@ record AuditedNumber<T extends Number
         & java.io.Serializable>(T value) {}
 ~~~
 
-Trong khai báo trên, **Number** là class bound, còn **Comparable<T>** và **Serializable** là interface bound. Thứ tự class trước interface là quy tắc của cú pháp bound.
+In the declaration above, **Number** is the class bound, while **Comparable<T>** and **Serializable** are interface bounds. Placing the class before interfaces is a rule of bound syntax.
 
-Không thể viết hai class bound độc lập trong cùng một danh sách bound. Java chỉ cho phép một class cha trực tiếp; các hợp đồng bổ sung nên được thể hiện bằng interface.
+You cannot write two independent class bounds in the same bound list. Java only permits a single direct superclass; additional contracts should be expressed using interfaces.
 
-## 7. Recursive bound: giới hạn tham chiếu chính type parameter
+## 7. Recursive Bounds: Bounds Referencing the Type Parameter Itself
 
-Một kiểu bound phổ biến khác là *recursive type bound*, trong đó type parameter xuất hiện bên trong bound của chính nó:
+Another common bound pattern is a *recursive type bound*, where the type parameter appears inside its own bound:
 
 ~~~java
 record ComparableValue<T extends Comparable<T>>(T value) {}
 ~~~
 
-Điều này yêu cầu **T** có thể so sánh với một giá trị cùng kiểu **T**. Ví dụ:
+This requires **T** to be comparable with a value of the same type **T**. Examples:
 
 ~~~java
 ComparableValue<String> text = new ComparableValue<>("Java");
 ComparableValue<Integer> number = new ComparableValue<>(16);
 ~~~
 
-**String** và **Integer** đều triển khai **Comparable** với kiểu tham số tương ứng.
+**String** and **Integer** both implement **Comparable** with their corresponding type arguments.
 
-Có thể dùng bound này để viết hành vi so sánh:
+You can use this bound to write comparison behavior:
 
 ~~~java
 record OrderedPair<T extends Comparable<T>>(T first, T second) {
@@ -305,11 +305,11 @@ record OrderedPair<T extends Comparable<T>>(T first, T second) {
 }
 ~~~
 
-Recursive bound thường xuất hiện trong API tổng quát cần so sánh, sắp xếp hoặc kết hợp giá trị cùng kiểu. Không nên thêm bound chỉ vì có thể; bound cần phản ánh hợp đồng mà logic của record thật sự sử dụng.
+Recursive bounds often appear in general APIs that need to compare, sort, or combine values of the same type. Do not add bounds just because you can; bounds should reflect contracts actually used by the record's logic.
 
-## 8. Generic record triển khai generic interface
+## 8. Generic Records Implementing Generic Interfaces
 
-Record generic có thể triển khai interface generic giống class thông thường.
+Generic records can implement generic interfaces just like regular classes.
 
 ~~~java
 interface ValueProvider<T> {
@@ -319,9 +319,9 @@ interface ValueProvider<T> {
 record ConstantValue<T>(T value) implements ValueProvider<T> {}
 ~~~
 
-Accessor **value()** do record cung cấp đáp ứng phương thức **value()** của **ValueProvider<T>**. Không cần viết lại phương thức nếu chữ ký đã khớp.
+The **value()** accessor provided by the record satisfies **value()** in **ValueProvider<T>**. You do not need to rewrite the method when the signature already matches.
 
-Có thể cố định kiểu khi triển khai interface:
+You can fix the type when implementing an interface:
 
 ~~~java
 interface Identifier {
@@ -331,7 +331,7 @@ interface Identifier {
 record CustomerId(String id) implements Identifier {}
 ~~~
 
-Hoặc triển khai interface với một tham số kiểu khác:
+Or implement an interface with another type parameter:
 
 ~~~java
 interface Mapper<S, R> {
@@ -346,11 +346,11 @@ record MappingRule<S, R>(String name) implements Mapper<S, R> {
 }
 ~~~
 
-Trong ví dụ cuối, **MappingRule<S, R>** giữ hai tham số kiểu cho hợp đồng mapper. Phương thức **map** phải được triển khai vì record không tự suy ra hành vi chuyển đổi chỉ từ component.
+In the last example, **MappingRule<S, R>** retains two type parameters for the mapper contract. The **map** method must be implemented because a record does not derive conversion behavior solely from its components.
 
-## 9. Constructor và static method trong generic record
+## 9. Constructors and Static Methods in Generic Records
 
-Canonical constructor của generic record sử dụng chính các type parameter của record. Không khai báo lại một bộ type parameter khác cho canonical constructor.
+The canonical constructor of a generic record uses the record's own type parameters. Do not redeclare a separate set of type parameters for the canonical constructor.
 
 ~~~java
 import java.util.Objects;
@@ -362,9 +362,9 @@ record NonNullBox<T>(T value) {
 }
 ~~~
 
-Compact canonical constructor nhận giá trị **T** và có thể xác thực hoặc chuẩn hóa dữ liệu. Nếu viết canonical constructor đầy đủ, tham số phải tương ứng với component và field phải được gán theo quy tắc record.
+The compact canonical constructor receives a **T** value and can validate or normalize data. If writing a full canonical constructor, parameters must match components and fields must be assigned according to record rules.
 
-Có thể khai báo constructor phụ, miễn constructor đó ủy quyền đến constructor khác của cùng record bằng **this(...)**:
+You can declare secondary constructors, provided they delegate to another constructor of the same record via **this(...)**:
 
 ~~~java
 record Result<T>(T value, boolean successful) {
@@ -374,7 +374,7 @@ record Result<T>(T value, boolean successful) {
 }
 ~~~
 
-Một static method không thể dùng trực tiếp type parameter **T** của instance generic record vì static context không gắn với một lần tham số hóa cụ thể. Nếu static method cần kiểu tổng quát, khai báo type parameter riêng:
+A static method cannot directly use the instance type parameter **T** of a generic record because a static context is not tied to any specific parameterization. If a static method needs generic types, declare its own type parameter:
 
 ~~~java
 record Box<T>(T value) {
@@ -387,13 +387,13 @@ Box<String> text = Box.of("Java");
 Box<Long> id = Box.of(100L);
 ~~~
 
-**U** là type parameter của phương thức static; nó độc lập với **T** của record. Cách viết này tạo factory method tổng quát, vẫn suy luận được kiểu khi gọi.
+**U** is the static method's type parameter; it is independent of the record's **T**. This style creates a generic factory method that still supports type inference at call sites.
 
-## 10. Type erasure và giới hạn ở runtime
+## 10. Type Erasure and Runtime Limitations
 
-Java triển khai generic bằng *type erasure*. Phần lớn thông tin type parameter được dùng để kiểm tra kiểu lúc biên dịch và bị xóa/biến đổi theo quy tắc erasure trong bytecode. Vì vậy, không thể kiểm tra trực tiếp kiểu tham số hóa cụ thể bằng **instanceof** như thể mỗi lần tham số hóa là một class runtime riêng.
+Java implements generics via *type erasure*. Most type parameter information is used for compile-time type checking and erased/transformed according to erasure rules in bytecode. Therefore, you cannot directly test a specific parameterized type with **instanceof** as if each parameterization were a separate runtime class.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Box<T>(T value) {}
@@ -405,37 +405,37 @@ if (value instanceof Box<?> box) {
 }
 ~~~
 
-**Box<?>** là kiểu reifiable phù hợp cho kiểm tra runtime: ta biết object là một **Box**, nhưng không khẳng định được type argument là **String**.
+**Box<?>** is a reifiable type suitable for runtime checks: you know the object is a **Box**, without asserting that the type argument is **String**.
 
-Kiểm tra sau không hợp lệ:
+The following check is invalid:
 
 ~~~java
-// Không hợp lệ: không thể kiểm tra parameterized type cụ thể sau erasure.
+// Invalid: cannot check a specific parameterized type after erasure.
 // if (value instanceof Box<String> box) { }
 ~~~
 
-Nếu ứng dụng cần biết kiểu dữ liệu cụ thể ở runtime, hãy truyền thêm **Class<T>**, metadata hoặc dùng một schema rõ ràng. Không giả định type parameter vẫn tồn tại như một class riêng cho mỗi cách tham số hóa.
+If the application needs to know the concrete data type at runtime, pass an extra **Class<T>**, metadata, or use an explicit schema. Do not assume type parameters persist as distinct classes per parameterization.
 
-### Tránh raw type
+### Avoid Raw Types
 
-Không dùng generic record dưới dạng raw type nếu có thể tránh:
+Avoid using generic records as raw types whenever possible:
 
 ~~~java
 record Box<T>(T value) {}
 
-Box raw = new Box("Java"); // Raw type: mất kiểm tra kiểu.
+Box raw = new Box("Java"); // Raw type: loses type checking.
 Box<String> typed = new Box<>("Java");
 ~~~
 
-Raw type bỏ qua lợi ích kiểm tra kiểu của generic, thường tạo compiler warning và có thể dẫn đến **ClassCastException** ở nơi sử dụng. Hãy khai báo tham số kiểu cụ thể hoặc wildcard khi chưa biết kiểu chính xác:
+Raw types bypass the type-checking benefits of generics, typically produce compiler warnings, and can lead to **ClassCastException** at usage sites. Declare concrete type arguments or wildcards when the exact type is unknown:
 
-- **Box<String>** khi biết component là String.
-- **Box<?>** khi chỉ cần nhận bất kỳ Box nào và không cần ghi giá trị theo một kiểu cụ thể.
-- **Box<? extends Number>** khi cần đọc các giá trị có kiểu con của Number.
+- **Box<String>** when the component is known to be `String`.
+- **Box<?>** when you only need to accept any `Box` and do not need to write values of a specific type.
+- **Box<? extends Number>** when reading values whose type is a subtype of `Number`.
 
-## 11. Ví dụ hoàn chỉnh: kết quả API generic có giới hạn kiểu
+## 11. Complete Example: Generic API Result with Type Bounds
 
-Ví dụ sau kết hợp generic record, bound, compact constructor và factory method. Lưu vào tệp **Demo.java**:
+The following example combines generic records, bounds, compact constructors, and factory methods. Save to **Demo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -493,52 +493,52 @@ public class Demo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ~~~bash
 javac --release 16 Demo.java
 java Demo
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-1. **ApiResult<T>** tái sử dụng một cấu trúc kết quả cho nhiều kiểu dữ liệu.
-2. Static factory method **<U>** khai báo type parameter riêng, không sử dụng trực tiếp **T** của instance.
-3. **Metric<T extends Number & Comparable<T>>** yêu cầu kiểu vừa là Number vừa so sánh được với cùng kiểu.
-4. Compact constructor xác thực giá trị và chuẩn hóa tên metric; bound không thay thế việc kiểm tra dữ liệu nghiệp vụ.
-5. Accessor của mỗi component giữ kiểu cụ thể: **ApiResult<String>.data()** là **String**, **Metric<Integer>.value()** là **Integer**.
+1. **ApiResult<T>** reuses one result structure for multiple data types.
+2. The static factory methods **<U>** declare their own type parameter rather than directly using the instance's **T**.
+3. **Metric<T extends Number & Comparable<T>>** requires a type that is both a `Number` and comparable to itself.
+4. The compact constructor validates values and normalizes the metric name; bounds do not replace business data validation.
+5. Each component's accessor keeps its concrete type: **ApiResult<String>.data()** is **String**, **Metric<Integer>.value()** is **Integer**.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Viết **record Box<T value> {}** | Thiếu dấu ngoặc header và cú pháp component. | Viết **record Box<T>(T value) {}**. |
-| Đặt type parameter sau record header | Sai vị trí khai báo tham số kiểu. | Đặt **<T>** sau tên record, trước **(...)**. |
-| Truyền String vào **NumericValue<T extends Number>** | String không thỏa mãn bound Number. | Chọn kiểu con của Number hoặc bỏ bound nếu nghiệp vụ cho phép. |
-| Gán **Box<Integer>** cho **Box<Number>** | Generic invariant. | Dùng wildcard phù hợp như **Box<? extends Number>**. |
-| Dùng **instanceof Box<String>** | Type argument không reifiable sau erasure. | Dùng **instanceof Box<?>** và metadata nếu cần kiểm tra sâu hơn. |
-| Dùng raw type **Box** | Bỏ qua kiểm tra kiểu generic. | Dùng **Box<T>**, **Box<?>** hoặc kiểu tham số hóa cụ thể. |
-| Dùng **T** trong static method mà không khai báo type parameter | Static context không có **T** của instance. | Khai báo method generic, ví dụ **static <U> Box<U> of(U value)**. |
-| Nghĩ bound tự xác thực dữ liệu runtime | Bound chỉ kiểm tra quan hệ kiểu lúc biên dịch. | Dùng constructor để kiểm tra null, khoảng giá trị và invariant nghiệp vụ. |
+| Writing **record Box<T value> {}** | Missing header parentheses and component syntax. | Write **record Box<T>(T value) {}**. |
+| Placing type parameters after the record header | Wrong position for type parameter declaration. | Place **<T>** after the record name, before **(...)**. |
+| Passing `String` to **NumericValue<T extends Number>** | `String` does not satisfy the `Number` bound. | Choose a `Number` subtype or drop the bound if domain rules allow. |
+| Assigning **Box<Integer>** to **Box<Number>** | Generic invariance. | Use an appropriate wildcard such as **Box<? extends Number>**. |
+| Using **instanceof Box<String>** | Type argument is not reifiable after erasure. | Use **instanceof Box<?>** and metadata if deeper checks are needed. |
+| Using raw type **Box** | Bypasses generic type checking. | Use **Box<T>**, **Box<?>**, or a concrete parameterized type. |
+| Using **T** in a static method without declaring a type parameter | Static context has no instance **T**. | Declare a generic method, e.g. **static <U> Box<U> of(U value)**. |
+| Thinking bounds automatically validate runtime data | Bounds only check type relationships at compile time. | Use constructors to validate `null`, value ranges, and business invariants. |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Khai báo **record Pair<L, R>(L left, R right)**. Tạo **Pair<String, Long>** và đọc hai component.
-2. Viết **record Box<T>(T value)** có static factory method **of(U value)** với type parameter riêng của phương thức.
-3. Khai báo **record NumericBox<T extends Number>(T value)** và viết phương thức trả về **doubleValue()**.
-4. Mở rộng bound thành **T extends Number & Comparable<T>**. Giải thích vì sao **Integer** hợp lệ và **String** không hợp lệ.
-5. Khai báo **record Page<T>(List<T> items, int total)**. Tạo một page chứa String và một page chứa Integer.
-6. Viết phương thức nhận **Box<? extends Number>** và đọc component như **Number**.
-7. Giải thích vì sao **instanceof Box<?>** hợp lệ nhưng **instanceof Box<String>** không hợp lệ.
-8. Thêm compact constructor cho một generic record để từ chối component null và giải thích vì sao bound không thay thế kiểm tra này.
+1. Declare **record Pair<L, R>(L left, R right)**. Create a **Pair<String, Long>** and read both components.
+2. Write **record Box<T>(T value)** with a static factory method **of(U value)** having its own method type parameter.
+3. Declare **record NumericBox<T extends Number>(T value)** and write a method returning **doubleValue()**.
+4. Extend the bound to **T extends Number & Comparable<T>**. Explain why **Integer** is valid and **String** is invalid.
+5. Declare **record Page<T>(List<T> items, int total)**. Create one page containing `String`s and one page containing `Integer`s.
+6. Write a method accepting **Box<? extends Number>** and read the component as **Number**.
+7. Explain why **instanceof Box<?>** is valid whereas **instanceof Box<String>** is invalid.
+8. Add a compact constructor to a generic record to reject null components and explain why bounds do not replace this check.
 
-## Ghi nhớ
+## Key Takeaways
 
-Generic record đặt type parameter sau tên record và trước record header, ví dụ **record Box<T>(T value) {}**. Component có thể dùng trực tiếp **T**, nhiều type parameter, kiểu generic lồng nhau hoặc wildcard trong một kiểu tham số hóa. Dùng **extends** để giới hạn kiểu; nhiều bound dùng **&**, với class bound đứng trước interface bounds; recursive bound phù hợp khi cần một kiểu so sánh được với chính nó. Diamond operator hỗ trợ suy luận kiểu, còn static factory method cần khai báo type parameter riêng. Generic vẫn chịu type erasure: dùng **Box<?>** khi kiểm tra record tổng quát ở runtime, tránh raw type và không giả định có thể kiểm tra **Box<String>** bằng **instanceof**. Các quy tắc này là phần ổn định của Java generic và record, tiếp tục áp dụng trong Java hiện đại.
+Generic records place type parameters after the record name and before the record header, such as **record Box<T>(T value) {}**. Components can use **T** directly, multiple type parameters, nested generic types, or wildcards inside parameterized types. Use **extends** to bound types; multiple bounds use **&**, with any class bound placed before interface bounds; recursive bounds fit types comparable to themselves. The diamond operator aids type inference, while static factory methods require declaring their own type parameters. Generics remain subject to type erasure: use **Box<?>** for general runtime checks, avoid raw types, and do not assume you can test **Box<String>** with **instanceof**. These rules are a stable part of Java generics and records, continuing to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Type Parameters, mục 4.4](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.4)
-- [Java Language Specification – Type Erasure, mục 4.6](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.6)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Type Parameters, Section 4.4](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.4)
+- [Java Language Specification – Type Erasure, Section 4.6](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.6)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)

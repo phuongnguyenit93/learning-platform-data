@@ -1,70 +1,70 @@
-# Xử lý văn bản hai chiều với Bidi khi có nhu cầu
+# Handling Bidirectional Text with Bidi When Needed
 
-Khi một đoạn văn bản trộn chữ viết từ trái sang phải (LTR) với chữ viết từ phải sang trái (RTL), thứ tự lưu trong chuỗi không nhất thiết trùng với thứ tự nhìn thấy trên màn hình. Ví dụ, một câu tiếng Ả Rập hoặc Hebrew có thể chứa tên sản phẩm Latin, số đơn hàng, dấu ngoặc và dấu câu. Nếu tự đảo chuỗi để hiển thị, thứ tự số, dấu câu và cụm chữ có thể sai.
+When a piece of text mixes left-to-right (LTR) scripts with right-to-left (RTL) scripts, the storage order in the string does not necessarily match the visual order seen on screen. For example, an Arabic or Hebrew sentence can contain Latin product names, order numbers, parentheses, and punctuation. If you manually reverse the string for display, the order of numbers, punctuation, and letter runs can break.
 
-Java cung cấp **java.text.Bidi** để phân tích hướng hiển thị theo Unicode Bidirectional Algorithm (UBA). API này cho biết hướng cơ sở, các run và mức hướng (embedding level) để tầng trình bày bố trí nội dung. **Bidi không phải API mới của Java 26**: lớp này ổn định từ Java 1.4, thuộc module `java.base`, tiếp tục có trong JDK 26 và JDK 27. Không cần preview flag hoặc dependency ngoài.
+Java provides **java.text.Bidi** to analyze display direction according to the Unicode Bidirectional Algorithm (UBA). This API reports the base direction, runs, and directional levels (embedding levels) so the presentation layer can lay out content. **Bidi is not a new Java 26 API**: the class has been stable since Java 1.4, belongs to the `java.base` module, and continues to be available in JDK 26 and JDK 27. No preview flags or external dependencies are needed.
 
-Chỉ dùng Bidi trực tiếp khi ứng dụng tự xây dựng bộ dàn trang, trình soạn thảo, bố trí run hoặc cần thông tin hướng để đặt thành phần nội tuyến. Nếu mục tiêu chỉ là hiển thị văn bản trong Swing/Java2D, hãy ưu tiên thành phần hoặc API layout đã xử lý bidi như `TextLayout`; không tự viết lại thuật toán.
+Use Bidi directly only when your application builds its own text layout engine, editor, run layout, or needs directional metadata to position inline components. If your goal is simply displaying text in Swing/Java2D, prefer components or layout APIs that already handle bidi, such as `TextLayout`; do not reimplement the algorithm yourself.
 
-## 1. Logical order và visual order
+## 1. Logical Order and Visual Order
 
-Unicode lưu văn bản theo **logical order**: thứ tự ký tự được nhập, đọc và xử lý. Thuật toán bidi chỉ thay đổi cách sắp xếp để hiển thị, không yêu cầu thay đổi thứ tự lưu trữ.
+Unicode stores text in **logical order**: the order in which characters are typed, read, and processed. The bidi algorithm only changes how characters are arranged for display; it does not require changing storage order.
 
-Ví dụ một đoạn văn RTL có thể chứa:
+For example, an RTL paragraph can contain:
 
-- Chữ Ả Rập hoặc Hebrew theo hướng phải sang trái.
-- Tên thương hiệu hoặc mã sản phẩm Latin theo hướng trái sang phải.
-- Chữ số và dấu phân cách có quy tắc hướng riêng.
-- Dấu ngoặc, dấu câu và khoảng trắng là các ký tự trung tính hoặc yếu, cần ngữ cảnh để xác định vị trí.
+- Arabic or Hebrew letters running right to left.
+- Latin brand names or product codes running left to right.
+- Digits and numeric separators with their own directional rules.
+- Parentheses, punctuation, and spaces, which are neutral or weak characters needing context to determine placement.
 
-Vì vậy, cùng một chuỗi có thể gồm nhiều đoạn hiển thị theo các hướng khác nhau. Hướng của cả đoạn văn được gọi là **base direction**; mỗi đoạn con có hướng riêng được gọi là **directional run**.
+Therefore, the same string can consist of multiple segments displayed in different directions. The direction of the whole paragraph is called the **base direction**; each sub-segment with its own direction is called a **directional run**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-    Logical order (chuỗi lưu trong Java):
+    Logical order (string stored in Java):
     "رقم الطلب AB-1234 تم الشحن"
 
     Visual layout:
-    [các run được bố trí theo base direction và embedding level]
+    [runs laid out according to base direction and embedding levels]
 
-Không dùng visual order làm dữ liệu lưu trữ, nội dung tìm kiếm, dữ liệu gửi API hoặc đầu vào parser. Việc đổi logical order sang visual order có thể mất thông tin và không có một phép đảo ngược tổng quát an toàn. Chỉ thực hiện bố trí trực quan ở tầng hiển thị.
+Do not use visual order as stored data, search content, API payloads, or parser input. Converting logical order to visual order can lose information and has no safe general inverse transformation. Perform visual layout only at the display layer.
 
-## 2. Unicode Bidirectional Algorithm giải quyết vấn đề gì?
+## 2. What Problem Does the Unicode Bidirectional Algorithm Solve?
 
-**Unicode Standard Annex #9 (UAX #9)** định nghĩa thuật toán bidi. Thuật toán xem xét thuộc tính hướng của từng ký tự, xác định mức hướng và sắp xếp các ký tự trong từng dòng để hiển thị.
+**Unicode Standard Annex #9 (UAX #9)** defines the bidi algorithm. The algorithm inspects the directional properties of each character, determines directional levels, and orders characters within each line for display.
 
-Có ba nhóm hướng chính:
+There are three main directional groups:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Group | Meaning | Examples |
 |---|---|---|
-| Strong | Có hướng chữ viết rõ ràng | Chữ Latin LTR, chữ Ả Rập/Hebrew RTL |
-| Weak | Hướng phụ thuộc quy tắc và ngữ cảnh | Chữ số, dấu phân cách số |
-| Neutral | Không có hướng riêng đủ mạnh | Khoảng trắng, nhiều dấu câu, dấu ngoặc |
+| Strong | Has a clear script direction | Latin letters LTR, Arabic/Hebrew letters RTL |
+| Weak | Direction depends on rules and context | Digits, numeric separators |
+| Neutral | Has no strong intrinsic direction | Whitespace, most punctuation, parentheses |
 
-Thuật toán không chỉ đảo toàn bộ câu RTL. Nó xác định hướng cơ sở, giải quyết các ký tự yếu/trung tính, xử lý các vùng lồng nhau và cuối cùng sắp xếp các run trong từng dòng.
+The algorithm does not merely reverse an entire RTL sentence. It determines the base direction, resolves weak/neutral characters, processes nested regions, and finally reorders runs within each line.
 
-Các mức hướng (embedding levels) được biểu diễn bằng số nguyên:
+Embedding levels are represented by integers:
 
-- Mức chẵn: hướng LTR.
-- Mức lẻ: hướng RTL.
-- Mức 0 thường là LTR ở đoạn có base direction LTR.
-- Mức 1 thường là RTL ở đoạn có base direction RTL.
-- Mức 2 là LTR được lồng bên trong vùng RTL; các mức cao hơn tiếp tục thể hiện lồng hướng.
+- Even levels: LTR direction.
+- Odd levels: RTL direction.
+- Level 0 is normally LTR in a paragraph with an LTR base direction.
+- Level 1 is normally RTL in a paragraph with an RTL base direction.
+- Level 2 is LTR nested inside an RTL region; higher levels continue to represent nested directionality.
 
-Một directional run là vùng liên tiếp có cùng embedding level. Các run được truy xuất theo logical order; khi cần hiển thị, tầng layout sử dụng level để bố trí chúng theo visual order.
+A directional run is a contiguous region with the same embedding level. Runs are accessed in logical order; when rendering, the layout layer uses levels to arrange them in visual order.
 
-## 3. Chọn base direction đúng
+## 3. Choosing the Right Base Direction
 
-Java tạo đối tượng Bidi từ một đoạn văn và một trong bốn cờ hướng:
+Java constructs a Bidi object from a paragraph and one of four direction flags:
 
-| Cờ | Hành vi |
+| Flag | Behavior |
 |---|---|
-| `Bidi.DIRECTION_LEFT_TO_RIGHT` | Cố định base direction là LTR |
-| `Bidi.DIRECTION_RIGHT_TO_LEFT` | Cố định base direction là RTL |
-| `Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT` | Chọn theo strong directional character đầu tiên; nếu không có thì mặc định LTR |
-| `Bidi.DIRECTION_DEFAULT_RIGHT_TO_LEFT` | Chọn theo strong directional character đầu tiên; nếu không có thì mặc định RTL |
+| `Bidi.DIRECTION_LEFT_TO_RIGHT` | Fixes base direction to LTR |
+| `Bidi.DIRECTION_RIGHT_TO_LEFT` | Fixes base direction to RTL |
+| `Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT` | Chooses from the first strong directional character; defaults to LTR if none exists |
+| `Bidi.DIRECTION_DEFAULT_RIGHT_TO_LEFT` | Chooses from the first strong directional character; defaults to RTL if none exists |
 
-Ví dụ:
+Example:
 
     import java.text.Bidi;
 
@@ -79,18 +79,18 @@ Ví dụ:
     System.out.println("Base is LTR: " + bidi.baseIsLeftToRight());
     System.out.println("Mixed: " + bidi.isMixed());
 
-Chọn cờ dựa trên ngữ cảnh giao diện:
+Choose the flag based on UI context:
 
-- Nếu đoạn văn nằm trong một khung nội dung RTL đã biết, chọn `DIRECTION_RIGHT_TO_LEFT`.
-- Nếu đoạn văn nằm trong một khung LTR đã biết, chọn `DIRECTION_LEFT_TO_RIGHT`.
-- Nếu nội dung tự quyết định hướng và ứng dụng chấp nhận quy tắc first-strong, dùng một trong hai cờ DEFAULT.
-- Nếu văn bản không có strong character, cờ DEFAULT quyết định hướng mặc định.
+- If the paragraph resides in a known RTL content frame, choose `DIRECTION_RIGHT_TO_LEFT`.
+- If the paragraph resides in a known LTR content frame, choose `DIRECTION_LEFT_TO_RIGHT`.
+- If content determines its own direction and the application accepts the first-strong rule, use one of the two DEFAULT flags.
+- If the text has no strong character, the DEFAULT flag decides the fallback direction.
 
-Không mặc định dùng first-strong cho mọi thành phần giao diện. Ví dụ, một trường mã đơn hàng bắt đầu bằng số có thể cần LTR ngay cả khi nó nằm trong trang RTL. Base direction là quyết định của thành phần trình bày và nghiệp vụ, không chỉ là phép đoán ngôn ngữ từ chuỗi.
+Do not default to first-strong for every UI element. For example, an order code field starting with digits may need LTR even when placed inside an RTL page. Base direction is a presentation and business decision, not merely language guessing from a string.
 
-## 4. Kiểm tra nhanh và tránh phân tích không cần thiết
+## 4. Quick Checking and Avoiding Unnecessary Analysis
 
-Nếu chỉ cần biết đoạn văn có cần bidi analysis hay không, có thể dùng `Bidi.requiresBidi(char[], start, limit)`:
+If you only need to know whether a paragraph requires bidi analysis, you can use `Bidi.requiresBidi(char[], start, limit)`:
 
     String text = "Invoice رقم 12345";
     char[] chars = text.toCharArray();
@@ -103,18 +103,18 @@ Nếu chỉ cần biết đoạn văn có cần bidi analysis hay không, có th
 
         System.out.println("Runs: " + bidi.getRunCount());
     } else {
-        System.out.println("Đoạn văn không cần bidi analysis");
+        System.out.println("Paragraph does not require bidi analysis");
     }
 
-Phương thức này trả về true nếu vùng ký tự cần phân tích bidi theo quy tắc của API. Nếu false, client có thể bỏ qua việc tạo Bidi và hiển thị theo LTR.
+This method returns true if the character range needs bidi analysis under the API's rules. If false, the client can skip creating a Bidi instance and display the text LTR.
 
-Có một giới hạn quan trọng trong hợp đồng API: ký tự thuộc vùng **Arabic Presentation Forms** được giả định là đã shaping và sắp xếp cho hiển thị, nên không làm `requiresBidi` trả về true. Không dùng phương thức này như một phép kiểm tra toàn diện rằng chuỗi có hay không có chữ Ả Rập. Với văn bản Unicode hiện đại, nên lưu các ký tự chữ cơ sở (nominal characters) và để text layout thực hiện shaping.
+There is an important limitation in the API contract: characters in the **Arabic Presentation Forms** blocks are assumed to be already shaped and ordered for display, so they do not make `requiresBidi` return true. Do not use this method as a comprehensive check for whether a string contains Arabic characters. With modern Unicode text, store nominal characters and let text layout perform shaping.
 
-`requiresBidi` chỉ là một tối ưu để bỏ qua phân tích khi không cần; nó không kiểm tra tính an toàn, không xác nhận chuỗi hợp lệ và không thay thế xử lý layout.
+`requiresBidi` is solely an optimization to skip analysis when unnecessary; it does not check safety, validate the string, or replace layout processing.
 
-## 5. Đọc các directional run và embedding level
+## 5. Reading Directional Runs and Embedding Levels
 
-Sau khi tạo Bidi, dùng `getRunCount()`, `getRunStart()`, `getRunLimit()` và `getRunLevel()` để xem các vùng hướng:
+After creating a Bidi object, use `getRunCount()`, `getRunStart()`, `getRunLimit()`, and `getRunLevel()` to inspect directional regions:
 
     import java.text.Bidi;
 
@@ -146,26 +146,26 @@ Sau khi tạo Bidi, dùng `getRunCount()`, `getRunStart()`, `getRunLimit()` và 
         }
     }
 
-Các phương thức có ý nghĩa:
+Method meanings:
 
-- `getRunCount()`: số run trong đoạn/dòng.
-- `getRunStart(run)`: offset bắt đầu của run theo logical order.
-- `getRunLimit(run)`: offset ngay sau ký tự cuối của run (exclusive).
-- `getRunLevel(run)`: embedding level của run.
-- `getLevelAt(offset)`: embedding level tại một offset ký tự.
-- `getBaseLevel()`: mức hướng cơ sở của đoạn/dòng.
+- `getRunCount()`: number of runs in the paragraph/line.
+- `getRunStart(run)`: starting offset of the run in logical order.
+- `getRunLimit(run)`: offset immediately after the last character of the run (exclusive).
+- `getRunLevel(run)`: embedding level of the run.
+- `getLevelAt(offset)`: embedding level at a character offset.
+- `getBaseLevel()`: base directional level of the paragraph/line.
 
-Các run được trả về theo logical order, không phải thứ tự để vẽ từ trái sang phải trên màn hình. Dùng level để quyết định bố trí. Không giả định một đoạn văn luôn chỉ có hai run; chữ số, dấu ngoặc, dấu câu và các vùng lồng hướng có thể tạo ra nhiều run hơn.
+Runs are returned in logical order, not the left-to-right drawing order on screen. Use the level to determine layout. Do not assume a paragraph always has only two runs; digits, parentheses, punctuation, and nested directional regions can produce more runs.
 
-### Offset của Bidi là offset UTF-16
+### Bidi offsets are UTF-16 offsets
 
-Các chỉ số start/limit và offset mà Bidi nhận là offset theo đơn vị `char` của Java, tức UTF-16 code unit. Đây cũng là đơn vị chỉ số của `String.substring`, nên có thể dùng trực tiếp với chuỗi gốc như ví dụ trên.
+The start/limit indices and offsets that Bidi accepts are offsets in Java `char` units, i.e., UTF-16 code units. This is also the index unit of `String.substring`, so they can be used directly with the original string as in the example above.
 
-Không diễn giải offset này là số Unicode code point, số grapheme cluster hoặc vị trí pixel. Một ký tự supplementary có thể chiếm hai UTF-16 code unit; một grapheme hiển thị có thể gồm nhiều code point. Không cắt chuỗi tại vị trí tùy ý nếu có thể chia đôi surrogate pair hoặc chuỗi dấu kết hợp. Với caret, selection và hit testing, dùng API text layout có hỗ trợ grapheme/caret thay vì tự tính từ Bidi level.
+Do not interpret these offsets as Unicode code point counts, grapheme cluster counts, or pixel positions. A supplementary character can occupy two UTF-16 code units; a displayed grapheme can consist of multiple code points. Do not split strings at arbitrary positions where a surrogate pair or combining mark sequence could be divided. For carets, selection, and hit testing, use text layout APIs that support graphemes/carets rather than computing positions directly from Bidi levels.
 
-## 6. Sắp xếp các run theo visual order
+## 6. Reordering Runs into Visual Order
 
-Nếu ứng dụng có các object đại diện cho run (ví dụ đoạn chữ, inline icon, placeholder hoặc thành phần giao diện), có thể dùng `Bidi.reorderVisually(...)` để sắp xếp các object theo level:
+If an application has objects representing runs (such as text segments, inline icons, placeholders, or UI components), you can use `Bidi.reorderVisually(...)` to reorder the objects according to their levels:
 
     import java.text.Bidi;
 
@@ -194,24 +194,24 @@ Nếu ứng dụng có các object đại diện cho run (ví dụ đoạn chữ
         return runs;
     }
 
-Phương thức này thay đổi thứ tự object trong mảng theo visual order. Nó hữu ích khi mỗi object đã đại diện cho một run đồng nhất về hướng.
+This method reorders the objects in the array into visual order. It is useful when each object already represents a directionally uniform run.
 
-**Không được hiểu reorderVisually là thao tác đảo ký tự bên trong mỗi String.** Phương thức chỉ sắp xếp các object/run. Một run RTL vẫn cần được layout và shaping theo hướng RTL để glyph hiển thị đúng. Không nối các run thành một chuỗi rồi đảo từng ký tự để tạo visual text; cách đó làm hỏng chữ Ả Rập, dấu kết hợp, ligature và thứ tự số.
+**Do not misunderstand reorderVisually as reversing characters inside each String.** The method only reorders the objects/runs. An RTL run still needs RTL layout and shaping for glyphs to render properly. Do not concatenate runs back into a string and reverse characters to construct visual text; doing so breaks Arabic letters, combining marks, ligatures, and number ordering.
 
-Nếu ứng dụng chỉ cần vẽ văn bản, dùng `TextLayout` hoặc text component thay vì tự ghép run rồi vẽ.
+If the application only needs to draw text, use `TextLayout` or text components instead of assembling runs and drawing them yourself.
 
-## 7. Phân tích paragraph và xử lý line wrapping
+## 7. Paragraph Analysis and Line Wrapping
 
-Bidi được áp dụng theo từng paragraph. Kết quả sắp xếp trực quan còn phụ thuộc vào ranh giới dòng vì các quy tắc cuối dòng có thể thay đổi level của whitespace và ký tự định dạng.
+Bidi is applied paragraph by paragraph. Visual ordering also depends on line boundaries because end-of-line rules can change the levels of whitespace and formatting characters.
 
-Nếu đoạn văn được hiển thị trên một dòng, có thể dùng trực tiếp Bidi đã tạo cho paragraph. Nếu đoạn văn được ngắt thành nhiều dòng, dùng `createLineBidi(lineStart, lineLimit)` để tạo Bidi cho từng dòng dựa trên phân tích paragraph:
+If a paragraph is displayed on a single line, you can use the Bidi instance created for the paragraph directly. If the paragraph wraps across multiple lines, use `createLineBidi(lineStart, lineLimit)` to create a Bidi object for each line based on the paragraph analysis:
 
     Bidi paragraphBidi = new Bidi(
             paragraph,
             Bidi.DIRECTION_DEFAULT_RIGHT_TO_LEFT
     );
 
-    // Các offset dưới đây là ví dụ ranh giới dòng đã được layout xác định.
+    // The offsets below represent an example line boundary determined by layout.
     int lineStart = 0;
     int lineLimit = paragraph.length();
 
@@ -222,28 +222,28 @@ Nếu đoạn văn được hiển thị trên một dòng, có thể dùng tr�
 
     System.out.println("Line runs: " + lineBidi.getRunCount());
 
-`lineStart` và `lineLimit` là offset trong paragraph; `lineLimit` là vị trí ngay sau ký tự cuối dòng. Khi paragraph thực sự có nhiều dòng, tạo một line Bidi cho từng vùng đã được line breaker xác định.
+`lineStart` and `lineLimit` are offsets within the paragraph; `lineLimit` is the position immediately after the last character on the line. When a paragraph actually spans multiple lines, create a line Bidi for each range determined by the line breaker.
 
-Không tự chia dòng theo số ký tự trước khi phân tích layout. Chiều rộng glyph, font, shaping và hướng run ảnh hưởng đến line break. Nếu dùng Java2D, `LineBreakMeasurer` cùng `TextLayout` có thể thực hiện ngắt dòng và bố trí bidi với đủ ngữ cảnh. Nếu tự viết renderer, cần duy trì ngữ cảnh paragraph và áp dụng line-level processing đúng theo UAX #9.
+Do not split lines by character count before layout analysis. Glyph widths, fonts, shaping, and run directions affect line breaks. In Java2D, `LineBreakMeasurer` together with `TextLayout` can perform line breaking and bidi layout with full context. If writing a custom renderer, preserve paragraph context and apply line-level processing per UAX #9.
 
-Với văn bản có nhiều paragraph, tách theo ranh giới paragraph trước khi phân tích. Không gộp các đoạn độc lập vào một Bidi object rồi giả định ký tự trong paragraph trước có thể ảnh hưởng đến base direction của paragraph sau.
+For multi-paragraph text, split at paragraph boundaries before analyzing. Do not merge independent paragraphs into one Bidi object and assume characters in an earlier paragraph can affect the base direction of a later paragraph.
 
-## 8. Khi nào dùng TextLayout thay vì Bidi trực tiếp?
+## 8. When to Use TextLayout Instead of Bidi Directly
 
-`java.text.Bidi` cung cấp metadata hướng và run. Nó không phải engine hoàn chỉnh để chọn glyph, shaping chữ phức tạp, đo advance, đặt caret hoặc vẽ nội dung.
+`java.text.Bidi` provides directional and run metadata. It is not a complete engine for glyph selection, complex script shaping, advance measurement, caret placement, or rendering.
 
-Nếu ứng dụng hiển thị văn bản trong Java desktop, xem xét các lựa chọn:
+If the application displays text in Java desktop, consider these options:
 
-| Nhu cầu | API phù hợp |
+| Requirement | Suitable API |
 |---|---|
-| Hiển thị một chuỗi đơn giản, có thể chứa bidi | `Graphics2D.drawString(...)` với Java2D text layout |
-| Hiển thị và đo một paragraph có nhiều hướng/font | `java.awt.font.TextLayout` |
-| Ngắt paragraph thành các dòng vừa chiều rộng | `LineBreakMeasurer` kết hợp `TextLayout` |
-| Xây dựng editor cần caret, hit testing, selection hai chiều | `TextLayout` và các API caret/hit-test của nó |
-| Cần tự bố trí run hoặc inline object theo embedding level | `java.text.Bidi` kết hợp text shaping/rendering phù hợp |
-| Ứng dụng web | Dùng HTML `dir`, `<bdi>` và CSS direction/unicode-bidi ở tầng trình bày |
+| Rendering a simple string that may contain bidi | `Graphics2D.drawString(...)` with Java2D text layout |
+| Rendering and measuring a paragraph with multiple directions/fonts | `java.awt.font.TextLayout` |
+| Wrapping a paragraph into lines fitting a width | `LineBreakMeasurer` combined with `TextLayout` |
+| Building an editor needing carets, hit testing, and bidirectional selection | `TextLayout` and its caret/hit-test APIs |
+| Custom layout of runs or inline objects by embedding level | `java.text.Bidi` combined with appropriate text shaping/rendering |
+| Web applications | Use HTML `dir`, `<bdi>`, and CSS direction/unicode-bidi at the presentation layer |
 
-Ví dụ vẽ một paragraph bằng TextLayout trong một component Java2D:
+Example of drawing a paragraph with TextLayout in a Java2D component:
 
     import java.awt.Font;
     import java.awt.Graphics2D;
@@ -268,48 +268,48 @@ Ví dụ vẽ một paragraph bằng TextLayout trong một component Java2D:
         layout.draw(graphics, x, baselineY);
     }
 
-Ví dụ này giả định `paragraph` là một paragraph. TextLayout tự phân tích bidi, chọn và bố trí glyph theo khả năng font/runtime. Với đoạn dài cần wrapping, dùng `LineBreakMeasurer` thay vì tạo TextLayout từ một chuỗi nhiều paragraph.
+This example assumes `paragraph` is a single paragraph. TextLayout handles bidi analysis, glyph selection, and glyph placement according to font/runtime capabilities. For long paragraphs requiring wrapping, use `LineBreakMeasurer` rather than creating a TextLayout from a multi-paragraph string.
 
-Nếu chạy trong môi trường headless hoặc server không render giao diện, không cần thêm AWT chỉ để xử lý chuỗi hoặc lưu dữ liệu. Giữ văn bản logical order; chỉ component hiển thị mới cần bidi layout.
+If running in a headless or server environment that does not render UI, do not add AWT solely for string processing or data storage. Keep text in logical order; only display components need bidi layout.
 
-## 9. Directional controls: isolates, embeddings và overrides
+## 9. Directional Controls: Isolates, Embeddings, and Overrides
 
-Unicode định nghĩa các ký tự điều khiển hướng để xử lý những tình huống mà quy tắc tự động không đủ rõ ràng. Các ký tự này ảnh hưởng đến cách hiển thị, không thay đổi ý nghĩa dữ liệu, phép so sánh hoặc phân tích số.
+Unicode defines directional control characters for situations where automatic rules are ambiguous. These characters affect display appearance; they do not change data semantics, equality comparisons, or numeric parsing.
 
-| Nhóm | Code point | Vai trò |
+| Group | Code points | Role |
 |---|---|---|
-| LRM / RLM / ALM | U+200E, U+200F, U+061C | Dấu hướng vô hình LTR/RTL/Arabic |
-| LRE / RLE | U+202A, U+202B | Mở vùng embedding LTR/RTL |
-| PDF | U+202C | Kết thúc embedding/override |
-| LRO / RLO | U+202D, U+202E | Ép hướng LTR/RTL, override hướng ký tự |
-| LRI / RLI / FSI | U+2066, U+2067, U+2068 | Mở isolate LTR/RTL/first-strong |
-| PDI | U+2069 | Kết thúc isolate |
+| LRM / RLM / ALM | U+200E, U+200F, U+061C | Invisible LTR/RTL/Arabic directional marks |
+| LRE / RLE | U+202A, U+202B | Open LTR/RTL embedding |
+| PDF | U+202C | Terminate embedding/override |
+| LRO / RLO | U+202D, U+202E | Force LTR/RTL direction, override character directionality |
+| LRI / RLI / FSI | U+2066, U+2067, U+2068 | Open LTR/RTL/first-strong isolate |
+| PDI | U+2069 | Terminate isolate |
 
-Với nội dung mới, Unicode khuyến khích dùng **isolates** thay vì embeddings nếu nền tảng đích hỗ trợ. Nội dung trong isolate không làm thay đổi thứ tự bên ngoài và ngược lại. Các override như RLO/LRO nên tránh trừ trường hợp rất đặc biệt vì chúng có thể khiến thứ tự hiển thị khác với nội dung logic.
+For new content, Unicode recommends using **isolates** instead of embeddings when target platforms support them. Content inside an isolate does not alter external ordering and vice versa. Overrides such as RLO/LRO should be avoided except in very special cases because they can make visual order differ from logical content.
 
-Nếu cần đặt một đoạn văn bản động vào giữa paragraph RTL, có thể cô lập nội dung đó ở tầng trình bày:
+If you need to insert dynamic text inside an RTL paragraph, you can isolate that content at the presentation layer:
 
     String displayText =
             "رقم الطلب "
             + "\u2068" + externalOrderCode + "\u2069"
             + " تم الشحن";
 
-FSI (U+2068) chọn hướng của đoạn con theo strong character đầu tiên bên trong; PDI (U+2069) kết thúc isolate. Dùng cách này khi đích là plain text và bạn kiểm soát được việc tạo/duy trì các control character. Với HTML, ưu tiên markup `<bdi>` hoặc thuộc tính `dir` thay cho nhúng các control character vào nội dung.
+FSI (U+2068) chooses the sub-segment's direction from the first strong character inside it; PDI (U+2069) closes the isolate. Use this approach when targeting plain text and you control the generation/maintenance of control characters. For HTML, prefer `<bdi>` markup or the `dir` attribute instead of embedding control characters in content.
 
-Không thêm control characters vào dữ liệu gốc, khóa database hoặc giá trị cần so sánh nếu không có yêu cầu định dạng rõ ràng. Thêm chúng chỉ tại ranh giới hiển thị để tránh làm dữ liệu có các ký tự vô hình ngoài ý muốn.
+Do not insert control characters into raw data, database keys, or values compared for equality unless there is an explicit formatting requirement. Insert them only at the display boundary to avoid introducing unintended invisible characters into stored data.
 
-## 10. Bảo mật: phát hiện ký tự điều khiển bidi trong dữ liệu không tin cậy
+## 10. Security: Detecting Bidi Control Characters in Untrusted Data
 
-Ký tự điều khiển bidi có thể khiến tên file, log, mã nguồn hoặc thông tin hiển thị có thứ tự gây hiểu nhầm. Ví dụ, RLO có thể làm phần đuôi tên file hiển thị khác thứ tự lưu trữ. Vì vậy:
+Bidi control characters can make filenames, logs, source code, or displayed information appear in a misleading order. For example, RLO can make a file extension display in a different order from how it is stored. Therefore:
 
-- Không tin visual order là bằng chứng cho nội dung thực trong chuỗi.
-- Khi log dữ liệu không tin cậy, cân nhắc hiển thị control character dưới dạng escaped code point như `U+202E`.
-- Không cho phép bidi controls trong identifier, tên file hoặc trường nghiệp vụ nếu yêu cầu sản phẩm không cần chúng.
-- Không loại bỏ tất cả bidi controls một cách mù quáng khỏi văn bản tự nhiên; một số nội dung RTL hợp lệ cần isolates hoặc marks để hiển thị đúng.
-- Khi review source code, kiểm tra các control characters vô hình trong chuỗi, comment và identifier.
-- Phân biệt hỗ trợ RTL hợp lệ với hành vi giả mạo hiển thị; không chặn toàn bộ chữ Ả Rập/Hebrew chỉ vì chúng có hướng RTL.
+- Do not trust visual order as proof of a string's actual content.
+- When logging untrusted data, consider displaying control characters as escaped code points such as `U+202E`.
+- Disallow bidi controls in identifiers, filenames, or business fields if product requirements do not need them.
+- Do not blindly strip all bidi controls from natural-language text; some legitimate RTL content needs isolates or marks to display properly.
+- When reviewing source code, inspect for invisible control characters in strings, comments, and identifiers.
+- Distinguish legitimate RTL support from display spoofing; do not block all Arabic/Hebrew characters merely because they are RTL.
 
-Có thể kiểm tra các Bidi_Control code point trong dữ liệu đến bằng cách duyệt theo Unicode code point:
+You can check for Bidi_Control code points in incoming data by iterating by Unicode code point:
 
     static boolean isBidiControl(int codePoint) {
         return codePoint == 0x061C
@@ -335,57 +335,57 @@ Có thể kiểm tra các Bidi_Control code point trong dữ liệu đến bằn
         }
     }
 
-Đoạn code trên phát hiện các ký tự điều khiển hướng phổ biến theo danh sách Bidi_Control của Unicode. Nó không đánh giá một chuỗi là độc hại hay hợp lệ. Hãy dùng kết quả để log, review hoặc áp dụng policy theo trường dữ liệu. Nếu cần hiển thị an toàn, escape các control character trong log thay vì để terminal tự sắp xếp lại toàn bộ thông điệp.
+The code above detects common directional control characters based on Unicode's Bidi_Control list. It does not judge whether a string is malicious or valid. Use the result to log, review, or enforce field-level policies. When safe display is needed, escape control characters in logs instead of letting the terminal reorder the entire message.
 
-## 11. Các lỗi triển khai cần tránh
+## 11. Implementation Mistakes to Avoid
 
-- **Đảo toàn bộ chuỗi RTL:** làm hỏng thứ tự số, dấu câu, dấu kết hợp và đoạn LTR nhúng.
-- **Lưu visual order:** khiến tìm kiếm, so sánh, copy/paste, parsing và trao đổi dữ liệu không nhất quán.
-- **Coi run order là visual order:** `getRunStart/Limit/Level` trả các run theo logical order; cần bố trí theo level.
-- **Đảo từng ký tự trong run RTL:** Bidi không yêu cầu tự đảo String; shaping và glyph layout cần engine phù hợp.
-- **Phân tích cả tài liệu như một paragraph:** paragraph separator làm ranh giới của thuật toán; mỗi paragraph cần được xử lý độc lập.
-- **Bỏ qua line-level processing:** khi text wrap thành nhiều dòng, dùng `createLineBidi` hoặc layout engine có xử lý line.
-- **Dùng Bidi để tạo caret bằng offset đơn giản:** UTF-16 offset không phải visual caret position; dùng TextLayout/hit-testing.
-- **Dùng `requiresBidi` như kiểm tra RTL:** phương thức có trường hợp đặc biệt với Arabic Presentation Forms và không phải validator.
-- **Dùng RLO/LRO để sửa mọi lỗi hiển thị:** overrides có rủi ro gây hiểu nhầm; ưu tiên base direction rõ ràng và isolates.
-- **Xóa control characters khỏi mọi dữ liệu:** có thể làm hỏng nội dung RTL hợp lệ; áp dụng policy theo loại trường.
+- **Reversing the entire RTL string:** breaks the order of digits, punctuation, combining marks, and embedded LTR segments.
+- **Storing visual order:** makes searching, comparison, copy/paste, parsing, and data exchange inconsistent.
+- **Treating run order as visual order:** `getRunStart/Limit/Level` return runs in logical order; lay them out according to level.
+- **Reversing characters inside an RTL run:** Bidi does not require manually reversing a String; shaping and glyph layout require a proper engine.
+- **Analyzing an entire document as one paragraph:** paragraph separators serve as boundaries of the algorithm; each paragraph must be processed independently.
+- **Skipping line-level processing:** when text wraps across multiple lines, use `createLineBidi` or a line-aware layout engine.
+- **Using Bidi to compute carets by simple offset:** UTF-16 offset is not a visual caret position; use TextLayout/hit-testing.
+- **Using `requiresBidi` as an RTL detector:** the method has a special case for Arabic Presentation Forms and is not a validator.
+- **Using RLO/LRO to fix every display issue:** overrides carry spoofing/misreading risks; prefer clear base direction and isolates.
+- **Stripping control characters from all data:** can corrupt legitimate RTL content; apply policies per field type.
 
-## 12. Quy trình lựa chọn API
+## 12. API Selection Workflow
 
-1. Giữ chuỗi ở logical order trong database, file, message và API.
-2. Xác định thành phần hiển thị có biết base direction hay phải dùng first-strong.
-3. Nếu chỉ render, ưu tiên Swing text component, Graphics2D hoặc TextLayout.
-4. Nếu tự bố trí run hoặc inline object, tạo Bidi cho từng paragraph.
-5. Dùng `isMixed()`, `getRunCount()`, `getRunLevel()` và các offset để phân tích.
-6. Nếu cần visual order của object/run, dùng `Bidi.reorderVisually`; không đảo ký tự trong String.
-7. Nếu paragraph wrap, tạo Bidi cho từng line bằng `createLineBidi` hoặc dùng LineBreakMeasurer/TextLayout.
-8. Dùng shaping engine/font hỗ trợ script cần hiển thị; Bidi chỉ giải quyết hướng.
-9. Kiểm tra control characters trong dữ liệu không tin cậy và áp dụng policy theo trường.
-10. Kiểm thử trên các đoạn trộn RTL/LTR có số, dấu ngoặc, dấu câu, combining marks, emoji và supplementary characters.
+1. Keep strings in logical order in databases, files, messages, and APIs.
+2. Determine whether the display component knows the base direction or must use first-strong.
+3. If only rendering, prefer Swing text components, Graphics2D, or TextLayout.
+4. If laying out runs or inline objects manually, create a Bidi per paragraph.
+5. Use `isMixed()`, `getRunCount()`, `getRunLevel()`, and offsets to analyze.
+6. If visual order of objects/runs is needed, use `Bidi.reorderVisually`; do not reverse characters in Strings.
+7. If the paragraph wraps, create a Bidi per line with `createLineBidi` or use LineBreakMeasurer/TextLayout.
+8. Use a shaping engine/font supporting the target script; Bidi only resolves direction.
+9. Inspect control characters in untrusted data and apply field-specific policies.
+10. Test on mixed RTL/LTR passages containing digits, parentheses, punctuation, combining marks, emoji, and supplementary characters.
 
-## 13. Biên dịch và chạy trên JDK 26
+## 13. Compiling and Running on JDK 26
 
-`java.text.Bidi` là API ổn định từ Java 1.4, nằm trong module `java.base`. Ví dụ phân tích run không cần AWT và không cần preview:
+`java.text.Bidi` has been a stable API since Java 1.4, residing in the `java.base` module. The run-inspection example requires neither AWT nor preview flags:
 
     javac --release 26 -encoding UTF-8 -d out src/InspectBidiRuns.java
     java -cp out InspectBidiRuns
 
-Nếu dùng `TextLayout`, `Font` hoặc `Graphics2D`, cần module `java.desktop`. Với ứng dụng modular:
+If using `TextLayout`, `Font`, or `Graphics2D`, the `java.desktop` module is required. For modular applications:
 
     module application.ui {
         requires java.desktop;
     }
 
-Không bật `--enable-preview`. Khi chạy trên JDK 27, các API này vẫn là API Java SE ổn định. Nếu ứng dụng cần hỗ trợ JDK cũ hơn, `java.text.Bidi` đã có từ Java 1.4; không cần thư viện ngoài chỉ để phân tích UBA cơ bản.
+Do not enable `--enable-preview`. When running on JDK 27, these APIs remain stable Java SE APIs. If the application must support older JDKs, `java.text.Bidi` has existed since Java 1.4; no external library is required solely for basic UBA analysis.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — java.text.Bidi](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Bidi.html): constructor, base direction, embedding levels, runs, line Bidi, requiresBidi và reorderVisually.
-- [Java SE 27 API — java.text.Bidi](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Bidi.html): xác nhận các API Bidi tiếp tục có trong JDK 27.
-- [Java SE 26 API — java.awt.font.TextLayout](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/font/TextLayout.html): bidi analysis, glyph shaping/reordering, caret, hit testing và rendering.
-- [Java SE 26 API — java.awt.Font.layoutGlyphVector](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Font.html): layout glyph cho một run có hướng đồng nhất và các script cần shaping.
-- [Unicode Standard Annex #9 — Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/): đặc tả hiện hành của Unicode Bidirectional Algorithm, paragraph/line processing, isolates, embeddings, overrides và visual reordering.
-- [Unicode FAQ — Writing Direction and Bidirectional Text](https://www.unicode.org/faq/bidi.html): giải thích strong, weak và neutral directional types.
-- [Oracle — Java 2D TextLayout API](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/font/package-summary.html): các API dàn trang, ngắt dòng, shaping và hiển thị văn bản.
+- [Java SE 26 API — java.text.Bidi](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Bidi.html): constructors, base direction, embedding levels, runs, line Bidi, requiresBidi, and reorderVisually.
+- [Java SE 27 API — java.text.Bidi](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Bidi.html): confirms continued availability of Bidi APIs in JDK 27.
+- [Java SE 26 API — java.awt.font.TextLayout](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/font/TextLayout.html): bidi analysis, glyph shaping/reordering, caret, hit testing, and rendering.
+- [Java SE 26 API — java.awt.Font.layoutGlyphVector](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Font.html): glyph layout for a directionally uniform run and scripts requiring shaping.
+- [Unicode Standard Annex #9 — Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/): current specification of the Unicode Bidirectional Algorithm, paragraph/line processing, isolates, embeddings, overrides, and visual reordering.
+- [Unicode FAQ — Writing Direction and Bidirectional Text](https://www.unicode.org/faq/bidi.html): explains strong, weak, and neutral directional types.
+- [Oracle — Java 2D TextLayout API](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/font/package-summary.html): APIs for layout, line breaking, shaping, and text rendering.
 
-`java.text.Bidi` là API ổn định và vẫn áp dụng trong JDK 26/27. Hãy dùng nó khi cần phân tích run hoặc tự quản lý bố cục; với hiển thị thông thường, để text layout engine xử lý bidi, shaping và glyph placement. Giữ dữ liệu ở logical order, ưu tiên isolates cho nội dung nhúng và kiểm tra control characters ở ranh giới tin cậy.
+`java.text.Bidi` is a stable API and continues to apply in JDK 26/27. Use it when you need run analysis or custom layout management; for ordinary rendering, let the text layout engine handle bidi, shaping, and glyph placement. Keep data in logical order, prefer isolates for embedded content, and check control characters at trust boundaries.

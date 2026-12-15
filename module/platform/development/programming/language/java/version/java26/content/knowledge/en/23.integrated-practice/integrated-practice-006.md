@@ -1,33 +1,33 @@
-# Quản lý Process, FileChannel và tài nguyên JDBC
+# Managing Process, FileChannel, and JDBC Resources
 
-Một tác vụ tích hợp thường phải gọi chương trình bên ngoài, lưu kết quả ra file và ghi trạng thái vào database. Ba phần này có vòng đời và cơ chế lỗi khác nhau: tiến trình hệ điều hành có thể timeout, file có thể ghi dở hoặc lỗi lưu trữ, còn transaction JDBC có thể rollback hoặc mất kết nối đúng lúc commit.
+An integration task often has to invoke an external program, persist the output to a file, and record status in a database. These three parts have different lifecycles and failure modes: the OS process may time out, the file may be partially written or encounter storage errors, and the JDBC transaction may roll back or lose its connection right at commit time.
 
-Bài thực hành xây dựng một pipeline xuất dữ liệu: **khởi chạy producer bằng ProcessBuilder, nhận file kết quả, sao chép và kiểm tra dữ liệu bằng FileChannel, sau đó ghi metadata vào database bằng transaction JDBC**. Pipeline quản lý rõ trạng thái `PROCESSING`, `READY`, `FAILED`; dùng timeout, giới hạn dung lượng, checksum, atomic move và quy trình phục hồi khi ứng dụng dừng giữa chừng.
+This lab builds a data export pipeline: **launching a producer with ProcessBuilder, capturing the output file, copying and verifying data with FileChannel, and then recording metadata into a database using a JDBC transaction**. The pipeline explicitly manages `PROCESSING`, `READY`, and `FAILED` states, using timeouts, output size caps, checksums, atomic moves, and a recovery workflow if the application stops mid-flight.
 
-Các API cốt lõi đều ổn định trên JDK 26:
+All core APIs are stable on JDK 26:
 
-- `ProcessBuilder` và `Process` dùng để tạo và quản lý tiến trình ngoài. JDK 26 bổ sung `Process.close()` qua `AutoCloseable`.
-- `FileChannel` cung cấp đọc/ghi theo vị trí, sao chép dữ liệu và `force()`.
-- JDBC `Connection`, `PreparedStatement` và transaction quản lý thay đổi database.
-- JDBC 4.5 MR5 là API chuẩn trong JDK 26; tính năng JSON/DECFLOAT hoặc SQL dialect cụ thể vẫn phụ thuộc driver và database.
+- `ProcessBuilder` and `Process` create and manage external processes. JDK 26 adds `Process.close()` via `AutoCloseable`.
+- `FileChannel` provides positional reading/writing, data copying, and `force()`.
+- JDBC `Connection`, `PreparedStatement`, and transactions manage database changes.
+- JDBC 4.5 MR5 is the standard API in JDK 26; specific JSON/DECFLOAT features or SQL dialects still depend on the driver and database.
 
-Không có transaction JDBC tiêu chuẩn nào tự động bao trùm một lần đổi tên file trên filesystem. Vì vậy, bài thực hành thiết kế trạng thái và recovery để xử lý khoảng thời gian giữa thao tác file và commit database.
+No standard JDBC transaction automatically spans a filesystem rename. Therefore, this lab designs state tracking and recovery to handle the window between file operations and database commit.
 
-## 1. Kịch bản và hợp đồng của pipeline
+## 1. Pipeline Scenario and Contract
 
-Một hệ thống cần chạy công cụ xuất dữ liệu theo yêu cầu người dùng. Công cụ producer ghi dữ liệu nhị phân ra stdout và ghi thông tin chẩn đoán ra stderr. Ứng dụng Java cần:
+A system needs to run a data export tool on user demand. The producer tool writes binary data to stdout and diagnostic information to stderr. The Java application must:
 
-1. Tạo mã job duy nhất và ghi nhận job bắt đầu trong database.
-2. Khởi chạy producer bằng danh sách executable/arguments đã được cấu hình tin cậy.
-3. Chuyển stdout và stderr sang file staging, không để pipe đầy làm treo process.
-4. Áp dụng thời hạn chạy và giới hạn kích thước output.
-5. Chỉ chấp nhận exit code thành công.
-6. Đọc file staging qua FileChannel, tính SHA-256, ghi sang file tạm và gọi `force(true)`.
-7. Đổi tên file tạm thành artifact hoàn chỉnh bằng atomic move trên cùng filesystem.
-8. Mở transaction JDBC, chuyển job từ `PROCESSING` sang `READY` và lưu đường dẫn, kích thước, checksum.
-9. Khi có lỗi, ghi trạng thái `FAILED` nếu file chưa được publish; nếu file đã publish nhưng commit chưa xác định, để job ở `PROCESSING` để tiến trình reconciliation xử lý.
+1. Generate a unique job ID and record the job start in the database.
+2. Launch the producer using a pre-configured, trusted executable and argument list.
+3. Redirect stdout and stderr to staging files so full pipes never hang the process.
+4. Enforce an execution deadline and output size limits.
+5. Accept only a successful exit code.
+6. Read the staging file through FileChannel, compute SHA-256, write to a temporary file, and call `force(true)`.
+7. Rename the temporary file to the final artifact via an atomic move on the same filesystem.
+8. Open a JDBC transaction, transition the job from `PROCESSING` to `READY`, and save the path, size, and checksum.
+9. On error, record `FAILED` if the file has not yet been published; if the file was published but the commit outcome is uncertain, leave the job in `PROCESSING` for a reconciliation process to handle.
 
-Mô hình trạng thái:
+State model:
 
     NEW
      |
@@ -47,24 +47,24 @@ Mô hình trạng thái:
 
     PROCESSING -- process/I/O failure before publish --> FAILED
 
-`FILE_PUBLISHED` là trạng thái trung gian trong luồng điều khiển ứng dụng; ví dụ schema bên dưới vẫn lưu row ở `PROCESSING` cho đến khi database xác nhận `READY`. Nhờ vậy, nếu JVM dừng sau atomic move nhưng trước commit, worker phục hồi có thể nhận diện job chưa hoàn tất.
+`FILE_PUBLISHED` is an intermediate state in the application's control flow; the schema example below keeps the row in `PROCESSING` until the database confirms `READY`. That way, if the JVM stops after the atomic move but before commit, a recovery worker can identify incomplete jobs.
 
-### Hợp đồng đầu vào/đầu ra
+### Input/Output Contract
 
-| Thuộc tính | Quy tắc |
+| Attribute | Rule |
 |---|---|
-| Job ID | UUID được tạo một lần cho một yêu cầu logic; retry phải tra cứu cùng ID |
-| Command | Danh sách executable và argument từ cấu hình allowlist; không nhận nguyên chuỗi shell từ request |
-| Working directory | Thư mục được ứng dụng kiểm soát |
-| stdout | File staging riêng của job |
-| stderr | File log riêng, giới hạn dung lượng và quyền đọc |
-| Timeout | Dùng monotonic clock để đo thời lượng |
-| Output limit | Giới hạn dữ liệu và log; ngưỡng kiểm tra định kỳ là best-effort |
-| Artifact | File hoàn chỉnh chỉ xuất hiện sau khi copy, hash, force và atomic move thành công |
-| Database state | Chỉ chuyển sang `READY` sau khi artifact đã được publish |
-| Retry | Không chạy lại producer mù quáng nếu job cũ có thể đã tạo side effect |
+| Job ID | UUID generated once per logical request; retries must look up the same ID |
+| Command | List of executable and arguments from an allowlist configuration; never accept a raw shell string from a request |
+| Working directory | Directory controlled by the application |
+| stdout | Job-specific staging file |
+| stderr | Separate log file with size cap and restricted permissions |
+| Timeout | Use a monotonic clock to measure elapsed duration |
+| Output limit | Caps data and log output; periodic polling checks are best-effort |
+| Artifact | Final file appears only after copy, hash, force, and atomic move succeed |
+| Database state | Transitions to `READY` only after the artifact is published |
+| Retry | Do not blindly re-run the producer if an earlier job may have caused side effects |
 
-Các đoạn mã dưới đây là những phần của cùng một lớp `ExportPipeline`; cần ghép các method và record vào lớp đó, rồi bổ sung cấu hình `DataSource`, command và schema theo môi trường. Các import chính:
+The code snippets below belong to the same `ExportPipeline` class; assemble the methods and record into that class, then add environment-specific `DataSource`, command, and schema configuration. Main imports:
 
     import java.io.IOException;
     import java.nio.ByteBuffer;
@@ -82,11 +82,11 @@ Các đoạn mã dưới đây là những phần của cùng một lớp `Expor
     import java.util.concurrent.TimeoutException;
     import javax.sql.DataSource;
 
-Trong ứng dụng modular, khai báo `requires java.sql;`. Biên dịch mã sau khi ghép thành lớp hoàn chỉnh bằng JDK 26 và JDBC driver tương thích, ví dụ `javac --release 26 -cp "lib/database-driver.jar" -d out src/ExportPipeline.java`. Không cần bật preview cho các API trong bài.
+In a modular application, declare `requires java.sql;`. Compile the assembled class using JDK 26 and a compatible JDBC driver, e.g., `javac --release 26 -cp "lib/database-driver.jar" -d out src/ExportPipeline.java`. No preview flags are needed for the APIs in this lesson.
 
-## 2. Tạo schema lưu trạng thái job
+## 2. Creating the Job State Schema
 
-Ví dụ schema SQL dùng các kiểu dữ liệu phổ biến. Cú pháp DDL và giới hạn độ dài cột cần được xác nhận trên database đang triển khai:
+An SQL schema example using common data types. DDL syntax and column length limits should be verified on the target database:
 
     CREATE TABLE artifact_job (
         job_id       VARCHAR(36) PRIMARY KEY,
@@ -99,43 +99,43 @@ Ví dụ schema SQL dùng các kiểu dữ liệu phổ biến. Cú pháp DDL v�
         updated_at   TIMESTAMP NOT NULL
     );
 
-Ý nghĩa các cột:
+Column meanings:
 
-- `job_id`: idempotency key của yêu cầu logic.
-- `state`: `PROCESSING`, `READY` hoặc `FAILED`.
-- `relative_path`: đường dẫn tương đối bên dưới artifact root; tránh lưu đường dẫn tùy ý từ request.
-- `byte_count`: số byte của artifact đã publish.
-- `sha256`: checksum để kiểm tra tính toàn vẹn.
-- `exit_code`: mã thoát của producer nếu process đã kết thúc.
-- `error_code`: mã lỗi ngắn, không lưu secret hoặc nội dung nhạy cảm.
-- `updated_at`: thời điểm trạng thái được cập nhật.
+- `job_id`: idempotency key for the logical request.
+- `state`: `PROCESSING`, `READY`, or `FAILED`.
+- `relative_path`: relative path beneath the artifact root; avoid storing arbitrary paths from requests.
+- `byte_count`: byte count of the published artifact.
+- `sha256`: checksum for integrity verification.
+- `exit_code`: producer exit code if the process terminated.
+- `error_code`: short error code; never store secrets or sensitive content.
+- `updated_at`: timestamp when the state was updated.
 
-Đặt primary key trên `job_id` để database ngăn hai request tạo cùng một job. Nếu insert bị duplicate key, ứng dụng phải đọc trạng thái hiện có và quyết định trả kết quả, chờ job đang chạy hoặc phục hồi job cũ. Không tự động tạo job mới để né duplicate vì có thể chạy producer hai lần.
+Place a primary key on `job_id` so the database prevents two requests from creating the same job. If an insert hits a duplicate key, the application must read the existing state and decide whether to return the result, wait for the running job, or recover the prior job. Do not automatically generate a new job ID to bypass duplicates, as that could run the producer twice.
 
-## 3. Tạo thư mục staging an toàn
+## 3. Creating a Safe Staging Directory
 
-Tạo một artifact root do ứng dụng quản lý, ví dụ:
+Create an application-managed artifact root, for example:
 
     Path artifactRoot = Path.of("/var/lib/my-service/artifacts")
             .toAbsolutePath()
             .normalize();
 
-Mỗi job có một thư mục riêng:
+Each job gets its own directory:
 
     Path jobDirectory = artifactRoot.resolve(jobId.toString())
             .normalize();
 
-Trước khi tạo thư mục, xác nhận đường dẫn vẫn nằm dưới root:
+Before creating the directory, verify that the path remains inside the root:
 
     if (!jobDirectory.startsWith(artifactRoot)) {
         throw new SecurityException("Job path escapes artifact root");
     }
 
-Dùng `Files.createDirectory(jobDirectory)` để yêu cầu thư mục mới và phát hiện ID đã tồn tại. Không dùng job ID do người dùng tùy ý nhập làm một phần path nếu chưa chuẩn hóa và xác thực. Cách đơn giản là ứng dụng sinh UUID, lưu lại và tái sử dụng UUID đó khi retry.
+Use `Files.createDirectory(jobDirectory)` to require a fresh directory and detect existing IDs. Do not use an arbitrary user-supplied job ID as part of a path without normalizing and validating it. A simple approach is for the application to generate a UUID, persist it, and reuse that UUID on retries.
 
-`normalize()` và `startsWith()` kiểm tra đường dẫn theo cấu trúc path, không tự giải quyết mọi tấn công qua symbolic link. Artifact root và các thư mục con phải do service account sở hữu, không cho người dùng không tin cậy tạo hoặc thay symbolic link bên trong. Nếu thư mục job đã tồn tại, dừng luồng tạo mới và tra cứu job cũ; không xóa hoặc ghi đè thư mục đó.
+`normalize()` and `startsWith()` check path structure; they do not by themselves defeat all symbolic link attacks. The artifact root and subdirectories must be owned by the service account, preventing untrusted users from creating or swapping symlinks inside. If the job directory already exists, stop the creation flow and look up the existing job; do not delete or overwrite that directory.
 
-Cấu trúc thư mục:
+Directory structure:
 
     artifacts/
       4c2d.../
@@ -144,16 +144,16 @@ Cấu trúc thư mục:
         artifact.part
         artifact.bin
 
-- `stdout.raw`: dữ liệu producer tạo ra.
-- `stderr.log`: log chẩn đoán của producer.
-- `artifact.part`: bản sao đang được kiểm tra.
-- `artifact.bin`: artifact đã publish.
+- `stdout.raw`: data produced by the producer.
+- `stderr.log`: producer diagnostic log.
+- `artifact.part`: copy under verification.
+- `artifact.bin`: published artifact.
 
-Giữ staging và final file trên cùng filesystem để có cơ hội dùng atomic move. Không đặt `artifact.part` trên một volume rồi move sang volume khác.
+Keep staging and final files on the same filesystem so an atomic move is possible. Do not place `artifact.part` on one volume and move it to another volume.
 
-## 4. Ghi nhận trạng thái PROCESSING bằng transaction JDBC
+## 4. Recording PROCESSING State via JDBC Transaction
 
-Mở connection, tắt auto-commit, insert job và commit trước khi chạy process. Không giữ connection hoặc transaction mở trong suốt thời gian producer chạy vì điều đó chiếm connection pool và có thể giữ lock không cần thiết.
+Open a connection, disable auto-commit, insert the job, and commit before launching the process. Do not hold a connection or transaction open for the entire duration of the producer run, as that ties up connection pool slots and may hold unnecessary locks.
 
     static void insertProcessing(
             DataSource dataSource,
@@ -187,13 +187,13 @@ Mở connection, tắt auto-commit, insert job và commit trước khi chạy pr
         }
     }
 
-Một connection mới thường ở auto-commit mode. Sau khi gọi `setAutoCommit(false)`, thay đổi chỉ được lưu khi commit. Nếu có lỗi trước commit, rollback tường minh. JDBC quy định kết quả khi đóng connection còn transaction đang hoạt động là implementation-defined; không dựa vào `close()` để thay thế commit/rollback.
+A new connection is normally in auto-commit mode. After calling `setAutoCommit(false)`, changes are persisted only on commit. If an error occurs before commit, roll back explicitly. JDBC specifies that the outcome of closing a connection with an active transaction is implementation-defined; do not rely on `close()` as a substitute for commit/rollback.
 
-`PreparedStatement` dùng parameter binding cho job ID và đường dẫn. Không nối dữ liệu đầu vào vào SQL string. Bảng và tên cột ở ví dụ là cố định; nếu cần identifier động, xác thực allowlist và dùng API quote phù hợp của JDBC driver.
+`PreparedStatement` uses parameter binding for the job ID and path. Never concatenate input data into SQL strings. Table and column names in the example are fixed; if dynamic identifiers are ever needed, validate against an allowlist and use the JDBC driver's appropriate quoting API.
 
-## 5. Khởi chạy producer bằng ProcessBuilder
+## 5. Launching the Producer with ProcessBuilder
 
-Tạo command từ executable và từng argument riêng:
+Build the command from a separate executable and individual arguments:
 
     List<String> command = List.of(
             "/opt/my-tools/exporter",
@@ -206,19 +206,19 @@ Tạo command từ executable và từng argument riêng:
     builder.redirectOutput(stdoutFile.toFile());
     builder.redirectError(stderrFile.toFile());
 
-Không truyền chuỗi kiểu `"/bin/sh -c ..."` hoặc `"cmd /c ..."` từ request. ProcessBuilder nhận executable và arguments riêng; không tự phân tích shell syntax. Nếu công cụ thực sự cần shell, command phải do ứng dụng cấu hình cố định và mọi đối số phải được xử lý theo quy tắc shell tương ứng.
+Do not pass strings such as `"/bin/sh -c ..."` or `"cmd /c ..."` from requests. `ProcessBuilder` takes an executable and separate arguments; it does not parse shell syntax itself. If a tool genuinely requires a shell, the command must be statically configured by the application and every argument handled according to that shell's rules.
 
-Dùng redirect file cho cả stdout và stderr trong ví dụ này. Nếu chỉ đọc stdout mà bỏ mặc stderr pipe, producer có thể ghi đầy pipe stderr rồi bị block trong khi Java chờ stdout/process kết thúc. Redirect hai stream giúp tránh deadlock do ứng dụng không tiêu thụ pipe. Cần đặt quyền truy cập phù hợp cho log vì stderr có thể chứa đường dẫn, dữ liệu nghiệp vụ hoặc thông tin nhạy cảm.
+This example uses file redirection for both stdout and stderr. If you read only stdout while ignoring the stderr pipe, the producer may fill the stderr pipe and block while Java waits for stdout or process termination. Redirecting both streams avoids deadlocks caused by unconsumed pipes. Set appropriate permissions on log files because stderr may contain paths, business data, or sensitive details.
 
-Mặc định stdin của child là pipe do Java quản lý. Nếu producer không cần input, đóng `process.getOutputStream()` ngay sau `start()` để gửi EOF; nếu producer cần input, ghi đầy đủ dữ liệu rồi đóng stream. Nếu để stdin mở, công cụ đọc đến EOF có thể chờ vô hạn cho đến khi timeout.
+By default, the child's stdin is a pipe managed by Java. If the producer needs no input, close `process.getOutputStream()` immediately after `start()` to send EOF; if the producer needs input, write all data and then close the stream. Leaving stdin open can cause a tool reading until EOF to hang until the timeout expires.
 
-Trước khi start, kiểm tra các file staging chưa tồn tại hoặc thuộc đúng job mới. ProcessBuilder redirect file sẽ tạo hoặc truncate file đích; không trỏ đến đường dẫn do người dùng tự chọn.
+Before starting, verify that the staging files do not yet exist or belong to the new job. `ProcessBuilder` file redirection creates or truncates the target file; never point it to a user-chosen path.
 
-## 6. Timeout, exit code và giới hạn output
+## 6. Timeout, Exit Code, and Output Limits
 
-Không dùng `Thread.sleep()` để đo timeout. Dùng `System.nanoTime()` vì đây là đồng hồ đơn điệu thích hợp để đo thời lượng; `Instant.now()` có thể bị điều chỉnh theo đồng hồ hệ thống.
+Do not use `Thread.sleep()` to measure timeouts. Use `System.nanoTime()` because it is a monotonic clock suited for measuring durations; `Instant.now()` can be adjusted by system clock changes.
 
-Ví dụ hàm chờ process có timeout và theo dõi kích thước output:
+Example function waiting for a process with a timeout and monitoring output sizes:
 
     static int waitForProducer(
             Process process,
@@ -288,7 +288,7 @@ Ví dụ hàm chờ process có timeout và theo dõi kích thước output:
         }
     }
 
-Hàm dừng process theo hai giai đoạn:
+Two-phase process termination helper:
 
     static void stopProcess(Process process)
             throws InterruptedException {
@@ -301,17 +301,17 @@ Hàm dừng process theo hai giai đoạn:
         }
     }
 
-`destroy()` yêu cầu process kết thúc; hành vi cụ thể phụ thuộc hệ điều hành và implementation. Nếu process không kết thúc trong grace period, `destroyForcibly()` yêu cầu dừng cưỡng bức. Sau đó vẫn phải chờ process thực sự kết thúc trước khi đọc exit code hoặc xử lý file output.
+`destroy()` requests that the process terminate; exact behavior depends on the OS and implementation. If the process does not exit within the grace period, `destroyForcibly()` requests forced termination. Afterward, you must still wait for the process to actually exit before reading the exit code or processing output files.
 
-Kiểm tra file size mỗi 100 ms chỉ là giới hạn best-effort: producer có thể ghi vượt ngưỡng giữa hai lần polling. Nếu yêu cầu giới hạn cứng, cần thêm quota ở filesystem/container/OS hoặc thiết kế pipe pump có giới hạn byte và xử lý stdout/stderr đồng thời. Không coi polling file size là một cơ chế quota tuyệt đối.
+Checking file sizes every 100 ms is only a best-effort cap: the producer can write past the threshold between polls. If strict limits are required, add quotas at the filesystem/container/OS level or design byte-limited pipe pumps consuming stdout and stderr concurrently. Do not treat file-size polling as a hard quota mechanism.
 
-Nếu producer tạo child process hoặc daemon, dừng Process trực tiếp không bảo đảm toàn bộ descendants kết thúc. Khi hợp đồng công cụ cho phép sinh process con, cần theo dõi process tree và có chính sách dừng riêng; `ProcessHandle.descendants()` chỉ trả snapshot có thể thay đổi.
+If the producer spawns child processes or daemons, stopping the direct `Process` does not guarantee all descendants terminate. When a tool's contract permits spawning children, track the process tree and apply a dedicated termination policy; `ProcessHandle.descendants()` returns only a mutable snapshot.
 
-Producer cũng cần có hợp đồng rằng khi process chính thoát, không còn child process tiếp tục ghi vào `stdout.raw`. Nếu công cụ tách child chạy nền, phải đợi child hoàn tất hoặc dùng cơ chế supervisor/process group của hệ điều hành trước khi coi file staging là ổn định.
+The producer must also uphold a contract that once the main process exits, no child processes continue writing to `stdout.raw`. If a tool detaches background children, wait for the children to finish or use an OS supervisor/process group before treating the staging file as stable.
 
-### Xử lý interruption
+### Handling Interruption
 
-Nếu thread đang chờ process bị interrupt, dừng process và chờ nó kết thúc trước khi truyền interruption lên tầng gọi. Không nuốt `InterruptedException`.
+If the thread waiting on the process is interrupted, terminate the process and wait for it to finish before propagating the interruption upward. Do not swallow `InterruptedException`.
 
     static void terminateUninterruptibly(Process process) {
         process.destroyForcibly();
@@ -332,11 +332,11 @@ Nếu thread đang chờ process bị interrupt, dừng process và chờ nó k�
         }
     }
 
-Trong orchestration code, khi bắt `InterruptedException`, có thể tạm clear interrupt status bằng `Thread.interrupted()` để ghi trạng thái job thất bại vào database, rồi khôi phục cờ interrupt trong `finally` trước khi ném exception lên. Chỉ làm điều này sau khi process đã được dừng và không còn thao tác ngoài cần chờ.
+In orchestration code, when catching `InterruptedException`, you can temporarily clear the interrupt status via `Thread.interrupted()` to record a failed job status in the database, then restore the interrupt flag in `finally` before rethrowing. Only do this after the process has terminated and no further external waits remain.
 
-## 7. Dùng Process.close() trong JDK 26
+## 7. Using Process.close() in JDK 26
 
-Từ JDK 26, `java.lang.Process` triển khai `Closeable` và `AutoCloseable`. Có thể dùng try-with-resources:
+Starting in JDK 26, `java.lang.Process` implements `Closeable` and `AutoCloseable`. It can be used with try-with-resources:
 
     Process process = builder.start();
 
@@ -357,17 +357,17 @@ Từ JDK 26, `java.lang.Process` triển khai `Closeable` và `AutoCloseable`. C
         }
     }
 
-`Process.close()` đóng các reader/writer stream và chờ process kết thúc. Nếu bị interrupt trong lúc chờ, close yêu cầu kết thúc cưỡng bức và tiếp tục đợi process kết thúc, sau đó khôi phục interrupt status. Close là idempotent theo API.
+`Process.close()` closes the reader/writer streams and waits for the process to terminate. If interrupted while waiting, `close` requests forced termination, continues waiting for the process to exit, and then restores the interrupt status. `close` is idempotent per the API.
 
-Trong ví dụ này, stdout và stderr đã được redirect ra file nên Java không cần đọc pipe. Nếu dùng pipe thay vì redirect, phải tiêu thụ dữ liệu trước khi gọi close. API nêu rõ nội dung stream chưa đọc đến EOF có thể bị loại bỏ khi close. Nếu cần exit code, chờ process kết thúc và lấy exit code trước khi close.
+In this example, stdout and stderr are redirected to files, so Java does not need to read pipes. If using pipes instead of redirection, consume all stream data before calling `close`. The API specifies that unread stream contents prior to EOF may be discarded on `close`. If you need the exit code, wait for the process to finish and obtain the exit code before closing.
 
-Không giả định process tự kết thúc khi không còn reference Java. Process có thể tiếp tục chạy bất đồng bộ; cần đóng tường minh và kiểm tra trạng thái.
+Do not assume a process terminates automatically when no Java reference remains. Processes can continue running asynchronously; explicitly close them and verify their state.
 
-## 8. Đọc file staging và sao chép bằng FileChannel
+## 8. Reading the Staging File and Copying with FileChannel
 
-Sau khi producer kết thúc với exit code 0, file stdout mới được xem là đầu vào hợp lệ. Mở file nguồn chỉ đọc và file `artifact.part` với `CREATE_NEW` để tránh ghi đè file khác.
+Only after the producer exits with code 0 is the stdout file treated as valid input. Open the source file read-only and open `artifact.part` with `CREATE_NEW` to avoid overwriting any other file.
 
-Khi sao chép, tính SHA-256 trên đúng byte được ghi. `FileChannel.read()` và `write()` có thể xử lý ít byte hơn buffer yêu cầu; luôn lặp đến khi buffer được ghi hết.
+While copying, compute SHA-256 over the exact bytes written. `FileChannel.read()` and `write()` may transfer fewer bytes than requested by the buffer; always loop until the buffer is completely written.
 
     record FileMetadata(long byteCount, String sha256) {}
 
@@ -409,8 +409,8 @@ Khi sao chép, tính SHA-256 trên đúng byte được ghi. `FileChannel.read()
 
                 buffer.flip();
 
-                // Digest nhận bản sao read-only để không đổi position
-                // của buffer đang được dùng ghi file.
+                // Digest receives a read-only view so the position of the
+                // buffer used for file writes is not modified.
                 digest.update(buffer.asReadOnlyBuffer());
 
                 while (buffer.hasRemaining()) {
@@ -427,15 +427,15 @@ Khi sao chép, tính SHA-256 trên đúng byte được ghi. `FileChannel.read()
         );
     }
 
-`force(true)` yêu cầu đẩy cả nội dung file và metadata liên quan ra storage device. Bảo đảm mạnh nhất được tài liệu API nêu cho file nằm trên local storage; với network filesystem, không có cùng bảo đảm. `force()` cũng chỉ bảo đảm thay đổi được thực hiện qua FileChannel hoặc các stream/RandomAccessFile liên quan được quy định, không phải mọi thay đổi từ process ngoài hoặc mọi memory-mapped buffer.
+`force(true)` requests flushing both file contents and associated metadata to the storage device. The strongest guarantees documented in the API apply to files residing on local storage; network filesystems do not provide the same guarantee. `force()` also applies only to modifications made through that `FileChannel` or specified associated streams/RandomAccessFiles, not arbitrary external process writes or memory-mapped buffers.
 
-Trong pipeline này, producer đã ghi vào `stdout.raw`; FileChannel sao chép nội dung đó sang `artifact.part` và force file đích. Đây là bước làm cho file artifact do Java quản lý có thể được kiểm tra và publish. Nếu yêu cầu chống mất dữ liệu khi mất điện, cần kiểm tra thêm semantics của filesystem/storage và cách đồng bộ directory entry sau rename; Java không cung cấp một cơ chế portable để fsync thư mục cha trên mọi hệ điều hành.
+In this pipeline, the producer wrote to `stdout.raw`; `FileChannel` copies those contents to `artifact.part` and forces the target file. This makes the Java-managed artifact file ready for verification and publishing. If power-loss durability is required, inspect filesystem/storage semantics and directory-entry synchronization after rename; Java does not provide a portable mechanism to fsync parent directories across all operating systems.
 
-SHA-256 giúp phát hiện thay đổi ngoài ý muốn khi kiểm tra lại artifact. Nếu kẻ tấn công có thể sửa cả file lẫn row checksum trong database, hash không chứng minh nguồn gốc; dùng HMAC hoặc chữ ký số với khóa được bảo vệ nếu threat model yêu cầu xác thực.
+SHA-256 detects unintended modifications when re-verifying an artifact. If an attacker can alter both the file and the checksum row in the database, a hash does not prove origin; use an HMAC or digital signature with protected keys if the threat model requires authenticity.
 
-## 9. Publish file bằng atomic move
+## 9. Publishing the File via Atomic Move
 
-Sau khi copy thành công, checksum được tính và `force(true)` hoàn tất, đổi tên file tạm thành file chính thức:
+Once copying succeeds, the checksum is computed, and `force(true)` completes, rename the temporary file to the official file:
 
     Path finalFile = jobDirectory.resolve("artifact.bin");
 
@@ -445,15 +445,15 @@ Sau khi copy thành công, checksum được tính và `force(true)` hoàn tất
             StandardCopyOption.ATOMIC_MOVE
     );
 
-Dùng source và target trong cùng job directory để tránh chuyển qua filesystem khác. Nếu filesystem không hỗ trợ atomic move, `Files.move` có thể ném `AtomicMoveNotSupportedException`. Với pipeline yêu cầu không bao giờ lộ file một phần, hãy fail và xử lý recovery; không tự fallback sang copy thường rồi tuyên bố vẫn atomic.
+Keep source and target in the same job directory to avoid crossing filesystems. If the filesystem does not support atomic moves, `Files.move` may throw `AtomicMoveNotSupportedException`. For pipelines requiring that partial files never be exposed, fail and enter recovery; do not silently fall back to a regular copy while claiming atomicity.
 
-Tên file cuối cùng là duy nhất theo job ID. Không dùng `REPLACE_EXISTING` nếu không có chính sách overwrite rõ ràng. Nếu file đích đã tồn tại, cần kiểm tra xem đó là kết quả của lần chạy trước, một job trùng ID hay dữ liệu không thuộc ứng dụng.
+The final file path is unique per job ID. Do not use `REPLACE_EXISTING` unless there is an explicit overwrite policy. If the destination file already exists, investigate whether it came from a previous run, a duplicate job ID, or non-application data.
 
-Atomic move chỉ bảo đảm tính nguyên tử của thao tác đổi tên theo khả năng filesystem; nó không tạo transaction chung với database và không tự đảm bảo directory entry đã bền vững qua mọi loại mất điện.
+An atomic move guarantees atomicity of the rename operation within the filesystem's capabilities; it does not form a joint transaction with the database and does not by itself guarantee directory-entry durability across all power-loss scenarios.
 
-## 10. Cập nhật READY bằng transaction JDBC
+## 10. Updating READY via JDBC Transaction
 
-Chỉ sau khi file cuối cùng đã tồn tại mới cập nhật database sang `READY`. Transaction cập nhật metadata phải kiểm tra đúng một row `PROCESSING` được chuyển trạng thái:
+Only after the final file exists should the database be updated to `READY`. The metadata update transaction must verify that exactly one `PROCESSING` row transitions:
 
     static void markReady(
             DataSource dataSource,
@@ -501,13 +501,13 @@ Chỉ sau khi file cuối cùng đã tồn tại mới cập nhật database san
         }
     }
 
-Điều kiện `WHERE state = 'PROCESSING'` giúp tránh ghi đè một trạng thái đã thay đổi bởi worker khác. Nếu update count bằng 0, cần đọc lại job state và điều tra race/retry; không giả định database đã ghi READY.
+The `WHERE state = 'PROCESSING'` condition prevents overwriting a state already changed by another worker. If the update count is 0, re-read the job state and investigate a race or retry; never assume the database recorded `READY`.
 
-Không giữ connection JDBC trong lúc producer chạy hoặc lúc copy file lớn. Chỉ mở connection cho các giao dịch ngắn: tạo row PROCESSING, chuyển READY hoặc FAILED. Điều này giảm thời gian giữ connection và lock.
+Do not hold a JDBC connection open while the producer is running or while copying large files. Open connections only for short transactions: creating the `PROCESSING` row, transitioning to `READY`, or transitioning to `FAILED`. This reduces connection hold time and lock duration.
 
-## 11. Đánh dấu FAILED và xử lý lỗi
+## 11. Marking FAILED and Handling Errors
 
-Nếu producer timeout, exit code khác 0, output vượt giới hạn hoặc FileChannel copy thất bại trước khi publish, cập nhật trạng thái FAILED:
+If the producer times out, returns a non-zero exit code, exceeds output limits, or `FileChannel` copy fails before publishing, update the status to `FAILED`:
 
     static void markFailed(
             DataSource dataSource,
@@ -546,13 +546,13 @@ Nếu producer timeout, exit code khác 0, output vượt giới hạn hoặc Fi
         }
     }
 
-Lưu mã lỗi ngắn như `PROCESS_TIMEOUT`, `PROCESS_EXIT_NONZERO`, `OUTPUT_LIMIT` hoặc `FILE_COPY_FAILED`. Tránh ghi toàn bộ command line, environment, password, token hay stderr vào bảng trạng thái. Log file có thể được bảo vệ riêng và có retention policy.
+Store short error codes such as `PROCESS_TIMEOUT`, `PROCESS_EXIT_NONZERO`, `OUTPUT_LIMIT`, or `FILE_COPY_FAILED`. Avoid writing full command lines, environments, passwords, tokens, or stderr into the status table. Log files can be protected separately under a retention policy.
 
-Nếu cập nhật FAILED cũng thất bại do database không khả dụng, row vẫn có thể ở PROCESSING. Đây là lý do reconciliation cần xử lý các row stale; không giả định catch block luôn có thể ghi trạng thái lỗi.
+If updating to `FAILED` also fails because the database is unavailable, the row may remain in `PROCESSING`. This is why reconciliation must handle stale rows; never assume a catch block can always persist an error status.
 
-## 12. Tích hợp orchestration
+## 12. Integrating Orchestration
 
-Luồng điều phối ở mức ứng dụng có thể viết như sau. Các hàm `insertProcessing`, `waitForProducer`, `copyAndHash`, `markReady` và `markFailed` là các hàm đã trình bày ở trên:
+Application-level orchestration can be written as follows. `insertProcessing`, `waitForProducer`, `copyAndHash`, `markReady`, and `markFailed` are the helpers presented above:
 
     static ArtifactResult runExport(
             DataSource dataSource,
@@ -590,8 +590,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
 
         String relativePath = jobId + "/artifact.bin";
 
-    // Caller phải tra cứu jobId trước khi gọi để xử lý retry/duplicate.
-    // Hàm này chỉ minh họa đường chạy cho một job mới.
+    // Caller must look up jobId beforehand to handle retries/duplicates.
+    // This method only illustrates the execution path for a new job.
 
         try {
             insertProcessing(dataSource, jobId, relativePath);
@@ -616,7 +616,7 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
 
             int exitCode;
             try (process) {
-                // Producer không nhận dữ liệu từ stdin trong kịch bản này.
+                // The producer receives no stdin data in this scenario.
                 process.getOutputStream().close();
 
                 exitCode = waitForProducer(
@@ -648,8 +648,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
             );
             published = true;
 
-            // Nếu commit không xác định, giữ row PROCESSING để recovery
-            // kiểm tra file và trạng thái database sau đó.
+            // If commit outcome is uncertain, leave the row PROCESSING so
+            // recovery can verify the file and database state later.
             markReady(dataSource, jobId, metadata, exitCode);
 
             try {
@@ -668,8 +668,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
             );
 
         } catch (InterruptedException interrupted) {
-            // InterruptedException đã clear interrupt status. Ghi FAILED
-            // best-effort, sau đó khôi phục trạng thái interrupt.
+            // InterruptedException cleared the interrupt status. Record FAILED
+            // best-effort, then restore the interrupt flag.
             Thread.interrupted();
 
             try {
@@ -685,8 +685,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
             throw interrupted;
 
         } catch (ClosedByInterruptException interruptedIo) {
-            // FileChannel là interruptible; channel có thể đã đóng. Clear cờ
-            // tạm để ghi FAILED và dọn part, rồi khôi phục interrupt status.
+            // FileChannel is interruptible; the channel may now be closed. Clear flag
+            // temporarily to record FAILED and clean up part, then restore interrupt status.
             Thread.interrupted();
 
             try {
@@ -703,8 +703,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
             throw interruptedIo;
 
         } catch (Exception failure) {
-            // Bảo vệ trường hợp filesystem đã hoàn tất rename nhưng lời gọi
-            // trả lỗi không xác định; giữ job để reconciliation kiểm tra.
+            // Guard against the case where the filesystem completed the rename
+            // but the call reported an uncertain error; keep job for reconciliation.
             if (!published) {
                 try {
                     published = Files.exists(finalFile);
@@ -731,8 +731,8 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
                 }
             }
 
-            // Nếu file đã publish nhưng markReady thất bại, giữ trạng thái
-            // PROCESSING để reconciliation xác minh, không đánh dấu FAILED.
+            // If file was published but markReady failed, keep PROCESSING
+            // status for reconciliation rather than marking FAILED.
             throw failure;
         }
     }
@@ -744,50 +744,50 @@ Luồng điều phối ở mức ứng dụng có thể viết như sau. Các h�
             String sha256
     ) {}
 
-Đây là skeleton tích hợp để thể hiện thứ tự và ranh giới lỗi; cần bổ sung constructor/configuration của DataSource, schema theo database, logging, metric và policy retry của hệ thống thực tế. Nếu lỗi xảy ra sau atomic move nhưng trước khi commit READY, file cuối cùng vẫn tồn tại và row có thể còn PROCESSING. Không xóa file đó trong catch block vì có thể database đã commit thành công nhưng client mất kết nối trước khi nhận xác nhận.
+This is an integration skeleton illustrating ordering and failure boundaries; add constructors/DataSource configuration, database-specific schema, logging, metrics, and retry policies for a real system. If an error occurs after the atomic move but before `READY` commits, the final file still exists and the row may remain `PROCESSING`. Do not delete that file inside the catch block, because the database commit might actually have succeeded while the client lost its connection before receiving confirmation.
 
-### Lưu ý về interruption trong process wait
+### Note on Interruption During Process Wait
 
-Nếu `waitForProducer` bị interrupt, hàm cần dừng process trước khi ném `InterruptedException`. Trong triển khai thực tế, bọc phần chờ bằng catch để gọi `terminateUninterruptibly(process)` như phần trước. Không để `Process.close()` là cơ chế duy nhất dừng process nếu orchestration cần ghi FAILED trước khi thoát.
+If `waitForProducer` is interrupted, it must stop the process before throwing `InterruptedException`. In real deployments, wrap waiting in a catch block calling `terminateUninterruptibly(process)` as shown earlier. Do not rely on `Process.close()` as the sole mechanism stopping the process if orchestration needs to record `FAILED` before exiting.
 
-## 13. Vì sao file và database không cùng transaction?
+## 13. Why Aren't Files and the Database in the Same Transaction?
 
-Filesystem và JDBC database là hai resource manager độc lập. Một lần `Files.move(..., ATOMIC_MOVE)` không tham gia transaction JDBC. Nếu cập nhật database và đổi tên file theo hai thứ tự khác nhau, luôn có một khoảng thời gian có thể xảy ra lỗi:
+The filesystem and the JDBC database are two independent resource managers. A `Files.move(..., ATOMIC_MOVE)` call does not participate in a JDBC transaction. Regardless of the order in which you update the database and rename the file, there is always a window where a failure can happen:
 
-| Thời điểm lỗi | File | Database | Cách phục hồi |
+| Failure point | File | Database | Recovery action |
 |---|---|---|---|
-| Trước khi process kết thúc | Chỉ có stdout staging | PROCESSING | Dừng process, đánh FAILED hoặc retry theo idempotency |
-| Sau process, trước copy | stdout.raw hoàn chỉnh | PROCESSING | Xác minh exit code rồi tiếp tục copy hoặc chạy lại theo policy |
-| Trong lúc copy | artifact.part chưa hoàn chỉnh | PROCESSING | Xóa part dở, copy lại từ raw |
-| Sau force, trước move | artifact.part hoàn chỉnh | PROCESSING | Kiểm tra checksum rồi publish hoặc copy lại |
-| Sau atomic move, trước DB commit | artifact.bin tồn tại | PROCESSING | Reconciliation kiểm tra file, tính lại hash rồi cập nhật READY |
-| Sau DB commit, trước khi client nhận response | artifact.bin tồn tại | READY | Client truy vấn lại theo job ID, không tạo job mới |
-| File bị mất/hỏng sau READY | Thiếu hoặc checksum không khớp | READY | Đánh dấu CORRUPT/REPAIR, không trả file như hợp lệ |
+| Before process finishes | Only staging stdout | PROCESSING | Stop process, mark FAILED or retry per idempotency |
+| After process, before copy | Complete stdout.raw | PROCESSING | Verify exit code, then proceed to copy or re-run per policy |
+| During copy | Incomplete artifact.part | PROCESSING | Delete partial part file, re-copy from raw |
+| After force, before move | Complete artifact.part | PROCESSING | Verify checksum, then publish or re-copy |
+| After atomic move, before DB commit | artifact.bin exists | PROCESSING | Reconciliation inspects file, recomputes hash, updates to READY |
+| After DB commit, before client receives response | artifact.bin exists | READY | Client queries by job ID instead of creating a new job |
+| File lost/corrupted after READY | Missing or checksum mismatch | READY | Mark CORRUPT/REPAIR; do not serve file as valid |
 
-Không tuyên bố pipeline có tính atomic end-to-end. Thiết kế ở đây là một workflow có trạng thái bền vững và khả năng phục hồi. Nếu cần giao dịch phân tán giữa database và object storage, cần một giao thức/transaction coordinator hoặc kiến trúc lưu trữ phù hợp; JDBC commit đơn lẻ không giải quyết được.
+Do not claim end-to-end atomicity for the pipeline. This design is a durable stateful workflow with recovery capabilities. If distributed transactions between a database and storage are required, you need an appropriate transaction coordinator/protocol or storage architecture; a standalone JDBC commit cannot achieve that.
 
-## 14. Reconciliation và idempotency
+## 14. Reconciliation and Idempotency
 
-Một worker định kỳ quét các job ở trạng thái PROCESSING quá thời hạn. Trước khi thay đổi trạng thái, phải xác minh không còn worker/process đang sở hữu job đó. Có thể dùng lease/heartbeat trong database để tránh hai worker phục hồi cùng một job.
+A periodic worker scans for jobs stuck in `PROCESSING` past their expiration window. Before changing state, verify that no worker or process still owns the job. Use a lease/heartbeat in the database to prevent two workers from recovering the same job.
 
-Trong production, nên mở rộng schema với `owner_id`, `lease_until`, `process_pid` và thời điểm process bắt đầu. Lease giúp worker khác biết khi nào có thể nhận phục hồi; PID chỉ là dữ liệu chẩn đoán vì hệ điều hành có thể tái sử dụng PID. Nếu cần xác định một process còn sống sau khi JVM owner crash, đối chiếu thêm thời điểm bắt đầu và thông tin executable từ `ProcessHandle.Info`, hoặc dùng supervisor/container/job object của hệ điều hành. Không kết luận ownership chỉ từ PID.
+In production, extend the schema with `owner_id`, `lease_until`, `process_pid`, and process start time. A lease tells other workers when they may take over recovery; PID alone is only diagnostic data because operating systems reuse PIDs. To determine whether a process is still alive after an owner JVM crashes, cross-check start time and executable details from `ProcessHandle.Info`, or rely on an OS supervisor, container, or job object. Never infer ownership from PID alone.
 
-Quy tắc phục hồi gợi ý:
+Suggested recovery rules:
 
-1. **PROCESSING, không có final file, process đã chết:** kiểm tra stdout.raw và exit metadata; tiếp tục copy nếu dữ liệu đáng tin cậy, hoặc chạy lại producer nếu command idempotent.
-2. **PROCESSING, có artifact.bin:** tính lại kích thước và SHA-256; nếu khớp chính sách, chuyển READY bằng transaction; nếu không, cách ly file và đánh dấu cần sửa.
-3. **READY, file tồn tại:** kiểm tra kích thước/checksum theo chính sách audit.
-4. **READY, file thiếu hoặc checksum sai:** không trả file; chuyển trạng thái CORRUPT/REPAIR bằng workflow có kiểm soát.
-5. **File tồn tại nhưng không có row:** xem là orphan; cách ly hoặc xóa sau thời gian grace period và xác minh không có job đang commit.
-6. **FAILED có file .part:** xóa file tạm theo retention policy; giữ log lỗi trong khoảng thời gian phục vụ điều tra.
+1. **PROCESSING, no final file, process dead:** inspect `stdout.raw` and exit metadata; resume copying if data is trustworthy, or re-run the producer if the command is idempotent.
+2. **PROCESSING, `artifact.bin` present:** recompute size and SHA-256; if policy passes, transition to `READY` in a transaction; otherwise quarantine the file and flag for repair.
+3. **READY, file present:** verify size/checksum per audit policy.
+4. **READY, file missing or checksum mismatch:** do not serve the file; transition to `CORRUPT`/`REPAIR` through a controlled workflow.
+5. **File present without a row:** treat as an orphan; quarantine or delete after a grace period and verification that no job is mid-commit.
+6. **FAILED with `.part` file:** remove temporary files per retention policy; retain error logs for the investigation window.
 
-Idempotency cần được xác định theo nghiệp vụ. Nếu producer chỉ xuất dữ liệu từ nguồn đọc, có thể chạy lại với cùng snapshot/version. Nếu producer gửi lệnh thanh toán, gửi email hoặc cập nhật hệ thống khác, chạy lại có thể tạo side effect trùng. Dùng idempotency key xuyên suốt, hoặc tách phần tạo artifact khỏi side effect không idempotent.
+Idempotency must be defined by business semantics. If the producer merely exports data from a read-only source, it can be re-run against the same snapshot/version. If the producer submits a payment, sends an email, or mutates another system, re-running can trigger duplicate side effects. Carry an idempotency key end-to-end, or separate artifact generation from non-idempotent side effects.
 
-Không dùng timestamp file hoặc sự tồn tại của file đơn lẻ làm bằng chứng job đã hoàn thành. Database state, checksum và lease/ownership phải cùng tham gia quyết định.
+Never use file timestamps or file existence alone as proof that a job completed. Database state, checksums, and lease/ownership must all participate in the decision.
 
-## 15. Quản lý vòng đời JDBC và thứ tự đóng resource
+## 15. JDBC Lifecycle Management and Resource Closing Order
 
-Các tài nguyên JDBC như Connection, PreparedStatement và ResultSet đều nên được đóng bằng try-with-resources. Đóng theo thứ tự ngược với lúc mở: ResultSet, Statement rồi Connection.
+JDBC resources such as `Connection`, `PreparedStatement`, and `ResultSet` should all be closed with try-with-resources. Close in reverse order of opening: `ResultSet`, `Statement`, and then `Connection`.
 
     try (Connection connection = dataSource.getConnection();
          PreparedStatement statement =
@@ -802,144 +802,144 @@ Các tài nguyên JDBC như Connection, PreparedStatement và ResultSet đều n
         }
     }
 
-Với transaction ghi dữ liệu:
+For write transactions:
 
-- Tắt auto-commit trước khi thực hiện nhóm câu lệnh.
-- Commit chỉ khi mọi thao tác của transaction thành công.
-- Rollback khi lỗi.
-- Đóng statement/result set trước connection.
-- Không để transaction mở trong lúc process chạy hoặc file lớn đang được copy.
-- Không giả định connection pool tự rollback transaction trong mọi trường hợp nếu ứng dụng không làm đúng hợp đồng.
+- Disable auto-commit before executing the group of statements.
+- Commit only when every operation in the transaction succeeds.
+- Roll back on failure.
+- Close statements/result sets before the connection.
+- Never leave a transaction open while a process runs or a large file is copied.
+- Do not assume a connection pool automatically rolls back transactions in every situation if the application violates the contract.
 
-JDBC 4.5 MR5 trong JDK 26 bổ sung `AutoCloseable` cho `Array`, `Blob`, `Clob`, `NClob` và `SQLXML`. Nếu pipeline lưu LOB, đóng chúng bằng try-with-resources và kiểm tra driver có dùng locator gắn với transaction/connection hay không. Driver và database phải hỗ trợ kiểu dữ liệu cụ thể.
+JDBC 4.5 MR5 in JDK 26 adds `AutoCloseable` to `Array`, `Blob`, `Clob`, `NClob`, and `SQLXML`. If the pipeline stores LOBs, close them using try-with-resources and check whether the driver ties locators to the transaction/connection. Both driver and database must support the specific data types.
 
-## 16. Giới hạn tài nguyên và bảo mật
+## 16. Resource Limits and Security
 
-Một pipeline xuất file có thể làm cạn disk, connection pool, process slots hoặc log storage. Cần giới hạn từng loại:
+An export pipeline can exhaust disk space, connection pools, process slots, or log storage. Constrain each resource type:
 
-| Tài nguyên | Biện pháp |
+| Resource | Safeguard |
 |---|---|
-| Process | Timeout, giới hạn số process đồng thời và dừng khi vượt hạn mức |
-| stdout artifact | Giới hạn byte, quota filesystem và retention |
-| stderr log | Giới hạn byte, quyền file và chính sách xóa |
-| FileChannel | Đóng tường minh, tránh giữ channel/lock qua transaction |
-| Database | Pool size, acquisition timeout, query timeout và transaction ngắn |
-| Disk | Kiểm tra dung lượng trống, dọn staging/orphan theo tuổi và trạng thái |
-| Retry | Số lần retry hữu hạn, backoff và idempotency key |
-| Command | Executable allowlist, arguments riêng, environment tối thiểu |
-| Path | Root cố định, UUID job, normalize và kiểm tra startsWith(root) |
+| Process | Timeout, concurrent process cap, and termination when limits are exceeded |
+| stdout artifact | Byte cap, filesystem quota, and retention |
+| stderr log | Byte cap, file permissions, and deletion policy |
+| FileChannel | Explicit closing; avoid holding channels/locks across transactions |
+| Database | Pool size, acquisition timeout, query timeout, and short transactions |
+| Disk | Free-space checks; clean up staging/orphans by age and state |
+| Retry | Bounded retry count, backoff, and idempotency key |
+| Command | Executable allowlist, separate arguments, minimal environment |
+| Path | Fixed root, job UUID, normalization, and `startsWith(root)` check |
 
-Không ghi password, access token, private key hoặc toàn bộ environment vào log. Không lấy command từ một chuỗi do người dùng cung cấp rồi chuyển vào shell. Nếu process cần credential, truyền qua secret manager hoặc cơ chế credential an toàn của môi trường; tránh đưa bí mật lên command line vì có thể bị quan sát qua process inspection.
+Never log passwords, access tokens, private keys, or full environments. Never build commands from a user-supplied string passed to a shell. If the process requires credentials, pass them via a secret manager or secure environment credential mechanism; avoid putting secrets on the command line where process inspection can observe them.
 
-Đặt quyền thư mục job để chỉ service account cần thiết có thể đọc. Khi phục vụ artifact, kiểm tra quyền người dùng trên database/application; UUID khó đoán không phải cơ chế phân quyền.
+Set job directory permissions so only the required service account can read them. When serving artifacts, enforce user authorization at the database/application layer; an unguessable UUID is not an access control mechanism.
 
-## 17. Kiểm thử tích hợp và lỗi có chủ đích
+## 17. Integration Testing and Fault Injection
 
-Chạy các test trong database staging và filesystem riêng:
+Run tests against a staging database and isolated filesystem:
 
-| Test | Cách tạo tình huống | Kết quả mong đợi |
+| Test | How to trigger | Expected result |
 |---|---|---|
-| Thành công | Producer exit 0 và ghi file hợp lệ | File artifact có checksum; DB READY |
-| Exit code khác 0 | Producer trả mã lỗi | DB FAILED; không có artifact READY |
-| Timeout | Producer chạy lâu hơn deadline | Process bị dừng; DB FAILED |
-| stdout quá lớn | Producer ghi vượt max bytes | Process dừng; job FAILED; không publish |
-| stderr quá lớn | Producer spam log | Process dừng; log không chiếm disk vô hạn |
-| Copy lỗi | Hết disk hoặc permission bị từ chối | Không có READY; part được cleanup/reconcile |
-| Atomic move không hỗ trợ | Dùng filesystem không hỗ trợ ATOMIC_MOVE | Không fallback âm thầm; job giữ trạng thái có thể phục hồi |
-| DB insert lỗi | Tắt database trước khi tạo PROCESSING | Không chạy producer |
-| DB commit READY lỗi | Ngắt DB sau khi file đã publish | File giữ lại; row PROCESSING được reconciliation |
-| Process interruption | Interrupt worker khi đang chờ | Process được dừng, trạng thái được ghi best-effort |
-| Duplicate job ID | Gửi cùng idempotency key hai lần | Không chạy producer trùng; đọc trạng thái job hiện có |
-| Corrupt artifact | Thay đổi một byte sau publish | Checksum không khớp; không phục vụ file như hợp lệ |
-| Crash recovery | Dừng JVM tại từng ranh giới trạng thái | Recovery phân loại staging, final file và database row đúng |
+| Success | Producer exits 0 and writes valid file | Artifact file has checksum; DB `READY` |
+| Non-zero exit code | Producer returns error code | DB `FAILED`; no `READY` artifact |
+| Timeout | Producer runs past deadline | Process terminated; DB `FAILED` |
+| Oversized stdout | Producer writes beyond max bytes | Process stopped; job `FAILED`; not published |
+| Oversized stderr | Producer spams logs | Process stopped; logs do not fill disk unboundedly |
+| Copy failure | Disk full or permission denied | Not `READY`; part file cleaned up/reconciled |
+| Unsupported atomic move | Use filesystem lacking `ATOMIC_MOVE` | No silent fallback; job stays recoverable |
+| DB insert failure | Stop database before creating `PROCESSING` | Producer is not launched |
+| DB commit `READY` failure | Drop DB after file is published | File retained; `PROCESSING` row picked up by reconciliation |
+| Process interruption | Interrupt worker while waiting | Process stopped, status recorded best-effort |
+| Duplicate job ID | Submit same idempotency key twice | Producer not run twice; existing job status returned |
+| Corrupt artifact | Flip one byte after publish | Checksum mismatch; file not served as valid |
+| Crash recovery | Kill JVM at each state boundary | Recovery classifies staging, final file, and DB row properly |
 
-Không chỉ test happy path. Các lỗi sau atomic move và trong lúc commit là nơi dễ tạo file mồ côi hoặc row sai trạng thái nhất.
+Do not test only the happy path. Failures after the atomic move and during commit are where orphaned files or inconsistent status rows most readily appear.
 
-## 18. Quan sát và vận hành
+## 18. Observability and Operations
 
-Ghi log theo job ID để nối sự kiện giữa process, file và database. Các trường có ích:
+Log with job ID to correlate events across processes, files, and the database. Useful fields:
 
-- Job ID và state transition.
-- Process PID, executable name đã allowlist và exit code.
-- Thời gian chạy, timeout, số byte stdout/stderr.
-- Artifact relative path, byte count và SHA-256.
-- Thời gian copy, force, atomic move và JDBC commit.
-- SQLState/vendor code nếu JDBC lỗi.
-- Số lần retry và kết quả reconciliation.
+- Job ID and state transitions.
+- Process PID, allowlisted executable name, and exit code.
+- Execution duration, timeout, and stdout/stderr byte counts.
+- Artifact relative path, byte count, and SHA-256.
+- Timings for copy, force, atomic move, and JDBC commit.
+- SQLState/vendor code on JDBC failures.
+- Retry counts and reconciliation outcomes.
 
-Không log dữ liệu nhạy cảm của artifact hoặc nội dung stdout chỉ để tiện debug. Dùng metric tổng hợp để theo dõi:
+Do not log sensitive artifact data or stdout contents merely for debugging convenience. Track aggregate metrics:
 
-- Số job PROCESSING/READY/FAILED và số PROCESSING quá hạn.
-- Process chạy đồng thời, timeout và exit code khác 0.
-- Tổng byte staging/final, dung lượng disk và số orphan.
-- JDBC connection wait, transaction duration, rollback và commit failure.
-- Checksum mismatch và số lần recovery thành công/thất bại.
+- Counts of `PROCESSING`/`READY`/`FAILED` jobs and overdue `PROCESSING` jobs.
+- Concurrent processes, timeouts, and non-zero exit codes.
+- Total staging/final bytes, free disk space, and orphan counts.
+- JDBC connection wait time, transaction duration, rollbacks, and commit failures.
+- Checksum mismatches and reconciliation success/failure counts.
 
-Nếu job PROCESSING tăng liên tục, có thể producer bị treo, process cleanup thất bại, database commit không hoàn tất hoặc worker reconciliation không chạy. Đừng chỉ tăng timeout trước khi xác định nguyên nhân.
+If `PROCESSING` jobs keep climbing, the producer may be hanging, process cleanup may be failing, database commits may not be completing, or the reconciliation worker may not be running. Do not simply raise timeouts before identifying the root cause.
 
-## 19. Quy trình thực hành
+## 19. Practice Workflow
 
-1. Tạo bảng `artifact_job` trong database staging.
-2. Tạo artifact root có quyền truy cập giới hạn.
-3. Chọn một producer test có output xác định và exit code có thể điều khiển.
-4. Tạo UUID job và commit row PROCESSING bằng JDBC.
-5. Khởi chạy producer với ProcessBuilder và redirect stdout/stderr vào thư mục job.
-6. Áp dụng timeout, giới hạn output và xử lý exit code.
-7. Đọc stdout.raw bằng FileChannel, tính SHA-256 và ghi artifact.part.
-8. Gọi `force(true)`, đóng channel rồi atomic move thành artifact.bin.
-9. Mở transaction JDBC ngắn, cập nhật READY và commit.
-10. Kiểm tra file, kích thước, checksum và row database.
-11. Thử exit code lỗi, timeout, output quá lớn, disk error và DB commit failure.
-12. Viết reconciliation cho job PROCESSING quá hạn và file orphan.
-13. Kiểm tra shutdown khi còn process chạy và khi JDBC transaction đang mở.
-14. Chạy lại trên đúng JDK/vendor, filesystem và JDBC driver của môi trường triển khai.
+1. Create the `artifact_job` table in a staging database.
+2. Create an artifact root with restricted access permissions.
+3. Choose a test producer with deterministic output and controllable exit codes.
+4. Generate a job UUID and commit the `PROCESSING` row via JDBC.
+5. Launch the producer with `ProcessBuilder` and redirect stdout/stderr into the job directory.
+6. Enforce timeout, output limits, and exit code checking.
+7. Read `stdout.raw` with `FileChannel`, compute SHA-256, and write `artifact.part`.
+8. Call `force(true)`, close the channel, and atomically move to `artifact.bin`.
+9. Open a short JDBC transaction, update to `READY`, and commit.
+10. Verify the file, size, checksum, and database row.
+11. Test error exit codes, timeouts, oversized output, disk errors, and DB commit failures.
+12. Implement reconciliation for overdue `PROCESSING` jobs and orphan files.
+13. Test shutdown while a process is running and while a JDBC transaction is open.
+14. Re-run on the exact JDK/vendor, filesystem, and JDBC driver of the deployment environment.
 
-## 20. Checklist trước khi đưa vào production
+## 20. Pre-Production Checklist
 
-- [ ] Command được tạo từ executable/argument allowlist, không nối chuỗi shell từ input.
-- [ ] Process có timeout, output cap và chính sách dừng rõ ràng.
-- [ ] stdout/stderr được redirect hoặc tiêu thụ đồng thời để tránh pipe deadlock.
-- [ ] Process được chờ kết thúc và exit code được kiểm tra trước khi chấp nhận output.
-- [ ] Dùng Process.close() trên JDK 26 sau khi đã đọc dữ liệu cần thiết.
-- [ ] File staging/final nằm dưới root do ứng dụng quản lý.
-- [ ] FileChannel xử lý partial read/write và đóng tường minh.
-- [ ] SHA-256 tính trên byte thực tế đã ghi.
-- [ ] force(true) được dùng đúng phạm vi; hiểu giới hạn local/network filesystem.
-- [ ] Atomic move được kiểm tra trên filesystem đích; không fallback âm thầm nếu yêu cầu atomic.
-- [ ] JDBC transaction commit/rollback tường minh; không giữ connection trong lúc process/file I/O chạy lâu.
-- [ ] READY chỉ được commit sau khi artifact đã publish.
-- [ ] Lỗi sau publish trước commit được xử lý bằng reconciliation, không xóa file mù quáng.
-- [ ] Job ID có unique constraint và retry có idempotency policy.
-- [ ] Có cleanup cho .part, stdout.raw, stderr.log và orphan theo retention.
-- [ ] Có test interruption, timeout, duplicate request, DB outage và crash recovery.
+- [ ] Commands are constructed from an allowlist of executables/arguments, never concatenated into shell strings from input.
+- [ ] Processes have timeouts, output caps, and clear termination policies.
+- [ ] stdout/stderr are redirected or consumed concurrently to prevent pipe deadlocks.
+- [ ] Process exit is awaited and exit code checked before accepting output.
+- [ ] `Process.close()` is used on JDK 26 after required data has been read.
+- [ ] Staging/final files stay under an application-managed root.
+- [ ] `FileChannel` handles partial reads/writes and is closed explicitly.
+- [ ] SHA-256 is computed over the actual bytes written.
+- [ ] `force(true)` is used appropriately; local vs. network filesystem limitations are understood.
+- [ ] Atomic move is verified on the target filesystem; no silent fallback if atomicity is required.
+- [ ] JDBC transactions commit/roll back explicitly; connections are not held during long-running process/file I/O.
+- [ ] `READY` is committed only after the artifact has been published.
+- [ ] Failures after publish and before commit are handled via reconciliation rather than blindly deleting files.
+- [ ] Job IDs have a unique constraint and retries follow an idempotency policy.
+- [ ] Cleanup policies exist for `.part`, `stdout.raw`, `stderr.log`, and orphans.
+- [ ] Tests cover interruption, timeouts, duplicate requests, DB outages, and crash recovery.
 
-## 21. Trạng thái API và khả năng tương thích JDK
+## 21. API Status and JDK Compatibility
 
-| API/tính năng | Trạng thái | Ghi chú |
+| API/feature | Status | Notes |
 |---|---|---|
-| ProcessBuilder / Process.waitFor / destroy | Stable | Dùng để tạo, chờ và dừng process |
-| Process.close() | Stable, Since 26 | Đóng stream và chờ process kết thúc |
-| FileChannel / force / transferTo | Stable | Có từ các JDK trước; semantics phụ thuộc filesystem/storage |
-| JDBC Connection / transaction / PreparedStatement | Stable | Transaction và driver semantics cần kiểm thử |
-| JDBC 4.5 MR5 | API chuẩn trong JDK 26 | Tính năng tùy chọn vẫn phụ thuộc driver/database |
-| try-with-resources / AutoCloseable | Stable | Đóng tài nguyên theo thứ tự ngược |
-| Virtual threads | Stable từ JDK 21 | Có thể dùng cho I/O orchestration; vẫn giới hạn process/DB/disk riêng |
+| ProcessBuilder / Process.waitFor / destroy | Stable | Used to create, wait for, and terminate processes |
+| Process.close() | Stable, Since 26 | Closes streams and waits for process exit |
+| FileChannel / force / transferTo | Stable | Available from earlier JDKs; semantics depend on filesystem/storage |
+| JDBC Connection / transaction / PreparedStatement | Stable | Transaction and driver semantics require testing |
+| JDBC 4.5 MR5 | Standard API in JDK 26 | Optional features still depend on driver/database |
+| try-with-resources / AutoCloseable | Stable | Closes resources in reverse order |
+| Virtual threads | Stable since JDK 21 | Usable for I/O orchestration; still bound process/DB/disk separately |
 
-Không cần preview flag cho các ví dụ của bài này. Nếu nâng lên JDK 27, kiểm tra lại JDBC driver, provider và runtime support theo ma trận chính thức của nhà cung cấp; không dùng API nội bộ hoặc phụ thuộc preview để quản lý tài nguyên.
+No preview flags are needed for this lesson's examples. When upgrading to JDK 27, re-verify JDBC drivers, providers, and runtime support against the vendor's official compatibility matrix; do not use internal APIs or preview dependencies for resource management.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — Process](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): `Process.close()`, stream, waitFor, exitValue và dừng process; close được bổ sung từ JDK 26.
-- [Java SE 26 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): command, working directory, environment và redirect stdout/stderr.
-- [Java SE 26 API — ProcessHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, children, descendants và quan sát process tree.
-- [Java SE 26 API — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): positional I/O, transfer, force, file lock và semantics của channel.
-- [Java SE 26 API — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): tạo thư mục, move, atomic move và file operations.
-- [Java SE 26 API — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): auto-commit, commit, rollback và close.
-- [Java SE 26 API — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding và thực thi câu lệnh có tham số.
-- [Java SE 26 API — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): lấy connection từ nguồn dữ liệu.
-- [Java SE 26 API — java.sql package](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.5 MR5 và các cập nhật chuẩn trong JDK 26.
-- [Java SE 26 API — AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng close và try-with-resources.
-- [Oracle — JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): Process AutoCloseable và các cập nhật JDBC 4.5.
-- [Java SE 26 API — MessageDigest](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html): tính digest SHA-256 để kiểm tra tính toàn vẹn.
+- [Java SE 26 API — Process](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): `Process.close()`, streams, `waitFor`, `exitValue`, and process termination; `close` added in JDK 26.
+- [Java SE 26 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): command, working directory, environment, and stdout/stderr redirection.
+- [Java SE 26 API — ProcessHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, children, descendants, and process tree inspection.
+- [Java SE 26 API — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): positional I/O, transfers, `force`, file locks, and channel semantics.
+- [Java SE 26 API — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): directory creation, move, atomic move, and file operations.
+- [Java SE 26 API — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): auto-commit, commit, rollback, and close.
+- [Java SE 26 API — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding and parameterized statement execution.
+- [Java SE 26 API — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): acquiring connections from a data source.
+- [Java SE 26 API — java.sql package](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.5 MR5 and standard updates in JDK 26.
+- [Java SE 26 API — AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): `close` contract and try-with-resources.
+- [Oracle — JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): `Process` `AutoCloseable` and JDBC 4.5 updates.
+- [Java SE 26 API — MessageDigest](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html): computing SHA-256 digests for integrity verification.
 
-Bài thực hành này dùng Process để kiểm soát chương trình ngoài, FileChannel để tạo artifact có checksum và force, và JDBC để lưu trạng thái có transaction. Thiết kế không giả định filesystem và database commit cùng lúc; trạng thái PROCESSING cùng reconciliation giúp phục hồi sau timeout, lỗi I/O hoặc crash giữa các bước.
+This lab uses `Process` to control external programs, `FileChannel` to produce checksummed and forced artifacts, and JDBC to persist transactional state. The design does not assume the filesystem and database commit simultaneously; the `PROCESSING` state paired with reconciliation recovers from timeouts, I/O failures, or mid-step crashes.

@@ -1,14 +1,14 @@
-# SampledObjectAlloc và khả năng hỗ trợ của JVM (Heap profiling, Java 11+)
+# SampledObjectAlloc and JVM Support (Heap Profiling, Java 11+)
 
-**Chủ đề cha: Heap profiling.** Khi ứng dụng Java liên tục tạo object, dung lượng heap sau một lần GC đôi khi vẫn thấp nhưng CPU/GC/độ trễ lại tăng. Để xác định **object được cấp phát ở đâu** mà không ghi lại mọi allocation, JDK 11 đưa vào JVM Tool Interface (**JVMTI**) sự kiện **`SampledObjectAlloc`** thông qua **JEP 331 — Low-Overhead Heap Profiling**. Một native profiler có thể nhận callback khi JVM chọn một object allocation làm mẫu, lấy kích thước, class, thread và theo chính sách có thể truy vấn stack để tìm call site.
+**Parent topic: Heap profiling.** When a Java application continuously creates objects, heap occupancy after a GC may sometimes remain low while CPU, GC activity, and latency increase. To identify **where objects are being allocated** without recording every allocation, JDK 11 introduced the **`SampledObjectAlloc`** event into the JVM Tool Interface (**JVMTI**) via **JEP 331 — Low-Overhead Heap Profiling**. A native profiler can receive callbacks when the JVM selects an object allocation as a sample, obtaining its size, class, thread, and—depending on policy—querying the stack to find the call site.
 
-**Điểm cần nắm chắc:** `SampledObjectAlloc` là **JVMTI event (Java 11+)**, *không* phải event `jdk.ObjectAllocationSample` của **Java Flight Recorder (JFR)**. Event JFR mang tên `jdk.ObjectAllocationSample` chỉ được thêm từ **JDK 16**. Ngoài ra, API chuẩn JVMTI không đồng nghĩa mọi JVM hỗ trợ: agent phải kiểm tra và xin **optional capability** `can_generate_sampled_object_alloc_events` trên runtime thực. Đây là những kiến thức **vẫn còn áp dụng hiện nay**, không cần dựa vào cách làm legacy trước Java 11.
+**Key takeaway:** `SampledObjectAlloc` is a **JVMTI event (Java 11+)**, *not* the `jdk.ObjectAllocationSample` event of **Java Flight Recorder (JFR)**. The JFR event named `jdk.ObjectAllocationSample` was only added in **JDK 16**. Furthermore, a standard JVMTI API does not guarantee every JVM supports it: an agent must check and request the **optional capability** `can_generate_sampled_object_alloc_events` on the actual runtime. This knowledge **remains applicable today**, without needing to rely on legacy pre-Java 11 approaches.
 
-Bài này giải thích sampling, capability negotiation, `SetHeapSamplingInterval`, event notification, giới hạn thống kê, cách xây native agent Java 11 chạy được trên Linux và cách lựa chọn JFR hiện đại khi JVMTI không phù hợp. Các chương trình Java dùng API hiện còn được hỗ trợ; có ghi chú rõ khi yêu cầu JDK 17+.
+This lesson explains sampling, capability negotiation, `SetHeapSamplingInterval`, event notification, statistical limitations, how to build a working Java 11 native agent on Linux, and how to choose modern JFR when JVMTI is unsuitable. The Java programs use APIs still supported today; requirements for JDK 17+ are explicitly noted where applicable.
 
-## 1. Allocation profiling khác với heap dump và memory leak analysis
+## 1. How Allocation Profiling Differs from Heap Dumps and Memory Leak Analysis
 
-Một chương trình có thể cấp phát hàng GB object trong vài phút nhưng vẫn sử dụng rất ít heap tại một thời điểm, vì nhiều object chết nhanh và được GC thu dọn.
+A program can allocate gigabytes of objects in a few minutes while using very little heap at any instant, because many objects die quickly and are reclaimed by GC.
 
 ```java
 for (int i = 0; i < 10_000; i++) {
@@ -17,27 +17,27 @@ for (int i = 0; i < 10_000; i++) {
 }
 ```
 
-Đây là **đoạn minh họa**: `consume(byte[])` cần được khai báo riêng. Nó cho thấy ý tưởng tạo nhiều allocations; compiler/JIT có thể tối ưu khác nhau tùy cách sử dụng dữ liệu thực tế.
+This is an **illustrative snippet**: `consume(byte[])` must be declared separately. It demonstrates the idea of generating many allocations; the compiler/JIT may optimize differently depending on how the data is actually used.
 
-| Câu hỏi | Công cụ phù hợp | Điều không được suy ra |
+| Question | Appropriate Tool | What Must Not Be Inferred |
 | --- | --- | --- |
-| Object được cấp phát ở đâu và với tốc độ nào? | Allocation sampling/profiling, stack attribution | Không tự biết object có sống lâu |
-| Những object nào còn chiếm heap? | Heap histogram/dump, retained-size analysis | Không hiện mọi object đã cấp phát rồi bị GC |
-| Tại sao GC chậm? | GC logs, JFR GC events và heap metrics | Không thể chỉ nhìn callback allocation |
-| Method nào dùng nhiều CPU? | CPU profiler và JFR execution samples | Allocation count không phải CPU time |
-| Có memory leak hay không? | Live set qua thời gian, heap dump/dominator | Một sample cấp phát không chứng minh leak |
+| Where and at what rate are objects allocated? | Allocation sampling/profiling, stack attribution | Does not automatically tell whether objects live long |
+| Which objects still occupy the heap? | Heap histogram/dump, retained-size analysis | Does not show all objects allocated and already GC'd |
+| Why is GC slow? | GC logs, JFR GC events, and heap metrics | Cannot rely solely on allocation callbacks |
+| Which method uses the most CPU? | CPU profiler and JFR execution samples | Allocation count is not CPU time |
+| Is there a memory leak? | Live set over time, heap dump/dominator | An allocation sample does not prove a leak |
 
-**Event của JVMTI phát khi object được cấp phát**, không phải khi object vẫn sống trong heap ở thời điểm hiện tại. Một object được sample có thể đã chết trước khi file profiling được xem. Nếu muốn theo dõi live/dead objects, cần thêm cơ chế weak references, tagging/GC analysis được thiết kế đúng.
+**The JVMTI event fires when an object is allocated**, not when the object is still alive in the heap at the present moment. A sampled object may already be dead before the profiling file is viewed. If you want to track live/dead objects, you need properly designed weak references, tagging, or GC analysis mechanisms.
 
-## 2. SampledObjectAlloc là gì?
+## 2. What Is SampledObjectAlloc?
 
-JVMTI là native interface dành cho agent/profiler/debugger chạy **bên trong** JVM. Java 11 bổ sung:
+JVMTI is a native interface for agents, profilers, and debuggers running **inside** the JVM. Java 11 added:
 
-- `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC` (event number **86**), callback tên `SampledObjectAlloc`.
+- `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC` (event number **86**), callback named `SampledObjectAlloc`.
 - Capability `can_generate_sampled_object_alloc_events`.
-- Hàm `SetHeapSamplingInterval(jint sampling_interval)` để điều chỉnh khoảng trung bình theo **byte đã cấp phát**.
+- Function `SetHeapSamplingInterval(jint sampling_interval)` to adjust the average interval in **allocated bytes**.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Java application: new Object(), new byte[], libraries, JNI, ...
@@ -60,80 +60,80 @@ Java application: new Object(), new byte[], libraries, JNI, ...
                         native profiler aggregate results
 ```
 
-Một agent nhận mẫu có thể biết **class của object**, **kích thước object** và **thread đang cấp phát**. Có thể thu call stack bằng `GetStackTrace` hoặc cơ chế profiler tương ứng, nhưng phải tính overhead và giữ callback ngắn.
+An agent receiving a sample can inspect the **object's class**, **object size**, and **allocating thread**. It can capture call stacks with `GetStackTrace` or a corresponding profiler mechanism, but must account for overhead and keep the callback short.
 
-### Không nhầm với VMObjectAlloc
+### Do Not Confuse It with VMObjectAlloc
 
-JVMTI cũng có event `VMObjectAlloc` từ lâu. Nó mô tả những allocations trực tiếp do VM thực hiện trong một số trường hợp; **không** phải nguồn bao phủ mọi lệnh `new` của bytecode. `SampledObjectAlloc` là cơ chế sampling allocation có phạm vi ứng dụng rộng hơn cho heap profiling.
+JVMTI has long had a `VMObjectAlloc` event. It describes allocations performed directly by the VM in certain cases; it is **not** a source covering every bytecode `new` instruction. `SampledObjectAlloc` is an allocation sampling mechanism with broader application coverage for heap profiling.
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 | --- | --- |
-| `SampledObjectAlloc` | JVMTI sample một Java heap allocation theo thống kê |
-| `VMObjectAlloc` | JVM TI event cho allocations do VM trực tiếp thực hiện theo quy tắc riêng |
-| `ObjectFree` | JVMTI event khi tagged object được giải phóng; phục vụ analysis khác |
-| `jdk.ObjectAllocationSample` | JFR event, được thêm từ JDK 16 |
-| `jdk.ObjectAllocationInNewTLAB` | JFR event đã có ở Java 11, có semantics/overhead khác |
-| `jdk.ObjectAllocationOutsideTLAB` | JFR event đã có ở Java 11, có semantics/overhead khác |
+| `SampledObjectAlloc` | JVMTI statistically samples a Java heap allocation |
+| `VMObjectAlloc` | JVM TI event for allocations performed directly by the VM per specific rules |
+| `ObjectFree` | JVMTI event when a tagged object is freed; serves a different analysis |
+| `jdk.ObjectAllocationSample` | JFR event, added in JDK 16 |
+| `jdk.ObjectAllocationInNewTLAB` | JFR event present in Java 11, with different semantics/overhead |
+| `jdk.ObjectAllocationOutsideTLAB` | JFR event present in Java 11, with different semantics/overhead |
 
-## 3. Sampling diễn ra ra sao?
+## 3. How Does Sampling Work?
 
-Theo đặc tả JVMTI, mỗi thread có bộ đếm lượng byte đã cấp phát từ lần mẫu trước, kết hợp điểm mẫu mang tính **bán ngẫu nhiên**. Điều này giúp tránh thiên lệch khi ứng dụng có một mẫu phân bổ lặp đều.
+Per the JVMTI specification, each thread has a counter for bytes allocated since the last sample, combined with a **semi-random** sampling point. This helps avoid bias when an application has a uniform, repeating allocation pattern.
 
-- Mức mặc định được mô tả là **512 KB** (524.288 byte trung bình một sample).
-- Sau mỗi khoảng trung bình, một allocation được chọn để báo qua callback.
-- **Không** phải timer: interval tính theo **bytes**, không tính theo giây.
-- **Không** phải đếm chính xác một event cho mỗi 512 KB: các khoảng và object được chọn có thể khác nhau.
-- Tracking/sampling theo thread khiến phân bố samples chịu ảnh hưởng số lượng threads và pattern workload.
-- Khi thay đổi interval, JVM có thể cần thêm các allocations để cập nhật trạng thái sampling; không bảo đảm hiệu lực chính xác từ allocation kế tiếp.
+- The documented default is **512 KB** (524,288 bytes on average per sample).
+- After each average interval, an allocation is selected to be reported via callback.
+- It is **not** a timer: the interval is measured in **bytes**, not seconds.
+- It does **not** mean strictly one event per 512 KB: the actual intervals and selected objects can vary.
+- Per-thread tracking/sampling means sample distribution is influenced by thread count and workload patterns.
+- When changing the interval, the JVM may require additional allocations to update sampling state; taking effect on the very next allocation is not guaranteed.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Thread A:
 [16KB][64KB][4KB][100KB][...sample...][8KB]...
-           khoảng bán ngẫu nhiên
+           semi-random interval
 
 Thread B:
 [256B][256B][...][...sample...]...
-           bộ đếm khác
+           separate counter
 
-Trên thời gian dài: số mẫu tỷ lệ với lượng cấp phát,
-nhưng không cho số object/tổng bytes chính xác theo từng lần.
+Over a long period: sample count is proportional to allocation volume,
+but does not give exact object counts or total bytes per interval.
 ```
 
 ### SetHeapSamplingInterval
 
-Chữ ký JVMTI:
+JVMTI signature:
 
 ```c
 jvmtiError SetHeapSamplingInterval(
     jvmtiEnv *env, jint sampling_interval);
 ```
 
-Cách gọi qua C function table:
+Calling through the C function table:
 
 ```c
 jvmtiError err =
     (*ti)->SetHeapSamplingInterval(ti, 512 * 1024);
 ```
 
-**Đoạn trên minh họa**, giả sử `jvmtiEnv *ti` đã được tạo và agent đang sở hữu capability.
+**The snippet above is illustrative**, assuming `jvmtiEnv *ti` has been created and the agent possesses the capability.
 
-| Interval | Ý nghĩa trung bình | Đánh đổi |
+| Interval | Average Meaning | Trade-off |
 | --- | --- | --- |
-| `0` | Cố gắng lấy mẫu **mỗi allocation được hỗ trợ** | Overhead rất cao, chỉ thử có kiểm soát |
-| `1024` bytes | Khoảng 1 KB/mẫu | Nhiều callbacks; có thể nhiễu và nặng |
-| `65536` bytes | Khoảng 64 KB/mẫu | Nhiều chi tiết hơn, nhiều chi phí hơn |
-| `524288` bytes | Khoảng 512 KB/mẫu | Giá trị mặc định được JVMTI mô tả |
-| `4194304` bytes | Khoảng 4 MB/mẫu | Ít samples hơn, giảm overhead |
+| `0` | Attempts to sample **every supported allocation** | Very high overhead; test only under controlled conditions |
+| `1024` bytes | Roughly 1 KB/sample | Many callbacks; can be noisy and heavy |
+| `65536` bytes | Roughly 64 KB/sample | More detail, higher cost |
+| `524288` bytes | Roughly 512 KB/sample | Default value documented by JVMTI |
+| `4194304` bytes | Roughly 4 MB/sample | Fewer samples, reduced overhead |
 
-**Cực kỳ quan trọng:** `SetHeapSamplingInterval(0)` **không phải tắt sampling**. Nếu muốn ngừng event, dùng `SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_SAMPLED_OBJECT_ALLOC, ...)` hoặc cơ chế quản lý profiler đã được thiết kế. Tham số âm trả `JVMTI_ERROR_ILLEGAL_ARGUMENT`; gọi khi thiếu capability có thể trả `JVMTI_ERROR_MUST_POSSESS_CAPABILITY`.
+**Critically important:** `SetHeapSamplingInterval(0)` **does not disable sampling**. To stop events, use `SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_SAMPLED_OBJECT_ALLOC, ...)` or a properly designed profiler management mechanism. A negative argument returns `JVMTI_ERROR_ILLEGAL_ARGUMENT`; calling without the capability may return `JVMTI_ERROR_MUST_POSSESS_CAPABILITY`.
 
-Trong production, chọn khoảng có ý nghĩa thống kê và đo overhead thật. Không bật mọi allocation toàn hệ thống chỉ vì muốn làm bảng đếm “chính xác”.
+In production, choose a statistically meaningful interval and measure real overhead. Do not enable system-wide every-allocation sampling just to build an "exact" counter table.
 
-## 4. Callback nhận những dữ liệu nào?
+## 4. What Data Does the Callback Receive?
 
-Chữ ký trong JVMTI spec:
+Signature in the JVMTI spec:
 
 ```c
 void JNICALL SampledObjectAlloc(
@@ -145,44 +145,44 @@ void JNICALL SampledObjectAlloc(
     jlong size);
 ```
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 | --- | --- | --- |
-| `jvmti_env` | JVMTI environment của agent | Dùng gọi hàm JVMTI đúng giai đoạn |
-| `jni_env` | JNI environment của thread liên quan | Không chia sẻ với thread khác |
-| `thread` | Thread thực hiện allocation | Dùng lấy stack nếu profiler cần |
-| `object` | JNI local reference tới object được sample | Không giữ ngoài callback nếu chưa quản lý reference hợp lệ |
-| `object_klass` | JNI local reference tới class của object | Dùng phân loại object |
-| `size` | Kích thước **object được chọn**, đơn vị byte | Không phải tổng allocated bytes của JVM |
+| `jvmti_env` | Agent's JVMTI environment | Used to call JVMTI functions in valid phases |
+| `jni_env` | Associated thread's JNI environment | Do not share with other threads |
+| `thread` | Thread performing the allocation | Used to capture stack if needed by profiler |
+| `object` | JNI local reference to the sampled object | Do not retain outside callback without valid reference management |
+| `object_klass` | JNI local reference to the object's class | Used to classify the object |
+| `size` | Size of the **selected object**, in bytes | Not the JVM's total allocated bytes |
 
-Callback xảy ra **sau khi** allocation của object được thực hiện. Có thể kết hợp class/size/stack để xác định call site gây áp lực cấp phát. Tuy nhiên:
+The callback occurs **after** the object allocation is performed. Class/size/stack can be combined to identify call sites causing allocation pressure. However:
 
-- Stack bị ảnh hưởng bởi JIT inlining, native frames và metadata debug; không hứa luôn hiện đúng một dòng source.
-- Không log mỗi sample, gọi I/O tốn kém hoặc tạo thêm vô số object từ callback; điều đó làm sai phép đo và tăng overhead.
-- JNI local references không được giữ tùy tiện qua vòng đời callback.
-- Nếu cần giữ dấu vết object sau callback, thiết kế weak-reference/tagging phù hợp. Strong refs của profiler có thể **làm object sống lâu giả tạo**.
-- Không suy GC behavior hoặc memory leak chỉ từ callback lúc cấp phát.
+- Stacks are affected by JIT inlining, native frames, and debug metadata; exact source lines are not always guaranteed.
+- Do not log every sample, perform expensive I/O, or create countless additional objects from the callback; doing so skews measurements and increases overhead.
+- JNI local references must not be retained arbitrarily beyond the callback's lifecycle.
+- If you need to track an object after the callback, design appropriate weak-reference/tagging logic. Profiler strong refs can **artificially keep objects alive**.
+- Do not infer GC behavior or memory leaks from allocation callbacks alone.
 
-## 5. Capability là tùy chọn: không phải mọi JVM đều hỗ trợ
+## 5. The Capability Is Optional: Not Every JVM Supports It
 
-Đặc tả Java 11 đánh dấu `SampledObjectAlloc` và `SetHeapSamplingInterval` là **Optional Functionality**. Vì vậy, một JVM có JVMTI nói chung nhưng không cấp capability này vẫn phù hợp với đặc tả.
+The Java 11 specification marks `SampledObjectAlloc` and `SetHeapSamplingInterval` as **Optional Functionality**. Therefore, a JVM that provides JVMTI in general but does not grant this capability still conforms to the specification.
 
-Một agent cần thực hiện:
+An agent must perform:
 
 ```text
 JavaVM
   |
   +-- GetEnv(...JVMTI_VERSION_1_2)
-  |        +-- fail -> không có JVMTI interface phù hợp
+  |        +-- fail -> no suitable JVMTI interface
   |
   +-- GetPotentialCapabilities
   |        +-- bit can_generate_sampled_object_alloc_events = 0
-  |                     -> UNSUPPORTED/UNAVAILABLE tại phase hiện tại
+  |                     -> UNSUPPORTED/UNAVAILABLE in current phase
   |
   +-- AddCapabilities(requested)
-  |        +-- error -> không được cấp
+  |        +-- error -> not granted
   |
   +-- GetCapabilities
-  |        +-- bit vẫn 0 -> không tiếp tục
+  |        +-- bit still 0 -> do not proceed
   |
   +-- SetHeapSamplingInterval
   |
@@ -196,21 +196,21 @@ JavaVM
   +-- SampledObjectAlloc callbacks
 ```
 
-**Phân biệt ba hàm kiểm tra:**
+**Distinguishing the three check functions:**
 
-1. `GetPotentialCapabilities`: những capability **có thể xin** ở thời điểm/phase hiện tại. Không có bit này có thể do JVM không hỗ trợ hoặc không còn cho xin trong phase đó.
-2. `AddCapabilities`: thực sự **xin quyền**. Phải kiểm tra `jvmtiError`; không thể bỏ qua kết quả.
-3. `GetCapabilities`: kiểm chứng agent **đang sở hữu** bit đó sau khi xin.
+1. `GetPotentialCapabilities`: capabilities **available to request** at the current time/phase. Absence of this bit may mean the JVM does not support it or no longer allows requesting it in that phase.
+2. `AddCapabilities`: actually **requests the permission**. Must check `jvmtiError`; the result cannot be ignored.
+3. `GetCapabilities`: verifies the agent **now possesses** that bit after requesting it.
 
-**`java -version` không phải capability probe.** Nó chỉ cho build/version/vendor; có những runtime HotSpot, OpenJ9, GraalVM, native image hoặc bản tối giản với mức hỗ trợ khác nhau. Không kết luận từ “Java 11+” hay “JFR.start hoạt động” rằng JVMTI SampledObjectAlloc đã khả dụng.
+**`java -version` is not a capability probe.** It only reports build/version/vendor; HotSpot, OpenJ9, GraalVM, native-image, or minimal runtimes have varying levels of support. Do not conclude from "Java 11+" or "JFR.start works" that JVMTI `SampledObjectAlloc` is available.
 
-Ở môi trường production, nhiều agent có thể cạnh tranh capabilities hoặc đặt sampling interval khác nhau; xem chính sách profiler và test trên runtime thực.
+In production environments, multiple agents may compete for capabilities or set different sampling intervals; review profiler policies and test on the actual runtime.
 
-## 6. Ví dụ native agent C: kiểm tra capability rồi ghi nhận samples
+## 6. C Native Agent Example: Checking Capability Then Recording Samples
 
-Đây là một **chương trình JVMTI thật**, không mô phỏng bằng Java object counters. Chạy trên **Linux + JDK 11+ có jvmti.h + GCC hỗ trợ C11**. Trên Windows/macOS phải thay toolchain, include platform và đuôi shared library. Agent được load ở JVM startup, không phải attach vào process đã chạy.
+This is a **real JVMTI program**, not simulated with Java object counters. It runs on **Linux + JDK 11+ with `jvmti.h` + GCC supporting C11**. On Windows/macOS, you must adapt the toolchain, platform includes, and shared library extension. The agent is loaded at JVM startup, not attached to an already-running process.
 
-### Tệp sampled_alloc_agent.c
+### File `sampled_alloc_agent.c`
 
 ```c
 #include <jni.h>
@@ -226,7 +226,7 @@ static void JNICALL on_sample(
         jvmtiEnv *ti, JNIEnv *jni,
         jthread thread, jobject object,
         jclass object_klass, jlong size) {
-    // Không giữ JNI references; callback cần ngắn và thread-safe.
+    // Do not retain JNI references; callback must be short and thread-safe.
     (void)ti; (void)jni; (void)thread;
     (void)object; (void)object_klass;
 
@@ -334,21 +334,21 @@ JNIEXPORT void JNICALL Agent_OnUnload(JavaVM *vm) {
 }
 ```
 
-### Agent này thực hiện những gì?
+### What Does This Agent Do?
 
-- Lấy JVMTI environment, kiểm tra potential capability, cấp quyền và xác minh lại trước khi bật event.
-- Đặt interval 512 KB. Callback cập nhật counters dạng atomic để không tạo data race khi nhiều Java threads cấp phát.
-- Không gọi Java code hoặc giữ references ra ngoài callback, không in log trên từng allocation.
-- In kết quả trong `Agent_OnUnload` khi JVM kết thúc **bình thường**. Nếu JVM crash/kill đột ngột, cleanup có thể không chạy và dữ liệu demo có thể mất.
-- Trả `JNI_ERR` khi unsupported, nghĩa là **demo cố tình từ chối khởi động JVM** để báo lỗi rõ. Production profiler phải có fallback/feature flag và không được làm service mất khả năng khởi động chỉ vì thiếu profiling.
+- Obtains the JVMTI environment, checks the potential capability, grants it, and verifies again before enabling the event.
+- Sets a 512 KB interval. The callback updates atomic counters so there is no data race when multiple Java threads allocate.
+- Does not call Java code, retain references beyond the callback, or print logs on each allocation.
+- Prints results in `Agent_OnUnload` when the JVM exits **normally**. If the JVM crashes or is killed abruptly, cleanup may not run and demo data can be lost.
+- Returns `JNI_ERR` when unsupported, meaning **the demo intentionally refuses to start the JVM** to report the error clearly. A production profiler must have a fallback/feature flag and must not prevent a service from starting simply because profiling is unavailable.
 
-**Chỉ số `sum of sampled object sizes` là tổng kích thước những object thực sự được chọn mẫu**, không phải tổng allocation traffic. Để ước lượng bytes allocated theo stack cần mô hình sampling/trọng số phù hợp. Không tự nhân số callbacks với 512KB rồi tuyên bố có số đo chính xác.
+**The metric `sum of sampled object sizes` is the sum of sizes of objects actually selected as samples**, not total allocation traffic. Estimating bytes allocated per stack requires an appropriate sampling/weighting model. Do not simply multiply callback count by 512 KB and claim an exact measurement.
 
-## 7. Workload Java 11 cho agent
+## 7. Java 11 Workload for the Agent
 
-Tệp Java sau tạo các mảng `byte[]` và giữ lại một số object qua ring buffer. Điều này giúp tạo đủ nhiều actual heap allocations để quan sát sampler thay vì giả định một số lượng allocations từ source luôn được JIT giữ nguyên.
+The following Java file creates `byte[]` arrays and retains some objects via a ring buffer. This ensures enough actual heap allocations occur to observe the sampler instead of assuming a source-level allocation count is always preserved by the JIT.
 
-### Tệp HeapSampleWorkload.java
+### File `HeapSampleWorkload.java`
 
 ```java
 public final class HeapSampleWorkload {
@@ -372,7 +372,7 @@ public final class HeapSampleWorkload {
 }
 ```
 
-Biên dịch trên **Linux + JDK 11+ + GCC** (cần `$JAVA_HOME/include/jni.h` và `jvmti.h`):
+Compile on **Linux + JDK 11+ + GCC** (requires `$JAVA_HOME/include/jni.h` and `jvmti.h`):
 
 ```bash
 javac --release 11 -encoding UTF-8 HeapSampleWorkload.java
@@ -385,66 +385,66 @@ java -Xmx128m -agentpath:"$(pwd)/libsampled_alloc_agent.so" \
   HeapSampleWorkload
 ```
 
-Đảm bảo `JAVA_HOME` trỏ tới JDK thực chứa headers và phiên bản Java tương thích. Dấu `\` là cú pháp nối dòng **Bash**, không copy nguyên vào PowerShell.
+Make sure `JAVA_HOME` points to a real JDK containing headers and a compatible Java version. The `\` character is **Bash** line-continuation syntax; do not copy it verbatim into PowerShell.
 
-Kết quả thành công có dạng:
+Successful output looks like:
 
 ```text
 SampledObjectAlloc enabled: interval=524288 bytes
 allocated blocks: 20000
 block payload bytes: 16384
-sample callbacks: <gia-tri-thay-doi>
-sum of sampled object sizes: <gia-tri-thay-doi> bytes
+sample callbacks: <varying-value>
+sum of sampled object sizes: <varying-value> bytes
 ```
 
-**Hai dòng đầu/các giá trị block cố định trong demo**, nhưng `sample callbacks` và tổng sampled sizes **không có một stdout cố định**. Không test chính xác “N callbacks = số byte đã cấp phát chia cho 524288” vì sampling mang tính ngẫu nhiên và overhead kích thước object khác payload.
+**The first two lines/block values are fixed in the demo**, whereas `sample callbacks` and total sampled sizes **do not have fixed stdout**. Do not test for exact "`N` callbacks = allocated bytes divided by 524288" because sampling is random and object size overhead differs from payload.
 
-Nếu log `UNSUPPORTED`, hoặc `AddCapabilities`/`SetEventNotificationMode` lỗi, agent đã làm đúng nhiệm vụ **báo khả năng hỗ trợ thực tế**. Không gỡ phần kiểm tra capability để ép kết quả thành công.
+If it logs `UNSUPPORTED`, or `AddCapabilities`/`SetEventNotificationMode` errors, the agent has correctly fulfilled its role of **reporting actual runtime support**. Do not remove capability checks to force a successful result.
 
-## 8. Quyền, phase và cách load agent
+## 8. Permissions, Phases, and Agent Loading Methods
 
-`-agentpath:/full/path/libsampled_alloc_agent.so` sử dụng `Agent_OnLoad` **tại JVM startup**. Nó không phải cú pháp điều khiển một JVM đã chạy; muốn attach agent tại runtime cần triển khai `Agent_OnAttach` và có JVM hỗ trợ attach, đúng quyền OS, security policy và khả năng cấp capability ở **live phase**.
+`-agentpath:/full/path/libsampled_alloc_agent.so` uses `Agent_OnLoad` **at JVM startup**. It is not syntax for controlling an already-running JVM; attaching an agent at runtime requires implementing `Agent_OnAttach` along with a JVM supporting attach, proper OS permissions, security policies, and the ability to grant capabilities in the **live phase**.
 
-Các giới hạn cần ghi nhớ:
+Limitations to keep in mind:
 
-1. **OnLoad vs live:** một capability có thể xin được lúc khởi động nhưng không còn xin được hoặc bị chiếm tại live phase; luôn kiểm tra bằng `GetPotentialCapabilities` đúng lúc.
-2. **Native library:** đúng architecture, ABI, toolchain và hệ điều hành. File `.so` Linux không chạy trực tiếp trên Windows.
-3. **Security:** agent native có quyền mạnh đối với tiến trình; chỉ load agent được tin cậy.
-4. **Containers:** JVM trong container có thể không có toolchain/headers; nên build ngoài image runtime, copy library hợp lệ và cấp quyền tối thiểu.
-5. **Overhead:** bắt đầu bằng interval tương đối lớn, đo CPU/latency/throughput và GC trước–sau.
-6. **Phòng ngừa lỗi:** disable profiling an toàn khi thiếu capability; không thay JVM chính bằng phiên bản debug nguy hiểm chỉ để chạy mẫu.
-7. **Không kết luận có thể attach từ xa:** các lệnh JVMTI agent mặc định chạy local/in-process. Điều khiển từ xa cần cơ chế bảo mật riêng của profiler.
+1. **OnLoad vs live:** a capability might be requestable at startup but unavailable or already claimed in the live phase; always check via `GetPotentialCapabilities` at the right time.
+2. **Native library:** matching architecture, ABI, toolchain, and operating system. A Linux `.so` file does not run directly on Windows.
+3. **Security:** a native agent has strong privileges over the process; load only trusted agents.
+4. **Containers:** a JVM inside a container may lack toolchains/headers; build outside the runtime image, copy the valid library, and grant minimal permissions.
+5. **Overhead:** start with a relatively large interval, and measure CPU/latency/throughput and GC before and after.
+6. **Error prevention:** disable profiling safely when the capability is missing; do not replace the main JVM with a risky debug build just to run samples.
+7. **Do not assume remote attach:** default JVMTI agent commands run local/in-process. Remote control requires the profiler's own security mechanisms.
 
-## 9. JFR và JVMTI: hai hệ thống sự kiện khác nhau
+## 9. JFR and JVMTI: Two Different Event Systems
 
-Từ Java 11 có cơ chế JVMTI sample allocation, nhưng event JFR low-overhead mang tên **`jdk.ObjectAllocationSample` xuất hiện trong JDK 16**. Oracle công bố event này được bật trong các preset JFR `default` và `profile` của JDK 16, với throttle ban đầu lần lượt 150 và 300 events/giây. Không coi các con số throttle của JDK 16 là giá trị vĩnh viễn cho mọi JDK/provider.
+Java 11 introduced the JVMTI sample allocation mechanism, whereas the low-overhead JFR event named **`jdk.ObjectAllocationSample` appeared in JDK 16**. Oracle announced this event is enabled in the `default` and `profile` JFR presets of JDK 16, with initial throttles of 150 and 300 events/second respectively. Do not treat JDK 16 throttle numbers as permanent defaults across every JDK/provider.
 
-| Tên | Cơ chế | Trên JDK 11 | Trên JDK 17/21+ |
+| Name | Mechanism | On JDK 11 | On JDK 17/21+ |
 | --- | --- | --- | --- |
-| `SampledObjectAlloc` | JVMTI callback, cần capability | **Có theo JEP 331 nếu VM hỗ trợ** | Có trong các JVM tiếp tục hỗ trợ capability |
-| `jdk.ObjectAllocationSample` | JFR event | **Chưa được chuẩn JFR Java 11 cung cấp** | Thường có trên HotSpot có JFR |
-| `jdk.ObjectAllocationInNewTLAB` | JFR event | Có, tùy bật/tắt | Có nhưng thường tắt ở preset mặc định |
-| `jdk.ObjectAllocationOutsideTLAB` | JFR event | Có, tùy bật/tắt | Có nhưng thường tắt ở preset mặc định |
+| `SampledObjectAlloc` | JVMTI callback, requires capability | **Available per JEP 331 if VM supports it** | Available in JVMs that continue supporting the capability |
+| `jdk.ObjectAllocationSample` | JFR event | **Not yet provided by standard Java 11 JFR** | Usually present on HotSpot with JFR |
+| `jdk.ObjectAllocationInNewTLAB` | JFR event | Available, depending on enable/disable | Available, but usually disabled in the default preset |
+| `jdk.ObjectAllocationOutsideTLAB` | JFR event | Available, depending on enable/disable | Available, but usually disabled in the default preset |
 
-**Không được làm:**
+**Do not do this:**
 
 ```java
-// Sai: "SampledObjectAlloc" là tên sự kiện JVMTI,
-// không phải tên JFR event có thể bật như bên dưới.
+// Wrong: "SampledObjectAlloc" is a JVMTI event name,
+// not a JFR event name that can be enabled like below.
 // recording.enable("SampledObjectAlloc");
 ```
 
-Nếu dùng JFR, chọn **tên JFR event thực có trong JVM**, rồi kiểm tra settings, throttle, sampling và schema trong file. Nếu dùng JVMTI, phải xin capability và bật `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC`.
+If using JFR, select **an actual JFR event name present in the JVM**, then check settings, throttle, sampling, and schema in the file. If using JVMTI, you must request the capability and enable `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC`.
 
-### Sự khác nhau về dữ liệu
+### Differences in Data
 
-JVMTI callback cung cấp `object_klass`, `size`, `thread`, object reference. Với JFR event `jdk.ObjectAllocationSample`, một số bản JDK có các fields `objectClass` và `weight` (trọng số mẫu), kèm thread/stack khi cấu hình hỗ trợ. **Không dùng `weight` như thể là `size` được truyền từ JVMTI callback**; chúng có ngữ nghĩa khác nhau.
+The JVMTI callback provides `object_klass`, `size`, `thread`, and an object reference. For the JFR event `jdk.ObjectAllocationSample`, some JDK versions include `objectClass` and `weight` (sample weight) fields, along with thread/stack when configured. **Do not treat `weight` as if it were the `size` passed from the JVMTI callback**; they have different semantics.
 
-## 10. Kiểm tra JFR event types ngay trong JVM
+## 10. Checking JFR Event Types Directly Inside the JVM
 
-Nếu đang dùng JFR để profiling, mã Java sau liệt kê availability của các event allocation, **không giả định dựa vào version string**.
+If using JFR for profiling, the following Java code lists the availability of allocation events **without assuming based on the version string**.
 
-### Tệp AllocationEventAvailability.java
+### File `AllocationEventAvailability.java`
 
 ```java
 import java.util.HashSet;
@@ -479,15 +479,15 @@ javac --release 11 -encoding UTF-8 AllocationEventAvailability.java
 java AllocationEventAvailability
 ```
 
-Stdout tùy JVM; trên HotSpot JDK 11 thông thường có thể thấy JFR allocation sample = `false`, trên HotSpot JDK 17+ thường là `true`. **Không ép kết quả trong assertion** vì JVM custom có thể khác. Nếu JFR module không tồn tại hoặc không thể khởi tạo, chương trình có thể không chạy; đó không phải bằng chứng về JVMTI capability.
+Stdout varies by JVM; on standard HotSpot JDK 11 you may see `JFR allocation sample` = `false`, and on HotSpot JDK 17+ usually `true`. **Do not hardcode the result in an assertion** because custom JVMs may differ. If the JFR module is absent or cannot initialize, the program may not run; that is not evidence regarding JVMTI capability.
 
-**Giới hạn:** `FlightRecorder.getEventTypes()` kiểm tra **JFR event registry**, không kiểm tra JVMTI `can_generate_sampled_object_alloc_events`. Java program không thay thế native capability probe ở mục 6.
+**Limitation:** `FlightRecorder.getEventTypes()` inspects the **JFR event registry**, not JVMTI `can_generate_sampled_object_alloc_events`. A Java program does not replace the native capability probe in Section 6.
 
-## 11. Ví dụ JFR allocation sampling trên JDK 17+
+## 11. JFR Allocation Sampling Example on JDK 17+
 
-Đây là một chương trình **Java 17+**, chỉ dùng event khi runtime thật sự công bố `jdk.ObjectAllocationSample`. Nó tạo recording, sinh allocation pressure, ghi file và đếm samples. Vì là chương trình JFR chứ không phải JVMTI, nó **không** thực hiện `GetPotentialCapabilities`.
+This is a **Java 17+** program that only uses the event if the runtime actually publishes `jdk.ObjectAllocationSample`. It creates a recording, generates allocation pressure, writes a file, and counts samples. Because it is a JFR program rather than JVMTI, it does **not** perform `GetPotentialCapabilities`.
 
-### Tệp JfrAllocationSampleDemo.java
+### File `JfrAllocationSampleDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -565,34 +565,34 @@ java JfrAllocationSampleDemo
 jfr summary allocation-sample.jfr
 ```
 
-Số sample và tổng trọng số **không cố định**; có thể rất ít hoặc 0 nếu event không phát đủ trong cửa sổ thu, runtime throttling hoặc các thiết lập khác. File `.jfr` có thể được xem bằng JDK Mission Control, `jfr print` hoặc `RecordingFile`. Chỉ kết luận về **những events có thật**, không biến absence của sample thành bằng chứng không có allocations.
+Sample count and total weight **are not fixed**; they can be very small or 0 if not enough events are emitted during the capture window, due to runtime throttling or other settings. The `.jfr` file can be viewed with JDK Mission Control, `jfr print`, or `RecordingFile`. Draw conclusions only about **observed events**; do not turn the absence of samples into proof of zero allocations.
 
-### Với tiến trình đã chạy
+### For an Already-Running Process
 
-Trên JVM có JFR event phù hợp và quyền điều khiển, một quy trình điều tra ngắn:
+On a JVM with suitable JFR events and control permissions, a short investigation workflow:
 
 ```bash
 jcmd 12345 JFR.start name=alloc settings=profile duration=60s filename=/var/tmp/alloc.jfr
 jcmd 12345 JFR.check name=alloc verbose=true
 
-# Sau khi recording xuất file:
+# After the recording exports the file:
 jfr summary /var/tmp/alloc.jfr
 jfr print --events jdk.ObjectAllocationSample /var/tmp/alloc.jfr
 ```
 
-**PID 12345 chỉ minh họa**; dùng PID thực. Tên event chính xác phải được JVM hỗ trợ; trên JDK 11 **đừng chờ** `jdk.ObjectAllocationSample` nếu runtime chỉ có các event TLAB cũ.
+**PID 12345 is illustrative only**; use the real PID. The exact event name must be supported by the JVM; on JDK 11 **do not expect** `jdk.ObjectAllocationSample` if the runtime only has the older TLAB events.
 
-## 12. Cách chọn phương án trên Java 11
+## 12. Choosing an Approach on Java 11
 
-Nếu đang dùng Java 11 và muốn phân tích allocation:
+If you are on Java 11 and want to analyze allocations:
 
-1. Nếu cần **native low-overhead heap sampling**, sử dụng profiler có triển khai JVMTI JEP 331 và **kiểm tra capability** như ở ví dụ C.
-2. Nếu chỉ có JFR và không dùng native agent, kiểm tra các loại event `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB`; bật chúng có kiểm soát vì overhead có thể cao.
-3. Nếu cần tìm object **đang bị giữ lại**, dùng heap dump/histogram và retained heap analysis, không chỉ allocation sampling.
-4. Nếu có thể nâng cấp JVM được hỗ trợ, JDK 17/21+ có JFR `jdk.ObjectAllocationSample` trong các runtime cung cấp event này; dùng JFR configuration phù hợp thay vì giả định có trên JDK 11.
-5. Nếu JVM không hỗ trợ JVMTI capability/attach, không cố vượt security controls; chọn công cụ profiler/JFR khác được vendor cho phép.
+1. If you need **native low-overhead heap sampling**, use a profiler implementing JVMTI JEP 331 and **check the capability** as in the C example.
+2. If you only have JFR and cannot use a native agent, check the event types `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB`; enable them with care since overhead can be high.
+3. If you need to find **retained objects**, use heap dumps/histograms and retained heap analysis, not allocation sampling alone.
+4. If you can upgrade to a supported JVM, JDK 17/21+ provides JFR `jdk.ObjectAllocationSample` in runtimes offering this event; use proper JFR configuration rather than assuming it exists on JDK 11.
+5. If the JVM does not support the JVMTI capability/attach, do not try to bypass security controls; choose another vendor-approved profiler/JFR tool.
 
-Đoạn code JFR sau chỉ **minh họa** API trong môi trường test (cần đối tượng `jdk.jfr.Recording recording`). Bật hai event TLAB ở JDK 11 có thể gây overhead và **không** giống sampled allocation event JDK 16:
+The following JFR snippet only **illustrates** the API in a test environment (requires a `jdk.jfr.Recording recording` object). Enabling both TLAB events on JDK 11 can incur overhead and is **not** equivalent to the JDK 16 sampled allocation event:
 
 ```java
 recording.enable("jdk.ObjectAllocationInNewTLAB")
@@ -601,11 +601,11 @@ recording.enable("jdk.ObjectAllocationOutsideTLAB")
          .withStackTrace();
 ```
 
-JFR trong Java 11 có thể dùng cấu hình `.jfc` để kiểm soát chúng; nên thu trong cửa sổ ngắn, xác nhận settings/threshold bằng `JFR.check verbose=true` và benchmark overhead. Không mặc định mỗi event tương ứng **một** object allocation thường gặp: event TLAB và trường size/heap capacity có semantics riêng.
+JFR in Java 11 can use `.jfc` configurations to control them; capture in short windows, verify settings/thresholds with `JFR.check verbose=true`, and benchmark overhead. Do not assume each event corresponds to **one** ordinary object allocation: TLAB events and size/heap capacity fields have distinct semantics.
 
-## 13. Đọc đúng thống kê: sampled size không phải total allocation
+## 13. Reading Statistics Correctly: Sampled Size Is Not Total Allocation
 
-Giả sử một report ghi:
+Suppose a report shows:
 
 ```text
 Stack A: 120 samples
@@ -613,112 +613,112 @@ Stack B:  20 samples
 Stack C:   5 samples
 ```
 
-Không thể tự suy ra rằng stack A đã tạo chính xác 120 objects, có 120 objects còn sống, hoặc cấp phát đúng 120 × 512 KB.
+You cannot simply deduce that stack A created exactly 120 objects, has 120 live objects, or allocated exactly 120 × 512 KB.
 
-| Số liệu | Có thể hiểu | Không thể hiểu |
+| Metric | What Can Be Understood | What Must Not Be Inferred |
 | --- | --- | --- |
-| Số callback JVMTI | Bao nhiêu allocations đã được sampler chọn trong cửa sổ | Tổng objects được tạo |
-| Tổng `size` callback | Tổng kích thước các **object được chọn mẫu** | Toàn bộ bytes allocated |
-| JFR `weight` | Trọng số sample theo schema/thuật toán JFR | JVMTI callback size hoặc live heap |
-| Heap used sau GC | Snapshot heap tại thời điểm đó | Tổng allocation rate |
-| GC pause duration | Thời lượng của các event GC đã ghi | Toàn bộ thời gian chậm của request |
+| JVMTI callback count | How many allocations the sampler selected in the window | Total objects created |
+| Sum of callback `size` | Total size of the **sampled objects** | Total bytes allocated |
+| JFR `weight` | Sample weight per JFR schema/algorithm | JVMTI callback size or live heap |
+| Heap used after GC | Heap snapshot at that moment | Total allocation rate |
+| GC pause duration | Duration of recorded GC events | Total request slowdown time |
 
-Muốn ước lượng allocation **rate**, cần có thời gian thu và phép tổng hợp/statistical estimator phù hợp. Muốn gán áp lực allocation cho **call site**, cần stack attribution. Muốn xác định leak, phải phân tích object retention.
+To estimate allocation **rate**, you need the capture duration and an appropriate aggregation/statistical estimator. To attribute allocation pressure to a **call site**, you need stack attribution. To confirm a leak, you must analyze object retention.
 
-### Lưu ý về khác biệt kích thước
+### Note on Size Differences
 
-`new byte[16384]` có payload 16.384 byte nhưng trên heap còn có header, alignment và chi phí layout; `size` của object theo JVM có thể lớn hơn payload. Số size cụ thể thay đổi theo runtime và layout. Không viết test kỳ vọng `size == array.length`.
+`new byte[16384]` has a 16,384-byte payload, but on the heap there are also headers, alignment, and layout overhead; the object's `size` reported by the JVM can exceed the payload. The exact size varies by runtime and layout. Do not write tests expecting `size == array.length`.
 
-### Đừng tự chia số event cho số threads
+### Do Not Blindly Divide Event Count by Thread Count
 
-Mỗi thread có mô hình sampling riêng, nhưng tổng áp lực còn phụ thuộc khối lượng allocations và thời gian hoạt động. Nếu cần so sánh thread A/B, phân tích thời gian quan sát, sampling interval, threads mới tạo/kết thúc và worker context. Một thread làm ít việc nhưng có nhiều objects cỡ lớn có thể sinh samples khác với thread tạo nhiều objects nhỏ.
+Each thread has its own sampling state, yet total pressure also depends on allocation volume and active time. To compare thread A/B, analyze observation duration, sampling interval, newly created/terminated threads, and worker context. A thread doing little work with large objects can generate different samples from a thread creating many small objects.
 
-## 14. Kiểm thử theo thuộc tính thay vì số lượng cố định
+## 14. Testing by Properties Rather Than Fixed Counts
 
-| Test case | Cách thực hiện | Tiêu chí hợp lệ |
+| Test Case | How to Execute | Valid Criterion |
 | --- | --- | --- |
-| JVM có capability | Chạy agent mẫu | GetPotentialCapabilities/AddCapabilities/GetCapabilities thành công |
-| JVM không có capability | Chạy trên runtime không hỗ trợ | Báo UNSUPPORTED rõ; không giả tạo samples |
-| Callback được bật | Agent đăng ký đúng event 86 | Có samples trong workload đủ lớn trên VM được hỗ trợ |
-| Interval lớn hơn | Chạy ở staging với 4 MB | Số samples thường thưa hơn, không có tỷ lệ cố định |
-| Interval nhỏ hơn | Chạy staging với 64 KB | Overhead có thể tăng; số mẫu thường nhiều hơn |
-| Interval 0 | Chỉ thử ở môi trường cô lập | Biết là rất tốn chi phí, **không dùng production** |
-| Java 11 JFR registry | Chạy AllocationEventAvailability | Không giả định `jdk.ObjectAllocationSample` xuất hiện |
-| Java 17+ JFR registry | Chạy AllocationEventAvailability | Quan sát event thực tế của runtime |
-| JFR sample recording | Chạy JfrAllocationSampleDemo | File tạo nếu event có; không đòi sample count cố định |
-| Heap leak | So sánh live objects qua thời gian | Không chỉ dựa trên callbacks khi cấp phát |
+| JVM has capability | Run sample agent | `GetPotentialCapabilities`/`AddCapabilities`/`GetCapabilities` succeed |
+| JVM lacks capability | Run on unsupported runtime | Reports UNSUPPORTED clearly; does not fabricate samples |
+| Callback enabled | Agent registers event 86 properly | Samples appear under a sufficiently large workload on a supported VM |
+| Larger interval | Run in staging with 4 MB | Samples are generally sparser, without a fixed ratio |
+| Smaller interval | Run in staging with 64 KB | Overhead may rise; sample count is generally higher |
+| Interval 0 | Test only in an isolated environment | Known to be very expensive, **do not use in production** |
+| Java 11 JFR registry | Run `AllocationEventAvailability` | Do not assume `jdk.ObjectAllocationSample` appears |
+| Java 17+ JFR registry | Run `AllocationEventAvailability` | Observe the runtime's actual events |
+| JFR sample recording | Run `JfrAllocationSampleDemo` | File created if event exists; do not demand a fixed sample count |
+| Heap leak | Compare live objects over time | Do not rely solely on allocation callbacks |
 
-**Điều kiện QA cốt lõi** là khả năng hỗ trợ được phát hiện đúng, agent không bỏ qua errors, workload thực sự tạo allocations và báo cáo ghi rõ **sample/estimated**, không gắn mác số đếm chính xác.
+**The core QA requirement** is that support is detected accurately, the agent does not ignore errors, the workload genuinely creates allocations, and reports clearly label figures as **sampled/estimated** rather than exact counts.
 
-## 15. Lỗi thường gặp và cách sửa
+## 15. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Correct Practice |
 | --- | --- | --- |
-| “Java 11 tức là mọi JVM có SampledObjectAlloc” | Optional JVMTI capability | Probe trên runtime và phase thực |
-| Dùng `recording.enable("SampledObjectAlloc")` | Nhầm JVMTI với JFR | Chọn đúng event namespace |
-| Dùng `SetHeapSamplingInterval(0)` để disable | 0 có nghĩa sample mỗi allocation hỗ trợ | `SetEventNotificationMode(JVMTI_DISABLE,...)` |
-| Coi interval là thời gian | Nó là byte allocation trung bình | Ghi đơn vị bytes |
-| Coi callback được gọi đúng mỗi 512 KB | Sampling bán ngẫu nhiên, theo thread | Đánh giá thống kê |
-| Cộng `size` rồi coi total allocated | Chỉ là size của sampled objects | Dùng estimator đúng |
-| Dùng `VMObjectAlloc` để đếm mọi `new` | Event có phạm vi khác | Chọn SampledObjectAlloc nếu capability hỗ trợ |
-| Giữ `jobject` trong biến global từ callback | JNI local ref không có vòng đời global | Dùng reference management hợp lệ |
-| Log mọi sampled allocation | Overhead và có thể tạo thêm allocations | Buffer/aggregate gọn, hạn mức |
-| Cập nhật counter `long` không đồng bộ | Callback có thể chạy ở nhiều threads | Atomics/thiết kế thread-safe |
-| Coi sample nghĩa là object còn sống | Event lúc allocation | Dùng retained analysis nếu nghi leak |
-| Chạy native agent không kiểm chứng | Agent có quyền mạnh, có thể crash JVM | Dùng agent tin cậy, staging trước |
-| Nghĩ Agent_OnLoad tự attach vào JVM live | OnLoad chỉ khởi động | Attach cần entrypoint/permission khác |
-| Nghĩ JDK 11 JFR có jdk.ObjectAllocationSample | Event JFR từ JDK 16 | Dùng JDK11 TLAB events hoặc JVMTI |
-| Không thấy sample nghĩa không có allocation | Có thể event chưa bật, sampling thưa | Kiểm tra support/config/workload |
+| "Java 11 means every JVM has SampledObjectAlloc" | Optional JVMTI capability | Probe on the actual runtime and phase |
+| Using `recording.enable("SampledObjectAlloc")` | Confuses JVMTI with JFR | Choose the right event namespace |
+| Using `SetHeapSamplingInterval(0)` to disable | 0 means sample every supported allocation | `SetEventNotificationMode(JVMTI_DISABLE,...)` |
+| Treating interval as time | It is average allocated bytes | Specify bytes as the unit |
+| Thinking callbacks fire strictly every 512 KB | Semi-random, per-thread sampling | Evaluate statistically |
+| Summing `size` as total allocated | Only the size of sampled objects | Use a proper estimator |
+| Using `VMObjectAlloc` to count every `new` | Event has a different scope | Choose `SampledObjectAlloc` if capability supported |
+| Keeping `jobject` in a global variable from callback | JNI local ref has no global lifetime | Use valid reference management |
+| Logging every sampled allocation | Overhead and may create additional allocations | Buffer/aggregate compactly, apply limits |
+| Updating a `long` counter unsynchronized | Callback may run on multiple threads | Atomics/thread-safe design |
+| Treating a sample as meaning the object is still alive | Event fires at allocation | Use retained analysis if a leak is suspected |
+| Running unvetted native agents | Agents have strong privileges and can crash the JVM | Use trusted agents, stage first |
+| Thinking `Agent_OnLoad` attaches to a live JVM | `OnLoad` is startup only | Attach requires a different entry point/permissions |
+| Thinking JDK 11 JFR has `jdk.ObjectAllocationSample` | JFR event is from JDK 16 | Use JDK 11 TLAB events or JVMTI |
+| Seeing no samples means no allocations | Event may be disabled or sampling too sparse | Check support/config/workload |
 
-## 16. Checklist triển khai production
+## 16. Production Rollout Checklist
 
-- [ ] Biết JVM vendor, build, Java feature/update, GC, container/OS.
-- [ ] Kiểm tra `can_generate_sampled_object_alloc_events` ở phase cần dùng.
-- [ ] Xác nhận `AddCapabilities` và `GetCapabilities` thành công.
-- [ ] Đặt interval bằng bytes hợp lý, đo overhead trên workload thật.
-- [ ] Bật đúng `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC`.
-- [ ] Callback xử lý thread-safe, ngắn, không log secret/object contents.
-- [ ] Không giữ JNI local reference quá vòng đời callback.
-- [ ] Có window, rate limiter, buffer/exporter và chính sách stop profiling.
-- [ ] Có fallback khi capability không hỗ trợ, không làm mất service.
-- [ ] Phân biệt JVMTI samples với JFR events/schema/weights.
-- [ ] Không dùng sample size làm thống kê live heap hoặc tổng cấp phát chính xác.
-- [ ] Bảo vệ file profiling/heap dumps và giới hạn truy cập.
-- [ ] Khi nghi leak, kết hợp retained heap analysis.
+- [ ] Know the JVM vendor, build, Java feature/update, GC, and container/OS.
+- [ ] Check `can_generate_sampled_object_alloc_events` in the required phase.
+- [ ] Verify `AddCapabilities` and `GetCapabilities` succeed.
+- [ ] Set a reasonable interval in bytes and measure overhead on real workloads.
+- [ ] Enable `JVMTI_EVENT_SAMPLED_OBJECT_ALLOC` properly.
+- [ ] Keep callback handling thread-safe, short, and free of secret/object-content logging.
+- [ ] Do not retain JNI local references beyond the callback lifecycle.
+- [ ] Enforce windows, rate limiters, buffers/exporters, and a stop-profiling policy.
+- [ ] Have a fallback when the capability is unsupported so the service is not disrupted.
+- [ ] Distinguish JVMTI samples from JFR events/schemas/weights.
+- [ ] Do not use sample size as exact live heap or total allocation statistics.
+- [ ] Protect profiling files/heap dumps and restrict access.
+- [ ] When suspecting a leak, combine with retained heap analysis.
 
-## 17. Câu hỏi tự luyện
+## 17. Self-Check Questions
 
-**1.** `SampledObjectAlloc` thuộc JVMTI hay JFR? Có từ Java nào?
+**1.** Does `SampledObjectAlloc` belong to JVMTI or JFR? Since which Java version?
 
-**2.** Tại sao `java -version` không đủ để xác nhận JVM hỗ trợ nó?
+**2.** Why is `java -version` insufficient to confirm the JVM supports it?
 
-**3.** Capability cần xin tên gì? Ba hàm liên quan đến quyền là gì?
+**3.** What is the name of the capability to request? What are the three functions related to permissions?
 
-**4.** Khoảng sampling 524288 có bảo đảm mỗi event cách nhau đúng 524288 byte không?
+**4.** Does a sampling interval of 524288 guarantee events occur exactly 524288 bytes apart?
 
-**5.** `SetHeapSamplingInterval(0)` có tắt sampling không?
+**5.** Does `SetHeapSamplingInterval(0)` disable sampling?
 
-**6.** `size` trong callback có phải tổng memory allocation của Java heap không?
+**6.** Is `size` in the callback the total memory allocation of the Java heap?
 
-**7.** Số callback thấp có chứng minh ứng dụng không tạo object không?
+**7.** Does a low callback count prove the application is not creating objects?
 
-**8.** JFR `jdk.ObjectAllocationSample` xuất hiện từ JDK mấy?
+**8.** In which JDK did JFR `jdk.ObjectAllocationSample` appear?
 
-**9.** Code native có `Agent_OnLoad` và dùng `-agentpath` có attach vào JVM đang chạy không?
+**9.** Can native code with `Agent_OnLoad` using `-agentpath` attach to an already-running JVM?
 
-**10.** Nếu heap sau GC ổn định nhưng allocation sampling cao, có thể kết luận memory leak ngay không?
+**10.** If heap after GC is stable while allocation sampling is high, can you immediately conclude there is a memory leak?
 
-**Đáp án:** (1) JVMTI, Java 11/JEP331; (2) capability optional và khác vendor/phase; (3) `can_generate_sampled_object_alloc_events`, `GetPotentialCapabilities`/`AddCapabilities`/`GetCapabilities`; (4) không, sampling bán ngẫu nhiên trung bình; (5) không, 0 có chi phí cao; (6) không, chỉ object mẫu; (7) không; (8) JDK 16; (9) không, OnLoad chạy khi startup; (10) không, cần retained heap analysis.
+**Answers:** (1) JVMTI, Java 11/JEP 331; (2) the capability is optional and varies by vendor/phase; (3) `can_generate_sampled_object_alloc_events`, `GetPotentialCapabilities`/`AddCapabilities`/`GetCapabilities`; (4) no, semi-random average sampling; (5) no, 0 has high cost; (6) no, only the sampled object; (7) no; (8) JDK 16; (9) no, `OnLoad` runs at startup; (10) no, retained heap analysis is required.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**`SampledObjectAlloc` là sự kiện JVMTI từ Java 11, phục vụ low-overhead heap-allocation sampling (JEP331).** Nó khác JFR `jdk.ObjectAllocationSample` ra đời từ JDK16. Vì là optional capability, việc triển khai phải **kiểm tra ngay trên JVM mục tiêu**, cấp quyền hợp lệ, đặt interval theo byte và hiểu callback trả dữ liệu mẫu chứ không phải một bản thống kê heap chính xác. Khi JVM không hỗ trợ capability, chọn JFR events/profiler khác được kiểm chứng thay vì tự giả định hay cố bypass hạn chế runtime.
+**`SampledObjectAlloc` is a JVMTI event introduced in Java 11 for low-overhead heap-allocation sampling (JEP 331).** It differs from JFR's `jdk.ObjectAllocationSample` introduced in JDK 16. Because it is an optional capability, implementations must **probe directly on the target JVM**, properly grant permissions, configure the interval in bytes, and understand that callbacks return sample data rather than an exact heap census. When the JVM does not support the capability, choose another verified JFR event/profiler rather than making assumptions or trying to bypass runtime restrictions.
 
-## Tài liệu chính thức và hiện hành
+## Official and Current Documentation
 
 - [OpenJDK JEP 331 — Low-Overhead Heap Profiling (Java 11)](https://openjdk.org/jeps/331).
 - [Oracle Java 11 — JVM TI Specification: Sampled Object Allocation, SetHeapSamplingInterval, Capabilities](https://docs.oracle.com/en/java/javase/11/docs/specs/jvmti.html).
-- [Oracle JDK 11 Release Notes — JEP331](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).
+- [Oracle JDK 11 Release Notes — JEP 331](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).
 - [Oracle JDK 16 Release Notes — New jdk.ObjectAllocationSample JFR event](https://www.oracle.com/java/technologies/javase/16all-relnotes.html).
 - [Java SE 11 — JFR FlightRecorder API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html).
 - [Java SE 11 — JFR Recording API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).

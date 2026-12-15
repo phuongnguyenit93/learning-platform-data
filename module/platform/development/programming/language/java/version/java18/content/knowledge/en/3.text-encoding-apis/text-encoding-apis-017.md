@@ -1,57 +1,57 @@
-# Giải mã từng phần khi ký tự UTF-8 bị chia giữa các buffer
+# Incremental Decoding When UTF-8 Characters Are Split Across Buffers
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Khi đọc dữ liệu UTF-8 từ socket, tệp lớn, HTTP body hoặc một luồng byte, ranh giới giữa các lần đọc không nhất thiết trùng với ranh giới ký tự. Một ký tự Unicode có thể được mã hóa bằng 1 đến 4 byte UTF-8. Vì vậy, một lần đọc có thể kết thúc ở giữa chuỗi byte của một ký tự.
+When reading UTF-8 data from a socket, large file, HTTP body, or byte stream, read boundaries do not necessarily align with character boundaries. A Unicode character can be encoded using 1 to 4 UTF-8 bytes. Consequently, a single read may end in the middle of a character's byte sequence.
 
-Ví dụ, ký tự **€** được mã hóa thành ba byte:
+For example, the **€** character is encoded in three bytes:
 
 ~~~text
 E2 82 AC
 ~~~
 
-Nếu lần đọc thứ nhất chỉ nhận được `E2 82` và lần đọc tiếp theo mới nhận `AC`, hai byte đầu chưa đủ để tạo ký tự. Bộ giải mã phải giữ chúng lại, chờ byte tiếp theo rồi mới giải mã hoàn chỉnh.
+If the first read only receives `E2 82` and the next read receives `AC`, the first two bytes are not yet enough to form a character. The decoder must retain them, wait for the next byte, and only then decode completely.
 
-Java cung cấp `CharsetDecoder` và `ByteBuffer` cho tình huống này. Điểm quan trọng là dùng cùng một decoder xuyên suốt luồng, gọi `decode(input, output, endOfInput)` với `endOfInput=false` khi còn dữ liệu và bảo toàn các byte chưa được tiêu thụ khi decoder trả về `UNDERFLOW`.
+Java provides `CharsetDecoder` and `ByteBuffer` for this scenario. The key is using the same decoder throughout the stream, calling `decode(input, output, endOfInput)` with `endOfInput=false` while more data remains, and preserving unconsumed bytes when the decoder returns `UNDERFLOW`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một ký tự UTF-8 có thể bị chia qua hai lần đọc.
-- Phân biệt giải mã từng khối độc lập với giải mã tăng dần bằng `CharsetDecoder`.
-- Dùng `flip()`, `compact()` và `clear()` đúng trạng thái của `ByteBuffer`/`CharBuffer`.
-- Xử lý `UNDERFLOW`, `OVERFLOW` và lỗi mã hóa.
-- Báo EOF đúng lúc, gọi `flush()` và phát hiện chuỗi UTF-8 bị cắt cụt.
-- Xây dựng bộ đọc UTF-8 tăng dần có thể xử lý dữ liệu đến theo từng khối.
+- Explain why a UTF-8 character can be split across two reads.
+- Distinguish independent chunk decoding from incremental decoding with `CharsetDecoder`.
+- Use `flip()`, `compact()`, and `clear()` properly on `ByteBuffer`/`CharBuffer` state.
+- Handle `UNDERFLOW`, `OVERFLOW`, and encoding errors.
+- Signal EOF at the right time, call `flush()`, and detect truncated UTF-8 sequences.
+- Build an incremental UTF-8 reader capable of processing data arriving in chunks.
 
-Bài tập trung vào API NIO hiện đại như `StandardCharsets`, `CharsetDecoder` và `ByteBuffer`. Với UTF-8, hãy chỉ định tường minh `StandardCharsets.UTF_8` để quy tắc giải mã không phụ thuộc charset mặc định của môi trường.
+This lesson focuses on modern NIO APIs such as `StandardCharsets`, `CharsetDecoder`, and `ByteBuffer`. For UTF-8, explicitly specify `StandardCharsets.UTF_8` so decoding rules do not depend on the environment's default charset.
 
-## 2. Vì sao ranh giới buffer không phải ranh giới ký tự?
+## 2. Why Are Buffer Boundaries Not Character Boundaries?
 
-UTF-8 mã hóa một Unicode code point bằng số byte thay đổi:
+UTF-8 encodes a Unicode code point with a variable number of bytes:
 
-| Khoảng code point | Số byte UTF-8 | Ví dụ |
+| Code Point Range | UTF-8 Byte Count | Example |
 | --- | ---: | --- |
-| U+0000 đến U+007F | 1 | `A` → `41` |
-| U+0080 đến U+07FF | 2 | `é` → `C3 A9` |
-| U+0800 đến U+FFFF (trừ surrogate) | 3 | `€` → `E2 82 AC` |
-| U+10000 đến U+10FFFF | 4 | `😀` → `F0 9F 98 80` |
+| U+0000 to U+007F | 1 | `A` → `41` |
+| U+0080 to U+07FF | 2 | `é` → `C3 A9` |
+| U+0800 to U+FFFF (excluding surrogates) | 3 | `€` → `E2 82 AC` |
+| U+10000 to U+10FFFF | 4 | `😀` → `F0 9F 98 80` |
 
-Một luồng byte không biết trước nơi kết thúc của ký tự. Ví dụ, dữ liệu có thể đến như sau:
+A byte stream does not know in advance where a character ends. For instance, data may arrive as follows:
 
-**Dữ liệu logic:** `A€B`
+**Logical data:** `A€B`
 
-| Lần đọc | Byte nhận được | Ý nghĩa tại ranh giới |
+| Read | Bytes Received | Meaning at the Boundary |
 | --- | --- | --- |
-| 1 | `41 E2 82` | `41` là `A`; `E2 82` mới là phần đầu của `€`. |
-| 2 | `AC 42` | `AC` hoàn tất `€`; `42` là `B`. |
+| 1 | `41 E2 82` | `41` is `A`; `E2 82` is only the start of `€`. |
+| 2 | `AC 42` | `AC` completes `€`; `42` is `B`. |
 
-Kết quả sau khi ghép output: **`A€B`**.
+Combined output: **`A€B`**.
 
-Nếu giải mã từng lần đọc như một mảng byte độc lập, decoder của lần thứ nhất nhìn thấy một chuỗi UTF-8 chưa hoàn chỉnh ở cuối mảng. Nó không thể biết rằng byte `AC` sẽ đến sau. Khi tạo một `String` mới từ mỗi mảng, byte lỗi thường bị thay bằng ký tự thay thế `�`; lần đọc sau bắt đầu bằng byte continuation nên cũng có thể bị báo lỗi.
+If each read is decoded as an independent byte array, the first read's decoder sees an incomplete UTF-8 sequence at the end of the array. It cannot know that byte `AC` will arrive next. When creating a new `String` from each array, the incomplete bytes are typically replaced with the replacement character `�`; the next read starts with a continuation byte and can also trigger an error.
 
-Đây là lỗi phổ biến trong xử lý dữ liệu streaming: **một chunk byte không nhất thiết là một chuỗi UTF-8 hoàn chỉnh**.
+This is a common pitfall in streaming data processing: **a byte chunk is not necessarily a complete UTF-8 sequence**.
 
-### Ví dụ cách làm sai
+### Example of the Wrong Approach
 
 ~~~java
 String first = new String(firstChunk, StandardCharsets.UTF_8);
@@ -59,76 +59,76 @@ String second = new String(secondChunk, StandardCharsets.UTF_8);
 String text = first + second;
 ~~~
 
-Mỗi lời gọi tạo `String` giải mã chunk như dữ liệu độc lập. Nếu `firstChunk` kết thúc giữa một ký tự nhiều byte, thông tin về phần byte chưa hoàn chỉnh không được mang sang lần giải mã thứ hai.
+Each `String` constructor call decodes its chunk as independent data. If `firstChunk` ends mid-way through a multi-byte character, information about the incomplete bytes is not carried over to the second decode.
 
-Không dùng cách này để giải mã các chunk liên tiếp của cùng một luồng UTF-8.
+Do not use this approach to decode consecutive chunks of the same UTF-8 stream.
 
-## 3. CharsetDecoder có trạng thái và hợp đồng input/output
+## 3. Stateful CharsetDecoder and the Input/Output Contract
 
-Tạo decoder UTF-8 bằng:
+Create a UTF-8 decoder with:
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder();
 ~~~
 
-`CharsetDecoder` là một bộ giải mã có trạng thái. Luồng xử lý chuẩn có các giai đoạn:
+`CharsetDecoder` is a stateful decoder. The standard workflow has these stages:
 
-1. **Reset:** decoder sẵn sàng nhận dữ liệu mới.
-2. **Decode:** gọi `decode(input, output, false)` cho các khối dữ liệu tiếp theo.
-3. **End of input:** khi nguồn đã kết thúc, gọi `decode(input, output, true)`.
-4. **Flush:** gọi `flush(output)` để hoàn tất quá trình chuyển đổi.
-5. **Flushed:** decoder đã hoàn tất; muốn tái sử dụng phải `reset()` trước khi bắt đầu luồng mới.
+1. **Reset:** decoder is ready to accept new data.
+2. **Decode:** call `decode(input, output, false)` for consecutive data chunks.
+3. **End of input:** once the source ends, call `decode(input, output, true)`.
+4. **Flush:** call `flush(output)` to complete the conversion process.
+5. **Flushed:** decoder is finished; to reuse it, call `reset()` before starting a new stream.
 
-Phương thức tăng dần có dạng:
+The incremental method has the form:
 
 ~~~java
 CoderResult result = decoder.decode(input, output, endOfInput);
 ~~~
 
-Trong đó:
+Where:
 
-- `input` là `ByteBuffer` chứa byte UTF-8.
-- `output` là `CharBuffer` nhận các UTF-16 code unit đã giải mã.
-- `endOfInput` là `false` nếu còn dữ liệu sẽ đến; là `true` khi không còn byte nào nữa.
-- Kết quả là `CoderResult` cho biết giải mã đã hết dữ liệu hiện tại, hết chỗ ghi hoặc gặp lỗi.
+- `input` is a `ByteBuffer` containing UTF-8 bytes.
+- `output` is a `CharBuffer` receiving decoded UTF-16 code units.
+- `endOfInput` is `false` if more data will arrive; `true` when no more bytes remain.
+- The return value is a `CoderResult` indicating whether decoding ran out of current input, ran out of output space, or hit an error.
 
-### Decoder không tự giữ các byte chưa hoàn chỉnh trong buffer nội bộ
+### The Decoder Does Not Hold Incomplete Bytes in an Internal Buffer Automatically
 
-Đây là điểm quan trọng nhất của bài học. Khi `decode(..., false)` trả về `UNDERFLOW` vì cuối input đang có một chuỗi byte chưa đủ, decoder **không tiêu thụ các byte đó**. Chúng vẫn nằm trong `ByteBuffer` từ vị trí hiện tại đến `limit`.
+This is the most important point of the lesson. When `decode(..., false)` returns `UNDERFLOW` because an incomplete byte sequence sits at the end of input, the decoder **does not consume those bytes**. They remain in the `ByteBuffer` from its current position to `limit`.
 
-Ứng dụng phải giữ phần còn lại đó, thêm byte mới vào sau, rồi gọi decode tiếp. Cách phổ biến là `input.compact()`.
+The application must preserve that remainder, append new bytes after it, and call decode again. The common way is `input.compact()`.
 
-Với UTF-8, một ký tự cần tối đa bốn byte. Vì vậy, ở ranh giới chunk hợp lệ, tối đa ba byte đầu của một ký tự có thể còn chờ byte tiếp theo.
+For UTF-8, a character requires at most four bytes. Thus, at a valid chunk boundary, at most three leading bytes of a character can remain waiting for the next byte.
 
-## 4. Hiểu UNDERFLOW, OVERFLOW và lỗi
+## 4. Understanding UNDERFLOW, OVERFLOW, and Errors
 
-`CoderResult` có ba trạng thái cần xử lý:
+`CoderResult` has three states to handle:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| `UNDERFLOW` | Decoder đã xử lý hết phần input có thể xử lý lúc này; có thể còn một chuỗi byte chưa hoàn chỉnh ở cuối khi `endOfInput=false`. | Giữ các byte còn lại và chờ dữ liệu tiếp theo. |
-| `OVERFLOW` | Output buffer không còn đủ chỗ để ghi thêm ký tự. | Đọc/xử lý output, làm rỗng buffer rồi gọi decode tiếp với input còn lại. |
-| Error | Dữ liệu không hợp lệ hoặc không thể ánh xạ theo charset. | Chọn chính sách lỗi và xử lý, ví dụ `throwException()`. |
+| `UNDERFLOW` | Decoder processed all input it currently can; an incomplete byte sequence may remain at the end when `endOfInput=false`. | Keep remaining bytes and wait for the next data. |
+| `OVERFLOW` | Output buffer no longer has enough space to write more characters. | Read/process output, empty the buffer, and keep calling decode with remaining input. |
+| Error | Data is invalid or unmappable under the charset. | Choose an error policy and handle it, e.g., `throwException()`. |
 
-### UNDERFLOW không đồng nghĩa với lỗi
+### UNDERFLOW Does Not Mean an Error
 
-Nếu chunk kết thúc sau byte `E2 82` của ký tự `€` và `endOfInput=false`, đây là tình huống bình thường. Decoder trả về `UNDERFLOW` và để hai byte đó trong input buffer.
+If a chunk ends after bytes `E2 82` of `€` and `endOfInput=false`, this is normal. The decoder returns `UNDERFLOW` and leaves those two bytes in the input buffer.
 
-Khi byte `AC` đến, ứng dụng nối nó sau hai byte còn lại. Decoder lúc này có đủ `E2 82 AC` để tạo ký tự `€`.
+When byte `AC` arrives, the application appends it after the two remaining bytes. The decoder now has the complete `E2 82 AC` to produce `€`.
 
-### OVERFLOW không có nghĩa là input sai
+### OVERFLOW Does Not Mean Invalid Input
 
-Output buffer có thể nhỏ hơn lượng ký tự cần sinh ra. Decoder dừng với `OVERFLOW`, giữ input chưa tiêu thụ để ứng dụng lấy output ra và tiếp tục. Không được bỏ input hoặc tạo decoder mới chỉ vì gặp overflow.
+The output buffer may be smaller than the amount of characters to be emitted. The decoder stops with `OVERFLOW`, leaving unconsumed input so the application can drain the output and continue. Do not discard input or create a new decoder just because overflow occurred.
 
-### Error cần có chính sách rõ ràng
+### Errors Need an Explicit Policy
 
-Có thể cấu hình hành vi với `CodingErrorAction`:
+Behavior can be configured with `CodingErrorAction`:
 
-- `REPORT`: trả về lỗi để ứng dụng phát hiện và quyết định xử lý. Phù hợp khi dữ liệu phải chính xác.
-- `REPLACE`: thay chuỗi byte lỗi bằng ký tự thay thế.
-- `IGNORE`: bỏ qua dữ liệu lỗi.
+- `REPORT`: returns an error so the application detects it and decides how to handle it. Suited when data must be exact.
+- `REPLACE`: replaces invalid byte sequences with the replacement character.
+- `IGNORE`: skips invalid data.
 
-Ví dụ cấu hình nghiêm ngặt:
+Strict configuration example:
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -136,40 +136,40 @@ CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 ~~~
 
-Với UTF-8, mọi Unicode scalar value hợp lệ đều có biểu diễn trong charset này; tình huống thường cần quan tâm là chuỗi byte sai định dạng hoặc bị cắt cụt. Dùng `REPORT` giúp không âm thầm biến dữ liệu hỏng thành văn bản khác.
+For UTF-8, every valid Unicode scalar value has a representation in this charset; the common concern is malformed or truncated byte sequences. Using `REPORT` prevents silently turning corrupted data into different text.
 
-## 5. Vòng đời của ByteBuffer: flip, compact và clear
+## 5. ByteBuffer Lifecycle: flip, compact, and clear
 
-Một `ByteBuffer` có ba thuộc tính trạng thái cần theo dõi:
+A `ByteBuffer` has three state properties to track:
 
-- `capacity`: số byte tối đa buffer có thể chứa.
-- `position`: vị trí đọc/ghi tiếp theo.
-- `limit`: ranh giới mà thao tác đọc/ghi không được vượt qua.
+- `capacity`: maximum number of bytes the buffer can hold.
+- `position`: next read/write index.
+- `limit`: boundary that read/write operations must not cross.
 
-Trong ví dụ streaming, input buffer luân phiên giữa hai chế độ.
+In the streaming example, the input buffer alternates between two modes.
 
 ~~~mermaid
 flowchart TD
-    A[Write mode: nhận byte mới] --> B[flip: chuyển sang read mode]
-    B --> C[decode: xử lý byte hoàn chỉnh]
-    C --> D[compact: giữ byte chưa tiêu thụ]
-    D --> E[Đọc thêm byte vào phần trống]
+    A["Write mode: receive new bytes"] --> B["flip: switch to read mode"]
+    B --> C["decode: process complete bytes"]
+    C --> D["compact: keep unconsumed bytes"]
+    D --> E["Read more bytes into free space"]
     E --> B
 ~~~
 
-Sau `flip()`, `limit` bằng vị trí ghi trước đó và `position` về 0. Sau `compact()`, byte còn lại được dồn về đầu buffer, `position` đặt ngay sau phần còn lại và `limit` trở lại bằng `capacity`.
+After `flip()`, `limit` equals the previous write position and `position` resets to 0. After `compact()`, remaining bytes are shifted to the start of the buffer, `position` is set right after the remainder, and `limit` returns to `capacity`.
 
-Vai trò của các thao tác:
+Roles of the operations:
 
-- `flip()`: kết thúc ghi và chuẩn bị đọc.
-- `compact()`: giữ các byte chưa được tiêu thụ, dồn chúng về đầu buffer và chuẩn bị ghi tiếp.
-- `clear()`: bỏ dữ liệu đã có về mặt logic, đặt buffer về write mode. Dùng cho output sau khi đã lấy hết ký tự; **không dùng clear trên input khi còn byte chưa hoàn chỉnh**.
+- `flip()`: finishes writing and prepares for reading.
+- `compact()`: preserves unconsumed bytes, shifts them to the front of the buffer, and prepares for further writing.
+- `clear()`: logically discards existing data and puts the buffer into write mode. Use for output after all characters have been drained; **do not call clear on input while incomplete bytes remain**.
 
-`CharBuffer` output cũng thường dùng `flip()` để đọc các ký tự vừa sinh ra, rồi `clear()` để nhận output tiếp theo.
+The output `CharBuffer` also commonly uses `flip()` to read generated characters, then `clear()` to receive subsequent output.
 
-## 6. Ví dụ hoàn chỉnh: giải mã InputStream theo từng chunk
+## 6. Complete Example: Decoding an InputStream Chunk by Chunk
 
-Phương thức sau đọc một `InputStream` bằng các mảng byte có kích thước cố định. Mỗi lần `read()` có thể kết thúc ở bất kỳ vị trí nào, kể cả giữa một ký tự UTF-8.
+The following method reads an `InputStream` using fixed-size byte arrays. Each `read()` may end at any position, including mid-way through a UTF-8 character.
 
 ~~~java
 import java.io.IOException;
@@ -194,7 +194,7 @@ public final class Utf8StreamDecoder {
 
         byte[] chunk = new byte[CHUNK_SIZE];
 
-        // UTF-8 có thể để lại tối đa 3 byte chưa hoàn chỉnh giữa hai lần đọc.
+        // UTF-8 can leave up to 3 incomplete bytes between two reads.
         ByteBuffer input = ByteBuffer.allocate(CHUNK_SIZE + 4);
         CharBuffer output = CharBuffer.allocate(CHUNK_SIZE);
         StringBuilder decoded = new StringBuilder();
@@ -206,15 +206,15 @@ public final class Utf8StreamDecoder {
 
             decodeAvailable(decoder, input, output, decoded, false);
 
-            // Giữ lại byte chưa được decoder tiêu thụ để nối với lần đọc sau.
+            // Keep bytes unconsumed by the decoder to join with the next read.
             input.compact();
         }
 
-        // EOF: báo cho decoder biết không còn byte nào sẽ đến.
+        // EOF: notify the decoder that no more bytes will arrive.
         input.flip();
         decodeAvailable(decoder, input, output, decoded, true);
 
-        // Chỉ flush sau khi decode với endOfInput=true đã hoàn tất.
+        // Only flush after decode with endOfInput=true has completed.
         while (true) {
             CoderResult result = decoder.flush(output);
             output.flip();
@@ -227,7 +227,7 @@ public final class Utf8StreamDecoder {
             if (result.isError()) {
                 result.throwException();
             }
-            break; // UNDERFLOW: flush hoàn tất.
+            break; // UNDERFLOW: flush complete.
         }
 
         return decoded.toString();
@@ -248,18 +248,18 @@ public final class Utf8StreamDecoder {
             output.clear();
 
             if (result.isOverflow()) {
-                continue; // Output đã được lấy; tiếp tục với input còn lại.
+                continue; // Output drained; continue with remaining input.
             }
             if (result.isError()) {
                 result.throwException();
             }
-            break; // UNDERFLOW: chờ chunk tiếp theo hoặc kết thúc input.
+            break; // UNDERFLOW: wait for next chunk or end of input.
         }
     }
 }
 ~~~
 
-Sử dụng với tệp:
+Using with a file:
 
 ~~~java
 Path path = Path.of("message.txt");
@@ -270,163 +270,162 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Cần thêm import `java.nio.file.Files` và `java.nio.file.Path` cho đoạn sử dụng. Phương thức `decode` không đóng stream do bên gọi sở hữu tài nguyên; ví dụ `try-with-resources` chịu trách nhiệm đóng nó.
+Add imports `java.nio.file.Files` and `java.nio.file.Path` for the usage snippet. The `decode` method does not close the stream owned by the caller; `try-with-resources` in the usage example is responsible for closing it.
 
-Phương thức mẫu trả về toàn bộ nội dung dưới dạng `String`, vì vậy bộ nhớ tăng theo kích thước văn bản. Với luồng rất lớn, thay `StringBuilder` bằng một `Writer` hoặc consumer xử lý từng phần output ngay sau mỗi lần decode; nguyên tắc giữ byte chưa hoàn chỉnh và vòng đời decoder không thay đổi.
+The sample method returns the entire content as a `String`, so memory grows with text size. For very large streams, replace `StringBuilder` with a `Writer` or consumer processing each output piece right after decoding; the rules for retaining incomplete bytes and the decoder lifecycle remain unchanged.
 
-### Vì sao buffer có kích thước CHUNK_SIZE + 4?
+### Why Is the Buffer Sized CHUNK_SIZE + 4?
 
-Mỗi lần đọc lấy tối đa `CHUNK_SIZE` byte. Sau lần decode, nếu UTF-8 kết thúc giữa một code point, tối đa ba byte đầu có thể còn lại. Buffer cần đủ chỗ cho phần còn lại đó cộng với chunk tiếp theo. Dùng thêm bốn byte tạo một khoảng dự phòng nhỏ và bảo đảm thao tác `put` không tràn buffer.
+Each read fetches at most `CHUNK_SIZE` bytes. After decoding, if UTF-8 ends mid-code-point, up to three leading bytes may remain. The buffer needs enough room for that remainder plus the next chunk. Adding four bytes provides a small margin and ensures `put` does not overflow the buffer.
 
-### Vì sao phải lặp khi OVERFLOW?
+### Why Loop on OVERFLOW?
 
-`decodeAvailable` luôn lấy các ký tự đã sinh ra khỏi output trước khi kiểm tra kết quả. Nếu kết quả là `OVERFLOW`, input có thể vẫn còn byte chưa xử lý. Vòng lặp gọi decode tiếp với cùng input và output đã được làm rỗng.
+`decodeAvailable` always drains generated characters from output before checking the result. If the result is `OVERFLOW`, input may still have unprocessed bytes. The loop continues calling decode with the same input and the cleared output.
 
-Nếu kết quả là `UNDERFLOW`, vòng lặp dừng. Khi `endOfInput=false`, input có thể còn byte chưa hoàn chỉnh; lệnh `compact()` ngay sau đó giữ chúng cho lần đọc tiếp theo.
+If the result is `UNDERFLOW`, the loop stops. When `endOfInput=false`, input may still hold incomplete bytes; the `compact()` call right after preserves them for the next read.
 
-### Vì sao cần flush?
+### Why Is flush Needed?
 
-`decode(input, output, true)` báo rằng đây là lần gọi cuối với dữ liệu nguồn. Sau khi decode hoàn tất, `flush(output)` cho decoder cơ hội phát ra phần output còn được giữ trong trạng thái chuyển đổi. Đây là bước cuối của hợp đồng `CharsetDecoder` và phải thực hiện trước khi bỏ decoder.
+`decode(input, output, true)` signals that this is the final call with source data. After decoding completes, `flush(output)` gives the decoder a chance to emit any output still held in conversion state. This is the final step of the `CharsetDecoder` contract and must be executed before discarding the decoder.
 
-## 7. Minh họa ký tự bị chia qua hai lần đọc
+## 7. Illustrating a Character Split Across Two Reads
 
-Giả sử luồng chứa ký tự `A€B` với byte UTF-8:
+Suppose the stream contains characters `A€B` with UTF-8 bytes:
 
 ~~~text
 41 E2 82 AC 42
 ~~~
 
-Nguồn đọc trả về hai chunk:
+The read source returns two chunks:
 
 ~~~text
 Chunk 1: 41 E2 82
 Chunk 2: AC 42
 ~~~
 
-Tiến trình:
+Progression:
 
-| Bước | Input sau flip | Kết quả decode | Byte còn lại |
+| Step | Input After flip | Decode Result | Remaining Bytes |
 | --- | --- | --- | --- |
-| Đọc chunk 1 | `41 E2 82` | Sinh `A`, trả `UNDERFLOW` | `E2 82` |
-| compact | Dồn `E2 82` về đầu | Chuyển sang write mode | `E2 82` |
-| Đọc chunk 2 | `E2 82 AC 42` | Sinh `€B`, trả `UNDERFLOW` | Không còn |
-| EOF | Input rỗng, `endOfInput=true` | Không còn byte để giải mã | Không còn |
-| flush | Output cuối cùng | Hoàn tất decoder | Không còn |
+| Read chunk 1 | `41 E2 82` | Emits `A`, returns `UNDERFLOW` | `E2 82` |
+| compact | Shifts `E2 82` to front | Switches to write mode | `E2 82` |
+| Read chunk 2 | `E2 82 AC 42` | Emits `€B`, returns `UNDERFLOW` | None |
+| EOF | Empty input, `endOfInput=true` | No bytes left to decode | None |
+| flush | Final output | Completes decoder | None |
 
-Kết quả ghép từ các lần output là:
+Combined output across calls:
 
 ~~~text
 A€B
 ~~~
 
-Không có ký tự thay thế `�` vì decoder đã nhận đủ ba byte trước khi phải kết thúc luồng.
+There is no replacement character `�` because the decoder received all three bytes before the stream had to end.
 
-## 8. EOF và chuỗi UTF-8 bị cắt cụt
+## 8. EOF and Truncated UTF-8 Sequences
 
-Cần phân biệt hai tình huống:
+Two situations must be distinguished:
 
-**Chunk tạm thời kết thúc giữa ký tự:** nguồn chưa kết thúc, vì vậy gọi `decode(..., false)`. Decoder trả `UNDERFLOW` và để byte chưa đủ trong input. Đây là tình huống bình thường.
+**Chunk temporarily ends mid-character:** the source has not ended, so call `decode(..., false)`. The decoder returns `UNDERFLOW` and leaves the incomplete bytes in input. This is normal.
 
-**Toàn bộ luồng kết thúc giữa ký tự:** không còn byte nào sẽ đến, vì vậy gọi `decode(..., true)`. Chuỗi byte còn thiếu lúc này là dữ liệu UTF-8 malformed. Với chính sách `REPORT`, decoder trả lỗi và `throwException()` ném `MalformedInputException`.
+**Entire stream ends mid-character:** no more bytes will arrive, so call `decode(..., true)`. The incomplete byte sequence is now malformed UTF-8 data. With the `REPORT` policy, the decoder returns an error and `throwException()` throws `MalformedInputException`.
 
-Ví dụ ký tự `€` cần ba byte, nhưng luồng chỉ có:
+For example, `€` requires three bytes, yet the stream only has:
 
 ~~~text
 E2 82
 ~~~
 
-Nếu còn dữ liệu trong tương lai, giữ lại hai byte. Nếu đã EOF, hai byte đó không thể tạo thành một ký tự hợp lệ.
+If more data will arrive in the future, keep the two bytes. If EOF has been reached, those two bytes cannot form a valid character.
 
-### Chọn chính sách lỗi theo yêu cầu dữ liệu
+### Choosing Error Policy by Data Requirement
 
-| Chính sách | Hành vi khi EOF giữa ký tự | Khi phù hợp |
+| Policy | Behavior When EOF Mid-Character | When Appropriate |
 | --- | --- | --- |
-| `REPORT` | Báo `MalformedInputException`. | Dữ liệu cấu hình, giao thức, log cần phát hiện hỏng hoặc bị cắt cụt. |
-| `REPLACE` | Ghi ký tự thay thế cho chuỗi byte lỗi. | Nội dung hiển thị không quan trọng việc bảo toàn tuyệt đối. |
-| `IGNORE` | Bỏ qua chuỗi byte lỗi. | Chỉ dùng khi việc mất dữ liệu được chấp nhận rõ ràng. |
+| `REPORT` | Raises `MalformedInputException`. | Config, protocol, log data needing corruption or truncation detection. |
+| `REPLACE` | Emits replacement character for invalid byte sequence. | Display content where absolute preservation is not critical. |
+| `IGNORE` | Skips invalid byte sequence. | Only when data loss is explicitly acceptable. |
 
-Không nên dùng `REPLACE` để che giấu lỗi truyền tải nếu ứng dụng cần bảo đảm dữ liệu chính xác. Nếu giao thức có checksum hoặc length prefix, hãy kiểm tra chúng cùng với lỗi giải mã.
+Do not use `REPLACE` to mask transmission errors if the application needs to guarantee accurate data. If the protocol provides a checksum or length prefix, verify them alongside decoding errors.
 
-## 9. Các lỗi triển khai thường gặp
+## 9. Common Implementation Mistakes
 
-| Cách làm sai | Hậu quả | Cách làm đúng |
+| Wrong Practice | Consequence | Right Practice |
 | --- | --- | --- |
-| Tạo `new String(chunk, UTF_8)` cho từng lần đọc. | Ký tự bị chia có thể thành `�` hoặc mất dữ liệu. | Dùng một `CharsetDecoder` cho toàn luồng. |
-| Gọi `decoder.decode(input)` cho mỗi chunk. | Overload tiện ích xử lý input như một chuỗi hoàn chỉnh, reset và kết thúc decoder. | Dùng `decode(input, output, false)` trong lúc đọc. |
-| Gọi `input.clear()` sau UNDERFLOW. | Xóa byte đầu của ký tự chưa hoàn chỉnh. | Gọi `input.compact()` để giữ byte còn lại. |
-| Không xử lý OVERFLOW. | Mất output hoặc bỏ dở input còn lại. | Lấy output ra, clear output và gọi decode tiếp. |
-| Luôn truyền `endOfInput=true` cho mỗi chunk. | Chunk tạm thời bị xem như toàn bộ luồng; sequence chia đôi bị báo malformed. | Chỉ truyền true khi nguồn thật sự kết thúc. |
-| Không gọi `flush()` sau decode cuối. | Không hoàn tất đúng vòng đời decoder. | Decode với true đến UNDERFLOW rồi flush đến UNDERFLOW. |
-| Gọi decode tiếp sau khi đã end-of-input và flush. | Vi phạm trạng thái decoder. | Tạo decoder mới hoặc gọi reset trước luồng mới. |
-| Dùng chung một decoder cho nhiều luồng đồng thời. | Trạng thái giải mã bị trộn; CharsetDecoder không thread-safe. | Mỗi luồng có decoder và buffer riêng. |
+| Creating `new String(chunk, UTF_8)` for each read. | Split characters can turn into `�` or lose data. | Use a single `CharsetDecoder` for the entire stream. |
+| Calling `decoder.decode(input)` on every chunk. | The convenience overload treats input as a complete sequence, resets, and finishes the decoder. | Use `decode(input, output, false)` while reading. |
+| Calling `input.clear()` after UNDERFLOW. | Erases leading bytes of incomplete characters. | Call `input.compact()` to retain remaining bytes. |
+| Failing to handle OVERFLOW. | Loses output or drops remaining input. | Drain output, clear output, and keep calling decode. |
+| Always passing `endOfInput=true` for every chunk. | Temporary chunks are treated as the whole stream; split sequences are flagged malformed. | Only pass true when the source truly ends. |
+| Not calling `flush()` after the final decode. | Does not properly complete the decoder lifecycle. | Decode with true until UNDERFLOW, then flush until UNDERFLOW. |
+| Calling decode again after end-of-input and flush. | Violates decoder state. | Create a new decoder or call reset before a new stream. |
+| Sharing one decoder across multiple concurrent threads. | Decoding state gets corrupted; CharsetDecoder is not thread-safe. | Each stream/thread gets its own decoder and buffers. |
 
-## 10. Tích hợp với NIO và giao thức streaming
+## 10. Integrating with NIO and Streaming Protocols
 
-Ví dụ `InputStream` phía trên phù hợp cho nguồn blocking. Với NIO, cùng nguyên tắc áp dụng khi đọc từ `FileChannel` hoặc `SocketChannel`:
+The `InputStream` example above suits blocking sources. In NIO, the same principles apply when reading from a `FileChannel` or `SocketChannel`:
 
-1. Đọc byte vào `ByteBuffer` ở write mode.
-2. `flip()` để decoder đọc.
-3. Gọi `decode(input, output, false)` trong khi nguồn còn mở.
-4. Xử lý output và lặp nếu `OVERFLOW`.
-5. `compact()` để giữ byte chưa hoàn chỉnh.
-6. Khi kênh báo EOF, gọi decode với `endOfInput=true`.
-7. Flush decoder sau khi decode cuối hoàn tất.
+1. Read bytes into `ByteBuffer` in write mode.
+2. `flip()` so the decoder can read.
+3. Call `decode(input, output, false)` while the source remains open.
+4. Process output and loop if `OVERFLOW`.
+5. `compact()` to retain incomplete bytes.
+6. When the channel reports EOF, call decode with `endOfInput=true`.
+7. Flush the decoder after the final decode completes.
 
-Với `SocketChannel` non-blocking, `read()` có thể trả về 0 khi hiện chưa có byte. Khi đó không nên busy-loop; quay lại selector/event loop và chỉ đọc tiếp khi kênh sẵn sàng. Việc quản lý byte UTF-8 chưa hoàn chỉnh vẫn dùng `compact()` như trên.
+With a non-blocking `SocketChannel`, `read()` can return 0 when no bytes are currently available. In that case, do not busy-loop; return to the selector/event loop and only read again when the channel is ready. Managing incomplete UTF-8 bytes still uses `compact()` as above.
 
-### Không gắn decoder với một lần read của socket
+### Do Not Tie the Decoder to a Single Socket Read
 
-Một lần `SocketChannel.read()` chỉ phản ánh số byte hiện có trong lần đọc đó. TCP là luồng byte, không bảo toàn ranh giới message hoặc ký tự. Nếu giao thức cần biết message kết thúc ở đâu, ứng dụng phải dùng framing riêng như length prefix, delimiter hoặc cấu trúc protocol. UTF-8 decoder chỉ giải quyết chuyển đổi byte thành ký tự, không xác định ranh giới message.
+A single `SocketChannel.read()` only reflects the bytes currently available in that read call. TCP is a byte stream and does not preserve message or character boundaries. If a protocol needs to know where messages end, the application must use separate framing such as a length prefix, delimiter, or protocol structure. A UTF-8 decoder only solves converting bytes into characters, not determining message boundaries.
 
-### Mỗi stream có một decoder riêng
+### One Dedicated Decoder per Stream
 
-`CharsetDecoder` có trạng thái nội bộ và không an toàn khi nhiều thread cùng gọi. Hãy sở hữu decoder trong đối tượng xử lý một stream/session, hoặc tạo decoder cục bộ cho mỗi thao tác. Không dùng singleton decoder dùng chung cho các kết nối đồng thời.
+`CharsetDecoder` holds internal state and is unsafe when called concurrently by multiple threads. Own the decoder inside the object handling a single stream/session, or create a local decoder per operation. Do not use a shared singleton decoder across concurrent connections.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1: Dự đoán UNDERFLOW
+### Exercise 1: Predicting UNDERFLOW
 
-Một chunk kết thúc bằng hai byte `E2 82`. Với UTF-8 và `endOfInput=false`, decoder trả kết quả nào? Hai byte đó nằm ở đâu sau khi decode? Vì sao không được gọi `clear()` trên input?
+A chunk ends with two bytes `E2 82`. With UTF-8 and `endOfInput=false`, what result does the decoder return? Where are those two bytes located after decoding? Why must `clear()` not be called on input?
 
-### Bài tập 2: Theo dõi buffer
+### Exercise 2: Tracking Buffer State
 
-Cho input buffer có capacity 8, sau khi ghi nhận `41 E2 82` thì gọi `flip()` và decode. Decoder tiêu thụ `41` nhưng giữ `E2 82`. Hãy ghi lại `position` và `limit` trước và sau `compact()`. Sau đó cho biết byte mới phải được ghi từ vị trí nào.
+Given an input buffer with capacity 8, after writing `41 E2 82`, `flip()` and decode are called. The decoder consumes `41` but leaves `E2 82`. Record `position` and `limit` before and after `compact()`. Then state from which position new bytes must be written.
 
-### Bài tập 3: Phân biệt EOF tạm thời và EOF thật
+### Exercise 3: Distinguishing Temporary EOF from True EOF
 
-Với hai chunk `E2 82` rồi `AC`, giải thích vì sao lần đầu phải dùng `endOfInput=false`. Điều gì xảy ra nếu lần đầu dùng true? Khi nào mới được gọi `flush()`?
+For two chunks `E2 82` then `AC`, explain why the first call must use `endOfInput=false`. What happens if `true` is used on the first call? When may `flush()` be called?
 
-### Bài tập 4: Kiểm thử chuỗi bị cắt cụt
+### Exercise 4: Testing Truncated Sequences
 
-Tạo một luồng chỉ chứa `E2 82` rồi kết thúc. Cấu hình `CodingErrorAction.REPORT` và gọi decode cuối với `endOfInput=true`. Xác định exception được ném. Lặp lại với `REPLACE` và quan sát ký tự thay thế.
+Create a stream containing only `E2 82` and then ending. Configure `CodingErrorAction.REPORT` and call the final decode with `endOfInput=true`. Identify the exception thrown. Repeat with `REPLACE` and observe the replacement character.
 
-### Bài tập 5: Xử lý OVERFLOW
+### Exercise 5: Handling OVERFLOW
 
-Giảm output buffer xuống hai ký tự, nhưng cung cấp một chunk chứa nhiều ký tự ASCII. Theo dõi số lần `decode()` được gọi và giải thích vì sao input phải được giữ nguyên giữa các lần OVERFLOW.
+Shrink the output buffer to two characters, while supplying a chunk containing many ASCII characters. Trace how many times `decode()` is called and explain why input must be preserved between OVERFLOWs.
 
-### Bài tập 6: So sánh cách giải mã
+### Exercise 6: Comparing Decoding Approaches
 
-Giải mã byte của `A€B` theo hai chunk `41 E2 82` và `AC 42`. So sánh kết quả của hai cách: tạo `String` riêng cho từng chunk và dùng một `CharsetDecoder` cùng input buffer được compact. Giải thích vì sao chỉ cách thứ hai bảo toàn ký tự.
+Decode the bytes of `A€B` across two chunks `41 E2 82` and `AC 42`. Compare the results of two approaches: creating separate `String`s per chunk vs. using one `CharsetDecoder` with a compacted input buffer. Explain why only the second approach preserves characters.
 
-**Tự kiểm:** dùng một decoder cho toàn stream; giữ byte chưa tiêu thụ sau UNDERFLOW; lặp khi OVERFLOW; chỉ kết thúc khi EOF thật; flush đúng thứ tự; xử lý malformed input theo chính sách rõ ràng.
+**Self-check:** use one decoder for the whole stream; retain unconsumed bytes after UNDERFLOW; loop on OVERFLOW; only finish at true EOF; flush in the right order; handle malformed input under an explicit policy.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **UTF-8 code point có thể cần từ 1 đến 4 byte.** Ranh giới lần đọc không bảo đảm trùng ranh giới ký tự.
-- **Không giải mã từng chunk độc lập.** Một chunk có thể kết thúc giữa sequence nhiều byte và bị thay bằng ký tự lỗi.
-- **Dùng một `CharsetDecoder` cho toàn luồng.** Gọi `decode(input, output, false)` cho đến khi nguồn kết thúc.
-- **UNDERFLOW yêu cầu giữ input còn lại.** Dùng `compact()` để dồn byte chưa hoàn chỉnh về đầu buffer trước khi đọc tiếp.
-- **OVERFLOW yêu cầu lấy output ra và decode tiếp.** Không bỏ input chưa tiêu thụ.
-- **Chỉ truyền `endOfInput=true` khi đã EOF thật.** Chuỗi byte còn thiếu ở cuối luồng sẽ trở thành malformed input.
-- **Gọi `flush()` sau lần decode cuối.** Hoàn tất vòng đời decoder trước khi bỏ hoặc reset nó.
-- **Chọn `REPORT`, `REPLACE` hoặc `IGNORE` có chủ đích.** Dữ liệu cần toàn vẹn nên ưu tiên phát hiện lỗi thay vì âm thầm bỏ hoặc thay byte.
-- **Javadoc, compiler và decoder có nhiệm vụ riêng.** Hãy kiểm thử luồng dữ liệu thực tế bằng test chia chunk ở nhiều vị trí, đặc biệt giữa các byte UTF-8.
+- **A UTF-8 code point can take 1 to 4 bytes.** Read boundaries are not guaranteed to align with character boundaries.
+- **Do not decode each chunk independently.** A chunk may end mid-way through a multi-byte sequence and get replaced with an error character.
+- **Use a single `CharsetDecoder` for the entire stream.** Call `decode(input, output, false)` until the source ends.
+- **UNDERFLOW requires preserving remaining input.** Use `compact()` to shift incomplete bytes to the start of the buffer before reading more.
+- **OVERFLOW requires draining output and continuing to decode.** Do not discard unconsumed input.
+- **Only pass `endOfInput=true` at true EOF.** Remaining incomplete byte sequences at stream end become malformed input.
+- **Call `flush()` after the final decode.** Complete the decoder lifecycle before discarding or resetting it.
+- **Choose `REPORT`, `REPLACE`, or `IGNORE` intentionally.** Data requiring integrity should prioritize error detection over silently dropping or replacing bytes.
+- **Javadoc, compiler, and decoder each have separate roles.** Test real data flows with tests splitting chunks at multiple positions, especially mid-way through UTF-8 byte sequences.
 
-## Tài liệu chính thống
+## Official References
 
 - [Oracle – Java SE 26 API: CharsetDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 - [Oracle – Java SE 26 API: CoderResult](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CoderResult.html).
 - [Oracle – Java SE 26 API: ByteBuffer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html).
 - [Oracle – Java SE 26 API: StandardCharsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html).
 - [The Unicode Standard – UTF-8 encoding form](https://www.unicode.org/versions/latest/core-spec/chapter-3/).
-

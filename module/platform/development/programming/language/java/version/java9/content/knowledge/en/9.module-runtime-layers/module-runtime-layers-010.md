@@ -1,39 +1,39 @@
-# Quản lý vòng đời plugin và tránh giữ tham chiếu không cần thiết
+# Managing Plugin Lifecycles and Avoiding Unnecessary Reference Retention
 
-## Mục tiêu
+## Objectives
 
-Ứng dụng có kiến trúc plugin thường phải nạp thêm module khi chạy, khởi tạo các provider, cho phép plugin hoạt động trong một khoảng thời gian rồi dừng hoặc thay thế chúng. Với Java Platform Module System (JPMS), có thể tạo một `ModuleLayer` riêng cho plugin và dùng `ServiceLoader` để tìm implementation. Tuy nhiên, việc tạo layer mới không đồng nghĩa với việc có thể xóa layer ngay khi gọi một lệnh unload.
+Applications with a plugin architecture often have to load additional modules at runtime, instantiate providers, allow plugins to operate for a period, and then stop or replace them. With the Java Platform Module System (JPMS), you can create a dedicated `ModuleLayer` for plugins and use `ServiceLoader` to locate implementations. However, creating a new layer does not mean you can immediately delete the layer simply by calling an unload command.
 
-Bài này tập trung vào vòng đời của plugin, cách đóng tài nguyên và cách tránh giữ tham chiếu khiến class loader cùng các class của plugin tiếp tục tồn tại trong bộ nhớ.
+This lesson focuses on the plugin lifecycle, how to close resources, and how to avoid retaining references that keep class loaders and plugin classes alive in memory.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế các trạng thái nạp, khởi động, dừng và tháo plugin.
-- Tạo child `ModuleLayer` và tìm provider bằng `ServiceLoader.load(layer, Service.class)`.
-- Xác định các tham chiếu mạnh có thể giữ plugin sống sau khi dừng.
-- Giải phóng listener, executor, thread, ThreadLocal, context class loader và cache.
-- Thiết kế API đóng plugin bằng `AutoCloseable`.
-- Hiểu điều kiện để class loader đủ điều kiện được garbage collector thu hồi.
-- Phân biệt đóng plugin, đóng tài nguyên và class unloading.
+- Design states for loading, starting, stopping, and detaching plugins.
+- Create a child `ModuleLayer` and locate providers with `ServiceLoader.load(layer, Service.class)`.
+- Identify strong references that can keep a plugin alive after stopping.
+- Release listeners, executors, threads, ThreadLocals, context class loaders, and caches.
+- Design a plugin shutdown API using `AutoCloseable`.
+- Understand the conditions for a class loader to become eligible for garbage collection.
+- Distinguish closing a plugin, closing resources, and class unloading.
 
-Ví dụ dùng Java 17+ và API JPMS hiện hành. Các ví dụ thực nghiệm được biên dịch bằng `javac --release 17`.
+Examples use Java 17+ and current JPMS APIs. Empirical examples are compiled with `javac --release 17`.
 
-## 1. Vòng đời plugin là một quy trình có trạng thái
+## 1. The Plugin Lifecycle Is a Stateful Process
 
-Một plugin không chỉ có hai trạng thái loaded/unloaded. Nó có tài nguyên, callback và hoạt động bất đồng bộ cần được quản lý theo thứ tự.
+A plugin does not have just two states, loaded and unloaded. It has resources, callbacks, and asynchronous activities that must be managed in order.
 
-Một vòng đời thường dùng:
+A common lifecycle:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| DISCOVERED | Module/provider đã được tìm thấy và kiểm tra |
-| STARTED | Plugin đã khởi tạo và được phép nhận công việc |
-| QUIESCING | Ngừng nhận công việc mới, chờ tác vụ đang chạy hoàn tất |
-| STOPPED | Đã dừng hoạt động, hủy tác vụ và đóng tài nguyên |
-| DETACHED | Đã xóa khỏi registry, listener và các điểm truy cập của host |
-| ELIGIBLE_FOR_GC | Không còn strong reference từ GC root; class loader có thể được thu hồi |
+| DISCOVERED | Module/provider has been located and validated |
+| STARTED | Plugin has initialized and is allowed to accept work |
+| QUIESCING | Stops accepting new work, waits for in-flight tasks to finish |
+| STOPPED | Activity halted, tasks cancelled, and resources closed |
+| DETACHED | Removed from registries, listeners, and host entry points |
+| ELIGIBLE_FOR_GC | No strong references from GC roots; class loader can be reclaimed |
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~text
 DISCOVERED
@@ -42,41 +42,41 @@ DISCOVERED
 STARTED
     |
     v
-QUIESCING  ---- chặn request mới, chờ request đang chạy
+QUIESCING  ---- block new requests, wait for in-flight requests
     |
     v
-STOPPED    ---- hủy task, đóng tài nguyên, gỡ listener
+STOPPED    ---- cancel tasks, close resources, remove listeners
     |
     v
-DETACHED   ---- xóa registry và cache của host
+DETACHED   ---- clear host registries and caches
     |
     v
 ELIGIBLE_FOR_GC
-             GC có thể thu hồi class loader và class của plugin
+             GC can reclaim the plugin's class loader and classes
 ~~~
 
-`close()` có thể đưa plugin đến trạng thái STOPPED hoặc DETACHED tùy thiết kế API. Nó không tự bảo đảm plugin đã được garbage collector thu hồi. Việc thu hồi bộ nhớ xảy ra sau đó nếu không còn đường tham chiếu mạnh từ các GC root.
+`close()` may bring the plugin to the STOPPED or DETACHED state depending on the API design. It does not guarantee the plugin has already been reclaimed by the garbage collector. Memory reclamation happens later if no strong reference paths remain from GC roots.
 
-Một plugin manager nên xác định rõ ai sở hữu từng tài nguyên và ai chịu trách nhiệm đóng tài nguyên đó. Nếu host đăng ký listener, executor hoặc callback thay mặt plugin, host cần có cách hủy đăng ký tương ứng.
+A plugin manager should clearly define who owns each resource and who is responsible for closing it. If the host registers listeners, executors, or callbacks on behalf of a plugin, the host must provide a corresponding way to unregister them.
 
-## 2. Phân biệt ModuleLayer, ClassLoader và ServiceLoader
+## 2. Distinguishing ModuleLayer, ClassLoader, and ServiceLoader
 
-Ba đối tượng này có vai trò khác nhau:
+These three objects have distinct roles:
 
-- **ModuleLayer**: mô hình một tập module đã được phân giải và liên kết với các layer cha. Layer chứa quan hệ giữa module và class loader.
-- **ClassLoader**: nạp định nghĩa class. Các đối tượng thuộc class được nạp bởi loader đó gắn với vòng đời của loader.
-- **ServiceLoader**: tìm và khởi tạo provider cho một service type. Instance ServiceLoader có thể giữ cache provider và tham chiếu đến layer hoặc loader liên quan.
+- **ModuleLayer**: models a set of resolved modules linked to parent layers. The layer holds the relationships between modules and class loaders.
+- **ClassLoader**: loads class definitions. Objects belonging to classes loaded by that loader are tied to the loader's lifecycle.
+- **ServiceLoader**: finds and instantiates providers for a service type. A ServiceLoader instance can cache providers and retain references to the associated layer or loader.
 
-Khi tạo plugin layer, host thường có luồng:
+When creating a plugin layer, the host usually follows this flow:
 
-1. Tìm module plugin trên module path.
-2. Phân giải cấu hình và liên kết provider.
-3. Tạo child ModuleLayer.
-4. Tạo ServiceLoader cho layer đó.
-5. Lấy provider và khởi động plugin.
-6. Dừng plugin, đóng tài nguyên và bỏ các tham chiếu đến loader/layer.
+1. Locate plugin modules on the module path.
+2. Resolve the configuration and bind providers.
+3. Create a child ModuleLayer.
+4. Create a ServiceLoader for that layer.
+5. Obtain providers and start plugins.
+6. Stop plugins, close resources, and drop references to loaders/layers.
 
-Ví dụ API tạo layer:
+Example layer-creation API:
 
 ~~~java
 Configuration configuration = ModuleLayer.boot()
@@ -90,15 +90,15 @@ ModuleLayer pluginLayer = ModuleLayer.boot()
         .defineModulesWithOneLoader(configuration, null);
 ~~~
 
-Ở đây, `pluginPath` là thư mục chứa modular JAR của plugin. Finder đầu tiên rỗng vì các module nền tảng và API host đã nằm trong cấu hình của boot layer; finder thứ hai tìm plugin. `null` chọn bootstrap class loader làm parent loader cho loader được tạo trong child layer.
+Here, `pluginPath` is the directory containing the plugin's modular JAR. The first finder is empty because platform modules and the host API are already in the boot layer's configuration; the second finder locates the plugin. `null` selects the bootstrap class loader as the parent loader for the loader created in the child layer.
 
-Đây là cách tạo layer cho plugin module có dependency đến API module đã có trong parent layer. Nếu ứng dụng có cấu trúc loader hoặc parent layer khác, phải chọn parent loader phù hợp với loader hierarchy của layer đó.
+This is how to create a layer for a plugin module that depends on an API module already present in a parent layer. If the application has a different loader structure or parent layer, select a parent loader matching that layer's loader hierarchy.
 
-Không nên cast loader do ModuleLayer tạo ra sang `URLClassLoader` hoặc giả định mọi loader đều có phương thức `close()`. JPMS không cam kết loại loader cụ thể cho các layer.
+Do not cast a loader created by ModuleLayer to `URLClassLoader` or assume every loader has a `close()` method. JPMS does not guarantee a specific loader class for layers.
 
-## 3. Tạo API plugin với hợp đồng đóng tài nguyên
+## 3. Designing a Plugin API with a Resource-Closing Contract
 
-Host và plugin nên giao tiếp qua một API module nhỏ, ổn định. Interface plugin có thể kế thừa `AutoCloseable`:
+The host and plugins should communicate through a small, stable API module. The plugin interface can extend `AutoCloseable`:
 
 ~~~java
 package com.example.plugin.api;
@@ -113,7 +113,7 @@ public interface Plugin extends AutoCloseable {
 }
 ~~~
 
-Module API export package chứa interface:
+The API module exports the package containing the interface:
 
 ~~~java
 module com.example.plugin.api {
@@ -121,16 +121,16 @@ module com.example.plugin.api {
 }
 ~~~
 
-Quy ước nên được ghi rõ trong hợp đồng:
+Conventions should be clearly documented in the contract:
 
-- `start()` chỉ được gọi khi plugin đang ở trạng thái DISCOVERED.
-- `close()` dừng plugin, hủy công việc nền và đóng tài nguyên plugin sở hữu.
-- `close()` nên idempotent: gọi nhiều lần vẫn an toàn.
-- Sau khi `close()` hoàn tất, plugin không tiếp tục phát callback hoặc gửi công việc mới cho host.
-- Nếu plugin không thể dừng ngay, host cần một quy trình chờ hoặc timeout rõ ràng.
-- Exception khi đóng một plugin không được ngăn host cố gắng đóng các plugin còn lại.
+- `start()` is called only when the plugin is in the DISCOVERED state.
+- `close()` stops the plugin, cancels background work, and closes resources owned by the plugin.
+- `close()` should be idempotent: calling it multiple times remains safe.
+- After `close()` completes, the plugin must not continue firing callbacks or submitting new work to the host.
+- If a plugin cannot stop immediately, the host needs a clear waiting procedure or timeout.
+- An exception when closing one plugin must not prevent the host from attempting to close the remaining plugins.
 
-Có thể mở rộng hợp đồng để truyền context:
+The contract can be extended to pass a context:
 
 ~~~java
 public interface Plugin extends AutoCloseable {
@@ -143,17 +143,17 @@ public interface Plugin extends AutoCloseable {
 }
 ~~~
 
-`PluginContext` nên cung cấp các API có thể thu hồi như đăng ký listener trả về một registration handle, đăng ký command trả về handle, hoặc tạo executor thuộc quyền sở hữu của plugin. Handle nên implement `AutoCloseable` để plugin có thể gỡ đăng ký trong `close()`.
+`PluginContext` should provide revocable APIs such as registering a listener returning a registration handle, registering a command returning a handle, or creating an executor owned by the plugin. Handles should implement `AutoCloseable` so the plugin can unregister them in `close()`.
 
-## 4. Nạp plugin trong một child ModuleLayer
+## 4. Loading a Plugin in a Child ModuleLayer
 
-Ví dụ gồm ba module:
+The example has three modules:
 
-- `com.example.plugin.api`: chứa interface Plugin.
-- `com.example.plugin.host`: ứng dụng host, khai báo `uses Plugin`.
-- `com.example.plugin.hello`: provider module, khai báo `provides Plugin with HelloPlugin`.
+- `com.example.plugin.api`: contains the Plugin interface.
+- `com.example.plugin.host`: host application, declaring `uses Plugin`.
+- `com.example.plugin.hello`: provider module, declaring `provides Plugin with HelloPlugin`.
 
-Module host:
+Host module:
 
 ~~~java
 module com.example.plugin.host {
@@ -163,7 +163,7 @@ module com.example.plugin.host {
 }
 ~~~
 
-Module plugin:
+Plugin module:
 
 ~~~java
 module com.example.plugin.hello {
@@ -212,36 +212,36 @@ public final class HelloPlugin implements Plugin {
 }
 ~~~
 
-Host tìm provider trong đúng layer:
+The host looks up providers in the exact layer:
 
 ~~~java
 ServiceLoader<Plugin> services =
         ServiceLoader.load(pluginLayer, Plugin.class);
 ~~~
 
-Dùng overload có tham số `ModuleLayer` giúp chỉ rõ layer cần tìm provider. Điều này quan trọng khi ứng dụng có nhiều phiên bản plugin hoặc nhiều layer độc lập.
+Using the overload that takes a `ModuleLayer` specifies the exact layer to search for providers. This is important when an application has multiple plugin versions or multiple independent layers.
 
-Với plugin nằm trong child layer, không nên giữ ServiceLoader trong singleton của host sau khi plugin đã dừng. ServiceLoader có thể giữ cache provider và giữ các tham chiếu cần thiết cho discovery.
+For plugins residing in a child layer, do not keep the ServiceLoader in a host singleton after the plugin has stopped. ServiceLoader can cache providers and retain references required for discovery.
 
-## 5. Dừng plugin theo thứ tự an toàn
+## 5. Stopping Plugins in a Safe Order
 
-Một quy trình unload nên thực hiện theo thứ tự:
+An unload procedure should execute in order:
 
-1. Chặn request mới đến plugin.
-2. Đánh dấu plugin đang dừng để host không cấp thêm callback hoặc task.
-3. Chờ các request/callback đang chạy hoàn tất hoặc hết thời gian chờ.
-4. Gỡ listener, hook, command, route và callback đã đăng ký.
-5. Hủy scheduled task và dừng executor do plugin sở hữu.
-6. Đóng socket, file, watcher, connection và tài nguyên bên ngoài.
-7. Xóa plugin instance khỏi registry và cache của host.
-8. Bỏ ServiceLoader, Provider, Stream, Class, Method, MethodHandle, ModuleLayer và ClassLoader tham chiếu đến plugin.
-9. Trả quyền điều khiển cho host; class loader chỉ đủ điều kiện được GC nếu không còn strong reference nào khác.
+1. Block new requests to the plugin.
+2. Mark the plugin as stopping so the host stops dispatching callbacks or tasks.
+3. Wait for in-flight requests/callbacks to complete or time out.
+4. Remove registered listeners, hooks, commands, routes, and callbacks.
+5. Cancel scheduled tasks and shut down executors owned by the plugin.
+6. Close sockets, files, watchers, connections, and external resources.
+7. Remove plugin instances from host registries and caches.
+8. Drop ServiceLoader, Provider, Stream, Class, Method, MethodHandle, ModuleLayer, and ClassLoader references pointing to the plugin.
+9. Return control to the host; the class loader is eligible for GC only if no other strong references remain.
 
-Không nên đóng plugin trước khi host đã ngừng gửi công việc mới. Nếu callback vẫn đang chạy khi plugin bị tháo, nó có thể truy cập tài nguyên đã đóng hoặc tiếp tục giữ class loader sống.
+Do not close a plugin before the host has stopped sending new work. If a callback is still running while the plugin is being torn down, it may access closed resources or keep the class loader alive.
 
-### 5.1. Đóng nhiều plugin mà vẫn cố gắng đóng hết
+### 5.1. Closing Multiple Plugins While Still Attempting to Close All
 
-Khi một manager quản lý nhiều plugin, nên đóng theo thứ tự ngược với thứ tự khởi động và tiếp tục đóng các plugin khác nếu một plugin gặp lỗi:
+When a manager oversees multiple plugins, close them in reverse startup order and continue closing remaining plugins if one fails:
 
 ~~~java
 RuntimeException failure = null;
@@ -265,24 +265,24 @@ if (failure != null) {
 }
 ~~~
 
-Ví dụ trên thể hiện chính sách đóng ngược thứ tự và gom lỗi. Trong ứng dụng thực tế, manager còn cần gỡ plugin khỏi registry, hủy đăng ký listener và chờ tác vụ nền trước khi xóa danh sách instance.
+The example above demonstrates reverse-order closing and exception aggregation. In a real application, the manager must also remove plugins from registries, unregister listeners, and wait for background tasks before clearing the instance list.
 
-## 6. Những tham chiếu thường khiến plugin không được thu hồi
+## 6. References That Commonly Prevent Plugin Reclamation
 
-Garbage collector chỉ thu hồi một object graph khi không còn đường đi mạnh từ GC root. Việc gọi `close()` không xóa các đường tham chiếu mà host hoặc thread khác vẫn đang giữ.
+The garbage collector only reclaims an object graph when no strong path remains from GC roots. Calling `close()` does not erase reference paths still held by the host or other threads.
 
-### 6.1. Registry và cache của host
+### 6.1. Host Registries and Caches
 
-Ví dụ host giữ plugin trong map:
+For example, the host stores plugins in a map:
 
 ~~~java
 Map<String, Plugin> plugins = new HashMap<>();
 plugins.put(plugin.id(), plugin);
 ~~~
 
-Sau khi dừng, nếu không xóa entry, map vẫn giữ plugin instance. Instance lại giữ class của plugin, và class gắn với class loader đã nạp nó.
+After stopping, if the entry is not removed, the map continues to hold the plugin instance. The instance holds the plugin's class, and the class is tied to the class loader that loaded it.
 
-Gỡ entry khi unload:
+Remove the entry on unload:
 
 ~~~java
 Plugin plugin = plugins.remove(pluginId);
@@ -292,39 +292,39 @@ if (plugin != null) {
 }
 ~~~
 
-Trong ứng dụng đồng thời, cần phối hợp việc gỡ registry với trạng thái QUIESCING để không có thread khác lấy lại plugin trong lúc đang đóng.
+In concurrent applications, coordinate registry removal with the QUIESCING state so another thread cannot retrieve the plugin while it is closing.
 
-Các cache khác cũng cần kiểm tra: cache callback, command registry, dependency injection container, router, scheduler, event bus và map lưu metadata.
+Other caches must also be checked: callback caches, command registries, dependency injection containers, routers, schedulers, event buses, and metadata maps.
 
-### 6.2. Listener, callback và lambda
+### 6.2. Listeners, Callbacks, and Lambdas
 
-Một event bus thuộc host có thể giữ callback được tạo từ class plugin:
+A host event bus may retain a callback created from a plugin class:
 
 ~~~java
 eventBus.register(plugin::onEvent);
 ~~~
 
-Method reference giữ tham chiếu đến receiver. Nếu host không unregister callback, receiver và class loader có thể còn sống.
+A method reference retains a reference to its receiver. If the host does not unregister the callback, the receiver and class loader can stay alive.
 
-Nên giữ registration handle:
+Retain a registration handle:
 
 ~~~java
 AutoCloseable registration = eventBus.register(plugin::onEvent);
 
 try {
-    // Plugin hoạt động.
+    // Plugin active.
 } finally {
     registration.close();
 }
 ~~~
 
-Nếu plugin đăng ký nhiều listener, lưu các handle và đóng tất cả trong lifecycle cleanup. Không chỉ xóa instance plugin khỏi danh sách chính.
+If a plugin registers multiple listeners, store all handles and close all of them during lifecycle cleanup. Do not merely remove the plugin instance from the main list.
 
-### 6.3. Thread và ExecutorService
+### 6.3. Threads and ExecutorService
 
-Thread đang chạy code plugin có thể giữ stack frame, Runnable, context class loader hoặc ThreadLocal value thuộc plugin. Một thread chưa kết thúc có thể giữ class loader sống.
+A thread running plugin code can hold stack frames, Runnables, context class loaders, or ThreadLocal values belonging to the plugin. An unterminated thread can keep the class loader alive.
 
-Plugin nên sở hữu executor của mình và dừng nó khi close:
+A plugin should own its executor and shut it down on close:
 
 ~~~java
 private ScheduledExecutorService executor;
@@ -359,15 +359,15 @@ public void close() {
 }
 ~~~
 
-`shutdownNow()` gửi interrupt đến các task đang chạy; task phải hợp tác bằng cách kiểm tra interrupt hoặc thoát khỏi thao tác blocking phù hợp. Timeout không làm một task không hợp tác tự biến mất. Nếu thread còn chạy, plugin class loader vẫn có thể bị giữ.
+`shutdownNow()` sends an interrupt to running tasks; tasks must cooperate by checking for interruption or exiting blocking operations appropriately. A timeout does not make an uncooperative task disappear. If the thread keeps running, the plugin class loader can still be retained.
 
-Không dùng `Thread.stop()` để cưỡng bức dừng plugin. Cách đó không an toàn cho trạng thái dùng chung và không phải cơ chế lifecycle hợp lệ.
+Do not use `Thread.stop()` to forcefully stop a plugin. That is unsafe for shared state and is not a valid lifecycle mechanism.
 
-### 6.4. Thread context class loader
+### 6.4. Thread Context Class Loader
 
-Một số thư viện dùng thread context class loader (TCCL) để tìm resource hoặc service. Nếu host thread pool đặt TCCL thành loader của plugin rồi không khôi phục, thread pool có thể giữ loader plugin sống.
+Some libraries use the thread context class loader (TCCL) to locate resources or services. If a host thread pool sets the TCCL to the plugin's loader and fails to restore it, the thread pool can keep the plugin loader alive.
 
-Khi tạm thay TCCL, lưu và khôi phục giá trị cũ:
+When temporarily changing the TCCL, save and restore the previous value:
 
 ~~~java
 Thread thread = Thread.currentThread();
@@ -381,11 +381,11 @@ try {
 }
 ~~~
 
-Nếu plugin tạo thread riêng, nên đặt TCCL có chủ đích và kết thúc thread khi plugin dừng. Không để thread lâu dài của host giữ TCCL trỏ vào plugin đã tháo.
+If a plugin creates its own threads, set the TCCL deliberately and terminate those threads when the plugin stops. Do not leave long-lived host threads holding a TCCL pointing to an unloaded plugin.
 
-### 6.5. ThreadLocal trên thread dùng chung
+### 6.5. ThreadLocal on Shared Threads
 
-ThreadLocal value có thể giữ object plugin trên thread pool tồn tại lâu hơn plugin:
+ThreadLocal values can retain plugin objects on thread pools that outlive the plugin:
 
 ~~~java
 private static final ThreadLocal<Object> CONTEXT =
@@ -401,65 +401,65 @@ void handle() {
 }
 ~~~
 
-Phải gọi `remove()` trên chính thread đã đặt value. Plugin không thể tự xóa ThreadLocal value đang nằm trên một thread khác nếu không có cơ chế phối hợp với thread đó. Vì vậy, ưu tiên scope rõ ràng và cleanup trong `finally`.
+`remove()` must be called on the exact thread that set the value. A plugin cannot directly remove a ThreadLocal value residing on another thread without coordinating with that thread. Therefore, prefer clear scoping and cleanup in `finally`.
 
-### 6.6. Static registry, MBean và shutdown hook
+### 6.6. Static Registries, MBeans, and Shutdown Hooks
 
-Các registry sống lâu thuộc host hoặc JDK có thể giữ object plugin:
+Long-lived registries belonging to the host or JDK can retain plugin objects:
 
-- Event bus hoặc logging framework.
-- MBean server.
-- Shutdown hook.
-- JDBC driver được đăng ký toàn cục.
-- Timer, scheduler hoặc callback toàn cục.
-- Cache static của host chứa Class, Method hoặc plugin instance.
+- Event buses or logging frameworks.
+- MBean servers.
+- Shutdown hooks.
+- Globally registered JDBC drivers.
+- Global timers, schedulers, or callbacks.
+- Host static caches holding Class, Method, or plugin instances.
 
-Khi plugin đăng ký tài nguyên vào một registry ngoài quyền sở hữu của nó, phải giữ thông tin để deregister trong `close()`. Chỉ deregister đúng registration do plugin tạo; không xóa tài nguyên của module khác.
+When a plugin registers a resource in a registry outside its own ownership, it must retain the information needed to deregister it in `close()`. Deregister only the exact registrations created by that plugin; do not remove resources belonging to other modules.
 
-Static field bên trong chính plugin không tự tạo GC root. Vấn đề xuất hiện khi một object sống lâu hơn ở phía host/JDK/thread giữ tham chiếu tới object hoặc class plugin.
+Static fields inside the plugin itself do not create a GC root on their own. The problem occurs when an object that outlives the plugin on the host/JDK/thread side holds a reference to a plugin object or class.
 
-### 6.7. Reflection và metadata cache
+### 6.7. Reflection and Metadata Caches
 
-Các đối tượng sau có thể giữ class hoặc loader plugin:
+The following objects can retain a plugin class or loader:
 
 - `Class<?>`
 - `Method`, `Constructor`, `Field`
 - `MethodHandle`, `MethodType`, `MethodHandles.Lookup`
-- Proxy class hoặc proxy instance
+- Proxy classes or proxy instances
 - `ServiceLoader.Provider`
 - `Module`, `ModuleLayer`, `ClassLoader`
 
-Nếu host cache metadata reflection theo plugin, phải xóa entry khi tháo plugin. Đừng chỉ xóa object instance trong khi vẫn giữ Class hoặc Method trong một cache toàn cục.
+If the host caches reflection metadata per plugin, remove those entries when detaching the plugin. Do not delete only object instances while leaving Class or Method objects in a global cache.
 
-## 7. Quản lý ServiceLoader và Provider reference
+## 7. Managing ServiceLoader and Provider References
 
-ServiceLoader có thể cache provider đã được tạo. Các đối tượng `ServiceLoader.Provider`, provider instance và stream từ `ServiceLoader.stream()` cũng có thể giữ class/provider reference.
+ServiceLoader can cache instantiated providers. `ServiceLoader.Provider` objects, provider instances, and streams from `ServiceLoader.stream()` can also retain class/provider references.
 
-Khi kết thúc một phiên plugin:
+When ending a plugin session:
 
-- Không giữ ServiceLoader trong singleton hoặc cache lâu dài của host.
-- Đóng hoặc kết thúc phạm vi xử lý stream nếu đang giữ stream.
-- Xóa danh sách provider instance.
-- Xóa các Provider object hoặc Class<?> đã lưu để hiển thị metadata.
-- Không giữ plugin instance trong callback, task hoặc exception cache.
-- Chỉ tạo ServiceLoader mới khi cần nạp layer hoặc phiên plugin mới.
+- Do not keep ServiceLoader in a host singleton or long-lived cache.
+- Close or finish processing streams if a stream is held.
+- Clear lists of provider instances.
+- Clear Provider objects or `Class<?>` objects saved for displaying metadata.
+- Do not retain plugin instances in callbacks, tasks, or exception caches.
+- Create a new ServiceLoader only when loading a new layer or plugin session.
 
-`ServiceLoader.reload()` xóa cache provider của chính ServiceLoader đó, nhưng không gỡ listener, dừng thread, xóa provider instance do ứng dụng đã sao chép ra ngoài hoặc loại bỏ tham chiếu đến ModuleLayer. Không dùng `reload()` như một lệnh unload.
+`ServiceLoader.reload()` clears that ServiceLoader's own provider cache, but does not remove listeners, stop threads, clear provider instances copied out by the application, or drop references to the ModuleLayer. Do not use `reload()` as an unload command.
 
-Với plugin layer, dùng API chỉ định layer:
+For a plugin layer, use the layer-accepting API:
 
 ~~~java
 ServiceLoader<Plugin> services =
         ServiceLoader.load(pluginLayer, Plugin.class);
 ~~~
 
-Khi đã dừng plugin, bỏ cả ServiceLoader và provider objects. Nếu cần tiếp tục dùng các plugin khác, hãy quản lý ServiceLoader theo từng layer hoặc từng phiên plugin.
+Once plugins have stopped, drop both the ServiceLoader and provider objects. If other plugins must continue running, manage ServiceLoader instances per layer or per plugin session.
 
-## 8. Ví dụ hoàn chỉnh: nạp, chạy và đóng một plugin module
+## 8. Complete Example: Loading, Running, and Closing a Plugin Module
 
-Ví dụ này biên dịch API và host thành các modular JAR nằm trong `host-mods`, còn plugin nằm riêng trong `plugin-mods`. Host tạo child layer từ plugin path, tìm provider, chạy rồi đóng plugin. Phạm vi method kết thúc sẽ giải phóng các local strong reference đến layer và ServiceLoader.
+This example compiles the API and host into modular JARs placed in `host-mods`, while the plugin sits separately in `plugin-mods`. The host creates a child layer from the plugin path, locates providers, runs, and then closes the plugin. Ending the method scope releases local strong references to the layer and ServiceLoader.
 
-### 8.1. Cấu trúc dự án
+### 8.1. Project Structure
 
 ~~~text
 plugin-demo/
@@ -475,7 +475,7 @@ plugin-demo/
         └── com/example/plugin/hello/HelloPlugin.java
 ~~~
 
-### 8.2. API module
+### 8.2. API Module
 
 File `src/com.example.plugin.api/module-info.java`:
 
@@ -497,7 +497,7 @@ public interface Plugin extends AutoCloseable {
 }
 ~~~
 
-### 8.3. Host module
+### 8.3. Host Module
 
 File `src/com.example.plugin.host/module-info.java`:
 
@@ -577,11 +577,11 @@ public final class Main {
 }
 ~~~
 
-`ModuleFinder.of()` là finder rỗng ở phía trước parent configuration. Plugin được tìm trong `ModuleFinder.of(pluginPath)`. Boot layer đã chứa API module mà plugin cần. `resolveAndBind` giải quyết plugin module và các provider liên quan; `defineModulesWithOneLoader` tạo child layer với loader phù hợp với boot layer.
+`ModuleFinder.of()` is an empty finder placed before the parent configuration. The plugin is found in `ModuleFinder.of(pluginPath)`. The boot layer already contains the API module needed by the plugin. `resolveAndBind` resolves the plugin module and related providers; `defineModulesWithOneLoader` creates a child layer with a loader aligned with the boot layer.
 
-Method `runPlugins` giới hạn phạm vi tham chiếu: sau khi đóng plugin, danh sách provider được xóa, ServiceLoader và ModuleLayer không được trả ra ngoài. Khi method kết thúc, các local reference này không còn được giữ bởi host code.
+The `runPlugins` method limits reference scope: after closing plugins, the provider list is cleared, and ServiceLoader and ModuleLayer are not returned outside. When the method finishes, these local references are no longer held by host code.
 
-### 8.4. Plugin module
+### 8.4. Plugin Module
 
 File `src/com.example.plugin.hello/module-info.java`:
 
@@ -632,9 +632,9 @@ public final class HelloPlugin implements Plugin {
 }
 ~~~
 
-### 8.5. Biên dịch và đóng gói
+### 8.5. Compiling and Packaging
 
-Chạy tại thư mục `plugin-demo`:
+Run in the `plugin-demo` directory:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.example.plugin.api,com.example.plugin.host,com.example.plugin.hello
@@ -647,13 +647,13 @@ jar --create --file host-mods/com.example.plugin.host.jar -C out/com.example.plu
 jar --create --file plugin-mods/com.example.plugin.hello.jar -C out/com.example.plugin.hello .
 ~~~
 
-Chạy host và truyền thư mục plugin:
+Run the host and pass the plugin directory:
 
 ~~~bash
 java --module-path host-mods --module com.example.plugin.host/com.example.plugin.host.Main plugin-mods
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Hello from JPMS plugin
@@ -661,39 +661,39 @@ started=hello
 closed=hello
 ~~~
 
-Ví dụ xác nhận plugin được nạp từ module path riêng, tìm bằng ServiceLoader trong child layer, khởi động và nhận lệnh close. Nó không chứng minh class loader đã được GC ngay sau khi method kết thúc; việc đó phụ thuộc toàn bộ tham chiếu còn lại và thời điểm garbage collection.
+The example confirms that the plugin is loaded from a separate module path, discovered with ServiceLoader in a child layer, started, and receives the close call. It does not prove the class loader was garbage collected immediately after the method finished; that depends on all remaining references and garbage collection timing.
 
-## 9. Vì sao ModuleLayer không có lệnh unload?
+## 9. Why Does ModuleLayer Have No Unload Command?
 
-`ModuleLayer` không implement `AutoCloseable` và không có API `unload()`. Module system cho phép tạo layer và truy cập module, nhưng không cung cấp lệnh cưỡng bức xóa class hoặc dừng mọi thread thuộc layer.
+`ModuleLayer` does not implement `AutoCloseable` and has no `unload()` API. The module system allows creating layers and accessing modules, but does not provide a command to forcefully delete classes or stop all threads belonging to a layer.
 
-Class unloading gắn với class loader. Một class loader có thể đủ điều kiện thu hồi khi:
+Class unloading is tied to class loaders. A class loader can become eligible for reclamation when:
 
-- Không còn object nào có thể truy cập class loader bằng strong reference.
-- Không còn object instance, Class, reflection metadata hoặc callback sống lâu giữ class của plugin.
-- Không còn thread đang chạy code plugin hoặc giữ TCCL trỏ đến loader.
-- Không còn registry/cache ở host hoặc thư viện bên ngoài giữ object thuộc plugin.
-- Không còn ModuleLayer, ServiceLoader hoặc provider reference được giữ từ vùng sống lâu.
+- No objects can reach the class loader via strong references.
+- No object instances, Class objects, reflection metadata, or long-lived callbacks retain plugin classes.
+- No threads are running plugin code or holding a TCCL pointing to the loader.
+- No host or external library registries/caches retain objects belonging to the plugin.
+- No ModuleLayer, ServiceLoader, or provider references are held from long-lived regions.
 
-Ngay cả khi các điều kiện này đã thỏa mãn, garbage collector vẫn quyết định thời điểm thu hồi. `System.gc()` chỉ là lời gợi ý; nó không bảo đảm class unloading xảy ra ngay hoặc xảy ra trong một khoảng thời gian xác định.
+Even when these conditions are satisfied, the garbage collector still decides when reclamation happens. `System.gc()` is only a hint; it does not guarantee class unloading happens immediately or within a deterministic timeframe.
 
-Không nên dùng việc `WeakReference.get() == null` trong một test đơn lẻ làm tiêu chí correctness bắt buộc. Có thể dùng WeakReference trong diagnostic hoặc stress test để quan sát xu hướng, nhưng GC có thể trì hoãn việc thu hồi.
+Do not use `WeakReference.get() == null` in a single unit test as a mandatory correctness criterion. WeakReference can be used in diagnostic or stress tests to observe trends, but GC can delay reclamation.
 
-### 9.1. Đóng URLClassLoader không đồng nghĩa unload
+### 9.1. Closing a URLClassLoader Does Not Mean Unloading
 
-Với plugin classpath cũ, `URLClassLoader.close()` đóng các tài nguyên mở để đọc JAR và ngăn loader tiếp tục mở resource mới từ các URL đã đóng. Nó không cưỡng bức unload class, không dừng thread và không xóa tham chiếu do ứng dụng giữ.
+For legacy classpath plugins, `URLClassLoader.close()` closes open resources for reading JARs and prevents the loader from opening new resources from closed URLs. It does not force class unloading, stop threads, or clear references held by the application.
 
-Với plugin dùng JPMS ModuleLayer, hãy dùng lifecycle của plugin và bỏ các reference tới layer/loader; đừng giả định loader nội bộ là URLClassLoader để gọi `close()`.
+For plugins using JPMS ModuleLayer, use the plugin lifecycle and drop references to layers/loaders; do not assume internal loaders are URLClassLoaders in order to call `close()`.
 
-### 9.2. Parent class loader và plugin class loader
+### 9.2. Parent Class Loaders and Plugin Class Loaders
 
-Class loader của plugin thường giữ quan hệ cha để nhìn thấy API chung. Parent loader không tự động giữ tất cả child loader. Tuy nhiên, nếu host lưu plugin instance hoặc Class của plugin trong registry thuộc parent loader, object graph từ host sẽ giữ plugin sống.
+A plugin's class loader typically keeps a parent link to see shared APIs. A parent loader does not automatically retain all child loaders. However, if the host stores a plugin instance or plugin Class in a registry belonging to the parent loader, the object graph from the host will keep the plugin alive.
 
-Thiết kế API nên đặt interface ổn định ở parent layer; implementation nằm ở child layer. Khi unload, host chỉ giữ thông tin thuần như plugin ID, trạng thái hoặc cấu hình không tham chiếu đến class plugin.
+API design should place stable interfaces in a parent layer; implementations live in child layers. When unloading, the host retains only plain data such as plugin ID, status, or configuration that do not reference plugin classes.
 
-## 10. Cách thiết kế PluginManager để không giữ reference
+## 10. Designing a PluginManager That Avoids Retaining References
 
-Một PluginManager có thể giữ một handle trong thời gian plugin hoạt động:
+A PluginManager can hold a handle while a plugin is active:
 
 ~~~java
 final class PluginHandle {
@@ -715,7 +715,7 @@ final class PluginHandle {
 }
 ~~~
 
-Khi tháo plugin, manager phải xóa handle khỏi registry:
+When detaching a plugin, the manager must remove the handle from the registry:
 
 ~~~java
 PluginHandle handle = registry.remove(pluginId);
@@ -725,96 +725,96 @@ if (handle != null) {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa ownership cơ bản. Một manager thực tế còn giữ layer và ServiceLoader trong một đối tượng phiên plugin; khi đóng phiên, nó phải:
+The example above illustrates basic ownership only. A real manager also holds the layer and ServiceLoader in a plugin session object; when closing the session, it must:
 
-- Ngừng cấp request mới.
-- Chờ các lời gọi đang chạy.
-- Gọi close cho provider.
-- Hủy các registration handle.
-- Dừng executor và thread.
-- Xóa provider list và ServiceLoader.
-- Xóa PluginHandle khỏi registry.
-- Xóa reference tới ModuleLayer và ClassLoader.
-- Không trả các object plugin hoặc Class ra cache của host.
+- Stop dispatching new requests.
+- Wait for in-flight calls.
+- Call close on providers.
+- Cancel registration handles.
+- Stop executors and threads.
+- Clear provider lists and ServiceLoader.
+- Remove PluginHandle from the registry.
+- Clear references to ModuleLayer and ClassLoader.
+- Avoid leaking plugin objects or Class objects into host caches.
 
-Nếu API trả một object plugin cho nhiều consumer, cần xác định rõ consumer phải ngừng sử dụng object đó trước khi unload. Một plugin không thể an toàn bị tháo trong khi thread khác vẫn đang gọi method của nó.
+If an API hands a plugin object out to multiple consumers, make it clear that consumers must stop using that object before unloading. A plugin cannot be safely detached while another thread is still calling its methods.
 
-## 11. Hot reload an toàn
+## 11. Safe Hot Reloading
 
-Hot reload thường nên tạo một phiên plugin mới trước, chuyển traffic sang phiên mới, rồi dừng phiên cũ:
+Hot reloading should generally create a new plugin session first, shift traffic to the new session, and then stop the old session:
 
-1. Nạp module và tạo layer mới.
-2. Khởi tạo provider mới, kiểm tra health.
-3. Chuyển registry/route sang plugin mới.
-4. Chặn request mới đến plugin cũ.
-5. Chờ request cũ hoàn tất.
-6. Đóng plugin cũ và tài nguyên của nó.
-7. Gỡ listener, task, cache và handle cũ.
-8. Bỏ ServiceLoader, provider, layer và loader cũ.
+1. Load modules and create a new layer.
+2. Instantiate new providers and perform health checks.
+3. Switch registries/routes to the new plugin.
+4. Block new requests to the old plugin.
+5. Wait for old requests to complete.
+6. Close the old plugin and its resources.
+7. Remove old listeners, tasks, caches, and handles.
+8. Drop the old ServiceLoader, providers, layer, and loader.
 
-Trong thời gian chuyển đổi, hai phiên plugin có thể cùng tồn tại. Cần có giới hạn số phiên, timeout cho shutdown và chính sách rollback nếu plugin mới không khởi động được.
+During transition, two plugin versions may coexist. Enforce limits on version count, shutdown timeouts, and rollback policies if the new plugin fails to start.
 
-Không thay thế một class loader đang phục vụ request bằng cách sửa registry ngay lập tức rồi giả định các thread cũ tự dừng. Các request đã lấy reference tới plugin cũ vẫn có thể tiếp tục chạy.
+Do not replace a class loader currently serving requests by immediately mutating a registry and assuming old threads stop on their own. Requests that already acquired a reference to the old plugin can still continue running.
 
-## 12. Checklist tìm memory leak sau khi unload
+## 12. Checklist for Finding Memory Leaks After Unloading
 
-Khi plugin đã close nhưng bộ nhớ không giảm hoặc class loader vẫn còn sống, kiểm tra theo thứ tự:
+When a plugin has closed yet memory does not drop or the class loader remains alive, check in order:
 
-- [ ] Plugin đã ngừng nhận request và callback mới chưa?
-- [ ] Các request/callback đang chạy đã hoàn tất chưa?
-- [ ] Plugin instance đã bị xóa khỏi mọi registry và cache của host chưa?
-- [ ] Listener, event handler, command, route và callback đã unregister chưa?
-- [ ] Executor đã shutdown và thread đã kết thúc chưa?
-- [ ] Thread context class loader trên thread dùng chung đã được khôi phục chưa?
-- [ ] ThreadLocal value đã được remove trên đúng thread chưa?
-- [ ] Timer, scheduler, watcher, socket và resource đã đóng chưa?
-- [ ] MBean, logging handler, shutdown hook hoặc JDBC driver đã deregister chưa?
-- [ ] ServiceLoader, Provider, Stream và danh sách provider đã được bỏ chưa?
-- [ ] Cache Class, Method, MethodHandle, Proxy hoặc Module của plugin đã được xóa chưa?
-- [ ] PluginManager đã bỏ ModuleLayer và ClassLoader reference chưa?
-- [ ] Có exception, future hoặc task queue đang giữ stack/object của plugin không?
+- [ ] Has the plugin stopped receiving new requests and callbacks?
+- [ ] Have in-flight requests/callbacks completed?
+- [ ] Have plugin instances been removed from all host registries and caches?
+- [ ] Have listeners, event handlers, commands, routes, and callbacks been unregistered?
+- [ ] Have executors been shut down and have threads terminated?
+- [ ] Has the thread context class loader on shared threads been restored?
+- [ ] Have ThreadLocal values been removed on the exact threads?
+- [ ] Have timers, schedulers, watchers, sockets, and resources been closed?
+- [ ] Have MBeans, logging handlers, shutdown hooks, or JDBC drivers been deregistered?
+- [ ] Have ServiceLoader, Provider, Stream, and provider lists been dropped?
+- [ ] Have caches of plugin Class, Method, MethodHandle, Proxy, or Module objects been cleared?
+- [ ] Has PluginManager dropped ModuleLayer and ClassLoader references?
+- [ ] Are any exceptions, futures, or task queues retaining plugin stack frames or objects?
 
-Heap dump và công cụ phân tích heap có thể giúp tìm đường tham chiếu từ GC root đến class loader. Hãy xem retained path thay vì chỉ xem số lượng instance. Một object plugin còn sống là hệ quả; retained path mới chỉ ra nơi đang giữ nó.
+Heap dumps and heap analysis tools can help trace reference paths from GC roots to the class loader. Inspect retained paths rather than merely counting instances. A surviving plugin object is a symptom; the retained path points to what is holding it.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Chỉ gọi close nhưng giữ plugin trong map
+### Calling close Only While Keeping the Plugin in a Map
 
-Plugin đã ngừng hoạt động nhưng map vẫn giữ instance và loader. Hãy xóa registry sau khi đã ngừng nhận request và hoàn tất cleanup.
+The plugin stops operating, yet the map still holds the instance and loader. Remove registry entries after stopping new requests and completing cleanup.
 
-### Giữ ServiceLoader trong singleton
+### Keeping ServiceLoader in a Singleton
 
-ServiceLoader giữ cache provider và tham chiếu đến phạm vi discovery. Hãy giới hạn ServiceLoader theo phiên layer và bỏ nó khi unload.
+ServiceLoader retains a provider cache and references to the discovery scope. Scope ServiceLoader to the layer session and drop it when unloading.
 
-### Dùng executor chung nhưng không xóa task plugin
+### Using a Shared Executor Without Removing Plugin Tasks
 
-Executor host còn sống và queue có thể giữ Runnable/lambda của plugin. Hãy hủy task đã đăng ký và bỏ callback khỏi queue khi plugin dừng.
+The host executor stays alive and its queue may hold plugin Runnables/lambdas. Cancel registered tasks and remove callbacks from the queue when the plugin stops.
 
-### Thread pool giữ TCCL của plugin
+### Thread Pool Retaining the Plugin's TCCL
 
-Một thread host có thể giữ class loader plugin qua context class loader. Khôi phục TCCL sau mỗi tác vụ.
+A host thread can retain the plugin class loader via its context class loader. Restore the TCCL after each task.
 
-### Dùng ThreadLocal nhưng không remove
+### Using ThreadLocal Without Calling remove
 
-Thread pool tái sử dụng thread; value cũ vẫn nằm trên thread và giữ object plugin. Đặt `remove()` trong `finally`.
+Thread pools reuse threads; stale values stay on the thread and retain plugin objects. Put `remove()` inside `finally`.
 
-### Nghĩ ModuleLayer có unload API
+### Assuming ModuleLayer Has an Unload API
 
-ModuleLayer không có `close()` hoặc `unload()`. Hãy thiết kế cleanup và giải phóng tham chiếu để class loader đủ điều kiện được GC.
+ModuleLayer has no `close()` or `unload()`. Design cleanup and release references so the class loader becomes eligible for GC.
 
-### Ép GC trong production để unload
+### Forcing GC in Production to Unload
 
-`System.gc()` không bảo đảm thời điểm thu hồi và có thể gây ảnh hưởng hiệu năng. Sửa retained reference và để GC quản lý bộ nhớ.
+`System.gc()` does not guarantee reclamation timing and can hurt performance. Fix retained references and let GC manage memory.
 
-### Dùng WeakHashMap như cách chữa mọi memory leak
+### Using WeakHashMap as a Cure-All for Memory Leaks
 
-Weak key không giúp nếu value giữ ngược key hoặc một object khác trong cùng graph. Hãy xác định rõ ownership và đường tham chiếu.
+Weak keys do not help if values reference keys back or reference another object in the same graph. Define clear ownership and reference paths.
 
-## Tóm tắt
+## Summary
 
-Vòng đời plugin cần được quản lý từ lúc discovery đến lúc dừng và tháo khỏi host. Khi dùng JPMS, `ModuleLayer` tạo phạm vi module và loader riêng; `ServiceLoader.load(layer, service)` tìm provider trong layer đó. Để plugin đủ điều kiện được thu hồi, phải ngừng công việc, đóng tài nguyên, gỡ listener, dừng thread/executor, khôi phục TCCL, xóa ThreadLocal và bỏ registry/cache, ServiceLoader, provider, Class, ModuleLayer cùng ClassLoader reference. JPMS không có lệnh unload cưỡng bức; class unloading do GC thực hiện khi không còn strong reference.
+A plugin lifecycle must be managed from discovery through shutdown and detachment from the host. When using JPMS, `ModuleLayer` creates an isolated module and loader scope; `ServiceLoader.load(layer, service)` locates providers in that layer. To make a plugin eligible for reclamation, stop work, close resources, remove listeners, stop threads/executors, restore TCCL, remove ThreadLocals, and drop references to registries/caches, ServiceLoader, providers, Class, ModuleLayer, and ClassLoader. JPMS has no forced unload command; class unloading is performed by GC when no strong references remain.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26 API — ModuleLayer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ModuleLayer.html)
 - [Java SE 26 API — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html)

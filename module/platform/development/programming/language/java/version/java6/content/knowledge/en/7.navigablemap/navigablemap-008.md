@@ -1,118 +1,118 @@
-# Entry snapshot và giới hạn thay đổi giá trị trong NavigableMap
+# Entry Snapshots and Value Mutation Limits in NavigableMap
 
-## 1. Map.Entry không luôn là một cửa cập nhật map
+## 1. Map.Entry Is Not Always a Map Update Handle
 
-Một `Map.Entry<K, V>` biểu diễn cặp khóa–giá trị. Khi nhận entry từ một map, rất dễ nghĩ rằng gọi `setValue` sẽ thay giá trị trong map. Điều đó **phụ thuộc nguồn gốc và hợp đồng của entry**, không chỉ phụ thuộc kiểu `Map.Entry`.
+A `Map.Entry<K, V>` represents a key–value pair. When receiving an entry from a map, it is easy to assume calling `setValue` will change the value in the map. That **depends on the origin and contract of the entry**, not solely on the `Map.Entry` type.
 
-Với `NavigableMap`, các phương thức tìm ánh xạ trả ảnh chụp (snapshot) của một ánh xạ tại lúc gọi:
+With `NavigableMap`, mapping-lookup methods return a snapshot of a mapping at the time of the call:
 
 - `lowerEntry`, `floorEntry`, `ceilingEntry`, `higherEntry`.
 - `firstEntry`, `lastEntry`.
 - `pollFirstEntry`, `pollLastEntry`.
 
-Các entry này không được dùng để sửa ánh xạ gốc bằng `setValue`. Trên `TreeMap`, lời gọi đó ném `UnsupportedOperationException`. Đây là hợp đồng API hiện hành, không phải một hạn chế của Java cũ. Xem [NavigableMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+These entries must not be used to modify the backing mapping via `setValue`. On `TreeMap`, that call throws `UnsupportedOperationException`. This is the current API contract, not a legacy Java limitation. See [NavigableMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Cần tách ba câu hỏi:
+Three questions must be separated:
 
-1. Entry có còn liên kết với map không?
-2. Có được thay tham chiếu value qua entry không?
-3. Đối tượng mà value trỏ tới có tự thay đổi được không?
+1. Is the entry still backed by the map?
+2. Can the value reference be replaced through the entry?
+3. Can the object referenced by the value mutate on its own?
 
-Ba câu trả lời này không nhất thiết giống nhau.
+These three answers do not necessarily match.
 
-## 2. Snapshot của ánh xạ nghĩa là gì?
+## 2. What Does a Mapping Snapshot Mean?
 
-### 2.1. Chụp lại cặp tham chiếu tại một thời điểm
+### 2.1. Capturing a Reference Pair at a Point in Time
 
-Giả sử map chứa:
+Suppose the map contains:
 
 ```text
 10 -> "alpha"
 20 -> "beta"
 ```
 
-Ta gọi `floorEntry(15)`, nhận entry `10=alpha`. Sau đó:
+We call `floorEntry(15)` and receive entry `10=alpha`. Then:
 
 ```java
-// Đoạn minh họa, names là NavigableMap<Integer, String>.
+// Illustrative snippet; names is NavigableMap<Integer, String>.
 names.put(10, "alpha-new");
 ```
 
-Kết quả quan sát:
+Observed result:
 
 ```text
-Entry đã giữ:    10=alpha
-Ánh xạ hiện tại: 10=alpha-new
+Held entry:      10=alpha
+Current mapping: 10=alpha-new
 ```
 
-Entry đã giữ không phải góc nhìn tự cập nhật theo `put`. Nó tiếp tục giữ khóa và tham chiếu value được chụp lúc nhận kết quả.
+The held entry is not a view that automatically updates after `put`. It continues to hold the key and value reference captured when the result was returned.
 
-Với V là `String` bất biến, điều này rất dễ thấy. Nhưng từ “snapshot” không tự hàm ý đã sao chép sâu mọi đối tượng; phần đó sẽ được phân tích riêng.
+With V being an immutable `String`, this is very easy to see. However, the word "snapshot" does not automatically imply every object was deep-copied; that aspect will be analyzed separately.
 
-### 2.2. Snapshot không giữ cho ánh xạ tồn tại
+### 2.2. A Snapshot Does Not Keep the Mapping Alive
 
-Nếu map xóa khóa 10, entry đã lấy vẫn có thể biểu diễn `10=alpha`. Nó là dữ liệu đã quan sát, không phải bằng chứng khóa 10 đang còn trong map.
+If the map deletes key 10, the retrieved entry can still represent `10=alpha`. It is observed data, not proof that key 10 is still in the map.
 
-Entry từ `pollFirstEntry` hoặc `pollLastEntry` còn minh họa rõ hơn: phương thức trả ánh xạ đã chọn **và xóa ánh xạ ấy khỏi map**. Entry còn tồn tại trong biến bên gọi, còn ánh xạ thì đã bị lấy khỏi cấu trúc.
+Entries from `pollFirstEntry` or `pollLastEntry` illustrate this even more clearly: the method returns the selected mapping **and removes that mapping from the map**. The entry still exists in the caller's variable, while the mapping has been removed from the structure.
 
-Không thể gọi `setValue` trên entry của poll để “đưa nó trở lại”. Muốn thêm lại phải thực hiện thao tác map rõ ràng, và cần xem xét trạng thái map hiện tại cùng quy tắc nghiệp vụ.
+You cannot call `setValue` on a polled entry to "put it back". To re-insert it, you must perform an explicit map operation, and you must evaluate the current map state and business rules.
 
-### 2.3. Một ảnh chụp ánh xạ không phải ảnh chụp toàn bộ map
+### 2.3. A Single Mapping Snapshot Is Not a Snapshot of the Whole Map
 
-Lấy hai entry bằng hai lần gọi khác nhau không mặc nhiên tạo một bộ dữ liệu nhất quán của cùng một thời điểm nếu map có thể thay đổi giữa các lần gọi.
+Fetching two entries in two separate calls does not automatically produce a consistent dataset from the same instant if the map can change between calls.
 
-Snapshot cũng không đặt chỗ khóa, khóa value hoặc dành quyền cập nhật cho bên nhận. Nó chỉ mô tả kết quả của lần quan sát đó theo hợp đồng của cách cài đặt.
+A snapshot also does not reserve the key, lock the value, or grant update rights to the recipient. It simply describes the result of that single observation under the implementation's contract.
 
-## 3. Vì sao có setValue nhưng vẫn không được gọi?
+## 3. Why Does setValue Exist Yet Still Cannot Be Called?
 
-`setValue(V)` là thao tác **tùy chọn** của giao diện `Map.Entry`. Việc một phương thức xuất hiện trên kiểu không có nghĩa mọi đối tượng thuộc kiểu ấy đều hỗ trợ thay đổi.
+`setValue(V)` is an **optional** operation on the `Map.Entry` interface. The presence of a method on a type does not mean every object of that type supports mutation.
 
 ```java
-// Đoạn minh họa với entry từ floorEntry của TreeMap.
+// Illustrative snippet with an entry from TreeMap.floorEntry.
 Map.Entry<Integer, String> saved = names.floorEntry(15);
 if (saved != null) {
     saved.setValue("changed"); // UnsupportedOperationException.
 }
 ```
 
-Không nên bắt ngoại lệ này rồi coi đó là quy trình cập nhật bình thường. Hãy chọn API phù hợp ngay từ đầu.
+Do not catch this exception and treat that as a normal update workflow. Choose the appropriate API from the start.
 
-Phân biệt những trường hợp thường gặp:
+Distinguish common cases:
 
-| Nguồn entry | Liên kết với map | Khả năng setValue |
+| Entry source | Link to map | setValue capability |
 | --- | --- | --- |
-| Entry điều hướng của `TreeMap` | Ảnh chụp tách khỏi ánh xạ hiện tại | Không hỗ trợ |
-| Entry từ iterator `TreeMap.entrySet()` trong khi đang lặp hợp lệ | Có liên kết trong phạm vi hợp đồng iterator | Hỗ trợ thay value trong map |
-| `new AbstractMap.SimpleEntry<>(source)` | Đối tượng riêng, không liên kết map nguồn | Sửa được value của bản riêng |
-| `new AbstractMap.SimpleImmutableEntry<>(source)` | Đối tượng riêng, không liên kết map nguồn | Không hỗ trợ |
-| Entry từ một map/lớp bao khác | Phải xem hợp đồng cụ thể | Không suy đoán từ tên kiểu |
+| Navigation entry of `TreeMap` | Snapshot detached from current mapping | Not supported |
+| Entry from `TreeMap.entrySet()` iterator during valid iteration | Backed within the iterator contract | Supports changing value in map |
+| `new AbstractMap.SimpleEntry<>(source)` | Standalone object, unlinked from source map | Value can be changed on the standalone copy |
+| `new AbstractMap.SimpleImmutableEntry<>(source)` | Standalone object, unlinked from source map | Not supported |
+| Entry from another map or wrapper | Must check specific contract | Do not guess from type name |
 
-`Map.Entry` không có `setKey`. Thay khóa là một thao tác khác trên map, thường cần chọn cách xóa/thêm phù hợp và giữ đúng quy tắc thứ tự; không thực hiện bằng một setter của entry.
+`Map.Entry` has no `setKey`. Changing a key is a different operation on the map, usually requiring appropriate removal/insertion while preserving ordering rules; it is not done via a setter on an entry.
 
-## 4. Cập nhật qua map: chọn đúng ý nghĩa
+## 4. Updating Through the Map: Choosing the Exact Semantics
 
-### 4.1. put: tạo hoặc thay ánh xạ tại khóa
+### 4.1. put: Create or Replace the Mapping at a Key
 
-Sau khi chọn được một entry:
+After selecting an entry:
 
 ```java
-// Đoạn minh họa, chạy trong điều kiện truy cập names được kiểm soát.
+// Illustrative snippet, run under controlled access to names.
 Map.Entry<Integer, String> selected = names.floorEntry(15);
 if (selected != null) {
     names.put(selected.getKey(), "replacement");
 }
 ```
 
-Thao tác sửa xảy ra trên map, không qua entry. Nếu khóa đã bị xóa trước lần put, put có thể tạo lại ánh xạ. Điều này có thể đúng hoặc sai tùy yêu cầu.
+The modification occurs on the map, not through the entry. If the key was removed before the `put`, `put` can recreate the mapping. That may be right or wrong depending on requirements.
 
-Nếu muốn “chỉ sửa khi khóa vẫn hiện diện”, `replace(key, newValue)` diễn đạt gần yêu cầu đó hơn put. Giá trị trả về của dạng replace này có thể null, nên cần xét chính sách value null nếu muốn diễn giải kết quả.
+If you want to "modify only if the key is still present", `replace(key, newValue)` expresses that requirement closer than `put`. The return value of this `replace` form can be null, so you must consider null-value policy if interpreting the return value.
 
-### 4.2. replace có expectedValue: không ghi đè khi giá trị đã khác
+### 4.2. replace with expectedValue: Do Not Overwrite If the Value Already Changed
 
-Nếu chỉ muốn thay khi ánh xạ hiện tại vẫn có giá trị bằng giá trị đã quan sát:
+If you only want to replace when the current mapping still has a value equal to the observed value:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh một luồng hoặc có đồng bộ phù hợp.
+// Illustrative snippet in a single-threaded or suitably synchronized context.
 Map.Entry<Integer, String> selected = names.floorEntry(15);
 if (selected != null) {
     boolean changed = names.replace(
@@ -121,24 +121,24 @@ if (selected != null) {
 }
 ```
 
-Dạng ba đối số trả boolean. Nó so giá trị theo quan hệ bằng phù hợp của `Map`, không yêu cầu hai tham chiếu phải là cùng một đối tượng.
+The three-argument form returns a boolean. It compares values using the `Map`'s equality semantics rather than requiring the two references to be the same object.
 
-Trong chương trình bên dưới, entry cũ lưu `alpha` nhưng ánh xạ đã thành `via-iterator`, nên thay có điều kiện với giá trị cũ trả false.
+In the program below, the old entry stores `alpha` while the mapping has become `via-iterator`, so conditional replacement with the old value returns false.
 
-Giới hạn cần hiểu:
+Limits to understand:
 
-- Nó kiểm tra giá trị tại **khóa đã chọn**, không tự kiểm tra khóa ấy còn là kết quả đúng của `floorEntry(15)` hay không nếu có khóa mới được thêm.
-- Một giá trị hiện tại bằng expectedValue không chứng minh chưa từng có thay đổi trung gian.
-- Trên `TreeMap`, không mặc định lời gọi replace hoặc chuỗi chọn rồi replace an toàn trước nhiều luồng cùng sửa. Cần kiểm soát truy cập theo hợp đồng của cấu trúc cụ thể.
+- It checks the value at the **selected key**; it does not check whether that key is still the right result for `floorEntry(15)` if a new key was inserted.
+- A current value equal to `expectedValue` does not prove there were no intermediate changes.
+- On `TreeMap`, do not assume `replace` or a select-then-replace sequence is safe against concurrent modification by multiple threads. Access must be controlled per the concrete structure's contract.
 
-Snapshot giúp biết đã nhìn thấy gì; nó không phải số phiên bản hoặc cơ chế khóa lạc quan hoàn chỉnh.
+A snapshot tells you what was seen; it is not a version number or a complete optimistic locking mechanism.
 
-### 4.3. Thay qua entrySet iterator trong phạm vi hợp lệ
+### 4.3. Replacing via entrySet Iterator Within Valid Scope
 
-Với `TreeMap`, có thể thay value trong lúc lặp qua entry set:
+With `TreeMap`, values can be replaced while iterating over the entry set:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 for (Map.Entry<Integer, String> entry : names.entrySet()) {
     if (entry.getKey() == 10) {
         entry.setValue("via-iterator");
@@ -146,40 +146,40 @@ for (Map.Entry<Integer, String> entry : names.entrySet()) {
 }
 ```
 
-Đây là entry có nguồn gốc khác với `floorEntry`. Thay value qua `setValue` được hỗ trợ bởi `TreeMap`; vòng lặp không tự thêm/xóa khóa.
+This is an entry from a different source than `floorEntry`. Replacing the value via `setValue` is supported by `TreeMap`; the loop itself does not add or remove keys.
 
-Không giữ entry từ iterator rồi dựa vào việc nó còn liên kết sau khi đã kết thúc vòng lặp hoặc sau các thay đổi khác của map. Hợp đồng `Map.Entry` giới hạn tính liên kết trong quá trình lặp hợp lệ. Entry lấy qua stream, toArray hoặc sao chép thô tập entry cũng không được giả định luôn có cùng loại liên kết. Xem [Map.Entry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html).
+Do not retain an entry from an iterator and rely on it remaining backed after the loop ends or after other map modifications. The `Map.Entry` contract limits the backing relationship to the duration of valid iteration. Entries obtained via streams, `toArray`, or bulk copying of the entry set must also not be assumed to retain the same backing behavior. See [Map.Entry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html).
 
-Nếu cần chuyển dữ liệu cho một lớp khác hoặc giữ lại lâu, hãy tạo một cặp độc lập có hợp đồng rõ ràng.
+If you need to pass data to another layer or keep it long-term, create an independent pair with a clear contract.
 
-## 5. Bản sao sửa được không có nghĩa sửa được map nguồn
+## 5. A Modifiable Copy Does Not Mean Modifiable Source Map
 
-Tạo bản riêng:
+Create an independent pair:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Map.Entry<Integer, String> copy =
         new AbstractMap.SimpleEntry<>(saved);
 copy.setValue("copy-only");
 ```
 
-Sau đó:
+Then:
 
 ```text
-copy có value "copy-only".
-saved không bị thay tham chiếu value.
-map nguồn không bị thay ánh xạ.
+copy has value "copy-only".
+saved does not have its value reference changed.
+source map does not have its mapping changed.
 ```
 
-`SimpleEntry` là một cặp riêng, có value sửa được và không liên kết với map nguồn. Constructor sao chép entry không biến nó thành một tay nắm map. Hợp đồng này được ghi trong [SimpleEntry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleEntry.html).
+`SimpleEntry` is a standalone pair with a modifiable value and no link to the source map. The copy constructor taking an entry does not turn it into a map handle. This contract is documented in the [SimpleEntry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleEntry.html).
 
-Nếu nhu cầu là soạn dữ liệu trung gian rồi quyết định lưu, bản riêng có thể hữu ích. Bước lưu vào map vẫn phải là một thao tác rõ ràng, kiểm tra điều kiện cần thiết tại thời điểm lưu.
+If the need is to compose intermediate data and later decide to save, a standalone copy can be useful. Saving into the map must still be an explicit operation checking necessary conditions at save time.
 
-## 6. Snapshot nông và thay đổi bên trong value
+## 6. Shallow Snapshots and Internal Mutation of Values
 
-### 6.1. Hai lớp tham chiếu
+### 6.1. Two Layers of References
 
-Với `NavigableMap<Integer, List<String>>`:
+With `NavigableMap<Integer, List<String>>`:
 
 ```text
 map[1] ----+
@@ -187,23 +187,23 @@ map[1] ----+
 saved.V --+
 ```
 
-Snapshot giữ cùng tham chiếu tới danh sách. Nếu gọi:
+The snapshot holds the same reference to the list. If you call:
 
 ```java
-// Đoạn minh họa với mutableValues có ánh xạ tại khóa 1.
+// Illustrative snippet with mutableValues having a mapping at key 1.
 mutableValues.get(1).add("B");
 ```
 
-Cả map lẫn saved đều có thể quan sát `["A", "B"]`. Ta không gọi `saved.setValue`, nhưng đã sửa **đối tượng mà value trỏ tới**.
+Both the map and `saved` can observe `["A", "B"]`. We did not call `saved.setValue`, yet we mutated **the object that the value points to**.
 
-Nếu thay ánh xạ sang một danh sách mới:
+If we replace the mapping with a new list:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 mutableValues.put(1, new ArrayList<>(List.of("X")));
 ```
 
-Bây giờ:
+Now:
 
 ```text
 map[1] -----> ArrayList ["X"]
@@ -211,52 +211,52 @@ map[1] -----> ArrayList ["X"]
 saved.V ----> ArrayList ["A", "B"]
 ```
 
-Sửa nội dung một đối tượng và thay tham chiếu value trong map là hai việc khác nhau.
+Mutating an object's contents and replacing the value reference in the map are two different things.
 
-### 6.2. Tạo dữ liệu có mức cô lập phù hợp
+### 6.2. Producing Data with Appropriate Isolation
 
-Với danh sách chứa các `String` bất biến, có thể chụp cấu trúc danh sách:
+With a list containing immutable `String` elements, you can snapshot the list structure:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 List<String> valueCopy = List.copyOf(savedListEntry.getValue());
 Map.Entry<Integer, List<String>> copy =
         new AbstractMap.SimpleImmutableEntry<>(
                 savedListEntry.getKey(), valueCopy);
 ```
 
-Sau đó, thay đổi cấu trúc danh sách gốc không làm valueCopy đổi. Nhưng nếu phần tử trong danh sách là các đối tượng mutable, `List.copyOf` vẫn chỉ chép tham chiếu tới chúng. Nó không sao chép sâu cả đồ thị đối tượng.
+Afterward, structural changes to the original list do not change `valueCopy`. However, if elements inside the list are mutable objects, `List.copyOf` still only copies references to them. It does not deep-copy the entire object graph.
 
-`List.copyOf` còn không nhận nguồn null hoặc phần tử null. Cách chụp dữ liệu phải phù hợp với miền dữ liệu, không áp dụng máy móc.
+`List.copyOf` also rejects a null source or null elements. The snapshotting strategy must fit the data domain rather than being applied mechanically.
 
-Nếu khóa cũng mutable, snapshot có thể chia sẻ chính đối tượng khóa. Việc cố sửa đối tượng khóa qua `getKey()` không phải lối đi hợp lệ để đổi khóa trong map; nó còn có thể phá giả định thứ tự của cây. Dùng khóa bất biến.
+If keys are also mutable, a snapshot can share the key object itself. Trying to mutate the key object through `getKey()` is not a valid way to change a key in the map; it can also break the tree's ordering assumptions. Use immutable keys.
 
-### 6.3. Không sửa được cặp tham chiếu khác với bất biến sâu
+### 6.3. An Unmodifiable Reference Pair Differs from Deep Immutability
 
-`SimpleImmutableEntry` không hỗ trợ thay value bằng setValue và không liên kết với map, nhưng các đối tượng key/value bên trong vẫn có thể mutable. Tên lớp không phải lời hứa sao chép sâu hoặc đóng băng toàn bộ dữ liệu. Xem [SimpleImmutableEntry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleImmutableEntry.html).
+`SimpleImmutableEntry` does not support changing the value via `setValue` and is unlinked from the map, yet the key/value objects inside may still be mutable. The class name is not a promise of deep copying or freezing all data. See [SimpleImmutableEntry API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/AbstractMap.SimpleImmutableEntry.html).
 
-Muốn truyền một kết quả đáng tin cậy qua nhiều lớp, nên thiết kế kiểu giá trị rõ ràng và bất biến khi phù hợp, thay vì chỉ bọc một value mutable trong entry không sửa được.
+To pass a reliable result across layers, design explicit, immutable value types when appropriate, rather than merely wrapping a mutable value in an unmodifiable entry.
 
-## 7. Null và các factory tạo entry
+## 7. Nulls and Entry-Creation Factories
 
-Entry null và value null là hai tình huống khác nhau:
+A null entry and a null value are two different situations:
 
-- `floorEntry` có thể trả null nếu không có khóa thỏa điều kiện.
-- `TreeMap` có thể chứa một ánh xạ với value null và vẫn trả một entry khác null.
+- `floorEntry` can return null if no key satisfies the condition.
+- `TreeMap` can contain a mapping with a null value and still return a non-null entry.
 
-Phải kiểm tra entry trước khi gọi `getKey` hoặc `getValue`.
+Always check the entry before calling `getKey` or `getValue`.
 
-Khi tạo một cặp độc lập:
+When creating an independent pair:
 
-- `Map.entry(key, value)` không nhận key/value null.
-- `Map.Entry.copyOf(entry)` tạo entry tách khỏi map và cũng không nhận thành phần null.
-- `AbstractMap.SimpleImmutableEntry` có thể dùng để giữ một cặp có thành phần null theo chính sách dữ liệu thích hợp.
+- `Map.entry(key, value)` rejects null keys and null values.
+- `Map.Entry.copyOf(entry)` creates an entry detached from the map and also rejects null components.
+- `AbstractMap.SimpleImmutableEntry` can be used to hold a pair with null components under an appropriate data policy.
 
-Không đổi sang factory khác chỉ vì tên ngắn hơn mà bỏ qua chính sách null. Các lựa chọn này đều vẫn không phải sao chép sâu đối tượng key/value.
+Do not switch to another factory just for a shorter name while overlooking null policy. None of these options perform a deep copy of key/value objects either.
 
-## 8. Chương trình hoàn chỉnh
+## 8. Complete Program
 
-Lưu thành **EntrySnapshotDemo.java**. Chương trình chạy bằng Java 17 trở lên. Nó cố ý đối chiếu snapshot điều hướng, entry của iterator, bản sao riêng, thay có điều kiện, poll và value mutable.
+Save as **EntrySnapshotDemo.java**. The program runs on Java 17 or later. It intentionally contrasts navigation snapshots, iterator entries, standalone copies, conditional replacement, poll, and mutable values.
 
 ```java
 import java.util.AbstractMap;
@@ -341,14 +341,14 @@ public class EntrySnapshotDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 EntrySnapshotDemo.java
 java EntrySnapshotDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Saved: 10=alpha
@@ -372,43 +372,43 @@ Null value snapshot: 5=null
 Map.entry rejects null
 ```
 
-Dòng `Saved after put` chứng minh entry không tự cập nhật khi thay ánh xạ. Dòng `After iterator setValue` chứng minh nguồn gốc entry quyết định khả năng sửa. Hai dòng về danh sách chứng minh giới hạn của ảnh chụp nông.
+The `Saved after put` line proves the entry does not update automatically when the mapping is replaced. The `After iterator setValue` line proves entry origin determines mutability. The two list lines prove the limits of a shallow snapshot.
 
-## 9. Cách chọn khi thiết kế hàm trả kết quả
+## 9. How to Choose When Designing Methods That Return Results
 
-| Nhu cầu | Lựa chọn và giới hạn |
+| Need | Choice and limit |
 | --- | --- |
-| Đọc một ánh xạ đã được chọn | Giữ entry điều hướng; hiểu nó có thể khác map hiện tại sau này |
-| Sửa ánh xạ hiện tại tại khóa | Dùng map API, chọn put/replace theo yêu cầu |
-| Sửa từng value khi đang duyệt TreeMap | Dùng entrySet iterator hợp lệ và setValue được hỗ trợ |
-| Giữ một cặp trung gian có value sửa được | SimpleEntry, không liên kết map nguồn |
-| Giữ cặp không thay được tham chiếu value | SimpleImmutableEntry hoặc factory phù hợp chính sách null |
-| Chụp dữ liệu để dùng độc lập | Sao chép hoặc dùng kiểu bất biến cho cả nội dung cần cô lập |
-| Cập nhật chỉ khi trạng thái đã quan sát vẫn hợp lệ | Kiểm tra điều kiện/version theo nghiệp vụ và cơ chế đồng bộ phù hợp |
+| Read a selected mapping | Keep the navigation entry; understand it may differ from the current map later |
+| Modify the current mapping at a key | Use the map API, choosing `put`/`replace` as required |
+| Modify values while iterating a `TreeMap` | Use a valid `entrySet` iterator and supported `setValue` |
+| Hold an intermediate pair with a modifiable value | `SimpleEntry`, unlinked from source map |
+| Hold a pair whose value reference cannot be changed | `SimpleImmutableEntry` or a factory matching null policy |
+| Snapshot data for independent use | Copy or use immutable types for all contents needing isolation |
+| Update only if the observed state is still valid | Check business condition/version and use appropriate synchronization |
 
-Nếu một API chỉ muốn công bố “khóa được chọn và thông tin hiển thị”, có thể trả một record riêng thay vì để bên gọi đoán hợp đồng `Map.Entry`. Nhưng record chứa value mutable vẫn cần chính sách sao chép hoặc sở hữu; đổi lớp bao không tự giải quyết chia sẻ dữ liệu.
+If an API only wants to publish "selected key and display information", it can return a dedicated record instead of making callers guess the `Map.Entry` contract. However, a record holding a mutable value still requires a copying or ownership policy; changing the wrapper class does not solve data sharing by itself.
 
-## 10. Lỗi thường gặp và bài tập
+## 10. Common Mistakes and Exercises
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Thấy setValue trên interface nên gọi được trên mọi entry | UnsupportedOperationException |
-| Coi snapshot là góc nhìn tự đổi theo put | Đọc dữ liệu đã cũ mà tưởng là hiện tại |
-| Sửa bản SimpleEntry và chờ map đổi | Chỉ bản sao thay đổi |
-| Coi setValue không được hỗ trợ là value bất biến | Vẫn có thể sửa đối tượng mutable bên trong |
-| Sao chép danh sách nhưng không xét phần tử bên trong | Chưa cô lập các đối tượng mutable |
-| Giữ entry iterator làm tay nắm cập nhật lâu dài | Vượt phạm vi hợp đồng liên kết |
-| Cập nhật bằng put sau khi khóa bị xóa | Có thể tạo lại ánh xạ ngoài mong muốn |
-| Dùng snapshot như bằng chứng không có thay đổi đồng thời | Không có version hoặc quyền sở hữu tự động |
-| Thay factory tạo entry mà quên null | Lỗi dữ liệu hợp lệ ở miền có null |
+| Seeing `setValue` on the interface and calling it on any entry | `UnsupportedOperationException` |
+| Treating a snapshot as a view updating with `put` | Reading stale data while thinking it is current |
+| Editing a `SimpleEntry` copy and expecting the map to change | Only the copy changes |
+| Treating unsupported `setValue` as an immutable value | The mutable object inside can still be mutated |
+| Copying a list without considering inner elements | Mutable elements remain unisolated |
+| Keeping an iterator entry as a long-lived update handle | Exceeds the backing contract |
+| Updating with `put` after a key was removed | Can unintentionally recreate the mapping |
+| Using a snapshot as proof of no concurrent changes | No automatic versioning or ownership |
+| Switching entry factories while forgetting nulls | Fails on valid data in domains permitting nulls |
 
-Bài tập tự kiểm chứng:
+Self-check exercises:
 
-1. Tạo map `{5=A, 10=B}`, lấy `floorEntry(7)` rồi thay ánh xạ tại khóa 5 thành C. Entry cũ phải vẫn biểu diễn A, còn lần truy vấn mới biểu diễn C.
-2. Thử setValue trên entry điều hướng và trên entry nhận trong vòng lặp entrySet của TreeMap. Giải thích vì sao hai kết quả khác nhau dù cùng kiểu Map.Entry.
-3. Tạo SimpleEntry từ entry cũ, thay value thành D. Chứng minh map không bị sửa.
-4. Với value là ArrayList chứa `"A"`, thêm `"B"` qua tham chiếu lấy từ map rồi thay map sang danh sách `["X"]`. Dự đoán snapshot thấy gì sau từng bước.
-5. Dùng replace ba đối số với giá trị đã cũ. Nó phải trả false khi ánh xạ hiện tại có giá trị khác, trong điều kiện truy cập một luồng của ví dụ.
-6. Tạo một ánh xạ có value null và chụp bằng SimpleImmutableEntry. Thử Map.entry trên cùng cặp và giải thích chính sách null khác nhau.
+1. Create map `{5=A, 10=B}`, retrieve `floorEntry(7)`, then replace the mapping at key 5 with C. The old entry must still represent A, while a new query represents C.
+2. Try `setValue` on a navigation entry and on an entry obtained inside a `TreeMap` `entrySet` loop. Explain why the two results differ despite sharing the `Map.Entry` type.
+3. Create a `SimpleEntry` from an old entry and change its value to D. Prove that the map is not modified.
+4. With a value that is an `ArrayList` containing `"A"`, add `"B"` via the reference retrieved from the map, then replace the map entry with list `["X"]`. Predict what the snapshot sees after each step.
+5. Use the three-argument `replace` with a stale value. It must return false when the current mapping holds a different value, under the example's single-threaded access.
+6. Create a mapping with a null value and capture it using `SimpleImmutableEntry`. Try `Map.entry` on the same pair and explain their differing null policies.
 
-Khi làm việc với entry, hãy xác định nguồn gốc của nó, mức liên kết với map và mức thay đổi của từng đối tượng được tham chiếu. Một snapshot của ánh xạ chỉ có ý nghĩa chính xác khi ba điều đó được hiểu rõ.
+When working with an entry, identify its origin, its degree of backing by the map, and the mutability of each referenced object. A snapshot of a mapping has exact meaning only when those three aspects are clearly understood.

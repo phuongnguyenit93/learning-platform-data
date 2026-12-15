@@ -1,21 +1,21 @@
-# Ôn tập record như nền tảng để sử dụng Record Patterns
+# Reviewing record as a foundation for using Record Patterns
 
-Trong Java 21, `record` là kiểu lớp được thiết kế để biểu diễn dữ liệu theo cấu trúc đã khai báo. Record Patterns tận dụng chính cấu trúc đó để kiểm tra một giá trị có thuộc kiểu record mong muốn hay không, đồng thời lấy các thành phần dữ liệu ra thành biến. Vì vậy, trước khi sử dụng Record Patterns, cần hiểu cách khai báo record, cách constructor và accessor hoạt động, cũng như những giới hạn của record trong mô hình dữ liệu.
+In Java 21, `record` is a class kind designed to represent data according to a declared structure. Record Patterns leverage that exact structure to check whether a value belongs to the desired record type, while extracting its data components into variables. Therefore, before using Record Patterns, it is necessary to understand how records are declared, how constructors and accessors work, and the limitations of records in data modeling.
 
-Record được đưa vào Java dưới dạng tính năng chính thức từ Java 16. **Record Patterns là tính năng chính thức từ Java 21**, có thể dùng trong biểu thức `instanceof` và `switch` mà không cần bật chế độ preview. Bài viết sử dụng cú pháp Java 21 đã được hoàn thiện và tập trung vào những cách dùng còn phù hợp hiện nay.
+Records were introduced into Java as a standard feature in Java 16. **Record Patterns are a standard feature in Java 21**, usable in `instanceof` expressions and `switch` without enabling preview mode. This article uses the finalized Java 21 syntax and focuses on practices that remain appropriate today.
 
-## 1. Record là gì?
+## 1. What is a record?
 
-Record là một dạng lớp đặc biệt dùng để mô tả dữ liệu bằng danh sách các thành phần (record components). Từ khai báo ngắn gọn đó, trình biên dịch tự tạo những thành phần cơ bản như trường lưu trữ, constructor chính, accessor, `equals()`, `hashCode()` và `toString()`.
+A record is a special kind of class used to describe data using a list of components (record components). From that concise declaration, the compiler automatically generates basic members such as storage fields, the canonical constructor, accessors, `equals()`, `hashCode()`, and `toString()`.
 
-Ví dụ:
+Example:
 
 ```java
 public record Product(String code, String name, int price) {
 }
 ```
 
-Khai báo trên mô tả một `Product` có ba thành phần `code`, `name` và `price`. Khi tạo đối tượng:
+The declaration above describes a `Product` with three components: `code`, `name`, and `price`. When instantiating an object:
 
 ```java
 Product product = new Product("P-100", "Keyboard", 850_000);
@@ -25,33 +25,33 @@ System.out.println(product.name());
 System.out.println(product.price());
 ```
 
-Các phương thức `code()`, `name()` và `price()` là accessor được sinh tự động. Tên accessor trùng với tên thành phần, không có tiền tố `get` theo quy ước JavaBeans. Constructor chính nhận các giá trị theo đúng thứ tự khai báo thành phần.
+The methods `code()`, `name()`, and `price()` are automatically generated accessors. Accessor names match the component names, without the `get` prefix from the JavaBeans convention. The canonical constructor receives values in the exact order in which the components are declared.
 
-Nếu không cần xác thực hoặc xử lý bổ sung, record có thể chỉ gồm một dòng khai báo. Đây là cách biểu diễn rõ ràng cho những dữ liệu mà danh tính của đối tượng được xác định chủ yếu bởi các giá trị thành phần.
+If no validation or additional processing is needed, a record can consist of just a single-line declaration. This is a clear representation for data whose object identity is determined primarily by its component values.
 
-## 2. Những thành phần Java tạo cho record
+## 2. What Java generates for a record
 
-Với khai báo:
+Given the declaration:
 
 ```java
 public record Point(int x, int y) {
 }
 ```
 
-Trình biên dịch tạo các thành phần tương đương về mặt sử dụng như sau:
+The compiler generates members equivalent in usage to the following:
 
-| Thành phần | Vai trò |
+| Member | Role |
 |---|---|
-| Trường `private final int x`, `private final int y` | Lưu giá trị của các record components |
-| Constructor `Point(int x, int y)` | Khởi tạo record từ các giá trị đầu vào |
-| `int x()` và `int y()` | Trả về giá trị từng thành phần |
-| `equals(Object)` | So sánh dựa trên các thành phần record |
-| `hashCode()` | Tạo mã băm dựa trên các thành phần record |
-| `toString()` | Tạo chuỗi thể hiện tên record và các thành phần |
+| Fields `private final int x`, `private final int y` | Store the values of the record components |
+| Constructor `Point(int x, int y)` | Initialize the record from input values |
+| `int x()` and `int y()` | Return the value of each component |
+| `equals(Object)` | Compare based on the record components |
+| `hashCode()` | Compute a hash code based on the record components |
+| `toString()` | Produce a string representing the record name and its components |
 
-Đây là mô tả về hành vi do ngôn ngữ quy định, không phải mã nguồn mà lập trình viên cần tự viết lại. Các trường thành phần là `private final`; mã bên ngoài truy cập giá trị thông qua accessor.
+This is a description of the behavior specified by the language, not source code that the developer needs to write manually. Component fields are `private final`; external code accesses values through the accessors.
 
-Ví dụ về so sánh:
+Example of comparison:
 
 ```java
 Point first = new Point(3, 5);
@@ -61,15 +61,15 @@ System.out.println(first.equals(second)); // true
 System.out.println(first);                // Point[x=3, y=5]
 ```
 
-Hai đối tượng khác nhau vẫn có thể bằng nhau theo `equals()` nếu các thành phần tương ứng bằng nhau. Điều này hữu ích khi record biểu diễn tọa độ, khoảng thời gian, cấu hình hoặc một giá trị dữ liệu có cấu trúc.
+Two distinct objects can still be equal according to `equals()` if their corresponding components are equal. This is useful when a record represents coordinates, a time range, configuration, or a structured data value.
 
-## 3. Constructor và xác thực dữ liệu
+## 3. Constructors and data validation
 
-Record có constructor chính (canonical constructor), với danh sách tham số tương ứng thứ tự và kiểu của các record components. Có thể để trình biên dịch tự sinh constructor hoặc tự khai báo để kiểm soát việc khởi tạo.
+A record has a canonical constructor whose parameter list matches the order and types of the record components. You can let the compiler generate the constructor automatically or declare it yourself to control initialization.
 
 ### Compact constructor
 
-Compact constructor cho phép kiểm tra hoặc chuẩn hóa tham số mà không cần viết lại danh sách tham số và các lệnh gán trường:
+A compact constructor lets you validate or normalize parameters without rewriting the parameter list and field assignments:
 
 ```java
 import java.util.Objects;
@@ -89,9 +89,9 @@ public record Customer(String name, int age) {
 }
 ```
 
-Trong compact constructor, `name` và `age` là các tham số ngầm định. Có thể kiểm tra hoặc gán lại tham số để chuẩn hóa giá trị. Sau khi phần thân constructor kết thúc bình thường, Java tự gán các tham số cuối cùng vào trường tương ứng. Vì vậy, không viết `this.name = name` hoặc `this.age = age` trong compact constructor.
+In a compact constructor, `name` and `age` are implicit parameters. You can validate or reassign parameters to normalize values. After the constructor body finishes normally, Java automatically assigns the final parameter values to the corresponding fields. Therefore, do not write `this.name = name` or `this.age = age` inside a compact constructor.
 
-Nếu cần viết rõ danh sách tham số và tự gán trường, có thể khai báo canonical constructor đầy đủ:
+If you need to write out the parameter list explicitly and assign fields yourself, you can declare a full canonical constructor:
 
 ```java
 public record Range(int start, int end) {
@@ -105,13 +105,13 @@ public record Range(int start, int end) {
 }
 ```
 
-Hai cách khai báo trên phục vụ cùng mục đích: bảo đảm mọi đối tượng record được tạo ra đều thỏa mãn các bất biến dữ liệu đã đặt ra.
+Both declaration styles serve the same purpose: ensuring every created record instance satisfies the defined data invariants.
 
-## 4. Record có bất biến không?
+## 4. Are records immutable?
 
-Record có các trường thành phần `final`, vì vậy sau khi đối tượng được khởi tạo, không thể thay thế giá trị tham chiếu hoặc giá trị nguyên thủy được lưu trong những trường đó. Tuy nhiên, điều này **không đồng nghĩa với bất biến sâu (deep immutability)**.
+Records have `final` component fields, so after an object is initialized, the reference or primitive values stored in those fields cannot be replaced. However, this **does not mean deep immutability**.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -120,7 +120,7 @@ public record Team(String name, List<String> members) {
 }
 ```
 
-Trường `members` không thể được gán sang một danh sách khác thông qua tham chiếu bên trong record sau khi khởi tạo. Nhưng nếu danh sách ban đầu có thể thay đổi, nội dung danh sách vẫn có thể thay đổi:
+The `members` field cannot be reassigned to another list through the reference inside the record after initialization. However, if the original list is mutable, the contents of the list can still change:
 
 ```java
 var names = new java.util.ArrayList<>(List.of("An", "Binh"));
@@ -130,7 +130,7 @@ names.add("Chi");
 System.out.println(team.members()); // [An, Binh, Chi]
 ```
 
-Nếu mô hình dữ liệu cần bảo vệ danh sách khỏi thay đổi từ bên ngoài, có thể tạo bản sao bất biến trong compact constructor:
+If the data model needs to protect the list from external modification, an unmodifiable copy can be created in the compact constructor:
 
 ```java
 import java.util.List;
@@ -144,21 +144,21 @@ public record Team(String name, List<String> members) {
 }
 ```
 
-`List.copyOf` tạo một danh sách không thể sửa đổi và tách cấu trúc danh sách khỏi nguồn đầu vào. Nếu phần tử bên trong là đối tượng có thể thay đổi, việc sao chép danh sách vẫn không tự tạo bản sao sâu của từng phần tử. Cần thiết kế tiếp các kiểu thành phần nếu yêu cầu bất biến sâu.
+`List.copyOf` creates an unmodifiable list and decouples the list structure from the input source. If the elements inside are mutable objects, copying the list still does not automatically create a deep copy of each element. You must further design the component types if deep immutability is required.
 
-Record Patterns đọc các giá trị qua accessor của record. Vì vậy, cần thiết kế thành phần dữ liệu có ý nghĩa và có hành vi truy cập ổn định; không nên xem record là bảo đảm rằng toàn bộ đồ thị đối tượng bên trong đều bất biến.
+Record Patterns read values through the record's accessors. Therefore, data components should be designed to be meaningful and have stable accessor behavior; a record should not be treated as a guarantee that the entire internal object graph is immutable.
 
-## 5. Record phù hợp với loại dữ liệu nào?
+## 5. What kinds of data are records suited for?
 
-Record phù hợp khi cấu trúc dữ liệu đã xác định và giá trị của các thành phần là điều quan trọng nhất khi so sánh đối tượng. Một số trường hợp thường gặp:
+Records are well suited when the data structure is well-defined and the values of the components are what matter most when comparing objects. Some common use cases:
 
-- Giá trị tọa độ, khoảng thời gian, khoảng số hoặc đơn vị đo.
-- Dữ liệu đầu vào và đầu ra của một thao tác nghiệp vụ.
-- Kết quả truy vấn hoặc dữ liệu trung gian có cấu trúc rõ ràng.
-- Thông tin cấu hình được tạo một lần và truyền qua nhiều tầng xử lý.
-- Thành phần lồng nhau trong một mô hình dữ liệu lớn hơn.
+- Coordinate values, time ranges, numeric intervals, or units of measurement.
+- Input and output data of a business operation.
+- Query results or intermediate data with a clear structure.
+- Configuration information created once and passed through multiple processing layers.
+- Nested components within a larger data model.
 
-Ví dụ:
+Example:
 
 ```java
 public record Address(String city, String country) {
@@ -168,17 +168,17 @@ public record Employee(String id, String name, Address address) {
 }
 ```
 
-`Employee` chứa một record khác là `Address`. Cấu trúc lồng nhau này sẽ hữu ích khi dùng Record Patterns để lấy thông tin nhân viên và địa chỉ trong cùng một biểu thức mẫu.
+`Employee` contains another record, `Address`. This nested structure is useful when using Record Patterns to extract employee and address information within the same pattern expression.
 
-Record không phải lựa chọn mặc định cho mọi lớp. Nếu đối tượng cần thay đổi trạng thái trong suốt vòng đời, cần kế thừa từ một lớp cơ sở khác, hoặc có danh tính và vòng đời độc lập với các giá trị của nó, một class thông thường thường phù hợp hơn. Record luôn là lớp `final`, kế thừa trực tiếp từ `java.lang.Record`, không thể mở rộng một lớp khác; tuy vậy, record có thể triển khai interface và khai báo phương thức.
+Records are not the default choice for every class. If an object needs to change state over its lifecycle, needs to inherit from another base class, or has an identity and lifecycle independent of its values, a regular class is usually more appropriate. A record is always a `final` class, extends `java.lang.Record` directly, and cannot extend another class; however, a record can implement interfaces and declare methods.
 
-Record có thể khai báo phương thức instance, phương thức static, trường static và constructor bổ sung. Record không được khai báo thêm trường instance ngoài các record components. Nếu record được khai báo bên trong một lớp khác, nó có tính chất static ngầm định.
+A record can declare instance methods, static methods, static fields, and additional constructors. A record cannot declare extra instance fields beyond its record components. If a record is declared inside another class, it is implicitly `static`.
 
-## 6. Record Patterns trong Java 21 hoạt động như thế nào?
+## 6. How do Record Patterns work in Java 21?
 
-Record Pattern cho phép kiểm tra một đối tượng record và phân rã các thành phần của nó thành những pattern biến. Thay vì kiểm tra kiểu, ép kiểu rồi gọi từng accessor, có thể mô tả cấu trúc cần khớp ngay trong mẫu.
+A Record Pattern lets you test a record object and deconstruct its components into pattern variables. Instead of checking the type, casting, and then calling each accessor, you can describe the structure to match directly in the pattern.
 
-Ví dụ với `Point`:
+Example with `Point`:
 
 ```java
 public record Point(int x, int y) {
@@ -192,19 +192,19 @@ static String describe(Object value) {
 }
 ```
 
-Trong biểu thức `value instanceof Point(int x, int y)`:
+In the expression `value instanceof Point(int x, int y)`:
 
-1. Java kiểm tra giá trị có phải một `Point` phù hợp hay không.
-2. Nếu khớp, các accessor thành phần được sử dụng để lấy `x` và `y`.
-3. Các giá trị lấy được được gán cho pattern biến `x` và `y` trong phạm vi nhánh khớp.
+1. Java checks whether the value is a matching `Point`.
+2. If it matches, the component accessors are invoked to obtain `x` and `y`.
+3. The extracted values are assigned to the pattern variables `x` and `y` within the scope of the matching branch.
 
-Kiểu của pattern biến được suy ra từ kiểu thành phần record. Trong ví dụ trên, `x` và `y` có kiểu `int`. Tên biến trong mẫu do người viết chọn; không bắt buộc trùng tên thành phần record.
+The types of the pattern variables are inferred from the record component types. In the example above, `x` and `y` have type `int`. The variable names in the pattern are chosen by the author; they do not have to match the record component names.
 
-Record Pattern không tạo đối tượng record mới và cũng không so sánh toàn bộ đối tượng bằng `equals()`. Nó kiểm tra kiểu record rồi lấy giá trị thành phần để tiếp tục khớp các mẫu con.
+A Record Pattern does not create a new record object and does not compare the entire object with `equals()`. It checks the record type and then extracts the component values to continue matching subpatterns.
 
-## 7. Dùng Record Patterns trong switch
+## 7. Using Record Patterns in switch
 
-Java 21 cho phép sử dụng Record Patterns trong nhãn `case` của switch. Có thể kết hợp mẫu record với guard `when` để kiểm tra thêm điều kiện trên các pattern biến.
+Java 21 allows using Record Patterns in `switch` case labels. You can combine a record pattern with a `when` guard to check additional conditions on the pattern variables.
 
 ```java
 public record Customer(String name, int age) {
@@ -222,13 +222,13 @@ static String classify(Object value) {
 }
 ```
 
-Các nhãn `case` được xét theo thứ tự. Trường hợp có guard được đặt trước trường hợp tổng quát hơn để đối tượng trưởng thành được xử lý đúng nhánh. `case null` xử lý rõ ràng giá trị `null`; nếu không có nhãn này, switch trên selector `null` sẽ ném `NullPointerException`.
+Case labels are evaluated in order. The guarded case is placed before the more general case so that adult objects are handled in the proper branch. `case null` explicitly handles a `null` value; without this label, switching on a `null` selector throws `NullPointerException`.
 
-Trong `instanceof`, giá trị `null` không khớp với record pattern. Với các dữ liệu có thể null, cần xử lý null riêng trước khi sử dụng giá trị đã phân rã.
+In `instanceof`, a `null` value does not match a record pattern. For nullable data, `null` must be handled separately before using deconstructed values.
 
-## 8. Phân rã record lồng nhau
+## 8. Deconstructing nested records
 
-Một record component có thể tự nó là một record. Record Pattern cho phép lồng mẫu để truy cập cấu trúc nhiều cấp trong cùng một biểu thức.
+A record component can itself be a record. Record Patterns allow nesting patterns to access multi-level structures in a single expression.
 
 ```java
 public record Address(String city, String country) {
@@ -248,9 +248,9 @@ static String describe(Object value) {
 }
 ```
 
-Mẫu ngoài kiểm tra `Employee`, còn mẫu lồng bên trong kiểm tra và phân rã `Address`. Nếu `address` là `null`, mẫu record lồng không khớp và nhánh `if` không được thực hiện. Cách phân rã này giúp thể hiện cấu trúc dữ liệu ngay tại nơi xử lý, đặc biệt hữu ích với các kết quả truy vấn hoặc mô hình dữ liệu có nhiều thành phần lồng nhau.
+The outer pattern checks `Employee`, while the inner nested pattern checks and deconstructs `Address`. If `address` is `null`, the nested record pattern does not match and the `if` branch is not executed. This deconstruction style expresses the data structure directly at the point of processing, which is especially helpful for query results or data models with multiple nested components.
 
-Có thể dùng `var` trong các vị trí thành phần để trình biên dịch suy ra kiểu:
+You can use `var` in component positions so the compiler infers the types:
 
 ```java
 if (value instanceof Employee(var id, var name, var address)) {
@@ -258,29 +258,29 @@ if (value instanceof Employee(var id, var name, var address)) {
 }
 ```
 
-Khi cần thể hiện rõ cấu trúc sâu hoặc muốn kiểm soát kiểu tại từng cấp, có thể viết kiểu tường minh như ví dụ trước. Chọn cách viết sao cho người đọc dễ hiểu dữ liệu đang được lấy ra.
+When you need to show a deep structure clearly or want explicit type control at each level, you can write the types explicitly as in the previous example. Choose the style that makes it easiest for readers to understand what data is being extracted.
 
-## 9. Những điểm cần nhớ khi thiết kế record cho Record Patterns
+## 9. Key points when designing records for Record Patterns
 
-Record Patterns làm việc hiệu quả nhất khi record có cấu trúc dữ liệu rõ ràng, tên thành phần có ý nghĩa và accessor trả về giá trị phù hợp với mô hình đã công bố. Khi thiết kế, cần chú ý:
+Record Patterns work most effectively when records have a clear data structure, meaningful component names, and accessors that return values consistent with the published model. When designing, pay attention to:
 
-1. **Chọn thành phần có ý nghĩa:** chỉ đưa vào record những giá trị thực sự mô tả trạng thái dữ liệu của nó.
-2. **Đặt tên thành phần rõ ràng:** tên tốt giúp mẫu như `Employee(var id, var name, Address(var city, var country))` dễ đọc.
-3. **Bảo vệ bất biến:** dùng compact constructor để xác thực hoặc chuẩn hóa đầu vào; sao chép các collection nếu cần tránh thay đổi cấu trúc từ bên ngoài.
-4. **Hiểu tính bất biến nông:** `final` bảo vệ tham chiếu thành phần, không tự bảo vệ đối tượng mutable được tham chiếu.
-5. **Xử lý null có chủ đích:** đặc biệt với record lồng nhau hoặc dữ liệu đầu vào không được bảo đảm đầy đủ.
-6. **Giữ accessor ổn định:** Record Pattern lấy dữ liệu thông qua accessor, vì vậy accessor được tùy biến cần giữ đúng ý nghĩa của thành phần.
-7. **Chọn đúng loại:** dùng record cho dữ liệu có cấu trúc và class thông thường cho đối tượng cần trạng thái mutable, kế thừa lớp hoặc danh tính riêng.
+1. **Choose meaningful components:** include in a record only the values that genuinely describe its data state.
+2. **Use clear component names:** good names make patterns like `Employee(var id, var name, Address(var city, var country))` easy to read.
+3. **Protect invariants:** use compact constructors to validate or normalize inputs; copy collections when needed to prevent external structural mutation.
+4. **Understand shallow immutability:** `final` protects the component reference, not automatically the mutable object being referenced.
+5. **Handle null intentionally:** especially with nested records or input data that is not fully guaranteed.
+6. **Keep accessors stable:** Record Patterns retrieve data through accessors, so customized accessors must preserve the component's intended semantics.
+7. **Choose the right type:** use records for structured data and regular classes for objects that require mutable state, class inheritance, or distinct identity.
 
-## 10. Tổng kết
+## 10. Summary
 
-Record cung cấp cách khai báo dữ liệu ngắn gọn với các thành phần `final`, constructor chính, accessor và những phương thức cơ bản được sinh tự động. Compact constructor giúp bảo vệ điều kiện hợp lệ của dữ liệu, còn các phương thức và interface cho phép record tham gia vào thiết kế ứng dụng như những kiểu Java khác trong phạm vi mà record hỗ trợ.
+Records provide a concise way to declare data with `final` components, a canonical constructor, accessors, and automatically generated basic methods. Compact constructors help enforce data validity invariants, while methods and interfaces allow records to participate in application design like other Java types within the scope supported by records.
 
-Trong Java 21, Record Patterns dùng cấu trúc record để kiểm tra kiểu và lấy các thành phần ra thành pattern biến. Có thể dùng chúng với `instanceof`, `switch`, guard `when` và các record lồng nhau. Hiểu rõ record, accessor, constructor, null và tính bất biến nông sẽ giúp thiết kế mô hình dữ liệu dễ đọc, an toàn và phù hợp với Record Patterns.
+In Java 21, Record Patterns use the record structure to check types and extract components into pattern variables. They can be used with `instanceof`, `switch`, `when` guards, and nested records. Understanding records, accessors, constructors, `null`, and shallow immutability helps you design data models that are readable, safe, and well suited for Record Patterns.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 395: Records](https://openjdk.org/jeps/395) — đặc tả tính năng record được hoàn thiện trong Java 16.
-- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns được hoàn thiện trong Java 21.
-- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10) — quy tắc ngôn ngữ cho record class.
-- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30) — cú pháp và ngữ nghĩa pattern trong Java 21.
+- [JEP 395: Records](https://openjdk.org/jeps/395) — specification for the records feature finalized in Java 16.
+- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns finalized in Java 21.
+- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10) — language rules for record classes.
+- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30) — pattern syntax and semantics in Java 21.

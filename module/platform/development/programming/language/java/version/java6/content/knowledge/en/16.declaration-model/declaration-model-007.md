@@ -1,23 +1,23 @@
-# Mô hình khai báo Java: AnnotationMirror và AnnotationValue
+# Java Declaration Model: AnnotationMirror and AnnotationValue
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **annotation processing**, processor cần đọc annotation đang có trên class, interface, method hoặc một khai báo khác **trong lúc compiler chưa tạo xong bytecode**. Hai API nền tảng giải quyết việc này là **javax.lang.model.element.AnnotationMirror** (mô tả một annotation đang hiện diện) và **javax.lang.model.element.AnnotationValue** (mô tả giá trị của một phần tử trong annotation).
+In **annotation processing**, a processor needs to read annotations present on a class, interface, method, or other declaration **while the compiler has not yet finished generating bytecode**. Two foundational APIs solve this: **javax.lang.model.element.AnnotationMirror** (representing a present annotation) and **javax.lang.model.element.AnnotationValue** (representing the value of an element inside an annotation).
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu cách tìm annotation qua **Element.getAnnotationMirrors()**, đọc type của annotation và ánh xạ từ phương thức khai báo annotation đến giá trị.
-2. Phân biệt **giá trị ghi tường minh** với **giá trị mặc định** bằng **AnnotationMirror.getElementValues()** và **Elements.getElementValuesWithDefaults(...)**.
-3. Giải thích vì sao key của map là **ExecutableElement** và value là **AnnotationValue**, không phải đơn thuần Map<String, Object>.
-4. Xử lý đúng sáu nhóm giá trị annotation: primitive wrapper, String, **TypeMirror** cho class literal, **VariableElement** cho enum constant, **AnnotationMirror** cho annotation lồng nhau và **List<? extends AnnotationValue>** cho array.
-5. Dùng **AnnotationValueVisitor** / **SimpleAnnotationValueVisitor9** để đọc dữ liệu mà không ép kiểu sai; hiểu hạn chế của việc chuyển thẳng annotation sang proxy runtime.
-6. Viết, biên dịch và chạy một annotation processor Java 17+ ghi bảng giá trị annotation ra resource, có output và lệnh javac rõ ràng.
+1. Understand how to find annotations via **Element.getAnnotationMirrors()**, read the annotation's type, and map from an annotation's declaration method to its value.
+2. Distinguish **explicitly written values** from **default values** using **AnnotationMirror.getElementValues()** and **Elements.getElementValuesWithDefaults(...)**.
+3. Explain why the map key is **ExecutableElement** and the value is **AnnotationValue**, rather than simply Map<String, Object>.
+4. Properly handle all six groups of annotation values: primitive wrappers, String, **TypeMirror** for class literals, **VariableElement** for enum constants, **AnnotationMirror** for nested annotations, and **List<? extends AnnotationValue>** for arrays.
+5. Use **AnnotationValueVisitor** / **SimpleAnnotationValueVisitor9** to read data without unsafe casts; understand the limitations of converting an annotation directly into a runtime proxy.
+6. Write, compile, and run a Java 17+ annotation processor that writes an annotation value table to a resource, with clear output and `javac` commands.
 
-**Phạm vi:** API chuẩn trong module **java.compiler** còn áp dụng trên các JDK hiện đại. Ví dụ dùng **JDK 17+**, được kiểm chứng bằng **OpenJDK 24.0.2 với --release 17**. Không cần bất kỳ thư viện bên ngoài hoặc cơ chế annotation processing lỗi thời nào.
+**Scope:** The standard APIs in module **java.compiler** remain applicable on modern JDKs. The examples target **JDK 17+** and were verified on **OpenJDK 24.0.2 with --release 17**. No external libraries or legacy annotation processing mechanisms are required.
 
-## 1. Annotation là khai báo, không phải một đối tượng runtime bắt buộc
+## 1. Annotations Are Declarations, Not Necessarily Runtime Objects
 
-Ví dụ một class dùng annotation cấu hình:
+Example of a class using a configuration annotation:
 
 ~~~java
 @Policy(
@@ -27,15 +27,15 @@ Ví dụ một class dùng annotation cấu hình:
 public final class Job {}
 ~~~
 
-Ở compile time, processor có thể phân tích:
+At compile time, a processor can inspect:
 
-- Annotation có tên **demo.model.Policy** đang hiện diện trên **demo.app.Job**.
-- Những element được viết trực tiếp: **label**, **handler**, **level**.
-- Những element dùng default: **meta** và **retries**.
-- **handler** là class literal, nhưng class tham chiếu không nhất thiết được nạp vào JVM của processor.
-- **level** là enum constant, nhưng mục tiêu của processor là mô hình khai báo, không phải thực thi logic ứng dụng.
+- An annotation named **demo.model.Policy** is present on **demo.app.Job**.
+- Elements written directly: **label**, **handler**, **level**.
+- Elements using defaults: **meta** and **retries**.
+- **handler** is a class literal, yet the referenced class does not necessarily need to be loaded into the processor's JVM.
+- **level** is an enum constant, yet the processor's goal is the declaration model, not executing application logic.
 
-Quan hệ giữa các đối tượng:
+Relationships between objects:
 
 ~~~text
 Element (demo.app.Job)
@@ -49,10 +49,10 @@ Element (demo.app.Job)
             │
             ├── getElementValues():
             │      Map<ExecutableElement, AnnotationValue>
-            │      chỉ các element có giá trị tường minh
+            │      only elements with explicit values
             │
             └── Elements.getElementValuesWithDefaults(...)
-                   cũng trả những element dùng default
+                   also returns elements using defaults
                            │
                            ▼
                     AnnotationValue
@@ -60,53 +60,53 @@ Element (demo.app.Job)
                            └── accept(AnnotationValueVisitor)
 ~~~
 
-Không đánh đồng **AnnotationMirror** với **java.lang.annotation.Annotation**. Đối tượng thứ nhất thuộc mô hình biên dịch; đối tượng thứ hai thường được dùng qua reflection hoặc proxy annotation trong runtime.
+Do not equate **AnnotationMirror** with **java.lang.annotation.Annotation**. The former belongs to the compile-time model; the latter is typically used through reflection or annotation proxies at runtime.
 
-## 2. AnnotationMirror: đại diện của annotation
+## 2. AnnotationMirror: Representation of an Annotation
 
-**javax.lang.model.element.AnnotationMirror** đại diện cho một annotation gắn trên một đối tượng thuộc mô hình ngôn ngữ. Các phương thức trực tiếp:
+**javax.lang.model.element.AnnotationMirror** represents an annotation attached to a language model construct. Direct methods:
 
-| API | Giá trị trả về | Công dụng |
+| API | Return value | Purpose |
 | --- | --- | --- |
-| **getAnnotationType()** | **DeclaredType** | Type của annotation, ví dụ demo.model.Policy |
-| **getElementValues()** | **Map<? extends ExecutableElement, ? extends AnnotationValue>** | Chỉ các element mà người viết annotation đã cung cấp giá trị tường minh |
+| **getAnnotationType()** | **DeclaredType** | Type of the annotation, e.g., demo.model.Policy |
+| **getElementValues()** | **Map<? extends ExecutableElement, ? extends AnnotationValue>** | Only the elements for which the annotation author supplied explicit values |
 
-Thông thường, bạn bắt đầu từ **Element.getAnnotationMirrors()**, rồi xác định annotation mong muốn qua **getAnnotationType().asElement()**:
+Typically, you start from **Element.getAnnotationMirrors()**, then identify the desired annotation via **getAnnotationType().asElement()**:
 
 ~~~java
-// Mảnh minh họa dùng bên trong annotation processor; không chạy độc lập.
+// Illustrative snippet used inside an annotation processor; does not run standalone.
 for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
     TypeElement annotationType =
             (TypeElement) mirror.getAnnotationType().asElement();
 
     if (annotationType.getQualifiedName()
             .contentEquals("demo.model.Policy")) {
-        // Đây là @demo.model.Policy.
+        // This is @demo.model.Policy.
     }
 }
 ~~~
 
-**getAnnotationType()** trả về **DeclaredType**, không phải **Class<?>**. Dùng **TypeElement.getQualifiedName()** hoặc công cụ của **Elements/Types** để xác định đúng tên thay vì nạp class bằng **Class.forName**.
+**getAnnotationType()** returns a **DeclaredType**, not a **Class<?>**. Use **TypeElement.getQualifiedName()** or **Elements/Types** utilities to determine the exact name instead of loading classes with **Class.forName**.
 
-### 2.1. Annotation trực tiếp và annotation kế thừa
+### 2.1. Direct Annotations vs. Inherited Annotations
 
-**Element.getAnnotationMirrors()** cho bạn các annotation hiện diện **trực tiếp** trên construct theo mô hình Element. Nếu xử lý annotation của một class kế thừa, cần phân biệt điều này với cách Java xử lý **@Inherited**.
+**Element.getAnnotationMirrors()** gives you annotations present **directly** on the construct in the Element model. When processing annotations of a subclass, distinguish this from how Java handles **@Inherited**.
 
-API **Elements.getAllAnnotationMirrors(element)** có thể trả cả những annotation được xem là hiện diện thông qua kế thừa theo ngữ nghĩa hỗ trợ của mô hình ngôn ngữ. Không tùy tiện thay hai API cho nhau: processor phải quyết định cần **khai báo trực tiếp** hay **effective annotation từ hierarchy**. Ngoài ra, annotation khai báo và **type-use annotation** có vị trí/phạm vi khác nhau; khi cần type annotations, phải chọn đúng đối tượng **AnnotatedConstruct/TypeMirror** để kiểm tra.
+The **Elements.getAllAnnotationMirrors(element)** API can also return annotations considered present through inheritance under supported language model semantics. Do not substitute the two APIs arbitrarily: a processor must decide whether it wants **direct declarations** or **effective annotations from the hierarchy**. Additionally, declaration annotations and **type-use annotations** have different positions/scopes; when type annotations are needed, inspect the appropriate **AnnotatedConstruct/TypeMirror**.
 
-### 2.2. Annotation lặp lại
+### 2.2. Repeatable Annotations
 
-Với annotation đánh dấu **@Repeatable**, trên source có thể xuất hiện nhiều annotation cùng loại, và compiler có thể biểu diễn chúng qua **container annotation** tùy ngữ cảnh. Đừng giả định tìm được đúng một AnnotationMirror theo simple name là luôn đủ. Nếu yêu cầu hỗ trợ repeated annotations, phải xem contract của annotation và API phù hợp, rồi xử lý cả trường hợp container.
+For annotations marked **@Repeatable**, source code may contain multiple annotations of the same type, and the compiler may represent them via a **container annotation** depending on context. Do not assume finding a single `AnnotationMirror` by simple name is always sufficient. If repeatable annotation support is required, review the annotation's contract and applicable APIs, and handle the container case as well.
 
-Ví dụ hoàn chỉnh trong bài chỉ dùng **một annotation @Policy** trên một class, không dùng @Repeatable, để giữ trọng tâm ở dữ liệu AnnotationValue.
+The complete example in this lesson uses only **a single `@Policy` annotation** on one class, without `@Repeatable`, to keep the focus on `AnnotationValue` data.
 
-### 2.3. Đừng dựa vào danh tính object
+### 2.3. Do Not Rely on Object Identity
 
-Hai đối tượng mirror có thể cùng biểu diễn annotation tương ứng nhưng không có yêu cầu chúng phải là cùng một object reference. Nếu cần so sánh mirror, tuân thủ contract **equals(...)**; nếu cần xác định loại annotation, so sánh danh tính type/qualified name theo mô hình ngôn ngữ. Không dùng **==** giữa hai AnnotationMirror làm điều kiện nghiệp vụ.
+Two mirror objects may represent the same annotation without being guaranteed to be the exact same object reference. To compare mirrors, follow the **equals(...)** contract; to identify the annotation type, compare the type identity or qualified name in the language model. Do not use **==** between two `AnnotationMirror`s as business logic.
 
-## 3. Key là ExecutableElement: tại sao không phải String?
+## 3. The Key Is ExecutableElement: Why Not String?
 
-Trong Java, một annotation interface được định nghĩa bằng các phương thức không tham số; mỗi phương thức là một **annotation element**:
+In Java, an annotation interface is defined using parameterless methods; each method is an **annotation element**:
 
 ~~~java
 public @interface Policy {
@@ -116,12 +116,12 @@ public @interface Policy {
 }
 ~~~
 
-Như vậy, **label()**, **handler()**, **retries()** được mô hình ngôn ngữ biểu diễn thành **ExecutableElement**. Map từ AnnotationMirror giữ key là declaration element chứ không chỉ tên chuỗi, giúp processor xem thêm type, return type, default và vị trí khai báo của annotation element.
+Thus, **label()**, **handler()**, and **retries()** are modeled by the language model as **ExecutableElement**s. The map from `AnnotationMirror` keeps keys as declaration elements rather than mere string names, allowing a processor to inspect the type, return type, default, and declaration site of each annotation element.
 
-Ví dụ truy cập:
+Access example:
 
 ~~~java
-// Mảnh code minh họa.
+// Illustrative code snippet.
 Map<? extends ExecutableElement, ? extends AnnotationValue> values =
         mirror.getElementValues();
 
@@ -132,24 +132,24 @@ for (var entry : values.entrySet()) {
     String name = method.getSimpleName().toString();
     TypeMirror declaredReturnType = method.getReturnType();
 
-    // Sử dụng name, declaredReturnType và value theo bài toán của processor.
+    // Use name, declaredReturnType, and value for the processor's logic.
 }
 ~~~
 
-Ở đoạn này:
+In this snippet:
 
-- **method.getSimpleName()** trả tên element, ví dụ **label**.
-- **method.getReturnType()** trả kiểu khai báo của element (như String hoặc int[]).
-- **method.getDefaultValue()** trả giá trị mặc định dạng **AnnotationValue** nếu element có khai báo default, hoặc **null** nếu không có.
-- **entry.getValue()** là giá trị hiệu lực của entry map tương ứng; với **getElementValues()**, chỉ có những element được ghi tường minh.
+- **method.getSimpleName()** returns the element name, e.g., **label**.
+- **method.getReturnType()** returns the declared type of the element (such as `String` or `int[]`).
+- **method.getDefaultValue()** returns the default value as an **AnnotationValue** if the element declares a default, or **null** otherwise.
+- **entry.getValue()** is the effective value of that map entry; with **getElementValues()**, only explicitly written elements are present.
 
-Không dùng **method.getReturnType()** để thay thế việc đọc **AnnotationValue**: return type mô tả dạng dữ liệu cho phép, không mô tả giá trị người dùng đã cung cấp.
+Do not use **method.getReturnType()** as a substitute for reading **AnnotationValue**: the return type describes the allowed data type, not the value supplied by the user.
 
-## 4. Giá trị tường minh và giá trị mặc định
+## 4. Explicit Values vs. Default Values
 
-Đây là điểm quan trọng nhất của bài.
+This is the most important point of the lesson.
 
-Giả sử annotation định nghĩa:
+Suppose an annotation defines:
 
 ~~~java
 public @interface Policy {
@@ -160,28 +160,28 @@ public @interface Policy {
 }
 ~~~
 
-Và source viết:
+And the source writes:
 
 ~~~java
 @Policy(label = "billing", handler = java.util.ArrayList.class)
 public final class Job {}
 ~~~
 
-Khi đó:
+Then:
 
-| Phương thức | Có trong getElementValues()? | Giá trị hiệu lực khi có defaults |
+| Method | Present in `getElementValues()`? | Effective value with defaults |
 | --- | --- | --- |
-| **label()** | Có | "billing" |
-| **handler()** | Có | java.util.ArrayList.class |
-| **level()** | Không | Level.NORMAL |
-| **retries()** | Không | {1, 3} |
+| **label()** | Yes | "billing" |
+| **handler()** | Yes | java.util.ArrayList.class |
+| **level()** | No | Level.NORMAL |
+| **retries()** | No | {1, 3} |
 
-**AnnotationMirror.getElementValues()** trả **chỉ những phần tử được viết tường minh trong annotation**. Việc một element có default không làm nó tự xuất hiện trong map này. Nếu source viết **level = Level.NORMAL**, element level sẽ có mặt dù giá trị bằng default.
+**AnnotationMirror.getElementValues()** returns **only the elements explicitly written in the annotation**. Having a default does not make an element automatically appear in this map. If the source writes **level = Level.NORMAL**, the `level` element will be present even though its value matches the default.
 
-Muốn lấy cả những element dùng default, gọi:
+To also retrieve elements that use defaults, call:
 
 ~~~java
-// Mảnh mã minh họa; elements lấy từ processingEnv.getElementUtils().
+// Illustrative code snippet; elements obtained from processingEnv.getElementUtils().
 Map<? extends ExecutableElement, ? extends AnnotationValue> explicit =
         mirror.getElementValues();
 
@@ -190,100 +190,100 @@ Map<? extends ExecutableElement, ? extends AnnotationValue> effective =
                 .getElementValuesWithDefaults(mirror);
 ~~~
 
-**getElementValuesWithDefaults(...)** là API trong **javax.lang.model.util.Elements**, **không phải** phương thức của chính AnnotationMirror.
+**getElementValuesWithDefaults(...)** is an API on **javax.lang.model.util.Elements**, **not** a method on `AnnotationMirror` itself.
 
-### 4.1. Khi nào nên chọn cách nào?
+### 4.1. When to Choose Which?
 
-- **Công cụ kiểm tra chính sách:** Nếu muốn biết người dùng có **chủ động ghi** một tùy chọn hay không, dùng **getElementValues()**.
-- **Code generator:** Nếu cần giá trị áp dụng sau khi xét default, dùng **getElementValuesWithDefaults()**.
-- **Linter:** Đôi khi cần cả hai để phát hiện cấu hình dư thừa, ví dụ người dùng ghi tường minh một giá trị bằng default.
-- **Serializer metadata:** Cần quyết định sản phẩm xuất đúng source intent hay xuất effective configuration; không nên chuyển qua lại mà không nêu rõ.
+- **Policy checker:** If you need to know whether the user **explicitly wrote** an option, use **getElementValues()**.
+- **Code generator:** If you need the effective values after applying defaults, use **getElementValuesWithDefaults()**.
+- **Linter:** Sometimes both are needed to flag redundant configuration, such as explicitly writing a value equal to the default.
+- **Metadata serializer:** Decide whether the output represents source intent or effective configuration; do not switch between them without making it explicit.
 
-Đừng giả định thứ tự iteration của map chính là thứ tự dùng để serialize ổn định. API có thông tin về thứ tự value được ghi trong source, nhưng khi tạo output có hợp đồng nhất quán, hãy sắp xếp theo **tên element** như ví dụ đầy đủ.
+Do not assume map iteration order is suitable for stable serialization. The API provides information about source order, yet when producing output with a consistent contract, sort by **element name** as shown in the full example.
 
-### 4.2. Trường hợp annotation không có element
+### 4.2. Annotations Without Elements
 
-Một **marker annotation**, chẳng hạn **@Enabled** với khai báo **public @interface Enabled {}**, không có element nào để ánh xạ. Vì vậy **getElementValues()** trả map rỗng. Map rỗng **không có nghĩa annotation vắng mặt**: sự hiện diện được xác định từ **AnnotationMirror** của element.
+A **marker annotation**, such as **@Enabled** declared as **public @interface Enabled {}**, has no elements to map. Thus **getElementValues()** returns an empty map. An empty map **does not mean the annotation is absent**: presence is determined by the element's **AnnotationMirror**.
 
-## 5. AnnotationValue là gì?
+## 5. What Is AnnotationValue?
 
-**javax.lang.model.element.AnnotationValue** đại diện một giá trị annotation element. Các phương thức chính:
+**javax.lang.model.element.AnnotationValue** represents the value of an annotation element. Primary methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| **getValue()** | Lấy biểu diễn Java object thuộc một trong các nhóm giá trị của mô hình |
-| **accept(AnnotationValueVisitor<R,P>, P)** | Gọi visitor phù hợp với loại giá trị |
-| **toString()** | Biểu diễn giá trị ở dạng thích hợp để mô tả annotation như source Java |
+| **getValue()** | Retrieves the Java object representation belonging to one of the model's value categories |
+| **accept(AnnotationValueVisitor<R,P>, P)** | Invokes the visitor method matching the value kind |
+| **toString()** | Represents the value in a form suitable for describing the annotation as Java source |
 
-### 5.1. Các loại giá trị thực tế
+### 5.1. Actual Value Kinds
 
-Theo contract của AnnotationValue, **getValue()** có thể trả:
+According to the `AnnotationValue` contract, **getValue()** can return:
 
-| Annotation element khai báo | Dạng mà getValue() trả | Ví dụ |
+| Declared annotation element | Type returned by `getValue()` | Example |
 | --- | --- | --- |
-| Primitive như int, boolean | Wrapper tương ứng, ví dụ Integer, Boolean | retries array có phần tử Integer |
-| **String** | java.lang.String | label="billing" |
-| **Class<?> / Class<?>[]** | **TypeMirror** cho từng class literal | java.util.ArrayList.class |
-| **Enum** | **VariableElement** của enum constant | Policy.Level.HIGH |
-| Annotation lồng nhau | **AnnotationMirror** | @Policy.Meta(code="fallback") |
-| Array của các dạng hỗ trợ | **List<? extends AnnotationValue>** | {1, 3} trở thành list hai AnnotationValue |
+| Primitive such as `int`, `boolean` | Corresponding wrapper, e.g., `Integer`, `Boolean` | `retries` array contains `Integer` elements |
+| **String** | `java.lang.String` | `label="billing"` |
+| **Class<?> / Class<?>[]** | **TypeMirror** for each class literal | `java.util.ArrayList.class` |
+| **Enum** | **VariableElement** of the enum constant | `Policy.Level.HIGH` |
+| Nested annotation | **AnnotationMirror** | `@Policy.Meta(code="fallback")` |
+| Array of supported types | **List<? extends AnnotationValue>** | `{1, 3}` becomes a list of two `AnnotationValue`s |
 
-Đặc biệt:
+Specifically:
 
-- **Class literal trong annotation không được trả thành Class<?> runtime.** Nó được mô tả bằng **TypeMirror**. Khi đang biên dịch, type có thể chưa tải được bởi ClassLoader của processor.
-- Enum constant được biểu diễn qua **VariableElement**; có thể lấy **getSimpleName()**, **getEnclosingElement()** hoặc kiểm tra declaration của enum khi cần.
-- Một annotation lồng nhau trả tiếp **AnnotationMirror**, nên có thể đọc các element của nó bằng cùng API.
-- Array của annotation values trả **List<? extends AnnotationValue>** ngay cả khi array chứa một phần tử. Với array, cần truy cập từng AnnotationValue thành viên.
+- **A class literal in an annotation is not returned as a runtime `Class<?>`.** It is modeled as a **TypeMirror**. During compilation, the type may not yet be loadable by the processor's `ClassLoader`.
+- An enum constant is represented by a **VariableElement**; you can query **getSimpleName()**, **getEnclosingElement()**, or inspect the enum declaration as needed.
+- A nested annotation returns another **AnnotationMirror**, so you can read its elements using the same API.
+- An array of annotation values returns a **List<? extends AnnotationValue>** even if the array contains a single element. For arrays, inspect each member `AnnotationValue`.
 
-Không ép kiểu tất cả giá trị thành **String**, không dùng **Class.forName(...)** cho class literals và không giả định **getValue()** của enum là chính object enum chạy trong JVM.
+Do not cast every value to **String**, do not call **Class.forName(...)** on class literals, and do not assume **getValue()** for an enum returns the live enum object running in the JVM.
 
-### 5.2. Dùng visitor để xử lý đúng theo loại
+### 5.2. Using a Visitor to Handle Each Kind Properly
 
-API **AnnotationValueVisitor<R,P>** cung cấp các overload như:
+The **AnnotationValueVisitor<R,P>** API provides overloads such as:
 
-- **visitString(...)** cho String.
-- **visitType(...)** cho TypeMirror.
-- **visitEnumConstant(...)** cho VariableElement.
-- **visitAnnotation(...)** cho annotation lồng nhau.
-- **visitArray(...)** cho List của AnnotationValue.
-- **visitInt(...)**, **visitBoolean(...)** và các method tương ứng cho primitive.
+- **visitString(...)** for `String`.
+- **visitType(...)** for `TypeMirror`.
+- **visitEnumConstant(...)** for `VariableElement`.
+- **visitAnnotation(...)** for nested annotations.
+- **visitArray(...)** for a `List` of `AnnotationValue`.
+- **visitInt(...)**, **visitBoolean(...)**, and corresponding methods for primitives.
 
-Một visitor áp dụng được bằng:
+A visitor is applied via:
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 String rendered = annotationValue.accept(printer, null);
 ~~~
 
-Trong đó **printer** là implementation của **AnnotationValueVisitor<String, Void>**. **SimpleAnnotationValueVisitor9** là một lớp cơ sở có sẵn, tương thích JDK 17+, cho phép định nghĩa một **defaultAction(...)** cho loại giá trị chưa cần xử lý đặc biệt.
+Where **printer** is an implementation of **AnnotationValueVisitor<String, Void>**. **SimpleAnnotationValueVisitor9** is a built-in base class, compatible with JDK 17+, allowing you to define a **defaultAction(...)** for value kinds needing no special handling.
 
-Cách này tránh chuỗi ép kiểu với instanceof quá dài và giúp bạn kiểm soát chính xác cách hiển thị class literal, enum, nested annotation và array.
+This avoids long `instanceof` cast chains and gives you exact control over rendering class literals, enums, nested annotations, and arrays.
 
-## 6. AnnotationValue.toString() và visitor: chọn công cụ nào?
+## 6. AnnotationValue.toString() vs. Visitor: Which Tool to Choose?
 
-**AnnotationValue.toString()** cung cấp cách biểu diễn tương tự cú pháp annotation Java; nó tiện cho diagnostic hoặc xem nhanh khi debug. Nhưng một công cụ xuất metadata thường cần định dạng chính xác, thứ tự key, escaping, cách biểu diễn nested annotation và schema output rõ ràng.
+**AnnotationValue.toString()** provides a representation resembling Java annotation syntax; it is convenient for diagnostics or quick debugging inspection. However, metadata exporters usually need exact formatting, key ordering, escaping, nested annotation rendering, and a well-defined output schema.
 
-Vì vậy:
+Therefore:
 
-- Dùng **toString()** khi muốn xem giá trị phù hợp cho chẩn đoán.
-- Dùng **getValue()** nếu code kiểm tra một loại giá trị đã được xác định đúng theo contract, rồi xử lý kiểu tương ứng.
-- Dùng **visitor** nếu processor cần hỗ trợ nhiều nhóm giá trị, đặc biệt nested annotation/arrays, và muốn tự điều khiển định dạng output.
-- Dùng **Elements.getElementValuesWithDefaults(...)** trước khi render nếu cần effective values.
+- Use **toString()** when you want a value suitable for diagnostics.
+- Use **getValue()** when code verifies a known value kind per the contract and processes the corresponding type.
+- Use a **visitor** when the processor must support multiple value kinds, especially nested annotations/arrays, and wants full control over output formatting.
+- Use **Elements.getElementValuesWithDefaults(...)** before rendering if effective values are needed.
 
-**Lưu ý định dạng:** Visitor mẫu trong bài chỉ escape dấu **\\** và dấu nháy trong String để cho output dễ quan sát. Nếu serialize các chuỗi annotation tùy ý có newline, tab, ký tự điều khiển hoặc Unicode escaping yêu cầu riêng, phải mở rộng logic escaping và định nghĩa schema một cách đầy đủ. Bài mẫu dùng các String cố định và đã kiểm thử chính xác.
+**Formatting note:** The sample visitor in this lesson only escapes **\\** and quotes in `String`s for readable output. If serializing arbitrary annotation strings containing newlines, tabs, control characters, or specific Unicode escaping requirements, expand the escaping logic and define a complete schema. The sample uses fixed strings and has been tested accurately.
 
-## 7. Ví dụ chạy được trên JDK 17+: đọc mirror, defaults và mọi nhóm giá trị
+## 7. Runnable JDK 17+ Example: Reading Mirrors, Defaults, and All Value Kinds
 
-Chúng ta tạo:
+We will create:
 
-- **@Policy**: annotation với String bắt buộc, class literal, enum, annotation lồng nhau, int array có default.
-- **PolicyProcessor**: dùng AnnotationMirror và AnnotationValueVisitor để tạo một resource text trên mỗi class được annotate.
-- **Job**: chỉ định ba giá trị, để hai giá trị dùng defaults.
-- **Main**: đọc và in resource được tạo trong quá trình biên dịch.
+- **@Policy**: an annotation with a required `String`, class literal, enum, nested annotation, and defaulted `int` array.
+- **PolicyProcessor**: uses `AnnotationMirror` and `AnnotationValueVisitor` to generate a text resource per annotated class.
+- **Job**: supplies three values, leaving two to defaults.
+- **Main**: reads and prints the resource generated during compilation.
 
-Tất cả hoạt động với Java compiler chuẩn, không cần framework.
+Everything works with the standard Java compiler, with no frameworks required.
 
-### 7.1. Cấu trúc dự án
+### 7.1. Project Structure
 
 ~~~text
 annotation-mirror-demo/
@@ -296,7 +296,7 @@ annotation-mirror-demo/
             └── Main.java
 ~~~
 
-### 7.2. Định nghĩa annotation: src/demo/model/Policy.java
+### 7.2. Annotation Definition: src/demo/model/Policy.java
 
 ~~~java
 package demo.model;
@@ -323,18 +323,18 @@ public @interface Policy {
 }
 ~~~
 
-**Những điều cần chú ý:**
+**Points to note:**
 
-- **label()** không có default nên class sử dụng annotation phải truyền giá trị.
-- **handler()** khai báo Class, nhưng processor sẽ đọc **TypeMirror**.
-- **level()** dùng enum nested **Policy.Level**, processor sẽ đọc **VariableElement**.
-- **meta()** dùng annotation nested **Policy.Meta**, processor sẽ đọc **AnnotationMirror** và tiếp tục đọc **code()**.
-- **retries()** là int array, processor sẽ đọc một **List<? extends AnnotationValue>**, mỗi item có giá trị Integer.
-- **@Retention(SOURCE)** là phù hợp khi annotation chỉ cần tồn tại trong quá trình compile, không đòi hỏi reflection tại runtime.
+- **label()** has no default, so classes using the annotation must supply a value.
+- **handler()** declares `Class`, yet the processor will read a **TypeMirror**.
+- **level()** uses nested enum **Policy.Level**; the processor will read a **VariableElement**.
+- **meta()** uses nested annotation **Policy.Meta**; the processor will read an **AnnotationMirror** and recursively read **code()**.
+- **retries()** is an `int` array; the processor will read a **List<? extends AnnotationValue>**, each item holding an `Integer` value.
+- **@Retention(SOURCE)** is appropriate when the annotation is only needed during compilation, without requiring runtime reflection.
 
 ### 7.3. Processor: src/demo/processor/PolicyProcessor.java
 
-Tạo file với toàn bộ code dưới đây:
+Create the file with the complete code below:
 
 ~~~java
 package demo.processor;
@@ -481,22 +481,22 @@ public final class PolicyProcessor extends AbstractProcessor {
 }
 ~~~
 
-**Cách code hoạt động:**
+**How the code works:**
 
-1. **round.getElementsAnnotatedWith(Policy.class)** lấy các khai báo có annotation, trong ví dụ là **demo.app.Job**.
-2. **element.getAnnotationMirrors()** và **candidate.getAnnotationType().asElement()** xác định đúng annotation mang qualified name **demo.model.Policy**.
-3. **mirror.getElementValues()** cung cấp map chỉ gồm các giá trị ghi tường minh; **elements.getElementValuesWithDefaults(mirror)** trả toàn bộ element values, bao gồm defaults.
-4. Hàm **render(...)** chuyển mỗi **ExecutableElement.getSimpleName()** thành key và dùng **value.accept(printer, null)** để chuyển value thành text theo từng loại.
-5. **TreeMap** sắp xếp các element names cho output có thứ tự ổn định, không phụ thuộc thứ tự iteration của map gốc.
-6. **Printer.visitType(...)** nhận class literal dưới dạng **TypeMirror**, không dùng class loading. **visitEnumConstant(...)** nhận **VariableElement**.
-7. **visitAnnotation(...)** đọc annotation lồng nhau bằng **getElementValuesWithDefaults(...)**, còn **visitArray(...)** xử lý từng AnnotationValue thành viên.
-8. **Filer.createResource(CLASS_OUTPUT, ...)** viết resource có tên ổn định cho từng annotated class; phần **name** là qualified name, nên hai class ở package khác nhau không phải cùng một path.
-9. **round.processingOver()** chặn việc processor cố tạo output lần nữa ở final round.
-10. Khi không ghi được resource, **Messager** báo Diagnostic.ERROR tại element, để build thất bại rõ ràng.
+1. **round.getElementsAnnotatedWith(Policy.class)** retrieves annotated declarations, in this example **demo.app.Job**.
+2. **element.getAnnotationMirrors()** and **candidate.getAnnotationType().asElement()** locate the exact annotation with qualified name **demo.model.Policy**.
+3. **mirror.getElementValues()** supplies the map containing only explicitly written values; **elements.getElementValuesWithDefaults(mirror)** returns all element values, including defaults.
+4. **render(...)** converts each **ExecutableElement.getSimpleName()** into a key and uses **value.accept(printer, null)** to format each value according to its kind.
+5. **TreeMap** sorts element names so the output has a stable order independent of the underlying map's iteration order.
+6. **Printer.visitType(...)** receives the class literal as a **TypeMirror**, without class loading. **visitEnumConstant(...)** receives a **VariableElement**.
+7. **visitAnnotation(...)** reads nested annotations using **getElementValuesWithDefaults(...)**, while **visitArray(...)** handles each member `AnnotationValue`.
+8. **Filer.createResource(CLASS_OUTPUT, ...)** writes a stably named resource for each annotated class; **name** is the qualified name, so two classes in different packages do not collide on the same path.
+9. **round.processingOver()** prevents the processor from attempting to generate output again in the final round.
+10. When writing the resource fails, **Messager** reports `Diagnostic.ERROR` on the element so the build fails clearly.
 
-**Giới hạn ví dụ:** Processor dùng class **Policy.class** để gọi **getElementsAnnotatedWith(...)**, trong khi phần đọc giá trị thực sự được thực hiện bằng mirror/visitor. Cách này tiện khi annotation API của ứng dụng là dependency mà processor đã biết. Với processor tổng quát nhận annotation type chưa được tải trong processor classloader, có thể tìm **TypeElement** bằng qualified name qua **Elements.getTypeElement(...)** và thao tác hoàn toàn trên model.
+**Example limitation:** The processor uses **Policy.class** when calling **getElementsAnnotatedWith(...)**, while value reading itself uses mirrors and a visitor. This is convenient when the application's annotation API is a dependency already known to the processor. For a general-purpose processor accepting annotation types not loaded in the processor classloader, you can look up the **TypeElement** by qualified name via **Elements.getTypeElement(...)** and work entirely on the model.
 
-### 7.4. Code ứng dụng: src/demo/app/Job.java
+### 7.4. Application Code: src/demo/app/Job.java
 
 ~~~java
 package demo.app;
@@ -510,9 +510,9 @@ import demo.model.Policy;
 public final class Job {}
 ~~~
 
-Source **chỉ truyền ba giá trị** label, handler và level. Hai element **meta** và **retries** không có trong phần khai báo annotation nên sẽ dùng default.
+The source **passes only three values**: `label`, `handler`, and `level`. The two elements **meta** and **retries** are omitted from the annotation declaration and will use defaults.
 
-### 7.5. Đọc resource: src/demo/app/Main.java
+### 7.5. Reading the Resource: src/demo/app/Main.java
 
 ~~~java
 package demo.app;
@@ -535,11 +535,11 @@ public final class Main {
 }
 ~~~
 
-Main **không dùng annotation reflection**. Nó chỉ đọc metadata do processor viết khi biên dịch, do đó **RetentionPolicy.SOURCE** vẫn đủ cho use case.
+`Main` **does not use annotation reflection**. It merely reads the metadata written by the processor at compile time, so **RetentionPolicy.SOURCE** remains sufficient for this use case.
 
-### 7.6. Lệnh biên dịch và chạy trên Bash/Linux/macOS
+### 7.6. Compile and Run Commands on Bash/Linux/macOS
 
-Chạy trong thư mục **annotation-mirror-demo**:
+Run inside the **annotation-mirror-demo** directory:
 
 ~~~bash
 mkdir -p build/processor build/app
@@ -560,7 +560,7 @@ javac -encoding UTF-8 --release 17 \
 java -cp "build/app:build/processor" demo.app.Main
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 type=demo.app.Job
@@ -572,19 +572,19 @@ meta=@demo.model.Policy.Meta(code="fallback")
 retries=[1, 3]
 ~~~
 
-**Điểm nổi bật:**
+**Highlights:**
 
-- **explicitKeys=handler,label,level** không chứa **meta,retries**, vì source không ghi các element đó.
-- Bảng effective values có đủ **handler,label,level,meta,retries** nhờ **Elements.getElementValuesWithDefaults(...)**.
-- **handler=java.util.ArrayList** được tạo từ **TypeMirror**, không phải **java.lang.Class**.
-- **level=HIGH** được tạo từ **VariableElement** của enum constant.
-- **meta=@demo.model.Policy.Meta(code="fallback")** được tạo bằng visitor đệ quy.
-- **retries=[1, 3]** được tạo bằng visitor của array và từng int value.
-- Các tên key được sắp xếp alphabet bằng TreeMap để stdout có thứ tự xác định.
+- **explicitKeys=handler,label,level** does not contain **meta,retries**, because the source did not write those elements.
+- The effective values table includes all of **handler,label,level,meta,retries** thanks to **Elements.getElementValuesWithDefaults(...)**.
+- **handler=java.util.ArrayList** was produced from a **TypeMirror**, not **java.lang.Class**.
+- **level=HIGH** was produced from the enum constant's **VariableElement**.
+- **meta=@demo.model.Policy.Meta(code="fallback")** was produced by the recursive visitor.
+- **retries=[1, 3]** was produced by the array visitor and each `int` value.
+- Key names are sorted alphabetically via `TreeMap` so stdout has a deterministic order.
 
-### 7.7. Lệnh tương đương trên Windows PowerShell
+### 7.7. Equivalent Commands on Windows PowerShell
 
-Trên Windows, đường phân cách các mục trong classpath của **java** là dấu **;**:
+On Windows, the classpath entry separator for **java** is **;**:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/processor,build/app | Out-Null
@@ -596,9 +596,9 @@ javac -encoding UTF-8 --release 17 -cp build/processor -processorpath build/proc
 java -cp "build/app;build/processor" demo.app.Main
 ~~~
 
-Stdout cũng đúng bảy dòng như trên. Các lệnh **javac** thông thường không in thông báo thành công nếu không có cảnh báo/lỗi.
+Stdout is the exact same seven lines as above. Normal **javac** invocations do not print a success message when there are no warnings or errors.
 
-### 7.8. Output sau khi chạy
+### 7.8. Output After Running
 
 ~~~text
 build/
@@ -619,13 +619,13 @@ build/
         └── demo.app.Job.txt
 ~~~
 
-**-processorpath** dùng để công cụ biên dịch nạp processor, còn **-cp** dùng để source ứng dụng phân giải annotation. **-d build/app** là class output root và vị trí **CLASS_OUTPUT** để Filer tạo resource.
+**-processorpath** is where the compiler tool loads the processor, while **-cp** is where application sources resolve the annotation. **-d build/app** is both the class output root and the **CLASS_OUTPUT** location where `Filer` writes resources.
 
-Chương trình đã được kiểm chứng trên **OpenJDK 24.0.2**, biên dịch cả processor và source ứng dụng với **--release 17**; resource tồn tại và stdout khớp chính xác bảy dòng trên.
+The program was verified on **OpenJDK 24.0.2**, compiling both the processor and application sources with **--release 17**; the resource exists and stdout matches the seven lines above exactly.
 
-## 8. Quan sát annotation processing rounds
+## 8. Observing Annotation Processing Rounds
 
-Có thể thêm **-XprintRounds** vào lệnh javac biên dịch ứng dụng:
+You can add **-XprintRounds** to the `javac` command compiling the application:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 \
@@ -638,7 +638,7 @@ javac -encoding UTF-8 --release 17 \
     src/demo/app/Main.java
 ~~~
 
-Trên JDK đã kiểm thử, thông tin rounds:
+On the tested JDK, the round information is:
 
 ~~~text
 Round 1:
@@ -651,110 +651,110 @@ Round 2:
     last round: true
 ~~~
 
-Processor không tạo **Java source mới**, chỉ tạo resource. Vì vậy ở ví dụ này có một round xử lý nguồn ban đầu rồi đến final round. **Số rounds không phải con số cố định:** khi processor khác sinh Java source, sẽ có thêm các rounds tùy tình huống. **-XprintRounds** là diagnostic của javac, không phải stdout chương trình.
+The processor does not create **new Java source files**, only a resource. Therefore, in this example there is one round processing the initial sources followed by the final round. **The number of rounds is not fixed:** when another processor generates Java sources, additional rounds occur depending on the situation. **-XprintRounds** is a `javac` diagnostic, not program stdout.
 
-## 9. Dùng AnnotationValue.getValue() đúng cách
+## 9. Using AnnotationValue.getValue() Properly
 
-Nếu không muốn dùng visitor, có thể kiểm tra loại object mà **getValue()** trả. Khi code đã biết annotation element có dạng cụ thể, làm như sau:
+If you do not want to use a visitor, you can inspect the object kind returned by **getValue()**. When code knows the expected shape of an annotation element, proceed as follows:
 
 ~~~java
-// Mảnh minh họa với một AnnotationValue value nhận từ model.
+// Illustrative snippet with an AnnotationValue received from the model.
 Object raw = value.getValue();
 
 if (raw instanceof TypeMirror type) {
-    // Giá trị Class<?> được mô hình hóa bằng TypeMirror.
+    // Class<?> value is modeled as a TypeMirror.
 } else if (raw instanceof VariableElement enumConstant) {
-    // Giá trị enum được mô hình hóa bằng VariableElement.
+    // Enum value is modeled as a VariableElement.
 } else if (raw instanceof AnnotationMirror nested) {
-    // Giá trị annotation lồng nhau.
+    // Nested annotation value.
 } else if (raw instanceof List<?> items) {
-    // Array: từng item cần được xử lý như AnnotationValue.
+    // Array: each item must be processed as an AnnotationValue.
 }
 ~~~
 
-Đoạn code minh họa này không tự chạy độc lập và bỏ qua wrapper/chuỗi. Với array, nên dùng **List<? extends AnnotationValue>** sau khi kiểm tra kiểu dữ liệu model đã biết. Với code xử lý mọi loại giá trị, **AnnotationValueVisitor** thường gọn và tránh trường hợp ép kiểu nhầm.
+This illustrative snippet cannot run standalone and omits wrapper/string cases. For arrays, treat it as **List<? extends AnnotationValue>** after checking the known model type. For code handling all value kinds, **AnnotationValueVisitor** is usually cleaner and avoids accidental bad casts.
 
-### 9.1. Vì sao không dùng Class<?> cho class literal?
+### 9.1. Why Not Use Class<?> for Class Literals?
 
-Giả sử annotation có **Class<?> handler()** và source dùng:
+Suppose an annotation has **Class<?> handler()** and source uses:
 
 ~~~java
 @Policy(label = "billing", handler = java.util.ArrayList.class)
 public final class Job {}
 ~~~
 
-Trong mô hình compiler, **handler** được biểu diễn bằng **TypeMirror**. Một class mới đang được biên dịch có thể chưa được load thành Class object, nên Java model API cố ý tránh yêu cầu class loading.
+In the compiler model, **handler** is represented by a **TypeMirror**. A newly compiling class may not yet be loadable as a `Class` object, so the Java model API intentionally avoids requiring class loading.
 
-Nếu dùng proxy annotation qua **element.getAnnotation(Policy.class)**, gọi một method có kiểu **Class** có thể ném **MirroredTypeException**, và method trả **Class[]** có thể ném **MirroredTypesException**. Đó là một cách tiếp cận có contract riêng, nhưng khi cần phân tích source có type chưa nạp được, **AnnotationMirror + TypeMirror** thường là cách rõ ràng và tổng quát hơn.
+If you use an annotation proxy via **element.getAnnotation(Policy.class)**, invoking a **Class**-typed method may throw **MirroredTypeException**, and a **Class[]**-returning method may throw **MirroredTypesException**. That approach has its own contract, yet when analyzing sources with unloaded types, **AnnotationMirror + TypeMirror** is usually clearer and more general.
 
-Không xử lý vấn đề bằng cách luôn gọi **Class.forName**: điều đó có thể nạp class sai môi trường, thất bại do class chưa tồn tại hoặc gây tác động không mong muốn.
+Do not solve this by always calling **Class.forName**: doing so can load classes in the wrong environment, fail because the class does not exist yet, or cause unintended side effects.
 
-### 9.2. Enum và nested annotation không phải object runtime tương ứng
+### 9.2. Enums and Nested Annotations Are Not Their Runtime Objects
 
-- Một enum annotation value được mô hình hóa bằng **VariableElement** của constant, chứ không cần tạo enum instance để tra tên.
-- Một nested annotation value được mô hình hóa bằng **AnnotationMirror** mới; đọc element của nó với cùng cơ chế.
-- Array có thể chứa nested annotations hoặc enum constants, nên cần đi vào từng **AnnotationValue** một cách đệ quy.
-- Nếu kiểu khai báo là **String**, giá trị trả về là String; nếu là primitive, giá trị là boxed primitive tương ứng.
+- An enum annotation value is modeled by the **VariableElement** of the constant, without needing to instantiate the enum to look up its name.
+- A nested annotation value is modeled by a new **AnnotationMirror**; read its elements using the same mechanism.
+- Arrays may contain nested annotations or enum constants, so descend into each **AnnotationValue** recursively.
+- If the declared type is **String**, the returned value is a `String`; if primitive, the value is the corresponding boxed primitive.
 
-## 10. Chọn getAnnotationMirrors, getAllAnnotationMirrors và getAnnotation
+## 10. Choosing Between getAnnotationMirrors, getAllAnnotationMirrors, and getAnnotation
 
-| API | Mục đích | Khi nào phù hợp |
+| API | Purpose | When appropriate |
 | --- | --- | --- |
-| **Element.getAnnotationMirrors()** | Đọc danh sách annotation trực tiếp trên declaration element | Processor quan tâm source annotation khai báo tại chỗ |
-| **Elements.getAllAnnotationMirrors(element)** | Có thể xét cả annotation hiện diện qua kế thừa | Quy tắc của compiler cần xem effective annotations trên class hierarchy |
-| **Element.getAnnotation(Policy.class)** | Proxy annotation typed theo Class của annotation | Processor có annotation API trên classpath, biết contract và chấp nhận quy tắc về class-typed elements |
-| **AnnotationMirror.getElementValues()** | Tách riêng các value được ghi rõ | Kiểm tra ý định người viết/source |
-| **Elements.getElementValuesWithDefaults(...)** | Lấy toàn bộ effective annotation values | Code generation và kiểm tra cấu hình sau khi áp dụng defaults |
+| **Element.getAnnotationMirrors()** | Reads annotations directly on the declaration element | Processor cares about source annotations declared in place |
+| **Elements.getAllAnnotationMirrors(element)** | May also consider annotations present via inheritance | Compiler rules require effective annotations across the class hierarchy |
+| **Element.getAnnotation(Policy.class)** | Typed annotation proxy matching the annotation Class | Processor has the annotation API on classpath, knows the contract, and accepts rules for class-typed elements |
+| **AnnotationMirror.getElementValues()** | Isolates explicitly written values | Checking author/source intent |
+| **Elements.getElementValuesWithDefaults(...)** | Retrieves all effective annotation values | Code generation and configuration validation after defaults are applied |
 
-Một ví dụ cho thấy ranh giới: nếu processor kiểm tra **@Inherited** trên superclass, **getAnnotationMirrors()** của subclass không tự tương đương với việc tra cứu annotation có hiệu lực theo kế thừa. Hãy lựa chọn API theo quy tắc Java mà ứng dụng định nghĩa.
+An example illustrating the boundary: if a processor checks **@Inherited** on a superclass, **getAnnotationMirrors()** on the subclass is not equivalent to querying effective inherited annotations. Choose the API according to the Java rules defined by your application.
 
-## 11. Các lỗi phổ biến và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| **getElementValues()** thiếu một key | Element đó dùng default, không được ghi tường minh | Dùng **getElementValuesWithDefaults** khi cần giá trị hiệu lực |
-| **ClassCastException** khi cast value của Class<?> thành Class | Model trả **TypeMirror** | Dùng **visitType(...)** hoặc **TypeMirror** |
-| **ClassCastException** khi cast enum thành enum instance | Model trả **VariableElement** | Dùng **visitEnumConstant(...)** |
-| **ClassCastException** khi cast annotation lồng nhau | Model trả **AnnotationMirror** | Dùng **visitAnnotation(...)**, xử lý đệ quy |
-| Array bị coi thành một value đơn | Model trả List của AnnotationValue | Dùng **visitArray(...)**, duyệt phần tử |
-| Không tìm được annotation | Tìm sai qualified name, annotation ở vị trí khác, annotation kế thừa hoặc repeated annotation container | Kiểm tra **getAnnotationMirrors**, **getAllAnnotationMirrors**, target và model |
-| Output thiếu defaults | Chỉ dùng **getElementValues()** | Thêm **Elements.getElementValuesWithDefaults(...)** |
-| Output không ổn định giữa builds | Ghi Map không sắp xếp, format phụ thuộc môi trường | Sort key và chuẩn hóa encoding/serialization |
-| **MirroredTypeException** từ getAnnotation(...) | Đọc method Class-valued qua proxy annotation | Dùng **AnnotationMirror/TypeMirror** thay vì yêu cầu Class runtime |
-| Processor không chạy | Thiếu cấu hình annotation processing hoặc processor path | Khai báo **-processor** và đường dẫn processor chính xác |
-| Resource không có ở runtime | CLASS_OUTPUT sai, chưa đóng Writer, đóng gói mất resource hoặc runtime classpath không chứa file | Kiểm tra **-d**, artifact cuối và **getResourceAsStream** |
-| Output trùng khi nhiều class được annotate | Processor dùng cùng resource name | Dùng qualified name trong resource path và quản lý ownership |
-| Bản code mới compile trên máy local nhưng lỗi CI | Processor version, JDK, source release hoặc classpath khác nhau | Kiểm tra thực tế compiler options và processor dependencies |
+| **getElementValues()** misses a key | That element uses a default and was not written explicitly | Use **getElementValuesWithDefaults** when effective values are needed |
+| **ClassCastException** casting a `Class<?>` value to `Class` | The model returns a **TypeMirror** | Use **visitType(...)** or **TypeMirror** |
+| **ClassCastException** casting an enum to an enum instance | The model returns a **VariableElement** | Use **visitEnumConstant(...)** |
+| **ClassCastException** casting a nested annotation | The model returns an **AnnotationMirror** | Use **visitAnnotation(...)** and handle recursively |
+| An array is treated as a single value | The model returns a `List` of `AnnotationValue` | Use **visitArray(...)** and iterate elements |
+| Annotation not found | Wrong qualified name, annotation on another position, inherited annotation, or repeatable annotation container | Check **getAnnotationMirrors**, **getAllAnnotationMirrors**, target, and model |
+| Output lacks defaults | Used only **getElementValues()** | Use **Elements.getElementValuesWithDefaults(...)** |
+| Unstable output across builds | Writing an unsorted Map, environment-dependent formatting | Sort keys and standardize encoding/serialization |
+| **MirroredTypeException** from `getAnnotation(...)` | Calling a `Class`-valued method on an annotation proxy | Use **AnnotationMirror/TypeMirror** instead of requiring runtime `Class` |
+| Processor does not run | Missing annotation processing configuration or processor path | Specify **-processor** and exact processor path |
+| Resource missing at runtime | Wrong `CLASS_OUTPUT`, unclosed `Writer`, packaging drops resources, or runtime classpath lacks the file | Check **-d**, final artifact, and **getResourceAsStream** |
+| Duplicate output when multiple classes are annotated | Processor uses the same resource name | Use qualified name in resource path and manage ownership |
+| New code compiles locally but fails in CI | Different processor version, JDK, source release, or classpath | Inspect actual compiler options and processor dependencies |
 
-### 11.1. Diagnostic tốt cần có ngữ cảnh
+### 11.1. Good Diagnostics Need Context
 
-Trong processor, nếu phát hiện annotation element có value không hợp lệ, hãy báo bằng **Messager.printMessage(Diagnostic.Kind.ERROR, ..., element, annotationMirror, annotationValue)** ở overload phù hợp khi muốn gắn lỗi tới annotation/value, thay vì in một dòng không có vị trí source.
+In a processor, if an annotation element has an invalid value, report it via **Messager.printMessage(Diagnostic.Kind.ERROR, ..., element, annotationMirror, annotationValue)** using the appropriate overload to anchor the error to the annotation/value, instead of printing a line with no source location.
 
-Đây là **mảnh minh họa**:
+Here is an **illustrative snippet**:
 
 ~~~java
-// Các biến messenger, element, mirror và value do processor cung cấp.
+// Variables messenger, element, mirror, and value provided by the processor.
 processingEnv.getMessager().printMessage(
         Diagnostic.Kind.ERROR,
-        "Giá trị annotation không được chấp nhận",
+        "Annotation value is not accepted",
         element, mirror, value);
 ~~~
 
-Một số environment có thể báo diagnostic ở mức location khác nhau, nhưng Element/AnnotationMirror/AnnotationValue là ngữ cảnh phù hợp theo contract API.
+Some environments may report diagnostics at different location granularities, yet Element/AnnotationMirror/AnnotationValue provide the proper context under the API contract.
 
-Trong chương trình ví dụ, IOException từ Filer được báo tại element để build thất bại rõ ràng. **FilerException** là một dạng IOException khi output path/type bị trùng trong một processing run; không nên “sửa” bằng cách ghi đè ngẫu nhiên.
+In the example program, an `IOException` from `Filer` is reported on the element so the build fails clearly. **FilerException** is a subclass of `IOException` thrown when an output path/type is duplicated in a single processing run; do not "fix" it by randomly overwriting files.
 
-### 11.2. Vì sao các tệp cũ có thể gây hiểu nhầm?
+### 11.2. Why Stale Files Can Mislead You
 
-Nếu bạn tắt processor mà vẫn thấy resource hoặc generated class từ build trước, có thể đang chạy trên một output directory chưa được dọn. Hãy kiểm thử trong **build root sạch** hoặc bằng hệ thống build quản lý output/incremental compilation đúng hợp đồng. Đừng kết luận annotation processing đã chạy chỉ vì file từng tồn tại.
+If you disable the processor yet still see resources or generated classes from a previous build, you may be running against an uncleaned output directory. Test in a **clean build root** or with a build system that properly manages outputs and incremental compilation. Do not conclude annotation processing ran simply because a file already existed.
 
-Mỗi lần build, xác nhận javac exit code (hoặc **JavaCompiler.CompilationTask.call()**) và compiler diagnostics; đừng chỉ nhìn sự tồn tại của file.
+On every build, verify the `javac` exit code (or **JavaCompiler.CompilationTask.call()**) and compiler diagnostics; do not look only for file existence.
 
-## 12. Nâng cấp ví dụ và kiểm thử
+## 12. Extending the Example and Testing
 
-### 12.1. Thử thay giá trị default
+### 12.1. Trying an Overridden Default Value
 
-Bổ sung giá trị retries tường minh:
+Add an explicit `retries` value:
 
 ~~~java
 @Policy(
@@ -765,11 +765,11 @@ Bổ sung giá trị retries tường minh:
 public final class Job {}
 ~~~
 
-Khi biên dịch lại trên output directory sạch, dòng **explicitKeys** sẽ có thêm **retries** và dòng effective **retries=[2, 5]**. Nếu không ghi **retries**, nó chỉ xuất hiện trong effective values vì dùng default **{1,3}**.
+When recompiled against a clean output directory, the **explicitKeys** line will include **retries** and the effective line becomes **retries=[2, 5]**. Without writing **retries**, it appears only in effective values with the default **{1, 3}**.
 
-### 12.2. Thử nested annotation
+### 12.2. Trying a Nested Annotation
 
-Sửa Job:
+Modify `Job`:
 
 ~~~java
 @Policy(
@@ -780,55 +780,55 @@ Sửa Job:
 public final class Job {}
 ~~~
 
-Khi đó **meta** trở thành key tường minh. Visitor sẽ xử lý nested AnnotationMirror và ghi **meta=@demo.model.Policy.Meta(code="signed")**; **retries** vẫn dùng default.
+Then **meta** becomes an explicit key. The visitor will process the nested `AnnotationMirror` and write **meta=@demo.model.Policy.Meta(code="signed")**; **retries** still uses its default.
 
-### 12.3. Thử Class-valued element
+### 12.3. Trying a Class-Valued Element
 
-Đổi handler sang một type hợp lệ khác có trên compilation path, ví dụ:
+Change `handler` to another valid type present on the compilation path, for example:
 
 ~~~java
 @Policy(label = "billing", handler = java.util.HashMap.class)
 public final class Job {}
 ~~~
 
-Giá trị handler trong resource sẽ thành **java.util.HashMap**; visitor vẫn nhận TypeMirror, không tải class qua reflection.
+The `handler` value in the resource becomes **java.util.HashMap**; the visitor still receives a `TypeMirror` without loading the class via reflection.
 
-### 12.4. Tự viết compile test
+### 12.4. Writing Compilation Tests Yourself
 
-Một bộ kiểm thử nên xác minh:
+A test suite should verify:
 
-- **Job.java** có ba key tường minh, dù Effective Map có năm element.
-- Default arrays và nested annotation được render đúng.
-- Sắp xếp key tạo output ổn định giữa hai clean builds cùng toolchain.
-- Mỗi annotated type tạo resource path duy nhất.
-- Khi một element bắt buộc **label()** bị bỏ trống, compiler báo lỗi vì thiếu annotation element chưa có default.
-- Khi annotation không đúng target, compiler báo lỗi khai báo.
-- Khi processor path bị thiếu, javac báo lỗi hoặc không thể tạo resource theo cách cấu hình cụ thể.
-- Generated resource có mặt trong output directory và trong artifact cuối nếu build đóng gói.
-- Nếu processor báo ERROR, build fail; không phát hành output đã tạo một phần.
+- **Job.java** has three explicit keys, even though the effective map has five elements.
+- Default arrays and nested annotations render accurately.
+- Key sorting produces deterministic output across two clean builds with the same toolchain.
+- Each annotated type produces a unique resource path.
+- When a required element **label()** is omitted, the compiler reports an error for missing an annotation element without a default.
+- When the annotation is placed on a disallowed target, the compiler reports a declaration error.
+- When the processor path is missing, `javac` reports an error or fails to produce the resource per the specific configuration.
+- The generated resource is present in the output directory and in the final packaged artifact.
+- If the processor reports `ERROR`, the build fails; partial outputs are not published.
 
-## 13. Những lưu ý thiết kế khi dùng thực tế
+## 13. Practical Design Considerations
 
-1. **Giữ dependency processor tường minh.** Trên JDK mới, không nên giả định việc processor JAR tình cờ có trên classpath sẽ luôn kích hoạt processing. Dùng **-processor**, processor path và cấu hình build tool có chủ đích.
-2. **Processor là code chạy trong môi trường build.** Không chạy processor không tin cậy với quyền truy cập secret/network rộng; annotation model không tự tạo sandbox.
-3. **Định danh theo qualified name.** Không so sánh annotation theo simple name khi có thể trùng package; không dùng object identity của mirror.
-4. **Dùng API model thay reflection** khi type đang biên dịch chưa thể nạp. Với class literals, xử lý TypeMirror và dùng Types/Elements để so sánh khi cần.
-5. **Quản lý defaults có ý thức.** Phân biệt source intent (explicit) với effective configuration; serializer phải chọn đúng nhu cầu.
-6. **Kết quả phải tái lập.** Với metadata được ghi ra file, sắp xếp các key và danh sách, tránh timestamp/random và thực hiện encoding/escaping phù hợp.
-7. **Không lưu đối tượng model vượt lifecycle processing** rồi mong dùng ở runtime hoặc một compilation không liên quan. Cần chuyển thành dữ liệu độc lập nếu muốn cache.
-8. **Tránh tạo resource trùng tên.** Filer quản lý output theo đường dẫn trong processing run; nhiều class/processor cùng ghi một resource phải có chiến lược aggregate hoặc owner rõ.
-9. **Kiểm thử API và artifact cuối.** Thử cả giá trị mặc định, array, enum, nested annotation, Class-valued elements, repeated/inherited annotations nếu contract của dự án yêu cầu.
+1. **Keep processor dependencies explicit.** On modern JDKs, do not assume a processor JAR incidentally on the classpath will automatically trigger processing. Use **-processor**, processor paths, and explicit build tool configuration.
+2. **A processor is code running in the build environment.** Do not run untrusted processors with broad access to secrets or networks; the annotation model does not provide a sandbox.
+3. **Identify by qualified name.** Do not compare annotations by simple name where packages can collide; do not use mirror object identity.
+4. **Use the model API instead of reflection** when types being compiled cannot yet be loaded. For class literals, handle `TypeMirror` and use `Types`/`Elements` for comparisons when needed.
+5. **Manage defaults deliberately.** Separate source intent (explicit) from effective configuration; the serializer must match the exact requirement.
+6. **Results must be reproducible.** For metadata written to files, sort keys and lists, avoid timestamps/randomness, and apply proper encoding/escaping.
+7. **Do not retain model objects past the processing lifecycle** expecting to use them at runtime or in an unrelated compilation. Convert them to independent data structures if caching is required.
+8. **Avoid duplicate resource names.** `Filer` tracks outputs by path within a processing run; multiple classes/processors writing to one resource need a clear aggregation or ownership strategy.
+9. **Test the API and final artifacts.** Test default values, arrays, enums, nested annotations, `Class`-valued elements, and repeatable/inherited annotations if required by the project's contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **AnnotationMirror** cho biết annotation nào hiện diện và những element nào được ghi tường minh.
-- **AnnotationValue** chứa biểu diễn giá trị theo **mô hình ngôn ngữ**, không phải luôn là object runtime của type được annotate.
-- **Elements.getElementValuesWithDefaults** là cách chuẩn lấy effective values.
+- **AnnotationMirror** tells which annotation is present and which elements were explicitly written.
+- **AnnotationValue** holds the value representation according to the **language model**, not always a runtime object of the annotated type.
+- **Elements.getElementValuesWithDefaults** is the standard way to retrieve effective values.
 - **Class<?> → TypeMirror**, **enum → VariableElement**, **nested annotation → AnnotationMirror**, **array → List<AnnotationValue>**.
-- **AnnotationValueVisitor** giúp xử lý từng loại có kiểm soát.
-- Đừng nhầm khai báo trực tiếp với kế thừa, compile-time model với runtime reflection, hay trạng thái build với sự hiện diện của file cũ.
+- **AnnotationValueVisitor** enables controlled handling of each value kind.
+- Do not confuse direct declarations with inheritance, compile-time models with runtime reflection, or build success with leftover stale files.
 
-**Tài liệu JDK chính thức (API vẫn được hỗ trợ):**
+**Official JDK Documentation (APIs still supported):**
 
 - [AnnotationMirror — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/AnnotationMirror.html)
 - [AnnotationValue — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/AnnotationValue.html)

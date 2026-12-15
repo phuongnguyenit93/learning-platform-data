@@ -1,88 +1,88 @@
-# jdeps và tìm phụ thuộc API nội bộ trong Java
+# jdeps and Finding Internal API Dependencies in Java
 
-## 1. jdeps dùng để làm gì?
+## 1. What is jdeps used for?
 
-`jdeps` là công cụ phân tích phụ thuộc của class Java, được cung cấp trong JDK. Công cụ đọc các file `.class`, thư mục chứa class hoặc JAR để xác định class/package/module mà chương trình tham chiếu. Một trường hợp sử dụng quan trọng là tìm các phụ thuộc vào **JDK internal APIs** — những API thuộc phần triển khai nội bộ của JDK và không có cam kết ổn định như Java SE APIs.
+`jdeps` is the Java class dependency analyzer tool provided in the JDK. The tool reads `.class` files, directories containing classes, or JARs to determine the classes/packages/modules that a program references. An important use case is finding dependencies on **JDK internal APIs** — APIs belonging to the internal implementation of the JDK that have no stability guarantees like Java SE APIs.
 
-Lệnh trọng tâm:
+Core command:
 
 ```bash
 jdeps --jdk-internals path/to/application.jar
 ```
 
-`--jdk-internals` yêu cầu jdeps tìm các phụ thuộc ở cấp class tới JDK internal APIs. Kết quả thường cho biết class nào tham chiếu API nội bộ nào và module JDK chứa API đó. Công cụ cũng có thể gợi ý replacement khi biết mapping tương ứng.
+`--jdk-internals` asks jdeps to find class-level dependencies on JDK internal APIs. The output typically shows which class references which internal API and which JDK module contains that API. The tool can also suggest replacements when a corresponding mapping is known.
 
-`jdeps` hữu ích khi nâng JDK, kiểm tra thư viện bên thứ ba, chuẩn bị ứng dụng cho module system/strong encapsulation, hoặc đưa kiểm tra tương thích vào CI. Nó là **static dependency analyzer**: đọc quan hệ trong bytecode, không chạy ứng dụng để quan sát mọi đường thực thi. Vì vậy kết quả là một phần quan trọng của kiểm tra, không thay thế runtime tests.
+`jdeps` is useful when upgrading the JDK, auditing third-party libraries, preparing an application for the module system/strong encapsulation, or adding compatibility checks to CI. It is a **static dependency analyzer**: it reads relationships in bytecode rather than running the application to observe every execution path. Thus its output is an important part of verification, not a replacement for runtime tests.
 
-Bài thuộc chủ đề cha **“JVM và công cụ”**, đề bài trực tiếp **“jdeps và tìm phụ thuộc API nội bộ”**. Nội dung tập trung vào các option còn được hỗ trợ trong JDK hiện đại, cách quét ứng dụng và thư viện, giới hạn static analysis, cách xử lý kết quả và các thay thế API đang được khuyến nghị.
+This article belongs to the parent topic **“JVM and Tools”**, with the specific topic **“jdeps and finding internal API dependencies”**. The content focuses on options still supported in modern JDKs, how to scan applications and libraries, static analysis limitations, handling findings, and currently recommended API replacements.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Hiểu JDK internal API là gì và vì sao phụ thuộc vào chúng có rủi ro.
-2. Phân biệt Java SE API, JDK-specific API được hỗ trợ và internal implementation API.
-3. Dùng `jdeps --jdk-internals` để tìm phụ thuộc nội bộ.
-4. Quét class, thư mục class, JAR và ứng dụng có dependency.
-5. Hiểu vai trò của class path, module path, recursive analysis và multi-release JAR.
-6. Đọc kết quả, module đích và suggested replacement.
-7. Biết những gì jdeps không phát hiện, đặc biệt reflection và tên class được tạo động.
-8. Hiểu strong encapsulation từ JDK 17 và vì sao `--illegal-access` không còn là cách khắc phục.
-9. Phân biệt `--add-exports` với `--add-opens` khi phải duy trì workaround tạm thời.
-10. Thay internal API bằng API chuẩn như `VarHandle` hoặc Foreign Function & Memory API khi phù hợp.
-11. Gọi jdeps bằng command line hoặc `ToolProvider`.
-12. Tích hợp report vào build/CI mà không hiểu sai exit code.
+1. Understand what JDK internal APIs are and why depending on them carries risk.
+2. Distinguish Java SE APIs, supported JDK-specific APIs, and internal implementation APIs.
+3. Use `jdeps --jdk-internals` to find internal dependencies.
+4. Scan classes, class directories, JARs, and applications with dependencies.
+5. Understand the role of class path, module path, recursive analysis, and multi-release JARs.
+6. Read outputs, target modules, and suggested replacements.
+7. Know what jdeps does not detect, especially reflection and dynamically constructed class names.
+8. Understand strong encapsulation since JDK 17 and why `--illegal-access` is no longer a fix.
+9. Distinguish `--add-exports` from `--add-opens` when temporary workarounds must be maintained.
+10. Replace internal APIs with standard APIs such as `VarHandle` or the Foreign Function & Memory API when appropriate.
+11. Invoke jdeps from the command line or via `ToolProvider`.
+12. Integrate reports into build/CI without misinterpreting exit codes.
 
-## 2. JDK internal API và lý do nên tìm chúng
+## 2. JDK internal APIs and why you should find them
 
-Java cung cấp các API được định nghĩa trong Java SE, ví dụ `java.lang`, `java.util`, `java.nio` và `java.time`. Hợp đồng của những API này được đặc tả và duy trì theo quy tắc tương thích của nền tảng.
+Java provides APIs defined in Java SE, such as `java.lang`, `java.util`, `java.nio`, and `java.time`. The contracts of these APIs are specified and maintained according to platform compatibility rules.
 
-JDK cũng cần các class/method để triển khai JVM, class loading, garbage collection, compiler, networking, reflection và memory management. Một số class nằm trong package như `jdk.internal.*`, `sun.*` hoặc package đặc thù của implementation. Những API này thường **không phải public supported contract** cho ứng dụng.
+The JDK also needs classes/methods to implement the JVM, class loading, garbage collection, compiler, networking, reflection, and memory management. Some classes live in packages like `jdk.internal.*`, `sun.*`, or implementation-specific packages. These APIs are generally **not a public supported contract** for applications.
 
-Một chương trình có thể biên dịch và chạy với một JDK cụ thể khi tham chiếu internal API. Điều đó không có nghĩa API sẽ tồn tại trong JDK tiếp theo, giữ nguyên signature/semantics, tiếp tục được export cho module ứng dụng, hoặc có cùng implementation trên mọi vendor.
+A program may compile and run on a specific JDK while referencing an internal API. That does not mean the API will exist in the next JDK, keep the same signature/semantics, remain exported to application modules, or have the same implementation across vendors.
 
-### 2.1. Ba nhóm API cần phân biệt
+### 2.1. Three groups of APIs to distinguish
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Examples | Meaning |
 | --- | --- | --- |
-| Java SE API | `java.util.Base64`, `java.lang.invoke.VarHandle` | API chuẩn, có đặc tả công khai |
-| JDK-specific API được tài liệu hóa | Một số API mở rộng do JDK cung cấp | Chỉ dùng theo cam kết của tài liệu tương ứng |
-| JDK internal API | `jdk.internal.*`, nhiều API `sun.*` | Phụ thuộc chi tiết triển khai; có thể đổi hoặc bị hạn chế |
+| Java SE API | `java.util.Base64`, `java.lang.invoke.VarHandle` | Standard API with a public specification |
+| Documented JDK-specific API | Certain extension APIs provided by the JDK | Use only within the commitments of their documentation |
+| JDK internal API | `jdk.internal.*`, many `sun.*` APIs | Depends on implementation details; subject to change or restriction |
 
-Không phân loại API chỉ bằng prefix package. Có những package mang tên `com.sun.*` được tài liệu hóa và hỗ trợ cho mục đích cụ thể; không nên kết luận mọi package có prefix đó đều là internal. Dùng kết quả phân tích, tài liệu API và trạng thái export/support của đúng JDK.
+Do not classify APIs solely by package prefix. There are packages named `com.sun.*` that are documented and supported for specific purposes; do not conclude every package with that prefix is internal. Rely on analysis results, API documentation, and the export/support status of the specific JDK.
 
-### 2.2. Vì sao phụ thuộc nội bộ dễ vỡ khi nâng JDK?
+### 2.2. Why do internal dependencies break easily when upgrading the JDK?
 
-JDK có thể thay đổi cấu trúc bên trong mà không phải giữ tương thích cho ứng dụng sử dụng internal API. Khi nâng JDK, bạn có thể gặp:
+The JDK can change its internals without preserving compatibility for applications using internal APIs. When upgrading the JDK, you may encounter:
 
-- Compile error vì package không còn được export.
-- Linkage error như `NoClassDefFoundError` hoặc `NoSuchMethodError`.
-- `IllegalAccessError` khi module không được phép truy cập type/member.
-- `InaccessibleObjectException` khi reflection cố truy cập thành viên private không được mở.
-- Runtime behavior khác nhau giữa vendor hoặc version.
-- Cảnh báo deprecation/removal đối với API từng được dùng rộng rãi.
+- Compile errors because a package is no longer exported.
+- Linkage errors such as `NoClassDefFoundError` or `NoSuchMethodError`.
+- `IllegalAccessError` when a module is not permitted to access a type/member.
+- `InaccessibleObjectException` when reflection tries to access an unopened private member.
+- Different runtime behavior across vendors or versions.
+- Deprecation/removal warnings for APIs that were once widely used.
 
-**Một ứng dụng chỉ dùng public Java SE APIs có khả năng tương thích tốt hơn** so với ứng dụng dựa vào chi tiết nội bộ của JDK.
+**An application using only public Java SE APIs has better compatibility prospects** than an application relying on JDK internal details.
 
-### 2.3. API còn truy cập được không đồng nghĩa được hỗ trợ
+### 2.3. An API still being accessible does not mean it is supported
 
-Ví dụ quan trọng là `sun.misc.Unsafe`. Class này vẫn còn trong JDK hiện đại và package `sun.misc` không bị strong encapsulation giống nhiều package nội bộ khác. Tuy nhiên, các memory-access methods của `Unsafe` là API không được hỗ trợ, đã deprecated for removal trong JDK 23 và phát cảnh báo runtime khi được gọi từ JDK 24 trở lên. JDK 26 migration guide khuyến nghị chuyển sang API chuẩn như `VarHandle` và Foreign Function & Memory API.
+An important example is `sun.misc.Unsafe`. This class still exists in modern JDKs, and the `sun.misc` package is not strongly encapsulated like many other internal packages. However, the memory-access methods of `Unsafe` are unsupported APIs, were deprecated for removal in JDK 23, and emit runtime warnings when called from JDK 24 onward. The JDK 26 migration guide recommends migrating to standard APIs such as `VarHandle` and the Foreign Function & Memory API.
 
-Vì vậy, `jdeps` có thể báo một phụ thuộc ngay cả khi code vẫn biên dịch. Báo cáo nói rằng ứng dụng đang phụ thuộc vào internal API; nó không nhất thiết khẳng định API đó đã bị chặn trong phiên bản hiện tại.
+Therefore, `jdeps` can report a dependency even when the code still compiles. The report states that the application depends on an internal API; it does not necessarily assert that the API is already blocked in the current version.
 
-## 3. jdeps phân tích những gì?
+## 3. What does jdeps analyze?
 
-`jdeps` đọc bytecode và tạo dependency graph. Đầu vào có thể là:
+`jdeps` reads bytecode and constructs a dependency graph. Inputs can be:
 
-- Một file `.class`.
-- Một thư mục chứa class files.
-- Một JAR.
-- Một class được chỉ định bằng tên đầy đủ trong ngữ cảnh class path.
-- Một module hoặc tập module theo các tùy chọn module analysis.
+- A `.class` file.
+- A directory containing class files.
+- A JAR.
+- A class specified by fully qualified name within a class path context.
+- A module or set of modules according to module analysis options.
 
-Công cụ có thể hiển thị phụ thuộc ở nhiều mức: package-level, class-level, archive-level và module-level. `--jdk-internals` tập trung vào **class-level dependencies tới JDK internal APIs**.
+The tool can display dependencies at multiple levels: package-level, class-level, archive-level, and module-level. `--jdk-internals` focuses on **class-level dependencies on JDK internal APIs**.
 
-### 3.1. Phân tích bytecode, không phải source code
+### 3.1. Analyzing bytecode, not source code
 
-Một file `.java` chưa biên dịch không phải đầu vào thông thường của jdeps. Quy trình:
+An uncompiled `.java` file is not a normal input to jdeps. Workflow:
 
 ```text
 Java source (.java)
@@ -100,11 +100,11 @@ jdeps --jdk-internals
 Dependency report
 ```
 
-Hãy chạy build trước khi phân tích. Nếu ứng dụng có nhiều source set, generated classes hoặc module, bảo đảm artifact được quét chứa đúng bytecode sẽ phát hành.
+Run the build before analyzing. If the application has multiple source sets, generated classes, or modules, ensure the scanned artifact contains the exact bytecode to be released.
 
-### 3.2. Phụ thuộc gián tiếp từ thư viện
+### 3.2. Indirect dependencies from libraries
 
-Ứng dụng có thể không import internal API, nhưng một thư viện trong runtime dependency graph lại dùng nó. Khi quét, phải đưa các dependency JAR cần phân tích/resolve vào class path hoặc module path.
+An application might not import an internal API itself, yet a library in its runtime dependency graph uses it. When scanning, dependency JARs needed for analysis/resolution must be placed on the class path or module path.
 
 ```text
 application.jar
@@ -112,56 +112,56 @@ application.jar
   +-- bytecode-library.jar
   +-- database-driver.jar
           |
-          +-- tham chiếu JDK internal API
+          +-- references JDK internal API
 ```
 
-Nếu chỉ quét một class riêng lẻ mà không cung cấp dependency set thực tế, kết quả có thể thiếu ngữ cảnh. Hãy phân tích artifact ứng dụng cùng các dependency thực sự được triển khai.
+If you only scan an isolated class without supplying the actual dependency set, results may lack context. Analyze the application artifact together with the dependencies actually deployed.
 
-### 3.3. Không nhầm jdeps với công cụ khác
+### 3.3. Do not confuse jdeps with other tools
 
-| Công cụ | Mục đích chính |
+| Tool | Primary purpose |
 | --- | --- |
-| `jdeps` | Phân tích phụ thuộc class/package/module và tìm JDK internal APIs |
-| `jdeprscan` | Quét việc sử dụng API đã deprecated |
-| `javap` | Disassemble/inspect class file, signature và bytecode |
-| `jlink` | Tạo custom runtime image từ các module cần thiết |
-| `javac` | Biên dịch source Java thành class file |
+| `jdeps` | Analyze class/package/module dependencies and find JDK internal APIs |
+| `jdeprscan` | Scan for usage of deprecated APIs |
+| `javap` | Disassemble/inspect class files, signatures, and bytecode |
+| `jlink` | Create a custom runtime image from required modules |
+| `javac` | Compile Java source into class files |
 
-Một API có thể là public nhưng deprecated; `jdeprscan` phù hợp hơn để tìm trường hợp đó. Một API có thể không deprecated nhưng vẫn là internal; `jdeps --jdk-internals` phù hợp để tìm trường hợp này. Hai loại kiểm tra bổ sung cho nhau.
+An API can be public yet deprecated; `jdeprscan` is better suited to find that case. An API can be non-deprecated yet still internal; `jdeps --jdk-internals` is suited to find that case. Both checks complement each other.
 
-## 4. Lệnh trọng tâm: --jdk-internals
+## 4. Core command: --jdk-internals
 
-Cú pháp:
+Syntax:
 
 ```bash
 jdeps --jdk-internals path/to/application.jar
 ```
 
-Có alias ngắn `-jdkinternals`, nhưng nên dùng tên dài `--jdk-internals` trong script mới để ý định rõ ràng.
+There is a short alias `-jdkinternals`, though the long name `--jdk-internals` should be used in new scripts for clear intent.
 
-`--jdk-internals` tìm class-level dependencies trong JDK internal APIs. Theo tài liệu jdeps hiện hành, mặc định nó phân tích các class được chỉ định qua input files và `--class-path`, trừ khi có `-include` giới hạn tập class.
+`--jdk-internals` finds class-level dependencies on JDK internal APIs. According to current jdeps documentation, by default it analyzes classes specified via input files and `--class-path`, unless `-include` restricts the class set.
 
-Với một class:
+For a single class:
 
 ```bash
 jdeps --jdk-internals build/classes/com/example/UnsafeConsumer.class
 ```
 
-Với thư mục class:
+For a class directory:
 
 ```bash
 jdeps --jdk-internals build/classes
 ```
 
-Với JAR:
+For a JAR:
 
 ```bash
 jdeps --jdk-internals build/libs/application.jar
 ```
 
-Hãy chạy trên artifact có thể triển khai. Nếu report có internal API, xác định class nguồn, module JDK đích và thư viện sở hữu class đó.
+Run it on the deployable artifact. If the report shows an internal API, identify the source class, target JDK module, and library owning that class.
 
-### 4.1. Output minh họa
+### 4.1. Sample output
 
 ```text
 sample.jar -> jdk.unsupported
@@ -171,35 +171,35 @@ Warning: JDK internal APIs are unsupported and private to JDK implementation
 that are subject to be removed or changed incompatibly and could break your application.
 ```
 
-Cách diễn đạt và suggested replacement có thể thay đổi theo JDK version. Hãy đọc toàn bộ report, không chỉ một dòng summary.
+Wording and suggested replacements can vary across JDK versions. Read the entire report, not just a single summary line.
 
-### 4.2. Ý nghĩa output
+### 4.2. Output breakdown
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `sample.jar` | Archive chứa class đang được phân tích |
-| `jdk.unsupported` | Module JDK chứa dependency được báo |
-| `demo.UnsafeConsumer` | Class trong ứng dụng/thư viện có tham chiếu |
-| `sun.misc.Unsafe` | Internal API được tham chiếu |
-| `JDK internal API` | jdeps phân loại dependency là internal |
+| `sample.jar` | Archive containing the class being analyzed |
+| `jdk.unsupported` | JDK module containing the reported dependency |
+| `demo.UnsafeConsumer` | Class in the application/library holding the reference |
+| `sun.misc.Unsafe` | Referenced internal API |
+| `JDK internal API` | jdeps classifies the dependency as internal |
 
-Khi nhiều class phụ thuộc cùng một API, report có thể có nhiều dòng. Cần truy ngược tới owner của từng class để biết vấn đề nằm trong source code nội bộ hay dependency ngoài.
+When multiple classes depend on the same API, the report may contain many lines. Trace back to the owner of each class to know whether the issue lies in internal source code or an external dependency.
 
-### 4.3. Suggested Replacement là gợi ý, không phải auto-fix
+### 4.3. Suggested Replacement is a hint, not an auto-fix
 
-Một số internal APIs có mapping tới replacement đã biết. jdeps có thể hiển thị bảng gợi ý. Đây là điểm bắt đầu để tìm tài liệu, không phải phép sửa tự động. Một API nội bộ có thể được dùng cho nhiều mục đích; hãy hiểu operation thực tế trước khi thay thế.
+Some internal APIs have mappings to known replacements. jdeps may print a suggestion table. This is a starting point for looking up documentation, not an automatic fix. An internal API may be used for multiple purposes; understand the actual operation before replacing it.
 
-## 5. Các option hữu ích khi quét ứng dụng
+## 5. Useful options when scanning applications
 
 ### 5.1. Class path
 
-`--class-path` (alias `-cp`/`-classpath`) chỉ định nơi jdeps tìm class files và dependency JAR.
+`--class-path` (aliases `-cp`/`-classpath`) specifies where jdeps searches for class files and dependency JARs.
 
 ```bash
 jdeps --jdk-internals --class-path "lib/*" build/libs/application.jar
 ```
 
-Trên Windows, dấu phân tách nhiều path entries là `;`; trên Linux/macOS là `:`.
+On Windows, the separator for multiple path entries is `;`; on Linux/macOS, it is `:`.
 
 ```bash
 # Linux / macOS
@@ -211,227 +211,227 @@ jdeps --jdk-internals --class-path "lib/a.jar:lib/b.jar" app.jar
 jdeps --jdk-internals --class-path "lib/a.jar;lib/b.jar" app.jar
 ```
 
-Dùng đúng dependency set của môi trường triển khai. Nếu thiếu một JAR quan trọng, kết quả có thể báo missing dependencies hoặc không phản ánh đầy đủ graph mà ứng dụng chạy thực tế.
+Use the exact dependency set of the deployment environment. If an important JAR is missing, results may report missing dependencies or fail to reflect the full graph the application actually runs with.
 
 ### 5.2. Module path
 
-Ứng dụng modular sử dụng module path:
+Modular applications use the module path:
 
 ```bash
 jdeps --jdk-internals --module-path mods --add-modules com.example.app app.jar
 ```
 
-- `--module-path` chỉ định nơi tìm module.
-- `--add-modules` thêm module vào root set cho phân tích.
-- `--module` chỉ định root module trong module analysis.
-- `--system` cho phép chỉ định system module path của một Java home khác khi cần.
+- `--module-path` specifies where to locate modules.
+- `--add-modules` adds modules to the root set for analysis.
+- `--module` specifies the root module in module analysis.
+- `--system` allows specifying the system module path of a different Java home when needed.
 
-Class path và module path là hai cơ chế phân giải khác nhau. Không đặt tất cả dependency JAR vào class path nếu ứng dụng thực sự triển khai chúng như named modules.
+Class path and module path are two different resolution mechanisms. Do not place all dependency JARs on the class path if the application actually deploys them as named modules.
 
 ### 5.3. Recursive analysis
 
-`--recursive` (alias `-R`) yêu cầu jdeps đi theo runtime dependencies một cách đệ quy:
+`--recursive` (alias `-R`) instructs jdeps to follow runtime dependencies recursively:
 
 ```bash
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ```
 
-Khi muốn phân tích dependency graph rộng hơn, hãy bảo đảm class path/module path chứa các artifact liên quan. Recursive analysis không thể tự phát hiện thư viện không nằm trong dependency universe được cung cấp.
+When wanting to analyze a broader dependency graph, ensure the class path/module path includes the relevant artifacts. Recursive analysis cannot automatically discover libraries outside the provided dependency universe.
 
 ### 5.4. Multi-release JAR
 
-Một multi-release JAR có thể chứa class implementation khác nhau trong `META-INF/versions/N`. Khi phân tích JAR loại này, chỉ định phiên bản Java cần kiểm tra:
+A multi-release JAR can contain different class implementations under `META-INF/versions/N`. When analyzing such a JAR, specify the Java version to inspect:
 
 ```bash
 jdeps --jdk-internals --multi-release 17 library.jar
 ```
 
-`--multi-release` nhận version integer từ 9 trở lên hoặc `base`. Chọn version phù hợp với runtime target. Nếu thư viện hỗ trợ nhiều runtime, nên kiểm tra các version mà dự án công bố hỗ trợ, thay vì chỉ xem base entries.
+`--multi-release` takes a version integer of 9 or higher, or `base`. Choose the version matching the runtime target. If a library supports multiple runtimes, inspect the versions the project declares it supports rather than only inspecting base entries.
 
-### 5.5. Chỉ phân tích public API signatures
+### 5.5. Analyzing public API signatures only
 
-`--api-only` giới hạn phân tích vào API signatures, ví dụ field types, parameter types, return types và checked exception types của public/protected members trong public classes:
+`--api-only` restricts analysis to API signatures, such as field types, parameter types, return types, and checked exception types of public/protected members in public classes:
 
 ```bash
 jdeps --jdk-internals --api-only library.jar
 ```
 
-Chế độ này hữu ích khi kiểm tra library có đưa internal type vào public API hay không. Tuy nhiên, nó **không phải full scan**: internal API được dùng trong method body hoặc implementation detail có thể không xuất hiện. Khi kiểm tra toàn bộ code, chạy `--jdk-internals` mà không thêm `--api-only`.
+This mode is useful for checking whether a library exposes an internal type in its public API. However, it is **not a full scan**: internal APIs used inside method bodies or implementation details may not appear. When checking all code, run `--jdk-internals` without `--api-only`.
 
-### 5.6. Hiển thị class-level dependencies nói chung
+### 5.6. Showing general class-level dependencies
 
-Nếu cần xem nhiều loại class dependencies, không chỉ internal APIs:
+If you need to inspect general class dependencies, not just internal APIs:
 
 ```bash
 jdeps -verbose:class -filter:none application.jar
 ```
 
-`-verbose:class` hiển thị class-level dependencies. `-filter:none` bỏ các bộ lọc mặc định về phụ thuộc trong cùng archive/package. Đây là chế độ khác với `--jdk-internals`.
+`-verbose:class` shows class-level dependencies. `-filter:none` disables default filters for dependencies within the same archive/package. This is a different mode from `--jdk-internals`.
 
-### 5.7. Các tùy chọn module graph khác
+### 5.7. Other module graph options
 
-| Option | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `--list-deps` | Liệt kê module dependencies và package names của JDK internal APIs nếu có |
-| `--list-reduced-deps` | Liệt kê module dependencies sau khi loại các read edges được suy ra |
-| `--print-module-deps` | In danh sách module dạng comma-separated, có thể dùng cho `jlink --add-modules` |
-| `--check` | Phân tích dependency/readability graph của module được chỉ định |
-| `--dot-output dir` | Xuất dependency graph dạng DOT |
-| `--missing-deps` | Tìm missing dependencies |
+| `--list-deps` | Lists module dependencies and package names of JDK internal APIs if present |
+| `--list-reduced-deps` | Lists module dependencies after removing inferred read edges |
+| `--print-module-deps` | Prints comma-separated module list, usable for `jlink --add-modules` |
+| `--check` | Analyzes dependency/readability graph of specified modules |
+| `--dot-output dir` | Exports dependency graph in DOT format |
+| `--missing-deps` | Finds missing dependencies |
 
-Các tùy chọn này phục vụ phân tích dependency/module graph nói chung. Không nhầm chúng với `--jdk-internals`; mỗi option trả lời một câu hỏi khác nhau.
+These options serve general dependency/module graph analysis. Do not confuse them with `--jdk-internals`; each option answers a different question.
 
-## 6. Đọc kết quả và ưu tiên xử lý
+## 6. Reading results and prioritizing remediation
 
-Không phải mọi finding có mức rủi ro giống nhau. Hãy phân loại theo:
+Not every finding carries the same risk. Classify by:
 
-1. Internal API được dùng là gì?
-2. Class nào tham chiếu?
-3. Class đó thuộc application hay third-party library?
-4. API được dùng trong public/protected signature hay chỉ implementation?
-5. API có còn hiện diện trong JDK mục tiêu không?
-6. Package/module có được export/open trong runtime mục tiêu không?
-7. Có replacement chuẩn nào đáp ứng đúng semantics?
-8. Có runtime-only path mà jdeps không nhìn thấy không?
+1. Which internal API is used?
+2. Which class references it?
+3. Does that class belong to the application or a third-party library?
+4. Is the API used in a public/protected signature or only in the implementation?
+5. Is the API still present in the target JDK?
+6. Is the package/module exported/opened in the target runtime?
+7. Is there a standard replacement matching the exact semantics?
+8. Are there runtime-only paths that jdeps cannot see?
 
-### 6.1. Tìm owner của dependency
+### 6.1. Finding the owner of a dependency
 
-Nếu report chỉ ra `vendor-library.jar -> sun.internal.SomeType`, tìm class cụ thể của library và xác định dependency version. Thường giải pháp tốt nhất là nâng lên version đã loại bỏ internal API hoặc dùng thư viện thay thế được duy trì.
+If the report indicates `vendor-library.jar -> sun.internal.SomeType`, locate the specific library class and identify the dependency version. Often the best solution is upgrading to a version that removed the internal API or switching to an actively maintained library alternative.
 
-Nếu class thuộc source code của ứng dụng, tìm import/reference trong source, sửa trực tiếp và thêm regression test.
+If the class belongs to the application's source code, find the import/reference in source, fix it directly, and add a regression test.
 
-### 6.2. Ưu tiên theo phạm vi ảnh hưởng
+### 6.2. Prioritizing by impact scope
 
-| Mức ưu tiên | Tình huống | Hành động |
+| Priority | Situation | Action |
 | --- | --- | --- |
-| Cao | Internal API đã bị loại bỏ hoặc không truy cập được trong target JDK | Thay thế/upgrade trước release |
-| Cao | Internal API nằm trong public library signature | Loại khỏi public contract |
-| Cao | Deep reflection bị strong encapsulation chặn | Nâng thư viện hoặc chuyển sang supported extension point |
-| Trung bình | API vẫn truy cập nhưng unsupported/deprecated for removal | Lập kế hoạch migration và test target releases |
-| Trung bình | Dependency gián tiếp từ third-party JAR | Nâng phiên bản hoặc thay thư viện |
-| Cần xác minh | Finding có thể là JDK-specific extension được tài liệu hóa | Đọc docs và xác nhận support status |
+| High | Internal API removed or inaccessible in target JDK | Replace/upgrade before release |
+| High | Internal API appears in public library signature | Remove from public contract |
+| High | Deep reflection blocked by strong encapsulation | Upgrade library or move to a supported extension point |
+| Medium | API still accessible but unsupported/deprecated for removal | Plan migration and test target releases |
+| Medium | Indirect dependency from third-party JAR | Upgrade version or replace library |
+| Needs verification | Finding may be a documented JDK-specific extension | Read docs and confirm support status |
 
-Một finding vẫn cần được xử lý ngay cả khi ứng dụng hiện chạy được. Không đợi đến khi API bị xóa mới bắt đầu migration.
+A finding still needs attention even if the application currently runs. Do not wait until the API is deleted to start migration.
 
-## 7. jdeps có giới hạn gì?
+## 7. What limitations does jdeps have?
 
-### 7.1. Reflection không được phát hiện đầy đủ
+### 7.1. Reflection is not fully detected
 
-Ví dụ:
+Example:
 
 ```java
 Class<?> type = Class.forName("sun.misc.Unsafe");
 ```
 
-Chuỗi tên class không nhất thiết tạo static class dependency giống direct type reference. Oracle migration guide nêu rõ jdeps là static analysis và không cảnh báo khi code dùng reflection để gọi internal API.
+A class name string does not necessarily create a static class dependency like a direct type reference. Oracle's migration guide notes that jdeps is a static analysis tool and does not warn when code uses reflection to invoke internal APIs.
 
-Các trường hợp có thể bị bỏ sót:
+Cases that can be missed:
 
-- `Class.forName` với tên class dạng String.
-- Reflection qua `Method`/`Field` và tên member được tạo lúc runtime.
-- Tên package/class đọc từ configuration hoặc database.
-- Bytecode được sinh hoặc transform sau thời điểm chạy jdeps.
-- Native/JNI code truy cập chi tiết triển khai của JVM.
-- Class được tải từ plugin hoặc directory không có trong input/classpath/module path.
+- `Class.forName` with String class names.
+- Reflection via `Method`/`Field` and member names constructed at runtime.
+- Package/class names read from configuration or a database.
+- Bytecode generated or transformed after jdeps runs.
+- Native/JNI code accessing JVM implementation details.
+- Classes loaded from plugins or directories absent from input/classpath/module path.
 
-### 7.2. Không thay thế runtime tests
+### 7.2. Does not replace runtime tests
 
-Sau khi chạy jdeps, vẫn cần:
+After running jdeps, you still need to:
 
-- Chạy integration tests trên JDK target.
-- Chạy các code path khởi động, shutdown, serialization, reflection và framework initialization.
-- Kiểm tra `InaccessibleObjectException`, `IllegalAccessError` và linkage errors.
-- Kiểm tra plugin, agent, instrumentation và runtime dependencies.
-- Xác minh môi trường thực tế dùng cùng driver/library versions với môi trường test.
+- Run integration tests on the target JDK.
+- Exercise startup, shutdown, serialization, reflection, and framework initialization code paths.
+- Check for `InaccessibleObjectException`, `IllegalAccessError`, and linkage errors.
+- Check plugins, agents, instrumentation, and runtime dependencies.
+- Verify the real environment uses the same driver/library versions as the test environment.
 
-### 7.3. Không phải security scanner
+### 7.3. Not a security scanner
 
-`jdeps` không kiểm tra toàn bộ lỗ hổng bảo mật, không đánh giá chất lượng mật mã, không phát hiện mọi nguy cơ deserialization, SQL injection hoặc dependency vulnerability. Nó tập trung vào quan hệ phụ thuộc của bytecode và module.
+`jdeps` does not audit all security vulnerabilities, evaluate cryptographic strength, or detect every deserialization, SQL injection, or dependency vulnerability risk. It focuses on bytecode and module dependency relationships.
 
-### 7.4. Không quét được dependency chưa được cung cấp
+### 7.4. Cannot scan dependencies not provided
 
-Nếu một JAR chỉ xuất hiện trong container image hoặc plugin directory mà không được đưa vào input/classpath/module path, jdeps không thể phân tích class bên trong JAR đó. Tạo danh sách runtime artifacts từ packaging/deployment configuration để bảo đảm coverage.
+If a JAR only appears in a container image or plugin directory and is not supplied in input/classpath/module path, jdeps cannot analyze classes inside that JAR. Build an inventory of runtime artifacts from packaging/deployment configuration to ensure coverage.
 
-### 7.5. Kết quả phụ thuộc phiên bản JDK dùng để chạy jdeps
+### 7.5. Output depends on the JDK version running jdeps
 
-Internal API list, module graph và trạng thái API thay đổi theo JDK. Hãy chạy jdeps từ JDK mà ứng dụng nhắm tới hoặc dùng đúng JDK target trong pipeline migration. Ghi lại `jdeps --version` trong report để kết quả có thể tái lập.
+The internal API list, module graph, and API status change across JDKs. Run jdeps from the JDK your application targets or use the exact target JDK in your migration pipeline. Record `jdeps --version` in reports so results are reproducible.
 
-## 8. Strong encapsulation trong JDK hiện đại
+## 8. Strong encapsulation in modern JDKs
 
-Java module system được giới thiệu từ JDK 9. Quá trình encapsulation được tăng cường qua các release. Từ **JDK 17**, JDK strongly encapsulates internal elements; reflection truy cập non-public fields/methods trong các package `java.*` không còn được cho phép mặc định và có thể ném `InaccessibleObjectException`.
+The Java module system was introduced in JDK 9. Encapsulation was tightened across releases. Starting with **JDK 17**, the JDK strongly encapsulates internal elements; reflective access to non-public fields/methods in `java.*` packages is no longer permitted by default and can throw `InaccessibleObjectException`.
 
-### 8.1. --illegal-access đã obsolete
+### 8.1. --illegal-access is obsolete
 
-`--illegal-access` từng là tùy chọn chuyển tiếp trong JDK 9–16 để điều chỉnh illegal reflective access. Trong JDK 17, tùy chọn này **obsolete và không còn mở quyền truy cập**; dùng nó chỉ tạo warning và không khắc phục lỗi.
+`--illegal-access` was a transitional option in JDK 9–16 to control illegal reflective access. In JDK 17, this option is **obsolete and no longer opens access**; using it only produces a warning and does not fix errors.
 
-Không dùng như giải pháp:
+Do not use as a solution:
 
 ```bash
 java --illegal-access=permit -jar application.jar
 ```
 
-Thay vào đó, loại bỏ dependency nội bộ hoặc nếu thật sự cần compatibility workaround, chỉ mở/export đúng package cần thiết trong thời gian giới hạn.
+Instead, remove internal dependencies, or if a compatibility workaround is truly needed, export/open only the exact required packages for a limited time.
 
-### 8.2. --add-exports dành cho truy cập public types/members
+### 8.2. --add-exports is for accessing public types/members
 
-Cú pháp:
+Syntax:
 
 ```bash
 java --add-exports source.module/package=target.module -jar application.jar
 ```
 
-Ví dụ với classpath application:
+Example for a classpath application:
 
 ```bash
 java --add-exports java.management/sun.management=ALL-UNNAMED -jar application.jar
 ```
 
-`--add-exports` cho phép target module truy cập public types/members của package được chỉ định trong source module. Nó cũng có thể được dùng lúc compile. Đây là quyền truy cập có phạm vi rõ, nhưng **không biến internal API thành supported API**.
+`--add-exports` allows the target module to access public types/members of the specified package in the source module. It can also be used at compile time. This is explicitly scoped access, but it **does not turn an internal API into a supported API**.
 
-### 8.3. --add-opens dành cho deep reflection
+### 8.3. --add-opens is for deep reflection
 
-Cú pháp:
+Syntax:
 
 ```bash
 java --add-opens source.module/package=target.module -jar application.jar
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar application.jar
 ```
 
-`--add-opens` mở package cho deep reflection vào non-public members trong runtime. Nó không giống `--add-exports` và không thay thế compile-time export.
+`--add-opens` opens a package for deep reflection into non-public members at runtime. It is not the same as `--add-exports` and does not replace compile-time exports.
 
-Chỉ dùng package/target cụ thể mà dependency thực sự cần. Tránh mở hàng loạt package cho `ALL-UNNAMED` nếu không có lý do rõ ràng.
+Specify only the exact package/target that a dependency actually needs. Avoid opening broad sets of packages to `ALL-UNNAMED` without a clear reason.
 
-### 8.4. Workaround không thay cho migration
+### 8.4. Workarounds are no substitute for migration
 
-Nếu phải dùng `--add-exports` hoặc `--add-opens` để duy trì dependency cũ:
+If `--add-exports` or `--add-opens` must be used to keep an old dependency working:
 
-1. Ghi rõ library/version nào cần quyền truy cập.
-2. Xác định chính xác module/package và target module.
-3. Chỉ cấp quyền tối thiểu.
-4. Theo dõi version thư viện đã sửa.
-5. Loại bỏ flag khi dependency được nâng cấp.
-6. Chạy tests trên JDK mới mà không có workaround để xác nhận migration.
+1. Document which library/version needs the access.
+2. Identify the exact module/package and target module.
+3. Grant only minimal permissions.
+4. Track library versions that include a fix.
+5. Remove the flag once the dependency is upgraded.
+6. Run tests on the new JDK without workarounds to confirm migration.
 
-Không đưa flag thành cấu hình vĩnh viễn chỉ để che finding từ jdeps.
+Do not make flags permanent configuration just to hide jdeps findings.
 
-## 9. Thay internal APIs bằng API chuẩn
+## 9. Replacing internal APIs with standard APIs
 
-Không có một replacement duy nhất cho mọi internal API. Chọn theo operation thực tế.
+There is no single replacement for every internal API. Choose based on the actual operation.
 
-### 9.1. Memory access và atomic field access
+### 9.1. Memory access and atomic field access
 
-`sun.misc.Unsafe` có các memory-access methods từng được dùng cho offset-based access, atomic operations và low-level memory manipulation. Các lựa chọn chuẩn hiện đại gồm:
+`sun.misc.Unsafe` has memory-access methods historically used for offset-based access, atomic operations, and low-level memory manipulation. Modern standard alternatives include:
 
-- `java.lang.invoke.VarHandle` cho variable, field, array element access và atomic/volatile access modes.
-- `java.util.concurrent.atomic` cho atomic variables/data structures có semantics phù hợp.
-- Foreign Function & Memory API cho native/off-heap memory trên JDK 22+.
+- `java.lang.invoke.VarHandle` for variable, field, array element access, and atomic/volatile access modes.
+- `java.util.concurrent.atomic` for atomic variables/data structures with matching semantics.
+- Foreign Function & Memory API for native/off-heap memory on JDK 22+.
 
-Ví dụ dùng `VarHandle` cho volatile int field:
+Example using `VarHandle` for a volatile int field:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -456,13 +456,13 @@ public final class Counter {
 }
 ```
 
-Đây là ví dụ Java 17+ dùng API chuẩn. Không copy nguyên logic offset/unsafe của thư viện sang VarHandle nếu chưa kiểm tra memory ordering, alignment, atomicity và concurrency semantics.
+This is a Java 17+ example using standard APIs. Do not copy offset/unsafe logic verbatim into VarHandle without checking memory ordering, alignment, atomicity, and concurrency semantics.
 
 ### 9.2. Native/off-heap memory
 
-Foreign Function & Memory API được chuẩn hóa trong JDK 22. Các khái niệm hiện đại gồm `Arena`, `MemorySegment` và `ValueLayout`. API cung cấp scope/lifetime và bounds cho memory segments, giúp giảm rủi ro pointer arithmetic thủ công.
+The Foreign Function & Memory API was standardized in JDK 22. Modern concepts include `Arena`, `MemorySegment`, and `ValueLayout`. The API provides scope/lifetime and bounds for memory segments, reducing risks of manual pointer arithmetic.
 
-Ví dụ tối giản trên JDK 22+:
+Minimal example on JDK 22+:
 
 ```java
 import java.lang.foreign.Arena;
@@ -482,7 +482,7 @@ public class MemorySegmentDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 22+:
+Compile/run with JDK 22+:
 
 ```bash
 javac MemorySegmentDemo.java
@@ -495,78 +495,78 @@ Stdout:
 value=42
 ```
 
-Ví dụ minh họa allocation trong native memory arena. Foreign Function & Memory API không phải replacement tự động cho mọi cách dùng Unsafe; cần đối chiếu layout, lifetime, alignment, access scope và FFI requirements.
+The example illustrates allocation inside a native memory arena. The Foreign Function & Memory API is not an automatic drop-in replacement for every use of Unsafe; you must align layout, lifetime, alignment, access scope, and FFI requirements.
 
-### 9.3. Chọn replacement theo mục đích
+### 9.3. Choosing a replacement by purpose
 
-Khi jdeps báo một API nội bộ, tìm replacement theo mục đích: encoding, networking, reflection, concurrency, memory, file access hoặc class-file processing. Chọn Java SE APIs hoặc thư viện được duy trì và có contract công khai.
+When jdeps reports an internal API, look for a replacement by purpose: encoding, networking, reflection, concurrency, memory, file access, or class-file processing. Choose Java SE APIs or actively maintained libraries with public contracts.
 
-Không tự thay mọi package `sun.*` bằng một package `java.*` có tên tương tự. Cần hiểu hành vi thực tế, error handling và performance requirements.
+Do not blindly swap every `sun.*` package for a `java.*` package with a similar name. Understand actual behavior, error handling, and performance requirements.
 
-## 10. Quy trình migration dựa trên jdeps
+## 10. Migration workflow based on jdeps
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Build artifact** đúng như release sẽ phát hành.
-2. **Inventory runtime dependencies**: application JAR, library JAR, module path, plugin và shaded/fat JAR.
-3. **Chạy jdeps --jdk-internals** với dependency paths đầy đủ.
-4. **Lưu report** cùng JDK version và build identifier.
-5. **Phân loại findings** theo owner, API, module và mức độ rủi ro.
-6. **Upgrade third-party libraries** trước nếu có version đã sửa.
-7. **Thay references trong source** bằng supported APIs nếu dependency do ứng dụng sở hữu.
-8. **Chạy jdeps lại** trên artifact mới.
-9. **Chạy runtime tests** trên JDK target, đặc biệt code paths dùng reflection/plugin/native code.
-10. **Loại bỏ add-exports/add-opens workarounds** khi không còn cần.
-11. **Đưa kiểm tra vào CI** để phát hiện dependency nội bộ mới trước release.
+1. **Build the artifact** exactly as the release will be shipped.
+2. **Inventory runtime dependencies**: application JAR, library JARs, module path, plugins, and shaded/fat JARs.
+3. **Run jdeps --jdk-internals** with complete dependency paths.
+4. **Archive the report** along with JDK version and build identifier.
+5. **Triage findings** by owner, API, module, and risk level.
+6. **Upgrade third-party libraries** first if fixed versions exist.
+7. **Replace references in source** with supported APIs if the dependency is application-owned.
+8. **Re-run jdeps** on the new artifact.
+9. **Run runtime tests** on the target JDK, especially code paths using reflection/plugins/native code.
+10. **Remove add-exports/add-opens workarounds** once no longer needed.
+11. **Add the check to CI** to catch new internal dependencies before release.
 
-### 10.1. Quét artifact ứng dụng và thư viện
+### 10.1. Scanning application and library artifacts
 
 ```bash
 jdeps --jdk-internals --class-path "lib/*" build/application.jar
 jdeps --jdk-internals --recursive --class-path "lib/*" build/application.jar
 ```
 
-Lệnh đầu phân tích input và class path được chỉ định. Lệnh thứ hai mở rộng việc duyệt runtime dependencies. Tùy dự án, bổ sung module path, multi-release version hoặc thư mục plugin.
+The first command analyzes the input and specified class path. The second expands traversal across runtime dependencies. Depending on the project, add module path, multi-release version, or plugin directories.
 
-### 10.2. Báo cáo riêng public API của library
+### 10.2. Reporting separately on a library's public API
 
-Nếu phát hành library cho bên thứ ba sử dụng, kiểm tra public/protected signatures:
+If publishing a library for third-party consumption, inspect public/protected signatures:
 
 ```bash
 jdeps --jdk-internals --api-only build/libs/library.jar
 ```
 
-Finding trong API signature đặc biệt đáng chú ý vì nó đưa internal type vào contract mà consumer phải nhìn thấy. Đây là lượt kiểm tra bổ sung; vẫn chạy full scan để tìm internal API trong implementation.
+Findings in API signatures are especially important because they expose internal types in the contract consumers see. This is a supplementary check; still run a full scan to locate internal APIs in implementations.
 
-### 10.3. Exit code 0 không có nghĩa report sạch
+### 10.3. Exit code 0 does not mean a clean report
 
-Trong thử nghiệm JDK 24.0.2 của bài này, jdeps đã tìm thấy `sun.misc.Unsafe` nhưng kết thúc với `exitCode=0`. Điều đó có nghĩa lệnh phân tích chạy thành công; nó **không có nghĩa report không có finding**.
+In the JDK 24.0.2 test for this article, jdeps found `sun.misc.Unsafe` yet exited with `exitCode=0`. That means the analysis command executed successfully; it **does not mean the report has no findings**.
 
-CI cần kiểm tra nội dung report theo policy của dự án. Có thể lưu report làm artifact, đối chiếu với allowlist đã review hoặc dùng một bước script riêng để quyết định build có bị chặn hay không. Không chỉ kiểm tra exit code của jdeps.
+CI must inspect report contents per project policy. You can archive the report as an artifact, compare against a reviewed allowlist, or use a separate script step to decide whether to block the build. Do not check jdeps's exit code alone.
 
-### 10.4. Quản lý allowlist có kiểm soát
+### 10.4. Managing a controlled allowlist
 
-Nếu một dependency nội bộ chưa thể thay ngay, allowlist nên ghi:
+If an internal dependency cannot be replaced immediately, an allowlist entry should document:
 
-- Tên artifact và version.
-- Class và internal API được báo.
-- Owner chịu trách nhiệm.
-- Lý do tồn tại và mức độ chấp nhận rủi ro.
-- JDK version đang hỗ trợ.
-- Kế hoạch và điều kiện xóa exception.
+- Artifact name and version.
+- Reported class and internal API.
+- Responsible owner.
+- Reason for existence and risk acceptance level.
+- Currently supported JDK version.
+- Plan and criteria for removing the exception.
 
-Không cho phép allowlist theo package wildcard quá rộng. Một finding mới trong cùng package có thể là dependency khác cần xem xét.
+Do not allow overly broad package wildcard entries in allowlists. A new finding in the same package could be a different dependency needing review.
 
-## 11. Chương trình Java 17+ hoàn chỉnh: gọi jdeps qua ToolProvider
+## 11. Complete Java 17+ program: invoking jdeps via ToolProvider
 
-Ngoài command line, JDK cung cấp `ToolProvider` để gọi một số JDK tools từ Java. Module `jdk.jdeps` cung cấp tool provider tên `jdeps`.
+Besides the command line, the JDK provides `ToolProvider` to invoke certain JDK tools from Java. Module `jdk.jdeps` provides the tool provider named `jdeps`.
 
-Ví dụ dưới đây có hai source files:
+The example below has two source files:
 
-- `demo/UnsafeConsumer.java`: class thử nghiệm cố ý tham chiếu một JDK internal API để jdeps có finding.
-- `JdepsRunner.java`: tìm ToolProvider, gọi `jdeps --jdk-internals` và in report.
+- `demo/UnsafeConsumer.java`: a test class intentionally referencing a JDK internal API so jdeps produces a finding.
+- `JdepsRunner.java`: locates ToolProvider, invokes `jdeps --jdk-internals`, and prints the report.
 
-**Chỉ class UnsafeConsumer là specimen để phân tích.** Không dùng `Unsafe` trong ứng dụng production.
+**Only the UnsafeConsumer class is an analysis specimen.** Do not use `Unsafe` in production applications.
 
 ### 11.1. File demo/UnsafeConsumer.java
 
@@ -580,7 +580,7 @@ public final class UnsafeConsumer {
 }
 ```
 
-Code cố ý tham chiếu `sun.misc.Unsafe`. Khi compile bằng JDK hiện đại, compiler có thể cảnh báo đây là proprietary internal API. Lời gọi `Unsafe.class.getName()` chỉ tạo static type reference để jdeps phát hiện; không gọi memory-access method.
+The code intentionally references `sun.misc.Unsafe`. When compiled with a modern JDK, the compiler may warn that this is a proprietary internal API. Calling `Unsafe.class.getName()` merely creates a static type reference for jdeps to detect; no memory-access methods are invoked.
 
 ### 11.2. File JdepsRunner.java
 
@@ -618,13 +618,13 @@ public class JdepsRunner {
 }
 ```
 
-`ToolProvider.findFirst("jdeps")` tìm tool provider. `ToolProvider.run` nhận output/error writers, sau đó là arguments giống command line. Giá trị trả về là exit code của tool.
+`ToolProvider.findFirst("jdeps")` locates the tool provider. `ToolProvider.run` takes output/error writers followed by command-line-style arguments. The return value is the tool's exit code.
 
-API ToolProvider của `jdeps` được cung cấp qua module `jdk.jdeps` từ JDK 9. Ví dụ này chạy với JDK 17+ có tool module.
+The `jdeps` ToolProvider API has been provided via module `jdk.jdeps` since JDK 9. This example runs on JDK 17+ with the tool module present.
 
-### 11.3. Biên dịch và đóng JAR
+### 11.3. Compiling and packaging the JAR
 
-Từ thư mục chứa `src`:
+From the directory containing `src`:
 
 ```bash
 javac -d out src/demo/UnsafeConsumer.java
@@ -632,7 +632,7 @@ javac -d out src/JdepsRunner.java
 jar --create --file out/sample.jar -C out demo
 ```
 
-Compiler có thể in warning tương tự:
+The compiler may print a warning similar to:
 
 ```text
 UnsafeConsumer.java:4: warning: Unsafe is internal proprietary API
@@ -641,15 +641,15 @@ UnsafeConsumer.java:4: warning: Unsafe is internal proprietary API
 1 warning
 ```
 
-Warning text và source line có thể thay đổi theo JDK/compiler version. Điều quan trọng là class file được tạo thành công để tiếp tục phân tích.
+Warning text and source lines can vary across JDK/compiler versions. What matters is that the class file is produced successfully for further analysis.
 
-### 11.4. Chạy chương trình phân tích
+### 11.4. Running the analysis program
 
 ```bash
 java -cp out JdepsRunner out/sample.jar
 ```
 
-Stdout đã kiểm chứng trên OpenJDK 24.0.2:
+Verified stdout on OpenJDK 24.0.2:
 
 ```text
 sample.jar -> jdk.unsupported
@@ -668,208 +668,208 @@ sun.misc.Unsafe                          See https://openjdk.org/jeps/260
 jdepsExitCode=0
 ```
 
-Output có thể khác đôi chút ở JDK version khác, đặc biệt bảng suggested replacement và wording warning. Dòng finding chính là:
+Output may vary slightly on other JDK versions, especially the suggested replacement table and warning wording. The main finding line is:
 
 ```text
 demo.UnsafeConsumer -> sun.misc.Unsafe JDK internal API (jdk.unsupported)
 ```
 
-**Lưu ý về exit code:** `jdepsExitCode=0` xuất hiện dù report có finding. CI phải đọc/đánh giá report, không chỉ coi exit code 0 là “không phụ thuộc internal API”.
+**Note on exit code:** `jdepsExitCode=0` appears even though the report has a finding. CI must read/evaluate the report rather than treating exit code 0 as “no internal API dependencies”.
 
-### 11.5. Nếu không tìm thấy ToolProvider
+### 11.5. If ToolProvider is not found
 
-Nếu `ToolProvider.findFirst("jdeps")` không tìm thấy tool, kiểm tra:
+If `ToolProvider.findFirst("jdeps")` does not find the tool, check:
 
-- Đang dùng JDK đầy đủ thay vì runtime image bị cắt module/tool.
-- Module `jdk.jdeps` có trong runtime image.
-- Ứng dụng được chạy với module configuration phù hợp.
-- Đường dẫn JDK được chọn trong CI/IDE đúng với dự kiến.
+- You are using a full JDK rather than a stripped-down runtime image missing tools/modules.
+- Module `jdk.jdeps` is present in the runtime image.
+- The application runs with the appropriate module configuration.
+- The JDK path selected in CI/IDE matches what is expected.
 
-Trong custom runtime image tạo bằng `jlink`, có thể phải thêm module `jdk.jdeps` nếu cần chạy ToolProvider bên trong image. Nếu chỉ cần quét build artifact, gọi binary `jdeps` từ một JDK đầy đủ trong build pipeline.
+In a custom runtime image built with `jlink`, module `jdk.jdeps` may need to be included if running ToolProvider inside the image. If only scanning build artifacts, invoke the `jdeps` binary from a full JDK in the build pipeline.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-### Lỗi 1. Chỉ quét source code
+### Mistake 1. Scanning only source code
 
-`jdeps` phân tích bytecode. **Sửa:** build class files/JAR trước rồi mới chạy.
+`jdeps` analyzes bytecode. **Fix:** build class files/JARs first before running.
 
-### Lỗi 2. Chỉ quét JAR của ứng dụng
+### Mistake 2. Scanning only the application JAR
 
-Dependency có thể là nguồn duy nhất của internal API. **Sửa:** cung cấp runtime class path/module path đầy đủ và quét libraries.
+A dependency may be the sole source of an internal API. **Fix:** provide the complete runtime class path/module path and scan libraries.
 
-### Lỗi 3. Quên multi-release JAR
+### Mistake 3. Forgetting multi-release JARs
 
-Versioned class trong `META-INF/versions` có thể dùng API khác base entry. **Sửa:** dùng `--multi-release` với runtime target.
+Versioned classes in `META-INF/versions` may use different APIs than base entries. **Fix:** use `--multi-release` with the runtime target.
 
-### Lỗi 4. Dùng --api-only cho full scan
+### Mistake 4. Using --api-only for a full scan
 
-Option này chỉ xét API signatures. **Sửa:** bỏ `--api-only` khi cần kiểm tra toàn bộ implementation.
+This option only inspects API signatures. **Fix:** omit `--api-only` when all implementation code must be checked.
 
-### Lỗi 5. Cho rằng jdeps phát hiện mọi reflection
+### Mistake 5. Assuming jdeps detects all reflection
 
-Static analyzer không thể suy ra mọi tên class/member được tạo ở runtime. **Sửa:** bổ sung runtime tests, code/config review và kiểm tra reflection.
+Static analyzers cannot deduce all class/member names constructed at runtime. **Fix:** supplement with runtime tests, code/config reviews, and reflection checks.
 
-### Lỗi 6. Dùng --illegal-access=permit trên JDK 17+
+### Mistake 6. Using --illegal-access=permit on JDK 17+
 
-Tùy chọn này obsolete và không khôi phục quyền truy cập. **Sửa:** migrate dependency; dùng add-exports/add-opens chỉ khi cần workaround cụ thể và tạm thời.
+This option is obsolete and does not restore access. **Fix:** migrate dependencies; use add-exports/add-opens only for specific, temporary workarounds.
 
-### Lỗi 7. Nhầm --add-exports với --add-opens
+### Mistake 7. Confusing --add-exports with --add-opens
 
-Một bên cho phép truy cập public types/members trong package; bên kia mở deep reflection vào non-public members. **Sửa:** chọn đúng quyền theo loại access.
+One allows accessing public types/members in a package; the other opens deep reflection into non-public members. **Fix:** choose the right permission for the access type.
 
-### Lỗi 8. Nghĩ API đang export thì được hỗ trợ
+### Mistake 8. Thinking an exported API is supported
 
-Internal API có thể vẫn truy cập được nhưng unsupported. **Sửa:** đọc contract và trạng thái API, không chỉ thử compile.
+An internal API may still be accessible yet unsupported. **Fix:** read the contract and API status, don't just test compilation.
 
-### Lỗi 9. Nhầm mọi com.sun.* là internal
+### Mistake 9. Assuming all com.sun.* packages are internal
 
-Một số API được tài liệu hóa riêng. **Sửa:** dùng jdeps output và docs chính thức thay vì heuristic package prefix.
+Some APIs are separately documented. **Fix:** rely on jdeps output and official docs rather than package prefix heuristics.
 
-### Lỗi 10. Chỉ nhìn warning mà không xác định owner
+### Mistake 10. Reading only the warning without identifying the owner
 
-Finding có thể đến từ JAR bên thứ ba. **Sửa:** tìm class/archive sở hữu dependency và version tương ứng.
+A finding may originate from a third-party JAR. **Fix:** locate the class/archive owning the dependency and its version.
 
-### Lỗi 11. Coi suggested replacement là auto-fix
+### Mistake 11. Treating suggested replacements as auto-fixes
 
-Replacement có thể không khớp semantics cụ thể của ứng dụng. **Sửa:** kiểm tra operation, memory ordering, errors và lifecycle.
+Replacements may not match the application's exact semantics. **Fix:** verify operation, memory ordering, error handling, and lifecycle.
 
-### Lỗi 12. Dùng Unsafe vì vẫn còn trong JDK
+### Mistake 12. Using Unsafe because it is still in the JDK
 
-Một số methods đã deprecated for removal và có runtime warnings. **Sửa:** chuyển sang VarHandle/FFM hoặc API phù hợp chức năng thực.
+Some methods are deprecated for removal and produce runtime warnings. **Fix:** migrate to VarHandle/FFM or an API suited to the actual functionality.
 
-### Lỗi 13. Chỉ quét một JDK version
+### Mistake 13. Scanning against only one JDK version
 
-Internal API set/module graph thay đổi theo JDK. **Sửa:** chạy tool của JDK target và ghi version trong report.
+Internal API sets/module graphs vary by JDK. **Fix:** run the tool from the target JDK and record its version in the report.
 
-### Lỗi 14. Tin exit code 0 nghĩa không có finding
+### Mistake 14. Trusting exit code 0 to mean no findings
 
-Tool có thể chạy thành công và vẫn in internal dependencies. **Sửa:** kiểm tra nội dung report theo policy.
+The tool can succeed and still print internal dependencies. **Fix:** inspect report contents per policy.
 
-### Lỗi 15. Bỏ qua missing dependencies
+### Mistake 15. Ignoring missing dependencies
 
-Nếu dependency chưa resolve, report có thể chưa đầy đủ. **Sửa:** cung cấp classpath/module path đúng; xử lý missing dependencies trước khi kết luận.
+If dependencies are unresolved, the report may be incomplete. **Fix:** supply the right classpath/module path; resolve missing dependencies before drawing conclusions.
 
-### Lỗi 16. Dùng --ignore-missing-deps để làm report sạch
+### Mistake 16. Using --ignore-missing-deps to make the report look clean
 
-Option này che missing dependencies chứ không sửa chúng. **Sửa:** chỉ dùng khi có lý do rõ; không dùng trong lượt kiểm tra coverage đầu tiên.
+This option hides missing dependencies rather than fixing them. **Fix:** use only with a clear reason; do not use on initial coverage checks.
 
-### Lỗi 17. Dùng class path cho ứng dụng modular mà không kiểm tra module path
+### Mistake 17. Using class path for a modular app without checking module path
 
-Có thể thiếu dependency hoặc sai graph. **Sửa:** cung cấp module path và module roots đúng.
+This can miss dependencies or produce the wrong graph. **Fix:** supply proper module path and module roots.
 
-### Lỗi 18. Chạy jdeps trên artifact cũ
+### Mistake 18. Running jdeps on an old artifact
 
-Báo cáo không phản ánh code vừa sửa hoặc dependency vừa nâng. **Sửa:** chạy trên artifact mới sau build.
+The report does not reflect recently fixed code or upgraded dependencies. **Fix:** run on the fresh artifact after building.
 
-### Lỗi 19. Không test runtime reflection sau khi jdeps sạch
+### Mistake 19. Skipping runtime reflection tests after a clean jdeps run
 
-Reflection-only internal access có thể không xuất hiện trong report. **Sửa:** test code paths có reflection trên JDK target mà không có broad flags.
+Reflection-only internal access may not show up in the report. **Fix:** test reflection code paths on the target JDK without broad flags.
 
-### Lỗi 20. Giữ add-opens/add-exports mãi mãi
+### Mistake 20. Keeping add-opens/add-exports forever
 
-Workaround che dependency và tăng bề mặt truy cập. **Sửa:** gắn owner/deadline, nâng library và loại bỏ flag khi migration hoàn tất.
+Workarounds hide dependencies and expand access surface. **Fix:** assign an owner/deadline, upgrade libraries, and remove flags when migration completes.
 
-### Lỗi 21. Nghĩ jdeps là security vulnerability scanner
+### Mistake 21. Thinking jdeps is a security vulnerability scanner
 
-Công cụ chỉ phân tích dependency graph và internal API. **Sửa:** dùng kiểm tra bảo mật chuyên biệt cho dependency CVE, secret, cryptography và runtime threats.
+The tool only analyzes dependency graphs and internal APIs. **Fix:** use dedicated security checks for dependency CVEs, secrets, cryptography, and runtime threats.
 
-### Lỗi 22. Không quét plugin và generated classes
+### Mistake 22. Failing to scan plugins and generated classes
 
-Những artifact được tải sau startup cũng có thể chứa internal dependencies. **Sửa:** inventory các class/JAR được triển khai, gồm plugin và generated code.
+Artifacts loaded after startup can also contain internal dependencies. **Fix:** inventory all deployed classes/JARs, including plugins and generated code.
 
-## 13. Bài tập thực hành và đáp án
+## 13. Practice exercises and answers
 
-**Bài 1.** `jdeps` dùng để làm gì?  
-**Đáp án:** Phân tích phụ thuộc của class/package/module trong Java class files, directories và JARs.
+**Exercise 1.** What is `jdeps` used for?  
+**Answer:** Analyzing class/package/module dependencies in Java class files, directories, and JARs.
 
-**Bài 2.** Lệnh nào tìm JDK internal API dependencies?  
-**Đáp án:** `jdeps --jdk-internals application.jar`.
+**Exercise 2.** Which command finds JDK internal API dependencies?  
+**Answer:** `jdeps --jdk-internals application.jar`.
 
-**Bài 3.** `--jdk-internals` báo phụ thuộc ở mức nào?  
-**Đáp án:** Class-level dependencies tới JDK internal APIs.
+**Exercise 3.** At what level does `--jdk-internals` report dependencies?  
+**Answer:** Class-level dependencies on JDK internal APIs.
 
-**Bài 4.** jdeps có đọc trực tiếp source `.java` chưa biên dịch không?  
-**Đáp án:** Quy trình thông thường cần class files/JAR đã build.
+**Exercise 4.** Does jdeps directly read uncompiled `.java` source files?  
+**Answer:** The normal workflow requires built class files/JARs.
 
-**Bài 5.** Vì sao phải đưa dependency JAR vào class path?  
-**Đáp án:** Để jdeps resolve và phân tích các class trong runtime dependency set, gồm thư viện bên thứ ba.
+**Exercise 5.** Why must dependency JARs be placed on the class path?  
+**Answer:** So jdeps can resolve and analyze classes in the runtime dependency set, including third-party libraries.
 
-**Bài 6.** `--module-path` dùng cho trường hợp nào?  
-**Đáp án:** Khi phân tích ứng dụng/module được resolve qua module path.
+**Exercise 6.** When is `--module-path` used?  
+**Answer:** When analyzing applications/modules resolved via the module path.
 
-**Bài 7.** `--multi-release 17` có ý nghĩa gì?  
-**Đáp án:** Chọn version 17 khi phân tích multi-release JAR.
+**Exercise 7.** What does `--multi-release 17` mean?  
+**Answer:** Selects version 17 when analyzing a multi-release JAR.
 
-**Bài 8.** `--api-only` phân tích phần nào?  
-**Đáp án:** API signatures của public/protected members thuộc public classes; không phải full implementation scan.
+**Exercise 8.** What part does `--api-only` analyze?  
+**Answer:** API signatures of public/protected members in public classes; not a full implementation scan.
 
-**Bài 9.** jdeps có phát hiện mọi reflection call không?  
-**Đáp án:** Không. Reflection hoặc tên class được tạo động có thể không xuất hiện như static dependency.
+**Exercise 9.** Does jdeps detect all reflection calls?  
+**Answer:** No. Reflection or dynamically constructed class names may not appear as static dependencies.
 
-**Bài 10.** JDK 17 thay đổi gì về strong encapsulation?  
-**Đáp án:** Internal elements được strongly encapsulated; reflection truy cập non-public members trong java.* packages không còn được cho phép mặc định.
+**Exercise 10.** What did JDK 17 change regarding strong encapsulation?  
+**Answer:** Internal elements are strongly encapsulated; reflective access to non-public members in `java.*` packages is no longer allowed by default.
 
-**Bài 11.** `--illegal-access=permit` có khắc phục strong encapsulation trên JDK 17 không?  
-**Đáp án:** Không. Option này obsolete và không còn tác dụng mở quyền truy cập.
+**Exercise 11.** Does `--illegal-access=permit` bypass strong encapsulation on JDK 17?  
+**Answer:** No. This option is obsolete and no longer grants access.
 
-**Bài 12.** `--add-exports` khác `--add-opens` ở đâu?  
-**Đáp án:** add-exports cho phép truy cập public types/members trong package; add-opens cho phép deep reflection vào non-public members.
+**Exercise 12.** How does `--add-exports` differ from `--add-opens`?  
+**Answer:** add-exports permits access to public types/members in a package; add-opens permits deep reflection into non-public members.
 
-**Bài 13.** Finding `sun.misc.Unsafe` nghĩa là code đã không thể chạy?  
-**Đáp án:** Không nhất thiết. Class vẫn có thể truy cập trong JDK hiện đại nhưng unsupported; memory-access methods đã deprecated for removal và có runtime warnings từ JDK 24.
+**Exercise 13.** Does a `sun.misc.Unsafe` finding mean the code already cannot run?  
+**Answer:** Not necessarily. The class may still be accessible in modern JDKs but unsupported; memory-access methods are deprecated for removal and emit runtime warnings starting in JDK 24.
 
-**Bài 14.** API chuẩn nào thay thế nhiều memory access use cases của Unsafe?  
-**Đáp án:** VarHandle cho variable/field/array access; Foreign Function & Memory API cho native/off-heap memory trên JDK 22+.
+**Exercise 14.** Which standard APIs replace many memory-access use cases of Unsafe?  
+**Answer:** VarHandle for variable/field/array access; Foreign Function & Memory API for native/off-heap memory on JDK 22+.
 
-**Bài 15.** `jdepsExitCode=0` có chứng minh report không có finding không?  
-**Đáp án:** Không. Nó có thể chỉ biểu thị lệnh phân tích thành công; phải đọc report.
+**Exercise 15.** Does `jdepsExitCode=0` prove the report has no findings?  
+**Answer:** No. It may simply indicate the analysis command succeeded; the report must be read.
 
-**Bài 16.** Công cụ nào chuyên quét deprecated APIs?  
-**Đáp án:** `jdeprscan`.
+**Exercise 16.** Which tool is dedicated to scanning deprecated APIs?  
+**Answer:** `jdeprscan`.
 
-**Bài 17.** Có thể kết luận mọi `com.sun.*` là internal chỉ từ tên package không?  
-**Đáp án:** Không. Phải kiểm tra API documentation và support status.
+**Exercise 17.** Can you conclude every `com.sun.*` package is internal solely from the package name?  
+**Answer:** No. You must check API documentation and support status.
 
-**Bài 18.** Vì sao chạy jdeps của target JDK hữu ích?  
-**Đáp án:** Kết quả được đối chiếu với internal API inventory/module graph của phiên bản JDK ứng dụng nhắm tới.
+**Exercise 18.** Why is running the target JDK's jdeps useful?  
+**Answer:** Results are checked against the internal API inventory/module graph of the exact JDK version the application targets.
 
-**Bài 19.** jdeps có thay runtime integration test không?  
-**Đáp án:** Không. Cần runtime tests để phát hiện reflection, dynamic loading, native access và behavior differences.
+**Exercise 19.** Does jdeps replace runtime integration tests?  
+**Answer:** No. Runtime tests are needed to catch reflection, dynamic loading, native access, and behavior differences.
 
-**Bài 20.** Một third-party library tạo finding, xử lý thế nào?  
-**Đáp án:** Xác định owner/version, kiểm tra release đã sửa, nâng hoặc thay thư viện; nếu chưa thể, ghi exception có owner và thời hạn.
+**Exercise 20.** A third-party library produces a finding; how should it be handled?  
+**Answer:** Identify owner/version, check for a fixed release, upgrade or replace the library; if not yet possible, record an exception with an owner and deadline.
 
-## 14. Checklist khi dùng jdeps trong dự án
+## 14. Checklist when using jdeps in a project
 
-- [ ] Xác định JDK runtime target và ghi rõ version.
-- [ ] Dùng binary `jdeps` thuộc JDK target hoặc JDK được chọn rõ ràng.
-- [ ] Build artifact mới nhất trước khi quét.
-- [ ] Quét app JAR, class directories và libraries cần triển khai.
-- [ ] Cung cấp class path đầy đủ nếu dùng classpath dependencies.
-- [ ] Cung cấp module path/root modules cho ứng dụng modular.
-- [ ] Dùng `--jdk-internals` để tìm JDK internal API references.
-- [ ] Dùng `--multi-release` đúng target khi phân tích multi-release JAR.
-- [ ] Chỉ dùng `--api-only` như lượt kiểm tra public API bổ sung.
-- [ ] Kiểm tra missing dependencies và tránh che chúng bằng ignore option.
-- [ ] Đọc từng finding và xác định class/archive owner.
-- [ ] Phân biệt internal API với deprecated public API.
-- [ ] Không coi package prefix là tiêu chí duy nhất.
-- [ ] Không coi exit code 0 là report sạch.
-- [ ] Lưu report, JDK version và artifact/build identifier.
-- [ ] Nâng third-party dependencies đã loại bỏ internal API.
-- [ ] Thay internal references bằng supported Java SE/JDK APIs phù hợp.
-- [ ] Không dùng `--illegal-access` như workaround trên JDK 17+.
-- [ ] Giới hạn add-exports/add-opens và có kế hoạch xóa.
-- [ ] Bổ sung runtime tests cho reflection, plugin, native code và generated classes.
-- [ ] Chạy lại jdeps sau mỗi thay đổi dependency/source.
-- [ ] Thiết lập CI review/gating theo nội dung findings, không chỉ exit status.
+- [ ] Identified target JDK runtime and recorded exact version.
+- [ ] Used the `jdeps` binary belonging to the target JDK or an explicitly chosen JDK.
+- [ ] Built the latest artifact before scanning.
+- [ ] Scanned app JAR, class directories, and deployed libraries.
+- [ ] Provided full class path if using classpath dependencies.
+- [ ] Provided module path/root modules for modular applications.
+- [ ] Used `--jdk-internals` to locate JDK internal API references.
+- [ ] Used `--multi-release` matching target when analyzing multi-release JARs.
+- [ ] Used `--api-only` only as a supplementary public API check.
+- [ ] Checked missing dependencies and avoided hiding them with ignore options.
+- [ ] Read every finding and identified the owning class/archive.
+- [ ] Distinguished internal APIs from deprecated public APIs.
+- [ ] Did not treat package prefix as the sole criterion.
+- [ ] Did not treat exit code 0 as a clean report.
+- [ ] Archived report, JDK version, and artifact/build identifier.
+- [ ] Upgraded third-party dependencies that removed internal APIs.
+- [ ] Replaced internal references with appropriate supported Java SE/JDK APIs.
+- [ ] Did not use `--illegal-access` as a workaround on JDK 17+.
+- [ ] Scoped add-exports/add-opens tightly with a removal plan.
+- [ ] Added runtime tests for reflection, plugins, native code, and generated classes.
+- [ ] Re-ran jdeps after every dependency/source change.
+- [ ] Configured CI review/gating based on finding contents, not exit status alone.
 
-## 15. Tài liệu chính thức và nguồn tham khảo hiện hành
+## 15. Official documentation and current reference sources
 
-1. [Oracle JDK 26 — The jdeps Command: options, --jdk-internals, class path, module path, multi-release JAR và module analysis](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
-2. [Oracle JDK 26 Migration Guide — Strong Encapsulation, --add-exports, --add-opens và --illegal-access](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html)
+1. [Oracle JDK 26 — The jdeps Command: options, --jdk-internals, class path, module path, multi-release JAR, and module analysis](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
+2. [Oracle JDK 26 Migration Guide — Strong Encapsulation, --add-exports, --add-opens, and --illegal-access](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html)
 3. [Oracle JDK 26 Migration Guide — Plan for Removal of sun.misc.Unsafe](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html)
-4. [Oracle Java SE 26 — Module jdk.jdeps: ToolProvider cho jdeps/javap](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jdeps/module-summary.html)
+4. [Oracle Java SE 26 — Module jdk.jdeps: ToolProvider for jdeps/javap](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jdeps/module-summary.html)
 5. [Oracle Java SE 26 — VarHandle API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html)
 6. [Oracle Java SE 26 — MemorySegment API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/MemorySegment.html)
 7. [Oracle JDK 23 Release Notes — JEP 471: Deprecate memory-access methods in sun.misc.Unsafe for removal](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html)
@@ -878,4 +878,4 @@ Những artifact được tải sau startup cũng có thể chứa internal depe
 10. [OpenJDK JEP 471 — Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471)
 11. [OpenJDK JEP 498 — Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498)
 
-**Ghi nhớ:** Dùng `jdeps --jdk-internals` để tìm class-level dependencies vào JDK internal APIs. Quét đúng artifact và dependency paths, đọc finding để xác định owner, rồi thay bằng API được hỗ trợ hoặc nâng thư viện. jdeps không phát hiện đầy đủ reflection/dynamic loading; do đó vẫn phải kiểm thử runtime trên JDK mục tiêu. Strong encapsulation từ JDK 17 khiến internal access trở thành rủi ro thực tế hơn; `--illegal-access` đã obsolete. Các workaround `--add-exports`/`--add-opens` chỉ nên dùng hẹp và tạm thời. **Một báo cáo có finding vẫn có thể có exit code 0** — hãy kiểm tra nội dung báo cáo thay vì coi exit code là kết luận sạch.
+**Remember:** Use `jdeps --jdk-internals` to find class-level dependencies on JDK internal APIs. Scan the right artifacts and dependency paths, read findings to identify owners, then replace with supported APIs or upgrade libraries. jdeps does not fully detect reflection/dynamic loading; therefore runtime testing on the target JDK is still mandatory. Strong encapsulation since JDK 17 makes internal access an immediate practical risk; `--illegal-access` is obsolete. `--add-exports`/`--add-opens` workarounds should be narrow and temporary. **A report with findings can still have exit code 0** — inspect report contents rather than treating exit code as a clean verdict.

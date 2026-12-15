@@ -1,48 +1,48 @@
-# Map supplier và yêu cầu giữ thứ tự trong Java Stream Collectors
+# Map Suppliers and Ordering Requirements in Java Stream Collectors
 
-**Chủ đề cha:** Collector cơ bản. **Áp dụng:** các JDK hiện đại, bao gồm Java 17 trở lên. Các overload của `Collectors.toMap` và `Collectors.groupingBy` có map supplier đã tồn tại từ Java 8 và vẫn được hỗ trợ. Ví dụ đầy đủ dưới đây biên dịch bằng Java 17+; `record` và `List.of` chỉ là cú pháp dữ liệu mẫu hiện đại.
+**Parent topic:** Basic Collectors. **Applies to:** modern JDKs, including Java 17 and above. The overloads of `Collectors.toMap` and `Collectors.groupingBy` taking a map supplier have existed since Java 8 and remain supported. The complete examples below compile with Java 17+; `record` and `List.of` are merely modern sample-data syntax.
 
-Mục tiêu của bài học là **chọn đúng loại Map trong quá trình collect** và diễn đạt chính xác điều kiện giữ thứ tự: thứ tự phần tử ở nguồn, thứ tự xuất hiện của key, thứ tự key được sắp xếp, hay thứ tự các phần tử bên trong từng nhóm.
+The goal of this lesson is to **choose the right Map type during collection** and express ordering conditions accurately: source element order, key first-seen order, sorted key order, or element order within each group.
 
-## 1. Trước tiên, phân biệt các loại thứ tự
+## 1. First, Distinguish the Kinds of Ordering
 
-Giả sử nguồn dữ liệu là danh sách các giao dịch với mã nhóm theo thứ tự `B, A, B, C`.
+Suppose the data source is a list of transactions with group codes in order `B, A, B, C`.
 
-| Yêu cầu nghiệp vụ | Thứ tự mong muốn | Cấu trúc phù hợp |
+| Business Requirement | Desired Order | Suitable Structure |
 | --- | --- | --- |
-| Duyệt các nhóm theo **lần đầu gặp key** | `B, A, C` | `LinkedHashMap` ở chế độ insertion order |
-| Duyệt các nhóm **theo key tăng dần** | `A, B, C` | `TreeMap` |
-| Duyệt key là enum theo **thứ tự khai báo enum** | Theo khai báo hằng enum | `EnumMap` |
-| Giữ thứ tự các bản ghi **bên trong từng nhóm** | Ví dụ nhóm B có 20 rồi 30 | Downstream có thứ tự như `toList()` |
-| Không quan tâm thứ tự | Không có thứ tự bắt buộc | Dùng collector mặc định hoặc map thích hợp khác |
+| Iterate groups by **first-seen key** | `B, A, C` | `LinkedHashMap` in insertion-order mode |
+| Iterate groups **by ascending key** | `A, B, C` | `TreeMap` |
+| Iterate enum keys by **enum declaration order** | Per enum constant declaration | `EnumMap` |
+| Preserve record order **within each group** | E.g., group B has 20 then 30 | Ordered downstream such as `toList()` |
+| Order does not matter | No required order | Default collector or another suitable map |
 
-Các khái niệm khác nhau:
+Different concepts:
 
-- **Encounter order của Stream**: thứ tự logic các phần tử đi qua pipeline. Với `List.stream()`, thứ tự theo list; với nguồn như `HashSet`, không được mặc nhiên giả định có một encounter order xác định.
-- **Iteration order của Map**: thứ tự `entrySet()`, `keySet()`, `forEach(...)` quan sát được. `LinkedHashMap` mặc định giữ thứ tự chèn key, `TreeMap` sắp xếp theo key; `HashMap` không cam kết thứ tự.
-- **Order trong downstream collection**: `Map<String, List<T>>` vừa có thứ tự key ngoài vừa có thứ tự các phần tử trong `List` bên trong. `mapFactory` chỉ quyết định map ngoài.
-- **Thứ tự khi xuất sang JSON/UI**: sau khi dữ liệu rời khỏi Java, cần kiểm tra serializer và phía nhận; iteration order của Java Map không tự cam kết hiển thị của mọi nền tảng.
+- **Stream encounter order**: the logical order in which elements flow through the pipeline. For `List.stream()`, order follows the list; for sources like `HashSet`, you must not assume a deterministic encounter order.
+- **Map iteration order**: the order observed from `entrySet()`, `keySet()`, and `forEach(...)`. `LinkedHashMap` preserves key insertion order by default, `TreeMap` sorts by key; `HashMap` promises no order.
+- **Order in downstream collection**: `Map<String, List<T>>` has both outer key order and inner `List` element order. `mapFactory` only controls the outer map.
+- **Order when exporting to JSON/UI**: once data leaves Java, verify the serializer and consumer; Java Map iteration order does not automatically guarantee display order across all platforms.
 
-**Điểm mấu chốt:** `LinkedHashMap` không sắp xếp key; nó ghi nhớ thứ tự key được chèn vào map. Nếu nguồn không có thứ tự xác định, việc dùng `LinkedHashMap` không tự tạo ra thứ tự nghiệp vụ có thể tái lập.
+**Key takeaway:** `LinkedHashMap` does not sort keys; it remembers the order keys were inserted into the map. If the source lacks a deterministic order, using `LinkedHashMap` does not invent a reproducible business order.
 
-## 2. Map supplier là gì?
+## 2. What Is a Map Supplier?
 
-`Supplier<M>` là hàm không tham số tạo một đối tượng `M` mới. Trong Collector, `mapFactory` (thường được gọi là *map supplier*) chọn implementation của map **mà collector dùng để tích lũy kết quả**.
+A `Supplier<M>` is a zero-argument function that creates a new `M` instance. In a Collector, `mapFactory` (often called a *map supplier*) selects the map implementation **that the collector uses to accumulate results**.
 
-### 2.1. `Collectors.toMap` có map supplier
+### 2.1. `Collectors.toMap` with a Map Supplier
 
-Dạng tổng quát:
+General form:
 
 ```java
 Collectors.toMap(
-        keyMapper,       // Chuyển một phần tử T thành key K
-        valueMapper,     // Chuyển một phần tử T thành value U
-        mergeFunction,   // Xử lý khi nhiều phần tử cho cùng key
-        mapFactory       // Tạo một Map<K, U> mới, rỗng
+        keyMapper,       // Converts an element T to key K
+        valueMapper,     // Converts an element T to value U
+        mergeFunction,   // Handles multiple elements yielding the same key
+        mapFactory       // Creates a new, empty Map<K, U>
 )
 ```
 
-Ví dụ điển hình:
+Typical example:
 
 ```java
 Collectors.toMap(
@@ -53,21 +53,21 @@ Collectors.toMap(
 )
 ```
 
-`LinkedHashMap::new` tương đương một supplier tạo `new LinkedHashMap<>()`. Khi key đã tồn tại, `Integer::sum` cộng dồn giá trị; nếu dùng `toMap(keyMapper, valueMapper)` không có merge function mà gặp key trùng, quá trình collect ném `IllegalStateException`. **Không có overload ba tham số `(keyMapper, valueMapper, mapFactory)`**; muốn truyền map supplier vào `toMap`, cần đủ bốn tham số.
+`LinkedHashMap::new` corresponds to a supplier creating `new LinkedHashMap<>()`. When the key already exists, `Integer::sum` adds the values; if you use `toMap(keyMapper, valueMapper)` without a merge function and encounter a duplicate key, collection throws `IllegalStateException`. **There is no three-argument overload `(keyMapper, valueMapper, mapFactory)`**; to pass a map supplier to `toMap`, all four arguments are required.
 
-### 2.2. `Collectors.groupingBy` có map supplier
+### 2.2. `Collectors.groupingBy` with a Map Supplier
 
-Dạng tổng quát:
+General form:
 
 ```java
 Collectors.groupingBy(
-        classifier,      // T -> key nhóm K
+        classifier,      // T -> group key K
         mapFactory,      // Supplier<M extends Map<K,D>>
-        downstream       // Collector tạo giá trị D cho từng nhóm
+        downstream       // Collector producing value D for each group
 )
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Collectors.groupingBy(
@@ -77,18 +77,18 @@ Collectors.groupingBy(
 )
 ```
 
-`mapFactory` chọn map **chứa các key nhóm**; `downstream` quyết định mỗi key ánh xạ tới cái gì (list, tổng, số đếm, set...). Các overload `groupingBy(classifier)` và `groupingBy(classifier, downstream)` không cho điều khiển implementation của map bằng supplier.
+`mapFactory` selects the map **holding the group keys**; `downstream` decides what each key maps to (list, sum, count, set...). The `groupingBy(classifier)` and `groupingBy(classifier, downstream)` overloads do not allow controlling the map implementation via a supplier.
 
-### 2.3. Hợp đồng của supplier
+### 2.3. The Supplier Contract
 
-- **Mỗi lần được gọi phải trả một map mới, rỗng, dùng được để thêm/gộp phần tử.** Collector có thể gọi supplier nhiều lần, nhất là khi gom từ parallel stream.
-- **Không trả cùng một instance dùng chung**, như `() -> sharedMap`: container được dùng để tích lũy và kết hợp; tái sử dụng dẫn đến sai ngữ nghĩa, dễ gây race hoặc trộn dữ liệu.
-- **Không trả map không sửa được** như `Map.of()` hoặc `Collections.emptyMap()`. Collector cần cập nhật các entry trong quá trình tính.
-- Supplier không tự biến map thành thread-safe; `LinkedHashMap` và `TreeMap` vẫn là các map thông thường.
+- **Each invocation must return a new, empty map capable of adding/merging entries.** The collector may call the supplier multiple times, especially when collecting from a parallel stream.
+- **Do not return a shared instance**, such as `() -> sharedMap`: the container is used to accumulate and combine results; reusing one instance breaks semantics and risks data races or mixed results.
+- **Do not return an unmodifiable map** such as `Map.of()` or `Collections.emptyMap()`. The collector needs to update entries during computation.
+- A supplier does not magically make a map thread-safe; `LinkedHashMap` and `TreeMap` remain ordinary non-synchronized maps.
 
-## 3. Ví dụ hoàn chỉnh: theo lần gặp key và theo key sắp xếp
+## 3. Complete Example: First-Seen Key Order and Sorted Key Order
 
-Tạo file **`MapSupplierDemo.java`**:
+Create file **`MapSupplierDemo.java`**:
 
 ```java
 import java.util.LinkedHashMap;
@@ -144,14 +144,14 @@ public class MapSupplierDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 MapSupplierDemo.java
 java MapSupplierDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 First seen: {B=50, A=10, C=40}
@@ -160,31 +160,31 @@ Groups: {B=[20, 30], A=[10], C=[40]}
 Counts: {B=2, A=1, C=1}
 ```
 
-Diễn giải:
+Interpretation:
 
-1. `List` cung cấp encounter order `B → A → B → C`; `LinkedHashMap` chèn `B`, `A` rồi `C` theo lần xuất hiện đầu. Lần gặp `B` thứ hai làm giá trị `B` tăng từ 20 thành 50 nhưng **không chuyển key B xuống cuối**.
-2. `TreeMap` nhận cùng các cặp dữ liệu nhưng duyệt key theo natural order `A, B, C`. Nó không quan tâm `B` xuất hiện trước.
-3. `grouped` giữ thứ tự **key nhóm** theo lần gặp đầu và thứ tự **giá trị trong từng nhóm** theo nguồn: `B=[20, 30]`.
-4. `counting()` là downstream đưa ra `Long`, vì vậy kiểu kết quả là `LinkedHashMap<String, Long>`. Supplier không quyết định kiểu giá trị đếm.
+1. `List` supplies encounter order `B → A → B → C`; `LinkedHashMap` inserts `B`, `A`, then `C` in first-seen order. The second occurrence of `B` raises `B`'s value from 20 to 50 without **moving key B to the end**.
+2. `TreeMap` receives the same entries yet iterates keys in natural order `A, B, C`. It ignores that `B` appeared first.
+3. `grouped` preserves **group key** order by first occurrence and **value order within each group** from the source: `B=[20, 30]`.
+4. `counting()` is a downstream collector returning `Long`, so the result type is `LinkedHashMap<String, Long>`. The supplier does not control the count value type.
 
-`toMap` không có supplier mặc định nào bảo đảm loại map hay iteration order. Khi thứ tự quan trọng, khai báo supplier tường minh; khi không cần giữ thứ tự, có thể chọn overload đơn giản hơn.
+`toMap` has no default supplier guaranteeing map type or iteration order. When order matters, declare the supplier explicitly; when order is not required, you can choose a simpler overload.
 
-## 4. Tham chiếu nhanh: `LinkedHashMap`, `TreeMap`, `EnumMap`
+## 4. Quick Reference: `LinkedHashMap`, `TreeMap`, `EnumMap`
 
-| Loại map | Thứ tự iteration | Độ phức tạp / lưu ý | Khi dùng |
+| Map Type | Iteration Order | Complexity / Notes | When to Use |
 | --- | --- | --- | --- |
-| `LinkedHashMap` | Theo insertion order ở constructor mặc định | Tra cứu/chèn trung bình gần `O(1)`; thêm bộ nhớ để lưu liên kết | Giữ thứ tự key lần đầu xuất hiện |
-| `TreeMap` | Natural ordering hoặc `Comparator` | Các thao tác map cơ bản `O(log n)` | Key phải có thứ tự tăng/giảm rõ ràng |
-| `EnumMap` | Theo thứ tự khai báo enum constants | Chỉ áp dụng cho key là enum; hiệu quả với số lượng key hữu hạn | Báo cáo theo mức ưu tiên/trạng thái cố định |
-| `HashMap` | Không bảo đảm thứ tự | Phù hợp khi không cần thứ tự | Thu thập thông thường |
+| `LinkedHashMap` | Insertion order with default constructor | Average lookup/insert near `O(1)`; extra memory for links | Keep first-seen key order |
+| `TreeMap` | Natural ordering or `Comparator` | Basic map operations `O(log n)` | Keys need explicit ascending/descending order |
+| `EnumMap` | Enum constant declaration order | Only for enum keys; efficient for fixed finite keys | Reports by fixed priority/status levels |
+| `HashMap` | No guaranteed order | Suitable when order is unneeded | General-purpose collection |
 
-### 4.1. `LinkedHashMap`: insertion order khác access order
+### 4.1. `LinkedHashMap`: Insertion Order vs. Access Order
 
-`LinkedHashMap::new` tạo map theo **thứ tự chèn key**. Việc cập nhật giá trị bằng `put`/`merge` trên key đã có không tự đổi vị trí key. Một constructor khác có tham số `accessOrder=true` sẽ tạo map theo thứ tự truy cập, và các thao tác truy cập/cập nhật có thể dịch chuyển entry; đây không phải lựa chọn khi mục tiêu là giữ thứ tự chèn ban đầu.
+`LinkedHashMap::new` creates a map ordered by **key insertion order**. Updating the value of an existing key via `put`/`merge` does not reposition the key. A different constructor taking `accessOrder=true` orders by access order, where accesses/updates can move entries; that is not the right choice when your goal is preserving initial insertion order.
 
-### 4.2. `TreeMap`: comparator quyết định tính duy nhất theo cách so sánh
+### 4.2. `TreeMap`: The Comparator Defines Key Uniqueness
 
-`TreeMap::new` cần key có natural ordering. Nếu key là kiểu tùy chỉnh, truyền comparator khi tạo map:
+`TreeMap::new` requires keys to have natural ordering. For custom key types or custom order, pass a comparator when constructing the map:
 
 ```java
 Collectors.toMap(
@@ -195,11 +195,11 @@ Collectors.toMap(
 )
 ```
 
-Đây là **đoạn biểu thức collector** dùng trong `stream.collect(...)` khi stream chứa `String`, không phải chương trình hoàn chỉnh. Với comparator không phân biệt hoa/thường, hai key `"java"` và `"JAVA"` có kết quả so sánh 0 và được `TreeMap` xem là một key logic. Vì vậy phải chọn comparator phản ánh đúng khái niệm key duy nhất; comparator không nhất quán với `equals` có thể khiến hành vi map khác với kỳ vọng thông thường về equality.
+This is a **collector expression snippet** used inside `stream.collect(...)` on a `String` stream, not a complete program. With a case-insensitive comparator, `"java"` and `"JAVA"` compare as 0 and are treated by `TreeMap` as one logical key. Therefore, choose a comparator reflecting your true definition of unique keys; a comparator inconsistent with `equals` can make map behavior diverge from ordinary equality expectations.
 
-### 4.3. `EnumMap`: theo khai báo enum, không phải lần xuất hiện
+### 4.3. `EnumMap`: By Enum Declaration, Not Appearance Order
 
-Tạo file **`EnumMapDemo.java`**:
+Create file **`EnumMapDemo.java`**:
 
 ```java
 import java.util.EnumMap;
@@ -228,32 +228,32 @@ public class EnumMapDemo {
 }
 ```
 
-Chạy `javac --release 17 EnumMapDemo.java`, sau đó `java EnumMapDemo`:
+Run `javac --release 17 EnumMapDemo.java`, then `java EnumMapDemo`:
 
 ```text
 {LOW=1, HIGH=2}
 ```
 
-Dù nguồn gặp `HIGH` trước, map duyệt `LOW` trước `HIGH` theo khai báo enum. `MEDIUM` không xuất hiện vì chưa có phần tử ở nhóm đó. `EnumMap` không cho key `null` và supplier cần chỉ rõ enum class khi khởi tạo map rỗng.
+Even though the input encountered `HIGH` first, the map iterates `LOW` before `HIGH` per the enum declaration. `MEDIUM` is absent because no elements fell into that group. `EnumMap` forbids `null` keys, and the supplier must specify the enum class when constructing an empty map.
 
-## 5. Xử lý key trùng mà vẫn giữ vị trí key
+## 5. Handling Duplicate Keys While Preserving Key Position
 
-Đây là hai yêu cầu **độc lập**:
+These are two **independent** questions:
 
-- Giá trị nào sẽ thắng khi nhiều phần tử có cùng key?
-- Key đó nằm ở vị trí nào khi duyệt map?
+- Which value wins when multiple elements share a key?
+- Where does that key sit when iterating the map?
 
-Với `toMap` bốn tham số, `mergeFunction` xử lý câu hỏi thứ nhất; `mapFactory` quyết định câu hỏi thứ hai. Chính sách có thể là:
+With four-argument `toMap`, `mergeFunction` handles the first question; `mapFactory` decides the second. Policies can be:
 
 ```java
-(existing, incoming) -> existing  // Giữ giá trị đang có
-(existing, incoming) -> incoming  // Lấy giá trị mới hơn
-Integer::sum                      // Cộng tổng
+(existing, incoming) -> existing  // Keep existing value
+(existing, incoming) -> incoming  // Take newer value
+Integer::sum                      // Sum values
 ```
 
-Các biểu thức trên minh họa kiểu `BinaryOperator<U>`. Với stream **tuần tự có encounter order**, “đang có” và “mới hơn” tương ứng thứ tự phần tử được xử lý. Với parallel reduction, hàm gộp phải thỏa hợp đồng kết hợp và không dựa vào trạng thái chia sẻ; không suy luận thứ tự logic từ thời điểm thread hoàn thành.
+These expressions illustrate `BinaryOperator<U>`. For a **sequential stream with encounter order**, "existing" and "newer" match element processing order. For parallel reduction, the merge function must be associative and must not rely on shared state; never infer logical order from thread completion timing.
 
-Tạo file **`DuplicateKeyDemo.java`**:
+Create file **`DuplicateKeyDemo.java`**:
 
 ```java
 import java.util.LinkedHashMap;
@@ -275,28 +275,28 @@ public class DuplicateKeyDemo {
 }
 ```
 
-Chạy `javac --release 17 DuplicateKeyDemo.java` và `java DuplicateKeyDemo`:
+Run `javac --release 17 DuplicateKeyDemo.java` and `java DuplicateKeyDemo`:
 
 ```text
 {A=new, B=x}
 ```
 
-`A` vẫn đứng trước `B` vì đã chèn trước; giá trị thay từ `old` sang `new` theo merge policy. Nếu chỉ gọi `Collectors.toMap(k, v)` với hai phần tử `A`, sẽ có `IllegalStateException` vì duplicate key. Đừng dùng `LinkedHashMap` như một “cách sửa tự động” cho key trùng.
+`A` stays ahead of `B` because it was inserted first; its value updates from `old` to `new` according to the merge policy. Calling `Collectors.toMap(k, v)` on two `A` elements would throw `IllegalStateException` due to the duplicate key. Do not treat `LinkedHashMap` as an "automatic fix" for duplicate keys.
 
-## 6. `groupingBy`: thứ tự map ngoài và cấu trúc downstream
+## 6. `groupingBy`: Outer Map Order and Downstream Structure
 
-Chọn `LinkedHashMap::new` trong `groupingBy` giữ thứ tự key nhóm theo trình tự được chèn; nhưng **không kiểm soát trực tiếp list/set bên trong nhóm**.
+Choosing `LinkedHashMap::new` in `groupingBy` preserves group key order by insertion order, yet **does not directly control the list/set inside each group**.
 
-Các trường hợp thực tế:
+Practical cases:
 
-- **Có thể có phần tử trùng và cần giữ đầy đủ:** `Collectors.toList()` hoặc `toCollection(ArrayList::new)`. Khi nguồn tuần tự có encounter order, mỗi list phản ánh thứ tự phần tử thuộc nhóm ở nguồn.
-- **Muốn phần tử trong nhóm duy nhất nhưng vẫn giữ thứ tự:** `Collectors.toCollection(LinkedHashSet::new)` kết hợp với `mapping(...)` khi cần.
-- **Chỉ cần đếm:** `Collectors.counting()`.
-- **Chỉ cần tổng:** `Collectors.summingInt(...)`.
-- **Cần map key theo thứ tự sắp xếp:** thay supplier map ngoài thành `TreeMap::new`.
-- **Cần sắp xếp các phần tử bên trong nhóm:** sắp xếp nguồn theo comparator phù hợp trước collect, hoặc biến đổi từng nhóm sau collect; dùng `TreeSet` nếu nghiệp vụ chấp nhận loại phần tử trùng theo comparator.
+- **Duplicates possible and all must be kept:** `Collectors.toList()` or `toCollection(ArrayList::new)`. With a sequential ordered source, each list reflects source element order for that group.
+- **Want unique elements per group while preserving order:** `Collectors.toCollection(LinkedHashSet::new)` combined with `mapping(...)` when needed.
+- **Only need counts:** `Collectors.counting()`.
+- **Only need sums:** `Collectors.summingInt(...)`.
+- **Need map keys in sorted order:** change the outer map supplier to `TreeMap::new`.
+- **Need elements inside each group sorted:** sort the source with an appropriate comparator before collecting, or transform each group after collecting; use `TreeSet` if business rules allow deduplicating by the comparator.
 
-Ví dụ **đoạn mã minh họa bên trong `MapSupplierDemo.main`**, dùng biến `sales` từ ví dụ ở mục 3:
+Illustrative **snippet inside `MapSupplierDemo.main`**, using the `sales` variable from section 3:
 
 ```java
 var uniqueAmounts = sales.stream()
@@ -310,39 +310,39 @@ var uniqueAmounts = sales.stream()
         ));
 ```
 
-Kết quả là các key nhóm ở dạng insertion-ordered `LinkedHashMap`, còn mỗi nhóm chứa một `LinkedHashSet` giữ thứ tự giá trị lần đầu gặp và loại trùng theo equality. Không thay list bằng set nếu cần giữ tất cả dòng dữ liệu.
+The result has group keys in an insertion-ordered `LinkedHashMap`, while each group holds a `LinkedHashSet` preserving first-seen values and deduplicating by equality. Do not replace a list with a set if all records must be retained.
 
-**Chú ý:** `groupingBy(classifier, toList())` chọn downstream list nhưng **không chỉ định mapFactory**. Việc map tình cờ in đúng một thứ tự ở máy của bạn không phải là cam kết API về iteration order của key.
+**Note:** `groupingBy(classifier, toList())` specifies a list downstream but **does not specify a mapFactory**. That the map happens to print in a particular order on your machine is not an API guarantee of key iteration order.
 
-## 7. Dữ liệu nguồn và yêu cầu bảo toàn thứ tự
+## 7. Source Data and Order-Preservation Requirements
 
-### 7.1. Nguồn phải có encounter order rõ ràng
+### 7.1. The Source Must Have a Clear Encounter Order
 
-Với `List`, `stream()` duyệt theo encounter order của list. Với nguồn không có thứ tự xác định (như `HashSet`), map `LinkedHashMap` vẫn giữ **thứ tự được chèn**, nhưng thứ tự ấy có thể không khớp kỳ vọng và không ổn định. Gọi `unordered()` cũng cho phép pipeline bỏ qua ràng buộc encounter order.
+With `List`, `stream()` traverses in the list's encounter order. With an unordered source (such as `HashSet`), `LinkedHashMap` still records **insertion order**, yet that order may not match expectations and is unstable. Calling `unordered()` also allows the pipeline to ignore encounter-order constraints.
 
-Nếu nghiệp vụ muốn key theo tên tăng dần: dùng `TreeMap`. Nếu nghiệp vụ muốn key theo “thứ tự người dùng chọn”: ghi nhận thứ tự đó ở nguồn, chẳng hạn danh sách, rồi thu vào `LinkedHashMap`.
+If business logic wants keys sorted alphabetically by name: use `TreeMap`. If business logic wants keys in "user-selected order": record that order in the source (such as a list) and then collect into a `LinkedHashMap`.
 
-### 7.2. `sorted()` và `TreeMap` khác nhau
+### 7.2. `sorted()` and `TreeMap` Are Different
 
-- `stream.sorted(comparator)` sắp xếp **các phần tử** trước collect; có thể làm thay đổi thứ tự giá trị trong các list nhóm và thứ tự key được gặp.
-- `TreeMap` sắp xếp **các key trong map**; nó không tự thay đổi vị trí các đối tượng trong list downstream.
-- `LinkedHashMap` nhận từ stream đã `sorted(...)` sẽ giữ thứ tự **key được chèn sau sắp xếp**, không phải thứ tự phần tử trước khi sắp xếp.
+- `stream.sorted(comparator)` sorts **elements** before collection; it can change both element order inside group lists and the order in which keys are encountered.
+- `TreeMap` sorts **keys in the map**; it does not alter the positions of objects inside downstream lists.
+- A `LinkedHashMap` fed from a `sorted(...)` stream preserves the order of **keys inserted after sorting**, not element order before sorting.
 
-Nếu chỉ cần key được sắp xếp, `TreeMap` diễn đạt ý định trực tiếp hơn so với việc sắp xếp toàn bộ dữ liệu nguồn chỉ để đổi thứ tự key.
+If you only need sorted keys, `TreeMap` expresses intent more directly than sorting the entire source dataset merely to change key order.
 
-### 7.3. Parallel stream và tính xác định
+### 7.3. Parallel Streams and Determinism
 
-`toMap`/`groupingBy` với mapFactory thông thường không phải concurrent collector: hệ thống có thể tạo nhiều map tạm rồi gọi combiner để hợp nhất. `LinkedHashMap::new` không có nghĩa “thread-safe map” và không biến `collect` thành phép chèn từ nhiều thread vào cùng một instance chia sẻ.
+`toMap`/`groupingBy` with an ordinary mapFactory are not concurrent collectors: the runtime may create multiple temporary maps and invoke the combiner to merge them. `LinkedHashMap::new` does not mean "thread-safe map" and does not turn `collect` into concurrent inserts by multiple threads into a single shared instance.
 
-`groupingByConcurrent` và `toConcurrentMap` là các collector **unordered**; không phù hợp khi thứ tự key và thứ tự đưa phần tử xuống downstream là điều kiện bắt buộc. Với dữ liệu có thứ tự, collector thông thường có thể phải trả thêm chi phí phối hợp/merge khi xử lý song song. Nếu cần hiệu năng, hãy đo thực tế trước khi chọn parallel.
+`groupingByConcurrent` and `toConcurrentMap` are **unordered** collectors; they are unsuitable when key order and downstream element feed order are mandatory. For ordered data, standard collectors may incur extra coordination/merging overhead in parallel. If performance matters, benchmark before choosing parallel.
 
-Không dùng `parallelStream().forEach(sharedLinkedHashMap::put)` để làm map có thứ tự: `forEach` trong parallel không cam kết thứ tự và map thường không an toàn khi nhiều luồng cùng sửa. Cũng không dùng thời gian hoàn thành tác vụ để suy ra encounter order.
+Do not use `parallelStream().forEach(sharedLinkedHashMap::put)` to build an ordered map: `forEach` in parallel makes no ordering guarantees and ordinary maps are unsafe for concurrent mutation. Also do not use task completion timing to infer encounter order.
 
-## 8. Khi cần kết quả không sửa được nhưng vẫn giữ iteration order
+## 8. When You Need an Unmodifiable Result That Still Preserves Iteration Order
 
-`Collectors.toUnmodifiableMap(...)` (Java 10+), `Map.of(...)` và `Map.copyOf(...)` không cam kết iteration order. `Map.copyOf(linkedHashMap)` là cách sao chép nội dung sang map không sửa được, **không phải bảo đảm giữ thứ tự chèn**.
+`Collectors.toUnmodifiableMap(...)` (Java 10+), `Map.of(...)`, and `Map.copyOf(...)` do not guarantee iteration order. `Map.copyOf(linkedHashMap)` copies entries into an unmodifiable map, **not a map guaranteed to keep insertion order**.
 
-Nếu cần một snapshot độc lập, không cho thay đổi qua tham chiếu trả về nhưng vẫn duyệt key theo insertion order trong Java 17+, có thể dùng:
+If you need an independent snapshot that forbids modification through the returned reference while still iterating keys in insertion order in Java 17+, you can use:
 
 ```java
 Map<String, Integer> orderedReadOnly =
@@ -351,51 +351,51 @@ Map<String, Integer> orderedReadOnly =
         );
 ```
 
-Đây là **đoạn mã trong `MapSupplierDemo.main`**, sử dụng biến `firstSeen` ở mục 3; cần import `java.util.Map` hoặc ghi đầy đủ tên kiểu. `new LinkedHashMap<>(firstSeen)` chụp một bản sao có thứ tự; `unmodifiableMap` tạo view không cho sửa qua biến kết quả. Nếu bỏ bước sao chép và dùng `unmodifiableMap(firstSeen)`, thay đổi qua tham chiếu mutable gốc vẫn có thể xuất hiện. Nếu value là một list/object mutable, wrapper **không làm value bất biến sâu**.
+This is a **snippet inside `MapSupplierDemo.main`**, using `firstSeen` from section 3; import `java.util.Map` or use the fully qualified type name. `new LinkedHashMap<>(firstSeen)` captures an ordered copy; `unmodifiableMap` creates a read-only view through the result variable. If you skip the copy step and call `unmodifiableMap(firstSeen)`, changes made via the original mutable reference can still show through. If values are mutable lists/objects, the wrapper **does not make values deeply immutable**.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Dựa vào `HashMap` mặc định:** `toMap(keyMapper, valueMapper)` và `groupingBy(classifier)` không cam kết loại Map hoặc iteration order; cần supplier khi thứ tự là yêu cầu.
-2. **Nhầm “insertion order” với “sorted order”:** `LinkedHashMap` theo chèn; `TreeMap` theo comparator. Thay đổi value không đồng nghĩa đổi vị trí key trong `LinkedHashMap` mặc định.
-3. **Quên mergeFunction khi key trùng:** `toMap(k, v)` gây `IllegalStateException`; viết chính sách giữ/cộng/gộp rõ ràng.
-4. **Đặt supplier sai vị trí:** `toMap` bốn đối số, `groupingBy` ba đối số khi có mapFactory.
-5. **Tái sử dụng map có sẵn trong supplier:** có thể vi phạm yêu cầu container mới rỗng và gây race trong parallel.
-6. **Dùng map unmodifiable để collect:** `Map.of()`/`emptyMap()` không cho thêm key.
-7. **Giữ key đúng nhưng nhóm sai:** supplier quyết định map ngoài; downstream và encounter order quyết định giá trị trong nhóm.
-8. **Đầu vào không có thứ tự nhưng yêu cầu kết quả ổn định:** xác định/sắp xếp thứ tự nguồn trước hoặc dùng sorted map.
-9. **Bỏ qua quy tắc so sánh key của `TreeMap`:** comparator coi `compare(a,b)==0` là trùng key theo map; chọn comparator nhất quán với nghiệp vụ.
-10. **Cho rằng `null` luôn được chấp nhận:** `groupingBy` không nhận classifier trả `null`; `toMap` có thể ném `NullPointerException` nếu mapped value là `null` do cơ chế merge, và `TreeMap`/`EnumMap` có hạn chế riêng. Làm sạch dữ liệu đầu vào.
-11. **Giả định map có thứ tự sẽ giữ nguyên khi gọi `Map.copyOf` hoặc xuất JSON:** cần kiểm tra hợp đồng của phương thức và hệ thống nhận.
-12. **Tưởng map supplier làm parallel collector thành concurrent:** loại map được chọn và đặc tính collector là hai điều độc lập.
+1. **Relying on default `HashMap`:** `toMap(keyMapper, valueMapper)` and `groupingBy(classifier)` promise neither Map class nor iteration order; supply a factory when order is a requirement.
+2. **Confusing "insertion order" with "sorted order":** `LinkedHashMap` follows insertion; `TreeMap` follows a comparator. Updating a value does not move the key's position in a default `LinkedHashMap`.
+3. **Forgetting `mergeFunction` on duplicate keys:** `toMap(k, v)` throws `IllegalStateException`; write an explicit keep/sum/merge policy.
+4. **Putting the supplier in the wrong position:** four arguments for `toMap`, three arguments for `groupingBy` when providing a `mapFactory`.
+5. **Reusing an existing map in the supplier:** can violate the fresh empty container requirement and cause races in parallel.
+6. **Using an unmodifiable map to collect:** `Map.of()`/`emptyMap()` reject inserting keys.
+7. **Getting key order right but group contents wrong:** the supplier controls the outer map; the downstream collector and encounter order control values inside each group.
+8. **Unordered input while demanding stable output:** establish/sort source order first or use a sorted map.
+9. **Ignoring `TreeMap` key comparison rules:** a comparator treating `compare(a,b)==0` considers keys duplicates in the map; choose a comparator consistent with business rules.
+10. **Assuming `null` is always accepted:** `groupingBy` rejects a classifier returning `null`; `toMap` can throw `NullPointerException` if a mapped value is `null` due to merge mechanics, and `TreeMap`/`EnumMap` have their own restrictions. Sanitize input data.
+11. **Assuming an ordered map keeps its order across `Map.copyOf` or JSON serialization:** check the contract of the method and receiving system.
+12. **Thinking a map supplier makes a parallel collector concurrent:** the chosen map implementation and collector characteristics are two separate things.
 
-## 10. Checklist chọn Collector có thứ tự
+## 10. Checklist for Choosing an Ordered Collector
 
-Trước khi viết một phép collect dùng map, xác định:
+Before writing a map-collecting pipeline, determine:
 
-1. **Key nào, value nào?** Chọn `toMap` khi mỗi key nhận một giá trị kết hợp, hoặc `groupingBy` khi cần downstream xử lý từng nhóm.
-2. **Muốn thứ tự gì?** First-seen → `LinkedHashMap`; key sorted → `TreeMap`; enum declaration → `EnumMap`.
-3. **Nguồn có bảo đảm encounter order không?** Nếu không, không dựa vào insertion order để tạo thứ tự nghiệp vụ.
-4. **Có key trùng không?** Với `toMap`, định nghĩa merge policy trước.
-5. **Các phần tử trong mỗi nhóm cần giữ thứ tự hay tính duy nhất không?** Chọn đúng downstream list/set.
-6. **Có cần biến kết quả thành chỉ đọc không?** Nếu vậy, bảo toàn thứ tự qua một bản sao `LinkedHashMap` và wrapper phù hợp, thay vì suy đoán `Map.copyOf` giữ thứ tự.
-7. **Có chạy song song không?** Kiểm tra tính kết hợp của merger, đặc tính collector và chi phí; không chia sẻ map mutable bằng tay giữa thread.
+1. **Which key, which value?** Choose `toMap` when each key gets one combined value, or `groupingBy` when a downstream collector must process each group.
+2. **Which order is wanted?** First-seen → `LinkedHashMap`; sorted keys → `TreeMap`; enum declaration → `EnumMap`.
+3. **Does the source guarantee encounter order?** If not, do not rely on insertion order to manufacture a business order.
+4. **Can keys repeat?** With `toMap`, define the merge policy upfront.
+5. **Do elements within each group need ordering or uniqueness?** Choose the right downstream list/set.
+6. **Does the result need to be read-only?** If so, preserve order via a `LinkedHashMap` copy and an appropriate wrapper rather than assuming `Map.copyOf` preserves order.
+7. **Will it run in parallel?** Check associativity of the merger, collector characteristics, and overhead; never share a mutable map manually across threads.
 
-## 11. Bài tập kiểm tra
+## 11. Practice Exercises
 
-1. Với danh sách có key `C, A, C, B`, `Collectors.toMap(..., Integer::sum, LinkedHashMap::new)` sẽ in key theo thứ tự nào? Khi thêm `C` lần hai, key C có đổi vị trí không?
-2. Muốn map ngoài theo **key tăng dần** nhưng mỗi nhóm vẫn giữ bản ghi theo nguồn, nên truyền supplier và downstream nào vào `groupingBy`?
-3. Tại sao `Collectors.groupingBy(type, LinkedHashMap::new, counting())` không có tham số merge function giống `toMap`?
-4. Hai string khác nhau theo `equals` nhưng bằng nhau theo comparator của `TreeMap` sẽ được xử lý ra sao khi collect?
-5. Nếu cần map không sửa được và vẫn giữ insertion order, vì sao `Map.copyOf` chưa đủ?
+1. Given a list with keys `C, A, C, B`, in what order will `Collectors.toMap(..., Integer::sum, LinkedHashMap::new)` print keys? When `C` is added a second time, does key `C` change position?
+2. To get an outer map in **ascending key order** while each group still keeps records in source order, which supplier and downstream should you pass to `groupingBy`?
+3. Why does `Collectors.groupingBy(type, LinkedHashMap::new, counting())` not take a merge function like `toMap`?
+4. How are two strings that differ by `equals` yet compare equal under a `TreeMap` comparator handled during collection?
+5. If you need an unmodifiable map that preserves insertion order, why is `Map.copyOf` not sufficient?
 
-**Đáp án gợi ý:** (1) `C, A, B`; vị trí C không đổi trong insertion-order map. (2) `TreeMap::new` và `toList()`. (3) `groupingBy` tự tích lũy mỗi nhóm qua downstream. (4) `TreeMap` xem là cùng key theo comparator, phải có chính sách merge phù hợp. (5) API `Map.copyOf` không cam kết iteration order.
+**Suggested answers:** (1) `C, A, B`; `C`'s position does not change in an insertion-order map. (2) `TreeMap::new` and `toList()`. (3) `groupingBy` accumulates each group automatically via its downstream collector. (4) `TreeMap` treats them as the same key per the comparator, so an appropriate merge policy is needed. (5) The `Map.copyOf` API does not guarantee iteration order.
 
-**Ghi nhớ:** `mapFactory` chọn **implementation và iteration semantics của Map**; thứ tự kết quả còn phụ thuộc **encounter order của nguồn**, **mergeFunction** và **downstream collector**. Biết rõ cần bảo toàn loại thứ tự nào trước khi chọn supplier.
+**Takeaway:** `mapFactory` selects **the Map implementation and iteration semantics**; resulting order also depends on **source encounter order**, **`mergeFunction`**, and **downstream collector**. Be clear on which kind of ordering must be preserved before picking a supplier.
 
-## Tài liệu API chính thức
+## Official API References
 
 - `Collectors.toMap`, `Collectors.groupingBy`, `Collectors.groupingByConcurrent`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 - `LinkedHashMap` (insertion order/access order): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html
-- `TreeMap` và comparator: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html
-- `EnumMap` và enum declaration order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html
-- `Map`, `Map.copyOf` và iteration order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html
+- `TreeMap` and comparator: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html
+- `EnumMap` and enum declaration order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html
+- `Map`, `Map.copyOf`, and iteration order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html

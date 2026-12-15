@@ -1,23 +1,23 @@
-# Kiểm soát rơi qua nhánh khi dùng dấu hai chấm trong `switch` (Java 14 trở lên)
+# Controlling Fall-Through When Using Colons in `switch` (Java 14 and Later)
 
-> **Ngữ cảnh:** Chủ đề Java 14 — **Nhánh và `yield`**. Cú pháp `case ...:` vẫn hợp lệ và có ý nghĩa trong Java hiện đại. Nó cho phép **fall-through** (chạy tiếp sang nhóm lệnh của nhánh kế tiếp), vì vậy người viết phải kiểm soát luồng rõ ràng. Cú pháp `case ... ->` và `switch` expression được chính thức hóa ở Java 14 giúp tránh nhiều lỗi rơi nhánh. Bài học tập trung vào hành vi còn đúng theo Java Language Specification hiện hành, không yêu cầu JDK 14 cũ hay cú pháp preview.
+> **Context:** Java 14 topic — **Branches and `yield`**. The `case ...:` syntax remains valid and meaningful in modern Java. It permits **fall-through** (continuing execution into the next branch's statement group), so authors must manage control flow explicitly. The `case ... ->` syntax and `switch` expressions standardized in Java 14 eliminate many fall-through bugs. This lesson focuses on behavior that remains valid under the current Java Language Specification, requiring neither an outdated JDK 14 nor preview syntax.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Dự đoán chính xác thứ tự các lệnh chạy trong một `switch` có nhãn `case ...:`.
-2. Phân biệt **rơi nhánh ngoài ý muốn**, **rơi nhánh có chủ đích** và **nhiều nhãn chia sẻ cùng một thân lệnh**.
-3. Dùng `break`, `return`, `throw` đúng ngữ cảnh để ngăn chạy tiếp ở `switch` statement.
-4. Dùng `yield` đúng vai trò trong `switch` expression viết theo `case ...:`.
-5. Chọn `case ... ->` khi viết logic mới để loại bỏ nguy cơ rơi nhánh.
-6. Biên dịch, chạy và kiểm tra được chương trình trên JDK hiện hành có hỗ trợ `--release 14`.
+1. Predict the exact order in which statements execute in a `switch` using `case ...:` labels.
+2. Distinguish **accidental fall-through**, **intentional fall-through**, and **multiple labels sharing one body**.
+3. Use `break`, `return`, and `throw` appropriately to stop fall-through in a `switch` statement.
+4. Use `yield` in its proper role inside a `switch` expression written with `case ...:`.
+5. Choose `case ... ->` when writing new logic to eliminate fall-through risks.
+6. Compile, run, and verify programs on a current JDK supporting `--release 14`.
 
-## 2. Fall-through là gì?
+## 2. What Is Fall-Through?
 
-Trong `switch` dùng **dấu hai chấm** (`case 1:`), trình biên dịch chọn **điểm bắt đầu thực thi** theo giá trị của biểu thức sau `switch`. Sau đó, các câu lệnh chạy theo thứ tự từ trên xuống dưới. Khi đi qua nhãn `case` kế tiếp, Java **không kiểm tra lại** giá trị chọn nhánh: nếu luồng chưa bị ngắt, chương trình tiếp tục chạy phần lệnh bên dưới nhãn mới.
+In a `switch` using **colons** (`case 1:`), the compiler picks the **starting point of execution** based on the value of the expression after `switch`. Statements then execute sequentially from top to bottom. When execution crosses the next `case` label, Java **does not re-evaluate** the selector condition: if flow has not been interrupted, execution continues into the statements under the new label.
 
-Ví dụ ngắn, minh họa hai lệnh trong cùng một `switch` statement:
+Short example showing two statement groups in a single `switch` statement:
 
 ~~~java
 switch (code) {
@@ -27,247 +27,247 @@ switch (code) {
         System.out.println("B");
         break;
     default:
-        System.out.println("Khác");
+        System.out.println("Other");
 }
 ~~~
 
-Nếu `code == 1`, kết quả là **A rồi B**. Nếu `code == 2`, chỉ in **B**. Nếu `code == 9`, chỉ in **Khác**. Lý do: nhánh `case 1:` **không có `break`** nên chạy tiếp vào khối lệnh dưới `case 2:`; `break` tại đó thoát khỏi `switch`.
+If `code == 1`, the output is **A then B**. If `code == 2`, only **B** is printed. If `code == 9`, only **Other** is printed. Reason: `case 1:` **has no `break`**, so it continues into the statements under `case 2:`; `break` there exits the `switch`.
 
-Sơ đồ luồng khi `code == 1`:
+Flow diagram when `code == 1`:
 
 ~~~text
 switch(code = 1)
       |
       v
-  case 1:   -> in A
+  case 1:   -> print A
       |
-      | không có lệnh kết thúc
+      | no terminating statement
       v
-  case 2:   -> in B -> break -> ra khỏi switch
+  case 2:   -> print B -> break -> exit switch
       |
-      X (không chạy default)
+      X (default does not run)
 ~~~
 
-**Điểm mấu chốt:** dấu `:` là **nhãn** xác định nơi bắt đầu; nó không tự tạo biên kết thúc độc lập cho mỗi nhánh. Chỉ có hết `switch` hoặc một lệnh chuyển luồng phù hợp mới ngăn đi tiếp. Dùng ngoặc `{ ... }` trong một nhánh để giới hạn phạm vi biến **cũng không tự ngăn** fall-through.
+**Key takeaway:** `:` is a **label** marking an entry point; it does not create an independent boundary ending each branch. Only the end of the `switch` or an appropriate control-transfer statement prevents continuing. Using `{ ... }` braces in a branch to restrict variable scope **also does not automatically prevent** fall-through.
 
-## 3. Ví dụ chạy được: quên `break` tạo kết quả sai
+## 3. Runnable Example: Forgetting `break` Produces Wrong Results
 
-Tạo tệp **`FallThroughBugDemo.java`**:
+Create the file **`FallThroughBugDemo.java`**:
 
 ~~~java
 public class FallThroughBugDemo {
     static void withoutBreak(int priority) {
         switch (priority) {
             case 1:
-                System.out.println("Ưu tiên cao");
+                System.out.println("High priority");
             case 2:
-                System.out.println("Ưu tiên vừa");
+                System.out.println("Medium priority");
             case 3:
-                System.out.println("Ưu tiên thấp");
+                System.out.println("Low priority");
                 break;
             default:
-                System.out.println("Không xác định");
+                System.out.println("Unknown");
         }
     }
 
     static void withBreak(int priority) {
         switch (priority) {
             case 1:
-                System.out.println("Ưu tiên cao");
+                System.out.println("High priority");
                 break;
             case 2:
-                System.out.println("Ưu tiên vừa");
+                System.out.println("Medium priority");
                 break;
             case 3:
-                System.out.println("Ưu tiên thấp");
+                System.out.println("Low priority");
                 break;
             default:
-                System.out.println("Không xác định");
+                System.out.println("Unknown");
         }
     }
 
     public static void main(String[] args) {
-        System.out.println("--- Chưa có break ---");
+        System.out.println("--- Without break ---");
         withoutBreak(1);
 
-        System.out.println("--- Đã có break ---");
+        System.out.println("--- With break ---");
         withBreak(1);
 
-        System.out.println("--- Giá trị không khớp ---");
+        System.out.println("--- Unmatched value ---");
         withBreak(9);
     }
 }
 ~~~
 
-Biên dịch bằng JDK hiện hành có hỗ trợ target 14 (chẳng hạn JDK 21/25):
+Compile with a current JDK supporting target 14 (such as JDK 21/25):
 
 ~~~bash
 javac --release 14 FallThroughBugDemo.java
 java FallThroughBugDemo
 ~~~
 
-Kết quả **chính xác**:
+**Exact output:**
 
 ~~~text
---- Chưa có break ---
-Ưu tiên cao
-Ưu tiên vừa
-Ưu tiên thấp
---- Đã có break ---
-Ưu tiên cao
---- Giá trị không khớp ---
-Không xác định
+--- Without break ---
+High priority
+Medium priority
+Low priority
+--- With break ---
+High priority
+--- Unmatched value ---
+Unknown
 ~~~
 
-Phân tích:
+Analysis:
 
-- `withoutBreak(1)` vào `case 1:`, in ba dòng vì hai nhóm đầu **không kết thúc**; `break` ở `case 3:` mới dừng luồng.
-- `withBreak(1)` vào `case 1:` và dừng ngay ở `break` của nhóm đó.
-- `withBreak(9)` không khớp `case 1/2/3` nên nhảy thẳng tới `default:`. Không có chuyện chương trình đã chạy các nhóm 1, 2, 3 rồi mới tới `default` trong trường hợp này.
+- `withoutBreak(1)` enters `case 1:` and prints three lines because the first two groups **do not terminate**; `break` in `case 3:` finally stops the flow.
+- `withBreak(1)` enters `case 1:` and stops immediately at that group's `break`.
+- `withBreak(9)` does not match `case 1/2/3`, so it jumps straight to `default:`. It does not execute groups 1, 2, or 3 before reaching `default` in this case.
 
-**Hệ quả thực tế:** lỗi quên `break` có thể làm chương trình ghi nhiều log, gửi nhiều thông báo, thay đổi nhiều trạng thái hoặc gọi nhiều tác vụ ngoài dự tính. Compiler thường **không** báo lỗi chỉ vì một `switch` statement dùng dấu `:` bị fall-through: bản thân hành vi này là hợp lệ.
+**Practical impact:** forgetting `break` can cause a program to write extra logs, send multiple notifications, mutate multiple states, or trigger unintended operations. The compiler normally does **not** report an error simply because a colon-labeled `switch` statement falls through: that behavior itself is valid.
 
-## 4. Những lệnh nào chặn rơi nhánh?
+## 4. Which Statements Stop Fall-Through?
 
-Trong một **`switch` statement** thông thường:
+In a standard **`switch` statement**:
 
-| Lệnh | Luồng điều khiển | Trường hợp nên dùng |
+| Statement | Control flow | When to use |
 | --- | --- | --- |
-| `break;` | Kết thúc `switch` statement gần nhất mà `break` không nhãn áp dụng, chạy tiếp sau `switch` | Ngăn các nhóm `case ...:` chạy tiếp khi đã xử lý xong. |
-| `return;` hoặc `return value;` | Thoát khỏi **phương thức** hiện tại, tuân theo kiểu trả về của phương thức | Nhánh đã có kết quả cuối cùng và muốn kết thúc phương thức. |
-| `throw exception;` | Ném ngoại lệ; không tiếp tục các nhãn bên dưới theo luồng bình thường | Dữ liệu không hợp lệ hoặc trường hợp không thể xử lý. |
-| `continue;` | Chuyển sang vòng lặp bao quanh mà `continue` áp dụng; **`switch` tự nó không phải vòng lặp** | Chỉ dùng khi `switch` nằm trong một vòng lặp phù hợp; đọc kỹ ý định luồng. |
-| Hết thân `switch` | Thoát `switch` theo luồng bình thường | Đặc biệt hữu ích với nhóm cuối cùng khi không có nhánh phía sau. |
+| `break;` | Exits the innermost `switch` statement to which an unlabeled `break` applies, continuing after `switch` | Prevent `case ...:` groups from falling through once handling is done. |
+| `return;` or `return value;` | Exits the current **method**, matching the method's return type | Branch already has the final result and should exit the method. |
+| `throw exception;` | Throws an exception; does not continue to labels below in normal flow | Invalid data or an unhandleable case. |
+| `continue;` | Jumps to the enclosing loop to which `continue` applies; **`switch` itself is not a loop** | Use only when `switch` is inside an appropriate loop; examine flow intent carefully. |
+| End of `switch` body | Exits `switch` normally | Especially useful for the last group when no branches follow. |
 
-Lưu ý:
+Notes:
 
-- `break;` **không trả giá trị**; `break;` trong `switch` statement không tương đương với `yield value;` trong `switch` expression.
-- `break;` không nhãn thoát cấu trúc gần nhất có thể nhận nó (ví dụ `switch`/vòng lặp). Nếu có nhiều vòng lặp hoặc `switch` lồng nhau, hãy xác định đúng cấu trúc mục tiêu.
-- `return` khác `break`: `return` không chạy tiếp các câu lệnh còn lại trong phương thức. Dùng nhầm có thể bỏ qua các bước cần thiết sau `switch`.
-- Một `throw` chỉ kết thúc luồng bình thường của nhánh; ngoại lệ có thể được bắt ở nơi khác. Đây không phải lệnh “chuyển đến `default`”.
+- `break;` **returns no value**; `break;` in a `switch` statement is not equivalent to `yield value;` in a `switch` expression.
+- An unlabeled `break;` exits the innermost construct that can receive it (e.g., `switch` or loop). With multiple nested loops or `switch` blocks, verify the exact target construct.
+- `return` differs from `break`: `return` does not run remaining statements in the method. Misusing it can skip necessary steps after the `switch`.
+- A `throw` only ends the branch's normal flow; the exception may be caught elsewhere. It is not a statement that "jumps to `default`".
 
-### `break` có điều kiện vẫn có thể để lọt nhánh
+### Conditional `break` Can Still Leak Across Branches
 
-Đoạn sau là **mảnh mã minh họa bên trong một `switch` statement**, không phải chương trình độc lập:
+The snippet below is an **illustrative code fragment inside a `switch` statement**, not a standalone program:
 
 ~~~java
 case 1:
     if (approved) {
-        System.out.println("Đã duyệt");
+        System.out.println("Approved");
         break;
     }
-    System.out.println("Chưa duyệt");
-    // Không có break ở đường đi này.
+    System.out.println("Not approved");
+    // No break on this path.
 case 2:
-    System.out.println("Xử lý tiếp");
+    System.out.println("Continue processing");
     break;
 ~~~
 
-Khi `approved` là `true`, lệnh `break` ngăn fall-through. Khi là `false`, chương trình in `Chưa duyệt` rồi chạy tiếp sang `case 2`. Muốn hai đường đi đều kết thúc tại `case 1` thì thêm `break;` **sau** khối `if`, hoặc chọn cách viết `->`.
+When `approved` is `true`, `break` stops fall-through. When `false`, the program prints `Not approved` and falls through into `case 2`. To ensure both paths stop at `case 1`, add `break;` **after** the `if` block, or switch to the `->` syntax.
 
-## 5. Hai nhãn chung một thân lệnh khác gì fall-through có lệnh đã chạy?
+## 5. How Do Two Labels Sharing One Body Differ From Fall-Through With Executed Statements?
 
-Trong `switch` viết bằng dấu hai chấm, các nhãn liền nhau **không chứa câu lệnh ở giữa** có thể cùng dẫn vào một thân lệnh:
+In a `switch` written with colons, consecutive labels **with no statements between them** can enter a single shared body:
 
 ~~~java
 switch (rating) {
     case 1:
     case 2:
-        System.out.println("Cần cải thiện");
+        System.out.println("Needs improvement");
         break;
     case 3:
     case 4:
-        System.out.println("Đạt");
+        System.out.println("Satisfactory");
         break;
     default:
-        System.out.println("Không hợp lệ");
+        System.out.println("Invalid");
 }
 ~~~
 
-Ở đây `rating == 1` và `rating == 2` cùng bắt đầu tại dòng in `Cần cải thiện`. Không có bước “xử lý riêng cho 1 rồi vô tình chạy của 2”, vì **không có lệnh nào** giữa hai nhãn. Mẫu nhiều nhãn cùng thân lệnh vẫn hợp lệ.
+Here both `rating == 1` and `rating == 2` start at the line printing `Needs improvement`. There is no "handle 1 and accidentally run 2's code" step because **there are no statements** between the two labels. The multi-label single-body pattern remains valid.
 
-So sánh:
+Comparison:
 
-| Dạng | Ý nghĩa |
+| Form | Meaning |
 | --- | --- |
-| `case 1: case 2: doWork(); break;` | Hai giá trị cùng chọn **một thân lệnh**. |
-| `case 1: doA(); case 2: doB(); break;` | Khi chọn 1, thực thi `doA()` rồi **rơi tiếp** để gọi `doB()`, trừ khi có lệnh ngắt. |
-| `case 1, 2 -> doWork();` | Cách viết mũi tên hiện đại cho nhiều giá trị chung một hành động, **không fall-through**. |
+| `case 1: case 2: doWork(); break;` | Two values select **one shared body**. |
+| `case 1: doA(); case 2: doB(); break;` | When 1 is selected, runs `doA()` and then **falls through** to call `doB()`, unless terminated. |
+| `case 1, 2 -> doWork();` | Modern arrow syntax for multiple values sharing one action, **without fall-through**. |
 
-Ba dòng trong bảng là **mảnh cú pháp** mô tả sự khác nhau; `doWork()/doA()/doB()` là tên phương thức giả định, không phải chương trình độc lập.
+The three rows in the table are **syntax fragments** illustrating the difference; `doWork()/doA()/doB()` are hypothetical method names, not a standalone program.
 
-Với mã mới, thường nên chọn `case 1, 2 ->`: biểu đạt rõ rằng hai giá trị chia sẻ cùng một kết quả mà không cần dựa vào `break`.
+For new code, `case 1, 2 ->` is usually preferred: it clearly states that two values share the same outcome without relying on `break`.
 
-## 6. Fall-through có chủ đích: chỉ nên dùng khi thứ tự là một phần nghiệp vụ
+## 6. Intentional Fall-Through: Use Only When Ordering Is Part of Business Logic
 
-Có tình huống mỗi mức nghiêm trọng cao phải làm **toàn bộ** hành động của mức thấp hơn. Khi đó, rơi nhánh có thể là chủ ý và vẫn được Java hiện đại hỗ trợ.
+There are scenarios where each higher severity level must perform **all** actions of lower levels. In such cases, fall-through can be intentional and remains supported in modern Java.
 
-Tạo tệp **`IntentionalFallThroughDemo.java`**:
+Create the file **`IntentionalFallThroughDemo.java`**:
 
 ~~~java
 public class IntentionalFallThroughDemo {
     static void handle(int severity) {
         switch (severity) {
             case 3:
-                System.out.println("Gọi người trực");
-                // fall through: mức 3 vẫn phải tạo phiếu và ghi nhật ký
+                System.out.println("Page on-call engineer");
+                // fall through: level 3 must also create a ticket and log
             case 2:
-                System.out.println("Tạo phiếu sự cố");
-                // fall through: mức 2 vẫn phải ghi nhật ký
+                System.out.println("Create incident ticket");
+                // fall through: level 2 must also log
             case 1:
-                System.out.println("Ghi nhật ký");
+                System.out.println("Write log entry");
                 break;
             default:
-                System.out.println("Mức không hợp lệ");
+                System.out.println("Invalid level");
         }
     }
 
     public static void main(String[] args) {
-        System.out.println("Mức 3:");
+        System.out.println("Level 3:");
         handle(3);
-        System.out.println("Mức 2:");
+        System.out.println("Level 2:");
         handle(2);
-        System.out.println("Mức 1:");
+        System.out.println("Level 1:");
         handle(1);
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 14 IntentionalFallThroughDemo.java
 java IntentionalFallThroughDemo
 ~~~
 
-Kết quả **chính xác**:
+**Exact output:**
 
 ~~~text
-Mức 3:
-Gọi người trực
-Tạo phiếu sự cố
-Ghi nhật ký
-Mức 2:
-Tạo phiếu sự cố
-Ghi nhật ký
-Mức 1:
-Ghi nhật ký
+Level 3:
+Page on-call engineer
+Create incident ticket
+Write log entry
+Level 2:
+Create incident ticket
+Write log entry
+Level 1:
+Write log entry
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-1. Dùng comment `// fall through` để xác nhận ý định tại **cuối nhóm có thể chảy xuống nhóm kế tiếp**. Đây là quy ước đọc mã hữu ích; comment **không làm thay đổi hành vi** Java.
-2. Viết kiểm thử cho **mọi đầu vào** và ít nhất một giá trị bất hợp lệ, vì đảo thứ tự các nhãn hoặc chèn `break` sai chỗ có thể thay đổi nghiệp vụ.
-3. Nếu cùng hành động được tái sử dụng nhiều nơi, cân nhắc tách thành phương thức riêng và gọi một cách tường minh. Nếu có thể chuyển qua `case ... ->` mà không làm mất ý nghĩa nghiệp vụ thì nên chuyển.
-4. Đừng dùng fall-through chỉ để tiết kiệm vài dòng lệnh: chi phí hiểu/duy trì có thể cao hơn.
+1. Use a `// fall through` comment to confirm intent at **the end of a group that can flow into the next group**. This is a useful readability convention; comments **do not alter Java behavior**.
+2. Write tests for **every input** and at least one invalid value, since reordering labels or inserting `break` in the wrong place changes business behavior.
+3. If the same actions are reused across multiple places, consider extracting dedicated methods and calling them explicitly. If you can switch to `case ... ->` without losing business clarity, do so.
+4. Do not use fall-through merely to save a few lines of code: the comprehension and maintenance cost may be higher.
 
-**Quy ước code review:** khi thấy nhóm `case ...:` có lệnh thực thi nhưng không kết thúc trước nhãn kế tiếp, yêu cầu lý do rõ ràng và kiểm thử bao phủ. Google Java Style Guide cũng yêu cầu comment báo hiệu fall-through có thể xảy ra ở cuối statement group, trừ nhóm cuối.
+**Code review convention:** when encountering a `case ...:` group with executable statements that does not terminate before the next label, require a clear rationale and test coverage. The Google Java Style Guide also requires a comment flagging potential fall-through at the end of a statement group, except the last group.
 
-## 7. `switch` expression dùng dấu `:`: `yield` kết thúc với một giá trị
+## 7. `switch` Expressions Using `:`: `yield` Ends With a Value
 
-Java 14 chính thức hóa **`switch` expression** (JEP 361). Một `switch` expression **trả về giá trị**, khác `switch` statement chỉ chuyển luồng thực thi. Dạng expression có thể dùng `case ...:` cùng các statement group, nhưng lối thoát trả giá trị của nó là **`yield expression;`**.
+Java 14 standardized **`switch` expressions** (JEP 361). A `switch` expression **returns a value**, unlike a `switch` statement which only directs execution flow. The expression form can use `case ...:` with statement groups, but its value-returning exit is **`yield expression;`**.
 
-Tạo tệp **`ColonYieldDemo.java`**:
+Create the file **`ColonYieldDemo.java`**:
 
 ~~~java
 public class ColonYieldDemo {
@@ -275,13 +275,13 @@ public class ColonYieldDemo {
         return switch (zone) {
             case 1:
             case 2:
-                yield "Nội vùng";
+                yield "Domestic";
             case 3: {
-                String label = "Liên vùng";
+                String label = "Regional";
                 yield label;
             }
             default:
-                yield "Không xác định";
+                yield "Unknown";
         };
     }
 
@@ -294,70 +294,70 @@ public class ColonYieldDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 14 ColonYieldDemo.java
 java ColonYieldDemo
 ~~~
 
-Kết quả **chính xác**:
+**Exact output:**
 
 ~~~text
-Nội vùng
-Nội vùng
-Liên vùng
-Không xác định
+Domestic
+Domestic
+Regional
+Unknown
 ~~~
 
-Giải thích:
+Explanation:
 
-- `return switch (...) { ... };` biểu thị toàn bộ `switch` là **một biểu thức** có kết quả kiểu `String`.
-- Hai nhãn `case 1:` và `case 2:` có cùng thân lệnh và trả `"Nội vùng"` qua `yield`.
-- `yield label;` đưa giá trị `label` ra khỏi **`switch` expression**, rồi `return` ở bên ngoài trả kết quả của biểu thức cho phương thức.
-- `default` đảm bảo giá trị `int` còn lại cũng có đường cho ra kết quả. Với `switch` expression, các khả năng phù hợp phải **bao phủ toàn bộ đầu vào** và mọi đường thực thi hoàn tất phải tạo giá trị qua `yield`/nhánh expression thích hợp hoặc ném ngoại lệ.
-- Không cần `--enable-preview`: cả `switch` expression và `yield` là cú pháp **chính thức từ Java 14**.
+- `return switch (...) { ... };` treats the entire `switch` as **an expression** yielding a `String` result.
+- Both `case 1:` and `case 2:` share the same body and return `"Domestic"` via `yield`.
+- `yield label;` delivers `label` out of the **`switch` expression**, and the outer `return` returns the expression's result from the method.
+- `default` ensures remaining `int` values also have a path producing a result. For a `switch` expression, matching possibilities must **cover all inputs**, and every completing execution path must produce a value via `yield`/an appropriate expression branch or throw an exception.
+- No `--enable-preview` needed: both `switch` expressions and `yield` have been **standard syntax since Java 14**.
 
-**Phân biệt hai câu lệnh quan trọng:**
+**Distinguishing two important statements:**
 
-| Ngữ cảnh | Ngắt luồng đúng | Ý nghĩa |
+| Context | Proper flow terminator | Meaning |
 | --- | --- | --- |
-| `switch` **statement** với `case ...:` | `break;` | Rời `switch` statement, không tạo ra một giá trị của `switch`. |
-| `switch` **expression** với `case ...:` | `yield value;` | Kết thúc `switch` expression và tạo giá trị `value`. |
-| `switch` expression với `case ... -> value` | Giá trị sau `->` | Chính quy tắc arrow tạo kết quả; không cần `yield` khi vế phải là biểu thức đơn. |
-| `switch` expression với `case ... -> { ... }` | `yield value;` trong khối | Dùng khi nhánh có nhiều câu lệnh cần làm trước khi trả giá trị. |
+| `switch` **statement** with `case ...:` | `break;` | Exits the `switch` statement without producing a value for the `switch`. |
+| `switch` **expression** with `case ...:` | `yield value;` | Ends the `switch` expression and produces `value`. |
+| `switch` expression with `case ... -> value` | Value after `->` | The arrow rule itself produces the result; no `yield` needed when the right-hand side is a single expression. |
+| `switch` expression with `case ... -> { ... }` | `yield value;` inside block | Used when the branch has multiple statements to run before returning a value. |
 
-Một `switch` expression viết bằng `:` cũng có thể **rơi qua nhãn kế tiếp** khi chưa `yield` hoặc `throw`. Compiler sẽ kiểm tra quy tắc hoàn tất của expression, nhưng một đường rơi vào nhóm khác **có thể hợp lệ** nếu cuối cùng vẫn tạo giá trị. Vì vậy, **đừng dựa vào compiler để phát hiện mọi fall-through ngoài ý muốn**. Với ý định có nhiều đầu vào chung giá trị, dùng các nhãn liên tiếp không có statement giữa chúng hoặc `case x, y -> value`.
+A `switch` expression written with `:` can also **fall through to the next label** if it has not yet reached `yield` or `throw`. The compiler enforces expression completion rules, yet a path falling into another group **may still be valid** if it eventually yields a value. Thus, **do not rely on the compiler to catch every accidental fall-through**. When intending multiple inputs to share a value, use consecutive labels with no statements between them or `case x, y -> value`.
 
-`break;` không thể dùng để kết thúc chính `switch` expression với kết quả. `yield` không phải lệnh để thay thế `break` trong một `switch` statement thuần túy. Trong các trường hợp trên, trộn lẫn chức năng của hai lệnh sẽ gây lỗi biên dịch hoặc làm sai ý nghĩa chương trình.
+`break;` cannot be used to finish a `switch` expression with a result. `yield` is not a statement to replace `break` in a pure `switch` statement. In those cases, mixing the roles of the two statements causes compile errors or breaks program intent.
 
-## 8. Cách viết ưu tiên cho mã mới: `case ... ->`
+## 8. Preferred Style for New Code: `case ... ->`
 
-Dạng mũi tên `case ... ->` được Java 14 chính thức hóa cùng `switch` expressions và cũng được phép dùng trong **`switch` statement**. **Không có fall-through** từ một nhánh mũi tên sang nhánh kế tiếp, kể cả khi nhánh dùng `{ ... }`.
+The arrow form `case ... ->` was standardized in Java 14 alongside `switch` expressions and is also allowed in **`switch` statements**. **There is no fall-through** from one arrow branch to the next, even when the branch uses `{ ... }`.
 
-### `switch` statement không rơi nhánh
+### Non-Falling-Through `switch` Statement
 
-Tạo tệp **`ArrowSwitchDemo.java`**:
+Create the file **`ArrowSwitchDemo.java`**:
 
 ~~~java
 public class ArrowSwitchDemo {
     static void printPriority(int priority) {
         switch (priority) {
-            case 1 -> System.out.println("Ưu tiên cao");
-            case 2 -> System.out.println("Ưu tiên vừa");
-            case 3 -> System.out.println("Ưu tiên thấp");
-            default -> System.out.println("Không xác định");
+            case 1 -> System.out.println("High priority");
+            case 2 -> System.out.println("Medium priority");
+            case 3 -> System.out.println("Low priority");
+            default -> System.out.println("Unknown");
         }
     }
 
     static String shippingZone(int zone) {
         return switch (zone) {
-            case 1, 2 -> "Nội vùng";
+            case 1, 2 -> "Domestic";
             case 3 -> {
-                String label = "Liên vùng";
+                String label = "Regional";
                 yield label;
             }
-            default -> "Không xác định";
+            default -> "Unknown";
         };
     }
 
@@ -370,91 +370,91 @@ public class ArrowSwitchDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 14 ArrowSwitchDemo.java
 java ArrowSwitchDemo
 ~~~
 
-Kết quả **chính xác**:
+**Exact output:**
 
 ~~~text
-Ưu tiên cao
-Ưu tiên vừa
-Nội vùng
-Liên vùng
+High priority
+Medium priority
+Domestic
+Regional
 ~~~
 
-Cách đọc:
+How to read it:
 
-- `case 1 -> ...` chỉ thực thi hành động ở nhánh 1 khi giá trị khớp, không cần `break`.
-- `case 1, 2 -> ...` cho nhiều giá trị chung hành động.
-- Khi vế phải là **khối lệnh** trong `switch` expression, cần `yield` (hoặc ném ngoại lệ) để cho ra kết quả.
-- Không trộn các nhánh `case ...:` và `case ... ->` trong **cùng một `switch` block**; hãy thống nhất một kiểu cú pháp.
+- `case 1 -> ...` executes only branch 1's action when matched, with no `break` required.
+- `case 1, 2 -> ...` shares an action across multiple values.
+- When the right-hand side is a **block** in a `switch` expression, `yield` (or throwing an exception) is needed to produce a result.
+- Do not mix `case ...:` and `case ... ->` branches inside **the same `switch` block**; stick consistently to one syntax style.
 
-Dấu `:` **vẫn hợp lệ** khi cần đọc, sửa và duy trì chương trình hiện hành; không phải cú pháp bị xóa khỏi Java. Tuy nhiên, nếu tạo nhánh độc lập ở mã mới, `->` thường thể hiện đúng ý định rõ ràng hơn vì không thể âm thầm chạy sang nhánh kế tiếp.
+The `:` syntax **remains valid** when reading, modifying, and maintaining existing code; it has not been removed from Java. However, when creating independent branches in new code, `->` usually expresses the intent more clearly because it cannot silently fall into the next branch.
 
-## 9. Khi nào `break` hoặc `yield` vẫn chưa đủ để mã dễ hiểu?
+## 9. When Are `break` or `yield` Still Not Enough for Readable Code?
 
-### 9.1. Khối ngoặc không chặn fall-through
+### 9.1. Braced Blocks Do Not Stop Fall-Through
 
 ~~~java
 switch (number) {
     case 1: {
-        System.out.println("Một");
+        System.out.println("One");
     }
     case 2:
-        System.out.println("Hai");
+        System.out.println("Two");
         break;
     default:
-        System.out.println("Khác");
+        System.out.println("Other");
 }
 ~~~
 
-Đây là **mảnh minh họa bên trong một phương thức có biến `number` kiểu `int`**, không phải chương trình độc lập. Với `number == 1`, vẫn in **Một** rồi **Hai**. Ngoặc nhọn chủ yếu tạo phạm vi cho khai báo biến, không tự chèn `break`. Trong một `switch` dùng `->`, ngược lại, nhánh rule kết thúc theo cấu trúc của rule nên không chạy tiếp nhánh kế tiếp.
+This is an **illustrative fragment inside a method with an `int` variable `number`**, not a standalone program. With `number == 1`, it still prints **One** then **Two**. Curly braces mainly create scope for variable declarations, not an implicit `break`. In a `switch` using `->`, by contrast, a switch rule finishes according to the rule's structure and does not fall into the next branch.
 
-### 9.2. `default` không tự bảo vệ khỏi rơi nhánh
+### 9.2. `default` Does Not Automatically Protect Against Fall-Through
 
-Nếu `default:` nằm sau `case 1:` có lệnh thực thi mà không có `break`, nhánh khớp 1 **vẫn có thể thực thi thân lệnh của `default`**. Đặt `default` ở cuối thường giúp đọc mã, nhưng điều quyết định vẫn là **đường thực thi có được chấm dứt trước đó hay không**.
+If `default:` follows a `case 1:` with executable statements and no `break`, matching 1 **can still execute the body of `default`**. Placing `default` at the end generally aids readability, but what decides execution is still **whether the execution path terminated beforehand**.
 
-### 9.3. Lồng `switch` trong vòng lặp
+### 9.3. Nesting `switch` Inside a Loop
 
 ~~~java
 for (int n = 0; n < 3; n++) {
     switch (n) {
         case 1:
-            System.out.println("Gặp 1");
+            System.out.println("Saw 1");
             break;
         default:
-            System.out.println("Khác 1");
+            System.out.println("Not 1");
     }
-    System.out.println("Hết lượt " + n);
+    System.out.println("End of iteration " + n);
 }
 ~~~
 
-Đây là **mảnh lệnh minh họa trong một phương thức**, không phải chương trình độc lập. `break` trong `case 1:` kết thúc `switch`, sau đó vẫn in dòng `Hết lượt 1` và vòng lặp tiếp tục các lượt sau. Nếu muốn thoát hẳn vòng lặp, cần cấu trúc điều khiển phù hợp hơn, chẳng hạn điều kiện vòng lặp, `return` nếu muốn kết thúc phương thức, hoặc nhãn vòng lặp khi thật sự cần.
+This is an **illustrative fragment inside a method**, not a standalone program. `break` in `case 1:` exits the `switch`, after which `End of iteration 1` is still printed and the loop continues subsequent iterations. To exit the loop entirely, use an appropriate control construct, such as a loop condition, `return` if exiting the method, or a labeled loop when genuinely needed.
 
-### 9.4. Đổi từ `:` sang `->` cần kiểm tra lại ý nghĩa
+### 9.4. Converting From `:` to `->` Requires Rechecking Semantics
 
-Không tự động thay từng dấu `:` bằng `->` khi mã cũ có **fall-through có chủ đích**. Ví dụ mức nghiêm trọng 3 thực hiện cả ba hành động ở mục 6: nếu chỉ chuyển sang `case 3 ->` với **một** lệnh gọi người trực, hai hành động còn lại sẽ biến mất. Trước khi đổi, xác định tất cả hành động mà mỗi đầu vào phải thực hiện; sau đó nhóm/chuyển logic tường minh và chạy lại kiểm thử.
+Do not mechanically replace every `:` with `->` when legacy code has **intentional fall-through**. For example, severity 3 performs all three actions in section 6: converting blindly to `case 3 ->` with **only** the on-call paging call drops the remaining two actions. Before converting, identify all actions each input must perform; then group or transfer the logic explicitly and re-run tests.
 
-## 10. Bảng quyết định khi kiểm tra một nhánh
+## 10. Decision Table When Inspecting a Branch
 
-| Câu hỏi kiểm tra | Hành động đúng |
+| Inspection question | Correct action |
 | --- | --- |
-| Đây là `switch` statement hay expression? | Statement thường dùng `break` để rời nhánh `:`; expression dùng `yield` để tạo giá trị. |
-| Có một nhãn `case` khác nằm ngay dưới nhóm hiện tại không? | Nếu có, kiểm tra mọi đường đi của nhóm hiện tại đã kết thúc chưa. |
-| Hai nhãn liên tiếp có câu lệnh ở giữa không? | Không: chúng chia sẻ thân lệnh; có: nhóm trên có thể fall-through. |
-| Một nhánh phải làm nhiều việc của các mức bên dưới? | Ghi rõ ý định, comment `fall through` và kiểm thử; cân nhắc cách gọi tường minh. |
-| Các nhánh độc lập với nhau? | Ưu tiên `case ... ->` hoặc đặt `break` nhất quán. |
-| Có `if`/vòng lặp/`try` bên trong nhánh? | Phân tích mọi đường thực thi: một `break` chỉ nằm trong một nhánh của `if` không ngăn các đường khác. |
-| Có `default` ở cuối? | Xác minh nhóm ngay trước `default` không rơi vào đó ngoài ý muốn. |
-| Có chuyển sang cú pháp hiện đại? | So sánh đầu ra/tác dụng phụ của từng giá trị trước và sau khi sửa. |
+| Is this a `switch` statement or expression? | Statements typically use `break` to exit `:` branches; expressions use `yield` to produce a value. |
+| Is there another `case` label immediately below the current group? | If so, check whether every path in the current group terminates. |
+| Are there statements between two consecutive labels? | No: they share a body; Yes: the upper group can fall through. |
+| Must one branch perform work for levels below it? | Document the intent, add a `fall through` comment, and test; consider explicit method calls. |
+| Are branches independent of one another? | Prefer `case ... ->` or place `break` consistently. |
+| Are there `if`/loop/`try` blocks inside a branch? | Trace every execution path: a `break` inside only one `if` branch does not stop other paths. |
+| Is `default` at the end? | Verify the group immediately before `default` cannot fall into it unintentionally. |
+| Converting to modern syntax? | Compare outputs and side effects for every value before and after refactoring. |
 
-## 11. Bài tập tự kiểm tra (có đáp án giải thích)
+## 11. Self-Check Exercises (With Explained Answers)
 
-### Bài 1 — Dự đoán thứ tự in
+### Exercise 1 — Predict Print Order
 
 ~~~java
 int x = 2;
@@ -471,23 +471,23 @@ switch (x) {
 }
 ~~~
 
-Đây là **mảnh lệnh trong phương thức**. Kết quả chính xác: **`BC`** (không có xuống dòng do `print`). Java nhảy thẳng đến nhãn `case 2:`, rồi tiếp tục `case 3:` do thiếu `break` trước nhãn 3.
+This is a **statement fragment inside a method**. Exact output: **`BC`** (no newline because `print` is used). Java jumps directly to `case 2:`, then continues into `case 3:` due to the missing `break` before label 3.
 
-### Bài 2 — Đổi kết quả thành chỉ `B`
+### Exercise 2 — Change Output to Only `B`
 
-Thêm `break;` ngay sau `System.out.print("B");` trong `case 2:`, hoặc chuyển toàn bộ sang `case ... ->`. Việc thêm `break` tại `case 1:` **không** sửa được đầu vào `x == 2`.
+Add `break;` immediately after `System.out.print("B");` in `case 2:`, or convert the entire switch to `case ... ->`. Adding `break` in `case 1:` does **not** fix input `x == 2`.
 
-### Bài 3 — Khi nào dùng `yield`?
+### Exercise 3 — When to Use `yield`?
 
-Cho `String state = switch (status) { ... };` với nhánh `case 1:` cần hai câu lệnh: in log và tạo chuỗi kết quả. Sau khi in log, viết `yield "OK";` để cho biểu thức `switch` giá trị `"OK"`. `break;` không thể thay cho `yield "OK";` ở đây.
+Given `String state = switch (status) { ... };` where `case 1:` needs two statements: logging and producing a result string. After logging, write `yield "OK";` to give the `switch` expression the value `"OK"`. `break;` cannot replace `yield "OK";` here.
 
-### Bài 4 — Chuyển fall-through cố ý
+### Exercise 4 — Converting Intentional Fall-Through
 
-Từ `IntentionalFallThroughDemo` mục 6, đổi sang `case ... ->`. Với `severity == 3`, bạn vẫn phải thực hiện đủ: **Gọi người trực → Tạo phiếu sự cố → Ghi nhật ký**. Với `severity == 2`, phải thực hiện hai hành động cuối; với `severity == 1`, chỉ ghi nhật ký. Nếu output khác, bản chuyển đổi chưa bảo toàn hành vi.
+Starting from `IntentionalFallThroughDemo` in section 6, convert it to `case ... ->`. With `severity == 3`, you must still run all three: **Page on-call engineer -> Create incident ticket -> Write log entry**. With `severity == 2`, run the last two actions; with `severity == 1`, only write the log entry. If the output differs, the conversion did not preserve behavior.
 
-### Bài 5 — Kiểm tra có biên dịch thật không
+### Exercise 5 — Verify Real Compilation
 
-Biên dịch từng chương trình **độc lập**:
+Compile each program **independently**:
 
 ~~~bash
 javac --release 14 FallThroughBugDemo.java
@@ -503,16 +503,16 @@ javac --release 14 ArrowSwitchDemo.java
 java ArrowSwitchDemo
 ~~~
 
-Dùng **JDK được hỗ trợ hiện nay** có `javac --help` liệt kê mức `--release 14` (ví dụ JDK 21/25). Không cần cài JDK 14 đã hết cập nhật, không cần bật tính năng preview. Các đoạn được ghi rõ là “mảnh minh họa” phải đặt trong phương thức và cung cấp biến/phương thức cần thiết trước khi biên dịch.
+Use a **currently supported JDK** whose `javac --help` lists `--release 14` (such as JDK 21/25). There is no need to install an end-of-life JDK 14 or enable preview features. Snippets marked as "illustrative fragments" must be placed inside a method with required variables/methods defined before compiling.
 
-**Hoàn thành bài học** khi bạn có thể chỉ ra trên từng đường đi: giá trị chọn nhánh, điểm bắt đầu, câu lệnh thực thi, điểm kết thúc (`break`/`yield`/`return`/`throw`), và đầu ra/tác dụng phụ tương ứng.
+**Lesson completion check:** you can trace for every path the selector value, starting point, executed statements, termination point (`break`/`yield`/`return`/`throw`), and resulting output or side effects.
 
-## 12. Nguồn kỹ thuật chính thức và hướng dẫn đọc thêm
+## 12. Official Technical Sources and Further Reading
 
-- [Oracle — Switch Expressions and Statements (Java SE 26)](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): ví dụ chính thức cho dấu hai chấm, mũi tên và `yield`; khuyến nghị mũi tên để tránh fall-through không chủ ý.
-- [Java Language Specification 26 — `switch` Statement, `14.11](https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.11): ngữ nghĩa điều khiển luồng, switch statement groups và fall-through.
-- [Java Language Specification 26 — `switch` Expression, `15.28](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.28): quy tắc cho một biểu thức `switch` tạo ra giá trị.
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): mốc chính thức Java 14 và ý tưởng tránh fall-through.
-- [Google Java Style Guide — `switch` statements and expressions](https://google.github.io/styleguide/javaguide.html#s4.8.4-switch): quy ước comment cho fall-through có chủ đích ở nhóm có `:`.
+- [Oracle — Switch Expressions and Statements (Java SE 26)](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): official examples for colons, arrows, and `yield`; recommends arrows to avoid unintended fall-through.
+- [Java Language Specification 26 — `switch` Statement, `14.11](https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.11): control-flow semantics, switch statement groups, and fall-through.
+- [Java Language Specification 26 — `switch` Expression, `15.28](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.28): rules for a value-producing `switch` expression.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): Java 14 standardization milestone and rationale for avoiding fall-through.
+- [Google Java Style Guide — `switch` statements and expressions](https://google.github.io/styleguide/javaguide.html#s4.8.4-switch): comment convention for intentional fall-through in `:`-labeled groups.
 
-**Nguyên tắc áp dụng lâu dài:** với dấu `:`, luôn xét **luồng thực thi qua từng nhãn**; dùng `break` khi cần dừng `switch` statement và `yield` khi cần kết quả từ `switch` expression. Trong mã mới có các nhánh độc lập, ưu tiên `->` để thể hiện rõ không fall-through.
+**Long-term guiding rule:** with `:`, always trace **execution flow across labels**; use `break` to stop a `switch` statement and `yield` to return a value from a `switch` expression. In new code with independent branches, prefer `->` to make non-fall-through explicit.

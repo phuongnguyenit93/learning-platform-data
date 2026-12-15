@@ -1,56 +1,56 @@
-# Kiểm chứng kết quả khi nguồn rỗng, vô hạn hoặc không có thứ tự
+# Verifying Results for Empty, Infinite, or Unordered Sources
 
-## Mục tiêu
+## Objective
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dự đoán kết quả của các terminal operation khi Stream không có phần tử.
-- Nhận biết operation nào có thể kết thúc sớm trên nguồn vô hạn và điều kiện để nó thực sự kết thúc.
-- Giải thích vì sao một pipeline trên nguồn vô hạn có thể chạy mãi dù operation có vẻ đơn giản.
-- Phân biệt encounter order với thứ tự thực tế khi xử lý song song hoặc gọi \`unordered()\`.
-- Viết kiểm thử dựa trên các bảo đảm của Stream API thay vì giả định một kết quả không được đặc tả.
+- Predict the results of terminal operations when a Stream has no elements.
+- Identify which operations can terminate early on an infinite source and the conditions under which they actually finish.
+- Explain why a pipeline on an infinite source may run forever even when the operation looks simple.
+- Distinguish encounter order from actual execution order when processing in parallel or calling `unordered()`.
+- Write tests based on Stream API guarantees rather than assuming an unspecified outcome.
 
-## 1. Ba dạng nguồn cần kiểm chứng
+## 1. Three Kinds of Sources to Verify
 
-Kết quả của Stream phụ thuộc vào dữ liệu nguồn, encounter order và cách pipeline được thực thi. Khi kiểm thử, hãy phân biệt ba trường hợp:
+The result of a Stream depends on its source data, encounter order, and how the pipeline is executed. When testing, distinguish three cases:
 
-1. **Nguồn rỗng:** không có phần tử nào được phát ra. Ví dụ \`Stream.empty()\` hoặc một collection rỗng.
-2. **Nguồn vô hạn:** có thể tiếp tục phát ra phần tử mà không có điểm kết thúc tự nhiên. Ví dụ \`Stream.iterate(...)\` hoặc \`Stream.generate(...)\`.
-3. **Nguồn không có thứ tự (unordered):** Stream không cam kết encounter order. Điều này có thể đến từ nguồn vốn không có thứ tự như một số collection, hoặc từ việc gọi \`unordered()\` trên pipeline.
+1. **Empty source:** no elements are emitted. For example, `Stream.empty()` or an empty collection.
+2. **Infinite source:** can keep emitting elements without a natural end point. For example, `Stream.iterate(...)` or `Stream.generate(...)`.
+3. **Unordered source:** the Stream does not guarantee an encounter order. This can come from an inherently unordered source such as certain collections, or from calling `unordered()` on the pipeline.
 
-Ba thuộc tính này độc lập. Một nguồn vô hạn có thể có encounter order, chẳng hạn \`Stream.iterate\`; một nguồn vô hạn khác có thể không có encounter order, chẳng hạn \`Stream.generate\`. Một Stream rỗng có thể xuất phát từ một pipeline ordered hoặc unordered.
+These three properties are independent. An infinite source can have an encounter order, such as `Stream.iterate`; another infinite source can lack an encounter order, such as `Stream.generate`. An empty Stream can originate from either an ordered or an unordered pipeline.
 
-## 2. Kết quả khi Stream rỗng
+## 2. Results When the Stream Is Empty
 
-Một Stream rỗng không gọi action của \`forEach\` và không có phần tử để tìm, so sánh hoặc gộp. Các terminal operation vẫn trả về kết quả hợp lệ theo hợp đồng API.
+An empty Stream does not invoke the `forEach` action and has no elements to find, compare, or combine. Terminal operations still return valid results according to the API contract.
 
-| Operation | Kết quả với Stream rỗng | Lý do |
+| Operation | Result on empty Stream | Reason |
 |---|---|---|
-| \`count()\` | \`0\` | Không có phần tử |
-| \`findFirst()\` | \`Optional.empty()\` | Không có phần tử đầu tiên |
-| \`findAny()\` | \`Optional.empty()\` | Không có phần tử nào để chọn |
-| \`min(...)\`, \`max(...)\` | \`Optional.empty()\` | Không có giá trị cực trị |
-| \`reduce(BinaryOperator)\` | \`Optional.empty()\` | Không có phần tử đầu vào để gộp |
-| \`reduce(identity, accumulator)\` | Trả về \`identity\` | Không có bước tích lũy nào |
-| \`anyMatch(predicate)\` | \`false\` | Không có phần tử thỏa điều kiện |
-| \`allMatch(predicate)\` | \`true\` | Không có phần tử vi phạm điều kiện |
-| \`noneMatch(predicate)\` | \`true\` | Không có phần tử thỏa điều kiện |
-| \`forEach(action)\` | Không gọi action | Không có phần tử |
-| \`collect(toList())\` | List rỗng | Collector nhận không có phần tử |
+| `count()` | `0` | No elements |
+| `findFirst()` | `Optional.empty()` | No first element |
+| `findAny()` | `Optional.empty()` | No element to choose |
+| `min(...)`, `max(...)` | `Optional.empty()` | No extreme value |
+| `reduce(BinaryOperator)` | `Optional.empty()` | No input elements to combine |
+| `reduce(identity, accumulator)` | Returns `identity` | No accumulation steps |
+| `anyMatch(predicate)` | `false` | No element satisfies the condition |
+| `allMatch(predicate)` | `true` | No element violates the condition |
+| `noneMatch(predicate)` | `true` | No element satisfies the condition |
+| `forEach(action)` | Does not invoke action | No elements |
+| `collect(toList())` | Empty List | Collector receives no elements |
 
-### 2.1. Vì sao allMatch và noneMatch trả về true?
+### 2.1. Why Do allMatch and noneMatch Return true?
 
-Đây là quy tắc logic thường gọi là *vacuous truth* (đúng một cách hiển nhiên khi không có phản ví dụ):
+This is a logical rule commonly called *vacuous truth* (trivially true when there is no counterexample):
 
-- \`allMatch(p)\` chỉ sai khi tìm thấy ít nhất một phần tử làm \`p\` sai. Stream rỗng không có phản ví dụ, nên kết quả là \`true\`.
-- \`noneMatch(p)\` chỉ sai khi tìm thấy một phần tử làm \`p\` đúng. Stream rỗng không có phần tử như vậy, nên kết quả là \`true\`.
-- \`anyMatch(p)\` cần ít nhất một phần tử làm \`p\` đúng. Stream rỗng không thể cung cấp phần tử đó, nên kết quả là \`false\`.
+- `allMatch(p)` is false only if at least one element is found that makes `p` false. An empty Stream has no counterexample, so the result is `true`.
+- `noneMatch(p)` is false only if an element is found that makes `p` true. An empty Stream has no such element, so the result is `true`.
+- `anyMatch(p)` requires at least one element making `p` true. An empty Stream cannot supply such an element, so the result is `false`.
 
-Không nên thay các kết quả này bằng cách suy luận rằng “không có dữ liệu thì tất cả đều false”. Hãy áp dụng đúng ý nghĩa logic của từng operation.
+Do not replace these results with the intuition that "with no data, everything is false". Apply the exact logical meaning of each operation.
 
-### 2.2. reduce có và không có identity
+### 2.2. reduce With and Without Identity
 
-Hai overload có ý nghĩa khác nhau:
+The two overloads have different semantics:
 
 ~~~java
 Optional<Integer> noIdentity =
@@ -60,15 +60,15 @@ int withIdentity =
         Stream.<Integer>empty().reduce(42, Integer::sum);
 ~~~
 
-Kết quả là \`Optional.empty()\` và \`42\`. Overload có identity luôn có giá trị khởi đầu để trả về; overload không có identity phải biểu diễn trường hợp không có phần tử bằng \`Optional\`.
+The results are `Optional.empty()` and `42`. The overload with an identity always has an initial value to return; the overload without an identity must represent the absence of elements using `Optional`.
 
-Identity phải thực sự là phần tử trung hòa của accumulator. Ví dụ, \`0\` là identity của phép cộng số nguyên, còn \`1\` là identity của phép nhân. Chọn sai identity sẽ làm sai kết quả cả với Stream không rỗng.
+The identity must genuinely be the neutral element of the accumulator. For example, `0` is the identity for integer addition, while `1` is the identity for multiplication. Choosing a wrong identity produces incorrect results even on non-empty Streams.
 
-## 3. Nguồn vô hạn và short-circuit
+## 3. Infinite Sources and Short-Circuiting
 
-Một Stream vô hạn không có điểm kết thúc tự nhiên. Pipeline chỉ có thể trả kết quả nếu có operation có thể dừng mà không cần đọc hết nguồn, hoặc có intermediate operation giới hạn lượng phần tử được yêu cầu.
+An infinite Stream has no natural end point. A pipeline can only return a result if there is an operation capable of stopping without reading the entire source, or an intermediate operation limiting the number of requested elements.
 
-Các nguồn phổ biến:
+Common sources:
 
 ~~~java
 Stream<Integer> increasing =
@@ -78,19 +78,19 @@ Stream<Integer> repeated =
         Stream.generate(() -> 7);
 ~~~
 
-\`iterate(seed, next)\` phát ra chuỗi có thứ tự encounter order: 1, 2, 3, ... Trong ví dụ trên, \`generate\` phát ra các giá trị 7 và được đặc tả là unordered.
+`iterate(seed, next)` emits a sequence with encounter order: 1, 2, 3, ... In the example above, `generate` emits values of 7 and is specified as unordered.
 
-### 3.1. Các operation có thể kết thúc sớm
+### 3.1. Operations That Can Terminate Early
 
-Một số terminal operation là short-circuiting:
+Several terminal operations are short-circuiting:
 
-- \`anyMatch\` có thể dừng ngay khi tìm thấy phần tử thỏa predicate.
-- \`allMatch\` có thể dừng ngay khi tìm thấy phần tử không thỏa predicate.
-- \`noneMatch\` có thể dừng ngay khi tìm thấy phần tử thỏa predicate.
-- \`findFirst\` và \`findAny\` có thể dừng khi tìm được một phần tử.
-- \`limit(n)\` giới hạn số phần tử đi qua phần còn lại của pipeline.
+- `anyMatch` can stop as soon as an element matching the predicate is found.
+- `allMatch` can stop as soon as an element failing the predicate is found.
+- `noneMatch` can stop as soon as an element matching the predicate is found.
+- `findFirst` and `findAny` can stop once a single element is found.
+- `limit(n)` limits the number of elements passing to the rest of the pipeline.
 
-Ví dụ, nguồn tăng dần vô hạn vẫn có thể tìm phần tử 100:
+For example, an infinitely increasing source can still locate element 100:
 
 ~~~java
 int value = Stream.iterate(1, n -> n + 1)
@@ -99,37 +99,37 @@ int value = Stream.iterate(1, n -> n + 1)
         .orElseThrow();
 ~~~
 
-Khi tìm được 100, \`findFirst\` có thể kết thúc mà không cần đọc phần còn lại của nguồn.
+Once 100 is found, `findFirst` can finish without reading the rest of the source.
 
-Tương tự, \`anyMatch(n -> n == 1000)\` trên nguồn này có thể trả về \`true\`; \`allMatch(n -> n < 1000)\` có thể trả về \`false\` khi gặp 1000.
+Similarly, `anyMatch(n -> n == 1000)` on this source can return `true`; `allMatch(n -> n < 1000)` can return `false` when 1000 is encountered.
 
-### 3.2. Short-circuit không đồng nghĩa luôn kết thúc
+### 3.2. Short-Circuiting Does Not Always Mean Termination
 
-Operation short-circuit chỉ có thể dừng khi điều kiện dừng thực sự xảy ra. Nếu không có phần tử nào kích hoạt điều kiện, pipeline có thể chạy mãi:
+A short-circuiting operation can only stop when the stopping condition actually occurs. If no element triggers that condition, the pipeline may run forever:
 
 ~~~java
-// Nguồn vô hạn không có số âm.
-// findFirst không bao giờ tìm được kết quả.
+// Infinite source has no negative numbers.
+// findFirst can never find a result.
 Stream.iterate(1, n -> n + 1)
         .filter(n -> n < 0)
         .findFirst();
 
-// Không có phần tử nào bằng -1.
-// anyMatch không bao giờ có thể trả false.
+// No element equals -1.
+// anyMatch can never return false.
 Stream.iterate(1, n -> n + 1)
         .anyMatch(n -> n == -1);
 
-// Mọi phần tử đều dương, nhưng allMatch phải chờ
-// một phản ví dụ hoặc kết thúc nguồn.
+// Every element is positive, but allMatch must wait
+// for a counterexample or the end of the source.
 Stream.iterate(1, n -> n + 1)
         .allMatch(n -> n > 0);
 ~~~
 
-Ba đoạn trên là ví dụ minh họa không nên chạy trực tiếp trong chương trình kiểm thử vì chúng không có bảo đảm hoàn tất. \`noneMatch(n -> n < 0)\` trên cùng nguồn cũng không thể xác nhận kết quả \`true\` bằng cách đọc hữu hạn phần tử.
+The three snippets above are illustrative examples that should not be run directly in a test suite because they have no termination guarantee. `noneMatch(n -> n < 0)` on the same source also cannot confirm a `true` result by reading finitely many elements.
 
-### 3.3. Giới hạn nguồn trước khi dùng terminal operation
+### 3.3. Bounding the Source Before Using a Terminal Operation
 
-Với nguồn vô hạn, hãy tạo một pipeline có giới hạn rõ ràng nếu mục tiêu là lấy một mẫu hữu hạn:
+With infinite sources, build a clearly bounded pipeline if the goal is to obtain a finite sample:
 
 ~~~java
 List<Integer> firstFive = Stream.iterate(1, n -> n + 1)
@@ -141,49 +141,49 @@ List<Integer> repeatedValues = Stream.generate(() -> 7)
         .collect(Collectors.toList());
 ~~~
 
-Hai kết quả lần lượt là \`[1, 2, 3, 4, 5]\` và \`[7, 7, 7]\`.
+The two results are `[1, 2, 3, 4, 5]` and `[7, 7, 7]`, respectively.
 
-Vị trí của \`limit\` làm thay đổi ý nghĩa:
+The placement of `limit` changes the meaning:
 
 ~~~java
-// Lấy 5 phần tử đầu rồi sắp xếp 5 phần tử đó.
+// Take the first 5 elements, then sort those 5 elements.
 Stream.iterate(1, n -> n + 1)
         .limit(5)
         .sorted();
 
-// Sắp xếp toàn bộ nguồn vô hạn trước khi lấy 5 phần tử:
-// không thể hoàn tất.
+// Sort the entire infinite source before taking 5 elements:
+// cannot complete.
 Stream.iterate(1, n -> n + 1)
         .sorted()
         .limit(5);
 ~~~
 
-\`sorted\` cần quan sát toàn bộ đầu vào để xác định thứ tự toàn cục. Vì vậy, \`sorted().limit(5)\` không thể tạo ra năm phần tử đầu tiên từ một nguồn vô hạn tổng quát. Đặt \`limit\` trước \`sorted\` tạo pipeline hữu hạn, nhưng kết quả chỉ là năm phần tử đầu được sắp xếp, không phải năm phần tử nhỏ nhất của toàn nguồn.
+`sorted` must observe the entire input to establish a global ordering. Therefore, `sorted().limit(5)` cannot produce the first five elements from a general infinite source. Placing `limit` before `sorted` yields a finite pipeline, though the result is only the first five elements sorted, not the five smallest elements of the whole source.
 
-Các terminal operation cần tiêu thụ toàn bộ nguồn như \`count\`, \`forEach\`, \`toArray\`, \`collect\`, \`reduce\`, \`min\` và \`max\` thường không thể kết thúc trên nguồn vô hạn. Không dùng chúng với nguồn vô hạn nếu không có giới hạn hữu hạn ở phía trước.
+Terminal operations that need to consume the entire source—such as `count`, `forEach`, `toArray`, `collect`, `reduce`, `min`, and `max`—generally cannot finish on an infinite source. Do not use them with an infinite source without a finite bound upstream.
 
-## 4. Encounter order và Stream không có thứ tự
+## 4. Encounter Order and Unordered Streams
 
-**Encounter order** là thứ tự mà Stream xác định các phần tử xuất hiện từ nguồn. Một số nguồn có thứ tự rõ ràng, chẳng hạn List; một số nguồn như HashSet không cam kết thứ tự duyệt ổn định.
+**Encounter order** is the order in which a Stream defines elements as appearing from the source. Some sources have a clear order, such as List; some sources like HashSet do not guarantee a stable traversal order.
 
-Gọi \`unordered()\` yêu cầu pipeline bỏ ràng buộc encounter order nếu có. Method này:
+Calling `unordered()` asks the pipeline to drop the encounter-order constraint if present. This method:
 
-- Không xáo trộn phần tử theo một thuật toán ngẫu nhiên.
-- Không sắp xếp phần tử.
-- Không thay đổi giá trị của phần tử.
-- Cho phép implementation chọn cách xử lý không cần giữ thứ tự, đặc biệt hữu ích trong một số pipeline song song.
+- Does not shuffle elements with a random algorithm.
+- Does not sort elements.
+- Does not change element values.
+- Allows the implementation to choose processing strategies that do not need to preserve order, which is especially helpful in some parallel pipelines.
 
-Sau khi bỏ encounter order, code không được dựa vào vị trí cụ thể của phần tử trong kết quả.
+After dropping encounter order, code must not rely on specific element positions in the result.
 
-### 4.1. findFirst và findAny
+### 4.1. findFirst and findAny
 
-- \`findFirst()\` trả phần tử đầu tiên theo encounter order nếu Stream có thứ tự.
-- Nếu Stream không có encounter order, \`findFirst()\` có thể trả về bất kỳ phần tử nào.
-- \`findAny()\` được thiết kế để trả về một phần tử bất kỳ; ngay cả trên Stream có thứ tự, không nên giả định nó luôn trả phần tử đầu.
+- `findFirst()` returns the first element in encounter order if the Stream is ordered.
+- If the Stream has no encounter order, `findFirst()` may return any element.
+- `findAny()` is designed to return an arbitrary element; even on an ordered Stream, do not assume it always returns the first element.
 
-Trong xử lý song song, \`findFirst\` có thể cần phối hợp nhiều nhánh để bảo đảm phần tử đầu tiên theo encounter order. Nếu yêu cầu nghiệp vụ chỉ cần một phần tử phù hợp bất kỳ, \`findAny\` có thể cho implementation nhiều tự do hơn.
+In parallel processing, `findFirst` may need to coordinate multiple branches to guarantee the first element in encounter order. If business logic only requires any matching element, `findAny` gives the implementation more freedom.
 
-### 4.2. forEach và forEachOrdered
+### 4.2. forEach and forEachOrdered
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4, 5);
@@ -191,53 +191,53 @@ List<Integer> values = List.of(1, 2, 3, 4, 5);
 values.parallelStream().forEach(System.out::println);
 ~~~
 
-\`forEach\` không bảo đảm thứ tự gọi action trên Stream song song. Nếu cần thực hiện action theo encounter order, dùng:
+`forEach` does not guarantee the order in which the action is invoked on a parallel Stream. If the action must run in encounter order, use:
 
 ~~~java
 values.parallelStream().forEachOrdered(System.out::println);
 ~~~
 
-\`forEachOrdered\` bảo đảm thứ tự encounter khi nguồn có thứ tự. Nếu trước đó đã gọi \`unordered()\`, không còn encounter order để khôi phục.
+`forEachOrdered` guarantees encounter order when the source is ordered. If `unordered()` was called earlier, there is no longer an encounter order to restore.
 
-### 4.3. limit, skip và distinct trên unordered stream
+### 4.3. limit, skip, and distinct on Unordered Streams
 
-Với Stream có thứ tự, \`limit(3)\` chọn ba phần tử đầu theo encounter order. Với Stream unordered, \`limit(3)\` chỉ cần chọn một tập hợp ba phần tử phù hợp; không có cam kết đó là ba phần tử cụ thể nào.
+On an ordered Stream, `limit(3)` selects the first three elements in encounter order. On an unordered Stream, `limit(3)` only needs to select some subset of three eligible elements; there is no guarantee which specific three elements are chosen.
 
-Tương tự, \`skip(n)\` trên unordered stream không có ý nghĩa “bỏ đúng n phần tử đầu” theo một thứ tự ổn định. \`distinct()\` vẫn loại phần tử trùng theo \`equals\`, nhưng thứ tự các phần tử còn lại không được đảm bảo nếu pipeline unordered.
+Similarly, `skip(n)` on an unordered stream does not mean "skip the exact first n elements" in any stable order. `distinct()` still eliminates duplicates by `equals`, but the order of remaining elements is not guaranteed if the pipeline is unordered.
 
-Trong một pipeline song song, nếu thứ tự không quan trọng, bỏ ràng buộc bằng \`unordered()\` trước \`limit\`, \`skip\` hoặc \`distinct\` có thể giúp implementation giảm công việc phối hợp. Chỉ làm vậy khi kết quả bất kỳ đáp ứng đúng yêu cầu nghiệp vụ.
+In a parallel pipeline, if order does not matter, dropping the constraint with `unordered()` before `limit`, `skip`, or `distinct` can help the implementation reduce coordination work. Do this only when any eligible result satisfies business requirements.
 
-## 5. Kiểm thử đúng theo bảo đảm API
+## 5. Testing According to API Guarantees
 
-Một test đáng tin cậy cần kiểm tra điều mà API cam kết, không kiểm tra chi tiết triển khai tình cờ quan sát được.
+A reliable test checks what the API guarantees, not incidental implementation details observed by chance.
 
-### Với nguồn rỗng
+### For Empty Sources
 
-- Kiểm tra \`count == 0\`.
-- Kiểm tra \`findFirst\` và \`findAny\` là empty.
-- Kiểm tra \`anyMatch == false\`, \`allMatch == true\`, \`noneMatch == true\`.
-- Kiểm tra reduce không identity trả empty và reduce có identity trả identity.
-- Kiểm tra action của \`forEach\` không được gọi.
+- Check `count == 0`.
+- Check `findFirst` and `findAny` are empty.
+- Check `anyMatch == false`, `allMatch == true`, `noneMatch == true`.
+- Check reduce without identity returns empty and reduce with identity returns identity.
+- Check that the `forEach` action is not invoked.
 
-### Với nguồn vô hạn
+### For Infinite Sources
 
-- Giới hạn nguồn trong test bằng \`limit\` khi cần kiểm tra một prefix.
-- Chọn predicate chắc chắn đạt điều kiện short-circuit ở một vị trí hữu hạn.
-- Không chạy terminal operation toàn phần trên nguồn vô hạn.
-- Không giả định một short-circuit operation sẽ kết thúc nếu điều kiện dừng không bao giờ xảy ra.
-- Đặt timeout cho test kiểm tra nguy cơ treo; tốt hơn là thiết kế test hữu hạn ngay từ đầu.
+- Bound the source in tests using `limit` when checking a prefix.
+- Pick predicates guaranteed to reach a short-circuit condition in a finite number of steps.
+- Do not run full-consumption terminal operations on an infinite source.
+- Do not assume a short-circuit operation will terminate if the stopping condition never happens.
+- Set timeouts on tests checking hang risks; better yet, design tests to be finite from the outset.
 
-### Với nguồn unordered hoặc parallel
+### For Unordered or Parallel Sources
 
-- Không so sánh một list kết quả với thứ tự cố định nếu API không bảo đảm thứ tự.
-- Kiểm tra kích thước, tập giá trị hoặc quan hệ bất biến thay vì vị trí cụ thể.
-- Với \`findAny\`, kiểm tra Optional có giá trị và giá trị thuộc miền hợp lệ.
-- Chỉ dùng \`forEachOrdered\` khi thứ tự encounter có ý nghĩa.
-- Không dựa vào thứ tự in log của \`forEach\` trong stream song song.
+- Do not compare a result list against a fixed order if the API does not guarantee order.
+- Assert size, value sets, or invariant relationships rather than specific positions.
+- For `findAny`, assert that the Optional has a value and that the value falls within the valid domain.
+- Only use `forEachOrdered` when encounter order is meaningful.
+- Do not rely on `forEach` log print order in a parallel stream.
 
-## 6. Ví dụ hoàn chỉnh có thể chạy
+## 6. Complete Runnable Example
 
-Tạo file **StreamEdgeCasesDemo.java**:
+Create file **StreamEdgeCasesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -255,7 +255,7 @@ public class StreamEdgeCasesDemo {
     }
 
     public static void main(String[] args) {
-        // 1. Nguồn rỗng.
+        // 1. Empty source.
         Stream<Integer> empty = Stream.empty();
 
         require(empty.count() == 0, "empty count");
@@ -278,7 +278,7 @@ public class StreamEdgeCasesDemo {
                 .collect(Collectors.toList());
         require(emptyList.isEmpty(), "empty collector");
 
-        // 2. Nguồn tăng dần vô hạn, nhưng predicate đạt điều kiện hữu hạn.
+        // 2. Infinitely increasing source, but predicate hits a finite condition.
         int firstHundred = Stream.iterate(1, n -> n + 1)
                 .filter(n -> n == 100)
                 .findFirst()
@@ -305,7 +305,7 @@ public class StreamEdgeCasesDemo {
         require(generated.equals(List.of(7, 7, 7)),
                 "bounded generated stream");
 
-        // 3. Stream có encounter order được xử lý song song.
+        // 3. Stream with encounter order processed in parallel.
         List<Integer> values = List.of(1, 2, 3, 4, 5);
 
         Optional<Integer> first = values.parallelStream().findFirst();
@@ -315,7 +315,7 @@ public class StreamEdgeCasesDemo {
         values.parallelStream().forEachOrdered(orderedTraversal::add);
         require(orderedTraversal.equals(values), "forEachOrdered");
 
-        // 4. Bỏ encounter order: chỉ kiểm tra các bảo đảm còn lại.
+        // 4. Drop encounter order: check only remaining guarantees.
         Optional<Integer> arbitrary =
                 values.parallelStream().unordered().findAny();
         require(arbitrary.isPresent() && values.contains(arbitrary.get()),
@@ -345,14 +345,14 @@ public class StreamEdgeCasesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out StreamEdgeCasesDemo.java
 java -cp out StreamEdgeCasesDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 empty: count=0, any=false, all=true, none=true
@@ -361,47 +361,46 @@ infinite: firstMatch=100, anyMatch(1000)=true, prefix=[1, 2, 3, 4, 5]
 unordered: findAnyPresent=true, limitSize=3, orderedTraversal=[1, 2, 3, 4, 5]
 ~~~
 
-Giá trị cụ thể do \`findAny\` chọn không được in ra; test chỉ xác nhận nó có giá trị thuộc nguồn. Ba phần tử mà unordered \`limit(3)\` chọn cũng có thể khác nhau giữa các lần chạy. Test kiểm tra đúng kích thước và membership thay vì cố định thứ tự.
+The specific value chosen by `findAny` is not printed; the test only verifies that it holds a value belonging to the source. The three elements chosen by unordered `limit(3)` can also vary between runs. The test checks exact size and membership instead of fixing an order.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-### Cho rằng allMatch trên nguồn vô hạn luôn trả true nếu các phần tử đang thấy đều thỏa
+### Assuming allMatch on an infinite source always returns true if seen elements match
 
-Không thể suy ra toàn bộ nguồn vô hạn chỉ từ một prefix hữu hạn. Nếu không có phản ví dụ và nguồn không kết thúc, operation không thể xác nhận kết quả.
+You cannot infer the behavior of an entire infinite source from a finite prefix. If there is no counterexample and the source does not terminate, the operation cannot confirm a result.
 
-### Gọi sorted trước limit trên nguồn vô hạn
+### Calling sorted before limit on an infinite source
 
-\`sorted\` cần dữ liệu toàn cục. Hãy xác định rõ muốn sắp xếp toàn nguồn hay chỉ sắp xếp một prefix hữu hạn.
+`sorted` requires global data. Clearly decide whether you mean sorting the entire source or only sorting a finite prefix.
 
-### Giả định findAny luôn giống findFirst
+### Assuming findAny is always the same as findFirst
 
-\`findAny\` không cam kết phần tử đầu. Trong xử lý song song, kết quả có thể phụ thuộc vào nhánh nào tìm được phần tử trước.
+`findAny` does not guarantee the first element. Under parallel processing, the result can depend on which branch finds an element first.
 
-### Kiểm tra thứ tự của unordered stream
+### Asserting the order of an unordered stream
 
-Sau \`unordered()\`, thứ tự cụ thể không thuộc hợp đồng. Test nên kiểm tra tập phần tử, kích thước hoặc predicate của kết quả.
+After `unordered()`, a specific order is no longer part of the contract. Tests should assert element sets, sizes, or predicates of the result.
 
-### Nghĩ unordered() sẽ xáo trộn dữ liệu
+### Thinking unordered() shuffles data
 
-Method này chỉ gỡ ràng buộc encounter order. Nó không phải thao tác shuffle và không bảo đảm kết quả ngẫu nhiên.
+This method only removes the encounter-order constraint. It is not a shuffle operation and does not guarantee randomized results.
 
-### Chạy terminal operation toàn phần trên nguồn vô hạn
+### Running full-consumption terminal operations on an infinite source
 
-\`count\`, \`collect\`, \`reduce\`, \`forEach\`, \`min\`, \`max\` hoặc \`sorted\` có thể không bao giờ hoàn tất. Hãy giới hạn nguồn hoặc dùng điều kiện short-circuit có thể đạt được.
+`count`, `collect`, `reduce`, `forEach`, `min`, `max`, or `sorted` may never finish. Bound the source or use a reachable short-circuit condition.
 
-### Dùng Stream nhiều lần
+### Using a Stream multiple times
 
-Stream chỉ được tiêu thụ một lần. Muốn kiểm tra nhiều operation, hãy tạo Stream mới từ nguồn hoặc tạo supplier cung cấp Stream mới; không tái sử dụng cùng một instance đã đóng.
+A Stream can be consumed only once. To test multiple operations, create a new Stream from the source or use a supplier providing fresh Streams; never reuse a closed instance.
 
 ## 8. Checklist
 
-- [ ] Đã xác định nguồn có rỗng, hữu hạn hay vô hạn.
-- [ ] Đã kiểm tra đúng quy tắc empty cho match, find, reduce và collect.
-- [ ] Đã xác định operation có short-circuit hay phải tiêu thụ toàn nguồn.
-- [ ] Predicate trên nguồn vô hạn có điều kiện dừng đạt được trong hữu hạn bước.
-- [ ] Đã đặt \`limit\` đúng vị trí và hiểu ý nghĩa của pipeline.
-- [ ] Đã xác định Stream có encounter order hay không.
-- [ ] Không giả định thứ tự cho \`findAny\`, \`forEach\` hoặc unordered \`limit\`.
-- [ ] Test unordered/parallel kiểm tra membership và invariant thay vì một thứ tự tình cờ.
-- [ ] Mỗi Stream instance chỉ được tiêu thụ một lần.
-
+- [ ] Identified whether the source is empty, finite, or infinite.
+- [ ] Checked empty rules accurately for match, find, reduce, and collect.
+- [ ] Identified whether the operation short-circuits or consumes the entire source.
+- [ ] Predicate on an infinite source has a stopping condition reachable in finitely many steps.
+- [ ] Placed `limit` in the right position and understood the pipeline semantics.
+- [ ] Identified whether the Stream has an encounter order.
+- [ ] Did not assume ordering for `findAny`, `forEach`, or unordered `limit`.
+- [ ] Unordered/parallel tests verify membership and invariants instead of an incidental order.
+- [ ] Each Stream instance is consumed only once.

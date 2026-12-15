@@ -1,27 +1,27 @@
-# Phân biệt sử dụng API được hỗ trợ với phụ thuộc API nội bộ trong MethodHandle
+# Distinguishing Supported API Usage from Internal API Dependencies in MethodHandle
 
-## 1. Vấn đề cần hiểu
+## 1. The Issue to Understand
 
-Khi làm việc với `MethodHandle`, đôi lúc ta nhìn thấy tên lớp hay cấu trúc thực thi bên trong JDK và tưởng rằng có thể dùng chúng như một API bình thường. Đây là hai loại hợp đồng khác nhau:
+When working with `MethodHandle`, you may occasionally notice internal JDK class names or execution structures and assume they can be used like ordinary APIs. These represent two distinct kinds of contracts:
 
-- **API được hỗ trợ**: các lớp, phương thức, kiểu và quy tắc truy cập mà nền tảng Java công bố để ứng dụng sử dụng. Trong chủ đề này, trọng tâm là API công khai của `java.lang.invoke`, ví dụ `MethodHandle`, `MethodHandles`, `MethodHandles.Lookup` và `MethodType`.
-- **Chi tiết triển khai nội bộ**: lớp con cụ thể của handle, trường private của JDK, cấu trúc phục vụ JVM/JIT và những package không được công bố thành API ứng dụng. Các chi tiết này có thể khác giữa JDK, phiên bản hoặc nhà cung cấp.
+- **Supported APIs**: classes, methods, types, and access rules publicly documented by the Java platform for application use. In this topic, the focus is the public API of `java.lang.invoke`, such as `MethodHandle`, `MethodHandles`, `MethodHandles.Lookup`, and `MethodType`.
+- **Internal implementation details**: concrete subclasses of a handle, private JDK fields, JVM/JIT support structures, and packages not published as application APIs. These details may vary across JDK builds, releases, or vendors.
 
-Sự phân biệt này vẫn rất quan trọng trên **Java 17+**, khi Java Platform Module System (JPMS) áp dụng cơ chế đóng gói mạnh đối với phần lớn JDK internals. Mục tiêu là sử dụng khả năng gọi động có kiểu của `MethodHandle` mà không tạo phụ thuộc mong manh vào cách JDK cài đặt nó.
+This distinction remains essential on **Java 17+**, where the Java Platform Module System (JPMS) enforces strong encapsulation over most JDK internals. The goal is to leverage `MethodHandle`'s typed dynamic invocation capabilities without introducing brittle dependencies on how the JDK implements them.
 
-**Nguyên tắc:** dựa vào hợp đồng công khai đã được tài liệu hóa của `MethodHandle`, không dựa vào class thực tế mà `handle.getClass()` tình cờ trả về.
+**Principle:** rely on the documented public contract of `MethodHandle`, not on the concrete class that `handle.getClass()` happens to return.
 
-## 2. Cách xác định một API có được hỗ trợ hay không
+## 2. How to Determine Whether an API Is Supported
 
-Đừng quyết định chỉ bằng tên package có chứa từ `java` hoặc vì code biên dịch được. Hãy kiểm tra nhiều yếu tố:
+Do not decide based solely on whether a package name starts with `java` or whether the code compiles. Check multiple criteria:
 
-1. **Tài liệu chính thức:** loại và thành viên có được công bố trong Java SE/JDK API documentation cho phiên bản đích không? Với Java 17, xem `java.lang.invoke` trong module `java.base`.
-2. **Quyền truy cập theo Java và JPMS:** class/method có public đúng nghĩa không; package có được module `exports` để sử dụng như API hay không?
-3. **Hợp đồng được mô tả:** tài liệu cho phép dựa vào những gì — chữ ký, kiểu trả về, lỗi, kiểm tra quyền và ngữ nghĩa gọi. Đừng suy diễn từ mã nguồn private hoặc từ tên lớp thực thi.
-4. **Tính khả chuyển:** một thành viên của implementation riêng hoặc package `jdk.internal.*`, dù có thể mở bằng JVM flags, không tự biến thành API được Java SE bảo đảm.
-5. **Trạng thái phiên bản:** một API công khai vẫn có thể bị `@Deprecated`, `forRemoval` hoặc có hành vi đặc thù phiên bản. Hãy kiểm tra Javadoc hiện hành và đường thay thế nếu có; không sử dụng API chỉ vì nó từng xuất hiện ở bản Java cũ.
+1. **Official documentation:** are the type and member published in the Java SE/JDK API documentation for your target version? For Java 17, inspect `java.lang.invoke` in module `java.base`.
+2. **Access under Java and JPMS:** are the class and method genuinely `public`, and is the package `exports`-ed by its module for API consumption?
+3. **Documented contract:** what does the documentation allow you to rely on — signatures, return types, exceptions, access checks, and invocation semantics? Do not infer contracts from private source code or runtime class names.
+4. **Portability:** a private implementation member or a class in `jdk.internal.*`, even if accessible via JVM flags, does not become a guaranteed Java SE API.
+5. **Version status:** a public API may still carry `@Deprecated`, `forRemoval`, or version-specific behavior. Consult the current Javadoc and replacement paths; do not use an API merely because it appeared in an older Java release.
 
-Với MethodHandle, các điểm tựa chắc chắn là:
+For MethodHandle, the solid entry points are:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -30,32 +30,32 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.WrongMethodTypeException;
 ~~~
 
-Đây là các lớp công khai trong API Java 17; việc import chúng thông thường không đòi hỏi `--add-exports` hay `--add-opens`.
+These are public classes in the Java 17 API; importing them normally requires neither `--add-exports` nor `--add-opens`.
 
-**Lưu ý:** “được hỗ trợ” không có nghĩa là JVM phải dùng cùng một chiến lược tối ưu, cùng tên implementation class hoặc có cùng tốc độ trên mọi máy. Java SE quy định ngữ nghĩa API, còn JIT có quyền chọn cách thực hiện phù hợp.
+**Note:** "supported" does not mean the JVM must use the same optimization strategy, the same implementation class names, or achieve identical speed on every machine. Java SE specifies API semantics, while the JIT chooses how to execute them.
 
-## 3. Bảng phân biệt trong hệ sinh thái MethodHandle
+## 3. Distinction Table in the MethodHandle Ecosystem
 
-| Thành phần hoặc cách làm | Đánh giá | Lý do |
+| Component or practice | Assessment | Reason |
 | --- | --- | --- |
-| `java.lang.invoke.MethodHandle`, `MethodType`, `MethodHandles` | **API công khai được hỗ trợ** | Có tài liệu Java SE, dùng trực tiếp để biểu diễn lời gọi có kiểu |
-| `MethodHandles.lookup()`, `Lookup.findStatic/findVirtual/findConstructor` | **API công khai được hỗ trợ** | Kiểm tra thành viên, chữ ký và quyền truy cập lúc tạo handle |
-| `handle.invokeExact(...)`, `invoke(...)`, `asType(...)`, `bindTo(...)` | **API công khai được hỗ trợ** | Hợp đồng gọi/biến đổi handle được quy định rõ |
-| `MethodHandles.filterReturnValue` và các combinator công khai | **API công khai được hỗ trợ** | Ghép lời gọi động theo kiểu đầu vào/đầu ra |
-| `java.lang.invoke.CallSite`, `ConstantCallSite`, `MutableCallSite`, `VolatileCallSite` | **API công khai được hỗ trợ** | Phục vụ call site và liên kết hành vi động theo hợp đồng riêng |
-| `java.lang.invoke.VarHandle` | **API công khai được hỗ trợ** | Dành cho các access mode của biến, gồm chế độ đồng bộ/atomic khi phù hợp |
-| Dùng `MethodHandles.privateLookupIn` với quyền truy cập hợp lệ vào class **do ứng dụng quản lý** | **Cách dùng API được hỗ trợ, có điều kiện** | Phải thỏa quyền `Lookup` và quy tắc `opens`/module; không tự mở quyền truy cập của JDK |
-| Phân nhánh theo `handle.getClass().getName()` để suy ra cách gọi | **Phụ thuộc implementation** | Class cụ thể của handle không phải hợp đồng ổn định |
-| Ép kiểu handle sang class con triển khai bên trong JDK | **Phụ thuộc API nội bộ** | `MethodHandle` không cho ứng dụng một bộ class con cố định để sử dụng |
-| Truy cập các class `jdk.internal.*` hoặc private field của `java.lang.invoke` | **Không phải API Java SE cho ứng dụng** | Có thể bị đóng gói, đổi cấu trúc hoặc xóa mà không giữ tương thích |
-| Dùng `sun.misc.Unsafe` để thay thế lời gọi/field access thông thường | **Không nên dùng làm API ứng dụng** | Ngoại lệ đóng gói không đồng nghĩa với hợp đồng Java SE ổn định; ưu tiên API chuẩn phù hợp |
-| Đưa `--add-exports`/`--add-opens` vào cấu hình để gọi JDK internals | **Biện pháp tương thích tạm thời** | Flag chỉ thay đổi giới hạn truy cập, không bảo đảm API nội bộ ổn định |
+| `java.lang.invoke.MethodHandle`, `MethodType`, `MethodHandles` | **Supported public API** | Documented in Java SE, used directly to represent typed invocations |
+| `MethodHandles.lookup()`, `Lookup.findStatic/findVirtual/findConstructor` | **Supported public API** | Checks member, signature, and access privileges at handle creation |
+| `handle.invokeExact(...)`, `invoke(...)`, `asType(...)`, `bindTo(...)` | **Supported public API** | Well-defined invocation and adaptation contracts |
+| `MethodHandles.filterReturnValue` and public combinators | **Supported public API** | Typed composition of dynamic calls |
+| `java.lang.invoke.CallSite`, `ConstantCallSite`, `MutableCallSite`, `VolatileCallSite` | **Supported public API** | Call-site holders and dynamic behavior linkage per documented contracts |
+| `java.lang.invoke.VarHandle` | **Supported public API** | Variable access modes, including synchronized/atomic modes where appropriate |
+| Using `MethodHandles.privateLookupIn` with valid access to **application-owned** classes | **Conditionally supported API usage** | Must satisfy `Lookup` privileges and `opens`/module rules; does not auto-open JDK internals |
+| Branching on `handle.getClass().getName()` to infer invocation behavior | **Implementation dependency** | Concrete handle class is not a stable contract |
+| Casting a handle to an internal JDK implementation subclass | **Internal API dependency** | `MethodHandle` does not expose a fixed set of subclasses for applications |
+| Accessing `jdk.internal.*` classes or private fields of `java.lang.invoke` | **Not a Java SE application API** | May be encapsulated, refactored, or removed without compatibility guarantees |
+| Using `sun.misc.Unsafe` to replace normal method/field access | **Should not be used as an application API** | Encapsulation exceptions do not imply a stable Java SE contract; prefer standard APIs |
+| Adding `--add-exports`/`--add-opens` in configuration to call JDK internals | **Temporary compatibility workaround** | Flags only relax access checks, without guaranteeing internal API stability |
 
-Điểm tinh tế: tên `java.lang.invoke` là một **package công khai**, nhưng **không phải mọi thành viên hoặc class private bên trong package ấy đều là API ứng dụng**. Ngay cả `handle.getClass()` — lời gọi hợp lệ của `Object` — cũng có thể cho biết một tên implementation mà bạn **không được xây logic phụ thuộc vào đó**.
+Subtle point: `java.lang.invoke` is a **public package**, yet **not every member or non-public class inside that package is an application API**. Even `handle.getClass()` — a valid `Object` method — can return an implementation class name that you **must never build logic on**.
 
-## 4. Sử dụng MethodHandle qua hợp đồng công khai
+## 4. Using MethodHandle Through Its Public Contract
 
-### 4.1. Tra cứu hành vi bằng `Lookup`
+### 4.1. Looking up behavior with `Lookup`
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -68,69 +68,69 @@ int result = (int) max.invokeExact(3, 7);
 System.out.println(result); // 7
 ~~~
 
-Đây là **đoạn đặt trong method có `throws Throwable`**, không phải file Java độc lập. Điều được phép dựa vào:
+This is a **snippet placed inside a method declaring `throws Throwable`**, not a standalone Java file. What you may rely on:
 
-- `Lookup.findStatic` tìm method theo **class, tên, `MethodType`** và quyền của lookup.
-- `max.type()` trả `(int,int)int`; `invokeExact` đòi khớp chính xác **cả kiểu đối số và kiểu trả về tại call site**.
-- Phương thức `Math.max(int,int)` được thực thi và trả về số lớn hơn.
+- `Lookup.findStatic` locates the method by **class, name, `MethodType`**, and lookup privileges.
+- `max.type()` returns `(int,int)int`; `invokeExact` demands exact matching of **both argument types and call-site return type**.
+- `Math.max(int,int)` executes and returns the larger integer.
 
-Điều **không** được suy ra: handle phải có một tên class con cụ thể, Java phải triển khai bằng một chiến lược reflection nhất định hoặc một lần `invokeExact` luôn nhanh hơn lời gọi trực tiếp. Đó là việc của JVM.
+What you must **not** infer: that the handle has a specific subclass name, that Java implements it via a particular reflection strategy, or that a single `invokeExact` is always faster than a direct call. That belongs to the JVM.
 
-### 4.2. Phân biệt chữ ký công khai với tổ chức nội bộ
+### 4.2. Separating public signature from internal organization
 
-`MethodType` là hợp đồng có thể quan sát:
+`MethodType` is the observable contract:
 
 ~~~java
 System.out.println(max.type()); // (int,int)int
 ~~~
 
-Ngược lại, phần sau chỉ phù hợp cho chẩn đoán nhất thời, **không dùng làm quyết định nghiệp vụ**:
+By contrast, the following is suitable only for temporary diagnostics, **never for business decisions**:
 
 ~~~java
-// Không xây logic dựa vào tên class triển khai của handle.
+// Never build logic around the handle's implementation class name.
 String implementationClass = max.getClass().getName();
 System.out.println(implementationClass);
 ~~~
 
-Đoạn trên chỉ chạy khi đã có `max`; **không có stdout cố định** vì Java không cam kết class triển khai cụ thể của một method handle. Tránh viết:
+This snippet runs only when `max` already exists; **it has no guaranteed fixed stdout** because Java does not promise concrete implementation class names for method handles. Avoid writing:
 
 ~~~java
-// Sai về thiết kế: tên implementation có thể đổi tùy JDK.
+// Bad design: implementation class names can change across JDKs.
 if (max.getClass().getName().contains("SomeInternalHandle")) {
-    // Chọn một luồng xử lý chỉ vì tên class nội bộ.
+    // Pick an execution path solely from an internal class name.
 }
 ~~~
 
-Thay vào đó, xác định hành vi và kiểu cần dùng bằng `max.type()`, `MethodType`, contract của target và dữ liệu cấu hình đã kiểm tra. Nếu cần metadata về thành viên gốc và được phép truy cập, xem `Lookup.revealDirect(handle)`/`MethodHandleInfo` với giới hạn quyền và loại handle phù hợp; không phải mọi handle đã biến đổi đều là direct handle có thể “giải mã” như vậy.
+Instead, determine required behavior and types from `max.type()`, `MethodType`, target contracts, and validated configuration. If you need metadata about the underlying member and hold sufficient access, see `Lookup.revealDirect(handle)`/`MethodHandleInfo` within permitted access and handle kinds; not all transformed handles are direct handles that can be revealed this way.
 
-### 4.3. Dùng API public để biến đổi handle
+### 4.3. Transforming handles using public APIs
 
 ~~~java
-// Gốc: (int,int)int.
+// Original: (int,int)int.
 MethodHandle atLeastTen =
         MethodHandles.insertArguments(max, 0, 10);
 
-// Mới: (int)int.
+// New: (int)int.
 int value = (int) atLeastTen.invokeExact(4);
 System.out.println(value); // 10
 ~~~
 
-Đây là fragment sử dụng biến `max` đã tạo. `insertArguments` là API công khai, tạo handle mới với một đối số đã cố định. Không cần sửa đổi field private hoặc cấu trúc nội bộ của `max` để đạt mục đích.
+This fragment uses the `max` variable created earlier. `insertArguments` is a public API producing a new handle with one argument pre-bound. There is no need to modify private fields or internal structures of `max` to achieve this.
 
-Một số phương án công khai khác:
+Other public options:
 
-- `asType`: thích nghi chữ ký khi các chuyển đổi kiểu theo hợp đồng được hỗ trợ.
-- `bindTo`: cố định tham số tham chiếu đầu tiên (thường là receiver của instance method).
-- `filterArguments`/`filterReturnValue`: ghép các bước xử lý có kiểu.
-- `permuteArguments`/`dropArguments`: sắp xếp hoặc bỏ qua đối số theo hợp đồng đã định.
+- `asType`: adapts signatures when conversions in the contract are supported.
+- `bindTo`: fixes the first reference parameter (often an instance method's receiver).
+- `filterArguments`/`filterReturnValue`: composes typed processing steps.
+- `permuteArguments`/`dropArguments`: reorders or skips arguments per documented rules.
 
-Các adapter phải tôn trọng `MethodType`; việc sử dụng API công khai không tự bảo đảm mọi chuyển kiểu sẽ thành công.
+Adapters must respect `MethodType`; using public APIs does not automatically make every type conversion valid.
 
-## 5. Quyền truy cập hợp lệ khác với truy cập nội bộ JDK
+## 5. Legitimate Access Privileges Differ from Accessing JDK Internals
 
-Một nhầm lẫn phổ biến: “Nếu có thể lấy handle tới private method thì đó là API nội bộ”. Thực ra cần tách rõ **API dùng để lấy handle** và **thành viên đích**.
+A common misconception: "If I can obtain a handle to a private method, it must be an internal API." In reality, separate **the API used to obtain the handle** from **the target member**.
 
-**Trường hợp hợp lệ:** một class trong ứng dụng dùng `MethodHandles.lookup()` để tạo handle tới private method của **chính class đó**, theo quyền vốn có của Java. Bộ máy `Lookup` hỗ trợ việc này.
+**Valid case:** an application class uses `MethodHandles.lookup()` to create a handle to a private method of **that same class**, under standard Java access rules. The `Lookup` machinery supports this.
 
 ~~~java
 public class SelfLookup {
@@ -147,24 +147,24 @@ public class SelfLookup {
 }
 ~~~
 
-Đoạn trên là **minh họa cấu trúc class**, cần thêm các `import java.lang.invoke.*` khi biên dịch trong file riêng; kết quả in `Xin chao`. Class có quyền truy cập member private của chính mình. Đây là việc dùng **API public** để gọi **member private của ứng dụng**, hoàn toàn khác với ép truy cập các private field phục vụ implementation của JDK.
+This snippet **illustrates the class structure**, requiring `import java.lang.invoke.*;` when compiled in its own file; it prints `Xin chao`. A class has access to its own private members. This uses a **public API** to invoke an **application's own private member**, which is completely different from forcing access to private fields inside the JDK's implementation.
 
-**Trường hợp cần cảnh giác:** code cố lấy một `Lookup` đặc quyền không được công khai, sử dụng reflection để mở field private của `MethodHandles.Lookup` hoặc tra cứu class `jdk.internal.*` nhằm bỏ qua cơ chế access check. Tình trạng “chạy được trên một JDK” không chứng minh hành vi có hợp đồng tương thích.
+**Case requiring caution:** code attempting to grab an undisclosed privileged `Lookup`, using reflection to open private fields of `MethodHandles.Lookup`, or looking up `jdk.internal.*` classes to evade access checks. "It runs on one JDK" does not prove a compatible contract.
 
-### Quy tắc module trong Java 17+
+### Module rules in Java 17+
 
-- `exports` một package của module giúp code bên ngoài truy cập **public types/public members** theo phạm vi export và quyền đọc module.
-- `opens` một package cho phép **deep reflection tại runtime** theo phạm vi được mở. Nó không biến mọi thành viên private thành API mà tác giả module hứa duy trì.
-- `MethodHandles.privateLookupIn(Target.class, callerLookup)` là API công khai có kiểm tra quyền: caller lookup phải có chế độ phù hợp, và khi qua module khác, module gọi phải đọc module đích và package đích cần được mở cho module gọi.
-- `MethodHandles.publicLookup()` không có quyền private; phù hợp để tìm các public member trong các public class được công bố truy cập công khai.
+- `exports` on a module package lets external code access **public types and public members** per export scope and module readability.
+- `opens` on a package permits **runtime deep reflection** within the opened scope. It does not turn private members into APIs the module author promises to maintain.
+- `MethodHandles.privateLookupIn(Target.class, callerLookup)` is an access-checked public API: the caller lookup must hold appropriate modes, and across modules the calling module must read the target module and the target package must be opened to the calling module.
+- `MethodHandles.publicLookup()` has no private privileges; it is meant for looking up public members in publicly exported public classes.
 
-Nếu bạn là **chủ sở hữu module ứng dụng**, việc thiết kế package nào `exports` hoặc `opens` cho framework là một quyết định về API và quyền truy cập. Nếu module là **nội bộ của JDK**, việc buộc nó mở bằng flag không làm thành viên nội bộ trở thành API được bảo đảm. Một handle đã được tạo hợp lệ cũng là một *capability*: người giữ có thể gọi member tương ứng, nên không chuyển handle nhạy cảm cho code thiếu tin cậy.
+If you **own an application module**, choosing which packages to `exports` or `opens` to a framework is an API and access-control decision. If the module is **JDK-internal**, forcing it open with flags does not turn internal members into supported APIs. A legitimately created handle is also a *capability*: holders can invoke that member, so never pass sensitive handles to untrusted code.
 
-## 6. Chương trình Java 17+ dùng hoàn toàn API được hỗ trợ
+## 6. Java 17+ Program Using Strictly Supported APIs
 
-Ví dụ dưới đây chỉ import `java.lang.invoke`, không dựa vào lớp con triển khai hoặc reflection mở private field JDK. Chương trình minh họa static/virtual/constructor, binding receiver và khác biệt quyền truy cập giữa `lookup()` với `publicLookup()`.
+The example below imports only `java.lang.invoke`, relying on neither implementation subclasses nor reflection over private JDK fields. It demonstrates static, virtual, and constructor lookups, receiver binding, and access differences between `lookup()` and `publicLookup()`.
 
-Tạo file **`SupportedInvokeApiDemo.java`**:
+Create **`SupportedInvokeApiDemo.java`**:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -195,21 +195,21 @@ public class SupportedInvokeApiDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Public API: static handle có kiểu (String)String.
+        // Public API: static handle of type (String)String.
         MethodHandle decorate = lookup.findStatic(
                 SupportedInvokeApiDemo.class, "decorate",
                 MethodType.methodType(String.class, String.class));
         System.out.println(
                 "static: " + (String) decorate.invokeExact("ok"));
 
-        // Tra cứu constructor bằng (String)void;
-        // handle thực tế trả Greeter.
+        // Look up constructor with (String)void;
+        // resulting handle returns Greeter.
         MethodHandle ctor = lookup.findConstructor(
                 Greeter.class,
                 MethodType.methodType(void.class, String.class));
         Greeter greeter = (Greeter) ctor.invokeExact("Xin chao");
 
-        // Method instance: receiver Greeter là tham số đầu.
+        // Instance method: Greeter receiver is the first parameter.
         MethodHandle greet = lookup.findVirtual(
                 Greeter.class, "greet",
                 MethodType.methodType(String.class, String.class));
@@ -217,19 +217,19 @@ public class SupportedInvokeApiDemo {
         System.out.println(
                 "virtual: " + (String) greet.invokeExact(greeter, "Lan"));
 
-        // Adapter public: cố định receiver, còn (String)String.
+        // Public adapter: bind receiver, leaving (String)String.
         MethodHandle bound = greet.bindTo(greeter);
         System.out.println(
                 "bound: " + (String) bound.invokeExact("Minh"));
 
-        // lookup() trong chính class có quyền đọc private method của class.
+        // lookup() in the same class has access to its own private methods.
         MethodHandle ownPrivate = lookup.findStatic(
                 SupportedInvokeApiDemo.class, "hidden",
                 MethodType.methodType(String.class, String.class));
         System.out.println(
                 "own private: " + (String) ownPrivate.invokeExact("An"));
 
-        // publicLookup() có quyền hạn hẹp và không lấy private method.
+        // publicLookup() has minimal privileges and cannot find private methods.
         try {
             MethodHandles.publicLookup().findStatic(
                     SupportedInvokeApiDemo.class, "hidden",
@@ -239,13 +239,13 @@ public class SupportedInvokeApiDemo {
             System.out.println("public lookup private: denied");
         }
 
-        // Kiểu public được hỗ trợ; không dựa vào decorate.getClass().
+        // Public type is supported; do not rely on decorate.getClass().
         System.out.println("API type: " + decorate.type());
     }
 }
 ~~~
 
-Dùng **JDK 17+** để biên dịch; cờ `--release 17` buộc mã nguồn/bytecode theo Java 17 và giới hạn API tới những API được công bố ở mức release tương ứng:
+Use **JDK 17+** to compile; `--release 17` targets Java 17 source/bytecode and restricts APIs to those published for that release:
 
 ~~~bash
 javac --release 17 SupportedInvokeApiDemo.java
@@ -264,61 +264,61 @@ public lookup private: denied
 API type: (String)String
 ~~~
 
-Vì sao output này đáng tin:
+Why this output is reliable:
 
-1. `findStatic` tìm đúng `decorate(String)`, sau đó `invokeExact` nhận và trả `String`.
-2. `findConstructor` tìm kiểu `(String)void` nhưng tạo handle trả `Greeter`.
-3. `findVirtual` bổ sung receiver `Greeter` vào chữ ký; `bindTo` cố định receiver nên còn `(String)String`.
-4. `lookup()` được tạo trong `SupportedInvokeApiDemo` và có quyền truy cập private method `hidden` của chính class đó.
-5. `publicLookup()` không được phép lấy `hidden`, nên nhánh `catch (IllegalAccessException)` được chạy.
-6. `decorate.type()` phản ánh `MethodType` ổn định của handle; không cần inspect implementation class.
+1. `findStatic` finds `decorate(String)`, and `invokeExact` accepts and returns `String`.
+2. `findConstructor` takes `(String)void` during lookup yet produces a handle returning `Greeter`.
+3. `findVirtual` prepends receiver `Greeter` to the signature; `bindTo` fixes the receiver, leaving `(String)String`.
+4. `lookup()` is created in `SupportedInvokeApiDemo`, granting access to that class's own private `hidden` method.
+5. `publicLookup()` is not allowed to find `hidden`, so the `catch (IllegalAccessException)` branch executes.
+6. `decorate.type()` reflects the handle's stable `MethodType`; no inspection of the implementation class is needed.
 
-Nếu đổi code để phụ thuộc vào tên `decorate.getClass().getName()`, chương trình sẽ đánh mất tính khả chuyển dù phần gọi `invokeExact` vẫn hợp lệ. Ví dụ này có thể chạy trực tiếp bằng Java, không cần thêm thư viện hoặc mở module JDK.
+If you changed the code to depend on `decorate.getClass().getName()`, the program would lose portability even though `invokeExact` remains valid. This example runs directly in Java with no external libraries or opened JDK modules.
 
-## 7. Vì sao phụ thuộc API nội bộ dễ gây lỗi
+## 7. Why Depending on Internal APIs Causes Failures
 
-### 7.1. Class triển khai không thuộc hợp đồng của `MethodHandle`
+### 7.1. Implementation classes are not part of `MethodHandle`'s contract
 
-Javadoc công khai cho phép JVM tạo các subclass nội bộ của `MethodHandle`. Chúng có thể quan sát được qua `Object.getClass()` trong một số tình huống, nhưng **không được dựa vào cấu trúc phân lớp cụ thể**. JVM có thể chọn một cách triển khai khác giữa hai bản JDK hoặc hai nhà cung cấp mà vẫn giữ nguyên hành vi của API.
+Public Javadoc allows the JVM to generate internal subclasses of `MethodHandle`. They may be observable via `Object.getClass()` in some scenarios, yet **you must never rely on concrete subclass structures**. The JVM can choose a different implementation between two JDK releases or two vendors while preserving API behavior.
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
-// Anti-pattern: điều khiển logic theo tên implementation class.
+// Anti-pattern: branching logic on implementation class name.
 String name = handle.getClass().getName();
 boolean hasPreferredInternalShape = name.contains("Internal");
-// Không nên dùng kết quả này làm điều kiện gọi, cache hoặc phân quyền.
+// Do not use this result for dispatch, caching, or access decisions.
 ~~~
 
-Đây là đoạn **phản ví dụ** trong scope đã có biến `handle`, không phải chương trình độc lập; không có quy tắc nào bảo đảm chuỗi `Internal` xuất hiện hoặc có ý nghĩa. Nếu cần biết handle có kiểu gì, dùng `handle.type()`. Nếu cần hiểu hành vi nghiệp vụ, lưu metadata **do ứng dụng sở hữu** bên cạnh handle.
+This is a **counterexample snippet** assuming `handle` in scope, not a standalone program; nothing guarantees the substring `Internal` appears or carries meaning. To inspect a handle's type, use `handle.type()`. To track business semantics, store **application-owned metadata** alongside the handle.
 
-### 7.2. Truy cập nội bộ thông qua reflection không ổn định
+### 7.2. Internal access via reflection is unstable
 
-Dùng `setAccessible(true)`, truy cập private member trong `java.lang.invoke` hoặc tìm class `jdk.internal.*` có thể chạm ranh giới JPMS. Từ Java 17, phần lớn nội bộ JDK bị đóng gói mạnh theo **JEP 403**. Kể cả khi JVM được cấu hình để cho phép truy cập, mã vẫn phụ thuộc vào chi tiết có thể thay đổi.
+Calling `setAccessible(true)`, accessing private members inside `java.lang.invoke`, or looking up `jdk.internal.*` classes can hit JPMS boundaries. Since Java 17, most JDK internals are strongly encapsulated under **JEP 403**. Even when JVM flags allow access, the code still depends on details subject to change.
 
-Cần phân biệt các tùy chọn:
+Distinguish the options:
 
-| Tùy chọn | Vai trò thực tế | Điều không được suy ra |
+| Option | Actual role | What must not be inferred |
 | --- | --- | --- |
-| `--add-exports` | Bổ sung quyền truy cập các public types/members trong một package module nhất định | Không bảo đảm package đó là Java SE API ổn định |
-| `--add-opens` | Mở package cho reflective/deep access ở runtime | Không cấp hợp đồng giữ nguyên private field/method |
-| `--illegal-access` trên JDK 17 | Tùy chọn cũ đã mất hiệu lực thực chất | Không còn là giải pháp bật truy cập nội bộ tổng quát |
+| `--add-exports` | Grants access to public types/members in a specific module package | Does not guarantee that package is a stable Java SE API |
+| `--add-opens` | Opens a package for runtime reflective/deep access | Does not promise private fields/methods will remain unchanged |
+| `--illegal-access` on JDK 17 | Legacy option effectively neutralized | No longer a general switch to enable internal access |
 
-Các cờ này có thể cần để duy trì một dependency bên thứ ba cũ trong giai đoạn chuyển đổi. Cần xem chúng là **tín hiệu kỹ thuật phải được xử lý**, kiểm tra tác động và đặt kế hoạch nâng cấp, không xem là giải pháp lâu dài cho code MethodHandle mới.
+These flags may be needed temporarily to keep an older third-party dependency running during migration. Treat them as **technical debt signals to address**, evaluate their impact, and plan upgrades—never treat them as permanent solutions for new MethodHandle code.
 
-### 7.3. Thấy một tên trong JDK không có nghĩa là được phép phụ thuộc
+### 7.3. Seeing a name in the JDK does not authorize depending on it
 
-`jdeps` có thể chỉ ra sử dụng JDK internals; một import `jdk.internal.*` hoặc `sun.*` đáng được kiểm tra. Tuy nhiên, xét mức độ hỗ trợ phải dựa vào tài liệu và loại API cụ thể — có những API thuộc JDK khác Java SE API, và có những ngoại lệ đóng gói phục vụ tương thích. Việc còn truy cập được **không** tự xác nhận một hợp đồng ổn định.
+`jdeps` can flag internal JDK usage; an import of `jdk.internal.*` or `sun.*` warrants investigation. Still, supportability must be verified against official documentation and API classification — some JDK APIs sit outside the Java SE API, and some encapsulation exceptions exist purely for compatibility. Being reachable **does not** prove a stable contract.
 
-Ví dụ `sun.misc.Unsafe` còn có mặt trong một số JDK để tương thích nhưng không phải thay thế nên dùng cho `MethodHandle`, `VarHandle` hoặc API chuẩn khác. Nếu yêu cầu là truy cập biến nguyên tử, `VarHandle` là một hướng công khai cần xem xét theo access mode và memory-ordering semantics; nếu yêu cầu là gọi method động, dùng `MethodHandles.Lookup` và `MethodHandle`.
+For instance, `sun.misc.Unsafe` remains present in some JDKs for compatibility, yet is not a recommended substitute for `MethodHandle`, `VarHandle`, or other standard APIs. If the need is atomic variable access, evaluate `VarHandle` with appropriate access modes and memory-ordering semantics; if the need is dynamic method invocation, use `MethodHandles.Lookup` and `MethodHandle`.
 
-## 8. Phát hiện phụ thuộc nội bộ trong dự án
+## 8. Detecting Internal Dependencies in a Project
 
-Có thể kiểm tra từ source, cấu hình build và artifact đã biên dịch.
+You can audit source code, build configuration, and compiled artifacts.
 
-### Bước 1: tìm dấu hiệu trong source/build
+### Step 1: search for indicators in source and build files
 
-Trong IDE hoặc công cụ tìm kiếm mã, tra cứu:
+In your IDE or code search tool, look for:
 
 ~~~text
 jdk.internal.
@@ -332,91 +332,91 @@ setAccessible(
 getClass().getName()
 ~~~
 
-Danh sách là **gợi ý tìm kiếm**, không phải kết luận tự động: một lời gọi `getDeclaredField` để kiểm tra class **do ứng dụng quản lý** có thể hoàn toàn hợp lệ. Hãy kiểm tra mục tiêu thực sự và ranh giới module. Đặc biệt quan sát code tìm private field bên trong `java.lang.invoke` hoặc diễn giải tên class của `MethodHandle`.
+This list is a **search heuristic**, not an automatic verdict: a `getDeclaredField` call inspecting an **application-owned** class may be completely legitimate. Verify the actual target and module boundaries. Pay close attention to code reaching into private fields of `java.lang.invoke` or interpreting `MethodHandle` class names.
 
-### Bước 2: dùng `jdeps` trên artifact
+### Step 2: run `jdeps` on compiled artifacts
 
-Với ứng dụng đã biên dịch, công cụ `jdeps` của JDK có lựa chọn phân tích phụ thuộc vào API nội bộ:
+For compiled applications, the JDK `jdeps` tool includes an option to analyze internal API dependencies:
 
 ~~~bash
 jdeps -jdkinternals path/to/app.jar
 ~~~
 
-Có thể kiểm tra bytecode class đã biên dịch:
+You can also inspect a compiled class file:
 
 ~~~bash
 jdeps -jdkinternals SupportedInvokeApiDemo.class
 ~~~
 
-Khi phụ thuộc nội bộ được phát hiện, `jdeps` thường nêu class gây phụ thuộc và gợi ý thay thế nếu có. **Không mong đợi một đoạn stdout cố định** vì kết quả tùy artifact và phiên bản JDK. Với ví dụ chỉ dùng `java.lang.invoke` công khai ở trên, không có lý do xuất hiện báo cáo dùng JDK internals.
+When internal dependencies are found, `jdeps` typically reports the offending class and suggests replacements if available. **Do not expect fixed stdout text**, as output varies by artifact and JDK version. For the example above using only public `java.lang.invoke` APIs, no JDK-internal dependency should be reported.
 
-Giới hạn cần biết: `jdeps` chủ yếu là **phân tích tĩnh**. Những tên class được xây trong chuỗi rồi gọi qua reflection, một phần code chỉ nạp động hoặc một dependency không có trong artifact đang quét có thể không bị phát hiện. Vì vậy, phải kết hợp kiểm tra source, dependency tree và chạy thử trên các JDK mục tiêu.
+Known limitation: `jdeps` is primarily a **static analyzer**. Class names built in strings and loaded reflectively, dynamically loaded plugins, or dependencies outside the scanned artifact may go undetected. Combine `jdeps` with source audits, dependency-tree inspection, and testing on target JDKs.
 
-### Bước 3: tái kiểm tra với JDK mục tiêu
+### Step 3: re-verify on target JDKs
 
-- Biên dịch với `javac --release 17` nếu baseline là Java 17 và code không cần API mới hơn.
-- Chạy test chức năng trên môi trường Java mà ứng dụng sẽ triển khai. Kiểm tra cả nhánh success lẫn `IllegalAccessException`, `NoSuchMethodException` và `WrongMethodTypeException` theo hợp đồng.
-- Thử trên JDK/vendor dự kiến hỗ trợ; không mặc định việc chạy được trên một bản JDK chứng minh khả chuyển.
-- Theo dõi các cờ mở module, warning/exception do encapsulation và các import nội bộ xuất hiện trong thư viện phụ thuộc.
+- Compile with `javac --release 17` when Java 17 is the baseline and newer APIs are unneeded.
+- Run functional tests on the target deployment Java runtime. Verify both success paths and contract failures (`IllegalAccessException`, `NoSuchMethodException`, `WrongMethodTypeException`).
+- Test across intended JDK distributions/vendors; passing on one JDK build does not prove portability.
+- Watch for module-opening flags, encapsulation warnings/exceptions, and internal imports coming from transitive dependencies.
 
-**Không xóa bừa cờ JVM khi ứng dụng chưa kiểm chứng**, vì một thư viện cũ có thể đang phụ thuộc vào nó. Thứ tự đúng là xác định nguồn phụ thuộc, nâng cấp/thay API, thử lại rồi mới bỏ cấu hình tạm thời.
+**Do not strip JVM flags blindly before testing**, as a legacy dependency might rely on them. The right order is identifying the dependency source, upgrading or migrating the API, retesting, and only then removing temporary flags.
 
-## 9. Chuyển từ phụ thuộc nội bộ sang API được hỗ trợ
+## 9. Migrating from Internal Dependencies to Supported APIs
 
-| Nhu cầu ban đầu | Cách phụ thuộc dễ gặp | Hướng thiết kế phù hợp hơn |
+| Original need | Common internal dependency | Better supported design |
 | --- | --- | --- |
-| Tìm và gọi method động | Tìm class/field private bên trong `java.lang.invoke` | `MethodHandles.lookup()/publicLookup()`, `findStatic`, `findVirtual` và `invokeExact/invoke` |
-| Tạo object theo constructor tại runtime | Gọi constructor nội bộ qua cơ chế không có hợp đồng | `Lookup.findConstructor` cùng `MethodType` chính xác |
-| Chuyển đổi/ghép lời gọi | Sửa cấu trúc nội bộ của handle để gắn tham số | `bindTo`, `insertArguments`, `asType`, `filterArguments` hoặc `filterReturnValue` |
-| Đọc/ghi trạng thái biến có yêu cầu memory ordering | Tự dùng API bộ nhớ nội bộ JDK | Xem xét `VarHandle` và access mode phù hợp, hoặc `java.util.concurrent.atomic` |
-| Muốn giữ metadata của một hành vi động | Đọc tên class nội bộ hoặc private field của handle | Lưu cấu trúc metadata do ứng dụng tự định nghĩa và kiểm tra `MethodType` |
-| Framework cần truy cập private member của model ứng dụng | Dùng `setAccessible` với JDK internals hoặc mở cả hệ thống | Thiết kế package/module `opens` có mục tiêu và dùng `privateLookupIn` có quyền hợp lệ khi thực sự cần |
-| Cần điều phối nhiều lời gọi cố định | Phân nhánh theo hình dạng implementation class | Đặt `MethodHandle` trong cấu trúc ánh xạ rõ ràng, ví dụ tên nghiệp vụ → handle được phép |
+| Dynamic method lookup and invocation | Accessing private classes/fields inside `java.lang.invoke` | `MethodHandles.lookup()/publicLookup()`, `findStatic`, `findVirtual`, and `invokeExact/invoke` |
+| Runtime object construction | Calling internal constructors without a contract | `Lookup.findConstructor` with exact `MethodType` |
+| Adapting or composing calls | Mutating internal handle fields to bind parameters | `bindTo`, `insertArguments`, `asType`, `filterArguments`, or `filterReturnValue` |
+| Variable reads/writes with memory ordering | Reaching into internal JDK memory APIs | Consider `VarHandle` with matching access modes, or `java.util.concurrent.atomic` |
+| Tracking metadata for a dynamic behavior | Reading internal class names or private handle fields | Store application-defined metadata alongside and check `MethodType` |
+| Framework accessing private members of app models | Calling `setAccessible` on JDK internals or opening everything | Design targeted package/module `opens` and use `privateLookupIn` with valid privileges when genuinely required |
+| Dispatching across several fixed calls | Branching on implementation class shapes | Store `MethodHandle`s in an explicit map, e.g., business key → authorized handle |
 
-**Cẩn thận với việc thay thế tự động:** `VarHandle` không phải API gọi method, và `MethodHandle` không tự cung cấp đầy đủ atomic access semantics như `VarHandle`. Mỗi API cần phù hợp hành vi và yêu cầu đồng bộ tương ứng.
+**Beware automatic replacements:** `VarHandle` is not a method-invocation API, and `MethodHandle` does not automatically provide full `VarHandle` atomic semantics. Match each API to the exact behavior and concurrency guarantees needed.
 
-## 10. Các tình huống dễ hiểu nhầm
+## 10. Common Misunderstandings
 
-**Tình huống A — “Tôi có thể gọi `getClass()` nên có thể phụ thuộc tên class đó.”**
+**Scenario A — "I can call `getClass()`, so I can depend on that class name."**
 
-`getClass()` là public API của `Object`, nhưng suy ra hành vi của handle từ **concrete implementation class** là phụ thuộc implementation. API cần dùng là `handle.type()` và hợp đồng lời gọi/adapter.
+`getClass()` is a public `Object` method, yet inferring handle behavior from its **concrete implementation class** is an implementation dependency. Rely on `handle.type()` and documented invocation/adapter contracts instead.
 
-**Tình huống B — “`privateLookupIn` tồn tại, vậy mọi private method JDK đều được truy cập.”**
+**Scenario B — "`privateLookupIn` exists, so every private JDK method is accessible."**
 
-Sai. `privateLookupIn` có điều kiện kiểm tra quyền, module readability và `opens`. Ngay cả khi package được mở, private member của JDK không tự trở thành API được hỗ trợ. Hãy dùng nó cho model/framework có quyền hợp lệ, với phạm vi truy cập cụ thể.
+False. `privateLookupIn` enforces caller privileges, module readability, and `opens`. Even if a package is opened, JDK private members do not become supported APIs. Use it for models/frameworks with legitimate access and narrow scope.
 
-**Tình huống C — “Lỗi `IllegalAccessException` có thể sửa bằng cách thêm cờ JVM.”**
+**Scenario C — "An `IllegalAccessException` can always be fixed by adding a JVM flag."**
 
-Cờ mở module đôi khi là biện pháp chuyển tiếp cho phần mềm cần tương thích, nhưng cần điều tra nguyên nhân: class không export, member private, `Lookup` sai ngữ cảnh hay đang dùng API nội bộ? Cách sửa dài hạn thường là dùng public API hoặc thay thư viện.
+Module-opening flags are sometimes a transitional bridge for legacy software, yet you must investigate the cause: unexported class, private member, wrong `Lookup` context, or internal API usage? The long-term fix is usually using a public API or upgrading libraries.
 
-**Tình huống D — “API public thì mọi call site sẽ chạy đúng.”**
+**Scenario D — "If I only use public APIs, every call site will succeed."**
 
-`MethodHandle.invokeExact` đòi kiểu chính xác: `(int,int)int` khác `(int,int)Object`. Sai chữ ký có thể ném `WrongMethodTypeException` dù handle được tạo bằng API hoàn toàn được hỗ trợ.
+`MethodHandle.invokeExact` requires exact types: `(int,int)int` differs from `(int,int)Object`. A signature mismatch still throws `WrongMethodTypeException` even when the handle was obtained solely via supported APIs.
 
-**Tình huống E — “`jdeps` không báo gì, chắc chắn dự án sạch.”**
+**Scenario E — "`jdeps` reports nothing, so the project is definitely clean."**
 
-`jdeps -jdkinternals` phân tích bytecode nên có thể không thấy truy cập nội bộ qua reflection động, plugin chỉ nạp khi chạy hoặc dependency không có trong phạm vi phân tích. Cần bổ sung code review và integration test.
+`jdeps -jdkinternals` analyzes bytecode statically and may miss reflective internal access from dynamic strings, runtime-loaded plugins, or unscanned dependencies. Supplement it with code review and integration tests.
 
-## 11. Checklist trước khi đưa MethodHandle vào code sản xuất
+## 11. Checklist Before Using MethodHandle in Production Code
 
-1. Chỉ dùng các lớp/phương thức `java.lang.invoke` đã được tài liệu Java SE/JDK tương ứng công bố.
-2. Xác định `MethodType`, loại method và lỗi truy cập trước khi cache hoặc gọi handle.
-3. Không dựa vào `handle.getClass()`, private field hoặc subclass của JDK để ra quyết định.
-4. Kiểm tra `Lookup` có quyền phù hợp; không trao handle/lookup nhạy cảm cho mã không tin cậy.
-5. Phân biệt quyền truy cập member **của ứng dụng** với quyền truy cập vào implementation **của JDK**.
-6. Với JPMS, xem `exports`/`opens` và quan hệ module đúng mục tiêu; tránh mở package JDK chỉ để code mới chạy được.
-7. Rà soát `jdk.internal.*`, `sun.*` và các cờ `--add-exports`/`--add-opens` bằng công cụ tìm kiếm, `jdeps` và test.
-8. Nếu phát hiện phụ thuộc nội bộ, xác định nhu cầu chức năng thực sự rồi chuyển sang API công khai phù hợp trước khi bỏ cờ tương thích.
-9. Kiểm thử với phiên bản JDK/vender triển khai và xử lý exception đúng ranh giới ứng dụng.
-10. Khi không cần runtime dispatch, lời gọi Java trực tiếp, lambda hoặc method reference thường dễ đọc và bảo trì hơn.
+1. Use only `java.lang.invoke` classes and methods published in the target Java SE/JDK documentation.
+2. Verify `MethodType`, method kind, and access rules before caching or invoking handles.
+3. Never branch on `handle.getClass()`, private fields, or JDK implementation subclasses.
+4. Ensure `Lookup` has appropriate privileges; never pass sensitive handles/lookups to untrusted code.
+5. Separate access to **application-owned** members from access to **JDK implementation** internals.
+6. Under JPMS, configure targeted `exports`/`opens` and module relations; avoid opening JDK packages merely to make new code run.
+7. Audit `jdk.internal.*`, `sun.*`, and `--add-exports`/`--add-opens` flags via search, `jdeps`, and testing.
+8. When internal dependencies are found, identify the real functional requirement and migrate to public APIs before removing compatibility flags.
+9. Test on the target deployment JDK/vendor and handle exceptions at proper application boundaries.
+10. When runtime dispatch is unnecessary, direct Java calls, lambdas, or method references are usually clearer and easier to maintain.
 
-**Ghi nhớ:** `MethodHandle` là **API công khai chứa tham chiếu hành vi có kiểu**. Cách JVM lưu trữ, đặt tên và tối ưu handle là **chi tiết triển khai**. Tránh phụ thuộc nội bộ; hãy khai thác `Lookup`, `MethodType`, `invokeExact` và combinator theo tài liệu chính thức.
+**Takeaway:** `MethodHandle` is a **public API representing typed references to invocable behavior**. How the JVM stores, names, and optimizes handles is an **implementation detail**. Avoid internal dependencies; build on `Lookup`, `MethodType`, `invokeExact`, and combinators per official documentation.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java SE 17 — MethodHandle](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): hợp đồng typed handle, `type()`, `invokeExact` và tính không ổn định của subclass triển khai.
-- [Java SE 17 — MethodHandles](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()`, `privateLookupIn()` và các combinator.
-- [Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): quyền truy cập, factory methods và cross-module lookup.
-- [OpenJDK — JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): nền tảng strong encapsulation trên JDK 17.
-- [Oracle JDK 17 — Preparing for Migration](https://docs.oracle.com/en/java/javase/17/migrate/preparing-migration.html): `jdeps -jdkinternals` và phương án thay thế JDK internals.
-- [Dev.java — Strong Encapsulation](https://dev.java/learn/modules/strong-encapsulation/): ranh giới `exports`/`opens` và tác động JPMS.
+- [Java SE 17 — MethodHandle](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): typed handle contract, `type()`, `invokeExact`, and non-contractual implementation subclasses.
+- [Java SE 17 — MethodHandles](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()`, `privateLookupIn()`, and combinators.
+- [Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access control, factory methods, and cross-module lookups.
+- [OpenJDK — JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): foundation of strong encapsulation in JDK 17.
+- [Oracle JDK 17 — Preparing for Migration](https://docs.oracle.com/en/java/javase/17/migrate/preparing-migration.html): `jdeps -jdkinternals` and alternatives to JDK internals.
+- [Dev.java — Strong Encapsulation](https://dev.java/learn/modules/strong-encapsulation/): `exports`/`opens` boundaries and JPMS impact.

@@ -1,82 +1,82 @@
-# Chuẩn hóa báo cáo gồm môi trường, cấu hình, đầu vào, kỳ vọng, kết quả và bằng chứng byte hoặc ngoại lệ
+# Standardizing Verification Reports with Environment, Configuration, Inputs, Expectations, Results, and Byte or Exception Evidence
 
-## 1. Vì sao bài kiểm chứng cần một báo cáo có thể tái hiện?
+## 1. Why Does Verification Need a Reproducible Report?
 
-Một dòng log `PASS` hoặc ảnh chụp màn hình “chạy thành công” không đủ để người khác xác nhận **điều gì đã được kiểm thử**, chạy trên JDK nào, với byte đầu vào nào, và liệu kết quả có phù hợp với **hợp đồng API** hay chỉ phù hợp với một tình huống tình cờ.
+A single log line saying `PASS` or a screenshot saying "ran successfully" is not enough for someone else to confirm **what was tested**, on which JDK, with what input bytes, and whether the outcome satisfies the **API contract** or merely happened by coincidence.
 
-Trong Java 18 và các JDK hiện đại, cùng một ứng dụng có thể liên quan đến nhiều ranh giới:
+In Java 18 and modern JDKs, a single application can span multiple boundaries:
 
-- **Mã hóa văn bản:** JEP 400 đưa UTF-8 thành default charset thông thường của các API Java SE phụ thuộc charset mặc định, nhưng không tự chuyển đổi file đã lưu.
-- **Simple Web Server:** JEP 408 cung cấp công cụ phục vụ file tĩnh để phát triển/kiểm tra; HTTP status, header và byte phản hồi phải được kiểm chứng độc lập.
-- **Javadoc:** JEP 413 cho phép đưa code snippet vào tài liệu; mã được trích dẫn và thao tác tạo tài liệu cần được kiểm tra.
-- **Reflection và MethodHandle:** JEP 416 thay đổi cách triển khai core reflection; hợp đồng quyền truy cập, lookup mode và exception vẫn cần được kiểm chứng trên JDK đang dùng.
-- **Phân giải tên:** `InetAddress` và resolver có thể chịu ảnh hưởng từ network, cache và môi trường; không nên ghi một địa chỉ IP quan sát được như đáp án phổ quát.
+- **Text encoding:** JEP 400 makes UTF-8 the standard default charset for Java SE APIs that depend on the default charset, yet it does not automatically convert existing saved files.
+- **Simple Web Server:** JEP 408 provides a static file server tool for development and testing; HTTP status, headers, and response bytes must still be verified independently.
+- **Javadoc:** JEP 413 enables code snippets inside documentation; extracted code and doc generation steps must both be verified.
+- **Reflection and MethodHandle:** JEP 416 changed core reflection's implementation; access-control contracts, lookup modes, and exceptions still require verification on the active JDK.
+- **Name resolution:** `InetAddress` and resolvers are affected by network, caching, and environment; an observed IP address should not be recorded as a universal answer.
 
-Những chủ đề này khác nhau, nhưng báo cáo kiểm chứng đều cần cùng một cấu trúc:
+Though these topics differ, every verification report needs the same structure:
 
-> **Môi trường → Cấu hình → Đầu vào → Kỳ vọng → Thao tác → Kết quả thực tế → Bằng chứng → Kết luận.**
+> **Environment → Configuration → Input → Expected → Operation → Actual Result → Evidence → Verdict.**
 
-Bài thuộc chương **Thực hành tổng hợp**, mô-đun `JAVA_VERSION_JAVA18`. Trọng tâm là xây quy trình báo cáo **đáng tin cậy, có thể chạy lại và đủ thông tin chẩn đoán**, chỉ dùng kiến thức vẫn có giá trị trên JDK hiện đại.
+This lesson belongs to the **Integrated Practice** chapter of module `JAVA_VERSION_JAVA18`. The focus is building a **reliable, re-runnable reporting workflow with sufficient diagnostic detail**, using only practices that remain valid on modern JDKs.
 
-## 2. Phân biệt kiểm thử, quan sát và bằng chứng
+## 2. Distinguishing Testing, Observation, and Evidence
 
-Ba khái niệm thường bị gộp làm một:
+Three concepts are often conflated:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 | --- | --- | --- |
-| **Kỳ vọng (expected)** | Kết quả cần đúng theo API/tiêu chuẩn hoặc yêu cầu đã định trước khi chạy | Chuỗi `Cà` mã hóa UTF-8 phải là `43 C3 A0` |
-| **Quan sát (actual)** | Dữ liệu chương trình thực sự trả ra trong một lần chạy | `HexFormat` in `43C3A0` |
-| **Bằng chứng (evidence)** | Dữ liệu độc lập hoặc log có thể kiểm tra lại để chứng minh quan sát | Byte hex, kích thước, SHA-256, status/header HTTP, loại exception và input |
-| **Kết luận (verdict)** | So sánh actual với expected theo tiêu chí rõ | `PASS`, `FAIL`, `SKIP`, `BLOCKED` |
+| **Expected** | Outcome required by the API/specification or requirements defined before execution | UTF-8 encoding of `Cà` must be `43 C3 A0` |
+| **Actual** | Data the program actually produced in a given run | `HexFormat` prints `43C3A0` |
+| **Evidence** | Independent data or logs verifiable afterward to substantiate the observation | Hex bytes, size, SHA-256, HTTP status/headers, exception class, and input |
+| **Verdict** | Comparison of actual against expected under explicit criteria | `PASS`, `FAIL`, `SKIP`, `BLOCKED` |
 
-Một vài nguyên tắc:
+Key principles:
 
-1. **Không viết expected bằng cách sao chép actual** vừa thu được; như vậy phép kiểm tra trở thành tự xác nhận.
-2. Nếu byte cần chính xác, hãy định nghĩa byte mẫu từ **đặc tả độc lập** trước khi gọi API.
-3. Nếu kỳ vọng là exception, ghi **API gây lỗi, cấu hình tạo lỗi và class exception**; không chỉ ghi “có lỗi”.
-4. Nếu một phép thử không chạy do thiếu môi trường, ghi `BLOCKED`, không ghi `PASS`.
-5. Nếu phản hồi khác kỳ vọng nhưng code vẫn chạy, đó là `FAIL` — không phải “thành công vì không có exception”.
+1. **Never write `expected` by copying `actual`** from a run you just executed; that turns the check into self-confirmation.
+2. When exact bytes matter, derive reference bytes from an **independent specification** before calling the API.
+3. When expecting an exception, record **the failing API, error-triggering configuration, and exception class**; never just write "error occurred".
+4. If a test cannot run due to missing environment prerequisites, record `BLOCKED`, never `PASS`.
+5. If output differs from expectations even though the code finished without crashing, that is `FAIL`—not "succeeded because no exception was thrown".
 
-### 2.1. Bộ sáu trường tối thiểu
+### 2.1. Minimum Six-Field Set
 
-Một test case hoàn chỉnh tối thiểu có:
+A complete test case record contains at least:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question Answered |
 | --- | --- |
-| `environment` | Đang chạy trên JDK/JVM/OS/kiến trúc nào? |
-| `configuration` | JVM flags, module path, charset, HTTP/locale/clock có gì ảnh hưởng? |
-| `input` | Dữ liệu nguồn, byte/chuỗi/URL/cấu trúc class nào đã được đưa vào? |
-| `expected` | Hợp đồng yêu cầu gì, căn cứ vào tài liệu nào? |
-| `actual` | Thực tế trả ra giá trị, status, byte hoặc exception gì? |
-| `evidence` | Có bản ghi nào giúp người khác xác minh actual và nguyên nhân? |
+| `environment` | Which JDK/JVM/OS/architecture is running? |
+| `configuration` | Which JVM flags, module path, charset, HTTP/locale/clock settings apply? |
+| `input` | Which source data, bytes/strings/URLs/class structure were supplied? |
+| `expected` | What does the contract require, and per which reference? |
+| `actual` | What value, status, bytes, or exception were actually returned? |
+| `evidence` | Which artifact lets someone else verify actual results and root cause? |
 
-Nên bổ sung `verdict`, `caseId`, `timestamp`, `steps`, `artifactVersion` và `limitations` để phục vụ chạy lại, so sánh giữa các JDK và CI.
+Also include `verdict`, `caseId`, `timestamp`, `steps`, `artifactVersion`, and `limitations` to support re-runs, cross-JDK comparisons, and CI.
 
-## 3. Môi trường: ghi thông tin ảnh hưởng hành vi, không phải mọi property
+## 3. Environment: Record What Affects Behavior, Not Every Property
 
-Báo cáo cần đủ thông tin để so sánh hai lần chạy, đặc biệt khi có khác biệt giữa JDK 17, JDK 18 và JDK hiện đại.
+A report must contain enough detail to compare two runs, especially when differences arise across JDK 17, JDK 18, and modern JDKs.
 
-### 3.1. Ghi đúng JDK và runtime
+### 3.1. Recording Exact JDK and Runtime Details
 
-Thông tin hữu ích:
+Useful information:
 
-- JDK feature release và patch version; Java 18 là **mốc giới thiệu** tính năng, không nhất thiết là JDK hiện đang chạy.
-- Vendor, JVM implementation và `Runtime.version()`.
-- `java` và `javac` thuộc cùng bộ công cụ hay không.
-- OS name/version, architecture; có chạy trong container hay trên máy trực tiếp không.
-- Classpath/module path và phiên bản dependencies tác động tới bài test.
-- Source revision hoặc hash của chính chương trình/fixture.
+- JDK feature release and patch version; Java 18 is the **introduction milestone** for these features, not necessarily the JDK currently running.
+- Vendor, JVM implementation, and `Runtime.version()`.
+- Whether `java` and `javac` come from the same toolchain.
+- OS name/version and architecture; whether running inside a container or directly on a host.
+- Classpath/module path and dependency versions affecting the test.
+- Source revision or hash of the program and fixtures themselves.
 
-Lệnh kiểm tra trước khi chạy:
+Pre-run verification commands:
 
 ```shell
 java -version
 javac -version
 ```
 
-`java -version` và `javac -version` giúp nhận diện trường hợp trình biên dịch dùng một JDK nhưng chương trình thực thi dùng JDK khác.
+`java -version` and `javac -version` catch mismatches where one JDK compiles the code while another executes it.
 
-Có thể ghi một số thông tin ngay trong Java:
+You can emit some of this directly from Java:
 
 ```java
 import java.nio.charset.Charset;
@@ -97,55 +97,55 @@ System.out.println("defaultCharset = "
         + Charset.defaultCharset().name());
 ```
 
-Dùng giá trị được chương trình in ra trong **lần chạy thực tế**, không điền phiên bản từ máy khác hoặc từ tài liệu tham khảo.
+Use values printed during the **actual run**, never values copied from another machine or reference doc.
 
-### 3.2. Môi trường ngoài JVM cũng quan trọng
+### 3.2. Environment Outside the JVM Also Matters
 
-Một phép thử HTTP có thể bị ảnh hưởng bởi proxy, DNS, server đang nghe cổng nào hoặc content coding. Một phép thử encoding có thể bị ảnh hưởng bởi charset của file nguồn và terminal. Một phép thử Reflection/MethodHandle có thể bị ảnh hưởng bởi module graph.
+An HTTP test can be affected by proxies, DNS, which port a server binds, or content encoding. An encoding test can be affected by source file and terminal charsets. A Reflection/MethodHandle test can be affected by the module graph.
 
-Ghi các chi tiết thực sự có liên quan:
+Record the details that genuinely apply:
 
-| Loại phép thử | Chi tiết môi trường cần lưu |
+| Test Category | Environment Details to Preserve |
 | --- | --- |
-| UTF-8/file I/O | Byte nguồn, charset theo hợp đồng, `Charset.defaultCharset()`, newline/BOM khi liên quan |
-| Console/stdout | Terminal, redirect, charset của stream nếu được kiểm tra; không suy từ default charset |
-| HTTP | URL hoặc loopback port, server build, phương thức request, response headers |
-| Javadoc | Phiên bản `javadoc`, source encoding, lệnh build tài liệu, tài nguyên snippet |
-| Reflection/JPMS | Module names, module path, `exports`/`opens`, caller module, class loader khi liên quan |
-| MethodHandle | `MethodType`, `Lookup.lookupClass()`, lookup modes, quyền read/open của module |
-| DNS | Host/query, network/resolver context, cache policy, thời điểm; tránh hardcode IP ngoài hợp đồng |
+| UTF-8 / file I/O | Source bytes, contract charset, `Charset.defaultCharset()`, newline/BOM if relevant |
+| Console / stdout | Terminal, redirection, stream charset if tested; do not infer from default charset |
+| HTTP | URL or loopback port, server build, request method, response headers |
+| Javadoc | `javadoc` version, source encoding, doc build command, snippet resources |
+| Reflection / JPMS | Module names, module path, `exports`/`opens`, caller module, class loader when relevant |
+| MethodHandle | `MethodType`, `Lookup.lookupClass()`, lookup modes, module read/open permissions |
+| DNS | Host/query, network/resolver context, cache policy, timestamp; avoid hard-coding non-contract IPs |
 
-Không ghi tất cả biến môi trường một cách bừa bãi; chúng có thể chứa token, mật khẩu hoặc định danh cá nhân.
+Do not dump all environment variables indiscriminately; they often contain tokens, passwords, or personal identifiers.
 
-## 4. Cấu hình: phải ghi chính xác thứ làm thay đổi phép thử
+## 4. Configuration: Record Exactly What Changes Test Behavior
 
-### 4.1. JVM flags và charset
+### 4.1. JVM Flags and Charset
 
-Đối với mã hóa từ JDK 18, ghi rõ JVM startup flags nếu có, đặc biệt:
+For encoding from JDK 18 onward, record JVM startup flags if present, especially:
 
 ```shell
 java -Dfile.encoding=UTF-8 EvidenceProbe.java
 ```
 
-Hoặc khi cần điều tra sự tương thích của dữ liệu cũ:
+Or when investigating legacy data compatibility:
 
 ```shell
 java -Dfile.encoding=COMPAT EvidenceProbe.java
 ```
 
-`UTF-8` và `COMPAT` là các giá trị được hỗ trợ cho `file.encoding` theo JEP 400. Chúng điều khiển lựa chọn default charset khi **khởi động**; không chuyển đổi byte file đã lưu. `System.setProperty("file.encoding", "...")` sau khi JVM đã chạy không phải cơ chế đổi default charset đáng tin cậy.
+`UTF-8` and `COMPAT` are supported values for `file.encoding` per JEP 400. They govern default charset selection at **startup**; they do not convert saved file bytes. Calling `System.setProperty("file.encoding", "...")` after JVM startup is not a reliable way to change the default charset.
 
-Nên ghi cả:
+Record all three:
 
-- `Charset.defaultCharset().name()` — charset thực tế được API trả về.
-- `System.getProperty("file.encoding")` — system property để đối chiếu.
-- `System.getProperty("native.encoding")` — thông tin encoding của môi trường nếu có, không phải công tắc tự thay đổi default charset.
+- `Charset.defaultCharset().name()` — actual charset returned by the API.
+- `System.getProperty("file.encoding")` — system property for cross-reference.
+- `System.getProperty("native.encoding")` — environment encoding info if present; not a switch that changes default charset by itself.
 
-**Không suy rằng `System.out` và `System.err` nhất định dùng `Charset.defaultCharset()`.** Charset standard streams/terminal có hợp đồng riêng, nên khi kiểm tra byte đầu ra cần thu **byte thực tế** hoặc cấu hình stream được nêu rõ.
+**Do not assume `System.out` and `System.err` always use `Charset.defaultCharset()`.** Standard streams and terminals follow their own contracts, so when checking output bytes, capture **actual bytes** or document explicit stream configuration.
 
-### 4.2. Cấu hình HTTP và module
+### 4.2. HTTP and Module Configuration
 
-Ví dụ báo cáo cấu hình:
+Example configuration report:
 
 ```yaml
 configuration:
@@ -164,15 +164,15 @@ configuration:
     targetPackageOpenToCaller: false
 ```
 
-Đây là **ví dụ về cấu trúc báo cáo**, không phải trạng thái quan sát của workspace người học. Trong test thật, phải điền theo command line, module descriptors và response headers được ghi lại.
+This is an **example report structure**, not the observed state of the learner's workspace. In real tests, fill it from the recorded command line, module descriptors, and response headers.
 
-`Content-Type`, `Content-Encoding` và charset là ba khái niệm khác nhau. Nếu body bị nén, cần phân biệt byte truyền qua transport với byte representation sau khi giải nén trước khi so sánh nội dung.
+`Content-Type`, `Content-Encoding`, and charset are three distinct concepts. If a body is compressed, separate wire bytes from the decompressed representation before comparing content.
 
-## 5. Đầu vào: mô tả được cả biểu diễn người đọc và byte máy đọc
+## 5. Input: Describe Both Human-Readable Text and Machine-Readable Bytes
 
-### 5.1. Vì sao chỉ ghi “đầu vào là Cà” chưa đủ?
+### 5.1. Why Saying "Input Is `Cà`" Is Insufficient
 
-Ký tự `Cà` nhìn thấy trên màn hình không cho biết file hoặc request đã chứa byte nào. Trong UTF-8:
+The characters `Cà` on screen do not reveal which bytes a file or request actually contained. In UTF-8:
 
 ```text
 Text:      Cà
@@ -180,20 +180,20 @@ UTF-8 hex: 43 C3 A0
 Byte count: 3
 ```
 
-Nếu file cũ dùng charset khác, cùng nội dung hiển thị có thể có byte khác. Nếu phần mềm đọc sai, thông tin bị thay bằng `U+FFFD` có thể khiến ta không khôi phục được byte ban đầu.
+If an older file used another charset, identical visual text can have different bytes. If software misreads it, replacing broken bytes with `U+FFFD` can make the original bytes unrecoverable.
 
-Một input record tốt có cả:
+A thorough input record includes:
 
-- Giá trị văn bản mong đợi và charset nguồn được quy định.
-- Byte hex **nếu test liên quan byte**.
-- Độ dài byte, BOM/newline nếu quan trọng.
-- SHA-256 của fixture khi file dài hoặc nhị phân.
-- Nguồn gốc fixture: file tạo từ công cụ nào và được xác nhận bằng gì.
-- Giới hạn dữ liệu: có được rút gọn, giả lập hay đã được ẩn thông tin nhạy cảm không.
+- Expected text value and specified source charset.
+- Hex bytes **when the test involves bytes**.
+- Byte length and BOM/line endings if significant.
+- Fixture SHA-256 hash for larger or binary files.
+- Fixture provenance: which tool created it and how it was verified.
+- Data constraints: whether truncated, synthetic, or redacted for sensitive info.
 
-### 5.2. Dùng oracle độc lập với API đang kiểm tra
+### 5.2. Use an Oracle Independent of the API Under Test
 
-Ví dụ đúng:
+Good example:
 
 ```java
 byte[] expected = {
@@ -206,46 +206,46 @@ byte[] actual = "Cà".getBytes(
 boolean passed = java.util.Arrays.equals(expected, actual);
 ```
 
-`expected` chứa byte lấy từ quy tắc UTF-8, không được tạo bằng chính lời gọi `getBytes` đang cần kiểm tra.
+`expected` holds bytes derived from UTF-8 rules rather than generated by calling the very `getBytes` method under test.
 
-Ví dụ **yếu**:
+**Weak** example:
 
 ```java
 byte[] expected = text.getBytes(StandardCharsets.UTF_8);
 byte[] actual = text.getBytes(StandardCharsets.UTF_8);
 
-// Hai mảng luôn khớp, chưa chứng minh implementation đúng
-// với oracle byte độc lập của đặc tả UTF-8.
+// Both arrays always match, failing to verify the implementation
+// against an independent byte oracle from the UTF-8 specification.
 ```
 
-Việc so sánh hai phép mã hóa giống hệt có thể kiểm tra tính nhất quán, nhưng không đủ để kết luận byte đúng theo một nguồn chuẩn độc lập.
+Comparing two identical encoding calls checks self-consistency, not correctness against an independent standard.
 
-## 6. Kỳ vọng: dựa trên hợp đồng, không “đoán điều sẽ xảy ra”
+## 6. Expectations: Base Them on Contracts, Not Guesses
 
-Khi ghi `expected`, phân biệt:
+When writing `expected`, distinguish:
 
-| Loại kỳ vọng | Ví dụ | Căn cứ phù hợp |
+| Expectation Type | Example | Proper Basis |
 | --- | --- | --- |
-| Byte chính xác | `Cà` → `43 C3 A0` | Unicode/UTF-8 |
-| Chuỗi đúng | Strict UTF-8 decode `43 C3 A0` → `Cà` | CharsetDecoder/UTF-8 |
+| Exact bytes | `Cà` → `43 C3 A0` | Unicode / UTF-8 |
+| Valid string | Strict UTF-8 decode `43 C3 A0` → `Cà` | `CharsetDecoder` / UTF-8 |
 | Exception | Strict decode `C3 28` → `MalformedInputException` | `CharsetDecoder` + `CodingErrorAction.REPORT` |
-| HTTP status | GET fixture tồn tại → `200` | Hợp đồng server/endpoint |
-| HTTP body | Body GET trùng byte fixture nguồn | Hợp đồng file server |
-| Reflection | Private access bị module đóng từ chối | `AccessibleObject`/JPMS với module graph cụ thể |
-| MethodHandle | `invokeExact` sai descriptor → `WrongMethodTypeException` | MethodHandle method type contract |
-| Javadoc | Kết quả snippet hiện đúng mã và markups | Tài liệu `javadoc`/snippet và output build |
+| HTTP status | GET existing fixture → `200` | Server / endpoint contract |
+| HTTP body | GET body matches source fixture bytes | File server contract |
+| Reflection | Private access denied by closed module | `AccessibleObject` / JPMS for specific module graph |
+| MethodHandle | `invokeExact` with wrong descriptor → `WrongMethodTypeException` | `MethodHandle` method type contract |
+| Javadoc | Snippet output renders right code and markup | `javadoc` / snippet docs and build output |
 
-**Không ghi chung một status cố định cho mọi điều kiện.** Ví dụ một server có thể trả status khác nếu request method không được hỗ trợ; phải định nghĩa kỳ vọng theo đúng implementation và phiên bản đang kiểm tra.
+**Never assume one fixed status across all conditions.** For example, a server may return a different status for an unsupported HTTP method; define expectations for the exact implementation and version under test.
 
-### 6.1. Kỳ vọng exception phải đủ cụ thể
+### 6.1. Exception Expectations Must Be Specific
 
-Thay vì:
+Instead of:
 
 ```text
-Expected: lỗi Java
+Expected: Java error
 ```
 
-Hãy ghi:
+Write:
 
 ```text
 Expected: java.nio.charset.MalformedInputException
@@ -254,13 +254,13 @@ Config: onMalformedInput(REPORT)
 Input hex: C3 28
 ```
 
-Nếu API có thể báo các lớp exception khác nhau theo những điều kiện khác nhau, hãy ghi rõ case nào cần loại nào. Trong test production, tránh `catch (Exception)` rồi coi mọi exception là PASS.
+If an API can throw different exception classes under different conditions, specify which case expects which class. In production tests, avoid `catch (Exception)` treating every exception as PASS.
 
-## 7. Kết quả thực tế và bằng chứng: lưu cái cần để tái kiểm chứng
+## 7. Actual Results and Evidence: Save What Is Needed to Re-Verify
 
-### 7.1. Ghi observed riêng biệt với verdict
+### 7.1. Record `observed` Separately from `verdict`
 
-Ví dụ:
+Example:
 
 ```text
 Case ID: UTF8-ENCODE-001
@@ -271,51 +271,51 @@ Actual size:    3
 Verdict: PASS
 ```
 
-Với trường hợp không hợp lệ:
+For an invalid-input case:
 
 ```text
 Case ID: UTF8-STRICT-002
 Input bytes:    C3 28
 Expected:       java.nio.charset.MalformedInputException
 Actual:         java.nio.charset.MalformedInputException
-Verdict:        PASS (vì lỗi này là kỳ vọng)
+Verdict:        PASS (because this failure is expected)
 ```
 
-Hai đoạn trên là **ví dụ minh họa dạng báo cáo**; phải chạy code để có quan sát thực tế trên máy người học.
+These two blocks are **illustrative report formats**; run the code to obtain actual observations on your machine.
 
-### 7.2. Khi nào lưu hex, khi nào lưu SHA-256?
+### 7.2. When to Store Hex vs. SHA-256
 
-| Tình huống | Bằng chứng phù hợp |
+| Situation | Appropriate Evidence |
 | --- | --- |
-| Byte ngắn, có thể công khai | Hex đầy đủ, độ dài và charset |
-| File vừa/nhỏ dùng làm fixture | Độ dài + hex vùng liên quan + SHA-256 + fixture version |
-| File lớn/nhị phân | Độ dài + SHA-256 + vị trí khác biệt; giữ file fixture chuẩn |
-| Payload có dữ liệu nhạy cảm | Hash và số liệu đã được phép công bố; hạn chế lưu raw payload |
-| HTTP | Status + header cần thiết + byte body/hash + URL/route đã ẩn thông tin nhạy cảm |
-| Exception | Fully qualified class name, operation, input/config, stack trace được lọc thông tin bí mật |
+| Short, non-sensitive bytes | Full hex, length, and charset |
+| Small/medium fixture files | Length + relevant hex slice + SHA-256 + fixture version |
+| Large or binary files | Length + SHA-256 + diff offset; keep canonical fixture file |
+| Payloads with sensitive data | Hash and approved summary metrics; avoid storing raw payload |
+| HTTP | Status + key headers + body bytes/hash + redacted URL/route |
+| Exceptions | Fully qualified class name, operation, input/config, redacted stack trace |
 
-SHA-256 có thể giúp xác định hai bản nội dung có cùng byte hay không với độ tin cậy rất cao. **Chỉ có hash mà không có fixture chuẩn để so** chưa đủ kết luận body đúng hợp đồng; ít nhất cần hash kỳ vọng từ nguồn độc lập, độ dài và quy tắc tạo fixture.
+SHA-256 confirms with very high confidence whether two artifacts share identical bytes. **A hash alone without a canonical reference fixture** is not enough to prove a body meets the contract; you need at least an independently expected hash, length, and fixture-generation rule.
 
-Không đưa mật khẩu, token trong query string, cookie, `Authorization` header hoặc dữ liệu khách hàng thật vào report không được bảo vệ. Hash của dữ liệu có entropy thấp cũng có thể làm lộ thông tin qua đoán giá trị, nên không coi hash là biện pháp ẩn danh tuyệt đối.
+Never include passwords, query-string tokens, cookies, `Authorization` headers, or real customer data in unprotected reports. Hashes of low-entropy data can also leak values via guessing, so never treat hashing as absolute anonymization.
 
-### 7.3. Exception message không phải hợp đồng ổn định
+### 7.3. Exception Messages Are Not a Stable Contract
 
-Nên ưu tiên kiểm tra:
+Prefer checking:
 
 1. Fully qualified class name.
-2. API gây exception.
-3. Dữ liệu và cấu hình dẫn tới lỗi.
-4. Cause chain và stack trace **khi cần** chẩn đoán.
+2. API throwing the exception.
+3. Input data and configuration triggering the error.
+4. Cause chain and stack trace **when needed** for diagnosis.
 
-Không cố định test bằng cách so sánh nguyên văn `getMessage()` giữa các bản JDK. Nội dung message, stack frames và đường dẫn trong thông báo có thể thay đổi theo JDK, provider hoặc môi trường.
+Do not make tests brittle by asserting verbatim `getMessage()` strings across JDK releases. Message wording, stack frames, and embedded paths can vary across JDKs, providers, and environments.
 
-Với `MalformedInputException`, có thể ghi thêm `getInputLength()`. Chỉ số này là **độ dài input malformed**, **không phải vị trí byte lỗi**. Khi cần offset, có thể dùng API incremental `CharsetDecoder.decode(ByteBuffer, CharBuffer, boolean)` và vị trí buffer khi nhận `CoderResult.isError()`.
+For `MalformedInputException`, you can also record `getInputLength()`. That number is **the malformed input length**, **not the error byte offset**. When an offset is required, use the incremental API `CharsetDecoder.decode(ByteBuffer, CharBuffer, boolean)` and read the buffer position when `CoderResult.isError()` is true.
 
-## 8. Chương trình Java hoàn chỉnh: tạo bằng chứng UTF-8 có thể kiểm tra lại
+## 8. Complete Java Program: Generating Verifiable UTF-8 Evidence
 
-Chương trình sau tạo hai case độc lập. Nó dùng các API đã có từ JDK 18 trở về sau, không phụ thuộc terminal charset để kiểm chứng byte: hex ASCII được ghi ra stdout, còn oracle byte được khai báo độc lập.
+The program below creates two independent test cases. It uses APIs available from JDK 18 onward without depending on terminal charset for byte verification: ASCII hex is printed to stdout, and the byte oracle is declared independently.
 
-Tạo file `EvidenceProbe.java` với nội dung:
+Create `EvidenceProbe.java`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -366,7 +366,7 @@ public final class EvidenceProbe {
         System.out.println("native.encoding="
                 + System.getProperty("native.encoding"));
 
-        // Case 1: oracle byte độc lập với API getBytes().
+        // Case 1: byte oracle independent of getBytes().
         byte[] actual = "Cà".getBytes(StandardCharsets.UTF_8);
         String expectedHex = HEX.formatHex(EXPECTED_UTF8);
         String actualHex = HEX.formatHex(actual);
@@ -383,7 +383,7 @@ public final class EvidenceProbe {
                 + (bytesMatch ? "PASS" : "FAIL"));
         require(bytesMatch, "UTF-8 byte mismatch");
 
-        // Case 2: byte malformed phải bị từ chối.
+        // Case 2: malformed bytes must be rejected.
         byte[] malformed = {
                 (byte) 0xC3, (byte) 0x28
         };
@@ -412,34 +412,34 @@ public final class EvidenceProbe {
 }
 ```
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```shell
 java EvidenceProbe.java
 ```
 
-Hoặc biên dịch trước nếu quy trình CI cần tách compile và run:
+Or compile first if your CI pipeline separates compile and run:
 
 ```shell
 javac -encoding UTF-8 EvidenceProbe.java
 java EvidenceProbe
 ```
 
-Lưu ý:
+Notes:
 
-- Java source-file mode có từ trước JDK 18 và vẫn được hỗ trợ.
-- File nguồn được lưu **UTF-8**; dùng `javac -encoding UTF-8` giúp việc biên dịch nguồn có dấu không phụ thuộc lựa chọn môi trường.
-- `HexFormat` có từ Java 17, nên dùng được với Java 18 và các JDK mới.
-- `C3 28` là byte không hợp lệ theo UTF-8; strict decoder với `REPORT` sẽ ném `MalformedInputException`.
-- `malformedInputLength` không được hiểu là vị trí offset của lỗi.
-- Lệnh chạy xuất nhiều trường môi trường; chỉ chia sẻ các trường không nhạy cảm.
-- Chương trình không cần Internet, database hoặc Simple Web Server để có thể tái hiện.
+- Java source-file mode predates JDK 18 and remains supported.
+- The source file is saved as **UTF-8**; `javac -encoding UTF-8` keeps compilation of accented characters independent of environment settings.
+- `HexFormat` arrived in Java 17 and works in Java 18 and newer JDKs.
+- `C3 28` is invalid UTF-8; a strict decoder with `REPORT` throws `MalformedInputException`.
+- `malformedInputLength` must not be interpreted as an error offset.
+- The run prints several environment fields; share only non-sensitive fields.
+- The program requires no Internet access, database, or Simple Web Server to reproduce.
 
-Nếu có lỗi trước khi in `OVERALL=PASS`, đó là phép thử thất bại và cần giữ nguyên log. Đừng sửa expected thành actual chỉ để làm build xanh.
+If an error occurs before `OVERALL=PASS` is printed, that is a failed verification and the log must be preserved. Never change `expected` to match `actual` just to turn a build green.
 
-### 8.1. Dạng log mong đợi
+### 8.1. Expected Log Format
 
-Các dòng không phụ thuộc bản JDK hoặc hệ điều hành:
+Lines independent of JDK version or OS:
 
 ```text
 CASE UTF8-ENCODE-001
@@ -456,23 +456,23 @@ verdict=PASS
 OVERALL=PASS
 ```
 
-Các dòng `runtimeVersion`, `javaVendor`, `osName`, `file.encoding` và `native.encoding` phải ghi theo giá trị thực tế. Ví dụ trên là **kỳ vọng để người học đối chiếu sau khi chạy**, không phải log đã được thu trên một máy cụ thể.
+Lines `runtimeVersion`, `javaVendor`, `osName`, `file.encoding`, and `native.encoding` must be populated with real values. The snippet above is an **expected pattern to compare after running**, not a log captured on a specific machine.
 
-### 8.2. Tại sao test thứ hai là PASS khi có exception?
+### 8.2. Why Is the Second Test `PASS` When an Exception Occurs?
 
-Đối với đầu vào malformed, ứng dụng được yêu cầu **từ chối byte sai**. `MalformedInputException` là hành vi đúng theo hợp đồng strict decoding. Vì vậy:
+For malformed input, the application is required to **reject invalid bytes**. `MalformedInputException` is the correct behavior under strict decoding. Therefore:
 
-- Có đúng exception → PASS.
-- Không có exception → FAIL.
-- Có exception không liên quan → FAIL hoặc BLOCKED tùy nguyên nhân, **không mặc nhiên PASS**.
+- Expected exception thrown → PASS.
+- No exception thrown → FAIL.
+- Unrelated exception thrown → FAIL or BLOCKED depending on cause, **never automatically PASS**.
 
-Cách đánh giá này hữu ích cả với Reflection/MethodHandle: exception có thể là kết quả mong đợi của một case quyền truy cập bị từ chối.
+This evaluation pattern also applies to Reflection and MethodHandle: an exception can be the expected outcome when access is denied.
 
-## 9. Khi cần bằng chứng offset byte lỗi
+## 9. When You Need Error Byte-Offset Evidence
 
-`CharsetDecoder.decode(ByteBuffer)` tiện dụng để biết có lỗi nhưng `MalformedInputException.getInputLength()` không cung cấp byte offset. Khi cần chẩn đoán chính xác vị trí trong input, dùng incremental decoding.
+`CharsetDecoder.decode(ByteBuffer)` conveniently detects errors, yet `MalformedInputException.getInputLength()` does not give the byte offset. When you need the exact position in input, use incremental decoding.
 
-Ví dụ với dữ liệu `41 42 C3 28`:
+Example with bytes `41 42 C3 28`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -500,87 +500,87 @@ if (result.isError()) {
 }
 ```
 
-Với byte trên, offset tính từ 0 bắt đầu tại `2`. Đây là thông tin hữu ích để đối chiếu với hexdump của file.
+With the bytes above, the 0-based offset starts at `2`. This is useful for cross-referencing a file hexdump.
 
-Với dữ liệu stream chia nhiều buffer, cần giữ đúng byte chưa tiêu thụ giữa các lần decode và tính **offset tuyệt đối** dựa trên tổng số byte đã đọc/tiêu thụ trước đó. Không dùng trực tiếp `input.position()` của một chunk rồi coi đó là offset tính từ đầu file.
+For streams split across multiple buffers, preserve unconsumed bytes across decode calls and compute the **absolute offset** from the total bytes previously consumed. Never take `input.position()` of a single chunk as the offset from the start of the file.
 
-## 10. Mẫu báo cáo Markdown thống nhất cho nhóm hoặc CI
+## 10. Unified Markdown Report Template for Teams and CI
 
-Mẫu dưới đây có thể sao chép cho từng lần kiểm chứng. Dấu ngoặc vuông là chỗ người kiểm thử **phải điền bằng dữ liệu thật**; không nên giữ nguyên trong báo cáo đã nộp.
+The template below can be copied for each verification run. Bracketed placeholders **must be replaced with real data**; never leave them unfilled in a submitted report.
 
 ```markdown
-# Báo cáo kiểm chứng: [chủ đề / case ID]
+# Verification Report: [topic / case ID]
 
-## A. Thông tin lần chạy
-- Run ID: [định danh duy nhất]
+## A. Run Metadata
+- Run ID: [unique identifier]
 - Timestamp UTC: [ISO-8601]
-- Người/CI job thực hiện: [ID phù hợp, không chứa bí mật]
-- Source revision: [commit hoặc artifact version]
-- Mục tiêu: [hợp đồng API cần xác nhận]
+- Executor / CI job: [appropriate ID, no secrets]
+- Source revision: [commit or artifact version]
+- Objective: [API contract to verify]
 
-## B. Môi trường
-- JDK/JVM: [java -version thực tế]
+## B. Environment
+- JDK/JVM: [actual java -version]
 - Java vendor: [...]
 - OS/architecture: [...]
 - Build tools/dependencies: [...]
-- Runtime location: [local/container/CI; không lộ đường dẫn nhạy cảm]
+- Runtime location: [local/container/CI; no sensitive paths]
 
-## C. Cấu hình
+## C. Configuration
 - JVM startup flags: [...]
 - Default charset: [...]
 - File/protocol charset: [...]
 - Module path / opens / reads: [...]
-- HTTP/terminal settings nếu có: [...]
+- HTTP/terminal settings if any: [...]
 
-## D. Đầu vào và thao tác
+## D. Input and Steps
 - Input source: [...]
 - Input string/shape: [...]
 - Input byte count: [...]
-- Input hex hoặc fixture hash: [...]
+- Input hex or fixture hash: [...]
 - Steps/commands: [...]
 
-## E. Kỳ vọng
+## E. Expected
 - Expected result: [...]
-- Expected byte hex hoặc exception class: [...]
-- Căn cứ: [URL/spec/API version]
+- Expected byte hex or exception class: [...]
+- Basis: [URL/spec/API version]
 - Acceptance criterion: [...]
 
-## F. Kết quả thực tế
+## F. Actual Result
 - Actual value/status: [...]
 - Actual byte count / hex / hash: [...]
-- Actual exception và cause chain nếu có: [...]
+- Actual exception and cause chain if any: [...]
 - Exit code: [...]
 
-## G. Bằng chứng
-- Log/artifact tham chiếu: [...]
-- Byte offset hoặc HTTP headers nếu liên quan: [...]
-- Redaction đã áp dụng: [...]
-- Hạn chế/chưa kiểm chứng: [...]
+## G. Evidence
+- Referenced log/artifact: [...]
+- Byte offset or HTTP headers if relevant: [...]
+- Applied redaction: [...]
+- Limitations / unverified aspects: [...]
 
-## H. Kết luận
+## H. Verdict
 - Verdict: [PASS / FAIL / SKIP / BLOCKED]
 - Expected vs actual: [...]
-- Cách tái hiện: [...]
-- Hướng xử lý nếu FAIL: [...]
+- Reproduction steps: [...]
+- Follow-up if FAIL: [...]
 ```
 
-Báo cáo cuối cùng nên gắn artifact kiểm thử hoặc log thực tế trong kho nội bộ theo chính sách dự án. Không cần chép toàn bộ stack trace dài vào phần tóm tắt nếu có file log chứa bằng chứng đầy đủ.
+The final report should attach test artifacts or real logs in an internal repository per project policy. You do not need to paste huge stack traces into the summary if an attached log file contains full evidence.
 
-### 10.1. Bản ghi dạng bảng cho nhiều test case
+### 10.1. Tabular Record for Multiple Test Cases
 
-| Case ID | Đầu vào | Kỳ vọng | Quan sát | Bằng chứng | Verdict |
+| Case ID | Input | Expected | Observed | Evidence | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| `UTF8-ENCODE-001` | `Cà` | `43C3A0` | Từ run thực | Hex/size | Chưa chạy |
-| `UTF8-STRICT-002` | `C328` | `MalformedInputException` | Từ run thực | Exception class/input | Chưa chạy |
-| `HTTP-FILE-003` | GET fixture | Status/body khớp fixture | Từ run thực | Status/header/body hash | Chưa chạy |
-| `REFLECT-ACCESS-004` | Private member qua module đóng | Truy cập bị từ chối | Từ run thực | Module graph/exception | Chưa chạy |
-| `MH-LOOKUP-005` | Lookup thiếu quyền | `IllegalAccessException` | Từ run thực | Lookup modes/opens/reads | Chưa chạy |
+| `UTF8-ENCODE-001` | `Cà` | `43C3A0` | From real run | Hex/size | Not run |
+| `UTF8-STRICT-002` | `C328` | `MalformedInputException` | From real run | Exception class/input | Not run |
+| `HTTP-FILE-003` | GET fixture | Status/body match fixture | From real run | Status/header/body hash | Not run |
+| `REFLECT-ACCESS-004` | Private member across closed module | Access denied | From real run | Module graph/exception | Not run |
+| `MH-LOOKUP-005` | Unprivileged lookup | `IllegalAccessException` | From real run | Lookup modes/opens/reads | Not run |
 
-Trong bảng trên, `Chưa chạy` là trạng thái ban đầu của template, **không phải kết quả kiểm chứng đã hoàn tất**. Khi chạy xong, thay bằng `PASS`/`FAIL` hoặc ghi `SKIP`/`BLOCKED` có lý do.
+In the table above, `Not run` is the template's initial state, **not a completed verification result**. Once executed, replace it with `PASS`/`FAIL`, or `SKIP`/`BLOCKED` with a reason.
 
-## 11. Mở rộng báo cáo cho HTTP: status, header và byte phải cùng xuất hiện
+## 11. Extending Reports for HTTP: Status, Headers, and Bytes Together
 
-Nếu bài thực hành dùng `jwebserver` hoặc `SimpleFileServer`, mở trang trong browser chưa đủ. Hãy dùng Java `HttpClient` để nhận response byte:
+When an exercise uses `jwebserver` or `SimpleFileServer`, opening a page in a browser is not enough. Use Java `HttpClient` to capture response bytes:
 
 ```java
 import java.net.URI;
@@ -612,53 +612,53 @@ System.out.println("bodyHex=" + HexFormat.of()
         .formatHex(bytes, 0, Math.min(bytes.length, 32)));
 ```
 
-Ví dụ trên là **đoạn code dùng trong một chương trình Java có import/entrypoint phù hợp**, không tự khởi chạy server. Người học phải chuẩn bị file fixture, khởi chạy server và ghi cấu hình thực tế.
+This snippet is **code meant for a Java program with proper imports and entrypoint**, and does not start a server itself. Learners must prepare the fixture file, start the server, and record the actual configuration.
 
-### 11.1. Mẫu expected cho HTTP
+### 11.1. Sample Expectations for HTTP
 
-Nếu server phục vụ file tĩnh ở loopback, có thể xác định:
+When a server serves static files on loopback, you can define:
 
-- GET tới file fixture tồn tại → kỳ vọng `200` theo hợp đồng server.
-- `Content-Type` → media type kỳ vọng; không mặc định có `charset=UTF-8`.
-- Byte body → so trực tiếp với `Files.readAllBytes(fixture)` hoặc hash độc lập.
-- `Content-Length` → nếu có, đối chiếu với độ dài byte theo ngữ nghĩa HTTP phù hợp.
-- HTTP HEAD → không có response body; có thể dùng để kiểm tra metadata.
-- File không tồn tại → kỳ vọng status theo hợp đồng server/route; ghi rõ.
+- GET to an existing fixture file → expect `200` per server contract.
+- `Content-Type` → expected media type; do not assume `charset=UTF-8` is present by default.
+- Body bytes → compare directly with `Files.readAllBytes(fixture)` or an independent hash.
+- `Content-Length` → if present, verify against byte length per HTTP semantics.
+- HTTP HEAD → no response body; useful for inspecting metadata.
+- Missing file → expected status per server/route contract; state explicitly.
 
-Nếu response có `Content-Encoding: gzip`, đừng so byte nén với text UTF-8 trực tiếp. Trước tiên xác định bài test đang cần xác minh **byte wire** hay **representation đã giải nén**, rồi xử lý content coding đúng trước khi so.
+If a response carries `Content-Encoding: gzip`, do not compare compressed bytes directly against UTF-8 text. First clarify whether the test checks **wire bytes** or the **decoded representation**, then apply proper content-decoding before comparing.
 
-`BodyHandlers.ofByteArray()` giúp giữ body dưới dạng byte để so sánh. `BodyHandlers.ofString()` trên Java HTTP Client có hợp đồng xử lý charset từ `Content-Type` và có fallback; vì vậy không dùng chuỗi sau giải mã thay cho bằng chứng raw bytes trong bài test byte.
+`BodyHandlers.ofByteArray()` preserves the body as raw bytes for comparison. `BodyHandlers.ofString()` in Java's HTTP Client interprets charset from `Content-Type` with a fallback; therefore, never substitute decoded strings for raw-byte evidence in byte-level tests.
 
-## 12. Mở rộng cho Reflection và MethodHandle: báo cáo đúng loại ngoại lệ
+## 12. Extending for Reflection and `MethodHandle`: Reporting the Right Exception Type
 
-Với kiểm chứng quyền truy cập, phải mô tả **đầy đủ module graph và member**. Một exception trống ngữ cảnh rất khó tái hiện.
+For access-control verification, describe **the complete module graph and member**. A contextless exception is hard to reproduce.
 
 ### 12.1. Reflection `setAccessible(true)`
 
-Báo cáo nên ghi:
+The report should record:
 
 ```text
 Case ID: REFLECT-ACCESS-004
-JDK: [phiên bản thực tế]
+JDK: [actual version]
 Caller module: demo.inspector
 Target module: demo.domain
 Target package: demo.domain.internal
 Target member: private field id
-Caller reads target: true / false (quan sát)
-Target package opens to caller: true / false (quan sát)
+Caller reads target: true / false (observed)
+Target package opens to caller: true / false (observed)
 Operation: Field.setAccessible(true)
 Expected: java.lang.reflect.InaccessibleObjectException
-Actual: [exception class từ run]
+Actual: [exception class from run]
 Verdict: [PASS/FAIL/BLOCKED]
 ```
 
-Không dùng `getDeclaredField` thành công để chứng minh được phép đọc `private`. Nếu module đích không open package cho caller, `setAccessible(true)` có thể ném `InaccessibleObjectException`.
+Never cite a successful `getDeclaredField` as proof that reading a `private` field is permitted. If the target module does not open the package to the caller, `setAccessible(true)` can throw `InaccessibleObjectException`.
 
-`trySetAccessible()` là một phép thử khác: khi không thể bật quyền, nó trả `false`; không thay expected của `trySetAccessible` bằng class exception của `setAccessible(true)`.
+`trySetAccessible()` is a distinct test: when access cannot be enabled, it returns `false`; do not substitute `setAccessible(true)`'s exception class as the expected outcome for `trySetAccessible`.
 
-### 12.2. MethodHandle `privateLookupIn`
+### 12.2. `MethodHandle` `privateLookupIn`
 
-Báo cáo nên ghi cả quyền của lookup gốc:
+The report should also capture the caller lookup's privileges:
 
 ```text
 Case ID: MH-LOOKUP-005
@@ -669,17 +669,17 @@ Caller module reads target: [...]
 Target module opens package to caller: [...]
 Operation: MethodHandles.privateLookupIn(target, caller)
 Expected: java.lang.IllegalAccessException
-Actual: [exception class từ run]
+Actual: [exception class from run]
 Verdict: [PASS/FAIL/BLOCKED]
 ```
 
-Với `privateLookupIn` xuyên module, lookup gốc phải có `PRIVATE` và `MODULE`; module caller phải đọc module đích và module đích phải open package tới caller. Khi thiếu quyền, `IllegalAccessException` là exception được API khai báo.
+For cross-module `privateLookupIn`, the caller lookup must hold `PRIVATE` and `MODULE` modes; the caller module must read the target module; and the target module must open the package to the caller. When access is missing, `IllegalAccessException` is the documented exception.
 
-**Đừng gộp hai phép kiểm tra quyền thành cùng một expected exception.** `setAccessible(true)` và `privateLookupIn` có hợp đồng lỗi khác nhau.
+**Do not collapse both access checks into one shared expected exception.** `setAccessible(true)` and `privateLookupIn` have different failure contracts.
 
-### 12.3. Exception trong MethodHandle invocation
+### 12.3. Exceptions During `MethodHandle` Invocation
 
-Nếu phép thử liên quan `invokeExact`, ghi rõ `MethodType` của handle và **method type mà call site yêu cầu**. `WrongMethodTypeException` có thể xuất hiện khi hai kiểu này không khớp.
+When a test involves `invokeExact`, record the handle's `MethodType` and **the method type demanded by the call site**. `WrongMethodTypeException` occurs when those two types mismatch.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -689,7 +689,7 @@ import java.lang.invoke.WrongMethodTypeException;
 MethodHandle identity = MethodHandles.identity(int.class);
 
 try {
-    // Handle thực: (int)int; call site yêu cầu (int)long.
+    // Handle type: (int)int; call site demands (int)long.
     long value = (long) identity.invokeExact(7);
     throw new AssertionError("Expected WrongMethodTypeException");
 } catch (WrongMethodTypeException expected) {
@@ -697,141 +697,141 @@ try {
 }
 ```
 
-Đoạn trên cho thấy exception **được kỳ vọng** là một kết quả đúng. Không cần kiểm tra nguyên văn message của `WrongMethodTypeException`; ghi class, method type và line gọi.
+The snippet shows an **expected exception** as a passing outcome. You do not need to assert verbatim message text of `WrongMethodTypeException`; record the class, method type, and invocation line.
 
-## 13. Mở rộng cho Javadoc và Resolver: khi byte không phải bằng chứng chính
+## 13. Extending for Javadoc and Resolvers: When Bytes Are Not Primary Evidence
 
-Không phải bài nào cũng có byte hoặc exception. Cấu trúc báo cáo vẫn giữ nguyên, nhưng loại evidence phải tương ứng với hợp đồng.
+Not every test centers on bytes or exceptions. The report structure stays the same, while evidence matches the contract.
 
 ### 13.1. Javadoc `@snippet`
 
-Khi kiểm chứng JEP 413 trên JDK hiện đại:
+When verifying JEP 413 on modern JDKs:
 
-- **Môi trường:** `javadoc -version`, JDK đang dùng và build settings.
-- **Cấu hình:** source encoding, source path, snippet-files root, doclint nếu áp dụng.
-- **Đầu vào:** Javadoc comment và mã snippet được chỉ định.
-- **Kỳ vọng:** tài liệu được tạo thành công; code và vùng/highlight đúng markup.
-- **Actual:** exit code của `javadoc` và HTML output.
-- **Evidence:** log build, đoạn HTML kết quả, ảnh/ảnh chụp render khi cần kiểm tra thị giác.
+- **Environment:** `javadoc -version`, active JDK, and build settings.
+- **Configuration:** source encoding, source path, snippet-files root, doclint flags if used.
+- **Input:** Javadoc comments and designated snippet code.
+- **Expected:** documentation builds cleanly; code and regions/highlights follow markup.
+- **Actual:** `javadoc` exit code and HTML output.
+- **Evidence:** build logs, resulting HTML excerpt, and rendered screenshots when visual checks are needed.
 
-Đừng lấy screenshot đẹp làm bằng chứng duy nhất: nếu build không thành công hoặc code block thiếu dòng, cần log lệnh và output để tìm nguyên nhân.
+Never rely solely on a nice-looking screenshot: if the build failed or a code block dropped lines, command logs and outputs are needed to find the root cause.
 
-### 13.2. `InetAddress` và Resolver
+### 13.2. `InetAddress` and Resolvers
 
-Khi kiểm chứng phân giải tên:
+When verifying name resolution:
 
-- Không cố định một IP của domain Internet công cộng làm expected vĩnh viễn.
-- Ghi hostname/query, API gọi, cache/resolver context, IPv4/IPv6 và thời điểm.
-- Nếu muốn test deterministic, dùng resolver giả lập hoặc fixture nội bộ có hợp đồng rõ.
-- Nếu môi trường không có DNS/network như yêu cầu, đánh dấu `BLOCKED` hoặc `SKIP` có lý do, không chấp nhận một lỗi mạng ngẫu nhiên làm PASS.
-- Nếu kiểm tra `UnknownHostException`, phải kiểm soát tình huống hostname không thể phân giải theo fixture/hợp đồng của test; không suy từ một DNS public thay đổi liên tục.
+- Never hard-code a public Internet domain's IP as a permanent expected value.
+- Record hostname/query, API called, cache/resolver context, IPv4/IPv6, and timestamp.
+- For deterministic tests, use a mock resolver or internal fixture with a defined contract.
+- If the environment lacks required DNS/network access, mark `BLOCKED` or `SKIP` with a reason—never treat an accidental network failure as PASS.
+- When testing `UnknownHostException`, control the unresolvable hostname via a test fixture or contract rather than relying on a fluctuating public DNS entry.
 
-Trong báo cáo tổng hợp, không ép mọi case dùng `byteHex`. Dùng **dạng bằng chứng mạnh nhất có thể tái hiện**: byte, exception, status/header, API output, build log hoặc kết quả có assertion.
+In integrated reports, never force every case into `byteHex`. Use **the strongest reproducible evidence available**: bytes, exceptions, status/headers, API output, build logs, or assertion-backed test outcomes.
 
-## 14. Tiêu chí PASS/FAIL và chính sách với dữ liệu không ổn định
+## 14. PASS/FAIL Criteria and Handling Non-Deterministic Data
 
-### 14.1. Bảng trạng thái đề nghị
+### 14.1. Recommended Status Table
 
-| Trạng thái | Khi dùng | Điều bắt buộc phải ghi |
+| Status | When to Use | Required Details |
 | --- | --- | --- |
-| `PASS` | Actual thỏa acceptance criteria đã định trước | Bằng chứng và môi trường |
-| `FAIL` | Chạy được nhưng actual không thỏa kỳ vọng | Expected, actual, log, bước tái hiện |
-| `SKIP` | Chủ động không chạy theo điều kiện đã xác định | Quy tắc skip và lý do |
-| `BLOCKED` | Không thể chạy do dependency hoặc môi trường thiếu | Blocker, tác động, cách mở khóa |
+| `PASS` | Actual satisfies predefined acceptance criteria | Evidence and environment |
+| `FAIL` | Ran, yet actual violated expectations | Expected, actual, logs, reproduction steps |
+| `SKIP` | Intentionally skipped under a defined rule | Skip condition and reason |
+| `BLOCKED` | Cannot run due to missing dependency or environment | Blocker, impact, how to unblock |
 
-Không cho `SKIP` và `BLOCKED` được tính là PASS trong tổng hợp. Nếu hệ thống CI có chính sách khác, phải công bố chính sách đó trong báo cáo.
+Never count `SKIP` or `BLOCKED` as PASS in summaries. If a CI system follows a different policy, disclose that policy explicitly in the report.
 
-### 14.2. Không che mất non-determinism
+### 14.2. Never Hide Non-Determinism
 
-Khi test liên quan scheduler, DNS cache, HTTP server, thời gian hoặc tải máy, kết quả có thể biến động. Một báo cáo tốt ghi:
+When tests involve schedulers, DNS caches, HTTP servers, wall-clock time, or machine load, outcomes may vary. A thorough report records:
 
-- Số lần chạy và phân bố kết quả.
-- Bối cảnh môi trường giữa các lần chạy.
-- Những tham số không được kiểm soát.
-- Phép kiểm tra nào cần chạy lại.
-- Có timeout/retry hay không và retry có làm thay đổi tiêu chí pass hay không.
+- Run count and result distribution.
+- Environmental context across runs.
+- Uncontrolled parameters.
+- Which checks need re-running.
+- Whether timeouts/retries exist and whether retries alter the pass criteria.
 
-Không chọn một lần PASS rồi xóa các lần FAIL khác. Nếu có sự không ổn định, gọi đúng tên là **flaky** và bảo lưu bằng chứng.
+Never cherry-pick one passing run and delete failing runs. If instability exists, label it **flaky** and preserve the evidence.
 
-### 14.3. Kết quả đẹp không chứng minh đã kiểm tra đủ
+### 14.3. Clean Results Do Not Prove Full Coverage
 
-Ví dụ một báo cáo có 100% PASS nhưng chỉ chạy trên một OS, một JDK và một charset nguồn không chứng minh tương thích cho mọi môi trường. Kết luận phải giới hạn trong **ma trận điều kiện đã kiểm tra**.
+A report showing 100% PASS on one OS, one JDK, and one source charset does not prove compatibility across all environments. Scope conclusions strictly to **the tested matrix of conditions**.
 
-## 15. Checklist kiểm soát chất lượng báo cáo
+## 15. Report Quality Control Checklist
 
-Trước khi gửi report cho người review hoặc dùng làm bằng chứng CI:
+Before sending a report for review or storing it as CI evidence:
 
-- [ ] Có `caseId` và timestamp cụ thể không?
-- [ ] JDK/JVM vendor, version, OS/architecture là kết quả từ chính run này?
-- [ ] Có ghi launcher flags, module settings, charset và giao thức ảnh hưởng test?
-- [ ] Đầu vào có nguồn gốc rõ và có byte/hash khi cần?
-- [ ] Expected được định nghĩa **trước khi chạy** và có nguồn chính thức?
-- [ ] Actual được lưu riêng, không tự sao chép từ expected?
-- [ ] Byte oracle độc lập với API đang được thử?
-- [ ] Với malformed input, đã kiểm tra exception class đúng thay vì catch mọi exception?
-- [ ] Nếu cần offset, có phân biệt offset với malformed input length?
-- [ ] Với HTTP, có status, headers và body bytes theo đúng mục tiêu?
-- [ ] Với Reflection/MethodHandle, có caller/target module, `opens`/`reads`, member/method type?
-- [ ] Với Javadoc, có log build và artifact output?
-- [ ] Dữ liệu bí mật trong command, URL, log hoặc stack trace đã được loại bỏ?
-- [ ] `SKIP`/`BLOCKED` có lý do và không được đếm như PASS?
-- [ ] Báo cáo có lệnh tái hiện, artifact revision và giới hạn kết luận?
-- [ ] Có thể phân biệt lỗi môi trường với lỗi hợp đồng API?
+- [ ] Are `caseId` and a concrete timestamp present?
+- [ ] Do JDK/JVM vendor, version, and OS/architecture come from this exact run?
+- [ ] Are launcher flags, module settings, charsets, and protocols affecting the test recorded?
+- [ ] Does the input have clear provenance and bytes/hashes where needed?
+- [ ] Was `expected` defined **before execution** from an authoritative source?
+- [ ] Is `actual` captured independently rather than copied from `expected`?
+- [ ] Is the byte oracle independent of the API under test?
+- [ ] For malformed input, is the exact exception class verified instead of catching `Exception`?
+- [ ] When offset is needed, is byte offset distinguished from malformed input length?
+- [ ] For HTTP, are status, headers, and body bytes included as required?
+- [ ] For Reflection/MethodHandle, are caller/target modules, `opens`/`reads`, and member/method types recorded?
+- [ ] For Javadoc, are build logs and output artifacts included?
+- [ ] Have secrets in commands, URLs, logs, and stack traces been redacted?
+- [ ] Do `SKIP`/`BLOCKED` cases state reasons and remain excluded from PASS counts?
+- [ ] Does the report include reproduction commands, artifact revision, and conclusion limits?
+- [ ] Can environment errors be distinguished from API contract failures?
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1.** Vì sao một dòng `PASS` không đủ để xác minh hành vi mặc định UTF-8 trên một JVM?
+**Exercise 1.** Why is a single `PASS` log line insufficient to verify default UTF-8 behavior on a JVM?
 
-*Đáp án:* Thiếu JDK/version, startup flags, input byte và acceptance criteria. PASS không cho biết điều kiện nào đã được thử và có thể tái hiện hay không.
+*Answer:* It lacks JDK/version, startup flags, input bytes, and acceptance criteria. `PASS` does not show which conditions were tested or how to reproduce the run.
 
-**Bài 2.** Kiểm thử mã hóa `Cà` bằng UTF-8: expected nên lấy từ đâu?
+**Exercise 2.** Testing UTF-8 encoding of `Cà`: where should `expected` come from?
 
-*Đáp án:* Byte oracle độc lập theo UTF-8 là `43 C3 A0`. Sau đó mới gọi `getBytes(StandardCharsets.UTF_8)` để thu actual và so sánh.
+*Answer:* From an independent UTF-8 byte oracle (`43 C3 A0`). Only afterward call `getBytes(StandardCharsets.UTF_8)` to obtain `actual` and compare.
 
-**Bài 3.** Giải mã `C3 28` bằng decoder `REPORT` ném `MalformedInputException`. Verdict là gì?
+**Exercise 3.** Decoding `C3 28` with a `REPORT` decoder throws `MalformedInputException`. What is the verdict?
 
-*Đáp án:* PASS nếu acceptance criteria đã yêu cầu từ chối malformed UTF-8 và exception class đúng, có log input/config đầy đủ.
+*Answer:* PASS if the acceptance criteria required rejecting malformed UTF-8, the exception class matches, and inputs/config are properly logged.
 
-**Bài 4.** `MalformedInputException.getInputLength() == 1` có nghĩa byte lỗi ở offset 1 không?
+**Exercise 4.** Does `MalformedInputException.getInputLength() == 1` mean the bad byte is at offset 1?
 
-*Đáp án:* Không. Đây là độ dài chuỗi byte malformed, không phải offset từ đầu input. Dùng `CoderResult`/`ByteBuffer.position()` khi cần offset.
+*Answer:* No. That is the length of the malformed byte sequence, not the offset from the start of input. Use `CoderResult`/`ByteBuffer.position()` when an offset is needed.
 
-**Bài 5.** GET file HTTP trả `200` nhưng byte body khác fixture gốc. Có được ghi PASS không?
+**Exercise 5.** An HTTP GET returns `200`, yet the body bytes differ from the source fixture. Can this be marked PASS?
 
-*Đáp án:* Không. Khi hợp đồng yêu cầu byte trùng fixture, phải ghi FAIL cùng hex/hash và các header liên quan; 200 chỉ xác nhận status.
+*Answer:* No. When the contract requires bytes matching the fixture, record FAIL along with hex/hash and relevant headers; `200` only confirms the status.
 
-**Bài 6.** `setAccessible(true)` thất bại và ném `InaccessibleObjectException`, trong khi `privateLookupIn` thất bại và ném `IllegalAccessException`. Có thể dùng chung expected exception cho hai case không?
+**Exercise 6.** `setAccessible(true)` fails with `InaccessibleObjectException`, while `privateLookupIn` fails with `IllegalAccessException`. Can both cases share the same expected exception?
 
-*Đáp án:* Không. Phải kiểm tra đúng class exception theo từng API và module/lookup conditions.
+*Answer:* No. Verify the exact exception class defined by each API and its module/lookup preconditions.
 
-**Bài 7.** Vì sao không nên lưu `Authorization` header và raw user data vào báo cáo lỗi HTTP?
+**Exercise 7.** Why should `Authorization` headers and raw user data be excluded from HTTP error reports?
 
-*Đáp án:* Chúng có thể chứa token, cookie hoặc dữ liệu cá nhân; chỉ giữ bằng chứng cần thiết, áp dụng redaction và cơ chế lưu trữ an toàn.
+*Answer:* They can contain tokens, cookies, or personal data; retain only necessary evidence, apply redaction, and enforce secure storage.
 
-**Bài 8.** Một test resolver DNS ghi expected là IP duy nhất của domain công cộng và bắt đầu fail sau nhiều tháng. Vấn đề nằm ở đâu?
+**Exercise 8.** A DNS resolver test expects a fixed IP for a public domain and starts failing months later. What is the problem?
 
-*Đáp án:* Kỳ vọng không ổn định theo hệ thống bên ngoài. Cần fixture/resolver kiểm soát hoặc tiêu chí không phụ thuộc một IP công cộng thay đổi.
+*Answer:* Expectations were coupled to an unstable external system. Use a controlled fixture/resolver or criteria that do not depend on a mutable public IP.
 
-**Bài 9.** Vì sao báo cáo phải phân biệt `SKIP` với `BLOCKED`?
+**Exercise 9.** Why must reports distinguish `SKIP` from `BLOCKED`?
 
-*Đáp án:* SKIP là chủ động bỏ qua theo điều kiện, còn BLOCKED là không thể chạy do thiếu dependency/môi trường. Cả hai khác PASS và cần lý do riêng.
+*Answer:* `SKIP` is an intentional omission under defined rules, whereas `BLOCKED` means execution could not proceed due to missing dependencies or environment issues. Neither equals `PASS`, and each requires its own reason.
 
-**Bài 10.** Một phép thử có log kết quả nhưng không biết phiên bản mã nguồn đang chạy. Thiếu trường nào?
+**Exercise 10.** A test has result logs, yet nobody knows which version of the source code ran. Which field is missing?
 
-*Đáp án:* Thiếu source revision/build artifact ID. Nếu không biết code/fixture nào đã chạy, người khác khó tái hiện và so sánh kết quả.
+*Answer:* Source revision / build artifact ID is missing. Without knowing which code and fixtures ran, others cannot reproduce or compare results.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Một báo cáo kiểm chứng đáng tin cậy không chỉ có kết quả đúng/sai mà cần **môi trường, cấu hình, đầu vào, kỳ vọng, kết quả thực tế và bằng chứng**. Đặt `caseId`, timestamp, source revision, thao tác tái hiện, verdict và giới hạn kết luận giúp review và CI dễ hiểu, dễ chạy lại.
+A trustworthy verification report needs not only a pass/fail outcome, but **environment, configuration, inputs, expectations, actual results, and evidence**. Including `caseId`, timestamp, source revision, reproduction steps, verdict, and scope limitations makes reviews and CI runs clear and re-runnable.
 
-- Với **encoding**, dùng byte hex/hash và decoder `REPORT`, kiểm tra exception class khi byte sai.
-- Với **HTTP**, ghi status/header và so byte thật; tránh dựa vào trình duyệt.
-- Với **Reflection/MethodHandle**, ghi module graph, quyền lookup và đúng loại exception.
-- Với **Javadoc** hoặc **resolver**, dùng build log hay fixture kiểm soát thay vì ép một loại bằng chứng không phù hợp.
+- For **encoding**, use byte hex/hashes and a `REPORT` decoder, verifying the exception class on invalid bytes.
+- For **HTTP**, record status/headers and compare real bytes rather than relying on a browser.
+- For **Reflection/MethodHandle**, record the module graph, lookup privileges, and exact exception types.
+- For **Javadoc** or **resolvers**, use build logs or controlled fixtures rather than forcing mismatched evidence types.
 
-Thực hành tổng hợp có giá trị lâu dài trên JDK hiện đại là **lấy kỳ vọng từ hợp đồng, thu bằng chứng từ lần chạy thực, và báo cáo đủ thông tin để người khác bác bỏ hoặc tái hiện kết luận**.
+Integrated practice with lasting value on modern JDKs means **deriving expectations from contracts, gathering evidence from real runs, and reporting enough detail for anyone to refute or reproduce the conclusion**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
 - [OpenJDK — JEP 408: Simple Web Server](https://openjdk.org/jeps/408).

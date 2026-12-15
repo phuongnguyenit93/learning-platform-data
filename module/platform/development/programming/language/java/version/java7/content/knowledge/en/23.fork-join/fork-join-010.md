@@ -1,96 +1,96 @@
-# Fork/Join trong Java: Tác vụ chặn và giao diện ManagedBlocker
+# Fork/Join in Java: Blocking Tasks and the ManagedBlocker Interface
 
-## 1. Tình huống: worker Fork/Join bị chặn thì điều gì xảy ra?
+## 1. Scenario: What Happens When a Fork/Join Worker Blocks?
 
-`ForkJoinPool` trong Java được thiết kế để thực thi các tác vụ có thể phân rã thành phần nhỏ và phân phối qua nhiều worker bằng cơ chế **work-stealing**. Khi một worker hoàn tất hoặc hết việc trong deque riêng, nó có thể lấy việc từ queue khác để tận dụng CPU.
+`ForkJoinPool` in Java is designed to execute tasks decomposable into smaller pieces and distribute them across workers via **work-stealing**. When a worker finishes or empties its own deque, it can take work from another queue to keep CPUs utilized.
 
-Mô hình này đặc biệt phù hợp với công việc **tính toán CPU**, chẳng hạn chia mảng, xử lý cây, tổng hợp độc lập hay các tác vụ `RecursiveTask`/`RecursiveAction`. Một số chương trình cũng đưa các tác vụ có thao tác chờ vào cùng pool, ví dụ:
+This model fits **CPU-bound computations** particularly well, such as array splitting, tree processing, independent aggregations, or `RecursiveTask`/`RecursiveAction` workloads. Some programs also submit tasks containing waiting operations into the same pool, for example:
 
-- Đợi một thông điệp từ `BlockingQueue.take()`.
-- Đợi `CountDownLatch.await()` trong một workflow có tín hiệu từ tác vụ khác.
-- Chờ `ReentrantLock.lockInterruptibly()` hoặc một điều kiện đồng bộ.
-- Gọi I/O/third-party API mà thread hiện tại có thể bị chặn trong một khoảng đáng kể.
-- Đợi một tài nguyên bên ngoài trước khi tính toán tiếp.
+- Waiting for a message from `BlockingQueue.take()`.
+- Waiting on `CountDownLatch.await()` in a workflow signaled by another task.
+- Waiting on `ReentrantLock.lockInterruptibly()` or a synchronization condition.
+- Calling I/O or a third-party API where the current thread can block noticeably.
+- Waiting on an external resource before continuing computation.
 
-Nếu nhiều worker bị chặn bởi các lời gọi như vậy, pool có thể không còn worker rảnh để chạy những tác vụ khác, kể cả tác vụ **có nhiệm vụ giải phóng điều kiện chờ**. Đây là rủi ro thiếu tiến triển (*starvation*) dù vẫn có công việc sẵn trong hàng đợi.
+If too many workers get blocked by such calls, the pool may have no free workers left to run other tasks — including the very task **responsible for releasing the wait condition**. This creates a risk of stalled progress (*starvation*) even while ready work sits in the queue.
 
-Java cung cấp **`ForkJoinPool.ManagedBlocker`** và phương thức **`ForkJoinPool.managedBlock(ManagedBlocker)`** để những đoạn chờ có thể **thông báo cho pool** rằng worker sắp block. Pool **có thể** huy động worker dự phòng để giữ khả năng tiến triển.
+Java provides **`ForkJoinPool.ManagedBlocker`** and **`ForkJoinPool.managedBlock(ManagedBlocker)`** so waiting code can **notify the pool** that a worker is about to block. The pool **may** activate a spare worker to preserve forward progress.
 
-**Thông điệp trung tâm:** `ManagedBlocker` không làm một lời gọi `take()/await()/lock()` trở thành non-blocking; nó giúp pool **nhận biết chỗ có thể chặn và cân nhắc bù parallelism**. Không có bảo đảm rằng lúc nào cũng tạo được thêm thread, không có auto-timeout hay auto-cancel, và không phải tất cả ứng dụng I/O nên chạy trên Fork/Join.
+**Core message:** `ManagedBlocker` does not make `take()/await()/lock()` non-blocking; it helps the pool **recognize potential blocking points and consider compensating parallelism**. There is no guarantee a new thread can always be created, no auto-timeout or auto-cancel, and not all I/O applications belong on Fork/Join.
 
-Các API `ForkJoinPool`, `ForkJoinPool.ManagedBlocker` và `ForkJoinPool.managedBlock` có từ **Java 7** và vẫn có trong Java hiện đại. Ví dụ hoàn chỉnh trong bài chạy trên **Java 17+** và đã được biên dịch bằng `javac --release 17 -Xlint:all -Werror`.
+`ForkJoinPool`, `ForkJoinPool.ManagedBlocker`, and `ForkJoinPool.managedBlock` have existed since **Java 7** and remain present in modern Java. Complete examples in this lesson run on **Java 17+** and were compiled with `javac --release 17 -Xlint:all -Werror`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao blocking thông thường làm giảm parallelism khả dụng của ForkJoinPool.
-2. Phân biệt `isReleasable()` và `block()`, hiểu điều kiện trả `true/false`.
-3. Biết cách viết một ManagedBlocker cho `CountDownLatch`, `BlockingQueue` hoặc `ReentrantLock` mà không làm mất dữ liệu.
-4. Biết vì sao cần gọi **`ForkJoinPool.managedBlock(blocker)`**, không phải tự gọi `blocker.block()`.
-5. Phân biệt worker trong ForkJoinPool với thread ngoài pool.
-6. Xử lý `InterruptedException`, cancellation, timeout và giới hạn bù worker.
-7. Kiểm thử khả năng tiến triển khi `parallelism=1` và một task phải chờ task khác.
-8. Chọn giải pháp phù hợp giữa ManagedBlocker, dedicated executor và mô hình concurrency khác của Java hiện đại.
+1. Explain why ordinary blocking reduces a `ForkJoinPool`'s usable parallelism.
+2. Distinguish `isReleasable()` from `block()`, understanding when each returns `true/false`.
+3. Write a `ManagedBlocker` for `CountDownLatch`, `BlockingQueue`, or `ReentrantLock` without losing data.
+4. Know why you must call **`ForkJoinPool.managedBlock(blocker)`** rather than calling `blocker.block()` directly.
+5. Distinguish a `ForkJoinPool` worker from a thread outside the pool.
+6. Handle `InterruptedException`, cancellation, timeouts, and worker-compensation limits.
+7. Test forward progress when `parallelism=1` and one task must wait on another task.
+8. Choose properly among `ManagedBlocker`, dedicated executors, and other modern Java concurrency models.
 
-## 2. ForkJoinPool được tối ưu cho dạng tải nào?
+## 2. What Workloads Is ForkJoinPool Optimized For?
 
-Một `ForkJoinTask` thường có cấu trúc:
+A `ForkJoinTask` typically follows this structure:
 
 ```text
-Tác vụ lớn
+Large task
     |
-    +-- tách A ----> tính A
+    +-- split A ----> compute A
     |
-    +-- tách B ----> tính B
+    +-- split B ----> compute B
     |
-    +-- join kết quả A,B
+    +-- join results A,B
     |
     v
-Kết quả tổng
+Combined result
 ```
 
-Trong cấu trúc này, worker có thể fork task con và những worker khác steal task chưa chạy. Những phương thức phối hợp task như `fork`/`join` đã được thiết kế riêng cho Fork/Join.
+In this structure, a worker can fork child tasks while other workers steal unstarted tasks. Task coordination methods such as `fork`/`join` are tailored specifically for Fork/Join.
 
-Với một tác vụ **chặn đợi tài nguyên bên ngoài**, tình hình khác:
+With a task **blocking on external resources**, the situation changes:
 
 ```text
 Pool target parallelism = 2
 
-worker-1: queue.take()  ---- đang chờ dữ liệu
-worker-2: latch.await() ---- đang chờ tín hiệu
+worker-1: queue.take()  ---- waiting for data
+worker-2: latch.await() ---- waiting for signal
 
-submitted producer/trigger tasks: vẫn nằm trong queue
+submitted producer/trigger tasks: still sitting in the queue
 ```
 
-Nếu hai worker chỉ block theo cách pool **không biết**, không có worker đang chạy tác vụ đưa item/tín hiệu vào. Đây là ví dụ có nguy cơ starvation; không phải mọi tình huống tương tự đều nhất thiết deadlock, vì một thread bên ngoài có thể tạo dữ liệu hoặc một cơ chế khác có thể giải phóng chờ.
+If both workers block in ways the pool **does not know about**, no worker remains to run the task supplying the item or signal. This illustrates starvation risk; not every similar setup automatically deadlocks, because an external thread could still supply data or release the wait.
 
-Khi sử dụng `managedBlock`, pool có thể nhìn thấy một worker đang bước vào đoạn chờ và điều chỉnh số worker có thể chạy. Cơ chế này là **compensation** nhằm cố giữ **parallelism khả dụng** gần với mức mục tiêu trong những điều kiện pool hỗ trợ.
+When `managedBlock` is used, the pool sees a worker entering a wait section and can adjust runnable workers. This mechanism is **compensation** aimed at keeping **available parallelism** near the target level under pool-supported conditions.
 
-### 2.1. Parallelism mục tiêu khác số thread đang tồn tại
+### 2.1. Target Parallelism Differs from Live Thread Count
 
-`new ForkJoinPool(2)` quy định **mức parallelism mục tiêu**, **không cam kết luôn có đúng hai thread trong hệ điều hành**.
+`new ForkJoinPool(2)` specifies a **target parallelism level**, **not a guarantee that exactly two OS threads exist**.
 
-Khi managed blocking xảy ra, pool **có thể** tạo hoặc đánh thức worker dự phòng. Vì vậy:
+When managed blocking occurs, the pool **may** spawn or wake a spare worker. Consequently:
 
-- `getParallelism()`: mức parallelism mục tiêu đã cấu hình.
-- `getPoolSize()`: số worker đã khởi tạo và chưa kết thúc, có thể cao hơn mục tiêu.
-- `getActiveThreadCount()`: ước tính số worker hoạt động theo định nghĩa API.
-- `getRunningThreadCount()`: ước tính số worker không đang blocked trong các loại chờ do pool quản lý.
-- `getQueuedTaskCount()` và `getQueuedSubmissionCount()`: thông tin **ước tính** về backlog.
-- `getStealCount()`: ước tính số lần steal thành công.
+- `getParallelism()`: configured target parallelism.
+- `getPoolSize()`: started worker threads not yet terminated; may exceed target.
+- `getActiveThreadCount()`: estimated active workers per API definition.
+- `getRunningThreadCount()`: estimated workers not blocked in pool-managed waits.
+- `getQueuedTaskCount()` and `getQueuedSubmissionCount()`: **estimated** backlog metrics.
+- `getStealCount()`: estimated successful steals.
 
-Không dùng một snapshot các metric này để kết luận chắc chắn “ManagedBlocker tạo đúng một worker mới”. Giá trị có thể thay đổi giữa những lần đọc và khác JDK/provider.
+Never use a single metrics snapshot to assert "ManagedBlocker spawned exactly one new worker." Values fluctuate between reads and vary across JDKs/providers.
 
-### 2.2. `ForkJoinTask.join()` không phải mọi thao tác chờ đều cần ManagedBlocker
+### 2.2. Not Every Wait Like `ForkJoinTask.join()` Needs ManagedBlocker
 
-Một `ForkJoinTask` fork task con rồi gọi `join()` là mô hình phối hợp nội bộ đã có hỗ trợ riêng trong ForkJoinPool. Không cần tự bọc mọi lời gọi `ForkJoinTask.join()` bằng một ManagedBlocker tùy biến.
+A `ForkJoinTask` forking a child and calling `join()` is an internal coordination pattern already handled specifically by `ForkJoinPool`. Do not wrap `ForkJoinTask.join()` calls in a custom `ManagedBlocker`.
 
-ManagedBlocker có giá trị nhất với **điểm blocking ngoài mô hình fork/join thông thường**: queue, latch, lock, hoặc API đồng bộ có thể block mà pool không trực tiếp nhận biết.
+`ManagedBlocker` is most valuable at **blocking points outside the standard fork/join model**: queues, latches, locks, or synchronous APIs that can block without the pool knowing directly.
 
-## 3. Giao diện `ForkJoinPool.ManagedBlocker`
+## 3. The `ForkJoinPool.ManagedBlocker` Interface
 
-Đây là một interface lồng trong `ForkJoinPool`:
+It is a nested interface inside `ForkJoinPool`:
 
 ```java
 public static interface ForkJoinPool.ManagedBlocker {
@@ -99,37 +99,37 @@ public static interface ForkJoinPool.ManagedBlocker {
 }
 ```
 
-Đây là **chữ ký rút gọn minh họa**, không phải class Java riêng để tự khai báo lại. Mục đích là hiểu giao kèo hai phương thức.
+This is an **abbreviated illustrative signature**, not a standalone class to redeclare yourself. Its purpose is showing the two-method contract.
 
-### 3.1. `isReleasable()` — có thể tiếp tục mà không block?
+### 3.1. `isReleasable()` — Can We Proceed Without Blocking?
 
-`isReleasable()` trả:
+`isReleasable()` returns:
 
-- **`true`** nếu **không cần chặn nữa**: điều kiện chờ đã được thỏa mãn, dữ liệu đã sẵn, lock đã lấy được, hoặc đã tới trạng thái kết thúc theo policy của blocker.
-- **`false`** nếu điều kiện chưa đạt và có thể phải block.
+- **`true`** if **no further blocking is needed**: the wait condition is satisfied, data is ready, the lock is acquired, or the blocker reached a terminal state per its policy.
+- **`false`** if the condition is not yet met and blocking may be necessary.
 
-Phương thức này có thể được gọi **nhiều lần**, vì vậy phải thực hiện nhanh, an toàn cho việc kiểm tra lặp, và không nên tự gọi một thao tác blocking vô hạn. Những ví dụ phù hợp:
+This method may be called **multiple times**, so it must be fast, safe for repeated checks, and must never perform an unbounded blocking call itself. Suitable examples:
 
-- `latch.getCount() == 0`: kiểm tra non-blocking.
-- `queue.poll()` rồi **giữ lại item đã nhận**: kiểm tra sẵn dữ liệu mà không chờ.
-- `lock.tryLock()` rồi **ghi nhớ rằng lock đã được sở hữu**: thử lấy khóa ngay.
+- `latch.getCount() == 0`: non-blocking check.
+- `queue.poll()` while **retaining the received item**: check availability without waiting.
+- `lock.tryLock()` while **recording lock ownership**: try acquiring immediately.
 
-**Cảnh báo về tác dụng phụ:** `isReleasable()` có thể lấy một item khỏi queue hoặc lấy một lock. Nếu làm vậy, phải **lưu kết quả trong blocker**; lần gọi kế tiếp không được lấy một item/lock thứ hai một cách âm thầm.
+**Side-effect warning:** `isReleasable()` might dequeue an item or acquire a lock. When it does, **save that result inside the blocker**; subsequent calls must never silently consume a second item or re-acquire the lock.
 
-### 3.2. `block()` — chờ nếu thực sự cần
+### 3.2. `block()` — Wait If Truly Necessary
 
-`block()` có thể chặn thread đang gọi cho tới khi điều kiện được thỏa mãn; nó trả:
+`block()` can block the calling thread until the condition is satisfied; it returns:
 
-- **`true`** khi **không cần block thêm**: nếu hỏi `isReleasable()` ngay sau đó, câu trả lời nên là `true` theo ngữ nghĩa blocker.
-- **`false`** nếu cần được gọi/kiểm tra thêm; vòng `managedBlock` sẽ lặp cho tới khi một trong hai phương thức trả `true`.
+- **`true`** when **no additional blocking is needed**: querying `isReleasable()` right afterward should agree (`true`) per blocker semantics.
+- **`false`** if further checks/calls are needed; the `managedBlock` loop repeats until one of the two methods returns `true`.
 
-`block()` được phép ném `InterruptedException` nếu chờ bị ngắt; không bắt buộc mọi loại blocker đều interruptible (ví dụ một cơ chế có API chờ không hỗ trợ interrupt).
+`block()` is allowed to throw `InterruptedException` if interrupted while waiting; not all blockers have to be interruptible (e.g., if wrapping an uninterruptible wait API).
 
-**Một lỗi rất phổ biến:** nghĩ `false` nghĩa “thất bại” và `true` nghĩa “đã thêm worker”. Sai. Đây là **trạng thái điều kiện chờ**, không phải trạng thái về số thread của pool.
+**Very common misconception:** thinking `false` means "failed" and `true` means "added a worker." False. These are **wait-condition statuses**, not pool thread-count reports.
 
-### 3.3. Trình tự gọi
+### 3.3. Invocation Sequence
 
-Theo hợp đồng `ForkJoinPool.managedBlock(blocker)`, mỗi lần gọi `blocker.block()` đều được đi trước bởi một lần gọi `blocker.isReleasable()` trả `false`. Có thể diễn đạt khái niệm như sau:
+Per the `ForkJoinPool.managedBlock(blocker)` contract, every call to `blocker.block()` is preceded by a call to `blocker.isReleasable()` returning `false`. Conceptually:
 
 ```java
 while (!blocker.isReleasable()) {
@@ -139,70 +139,70 @@ while (!blocker.isReleasable()) {
 }
 ```
 
-Đây là **mã giả minh họa ngữ nghĩa vòng lặp**, không chứa phần logic bù worker của implementation. Khi chạy trên worker ForkJoinPool, pool có thể thực hiện thêm bước quản lý parallelism **trước khi** để worker gọi `block()`.
+This is **pseudocode illustrating loop semantics**, omitting the implementation's worker-compensation logic. When executing on a `ForkJoinPool` worker, the pool can perform parallelism management **before** letting the worker call `block()`.
 
-Mỗi `ManagedBlocker` phải chịu được việc `isReleasable()` được gọi lặp và **`block()` có thể được gọi nhiều lần** nếu chưa hoàn thành. Đừng viết blocker đòi hai phương thức nhất thiết được gọi đúng một lần theo lịch cố định.
+Every `ManagedBlocker` must tolerate repeated calls to `isReleasable()` and **multiple calls to `block()`** before completion. Do not write a blocker that assumes each method runs exactly once in a fixed schedule.
 
-### 3.4. `isReleasable` không được “nói dối”
+### 3.4. `isReleasable` Must Not "Lie"
 
-Một implementation lỗi:
+A broken implementation:
 
 ```java
 @Override
 public boolean isReleasable() {
-    return true; // Sai nếu queue đang rỗng và chưa có item.
+    return true; // Wrong if the queue is empty and no item exists yet.
 }
 ```
 
-Nếu trả `true` sai, `managedBlock` có thể **không gọi `block`**, và caller tiếp tục khi dữ liệu/điều kiện vẫn chưa sẵn sàng.
+If it falsely returns `true`, `managedBlock` may **never call `block`**, and the caller proceeds while data/conditions are unready.
 
-Ngược lại, một implementation luôn trả `false` sẽ khiến pool có thể tiếp tục thử block ngay cả khi điều kiện đã được thỏa mãn; nếu `block` không trả đúng, ứng dụng có thể chờ không cần thiết hoặc lặp không kết thúc.
+Conversely, an implementation always returning `false` makes the pool keep trying to block even after the condition is met; if `block` fails to return appropriately, the app may wait needlessly or loop endlessly.
 
-## 4. Cách dùng `ForkJoinPool.managedBlock` đúng
+## 4. Proper Usage of `ForkJoinPool.managedBlock`
 
-Mẫu chung:
+General pattern:
 
 ```java
 ForkJoinPool.ManagedBlocker blocker = createBlocker();
 ForkJoinPool.managedBlock(blocker);
-// Từ đây blocker đã ở trạng thái "không cần block nữa"
-// theo hợp đồng của chính implementation blocker.
+// From here on, the blocker is in a "no further blocking needed" state
+// per the blocker implementation's contract.
 ```
 
-Đây là đoạn **minh họa** với `createBlocker` là hàm ứng dụng tự định nghĩa, và phương thức gọi có xử lý `InterruptedException`.
+This is an **illustrative snippet** where `createBlocker` is application-defined and the enclosing method handles `InterruptedException`.
 
-**Chỉ cài đặt interface chưa đủ:** nếu bạn tự gọi `blocker.block()` hoặc gọi thẳng `queue.take()`, pool không nhận được thông tin managed blocking qua lời gọi `ForkJoinPool.managedBlock` đó.
+**Merely implementing the interface is not enough:** if you call `blocker.block()` yourself or call `queue.take()` directly, the pool receives no managed-blocking notification through `ForkJoinPool.managedBlock`.
 
-### 4.1. Khi chạy trong worker ForkJoinPool
+### 4.1. When Running Inside a ForkJoinPool Worker
 
-Nếu lời gọi thực thi trong worker của một ForkJoinPool, `managedBlock` có thể điều chỉnh pool để đủ worker khả dụng trong lúc caller chặn. Cơ chế có thể dùng worker dự phòng và chịu ràng buộc cấu hình pool.
+If called on a `ForkJoinPool` worker, `managedBlock` can adjust the pool to keep enough workers available while the caller blocks. It may activate spare workers subject to pool configuration limits.
 
-Không có lời hứa rằng:
+There is no guarantee that:
 
-- Luôn tạo thêm đúng một worker cho mỗi lần block.
-- Mọi thao tác block sẽ kết thúc.
-- Pool có thể tạo thread vô hạn.
-- Throughput chắc chắn tăng hoặc latency chắc chắn giảm.
-- Một lời gọi I/O trở thành asynchronous.
-- Một resource bên ngoài tự được mở hoặc được giải phóng.
+- Exactly one new worker is always created per block.
+- Every blocking call will eventually return.
+- The pool can spawn unbounded threads.
+- Throughput necessarily rises or latency necessarily drops.
+- An I/O call turns asynchronous.
+- An external resource opens or releases itself.
 
-### 4.2. Khi gọi từ thread ngoài ForkJoinPool
+### 4.2. When Called from Outside ForkJoinPool
 
-`ForkJoinPool.managedBlock(blocker)` vẫn thực hiện vòng `isReleasable`/`block`, nhưng **không có ForkJoinPool worker hiện tại để bù parallelism**. Việc gọi từ main thread không tự làm bùng nổ workers của một pool cụ thể.
+`ForkJoinPool.managedBlock(blocker)` still runs the `isReleasable`/`block` loop, yet **there is no current `ForkJoinPool` worker to compensate parallelism for**. Calling it from the main thread does not expand workers in any pool.
 
-Đây là điểm quan trọng khi test: nếu chạy `managedBlock` hoàn toàn trên main thread rồi thấy chương trình đợi đúng, bạn **chưa** chứng minh pool đã thực hiện compensation. Ví dụ ở phần 8 thử hai task phụ thuộc nhau **cùng trong một pool có parallelism 1** để kiểm chứng tiến triển trong môi trường chạy thực tế.
+This is vital when testing: if you run `managedBlock` purely on the main thread and see it wait properly, you have **not** verified pool compensation. The example in section 8 tests two mutually dependent tasks **inside a pool with parallelism 1** to verify real runtime progress.
 
-### 4.3. Một blocker thường có state riêng cho một lần chờ
+### 4.3. A Blocker Usually Holds State for One Wait
 
-Các instance minh họa lưu item nhận từ queue hoặc trạng thái gate. Không nên tự chia sẻ một blocker stateful như vậy giữa nhiều task/worker mà không có thiết kế đồng bộ riêng; ownership của kết quả và tương tác giữa `isReleasable`/`block` sẽ dễ bị sai.
+The illustrative instances store a dequeued item or gate state. Never share such a stateful blocker across multiple tasks/workers without dedicated synchronization; result ownership and `isReleasable`/`block` interactions will easily break.
 
-Một helper có thể tạo một blocker mới cho mỗi request rồi **trả dữ liệu ra bên ngoài sau khi `managedBlock` hoàn tất**.
+A helper can instantiate a fresh blocker per wait and **extract the data once `managedBlock` finishes**.
 
-## 5. Ví dụ tối giản với CountDownLatch
+## 5. Minimal Example with CountDownLatch
 
-`CountDownLatch.await()` là lời gọi blocking thông thường. Nếu ForkJoinPool worker chờ một latch mà một tác vụ khác **trong chính pool** phải gọi `countDown()`, ta nên cân nhắc ManagedBlocker.
+`CountDownLatch.await()` is an ordinary blocking call. If a `ForkJoinPool` worker awaits a latch that another task **inside the same pool** must `countDown()`, consider `ManagedBlocker`.
 
-### 5.1. Xây LatchBlocker
+### 5.1. Building LatchBlocker
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -228,11 +228,11 @@ final class LatchBlocker implements ForkJoinPool.ManagedBlocker {
 }
 ```
 
-Đây là **class có thể biên dịch khi lưu trong file Java phù hợp**, và có thể được dùng từ một phương thức cho phép `InterruptedException`. Nếu latch đã về 0, `isReleasable` trả true và không cần block. Nếu chưa về 0, `block` đợi rồi trả true khi `await` hoàn tất.
+This is a **compilable class when saved in an appropriate Java file**, usable from a method permitting `InterruptedException`. If the latch is already 0, `isReleasable` returns true and no blocking occurs. If non-zero, `block` awaits and returns true once `await` completes.
 
-**Lưu ý:** nếu không ai từng gọi `countDown()`, không có ManagedBlocker nào làm latch tự về 0. Compensation chỉ giúp một task đủ điều kiện có cơ hội được chạy; nó không sửa một **phụ thuộc vòng** hoặc lỗi thiếu tín hiệu trong logic ứng dụng.
+**Note:** if nobody ever calls `countDown()`, no `ManagedBlocker` can bring the latch to 0 by itself. Compensation simply gives an eligible task a chance to run; it cannot fix a **cyclic dependency** or a missing signal in application logic.
 
-### 5.2. Quy trình trong pool
+### 5.2. Pool Workflow
 
 ```java
 ForkJoinPool pool = new ForkJoinPool(1);
@@ -244,8 +244,8 @@ try {
         return "released";
     });
 
-    // Sau khi worker thực sự đã bước vào managedBlock,
-    // một tác vụ trong chính pool có thể countDown gate.
+    // Once the worker has actually entered managedBlock,
+    // a task inside the same pool can countDown the gate.
     var releaser = pool.submit(gate::countDown);
     releaser.get(5, TimeUnit.SECONDS);
     System.out.println(waiter.get(5, TimeUnit.SECONDS));
@@ -255,21 +255,21 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa không độc lập** vì cần import `TimeUnit`, xử lý interruption/exception và giao thức xác nhận worker thực sự đã bắt đầu chờ. Trong ví dụ hoàn chỉnh, có một latch thứ hai dùng để **đồng bộ thời điểm** cho phép main submit tác vụ mở gate; vì thế test không phụ thuộc may rủi worker đã chạy tới `await` hay chưa.
+This is a **non-standalone snippet** because it needs `TimeUnit` imported, interruption/exception handling, and a protocol confirming the worker actually started waiting. In the complete example, a second latch **synchronizes the timing** before main submits the opener task so the test does not gamble on whether the worker reached `await`.
 
-`ForkJoinPool(1)` là mức parallelism mục tiêu bằng 1. Khi một worker đã vào managed blocking, pool có thể sử dụng worker phụ để chạy tác vụ release. **Không được suy từ kết quả demo rằng mọi pool cấu hình cực hạn hoặc runtime không thể từ chối compensation**.
+`ForkJoinPool(1)` has target parallelism 1. When the worker enters managed blocking, the pool can employ a spare worker to run the release task. **Do not infer from the demo that extreme pool configurations or every runtime can never refuse compensation**.
 
-## 6. Ví dụ quan trọng: BlockingQueue và kết quả không được mất
+## 6. Key Example: BlockingQueue Without Losing Results
 
-Một worker ForkJoinPool cần đợi item từ `BlockingQueue<E>`. Cách đơn giản nhưng có rủi ro:
+A `ForkJoinPool` worker needs an item from `BlockingQueue<E>`. The simple yet risky approach:
 
 ```java
-E item = queue.take(); // Blocking không báo cho pool.
+E item = queue.take(); // Blocks without notifying the pool.
 ```
 
-Nếu phải dùng ForkJoinPool cho tình huống này, xây ManagedBlocker.
+If `ForkJoinPool` must be used here, build a `ManagedBlocker`.
 
-### 6.1. Thiết kế QueueTaker
+### 6.1. Designing QueueTaker
 
 ```java
 import java.util.concurrent.BlockingQueue;
@@ -286,14 +286,14 @@ final class QueueTaker<E> implements ForkJoinPool.ManagedBlocker {
     @Override
     public boolean isReleasable() {
         if (item != null) return true;
-        item = queue.poll(); // Không block; lưu item nếu có.
+        item = queue.poll(); // Non-blocking; retains item if present.
         return item != null;
     }
 
     @Override
     public boolean block() throws InterruptedException {
         if (isReleasable()) return true;
-        item = queue.take(); // Chỉ take khi queue vẫn chưa có dữ liệu.
+        item = queue.take(); // Only take if queue is still empty.
         return true;
     }
 
@@ -303,45 +303,45 @@ final class QueueTaker<E> implements ForkJoinPool.ManagedBlocker {
 }
 ```
 
-Đây là **class minh họa có thể biên dịch** khi đặt trong file phù hợp. `BlockingQueue` của Java không cho phép phần tử `null` nên `item == null` là sentinel “chưa nhận dữ liệu”.
+This is a **compilable illustrative class** when placed in an appropriate file. Java's `BlockingQueue` forbids `null` elements, so `item == null` acts as the "not yet received" sentinel.
 
-Vì sao thiết kế như vậy?
+Why design it this way?
 
-1. `isReleasable()` cố `poll()` **không chờ**.
-2. Nếu `poll()` lấy được item, **ghi nhớ** item, không lấy thêm ở lần gọi sau.
-3. Nếu queue rỗng, trả false.
-4. `block()` kiểm tra lại điều kiện phòng race giữa lần `isReleasable` của pool và thời điểm bắt đầu block.
-5. Chỉ khi vẫn chưa có item mới gọi `queue.take()`.
-6. Sau khi `managedBlock` hoàn tất thành công, caller lấy item đã giữ từ blocker.
+1. `isReleasable()` attempts a non-blocking `poll()`.
+2. If `poll()` obtains an item, it **caches** it so later calls do not dequeue another item.
+3. If the queue is empty, it returns false.
+4. `block()` rechecks the condition to guard against a race between the pool's `isReleasable` check and entering block.
+5. Only if still empty does it call `queue.take()`.
+6. After `managedBlock` finishes normally, the caller reads the retained item from the blocker.
 
-### 6.2. Lỗi phổ biến: poll làm mất dữ liệu
+### 6.2. Common Bug: poll Dropping Data
 
-Một cách cài đặt sai:
+A broken implementation:
 
 ```java
 @Override
 public boolean isReleasable() {
-    return queue.poll() != null; // Sai: bỏ rơi item vừa lấy.
+    return queue.poll() != null; // Wrong: discards the dequeued item.
 }
 ```
 
-Vì `poll()` **thực sự gỡ item khỏi queue**, đoạn trên vừa báo sẵn sàng vừa làm mất tham chiếu tới dữ liệu. Code sau `managedBlock` không biết item nào đã được nhận.
+Because `poll()` **actually removes the item from the queue**, this snippet reports readiness while throwing away the reference to the data. Code after `managedBlock` has no idea what item was removed.
 
-Quy tắc là: nếu phép kiểm tra non-blocking có **tác dụng phụ**, phải lưu lại kết quả và đảm bảo idempotent trong vòng đời blocker.
+The rule: if a non-blocking check has a **side effect**, retain the result and ensure idempotency over the blocker's lifetime.
 
-### 6.3. Không dùng một ByteBuffer/mutable item chung cho nhiều request
+### 6.3. Avoid Sharing a Mutable ByteBuffer/Item Across Requests
 
-Mặc dù `BlockingQueue` thread-safe trong thao tác queue, object item lấy ra có thể là mutable. Các worker khác có thể không được phép sửa item cùng lúc. Định nghĩa ownership: một consumer nhận một item rồi xử lý; không vừa đưa item cho hai task vừa giả định dữ liệu tự an toàn.
+Although `BlockingQueue` is thread-safe for queue operations, the dequeued item itself might be mutable. Other workers must not concurrently mutate the item. Define ownership: one consumer receives an item and processes it; never pass an item to two tasks assuming the data is magically thread-safe.
 
-### 6.4. Queue có item sẵn: đường đi không cần blocking
+### 6.4. Queue Already Has an Item: Non-Blocking Fast Path
 
-Nếu queue đã có item trước khi gọi `managedBlock`, `isReleasable` có thể lấy ngay bằng `poll` và trả true. Khi đó không cần bù worker và không gọi `queue.take()`.
+If the queue already contains an item before `managedBlock`, `isReleasable` retrieves it immediately via `poll` and returns true. No worker compensation is needed and `queue.take()` is never called.
 
-Điều này minh họa ý đồ API: **đừng thông báo sắp block khi thực tế đã có thể tiếp tục**.
+This illustrates the API's intent: **never declare an upcoming block when execution can already proceed**.
 
-## 7. ManagedBlocker với ReentrantLock
+## 7. ManagedBlocker with ReentrantLock
 
-Một trường hợp khác là lock có thể gây chờ đủ lâu. `isReleasable` có thể gọi `tryLock`, còn `block` gọi `lockInterruptibly` khi cần.
+Another case is a lock that may wait noticeably. `isReleasable` can call `tryLock`, while `block` calls `lockInterruptibly` if needed.
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -371,40 +371,40 @@ final class ManagedLocker implements ForkJoinPool.ManagedBlocker {
 }
 ```
 
-Đây là **class minh họa**, không phải chương trình độc lập. Khi dùng:
+This is an **illustrative class**, not a standalone program. Usage:
 
 ```java
 ManagedLocker blocker = new ManagedLocker(lock);
 ForkJoinPool.managedBlock(blocker);
 try {
-    // Làm việc trong critical section sau khi lock được cấp.
+    // Work inside critical section once lock is acquired.
 } finally {
-    lock.unlock(); // Phải unlock bởi đúng thread đã lấy lock.
+    lock.unlock(); // Must be unlocked by the exact thread that acquired it.
 }
 ```
 
-Đoạn này cần `lock` được khai báo/khởi tạo và caller xử lý `InterruptedException`. Đây là vấn đề **thread ownership** rất quan trọng: `ReentrantLock` được sở hữu bởi thread đã lấy nó. Đừng đưa object blocker sang worker khác và yêu cầu worker đó `unlock` thay cho thread sở hữu.
+This snippet requires `lock` to be initialized and the caller to handle `InterruptedException`. This raises a critical **thread ownership** rule: `ReentrantLock` is owned by the thread that acquired it. Never hand the blocker off to another worker expecting that worker to `unlock` for the owning thread.
 
-**Không coi ManagedBlocker là cách chữa mọi contention**. Nếu nhiều task chỉ tranh chấp vì cùng một critical section quá dài, thêm worker có thể tăng chi phí mà không tăng lượng công việc hoàn tất. Trước tiên cân nhắc rút ngắn vùng khóa, hạn chế shared mutable state hoặc dùng thuật toán không cần lock.
+**Do not treat `ManagedBlocker` as a cure for all lock contention**. If many tasks contend on one overly long critical section, adding workers increases overhead without increasing completed work. First consider shrinking the critical section, reducing shared mutable state, or using lock-free algorithms.
 
-## 8. Chương trình Java 17+ hoàn chỉnh đã kiểm thử
+## 8. Complete Tested Java 17+ Program
 
-Chương trình **`ManagedBlockingDemo.java`** dùng một `ForkJoinPool` riêng có parallelism mục tiêu là **1** để làm rõ tiến triển khi một worker đang chờ.
+The program **`ManagedBlockingDemo.java`** uses a private `ForkJoinPool` with target parallelism **1** to highlight forward progress while a worker is waiting.
 
-Các bước kiểm chứng:
+Verification steps:
 
-1. Tạo pool target parallelism=1 và một latch chưa được giải phóng.
-2. Submit task `waiter` vào pool; bên trong gọi `ForkJoinPool.managedBlock` với `LatchBlocker` và thông báo đã đi vào phần `block()`.
-3. Chỉ khi main xác nhận task đang chờ, submit một task **cũng trong pool** gọi `gate.countDown()`.
-4. Xác minh task release được chạy và task waiter hoàn thành. Trong môi trường JDK 17 đã chạy, pool thực hiện đủ compensation để có tiến triển.
-5. Submit một consumer chờ `BlockingQueue` bằng `QueueTaker`; sau tín hiệu consumer đã vào `block`, submit producer **cũng trong pool**, đưa số 42 vào queue. Xác minh consumer lấy được đúng 42.
-6. Bỏ số 7 vào một queue sẵn có rồi gọi `managedBlock` ngoài ForkJoinPool để xác minh **fast path**.
-7. Tạo một thread độc lập đang chờ latch vô hạn thông qua `managedBlock`, interrupt thread đó và xác minh `InterruptedException` đi ra đúng; thread khôi phục interrupt flag trong `catch`.
-8. Shutdown pool do chương trình sở hữu và chờ kết thúc.
+1. Create a pool with target parallelism=1 and an unreleased latch.
+2. Submit task `waiter` to the pool; inside, invoke `ForkJoinPool.managedBlock` with `LatchBlocker` and signal entry into `block()`.
+3. Only after main confirms the task is waiting, submit a task **into the same pool** calling `gate.countDown()`.
+4. Verify the release task runs and `waiter` completes. On the tested JDK 17 environment, the pool compensates sufficiently to make progress.
+5. Submit a consumer awaiting `BlockingQueue` with `QueueTaker`; after signaling entry into `block`, submit a producer **into the same pool** adding 42 to the queue. Verify consumer retrieves 42.
+6. Push 7 into a ready queue and call `managedBlock` outside `ForkJoinPool` to verify the **fast path**.
+7. Spawn a separate thread waiting indefinitely on a latch via `managedBlock`, interrupt that thread, and verify `InterruptedException` propagates cleanly; the thread restores its interrupt flag in `catch`.
+8. Shut down the owned pool and await termination.
 
-Không có network, disk I/O hoặc file người dùng bị chỉnh sửa. Thí nghiệm chỉ kiểm tra orchestration và giao kèo blocking; không dùng số thread thực tế làm assertion vì phụ thuộc scheduler/pool implementation.
+No network, disk I/O, or user files are touched. The experiment tests only orchestration and the blocking contract; actual thread counts are not asserted because they depend on scheduler/pool implementation.
 
-### 8.1. Mã chạy đầy đủ: `ManagedBlockingDemo.java`
+### 8.1. Complete Runnable Code: `ManagedBlockingDemo.java`
 
 ```java
 import java.util.concurrent.BlockingQueue;
@@ -559,14 +559,14 @@ public final class ManagedBlockingDemo {
 }
 ```
 
-Biên dịch và chạy với **Java 17**:
+Compile and run with **Java 17**:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 ManagedBlockingDemo.java
 java ManagedBlockingDemo
 ```
 
-### 8.2. Stdout chính xác đã kiểm chứng
+### 8.2. Exact Verified Stdout
 
 ```text
 configured parallelism = 1
@@ -578,45 +578,45 @@ checks = PASS
 pool terminated = true
 ```
 
-Chương trình đã biên dịch không có warning bằng `-Xlint:all -Werror` và chạy thành công trên JDK 17. Việc mỗi `Future.get(5,SECONDS)` có timeout giúp **phát hiện** test treo thay vì chờ vô hạn. Timeout không có nghĩa test chắc chắn chạy xong nhanh trên mọi môi trường quá tải; nếu hệ thống bị chiếm tài nguyên hoặc bị hạn chế tạo thread, test có thể fail và cần điều tra.
+The program compiled with zero warnings under `-Xlint:all -Werror` and ran cleanly on JDK 17. Each `Future.get(5,SECONDS)` timeout detects a hung test rather than waiting indefinitely. A timeout does not mean the test must always finish quickly on an overloaded host; if the system is starved or thread creation is restricted, the test can fail and should be investigated.
 
-### 8.3. Tại sao lại kiểm tra `ForkJoinTask.getPool() == pool`?
+### 8.3. Why Check `ForkJoinTask.getPool() == pool`?
 
-`ForkJoinTask.getPool()` trả về pool nơi thread **đang thực thi một ForkJoin task**, hoặc `null` nếu không ở trong ForkJoinPool. Test dùng phép so để bảo đảm đoạn managed blocking chính thật sự chạy trên worker của pool thử nghiệm; nếu chạy nhầm trên main thread, kết quả không chứng minh pool có cơ hội bù parallelism.
+`ForkJoinTask.getPool()` returns the pool in which the current thread **is executing a ForkJoin task**, or `null` if not inside a `ForkJoinPool`. The test checks this to ensure the main managed blocking runs on a worker of the test pool; if it accidentally ran on the main thread, the result would not prove the pool had a chance to compensate parallelism.
 
-**Đừng nhầm tên API:** `getPool()` là phương thức static của **`ForkJoinTask`**, không phải `ForkJoinPool.getPool()`.
+**Do not mix up the API name:** `getPool()` is a static method on **`ForkJoinTask`**, not `ForkJoinPool.getPool()`.
 
-### 8.4. Tại sao chờ `gateEntered` trước khi submit opener?
+### 8.4. Why Await `gateEntered` Before Submitting the Opener?
 
-Nếu main submit cả waiter và opener ngay lập tức, opener có thể chạy **trước khi** waiter thực sự bước vào `block`. Khi đó latch đã về 0, `isReleasable` trả true và không hề có blocking. Test vẫn PASS nhưng **không kiểm chứng được** tình huống cần compensation.
+If main submitted both waiter and opener immediately, the opener might run **before** the waiter actually entered `block`. The latch would already be 0, `isReleasable` would return true, and zero blocking would happen. The test would pass **without exercising compensation**.
 
-Vì vậy `LatchBlocker.block` gọi `entered.countDown()` ngay trước khi `gate.await()`; main chờ tín hiệu rồi submit opener. Có một cửa sổ scheduler nhỏ giữa tín hiệu và lệnh await, nhưng worker đã đi vào logic managed blocking và gate vẫn chưa được giải phóng. Thiết kế này vững hơn nhiều so với một `Thread.sleep` đoán thời điểm.
+So `LatchBlocker.block` calls `entered.countDown()` right before `gate.await()`; main awaits that signal before submitting the opener. A tiny scheduler window remains between the signal and `await`, yet the worker has already entered managed blocking logic and the gate is still closed. This is far more robust than guessing with `Thread.sleep`.
 
-### 8.5. Tại sao không assert pool phải có hai worker?
+### 8.5. Why Not Assert the Pool Has Two Workers?
 
-ForkJoinPool được phép **quản lý/điều chỉnh** worker theo điều kiện hiện tại, giới hạn cấu hình và JDK. Kết quả bài test chỉ cho thấy **tác vụ dependent đã được chạy và điều kiện chờ được giải phóng** trong một môi trường. Không khẳng định có đúng hai thread tồn tại tại mọi thời điểm.
+`ForkJoinPool` is free to **manage/adjust** workers based on current conditions, configuration limits, and JDK behavior. The test only shows that **the dependent task ran and the wait condition was released** in a real environment — not that exactly two threads existed at every moment.
 
-Nếu muốn quan sát, có thể lấy `getPoolSize`/`getRunningThreadCount` để logging, nhưng đó là **ước tính động**, không nên dùng làm tiêu chí correctness chính.
+For observation, you can log `getPoolSize`/`getRunningThreadCount`, recognizing those are **dynamic estimates** rather than primary correctness criteria.
 
-### 8.6. Tại sao fast path gọi ngoài pool vẫn thành công?
+### 8.6. Why Did the Fast Path Called Outside the Pool Succeed?
 
-Queue đã có item 7. `isReleasable` nhận item bằng `poll`, trả true, `managedBlock` hoàn thành mà không cần `block`. Vì không có worker ForkJoinPool ở đây, **không có khái niệm bù worker của pool thử nghiệm**.
+The queue already contained 7. `isReleasable` took the item via `poll` and returned true, so `managedBlock` completed without calling `block`. Since no `ForkJoinPool` worker was involved, **there is no concept of pool worker compensation here**.
 
-Điều này minh họa cùng một interface có thể dùng ngoài pool, nhưng khi đó nó chủ yếu thực hiện vòng điều kiện bình thường.
+This shows the same interface works outside a pool, where it simply executes the normal condition check loop.
 
-### 8.7. Test interrupt kiểm tra điều gì?
+### 8.7. What Does the Interrupt Test Verify?
 
-Một thread **riêng biệt** chạy `managedBlock` với latch chưa mở. Main chờ thread báo đang đi vào `block`, rồi gọi `waiting.interrupt()`. `CountDownLatch.await()` là thao tác interruptible nên ném `InterruptedException`; code bắt lỗi, ghi nhận và khôi phục cờ interrupt.
+A **separate** thread runs `managedBlock` on an unopened latch. Main waits for the thread to signal entering `block`, then calls `waiting.interrupt()`. `CountDownLatch.await()` is interruptible and throws `InterruptedException`; the code catches it, records it, and restores the interrupt flag.
 
-**Không suy rằng `ForkJoinTask.cancel(true)` nói chung đồng nghĩa interrupt native worker ngay lập tức.** Java Fork/Join có cơ chế cancellation riêng và phải thiết kế chờ/cancellation theo hợp đồng của từng loại task.
+**Do not infer that `ForkJoinTask.cancel(true)` in general interrupts a native worker immediately.** Java Fork/Join has its own cancellation rules and requires designing waits/cancellation per each task's contract.
 
-## 9. Xử lý `InterruptedException` đúng trong Fork/Join
+## 9. Handling `InterruptedException` Properly in Fork/Join
 
-`ForkJoinPool.managedBlock` khai báo `throws InterruptedException` bởi `ManagedBlocker.block` có thể ném lỗi đó.
+`ForkJoinPool.managedBlock` declares `throws InterruptedException` because `ManagedBlocker.block` can throw it.
 
-### 9.1. Trong `Callable`
+### 9.1. Inside a `Callable`
 
-Một `Callable` có thể khai báo checked exception và cho phép operation propagate lên `Future`:
+A `Callable` can declare checked exceptions, letting the operation propagate to `Future`:
 
 ```java
 Future<String> result = pool.submit(() -> {
@@ -625,11 +625,11 @@ Future<String> result = pool.submit(() -> {
 });
 ```
 
-Đây là đoạn minh họa với `pool`, `gate`, `LatchBlocker` đã khai báo phù hợp. Khi có exception trong task, caller dùng `Future.get()` sẽ nhận `ExecutionException` chứa nguyên nhân.
+This is an illustrative snippet with `pool`, `gate`, and `LatchBlocker` declared. On exception inside the task, a caller invoking `Future.get()` receives an `ExecutionException` wrapping the cause.
 
-### 9.2. Trong `RecursiveTask.compute()`
+### 9.2. Inside `RecursiveTask.compute()`
 
-`compute()` không được khai báo checked `InterruptedException`; cần quyết định chính sách:
+`compute()` does not declare checked `InterruptedException`; decide on a policy:
 
 ```java
 @Override
@@ -645,34 +645,34 @@ protected Integer compute() {
 }
 ```
 
-Đây là **đoạn minh họa chưa độc lập** vì `blocker`, `calculateResult()` và class cha `RecursiveTask<Integer>` phải được định nghĩa. Quan trọng là:
+This is a **non-standalone snippet** because `blocker`, `calculateResult()`, and the enclosing `RecursiveTask<Integer>` must be defined. Key rules:
 
-- Không nuốt `InterruptedException` rồi báo task hoàn thành bình thường.
-- Khi catch mà không propagate checked exception, thường cần **khôi phục interrupt flag**.
-- Dùng kiểu exception/state nhất quán với hợp đồng cancellation của ứng dụng.
-- Không hiểu khôi phục cờ interrupt là tự động hủy tất cả task anh em.
+- Never swallow `InterruptedException` and report normal completion.
+- When catching without propagating the checked exception, usually **restore the interrupt flag**.
+- Use an exception type/state consistent with the application's cancellation contract.
+- Do not assume restoring the interrupt flag automatically cancels sibling tasks.
 
-### 9.3. Lựa chọn giữa interruptible và uninterruptible
+### 9.3. Choosing Between Interruptible and Uninterruptible
 
-Nếu blocker sử dụng `lockInterruptibly` hoặc `BlockingQueue.take`, interruption có thể được phát hiện. Nếu thư viện dùng I/O không hỗ trợ interrupt hoặc một cơ chế chờ không thể hủy, ManagedBlocker **không biến nó thành interruptible**.
+If the blocker uses `lockInterruptibly` or `BlockingQueue.take`, interruption can be detected. If a library uses uninterruptible I/O or a non-cancellable wait, `ManagedBlocker` **cannot turn it interruptible**.
 
-Khi operation có deadline, cần dùng API timeout gốc của tài nguyên, hoặc thiết kế khả năng đóng/huỷ một cách an toàn. Không phó mặc shutdown cho `ManagedBlocker`.
+When operations have deadlines, use the resource's native timeout API or design safe close/abort handles. Do not leave shutdown up to `ManagedBlocker`.
 
-## 10. Timeout và cancellation không xuất hiện tự động
+## 10. Timeouts and Cancellation Do Not Happen Automatically
 
-`ForkJoinPool.managedBlock` không nhận tham số timeout. Nếu muốn có deadline, **chính blocker và tầng gọi** phải định nghĩa:
+`ForkJoinPool.managedBlock` takes no timeout parameter. If a deadline is needed, **the blocker itself and the calling layer** must define:
 
-- Thế nào là condition “sẵn sàng”.
-- Khi nào kết thúc chờ vì quá hạn.
-- Sau timeout, code có được phép tính tiếp với giá trị mặc định hay phải fail?
-- Làm sao phân biệt “có item” với “hết hạn mà không có item”.
-- Làm sao dọn tài nguyên đang chờ và ngừng phát sinh task mới.
+- What constitutes a "ready" condition.
+- When waiting ends due to timeout.
+- After timeout, whether code proceeds with a default value or must fail.
+- How to distinguish "received item" from "timed out with no item."
+- How to clean up waiting resources and stop spawning new tasks.
 
-### 10.1. Ví dụ logic timeout cho latch
+### 10.1. Example Timeout Logic for a Latch
 
-Một ý tưởng đơn giản là trong `block` dùng `latch.await(timeout,unit)`, lưu boolean kết quả, rồi trả true vì lần chờ này đã kết thúc theo chính sách — **kể cả khi timeout**. Khi kết thúc `managedBlock`, caller phải kiểm tra cờ kết quả, không được giả vờ latch đã về 0.
+A straightforward approach is calling `latch.await(timeout,unit)` inside `block`, saving the boolean result, and returning true because this wait attempt finished per policy — **even on timeout**. Once `managedBlock` returns, the caller checks the saved flag rather than assuming the latch reached 0.
 
-Không nên chỉ viết:
+Never write:
 
 ```java
 public boolean block() throws InterruptedException {
@@ -681,147 +681,147 @@ public boolean block() throws InterruptedException {
 }
 ```
 
-và ngầm xem return true đồng nghĩa latch đã giải phóng. Trường hợp timeout, lời gọi `await` trả false nhưng code trên đã bỏ mất thông tin.
+and implicitly treat returning true as meaning the latch was released. On timeout, `await` returns false, yet the snippet throws that information away.
 
-Một blocker có timeout thực tế còn cần lưu **deadline tính từ lúc bắt đầu tác vụ**, không tự “gia hạn thêm 100 ms” vô hạn mỗi lần `block` được gọi lại.
+A realistic timed blocker should also store a **deadline computed from task start**, rather than "extending by another 100 ms" endlessly every time `block` is re-invoked.
 
-### 10.2. Future.get(timeout) là timeout của người đợi
+### 10.2. Future.get(timeout) Is the Waiter's Timeout
 
-Nếu caller ngoài pool chờ:
+If a caller outside the pool waits:
 
 ```java
 String result = future.get(2, TimeUnit.SECONDS);
 ```
 
-rồi gặp `TimeoutException`, đó chỉ là **thread này đã đợi quá hạn**. Nó không có nghĩa underlying ForkJoinTask bị dừng hoặc blocker đã được interrupt. Cần chính sách cancellation/cleanup riêng.
+and catches `TimeoutException`, that only means **this thread waited past its deadline**. It does not mean the underlying `ForkJoinTask` stopped or the blocker was interrupted. Separate cancellation/cleanup policies are needed.
 
-Tương tự, `cancel(true)` trên một `ForkJoinTask` không nên bị coi là bảo đảm interrupt worker đang mắc kẹt trong mọi loại blocking call. Thiết kế có thể cần flag, resource close, signal hoặc timeout gốc để bảo đảm tiến triển.
+Likewise, `cancel(true)` on a `ForkJoinTask` must not be assumed to guarantee interrupting a worker stuck in arbitrary blocking calls. Designs may require flags, closing resources, signals, or native timeouts to ensure progress.
 
-### 10.3. Không lấy timeout làm cách giả tạo throughput
+### 10.3. Do Not Use Timeouts to Fake High Throughput
 
-Nếu benchmark đếm mọi tác vụ timeout là “hoàn thành nhanh” rồi tính throughput cao hơn, kết quả không có ý nghĩa. Phải tách success/error/timeout và đo tài nguyên thực tế. ManagedBlocker là kỹ thuật điều phối, không phải biện pháp bỏ bớt công việc khi thiếu công suất.
+If a benchmark counts timed-out tasks as "completed quickly" to inflate throughput, the numbers are meaningless. Separate successes, errors, and timeouts, and measure actual resources. `ManagedBlocker` is a coordination tool, not a shortcut to drop work under overload.
 
-## 11. Giới hạn compensation và rủi ro tạo quá nhiều worker
+## 11. Compensation Limits and the Risk of Creating Too Many Workers
 
-Khi worker báo managed blocking, ForkJoinPool **có thể** mở rộng số worker có thể chạy. Nhưng:
+When a worker declares managed blocking, `ForkJoinPool` **may** expand runnable workers. However:
 
-- Cấu hình pool có giới hạn worker và mức parallelism mục tiêu.
-- Pool có thể không bù được do giới hạn OS/memory/thread factory.
-- Một pool với số task chờ vô hạn vẫn có thể cạn nguồn lực, kể cả khi dùng ManagedBlocker đúng.
-- Khi quá nhiều request cùng chờ I/O, số platform threads tăng có thể làm memory và context switching tăng.
-- Nếu điều kiện chờ phụ thuộc vòng (*deadlock logic*), bù worker không giải quyết.
-- Nếu bottleneck chính là service/backend ngoài, bù worker có thể chỉ tăng số request dồn lên backend.
+- Pool configuration sets worker limits and target parallelism.
+- The pool may fail to compensate due to OS/memory/thread-factory limits.
+- A pool with unbounded waiting tasks can still exhaust resources even when using `ManagedBlocker` properly.
+- When too many requests block on I/O concurrently, growing platform thread counts increase memory usage and context switching.
+- If the wait condition has a circular dependency (*logic deadlock*), adding workers fixes nothing.
+- If the bottleneck is an external service/backend, adding workers may simply pile more requests onto the overloaded backend.
 
-Để kiểm soát, ứng dụng có thể dùng:
+To stay in control, applications can use:
 
-1. **Hàng đợi bounded** và chính sách backpressure.
-2. **Semaphore** giới hạn số thao tác chờ/connections/request.
-3. **Timeout/deadline** phù hợp thao tác.
-4. **Dedicated executor** cho I/O có nhiều chờ dài.
-5. **Metrics** để phát hiện saturation, rejection và tail latency.
-6. **Shutdown protocol** đảm bảo tín hiệu cho blocker còn đang đợi.
+1. **Bounded queues** and backpressure policies.
+2. **Semaphores** capping concurrent waits, connections, or requests.
+3. **Timeouts/deadlines** tailored to the operation.
+4. **Dedicated executors** for long-waiting I/O.
+5. **Metrics** to spot saturation, rejections, and tail latency.
+6. **Shutdown protocols** ensuring signals wake remaining waiting blockers.
 
-Không biến “ManagedBlocker có thể bù worker” thành một tuyên bố “pool tự động co giãn vô hạn” hay “không cần vận hành capacity”.
+Do not twist "ManagedBlocker can compensate workers" into "the pool scales infinitely" or "no capacity planning is needed."
 
-### 11.1. `RejectedExecutionException` và thiếu worker
+### 11.1. `RejectedExecutionException` and Worker Exhaustion
 
-Khi pool không thể sắp xếp/chạy thêm công việc hoặc thiếu nguồn lực để duy trì cấu hình, một số đường thực thi có thể gặp `RejectedExecutionException` hoặc lỗi tài nguyên. Không hardcode cách khôi phục giống nhau với mọi tình huống; log trạng thái pool, loại thao tác và nguyên nhân, rồi áp dụng backpressure/circuit breaker nếu phù hợp.
+When a pool cannot schedule/run more work or lacks resources to maintain its configuration, some execution paths can hit `RejectedExecutionException` or resource errors. Avoid identical hard-coded recovery everywhere; log pool status, operation type, and cause, then apply backpressure or circuit breaking where fitting.
 
-Với một pool custom cấu hình hạn mức workers nghiêm ngặt, cần integration test kịch bản nhiều worker đồng thời managed blocking.
+For a custom pool with strict worker caps, run integration tests simulating many workers entering managed blocking simultaneously.
 
-### 11.2. Điều phối workers không thay đổi tính đúng đắn của dữ liệu
+### 11.2. Worker Coordination Does Not Replace Data Correctness
 
-Ngay cả khi pool bù được thread, bạn vẫn cần:
+Even when the pool successfully compensates threads, you still need:
 
-- Thread-safe queue, lock/condition có thứ tự đúng.
-- Xác minh item không bị tiêu thụ hai lần.
-- Đảm bảo producer chắc chắn có thể tạo dữ liệu.
-- Hạn chế phụ thuộc vòng giữa các task.
-- Xử lý exception/cancellation và release tài nguyên.
-- Không share mutable blocker state tùy tiện giữa thread.
+- Thread-safe queues and properly ordered locks/conditions.
+- Guarantees that items are not consumed twice.
+- Assurance that producers can actually generate data.
+- Freedom from circular task dependencies.
+- Proper exception/cancellation handling and resource cleanup.
+- Avoiding arbitrary sharing of mutable blocker state across threads.
 
-ManagedBlocker giải quyết một phần bài toán **scheduling/parallelism**, không giải quyết mọi lỗi đồng bộ hóa.
+`ManagedBlocker` addresses part of **scheduling/parallelism**, not general synchronization bugs.
 
-## 12. Khi nào KHÔNG nên dùng ManagedBlocker?
+## 12. When NOT to Use ManagedBlocker?
 
-### 12.1. Công việc chỉ CPU-bound, không chặn
+### 12.1. Purely CPU-Bound, Non-Blocking Work
 
-Một thuật toán chia để trị cộng mảng hoặc tính toán cây không cần ManagedBlocker nếu nó chỉ chạy CPU và dùng `fork/join` theo mẫu thông thường. Bọc một phép tính CPU trong ManagedBlocker không biến nó thành I/O, không tạo lợi ích scheduling có ý nghĩa.
+A divide-and-conquer array sum or tree calculation needs no `ManagedBlocker` if it only runs CPU work using standard `fork/join`. Wrapping CPU work inside a `ManagedBlocker` does not turn it into I/O and yields no meaningful scheduling benefit.
 
-### 12.2. Nhiều tác vụ I/O chờ rất dài
+### 12.2. Many Long-Waiting I/O Tasks
 
-Nếu phần lớn task là HTTP request, database query, socket read blocking hoặc chờ thiết bị ngoài, ForkJoinPool có thể không phải scheduler phù hợp ngay từ đầu. Cân nhắc:
+If most tasks are blocking HTTP requests, database queries, socket reads, or external device waits, `ForkJoinPool` may be the wrong scheduler from the start. Consider:
 
-- Một `ExecutorService` chuyên cho blocking I/O với giới hạn concurrency rõ.
-- API async chính thức của thư viện/driver khi tích hợp thật sự bất đồng bộ.
-- Với **Java 21+**, virtual threads có thể giúp lập trình theo kiểu blocking với nhiều tác vụ đồng thời; vẫn cần giới hạn tài nguyên bên ngoài, timeout và kiểm soát overload. Virtual threads **không có nghĩa hệ thống có infinite network/file handles**, cũng không làm mọi lời gọi đều hoàn toàn non-blocking trên mọi provider.
-- Tách CPU-bound fork/join tasks khỏi I/O tasks thay vì biến một pool chung thành nơi chờ của toàn bộ ứng dụng.
+- A dedicated `ExecutorService` for blocking I/O with explicit concurrency bounds.
+- Official async APIs from the library/driver when true async integration exists.
+- On **Java 21+**, virtual threads can let you write blocking-style code at high concurrency; external resource limits, timeouts, and overload control are still required. Virtual threads **do not imply infinite network/file handles**, nor do they make every call non-blocking across all providers.
+- Separating CPU-bound fork/join tasks from I/O tasks instead of turning a shared pool into a waiting room for the entire app.
 
-Đây là các lựa chọn **hiện hành**, không đề xuất dùng API Java đã deprecated.
+These are **current** options, avoiding deprecated Java APIs.
 
-### 12.3. Đợi chính `ForkJoinTask.join()`
+### 12.3. Waiting on `ForkJoinTask.join()` Itself
 
-Cơ chế `join` của ForkJoinTask đã được thiết kế cho cấu trúc phối hợp Fork/Join và có tối ưu riêng. Không tự bọc `join` bằng một ManagedBlocker chỉ vì nó *có thể* chờ. Trường hợp chờ bên ngoài như `BlockingQueue.take` là mục tiêu rõ ràng hơn.
+`ForkJoinTask`'s `join` mechanism is already built for Fork/Join coordination with its own optimizations. Do not wrap `join` in a `ManagedBlocker` merely because it *can* wait. External waits like `BlockingQueue.take` are the clear target.
 
-### 12.4. Bài toán cần event-driven không giữ worker
+### 12.4. Event-Driven Workloads That Must Not Tie Up Workers
 
-ManagedBlocker có thể **chặn platform thread hiện tại**. Nếu ứng dụng cần throughput cực lớn và mọi I/O đều có API completion thật, một thiết kế event-driven có thể phù hợp hơn. Đừng giả định ManagedBlocker tự động tạo callback hay trả quyền điều khiển khi đang chờ.
+`ManagedBlocker` can **block the current platform thread**. If an application needs extreme throughput and every I/O operation already has true completion APIs, an event-driven design can fit better. Never assume `ManagedBlocker` automatically creates callbacks or yields control mid-wait.
 
-### 12.5. Không biết ai giải phóng điều kiện
+### 12.5. Unclear Who Releases the Condition
 
-Nếu task A chờ latch, task B chờ task A và không có actor nào làm latch về 0, có thêm worker cũng không cứu được. Trước khi tối ưu pool, vẽ graph phụ thuộc và xác định condition sẽ được báo hiệu ở đâu.
+If task A awaits a latch, task B awaits task A, and no actor resets the latch to 0, adding more workers cannot save the workflow. Before tuning the pool, draw the dependency graph and confirm where the condition is signaled.
 
-## 13. Đo và quan sát hiệu quả bằng workload thật
+## 13. Measuring and Observing Effectiveness on Real Workloads
 
-**Đừng chỉ nhìn thấy demo `parallelism=1` chạy xong rồi mặc định mọi ứng dụng chuyển sang ManagedBlocker sẽ nhanh hơn.**
+**Do not look at the `parallelism=1` demo finishing and assume every app gets faster by switching to `ManagedBlocker`.**
 
-Một phép đo nghiêm túc nên có các nhóm:
+A serious evaluation should compare:
 
-| Biến thể | Mục đích |
+| Variant | Purpose |
 | --- | --- |
-| ForkJoin CPU-only | Baseline cơ chế work-stealing khi không có chờ ngoài |
-| ForkJoin + blocking thường | Thấy ảnh hưởng của chờ không được quản lý ở workload kiểm soát |
-| ForkJoin + ManagedBlocker | Đo khả năng giữ tiến triển và độ sâu queue khi có chờ |
-| Dedicated blocking executor | So với giải pháp tách I/O khỏi CPU pool |
-| Java 21+ virtual threads (khi phù hợp) | So với mô hình blocking có khả năng mở rộng cao hơn |
+| ForkJoin CPU-only | Baseline work-stealing behavior with no external waits |
+| ForkJoin + raw blocking | Observe impact of unmanaged waits under controlled load |
+| ForkJoin + ManagedBlocker | Measure progress preservation and queue depth with waits |
+| Dedicated blocking executor | Compare against isolating I/O from the CPU pool |
+| Java 21+ virtual threads (when fitting) | Compare against a higher-scalability blocking model |
 
-Các metric nên ghi:
+Metrics to record:
 
-- Số tác vụ hợp lệ hoàn tất mỗi giây và **end-to-end latency**.
-- p50/p95/p99, deadline violations và timeout rate.
-- Số thread platform của pool, mức CPU và context switches.
-- `getPoolSize()`, `getRunningThreadCount()`, queued submissions/tasks, steal count — là các số đo động.
-- Số ManagedBlocker đang hoạt động, thời gian block và tỷ lệ fast path.
-- Heap/stack memory, GC pause và tài nguyên backend.
-- Tỷ lệ task bị cancel, exception, shutdown không hoàn tất.
+- Valid tasks completed per second and **end-to-end latency**.
+- p50/p95/p99, deadline violations, and timeout rates.
+- Pool platform thread count, CPU usage, and context switches.
+- `getPoolSize()`, `getRunningThreadCount()`, queued submissions/tasks, steal count — all dynamic measurements.
+- Active `ManagedBlocker` count, block duration, and fast-path ratio.
+- Heap/stack memory, GC pauses, and backend resource usage.
+- Cancelled task rate, exceptions, and incomplete shutdowns.
 
-### 13.1. Tại sao tăng throughput chưa đủ?
+### 13.1. Why Higher Throughput Alone Is Not Enough
 
-Nếu compensation cho phép pool hoàn tất nhiều request hơn nhưng tạo rất nhiều worker, CPU và memory tăng mạnh, p99 có thể xấu. Trong một dịch vụ nhạy SLA, cấu hình có throughput thấp hơn đôi chút nhưng ổn định, giới hạn tài nguyên và dễ vận hành có thể tốt hơn.
+If compensation lets the pool finish more requests while spawning huge numbers of workers, CPU and memory spike and p99 can degrade. In SLA-sensitive services, a configuration with slightly lower throughput that stays stable, resource-bounded, and predictable is often better.
 
-### 13.2. Không dùng `Thread.sleep` để “chắc chắn blocked”
+### 13.2. Do Not Use `Thread.sleep` to "Guarantee Blocked"
 
-Một test chỉ:
+A test simply calling:
 
 ```java
 Thread.sleep(200);
 ```
 
-không xác minh logic `ManagedBlocker`, vì nó không có tín hiệu điều kiện/tác vụ giải phóng rõ ràng. Trên CI tải cao, thời gian wakeup của thread cũng không cố định. Nếu cần test khả năng tiến triển, dùng `CountDownLatch` riêng để điều phối thứ tự và timeout cho `Future` — như ví dụ hoàn chỉnh.
+does not verify `ManagedBlocker` logic, because it lacks an explicit release condition/task. On busy CI runners, thread wakeup timing is also unpredictable. To test forward progress, use a dedicated `CountDownLatch` to coordinate ordering and `Future` timeouts — as in the complete example.
 
-### 13.3. Lỗi do pool vs lỗi do nghiệp vụ
+### 13.3. Pool Errors vs. Business Errors
 
-Nếu task thất bại, phân biệt:
+When a task fails, distinguish:
 
-- Không có producer/countDown đúng: lỗi giao thức ứng dụng.
-- Pool bị shutdown/reject request: lỗi lifecycle/capacity.
-- `InterruptedException` từ blocking API: yêu cầu dừng hoặc interrupt.
-- `ExecutionException` khi main lấy Future: wrapper của lỗi xảy ra bên trong task.
-- Backend/network không phản hồi: lỗi tài nguyên ngoài, không thể sửa chỉ bằng tăng worker.
+- Missing producer / `countDown`: application protocol bug.
+- Pool shut down / rejected request: lifecycle/capacity error.
+- `InterruptedException` from a blocking API: stop request or interrupt.
+- `ExecutionException` when main gets a `Future`: wrapper around an in-task error.
+- Unresponsive backend/network: external resource failure that adding workers cannot cure.
 
-## 14. Tình huống thực tế: có nên dùng cho BlockingQueue consumer?
+## 14. Real-World Scenario: Should It Be Used for a BlockingQueue Consumer?
 
-Một hệ thống xử lý hàng đợi có worker liên tục:
+A queue-processing system with a continuous worker loop:
 
 ```java
 while (running) {
@@ -830,214 +830,214 @@ while (running) {
 }
 ```
 
-Đây là **đoạn minh họa không độc lập**. Nếu mọi worker ForkJoinPool chạy vòng chờ này mãi, đó là **long-lived blocking consumers**, trong khi ForkJoinPool thường tối ưu hơn cho nhiều tác vụ tính toán nhỏ.
+This is a **non-standalone illustrative snippet**. If all `ForkJoinPool` workers run this loop forever, those are **long-lived blocking consumers**, whereas `ForkJoinPool` is generally optimized for many short computational tasks.
 
-Có hai lựa chọn kiến trúc:
+Two architectural options:
 
-**Lựa chọn A — giữ ForkJoinPool có điều kiện:** nếu chỉ thỉnh thoảng một fork/join task cần lấy một kết quả từ BlockingQueue để tiếp tục tính toán, dùng QueueTaker ManagedBlocker là phù hợp; phải đo độ sâu concurrency và có shutdown policy.
+**Option A — Keep ForkJoinPool conditionally:** if a fork/join task only occasionally needs one result from a `BlockingQueue` to continue computing, `QueueTaker` `ManagedBlocker` fits; measure concurrency depth and enforce a shutdown policy.
 
-**Lựa chọn B — tách consumer loop:** tạo dedicated executor hoặc thread chuyên tiêu thụ queue, rồi submit **công việc CPU đã có dữ liệu** sang ForkJoinPool. Cách này thường làm ranh giới ownership và resource budgets rõ hơn, không bắt CPU pool phải giữ nhiều worker chờ dài.
+**Option B — Separate the consumer loop:** dedicate an executor or thread to consume the queue, then submit **CPU work once data is ready** to `ForkJoinPool`. This typically clarifies ownership boundaries and resource budgets without tying up CPU pool workers in long waits.
 
-Một mẹo quan trọng: `queue.poll()` trong `isReleasable` **không tự khởi tạo producer**. Nếu phía sản xuất sẽ không bao giờ hoạt động do lifecycle lỗi, ManagedBlocker vẫn có thể chờ vô hạn.
+An important tip: `queue.poll()` in `isReleasable` **does not magically start a producer**. If the producer side never runs due to a lifecycle bug, `ManagedBlocker` can still wait forever.
 
-### 14.1. Dùng ReentrantLock thì cần cân nhắc contention
+### 14.1. Using ReentrantLock Requires Considering Contention
 
-Có thể dùng ManagedLocker ở mục 7 để worker biết trước khi vào chờ lock. Nhưng một vùng khóa độc quyền dài vẫn chỉ có **một owner**; thêm workers có thể làm hàng đợi tranh chấp lớn hơn. Rút ngắn critical section, cấu trúc dữ liệu lock-free hoặc phân vùng state thường đáng đánh giá trước.
+You can use `ManagedLocker` from section 7 so workers notify before waiting on a lock. Still, an exclusive critical section has only **one owner at a time**; adding workers can enlarge the contention queue. Shortening the critical section, using lock-free structures, or partitioning state is often worth evaluating first.
 
-### 14.2. Database/network blocking chưa chắc nên chạy trong pool này
+### 14.2. Database/Network Blocking Does Not Always Belong in This Pool
 
-ManagedBlocker có thể dùng cho một lời gọi đồng bộ blocking, nhưng không biết protocol/backpressure của database hoặc network. Nếu hệ thống có hàng trăm request chờ backend, tạo worker dự phòng có thể làm tăng số connection đang tranh nhau. Luôn có quota backend và timeout theo hợp đồng I/O.
+`ManagedBlocker` can wrap a synchronous blocking call, yet it knows nothing about database or network backpressure protocols. If hundreds of requests wait on a backend, spawning spare workers can multiply competing connections. Always enforce backend quotas and I/O timeouts.
 
-## 15. Lỗi phổ biến và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Coi ForkJoinPool phù hợp với mọi tác vụ chặn dài | Workers bị chiếm, queue backlog | Ưu tiên CPU work; phân tách I/O khi cần |
-| Gọi `queue.take` trong pool mà không báo managed blocking | Pool không biết worker có thể bị chặn | Dùng `managedBlock` có blocker đúng hoặc executor khác |
-| Chỉ triển khai `ManagedBlocker` rồi tự gọi `block` | Bỏ qua cơ chế compensation | Gọi `ForkJoinPool.managedBlock(blocker)` |
-| Nghĩ `managedBlock` làm I/O non-blocking | Thread vẫn có thể bị chặn | Nó chỉ giúp pool quản lý parallelism |
-| `isReleasable` luôn false | Có thể block dù sẵn điều kiện | Thử non-blocking và trả đúng kết quả |
-| `isReleasable` luôn true | Caller chạy tiếp khi dữ liệu chưa sẵn | Chỉ true khi điều kiện đã đạt |
-| `isReleasable` gọi `queue.take` | Kiểm tra khả dụng lại tự block | Dùng `poll` và lưu item |
-| `queue.poll()!=null` nhưng bỏ item | Mất dữ liệu | Lưu item trong blocker |
-| Mỗi lần `isReleasable` lại poll một item | Ăn mất nhiều item | Cache kết quả và trả true về sau |
-| Gọi `block` và bỏ qua return value | Sai hợp đồng vòng chờ | Return true khi không cần block nữa |
-| Viết `block` trả false mãi | Vòng lặp có thể không kết thúc | Trạng thái tiến triển rõ |
-| Tin `block()` luôn được gọi đúng một lần | Sai khi fast path hoặc retry | Cài đặt idempotent theo state |
-| Gọi `managedBlock` từ main rồi kết luận pool bù thread | Main không thuộc pool | Test trong worker ForkJoinPool |
-| Assert `getPoolSize()==parallelism+1` | Pool size thay đổi động | Xác minh task tiến triển, metrics chỉ để quan sát |
-| Quên timeout/interrupt khi chờ | Dễ treo hoặc shutdown khó | Có deadline/cancellation lifecycle |
-| Catch `InterruptedException` rồi nuốt | Task tiếp tục khi cần dừng | Propagate hoặc restore interrupt flag |
-| Nghĩ `Future.get(timeout)` tự dừng blocker | Task có thể vẫn chạy | Quản lý cancellation và cleanup |
-| Dùng `Future.cancel(true)` như bảo đảm worker bị interrupt | Không phải mọi ForkJoinTask tuân semantics đó | Thiết kế signal/resource close/timeouts |
-| Không có ai gọi `countDown` | ManagedBlocker không thể tạo tín hiệu | Sửa phụ thuộc logic |
-| Để mọi request block không giới hạn | Có thể cạn worker/memory | Backpressure và concurrency budget |
-| Giữ `ReentrantLock` ở thread A rồi unlock ở B | Sai thread ownership | Lock/unlock cùng thread |
-| Đưa cùng blocker mutable cho nhiều workers | Race và mất dữ liệu | Blocker theo task hoặc synchronization riêng |
-| Dùng ManagedBlocker để tối ưu CPU-only workload | Tăng phức tạp không cần thiết | Dùng fork/join thuần |
-| Quên shutdown custom pool | Resource leak, thread tồn tại lâu | Shutdown/await theo owner |
-| Shutdown common pool của toàn ứng dụng | Tác động task của component khác | Chỉ shutdown pool do mình sở hữu |
-| Tin compensation không giới hạn | Có cấu hình hạn mức và OS resources | Capacity planning, metrics, giới hạn worker |
-| Tự báo “nhanh hơn” không có benchmark | Kết luận hiệu năng không có căn cứ | Đo throughput, p99, CPU và correctness |
+| Assuming ForkJoinPool fits all long-blocking tasks | Workers tied up, queue backlog | Prioritize CPU work; separate I/O when needed |
+| Calling `queue.take` in pool without managed blocking | Pool unaware worker may block | Use `managedBlock` with proper blocker or another executor |
+| Implementing `ManagedBlocker` and calling `block` directly | Bypasses compensation mechanism | Call `ForkJoinPool.managedBlock(blocker)` |
+| Thinking `managedBlock` makes I/O non-blocking | Thread can still block | It only helps the pool manage parallelism |
+| `isReleasable` always false | May block even when condition is met | Try non-blocking check and return true result |
+| `isReleasable` always true | Caller proceeds when data isn't ready | Return true only when condition is satisfied |
+| `isReleasable` calling `queue.take` | Availability check blocks itself | Use `poll` and cache the item |
+| `queue.poll()!=null` yet discarding the item | Data loss | Store item inside the blocker |
+| Polling a fresh item on every `isReleasable` call | Consumes multiple items | Cache result and return true afterward |
+| Calling `block` and ignoring return contract | Breaks wait loop contract | Return true when no further blocking needed |
+| Writing `block` to always return false | Loop may never terminate | Clear progressing state |
+| Assuming `block()` runs exactly once | Wrong on fast path or retries | Implement statefully and idempotently |
+| Calling `managedBlock` from main claiming pool compensated | Main is not in the pool | Test inside a `ForkJoinPool` worker |
+| Asserting `getPoolSize()==parallelism+1` | Pool size adjusts dynamically | Verify task progress; metrics for observation only |
+| Omitting timeouts/interruption when waiting | Easy hangs or hard shutdowns | Use deadlines and cancellation lifecycle |
+| Catching and swallowing `InterruptedException` | Task continues when asked to stop | Propagate or restore interrupt flag |
+| Thinking `Future.get(timeout)` stops the blocker | Task may keep running | Manage cancellation and cleanup |
+| Relying on `Future.cancel(true)` to interrupt workers | Not all ForkJoinTasks follow that semantics | Design signals, resource closing, or timeouts |
+| Nobody calling `countDown` | ManagedBlocker cannot create signals | Fix logic dependency |
+| Letting unbounded requests block | Can exhaust workers/memory | Backpressure and concurrency budget |
+| Acquiring `ReentrantLock` on thread A, unlocking on B | Invalid thread ownership | Lock/unlock on the same thread |
+| Passing one mutable blocker across multiple workers | Races and lost data | Blocker per task or dedicated sync |
+| Using ManagedBlocker to optimize CPU-only workloads | Unnecessary complexity | Use plain fork/join |
+| Forgetting to shut down a custom pool | Resource leak, lingering threads | Owner calls shutdown/await |
+| Shutting down the application-wide common pool | Impacts other components' tasks | Only shut down self-owned pools |
+| Assuming unlimited compensation | Subject to config caps and OS limits | Capacity planning, metrics, worker limits |
+| Claiming "faster" with no benchmark | Unfounded performance claim | Measure throughput, p99, CPU, and correctness |
 
-## 16. Bài tập thực hành kèm đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1 — Điều kiện trả true của isReleasable
+### Exercise 1 — Condition for isReleasable Returning true
 
-Một latch có count=0. `isReleasable` nên trả gì?
+A latch has count=0. What should `isReleasable` return?
 
-**Đáp án:** `true` vì không cần chờ nữa. `ForkJoinPool.managedBlock` có thể hoàn tất ngay và không gọi `block`.
+**Answer:** `true` because no waiting is needed. `ForkJoinPool.managedBlock` can finish right away without calling `block`.
 
-### Bài 2 — CountDownLatch chưa giải phóng
+### Exercise 2 — Unreleased CountDownLatch
 
-Latch count=1, `isReleasable` trả false. `block` gọi `await`. Điều gì phải xảy ra để thoát?
+Latch count=1, `isReleasable` returns false. `block` calls `await`. What must happen to exit?
 
-**Đáp án:** Có task/thread gọi `countDown` làm latch về 0, hoặc có interrupt/timeout theo implementation. ManagedBlocker không tự giảm count.
+**Answer:** Some task/thread must call `countDown` to bring the latch to 0, or an interrupt/timeout must occur per implementation. `ManagedBlocker` never decrements the count itself.
 
-### Bài 3 — Giải thích compensation
+### Exercise 3 — Explaining Compensation
 
-Một worker ForkJoinPool bị chặn có quản lý. Pool có luôn tạo đúng một worker mới không?
+A `ForkJoinPool` worker enters managed blocking. Does the pool always spawn exactly one new worker?
 
-**Đáp án:** Không. Pool *có thể* bù worker tùy trạng thái và giới hạn. Không có bảo đảm tăng đúng một thread hoặc bảo đảm đạt throughput cao hơn.
+**Answer:** No. The pool *may* compensate workers depending on state and limits. There is no guarantee of adding exactly one thread or achieving higher throughput.
 
-### Bài 4 — Ngoài pool
+### Exercise 4 — Outside the Pool
 
-Main thread gọi `ForkJoinPool.managedBlock` cho một queue rỗng. Điều gì xảy ra?
+The main thread calls `ForkJoinPool.managedBlock` on an empty queue. What happens?
 
-**Đáp án:** Nó vẫn chạy logic kiểm tra/chờ, nhưng không có pool hiện tại để bù workers cho main thread.
+**Answer:** It still executes the check/wait loop, yet there is no enclosing pool to compensate workers for the main thread.
 
-### Bài 5 — Queue.poll
+### Exercise 5 — Queue.poll
 
-`isReleasable` gọi `queue.poll()` lấy được item nhưng không lưu lại. Có gì sai?
+`isReleasable` calls `queue.poll()`, gets an item, and fails to store it. What is wrong?
 
-**Đáp án:** Item đã bị gỡ khỏi queue và bị bỏ rơi. Phải lưu vào trường `item` và trả lại cho caller sau managedBlock.
+**Answer:** The item was removed from the queue and dropped. Store it in an `item` field and return it to the caller after `managedBlock`.
 
-### Bài 6 — QueueTaker fast path
+### Exercise 6 — QueueTaker Fast Path
 
-Queue có item sẵn. `isReleasable` trả true. Có cần gọi `queue.take` không?
+The queue already has an item. `isReleasable` returns true. Is `queue.take` needed?
 
-**Đáp án:** Không. ManagedBlocker đã sẵn sàng và pool không cần bù worker vì điều kiện đã hoàn thành.
+**Answer:** No. The `ManagedBlocker` is already satisfied and the pool has no need to compensate a worker since the condition is met.
 
-### Bài 7 — Sự khác nhau của hai boolean
+### Exercise 7 — Difference Between the Two Booleans
 
-`block()` trả `true` có đồng nghĩa pool đã bù được một worker không?
+Does `block()` returning `true` mean the pool compensated a worker?
 
-**Đáp án:** Không. Nó chỉ cho biết blocker không cần block thêm, không phải thông tin pool size.
+**Answer:** No. It only indicates the blocker needs no further blocking, not pool size information.
 
-### Bài 8 — Lặp isReleasable
+### Exercise 8 — Repeated isReleasable
 
-Tại sao phải thiết kế `isReleasable` chịu được nhiều lần gọi?
+Why must `isReleasable` tolerate multiple invocations?
 
-**Đáp án:** `managedBlock` có thể kiểm tra điều kiện nhiều lần; nếu mỗi lần poll thêm item hoặc thao tác khác không idempotent thì có thể mất dữ liệu/lấy khóa nhiều lần.
+**Answer:** `managedBlock` can re-check readiness multiple times; if each call polls another item or performs non-idempotent work, data can be lost or locks acquired repeatedly.
 
-### Bài 9 — Lặp block
+### Exercise 9 — Repeated block
 
-Một ManagedBlocker có `block()` trả false để báo “chưa sẵn”. Sau đó điều gì có thể xảy ra?
+A `ManagedBlocker` has `block()` return false to indicate "not ready yet." What can happen next?
 
-**Đáp án:** `managedBlock` tiếp tục lặp kiểm tra `isReleasable` và có thể gọi `block` lại, cho tới khi một phương thức trả true hoặc xảy ra exception.
+**Answer:** `managedBlock` continues looping, checking `isReleasable` and potentially calling `block` again until either returns true or an exception occurs.
 
-### Bài 10 — ForkJoinTask.join
+### Exercise 10 — ForkJoinTask.join
 
-Có nên bọc mọi lời gọi `ForkJoinTask.join()` trong ManagedBlocker không?
+Should every `ForkJoinTask.join()` call be wrapped in a `ManagedBlocker`?
 
-**Đáp án:** Không. ForkJoin đã có cơ chế nội bộ cho join. ManagedBlocker nhắm vào chờ ngoài mô hình fork/join như queue, latch hoặc lock.
+**Answer:** No. Fork/Join already handles `join` internally. `ManagedBlocker` targets waits outside the fork/join model such as queues, latches, or locks.
 
-### Bài 11 — Parallelism 1
+### Exercise 11 — Parallelism 1
 
-Một waiter đang managedBlock trên latch; producer cũng được submit cùng pool mục tiêu parallelism=1. Vì sao chương trình demo vẫn tiến triển trên JDK 17 kiểm thử?
+A waiter is in `managedBlock` on a latch; the producer is submitted to the same pool with target parallelism=1. Why does the demo still make progress on the tested JDK 17?
 
-**Đáp án:** Pool có thể quản lý compensation khi biết worker đang chờ, cho producer có cơ hội chạy. Điều đó không đảm bảo mọi cấu hình/hạn mức đều có tiến triển.
+**Answer:** The pool can apply compensation when informed the worker is waiting, letting the producer run. That does not guarantee every configuration or quota will make progress.
 
-### Bài 12 — InterruptedException
+### Exercise 12 — InterruptedException
 
-`block()` dùng `CountDownLatch.await` và bị interrupt. `managedBlock` xử lý ra sao?
+`block()` uses `CountDownLatch.await` and gets interrupted. How does `managedBlock` handle it?
 
-**Đáp án:** `InterruptedException` được phép propagate. Caller phải có chính sách cancellation, propagate hoặc khôi phục interrupt status khi bắt.
+**Answer:** `InterruptedException` is allowed to propagate. The caller must enforce cancellation, propagate, or restore interrupt status when caught.
 
-### Bài 13 — Future timeout
+### Exercise 13 — Future Timeout
 
-`future.get(1,SECONDS)` timeout. Có chắc task đang managedBlock đã dừng không?
+`future.get(1,SECONDS)` times out. Has the task inside `managedBlock` definitely stopped?
 
-**Đáp án:** Không. Đây chỉ là timeout của waiter. Task có thể còn chờ; cần tín hiệu, cancellation policy hoặc timeout trong tài nguyên.
+**Answer:** No. That is only the waiter's timeout. The task may still be waiting; use explicit signals, cancellation policies, or resource-level timeouts.
 
-### Bài 14 — ReentrantLock
+### Exercise 14 — ReentrantLock
 
-`isReleasable` dùng `lock.tryLock` và lấy được lock. `block` có phải luôn chạy không?
+`isReleasable` calls `lock.tryLock` and acquires the lock. Must `block` always run?
 
-**Đáp án:** Không. `isReleasable` trả true là đủ. Caller phải bảo đảm `lock.unlock` bởi đúng thread đã lấy lock.
+**Answer:** No. `isReleasable` returning true suffices. The caller must ensure `lock.unlock` runs on the exact thread that acquired the lock.
 
-### Bài 15 — Deadlock logic
+### Exercise 15 — Logic Deadlock
 
-Task A chờ latch do task B phải mở, nhưng B lại chờ kết quả của A trước khi mở latch. ManagedBlocker có chữa được không?
+Task A waits on a latch that task B must open, while B waits for A's result before opening the latch. Can `ManagedBlocker` cure this?
 
-**Đáp án:** Không. Đây là phụ thuộc vòng. Phải sửa workflow để có tiến triển độc lập.
+**Answer:** No. That is a circular dependency. Fix the workflow so progress is independent.
 
-### Bài 16 — Chọn executor
+### Exercise 16 — Choosing an Executor
 
-Hàng nghìn task chủ yếu chờ HTTP/network blocking, trong khi một tập tác vụ CPU đang chạy trong ForkJoinPool. Giải pháp nào đáng xem xét?
+Thousands of tasks mostly wait on blocking HTTP/network calls while a batch of CPU tasks runs in `ForkJoinPool`. What design should be considered?
 
-**Đáp án:** Tách blocking I/O sang dedicated executor hoặc xem xét virtual threads trên Java 21+, với giới hạn backend và timeout rõ. Không mặc định biến tất cả thành managedBlock của CPU pool.
+**Answer:** Offload blocking I/O to a dedicated executor or consider Java 21+ virtual threads, with explicit backend limits and timeouts. Do not default to turning everything into `managedBlock` on the CPU pool.
 
-### Bài 17 — Đo hiệu năng
+### Exercise 17 — Measuring Performance
 
-Sau khi dùng ManagedBlocker, số thread tăng và throughput tăng nhẹ nhưng p99 gấp đôi. Có chắc đó là cải thiện toàn diện?
+After adopting `ManagedBlocker`, thread count rises and throughput increases slightly, yet p99 doubles. Is that definitely an overall improvement?
 
-**Đáp án:** Không. Cần xét SLA tail latency, CPU, memory, backend pressure và khả năng vận hành.
+**Answer:** No. Evaluate tail-latency SLAs, CPU, memory, backend pressure, and operability.
 
-### Bài 18 — Pool metrics
+### Exercise 18 — Pool Metrics
 
-`pool.getPoolSize()` tại thời điểm T trả 2, nhưng parallelism=1. Có phải pool bị cấu hình sai?
+`pool.getPoolSize()` at time T returns 2 while parallelism=1. Is the pool misconfigured?
 
-**Đáp án:** Không nhất thiết. Pool có thể huy động thêm workers và metrics thay đổi động, đặc biệt khi managed blocking. Cần xem state/capacity, không chỉ một snapshot.
+**Answer:** Not necessarily. The pool can spawn additional workers and metrics change dynamically, especially during managed blocking. Inspect state and capacity rather than one snapshot.
 
-### Bài 19 — Shutdown
+### Exercise 19 — Shutdown
 
-Custom ForkJoinPool còn task đang chờ queue. Gọi `shutdownNow` là đủ để đảm bảo mọi task đang `take` kết thúc chưa?
+A custom `ForkJoinPool` still has tasks waiting on a queue. Is calling `shutdownNow` enough to guarantee all tasks in `take` exit?
 
-**Đáp án:** Không nên coi là bảo đảm trong mọi trạng thái. Phải có cancellation/signaling/resource cleanup, thu kết quả worker và kiểm tra termination.
+**Answer:** Do not treat it as guaranteed across all states. Provide cancellation/signaling/resource cleanup, collect worker outcomes, and check termination.
 
-### Bài 20 — Java version
+### Exercise 20 — Java Version
 
-`ManagedBlocker` có phải API đã lỗi thời sau Java 21 không?
+Is `ManagedBlocker` deprecated after Java 21?
 
-**Đáp án:** Không. Nó vẫn là API chuẩn cho ForkJoinPool và phù hợp khi ứng dụng cần dùng work-stealing pool có điểm blocking. Java 21+ có thêm virtual threads như một lựa chọn khác cho một số workload, không làm ManagedBlocker trở thành deprecated.
+**Answer:** No. It remains the standard `ForkJoinPool` API when an application uses a work-stealing pool with blocking points. Java 21+ adds virtual threads as another option for certain workloads without deprecating `ManagedBlocker`.
 
-## 17. Checklist thiết kế và QA
+## 17. Design and QA Checklist
 
-- [ ] Task chạy thật trong ForkJoinPool worker khi kỳ vọng compensation.
-- [ ] Workload có đoạn **blocking ngoài fork/join join thông thường**, không phải CPU-only.
-- [ ] Đã cân nhắc dùng dedicated executor hoặc mô hình async/virtual threads khi I/O dài và thường xuyên.
-- [ ] `isReleasable` có nghĩa rõ ràng, không block lâu, chịu được nhiều lần gọi.
-- [ ] Nếu `isReleasable` dùng `poll/tryLock`, đã lưu item hoặc trạng thái lock đúng.
-- [ ] `block` chờ khi cần và trả true khi không cần block thêm.
-- [ ] `block` có thể được gọi lại; không dựa vào số lần gọi cố định.
-- [ ] Caller dùng `ForkJoinPool.managedBlock(blocker)`, không tự gọi `block()`.
-- [ ] Có ownership cho blocker state và dữ liệu đầu ra.
-- [ ] Không giả định target parallelism bằng số worker luôn tồn tại.
-- [ ] Không assert compensation phải tạo chính xác một worker.
-- [ ] Có timeout/cancel/interruption theo contract tài nguyên.
-- [ ] `InterruptedException` được propagate hoặc khôi phục flag phù hợp.
-- [ ] Không coi `Future.get(timeout)` là lệnh dừng underlying blocking task.
-- [ ] Kiểm soát concurrency và backpressure, tránh chờ vô hạn hàng loạt.
-- [ ] Có người tạo điều kiện giải phóng latch/queue/lock; tránh phụ thuộc vòng.
-- [ ] Đã xác định lifecycle pool, chỉ shutdown pool do mình sở hữu.
-- [ ] Có thể test cả đường fast path và đường thực sự cần chờ.
-- [ ] Test được correctness và progress khi parallelism mục tiêu thấp.
-- [ ] Không dùng `Thread.sleep` tùy tiện thay cho synchronization trong test.
-- [ ] Theo dõi throughput, p95/p99, CPU, worker counts, queues và lỗi.
-- [ ] Đã đọc hợp đồng API theo phiên bản JDK sử dụng.
-- [ ] Không mô tả ManagedBlocker như API không đồng bộ hóa I/O hoặc bảo đảm tăng tốc.
+- [ ] Task actually runs inside a `ForkJoinPool` worker when compensation is expected.
+- [ ] Workload contains **blocking outside ordinary fork/join joins**, not pure CPU work.
+- [ ] Dedicated executor or async/virtual-thread alternatives were considered if I/O is frequent and long.
+- [ ] `isReleasable` has clear semantics, does not block long, and tolerates repeated calls.
+- [ ] If `isReleasable` uses `poll/tryLock`, it caches the item or lock state properly.
+- [ ] `block` waits when needed and returns true when no further blocking is needed.
+- [ ] `block` tolerates re-invocation; does not assume a fixed call count.
+- [ ] Caller uses `ForkJoinPool.managedBlock(blocker)` rather than calling `block()` directly.
+- [ ] Clear ownership exists for blocker state and output data.
+- [ ] Target parallelism is not assumed equal to live worker count.
+- [ ] Does not assert compensation must create a specific number of workers.
+- [ ] Timeouts, cancellation, and interruption match resource contracts.
+- [ ] `InterruptedException` is propagated or the interrupt flag restored appropriately.
+- [ ] `Future.get(timeout)` is not mistaken for stopping the underlying blocking task.
+- [ ] Concurrency and backpressure are controlled to prevent unbounded mass waiting.
+- [ ] An active actor exists to release latches/queues/locks; no cyclic dependencies.
+- [ ] Pool lifecycle is defined; only owned pools are shut down.
+- [ ] Both the fast path and actual waiting path are testable.
+- [ ] Correctness and progress are tested under low target parallelism.
+- [ ] Arbitrary `Thread.sleep` calls are never used instead of synchronization in tests.
+- [ ] Throughput, p95/p99, CPU, worker counts, queues, and errors are monitored.
+- [ ] API contract is verified against the target JDK version.
+- [ ] `ManagedBlocker` is never described as making I/O asynchronous or guaranteeing speedups.
 
-## 18. Nguồn chính thức và tổng kết
+## 18. Official Sources and Summary
 
-Tài liệu Java SE chính thức:
+Official Java SE documentation:
 
-- [Oracle JDK 17 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): hai phương thức `isReleasable`/`block`, yêu cầu kiểm tra lặp, ví dụ QueueTaker và ReentrantLock.
-- [Oracle JDK 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): `managedBlock`, cơ chế có thể huy động worker dự phòng, các giới hạn và metric.
-- [Oracle JDK 17 — ForkJoinTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork/join`, `getPool`, cơ chế task/cancellation.
-- [Oracle JDK 17 — BlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): `poll`/`take` và ngữ nghĩa queue.
-- [Oracle JDK 17 — CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): `await`, `countDown` và interruption.
+- [Oracle JDK 17 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): `isReleasable`/`block` methods, repeated-check requirements, `QueueTaker` and `ReentrantLock` examples.
+- [Oracle JDK 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): `managedBlock`, potential spare-worker compensation, limits, and metrics.
+- [Oracle JDK 17 — ForkJoinTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork/join`, `getPool`, task/cancellation mechanics.
+- [Oracle JDK 17 — BlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): `poll`/`take` and queue semantics.
+- [Oracle JDK 17 — CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): `await`, `countDown`, and interruption.
 
-**Kết luận:** `ForkJoinPool.ManagedBlocker` cho phép một task đang chạy trong ForkJoinPool mô tả **điểm có thể chặn** bằng `isReleasable()` và `block()`. Thay vì gọi một thao tác chờ trực tiếp rồi làm pool mất khả năng nhận biết worker đã blocked, caller dùng `ForkJoinPool.managedBlock(blocker)` để pool **có thể** cân nhắc bù worker khi cần.
+**Conclusion:** `ForkJoinPool.ManagedBlocker` lets a task running inside `ForkJoinPool` describe a **potentially blocking point** via `isReleasable()` and `block()`. Rather than executing a blocking call blindly and leaving the pool unaware that a worker is stuck, the caller uses `ForkJoinPool.managedBlock(blocker)` so the pool **may** compensate workers when needed.
 
-Để dùng đúng, phải hiểu hai boolean là **điều kiện sẵn sàng**, không phải số lượng workers; thiết kế `isReleasable` an toàn khi gọi lặp; giữ kết quả từ `poll`; bảo đảm `block` kết thúc hoặc có chính sách timeout/cancel; và đánh giá khả năng cạn worker/resource. ManagedBlocker không chữa deadlock logic, không biến blocking I/O thành non-blocking và không là giải pháp mặc định cho toàn bộ network/database workloads. Khi cân nhắc kiến trúc, hãy đo tải thật và so với các mô hình concurrency phù hợp trong Java hiện đại.
+To use it properly, understand both booleans represent **readiness state**, not worker counts; keep `isReleasable` safe across repeated calls; retain results from `poll`; ensure `block` terminates or has timeout/cancel policies; and assess worker/resource exhaustion risks. `ManagedBlocker` does not fix logic deadlocks, does not make blocking I/O non-blocking, and is not a blanket solution for all network/database workloads. When choosing an architecture, measure under realistic load and compare against appropriate modern Java concurrency models.

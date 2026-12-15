@@ -1,10 +1,10 @@
-# Boxing, unboxing và primitive widening được phép khi gọi qua reflection
+# Allowed Boxing, Unboxing, and Primitive Widening in Reflective Invocations
 
-> **Phạm vi:** Bài thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JAVA18`. Trong nhóm kiến thức Java 18 còn hữu ích trên các JDK hiện đại, JEP 416 thay đổi cách JDK triển khai core reflection dựa trên method handles; **hợp đồng chuyển đổi đối số của** `Method.invoke`, `Constructor.newInstance` **và truy cập** `Field` vẫn phải được hiểu theo API công khai. Bài này tập trung vào boxing, unboxing, primitive widening, những phép chuyển đổi bị từ chối, và cách kiểm chứng bằng ví dụ có thể chạy. Không dùng API nội bộ hoặc giả định về triển khai legacy.
+> **Scope:** This lesson belongs to the **Reflection Contracts** chapter of the `JAVA_VERSION_JAVA18` module. Among the Java 18 topics that remain useful on modern JDKs, JEP 416 changed how the JDK implements core reflection based on method handles; **the argument conversion contracts of** `Method.invoke`, `Constructor.newInstance`, **and** `Field` **access** still must be understood via the public API. This lesson focuses on boxing, unboxing, primitive widening, rejected conversions, and how to verify with runnable examples. It uses no internal APIs or assumptions about legacy implementations.
 
-## 1. Ba giai đoạn dễ nhầm khi gọi động
+## 1. Three stages easily confused in dynamic invocation
 
-Giả sử ta có phương thức:
+Suppose we have a method:
 
 ~~~java
 public long add(long amount) {
@@ -12,25 +12,25 @@ public long add(long amount) {
 }
 ~~~
 
-Khi gọi thông thường bằng `add(5)`, compiler biết `5` là `int` và có thể áp dụng chuyển đổi `int → long`. Khi gọi bằng reflection:
+When calling normally with `add(5)`, the compiler knows `5` is `int` and can apply the `int → long` conversion. When invoking via reflection:
 
 ~~~java
 Method method = target.getClass().getMethod("add", long.class);
 Object result = method.invoke(target, Integer.valueOf(5));
 ~~~
 
-cần phân biệt ba bước độc lập:
+three independent steps must be distinguished:
 
-1. **Tra cứu thành viên:** `getMethod("add", long.class)` yêu cầu đúng kiểu tham số được **khai báo**, ở đây là `long`. API này không tìm overload bằng cách thử widening.
-2. **Truyền đối số:** `Method.invoke` nhận `Object...`. `Integer.valueOf(5)` là một object được truyền vào; reflection có thể **unbox `Integer` thành `int` rồi primitive widen `int → long`** để phù hợp tham số `long`.
-3. **Nhận kết quả:** Vì phương thức đích trả `long`, `Method.invoke` **boxing** kết quả thành `Long` trước khi trả về dưới kiểu tham chiếu `Object`.
+1. **Member lookup:** `getMethod("add", long.class)` requires the exact **declared** parameter type, here `long`. This API does not find overloads by trying widening.
+2. **Passing arguments:** `Method.invoke` accepts `Object...`. `Integer.valueOf(5)` is an object passed in; reflection can **unbox `Integer` to `int` and then primitive widen `int → long`** to match the `long` parameter.
+3. **Receiving the result:** Because the target method returns `long`, `Method.invoke` **boxes** the result into `Long` before returning it as reference type `Object`.
 
 ~~~text
-Tra cứu đúng chữ ký            Truyền giá trị                Kết quả
+Exact signature lookup         Passing value                 Result
 getMethod("add", long.class)   Integer(5)                    long 15
               |                    |                           |
               v                    v                           v
-        Method hợp lệ         unbox int = 5             boxing Long(15)
+        Valid Method          unbox int = 5              box Long(15)
                                    |
                                    v
                            widen int -> long
@@ -39,15 +39,15 @@ getMethod("add", long.class)   Integer(5)                    long 15
                               add(5L)
 ~~~
 
-Một lời gọi reflection **không tự quyết định overload tốt nhất** theo đối số runtime. Ta phải lấy đúng `Method` hoặc `Constructor` trước, sau đó API mới kiểm tra khả năng chuyển các giá trị được truyền sang kiểu tham số đã chọn.
+A reflection call **does not automatically choose the best overload** from runtime arguments. You must retrieve the exact `Method` or `Constructor` first, and only then does the API check whether the passed values can convert to the selected parameter types.
 
-## 2. Boxing, unboxing và widening là gì?
+## 2. What are boxing, unboxing, and widening?
 
-**Boxing** là chuyển giá trị primitive thành object của wrapper tương ứng: `int → Integer`, `long → Long`, `boolean → Boolean`. **Unboxing** là chiều ngược lại: lấy giá trị primitive từ object wrapper, như `Integer → int`.
+**Boxing** converts a primitive value into its corresponding wrapper object: `int → Integer`, `long → Long`, `boolean → Boolean`. **Unboxing** is the reverse direction: extracting the primitive value from a wrapper object, such as `Integer → int`.
 
-Các cặp primitive và wrapper:
+Primitive and wrapper pairs:
 
-| Primitive | Wrapper | Ví dụ |
+| Primitive | Wrapper | Example |
 |---|---|---|
 | `boolean` | `Boolean` | `Boolean.valueOf(true)` |
 | `byte` | `Byte` | `Byte.valueOf((byte) 3)` |
@@ -58,13 +58,13 @@ Các cặp primitive và wrapper:
 | `float` | `Float` | `Float.valueOf(3.0f)` |
 | `double` | `Double` | `Double.valueOf(3.0d)` |
 
-Các phương thức reflection như `Method.invoke(Object, Object...)` nhận **đối số dạng object**. Nếu ta viết `invoke(target, 3)`, chính Java tại **vị trí gọi** đã boxing literal `3` thành `Integer` để truyền qua tham số `Object...`. Reflection nhận object đó và, nếu phương thức đích cần `long`, tiếp tục thực hiện unboxing và widening được phép.
+Reflection methods such as `Method.invoke(Object, Object...)` accept **object arguments**. If you write `invoke(target, 3)`, Java at the **call site** itself boxes the literal `3` into `Integer` to pass via `Object...`. Reflection receives that object and, if the target method needs `long`, proceeds to perform the allowed unboxing and widening.
 
-### 2.1. Primitive widening hợp lệ
+### 2.1. Valid primitive widening
 
-**Primitive widening** chuyển giá trị sang primitive khác có phạm vi loại số rộng hơn theo hợp đồng ngôn ngữ. Bảng sau là các đích widening (không tính trường hợp giữ nguyên kiểu):
+**Primitive widening** converts a value to another primitive with a wider numeric type range under the language specification. The following table lists allowed widening targets (excluding identity conversions):
 
-| Kiểu nguồn | Các kiểu đích widening được phép |
+| Source type | Allowed widening target types |
 |---|---|
 | `byte` | `short`, `int`, `long`, `float`, `double` |
 | `short` | `int`, `long`, `float`, `double` |
@@ -72,68 +72,68 @@ Các phương thức reflection như `Method.invoke(Object, Object...)` nhận *
 | `int` | `long`, `float`, `double` |
 | `long` | `float`, `double` |
 | `float` | `double` |
-| `double` | Không có |
-| `boolean` | Không có; chỉ tương thích `boolean` |
+| `double` | None |
+| `boolean` | None; compatible only with `boolean` |
 
-Ví dụ: `Byte(3)` có thể unbox thành `byte` rồi widen thành `long` cho một tham số kiểu `long`. `Character('A')` có thể unbox thành `char` rồi widen thành `int`, nhận giá trị mã số `65`. Nhưng `short → char`, `double → long` và `boolean → int` **không** phải widening hợp lệ.
+For example: `Byte(3)` can be unboxed to `byte` and widened to `long` for a `long` parameter. `Character('A')` can be unboxed to `char` and widened to `int`, yielding numeric code `65`. However, `short → char`, `double → long`, and `boolean → int` are **not** valid widening conversions.
 
-**Widening không đồng nghĩa luôn giữ nguyên độ chính xác.** `int → float` và `long → float/double` có thể làm tròn vì định dạng số thực dấu chấm động không biểu diễn chính xác mọi giá trị nguyên lớn. Java vẫn cho phép chuyển đổi đó; ứng dụng tài chính hoặc xử lý dữ liệu chính xác cần tự kiểm tra quy tắc nghiệp vụ.
+**Widening does not always preserve precision.** `int → float` and `long → float/double` can round because floating-point formats cannot represent every large integer exactly. Java still permits those conversions; financial or high-precision applications must check business rules themselves.
 
-### 2.2. Không có chuyển đổi wrapper này thành wrapper khác
+### 2.2. No conversion from one wrapper to another wrapper
 
-`Integer` và `Long` đều kế thừa `Number`, nhưng **không có quan hệ kế thừa giữa** `Integer` **và** `Long`.
+`Integer` and `Long` both extend `Number`, yet **there is no inheritance relationship between `Integer` and `Long`**.
 
 ~~~java
 public static void takeLongWrapper(Long value) { }
 public static void takeLongPrimitive(long value) { }
 ~~~
 
-Giả sử đã tìm được đúng hai đối tượng `Method`:
+Assuming the two `Method` objects have been retrieved:
 
 ~~~java
 Method wrapper = Demo.class.getMethod("takeLongWrapper", Long.class);
 Method primitive = Demo.class.getMethod("takeLongPrimitive", long.class);
 
-// Hợp lệ: Integer -> int -> long.
+// Valid: Integer -> int -> long.
 primitive.invoke(null, Integer.valueOf(7));
 
-// Không hợp lệ: Integer không phải Long.
+// Invalid: Integer is not a Long.
 wrapper.invoke(null, Integer.valueOf(7)); // IllegalArgumentException
 ~~~
 
-`Demo` ở đây là lớp minh họa có các phương thức public static được khai báo phía trên. Khi cần một `Long` cho tham số tham chiếu `Long`, ứng dụng phải **chủ động** chuyển giá trị, ví dụ `Long.valueOf(integer.longValue())`, trước khi gọi.
+Here `Demo` is an illustrative class containing the public static methods declared above. When a `Long` is needed for a `Long` reference parameter, the application must **explicitly** convert the value, e.g., `Long.valueOf(integer.longValue())`, before calling.
 
-Ngược lại, `Integer` là subtype của `Number` và `Object`, nên một tham số khai báo `Number` hoặc `Object` có thể nhận `Integer` qua **widening reference**. Đây là quy tắc tương thích kiểu tham chiếu, khác với primitive widening.
+Conversely, `Integer` is a subtype of `Number` and `Object`, so a parameter declared as `Number` or `Object` can accept `Integer` via **widening reference conversion**. That is a reference type compatibility rule, distinct from primitive widening.
 
-## 3. Hợp đồng chuyển đổi ở từng API reflection
+## 3. Conversion contracts in each reflection API
 
-| Thao tác | Đầu vào | Chuyển đổi được hỗ trợ | Kết quả |
+| Operation | Input | Supported conversions | Result |
 |---|---|---|---|
-| `Method.invoke(receiver, args...)` | `Object[]` chứa các đối số | Kiểm tra tương thích reference; unboxing wrapper và primitive widening nếu formal parameter là primitive | Primitive return được boxing thành wrapper; `void` cho `null` |
-| `Constructor.newInstance(args...)` | `Object[]` chứa các đối số | Tương tự `Method.invoke` đối với tham số constructor | Trả object vừa tạo |
-| `Field.set(receiver, value)` | Một `Object` | Tương thích reference hoặc unboxing rồi primitive widening đối với primitive field | Ghi giá trị trường nếu có quyền và trường cho phép |
-| `Field.get(receiver)` | Object chứa field (hoặc `null` cho static field) | Primitive field được boxing thành wrapper tương ứng | Trả `Object` |
-| `Field.setInt(receiver, intValue)` | `int` đã xác định ở vị trí gọi | Giữ nguyên `int` hoặc widen đến kiểu primitive của field nếu hợp lệ | Ghi field, không có bước truyền wrapper |
-| `Field.getLong(receiver)` | Object chứa field | Đọc primitive field có thể widen sang `long` | Trả primitive `long` |
+| `Method.invoke(receiver, args...)` | `Object[]` of arguments | Reference compatibility check; unboxing wrapper and primitive widening if formal parameter is primitive | Primitive return is boxed to wrapper; `void` yields `null` |
+| `Constructor.newInstance(args...)` | `Object[]` of arguments | Same as `Method.invoke` for constructor parameters | Returns newly created object |
+| `Field.set(receiver, value)` | Single `Object` | Reference compatibility, or unboxing then primitive widening for primitive fields | Writes field value if permitted and field allows |
+| `Field.get(receiver)` | Object holding the field (or `null` for static field) | Primitive field is boxed to corresponding wrapper | Returns `Object` |
+| `Field.setInt(receiver, intValue)` | `int` determined at call site | Keeps `int` or widens to the field's primitive type if valid | Writes field, no wrapper step |
+| `Field.getLong(receiver)` | Object holding the field | Reads primitive field widenable to `long` | Returns primitive `long` |
 
-**Hai điều kiện luôn phải kiểm tra:** chuyển đổi kiểu hợp lệ **và** quyền truy cập đối với thành viên. Có thể chuyển đổi đúng mà vẫn bị `IllegalAccessException`; một field final cũng có những giới hạn riêng khi ghi.
+**Two conditions must always be checked:** valid type conversion **and** member access permission. Conversion can be valid yet still fail with `IllegalAccessException`; a `final` field also has special restrictions on writing.
 
-### Đối số `null`
+### The `null` argument
 
-Một tham số tham chiếu có thể nhận `null` nếu luật truy cập và chữ ký cho phép. Tham số primitive **không thể** nhận `null`:
+A reference parameter can accept `null` if access rules and signature allow. A primitive parameter **cannot** accept `null`:
 
 ~~~java
 Method acceptLong = Demo.class.getMethod("takeLongPrimitive", long.class);
 
-// Một đối số null, đích là long -> lỗi chuyển đổi:
+// One null argument, target is long -> conversion failure:
 acceptLong.invoke(null, new Object[] { null }); // IllegalArgumentException
 ~~~
 
-Không nhầm `new Object[] { null }` (một đối số có giá trị null) với `(Object[]) null` truyền cho chính `invoke` (không cung cấp đối số nào). Với phương thức đích yêu cầu một tham số, trường hợp thứ hai thất bại vì thiếu đối số.
+Do not confuse `new Object[] { null }` (one argument whose value is null) with `(Object[]) null` passed to `invoke` itself (providing zero arguments). For a target method requiring one parameter, the second form fails due to missing arguments.
 
-## 4. Tra cứu chữ ký cần chính xác, kể cả khi lời gọi cho phép widening
+## 4. Signature lookup must be exact, even when invocation allows widening
 
-`Class.getMethod`, `getDeclaredMethod`, `getConstructor` và `getDeclaredConstructor` nhận các đối tượng `Class<?>` biểu thị **kiểu formal parameter chính xác**. Chúng không thực hiện overload resolution như compiler Java.
+`Class.getMethod`, `getDeclaredMethod`, `getConstructor`, and `getDeclaredConstructor` take `Class<?>` objects representing **exact formal parameter types**. They do not perform overload resolution like the Java compiler.
 
 ~~~java
 public class SignatureExample {
@@ -148,24 +148,24 @@ Class<SignatureExample> type = SignatureExample.class;
 Method a = type.getMethod("record", long.class);
 Method b = type.getMethod("record", Integer.class);
 
-// Không có record(int): lệnh sau ném NoSuchMethodException.
+// No record(int): the following throws NoSuchMethodException.
 type.getMethod("record", int.class);
 ~~~
 
-Bất kể `Integer(4)` có thể gọi được overload `record(long)` qua unboxing + widening, việc tìm `getMethod("record", Integer.class)` vẫn trả đúng overload **nhận `Integer`** nếu overload đó tồn tại.
+Even though `Integer(4)` can invoke the `record(long)` overload via unboxing + widening, calling `getMethod("record", Integer.class)` still returns the overload **taking `Integer`** if that overload exists.
 
-Trong hệ thống dispatch động, quy trình nên là:
+In a dynamic dispatch system, the workflow should be:
 
-1. Xác định danh sách phương thức ứng viên theo tên và số lượng tham số.
-2. Đọc chữ ký bằng `getParameterTypes()`; áp dụng chính sách chọn overload rõ ràng cho ứng dụng.
-3. Chọn một `Method` cụ thể; sau đó `invoke` mới kiểm tra đối số có chuyển đổi được theo chữ ký đã chọn hay không.
-4. Nếu nhiều ứng viên cùng phù hợp, không dựa vào thứ tự trả về từ `getMethods()`; quy tắc chọn hoặc báo lỗi mơ hồ phải do ứng dụng quyết định.
+1. Identify candidate methods by name and parameter count.
+2. Read signatures via `getParameterTypes()`; apply an explicit overload-selection policy for the application.
+3. Choose a concrete `Method`; only then does `invoke` verify whether arguments convert to the chosen signature.
+4. If multiple candidates fit, do not rely on the return order of `getMethods()`; selection rules or ambiguity errors must be decided by the application.
 
-`Class.getMethods()` **không cam kết thứ tự**. Việc “lấy phần tử đầu tiên có tên trùng” có thể dẫn đến hành vi không ổn định, nhất là khi API thêm overload.
+`Class.getMethods()` **does not guarantee ordering**. "Taking the first element with a matching name" can cause nondeterministic behavior, especially when an API adds overloads.
 
-## 5. Ví dụ chạy được: Constructor, Field và Method
+## 5. Runnable example: Constructor, Field, and Method
 
-Tạo file `ReflectionWideningDemo.java`. Ví dụ sử dụng class public lồng nhau, tránh cần cấu hình module và chỉ dùng API Java được hỗ trợ trên JDK 18 trở lên.
+Create file `ReflectionWideningDemo.java`. The example uses a public nested class, avoids module configuration, and relies only on Java APIs supported on JDK 18 and later.
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -194,17 +194,17 @@ public class ReflectionWideningDemo {
     public static void main(String[] args)
             throws ReflectiveOperationException {
 
-        // 1. Constructor có formal parameter là long.
+        // 1. Constructor with formal parameter long.
         Constructor<Counter> constructor =
                 Counter.class.getConstructor(long.class);
 
-        // Integer -> int -> long: hợp lệ khi newInstance.
+        // Integer -> int -> long: valid during newInstance.
         Counter counter = constructor.newInstance(Integer.valueOf(10));
 
-        // 2. Field có kiểu khai báo long.
+        // 2. Field with declared type long.
         Field value = Counter.class.getField("value");
 
-        // Short -> short -> long: hợp lệ khi Field.set.
+        // Short -> short -> long: valid during Field.set.
         value.set(counter, Short.valueOf((short) 20));
 
         Object fieldValue = value.get(counter);
@@ -212,21 +212,21 @@ public class ReflectionWideningDemo {
                 "Field.get: " + fieldValue + " ("
                         + fieldValue.getClass().getSimpleName() + ")");
 
-        // 3. Method khai báo add(long).
+        // 3. Method declared as add(long).
         Method add = Counter.class.getMethod("add", long.class);
 
-        // Byte -> byte -> long: hợp lệ khi Method.invoke.
+        // Byte -> byte -> long: valid during Method.invoke.
         Object returned = add.invoke(counter, Byte.valueOf((byte) 3));
 
         System.out.println(
                 "Method.invoke: " + returned + " ("
                         + returned.getClass().getSimpleName() + ")");
 
-        // 4. void method có kết quả reflection là null.
+        // 4. void method has reflection result null.
         Method clear = Counter.class.getMethod("clear");
         System.out.println("Void return: " + clear.invoke(counter));
 
-        // 5. double -> long là narrowing, không hợp lệ.
+        // 5. double -> long is narrowing, invalid.
         try {
             add.invoke(counter, Double.valueOf(1.5));
             throw new AssertionError("Must reject double to long");
@@ -235,7 +235,7 @@ public class ReflectionWideningDemo {
                     + expected.getClass().getSimpleName());
         }
 
-        // 6. Lookup không thực hiện widening/boxing.
+        // 6. Lookup does not perform widening/boxing.
         try {
             Counter.class.getMethod("add", Integer.class);
             throw new AssertionError("Method add(Integer) must not exist");
@@ -246,14 +246,14 @@ public class ReflectionWideningDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~shell
 javac -encoding UTF-8 ReflectionWideningDemo.java
 java ReflectionWideningDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Field.get: 20 (Long)
@@ -263,68 +263,68 @@ Rejected narrowing: IllegalArgumentException
 Lookup requires long.class
 ~~~
 
-Giải thích cụ thể:
+Detailed explanation:
 
-- `constructor.newInstance(Integer.valueOf(10))`: constructor đích yêu cầu `long`; reflection unbox `Integer` thành `int` và widen thành `long`.
-- `value.set(counter, Short.valueOf((short) 20))`: field có kiểu `long`; giá trị wrapper được unbox thành `short` rồi widen thành `long`.
-- `value.get(counter)`: field kiểu `long` được boxing thành `Long` khi trả về dưới dạng `Object`.
-- `add.invoke(counter, Byte.valueOf((byte) 3))`: tham số `long` nhận `Byte` qua unboxing + widening. Phương thức trả `long` nên `invoke` trả `Long`.
-- `clear.invoke(counter)`: phương thức đích trả `void`; kết quả của `Method.invoke` là `null`.
-- `Double(1.5)` không thể truyền sang tham số `long` vì đó là **primitive narrowing**. Reflection từ chối trước khi thực thi phương thức đích.
-- `getMethod("add", Integer.class)` không thể tìm `add(long)`: phương pháp tra cứu chữ ký yêu cầu đúng kiểu khai báo.
+- `constructor.newInstance(Integer.valueOf(10))`: the target constructor requires `long`; reflection unboxes `Integer` to `int` and widens to `long`.
+- `value.set(counter, Short.valueOf((short) 20))`: the field is of type `long`; the wrapper value is unboxed to `short` and widened to `long`.
+- `value.get(counter)`: the `long` field is boxed to `Long` when returned as `Object`.
+- `add.invoke(counter, Byte.valueOf((byte) 3))`: the `long` parameter accepts `Byte` via unboxing + widening. The method returns `long`, so `invoke` returns `Long`.
+- `clear.invoke(counter)`: the target method returns `void`; the result of `Method.invoke` is `null`.
+- `Double(1.5)` cannot be passed to a `long` parameter because that is **primitive narrowing**. Reflection rejects it before executing the target method.
+- `getMethod("add", Integer.class)` cannot find `add(long)`: signature lookup requires the exact declared type.
 
-Ví dụ này minh họa hành vi trên thành viên `public`. Nó không cần `setAccessible(true)` và không phụ thuộc vào cách JDK cài đặt reflection bên trong.
+This example demonstrates behavior on `public` members. It needs no `setAccessible(true)` and does not depend on how the JDK implements reflection internally.
 
-## 6. Những chuyển đổi bị từ chối và lý do
+## 6. Rejected conversions and why
 
-Bảng giả định đã lấy được `Method` có một tham số như cột **Tham số đích**, và truyền vào `Object` như cột **Giá trị runtime**.
+The table assumes you already retrieved a `Method` with one parameter matching the **Target parameter** column, and passed an `Object` matching the **Runtime value** column.
 
-| Giá trị runtime | Tham số đích | Hợp lệ? | Giải thích |
+| Runtime value | Target parameter | Valid? | Explanation |
 |---|---|---|---|
-| `Integer.valueOf(7)` | `long` | Có | `Integer → int → long` |
-| `Character.valueOf('A')` | `int` | Có | `Character → char → int` |
-| `Long.valueOf(7L)` | `float` | Có | `Long → long → float`, có thể mất độ chính xác |
-| `Float.valueOf(1.5f)` | `double` | Có | `Float → float → double` |
-| `Byte.valueOf((byte) 1)` | `char` | **Không** | `byte → char` không phải widening |
-| `Double.valueOf(3.0)` | `long` | **Không** | `double → long` là narrowing, kể cả khi giá trị nhìn giống số nguyên |
-| `Integer.valueOf(7)` | `Long` | **Không** | `Integer` không thể tự chuyển thành wrapper `Long` |
-| `Integer.valueOf(7)` | `Number` | Có | Widening reference: `Integer` là subtype của `Number` |
-| `Boolean.TRUE` | `int` | **Không** | `boolean` không widen thành kiểu số |
-| `null` | `long` | **Không** | Primitive không nhận giá trị null |
-| `null` | `Long` | Có | Kiểu tham chiếu có thể nhận null |
-| `Long.valueOf(7)` | `long` | Có | Unboxing trực tiếp |
+| `Integer.valueOf(7)` | `long` | Yes | `Integer → int → long` |
+| `Character.valueOf('A')` | `int` | Yes | `Character → char → int` |
+| `Long.valueOf(7L)` | `float` | Yes | `Long → long → float`, may lose precision |
+| `Float.valueOf(1.5f)` | `double` | Yes | `Float → float → double` |
+| `Byte.valueOf((byte) 1)` | `char` | **No** | `byte → char` is not widening |
+| `Double.valueOf(3.0)` | `long` | **No** | `double → long` is narrowing, even when the value looks like a whole number |
+| `Integer.valueOf(7)` | `Long` | **No** | `Integer` cannot auto-convert to wrapper `Long` |
+| `Integer.valueOf(7)` | `Number` | Yes | Widening reference: `Integer` is a subtype of `Number` |
+| `Boolean.TRUE` | `int` | **No** | `boolean` does not widen to numeric types |
+| `null` | `long` | **No** | Primitives do not accept null |
+| `null` | `Long` | Yes | Reference types can accept null |
+| `Long.valueOf(7)` | `long` | Yes | Direct unboxing |
 
-### Tại sao giá trị “vừa” kiểu hẹp hơn vẫn bị từ chối?
+### Why is a value that "fits" a narrower type still rejected?
 
 ~~~java
 public static void takeInt(int value) { }
 ~~~
 
-Giả sử đã lấy được `Method` của `takeInt(int)`:
+Suppose you already retrieved the `Method` for `takeInt(int)`:
 
 ~~~java
 Method m = Demo.class.getMethod("takeInt", int.class);
 m.invoke(null, Long.valueOf(2L)); // IllegalArgumentException
 ~~~
 
-Mặc dù số `2` có thể biểu diễn bởi `int`, kiểu **runtime** của object là `Long`. Reflection không thử kiểm tra khoảng giá trị để tự narrowing từ `long` xuống `int`. Nếu cần phép chuyển có chủ đích, code ứng dụng phải kiểm tra phạm vi rồi chuyển:
+Even though the number `2` can be represented by `int`, the **runtime** type of the object is `Long`. Reflection does not inspect value ranges to automatically narrow `long` down to `int`. If an intentional conversion is needed, application code must range-check and convert explicitly:
 
 ~~~java
 long source = 2L;
-int converted = Math.toIntExact(source); // lỗi ArithmeticException nếu tràn
+int converted = Math.toIntExact(source); // throws ArithmeticException on overflow
 m.invoke(null, Integer.valueOf(converted));
 ~~~
 
-`Math.toIntExact` phù hợp khi ứng dụng muốn **từ chối** giá trị ngoài phạm vi `int`; nó không tự giải quyết mọi khác biệt ngữ nghĩa như chuyển số thực có phần lẻ. Ví dụ dùng lớp `Demo` giả định ở đoạn trước.
+`Math.toIntExact` fits when the application wants to **reject** out-of-range `int` values; it does not solve semantic differences like converting a floating-point number with a fractional part. The example uses the hypothetical `Demo` class from earlier.
 
-## 7. `Method.invoke` có varargs ở hai tầng khác nhau
+## 7. `Method.invoke` has varargs at two different layers
 
-Có hai cơ chế dễ bị đánh đồng:
+Two mechanisms are easy to conflate:
 
-1. `Method.invoke(Object receiver, Object... args)` là **API Java varargs**: compiler có thể đóng gói danh sách đối số của lời gọi `invoke` vào một `Object[]`.
-2. Một **phương thức đích** được khai báo `String...` thực chất có tham số cuối kiểu mảng `String[]` trong metadata. Reflection yêu cầu truyền đúng một đối số mảng cho vị trí đó; `Method.invoke` không thay compiler thực hiện varargs packing cho phương thức đích.
+1. `Method.invoke(Object receiver, Object... args)` is a **Java varargs API**: the compiler can pack the `invoke` call's argument list into an `Object[]`.
+2. A **target method** declared with `String...` actually has a final array parameter of type `String[]` in metadata. Reflection requires passing one array argument in that slot; `Method.invoke` does not perform target-method varargs packing on behalf of the compiler.
 
-Ví dụ:
+Example:
 
 ~~~java
 public static int count(String... names) {
@@ -335,27 +335,27 @@ public static int count(String... names) {
 ~~~java
 Method count = Demo.class.getMethod("count", String[].class);
 
-// Chuyển String[] thành một Object đơn lẻ trong args của invoke.
+// Turn String[] into a single Object in invoke's args.
 Object size = count.invoke(null, (Object) new String[] {"A", "B"});
-System.out.println(size); // 2 (Integer được boxing từ int)
+System.out.println(size); // 2 (Integer boxed from int)
 ~~~
 
-Nếu viết `count.invoke(null, new String[] {"A", "B"})`, Java có thể diễn giải `String[]` làm **mảng varargs cho chính `invoke`**, khiến phần tử `"A"`, `"B"` trở thành hai đối số riêng biệt. Kết quả không khớp một tham số `String[]` của phương thức đích. Ép kiểu `(Object)` bảo đảm truyền **một** đối số là mảng.
+If you write `count.invoke(null, new String[] {"A", "B"})`, Java can interpret `String[]` as the **varargs array for `invoke` itself**, turning `"A"` and `"B"` into two separate arguments. That fails to match the target method's single `String[]` parameter. Casting `(Object)` guarantees passing **one** argument that is the array.
 
-Một phương thức đích `void accept(int... values)` có tham số metadata là `int[].class`; không được trông chờ reflection tự chuyển ba wrapper `Integer` thành mảng `int[]`. Ứng dụng phải tạo mảng trước:
+A target method `void accept(int... values)` has metadata parameter `int[].class`; do not expect reflection to pack three `Integer` wrappers into an `int[]` array. The application must create the array first:
 
 ~~~java
 Method accept = Demo.class.getMethod("accept", int[].class);
 accept.invoke(null, (Object) new int[] {1, 2, 3});
 ~~~
 
-Hai đoạn trong mục này giả định lớp `Demo` chứa các phương thức public static tương ứng; chúng nhằm minh họa truyền varargs, độc lập với file chạy hoàn chỉnh ở mục 5.
+Both snippets in this section assume class `Demo` has the corresponding public static methods; they illustrate varargs passing separately from the complete runnable file in section 5.
 
-## 8. `Field.get/set` so với getter/setter theo primitive
+## 8. `Field.get/set` vs. primitive getters/setters
 
-API `Field` có các phương thức chuyên biệt như `getInt`, `getLong`, `setInt` và `setLong`. Chúng nhận hoặc trả giá trị primitive, tránh việc phải thao tác qua object wrapper ở chính API field, nhưng **vẫn phải tuân thủ** các quy tắc conversion.
+The `Field` API provides specialized methods such as `getInt`, `getLong`, `setInt`, and `setLong`. They take or return primitive values, avoiding wrapper object handling in the field API itself, yet **still must obey** the conversion rules.
 
-Giả sử:
+Suppose:
 
 ~~~java
 public class Sample {
@@ -369,44 +369,44 @@ Sample sample = new Sample();
 Field count = Sample.class.getField("count");
 Field total = Sample.class.getField("total");
 
-// int -> long hợp lệ khi đọc qua getLong.
+// int -> long is valid when reading via getLong.
 long a = count.getLong(sample); // 5L
 
-// setInt nhận int và có thể widen thành long của field đích.
+// setInt takes int and can widen to target field's long.
 total.setInt(sample, 12);
 long b = total.getLong(sample); // 12L
 
-// getInt không thể đọc field long vì long -> int là narrowing.
-count.getInt(sample); // Hợp lệ: field count có kiểu int.
+// getInt cannot read a long field because long -> int is narrowing.
+count.getInt(sample); // Valid: count field has type int.
 total.getInt(sample); // IllegalArgumentException
 ~~~
 
-Nếu mục tiêu là `long`, `Field.setInt` có thể ghi `int` với widening; chiều ngược lại, `Field.setLong` không thể ghi vào `int` field. Hãy chọn `getXxx/setXxx` theo hợp đồng API, không suy từ cách tên phương thức nghe có vẻ tương đồng.
+If the target is `long`, `Field.setInt` can write an `int` with widening; conversely, `Field.setLong` cannot write to an `int` field. Choose `getXxx/setXxx` according to the API contract, rather than guessing from similar-sounding names.
 
-Với `Field.get` thông thường, primitive field được boxing thành wrapper **cùng kiểu trường**; `Field.get` không tự widen kết quả `int` sang `Long`:
+With regular `Field.get`, a primitive field is boxed into a wrapper of the **exact field type**; `Field.get` does not widen an `int` result to `Long`:
 
 ~~~java
 Object boxed = count.get(sample);
 System.out.println(boxed.getClass() == Integer.class); // true
 ~~~
 
-Muốn nhận `long` từ `int` field có thể dùng `count.getLong(sample)`, hoặc lấy `Integer` rồi chủ động chuyển đổi.
+To obtain a `long` from an `int` field, you can use `count.getLong(sample)` or retrieve the `Integer` and convert explicitly.
 
-**Quyền truy cập và final:** Các phép chuyển đổi kiểu không cấp quyền ghi field `private` hoặc thay đổi `final`. Với dữ liệu nghiệp vụ, ưu tiên phương thức public đảm bảo validation, và chỉ dùng field reflection khi thực sự cần thiết và được phép.
+**Access permissions and `final`:** Type conversions do not grant permission to write `private` fields or mutate `final` ones. For business data, prefer public methods that enforce validation, and use field reflection only when genuinely needed and permitted.
 
-## 9. Ngoại lệ do chuyển đổi khác ngoại lệ do code đích ném
+## 9. Exceptions from conversion differ from exceptions thrown by target code
 
-Khi `Method.invoke` hoặc `Constructor.newInstance` xử lý lời gọi động, cần phân biệt hai nhóm lỗi:
+When `Method.invoke` or `Constructor.newInstance` handles dynamic invocation, distinguish two error groups:
 
-| Tình huống | Ngoại lệ điển hình | Lúc nào xảy ra? |
+| Situation | Typical exception | When does it happen? |
 |---|---|---|
-| Số lượng đối số sai, wrapper không chuyển thành primitive được, narrowing không hợp lệ, receiver không phù hợp | `IllegalArgumentException` | Kiểm tra đối số trước khi thực thi thành công đích |
-| Không có quyền gọi thành viên | `IllegalAccessException` | Kiểm tra quyền truy cập |
-| Phương thức/constructor đích tự ném exception | `InvocationTargetException` | Sau khi thực sự gọi code đích; xem `getCause()` |
-| Tra cứu không tìm được đúng chữ ký | `NoSuchMethodException` | Khi gọi `getMethod` hoặc `getConstructor` |
-| Không có field đúng tên/phạm vi | `NoSuchFieldException` | Khi gọi `getField` hoặc `getDeclaredField` |
+| Wrong argument count, wrapper cannot convert to primitive, invalid narrowing, wrong receiver | `IllegalArgumentException` | Checking arguments before successfully running target |
+| Lacking permission to invoke member | `IllegalAccessException` | Access control check |
+| Target method/constructor itself throws an exception | `InvocationTargetException` | After actually calling target code; inspect `getCause()` |
+| Lookup fails to find exact signature | `NoSuchMethodException` | When calling `getMethod` or `getConstructor` |
+| No field matching name/scope | `NoSuchFieldException` | When calling `getField` or `getDeclaredField` |
 
-Ví dụ, `Double.valueOf(1.5)` được đưa cho `add(long)` gây `IllegalArgumentException` vì sai kiểu; phương thức `add` chưa được gọi. Nhưng nếu `add` thực sự chạy và ném `IllegalStateException`, `Method.invoke` sẽ bọc ngoại lệ của đích trong `InvocationTargetException`.
+For example, passing `Double.valueOf(1.5)` to `add(long)` causes `IllegalArgumentException` due to wrong type; `add` has not been invoked. However, if `add` actually runs and throws `IllegalStateException`, `Method.invoke` wraps the target's exception in `InvocationTargetException`.
 
 ~~~java
 try {
@@ -421,56 +421,55 @@ try {
 }
 ~~~
 
-Đoạn mã là mẫu minh họa, giả định `method`, `target`, `arguments` đã được khai báo và checked `IllegalAccessException` được xử lý ở tầng gọi hoặc khai báo `throws`. Khi ghi log trong hệ thống thật, đừng gộp hai trường hợp thành một thông báo “phương thức lỗi”; điều đó che mất nguyên nhân do dispatcher hay nghiệp vụ.
+This snippet is illustrative, assuming `method`, `target`, and `arguments` are declared and checked `IllegalAccessException` is handled at the caller or declared with `throws`. When logging in real systems, do not merge both cases into one "method failed" message; that hides whether the fault lies in the dispatcher or business logic.
 
-## 10. Các lưu ý còn áp dụng trên JDK hiện đại
+## 10. Considerations that still apply on modern JDKs
 
-### 10.1. Reflection không phá vỡ encapsulation của module
+### 10.1. Reflection does not break module encapsulation
 
-Primitive widening hợp lệ **không giúp** vượt qua giới hạn access control. Dù đối số đúng kiểu, việc gọi một phương thức không public hoặc public member trong package không được export phù hợp vẫn có thể thất bại. Khi cần deep reflection trong named module, cấu hình `opens` đúng package theo hợp đồng JPMS; `trySetAccessible()` có thể trả `false` nếu module không cho phép.
+Valid primitive widening **does not help** bypass access control limits. Even with properly typed arguments, invoking a non-public method or a public member in an unexported package can still fail. When deep reflection in a named module is needed, configure `opens` on the right package under JPMS contracts; `trySetAccessible()` may return `false` if the module does not allow it.
 
-### 10.2. JEP 416 không thay hợp đồng chuyển đổi
+### 10.2. JEP 416 does not alter conversion contracts
 
-Từ Java 18, JEP 416 tái triển khai core reflection dựa trên method handles. Đây là thay đổi **cách JDK triển khai**, không phải lời hứa rằng `Method.invoke` có luật ép kiểu giống mọi API của `java.lang.invoke.MethodHandle`. `MethodHandle.invokeExact` có yêu cầu kiểu chính xác ở call site; `MethodHandle.invoke` có các quy tắc thích nghi riêng. Khi chuyển từ reflection sang method handles vì hiệu năng hoặc kiến trúc, cần đọc lại hợp đồng API và kiểm thử, không lấy kết quả `Method.invoke` để suy ra mọi dạng chuyển đổi của method handles.
+Since Java 18, JEP 416 reimplemented core reflection on top of method handles. This is a change in **how the JDK implements it**, not a promise that `Method.invoke` shares identical casting rules with every `java.lang.invoke.MethodHandle` API. `MethodHandle.invokeExact` has exact call-site type requirements; `MethodHandle.invoke` has its own adaptation rules. When migrating from reflection to method handles for performance or architecture, re-read the API contract and test rather than extrapolating from `Method.invoke` to all method handle conversions.
 
-### 10.3. Widening số học có thể mất độ chính xác
+### 10.3. Numeric widening can lose precision
 
 ~~~java
 int original = 16_777_217;
-float widened = original; // Java cho phép int -> float.
+float widened = original; // Java permits int -> float.
 
 System.out.println(original);            // 16777217
 System.out.println((int) widened);       // 16777216
 ~~~
 
-Sự khác nhau này phát sinh từ biểu diễn `float`, không phải một lỗi riêng của reflection. Nếu method đích nhận `float` và reflection unbox `Integer` rồi widen thành `float`, vấn đề độ chính xác cũng tồn tại. Với dữ liệu cần bảo toàn chính xác, API nên chọn kiểu phù hợp ngay từ thiết kế, hoặc đưa vào kiểm tra riêng.
+This difference arises from `float` representation, not a reflection-specific bug. If the target method takes `float` and reflection unboxes `Integer` and widens to `float`, the precision issue still exists. For data requiring exactness, the API should pick an appropriate type by design or add explicit validation.
 
-### 10.4. Tránh dispatcher tự đoán và ép kiểu âm thầm
+### 10.4. Avoid silent guessing and casting in dispatchers
 
-Nếu input đến từ JSON, database hoặc CLI, object runtime có thể là `Integer`, `Long`, `Double`, `BigDecimal` hay `String` tùy thư viện. Không giả định một giá trị số “trông giống 1” luôn được reflection nhận cho mọi primitive. Lớp mapping nên công khai quy tắc chuyển đổi và kiểm tra overflow, phần thập phân, `null` trước khi đưa đối số vào `invoke`.
+If input comes from JSON, a database, or a CLI, the runtime object may be `Integer`, `Long`, `Double`, `BigDecimal`, or `String` depending on the library. Never assume a numeric value that "looks like 1" will always be accepted by reflection for every primitive. The mapping layer should publish explicit conversion rules and check overflow, fractional parts, and `null` before passing arguments to `invoke`.
 
-## 11. Bài thực hành và câu hỏi tự đánh giá
+## 11. Practice exercises and self-assessment questions
 
-1. Cho `public void save(long id)`, vì sao `getMethod("save", Integer.class)` thất bại dù `Integer.valueOf(5)` gọi được `save(long)` qua `Method.invoke`?
-2. `Character.valueOf('A')` có thể truyền vào phương thức nhận `int` hay `short` không? Giải thích theo bảng primitive widening.
-3. Tại sao `Long.valueOf(3L)` không truyền được vào tham số `Integer` ngay cả khi giá trị `3` nằm trong phạm vi `int`?
-4. Khi `Field.get` đọc field kiểu `int`, nó trả về wrapper gì? Vì sao muốn lấy primitive `long` có thể dùng `Field.getLong`?
-5. `Method.invoke` trả về gì khi phương thức đích khai báo `void`? Khi đích trả `double`?
-6. Vì sao `int → float` là phép widening hợp lệ nhưng có thể mất độ chính xác?
-7. Có thể truyền ba đối số `Integer` riêng biệt cho method đích nhận `int...` bằng `Method.invoke` và chờ JDK tự đóng gói thành mảng không?
-8. Phân biệt `IllegalArgumentException` do không chuyển được đối số với `InvocationTargetException` do code đích ném.
-9. Khi gọi constructor nhận `long`, `Constructor.newInstance(Short.valueOf((short) 2))` có hợp lệ không? Vì sao?
-10. Nếu module không mở package cho caller, primitive widening có khiến `Method.invoke` truy cập được private method hay không?
+1. Given `public void save(long id)`, why does `getMethod("save", Integer.class)` fail even though `Integer.valueOf(5)` can invoke `save(long)` via `Method.invoke`?
+2. Can `Character.valueOf('A')` be passed to a method taking `int` or `short`? Explain using the primitive widening table.
+3. Why can `Long.valueOf(3L)` not be passed to an `Integer` parameter even when the value `3` is within `int` range?
+4. When `Field.get` reads an `int` field, what wrapper does it return? Why can `Field.getLong` be used to get primitive `long`?
+5. What does `Method.invoke` return when the target method is declared `void`? When the target returns `double`?
+6. Why is `int → float` a valid widening conversion yet able to lose precision?
+7. Can you pass three separate `Integer` arguments for a target method taking `int...` via `Method.invoke` and expect the JDK to pack them into an array?
+8. Distinguish `IllegalArgumentException` due to unconvertible arguments from `InvocationTargetException` thrown by target code.
+9. When calling a constructor taking `long`, is `Constructor.newInstance(Short.valueOf((short) 2))` valid? Why?
+10. If a module does not open a package to the caller, does primitive widening allow `Method.invoke` to access a private method?
 
-**Ghi nhớ:** Reflection **tra cứu chữ ký chính xác**, rồi mới áp dụng chuyển đổi được phép cho các đối số của **thành viên đã chọn**. Wrapper tương ứng có thể được unbox và primitive được widen theo bảng chuẩn; không có narrowing tự động, không có chuyển đổi `Integer → Long` như hai wrapper, và `null` không phù hợp primitive. Kết quả primitive của `Method.invoke` / `Field.get` được boxing, còn kết quả `void` của `invoke` là `null`. Những quy tắc này tiếp tục có hiệu lực trên JDK hiện đại.
+**Remember:** Reflection **looks up the exact signature**, and only then applies allowed conversions to the arguments of the **selected member**. Corresponding wrappers can be unboxed and primitives widened per the standard table; there is no automatic narrowing, no `Integer → Long` conversion between wrappers, and `null` does not fit primitives. Primitive results from `Method.invoke` / `Field.get` are boxed, while `void` returns from `invoke` yield `null`. These rules remain in effect on modern JDKs.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
 - [Java SE 25: `Method.invoke`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html).
 - [Java SE 25: `Constructor.newInstance`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html).
-- [Java SE 25: `Field.get/set` và các getter/setter primitive](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html).
+- [Java SE 25: `Field.get/set` and primitive getters/setters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html).
 - [Java SE 25: `Class.getMethod` / `getConstructor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html).
-- [Java Language Specification `5.1.2 — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.2).
-- [Java SE 25: `AccessibleObject` và kiểm soát truy cập reflection](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
-
+- [Java Language Specification §5.1.2 — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.2).
+- [Java SE 25: `AccessibleObject` and reflection access control](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html).

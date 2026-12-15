@@ -1,194 +1,194 @@
-# Độ phức tạp của thêm, lấy, tìm kiếm và xóa theo giá trị
+# Complexity of Adding, Removing, Searching, and Value-Based Removal
 
-## 1. Cùng là thao tác trên ArrayDeque nhưng chi phí khác nhau
+## 1. Operations on the same ArrayDeque have different costs
 
-`ArrayDeque` thích hợp cho công việc tập trung vào hai đầu của một dãy phần tử: thêm đầu hoặc cuối, lấy đầu hoặc cuối. Khi chuyển sang tìm một giá trị bất kỳ hoặc xóa một phần tử ở giữa, chương trình phải làm thêm công việc.
+`ArrayDeque` is suited for work focused on the two ends of a sequence of elements: adding at the head or tail, and removing from the head or tail. When switching to searching for an arbitrary value or removing an element from the middle, the program has to do extra work.
 
-Ví dụ, với deque:
+For example, given the deque:
 
 ```text
 First -> [ A ] [ B ] [ C ] [ D ] [ E ] <- Last
 ```
 
-- Lấy A ở đầu: đã biết vị trí cần đọc.
-- Lấy E ở cuối: đã biết vị trí biên cần đọc.
-- Hỏi có D không: phải tìm theo giá trị.
-- Xóa C: phải tìm C rồi duy trì thứ tự của phần còn lại.
+- Removing A at the head: the position to read is already known.
+- Removing E at the tail: the boundary position to read is already known.
+- Asking whether D is present: must search by value.
+- Removing C: must find C and then maintain the order of the remaining elements.
 
-Vì vậy, không nên suy luận “dùng ArrayDeque thì mọi thao tác đều O(1)”. Phải đọc **đúng phương thức, đúng chữ ký và đúng loại phân tích**.
+Therefore, do not conclude "using ArrayDeque means every operation is O(1)." You must read **the exact method, exact signature, and exact kind of analysis**.
 
-Bài dùng API hiện vẫn áp dụng trên Java hiện đại. Chương trình minh họa chạy được với JDK 17 trở lên; không yêu cầu môi trường Java 6.
+This lesson uses APIs that still apply in modern Java. The demo program runs on JDK 17 or later; a Java 6 environment is not required.
 
-## 2. Đặt giả định trước khi đọc Big O
+## 2. State assumptions before reading Big O
 
-Trong bài:
+In this lesson:
 
-- `n` là số phần tử đang có trước một thao tác.
-- O(1) nghĩa chi phí không tăng theo `n` trong mô hình phân tích đang xét.
-- O(n) nghĩa trường hợp cần xét có thể làm lượng công việc tăng tuyến tính theo `n`.
-- Chi phí so sánh bằng nhau được giả định là O(1), trừ khi nói khác.
-- Chi phí in màn hình, công việc nghiệp vụ và hoạt động khác bên ngoài collection không được gộp vào một phép thao tác deque.
+- `n` is the number of elements present before an operation.
+- O(1) means cost does not grow with `n` under the analytical model considered.
+- O(n) means the case under consideration can cause the amount of work to grow linearly with `n`.
+- Equality comparison cost is assumed to be O(1), unless stated otherwise.
+- Console printing costs, business logic, and other work outside the collection are not folded into a single deque operation.
 
-Big O không cho biết một lời gọi mất chính xác bao nhiêu mili giây. Hai thao tác cùng O(n) vẫn có thể có hệ số, cách cấp phát và đặc điểm truy cập bộ nhớ khác nhau.
+Big O does not tell you how many milliseconds a single call takes. Two O(n) operations can still have different constant factors, allocation patterns, and memory access characteristics.
 
-Cũng cần phân biệt ba khái niệm:
+Three concepts must also be distinguished:
 
-| Cách xét | Câu hỏi |
+| Perspective | Question |
 | --- | --- |
-| Trường hợp tốt nhất | Một lần gọi thuận lợi nhất phải làm bao nhiêu việc? |
-| Trường hợp xấu nhất | Một lần gọi có thể phải làm nhiều nhất bao nhiêu việc theo quy mô dữ liệu? |
-| Khấu hao | Trên cả chuỗi thao tác, những lần tốn kém được phân bổ thế nào? |
+| Best case | How little work does the most favorable call have to do? |
+| Worst case | What is the maximum amount of work a single call may have to do relative to data size? |
+| Amortized | Across an entire sequence of operations, how are the expensive steps spread out? |
 
-**Khấu hao không phải trung bình do may rủi.** Nó phân tích tổng chi phí của một chuỗi thao tác, không cần giả định rằng việc mở rộng xảy ra với một xác suất nào đó.
+**Amortization is not an average over random luck.** It analyzes the total cost of a sequence of operations without needing to assume that resizing occurs with some probability.
 
-## 3. Bảng chi phí cần nhớ
+## 3. Cost table to remember
 
-Với `ArrayDeque`, đầu vào hợp lệ và một luồng sử dụng đúng hợp đồng:
+For `ArrayDeque`, with valid inputs and single-threaded usage adhering to contract:
 
-| Nhóm | Ví dụ phương thức | Chi phí theo số phần tử | Lý do chính |
+| Group | Example methods | Cost by element count | Main reason |
 | --- | --- | --- | --- |
-| Thêm đầu hoặc cuối | `addFirst`, `addLast`, `offerFirst`, `offerLast`, `push` | O(1) khấu hao; một lần phải mở rộng có thể O(n) | Thường chỉ cập nhật biên, đôi khi chuyển nhiều tham chiếu |
-| Lấy đầu hoặc cuối | `pollFirst`, `pollLast`, `removeFirst`, `removeLast`, `pop` | O(1) | Dùng trực tiếp vị trí biên |
-| Xem đầu hoặc cuối | `peekFirst`, `peekLast`, `getFirst`, `getLast` | O(1) | Không phải tìm theo giá trị |
-| Tìm theo giá trị | `contains(value)` | O(n) trong trường hợp xấu nhất | Có thể kiểm tra toàn bộ phần tử |
-| Xóa theo giá trị | `remove(Object)`, `removeFirstOccurrence`, `removeLastOccurrence` | O(n) trong trường hợp xấu nhất | Tìm phần tử, rồi sửa bộ chứa để giữ đúng dãy |
-| Duyệt toàn bộ | Vòng lặp iterator | O(n), chưa tính công việc cho từng phần tử | Mỗi phần tử phải được quan sát |
-| Xóa toàn bộ | `clear()` | O(n) | Phải bỏ các tham chiếu phần tử đang giữ |
+| Add at head or tail | `addFirst`, `addLast`, `offerFirst`, `offerLast`, `push` | O(1) amortized; a call that resizes can be O(n) | Usually only updates a boundary; occasionally transfers many references |
+| Remove at head or tail | `pollFirst`, `pollLast`, `removeFirst`, `removeLast`, `pop` | O(1) | Directly uses a boundary position |
+| Peek at head or tail | `peekFirst`, `peekLast`, `getFirst`, `getLast` | O(1) | No value-based search required |
+| Search by value | `contains(value)` | O(n) in the worst case | May inspect every element |
+| Remove by value | `remove(Object)`, `removeFirstOccurrence`, `removeLastOccurrence` | O(n) in the worst case | Finds the element, then repairs the container to preserve the sequence |
+| Full traversal | Iterator loop | O(n), excluding per-element work | Every element must be visited |
+| Clear all | `clear()` | O(n) | Must clear the retained element references |
 
-Tài liệu API xác định phần lớn thao tác của `ArrayDeque` có chi phí hằng số khấu hao, đồng thời nêu các ngoại lệ tuyến tính như tìm kiếm, xóa theo giá trị và thao tác hàng loạt. [Tài liệu hiệu năng ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
+The API documentation states that most `ArrayDeque` operations run in amortized constant time, while noting linear-time exceptions such as search, value-based removal, and bulk operations. [ArrayDeque Performance Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
-Không dùng bảng này như một cam kết về độ trễ tuyệt đối của JVM. Cấp phát, thu gom rác, phần tử và môi trường chạy vẫn ảnh hưởng thời gian thực tế.
+Do not use this table as a promise of absolute JVM latency. Allocations, garbage collection, elements, and the runtime environment still affect actual elapsed time.
 
-## 4. Vì sao thêm hai đầu là O(1) khấu hao?
+## 4. Why is adding at either end O(1) amortized?
 
-`ArrayDeque` dựa trên mảng có thể mở rộng, với vị trí đầu và cuối được quản lý theo vòng. Khi còn chỗ, thêm một phần tử không cần dồn cả dãy để mở một vị trí ở đầu.
+`ArrayDeque` is backed by a resizable array, with head and tail positions managed circularly. When space remains, adding an element does not require shifting the entire sequence to open a slot at the front.
 
-Một lần thêm thông thường chỉ cần công việc có phạm vi nhỏ:
-
-```text
-Chọn vị trí biên
-    -> lưu tham chiếu phần tử
-    -> cập nhật vị trí biên
-```
-
-Nhưng khi cần mở rộng:
+A normal insertion only requires bounded work:
 
 ```text
-Cấp mảng lớn hơn
-    -> chuyển hoặc sắp lại nhiều tham chiếu
-    -> cập nhật các vị trí
-    -> hoàn tất lần thêm
+Select boundary position
+    -> store element reference
+    -> update boundary position
 ```
 
-Lần mở rộng có thể liên quan đến lượng dữ liệu tỷ lệ với số phần tử hiện có. Vì vậy, khẳng định “mọi lần add đều O(1) ở trường hợp xấu nhất” là quá mạnh.
+However, when resizing is needed:
 
-Mô hình mảng tăng theo cấp số nhân giúp giải thích khấu hao: sau một lần tăng, có thêm chỗ cho nhiều lần thêm thông thường. Tổng chi phí các lần chuyển dữ liệu trên một chuỗi thêm dài được phân bổ cho cả chuỗi, tạo chi phí O(1) khấu hao mỗi lần thêm.
+```text
+Allocate larger array
+    -> transfer or rearrange many references
+    -> update tracking positions
+    -> complete the insertion
+```
 
-Mô hình này không yêu cầu người dùng phụ thuộc một hệ số tăng cố định hay một kích thước mảng cụ thể. Những con số ấy là chi tiết triển khai.
+A resize step can involve an amount of data proportional to the number of existing elements. Thus, claiming "every add is O(1) in the worst case" is too strong.
 
-### Dung lượng khởi tạo ảnh hưởng thực tế, không đổi bản chất thao tác
+A geometrically growing array model helps explain amortization: after a growth step, space opens up for many ordinary insertions. The total cost of data transfers over a long insertion sequence is spread across the whole sequence, yielding amortized O(1) per insertion.
 
-`new ArrayDeque<>(1000)` có thể giúp giảm việc tăng trưởng khi nhu cầu ban đầu đã biết. Nhưng số 1000 không phải giới hạn tối đa của deque và cũng không biến O(1) khấu hao thành lời cam kết mọi lời gọi có cùng thời gian.
+This model does not require users to depend on a fixed growth factor or a specific array size. Those numbers are implementation details.
 
-Ngược lại, khởi tạo quá lớn có thể giữ một vùng chứa không cần thiết. Cần cân đối nhu cầu thực tế thay vì luôn chọn số rất lớn để tránh một chi phí chưa được đo.
+### Initial capacity affects practice, not operational nature
 
-## 5. Vì sao lấy ở hai đầu không cần tìm?
+`new ArrayDeque<>(1000)` can help reduce growth steps when initial demand is known. Yet 1000 is not the deque's maximum limit, nor does it turn amortized O(1) into a guarantee that every call takes the same time.
 
-Ở đầu trước và đầu sau, cấu trúc đã biết vị trí cần thao tác. Lấy phần tử gồm đọc tham chiếu, bỏ tham chiếu tại ô đã dùng và cập nhật vị trí biên.
+Conversely, initializing too large can hold an unnecessary container. Balance actual demand instead of always picking a huge number to avoid an unmeasured cost.
 
-Điều này khác với mảng được sử dụng theo cách phải luôn giữ phần tử đầu tại chỉ số 0. Mảng vòng không phải dời cả dãy sang trái chỉ vì lấy một phần tử đầu.
+## 5. Why does removing at either end require no search?
 
-Các cặp phương thức có thể khác cách báo rỗng nhưng cùng lấy ở một vị trí biên:
+At the front and the back, the structure already knows the position to operate on. Removing an element consists of reading the reference, clearing the reference in the used slot, and updating the boundary position.
 
-| Cặp | Khi có dữ liệu | Khi rỗng |
+This differs from an array used in a way that must always keep the first element at index 0. A circular array does not have to shift the entire sequence left just because a head element was removed.
+
+Method pairs may differ in how they signal emptiness while still removing from the same boundary position:
+
+| Pair | When data exists | When empty |
 | --- | --- | --- |
-| `pollFirst()` / `removeFirst()` | Lấy đầu trước | `null` / `NoSuchElementException` |
-| `pollLast()` / `removeLast()` | Lấy đầu sau | `null` / `NoSuchElementException` |
-| `peekFirst()` / `getFirst()` | Chỉ xem đầu trước | `null` / `NoSuchElementException` |
+| `pollFirst()` / `removeFirst()` | Removes head | `null` / `NoSuchElementException` |
+| `pollLast()` / `removeLast()` | Removes tail | `null` / `NoSuchElementException` |
+| `peekFirst()` / `getFirst()` | Peeks head only | `null` / `NoSuchElementException` |
 
-Chọn cách báo rỗng theo hợp đồng thuật toán. Không nên cố dùng ngoại lệ như một “tối ưu” thay cho việc hiểu rỗng là bình thường hay là vi phạm điều kiện.
+Choose the emptiness-reporting style according to the algorithm's contract. Do not try to use exceptions as an "optimization" instead of understanding whether emptiness is normal or a contract violation.
 
-`pop()` lấy đầu trước; `push(e)` thêm đầu trước. Nếu tên phương thức không ghi đầu được chọn, cần nhớ ánh xạ của nó, không suy đoán rằng đây là một thuật toán tìm kiếm riêng.
+`pop()` removes from the head; `push(e)` adds at the head. If a method name does not spell out which end is chosen, remember its mapping rather than guessing it is a separate search algorithm.
 
-## 6. contains phải tìm như thế nào?
+## 6. How must contains search?
 
-`ArrayDeque` không duy trì một bảng băm để trả lời có phần tử bằng một giá trị bất kỳ hay không. Để tìm theo giá trị, nó phải kiểm tra các phần tử theo cách duyệt của triển khai.
+`ArrayDeque` does not maintain a hash table to answer whether an element equal to an arbitrary value is present. To search by value, it must inspect elements according to the implementation's traversal.
 
-Các tình huống có thể khác nhau:
+Scenarios can vary:
 
-- Phần tử phù hợp được tìm ngay: công việc tìm kiếm có thể rất nhỏ.
-- Phần tử nằm xa vị trí bắt đầu tìm: phải kiểm tra nhiều phần tử.
-- Không có phần tử phù hợp: có thể phải kiểm tra toàn bộ deque.
+- A matching element is found right away: search work can be very small.
+- The element lies far from where the search starts: many elements must be checked.
+- No matching element exists: the entire deque may have to be checked.
 
-Vì vậy, trường hợp tốt có thể O(1), nhưng trường hợp xấu nhất của `contains` là O(n).
+Therefore, the best case can be O(1), yet the worst case for `contains` is O(n).
 
-Một lời gọi trả `false` không phải là một đường đi “rẻ hơn” chỉ vì không có kết quả để trả. Không tìm thấy thường là tình huống buộc phải kiểm tra hết các ứng viên.
+A call returning `false` is not a "cheaper" path just because there is no result to return. Not finding a match is typically the case that forces checking all candidates.
 
-### Nếu equals không có chi phí hằng số
+### What if equals is not constant-time
 
-Khi phần tử có phép so sánh bằng nhau tốn chi phí `c`, một phép tìm kiếm có thể cần xét cả số lần so sánh lẫn chi phí mỗi lần. Mô hình thô lúc này là O(n × c).
+When elements have an equality check costing `c`, a search may need to account for both the number of comparisons and the cost of each comparison. The rough model is then O(n × c).
 
-Ví dụ, so sánh các đối tượng chứa một dãy dữ liệu dài có thể tốn nhiều công việc hơn so sánh hai số nguyên nhỏ. Đây là lý do cần nêu giả định khi đọc một bảng Big O.
+For instance, comparing objects containing a long sequence of data can take far more work than comparing two small integers. That is why assumptions must be stated when reading a Big O table.
 
-Không nên thay `equals` bằng so sánh tham chiếu chỉ để mong thao tác nhanh hơn nếu điều đó làm thay đổi ý nghĩa bằng nhau của bài toán.
+Do not replace `equals` with reference comparison solely hoping for faster operations if doing so alters the problem's equality semantics.
 
-## 7. Xóa theo giá trị gồm tìm và duy trì dãy
+## 7. Removal by value involves searching and maintaining the sequence
 
-`remove(Object)` không được cung cấp sẵn vị trí phần tử. Nó phải tìm một phần tử bằng giá trị được yêu cầu, rồi loại phần tử đó.
+`remove(Object)` is not given the element's position upfront. It must find an element equal to the requested value, then remove that element.
 
-Hợp đồng hướng tìm cũng quan trọng:
+Search direction contracts also matter:
 
-- `remove(Object)` tương ứng với xóa lần xuất hiện đầu tiên theo thứ tự deque.
-- `removeFirstOccurrence` xóa lần xuất hiện đầu tiên.
-- `removeLastOccurrence` xóa lần xuất hiện cuối cùng.
+- `remove(Object)` corresponds to removing the first occurrence in deque order.
+- `removeFirstOccurrence` removes the first occurrence.
+- `removeLastOccurrence` removes the last occurrence.
 
-Với A, B, A, C, xóa lần xuất hiện đầu của A và xóa lần xuất hiện cuối của A cho hai kết quả khác nhau. Cả hai dạng theo giá trị vẫn có thể cần O(n). Từ “Last” trong `removeLastOccurrence` không làm nó tương đương `removeLast()`. [Ngữ nghĩa xóa theo giá trị của Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
+With A, B, A, C, removing the first occurrence of A and removing the last occurrence of A produce two different results. Both value-based forms can still require O(n). The word "Last" in `removeLastOccurrence` does not make it equivalent to `removeLast()`. [Deque Value-Based Removal Semantics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
 
-### Tìm thấy rồi vẫn có thể phải dời tham chiếu
+### After finding the element, references may still need shifting
 
-Một lỗ trống ở giữa dãy phải được xử lý để duy trì thứ tự và cách quản lý bộ chứa.
+A gap in the middle of the sequence must be closed to preserve order and container invariants.
 
-Trong mã OpenJDK 25 đã đối chiếu, thao tác xóa nội bộ chọn phía cần di chuyển ít phần tử hơn. Cách tối ưu này giảm lượng dịch chuyển trong nhiều tình huống, nhưng không làm cận xấu nhất trở thành O(1): xóa gần giữa vẫn có thể liên quan đến một số lượng phần tử tỷ lệ với n. [Mã nguồn xử lý xóa của OpenJDK 25](https://raw.githubusercontent.com/openjdk/jdk/jdk-25%2B36/src/java.base/share/classes/java/util/ArrayDeque.java)
+In the referenced OpenJDK 25 source code, internal removal picks the side that requires moving fewer elements. This optimization reduces shifting in many cases, but does not make the worst-case bound O(1): removing near the middle can still involve a number of elements proportional to n. [OpenJDK 25 Removal Handling Source](https://raw.githubusercontent.com/openjdk/jdk/jdk-25%2B36/src/java.base/share/classes/java/util/ArrayDeque.java)
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Trước: A, B, C, D, E, F, G
-Xóa:           D
+Before: A, B, C, D, E, F, G
+Remove:          D
 
-Cần duy trì dãy logic:
-       A, B, C, E, F, G
+Must preserve logical sequence:
+        A, B, C, E, F, G
 ```
 
-Công việc không chỉ là đánh dấu “D đã mất”. Lớp triển khai còn phải bảo toàn các điều kiện quản lý dãy.
+The work is not merely marking "D is gone." The implementation must also preserve the invariants managing the sequence.
 
-### Không tìm thấy thì không đổi dữ liệu, nhưng vẫn có chi phí
+### When not found, data does not change, yet cost is still incurred
 
-`remove(target)` trả `false` nếu không có phần tử được xóa. Dữ liệu giữ nguyên không có nghĩa lời gọi không làm việc: phần tìm kiếm có thể đã kiểm tra toàn bộ deque.
+`remove(target)` returns `false` if no element was removed. Unchanged data does not mean the call did no work: the search may have checked the entire deque.
 
-## 8. Đọc đúng overload: remove() khác remove(Object)
+## 8. Reading overloads accurately: remove() differs from remove(Object)
 
-Với biến kiểu `Deque<Integer>`:
+With a variable of type `Deque<Integer>`:
 
 ```java
-Integer head = deque.remove(); // Lấy đầu và trả Integer.
-boolean removed = deque.remove(3); // Xóa giá trị Integer 3, không phải chỉ số 3.
+Integer head = deque.remove(); // Removes head and returns Integer.
+boolean removed = deque.remove(3); // Removes Integer value 3, not index 3.
 ```
 
-Deque không có thao tác xóa theo chỉ số như `List.remove(int)`. Trong lời gọi `deque.remove(3)`, số nguyên được dùng làm đối tượng giá trị để tìm.
+Deque has no index-based removal operation like `List.remove(int)`. In the call `deque.remove(3)`, the integer is used as a value object to search for.
 
-Có thể viết `Integer.valueOf(3)` để làm ý định xóa theo giá trị rõ hơn với người đọc.
+You can write `Integer.valueOf(3)` to make the intent to remove by value clearer to readers.
 
-Đây là khác biệt vừa về ý nghĩa vừa về chi phí:
+This is a difference in both meaning and cost:
 
-- Không đối số: thao tác ở đầu đã biết.
-- Có đối tượng giá trị: phải xác định phần tử phù hợp trong dãy.
+- No arguments: operates at the known head.
+- With a value object: must locate a matching element in the sequence.
 
-Chỉ nhìn tên “remove” rồi ghi O(1) cho cả hai là sai.
+Looking only at the name "remove" and writing down O(1) for both is wrong.
 
-## 9. Chương trình hoàn chỉnh: kiểm chứng đúng thao tác trước khi phân tích
+## 9. Complete program: verify the right operations before analyzing
 
-Lưu tệp `ArrayDequeCostDemo.java`:
+Save the file `ArrayDequeCostDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -223,7 +223,7 @@ public class ArrayDequeCostDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```shell
 javac --release 17 ArrayDequeCostDemo.java
@@ -249,56 +249,56 @@ removeMissing=false
 afterMissing=[4]
 ```
 
-### Đọc ví dụ theo loại công việc
+### Reading the example by type of work
 
-Vòng lặp đầu thêm năm phần tử, dù dung lượng khởi tạo là 1. Nó cho thấy dung lượng ban đầu không đặt giới hạn số phần tử được nhận.
+The first loop adds five elements even though initial capacity was 1. It shows that initial capacity sets no limit on how many elements are accepted.
 
-Hai lần `contains` kiểm tra giá trị có và không có. Chúng không thay đổi dữ liệu.
+The two `contains` calls test a present and an absent value. They do not mutate the data.
 
-`remove(Integer.valueOf(3))` xóa giá trị 3, nên dãy còn 1, 2, 4, 5.
+`remove(Integer.valueOf(3))` removes the value 3, leaving 1, 2, 4, 5.
 
-Khi thêm một giá trị 2 vào cuối, deque có hai lần xuất hiện của 2. Xóa lần cuối loại 2 mới thêm; xóa lần đầu tiếp theo loại 2 còn lại. Hướng tìm là một phần của hành vi, không chỉ là lựa chọn đặt tên.
+When a 2 is appended at the tail, the deque holds two occurrences of 2. Removing the last occurrence removes the newly added 2; next, removing the first occurrence removes the remaining 2. Search direction is part of behavior, not merely a naming choice.
 
-`removeFirst()` và `removeLast()` lấy trực tiếp hai đầu hiện tại là 1 và 5. Chúng không tìm một số 1 hoặc 5 tùy ý trong dãy.
+`removeFirst()` and `removeLast()` take the current ends 1 and 5 directly. They do not search for an arbitrary 1 or 5 inside the sequence.
 
-Cuối cùng, xóa 99 trả `false` và deque vẫn chứa 4.
+Finally, removing 99 returns `false` and the deque still holds 4.
 
-Chương trình kiểm chứng giá trị và trạng thái để tránh phân tích nhầm phương thức. Nó không đo thời gian và không tự chứng minh Big O chỉ bằng vài phần tử. Độ phức tạp phải được giải thích từ hợp đồng và lượng công việc của cơ chế triển khai.
+The program verifies values and states so you do not analyze the wrong method. It does not measure time and does not prove Big O from a handful of elements. Complexity must be explained from the contract and the work performed by the implementation mechanism.
 
-## 10. Ghép nhiều thao tác có thể làm chi phí tăng mạnh
+## 10. Combining multiple operations can raise cost sharply
 
-### Thêm n phần tử rồi lấy hết ở đầu
+### Add n elements then remove all from the head
 
-Nếu bắt đầu từ deque rỗng:
+Starting from an empty deque:
 
 ```text
-Thêm n lần ở cuối: O(n) tổng khấu hao
-Lấy n lần ở đầu:   O(n) tổng
-Toàn bộ chuỗi:     O(n), chưa tính xử lý từng phần tử
+Add n times at tail:   O(n) total amortized
+Remove n times at head: O(n) total
+Entire sequence:       O(n), excluding per-element processing
 ```
 
-Cách đọc này không phủ nhận việc một lần thêm có thể tốn O(n) khi mở rộng. Nó xét tổng chi phí cả chuỗi.
+This reading does not deny that a single addition can take O(n) during resizing. It examines the total cost of the sequence.
 
-### Tìm nhiều giá trị
+### Searching for many values
 
-Nếu có `k` ứng viên và với mỗi ứng viên gọi `contains` trên một deque có tối đa `n` phần tử, cận tổng có thể là O(k × n).
+If there are `k` candidates and for each candidate you call `contains` on a deque with up to `n` elements, the total bound can be O(k × n).
 
-Chẳng hạn, có n giá trị đều không tồn tại và lần lượt tìm chúng trong một deque vẫn giữ n phần tử: mỗi lần có thể phải duyệt n phần tử, tạo tổng O(n²).
+For example, suppose there are n values none of which exist, and you search for each in turn inside a deque that continues to hold n elements: each call may scan n elements, producing O(n²) total.
 
-Không có vòng lặp lồng nhau trong một hàm tự viết không có nghĩa không thể có chi phí bậc hai. Vòng lặp tìm kiếm đã nằm bên trong `contains`.
+Having no nested loops in code you wrote yourself does not mean quadratic cost cannot happen. The search loop is already inside `contains`.
 
-### contains rồi remove có thể lặp lại phần tìm
+### contains followed by remove can repeat the search
 
-Mẫu sau thường không cần thiết nếu chỉ muốn biết có xóa được hay không:
+The following pattern is usually unnecessary if you only want to know whether removal succeeded:
 
 ```java
-// Minh họa: pending là ArrayDeque hoặc Deque dùng ArrayDeque.
+// Illustration: pending is an ArrayDeque or a Deque backed by ArrayDeque.
 if (pending.contains(target)) {
     pending.remove(target);
 }
 ```
 
-Có thể dùng trực tiếp kết quả:
+You can use the return value directly:
 
 ```java
 boolean removed = pending.remove(target);
@@ -307,68 +307,68 @@ if (removed) {
 }
 ```
 
-Điều này có thể tránh một lượt tìm kiếm, nhưng không đổi cận O(n) của lần xóa theo giá trị. Đây là giảm công việc lặp, không phải chuyển thuật toán thành O(1).
+This can avoid one search pass, though it does not change the O(n) bound of value-based removal. It reduces duplicate work, not turning the algorithm into O(1).
 
-### Có nên thêm Set hoặc Map để tìm nhanh?
+### Should you add a Set or Map for fast lookup?
 
-Có thể cân nhắc một cấu trúc tra cứu riêng nếu nhu cầu tìm rất thường xuyên. Tuy nhiên, nó tạo thêm nghĩa vụ giữ dữ liệu nhất quán.
+A separate lookup structure can be considered if searches are very frequent. However, it introduces the obligation of keeping the data consistent.
 
-Đặc biệt, deque cho phép giá trị trùng. Một `Set` đơn giản không biểu diễn số lần xuất hiện; nếu xóa một bản sao rồi bỏ luôn giá trị khỏi set, chỉ mục sẽ sai khi deque còn bản sao khác.
+In particular, a deque allows duplicate values. A simple `Set` does not represent occurrence counts; if you remove one duplicate and drop the value from the set altogether, the index becomes wrong while other duplicates remain in the deque.
 
-Chỉ chọn cấu trúc bổ sung sau khi xác định ý nghĩa danh tính, giá trị trùng, thứ tự và cách cập nhật. Một phép tìm nhanh hơn không bù được việc mô hình dữ liệu thay đổi ngoài ý muốn.
+Only add an auxiliary structure after defining identity semantics, duplicates, order, and update rules. Faster lookup does not compensate for unintended shifts in the data model.
 
-## 11. Chi phí bộ nhớ và thời gian thực tế
+## 11. Memory and real-world time costs
 
-Deque giữ tham chiếu phần tử trong một mảng. Nếu gọi `c` là độ dài vùng mảng đã cấp, bộ nhớ của bộ chứa phụ thuộc `c`, không chỉ số phần tử n đang còn.
+A deque holds element references in an array. Calling `c` the allocated array length, container memory depends on `c`, not only on the remaining element count `n`.
 
-Sau một đợt có nhiều dữ liệu rồi xóa bớt, không nên tự suy ra vùng mảng sẽ thu nhỏ ngay theo n. Trong lúc mở rộng, việc cấp và chuyển dữ liệu cũng có thể tạo nhu cầu bộ nhớ tạm thời.
+After a burst with lots of data followed by removals, do not assume the array shrinks immediately with `n`. During resizing, allocating and transferring data can also create temporary memory demand.
 
-Mặt khác, các đối tượng được tham chiếu có bộ nhớ riêng. Việc có n tham chiếu không cho biết toàn bộ đồ thị dữ liệu bên trong chiếm bao nhiêu.
+On the other hand, the referenced objects have their own memory. Having `n` references does not tell you how much memory the entire underlying object graph occupies.
 
-Khi đánh giá thực tế, cần tách:
+When evaluating in practice, separate:
 
-- Thời gian thao tác collection.
-- Chi phí tạo hoặc so sánh phần tử.
-- Tần suất mở rộng và cấp phát.
-- Công việc nghiệp vụ sau khi lấy phần tử.
-- Việc in kết quả, ghi log và các hoạt động vào/ra.
+- Collection operation time.
+- Element creation or comparison cost.
+- Resizing and allocation frequency.
+- Business work performed after retrieving an element.
+- Printing results, logging, and I/O activities.
 
-Một lần đo ngắn không đủ kết luận “cách xóa này luôn nhanh hơn”. Cần chuỗi thao tác đại diện, quy mô dữ liệu phù hợp và môi trường đo có kiểm soát. Big O giúp nhận diện cách chi phí tăng; phép đo bổ sung các yếu tố thực tế của trường hợp sử dụng.
+A short benchmark is insufficient to conclude "this removal approach is always faster." You need a representative sequence of operations, appropriate data scale, and a controlled measurement environment. Big O helps identify how cost scales; measurement supplies the practical factors of the specific use case.
 
-## 12. Tự kiểm tra cách phân tích
+## 12. Self-check on analysis
 
-### Bài 1: Sửa nhận định quá mạnh
+### Exercise 1: Correct an overly strong claim
 
-“Thêm vào ArrayDeque luôn O(1), nên không có lần thêm nào phải chuyển nhiều dữ liệu.”
+"Adding to ArrayDeque is always O(1), so no insertion ever has to move lots of data."
 
-Nhận định đúng hơn: thêm hai đầu có O(1) khấu hao; một lần phải mở rộng có thể làm công việc O(n).
+A more accurate claim: adding at either end is O(1) amortized; a call that must resize can do O(n) work.
 
-### Bài 2: Phân biệt hai phương thức có chữ Last
+### Exercise 2: Distinguish two methods containing "Last"
 
-So sánh `removeLast()` với `removeLastOccurrence(target)`.
+Compare `removeLast()` with `removeLastOccurrence(target)`.
 
-Phương thức thứ nhất dùng vị trí cuối đã biết. Phương thức thứ hai phải tìm lần xuất hiện cuối của một giá trị, nên trường hợp xấu nhất vẫn O(n).
+The first uses the known tail position. The second must search for the last occurrence of a value, so its worst case remains O(n).
 
-### Bài 3: Không có kết quả có thể là đường đi tốn kém
+### Exercise 3: Not finding a match can be an expensive path
 
-Deque có n phần tử, không phần tử nào bằng X. `contains(X)` và `remove(X)` có nhất thiết O(1) vì trả `false` không?
+A deque has n elements, none equal to X. Are `contains(X)` and `remove(X)` necessarily O(1) just because they return `false`?
 
-Không. Chúng có thể phải kiểm tra đủ n phần tử để xác định không tồn tại.
+No. They may have to inspect all n elements to determine non-existence.
 
-### Bài 4: Nhìn công việc ẩn trong lời gọi API
+### Exercise 4: Spot hidden work inside API calls
 
-Có n ứng viên đều không có trong một deque n phần tử. Một vòng lặp gọi `contains` cho từng ứng viên có cận tổng nào?
+There are n candidates, none present in an n-element deque. What total bound does a loop calling `contains` for each candidate have?
 
-O(n²) với giả định so sánh bằng nhau O(1). Một vòng lặp tường minh vẫn có thể gọi một phép tìm tuyến tính ở mỗi lượt.
+O(n²) assuming O(1) equality checks. An explicit single loop can still invoke a linear search on every iteration.
 
-### Bài 5: Nêu đủ giả định
+### Exercise 5: State all assumptions
 
-Khi nói “xóa theo giá trị là O(n)”, hãy bổ sung:
+When saying "removal by value is O(n)," add:
 
-1. Đang xét `ArrayDeque`, không phải mọi collection.
-2. Đang xét cận xấu nhất theo số phần tử.
-3. Phép so sánh bằng nhau được giả định O(1).
-4. Không nhầm `remove(Object)` với `remove()`.
-5. Thời gian thực tế còn phụ thuộc dữ liệu và môi trường.
+1. We are analyzing `ArrayDeque`, not every collection.
+2. We are looking at the worst-case bound in terms of element count.
+3. Equality comparison is assumed to be O(1).
+4. Do not confuse `remove(Object)` with `remove()`.
+5. Real-world time also depends on the data and runtime environment.
 
-Cách phân tích đáng tin cậy bắt đầu từ đúng hành vi cần làm: **đã biết vị trí biên hay phải tìm giá trị, có cần di chuyển dữ liệu không, và đang xét một lần gọi hay cả chuỗi thao tác**.
+Reliable analysis starts from the exact work required: **whether a boundary position is already known or a value must be searched, whether data must be moved, and whether a single call or an entire sequence of operations is being analyzed**.

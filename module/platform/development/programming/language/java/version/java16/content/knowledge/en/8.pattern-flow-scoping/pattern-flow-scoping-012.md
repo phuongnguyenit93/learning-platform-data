@@ -1,14 +1,14 @@
-# Kiểm thử biên dịch các biểu thức boolean sau khi refactor pattern
+# Compile-time verification of boolean expressions after refactoring patterns
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Cú pháp này vừa kiểm tra kiểu runtime vừa khai báo biến pattern, và compiler xác định phạm vi biến dựa trên kết quả đúng/sai của biểu thức boolean. Vì vậy, khi refactor điều kiện, thay đổi vị trí của `&&`, `||`, `!` hoặc tách điều kiện thành biến boolean có thể làm thay đổi nơi biến pattern được phép sử dụng.
+Pattern matching for `instanceof` was finalized in Java 16. This syntax both checks the runtime type and declares a pattern variable, and the compiler determines variable scope based on the true/false result of boolean expressions. Consequently, when refactoring conditions, changing the position of `&&`, `||`, `!`, or extracting a condition into a boolean variable can alter where a pattern variable is allowed to be used.
 
-Một biểu thức boolean vẫn có thể trả về cùng kết quả sau khi refactor nhưng không còn giữ được thông tin luồng điều khiển mà compiler cần để xác nhận pattern đã khớp. Do đó, sau khi thay đổi điều kiện có pattern, cần biên dịch lại để kiểm tra flow scoping, rồi kiểm thử hành vi ở runtime.
+A boolean expression may still return the same result after refactoring yet no longer preserve the control-flow information the compiler needs to confirm the pattern matched. Therefore, after changing a condition containing a pattern, you need to recompile to verify flow scoping, and then test runtime behavior.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích trong Java hiện đại, bên cạnh `record` và các API Stream. Bài này hướng dẫn kiểm tra các biểu thức `&&`, `||`, `!`, toán tử ba ngôi và guard clause sau refactor; phân biệt lỗi phạm vi với lỗi hành vi; và sử dụng `javac --release 16` để xác nhận mã tương thích Java 16. Các ví dụ dùng cú pháp đã được chuẩn hóa, không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful in modern Java, alongside `record` and the Stream APIs. This lesson guides you through verifying `&&`, `||`, `!`, ternary operators, and guard clauses after refactoring; distinguishing scope errors from behavioral bugs; and using `javac --release 16` to confirm Java 16 compatibility. The examples use standardized syntax and require no preview features.
 
-## 1. Vì sao phải biên dịch lại sau khi refactor điều kiện?
+## 1. Why recompile after refactoring a condition?
 
-Compiler không chỉ kiểm tra biểu thức có kiểu `boolean`. Với pattern matching, compiler còn theo dõi những đường đi mà tại đó pattern chắc chắn đã khớp. Ví dụ:
+The compiler checks more than whether an expression has type `boolean`. With pattern matching, the compiler also tracks paths along which a pattern is definitely matched. Example:
 
 ```java
 static void printText(Object value) {
@@ -18,25 +18,25 @@ static void printText(Object value) {
 }
 ```
 
-Vế phải của `&&` chỉ được đánh giá khi vế trái đúng. Vì vậy, khi Java gọi `text.isBlank()`, pattern `value instanceof String text` đã khớp. Thân `if` cũng chỉ chạy khi toàn điều kiện đúng, nên `text` có mặt trong thân.
+The right-hand side of `&&` is evaluated only when the left-hand side is true. Thus, when Java calls `text.isBlank()`, the pattern `value instanceof String text` has matched. The `if` body also runs only when the entire condition is true, so `text` is present inside the body.
 
-Nếu refactor điều kiện làm mất quan hệ đó, compiler sẽ từ chối các vị trí dùng biến không còn được bảo đảm. Biên dịch lại giúp phát hiện vấn đề ngay sau thay đổi, thay vì chờ một nhánh runtime ít gặp mới bộc lộ lỗi.
+If refactoring a condition breaks that relationship, the compiler will reject usages of the variable that are no longer guaranteed. Recompiling catches the issue immediately after the change, instead of waiting for a rare runtime branch to expose an error.
 
-## 2. Kiểm tra trường hợp `&&`
+## 2. Checking the `&&` case
 
-Với `&&`, vế phải chỉ chạy khi vế trái đúng. Đây là cấu trúc thường dùng để kiểm tra kiểu trước rồi kiểm tra tiếp dữ liệu:
+With `&&`, the right-hand side runs only when the left-hand side is true. This is the common construct for checking a type first and then inspecting the data further:
 
 ```java
 static void validateText(Object value) {
     if (value instanceof String text
             && !text.isBlank()
             && text.length() <= 40) {
-        System.out.println("Hợp lệ: " + text.strip());
+        System.out.println("Valid: " + text.strip());
     }
 }
 ```
 
-Khi refactor, giữ phép kiểm tra pattern ở vế trái của chuỗi `&&` nếu các vế sau cần dùng biến:
+When refactoring, keep the pattern check on the left-hand side of the `&&` chain if subsequent operands need to use the variable:
 
 ```java
 static boolean isAcceptable(String text) {
@@ -50,27 +50,27 @@ static void validateText(Object value) {
 }
 ```
 
-Ở phiên bản này, phương thức trợ giúp nhận tham số có kiểu `String`. Pattern được xác nhận trước khi gọi `isAcceptable(text)`, nên cả lời gọi helper và thân `if` đều sử dụng được `text`.
+In this version, the helper method takes a parameter of type `String`. The pattern is confirmed before calling `isAcceptable(text)`, so both the helper call and the `if` body can use `text`.
 
-Không tách phép kiểm tra kiểu khỏi biểu thức theo cách khiến compiler mất liên hệ với biến pattern. Phần tiếp theo trình bày trường hợp đó.
+Do not separate the type check from the expression in a way that causes the compiler to lose the link to the pattern variable. The next section demonstrates that case.
 
-## 3. Refactor sang biến boolean không mang theo pattern binding
+## 3. Refactoring to a boolean variable does not carry pattern binding
 
-Đoạn mã sau không biên dịch:
+The following snippet does not compile:
 
 ```java
 static void printText(Object value) {
     boolean isText = value instanceof String text;
 
     if (isText) {
-        System.out.println(text); // Lỗi biên dịch: text không nằm trong phạm vi.
+        System.out.println(text); // Compile error: text is not in scope.
     }
 }
 ```
 
-Biến `isText` chỉ lưu kết quả `true` hoặc `false`. Nó không lưu đối tượng `String` và cũng không giữ mối liên hệ luồng điều khiển giữa kết quả boolean với pattern variable `text`. Khi bước vào thân `if (isText)`, compiler không thể chứng minh `text` đã khớp.
+The variable `isText` stores only the `true` or `false` result. It does not store the `String` object and does not preserve the control-flow link between the boolean result and the pattern variable `text`. Upon entering the `if (isText)` body, the compiler cannot prove `text` matched.
 
-Giữ pattern ngay trong điều kiện sử dụng biến là cách sửa đơn giản:
+Keeping the pattern directly in the condition where the variable is used is the simple fix:
 
 ```java
 static void printText(Object value) {
@@ -80,7 +80,7 @@ static void printText(Object value) {
 }
 ```
 
-Nếu cần tái sử dụng kết quả kiểm tra qua nhiều vị trí, lưu giá trị nguồn vào biến có kiểu phù hợp rồi thực hiện pattern matching tại nơi cần biến đã kiểm tra:
+If you need to reuse the check target across multiple places, store the source value in an appropriately typed variable and perform pattern matching where the checked variable is needed:
 
 ```java
 static void process(Object input) {
@@ -96,24 +96,24 @@ static void process(Object input) {
 }
 ```
 
-Hai điều kiện kiểm tra cùng một `candidate`, nhưng mỗi pattern variable chỉ được dùng trong phạm vi mà compiler xác định cho điều kiện tương ứng.
+Both conditions check the same `candidate`, while each pattern variable is used only within the scope determined by the compiler for its corresponding condition.
 
-## 4. Refactor điều kiện `||` và kiểm tra cả hai nhánh
+## 4. Refactoring `||` conditions and checking both branches
 
-Với `||`, vế phải chỉ được đánh giá khi vế trái sai. Do đó, pattern dương ở vế trái không thể được dùng ở vế phải:
+With `||`, the right-hand side is evaluated only when the left-hand side is false. Therefore, a positive pattern on the left-hand side cannot be used on the right-hand side:
 
 ```java
 static void check(Object value) {
     if (value instanceof String text || text.isBlank()) {
-        // Lỗi biên dịch: vế phải chỉ chạy khi pattern chưa khớp.
+        // Compile error: the right-hand side runs only when the pattern has not matched.
         System.out.println(text);
     }
 }
 ```
 
-Thân `if` cũng không được dùng `text`, vì điều kiện có thể đúng do vế phải dù pattern không khớp.
+The `if` body cannot use `text` either, because the condition can be true due to the right-hand side even when the pattern did not match.
 
-Một trường hợp hợp lệ là phủ định pattern ở vế trái:
+A valid case is negating the pattern on the left-hand side:
 
 ```java
 static void printNonBlank(Object value) {
@@ -125,13 +125,13 @@ static void printNonBlank(Object value) {
 }
 ```
 
-Khi vế phải `text.isBlank()` được đánh giá, vế trái phủ định đã sai; do đó pattern gốc đã khớp. Sau `if`, điều kiện OR sai chỉ khi cả hai vế đều sai, nên `text` chắc chắn là `String` không blank. Nhánh không hợp lệ kết thúc bằng `return`, vì vậy compiler cho phép dùng `text` ở phần sau.
+When the right-hand side `text.isBlank()` is evaluated, the negated left-hand side was false; thus the original pattern matched. After `if`, the OR condition is false only when both operands are false, so `text` is definitely a non-blank `String`. The invalid branch ends with `return`, so the compiler permits using `text` afterward.
 
-Khi refactor biểu thức này, hãy kiểm tra riêng ba vị trí: vế phải của OR, thân `if` và câu lệnh sau `if`. Một biến có thể dùng được ở vế phải nhưng không dùng được trong thân `if`.
+When refactoring this expression, check three locations separately: the right-hand side of OR, the `if` body, and the statement after `if`. A variable may be usable on the right-hand side yet not usable inside the `if` body.
 
-## 5. Dấu ngoặc làm thay đổi phạm vi có thể suy ra
+## 5. Parentheses change the provable scope
 
-Không chỉ đổi toán tử, di chuyển dấu ngoặc cũng có thể thay đổi ý nghĩa boolean và phạm vi pattern:
+Not only changing operators, moving parentheses can also change both boolean meaning and pattern scope:
 
 ```java
 static void process(Object value, boolean fallback) {
@@ -142,66 +142,66 @@ static void process(Object value, boolean fallback) {
 }
 ```
 
-Điều kiện ngoài cùng là `A && B`, trong đó `A` là phép kiểm tra pattern. Nếu toàn điều kiện đúng, `A` bắt buộc phải đúng, vì vậy `text` được dùng trong biểu thức con và thân `if`.
+The outermost condition is `A && B`, where `A` is the pattern check. If the whole condition is true, `A` must be true, so `text` is usable in the sub-expression and the `if` body.
 
-Nếu chuyển `|| fallback` ra ngoài:
+If `|| fallback` is moved outside:
 
 ```java
 if (value instanceof String text && text.length() > 3 || fallback) {
-    // Không thể dựa vào text ở đây.
+    // Cannot rely on text here.
 }
 ```
 
-Điều kiện có thể đúng chỉ vì `fallback` đúng, kể cả khi `value` không phải `String`. Vì vậy, compiler không thể đảm bảo pattern đã khớp trong thân `if`.
+The condition can be true solely because `fallback` is true, even if `value` is not a `String`. Therefore, the compiler cannot guarantee the pattern matched in the `if` body.
 
-Khi refactor, hãy viết rõ cấu trúc bằng dấu ngoặc và kiểm tra cả ý nghĩa boolean lẫn vị trí sử dụng biến. Dấu ngoặc có thể không làm thay đổi thứ tự ưu tiên như người viết dự định nếu đặt sai vị trí.
+When refactoring, make structure explicit with parentheses and check both boolean semantics and variable usage sites. Parentheses might not alter precedence as intended if misplaced.
 
-## 6. Kiểm tra toán tử phủ định `!` và guard clause
+## 6. Checking the negation operator `!` and guard clauses
 
-Mẫu guard clause sau đây cho phép dùng biến pattern sau câu lệnh `if`:
+The following guard clause pattern allows using the pattern variable after the `if` statement:
 
 ```java
 static String normalize(Object value) {
     if (!(value instanceof String text)) {
-        throw new IllegalArgumentException("value phải là String");
+        throw new IllegalArgumentException("value must be a String");
     }
 
     return text.strip();
 }
 ```
 
-Nếu pattern không khớp, `throw` kết thúc luồng. Nếu chương trình đi đến `return text.strip()`, pattern chắc chắn đã khớp.
+If the pattern does not match, `throw` terminates flow. If execution reaches `return text.strip()`, the pattern definitely matched.
 
-Khi đổi `throw` thành một lời gọi helper chỉ ghi log, luồng có thể tiếp tục và biến không còn được bảo đảm:
+When changing `throw` to a helper call that only logs, flow can continue and the variable is no longer guaranteed:
 
 ```java
 static String normalize(Object value) {
     if (!(value instanceof String text)) {
-        logInvalid(value); // Phương thức này có thể trả về bình thường.
+        logInvalid(value); // This method can return normally.
     }
 
-    return text.strip(); // Lỗi biên dịch: nhánh không khớp có thể đi tiếp.
+    return text.strip(); // Compile error: non-matching branch can continue.
 }
 ```
 
-Sửa bằng cách giữ câu lệnh kết thúc luồng trong nhánh không hợp lệ:
+Fix by keeping a flow-terminating statement in the invalid branch:
 
 ```java
 static String normalize(Object value) {
     if (!(value instanceof String text)) {
         logInvalid(value);
-        throw new IllegalArgumentException("value phải là String");
+        throw new IllegalArgumentException("value must be a String");
     }
 
     return text.strip();
 }
 ```
 
-Sau refactor, hãy xác minh rằng mọi đường đi mà pattern chưa khớp đều thực sự kết thúc bằng `return`, `throw` hoặc một cấu trúc điều khiển không thể đi tiếp đến vị trí sử dụng biến.
+After refactoring, verify that every path where the pattern has not matched actually ends with `return`, `throw`, or a control construct that cannot continue to the variable usage site.
 
-## 7. Refactor điều kiện thành helper method
+## 7. Refactoring conditions into helper methods
 
-Một helper trả về `boolean` chỉ trả về kết quả kiểm tra; nó không chuyển biến pattern ra caller:
+A helper returning `boolean` returns only the check result; it does not pass a pattern variable out to the caller:
 
 ```java
 static boolean isNonBlankText(Object value) {
@@ -210,12 +210,12 @@ static boolean isNonBlankText(Object value) {
 
 static void process(Object value) {
     if (isNonBlankText(value)) {
-        // Không có biến pattern text trong phạm vi này.
+        // No pattern variable text in this scope.
     }
 }
 ```
 
-Nếu caller cần biến `String`, có thể giữ pattern ở caller và đưa phần kiểm tra bổ sung vào helper nhận `String`:
+If the caller needs a `String` variable, keep the pattern in the caller and move the additional check into a helper taking `String`:
 
 ```java
 static boolean isNonBlankText(String text) {
@@ -229,7 +229,7 @@ static void process(Object value) {
 }
 ```
 
-Nếu mục tiêu là đóng gói cả thao tác chuyển đổi kiểu và trả kết quả đã định kiểu, hãy thiết kế helper trả về kiểu dữ liệu phù hợp, chẳng hạn `Optional<String>`:
+If the goal is to encapsulate both type conversion and returning a typed result, design the helper to return an appropriate data type, such as `Optional<String>`:
 
 ```java
 import java.util.Optional;
@@ -246,11 +246,11 @@ static void process(Object value) {
 }
 ```
 
-Không dùng helper `boolean` với kỳ vọng compiler sẽ liên kết kết quả trả về với một pattern variable bên trong helper. Ranh giới phương thức không truyền flow scope sang caller.
+Do not use a `boolean` helper expecting the compiler to link the return value to a pattern variable inside the helper. Method boundaries do not propagate flow scope to the caller.
 
-## 8. Kiểm tra biểu thức điều kiện ba ngôi `?:`
+## 8. Checking the ternary conditional expression `?:`
 
-Với toán tử ba ngôi, nhánh sau `?` được đánh giá khi điều kiện đúng; nhánh sau `:` được đánh giá khi điều kiện sai. Pattern variable phải nằm trong nhánh mà kết quả điều kiện chứng minh pattern đã khớp:
+With the ternary operator, the branch after `?` is evaluated when the condition is true; the branch after `:` is evaluated when the condition is false. The pattern variable must reside in the branch where the condition's result proves the pattern matched:
 
 ```java
 static String display(Object value) {
@@ -260,7 +260,7 @@ static String display(Object value) {
 }
 ```
 
-Nếu phủ định điều kiện, biến có thể dùng ở nhánh sau `:`:
+If the condition is negated, the variable can be used in the branch after `:`:
 
 ```java
 static String display(Object value) {
@@ -270,28 +270,28 @@ static String display(Object value) {
 }
 ```
 
-Sau refactor, không chuyển `text` ra ngoài biểu thức ba ngôi nếu không có một phép kiểm tra khác xác nhận kiểu. Ví dụ, lưu kết quả vào `String label` không làm biến pattern `text` tự động tồn tại trong các câu lệnh tiếp theo.
+After refactoring, do not move `text` outside the ternary expression without another check confirming the type. For instance, saving the result in `String label` does not make the pattern variable `text` automatically exist in subsequent statements.
 
-## 9. Quy trình kiểm tra bằng compiler
+## 9. Compiler verification workflow
 
-Khi refactor điều kiện có pattern matching, có thể dùng quy trình sau:
+When refactoring conditions with pattern matching, you can use the following workflow:
 
-1. **Giữ phiên bản nhỏ nhất:** tách riêng biểu thức vừa thay đổi, tránh sửa đồng thời nhiều điều kiện không liên quan.
-2. **Kiểm tra toán tử:** xác định vế nào chạy khi điều kiện trước đúng hoặc sai; chú ý short-circuit của `&&` và `||`.
-3. **Kiểm tra từng vị trí dùng biến:** vế phải, thân `if`, nhánh `else`, nhánh `?`, nhánh `:` và câu lệnh sau guard có thể có phạm vi khác nhau.
-4. **Biên dịch theo Java 16:** dùng `javac --release 16` để xác nhận cú pháp và API mục tiêu.
-5. **Đọc lỗi đầu tiên:** lỗi không tìm thấy biến hoặc biến không nằm trong phạm vi thường chỉ ra pattern không được chứng minh tại vị trí sử dụng. Sửa điều kiện trước khi thay bằng ép kiểu thủ công.
-6. **Chạy kiểm thử hành vi:** compiler không xác nhận logic nghiệp vụ, tác dụng phụ hoặc mọi nhánh runtime. Kiểm tra cả giá trị `null`, kiểu đúng, kiểu sai, chuỗi rỗng và các điều kiện fallback liên quan.
+1. **Keep edits minimal:** isolate the expression just changed; avoid modifying multiple unrelated conditions at once.
+2. **Check operators:** determine which operand runs when the preceding condition is true or false; pay attention to short-circuiting of `&&` and `||`.
+3. **Check each usage site:** the right-hand side, `if` body, `else` branch, `?` branch, `:` branch, and statements after a guard may have different scopes.
+4. **Compile targeting Java 16:** use `javac --release 16` to verify target syntax and APIs.
+5. **Read the first error:** errors about a variable not found or not in scope usually indicate the pattern is not proved at the usage site. Fix the condition before replacing with a manual cast.
+6. **Run behavioral tests:** the compiler does not verify business logic, side effects, or every runtime branch. Test `null` values, matching types, non-matching types, empty strings, and relevant fallback conditions.
 
-Ví dụ lệnh biên dịch một lớp có khai báo `package example;`, chạy từ thư mục gốc của dự án và dùng thư mục hiện tại làm đích đầu ra:
+Example command to compile a class declaring `package example;`, run from the project root directory and using the current directory as the output destination:
 
 ```bash
 javac --release 16 -Xlint:all -d . src/main/java/example/PatternBooleanCheck.java
 ```
 
-Với dự án nhiều lớp, truyền đầy đủ các file nguồn cần thiết hoặc dùng cấu hình build của dự án với mức phát hành Java 16. `--release 16` kiểm tra ngôn ngữ và API theo Java 16; không cần bật preview cho pattern matching `instanceof` đã hoàn thiện trong phiên bản này.
+For multi-class projects, pass all required source files or use the project's build configuration with Java 16 release level. `--release 16` checks language and APIs against Java 16; no preview flag is needed for `instanceof` pattern matching finalized in this release.
 
-## 10. Ví dụ hoàn chỉnh để kiểm tra sau refactor
+## 10. Complete example to verify after refactoring
 
 ```java
 package example;
@@ -344,38 +344,38 @@ public class PatternBooleanCheck {
 }
 ```
 
-Ví dụ này cho ba cách tổ chức khác nhau:
+This example shows three different ways to structure the logic:
 
-- `inlineCheck` giữ pattern và điều kiện kiểm tra trong cùng biểu thức `&&`.
-- `guardCheck` loại bỏ sớm kiểu sai hoặc nội dung không đạt điều kiện; sau `if`, pattern đã được xác nhận.
-- `helperCheck` dùng `Optional<String>` để truyền giá trị đã định kiểu qua ranh giới phương thức, không trông chờ một biến pattern bên trong helper xuất hiện ở caller.
+- `inlineCheck` keeps the pattern and check condition in the same `&&` expression.
+- `guardCheck` rejects wrong types or failing content early; after `if`, the pattern is confirmed.
+- `helperCheck` uses `Optional<String>` to pass a typed value across the method boundary, without expecting a pattern variable inside the helper to appear in the caller.
 
-Có thể biên dịch bằng JDK 16 trở lên:
+This can be compiled with JDK 16 or later:
 
 ```bash
 javac --release 16 -Xlint:all -d . src/main/java/example/PatternBooleanCheck.java
 java -cp . example.PatternBooleanCheck
 ```
 
-## 11. Phân biệt kiểm tra biên dịch và kiểm thử runtime
+## 11. Distinguishing compile checks from runtime testing
 
-| Loại kiểm tra | Có thể xác nhận | Không tự xác nhận |
+| Check type | Can verify | Cannot verify automatically |
 |---|---|---|
-| Biên dịch với `javac --release 16` | Cú pháp Java 16, kiểu dữ liệu, phạm vi pattern và điều kiện capture | Kết quả nghiệp vụ đúng với mọi đầu vào. |
-| Unit test | Hành vi của các nhánh được chạy với dữ liệu kiểm thử | Các nhánh chưa được kiểm thử hoặc lỗi flow scoping vốn đã bị compiler chặn. |
-| Integration test | Tương tác giữa các thành phần và nguồn dữ liệu thực tế | Tính đúng đắn của mọi biểu thức boolean chưa được thực thi. |
-| Static analysis/IDE inspection | Một số vấn đề về kiểu, nullability và chất lượng mã | Thay thế hoàn toàn compiler và kiểm thử runtime. |
+| Compiling with `javac --release 16` | Java 16 syntax, data types, pattern scope, and capture requirements | Correct business results for all inputs. |
+| Unit tests | Behavior of branches executed with test data | Untested branches or flow scoping errors already blocked by the compiler. |
+| Integration tests | Interactions between components and real data sources | Correctness of unexecuted boolean expressions. |
+| Static analysis/IDE inspection | Some type, nullability, and code quality issues | Fully replacing the compiler and runtime testing. |
 
-Compiler là bước bắt buộc để xác nhận pattern variable còn nằm trong phạm vi hợp lệ sau refactor. Unit test và integration test bổ sung bằng chứng về hành vi thực tế. Hai loại kiểm tra phục vụ mục đích khác nhau và nên được dùng cùng nhau.
+The compiler is a mandatory step to confirm pattern variables remain in valid scope after refactoring. Unit tests and integration tests provide evidence of actual runtime behavior. The two kinds of verification serve different purposes and should be used together.
 
-## 12. Checklist khi refactor biểu thức boolean có pattern
+## 12. Checklist when refactoring boolean expressions with patterns
 
-- Phép kiểm tra `instanceof` còn nằm trước các vế cần sử dụng biến trong chuỗi `&&` không?
-- Có chuyển `&&` thành `||` hoặc di chuyển dấu ngoặc khiến thân `if` có thể chạy khi pattern chưa khớp không?
-- Có tách điều kiện thành biến boolean rồi mong đợi pattern variable vẫn khả dụng ở nhánh sau không?
-- Có chuyển logic vào helper trả về `boolean` và kỳ vọng binding được truyền ra caller không?
-- Với guard clause, mọi đường đi pattern chưa khớp có kết thúc bằng `return` hoặc `throw` không?
-- Với `?:`, biến có chỉ được dùng trong nhánh mà điều kiện chứng minh pattern đã khớp không?
-- Đã biên dịch theo `--release 16` và chạy kiểm thử cho cả đầu vào đúng, sai, `null` và trường hợp fallback chưa?
+- Is the `instanceof` check still placed before operands that use the variable in an `&&` chain?
+- Did changing `&&` to `||` or moving parentheses allow the `if` body to run when the pattern has not matched?
+- Was a condition extracted into a boolean variable with the expectation that the pattern variable would remain available in a later branch?
+- Was logic moved into a `boolean`-returning helper expecting the binding to propagate to the caller?
+- With a guard clause, do all non-matching paths end with `return` or `throw`?
+- With `?:`, is the variable used only in the branch where the condition proves the pattern matched?
+- Have you compiled with `--release 16` and run tests for valid, invalid, `null`, and fallback cases?
 
-Khi refactor biểu thức boolean có pattern matching, hãy bảo toàn quan hệ luồng điều khiển mà compiler dùng để chứng minh pattern đã khớp. Tách một kết quả boolean hoặc chuyển logic qua helper trả về `boolean` không mang biến pattern theo cùng. Biên dịch với `javac --release 16`, sau đó kiểm thử runtime các nhánh quan trọng, giúp phát hiện sớm lỗi phạm vi và xác nhận hành vi của mã Java hiện đại.
+When refactoring boolean expressions with pattern matching, preserve the control-flow relationships the compiler uses to prove a pattern has matched. Extracting a boolean result or moving logic into a `boolean`-returning helper does not carry the pattern variable along. Compiling with `javac --release 16`, then runtime-testing important branches, catches scope errors early and verifies the behavior of modern Java code.

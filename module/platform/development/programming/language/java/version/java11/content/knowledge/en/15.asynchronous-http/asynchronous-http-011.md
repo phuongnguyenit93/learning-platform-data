@@ -1,171 +1,171 @@
-# Retry theo tính lặp an toàn và khả năng phát lại body (Java 11)
+# Retries Based on Idempotency and Replayable Bodies (Java 11)
 
-Một request HTTP bất đồng bộ có thể thất bại vì mất kết nối, timeout, server quá tải hoặc bị giới hạn tốc độ. Khi đó, câu hỏi **không chỉ là “có nên gọi lại không?”** mà gồm ba điều kiện độc lập:
+An asynchronous HTTP request can fail due to connection loss, timeout, server overload, or rate limiting. When that happens, the question **is not simply "should we retry?"** but consists of three independent conditions:
 
-1. **Thao tác có thể lặp lại an toàn về mặt ngữ nghĩa không?** Gửi lại có tạo thêm đơn hàng, giao dịch, email hay side effect ngoài ý muốn?
-2. **Request body có thể phát lại đúng dữ liệu như lần đầu không?** `BodyPublisher` có cung cấp lại cùng dãy byte cho mỗi lần gửi?
-3. **Lỗi hiện tại có đáng retry, và ngân sách còn cho phép không?** Status/exception, số lần thử, backoff, `Retry-After` và thời hạn tổng thể phải phù hợp.
+1. **Is the operation semantically safe to repeat?** Would resending create another order, payment, email, or unintended side effect?
+2. **Can the request body be replayed with the exact same bytes as the first attempt?** Will the `BodyPublisher` emit the same byte sequence on every send?
+3. **Is the current error worth retrying, and does the budget still allow it?** Status/exception, attempt count, backoff, `Retry-After`, and overall deadline must all align.
 
-Trong **Java 11**, `java.net.http.HttpClient.sendAsync(...)` trả về `CompletableFuture<HttpResponse<T>>`. Java cung cấp các công cụ xây chuỗi bất đồng bộ, nhưng **không tự định nghĩa retry policy nghiệp vụ** cho endpoint của bạn. Bài học này trình bày cách ra quyết định về retry và dùng `HttpRequest.BodyPublisher` có thể phát lại, tránh gửi trùng tác vụ hoặc vô tình gửi body rỗng sau lần thất bại đầu.
+In **Java 11**, `java.net.http.HttpClient.sendAsync(...)` returns `CompletableFuture<HttpResponse<T>>`. Java provides building blocks for asynchronous chaining, **but does not automatically define business retry policies** for your endpoints. This lesson shows how to make retry decisions and use replayable `HttpRequest.BodyPublisher`s, avoiding duplicate business actions or accidentally sending an empty body after an initial failure.
 
-Các API chính (`HttpClient`, `HttpRequest`, `BodyPublishers`, `CompletableFuture`, `Flow`) vẫn còn áp dụng trên các JDK được hỗ trợ hiện nay. Ví dụ biên dịch ở mức **`--release 11`**; không cần vận hành một runtime Java 11 đã hết thời gian hỗ trợ cập nhật chỉ để thực hành.
+The core APIs (`HttpClient`, `HttpRequest`, `BodyPublishers`, `CompletableFuture`, `Flow`) remain applicable on currently supported JDKs. Examples compile at the **`--release 11`** level; you do not need to run an end-of-life Java 11 runtime just to practice.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **safe**, **idempotent** và **replayable body** — ba khái niệm không đồng nghĩa.
-2. Nêu chính sách retry cho GET/HEAD, PUT/DELETE và POST/PATCH theo RFC 9110 và hợp đồng endpoint.
-3. Dùng `HttpRequest.BodyPublishers.ofString`, `ofByteArray` và `ofInputStream(Supplier<InputStream>)` đúng với yêu cầu phát lại.
-4. Hiểu mỗi lần HTTP Client phải gửi lại request body có thể tạo **một `Flow.Subscription` mới**, và dữ liệu phải tương đương lần đầu.
-5. Xử lý `CompletableFuture` hoàn tất bình thường với HTTP `429`/`503` khác với hoàn tất lỗi vì `IOException`.
-6. Viết retry bất đồng bộ có số lần tối đa và trì hoãn, không dùng `Thread.sleep` chặn thread callback.
-7. Thiết kế idempotency key cho tác vụ POST có side effect **chỉ khi server hỗ trợ hợp đồng đó**.
-8. Giải thích retry sau timeout không bảo đảm request ban đầu chưa được áp dụng.
-9. Biết đặt backoff/jitter, `Retry-After`, deadline, giới hạn body, điều kiện hủy và quan sát số lần thử.
-10. Kiểm thử logic retry với fake transport và kiểm thử tính replayable của publisher độc lập mạng.
+1. Distinguish **safe**, **idempotent**, and **replayable body** — three non-equivalent concepts.
+2. State retry policies for GET/HEAD, PUT/DELETE, and POST/PATCH per RFC 9110 and endpoint contracts.
+3. Use `HttpRequest.BodyPublishers.ofString`, `ofByteArray`, and `ofInputStream(Supplier<InputStream>)` in accordance with replay requirements.
+4. Understand that each time the HTTP Client resends a request body, it may create **a new `Flow.Subscription`**, whose bytes must match the first send.
+5. Handle `CompletableFuture` completing normally with HTTP `429`/`503` separately from completing exceptionally with `IOException`.
+6. Write asynchronous retries with bounded attempt counts and delays without blocking callback threads via `Thread.sleep`.
+7. Design idempotency keys for POST operations with side effects **only when the server supports that contract**.
+8. Explain why retrying after a timeout does not guarantee the original request was not applied.
+9. Configure backoff/jitter, `Retry-After`, deadlines, body caps, cancellation conditions, and attempt observability.
+10. Test retry logic with a fake transport and verify publisher replayability independently of the network.
 
-## 2. Ba điều kiện phải cùng đúng trước khi retry
+## 2. Three Conditions That Must All Hold Before Retrying
 
 ```text
-              Một attempt đã lỗi / nhận status có thể retry
-                                |
-                                v
-                   [1] Retry có phù hợp lỗi?
-                         /             \
-                        NO              YES
-                        |                |
-                  Không retry            v
-                             [2] Operation lặp an toàn?
-                                   /        \
-                                  NO         YES
-                                  |           |
-                            Không retry       v
-                                    [3] Body phát lại được?
-                                            /       \
-                                           NO        YES
-                                           |          |
-                                     Không retry      v
-                                            [4] Còn retry budget?
-                                                 /     \
-                                                NO      YES
-                                                |        |
-                                          Kết thúc    Delay có giới hạn
-                                                        |
-                                                        v
-                                              Gửi attempt tiếp theo
+               An attempt failed / returned a retryable status
+                                 |
+                                 v
+                    [1] Is retry appropriate for error?
+                          /             \
+                         NO              YES
+                         |                |
+                   Do not retry           v
+                              [2] Safe to repeat operation?
+                                    /        \
+                                   NO         YES
+                                   |           |
+                             Do not retry      v
+                                     [3] Body replayable?
+                                             /       \
+                                            NO        YES
+                                            |          |
+                                      Do not retry     v
+                                             [4] Retry budget remaining?
+                                                  /     \
+                                                 NO      YES
+                                                 |        |
+                                             Finish    Bounded delay
+                                                         |
+                                                         v
+                                                Send next attempt
 ```
 
-**Điều kiện “body có thể replay” không thay thế idempotency.** Một body `byte[]` có thể được gửi lại chính xác, nhưng nếu POST đó tạo đơn hàng mới mỗi lần, retry vẫn nguy hiểm. Ngược lại, một PUT theo ngữ nghĩa idempotent có thể không retry được nếu body lần đầu lấy từ một stream chỉ đọc được một lượt.
+**A "replayable body" does not replace idempotency.** A `byte[]` body can be replayed faithfully, yet if that POST creates a new order each time, retrying remains dangerous. Conversely, a semantically idempotent PUT cannot be retried if its initial body came from a single-read stream.
 
-Khi một điều kiện thiếu, ứng dụng nên trả lỗi hoặc trạng thái **chưa xác định** thay vì tự đoán thành công/thất bại. Với operation có side effect, có thể cần truy vấn trạng thái phía server bằng operation ID/correlation ID.
+When any condition is missing, the application should return an error or **indeterminate** state instead of guessing success/failure. For operations with side effects, querying server state via an operation ID or correlation ID may be required.
 
-## 3. Safe và idempotent theo HTTP: phân biệt thật rõ
+## 3. Safe vs Idempotent in HTTP: Keep Them Crystal Clear
 
-Theo **RFC 9110**, một method được coi là **safe** khi ý nghĩa được yêu cầu là chỉ đọc, không chủ đích thay đổi trạng thái server. **Idempotent** nghĩa là nhiều request **giống nhau** tạo ra **hiệu ứng có chủ đích** tương đương một request. Một method có thể idempotent nhưng **không safe**.
+Per **RFC 9110**, a method is **safe** when its requested semantics are essentially read-only, without intending to alter server state. **Idempotent** means multiple **identical** requests produce an **intended effect** equivalent to a single request. A method can be idempotent yet **not safe**.
 
-| Method | Safe theo ngữ nghĩa HTTP? | Idempotent theo ngữ nghĩa HTTP? | Hướng retry |
+| Method | Safe per HTTP semantics? | Idempotent per HTTP semantics? | Retry guidance |
 | --- | --- | --- | --- |
-| `GET` | Có | Có | Thường là ứng viên retry tốt; vẫn kiểm tra endpoint, cache, quota và status |
-| `HEAD` | Có | Có | Tương tự GET, không có response body theo ngữ nghĩa HEAD |
-| `OPTIONS` | Có | Có | Có thể retry khi API/giao thức cho phép |
-| `TRACE` | Có theo đặc tả | Có | Thường bị vô hiệu hóa do rủi ro bảo mật; không khuyến khích bật chỉ để thử retry |
-| `PUT` | Không | Có | Retry có thể hợp lệ **nếu representation gửi lại giống nhau** và hợp đồng endpoint tuân thủ ngữ nghĩa PUT |
-| `DELETE` | Không | Có | Tác động mong muốn idempotent; response lần 2 có thể khác lần 1 (`204` rồi `404`) |
-| `POST` | Không mặc định | Không mặc định | Chỉ retry khi **server định nghĩa** idempotency/reconciliation rõ ràng |
-| `PATCH` | Không mặc định | Không mặc định | Có thể xây PATCH idempotent, nhưng không tự suy ra từ tên method |
+| `GET` | Yes | Yes | Usually a good retry candidate; still check endpoint, caching, quotas, and status |
+| `HEAD` | Yes | Yes | Similar to GET; no response body per HEAD semantics |
+| `OPTIONS` | Yes | Yes | Retryable when API/protocol permits |
+| `TRACE` | Yes per spec | Yes | Often disabled for security; never enable solely to test retries |
+| `PUT` | No | Yes | Retryable **if the same representation is resent** and endpoint honors PUT semantics |
+| `DELETE` | No | Yes | Intended effect is idempotent; second response may differ (`204` then `404`) |
+| `POST` | Not by default | Not by default | Retry only when the **server defines** explicit idempotency/reconciliation |
+| `PATCH` | Not by default | Not by default | Can be designed idempotently, but never infer that from method name |
 
-### “Idempotent” không có nghĩa mọi response giống hệt
+### "Idempotent" Does Not Mean Identical Responses
 
-Ví dụ xóa tài nguyên:
+Example deleting a resource:
 
 ```text
-DELETE /items/7   -> lần 1: 204 No Content
-DELETE /items/7   -> lần 2: 404 Not Found (tùy API)
+DELETE /items/7   -> attempt 1: 204 No Content
+DELETE /items/7   -> attempt 2: 404 Not Found (API-dependent)
 ```
 
-Trạng thái cuối của tài nguyên đều là **không còn item 7**, nhưng status hai lần có thể khác nhau. Server vẫn có thể ghi log cho từng request hoặc tạo audit event. Tính idempotent đề cập tới **tác động được yêu cầu**, không phải bảo đảm mọi quan sát, header, counter hay response đều giống hệt.
+The final state of the resource in both cases is **item 7 no longer exists**, though the two status codes may differ. The server may still log each request or emit audit events. Idempotency refers to the **intended state effect**, not a guarantee that every observation, header, counter, or response is identical.
 
-### “Safe” không có nghĩa không có side effect vật lý nào
+### "Safe" Does Not Mean Zero Physical Side Effects
 
-Một GET có thể ghi log truy cập, metric hoặc cập nhật cache. Tuy nhiên, nó **không được thiết kế** để tạo đơn hàng hoặc trừ tiền theo ngữ nghĩa GET. Nếu hệ thống cũ dùng `GET /charge` để thu tiền, **đừng áp mặc định retry GET**; hợp đồng endpoint đó đã không tuân thủ ngữ nghĩa safe chuẩn.
+A GET may record access logs, metrics, or cache updates. However, by GET semantics it is **not designed** to place orders or charge money. If a legacy system uses `GET /charge` to bill customers, **never apply default GET retries**; that endpoint violates standard safe semantics.
 
-**Quy tắc vận hành:** đánh dấu “được retry” bằng **policy đã được xem xét cho từng operation**, không chỉ dùng `method.equals("GET")` hoặc `method.equals("PUT")` làm điều kiện duy nhất.
+**Operational rule:** mark operations as retryable via **an explicit reviewed policy per operation**, never using `method.equals("GET")` or `method.equals("PUT")` as the sole criterion.
 
-## 4. Request đã đến server chưa? Vì sao timeout là tình huống khó?
+## 4. Did the Request Reach the Server? Why Timeouts Are Tricky
 
-Khi client gửi POST thanh toán và nhận lỗi I/O:
+When a client sends a payment POST and receives an I/O error:
 
 ```text
 Client                        Server
   |  POST /payments              |
   |----------------------------->|
-  |                         Ghi giao dịch
-  |                          Commit thành công
+  |                         Write transaction
+  |                          Commit succeeds
   |                               |
-  |               response bị mất X
+  |               response lost   X
   |<----------------------------- X
   |
-  +-- Client nhìn thấy timeout / IOException
+  +-- Client sees timeout / IOException
 ```
 
-Client **không biết** server chưa nhận request, đang xử lý hay đã xử lý xong. Retry vô điều kiện có thể tạo giao dịch thứ hai.
+The client **does not know** whether the server never received the request, is still processing it, or already finished. Unconditional retries can create a duplicate transaction.
 
-Ngược lại, lỗi xảy ra ngay khi client chưa tạo được kết nối có thể làm người viết nghĩ “chắc chắn server chưa thực thi”, nhưng việc phân loại tin cậy tình huống này thường phụ thuộc client, proxy, kết nối tái sử dụng và tầng transport. Đừng khẳng định từ một `IOException` chung rằng side effect chưa xảy ra.
+Conversely, a failure right when the client failed to open a connection might tempt someone to think "the server definitely did not execute it", yet reliably classifying such cases depends on client, proxy, reused connections, and transport layers. Never deduce from a generic `IOException` that no side effects occurred.
 
-Vì vậy, với POST có tác dụng ngoài hệ thống:
+Therefore, for POSTs with external side effects:
 
-- Ưu tiên **idempotency key do server hiểu và thực thi**, nếu API có hỗ trợ.
-- Dùng **operation ID** ổn định, xác minh trạng thái qua endpoint riêng khi cần.
-- Nếu không có cơ chế an toàn, trả trạng thái **UNKNOWN/INDETERMINATE** để xử lý đối soát, thay vì tự retry hay tự báo thất bại.
-- Đừng dùng cancellation của future làm bằng chứng giao dịch đã được hủy ở phía server.
+- Prefer a **server-understood and server-enforced idempotency key**, if supported by the API.
+- Use a stable **operation ID** and verify status via a dedicated lookup endpoint when needed.
+- Without a safe mechanism, return **UNKNOWN/INDETERMINATE** for reconciliation instead of blindly retrying or reporting failure.
+- Never treat future cancellation as proof the transaction was cancelled on the server.
 
-## 5. Khả năng phát lại request body: hợp đồng Java 11
+## 5. Request Body Replayability: The Java 11 Contract
 
-`HttpRequest.BodyPublisher` của Java 11 mở rộng:
+Java 11's `HttpRequest.BodyPublisher` extends:
 
 ```java
 Flow.Publisher<ByteBuffer>
 ```
 
-Một lần gửi request có body tạo một subscriber để HTTP Client nhận các byte từ publisher. **Nếu request cần được gửi lại**, một **subscription mới** được tạo và **được kỳ vọng phát lại cùng dữ liệu như trước**.
+Sending a request with a body creates a subscriber so the HTTP Client can pull bytes from the publisher. **If the request must be sent again**, a **new subscription** is created and **is expected to emit the exact same data as before**.
 
-Đây là yếu tố trọng tâm của bài. Một `HttpRequest` bất biến **có thể** được tái sử dụng, nhưng publisher gắn trong nó phải thực sự hỗ trợ subscription mới tương đương. Tạo lại `HttpRequest` cũng **không tự chữa** một publisher tự viết chỉ đọc nguồn một lần.
+This is central to this lesson. An immutable `HttpRequest` **can** be reused, provided the attached publisher truly supports equivalent re-subscription. Rebuilding a fresh `HttpRequest` **does not fix** a custom publisher that reads a single-use source once.
 
-### Bảng đánh giá các `BodyPublishers`
+### Evaluating `BodyPublishers`
 
-| Body publisher | Khả năng phát lại | Điều kiện/cạm bẫy |
+| Body publisher | Replayability | Conditions / pitfalls |
 | --- | --- | --- |
-| `BodyPublishers.noBody()` | Không có byte body cần phát lại | **Không** biến method có side effect thành idempotent |
-| `BodyPublishers.ofString(text, UTF_8)` | Thông thường dễ phát lại | Giữ nguyên payload và charset; snapshot dữ liệu trước khi gửi |
-| `BodyPublishers.ofByteArray(bytes)` | Có thể phát lại theo publisher chuẩn | Không sửa nội dung mảng gốc đồng thời với gửi/retry |
-| `BodyPublishers.ofFile(path)` | Dựa trên nội dung file khi gửi | File phải tồn tại, được đọc được và **không thay đổi giữa các attempt** |
-| **`BodyPublishers.ofInputStream(supplier)`** | Được thiết kế cho việc có thể gửi lại | `Supplier` phải trả **stream mới, mở được, cùng bytes** trên mỗi lần cần đọc |
-| `BodyPublishers.ofByteArrays(iterable)` | Phụ thuộc dữ liệu/`Iterable` | Không dùng iterable một lượt hoặc dữ liệu bị biến đổi nếu muốn replay |
-| `BodyPublishers.fromPublisher(flowPublisher)` | Phụ thuộc publisher bên dưới | Nguồn hot/one-shot có thể **không thể subscribe lại** hoặc phát dữ liệu khác |
-| BodyPublisher tự viết | Phải tự bảo đảm contract | Mỗi subscription phát cùng byte, đúng độ dài, đúng backpressure và vòng đời |
+| `BodyPublishers.noBody()` | No body bytes to replay | **Does not** make a side-effecting method idempotent |
+| `BodyPublishers.ofString(text, UTF_8)` | Normally easy to replay | Preserve exact payload and charset; snapshot data before sending |
+| `BodyPublishers.ofByteArray(bytes)` | Replayable via standard publisher | Do not mutate the underlying array concurrently with sending/retrying |
+| `BodyPublishers.ofFile(path)` | Reads file content on send | File must exist, stay readable, and **remain unchanged across attempts** |
+| **`BodyPublishers.ofInputStream(supplier)`** | Designed for re-send support | `Supplier` must return a **new, open stream with identical bytes** each time needed |
+| `BodyPublishers.ofByteArrays(iterable)` | Depends on data/`Iterable` | Never use a one-shot iterable or mutated data if replay is desired |
+| `BodyPublishers.fromPublisher(flowPublisher)` | Depends on underlying publisher | Hot/one-shot sources may **fail re-subscription** or emit different bytes |
+| Custom `BodyPublisher` | Must uphold contract yourself | Every subscription must emit identical bytes, accurate length, proper backpressure, and lifecycle |
 
-**Phân biệt request với response:** request body có `Flow.Publisher<ByteBuffer>`; còn response streaming qua `BodyHandlers.ofPublisher()` trả `Flow.Publisher<List<ByteBuffer>>`. Hai kiểu phục vụ hai chiều khác nhau; không tráo chúng khi thiết kế retry.
+**Distinguish request from response:** request bodies use `Flow.Publisher<ByteBuffer>`; response streaming via `BodyHandlers.ofPublisher()` delivers `Flow.Publisher<List<ByteBuffer>>`. The two types serve opposite directions; never confuse them when designing retries.
 
-### Buffer đã được publish: quyền sở hữu
+### Published Buffers: Ownership
 
-Theo Java 11, các `ByteBuffer` mà request-body publisher phát ra phải được cấp phát bởi publisher và **không tiếp tục được truy cập/sửa đổi sau khi đã publish cho HTTP Client**. Một subscription gửi lại phải tạo sequence mới tương đương và quản lý dữ liệu độc lập đúng cách. Không tái sử dụng một `ByteBuffer` đã bị di chuyển position để gửi lại rồi kỳ vọng nó tự quay về đầu.
+Per Java 11, `ByteBuffer`s emitted by a request-body publisher must be allocated by the publisher and **must not be accessed or modified after being published to the HTTP Client**. A retry subscription must produce an equivalent fresh sequence and manage data independently. Never reuse a `ByteBuffer` whose position has already advanced and expect it to rewind automatically.
 
-### `contentLength()` không chứng minh replayable
+### `contentLength()` Does Not Prove Replayability
 
-`BodyPublisher.contentLength()` có thể trả:
+`BodyPublisher.contentLength()` can return:
 
-- `0`: không có byte body;
-- số dương: số byte đã biết;
-- số âm: chưa biết trước.
+- `0`: no body bytes;
+- positive number: known byte count;
+- negative number: unknown beforehand.
 
-Độ dài **không** cho biết nội dung có thể phát lại hay không. Publisher có `contentLength() == 100` nhưng đọc nguồn một lượt vẫn có thể **không gửi được attempt thứ hai**.
+Length **does not** indicate whether content can be replayed. A publisher with `contentLength() == 100` reading a one-shot stream may still **fail on the second attempt**.
 
-API yêu cầu `contentLength()` trả **cùng một giá trị cố định qua các lần gọi**. Nếu khai báo một số byte cụ thể, publisher phải phát đúng số byte đó. Không thay đổi content length theo số attempt.
+The API requires `contentLength()` to return **the same fixed value across calls**. When declaring a concrete byte count, the publisher must emit that exact byte count. Never change content length between attempts.
 
-## 6. `ofInputStream(Supplier<InputStream>)`: mở stream mới cho mỗi lần cần đọc
+## 6. `ofInputStream(Supplier<InputStream>)`: Opening a Fresh Stream Every Read
 
-`BodyPublishers.ofInputStream` nhận **supplier**, chứ không nhận trực tiếp một `InputStream`. Java 11 thiết kế như vậy vì stream thông thường **bị tiêu thụ khi đọc**:
+`BodyPublishers.ofInputStream` takes a **supplier**, not an `InputStream` directly. Java 11 designed it this way because streams are normally **consumed as they are read**:
 
 ```java
 byte[] payload = "payload-7".getBytes(StandardCharsets.UTF_8);
@@ -175,9 +175,9 @@ HttpRequest.BodyPublisher publisher =
                 () -> new ByteArrayInputStream(payload));
 ```
 
-Đây là **snippet đặt trong một phương thức**, cần imports `ByteArrayInputStream`, `StandardCharsets` và `HttpRequest`. Mỗi lần supplier được gọi sẽ trả một `InputStream` **mới**, bắt đầu từ byte đầu. Mảng `payload` phải được xem là snapshot bất biến trong suốt quá trình gửi và retry.
+This is a **snippet inside a method** requiring imports for `ByteArrayInputStream`, `StandardCharsets`, and `HttpRequest`. Each time the supplier is invoked, it returns a **new** `InputStream` starting from byte zero. The `payload` array must be treated as an immutable snapshot throughout sending and retrying.
 
-**Cách dễ sai:**
+**Easy mistake:**
 
 ```java
 InputStream oneShot = openSomeStream();
@@ -185,35 +185,35 @@ HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofInputStream(() -> oneShot);
 ```
 
-Đây là **phản ví dụ minh họa trong một phương thức** có `InputStream` và một hàm do người viết cung cấp. Supplier luôn trả **cùng instance đã bị đọc**, do đó lần gửi lại có thể gặp EOF hoặc stream đã đóng. Không dùng `mark/reset` như giải pháp chung cho mọi stream; nhiều stream không hỗ trợ hoặc chỉ hỗ trợ trong giới hạn nhất định.
+This is an **illustrative anti-pattern inside a method** containing `InputStream` and a user-provided helper. The supplier repeatedly returns **the same already-consumed instance**, so a retry hits EOF or a closed stream. Do not rely on `mark/reset` as a universal workaround; many streams do not support it or support only bounded lookahead.
 
-### Khi supplier không mở được stream
+### When the Supplier Cannot Open a Stream
 
-Tài liệu Java 11 cho phép supplier trả `null` trong một lần gọi tiếp theo, khi đó request **thất bại**. Nếu không thể mở file hoặc nguồn, cũng có thể phát sinh lỗi khi tạo/đọc stream. Không được âm thầm thay payload bằng mảng rỗng rồi gửi request khác với tác vụ ban đầu.
+Java 11 docs allow the supplier to return `null` on a subsequent invocation, causing the request to **fail**. Failing to open a file or source can also raise errors during creation/reading. Never silently substitute an empty byte array and send a different request from the original intent.
 
-### Với file hoặc nguồn dữ liệu thay đổi theo thời gian
+### When Files or Data Sources Change Over Time
 
-Nếu supplier mỗi lần mở lại một tệp và tệp bị sửa giữa hai attempt, hai request có thể mang **nội dung khác nhau** dù cùng URI/method/idempotency key. Để chắc chắn replay chính xác:
+If a supplier reopens a file each time and the file is modified between attempts, two requests can carry **different contents** despite sharing URI, method, and idempotency key. To guarantee faithful replay:
 
-1. Snapshot payload thành `byte[]` khi nhỏ và hợp lý về bộ nhớ.
-2. Với payload lớn, spool ra file tạm có quản lý vòng đời, checksum và quyền truy cập.
-3. Không sửa nội dung snapshot cho tới khi operation hoàn tất/được hủy.
-4. Nếu server dùng idempotency key, các attempt cùng key phải biểu diễn **cùng một operation và cùng payload logic**.
-5. Kiểm tra file không bị xóa/đổi quyền giữa các attempt; xử lý lỗi phát lại một cách riêng biệt.
+1. Snapshot payloads into `byte[]` when small and memory-safe.
+2. For large payloads, spool to a managed temporary file with lifecycle, checksum, and access controls.
+3. Never mutate the snapshot until the operation finishes or is cancelled.
+4. When the server uses idempotency keys, all attempts with the same key must represent **the same logical operation and logical payload**.
+5. Guard against file deletion/permission changes between attempts; handle replay failures explicitly.
 
-## 7. Ví dụ hoàn chỉnh 1: retry bất đồng bộ có điều kiện
+## 7. Complete Example 1: Conditional Asynchronous Retries
 
-Chương trình **`AsyncRetryDemo.java`** sau gồm:
+The following **`AsyncRetryDemo.java`** program includes:
 
-- Interface `AsyncSender` để tách HTTP transport khỏi retry policy.
-- Adapter `JdkHttpSender` dùng `HttpClient.sendAsync` của Java 11.
-- `FakeSender` trả các response/status/lỗi I/O theo kịch bản cố định, **không truy cập mạng**.
-- `RetryEngine` chỉ retry khi **policy của operation cho phép**, body có thể replay, lỗi/status nằm trong tập được phép và chưa vượt `maxAttempts`.
-- Delay giữa các attempt bằng `CompletableFuture.delayedExecutor` (**có sẵn trong Java 11**), không `Thread.sleep` trong callback.
+- An `AsyncSender` interface decoupling HTTP transport from retry policy.
+- `JdkHttpSender` adapter using Java 11's `HttpClient.sendAsync`.
+- `FakeSender` returning deterministic responses/statuses/I/O failures **without accessing the network**.
+- `RetryEngine` retrying only when **operation policy permits**, body is replayable, error/status falls in the allowed set, and `maxAttempts` is not exceeded.
+- Delay between attempts using `CompletableFuture.delayedExecutor` (**built into Java 11**), avoiding `Thread.sleep` inside callbacks.
 
-Ví dụ **không tự suy luận rằng chỉ cần có header `Idempotency-Key` là server chắc chắn idempotent**. Cờ `allowedByContract` phải được đặt **sau khi đã biết hợp đồng endpoint**; giả lập ở `main` chủ động đặt true/false để kiểm chứng.
+The example **does not assume adding an `Idempotency-Key` header makes the server idempotent**. The `allowedByContract` flag must be set **only after verifying the endpoint's contract**; `main` sets it explicitly to true/false for verification.
 
-Tạo tệp **`AsyncRetryDemo.java`**:
+Create the file **`AsyncRetryDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -421,14 +421,14 @@ public class AsyncRetryDemo {
 }
 ```
 
-Biên dịch và chạy bằng một JDK được cập nhật, có compiler hỗ trợ Java 11:
+Compile and run with an up-to-date JDK whose compiler supports Java 11:
 
 ```sh
 javac --release 11 -encoding UTF-8 AsyncRetryDemo.java
 java AsyncRetryDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 GET: status=200, attempts=3
@@ -438,39 +438,39 @@ GET with I/O failure: status=200, attempts=2
 Non-replayable body: status=503, attempts=1
 ```
 
-### Phân tích từng dòng
+### Line-by-Line Analysis
 
-1. **GET:** fake trả `503` ở hai lượt đầu và `200` ở lượt ba. Vì `allowedByContract=true` và body được đánh dấu replayable, policy gửi tối đa ba lượt.
-2. **POST không có hợp đồng idempotency:** dù fake trả `503`, body có thể phát lại và còn retry budget, `allowedByContract=false` nên **chỉ gửi một lần**.
-3. **POST có key và hợp đồng:** ví dụ giả định API đã tài liệu hóa key `stable-operation-7` có nghĩa idempotent. Fake trả `503` rồi `200`, do đó có **hai** attempt. Nếu server thật không công nhận key, **không được** đặt cờ true.
-4. **GET bị lỗi I/O:** `CompletableFuture.failedFuture(IOException)` cho lần đầu, sau đó fake trả `200`. Retry engine chỉ coi `IOException` trong ví dụ là một loại transient error có thể xem xét.
-5. **Body không phát lại được:** dù policy nghiệp vụ cho phép, `replayableBody=false` làm retry bị chặn. Chỉ một lần gửi, kết quả `503` được giữ nguyên.
+1. **GET:** fake returns `503` on the first two attempts and `200` on the third. Since `allowedByContract=true` and the body is marked replayable, the policy sends up to three attempts.
+2. **POST without idempotency contract:** even though fake returns `503`, the body is replayable, and retry budget remains, `allowedByContract=false` ensures **only one attempt** is made.
+3. **POST with key and contract:** the example assumes the API documented key `stable-operation-7` with idempotent semantics. Fake returns `503` then `200`, resulting in **two** attempts. If the real server does not honor the key, **do not** set the flag to true.
+4. **GET with I/O failure:** `CompletableFuture.failedFuture(IOException)` on the first attempt, then fake returns `200`. The retry engine treats `IOException` here merely as an illustrative transient error candidate.
+5. **Non-replayable body:** even though business policy permits retries, `replayableBody=false` blocks retrying. Only one send occurs, preserving the `503` result.
 
-### Phân biệt những lớp trong demo
+### Distinguishing Classes in the Demo
 
-**`Plan`** là chính sách của **một operation**: method, payload factory, replayability và khả năng retry theo contract. Method một mình không đủ. `Plan.newRequest()` tạo request mới cho mỗi attempt; điều này giúp cắm publisher mới khi cần, nhưng **không tự chứng minh** một supplier tùy ý sẽ phát cùng bytes.
+**`Plan`** captures the policy of **one operation**: method, payload factory, replayability, and contract-level retryability. Method alone is insufficient. `Plan.newRequest()` builds a fresh request per attempt; that helps plug in a fresh publisher when needed, yet **does not prove** an arbitrary supplier emits identical bytes.
 
-**`JdkHttpSender`** là adapter HTTP thật: `sendAsync`, `BodyHandlers.ofString(UTF_8)`, lấy status. Nó **không tự retry**. Trong `main`, adapter thật không được dùng để gửi Internet; fake bảo đảm đầu ra cố định.
+**`JdkHttpSender`** is the real HTTP adapter: `sendAsync`, `BodyHandlers.ofString(UTF_8)`, reading status. It **does not retry itself**. In `main`, the real adapter is not used against the Internet; fake keeps output deterministic.
 
-**`RetryEngine`** làm công việc điều phối: chạy attempt, phân biệt exceptional completion và HTTP status, chỉ retry 4 status mẫu (`429`, `502`, `503`, `504`), kiểm tra an toàn và số lượt tối đa. Dùng `handle(...)` rồi `thenCompose(...)` để chuyển `CompletableFuture<CompletableFuture<Reply>>` thành `CompletableFuture<Reply>`.
+**`RetryEngine`** orchestrates attempts: executes attempt, separates exceptional completion from HTTP status, retries only four sample statuses (`429`, `502`, `503`, `504`), checks safety and max attempts. Uses `handle(...)` followed by `thenCompose(...)` to flatten `CompletableFuture<CompletableFuture<Reply>>` into `CompletableFuture<Reply>`.
 
-**`CompletableFuture.delayedExecutor(...)`** trì hoãn attempt tiếp theo mà không gọi `Thread.sleep` trực tiếp trong callback. Delay 10/20 ms chỉ để bài chạy nhanh; **không** phải backoff phù hợp cho dịch vụ thật. Production cần jitter, `Retry-After`, thời hạn tổng thể và kiểm soát tài nguyên.
+**`CompletableFuture.delayedExecutor(...)`** delays the next attempt without calling `Thread.sleep` directly inside callbacks. Delays of 10/20 ms are only to run the demo fast; they are **not** realistic production backoffs. Production needs jitter, `Retry-After`, overall deadlines, and resource limits.
 
-### Phạm vi cố ý đơn giản hóa của demo
+### Intentional Simplifications in the Demo
 
-- Code giả lập response status chứ không parse response body/error DTO. Thực tế cần policy riêng cho `200/202/204` và trạng thái nghiệp vụ.
-- `FakeSender` dựng request để xác nhận mỗi attempt có request mới nhưng **không subscribe request-body publisher**. Vì vậy nó kiểm tra logic retry, **không tự chứng minh replay byte trên wire**. Ví dụ 2 kiểm tra publisher riêng.
-- `replayableBody` và `allowedByContract` là metadata **đã được xác minh** trong ví dụ, không phải giá trị Java tự suy ra.
-- Retry mọi `IOException` của một operation được phép chỉ là **chính sách giản lược để minh họa**. Trong production, một lỗi đọc request body, lỗi chứng chỉ TLS, lỗi DNS do cấu hình sai hoặc lỗi payload có thể cần chặn retry ngay; không gộp mọi I/O vào “transient”.
-- `maxAttempts=3` có nghĩa **tổng ba lần gửi**, không phải ba lần retry sau lượt đầu.
-- Sau khi hết lượt thử với status `503`, ví dụ **trả về response `503`**; gateway thực tế cần chuyển status này thành lỗi/kết quả phù hợp, không báo business success.
-- Demo không thiết lập một **deadline xuyên suốt nhiều attempt**, không áp `Retry-After` và không lan truyền cancellation của caller xuống các attempt. Những phần này là bắt buộc phải thiết kế riêng cho client production.
+- The code simulates status codes without parsing response bodies/error DTOs. Real systems need separate policies for `200/202/204` and business state.
+- `FakeSender` constructs the request to confirm each attempt gets a fresh request, **but does not subscribe to the request-body publisher**. Thus it tests retry policy logic, **not byte replay on the wire**. Example 2 tests the publisher separately.
+- `replayableBody` and `allowedByContract` are **verified** metadata in the example, not properties Java infers automatically.
+- Retrying every `IOException` for an allowed operation is a **simplified illustrative policy**. In production, a body-read error, TLS certificate failure, misconfigured DNS, or payload error should stop retries immediately; never lump all I/O under "transient".
+- `maxAttempts=3` means **three total sends**, not three retries after the first attempt.
+- After exhausting attempts on status `503`, the example **returns the `503` response**; real gateways must map this status to an appropriate error/result rather than reporting business success.
+- The demo lacks an **overall deadline across attempts**, does not honor `Retry-After`, and does not propagate caller cancellation down to pending attempts. Those are mandatory for production clients.
 
-## 8. Ví dụ hoàn chỉnh 2: kiểm tra body publisher có thể phát lại
+## 8. Complete Example 2: Verifying a Replayable Body Publisher
 
-Để kiểm chứng rằng `ofInputStream` dùng supplier mở stream mới, tạo chương trình **`ReplayBodyDemo.java`**. Ví dụ này **không gửi HTTP**; thay vào đó, nó đăng ký hai subscriber **lần lượt** lên cùng publisher và thu lại bytes như một HTTP Client sẽ làm với các subscription khác nhau.
+To verify that `ofInputStream` uses its supplier to open a fresh stream, create **`ReplayBodyDemo.java`**. This example **sends no HTTP**; instead, it registers two subscribers **sequentially** on the same publisher and collects bytes just as an HTTP Client would across separate subscriptions.
 
-Tạo tệp **`ReplayBodyDemo.java`**:
+Create the file **`ReplayBodyDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -541,14 +541,14 @@ public class ReplayBodyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 ReplayBodyDemo.java
 java ReplayBodyDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 First: payload-7
@@ -557,60 +557,60 @@ Stream openings: 2
 Unknown length: true
 ```
 
-### Vì sao kết quả quan trọng?
+### Why These Results Matter
 
-- Cùng một publisher nhận **hai subscription độc lập**, cả hai cùng thu được `payload-7`.
-- `Supplier<InputStream>` mở **hai `ByteArrayInputStream` mới**; `opens` trở thành 2.
-- `ofInputStream` dùng nguồn chưa biết trước độ dài nên `contentLength() < 0`. Giá trị âm **không có nghĩa đã xảy ra lỗi**; nó chỉ nói không khai báo độ dài trước.
-- Subscriber nhận các `ByteBuffer` không có kích thước cố định; ví dụ ghép đủ bytes rồi mới giải mã UTF-8.
-- `ByteBuffer.duplicate()` giữ con trỏ đọc của original độc lập, nhưng **không** sao chép nội dung. Mảng `byte[]` do code tạo mới mới là dữ liệu được sở hữu riêng.
-- Test cố ý chỉ kiểm tra một chuỗi ngắn; với payload lớn không được gom toàn bộ vào RAM mà thiếu giới hạn.
+- The same publisher accepts **two independent subscriptions**, and both collect `payload-7`.
+- `Supplier<InputStream>` opens **two fresh `ByteArrayInputStream`s**; `opens` becomes 2.
+- `ofInputStream` uses a source of unknown length, so `contentLength() < 0`. A negative value **does not mean an error occurred**; it merely means length was not declared upfront.
+- Subscribers receive `ByteBuffer` chunks of no fixed size; the example accumulates all bytes before decoding UTF-8.
+- `ByteBuffer.duplicate()` maintains an independent read cursor from `original`, yet **does not** copy underlying bytes. The newly allocated `byte[]` owns its data.
+- The test intentionally checks only a short string; for large payloads, never buffer everything in RAM without bounds.
 
-**Cảnh báo:** khả năng subscribe lại một publisher riêng lẻ **không chứng minh** retry POST là an toàn về mặt nghiệp vụ. Hai điều kiện là độc lập. Hơn nữa, thử subscription trên publisher thủ công không thay thế integration test HTTP thật về header, framing, proxy, TLS và xử lý lỗi giữa lúc đang upload.
+**Warning:** the ability to re-subscribe to a standalone publisher **does not prove** retrying a POST is business-safe. The two conditions are independent. Moreover, testing subscriptions manually does not replace real HTTP integration tests covering headers, framing, proxies, TLS, and mid-upload errors.
 
-## 9. Body từ `Flow.Publisher` tự tạo: lỗi thường gặp
+## 9. Bodies from Custom `Flow.Publisher`: Common Pitfalls
 
-Ví dụ:
+Example:
 
 ```java
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.fromPublisher(myPublisher);
 ```
 
-Đây là **snippet trong một phương thức** với `myPublisher` là `Flow.Publisher<ByteBuffer>`.
+This is a **snippet inside a method** where `myPublisher` is a `Flow.Publisher<ByteBuffer>`.
 
-Một publisher tùy ý có thể:
+An arbitrary publisher may be:
 
-- Là **cold/replayable publisher**: subscription mới tạo lại cùng bytes, từ đầu.
-- Là **hot publisher**: dữ liệu vẫn chảy theo thời gian và subscriber sau có thể nhận phần khác.
-- Chỉ cho phép **một subscription**: lần hai thất bại.
-- Đọc stream/file đã bị tiêu thụ: subscription thứ hai chỉ nhận đuôi/EOF.
-- Phát các `ByteBuffer` đã bị thay đổi position hoặc dùng lại sau khi publish.
+- A **cold/replayable publisher**: new subscriptions emit identical bytes from the beginning.
+- A **hot publisher**: data flows over time and later subscribers receive different slices.
+- **Single-subscription only**: the second subscription fails.
+- Reading an already-consumed stream/file: the second subscription sees only the tail/EOF.
+- Emitting `ByteBuffer`s whose positions were mutated or reused after publishing.
 
-**Không có phép kiểm tra tự động đơn giản nào từ `contentLength()` để biết publisher có replayable không.** Hãy thiết kế contract riêng, test hai subscription hoặc tạo **body supplier** xây một publisher mới mỗi attempt từ snapshot ổn định.
+**There is no simple automatic check via `contentLength()` to tell if a publisher is replayable.** Define explicit contracts, test two subscriptions, or use a **body supplier** constructing a fresh publisher per attempt from a stable snapshot.
 
-Với một `ByteBuffer`, `duplicate()` chỉ tạo view có position/limit độc lập, vẫn chia sẻ backing storage. Nếu publisher tự viết cần phát lại bytes, nên giữ một snapshot `byte[]` ổn định hoặc tái mở một file bất biến, rồi tạo buffer riêng cho mỗi subscription theo hợp đồng `Flow`. Đừng reuse buffer đã phát để gửi lại khi HTTP Client có thể còn đang tiêu thụ nó.
+With `ByteBuffer`, `duplicate()` creates a view with independent position/limit while sharing backing storage. If a custom publisher must replay bytes, hold an immutable `byte[]` snapshot or reopen an immutable file, allocating fresh buffers per subscription per the `Flow` contract. Never reuse an already-published buffer for resending while the HTTP Client may still be reading it.
 
-## 10. Idempotency key cho POST: điều gì phải được bảo đảm?
+## 10. Idempotency Keys for POST: What Must Be Guaranteed?
 
-Một số API hỗ trợ header như:
+Some APIs support a header like:
 
 ```text
 Idempotency-Key: 27f44739-8c1c-4a3b-9837-16a7a1c08426
 ```
 
-Tên và cú pháp cụ thể **phải theo tài liệu đối tác**. Một key có thể được hệ thống server dùng để nhận diện cùng một tác vụ, tránh thực thi trùng khi client gửi lại vì timeout hoặc lỗi tạm thời.
+Exact header name and syntax **must follow partner documentation**. A key can be used by the server to recognize identical operations and avoid duplicate execution when clients resend after timeouts or transient errors.
 
-### Các điều kiện cần có
+### Required Conditions
 
-1. **Server có hợp đồng hỗ trợ key**: chỉ tự gửi header mang tên `Idempotency-Key` không tạo ra tính idempotent nếu server bỏ qua nó.
-2. **Một key duy nhất cho một operation logic**: một lần thanh toán mới phải dùng key mới, không dùng lại key của giao dịch khác.
-3. **Giữ nguyên key khi retry cùng operation**: tuyệt đối không sinh một key mới cho từng attempt nếu muốn server nhận ra đó là cùng request logic.
-4. **Giữ nguyên payload hoặc cùng ngữ nghĩa được server cho phép**: không cùng key mà khác số tiền, địa chỉ hoặc đối tượng.
-5. **Hiểu TTL/lưu giữ key ở server**: nhiều API chỉ nhớ key trong một khoảng thời gian; retry sau khi hết hạn có thể không được deduplicate.
-6. **Có cách truy vấn kết quả khi status không chắc chắn**: một lỗi I/O có thể xảy ra sau khi server đã áp dụng tác vụ.
+1. **Server has a contract supporting the key**: simply sending a header named `Idempotency-Key` creates zero idempotency if the server ignores it.
+2. **One unique key per logical operation**: a new payment must generate a new key, never reusing a key from another transaction.
+3. **Keep the exact same key across retries of the same operation**: never generate a fresh key per attempt if the server must recognize them as the same logical request.
+4. **Keep the same payload or server-permitted equivalent semantics**: never reuse a key with a different amount, address, or target entity.
+5. **Understand server-side key TTL/retention**: many APIs retain keys only for a limited window; retrying after expiration may fail to deduplicate.
+6. **Have a status-lookup path when status is uncertain**: an I/O failure can occur after the server already applied the action.
 
-Ví dụ minh họa tạo request Java 11 trong một phương thức có `URI uri` và `String stableKey`:
+Illustrative Java 11 snippet building a request inside a method with `URI uri` and `String stableKey`:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -622,131 +622,131 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là **snippet**, cần imports `HttpRequest`, `Duration`, `StandardCharsets`. Để gửi thật, phải có hợp đồng server cho operation này. Ở request mới/retry của **cùng operation**, dùng **cùng `stableKey` và cùng body**, không đổi số tiền. Nếu API không hỗ trợ idempotency, không được suy ra an toàn chỉ vì header có mặt.
+This is a **snippet** requiring imports for `HttpRequest`, `Duration`, and `StandardCharsets`. To send in production, the server must enforce a contract for this operation. On retries of **the same operation**, use the **same `stableKey` and same body**, without altering amounts. If the API does not support idempotency, never assume safety merely because the header is present.
 
-### Có cần gửi lại `POST` sau response `409`?
+### Should `POST` Be Retried After a `409` Response?
 
-**Không mặc định.** Một số server dùng `409` để báo request với key đang được xử lý hoặc conflict; server khác dùng `409` cho lỗi version. Hãy đọc tài liệu endpoint và error schema. Đừng thêm `409` vào danh sách retry tự động chỉ vì đó là status 4xx có vẻ “tạm thời”.
+**Not by default.** Some servers use `409` to report a key is currently in progress or conflicting; others use `409` for optimistic version conflicts. Read the endpoint documentation and error schema. Do not add `409` to an automatic retry list merely because it looks like a "temporary" 4xx status.
 
-## 11. Phân loại lỗi và status cho một retry policy
+## 11. Classifying Errors and Statuses for a Retry Policy
 
-| Kết quả attempt | Mặc định hợp lý | Khi nào có thể retry? |
+| Attempt outcome | Sensible default | When is retry possible? |
 | --- | --- | --- |
-| `200/201` | Thành công ở mức HTTP; kiểm tra body/nghiệp vụ | Thường không retry; status nghiệp vụ có hợp đồng riêng |
-| `202 Accepted` | Chưa chắc job hoàn tất | Thường **poll status** thay vì gửi lại operation có side effect |
-| `204 No Content` | Hoàn thành HTTP không có body | Không parse body thành JSON; thường không retry |
-| `400 Bad Request` | Request lỗi | Sửa dữ liệu, không retry y nguyên |
-| `401/403` | Xác thực/quyền | Không retry mù; xử lý credentials/quyền |
-| `404 Not Found` | Không tìm thấy | Theo endpoint; không mặc định retry |
-| `408 Request Timeout` | Server báo timeout request | Có thể cân nhắc với operation idempotent và body replayable |
-| `409 Conflict` | Trạng thái xung đột | Theo hợp đồng; không mặc định retry |
-| `422 Unprocessable Content` | Request không hợp lệ về ngữ nghĩa | Sửa request thay vì retry |
-| `429 Too Many Requests` | Bị rate limit | Có thể retry có giới hạn, **tôn trọng `Retry-After`** |
-| `500/502/503/504` | Lỗi phía server/gateway | Có thể retry chọn lọc nếu an toàn, không khuếch đại sự cố |
-| `IOException` trong `sendAsync` | Vấn đề I/O | Cần xác minh transient hay permanent; chỉ retry nếu operation an toàn |
-| `HttpTimeoutException` | Request hết hạn | Không suy ra server chưa áp dụng; xét idempotency và deadline |
-| `ConnectException` | Không thiết lập được kết nối | Có thể transient, nhưng cũng có thể sai địa chỉ/cấu hình |
-| `SSLHandshakeException` | TLS không hoàn tất | Thường phải sửa cấu hình/chứng chỉ, tránh retry hàng loạt |
-| `CancellationException` | Caller/ứng dụng hủy | Thường **không retry** sau yêu cầu hủy |
-| `IllegalArgumentException` khi dựng request | Lỗi lập trình/cấu hình | Không retry cùng input |
-| `CompletionException` | Wrapper khi future hoàn tất lỗi | Xem `getCause()`, không coi wrapper là nguyên nhân gốc |
+| `200/201` | HTTP-level success; inspect body/business state | Normally do not retry; business status has its own contract |
+| `202 Accepted` | Job not necessarily finished | Usually **poll status** instead of resending a side-effecting operation |
+| `204 No Content` | HTTP completion with no body | Do not parse body as JSON; normally do not retry |
+| `400 Bad Request` | Malformed request | Fix data; do not retry verbatim |
+| `401/403` | Auth/authorization | Do not retry blindly; fix credentials/permissions |
+| `404 Not Found` | Not found | Per endpoint; do not retry by default |
+| `408 Request Timeout` | Server reports request timeout | May consider for idempotent operations with replayable bodies |
+| `409 Conflict` | State conflict | Per contract; do not retry by default |
+| `422 Unprocessable Content` | Semantically invalid request | Fix request instead of retrying |
+| `429 Too Many Requests` | Rate limited | Bounded retry possible, **honoring `Retry-After`** |
+| `500/502/503/504` | Server/gateway error | Selective retry if safe, without amplifying outages |
+| `IOException` in `sendAsync` | I/O issue | Verify transient vs permanent; retry only if operation is safe |
+| `HttpTimeoutException` | Request timed out | Do not assume server never applied it; check idempotency and deadline |
+| `ConnectException` | Connection could not be established | May be transient, or wrong address/configuration |
+| `SSLHandshakeException` | TLS failed to complete | Usually requires fixing config/certificates; avoid burst retries |
+| `CancellationException` | Caller/application cancelled | Normally **do not retry** after cancellation |
+| `IllegalArgumentException` when building request | Programming/config bug | Never retry with same input |
+| `CompletionException` | Wrapper when future fails | Inspect `getCause()`; do not treat wrapper as root cause |
 
-**Không retry theo class exception một cách mù quáng.** Ví dụ `IOException` khi đọc tệp body đã bị xóa sẽ không khắc phục nhờ đợi 100 ms; `SSLHandshakeException` do chứng chỉ không hợp lệ cần sửa cấu hình. Code demo dùng policy rút gọn để dễ theo dõi, nhưng production phải có **taxonomy rõ ràng**.
+**Never retry blindly by exception class.** For instance, an `IOException` reading a deleted request body file will not heal after waiting 100 ms; an `SSLHandshakeException` from an invalid certificate requires fixing configuration. The demo uses a simplified policy for clarity, whereas production requires a **clear taxonomy**.
 
-### Không nhầm lỗi HTTP với exceptional completion
+### Do Not Confuse HTTP Errors with Exceptional Completions
 
-`sendAsync(...)` trả `CompletableFuture<HttpResponse<T>>`:
+`sendAsync(...)` returns `CompletableFuture<HttpResponse<T>>`:
 
-- HTTP `503` được nhận đầy đủ → future có thể hoàn thành **bình thường** với `HttpResponse` có `statusCode() == 503`.
-- Lỗi kết nối/đọc body → future có thể hoàn thành **exceptionally**, không có `HttpResponse` hợp lệ.
-- Thao tác giải mã/map ở `thenApply(...)` ném lỗi → future phía sau cũng hoàn thành exceptionally, nhưng đây **không nhất thiết là lỗi transport**.
+- HTTP `503` received intact → future can complete **normally** with an `HttpResponse` where `statusCode() == 503`.
+- Connection/body-read failure → future can complete **exceptionally**, with no valid `HttpResponse`.
+- Decoding/mapping inside `thenApply(...)` throws → downstream future also completes exceptionally, yet this is **not necessarily a transport error**.
 
-Đọc status trong nhánh có response, đọc cause trong nhánh lỗi; đừng chỉ dựa vào `exceptionally(...)` để xử lý `429`/`503`.
+Inspect statuses on the response branch and causes on the error branch; never rely solely on `exceptionally(...)` to catch `429`/`503`.
 
-## 12. Backoff, jitter, `Retry-After` và ngân sách thời gian
+## 12. Backoff, Jitter, `Retry-After`, and Time Budgets
 
-Retry không nên bắn hàng loạt ngay sau một `503`. Nếu hàng nghìn client gửi lại đồng thời, server đang quá tải có thể bị quá tải hơn.
+Retries must not fire immediately in lockstep after a `503`. If thousands of clients retry at once, an overloaded server gets pushed deeper into failure.
 
-### Exponential backoff có trần và jitter
+### Capped Exponential Backoff with Jitter
 
-Một chính sách mẫu (chỉ là ví dụ, không phải giá trị chung):
+Sample policy (illustrative only, not universal numbers):
 
 ```text
-Attempt 1: gửi ngay
-Sau lỗi 1: chờ trong khoảng 0..200 ms
-Sau lỗi 2: chờ trong khoảng 0..400 ms
-Sau lỗi 3: chờ trong khoảng 0..800 ms
+Attempt 1: send immediately
+After failure 1: wait between 0..200 ms
+After failure 2: wait between 0..400 ms
+After failure 3: wait between 0..800 ms
 ...
-Không vượt maxBackoff, maxAttempts và overallDeadline
+Never exceed maxBackoff, maxAttempts, or overallDeadline
 ```
 
-Jitter làm các client ít bị đồng bộ vào cùng một thời điểm retry. Có thể dùng `ThreadLocalRandom` hoặc một nguồn ngẫu nhiên phù hợp để tính delay trong miền đã kiểm soát; không cần crypto RNG cho backoff thông thường.
+Jitter prevents clients from synchronizing on the same retry instant. You can use `ThreadLocalRandom` or an appropriate random source for bounded backoff jitter; cryptographic RNG is unnecessary for normal backoff.
 
-**Tối thiểu phải có:**
+**At minimum, enforce:**
 
-- `maxAttempts`: tổng số lượt gửi, ví dụ tối đa 3.
-- `maxBackoff`: không đợi vô hạn một lượt.
-- **Overall deadline**: tổng thời gian các attempt + delays phải nằm trong ngân sách của use case.
-- **Concurrency limit**: không cho mọi request lỗi tạo vô số future/delayed tasks.
-- **Cancellation policy**: ngừng lập lịch thêm nếu caller không còn cần kết quả.
-- **Metrics**: số attempt, lỗi cuối, operation, delay, outcome; không ghi secret.
+- `maxAttempts`: total send attempts, e.g., at most 3.
+- `maxBackoff`: never wait unboundedly on a single turn.
+- **Overall deadline**: total time across attempts + delays must stay within the use case's budget.
+- **Concurrency limit**: prevent failed requests from spawning unbounded futures/delayed tasks.
+- **Cancellation policy**: stop scheduling further attempts when the caller no longer needs the result.
+- **Metrics**: attempt counts, final error, operation, delay, outcome; never log secrets.
 
-### `Retry-After` có hai dạng
+### `Retry-After` Has Two Formats
 
-RFC 9110 cho phép:
+RFC 9110 allows:
 
 ```http
 Retry-After: 120
 ```
 
-nghĩa là gợi ý đợi **120 giây**, hoặc:
+meaning wait **120 seconds**, or:
 
 ```http
 Retry-After: Fri, 31 Dec 1999 23:59:59 GMT
 ```
 
-là một **HTTP-date** chỉ thời điểm tiếp tục. Các ví dụ định dạng trên minh họa chuẩn cú pháp, **không liên hệ thời gian hiện tại**.
+an **HTTP-date** specifying when to resume. The format examples above illustrate syntax, **not current wall time**.
 
-Nếu dùng `429`/`503`, hãy đọc `response.headers().firstValue("Retry-After")` và phân tích **cả số giây lẫn HTTP-date**, có giới hạn/điều kiện lỗi. Không chỉ parse integer rồi coi mọi giá trị khác là `0`. Nếu thời gian server yêu cầu lớn hơn **overall deadline**, thông thường nên ngừng retry và trả trạng thái phù hợp thay vì giữ request lâu vô hạn.
+When handling `429`/`503`, read `response.headers().firstValue("Retry-After")` and parse **both integer seconds and HTTP-dates**, with bounds and error checks. Never parse only integers and default everything else to `0`. If the server's requested wait exceeds the **overall deadline**, normally stop retrying and return an appropriate error rather than holding the request indefinitely.
 
-Header có thể vắng mặt, sai cú pháp hoặc bị sửa trên đường truyền; luôn có fallback policy và chặn giá trị quá lớn/tràn số. Không vượt qua policy của server bằng cách retry sớm hơn chỉ vì local delay đang nhỏ.
+Headers may be absent, malformed, or altered in transit; always have a fallback policy and clamp absurdly large values against overflow. Never bypass server limits by retrying early merely because local backoff is small.
 
-### Tránh `Thread.sleep` trong callback
+### Avoid `Thread.sleep` Inside Callbacks
 
-`CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS)` có trong Java 11 và giúp lên lịch tác vụ sau delay mà không giữ một thread chỉ để ngủ. Với công việc production, có thể dùng `ScheduledExecutorService` được quản lý để có quyền shutdown, metrics và giới hạn số delayed tasks.
+`CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS)` is included in Java 11 and schedules tasks after a delay without parking a thread just to sleep. For production workloads, a managed `ScheduledExecutorService` provides shutdown hooks, metrics, and delayed-task caps.
 
-Đừng gọi `Thread.sleep(2000)` trong `thenApply` hoặc `whenComplete` trên thread HTTP Client. Việc block callback có thể làm giảm thông lượng và tạo hiệu ứng dây chuyền khi nhiều request lỗi.
+Never call `Thread.sleep(2000)` inside `thenApply` or `whenComplete` on an HTTP Client thread. Blocking callbacks lowers throughput and causes cascading delays when many requests fail.
 
-## 13. Deadline và hủy: phân biệt timeout của attempt với timeout tổng
+## 13. Deadlines and Cancellation: Attempt Timeout vs Overall Timeout
 
-Có ít nhất ba giới hạn thời gian khác nhau:
+At least three time limits exist:
 
-1. **`HttpClient.Builder.connectTimeout(Duration)`**: giới hạn thời gian thiết lập kết nối mới theo hợp đồng API.
-2. **`HttpRequest.Builder.timeout(Duration)`**: timeout của một request/attempt.
-3. **Overall deadline của use case**: gồm mọi attempt, backoff, chờ queue và xử lý kết quả.
+1. **`HttpClient.Builder.connectTimeout(Duration)`**: limit for establishing a new connection per API contract.
+2. **`HttpRequest.Builder.timeout(Duration)`**: timeout of a single request/attempt.
+3. **Overall deadline of the use case**: covers all attempts, backoffs, queue waits, and result processing.
 
-Nếu mỗi attempt được đặt 5 giây và cho 3 attempt, tổng thời gian có thể **lớn hơn 15 giây** khi cộng thêm backoff, scheduling và các công việc khác. Vì thế, đặt request timeout không thay thế overall deadline.
+If each attempt has a 5-second timeout and 3 attempts are allowed, total time can **exceed 15 seconds** once backoffs, scheduling, and other steps are included. Hence request timeouts never replace an overall deadline.
 
-### `CompletableFuture.orTimeout` có giải quyết tất cả không?
+### Does `CompletableFuture.orTimeout` Solve Everything?
 
-`orTimeout(t, unit)` có từ Java 9 và dùng được ở Java 11; nó có thể làm future hoàn tất exceptionally khi quá hạn. Nhưng **timeout/cancellation của future không đồng nghĩa server chưa nhận hoặc chưa xử lý request**. Trong một chuỗi retry, cần truyền tín hiệu dừng sang scheduler và attempt đang chạy khi có thể, tránh một attempt cũ vẫn tiếp tục gửi dữ liệu sau khi caller đã bỏ cuộc.
+`orTimeout(t, unit)` has existed since Java 9 and works in Java 11; it completes a future exceptionally upon expiration. However, **future timeout/cancellation does not mean the server never received or processed the request**. Within a retry chain, propagate stop signals to both the scheduler and any in-flight attempt when possible, avoiding an old attempt continuing to send after the caller gave up.
 
-Không tự retry từ nhánh `TimeoutException` nếu operation không idempotent. Kể cả POST với key, cần kiểm tra thời hạn và hợp đồng server trước khi gửi lại.
+Never auto-retry from a `TimeoutException` branch if the operation is non-idempotent. Even for a POST with a key, verify remaining time and server contract before resending.
 
-### Khi ứng dụng dừng giữa lúc body đang được gửi
+### When the Application Stops Mid-Body Send
 
-Nếu request body là stream lớn, cần dọn nguồn:
+If the request body is a large stream, clean up resources:
 
-- HTTP Client có thể hủy subscription khi request dừng, nhưng code cấp nguồn phải tuân theo `Flow.Subscription.cancel()` và vòng đời file/stream.
-- Với `ofInputStream`, bảo đảm các stream mở ra được đóng đúng cách khi subscriber/HTTP Client ngừng tiêu thụ.
-- Nếu tự viết publisher, phải hỗ trợ cancellation, lỗi nguồn, backpressure và không sử dụng lại các buffer đã chuyển giao.
-- Nếu user cancel từ giao diện, dừng **lên lịch các attempt tiếp theo**. Đừng coi việc future hoàn thành exceptionally là “hệ thống server đã hoàn tác”.
+- The HTTP Client may cancel the subscription when the request stops, yet source code must respect `Flow.Subscription.cancel()` and file/stream lifecycles.
+- With `ofInputStream`, ensure opened streams are properly closed when the subscriber/HTTP Client stops consuming.
+- For custom publishers, handle cancellation, source errors, backpressure, and never reuse handed-off buffers.
+- If a user cancels from the UI, stop **scheduling further attempts**. Never interpret an exceptional future as "the server rolled back".
 
-## 14. Dùng cùng một `HttpRequest` hay tạo request mới?
+## 14. Reuse the Same `HttpRequest` or Build a New One?
 
-Có hai cách hợp lệ:
+Two valid patterns:
 
-**Cách A — tái sử dụng request bất biến** nếu `BodyPublisher` hỗ trợ subscribe lại chính xác:
+**Approach A — reuse an immutable request** when `BodyPublisher` accurately supports re-subscription:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -754,11 +754,11 @@ HttpRequest request = HttpRequest.newBuilder(uri)
                 payload, StandardCharsets.UTF_8))
         .build();
 
-// Có thể gọi sendAsync với request này cho các attempt theo policy,
-// miễn publisher có thể phát lại và operation retry an toàn.
+// Can call sendAsync with this request across attempts per policy,
+// provided the publisher is replayable and retrying the operation is safe.
 ```
 
-**Cách B — cung cấp factory tạo request/publisher mới mỗi attempt**, giống `Plan.newRequest()` trong demo:
+**Approach B — provide a factory creating a fresh request/publisher per attempt**, like `Plan.newRequest()` in the demo:
 
 ```java
 Supplier<HttpRequest> newRequest = () ->
@@ -768,161 +768,161 @@ Supplier<HttpRequest> newRequest = () ->
                 .build();
 ```
 
-Cả hai đoạn là **snippet đặt trong phương thức** đã có `URI uri`, `String payload` và imports cần thiết. Chúng không tự định nghĩa retry policy. Với body stream, request factory thường giúp làm rõ cách mở **đầu vào mới**. Nhưng nếu factory chỉ trả về cùng một `Flow.Publisher` one-shot, vấn đề vẫn còn.
+Both are **snippets inside a method** assuming `URI uri`, `String payload`, and required imports. Neither defines a retry policy by itself. With streaming bodies, a request factory clarifies opening **fresh inputs**. Yet if the factory still returns the exact same one-shot `Flow.Publisher`, the bug remains.
 
-**Các giá trị phải ổn định xuyên suốt retry cùng operation:** URI/operation đích (trừ khi redirect được kiểm soát), method, payload logic, idempotency key, content type, authentication policy và phiên bản dữ liệu cần ghi. Một POST retry có cùng key nhưng body khác là lỗi contract nghiêm trọng.
+**Values that must stay invariant across retries of the same operation:** target URI/operation (unless controlled redirects), method, logical payload, idempotency key, content type, auth policy, and target data version. Retrying a POST with the same key but a different body is a severe contract bug.
 
-## 15. Quan hệ giữa retry ở ứng dụng và retry nội bộ của HTTP Client
+## 15. Relationship Between Application Retries and Internal HTTP Client Retries
 
-Java HTTP Client có thể thực hiện một số xử lý transport nội bộ, ví dụ thử lại kết nối tùy implementation/protocol. Tuy nhiên, không dựa vào một số lần thử lại cố định hoặc tưởng rằng client hiểu **idempotency của nghiệp vụ**. Các chi tiết nội bộ có thể khác theo JDK, phiên bản HTTP và cấu hình.
+The Java HTTP Client may perform certain internal transport retries, such as connection retries depending on implementation/protocol. However, never rely on a fixed internal retry count or imagine the client understands **business idempotency**. Internal details vary by JDK, HTTP version, and configuration.
 
-Ứng dụng phải tự quy định:
+The application itself must define:
 
-- Những operation được retry, với điều kiện nào.
-- Những status/exception có ý nghĩa tạm thời.
-- Body phát lại có đảm bảo cùng bytes.
-- Backoff, `Retry-After` và budget.
-- Phân loại response thành kết quả nghiệp vụ và tránh double-processing.
+- Which operations may be retried, and under what conditions.
+- Which statuses/exceptions signify transient failures.
+- Guaranteed byte-identical replayable bodies.
+- Backoff, `Retry-After`, and budgets.
+- Mapping responses into business outcomes and preventing double-processing.
 
-Vì có thể tồn tại retries trong các tầng khác nhau (client, proxy, service mesh, load balancer, ứng dụng), hãy xác định **retry ownership** và tổng ngân sách hệ thống. Nhiều tầng cùng retry có thể nhân số request thực tế theo cấp số nhân.
+Because retries can exist at multiple layers (client, proxy, service mesh, load balancer, application), establish clear **retry ownership** and a total system budget. Retrying at multiple layers simultaneously multiplies real request traffic exponentially.
 
-**Thực hành:** không tự kết luận rằng ba lần gọi `sendAsync` của ứng dụng bằng chính xác ba lần cố gắng truyền trên mạng trong mọi môi trường; metrics client và server cần được đối chiếu.
+**In practice:** never assume three `sendAsync` calls from the application equal exactly three wire transmission attempts in every environment; reconcile client and server metrics.
 
-## 16. Kiểm thử retry và khả năng replay
+## 16. Testing Retries and Replayability
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| GET, fake trả `503, 503, 200` | Tối đa 3 attempt, nhận `200` |
-| GET, fake trả `200` ngay | 1 attempt, không retry |
-| GET, fake trả `401` | 1 attempt, không retry |
-| POST không có hợp đồng idempotency, fake trả `503` | 1 attempt, giữ lỗi |
-| POST có hợp đồng key, body replayable, `503` rồi `200` | 2 attempt, giữ nguyên key và payload |
-| POST có key nhưng body one-shot, `503` | Không retry vì không phát lại được |
-| PUT cùng URI, body khác giữa hai lần | **Test thất bại**; retry payload không tương đương |
-| `ofInputStream` mở stream mới mỗi lần subscribe | Hai bản bytes giống hệt, opens = 2 |
-| Supplier trả cùng stream đã bị đọc | Phát hiện lần thứ hai thiếu/sai dữ liệu |
-| `fromPublisher` dùng source hot | Phải đánh dấu không replayable hoặc snapshot trước |
-| Future exceptionally với `IOException` transient | Chỉ retry operation đủ điều kiện |
-| Future exceptionally do TLS/cấu hình | Không retry mù |
-| `429` với `Retry-After` | Dùng delay phù hợp và deadline |
-| `503` liên tục đến hết maxAttempts | Trả lỗi/status cuối, không bắn tiếp |
-| Caller cancel trong backoff | Không gửi attempt tiếp theo |
-| Timeout sau POST đã được server xử lý | Không tạo tác vụ trùng; dùng key/đối soát |
-| `202 Accepted` với job ID | Theo dõi status; không POST lại tùy tiện |
+| GET, fake returns `503, 503, 200` | Up to 3 attempts, receives `200` |
+| GET, fake returns `200` immediately | 1 attempt, no retry |
+| GET, fake returns `401` | 1 attempt, no retry |
+| POST without idempotency contract, fake returns `503` | 1 attempt, preserves error |
+| POST with key contract, replayable body, `503` then `200` | 2 attempts, identical key and payload |
+| POST with key but one-shot body, `503` | Does not retry because body is not replayable |
+| PUT same URI, body differs between attempts | **Test fails**; retry payload not equivalent |
+| `ofInputStream` opens new stream per subscription | Two identical byte sequences, opens = 2 |
+| Supplier returns same already-read stream | Second attempt detects missing/corrupt data |
+| `fromPublisher` wraps a hot source | Must mark non-replayable or snapshot first |
+| Future exceptional with transient `IOException` | Retry only eligible operations |
+| Future exceptional due to TLS/config | Never retry blindly |
+| `429` with `Retry-After` | Apply appropriate delay and deadline |
+| Continuous `503` until maxAttempts exhausted | Returns final error/status; stops sending |
+| Caller cancels during backoff | Does not dispatch next attempt |
+| Timeout after server processed POST | No duplicate action; use key/reconciliation |
+| `202 Accepted` with job ID | Poll status; do not blindly re-POST |
 
-**Tách hai nhóm test:**
+**Separate two test groups:**
 
-- **Unit test policy**: dùng fake `AsyncSender` như `AsyncRetryDemo`. Kiểm tra số lượt, status, xử lý lỗi, policy và budget; không cần mạng.
-- **Replay/transport integration test**: dùng `ReplayBodyDemo`, local HTTP server hoặc mock server để xác minh nội dung body từng attempt, headers, cancel và cách HTTP Client xử lý lỗi. Fake chỉ dựng `HttpRequest` **không đủ** chứng minh stream thực tế đã phát đúng bytes.
+- **Policy unit tests:** use a fake `AsyncSender` like `AsyncRetryDemo`. Verify attempt counts, statuses, error handling, policy, and budgets without networking.
+- **Replay/transport integration tests:** use `ReplayBodyDemo`, a local HTTP server, or a mock server to verify request body contents across attempts, headers, cancellation, and how `HttpClient` handles failures. Fake senders that merely build `HttpRequest` **do not prove** streams actually emitted accurate bytes.
 
-Với production, còn cần **contract test** để chứng minh server thực sự hỗ trợ idempotency key, giữ key trong thời gian mong đợi và trả cùng kết quả/cách tra cứu khi có request trùng.
+For production, also run **contract tests** proving the server genuinely supports idempotency keys, retains keys for the expected window, and returns consistent responses/lookups on duplicate requests.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-**Lỗi 1 — Retry mọi `IOException`.** Một số lỗi I/O là permanent hoặc liên quan body không thể phát lại; phải phân loại đúng và kiểm tra operation.
+**Mistake 1 — Retrying every `IOException`.** Some I/O errors are permanent or stem from non-replayable bodies; classify accurately and check operation rules.
 
-**Lỗi 2 — Cho rằng method idempotent thì body không quan trọng.** Một PUT có stream one-shot không bảo đảm gửi cùng representation lần sau.
+**Mistake 2 — Assuming an idempotent method makes body replay irrelevant.** A PUT with a one-shot stream cannot guarantee sending the same representation next time.
 
-**Lỗi 3 — Cho rằng body replayable nghĩa là POST an toàn.** Replayability chỉ giải quyết **dữ liệu được phát lại**, không giải quyết side effect trùng.
+**Mistake 3 — Assuming a replayable body makes POST safe.** Replayability solves only **re-sending bytes**, not duplicate business side effects.
 
-**Lỗi 4 — Chỉ thêm header `Idempotency-Key` rồi bật retry.** Nếu server bỏ qua header hoặc key đã hết TTL, không có bảo đảm deduplication.
+**Mistake 4 — Adding an `Idempotency-Key` header and turning on retries.** If the server ignores the header or the key TTL expired, deduplication is not guaranteed.
 
-**Lỗi 5 — Tạo idempotency key mới cho mỗi attempt.** Server hiểu đó là những operation khác nhau; phải giữ key trong cùng một transaction logic.
+**Mistake 5 — Generating a fresh idempotency key per attempt.** The server sees unrelated operations; preserve the same key across one logical transaction.
 
-**Lỗi 6 — Supplier trả cùng `InputStream`.** Lần hai gặp EOF hoặc dữ liệu còn lại thay vì gửi từ đầu. Supplier phải mở stream mới.
+**Mistake 6 — Supplier returning the same `InputStream`.** The second attempt hits EOF or leftover tail bytes instead of starting from byte zero. The supplier must open a fresh stream.
 
-**Lỗi 7 — File/payload thay đổi giữa hai lần.** Cùng key mà khác bytes có thể gây conflict hoặc tạo hành vi không nhất quán. Cần snapshot.
+**Mistake 7 — File/payload mutated between attempts.** Same key with different bytes causes conflicts or inconsistent state. Snapshot first.
 
-**Lỗi 8 — Dùng `BodyPublisher.contentLength()` để kiểm tra replayable.** `contentLength()` là metadata số byte, không phản ánh khả năng subscribe nhiều lần.
+**Mistake 8 — Using `BodyPublisher.contentLength()` to test replayability.** `contentLength()` is byte-count metadata, not proof of multi-subscription support.
 
-**Lỗi 9 — Chỉ xử lý `exceptionally(...)`, bỏ qua HTTP `429`/`503`.** Những status này vẫn có thể nằm trong `HttpResponse` của future thành công ở tầng transport.
+**Mistake 9 — Handling only `exceptionally(...)`, ignoring HTTP `429`/`503`.** Those statuses can arrive inside `HttpResponse` of a transport-normal future.
 
-**Lỗi 10 — Retry `200` chỉ vì business status chưa đạt.** Cần phân biệt `PENDING` với lỗi transient; có thể phải poll status, không phát lại operation.
+**Mistake 10 — Retrying `200` merely because a business status is not ready.** Distinguish `PENDING` from transient failure; poll status rather than replaying operations.
 
-**Lỗi 11 — Retry `POST` sau timeout với suy đoán server chưa nhận.** Server có thể đã commit; cần key/đối soát.
+**Mistake 11 — Retrying `POST` after timeout assuming the server never received it.** The server may already have committed; use keys/reconciliation.
 
-**Lỗi 12 — `Thread.sleep` trong callback của `sendAsync`.** Làm block thread thực hiện callback; dùng scheduler/delayed executor.
+**Mistake 12 — Calling `Thread.sleep` inside `sendAsync` callbacks.** Blocks callback execution threads; use a scheduler/delayed executor.
 
-**Lỗi 13 — Exponential backoff không giới hạn hoặc không có jitter.** Có thể chờ quá lâu hoặc tạo retry storm; cần cap và deadline.
+**Mistake 13 — Unbounded exponential backoff or missing jitter.** Can stall far too long or cause retry storms; enforce caps and deadlines.
 
-**Lỗi 14 — Không đọc `Retry-After` hoặc chỉ hỗ trợ số giây.** RFC cũng cho phép HTTP-date; cần parser và giới hạn.
+**Mistake 14 — Ignoring `Retry-After` or supporting only integer seconds.** RFC also allows HTTP-dates; parse both with bounds.
 
-**Lỗi 15 — Chỉ giới hạn từng attempt, không giới hạn toàn bộ workflow.** Tổng thời gian và tài nguyên có thể vượt SLA.
+**Mistake 15 — Bounding only per-attempt timeouts without an overall workflow deadline.** Total duration and resource hold time can exceed SLAs.
 
-**Lỗi 16 — Future bị hủy nhưng scheduler vẫn gửi tiếp.** Cần truyền trạng thái cancellation đến lịch retry và transport.
+**Mistake 16 — Cancelling the future while the retry scheduler keeps firing.** Propagate cancellation state to both retry scheduling and transport.
 
-**Lỗi 17 — Ghi log request body/token qua mọi attempt.** Có thể tăng rủi ro lộ dữ liệu nhạy cảm; log metadata đã redaction.
+**Mistake 17 — Logging request bodies/tokens on every attempt.** Increases secret-exposure risk; log redacted metadata only.
 
-**Lỗi 18 — Đặt retry ở nhiều tầng mà không thống nhất.** Client + proxy + gateway + service đều retry có thể khuếch đại tải.
+**Mistake 18 — Enabling retries at multiple layers without coordination.** Client + proxy + gateway + service all retrying amplifies load.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Xác định tính an toàn
+### Exercise 1 — Determine Retry Safety
 
-Với các operation sau, hãy chọn **retry được / không retry mặc định / chỉ retry khi contract cụ thể bảo đảm**:
+For each operation, choose **retryable / do not retry by default / retry only when a specific contract guarantees safety**:
 
-1. GET lấy trạng thái đơn hàng.
-2. DELETE xóa một resource.
-3. PUT đặt lại một representation cố định.
-4. POST tạo thanh toán, không có idempotency key.
-5. POST tạo thanh toán, server có hỗ trợ idempotency key hợp lệ và request body có thể phát lại.
-6. PATCH tăng số lượng tồn kho bằng một phép cộng tương đối.
+1. GET fetching order status.
+2. DELETE removing a resource.
+3. PUT replacing a fixed representation.
+4. POST creating a payment without an idempotency key.
+5. POST creating a payment where the server supports a valid idempotency key and the request body is replayable.
+6. PATCH incrementing inventory count by a relative delta.
 
-Giải thích riêng **method semantics**, **body replayability** và **server-side deduplication**.
+Explain **method semantics**, **body replayability**, and **server-side deduplication** separately.
 
-### Bài 2 — Đọc stdout của retry policy
+### Exercise 2 — Reading Retry Policy Stdout
 
-Chạy `AsyncRetryDemo.java` và xác nhận các số lượt `3, 1, 2, 2, 1`. Giải thích từng trường hợp: tại sao GET đầu cần ba lượt, POST không contract chỉ một lượt, và POST one-shot vẫn không retry dù có idempotency key.
+Run `AsyncRetryDemo.java` and confirm attempt counts `3, 1, 2, 2, 1`. Explain each case: why the first GET needs three attempts, why POST without contract takes one, and why one-shot POST does not retry despite having an idempotency key.
 
-### Bài 3 — Khả năng replay của stream
+### Exercise 3 — Stream Replayability
 
-Chạy `ReplayBodyDemo.java` và sửa supplier thành một biến `ByteArrayInputStream` duy nhất được trả lại nhiều lần. Quan sát/giải thích vì sao hai subscription không còn đảm bảo cùng payload. Khôi phục supplier tạo stream mới; so sánh bytes của hai lần chứ không chỉ độ dài.
+Run `ReplayBodyDemo.java` and change the supplier to return a single shared `ByteArrayInputStream` variable every time. Observe/explain why the two subscriptions no longer yield matching payloads. Restore the fresh-stream supplier; compare actual bytes across runs rather than only length.
 
-### Bài 4 — Thêm một trạng thái không được retry
+### Exercise 4 — Adding a Non-Retryable Status
 
-Cho fake trả `401` trong lần đầu của GET. Kiểm tra policy không retry và trả `401`. Giải thích vì sao một token hết hạn cần giải quyết cơ chế authentication/refresh có kiểm soát thay vì retry nguyên request liên tục.
+Have fake return `401` on the first GET attempt. Verify the policy does not retry and returns `401`. Explain why expired tokens require controlled auth/refresh flows instead of blindly retrying the same request.
 
-### Bài 5 — `Retry-After` và ngân sách
+### Exercise 5 — `Retry-After` and Budget
 
-Thiết kế policy cho `429 Retry-After: 120` khi overall deadline còn 3 giây. Nên **không chờ 120 giây** trong use case có SLA 3 giây; trả lỗi/đề nghị thử lại sau theo contract và có thể đưa thời gian đến một hệ thống hàng đợi riêng.
+Design a policy for `429 Retry-After: 120` when only 3 seconds remain on the overall deadline. You should **not wait 120 seconds** inside a 3-second SLA use case; return an error/retry-later hint per contract or offload to a separate queueing system.
 
-### Bài 6 — Tính số attempts ở nhiều tầng
+### Exercise 6 — Multi-Layer Attempt Multiplication
 
-Nếu ứng dụng thử 3 lần, proxy thử tối đa 2 lần cho mỗi request và backend client cũng thử 2 lần cho mỗi kết nối, tình huống xấu nhất có thể tới **12 lần cố gắng**. Giải thích vì sao phải tập trung retry ownership, giới hạn tổng số lần và đo metrics ở từng tầng.
+If the application attempts 3 times, a proxy attempts up to 2 times per request, and a backend client attempts 2 times per connection, the worst case can reach **12 attempts**. Explain why retry ownership must be centralized, total attempts capped, and metrics tracked per layer.
 
-### Bài 7 — Chuẩn bị triển khai production
+### Exercise 7 — Production Readiness
 
-Viết checklist cho một client POST có body JSON lớn:
+Write a checklist for a POST client sending large JSON bodies:
 
-- Operation có idempotency key được server hỗ trợ không?
-- Body có thể snapshot hoặc mở stream mới với **cùng bytes** không?
-- Retryable status/error nào được phép?
-- Có overall deadline, per-attempt timeout, backoff/jitter và `Retry-After` không?
-- Có bảo vệ RAM/đĩa, đóng stream, cancellation và metrics không?
-- Nếu timeout sau khi server đã xử lý, truy vấn kết quả bằng operation ID như thế nào?
+- Does the operation have a server-supported idempotency key?
+- Can the body be snapshotted or reopened as a fresh stream with **identical bytes**?
+- Which retryable statuses/errors are permitted?
+- Are overall deadline, per-attempt timeout, backoff/jitter, and `Retry-After` configured?
+- Are RAM/disk limits, stream closing, cancellation, and metrics in place?
+- If a timeout occurs after server processing, how do you query outcome by operation ID?
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt safe, idempotent và body replayability.
-- [ ] Hiểu GET/HEAD an toàn theo HTTP, PUT/DELETE idempotent nhưng có side effect, POST/PATCH không mặc định idempotent.
-- [ ] Biết `HttpClient.sendAsync` dùng `CompletableFuture` và HTTP 503 có thể là response thành công về I/O.
-- [ ] Hiểu `BodyPublisher` có thể phải được subscribe lại khi request gửi lại, và dữ liệu phải tương đương.
-- [ ] Biết `ofInputStream` cần supplier mở stream mới; `ofFile` cần file ổn định; custom publisher cần hỗ trợ replay.
-- [ ] Không dùng `contentLength` làm bằng chứng khả năng replay.
-- [ ] Dùng idempotency key **đúng hợp đồng server**, ổn định cho một operation, không đổi body.
-- [ ] Có retry budget, backoff/jitter, `Retry-After`, deadline và cancellation policy.
-- [ ] Chạy và kiểm tra output hai ví dụ Java 11.
-- [ ] Không retry mù side effect sau lỗi mạng hoặc timeout.
+- [ ] Distinguish safe, idempotent, and body replayability.
+- [ ] Understand GET/HEAD are HTTP-safe, PUT/DELETE are idempotent with side effects, and POST/PATCH are not idempotent by default.
+- [ ] Know `HttpClient.sendAsync` uses `CompletableFuture` and HTTP 503 can be an I/O-normal response.
+- [ ] Understand `BodyPublisher` may be re-subscribed on retries, and emitted data must match.
+- [ ] Know `ofInputStream` requires a fresh-stream supplier; `ofFile` requires a stable file; custom publishers must support replay.
+- [ ] Do not treat `contentLength` as proof of replayability.
+- [ ] Use idempotency keys **per server contract**, stable per operation, without altering bodies.
+- [ ] Enforce retry budgets, backoff/jitter, `Retry-After`, deadlines, and cancellation policies.
+- [ ] Run and verify the outputs of both Java 11 examples.
+- [ ] Never blindly retry side effects after network failures or timeouts.
 
-## 19. Tài liệu tham khảo đang áp dụng
+## 19. Applicable Reference Documentation
 
-1. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `sendAsync`, kiểu future và xử lý exception.
-2. [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — hợp đồng `Flow.Publisher<ByteBuffer>`, subscription mới khi gửi lại, độ dài và vòng đời buffer.
-3. [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — `ofString`, `ofByteArray`, `ofFile`, `ofInputStream(Supplier)` và `fromPublisher`.
-4. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — `handle`, `thenCompose`, `failedFuture`, `delayedExecutor` và `orTimeout`.
-5. [Java SE 11 — Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html) — `request`, `cancel` và backpressure.
-6. [RFC 9110 — HTTP Semantics, Section 9.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2) — safe/idempotent methods và lưu ý về tự động retry.
-7. [RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3) — delay-seconds và HTTP-date.
-8. [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html) — đối chiếu sự tồn tại của API HTTP Client trên JDK LTS hiện đại.
+1. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `sendAsync`, future types, and exception handling.
+2. [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — `Flow.Publisher<ByteBuffer>` contract, new subscriptions on resend, length, and buffer lifecycle.
+3. [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — `ofString`, `ofByteArray`, `ofFile`, `ofInputStream(Supplier)`, and `fromPublisher`.
+4. [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — `handle`, `thenCompose`, `failedFuture`, `delayedExecutor`, and `orTimeout`.
+5. [Java SE 11 — Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html) — `request`, `cancel`, and backpressure.
+6. [RFC 9110 — HTTP Semantics, Section 9.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2) — safe/idempotent methods and notes on automatic retries.
+7. [RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3) — delay-seconds and HTTP-date.
+8. [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html) — verifying continued presence of HTTP Client APIs on modern LTS JDKs.
 
-**Ghi nhớ:** retry HTTP bất đồng bộ chỉ an toàn khi **operation được phép lặp**, **request body phát lại đúng dữ liệu**, và **lỗi/status thực sự phù hợp để retry trong ngân sách thời gian/tài nguyên**. Java 11 hỗ trợ `sendAsync`, `CompletableFuture` và các `BodyPublisher` cần thiết, nhưng tính idempotent của POST, việc tránh giao dịch trùng và chính sách retry cuối cùng vẫn phải được **xác nhận bằng hợp đồng ứng dụng/server**, không suy đoán từ tên method hay exception.
+**Remember:** asynchronous HTTP retries are safe only when the **operation is permitted to repeat**, the **request body replays identical data**, and the **error/status genuinely qualifies for retry within time and resource budgets**. Java 11 provides `sendAsync`, `CompletableFuture`, and the necessary `BodyPublisher`s, yet POST idempotency, preventing duplicate transactions, and final retry rules must still be **confirmed by application/server contracts**, never guessed from method names or exceptions.

@@ -1,21 +1,21 @@
-# Giữ Supplier không có tác dụng phụ khi logging theo nhu cầu (Java 8+)
+# Keeping Suppliers Side-Effect-Free in Lazy Logging (Java 8+)
 
-Trong logging theo nhu cầu (*lazy logging*), ứng dụng truyền một `Supplier<String>` để logger chỉ tạo nội dung thông điệp khi cấp độ log đang được bật. Java 8 đã bổ sung các overload nhận Supplier cho `java.util.logging.Logger`, nhờ đó có thể trì hoãn việc ghép chuỗi hoặc tính toán thông tin chẩn đoán đắt tiền.
+In lazy logging, an application passes a `Supplier<String>` so the logger builds the message content only when the log level is enabled. Java 8 added overloads accepting a Supplier to `java.util.logging.Logger`, allowing string concatenation or expensive diagnostic computation to be deferred.
 
-Nguyên tắc của bài này: **Supplier chỉ tạo thông điệp log; không thực hiện công việc nghiệp vụ hoặc làm thay đổi trạng thái của ứng dụng.** Đây là quy tắc thiết kế, không phải điều mà compiler hay interface `Supplier` tự động cưỡng chế.
+The principle of this lesson: **a Supplier only builds the log message; it does not perform business work or mutate application state.** This is a design rule, not something automatically enforced by the compiler or the `Supplier` interface.
 
-Khi Supplier không có tác dụng phụ, bật/tắt FINE hoặc DEBUG chỉ làm thay đổi chi phí và nội dung logging. Nó không làm thay đổi dữ liệu, metric, event hay kết quả request. Bài học tập trung vào API Java còn được hỗ trợ, dùng `java.util.logging` có từ Java 8.
+When a Supplier has no side effects, toggling FINE or DEBUG changes only logging cost and output content. It does not alter data, metrics, events, or request outcomes. This lesson focuses on currently supported Java APIs, using `java.util.logging` available since Java 8.
 
-## 1. Supplier trong lazy logging là gì?
+## 1. What Is a Supplier in Lazy Logging?
 
-`Supplier<T>` là functional interface trong `java.util.function` với method `T get()`. Với log message, kiểu thường dùng là `Supplier<String>`: một hàm không nhận tham số và trả về chuỗi khi được gọi.
+`Supplier<T>` is a functional interface in `java.util.function` with method `T get()`. For log messages, the common type is `Supplier<String>`: a function taking no parameters and returning a string when invoked.
 
 ~~~java
 Supplier<String> message = () -> "request completed";
 String text = message.get();
 ~~~
 
-Nếu truyền Supplier cho logger, logger có thể trì hoãn việc gọi `get()` cho tới khi level tương ứng được bật:
+If a Supplier is passed to a logger, the logger can defer calling `get()` until the corresponding level is enabled:
 
 ~~~java
 Logger logger = Logger.getLogger(OrderService.class.getName());
@@ -23,43 +23,43 @@ Logger logger = Logger.getLogger(OrderService.class.getName());
 logger.fine(() -> "orderId=" + orderId + ", state=" + state);
 ~~~
 
-Các overload nhận Supplier trong `java.util.logging.Logger` gồm `fine(Supplier<String>)`, `finer(...)`, `finest(...)`, `info(...)`, `warning(...)`, `severe(...)` và `log(Level, Supplier<String>)`. Chúng có từ **Java 8**. Cũng có overload `log(Level, Throwable, Supplier<String>)` để gắn exception với message được tạo lười.
+Overloads accepting a Supplier in `java.util.logging.Logger` include `fine(Supplier<String>)`, `finer(...)`, `finest(...)`, `info(...)`, `warning(...)`, `severe(...)`, and `log(Level, Supplier<String>)`. They have existed since **Java 8**. There is also `log(Level, Throwable, Supplier<String>)` to attach an exception with a lazily created message.
 
-Nếu `FINE` đang tắt, logger không cần tạo message. Nếu `FINE` đang bật, logger gọi Supplier để lấy nội dung. Đây là cách giảm chi phí format các thông điệp chỉ phục vụ chẩn đoán.
+If `FINE` is disabled, the logger does not need to build the message. If `FINE` is enabled, the logger invokes the Supplier to obtain the content. This reduces formatting cost for diagnostic-only messages.
 
-## 2. Eager logging và lazy logging
+## 2. Eager Logging vs. Lazy Logging
 
-### Eager: tạo chuỗi trước khi logger kiểm tra level
+### Eager: Building the String Before the Logger Checks Level
 
 ~~~java
 logger.fine("state=" + buildDiagnosticState());
 ~~~
 
-Java đánh giá biểu thức nối chuỗi trước khi gọi `fine(String)`. Ngay cả khi `FINE` đang tắt, `buildDiagnosticState()` vẫn chạy và chuỗi vẫn được tạo.
+Java evaluates the string concatenation expression before calling `fine(String)`. Even when `FINE` is disabled, `buildDiagnosticState()` still runs and the string is still created.
 
-Nếu method duyệt collection lớn, tính toán nhiều hoặc tạo một cấu trúc text dài, ứng dụng đã trả chi phí dù thông điệp không được ghi.
+If the method traverses a large collection, computes heavily, or produces a long text structure, the application has already paid the cost even though the message is not logged.
 
-### Lazy: trì hoãn tạo message
+### Lazy: Deferring Message Construction
 
 ~~~java
 logger.fine(() -> "state=" + buildDiagnosticState());
 ~~~
 
-Logger nhận Supplier và chỉ yêu cầu chuỗi khi level cho phép. Đây là cách thích hợp nếu `buildDiagnosticState()` chỉ tạo dữ liệu chẩn đoán, không thay đổi trạng thái và có thể bỏ qua an toàn.
+The logger receives the Supplier and only requests the string when the level permits. This is appropriate if `buildDiagnosticState()` only produces diagnostic data, mutates no state, and can be safely skipped.
 
-**Supplier chỉ trì hoãn việc gọi hàm; nó không biến hàm có side effect thành hàm an toàn.** Nếu `buildDiagnosticState()` ghi database hoặc cập nhật trạng thái, đặt nó trong lambda vẫn là thiết kế sai.
+**A Supplier only defers the function call; it does not turn a side-effecting function into a safe one.** If `buildDiagnosticState()` writes to a database or updates state, placing it inside a lambda is still bad design.
 
-Method reference cũng dùng được:
+Method references work as well:
 
 ~~~java
 logger.log(Level.FINER, this::buildDiagnosticMessage);
 ~~~
 
-Method `buildDiagnosticMessage()` phải trả `String` và không nhận tham số. Cú pháp ngắn hơn nhưng vẫn phải tuân thủ cùng nguyên tắc.
+The method `buildDiagnosticMessage()` must return `String` and take no arguments. The syntax is shorter, yet must still follow the same rules.
 
-## 3. Vì sao Supplier phải không có tác dụng phụ?
+## 3. Why Must a Supplier Have No Side Effects?
 
-Giả sử ứng dụng cần tăng bộ đếm đã xử lý:
+Suppose the application needs to increment a processed counter:
 
 ~~~java
 logger.fine(() -> {
@@ -68,48 +68,48 @@ logger.fine(() -> {
 });
 ~~~
 
-Đoạn này sai về thiết kế. Khi `FINE` tắt, Supplier không được gọi và `incrementProcessed()` cũng không chạy. Chỉ cần thay đổi cấu hình logging, metric và trạng thái quan sát của ứng dụng đã thay đổi.
+This snippet is flawed by design. When `FINE` is disabled, the Supplier is not called and `incrementProcessed()` does not run either. Simply changing logging configuration alters the application's metrics and observable state.
 
-Cách đúng:
+Correct approach:
 
 ~~~java
-metrics.incrementProcessed(); // Công việc bắt buộc, độc lập với logging.
+metrics.incrementProcessed(); // Mandatory work, independent of logging.
 
 long processedSnapshot = metrics.processedCount();
 logger.fine(() -> "processed=" + processedSnapshot);
 ~~~
 
-Việc cập nhật metric diễn ra trong luồng nghiệp vụ. Supplier chỉ định dạng một snapshot đã có.
+Metric updates occur in the business flow. The Supplier only formats an existing snapshot.
 
-Không đặt các thao tác sau vào Supplier:
+Do not place the following operations inside a Supplier:
 
-- Cập nhật object, collection hoặc biến dùng cho nghiệp vụ.
-- Tăng/giảm counter, metric hoặc phát event bắt buộc.
-- Ghi database, gửi HTTP request, publish message hoặc gọi service bên ngoài.
-- Đọc rồi xóa file, đóng tài nguyên, giải phóng lock hoặc thay đổi cấu hình.
-- Sinh ID/token mà luồng nghiệp vụ cần dùng ở nơi khác.
-- Gọi method có thể thay đổi trạng thái dùng chung hoặc phụ thuộc thứ tự thực thi.
+- Updating objects, collections, or variables used for business logic.
+- Incrementing/decrementing counters, metrics, or emitting mandatory events.
+- Writing to databases, sending HTTP requests, publishing messages, or calling external services.
+- Reading and deleting files, closing resources, releasing locks, or modifying configuration.
+- Generating IDs/tokens that the business flow needs elsewhere.
+- Calling methods that can mutate shared state or depend on execution order.
 
-Supplier có thể thực hiện **tính toán thuần để tạo chuỗi**: nối các giá trị bất biến, chuyển số sang text hoặc format một snapshot đã có. Không dùng nó làm nơi chạy business logic.
+A Supplier may perform **pure computation to build a string**: concatenating immutable values, converting numbers to text, or formatting an existing snapshot. Do not use it as a place to run business logic.
 
-### Side effect không phải lúc nào cũng rõ ràng
+### Side Effects Are Not Always Obvious
 
-Một method có tên `toString()` hoặc `buildMessage()` vẫn có thể truy cập database, cập nhật cache hoặc thay đổi state nếu implementation được viết không tốt. Khi đưa method vào lambda, hãy xem xét hành vi thực tế của nó, không chỉ tên method.
+A method named `toString()` or `buildMessage()` can still access a database, update a cache, or mutate state if poorly implemented. When putting a method into a lambda, inspect its actual behavior, not just its name.
 
-## 4. Level check không phải điều kiện nghiệp vụ
+## 4. A Level Check Is Not a Business Condition
 
-`java.util.logging.Logger` kiểm tra level hiệu lực. Nếu level của request thấp hơn ngưỡng đang bật, logging call kết thúc sớm. Vì vậy, Supplier không được xem là nơi thực hiện công việc phải chạy.
+`java.util.logging.Logger` checks its effective level. If the request's level is lower than the enabled threshold, the logging call returns early. Therefore, a Supplier must not be treated as a place to execute required work.
 
 ~~~java
 logger.setLevel(Level.INFO);
 
-logger.fine(() -> buildDebugMessage()); // FINE bị tắt: Supplier không chạy.
-logger.info(() -> buildInfoMessage());  // INFO được bật: Supplier được gọi.
+logger.fine(() -> buildDebugMessage()); // FINE disabled: Supplier does not run.
+logger.info(() -> buildInfoMessage());  // INFO enabled: Supplier is called.
 ~~~
 
-Level có thể được cấu hình hoặc thay đổi trong runtime. Nếu một cập nhật nghiệp vụ chỉ xảy ra bên trong Supplier, kết quả ứng dụng sẽ phụ thuộc cấu hình logging — lỗi thiết kế rất khó phát hiện trong môi trường production.
+Levels can be configured or changed at runtime. If a business update occurs only inside a Supplier, application outcomes will depend on logging configuration — a design flaw very difficult to detect in production.
 
-Không viết:
+Do not write:
 
 ~~~java
 logger.fine(() -> {
@@ -120,7 +120,7 @@ logger.fine(() -> {
 });
 ~~~
 
-Hãy thực hiện quyết định và thao tác lưu ở luồng nghiệp vụ, rồi log kết quả đã xác định:
+Perform the decision and persistence operation in the business flow, then log the determined outcome:
 
 ~~~java
 if (shouldPersist) {
@@ -130,22 +130,22 @@ if (shouldPersist) {
 logger.fine(() -> "persisted=" + persistedSnapshot);
 ~~~
 
-Logging level chỉ quyết định việc tạo thông điệp, không quyết định nghiệp vụ có xảy ra hay không.
+Logging levels decide message creation, not whether business work occurs.
 
-## 5. Filter có thể loại log sau khi Supplier đã chạy
+## 5. Filters Can Drop Logs After the Supplier Has Run
 
-Không đồng nhất hai việc:
+Do not conflate two separate events:
 
-1. Supplier đã được gọi để xây message.
-2. Log record cuối cùng đã được publish ra Handler hoặc sink.
+1. The Supplier was called to build the message.
+2. The final log record was published to a Handler or sink.
 
-Theo hợp đồng `Logger`, quá trình logging kiểm tra level trước, sau đó mới tạo `LogRecord` và gọi `Filter` nếu có. Vì vậy:
+Per the `Logger` contract, logging checks the level first, then builds the `LogRecord` and invokes `Filter` if present. Thus:
 
-- Level tắt: Supplier không được gọi theo cơ chế lazy.
-- Level bật nhưng Filter từ chối: Supplier có thể đã chạy, nhưng record không được publish.
-- Level bật và Filter chấp nhận: record được chuyển tới Handler theo cấu hình.
+- Level disabled: Supplier is not called per the lazy mechanism.
+- Level enabled but Filter rejects: Supplier may have already run, yet the record is not published.
+- Level enabled and Filter accepts: record is forwarded to Handlers as configured.
 
-Ví dụ:
+Example:
 
 ~~~java
 logger.setLevel(Level.FINE);
@@ -154,15 +154,15 @@ logger.setFilter(record -> false);
 logger.fine(() -> buildDebugMessage());
 ~~~
 
-Ở đây `FINE` đã qua bước kiểm tra level. Supplier được gọi để tạo message; sau đó Filter từ chối record.
+Here `FINE` passed the level check. The Supplier is called to build the message; afterward the Filter rejects the record.
 
-Do đó không viết Supplier với giả định “nếu lambda chạy thì log chắc chắn đã được ghi”. Supplier cần không có tác dụng phụ ngay cả khi Filter có thể loại record. Việc Supplier đã chạy không phải bằng chứng rằng một thao tác nghiệp vụ đã hoàn tất hoặc một log đã tới sink.
+Therefore, never write a Supplier assuming “if the lambda ran, the log was definitely recorded”. A Supplier must remain side-effect-free even when a Filter can reject the record. The fact that a Supplier ran is not proof that a business operation completed or that a log reached a sink.
 
-## 6. Capture snapshot thay vì đọc object mutable
+## 6. Capture Snapshots Instead of Reading Mutable Objects
 
-Lambda có thể capture biến cục bộ hoặc tham chiếu object. Biến cục bộ được capture phải là final hoặc effectively final, nhưng **object được tham chiếu vẫn có thể mutable**.
+A lambda can capture local variables or object references. Captured local variables must be final or effectively final, yet **the referenced object can still be mutable**.
 
-Ví dụ an toàn:
+Safe example:
 
 ~~~java
 final String requestId = request.getId();
@@ -172,32 +172,32 @@ logger.fine(() ->
         "requestId=" + requestId + ", status=" + statusSnapshot);
 ~~~
 
-Supplier chỉ dùng các giá trị String đã chụp; nó không đọc lại object đang thay đổi.
+The Supplier uses only the captured String values; it does not re-read a changing object.
 
-Ví dụ cần thận trọng:
+Example requiring caution:
 
 ~~~java
 logger.fine(() -> "order=" + mutableOrder);
 ~~~
 
-Nếu thread khác sửa `mutableOrder` đồng thời, nội dung log có thể phản ánh trạng thái ở một thời điểm khác. Method `toString()` của object cũng có thể tốn kém, truy cập dữ liệu hoặc có side effect.
+If another thread modifies `mutableOrder` concurrently, the log content may reflect state at a different point in time. The object's `toString()` method might also be expensive, query data, or have side effects.
 
-Với state dùng chung, hãy lấy snapshot theo cơ chế đồng bộ hoặc immutable phù hợp trước khi logging. Supplier chỉ nên format snapshot đó.
+For shared state, take a snapshot using appropriate synchronization or immutability before logging. The Supplier should only format that snapshot.
 
-### Logger thread-safe không làm Supplier tự thread-safe
+### A Thread-Safe Logger Does Not Automatically Make Your Supplier Thread-Safe
 
-Tài liệu Java mô tả các method của `Logger` là multi-thread safe. Điều này bảo vệ thao tác logging của Logger; **không tự biến code bên trong lambda thành thread-safe**. Nếu Supplier đọc một collection mutable trong lúc thread khác cập nhật, ứng dụng vẫn cần snapshot hoặc đồng bộ thích hợp.
+Java documentation describes `Logger` methods as multi-thread safe. That protects the Logger's own logging operations; **it does not automatically make code inside your lambda thread-safe**. If the Supplier reads a mutable collection while another thread updates it, the application still needs snapshots or proper synchronization.
 
-## 7. Không dùng Supplier làm nơi thực hiện I/O
+## 7. Do Not Use Suppliers to Perform I/O
 
-Lazy logging thường được dùng để tránh format chuỗi đắt tiền. Tuy vậy, đặt I/O vào Supplier khiến latency và tải hệ thống thay đổi theo cấu hình log:
+Lazy logging is commonly used to avoid expensive string formatting. However, placing I/O inside a Supplier causes latency and system load to vary with log configuration:
 
 ~~~java
-// Không nên: khi FINE bật, thao tác này có thể đọc database.
+// Discouraged: when FINE is enabled, this operation may read the database.
 logger.fine(() -> repository.loadFullOrder(orderId).toString());
 ~~~
 
-Nếu cần thông tin từ database, hãy lấy nó trong luồng nghiệp vụ khi thật sự cần; sau đó truyền snapshot vào Supplier:
+If data from the database is needed, fetch it in the business flow when truly required; then pass a snapshot to the Supplier:
 
 ~~~java
 OrderSnapshot snapshot = orderService.loadSnapshot(orderId);
@@ -205,65 +205,65 @@ OrderSnapshot snapshot = orderService.loadSnapshot(orderId);
 logger.fine(() -> "order=" + snapshot);
 ~~~
 
-Ví dụ giả định `OrderSnapshot` là kiểu dữ liệu do ứng dụng định nghĩa và có biểu diễn chuỗi an toàn. Nếu snapshot chỉ được tạo để logging, hãy cân nhắc chi phí trước khi tải nó.
+This example assumes `OrderSnapshot` is an application-defined type with a safe string representation. If the snapshot is created solely for logging, weigh its cost before loading it.
 
-Supplier có thể thực hiện phép tính CPU tương đối nặng nếu đó là phép tính chẩn đoán có thể bỏ qua khi level tắt, không làm thay đổi trạng thái và không gây lỗi nghiệp vụ. Vẫn cần giới hạn kích thước dữ liệu và tránh giữ tài nguyên lâu.
+A Supplier may perform relatively heavy CPU computation if it is diagnostic work safely skipped when the level is disabled, mutates no state, and causes no business errors. Still, bound data sizes and avoid holding resources for long.
 
-## 8. Counter, metric và random
+## 8. Counters, Metrics, and Random Values
 
-### Counter nghiệp vụ
+### Business Counters
 
 ~~~java
-// Sai: counter phụ thuộc log level.
+// Wrong: counter depends on log level.
 logger.fine(() -> "processed=" + processedCounter.incrementAndGet());
 ~~~
 
-Cách đúng:
+Correct way:
 
 ~~~java
 long current = processedCounter.incrementAndGet();
 logger.fine(() -> "processed=" + current);
 ~~~
 
-Counter tăng theo luồng nghiệp vụ; Supplier chỉ đọc giá trị đã có.
+The counter increments in the business flow; the Supplier only reads the existing value.
 
-### Metric quan sát
+### Observability Metrics
 
 ~~~java
 metrics.increment("cache.miss");
 logger.fine(() -> "cache miss; size=" + cacheSizeSnapshot);
 ~~~
 
-Nếu metric đếm số lần code đi qua một nhánh, cập nhật nó độc lập với logging. Không dùng Supplier làm cơ chế thu thập metric.
+If a metric counts how often code takes a branch, update it independently of logging. Do not use a Supplier as a metric collection mechanism.
 
-### Random hoặc ID
+### Random Values or IDs
 
 ~~~java
-// Không nên nếu ID này còn được dùng ở nơi khác.
+// Discouraged if this ID is also needed elsewhere.
 logger.fine(() -> "traceId=" + UUID.randomUUID());
 ~~~
 
-Nếu ID phải gắn với request, hãy tạo ID một lần trong luồng request rồi capture nó. Đừng để việc bật/tắt log quyết định ID có được tạo hay không.
+If an ID must be tied to a request, generate it once in the request flow and capture it. Do not let toggling logs decide whether an ID is generated.
 
-## 9. Hợp đồng Supplier và giới hạn của việc dựa vào số lần gọi
+## 9. The Supplier Contract and Limits of Relying on Call Count
 
-`Supplier<T>` là interface cung cấp kết quả qua `get()`. Javadoc nêu rõ **không có yêu cầu mỗi lần gọi phải trả một kết quả mới hoặc khác biệt**. Interface này không phải công cụ đồng bộ, không tự bảo đảm purity và cũng không bảo đảm side effect của ứng dụng được thực hiện đúng số lần.
+`Supplier<T>` is an interface supplying results via `get()`. Its Javadoc explicitly states **there is no requirement that a new or distinct result be returned each time it is invoked**. This interface is not a synchronization tool, does not enforce purity, and does not guarantee application side effects execute an exact number of times.
 
-Với `java.util.logging.Logger`:
+With `java.util.logging.Logger`:
 
-- Các overload nhận Supplier có từ Java 8.
-- Logger gọi Supplier để tạo message khi level tương ứng đang bật.
-- Level có thể được cấu hình hoặc thay đổi.
-- Filter có thể từ chối record sau khi level đã được chấp nhận.
-- Interface Supplier không yêu cầu mỗi lần `get()` trả về một kết quả mới.
+- Overloads accepting Supplier have existed since Java 8.
+- Logger invokes the Supplier to build the message when the corresponding level is enabled.
+- Levels can be configured or changed.
+- Filters can reject records after the level is accepted.
+- The Supplier interface does not require each `get()` call to return a fresh result.
 
-Vì vậy hãy viết Supplier sao cho việc gọi hay không gọi nó không ảnh hưởng trạng thái nghiệp vụ. Một phép format thuần có thể được gọi mà không gây tác động; một lệnh cập nhật dữ liệu thì không.
+Therefore, write Suppliers so that calling or not calling them never affects business state. Pure formatting can be called without impact; a data update command cannot.
 
-Không dựa vào số lần Supplier được gọi như một phần logic ứng dụng. Để kiểm tra hành vi lazy trong unit test, có thể dùng một counter test riêng, nhưng không biến counter đó thành metric production.
+Do not rely on how many times a Supplier is called as part of application logic. To verify lazy behavior in unit tests, a dedicated test counter may be used, but never turn that counter into a production metric.
 
-## 10. Chọn overload phù hợp trong `java.util.logging`
+## 10. Choosing the Right Overload in `java.util.logging`
 
-Các overload hiện hành:
+Current overloads:
 
 ~~~java
 Logger logger = Logger.getLogger(MyService.class.getName());
@@ -277,39 +277,39 @@ logger.log(Level.INFO, () -> buildInfoMessage());
 logger.log(Level.WARNING, () -> buildWarningMessage());
 ~~~
 
-Chọn level theo ý nghĩa vận hành. Không dùng `SEVERE` chỉ để ép Supplier được gọi.
+Choose the level by operational meaning. Do not use `SEVERE` just to force a Supplier to run.
 
-Nếu cần log exception kèm message lazy, Java 8 có overload:
+When logging an exception alongside a lazy message, Java 8 provides the overload:
 
 ~~~java
 logger.log(Level.WARNING, exception,
         () -> "failed to load orderId=" + orderIdSnapshot);
 ~~~
 
-Throwable được lưu riêng trong `LogRecord` để Formatter xử lý stack trace. Không cần tự ghép stack trace thành chuỗi trong Supplier khi logger đã có overload lưu Throwable.
+The Throwable is stored separately in `LogRecord` so Formatters can process the stack trace. There is no need to concatenate stack traces into a string inside the Supplier when the logger already has an overload storing the Throwable.
 
-### Message rẻ và message đắt
+### Cheap Messages vs. Expensive Messages
 
-Với một chuỗi hằng:
+For a constant string:
 
 ~~~java
 logger.fine("cache lookup started");
 ~~~
 
-Không cần tạo Supplier cho mọi message nhỏ. Dùng Supplier khi việc tạo message có chi phí đáng kể và có thể bỏ qua nếu level tắt.
+No need to create a Supplier for every small message. Use a Supplier when message construction has notable cost and can be skipped if the level is disabled.
 
-JUL cũng có overload message template:
+JUL also has message template overloads:
 
 ~~~java
 logger.log(Level.FINE, "orderId={0}, status={1}",
         new Object[] {orderId, status});
 ~~~
 
-JUL thường dùng quy tắc format kiểu `MessageFormat` với placeholder `{0}`, `{1}`. Không nhầm cú pháp `{}` của một số logging framework khác với placeholder JUL.
+JUL typically uses `MessageFormat`-style rules with `{0}`, `{1}` placeholders. Do not confuse `{}` syntax from some other logging frameworks with JUL placeholders.
 
-## 11. `isLoggable` và kiểm tra thủ công
+## 11. `isLoggable` and Manual Checks
 
-`Logger.isLoggable(Level)` cho biết level có được logger cho phép theo cấu hình hiệu lực hay không:
+`Logger.isLoggable(Level)` indicates whether a level is permitted by the logger according to its effective configuration:
 
 ~~~java
 if (logger.isLoggable(Level.FINE)) {
@@ -318,36 +318,36 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ~~~
 
-Cách này hữu ích khi một đoạn chuẩn bị phức tạp được dùng cho nhiều lệnh log. Nếu chỉ cần tạo một message, overload Supplier thường ngắn và rõ hơn:
+This is helpful when complex preparation is reused across multiple log statements. If only one message needs to be built, the Supplier overload is usually shorter and clearer:
 
 ~~~java
 logger.fine(() -> buildDiagnosticMessage());
 ~~~
 
-Không đặt side effect vào nhánh `isLoggable` rồi coi việc kiểm tra level là một phần nghiệp vụ. Nếu cấu hình thay đổi giữa lần kiểm tra và lần ghi, message có thể đã được tính nhưng record cuối vẫn bị bỏ. Với phép tính thuần, đây chỉ là chi phí dư; với side effect, đó là lỗi thiết kế.
+Do not place side effects inside an `isLoggable` branch and treat the level check as business logic. If configuration changes between the check and the write, the message may have been built while the final record is still dropped. For pure computation, this is merely extra cost; for side effects, it is a design bug.
 
-## 12. Ngoại lệ bên trong Supplier
+## 12. Exceptions Inside a Supplier
 
-Supplier của `Logger` trả `String` và không khai báo checked exception. Không nên đặt thao tác I/O có thể ném `IOException` vào lambda rồi dùng nó làm nơi xử lý lỗi nghiệp vụ.
+`Logger`'s Supplier returns `String` and declares no checked exceptions. Do not put I/O operations that can throw `IOException` inside a lambda and use it as business error handling.
 
 ~~~java
-// Không nên: logging call trở thành nơi kích hoạt việc đọc file.
+// Discouraged: a logging call becomes the trigger for reading a file.
 logger.fine(() -> readDiagnosticFile(path));
 ~~~
 
-Việc đọc file cần policy lỗi, timeout và đóng resource riêng. Hãy thực hiện nó ở luồng nghiệp vụ nếu thực sự cần, sau đó truyền kết quả an toàn cho Supplier để format.
+Reading files requires its own error policy, timeouts, and resource closing. Perform it in the business flow if genuinely needed, then pass a safe result to the Supplier for formatting.
 
-Nếu method tạo message có thể ném unchecked exception, hãy bảo đảm đó thực sự là lỗi format mà ứng dụng chấp nhận. Không dùng Supplier để nuốt lỗi rồi trả chuỗi giả khiến log sai sự thật.
+If the message builder can throw unchecked exceptions, ensure those are truly formatting errors the application accepts. Do not use a Supplier to swallow errors and return a fake string that makes logs lie.
 
-## 13. Chương trình Java hoàn chỉnh: kiểm tra lazy evaluation và Filter
+## 13. Complete Java Program: Testing Lazy Evaluation and Filter
 
-Tạo file **`LazyLoggingSupplierDemo.java`**. Chương trình dùng `java.util.logging` và một Handler trong bộ nhớ để quan sát kết quả mà không ghi log ra console. Nó minh họa ba tình huống:
+Create file **`LazyLoggingSupplierDemo.java`**. The program uses `java.util.logging` and an in-memory Handler to observe results without writing logs to the console. It demonstrates three scenarios:
 
-1. Level `FINE` bị tắt: Supplier không được gọi.
-2. Level `FINE` được bật nhưng Filter từ chối record: Supplier vẫn đã được gọi, nhưng record không được capture.
-3. Level `INFO` được bật và Filter đã bỏ: Supplier được gọi, message được capture.
+1. Level `FINE` disabled: Supplier is not called.
+2. Level `FINE` enabled but Filter rejects record: Supplier still ran, yet the record is not captured.
+3. Level `INFO` enabled and Filter removed: Supplier runs, message is captured.
 
-`AtomicInteger` trong Supplier ở chương trình này chỉ là **test instrumentation** để đếm số lần được gọi. Đây không phải mẫu code production; Supplier trong ứng dụng nên chỉ format snapshot và không tăng counter.
+`AtomicInteger` inside the Supplier in this program is **test instrumentation only** to count invocations. This is not a production code pattern; Suppliers in applications should only format snapshots and not increment counters.
 
 ~~~java
 import java.util.ArrayList;
@@ -440,14 +440,14 @@ public final class LazyLoggingSupplierDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17:
+Compile and run on JDK 17:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 LazyLoggingSupplierDemo.java
 java LazyLoggingSupplierDemo
 ~~~
 
-**Stdout đầy đủ đã kiểm thử:**
+**Full verified stdout:**
 
 ~~~text
 FINE enabled: false
@@ -460,125 +460,125 @@ captured records: [INFO: requestId=req-42, status=READY]
 all checks passed
 ~~~
 
-### Phân tích kết quả
+### Result Analysis
 
-- Khi `FINE` bị tắt, logger bỏ qua logging request và bộ đếm test vẫn bằng 0.
-- Khi `FINE` được bật, Supplier chạy. Filter sau đó từ chối record nên danh sách capture vẫn rỗng.
-- Khi `INFO` được bật và Filter được gỡ, Supplier chạy và Handler nhận message `INFO`.
-- Sáu phép `check` xác nhận level gate, việc gọi Supplier trước Filter và message cuối cùng.
-- Dòng `all checks passed` chỉ xuất hiện khi mọi kiểm tra đều thành công.
+- When `FINE` is disabled, the logger skips the logging request and the test counter stays at 0.
+- When `FINE` is enabled, the Supplier runs. The Filter then rejects the record so the captured list stays empty.
+- When `INFO` is enabled and the Filter is removed, the Supplier runs and the Handler receives the `INFO` message.
+- Six `check` assertions verify the level gate, Supplier execution before Filter, and the final message.
+- The line `all checks passed` appears only when every check succeeds.
 
-Chương trình dùng side effect trong Supplier **chỉ để đo hành vi lazy**. Trong mã ứng dụng thật, bỏ bộ đếm này và dùng Supplier thuần như `() -> "requestId=" + requestId`.
+The program uses a side effect inside the Supplier **only to measure lazy behavior**. In real application code, remove this counter and use a pure Supplier such as `() -> "requestId=" + requestId`.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct practice |
 | --- | --- | --- |
-| Tăng metric bên trong Supplier | Metric biến mất khi log level tắt | Tăng metric ngoài logging |
-| Cập nhật DB trong Supplier | Dữ liệu thay đổi theo cấu hình log | Thực hiện nghiệp vụ riêng |
-| Gửi HTTP/publish event từ Supplier | Logging gây I/O và side effect | Gửi event ở luồng nghiệp vụ |
-| Sinh ID cần cho request trong Supplier | ID có thể không được tạo khi level tắt | Tạo ID một lần rồi capture |
-| Cho rằng Supplier luôn chạy | Level có thể tắt | Không phụ thuộc Supplier cho nghiệp vụ |
-| Cho rằng Supplier chạy nghĩa là log chắc chắn xuất hiện | Filter có thể loại record sau level check | Tách tạo message khỏi publish |
-| Đặt hàm đắt tiền nhưng có side effect vào lambda | Lazy không làm nó thuần | Chuyển side effect ra ngoài |
-| Capture object mutable rồi gọi toString | Có thể thấy state không nhất quán | Capture immutable snapshot |
-| Dùng shared counter trong Supplier | Race/side effect | Cập nhật counter độc lập |
-| Cho rằng Logger thread-safe thì lambda cũng thread-safe | Code Supplier do ứng dụng kiểm soát | Đồng bộ/snapshot state |
-| Tạo chuỗi eager trước khi gọi logger | Vẫn tốn CPU/RAM khi level tắt | Truyền Supplier |
-| Dùng Supplier cho mọi chuỗi hằng | Tăng độ phức tạp không cần thiết | Dùng String trực tiếp cho message rẻ |
-| Dùng isLoggable như điều kiện nghiệp vụ | Cấu hình log không phải business rule | Dùng điều kiện nghiệp vụ riêng |
-| Đọc file/network trong Supplier | Latency và lỗi I/O phụ thuộc log level | Đọc theo luồng nghiệp vụ, log snapshot |
-| Nuốt exception trong Supplier | Log có thể báo sai trạng thái | Xử lý lỗi theo policy thật |
-| Dựa vào số lần Supplier được gọi | Không phải hợp đồng nghiệp vụ | Supplier không side effect, không dựa call count |
-| Coi Filter và level gate là một | Filter chạy sau level check | Hiểu thứ tự pipeline logging |
-| Trộn cú pháp placeholder của framework khác | JUL dùng MessageFormat-style parameters | Dùng {0}, {1} với JUL |
+| Incrementing metrics inside a Supplier | Metrics disappear when log level is off | Increment metrics outside logging |
+| Updating DB in a Supplier | Data changes with log configuration | Perform business work separately |
+| Sending HTTP / publishing events from a Supplier | Logging causes I/O and side effects | Send events in the business flow |
+| Generating request-required IDs in a Supplier | ID may not be generated when level is off | Generate ID once then capture it |
+| Assuming Supplier always runs | Level can be disabled | Never depend on Supplier for business work |
+| Assuming Supplier running means log definitely appeared | Filter can drop record after level check | Separate message creation from publishing |
+| Putting an expensive function with side effects into a lambda | Lazy does not make it pure | Move side effects outside |
+| Capturing a mutable object and calling toString | Can observe inconsistent state | Capture immutable snapshots |
+| Using a shared counter in a Supplier | Race/side effect | Update counters independently |
+| Thinking thread-safe Logger makes lambda thread-safe | Supplier code is application-controlled | Synchronize/snapshot state |
+| Building strings eagerly before calling logger | Still burns CPU/RAM when level is off | Pass a Supplier |
+| Using Supplier for every constant string | Unnecessary complexity | Use direct Strings for cheap messages |
+| Using isLoggable as a business condition | Log config is not a business rule | Use explicit business conditions |
+| Reading files/network in a Supplier | Latency and I/O errors depend on log level | Read in business flow, log snapshot |
+| Swallowing exceptions in a Supplier | Logs may report false state | Handle errors per real policy |
+| Relying on how many times Supplier is called | Not a business contract | Keep Supplier side-effect-free, ignore call count |
+| Treating Filter and level gate as the same | Filter runs after level check | Understand logging pipeline order |
+| Mixing placeholder syntax from other frameworks | JUL uses MessageFormat-style parameters | Use `{0}`, `{1}` with JUL |
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Self-Study Exercises with Answers
 
-### Bài 1 — Level FINE đang tắt
+### Exercise 1 — Level FINE Disabled
 
-`logger.fine(() -> buildMessage())` được gọi khi FINE bị tắt. `buildMessage()` có chạy không?
+`logger.fine(() -> buildMessage())` is called when FINE is disabled. Does `buildMessage()` run?
 
-**Đáp án:** Không theo lazy Supplier contract của `java.util.logging.Logger`. Vì vậy không đặt công việc nghiệp vụ vào method đó.
+**Answer:** No, per the lazy Supplier contract of `java.util.logging.Logger`. Therefore, do not put business work inside that method.
 
-### Bài 2 — Metric trong Supplier
+### Exercise 2 — Metric Inside Supplier
 
-Đoạn `logger.fine(() -> { counter.incrementAndGet(); return "count"; })` có an toàn không?
+Is `logger.fine(() -> { counter.incrementAndGet(); return "count"; })` safe?
 
-**Đáp án:** Không. Khi FINE tắt, counter không tăng. Hãy tăng counter độc lập rồi capture giá trị để tạo message.
+**Answer:** No. When FINE is disabled, the counter does not increment. Increment the counter independently and capture the value to build the message.
 
-### Bài 3 — Filter từ chối
+### Exercise 3 — Filter Rejection
 
-Logger level FINE bật nhưng Filter trả false. Supplier có thể đã chạy chưa?
+Logger level FINE is enabled, yet Filter returns false. Might the Supplier have already run?
 
-**Đáp án:** Có. Logger kiểm tra level trước, rồi tạo record và áp dụng Filter. Supplier có thể đã tạo message trước khi Filter loại record.
+**Answer:** Yes. The Logger checks the level first, then creates the record and applies the Filter. The Supplier may have built the message before the Filter discarded the record.
 
-### Bài 4 — Chụp snapshot
+### Exercise 4 — Capturing a Snapshot
 
-Một object Order có thể bị thread khác cập nhật. Làm sao log trạng thái nhất quán?
+An Order object can be updated by another thread. How do you log consistent state?
 
-**Đáp án:** Lấy các giá trị cần log thành snapshot immutable/synchronized trước, rồi Supplier chỉ format snapshot đó.
+**Answer:** Extract the values to log into an immutable/synchronized snapshot beforehand, then have the Supplier format only that snapshot.
 
-### Bài 5 — Eager và lazy
+### Exercise 5 — Eager vs. Lazy
 
-Khác biệt giữa `logger.fine("state=" + buildState())` và `logger.fine(() -> "state=" + buildState())`?
+What is the difference between `logger.fine("state=" + buildState())` and `logger.fine(() -> "state=" + buildState())`?
 
-**Đáp án:** Cách đầu gọi `buildState()` trước khi vào logger; cách thứ hai trì hoãn tạo message đến khi level cho phép. Cả hai chỉ nên gọi hàm không side effect.
+**Answer:** The first calls `buildState()` before entering the logger; the second defers message creation until the level permits. Both should call only side-effect-free functions.
 
-### Bài 6 — Công việc phải xảy ra một lần
+### Exercise 6 — Work That Must Happen Once
 
-Ứng dụng cần ghi audit event bắt buộc. Có thể gọi `auditPublisher.publish(event)` trong Supplier của INFO không?
+An application must record a mandatory audit event. Can `auditPublisher.publish(event)` be called inside an INFO Supplier?
 
-**Đáp án:** Không. Publish event ngoài Supplier; logging chỉ ghi lại kết quả hoặc ID của event.
+**Answer:** No. Publish the event outside the Supplier; logging should only record the result or the event ID.
 
-### Bài 7 — Logger thread-safe
+### Exercise 7 — Thread-Safe Logger
 
-Logger được mô tả multi-thread safe. Có thể capture một HashMap mutable đang được cập nhật trong Supplier không?
+Logger is documented as multi-thread safe. Can you capture a mutable HashMap being updated inside a Supplier?
 
-**Đáp án:** Không mặc nhiên an toàn. Thread safety của Logger không bao phủ dữ liệu và code do ứng dụng capture; hãy dùng snapshot, immutable map hoặc đồng bộ.
+**Answer:** Not safely by default. Logger thread-safety does not cover application-captured data and code; use a snapshot, immutable map, or synchronization.
 
-### Bài 8 — Có cần Supplier cho mọi log?
+### Exercise 8 — Is a Supplier Needed for Every Log?
 
-Message chỉ là `"cache miss"`, không có phép tính đáng kể. Có bắt buộc viết lambda không?
+The message is just `"cache miss"`, with no significant computation. Is a lambda required?
 
-**Đáp án:** Không. `logger.fine("cache miss")` rõ ràng và đủ tốt. Supplier hữu ích khi việc tạo message có chi phí có thể bỏ qua.
+**Answer:** No. `logger.fine("cache miss")` is clear and sufficient. Suppliers are useful when message construction has avoidable cost.
 
-### Bài 9 — Exception trong message builder
+### Exercise 9 — Exception in Message Builder
 
-Một method build log cần đọc file và có thể ném IOException. Có nên đưa việc đọc file vào Supplier không?
+A log-building method needs to read a file and can throw IOException. Should file reading go inside the Supplier?
 
-**Đáp án:** Không nên. Tách việc đọc file, đóng resource và xử lý IOException thành luồng rõ ràng; Supplier chỉ format kết quả đã có.
+**Answer:** No. Separate file reading, resource closing, and IOException handling into an explicit flow; the Supplier should only format the obtained result.
 
-### Bài 10 — Đo số lần Supplier chạy
+### Exercise 10 — Measuring Supplier Invocation Count
 
-Muốn kiểm tra hành vi lazy trong test, có thể dùng counter trong Supplier không?
+To verify lazy behavior in tests, can a counter be used inside a Supplier?
 
-**Đáp án:** Có thể dùng test instrumentation trong một chương trình kiểm thử cô lập như demo; không dùng counter đó làm metric nghiệp vụ production. Đo hiệu năng bằng benchmark phù hợp.
+**Answer:** Test instrumentation can be used in an isolated test program like the demo; do not use that counter as a production business metric. Measure performance with proper benchmarks.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] Supplier chỉ tạo chuỗi log, không cập nhật trạng thái nghiệp vụ?
-- [ ] Không có DB write, HTTP call, event publish hoặc file mutation trong lambda?
-- [ ] Counter và metric cần thiết được cập nhật độc lập với log level?
-- [ ] ID/token nghiệp vụ được tạo ở luồng chính, không phụ thuộc Supplier?
-- [ ] Message đắt tiền có thật sự cần lazy evaluation?
-- [ ] Message rẻ/hằng số có thể dùng String trực tiếp?
-- [ ] Lambda capture giá trị immutable hoặc snapshot nhất quán?
-- [ ] Không phụ thuộc vào số lần Supplier được gọi?
-- [ ] Hiểu level check và Filter là hai bước riêng?
-- [ ] Không nhầm Supplier đã chạy với log record đã được publish?
-- [ ] Logger thread-safe không bị hiểu nhầm là state capture cũng thread-safe?
-- [ ] Hàm tạo message không có side effect và không làm request thất bại vì lỗi phụ?
-- [ ] Throwable được truyền qua overload phù hợp thay vì tự format stack trace?
-- [ ] Dùng đúng API có từ Java 8 nếu project target Java 8?
-- [ ] Demo, stdout và hành vi lazy đã được kiểm thử?
+- [ ] Does the Supplier only build the log string, without updating business state?
+- [ ] Are there no DB writes, HTTP calls, event publishing, or file mutations inside the lambda?
+- [ ] Are required counters and metrics updated independently of log levels?
+- [ ] Are business IDs/tokens generated in the main flow, independent of the Supplier?
+- [ ] Do expensive messages genuinely need lazy evaluation?
+- [ ] Can cheap/constant messages use direct Strings?
+- [ ] Does the lambda capture immutable values or consistent snapshots?
+- [ ] Is logic free of dependencies on how many times the Supplier is invoked?
+- [ ] Is it understood that level checks and Filters are two separate steps?
+- [ ] Are you avoiding confusing “Supplier ran” with “log record was published”?
+- [ ] Is Logger thread-safety not mistaken for captured-state thread-safety?
+- [ ] Is the message builder free of side effects and unlikely to fail requests via auxiliary errors?
+- [ ] Are Throwables passed via the proper overload instead of manually formatting stack traces?
+- [ ] Are Java 8+ APIs used properly if the project targets Java 8?
+- [ ] Have demos, stdout, and lazy behavior been tested?
 
-**Kết luận:** Supplier giúp Java logging trì hoãn việc tạo message cho đến khi level cho phép, nhưng chính điều đó khiến Supplier **không được sở hữu công việc nghiệp vụ**. Giữ lambda thuần, dựa trên snapshot bất biến, để việc bật/tắt log chỉ ảnh hưởng chi phí chẩn đoán và nội dung log. Đồng thời nhớ rằng Filter có thể loại record sau khi Supplier đã chạy; vì vậy “Supplier đã được gọi” không đồng nghĩa “log đã được ghi”.
+**Conclusion:** Suppliers allow Java logging to defer message construction until the level permits, yet for that very reason a Supplier **must not own business work**. Keep lambdas pure and based on immutable snapshots so toggling logs affects only diagnostic cost and log content. Also remember that a Filter can drop a record after the Supplier has run; thus “the Supplier was called” does not mean “the log was recorded”.
 
-### Tài liệu chính thức còn được hỗ trợ
+### Currently Supported Official Documentation
 
-- [`Logger` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html): overload nhận Supplier từ Java 8, level check, Filter và các logging methods.
-- [`Logger` — Java SE 8](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html): xác nhận các Supplier overload đã có trong Java 8.
-- [`Supplier<T>` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/Supplier.html): functional interface và hợp đồng `get()`.
-- [`Filter` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Filter.html): lọc LogRecord trước khi publish.
-- [`LogRecord` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogRecord.html): biểu diễn record được chuyển tới Handler.
+- [`Logger` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html): Supplier overloads since Java 8, level checks, Filter, and logging methods.
+- [`Logger` — Java SE 8](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html): confirms Supplier overloads were available in Java 8.
+- [`Supplier<T>` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/Supplier.html): functional interface and `get()` contract.
+- [`Filter` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Filter.html): filtering `LogRecord` before publishing.
+- [`LogRecord` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/LogRecord.html): record representation passed to Handler.

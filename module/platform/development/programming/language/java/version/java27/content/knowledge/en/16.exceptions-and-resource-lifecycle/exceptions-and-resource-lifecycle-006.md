@@ -1,45 +1,45 @@
-# Kết hợp Optional, kiểu kết quả và ngoại lệ đúng ngữ nghĩa
+# Combining Optional, Result Types, and Exceptions Semantically
 
-> **Phạm vi:** Java 27 — chương **Ngoại lệ và vòng đời tài nguyên**. Bài học phân biệt ba cách biểu diễn kết quả: `Optional<T>` cho **giá trị có thể vắng mặt**, kiểu kết quả có cấu trúc cho **thành công/thất bại dự kiến theo nghiệp vụ**, và exception cho **lỗi hoặc việc vi phạm hợp đồng cần được truyền lên**. Ví dụ sử dụng API Java đang được hỗ trợ, không phụ thuộc tính năng preview hay thư viện legacy.
+> **Scope:** Java 27 — **Exceptions and Resource Lifecycle** chapter. This lesson distinguishes three ways of representing outcomes: `Optional<T>` for **a potentially absent value**, structured result types for **expected business success/failure**, and exceptions for **errors or contract violations that must propagate upward**. Examples use currently supported Java APIs without depending on preview features or legacy libraries.
 
-## 1. Vì sao cần phân biệt ba cơ chế?
+## 1. Why Distinguish the Three Mechanisms?
 
-Giả sử một ứng dụng tra cứu đơn hàng theo mã. Có ít nhất ba tình huống:
+Suppose an application looks up an order by ID. There are at least three scenarios:
 
-1. Tra cứu thành công và **tìm thấy** đơn hàng.
-2. Tra cứu thành công nhưng **không tìm thấy** đơn hàng.
-3. Tra cứu **không hoàn tất** vì database mất kết nối, timeout hoặc dữ liệu nguồn hỏng.
+1. The lookup succeeds and **finds** the order.
+2. The lookup succeeds, yet **does not find** the order.
+3. The lookup **fails to complete** because the database lost connection, timed out, or source data is corrupted.
 
-Nếu cả tình huống (2) và (3) đều được chuyển thành `Optional.empty()`, caller không thể biết liệu đơn hàng thực sự không tồn tại hay hệ thống đang gặp sự cố. Ngược lại, nếu việc “không tồn tại” là tình huống bình thường mà luôn ném exception, luồng xử lý phải dùng exception cho một nhánh nghiệp vụ có thể dự đoán.
+If both (2) and (3) are turned into `Optional.empty()`, the caller cannot tell whether the order truly does not exist or the system is experiencing a failure. Conversely, if "not found" is a normal scenario yet always throws an exception, control flow ends up using exceptions for a predictable business branch.
 
-Nguyên tắc nền tảng:
+Core principles:
 
-- **Optional:** hàm thực thi bình thường, nhưng giá trị trả về **có thể không tồn tại**.
-- **Result/outcome type:** hàm hoàn tất xử lý ở cấp nghiệp vụ với **một trong nhiều kết quả có ý nghĩa**, thường gồm thành công và lỗi dự kiến.
-- **Exception:** hàm không thể thực hiện đúng hợp đồng hiện tại, đầu vào vi phạm tiền điều kiện, hoặc hệ thống có lỗi cần caller xử lý/truyền lên.
+- **Optional:** the function executes normally, but the return value **may be absent**.
+- **Result/outcome type:** the function completes business processing with **one of several meaningful outcomes**, typically including success and expected rejections.
+- **Exception:** the function cannot fulfill its current contract, inputs violate preconditions, or a system error occurs that callers must handle or propagate.
 
-Không có một quy tắc duy nhất áp dụng cho mọi phần mềm: việc “không tìm thấy” là bình thường trong màn hình tìm kiếm, nhưng có thể là vi phạm invariant trong quy trình đã được cam kết rằng đơn hàng phải tồn tại. Điều quan trọng là **định nghĩa hợp đồng API trước**.
+No single rule fits all software: "not found" is routine on a search screen, yet may be an invariant violation in a workflow that already guaranteed the order must exist. What matters is **defining the API contract first**.
 
-## 2. Bảng quyết định nhanh
+## 2. Quick Decision Table
 
-| Tình huống | Cơ chế thường phù hợp | Lý do |
+| Situation | Usually appropriate mechanism | Reason |
 | --- | --- | --- |
-| Tìm tùy chọn cấu hình có thể không được khai báo | `Optional<Config>` | Vắng mặt là kết quả bình thường |
-| Tìm phần tử đầu phù hợp điều kiện | `Optional<T>` | Tập dữ liệu có thể không có phần tử phù hợp |
-| Kiểm tra yêu cầu đặt hàng: hết hàng, hạn mức, không đủ số lượng | Kiểu kết quả `Accepted/Rejected` | Caller cần xử lý các nhánh dự kiến có mã/lý do |
-| Parse một biểu thức mà lỗi cú pháp là dữ liệu cần phản hồi chi tiết | `Result<Value, ParseError>` tự thiết kế | Lỗi có vị trí, loại và nội dung để hiển thị |
-| Đối số có `id <= 0` dù contract yêu cầu ID dương | `IllegalArgumentException` | Caller vi phạm tiền điều kiện của API |
-| Trạng thái đối tượng không cho phép thao tác hiện tại | `IllegalStateException` | Vi phạm trạng thái/hợp đồng |
-| Không đọc được tệp bắt buộc vì I/O | `IOException` hoặc exception có cause | Thao tác hệ thống thất bại |
-| File cấu hình **tùy chọn** không tồn tại | Có thể trả `Optional.empty()` cho **đúng lỗi “file không tồn tại”** | Sự vắng mặt là chính sách hợp lệ |
-| File tồn tại nhưng không đọc được do permission | Exception | Không nên giả vờ rằng file vắng mặt |
-| Network timeout / database connection failure | Exception, hoặc kết quả kỹ thuật có kiểu riêng theo contract | Cần giữ thông tin thất bại và chính sách retry |
+| Looking up an optional config setting that may be unset | `Optional<Config>` | Absence is a normal outcome |
+| Finding the first element matching a predicate | `Optional<T>` | Dataset might have no matching element |
+| Validating an order request: out of stock, limit exceeded, insufficient quantity | `Accepted/Rejected` result type | Caller needs to handle expected branches with codes/reasons |
+| Parsing an expression where syntax errors are detailed feedback data | Custom `Result<Value, ParseError>` | Errors carry position, kind, and message to display |
+| Argument has `id <= 0` when contract requires positive IDs | `IllegalArgumentException` | Caller violated an API precondition |
+| Object state forbids the requested operation | `IllegalStateException` | State/contract violation |
+| Cannot read a required file due to I/O | `IOException` or exception with cause | System operation failed |
+| **Optional** configuration file does not exist | Can return `Optional.empty()` for **specifically "file not found"** | Absence is valid policy |
+| File exists but cannot be read due to permissions | Exception | Must not pretend the file is absent |
+| Network timeout / database connection failure | Exception, or a typed technical result per contract | Must preserve failure details and retry policy |
 
-**Đừng** định nghĩa `Optional.empty()` là “mọi thứ đều thất bại” hoặc tự tạo một `Result` chỉ vì hàm trả `String` rỗng. Chọn abstraction từ ý nghĩa nghiệp vụ.
+**Do not** define `Optional.empty()` as "everything failed" or invent a `Result` merely because a function returns an empty `String`. Choose the abstraction from business semantics.
 
-## 3. Optional<T> là gì trong Java 27?
+## 3. What Is `Optional<T>` in Java 27?
 
-`java.util.Optional<T>` là một **container có thể chứa hoặc không chứa một giá trị khác `null`**. Đây là lớp có sẵn của Java, chủ yếu được thiết kế để dùng làm **kiểu trả về** khi có nhu cầu biểu diễn “không có kết quả”.
+`java.util.Optional<T>` is a **container that may or may not hold a non-null value**. It is a built-in Java class primarily designed as a **return type** when representing "no result" is needed.
 
 ~~~java
 import java.util.Optional;
@@ -51,18 +51,18 @@ System.out.println(present.isPresent()); // true
 System.out.println(absent.isEmpty());     // true
 ~~~
 
-Một `Optional<T>` **không nên tự là `null`**. Các trạng thái hợp lệ của nó là “present với một giá trị không null” hoặc “empty”, không phải “null Optional”.
+An `Optional<T>` **should never itself be `null`**. Its valid states are "present with a non-null value" or "empty", not "null Optional".
 
-`Optional` là **value-based class**. Không đồng bộ hóa bằng `synchronized(optional)`, không dùng `==` để kiểm tra Optional rỗng và không phụ thuộc identity của instance. Dùng các method của Optional và `equals` khi cần so sánh giá trị container.
+`Optional` is a **value-based class**. Do not synchronize on it with `synchronized(optional)`, do not use `==` to check for an empty `Optional`, and do not rely on instance identity. Use `Optional`'s methods and `equals` when comparing container values.
 
-### 3.1. Ba factory quan trọng
+### 3.1. Three Key Factories
 
-| Factory | Đầu vào | Kết quả |
+| Factory | Input | Outcome |
 | --- | --- | --- |
 | `Optional.of(value)` | `value != null` | Present |
-| `Optional.of(value)` | `value == null` | Ném `NullPointerException` |
-| `Optional.ofNullable(value)` | Bất kỳ, kể cả null | Present nếu khác null, empty nếu null |
-| `Optional.empty()` | Không có đầu vào | Empty |
+| `Optional.of(value)` | `value == null` | Throws `NullPointerException` |
+| `Optional.ofNullable(value)` | Anything, including null | Present if non-null, empty if null |
+| `Optional.empty()` | No input | Empty |
 
 ~~~java
 import java.util.Optional;
@@ -79,9 +79,9 @@ System.out.println(second.orElse("anonymous")); // anonymous
 System.out.println(third.isEmpty()); // true
 ~~~
 
-Dùng `of` khi `null` là **vi phạm hợp đồng** và bạn muốn phát hiện lỗi sớm. Dùng `ofNullable` khi hệ thống **thực sự** cho phép dữ liệu nguồn null để biểu diễn không có giá trị.
+Use `of` when `null` is a **contract violation** you want to catch early. Use `ofNullable` when the system **genuinely** allows a null source value to signify absence.
 
-### 3.2. Ví dụ repository: không tìm thấy là bình thường
+### 3.2. Repository Example: Not Found Is Normal
 
 ~~~java
 import java.util.Map;
@@ -103,17 +103,17 @@ final class InMemoryCustomers {
 }
 ~~~
 
-Hợp đồng hàm là:
+The method contract is:
 
-- ID dương và có dữ liệu → `Optional.of(customer)`.
-- ID dương nhưng không tồn tại → `Optional.empty()`.
-- ID không hợp lệ → `IllegalArgumentException`.
+- Positive ID with matching record → `Optional.of(customer)`.
+- Positive ID with no matching record → `Optional.empty()`.
+- Invalid ID → `IllegalArgumentException`.
 
-Với database thực, lỗi kết nối phải được truyền theo cơ chế lỗi phù hợp; **không** catch rồi trả empty để mô phỏng “không tìm thấy”.
+With a real database, connection errors must be propagated through an appropriate error mechanism; **never** catch and return empty to simulate "not found".
 
-## 4. Đọc giá trị Optional đúng cách
+## 4. Reading `Optional` Values Properly
 
-### 4.1. orElse, orElseGet và orElseThrow
+### 4.1. `orElse`, `orElseGet`, and `orElseThrow`
 
 ~~~java
 import java.util.Optional;
@@ -124,14 +124,14 @@ System.out.println(label.orElse("not set")); // not set
 System.out.println(label.orElseGet(() -> "generated")); // generated
 ~~~
 
-Sự khác nhau quan trọng:
+Key differences:
 
-- `orElse(fallback)` nhận một **giá trị đã được tính** khi gọi method.
-- `orElseGet(supplier)` chỉ gọi supplier khi Optional **empty**.
-- `orElseThrow()` lấy giá trị, hoặc ném `NoSuchElementException` nếu empty.
-- `orElseThrow(exceptionSupplier)` cho phép chọn exception phản ánh contract.
+- `orElse(fallback)` accepts a **value already evaluated** at the call site.
+- `orElseGet(supplier)` invokes the supplier only when the `Optional` is **empty**.
+- `orElseThrow()` retrieves the value, or throws `NoSuchElementException` if empty.
+- `orElseThrow(exceptionSupplier)` lets you pick an exception reflecting the contract.
 
-Ví dụ minh họa tính eager/lazy:
+Example illustrating eager vs. lazy evaluation:
 
 ~~~java
 static String expensiveDefault() {
@@ -142,15 +142,15 @@ static String expensiveDefault() {
 Optional<String> value = Optional.of("ready");
 
 String eager = value.orElse(expensiveDefault());
-// Vẫn in "create default"
+// Still prints "create default"
 
 String lazy = value.orElseGet(() -> expensiveDefault());
-// Không gọi expensiveDefault() vì value đã present
+// Does not call expensiveDefault() because value is present
 ~~~
 
-Khi fallback gây I/O, tính toán lớn hoặc side effect, cần đặc biệt tránh gọi nó không cần thiết. Đây là lý do nên dùng `orElseGet` trong trường hợp fallback thực sự chỉ cần khi empty.
+When a fallback performs I/O, heavy computation, or side effects, take care to avoid invoking it unnecessarily. That is why `orElseGet` should be used whenever the fallback is truly needed only on empty.
 
-### 4.2. Chuyển vắng mặt thành exception tại đúng ranh giới
+### 4.2. Converting Absence into an Exception at the Right Boundary
 
 ~~~java
 Customer customer = repository.findById(requestedId)
@@ -158,9 +158,9 @@ Customer customer = repository.findById(requestedId)
                 "Customer " + requestedId + " not found"));
 ~~~
 
-`repository` và `requestedId` là các biến nghiệp vụ giả định. Nếu tầng ứng dụng **bắt buộc** có customer để tiếp tục, có thể nâng “không tồn tại” thành exception tại **tầng đó**.
+`repository` and `requestedId` are placeholder business variables. If the application layer **requires** the customer to exist in order to proceed, it can elevate "not found" into an exception at **that layer**.
 
-Một custom exception đơn giản:
+A simple custom exception:
 
 ~~~java
 public final class CustomerNotFoundException
@@ -172,9 +172,9 @@ public final class CustomerNotFoundException
 }
 ~~~
 
-Không phải mọi “not found” đều cần exception. Một endpoint tìm kiếm thường dùng empty để biểu diễn không có kết quả; một thao tác cập nhật yêu cầu đối tượng phải tồn tại có thể cần thông báo lỗi cụ thể.
+Not every "not found" requires an exception. A search endpoint typically uses empty to signify no matches; an update operation requiring the target to exist may need an explicit error notification.
 
-### 4.3. ifPresent và ifPresentOrElse
+### 4.3. `ifPresent` and `ifPresentOrElse`
 
 ~~~java
 import java.util.Optional;
@@ -188,11 +188,11 @@ lookup.ifPresentOrElse(
         () -> System.out.println("No value"));
 ~~~
 
-Hai method này thích hợp khi mục đích là **thực hiện hành động** thay vì trả một giá trị mới. Nếu muốn tiếp tục tính toán thuần, dùng `map` hoặc `flatMap` thường dễ kết hợp hơn.
+These two methods are suitable when the goal is to **perform an action** rather than return a new value. If you want to continue pure transformations, `map` or `flatMap` usually composes more cleanly.
 
-## 5. map, flatMap, filter và or trong Optional pipeline
+## 5. `map`, `flatMap`, `filter`, and `or` in an `Optional` Pipeline
 
-### 5.1. map: biến đổi giá trị nếu có
+### 5.1. `map`: Transform the Value If Present
 
 ~~~java
 import java.util.Optional;
@@ -208,11 +208,11 @@ Optional<String> name = profile
 System.out.println(name.orElse("unknown")); // Hoa
 ~~~
 
-Nếu Optional empty, các mapper không chạy. Nếu mapper trả `null`, `Optional.map` biến kết quả thành **empty**, theo quy tắc tương tự `ofNullable`. Vì vậy, `map` có thể che giấu một lỗi thiết kế nếu mapper đáng lẽ không bao giờ được phép trả null; hãy kiểm tra invariant khi cần.
+If the `Optional` is empty, mappers do not execute. If a mapper returns `null`, `Optional.map` turns the result into **empty**, following rules similar to `ofNullable`. Thus, `map` can hide a design flaw if a mapper was never supposed to return null; check invariants when needed.
 
-### 5.2. flatMap: tránh Optional lồng Optional
+### 5.2. `flatMap`: Avoid Nested `Optional` of `Optional`
 
-Giả sử một API đã trả Optional:
+Suppose an API already returns `Optional`:
 
 ~~~java
 import java.util.Optional;
@@ -236,11 +236,11 @@ public class AccountExample {
 }
 ~~~
 
-Nếu dùng `map(AccountExample::findAccount)`, kiểu sẽ là `Optional<Optional<Account>>`. `flatMap` “làm phẳng” một tầng và có kiểu kết quả `Optional<Account>`.
+Using `map(AccountExample::findAccount)` would produce `Optional<Optional<Account>>`. `flatMap` "flattens" one level and yields `Optional<Account>`.
 
-**Lưu ý:** `flatMap` yêu cầu mapper trả về một `Optional` không null; mapper trả null là lỗi và ném `NullPointerException`, không biến thành empty.
+**Note:** `flatMap` requires the mapper to return a non-null `Optional`; returning `null` from the mapper is an error and throws `NullPointerException`, rather than turning into empty.
 
-### 5.3. filter: giữ giá trị đáp ứng điều kiện
+### 5.3. `filter`: Retain Values Matching a Condition
 
 ~~~java
 Optional<String> normalizedCode = Optional.of("  AX-1  ")
@@ -250,9 +250,9 @@ Optional<String> normalizedCode = Optional.of("  AX-1  ")
 System.out.println(normalizedCode.orElse("missing")); // AX-1
 ~~~
 
-`filter` chỉ nói “giữ hoặc bỏ giá trị”, **không giữ được lý do** vì sao predicate trả false. Nếu lý do rất quan trọng (ví dụ mã hết hạn, định dạng sai, tài khoản bị khóa), dùng kiểu kết quả nghiệp vụ có mã lỗi thay vì gộp tất cả thành empty.
+`filter` only expresses "keep or discard the value" and **cannot preserve the reason** why the predicate returned false. If the reason matters (for example, expired code, invalid format, locked account), use a business result type with error codes instead of collapsing everything into empty.
 
-### 5.4. or: dùng một Optional thay thế khi empty
+### 5.4. `or`: Supply an Alternative `Optional` When Empty
 
 ~~~java
 import java.util.Optional;
@@ -265,9 +265,9 @@ Optional<String> selected = primary.or(
 System.out.println(selected.orElse("default")); // secondary
 ~~~
 
-`Optional.or` nhận supplier trả **Optional**, khác `orElseGet` trả **giá trị T**. Supplier của `or` chỉ chạy khi Optional gốc empty; supplier không được trả null.
+`Optional.or` takes a supplier returning an **Optional**, unlike `orElseGet`, which returns a **value T**. The supplier of `or` runs only when the original `Optional` is empty; the supplier must not return null.
 
-### 5.5. Optional.stream và pipeline tập hợp
+### 5.5. `Optional.stream` and Collection Pipelines
 
 ~~~java
 import java.util.List;
@@ -285,41 +285,41 @@ List<String> present = pieces.stream()
 System.out.println(present); // [A, C]
 ~~~
 
-`Optional.stream()` tạo stream 0 hoặc 1 phần tử, hữu ích để gom các kết quả tìm kiếm tùy chọn mà không ép `null` thành một phần tử.
+`Optional.stream()` produces a stream of 0 or 1 element, useful for collecting present optional results without forcing `null` into the stream.
 
-## 6. Những điều Optional không biểu diễn được
+## 6. What `Optional` Cannot Represent
 
-`Optional.empty()` **chỉ có một trạng thái vắng mặt**. Nó không tự phân biệt:
+`Optional.empty()` **has only a single absent state**. On its own, it cannot distinguish:
 
-- Không tồn tại bản ghi.
-- Bản ghi bị ẩn theo quyền truy cập.
-- Trường dữ liệu chưa được cung cấp.
-- Định dạng giá trị không hợp lệ.
-- Thao tác bị từ chối do quy tắc nghiệp vụ.
-- Hệ thống lỗi mạng, timeout hoặc permission.
+- Record does not exist.
+- Record is hidden by access permissions.
+- Data field was not supplied.
+- Value format is invalid.
+- Operation rejected by business rules.
+- Network error, timeout, or permission failure.
 
-Ví dụ thiết kế sai:
+Flawed design example:
 
 ~~~java
-// Không làm vậy nếu lỗi I/O phải được báo:
+// Do not do this if I/O errors must be reported:
 Optional<String> badRead(java.nio.file.Path path) {
     try {
         return Optional.of(java.nio.file.Files.readString(path));
     } catch (java.io.IOException ex) {
-        return Optional.empty(); // Nuốt mọi lỗi thành "không có dữ liệu"
+        return Optional.empty(); // Swallows all errors as "no data"
     }
 }
 ~~~
 
-Chính caller của `badRead` giờ không phân biệt được “file không tồn tại” và “file tồn tại nhưng không đọc được”. Điều này có thể gây lỗi bảo mật, dữ liệu rỗng giả hoặc việc cache một kết quả thất bại như một sự vắng mặt vĩnh viễn.
+Callers of `badRead` now cannot tell "file does not exist" apart from "file exists but cannot be read". This can cause security bugs, fake empty data, or caching a failed read as permanent absence.
 
-**Quy tắc thiết kế:** chỉ chuyển một lỗi cụ thể thành empty khi **chính hợp đồng nghiệp vụ** quy định lỗi đó mang nghĩa vắng mặt. Các lỗi còn lại phải được giữ nguyên hoặc chuyển đổi thành lỗi có thông tin đầy đủ.
+**Design rule:** convert a specific error into empty only when **the business contract itself** defines that error as absence. All other errors must be preserved or translated into informative errors.
 
-## 7. Kiểu kết quả (Result/Outcome) là gì?
+## 7. What Is a Result/Outcome Type?
 
-Java 27 **không có một generic `Result<T,E>` trong `java.util`** tương đương một số ngôn ngữ khác. Ứng dụng có thể tự định nghĩa một kiểu kết quả, thường bằng `sealed interface` và `record`, để biểu diễn các nhánh **được phép xảy ra** theo hợp đồng.
+Java 27 **does not include a generic `Result<T,E>` in `java.util`** like some other languages. Applications can define their own result type, commonly using a `sealed interface` and `record`, to express the branches **permitted by the contract**.
 
-Ví dụ đặt chỗ có hai kết quả nghiệp vụ:
+Example booking operation with two business outcomes:
 
 ~~~java
 import java.util.Objects;
@@ -349,15 +349,15 @@ sealed interface BookingOutcome
 }
 ~~~
 
-Các trường hợp:
+The cases:
 
-- `Accepted`: yêu cầu đặt chỗ được chấp nhận.
-- `Rejected`: yêu cầu được xử lý nhưng bị từ chối **theo quy tắc dự kiến**, có mã và chi tiết.
-- Network/database failure: **không tự động** là `Rejected`; tùy contract, nó vẫn là exception hoặc một nhánh lỗi kỹ thuật riêng.
+- `Accepted`: booking request was accepted.
+- `Rejected`: request was processed but rejected **according to expected rules**, with a code and detail.
+- Network/database failure: **does not automatically** become `Rejected`; depending on the contract, it remains an exception or a separate technical error branch.
 
-Sự khác nhau nằm ở ý nghĩa, không nằm ở việc exception “xấu” còn result “tốt”. Hai cơ chế có vai trò khác nhau.
+The difference lies in meaning, not in exceptions being "bad" and results being "good". The two mechanisms serve distinct roles.
 
-### 7.1. Service trả outcome thay vì ném cho các nhánh dự kiến
+### 7.1. Service Returning an Outcome Instead of Throwing on Expected Branches
 
 ~~~java
 import java.util.UUID;
@@ -381,11 +381,11 @@ final class BookingService {
 }
 ~~~
 
-**Điều kiện của ví dụ:** `available` là giá trị đã được hệ thống xác thực, và không có database/transaction thật. Trong ứng dụng đặt chỗ, kiểm tra rồi trừ tồn kho cần cơ chế đồng bộ hoặc transaction để tránh race condition. Kiểu Result không tự làm thao tác atomic.
+**Conditions of this example:** `available` is already validated by the system, and there is no real database or transaction. In an actual booking app, checking and deducting capacity requires synchronization or a transaction to avoid race conditions. A Result type does not make operations atomic.
 
-### 7.2. Caller xử lý exhaustively bằng switch pattern matching
+### 7.2. Caller Handling Exhaustively with `switch` Pattern Matching
 
-Java 27 hỗ trợ pattern matching trong `switch` như tính năng chính thức từ Java 21:
+Java 27 supports pattern matching in `switch` as a standard feature since Java 21:
 
 ~~~java
 BookingOutcome outcome = BookingService.book(3, 1);
@@ -402,11 +402,11 @@ System.out.println(message);
 // Rejected: INSUFFICIENT_CAPACITY - Not enough capacity
 ~~~
 
-Vì `BookingOutcome` là sealed và hai record là các nhánh được phép, `switch` có thể liệt kê toàn bộ trường hợp. Khi thêm nhánh mới, compiler hỗ trợ phát hiện những nơi cần cập nhật. Không nhất thiết thêm `default` chỉ để che một trường hợp mà hệ thống chưa xử lý.
+Because `BookingOutcome` is sealed and the two records are its permitted branches, `switch` can cover every case exhaustively. Adding a new branch lets the compiler identify places that need updating. Avoid adding a `default` branch merely to hide an unhandled case.
 
-### 7.3. Result tổng quát khi nhiều API cần dùng lại
+### 7.3. Generic Result When Multiple APIs Share a Shape
 
-Khi nhiều service có hợp đồng thành công/thất bại cùng hình dạng, có thể định nghĩa kiểu tổng quát:
+When several services share the same success/failure contract shape, you can define a generic type:
 
 ~~~java
 import java.util.Objects;
@@ -428,7 +428,7 @@ sealed interface Result<T, E>
 }
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 enum ValidationError { BLANK_NAME }
@@ -441,32 +441,32 @@ static Result<String, ValidationError> validateName(String name) {
 }
 ~~~
 
-Đây là **kiểu do dự án tự định nghĩa**, không phải API chuẩn `java.util.Result`. Khi đưa vào codebase thật, cần quy định null policy, tên lỗi, generic variance, cách `map/flatMap` result, logging, serialization và versioning. Không tạo abstraction quá tổng quát nếu một outcome riêng cho domain sẽ rõ hơn.
+This is a **project-defined type**, not a standard `java.util.Result` API. When adopting one in a real codebase, establish conventions for null policy, error naming, generic variance, `map/flatMap` on results, logging, serialization, and versioning. Do not over-generalize if a domain-specific outcome type is clearer.
 
-### 7.4. Kết quả có kiểu không tự đảm bảo recoverability
+### 7.4. Typed Results Do Not Guarantee Recoverability
 
-Một `Result.Err` chỉ phản ánh một tình huống lỗi theo hợp đồng. Nó không có nghĩa lỗi chắc chắn an toàn để retry. Ví dụ `PAYMENT_DECLINED` thường khác `NETWORK_TIMEOUT`; timeout có thể xảy ra **sau khi** hệ thống thanh toán đã nhận yêu cầu. Nếu tự động retry mà không có idempotency key, có nguy cơ thanh toán lặp.
+A `Result.Err` merely represents a failure case defined by the contract. It does not mean the error is safe to retry. For example, `PAYMENT_DECLINED` differs from `NETWORK_TIMEOUT`; a timeout might occur **after** the payment system received the request. Retrying automatically without an idempotency key risks duplicate charges.
 
-Thiết kế lỗi có kiểu nên phân biệt:
+Typed error design should separate:
 
-- Mã lỗi ổn định cho máy (`ErrorCode`, enum hoặc record).
-- Thông điệp hiển thị cho người dùng (không lộ dữ liệu nhạy cảm).
-- Nguyên nhân kỹ thuật và correlation ID cho log.
-- Chính sách có thể retry/không retry, thuộc transaction/boundary nào.
+- Machine-stable error code (`ErrorCode`, enum, or record).
+- User-facing display message (without exposing sensitive data).
+- Technical cause and correlation ID for logs.
+- Retryable vs. non-retryable policy, scoped to the appropriate transaction/boundary.
 
-## 8. Exception: phân biệt lỗi có kiểm tra và không kiểm tra
+## 8. Exceptions: Checked vs. Unchecked Errors
 
-Trong Java, các ngoại lệ thường được phân nhóm:
+In Java, exceptions are commonly grouped as:
 
-| Loại | Ví dụ | Đặc điểm |
+| Kind | Examples | Characteristics |
 | --- | --- | --- |
-| **Checked exception** | `IOException`, `SQLException` | Compiler yêu cầu catch hoặc khai báo `throws`, trừ trường hợp đặc biệt do ngôn ngữ quy định |
-| **Unchecked exception** | `IllegalArgumentException`, `IllegalStateException`, `NullPointerException` | Kế thừa `RuntimeException`, compiler không bắt buộc khai báo |
-| **Error** | `OutOfMemoryError`, `StackOverflowError` | Tình trạng nghiêm trọng của runtime; thường không phải nhánh nghiệp vụ để bắt và phục hồi |
+| **Checked exception** | `IOException`, `SQLException` | Compiler requires catching or declaring `throws`, except for language-specified exceptions |
+| **Unchecked exception** | `IllegalArgumentException`, `IllegalStateException`, `NullPointerException` | Extends `RuntimeException`; compiler does not require declaring |
+| **Error** | `OutOfMemoryError`, `StackOverflowError` | Severe runtime condition; normally not a business branch to catch and recover from |
 
-Cả `RuntimeException` và `Error` đều là **unchecked** theo ngữ nghĩa Java; tuy nhiên không nên dùng `Error` để báo lỗi validation hay kết quả dự kiến.
+Both `RuntimeException` and `Error` are **unchecked** in Java semantics; however, `Error` must not be used to report validation errors or expected outcomes.
 
-### 8.1. Vi phạm tiền điều kiện
+### 8.1. Precondition Violations
 
 ~~~java
 static int positivePageSize(int size) {
@@ -478,9 +478,9 @@ static int positivePageSize(int size) {
 }
 ~~~
 
-Ví dụ này giả định contract yêu cầu kích thước trang hợp lệ. Nếu form nhập liệu cần hiển thị lỗi từng trường, service ở **tầng validate** có thể trả `ValidationResult` thay vì ném exception mỗi lần người dùng gõ sai. Quy tắc chọn cơ chế phụ thuộc boundary và cách caller được thiết kế để phản hồi.
+This example assumes the contract requires a valid page size. If an input form needs to display per-field errors, a service at the **validation layer** can return a `ValidationResult` instead of throwing an exception on every user typo. The choice of mechanism depends on the boundary and how the caller is designed to respond.
 
-### 8.2. Vi phạm trạng thái
+### 8.2. State Violations
 
 ~~~java
 enum Status { NEW, CLOSED }
@@ -492,7 +492,7 @@ final class Session {
         if (status == Status.CLOSED) {
             throw new IllegalStateException("Session is closed");
         }
-        // Gửi dữ liệu theo hợp đồng của implementation.
+        // Send data per the implementation contract.
     }
 
     void close() {
@@ -501,9 +501,9 @@ final class Session {
 }
 ~~~
 
-`IllegalStateException` nói rằng yêu cầu thao tác **không hợp lệ trong trạng thái hiện tại**. Với hành vi domain bình thường như “đơn hàng đã đóng không thể hủy”, một kiểu `CancellationRejected` cũng có thể phù hợp hơn nếu caller thường xuyên phải xử lý tình huống đó.
+`IllegalStateException` indicates that the requested operation is **invalid in the current state**. For normal domain behavior such as "closed orders cannot be canceled", a `CancellationRejected` outcome type may also be more fitting if callers routinely handle that situation.
 
-### 8.3. Checked exception cho lỗi hệ thống có thể được xử lý
+### 8.3. Checked Exceptions for Handleable System Failures
 
 ~~~java
 import java.io.IOException;
@@ -516,13 +516,13 @@ static String loadRequiredFile(Path path) throws IOException {
 }
 ~~~
 
-Lời gọi `Files.readString` có thể báo `IOException`; dùng `throws IOException` để chuyển trách nhiệm xử lý lên caller thay vì tự chuyển mọi lỗi thành chuỗi rỗng.
+`Files.readString` can raise `IOException`; `throws IOException` passes handling responsibility to the caller rather than turning every failure into an empty string.
 
-**Checked/unchecked không quyết định hoàn toàn mức độ recoverability.** Một `IOException` có thể không thể phục hồi tại tầng hiện tại; một `IllegalArgumentException` có thể được chuyển thành phản hồi 400 ở HTTP boundary. Chọn theo hợp đồng và vị trí xử lý.
+**Checked vs. unchecked does not solely determine recoverability.** An `IOException` may be unrecoverable at the current layer, while an `IllegalArgumentException` may be turned into a 400 response at the HTTP boundary. Choose based on contract and handling location.
 
-## 9. Kết hợp Optional với exception mà không che mất lỗi
+## 9. Combining Optional with Exceptions Without Masking Errors
 
-Một API đọc file cấu hình **tùy chọn** có thể diễn đạt “file không tồn tại” bằng empty, nhưng vẫn giữ exception khi dữ liệu không đọc được:
+An API reading an **optional** configuration file can express "file does not exist" via empty, while still preserving exceptions when data cannot be read:
 
 ~~~java
 import java.io.IOException;
@@ -543,25 +543,25 @@ static Optional<String> loadOptionalConfig(Path path)
 }
 ~~~
 
-Hợp đồng ở đây là **thiếu file được xem là không cấu hình**, còn lỗi permission, dữ liệu hỏng hoặc sự cố I/O khác phải được truyền lên. Nếu một ứng dụng không cho phép thiếu thư mục cha hoặc yêu cầu cấu hình bắt buộc, ngay cả `NoSuchFileException` cũng nên được truyền lên, không đổi thành empty.
+Here the contract is that **a missing file means unconfigured**, whereas permission errors, corrupted data, or other I/O failures must propagate upward. If an application forbids missing parent directories or requires configuration to be present, even `NoSuchFileException` should propagate rather than turning into empty.
 
-Việc `readString` trả chuỗi rỗng khi file rỗng là **kết quả có giá trị**, khác với file không tồn tại. `Optional.of("")` là present và không được đổi thành empty trừ khi contract nói “nội dung rỗng tương đương không cấu hình”.
+When `readString` returns an empty string for a zero-byte file, that is a **present value**, distinct from a missing file. `Optional.of("")` is present and should not be turned into empty unless the contract explicitly equates empty content with unconfigured.
 
-### 9.1. Đừng kiểm tra exists trước rồi mới đọc
+### 9.1. Do Not Check `exists` Before Reading
 
-Không nên thiết kế như sau:
+Avoid designing like this:
 
 ~~~java
-// Dễ gặp time-of-check/time-of-use race:
+// Prone to time-of-check/time-of-use race:
 // if (Files.exists(path)) {
 //     return Optional.of(Files.readString(path));
 // }
 // return Optional.empty();
 ~~~
 
-File có thể bị xóa, thay thế hoặc thay đổi quyền truy cập giữa hai lời gọi. Xử lý **trực tiếp** lỗi cụ thể phát sinh từ thao tác đọc sẽ phản ánh chính xác hơn kết quả thực tế tại thời điểm thao tác. Trong các hệ thống cần bảo mật hoặc chống race nghiêm ngặt, còn phải xét symlink, quyền truy cập và tính nguyên tử ở cấp filesystem.
+The file can be deleted, replaced, or have its permissions changed between the two calls. Handling the specific error arising **directly** from the read operation reflects the actual state at the moment of access more accurately. In systems with strict security or race requirements, also consider symlinks, permissions, and filesystem-level atomicity.
 
-### 9.2. Không bắt mọi RuntimeException để trả empty
+### 9.2. Do Not Catch Every RuntimeException to Return Empty
 
 ~~~java
 // Anti-pattern:
@@ -572,36 +572,36 @@ File có thể bị xóa, thay thế hoặc thay đổi quyền truy cập giữ
 // }
 ~~~
 
-Đoạn này biến cả lỗi lập trình, null không mong muốn, timeout và thất bại hệ thống thành “không có dữ liệu”. Phần mềm ở tầng trên có thể ghi đè dữ liệu đúng bằng giá trị mặc định vì hiểu sai trạng thái.
+This turns programming bugs, unexpected nulls, timeouts, and system failures into "no data". Higher layers may overwrite valid data with defaults because they misinterpret the state.
 
-## 10. Result, Optional và exception có thể tồn tại trong cùng một luồng
+## 10. Result, Optional, and Exceptions Can Coexist in One Flow
 
-Một dịch vụ có thể dùng cả ba cơ chế tại **những lớp khác nhau**:
+A service can apply all three mechanisms at **different layers**:
 
 ~~~text
 HTTP request
     |
     v
-Kiểm tra tiền điều kiện API
-    |-- sai contract --> IllegalArgumentException hoặc lỗi validate có kiểu
+Validate API preconditions
+    |-- contract violation --> IllegalArgumentException or typed validation error
     |
     v
-Tìm bản ghi bằng repository
-    |-- hoàn tất nhưng không có --> Optional.empty()
-    |-- tìm thấy -------------> Optional.of(Entity)
-    |-- I/O/DB failure --------> Exception (giữ cause)
+Look up record via repository
+    |-- completed, not found --> Optional.empty()
+    |-- found -----------------> Optional.of(Entity)
+    |-- I/O/DB failure --------> Exception (preserving cause)
     |
     v
-Áp dụng quy tắc domain
-    |-- được chấp nhận --------> Outcome.Accepted
-    |-- từ chối dự kiến -------> Outcome.Rejected(code, detail)
+Apply domain rules
+    |-- accepted --------------> Outcome.Accepted
+    |-- expected rejection ----> Outcome.Rejected(code, detail)
     |
     v
 HTTP/CLI/UI boundary
-    |-- chuyển thành phản hồi rõ ràng; log lỗi kỹ thuật an toàn
+    |-- translate to clear response; log technical errors safely
 ~~~
 
-Ví dụ một search API trả `Optional<User>` nhưng vẫn cho phép lỗi hạ tầng truyền lên:
+Example search API returning `Optional<User>` while still allowing infrastructure errors to propagate:
 
 ~~~java
 import java.io.IOException;
@@ -625,21 +625,21 @@ static String renderUser(UserRepository repository, long id)
 }
 ~~~
 
-Caller của `renderUser` có thể nhận chuỗi `"(not found)"` nếu dữ liệu vắng mặt, nhưng vẫn được thông báo bằng exception khi repository không thể thực thi truy vấn. Việc hiển thị fallback là quyết định của tầng UI; không nhất thiết dùng fallback đó ở các tầng quan trọng như thanh toán hoặc phân quyền.
+Callers of `renderUser` receive `"(not found)"` if the record is absent, yet are still notified by exception when the repository cannot execute the query. Displaying a fallback is a UI-layer decision; do not automatically apply such fallbacks in critical layers such as payments or authorization.
 
-## 11. Khi cả thành công rỗng và thất bại đều quan trọng
+## 11. When Both Empty Success and Failure Matter
 
-Đôi lúc một API có thể hoàn tất thành công nhưng không có dữ liệu, **và** có thể nhận một lỗi nghiệp vụ dự kiến cần thông điệp riêng. Có ba cách mô hình hóa tùy mức độ phức tạp.
+Sometimes an API can complete normally with no data **and** can also produce an expected business failure needing its own message. There are three modeling options depending on complexity.
 
-### Cách A: Optional + exception
+### Option A: `Optional` + Exception
 
 ~~~java
 Optional<Order> findOrder(String id) throws IOException;
 ~~~
 
-Có giá trị / vắng mặt / lỗi I/O được tách tự nhiên. Dùng khi ít biến thể kết quả.
+Present / absent / I/O error are separated naturally. Use when there are few outcome variants.
 
-### Cách B: Kiểu outcome có ba hoặc nhiều nhánh
+### Option B: Outcome Type with Three or More Branches
 
 ~~~java
 sealed interface LookupOutcome
@@ -653,33 +653,33 @@ sealed interface LookupOutcome
 }
 ~~~
 
-Dùng khi caller phải phân nhánh cụ thể và có lý do được chuẩn hóa.
+Use when the caller must branch explicitly with standardized reasons.
 
-### Cách C: Result<Optional<T>, E>
+### Option C: `Result<Optional<T>, E>`
 
 ~~~java
 Result<Optional<Customer>, LookupError> lookup(...);
 ~~~
 
-Dòng trên là **chữ ký minh họa**, dùng kiểu `Result<T,E>` tự định nghĩa ở phần 7 và một kiểu `LookupError` do dự án định nghĩa. Nó biểu diễn:
+The line above is an **illustrative signature** using the custom `Result<T,E>` from section 7 and a project-defined `LookupError` type. It represents:
 
-- `Ok(Optional.of(value))`: hoàn tất và tìm thấy.
-- `Ok(Optional.empty())`: hoàn tất và không tìm thấy.
-- `Err(error)`: thất bại có kiểu.
+- `Ok(Optional.of(value))`: completed and found.
+- `Ok(Optional.empty())`: completed and not found.
+- `Err(error)`: typed failure.
 
-Cách này chính xác về mặt ngữ nghĩa nhưng dễ dẫn tới cấu trúc lồng khó đọc. Nếu số nhánh ít và mang ý nghĩa domain riêng, sealed outcome ba nhánh có thể rõ hơn. Đừng dùng `Optional<Result<T,E>>` và `Result<Optional<T>,E>` như thể hai kiểu này tương đương; mỗi tầng mang một câu hỏi khác nhau.
+This is semantically exact but easily leads to hard-to-read nested structures. When there are few branches with domain-specific meaning, a three-branch sealed outcome can be clearer. Do not treat `Optional<Result<T,E>>` and `Result<Optional<T>,E>` as equivalent; each nesting order asks a different question.
 
-## 12. Không chuyển exception thành Result một cách tùy tiện
+## 12. Do Not Convert Exceptions into `Result` Arbitrarily
 
-Có thể hữu ích khi chuyển **một nhóm exception đã dự đoán rõ** thành một nhánh thất bại có kiểu, ví dụ service chuyển `DuplicateKeyException` của database thành `AccountAlreadyExists` ở tầng domain. Nhưng phải tránh:
+It can be helpful to convert **a well-anticipated group of exceptions** into a typed failure branch—for instance, a service translating a database `DuplicateKeyException` into `AccountAlreadyExists` in the domain layer. However, avoid:
 
-- Bắt `Throwable` hoặc `Error` rồi coi là thất bại thông thường.
-- Dùng một enum `UNKNOWN_ERROR` và loại bỏ stack trace/cause mà không logging.
-- Bắt `NullPointerException` do bug rồi coi là “không tìm thấy”.
-- Tạo quá nhiều biến thể lỗi mà caller không thể xử lý khác nhau.
-- Chuyển timeout thành “bị từ chối nghiệp vụ” nếu kết quả thực tế còn chưa xác định.
+- Catching `Throwable` or `Error` and treating them as normal failures.
+- Using an `UNKNOWN_ERROR` enum and discarding the stack trace/cause without logging.
+- Catching a bug-induced `NullPointerException` and treating it as "not found".
+- Creating too many error variants that callers cannot handle differently.
+- Turning a timeout into "business rejection" when the actual outcome is still uncertain.
 
-Khi cần chuyển đổi ở boundary, hãy giữ thông tin nguyên nhân:
+When translation is needed at a boundary, preserve cause details:
 
 ~~~java
 import java.io.IOException;
@@ -697,9 +697,9 @@ static String readOrFail(Path path) {
 }
 ~~~
 
-`UncheckedIOException` phù hợp khi một API không khai báo checked IOException nhưng lỗi đọc vẫn phải truyền lên. Nó **không** biến lỗi thành kết quả nghiệp vụ bình thường. Với file chứa dữ liệu bí mật hoặc đường dẫn nhạy cảm, cần xem xét thông điệp log/exception để tránh lộ thông tin.
+`UncheckedIOException` fits when an API does not declare checked `IOException` yet read errors still must propagate. It does **not** turn an error into a normal business result. For files containing secrets or sensitive paths, review log/exception messages to avoid leaking data.
 
-### 12.1. Giữ cause khi bọc exception
+### 12.1. Preserving Cause When Wrapping Exceptions
 
 ~~~java
 public final class CatalogAccessException
@@ -712,24 +712,24 @@ public final class CatalogAccessException
 }
 ~~~
 
-Bọc một exception có thể giúp tầng trên hiểu context, nhưng `new CatalogAccessException("failed", ex)` phải giữ `ex` làm cause. Việc chỉ tạo `new RuntimeException("failed")` và bỏ exception gốc sẽ khiến việc điều tra lỗi khó khăn.
+Wrapping an exception helps upper layers understand context, so `new CatalogAccessException("failed", ex)` must retain `ex` as its cause. Creating only `new RuntimeException("failed")` and dropping the original exception makes debugging difficult.
 
-## 13. Vòng đời tài nguyên và Optional
+## 13. Resource Lifecycle and `Optional`
 
-`Optional` chỉ mô tả **có/không có giá trị**, không sở hữu và không tự đóng tài nguyên. Một `Optional<InputStream>` hoặc `Optional<Stream<String>>` không tự biến tài nguyên bên trong thành an toàn.
+`Optional` describes only **presence/absence of a value**; it neither owns nor closes resources. An `Optional<InputStream>` or `Optional<Stream<String>>` does not make the enclosed resource safe automatically.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
-// API sau giao tài nguyên cho caller nhưng contract sở hữu chưa rõ:
+// This API hands a resource to the caller with an unclear ownership contract:
 // Optional<InputStream> openMaybe(Path path);
 ~~~
 
-Nếu trả resource, phải nêu rõ **ai gọi close()**, trường hợp empty, cách xử lý lỗi mở, và liệu caller có được dùng nhiều lần không. Với tài nguyên có vòng đời ngắn, thường dễ thiết kế một phương thức mở, dùng và đóng trong cùng phạm vi hơn.
+If returning a resource, explicitly state **who calls `close()`**, the empty case, how open errors are handled, and whether the caller can reuse it. For short-lived resources, it is usually simpler to design a method that opens, uses, and closes within the same scope.
 
-### 13.1. Try-with-resources và kết quả Optional
+### 13.1. `try-with-resources` and `Optional` Results
 
-Ví dụ lấy dòng đầu tiên không rỗng từ tệp:
+Example fetching the first non-blank line from a file:
 
 ~~~java
 import java.io.IOException;
@@ -751,27 +751,27 @@ static Optional<String> firstNonBlankLine(Path path)
 }
 ~~~
 
-Ở đây có **ba tình huống**:
+There are **three outcomes** here:
 
-- File đọc được và có dòng hợp lệ → `Optional.of(line)`.
-- File đọc được nhưng không có dòng phù hợp → `Optional.empty()`.
-- Không mở hoặc đọc được file → exception.
+- File is readable and has a matching line → `Optional.of(line)`.
+- File is readable but has no matching line → `Optional.empty()`.
+- File cannot be opened or read → exception.
 
-`findFirst()` là terminal operation nhưng **không tự đóng** Stream; `try-with-resources` bảo đảm gọi `close()`. Lỗi khi traversal của `Files.lines` có thể phát sinh dưới dạng `UncheckedIOException`; `throws IOException` trong chữ ký không loại trừ unchecked exception này. Nếu API muốn chuẩn hóa mọi lỗi đọc thành `IOException`, có thể catch `UncheckedIOException` tại boundary có chủ đích và lấy `getCause()`.
+`findFirst()` is a terminal operation, yet **does not automatically close** the `Stream`; `try-with-resources` ensures `close()` runs. Traversal errors on `Files.lines` can arise as `UncheckedIOException`; `throws IOException` in the signature does not prevent this unchecked exception. If an API wants to normalize all read errors to `IOException`, it can purposefully catch `UncheckedIOException` at the boundary and inspect `getCause()`.
 
-Không trả một lazy Stream được tạo bên trong `try-with-resources` sau khi block đã đóng resource. Cần hoàn tất terminal operation **trước khi rời scope**.
+Do not return a lazy `Stream` created inside `try-with-resources` after the block has closed the resource. Complete a terminal operation **before leaving scope**.
 
-### 13.2. Suppressed exceptions không được quên
+### 13.2. Do Not Forget Suppressed Exceptions
 
-Nếu thân `try` ném một exception và `close()` cũng ném exception, Java giữ **exception từ thân try làm exception chính** và đưa lỗi close vào danh sách **suppressed exceptions**:
+If the `try` body throws an exception and `close()` also throws an exception, Java keeps the **exception from the `try` body as primary** and places the close failure in **suppressed exceptions**:
 
 ~~~java
 try (Resource resource = openResource()) {
-    process(resource); // có thể ném lỗi A
-} // close() có thể ném lỗi B, lỗi B sẽ bị suppressed nếu A đã xảy ra
+    process(resource); // may throw error A
+} // close() may throw error B; B is suppressed if A already occurred
 ~~~
 
-Đây là **mã giả** vì `Resource`/`openResource`/`process` chưa được định nghĩa. Với đối tượng Throwable thực tế, dùng `getSuppressed()` để xem các exception phụ:
+This is **pseudocode** because `Resource`/`openResource`/`process` are not defined. For real `Throwable` objects, use `getSuppressed()` to inspect secondary exceptions:
 
 ~~~java
 static void reportSuppressed(Throwable failure) {
@@ -781,70 +781,70 @@ static void reportSuppressed(Throwable failure) {
 }
 ~~~
 
-Nếu bạn catch một exception rồi chỉ lấy message để trả `Result.Err` hoặc `Optional.empty()`, thông tin **cause** và **suppressed exceptions** có thể bị mất. Khi chuyển đổi lỗi, hãy xác định rõ nơi log/truy xuất lỗi kỹ thuật. Không dùng `finally { return ...; }` vì `return` trong finally có thể che lấp exception từ thân try.
+If you catch an exception and take only its message to return `Result.Err` or `Optional.empty()`, **cause** and **suppressed exceptions** information can be lost. When translating errors, decide explicitly where technical errors are logged or surfaced. Never write `finally { return ...; }`, because returning in `finally` can mask exceptions from the `try` body.
 
-## 14. Phân loại lỗi tại API boundary
+## 14. Classifying Errors at API Boundaries
 
-Một ứng dụng có các tầng repository → domain → HTTP controller nên quy định nhất quán:
+An application layered as repository → domain → HTTP controller should define consistent rules:
 
-| Tầng | Đầu vào/kết quả | Xử lý phù hợp |
+| Layer | Input/output | Appropriate handling |
 | --- | --- | --- |
-| Repository | Tìm bản ghi theo ID | `Optional<T>` cho vắng mặt; exception cho DB/I/O failure |
-| Domain service | Điều kiện nghiệp vụ | Outcome/Result cho trạng thái từ chối dự kiến |
-| API validator | Request sai định dạng/giới hạn | Validation result có lỗi trường, hoặc exception input contract theo thiết kế |
-| HTTP boundary | Chuyển outcome/exception sang HTTP response | Không lộ thông tin nội bộ; giữ log/correlation ID |
-| Batch processor | Xử lý nhiều mục | Kiểu kết quả từng mục nếu lỗi từng mục được chấp nhận; exception cho lỗi toàn lô |
+| Repository | Look up record by ID | `Optional<T>` for absence; exception for DB/I/O failure |
+| Domain service | Business conditions | Outcome/Result for expected rejection states |
+| API validator | Malformed/out-of-bounds request | Validation result with field errors, or input-contract exception per design |
+| HTTP boundary | Map outcome/exception to HTTP response | Never expose internal info; keep logs/correlation IDs |
+| Batch processor | Process multiple items | Per-item result type if per-item failure is acceptable; exception for whole-batch failure |
 
-Ví dụ mapping phản hồi (mang tính minh họa, không buộc mọi API phải dùng giống nhau):
+Example response mapping (illustrative; not every API must match identically):
 
-| Tình huống | HTTP response thường dùng |
+| Situation | Typical HTTP response |
 | --- | --- |
-| Thành công có dữ liệu | 200 |
-| Tạo thành công | 201 |
-| Không có tài nguyên yêu cầu | 404 |
-| Đầu vào sai | 400 hoặc 422 tùy contract |
-| Xung đột nghiệp vụ | 409 |
-| Dịch vụ phụ trợ tạm không khả dụng | 503 |
-| Lỗi không dự đoán được | 500 |
+| Success with data | 200 |
+| Created successfully | 201 |
+| Requested resource absent | 404 |
+| Invalid input | 400 or 422 depending on contract |
+| Business conflict | 409 |
+| Downstream dependency temporarily unavailable | 503 |
+| Unexpected error | 500 |
 
-**Đừng** gửi trực tiếp stack trace, nội dung `SQLException`, thông tin kết nối hoặc secret vào HTTP response. Ghi log an toàn có correlation ID, trả mã lỗi công khai ổn định và phân biệt lỗi client/server theo contract.
+**Do not** send raw stack traces, `SQLException` messages, connection details, or secrets in HTTP responses. Log safely with a correlation ID, return a stable public error code, and distinguish client vs. server errors per contract.
 
-## 15. Null, Optional và database: các góc cạnh cần nhớ
+## 15. `null`, `Optional`, and Databases: Edge Cases to Remember
 
-### 15.1. Optional của Optional thường khó đọc
+### 15.1. `Optional` of `Optional` Is Usually Hard to Read
 
 ~~~java
 Optional<Optional<String>> nested =
         Optional.of(Optional.empty());
 ~~~
 
-`nested` là **present** nhưng giá trị bên trong là **empty**. Đây có thể mang ý nghĩa cụ thể trong một vài mô hình ba trạng thái, nhưng không nên tạo tự động chỉ vì dùng `map` thay vì `flatMap`. Nếu ba trạng thái có nghĩa nghiệp vụ, hãy cân nhắc outcome có tên rõ ràng.
+`nested` is **present**, while the inner value is **empty**. This can have a specific meaning in a few tri-state models, yet should never happen accidentally because `map` was used instead of `flatMap`. If three states carry business meaning, consider a clearly named outcome type.
 
-### 15.2. Optional làm field hoặc tham số
+### 15.2. `Optional` as a Field or Parameter
 
-Javadoc của `Optional` nêu mục đích chủ yếu là **method return type**. Việc dùng `Optional` cho field hoặc tham số không bị Java cấm tuyệt đối, nhưng thường gây nhiều lớp container, tương tác khó với mapper/serialization và khiến caller phải gói những giá trị vốn đã biết có mặt.
+The Javadoc of `Optional` states its intended purpose is primarily as a **method return type**. Using `Optional` for fields or parameters is not strictly forbidden by Java, yet often creates extra wrapper layers, awkward interactions with mappers/serialization, and forces callers to wrap values already known to exist.
 
-Thông thường:
+Usually:
 
 ~~~java
-// Contract: trả Optional nếu tìm được hoặc không tìm được.
+// Contract: return Optional if found or not found.
 Optional<Customer> findCustomer(long id);
 
-// Contract: tham số bắt buộc; kiểm tra null nếu cần.
+// Contract: required parameter; check null if needed.
 void updateCustomer(Customer customer);
 ~~~
 
-Nếu yêu cầu nhập liệu có ba trạng thái **không truyền trường / truyền null / truyền giá trị**, `Optional<T>` đôi khi vẫn **không đủ** để giữ toàn bộ khác biệt. Hãy dùng DTO/patch type có hợp đồng rõ ràng về field presence.
+If an input contract needs three states—**field omitted / null passed / value passed**—`Optional<T>` is still often **insufficient** to preserve the full distinction. Use a DTO/patch type with an explicit contract for field presence.
 
-### 15.3. Optional không tự hỗ trợ Java Object Serialization
+### 15.3. `Optional` Does Not Support Java Object Serialization
 
-`Optional` không triển khai `Serializable`. Nếu dữ liệu cần lưu trữ hoặc truyền qua giao thức, hãy thiết kế một DTO/schema phù hợp thay vì mặc định đưa `Optional` vào field và kỳ vọng Java native serialization hoạt động.
+`Optional` does not implement `Serializable`. When data must be persisted or sent over a wire protocol, design an appropriate DTO/schema rather than putting `Optional` into fields and expecting native Java serialization to work.
 
-Điều này không có nghĩa một framework JSON không thể hỗ trợ Optional; khả năng hỗ trợ phụ thuộc phiên bản thư viện và cách cấu hình. Không suy ra hợp đồng của một framework từ Java SE API.
+This does not mean JSON frameworks cannot support `Optional`; support depends on library version and configuration. Do not infer a framework's contract from the Java SE API alone.
 
-### 15.4. Primitive Optional
+### 15.4. Primitive Optionals
 
-Java có `OptionalInt`, `OptionalLong` và `OptionalDouble` để biểu diễn giá trị primitive tùy chọn mà không cần gói thành `Integer`/`Long`/`Double`:
+Java provides `OptionalInt`, `OptionalLong`, and `OptionalDouble` to represent optional primitive values without boxing into `Integer`/`Long`/`Double`:
 
 ~~~java
 import java.util.OptionalInt;
@@ -857,32 +857,32 @@ OptionalInt firstEven = IntStream.of(1, 3, 6, 8)
 System.out.println(firstEven.orElse(-1)); // 6
 ~~~
 
-Các primitive Optional có API tương tự nhưng **không phải** `Optional<Integer>`; lưu ý khi thiết kế generic APIs hoặc ánh xạ giữa primitive/object streams.
+Primitive Optionals have similar APIs yet are **not** `Optional<Integer>`; keep this in mind when designing generic APIs or converting between primitive and object streams.
 
-## 16. Những lỗi phổ biến khi kết hợp ba cơ chế
+## 16. Common Mistakes When Combining the Three Mechanisms
 
-| Anti-pattern | Hệ quả | Cách thay thế |
+| Anti-pattern | Consequence | Alternative |
 | --- | --- | --- |
-| Trả `null` thay cho `Optional.empty()` | Caller phải kiểm tra hai tầng vắng mặt | Bảo đảm Optional bản thân không null |
-| Catch `Exception` rồi trả empty | Mất khác biệt giữa không tìm thấy và lỗi hệ thống | Chỉ chuyển lỗi được phép thành empty |
-| Dùng `Optional.get()` khắp nơi | Có thể ném `NoSuchElementException` khó kiểm soát | `map/flatMap/orElseThrow` với contract rõ |
-| Dùng `isPresent() + get()` cho pipeline đơn giản | Nhiều nhánh và dễ bỏ sót trường hợp empty | `map/filter/flatMap/ifPresentOrElse` |
-| `orElse(expensiveFallback())` | Tính fallback dù Optional present | `orElseGet(() -> expensiveFallback())` |
-| Dùng `Optional.filter` để validate nhiều lỗi | Mất lý do bị loại | Result/outcome với error code |
-| Dùng exception cho mọi lần người dùng nhập sai form | Control flow rối và khó tổng hợp lỗi | Validation outcome cho nhánh dự kiến |
-| Trả `Result.Err("something failed")` với mọi lỗi | Thiếu thông tin khắc phục | Error type có mã/lý do rõ |
-| Bắt exception rồi ném cái mới không có cause | Mất stack trace nguyên nhân | Exception wrapping với `cause` |
-| Catch cả `Throwable` và coi là lỗi nghiệp vụ | Nuốt cả `Error` nghiêm trọng | Bắt đúng kiểu lỗi có thể xử lý |
-| Trả `Optional<InputStream>` không ghi contract | Caller dễ rò rỉ tài nguyên | Xác định ownership hoặc xử lý trong try-with-resources |
-| Terminal Stream xong tưởng resource tự đóng | File descriptor có thể mở | Dùng try-with-resources |
-| Trả Result từ khối try nhưng nuốt lỗi close | Mất thông tin lỗi tài nguyên | Tôn trọng suppressed exceptions; log/propagate có chủ đích |
-| Dùng `Optional.empty()` làm “access denied” | Có thể che sai lầm bảo mật hoặc đánh lừa caller | Phân biệt chính sách ẩn tài nguyên với quyền bị từ chối |
+| Returning `null` instead of `Optional.empty()` | Callers must check two levels of absence | Ensure the `Optional` itself is never null |
+| Catching `Exception` and returning empty | Blurs the distinction between not found and system error | Convert only authorized errors into empty |
+| Calling `Optional.get()` everywhere | Can throw hard-to-trace `NoSuchElementException` | `map/flatMap/orElseThrow` with clear contracts |
+| Using `isPresent() + get()` for simple pipelines | Extra branching and easy to miss empty cases | `map/filter/flatMap/ifPresentOrElse` |
+| `orElse(expensiveFallback())` | Computes fallback even when `Optional` is present | `orElseGet(() -> expensiveFallback())` |
+| Using `Optional.filter` to validate multiple rules | Loses rejection reason | Result/outcome with error codes |
+| Throwing exceptions on every form input mistake | Tangled control flow and hard to aggregate errors | Validation outcome for expected branches |
+| Returning `Result.Err("something failed")` for all failures | Lacks actionable details | Error type with clear codes/reasons |
+| Catching an exception and throwing a new one without cause | Loses original stack trace | Exception wrapping with `cause` |
+| Catching `Throwable` as a business error | Swallows critical `Error` conditions | Catch handleable error types |
+| Returning `Optional<InputStream>` without a contract | Callers easily leak resources | Define ownership or manage inside `try-with-resources` |
+| Assuming terminal Stream closes resources automatically | File descriptors may stay open | Use `try-with-resources` |
+| Returning `Result` from `try` while swallowing `close` errors | Loses resource failure info | Respect suppressed exceptions; log/propagate deliberately |
+| Using `Optional.empty()` for "access denied" | Can hide security bugs or mislead callers | Separate resource-hiding policy from access denial |
 
-## 17. Mẫu kiểm thử nên có
+## 17. Test Patterns to Include
 
-Với API trả `Optional<T>`, kiểm thử cả present và empty; đồng thời kiểm tra lỗi hệ thống **không** bị chuyển nhầm thành empty.
+For APIs returning `Optional<T>`, test both present and empty cases, and also verify that system errors are **not** mistakenly turned into empty.
 
-Ví dụ JUnit Jupiter (giả định `InMemoryCustomers` ở phần 3 đã được khai báo):
+JUnit Jupiter example (assuming `InMemoryCustomers` from section 3 is declared):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -916,55 +916,55 @@ class CustomerLookupTest {
 }
 ~~~
 
-Với kiểu Result:
+For `Result` types:
 
-- Đầu vào hợp lệ → nhánh `Accepted/Ok`.
-- Lỗi nghiệp vụ dự kiến → nhánh `Rejected/Err` đúng mã.
-- Lỗi hạ tầng → được truyền riêng, không chuyển thành `Rejected` sai nghĩa.
-- Đổi/đưa thêm nhánh sealed → cập nhật switch exhaustively.
+- Valid input → `Accepted/Ok` branch.
+- Expected business rejection → `Rejected/Err` branch with the right code.
+- Infrastructure error → propagated separately, not misrepresented as `Rejected`.
+- Adding/changing a sealed branch → `switch` updated exhaustively.
 
-Với resource:
+For resources:
 
-- Thành công → resource được đóng.
-- Thân xử lý ném exception → resource vẫn được đóng.
-- `close()` ném exception → suppressed exception được giữ đúng.
-- Không tìm thấy dữ liệu trong file hợp lệ → Optional empty; file không đọc được → exception.
+- Success → resource is closed.
+- Processing body throws → resource is still closed.
+- `close()` throws → suppressed exception is preserved accurately.
+- No matching data in a valid file → `Optional.empty()`; unreadable file → exception.
 
-## 18. Checklist thiết kế API và review
+## 18. API Design and Review Checklist
 
-- [ ] Hợp đồng đã nêu rõ “vắng mặt bình thường”, “từ chối nghiệp vụ” và “lỗi thực thi”.
-- [ ] Không gộp lỗi database/network/permission vào `Optional.empty()`.
-- [ ] Optional được ưu tiên cho kiểu trả về có thể không có giá trị; bản thân Optional không null.
-- [ ] Dùng `of` và `ofNullable` đúng với null policy.
-- [ ] Dùng `orElseGet` khi fallback tốn kém hoặc có side effect.
-- [ ] Không dùng `map` để che lỗi null nếu null vi phạm invariant.
-- [ ] Dùng `flatMap` khi mapper đã trả Optional.
-- [ ] Không dùng `filter` làm validation nếu caller cần biết lý do.
-- [ ] Kiểu Result/outcome có những nhánh gắn với hành động xử lý thực tế.
-- [ ] Sealed outcome và pattern matching switch xử lý đủ các trường hợp.
-- [ ] Ngoại lệ vi phạm tiền điều kiện/trạng thái có loại và thông điệp phù hợp.
-- [ ] Checked exception được xử lý hoặc truyền lên đúng boundary.
-- [ ] Exception được wrap có giữ `cause` khi cần.
-- [ ] Không bắt `Error` để coi như lỗi nghiệp vụ bình thường.
-- [ ] Resource I/O được đóng bằng try-with-resources; không trả stream đã đóng.
-- [ ] Nếu trả resource cho caller, ownership và close contract đã được tài liệu hóa.
-- [ ] Lỗi close/suppressed được xem xét trong logging và debugging.
-- [ ] Boundary không lộ stack trace, connection details hoặc secret.
-- [ ] Bài test có đủ present/empty/rejected/exception/resource failure.
+- [ ] Does the contract clearly separate "normal absence", "business rejection", and "execution failure"?
+- [ ] Are database/network/permission errors never collapsed into `Optional.empty()`?
+- [ ] Is `Optional` preferred for potentially absent return types, and is the `Optional` itself never null?
+- [ ] Are `of` and `ofNullable` used consistently with the null policy?
+- [ ] Is `orElseGet` used when the fallback is expensive or has side effects?
+- [ ] Is `map` not masking null bugs where null violates an invariant?
+- [ ] Is `flatMap` used when the mapper already returns `Optional`?
+- [ ] Is `filter` avoided for validation when the caller needs to know the reason?
+- [ ] Do `Result`/outcome branches correspond to concrete handling actions?
+- [ ] Do sealed outcomes and pattern-matching `switch` handle all cases exhaustively?
+- [ ] Do precondition/state-violation exceptions have appropriate types and messages?
+- [ ] Are checked exceptions handled or propagated to the right boundary?
+- [ ] Do wrapped exceptions preserve `cause` when needed?
+- [ ] Is `Error` never caught and treated as an ordinary business error?
+- [ ] Are I/O resources closed with `try-with-resources`, never returning an already-closed stream?
+- [ ] If returning a resource to a caller, are ownership and the close contract documented?
+- [ ] Are `close`/suppressed errors accounted for in logging and debugging?
+- [ ] Do boundaries avoid leaking stack traces, connection details, or secrets?
+- [ ] Do tests cover present, empty, rejected, exception, and resource-failure cases?
 
-## 19. Nguồn tài liệu chính thức
+## 19. Official Documentation Sources
 
-- [Java SE 27 API — Optional](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html) — container có thể vắng mặt, `map`/`flatMap`/`orElseGet`/`orElseThrow` và lưu ý value-based class.
-- [Java SE 27 API — OptionalInt](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/OptionalInt.html) — Optional chuyên biệt cho primitive `int`.
-- [Java SE 27 API — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html) — cause, stack trace và suppressed exceptions.
-- [Java SE 27 API — RuntimeException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/RuntimeException.html) — unchecked exception.
-- [Java SE 27 API — IOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/IOException.html) — checked exception cho thao tác I/O thất bại.
-- [Java SE 27 API — UncheckedIOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html) — bọc lỗi I/O thành unchecked exception khi hợp đồng cần.
-- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `readString`, `lines`, `NoSuchFileException` và resource lifecycle.
-- [Java SE 27 API — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html) — hợp đồng đóng tài nguyên.
-- [JLS Java SE 27 §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3) — đóng tài nguyên và suppressed exceptions.
-- [JLS Java SE 27 §8.1.1.2 — sealed classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.1.1.2) — tập subtype được phép.
-- [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — sealed classes chính thức từ Java 17.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern switch chính thức từ Java 21.
+- [Java SE 27 API — Optional](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html) — container for potentially absent values, `map`/`flatMap`/`orElseGet`/`orElseThrow`, and value-based class notes.
+- [Java SE 27 API — OptionalInt](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/OptionalInt.html) — specialized Optional for primitive `int`.
+- [Java SE 27 API — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html) — cause, stack trace, and suppressed exceptions.
+- [Java SE 27 API — RuntimeException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/RuntimeException.html) — unchecked exceptions.
+- [Java SE 27 API — IOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/IOException.html) — checked exception for failed I/O operations.
+- [Java SE 27 API — UncheckedIOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html) — wrapping I/O failures as unchecked exceptions when required by contract.
+- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `readString`, `lines`, `NoSuchFileException`, and resource lifecycle.
+- [Java SE 27 API — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html) — resource-closing contract.
+- [JLS Java SE 27 §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3) — resource closing and suppressed exceptions.
+- [JLS Java SE 27 §8.1.1.2 — sealed classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.1.1.2) — permitted subtype sets.
+- [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — sealed classes finalized since Java 17.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern switch finalized since Java 21.
 
-**Kết luận:** `Optional<T>` trả lời câu hỏi **“có giá trị hay không?”**; một kiểu `Result/Outcome` trả lời **“thao tác nghiệp vụ kết thúc theo nhánh nào?”**; exception trả lời **“vì sao không thể thực hiện đúng hợp đồng hiện tại?”**. Kết hợp đúng ba cơ chế giúp API rõ ràng, giữ nguyên dấu vết lỗi và quản lý tài nguyên an toàn trong Java 27.
+**Conclusion:** `Optional<T>` answers **"is there a value or not?"**; a `Result/Outcome` type answers **"which business branch did the operation end in?"**; and an exception answers **"why could the current contract not be fulfilled?"**. Combining all three cleanly yields clear APIs, preserved error trails, and safe resource management in Java 27.

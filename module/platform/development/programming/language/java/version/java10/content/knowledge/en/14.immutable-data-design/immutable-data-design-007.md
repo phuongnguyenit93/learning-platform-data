@@ -1,21 +1,21 @@
-# Công bố dữ liệu và các quan hệ đồng bộ cần thiết khi thiết kế dữ liệu chỉ đọc (Java 10+)
+# Publishing Data and Required Synchronization Relationships in Read-Only Data Design (Java 10+)
 
-## 1. Hai bài toán phải giải quyết cùng lúc
+## 1. Two Problems That Must Be Solved Together
 
-Một ứng dụng Java thường xây dựng danh sách, tập hợp hoặc map trong một luồng rồi cho nhiều luồng khác **đọc**. Ví dụ, luồng cập nhật cấu hình tạo danh sách quyền truy cập mới, còn nhiều luồng xử lý yêu cầu cần quan sát danh sách đó.
+A Java application often constructs a list, set, or map in one thread and then lets other threads **read** it. For example, a configuration-update thread builds a new access-permission list while many request-handling threads need to observe that list.
 
-Để thiết kế đúng, cần phân biệt **hai yêu cầu độc lập**:
+To design this properly, distinguish **two independent requirements**:
 
-1. **Ngăn người đọc sửa cấu trúc dữ liệu:** dùng các tập hợp không sửa được như `List.copyOf`, `Set.copyOf`, `Map.copyOf` (có từ Java 10), hoặc xây dựng loại đối tượng bất biến phù hợp.
-2. **Công bố dữ liệu an toàn giữa các luồng:** bảo đảm các luồng đọc nhìn thấy một phiên bản đã được khởi tạo đúng, theo các quy tắc bộ nhớ Java (*Java Memory Model*, JMM), đặc biệt là quan hệ **happens-before**.
+1. **Prevent readers from modifying the data structure:** use unmodifiable collections such as `List.copyOf`, `Set.copyOf`, `Map.copyOf` (available since Java 10), or build an appropriate immutable object type.
+2. **Safely publish data across threads:** ensure reader threads observe a properly initialized version according to the *Java Memory Model* (JMM) rules, especially **happens-before** relationships.
 
-**Một collection không sửa được không tự tạo quan hệ đồng bộ giữa luồng xuất bản và luồng đọc.** Tương tự, đặt một tham chiếu `volatile` **không tự làm các đối tượng mà nó tham chiếu trở nên bất biến**.
+**An unmodifiable collection does not automatically create a synchronization relationship between the publishing thread and reader threads.** Likewise, declaring a reference `volatile` **does not automatically make the referenced objects immutable**.
 
-Mẫu đơn giản, hiệu quả cho trường hợp **đọc nhiều, cập nhật ít** là: xây dữ liệu độc lập → tạo snapshot không sửa được → công bố **một tham chiếu** bằng `volatile` hoặc `AtomicReference` → độc giả đọc tham chiếu và chỉ sử dụng snapshot đó.
+A simple, effective pattern for **read-heavy, write-rarely** workloads is: build data independently → create an unmodifiable snapshot → publish **a single reference** via `volatile` or `AtomicReference` → readers read the reference and use only that snapshot.
 
-## 2. Thuật ngữ: không sửa được, snapshot, công bố và happens-before
+## 2. Terminology: Unmodifiable, Snapshot, Publication, and Happens-Before
 
-### Dữ liệu không sửa được (*unmodifiable*)
+### Unmodifiable Data
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -23,10 +23,10 @@ var source = new java.util.ArrayList<>(
 
 var snapshot = java.util.List.copyOf(source);
 
-// snapshot.add("ADMIN"); // Ném UnsupportedOperationException nếu chạy.
+// snapshot.add("ADMIN"); // Throws UnsupportedOperationException if executed.
 ~~~
 
-`List.copyOf` trả về một `List` không cho thêm, xóa hoặc thay phần tử trực tiếp. Nếu nguồn là collection mutable, các thay đổi cấu trúc sau khi copy không ảnh hưởng snapshot:
+`List.copyOf` returns a `List` that disallows adding, removing, or replacing elements directly. If the source is a mutable collection, structural changes after copying do not affect `snapshot`:
 
 ~~~java
 source.add("ADMIN");
@@ -35,32 +35,32 @@ System.out.println(source);   // [READ, WRITE, ADMIN]
 System.out.println(snapshot); // [READ, WRITE]
 ~~~
 
-*Đây là đoạn minh họa trong một phương thức.* Snapshot **không phản ánh thay đổi cấu trúc về sau** của nguồn, nhưng vẫn là **sao chép nông**: nếu phần tử có trạng thái mutable, nó vẫn có thể bị thay đổi từ nơi khác.
+*This is an illustrative snippet inside a method.* The snapshot **does not reflect subsequent structural changes** of the source, yet it remains a **shallow copy**: if elements have mutable state, they can still be altered from elsewhere.
 
-### Công bố (*publication*)
+### Publication
 
-Công bố là đưa **tham chiếu tới một đối tượng** từ nơi tạo nó đến nơi khác, ví dụ gán vào trường dùng chung để các luồng đọc. Câu hỏi không chỉ là “luồng khác có thấy tham chiếu không?”, mà còn là “khi thấy tham chiếu, luồng đó có được bảo đảm thấy các giá trị khởi tạo của đối tượng và dữ liệu liên quan không?”.
+Publication means making **a reference to an object** accessible from where it was created to other code, such as assigning it to a shared field so threads can read it. The question is not only “does another thread see the reference?”, but also “when it sees the reference, is it guaranteed to see the initialized values of that object and related data?”
 
-### Happens-before
+### Happens-Before
 
-`happens-before` là quan hệ thứ tự/khả kiến của JMM. Khi hành động A **happens-before** hành động B, các tác dụng bộ nhớ của A được bảo đảm quan sát theo các quy tắc của JMM tại B. Quan hệ được xây dựng từ **thứ tự chương trình trong một luồng** và các cạnh **synchronizes-with** giữa các luồng.
+`happens-before` is the ordering/visibility relationship in the JMM. When action A **happens-before** action B, memory effects of A are guaranteed to be visible at B according to JMM rules. The relation is built from **program order within a single thread** and **synchronizes-with** edges across threads.
 
-Những cạnh thường dùng:
+Commonly used edges:
 
-| Cơ chế | Quan hệ đồng bộ quan trọng |
+| Mechanism | Key Synchronization Relationship |
 | --- | --- |
-| `volatile` | Ghi vào biến `volatile` **happens-before** các lần đọc tiếp sau của chính biến đó theo thứ tự đồng bộ |
-| `synchronized` | Mở khóa một monitor **happens-before** lần khóa tiếp sau trên **cùng monitor** |
-| `Thread.start()` | Lời gọi `start()` **happens-before** các hành động trong luồng được khởi chạy |
-| `Thread.join()` | Các hành động của luồng hoàn tất **happens-before** luồng khác trở về thành công từ `join()` |
-| `AtomicReference` | `get`/`set` và các phép atomic update phù hợp có ngữ nghĩa bộ nhớ quy định bởi API và `VarHandle` |
-| Trường `final` | Có bảo đảm khởi tạo đặc biệt khi constructor hoàn tất đúng cách và `this` không thoát ra trong lúc xây dựng |
+| `volatile` | A write to a `volatile` variable **happens-before** subsequent reads of that same variable in synchronization order |
+| `synchronized` | Unlocking a monitor **happens-before** a subsequent lock on **the same monitor** |
+| `Thread.start()` | A call to `start()` **happens-before** actions in the started thread |
+| `Thread.join()` | Actions of the terminating thread **happens-before** another thread successfully returns from `join()` |
+| `AtomicReference` | `get`/`set` and appropriate atomic update operations carry memory semantics specified by the API and `VarHandle` |
+| `final` fields | Provide special initialization guarantees when the constructor completes properly and `this` does not escape during construction |
 
-**Điều quan trọng:** không cần tạo mọi loại đồng bộ cùng lúc. Hãy chọn một giao thức công bố rõ ràng và bảo đảm cả người ghi lẫn người đọc đều tuân thủ nó.
+**Crucial point:** you do not need every kind of synchronization at once. Pick one clear publication protocol and ensure both writers and readers adhere to it.
 
-## 3. Công bố snapshot bằng `volatile`
+## 3. Publishing Snapshots with `volatile`
 
-Nếu mỗi lần cập nhật bạn **thay toàn bộ** danh sách đã công bố, `volatile` là một cách rõ ràng để bảo đảm khả kiến.
+If each update **replaces the entire** published list, `volatile` is a clear way to ensure visibility.
 
 ~~~java
 import java.util.List;
@@ -70,35 +70,35 @@ public final class PermissionStore {
 
     public void publish(List<String> stableInput) {
         var next = List.copyOf(stableInput);
-        current = next; // volatile write: công bố sau khi copy xong.
+        current = next; // volatile write: publish after copying finishes.
     }
 
     public List<String> snapshot() {
-        return current; // volatile read: lấy một snapshot đã công bố.
+        return current; // volatile read: obtain a published snapshot.
     }
 }
 ~~~
 
-Đây là **một lớp độc lập**, không có `main`. Tham số `stableInput` có nghĩa là nguồn được phép đọc an toàn trong lúc thực hiện `copyOf`; nếu luồng khác đang sửa nguồn đồng thời, cần bảo vệ thao tác copy riêng (phần 9).
+This is **a standalone class** without `main`. The parameter name `stableInput` indicates the source can be safely read while `copyOf` runs; if another thread is mutating the source concurrently, the copy operation must be protected separately (section 9).
 
-### Giải thích happens-before theo từng bước
+### Step-by-Step Happens-Before Explanation
 
-Luồng xuất bản:
+Publishing thread:
 
-1. Chuẩn bị dữ liệu, bảo đảm các phần tử hợp lệ.
-2. Gọi `List.copyOf(stableInput)` để tạo `next` không sửa được.
-3. Gán `current = next` — đây là một **volatile write**.
+1. Prepares data and ensures elements are valid.
+2. Calls `List.copyOf(stableInput)` to build an unmodifiable `next`.
+3. Assigns `current = next` — a **volatile write**.
 
-Luồng đọc:
+Reader thread:
 
-1. Lấy `List<String> local = current` — đây là **volatile read**.
-2. Dùng `local` để duyệt hoặc tra cứu; không sửa nó.
+1. Grabs `List<String> local = current` — a **volatile read**.
+2. Uses `local` to iterate or look up values; never mutates it.
 
-Nếu thao tác đọc `volatile` diễn ra sau thao tác ghi theo thứ tự đồng bộ và nhận phiên bản đã xuất bản, các ghi xảy ra trước `volatile write` được đặt trong chuỗi `happens-before` tới các hành động của luồng đọc. Bởi vậy, không phải chỉ “may mắn nhìn thấy tham chiếu”: việc xuất bản có bảo đảm bộ nhớ phù hợp.
+If the `volatile` read follows the write in synchronization order and observes the published version, writes occurring before the `volatile write` are ordered in a `happens-before` chain to the reader thread's actions. Thus, it is not merely “getting lucky seeing the reference”: publication carries the proper memory guarantee.
 
-**Không đồng nhất `volatile` với “mọi độc giả lập tức thấy phiên bản mới theo một hạn chót thời gian”.** Nó thiết lập tính khả kiến/thứ tự theo JMM, nhưng không tạo một lời hứa tiến độ hay lịch chạy cụ thể cho từng luồng.
+**Do not equate `volatile` with “every reader instantaneously sees the new version within a fixed deadline.”** It establishes JMM visibility/ordering, not a specific scheduling or progress guarantee for individual threads.
 
-### Đọc tham chiếu một lần cho một thao tác logic
+### Reading the Reference Once per Logical Operation
 
 ~~~java
 public void handle(PermissionStore store) {
@@ -110,13 +110,13 @@ public void handle(PermissionStore store) {
 }
 ~~~
 
-Đây là **phương thức minh họa** đặt trong lớp khác. Mỗi lần gọi `snapshot()` có thể quan sát một phiên bản khác nếu luồng khác đang xuất bản. Vì vậy, khi các phép đọc phải nhất quán **trong cùng một thao tác**, hãy giữ **một tham chiếu cục bộ** rồi dùng nó.
+This is an **illustrative method** placed in another class. Each call to `snapshot()` may observe a different version if another thread is publishing. Therefore, when reads must be consistent **within the same operation**, capture **one local reference** and use it throughout.
 
-Việc đọc từ cùng một `local` không làm thay đổi cấu trúc snapshot. Đây là lý do mẫu **immutable snapshot + volatile reference** rất phù hợp với hệ thống đọc thường xuyên.
+Reading from the same `local` does not alter snapshot structure. This is why the **immutable snapshot + volatile reference** pattern fits read-heavy systems well.
 
-## 4. `final` và bảo đảm khởi tạo đối tượng
+## 4. `final` and Object Initialization Guarantees
 
-Trường `final` mang ý nghĩa khác `volatile`:
+`final` fields carry a different meaning from `volatile`:
 
 ~~~java
 import java.util.List;
@@ -134,35 +134,35 @@ public final class Catalog {
 }
 ~~~
 
-Đây là lớp ví dụ đầy đủ nhưng không có `main`. Constructor tạo snapshot rồi gán cho trường `final`. Theo JLS `17.5, sau khi constructor hoàn tất, **final-field semantics** cung cấp bảo đảm đặc biệt cho các giá trị được khởi tạo qua trường `final`, với điều kiện đối tượng được xây dựng đúng cách, đặc biệt là **không để `this` thoát ra trước khi constructor hoàn tất**.
+This is a complete example class without `main`. The constructor creates a snapshot and assigns it to a `final` field. According to JLS §17.5, once the constructor finishes, **final-field semantics** provide special guarantees for values initialized via `final` fields, provided the object is properly constructed—specifically **without letting `this` escape before the constructor completes**.
 
-Điều đó hữu ích khi tạo một đối tượng **có trạng thái không đổi sau construction**.
+This is helpful when creating an object **whose state does not change after construction**.
 
-Tuy nhiên:
+However:
 
-- `final List<String> codes` chỉ ngăn **gán lại tham chiếu trường `codes`**; nó không tự làm một `ArrayList` trở nên unmodifiable. Ở đây `List.copyOf` chịu trách nhiệm về phần cấu trúc.
-- `final` không tự bảo vệ trạng thái mutable bên trong các phần tử, cũng không bảo đảm an toàn cho những sửa đổi diễn ra **sau constructor**.
-- Nếu cùng một thành phần cần **công bố nhiều phiên bản mới theo thời gian**, một trường `final` không thể được thay thế bằng phiên bản khác; hãy dùng một holder có `volatile`/`AtomicReference` hoặc đồng bộ trên trạng thái thay đổi.
-- Không gọi callback, đăng ký object vào nơi chia sẻ, khởi tạo luồng dùng `this` hoặc lưu `this` vào cấu trúc chung **ngay trong constructor** khi điều đó cho phép luồng khác quan sát đối tượng chưa xây xong.
+- `final List<String> codes` only prevents **reassigning the `codes` field reference**; it does not make an `ArrayList` unmodifiable. Here `List.copyOf` handles the structural aspect.
+- `final` does not automatically protect mutable state inside elements, nor ensure safety for mutations happening **after the constructor**.
+- If the same component must **publish multiple new versions over time**, a `final` field cannot be swapped for another version; use a holder with `volatile`/`AtomicReference` or synchronize on mutable state.
+- Do not invoke callbacks, register the object in shared locations, start threads using `this`, or store `this` in a shared structure **inside the constructor** if doing so allows another thread to observe the half-constructed object.
 
-Có thể coi `final` là nền tảng tốt cho **một phiên bản trạng thái được xây dựng hoàn chỉnh**. Khi xuất bản một đối tượng phức hợp chứa cả trường `final` và dữ liệu ngoài nó, vẫn nên dùng cơ chế công bố rõ ràng nếu tính đúng đắn phụ thuộc nhiều trạng thái.
+`final` can be viewed as a solid foundation for **a single fully constructed state version**. When publishing a composite object containing both `final` fields and external data, an explicit publication mechanism should still be used if correctness depends on multiple states.
 
-## 5. Công bố nhiều trường cùng lúc bằng một đối tượng snapshot
+## 5. Publishing Multiple Fields Together via One Snapshot Object
 
-Giả sử hệ thống cần công bố **cùng một phiên bản** của `version` và `tags`. Dùng hai trường `volatile` độc lập **không bảo đảm** độc giả thấy một cặp cùng phiên bản:
+Suppose a system needs to publish **the same version** of `version` and `tags`. Using two independent `volatile` fields **does not guarantee** readers see a matching pair from the same version:
 
 ~~~java
-// Thiết kế không phù hợp nếu version và tags phải đồng bộ logic:
+// Unsuitable design when version and tags must stay logically synchronized:
 private volatile int version;
 private volatile java.util.List<String> tags = java.util.List.of();
 
-// Một người ghi có thể gán version rồi tags.
-// Người đọc có thể thấy version mới với tags cũ (hoặc ngược lại).
+// A writer can assign version then tags.
+// A reader can see the new version with old tags (or vice versa).
 ~~~
 
-Cả hai volatile read/write đều có quy tắc khả kiến, nhưng **không biến hai trường thành một thao tác đọc/ghi nguyên tử chung**.
+Both volatile reads/writes obey visibility rules, yet **they do not merge two fields into one joint atomic read/write**.
 
-Giải pháp là bọc dữ liệu vào một **snapshot object** hoàn chỉnh, rồi xuất bản **một tham chiếu**:
+The solution is to wrap the data in a complete **snapshot object**, then publish **one reference**:
 
 ~~~java
 import java.util.List;
@@ -192,21 +192,21 @@ final class ConfigService {
 }
 ~~~
 
-Đoạn này là **hai lớp package-private**, có thể đặt trong cùng tệp hoặc tệp riêng; không có `main`. Độc giả:
+These are **two package-private classes** that can be placed in the same file or separate files; no `main`. Reader:
 
 ~~~java
-var snapshot = service.current(); // service giả định là ConfigService đã tạo
+var snapshot = service.current(); // service is assumed to be an initialized ConfigService
 int version = snapshot.version;
 List<String> tags = snapshot.tags;
 ~~~
 
-Ở đây cả `version` và `tags` lấy từ **cùng object snapshot**. Không xảy ra việc trộn cặp trường từ hai phiên bản chỉ vì publisher đang thay thế tham chiếu.
+Here both `version` and `tags` come from **the exact same snapshot object**. Mixing fields from two versions cannot happen merely because the publisher is swapping the reference.
 
-Đối tượng snapshot không bắt buộc dùng `record`; ví dụ trên dùng lớp `final` để tương thích từ Java 10. Trong code Java 17+, `record` cũng là lựa chọn phù hợp, miễn là các thành phần collection vẫn được sao chép phòng vệ và bất biến theo hợp đồng.
+The snapshot object does not have to be a `record`; the example uses a `final` class for Java 10+ compatibility. In Java 17+ code, `record` is also a good choice, as long as collection components remain defensively copied and contractually immutable.
 
-## 6. `synchronized`: bảo vệ cả giai đoạn xây dựng và công bố
+## 6. `synchronized`: Protecting Both Construction and Publication
 
-Một nguồn mutable có thể được nhiều luồng cập nhật. Trong trường hợp đó, **chỉ có `volatile` ở biến snapshot chưa đủ**, vì còn phải bảo vệ việc truy cập dữ liệu nguồn và quyết định cập nhật nào hợp lệ.
+A mutable source may be updated by multiple threads. In that case, **having `volatile` only on the snapshot variable is not enough**, because access to the source data and deciding which updates are valid must also be protected.
 
 ~~~java
 import java.util.ArrayList;
@@ -231,29 +231,29 @@ public final class LockedCatalog {
 }
 ~~~
 
-Đây là một lớp độc lập, không có `main`.
+This is a standalone class without `main`.
 
-Vai trò của hai cơ chế:
+Roles of the two mechanisms:
 
-- **`synchronized(lock)` ở phía ghi:** các luồng gọi `add` không sửa `draft` đồng thời và không copy nguồn lúc một luồng khác đang cập nhật nó. Mỗi lần mở khóa cùng `lock` có quan hệ đồng bộ với những lần khóa tiếp sau cùng monitor.
-- **`volatile published`:** khi writer hoàn thành snapshot và gán tham chiếu, các luồng chỉ đọc `snapshot()` có thể nhận phiên bản hoàn chỉnh mà **không phải khóa `draft`**.
-- **`List.copyOf(draft)`:** đối tượng công bố không cho độc giả tự ý thêm/xóa/thay phần tử.
+- **`synchronized(lock)` on the write side:** threads calling `add` neither mutate `draft` concurrently nor copy the source while another thread is updating it. Each unlock of `lock` has a synchronization relation with subsequent locks on the same monitor.
+- **`volatile published`:** once the writer completes the snapshot and assigns the reference, read-only threads calling `snapshot()` obtain the complete version without **locking `draft`**.
+- **`List.copyOf(draft)`:** the published object prevents readers from arbitrarily adding, removing, or replacing elements.
 
-**Giao thức khóa chỉ đúng nếu tất cả người sửa `draft` đều sử dụng cùng khóa.** Nếu lộ tham chiếu `draft` ra ngoài rồi có người sửa nó không khóa, bảo đảm bị phá vỡ.
+**A locking protocol only holds if every modifier of `draft` uses the exact same lock.** If a `draft` reference leaks out and someone mutates it without locking, the guarantee is broken.
 
-Không sử dụng `synchronized(published)` để khóa trên kết quả `List.copyOf`: các collection do factory tạo có tính chất **value-based**, không phù hợp làm khóa đồng bộ đáng tin cậy. Nên dùng một object khóa riêng, ổn định, như `new Object()`.
+Do not use `synchronized(published)` to lock on a `List.copyOf` result: factory-created collections are **value-based** and unsuitable as reliable synchronization locks. Use a dedicated, stable lock object such as `new Object()`.
 
-Một lựa chọn khác là bảo vệ **cả đọc và ghi trạng thái mutable** bằng cùng monitor; nhưng nếu đã công bố snapshot không sửa được qua volatile, người đọc thường không cần giữ khóa chỉ để duyệt snapshot của mình.
+Another option is to guard **both reads and writes of mutable state** with the same monitor; however, once an unmodifiable snapshot is published via `volatile`, readers normally do not need to hold a lock just to traverse their snapshot.
 
-## 7. Nhiều người ghi: `volatile` không thay được atomic read–modify–write
+## 7. Multiple Writers: `volatile` Cannot Replace Atomic Read–Modify–Write
 
-Mẫu sau trông đơn giản nhưng **có thể làm mất cập nhật** nếu hai luồng gọi đồng thời:
+The following pattern looks simple yet **can lose updates** if two threads call it concurrently:
 
 ~~~java
 private volatile java.util.List<String> snapshot =
         java.util.List.of();
 
-// Mã minh họa: KHÔNG đủ để bảo toàn hai cập nhật đồng thời.
+// Illustrative code: NOT enough to preserve two concurrent updates.
 void addUnsafe(String item) {
     var next = new java.util.ArrayList<>(snapshot);
     next.add(item);
@@ -261,13 +261,13 @@ void addUnsafe(String item) {
 }
 ~~~
 
-Cả hai writer có thể đọc **cùng phiên bản cũ**, mỗi writer tự thêm một phần tử khác nhau rồi cùng ghi vào trường `volatile`. Lần ghi cuối làm phiên bản còn lại không được lưu lại: **lost update**.
+Both writers may read **the same old version**, each add a different element locally, and both write to the `volatile` field. The last write causes the other version not to be retained: **lost update**.
 
-`volatile` bảo đảm khả kiến cho phép đọc/ghi một tham chiếu, **không biến chuỗi thao tác đọc → copy → thêm → ghi thành một giao dịch nguyên tử**.
+`volatile` guarantees visibility for reading/writing a single reference; it **does not turn read → copy → add → write into an atomic transaction**.
 
 ### `AtomicReference.updateAndGet`
 
-Khi cần nhiều writer cập nhật trên nền snapshot cũ, có thể dùng `AtomicReference<List<T>>`:
+When multiple writers must update on top of the previous snapshot, `AtomicReference<List<T>>` can be used:
 
 ~~~java
 import java.util.ArrayList;
@@ -292,23 +292,23 @@ public final class AtomicCatalog {
 }
 ~~~
 
-Đây là một lớp độc lập, không có `main`.
+This is a standalone class without `main`.
 
-`updateAndGet` áp dụng phép cập nhật nguyên tử bằng cơ chế compare-and-set. Nếu một writer khác đã thay snapshot trong lúc tính toán, hàm cập nhật có thể được **thực hiện lại** dựa trên trạng thái mới. Hai lời gọi đồng thời thêm `"X"` và `"Y"` sẽ không làm mất một trong hai chỉ vì cùng đọc trạng thái cũ, miễn là hàm cập nhật thực hiện đúng và hoàn tất.
+`updateAndGet` applies an atomic update via compare-and-set. If another writer replaced the snapshot during computation, the update function can be **re-invoked** against the new state. Two concurrent calls adding `"X"` and `"Y"` will not lose one simply by reading the same old state, provided the update function runs properly and completes.
 
-**Điều kiện cực kỳ quan trọng:** lambda truyền vào `updateAndGet` nên **không có tác dụng phụ ngoài**. Nó có thể bị gọi nhiều lần khi có tranh chấp. Tạo `ArrayList` cục bộ và trả về snapshot mới là phù hợp; gọi API thanh toán, gửi email, cập nhật database hoặc tăng bộ đếm bên ngoài **trong lambda** là sai thiết kế vì tác dụng phụ có thể lặp.
+**Extremely important condition:** the lambda passed to `updateAndGet` must **have no external side effects**. It can be invoked multiple times under contention. Creating a local `ArrayList` and returning a new snapshot is appropriate; calling a payment API, sending emails, updating a database, or incrementing an external counter **inside the lambda** is a design flaw because side effects can repeat.
 
-Nếu chỉ có **một writer** thay toàn bộ phiên bản theo thứ tự, `volatile` có thể đã đủ. Nếu có **nhiều writer cần cập nhật dựa trên phiên bản hiện tại**, dùng khóa chung hoặc cơ chế atomic thích hợp.
+If there is only **a single writer** replacing whole versions sequentially, `volatile` may already suffice. If **multiple writers must update based on the current version**, use a shared lock or an appropriate atomic mechanism.
 
-## 8. `Thread.start`, `join` và công cụ đồng bộ cấp cao
+## 8. `Thread.start`, `join`, and High-Level Synchronization Tools
 
-JMM còn đưa ra các quan hệ dễ sử dụng:
+The JMM also provides straightforward relations:
 
-- Các hành động của luồng gọi trước khi `thread.start()` **happens-before** các hành động trong luồng mới.
-- Các hành động trong luồng được chạy **happens-before** luồng khác trở về thành công từ `thread.join()`.
-- Các cấu trúc như `CountDownLatch`, `BlockingQueue` và các lớp trong `java.util.concurrent` có hợp đồng đồng bộ riêng; hãy dùng theo đúng tài liệu của chúng.
+- Actions of the calling thread before `thread.start()` **happens-before** actions inside the new thread.
+- Actions inside a running thread **happens-before** another thread successfully returns from `thread.join()`.
+- Constructs such as `CountDownLatch`, `BlockingQueue`, and classes in `java.util.concurrent` have their own synchronization contracts; use them according to their documentation.
 
-Ví dụ:
+Example:
 
 ~~~java
 var config = java.util.List.copyOf(
@@ -318,35 +318,35 @@ Thread worker = new Thread(() ->
         System.out.println(config.size()));
 
 worker.start();
-worker.join(); // Nếu đặt trong phương thức throws InterruptedException.
+worker.join(); // If placed inside a method that throws InterruptedException.
 ~~~
 
-Đoạn trên minh họa trong một phương thức (không phải chương trình riêng). Khi gọi `start()` sau khi tạo `config`, các hành động trước `start()` có quan hệ `happens-before` với luồng worker. `join()` thành công cho bên gọi biết luồng worker đã hoàn tất và tạo thêm cạnh `happens-before` theo chiều trở lại.
+The snippet above illustrates code inside a method (not a standalone program). Calling `start()` after creating `config` creates a `happens-before` relationship from actions before `start()` to the worker thread. A successful `join()` tells the caller the worker thread has finished and establishes another `happens-before` edge back.
 
-**Không được dùng `Thread.sleep(...)` làm biện pháp công bố dữ liệu.** Chờ một khoảng thời gian không tự tạo quan hệ `happens-before` cần thiết. Tương tự, việc một chương trình “chạy đúng 100 lần” khi không có đồng bộ cũng không chứng minh nó đúng theo JMM.
+**Never use `Thread.sleep(...)` as a data-publication measure.** Waiting for a period of time does not create the required `happens-before` relationship. Likewise, a program “working 100 times” without synchronization does not prove it is valid under the JMM.
 
-Trong chương trình kiểm chứng ở phần 12, `join()` được dùng **để kết quả đầu ra xác định**, không phải để chứng minh rằng `volatile` chỉ có tác dụng khi có `join()`. `volatile` có bảo đảm bộ nhớ riêng, độc lập với thử nghiệm này.
+In the verification program in section 12, `join()` is used **for deterministic output**, not to prove that `volatile` only works with `join()`. `volatile` has its own memory guarantees independent of this test.
 
-## 9. Nguy cơ sửa nguồn trong lúc `copyOf` đang chạy
+## 9. Risk of Mutating the Source While `copyOf` Is Running
 
-Một hiểu nhầm nguy hiểm: “Vì `List.copyOf` tạo snapshot nên nó chắc chắn có thể đọc an toàn một `ArrayList` đang bị nhiều luồng khác sửa.”
+A dangerous misconception: “Because `List.copyOf` creates a snapshot, it can definitely read an `ArrayList` safely while other threads are mutating it.”
 
-**Không đúng.** `List.copyOf`, `Set.copyOf` hay `Map.copyOf` **không tự đồng bộ với các thao tác sửa một nguồn mutable không được bảo vệ**.
+**Incorrect.** `List.copyOf`, `Set.copyOf`, and `Map.copyOf` **do not automatically synchronize against concurrent mutations on an unprotected mutable source**.
 
 ~~~java
-// KHÔNG an toàn nếu một luồng khác sửa source đồng thời mà không có lock.
+// UNSAFE if another thread modifies source concurrently without a lock.
 var published = java.util.List.copyOf(source);
 ~~~
 
-Nếu luồng A đang copy `source` còn luồng B đang `add`, `remove` hoặc `set` trên nguồn không có giao thức đồng bộ, **không có bảo đảm chung về snapshot nguyên tử/nhất quán**. Tùy collection và lịch chạy có thể quan sát dữ liệu không như mong muốn hoặc gặp ngoại lệ; đừng dựa vào một kiểu ngoại lệ cụ thể để phát hiện mọi race.
+If thread A is copying `source` while thread B calls `add`, `remove`, or `set` on the source without a synchronization protocol, there is **no general guarantee of an atomic/consistent snapshot**. Depending on the collection and scheduling, you may observe unexpected data or hit exceptions; do not rely on a specific exception type to detect every race.
 
-### Cách làm đúng khi nguồn được bảo vệ bởi một khóa
+### Correct Approach When the Source Is Guarded by a Lock
 
 ~~~java
 final Object sourceLock = new Object();
 final java.util.List<String> source = new java.util.ArrayList<>();
 
-// Tất cả writer cũng phải sử dụng sourceLock.
+// All writers must also use sourceLock.
 void add(String value) {
     synchronized (sourceLock) {
         source.add(value);
@@ -360,17 +360,17 @@ java.util.List<String> copyStable() {
 }
 ~~~
 
-Đây là **hai phương thức và hai trường minh họa trong cùng lớp**, không phải toàn bộ chương trình độc lập. Mọi nơi thay đổi `source` đều phải tuân thủ cùng `sourceLock`, và thao tác sao chép cần giữ khóa trong suốt quá trình đọc nguồn.
+These are **two illustrative methods and two fields inside the same class**, not a full standalone program. Every place that modifies `source` must obey the same `sourceLock`, and the copy operation must hold the lock throughout reading the source.
 
-Đừng dùng `synchronized(source)` tùy ý nếu các writer đang dùng một khóa khác. Quan hệ monitor chỉ có hiệu lực khi dùng **chính cùng đối tượng khóa**.
+Do not arbitrarily write `synchronized(source)` if writers are using a different lock. Monitor synchronization only works when using **the exact same lock object**.
 
-### Nguồn là immutable snapshot thì sao?
+### What If the Source Is Already an Immutable Snapshot?
 
-Nếu nguồn đã là một tập hợp không sửa được, có các phần tử bất biến, được xây dựng và truyền đến an toàn, `copyOf` có thể không cần tạo bản sao vật lý mới. API cho phép sử dụng lại instance phù hợp. **Đừng dựa vào phép so sánh `==` để kết luận hành vi copy.**
+If the source is already an unmodifiable collection with immutable elements, properly constructed and passed in, `copyOf` may not need to allocate a new physical copy. The API permits reusing a suitable instance. **Do not rely on `==` comparisons to infer copy behavior.**
 
-## 10. Vì sao `Collections.unmodifiableList` có thể không phù hợp để công bố?
+## 10. Why `Collections.unmodifiableList` May Be Unsuitable for Publication
 
-Xét:
+Consider:
 
 ~~~java
 var draft = new java.util.ArrayList<>(
@@ -385,25 +385,25 @@ System.out.println(view);     // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ~~~
 
-`Collections.unmodifiableList(draft)` tạo **view không cho sửa trực tiếp qua tham chiếu view**, nhưng vẫn phản ánh thay đổi của `draft`. Nếu `draft` bị sửa đồng thời trong lúc luồng khác duyệt view, nguy cơ race/vấn đề iterator vẫn có thể xảy ra. “Unmodifiable” không có nghĩa “thread-safe”.
+`Collections.unmodifiableList(draft)` creates a **view that blocks direct modification through the view reference**, yet still reflects changes to `draft`. If `draft` is modified concurrently while another thread iterates the view, race risks/iterator issues can still occur. “Unmodifiable” does not mean “thread-safe.”
 
-Ngược lại, `List.copyOf(draft)` tạo snapshot độc lập về **cấu trúc** khi nguồn mutable; thay đổi danh sách nguồn sau khi copy không thay đổi các phần tử và vị trí trong snapshot.
+Conversely, `List.copyOf(draft)` creates a **structurally** independent snapshot when the source is mutable; changing the source list after copying does not alter elements or positions in `snapshot`.
 
-Cả hai API đều còn được dùng trong Java hiện đại. Chọn theo hợp đồng:
+Both APIs remain used in modern Java. Choose by contract:
 
-| Nhu cầu | Phương án |
+| Requirement | Approach |
 | --- | --- |
-| Bản chụp cấu trúc không theo nguồn sau khi công bố | `List.copyOf`/`Set.copyOf`/`Map.copyOf` |
-| View đọc được nhưng phản ánh các thay đổi nguồn do người khác thực hiện | `Collections.unmodifiableList`/... với đồng bộ nguồn thích hợp |
-| Map chia sẻ và cập nhật liên tục bởi nhiều writer | Xem xét `ConcurrentHashMap` hoặc khóa phù hợp; không thay bằng `Map.copyOf` |
-| Nhiều độc giả, cập nhật toàn phiên bản tương đối ít | Snapshot bất biến + `volatile`/`AtomicReference` |
-| Nhiều người ghi cần cập nhật dựa trên phiên bản hiện tại | `synchronized`/lock hoặc `AtomicReference.updateAndGet` |
+| Structural snapshot detached from source after publication | `List.copyOf`/`Set.copyOf`/`Map.copyOf` |
+| Readable view reflecting source updates made elsewhere | `Collections.unmodifiableList`/... with proper source synchronization |
+| Map shared and continuously updated by multiple writers | Consider `ConcurrentHashMap` or appropriate locking; do not replace with `Map.copyOf` |
+| Many readers, relatively infrequent whole-version updates | Immutable snapshot + `volatile`/`AtomicReference` |
+| Multiple writers updating based on current version | `synchronized`/lock or `AtomicReference.updateAndGet` |
 
-`ConcurrentHashMap` cung cấp thao tác concurrent trên map mutable, **khác** với hợp đồng “độc giả xem một snapshot toàn phiên bản không đổi”. Đừng coi thay thế một API bằng API khác là tương đương nếu mục tiêu tính nhất quán khác nhau.
+`ConcurrentHashMap` provides concurrent operations on a mutable map, which **differs** from the contract “readers see an unchanging whole-version snapshot.” Do not treat substituting one API for another as equivalent when consistency goals differ.
 
-## 11. Sao chép nông và an toàn khi phần tử mutable
+## 11. Shallow Copy and Safety When Elements Are Mutable
 
-`List.copyOf` không sao chép sâu các đối tượng được giữ trong danh sách. Ví dụ:
+`List.copyOf` does not deep-copy objects held in the list. Example:
 
 ~~~java
 var text = new StringBuilder("v1");
@@ -414,22 +414,22 @@ text.append("!");
 System.out.println(snapshot.get(0)); // v1!
 ~~~
 
-Kết quả là `v1!` vì snapshot và nơi khác vẫn giữ **cùng tham chiếu `StringBuilder`**. `snapshot.add(...)` sẽ bị từ chối, nhưng `text.append(...)` vẫn sửa được **đối tượng phần tử**.
+The output is `v1!` because `snapshot` and external code still hold **the exact same `StringBuilder` reference**. `snapshot.add(...)` is rejected, yet `text.append(...)` still mutates **the element object**.
 
-**Điều này quan trọng trong nhiều luồng:** nếu một luồng đọc `StringBuilder` còn luồng khác sửa nó mà không đồng bộ, vẫn có thể xảy ra data race, dù `List` bao ngoài là unmodifiable và tham chiếu của nó được công bố bằng `volatile`.
+**This matters in multi-threading:** if one thread reads `StringBuilder` while another mutates it without synchronization, a data race can still occur even though the outer `List` is unmodifiable and its reference is published via `volatile`.
 
-Các hướng giải quyết:
+Ways to address this:
 
-- Ưu tiên phần tử thực sự bất biến như `String`, các lớp giá trị bất biến hoặc cấu trúc được thiết kế đúng hợp đồng.
-- Nếu phần tử là mutable, sao chép phòng vệ từng phần tử sang loại bất biến trước khi công bố, hoặc sử dụng đồng bộ đầy đủ cho trạng thái bên trong.
-- Với dữ liệu lồng nhau, một lần `List.copyOf(outerList)` **chỉ bảo vệ cấu trúc cấp ngoài**. Các `List` con mutable cần có snapshot riêng nếu muốn đọc ổn định.
-- Với `Map.copyOf`, cả **khóa** và **giá trị** đều có thể là đối tượng mutable. Đặc biệt nguy hiểm nếu sửa trường ảnh hưởng `equals/hashCode` của khóa sau khi đưa vào map.
+- Prefer genuinely immutable elements such as `String`, immutable value classes, or properly designed structures.
+- If elements are mutable, defensively copy each element into an immutable type before publishing, or apply full synchronization for internal state.
+- For nested data, a single `List.copyOf(outerList)` **only protects the outer-level structure**. Mutable inner `List`s need their own snapshots for stable reads.
+- With `Map.copyOf`, both **keys** and **values** can be mutable objects. It is especially dangerous if fields affecting a key's `equals/hashCode` are mutated after insertion into the map.
 
-**Không nhầm ba tính chất:** “không sửa được qua API collection”, “bất biến sâu của toàn bộ đồ thị đối tượng” và “được công bố an toàn giữa các luồng” là ba bảo đảm khác nhau. Để có một hệ thống đọc ổn định, có thể cần cả ba.
+**Do not confuse three distinct properties:** “unmodifiable through the collection API,” “deeply immutable across the entire object graph,” and “safely published across threads” are three separate guarantees. A stable concurrent reading system may require all three.
 
-## 12. Chương trình Java hoàn chỉnh với đầu ra xác định
+## 12. Complete Java Program with Deterministic Output
 
-Lưu tệp **`PublicationSnapshotDemo.java`**:
+Save the file **`PublicationSnapshotDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -437,7 +437,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class PublicationSnapshotDemo {
-    // Một tham chiếu snapshot được công bố cho người đọc.
+    // A snapshot reference published to readers.
     private static volatile List<String> published = List.of();
 
     private static void publish(List<String> stableInput) {
@@ -463,13 +463,13 @@ public final class PublicationSnapshotDemo {
         publish(source);
         var first = readSnapshot();
 
-        // Thay đổi source sau khi đã tạo snapshot đầu tiên.
+        // Modify source after creating the first snapshot.
         source.add("C");
 
         System.out.println("first=" + first);
         System.out.println("source=" + source);
 
-        // Writer công bố phiên bản mới; join giúp test có output cố định.
+        // Writer publishes new version; join keeps test output deterministic.
         Thread updater = new Thread(() -> publish(source));
         updater.start();
         updater.join();
@@ -485,7 +485,7 @@ public final class PublicationSnapshotDemo {
             System.out.println("directUpdate=blocked");
         }
 
-        // Nhiều writer cập nhật dựa trên phiên bản đang được công bố.
+        // Multiple writers updating based on the published version.
         var atomic = new AtomicReference<List<String>>(List.of());
 
         Thread firstWriter = new Thread(
@@ -501,13 +501,13 @@ public final class PublicationSnapshotDemo {
 
         var both = atomic.get();
 
-        // Thứ tự X/Y không phụ thuộc vào lịch chạy, nhưng cả hai tồn tại.
+        // Order of X/Y does not depend on scheduling, yet both exist.
         System.out.println("atomicSize=" + both.size());
         System.out.println("atomicHasX=" + both.contains("X"));
         System.out.println("atomicHasY=" + both.contains("Y"));
 
-        // Shallow copy: cấu trúc List không sửa được,
-        // trạng thái của phần tử mutable vẫn có thể đổi.
+        // Shallow copy: List structure is unmodifiable,
+        // mutable element state can still change.
         var mutable = new StringBuilder("v1");
         var copy = List.copyOf(List.of(mutable));
 
@@ -517,14 +517,14 @@ public final class PublicationSnapshotDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17+** (toàn bộ cú pháp/API trong mã đã được hỗ trợ từ Java 10):
+Compile and run with **JDK 17+** (all syntax/APIs in the code have been supported since Java 10):
 
 ~~~bash
 javac PublicationSnapshotDemo.java
 java PublicationSnapshotDemo
 ~~~
 
-**`stdout` được kiểm chứng trên JDK 24:**
+**`stdout` verified on JDK 24:**
 
 ~~~text
 first=[A, B]
@@ -538,23 +538,23 @@ atomicHasY=true
 shallow=v1!
 ~~~
 
-Đầu ra được thiết kế **không phụ thuộc lịch chạy**:
+The output is designed to be **schedule-independent**:
 
-1. `first=[A, B]`: snapshot cũ không đổi dù `source` thêm phần tử.
-2. `latest=[A, B, C]`: writer tạo và công bố phiên bản sau khi nguồn đã cập nhật; `join()` khiến main chỉ đọc sau khi writer hoàn tất.
-3. `directUpdate=blocked`: kết quả `List.copyOf` không cho sửa cấu trúc.
-4. `atomicSize=2` và hai dòng `atomicHas...=true`: cả hai phép thêm bằng `AtomicReference.updateAndGet` được phản ánh. **Không in trực tiếp danh sách `both`** vì `X`/`Y` có thể xuất hiện theo thứ tự khác nhau.
-5. `shallow=v1!`: snapshot list vẫn quan sát được thay đổi của một `StringBuilder` được chia sẻ.
+1. `first=[A, B]`: the old snapshot does not change even after `source` adds an element.
+2. `latest=[A, B, C]`: the writer creates and publishes a version after the source updated; `join()` ensures `main` reads only after the writer finishes.
+3. `directUpdate=blocked`: `List.copyOf` results disallow structural modification.
+4. `atomicSize=2` and both `atomicHas...=true` lines: both additions via `AtomicReference.updateAndGet` are reflected. **`both` is not printed directly** because `X`/`Y` could appear in either order.
+5. `shallow=v1!`: the snapshot list still observes changes to a shared `StringBuilder`.
 
-**Không xem một lần chạy thành công là chứng minh đầy đủ cho JMM.** Tính đúng đắn của cơ chế công bố phải dựa trên **quan hệ happens-before được đặc tả**, không chỉ dựa trên kết quả test. Chương trình sử dụng `join` cho output xác định, nên bản thân test không tách biệt để đo riêng tác dụng của `volatile`.
+**Do not treat a single successful run as complete proof under the JMM.** Correctness of publication mechanisms must rest on **specified happens-before relationships**, not test results alone. The program uses `join` for deterministic output, so the test itself does not isolate and measure `volatile`'s effect by itself.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Lỗi 1: trường thường chứa snapshot và kỳ vọng mọi luồng thấy phiên bản mới
+### Mistake 1: Ordinary Field Holding a Snapshot and Expecting All Threads to See New Versions
 
 ~~~java
-// Không đủ làm giao thức công bố an toàn nếu writer/reader
-// không có một quan hệ happens-before phù hợp.
+// Insufficient as a safe publication protocol if writer/reader
+// lack an appropriate happens-before relationship.
 private List<String> current = List.of();
 
 void publish(List<String> stableInput) {
@@ -562,106 +562,106 @@ void publish(List<String> stableInput) {
 }
 ~~~
 
-`List.copyOf` bảo vệ cấu trúc phần tử, nhưng **không tự tạo happens-before** cho phép ghi/đọc trường `current` giữa hai luồng. Nếu các luồng truy cập cùng trường mà không có quan hệ đồng bộ phù hợp, ứng dụng có thể gặp vấn đề khả kiến/data race.
+`List.copyOf` protects element structure, yet **does not automatically create happens-before** for writes/reads of the `current` field between two threads. If threads access the same field without a proper synchronization relationship, visibility issues/data races can occur.
 
-**Cách sửa:** nếu đây là một trường được thay phiên bản và có nhiều độc giả đồng thời, dùng `volatile`, `AtomicReference` hoặc khóa bảo vệ đúng giao thức.
+**Fix:** if this is a version-replaced field with multiple concurrent readers, use `volatile`, `AtomicReference`, or a lock enforcing the right protocol.
 
-### Lỗi 2: dùng `volatile` nhưng vẫn sửa collection được tham chiếu
+### Mistake 2: Using `volatile` While Still Mutating the Referenced Collection
 
 ~~~java
 private volatile List<String> current = new ArrayList<>();
 
-// Không an toàn cho độc giả concurrent chỉ vì current là volatile:
+// NOT safe for concurrent readers just because current is volatile:
 // current.add("A");
 ~~~
 
-`volatile` chỉ áp dụng cho **việc đọc/ghi tham chiếu `current`**, không khiến thao tác `add` trên `ArrayList` trở thành an toàn đồng thời. Nếu writer và reader truy cập trực tiếp một `ArrayList` mutable, vẫn có thể xảy ra race.
+`volatile` applies only to **reading/writing the `current` reference**; it does not make `add` operations on `ArrayList` concurrency-safe. If writers and readers access a mutable `ArrayList` directly, races can still happen.
 
-**Cách sửa:** xây bản mới và công bố snapshot không sửa được, hoặc dùng một collection concurrent/cơ chế khóa phù hợp với yêu cầu.
+**Fix:** build a new version and publish an unmodifiable snapshot, or use a concurrent collection/locking mechanism matching requirements.
 
-### Lỗi 3: dùng nhiều `volatile` cho một trạng thái logic
+### Mistake 3: Using Multiple `volatile` Fields for One Logical State
 
-Hai trường `volatile` có thể được quan sát ở **hai phiên bản khác nhau**, dù từng trường được đọc hợp lệ.
+Two `volatile` fields can be observed at **two different versions**, even though each field is read properly.
 
-**Cách sửa:** đóng gói các trường cần nhất quán vào **một snapshot object** và công bố bằng một tham chiếu duy nhất; độc giả đọc tham chiếu một lần.
+**Fix:** bundle fields that must be consistent into **one snapshot object** and publish via a single reference; readers read the reference once.
 
-### Lỗi 4: thay snapshot bằng `volatile` nhưng có nhiều writer cùng sửa dựa trên snapshot cũ
+### Mistake 4: Swapping Snapshots via `volatile` When Multiple Writers Edit Based on the Old Snapshot
 
-Cặp thao tác `read current → build next → write current` không phải một giao dịch nguyên tử, nên có thể mất cập nhật.
+The sequence `read current → build next → write current` is not an atomic transaction, so updates can be lost.
 
-**Cách sửa:** dùng `synchronized` với một khóa chung hoặc `AtomicReference.updateAndGet`/CAS nếu phù hợp. Lambda cho CAS phải tránh side effect do có thể chạy lại.
+**Fix:** use `synchronized` with a shared lock or `AtomicReference.updateAndGet`/CAS where suitable. Lambdas for CAS must avoid side effects because they may retry.
 
-### Lỗi 5: copy nguồn mutable khi đang bị sửa không đồng bộ
+### Mistake 5: Copying a Mutable Source While It Is Being Modified Without Synchronization
 
-`copyOf` không khóa nguồn thay bạn. Snapshot được xây trong khi nguồn đồng thời sửa có thể không phản ánh trạng thái nhất quán.
+`copyOf` does not lock the source for you. A snapshot built while the source is concurrently mutated may not reflect a consistent state.
 
-**Cách sửa:** xây trên một nguồn thread-confined, hoặc giữ cùng khóa khi vừa cập nhật vừa sao chép, hoặc dùng một cơ chế snapshot được thiết kế riêng.
+**Fix:** build on a thread-confined source, hold the same lock for both updates and copying, or use a dedicated snapshot mechanism.
 
-### Lỗi 6: đồng bộ trên chính collection `List.copyOf`
+### Mistake 6: Synchronizing on the `List.copyOf` Collection Itself
 
-Các đối tượng từ unmodifiable factory có đặc tính value-based; không sử dụng identity của chúng cho `synchronized`.
+Objects from unmodifiable factories are value-based; do not use their identity for `synchronized`.
 
-**Cách sửa:** chọn monitor ổn định do bạn sở hữu, ví dụ `private final Object lock = new Object();`.
+**Fix:** choose a stable monitor you own, such as `private final Object lock = new Object();`.
 
-### Lỗi 7: phần tử mutable trong snapshot
+### Mistake 7: Mutable Elements Inside a Snapshot
 
-Snapshot chỉ sao chép cấu trúc; nếu đối tượng phần tử mutable vẫn bị sửa nơi khác thì dữ liệu quan sát có thể thay đổi và có thể phát sinh race.
+Snapshots only copy structure; if mutable element objects continue to be mutated elsewhere, observed data can change and races can occur.
 
-**Cách sửa:** thiết kế phần tử bất biến hoặc sao chép phòng vệ sâu đến mức cần thiết; nếu không thể, bắt buộc có đồng bộ cho phần tử.
+**Fix:** design immutable elements or defensively copy down to the necessary depth; if impossible, enforce synchronization on elements.
 
-## 14. Bảng chọn cơ chế đồng bộ
+## 14. Synchronization Mechanism Selection Table
 
-| Tình huống | Hướng tiếp cận | Điều cần nhớ |
+| Situation | Approach | Things to Remember |
 | --- | --- | --- |
-| Đối tượng cấu hình tạo một lần, mọi trường là bất biến | `final` fields + constructor đúng, công bố rõ ràng | Không cho `this` thoát trong constructor |
-| Một writer định kỳ thay nguyên snapshot | `volatile List<T>`/`volatile ConfigSnapshot` | Nguồn phải ổn định khi copy; giữ snapshot là unmodifiable |
-| Nhiều writer bổ sung trên phiên bản hiện tại | `AtomicReference.updateAndGet` hoặc khóa chung | Không để side effect trong lambda có thể retry |
-| Nhiều trường phải nhất quán cùng phiên bản | Một object snapshot + một tham chiếu công bố | Đọc tham chiếu một lần ở mỗi thao tác |
-| Nguồn mutable có nhiều writer | `synchronized`/`Lock` nhất quán | Dùng cùng cơ chế cả khi copy nguồn |
-| Phần tử bên trong có thể sửa | Sao chép phần tử hoặc đồng bộ riêng | `List.copyOf` không deep copy |
-| Cần map cập nhật liên tục | `ConcurrentHashMap` hoặc cơ chế khóa thích hợp | Không giống với snapshot map bất biến |
-| Chỉ muốn hạn chế sửa trực tiếp qua tham chiếu | Unmodifiable view, có giao thức đồng bộ nếu nguồn thay đổi | View có thể phản ánh cập nhật của nguồn |
+| Configuration object created once, all fields immutable | `final` fields + proper constructor, clear publication | Do not let `this` escape during constructor |
+| Single writer periodically replacing whole snapshot | `volatile List<T>`/`volatile ConfigSnapshot` | Source must be stable during copy; keep snapshot unmodifiable |
+| Multiple writers appending on top of current version | `AtomicReference.updateAndGet` or shared lock | Avoid side effects in lambdas that may retry |
+| Multiple fields must agree on the same version | One snapshot object + one published reference | Read the reference once per operation |
+| Mutable source with multiple writers | Consistent `synchronized`/`Lock` | Use the same mechanism when copying the source |
+| Inner elements can be modified | Copy elements or synchronize separately | `List.copyOf` is not a deep copy |
+| Need a continuously updated map | `ConcurrentHashMap` or suitable locking | Differs from an immutable map snapshot |
+| Only want to restrict direct edits through a reference | Unmodifiable view, with synchronization protocol if source changes | View can reflect source updates |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-### Câu 1: `List.copyOf` có đủ để công bố an toàn sang luồng khác không?
+### Question 1: Is `List.copyOf` enough to publish safely to another thread?
 
-**Đáp án:** Không tự đủ trong mọi mô hình chia sẻ. Nó cung cấp danh sách không sửa được và snapshot cấu trúc. Việc **truyền tham chiếu giữa các luồng** còn cần một đường công bố có quan hệ `happens-before` phù hợp (ví dụ `volatile`/`AtomicReference`, cùng monitor hoặc các quan hệ start/join), trừ những bảo đảm khởi tạo đặc biệt áp dụng đúng trường hợp.
+**Answer:** Not by itself in every sharing model. It provides an unmodifiable list and a structural snapshot. **Passing the reference across threads** still requires a publication path with an appropriate `happens-before` relation (e.g., `volatile`/`AtomicReference`, same monitor, or start/join relations), aside from special initialization guarantees where applicable.
 
-### Câu 2: `volatile List<String> current` có làm cho `current.add("X")` an toàn không?
+### Question 2: Does `volatile List<String> current` make `current.add("X")` safe?
 
-**Đáp án:** Không. `volatile` bảo vệ hành vi đọc/ghi **tham chiếu trường**, không tự đồng bộ các thao tác vào nội dung mutable của collection. Hãy công bố snapshot mới thay vì sửa collection chia sẻ trực tiếp hoặc dùng cấu trúc concurrent/khóa phù hợp.
+**Answer:** No. `volatile` protects reads/writes of the **field reference**, not synchronizing mutations on the collection's mutable contents. Publish a new snapshot instead of mutating a shared collection directly, or use an appropriate concurrent structure/lock.
 
-### Câu 3: nếu hai writer cùng chạy `current = List.copyOf(next)`, có thể mất cập nhật không?
+### Question 3: If two writers both execute `current = List.copyOf(next)`, can updates be lost?
 
-**Đáp án:** Có, nếu `next` được tính từ phiên bản `current` cũ và mỗi writer thực hiện riêng chuỗi **đọc–sửa–ghi**. Dùng `AtomicReference.updateAndGet` hoặc khóa chung để cập nhật trên trạng thái hiện hành một cách nguyên tử.
+**Answer:** Yes, if `next` is computed from an old `current` version and each writer performs a separate **read–modify–write** sequence. Use `AtomicReference.updateAndGet` or a shared lock to update atomically against the current state.
 
-### Câu 4: khóa khi copy nguồn nhưng writer khác lại không dùng khóa đó có an toàn không?
+### Question 4: Is it safe to lock when copying a source if another writer does not use that lock?
 
-**Đáp án:** Không. `synchronized` chỉ tạo mutual exclusion khi các bên tham gia cùng khóa. Một writer không khóa vẫn có thể sửa nguồn trong lúc đang copy.
+**Answer:** No. `synchronized` creates mutual exclusion only when all parties share the same lock. An unlocked writer can still mutate the source while copying is in progress.
 
-### Câu 5: tại sao nên đọc `var local = published;` một lần?
+### Question 5: Why read `var local = published;` once?
 
-**Đáp án:** Nếu `published` được thay bằng snapshot mới giữa nhiều lần đọc, mã có thể trộn dữ liệu của các phiên bản khác nhau. Giữ một tham chiếu cục bộ đến object snapshot bất biến giúp cùng thao tác đọc một phiên bản nhất quán.
+**Answer:** If `published` is swapped for a new snapshot between multiple reads, code could mix data from different versions. Holding a local reference to an immutable snapshot object keeps the same operation reading a consistent version.
 
-### Câu 6: nếu một snapshot chứa `StringBuilder` thì có thật sự bất biến sâu không?
+### Question 6: If a snapshot holds `StringBuilder`, is it truly deeply immutable?
 
-**Đáp án:** Không. `StringBuilder` còn mutable và có thể được chia sẻ; sửa đối tượng đó vẫn thay đổi kết quả quan sát qua snapshot. Cần dữ liệu phần tử bất biến hoặc cơ chế bảo vệ/sao chép riêng.
+**Answer:** No. `StringBuilder` remains mutable and can be shared; mutating that object still changes what is observed through the snapshot. Immutable element data or dedicated protection/copying is required.
 
-## 16. Kết luận và nguồn chính thức
+## 16. Conclusion and Official Sources
 
-- **Dữ liệu chỉ đọc và công bố an toàn là hai mục tiêu riêng**: không thể thay `happens-before` bằng `List.copyOf` đơn thuần, cũng không thể thay bất biến nội dung bằng `volatile` đơn thuần.
-- Với mô hình **đọc nhiều/cập nhật ít**, xây **snapshot không sửa được trên nguồn ổn định**, rồi công bố qua `volatile` hoặc `AtomicReference` là cách thiết kế rõ ràng.
-- **Trường `final`** cung cấp bảo đảm khởi tạo đặc biệt khi constructor không để `this` thoát; nó không làm mọi đối tượng reachable trở thành bất biến sâu.
-- **`synchronized`** bảo vệ vùng đọc/sửa nguồn bằng cùng khóa; `AtomicReference.updateAndGet` hỗ trợ cập nhật nguyên tử nhiều writer, nhưng lambda có thể chạy lại.
-- Độc giả nên **lấy một tham chiếu snapshot cục bộ** để không trộn nhiều phiên bản trong cùng thao tác.
-- **`Thread.start` và `join` cũng tạo quan hệ happens-before**, nhưng `sleep` không phải cách bảo đảm khả kiến.
-- Khi snapshot chứa phần tử mutable hoặc nguồn bị sửa trong lúc sao chép, phải thiết kế thêm biện pháp bảo vệ; **không có API copy nào tự động giải quyết mọi race**.
+- **Read-only data and safe publication are two distinct goals**: `List.copyOf` alone cannot replace `happens-before`, nor can `volatile` alone replace content immutability.
+- For **read-heavy/write-rarely** models, building an **unmodifiable snapshot from a stable source** and publishing via `volatile` or `AtomicReference` is a clean design.
+- **`final` fields** provide special initialization guarantees when the constructor does not let `this` escape; they do not make all reachable objects deeply immutable.
+- **`synchronized`** guards source reads/writes with the same lock; `AtomicReference.updateAndGet` supports multi-writer atomic updates, though lambdas may retry.
+- Readers should **capture one local snapshot reference** to avoid mixing versions within an operation.
+- **`Thread.start` and `join` also establish happens-before relationships**, whereas `sleep` is no visibility guarantee.
+- When a snapshot holds mutable elements or the source is mutated during copying, extra protection must be designed; **no copy API automatically eliminates all races**.
 
-Tài liệu tham khảo chính thức (kiến thức hiện hành):
+Official references (current knowledge):
 
-- [Java Language Specification, `17.4.5 — Happens-before Order (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-17.html#jls-17.4.5)
-- [Java Language Specification, `17.5 — final Field Semantics (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-17.html#jls-17.5)
+- [Java Language Specification, §17.4.5 — Happens-before Order (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-17.html#jls-17.4.5)
+- [Java Language Specification, §17.5 — final Field Semantics (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-17.html#jls-17.5)
 - [Java SE 26 — List.copyOf, Unmodifiable Lists](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection))
 - [Java SE 26 — AtomicReference.updateAndGet](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html#updateAndGet(java.util.function.UnaryOperator))
 - [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html)

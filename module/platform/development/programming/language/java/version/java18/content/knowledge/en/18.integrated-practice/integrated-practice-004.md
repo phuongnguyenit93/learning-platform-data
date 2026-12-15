@@ -1,89 +1,89 @@
-# Tích hợp resolver provider ánh xạ hostname thử nghiệm đến fixture và kiểm tra trong JVM riêng
+# Integrating a Resolver Provider to Map Test Hostnames to Fixtures and Verifying in Isolated JVMs
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objective
 
-Từ **Java 18**, JDK cung cấp **Internet-Address Resolution SPI** (JEP 418), gồm `InetAddressResolverProvider` và `InetAddressResolver`. Các API này vẫn được hỗ trợ trên JDK hiện đại, cho phép tùy biến cách `java.net.InetAddress` phân giải hostname thành IP và thực hiện reverse lookup.
+Since **Java 18**, the JDK provides the **Internet-Address Resolution SPI** (JEP 418), consisting of `InetAddressResolverProvider` and `InetAddressResolver`. These APIs remain supported on modern JDKs, allowing customization of how `java.net.InetAddress` resolves hostnames to IP addresses and performs reverse lookups.
 
-Bài thực hành tổng hợp này xây dựng một provider nhỏ để:
+This integrated lab builds a small provider to:
 
-1. Ánh xạ hostname của môi trường thử nghiệm thành IP fixture cố định.
-2. Không phát tán các hostname fixture chưa khai báo ra DNS bên ngoài.
-3. Ủy quyền các hostname ngoài namespace fixture cho resolver tích hợp của JDK.
-4. Đăng ký provider bằng `ServiceLoader`.
-5. So sánh **hai tiến trình JVM riêng biệt**: JVM không nạp provider và JVM có provider.
-6. Kiểm tra forward lookup, reverse lookup, lookup không tồn tại, policy địa chỉ và caching.
+1. Map test-environment hostnames to fixed fixture IPs.
+2. Prevent undeclared fixture hostnames from leaking to external DNS.
+3. Delegate hostnames outside the fixture namespace to the JDK's built-in resolver.
+4. Register the provider using `ServiceLoader`.
+5. Compare **two separate JVM processes**: a JVM without the provider loaded and a JVM with the provider.
+6. Verify forward lookup, reverse lookup, missing-host lookup, address policy, and caching.
 
-Đây là bài học về Java networking và khả năng kiểm chứng hợp đồng API, không phải một DNS server hay hệ thống định tuyến mạng production.
+This is a lesson on Java networking and API contract verification, not a DNS server or production network routing system.
 
-> **Yêu cầu:** JDK 18 trở lên. Chỉ sử dụng API public và cơ chế SPI hiện hành; không dùng tên lớp nội bộ `sun.net.spi.nameservice` hoặc cơ chế legacy không còn được hỗ trợ.
+> **Requirement:** JDK 18 or later. Use only public APIs and the current SPI mechanism; do not use internal `sun.net.spi.nameservice` classes or unsupported legacy mechanisms.
 
-## 2. Fixture hostname và lựa chọn giải pháp
+## 2. Hostname Fixtures and Solution Options
 
-Giả sử ứng dụng cần hai hostname để test:
+Suppose the application needs two hostnames for testing:
 
-| Hostname | IPv4 fixture | Mục đích |
+| Hostname | IPv4 Fixture | Purpose |
 | --- | --- | --- |
-| `alpha.fixture.test` | `127.0.0.42` | Dịch vụ giả lập A |
-| `beta.fixture.test` | `127.0.0.43` | Dịch vụ giả lập B |
-| `missing.fixture.test` | Không có mapping | Kiểm thử `UnknownHostException` |
+| `alpha.fixture.test` | `127.0.0.42` | Simulated service A |
+| `beta.fixture.test` | `127.0.0.43` | Simulated service B |
+| `missing.fixture.test` | No mapping | Testing `UnknownHostException` |
 
-Đuôi `.test` được IANA dành riêng cho kiểm thử, không phải domain dịch vụ production. Các IP trong `127.0.0.0/8` thuộc IPv4 loopback. Trong bài, ta chỉ phân giải hostname; không cần khởi động dịch vụ TCP tại các IP đó.
+The `.test` suffix is reserved by IANA for testing, not production service domains. Addresses in `127.0.0.0/8` belong to IPv4 loopback. In this lab, we only resolve hostnames; no TCP services need to listen on those IPs.
 
-| Cách xử lý hostname | Phạm vi | Khi dùng |
+| Hostname Handling Option | Scope | When to Use |
 | --- | --- | --- |
-| Sửa hosts file của OS | Có thể ảnh hưởng nhiều tiến trình trên máy | Thử nghiệm thủ công trên máy riêng |
-| `-Djdk.net.hosts.file=...` | Resolver built-in của JVM đọc hosts file chỉ định | Test mapping cố định, không cần SPI riêng |
-| `InetAddressResolverProvider` | Resolver system-wide trong **một JVM** | Test logic phân giải riêng, fallback, SPI discovery |
-| Tiêm interface resolver của ứng dụng | Theo từng component | Unit test khi code ứng dụng kiểm soát nơi gọi resolver |
+| Editing OS hosts file | May affect multiple processes on the machine | Manual experiments on a dedicated machine |
+| `-Djdk.net.hosts.file=...` | JVM's built-in resolver reads the specified hosts file | Fixed mapping tests without needing a custom SPI |
+| `InetAddressResolverProvider` | System-wide resolver within **a single JVM** | Testing custom resolution logic, fallback, SPI discovery |
+| Injecting an app resolver interface | Per component | Unit tests when application code controls where the resolver is called |
 
-Nếu chỉ cần ánh xạ vài tên vào IP, `jdk.net.hosts.file` thường đơn giản hơn. Ta cố ý viết provider để luyện SPI, ServiceLoader, fallback và cô lập theo tiến trình.
+If you only need to map a few names to IPs, `jdk.net.hosts.file` is usually simpler. Here we intentionally write a provider to practice SPI, ServiceLoader, fallback, and process-level isolation.
 
-## 3. Hợp đồng InetAddressResolverProvider
+## 3. The `InetAddressResolverProvider` Contract
 
-Các thành phần:
+Components:
 
-- `InetAddress`: API ứng dụng gọi qua `getByName`, `getAllByName` và `getCanonicalHostName`.
-- `InetAddressResolverProvider`: factory của một custom resolver.
-- `InetAddressResolver`: triển khai `lookupByName` và `lookupByAddress`.
-- `InetAddressResolver.LookupPolicy`: mô tả family IPv4/IPv6 và thứ tự ưu tiên.
-- `InetAddressResolverProvider.Configuration`: cho phép lấy `builtinResolver()` để ủy quyền.
+- `InetAddress`: application API called via `getByName`, `getAllByName`, and `getCanonicalHostName`.
+- `InetAddressResolverProvider`: factory for a custom resolver.
+- `InetAddressResolver`: implements `lookupByName` and `lookupByAddress`.
+- `InetAddressResolver.LookupPolicy`: describes IPv4/IPv6 address families and preference order.
+- `InetAddressResolverProvider.Configuration`: provides `builtinResolver()` for delegation.
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 InetAddress.getAllByName(host)
              |
              v
-Resolver system-wide của JVM
+JVM system-wide resolver
              |
              v
 FixtureResolverProvider
              |
-             +-- host thuộc fixture.test?
+             +-- host in fixture.test?
              |          |
-             |          +-- Có mapping & policy cho phép IPv4
+             |          +-- Mapped & policy allows IPv4
              |          |          |
              |          |          v
-             |          |    Trả 127.0.0.x
+             |          |    Return 127.0.0.x
              |          |
-             |          +-- Tên không có mapping
+             |          +-- Unmapped name
              |                     |
              |                     v
              |             UnknownHostException
              |
-             +-- host ngoài namespace fixture
+             +-- host outside fixture namespace
                         |
                         v
             configuration.builtinResolver()
 ```
 
-Theo API, sau khi VM khởi tạo xong, lần lookup cần thiết đầu tiên khiến `InetAddress` dùng `ServiceLoader` để tìm provider qua **system class loader**. Provider đầu tiên tìm được sẽ tạo resolver system-wide; nếu không có provider, JDK dùng resolver built-in.
+According to the API, after VM initialization completes, the first lookup that requires resolution causes `InetAddress` to use `ServiceLoader` via the **system class loader** to locate providers. The first provider found creates the system-wide resolver; if none is found, the JDK uses the built-in resolver.
 
-Thứ tự tìm thấy giữa nhiều provider là implementation-specific. Bài lab chỉ đóng gói một provider, tránh tình huống kết quả phụ thuộc thứ tự.
+Discovery order across multiple providers is implementation-specific. This lab packages only one provider so results never depend on ordering.
 
-Lưu ý: những lookup rất sớm trước khi VM bootstrap xong vẫn có thể dùng built-in resolver. Không thiết kế test với kỳ vọng provider chặn cả mọi bước bootstrap của JVM.
+Note: very early lookups before VM bootstrap completes may still use the built-in resolver. Do not design tests expecting the provider to intercept every JVM bootstrap step.
 
-## 4. Tổ chức project thử nghiệm
+## 4. Test Project Layout
 
 ```text
 resolver-lab/
@@ -100,18 +100,18 @@ resolver-lab/
     └── fixture-provider.jar
 ```
 
-- `FixtureResolverProvider.java`: mã SPI.
-- `ResolverProbe.java`: chương trình kiểm tra bằng assertions.
-- `src/META-INF/services/...`: tệp đăng ký ServiceLoader.
-- `lab-hosts`: hosts file riêng để kiểm tra nhánh fallback, không gọi DNS công cộng.
-- `build/classes`: các class đã biên dịch, **không** có service descriptor.
-- `build/fixture-provider.jar`: các class **và** service descriptor.
+- `FixtureResolverProvider.java`: SPI implementation.
+- `ResolverProbe.java`: verification program with assertions.
+- `src/META-INF/services/...`: ServiceLoader registration file.
+- `lab-hosts`: dedicated hosts file to test the fallback branch without querying public DNS.
+- `build/classes`: compiled classes **without** the service descriptor.
+- `build/fixture-provider.jar`: classes **and** the service descriptor.
 
-Điểm quan trọng: baseline phải chạy với `build/classes`, còn phép thử provider phải chạy với JAR. Nếu cả hai classpath đều có service descriptor, bạn không còn thử hai cấu hình resolver khác nhau.
+Key point: the baseline must run with `build/classes`, while the provider test must run with the JAR. If both classpaths contain the service descriptor, you are no longer testing two different resolver configurations.
 
-## 5. Mã FixtureResolverProvider
+## 5. `FixtureResolverProvider` Code
 
-Tạo `src/demo/FixtureResolverProvider.java`:
+Create `src/demo/FixtureResolverProvider.java`:
 
 ```java
 package demo;
@@ -217,21 +217,21 @@ public final class FixtureResolverProvider
 }
 ```
 
-### 5.1. Không tạo recursive name lookup
+### 5.1. Avoiding Recursive Name Lookups
 
-Trong `lookupByName`, dùng:
+In `lookupByName`, use:
 
 ```java
 InetAddress.getByAddress(key, bytes)
 ```
 
-Hàm này xây `InetAddress` từ byte IP, không gọi resolver để tra tên. Nếu gọi `InetAddress.getByName(host)` ở đây, bạn có thể quay lại chính resolver system-wide đang xử lý request, dẫn đến đệ quy.
+This method constructs an `InetAddress` from raw IP bytes without invoking the resolver for name lookup. Calling `InetAddress.getByName(host)` here could loop back into the system-wide resolver currently handling the request, causing recursion.
 
-Trong `get(Configuration)` cũng chỉ lấy `builtinResolver()`, không thực hiện lookup hoặc gọi API networking phức tạp. Javadoc đặc biệt khuyến nghị khởi tạo provider đơn giản để tránh deadlock và class-loading cycle.
+In `get(Configuration)`, only capture `builtinResolver()`—do not perform lookups or complex networking calls. The Javadoc specifically recommends keeping provider initialization simple to avoid deadlocks and class-loading cycles.
 
-### 5.2. Cách bảo vệ namespace fixture
+### 5.2. Protecting the Fixture Namespace
 
-Câu điều kiện chặn toàn bộ vùng `fixture.test`:
+The conditional intercepts the entire `fixture.test` zone:
 
 ```java
 if (key.equals("fixture.test") || key.endsWith(".fixture.test")) {
@@ -239,60 +239,60 @@ if (key.equals("fixture.test") || key.endsWith(".fixture.test")) {
 }
 ```
 
-Nhờ vậy `missing.fixture.test` không rơi xuống resolver tích hợp hoặc DNS. Tên miền thử nghiệm không bị gửi ra ngoài do một typo.
+As a result, `missing.fixture.test` never falls through to the built-in resolver or DNS. Test domain names cannot leak externally due to a typo.
 
-`normalize` chuẩn hóa chữ hoa/thường bằng `Locale.ROOT` và bỏ một dấu chấm cuối nếu có. Do đó `ALPHA.FIXTURE.TEST` và `alpha.fixture.test.` được xử lý như cùng một fixture.
+`normalize` canonicalizes casing with `Locale.ROOT` and strips a trailing dot if present. Consequently, `ALPHA.FIXTURE.TEST` and `alpha.fixture.test.` are treated as the same fixture.
 
-### 5.3. LookupPolicy và giới hạn IPv4-only
+### 5.3. `LookupPolicy` and the IPv4-Only Limit
 
-`LookupPolicy.characteristics()` cung cấp bit flags `IPV4`, `IPV6`, `IPV4_FIRST`, `IPV6_FIRST`.
+`LookupPolicy.characteristics()` supplies bit flags `IPV4`, `IPV6`, `IPV4_FIRST`, and `IPV6_FIRST`.
 
-Lab chỉ có IPv4 fixtures nên:
+Since the lab only has IPv4 fixtures:
 
-- Khi policy cho phép IPv4: trả đúng một IPv4.
-- Khi policy chỉ cho IPv6: ném `UnknownHostException`.
-- Không tự bịa IPv6 tương ứng.
-- Không phải sắp xếp nhiều địa chỉ vì mỗi fixture hiện có một địa chỉ.
+- When the policy allows IPv4: return the single IPv4 address.
+- When the policy allows only IPv6: throw `UnknownHostException`.
+- Never fabricate a corresponding IPv6 address.
+- No multi-address sorting is needed because each fixture currently has one address.
 
-Khi mở rộng sang dual-stack, phải lọc kết quả theo family và tôn trọng thứ tự nếu có cả IPv4 và IPv6.
+When extending to dual-stack, filter results by family and honor preference flags when both IPv4 and IPv6 exist.
 
-### 5.4. Reverse lookup và fallback
+### 5.4. Reverse Lookup and Fallback
 
-`lookupByAddress(byte[])` nhận byte của IPv4 (4 byte) hoặc IPv6 (16 byte). Từ dữ liệu raw `{127,0,0,42}` trả `alpha.fixture.test`; từ `{127,0,0,43}` trả `beta.fixture.test`.
+`lookupByAddress(byte[])` accepts IPv4 (4 bytes) or IPv6 (16 bytes). From raw bytes `{127,0,0,42}`, it returns `alpha.fixture.test`; from `{127,0,0,43}`, it returns `beta.fixture.test`.
 
-Với IP khác hoặc hostname ngoài namespace fixture, dùng resolver built-in được cung cấp bởi `Configuration`:
+For other IPs or hostnames outside the fixture namespace, delegate to the built-in resolver provided by `Configuration`:
 
 ```java
 return builtIn.lookupByName(host, policy);
 return builtIn.lookupByAddress(address);
 ```
 
-Không thay các câu trên bằng `InetAddress.getAllByName` hoặc `getCanonicalHostName` ngay trong resolver: những API system-wide đó có thể gọi lại provider hiện tại.
+Do not replace those calls with `InetAddress.getAllByName` or `getCanonicalHostName` inside the resolver: those system-wide APIs can re-enter the active provider.
 
-## 6. Đăng ký provider với ServiceLoader
+## 6. Registering the Provider with ServiceLoader
 
-Tạo tệp đúng đường dẫn:
+Create the file at the exact path:
 
 ```text
 src/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung của tệp (một dòng):
+File content (one line):
 
 ```text
 demo.FixtureResolverProvider
 ```
 
-Tên tệp phải khớp **tên đầy đủ của service interface**; tên bên trong phải là fully qualified class name của provider.
+The filename must match **the fully qualified name of the service interface**; the contents must be the fully qualified class name of the provider.
 
-Yêu cầu:
+Requirements:
 
-- Class provider phải public, có constructor public không tham số.
-- Tệp descriptor cần được đóng gói vào classpath/JAR của JVM sẽ dùng provider.
-- Chỉ đưa một provider vào phép thử có yêu cầu kết quả xác định.
-- Nếu tên class trong descriptor sai, `ServiceLoader` có thể báo `ServiceConfigurationError`.
+- The provider class must be `public` and have a `public` no-argument constructor.
+- The descriptor file must be packaged on the classpath or in the JAR of the JVM that uses the provider.
+- Include only one provider in tests that require deterministic results.
+- If the class name in the descriptor is wrong, `ServiceLoader` may throw `ServiceConfigurationError`.
 
-Đối với named module, một lựa chọn khác là khai báo trong `module-info.java`:
+For named modules, an alternative is declaring it in `module-info.java`:
 
 ```java
 module demo.fixture.resolver {
@@ -301,12 +301,12 @@ module demo.fixture.resolver {
 }
 ```
 
-Bài thực hành chính dùng classpath và `META-INF/services`, không đồng thời cấu hình module path để tránh tăng độ phức tạp.
+The main exercise uses the classpath and `META-INF/services` rather than configuring a module path at the same time to avoid added complexity.
 
 
-## 7. Chương trình ResolverProbe: assertions trong từng JVM
+## 7. `ResolverProbe` Program: Assertions per JVM
 
-Tạo `src/demo/ResolverProbe.java`:
+Create `src/demo/ResolverProbe.java`:
 
 ```java
 package demo;
@@ -411,20 +411,20 @@ public final class ResolverProbe {
 }
 ```
 
-Các assertions ném `AssertionError` trực tiếp, không dùng keyword `assert`; vì thế không cần JVM flag `-ea`.
+Assertions throw `AssertionError` directly without using the `assert` keyword, so the `-ea` JVM flag is not needed.
 
-### 7.1. Phân biệt hai mode
+### 7.1. Distinguishing the Two Modes
 
-| Mode | Classpath | Kết quả quan trọng |
+| Mode | Classpath | Key Outcome |
 | --- | --- | --- |
-| `baseline` | Chỉ các class đã compile, không có service descriptor | `alpha.fixture.test` nhận `UnknownHostException`. |
-| `fixture` | JAR chứa provider và descriptor | Alpha/beta trả IP fixture, unknown fixture thất bại, fallback và reverse hoạt động. |
+| `baseline` | Compiled classes only, no service descriptor | `alpha.fixture.test` throws `UnknownHostException`. |
+| `fixture` | JAR containing provider and descriptor | Alpha/beta return fixture IPs, unknown fixture fails, fallback and reverse lookup work. |
 
-Bài test so sánh **giá trị IP** chứ không chỉ kiểm tra rằng lookup thành công. Vì vậy, ánh xạ sai sẽ bị phát hiện.
+The test compares **IP values** rather than merely checking that lookup succeeds, so incorrect mappings are caught.
 
-### 7.2. Vì sao reverse dùng getCanonicalHostName?
+### 7.2. Why Does Reverse Lookup Use `getCanonicalHostName`?
 
-Đối tượng:
+The object:
 
 ```java
 InetAddress raw = InetAddress.getByAddress(
@@ -432,9 +432,9 @@ InetAddress raw = InetAddress.getByAddress(
 );
 ```
 
-được tạo mà không kèm hostname. `getCanonicalHostName()` sử dụng resolver system-wide để thực hiện reverse lookup; JDK cũng có thể xác minh kết quả bằng lookup chiều thuận.
+is constructed without a hostname. `getCanonicalHostName()` uses the system-wide resolver to perform a reverse lookup; the JDK may also verify the result via a forward lookup.
 
-Nếu dùng:
+If instead you used:
 
 ```java
 InetAddress known = InetAddress.getByAddress(
@@ -443,36 +443,36 @@ InetAddress known = InetAddress.getByAddress(
 System.out.println(known.getHostName());
 ```
 
-thì `getHostName()` có thể trả hostname đã ghi sẵn trong object mà không gọi `lookupByAddress`. Vì vậy nó không phải phép thử reverse lookup đáng tin cậy.
+then `getHostName()` can return the hostname already stored in the object without calling `lookupByAddress`. Thus it is not a reliable reverse-lookup test.
 
-## 8. Hosts file riêng giúp kiểm tra fallback mà không cần DNS
+## 8. A Custom Hosts File Tests Fallback Without DNS
 
-Tạo `lab-hosts` ở thư mục gốc `resolver-lab`:
+Create `lab-hosts` in the `resolver-lab` root directory:
 
 ```text
 127.0.0.88 delegated.example.test
 ```
 
-Khi khởi động JVM, truyền:
+When launching the JVM, pass:
 
 ```text
 -Djdk.net.hosts.file=<absolute-path-to-lab-hosts>
 ```
 
-Tài liệu Java Networking mô tả cách chỉ định hosts file riêng cho `InetAddress`, phù hợp với các phép thử không muốn dựa vào DNS mạng.
+Java Networking documentation describes specifying a custom hosts file for `InetAddress`, suitable for tests that should not rely on network DNS.
 
-Nhờ đó:
+As a result:
 
-- Built-in resolver biết `delegated.example.test = 127.0.0.88`.
-- Built-in resolver **không** có `alpha.fixture.test`.
-- JVM baseline kiểm tra kết quả không có provider.
-- JVM fixture dùng provider cho `alpha.fixture.test`, và dùng `configuration.builtinResolver()` cho `delegated.example.test`.
+- The built-in resolver knows `delegated.example.test = 127.0.0.88`.
+- The built-in resolver does **not** have `alpha.fixture.test`.
+- The baseline JVM checks results without the provider.
+- The fixture JVM uses the provider for `alpha.fixture.test` and delegates `delegated.example.test` via `configuration.builtinResolver()`.
 
-Không cần chỉnh file hosts của OS hay dùng quyền quản trị. Giữ tệp thử nghiệm chỉ chứa hostname/IP giả lập.
+No OS hosts file edits or administrative privileges are required. Keep the test file limited to dummy hostnames and IPs.
 
-## 9. Biên dịch và chạy trên Linux/macOS
+## 9. Compiling and Running on Linux/macOS
 
-Từ thư mục `resolver-lab`:
+From `resolver-lab`:
 
 ```sh
 mkdir -p build/classes
@@ -482,9 +482,9 @@ javac -encoding UTF-8 -d build/classes \
     src/demo/ResolverProbe.java
 ```
 
-Lệnh `javac` chỉ biên dịch classes; nó **không** tự chép service descriptor trong thư mục `src/META-INF/services` vào `build/classes`.
+`javac` only compiles classes; it **does not** automatically copy the service descriptor from `src/META-INF/services` into `build/classes`.
 
-Đóng gói một JAR có cả class và descriptor:
+Package a JAR containing both classes and the descriptor:
 
 ```sh
 jar --create --file build/fixture-provider.jar \
@@ -492,13 +492,13 @@ jar --create --file build/fixture-provider.jar \
     -C src META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Kiểm tra:
+Inspect it:
 
 ```sh
 jar --list --file build/fixture-provider.jar
 ```
 
-Phải thấy ít nhất:
+You should see at least:
 
 ```text
 demo/FixtureResolverProvider.class
@@ -506,9 +506,9 @@ demo/ResolverProbe.class
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Anonymous class triển khai resolver có thể tạo thêm class file như `FixtureResolverProvider$1.class`; đây là kết quả biên dịch bình thường.
+The anonymous class implementing the resolver will produce an additional class file such as `FixtureResolverProvider$1.class`; that is normal compilation output.
 
-### 9.1. JVM A: baseline không có service descriptor
+### 9.1. JVM A: Baseline Without Service Descriptor
 
 ```sh
 java -Djdk.net.hosts.file="$PWD/lab-hosts" \
@@ -516,7 +516,7 @@ java -Djdk.net.hosts.file="$PWD/lab-hosts" \
     demo.ResolverProbe baseline
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 PASS delegated.example.test -> 127.0.0.88
@@ -524,9 +524,9 @@ PASS unknown: alpha.fixture.test
 PASS baseline
 ```
 
-Trong JVM này, class provider có trên classpath nhưng không có service descriptor; ServiceLoader không tự tìm mọi class để suy ra một provider.
+In this JVM, the provider class is on the classpath without a service descriptor; `ServiceLoader` does not scan arbitrary classes to infer a provider.
 
-### 9.2. JVM B: có provider
+### 9.2. JVM B: With Provider
 
 ```sh
 java -Djdk.net.hosts.file="$PWD/lab-hosts" \
@@ -534,7 +534,7 @@ java -Djdk.net.hosts.file="$PWD/lab-hosts" \
     demo.ResolverProbe fixture
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 [fixture-provider] installed
@@ -548,33 +548,33 @@ PASS unknown: missing.fixture.test
 PASS fixture
 ```
 
-Những dòng `[fixture-provider]` được ghi ra stderr, còn `PASS` ghi ra stdout. Thứ tự sau khi terminal hoặc CI trộn hai stream có thể khác ví dụ; không viết test phụ thuộc thứ tự log.
+The `[fixture-provider]` lines are written to stderr, whereas `PASS` lines are written to stdout. The ordering after a terminal or CI interleaves both streams may differ from this example; do not write tests that depend on log ordering.
 
-Nếu assertion thất bại, exception làm main kết thúc bất thường, và Java launcher thông thường trả exit code khác 0.
+If an assertion fails, the exception aborts `main` and a standard Java launcher exits with a non-zero code.
 
-## 10. Biên dịch và chạy trên Windows PowerShell
+## 10. Compiling and Running on Windows PowerShell
 
-Từ thư mục `resolver-lab`, tạo build folder và biên dịch:
+From `resolver-lab`, create the build directory and compile:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'build\classes' | Out-Null
 javac -encoding UTF-8 -d build/classes src/demo/FixtureResolverProvider.java src/demo/ResolverProbe.java
 ```
 
-Đóng gói và kiểm tra JAR:
+Package and inspect the JAR:
 
 ```powershell
 jar --create --file build/fixture-provider.jar -C build/classes . -C src META-INF/services/java.net.spi.InetAddressResolverProvider
 jar --list --file build/fixture-provider.jar
 ```
 
-Tạo biến đường dẫn tuyệt đối:
+Store the absolute path in a variable:
 
 ```powershell
 $hosts = (Resolve-Path '.\lab-hosts').Path
 ```
 
-Chạy baseline trong JVM A:
+Run baseline in JVM A:
 
 ```powershell
 java "-Djdk.net.hosts.file=$hosts" -cp build/classes demo.ResolverProbe baseline
@@ -583,7 +583,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Chạy fixture trong JVM B:
+Run fixture in JVM B:
 
 ```powershell
 java "-Djdk.net.hosts.file=$hosts" -cp build/fixture-provider.jar demo.ResolverProbe fixture
@@ -592,13 +592,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Mỗi lệnh `java` tạo một JVM mới. Do classpath ở mỗi lệnh chỉ có một entry, không cần xử lý ký tự phân cách classpath Windows (`;`) hay Unix (`:`).
+Each `java` invocation starts a fresh JVM. Because each command's classpath has only one entry, there is no need to handle Windows (`;`) versus Unix (`:`) classpath separators.
 
-## 11. Vì sao cần JVM riêng?
+## 11. Why Are Separate JVMs Required?
 
-Resolver được cài theo **phạm vi toàn JVM**, không theo test method hay thread. Provider được chọn khi `InetAddress` khởi tạo system-wide resolver sau bootstrap, rồi được dùng cho các lookup tiếp theo.
+The resolver is installed **JVM-wide**, not per test method or per thread. A provider is selected when `InetAddress` initializes the system-wide resolver after bootstrap and is then used for subsequent lookups.
 
-Không nên viết test theo giả định:
+Do not write tests assuming:
 
 ```java
 // Not a valid isolation strategy:
@@ -607,9 +607,9 @@ Không nên viết test theo giả định:
 // 3. Expect the existing JVM to switch resolver.
 ```
 
-Thêm JAR bằng custom class loader không bảo đảm thay resolver đã cài. ServiceLoader của cơ chế này dùng **system class loader**, còn `InetAddress` cũng cache kết quả phân giải thành công/thất bại.
+Loading a JAR with a custom class loader does not guarantee replacing an already-installed resolver. This mechanism's `ServiceLoader` uses the **system class loader**, and `InetAddress` also caches both positive and negative resolution results.
 
-Sơ đồ đúng:
+The correct model:
 
 ```text
 Test runner
@@ -625,11 +625,11 @@ Test runner
           alpha.fixture.test -> 127.0.0.42
 ```
 
-Trong JUnit hoặc test framework khác, nên fork subprocess cho những scenario cần lựa chọn resolver khác nhau. Không phụ thuộc thứ tự thực thi các test case trong một JVM.
+In JUnit or other test frameworks, fork a subprocess for scenarios requiring different resolver configurations. Never rely on test-case execution order within a single JVM.
 
-### 11.1. Tùy chọn tự fork bằng ProcessBuilder
+### 11.1. Optional Self-Forking with `ProcessBuilder`
 
-Đoạn sau có thể lưu thành `ForkedResolverTest.java` nếu muốn tự động hóa:
+The following can be saved as `ForkedResolverTest.java` to automate both runs:
 
 ```java
 import java.nio.file.Path;
@@ -684,32 +684,32 @@ public final class ForkedResolverTest {
 }
 ```
 
-Trong CI, cần thêm timeout và dọn child process khi quá hạn để không giữ job vô thời hạn. Với bài lab cơ bản, hai lệnh `java` ở phần 9 hoặc 10 đã đủ để kiểm tra riêng hai JVM.
+In CI, add timeouts and terminate timed-out child processes so jobs never hang indefinitely. For the basic lab, the two `java` commands in Section 9 or 10 are enough to verify both JVMs separately.
 
 
-## 12. Bảng test tổng hợp
+## 12. Summary Test Matrix
 
-| Case | JVM baseline | JVM fixture | Tiêu chí xác nhận |
+| Case | Baseline JVM | Fixture JVM | Verification Criterion |
 | --- | --- | --- | --- |
-| `alpha.fixture.test` | Không tìm thấy | `127.0.0.42` | Chỉ JVM có provider áp dụng fixture. |
-| `beta.fixture.test` | Không tìm thấy | `127.0.0.43` | Provider trả đúng mapping thứ hai. |
-| `ALPHA.FIXTURE.TEST` | Không có mapping | `127.0.0.42` | Không phân biệt chữ hoa/thường của hostname. |
-| `missing.fixture.test` | Không có mapping | `UnknownHostException` | Không fallback ra DNS. |
-| `delegated.example.test` | `127.0.0.88` | `127.0.0.88` | Fallback tới built-in resolver đã cấu hình hosts file. |
-| Raw IP `127.0.0.42` reverse | Tùy mapping built-in | `alpha.fixture.test` | Hai chiều fixture nhất quán. |
+| `alpha.fixture.test` | Not found | `127.0.0.42` | Only the JVM with the provider applies the fixture. |
+| `beta.fixture.test` | Not found | `127.0.0.43` | Provider returns the second mapping accurately. |
+| `ALPHA.FIXTURE.TEST` | Unmapped | `127.0.0.42` | Case-insensitive hostname handling. |
+| `missing.fixture.test` | Unmapped | `UnknownHostException` | No fallback to DNS. |
+| `delegated.example.test` | `127.0.0.88` | `127.0.0.88` | Fallback to built-in resolver configured with hosts file. |
+| Raw IP `127.0.0.42` reverse | Depends on built-in mapping | `alpha.fixture.test` | Both fixture directions are consistent. |
 
-Có hai mức khẳng định:
+There are two levels of claims:
 
-- **Về hợp đồng:** provider được ServiceLoader chọn và được cài system-wide; `lookupByName` và `lookupByAddress` phải tuân theo API.
-- **Về dữ liệu fixture:** các hostname và IP cụ thể chỉ do bài lab quy định. Chúng không phải IP của một máy chủ thật và không đòi hỏi dịch vụ mạng đang lắng nghe.
+- **About the contract:** the provider is discovered by `ServiceLoader` and installed system-wide; `lookupByName` and `lookupByAddress` must obey the API.
+- **About the fixture data:** specific hostnames and IPs are defined strictly by this lab. They are not real server IPs and do not require listening network services.
 
-Không dùng `ping` làm phép thử duy nhất cho SPI. Công cụ `ping` của hệ điều hành không chạy trong JVM chứa provider nên có thể dùng resolver khác. Kiểm chứng đúng là gọi `InetAddress` **trong cùng JVM đã nạp provider**.
+Do not use `ping` as the sole test for the SPI. The OS `ping` utility does not run inside the JVM hosting the provider and may use a different resolver. The proper verification is calling `InetAddress` **inside the JVM where the provider is loaded**.
 
-## 13. Trường hợp âm tính và giới hạn lookup policy
+## 13. Negative Cases and Lookup Policy Boundaries
 
-### 13.1. Unknown fixture không được delegate
+### 13.1. Unknown Fixtures Must Not Be Delegated
 
-Phần quan trọng:
+Critical guard:
 
 ```java
 if (bytes == null || !supportsIPv4) {
@@ -717,129 +717,129 @@ if (bytes == null || !supportsIPv4) {
 }
 ```
 
-Nếu không có mapping, provider ném `UnknownHostException`, kể cả khi built-in resolver có thể phân giải một hostname có hình dạng tương tự. Đây là hành vi có chủ ý để không tạo phụ thuộc bên ngoài vùng fixture.
+If there is no mapping, the provider throws `UnknownHostException`, even if the built-in resolver could resolve a similarly named host. This is intentional to avoid creating dependencies outside the fixture boundary.
 
-### 13.2. Không tự tạo IPv6 khi thiếu fixture
+### 13.2. Never Fabricate IPv6 When Fixtures Are Missing
 
-`LookupPolicy` có thể yêu cầu IPv4, IPv6 hoặc cả hai. Provider của lab chỉ có IPv4.
+`LookupPolicy` can request IPv4, IPv6, or both. The lab's provider has only IPv4 entries.
 
-Nếu policy chỉ cho phép IPv6, trả IPv4 sẽ vi phạm kỳ vọng family. Vì vậy provider từ chối lookup đó. Khi mở rộng dual-stack, cần:
+If a policy allows only IPv6, returning IPv4 would violate the family expectation, so the provider rejects the lookup. When extending to dual-stack:
 
-1. Cấp fixture IPv6 hợp lệ (16 byte).
-2. Trả đúng family được yêu cầu.
-3. Xếp thứ tự IPv4/IPv6 theo flag ưu tiên nếu có.
-4. Đảm bảo reverse mapping nhất quán.
-5. Kiểm thử trên cả môi trường có/không có hỗ trợ IPv6 của hệ điều hành.
+1. Supply valid IPv6 fixtures (16 bytes).
+2. Return only the requested address family.
+3. Order IPv4/IPv6 according to preference flags if present.
+4. Keep reverse mappings consistent.
+5. Test on environments both with and without OS IPv6 support.
 
-Không nên ép mọi test thành công bằng cách giả vờ một địa chỉ IPv4 là IPv6.
+Never force tests to pass by pretending an IPv4 address is IPv6.
 
-### 13.3. Không bịa kết quả reverse
+### 13.3. Never Fabricate Reverse Lookup Results
 
-`lookupByAddress` chỉ biết hai byte arrays fixture. Với địa chỉ khác, nó delegate. Điều này đúng hơn việc trả một hostname tùy ý cho mọi IP. Kết quả reverse không có mapping có thể là `UnknownHostException`, tùy hành vi resolver built-in.
+`lookupByAddress` knows only the two fixture byte arrays. For any other address, it delegates. This is more accurate than returning an arbitrary hostname for every IP. An unmapped reverse lookup may throw `UnknownHostException`, depending on built-in resolver behavior.
 
-## 14. Vì sao cache khiến kết quả có vẻ không thay đổi?
+## 14. Why Does Caching Make Results Appear Unchanged?
 
-`InetAddress` cache kết quả cả forward/reverse lookup, bao gồm lookup thất bại. Khi bạn sửa fixture trong code hoặc sửa hosts file rồi chạy tiếp trong cùng process, việc lookup có thể dùng kết quả cũ.
+`InetAddress` caches both positive and negative forward/reverse lookups. If you edit a fixture in code or update a hosts file and keep running in the same process, lookups may return stale cached results.
 
-Một số security properties liên quan:
+Relevant security properties:
 
-| Property | Chức năng |
+| Property | Function |
 | --- | --- |
-| `networkaddress.cache.ttl` | Thời gian lưu lookup thành công. |
-| `networkaddress.cache.negative.ttl` | Thời gian lưu lookup thất bại. |
-| `networkaddress.cache.stale.ttl` | Hành vi giữ kết quả stale nếu có hỗ trợ và cấu hình. |
+| `networkaddress.cache.ttl` | Cache duration for successful lookups. |
+| `networkaddress.cache.negative.ttl` | Cache duration for failed lookups. |
+| `networkaddress.cache.stale.ttl` | Retention behavior for stale results where supported and configured. |
 
-Đây là các **security properties** của JDK, không phải các system properties thông thường. Không viết `-Dnetworkaddress.cache.ttl=0` rồi khẳng định cache đã tắt: Oracle ghi rõ những thuộc tính này không được thiết lập bằng `-D` hoặc `System.setProperty()`.
+These are JDK **security properties**, not regular system properties. Do not pass `-Dnetworkaddress.cache.ttl=0` and claim caching is disabled: Oracle explicitly states these properties cannot be set via `-D` or `System.setProperty()`.
 
-Trong bài lab, cách đơn giản và nhất quán nhất là **khởi động JVM mới cho mỗi cấu hình**. Không cần sửa policy cache toàn JDK chỉ để tạo một phép thử fixture.
+In this lab, the simplest and most consistent approach is to **start a fresh JVM for each configuration**. There is no need to alter JDK-wide cache policy just to run a fixture test.
 
-Nếu cần thiết lập TTL trong hệ thống thực, hãy dùng cơ chế security property được JDK tài liệu hóa và đánh giá ảnh hưởng tới hiệu năng/độ tin cậy.
+If you need to tune TTLs in a real system, use the documented JDK security property mechanism and evaluate the performance and reliability impact.
 
-## 15. Các nguyên tắc an toàn khi triển khai SPI
+## 15. Safety Principles When Implementing the SPI
 
-Custom resolver có ảnh hưởng tới toàn bộ name resolution trong JVM, không chỉ một hàm test cụ thể. Những lỗi sau có thể ảnh hưởng rộng:
+A custom resolver affects all name resolution across the JVM, not just a single test method. Mistakes can have broad impact:
 
-- Không resolve được hostname của dịch vụ ngoài fixture.
-- Trả sai IP và kết nối nhầm đích.
-- Tự gọi `InetAddress.getByName` trong provider gây vòng đệ quy.
-- Chạy logic phức tạp trong constructor/get gây deadlock hoặc class-loader cycle.
-- Để hostname fixture ngoài bảng rơi xuống DNS hoặc resolver thật.
-- Không tôn trọng IPv4/IPv6 policy.
-- Thêm provider fixture vào production JAR ngoài ý muốn.
-- Coi log startup là bằng chứng duy nhất thay cho assertions.
+- Failing to resolve hostnames of services outside the fixture.
+- Returning the wrong IP and connecting to the wrong target.
+- Calling `InetAddress.getByName` inside the provider and triggering infinite recursion.
+- Running complex logic in the constructor or `get` and causing deadlocks or class-loader cycles.
+- Letting unmapped fixture hostnames fall through to real DNS or the built-in resolver.
+- Ignoring IPv4/IPv6 policies.
+- Accidentally shipping a fixture provider inside a production JAR.
+- Treating startup logs as the sole proof instead of assertions.
 
-Khuyến nghị:
+Recommendations:
 
-1. Giữ constructor và `get(Configuration)` nhẹ, không gọi network.
-2. Đặt các tên fixture trong namespace riêng dưới `.test`.
-3. Không delegate hostname thuộc namespace fixture nhưng thiếu mapping.
-4. Dùng `InetAddress.getByAddress` để xây địa chỉ từ byte đã biết.
-5. Delegate bằng `configuration.builtinResolver()`, không bằng system-wide `InetAddress`.
-6. Tuân thủ hợp đồng `LookupPolicy`, `UnknownHostException`, null và độ dài raw IP.
-7. Đừng dùng nhiều provider nếu test đòi biết chắc provider nào được chọn.
-8. Fork JVM khi thay cấu hình provider, tránh phụ thuộc cache.
-9. Không để credentials, hostname nhạy cảm hoặc địa chỉ production trong fixtures.
-10. Không nhầm hoạt động DNS với kết nối TCP/HTTP: phân giải IP thành công không đảm bảo một dịch vụ có thể truy cập.
+1. Keep the constructor and `get(Configuration)` lightweight with no network calls.
+2. Place fixture names in a dedicated namespace under `.test`.
+3. Never delegate hostnames in the fixture namespace that lack a mapping.
+4. Use `InetAddress.getByAddress` to construct addresses from known bytes.
+5. Delegate through `configuration.builtinResolver()`, not system-wide `InetAddress`.
+6. Honor `LookupPolicy`, `UnknownHostException`, null checks, and raw IP length validation.
+7. Do not package multiple providers if tests require knowing which provider is active.
+8. Fork a JVM when switching provider configurations instead of fighting the cache.
+9. Never store credentials, sensitive hostnames, or production addresses in fixtures.
+10. Never confuse DNS resolution with TCP/HTTP connectivity: resolving an IP does not guarantee a service is reachable.
 
-## 16. Chẩn đoán lỗi thường gặp
+## 16. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy `[fixture-provider] installed` | Descriptor không nằm trong classpath JAR hoặc provider khác được chọn. | Xem `jar --list` và descriptor. |
-| `ServiceConfigurationError` | Sai class name, thiếu public no-arg constructor hoặc dependency. | Kiểm tra package/classpath và nội dung service descriptor. |
-| JVM fixture vẫn không tìm thấy alpha | Không cài provider, mapping sai, policy không cho IPv4. | Xem startup stderr, đúng JAR và policy. |
-| JVM baseline lại thấy alpha fixture | Tệp service bị chép vào `build/classes` hoặc hosts file có mapping alpha. | Tách rõ classpath baseline và hosts file. |
-| Fallback không phân giải delegated hostname | Sai đường dẫn hosts file, không delegate hoặc file trống. | Dùng đường dẫn tuyệt đối và đọc lại mapping. |
-| Reverse trả IP dạng số | Không tìm được tên hoặc không xác minh được mapping hai chiều. | Kiểm tra `lookupByAddress` cùng forward mapping. |
-| Không thấy mọi lần lookup trong log provider | Có cache, lookup đặc biệt hoặc log đã bị trộn stream. | Chạy JVM mới, dùng tên chưa tra và assertion. |
-| Test lâu hoặc phụ thuộc mạng | Host ngoài namespace đang được delegate tới mạng bên ngoài. | Cấu hình `jdk.net.hosts.file` với tên thử nghiệm. |
-| Test pass khi chạy đơn lẻ nhưng fail khi chạy chung | JVM chung đã chọn resolver khác hoặc cache đã có dữ liệu. | Fork mỗi cấu hình thành child JVM. |
-| IPv6-only lookup trả lỗi | Lab chỉ định IPv4 fixtures. | Bổ sung family IPv6 nếu tình huống yêu cầu. |
-| Có nhiều provider và kết quả không ổn định | Provider discovery order không được đặc tả. | Chỉ đóng gói một provider trong test. |
-| `java.net.spi` không có API mong đợi | Dùng JDK trước 18 hoặc compiler/runtime không cùng version. | Kiểm tra `java -version`, `javac -version`. |
+| Missing `[fixture-provider] installed` | Descriptor absent from classpath/JAR or another provider was picked | Check `jar --list` and the descriptor |
+| `ServiceConfigurationError` | Wrong class name, missing public no-arg constructor, or missing dependency | Verify package/classpath and service descriptor contents |
+| Fixture JVM still cannot find alpha | Provider not installed, wrong mapping, or policy disallows IPv4 | Check startup stderr, correct JAR, and policy |
+| Baseline JVM resolves alpha fixture | Service file copied into `build/classes` or hosts file contains alpha mapping | Strictly separate baseline classpath and hosts file |
+| Fallback fails to resolve delegated hostname | Wrong hosts file path, missing delegation, or empty file | Use absolute path and verify file mappings |
+| Reverse lookup returns numeric IP | Name not found or bidirectional mapping unverified | Check `lookupByAddress` alongside forward mapping |
+| Not every lookup appears in provider logs | Caching, special lookup paths, or interleaved output streams | Run a fresh JVM with unqueried names and assertions |
+| Slow tests or network dependence | External hosts falling through to outside network | Configure `jdk.net.hosts.file` with test names |
+| Passes standalone, fails in shared suite | Shared JVM already chose another resolver or populated cache | Fork each configuration into a child JVM |
+| IPv6-only lookup fails | Lab specifies IPv4-only fixtures | Add IPv6 entries if the scenario requires them |
+| Multiple providers give unstable results | Provider discovery order is unspecified | Package only one provider in tests |
+| `java.net.spi` lacks expected APIs | Running pre-18 JDK or compiler/runtime version mismatch | Check `java -version` and `javac -version` |
 
-### 16.1. Checklist khi kiểm tra kết quả trên CI
+### 16.1. CI Verification Checklist
 
-- [ ] Hai JVM dùng cùng JDK phù hợp và đúng đường dẫn Java launcher.
-- [ ] Baseline classpath không có service descriptor.
-- [ ] Fixture JAR chứa class provider và service descriptor.
-- [ ] Hosts file nằm tại đường dẫn được truyền ở JVM startup.
-- [ ] Baseline báo `UnknownHostException` cho alpha.
-- [ ] Fixture trả IP alpha/beta đúng byte.
-- [ ] Unknown fixture thất bại ngay trong provider.
-- [ ] Fallback của hostname ngoài fixture trả `127.0.0.88`.
-- [ ] Reverse lookup của `127.0.0.42` trả alpha.
-- [ ] Cả hai process có exit code 0.
-- [ ] Không chạy networking bên ngoài ngoài phạm vi test.
-- [ ] Không dùng cache hoặc kết quả tiến trình cũ làm bằng chứng.
+- [ ] Both JVMs use the same intended JDK and correct Java launcher path.
+- [ ] Baseline classpath contains no service descriptor.
+- [ ] Fixture JAR contains both the provider class and the service descriptor.
+- [ ] Hosts file exists at the path passed at JVM startup.
+- [ ] Baseline reports `UnknownHostException` for alpha.
+- [ ] Fixture returns exact IP bytes for alpha and beta.
+- [ ] Unknown fixture fails inside the provider.
+- [ ] Fallback for non-fixture hostnames returns `127.0.0.88`.
+- [ ] Reverse lookup for `127.0.0.42` returns alpha.
+- [ ] Both processes exit with code 0.
+- [ ] No external network calls occur outside the test scope.
+- [ ] Neither cached results nor stale process outputs are used as evidence.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Thêm `gamma.fixture.test` ánh xạ tới `127.0.0.44`, bổ sung cả reverse và assertions.
-2. Thử `ALPHA.FIXTURE.TEST.` (có dấu chấm cuối) và giải thích vai trò `normalize`.
-3. Xóa một entry đã biết rồi chạy JVM mới; xác nhận `UnknownHostException`.
-4. Thêm entry `other.example.test` vào `lab-hosts` và kiểm chứng built-in fallback.
-5. Bỏ service descriptor khỏi fixture JAR để thấy provider không được ServiceLoader tìm thấy.
-6. Đổi tên class trong descriptor thành một lớp không tồn tại; ghi nhận lỗi discovery.
-7. Giải thích vì sao thứ tự nhiều provider không phải cơ sở cho test deterministic.
-8. Chạy lại phép thử với một JVM mới sau khi thay fixture; đối chiếu với nguy cơ cache trong một JVM dùng lâu.
-9. Viết test runner fork hai JVM bằng `ProcessBuilder` và kiểm tra exit codes.
-10. Mở rộng dữ liệu fixture để có IPv6, lọc theo `LookupPolicy`.
-11. Chứng minh `getHostName()` trên `InetAddress` đã gắn hostname không nhất thiết tạo reverse lookup.
-12. Giải thích sự khác biệt giữa phân giải hostname và việc có service TCP thực sự lắng nghe tại IP đó.
-13. So sánh ưu/nhược điểm của `jdk.net.hosts.file` với custom `InetAddressResolverProvider` cho một CI test.
-14. Viết báo cáo thực hành gồm JDK version, hai lệnh launch, classpath, địa chỉ trả về, các exception dự kiến, exit code.
+1. Add `gamma.fixture.test` mapped to `127.0.0.44`, including reverse lookup and assertions.
+2. Test `ALPHA.FIXTURE.TEST.` (with a trailing dot) and explain the role of `normalize`.
+3. Remove a known entry and launch a fresh JVM; verify `UnknownHostException`.
+4. Add `other.example.test` to `lab-hosts` and verify built-in fallback.
+5. Omit the service descriptor from the fixture JAR to observe that `ServiceLoader` does not discover the provider.
+6. Change the class name in the descriptor to a nonexistent class; observe the discovery error.
+7. Explain why ordering across multiple providers cannot serve as a deterministic test basis.
+8. Re-run the test in a fresh JVM after changing a fixture; contrast with caching risks in a long-lived JVM.
+9. Write a test runner that forks two JVMs using `ProcessBuilder` and checks exit codes.
+10. Extend the fixture data to include IPv6 and filter by `LookupPolicy`.
+11. Demonstrate that calling `getHostName()` on an `InetAddress` constructed with a hostname does not necessarily trigger a reverse lookup.
+12. Explain the difference between resolving a hostname and having a TCP service actually listening on that IP.
+13. Compare pros and cons of `jdk.net.hosts.file` versus a custom `InetAddressResolverProvider` for a CI test.
+14. Write an exercise report containing JDK version, both launch commands, classpaths, returned addresses, expected exceptions, and exit codes.
 
-**Tiêu chí hoàn thành:** bạn triển khai được `InetAddressResolverProvider` public, đăng ký bằng ServiceLoader, xác minh fixture hostname/IP và reverse mapping, giữ fallback tới built-in resolver, ngăn unknown fixture đi ra DNS, và chạy hai cấu hình resolver trong **hai JVM riêng** với assertions kiểm chứng.
+**Completion criteria:** you implement a public `InetAddressResolverProvider`, register it via `ServiceLoader`, verify fixture hostname/IP and reverse mappings, preserve fallback to the built-in resolver, block unknown fixtures from reaching DNS, and execute both resolver configurations in **two separate JVMs** with verifying assertions.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [OpenJDK JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu SPI trong Java 18 và động cơ thiết kế.
-- [Oracle Java SE 26 — InetAddressResolverProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): ServiceLoader, thời điểm chọn resolver system-wide, startup và deadlock.
-- [Oracle Java SE 26 — InetAddressResolver](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng forward/reverse lookup và ngoại lệ.
-- [Oracle Java SE 26 — LookupPolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): flags IPv4/IPv6 và thứ tự.
-- [Oracle Java SE 25 — Configuration API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): lấy built-in resolver để delegate.
-- [Oracle Java SE 26 — InetAddress API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): `getAllByName`, `getByAddress` và `getCanonicalHostName`.
-- [Oracle Java SE 26 — Networking Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): TTL/cache và security properties.
-- [Oracle Java Networking](https://docs.oracle.com/en/java/javase/25/core/java-networking.html): `jdk.net.hosts.file` trong thử nghiệm ánh xạ hostname.
-- [IANA — .test](https://www.iana.org/domains/root/db/test): domain dành riêng cho test.
+- [OpenJDK JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces the SPI in Java 18 and its design motivation.
+- [Oracle Java SE 26 — InetAddressResolverProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): ServiceLoader, system-wide resolver selection timing, startup, and deadlocks.
+- [Oracle Java SE 26 — InetAddressResolver](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html): forward/reverse lookup contracts and exceptions.
+- [Oracle Java SE 26 — LookupPolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): IPv4/IPv6 flags and ordering.
+- [Oracle Java SE 25 — Configuration API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): retrieving the built-in resolver for delegation.
+- [Oracle Java SE 26 — InetAddress API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): `getAllByName`, `getByAddress`, and `getCanonicalHostName`.
+- [Oracle Java SE 26 — Networking Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): TTL/caching and security properties.
+- [Oracle Java Networking](https://docs.oracle.com/en/java/javase/25/core/java-networking.html): `jdk.net.hosts.file` in hostname mapping tests.
+- [IANA — .test](https://www.iana.org/domains/root/db/test): domain reserved for testing.

@@ -1,77 +1,77 @@
-# Java 7 — Thuộc tính tệp: Kiểm tra khả năng hỗ trợ trước khi dùng attribute view
+# Java 7 — File Attributes: Checking Support Before Using an Attribute View
 
-## 1. Bài toán: không phải hệ thống tệp nào cũng có cùng metadata
+## 1. The Problem: Not Every File System Has the Same Metadata
 
-Java NIO.2 cung cấp API đọc và cập nhật **thuộc tính tệp** (*file attributes*): loại tệp, kích thước, thời điểm sửa đổi, chủ sở hữu, nhóm, quyền POSIX, cờ DOS, ACL hoặc các thuộc tính mở rộng. Các thuộc tính này không tồn tại và không vận hành giống nhau trên mọi hệ điều hành, ổ đĩa, network share, ZIP filesystem hay provider tùy biến.
+Java NIO.2 provides APIs to read and update **file attributes**: file type, size, modification times, owner, group, POSIX permissions, DOS flags, ACLs, or extended attributes. These attributes do not exist and do not behave identically across every operating system, drive, network share, ZIP file system, or custom provider.
 
-Ví dụ: ứng dụng chạy trên Linux thường sử dụng quyền POSIX; một số filesystem trên Windows hỗ trợ cờ DOS và ACL; còn ZIP filesystem có thể chỉ hỗ trợ một tập metadata nhỏ hơn. Nếu gọi trực tiếp `Files.readAttributes(path, PosixFileAttributes.class)` mà không xem khả năng của provider/file store, ứng dụng có thể gặp `UnsupportedOperationException`. Nếu lấy `PosixFileAttributeView` và bỏ qua trường hợp nó bằng `null`, code có thể gặp `NullPointerException`. Kể cả khi view được hỗ trợ, **quyền truy cập và lỗi I/O vẫn có thể khiến thao tác thất bại**.
+For example, applications running on Linux often use POSIX permissions; some Windows file systems support DOS flags and ACLs; a ZIP file system may support only a smaller metadata subset. Calling `Files.readAttributes(path, PosixFileAttributes.class)` directly without checking provider/file-store capabilities can throw `UnsupportedOperationException`. Obtaining `PosixFileAttributeView` and ignoring the `null` case can cause `NullPointerException`. Even when a view is supported, **access permissions and I/O errors can still cause operations to fail**.
 
-Để viết code portable trên **Java 17+**, cần hiểu ba mức kiểm tra:
+To write portable code on **Java 17+**, understand three levels of checking:
 
-1. **`FileSystem.supportedFileAttributeViews()`** — những *tên* view mà `FileSystem` công bố hỗ trợ.
-2. **`FileStore.supportsFileAttributeView(...)`** — hỗ trợ trên *kho lưu trữ/volume cụ thể* chứa tệp.
-3. **`Files.getFileAttributeView(path, ViewType.class, options...)`** — lấy *typed view của Path cụ thể*, có thể trả `null` nếu loại view không có.
+1. **`FileSystem.supportedFileAttributeViews()`** — the view *names* a `FileSystem` advertises as supported.
+2. **`FileStore.supportsFileAttributeView(...)`** — support on the *specific storage volume/store* containing the file.
+3. **`Files.getFileAttributeView(path, ViewType.class, options...)`** — obtains the *typed view for a specific `Path`*, which may return `null` if that view type is unavailable.
 
-Sau khi kiểm tra, vẫn phải **thực hiện đọc/ghi trong cơ chế xử lý ngoại lệ phù hợp**. Đây là điểm quan trọng nhất của bài.
+After checking, you must still **perform reads/writes inside proper exception-handling logic**. This is the most important takeaway of the lesson.
 
-`FileAttributeView`, `FileSystem`, `FileStore` và các API liên quan đã có từ Java 7 và **vẫn là kiến thức áp dụng hiện nay**. Các ví dụ bên dưới dùng Java 17+, không yêu cầu dùng những phiên bản Java cũ.
+`FileAttributeView`, `FileSystem`, `FileStore`, and related APIs have existed since Java 7 and **remain applicable today**. The examples below use Java 17+ and do not require outdated Java versions.
 
-## 2. Attribute và attribute view khác nhau như thế nào?
+## 2. How Do an Attribute and an Attribute View Differ?
 
-**Attribute** là một giá trị metadata, chẳng hạn:
+An **attribute** is a single metadata value, for example:
 
-- `size`: số byte của tệp.
-- `lastModifiedTime`: thời gian chỉnh sửa cuối.
-- `isDirectory`, `isRegularFile`, `isSymbolicLink`: các thông tin phân loại.
-- `owner`, `group`, `permissions`: chủ sở hữu, nhóm và quyền theo mô hình mà provider hỗ trợ.
-- `hidden`, `readonly`: một số cờ metadata do DOS attribute view cung cấp.
-- ACL entries hoặc các thuộc tính user-defined, **nếu** provider hỗ trợ.
+- `size`: byte count of the file.
+- `lastModifiedTime`: last modification time.
+- `isDirectory`, `isRegularFile`, `isSymbolicLink`: classification information.
+- `owner`, `group`, `permissions`: owner, group, and permissions under a provider-supported model.
+- `hidden`, `readonly`: metadata flags provided by the DOS attribute view.
+- ACL entries or user-defined attributes, **if** supported by the provider.
 
-**FileAttributeView** là giao diện định kiểu cho **một nhóm thuộc tính**. Ví dụ `BasicFileAttributeView` có `readAttributes()` và `setTimes(...)`; `PosixFileAttributeView` có thể đọc quyền POSIX và cung cấp thao tác thiết lập quyền; `AclFileAttributeView` đọc/cập nhật ACL.
+A **`FileAttributeView`** is a typed interface for **a group of attributes**. For example, `BasicFileAttributeView` has `readAttributes()` and `setTimes(...)`; `PosixFileAttributeView` can read POSIX permissions and provides permission-setting operations; `AclFileAttributeView` reads/updates ACLs.
 
-Quan hệ khái niệm:
+Conceptual relationship:
 
 ```text
 Path ──getFileSystem()────► FileSystem
  │                           └── supportedFileAttributeViews()
- │                               (tập tên view ở cấp file system)
+ │                               (set of view names at file-system level)
  │
  ├── Files.getFileStore(path)► FileStore
  │                           └── supportsFileAttributeView(...)
- │                               (khả năng của nơi lưu trữ cụ thể)
+ │                               (capabilities of the specific storage store)
  │
  └── Files.getFileAttributeView(path, ViewType.class)
-                             └── ViewType hoặc null
+                             └── ViewType or null
                                  └── readAttributes()/set...()
-                                     (I/O thật, vẫn có thể thất bại)
+                                     (real I/O, can still fail)
 ```
 
-Một `Path` là đối tượng vị trí, không phải bằng chứng metadata của tệp tồn tại; việc tạo `Path.of("missing.txt")` không tạo file trên ổ đĩa. `Files.getFileStore(path)` và các lệnh đọc thuộc tính có thể cần truy cập filesystem nên có thể ném `IOException`.
+A `Path` is a location object, not metadata proof that a file exists; creating `Path.of("missing.txt")` does not create a file on disk. `Files.getFileStore(path)` and attribute-reading calls may access the file system and therefore can throw `IOException`.
 
-## 3. Những view có thể gặp trong Java SE 17
+## 3. Views You May Encounter in Java SE 17
 
-| Attribute view | Tên view chuẩn | Giá trị thường được truy cập | Tình trạng hỗ trợ |
+| Attribute View | Standard View Name | Commonly Accessed Values | Support Status |
 | --- | --- | --- | --- |
-| `BasicFileAttributeView` | `basic` | Kích thước, loại tệp, thời điểm, `fileKey` | **Bắt buộc hỗ trợ** trên mọi FileSystem NIO |
-| `PosixFileAttributeView` | `posix` | Quyền owner/group/others, nhóm, chủ sở hữu và basic attributes | **Tùy filesystem/file store** |
-| `DosFileAttributeView` | `dos` | Các cờ `readonly`, `hidden`, `system`, `archive` cùng basic attributes | **Tùy filesystem/file store** |
-| `AclFileAttributeView` | `acl` | Danh sách Access Control Entries (ACL), owner | **Tùy filesystem/file store** |
-| `FileOwnerAttributeView` | `owner` | Chủ sở hữu tệp | **Tùy filesystem/file store** |
-| `UserDefinedFileAttributeView` | `user` | Thuộc tính mở rộng theo cặp tên/giá trị byte | **Tùy filesystem/file store** |
+| `BasicFileAttributeView` | `basic` | Size, file type, timestamps, `fileKey` | **Required support** on every NIO `FileSystem` |
+| `PosixFileAttributeView` | `posix` | Owner/group/others permissions, group, owner, and basic attributes | **Depends on file system/file store** |
+| `DosFileAttributeView` | `dos` | `readonly`, `hidden`, `system`, `archive` flags plus basic attributes | **Depends on file system/file store** |
+| `AclFileAttributeView` | `acl` | List of Access Control Entries (ACL), owner | **Depends on file system/file store** |
+| `FileOwnerAttributeView` | `owner` | File owner | **Depends on file system/file store** |
+| `UserDefinedFileAttributeView` | `user` | Extended attributes as name/byte-value pairs | **Depends on file system/file store** |
 
-Một số provider có thể công bố tên view bổ sung ngoài bảng, ví dụ view mang tính đặc thù của provider. Không hard-code giả định rằng chỉ có đúng sáu tên ở mọi môi trường.
+Some providers may advertise additional view names beyond this table, such as provider-specific views. Do not hardcode an assumption that only these exact six names exist in every environment.
 
-**Quan trọng:** `BasicFileAttributeView` là điểm chung bắt buộc; còn POSIX, DOS, ACL, owner, user-defined đều cần kiểm tra. Tên `dos` là tên API Java SE vẫn được hỗ trợ nơi provider có khả năng; điều đó **không có nghĩa** cờ DOS là cơ chế phân quyền tổng quát nên được ưu tiên cho mọi ứng dụng mới. Khi viết code xử lý quyền, chọn **mô hình quyền thực tế của filesystem** và xác minh khả năng.
+**Important:** `BasicFileAttributeView` is the mandatory common baseline; POSIX, DOS, ACL, owner, and user-defined must all be checked. The name `dos` is a Java SE API name still supported wherever a provider offers it; that **does not mean** DOS flags are a general authorization mechanism to prefer for new applications. When writing permission-handling code, choose the **file system's real permission model** and verify capabilities.
 
-### 3.1. Vì sao `basic` là ngoại lệ đặc biệt?
+### 3.1. Why Is `basic` a Special Exception?
 
-Javadoc `FileSystem.supportedFileAttributeViews()` yêu cầu tập tên luôn chứa `"basic"`. `FileStore.supportsFileAttributeView(BasicFileAttributeView.class)` luôn trả `true`; `Files.getFileAttributeView(path, BasicFileAttributeView.class)` cũng luôn trả một view loại basic theo hợp đồng API.
+The Javadoc for `FileSystem.supportedFileAttributeViews()` requires the set of names to always contain `"basic"`. `FileStore.supportsFileAttributeView(BasicFileAttributeView.class)` always returns `true`; `Files.getFileAttributeView(path, BasicFileAttributeView.class)` also always returns a basic-type view per the API contract.
 
-Tuy vậy, `basic` **được hỗ trợ không đồng nghĩa việc đọc luôn thành công**. Nếu tệp bị xóa giữa lúc kiểm tra và lúc đọc, thiếu quyền hoặc provider lỗi, `basic.readAttributes()` vẫn có thể ném `IOException`. Một số thuộc tính basic là tùy chọn hoặc được provider mô phỏng khi tệp không có thông tin tương ứng; ví dụ độ chính xác timestamp hay tính khả dụng của `fileKey` không giống nhau ở mọi filesystem.
+Even so, `basic` **being supported does not mean reads always succeed**. If the file is deleted between check and read, lacks permissions, or encounters a provider error, `basic.readAttributes()` can still throw `IOException`. Some basic attributes are optional or synthesized by the provider when the file lacks corresponding data; for example, timestamp precision and `fileKey` availability vary across file systems.
 
-## 4. Kiểm tra tầng 1: FileSystem.supportedFileAttributeViews()
+## 4. Level 1 Check: `FileSystem.supportedFileAttributeViews()`
 
-`Path.getFileSystem()` cho biết filesystem sở hữu Path. Từ đó, gọi:
+`Path.getFileSystem()` identifies the file system owning the `Path`. From it, call:
 
 ```java
 Path path = Path.of("data", "sample.txt");
@@ -83,29 +83,29 @@ boolean advertisesPosix = viewNames.contains("posix");
 boolean advertisesDos = viewNames.contains("dos");
 ```
 
-Đây là **snippet trong phương thức** với import `java.nio.file.Path` và `java.util.Set`. `Set<String>` chứa **tên view**, không phải instances của view. Tập được trả về **không cho phép sửa đổi**; đừng gọi `viewNames.add("posix")` hoặc nghĩ thêm phần tử làm filesystem hỗ trợ thêm thuộc tính.
+This is a **snippet inside a method** with imports for `java.nio.file.Path` and `java.util.Set`. `Set<String>` contains **view names**, not view instances. The returned set **is unmodifiable**; do not call `viewNames.add("posix")` or think adding an element adds attribute support to the file system.
 
-**Dùng khi nào?**
+**When to use?**
 
-- Liệt kê capability rộng của một `FileSystem` khi khởi động ứng dụng.
-- Chọn tính năng UI hoặc đường xử lý có điều kiện theo provider.
-- Lọc nhanh các thao tác chắc chắn không hỗ trợ: nếu tên `"posix"` không xuất hiện, không nên gọi code yêu cầu POSIX metadata trên filesystem đó.
+- Listing broad capabilities of a `FileSystem` at application startup.
+- Selecting UI features or conditional processing paths per provider.
+- Quickly ruling out definitely unsupported operations: if `"posix"` is absent, do not invoke code requiring POSIX metadata on that file system.
 
-**Giới hạn:** Một `FileSystem` có thể gồm **nhiều FileStore** với khả năng khác nhau. Tên view được công bố ở cấp filesystem **không bảo đảm** rằng mọi volume/mount/file trong đó có cùng tập view. Với một Path cụ thể, nên kiểm tra file store tương ứng hoặc typed view trước khi thao tác.
+**Limitation:** A `FileSystem` can comprise **multiple `FileStore`s** with different capabilities. A view name advertised at the file-system level **does not guarantee** every volume/mount/file inside it shares the same views. For a specific `Path`, check the corresponding file store or typed view before operating.
 
-### 4.1. Không nhầm FileSystem với FileStore
+### 4.1. Do Not Confuse `FileSystem` with `FileStore`
 
-`FileSystem` là đối tượng quản lý cách truy cập cây tệp của provider; `FileStore` đại diện storage pool, volume, partition hoặc cơ chế lưu trữ khác. Một default FileSystem trên hệ thống có thể bao gồm nhiều ổ đĩa/mount. Vì vậy:
+`FileSystem` is the object managing access to a provider's file hierarchy; `FileStore` represents a storage pool, volume, partition, or other storage mechanism. A single default `FileSystem` on a system can include multiple drives or mounts. Therefore:
 
-- `fs.supportedFileAttributeViews().contains("posix")` chỉ là thông tin cấp filesystem.
-- `store.supportsFileAttributeView("posix")` nói về file store mà ta đang định dùng.
-- `Files.getFileAttributeView(path, PosixFileAttributeView.class)` cho biết typed view có sẵn cho Path cụ thể hay không.
+- `fs.supportedFileAttributeViews().contains("posix")` is only file-system-level information.
+- `store.supportsFileAttributeView("posix")` speaks to the file store you are about to use.
+- `Files.getFileAttributeView(path, PosixFileAttributeView.class)` indicates whether the typed view is available for a specific `Path`.
 
-Ba cách kiểm tra **bổ sung nhau**, không hoàn toàn thay thế nhau.
+The three checks **complement one another**; they do not completely replace one another.
 
-## 5. Kiểm tra tầng 2: FileStore.supportsFileAttributeView()
+## 5. Level 2 Check: `FileStore.supportsFileAttributeView()`
 
-Khi đã có Path của tệp **đang tồn tại**, lấy FileStore:
+Once you have a `Path` to an **existing** file, obtain its `FileStore`:
 
 ```java
 Path file = Path.of("data", "sample.txt");
@@ -116,38 +116,38 @@ boolean posix = store.supportsFileAttributeView(PosixFileAttributeView.class);
 boolean dosByName = store.supportsFileAttributeView("dos");
 ```
 
-Đây là snippet đặt trong phương thức có import `FileStore`, `Files`, `Path`, `BasicFileAttributeView`, `PosixFileAttributeView` và xử lý `IOException`. Nếu file chưa tồn tại, `Files.getFileStore(file)` có thể ném `NoSuchFileException` hoặc một `IOException` khác; **đừng gọi trước khi có Path tồn tại rồi cho rằng nó mô tả chắc chắn nơi file sẽ được tạo trong tương lai**.
+This is a snippet placed in a method with imports for `FileStore`, `Files`, `Path`, `BasicFileAttributeView`, `PosixFileAttributeView`, and `IOException` handling. If the file does not exist yet, `Files.getFileStore(file)` can throw `NoSuchFileException` or another `IOException`; **do not call it before an existing path is available and assume it reliably describes where a future file will be created**.
 
-Hai overload:
+Two overloads:
 
 ```java
 boolean supportsFileAttributeView(Class<? extends FileAttributeView> type);
 boolean supportsFileAttributeView(String name);
 ```
 
-Đây là **chữ ký rút gọn để học**, không cần khai báo trong code. Overload nhận `Class` có lợi khi bạn đã biết kiểu view cụ thể, còn overload nhận tên thuận tiện cho danh sách capability hoặc cấu hình view-name.
+These are **abbreviated signatures for study**, not methods to declare in your code. The `Class` overload is advantageous when you know the specific view type, while the name overload is convenient for capability lists or view-name configurations.
 
-### 5.1. Không hard-code một hệ điều hành thành một tập view
+### 5.1. Do Not Hardcode an OS Name to a Set of Views
 
-Ngay trên cùng OS, hai FileStore có thể khác nhau: local filesystem, network mount, ZIP provider, filesystem ảo hoặc volume có cấu hình riêng. Đừng viết:
+Even on the same OS, two `FileStore`s can differ: local file system, network mount, ZIP provider, virtual file system, or specially configured volume. Do not write:
 
 ```java
 boolean posix = System.getProperty("os.name").contains("Linux");
 ```
 
-rồi coi đó là điều kiện đủ để gọi POSIX view. Đây là **đoạn minh họa cách suy đoán sai**: tên hệ điều hành không nói chắc capability của **file store thực tế** đang chứa Path.
+and treat that as sufficient to invoke POSIX views. That is a **fragment illustrating a wrong assumption**: OS name does not reliably reflect capabilities of the **actual file store** holding the `Path`.
 
-Thay bằng probe ở tầng filesystem/storage, sau đó đọc view của Path cụ thể và xử lý ngoại lệ.
+Instead, probe at the file-system/storage level, then obtain the view for the specific `Path` and handle exceptions.
 
-### 5.2. Hạn chế khi hỏi FileStore từ thiết bị không cục bộ
+### 5.2. Limitations When Querying a `FileStore` on Nonlocal Devices
 
-Javadoc `FileStore.supportsFileAttributeView(...)` lưu ý với **default provider và file store không phải thiết bị local**, phương thức có thể không bảo đảm kết quả chính xác. Network drive, filesystem được mount hoặc provider đặc thù cần được kiểm thử trên môi trường đích.
+The Javadoc for `FileStore.supportsFileAttributeView(...)` notes that for the **default provider and file stores that are not local devices**, the method may not guarantee exact results. Network drives, mounted file systems, or specialized providers must be tested in the target environment.
 
-Do đó, kiểm tra trước chỉ là một **capability probe**. Thành công của thao tác `view.readAttributes()` vẫn là điều phải xác minh. Ngay cả khi probe trả true, vẫn có thể nhận `IOException` vì thiếu quyền, file không còn tồn tại hoặc lỗi I/O.
+Consequently, pre-checking is only a **capability probe**. The success of `view.readAttributes()` must still be verified at execution time. Even when a probe returns true, you can still receive `IOException` due to missing permissions, the file vanishing, or I/O errors.
 
-## 6. Kiểm tra tầng 3: Files.getFileAttributeView(...) trả view hay null
+## 6. Level 3 Check: `Files.getFileAttributeView(...)` Returns a View or `null`
 
-Khi muốn làm việc type-safe với một attribute view cụ thể, dùng:
+When you want to work in a type-safe manner with a specific attribute view, use:
 
 ```java
 PosixFileAttributeView view = Files.getFileAttributeView(
@@ -161,15 +161,15 @@ if (view != null) {
 }
 ```
 
-Đây là **snippet trong phương thức** có `Path path`, import `Files`, `PosixFileAttributeView` và `PosixFileAttributes`, đồng thời xử lý `IOException`.
+This is a **snippet inside a method** with `Path path`, imports for `Files`, `PosixFileAttributeView`, and `PosixFileAttributes`, and `IOException` handling.
 
-**Hợp đồng quan trọng:** `Files.getFileAttributeView(path, type, options...)` trả **view instance nếu view type được hỗ trợ**, hoặc **`null` nếu loại view không có**. Với `BasicFileAttributeView.class`, Javadoc bảo đảm trả instance. Không gọi `view.readAttributes()` trên một view tùy chọn trước khi kiểm tra `view != null`.
+**Key contract:** `Files.getFileAttributeView(path, type, options...)` returns a **view instance if the view type is supported**, or **`null` if that view type is unavailable**. For `BasicFileAttributeView.class`, the Javadoc guarantees returning an instance. Do not call `view.readAttributes()` on an optional view before checking `view != null`.
 
-Một view object có thể được tạo mà chưa đọc thành công thuộc tính thực. Đừng coi `view != null` là bảo đảm “file tồn tại, đang cho phép đọc, và thao tác sẽ thành công”.
+A view object can be created without the actual attributes having been read successfully yet. Do not treat `view != null` as a guarantee that “the file exists, reading is permitted, and the operation will succeed”.
 
-### 6.1. Với thuộc tính tùy chọn, có nên kiểm tra đủ cả ba tầng?
+### 6.1. For Optional Attributes, Should All Three Levels Always Be Checked?
 
-Trong một ứng dụng cần làm rõ capability theo cấp, trình tự này hữu ích:
+In an application that needs clear tiered capability reporting, this sequence is useful:
 
 ```java
 boolean declared = path.getFileSystem()
@@ -184,16 +184,16 @@ if (onStore) {
             path, PosixFileAttributeView.class);
     if (view != null) {
         PosixFileAttributes attrs = view.readAttributes();
-        // Xử lý attrs tại đây; vẫn cần bắt IOException bên ngoài.
+        // Process attrs here; still need to catch IOException outside.
     }
 }
 ```
 
-Đây là snippet trong phương thức và cần xử lý `IOException`. Đây là mô hình **thăm dò theo ba cấp**, đặc biệt phù hợp khi ứng dụng muốn quyết định cách hiển thị tính năng hoặc chọn một nhánh xử lý.
+This is a snippet inside a method and requires `IOException` handling. It is a **three-level probing** pattern, especially fitting when an application wants to decide how to present features or pick a processing branch.
 
-Tuy nhiên, không bắt buộc **mọi lần đọc đều gọi cả ba tầng**. Nếu chỉ cần POSIX attributes ở một Path, có thể gọi `Files.getFileAttributeView(...)` rồi kiểm tra null và xử lý IOException ngay. Không cần thực hiện ba phép probe liên tiếp trong vòng lặp xử lý hàng triệu file khi hiệu năng là mối quan tâm; tối ưu dựa trên yêu cầu, caching hợp lý và dữ liệu đo thực tế.
+However, **every read does not have to invoke all three levels**. If you only need POSIX attributes on a single `Path`, you can call `Files.getFileAttributeView(...)`, check for null, and handle `IOException` immediately. Avoid executing three consecutive probes inside a loop processing millions of files when performance matters; optimize based on requirements, sensible caching, and actual measurements.
 
-### 6.2. Sử dụng `NOFOLLOW_LINKS` khi chính symbolic link là đối tượng cần xem
+### 6.2. Using `NOFOLLOW_LINKS` When the Symbolic Link Itself Is the Target of Inspection
 
 ```java
 BasicFileAttributeView ownEntry = Files.getFileAttributeView(
@@ -205,15 +205,15 @@ BasicFileAttributes attrs = ownEntry.readAttributes();
 System.out.println(attrs.isSymbolicLink());
 ```
 
-Đây là snippet trong phương thức với `Path path` và import `LinkOption`, `BasicFileAttributeView`, `BasicFileAttributes`, `Files`; cần xử lý IOException.
+This is a snippet inside a method with `Path path` and imports for `LinkOption`, `BasicFileAttributeView`, `BasicFileAttributes`, `Files`; `IOException` must be handled.
 
-Theo mặc định, các API đọc thuộc tính thường **đi theo symbolic link** tới đích; với `NOFOLLOW_LINKS`, view được yêu cầu đọc **entry link** nếu provider hỗ trợ. Nếu provider không hỗ trợ symbolic links, tùy chọn này có thể được bỏ qua theo hợp đồng. Dùng tùy chọn theo đúng đối tượng nghiệp vụ muốn đọc, không phải như một “công tắc bảo mật tuyệt đối”.
+By default, attribute-reading APIs usually **follow symbolic links** to the target; with `NOFOLLOW_LINKS`, the view is asked to read **the link entry** if the provider supports it. If the provider does not support symbolic links, this option may be ignored per contract. Use the option to match the business object you intend to inspect, not as an “absolute security switch”.
 
-## 7. Chương trình Java 17+ đầy đủ và kết quả thực nghiệm
+## 7. Complete Java 17+ Program and Empirical Results
 
-Ví dụ tạo một file tạm thật, ghi ba byte UTF-8, hỏi capability ở cả ba tầng và chỉ đọc view POSIX/DOS **nếu capability được công bố**. Chương trình **không sửa quyền, owner, ACL hay các metadata đặc biệt**; nó chỉ đọc. File tạm bị xóa trong `finally`.
+This example creates a real temporary file, writes three UTF-8 bytes, queries capabilities at all three levels, and reads POSIX/DOS views **only if support is advertised**. The program **does not modify permissions, owners, ACLs, or special metadata**; it only reads. The temp file is deleted in `finally`.
 
-Tạo tệp **`AttributeViewSupportDemo.java`**:
+Create **`AttributeViewSupportDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -293,14 +293,14 @@ public class AttributeViewSupportDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 AttributeViewSupportDemo.java
 java AttributeViewSupportDemo
 ```
 
-**Stdout thực tế trên máy kiểm thử Windows với JDK 24 (không phải output cố định cho mọi OS):**
+**Actual stdout on the Windows test machine with JDK 24 (not fixed output across all OSes):**
 
 ```text
 filesystem has basic = true
@@ -314,29 +314,29 @@ dos advertised = true
 dos view = usable
 ```
 
-**Các dòng có thể thay đổi theo nền tảng:** `posix advertised`, `posix view`, `dos advertised`, `dos view`. Chẳng hạn file store hỗ trợ POSIX có thể in `posix advertised = true` rồi `posix view = usable`; một provider không có DOS view sẽ in `dos advertised = false` và `dos view = skipped`. Những khác biệt đó là **mục tiêu của bài**, không phải lỗi chương trình.
+**Lines that vary by platform:** `posix advertised`, `posix view`, `dos advertised`, `dos view`. For instance, a file store supporting POSIX can print `posix advertised = true` and then `posix view = usable`; a provider without DOS view prints `dos advertised = false` and `dos view = skipped`. Those differences are **the point of the lesson**, not a program bug.
 
-**Vì sao một số dòng nên luôn giống nhau khi I/O thành công?**
+**Why should certain lines always match when I/O succeeds?**
 
-1. `"basic"` luôn thuộc tập view được hỗ trợ theo hợp đồng `FileSystem`.
-2. `FileStore.supportsFileAttributeView(BasicFileAttributeView.class)` trả true theo hợp đồng.
-3. `Files.getFileAttributeView(..., BasicFileAttributeView.class)` trả một view không null.
-4. File tạm là regular file và nội dung “abc” UTF-8 có ba byte.
-5. Các nhánh POSIX/DOS chỉ chạy nếu hai tầng capability công bố hỗ trợ, sau đó còn kiểm tra typed view null trước khi đọc.
+1. `"basic"` is always in the supported view set per the `FileSystem` contract.
+2. `FileStore.supportsFileAttributeView(BasicFileAttributeView.class)` returns true per contract.
+3. `Files.getFileAttributeView(..., BasicFileAttributeView.class)` returns a non-null view.
+4. The temporary file is a regular file, and UTF-8 `"abc"` is three bytes.
+5. The POSIX/DOS branches run only if both capability tiers advertise support, and then still check the typed view for null before reading.
 
-Nếu `Files.createTempFile`, `getFileStore`, `readAttributes` hoặc cleanup gặp lỗi filesystem, chương trình có thể ném IOException; đó là hành vi hợp lệ cần xử lý trong ứng dụng thật. Ví dụ dùng `throws IOException` ở `main` để minh họa ngắn, không phải chính sách xử lý lỗi mặc định cho service.
+If `Files.createTempFile`, `getFileStore`, `readAttributes`, or cleanup encounters a file-system error, the program can throw `IOException`; that is valid behavior that real applications must handle. The example puts `throws IOException` on `main` for brevity, not as a default service error-handling policy.
 
-### 7.1. Mục đích của ví dụ, không phải “bắt hệ thống hỗ trợ cả hai”
+### 7.1. Purpose of the Example, Not “Forcing the System to Support Both”
 
-Chương trình không gọi `setPermissions`, `setReadOnly` hoặc `setAcl` chỉ để thử xem có hỗ trợ không; việc thử ghi metadata có thể thay đổi quyền, tác động file thật hoặc gây lỗi permission. Thay vào đó nó dùng các API capability hiện hành và một tệp tạm do chính chương trình tạo.
+The program does not call `setPermissions`, `setReadOnly`, or `setAcl` just to test whether they are supported; attempting metadata writes can alter permissions, affect real files, or trigger permission errors. Instead, it uses proper capability APIs and a temporary file created by the program itself.
 
-Cũng không dùng `System.getProperty("os.name")` để đoán trước sẽ có POSIX/DOS. Điều kiện là capability thực tế của FileSystem/FileStore liên quan tới Path.
+Nor does it use `System.getProperty("os.name")` to guess whether POSIX/DOS will be present. The condition is the actual capability of the `FileSystem`/`FileStore` associated with the `Path`.
 
-## 8. Cách đọc attributes mà không phải cầm một view instance
+## 8. Reading Attributes Without Holding a View Instance
 
-NIO.2 có nhiều cách truy cập metadata:
+NIO.2 offers several ways to access metadata:
 
-### 8.1. Read strongly typed basic attributes
+### 8.1. Read Strongly Typed Basic Attributes
 
 ```java
 BasicFileAttributes attrs =
@@ -345,9 +345,9 @@ System.out.println(attrs.size());
 System.out.println(attrs.lastModifiedTime());
 ```
 
-Đây là snippet trong phương thức có `Path path`, import `Files` và `BasicFileAttributes`, xử lý IOException. Basic attributes là kiểu chung được bảo đảm hỗ trợ; thao tác đọc vẫn có thể thất bại nếu Path không truy cập được.
+This is a snippet inside a method with `Path path`, imports for `Files` and `BasicFileAttributes`, and `IOException` handling. Basic attributes are guaranteed to be supported; reading can still fail if `Path` is inaccessible.
 
-### 8.2. Read POSIX attributes có kiểm tra khả năng trước
+### 8.2. Read POSIX Attributes After Checking Capability First
 
 ```java
 PosixFileAttributeView view = Files.getFileAttributeView(
@@ -362,11 +362,11 @@ if (view != null) {
 }
 ```
 
-Đây là snippet với imports `PosixFileAttributeView`, `PosixFileAttributes`, `PosixFilePermissions`, `Files`, `Path`, `LinkOption`; vẫn cần xử lý IOException.
+This is a snippet with imports `PosixFileAttributeView`, `PosixFileAttributes`, `PosixFilePermissions`, `Files`, `Path`, `LinkOption`; `IOException` still must be handled.
 
-**Không gọi** `Files.readAttributes(path, PosixFileAttributes.class)` một cách vô điều kiện trong ứng dụng cần chạy đa nền tảng. Nếu provider không có POSIX view, overload kiểu class có thể ném `UnsupportedOperationException`. Có thể xử lý lỗi này hoặc dùng typed-view probe.
+**Do not call** `Files.readAttributes(path, PosixFileAttributes.class)` unconditionally in an application meant to run cross-platform. If the provider lacks the POSIX view, the class-based overload can throw `UnsupportedOperationException`. Handle that error or use a typed-view probe.
 
-### 8.3. Dynamic access bằng tên view và tên thuộc tính
+### 8.3. Dynamic Access Using View Name and Attribute Names
 
 ```java
 Map<String, Object> attrs =
@@ -374,27 +374,27 @@ Map<String, Object> attrs =
 System.out.println(attrs.get("size"));
 ```
 
-Đây là snippet trong phương thức với `Path path` và import `java.util.Map`. Chuỗi cú pháp có dạng **`view-name:attribute-list`**, ví dụ `"basic:size,lastModifiedTime"`. Nó hữu ích khi tên thuộc tính được lựa chọn động, nhưng mất một phần kiểm tra kiểu tại compile time; code phải biết loại đối tượng được trả về.
+This is a snippet inside a method with `Path path` and import `java.util.Map`. The syntax string has the form **`view-name:attribute-list`**, for example `"basic:size,lastModifiedTime"`. It is useful when attribute names are chosen dynamically, at the cost of some compile-time type checking; code must know the returned object types.
 
-Nếu chuỗi yêu cầu view/thuộc tính không được hỗ trợ, có thể nhận `UnsupportedOperationException` hoặc `IllegalArgumentException` tùy trường hợp; I/O vẫn có thể ném IOException. Đừng dùng dynamic string API để né bước kiểm tra support.
+If the requested view/attribute string is unsupported, you may receive `UnsupportedOperationException` or `IllegalArgumentException` depending on the case; I/O can still throw `IOException`. Do not use the dynamic string API to bypass support checking.
 
-### 8.4. Files.getAttribute / Files.setAttribute
+### 8.4. `Files.getAttribute` / `Files.setAttribute`
 
-Các API như:
+APIs such as:
 
 ```java
 Object size = Files.getAttribute(path, "basic:size");
 ```
 
-cũng sử dụng tên view/attribute. Với `Files.setAttribute(path, "posix:permissions", value)`, chỉ được thực hiện khi permission model, kiểu giá trị, provider và quyền của process phù hợp. **Việc view tồn tại không xác nhận người dùng có quyền sửa attribute.**
+also use view/attribute names. `Files.setAttribute(path, "posix:permissions", value)` should only be executed when the permission model, value type, provider, and process privileges all permit it. **The view's existence does not confirm the caller has permission to modify the attribute.**
 
-Trong code mới có kiểu attribute rõ ràng, các typed interfaces và `Files.readAttributes(path, AttributeType.class)` thường dễ đọc, ít nhầm kiểu hơn.
+In new code with clear attribute types, typed interfaces and `Files.readAttributes(path, AttributeType.class)` are usually easier to read and less prone to type mistakes.
 
-## 9. View optional: POSIX, DOS, ACL, owner và user-defined
+## 9. Optional Views: POSIX, DOS, ACL, Owner, and User-Defined
 
-### 9.1. POSIX permissions
+### 9.1. POSIX Permissions
 
-`PosixFileAttributeView` hỗ trợ mô hình owner/group/others theo các cờ quyền đọc, ghi và thực thi của POSIX. Phù hợp với filesystem/provider cung cấp semantics tương ứng. Việc đọc:
+`PosixFileAttributeView` supports the owner/group/others model with POSIX read, write, and execute permission flags. It suits file systems/providers offering those semantics. Reading:
 
 ```java
 PosixFileAttributeView posix = Files.getFileAttributeView(
@@ -406,13 +406,13 @@ if (posix != null) {
 }
 ```
 
-Đây là snippet trong phương thức có `Path file` và các imports thuộc `java.nio.file.attribute`, `Files`, `Set`; cần xử lý IOException.
+This is a snippet inside a method with `Path file` and imports from `java.nio.file.attribute`, `Files`, `Set`; `IOException` must be handled.
 
-Nếu ứng dụng **bắt buộc** phải đặt quyền POSIX cụ thể để bảo vệ dữ liệu, không nên im lặng bỏ bước thiết lập quyền khi view không hỗ trợ. Khi security requirement không thể thỏa, **fail closed** hoặc chuyển sang cơ chế bảo vệ phù hợp được thiết kế riêng cho provider.
+If an application **strictly requires** setting specific POSIX permissions to protect data, do not silently skip setting permissions when the view is unsupported. When a security requirement cannot be satisfied, **fail closed** or switch to an equivalent protection mechanism designed specifically for that provider.
 
-### 9.2. DOS metadata flags
+### 9.2. DOS Metadata Flags
 
-`DosFileAttributeView` cung cấp các cờ như read-only, hidden, system và archive khi provider hỗ trợ:
+`DosFileAttributeView` provides flags such as read-only, hidden, system, and archive when supported by the provider:
 
 ```java
 DosFileAttributeView dos = Files.getFileAttributeView(
@@ -423,11 +423,11 @@ if (dos != null) {
 }
 ```
 
-Đây là snippet với import `DosFileAttributeView` và `DosFileAttributes`, cộng xử lý IOException. Những cờ này là metadata theo mô hình DOS; **không tương đương hoàn toàn với permission/ACL của hệ thống** và không nên dùng để thay cơ chế authorization của ứng dụng.
+This is a snippet with imports `DosFileAttributeView` and `DosFileAttributes`, plus `IOException` handling. These flags are DOS-model metadata; **they are not fully equivalent to system permissions/ACLs** and should not replace application authorization mechanisms.
 
-### 9.3. ACL metadata
+### 9.3. ACL Metadata
 
-`AclFileAttributeView` mô tả danh sách ACL entries và owner nếu file store hỗ trợ:
+`AclFileAttributeView` describes a list of ACL entries and owner when supported by the file store:
 
 ```java
 AclFileAttributeView acl = Files.getFileAttributeView(
@@ -439,11 +439,11 @@ if (acl != null) {
 }
 ```
 
-Snippet trong phương thức có import `AclFileAttributeView` và xử lý IOException. Không tự log toàn bộ danh sách identity/quyền truy cập vào nơi không được phép, vì ACL có thể chứa dữ liệu nhạy cảm. Cấu trúc và cách diễn giải ACL còn phụ thuộc provider; không mặc định POSIX permission bits có thể biểu diễn mọi ACL entry.
+Snippet inside a method importing `AclFileAttributeView` and handling `IOException`. Do not log full identity/permission lists to unauthorized places, as ACLs may contain sensitive data. ACL structure and interpretation also depend on the provider; do not assume POSIX permission bits can represent every ACL entry.
 
-### 9.4. Owner metadata
+### 9.4. Owner Metadata
 
-`FileOwnerAttributeView` cho quyền truy cập thông tin owner ở những provider hỗ trợ. Có thể kiểm tra:
+`FileOwnerAttributeView` grants access to owner information on supporting providers. Checking:
 
 ```java
 FileOwnerAttributeView owner = Files.getFileAttributeView(
@@ -454,11 +454,11 @@ if (owner != null) {
 }
 ```
 
-Đây là snippet có import và xử lý IOException. Tên owner phụ thuộc hệ thống và không phải định danh portable giữa các máy. Muốn cấp quyền, dùng policy bảo mật của hệ thống tương ứng thay vì chỉ so chuỗi tên owner.
+This is a snippet with imports and `IOException` handling. Owner names depend on the system and are not portable identifiers across machines. To grant access, use the system's security policies rather than merely comparing owner name strings.
 
-### 9.5. User-defined attributes
+### 9.5. User-Defined Attributes
 
-`UserDefinedFileAttributeView` cho truy cập các cặp tên/giá trị bytes do provider hỗ trợ, thường liên quan **extended attributes**:
+`UserDefinedFileAttributeView` gives access to provider-supported name/byte-value pairs, often related to **extended attributes**:
 
 ```java
 UserDefinedFileAttributeView user = Files.getFileAttributeView(
@@ -470,29 +470,29 @@ if (user != null) {
 }
 ```
 
-Đây là snippet trong phương thức với imports `UserDefinedFileAttributeView`, `List` và xử lý IOException. Không lưu dữ liệu bí mật hoặc trạng thái nghiệp vụ quan trọng vào extended attributes một cách tùy tiện: khả năng sao chép, đồng bộ, backup và hỗ trợ trên filesystem khác có thể khác nhau.
+This is a snippet inside a method with imports `UserDefinedFileAttributeView`, `List`, and `IOException` handling. Do not store secrets or critical business state casually in extended attributes: copying, syncing, backup, and cross-filesystem support can vary.
 
-### 9.6. Tính sẵn có không đồng nghĩa quyền sửa
+### 9.6. Availability Does Not Mean Modification Permission
 
-Cả `PosixFileAttributeView`, `DosFileAttributeView` và `AclFileAttributeView` đều có các phương thức **có thể sửa metadata**. Dù `supportsFileAttributeView` trả true và `getFileAttributeView` trả view khác null, việc gọi `setPermissions` / `setReadOnly` / `setAcl` vẫn có thể thất bại vì quyền process, chính sách bảo mật, read-only mount hoặc lỗi I/O.
+`PosixFileAttributeView`, `DosFileAttributeView`, and `AclFileAttributeView` all have **metadata-modifying** methods. Even if `supportsFileAttributeView` returns true and `getFileAttributeView` returns a non-null view, calling `setPermissions` / `setReadOnly` / `setAcl` can still fail due to process privileges, security policy, read-only mounts, or I/O errors.
 
-Viết chương trình theo **khả năng, quyền và hợp đồng nghiệp vụ** — không coi capability probe như authorization check.
+Write programs around **capabilities, permissions, and business contracts**—do not treat a capability probe as an authorization check.
 
-## 10. Thiết kế fallback: optional feature khác với yêu cầu bắt buộc
+## 10. Designing Fallbacks: Optional Feature vs. Mandatory Requirement
 
-Khi view không hỗ trợ, ứng dụng cần quyết định theo bản chất tính năng.
+When a view is unsupported, the application must decide based on the nature of the feature.
 
-| Tình huống | Cách xử lý hợp lý |
+| Scenario | Reasonable Handling |
 | --- | --- |
-| Chỉ hiển thị kích thước, loại file, ngày sửa | Ưu tiên `BasicFileAttributes`, có trên mọi FileSystem NIO |
-| Hiển thị thêm quyền POSIX nếu có | Kiểm tra optional; nếu không có, ẩn mục hoặc hiển thị “không hỗ trợ” |
-| Yêu cầu bắt buộc phân quyền POSIX trước khi lưu bí mật | Nếu provider không hỗ trợ, **từ chối thao tác** hoặc dùng cơ chế bảo mật được thiết kế khác |
-| UI xem cờ DOS/ACL nếu có | Kiểm tra view tương ứng, không ép mọi OS có cùng cờ |
-| Lưu metadata mở rộng tùy chọn | Kiểm tra `UserDefinedFileAttributeView` rồi xử lý lỗi; có phương án nếu metadata không được copy |
-| Đọc metadata từ network share | Probe capability nhưng vẫn dự kiến IOException và không tin tuyệt đối vào kết quả trên remote storage |
-| Đọc metadata cần đúng trạng thái symlink | Chọn `NOFOLLOW_LINKS` và kiểm tra provider, không đoán dựa vào tên file |
+| Display only size, file type, modified date | Prefer `BasicFileAttributes`, present on every NIO `FileSystem` |
+| Also show POSIX permissions if present | Check optional support; if absent, hide the item or show “unsupported” |
+| Strictly require POSIX permissions before saving secrets | If provider lacks support, **reject the operation** or use another designed security mechanism |
+| UI showing DOS/ACL flags if available | Check the corresponding view; do not force every OS to have the same flags |
+| Save optional extended metadata | Check `UserDefinedFileAttributeView` and handle errors; plan for metadata not surviving copies |
+| Read metadata from a network share | Probe capabilities, still anticipate `IOException`, and do not place absolute trust in remote storage probes |
+| Read metadata needing accurate symlink state | Choose `NOFOLLOW_LINKS` and check provider; do not guess from filename |
 
-### 10.1. Mẫu fallback type-safe không làm mất lỗi âm thầm
+### 10.1. Type-Safe Fallback Pattern Without Silently Dropping Errors
 
 ```java
 static String describePermissions(Path path) throws IOException {
@@ -507,20 +507,20 @@ static String describePermissions(Path path) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa, cần import `Path`, `Files`, `IOException` và các lớp POSIX. Nếu view không có, nó trả thông báo rõ. Nếu view có nhưng đọc lỗi, **IOException được truyền lên** thay vì ngụy trang thành “không hỗ trợ”.
+This is an illustrative method requiring imports for `Path`, `Files`, `IOException`, and POSIX classes. If the view is absent, it returns a clear message. If the view is present but reading fails, **`IOException` propagates** instead of being disguised as “unsupported”.
 
-**Phân biệt ba trạng thái:** *(1) Không hỗ trợ; (2) Có hỗ trợ nhưng đọc lỗi; (3) Đọc thành công.* Với ứng dụng quan trọng, không gom cả ba thành một boolean `false` vì sẽ che lỗi permission hoặc lỗi hạ tầng.
+**Distinguish three states:** *(1) Unsupported; (2) Supported, but read failed; (3) Read succeeded.* For critical applications, do not collapse all three into a single boolean `false`, which hides permission or infrastructure errors.
 
-### 10.2. Nếu chỉ cần thông tin chung, đừng tự làm khó bằng optional view
+### 10.2. If Only General Information Is Needed, Don't Complicate Things with Optional Views
 
-Để kiểm tra file thường, size và lastModifiedTime, `Files.readAttributes(path, BasicFileAttributes.class)` là lựa chọn hợp lý và portable hơn cố gọi POSIX/DOS chỉ để lấy dữ liệu mà basic đã có. Tránh phụ thuộc view chuyên biệt khi nhu cầu không đòi hỏi.
+To check regular files, size, and `lastModifiedTime`, `Files.readAttributes(path, BasicFileAttributes.class)` is a more sensible and portable choice than trying to call POSIX/DOS just for data `basic` already has. Avoid depending on specialized views when requirements do not demand them.
 
-## 11. LinkOption.NOFOLLOW_LINKS và symbolic links
+## 11. `LinkOption.NOFOLLOW_LINKS` and Symbolic Links
 
-Nếu Path là symbolic link, câu hỏi “metadata của cái gì?” phải được xác định:
+If `Path` is a symbolic link, the question “whose metadata?” must be decided:
 
-- **Theo link (mặc định):** đọc thuộc tính của **đích** mà symlink trỏ tới.
-- **Không theo link:** dùng `LinkOption.NOFOLLOW_LINKS` để yêu cầu đọc metadata của **chính link entry**.
+- **Follow link (default):** read attributes of the **target** the symlink points to.
+- **Do not follow link:** use `LinkOption.NOFOLLOW_LINKS` to request reading metadata of **the link entry itself**.
 
 ```java
 BasicFileAttributes targetAttrs =
@@ -531,75 +531,75 @@ BasicFileAttributes linkAttrs =
                 LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippet trong phương thức với `Path path` và imports `Files`, `LinkOption`, `BasicFileAttributes`, có xử lý IOException. Nếu Path không là symlink, hai kết quả có thể giống nhau; nếu là symlink, loại, size hoặc timestamp có thể khác.
+This is a snippet inside a method with `Path path` and imports `Files`, `LinkOption`, `BasicFileAttributes`, with `IOException` handling. If `Path` is not a symlink, both results may match; if it is a symlink, type, size, or timestamps may differ.
 
-**Không suy rằng NOFOLLOW_LINKS luôn được mọi provider thực hiện giống nhau**: một số provider không hỗ trợ symbolic links và bỏ qua option này. Ngoài ra, file system có thể thay đổi giữa lúc đọc attributes và lúc mở file thật (*time-of-check/time-of-use race*). NOFOLLOW_LINKS chỉ giải quyết phần **theo hay không theo link** của thao tác cụ thể, không phải sandbox bảo mật tổng quát.
+**Do not assume `NOFOLLOW_LINKS` is implemented identically by every provider**: some providers do not support symbolic links and ignore this option. Additionally, the file system can change between reading attributes and opening the real file (*time-of-check/time-of-use race*). `NOFOLLOW_LINKS` addresses only the **follow vs. don't-follow link** aspect of that specific operation, not a general security sandbox.
 
-## 12. Lựa chọn kiểm tra theo FileSystem, FileStore và từng Path
+## 12. Choosing Checks Across `FileSystem`, `FileStore`, and Each `Path`
 
-### 12.1. FileSystem-level capability — khi nào đủ?
+### 12.1. `FileSystem`-Level Capability — When Is It Enough?
 
-Nếu làm feature discovery một lần, ví dụ UI có nút “Xem POSIX permissions” hay không, `fs.supportedFileAttributeViews()` cho tín hiệu ban đầu. Nhưng nếu ứng dụng thao tác trên nhiều mount, hãy xem nơi thực sự lưu Path vì filesystem có thể gồm nhiều FileStore.
+If performing one-time feature discovery, such as deciding whether a UI displays a “View POSIX permissions” button, `fs.supportedFileAttributeViews()` gives an initial signal. However, if the application operates across multiple mounts, inspect where the `Path` is actually stored because a file system can span multiple `FileStore`s.
 
-### 12.2. FileStore-level capability — khi nào cần?
+### 12.2. `FileStore`-Level Capability — When Is It Needed?
 
-Khi bắt đầu thao tác file cụ thể trên một volume, `Files.getFileStore(path)` rồi `supportsFileAttributeView` giúp chọn đường xử lý chính xác hơn. Tuy nhiên, không coi FileStore status là cache vĩnh viễn khi mount, network share hoặc môi trường thực thi thay đổi.
+When starting specific file operations on a volume, `Files.getFileStore(path)` followed by `supportsFileAttributeView` helps choose the processing path more accurately. Still, do not treat `FileStore` status as a permanent cache when mounts, network shares, or execution environments change.
 
-### 12.3. Path-level view — dùng ngay trước I/O
+### 12.3. `Path`-Level View — Use Right Before I/O
 
-Với thao tác thực, `Files.getFileAttributeView(path, View.class)` giúp lấy typed view hoặc null. Sau đó đọc/ghi metadata, xử lý IOException và lỗi khác phù hợp. Đây là bước quan trọng nhất để tránh dereference view không tồn tại.
+For real operations, `Files.getFileAttributeView(path, View.class)` obtains the typed view or `null`. Then read/write metadata, handling `IOException` and other errors appropriately. This is the most important step to avoid dereferencing a nonexistent view.
 
-### 12.4. Trình tự tham khảo
+### 12.4. Reference Decision Tree
 
 ```text
-Có cần metadata chỉ thuộc "basic"?
-  ├─ Có → Files.readAttributes(path, BasicFileAttributes.class)
-  │        └─ Xử lý IOException.
-  └─ Không → Chọn view chuyên biệt thực sự cần.
+Is only "basic" metadata needed?
+  ├─ Yes → Files.readAttributes(path, BasicFileAttributes.class)
+  │        └─ Handle IOException.
+  └─ No  → Pick the specialized view actually needed.
              │
-             ├─ Xem FileSystem.supportedFileAttributeViews()
-             ├─ Nếu cần: Files.getFileStore(path)
-             │          .supportsFileAttributeView(ViewType.class)
+             ├─ Check FileSystem.supportedFileAttributeViews()
+             ├─ If needed: Files.getFileStore(path)
+             │            .supportsFileAttributeView(ViewType.class)
              ├─ Files.getFileAttributeView(path, ViewType.class)
-             │    ├─ null → nhánh "không hỗ trợ"
+             │    ├─ null → "unsupported" branch
              │    └─ view → readAttributes()/getAcl()/list()...
-             │                 ├─ thành công → xử lý metadata
-             │                 └─ IOException → xử lý lỗi I/O
-             └─ Nếu tính năng là yêu cầu bảo mật bắt buộc:
-                        không hỗ trợ → fail closed.
+             │                 ├─ success → process metadata
+             │                 └─ IOException → handle I/O error
+             └─ If the feature is a mandatory security requirement:
+                        unsupported → fail closed.
 ```
 
-Đây là **cây lựa chọn khái niệm**, không phải một thuật toán chống mọi race. Trên remote provider, kết quả kiểm tra có thể kém tin cậy; ở mọi provider, file có thể đổi hoặc bị xóa giữa kiểm tra và thao tác.
+This is a **conceptual decision tree**, not an algorithm that prevents all races. On remote providers, check results can be less reliable; on any provider, files can change or be deleted between check and operation.
 
-## 13. Ngoại lệ và trạng thái nào cần phân biệt?
+## 13. Exceptions and States to Distinguish
 
-| Tình huống | Biểu hiện có thể gặp | Cách nghĩ đúng |
+| Scenario | Possible Symptom | Right Mindset |
 | --- | --- | --- |
-| View optional không khả dụng | `Files.getFileAttributeView` trả `null` | Nhánh không hỗ trợ, không gọi method trên null |
-| Typed `Files.readAttributes` với view không có | `UnsupportedOperationException` | Không suy đó là lỗi permission; kiểm tra khả năng/thiết kế fallback |
-| Tên view/attribute dynamic không hợp lệ | `IllegalArgumentException` hoặc `UnsupportedOperationException` tùy API | Sửa tên/schema hoặc kiểm tra provider |
-| File không tồn tại tại lúc truy cập | `NoSuchFileException` hoặc IOException tương ứng | Có thể race; không gộp thành unsupported |
-| Không có quyền đọc metadata | `AccessDeniedException`/`IOException` hoặc security failure tùy môi trường | Phân biệt lỗi quyền với unsupported |
-| FileStore remote trả capability chưa chính xác | Probe có thể không phản ánh kết quả thao tác thật | Thực hiện I/O có xử lý lỗi |
-| File là symlink | Có thể theo link hoặc đọc chính link tùy `LinkOption` | Chọn policy trước khi đọc |
-| Provider hỗ trợ view nhưng chỉ đọc được | Các setter có thể thất bại | Capability khác quyền sửa |
-| Metadata thiếu/không được lưu thật | Giá trị mô phỏng, độ chính xác thấp, `fileKey` null... | Không gán ý nghĩa mạnh hơn đặc tả |
+| Optional view unavailable | `Files.getFileAttributeView` returns `null` | Unsupported branch; do not invoke methods on `null` |
+| Typed `Files.readAttributes` with missing view | `UnsupportedOperationException` | Do not infer a permission error; check capabilities/design fallback |
+| Invalid dynamic view/attribute name | `IllegalArgumentException` or `UnsupportedOperationException` depending on API | Fix name/schema or check provider |
+| File missing at access time | `NoSuchFileException` or corresponding `IOException` | Possible race; do not lump into unsupported |
+| Insufficient permission to read metadata | `AccessDeniedException`/`IOException` or security failure per environment | Separate permission error from unsupported |
+| Remote `FileStore` returns inaccurate capability | Probe may not reflect actual operation outcome | Perform I/O with error handling |
+| File is a symlink | May follow link or read link itself per `LinkOption` | Choose policy before reading |
+| Provider supports view, but read-only | Setters may fail | Capability differs from modification privilege |
+| Metadata missing/not truly stored | Synthesized values, low precision, null `fileKey`, etc. | Do not ascribe stronger guarantees than the spec |
 
-### 13.1. Không bắt `NullPointerException` để đoán view thiếu
+### 13.1. Do Not Catch `NullPointerException` to Detect a Missing View
 
-Sai:
+Wrong:
 
 ```java
 PosixFileAttributeView posix =
         Files.getFileAttributeView(path, PosixFileAttributeView.class);
-posix.readAttributes(); // Có thể NullPointerException.
+posix.readAttributes(); // May throw NullPointerException.
 ```
 
-Đây là snippet minh họa **cách viết lỗi**. Thay bằng `if (posix != null)` rồi đọc trong cơ chế xử lý IOException phù hợp. Bắt NullPointerException để “cho qua” có thể che bug khác.
+This snippet illustrates **buggy code**. Replace with `if (posix != null)` and read inside proper `IOException` handling. Catching `NullPointerException` to “get past it” can mask other bugs.
 
-### 13.2. Không nuốt mọi IOException thành “không hỗ trợ”
+### 13.2. Do Not Swallow All `IOException`s as “Unsupported”
 
-Sai:
+Wrong:
 
 ```java
 try {
@@ -609,224 +609,224 @@ try {
 }
 ```
 
-Đây là **mẫu anti-pattern** minh họa trong một phương thức có `Path path`; không phải code khuyên dùng. Nó đánh đồng provider không hỗ trợ với permission denied, file bị xóa, lỗi ổ đĩa và bug logic.
+This is an **anti-pattern** illustrated inside a method with `Path path`; not recommended code. It equates an unsupported provider with permission denied, deleted files, disk failures, and logic bugs.
 
-Tốt hơn: kiểm tra capability/null khi cần; ném hoặc ghi nhận IOException thực, và chỉ có fallback khi hợp đồng nghiệp vụ cho phép.
+Better: check capabilities/`null` where appropriate; throw or record real `IOException`s, and fall back only when the business contract allows it.
 
-## 14. Đừng coi kiểm tra hỗ trợ là kiểm tra quyền truy cập
+## 14. Do Not Treat Support Checks as Access Permission Checks
 
-`supportsFileAttributeView` nói về **khả năng lưu trữ thuộc tính**, không phải “caller được phép đọc/ghi mọi thuộc tính”. Ví dụ:
+`supportsFileAttributeView` describes **attribute storage capability**, not “the caller is allowed to read/write every attribute”. For example:
 
-- POSIX view được hỗ trợ nhưng process không có quyền thay owner/group.
-- ACL view có nhưng người gọi không có quyền sửa ACL.
-- File store không read-only nhưng thư mục/tệp lại có ACL giới hạn thao tác.
-- Người dùng có thể đọc basic attributes nhưng không có quyền đọc user-defined attributes nhạy cảm.
-- Provider cho biết view nhưng dữ liệu nằm trên network share tạm thời không truy cập được.
+- POSIX view is supported, yet the process lacks permission to change owner/group.
+- ACL view exists, yet the caller lacks permission to modify ACLs.
+- File store is not read-only, yet the specific directory/file has an ACL restricting operations.
+- A user can read basic attributes, yet lacks permission to read sensitive user-defined attributes.
+- Provider advertises the view, yet data resides on a temporarily unreachable network share.
 
-Vì thế, đừng viết:
+Therefore, do not write:
 
 ```java
 if (store.supportsFileAttributeView(PosixFileAttributeView.class)) {
-    // Không có nghĩa chắc được setPermissions.
+    // Does not mean setPermissions is guaranteed to succeed.
 }
 ```
 
-Nếu nhiệm vụ liên quan tới **bảo mật dữ liệu**, cần xác thực authorization và xử lý thất bại ngay tại thao tác; nếu metadata bắt buộc không đặt được, không được mặc nhiên lưu dữ liệu với quyền rộng hơn.
+If the task involves **data security**, validate authorization and handle failures right at the operation; if required metadata cannot be set, never fall back to storing data with broader permissions.
 
-### 14.1. FileStore.isReadOnly() cũng không thay cho thử thao tác
+### 14.1. `FileStore.isReadOnly()` Also Does Not Replace Attempting the Operation
 
-`store.isReadOnly()` cho biết file store được công bố là chỉ đọc hay không. Nếu true, không thể kỳ vọng sửa dữ liệu; nếu false, vẫn có thể không đủ quyền ở file cụ thể. Với security-sensitive workflows, quyền truy cập phải được kiểm soát trong thiết kế và xử lý lỗi tại I/O thật.
+`store.isReadOnly()` indicates whether the file store is reported as read-only. If true, you cannot expect to modify data; if false, you may still lack permission on a specific file. In security-sensitive workflows, access control must be enforced in the design and errors handled during actual I/O.
 
-## 15. Provider khác nhau: Windows, Linux, macOS, ZIP và mạng
+## 15. Different Providers: Windows, Linux, macOS, ZIP, and Network
 
-NIO.2 cho phép làm việc với nhiều loại `FileSystemProvider`. Cùng một API Java nhưng capability không đồng nhất:
+NIO.2 works with many kinds of `FileSystemProvider`. The same Java API does not imply uniform capabilities:
 
-- **Windows default filesystem:** có thể công bố `dos` và `acl`; không nên đòi POSIX permissions nếu provider không có.
-- **Linux/macOS với filesystem hỗ trợ POSIX:** thường công bố `posix`, nhưng volume/mount đặc biệt có thể khác.
-- **ZIP filesystem (`jdk.zipfs`):** view/metadata chỉ theo khả năng ZIP provider; không giả định quyền POSIX/ACL giống file trên ổ đĩa thật.
-- **Network share/remote filesystem:** khả năng đọc hoặc cập nhật metadata có thể bị hạn chế; FileStore probe không luôn cho kết quả chính xác như local device.
-- **Provider tùy biến:** có thể định nghĩa tên view khác, dữ liệu thuộc tính mở rộng hoặc chỉ hỗ trợ tập metadata rất nhỏ.
+- **Windows default file system:** may advertise `dos` and `acl`; do not demand POSIX permissions if the provider lacks them.
+- **Linux/macOS on POSIX-supporting file systems:** typically advertise `posix`, though special volumes/mounts may differ.
+- **ZIP file system (`jdk.zipfs`):** views/metadata follow only the ZIP provider's capabilities; do not assume POSIX/ACL permissions like a physical disk file.
+- **Network shares/remote file systems:** reading or updating metadata may be restricted; `FileStore` probes do not always match local devices in accuracy.
+- **Custom providers:** may define custom view names, extended attribute data, or only a minimal metadata set.
 
-Do đó, **không dùng tên OS như một boolean thay thế probe**. Khi ứng dụng thực sự phải chạy trên nhiều provider, test với **filesystem đích** và dữ liệu/permission thực tế.
+Consequently, **do not use OS names as a boolean substitute for probing**. When an application genuinely runs across providers, test against the **target file systems** with real data and permissions.
 
-### 15.1. Không tạo Path mới rồi giả định cùng provider
+### 15.1. Do Not Reconstruct a New `Path` and Assume the Same Provider
 
-Một `Path` đã có `getFileSystem()` của riêng nó. Nếu ứng dụng nhận `Path` từ ZIP/provider khác, dùng chính Path đó với `Files.getFileAttributeView` và `Files.getFileStore`; đừng chuyển `path.toString()` rồi gọi `Path.of(...)`, vì cách sau thường đưa về **default provider**, làm mất ý nghĩa filesystem gốc.
+A `Path` already carries its own `getFileSystem()`. If an application receives a `Path` from a ZIP or custom provider, use that `Path` directly with `Files.getFileAttributeView` and `Files.getFileStore`; do not convert via `path.toString()` and call `Path.of(...)`, which typically switches back to the **default provider** and loses the original file-system context.
 
-### 15.2. Có thể cache kết quả support không?
+### 15.2. Can Support Results Be Cached?
 
-Kết quả ở cấp filesystem/store đôi khi được cache để tránh probe lặp lại. Nhưng phải cân nhắc:
+File-system/store-level results are sometimes cached to avoid repeated probes. However, consider:
 
-- FileStore khác có capability khác.
-- Mount/connection/provider có thể thay đổi theo vòng đời ứng dụng.
-- Remote filesystem có thể phản ánh thông tin không chính xác.
-- Các lỗi permission và I/O vẫn phải được xử lý tại từng thao tác.
+- Different `FileStore`s have different capabilities.
+- Mounts/connections/providers can change over the application's lifetime.
+- Remote file systems may report inaccurate information.
+- Permission and I/O errors must still be handled on every operation.
 
-**Cache là tối ưu hóa, không thay thế xử lý lỗi.** Không giữ cached boolean `posixSupported=true` rồi bỏ mọi null/exception check trong suốt vòng đời service.
+**Caching is an optimization, not a substitute for error handling.** Do not store a cached boolean `posixSupported=true` and drop all null/exception checks for the lifetime of a service.
 
-## 16. Kiểm thử khả năng tương thích giữa các môi trường
+## 16. Testing Compatibility Across Environments
 
-Không nên viết unit test như:
+Do not write unit tests like:
 
 ```java
 assertTrue(path.getFileSystem()
         .supportedFileAttributeViews().contains("posix"));
 ```
 
-Đó là **snippet minh họa một giả định không portable**. Nó có thể đúng trên máy dev nhưng sai trên Windows hoặc provider khác. Nếu test nhằm xác nhận một tính năng POSIX-specific, cần **assumption/skip** khi capability không có, đồng thời phải có integration test thực trên filesystem yêu cầu hỗ trợ.
+That is a **snippet illustrating an unportable assumption**. It may pass on a dev machine and fail on Windows or other providers. If a test specifically verifies a POSIX-only feature, use an **assumption/skip** when the capability is absent, alongside real integration tests on a file system requiring support.
 
-Một số cách kiểm thử tốt:
+Good testing practices:
 
-1. **Test cơ bản trên mọi hệ thống:** `"basic"` có sẵn, `BasicFileAttributeView` không null, file vừa tạo có size đúng.
-2. **Test POSIX/DOS có điều kiện:** nếu FileSystem, FileStore và typed view hỗ trợ thì đọc; nếu không, xác nhận ứng dụng chuyển sang nhánh fallback đã định.
-3. **Test lỗi permissions:** chạy bằng user/quyền phù hợp để chắc code không biến lỗi quyền thành “unsupported”.
-4. **Test `NOFOLLOW_LINKS`:** nếu provider có symbolic links, thử link tới file và so sánh semantics; không bắt buộc trên provider không có symlink.
-5. **Test đường dẫn không tồn tại:** nếu check FileStore/readAttributes ném IOException, code phải báo lỗi rõ.
-6. **Test provider khác:** ZIP FileSystem nếu sản phẩm sử dụng nó; đảm bảo không mặc định POSIX/ACL.
-7. **Test metadata mutation riêng:** chỉ trên file tạm và có cleanup, tuyệt đối không thay owner/permissions file thật của người dùng trong unit test.
-8. **Test behavior phụ thuộc môi trường mà không hard-code output:** thông tin POSIX/DOS có thể khác; assert quy tắc xử lý hơn là một giá trị cố định trên mọi OS.
+1. **Baseline tests on all systems:** `"basic"` is available, `BasicFileAttributeView` is non-null, newly created files have the expected size.
+2. **Conditional POSIX/DOS tests:** if `FileSystem`, `FileStore`, and typed view support it, read; otherwise verify the application takes its defined fallback branch.
+3. **Permission error tests:** run under appropriate user/privileges to confirm code does not turn permission errors into “unsupported”.
+4. **`NOFOLLOW_LINKS` tests:** if the provider supports symbolic links, test a link to a file and compare semantics; do not require it on providers without symlinks.
+5. **Nonexistent path tests:** if checking `FileStore`/`readAttributes` throws `IOException`, code must report the error clearly.
+6. **Other providers:** ZIP `FileSystem` if the product uses it; ensure POSIX/ACL are not assumed.
+7. **Isolated metadata mutation tests:** only on temp files with cleanup; never alter owners/permissions of real user files in unit tests.
+8. **Test environment-dependent behavior without hardcoding output:** POSIX/DOS info varies; assert handling rules rather than one fixed value across all OSes.
 
-### 16.1. Tách “unsupported” với “cannot read”
+### 16.1. Separating “Unsupported” from “Cannot Read”
 
-Một bài kiểm thử có giá trị là verify ứng dụng báo riêng:
+A valuable test verifies the application reports distinctly:
 
-- `UNSUPPORTED` khi view không có (null hoặc capability không được công bố).
-- `IO_FAILURE` khi view có nhưng không đọc được do I/O.
-- `SUCCESS` khi attributes được đọc đúng.
+- `UNSUPPORTED` when the view is absent (null or capability not advertised).
+- `IO_FAILURE` when the view exists but reading fails due to I/O.
+- `SUCCESS` when attributes are read properly.
 
-Tại tầng domain, có thể dùng một kiểu kết quả có ba trạng thái thay vì trả `null` cho mọi lỗi; điều đó giúp vận hành dễ chẩn đoán hơn.
+At the domain layer, you can use a three-state result type instead of returning `null` for all failures; this makes operations easier to diagnose.
 
-## 17. Hiệu năng và tính nhất quán khi đọc metadata
+## 17. Performance and Consistency When Reading Metadata
 
-Mỗi lệnh `Files.getFileStore` hoặc `view.readAttributes()` có thể truy cập OS/provider và tạo I/O. Nếu duyệt hàng trăm nghìn Path, không nhất thiết gọi cả ba tầng probe và đọc nhiều lần trên từng entry.
+Every `Files.getFileStore` or `view.readAttributes()` call may reach into the OS/provider and incur I/O. When scanning hundreds of thousands of `Path`s, avoid running all three probe layers and multiple reads on every single entry.
 
-- **Chỉ dùng basic** khi yêu cầu đủ chung.
-- **Đọc theo bulk** nếu có thể, chẳng hạn `Files.readAttributes(path, BasicFileAttributes.class)` hoặc `view.readAttributes()`.
-- Khi duyệt cây, `Files.walkFileTree`/`Files.find` có thể cung cấp basic attributes trong callback/matcher, tránh phải đọc lại vô ích; vẫn phải hiểu thời điểm lấy dữ liệu và policy symlink.
-- Chỉ dùng optional view nơi thật sự cần.
-- Nếu cache view capability, xem xét phạm vi FileSystem/FileStore và khả năng thay đổi môi trường.
-- Không giả định snapshot attribute là nguyên tử với mọi thao tác filesystem: Javadoc cho phép một số thuộc tính được đọc theo cách implementation-specific về tính atomicity.
+- **Use `basic` only** when requirements are general enough.
+- **Read in bulk** where possible, such as `Files.readAttributes(path, BasicFileAttributes.class)` or `view.readAttributes()`.
+- During tree traversal, `Files.walkFileTree`/`Files.find` can supply basic attributes in callbacks/matchers, avoiding redundant reads; still account for data timing and symlink policy.
+- Use optional views only where truly needed.
+- If caching view capabilities, scope by `FileSystem`/`FileStore` and consider environmental changes.
+- Do not assume attribute snapshots are atomic with all file-system operations: the Javadoc allows implementation-specific atomicity for attribute reads.
 
-**Quan trọng:** Một lần đọc metadata và một lần mở tệp là **hai thao tác riêng**. Người dùng hoặc tiến trình khác có thể thay file, sửa quyền, đổi symlink giữa các thời điểm; đọc được metadata không khóa file.
+**Important:** Reading metadata and opening a file are **two separate operations**. Users or other processes can replace files, change permissions, or swap symlinks in between; reading metadata does not lock the file.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-**Lỗi 1 — Giả định POSIX view có mặt vì đang chạy trên Linux.** Không đủ. Kiểm tra provider/file store/path.
+**Pitfall 1 — Assuming the POSIX view exists just because the app runs on Linux.** Insufficient. Check provider/file store/path.
 
-**Lỗi 2 — Giả định DOS view có mặt vì đang chạy trên Windows.** Không đủ. Filesystem và provider cụ thể mới quyết định.
+**Pitfall 2 — Assuming the DOS view exists just because the app runs on Windows.** Insufficient. The specific file system and provider decide.
 
-**Lỗi 3 — Chỉ kiểm tra `FileSystem.supportedFileAttributeViews()` rồi dùng cho mọi mount.** Một FileSystem có thể gồm nhiều FileStore có khả năng khác nhau.
+**Pitfall 3 — Checking only `FileSystem.supportedFileAttributeViews()` and applying it to every mount.** A `FileSystem` can hold multiple `FileStore`s with differing capabilities.
 
-**Lỗi 4 — Không kiểm tra null của `Files.getFileAttributeView(...)`.** Optional view có thể null; dereference sẽ lỗi.
+**Pitfall 4 — Failing to check `Files.getFileAttributeView(...)` for null.** Optional views can be null; dereferencing throws.
 
-**Lỗi 5 — Nghĩ hỗ trợ view nghĩa là có quyền đọc/ghi metadata.** Capability khác authorization; I/O vẫn có thể thất bại.
+**Pitfall 5 — Thinking view support equals permission to read/write metadata.** Capability differs from authorization; I/O can still fail.
 
-**Lỗi 6 — Gọi `Files.readAttributes(path, PosixFileAttributes.class)` vô điều kiện trong code portable.** View không có có thể gây `UnsupportedOperationException`.
+**Pitfall 6 — Calling `Files.readAttributes(path, PosixFileAttributes.class)` unconditionally in portable code.** Missing views can throw `UnsupportedOperationException`.
 
-**Lỗi 7 — Bắt mọi Exception rồi bỏ qua.** Che lỗi thiếu quyền, file biến mất hoặc bug logic.
+**Pitfall 7 — Catching every `Exception` and ignoring it.** Masks permission errors, vanished files, or logic bugs.
 
-**Lỗi 8 — Nghĩ `Files.getFileStore(path)` không bao giờ cần file tồn tại.** Đây là thao tác có thể truy cập filesystem và ném IOException.
+**Pitfall 8 — Thinking `Files.getFileStore(path)` never requires the file to exist.** It can access the file system and throw `IOException`.
 
-**Lỗi 9 — Coi `FileStore.supportsFileAttributeView` luôn chính xác trên network store.** Javadoc nêu giới hạn của default provider với nonlocal storage.
+**Pitfall 9 — Assuming `FileStore.supportsFileAttributeView` is always accurate on network stores.** The Javadoc notes limitations for the default provider on nonlocal storage.
 
-**Lỗi 10 — Nhầm `FileStoreAttributeView` với `FileAttributeView`.** Hai API hướng tới metadata **của store** và **của từng file**, không thay thế nhau.
+**Pitfall 10 — Confusing `FileStoreAttributeView` with `FileAttributeView`.** One targets **store** metadata and the other **per-file** metadata; they are not interchangeable.
 
-**Lỗi 11 — Xem `basic` như một view tùy chọn.** Java NIO đòi hỗ trợ basic; nhưng đọc basic vẫn có thể lỗi I/O.
+**Pitfall 11 — Treating `basic` as an optional view.** Java NIO mandates basic support; however, reading `basic` can still fail with I/O errors.
 
-**Lỗi 12 — Nghĩ timestamp/fileKey luôn đầy đủ chính xác.** Provider có thể mô phỏng hoặc không cung cấp mọi thuộc tính optional; cần theo hợp đồng.
+**Pitfall 12 — Assuming timestamps/`fileKey` are always complete and exact.** Providers may synthesize or omit optional fields; follow the contract.
 
-**Lỗi 13 — Dùng `NOFOLLOW_LINKS` rồi cho rằng không có symlink race.** Chính sách link tại một lần đọc không khóa filesystem.
+**Pitfall 13 — Using `NOFOLLOW_LINKS` and assuming no symlink race is possible.** Link policy on a single read does not lock the file system.
 
-**Lỗi 14 — Coi cờ `dos:readonly` là quyền bảo mật tương đương ACL.** Chúng là các mô hình metadata khác nhau.
+**Pitfall 14 — Treating the `dos:readonly` flag as security permissions equivalent to ACLs.** They are different metadata models.
 
-**Lỗi 15 — Bắt `NullPointerException` để xử lý unsupported view.** Hãy kiểm tra null rõ ràng để tránh che bug.
+**Pitfall 15 — Catching `NullPointerException` to handle unsupported views.** Check `null` explicitly to avoid hiding bugs.
 
-**Lỗi 16 — Hard-code danh sách view names là bất biến giữa các provider.** Có thể có view đặc thù ngoài tên chuẩn.
+**Pitfall 16 — Hardcoding the list of view names as immutable across providers.** Provider-specific views can exist beyond standard names.
 
-**Lỗi 17 — Dùng String `path.toString()` rồi dựng lại default Path.** Có thể đổi provider từ ZIP/remote sang local, kiểm tra nhầm nơi.
+**Pitfall 17 — Converting `Path` to `path.toString()` and rebuilding a default `Path`.** Can switch providers from ZIP/remote to local and probe the wrong store.
 
-**Lỗi 18 — Chuyển một yêu cầu quyền bắt buộc thành fallback im lặng.** Nếu security policy không thể áp dụng, không được tạo dữ liệu trong trạng thái ít an toàn hơn chỉ để tiếp tục.
+**Pitfall 18 — Turning a mandatory permission requirement into a silent fallback.** If a security policy cannot be enforced, never create data in a less secure state just to continue.
 
-**Lỗi 19 — Viết unit test sửa ACL trên file thật của môi trường.** Dễ phá quyền và không portable; dùng file tạm, cleanup, kiểm tra support và quyền.
+**Pitfall 19 — Writing unit tests that modify ACLs on real environment files.** Fragile and unportable; use temp files, clean up, and check support and permissions.
 
-**Lỗi 20 — Cache capability một lần rồi bỏ exception handling.** Filesystem, mount, quyền, file và trạng thái mạng có thể thay đổi.
+**Pitfall 20 — Caching capabilities once and dropping exception handling.** File systems, mounts, permissions, files, and network state can change.
 
-## 19. Checklist code review
+## 19. Code Review Checklist
 
-- [ ] **Metadata thật sự cần** có thuộc nhóm basic không, hay đòi POSIX/DOS/ACL/owner/user?
-- [ ] Có tránh suy đoán support bằng tên OS/volume thông thường?
-- [ ] Nếu cần feature discovery, có hỏi `FileSystem.supportedFileAttributeViews()` và hiểu đó là danh sách tên?
-- [ ] Nếu thao tác trên Path cụ thể, có xét `FileStore.supportsFileAttributeView(...)` khi phù hợp?
-- [ ] Có biết `Files.getFileStore(path)` có thể ném IOException và cần path thực tế?
-- [ ] Với optional typed view, có **kiểm tra null** trước khi gọi `readAttributes`/setter?
-- [ ] Có xử lý IOException ở bước đọc/ghi thật dù capability probe thành công?
-- [ ] Có phân biệt unsupported với permission denied/file missing/provider I/O error?
-- [ ] Nếu yêu cầu quyền bắt buộc, có **fail closed** khi không thực hiện được?
-- [ ] Nếu chỉ đọc size/time/type, có dùng basic view để giảm phụ thuộc platform?
-- [ ] Có chọn chính sách `NOFOLLOW_LINKS` đúng mục đích và đánh giá TOCTOU?
-- [ ] Có tránh đọc/ghi owner, ACL hoặc extended attributes khi không cần?
-- [ ] Có nhận ra FileStore nonlocal và provider khác có giới hạn capability probe?
-- [ ] Có xử lý cú pháp dynamic `"view-name:attribute-name"` với schema rõ, không để input tùy ý?
-- [ ] Có test trên Windows/Linux/macOS/file system đích thay vì hard-code `posix=true`?
-- [ ] Nếu dùng ZIP/custom provider, có đảm bảo Path giữ đúng FileSystem?
-- [ ] Có đo chi phí stat/readAttributes khi duyệt nhiều tệp?
-- [ ] Có tránh cache capability như một sự thật bất biến và giữ kiểm tra lỗi khi I/O?
-- [ ] Có test trường hợp tệp biến mất, symlink thay đổi, quyền bị từ chối?
-- [ ] Khi log thông tin owner/ACL, có giới hạn lộ dữ liệu nhạy cảm?
+- [ ] Is the **metadata actually needed** in the `basic` group, or does it require POSIX/DOS/ACL/owner/user?
+- [ ] Have OS/volume name guesses been avoided for capability detection?
+- [ ] If doing feature discovery, is `FileSystem.supportedFileAttributeViews()` queried and understood as a set of names?
+- [ ] When operating on a specific `Path`, is `FileStore.supportsFileAttributeView(...)` considered where appropriate?
+- [ ] Is it recognized that `Files.getFileStore(path)` can throw `IOException` and needs an existing path?
+- [ ] For optional typed views, is **null checked** before calling `readAttributes`/setters?
+- [ ] Is `IOException` handled at the actual read/write step even if capability probes succeeded?
+- [ ] Is “unsupported” distinguished from permission denied / missing file / provider I/O error?
+- [ ] If permissions are a mandatory security requirement, does it **fail closed** when unavailable?
+- [ ] If only reading size/time/type, is the `basic` view used to reduce platform coupling?
+- [ ] Is `NOFOLLOW_LINKS` chosen intentionally and TOCTOU evaluated?
+- [ ] Is reading/writing owner, ACL, or extended attributes avoided when unnecessary?
+- [ ] Are probe limitations on nonlocal `FileStore`s and other providers recognized?
+- [ ] Is dynamic `"view-name:attribute-name"` syntax handled with a clear schema rather than arbitrary input?
+- [ ] Is code tested on Windows/Linux/macOS/target file systems instead of hardcoding `posix=true`?
+- [ ] When using ZIP/custom providers, are `Path`s kept in their original `FileSystem`?
+- [ ] Is stat/`readAttributes` cost measured when scanning many files?
+- [ ] Are capability caches avoided as immutable truth, keeping error checks on I/O?
+- [ ] Are missing files, swapped symlinks, and denied permissions tested?
+- [ ] When logging owner/ACL info, is sensitive data exposure minimized?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1.** `FileSystem.supportedFileAttributeViews()` trả kiểu gì? — **`Set<String>`** gồm tên các view được filesystem công bố; luôn chứa `"basic"`.
+**1.** What type does `FileSystem.supportedFileAttributeViews()` return? — **`Set<String>`** of view names advertised by the file system; always contains `"basic"`.
 
-**2.** `FileStore.supportsFileAttributeView(...)` có mấy overload chính? — Nhận **`Class<? extends FileAttributeView>`** hoặc **tên view String**.
+**2.** What are the main overloads of `FileStore.supportsFileAttributeView(...)`? — Accepts **`Class<? extends FileAttributeView>`** or a **String view name**.
 
-**3.** Vì sao cần kiểm tra ở FileStore dù FileSystem báo có view? — Một filesystem có thể gồm nhiều store với capability khác nhau.
+**3.** Why check at the `FileStore` level even if `FileSystem` reports the view? — One file system can contain multiple stores with different capabilities.
 
-**4.** `Files.getFileAttributeView(path, PosixFileAttributeView.class)` có thể trả gì khi provider không có POSIX? — **`null`**.
+**4.** What can `Files.getFileAttributeView(path, PosixFileAttributeView.class)` return when the provider lacks POSIX? — **`null`**.
 
-**5.** `Files.getFileAttributeView(path, BasicFileAttributeView.class)` có bắt buộc khác null không? — **Có** theo hợp đồng Java NIO.
+**5.** Is `Files.getFileAttributeView(path, BasicFileAttributeView.class)` required to be non-null? — **Yes**, per the Java NIO contract.
 
-**6.** Basic view luôn có đồng nghĩa `readAttributes()` luôn thành công? — **Không**; I/O, quyền hoặc file biến mất có thể gây lỗi.
+**6.** Does `basic` always being present mean `readAttributes()` always succeeds? — **No**; I/O, permissions, or a vanished file can cause errors.
 
-**7.** Nếu chỉ cần size và lastModifiedTime, dùng view nào portable nhất? — **BasicFileAttributes/BasicFileAttributeView**.
+**7.** If only size and `lastModifiedTime` are needed, which view is most portable? — **`BasicFileAttributes`/`BasicFileAttributeView`**.
 
-**8.** Chạy trên Windows thì có thể giả định luôn có ACL view không? — **Không**, còn phụ thuộc file store/provider.
+**8.** On Windows, can you assume the ACL view is always present? — **No**, it still depends on the file store/provider.
 
-**9.** Muốn đọc quyền POSIX, nên làm gì trước? — Kiểm tra support và typed view không null, sau đó đọc với xử lý IOException.
+**9.** To read POSIX permissions, what should you do first? — Check support and non-null typed view, then read with `IOException` handling.
 
-**10.** Trường hợp view hỗ trợ nhưng không có quyền đọc, nên coi là “unsupported” không? — **Không**; đây là lỗi truy cập/I/O khác.
+**10.** If a view is supported but read permission is denied, should that be treated as “unsupported”? — **No**; that is a different access/I/O error.
 
-**11.** `LinkOption.NOFOLLOW_LINKS` có ý nghĩa gì? — Yêu cầu đọc metadata của chính symlink entry thay vì theo tới target khi provider hỗ trợ.
+**11.** What does `LinkOption.NOFOLLOW_LINKS` mean? — Requests reading metadata of the symbolic link entry itself instead of following to the target, when supported by the provider.
 
-**12.** `NOFOLLOW_LINKS` có khóa entry để không bị thay thế sau kiểm tra? — **Không**, vẫn có TOCTOU race.
+**12.** Does `NOFOLLOW_LINKS` lock the entry so it cannot be replaced after checking? — **No**, TOCTOU races still exist.
 
-**13.** `Files.readAttributes(path, PosixFileAttributes.class)` khi POSIX không hỗ trợ có thể ném gì? — **`UnsupportedOperationException`**.
+**13.** What can `Files.readAttributes(path, PosixFileAttributes.class)` throw when POSIX is unsupported? — **`UnsupportedOperationException`**.
 
-**14.** `FileStore.supportsFileAttributeView` có hoàn toàn chính xác với file store remote không? — Javadoc không bảo đảm kết quả chính xác cho một số nonlocal store với default provider.
+**14.** Is `FileStore.supportsFileAttributeView` completely accurate for remote file stores? — The Javadoc does not guarantee accurate results for certain nonlocal stores with the default provider.
 
-**15.** Cờ DOS read-only có tương đương danh sách ACL không? — **Không**, mô hình metadata khác nhau.
+**15.** Is the DOS read-only flag equivalent to an ACL? — **No**, they are different metadata models.
 
-**16.** `FileOwnerAttributeView` dùng làm gì? — Truy cập thông tin **owner** của file nếu provider hỗ trợ.
+**16.** What is `FileOwnerAttributeView` used for? — Accessing file **owner** information if supported by the provider.
 
-**17.** `UserDefinedFileAttributeView` dùng cho gì? — Metadata mở rộng theo cặp tên/giá trị bytes nếu filesystem hỗ trợ.
+**17.** What is `UserDefinedFileAttributeView` used for? — Extended metadata as name/byte-value pairs if supported by the file system.
 
-**18.** Có nên cố ghi POSIX permissions rồi silently skip nếu unsupported trong workflow bảo mật bắt buộc không? — **Không**, phải báo lỗi hoặc dùng cơ chế bảo mật thích hợp đã thiết kế.
+**18.** Should you try setting POSIX permissions and silently skip if unsupported in a mandatory security workflow? — **No**, fail with an error or use an appropriate designed security mechanism.
 
-**19.** Vì sao test portable không nên assert `posix=true` mọi máy? — Vì support phụ thuộc provider/volume, không phải một thuộc tính chung của mọi JVM.
+**19.** Why shouldn't portable tests assert `posix=true` on every machine? — Because support depends on the provider/volume, not a universal JVM property.
 
-**20.** Có nên tự thay `Path` bằng String rồi dựng lại để hỏi view trên ZIP filesystem không? — **Không**, dễ mất provider gốc và hỏi nhầm local file system.
+**20.** Should you convert a `Path` to a `String` and rebuild it to query a view on a ZIP file system? — **No**, you risk losing the original provider and querying the local file system by mistake.
 
-## Tài liệu chính thức (Java SE 17, kiến thức còn áp dụng)
+## Official Documentation (Java SE 17, Still Applicable)
 
-- [Java SE 17 — FileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileAttributeView.html): khái niệm typed view của file.
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `supportedFileAttributeViews()` và quan hệ filesystem/stores.
-- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView(Class/String)` và giới hạn nonlocal storage.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `getFileStore`, `getFileAttributeView`, typed/dynamic `readAttributes`, `getAttribute` và `setAttribute`.
-- [Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): basic metadata và `readAttributes()`.
-- [Java SE 17 — PosixFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner/group/permissions trên provider có POSIX.
-- [Java SE 17 — DosFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/DosFileAttributeView.html): cờ DOS khi provider hỗ trợ.
-- [Java SE 17 — AclFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): đọc/cập nhật ACL khi available.
-- [Java SE 17 — UserDefinedFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/UserDefinedFileAttributeView.html): extended attributes theo cặp tên/byte.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): chính sách không theo symbolic link.
+- [Java SE 17 — FileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileAttributeView.html): concept of typed file views.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `supportedFileAttributeViews()` and file system/store relationships.
+- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView(Class/String)` and nonlocal storage caveats.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `getFileStore`, `getFileAttributeView`, typed/dynamic `readAttributes`, `getAttribute`, and `setAttribute`.
+- [Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): basic metadata and `readAttributes()`.
+- [Java SE 17 — PosixFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner/group/permissions on POSIX-capable providers.
+- [Java SE 17 — DosFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/DosFileAttributeView.html): DOS flags when supported by the provider.
+- [Java SE 17 — AclFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): reading/updating ACLs when available.
+- [Java SE 17 — UserDefinedFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/UserDefinedFileAttributeView.html): extended attributes as name/byte pairs.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): policy for not following symbolic links.
 
-**Ghi nhớ:** Trước khi dùng một attribute view tùy chọn, hãy hỏi **FileSystem công bố những view nào**, **FileStore của Path có hỗ trợ không**, và **typed view của chính Path có khác null không**. Với `basic`, Java đảm bảo hỗ trợ; với `posix`, `dos`, `acl`, `owner`, `user` phải kiểm tra theo provider. Dù probe báo có hỗ trợ, **quyền truy cập, thay đổi filesystem và lỗi I/O vẫn phải được xử lý ở thao tác thật**. Nếu metadata là yêu cầu bảo mật bắt buộc, không âm thầm bỏ qua khi không hỗ trợ.
+**Remember:** Before using an optional attribute view, ask **which views the `FileSystem` advertises**, **whether the `Path`'s `FileStore` supports it**, and **whether the typed view for the `Path` itself is non-null**. For `basic`, Java guarantees support; for `posix`, `dos`, `acl`, `owner`, and `user`, check per provider. Even when probes report support, **permissions, file-system changes, and I/O errors must still be handled at the real operation**. If metadata is a mandatory security requirement, never silently skip it when unsupported.

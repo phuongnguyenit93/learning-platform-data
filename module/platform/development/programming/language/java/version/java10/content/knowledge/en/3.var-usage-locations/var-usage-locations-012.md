@@ -1,55 +1,55 @@
-# Phân biệt `var` cục bộ của Java 10 và `var` trong tham số lambda từ Java 11
+# Distinguishing Java 10 Local `var` from `var` in Lambda Parameters Since Java 11
 
-**Chủ đề:** Vị trí dùng `var`. Bài học tập trung vào hai tính năng hiện còn được hỗ trợ trong Java hiện đại: *local-variable type inference* từ Java 10 (JEP 286) và cú pháp `var` cho tham số lambda từ Java 11 (JEP 323). Những ví dụ hoàn chỉnh cuối bài được kiểm tra bằng trình biên dịch Java với `--release 10`, `--release 11` hoặc `--release 17` tương ứng.
+**Topic:** Where `var` can be used. This lesson focuses on two features still supported in modern Java: *local-variable type inference* from Java 10 (JEP 286) and `var` syntax for lambda parameters from Java 11 (JEP 323). The complete examples at the end are verified using the Java compiler with `--release 10`, `--release 11`, or `--release 17` respectively.
 
-## 1. Cùng viết `var` nhưng có hai vai trò khác nhau
+## 1. Same `var` Keyword, Two Different Roles
 
-Trong cả hai trường hợp, `var` là cách biểu diễn một kiểu **được trình biên dịch xác định tại thời điểm biên dịch**, không tạo ra biến có kiểu thay đổi tùy ý lúc chạy. Sự khác biệt quan trọng là **vị trí khai báo và nguồn dùng để suy luận kiểu**.
+In both cases, `var` represents a type **determined by the compiler at compile time**, without creating variables whose type changes arbitrarily at runtime. The key difference lies in the **declaration location and the source used for type inference**.
 
-| Tiêu chí | `var` cho biến cục bộ (Java 10+) | `var` trong danh sách tham số lambda (Java 11+) |
+| Criterion | `var` for Local Variables (Java 10+) | `var` in Lambda Parameter Lists (Java 11+) |
 | --- | --- | --- |
-| Nơi xuất hiện | Khai báo biến cục bộ trong khối, vòng lặp `for`/`for-each`, khai báo tài nguyên `try-with-resources` | Danh sách tham số của biểu thức lambda |
-| Dạng tiêu biểu | `var size = names.size();` | `(var name) -> name.length()` |
-| Kiểu lấy từ đâu? | Từ **biểu thức khởi tạo** ở bên phải phép gán khi khai báo (hoặc biểu thức nguồn của `for-each`) | Từ **kiểu đích** (*target type*) là functional interface, cụ thể là chữ ký phương thức trừu tượng duy nhất |
-| Có cần biểu thức khởi tạo tại chỗ? | Có, đối với khai báo biến cục bộ thông thường: `var n = 3;` | Không viết giá trị khởi tạo cho tham số; giá trị được truyền khi lambda được gọi |
-| Điểm bắt đầu hỗ trợ | Java 10 | Java 11 |
-| Hành vi thời gian chạy | Giống hệt biến cục bộ khai báo bằng kiểu tường minh | Giống hệt lambda khai báo tham số bằng kiểu suy luận thông thường |
-| Giá trị sử dụng | Giảm lặp tên kiểu rõ ràng từ initializer | Giữ cú pháp tham số thống nhất, cho phép gắn annotation hoặc modifier như `final` khi muốn suy luận kiểu |
+| Where it appears | Local variable declarations in blocks, `for`/`for-each` loops, `try-with-resources` resource declarations | Parameter list of a lambda expression |
+| Typical form | `var size = names.size();` | `(var name) -> name.length()` |
+| Where does the type come from? | From the **initializer expression** on the right-hand side of assignment at declaration (or the source expression of `for-each`) | From the **target type**, which is a functional interface—specifically its single abstract method signature |
+| Does it need an inline initializer expression? | Yes, for ordinary local variable declarations: `var n = 3;` | No initializer value is written for parameters; values are passed when the lambda is invoked |
+| First supported in | Java 10 | Java 11 |
+| Runtime behavior | Identical to a local variable declared with an explicit type | Identical to a lambda declaring parameters via standard type inference |
+| Practical value | Reduces repetition of types already obvious from the initializer | Keeps parameter syntax uniform, allowing annotations or modifiers like `final` alongside type inference |
 
-Ví dụ đối chiếu:
+Comparison example:
 
 ~~~java
-var count = 3;  // biến cục bộ; compiler suy ra int từ 3
+var count = 3;  // local variable; compiler infers int from 3
 
 java.util.function.Function<String, Integer> length =
         (var text) -> text.length();
-// text là tham số lambda; compiler suy ra String từ Function<String, Integer>
+// text is a lambda parameter; compiler infers String from Function<String, Integer>
 ~~~
 
-Đây là **hai dòng minh họa đặt trong một phương thức**. Dòng đầu tiên hợp lệ từ Java 10; dòng thứ hai cần Java 11 trở lên. `var` trong dòng thứ hai không suy luận kiểu từ `text.length()` để quyết định kiểu của `text`; kiểu `String` đã do `Function<String, Integer>` xác định.
+These are **two illustrative lines placed inside a method**. The first line is valid from Java 10; the second requires Java 11 or higher. `var` in the second line does not infer `text`'s type from `text.length()`; `String` is already determined by `Function<String, Integer>`.
 
-## 2. Java 10: `var` khai báo biến cục bộ
+## 2. Java 10: `var` Declaring Local Variables
 
-### Các vị trí hợp lệ
+### Valid Locations
 
 ~~~java
-var total = 10;                    // biến cục bộ; kiểu int
-var title = "Java";                // biến cục bộ; kiểu String
-var names = java.util.List.of("An", "Binh"); // kiểu List<String>
+var total = 10;                    // local variable; type int
+var title = "Java";                // local variable; type String
+var names = java.util.List.of("An", "Binh"); // type List<String>
 
-for (var i = 0; i < 3; i++) {     // biến khởi tạo của vòng for
+for (var i = 0; i < 3; i++) {     // for loop initialization variable
     System.out.println(i);
 }
-for (var name : names) {           // biến lặp của for-each
+for (var name : names) {           // for-each loop variable
     System.out.println(name);
 }
 ~~~
 
-Đây là **đoạn minh họa** có thể đặt bên trong phương thức. Java 10 cũng hỗ trợ `var` khi **khai báo** tài nguyên trong `try-with-resources`, ví dụ `try (var reader = Files.newBufferedReader(path)) { ... }` khi kiểu và các exception cần thiết đã được xử lý phù hợp. Với `var`, kiểu suy ra vẫn là kiểu tĩnh và không thể đổi giữa các phép gán.
+This is an **illustrative snippet** suitable inside a method. Java 10 also supports `var` when **declaring** resources in `try-with-resources`, such as `try (var reader = Files.newBufferedReader(path)) { ... }` when types and required exceptions are handled properly. With `var`, the inferred type remains static and cannot change across assignments.
 
-### Ví dụ chạy được ở mức ngôn ngữ Java 10
+### Runnable Example at the Java 10 Language Level
 
-Lưu đúng tên **`Java10LocalDemo.java`**:
+Save with the exact name **`Java10LocalDemo.java`**:
 
 ~~~java
 import java.util.function.Function;
@@ -68,7 +68,7 @@ public class Java10LocalDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK hiện đại có hỗ trợ `--release 10`:
+Compile and run with a modern JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 Java10LocalDemo.java
@@ -81,48 +81,48 @@ Stdout:
 13
 ~~~
 
-Ở đây `base` và `length` đều là **biến cục bộ** khai báo bằng `var`; `length` nằm trong **thân lambda**. Điều này đã hợp lệ từ Java 10 vì `length` không phải *tham số lambda*. Tham số `text` được viết bằng cú pháp suy luận kiểu `text -> ...`, vốn đã tồn tại trước Java 10.
+Here `base` and `length` are both **local variables** declared with `var`; `length` sits inside the **lambda body**. That has been valid since Java 10 because `length` is not a *lambda parameter*. The parameter `text` uses the inferred-type syntax `text -> ...`, which already existed before Java 10.
 
-`base` được lambda sử dụng từ phạm vi bao quanh (capture). Nó không bị gán lại nên là *effectively final*; viết `var` không thay đổi quy tắc này.
+`base` is captured by the lambda from its enclosing scope. Because it is never reassigned, it is *effectively final*; writing `var` does not change that rule.
 
-### Những giới hạn vẫn áp dụng
+### Restrictions That Still Apply
 
-- Không dùng `var` làm kiểu field, kiểu trả về của phương thức, kiểu tham số phương thức thông thường hoặc kiểu tham số constructor.
-- Khai báo `var item;` không có initializer là không hợp lệ; `var item = null;` cũng không hợp lệ vì không suy ra được kiểu phù hợp.
-- Một biểu thức lambda đứng riêng không cung cấp target type cho `var f = x -> x + 1;` hoặc `var f = (var x) -> x + 1;`. Phải cung cấp functional interface, ví dụ `java.util.function.IntUnaryOperator f = x -> x + 1;`.
-- `var total = 10;` được suy ra là `int`. Câu lệnh `total = "mười";` gây lỗi kiểu khi biên dịch.
+- Do not use `var` as a field type, method return type, regular method parameter type, or constructor parameter type.
+- Declaring `var item;` without an initializer is invalid; `var item = null;` is also invalid because no suitable type can be inferred.
+- A standalone lambda expression provides no target type for `var f = x -> x + 1;` or `var f = (var x) -> x + 1;`. A functional interface must be provided, such as `java.util.function.IntUnaryOperator f = x -> x + 1;`.
+- `var total = 10;` is inferred as `int`. The statement `total = "ten";` causes a compile-time type error.
 
-## 3. Java 11: `var` cho tham số lambda
+## 3. Java 11: `var` for Lambda Parameters
 
-Java 11 mở rộng cú pháp **tham số lambda có kiểu suy luận** để có thể viết `var` ngay tại tham số. Cách viết này không tạo ra một biến cục bộ theo cơ chế suy luận từ initializer giống Java 10.
+Java 11 extended **implicitly typed lambda parameter** syntax so `var` can be written right on parameters. This form does not create a local variable inferred from an initializer like Java 10 does.
 
-Với functional interface:
+With a functional interface:
 
 ~~~java
 java.util.function.BiFunction<Integer, Integer, Integer> add =
         (var a, var b) -> a + b;
 ~~~
 
-Trình biên dịch suy ra `a` và `b` là `Integer` dựa trên chữ ký `BiFunction<Integer, Integer, Integer>`. Giá trị hai tham số chỉ được truyền khi gọi `add.apply(...)`. `var` là cách biểu diễn **kiểu tham số được suy luận**, không phải kiểu mới và cũng không làm lambda trở thành kiểu động.
+The compiler infers `a` and `b` as `Integer` from the signature `BiFunction<Integer, Integer, Integer>`. Values for both parameters are passed only when `add.apply(...)` is called. `var` represents an **inferred parameter type**, not a new type, and does not make the lambda dynamically typed.
 
-Ba cách khai báo dưới đây có ý nghĩa tương đương đối với lambda này:
+The three declarations below are semantically equivalent for this lambda:
 
 ~~~java
 java.util.function.BiFunction<Integer, Integer, Integer> sum1 =
-        (a, b) -> a + b;                         // suy luận, không viết var
+        (a, b) -> a + b;                         // inferred, without var
 java.util.function.BiFunction<Integer, Integer, Integer> sum2 =
         (var a, var b) -> a + b;                 // Java 11+
 java.util.function.BiFunction<Integer, Integer, Integer> sum3 =
-        (Integer a, Integer b) -> a + b;         // khai báo kiểu tường minh
+        (Integer a, Integer b) -> a + b;         // explicit type declaration
 ~~~
 
-Đây là **đoạn minh họa** có thể đặt trong phương thức. `sum1` và `sum2` là hai cách dùng tham số suy luận kiểu. Ở `sum3`, kiểu được ghi tường minh. Các lựa chọn trên không thay đổi kết quả tính toán trong ví dụ.
+This is an **illustrative snippet** suitable inside a method. `sum1` and `sum2` are two ways of using inferred-type parameters. In `sum3`, the types are explicitly written. None of these choices change the computation result in the example.
 
-**Cú pháp bắt buộc khi dùng `var`:** danh sách tham số phải đặt trong ngoặc đơn, kể cả chỉ có một tham số: `(var text) -> text.length()`. Cú pháp `var text -> ...` không hợp lệ.
+**Mandatory syntax when using `var`:** the parameter list must be enclosed in parentheses, even with a single parameter: `(var text) -> text.length()`. The syntax `var text -> ...` is invalid.
 
-### Ví dụ chạy được ở mức ngôn ngữ Java 11
+### Runnable Example at the Java 11 Language Level
 
-Lưu đúng tên **`Java11LambdaDemo.java`**:
+Save with the exact name **`Java11LambdaDemo.java`**:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -138,7 +138,7 @@ public class Java11LambdaDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 11 Java11LambdaDemo.java
@@ -151,15 +151,15 @@ Stdout:
 15
 ~~~
 
-`offset` là `var` **cục bộ kiểu Java 10**; `a` và `b` là `var` **tham số lambda kiểu Java 11**. Một chương trình có thể dùng cả hai khi biên dịch với Java 11 trở lên. `offset` là *effectively final* nên lambda được phép capture.
+`offset` is a **Java 10-style local `var`**; `a` and `b` are **Java 11-style lambda parameter `var`s**. A single program can use both when compiled with Java 11 or higher. `offset` is *effectively final*, so the lambda is allowed to capture it.
 
-Nếu biên dịch chính mã trên bằng `javac --release 10 Java11LambdaDemo.java`, trình biên dịch từ chối `var` trong **tham số lambda** vì khả năng này chưa tồn tại ở Java 10. Kết luận chỉ liên quan đến cú pháp ở vị trí tham số; `var offset = 10;` vẫn là mã Java 10 hợp lệ.
+If you compile this exact code with `javac --release 10 Java11LambdaDemo.java`, the compiler rejects `var` in the **lambda parameters** because that capability did not exist in Java 10. That rejection concerns only the parameter-position syntax; `var offset = 10;` remains valid Java 10 code.
 
-## 4. Vì sao cần `var` ở tham số lambda nếu đã suy luận được kiểu?
+## 4. Why Need `var` on Lambda Parameters When Types Are Already Inferred?
 
-Khi không cần annotation hoặc modifier, `text -> text.length()` thường gọn và rõ. Java 11 bổ sung `var` để tham số **vừa được suy luận kiểu, vừa có thể mang annotation hoặc modifier** theo cú pháp khai báo tham số có kiểu. Ví dụ, `(@Tagged var text) -> ...` và `(final var text) -> ...` đều hợp lệ khi annotation `Tagged` được định nghĩa và sử dụng đúng mục tiêu.
+When no annotations or modifiers are needed, `text -> text.length()` is typically concise and clear. Java 11 added `var` so parameters can **both have inferred types and carry annotations or modifiers** using typed-parameter syntax. For example, `(@Tagged var text) -> ...` and `(final var text) -> ...` are both valid once the `Tagged` annotation is defined and used with an appropriate target.
 
-Lưu **`VarVsLambdaDemo.java`** để xem cả hai loại `var` trong một chương trình Java 17+:
+Save **`VarVsLambdaDemo.java`** to see both kinds of `var` in one Java 17+ program:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -203,7 +203,7 @@ public class VarVsLambdaDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 VarVsLambdaDemo.java
@@ -221,20 +221,20 @@ decorated=[ok]
 body-local=6
 ~~~
 
-Diễn giải từng nhóm:
+Breakdown by group:
 
-1. `words`, `total`, `word` và `n` được suy luận từ initializer hoặc nguồn lặp: **`var` cục bộ** (khả năng có từ Java 10). `n` nằm trong thân lambda nhưng vẫn là biến cục bộ.
-2. `text` trong `(var text)`, `left` và `right` trong `(@Tagged var ...)`, và `value` trong `(final var value)` là **tham số lambda** (cú pháp `var` có từ Java 11). Kiểu đến từ `Function` hoặc `BiFunction`.
-3. `@Tagged` là annotation minh họa do chương trình khai báo với `@Target(ElementType.PARAMETER)`. Annotation ở tham số không tự tạo kiểm tra null, thay đổi kiểu hoặc thay đổi kết quả chạy.
-4. `final var value` minh họa một modifier hợp lệ. Với lambda thông thường, không cần `final` nếu không có lý do rõ ràng; từ khóa này cấm gán lại tham số trong thân lambda.
+1. `words`, `total`, `word`, and `n` are inferred from initializers or an iteration source: **local `var`** (available since Java 10). `n` is inside a lambda body, yet it is still a local variable.
+2. `text` in `(var text)`, `left` and `right` in `(@Tagged var ...)`, and `value` in `(final var value)` are **lambda parameters** (`var` syntax available since Java 11). Their types come from `Function` or `BiFunction`.
+3. `@Tagged` is an illustrative annotation declared by the program with `@Target(ElementType.PARAMETER)`. Parameter annotations do not automatically insert null checks, alter types, or change runtime output.
+4. `final var value` illustrates a valid modifier. For ordinary lambdas, `final` is unnecessary without a clear reason; the keyword forbids reassigning the parameter inside the lambda body.
 
-Ví dụ dùng Java 17 làm mức biên dịch để bảo đảm chạy được trên môi trường Java hiện đại; bản thân cú pháp `var` tham số lambda ở đây đã xuất hiện từ Java 11.
+The example uses Java 17 as the compilation target to ensure compatibility on modern Java environments; the lambda parameter `var` syntax itself has existed since Java 11.
 
-## 5. Các quy tắc không được trộn và các lỗi biên dịch
+## 5. No-Mixing Rules and Compile-Time Errors
 
-### Quy tắc thống nhất danh sách tham số
+### Uniform Parameter List Rule
 
-Khi một lambda có nhiều tham số, **không trộn** cách viết `var` với tham số kiểu tường minh hoặc tham số không ghi kiểu. Các đoạn sau **cố ý không hợp lệ** và chỉ dùng để nhận diện lỗi:
+When a lambda has multiple parameters, **do not mix** `var` with explicitly typed parameters or untyped parameters. The snippets below are **intentionally invalid** and serve only to recognize errors:
 
 ~~~java
 // BiFunction<Integer, Integer, Integer> bad1 = (var a, Integer b) -> a + b;
@@ -243,12 +243,12 @@ Khi một lambda có nhiều tham số, **không trộn** cách viết `var` v�
 // var bad4 = (var text) -> text.length();
 ~~~
 
-- `bad1`: không được trộn `var` với kiểu `Integer` tường minh trong cùng danh sách tham số.
-- `bad2`: không được trộn tham số có `var` với tham số không ghi kiểu.
-- `bad3`: tham số có `var` phải được đặt trong ngoặc đơn.
-- `bad4`: biến cục bộ `var` cần một initializer có kiểu xác định, còn lambda đứng riêng cần functional interface làm target type.
+- `bad1`: cannot mix `var` with an explicit `Integer` type in the same parameter list.
+- `bad2`: cannot mix a `var` parameter with an untyped parameter.
+- `bad3`: a parameter with `var` must be enclosed in parentheses.
+- `bad4`: a local `var` variable requires an initializer with a definite type, whereas a standalone lambda requires a functional interface as its target type.
 
-Cách sửa tương ứng (đoạn minh họa bên trong phương thức, giả sử đã import `Function` và `BiFunction`):
+Corresponding fixes (illustrative snippet inside a method, assuming `Function` and `BiFunction` are imported):
 
 ~~~java
 BiFunction<Integer, Integer, Integer> ok1 = (var a, var b) -> a + b;
@@ -257,36 +257,36 @@ Function<String, Integer> ok3 = (var text) -> text.length();
 Function<String, Integer> ok4 = text -> text.length();
 ~~~
 
-Cũng có thể viết tất cả tham số bằng kiểu tường minh nếu thật sự cần, chẳng hạn `(Integer a, Integer b) -> a + b`.
+You can also write all parameters with explicit types if truly needed, such as `(Integer a, Integer b) -> a + b`.
 
-### Những điểm dễ hiểu nhầm
+### Easy-to-Misunderstand Points
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `var` trong lambda có từ Java 10 vì `var` được giới thiệu ở Java 10 | `var` trong **thân lambda** dưới dạng biến cục bộ hợp lệ từ Java 10; `var` trong **danh sách tham số** cần Java 11+ |
-| `(var x)` tự suy ra kiểu từ cách sử dụng `x` trong thân lambda, không cần ngữ cảnh | Lambda phải có **target functional interface**; chữ ký interface cung cấp kiểu tham số |
-| `var` khiến `x` có thể đổi kiểu khi lambda chạy | Kiểu tĩnh cố định; lỗi kiểu vẫn được bắt lúc biên dịch |
-| `var` trong lambda thay cho `var` ở tham số phương thức thông thường | Tham số phương thức thường phải ghi kiểu; ngoại lệ là cú pháp riêng của lambda từ Java 11 |
-| Phải dùng `var` trong mọi lambda mới | `x -> ...` hoặc `(x, y) -> ...` vẫn hợp lệ và thường là lựa chọn đơn giản |
-| Có thể trộn `var`, kiểu cụ thể và kiểu suy luận trong một lambda | Phải thống nhất cú pháp theo các dạng hợp lệ, không trộn như ví dụ `bad1`/`bad2` |
-| `var` tự cho phép lambda capture biến bị gán lại | Capture vẫn yêu cầu biến cục bộ bên ngoài phải là `final` hoặc *effectively final* |
+| `var` in lambdas has existed since Java 10 because `var` was introduced in Java 10 | `var` inside a **lambda body** as a local variable is valid from Java 10; `var` in the **parameter list** requires Java 11+ |
+| `(var x)` infers its type from how `x` is used in the lambda body without context | The lambda must have a **target functional interface**; the interface signature supplies the parameter type |
+| `var` lets `x` change types while the lambda executes | The static type is fixed; type errors are still caught at compile time |
+| `var` in lambdas substitutes for `var` in regular method parameters | Regular method parameters must state types; the exception is syntax specific to lambdas since Java 11 |
+| You must use `var` in every new lambda | `x -> ...` or `(x, y) -> ...` remains valid and is often the simpler choice |
+| You can mix `var`, explicit types, and inferred types in one lambda | Syntax must be uniform across valid forms, never mixed like `bad1`/`bad2` |
+| `var` automatically lets a lambda capture a reassigned variable | Capturing still requires outer local variables to be `final` or *effectively final* |
 
-## 6. Chọn cách viết phù hợp trong dự án thực tế
+## 6. Choosing the Right Style in Real Projects
 
-- **Dùng `var` cục bộ** khi biểu thức khởi tạo thể hiện rõ kiểu hoặc kiểu dài gây lặp không cần thiết. Nếu kiểu suy luận bất ngờ, dùng kiểu tường minh để mã dễ đọc hơn.
-- **Dùng tham số lambda không ghi kiểu** như `name -> name.trim()` khi ngắn, rõ và không cần annotation hoặc modifier.
-- **Dùng `(var name)` ở tham số lambda** khi cần annotation, `final`, hoặc nhất quán theo quy ước của nhóm. Không có lợi ích về hiệu năng chỉ do thêm `var`.
-- **Dùng kiểu tham số lambda tường minh** khi nó hỗ trợ đọc hiểu hoặc giải quyết một tình huống mà khai báo suy luận không phù hợp.
-- **Kiểm tra mức Java của dự án:** nếu cấu hình ngôn ngữ là Java 10, được dùng `var` cục bộ nhưng phải tránh `(var x) -> ...`; từ Java 11 trở lên, cả hai dạng đều được hỗ trợ. Với codebase Java 17+, các ví dụ của bài vẫn áp dụng.
+- **Use local `var`** when the initializer clearly shows the type or when long type names cause needless repetition. If the inferred type is surprising, use an explicit type for better readability.
+- **Use untyped lambda parameters** like `name -> name.trim()` when short, clear, and no annotations or modifiers are needed.
+- **Use `(var name)` on lambda parameters** when annotations, `final`, or team style consistency are needed. Adding `var` yields no performance benefit.
+- **Use explicit lambda parameter types** when it aids comprehension or resolves a case where inferred declarations do not fit.
+- **Check your project's Java level:** if configured for Java 10, local `var` is allowed while `(var x) -> ...` must be avoided; from Java 11 onward, both forms are supported. For Java 17+ codebases, all examples in this lesson apply.
 
-Một quy tắc nhớ nhanh: **`var` cục bộ đọc kiểu từ giá trị khởi tạo; `var` trong tham số lambda đọc kiểu từ functional interface đích**. Tên giống nhau nhưng vị trí hợp lệ và thời điểm được Java hỗ trợ khác nhau.
+A quick memory rule: **local `var` reads its type from the initializer value; `var` in lambda parameters reads its type from the target functional interface**. The keyword is identical, yet the valid positions and supported Java releases differ.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-1. Vì sao `var length = text.length();` trong thân lambda có thể chạy ở Java 10, trong khi `(var text) -> text.length()` phải chờ Java 11?
-2. Với `Function<String, Integer> f = (var s) -> s.length();`, kiểu `s` đến từ đâu?
-3. Vì sao `(var a, Integer b) -> a + b` không hợp lệ?
-4. Cần làm gì để khai báo `var operation = x -> x + 1;` hợp lệ?
-5. Annotation hoặc `final` ở tham số lambda có bắt buộc không?
+1. Why can `var length = text.length();` inside a lambda body run on Java 10, whereas `(var text) -> text.length()` had to wait until Java 11?
+2. In `Function<String, Integer> f = (var s) -> s.length();`, where does the type of `s` come from?
+3. Why is `(var a, Integer b) -> a + b` invalid?
+4. What is needed to make `var operation = x -> x + 1;` valid?
+5. Are annotations or `final` mandatory on lambda parameters?
 
-**Đáp án:** (1) `length` là biến cục bộ, còn `text` là tham số lambda; (2) từ tham số kiểu `String` của `Function<String, Integer>`; (3) trộn hai kiểu khai báo tham số; (4) cung cấp kiểu functional interface đích, ví dụ `IntUnaryOperator operation = x -> x + 1;`; (5) không, chúng chỉ dùng khi có nhu cầu cụ thể.
+**Answers:** (1) `length` is a local variable, while `text` is a lambda parameter; (2) from the `String` type argument of `Function<String, Integer>`; (3) it mixes two parameter declaration styles; (4) provide a target functional interface type, e.g., `IntUnaryOperator operation = x -> x + 1;`; (5) no, they are only used when specifically needed.

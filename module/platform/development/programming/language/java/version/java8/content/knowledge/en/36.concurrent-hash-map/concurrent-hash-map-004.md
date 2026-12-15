@@ -1,55 +1,55 @@
-# ConcurrentHashMap.parallelismThreshold và lựa chọn xử lý song song trong Java
+# ConcurrentHashMap.parallelismThreshold and Choosing Parallel Processing in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-`ConcurrentHashMap<K,V>` không chỉ là map hỗ trợ truy cập từ nhiều thread. Từ Java 8, lớp này còn cung cấp các **bulk operations** — `forEach`, `search` và `reduce` — có thể duyệt/xử lý nhiều phần tử tuần tự hoặc chia nhỏ thành tác vụ song song. Các biến thể nhận tham số đầu tiên kiểu `long` tên **`parallelismThreshold`**.
+`ConcurrentHashMap<K,V>` is more than a map supporting multithreaded access. Since Java 8, the class also provides **bulk operations** — `forEach`, `search`, and `reduce` — that can traverse/process multiple elements sequentially or split them into parallel subtasks. These variants take a first parameter of type `long` named **`parallelismThreshold`**.
 
-Mục đích của ngưỡng này là **cân bằng chi phí tạo và điều phối tác vụ** với lợi ích xử lý nhiều phần tử đồng thời. Đặt ngưỡng quá thấp cho map nhỏ có thể tốn overhead nhiều hơn công việc. Đặt ngưỡng quá cao có thể bỏ lỡ cơ hội tăng thông lượng khi mỗi phần tử cần tính toán đáng kể.
+The purpose of this threshold is to **balance task creation and coordination overhead** against the benefit of processing multiple elements concurrently. Setting the threshold too low for a small map can spend more overhead than actual work. Setting it too high can miss throughput gains when each element requires significant computation.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know:
 
-1. Chính xác `parallelismThreshold` có ý nghĩa gì, và **không phải** số lượng thread.
-2. Khi nào dùng `1L`, `Long.MAX_VALUE` hoặc một ngưỡng trung gian.
-3. Sử dụng đúng `forEach`, `search`, `reduce` cùng các biến thể `Keys`, `Values`, `Entries` và bộ chuyển đổi.
-4. Vì sao hàm `reduce` phải **kết hợp (associative)** và **giao hoán (commutative)**; chọn `basis` trung hòa cho primitive reductions.
-5. Vai trò của `null` trong `search`/`reduce` như tín hiệu “bỏ qua, không có kết quả”.
-6. Cách thu kết quả **không phụ thuộc thứ tự traversal**, tránh race khi chạy callback song song.
-7. Hiểu tính **weakly consistent** của bulk operations khi map đang bị thread khác cập nhật; không nhầm nó với một snapshot nguyên tử.
-8. Quản lý chi phí common pool, workload CPU so với blocking I/O và hiệu ứng gây tranh chấp.
-9. Thiết kế thử nghiệm benchmark công bằng, regression test và chọn chính sách song song dựa trên đo đạc.
+1. Exactly what `parallelismThreshold` means, and that it is **not** a thread count.
+2. When to use `1L`, `Long.MAX_VALUE`, or an intermediate threshold.
+3. How to properly use `forEach`, `search`, and `reduce` along with `Keys`, `Values`, `Entries`, and transformer variants.
+4. Why the `reduce` function must be **associative** and **commutative**; how to choose a neutral `basis` for primitive reductions.
+5. The role of `null` in `search`/`reduce` as a "skip, no result" signal.
+6. How to collect results **independently of traversal order**, avoiding races when running parallel callbacks.
+7. The **weakly consistent** nature of bulk operations when the map is being updated by other threads; not mistaking it for an atomic snapshot.
+8. Managing common pool costs, CPU vs. blocking I/O workloads, and contention effects.
+9. Designing fair benchmarks, regression tests, and choosing a parallelism policy based on measurement.
 
-`ConcurrentHashMap`, các bulk methods và tham số `parallelismThreshold` đều có từ **Java 8**, vẫn được hỗ trợ trong JDK hiện hành. Ví dụ chương trình dùng **Java 17+** để có `Map.copyOf`/`Stream.toList` và một số tiện ích chuẩn; API cốt lõi được học vẫn là `java.util.concurrent.ConcurrentHashMap`, không dựa vào kiến thức legacy.
+`ConcurrentHashMap`, the bulk methods, and the `parallelismThreshold` parameter have all existed since **Java 8** and remain supported in current JDKs. The example programs use **Java 17+** for `Map.copyOf`/`Stream.toList` and standard utilities; the core API studied remains `java.util.concurrent.ConcurrentHashMap`, without relying on legacy knowledge.
 
-## 2. `parallelismThreshold` là gì?
+## 2. What is `parallelismThreshold`?
 
-Định nghĩa thực hành của API: đây là **số lượng phần tử ước tính cần có để một bulk operation được xem xét thực thi song song**.
+Practical API definition: it is the **estimated number of elements needed for a bulk operation to be considered for parallel execution**.
 
-Những điểm quan trọng theo Javadoc:
+Key points from the Javadoc:
 
-- Nếu **kích thước map đang được ước tính nhỏ hơn threshold**, operation được thực hiện **tuần tự**.
-- Đặt `parallelismThreshold = Long.MAX_VALUE` để **ngăn mọi parallelism** do bulk operation tạo ra.
-- Đặt `parallelismThreshold = 1L` để **cho phép chia nhỏ tối đa**, nhằm khai thác `ForkJoinPool.commonPool()` mà triển khai dùng cho các tính toán song song.
-- Giá trị trung gian có thể giảm lượng chia task khi chi phí overhead lớn. Cần **đo benchmark** để tìm ngưỡng hợp lý.
-- Threshold **không phải** số lượng task chắc chắn được tạo, số CPU sẽ dùng, số thread bắt buộc chạy hay số phần tử mỗi chunk chính xác.
-- `1L` **không bảo đảm** sẽ quan sát nhiều thread trong mọi môi trường; nếu map nhỏ, common pool thiếu tài nguyên, hoặc callback quá ngắn, speedup vẫn có thể bằng 0 hoặc âm.
+- If the **estimated map size is less than the threshold**, the operation executes **sequentially**.
+- Set `parallelismThreshold = Long.MAX_VALUE` to **suppress all parallelism** generated by the bulk operation.
+- Set `parallelismThreshold = 1L` to **allow maximal splitting**, leveraging `ForkJoinPool.commonPool()` which the implementation uses for parallel computations.
+- Intermediate values can reduce task splitting when overhead is significant. **Benchmarking** is needed to find a sensible threshold.
+- The threshold is **not** a guaranteed number of tasks created, CPUs used, threads forced to run, or exact elements per chunk.
+- `1L` **does not guarantee** multiple threads will be observed in every environment; if the map is small, the common pool lacks resources, or callbacks are too short, speedup can still be zero or negative.
 
-Các đại lượng không đồng nhất:
+Do not conflate distinct quantities:
 
-| Đại lượng | Ý nghĩa | Điều không nên suy ra |
+| Quantity | Meaning | What should not be inferred |
 | --- | --- | --- |
-| `map.mappingCount()` | Ước tính số mapping; `long` | Không phải snapshot nguyên tử khi có writer |
-| `map.size()` | Số mapping kiểu `int`; dưới cập nhật đồng thời chỉ ước tính | Không phải đồng hồ tính concurrency |
-| `parallelismThreshold` | Ngưỡng chọn cách chia nhỏ bulk operation | **Không phải thread count** |
-| `ForkJoinPool.commonPool()` | Pool dùng cho tính toán song song của bulk operations | Không phải private executor do caller truyền vào |
-| `forEach/search/reduce` | Các phép xử lý bulk trên map | Không mặc định có thứ tự và snapshot nguyên tử |
+| `map.mappingCount()` | Estimated mapping count; `long` | Not an atomic snapshot when writers exist |
+| `map.size()` | Mapping count as `int`; under concurrent updates, only an estimate | Not a concurrency meter |
+| `parallelismThreshold` | Threshold choosing how to split a bulk operation | **Not a thread count** |
+| `ForkJoinPool.commonPool()` | Pool used for parallel execution of bulk operations | Not a private executor passed in by the caller |
+| `forEach/search/reduce` | Bulk processing operations on the map | Do not provide ordering or atomic snapshots by default |
 
-**Cách bắt đầu hợp lý:** với một workload chưa benchmark, thử **hai cực trị** `Long.MAX_VALUE` (thuần tuần tự) và `1L` (cho phép song song tối đa), sau đó đo các ngưỡng trung gian khi có bằng chứng cần thiết. Không có một giá trị threshold vạn năng cho mọi map, mọi CPU và mọi loại callback.
+**Sensible starting point:** for an unbenchmarked workload, try the **two extremes** `Long.MAX_VALUE` (purely sequential) and `1L` (maximal parallelism eligible), then measure intermediate thresholds when evidence warrants it. There is no universal threshold valid for every map, CPU, and callback type.
 
-## 3. Hai cực trị: `Long.MAX_VALUE` và `1L`
+## 3. Two extremes: `Long.MAX_VALUE` and `1L`
 
-Thử cùng một phép cộng trên map **không bị cập nhật** để quan sát rằng kết quả đúng **không thay đổi** khi chọn ngưỡng. Ví dụ dùng `reduceValuesToLong`, một phép reduction primitive kiểu `long`.
+Try the same addition on a map **not being updated** to observe that the correct result **does not change** with threshold choice. The example uses `reduceValuesToLong`, a primitive `long` reduction.
 
-Lưu `CHMThresholdBasicsDemo.java`:
+Save `CHMThresholdBasicsDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -91,7 +91,7 @@ public class CHMThresholdBasicsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CHMThresholdBasicsDemo.java
@@ -108,40 +108,40 @@ forEachSum = 100
 sameResult = true
 ```
 
-Đây **không phải** bài benchmark: hai phép tính trên chỉ có 4 phần tử và callback rất rẻ, nên `1L` có thể làm việc nặng hơn `Long.MAX_VALUE` vì chi phí chia nhỏ. Mục tiêu là hiểu **cùng nghiệp vụ, khác lựa chọn thực thi**.
+This is **not** a benchmark: the computations only cover 4 elements with a very cheap callback, so `1L` may do more work than `Long.MAX_VALUE` due to splitting overhead. The goal is to understand **same business logic, different execution strategy**.
 
-### 3.1. Tại sao không kiểm tra số thread để khẳng định ngưỡng đúng?
+### 3.1. Why not check the thread count to verify the threshold works?
 
-JDK có thể xử lý một phần công việc trên thread gọi và nhiều phần trên common pool; số thread thật chịu ảnh hưởng bởi số CPU, kích thước/shape bảng băm, tình trạng pool và timing. Test kiểu `assert(threadNames.size() >= 2)` sẽ flaky trên CI nhỏ hoặc máy có common pool bận. Thay vào đó:
+The JDK may process part of the work on the calling thread and parts on the common pool; the actual thread count is affected by CPU count, hash table size/shape, pool availability, and timing. A test like `assert(threadNames.size() >= 2)` will be flaky on small CI runners or machines with a busy common pool. Instead:
 
-- **Correctness test:** assert kết quả, tính kết hợp/giao hoán của reducer và các bất biến.
-- **Performance test:** đo throughput/latency dưới tải đại diện, không dùng kết quả chạy một lần như bằng chứng.
-- **Diagnostic:** có thể log thread names khi gỡ lỗi, nhưng đừng đưa số thread quan sát được thành contract của `parallelismThreshold`.
+- **Correctness test:** assert the result, associativity/commutativity of the reducer, and invariants.
+- **Performance test:** measure throughput/latency under representative load, never treating a single run as proof.
+- **Diagnostic:** thread names can be logged when debugging, but never turn observed thread counts into a contract of `parallelismThreshold`.
 
-## 4. Ba nhóm bulk operations
+## 4. Three groups of bulk operations
 
-`ConcurrentHashMap` cung cấp ba họ chính:
+`ConcurrentHashMap` provides three main families:
 
-**`forEach`:** đi qua các phần tử và thực hiện action. Có biến thể chỉ định transformer trước action; nếu transformer trả `null`, phần tử đó bị bỏ qua.
+**`forEach`:** traverses elements and performs an action. Has variants specifying a transformer before the action; if the transformer returns `null`, that element is skipped.
 
-**`search`:** áp dụng search function lên các phần tử, trả một kết quả **khác null đầu tiên sẵn có**, hoặc `null` nếu không thấy. Khi tìm được, operation có thể **ngừng** xử lý thêm, nhưng trong thực thi song song vài callback khác vẫn có thể đang chạy. Không dựa vào “phần tử nhỏ nhất” hay “đầu tiên theo thứ tự insertion”.
+**`search`:** applies a search function to elements and returns the **first available non-null** result, or `null` if none is found. Once found, the operation may **stop** further processing, though under parallel execution some other callbacks may still be running. Do not rely on "smallest element" or "first by insertion order."
 
-**`reduce`:** gộp các kết quả bằng reducer. Hàm kết hợp cần **associative và commutative** vì thứ tự và cách nhóm các phần tử thay đổi. Có các phiên bản generic và các biến thể primitive `int`, `long`, `double` với `basis`.
+**`reduce`:** combines results using a reducer. The combining function must be **associative and commutative** because element ordering and grouping vary. Includes generic versions as well as primitive `int`, `long`, and `double` variants with a `basis`.
 
-Mỗi nhóm cung cấp dạng xử lý:
+Each group offers processing forms:
 
-- `(key, value)` — ví dụ `map.forEach(threshold, (k,v) -> ...)`.
-- `keys` — ví dụ `map.searchKeys(threshold, key -> ...)`.
-- `values` — ví dụ `map.reduceValues(threshold, Integer::sum)`.
-- `entries` — ví dụ `map.reduceEntries(threshold, (left,right) -> ...)`.
+- `(key, value)` — e.g., `map.forEach(threshold, (k,v) -> ...)`.
+- `keys` — e.g., `map.searchKeys(threshold, key -> ...)`.
+- `values` — e.g., `map.reduceValues(threshold, Integer::sum)`.
+- `entries` — e.g., `map.reduceEntries(threshold, (left,right) -> ...)`.
 
-Đây là **bulk API của chính `ConcurrentHashMap`**. Đừng nhầm `map.forEach((k,v) -> ...)` của giao diện `Map` **không có tham số threshold** với `map.forEach(threshold,(k,v) -> ...)`. Cả hai đều hợp lệ nhưng là overload khác và có mục đích khác.
+These are **`ConcurrentHashMap`'s own bulk APIs**. Do not confuse the `Map` interface's `map.forEach((k,v) -> ...)` **without a threshold parameter** with `map.forEach(threshold,(k,v) -> ...)`. Both are valid, but they are different overloads with different purposes.
 
-## 5. `forEach`: làm việc trên keys, values, entries và transformer
+## 5. `forEach`: working on keys, values, entries, and transformers
 
-`forEach` thuận tiện cho công việc quan sát, thống kê, gửi tác vụ độc lập hoặc cập nhật các accumulator **thread-safe**. Nhưng thứ tự callback **không được bảo đảm**.
+`forEach` is convenient for observation, statistics, dispatching independent tasks, or updating **thread-safe** accumulators. However, callback execution order **is not guaranteed**.
 
-Bộ API đại diện:
+Representative API set:
 
 ```java
 map.forEach(threshold, (key, value) -> action());
@@ -152,11 +152,11 @@ map.forEach(threshold, (key, value) -> transformOrNull,
             transformed -> action());
 ```
 
-*Các dòng là cú pháp minh họa: `map`, `threshold`, `action()` và `transformOrNull` cần được khai báo. Chúng không phải một chương trình độc lập.*
+*These lines are illustrative syntax: `map`, `threshold`, `action()`, and `transformOrNull` must be declared. They are not a standalone program.*
 
-Với biến thể có transformer, chỉ **kết quả khác null** mới được đưa tới action. Không thể cho phép giá trị `null` làm value trong `ConcurrentHashMap`, nhưng transformer **được phép** trả null để loại phần tử.
+With the transformer variant, only **non-null results** are passed to `action`. `null` cannot be stored as a value in `ConcurrentHashMap`, yet a transformer **is allowed** to return null to filter out an element.
 
-Lưu `CHMForEachVariantsDemo.java`:
+Save `CHMForEachVariantsDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -211,27 +211,27 @@ entries = [alpha:1, beta:2, gamma:3]
 filtered = [BETA, GAMMA]
 ```
 
-Tại sao kết quả in luôn theo thứ tự chữ cái? Vì `ConcurrentSkipListSet` tự sắp xếp, **không phải** vì `ConcurrentHashMap.forEach` đã duyệt có thứ tự. Việc dùng tập concurrent bảo đảm thread-safe khi nhiều callback `forEach` cùng thêm phần tử.
+Why is the printed output always alphabetical? Because `ConcurrentSkipListSet` sorts elements itself, **not** because `ConcurrentHashMap.forEach` traversed in order. Using a concurrent set ensures thread safety when multiple `forEach` callbacks add elements simultaneously.
 
-**Không thay bằng `ArrayList` thường rồi `list.add(...)` từ callback song song.** `ArrayList` không thread-safe; có thể bị mất phần tử, hỏng dữ liệu hoặc có race condition. Với số lượng lớn, cũng cần cân nhắc chi phí contention của một collection đích dùng chung. Nếu chỉ cần tổng số, `LongAdder` phù hợp hơn một tập chứa toàn bộ phần tử.
+**Do not replace it with a plain `ArrayList` and call `list.add(...)` from parallel callbacks.** `ArrayList` is not thread-safe; elements can be lost, data corrupted, or race conditions triggered. At large scale, also consider contention on a single shared target collection. If only a sum is needed, `LongAdder` is more suitable than collecting every element into a set.
 
-### 5.1. Side effect trong `forEach` có được phép không?
+### 5.1. Are side effects allowed inside `forEach`?
 
-Về chức năng, `forEach` được thiết kế để thực thi action, nên side effect có thể là mục tiêu. Tuy vậy side effect phải:
+Functionally, `forEach` is designed to execute an action, so side effects may be the goal. Even so, side effects must be:
 
-- **Thread-safe** nếu ngưỡng cho phép song song.
-- Không dựa vào **thứ tự** callback.
-- Không giả định toàn bộ map ở một trạng thái nhất quán duy nhất khi có writer.
-- Không bắt buộc callback phải chạy đúng một số lần **nếu có concurrent modifications làm trạng thái thay đổi**.
-- Có chính sách xử lý **partial work** nếu callback ném exception; không có rollback tự động.
+- **Thread-safe** if the threshold permits parallelism.
+- Independent of callback **order**.
+- Not assuming the entire map is in a single consistent state when writers exist.
+- Not requiring a callback to run an exact number of times **if concurrent modifications alter state**.
+- Paired with a policy for **partial work** if a callback throws an exception; there is no automatic rollback.
 
-Nếu action ghi dữ liệu ngoài hệ thống (email/payment), việc chạy song song có thể gây tác động khó bù trừ. Cần thiết kế idempotency, retry và ordering theo nghiệp vụ; `forEach` không cung cấp transaction/distributed exactly-once.
+If the action writes to external systems (email/payment), parallel execution can produce effects that are hard to compensate. Design idempotency, retries, and ordering per business rules; `forEach` provides neither transactions nor distributed exactly-once guarantees.
 
-## 6. `search`: tìm kết quả khác null, nhưng không có thứ tự
+## 6. `search`: finding a non-null result, without ordering
 
-`search` và các biến thể `searchKeys`, `searchValues`, `searchEntries` kết thúc với một kết quả **khác null sẵn có** do search function cung cấp. `null` có nghĩa “phần tử này chưa tạo kết quả”.
+`search` and its variants `searchKeys`, `searchValues`, `searchEntries` finish with an **available non-null** result provided by the search function. `null` means "this element did not produce a result."
 
-Thí dụ:
+Example:
 
 ```java
 String match = map.search(
@@ -241,11 +241,11 @@ String match = map.search(
                 : null);
 ```
 
-*Snippet giả định `map` thuộc kiểu `ConcurrentHashMap<String,Integer>`.*
+*This snippet assumes `map` has type `ConcurrentHashMap<String,Integer>`.*
 
-**Đừng dùng `search` để tìm “giá trị lớn nhất” khi có nhiều ứng viên.** Nếu nhiều callback trả non-null, kết quả nào được chọn có thể phụ thuộc cách chia task và lịch thực thi. Muốn lấy max/min, dùng **`reduce` với reducer giao hoán/kết hợp**, hoặc snapshot rồi sort theo quy tắc rõ ràng.
+**Do not use `search` to find the "largest value" when multiple candidates exist.** If multiple callbacks return non-null, which result gets chosen can depend on task splitting and execution scheduling. To get a max/min, use **`reduce` with a commutative/associative reducer**, or take a snapshot and sort by an explicit rule.
 
-Lưu `CHMSearchVariantsDemo.java`:
+Save `CHMSearchVariantsDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -296,26 +296,26 @@ entry = 80
 missing = null
 ```
 
-Vì **mỗi lời gọi có đúng một phần tử thỏa điều kiện**, stdout không phụ thuộc thứ tự thread. Nếu đổi predicate thành `score >= 70` thì có ba ứng viên, không được cố định output là `amy` hay `bob`.
+Because **each call has exactly one element matching the condition**, stdout does not depend on thread order. If the predicate is changed to `score >= 70`, there are three candidates, and output cannot be assumed to be `amy` or `bob`.
 
-**Lưu ý về hủy công việc:** Search có thể bỏ qua các phần tử chưa xử lý khi đã tìm được một kết quả, nhưng không bảo đảm có thể hủy mọi callback đang chạy. Đừng thiết kế callback của search là thao tác side effect phải thực thi cho **mọi** phần tử.
+**Note on task cancellation:** `search` can skip unprocessed elements once a result is found, but does not guarantee canceling all callbacks already running. Never design a `search` callback as a side-effect operation that must run on **every** element.
 
-## 7. `reduce`: kết hợp giá trị theo quy tắc đại số đúng
+## 7. `reduce`: combining values under sound algebraic rules
 
-Khi các phần tử map **không có thứ tự**, chia nhỏ rồi gộp kết quả có thể tạo nhiều cây tính toán khác nhau. Vì vậy reducer phải:
+Because map elements **have no guaranteed order**, splitting and combining results can form different computation trees. Therefore the reducer must be:
 
 - **Associative:** `combine(combine(a,b),c) == combine(a,combine(b,c))`.
 - **Commutative:** `combine(a,b) == combine(b,a)`.
 
-Ví dụ phù hợp với số nguyên không tràn theo hợp đồng:
+Suitable examples for non-overflowing integers per contract:
 
-- Cộng số nguyên: `Long::sum` (đối với `long` Java phép cộng modulo 2^64 vẫn có tính kết hợp/giao hoán về bit).
+- Integer addition: `Long::sum` (for Java `long`, addition modulo 2^64 remains bitwise associative/commutative).
 - Min/max: `Math::min`, `Math::max`.
-- AND/OR bit, boolean conjunction/disjunction, các tập hợp gộp với quy tắc rõ ràng.
+- Bitwise AND/OR, boolean conjunction/disjunction, set unions with well-defined rules.
 
-Ví dụ **không phù hợp** khi kết quả phải ổn định: phép trừ, nối chuỗi có thứ tự, ghép list theo traversal order, hoặc cập nhật một biến trạng thái mutable không đồng bộ. Với số thực floating point, phép cộng có thể thay đổi do sai số làm tròn khác nhau theo thứ tự gộp; cần xác định tolerance hoặc lựa chọn phép tính thích hợp.
+**Unsuitable** examples when deterministic results are required: subtraction, order-dependent string concatenation, list appending in traversal order, or mutating an unsynchronized state variable. For floating-point numbers, addition can vary due to different rounding across combination orders; define a tolerance or pick an appropriate calculation.
 
-Lưu `CHMReduceVariantsDemo.java`:
+Save `CHMReduceVariantsDemo.java`:
 
 ```java
 import java.util.Map;
@@ -385,44 +385,44 @@ emptyObject = null
 emptyPrimitive = 0
 ```
 
-Ở đây value của `maxEntry` khác nhau, nên không có tie cần giải quyết. Nếu muốn lấy entry lớn nhất theo score khi **có hòa điểm**, phải định nghĩa thêm tie-break **deterministic**, ví dụ chọn key nhỏ nhất theo thứ tự chữ cái. Reducer như “trả operand bên trái nếu bằng điểm” không giao hoán cho hai entry khác nhau và có thể cho kết quả không ổn định.
+Here `maxEntry` values are distinct, so there are no ties to break. If you want the max entry by score when **ties can occur**, you must define a **deterministic** tie-breaker, such as choosing the lexicographically smallest key. A reducer such as "return the left operand on equal scores" is not commutative for two distinct entries and can produce unstable results.
 
-`reduceEntries` nhận các `Map.Entry` tương ứng cặp key-value; đối tượng entry truyền vào bulk operations **không hỗ trợ `setValue`**. Không dùng reduction để sửa map thông qua entry. Muốn cập nhật value theo key, có các phương thức atomic như `compute`, `merge`, `replace`, nhưng những phương thức đó là một nhóm API **khác** với bulk reduction.
+`reduceEntries` receives `Map.Entry` objects corresponding to key-value pairs; entry objects passed to bulk operations **do not support `setValue`**. Do not use a reduction to mutate the map via entries. To update values per key, there are atomic methods like `compute`, `merge`, and `replace`, which are a **different** API group from bulk reduction.
 
-### 7.1. Null có ý nghĩa riêng trong object reductions
+### 7.1. Null has special meaning in object reductions
 
-`ConcurrentHashMap` **không cho phép null key hoặc null value**. Trong `search` và `reduce` object:
+`ConcurrentHashMap` **forbids null keys and null values**. In object `search` and `reduce`:
 
-- `null` do search function trả có nghĩa **chưa tìm thấy**.
-- `null` do transformer trả có nghĩa **bỏ qua phần tử**.
-- `null` là “basis ngầm” cho các reduction tham chiếu; nếu không có phần tử kết hợp nào, kết quả có thể là `null`.
-- `null` **không** phải một value hợp lệ được map lưu mà reducer có thể trộn vào kết quả.
+- `null` returned by a search function means **not found yet**.
+- `null` returned by a transformer means **skip this element**.
+- `null` acts as the "implicit basis" for reference reductions; if no elements combine, the result can be `null`.
+- `null` is **not** a valid value stored in the map that the reducer could fold into the result.
 
-Trong `forEach` có transformer, action chỉ nhận những biến đổi **khác null**. Vì vậy cách viết `value >= 20 ? value : null` là bộ lọc tự nhiên khi cần gộp chỉ một nhóm giá trị.
+In `forEach` with a transformer, `action` only receives **non-null** transformed results. Thus `value >= 20 ? value : null` is a natural filter when aggregating only a subset of values.
 
-## 8. Primitive reduction: chọn `basis` trung hòa
+## 8. Primitive reduction: choosing a neutral `basis`
 
-Đối với phiên bản primitive `reduceToLong`, `reduceValuesToInt`, `reduceKeysToDouble`... API nhận:
+For primitive versions `reduceToLong`, `reduceValuesToInt`, `reduceKeysToDouble`, etc., the API takes:
 
 1. `parallelismThreshold`.
-2. Transformer từ element sang primitive.
-3. **`basis`** — phần tử trung hòa của phép gộp.
-4. Reducer — hàm gộp primitive.
+2. Transformer from element to primitive.
+3. **`basis`** — the identity element of the combining operation.
+4. Reducer — the primitive combining function.
 
-**Basis phải là identity element của reducer**, nghĩa là `reduce(basis, x) == x` và `reduce(x, basis) == x`. Quan trọng: khi tính song song, basis có thể được dùng cho **nhiều nhánh con**, không chỉ đúng một lần ở đầu toàn bộ phép tính. Vì vậy đừng coi basis là “giá trị khởi tạo để cộng thêm một lần”.
+**`basis` must be the identity element of the reducer**, meaning `reduce(basis, x) == x` and `reduce(x, basis) == x`. Crucially, in parallel execution, `basis` may be used across **multiple sub-branches**, not just once at the start of the whole computation. Therefore, never treat `basis` as an "initial value to add once."
 
-| Reducer | Basis đúng thường gặp | Sai phổ biến |
+| Reducer | Common correct basis | Common mistake |
 | --- | --- | --- |
-| `Long::sum` | `0L` | `1L` làm sai tổng |
-| `Math::max` cho `long` | `Long.MIN_VALUE` | `0L` làm sai khi mọi số đều âm |
-| `Math::min` cho `long` | `Long.MAX_VALUE` | `0L` làm sai khi mọi số đều dương |
-| Nhân số nguyên có kiểm soát overflow | `1L` | `0L` làm mọi kết quả bằng 0 |
-| Boolean OR (nếu tự biểu diễn) | `false` | `true` |
-| Boolean AND (nếu tự biểu diễn) | `true` | `false` |
+| `Long::sum` | `0L` | `1L` corrupts the sum |
+| `Math::max` for `long` | `Long.MIN_VALUE` | `0L` fails when all numbers are negative |
+| `Math::min` for `long` | `Long.MAX_VALUE` | `0L` fails when all numbers are positive |
+| Overflow-checked integer product | `1L` | `0L` makes every result 0 |
+| Boolean OR (if custom-represented) | `false` | `true` |
+| Boolean AND (if custom-represented) | `true` | `false` |
 
-Ví dụ dùng số âm để chứng minh chọn basis sai sẽ tạo kết quả không đúng.
+An example using negative numbers to prove that choosing the wrong basis produces wrong results.
 
-Lưu `CHMIdentityBasisDemo.java`:
+Save `CHMIdentityBasisDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -476,21 +476,21 @@ intMax = -2
 emptyMaxIsBasis = true
 ```
 
-**Vì sao sai ở `wrongMax`?** Nếu mọi element âm, 0 không phải identity của phép max; `max(0,-5)=0` nên kết quả sai ngay cả ở chế độ tuần tự. Việc giảm threshold không thể sửa một reducer hoặc basis đã sai về toán học.
+**Why is `wrongMax` wrong?** When all elements are negative, 0 is not the identity of `max`; `max(0,-5)=0`, so the result is wrong even in sequential mode. Raising or lowering the threshold cannot fix a mathematically wrong reducer or basis.
 
-Một primitive reduction trên map rỗng thường trả **basis**, chứ không trả null được vì kiểu primitive không mang null. Nếu ứng dụng cần phân biệt “map rỗng” với “kết quả thực sự bằng basis”, cần kiểm tra điều kiện riêng hoặc dùng dạng kết quả tham chiếu/Optional theo thiết kế.
+A primitive reduction on an empty map normally returns **`basis`**, since primitive types cannot carry `null`. If an application needs to distinguish "empty map" from "result actually equals basis," check explicitly or use a reference/Optional result according to your design.
 
-### 8.1. Bẫy floating-point và overflow
+### 8.1. Floating-point and overflow pitfalls
 
-Phép cộng số thực dạng `double` chỉ *xấp xỉ* tính kết hợp do IEEE-754 làm tròn. Một phép `reduceValuesToDouble(..., Double::sum)` có thể cho kết quả khác ở các mức bit khi thứ tự kết hợp thay đổi. Nếu yêu cầu tổng tiền chính xác, thường dùng số nguyên đơn vị nhỏ nhất hoặc `BigDecimal` với chính sách phù hợp thay vì kỳ vọng số thực song song luôn cho kết quả bit-by-bit giống nhau.
+Floating-point `double` addition is only *approximately* associative due to IEEE-754 rounding. A `reduceValuesToDouble(..., Double::sum)` call can yield slightly different bit-level results when combination order changes. When exact monetary totals are required, use integer minor units or `BigDecimal` with an appropriate policy rather than expecting parallel floating-point sums to match bit-for-bit.
 
-Tổng `int`/`long` cũng cần xem xét overflow. Tính kết hợp theo số nguyên modulo không đồng nghĩa kết quả kinh doanh đúng khi vượt dải. Chọn kiểu/biểu diễn/kiểm tra overflow phù hợp; **không** dựa vào tăng parallelism để xử lý overflow.
+`int`/`long` sums must also account for overflow. Modulo integer associativity does not mean the business result is valid after wraparound. Choose an appropriate type/representation/overflow check; **do not** rely on changing parallelism to handle overflow.
 
-## 9. Tính thống kê bằng `reduceValuesToLong`
+## 9. Computing statistics with `reduceValuesToLong`
 
-Thống kê counters là ví dụ hữu ích cho `ConcurrentHashMap`, nhưng phải xác định map có đang được cập nhật không.
+Counter statistics are a helpful use case for `ConcurrentHashMap`, but you must determine whether the map is actively being updated.
 
-Giả sử map lưu số request đã xử lý ở từng nhóm:
+Suppose a map stores request counts processed per group:
 
 ```java
 long total = map.reduceValuesToLong(
@@ -500,11 +500,11 @@ long total = map.reduceValuesToLong(
         Long::sum);
 ```
 
-*Snippet giả định map có values kiểu `Integer` hoặc tương đương; cần khai báo `threshold`.*
+*This snippet assumes the map has values of type `Integer` or equivalent; `threshold` must be declared.*
 
-Nếu map đã ổn định trong lúc tính, tổng phản ánh các giá trị đã đọc. Nếu các thread khác tiếp tục update, không có **snapshot toàn map**; tổng có thể trộn giá trị ở những thời điểm khác nhau. Đó là tính chất của aggregate trên map đang biến động, không phải lỗi đặc thù của reduction.
+If the map is quiescent during calculation, the sum reflects the read values. If other threads continue updating, there is no **whole-map snapshot**; the sum can mix values from different instants. That is an inherent property of aggregating over a mutating map, not a bug specific to `reduce`.
 
-Lưu `CHMStatisticsDemo.java`:
+Save `CHMStatisticsDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -547,29 +547,29 @@ max = 120
 average = 66
 ```
 
-Phép chia `total / count` là **chia số nguyên**, ở đây làm tròn xuống `66`. Để lấy trung bình phần thập phân, ép sang `double` hoặc chọn cách tính số thập phân thích hợp. Với map có thể rỗng, kiểm tra `count > 0` trước khi chia, tránh chia 0.
+`total / count` is **integer division**, truncating here to `66`. To get a fractional average, cast to `double` or use appropriate decimal math. For a potentially empty map, check `count > 0` before dividing to avoid division by zero.
 
-**Quan trọng:** trong thực tế, lấy `mappingCount()` rồi reduction khi map đang được update không tạo một phép tính atomic. Nếu cần thống kê exact theo một epoch/batch, kiểm soát writers hoặc lưu các dữ liệu của epoch đó trong một snapshot nhất quán theo contract nghiệp vụ.
+**Important:** in practice, calling `mappingCount()` and then reducing while the map is being updated does not form an atomic calculation. If exact epoch/batch statistics are needed, coordinate writers or store that epoch's data in a consistent snapshot per business contract.
 
-## 10. Chọn threshold theo cỡ map và độ nặng callback
+## 10. Choosing a threshold by map size and callback weight
 
-Không nên áp dụng “cứ chạy song song là nhanh hơn”. Theo tài liệu Oracle, **chi phí chia task** có thể vượt quá chi phí công việc trên map nhỏ hoặc callback quá rẻ. Ngoài ra, common pool có thể đang xử lý tác vụ khác nên không có tài nguyên trống.
+Do not assume "running in parallel is always faster." Per Oracle documentation, **task-splitting overhead** can exceed the cost of the work on small maps or trivial callbacks. Moreover, the common pool may be busy with other tasks and have no spare threads.
 
-Một bảng chọn ban đầu:
+A starting decision table:
 
-| Tình huống | Lựa chọn thử trước | Vì sao |
+| Scenario | Try first | Why |
 | --- | --- | --- |
-| Map nhỏ, action gần như chỉ cộng số | `Long.MAX_VALUE` | Tránh overhead tạo/chia task |
-| Map lớn, mỗi phần tử có tính toán CPU rõ ràng, độc lập | `1L` rồi benchmark ngưỡng trung gian | Có khả năng phân phối công việc |
-| Map lớn, callback rất rẻ | Benchmark cả hai cực trị | Overhead có thể vẫn thắng lợi ích |
-| Callback có network/blocking I/O | Cân nhắc thiết kế khác, bounded executor/async client | Common pool không phải pool I/O tùy chỉnh |
-| Callback cần thứ tự xác định | Không dùng thứ tự traversal song song | Chụp dữ liệu/sort và xử lý riêng |
-| Callback thay đổi shared state không an toàn | Sửa code/data model trước | Threshold không làm side effect tự thread-safe |
-| Map thay đổi liên tục, cần snapshot chính xác | Khóa/đồng bộ theo nghiệp vụ hoặc snapshot theo epoch | Bulk op không atomic toàn map |
+| Small map, action is basically adding numbers | `Long.MAX_VALUE` | Avoid task creation/splitting overhead |
+| Large map, each element has clear, independent CPU work | `1L` then benchmark intermediate thresholds | Likely able to distribute work |
+| Large map, very cheap callback | Benchmark both extremes | Overhead may still outweigh gains |
+| Callback has network/blocking I/O | Consider a different design, bounded executor/async client | Common pool is not a custom I/O pool |
+| Callback requires deterministic order | Do not rely on parallel traversal order | Copy/sort and process separately |
+| Callback mutates shared state unsafely | Fix code/data model first | Threshold does not make side effects thread-safe |
+| Map changes continuously, exact snapshot needed | Lock/synchronize per business logic or epoch snapshot | Bulk ops are not whole-map atomic |
 
-**Heuristic minh họa, không phải con số production khuyến nghị:** có thể chọn threshold cao cho map vài phần tử và thử ngưỡng 1 cho map lớn. Con số “1.000 phần tử” dưới đây chỉ là **một nhánh quyết định ví dụ**; không có benchmark nào chứng minh 1.000 là mức tối ưu cho mọi hệ thống.
+**Illustrative heuristic, not a recommended production number:** you might pick a high threshold for maps with a few elements and try threshold 1 for large maps. The figure "1,000 elements" below is solely **an example decision branch**; no benchmark proves 1,000 is optimal for every system.
 
-Lưu `CHMThresholdChoiceDemo.java`:
+Save `CHMThresholdChoiceDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -634,39 +634,39 @@ smallSum = 10
 largeSum = 2001000
 ```
 
-Tên `PARALLEL_ELIGIBLE` được dùng **có chủ đích**: threshold 1 khiến operation đủ điều kiện chia nhỏ, **không chứng minh** rằng nhiều CPU thực sự được sử dụng. Map không được cập nhật trong lúc reduction nên kết quả là cùng tổng số học.
+The name `PARALLEL_ELIGIBLE` is used **deliberately**: threshold 1 makes the operation eligible for splitting, **without proving** multiple CPUs were actually utilized. The map is not updated during the reduction, so the result is the exact arithmetic sum.
 
-### 10.1. Cách benchmark đúng khi chọn threshold
+### 10.1. How to benchmark properly when choosing a threshold
 
-Một microbenchmark đáng tin cần:
+A trustworthy microbenchmark needs:
 
-1. Tạo **nhiều cỡ map** đại diện (nhỏ/vừa/lớn), phân bố keys và values gần dữ liệu thật.
-2. Test cùng một phép tính với `Long.MAX_VALUE`, `1L` và một số threshold trung gian.
-3. Có **warmup** để JIT tối ưu, nhiều iteration và đo bằng công cụ phù hợp như **JMH**.
-4. Không đưa log I/O, `System.out.println` hay tạo executor/map trong phần thời gian đang đo nếu chúng không thuộc công việc cần benchmark.
-5. Đo **latency, throughput, allocation, CPU utilization**, contention và ảnh hưởng lên các tác vụ khác dùng common pool.
-6. Kiểm tra kết quả (correctness) ngoài đường đo performance.
-7. Lặp lại trên **số core, container CPU quota, phiên bản JDK và tải production** đại diện.
+1. **Multiple representative map sizes** (small/medium/large), with key/value distributions close to real data.
+2. Testing the same computation with `Long.MAX_VALUE`, `1L`, and several intermediate thresholds.
+3. **Warmup** so JIT optimizes, multiple iterations, and measurement with a proper tool like **JMH**.
+4. Excluding log I/O, `System.out.println`, or executor/map creation from the measured region if they are not part of the target work.
+5. Measuring **latency, throughput, allocations, CPU utilization**, contention, and impact on other tasks sharing the common pool.
+6. Verifying correctness outside the timed benchmark path.
+7. Repeating across representative **core counts, container CPU quotas, JDK versions, and production-like loads**.
 
-**Không** khẳng định một con số “parallel nhanh gấp X lần” chỉ từ một lần chạy trên laptop. Hiệu quả song song phụ thuộc workload, kích cỡ map và cấu hình triển khai.
+**Never** claim "parallel is X times faster" from a single laptop run. Parallel speedup depends on workload, map size, and deployment configuration.
 
-## 11. Cùng một map, nhiều writer: weak consistency chứ không phải snapshot
+## 11. Same map, multiple writers: weak consistency, not a snapshot
 
-`ConcurrentHashMap` cho phép đọc/ghi đồng thời mà không ném `ConcurrentModificationException` như các collection fail-fast truyền thống. Các bulk operations của nó được thiết kế để **thích hợp với map đang được cập nhật**, nhưng:
+`ConcurrentHashMap` permits concurrent reads and writes without throwing `ConcurrentModificationException` like traditional fail-fast collections. Its bulk operations are designed to **work gracefully on maps being updated**, but:
 
-- Không có bảo đảm **toàn map tại cùng một thời điểm**.
-- Một mapping mới thêm có thể được nhìn thấy hoặc không thấy trong lượt duyệt.
-- Một mapping bị xóa/cập nhật có thể đã được đọc ở trạng thái cũ hoặc mới, tùy thời điểm.
-- `mappingCount` và `size` cũng chỉ nên xem là **ước tính** khi có cập nhật đồng thời.
-- Chỉ ở trạng thái **quiescent** (không có writer trong lúc traversal) mới có thể lập luận như dữ liệu ổn định để kiểm tra kết quả exact.
+- There is no guarantee of observing the **entire map at a single instant**.
+- A newly added mapping may or may not be seen during traversal.
+- A removed/updated mapping may be read in its old or new state depending on timing.
+- `mappingCount` and `size` should also be treated only as **estimates** under concurrent updates.
+- Only in a **quiescent** state (no writers during traversal) can you reason over stable data for exact checks.
 
-Về memory visibility, các thao tác truy cập từng key có bảo đảm happens-before theo tài liệu, nhưng không có một **transactional snapshot** toàn bộ mapping. Sự tổng hợp các quan hệ trên từng phần tử không có nghĩa mọi phần tử được chụp cùng một timestamp.
+Regarding memory visibility, individual key accesses have happens-before guarantees per the docs, yet there is no **transactional snapshot** of all mappings. Combining per-element visibility guarantees does not mean all elements were captured at the same timestamp.
 
-### 11.1. Ví dụ tách “trạng thái đã đóng băng” khỏi map tiếp tục cập nhật
+### 11.1. Example separating "frozen state" from a live map continuing updates
 
-Trong một đoạn mã không có writer đồng thời, có thể lấy một bản sao độc lập rồi tiếp tục thay đổi map. Nhưng **`Map.copyOf(concurrentMap)` không tự trở thành một atomic snapshot nếu writer vẫn đang hoạt động**; ví dụ này cố ý tạo bản sao khi dữ liệu đã ổn định.
+In a section of code with no concurrent writers, you can take an independent copy and then keep mutating the live map. Note that **`Map.copyOf(concurrentMap)` does not automatically become an atomic snapshot if writers are still active**; this example intentionally takes the copy when the data is quiescent.
 
-Lưu `CHMSnapshotBoundaryDemo.java`:
+Save `CHMSnapshotBoundaryDemo.java`:
 
 ```java
 import java.util.Map;
@@ -679,7 +679,7 @@ public class CHMSnapshotBoundaryDemo {
         live.put(1, 10);
         live.put(2, 20);
 
-        // Snapshot được tạo khi không có writer đồng thời.
+        // Snapshot created while there are no concurrent writers.
         Map<Integer, Integer> saved = Map.copyOf(live);
 
         live.put(2, 200);
@@ -718,19 +718,19 @@ savedSecond = 20
 liveSecond = 200
 ```
 
-`Map.copyOf` có từ Java 10 và tạo map không thể sửa qua view của caller. Với values bất biến như `Integer`, bản sao giữ giá trị thời điểm copy; nếu value là một object mutable đang bị thread khác thay đổi, việc copy mapping **không deep-copy** object.
+`Map.copyOf` has existed since Java 10 and returns a map unmodifiable via the caller's view. With immutable values like `Integer`, the copy preserves the values at copy time; if values are mutable objects being mutated by other threads, copying mappings **does not deep-copy** those objects.
 
-Nếu nghiệp vụ cần báo cáo nhất quán cùng một mốc, có thể áp dụng một trong các thiết kế: đóng một batch và không tiếp tục ghi lên map cũ, dùng version/epoch, khóa write ở tầng dữ liệu hoặc snapshot được tạo dưới cơ chế phối hợp rõ ràng. **`parallelismThreshold` không phải công cụ tạo snapshot.**
+If business logic requires reports consistent at one cutoff point, apply one of these designs: close a batch and stop writing to the old map, use versions/epochs, lock writes at the data layer, or build snapshots under an explicit coordination protocol. **`parallelismThreshold` is not a snapshot tool.**
 
-## 12. Accumulator thread-safe: `LongAdder` và atomic map updates
+## 12. Thread-safe accumulators: `LongAdder` and atomic map updates
 
-Khi nhiều thread tăng bộ đếm, `LongAdder` thường phù hợp với nhiều điểm contention. Có thể lưu `LongAdder` làm value trong `ConcurrentHashMap`, thêm key bằng `computeIfAbsent` rồi gọi `increment`.
+When multiple threads increment counters, `LongAdder` often fits high-contention scenarios. You can store `LongAdder` as values in `ConcurrentHashMap`, insert keys via `computeIfAbsent`, and call `increment`.
 
-Tuy nhiên, `LongAdder.sum()` **không phải snapshot nguyên tử** khi có cập nhật đồng thời. Nếu cần tổng exact cho một batch, đợi batch kết thúc hoặc dùng cơ chế nhất quán riêng.
+However, `LongAdder.sum()` **is not an atomic snapshot** while concurrent updates are active. If an exact batch total is needed, wait for the batch to finish or use a dedicated consistency mechanism.
 
-Ví dụ sau tạo nhiều công việc cập nhật song song bằng executor, **đợi tất cả** kết thúc rồi mới gọi bulk reduction. `LongAdder` là accumulator thread-safe; phép đọc aggregate chỉ chạy khi không còn writer.
+The following example runs many parallel update tasks via an executor, **waits for all of them** to finish, and only then runs bulk reduction. `LongAdder` is a thread-safe accumulator; the aggregate read runs only after no writers remain.
 
-Lưu `CHMConcurrentUpdatesDemo.java`:
+Save `CHMConcurrentUpdatesDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -791,20 +791,20 @@ zone1 = 100
 zone2 = 100
 ```
 
-Trong ví dụ, cập nhật theo key được tạo/thực hiện qua `computeIfAbsent` và `LongAdder`. Không có mutation xảy ra khi reduction bắt đầu (vì barrier `allOf` đã hoàn tất), nên tổng xác định. Code không dùng `parallelismThreshold` để **tạo các tác vụ ghi**; nó chỉ dùng threshold để **đọc/reduce** các counter đã được ghi xong.
+In this example, per-key updates are created/performed via `computeIfAbsent` and `LongAdder`. No mutation happens once reduction starts (because the `allOf` barrier has completed), so the total is deterministic. The code does not use `parallelismThreshold` to **spawn write tasks**; it only uses the threshold to **read/reduce** the already-written counters.
 
-**Tránh nhầm:** `ConcurrentHashMap` bảo đảm thao tác map thread-safe, nhưng điều đó không làm cho một mutable value bên trong (ví dụ `ArrayList`, DTO có field thường) tự động thread-safe. Nếu value cần cập nhật đồng thời, hãy chọn value type, atomic operation hoặc bảo vệ riêng.
+**Avoid confusion:** `ConcurrentHashMap` guarantees map operations are thread-safe, but that does not make a mutable value inside (e.g., `ArrayList`, a DTO with plain fields) automatically thread-safe. If a value needs concurrent mutation, choose an appropriate value type, atomic operations, or separate protection.
 
-## 13. Thứ tự: bulk forEach không phải for-loop tuần tự có thứ tự
+## 13. Ordering: bulk forEach is not an ordered sequential for-loop
 
-Dù cho `parallelismThreshold = Long.MAX_VALUE`, `ConcurrentHashMap` **không có contract bảo đảm thứ tự duyệt**. Đây không phải `LinkedHashMap` và không nên kỳ vọng duyệt theo thứ tự chèn key hoặc tăng dần.
+Even with `parallelismThreshold = Long.MAX_VALUE`, `ConcurrentHashMap` **has no contract guaranteeing traversal order**. It is not a `LinkedHashMap` and should not be expected to traverse in key-insertion order or ascending order.
 
-Hai giải pháp hay dùng:
+Two common solutions:
 
-- **Không cần thứ tự:** giảm xuống một kết quả giao hoán/kết hợp, ví dụ sum/max.
-- **Cần thứ tự trình bày:** thu an toàn vào tập/map concurrent hoặc tạo một snapshot phù hợp, sau đó **sort** theo comparator rõ ràng, cuối cùng in/serialize.
+- **No order needed:** reduce to an associative/commutative result, such as sum/max.
+- **Presentation order needed:** collect safely into a concurrent set/map or take an appropriate snapshot, then **sort** with an explicit comparator, and finally print/serialize.
 
-Lưu `CHMOrderSafetyDemo.java`:
+Save `CHMOrderSafetyDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -841,22 +841,22 @@ values = [A, B, C]
 size = 3
 ```
 
-**Đây không phải bằng chứng traversal đã theo thứ tự 1,2,3.** Thứ tự do `ConcurrentSkipListMap` giữ, còn bulk `forEach` có thể xử lý mapping theo bất cứ thứ tự nào.
+**This is not proof that traversal occurred in order 1, 2, 3.** The order is maintained by `ConcurrentSkipListMap`, whereas bulk `forEach` may process mappings in any order.
 
-Nếu hành động có side effect cần thứ tự toàn cục, ví dụ tạo các số thứ tự nghiệp vụ, không nên cố dựng bằng callback song song trên map; hãy sort rồi áp dụng một pipeline có order/cơ chế sequence rõ ràng.
+If an action has side effects requiring global ordering—such as assigning sequential business numbers—do not try to construct it with parallel callbacks on the map; sort first and then run a pipeline with explicit ordering/sequencing.
 
-## 14. Exceptions và hậu quả khi đang chạy song song
+## 14. Exceptions and consequences during parallel execution
 
-Các callback transformer/reducer/action có thể ném exception. Theo tài liệu:
+Transformer/reducer/action callbacks can throw exceptions. Per the documentation:
 
-- Bulk operation có thể **kết thúc bất thường** do exception từ một callback.
-- Khi làm song song, callback khác có thể đã chạy, đang chạy hoặc cũng đã ném exception.
-- Không có bảo đảm exception đầu tiên hiển thị là **mọi lỗi** đã xảy ra.
-- Side effects đã thực hiện không tự rollback.
+- A bulk operation may **terminate abnormally** due to an exception from a callback.
+- When executing in parallel, other callbacks may have already run, be running, or also have thrown exceptions.
+- There is no guarantee that the first visible exception represents **every failure** that occurred.
+- Side effects already executed do not roll back automatically.
 
-Điều cần test là **loại hành vi** (có lỗi, có chính sách partial work), không phải “chính xác mấy callback đã chạy trước khi lỗi”.
+What to test is the **kind of behavior** (failure surfaced, partial-work policy), not "exactly how many callbacks ran before the error."
 
-Lưu `CHMExceptionDemo.java`:
+Save `CHMExceptionDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -899,13 +899,13 @@ mapSize = 3
 untouchedValue = 20
 ```
 
-Map không bị thay đổi vì callback chỉ ném lỗi, không sửa map. Nhưng điều này **không** có nghĩa bulk operation cung cấp transaction; nếu callback đã ghi dữ liệu ngoài, phải có cơ chế bù trừ/rollback riêng.
+The map is unchanged because the callback only threw an error and did not modify the map. However, this does **not** mean bulk operations provide transactions; if callbacks wrote external data, you need separate compensation/rollback mechanisms.
 
-**Tối ưu lỗi:** nếu muốn báo tất cả item thất bại, không nên dùng một bulk `forEach` đơn lẻ rồi trông chờ exception ngoài cùng mang đầy đủ danh sách. Hãy thiết kế xử lý và thu outcomes thread-safe theo key/id, hoặc phân chia batch với cơ chế retry đã được định nghĩa.
+**Error reporting optimization:** if you want to report all failed items, do not use a single bulk `forEach` hoping the outer exception carries the full failure list. Design processing to record per-key/id outcomes in a thread-safe way, or split into batches with a defined retry mechanism.
 
-## 15. So sánh với `parallelStream` và stream tuần tự
+## 15. Comparison with `parallelStream` and sequential streams
 
-Vì `ConcurrentHashMap` cung cấp `keySet`, `values` và `entrySet`, bạn cũng có thể viết stream:
+Because `ConcurrentHashMap` exposes `keySet`, `values`, and `entrySet`, you can also write streams:
 
 ```java
 long total = map.values().parallelStream()
@@ -913,21 +913,21 @@ long total = map.values().parallelStream()
         .sum();
 ```
 
-*Snippet giả định `map` là `ConcurrentHashMap<?,Integer>`.*
+*This snippet assumes `map` is `ConcurrentHashMap<?,Integer>`.*
 
-Cần phân biệt:
+Distinguish the approaches:
 
-| Cách tiếp cận | Cấu hình song song | Điểm mạnh | Lưu ý |
+| Approach | Parallelism configuration | Strengths | Caveats |
 | --- | --- | --- | --- |
-| `map.reduceValuesToLong(threshold, ...)` | Threshold của bulk operation | Gọn cho map bulk, được thiết kế cho concurrent maps | Chọn identity/reducer phù hợp |
-| `map.forEach(threshold,...)` | Threshold | Duyệt map, action có thể chạy song song | Không có thứ tự, side effects cần an toàn |
-| `map.values().stream()` | Tuần tự ở pipeline stream | Diễn đạt pipeline mapping/filtering quen thuộc | Không phải snapshot nếu map đang thay đổi |
-| `map.values().parallelStream()` | Stream parallel flag | Dễ biến đổi pipeline stream | Cũng có overhead, không nhận cùng tham số threshold |
-| Copy/sort rồi stream | Điều khiển source/order | Hữu ích nếu cần thứ tự hoặc dataset bất biến | Copy trong lúc có writer không tự atomic |
+| `map.reduceValuesToLong(threshold, ...)` | Bulk operation threshold | Concise for map bulk ops, designed for concurrent maps | Choose suitable identity/reducer |
+| `map.forEach(threshold,...)` | Threshold | Traverses map, action can run in parallel | Unordered, side effects must be safe |
+| `map.values().stream()` | Sequential stream pipeline | Expresses familiar mapping/filtering pipelines | Not a snapshot if the map is changing |
+| `map.values().parallelStream()` | Stream parallel flag | Easy to transform stream pipelines | Also has overhead, does not take the same threshold parameter |
+| Copy/sort then stream | Controls source/order | Useful when order or an immutable dataset is needed | Copying while writers exist is not automatically atomic |
 
-`parallelStream` và bulk parallelism không hoán đổi hoàn toàn: chúng có API, chính sách splitting và hình dạng pipeline khác nhau. Cả hai có thể dùng tài nguyên common pool theo các cơ chế triển khai tương ứng. Đừng giả định đổi sang parallelStream chắc chắn nhanh hơn hoặc có snapshot nhất quán hơn.
+`parallelStream` and bulk parallelism are not completely interchangeable: they have different APIs, splitting policies, and pipeline shapes. Both may use common pool resources via their respective implementations. Never assume switching to `parallelStream` is automatically faster or provides a stronger snapshot.
 
-Lưu `CHMStreamComparisonDemo.java`:
+Save `CHMStreamComparisonDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -987,21 +987,21 @@ bulkParallel = 5050
 allEqual = true
 ```
 
-Kết quả bằng nhau vì map đứng yên và phép cộng đủ đơn giản, hợp lệ. **Không** kết luận bốn cách có latency tương đương: đây là bài kiểm tra correctness, không đo tốc độ.
+The results match because the map is quiescent and addition is simple and valid. **Do not** conclude the four approaches have equal latency: this is a correctness check, not a speed measurement.
 
-## 16. Map rỗng, null và lọc phần tử
+## 16. Empty maps, null, and filtering elements
 
-Với `ConcurrentHashMap`:
+With `ConcurrentHashMap`:
 
-- `put(null, value)` và `put(key, null)` **không hợp lệ**, ném `NullPointerException`.
-- `reduceValues(threshold, reducer)` trả `null` nếu không có giá trị để gộp.
-- `reduceValuesToLong(threshold, transformer, basis, reducer)` trả `basis` nếu không có phần tử, vì primitive không có null.
-- `search(threshold, function)` trả `null` nếu không tìm thấy kết quả non-null.
-- `forEach` với transformer trả null cho phần tử không quan tâm ⇒ action không được gọi cho phần tử đó.
-- Tất cả tham số function/action cho task bulk phải khác null.
-- Nếu một operation đang chạy đồng thời với writer, đừng dùng kết quả null như bằng chứng về trạng thái **ổn định ở mọi thời điểm**; đó là kết quả trong traversal tương ứng.
+- `put(null, value)` and `put(key, null)` are **invalid** and throw `NullPointerException`.
+- `reduceValues(threshold, reducer)` returns `null` if there are no values to combine.
+- `reduceValuesToLong(threshold, transformer, basis, reducer)` returns `basis` if there are no elements, since primitives cannot be null.
+- `search(threshold, function)` returns `null` if no non-null result is found.
+- `forEach` with a transformer returning null for uninteresting elements ⇒ `action` is not called for those elements.
+- All function/action arguments for bulk tasks must be non-null.
+- If an operation runs concurrently with writers, do not treat a null result as proof of **permanent state across all times**; it is only the result of that traversal.
 
-Lưu `CHMEmptyAndNullDemo.java`:
+Save `CHMEmptyAndNullDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -1060,59 +1060,59 @@ nullRejected = true
 filteredCount = 2
 ```
 
-`null` trong transformer ở đây là **dấu hiệu không có kết quả**, không phải value nằm trong map. Nếu value thực sự có thể “không tồn tại” trong domain, cân nhắc đặt một object sentinel/Optional trong value hoặc cấu trúc dữ liệu thích hợp, nhưng không cố ghi `null` trực tiếp vào `ConcurrentHashMap`.
+Here `null` in the transformer is a **signal of no result**, not a value stored inside the map. If a value truly can be "absent" in the domain, consider storing a sentinel/Optional object as the value or using an appropriate data structure, rather than trying to write `null` directly into `ConcurrentHashMap`.
 
-## 17. Common pool: tài nguyên chia sẻ, không phải executor tùy biến qua threshold
+## 17. Common pool: shared resource, not a custom executor via threshold
 
-Javadoc ghi rõ bulk parallel computations sử dụng `ForkJoinPool.commonPool()`. Lập trình viên **không truyền một custom ExecutorService vào `forEach(threshold,...)` hoặc `reduce...(threshold,...)`** như một tham số của các bulk API này.
+The Javadoc clearly states parallel bulk computations use `ForkJoinPool.commonPool()`. Developers **do not pass a custom `ExecutorService` into `forEach(threshold,...)` or `reduce...(threshold,...)`** as a parameter of these bulk APIs.
 
-Các hậu quả:
+Consequences:
 
-- Common pool thường được chia sẻ với các thành phần khác của JVM. Một bulk operation chạy dài có thể cạnh tranh CPU với phần việc khác.
-- Có thể có CPU limit trong container; “parallel” không bảo đảm chạy trên nhiều core thực sự.
-- Callback **blocking I/O** có thể giữ worker bận và làm giảm thông lượng; phải cân nhắc executor/client async phù hợp cho I/O, thay vì dựa vào bulk operation.
-- Khi callback quá ngắn, chi phí chia task và phối hợp có thể lớn hơn công việc.
-- Điều chỉnh threshold không thay đổi đồng thời mức max connection, giới hạn rate API hay chi phí database.
-- Ngoài threshold, hiệu năng còn phụ thuộc phân bố key trong các bin, số mapping và số lượng CPU thực sự sẵn có.
+- The common pool is shared across other components in the JVM. A long-running bulk operation can compete for CPU with unrelated work.
+- Containers may impose CPU limits; "parallel" does not guarantee running across many physical cores.
+- **Blocking I/O** callbacks can occupy worker threads and reduce throughput; choose an appropriate async executor/client for I/O rather than relying on bulk operations.
+- When callbacks are too short, task-splitting and coordination overhead can exceed the work itself.
+- Tuning the threshold does not change max database connections, API rate limits, or database query cost.
+- Beyond the threshold, performance also depends on key distribution across bins, mapping count, and actual available CPUs.
 
-**Không** dùng threshold như “số thread chính xác 8” hay “mỗi task xử lý 100 entries” — đó không phải contract API.
+**Do not** treat the threshold as "exact thread count 8" or "each task processes 100 entries" — that is not the API contract.
 
-### 17.1. Có nên đưa bulk operation vào một custom ForkJoinPool?
+### 17.1. Should you submit bulk operations inside a custom ForkJoinPool?
 
-Đừng phụ thuộc vào chi tiết triển khai về thread nơi task được fork để suy ra một cơ chế **được bảo đảm** ép bulk method dùng pool riêng. Hợp đồng chính thức của bulk operations nêu common pool cho parallel computations, không cung cấp tham số executor. Nếu yêu cầu cô lập thread pool và kiểm soát tải I/O thật sự, hãy thiết kế pipeline task riêng có `ExecutorService`/`CompletableFuture` hoặc batch engine của ứng dụng.
+Do not rely on implementation details of where tasks get forked to infer a **guaranteed** mechanism forcing bulk methods onto a private pool. The official bulk operations contract specifies the common pool for parallel computations and provides no executor parameter. If you require strict thread-pool isolation and real I/O load control, design a dedicated task pipeline using `ExecutorService`/`CompletableFuture` or an application batch engine.
 
-## 18. Correctness trước performance: những bất biến cần test
+## 18. Correctness before performance: invariants to test
 
-Một số test ổn định cần có:
+Stable tests you should have:
 
-1. **Cùng kết quả** giữa `Long.MAX_VALUE` và `1L` khi map quiescent và reducer hợp lệ.
-2. **Không phụ thuộc thứ tự** khi dùng `search` (chỉ một match) và `reduce` (associative/commutative).
-3. **Null lọc phần tử** trong transformer nhưng map vẫn không chứa null key/value.
-4. **Map rỗng** cho kết quả null/basis tương ứng.
-5. **Basis đúng** với mọi số âm hoặc mọi số dương.
-6. **Nhiều reader/writer** nhưng không đưa assertion exact trên map đang thay đổi nếu không có cơ chế nhất quán.
-7. **Accumulator thread-safe** và kết quả sau khi writers kết thúc.
-8. **Callback lỗi** có thể làm operation throw; không khẳng định thứ tự callback/partial work.
-9. **Thứ tự output** nếu cần chỉ lấy từ sort/sequence rõ ràng.
-10. **Hiệu năng** được đo riêng, không suy ra tốc độ từ correctness.
+1. **Same result** between `Long.MAX_VALUE` and `1L` when the map is quiescent and the reducer is valid.
+2. **Order independence** when using `search` (single match) and `reduce` (associative/commutative).
+3. **Null filtering** in transformers while keeping null keys/values out of the map.
+4. **Empty map** produces `null` or `basis` accordingly.
+5. **Correct basis** with all-negative or all-positive numbers.
+6. **Multiple readers/writers** without making exact assertions on a mutating map unless a consistency mechanism is in place.
+7. **Thread-safe accumulators** and checking totals only after writers finish.
+8. **Callback errors** can cause the operation to throw; do not assert callback ordering or exact partial work.
+9. **Output ordering**, if required, comes only from explicit sorting/sequencing.
+10. **Performance** measured separately, never inferred from correctness.
 
-Không viết unit test dựa vào `Thread.sleep` để ép một luồng đọc thấy một mapping mới. Dùng barrier như `CountDownLatch`/`CompletableFuture` nếu cần xác minh thời điểm bắt đầu/kết thúc theo một hợp đồng đã định nghĩa; với weak consistency, chỉ assert những bảo đảm API thực sự cung cấp.
+Never write unit tests relying on `Thread.sleep` to force a reader to see a new mapping. Use barriers like `CountDownLatch`/`CompletableFuture` when verifying start/end timing under a defined contract; under weak consistency, assert only what the API actually guarantees.
 
-### 18.1. Lời giải thực hành đầy đủ
+### 18.1. Complete practical solutions
 
-**Bài 1:** Tạo map chứa bốn số và tính tổng hai lần với threshold cực trị; kiểm tra bằng nhau.
+**Exercise 1:** Create a map of four numbers and compute the sum twice using the two extreme thresholds; verify equality.
 
-**Bài 2:** Chọn key lớn nhất theo thứ tự chữ cái bằng `reduceKeys` và giá trị lớn nhất bằng `reduceValues`. Vì sao hai kết quả không phụ thuộc thứ tự callback?
+**Exercise 2:** Pick the lexicographically greatest key with `reduceKeys` and the largest value with `reduceValues`. Why do both results not depend on callback order?
 
-**Bài 3:** Dùng `reduce(1L, transformer, reducer)` để tổng hợp chỉ các giá trị từ 20 trở lên; transformer trả null cho giá trị không hợp lệ.
+**Exercise 3:** Use `reduce(1L, transformer, reducer)` to aggregate only values 20 and above; the transformer returns null for excluded values.
 
-**Bài 4:** Một map chỉ chứa số âm. Vì sao `reduceValuesToLong(..., 0L, Math::max)` sai? Basis nào đúng?
+**Exercise 4:** A map contains only negative numbers. Why is `reduceValuesToLong(..., 0L, Math::max)` wrong? What is the right basis?
 
-**Bài 5:** Chọn threshold cho map 50 phần tử, callback cực rẻ, và map 100.000 phần tử với phép tính CPU nặng. Chọn hai cực trị để thử nghiệm rồi thiết kế benchmark JMH. Không được tuyên bố trước kết quả đo.
+**Exercise 5:** Choose thresholds for a 50-element map with a trivial callback, and a 100,000-element map with heavy CPU math. Pick the two extremes to test and design a JMH benchmark. Do not claim measurement numbers beforehand.
 
-**Bài 6:** Một writer đang thêm mapping khi reader gọi reduce. Có thể đảm bảo tổng chính xác là trạng thái map tại instant bắt đầu hay kết thúc không? Đề xuất snapshot/epoch policy nếu nghiệp vụ yêu cầu exact.
+**Exercise 6:** A writer adds mappings while a reader calls `reduce`. Can you guarantee the sum equals the exact state at the start or end instant? Propose a snapshot/epoch policy if the business requires exactness.
 
-Lưu `CHMParallelThresholdPractice.java`:
+Save `CHMParallelThresholdPractice.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -1170,40 +1170,40 @@ greatestKey = d
 filtered = 90
 ```
 
-Đáp án trọng tâm bài 4 là `Long.MIN_VALUE` cho phép `Math::max` trên số `long` âm; bài 5 yêu cầu benchmark, không dự đoán speedup; bài 6 cần định nghĩa **thời điểm đóng dữ liệu** hoặc cơ chế phối hợp writers để có dữ liệu nhất quán.
+The key answer for Exercise 4 is `Long.MIN_VALUE` for `Math::max` over negative `long` numbers; Exercise 5 requires benchmarking rather than guessing speedup; Exercise 6 requires defining **data cutoff points** or writer coordination for consistent data.
 
-## 19. Checklist trước khi dùng trong production
+## 19. Production checklist
 
-- Tôi thực sự cần bulk `forEach/search/reduce` hay chỉ muốn `get`/`compute` cho một key?
-- `parallelismThreshold` tôi chọn là **ngưỡng**, không phải số thread/chunk?
-- Đã thử `Long.MAX_VALUE` và `1L` rồi đo hiệu năng trên workload đại diện chưa?
-- Map nhỏ hoặc callback cực nhẹ có tránh song song hóa quá mức không?
-- Map lớn/callback CPU nặng có đủ tài nguyên để tận dụng parallelism không?
-- Có nhận thức rằng common pool có thể bị các tác vụ JVM khác sử dụng không?
-- Callback có blocking I/O hoặc giữ connection lâu không? Đã cô lập bằng thiết kế phù hợp?
-- Nếu dùng reducer, nó có **kết hợp và giao hoán** không?
-- Với primitive reducer, `basis` có thực sự là identity không?
-- `null` trong transformer dùng như bộ lọc, không bị nhầm với value hợp lệ?
-- Với `search`, có tránh kỳ vọng “match đầu tiên theo key/insertion order” không?
-- Side effects trong `forEach` có thread-safe và không phụ thuộc thứ tự không?
-- Có tránh dùng `ArrayList`/`HashMap` thường như output shared giữa nhiều callback?
-- Có xử lý callback throw và biết partial effects không tự rollback?
-- Map đang được cập nhật có được xem là **weakly consistent** thay vì snapshot atomic?
-- Nếu báo cáo yêu cầu số liệu exact, đã đóng batch/epoch hoặc có cơ chế snapshot phù hợp chưa?
-- Khi dùng `LongAdder` làm value, có đợi writer kết thúc trước khi lấy tổng exact không?
-- Nếu cần thứ tự output, đã sort với comparator rõ ràng thay vì in trực tiếp từ callback?
-- Test correctness có tránh khẳng định số thread/timing/throughput cố định không?
-- Các ví dụ Java đang dùng API hiện hành, không lẫn `Map.forEach` với overload bulk có threshold?
+- Do I actually need bulk `forEach/search/reduce`, or just `get`/`compute` for a single key?
+- Is the `parallelismThreshold` I chose a **threshold**, not a thread/chunk count?
+- Have I tested `Long.MAX_VALUE` and `1L` and measured performance on a representative workload?
+- For small maps or trivial callbacks, am I avoiding excessive parallelization?
+- For large maps/CPU-heavy callbacks, are sufficient resources available to benefit from parallelism?
+- Am I aware the common pool may be shared with other JVM tasks?
+- Does the callback contain blocking I/O or hold connections long? Is it isolated via an appropriate design?
+- If using a reducer, is it **associative and commutative**?
+- For primitive reducers, is `basis` truly the identity?
+- Is `null` in transformers used strictly as a filter, not confused with valid stored values?
+- With `search`, have I avoided expecting "first match by key/insertion order"?
+- Are side effects in `forEach` thread-safe and order-independent?
+- Have I avoided plain `ArrayList`/`HashMap` as shared output across callbacks?
+- Are callback throws handled, knowing partial effects do not roll back automatically?
+- Is a map undergoing updates treated as **weakly consistent** rather than an atomic snapshot?
+- If reporting requires exact numbers, is a batch/epoch closed or a snapshot mechanism in place?
+- When using `LongAdder` as values, do we wait for writers to finish before taking an exact total?
+- If output ordering is needed, is it sorted with an explicit comparator rather than printed directly from callbacks?
+- Do correctness tests avoid asserting fixed thread counts, timings, or throughput?
+- Do Java examples use current APIs without confusing `Map.forEach` with the threshold-bearing bulk overload?
 
-## 20. Tài liệu chính thức và kết luận
+## 20. Official documentation and conclusion
 
-Tài liệu Oracle Java SE 26:
+Oracle Java SE 26 documentation:
 
-- `ConcurrentHashMap` — tổng quan bulk operations, `parallelismThreshold`, forEach/search/reduce và identity: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
-- `ForkJoinPool` — common pool và cơ chế chia task: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
-- `LongAdder` — accumulator có khả năng mở rộng khi contention: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
-- `ConcurrentSkipListMap` — map đồng thời duy trì thứ tự: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html
-- `ConcurrentSkipListSet` — tập đồng thời có thứ tự: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html
-- `Map` — contract chung và các view: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- `ConcurrentHashMap` — overview of bulk operations, `parallelismThreshold`, `forEach`/`search`/`reduce`, and identity: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
+- `ForkJoinPool` — common pool and task-splitting mechanism: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
+- `LongAdder` — scalable accumulator under contention: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
+- `ConcurrentSkipListMap` — concurrent map maintaining key order: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html
+- `ConcurrentSkipListSet` — ordered concurrent set: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html
+- `Map` — general contract and views: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
 
-**Tổng kết:** `parallelismThreshold` trả lời “map cần lớn đến mức nào để cân nhắc chia bulk operation thành việc song song?”, **không** trả lời “chạy bao nhiêu thread”. `Long.MAX_VALUE` tắt parallelism; `1L` cho phép chia tối đa theo common pool, nhưng hiệu năng tùy chi phí công việc và môi trường. Độ đúng trước hết phụ thuộc reducer associative/commutative, basis trung hòa, xử lý null đúng quy tắc, callback thread-safe và việc không coi bulk operation là snapshot nguyên tử. Hãy **đo workload thật** rồi mới chọn ngưỡng trung gian.
+**Summary:** `parallelismThreshold` answers "how large should the map be before considering splitting a bulk operation into parallel work?", **not** "how many threads should run?" `Long.MAX_VALUE` disables parallelism; `1L` allows maximal splitting via the common pool, though actual performance depends on work cost and environment. Correctness first depends on associative/commutative reducers, neutral basis values, proper null handling, thread-safe callbacks, and never treating bulk operations as atomic snapshots. Always **measure real workloads** before picking an intermediate threshold.

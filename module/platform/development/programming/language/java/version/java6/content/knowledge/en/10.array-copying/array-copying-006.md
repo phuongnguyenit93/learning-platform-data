@@ -1,65 +1,65 @@
-# Kiểu mảng runtime và nguy cơ lỗi kiểu
+# Runtime Array Type and Type Error Risks
 
-## 1. Hai lớp thông tin cần phân biệt
+## 1. Two Layers of Information to Distinguish
 
-Khi làm việc với mảng, có hai câu hỏi khác nhau:
+When working with arrays, there are two different questions:
 
-- **Kiểu khai báo của biến là gì?** Trình biên dịch dùng thông tin này để kiểm tra các biểu thức.
-- **Đối tượng mảng thực sự có kiểu gì khi chạy (runtime type)?** JVM dùng thông tin này để kiểm tra phần tử có được phép lưu vào mảng hay không và phép ép kiểu có hợp lệ hay không.
+- **What is the declared type of the variable?** The compiler uses this information to type-check expressions.
+- **What actual type does the array object have at runtime?** The JVM uses this information to check whether an element is allowed to be stored in the array and whether a cast is valid.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 String[] words = {"north", "south"};
 Object[] values = words;
 ```
 
-Biến `values` có kiểu khai báo `Object[]`, nhưng vẫn trỏ tới chính đối tượng `String[]`. Câu lệnh gán không tạo mảng mới và không đổi mảng đó thành `Object[]`.
+The `values` variable has the declared type `Object[]`, yet it still points to the same `String[]` object. The assignment statement does not create a new array and does not turn that array into an `Object[]`.
 
-Quan hệ cho phép gán `String[]` vào `Object[]` được gọi là **tính đồng biến của mảng (array covariance)**: nếu `String` là kiểu con của `Object`, `String[]` cũng có thể dùng tại nơi nhận `Object[]`.
+The relationship that allows assigning `String[]` to `Object[]` is called **array covariance**: if `String` is a subtype of `Object`, `String[]` can also be used where `Object[]` is expected.
 
-Sự linh hoạt này đi cùng kiểm tra lúc chạy. Nếu sau đó viết `values[0] = Integer.valueOf(5);`, mã biên dịch được nhưng bị JVM từ chối bằng `ArrayStoreException`, vì đối tượng mảng thật chỉ chứa được tham chiếu `String` hoặc `null`.
+This flexibility comes with runtime checking. If you later write `values[0] = Integer.valueOf(5);`, the code compiles, but is rejected by the JVM with an `ArrayStoreException`, because the actual array object can only hold `String` references or `null`.
 
-Các quy tắc này vẫn áp dụng trong Java hiện đại, theo [JLS §10.5 về kiểm tra khi lưu vào mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.5). Các ví dụ đầy đủ trong bài chạy bằng Java 17+.
+These rules still apply in modern Java, per [JLS §10.5 on Array Store Exception](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.5). The complete examples in this lesson run on Java 17+.
 
-## 2. Sao chép không tự chọn kiểu rộng hơn theo biến nhận
+## 2. Copying Does Not Automatically Widen the Type to Match the Receiving Variable
 
-Với biến thể hai tham số cho mảng tham chiếu:
+With the two-parameter overload for reference arrays:
 
 ```java
 Object[] copied = Arrays.copyOf(values, 3);
 ```
 
-Nếu đối tượng nguồn thật là `String[]`, đối tượng kết quả cũng là `String[]`. Kiểu khai báo `Object[]` của biến nhận không làm kết quả trở thành một mảng có thể chứa mọi đối tượng.
+If the actual source object is `String[]`, the resulting object is also `String[]`. The `Object[]` declared type of the receiving variable does not make the result an array capable of holding arbitrary objects.
 
-Đó là hợp đồng của `Arrays.copyOf(T[], int)`: mảng mới có cùng lớp lúc chạy với nguồn. Biến thể `copyOfRange(T[], int, int)` không có tham số kiểu đích cũng giữ lớp của nguồn. Xem [tài liệu Arrays về các biến thể sao chép](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
+That is the contract of `Arrays.copyOf(T[], int)`: the new array has the same runtime class as the source. The `copyOfRange(T[], int, int)` overload without a target type parameter also preserves the source's class. See the [Arrays documentation on copy overloads](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
 
-Có thể hình dung:
+You can visualize this:
 
 ```text
-Kiểu biến nguồn:       Object[]
-Đối tượng nguồn:       String[]
+Source variable type:  Object[]
+Source object:         String[]
 
 Arrays.copyOf(...):
-Kiểu biến nhận:        Object[]
-Đối tượng kết quả:     String[]   <- giữ kiểu thật của nguồn
+Target variable type:  Object[]
+Resulting object:      String[]   <- preserves actual source type
 ```
 
-Phần tăng thêm của mảng tham chiếu được điền `null`. Giá trị `null` hợp lệ trong `String[]`, nhưng một số nguyên hay đối tượng khác thì không.
+The extended portion of a reference array is filled with `null`. `null` is valid in `String[]`, whereas an integer or another object is not.
 
-Khi thật sự muốn đổi kiểu mảng kết quả, hãy dùng biến thể có tham số kiểu:
+When you actually want to change the resulting array type, use the overload with a type parameter:
 
 ```java
 Object[] copied = Arrays.copyOf(values, 3, Object[].class);
 ```
 
-Lần này mảng kết quả có kiểu lúc chạy là `Object[]`, nên có thể chứa cả chuỗi và số nguyên đóng hộp.
+This time the resulting array has the runtime type `Object[]`, so it can hold both strings and boxed integers.
 
-Tham số thứ ba là lớp của **mảng**, chẳng hạn `Object[].class`, `Number[].class` hoặc `String[].class`; không phải lớp phần tử như `Object.class`.
+The third parameter is the class of the **array**, such as `Object[].class`, `Number[].class`, or `String[].class`; not the element class such as `Object.class`.
 
-## 3. Ví dụ chạy đầy đủ: giữ kiểu, đổi kiểu và ép kiểu
+## 3. Complete Runnable Example: Preserving Type, Changing Type, and Casting
 
-Lưu thành `RuntimeArrayCopyDemo.java`:
+Save as `RuntimeArrayCopyDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -123,7 +123,7 @@ public class RuntimeArrayCopyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac RuntimeArrayCopyDemo.java
@@ -145,77 +145,77 @@ incompatible copied element rejected
 arraycopy destination: [ok, old1]
 ```
 
-Các phép thử được đặt trong `try/catch` để chương trình tiếp tục minh họa từng trường hợp. Trong mã nghiệp vụ, nên thiết kế đúng kiểu dữ liệu thay vì dùng ngoại lệ làm cách kiểm tra thường xuyên.
+The checks are placed inside `try/catch` so the program continues demonstrating each case. In business code, design the data types properly instead of using exceptions for routine checks.
 
-## 4. Vì sao có hai loại ngoại lệ?
+## 4. Why Are There Two Kinds of Exceptions?
 
-### ArrayStoreException: phần tử không hợp với mảng đích
+### ArrayStoreException: The Element Is Incompatible with the Target Array
 
-Một thao tác ghi vào mảng phải tuân theo kiểu phần tử thật của mảng đó.
+A write into an array must obey that array's actual element type.
 
-Trong chương trình:
+In the program:
 
 ```java
 preserved[2] = Integer.valueOf(5);
 ```
 
-Biến `preserved` được khai báo `Object[]`, nên trình biên dịch cho phép biểu thức bên phải. Nhưng mảng thật là `String[]`, nên JVM từ chối lần lưu.
+The `preserved` variable is declared `Object[]`, so the compiler allows the right-hand expression. However, the actual array is `String[]`, so the JVM rejects the store.
 
-Ngoại lệ tương tự có thể xảy ra trong khi sao chép sang mảng đích hẹp hơn:
+The same exception can occur during copying into a narrower target array:
 
 ```java
 Object[] mixed = {"ok", Integer.valueOf(42)};
 String[] copied = Arrays.copyOf(mixed, 2, String[].class);
 ```
 
-Đoạn này minh họa lỗi, không phải chương trình độc lập. Chuỗi `"ok"` lưu được trong `String[]`; `Integer` thì không. Việc sao chép không hoàn thành để trả mảng kết quả về.
+This snippet illustrates an error, not a standalone program. The string `"ok"` can be stored in `String[]`; `Integer` cannot. The copy does not complete to return a resulting array.
 
-Nếu chỉ yêu cầu sao chép một phần tử đầu, thao tác thành công. Điều kiện tương thích áp dụng cho các phần tử **thực sự được sao chép**, không phải cho mọi phần tử có thể tồn tại ngoài đoạn được lấy.
+If only the first element is requested to be copied, the operation succeeds. The compatibility condition applies to the elements **actually being copied**, not to every element that may exist outside the taken range.
 
-Phương thức không tự chuyển `Integer` thành chuỗi `"42"`. Chuyển đổi giá trị là một bước riêng, cần quy tắc rõ ràng.
+The method does not automatically convert `Integer` into the string `"42"`. Value conversion is a separate step requiring explicit rules.
 
-### ClassCastException: chính đối tượng mảng không thuộc kiểu muốn ép
+### ClassCastException: The Array Object Itself Is Not of the Cast Target Type
 
-Trong chương trình:
+In the program:
 
 ```java
 Object[] plainObjects = {"left", "right"};
 String[] invalidCast = (String[]) plainObjects;
 ```
 
-Đối tượng được tạo ra là `Object[]`. Mọi phần tử hiện tại đều là chuỗi cũng không làm lớp của mảng đổi thành `String[]`.
+The created object is `Object[]`. Even though every current element is a string, that does not change the array's class into `String[]`.
 
-Phép ép kiểu kiểm tra đối tượng mảng, không chạy qua các ô để tạo một mảng khác. Vì đối tượng không phải `String[]`, phép ép thất bại bằng `ClassCastException`.
+A cast checks the array object itself; it does not walk the slots to build another array. Because the object is not a `String[]`, the cast fails with `ClassCastException`.
 
-Ngược lại, khi một biến `Object[]` thực sự trỏ đến `String[]`, ép nó trở lại `String[]` là hợp lệ. Điều quyết định là kiểu thật, không phải chỉ tên kiểu của biến.
+Conversely, when an `Object[]` variable actually points to a `String[]`, casting it back to `String[]` is valid. What decides is the actual type, not just the variable's type name.
 
-| Tình huống | Loại kiểm tra | Lỗi điển hình |
+| Situation | Kind of check | Typical error |
 | --- | --- | --- |
-| Lưu `Integer` vào đối tượng `String[]` | Phần tử có chứa được trong mảng không? | `ArrayStoreException` |
-| Sao chép phần tử không tương thích vào mảng đích có kiểu hẹp | Phần tử được sao chép có chứa được không? | `ArrayStoreException` |
-| Ép đối tượng `Object[]` thật thành `String[]` | Đối tượng mảng có đúng kiểu không? | `ClassCastException` |
-| Gán trực tiếp `new Object[2]` cho biến `String[]` mà không ép | Kiểm tra kiểu tĩnh | Lỗi biên dịch |
+| Storing an `Integer` into a `String[]` object | Can the element fit in the array? | `ArrayStoreException` |
+| Copying an incompatible element into a target array of a narrow type | Can the copied element fit? | `ArrayStoreException` |
+| Casting an actual `Object[]` object to `String[]` | Is the array object of the right type? | `ClassCastException` |
+| Directly assigning `new Object[2]` to a `String[]` variable without a cast | Static type checking | Compile error |
 
-## 5. Chọn kiểu đích rõ ràng thay cho ép kiểu mò
+## 5. Choosing an Explicit Target Type Instead of Blind Casting
 
-Khi cần một mảng `String[]` từ nguồn khai báo `Object[]`, có hai bài toán rất khác nhau.
+When you need a `String[]` array from a source declared as `Object[]`, there are two very different problems.
 
-### Sao chép các phần tử vốn đã là String
+### Copying Elements That Are Already Strings
 
-Nếu từng phần tử cần giữ đều là `String` hoặc `null`, dùng:
+If every element to keep is already a `String` or `null`, use:
 
 ```java
 String[] strings =
         Arrays.copyOf(objects, objects.length, String[].class);
 ```
 
-Đây là mẫu thao tác, giả sử biến `objects` đã tồn tại. Phương thức tạo một mảng `String[]` thật và kiểm tra tính tương thích khi sao chép.
+This is a usage pattern, assuming the `objects` variable already exists. The method creates an actual `String[]` array and checks compatibility while copying.
 
-Phần tử `null` có thể được lưu trong mảng tham chiếu. Tuy nhiên, việc chấp nhận `null` về mặt kiểu không có nghĩa mọi đoạn xử lý phía sau chấp nhận nó về mặt nghiệp vụ.
+A `null` element can be stored in a reference array. However, accepting `null` at the type level does not mean all downstream processing accepts it at the business level.
 
-### Chuyển các đối tượng khác thành chuỗi
+### Converting Other Objects to Strings
 
-Nếu nguồn có số nguyên, ngày tháng hoặc đối tượng nghiệp vụ mà bạn muốn biểu diễn thành văn bản, cần bước chuyển đổi từng phần tử. Ví dụ minh họa:
+If the source contains integers, dates, or business objects that you want to represent as text, you need a per-element conversion step. Illustrative example:
 
 ```java
 Object[] objects = {"count", Integer.valueOf(42)};
@@ -226,15 +226,15 @@ for (int i = 0; i < objects.length; i++) {
 }
 ```
 
-Kết quả là `["count", "42"]`. Đây là chuyển đổi nội dung, không chỉ sao chép tham chiếu. `String.valueOf(Object)` biến `null` thành chuỗi `"null"`; nếu điều đó không phù hợp, cần chọn cách xử lý khác.
+The result is `["count", "42"]`. This is content conversion, not merely copying references. `String.valueOf(Object)` turns `null` into the string `"null"`; if that is unsuitable, choose a different handling rule.
 
-Không thêm một phép ép kiểu chỉ để làm trình biên dịch im lặng. Hãy xác định mình muốn **giữ các giá trị tương thích** hay **tạo các giá trị đã chuyển đổi**.
+Do not add a cast just to silence the compiler. Decide whether you want to **keep compatible values** or **produce converted values**.
 
-## 6. Bẫy trong phương thức generic mở rộng mảng
+## 6. Trap in Generic Array-Expanding Methods
 
-Một phương thức có tham số kiểu `T` vẫn phải tôn trọng kiểu thật của mảng. Việc bên gọi chọn `T = Object` không thể đổi `String[]` đã được tạo trước đó thành `Object[]`.
+A method with a type parameter `T` must still respect the actual type of the array. A caller choosing `T = Object` cannot turn a previously created `String[]` into an `Object[]`.
 
-Lưu thành `GenericArrayAppendDemo.java`:
+Save as `GenericArrayAppendDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -274,7 +274,7 @@ public class GenericArrayAppendDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac GenericArrayAppendDemo.java
@@ -290,23 +290,23 @@ explicit result: [red, 9]
 source: [red]
 ```
 
-Vì sao lần gọi đầu vẫn biên dịch được?
+Why did the first call still compile?
 
-1. Bên gọi chỉ rõ tham số kiểu là `Object`.
-2. `String[]` truyền được cho tham số `Object[]` nhờ tính đồng biến.
-3. Giá trị `Integer` cũng là một `Object`.
-4. Nhưng `copyOf` hai tham số vẫn tạo `String[]` theo nguồn thật.
-5. Lần ghi số nguyên vào phần tử mới gây `ArrayStoreException`.
+1. The caller explicitly specified the type argument as `Object`.
+2. `String[]` can be passed to an `Object[]` parameter due to covariance.
+3. An `Integer` value is also an `Object`.
+4. However, two-parameter `copyOf` still creates a `String[]` based on the actual source.
+5. Writing the integer into the new element slot causes `ArrayStoreException`.
 
-Phiên bản `appendAsObjects` thể hiện hợp đồng khác: kết quả luôn là `Object[]` thật. Nó phù hợp khi kết quả được phép chứa nhiều kiểu đối tượng.
+The `appendAsObjects` version expresses a different contract: the result is always an actual `Object[]`. It is suitable when the result is allowed to contain multiple object types.
 
-Nếu yêu cầu là giữ `String[]`, cách sửa phù hợp lại là chỉ thêm `String` hoặc `null`, chứ không làm rộng mảng tùy tiện. Thiết kế API phải quyết định mình cần kiểu mảng nào.
+If the requirement is to keep `String[]`, the right fix is to only append `String` or `null`, rather than widening the array arbitrarily. API design must decide which array type is required.
 
-## 7. Lỗi khi sao chép có thể để lại điều gì?
+## 7. What Can an Error During Copying Leave Behind?
 
-Với `Arrays.copyOf` hoặc `copyOfRange`, mảng đích mới do phương thức tạo. Nếu gặp lỗi kiểu trong quá trình sao chép, lời gọi không trả về một mảng hoàn chỉnh cho bên gọi. Chính thao tác sao chép không sửa các ô trong mảng nguồn.
+With `Arrays.copyOf` or `copyOfRange`, the new target array is created by the method. If a type error occurs during copying, the call does not return a completed array to the caller. The copy operation itself does not modify slots in the source array.
 
-Câu lệnh gán kết quả chỉ diễn ra khi vế phải hoàn tất. Ví dụ minh họa:
+Assignment of the result only happens when the right-hand side finishes. Illustrative example:
 
 ```java
 String[] current = {"previous"};
@@ -315,62 +315,62 @@ Object[] incoming = {"ok", Integer.valueOf(42)};
 try {
     current = Arrays.copyOf(incoming, incoming.length, String[].class);
 } catch (ArrayStoreException e) {
-    // current van giu mang {"previous"}.
+    // current still holds the {"previous"} array.
 }
 ```
 
-Với `System.arraycopy`, đích là một mảng đã tồn tại. Nếu nguồn và đích là mảng tham chiếu, một số phần tử đầu có thể đã được chép trước khi gặp phần tử không tương thích.
+With `System.arraycopy`, the target is an existing array. If the source and target are reference arrays, some leading elements may already have been copied before an incompatible element is encountered.
 
-Trong chương trình `RuntimeArrayCopyDemo`, đích từ `["old0", "old1"]` trở thành `["ok", "old1"]` khi ngoại lệ được bắt. Không được coi lần sao chép đó là một giao dịch “hoặc thành công hết, hoặc không đổi gì”.
+In `RuntimeArrayCopyDemo`, the target went from `["old0", "old1"]` to `["ok", "old1"]` when the exception was caught. Do not treat that copy call as an "all-or-nothing" transaction.
 
-Hành vi sao chép tiền tố trước lỗi kiểu được quy định trong [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)). Không suy rộng rằng mọi loại lỗi của `arraycopy` đều thay đổi một phần đích; cần phân biệt lỗi phần tử không tương thích với các lỗi kiểm tra đối số khác.
+The prefix-copying behavior before a type error is specified in [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)). Do not generalize that every kind of `arraycopy` error partially modifies the target; distinguish incompatible-element errors from other argument-validation errors.
 
-## 8. Mảng nguyên thủy không tự chuyển kiểu cả mảng
+## 8. Primitive Arrays Do Not Convert Types as a Whole Array
 
-Quy tắc mở rộng kiểu số của một giá trị không tự áp dụng cho cả mảng:
+Numeric widening rules for a single value do not automatically apply to an entire array:
 
 ```java
 int[] source = {1, 2};
-// long[] invalid = source; // Khong bien dich.
+// long[] invalid = source; // Does not compile.
 ```
 
-Dù một giá trị `int` có thể được gán cho một biến `long`, `int[]` không phải kiểu con của `long[]`.
+Even though an `int` value can be assigned to a `long` variable, `int[]` is not a subtype of `long[]`.
 
-Mọi mảng đều là đối tượng, nên có thể gán `int[]` cho biến `Object`. Nhưng `int[]` không phải `Object[]`; kiểu phần tử `int` không phải kiểu tham chiếu `Object`.
+Every array is an object, so `int[]` can be assigned to an `Object` variable. However, `int[]` is not `Object[]`; the element type `int` is not the reference type `Object`.
 
-Các hệ quả thực tế:
+Practical consequences:
 
-- `Arrays.copyOf(intArray, n)` trả về `int[]`, không phải `long[]` hoặc `Integer[]`.
-- Không dùng biến thể ba tham số cho mảng tham chiếu để chuyển một `int[]` thành `Integer[]`.
-- Ép một `Object` đang trỏ đến `int[]` thành `Object[]` gây `ClassCastException`.
-- `System.arraycopy` từ `int[]` sang `long[]` không tự mở rộng từng số; khác kiểu nguyên thủy là lỗi kiểu.
+- `Arrays.copyOf(intArray, n)` returns `int[]`, not `long[]` or `Integer[]`.
+- Do not use the three-parameter overload for reference arrays to convert an `int[]` into `Integer[]`.
+- Casting an `Object` pointing to an `int[]` to `Object[]` causes `ClassCastException`.
+- `System.arraycopy` from `int[]` to `long[]` does not automatically widen each number; different primitive types are a type error.
 
-Nếu cần `long[]`, tạo mảng đích và chuyển từng giá trị theo quy tắc số. Nếu cần `Integer[]`, cần thực hiện đóng hộp từng phần tử.
+If you need a `long[]`, create the target array and convert each value according to numeric rules. If you need an `Integer[]`, you must box each element individually.
 
-## 9. Cách kiểm tra trước khi quyết định sao chép
+## 9. How to Inspect Before Deciding How to Copy
 
-Khi gặp lỗi kiểu, có thể quan sát:
+When encountering a type error, you can observe:
 
 ```java
 System.out.println(array.getClass().getTypeName());
 System.out.println(array.getClass().getComponentType().getTypeName());
 ```
 
-Đoạn chẩn đoán này giả sử biến `array` là một mảng khác `null`. Với đối tượng `String[]`, hai dòng tương ứng là `java.lang.String[]` và `java.lang.String`.
+This diagnostic snippet assumes `array` is a non-`null` array. For a `String[]` object, the two lines print `java.lang.String[]` and `java.lang.String`, respectively.
 
-Sau đó kiểm tra:
+Then check:
 
-1. Nguồn thật là mảng gì, không chỉ biến đang được khai báo thế nào?
-2. Bạn muốn giữ kiểu nguồn hay tạo mảng đích có kiểu khác?
-3. Các phần tử nằm trong đoạn cần sao chép có tương thích với kiểu đích không?
-4. Có cần chuyển đổi giá trị thay vì chỉ sao chép tham chiếu không?
-5. Đích là mảng mới hay một mảng cũ có thể bị thay đổi một phần?
-6. Mã generic có đang giả định rằng kiểu `T` đã làm rộng kiểu thật của mảng không?
+1. What is the actual source array, not just how the variable is declared?
+2. Do you want to preserve the source type or create a target array of a different type?
+3. Are the elements in the range to be copied compatible with the target type?
+4. Is value conversion needed instead of merely copying references?
+5. Is the target a new array or an existing array that could be partially modified?
+6. Is generic code assuming that type `T` widened the actual type of the array?
 
-Tự kiểm tra:
+Self-check:
 
-- `Number[] x = new Integer[2]; x[0] = Double.valueOf(1.5);` gây gì? **`ArrayStoreException`; mảng thật là `Integer[]`.**
-- `Object[] x = {"A"}; (String[]) x` có hợp lệ chỉ vì mọi phần tử là chuỗi không? **Không; mảng thật là `Object[]`, nên ép kiểu thất bại.**
-- Sao chép từ một `String[]` bằng hai tham số rồi nhận vào `Object[]` có đổi kiểu thật không? **Không; bản sao vẫn là `String[]`.**
-- Muốn bản sao thật là `Object[]` cần thể hiện điều gì? **Chọn kiểu đích rõ ràng, chẳng hạn tham số `Object[].class`.**
-- Một lần `arraycopy` gặp phần tử không tương thích có luôn giữ nguyên toàn bộ đích không? **Không; các phần tử tương thích đứng trước có thể đã được chép.**
+- What does `Number[] x = new Integer[2]; x[0] = Double.valueOf(1.5);` cause? **`ArrayStoreException`; the actual array is `Integer[]`.**
+- Is `Object[] x = {"A"}; (String[]) x` valid just because every element is a string? **No; the actual array is `Object[]`, so the cast fails.**
+- Does copying from a `String[]` with two arguments and receiving into `Object[]` change the actual type? **No; the copy is still `String[]`.**
+- What must you specify if you want the actual copy to be `Object[]`? **Specify the target type explicitly, such as the `Object[].class` argument.**
+- Does an `arraycopy` encountering an incompatible element always leave the entire target untouched? **No; compatible elements before it may already have been copied.**

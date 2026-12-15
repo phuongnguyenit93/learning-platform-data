@@ -1,37 +1,37 @@
-# StatementEventListener và sự kiện PreparedStatement trong pool
+# StatementEventListener and PreparedStatement Events in a Pool
 
-## 1. Vì sao JDBC cần một listener riêng cho PreparedStatement?
+## 1. Why Does JDBC Need a Separate Listener for PreparedStatement?
 
-Trong Java, một ứng dụng thường lấy `Connection` từ `DataSource`, tạo `PreparedStatement`, truyền tham số, thực thi rồi đóng statement qua `try-with-resources`. Nếu hệ thống có **connection pool** và **statement pool**, thao tác `close()` mà ứng dụng thực hiện trên một statement không nhất thiết đồng nghĩa với việc hủy ngay mọi tài nguyên prepared statement vật lý của driver. Tầng pool có thể muốn **tái sử dụng prepared statement phía dưới** để tiết kiệm chi phí chuẩn bị SQL.
+In Java, an application typically acquires a `Connection` from a `DataSource`, creates a `PreparedStatement`, binds parameters, executes, and closes the statement via `try-with-resources`. If the system uses a **connection pool** and a **statement pool**, calling `close()` in the application does not necessarily destroy the driver's underlying physical prepared statement resources immediately. The pooling layer may want to **reuse the underlying prepared statement** to save SQL preparation overhead.
 
-Nhưng có một tình huống nguy hiểm: prepared statement từng được cache có thể **không còn hợp lệ** sau DDL, thay đổi metadata/schema, thay đổi trạng thái phiên hoặc khi driver phát hiện một lý do vendor-specific. Nếu pool trả lại một statement không còn hợp lệ, câu truy vấn tiếp theo sẽ thất bại. Pool cần được thông báo **khi prepared statement được đóng hoặc driver xác định nó bị invalid**.
+However, a dangerous scenario arises: a previously cached prepared statement can **become invalid** after DDL, metadata/schema changes, session state changes, or when the driver detects a vendor-specific reason. If the pool hands out an invalid statement, the next query will fail. The pool needs notification **when a prepared statement is closed or when the driver determines it is invalid**.
 
-JDBC cung cấp hai API chuẩn cho đúng bài toán này:
+JDBC provides two standard APIs for this exact problem:
 
-- `javax.sql.StatementEventListener`: interface nhận hai callbacks `statementClosed(StatementEvent)` và `statementErrorOccurred(StatementEvent)`.
-- `javax.sql.StatementEvent`: sự kiện mang **PooledConnection nguồn**, **PreparedStatement liên quan** và, nếu có, **SQLException driver sắp ném**.
+- `javax.sql.StatementEventListener`: interface receiving two callbacks, `statementClosed(StatementEvent)` and `statementErrorOccurred(StatementEvent)`.
+- `javax.sql.StatementEvent`: event carrying the **source PooledConnection**, the **related PreparedStatement**, and, if any, the **SQLException the driver is about to throw**.
 
-Listener được đăng ký **trên `javax.sql.PooledConnection`**, không phải trên một `PreparedStatement` trực tiếp và cũng không phải trên mọi `DataSource`.
+Listeners are registered **on `javax.sql.PooledConnection`**, not directly on a `PreparedStatement` and not on every `DataSource`.
 
-Bài **“StatementEventListener và sự kiện PreparedStatement trong pool”** thuộc chủ đề **Ngoại lệ JDBC**, nên trọng tâm gồm:
+The lesson **“StatementEventListener and PreparedStatement Events in a Pool”** belongs to the **JDBC Exceptions** topic, so the focus covers:
 
-1. Cơ chế và hai callbacks, đặc biệt ý nghĩa **driver-detected invalidation**.
-2. Phân biệt đóng statement với statement trở nên invalid; phân biệt statement error với lỗi query bình thường và connection error.
-3. Vòng đời `PooledConnection` / logical `Connection` / `PreparedStatement` và vai trò cache invalidation.
+1. Mechanism and both callbacks, especially the meaning of **driver-detected invalidation**.
+2. Distinguishing closing a statement from a statement becoming invalid; distinguishing statement errors from ordinary query errors and connection errors.
+3. Lifecycle of `PooledConnection` / logical `Connection` / `PreparedStatement` and the role of cache invalidation.
 4. `StatementEvent.getSource()`, `getStatement()`, `getSQLException()`.
-5. Capability `DatabaseMetaData.supportsStatementPooling()` và **hint** `Statement.setPoolable(boolean)`.
-6. Cách viết observer/pool integration, xử lý cache eviction, đăng ký/hủy listener đúng lúc.
-7. Lỗi phổ biến, concurrency/resource ownership, cách test bằng Java 17+ và xác nhận với driver/pool thật.
+5. Capability `DatabaseMetaData.supportsStatementPooling()` and the **hint** `Statement.setPoolable(boolean)`.
+6. Writing observer/pool integration, handling cache eviction, and registering/unregistering listeners at the right time.
+7. Common mistakes, concurrency/resource ownership, how to test with Java 17+, and verification against real drivers/pools.
 
-**Giới hạn của bài:** Java SE hiện hành có các interface này và chúng **không phải legacy API cần tránh**. Tuy nhiên một ứng dụng thông thường **không nhất thiết phải tự cài StatementEventListener**: đây chủ yếu là API cho infrastructure/pool manager. Nhiều pool/driver có cơ chế prepared statement caching riêng; không suy ra họ đều phát sự kiện `StatementEvent` theo cùng cách chỉ từ việc ứng dụng có `PreparedStatement`.
+**Scope of the lesson:** Current Java SE includes these interfaces and they are **not legacy APIs to avoid**. However, ordinary applications **do not usually need to implement StatementEventListener themselves**: this is primarily an infrastructure/pool manager API. Many pools/drivers have their own prepared statement caching mechanisms; do not infer they all emit `StatementEvent`s in the same way merely because an application uses `PreparedStatement`.
 
-Ví dụ chính `StatementPoolingEventsDemo.java` là một chương trình Java 17+ **không cần database/driver bên ngoài**. Nó mô phỏng các sự kiện qua dynamic proxies, biên dịch bằng `javac --release 17` và đã chạy trên OpenJDK 24 với **41/41 assertions PASS**. Nó kiểm chứng hợp đồng API và logic event routing; không giả vờ có physical prepared-statement cache thực sự.
+The main example `StatementPoolingEventsDemo.java` is a Java 17+ program **requiring no external database/driver**. It simulates events via dynamic proxies, compiles with `javac --release 17`, and ran on OpenJDK 24 with **41/41 assertions PASS**. It verifies the API contract and event routing logic; it does not pretend to implement a real physical prepared-statement cache.
 
-## 2. Phân biệt Connection pool và Statement pool
+## 2. Distinguishing Connection Pools from Statement Pools
 
-### 2.1. Connection pool tái sử dụng kết nối vật lý
+### 2.1. Connection Pools Reuse Physical Connections
 
-Trong kiến trúc JDBC có pool:
+In a pooled JDBC architecture:
 
 ```text
 Application
@@ -48,13 +48,13 @@ PooledConnection (physical resource managed by pool)
 JDBC driver / database session
 ```
 
-`javax.sql.PooledConnection` đại diện cho nguồn kết nối vật lý của pool. Ứng dụng thường chỉ nhận một **logical `Connection` handle** và gọi `Connection.close()` khi hoàn tất. Đối với pool, close logical handle thường **trả kết nối vật lý về pool**, không trực tiếp đóng socket.
+`javax.sql.PooledConnection` represents the pool's physical connection source. The application normally receives only a **logical `Connection` handle** and calls `Connection.close()` when finished. For a pool, closing the logical handle usually **returns the physical connection to the pool** rather than directly closing the socket.
 
-Ngược lại, `PooledConnection.close()` đóng **physical connection** do pool quản lý. Theo Javadoc, ứng dụng thông thường không tự gọi method này; pool manager gọi khi shutdown hoặc kết nối vật lý không thể dùng tiếp. Không được giữ reference `PooledConnection` của infrastructure rồi tự đóng trong code nghiệp vụ.
+Conversely, `PooledConnection.close()` closes the **physical connection** managed by the pool. Per Javadoc, ordinary applications do not call this method themselves; the pool manager calls it during shutdown or when the physical connection is no longer usable. Never hold a reference to infrastructure's `PooledConnection` and close it in business code.
 
-### 2.2. Statement pool tái sử dụng prepared statement phía dưới
+### 2.2. Statement Pools Reuse Underlying Prepared Statements
 
-Nếu pool hỗ trợ pooling/caching prepared statements:
+If the pool supports pooling/caching prepared statements:
 
 ```text
 Connection (logical, borrowed)
@@ -69,27 +69,27 @@ Prepared statement entry owned by statement pool
 Driver/database prepared statement resource
 ```
 
-Khi application gọi `PreparedStatement.close()`, một statement pool có thể:
-- Đóng logical handle (caller không được dùng lại nó).
-- Ghi nhận rằng entry đã có thể trở thành cache candidate.
-- Reset parameters, result sets, timeout, fetch settings và state tùy implementation.
-- Tái sử dụng hoặc huỷ cache entry theo capacity, schema, session, invalidation policy.
+When the application calls `PreparedStatement.close()`, a statement pool can:
+- Close the logical handle (the caller must not reuse it).
+- Record that the entry is eligible as a cache candidate.
+- Reset parameters, result sets, timeouts, fetch settings, and state depending on implementation.
+- Reuse or evict the cache entry according to capacity, schema, session, and invalidation policies.
 
-**Không được hiểu** rằng cùng Java object `PreparedStatement` đã đóng sẽ được ứng dụng lấy lại và sử dụng như chưa đóng. API vẫn coi logical handle đã closed; pool có thể tạo **một logical handle mới** trỏ vào resource vật lý được tái sử dụng.
+**Do not think** that the same closed Java `PreparedStatement` object is handed back to the application as if unclosed. The API still considers the logical handle closed; the pool can create **a new logical handle** pointing to the reused physical resource.
 
-### 2.3. Hai cấp event khác nhau
+### 2.3. Two Different Event Levels
 
-| Cấp quản lý | Listener | Event | Mục đích |
+| Management Level | Listener | Event | Purpose |
 | --- | --- | --- | --- |
-| Connection pool | `ConnectionEventListener` | `ConnectionEvent` | Logical connection closed / connection error, để pool quản lý physical connection |
-| Prepared-statement pool | `StatementEventListener` | `StatementEvent` | PreparedStatement closed / driver phát hiện statement invalid |
-| Business layer | Không bắt buộc dùng hai listeners trên | `SQLException` tại JDBC calls | Tầng nghiệp vụ xử lý lỗi/transaction/retry |
+| Connection pool | `ConnectionEventListener` | `ConnectionEvent` | Logical connection closed / connection error, so pool manages physical connections |
+| Prepared-statement pool | `StatementEventListener` | `StatementEvent` | PreparedStatement closed / driver detects statement invalid |
+| Business layer | Not required to use the two listeners above | `SQLException` on JDBC calls | Business layer handles errors/transactions/retries |
 
-Hai loại events **không thay thế nhau**. `statementErrorOccurred` không mặc định báo physical connection đã chết, còn `connectionErrorOccurred` không phải “một prepared statement riêng bị invalid”.
+The two event types **do not replace each other**. `statementErrorOccurred` does not by default report that the physical connection is dead, and `connectionErrorOccurred` does not mean “a single prepared statement became invalid”.
 
-## 3. `javax.sql.StatementEventListener` gồm những gì?
+## 3. What Does `javax.sql.StatementEventListener` Contain?
 
-Javadoc Java SE 26 định nghĩa:
+Java SE 26 Javadoc defines:
 
 ```java
 public interface StatementEventListener
@@ -101,52 +101,52 @@ public interface StatementEventListener
 }
 ```
 
-Đây là chữ ký interface minh họa; trong code Java dùng type có sẵn trong `javax.sql`, không tự định nghĩa lại.
+This is an illustrative interface signature; in Java code use the built-in type from `javax.sql`, do not redefine it.
 
-Một listener cần implement **cả hai abstract methods**, nên nó không phải một `@FunctionalInterface` một-method lambda thông thường.
+A listener must implement **both abstract methods**, so it is not a single-method `@FunctionalInterface` lambda.
 
 ### 3.1. `statementClosed(StatementEvent event)`
 
-Driver gọi callback này khi phát hiện **PreparedStatement được đóng** và có listener đã đăng ký với `PooledConnection` liên quan.
+The driver invokes this callback when it detects a **PreparedStatement has been closed** and a listener is registered on the related `PooledConnection`.
 
-Trong pool, callback giúp manager biết một logical prepared statement không còn được borrower sử dụng và có thể bắt đầu quy trình **cache candidate / release / eviction**.
+In a pool, the callback informs the manager that a logical prepared statement is no longer held by a borrower, allowing **cache candidate / release / eviction** processing to begin.
 
-**Không tự động hiểu** rằng mọi statement đã đóng đều lập tức được cache:
-- Cache có thể disabled hoặc full.
-- Statement có thể không phù hợp để cache.
-- Application có thể đặt `setPoolable(false)`.
-- Statement có thể đã bị invalid trước đó.
-- Driver/pool có vendor-specific restrictions.
+**Do not automatically assume** every closed statement is immediately cached:
+- The cache may be disabled or full.
+- The statement may be unsuitable for caching.
+- The application may have called `setPoolable(false)`.
+- The statement may already have been invalidated earlier.
+- Driver/pool may impose vendor-specific restrictions.
 
-Callback chỉ cho biết **sự kiện đóng**, không đảm bảo reuse.
+The callback reports only the **close event**, not a guarantee of reuse.
 
 ### 3.2. `statementErrorOccurred(StatementEvent event)`
 
-Callback này xảy ra khi **driver xác định một PreparedStatement invalid**. Theo Javadoc, driver gọi method **ngay trước khi ném SQLException tương ứng cho application**.
+This callback fires when **the driver determines a PreparedStatement is invalid**. According to Javadoc, the driver calls this method **just before throwing the corresponding SQLException to the application**.
 
-Tầng pool có thể dùng callback để:
-- Đánh dấu statement đã invalid.
-- Evict cache entry liên quan.
-- Không tái sử dụng statement đó khi borrower gọi close sau lỗi.
-- Bảo đảm không để một prepared statement stale quay lại cache.
+The pool layer can use the callback to:
+- Mark the statement invalid.
+- Evict the related cache entry.
+- Avoid reusing that statement when the borrower calls close after the error.
+- Ensure a stale prepared statement never returns to the cache.
 
-**Quan trọng:** Đây **không phải** một callback cho *mọi* `SQLException` từ mọi `PreparedStatement`.
+**Important:** This is **not** a callback for *every* `SQLException` from every `PreparedStatement`.
 
-Ví dụ `INSERT` vi phạm unique constraint có thể ném `SQLIntegrityConstraintViolationException`/`SQLException` nhưng bản thân prepared statement vẫn hợp lệ cho một lần thực thi tiếp theo với tham số khác. Driver không có nghĩa vụ coi mọi lỗi SQL là “statement invalidation” và phát `statementErrorOccurred`. Ngược lại, một thay đổi DDL làm cached plan invalid là ví dụ rõ được Javadoc nêu.
+For example, an `INSERT` violating a unique constraint may throw `SQLIntegrityConstraintViolationException`/`SQLException`, yet the prepared statement itself remains valid for a subsequent execution with different parameters. Drivers are not obligated to treat every SQL error as “statement invalidation” and emit `statementErrorOccurred`. Conversely, a DDL change invalidating a cached plan is a clear example cited by Javadoc.
 
-Ngoài ra, `statementErrorOccurred` **không xử lý ngoại lệ thay ứng dụng**: driver vẫn ném `SQLException`, application vẫn phải bắt/rollback/retry theo business và transaction semantics.
+Furthermore, `statementErrorOccurred` **does not handle the exception on the application's behalf**: the driver still throws `SQLException`, and the application must still catch/roll back/retry per business and transaction semantics.
 
-## 4. `StatementEvent` mang dữ liệu gì?
+## 4. What Data Does `StatementEvent` Carry?
 
-Một sự kiện `javax.sql.StatementEvent` là subclass của `java.util.EventObject` và có:
+A `javax.sql.StatementEvent` is a subclass of `java.util.EventObject` and provides:
 
-| Method | Return type | Ý nghĩa |
+| Method | Return Type | Meaning |
 | --- | --- | --- |
-| `event.getSource()` | `Object` | `PooledConnection` nguồn phát event |
-| `event.getStatement()` | `PreparedStatement` | Statement đã đóng hoặc bị xác định invalid |
-| `event.getSQLException()` | `SQLException` | Exception driver chuẩn bị ném, hoặc `null` trong close-only constructor |
+| `event.getSource()` | `Object` | Source `PooledConnection` emitting the event |
+| `event.getStatement()` | `PreparedStatement` | Statement that was closed or determined invalid |
+| `event.getSQLException()` | `SQLException` | Exception the driver is about to throw, or `null` in close-only constructor |
 
-Constructors Java SE:
+Java SE constructors:
 
 ```java
 new StatementEvent(PooledConnection source,
@@ -157,9 +157,9 @@ new StatementEvent(PooledConnection source,
                    SQLException exception);
 ```
 
-**Constructor thứ nhất** mặc định đặt exception thành `null`. **Constructor thứ hai** lưu exception được truyền. Truyền `null` làm PooledConnection nguồn gây `IllegalArgumentException`; event phải có source hợp lệ.
+**The first constructor** sets exception to `null` by default. **The second constructor** stores the passed exception. Passing `null` as the source PooledConnection throws `IllegalArgumentException`; an event must have a valid source.
 
-Trong callback, thường đọc:
+Inside a callback, code typically reads:
 
 ```java
 @Override
@@ -171,28 +171,28 @@ public void statementErrorOccurred(StatementEvent event) {
 }
 ```
 
-Đây là **đoạn minh họa ở trong một class implement StatementEventListener**. Không gọi method JDBC trên `invalid` tùy tiện: nó đã bị driver đánh dấu invalid và có thể đang xử lý một lỗi. Thông tin này để pool nhận diện/evict, không để callback tự phát lại SQL.
+This is an **illustrative snippet inside a class implementing StatementEventListener**. Never arbitrarily invoke JDBC methods on `invalid`: the driver has already marked it invalid and may be in the middle of error handling. This info is for the pool to identify/evict, not for the callback to replay SQL.
 
-### 4.1. `getSource` không phải chính PreparedStatement
+### 4.1. `getSource` Is Not the PreparedStatement Itself
 
-Một lỗi dễ gặp là cast:
+A common mistake is casting:
 
 ```java
 PreparedStatement ps =
         (PreparedStatement) event.getSource();
 ```
 
-Đây là **anti-pattern**: `getSource()` là **`PooledConnection`** của event, còn `event.getStatement()` mới là `PreparedStatement`. Dùng đúng getter để tránh `ClassCastException` và cache invalidation sai resource.
+This is an **anti-pattern**: `getSource()` is the event's **`PooledConnection`**, whereas `event.getStatement()` is the `PreparedStatement`. Use the right getter to avoid `ClassCastException` and invalidating the wrong resource.
 
-### 4.2. SQLException trong event và exception application nhận
+### 4.2. SQLException in the Event vs Exception Received by the Application
 
-Với `statementErrorOccurred`, Javadoc nêu `getSQLException()` là exception driver **sắp ném**. Trong một implementation mô phỏng hợp đồng, listener nhìn thấy **cùng object exception** trước khi caller catch được nó. Điều này được kiểm thử trong chương trình chạy đầy đủ.
+For `statementErrorOccurred`, Javadoc states `getSQLException()` is the exception the driver **is about to throw**. In an implementation modeling this contract, the listener sees **the exact same exception object** before the caller catches it. This is tested in the full runnable program.
 
-Listener có thể ghi **SQLState**, vendor error code và dấu hiệu invalidation cho diagnostics, nhưng phải redact SQL/parameter values có thông tin nhạy cảm. Không giữ `SQLException` nặng trong cache mãi mãi; có thể chỉ lưu metadata cần thiết.
+Listeners can log **SQLState**, vendor error code, and invalidation signals for diagnostics, while redacting SQL/parameter values containing sensitive data. Do not retain heavy `SQLException` objects in cache indefinitely; store only needed metadata.
 
-## 5. Đăng ký listener ở đâu?
+## 5. Where Are Listeners Registered?
 
-`PooledConnection` khai báo:
+`PooledConnection` declares:
 
 ```java
 void addStatementEventListener(StatementEventListener listener);
@@ -200,7 +200,7 @@ void addStatementEventListener(StatementEventListener listener);
 void removeStatementEventListener(StatementEventListener listener);
 ```
 
-Ví dụ infrastructure code:
+Infrastructure code example:
 
 ```java
 PooledConnection physical = cpds.getPooledConnection();
@@ -208,46 +208,46 @@ StatementEventListener observer = new PoolStatementObserver();
 
 physical.addStatementEventListener(observer);
 try {
-    // Pool manager vận hành các logical Connections và statements.
+    // Pool manager operates logical Connections and statements.
 } finally {
     physical.removeStatementEventListener(observer);
     physical.close();
 }
 ```
 
-**Đây là pseudocode/minh họa, không standalone.** `cpds` cần là một `ConnectionPoolDataSource` được triển khai thật và `PoolStatementObserver` là implementation của bạn. Ứng dụng production không tự quản lý physical pool nếu framework đã làm điều đó; việc đóng PooledConnection trong finally ở đây là trách nhiệm **pool manager sau khi đã ngừng cho mượn**, không phải hành động của business request.
+**This is pseudocode/illustrative, not standalone.** `cpds` must be a real `ConnectionPoolDataSource` implementation and `PoolStatementObserver` your implementation. Production applications do not manage physical pools manually if a framework handles it; closing PooledConnection in `finally` here is the responsibility of the **pool manager after stopping lending**, not an action of a business request.
 
-### 5.1. Đăng ký theo `PooledConnection`, không theo `DataSource`
+### 5.1. Register on `PooledConnection`, Not `DataSource`
 
-`DataSource.getConnection()` trả `Connection` cho ứng dụng. Trong khi đó `ConnectionPoolDataSource.getPooledConnection()` được thiết kế cho connection-pool manager và trả `PooledConnection`.
+`DataSource.getConnection()` returns a `Connection` to the application. Meanwhile, `ConnectionPoolDataSource.getPooledConnection()` is designed for connection-pool managers and returns a `PooledConnection`.
 
-Không viết:
+Do not write:
 
 ```java
-// Sai về API:
+// API error:
 dataSource.addStatementEventListener(observer);
 connection.addStatementEventListener(observer);
 ```
 
-Vì `DataSource` và `java.sql.Connection` chuẩn **không có** methods như vậy. Chúng là methods trên **`javax.sql.PooledConnection`**.
+Because standard `DataSource` and `java.sql.Connection` **do not have** such methods. They are methods on **`javax.sql.PooledConnection`**.
 
-### 5.2. Đăng ký và hủy listener
+### 5.2. Registering and Removing Listeners
 
-Pool manager phải hủy registration khi không còn quan tâm tới events, đặc biệt khi:
-- Physical connection bị đóng/evict.
-- Pool shutdown/reconfiguration.
-- Listener thay thế bằng một instance khác.
-- Tầng monitoring/plugin đã uninstall.
+The pool manager must remove registrations when no longer interested in events, especially when:
+- The physical connection is closed/evicted.
+- Pool shutdown/reconfiguration occurs.
+- A listener is replaced by another instance.
+- A monitoring/plugin layer is uninstalled.
 
-Không bỏ quên registration nếu nó giữ reference tới pool manager, metrics registry hoặc objects có lifecycle dài. Nếu listener được đăng ký nhiều lần, semantics có thể phụ thuộc implementation; tạo một registration policy rõ và test.
+Never leave dangling registrations if they hold references to the pool manager, metrics registry, or long-lived objects. If a listener is registered multiple times, semantics may depend on implementation; establish a clear registration policy and test it.
 
-### 5.3. Đây là interface của `javax.sql`, không phải `jakarta.sql`
+### 5.3. These Are `javax.sql` Interfaces, Not `jakarta.sql`
 
-Trong Java SE 26, package vẫn là **`javax.sql`**, thuộc module `java.sql`. Việc các Jakarta EE APIs khác dùng prefix `jakarta.*` **không** biến các standard JDBC interfaces này thành `jakarta.sql`. Đừng đổi imports theo phỏng đoán.
+In Java SE 26, the package remains **`javax.sql`**, in module `java.sql`. The fact that other Jakarta EE APIs use the `jakarta.*` prefix **does not** rename these standard JDBC interfaces to `jakarta.sql`. Do not alter imports by guessing.
 
-## 6. Hai events trong trình tự thời gian
+## 6. Two Events in Timeline Order
 
-### 6.1. Đóng statement thông thường
+### 6.1. Normal Statement Close
 
 ```text
 Application borrows logical Connection
@@ -282,9 +282,9 @@ Application borrows logical Connection
    Logical statement remains closed
 ```
 
-Sơ đồ mô tả cơ chế sự kiện của JDBC. Thứ tự chi tiết giữa event, cache reset và physical cleanup có thể phụ thuộc driver/pool. **Không** dựa vào việc application nhận “thông báo trước” vì listener này thường thuộc infrastructure và được driver gọi nội bộ.
+The diagram illustrates JDBC's event mechanism. Exact ordering between event dispatch, cache reset, and physical cleanup can vary by driver/pool. **Do not** rely on the application receiving “advance notice” since this listener belongs to infrastructure and is invoked internally by the driver.
 
-### 6.2. Prepared statement invalid
+### 6.2. Invalid Prepared Statement
 
 ```text
 Cached/borrowed PreparedStatement
@@ -316,9 +316,9 @@ Driver throws corresponding SQLException
 Rollback / retry / error response policy
 ```
 
-**Điểm khác biệt trọng tâm:** callback `statementErrorOccurred` xảy ra **trước** exception được ném đến application, giúp pool dọn entry invalid sớm. Nó không đồng nghĩa query “tự retry thành công”, và không hứa một update thất bại là side-effect-free.
+**Core distinction:** the `statementErrorOccurred` callback runs **before** the exception is thrown to the application, letting the pool evict the invalid entry early. It does not mean the query “auto-retries and succeeds”, nor does it promise a failed update is side-effect-free.
 
-### 6.3. Đóng logical Connection
+### 6.3. Closing a Logical Connection
 
 ```text
 Application: connection.close()
@@ -333,11 +333,11 @@ ConnectionEventListener.connectionClosed(...)
 Physical connection recycled (pool-specific)
 ```
 
-Không nhầm **connectionClosed** với **statementClosed**. Một connection đóng không đương nhiên làm listener nhận một `StatementEvent` riêng cho mọi SQL statement từng chạy; điều đó phụ thuộc driver/implementation và resource-close propagation.
+Do not confuse **connectionClosed** with **statementClosed**. Closing a connection does not automatically cause the listener to receive a separate `StatementEvent` for every SQL statement ever executed; that depends on driver/implementation and resource-close propagation.
 
-## 7. `supportsStatementPooling` và `setPoolable`
+## 7. `supportsStatementPooling` and `setPoolable`
 
-Hai API liên quan nhưng **không giống** statement events:
+Two related APIs that are **not the same** as statement events:
 
 ### 7.1. `DatabaseMetaData.supportsStatementPooling()`
 
@@ -346,36 +346,36 @@ boolean supported =
         connection.getMetaData().supportsStatementPooling();
 ```
 
-Giá trị này cho biết **DBMS + JDBC driver có support statement pooling capability** theo metadata. Nó **không chứng minh**:
-- Ứng dụng đã bật statement cache.
-- Pool đang có cache entries.
-- Đã đăng ký `StatementEventListener`.
-- Cụ thể một prepared statement chắc chắn được reuse.
-- Cache capacity còn trống.
+This value indicates whether the **DBMS + JDBC driver supports statement pooling capability** per metadata. It **does not prove**:
+- The application enabled statement caching.
+- The pool currently holds cache entries.
+- A `StatementEventListener` is registered.
+- Any specific prepared statement is guaranteed to be reused.
+- Cache capacity has free space.
 
-Khi dùng `supportsStatementPooling`, nên kết hợp **pool configuration, driver documentation, metrics và integration tests**.
+When using `supportsStatementPooling`, combine it with **pool configuration, driver documentation, metrics, and integration tests**.
 
 ### 7.2. `Statement.setPoolable(boolean)`
 
-Javadoc Java SE 26:
+Java SE 26 Javadoc:
 
 ```java
 statement.setPoolable(true);
 boolean requested = statement.isPoolable();
 ```
 
-`setPoolable` là một **hint/yêu cầu** với statement-pool manager; manager **có quyền không áp dụng**. Nó áp dụng cho internal driver statement cache lẫn external statement caches.
+`setPoolable` is a **hint/request** to the statement-pool manager; the manager **is free to ignore it**. It applies to internal driver statement caches as well as external statement caches.
 
-Default theo JDBC:
-- `Statement` thông thường: **not poolable** khi tạo.
-- `PreparedStatement`: **poolable** khi tạo.
-- `CallableStatement`: **poolable** khi tạo.
+JDBC defaults:
+- Plain `Statement`: **not poolable** upon creation.
+- `PreparedStatement`: **poolable** upon creation.
+- `CallableStatement`: **poolable** upon creation.
 
-Vì vậy “PreparedStatement mặc định poolable” **không có nghĩa** tất cả drivers/pools thực tế đang bật prepared statement caching hoặc sẽ reuse object đó.
+Thus “PreparedStatement is poolable by default” **does not mean** all drivers/pools have prepared statement caching enabled or will reuse that object.
 
-### 7.3. Khi `setPoolable(false)` có tác dụng gì?
+### 7.3. What Does `setPoolable(false)` Do?
 
-Nếu application biết một statement không thích hợp để reuse, có thể đặt:
+If the application knows a statement is unsuitable for reuse, it can set:
 
 ```java
 try (PreparedStatement ps =
@@ -383,18 +383,18 @@ try (PreparedStatement ps =
     ps.setPoolable(false);
     ps.setLong(1, documentId);
     try (ResultSet rs = ps.executeQuery()) {
-        // Đọc kết quả.
+        // Read results.
     }
 }
 ```
 
-Đây là **snippet tích hợp**, cần `connection/documentId` và DB thật. `false` là hint, **không phải mệnh lệnh tuyệt đối**. Pool có thể quyết định giữ hoặc hủy entry theo cấu hình và policy.
+This is an **integration snippet** requiring a real `connection/documentId` and DB. `false` is a hint, **not an absolute command**. The pool may decide to keep or discard the entry based on its configuration and policy.
 
-Quan trọng: dù hint là false, `PreparedStatement.close()` vẫn đóng logical statement, và nếu infrastructure nhận `StatementEvent` thì callback đóng vẫn có thể được phát. **Pooling eligibility** khác **event notification**.
+Crucially: even if the hint is false, `PreparedStatement.close()` still closes the logical statement, and if infrastructure listens for `StatementEvent`, the close callback may still fire. **Pooling eligibility** differs from **event notification**.
 
-## 8. Mẫu implementation listener tối giản
+## 8. Minimal Listener Implementation Pattern
 
-Một listener dùng cho infrastructure có thể viết:
+An infrastructure listener can be written as:
 
 ```java
 import java.sql.PreparedStatement;
@@ -428,15 +428,15 @@ public final class LoggingStatementListener
 }
 ```
 
-Code trên là một **class Java có thể biên dịch** (lưu `LoggingStatementListener.java`), nhưng **không tự phát events** hoặc tạo database; nó phải được đăng ký bởi một `PooledConnection` implementation.
+The code above is a **compilable Java class** (save as `LoggingStatementListener.java`), but it **does not emit events on its own** or create a database; it must be registered on a `PooledConnection` implementation.
 
-Không tự đóng `statement` trong `statementClosed` callback vì nó đã đang được đóng. Không gọi `statement.executeQuery()` trong `statementErrorOccurred` vì driver đã xác định invalid. Với pool thật, cache invalidation phải ánh xạ đúng statement entry của đúng physical connection và bảo vệ concurrency.
+Do not close `statement` yourself inside the `statementClosed` callback since it is already closing. Never call `statement.executeQuery()` inside `statementErrorOccurred` because the driver marked it invalid. In a real pool, cache invalidation must map to the exact statement entry of the exact physical connection and protect against concurrency races.
 
-## 9. Chương trình thực hành hoàn chỉnh: mock PooledConnection + 41 kiểm thử
+## 9. Complete Practical Program: Mock PooledConnection + 41 Tests
 
-### 9.1. Thiết kế và phạm vi
+### 9.1. Design and Scope
 
-Chương trình Java 17 dưới đây dựng các thành phần:
+The Java 17 program below constructs these components:
 
 ```text
 FakePooledConnection
@@ -444,7 +444,7 @@ FakePooledConnection
   │
   ├── statementListeners:
   │    ├── PoolObserver
-  │    └── AuditObserver (đăng ký rồi gỡ)
+  │    └── AuditObserver (registered then removed)
   │
   ├── connectionListeners:
   │    └── ConnectionObserver
@@ -470,24 +470,24 @@ FakePooledConnection
                  └── Statement proxy (no StatementEvent)
 ```
 
-Tập tests cố tình có:
-- **Đăng ký hai listeners**, kiểm tra cả hai nhận event và việc `removeStatementEventListener` thật sự có tác dụng.
-- Kiểm tra **source identity** qua `event.getSource() == pooled`.
-- Kiểm tra **statement identity** qua `event.getStatement() == ps`.
-- Event đóng có `getSQLException() == null`.
-- Event invalid có **cùng SQLException object** mà `executeUpdate` ném sau callback.
-- Tách **invalidating error** khỏi một **ordinary SQL error** không làm cached statement invalid.
-- `setPoolable(false)` làm mock observer không chọn entry làm candidate nhưng callback đóng vẫn có.
-- `Statement` thường không gửi `StatementEvent`.
-- `ConnectionEventListener` nhận logical connection close, tách biệt khỏi statement events.
-- `PooledConnection.close()` là đóng physical resource, không phải logical connection close.
-- Một `StatementEvent` phải có source `PooledConnection` không null.
+The test suite intentionally checks:
+- **Registering two listeners**, verifying both receive events and `removeStatementEventListener` actually takes effect.
+- Checking **source identity** via `event.getSource() == pooled`.
+- Checking **statement identity** via `event.getStatement() == ps`.
+- Close event has `getSQLException() == null`.
+- Invalid event carries the **exact same SQLException object** that `executeUpdate` throws after the callback.
+- Separating an **invalidating error** from an **ordinary SQL error** that does not invalidate the cached statement.
+- `setPoolable(false)` stops the mock observer from picking the entry as a candidate, while the close callback still fires.
+- Plain `Statement` sends no `StatementEvent`.
+- `ConnectionEventListener` receives logical connection close, separate from statement events.
+- `PooledConnection.close()` closes the physical resource, not a logical connection close.
+- A `StatementEvent` must have a non-null `PooledConnection` source.
 
-**Cảnh báo:** `PoolObserver.candidates` trong fixture chỉ là **tập markers** để chứng minh pool manager có thể ghi nhận một event. Nó **không phải một statement cache thật** và **không tái sử dụng Java `PreparedStatement` đã đóng**. Production pool phải quản lý riêng physical/driver statement objects và logical handles. Việc test cache candidate theo identity ở đây chỉ minh họa *quyết định* caching/eviction, không mô tả chi tiết lifecycle của driver statement vật lý.
+**Warning:** `PoolObserver.candidates` in the fixture is only a **set of markers** proving a pool manager can record an event. It is **not a real statement cache** and **never reuses a closed Java `PreparedStatement`**. A production pool must separately manage physical/driver statement objects and logical handles. Tracking cache candidates by identity here only illustrates the caching/eviction *decision*, not the full lifecycle of a physical driver statement.
 
 ### 9.2. File `StatementPoolingEventsDemo.java`
 
-Lưu nguyên toàn bộ đoạn sau vào một file `StatementPoolingEventsDemo.java`.
+Save the entire block below into a single file `StatementPoolingEventsDemo.java`.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -1042,20 +1042,20 @@ public final class StatementPoolingEventsDemo {
 }
 ```
 
-### 9.3. Biên dịch và chạy
+### 9.3. Compile and Run
 
-Đặt terminal tại folder có `StatementPoolingEventsDemo.java`:
+Open a terminal in the folder containing `StatementPoolingEventsDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 StatementPoolingEventsDemo.java
 java StatementPoolingEventsDemo
 ```
 
-Các lệnh này chạy trên Linux/macOS hoặc Windows PowerShell có JDK 17+. Không cần JDBC driver bên ngoài, cơ sở dữ liệu thật, HikariCP, Maven hay Gradle.
+These commands run on Linux/macOS or Windows PowerShell with JDK 17+. No external JDBC driver, real database, HikariCP, Maven, or Gradle needed.
 
-Lưu ý: Code chạy vì `PooledConnection`, `StatementEventListener`, `StatementEvent`, `ConnectionEventListener` thuộc module **`java.sql`** của JDK. Dynamic proxy ở đây **chỉ hiện thực methods được test**; các methods còn lại ném `SQLFeatureNotSupportedException`.
+Note: The code runs because `PooledConnection`, `StatementEventListener`, `StatementEvent`, and `ConnectionEventListener` belong to JDK module **`java.sql`**. The dynamic proxy here **implements only the tested methods**; other methods throw `SQLFeatureNotSupportedException`.
 
-### 9.4. Stdout đã xác minh thực tế
+### 9.4. Actually Verified Stdout
 
 ```text
 PASS driver-reports-pooling
@@ -1102,42 +1102,42 @@ PASS event-requires-pooled-source
 passed=41
 ```
 
-Đã biên dịch với `javac --release 17` trên OpenJDK 24 và chạy thành công: **41/41 checks PASS**.
+Compiled with `javac --release 17` on OpenJDK 24 and ran successfully: **41/41 checks PASS**.
 
-### 9.5. Diễn giải kết quả kiểm thử
+### 9.5. Interpreting Test Results
 
-| Kiểm thử | Tình huống | Kết luận |
+| Test | Scenario | Conclusion |
 | --- | --- | --- |
-| `driver-reports-pooling` | Metadata trả `true` | Capability tồn tại trong mock, chưa nói cache thật đã active |
-| `prepared-default-poolable` | PreparedStatement mới | JDBC default hint là true |
-| `successful-prepared-execute` | Execute SQL giả lập "OK" | Statement có thể thực thi mà không có invalidation event |
-| `closed-event-fired` | Close logical prepared handle | Listener nhận callback |
-| `closed-event-source-is-pooled` | Kiểm tra `getSource` | Nguồn là đúng PooledConnection |
-| `closed-event-statement-identity` | Kiểm tra `getStatement` | Đúng PreparedStatement đã đóng |
-| `closed-event-exception-null` | Close-only constructor | Không có SQLException đính kèm |
-| `closed-becomes-cache-candidate` | Observer bookkeeping | Có thể đánh dấu entry eligible |
-| `logical-prepared-closed` | Sau `ps.close` | App không dùng lại handle |
-| `double-close-does-not-repeat-event` | Close hai lần | Mock không double-notify |
-| `second-listener-received-close` | Có hai subscribers | Cả hai nhận event trong mock |
-| `invalid-error-before-exception` | Invalidating execute | Callback chạy **trước** khi caller catch |
-| `invalid-error-same-sql-exception` | So error object identity | Event mang đúng exception được ném |
-| `invalid-entry-evicted` | Invalidation | Candidate bị loại bỏ |
-| `invalid-never-recached` | Close sau invalidation | Không đưa entry invalid về candidate set |
-| `ordinary-error-not-statement-invalidation` | SQL failure thông thường | Không mặc định coi mọi SQLException là invalidating |
+| `driver-reports-pooling` | Metadata returns `true` | Capability exists in mock; does not say real cache is active |
+| `prepared-default-poolable` | New PreparedStatement | Default JDBC hint is true |
+| `successful-prepared-execute` | Simulated SQL "OK" execute | Statement can execute without an invalidation event |
+| `closed-event-fired` | Close logical prepared handle | Listener receives callback |
+| `closed-event-source-is-pooled` | Check `getSource` | Source is the exact PooledConnection |
+| `closed-event-statement-identity` | Check `getStatement` | Exact closed PreparedStatement |
+| `closed-event-exception-null` | Close-only constructor | No SQLException attached |
+| `closed-becomes-cache-candidate` | Observer bookkeeping | Entry can be marked eligible |
+| `logical-prepared-closed` | After `ps.close` | App does not reuse handle |
+| `double-close-does-not-repeat-event` | Closed twice | Mock does not double-notify |
+| `second-listener-received-close` | Two subscribers present | Both receive event in mock |
+| `invalid-error-before-exception` | Invalidating execute | Callback runs **before** caller catches |
+| `invalid-error-same-sql-exception` | Compare error object identity | Event carries the exact thrown exception |
+| `invalid-entry-evicted` | Invalidation | Candidate is removed |
+| `invalid-never-recached` | Close after invalidation | Invalid entry is not returned to candidate set |
+| `ordinary-error-not-statement-invalidation` | Ordinary SQL failure | Do not default every SQLException to invalidating |
 | `setpoolable-false-hint` | Opt-out pooling | Pooling hint false |
-| `optout-still-closed-event` | Opt-out rồi close | Hệ thống vẫn thấy close event |
-| `plain-statement-does-not-fire-statement-event` | `createStatement` thường | Không coi plain Statement là PreparedStatement event |
-| `removed-listener-gets-no-event` | Hủy registration | Không tiếp tục nhận event |
-| `logical-connection-close-event` | `Connection.close` | Event thuộc `ConnectionEventListener` |
-| `physical-still-open-after-logical-close` | Close logical handle | Physical mock vẫn tồn tại |
-| `pooled-close-marks-physical-closed` | Pool manager close | Kết thúc physical resource |
-| `event-requires-pooled-source` | `new StatementEvent(null,...)` | `IllegalArgumentException` đúng Javadoc |
+| `optout-still-closed-event` | Opt-out then close | System still sees close event |
+| `plain-statement-does-not-fire-statement-event` | Plain `createStatement` | Do not treat plain Statement as PreparedStatement event |
+| `removed-listener-gets-no-event` | Unregister listener | Stops receiving events |
+| `logical-connection-close-event` | `Connection.close` | Event belongs to `ConnectionEventListener` |
+| `physical-still-open-after-logical-close` | Close logical handle | Physical mock still alive |
+| `pooled-close-marks-physical-closed` | Pool manager close | Ends physical resource |
+| `event-requires-pooled-source` | `new StatementEvent(null,...)` | `IllegalArgumentException` per Javadoc |
 
-**Đối chiếu với driver thật:** Một lỗi SQL thường có thể làm statement invalid ở một driver/version khác; kết luận “ordinary SQL error không làm invalid” là **behavior của fixture trong tình huống được thiết kế**, không phải một luật JDBC rằng mã SQLState `23` không bao giờ invalidates. Ngược lại, driver cũng có thể bắt lỗi nhưng không phát sự kiện nếu statement pooling integration không được triển khai. Cần test theo driver và pool thực tế.
+**Comparison with real drivers:** An ordinary SQL error may invalidate a statement in another driver/version; the finding “ordinary SQL error does not invalidate” is **behavior of the fixture in its designed scenario**, not a JDBC rule that SQLState `23` never invalidates. Conversely, a driver might catch an error without emitting an event if statement pooling integration is not implemented. Test against the real driver and pool.
 
-## 10. Vì sao observer trong demo không phải cache thật?
+## 10. Why the Observer in the Demo Is Not a Real Cache
 
-Trong code `PoolObserver`:
+In `PoolObserver`:
 
 ```java
 final Set<PreparedStatement> candidates =
@@ -1146,61 +1146,61 @@ final Set<PreparedStatement> invalid =
         Collections.newSetFromMap(new IdentityHashMap<>());
 ```
 
-Khi `statementClosed` được gọi, observer ghi nhận **identity của logical statement** để mô phỏng quyết định cache. Khi `statementErrorOccurred` xảy ra, observer đánh dấu invalid và loại khỏi candidates. Cách đó minh họa nguyên tắc **“đừng reuse entry đã invalid”**.
+When `statementClosed` is called, the observer records **the logical statement's identity** to simulate a caching decision. When `statementErrorOccurred` occurs, the observer marks it invalid and removes it from candidates. That illustrates the rule **“never reuse an invalidated entry”**.
 
-Trong pool thực:
-- Cần ánh xạ logical statement handle → driver prepared-statement resource / cache entry.
-- Cache key thường phụ thuộc SQL text, schema, connection identity, result set options và driver settings.
-- Cần xử lý cleanup state, liveness, transaction boundary, cache TTL/capacity, concurrency.
-- Không được trả lại **cùng logical `PreparedStatement` đã closed** cho application như thể nó còn mở.
-- Các error events có thể đến gần đồng thời với close. Pool cần tránh case **evicted rồi bị close reinsert**.
-- Event source là `PooledConnection` nên các entries phải được scope theo physical connection tương ứng; không dùng statement identity từ pool A để xóa entry pool B.
+In a real pool:
+- Must map logical statement handle → driver prepared-statement resource / cache entry.
+- Cache key typically depends on SQL text, schema, connection identity, result set options, and driver settings.
+- Must handle state cleanup, liveness, transaction boundaries, cache TTL/capacity, and concurrency.
+- Must never return the **same closed logical `PreparedStatement`** to the application as if it were still open.
+- Error events can arrive concurrently with close. The pool must avoid **evicted then reinserted by close**.
+- Because event source is `PooledConnection`, entries must be scoped to their physical connection; never use statement identity from pool A to evict an entry in pool B.
 
-Nếu muốn implement một statement cache production, đây là một bài toán infrastructure phức tạp; hãy dùng pool/driver được duy trì và test theo documentation. Demo của bài **không khuyến nghị tự xây cache** bằng Set của closed statements.
+Implementing a production statement cache is a complex infrastructure problem; use a maintained pool/driver and test per its documentation. The demo **does not recommend building your own cache** using a Set of closed statements.
 
-## 11. Chiến lược invalidation trong production
+## 11. Invalidation Strategy in Production
 
-### 11.1. Khi nhận `statementErrorOccurred`
+### 11.1. Upon Receiving `statementErrorOccurred`
 
-Pool manager nên có các bước logic:
+The pool manager should follow these logical steps:
 
-1. Xác định `PooledConnection` nguồn qua `event.getSource()`.
-2. Xác định PreparedStatement qua `event.getStatement()`.
-3. Nhận `SQLException` để ghi diagnostics an toàn và biết driver đã phát hiện invalidation.
-4. Đánh dấu cache entry liên quan là **invalid** theo identity/key đúng của pool.
-5. Evict hoặc ngăn entry đó quay lại cache khi borrower close.
-6. Giải phóng underlying statement resources theo quyền sở hữu của pool/driver.
-7. Không làm mất `SQLException` application cần nhận; không retry query trong callback.
+1. Identify the source `PooledConnection` via `event.getSource()`.
+2. Identify the PreparedStatement via `event.getStatement()`.
+3. Inspect `SQLException` to record safe diagnostics and note that the driver detected invalidation.
+4. Mark the corresponding cache entry **invalid** by the pool's exact identity/key.
+5. Evict or prevent that entry from returning to cache when the borrower closes it.
+6. Release underlying statement resources according to pool/driver ownership.
+7. Do not drop the `SQLException` the application needs to receive; never retry queries inside the callback.
 
-### 11.2. Khi nhận `statementClosed`
+### 11.2. Upon Receiving `statementClosed`
 
-Pool manager nên:
+The pool manager should:
 
-1. Xác định entry (nếu pool có cache).
-2. Nếu entry đã invalid → **không tái sử dụng**, phải dispose theo policy.
-3. Nếu không invalid và ứng dụng/manager muốn pooling → cân nhắc caching.
-4. Nếu cache đầy/disabled → đóng physical statement resource theo quyền sở hữu.
-5. Không expose closed logical handle trở lại ứng dụng.
+1. Locate the entry (if the pool caches).
+2. If the entry is already invalid → **do not reuse**, dispose per policy.
+3. If not invalid and application/manager wants pooling → consider caching.
+4. If cache is full/disabled → close underlying physical statement resource per ownership.
+5. Never expose a closed logical handle back to the application.
 
-Có thể có thứ tự `statementErrorOccurred` rồi `statementClosed` cho cùng statement: demo đã test case này. Nếu listener viết `statementClosed` thành “always cache”, entry invalid sẽ quay lại cache. Vì thế **invalidation status phải thắng close event**.
+The sequence `statementErrorOccurred` followed by `statementClosed` can occur for the same statement: the demo tested this case. If a listener writes `statementClosed` as “always cache”, the invalid entry re-enters the cache. Therefore **invalidation status must beat close events**.
 
-### 11.3. Một SQLException không có nghĩa statement invalid
+### 11.3. An SQLException Does Not Mean the Statement Is Invalid
 
-Ví dụ:
+Examples:
 - Unique constraint violation.
-- Dữ liệu bind không hợp lệ.
+- Invalid bind data.
 - SQL timeout/lock wait.
 - Permission/transaction conflict.
-- DDL làm cached plan stale.
-- Lỗi driver/server connection.
+- DDL making cached plan stale.
+- Driver/server connection error.
 
-**Không** tự suy tất cả các lỗi trên đều phải phát `statementErrorOccurred`. Chỉ khi driver **xác định PreparedStatement invalid** thì API event liên quan được sử dụng. Pool cũng có thể áp quy tắc eviction/health-check riêng, nhưng đó là **pool policy**, không phải tự động là JDBC StatementEvent contract.
+**Do not** assume all errors above must fire `statementErrorOccurred`. Only when the driver **determines a PreparedStatement is invalid** is this event API used. Pools may also enforce their own eviction/health-check rules, but those are **pool policies**, not automatically the JDBC StatementEvent contract.
 
-Nếu connection vật lý hỏng, tầng `ConnectionEventListener.connectionErrorOccurred` và connection pool liveness policy có thể cần xử lý; evict một statement không thay được reconnect.
+If the physical connection breaks, `ConnectionEventListener.connectionErrorOccurred` and the connection pool's liveness policy may need to act; evicting one statement does not substitute for reconnecting.
 
-## 12. Liên hệ với ngoại lệ JDBC
+## 12. Connection to JDBC Exceptions
 
-Bài thuộc **Ngoại lệ JDBC**, nên cần hiểu cách exception được truyền:
+This lesson belongs to **JDBC Exceptions**, so it is essential to understand how exceptions propagate:
 
 ```text
 Driver detects invalid PreparedStatement
@@ -1222,13 +1222,13 @@ try/catch SQLException around execute...
 Transaction rollback/recovery/business response
 ```
 
-Listener **không ném lại SQLException hộ ứng dụng** và không thể chuyển một query lỗi thành query thành công.
+The listener **does not rethrow SQLException on the application's behalf** and cannot turn a failing query into a succeeding query.
 
-Một application có thể nhận `SQLSyntaxErrorException`, `SQLRecoverableException`, `SQLTimeoutException` hoặc `SQLException` theo điều kiện. Tên subclass không tự cho biết statement cần evict hay không; Javadoc của `StatementEventListener` dựa vào **driver xác định invalid**. Pool không nên chỉ dùng `getSQLState()` để phát lại event do giả định.
+An application may receive `SQLSyntaxErrorException`, `SQLRecoverableException`, `SQLTimeoutException`, or `SQLException` depending on conditions. The subclass name does not by itself indicate whether the statement needs eviction; `StatementEventListener` Javadoc relies on **driver-detected invalidation**. Pools should not inspect `getSQLState()` alone to replay events by assumption.
 
-### 12.1. Ví dụ driver-detected invalidation
+### 12.1. Example of Driver-Detected Invalidation
 
-Một database có thể invalidate prepared statement sau DDL thay đổi bảng, như Javadoc dùng làm ví dụ. Driver phát hiện prepared statement unusable và gọi:
+A database may invalidate a prepared statement after DDL alters a table, as Javadoc uses as an example. The driver detects the prepared statement is unusable and invokes:
 
 ```java
 listener.statementErrorOccurred(
@@ -1236,99 +1236,99 @@ listener.statementErrorOccurred(
 throw error;
 ```
 
-Đây là **snippet mô tả hành vi của mock/driver**, không là code application nên tự chèn vào `catch(SQLException)`. Driver hoặc pool implementation mới là bên phát StatementEvent. App chỉ xử lý `SQLException` nhận được ở `execute`.
+This is a **snippet describing mock/driver behavior**, not code an application should insert into `catch(SQLException)`. The driver or pool implementation is the party emitting StatementEvent. The app simply handles the `SQLException` received from `execute`.
 
-### 12.2. Query timeout có phải statementErrorOccurred không?
+### 12.2. Is Query Timeout `statementErrorOccurred`?
 
-**Không mặc định.** Một timeout chỉ cho thấy thời gian thực thi statement đã vượt ngưỡng; driver có thể cancel thành công và prepared statement vẫn hợp lệ. Nhưng một timeout do connection hỏng cũng có thể làm resource invalid tùy driver.
+**Not by default.** A timeout only shows statement execution exceeded a limit; the driver may cancel successfully and the prepared statement remain valid. However, a timeout caused by a broken connection may also invalidate the resource depending on the driver.
 
-Không dùng listener này như hệ thống telemetry cho mọi query timeout; dùng application tracing, metrics, JDBC exception handling và driver/pool-specific instrumentation.
+Do not use this listener as telemetry for all query timeouts; use application tracing, metrics, JDBC exception handling, and driver/pool-specific instrumentation.
 
-### 12.3. Lỗi connection có phải statementErrorOccurred không?
+### 12.3. Is a Connection Error `statementErrorOccurred`?
 
-Lỗi connection thường liên quan đến `ConnectionEventListener.connectionErrorOccurred` và pool's physical connection eviction policy. Một lỗi nghiêm trọng có thể làm nhiều statements trên cùng connection bị invalid, nhưng event mechanism và recovery scope khác.
+Connection errors usually relate to `ConnectionEventListener.connectionErrorOccurred` and the pool's physical connection eviction policy. A severe error may invalidate many statements on the same connection, yet the event mechanism and recovery scope differ.
 
-Nếu underlying physical connection đã chết, retry cùng statement object thường không hợp lệ. Cần đóng borrowed handles và lấy connection mới theo recovery policy; không cố “cache lại” prepared statements trên kết nối hỏng.
+If the underlying physical connection is dead, retrying the same statement object is usually invalid. Close borrowed handles and acquire a new connection per recovery policy; never try to “re-cache” prepared statements on a broken connection.
 
-## 13. Cách kiểm tra statement pooling có thực sự hoạt động
+## 13. How to Verify Statement Pooling Is Actually Working
 
-### 13.1. Metadata chỉ là một phần
+### 13.1. Metadata Is Only Part of It
 
 ```java
 boolean supported = connection.getMetaData()
         .supportsStatementPooling();
 ```
 
-Kết quả `true` chỉ nói driver/database support capability. Bạn còn cần biết pool configuration, statement cache enabled, limits, driver-side cache, underlying connection scope.
+A `true` result means only that the driver/database supports the capability. You still need to know pool configuration, whether statement cache is enabled, limits, driver-side caches, and underlying connection scope.
 
-`Statement.isPoolable()` cũng chỉ cho biết flag/hint trên statement; nó không chứng minh cache hit.
+`Statement.isPoolable()` also reports only a flag/hint on the statement; it does not prove a cache hit.
 
-### 13.2. Quan sát metrics
+### 13.2. Observing Metrics
 
-Nếu pool/driver cung cấp telemetry, hãy theo dõi:
+If the pool/driver provides telemetry, monitor:
 - Prepared statement cache hits/misses.
-- Number of cached entries theo physical connection.
+- Number of cached entries per physical connection.
 - Statement close events.
-- Invalidation events và evictions.
+- Invalidation events and evictions.
 - Cache entry age, capacity, memory footprint.
-- Physical connections idle/active.
-- Query/prepare latency trước/sau bật caching.
+- Idle/active physical connections.
+- Query/prepare latency before/after enabling caching.
 - Number of invalid cached plan failures.
-- SQL error rate và connection reset rate.
+- SQL error rate and connection reset rate.
 
-Không tự tạo một SQL text cache toàn app rồi suy nó tương đương prepared statement cache phía driver. Cache scope theo physical connection và session state có thể rất quan trọng.
+Do not build an app-wide SQL text cache yourself and assume it equals a driver-side prepared statement cache. Cache scoping by physical connection and session state can be critical.
 
-### 13.3. Test DDL invalidation trên database thật
+### 13.3. Testing DDL Invalidation on a Real Database
 
-Ví dụ với test-only DB có hỗ trợ statement pooling:
-1. Mở pooled connection, register listener của infrastructure.
-2. Tạo prepared statement tham chiếu một table tạm.
-3. Thực thi thành công và đóng logical statement.
-4. Dùng DDL thay đổi/drop/recreate table theo transaction constraints của DB.
-5. Mượn statement cùng SQL và làm driver phát hiện cached plan invalid.
-6. Ghi event và SQLException thật.
-7. Xác minh pool evict entry invalid; query sau chạy bằng statement mới nếu appropriate.
-8. Kiểm tra connection vẫn khỏe hay cần reconnect, theo vendor behavior.
+Example on a test-only DB supporting statement pooling:
+1. Open a pooled connection and register infrastructure listeners.
+2. Create a prepared statement referencing a temporary table.
+3. Execute successfully and close the logical statement.
+4. Use DDL to alter/drop/recreate the table per DB transaction constraints.
+5. Borrow a statement with the same SQL and cause the driver to detect the cached plan is invalid.
+6. Record the real event and SQLException.
+7. Verify the pool evicts the invalid entry; subsequent queries run with a new statement if appropriate.
+8. Check whether the connection stays healthy or needs reconnecting, per vendor behavior.
 
-**Cần test isolation**. Không chạy destructive DDL trên production tables. Một số databases tự reprepare hoặc invalidate theo cơ chế khác và **không phát sự kiện đúng như scenario giả định**. Integration test phải chấp nhận behavior được tài liệu hóa của driver, không ép mọi DB có cùng events.
+**Test isolation is required.** Never run destructive DDL on production tables. Some databases re-prepare automatically or invalidate via other mechanisms and **do not emit events matching an assumed scenario**. Integration tests must accept the driver's documented behavior rather than forcing every DB to emit identical events.
 
-## 14. Concurrency, listener thread và tính an toàn
+## 14. Concurrency, Listener Threading, and Safety
 
-### 14.1. Callback chạy trên thread nào?
+### 14.1. Which Thread Runs the Callback?
 
-Javadoc của `StatementEventListener` mô tả notification contract, **không quy định listener luôn chạy trên một background thread riêng**. Một implementation có thể gọi callback ngay trên đường xử lý close/execute của application hoặc một thread nội bộ.
+`StatementEventListener` Javadoc specifies the notification contract and **does not mandate that listeners always run on a separate background thread**. An implementation may invoke callbacks directly on the application's close/execute path or on an internal thread.
 
-Vì vậy callback nên:
-- Ngắn và non-blocking càng tốt.
-- Không chờ một global lock dài hoặc làm I/O mạng nặng.
-- Không gọi SQL lần nữa trên statement đã invalid.
-- Không throw unchecked exceptions tùy ý làm gián đoạn driver callback path.
-- Đồng bộ state cache đúng cách với nhiều connection/worker threads.
-- Chỉ ghi metrics/logging an toàn, không serialize các `PreparedStatement` references ra ngoài.
+Therefore callbacks should:
+- Be as short and non-blocking as possible.
+- Never wait on a long global lock or perform heavy network I/O.
+- Never invoke SQL again on an invalidated statement.
+- Never throw arbitrary unchecked exceptions that disrupt the driver callback path.
+- Synchronize cache state properly across multiple connection/worker threads.
+- Record only safe metrics/logging, without serializing `PreparedStatement` references outward.
 
-Demo dùng `CopyOnWriteArrayList` để mô phỏng danh sách listeners và `IdentityHashMap` cho test identity. Đó là sự lựa chọn **single-thread fixture**. Một production cache không thể chỉ dùng `IdentityHashMap` không khóa rồi giả định safe khi callback đồng thời; cần concurrency strategy rõ ràng và test race conditions.
+The demo uses `CopyOnWriteArrayList` to simulate the listener list and `IdentityHashMap` for identity testing. That is a **single-thread fixture** choice. A production cache cannot simply use an unsynchronized `IdentityHashMap` and assume thread safety under concurrent callbacks; an explicit concurrency strategy and race-condition tests are required.
 
-### 14.2. Race giữa invalidation và close
+### 14.2. Race Between Invalidation and Close
 
-Một race có thể xảy ra:
-- Thread A phát hiện statement invalid.
-- Thread B hoặc cleanup path đóng logical statement.
-- `statementClosed` handler thấy “poolable” và cố đưa entry vào cache.
-- `statementErrorOccurred` sau đó evict hoặc ngược lại.
+A race can occur:
+- Thread A detects the statement is invalid.
+- Thread B or cleanup path closes the logical statement.
+- `statementClosed` sees “poolable” and tries to insert the entry into cache.
+- `statementErrorOccurred` evicts afterward, or vice versa.
 
-Tầng pool nên có **state transition** rõ, ví dụ `ACTIVE → CLOSING → INVALID/RELEASED`, bảo đảm **INVALID là trạng thái cấm reuse** bất kể event order. Một atomic state machine sẽ phù hợp hơn một cặp booleans không đồng bộ.
+The pool layer should have explicit **state transitions**, e.g. `ACTIVE → CLOSING → INVALID/RELEASED`, ensuring **INVALID forbids reuse** regardless of event order. An atomic state machine is better than a pair of unsynchronized booleans.
 
-### 14.3. Kỹ thuật identity
+### 14.3. Identity Techniques
 
-Nếu pool phải theo dõi một prepared statement proxy cụ thể, object identity thường khác logical equality. `IdentityHashMap` trong fixture là một cách minh họa map theo identity thay vì tin `equals/hashCode` của proxy. Nhưng khi resource được recycle, cache key còn cần physical connection ID, SQL text và statement options; identity alone **không đủ** để quản lý toàn bộ cache production.
+When a pool must track a specific prepared statement proxy, object identity often differs from logical equality. `IdentityHashMap` in the fixture illustrates mapping by identity rather than trusting proxy `equals/hashCode`. However, when resources are recycled, cache keys also need physical connection ID, SQL text, and statement options; identity alone **is not enough** to manage an entire production cache.
 
-### 14.4. Hạn chế giữ reference lâu dài
+### 14.4. Avoid Retaining Long-Lived References
 
-`StatementEvent` chứa `PreparedStatement`, còn `getSource` chứa `PooledConnection`. Nếu listener gửi event object vào queue dài hạn hoặc giữ trong global metrics registry, nó có thể vô tình giữ physical resources sống lâu hơn cần thiết. Chỉ trích xuất metadata cần thiết, không cache raw events/Statements sau disposal.
+`StatementEvent` holds `PreparedStatement`, and `getSource` holds `PooledConnection`. If a listener pushes event objects onto a long-lived queue or keeps them in a global metrics registry, it may inadvertently keep physical resources alive longer than necessary. Extract only needed metadata; do not cache raw events/Statements after disposal.
 
-## 15. Mẫu sử dụng chuẩn trong ứng dụng bình thường
+## 15. Standard Usage Pattern in Ordinary Applications
 
-Trong phần lớn business code, **không cần tự đăng ký StatementEventListener**. Hãy dùng:
+In most business code, **you do not need to register StatementEventListener manually**. Use:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -1339,265 +1339,265 @@ try (Connection connection = dataSource.getConnection();
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
             String name = rs.getString("name");
-            // Xử lý tên khách hàng theo business rules.
+            // Process customer name per business rules.
         }
     }
 }
 ```
 
-Đây là **snippet tích hợp**, cần `javax.sql.DataSource`, imports từ `java.sql`, `customerId` và database schema thật. Logic kết nối và transaction thuộc policy ứng dụng.
+This is an **integration snippet** requiring `javax.sql.DataSource`, imports from `java.sql`, `customerId`, and a real database schema. Connection and transaction logic follow application policy.
 
-Application cần:
-- Đóng `PreparedStatement` bằng try-with-resources, **kể cả khi pool có cache**.
-- Không giữ statement sau close hoặc giữa các requests.
-- Không gọi `PooledConnection.close()` trực tiếp.
-- Xử lý `SQLException` phù hợp, không dùng listener để “bắt mọi lỗi”.
-- Để pool/driver làm statement caching/invalidation theo contract.
+Applications should:
+- Close `PreparedStatement` via try-with-resources, **even when the pool caches**.
+- Never hold a statement after close or across requests.
+- Never call `PooledConnection.close()` directly.
+- Handle `SQLException` appropriately; never use the listener to “catch all errors”.
+- Let the pool/driver handle statement caching/invalidation per contract.
 
-### 15.1. Nếu cần giám sát PreparedStatement errors?
+### 15.1. What If You Need to Monitor PreparedStatement Errors?
 
-Dùng instrumentation ở tầng query execution như tracing/metrics/JDBC proxy logging hoặc pool-specific metrics nếu mục tiêu là **mọi SQL errors**. `StatementEventListener` chỉ được thiết kế cho statement pooling lifecycle, không phải một callback chung cho mọi SQL operation.
+Use query-execution instrumentation such as tracing/metrics/JDBC proxy logging or pool-specific metrics if the goal is **all SQL errors**. `StatementEventListener` is designed strictly for the statement pooling lifecycle, not as a general callback for every SQL operation.
 
-### 15.2. Nếu không có pooling?
+### 15.2. What If There Is No Pooling?
 
-Không nên tự lắp listener phức tạp khi driver/pool không dùng `PooledConnection` statement event mechanism. Một `DriverManager.getConnection()` bình thường trả `Connection`; không có chuẩn API để gọi `connection.addStatementEventListener(...)` trên đó. Kiểm tra requirements thực sự trước khi thêm abstraction.
+Do not wire up complex listeners when the driver/pool does not use the `PooledConnection` statement event mechanism. An ordinary `DriverManager.getConnection()` returns a `Connection`; there is no standard API to call `connection.addStatementEventListener(...)` on it. Verify actual requirements before adding abstractions.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-**1. Đăng ký `StatementEventListener` lên `Connection` thay vì `PooledConnection`.**  
-Sai API. Listener registration methods thuộc `javax.sql.PooledConnection`.
+**1. Registering `StatementEventListener` on `Connection` instead of `PooledConnection`.**  
+Wrong API. Listener registration methods belong to `javax.sql.PooledConnection`.
 
-**2. Tưởng `StatementEventListener` được gọi với mọi `Statement` thông thường.**  
-Không. Contract nói về `PreparedStatement` trong statement pool; đừng nhầm `Connection.createStatement()` với `prepareStatement()`.
+**2. Assuming `StatementEventListener` is called for every plain `Statement`.**  
+No. The contract covers `PreparedStatement` in a statement pool; do not confuse `Connection.createStatement()` with `prepareStatement()`.
 
-**3. Tưởng mọi `SQLException` từ `PreparedStatement` là `statementErrorOccurred`.**  
-Sai. Callback này dành cho trường hợp **driver xác định statement invalid**, không phải mọi query failure.
+**3. Assuming every `SQLException` from `PreparedStatement` triggers `statementErrorOccurred`.**  
+Wrong. This callback is for **driver-detected statement invalidation**, not every query failure.
 
-**4. Tưởng `statementClosed` đồng nghĩa cache hit hoặc statement chắc chắn được reuse.**  
-Không. Callback chỉ phát sự kiện đóng; pool quyết định caching.
+**4. Assuming `statementClosed` means a cache hit or guaranteed statement reuse.**  
+No. The callback only emits the close event; the pool decides caching.
 
-**5. Tưởng `statementErrorOccurred` thay thế application `catch(SQLException)`.**  
-Không. Driver gọi callback trước rồi ném exception cho application.
+**5. Assuming `statementErrorOccurred` replaces application `catch(SQLException)`.**  
+No. The driver invokes the callback first and then throws the exception to the application.
 
-**6. Tưởng `event.getSource()` là `PreparedStatement`.**  
-Sai. `getSource()` là `PooledConnection`; `getStatement()` mới là PreparedStatement.
+**6. Assuming `event.getSource()` is the `PreparedStatement`.**  
+Wrong. `getSource()` is the `PooledConnection`; `getStatement()` is the PreparedStatement.
 
-**7. Tưởng `getSQLException()` trên close-only event không bao giờ null.**  
-Sai. Constructor đóng hai tham số dùng `null` cho exception.
+**7. Assuming `getSQLException()` on a close-only event is never null.**  
+Wrong. The two-argument close constructor sets the exception to `null`.
 
-**8. Nhận invalid event nhưng không evict cache entry.**  
-Dễ trả lại stale statement sau close; đánh dấu invalid rồi loại cache.
+**8. Receiving an invalid event without evicting the cache entry.**  
+Risks handing back a stale statement after close; mark invalid and evict from cache.
 
-**9. Luôn cache mọi statement khi nhận `statementClosed`.**  
-Không kiểm tra invalid/poolable/capacity dễ đưa resource hỏng vào cache.
+**9. Always caching every statement on `statementClosed`.**  
+Failing to check invalid/poolable/capacity risks putting broken resources into the cache.
 
-**10. Coi `setPoolable(false)` là lệnh bắt buộc pool phải tuân.**  
-Không. Đây là hint, manager có quyền bỏ qua.
+**10. Treating `setPoolable(false)` as a mandatory command the pool must obey.**  
+No. It is a hint, and the manager may ignore it.
 
-**11. Coi `PreparedStatement` mặc định poolable nghĩa cache tự bật.**  
-Không. Metadata, config và implementation quyết định cache thực tế.
+**11. Assuming `PreparedStatement` being poolable by default means caching is automatically on.**  
+No. Metadata, configuration, and implementation determine actual caching.
 
-**12. Coi `supportsStatementPooling() == true` chứng minh có listener được đăng ký.**  
-Không. Nó chỉ nói driver/database support capability.
+**12. Treating `supportsStatementPooling() == true` as proof a listener is registered.**  
+No. It only indicates driver/database capability support.
 
-**13. Đóng physical `PooledConnection` trong business request.**  
-Không. Pool sở hữu physical connection; app chỉ close logical `Connection`.
+**13. Closing physical `PooledConnection` inside a business request.**  
+No. The pool owns the physical connection; the app only closes the logical `Connection`.
 
-**14. Giữ lại closed logical `PreparedStatement` để reuse trực tiếp.**  
-Không. Handle đã đóng; pool có thể recycle underlying resource nhưng không được biến closed handle thành usable cho caller.
+**14. Keeping a closed logical `PreparedStatement` to reuse directly.**  
+No. The handle is closed; the pool may recycle the underlying resource, but must not make a closed handle usable to the caller.
 
-**15. Dùng `ConnectionEventListener` để thay `StatementEventListener`.**  
-Hai events khác cấp quản lý và payload khác nhau.
+**15. Using `ConnectionEventListener` in place of `StatementEventListener`.**  
+The two events belong to different management levels and carry different payloads.
 
-**16. Bắt `SQLTimeoutException` rồi phát `statementErrorOccurred` thủ công.**  
-Không đúng contract: timeout không tự chứng minh statement invalid, và driver/pool mới quản lý lifecycle event.
+**16. Catching `SQLTimeoutException` and manually firing `statementErrorOccurred`.**  
+Violates the contract: timeout does not prove the statement is invalid, and the driver/pool manages lifecycle events.
 
-**17. Listener thực hiện I/O hoặc SQL blocking dài trong callback.**  
-Có thể kéo dài close/execute path và tạo deadlock; giữ callback ngắn.
+**17. Listener performing long blocking I/O or SQL inside the callback.**  
+Can stall close/execute paths and cause deadlocks; keep callbacks short.
 
-**18. Không đồng bộ dữ liệu cache giữa threads.**  
-Dễ race invalidation/close, reuse stale entry. Áp dụng state machine/concurrency policy.
+**18. Failing to synchronize cache data across threads.**  
+Prone to invalidation/close races and reusing stale entries. Apply a state machine/concurrency policy.
 
-**19. Lưu raw `StatementEvent` lâu dài trong metrics/log queue.**  
-Có thể giữ reference tới PreparedStatement/PooledConnection, dẫn tới resource retention.
+**19. Storing raw `StatementEvent` objects indefinitely in metrics/log queues.**  
+Can retain references to PreparedStatement/PooledConnection, causing resource retention.
 
-**20. Không gỡ listener khi physical connection bị đóng.**  
-Làm rò references/registrations tùy implementation; quản lý lifecycle có chủ đích.
+**20. Failing to remove listeners when the physical connection closes.**  
+Leaks references/registrations depending on implementation; manage lifecycle intentionally.
 
-**21. Cho rằng event luôn tới trước cả SQL exception do application bắt.**  
-Chỉ có contract đó cho **driver-detected invalidation** của `statementErrorOccurred`, không phải mọi SQLException.
+**21. Assuming the event always arrives before any SQL exception caught by the application.**  
+That contract applies only to **driver-detected invalidation** in `statementErrorOccurred`, not every SQLException.
 
-**22. Quên gọi `PreparedStatement.close()` vì nghĩ pool tự dọn.**  
-Không. Caller phải giải phóng logical statement đúng scope.
+**22. Forgetting to call `PreparedStatement.close()` thinking the pool cleans up automatically.**  
+No. The caller must release logical statements in proper scope.
 
-**23. Tin rằng một test mock 41 PASS chứng minh driver production có statement cache thật.**  
-Không. Mock chỉ chứng minh Java contracts và model; cần test pool/driver/server đúng phiên bản.
+**23. Believing a 41-PASS mock test proves a production driver has real statement caching.**  
+No. The mock proves Java contracts and the model; test the exact pool/driver/server version.
 
-**24. Không phân biệt physical cache entry và logical statement identity.**  
-Candidate marker trong demo không phải underlying prepared statement resource để app tái sử dụng.
+**24. Failing to distinguish physical cache entries from logical statement identity.**  
+Candidate markers in the demo are not underlying prepared statement resources for apps to reuse.
 
-**25. Giữ cache entry theo SQL text duy nhất trên mọi physical connections.**  
-Prepared statements có thể gắn với session/schema/driver options; không dùng global SQL key đơn giản nếu driver không cho phép.
+**25. Keeping cache entries keyed solely by SQL text across all physical connections.**  
+Prepared statements may be bound to session/schema/driver options; avoid a simple global SQL key unless allowed by the driver.
 
-**26. Dùng `javax.sql` như một API cũ đã bị thay bởi `jakarta.sql`.**  
-Sai. Các JDBC pool event interfaces vẫn ở `javax.sql` trong Java SE 26.
+**26. Treating `javax.sql` as an old API replaced by `jakarta.sql`.**  
+Wrong. JDBC pool event interfaces remain in `javax.sql` in Java SE 26.
 
-## 17. Checklist cho pool/driver integration
+## 17. Checklist for Pool/Driver Integration
 
-Trước khi triển khai statement pooling hoặc listener tùy biến:
+Before implementing statement pooling or custom listeners:
 
-- [ ] Dùng đúng `javax.sql.PooledConnection` từ infrastructure, không làm ứng dụng tự quản lý physical connections.
-- [ ] Xác nhận driver/database support `DatabaseMetaData.supportsStatementPooling()` nhưng không coi nó là cache-enabled state.
-- [ ] Xác định statement cache là driver-side, pool-side hay application-server-side.
-- [ ] Đọc tài liệu driver/pool của **version đang chạy** về event dispatch, invalidation và cache.
-- [ ] Đăng ký `StatementEventListener` đúng physical PooledConnection.
-- [ ] Kiểm thử `statementClosed` mang `PooledConnection` nguồn và đúng PreparedStatement.
-- [ ] Kiểm thử close-only `StatementEvent.getSQLException()` có thể null.
-- [ ] Kiểm thử `statementErrorOccurred` có exception tương ứng trước khi SQL exception reaches application.
-- [ ] Đảm bảo invalid entry không quay lại cache sau close.
-- [ ] Không coi mọi lỗi SQL là invalidation, không hủy mọi cache entry một cách mù quáng.
-- [ ] Kiểm tra `Statement.setPoolable` chỉ là hint và default của PreparedStatement/Statement khác nhau.
-- [ ] Cấu hình capacity, eviction/TTL, reset statement state, metrics và physical connection scoping.
-- [ ] Kiểm tra thread safety của listener/cache và các race giữa error/close/shutdown.
-- [ ] Đóng logical `PreparedStatement` và `Connection` đúng scope; không để app đóng `PooledConnection`.
-- [ ] Gỡ listener khi không còn sử dụng; không giữ raw StatementEvent references lâu dài.
-- [ ] Dùng connection-event error path để xử lý physical connection failures; không thay bằng statement invalidation.
-- [ ] Integration-test với DB, driver, pool và schema migration/DDL của production.
-- [ ] Review performance khi bật statement caching: hits, misses, memory, session state, latency.
+- [ ] Use `javax.sql.PooledConnection` strictly from infrastructure, never managing physical connections in app code.
+- [ ] Verify driver/database support via `DatabaseMetaData.supportsStatementPooling()`, without treating it as cache-enabled state.
+- [ ] Identify whether the statement cache is driver-side, pool-side, or application-server-side.
+- [ ] Read driver/pool documentation for the **running version** regarding event dispatch, invalidation, and caching.
+- [ ] Register `StatementEventListener` on the physical PooledConnection.
+- [ ] Test that `statementClosed` carries the source `PooledConnection` and exact PreparedStatement.
+- [ ] Test that close-only `StatementEvent.getSQLException()` can be null.
+- [ ] Test that `statementErrorOccurred` carries the matching exception before the SQL exception reaches the application.
+- [ ] Ensure invalid entries cannot return to cache after close.
+- [ ] Do not treat every SQL error as invalidation, nor wipe every cache entry blindly.
+- [ ] Remember `Statement.setPoolable` is only a hint and `PreparedStatement`/`Statement` defaults differ.
+- [ ] Configure capacity, eviction/TTL, statement state reset, metrics, and physical connection scoping.
+- [ ] Verify thread safety of listeners/caches and races among error/close/shutdown.
+- [ ] Close logical `PreparedStatement` and `Connection` in proper scope; never let app code close `PooledConnection`.
+- [ ] Remove listeners when no longer used; do not hold raw StatementEvent references long-term.
+- [ ] Use the connection-event error path to handle physical connection failures; do not substitute statement invalidation.
+- [ ] Integration-test with production's DB, driver, pool, and schema migrations/DDL.
+- [ ] Review performance with statement caching enabled: hits, misses, memory, session state, latency.
 
-Checklist này dành cho những hệ thống **thực sự cần** quản lý statement pooling. Nếu ứng dụng chỉ thực thi SQL thông thường qua một pool đã được cấu hình, nên để framework quản lý listeners và không thêm code can thiệp.
+This checklist is for systems that **genuinely need** to manage statement pooling. If an application merely executes normal SQL through an already-configured pool, let the framework manage listeners without adding interfering code.
 
-## 18. Ma trận kiểm thử đề xuất
+## 18. Recommended Test Matrix
 
-| Kiểm thử | Fixture cần có | Điều xác minh |
+| Test | Required Fixture | What to Verify |
 | --- | --- | --- |
-| Register listener | `PooledConnection.addStatementEventListener` | Listener nhận sự kiện |
-| Remove listener | `removeStatementEventListener` | Không nhận events tiếp theo |
-| Two listeners | Hai subscribers | Cả hai được gọi khi còn đăng ký |
-| Closed event | `PreparedStatement.close()` | `statementClosed`, nguồn và statement đúng |
-| Close exception | `StatementEvent` 2-argument constructor | `getSQLException() == null` |
-| Error event | Driver phát hiện invalid | `statementErrorOccurred` trước khi throw |
-| Error identity | Event chứa SQLException | Object/fields trùng exception driver ném |
-| Invalidation evicts | Cache candidate tồn tại | Candidate bị loại, không reuse invalid entry |
-| Error then close | Statement invalid rồi close | Không reinsert invalid entry |
-| Ordinary SQL failure | Unique constraint violation giả lập | Không tự gọi invalidation event |
-| Default prepared hint | `PreparedStatement.isPoolable()` | true khi tạo |
-| Opt out pooling | `setPoolable(false)` | Hint false; pool policy vẫn quyết định |
-| Plain Statement | `Connection.createStatement()` | Không coi nó là PreparedStatement event |
+| Register listener | `PooledConnection.addStatementEventListener` | Listener receives events |
+| Remove listener | `removeStatementEventListener` | Receives no subsequent events |
+| Two listeners | Two subscribers | Both are called while registered |
+| Closed event | `PreparedStatement.close()` | `statementClosed`, right source and statement |
+| Close exception | 2-argument `StatementEvent` constructor | `getSQLException() == null` |
+| Error event | Driver detects invalid | `statementErrorOccurred` before throw |
+| Error identity | Event holds SQLException | Object/fields match driver-thrown exception |
+| Invalidation evicts | Cache candidate exists | Candidate removed; invalid entry not reused |
+| Error then close | Statement invalid then closed | Invalid entry not reinserted |
+| Ordinary SQL failure | Simulated unique constraint violation | Does not auto-fire invalidation event |
+| Default prepared hint | `PreparedStatement.isPoolable()` | true on creation |
+| Opt out pooling | `setPoolable(false)` | Hint false; pool policy still decides |
+| Plain Statement | `Connection.createStatement()` | Not treated as PreparedStatement event |
 | Logical connection close | `Connection.close` | `ConnectionEventListener.connectionClosed` |
-| Physical connection close | `PooledConnection.close` | Physical resource closed trong pool |
-| No new borrow after close | `PooledConnection` đã close | Driver/pool từ chối tạo logical handle |
+| Physical connection close | `PooledConnection.close` | Physical resource closed in pool |
+| No new borrow after close | Closed `PooledConnection` | Driver/pool refuses creating logical handle |
 | Event source not null | `new StatementEvent(null, ps)` | `IllegalArgumentException` |
-| Production DDL | DB có prepared plan invalidation | Driver/pool-specific evict/reprepare behavior |
-| Concurrent invalid/close | Hai threads/race | Invalid wins; không reuse stale entry |
-| Cache full | Capacity reached | LRU/eviction hoặc close resources an toàn |
+| Production DDL | DB with prepared plan invalidation | Driver/pool-specific evict/reprepare behavior |
+| Concurrent invalid/close | Two threads/race | Invalid wins; stale entry not reused |
+| Cache full | Capacity reached | Safe LRU/eviction or resource close |
 | Pool shutdown | Driver/pool shutdown | Listeners and cached resources cleaned |
-| Pool version upgrade | New driver/pool version | Không regression callback/eviction semantics |
+| Pool version upgrade | New driver/pool version | No regression in callback/eviction semantics |
 
-**Không viết tests giả định** mọi vendor chắc chắn emit StatementEvent trên một câu DDL đã chọn. Kiểm tra documentation của đúng driver trước, và chấp nhận vendor implementation có thể làm reprepare/cache invalidation ở lớp khác.
+**Do not write tests assuming** every vendor definitely emits StatementEvent on a chosen DDL statement. Check the exact driver documentation first, and accept that a vendor implementation may perform repreparation/cache invalidation at another layer.
 
-## 19. Bài tập tư duy
+## 19. Thought Exercises
 
-**Tình huống A:** App có `PreparedStatement` được lấy qua `Connection.prepareStatement`. Một câu lệnh bị unique-constraint violation. Có phải listener chắc chắn nhận `statementErrorOccurred` không?
+**Scenario A:** An app acquires a `PreparedStatement` via `Connection.prepareStatement`. A statement hits a unique-constraint violation. Is the listener guaranteed to receive `statementErrorOccurred`?
 
-**Không.** Driver chỉ gọi event này khi xác định prepared statement invalid. Dữ liệu vi phạm constraint không tự có nghĩa plan/resource đã invalid. Application vẫn bắt SQLException để xử lý constraint violation.
+**No.** The driver calls this event only when determining the prepared statement is invalid. Constraint-violating data does not automatically mean the plan/resource is invalid. The application still catches SQLException to handle the constraint violation.
 
-**Tình huống B:** `statementClosed` đã thêm entry vào candidates, sau đó `statementErrorOccurred` báo invalid. Có thể reuse entry không?
+**Scenario B:** `statementClosed` added an entry to candidates, then `statementErrorOccurred` reports invalid. Can the entry be reused?
 
-**Không.** Invalidation phải loại entry khỏi cache và ngăn reinsert. Cần đồng bộ và state machine đúng, đặc biệt khi callbacks concurrent.
+**No.** Invalidation must remove the entry from cache and prevent reinsertion. Proper synchronization and a state machine are needed, especially when callbacks are concurrent.
 
-**Tình huống C:** `StatementEvent.getSQLException() == null` trong close-only callback. Có phải driver quên gửi lỗi?
+**Scenario C:** `StatementEvent.getSQLException() == null` in a close-only callback. Did the driver forget to send the error?
 
-**Không.** Hai-argument `StatementEvent` constructor mặc định SQLException null. Event chỉ mô tả close, không phải invalidation error.
+**No.** The two-argument `StatementEvent` constructor defaults SQLException to null. The event describes only close, not an invalidation error.
 
-**Tình huống D:** `DatabaseMetaData.supportsStatementPooling() == true`, nhưng app không thấy statement cache hits. Có chắc driver lỗi?
+**Scenario D:** `DatabaseMetaData.supportsStatementPooling() == true`, yet the app sees zero statement cache hits. Is the driver definitely buggy?
 
-**Không.** Capability khác configuration/active cache; có thể pool không bật statement caching, cache key không match hoặc capacity/memory policy không cho reuse.
+**No.** Capability differs from configuration/active cache; the pool may not enable statement caching, cache keys may not match, or capacity/memory policy may disallow reuse.
 
-**Tình huống E:** `PreparedStatement.setPoolable(false)` rồi gọi close. Có thể vẫn có `statementClosed` event không?
+**Scenario E:** `PreparedStatement.setPoolable(false)` and then close is called. Can a `statementClosed` event still occur?
 
-**Có thể.** `setPoolable` chỉ là hint về caching; sự kiện đóng là notification khác. Mock đã test case này.
+**Possibly.** `setPoolable` is only a caching hint; the close event is a separate notification. The mock tested this case.
 
-**Tình huống F:** App gọi `connection.close()` trên pooled logical handle. Có chắc listener nhận `statementClosed` cho tất cả statements trước đây không?
+**Scenario F:** The app calls `connection.close()` on a pooled logical handle. Is the listener guaranteed to receive `statementClosed` for all prior statements?
 
-**Không.** Đó là connection lifecycle event; statement close events phụ thuộc driver và các statements còn active hay không.
+**No.** That is a connection lifecycle event; statement close events depend on the driver and whether statements are still active.
 
-**Tình huống G:** `statementErrorOccurred` chạy trước exception được throw. Listener có nên tự retry SQL không?
+**Scenario G:** `statementErrorOccurred` runs before the exception is thrown. Should the listener retry the SQL itself?
 
-**Không.** Nó là callback infrastructure để quản lý invalid resource. Retry theo transaction/business policy ở tầng thích hợp.
+**No.** It is an infrastructure callback for managing invalid resources. Retrying follows transaction/business policy at the appropriate layer.
 
-**Tình huống H:** Có thể tự sử dụng `StatementEventListener` thay vì application JDBC SQL exception handler không?
+**Scenario H:** Can you use `StatementEventListener` in place of the application's JDBC SQL exception handler?
 
-**Không.** Các callbacks chỉ quan sát statement pooling lifecycle; business code vẫn xử lý SQLException/rollback/error response.
+**No.** These callbacks only observe the statement pooling lifecycle; business code still handles SQLException/rollback/error responses.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. `StatementEventListener` nằm trong package nào?**  
-`javax.sql`, module `java.sql`; không chuyển sang `jakarta.sql` trong Java SE 26.
+**1. Which package is `StatementEventListener` in?**  
+`javax.sql`, module `java.sql`; not moved to `jakarta.sql` in Java SE 26.
 
-**2. Hai methods của listener là gì?**  
-`statementClosed(StatementEvent)` và `statementErrorOccurred(StatementEvent)`.
+**2. What are the listener's two methods?**  
+`statementClosed(StatementEvent)` and `statementErrorOccurred(StatementEvent)`.
 
-**3. Listener được đăng ký ở đâu?**  
+**3. Where is the listener registered?**  
 `PooledConnection.addStatementEventListener(listener)`.
 
-**4. Ai thường đăng ký listener này trong kiến trúc có pool?**  
-Connection/statement pool manager hoặc infrastructure, không phải service business code thông thường.
+**4. Who usually registers this listener in a pooled architecture?**  
+The connection/statement pool manager or infrastructure, not ordinary business service code.
 
-**5. `statementClosed` được gọi khi nào?**  
-Khi driver phát hiện một `PreparedStatement` liên quan đã đóng.
+**5. When is `statementClosed` called?**  
+When the driver detects a related `PreparedStatement` has closed.
 
-**6. `statementErrorOccurred` được gọi khi nào?**  
-Khi driver phát hiện một `PreparedStatement` invalid, ngay trước khi ném SQLException liên quan cho application.
+**6. When is `statementErrorOccurred` called?**  
+When the driver detects a `PreparedStatement` is invalid, just before throwing the associated SQLException to the application.
 
-**7. `event.getSource()` trả gì?**  
-`PooledConnection` nguồn phát event, ở dạng `Object` theo `EventObject` API.
+**7. What does `event.getSource()` return?**  
+The source `PooledConnection` emitting the event, typed as `Object` per `EventObject` API.
 
-**8. `event.getStatement()` trả gì?**  
-`PreparedStatement` đã đóng hoặc invalid.
+**8. What does `event.getStatement()` return?**  
+The closed or invalid `PreparedStatement`.
 
-**9. `event.getSQLException()` có thể null không?**  
-Có. Close-only constructor mặc định null.
+**9. Can `event.getSQLException()` be null?**  
+Yes. The close-only constructor defaults to null.
 
-**10. Có phải mọi SQLException từ execute đều kích hoạt `statementErrorOccurred`?**  
-Không. Chỉ driver-detected statement invalidation theo contract.
+**10. Does every SQLException from execute trigger `statementErrorOccurred`?**  
+No. Only driver-detected statement invalidation per contract.
 
-**11. `supportsStatementPooling()` có đủ chứng minh pool đang reuse cached statements không?**  
-Không. Nó chỉ là capability metadata.
+**11. Is `supportsStatementPooling()` enough to prove the pool is reusing cached statements?**  
+No. It is only capability metadata.
 
-**12. `setPoolable(false)` có bắt buộc pool không cache statement không?**  
-Không tuyệt đối; đó là hint.
+**12. Does `setPoolable(false)` force the pool not to cache a statement?**  
+Not strictly; it is a hint.
 
-**13. Default `isPoolable` của `PreparedStatement` mới là gì?**  
-`true` theo JDBC; plain `Statement` mặc định `false`.
+**13. What is the default `isPoolable` of a new `PreparedStatement`?**  
+`true` per JDBC; plain `Statement` defaults to `false`.
 
-**14. `StatementEventListener` có dùng thay `ConnectionEventListener` không?**  
-Không. Hai listener theo dõi những loại resource khác nhau.
+**14. Can `StatementEventListener` replace `ConnectionEventListener`?**  
+No. The two listeners track different resource types.
 
-**15. Một `PreparedStatement` logical đã đóng có được app dùng lại không?**  
-Không. Pool có thể tái sử dụng underlying resource, không phải closed logical handle của app.
+**15. Can a closed logical `PreparedStatement` be reused by the app?**  
+No. The pool can reuse the underlying resource, not the app's closed logical handle.
 
-**16. Nếu event invalid đến rồi event close, pool nên làm gì?**  
-Không đưa entry invalid trở lại cache; invalidation phải thắng.
+**16. If an invalid event arrives and then a close event, what should the pool do?**  
+Do not return the invalid entry to cache; invalidation must win.
 
-**17. Tại sao observer không nên lưu raw `StatementEvent` vô hạn?**  
-Có thể giữ references tới `PooledConnection` và `PreparedStatement`, gây resource retention.
+**17. Why shouldn't an observer retain raw `StatementEvent`s indefinitely?**  
+It can hold references to `PooledConnection` and `PreparedStatement`, causing resource retention.
 
-**18. Tại sao 41 PASS của mock chưa chứng minh database production support statement events?**  
-Mock cố ý emit callbacks; driver/pool thật có semantics, configuration, vendor-specific caching và event delivery riêng.
+**18. Why don't 41 PASS in the mock prove a production database supports statement events?**  
+The mock intentionally emits callbacks; real drivers/pools have their own semantics, configuration, vendor-specific caching, and event delivery.
 
-## 21. Tài liệu chính thức hiện hành
+## 21. Current Official Documentation
 
-- [Oracle Java SE 26 — `javax.sql.StatementEventListener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/StatementEventListener.html): hai callbacks, invalidation notification trước SQLException, đóng statement và mục đích external statement pooling.
-- [Oracle Java SE 26 — `javax.sql.StatementEvent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/StatementEvent.html): constructors, `getStatement()`, `getSQLException()`, `getSource()` và yêu cầu PooledConnection nguồn.
+- [Oracle Java SE 26 — `javax.sql.StatementEventListener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/StatementEventListener.html): two callbacks, invalidation notification before SQLException, statement close, and external statement pooling purpose.
+- [Oracle Java SE 26 — `javax.sql.StatementEvent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/StatementEvent.html): constructors, `getStatement()`, `getSQLException()`, `getSource()`, and PooledConnection source requirement.
 - [Oracle Java SE 26 — `javax.sql.PooledConnection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/PooledConnection.html): physical-vs-logical connection, listener registration/removal, connection/statement pooling.
-- [Oracle Java SE 26 — `javax.sql.ConnectionEventListener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEventListener.html): logical connection close và connection-error events.
-- [Oracle Java SE 26 — `javax.sql.ConnectionEvent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEvent.html): event của PooledConnection dành cho connection listener.
-- [Oracle Java SE 26 — `javax.sql.ConnectionPoolDataSource`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionPoolDataSource.html): nguồn tạo PooledConnection cho pool manager.
-- [Oracle Java SE 26 — `javax.sql` package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/package-summary.html): vai trò của connection pooling và statement pooling trong kiến trúc JDBC.
+- [Oracle Java SE 26 — `javax.sql.ConnectionEventListener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEventListener.html): logical connection close and connection-error events.
+- [Oracle Java SE 26 — `javax.sql.ConnectionEvent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEvent.html): PooledConnection event for connection listeners.
+- [Oracle Java SE 26 — `javax.sql.ConnectionPoolDataSource`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionPoolDataSource.html): source creating PooledConnections for pool managers.
+- [Oracle Java SE 26 — `javax.sql` package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/package-summary.html): role of connection pooling and statement pooling in JDBC architecture.
 - [Oracle Java SE 26 — `java.sql.DatabaseMetaData`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html#supportsStatementPooling()): statement pooling capability check.
-- [Oracle Java SE 26 — `java.sql.Statement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html#setPoolable(boolean)): `setPoolable/isPoolable` là hints; defaults của `Statement` và `PreparedStatement`.
-- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): typed prepared SQL statements, `close`, execution và SQL exceptions.
-- [Oracle Java SE 26 — `java.sql.SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): chain, SQLState, vendor error code; listener không thay thế business error handling.
+- [Oracle Java SE 26 — `java.sql.Statement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html#setPoolable(boolean)): `setPoolable/isPoolable` as hints; defaults of `Statement` and `PreparedStatement`.
+- [Oracle Java SE 26 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): typed prepared SQL statements, `close`, execution, and SQL exceptions.
+- [Oracle Java SE 26 — `java.sql.SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): chain, SQLState, vendor error code; listener does not replace business error handling.
 
-**Ghi nhớ:** `StatementEventListener` là một phần của **infrastructure JDBC statement pooling**, không phải một global callback cho mọi lỗi SQL. `statementClosed` báo logical PreparedStatement đã đóng; `statementErrorOccurred` báo **driver-detected invalidation** và mang SQLException driver sắp ném. Pool phải phân biệt **closed/eligible** với **invalid/evicted**, tránh tái sử dụng stale cache entries, đồng thời để application xử lý SQLException/transactions theo chính sách riêng. Kiểm tra capability, pooling hints và driver/pool thực tế trước khi kết luận statement cache đã hoạt động.
+**Remember:** `StatementEventListener` is part of **JDBC statement pooling infrastructure**, not a global callback for all SQL errors. `statementClosed` signals a closed logical PreparedStatement; `statementErrorOccurred` signals **driver-detected invalidation** and carries the SQLException the driver is about to throw. Pools must distinguish **closed/eligible** from **invalid/evicted**, avoid reusing stale cache entries, and leave application handling of SQLException/transactions to application policy. Verify capability, pooling hints, and real driver/pool behavior before concluding a statement cache is active.

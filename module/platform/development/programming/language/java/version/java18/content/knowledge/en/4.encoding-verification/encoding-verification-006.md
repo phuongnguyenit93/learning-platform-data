@@ -1,80 +1,80 @@
-# Kiểm thử UTF-8 hợp lệ, byte bị cắt, BOM và chuỗi đầu vào không thể giải mã
+# Testing Valid UTF-8, Truncated Bytes, BOMs, and Undecodable Input Sequences
 
-## 1. Mục tiêu: phân biệt dữ liệu sai với dữ liệu chưa nhận đủ
+## 1. Objective: Distinguishing Corrupted Data from Incomplete Data
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 đưa UTF-8 thành charset mặc định cho nhiều API Java theo [JEP 400](https://openjdk.org/jeps/400). Thay đổi này vẫn hữu ích trên JDK hiện đại, nhưng không làm cho mọi chuỗi byte trở thành UTF-8 hợp lệ. Dữ liệu từ file, HTTP, classpath hoặc tiến trình con vẫn phải được kiểm tra theo hợp đồng của nguồn.
+In the **JAVA_VERSION_JAVA18** module, Java 18 makes UTF-8 the default charset for many Java APIs under [JEP 400](https://openjdk.org/jeps/400). This change remains useful on modern JDKs, yet it does not make every byte sequence valid UTF-8. Data from files, HTTP, classpath, or child processes must still be validated against the source's contract.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Ta sẽ xây dựng bộ kiểm thử để phân biệt bốn trường hợp:
+This lesson belongs to the **Encoding Verification** chapter. We will build a test suite to distinguish four cases:
 
-1. **UTF-8 hợp lệ:** byte tạo thành các chuỗi mã UTF-8 đúng chuẩn và giải mã được.
-2. **Byte bị cắt:** một ký tự nhiều byte mới nhận được một phần, thường do kết thúc file hoặc luồng truyền bị ngắt.
-3. **BOM UTF-8:** ba byte đánh dấu ở đầu dữ liệu; đây là một dấu hiệu định dạng hợp lệ nhưng cần xử lý theo quy tắc của file/giao thức.
-4. **Dữ liệu không thể giải mã:** byte vi phạm cấu trúc UTF-8, chẳng hạn continuation byte đứng riêng, overlong sequence, surrogate được mã hóa trực tiếp hoặc code point vượt giới hạn Unicode.
+1. **Valid UTF-8:** bytes form well-formed UTF-8 code sequences and decode cleanly.
+2. **Truncated bytes:** only part of a multibyte character has arrived, typically due to end-of-file or an interrupted stream.
+3. **UTF-8 BOM:** three marker bytes at the beginning of data; this is a valid format marker that must be handled according to file/protocol rules.
+4. **Undecodable data:** bytes violate UTF-8 structure, such as a standalone continuation byte, overlong sequence, directly encoded surrogate, or code point beyond the Unicode limit.
 
-Điểm cần nhớ: **một chunk kết thúc bằng byte chưa hoàn chỉnh chưa chắc là lỗi nếu luồng còn dữ liệu tiếp theo**. Nó chỉ trở thành lỗi khi bên nhận xác nhận đã đến cuối dữ liệu mà ký tự vẫn chưa hoàn chỉnh.
+Key point: **a chunk ending with incomplete bytes is not necessarily an error if more data will follow in the stream**. It becomes an error only when the receiver confirms end-of-input while the character remains incomplete.
 
-Sau bài này, bạn có thể dùng **CharsetDecoder** ở chế độ **CodingErrorAction.REPORT**, kiểm tra BOM ở đúng vị trí, nhận biết malformed input và phân biệt lỗi thật với tình huống streaming cần chờ thêm byte.
+After this lesson, you will be able to use **CharsetDecoder** in **CodingErrorAction.REPORT** mode, inspect BOMs at the proper position, identify malformed input, and distinguish genuine errors from streaming situations waiting for more bytes.
 
-## 2. UTF-8 hợp lệ có cấu trúc như thế nào?
+## 2. How Is Valid UTF-8 Structured?
 
-UTF-8 mã hóa một Unicode code point bằng từ một đến bốn byte:
+UTF-8 encodes a Unicode code point in one to four bytes:
 
-| Dải code point | Số byte | Mẫu byte |
+| Code point range | Byte count | Byte pattern |
 | --- | ---: | --- |
-| U+0000 đến U+007F | 1 | 0xxxxxxx |
-| U+0080 đến U+07FF | 2 | 110xxxxx 10xxxxxx |
-| U+0800 đến U+FFFF (trừ surrogate) | 3 | 1110xxxx 10xxxxxx 10xxxxxx |
-| U+10000 đến U+10FFFF | 4 | 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx |
+| U+0000 to U+007F | 1 | 0xxxxxxx |
+| U+0080 to U+07FF | 2 | 110xxxxx 10xxxxxx |
+| U+0800 to U+FFFF (excluding surrogates) | 3 | 1110xxxx 10xxxxxx 10xxxxxx |
+| U+10000 to U+10FFFF | 4 | 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx |
 
-Các byte bắt đầu bằng 10 là continuation byte; chúng phải xuất hiện đúng số lượng và đúng vị trí sau một byte mở đầu. UTF-8 hiện đại cũng yêu cầu mã hóa ngắn nhất (không overlong), không mã hóa surrogate U+D800–U+DFFF và không vượt U+10FFFF.
+Bytes starting with 10 are continuation bytes; they must appear in the exact count and position after a leading byte. Modern UTF-8 also requires shortest-form encoding (no overlong sequences), forbids encoding surrogates U+D800–U+DFFF, and forbids values above U+10FFFF.
 
-Ví dụ vector byte:
+Example byte vectors:
 
-| Ký tự | Code point | Byte UTF-8 |
+| Character | Code point | UTF-8 bytes |
 | --- | --- | --- |
 | A | U+0041 | 41 |
 | é | U+00E9 | C3 A9 |
 | € | U+20AC | E2 82 AC |
 | 🚀 | U+1F680 | F0 9F 9A 80 |
 
-Các ví dụ lỗi:
+Invalid examples:
 
-| Byte hex | Vì sao không hợp lệ |
+| Hex bytes | Why invalid |
 | --- | --- |
-| 80 | Continuation byte đứng riêng, không có byte mở đầu. |
-| C0 AF | Overlong encoding; ký tự không được mã hóa bằng số byte ngắn hơn quy định. |
-| E2 28 A1 | Byte thứ hai 28 không phải continuation byte. |
-| ED A0 80 | Mã hóa giá trị thuộc vùng surrogate U+D800–U+DFFF. |
-| F4 90 80 80 | Giá trị vượt U+10FFFF. |
-| FF | Không phải byte mở đầu hợp lệ trong UTF-8. |
+| 80 | Standalone continuation byte without a leading byte. |
+| C0 AF | Overlong encoding; character must not be encoded using more bytes than prescribed. |
+| E2 28 A1 | Second byte 28 is not a continuation byte. |
+| ED A0 80 | Encodes a value in the surrogate range U+D800–U+DFFF. |
+| F4 90 80 80 | Value exceeds U+10FFFF. |
+| FF | Not a valid leading byte in UTF-8. |
 
-**Byte bị cắt khác malformed sequence ở giữa dữ liệu:** E2 82 có thể là phần đầu của ký tự € nếu chunk tiếp theo mang AC. Nhưng nếu đó là toàn bộ dữ liệu và EOF đã được xác nhận, chuỗi UTF-8 chưa hoàn chỉnh và phải bị từ chối trong chế độ nghiêm ngặt.
+**Truncated bytes differ from mid-stream malformed sequences:** E2 82 can be the start of € if the next chunk carries AC. However, if that is the entire input and EOF has been confirmed, the UTF-8 sequence is incomplete and must be rejected in strict mode.
 
-## 3. BOM UTF-8: byte hợp lệ nhưng cần chính sách rõ ràng
+## 3. UTF-8 BOM: Valid Bytes Requiring an Explicit Policy
 
-UTF-8 BOM (Byte Order Mark) là dãy byte:
+A UTF-8 BOM (Byte Order Mark) is the byte sequence:
 
 ```text
 EF BB BF
 ```
 
-Khi giải mã như UTF-8, ba byte này biểu diễn code point U+FEFF (ZERO WIDTH NO-BREAK SPACE; ở đầu luồng thường được dùng làm dấu BOM). UTF-8 không cần BOM để xác định byte order, vì UTF-8 không có vấn đề endian như UTF-16/UTF-32. Do đó, BOM là dấu hiệu tùy chọn của một số định dạng và công cụ, không phải yêu cầu chung của UTF-8 hay của JEP 400.
+When decoded as UTF-8, these three bytes represent code point U+FEFF (ZERO WIDTH NO-BREAK SPACE; at the start of a stream it is commonly used as a BOM marker). UTF-8 does not need a BOM to indicate byte order, because UTF-8 has no endianness issue unlike UTF-16/UTF-32. Consequently, a BOM is an optional marker in certain formats and tools, not a universal requirement of UTF-8 or JEP 400.
 
-**Java decoder UTF-8 không tự động bỏ BOM.** Khi giải mã EF BB BF 41, kết quả bắt đầu bằng U+FEFF rồi đến A. Các API đọc văn bản dùng UTF-8 không nên được giả định là tự loại bỏ dấu này. Nếu định dạng cho phép BOM và ứng dụng muốn loại bỏ, hãy loại bỏ **đúng ba byte ở đầu dữ liệu** hoặc đúng một U+FEFF ở đầu chuỗi sau khi giải mã. Không xóa mọi U+FEFF ở giữa nội dung.
+**Java's UTF-8 decoder does not automatically strip a BOM.** Decoding EF BB BF 41 produces a result starting with U+FEFF followed by A. Text-reading APIs using UTF-8 should not be assumed to remove this marker automatically. If the format permits a BOM and the application wants to strip it, remove **only the three bytes at the start of the data** or a single leading U+FEFF after decoding. Do not strip every U+FEFF inside the content.
 
-Chọn một trong các chính sách sau theo hợp đồng:
+Pick one of the following policies per your contract:
 
-| Chính sách | Cách xử lý | Khi nào dùng |
+| Policy | Handling | When to use |
 | --- | --- | --- |
-| BOM bị cấm | Phát hiện prefix EF BB BF và từ chối input | Định dạng quy định không có BOM. |
-| BOM được chấp nhận và bỏ | Bỏ đúng prefix ở offset 0 trước khi decode | File văn bản cho phép BOM nhưng ứng dụng muốn nội dung thuần. |
-| BOM được giữ như ký tự | Giải mã bình thường, giữ U+FEFF đầu chuỗi | Ứng dụng cần bảo toàn chính xác nội dung đã nhận. |
+| BOM forbidden | Detect EF BB BF prefix and reject input | Format mandates no BOM. |
+| BOM accepted and stripped | Strip exact prefix at offset 0 before decoding | Text files allow a BOM, yet the application wants clean content. |
+| BOM preserved as character | Decode normally, keeping leading U+FEFF | Application must preserve received content verbatim. |
 
-Không nhầm BOM với chuỗi UTF-8 lỗi. EF BB BF là một chuỗi byte UTF-8 hợp lệ. Quyết định chấp nhận hay từ chối là **quy tắc của định dạng**, không phải lỗi của decoder.
+Do not confuse a BOM with a malformed UTF-8 sequence. EF BB BF is a valid UTF-8 byte sequence. Deciding whether to accept or reject it is a **format rule**, not a decoder error.
 
-## 4. Dùng decoder nghiêm ngặt để kiểm tra input hoàn chỉnh
+## 4. Using a Strict Decoder to Validate Complete Input
 
-Phương thức tiện dụng new String(bytes, StandardCharsets.UTF_8) thay thế dữ liệu không hợp lệ bằng ký tự U+FFFD (REPLACEMENT CHARACTER). Khi cần xác nhận đầu vào đúng UTF-8, dùng **CharsetDecoder** với **CodingErrorAction.REPORT**.
+The convenience constructor new String(bytes, StandardCharsets.UTF_8) replaces invalid data with U+FFFD (REPLACEMENT CHARACTER). When you need to verify that input is valid UTF-8, use **CharsetDecoder** with **CodingErrorAction.REPORT**.
 
 ```java
 import java.nio.ByteBuffer;
@@ -92,9 +92,9 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ```
 
-Phương thức CharsetDecoder.decode(ByteBuffer) là thao tác giải mã toàn bộ input, coi buffer hiện có là dữ liệu cuối cùng (end of input). Vì vậy, byte bị cắt ở cuối sẽ được báo là malformed input thay vì chờ thêm byte.
+CharsetDecoder.decode(ByteBuffer) decodes the entire input, treating the supplied buffer as the final data (end of input). Thus, truncated bytes at the end are reported as malformed input rather than waiting for more bytes.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] validEuro = {(byte) 0xE2, (byte) 0x82, (byte) 0xAC};
@@ -102,15 +102,15 @@ byte[] truncatedEuro = {(byte) 0xE2, (byte) 0x82};
 
 String euro = decodeUtf8Strict(validEuro); // "€"
 
-// Ném MalformedInputException: ký tự 3 byte bị cắt ở cuối.
+// Throws MalformedInputException: 3-byte character truncated at end.
 decodeUtf8Strict(truncatedEuro);
 ```
 
-MalformedInputException là một dạng CharacterCodingException. Khi đọc file hoặc xử lý giao thức, hãy bắt lỗi ở ranh giới input và đưa ra thông báo có ngữ cảnh (tên file, endpoint, offset nếu có). Không tiếp tục xử lý chuỗi đã bị thay thế U+FFFD như thể dữ liệu gốc vẫn nguyên vẹn.
+MalformedInputException is a subclass of CharacterCodingException. When reading files or handling protocols, catch the error at the input boundary and report context (filename, endpoint, offset if available). Do not continue processing a string patched with U+FFFD as if the original data were intact.
 
-### 4.1. Thử bộ dữ liệu hợp lệ và không hợp lệ
+### 4.1. Testing Valid and Invalid Vectors
 
-Ví dụ sau kiểm tra nhiều trường hợp bằng một helper:
+The following example tests multiple cases using a helper:
 
 ```java
 import java.nio.charset.CharacterCodingException;
@@ -118,16 +118,16 @@ import java.nio.charset.CharacterCodingException;
 static void expectValid(byte[] bytes, String expected) throws Exception {
     String actual = decodeUtf8Strict(bytes);
     if (!expected.equals(actual)) {
-        throw new AssertionError("Nội dung UTF-8 không khớp");
+        throw new AssertionError("UTF-8 content mismatch");
     }
 }
 
 static void expectInvalid(byte[] bytes) throws Exception {
     try {
         decodeUtf8Strict(bytes);
-        throw new AssertionError("Đã chấp nhận byte UTF-8 không hợp lệ");
+        throw new AssertionError("Accepted invalid UTF-8 bytes");
     } catch (CharacterCodingException expected) {
-        // Đạt: decoder REPORT đã từ chối dữ liệu.
+        // Pass: REPORT decoder rejected the data.
     }
 }
 
@@ -141,41 +141,41 @@ static void runVectors() throws Exception {
             (byte) 0xF0, (byte) 0x9F, (byte) 0x9A, (byte) 0x80
     }, "🚀");
 
-    expectInvalid(new byte[] {(byte) 0x80}); // continuation đứng riêng
+    expectInvalid(new byte[] {(byte) 0x80}); // standalone continuation
     expectInvalid(new byte[] {(byte) 0xC0, (byte) 0xAF}); // overlong
     expectInvalid(new byte[] {
             (byte) 0xE2, 0x28, (byte) 0xA1
-    }); // continuation sai
+    }); // invalid continuation
     expectInvalid(new byte[] {
             (byte) 0xED, (byte) 0xA0, (byte) 0x80
     }); // surrogate
     expectInvalid(new byte[] {
             (byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80
-    }); // ngoài U+10FFFF
-    expectInvalid(new byte[] {(byte) 0xFF}); // byte mở đầu cấm
+    }); // beyond U+10FFFF
+    expectInvalid(new byte[] {(byte) 0xFF}); // forbidden leading byte
 
-    expectInvalid(new byte[] {(byte) 0xC3}); // EOF sau byte đầu 2-byte
-    expectInvalid(new byte[] {(byte) 0xE2, (byte) 0x82}); // EOF 3-byte
+    expectInvalid(new byte[] {(byte) 0xC3}); // EOF after 1st byte of 2-byte char
+    expectInvalid(new byte[] {(byte) 0xE2, (byte) 0x82}); // 3-byte EOF
     expectInvalid(new byte[] {
             (byte) 0xF0, (byte) 0x9F, (byte) 0x9A
-    }); // EOF 4-byte
+    }); // 4-byte EOF
 }
 ```
 
-Các test cuối là trường hợp **đã kết thúc input**. Nếu cùng các byte đó xuất hiện ở cuối một chunk nhưng stream vẫn mở, decoder streaming phải giữ lại byte chưa hoàn chỉnh để ghép với chunk tiếp theo; không được coi UNDERFLOW trước EOF là lỗi.
+The last tests represent **end-of-input** cases. If those same bytes appear at the end of a chunk while the stream remains open, a streaming decoder must retain the incomplete bytes to combine with the next chunk; UNDERFLOW before EOF must not be treated as an error.
 
-## 5. Byte bị cắt trong streaming: phân biệt UNDERFLOW và malformed
+## 5. Truncated Bytes in Streaming: Distinguishing UNDERFLOW from Malformed
 
-Khi đọc dữ liệu theo nhiều chunk, một ký tự UTF-8 có thể bị chia qua ranh giới chunk. Ví dụ ký tự € có byte E2 82 AC. Nếu chunk đầu chỉ chứa E2 82, decoder chưa thể xuất ký tự nhưng cũng chưa thể kết luận input lỗi, vì AC có thể đến sau.
+When reading data in multiple chunks, a UTF-8 character can be split across chunk boundaries. For instance, € has bytes E2 82 AC. If the first chunk contains only E2 82, the decoder cannot emit the character yet, nor can it conclude the input is invalid, because AC may arrive next.
 
-Với API streaming CharsetDecoder.decode(input, output, endOfInput):
+With the streaming API CharsetDecoder.decode(input, output, endOfInput):
 
-- **endOfInput=false:** nếu cuối buffer có chuỗi byte chưa hoàn chỉnh, decoder trả CoderResult.UNDERFLOW và để nguyên các byte chưa tiêu thụ trong input buffer. Caller phải giữ lại chúng và nối với byte chunk kế tiếp.
-- **endOfInput=true:** caller xác nhận không còn byte nào nữa. Chuỗi byte chưa hoàn chỉnh ở cuối sẽ là malformed input nếu action là REPORT.
-- **CoderResult.OVERFLOW:** buffer output không đủ chỗ; caller cần xử lý phần ký tự đã tạo và gọi tiếp, không bỏ dữ liệu.
-- Sau khi decode với endOfInput=true thành công, gọi flush để hoàn tất decoder theo hợp đồng API.
+- **endOfInput=false:** if an incomplete byte sequence sits at the end of the buffer, the decoder returns CoderResult.UNDERFLOW and leaves the unconsumed bytes in the input buffer. The caller must retain them and append the next chunk's bytes.
+- **endOfInput=true:** the caller confirms no more bytes remain. A trailing incomplete sequence is treated as malformed input when the action is REPORT.
+- **CoderResult.OVERFLOW:** the output buffer lacks space; the caller must drain the produced characters and call again without dropping data.
+- After decode with endOfInput=true succeeds, call flush to finalize the decoder per the API contract.
 
-Ví dụ tối giản: chunk đầu mang hai byte đầu của €, chunk thứ hai mang byte cuối. Buffer đầu vào dùng compact() để giữ phần byte decoder chưa tiêu thụ:
+Minimal example: the first chunk carries the first two bytes of €, and the second chunk carries the last byte. The input buffer uses compact() to preserve unconsumed bytes:
 
 ```java
 import java.nio.ByteBuffer;
@@ -191,41 +191,41 @@ var decoder = StandardCharsets.UTF_8.newDecoder()
 ByteBuffer input = ByteBuffer.allocate(4);
 CharBuffer output = CharBuffer.allocate(4);
 
-// Chunk 1: hai byte đầu của U+20AC.
+// Chunk 1: first two bytes of U+20AC.
 input.put((byte) 0xE2).put((byte) 0x82);
 input.flip();
 
 CoderResult first = decoder.decode(input, output, false);
 if (first.isError()) first.throwException();
-if (!first.isUnderflow()) throw new AssertionError("Cần UNDERFLOW");
+if (!first.isUnderflow()) throw new AssertionError("Expected UNDERFLOW");
 
-// Giữ lại byte chưa tiêu thụ ở đầu buffer, rồi thêm chunk kế tiếp.
+// Keep unconsumed bytes at the front of the buffer, then append next chunk.
 input.compact();
 input.put((byte) 0xAC);
 input.flip();
 
-// Chunk 2 hoàn tất ký tự; đây cũng là EOF.
+// Chunk 2 completes the character; this is also EOF.
 CoderResult last = decoder.decode(input, output, true);
 if (last.isError()) last.throwException();
-if (last.isOverflow()) throw new AssertionError("Output buffer quá nhỏ");
+if (last.isOverflow()) throw new AssertionError("Output buffer too small");
 
 CoderResult flushed = decoder.flush(output);
 if (flushed.isError()) flushed.throwException();
-if (flushed.isOverflow()) throw new AssertionError("Output buffer quá nhỏ");
+if (flushed.isOverflow()) throw new AssertionError("Output buffer too small");
 
 output.flip();
 if (!"€".contentEquals(output)) {
-    throw new AssertionError("Không ghép đúng ký tự từ hai chunk");
+    throw new AssertionError("Failed to assemble character across two chunks");
 }
 ```
 
-Đoạn mã minh họa một ký tự và buffer đủ lớn. Trong bộ đọc production, cần lặp xử lý OVERFLOW, đọc thêm vào buffer sau compact, và chỉ đặt endOfInput=true khi nguồn thật sự báo EOF. Không tạo decoder mới cho từng chunk; decoder phải giữ trạng thái giữa các lần gọi.
+This snippet illustrates a single character and a sufficiently large buffer. In a production reader, loop to handle OVERFLOW, read more bytes into the buffer after compact, and set endOfInput=true only when the source actually reports EOF. Do not instantiate a new decoder per chunk; the decoder must preserve state across calls.
 
-**Quy tắc quan trọng:** UNDERFLOW chỉ có nghĩa decoder cần thêm input hoặc đã tiêu thụ hết input hiện có. Nó không tự khẳng định dữ liệu hợp lệ hoàn chỉnh. Chỉ khi đã báo EOF và gọi decode với endOfInput=true, decoder mới có đủ thông tin để kết luận một chuỗi byte cuối bị cắt là lỗi.
+**Crucial rule:** UNDERFLOW only means the decoder needs more input or has consumed all currently available input. It does not prove by itself that the data is complete and valid. Only once EOF is signaled and decode is called with endOfInput=true does the decoder have enough information to declare a trailing truncated sequence an error.
 
-## 6. Kiểm tra BOM và quyết định chấp nhận
+## 6. Checking for BOM and Deciding Acceptance
 
-Dùng prefix byte để nhận diện UTF-8 BOM:
+Use a byte prefix check to detect a UTF-8 BOM:
 
 ```java
 static boolean hasUtf8Bom(byte[] bytes) {
@@ -236,7 +236,7 @@ static boolean hasUtf8Bom(byte[] bytes) {
 }
 ```
 
-Nếu định dạng cho phép BOM và muốn bỏ nó đúng một lần:
+If the format allows a BOM and you want to strip it once:
 
 ```java
 import java.util.Arrays;
@@ -247,11 +247,11 @@ static byte[] stripLeadingUtf8Bom(byte[] bytes) {
 }
 ```
 
-Sau đó mới giải mã phần còn lại bằng decoder nghiêm ngặt. Nếu BOM bị cấm, hãy từ chối thay vì âm thầm bỏ. Nếu cần bảo toàn file byte nguyên gốc, hãy giữ byte[] ban đầu và lưu lại quyết định BOM riêng.
+Then decode the remainder with a strict decoder. If BOM is forbidden, reject instead of silently stripping it. If you must preserve the original file bytes verbatim, retain the original byte[] and record the BOM decision separately.
 
-Không dùng String.replace(U+FEFF, "") trên toàn bộ văn bản: U+FEFF có thể xuất hiện như dữ liệu ở vị trí khác và thao tác thay toàn cục làm mất thông tin. Nếu đã giải mã và định dạng cho phép bỏ dấu ở đầu chuỗi, chỉ bỏ đúng một ký tự U+FEFF ở index 0.
+Do not call String.replace(U+FEFF, "") across the entire text: U+FEFF can legitimately appear as data elsewhere, and global replacement loses information. If already decoded and the format allows stripping a leading marker, strip only a single U+FEFF character at index 0.
 
-Ví dụ xác nhận decoder giữ BOM:
+Example confirming the decoder preserves the BOM:
 
 ```java
 byte[] bomAndA = {
@@ -260,21 +260,21 @@ byte[] bomAndA = {
 
 String decoded = decodeUtf8Strict(bomAndA);
 if (!decoded.equals("\uFEFFA")) {
-    throw new AssertionError("BOM không được giữ theo mong đợi");
+    throw new AssertionError("BOM was not preserved as expected");
 }
 ```
 
-Đây là phép thử hữu ích để chứng minh BOM không tự biến mất khi giải mã bằng UTF-8. Quy tắc thực tế vẫn phải theo định dạng: một số công cụ xuất file có BOM, trong khi nhiều giao thức yêu cầu hoặc mặc định nội dung UTF-8 không BOM.
+This is a useful test to prove that a BOM does not disappear automatically when decoded as UTF-8. Actual rules must still follow the format: some tools export files with a BOM, whereas many protocols require or assume BOM-less UTF-8.
 
-## 7. Tạo bộ kiểm thử file hoàn chỉnh
+## 7. Building a Complete File Test Suite
 
-Khi kiểm tra file văn bản, hãy xác minh ba lớp riêng:
+When testing text files, verify three separate layers:
 
-1. Byte file có tuân thủ hợp đồng không (BOM, newline, byte UTF-8).
-2. Toàn bộ byte có giải mã nghiêm ngặt được không.
-3. Chuỗi sau decode có đúng nội dung kỳ vọng không.
+1. Do the file bytes comply with the contract (BOM, newlines, UTF-8 bytes)?
+2. Do all bytes decode strictly?
+3. Does the decoded string match expected content?
 
-Ví dụ với file UTF-8 không BOM:
+Example with a BOM-less UTF-8 file:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -290,72 +290,72 @@ Files.write(file, expectedBytes);
 
 byte[] actualBytes = Files.readAllBytes(file);
 if (!Arrays.equals(expectedBytes, actualBytes)) {
-    throw new AssertionError("Byte file khác dữ liệu kỳ vọng");
+    throw new AssertionError("File bytes differ from expected data");
 }
 if (hasUtf8Bom(actualBytes)) {
-    throw new AssertionError("File không được có BOM");
+    throw new AssertionError("File must not contain a BOM");
 }
 
 String actualText = decodeUtf8Strict(actualBytes);
 if (!expected.equals(actualText)) {
-    throw new AssertionError("Chuỗi đọc lại không khớp");
+    throw new AssertionError("Re-read string does not match");
 }
 ```
 
-Trong ứng dụng thật, không phải file nào cũng cần cấm BOM hoặc dùng LF. Các điều kiện đó phải xuất phát từ định dạng file mà ứng dụng hỗ trợ. Ví dụ trên chọn một hợp đồng đơn giản để minh họa: UTF-8, không BOM, LF cuối dòng.
+In real applications, not every file needs to forbid BOMs or enforce LF. Those conditions must come from the file format supported by the application. The example above chooses a simple contract for illustration: UTF-8, no BOM, trailing LF.
 
-Với HTTP, cần xác định body đã được giải nén hay chưa và charset/media type mà endpoint cam kết. Với tài nguyên classpath, đọc byte từ getResourceAsStream rồi áp dụng charset của tài nguyên. Với tiến trình con, đừng coi EOF của một lần đọc chunk là EOF của toàn bộ tiến trình nếu pipe vẫn mở.
+For HTTP, verify whether the body has been decompressed and which charset/media type the endpoint promises. For classpath resources, read bytes from getResourceAsStream and apply the resource's charset. For child processes, do not treat EOF on one chunk read as EOF for the entire process if the pipe remains open.
 
-## 8. Bảng chẩn đoán và cách xử lý
+## 8. Diagnostic and Remediation Table
 
-| Quan sát | Diễn giải | Hành động |
+| Observation | Interpretation | Action |
 | --- | --- | --- |
-| Decoder strict giải mã thành công, không BOM | Byte hợp lệ theo UTF-8 | Tiếp tục kiểm tra nội dung và hợp đồng dữ liệu. |
-| Prefix là EF BB BF, decoder trả U+FEFF đầu chuỗi | BOM hợp lệ, chưa có chính sách xử lý | Áp dụng quy tắc của định dạng: giữ, bỏ prefix hoặc từ chối. |
-| C3 ở cuối file, EOF đã xác nhận | Ký tự hai byte bị cắt | Báo input không hoàn chỉnh; lấy lại nguồn hoặc từ chối file. |
-| E2 82 ở cuối chunk, stream vẫn mở | Ký tự ba byte có thể hoàn tất ở chunk tiếp | Giữ byte còn lại và chờ chunk sau. |
-| 80 đứng riêng hoặc C0 AF | Byte sequence không hợp lệ | Từ chối input, ghi nhận vị trí lỗi. |
-| new String(bytes, UTF_8) tạo U+FFFD | API tiện dụng đã thay byte lỗi khi giải mã | Giữ byte gốc và dùng decoder REPORT để xác minh. |
-| Decoder strict thành công nhưng nội dung sai | Byte hợp lệ nhưng có thể chọn sai charset/hợp đồng | Kiểm tra metadata, charset bên phát và vector chuẩn. |
+| Strict decoder succeeds, no BOM | Bytes are valid UTF-8 | Proceed to verify content and data contract. |
+| Prefix is EF BB BF, decoder returns leading U+FEFF | Valid BOM, no handling policy applied yet | Apply format rule: keep, strip prefix, or reject. |
+| C3 at end of file, EOF confirmed | Two-byte character truncated | Report incomplete input; re-fetch source or reject file. |
+| E2 82 at end of chunk, stream still open | Three-byte character may complete in next chunk | Keep remaining bytes and wait for next chunk. |
+| Standalone 80 or C0 AF | Invalid byte sequence | Reject input and record error offset. |
+| new String(bytes, UTF_8) produces U+FFFD | Convenience API replaced invalid bytes during decode | Preserve original bytes and use REPORT decoder to verify. |
+| Strict decoder succeeds yet content is wrong | Bytes are valid, yet wrong charset/contract may have been chosen | Check metadata, sender charset, and reference vectors. |
 
-Đừng dùng việc “không có exception” làm bằng chứng duy nhất. Byte có thể hợp lệ dưới UTF-8 nhưng vẫn không đúng nội dung mong đợi; BOM có thể hợp lệ nhưng bị cấm theo định dạng; và chunk chưa hoàn chỉnh chỉ trở thành lỗi khi xác nhận EOF.
+Do not rely on "no exception thrown" as sole evidence. Bytes can be valid UTF-8 while holding unexpected content; a BOM can be valid yet forbidden by the format; and an incomplete chunk becomes an error only when EOF is confirmed.
 
-## 9. Những lỗi triển khai cần tránh
+## 9. Implementation Pitfalls to Avoid
 
-### 9.1. Dùng String constructor để xác thực byte
+### 9.1. Using the String Constructor to Validate Bytes
 
-new String(bytes, UTF_8) được thiết kế để tạo String thuận tiện. Với byte malformed, nó thay thế phần dữ liệu lỗi bằng U+FFFD thay vì cung cấp bằng chứng rằng input bị lỗi. Khi cần xác thực, hãy dùng decoder với REPORT và giữ byte nguồn để ghi log/đối chiếu.
+new String(bytes, UTF_8) is designed as a convenient String factory. For malformed bytes, it replaces the invalid portion with U+FFFD instead of providing evidence that the input failed validation. When validation is required, use a decoder with REPORT and keep the source bytes for logging/inspection.
 
-### 9.2. Coi UNDERFLOW là dữ liệu hợp lệ hoàn chỉnh
+### 9.2. Treating UNDERFLOW as Complete Valid Data
 
-Trong streaming, UNDERFLOW có thể có nghĩa là buffer hết dữ liệu hoặc còn byte chưa hoàn chỉnh chờ chunk tiếp theo. Phải giữ các byte chưa tiêu thụ, đọc thêm và chỉ đánh dấu EOF khi nguồn báo kết thúc. Khi EOF thật sự đến, gọi decode với endOfInput=true để phát hiện phần cuối bị cắt.
+In streaming, UNDERFLOW can mean the buffer ran out of data or incomplete bytes remain awaiting the next chunk. Retain unconsumed bytes, read more, and signal EOF only when the source ends. Once true EOF arrives, call decode with endOfInput=true to catch trailing truncation.
 
-### 9.3. Tạo decoder mới cho từng chunk
+### 9.3. Creating a New Decoder per Chunk
 
-Decoder giữ trạng thái chuyển đổi và cần phối hợp với phần byte còn lại ở cuối chunk. Nếu tạo decoder mới mỗi lần đọc, chuỗi nhiều byte bị chia đôi có thể bị xử lý như các input độc lập và bị từ chối hoặc thay thế sai. Giữ một decoder cho một luồng logic; khi kết thúc luồng, hoàn tất decode và flush theo đúng trình tự.
+A decoder maintains conversion state and must carry over leftover bytes from the end of a chunk. If you create a new decoder on every read, a split multibyte sequence gets treated as independent inputs and rejected or mis-replaced. Keep one decoder per logical stream; at stream end, finalize decode and flush in proper order.
 
-### 9.4. Tự ý xóa BOM hoặc ký tự thay thế
+### 9.4. Blindly Stripping BOMs or Replacement Characters
 
-Không loại bỏ BOM toàn cục và không xóa U+FFFD để “làm sạch” nội dung. U+FFFD có thể là ký tự thật mà người dùng nhập; chỉ byte decode lỗi mới là bằng chứng malformed input. Hãy lưu byte gốc, xác định quy tắc định dạng và áp dụng chính sách đúng ở đầu luồng.
+Do not strip BOMs globally and do not delete U+FFFD to "sanitize" content. U+FFFD could be a real character entered by a user; only decoding failure bytes prove malformed input. Save original bytes, establish format rules, and apply the proper policy at stream start.
 
-### 9.5. Đoán charset khi byte không giải mã được
+### 9.5. Guessing a Charset When Bytes Fail to Decode
 
-Một byte sequence không hợp lệ dưới UTF-8 không tự chứng minh nó là Windows-1252, ISO-8859-1 hay charset khác. Cần metadata của định dạng, header, BOM tương ứng hoặc hợp đồng từ bên phát. Nếu không có, hãy báo không xác định thay vì đoán và làm thay đổi nội dung.
+A byte sequence invalid under UTF-8 does not prove by itself that it is Windows-1252, ISO-8859-1, or another charset. You need format metadata, headers, an appropriate BOM, or a sender contract. Without those, report unknown rather than guessing and altering data.
 
-## 10. Bài thực hành và tiêu chí hoàn thành
+## 10. Exercises and Completion Criteria
 
-1. **Input hợp lệ:** kiểm tra ASCII, tiếng Việt, €, 🚀 bằng decoder strict và đối chiếu code point.
-2. **Byte bị cắt:** thử C3, E2 82, F0 9F 9A khi toàn bộ input đã kết thúc. Tất cả phải bị từ chối.
-3. **Chunk bị chia:** gửi E2 82 ở chunk đầu và AC ở chunk sau. Decoder streaming phải giữ hai byte đầu và tạo đúng € khi nhận byte cuối.
-4. **BOM:** kiểm tra EF BB BF 41. Xác nhận kết quả giải mã có U+FEFF ở đầu; thử riêng chính sách giữ, bỏ prefix hoặc từ chối.
-5. **Byte sai cấu trúc:** thử 80, C0 AF, E2 28 A1, ED A0 80, F4 90 80 80, FF. Decoder strict phải báo lỗi.
-6. **So sánh cách giải mã:** thử new String(bytes, UTF_8) với decodeUtf8Strict trên byte sai. Quan sát sự khác biệt giữa thay thế U+FFFD và từ chối input.
+1. **Valid input:** test ASCII, Vietnamese, €, 🚀 with the strict decoder and verify code points.
+2. **Truncated bytes:** test C3, E2 82, F0 9F 9A when the entire input has ended. All must be rejected.
+3. **Split chunks:** pass E2 82 in the first chunk and AC in the second. The streaming decoder must retain the first two bytes and emit € upon receiving the final byte.
+4. **BOM:** test EF BB BF 41. Verify the decoded result starts with U+FEFF; test keep, strip prefix, and reject policies separately.
+5. **Malformed byte structure:** test 80, C0 AF, E2 28 A1, ED A0 80, F4 90 80 80, FF. The strict decoder must fail.
+6. **Compare decoding modes:** test new String(bytes, UTF_8) vs. decodeUtf8Strict on invalid bytes. Observe the difference between U+FFFD replacement and input rejection.
 
-**Tiêu chí hoàn thành:** bạn phân biệt được UTF-8 hợp lệ, malformed sequence và byte chưa hoàn chỉnh do chunk; hiểu rằng EOF quyết định byte bị cắt có phải lỗi hay không; xử lý BOM theo chính sách của định dạng; và dùng decoder REPORT để không âm thầm chấp nhận dữ liệu lỗi. Đây là cách kiểm chứng input UTF-8 còn phù hợp trên các JDK hiện đại kể từ thay đổi mặc định của Java 18.
+**Completion criteria:** you can distinguish valid UTF-8, malformed sequences, and chunk-incomplete bytes; understand that EOF determines whether truncated bytes are an error; handle BOMs according to format policy; and use a REPORT decoder to avoid silently accepting corrupted data. This remains the right way to validate UTF-8 input on modern JDKs since Java 18's default charset change.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ Java 18.
-- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decode, end-of-input, flush và error action.
-- [Java SE CoderResult](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CoderResult.html): phân biệt UNDERFLOW, OVERFLOW và coding error.
-- [Unicode Standard, UTF-8](https://www.unicode.org/versions/latest/core-spec/chapter-3/): cấu trúc và tính hợp lệ của UTF-8.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change since Java 18.
+- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decode, end-of-input, flush, and error actions.
+- [Java SE CoderResult](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CoderResult.html): distinguishing UNDERFLOW, OVERFLOW, and coding errors.
+- [Unicode Standard, UTF-8](https://www.unicode.org/versions/latest/core-spec/chapter-3/): UTF-8 structure and validity.

@@ -1,22 +1,22 @@
-# Gọi dịch vụ HTTP/3, kiểm chứng giao thức và đường dùng giao thức thay thế
+# Calling an HTTP/3 Service, Verifying the Protocol, and Fallback Paths
 
-JDK 26 bổ sung HTTP/3 cho `java.net.http.HttpClient` thông qua **JEP 517**. Ứng dụng có thể ưu tiên HTTP/3, yêu cầu HTTP/3 nghiêm ngặt cho endpoint đã được xác nhận, hoặc để client tự chọn đường kết nối và fallback về HTTP/2/HTTP/1.1 khi QUIC không khả dụng.
+JDK 26 adds HTTP/3 support to `java.net.http.HttpClient` through **JEP 517**. Applications can prefer HTTP/3, require HTTP/3 strictly for a confirmed endpoint, or let the client choose a connection path and fall back to HTTP/2 or HTTP/1.1 when QUIC is unavailable.
 
-Điểm cần nhớ trong bài thực hành này: cấu hình `HTTP_3` chỉ là yêu cầu ưu tiên. Giao thức thực sự dùng cho một response phải được kiểm tra bằng `HttpResponse.version()`. Một request trả HTTP 200 chưa chứng minh nó đi qua HTTP/3; client có thể đã dùng HTTP/2 hoặc HTTP/1.1 sau khi fallback.
+Key point to remember in this lab: configuring `HTTP_3` is only a preference. The actual protocol used for a response must be verified with `HttpResponse.version()`. A request returning HTTP 200 does not prove it went over HTTP/3; the client may have used HTTP/2 or HTTP/1.1 after falling back.
 
-Các API `HttpClient.Version.HTTP_3`, `HttpOption.H3_DISCOVERY` và `HttpOption.Http3DiscoveryMode` có từ JDK 26, là API Java SE ổn định, không phải preview/incubator. JDK 27 tiếp tục hỗ trợ. HTTP/3 không được chọn mặc định: `HttpClient` mới vẫn mặc định ưu tiên HTTP/2.
+The APIs `HttpClient.Version.HTTP_3`, `HttpOption.H3_DISCOVERY`, and `HttpOption.Http3DiscoveryMode` were introduced in JDK 26 as stable Java SE APIs, not preview/incubator APIs. JDK 27 continues to support them. HTTP/3 is not selected by default: a new `HttpClient` still prefers HTTP/2 by default.
 
-## 1. Bối cảnh: HTTP/3 khác HTTP/2 ở transport
+## 1. Background: How HTTP/3 Differs from HTTP/2 at the Transport Layer
 
-HTTP/1.1 và HTTP/2 thường chạy trên TCP. HTTP/3 chạy trên **QUIC**, một transport dựa trên UDP, và dùng TLS 1.3 trong quá trình thiết lập kết nối. Vì TCP và QUIC là hai transport khác nhau, client không thể nâng một kết nối TCP đang tồn tại thành QUIC như cách HTTP/2 có thể được thương lượng trên một kết nối TCP/TLS.
+HTTP/1.1 and HTTP/2 typically run over TCP. HTTP/3 runs over **QUIC**, a UDP-based transport, and uses TLS 1.3 during connection establishment. Because TCP and QUIC are different transports, a client cannot upgrade an existing TCP connection to QUIC the way HTTP/2 can be negotiated over a TCP/TLS connection.
 
-Điều này tạo ra một bài toán discovery: trước khi kết nối, client không biết endpoint có đang phục vụ HTTP/3 hay không. JDK 26 bổ sung các chiến lược để lựa chọn đường kết nối:
+This creates a discovery problem: before connecting, the client does not know whether the endpoint is serving HTTP/3. JDK 26 adds strategies to select the connection path:
 
 ```text
-Ứng dụng Java
+Java Application
      |
      v
-HttpClient ưu tiên HTTP/3
+HttpClient preferring HTTP/3
      |
      +--------------------------+
      |                          |
@@ -24,20 +24,20 @@ HttpClient ưu tiên HTTP/3
 QUIC / UDP                  TLS / TCP
      |                          |
      v                          v
-HTTP/3                     HTTP/2 hoặc HTTP/1.1
+HTTP/3                     HTTP/2 or HTTP/1.1
      |                          |
      +------------+-------------+
                   |
                   v
         HttpResponse.version()
-        giao thức thực sự được dùng
+        actual protocol used
 ```
 
-HTTP/3 có thể giảm head-of-line blocking ở tầng transport giữa các stream và có hành vi phục hồi mất gói khác TCP. Tuy nhiên, không có quy tắc rằng HTTP/3 luôn nhanh hơn HTTP/2: kết quả phụ thuộc mạng, RTT, packet loss, server, CDN, firewall và cách client phát hiện endpoint.
+HTTP/3 can reduce transport-layer head-of-line blocking across streams and has different packet-loss recovery behavior than TCP. However, there is no rule that HTTP/3 is always faster than HTTP/2: results depend on the network, RTT, packet loss, server, CDN, firewall, and how the client discovers the endpoint.
 
-## 2. Bật HTTP/3 ở HttpClient hoặc từng HttpRequest
+## 2. Enabling HTTP/3 on HttpClient or per HttpRequest
 
-Có hai vị trí đặt phiên bản ưu tiên:
+There are two places to set the preferred version:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -45,9 +45,9 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Khi đặt ở `HttpClient`, mọi request không ghi đè version sẽ kế thừa ưu tiên HTTP/3.
+When set on `HttpClient`, every request that does not override the version inherits the HTTP/3 preference.
 
-Hoặc chỉ bật trên một request:
+Or enable it on a single request only:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder()
@@ -57,43 +57,43 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-Đặt ở request giúp ứng dụng chọn HTTP/3 cho một nhóm endpoint đã biết hỗ trợ, trong khi các request còn lại tiếp tục dùng ưu tiên của client. Khi HTTP/3 được ưu tiên ở request, implementation có thể thử QUIC trước TCP. Nếu endpoint không hỗ trợ QUIC, thời gian chờ trước khi fallback có thể khác với trường hợp ưu tiên HTTP/3 ở cấp client.
+Setting it on the request lets an application choose HTTP/3 for a set of endpoints known to support it, while remaining requests continue using the client's preference. When HTTP/3 is preferred on a request, the implementation may try QUIC before TCP. If the endpoint does not support QUIC, the wait time before falling back may differ from preferring HTTP/3 at the client level.
 
-Nếu không cấu hình ở cả hai nơi, `HttpClient` mặc định ưu tiên HTTP/2. Chỉ đặt `H3_DISCOVERY` mà không chọn `HTTP_3` ở client hoặc request thì option discovery không có tác dụng.
+If neither is configured, `HttpClient` prefers HTTP/2 by default. Setting `H3_DISCOVERY` alone without selecting `HTTP_3` on the client or request makes the discovery option have no effect.
 
-## 3. Ba chế độ discovery và fallback
+## 3. Three Discovery Modes and Fallback Behavior
 
-`HttpOption.H3_DISCOVERY` được đặt trên `HttpRequest.Builder.setOption(...)`. JDK built-in `HttpClient` hỗ trợ ba giá trị:
+`HttpOption.H3_DISCOVERY` is set on `HttpRequest.Builder.setOption(...)`. The JDK built-in `HttpClient` supports three values:
 
-| Mode | Cách tìm HTTP/3 | Đường thay thế | Trường hợp sử dụng |
+| Mode | How HTTP/3 is discovered | Fallback path | Use case |
 | --- | --- | --- | --- |
-| `ANY` | Thuật toán của implementation; thường có thể thử QUIC và TLS/TCP, dùng kết nối thành công trước. Có thể dùng Alt-Svc đã biết | HTTP/2 hoặc HTTP/1.1 nếu TCP thắng hoặc QUIC không khả dụng | Phù hợp với tập endpoint hỗn hợp; đây là mặc định khi HTTP/3 được bật mà không chỉ định option |
-| `ALT_SVC` | Chỉ dùng HTTP Alternative Services đã được origin quảng bá để tìm endpoint HTTP/3 | Ban đầu dùng HTTP/2 hoặc HTTP/1.1; chuyển sang HTTP/3 khi có `h3` Alt-Svc | Phù hợp khi muốn server quảng bá rõ endpoint HTTP/3 trước khi client dùng QUIC |
-| `HTTP_3_URI_ONLY` | Chỉ thử HTTP/3 tại đúng host và port của URI; không dùng Alt-Svc | Không fallback | Dùng cho endpoint do mình quản lý và đã xác nhận phục vụ HTTP/3 tại cùng authority |
+| `ANY` | Implementation-defined algorithm; typically may try QUIC and TLS/TCP and use whichever connects first. May use known Alt-Svc | HTTP/2 or HTTP/1.1 if TCP wins or QUIC is unavailable | Suitable for a mixed set of endpoints; this is the default when HTTP/3 is enabled without specifying the option |
+| `ALT_SVC` | Uses only HTTP Alternative Services advertised by the origin to locate the HTTP/3 endpoint | Initially uses HTTP/2 or HTTP/1.1; switches to HTTP/3 when an `h3` Alt-Svc is present | Suitable when you want the server to explicitly advertise the HTTP/3 endpoint before the client uses QUIC |
+| `HTTP_3_URI_ONLY` | Attempts HTTP/3 only at the exact host and port of the URI; does not use Alt-Svc | No fallback | Used for endpoints you manage and have confirmed to serve HTTP/3 at the same authority |
 
-### `ANY`: ưu tiên HTTP/3 nhưng chấp nhận fallback
+### `ANY`: Prefer HTTP/3 while Allowing Fallback
 
-Nếu chưa có kết nối hoặc thông tin Alt-Svc, JDK built-in client thường có thể thiết lập đường QUIC và đường TLS/TCP rồi sử dụng đường kết nối thành công trước. Khi request version được đặt trực tiếp thành HTTP/3, implementation có thể ưu tiên thử QUIC trước TCP. Chi tiết thứ tự và timing thuộc implementation.
+If there is no existing connection or Alt-Svc information, the JDK built-in client can typically establish a QUIC path and a TLS/TCP path and use the one that succeeds first. When the request version is set directly to HTTP/3, the implementation may prefer trying QUIC before TCP. Exact ordering and timing details are implementation-specific.
 
-`ANY` phù hợp khi gọi nhiều dịch vụ, trong đó một số hỗ trợ HTTP/3 còn một số chỉ hỗ trợ HTTP/2 hoặc HTTP/1.1. Ứng dụng vẫn nhận response nếu đường TCP có thể kết nối, miễn là các điều kiện mạng và request khác hợp lệ.
+`ANY` is suitable when calling multiple services where some support HTTP/3 and others only support HTTP/2 or HTTP/1.1. The application still receives a response if the TCP path can connect, provided other network and request conditions are valid.
 
-### `ALT_SVC`: để server quảng bá đường HTTP/3
+### `ALT_SVC`: Letting the Server Advertise the HTTP/3 Path
 
-HTTP Alternative Services được định nghĩa trong RFC 7838. Server có thể quảng bá một endpoint HTTP/3 bằng giá trị `h3` trong Alt-Svc, ví dụ `h3=":443"; ma=3600`. Server cũng có thể gửi thông tin Alternative Service qua cơ chế tương ứng của HTTP/2.
+HTTP Alternative Services is defined in RFC 7838. A server can advertise an HTTP/3 endpoint using an `h3` value in `Alt-Svc`, for example `h3=":443"; ma=3600`. A server can also send Alternative Service information through the corresponding HTTP/2 mechanism.
 
-Ở chế độ `ALT_SVC`, client tiếp tục dùng HTTP/1.1 hoặc HTTP/2 cho đến khi nhận được quảng bá HTTP/3. Các request sau cùng origin có thể dùng endpoint `h3` đã học được. Vì vậy, cần tái sử dụng cùng một `HttpClient` để các request chia sẻ connection pool và trạng thái discovery; tạo client mới cho từng request có thể làm mất lợi ích tái sử dụng.
+In `ALT_SVC` mode, the client continues using HTTP/1.1 or HTTP/2 until it receives an HTTP/3 advertisement. Subsequent requests to the same origin can use the learned `h3` endpoint. Therefore, you should reuse the same `HttpClient` so requests share the connection pool and discovery state; creating a new client for each request can lose the reuse benefit.
 
-Nếu server không quảng bá HTTP/3, chế độ này tiếp tục dùng HTTP/2/HTTP/1.1. Nó không tự dò trực tiếp UDP tại host/port trong URI.
+If the server does not advertise HTTP/3, this mode continues using HTTP/2 or HTTP/1.1. It does not directly probe UDP at the host/port in the URI.
 
-### `HTTP_3_URI_ONLY`: bắt buộc đường QUIC tại URI
+### `HTTP_3_URI_ONLY`: Requiring the QUIC Path at the URI
 
-Chế độ này chỉ kết nối HTTP/3 tại đúng host và port của URI, không dùng Alternative Services. Nếu server chỉ phục vụ HTTP/3 ở một port khác được quảng bá qua Alt-Svc, `URI_ONLY` vẫn không tìm port thay thế đó.
+This mode connects with HTTP/3 only at the exact host and port of the URI, without using Alternative Services. If the server only serves HTTP/3 on a different port advertised via Alt-Svc, `URI_ONLY` still does not look up that alternative port.
 
-Nếu QUIC không khả dụng, request thất bại thay vì fallback. Dùng mode này trong integration test hoặc khi endpoint do nhóm vận hành kiểm soát; không dùng cho danh sách dịch vụ không đồng nhất.
+If QUIC is unavailable, the request fails instead of falling back. Use this mode in integration tests or when the endpoint is controlled by your operations team; do not use it for a heterogeneous list of services.
 
-## 4. Bài thực hành: tạo HTTP/3 probe có thể kiểm chứng
+## 4. Practice: Building a Verifiable HTTP/3 Probe
 
-Chương trình dưới đây nhận URL HTTPS, discovery mode và số lần gọi. Nó dùng một `HttpClient` xuyên suốt các lần gọi để tái sử dụng kết nối và trạng thái Alt-Svc, in giao thức thực tế cho từng response, đồng thời phân biệt timeout và lỗi không hỗ trợ HTTP/3.
+The following program accepts an HTTPS URL, a discovery mode, and a call count. It uses a single `HttpClient` across all calls to reuse connections and Alt-Svc state, prints the actual protocol for each response, and distinguishes timeouts from HTTP/3 unsupported errors.
 
 ```java
 import java.io.IOException;
@@ -200,11 +200,11 @@ public final class Http3Probe {
 }
 ```
 
-`HttpClient` được đóng bằng try-with-resources sau khi hoàn tất probe. Trong ứng dụng server chạy lâu dài, nên giữ client dùng chung ở scope phù hợp thay vì tạo một client mới cho mỗi request; connection pool và thông tin Alt-Svc gắn với instance client.
+The `HttpClient` is closed with try-with-resources after the probe finishes. In a long-running server application, keep a shared client in an appropriate scope instead of creating a new client for every request; the connection pool and Alt-Svc information are tied to the client instance.
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Dùng JDK 26 trở lên:
+Use JDK 26 or later:
 
 ```bash
 javac --release 26 -encoding UTF-8 Http3Probe.java
@@ -214,13 +214,13 @@ java Http3Probe https://your-h3-service.example/status alt-svc 3
 java Http3Probe https://your-h3-service.example/status h3-only 3
 ```
 
-Thay URL ví dụ bằng endpoint HTTPS thực tế. Nếu build bằng JDK 27 nhưng artifact vẫn phải chạy trên JDK 26, giữ `--release 26`. Code gọi `HttpClient.Version.HTTP_3` không thể biên dịch bằng JDK 25 trở xuống vì API này chưa tồn tại ở các release đó.
+Replace the example URL with an actual HTTPS endpoint. If you build with JDK 27 while the artifact still needs to run on JDK 26, keep `--release 26`. Code referencing `HttpClient.Version.HTTP_3` cannot compile on JDK 25 or earlier because this API does not exist in those releases.
 
-Không cần `--enable-preview` hoặc `--add-modules`; HTTP/3 API là API final từ JDK 26 trong module `java.net.http`.
+No `--enable-preview` or `--add-modules` flag is needed; the HTTP/3 API has been a final API since JDK 26 in the `java.net.http` module.
 
-## 5. Kiểm chứng giao thức thực tế
+## 5. Verifying the Actual Protocol
 
-`HttpClient.version()` và `HttpRequest.version()` biểu thị phiên bản ưu tiên. Chúng không xác nhận giao thức đã được thương lượng thành công. Hãy đọc `HttpResponse.version()` sau mỗi response:
+`HttpClient.version()` and `HttpRequest.version()` express the preferred version. They do not confirm which protocol was successfully negotiated. Read `HttpResponse.version()` after every response:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -232,38 +232,38 @@ System.out.println("Client preference: " + client.version());
 System.out.println("Actual: " + response.version());
 ```
 
-Nếu request không đặt version riêng, `request.version()` có thể là `Optional.empty()`; khi đó client preference được dùng làm yêu cầu hiệu lực. `response.version()` luôn là nguồn cần kiểm tra để biết response cụ thể đã dùng HTTP/1.1, HTTP/2 hay HTTP/3.
+If a request does not set its own version, `request.version()` may be `Optional.empty()`; in that case the client preference is used as the effective request preference. `response.version()` is always the source to check to know whether a specific response used HTTP/1.1, HTTP/2, or HTTP/3.
 
-Phân biệt hai kết quả độc lập:
+Distinguish two independent outcomes:
 
-- `response.statusCode()` cho biết kết quả HTTP ở tầng ứng dụng, ví dụ 200, 404 hoặc 503.
-- `response.version()` cho biết phiên bản giao thức đã truyền response.
+- `response.statusCode()` indicates the application-layer HTTP result, such as 200, 404, or 503.
+- `response.version()` indicates the protocol version that carried the response.
 
-Ví dụ `status=200 actual=HTTP_2` nghĩa là request thành công nhưng đã fallback hoặc được phục vụ bằng HTTP/2. Nếu mục tiêu kiểm thử là HTTP/3, kết quả đó không đạt tiêu chí giao thức dù status là 200.
+For example, `status=200 actual=HTTP_2` means the request succeeded, but fell back to or was served over HTTP/2. If the test objective is HTTP/3, that result fails the protocol criterion even though the status is 200.
 
-Nếu bật redirect, `response.uri()` là URI nhận response cuối cùng. Khi cần kiểm tra từng hop, xem `response.previousResponse()` để lần lại response trước đó; redirect có thể thay đổi origin hoặc scheme và do đó thay đổi giao thức thực tế.
+If redirects are enabled, `response.uri()` is the URI that received the final response. When you need to inspect each hop, check `response.previousResponse()` to trace back to earlier responses; a redirect can change the origin or scheme and therefore change the actual protocol.
 
-## 6. Ma trận kiểm thử ba đường discovery
+## 6. Test Matrix for the Three Discovery Paths
 
-Chuẩn bị ít nhất hai endpoint do nhóm kiểm soát:
+Prepare at least two team-controlled endpoints:
 
-- Endpoint A: HTTPS, phục vụ HTTP/2 hoặc HTTP/1.1 và HTTP/3; có thể quảng bá `h3` bằng Alt-Svc.
-- Endpoint B: HTTPS, chỉ phục vụ HTTP/2 hoặc HTTP/1.1, không có QUIC listener.
+- Endpoint A: HTTPS, serving HTTP/2 or HTTP/1.1 and HTTP/3; optionally advertising `h3` via Alt-Svc.
+- Endpoint B: HTTPS, serving only HTTP/2 or HTTP/1.1, with no QUIC listener.
 
-Chạy mỗi mode với một `HttpClient` mới cho lượt thử đầu tiên, sau đó lặp lại request trên cùng client.
+Run each mode with a fresh `HttpClient` for the first attempt, then repeat requests on the same client.
 
 | Endpoint | `ANY` | `ALT_SVC` | `HTTP_3_URI_ONLY` |
 | --- | --- | --- | --- |
-| A, H3 bật trực tiếp tại URI authority | Có thể HTTP/3 hoặc HTTP/2 ở request đầu tùy đường kết nối thắng; các request sau có thể dùng H3 | Dùng HTTP/2/1.1 đến khi nhận Alt-Svc; sau đó có thể dùng H3 | Phải dùng H3 nếu kết nối thành công |
-| A, H3 chỉ ở authority/port thay thế qua Alt-Svc | Có thể dùng endpoint H3 đã học hoặc fallback | Dùng endpoint H3 sau khi nhận quảng bá | Không dùng endpoint thay thế; có thể thất bại |
-| B, không có QUIC | Fallback HTTP/2 hoặc HTTP/1.1 nếu TCP kết nối được | HTTP/2 hoặc HTTP/1.1 | Thất bại hoặc timeout, không fallback |
-| B, UDP bị firewall chặn | Thường fallback TCP | Tiếp tục TCP nếu không có Alt-Svc khả dụng | Thất bại hoặc timeout |
+| A, H3 enabled directly at URI authority | May be HTTP/3 or HTTP/2 on the first request depending on which path wins; subsequent requests may use H3 | Uses HTTP/2/1.1 until Alt-Svc is received; may use H3 afterward | Must use H3 if the connection succeeds |
+| A, H3 only at an alternative authority/port via Alt-Svc | May use the learned H3 endpoint or fall back | Uses the H3 endpoint after receiving the advertisement | Does not use the alternative endpoint; may fail |
+| B, no QUIC | Falls back to HTTP/2 or HTTP/1.1 if TCP connects | HTTP/2 or HTTP/1.1 | Fails or times out, no fallback |
+| B, UDP blocked by firewall | Typically falls back to TCP | Continues with TCP if no Alt-Svc is usable | Fails or times out |
 
-Không viết test khẳng định request đầu tiên của `ANY` luôn là HTTP/3. JDK có thể thử nhiều đường kết nối và dùng đường thành công trước. Test ổn định nên xác nhận endpoint H3-only bằng `HTTP_3_URI_ONLY`; test fallback dùng endpoint TCP-only và xác nhận response là HTTP/2 hoặc HTTP/1.1.
+Do not write a test asserting that the first request in `ANY` mode is always HTTP/3. The JDK may attempt multiple connection paths and use whichever succeeds first. A stable test should verify an H3-only endpoint with `HTTP_3_URI_ONLY`, and fallback tests should use a TCP-only endpoint and verify that the response is HTTP/2 or HTTP/1.1.
 
-### Kết quả mẫu mang tính minh họa
+### Illustrative Sample Output
 
-Một server hỗ trợ cả HTTP/2, HTTP/3 và quảng bá Alt-Svc có thể tạo chuỗi kết quả như sau:
+A server supporting both HTTP/2 and HTTP/3 and advertising Alt-Svc might produce a sequence like:
 
 ```text
 ANY              -> HTTP_2, HTTP_3, HTTP_3
@@ -271,49 +271,49 @@ ALT_SVC          -> HTTP_2, HTTP_3, HTTP_3
 HTTP_3_URI_ONLY  -> HTTP_3, HTTP_3, HTTP_3
 ```
 
-Đây không phải kết quả cố định. `ANY` có thể trả HTTP/3 ngay lần đầu hoặc HTTP/2 trước; `ALT_SVC` chỉ chuyển sang H3 sau khi client nhận được thông tin Alternative Service; server, cache và mạng quyết định thời điểm chuyển.
+This is not a fixed result. `ANY` might return HTTP/3 on the very first attempt or HTTP/2 first; `ALT_SVC` only switches to H3 after the client receives the Alternative Service information; the server, cache, and network determine when the switch occurs.
 
-## 7. Khi HTTP/3 không dùng được: phân tích fallback
+## 7. When HTTP/3 Cannot Be Used: Analyzing Fallback
 
-HTTP/3 cần QUIC trên UDP. Một request có thể không dùng được H3 vì:
+HTTP/3 requires QUIC over UDP. A request may fail to use H3 because:
 
-- Server chưa bật HTTP/3 hoặc chưa có QUIC listener.
-- Firewall, NAT, VPN hoặc mạng doanh nghiệp chặn UDP đến endpoint/port H3.
-- Server quảng bá Alt-Svc sai hoặc endpoint thay thế không truy cập được.
-- Client đang đi qua proxy mà implementation JDK built-in không hỗ trợ HTTP/3 qua proxy.
-- `SSLContext` hoặc `SSLParameters` tùy chỉnh không tương thích với QUIC transport của implementation.
-- URI không dùng scheme `https`.
+- The server has not enabled HTTP/3 or has no QUIC listener.
+- A firewall, NAT, VPN, or corporate network blocks UDP to the H3 endpoint/port.
+- The server advertises a bad Alt-Svc or the alternative endpoint is unreachable.
+- The client is going through a proxy and the JDK built-in implementation does not support HTTP/3 over a proxy.
+- A custom `SSLContext` or `SSLParameters` is incompatible with the implementation's QUIC transport.
+- The URI does not use the `https` scheme.
 
-Với `ANY`, JDK có thể tiếp tục qua HTTP/2 hoặc HTTP/1.1 nếu đường TCP dùng được. Với `ALT_SVC`, client chỉ thử đường H3 được quảng bá; nếu chưa có quảng bá thì tiếp tục HTTP/2/1.1. Với `HTTP_3_URI_ONLY`, không có đường thay thế.
+With `ANY`, the JDK can continue over HTTP/2 or HTTP/1.1 if the TCP path is usable. With `ALT_SVC`, the client tries only the advertised H3 path; if no advertisement is available yet, it continues over HTTP/2 or HTTP/1.1. With `HTTP_3_URI_ONLY`, there is no fallback path.
 
-Một lỗi `HttpTimeoutException`, `ConnectException` hoặc `UnsupportedProtocolVersionException` không nhất thiết có cùng nguyên nhân. Hãy kiểm tra mode, URL scheme, proxy, SSL context, UDP reachability và log trước khi kết luận server không hỗ trợ H3.
+An `HttpTimeoutException`, `ConnectException`, or `UnsupportedProtocolVersionException` does not necessarily share the same root cause. Check the mode, URL scheme, proxy, SSL context, UDP reachability, and logs before concluding that the server does not support H3.
 
-## 8. Lưu ý đặc biệt về proxy
+## 8. Special Note on Proxies
 
-Trong JDK built-in `HttpClient` hiện tại, HTTP/3 qua proxy không được hỗ trợ:
+In the current JDK built-in `HttpClient`, HTTP/3 through a proxy is not supported:
 
-- Nếu proxy được chọn cho URI và mode là `ANY` hoặc `ALT_SVC`, client downgrade sang HTTP/2 hoặc HTTP/1.1 và bỏ qua `H3_DISCOVERY`.
-- Nếu proxy được chọn và mode là `HTTP_3_URI_ONLY`, request thất bại.
+- If a proxy is selected for the URI and the mode is `ANY` or `ALT_SVC`, the client downgrades to HTTP/2 or HTTP/1.1 and ignores `H3_DISCOVERY`.
+- If a proxy is selected and the mode is `HTTP_3_URI_ONLY`, the request fails.
 
-Điều này có thể khiến ứng dụng trả HTTP 200 nhưng không hề dùng HTTP/3. Kiểm tra proxy selector và các system properties như `https.proxyHost` trong môi trường CI/container. Không suy luận rằng đã dùng QUIC chỉ vì đã cấu hình `.version(HTTP_3)`.
+This can cause an application to return HTTP 200 without ever using HTTP/3. Check the proxy selector and system properties such as `https.proxyHost` in CI/container environments. Do not infer that QUIC was used merely because `.version(HTTP_3)` was configured.
 
-Nếu yêu cầu bắt buộc H3, hãy xác minh đường đi thực tế không chọn proxy và thử `HTTP_3_URI_ONLY` trên endpoint do nhóm quản lý. Không tắt proxy hoặc bypass kiểm soát mạng của tổ chức một cách tùy tiện; cần cấu hình đường mạng theo chính sách vận hành.
+If H3 is strictly required, verify that the actual path does not select a proxy and test `HTTP_3_URI_ONLY` against a team-managed endpoint. Do not arbitrarily disable proxies or bypass organizational network controls; configure network routing according to operational policy.
 
-## 9. SSLContext và UnsupportedProtocolVersionException
+## 9. SSLContext and UnsupportedProtocolVersionException
 
-JDK built-in client dùng QUIC implementation có các điều kiện đối với TLS. Nếu client cấu hình một `SSLContext` hoặc `SSLParameters` mà implementation không thể dùng cho HTTP/3, nó có thể ném `UnsupportedProtocolVersionException` khi build client với HTTP/3 preference hoặc khi gửi request `HTTP_3_URI_ONLY`.
+The JDK built-in client uses a QUIC implementation with specific requirements on TLS. If the client configures an `SSLContext` or `SSLParameters` that the implementation cannot use for HTTP/3, it may throw `UnsupportedProtocolVersionException` when building the client with an HTTP/3 preference or when sending an `HTTP_3_URI_ONLY` request.
 
-Khi bắt đầu tích hợp, hãy dùng default `SSLContext` và default `SSLParameters`. Chỉ thêm mutual TLS, custom provider hoặc TLS customization sau khi đã kiểm tra khả năng tương thích của cấu hình đó với HTTP/3 trên đúng JDK update. Không tự ghi đè các TLS application protocol/ALPN nội bộ mà `HttpClient` cần quản lý.
+When starting integration, use the default `SSLContext` and default `SSLParameters`. Add mutual TLS, custom providers, or TLS customization only after verifying that configuration's compatibility with HTTP/3 on the exact JDK update. Do not manually override internal TLS application protocols/ALPN that `HttpClient` needs to manage.
 
-`UnsupportedProtocolVersionException` khác với việc server không có QUIC listener: exception này cho biết client instance không hỗ trợ protocol trong cấu hình hiện tại. Trong mode fallback, client có thể vẫn dùng HTTP/2/1.1 tùy điều kiện và implementation.
+`UnsupportedProtocolVersionException` differs from the server lacking a QUIC listener: this exception indicates that the client instance does not support the protocol in its current configuration. In a fallback mode, the client may still use HTTP/2 or HTTP/1.1 depending on conditions and the implementation.
 
-`HttpClient.Builder.build()` không khai báo checked exception; nếu cấu hình protocol không được implementation hỗ trợ, nó có thể ném `UncheckedIOException`. Ví dụ probe xử lý trường hợp này khi tạo client. Khi gửi request, `UnsupportedProtocolVersionException` có thể được bắt như một `IOException` riêng để phân biệt với timeout hoặc lỗi mạng.
+`HttpClient.Builder.build()` declares no checked exceptions; if the protocol configuration is not supported by the implementation, it may throw `UncheckedIOException`. The probe example handles this when creating the client. When sending a request, `UnsupportedProtocolVersionException` can be caught as a distinct `IOException` to separate it from timeouts or network failures.
 
-`HttpOption` là request option hint. JDK built-in `HttpClient` hiểu `H3_DISCOVERY`; một implementation khác có thể bỏ qua hint hoặc từ chối request nếu không hiểu option. Nếu ứng dụng thay implementation, cần kiểm tra tài liệu và integration test của implementation đó.
+`HttpOption` is a request option hint. The JDK built-in `HttpClient` understands `H3_DISCOVERY`; another implementation may ignore the hint or reject the request if it does not understand the option. If an application swaps implementations, consult that implementation's documentation and integration tests.
 
-## 10. Bật log HTTP/3 và QUIC khi điều tra
+## 10. Enabling HTTP/3 and QUIC Logs for Investigation
 
-Module `java.net.http` có system property `jdk.httpclient.HttpClient.log` để bật log các nhóm sự kiện. Ví dụ:
+The `java.net.http` module provides the `jdk.httpclient.HttpClient.log` system property to enable logging for event categories. For example:
 
 ```bash
 java \
@@ -321,7 +321,7 @@ java \
   Http3Probe https://your-h3-service.example/status any 3
 ```
 
-Có thể bật thêm nhóm QUIC cụ thể khi cần xem điều khiển và retransmission:
+You can enable specific QUIC subcategories when you need to inspect control frames and retransmissions:
 
 ```bash
 java \
@@ -329,48 +329,48 @@ java \
   Http3Probe https://your-h3-service.example/status h3-only 1
 ```
 
-Logger được đặt tên `jdk.httpclient.HttpClient` và ghi ở mức INFO qua Platform Logging API. Cần cấu hình logging backend phù hợp để quan sát log. Không bật `content` hoặc log header nhạy cảm trên production nếu chưa có chính sách bảo vệ dữ liệu; log mạng có thể chứa URL, header và metadata nội bộ.
+The logger is named `jdk.httpclient.HttpClient` and logs at INFO level via the Platform Logging API. Configure an appropriate logging backend to observe the logs. Do not enable `content` or sensitive header logging in production without a data protection policy; network logs can contain URLs, headers, and internal metadata.
 
-Các thuộc tính QPACK và QUIC như `jdk.httpclient.qpack.decoderMaxTableCapacity`, `jdk.httpclient.qpack.encoderTableCapacityLimit`, `jdk.httpclient.quic.receiveBufferSize` và `jdk.httpclient.quic.sendBufferSize` là tuning implementation. Chỉ thay đổi khi có số liệu đo và yêu cầu vận hành cụ thể; không coi các giá trị này là API Java portable.
+QPACK and QUIC properties such as `jdk.httpclient.qpack.decoderMaxTableCapacity`, `jdk.httpclient.qpack.encoderTableCapacityLimit`, `jdk.httpclient.quic.receiveBufferSize`, and `jdk.httpclient.quic.sendBufferSize` are implementation tuning settings. Change them only with measured data and specific operational requirements; do not treat these properties as portable Java APIs.
 
-## 11. Đánh giá hiệu năng trước khi chuyển mặc định
+## 11. Evaluating Performance Before Switching the Default
 
-HTTP/3 không mặc nhiên nhanh hơn cho mọi request. Trước khi thay chiến lược của một service, benchmark cùng endpoint và cùng workload trên HTTP/2 và HTTP/3.
+HTTP/3 is not inherently faster for every request. Before changing a service's strategy, benchmark the same endpoint and the same workload over HTTP/2 and HTTP/3.
 
-Giữ các điều kiện nhất quán:
+Keep conditions consistent:
 
-1. Cùng JDK update, CPU, container limit, DNS và TLS certificate.
-2. Dùng cùng endpoint, payload, request headers và mức concurrency.
-3. Tách cold connection khỏi connection đã warm/reuse.
-4. Đo cả request đầu tiên lẫn các request tiếp theo, nhất là khi dùng `ALT_SVC`.
-5. Chạy ở mạng đại diện production: LAN, mobile, VPN, WAN hoặc mạng có packet loss.
-6. Ghi `response.version()` cho từng mẫu; không gộp fallback HTTP/2 vào nhóm H3.
+1. Same JDK update, CPU, container limits, DNS, and TLS certificate.
+2. Same endpoint, payload, request headers, and concurrency level.
+3. Separate cold connections from warmed/reused connections.
+4. Measure both the first request and subsequent requests, especially when using `ALT_SVC`.
+5. Run on networks representative of production: LAN, mobile, VPN, WAN, or networks with packet loss.
+6. Record `response.version()` for every sample; do not lump HTTP/2 fallback samples into the H3 bucket.
 
-Các chỉ số cần thu thập:
+Metrics to collect:
 
-| Chỉ số | Mục tiêu |
+| Metric | Objective |
 | --- | --- |
-| Connect/handshake time | Đo chi phí thiết lập QUIC so với TCP/TLS |
-| Time to first byte (TTFB) | Xác định thời gian nhận byte đầu tiên |
-| p50/p95/p99 latency | Phát hiện ảnh hưởng lên tail latency |
-| Throughput và transfer time | So sánh tải đơn và nhiều stream đồng thời |
-| Retransmission/packet loss | Hiểu hành vi QUIC trên mạng không ổn định |
-| Tỷ lệ HTTP/3 thực tế | Xác định bao nhiêu request thật sự dùng H3 thay vì fallback |
-| Timeout/error rate | Phát hiện endpoint hoặc mạng không tương thích |
+| Connect/handshake time | Measure QUIC setup cost compared to TCP/TLS |
+| Time to first byte (TTFB) | Determine time until the first byte arrives |
+| p50/p95/p99 latency | Detect impact on tail latency |
+| Throughput and transfer time | Compare single-request and concurrent multi-stream loads |
+| Retransmission/packet loss | Understand QUIC behavior on unstable networks |
+| Actual HTTP/3 ratio | Determine how many requests actually used H3 instead of falling back |
+| Timeout/error rate | Detect incompatible endpoints or networks |
 
-Đừng quyết định chỉ từ benchmark loopback hoặc một CDN. Lợi ích của QUIC có thể thể hiện rõ hơn trên mạng có packet loss hoặc nhiều stream đồng thời, trong khi trên mạng LAN sạch chi phí thiết lập hoặc implementation có thể khiến kết quả khác. Đo workload thật trước khi chuyển toàn bộ traffic.
+Do not decide solely from loopback benchmarks or a single CDN. QUIC's advantages may show up more clearly on networks with packet loss or many concurrent streams, whereas on a clean LAN setup overhead or implementation differences may yield different results. Measure real workloads before shifting all traffic.
 
-## 12. Chiến lược lựa chọn cho ứng dụng
+## 12. Selection Strategy for Applications
 
-| Bối cảnh | Cấu hình khởi đầu | Lý do |
+| Context | Starting configuration | Rationale |
 | --- | --- | --- |
-| Nhiều origin, chưa biết origin nào hỗ trợ H3 | Client preference `HTTP_3` + `ANY` | Thử H3 và có đường TCP thay thế |
-| Origin thường dùng H2, đang triển khai H3 dần | Client preference `HTTP_3` + `ALT_SVC` | Dùng H3 sau khi server chủ động quảng bá |
-| Endpoint H3 do nhóm vận hành kiểm soát | Request preference `HTTP_3` + `HTTP_3_URI_ONLY` trong test | Phát hiện ngay khi QUIC/H3 không khả dụng |
-| Mạng có proxy bắt buộc | Giữ HTTP/2 hoặc HTTP/1.1 cho JDK built-in client | Proxy path hiện không hỗ trợ H3 trong implementation này |
-| Chưa có số liệu production | Giữ mặc định HTTP/2, thử nghiệm H3 theo nhóm endpoint | Tránh đổi giao thức hàng loạt khi chưa đo |
+| Multiple origins, unknown which support H3 | Client preference `HTTP_3` + `ANY` | Tries H3 while keeping a TCP fallback path |
+| Origin normally uses H2, rolling out H3 gradually | Client preference `HTTP_3` + `ALT_SVC` | Uses H3 after the server actively advertises it |
+| H3 endpoint controlled by operations team | Request preference `HTTP_3` + `HTTP_3_URI_ONLY` in tests | Detects immediately when QUIC/H3 is unavailable |
+| Network with mandatory proxy | Keep HTTP/2 or HTTP/1.1 for the JDK built-in client | The proxy path does not currently support H3 in this implementation |
+| No production data yet | Keep HTTP/2 default, pilot H3 per endpoint group | Avoids mass protocol changes without measurements |
 
-Ví dụ cấu hình HTTP/3 opt-in nhưng fallback:
+Example opt-in HTTP/3 configuration with fallback:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -385,7 +385,7 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Ví dụ kiểm tra H3 nghiêm ngặt cho endpoint đã xác nhận:
+Example strict H3 verification for a confirmed endpoint:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -397,62 +397,62 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Nếu ứng dụng phải đảm bảo request không bao giờ được gửi bằng HTTP/2/1.1, hãy xác nhận `response.version() == HTTP_3` trước khi coi operation là đạt yêu cầu. Nếu cần fail-fast ở tầng transport, `HTTP_3_URI_ONLY` khiến không có fallback; vẫn phải xử lý exception và timeout.
+If the application must guarantee that a request is never sent over HTTP/2 or HTTP/1.1, verify `response.version() == HTTP_3` before treating the operation as successful. If transport-layer fail-fast behavior is needed, `HTTP_3_URI_ONLY` disables fallback; exceptions and timeouts must still be handled.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Compile báo không tìm thấy `HTTP_3` | Đang compile bằng JDK 25 trở xuống | Dùng JDK 26+; nếu target Java 26, đặt `--release 26` |
-| Response 200 nhưng `version()` là HTTP/2 | Fallback, Alt-Svc chưa có, TCP thắng race hoặc proxy được chọn | Kiểm tra discovery mode, Alt-Svc, proxy và actual response version |
-| `H3_DISCOVERY` không làm thay đổi giao thức | HTTP/3 chưa được chọn ở client hoặc request | Đặt `version(HTTP_3)` ở ít nhất một trong hai nơi |
-| `ALT_SVC` luôn dùng HTTP/2 | Server chưa quảng bá `h3` hoặc client chưa nhận được Alt-Svc | Kiểm tra response/ALTSVC advertisement và tái sử dụng cùng client |
-| `HTTP_3_URI_ONLY` thất bại | Không có QUIC listener tại đúng host/port, UDP bị chặn hoặc có proxy | Kiểm tra endpoint và đường UDP; không mong đợi fallback ở mode này |
-| `UnsupportedProtocolVersionException` | Client/SSLContext/SSLParameters không hỗ trợ H3 hoặc proxy kết hợp URI_ONLY | Thử default SSL context, bỏ custom TLS config, kiểm tra proxy |
-| Timeout khi dùng HTTP/3 | UDP bị chặn, QUIC handshake không hoàn tất hoặc timeout quá ngắn | Kiểm tra firewall/NAT/UDP và đo thời gian thiết lập; thử ANY nếu cho phép fallback |
-| Lần đầu HTTP/2, lần sau HTTP/3 | ANY race hoặc Alt-Svc được học sau response đầu | Đây có thể là hành vi dự kiến; xác minh từng response |
-| Dùng HTTP/3 trên `http://` URI | HTTP/3 yêu cầu HTTPS | Dùng URI HTTPS với certificate hợp lệ |
+| Compile error: `HTTP_3` not found | Compiling with JDK 25 or earlier | Use JDK 26+; if targeting Java 26, set `--release 26` |
+| Response 200 but `version()` is HTTP/2 | Fallback, Alt-Svc not yet received, TCP won the race, or a proxy was selected | Check discovery mode, Alt-Svc, proxy, and actual response version |
+| `H3_DISCOVERY` does not change protocol | HTTP/3 was not selected on the client or request | Set `version(HTTP_3)` in at least one of the two places |
+| `ALT_SVC` always uses HTTP/2 | Server has not advertised `h3` or client has not received Alt-Svc | Check response/ALTSVC advertisement and reuse the same client |
+| `HTTP_3_URI_ONLY` fails | No QUIC listener at that exact host/port, UDP blocked, or proxy present | Check endpoint and UDP path; do not expect fallback in this mode |
+| `UnsupportedProtocolVersionException` | Client/`SSLContext`/`SSLParameters` does not support H3, or proxy combined with URI_ONLY | Try default SSL context, remove custom TLS config, check proxy |
+| Timeout when using HTTP/3 | UDP blocked, QUIC handshake incomplete, or timeout too short | Check firewall/NAT/UDP and measure setup time; try ANY if fallback is allowed |
+| First call HTTP/2, later calls HTTP/3 | ANY race or Alt-Svc learned after the first response | This may be expected behavior; verify each response |
+| Using HTTP/3 on an `http://` URI | HTTP/3 requires HTTPS | Use an HTTPS URI with a valid certificate |
 
-## 14. Checklist trước khi bật HTTP/3 cho một dịch vụ
+## 14. Checklist Before Enabling HTTP/3 for a Service
 
-- [ ] Runtime là JDK 26+ và dùng implementation `HttpClient` hỗ trợ HTTP/3.
-- [ ] URL là `https://` và certificate/hostname hợp lệ.
-- [ ] Server hoặc CDN đã bật HTTP/3/QUIC.
-- [ ] Firewall/NAT cho phép UDP đến host/port H3; nếu dùng Alt-Svc, kiểm tra cả endpoint/port được quảng bá.
-- [ ] Xác định proxy selector trong developer machine, CI, container và production.
-- [ ] Chọn rõ `ANY`, `ALT_SVC` hoặc `HTTP_3_URI_ONLY` theo yêu cầu fallback.
-- [ ] Tái sử dụng `HttpClient` khi muốn giữ connection pool và Alt-Svc state.
-- [ ] Ghi nhận `HttpResponse.version()` cho từng response trong kiểm thử.
-- [ ] Kiểm tra status code tách biệt với giao thức thực tế.
-- [ ] Có test H3-capable, TCP-only, UDP-blocked và proxy path.
-- [ ] Có timeout, logging và metrics cho fallback/error.
-- [ ] Benchmark latency/throughput trên mạng đại diện trước khi thay đổi mặc định.
+- [ ] Runtime is JDK 26+ and uses an `HttpClient` implementation that supports HTTP/3.
+- [ ] URL is `https://` with a valid certificate and hostname.
+- [ ] Server or CDN has HTTP/3/QUIC enabled.
+- [ ] Firewall/NAT permits UDP to the H3 host/port; if using Alt-Svc, also check the advertised endpoint/port.
+- [ ] Proxy selector behavior is verified on developer machines, CI, containers, and production.
+- [ ] Explicitly choose `ANY`, `ALT_SVC`, or `HTTP_3_URI_ONLY` according to fallback requirements.
+- [ ] Reuse `HttpClient` when you want to retain the connection pool and Alt-Svc state.
+- [ ] Record `HttpResponse.version()` for every response in tests.
+- [ ] Verify status codes separately from the actual protocol.
+- [ ] Have tests covering H3-capable, TCP-only, UDP-blocked, and proxy paths.
+- [ ] Have timeouts, logging, and metrics for fallback/error cases.
+- [ ] Benchmark latency/throughput on representative networks before changing defaults.
 
-## Ghi nhớ
+## Key Takeaways
 
-- JEP 517 đưa HTTP/3 vào `java.net.http.HttpClient` từ JDK 26; API final, không cần preview flag.
-- HTTP/3 chạy trên QUIC/UDP; HTTP/2 và HTTP/1.1 thường chạy trên TCP.
-- `HttpClient` vẫn mặc định ưu tiên HTTP/2; muốn H3 phải chọn `HttpClient.Version.HTTP_3` ở client hoặc request.
-- `HttpOption.H3_DISCOVERY` chỉ có hiệu lực khi HTTP/3 đã được chọn.
-- `ANY` cho phép client tự chọn đường kết nối và fallback; `ALT_SVC` chờ server quảng bá H3; `HTTP_3_URI_ONLY` chỉ dùng QUIC tại host/port URI và không fallback.
-- Chỉ `HttpResponse.version()` xác nhận giao thức thực tế; status 200 không chứng minh response đi qua H3.
-- HTTP/3 yêu cầu HTTPS. JDK built-in client hiện không hỗ trợ HTTP/3 qua proxy; proxy có thể khiến ANY/ALT_SVC downgrade âm thầm, còn URI_ONLY thất bại.
-- Custom `SSLContext`/`SSLParameters` có thể không tương thích QUIC và dẫn đến `UnsupportedProtocolVersionException`.
-- Dùng cùng một `HttpClient` để tái sử dụng connection và thông tin Alt-Svc; đo riêng request đầu tiên và các request tiếp theo.
-- Kiểm thử UDP, proxy, fallback, actual protocol và tail latency trước khi triển khai rộng.
+- JEP 517 brings HTTP/3 to `java.net.http.HttpClient` starting in JDK 26; it is a final API requiring no preview flags.
+- HTTP/3 runs over QUIC/UDP; HTTP/2 and HTTP/1.1 typically run over TCP.
+- `HttpClient` still prefers HTTP/2 by default; to use H3, select `HttpClient.Version.HTTP_3` on the client or request.
+- `HttpOption.H3_DISCOVERY` takes effect only when HTTP/3 has already been selected.
+- `ANY` lets the client choose a connection path and fall back; `ALT_SVC` waits for the server to advertise H3; `HTTP_3_URI_ONLY` uses QUIC only at the URI host/port with no fallback.
+- Only `HttpResponse.version()` confirms the actual protocol; status 200 does not prove the response went over H3.
+- HTTP/3 requires HTTPS. The JDK built-in client does not currently support HTTP/3 through a proxy; a proxy can cause ANY/ALT_SVC to silently downgrade and URI_ONLY to fail.
+- Custom `SSLContext`/`SSLParameters` may be incompatible with QUIC and result in `UnsupportedProtocolVersionException`.
+- Use the same `HttpClient` to reuse connections and Alt-Svc information; measure the first request separately from subsequent requests.
+- Test UDP, proxy, fallback, actual protocol, and tail latency before broad rollout.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 517 — HTTP/3 for the HTTP Client API](https://openjdk.org/jeps/517) — mục tiêu và lựa chọn thiết kế HTTP/3 trong JDK 26.
-- [HttpClient, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html) — version preference, HTTP/3 opt-in, HTTPS/proxy constraints và UnsupportedProtocolVersionException.
-- [HttpClient.Version, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Version.html) — `HTTP_3` được bổ sung từ JDK 26.
-- [HttpOption, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpOption.html) — `H3_DISCOVERY` và điều kiện có hiệu lực.
-- [HttpOption.Http3DiscoveryMode, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpOption.Http3DiscoveryMode.html) — ngữ nghĩa `ANY`, `ALT_SVC`, `HTTP_3_URI_ONLY`.
-- [HttpRequest.Builder, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — request version, `setOption` và timeout.
-- [HttpResponse, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html) — `version()` và response URI.
-- [java.net.http Module Summary, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/module-summary.html) — logging HTTP/3, QUIC và QPACK implementation properties.
-- [HttpOption.Http3DiscoveryMode, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpOption.Http3DiscoveryMode.html) — xác nhận các discovery mode tiếp tục có trong JDK 27.
-- [HTTP Client Updates in Java 26 — Inside.java](https://inside.java/2026/03/04/jdk-26-http-client/) — ví dụ các chiến lược chuyển đổi HTTP/1.1/2 sang HTTP/3.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) — đặc tả HTTP/3.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000) — transport QUIC.
-- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838) — cơ chế Alt-Svc discovery.
+- [JEP 517 — HTTP/3 for the HTTP Client API](https://openjdk.org/jeps/517) — goals and design choices for HTTP/3 in JDK 26.
+- [HttpClient, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html) — version preference, HTTP/3 opt-in, HTTPS/proxy constraints, and UnsupportedProtocolVersionException.
+- [HttpClient.Version, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Version.html) — `HTTP_3` added in JDK 26.
+- [HttpOption, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpOption.html) — `H3_DISCOVERY` and conditions for taking effect.
+- [HttpOption.Http3DiscoveryMode, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpOption.Http3DiscoveryMode.html) — semantics of `ANY`, `ALT_SVC`, and `HTTP_3_URI_ONLY`.
+- [HttpRequest.Builder, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — request version, `setOption`, and timeout.
+- [HttpResponse, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html) — `version()` and response URI.
+- [java.net.http Module Summary, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/module-summary.html) — HTTP/3, QUIC, and QPACK logging and implementation properties.
+- [HttpOption.Http3DiscoveryMode, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpOption.Http3DiscoveryMode.html) — confirms the discovery modes continue to exist in JDK 27.
+- [HTTP Client Updates in Java 26 — Inside.java](https://inside.java/2026/03/04/jdk-26-http-client/) — examples of HTTP/1.1/2 to HTTP/3 migration strategies.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) — HTTP/3 specification.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000) — QUIC transport.
+- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838) — Alt-Svc discovery mechanism.

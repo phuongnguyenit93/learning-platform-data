@@ -1,18 +1,18 @@
-# Phân biệt `copyOf` với các phương thức `of` của Collection chỉ đọc trong Java
+# Distinguishing `copyOf` from `of` Methods for Read-Only Collections in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Java có các factory method để tạo collection **không cho sửa (unmodifiable)**. `List.of`, `Set.of`, `Map.of`, `Map.ofEntries` được hỗ trợ từ Java 9; `List.copyOf`, `Set.copyOf`, `Map.copyOf` được hỗ trợ từ Java 10. Tất cả vẫn là API đang được sử dụng trong Java hiện đại.
+Java provides factory methods to create **unmodifiable** collections. `List.of`, `Set.of`, `Map.of`, and `Map.ofEntries` have been supported since Java 9; `List.copyOf`, `Set.copyOf`, and `Map.copyOf` have been supported since Java 10. All remain active APIs in modern Java.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Chọn `of` khi cần tạo collection từ các giá trị trực tiếp, và `copyOf` khi đã có nguồn `Collection`/`Map`.
-- Hiểu snapshot của `copyOf` khác view theo dõi nguồn như `Collections.unmodifiableList`.
-- So sánh cách xử lý phần tử trùng, khóa trùng, `null`, thứ tự duyệt và giới hạn tham số.
-- Giải thích vì sao collection không cho sửa vẫn có thể chứa **đối tượng thay đổi được**, và vì sao `copyOf` không phải deep copy.
-- Viết và kiểm tra chương trình Java 17+ có kết quả xác định.
+- Choose `of` when creating a collection from direct values, and `copyOf` when you already have a source `Collection`/`Map`.
+- Understand how a `copyOf` snapshot differs from a source-tracking view like `Collections.unmodifiableList`.
+- Compare handling of duplicate elements, duplicate keys, `null`, iteration order, and parameter limits.
+- Explain why an unmodifiable collection can still contain **modifiable objects**, and why `copyOf` is not a deep copy.
+- Write and verify a Java 17+ program with deterministic output.
 
-## 1. Điểm chung: kết quả không cho sửa
+## 1. Common Ground: Unmodifiable Results
 
 ~~~java
 var names = List.of("An", "Binh");
@@ -20,34 +20,34 @@ var roles = Set.of("USER", "ADMIN");
 var scores = Map.of("An", 9, "Binh", 8);
 ~~~
 
-Các kết quả trên không hỗ trợ thao tác làm thay đổi cấu trúc hoặc ánh xạ. Những lời gọi như `names.add("Chi")`, `roles.remove("USER")` hoặc `scores.put("Chi", 10)` sẽ ném `UnsupportedOperationException`.
+The results above do not support operations that alter structure or mappings. Calls such as `names.add("Chi")`, `roles.remove("USER")`, or `scores.put("Chi", 10)` throw `UnsupportedOperationException`.
 
-Nhóm `copyOf` cũng trả về collection không cho sửa. Điểm khác biệt chính nằm ở cách cung cấp dữ liệu:
+The `copyOf` group also returns unmodifiable collections. The main difference lies in how the data is supplied:
 
-- **`of(...)`** nhận trực tiếp các giá trị tạo thành collection mới.
-- **`copyOf(source)`** nhận một collection/map **đã có** và tạo kết quả chứa các phần tử/ánh xạ tương ứng tại thời điểm gọi. Thay đổi cấu trúc nguồn về sau không làm kết quả phản ánh thay đổi ấy.
+- **`of(...)`** directly accepts the values that form the new collection.
+- **`copyOf(source)`** accepts an **existing** collection/map and creates a result containing the corresponding elements/mappings at the time of the call. Subsequent structural changes to the source are not reflected in the result.
 
-Không nên gọi các collection này là bất biến sâu: phần tử bên trong vẫn có thể là đối tượng mutable.
+Do not call these collections deeply immutable: elements inside can still be mutable objects.
 
-## 2. Bảng đối chiếu `of` và `copyOf`
+## 2. Comparison Table of `of` and `copyOf`
 
-| Tiêu chí | `List/Set/Map.of` | `List/Set/Map.copyOf` |
+| Criterion | `List/Set/Map.of` | `List/Set/Map.copyOf` |
 | --- | --- | --- |
-| Nguồn dữ liệu | Các phần tử hoặc cặp khóa/giá trị truyền trực tiếp | Một `Collection` (List/Set) hoặc `Map` có sẵn |
-| Kiểu trả về | `List<E>`, `Set<E>`, `Map<K,V>` | `List<E>`, `Set<E>`, `Map<K,V>` |
-| Khả năng sửa kết quả | Không cho sửa | Không cho sửa |
-| Thay đổi cấu trúc nguồn về sau | Không có collection nguồn được truyền trực tiếp | Không phản ánh các thay đổi ấy |
-| Phần tử/khóa/giá trị `null` | Từ chối | Từ chối, kể cả nguồn `null` |
-| Phần tử trùng trong List | Cho phép | Cho phép |
-| Phần tử trùng trong Set | `Set.of` ném `IllegalArgumentException` | `Set.copyOf` loại trùng, không ném lỗi chỉ vì trùng |
-| Khóa trùng trong Map | `Map.of`/`Map.ofEntries` ném `IllegalArgumentException` | Nguồn là `Map` nên vốn không có khóa trùng |
-| Thứ tự | List theo thứ tự đối số; Set/Map không bảo đảm thứ tự duyệt | List theo thứ tự duyệt nguồn; Set/Map không bảo đảm thứ tự duyệt |
+| Data source | Elements or key/value pairs passed directly | An existing `Collection` (List/Set) or `Map` |
+| Return type | `List<E>`, `Set<E>`, `Map<K,V>` | `List<E>`, `Set<E>`, `Map<K,V>` |
+| Modifiability of result | Unmodifiable | Unmodifiable |
+| Subsequent structural changes to source | No source collection is passed directly | Not reflected |
+| `null` element/key/value | Rejected | Rejected, including a `null` source |
+| Duplicate elements in List | Allowed | Allowed |
+| Duplicate elements in Set | `Set.of` throws `IllegalArgumentException` | `Set.copyOf` deduplicates, does not throw solely for duplicates |
+| Duplicate keys in Map | `Map.of`/`Map.ofEntries` throw `IllegalArgumentException` | Source is a `Map`, so it inherently has no duplicate keys |
+| Ordering | List follows argument order; Set/Map do not guarantee iteration order | List follows source iteration order; Set/Map do not guarantee iteration order |
 
-Với map có **hơn mười cặp** cố định, sử dụng `Map.ofEntries(Map.entry(...), ...)`. `Map.of` có các overload cho tối đa mười cặp. Trong khi đó, `List.of` và `Set.of` có dạng varargs hỗ trợ nhiều phần tử.
+For maps with **more than ten fixed pairs**, use `Map.ofEntries(Map.entry(...), ...)`. `Map.of` has overloads for up to ten pairs. Meanwhile, `List.of` and `Set.of` have varargs forms supporting many elements.
 
-## 3. `List.of` và `List.copyOf`
+## 3. `List.of` and `List.copyOf`
 
-### 3.1. Tạo danh sách trực tiếp bằng `of`
+### 3.1. Creating a List Directly with `of`
 
 ~~~java
 var languages = List.of("Java", "Kotlin", "Go");
@@ -57,15 +57,15 @@ var repeated = List.of("A", "A", "B");
 System.out.println(repeated.size()); // 3
 ~~~
 
-`List.of` giữ nguyên thứ tự các đối số và **cho phép trùng phần tử**. Nó không chấp nhận `null`:
+`List.of` preserves the exact argument order and **allows duplicate elements**. It does not accept `null`:
 
 ~~~java
-// List.of("A", null); // Ném NullPointerException khi chạy
+// List.of("A", null); // Throws NullPointerException at runtime
 ~~~
 
-Dùng `List.of` cho danh sách giá trị cố định đã biết ngay tại nơi tạo.
+Use `List.of` for a fixed list of values already known at the creation site.
 
-### 3.2. Sao chép từ collection hiện có bằng `copyOf`
+### 3.2. Copying from an Existing Collection with `copyOf`
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -77,11 +77,11 @@ System.out.println(source);   // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ~~~
 
-`List.copyOf(Collection<? extends E>)` trả về `List<E>` không cho sửa, chứa phần tử theo **thứ tự duyệt nguồn ở thời điểm gọi**. Nếu nguồn là một `Set` không có thứ tự duyệt được cam kết, bản sao dạng List cũng không tự bảo đảm một thứ tự cụ thể.
+`List.copyOf(Collection<? extends E>)` returns an unmodifiable `List<E>` containing elements in **the source's iteration order at the time of the call**. If the source is a `Set` without a guaranteed iteration order, the List copy does not guarantee a specific order either.
 
-Đây là cách phù hợp để tạo danh sách snapshot trước khi trao kết quả cho mã khác.
+This is a suitable way to create a list snapshot before handing results to other code.
 
-### 3.3. Phân biệt snapshot với unmodifiable view
+### 3.3. Distinguishing a Snapshot from an Unmodifiable View
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B"));
@@ -94,20 +94,20 @@ System.out.println(snapshot); // [A, B]
 System.out.println(view);     // [A, B, C]
 ~~~
 
-Cả `snapshot` và `view` đều từ chối thao tác sửa thông qua chính chúng. Nhưng `Collections.unmodifiableList(source)` tạo **view** tham chiếu tới nguồn: nếu mã khác sửa `source`, view vẫn thấy dữ liệu mới. `List.copyOf` trả về snapshot, không phản ánh những thay đổi cấu trúc ấy.
+Both `snapshot` and `view` reject modification operations through themselves. However, `Collections.unmodifiableList(source)` creates a **view** referencing the source: if other code modifies `source`, the view still sees the new data. `List.copyOf` returns a snapshot, which does not reflect those structural changes.
 
-`Collections.unmodifiableList` vẫn là API hợp lệ và có ích nếu thực sự cần view không cho sửa nhưng luôn quan sát nguồn. Chọn theo yêu cầu, không coi một API là đã lỗi thời.
+`Collections.unmodifiableList` remains a valid and useful API when you genuinely need an unmodifiable view that always observes the source. Choose based on requirements; do not treat either API as obsolete.
 
-## 4. `Set.of` và `Set.copyOf`: khác biệt về phần tử trùng
+## 4. `Set.of` and `Set.copyOf`: Differences on Duplicate Elements
 
 ~~~java
 var colors = Set.of("red", "blue");
-// Set.of("red", "red"); // Ném IllegalArgumentException
+// Set.of("red", "red"); // Throws IllegalArgumentException
 ~~~
 
-`Set.of` kiểm tra phần tử trùng tại lúc tạo. Nếu hai đối số được xem là bằng nhau theo `equals`, factory ném `IllegalArgumentException`; nhờ đó có thể phát hiện cấu hình bị trùng.
+`Set.of` checks for duplicate elements at creation time. If two arguments are considered equal under `equals`, the factory throws `IllegalArgumentException`; this helps catch duplicate configuration entries.
 
-`Set.copyOf` lại nhận một **`Collection`**, kể cả `List` có phần tử trùng:
+`Set.copyOf`, on the other hand, accepts a **`Collection`**, including a `List` with duplicate elements:
 
 ~~~java
 var input = List.of("red", "red", "blue");
@@ -115,13 +115,13 @@ var colors = Set.copyOf(input);
 System.out.println(colors.size()); // 2
 ~~~
 
-Nó giữ một đại diện cho mỗi giá trị duy nhất mà không ném lỗi vì nguồn có phần tử trùng. Khi các đối tượng khác nhau nhưng `equals` trả `true`, Java **không bảo đảm giữ tham chiếu đầu tiên hay cuối cùng**; có thể giữ một đại diện bất kỳ.
+It keeps one representative for each unique value without throwing an error because the source had duplicates. When distinct objects return `true` for `equals`, Java **does not guarantee keeping the first or last reference**; an arbitrary representative may be kept.
 
-Cả `Set.of` và `Set.copyOf` đều **không cam kết thứ tự duyệt**. Nếu cần hiển thị có thứ tự, hãy sắp xếp rõ ràng thay vì dựa vào thứ tự in ra từ Set.
+Neither `Set.of` nor `Set.copyOf` **guarantees iteration order**. If ordered display is needed, sort explicitly instead of relying on the print order of a Set.
 
-## 5. `Map.of`, `Map.ofEntries` và `Map.copyOf`
+## 5. `Map.of`, `Map.ofEntries`, and `Map.copyOf`
 
-### 5.1. Tạo Map trực tiếp
+### 5.1. Creating a Map Directly
 
 ~~~java
 var config = Map.of("read", 10, "write", 5);
@@ -133,17 +133,17 @@ var prices = Map.ofEntries(
 );
 ~~~
 
-`Map.of` là lựa chọn gọn với số cặp nhỏ. `Map.ofEntries` phù hợp với danh sách cặp lớn hơn; có thể truyền nhiều `Map.entry(k, v)` vào cùng lời gọi.
+`Map.of` is a concise choice for a small number of pairs. `Map.ofEntries` fits larger lists of pairs; you can pass many `Map.entry(k, v)` arguments into the same call.
 
-Cả hai đều từ chối khóa/giá trị `null`, và sẽ ném `IllegalArgumentException` khi bạn khai báo khóa trùng:
+Both reject `null` keys/values and throw `IllegalArgumentException` if you declare duplicate keys:
 
 ~~~java
-// Map.of("A", 1, "A", 2); // Ném IllegalArgumentException
+// Map.of("A", 1, "A", 2); // Throws IllegalArgumentException
 ~~~
 
-Thứ tự duyệt cặp ánh xạ của hai factory này không được bảo đảm.
+The iteration order of mapping pairs in both factories is not guaranteed.
 
-### 5.2. Sao chép Map hiện có
+### 5.2. Copying an Existing Map
 
 ~~~java
 var source = new LinkedHashMap<String, Integer>();
@@ -156,15 +156,15 @@ System.out.println(snapshot.size());    // 1
 System.out.println(snapshot.get("An")); // 9
 ~~~
 
-`Map.copyOf` nhận `Map<? extends K, ? extends V>` và tạo kết quả không cho sửa với các ánh xạ tại thời điểm gọi. Việc thêm, xóa hoặc gán lại giá trị trong map nguồn về sau không cập nhật ánh xạ của snapshot.
+`Map.copyOf` accepts a `Map<? extends K, ? extends V>` and returns an unmodifiable result with the mappings at call time. Subsequent additions, removals, or value reassignments in the source map do not update the snapshot's mappings.
 
-Một `Map` hợp lệ đã bảo đảm khóa duy nhất, nên đầu vào `Map.copyOf` không có tình huống chứa hai entry mang cùng một khóa theo hợp đồng Map. Ngược lại, khi liệt kê cặp trực tiếp qua `Map.of`/`Map.ofEntries`, Java phải kiểm tra trùng khóa.
+A valid `Map` already guarantees unique keys, so the input to `Map.copyOf` cannot contain two entries with the same key under the Map contract. Conversely, when listing pairs directly via `Map.of`/`Map.ofEntries`, Java must check for duplicate keys.
 
-`Map.copyOf` cũng **không cam kết giữ thứ tự duyệt** của `LinkedHashMap` nguồn. Nếu nguồn chứa khóa hoặc giá trị `null`, nó ném `NullPointerException`.
+`Map.copyOf` also **does not promise to preserve the iteration order** of a source `LinkedHashMap`. If the source contains a `null` key or value, it throws `NullPointerException`.
 
-## 6. Chương trình Java 17+ chạy độc lập
+## 6. Standalone Java 17+ Program
 
-Lưu mã sau vào tệp **CopyOfVsOfDemo.java**:
+Save the following code to **CopyOfVsOfDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -235,14 +235,14 @@ public class CopyOfVsOfDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn, tại thư mục chứa file:
+Compile and run with JDK 17 or newer from the directory containing the file:
 
 ~~~bash
 javac CopyOfVsOfDemo.java
 java CopyOfVsOfDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 List.of: [An, Binh]
@@ -259,23 +259,23 @@ List.copyOf null: NullPointerException
 Mutable element: 99
 ~~~
 
-Ví dụ chỉ in `size()` và truy vấn `get(key)` cho Set/Map, do đó **không phụ thuộc thứ tự duyệt không được cam kết**. Các nhánh `catch` in loại lỗi, tránh phụ thuộc nội dung message do implementation tạo ra.
+The example only prints `size()` and queries `get(key)` for Set/Map, so **it does not depend on an unguaranteed iteration order**. The `catch` blocks print the error type, avoiding dependence on implementation-generated message text.
 
-Những điều cần quan sát:
+Things to observe:
 
-1. `List.of` tạo danh sách trực tiếp từ hai chuỗi.
-2. `List.copyOf` vẫn có `[An, Binh]` dù nguồn đã thêm `"Chi"`; view thì thấy cả ba phần tử.
-3. `List.of` giữ phần tử trùng, `Set.copyOf` loại trùng, còn `Set.of` ném lỗi.
-4. `Map.copyOf` giữ snapshot một ánh xạ sau khi map nguồn được thêm phần tử.
-5. `List.copyOf` không nhận phần tử `null`.
-6. Thay đổi trạng thái đối tượng `Box` vẫn quan sát được qua collection `boxes`.
+1. `List.of` creates a list directly from two strings.
+2. `List.copyOf` still holds `[An, Binh]` even though `"Chi"` was added to the source; the view sees all three elements.
+3. `List.of` keeps duplicates, `Set.copyOf` deduplicates, and `Set.of` throws an error.
+4. `Map.copyOf` keeps a snapshot of one mapping after an entry was added to the source map.
+5. `List.copyOf` does not accept `null` elements.
+6. State changes to the `Box` object are still observable through the `boxes` collection.
 
-## 7. Snapshot không phải deep copy
+## 7. A Snapshot Is Not a Deep Copy
 
-`copyOf` tạo snapshot về **các phần tử/ánh xạ của collection**; nó không tự tạo một bản sao sâu của từng object được tham chiếu. Phần tử có thể thay đổi trạng thái sau khi copy.
+`copyOf` creates a snapshot of **the collection's elements/mappings**; it does not automatically create a deep copy of each referenced object. Elements can change state after copying.
 
 ~~~java
-// Đoạn mã minh họa nằm trong một phương thức:
+// Illustrative code snippet placed inside a method:
 var builder = new StringBuilder("old");
 var input = new ArrayList<StringBuilder>();
 input.add(builder);
@@ -286,54 +286,54 @@ builder.append("-new");
 System.out.println(result.get(0)); // old-new
 ~~~
 
-Tuy `result.add(...)` không được hỗ trợ, `StringBuilder` được tham chiếu vẫn mutable, và code bên ngoài vẫn có thể sửa nó. Điều tương tự xảy ra với object làm value trong `Map.copyOf`. Key mutable còn có thể gây lỗi tra cứu nếu các thuộc tính tham gia `equals`/`hashCode` bị thay đổi.
+Although `result.add(...)` is unsupported, the referenced `StringBuilder` is still mutable, and external code can still mutate it. The same applies to objects used as values in `Map.copyOf`. Mutable keys can also cause lookup bugs if properties participating in `equals`/`hashCode` are mutated.
 
-Khi cần bất biến thực sự ở tầng nghiệp vụ, hãy sử dụng **value object bất biến**, hoặc chủ động sao chép trạng thái của phần tử trước khi đóng gói collection.
+When true immutability is needed at the business layer, use **immutable value objects**, or explicitly copy element state before wrapping in a collection.
 
-## 8. `copyOf` có thể tái sử dụng instance đã không cho sửa
+## 8. `copyOf` May Reuse an Already Unmodifiable Instance
 
-Tên `copyOf` không cam kết cấp phát một object mới mỗi lần gọi:
+The name `copyOf` does not guarantee allocating a new object on every call:
 
 ~~~java
 var original = List.of("A", "B");
 var copied = List.copyOf(original);
 ~~~
 
-Nếu nguồn đã là collection không cho sửa phù hợp, implementation có thể trả lại cùng instance. **Không dùng `original == copied` như phép kiểm tra bản sao đúng hay sai**; nên so sánh nội dung theo `equals` khi cần. Những kết quả factory thuộc dạng *value-based*: không viết logic phụ thuộc vào danh tính đối tượng của chúng hoặc dùng chúng làm khóa đồng bộ hóa.
+If the source is already a suitable unmodifiable collection, the implementation may return the same instance. **Do not use `original == copied` as a check for whether copying worked properly**; compare contents with `equals` when needed. Factory results are *value-based*: do not write logic that depends on their object identity or use them as synchronization locks.
 
-Cam kết quan trọng là nội dung cấu trúc được bảo vệ trước thay đổi ở nguồn, không phải việc cấp phát một instance mới.
+The important guarantee is that the structural content is protected against changes in the source, not that a new instance is allocated.
 
-## 9. Kiểm tra `null` đúng cách
+## 9. Checking `null` Properly
 
-Cả hai nhóm đều không cho phần tử `null`; `Map` không cho khóa hoặc value `null`:
+Both groups forbid `null` elements; `Map` forbids `null` keys or values:
 
 ~~~java
-// Tất cả dòng dưới đây đều gây NullPointerException khi chạy:
+// All of the lines below throw NullPointerException at runtime:
 // List.of("A", null);
 // Set.of("A", null);
 // Map.of("A", null);
 ~~~
 
-Nguồn `ArrayList` có thể chứa `null`, nhưng khi gọi `List.copyOf(source)` sẽ ném `NullPointerException`. Tương tự, `Set.copyOf` với collection chứa `null`, hoặc `Map.copyOf` với map có key/value `null`, đều không hợp lệ. Truyền nguồn `null` trực tiếp cũng không hợp lệ.
+A source `ArrayList` can contain `null`, but calling `List.copyOf(source)` throws `NullPointerException`. Likewise, `Set.copyOf` with a collection containing `null`, or `Map.copyOf` with a map having a `null` key/value, is invalid. Passing a `null` source directly is also invalid.
 
-Nếu đầu vào có dữ liệu thiếu, hãy xử lý theo quy tắc nghiệp vụ trước khi tạo kết quả: lọc phần tử không hợp lệ khi được phép, dùng kiểu mô tả trạng thái thiếu dữ liệu hoặc báo lỗi rõ ràng. Không nên âm thầm thay `null` bằng giá trị giả chỉ để factory chạy.
+If the input has missing data, handle it according to business rules before creating the result: filter invalid elements when allowed, use a type representing missing data, or report an error explicitly. Do not silently replace `null` with a dummy value just to make the factory run.
 
-## 10. Thứ tự duyệt và phần tử trùng
+## 10. Iteration Order and Duplicate Elements
 
-| Factory | Thứ tự duyệt | Phần tử/khóa trùng |
+| Factory | Iteration order | Duplicate elements/keys |
 | --- | --- | --- |
-| `List.of` | Theo thứ tự đối số | Được phép |
-| `List.copyOf` | Theo thứ tự duyệt nguồn lúc gọi | Được phép |
-| `Set.of` | Không được cam kết | Ném `IllegalArgumentException` |
-| `Set.copyOf` | Không được cam kết | Chỉ giữ một đại diện bất kỳ |
-| `Map.of`/`Map.ofEntries` | Không được cam kết | Khóa trùng gây `IllegalArgumentException` |
-| `Map.copyOf` | Không được cam kết | Nguồn Map có khóa duy nhất theo hợp đồng |
+| `List.of` | Argument order | Allowed |
+| `List.copyOf` | Source iteration order at call time | Allowed |
+| `Set.of` | Not guaranteed | Throws `IllegalArgumentException` |
+| `Set.copyOf` | Not guaranteed | Keeps only one arbitrary representative |
+| `Map.of`/`Map.ofEntries` | Not guaranteed | Duplicate key causes `IllegalArgumentException` |
+| `Map.copyOf` | Not guaranteed | Source Map has unique keys by contract |
 
-Đối với code dùng kết quả của `Set.of` hoặc `Map.copyOf`, hãy tránh thử nghiệm kiểu `toString().equals("{A=1, B=2}")`, vì thứ tự có thể khác giữa các lần chạy. Khi cần tính toán dựa trên thứ tự, tạo thứ tự theo quy tắc nghiệp vụ và kiểm tra nó tường minh.
+For code using the result of `Set.of` or `Map.copyOf`, avoid tests like `toString().equals("{A=1, B=2}")`, because the order can vary across runs. When computation depends on ordering, establish the order via business rules and test it explicitly.
 
-## 11. Dùng generic và `var` khi tạo collection chỉ đọc
+## 11. Using Generics and `var` When Creating Read-Only Collections
 
-Các factory trên đều là generic. Khi nguồn biểu lộ kiểu, `var` giữ được kiểu phù hợp:
+All of these factories are generic. When the source makes its type clear, `var` preserves the appropriate type:
 
 ~~~java
 var names = List.of("An", "Binh");      // List<String>
@@ -341,60 +341,60 @@ var copy = List.copyOf(names);         // List<String>
 var uniqueNames = Set.copyOf(names);   // Set<String>
 ~~~
 
-Tuy nhiên, factory rỗng không có dữ liệu để suy luận kiểu phần tử nếu dùng `var`:
+However, empty factories have no data from which to infer the element type when using `var`:
 
 ~~~java
 var unknown = List.of();               // List<Object>
 var known = List.<String>of();         // List<String>
-List<String> alsoKnown = List.of();    // List<String> nhờ kiểu đích
+List<String> alsoKnown = List.of();    // List<String> via target type
 ~~~
 
-Bạn có thể dùng **type witness** như `List.<String>of()`, `Set.<String>of()`, `Map.<String, Integer>of()` khi muốn giữ `var` và cần xác định rõ kiểu generic.
+You can use a **type witness** such as `List.<String>of()`, `Set.<String>of()`, or `Map.<String, Integer>of()` when you want to keep `var` and specify the generic type explicitly.
 
-Với `copyOf`, kiểu suy luận đến từ collection/map nguồn. Hãy giữ khai báo generic của nguồn chính xác và cân nhắc viết kiểu biến tường minh khi nó giúp truyền đạt hợp đồng API tốt hơn.
+With `copyOf`, the inferred type comes from the source collection/map. Keep the generic declaration of the source accurate and consider writing an explicit variable type when it communicates the API contract better.
 
-## 12. Khi nào chọn API nào?
+## 12. When to Choose Which API?
 
-| Nhu cầu | Lựa chọn gợi ý | Vì sao |
+| Need | Suggested choice | Why |
 | --- | --- | --- |
-| Danh sách các literal có thứ tự | `List.of(...)` | Gọn và giữ thứ tự đối số |
-| Một tập hằng cấu hình cần phát hiện trùng | `Set.of(...)` | Báo lỗi nếu khai báo trùng |
-| Một map nhỏ với các cặp cố định | `Map.of(...)` | Truyền trực tiếp cặp khóa/giá trị |
-| Map có hơn 10 cặp cố định | `Map.ofEntries(...)` | Hỗ trợ số lượng entry lớn |
-| Nhận một `List` mutable và cần snapshot | `List.copyOf(list)` | Không phụ thuộc biến động cấu trúc nguồn |
-| Nhận một collection có giá trị trùng, chỉ muốn giá trị duy nhất | `Set.copyOf(collection)` | Loại trùng, không cam kết thứ tự |
-| Nhận một map mutable và cần snapshot | `Map.copyOf(map)` | Giữ ánh xạ tại thời điểm gọi |
-| Muốn read-only view luôn thấy thay đổi của nguồn | `Collections.unmodifiableList(list)` | Có chủ đích theo dõi collection gốc |
-| Muốn collection có thể thay đổi được | `new ArrayList<>(list)`, `new HashMap<>(map)` | Các constructor này tạo collection sửa được |
+| Ordered list of literals | `List.of(...)` | Concise and preserves argument order |
+| A small set of constants needing duplicate detection | `Set.of(...)` | Reports an error if duplicates are declared |
+| A small map with fixed pairs | `Map.of(...)` | Pass key/value pairs directly |
+| Map with more than 10 fixed pairs | `Map.ofEntries(...)` | Supports a large number of entries |
+| Receiving a mutable `List` and needing a snapshot | `List.copyOf(list)` | Independent of source structural changes |
+| Receiving a collection with duplicates, wanting only unique values | `Set.copyOf(collection)` | Deduplicates, no guaranteed order |
+| Receiving a mutable map and needing a snapshot | `Map.copyOf(map)` | Preserves mappings at call time |
+| Wanting a read-only view that always sees source changes | `Collections.unmodifiableList(list)` | Deliberately tracks the original collection |
+| Wanting a modifiable collection | `new ArrayList<>(list)`, `new HashMap<>(map)` | These constructors create modifiable collections |
 
-Không nên gọi `List.copyOf` một cách tự động khi chỉ cần `List.of` từ các giá trị đã biết. Cũng không nên gọi `List.of(source)` để tạo một snapshot **các phần tử** của `Collection`: nếu `source` là một List và bạn truyền như một đối số đơn, kết quả là List chứa chính List đó như **một phần tử**. Dùng `List.copyOf(source)` khi mục đích là sao chép các phần tử của collection nguồn.
+Do not call `List.copyOf` automatically when you only need `List.of` from known values. Also do not call `List.of(source)` to create a snapshot of **the elements** of a `Collection`: if `source` is a `List` and you pass it as a single argument, the result is a `List` containing that `List` itself as **one element**. Use `List.copyOf(source)` when the goal is to copy the elements of the source collection.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**Lỗi A — nhầm `Set.copyOf` và `Set.of` khi trùng:** `Set.copyOf(List.of("x","x"))` có một phần tử; `Set.of("x","x")` ném `IllegalArgumentException`. Nếu trùng là lỗi dữ liệu, phải phát hiện rõ trước khi copy.
+**Mistake A — Confusing `Set.copyOf` and `Set.of` on duplicates:** `Set.copyOf(List.of("x","x"))` has one element; `Set.of("x","x")` throws `IllegalArgumentException`. If duplicates are a data error, detect them explicitly before copying.
 
-**Lỗi B — nhầm snapshot với view:** `Collections.unmodifiableList(source)` phản ánh thay đổi của source, còn `List.copyOf(source)` không phản ánh thay đổi cấu trúc của source sau thời điểm gọi.
+**Mistake B — Confusing snapshot with view:** `Collections.unmodifiableList(source)` reflects changes in `source`, whereas `List.copyOf(source)` does not reflect structural changes to `source` after the call.
 
-**Lỗi C — nghĩ `final` đủ làm collection không cho sửa:**
+**Mistake C — Thinking `final` is enough to make a collection unmodifiable:**
 
 ~~~java
 final List<String> list = new ArrayList<>();
-list.add("A"); // Hợp lệ: final chỉ chặn gán lại biến list.
+list.add("A"); // Valid: final only prevents reassigning the list variable.
 ~~~
 
-`final` kiểm soát việc gán lại biến tham chiếu, còn `List.copyOf` kiểm soát khả năng sửa **kết quả collection**.
+`final` controls reassigning the reference variable, whereas `List.copyOf` controls modifiability of **the resulting collection**.
 
-**Lỗi D — nghĩ `copyOf` deep clone:** đối tượng bên trong có thể mutable; snapshot không tự đóng băng trạng thái của từng object.
+**Mistake D — Thinking `copyOf` deep-clones:** objects inside can be mutable; a snapshot does not automatically freeze each object's state.
 
-**Lỗi E — phụ thuộc thứ tự của Set hoặc Map:** các factory này không bảo đảm thứ tự duyệt; kiểm tra `size`, `contains`, `get`, hoặc sắp xếp khi cần thứ tự.
+**Mistake E — Relying on Set or Map order:** these factories do not guarantee iteration order; check `size`, `contains`, `get`, or sort when order is needed.
 
-**Lỗi F — nghĩ có thể giữ `null`:** cả `of` và `copyOf` đều từ chối phần tử/khóa/value `null`.
+**Mistake F — Thinking `null` can be kept:** both `of` and `copyOf` reject `null` elements/keys/values.
 
-**Lỗi G — nghĩ `copyOf` luôn tạo object khác:** có thể tái sử dụng nguồn đã không cho sửa; không dựa vào `==`.
+**Mistake G — Thinking `copyOf` always creates a different object:** an already unmodifiable source may be reused; do not rely on `==`.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-Hãy dự đoán kết quả trước khi xem đáp án:
+Predict the results before checking the answers:
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B", "A"));
@@ -403,28 +403,28 @@ var set = Set.copyOf(source);
 
 source.add("C");
 
-// list.size() sẽ là bao nhiêu?
-// set.size() sẽ là bao nhiêu?
-// list.contains("C") là true hay false?
-// Set.of("A", "A") trả về Set hay ném lỗi?
-// Có thể chắc chắn Set.copyOf duyệt theo thứ tự "A", "B" không?
+// What will list.size() be?
+// What will set.size() be?
+// Is list.contains("C") true or false?
+// Does Set.of("A", "A") return a Set or throw an error?
+// Can you be sure Set.copyOf iterates in the order "A", "B"?
 ~~~
 
-**Đáp án:** `list.size()` bằng 3 vì List giữ cả phần tử trùng; `set.size()` bằng 2 vì Set loại giá trị trùng; `list.contains("C")` là `false` do thay đổi nguồn xảy ra sau `copyOf`; `Set.of("A", "A")` ném `IllegalArgumentException`; và không có bảo đảm duyệt Set theo thứ tự `A`, `B`.
+**Answers:** `list.size()` is 3 because List keeps duplicates; `set.size()` is 2 because Set eliminates duplicate values; `list.contains("C")` is `false` since the source change happened after `copyOf`; `Set.of("A", "A")` throws `IllegalArgumentException`; and there is no guarantee that Set iterates in `A`, `B` order.
 
-## 15. Ghi nhớ và tài liệu chuẩn
+## 15. Takeaways and Official Documentation
 
-- **`of`**: tạo trực tiếp collection không cho sửa từ những giá trị truyền vào.
-- **`copyOf`**: tạo kết quả không cho sửa từ collection/map có sẵn; thay đổi cấu trúc nguồn về sau không lan sang kết quả.
-- **List** giữ thứ tự và cho phép trùng. **Set** loại trùng nhưng `Set.of` báo lỗi khi khai báo trùng. **Map** có khóa duy nhất và `Map.of`/`ofEntries` báo lỗi nếu khai báo trùng khóa.
-- Cả hai nhóm đều từ chối `null`, không tạo deep copy, và có thể tái sử dụng đối tượng không cho sửa trong trường hợp phù hợp.
-- Thứ tự duyệt của `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries` và `Map.copyOf` không được cam kết.
+- **`of`**: creates an unmodifiable collection directly from passed-in values.
+- **`copyOf`**: creates an unmodifiable result from an existing collection/map; subsequent structural changes to the source do not propagate to the result.
+- **List** preserves order and allows duplicates. **Set** eliminates duplicates, while `Set.of` errors on duplicate declarations. **Map** has unique keys, and `Map.of`/`ofEntries` error if duplicate keys are declared.
+- Both groups reject `null`, do not create deep copies, and may reuse unmodifiable objects when appropriate.
+- Iteration order of `Set.of`, `Set.copyOf`, `Map.of`, `Map.ofEntries`, and `Map.copyOf` is not guaranteed.
 
-Tài liệu Java SE 17 (API còn được hỗ trợ trên các JDK hiện hành):
+Java SE 17 documentation (APIs still supported on current JDKs):
 
-- [`List`: `of` và `copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-- [`Set`: `of` và `copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)
+- [`List`: `of` and `copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+- [`Set`: `of` and `copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)
 - [`Map`: `of`, `ofEntries`, `copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
 - [`Collection`: Unmodifiable Collections](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
 
-**Kết luận:** Chọn `of` khi biết sẵn từng giá trị và chọn `copyOf` khi muốn tạo collection chỉ đọc từ nguồn hiện có. Khi thiết kế API, hãy xét rõ phần tử trùng, `null`, thứ tự duyệt, snapshot so với view và trạng thái mutable của phần tử được chứa.
+**Conclusion:** Choose `of` when individual values are known upfront and choose `copyOf` when you want a read-only collection from an existing source. When designing APIs, explicitly consider duplicates, `null`, iteration order, snapshot vs. view, and the mutability of contained elements.

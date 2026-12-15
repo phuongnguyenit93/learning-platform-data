@@ -1,38 +1,38 @@
-# Tùy biến equals và hashCode nhất quán khi nghiệp vụ yêu cầu
+# Customizing `equals` and `hashCode` Consistently When Business Rules Require It
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record tự sinh `equals(Object)` và `hashCode()` dựa trên các component. Với phần lớn record dùng làm value object hoặc khóa dữ liệu, cặp phương thức mặc định đã phù hợp và nên được giữ nguyên. Tuy nhiên, một số miền nghiệp vụ định nghĩa hai giá trị là tương đương theo quy tắc riêng, khác với `equals` của kiểu component.
+Records automatically generate `equals(Object)` and `hashCode()` from their components. For most records serving as value objects or data keys, the default pair is already suitable and should be kept untouched. However, some business domains define two values as equivalent according to custom rules that differ from a component type's `equals`.
 
-Khi đó có thể khai báo tường minh cả `equals` và `hashCode` trong record. Điều quan trọng là hai phương thức phải thể hiện **cùng một quy tắc equality**, tuân thủ hợp đồng của `Object` và giữ copy invariant của record. Bài học dùng `BigDecimal` làm ví dụ: có trường hợp nghiệp vụ muốn xem `1.0` và `1.00` là cùng một giá trị số, dù `BigDecimal.equals` xem chúng khác nhau vì scale khác nhau.
+In those cases, both `equals` and `hashCode` can be explicitly declared in the record. Crucially, both methods must express **the exact same equality rule**, obey the `Object` contract, and preserve the record copy invariant. This lesson uses `BigDecimal` as an example: there are business cases that treat `1.0` and `1.00` as the same numeric value, even though `BigDecimal.equals` considers them unequal due to differing scales.
 
-## 1. Khi nào nên giữ equals và hashCode mặc định?
+## 1. When Should You Keep the Default `equals` and `hashCode`?
 
-Với khai báo:
+Given the declaration:
 
 ```java
 record UserKey(String tenantId, String username) {}
 ```
 
-Record tự sinh equality từ lớp record và các component. Hai instance cùng lớp và có các component bằng nhau sẽ được xem là bằng nhau:
+The record auto-generates equality from the record class and its components. Two instances of the same class with equal components are treated as equal:
 
 ```java
 UserKey first = new UserKey("acme", "linh");
 UserKey second = new UserKey("acme", "linh");
 
-System.out.println(first == second);      // false: hai instance
-System.out.println(first.equals(second)); // true: cùng giá trị
+System.out.println(first == second);      // false: two instances
+System.out.println(first.equals(second)); // true: same value
 ```
 
-Đây là lựa chọn phù hợp khi ý nghĩa nghiệp vụ đúng là: mọi component đều tham gia xác định giá trị và cách so sánh mặc định của từng component đã đúng.
+This is the right choice when the business meaning literally is: every component participates in defining the value, and each component's default comparison is already accurate.
 
-Không nên ghi đè phương thức chỉ để thay đổi cách in, tăng hiệu năng theo cảm tính hoặc làm kết quả trông thuận tiện hơn. Custom equality làm thay đổi cách record hoạt động trong `Map`, `Set` và mọi API dựa trên `equals`; chỉ thực hiện khi có một quy tắc nghiệp vụ cụ thể cần thể hiện.
+Do not override methods merely to alter printing, optimize performance based on intuition, or make results look more convenient. Custom equality changes how a record behaves in `Map`, `Set`, and every `equals`-based API; only implement it when there is a specific business rule to express.
 
-## 2. Ví dụ nghiệp vụ: so sánh BigDecimal bỏ qua scale
+## 2. Business Example: Comparing `BigDecimal` Ignoring Scale
 
-`BigDecimal` biểu diễn số thập phân bằng một giá trị nguyên chưa scale (*unscaled value*) cùng với scale. `equals` yêu cầu cả giá trị số lẫn scale tương ứng, trong khi `compareTo` so sánh giá trị số và có thể trả về `0` cho hai số khác scale:
+`BigDecimal` represents a decimal number with an unscaled integer value (*unscaled value*) together with a scale. `equals` requires both the numeric value and the scale to match, whereas `compareTo` compares numeric value and can return `0` for two numbers with different scales:
 
 ```java
 import java.math.BigDecimal;
@@ -44,13 +44,13 @@ System.out.println(oneDecimal.equals(twoDecimals)); // false
 System.out.println(oneDecimal.compareTo(twoDecimals) == 0); // true
 ```
 
-Giả sử một miền nghiệp vụ định nghĩa `DecimalValue` là một giá trị số, không coi scale là một phần của identity. Khi đó hai component `BigDecimal` có thể được xem là bằng nhau nếu `compareTo` trả về `0`.
+Suppose a business domain defines `DecimalValue` as a numeric value that does not treat scale as part of identity. Then two `BigDecimal` components can be considered equal if `compareTo` returns `0`.
 
-Chỉ áp dụng quy tắc này khi scale thực sự không mang ý nghĩa nghiệp vụ. Với tiền tệ, độ chính xác, số chữ số thập phân và quy tắc làm tròn có thể quan trọng; không tự động bỏ qua scale nếu hợp đồng dữ liệu yêu cầu phân biệt chúng.
+Apply this rule only when scale truly carries no business meaning. For currency, precision, decimal-place counts, and rounding rules may matter; do not ignore scale automatically if the data contract requires distinguishing them.
 
-## 3. Triển khai cả equals và hashCode
+## 3. Implementing Both `equals` and `hashCode`
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -75,12 +75,12 @@ record DecimalValue(BigDecimal value) {
 }
 ```
 
-Hai phương thức dùng cùng một quy tắc:
+Both methods apply the same rule:
 
-- `equals` xem hai `BigDecimal` bằng nhau khi `compareTo` trả về `0`, tức là cùng giá trị số dù scale khác nhau.
-- `hashCode` chuẩn hóa scale bằng `stripTrailingZeros()` trước khi tính hash. Các số bằng nhau theo quy tắc `compareTo` vì vậy có cùng mã băm.
+- `equals` treats two `BigDecimal` values as equal when `compareTo` returns `0`, meaning the same numeric value despite different scales.
+- `hashCode` normalizes scale via `stripTrailingZeros()` before hashing. Numbers equal under `compareTo` therefore share the same hash code.
 
-Kiểm tra:
+Verification:
 
 ```java
 DecimalValue first = new DecimalValue(new BigDecimal("1.0"));
@@ -95,41 +95,41 @@ System.out.println(first.hashCode() == second.hashCode()); // true
 System.out.println(second.hashCode() == third.hashCode()); // true
 ```
 
-`BigDecimal` là immutable, nên component không thay đổi sau khi tạo record. Điều này cũng giúp `hashCode` ổn định khi record được dùng làm khóa.
+`BigDecimal` is immutable, so the component does not mutate after record creation. This also keeps `hashCode` stable when the record is used as a key.
 
-## 4. Hợp đồng bắt buộc của equals
+## 4. Mandatory `equals` Contract
 
-Khi ghi đè `equals(Object)`, implementation phải giữ các tính chất của hợp đồng `Object.equals`:
+When overriding `equals(Object)`, the implementation must uphold the properties of the `Object.equals` contract:
 
-| Tính chất | Yêu cầu |
+| Property | Requirement |
 | --- | --- |
-| Phản xạ (*reflexive*) | Với mọi tham chiếu khác `null`, `x.equals(x)` phải là `true`. |
-| Đối xứng (*symmetric*) | `x.equals(y)` là `true` khi và chỉ khi `y.equals(x)` là `true`. |
-| Bắc cầu (*transitive*) | Nếu `x.equals(y)` và `y.equals(z)` là `true` thì `x.equals(z)` cũng phải là `true`. |
-| Nhất quán (*consistent*) | Nếu thông tin dùng trong so sánh không đổi, gọi lại `equals` phải cho cùng kết quả. |
-| Khác null | Với mọi `x` khác null, `x.equals(null)` phải là `false`. |
+| Reflexive | For any non-`null` reference, `x.equals(x)` must be `true`. |
+| Symmetric | `x.equals(y)` is `true` if and only if `y.equals(x)` is `true`. |
+| Transitive | If `x.equals(y)` and `y.equals(z)` are `true`, then `x.equals(z)` must also be `true`. |
+| Consistent | If comparison information does not change, repeated calls to `equals` must yield the same result. |
+| Non-nullity | For any non-null `x`, `x.equals(null)` must be `false`. |
 
-Ví dụ `DecimalValue` giữ các tính chất này vì `BigDecimal.compareTo` xác định một quan hệ tương đương theo giá trị số. Việc kiểm tra `this == other` ở đầu phương thức xử lý trường hợp một instance được so sánh với chính nó.
+The `DecimalValue` example preserves these properties because `BigDecimal.compareTo` defines an equivalence relation on numeric values. The initial `this == other` check handles comparing an instance to itself.
 
-Record class là class ngầm định `final`, nên không có lớp con mở rộng record để tạo ra bất đối xứng equality qua kế thừa. Dù vậy, vẫn phải kiểm tra đúng kiểu và không so sánh tùy tiện với object khác lớp.
+A record class is implicitly `final`, so no subclass can extend a record to introduce equality asymmetry through inheritance. Even so, you must still check the exact type and avoid arbitrarily comparing against objects of other classes.
 
-## 5. Hợp đồng bắt buộc của hashCode
+## 5. Mandatory `hashCode` Contract
 
-`hashCode` phải nhất quán với `equals`:
+`hashCode` must be consistent with `equals`:
 
-- Nếu `a.equals(b)` là `true` thì `a.hashCode()` và `b.hashCode()` bắt buộc bằng nhau.
-- Hai object có cùng hash không bắt buộc phải bằng nhau. Va chạm hash là hợp lệ.
-- Khi thông tin tham gia equality không đổi, mã băm phải ổn định trong cùng lần thực thi.
+- If `a.equals(b)` is `true`, then `a.hashCode()` and `b.hashCode()` must be equal.
+- Two objects with the same hash are not required to be equal. Hash collisions are valid.
+- When information participating in equality does not change, the hash code must remain stable within the same execution.
 
-Trong ví dụ `DecimalValue`, nếu chỉ ghi đè `equals` mà để `hashCode` mặc định do record sinh ra, có thể phá hợp đồng. `hashCode` mặc định dựa trên `BigDecimal.hashCode`, vốn phân biệt scale; khi đó `1.0` và `1.00` có thể bằng nhau theo `equals` tùy chỉnh nhưng có hash khác nhau.
+In the `DecimalValue` example, overriding only `equals` while leaving the record-generated `hashCode` would break the contract. Default `hashCode` relies on `BigDecimal.hashCode`, which distinguishes scales; then `1.0` and `1.00` could be equal under custom `equals` while producing different hashes.
 
-Không dùng một hash tùy tiện chỉ để ép hai giá trị bằng nhau. Ví dụ trả về hằng số cho mọi object có thể đúng về mặt hợp đồng nhưng làm suy giảm hiệu năng nghiêm trọng trong hash collection. Tốt nhất là tạo mã băm từ chính dạng chuẩn hóa của dữ liệu tham gia equality.
+Do not use an arbitrary hash just to force two values to match. For instance, returning a constant for every object satisfies the contract yet severely degrades hash collection performance. The best practice is computing the hash from the canonicalized form of the data participating in equality.
 
-## 6. Vì sao cần giữ copy invariant của record?
+## 6. Why Must the Record Copy Invariant Be Preserved?
 
-Ngoài hợp đồng `Object`, record còn có copy invariant: tạo record mới bằng cách truyền các giá trị lấy từ accessor của record gốc vào canonical constructor phải cho một record bằng record gốc theo `equals`.
+Beyond the `Object` contract, records also have the copy invariant: creating a new record by passing values obtained from the original record's accessors to the canonical constructor must yield a record equal to the original under `equals`.
 
-Với `DecimalValue`:
+With `DecimalValue`:
 
 ```java
 DecimalValue original =
@@ -142,13 +142,13 @@ System.out.println(original.equals(copy)); // true
 System.out.println(original.hashCode() == copy.hashCode()); // true
 ```
 
-Accessor `value()` trả về component `BigDecimal` đã lưu. Constructor tạo instance mới với cùng giá trị component; custom `equals` và `hashCode` vẫn nhất quán, nên copy invariant được giữ.
+The `value()` accessor returns the stored `BigDecimal` component. The constructor creates a new instance with the same component value; custom `equals` and `hashCode` remain consistent, so the copy invariant is preserved.
 
-Không nên viết accessor biến đổi dữ liệu theo cách làm bản sao không còn bằng record gốc. Nếu muốn chuẩn hóa dữ liệu trước khi lưu, hãy làm trong canonical hoặc compact constructor. Nếu accessor trả defensive copy, hãy chắc chắn custom equality xem bản sao là cùng giá trị khi nội dung tương đương.
+Do not write accessors that transform data in a way that prevents the copy from equaling the original record. If you want to normalize data before storing, do so in the canonical or compact constructor. If an accessor returns a defensive copy, ensure custom equality treats the copy as the same value when contents are equivalent.
 
-## 7. Tác động đến HashMap và HashSet
+## 7. Impact on `HashMap` and `HashSet`
 
-Khi equality đã được định nghĩa theo quy tắc nghiệp vụ, các hash collection sẽ dùng quy tắc đó:
+Once equality is defined according to business rules, hash collections use that rule:
 
 ```java
 import java.math.BigDecimal;
@@ -174,13 +174,13 @@ System.out.println(labels.size()); // 1
 System.out.println(labels.get(first)); // one point zero
 ```
 
-Hai record bằng nhau theo custom `equals` và có cùng hash, nên `HashSet` chỉ giữ một giá trị tương đương; lần `put` thứ hai trong `HashMap` cập nhật giá trị của khóa đó.
+The two records are equal under custom `equals` and share the same hash, so `HashSet` retains only one equivalent value; the second `put` in `HashMap` updates that key's value.
 
-Đây là thay đổi hành vi có chủ đích. Trước khi tùy chỉnh equality, cần xác nhận rằng hệ thống thực sự muốn gộp các giá trị có scale khác nhau. Nếu scale cần được giữ để phục vụ hiển thị, nhập liệu hoặc tính toán chính xác, có thể lưu scale ở một kiểu dữ liệu khác hoặc giữ equality mặc định.
+This is an intentional behavior change. Before customizing equality, confirm that the system genuinely intends to collapse values with different scales. If scale must be preserved for display, input fidelity, or exact calculations, store scale in another data type or keep default equality.
 
-## 8. Khi có thể chuẩn hóa constructor, hãy cân nhắc giữ implementation mặc định
+## 8. When Constructor Normalization Suffices, Consider Keeping the Default Implementation
 
-Custom `equals`/`hashCode` không phải lúc nào cũng là lựa chọn đầu tiên. Nếu quy tắc nghiệp vụ có thể được thể hiện bằng một dạng chuẩn duy nhất của component, chuẩn hóa ngay khi tạo record thường đơn giản hơn:
+Custom `equals`/`hashCode` is not always the first choice. If the business rule can be expressed via a single canonical form of the component, normalizing on record construction is often simpler:
 
 ```java
 import java.math.BigDecimal;
@@ -198,34 +198,34 @@ NormalizedDecimal first =
 NormalizedDecimal second =
     new NormalizedDecimal(new BigDecimal("1.00"));
 
-System.out.println(first.equals(second)); // true với equals/hashCode mặc định
+System.out.println(first.equals(second)); // true with default equals/hashCode
 ```
 
-Sau chuẩn hóa, cả hai record lưu component có dạng chuẩn tương đương. Compiler có thể sinh `equals`/`hashCode` mặc định và không cần custom logic.
+After normalization, both records store equivalent canonical components. The compiler can generate default `equals`/`hashCode` without any custom logic.
 
-Chọn giữa hai cách theo nhu cầu:
+Choose between the two approaches according to need:
 
-- **Chuẩn hóa constructor:** phù hợp khi dạng lưu trữ chuẩn là một phần của hợp đồng dữ liệu và không cần giữ biểu diễn đầu vào ban đầu.
-- **Custom equals/hashCode:** phù hợp khi cần giữ component gốc nhưng định nghĩa equality theo một quy tắc nghiệp vụ khác, hoặc khi phép tương đương không thể được biểu diễn đơn giản bằng cách chuẩn hóa component.
+- **Constructor normalization:** fits when a canonical storage form is part of the data contract and preserving the original input representation is unnecessary.
+- **Custom `equals`/`hashCode`:** fits when original components must be preserved while equality follows another business rule, or when equivalence cannot simply be expressed by normalizing components.
 
-Không chuẩn hóa nếu việc đó làm mất thông tin cần thiết, ví dụ scale đầu vào có ý nghĩa trong báo cáo hoặc quy trình kế toán.
+Do not normalize if doing so discards needed information, such as input scale that matters for reporting or accounting workflows.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ghi đè `equals`, giữ `hashCode` mặc định | Hai record bằng nhau có thể có hash khác nhau. | Ghi đè cả hai theo cùng quy tắc. |
-| `equals` dùng quy tắc A nhưng `hashCode` chuẩn hóa theo quy tắc B | Vi phạm hợp đồng hash. | Dùng cùng một dạng chuẩn hoặc phép tương đương. |
-| So sánh một chiều hoặc chỉ kiểm tra một component tùy tiện | Có thể phá đối xứng hoặc bắc cầu. | Xác định đầy đủ các trường tham gia equality. |
-| Bỏ qua kiểu runtime của đối tượng | Có thể so sánh nhầm các kiểu dữ liệu khác ý nghĩa. | Kiểm tra đúng record type trước khi đọc component. |
-| Dùng mutable component làm cơ sở equality/hash | Hash có thể thay đổi khi record đang là khóa. | Dùng component immutable hoặc snapshot dữ liệu. |
-| Trả hash hằng số cho mọi instance | Hash collection có thể suy giảm hiệu năng. | Tính hash từ dữ liệu chuẩn hóa tham gia equality. |
-| Dùng `toString()` làm dữ liệu equality hoặc hash | Phụ thuộc định dạng hiển thị, không phải hợp đồng dữ liệu. | So sánh component bằng API có ngữ nghĩa rõ ràng. |
-| Bỏ qua copy invariant | Bản sao tạo từ accessor có thể không bằng record gốc. | Kiểm thử việc tái tạo qua canonical constructor. |
+| Overriding only `equals`, keeping default `hashCode` | Two equal records can have different hashes. | Override both using the same rule. |
+| `equals` uses rule A while `hashCode` normalizes using rule B | Violates hash contract. | Use the same canonical form or equivalence rule. |
+| One-sided comparison or checking only an arbitrary component | Can break symmetry or transitivity. | Account for all fields participating in equality. |
+| Ignoring the object's runtime type | Can mistakenly compare types with different meanings. | Check exact record type before reading components. |
+| Using mutable components as the basis for equality/hash | Hash can change while record is used as a key. | Use immutable components or snapshot data. |
+| Returning a constant hash for all instances | Hash collections can suffer severe performance degradation. | Compute hash from canonicalized data participating in equality. |
+| Using `toString()` as equality or hash data | Depends on display format, not data contract. | Compare components using APIs with clear semantics. |
+| Ignoring the copy invariant | A copy built from accessors may not equal the original record. | Test reconstruction through the canonical constructor. |
 
-## 10. Kiểm thử custom equality
+## 10. Testing Custom Equality
 
-Một bộ kiểm thử cần bao phủ các tính chất của `equals`, quan hệ với `hashCode` và copy invariant. Ví dụ kiểm tra trực tiếp:
+A test suite should cover `equals` properties, relationship with `hashCode`, and the copy invariant. Direct check example:
 
 ```java
 import java.math.BigDecimal;
@@ -266,53 +266,53 @@ if (!a.equals(copy)) {
 }
 ```
 
-Trong dự án thực tế, nên đưa các trường hợp này vào unit test của kiểu giá trị. Bổ sung các trường hợp biên của miền nghiệp vụ: số âm, số 0, exponent, scale âm, giá trị rất lớn và dữ liệu null nếu constructor cho phép. Không kiểm thử bằng cách khẳng định hai object khác nhau luôn có hash khác nhau vì hash collision là hợp lệ.
+In real projects, place these cases into unit tests for the value type. Add domain boundary cases: negative numbers, zero, exponents, negative scales, very large values, and `null` data if allowed by the constructor. Do not assert that two distinct objects must always have different hashes, since hash collisions are valid.
 
-## 11. Phân biệt equality của Map/Set theo từng loại collection
+## 11. Distinguishing `Map`/`Set` Equality by Collection Kind
 
-Custom `equals`/`hashCode` của record ảnh hưởng đến collection dựa trên equality thông thường:
+A record's custom `equals`/`hashCode` affects collections that rely on standard equality:
 
-| Collection | Cách xác định khóa/phần tử tương đương |
+| Collection | How equivalent keys/elements are determined |
 | --- | --- |
-| `HashMap`, `HashSet` | `hashCode()` kết hợp `equals()`. |
-| `LinkedHashMap`, `LinkedHashSet` | Cùng equality semantics với collection hash tương ứng. |
-| `TreeMap`, `TreeSet` | Comparator hoặc `compareTo()` trả về `0`. |
-| `IdentityHashMap` | So sánh tham chiếu bằng `==`. |
+| `HashMap`, `HashSet` | `hashCode()` combined with `equals()`. |
+| `LinkedHashMap`, `LinkedHashSet` | Same equality semantics as corresponding hash collections. |
+| `TreeMap`, `TreeSet` | Comparator or `compareTo()` returns `0`. |
+| `IdentityHashMap` | Reference comparison using `==`. |
 
-`TreeMap` và `TreeSet` dùng comparator để xác định hai phần tử tương đương. Nếu comparator không nhất quán với `equals` của record, collection có thể coi hai đối tượng là cùng phần tử dù `equals` trả về `false`, hoặc ngược lại. Hãy thiết kế comparator nhất quán với equality khi cần tuân thủ đầy đủ hợp đồng `Set`/`Map`.
+`TreeMap` and `TreeSet` use a comparator to determine whether two elements are equivalent. If the comparator is inconsistent with the record's `equals`, the collection may treat two objects as the same element even though `equals` returns `false`, or vice versa. Design comparators to be consistent with equality when full compliance with `Set`/`Map` contracts is needed.
 
-`IdentityHashMap` cố ý bỏ qua custom `equals` và `hashCode`, vì nó dùng identity của key. Chỉ chọn collection này khi thuật toán cần phân biệt từng instance cụ thể.
+`IdentityHashMap` intentionally ignores custom `equals` and `hashCode` because it uses key identity. Choose this collection only when the algorithm needs to distinguish specific instances.
 
-## 12. Khi nào không nên tùy biến?
+## 12. When Should You Not Customize?
 
-Giữ implementation mặc định nếu:
+Keep the default implementation if:
 
-- Tất cả component đều tham gia giá trị record theo đúng semantics của chúng.
-- Không có quy tắc tương đương đặc biệt từ nghiệp vụ.
-- Có thể chuẩn hóa đầu vào ở constructor mà không làm mất thông tin.
-- Custom logic sẽ khiến người đọc khó hiểu vì sao hai record bằng nhau.
+- All components participate in the record's value according to their standard semantics.
+- There is no special business equivalence rule.
+- Input can be normalized in the constructor without losing information.
+- Custom logic would make it harder for readers to understand why two records are equal.
 
-Nếu thực thể có identity nghiệp vụ riêng, vòng đời và trạng thái thay đổi, hãy cân nhắc class thông thường với ID riêng thay vì ép record mô tả entity. Record phù hợp nhất khi equality theo giá trị là điều hệ thống mong muốn.
+If an entity has its own business identity, lifecycle, and mutable state, consider a regular class with a dedicated ID rather than forcing a record to model an entity. Records work best when value-based equality is what the system desires.
 
-## 13. Checklist trước khi ghi đè equals/hashCode
+## 13. Checklist Before Overriding `equals`/`hashCode`
 
-1. Có quy tắc nghiệp vụ cụ thể khiến equality mặc định không phù hợp không?
-2. Những component nào thực sự xác định cùng một giá trị?
-3. Quy tắc `equals` có phản xạ, đối xứng, bắc cầu, nhất quán và xử lý `null` đúng không?
-4. Mọi cặp bằng nhau có cùng `hashCode` không?
-5. Hash được tính từ cùng quy tắc hoặc dạng chuẩn hóa với `equals` chưa?
-6. Dữ liệu tham gia equality/hash có immutable trong thời gian dùng làm key không?
-7. Record mới tạo từ accessor của record gốc có bằng record gốc không?
-8. Có thể chuẩn hóa trong constructor để dùng implementation mặc định đơn giản hơn không?
-9. Collection đang dùng equality, comparator hay identity?
-10. Unit test đã kiểm tra các tính chất và trường hợp biên chưa?
+1. Is there a specific business rule that makes default equality unsuitable?
+2. Which components truly determine the same value?
+3. Is the `equals` rule reflexive, symmetric, transitive, consistent, and handling `null` properly?
+4. Does every equal pair have the same `hashCode`?
+5. Is the hash computed from the same rule or canonicalized form as `equals`?
+6. Is the data participating in equality/hash immutable while used as a key?
+7. Does a new record created from the original record's accessors equal the original record?
+8. Could constructor normalization express the rule so the simpler default implementation can be kept?
+9. Does the collection use equality, a comparator, or identity?
+10. Do unit tests verify all properties and edge cases?
 
-**Ghi nhớ:** Chỉ tùy biến `equals`/`hashCode` khi có quy tắc equality cụ thể từ nghiệp vụ. Hai phương thức phải dùng cùng semantics, tuân thủ hợp đồng `Object`, giữ copy invariant của record và tạo hash ổn định từ dữ liệu tham gia equality. Nếu chuẩn hóa constructor đã diễn tả đúng quy tắc, hãy ưu tiên giải pháp đó để giữ implementation mặc định đơn giản.
+**Key Takeaway:** Customize `equals`/`hashCode` only when a specific business equality rule requires it. Both methods must share the same semantics, satisfy the `Object` contract, uphold the record copy invariant, and compute stable hashes from data participating in equality. If constructor normalization already expresses the rule, prefer it to keep the default implementation simple.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng equality và copy invariant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
-- [Java SE 26 API — `java.lang.Object`, hợp đồng `equals` và `hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html).
-- [Java SE 26 API — `java.math.BigDecimal`, `equals`, `compareTo` và `stripTrailingZeros`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html).
+- [Java SE 26 API — `java.lang.Record`, equality and copy invariant contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Object`, `equals` and `hashCode` contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html).
+- [Java SE 26 API — `java.math.BigDecimal`, `equals`, `compareTo`, and `stripTrailingZeros`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html).
 - [Java Language Specification, Section 8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

@@ -1,166 +1,166 @@
-# Tên miền đổi địa chỉ, vòng đời JVM và tác động của cache đến khả năng quan sát
+# Domain IP Changes, JVM Lifecycle, and the Impact of Caching on Observability
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học giải thích vì sao hostname đã đổi IP trên DNS vẫn có thể trả địa chỉ cũ hoặc tiếp tục ném `UnknownHostException` trong một JVM đang chạy. Trọng tâm là phân biệt các lớp cache, hiểu phạm vi theo vòng đời tiến trình và thiết kế phép thử có bộ đếm để biết lookup có thực sự đi tới resolver hay không. Nội dung dùng API còn được hỗ trợ trên JDK hiện đại.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson explains why a hostname whose IP changed in DNS may still return the old address or keep throwing `UnknownHostException` inside a running JVM. The focus is on distinguishing cache layers, understanding process-lifecycle scope, and designing counter-equipped tests to tell whether a lookup actually reached the resolver. Content uses APIs still supported on modern JDKs.
 
-Giả sử `api.example.test` ban đầu trỏ tới `192.0.2.10`. Sau một lần triển khai, bản ghi DNS được đổi thành `192.0.2.20`. Lệnh tra cứu DNS ở terminal đã thấy địa chỉ mới, nhưng ứng dụng Java vẫn kết nối tới địa chỉ cũ. Một trường hợp khác: hostname trước đó chưa tồn tại, ứng dụng nhận `UnknownHostException`; DNS sau đó đã được sửa, nhưng cùng JVM vẫn tiếp tục nhận lỗi.
+Suppose `api.example.test` initially points to `192.0.2.10`. After a deployment, the DNS record is updated to `192.0.2.20`. A terminal DNS lookup already shows the new address, yet the Java application keeps connecting to the old address. Another scenario: a hostname did not exist previously, so the application received `UnknownHostException`; DNS was later fixed, yet the same JVM continues receiving the error.
 
-Hai hiện tượng này có thể xảy ra vì kết quả phân giải tên được cache ở nhiều lớp. Cache của `InetAddress` sống trong tiến trình JVM; cache của hệ điều hành, recursive resolver, DNS server hoặc thư viện mạng có vòng đời và chính sách riêng. Muốn giải thích đúng, phải biết lần lookup hiện tại dừng ở lớp nào.
+Both phenomena can occur because name resolution results are cached across multiple layers. `InetAddress`'s cache lives inside the JVM process; caches in the OS, recursive resolver, DNS servers, or networking libraries have their own lifecycles and policies. To explain it properly, you must know at which layer the current lookup stopped.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả đường đi của một hostname lookup qua các lớp cache.
-2. Phân biệt TTL của bản ghi DNS với positive/negative TTL của `InetAddress`.
-3. Giải thích vì sao một JVM có thể giữ IP cũ hoặc lỗi `UnknownHostException` sau khi DNS thay đổi.
-4. Phân biệt cache trong JVM với cache của OS, recursive resolver và resolver provider tùy biến.
-5. Hiểu vai trò của lần lookup đầu tiên và vòng đời resolver instance trong JVM.
-6. Dùng `InetAddressResolverProvider` để tạo fixture có thể thay đổi dữ liệu và đếm số lần resolver được gọi.
-7. Thiết kế phép thử với hai JVM để phân biệt cache theo tiến trình.
-8. Chẩn đoán production mà không suy luận chỉ từ timing hoặc lệnh DNS chạy ở terminal.
+1. Describe the path of a hostname lookup through cache layers.
+2. Distinguish DNS record TTL from `InetAddress` positive/negative TTL.
+3. Explain why a JVM can retain an old IP or `UnknownHostException` after DNS changes.
+4. Distinguish in-JVM caching from OS, recursive resolver, and custom resolver provider caches.
+5. Understand the role of the first lookup and resolver instance lifecycle in the JVM.
+6. Use `InetAddressResolverProvider` to create a mutable-data fixture and count resolver invocations.
+7. Design two-JVM experiments to isolate per-process caching.
+8. Diagnose production incidents without inferring solely from timing or terminal DNS commands.
 
-## 2. Một hostname đổi địa chỉ trong lúc JVM đang chạy
+## 2. A Hostname Changes IP While a JVM Is Running
 
-Xét trình tự sau:
+Consider the following sequence:
 
 ```text
 T0  DNS: api.example.test -> 192.0.2.10
-T1  JVM-A gọi InetAddress.getAllByName("api.example.test")
-T2  JVM-A nhận 192.0.2.10 và giữ positive cache entry
-T3  DNS authoritative đổi bản ghi thành 192.0.2.20
-T4  dig/nslookup ở một máy hoặc resolver đã thấy 192.0.2.20
-T5  JVM-A gọi lại InetAddress.getAllByName(...)
-T6  JVM-A vẫn có thể trả 192.0.2.10 từ cache trong tiến trình
-T7  Khi entry JVM hết hạn, lookup mới mới có cơ hội đi tới resolver bên dưới
+T1  JVM-A calls InetAddress.getAllByName("api.example.test")
+T2  JVM-A receives 192.0.2.10 and stores a positive cache entry
+T3  Authoritative DNS updates record to 192.0.2.20
+T4  dig/nslookup on a machine or resolver already sees 192.0.2.20
+T5  JVM-A calls InetAddress.getAllByName(...) again
+T6  JVM-A may still return 192.0.2.10 from its in-process cache
+T7  Once the JVM entry expires, a new lookup gets a chance to reach the underlying resolver
 ```
 
-Việc DNS authoritative đã cập nhật ở T3 không đồng nghĩa mọi cache đã cập nhật đồng thời. Ở T5, Java có thể chưa gọi resolver thêm lần nào. Ở T7, JVM có thể gọi resolver, nhưng resolver hệ điều hành hoặc recursive DNS vẫn còn bản ghi cũ.
+Updating authoritative DNS at T3 does not mean all caches update simultaneously. At T5, Java may not have called the resolver again at all. At T7, the JVM may call the resolver, yet the OS resolver or recursive DNS may still hold the old record.
 
-`192.0.2.0/24` là dải IPv4 dành cho tài liệu. Địa chỉ trong ví dụ chỉ minh họa quá trình thay đổi, không phải endpoint Internet có thể kết nối.
+`192.0.2.0/24` is an IPv4 range reserved for documentation. Addresses in the example illustrate the change process, not connectable Internet endpoints.
 
-### 2.1. Hostname chưa tồn tại rồi được tạo
+### 2.1. A Nonexistent Hostname Is Created Later
 
-Negative cache tạo ra tình huống tương tự:
+Negative caching creates a similar situation:
 
 ```text
-T0  missing.example.test chưa có bản ghi phù hợp
-T1  JVM gọi lookup và nhận UnknownHostException
-T2  Kết quả thất bại được lưu trong negative cache
-T3  Quản trị viên tạo bản ghi DNS cho hostname
-T4  Một lookup lặp lại trong JVM có thể vẫn nhận UnknownHostException
-T5  Sau khi negative entry hết hạn, lookup mới có cơ hội hỏi resolver lại
+T0  missing.example.test has no matching record
+T1  JVM calls lookup and receives UnknownHostException
+T2  The failure is stored in the negative cache
+T3  Administrator creates a DNS record for the hostname
+T4  A repeated lookup in the JVM may still receive UnknownHostException
+T5  After the negative entry expires, a new lookup gets a chance to query the resolver again
 ```
 
-Do đó, lỗi lookup vừa xảy ra không chứng minh hostname hiện tại vẫn không tồn tại. Lỗi có thể phản ánh trạng thái ở thời điểm lần phân giải trước.
+Hence, a just-observed lookup error does not prove the hostname currently still does not exist. The error may reflect the state at the time of the earlier resolution.
 
-## 3. Những lớp cache cần phân biệt
+## 3. Cache Layers to Distinguish
 
-Một đường phân giải tên điển hình có thể gồm nhiều lớp sau. Không phải môi trường nào cũng có đủ mọi lớp, và thứ tự cụ thể còn phụ thuộc JDK, hệ điều hành, cấu hình resolver và provider.
+A typical name resolution path may involve several of the following layers. Not every environment has every layer, and the exact order depends on JDK, OS, resolver config, and provider.
 
-| Lớp | Phạm vi/vòng đời | Dữ liệu có thể được giữ |
+| Layer | Scope / lifecycle | Data that may be retained |
 |---|---|---|
-| DNS authoritative | Theo zone và bản ghi DNS | Bản ghi A/AAAA và TTL được công bố |
-| Recursive DNS resolver | Dùng chung cho nhiều client | Câu trả lời DNS đã cache theo TTL và chính sách resolver |
-| OS/native resolver | Theo máy, container hoặc network namespace | Kết quả từ DNS, hosts file, local resolver hoặc dịch vụ hệ điều hành |
-| `InetAddress` JVM cache | Một tiến trình JVM | Kết quả phân giải thành công và thất bại |
-| Custom resolver/provider cache | Do ứng dụng/provider thiết kế | Dữ liệu riêng trong bộ nhớ, file, Redis hoặc dịch vụ ngoài |
-| HTTP client/connection pool | Theo thư viện và client instance | Endpoint đã phân giải, kết nối TCP/TLS đang mở hoặc route đã chọn |
+| Authoritative DNS | Per DNS zone and record | Published A/AAAA records and TTL |
+| Recursive DNS resolver | Shared across multiple clients | Cached DNS answers per TTL and resolver policy |
+| OS/native resolver | Per machine, container, or network namespace | Results from DNS, hosts file, local resolver, or OS services |
+| `InetAddress` JVM cache | One JVM process | Successful and failed resolution results |
+| Custom resolver/provider cache | Designed by application/provider | Custom data in memory, files, Redis, or external services |
+| HTTP client/connection pool | Per library and client instance | Resolved endpoints, open TCP/TLS sockets, or chosen routes |
 
-### 3.1. DNS authoritative record TTL
+### 3.1. Authoritative DNS Record TTL
 
-TTL trong resource record cho biết resolver có thể cache câu trả lời DNS trong bao lâu theo chính sách DNS. TTL này thuộc dữ liệu DNS được công bố từ zone; nó không phải TTL của cache `InetAddress`.
+The TTL in a resource record indicates how long DNS resolvers may cache the DNS answer under DNS policy. This TTL belongs to the DNS data published by the zone; it is not the TTL of `InetAddress`'s cache.
 
-Khi bản ghi được thay đổi, resolver recursive có thể tiếp tục dùng câu trả lời cũ cho đến khi TTL cũ hết hạn. Chính sách serve-stale hoặc cache nội bộ của resolver cũng có thể ảnh hưởng thời điểm câu trả lời mới được nhìn thấy.
+When a record changes, recursive resolvers can continue serving the old answer until the old TTL expires. Serve-stale policies or internal resolver caches can also affect when the new answer becomes visible.
 
-### 3.2. Recursive resolver cache
+### 3.2. Recursive Resolver Cache
 
-Recursive resolver thường được nhiều ứng dụng hoặc máy khách dùng chung. Một JVM mới vẫn có thể nhận IP cũ nếu recursive resolver mà nó hỏi còn cache câu trả lời cũ.
+A recursive resolver is often shared by many applications or clients. A fresh JVM can still receive an old IP if the recursive resolver it queries still caches the old answer.
 
-Lệnh tra cứu terminal có thể hỏi một DNS server khác, dùng resolver khác, hoặc chạy ở máy/network namespace khác. Vì vậy, kết quả mới từ terminal không chứng minh resolver mà tiến trình Java thực sự sử dụng đã thấy cùng dữ liệu.
+A terminal lookup command might query a different DNS server, use a different resolver, or run on a different machine/network namespace. Therefore, fresh output in a terminal does not prove the resolver actually used by the Java process has seen the same data.
 
-### 3.3. OS/native resolver cache
+### 3.3. OS/Native Resolver Cache
 
-Resolver mặc định của JDK có thể kết hợp thông tin cấu hình cục bộ với naming service của hệ điều hành, ví dụ hosts file và DNS. Cấu hình cụ thể phụ thuộc nền tảng.
+The JDK's built-in resolver may combine local configuration info with the OS naming service, such as the hosts file and DNS. Specific behavior depends on the platform.
 
-Một số hệ điều hành hoặc dịch vụ local DNS có cache; một số đường phân giải không giữ cache riêng ở lớp này. Hãy kiểm tra môi trường thật thay vì giả định mọi hệ điều hành có cùng một native cache.
+Some operating systems or local DNS services maintain caches; some resolution paths keep no separate cache at this layer. Inspect the real environment rather than assuming every OS has the same native cache.
 
-### 3.4. InetAddress JVM cache
+### 3.4. `InetAddress` JVM Cache
 
-`InetAddress` cache kết quả phân giải tên thành công và thất bại vì hiệu năng và chính sách bảo mật. Cache này nằm trong tiến trình JVM, nên các lời gọi lặp lại trong cùng JVM có thể không đi tới resolver nữa.
+`InetAddress` caches successful and failed name resolution results for performance and security policy. This cache resides in the JVM process, so repeated calls in the same JVM may not reach the resolver again.
 
-Hai security properties liên quan là:
+The two relevant security properties are:
 
-- `networkaddress.cache.ttl`: positive cache cho lookup thành công.
-- `networkaddress.cache.negative.ttl`: negative cache cho lookup thất bại.
+- `networkaddress.cache.ttl`: positive cache for successful lookups.
+- `networkaddress.cache.negative.ttl`: negative cache for failed lookups.
 
-Đây là bối cảnh cần biết để hiểu ví dụ. Quy tắc giá trị, mặc định theo JDK và cách cấu hình chi tiết đã được trình bày ở các bài về TTL và security properties; không nên nhầm các khóa này với system properties truyền trực tiếp bằng `-Dnetworkaddress.cache.*`.
+This is the background needed to understand the example. Value rules, per-JDK defaults, and detailed configuration were covered in the lessons on TTLs and security properties; do not confuse these keys with system properties passed directly via `-Dnetworkaddress.cache.*`.
 
-### 3.5. Cache của custom resolver/provider
+### 3.5. Custom Resolver/Provider Cache
 
-Từ Java 18, ứng dụng có thể cài `InetAddressResolverProvider` để thay resolver mặc định. Provider được cài làm system-wide resolver của JVM; provider có thể tự giữ cache trong bộ nhớ hoặc gọi một dịch vụ ngoài có cache riêng.
+Starting in Java 18, applications can install an `InetAddressResolverProvider` to replace the default resolver. The provider is installed as the JVM's system-wide resolver; the provider itself may keep an in-memory cache or call an external service with its own cache.
 
-Khi đó, một lookup mới từ `InetAddress` chưa chắc tạo truy vấn DNS mới. Nó chỉ có thể gọi provider; provider vẫn có thể trả dữ liệu cũ từ cache riêng của nó. Nếu provider delegate sang resolver built-in, các lớp OS/DNS bên dưới tiếp tục có ảnh hưởng.
+In that case, a new lookup from `InetAddress` might not generate a new DNS query. It might only call the provider, which can still return stale data from its own cache. If the provider delegates to the built-in resolver, the underlying OS/DNS layers continue to have effect.
 
-### 3.6. Cache trong HTTP client và kết nối đang mở
+### 3.6. HTTP Client Caching and Open Connections
 
-Không phải mọi request HTTP đều gọi lại `InetAddress`. Client có thể đã tạo connection pool, giữ socket TCP/TLS tới IP cũ và tái sử dụng kết nối đó. Một số thư viện hoặc service mesh cũng có cache endpoint riêng.
+Not every HTTP request calls `InetAddress` again. A client may have a connection pool holding open TCP/TLS sockets to the old IP and reusing those connections. Some libraries or service meshes also keep their own endpoint caches.
 
-Vì vậy, thấy request vẫn đi tới IP cũ không nhất thiết có nghĩa `InetAddress` vừa trả lại IP cũ. Cần phân biệt một lần phân giải mới với việc tái sử dụng kết nối đã mở.
+Thus, seeing requests still go to the old IP does not necessarily mean `InetAddress` just returned the old IP. Distinguish a fresh resolution from reusing an already open connection.
 
-## 4. Positive cache và negative cache ảnh hưởng điều gì?
+## 4. What Do Positive and Negative Caching Affect?
 
-| Kết quả lần lookup trước | Thay đổi xảy ra sau đó | Quan sát có thể thấy trong cùng JVM |
+| Previous lookup outcome | Subsequent change | Possible observation in the same JVM |
 |---|---|---|
-| Thành công với IP cũ | DNS đổi sang IP mới | Tiếp tục nhận IP cũ cho tới khi positive entry hết hạn hoặc bị thay thế |
-| Thất bại với `UnknownHostException` | Hostname được tạo hoặc DNS được sửa | Tiếp tục nhận lỗi đã cache trong thời gian negative cache |
-| Thành công với IP cũ | Resolver bên dưới đã có IP mới | JVM có thể chưa hỏi resolver nên chưa thấy địa chỉ mới |
-| Entry JVM hết hạn | Resolver bên dưới vẫn cache IP cũ | Lookup mới vẫn có thể trả IP cũ |
-| Entry JVM hết hạn | Resolver/provider trả IP mới | JVM có thể cache kết quả mới cho những lần sau |
+| Succeeded with old IP | DNS changes to new IP | Continues returning old IP until positive entry expires or is replaced |
+| Failed with `UnknownHostException` | Hostname is created or DNS is fixed | Continues throwing cached error during negative cache duration |
+| Succeeded with old IP | Underlying resolver already has new IP | JVM may not query resolver yet and thus not see the new address |
+| JVM entry expires | Underlying resolver still caches old IP | New lookup can still return old IP |
+| JVM entry expires | Resolver/provider returns new IP | JVM can cache new result for subsequent calls |
 
-Hết hạn một entry ở JVM chỉ mở cơ hội thực hiện lookup mới. Nó không buộc DNS authoritative, recursive resolver, OS hoặc provider phải trả dữ liệu mới.
+Expiring an entry in the JVM only opens an opportunity to perform a new lookup. It does not force authoritative DNS, recursive resolvers, the OS, or a provider to return fresh data.
 
-### 4.1. Hai TTL là hai chính sách độc lập
+### 4.1. The Two TTLs Are Independent Policies
 
-Positive cache giữ kết quả thành công. Negative cache giữ kết quả thất bại. Một hệ thống có thể cần positive TTL tương đối dài cho hostname ổn định nhưng negative TTL ngắn hơn để tên mới được thử lại sớm.
+Positive caching retains successful results. Negative caching retains failed results. A system may want a relatively long positive TTL for stable hostnames alongside a shorter negative TTL so newly created names are retried sooner.
 
-Không đặt TTL bằng 0 chỉ để buộc mọi request đi qua DNS. Việc đó có thể tăng số lần gọi resolver, tăng độ trễ và tạo tải đột biến. Cũng không dùng negative cache vô hạn cho hostname có thể xuất hiện sau khi service khởi động.
+Do not set TTL to 0 just to force every request through DNS. That can increase resolver calls, raise latency, and cause load spikes. Also do not use infinite negative caching for hostnames that may appear after a service starts.
 
-### 4.2. Stale result trên JDK hỗ trợ
+### 4.2. Stale Results on Supporting JDKs
 
-Một số JDK hiện đại có thêm chính sách giữ stale positive result khi refresh thất bại. Đây là hành vi phụ thuộc phiên bản JDK và security property tương ứng; không giả định tính năng này thuộc baseline Java 18. Khi chẩn đoán, hãy kiểm tra tài liệu đúng JDK đang chạy để biết stale entry có thể được trả trong tình huống resolver lỗi hay không.
+Some modern JDKs add a policy to retain stale positive results when refresh fails. This behavior depends on the JDK version and corresponding security property; do not assume this feature is part of the Java 18 baseline. When diagnosing, check the documentation for the exact running JDK to know whether stale entries can be returned during resolver failures.
 
-## 5. Vòng đời JVM và lần lookup đầu tiên
+## 5. JVM Lifecycle and the First Lookup
 
-`InetAddress` cache là trạng thái trong bộ nhớ của tiến trình. Khi một JVM đã tra cứu hostname, kết quả có thể được dùng lại trong các lần gọi tiếp theo trong suốt thời gian entry còn hiệu lực.
+The `InetAddress` cache is in-memory process state. Once a JVM has resolved a hostname, the result can be reused in subsequent calls for as long as the entry remains valid.
 
-### 5.1. Resolver provider được cài đặt khi nào?
+### 5.1. When Is the Resolver Provider Installed?
 
-Theo API `InetAddressResolverProvider`, mỗi lần chạy JVM duy trì một system-wide resolver instance được `InetAddress` sử dụng. Resolver instance này được thiết lập sau khi VM khởi tạo xong và khi một phương thức của `InetAddress` kích hoạt lần lookup đầu tiên.
+Per the `InetAddressResolverProvider` API, each JVM run maintains a single system-wide resolver instance used by `InetAddress`. This resolver instance is set up after VM initialization finishes and when an `InetAddress` method triggers the first lookup.
 
-JDK tìm provider bằng `ServiceLoader` với system class loader. Nếu không tìm thấy provider phù hợp, JDK dùng resolver built-in. Thứ tự provider được tìm thấy là implementation-specific; nếu ứng dụng đóng gói nhiều provider, hãy kiểm soát classpath/module path và xác minh provider nào thực sự được chọn.
+The JDK locates providers using `ServiceLoader` with the system class loader. If no suitable provider is found, the JDK uses the built-in resolver. Discovery order among multiple providers is implementation-specific; if an application packages multiple providers, control the classpath/module path and verify which provider is actually selected.
 
-### 5.2. Resolver instance và cache entry có vòng đời khác nhau
+### 5.2. Resolver Instance and Cache Entries Have Different Lifecycles
 
-- Resolver provider/system-wide resolver instance tồn tại trong phạm vi một lần chạy JVM.
-- Positive/negative cache entry được tạo theo từng kết quả lookup và chính sách TTL.
-- Cache riêng do provider tự triển khai có vòng đời do provider quyết định.
-- Connection pool hoặc socket do HTTP client quản lý có vòng đời riêng với cache của `InetAddress`.
+- The resolver provider / system-wide resolver instance lives for the scope of a JVM run.
+- Positive/negative cache entries are created per lookup result and TTL policy.
+- Any private cache implemented by the provider has a lifecycle determined by the provider.
+- Connection pools or sockets managed by an HTTP client have a lifecycle separate from `InetAddress`'s cache.
 
-Một lần lookup mới sau khi cache entry hết hạn có thể gọi lại resolver instance đang cài trong JVM. Điều đó không đồng nghĩa provider được tạo lại.
+A new lookup after a cache entry expires can invoke the resolver instance installed in the JVM again. That does not mean the provider is instantiated again.
 
-### 5.3. Cấu hình trước khi lookup
+### 5.3. Configuring Before Lookup
 
-Các security properties điều khiển positive/negative cache cần được cấu hình trước khi cơ chế cache sử dụng chúng. Với resolver provider, việc cài đặt system-wide resolver cũng gắn với lần lookup đầu tiên sau khi VM khởi tạo.
+Security properties governing positive/negative caching must be configured before the cache mechanism reads them. For a resolver provider, installing the system-wide resolver is also tied to the first lookup after VM initialization.
 
-Nếu dependency thực hiện lookup sớm trong bootstrap, đoạn cấu hình chạy muộn trong `main` có thể không tạo ra thí nghiệm như dự định. Khi cần so sánh policy, hãy cấu hình lúc khởi động và dùng JVM mới cho từng kịch bản.
+If a dependency performs an early lookup during bootstrap, configuration code running late in `main` may not produce the intended experiment. When comparing policies, configure at startup and use a fresh JVM per scenario.
 
-## 6. Thí nghiệm có kiểm soát bằng custom resolver
+## 6. Controlled Experiment Using a Custom Resolver
 
-Để tách cache JVM khỏi DNS/OS cache, có thể tạo một `InetAddressResolverProvider` thử nghiệm. Resolver dưới đây chỉ xử lý hostname `switch.test` bằng một file mapping, đọc file ở mỗi lần provider được gọi và ghi một dòng vào file counter. Các hostname khác được chuyển cho resolver built-in.
+To decouple JVM caching from DNS/OS caching, you can build a test `InetAddressResolverProvider`. The resolver below handles only the `switch.test` hostname via a mapping file, reads the file each time the provider is called, and appends a line to a counter file. Other hostnames are forwarded to the built-in resolver.
 
-Cách làm này giúp quan sát chính xác provider có được gọi lại hay không. Đây là fixture dành cho môi trường học tập/test; không dùng resolver file-backed này làm resolver production.
+This approach reveals precisely whether the provider was invoked again. This is a fixture for learning/testing; do not use this file-backed resolver in production.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 inetaddress-cache-lab/
@@ -174,24 +174,24 @@ inetaddress-cache-lab/
   address-cache.security
 ```
 
-Tạo `mapping.txt` với nội dung ban đầu:
+Create `mapping.txt` with initial content:
 
 ```text
 192.0.2.10
 ```
 
-Tạo `address-cache.security`:
+Create `address-cache.security`:
 
 ```properties
 networkaddress.cache.ttl=300
 networkaddress.cache.negative.ttl=20
 ```
 
-Các con số trong fixture chỉ nhằm giữ cache đủ lâu cho phép thử. Hãy dùng giá trị phù hợp trong môi trường thử nghiệm của bạn; chúng không phải khuyến nghị cấu hình production.
+The numbers in the fixture are only meant to keep the cache alive long enough for the experiment. Use values suitable for your test environment; these are not production configuration recommendations.
 
-### 6.2. Provider đọc mapping và đếm lần lookup
+### 6.2. Provider Reading the Mapping and Counting Lookups
 
-Tạo `src/demo/FileBackedResolverProvider.java`:
+Create `src/demo/FileBackedResolverProvider.java`:
 
 ```java
 package demo;
@@ -308,11 +308,11 @@ public final class FileBackedResolverProvider
 }
 ```
 
-Provider không gọi `InetAddress.getByName` để phân tích địa chỉ IPv4, vì thao tác đó sẽ quay lại resolver và làm sai thí nghiệm. `InetAddress.getByAddress` tạo đối tượng từ các byte đã biết mà không cần phân giải hostname.
+The provider does not call `InetAddress.getByName` to parse the IPv4 address, because that would loop back into the resolver and invalidate the experiment. `InetAddress.getByAddress` creates the object from known bytes without performing a hostname lookup.
 
-### 6.3. Chương trình gọi lookup hai lần trong cùng JVM
+### 6.3. Program Calling Lookup Twice in the Same JVM
 
-Tạo `src/demo/ResolveFixture.java`:
+Create `src/demo/ResolveFixture.java`:
 
 ```java
 package demo;
@@ -326,16 +326,16 @@ import java.util.Arrays;
 
 public class ResolveFixture {
     public static void main(String[] args) throws Exception {
-        lookup("Lần 1");
+        lookup("Attempt 1");
 
         System.out.println(
-                "Hãy đổi mapping.txt sang 192.0.2.20, "
-                + "sau đó nhấn Enter tại terminal này.");
+                "Change mapping.txt to 192.0.2.20, "
+                + "then press Enter in this terminal.");
         new BufferedReader(
                 new InputStreamReader(System.in, StandardCharsets.UTF_8))
                 .readLine();
 
-        lookup("Lần 2 trong cùng JVM");
+        lookup("Attempt 2 in same JVM");
     }
 
     private static void lookup(String label) {
@@ -350,25 +350,25 @@ public class ResolveFixture {
 }
 ```
 
-### 6.4. Đăng ký service provider
+### 6.4. Registering the Service Provider
 
-Sau khi biên dịch, tạo file service descriptor:
+After compiling, create the service descriptor file:
 
 ```text
 out/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung file chỉ có tên lớp provider:
+File contents should be only the provider class name:
 
 ```text
 demo.FileBackedResolverProvider
 ```
 
-JDK dùng `ServiceLoader` để tìm provider qua system class loader. Đảm bảo file descriptor nằm đúng trong classpath output và không có provider khác đứng trước trong môi trường thử nghiệm.
+The JDK uses `ServiceLoader` to discover the provider via the system class loader. Ensure the descriptor file is on the classpath output and no other provider takes precedence in the test environment.
 
-### 6.5. Biên dịch và chạy
+### 6.5. Compiling and Running
 
-Từ thư mục `inetaddress-cache-lab`, biên dịch hai lớp:
+From the `inetaddress-cache-lab` directory, compile both classes:
 
 ```powershell
 javac -d out src/demo/FileBackedResolverProvider.java src/demo/ResolveFixture.java
@@ -376,138 +376,138 @@ New-Item -ItemType Directory -Force out/META-INF/services
 Set-Content -Encoding ascii out/META-INF/services/java.net.spi.InetAddressResolverProvider 'demo.FileBackedResolverProvider'
 ```
 
-Khởi chạy bằng JDK 18 trở lên. Thay đường dẫn file security properties bằng đường dẫn tuyệt đối trên máy:
+Launch with JDK 18 or later. Replace the security properties file path with the absolute path on your machine:
 
 ```text
 java -cp out -Djava.security.properties=file:/absolute/path/address-cache.security -Ddemo.mapping=./mapping.txt -Ddemo.counter=./calls.log demo.ResolveFixture
 ```
 
-Trên Windows, dùng file URI hợp lệ cho security properties, ví dụ `file:///C:/path/to/address-cache.security`. Hai thuộc tính `demo.mapping` và `demo.counter` là system properties riêng của fixture; chúng không phải cấu hình TTL của `InetAddress`.
+On Windows, use a valid file URI for security properties, e.g., `file:///C:/path/to/address-cache.security`. The two properties `demo.mapping` and `demo.counter` are system properties specific to this fixture; they do not configure `InetAddress` TTLs.
 
-### 6.6. Quan sát hai tiến trình
+### 6.6. Observing Two Processes
 
-**Tiến trình JVM-A**
+**Process JVM-A**
 
-1. Đặt `mapping.txt` là `192.0.2.10`.
-2. Xóa `calls.log` nếu file còn từ lần chạy trước.
-3. Khởi chạy JVM-A.
-4. Lần 1 trả về `192.0.2.10`; `calls.log` có một dòng `switch.test`.
-5. Trong khi chương trình đang chờ Enter, đổi `mapping.txt` thành `192.0.2.20`.
-6. Nhấn Enter để thực hiện lần 2 trong cùng JVM-A.
-7. Lần 2 vẫn có thể trả `192.0.2.10` và `calls.log` vẫn chỉ có một dòng.
+1. Set `mapping.txt` to `192.0.2.10`.
+2. Delete `calls.log` if present from a previous run.
+3. Launch JVM-A.
+4. Attempt 1 returns `192.0.2.10`; `calls.log` has one line `switch.test`.
+5. While the program waits for Enter, change `mapping.txt` to `192.0.2.20`.
+6. Press Enter to run Attempt 2 inside the same JVM-A.
+7. Attempt 2 may still return `192.0.2.10` and `calls.log` still has only one line.
 
-Trong fixture này, provider không có cache riêng và luôn đọc file khi được gọi. Counter không tăng ở lần 2 cho thấy lookup đã được trả từ cache `InetAddress` của JVM-A; provider không được gọi lại.
+In this fixture, the provider has no cache of its own and always reads the file when called. The counter not increasing on Attempt 2 shows that the lookup was served from JVM-A's `InetAddress` cache; the provider was not called again.
 
-**Tiến trình JVM-B**
+**Process JVM-B**
 
-1. Để `mapping.txt` ở giá trị `192.0.2.20`.
-2. Khởi chạy một JVM-B mới với cùng classpath và tham số cấu hình.
-3. Lần lookup đầu của JVM-B trả về `192.0.2.20`.
-4. `calls.log` tăng thêm một dòng vì JVM-B có cache `InetAddress` mới và phải gọi provider.
+1. Leave `mapping.txt` set to `192.0.2.20`.
+2. Launch a fresh JVM-B with the same classpath and configuration flags.
+3. JVM-B's first lookup returns `192.0.2.20`.
+4. `calls.log` grows by one line because JVM-B has a fresh `InetAddress` cache and had to call the provider.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-| Quan sát | JVM-A | JVM-B |
+| Observation | JVM-A | JVM-B |
 |---|---|---|
-| Mapping lúc lookup đầu | `192.0.2.10` | `192.0.2.20` |
-| Kết quả lookup lặp | Vẫn `192.0.2.10` | Theo mapping `192.0.2.20` |
-| Số lần provider được gọi trong tiến trình | Một lần nếu entry còn hạn | Một lần cho lookup đầu |
-| Cache `InetAddress` | Được giữ trong JVM-A | Bắt đầu rỗng trong JVM-B |
+| Mapping at first lookup | `192.0.2.10` | `192.0.2.20` |
+| Repeated lookup result | Still `192.0.2.10` | Per mapping `192.0.2.20` |
+| Provider invocation count in process | Once while entry is valid | Once for initial lookup |
+| `InetAddress` cache | Retained inside JVM-A | Starts empty in JVM-B |
 
-Thí nghiệm này cố ý thay mapping file trong khi tiến trình còn sống. Nó cô lập cache JVM vì custom provider đọc file cục bộ, không truy vấn DNS hoặc OS resolver cho hostname fixture.
+This experiment intentionally edits the mapping file while the process is alive. It isolates the JVM cache because the custom provider reads a local file instead of querying DNS or the OS resolver for the fixture hostname.
 
-### 6.7. Biến thể kiểm tra negative cache
+### 6.7. Variant Testing Negative Cache
 
-Để quan sát `UnknownHostException` đã cache:
+To observe a cached `UnknownHostException`:
 
-1. Ghi `FAIL` vào `mapping.txt`.
-2. Khởi chạy một JVM mới với negative TTL đủ dài cho thời gian thử nghiệm.
-3. Lookup đầu tiên ném `UnknownHostException` và provider counter tăng một dòng.
-4. Khi chương trình đang chờ, đổi `mapping.txt` thành `192.0.2.20`.
-5. Thực hiện lookup lần hai trong cùng JVM và trước khi negative TTL hết hạn.
-6. Nếu JVM vẫn ném `UnknownHostException` và counter không tăng, negative cache JVM đang giữ kết quả thất bại.
-7. Khởi chạy JVM mới; lookup đầu có thể trả `192.0.2.20`.
+1. Write `FAIL` to `mapping.txt`.
+2. Launch a fresh JVM with a negative TTL long enough for the test duration.
+3. The first lookup throws `UnknownHostException` and the provider counter increases by one line.
+4. While the program waits, change `mapping.txt` to `192.0.2.20`.
+5. Perform the second lookup in the same JVM before the negative TTL expires.
+6. If the JVM still throws `UnknownHostException` and the counter does not increase, the JVM negative cache is retaining the failure.
+7. Launch a fresh JVM; its first lookup can return `192.0.2.20`.
 
-Nếu muốn thử thời điểm entry hết hạn, chờ lâu hơn TTL đã cấu hình rồi gọi lại trong cùng tiến trình. Provider counter cần tăng khi resolver được gọi lại. Dùng thời gian chờ có biên an toàn và ghi timestamp; không kết luận chỉ từ một phép đo sát ranh giới hết hạn.
+If you want to test entry expiration, wait longer than the configured TTL and call again in the same process. The provider counter should increment when the resolver is called again. Use safe margins around wait times and record timestamps; do not draw conclusions from a single measurement right near the expiration boundary.
 
-## 7. Thí nghiệm với DNS thật: cần kiểm soát nhiều hơn
+## 7. Experiments with Real DNS: More Control Is Required
 
-Custom provider fixture ở mục trước cô lập được cache JVM. Khi thử trên DNS thật, cần ghi nhận cả resolver và network namespace mà tiến trình sử dụng.
+The custom provider fixture in the previous section isolates the JVM cache. When testing against real DNS, you must also record the resolver and network namespace used by the process.
 
-Một kịch bản DNS thật có thể làm như sau:
+A real-DNS scenario might follow these steps:
 
-1. Tạo hostname thử nghiệm thuộc zone bạn quản lý.
-2. Đặt A/AAAA record ban đầu và ghi TTL của bản ghi.
-3. Chạy một ứng dụng Java tối giản để lookup hostname và ghi địa chỉ, thời gian, PID.
-4. Đổi bản ghi DNS authoritative.
-5. Kiểm tra câu trả lời từ recursive resolver mà ứng dụng sử dụng, từ OS resolver trên cùng máy/container và từ terminal.
-6. Lặp `InetAddress.getAllByName` trong cùng JVM, đồng thời ghi nhận kết quả.
-7. Chờ positive TTL JVM và các TTL ở lớp DNS/resolver liên quan; thực hiện lookup lại.
-8. Khởi chạy JVM mới và so sánh kết quả, nhưng tiếp tục kiểm tra recursive/OS cache nếu địa chỉ vẫn cũ.
+1. Create a test hostname in a zone you manage.
+2. Set initial A/AAAA records and record the record TTL.
+3. Run a minimal Java program to look up the hostname and log addresses, timestamps, and PID.
+4. Update the authoritative DNS record.
+5. Check answers from the recursive resolver used by the application, from the OS resolver on the same machine/container, and from a terminal.
+6. Repeat `InetAddress.getAllByName` in the same JVM and log results.
+7. Wait for the JVM positive TTL and relevant DNS/resolver TTLs; look up again.
+8. Launch a fresh JVM and compare results, continuing to inspect recursive/OS caches if the address is still old.
 
-Không dùng hostname của bên thứ ba làm fixture thay đổi vì bạn không kiểm soát được TTL, DNS provider, CDN, load balancer hoặc resolver policy.
+Do not use third-party hostnames as changing fixtures because you do not control their TTL, DNS provider, CDN, load balancer, or resolver policies.
 
-## 8. Fresh JVM reset điều gì và không reset điều gì?
+## 8. What Does a Fresh JVM Reset and What Does It Not Reset?
 
-Khởi động JVM mới là cách đơn giản để có trạng thái cache `InetAddress` mới, nhưng không phải lệnh xóa toàn bộ cache DNS trên máy hoặc mạng.
+Starting a fresh JVM is a simple way to get a clean `InetAddress` cache state, but it is not a command that flushes all DNS caches on the machine or network.
 
-| Trạng thái | Khi JVM cũ kết thúc và JVM mới bắt đầu |
+| State | When old JVM exits and new JVM starts |
 |---|---|
-| Positive/negative cache trong `InetAddress` của JVM cũ | Được giải phóng cùng tiến trình cũ |
-| System-wide resolver instance của JVM cũ | Kết thúc cùng tiến trình cũ |
-| Cache provider chỉ nằm trong heap JVM cũ | Kết thúc cùng tiến trình cũ |
-| Mapping file hoặc counter file bên ngoài | Vẫn còn |
-| Cache OS/native resolver | Có thể vẫn còn |
-| Cache recursive DNS resolver | Vẫn còn cho tới khi resolver hết hạn hoặc làm mới theo chính sách |
-| DNS authoritative record | Không bị ảnh hưởng bởi restart JVM |
-| Cache/connection pool ở một tiến trình khác | Không bị ảnh hưởng |
-| Socket đang mở ở một tiến trình khác | Không bị ảnh hưởng |
+| Positive/negative cache inside old JVM's `InetAddress` | Freed along with the old process |
+| Old JVM's system-wide resolver instance | Terminates with the old process |
+| Provider cache residing only in old JVM's heap | Terminates with the old process |
+| External mapping file or counter file | Remains |
+| OS/native resolver cache | May remain |
+| Recursive DNS resolver cache | Remains until the resolver expires or refreshes per policy |
+| Authoritative DNS record | Unaffected by JVM restart |
+| Caches/connection pools in another process | Unaffected |
+| Open sockets in another process | Unaffected |
 
-Trong fixture file-backed ở mục 6, JVM mới thấy mapping mới vì nó khởi tạo cache `InetAddress` mới và gọi provider để đọc file. Với resolver built-in trên DNS thật, JVM mới vẫn có thể nhận IP cũ nếu OS hoặc recursive resolver chưa cập nhật.
+In the file-backed fixture in section 6, the fresh JVM sees the new mapping because it initializes a fresh `InetAddress` cache and invokes the provider to read the file. With the built-in resolver on real DNS, a fresh JVM can still receive the old IP if the OS or recursive resolver has not updated.
 
-## 9. Vì sao terminal và ứng dụng Java có thể thấy khác nhau?
+## 9. Why Can a Terminal and a Java Application See Different Results?
 
-Lệnh `dig`, `nslookup` hoặc công cụ tương tự thường thực hiện truy vấn qua resolver mà công cụ được cấu hình sử dụng. Chúng không đọc cache trong heap của một JVM đang chạy.
+Commands like `dig`, `nslookup`, or similar tools normally send queries through the resolver the tool is configured to use. They do not read the cache inside a running JVM's heap.
 
-Do đó:
+Therefore:
 
-- Terminal thấy IP mới nhưng Java còn IP cũ: có thể là positive cache trong JVM.
-- JVM mới vẫn thấy IP cũ: có thể do OS/native resolver hoặc recursive resolver.
-- Provider counter tăng nhưng vẫn trả IP cũ: provider hoặc lớp resolver bên dưới vẫn đang trả dữ liệu cũ.
-- Provider counter không tăng trong fixture không có cache riêng: lookup được phục vụ trước khi provider được gọi, ví dụ từ cache `InetAddress`.
-- Java lookup đã có IP mới nhưng HTTP request vẫn tới server cũ: có thể client tái sử dụng socket hoặc connection pool đã kết nối tới IP cũ.
+- Terminal sees the new IP while Java sees the old IP: may be the JVM's positive cache.
+- Fresh JVM still sees the old IP: may be the OS/native resolver or recursive resolver.
+- Provider counter increments yet still returns the old IP: the provider or underlying resolver layer is still returning stale data.
+- Provider counter does not increment in a stateless fixture: lookup was served before the provider was called, e.g., from `InetAddress`'s cache.
+- Java lookup already sees the new IP yet HTTP requests still go to the old server: the client may be reusing sockets or a connection pool connected to the old IP.
 
-Không dùng kết quả của một lệnh terminal để khẳng định chính xác trạng thái mọi lớp cache của ứng dụng.
+Do not use the output of a single terminal command to assert the exact state of every cache layer in your application.
 
-## 10. Chẩn đoán production
+## 10. Production Diagnostics
 
-Khi ứng dụng vẫn kết nối tới IP cũ hoặc tiếp tục báo `UnknownHostException` sau một thay đổi DNS, hãy kiểm tra theo thứ tự:
+When an application still connects to an old IP or keeps reporting `UnknownHostException` after a DNS change, check in order:
 
-1. **Xác định tiến trình:** ghi PID, JDK vendor, runtime version, container/network namespace và thời điểm process bắt đầu.
-2. **Xác định địa chỉ ứng dụng thực sự dùng:** log hostname, danh sách `InetAddress` được trả về, remote address của socket và thời điểm lookup.
-3. **Kiểm tra connection pool:** xác định client có tạo lookup mới hay đang tái sử dụng socket TCP/TLS đã mở.
-4. **Kiểm tra JVM cache policy:** đọc security properties của đúng tiến trình và đối chiếu cấu hình positive/negative TTL đã triển khai.
-5. **Kiểm tra provider:** nếu dùng `InetAddressResolverProvider`, ghi tên provider, số lần `lookupByName` được gọi và cache riêng của provider.
-6. **Kiểm tra OS resolver:** chạy công cụ chẩn đoán trong cùng máy/container/network namespace với ứng dụng.
-7. **Kiểm tra recursive DNS:** truy vấn đúng resolver mà môi trường ứng dụng sử dụng và ghi TTL/câu trả lời.
-8. **Kiểm tra authoritative DNS:** xác nhận bản ghi đã được cập nhật ở zone có thẩm quyền.
-9. **Lặp lại sau khi cache hết hạn:** phân biệt entry hết hạn ở JVM với thời điểm cache ở resolver bên dưới hết hạn.
-10. **So sánh JVM mới:** chỉ xem đây là phép thử reset cache trong tiến trình; không coi đó là bằng chứng OS/DNS cache đã sạch.
+1. **Identify the process:** record PID, JDK vendor, runtime version, container/network namespace, and process start time.
+2. **Identify the addresses actually used:** log the hostname, returned `InetAddress` list, socket remote address, and lookup timestamps.
+3. **Check connection pools:** determine whether the client performs a new lookup or reuses already open TCP/TLS sockets.
+4. **Check JVM cache policy:** read the process's security properties and verify deployed positive/negative TTL configuration.
+5. **Check the provider:** if using `InetAddressResolverProvider`, log the provider name, `lookupByName` invocation count, and any provider-owned cache.
+6. **Check the OS resolver:** run diagnostic tools inside the same machine/container/network namespace as the application.
+7. **Check recursive DNS:** query the exact resolver used by the application environment and record TTL/answer.
+8. **Check authoritative DNS:** verify the record was updated in the authoritative zone.
+9. **Retry after cache expiration:** distinguish JVM entry expiration from underlying resolver cache expiration.
+10. **Compare with a fresh JVM:** treat this only as a test resetting in-process cache; do not take it as proof that OS/DNS caches are clear.
 
-### 10.1. Dấu hiệu và giả thuyết
+### 10.1. Symptoms and Hypotheses
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to verify |
 |---|---|
-| Cùng JVM luôn trả IP cũ, provider counter không tăng | Positive cache JVM còn hiệu lực |
-| Cùng JVM tiếp tục ném lỗi sau khi DNS được sửa | Negative cache JVM còn hiệu lực |
-| Provider được gọi lại nhưng IP vẫn cũ | Provider, OS resolver hoặc recursive resolver vẫn có dữ liệu cũ |
-| JVM mới vẫn trả IP cũ | Cache ngoài tiến trình hoặc dữ liệu DNS chưa hội tụ |
-| `InetAddress` trả IP mới nhưng request đi IP cũ | Connection pool/socket cũ hoặc cache riêng của HTTP client |
-| Terminal thấy IP mới, ứng dụng không thấy | Terminal và JVM có thể dùng đường resolver/cache khác nhau |
+| Same JVM keeps returning old IP, provider counter does not increase | JVM positive cache is still active |
+| Same JVM keeps throwing error after DNS is fixed | JVM negative cache is still active |
+| Provider is called again yet IP is still old | Provider, OS resolver, or recursive resolver still holds stale data |
+| Fresh JVM still returns old IP | External cache or DNS propagation has not converged |
+| `InetAddress` returns new IP yet requests go to old IP | Old connection pool/socket or HTTP client's own cache |
+| Terminal sees new IP, application does not | Terminal and JVM may use different resolver/cache paths |
 
-### 10.2. Ghi log hữu ích
+### 10.2. Useful Logging
 
-Một bản ghi chẩn đoán có thể lưu:
+A diagnostic record might capture:
 
 ```text
 timestamp:
@@ -525,61 +525,61 @@ negative_cache_policy_source:
 network_namespace:
 ```
 
-Không ghi mật khẩu, token hoặc thông tin nhạy cảm của ứng dụng vào log. Khi ghi nhận địa chỉ IP, lưu kèm hostname và thời gian để có thể so sánh với thay đổi DNS.
+Do not log passwords, tokens, or sensitive application data. When logging IP addresses, include the hostname and timestamp so they can be correlated with DNS changes.
 
-## 11. Restart, TTL và rollout khi DNS thay đổi
+## 11. Restarts, TTLs, and Rollouts During DNS Changes
 
-Restart JVM có thể làm mất cache `InetAddress` của tiến trình đó và tạo resolver instance mới. Tuy nhiên, restart cũng tạo cold start, đóng kết nối hiện tại, khởi tạo lại pool và có thể làm nhiều instance đồng thời gửi lookup/kết nối mới.
+Restarting a JVM drops that process's `InetAddress` cache and creates a new resolver instance. However, restarts also cause cold starts, close active connections, reinitialize pools, and can cause many instances to simultaneously send new lookups and connections.
 
-Với hệ thống production:
+For production systems:
 
-- Nếu cần chuyển endpoint có kế hoạch, xem xét TTL của DNS và positive cache JVM trước thời điểm chuyển đổi.
-- Không giả định giảm DNS record TTL sẽ tự giảm positive TTL của `InetAddress`; đây là hai chính sách khác nhau.
-- Nếu thay đổi security property, cấu hình trước khi JVM khởi động theo quy trình triển khai đã kiểm chứng.
-- Nếu cần restart, dùng rolling restart, readiness/health check và giới hạn số instance khởi động lại đồng thời.
-- Kiểm tra connection pool và thời gian sống của socket; DNS refresh không tự chuyển một TCP connection đã mở sang IP mới.
-- Theo dõi số lượng lookup, lỗi resolver và tải DNS sau khi thay đổi TTL; TTL quá ngắn có thể làm tăng lưu lượng lookup.
-- Nếu provider có cache riêng, phải có cơ chế invalidation/TTL của provider hoặc thay đổi dữ liệu nguồn; restart JVM chỉ reset phần cache nằm trong tiến trình.
+- For planned endpoint migrations, review DNS TTL and JVM positive cache TTL prior to cutover.
+- Do not assume lowering the DNS record TTL automatically lowers `InetAddress`'s positive TTL; these are two separate policies.
+- If changing security properties, configure them before JVM startup via a verified deployment process.
+- If restarts are necessary, use rolling restarts, readiness/health checks, and limit concurrent restarts.
+- Check connection pools and socket lifetimes; DNS refresh does not automatically migrate an already open TCP connection to a new IP.
+- Monitor lookup volume, resolver errors, and DNS load after changing TTLs; overly short TTLs can amplify lookup traffic.
+- If a provider maintains its own cache, implement provider invalidation/TTL or update the backing data; a JVM restart only resets in-process caches.
 
-Không restart toàn bộ fleet chỉ dựa trên một lần `nslookup` hoặc một quan sát timing. Trước tiên xác định lớp cache nào đang giữ kết quả cũ và phạm vi instance bị ảnh hưởng.
+Do not restart an entire fleet based solely on a single `nslookup` or timing observation. First identify which cache layer holds stale results and the scope of affected instances.
 
-## 12. Các kết luận sai thường gặp
+## 12. Common Hasty Conclusions
 
-| Kết luận vội | Vì sao chưa đủ bằng chứng |
+| Hasty conclusion | Why evidence is insufficient |
 |---|---|
-| “DNS đã đổi nên Java phải thấy IP mới ngay” | JVM, OS và recursive resolver có cache độc lập |
-| “dig trả IP mới nên JVM không thể trả IP cũ” | dig không đọc cache trong heap JVM |
-| “Restart JVM xóa toàn bộ DNS cache” | Restart chỉ reset trạng thái trong tiến trình; OS/recursive resolver vẫn có thể cache |
-| “Gọi getByName nhiều lần sẽ hỏi DNS nhiều lần” | Positive/negative cache có thể trả kết quả mà không gọi resolver |
-| “Lần gọi thứ hai nhanh hơn chứng minh cache JVM hit” | OS cache, recursive resolver, JIT và tải hệ thống cũng ảnh hưởng timing |
-| “Provider không ghi log nghĩa là DNS server không nhận query” | Có thể lookup được phục vụ từ cache JVM hoặc provider cache trước khi gửi DNS |
-| “InetAddress trả IP mới nghĩa HTTP request đã đi IP mới” | HTTP client có thể tái sử dụng socket hoặc connection pool cũ |
-| “JVM mới luôn thấy DNS mới” | Resolver ngoài tiến trình có thể chưa hết hạn cache |
+| "DNS changed so Java must see the new IP right away" | JVM, OS, and recursive resolvers have independent caches |
+| "`dig` returns the new IP so the JVM cannot return the old IP" | `dig` does not read the cache inside the JVM heap |
+| "Restarting the JVM clears all DNS caches" | Restart only resets in-process state; OS/recursive resolvers can still cache |
+| "Calling `getByName` many times queries DNS many times" | Positive/negative caches can answer without calling the resolver |
+| "A faster second call proves a JVM cache hit" | OS cache, recursive resolver, JIT, and system load also affect timing |
+| "Provider logged nothing means the DNS server received no queries" | Lookup could have been served by JVM cache or provider cache before sending DNS |
+| "`InetAddress` returned the new IP means HTTP requests go to the new IP" | HTTP client may reuse old sockets or connection pools |
+| "A fresh JVM always sees fresh DNS" | External resolvers may not have expired their caches yet |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Vì sao JVM có thể tiếp tục trả IP cũ sau khi DNS authoritative đã thay đổi?
-2. TTL của DNS record khác positive TTL của `InetAddress` như thế nào?
-3. Negative cache giải thích ra sao việc một hostname vừa được tạo nhưng JVM vẫn ném `UnknownHostException`?
-4. Nếu JVM cache entry hết hạn nhưng recursive resolver vẫn giữ IP cũ, kết quả tiếp theo có thể là gì?
-5. Vì sao một JVM mới có resolver instance mới nhưng vẫn có thể nhận IP cũ?
-6. `InetAddressResolverProvider` được cài vào JVM khi nào và có bao nhiêu system-wide resolver instance trong một lần chạy JVM?
-7. Trong fixture file-backed, vì sao counter không tăng ở lần lookup thứ hai trong cùng JVM?
-8. Vì sao phải dùng hai tiến trình để phân biệt cache trong JVM cũ với cache của tiến trình mới?
-9. Nếu provider counter tăng nhưng IP vẫn cũ, cần kiểm tra những lớp nào?
-10. Nếu `InetAddress` trả IP mới nhưng HTTP request vẫn đi IP cũ, cần kiểm tra thành phần nào?
-11. Vì sao timing đơn lẻ không chứng minh cache hit?
-12. Khi rollout DNS change, cần cân nhắc gì trước khi restart nhiều JVM cùng lúc?
+1. Why can a JVM continue returning an old IP after authoritative DNS has changed?
+2. How does a DNS record TTL differ from `InetAddress` positive TTL?
+3. How does negative caching explain a newly created hostname still throwing `UnknownHostException` in a JVM?
+4. If a JVM cache entry expires while the recursive resolver still holds the old IP, what can the next result be?
+5. Why does a fresh JVM have a new resolver instance yet can still receive an old IP?
+6. When is `InetAddressResolverProvider` installed into the JVM, and how many system-wide resolver instances exist per JVM run?
+7. In the file-backed fixture, why does the counter not increment on the second lookup in the same JVM?
+8. Why must two processes be used to distinguish an old JVM's cache from a fresh process's state?
+9. If the provider counter increments yet the IP is still old, which layers should you inspect?
+10. If `InetAddress` returns the new IP yet HTTP requests still hit the old IP, which component should you inspect?
+11. Why does timing alone not prove a cache hit?
+12. During a DNS change rollout, what should be considered before restarting many JVMs simultaneously?
 
-**Tiêu chí hoàn thành:** Bạn vẽ được đường đi qua các lớp cache, giải thích được IP cũ và lỗi âm trong cùng JVM, phân biệt được reset của JVM với cache bên ngoài tiến trình, và dùng fixture có counter để chứng minh lúc nào resolver thực sự được gọi.
+**Completion criteria:** You can trace the path through cache layers, explain stale IPs and negative errors within the same JVM, distinguish a JVM reset from external caches, and use a counter-equipped fixture to prove when the resolver is actually invoked.
 
-## 14. Tài liệu chuẩn
+## 14. Authoritative References
 
-- [InetAddress — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): cache kết quả phân giải thành công/thất bại và vai trò của resolver.
-- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): positive/negative cache và các security properties điều khiển TTL.
-- [InetAddressResolver — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng lookup hostname/IP và việc `InetAddress` ủy quyền lookup cho system-wide resolver.
-- [InetAddressResolverProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): ServiceLoader, thời điểm cài resolver instance và phạm vi một JVM.
-- [InetAddressResolverProvider.Configuration — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): cách provider truy cập built-in resolver để delegate khi cần.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver SPI được bổ sung trong Java 18.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): cấu trúc resource record và trường TTL của DNS.
-- [RFC 2181 — Clarifications to the DNS Specification](https://www.rfc-editor.org/rfc/rfc2181): làm rõ ngữ nghĩa TTL của DNS resource records.
+- [InetAddress — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): caching of successful/failed resolution results and the role of the resolver.
+- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): positive/negative caching and security properties governing TTLs.
+- [InetAddressResolver — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html): hostname/IP lookup contract and `InetAddress` delegating lookups to the system-wide resolver.
+- [InetAddressResolverProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): `ServiceLoader`, resolver instance installation timing, and single-JVM scope.
+- [InetAddressResolverProvider.Configuration — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): how a provider accesses the built-in resolver to delegate when needed.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver SPI added in Java 18.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): resource record structure and DNS TTL field.
+- [RFC 2181 — Clarifications to the DNS Specification](https://www.rfc-editor.org/rfc/rfc2181): clarifying the semantics of DNS resource record TTLs.

@@ -1,26 +1,26 @@
-# Phân biệt JDK dùng để build, mức --release và runtime được phân phối
+# Distinguishing the Build JDK, --release Level, and Distributed Runtime
 
-## 1. Ba thành phần có vai trò khác nhau
+## 1. Three Components with Different Roles
 
-Khi xây dựng và phát hành một ứng dụng Java, cần phân biệt ba lựa chọn thường bị nhầm lẫn:
+When building and releasing a Java application, it is important to distinguish three choices that are often confused:
 
-1. **JDK dùng để build:** bộ công cụ chạy trình biên dịch và các công cụ build như `javac`, `jdeps`, `jlink`, `jpackage`.
-2. **Mức `--release`:** phiên bản nền tảng Java mà mã nguồn được biên dịch để tương thích, gồm cú pháp ngôn ngữ, định dạng bytecode và tập API Java SE được phép sử dụng.
-3. **Runtime được phân phối:** môi trường Java thực sự chạy ứng dụng trên máy người dùng. Runtime có thể là JDK cài sẵn hoặc runtime image tùy chỉnh được đóng gói cùng ứng dụng.
+1. **Build JDK:** the toolkit that runs the compiler and build tools such as `javac`, `jdeps`, `jlink`, and `jpackage`.
+2. **`--release` level:** the Java platform version that the source code is compiled to be compatible with, including language syntax, bytecode format, and the allowed set of Java SE APIs.
+3. **Distributed runtime:** the Java environment that actually runs the application on user machines. The runtime can be a pre-installed JDK or a custom runtime image packaged with the application.
 
-Ba lựa chọn này liên quan nhưng không đồng nhất. Ví dụ, có thể dùng JDK 25 để build mã nguồn tương thích Java 16 bằng `javac --release 16`, rồi chạy ứng dụng trên runtime Java 25. Ứng dụng được biên dịch cho nền tảng Java 16, còn runtime đi kèm vẫn là Java 25.
+These three choices are related but not identical. For example, you can use JDK 25 to build source code compatible with Java 16 using `javac --release 16`, and then run the application on a Java 25 runtime. The application is compiled for the Java 16 platform, while the bundled runtime remains Java 25.
 
-## 2. JDK dùng để build quyết định công cụ nào thực hiện quá trình build
+## 2. The Build JDK Determines Which Tools Perform the Build
 
-JDK là bộ công cụ dành cho phát triển Java. Tùy phiên bản và bản phân phối, JDK cung cấp các công cụ như:
+The JDK is the development toolkit for Java. Depending on the version and distribution, the JDK provides tools such as:
 
-- `javac`: biên dịch mã nguồn Java thành bytecode.
-- `jar`: tạo và thao tác với file JAR.
-- `jdeps`: phân tích phụ thuộc giữa các lớp và module.
-- `jlink`: liên kết các module để tạo runtime image.
-- `jpackage`: tạo application image hoặc installer native.
+- `javac`: compiles Java source code into bytecode.
+- `jar`: creates and manipulates JAR files.
+- `jdeps`: analyzes dependencies between classes and modules.
+- `jlink`: links modules to create a runtime image.
+- `jpackage`: creates an application image or native installer.
 
-JDK dùng để build được chọn qua môi trường build, cấu hình toolchain hoặc đường dẫn công cụ. Kiểm tra phiên bản đang được gọi:
+The build JDK is selected through the build environment, toolchain configuration, or tool paths. Check the versions currently being invoked:
 
 ~~~powershell
 javac --version
@@ -29,111 +29,111 @@ where.exe javac
 where.exe java
 ~~~
 
-`javac` và `java` có thể đến từ hai thư mục JDK khác nhau nếu `PATH` được cấu hình không nhất quán. Trong pipeline, nên cố định JDK/toolchain rõ ràng để build có thể lặp lại.
+`javac` and `java` can come from two different JDK directories if `PATH` is configured inconsistently. In a pipeline, you should pin the JDK/toolchain explicitly so builds are reproducible.
 
-JDK dùng để build ảnh hưởng đến:
+The build JDK affects:
 
-- Phiên bản compiler và các tùy chọn compiler có sẵn.
-- Các công cụ phụ trợ như `jlink`, `jpackage`, `jdeps`.
-- Module và API mà compiler có thể nhìn thấy nếu không giới hạn phiên bản đích.
-- Phiên bản JDK được các plugin, annotation processor và công cụ build sử dụng.
+- The compiler version and available compiler options.
+- Auxiliary tools such as `jlink`, `jpackage`, and `jdeps`.
+- The modules and APIs visible to the compiler if the target version is not constrained.
+- The JDK version used by plugins, annotation processors, and build tools.
 
-Chọn một JDK mới để build không có nghĩa ứng dụng bắt buộc phải chạy trên đúng phiên bản JDK đó. Mức tương thích cần được xác định riêng bằng tùy chọn biên dịch và runtime mục tiêu.
+Choosing a newer JDK for building does not mean the application must run on that exact JDK version. Compatibility levels should be specified separately via compilation options and the target runtime.
 
-## 3. `--release` kiểm soát cú pháp, bytecode và API Java SE
+## 3. `--release` Controls Syntax, Bytecode, and Java SE APIs
 
-Tùy chọn `javac --release N` yêu cầu compiler biên dịch mã nguồn theo nền tảng Java release `N`. Về thực tế, nó kết hợp ba ràng buộc:
+The `javac --release N` option instructs the compiler to compile source code for Java platform release `N`. In practice, it combines three constraints:
 
-- Chấp nhận cú pháp và quy tắc ngôn ngữ của release được chọn.
-- Sinh bytecode có phiên bản class file tương ứng.
-- Giới hạn các API Java SE được tham chiếu ở mức có trong release đó.
+- Accepts the syntax and language rules of the selected release.
+- Generates bytecode with the corresponding class file version.
+- Restricts referenced Java SE APIs to those available in that release.
 
-Ví dụ, dùng JDK mới để biên dịch mã tương thích Java 16:
+For example, using a newer JDK to compile Java 16-compatible code:
 
 ~~~powershell
 javac --release 16 -d out src\com\example\Main.java
 ~~~
 
-Với Java 16, class file có major version 60. Runtime Java 16 trở lên có thể hiểu định dạng bytecode này, miễn là các dependency và API mà ứng dụng cần đều tương thích.
+With Java 16, class files have major version 60. A Java 16 or newer runtime can understand this bytecode format, provided that the dependencies and APIs required by the application are also compatible.
 
-Điểm quan trọng là `--release 16` ngăn mã nguồn vô tình gọi API Java SE được bổ sung sau Java 16. Nếu compiler mới nhìn thấy một phương thức chỉ có từ Java 21, mã tham chiếu đến phương thức đó sẽ không biên dịch khi dùng `--release 16`.
+An important point is that `--release 16` prevents source code from accidentally calling Java SE APIs added after Java 16. If a newer compiler sees a method introduced only in Java 21, code referencing that method will fail to compile when using `--release 16`.
 
-`--release` không đóng gói runtime, không cài Java cho máy đích và cũng không tự chọn JDK để chạy ứng dụng. Nó chỉ kiểm soát mục tiêu biên dịch.
+`--release` does not package a runtime, does not install Java on the target machine, and does not automatically select a JDK to run the application. It only controls the compilation target.
 
-## 4. Vì sao nên dùng `--release` thay cho chỉ đặt source và target?
+## 4. Why Should You Use `--release` Instead of Only Setting source and target?
 
-Các tùy chọn `-source` và `-target` riêng lẻ kiểm soát mức cú pháp và định dạng bytecode, nhưng không tự giới hạn đầy đủ API nền tảng mà compiler mới nhìn thấy.
+The `-source` and `-target` options individually control the syntax level and bytecode format, but they do not by themselves fully restrict the platform APIs visible to a newer compiler.
 
-Ví dụ, nếu chỉ dùng:
+For example, if you only use:
 
 ~~~powershell
 javac -source 16 -target 16 -d out src\com\example\Main.java
 ~~~
 
-compiler mới có thể chấp nhận lời gọi một API được thêm vào JDK mới hơn, dù bytecode được tạo hướng tới Java 16. Khi chạy trên Java 16, ứng dụng có thể gặp `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+a newer compiler may accept calls to an API added in a newer JDK, even though the generated bytecode targets Java 16. When run on Java 16, the application can fail with `NoSuchMethodError` or `NoClassDefFoundError`.
 
-Với:
+With:
 
 ~~~powershell
 javac --release 16 -d out src\com\example\Main.java
 ~~~
 
-compiler giới hạn cả API Java SE theo release 16. Đây là cách phù hợp hơn khi cần biên dịch chéo cho một phiên bản Java cụ thể.
+the compiler restricts Java SE APIs to release 16 as well. This is the more appropriate way to cross-compile for a specific Java version.
 
-Trong build mới, hãy cấu hình release rõ ràng thay vì chỉ đặt `source` và `target`. `--release` có từ JDK 9 và vẫn là lựa chọn hiện hành cho compiler Java.
+In modern builds, configure the release explicitly rather than setting only `source` and `target`. `--release` has been available since JDK 9 and remains the current choice for the Java compiler.
 
-## 5. Runtime được phân phối quyết định môi trường thực thi
+## 5. The Distributed Runtime Determines the Execution Environment
 
-Sau khi biên dịch, ứng dụng cần một Java runtime để thực thi. Runtime có thể được cung cấp theo các cách:
+After compilation, the application needs a Java runtime to execute. The runtime can be provided in several ways:
 
-- Máy người dùng đã cài một Java runtime phù hợp, thường là runtime đi cùng bản phân phối JDK.
-- Nhà phát hành cung cấp một runtime image được tạo bằng `jlink`.
-- `jpackage` đóng gói ứng dụng cùng runtime image để người dùng chạy launcher của ứng dụng.
+- The user's machine already has a suitable Java runtime installed, usually the runtime bundled with a JDK distribution.
+- The publisher provides a runtime image created with `jlink`.
+- `jpackage` packages the application together with a runtime image so users run the application's launcher.
 
-Runtime phải hiểu được phiên bản bytecode của ứng dụng và cung cấp các API, module cùng dependency mà ứng dụng cần.
+The runtime must understand the application's bytecode version and provide the APIs, modules, and dependencies that the application needs.
 
-Ví dụ:
+Examples:
 
-| JDK dùng để build | Mức biên dịch | Runtime chạy ứng dụng | Kết quả |
+| Build JDK | Compilation level | Runtime executing the app | Result |
 | --- | --- | --- | --- |
-| JDK 25 | `--release 16` | Java 25 | Có thể chạy; runtime mới hơn mức bytecode |
-| JDK 25 | `--release 16` | Java 21 | Có thể chạy nếu dependency và API tương thích |
-| JDK 25 | `--release 16` | Java 16 | Về mặt tương thích nền tảng có thể chạy, nhưng Java 16 đã hết vòng đời hỗ trợ |
-| JDK 25 | Mặc định Java 25 | Java 16 | Không chạy được; runtime cũ không hiểu bytecode mới hơn |
+| JDK 25 | `--release 16` | Java 25 | Runs; runtime is newer than the bytecode level |
+| JDK 25 | `--release 16` | Java 21 | Runs if dependencies and APIs are compatible |
+| JDK 25 | `--release 16` | Java 16 | Platform-compatible for running, but Java 16 is end-of-life |
+| JDK 25 | Default Java 25 | Java 16 | Fails to run; older runtime does not understand newer bytecode |
 
-Một runtime mới thường có thể chạy bytecode cũ hơn, nhưng điều đó không bảo đảm mọi hành vi của ứng dụng giống hệt trên mọi JDK. Cần kiểm thử với runtime thực tế sẽ phân phối.
+A newer runtime can usually run older bytecode, but that does not guarantee identical application behavior across every JDK. You must test on the actual runtime that will be distributed.
 
-## 6. `--release 16` không tạo ra runtime Java 16
+## 6. `--release 16` Does Not Create a Java 16 Runtime
 
-Đây là điểm cần nhớ khi kết hợp `javac`, `jlink` và `jpackage`.
+This is an essential point to remember when combining `javac`, `jlink`, and `jpackage`.
 
-Giả sử compiler JDK 25 tạo bytecode Java 16:
+Suppose the JDK 25 compiler produces Java 16 bytecode:
 
 ~~~powershell
 javac --release 16 -d out src\com\example\Main.java
 ~~~
 
-Sau đó dùng `jlink` từ JDK 25:
+Then you run `jlink` from JDK 25:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app --output build\runtime
 ~~~
 
-Runtime image được tạo là runtime thuộc JDK 25, vì các module hệ thống lấy từ bộ `jmods` của JDK 25. `--release 16` ở bước biên dịch không làm `jlink` hạ runtime xuống Java 16.
+The resulting runtime image is a JDK 25 runtime, because the system modules are taken from JDK 25's `jmods`. Using `--release 16` during compilation does not cause `jlink` to downgrade the runtime to Java 16.
 
-Tương tự, nếu chạy `jpackage` từ JDK 25 mà không truyền `--runtime-image`, runtime được tạo trong quy trình đóng gói sẽ dựa trên JDK dùng cho công cụ đó. Nếu truyền `--runtime-image`, `jpackage` sử dụng runtime image được chỉ định.
+Similarly, if you run `jpackage` from JDK 25 without passing `--runtime-image`, the runtime created during packaging will be based on the JDK used for that tool. If you pass `--runtime-image`, `jpackage` uses the specified runtime image.
 
-Vì vậy:
+Therefore:
 
-- `javac --release 16`: chọn nền tảng biên dịch tương thích Java 16.
-- `jlink` từ JDK 25: tạo runtime image Java 25.
-- `jpackage` từ JDK 25: đóng gói ứng dụng và runtime được tạo/chỉ định trong quy trình đó.
+- `javac --release 16`: selects a Java 16-compatible compilation target.
+- `jlink` from JDK 25: creates a Java 25 runtime image.
+- `jpackage` from JDK 25: packages the application and the runtime created/specified in that workflow.
 
-Không có quan hệ tự động nào khiến `--release 16` buộc `jlink` hoặc `jpackage` phải tạo runtime Java 16.
+There is no automatic link that makes `--release 16` force `jlink` or `jpackage` to produce a Java 16 runtime.
 
-## 7. Ví dụ một pipeline: build target 16, phân phối runtime mới hơn
+## 7. Example Pipeline: Building for Target 16, Distributing a Newer Runtime
 
-Giả sử ứng dụng module hóa có cấu trúc:
+Suppose a modularized application has the structure:
 
 ~~~text
 src/
@@ -153,7 +153,7 @@ module com.example.notes {
 }
 ~~~
 
-Lớp chính:
+Main class:
 
 ~~~java
 package com.example.notes;
@@ -167,86 +167,86 @@ public class Main {
 }
 ~~~
 
-**Bước 1 — chọn JDK build.** Pipeline dùng JDK 25 và kiểm tra toolchain:
+**Step 1 — select the build JDK.** The pipeline uses JDK 25 and checks the toolchain:
 
 ~~~powershell
 javac --version
 java --version
 ~~~
 
-**Bước 2 — biên dịch theo nền tảng Java 16.**
+**Step 2 — compile for the Java 16 platform.**
 
 ~~~powershell
 javac --release 16 --module-source-path src -d out -m com.example.notes
 ~~~
 
-Compiler JDK 25 kiểm tra cú pháp và API theo release 16, đồng thời tạo class file tương thích Java 16.
+The JDK 25 compiler checks syntax and APIs against release 16 while generating Java 16-compatible class files.
 
-**Bước 3 — chạy thử bằng runtime mục tiêu.** Nếu quyết định phân phối runtime Java 25, chạy thử module trên JDK 25:
+**Step 3 — test-run on the target runtime.** If you decide to distribute a Java 25 runtime, test-run the module on JDK 25:
 
 ~~~powershell
 java --module-path out -m com.example.notes/com.example.notes.Main
 ~~~
 
-**Bước 4 — tạo runtime image Java 25.** Dùng JDK 25 để tạo runtime image có module ứng dụng và module JDK cần thiết:
+**Step 4 — create a Java 25 runtime image.** Use JDK 25 to create a runtime image containing the application module and required JDK modules:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;out" --add-modules com.example.notes --output build\runtime
 ~~~
 
-**Bước 5 — đóng gói application image với runtime đã tạo.**
+**Step 5 — package an application image with the created runtime.**
 
 ~~~powershell
 jpackage --type app-image --name NotesApp --module-path out --module com.example.notes/com.example.notes.Main --runtime-image build\runtime --dest dist
 ~~~
 
-Gói được tạo có runtime Java 25. Ứng dụng vẫn được biên dịch theo API và bytecode Java 16. Đây là lựa chọn hữu ích khi muốn duy trì mức tương thích mã nguồn cũ nhưng phân phối một runtime còn được cập nhật hỗ trợ.
+The generated package contains a Java 25 runtime. The application is still compiled against Java 16 APIs and bytecode. This is a useful option when you want to maintain older source compatibility while distributing a runtime that still receives support updates.
 
-## 8. Chọn runtime theo chính sách hỗ trợ, không chỉ theo mức bytecode
+## 8. Choose the Runtime Based on Support Policy, Not Just Bytecode Level
 
-Java 16 là bản phát hành không phải LTS và đã kết thúc vòng đời hỗ trợ. Vì vậy, dù `--release 16` vẫn hữu ích để giữ tương thích với nền tảng Java 16, không nên mặc định chọn runtime Java 16 cho một hệ thống production mới.
+Java 16 is a non-LTS release and has reached end of support. Therefore, even though `--release 16` remains useful for maintaining compatibility with the Java 16 platform, you should not default to choosing a Java 16 runtime for a new production system.
 
-Một hướng triển khai hiện đại là:
+A modern deployment approach is:
 
-- Giữ `--release 16` nếu phải hỗ trợ một thư viện, plugin hoặc môi trường triển khai có yêu cầu tương thích Java 16.
-- Phân phối runtime từ một bản JDK LTS còn được nhà cung cấp hỗ trợ, chẳng hạn Java 21 hoặc Java 25, theo chính sách của tổ chức.
-- Kiểm thử trên đúng runtime và nền tảng hệ điều hành/CPU dự kiến.
-- Lập kế hoạch nâng mức `--release` khi không còn cần tương thích với Java 16.
+- Keep `--release 16` if you must support a library, plugin, or deployment environment that requires Java 16 compatibility.
+- Distribute a runtime from an LTS JDK release still supported by the vendor, such as Java 21 or Java 25, according to organizational policy.
+- Test on the exact intended runtime and OS/CPU platform.
+- Plan to raise the `--release` level once compatibility with Java 16 is no longer required.
 
-Nếu bắt buộc chạy trên runtime Java 16 do ràng buộc hệ thống cũ, cần ghi nhận rủi ro vòng đời hỗ trợ và có kế hoạch chuyển đổi. Không nên nhầm việc bytecode tương thích với việc runtime còn được cập nhật bảo mật.
+If running on a Java 16 runtime is mandatory due to legacy system constraints, document the end-of-support risk and maintain a migration plan. Do not confuse bytecode compatibility with the runtime still receiving security updates.
 
-## 9. Các giới hạn của `--release`
+## 9. Limitations of `--release`
 
-`--release` rất hữu ích nhưng không phải công cụ xác nhận toàn bộ khả năng chạy của ứng dụng:
+`--release` is very useful, but it is not a tool that validates every aspect of an application's ability to run:
 
-- **Thư viện bên thứ ba:** compiler kiểm soát API nền tảng Java SE, nhưng không bảo đảm mọi thư viện ngoài tương thích với runtime mục tiêu. Cần kiểm tra phiên bản bytecode và yêu cầu JDK của dependency.
-- **Reflection:** lời gọi lớp/phương thức qua tên chuỗi có thể không được compiler kiểm tra như lời gọi trực tiếp.
-- **JNI và thư viện native:** khả năng tương thích còn phụ thuộc hệ điều hành, kiến trúc CPU và ABI.
-- **Hành vi runtime:** khác biệt về GC, bảo mật, TLS, charset, locale hoặc mặc định hệ thống có thể ảnh hưởng ứng dụng khi đổi JDK.
-- **Công cụ build và annotation processor:** chúng chạy trong môi trường JDK build và có thể có yêu cầu phiên bản riêng.
+- **Third-party libraries:** the compiler controls Java SE platform APIs, but it does not guarantee that every external library is compatible with the target runtime. Check the bytecode version and JDK requirements of dependencies.
+- **Reflection:** class/method invocations by string name cannot be checked by the compiler the way direct calls are.
+- **JNI and native libraries:** compatibility also depends on operating system, CPU architecture, and ABI.
+- **Runtime behavior:** differences in GC, security, TLS, charsets, locales, or system defaults can affect the application when switching JDKs.
+- **Build tools and annotation processors:** they run in the build JDK environment and may have their own version requirements.
 
-Có thể dùng `jdeps` để phân tích phụ thuộc tĩnh và tìm một số tham chiếu tới API/module không phù hợp. Tuy nhiên, vẫn phải chạy test tích hợp và kiểm thử application image trên runtime phân phối.
+You can use `jdeps` to analyze static dependencies and find certain references to inappropriate APIs/modules. However, you must still run integration tests and test the application image on the distributed runtime.
 
-## 10. Cấu hình build tool một cách tường minh
+## 10. Configure Build Tools Explicitly
 
-Với Maven hoặc Gradle, nên khai báo rõ hai lựa chọn riêng:
+With Maven or Gradle, declare the two choices separately and explicitly:
 
-1. JDK/toolchain dùng để chạy compiler và các tác vụ build.
-2. Release mục tiêu truyền cho compiler.
+1. The JDK/toolchain used to run the compiler and build tasks.
+2. The target release passed to the compiler.
 
-Không nên dựa vào JDK tình cờ đứng đầu `PATH` trên máy lập trình viên. Toolchain tường minh giúp máy cá nhân và CI dùng cùng phiên bản compiler. Cấu hình release giúp tránh vô tình sử dụng cú pháp hoặc API mới hơn nền tảng tương thích đã chọn.
+Do not rely on whichever JDK happens to be first on `PATH` on a developer's machine. An explicit toolchain ensures personal machines and CI use the same compiler version. A release configuration prevents accidentally using syntax or APIs newer than the chosen compatibility baseline.
 
-Ngoài compile, hãy xác định runtime dùng cho test và runtime dùng cho production. Chúng có thể giống nhau, nhưng không tự động giống chỉ vì compiler đã dùng `--release`.
+Beyond compilation, specify the runtime used for tests and the runtime used for production. They can be the same, but they do not automatically match simply because the compiler used `--release`.
 
-## 11. Bảng phân biệt nhanh
+## 11. Quick Comparison Table
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 | --- | --- | --- |
-| JDK build/toolchain | Dùng compiler và công cụ nào để build? | JDK 25 |
-| `--release` | Mã được biên dịch để tương thích với Java nào? | `--release 16` |
-| Runtime kiểm thử | Ứng dụng được chạy và kiểm thử trên JDK nào? | Java 25 |
-| Runtime phân phối | Người dùng nhận được bộ chạy Java nào? | Runtime image tạo từ JDK 25 |
-| `jlink` | Tạo runtime image gồm module nào? | `--add-modules com.example.notes` |
-| `jpackage` | Đóng gói ứng dụng thành loại gói nào và dùng runtime nào? | `--type app-image --runtime-image build/runtime` |
+| Build JDK/toolchain | Which compiler and tools are used to build? | JDK 25 |
+| `--release` | Which Java version is the code compiled to be compatible with? | `--release 16` |
+| Test runtime | Which JDK is the application run and tested on? | Java 25 |
+| Distributed runtime | Which Java runtime does the user receive? | Runtime image created from JDK 25 |
+| `jlink` | Which modules are included in the runtime image? | `--add-modules com.example.notes` |
+| `jpackage` | Which package type and runtime are used to package the app? | `--type app-image --runtime-image build/runtime` |
 
-**Ghi nhớ:** JDK build là bộ công cụ tạo ứng dụng; `--release` xác định mức ngôn ngữ, bytecode và API Java SE mà compiler cho phép; runtime được phân phối là môi trường thực sự chạy ứng dụng. `--release 16` không tạo runtime Java 16. Hãy chọn runtime còn được hỗ trợ, kiểm tra dependency và thử gói cuối trên đúng môi trường triển khai.
+**Remember:** The build JDK is the toolkit that produces the application; `--release` defines the language level, bytecode, and Java SE APIs allowed by the compiler; the distributed runtime is the environment that actually runs the application. `--release 16` does not produce a Java 16 runtime. Choose a supported runtime, check dependencies, and test the final package in the exact deployment environment.

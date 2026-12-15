@@ -1,87 +1,87 @@
-# Bài tập gom lô, loại trùng liên tiếp và tổng hợp sự kiện theo cửa sổ
+# Exercises: Batching, Consecutive Deduplication, and Windowed Event Aggregation
 
-Custom Gatherer cho phép tự định nghĩa một intermediate operation của Stream khi các operation có sẵn chưa diễn tả đúng cách dữ liệu cần được nhóm, lọc hoặc tổng hợp. Bài học này xây dựng ba gatherer có trạng thái: gom phần tử thành từng lô, loại các giá trị trùng nhau đứng cạnh nhau và tổng hợp sự kiện theo cửa sổ thời gian.
+A custom Gatherer allows defining your own Stream intermediate operation when built-in operations do not accurately express how data needs to be grouped, filtered, or aggregated. This lesson builds three stateful gatherers: batching elements, removing adjacent duplicate values, and aggregating events by time windows.
 
-Stream Gatherers được giới thiệu dưới dạng preview trong Java 22 và trở thành API chính thức từ Java 24 qua JEP 485. Các ví dụ dưới đây dùng `Gatherer`, `Gatherer.Integrator` và `Gatherer.Downstream` của `java.util.stream` từ JDK 24 trở lên. Đây là API hiện hành; không cần dùng cú pháp preview hay module incubator của các bản Java trước.
+Stream Gatherers were introduced as a preview feature in Java 22 and became an official API starting in Java 24 via JEP 485. The examples below use `Gatherer`, `Gatherer.Integrator`, and `Gatherer.Downstream` from `java.util.stream` in JDK 24 and later. This is the current API; no preview syntax or incubator modules from earlier Java versions are required.
 
-## 1. Khi nào cần tự viết Gatherer?
+## 1. When do you need to write your own Gatherer?
 
-Stream API có các intermediate operation quen thuộc như `map`, `filter`, `flatMap`, `distinct` và các terminal operation như `reduce`, `collect`. Tuy nhiên, một số bài toán cần giữ trạng thái giữa các phần tử, có thể phát nhiều kết quả trong lúc đọc dữ liệu hoặc cần thực hiện một thao tác cuối khi upstream kết thúc.
+The Stream API has familiar intermediate operations like `map`, `filter`, `flatMap`, `distinct`, and terminal operations like `reduce`, `collect`. However, some problems need to keep state across elements, may emit multiple results while reading data, or need to perform a final operation when upstream ends.
 
-Ví dụ:
+Examples:
 
-- **Gom lô (batching):** đọc từng phần tử và phát một danh sách sau mỗi N phần tử; cuối stream vẫn phải phát lô cuối nếu chưa đủ N phần tử.
-- **Loại trùng liên tiếp:** với chuỗi `A, A, B, B, A`, chỉ phát `A, B, A`. Giá trị `A` xuất hiện lại sau `B` vẫn được giữ.
-- **Tổng hợp theo cửa sổ:** gom các sự kiện có timestamp nằm trong cùng một khoảng thời gian, sau đó phát số lượng và tổng giá trị của cửa sổ khi chuyển sang cửa sổ tiếp theo hoặc khi hết dữ liệu.
+- **Batching:** read elements one by one and emit a list after every N elements; at the end of the stream, still emit the final batch if it has fewer than N elements.
+- **Consecutive deduplication:** for the sequence `A, A, B, B, A`, emit only `A, B, A`. The value `A` reappearing after `B` is kept.
+- **Windowed aggregation:** group events whose timestamps fall within the same time interval, then emit the count and total amount of the window when moving to the next window or when data ends.
 
-`distinct()` không thay thế được gatherer loại trùng liên tiếp: `distinct()` loại mọi giá trị đã từng xuất hiện, còn bài toán ở đây chỉ so sánh với phần tử đứng ngay trước. `Collectors.groupingBy()` cũng khác với gom lô theo thứ tự vì nó gom theo khóa và thường tạo kết quả sau terminal operation.
+`distinct()` cannot replace a consecutive-deduplication gatherer: `distinct()` removes any value ever seen before, whereas the problem here only compares against the immediately preceding element. `Collectors.groupingBy()` also differs from ordered batching because it groups by key and usually produces results after a terminal operation.
 
-## 2. Mô hình của một custom Gatherer
+## 2. Model of a custom Gatherer
 
-`Gatherer<T, A, R>` có ba tham số kiểu:
+`Gatherer<T, A, R>` has three type parameters:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| `T` | Kiểu phần tử đầu vào từ upstream. |
-| `A` | Kiểu trạng thái trung gian do gatherer quản lý; thường là object có thể thay đổi. |
-| `R` | Kiểu phần tử mà gatherer phát xuống downstream. |
+| `T` | Type of input elements from upstream. |
+| `A` | Type of intermediate state managed by the gatherer; usually a mutable object. |
+| `R` | Type of elements that the gatherer emits downstream. |
 
-Một gatherer được mô tả bằng tối đa bốn hàm:
+A gatherer is described by up to four functions:
 
-1. **Initializer** tạo trạng thái mới cho mỗi lần thực thi pipeline.
-2. **Integrator** nhận trạng thái, phần tử tiếp theo và `Downstream`; nó cập nhật trạng thái, có thể phát không, một hoặc nhiều kết quả, rồi trả về việc có tiếp tục nhận phần tử hay không.
-3. **Combiner** kết hợp hai trạng thái độc lập khi gatherer hỗ trợ xử lý song song.
-4. **Finisher** thực hiện thao tác cuối khi upstream đã hoàn tất, thường dùng để phát phần dữ liệu còn đang đệm.
+1. **Initializer** creates a new state for each pipeline execution.
+2. **Integrator** receives the state, the next element, and `Downstream`; it updates state, can emit zero, one, or multiple results, and returns whether to continue receiving elements.
+3. **Combiner** combines two independent states when the gatherer supports parallel processing.
+4. **Finisher** performs the final operation once upstream has completed, typically used to emit remaining buffered data.
 
-Luồng dữ liệu cơ bản:
+Basic data flow:
 
 ```mermaid
 flowchart TD
-    Init[Initializer tạo state A] --> Input[Nhận phần tử T]
-    Input --> Integrator[Integrator cập nhật state]
-    Integrator --> Push{Có kết quả cần phát?}
-    Push -->|Có| Downstream[downstream.push R]
-    Push -->|Không| Continue{Tiếp tục đọc?}
+    Init[Initializer creates state A] --> Input[Receive element T]
+    Input --> Integrator[Integrator updates state]
+    Integrator --> Push{Results to emit?}
+    Push -->|Yes| Downstream[downstream.push R]
+    Push -->|No| Continue{Continue reading?}
     Downstream --> Continue
-    Continue -->|Có| Input
-    Continue -->|Không hoặc hết input| Finisher[Finisher xử lý state còn lại]
-    Finisher --> Output[Hoàn tất Gatherer]
+    Continue -->|Yes| Input
+    Continue -->|No or end of input| Finisher[Finisher processes remaining state]
+    Finisher --> Output[Complete Gatherer]
 ```
 
-Trong một integrator, `downstream.push(value)` trả về `true` nếu downstream còn nhận kết quả và `false` nếu downstream đã từ chối thêm dữ liệu. Giá trị boolean trả về từ integrator cũng có ý nghĩa tương tự đối với upstream: `false` yêu cầu dừng việc tích hợp phần tử tiếp theo. Vì thế, khi phát kết quả trong integrator, thường có thể trả thẳng kết quả của `downstream.push(...)`.
+In an integrator, `downstream.push(value)` returns `true` if downstream still accepts results and `false` if downstream has rejected further data. The boolean return value from the integrator has a similar meaning for upstream: `false` requests stopping integration of subsequent elements. Therefore, when emitting a result in the integrator, you can often return the result of `downstream.push(...)` directly.
 
-### Dùng factory method `Gatherer.ofSequential`
+### Using the `Gatherer.ofSequential` factory method
 
-Với gatherer có trạng thái nhưng chưa có cách ghép hai trạng thái an toàn, `Gatherer.ofSequential(...)` là lựa chọn trực tiếp. Nó nhận initializer, integrator và tùy chọn finisher. Không có combiner nên gatherer này được thực thi tuần tự.
+For a gatherer that has state but no safe way to merge two states, `Gatherer.ofSequential(...)` is the direct choice. It takes an initializer, an integrator, and optionally a finisher. There is no combiner, so this gatherer is executed sequentially.
 
 ```java
 return Gatherer.<T, State, R>ofSequential(
     State::new,
     Gatherer.Integrator.of((state, element, downstream) -> {
-        // Cập nhật state và phát kết quả nếu cần.
+        // Update state and emit results if needed.
         return true;
     }),
     (state, downstream) -> {
-        // Phát dữ liệu còn lại khi upstream hoàn tất.
+        // Emit remaining data when upstream completes.
     }
 );
 ```
 
-`Gatherer.Integrator.of(...)` dùng cho integrator có thể chủ động trả `false` để kết thúc sớm. Nếu integrator luôn xử lý hết input và không tự short-circuit, có thể dùng `Gatherer.Integrator.ofGreedy(...)`. Các ví dụ dưới đây dùng `of(...)` vì chúng cần chuyển tiếp trạng thái từ `downstream.push(...)`.
+`Gatherer.Integrator.of(...)` is used for integrators that may actively return `false` to finish early. If the integrator always processes all input and never short-circuits on its own, you can use `Gatherer.Integrator.ofGreedy(...)`. The examples below use `of(...)` because they need to forward the status from `downstream.push(...)`.
 
-## 3. Bài tập 1: Gom stream thành các lô cố định
+## 3. Exercise 1: Batching a stream into fixed batches
 
-### Yêu cầu
+### Requirements
 
-Viết `batchesOf(batchSize)` nhận một stream và phát ra các `List<T>`:
+Write `batchesOf(batchSize)` that takes a stream and emits `List<T>` instances:
 
-- Mỗi lô đầy có đúng `batchSize` phần tử.
-- Giữ nguyên encounter order.
-- Nếu lô cuối chưa đủ phần tử, vẫn phát lô đó khi upstream kết thúc.
-- Nếu input rỗng, không phát lô nào.
-- `batchSize` phải lớn hơn 0.
+- Each full batch has exactly `batchSize` elements.
+- Preserve encounter order.
+- If the final batch has fewer elements, still emit that batch when upstream ends.
+- If input is empty, emit no batches.
+- `batchSize` must be greater than 0.
 
-Ví dụ với `batchSize = 3`:
+Example with `batchSize = 3`:
 
 <text color="secondary" size="sm">Input</text>
 
@@ -91,7 +91,7 @@ Ví dụ với `batchSize = 3`:
 
 `[[1, 2, 3], [4, 5, 6], [7]]`
 
-### Lời giải
+### Solution
 
 ```java
 import java.util.ArrayList;
@@ -112,7 +112,7 @@ final class Batching {
 
     static <T> Gatherer<T, ?, List<T>> batchesOf(int batchSize) {
         if (batchSize <= 0) {
-            throw new IllegalArgumentException("batchSize phải lớn hơn 0");
+            throw new IllegalArgumentException("batchSize must be greater than 0");
         }
 
         return Gatherer.<T, BatchState<T>, List<T>>ofSequential(
@@ -140,9 +140,9 @@ final class Batching {
 }
 ```
 
-Integrator thêm phần tử vào buffer. Khi đủ số lượng, nó tạo snapshot độc lập, xóa buffer để chuẩn bị cho lô tiếp theo rồi phát snapshot xuống downstream. Finisher xử lý phần tử còn lại sau khi upstream hoàn tất. Snapshot dùng bản sao không thể sửa đổi để downstream không vô tình thay đổi dữ liệu nội bộ của gatherer; cách tạo này vẫn cho phép phần tử đầu vào là `null`.
+The integrator adds elements to the buffer. Once the count is reached, it creates an independent snapshot, clears the buffer to prepare for the next batch, and emits the snapshot downstream. The finisher processes the remaining elements after upstream completes. The snapshot uses an unmodifiable copy so downstream cannot accidentally modify the gatherer's internal data; this approach still allows input elements to be `null`.
 
-### Cách sử dụng
+### Usage
 
 ```java
 import java.util.List;
@@ -160,23 +160,23 @@ final class BatchUsage {
 }
 ```
 
-**Điểm cần kiểm tra:** input có 6 phần tử phải tạo đúng hai lô; input có 7 phần tử phải phát lô cuối một phần tử; input rỗng trả về danh sách rỗng; `batchesOf(0)` và kích thước âm phải ném `IllegalArgumentException`.
+**Checks to verify:** a 6-element input must produce exactly two batches; a 7-element input must emit a single-element final batch; an empty input returns an empty list; `batchesOf(0)` and negative sizes must throw `IllegalArgumentException`.
 
-## 4. Bài tập 2: Loại bỏ các phần tử trùng liên tiếp
+## 4. Exercise 2: Removing consecutive duplicate elements
 
-### Yêu cầu
+### Requirements
 
-Viết `distinctConsecutive()` chỉ phát phần tử nếu nó khác phần tử được phát gần nhất. So sánh bằng `Objects.equals` để hỗ trợ object tùy ý và giá trị `null`.
+Write `distinctConsecutive()` that emits an element only if it differs from the most recently emitted element. Compare using `Objects.equals` to support arbitrary objects and `null` values.
 
-Ví dụ:
+Example:
 
 `["A", "A", "B", "B", "A", "C", "C"]`
 
-trở thành:
+becomes:
 
 `["A", "B", "A", "C"]`
 
-### Lời giải
+### Solution
 
 ```java
 import java.util.Objects;
@@ -211,11 +211,11 @@ final class ConsecutiveDistinct {
 }
 ```
 
-Trạng thái chỉ cần giữ phần tử trước đó và một cờ cho biết đã nhận phần tử nào chưa. Cờ `hasPrevious` là cần thiết vì `null` cũng có thể là một phần tử hợp lệ. Nếu phần tử hiện tại bằng phần tử trước, integrator không phát gì. Nếu khác, nó cập nhật trạng thái và phát phần tử hiện tại.
+The state only needs to hold the previous element and a flag indicating whether any element has been received yet. The `hasPrevious` flag is necessary because `null` can also be a valid element. If the current element equals the previous element, the integrator emits nothing. If it differs, it updates state and emits the current element.
 
-`downstream.isRejecting()` cho biết downstream đã biết rằng nó không cần thêm dữ liệu. Kiểm tra này giúp dừng đọc upstream sớm khi có thể; đây là gợi ý best-effort, còn `push` vẫn là thao tác quyết định một phần tử có được nhận hay không.
+`downstream.isRejecting()` indicates that downstream already knows it needs no more data. This check helps stop reading upstream early when possible; it is a best-effort hint, whereas `push` remains the operation that determines whether an element is accepted.
 
-### Cách sử dụng
+### Usage
 
 ```java
 import java.util.List;
@@ -232,24 +232,24 @@ final class DistinctUsage {
 }
 ```
 
-**Điểm cần kiểm tra:** hai phần tử giống nhau cách nhau bởi một giá trị khác đều phải được giữ; input chỉ có một phần tử vẫn phát phần tử đó; input rỗng không phát gì; các phần tử `null` đứng cạnh nhau chỉ phát một `null`.
+**Checks to verify:** two equal elements separated by a different value must both be kept; a single-element input still emits that element; an empty input emits nothing; adjacent `null` elements emit only a single `null`.
 
-## 5. Bài tập 3: Tổng hợp sự kiện theo cửa sổ thời gian
+## 5. Exercise 3: Aggregating events by time window
 
-### Yêu cầu và quy ước
+### Requirements and conventions
 
-Một hệ thống nhận sự kiện giao dịch. Mỗi sự kiện có timestamp và một giá trị số. Hãy tổng hợp số sự kiện và tổng giá trị theo các cửa sổ thời gian cố định, ví dụ mỗi phút một cửa sổ.
+A system receives transaction events. Each event has a timestamp and a numeric amount. Aggregate the event count and total amount over fixed time windows, for example one window per minute.
 
-Để lời giải dễ hiểu và có semantics xác định, bài tập đặt ra các quy ước:
+To keep the solution understandable and give it deterministic semantics, the exercise establishes the following conventions:
 
-- Cửa sổ là **tumbling window**: không chồng lấn, mỗi sự kiện thuộc đúng một cửa sổ.
-- Cửa sổ có dạng nửa mở `[startInclusive, endExclusive)`; sự kiện đúng thời điểm bắt đầu thuộc cửa sổ mới.
-- Mốc cửa sổ được căn theo epoch Unix, độ phân giải mili giây.
-- Input phải được sắp xếp không giảm theo thời điểm bắt đầu cửa sổ. Sự kiện đến muộn thuộc cửa sổ cũ hơn sẽ bị từ chối.
-- Chỉ phát các cửa sổ có ít nhất một sự kiện; không tạo cửa sổ rỗng trong khoảng thời gian không có dữ liệu.
-- Khi upstream kết thúc, finisher phát cửa sổ cuối cùng còn đang tích lũy.
+- Windows are **tumbling windows**: non-overlapping, each event belongs to exactly one window.
+- Windows are half-open `[startInclusive, endExclusive)`; an event at the exact start timestamp belongs to the new window.
+- Window boundaries are aligned to the Unix epoch at millisecond resolution.
+- Input must be sorted non-decreasingly by window start time. Late events belonging to an older window will be rejected.
+- Emit only windows with at least one event; do not create empty windows during intervals with no data.
+- When upstream ends, the finisher emits the last accumulating window.
 
-Ví dụ với cửa sổ một phút:
+Example with a one-minute window:
 
 | Timestamp | Amount |
 | --- | ---: |
@@ -258,9 +258,9 @@ Ví dụ với cửa sổ một phút:
 | 10:01:05 | 70 |
 | 10:01:50 | 30 |
 
-Kết quả gồm hai cửa sổ: `[10:00, 10:01)` có 2 sự kiện và tổng 150; `[10:01, 10:02)` có 2 sự kiện và tổng 100.
+The result consists of two windows: `[10:00, 10:01)` with 2 events and total 150; `[10:01, 10:02)` with 2 events and total 100.
 
-### Lời giải
+### Solution
 
 ```java
 import java.time.Duration;
@@ -311,7 +311,7 @@ final class EventWindows {
 
         if (widthMillis <= 0 || !width.equals(Duration.ofMillis(widthMillis))) {
             throw new IllegalArgumentException(
-                "width phải là Duration dương có độ phân giải mili giây"
+                "width must be a positive Duration with millisecond resolution"
             );
         }
 
@@ -334,7 +334,7 @@ final class EventWindows {
                     state.windowStart = bucketStart;
                 } else if (bucketStart.isBefore(state.windowStart)) {
                     throw new IllegalArgumentException(
-                        "Sự kiện đến muộn: input phải được sắp xếp theo cửa sổ thời gian"
+                        "Late event: input must be sorted by time window"
                     );
                 } else if (bucketStart.isAfter(state.windowStart)) {
                     WindowSummary completed = state.snapshot(widthMillis);
@@ -363,11 +363,11 @@ final class EventWindows {
 }
 ```
 
-Integrator tính thời điểm bắt đầu cửa sổ bằng phép chia lấy floor trên epoch milliseconds. Khi sự kiện vẫn nằm trong cửa sổ hiện tại, nó cập nhật số lượng và tổng giá trị. Khi gặp cửa sổ mới, nó chụp kết quả cửa sổ cũ, xóa state rồi mới push kết quả; nếu downstream từ chối, integrator trả `false` để dừng. Finisher phát cửa sổ còn lại khi upstream kết thúc.
+The integrator computes the window start time using floor division on epoch milliseconds. While an event remains in the current window, it updates the count and total amount. When a new window is encountered, it takes a snapshot of the old window's result, clears state, and then pushes the result; if downstream rejects, the integrator returns `false` to stop. The finisher emits the remaining window when upstream ends.
 
-`Math.addExact` giúp phát hiện tràn số ở bộ đếm hoặc tổng giá trị thay vì âm thầm tạo kết quả sai. `Math.multiplyExact` cũng kiểm tra phép nhân khi căn mốc cửa sổ.
+`Math.addExact` helps detect overflow in the counter or total amount instead of silently producing an incorrect result. `Math.multiplyExact` also checks multiplication when aligning window boundaries.
 
-### Cách sử dụng
+### Usage
 
 ```java
 import java.time.Duration;
@@ -394,48 +394,48 @@ final class WindowUsage {
 }
 ```
 
-Kết quả có hai `WindowSummary`: cửa sổ bắt đầu `10:00Z` có `eventCount = 2`, `totalAmount = 150`; cửa sổ bắt đầu `10:01Z` có `eventCount = 2`, `totalAmount = 100`.
+The output has two `WindowSummary` instances: the window starting at `10:00Z` has `eventCount = 2`, `totalAmount = 150`; the window starting at `10:01Z` has `eventCount = 2`, `totalAmount = 100`.
 
-### Giới hạn của ví dụ cửa sổ
+### Limitations of the window example
 
-Đây là gatherer tổng hợp theo cửa sổ thời gian cho input đã được sắp xếp. Nó không phải bộ xử lý event-time hoàn chỉnh cho dữ liệu đến trễ hoặc đến sai thứ tự. Hệ thống streaming thực tế thường cần watermark, chính sách late event, trạng thái nhiều cửa sổ đang mở và cơ chế phát lại hoặc cập nhật kết quả. Nếu cần cửa sổ trượt (sliding window) hoặc cửa sổ session, quy tắc lưu state và phát kết quả cũng phải được mở rộng.
+This is a time-window aggregation gatherer for sorted input. It is not a full event-time processor for late or out-of-order data. Real streaming systems typically need watermarks, late-event policies, state for multiple open windows, and mechanisms to re-emit or update results. If you need sliding windows or session windows, state storage and emission rules must also be extended.
 
-Việc `.sorted(...)` trong ví dụ giữ cho bài tập tự chứa nhưng cần thu thập/sắp xếp dữ liệu trước khi phát kết quả; với luồng vô hạn, cách này không phù hợp. Nếu nguồn đã đảm bảo thứ tự event-time, có thể bỏ bước sort và xử lý trực tiếp.
+Using `.sorted(...)` in the example keeps the exercise self-contained, though it requires collecting/sorting data before emitting results; for infinite streams, this approach is unsuitable. If the source already guarantees event-time order, you can omit the sort step and process directly.
 
-## 6. Vì sao ba gatherer này dùng `ofSequential`?
+## 6. Why do these three gatherers use `ofSequential`?
 
-Cả ba ví dụ đều dựa vào trạng thái mutable và encounter order:
+All three examples rely on mutable state and encounter order:
 
-- Batching cần ghép đúng các phần tử kề nhau thành lô và xử lý lô cuối.
-- Loại trùng liên tiếp cần biết phần tử cuối của phân đoạn trước.
-- Tổng hợp sự kiện cần biết cửa sổ đang mở và kiểm tra thứ tự cửa sổ.
+- Batching needs to group adjacent elements properly into batches and handle the final batch.
+- Consecutive deduplication needs to know the last element of the previous segment.
+- Event aggregation needs to know the currently open window and verify window ordering.
 
-`Gatherer.ofSequential` đảm bảo integrator và finisher làm việc trên một state tuần tự. Nếu dùng `Gatherer.of(...)` với combiner, ứng dụng phải định nghĩa cách ghép hai state độc lập sao cho kết quả tương đương xử lý toàn bộ input theo encounter order. Combiner sai có thể làm lô bị ghép sai, bỏ sót ranh giới trùng liên tiếp hoặc tổng hợp cửa sổ sai.
+`Gatherer.ofSequential` ensures the integrator and finisher operate on a single sequential state. If using `Gatherer.of(...)` with a combiner, the application must define how to merge two independent states so the result matches processing the entire input in encounter order. An incorrect combiner can misalign batches, miss consecutive-duplicate boundaries, or aggregate windows inaccurately.
 
-Không nên thêm combiner chỉ để gọi `.parallel()`. Chỉ triển khai gatherer parallelizable khi có thể chứng minh tính đúng đắn của việc phân vùng, ghép state và phát output. Với ba bài tập này, phiên bản tuần tự là lựa chọn dễ kiểm chứng và phù hợp với semantics đã nêu.
+Do not add a combiner just to call `.parallel()`. Only implement a parallelizable gatherer when you can prove the correctness of partitioning, merging state, and emitting output. For these three exercises, the sequential version is easy to verify and matches the stated semantics.
 
-## 7. Checklist kiểm thử cho custom Gatherer
+## 7. Testing checklist for custom Gatherers
 
-Khi hoàn thiện một gatherer, hãy kiểm tra các tình huống sau:
+When finalizing a gatherer, test the following scenarios:
 
-| Tình huống | Batching | Distinct liên tiếp | Window aggregation |
+| Scenario | Batching | Consecutive distinct | Window aggregation |
 | --- | --- | --- | --- |
-| Input rỗng | Không phát lô | Không phát phần tử | Không phát cửa sổ |
-| Một phần tử | Phát lô một phần tử ở finisher | Phát phần tử đó | Phát cửa sổ chứa nó ở finisher |
-| Ranh giới | Lô đủ kích thước được phát ngay | Giá trị đổi thì phát | Chuyển cửa sổ thì phát cửa sổ trước |
-| Phần tử cuối | Lô chưa đủ vẫn được phát | Không cần flush | Cửa sổ cuối được phát |
-| Downstream từ chối | Dừng tích hợp sau push trả false | Dừng tích hợp sau push trả false | Dừng tích hợp sau push trả false |
-| Input không hợp lệ | Kích thước lô phải dương | Không có phần tử đặc biệt bị cấm | Timestamp phải hợp lệ và bucket không giảm |
+| Empty input | Emits no batches | Emits no elements | Emits no windows |
+| Single element | Emits a one-element batch in finisher | Emits that element | Emits the window containing it in finisher |
+| Boundary | Full-size batch emitted immediately | Emits when value changes | Emits previous window on window transition |
+| Final element | Incomplete batch still emitted | No flush needed | Final window emitted |
+| Downstream rejects | Stops integration after push returns false | Stops integration after push returns false | Stops integration after push returns false |
+| Invalid input | Batch size must be positive | No special elements forbidden | Timestamp must be valid and bucket non-decreasing |
 
-Ngoài kết quả đầu ra, cần kiểm tra state không bị chia sẻ giữa hai lần thực thi gatherer. Initializer phải tạo state mới; không lưu buffer hoặc biến mutable dùng chung bên ngoài supplier. Finisher chỉ xử lý state của lần thực thi hiện tại và không giữ tham chiếu đến `Downstream` sau khi callback kết thúc.
+In addition to output results, verify that state is not shared across two gatherer executions. The initializer must create a new state; do not store a shared buffer or mutable variable outside the supplier. The finisher only processes the current execution's state and must not retain a reference to `Downstream` after the callback finishes.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Custom Gatherer là intermediate operation tự định nghĩa, phù hợp với phép biến đổi có trạng thái và cần kiểm soát thời điểm phát dữ liệu. `Gatherer<T, A, R>` tách kiểu đầu vào, state và đầu ra. Initializer tạo state, integrator xử lý từng phần tử, downstream nhận output, còn finisher phát phần state còn lại khi upstream kết thúc. Combiner chỉ cần thiết nếu muốn hỗ trợ xử lý song song và có thể ghép state chính xác.
+A custom Gatherer is a user-defined intermediate operation suited for stateful transformations that need control over when data is emitted. `Gatherer<T, A, R>` separates input, state, and output types. The initializer creates state, the integrator processes each element, downstream receives output, and the finisher emits remaining state when upstream ends. A combiner is only needed if you want to support parallel processing and can merge state accurately.
 
-Ba bài tập thể hiện ba mẫu phổ biến: batching cần buffer và finisher; distinct liên tiếp chỉ cần nhớ phần tử trước; window aggregation cần state của cửa sổ đang mở và chính sách thứ tự dữ liệu. Hãy bắt đầu với `Gatherer.ofSequential` khi chưa có combiner đúng đắn, rồi chỉ tối ưu song song khi có thể chứng minh semantics không đổi.
+The three exercises demonstrate three common patterns: batching needs a buffer and a finisher; consecutive distinct only needs to remember the previous element; window aggregation needs state for the currently open window and a data-ordering policy. Start with `Gatherer.ofSequential` when you do not yet have a valid combiner, and only optimize for parallelism when you can prove semantics remain unchanged.
 
-## Tài liệu tham khảo
+## References
 
 - [Gatherer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html)
 - [Gatherer.Downstream — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.Downstream.html)

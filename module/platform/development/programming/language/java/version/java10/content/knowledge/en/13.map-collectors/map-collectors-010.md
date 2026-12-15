@@ -1,23 +1,23 @@
-# So sánh `Collectors.toUnmodifiableMap` với `Collectors.toMap` và `toConcurrentMap`
+# Comparing `Collectors.toUnmodifiableMap` with `Collectors.toMap` and `toConcurrentMap`
 
-**Chủ đề:** Collector bản đồ — Java 10 trở lên.
+**Topic:** Map Collectors — Java 10 and later.
 
-Khi cần biến `Stream<T>` thành `Map<K,V>`, Java có ba nhóm collector dễ bị nhầm: `Collectors.toMap(...)`, `Collectors.toConcurrentMap(...)` và `Collectors.toUnmodifiableMap(...)`. Chúng đều nhận hàm tạo khóa và giá trị, đều phải xử lý **khóa trùng**, nhưng khác nhau đáng kể ở **khả năng sửa kết quả**, **đặc tính concurrent/unordered**, **cách lựa chọn implementation** và **quy tắc null**.
+When turning a `Stream<T>` into a `Map<K,V>`, Java has three easily confused collector groups: `Collectors.toMap(...)`, `Collectors.toConcurrentMap(...)`, and `Collectors.toUnmodifiableMap(...)`. All of them take key and value mapper functions, and all must handle **duplicate keys**, yet they differ significantly in **result mutability**, **`CONCURRENT`/`UNORDERED` characteristics**, **implementation selection**, and **null rules**.
 
-`toUnmodifiableMap` xuất hiện trong Java 10 và vẫn là API hiện hành; `toMap`/`toConcurrentMap` cũng tiếp tục được dùng. Bài này tập trung vào các quy tắc còn áp dụng trong Java hiện đại. Bốn chương trình đầy đủ bên dưới đã được kiểm tra với `javac --release 10`; không cần dependency ngoài JDK.
+`toUnmodifiableMap` appeared in Java 10 and remains a current API; `toMap`/`toConcurrentMap` also continue to be used. This lesson focuses on the rules that still apply in modern Java. The four complete programs below have been verified with `javac --release 10`; no dependencies outside the JDK are needed.
 
-## 1. Mô hình tư duy: cùng bài toán, ba hợp đồng
+## 1. Mental Model: Same Problem, Three Contracts
 
-Giả sử luồng chứa chuỗi `"ant"`, `"bear"`, `"cat"`. Ta muốn dùng ký tự đầu tiên làm khóa và độ dài chuỗi làm giá trị:
+Suppose a stream contains strings `"ant"`, `"bear"`, `"cat"`. We want the first character as the key and the string length as the value:
 
 ~~~java
 s -> s.substring(0, 1)  // keyMapper: String -> String
 String::length          // valueMapper: String -> Integer
 ~~~
 
-Đây là các **biểu thức hàm minh họa**, chỉ dùng khi đặt trong `collect(...)` hoặc ngữ cảnh có functional interface thích hợp.
+These are **illustrative function expressions**, valid only when placed inside `collect(...)` or a context with a suitable functional interface.
 
-Ba câu lệnh có dạng:
+The three statements look like this:
 
 ~~~java
 Map<String, Integer> ordinary = words.stream()
@@ -33,35 +33,35 @@ ConcurrentMap<String, Integer> concurrent = words.parallelStream()
                 s -> s.substring(0, 1), String::length));
 ~~~
 
-*Đoạn này giả sử `words` có kiểu `List<String>`, các import phù hợp và các key không trùng.*
+*This snippet assumes `words` is `List<String>`, proper imports exist, and keys are unique.*
 
-Về dữ liệu cuối cùng, cả ba đều có thể cho ánh xạ `a=3, b=4, c=3`. Nhưng:
+In terms of final data, all three can yield the mappings `a=3, b=4, c=3`. However:
 
-- **`toUnmodifiableMap`**: trả `Map<K,V>` **không cho phép sửa các ánh xạ** sau khi thu thập.
-- **`toMap`**: trả `Map<K,V>`; đặc tả **không cam kết** lớp triển khai cụ thể, mutability, tính tuần tự hóa hoặc thread-safety. Nếu **cần bảo đảm** một loại map mutable, hãy dùng overload có `mapFactory`.
-- **`toConcurrentMap`**: trả `ConcurrentMap<K,V>` bằng một collector có đặc tính **`CONCURRENT`** và **`UNORDERED`**. Nó phù hợp khi tích lũy song song không cần giữ encounter order; **không nên nhầm** điều đó với cam kết kết quả luôn là một implementation cụ thể hoặc luôn cho phép mọi thao tác sửa.
+- **`toUnmodifiableMap`**: returns a `Map<K,V>` **whose mappings cannot be modified** after collection.
+- **`toMap`**: returns a `Map<K,V>`; the specification **makes no guarantees** about concrete implementation class, mutability, serializability, or thread-safety. If you **need a guaranteed** mutable map type, use the overload with `mapFactory`.
+- **`toConcurrentMap`**: returns a `ConcurrentMap<K,V>` using a collector with **`CONCURRENT`** and **`UNORDERED`** characteristics. It fits parallel accumulation that does not need to preserve encounter order; **do not confuse** that with a guarantee that the result is always a specific implementation or always permits every mutation operation.
 
-Đặc biệt, **“trả một `Map`” không đồng nghĩa “map đó chắc chắn sửa được”**, và **“thu thập từ parallel stream” không đồng nghĩa “bắt buộc dùng `toConcurrentMap`”**.
+In particular, **"returning a `Map`" does not mean "that map is guaranteed mutable,"** and **"collecting from a parallel stream" does not mean "you must use `toConcurrentMap`."**
 
-## 2. Bảng so sánh tổng quan
+## 2. Overview Comparison Table
 
-| Thuộc tính | `toMap` | `toConcurrentMap` | `toUnmodifiableMap` |
+| Property | `toMap` | `toConcurrentMap` | `toUnmodifiableMap` |
 | --- | --- | --- | --- |
-| Kiểu kết quả | `Map<K,V>` | `ConcurrentMap<K,V>` | `Map<K,V>` |
-| Collector `CONCURRENT` | **Không** | **Có** | **Không** |
-| Collector `UNORDERED` | Không được đánh dấu `UNORDERED` ở các overload minh họa | **Có** | Không phải collector concurrent; không lấy thứ tự Map làm hợp đồng |
-| Kết quả bảo đảm unmodifiable? | **Không có bảo đảm** | **Không có bảo đảm mutability** | **Có** |
-| Có overload tự chọn `mapFactory`? | **Có** (4 tham số) | **Có** (4 tham số, supplier tạo `ConcurrentMap`) | **Không** |
-| Hai tham số gặp khóa trùng | `IllegalStateException` | `IllegalStateException` | `IllegalStateException` |
-| Có overload `mergeFunction`? | Có | Có | Có |
-| Chạy được trên `parallelStream()`? | Có | Có | Có |
-| Khả năng tối ưu khi gom song song không cần thứ tự | Phải gộp các map trung gian | Collector concurrent/unordered có thể hữu ích | Trả kết quả không sửa được; không phải concurrent collector |
-| `null` từ key/value mapper | Phụ thuộc hợp đồng/implementation; không dựa vào việc nhận null, `toMap` hai tham số trên JDK kiểm thử ném NPE với null value | Các implementation mặc định phổ biến không chấp nhận null key/value; ví dụ kiểm thử ném NPE | **Từ chối rõ ràng cả null key và null value bằng NPE** |
-| Thứ tự duyệt `Map` trả về | Không có bảo đảm lớp/iteration order nếu không chọn factory | Không dựa vào encounter order | Không có bảo đảm thứ tự duyệt |
+| Return type | `Map<K,V>` | `ConcurrentMap<K,V>` | `Map<K,V>` |
+| `CONCURRENT` collector | **No** | **Yes** | **No** |
+| `UNORDERED` collector | Not marked `UNORDERED` in these overloads | **Yes** | Not a concurrent collector; does not promise Map order as a contract |
+| Guaranteed unmodifiable result? | **No guarantee** | **No mutability guarantee** | **Yes** |
+| Has `mapFactory` overload? | **Yes** (4 arguments) | **Yes** (4 arguments, supplier creates `ConcurrentMap`) | **No** |
+| 2 arguments with duplicate key | `IllegalStateException` | `IllegalStateException` | `IllegalStateException` |
+| Has `mergeFunction` overload? | Yes | Yes | Yes |
+| Works on `parallelStream()`? | Yes | Yes | Yes |
+| Optimization for unordered parallel accumulation | Must merge intermediate maps | Concurrent/unordered collector can help | Returns unmodifiable result; not a concurrent collector |
+| `null` from key/value mapper | Depends on contract/implementation; do not rely on null acceptance, 2-arg `toMap` on tested JDK throws NPE on null value | Common default implementations reject null keys/values; tested example throws NPE | **Explicitly rejects both null keys and null values with NPE** |
+| Iteration order of returned `Map` | No class/iteration-order guarantee without choosing a factory | Does not rely on encounter order | No iteration-order guarantee |
 
-**Đọc bảng đúng cách:** `CONCURRENT` là đặc tính của **collector**, không phải nhãn thay thế cho độ an toàn luồng của mọi object chứa trong map. `UNORDERED` là đặc tính thu thập, không hứa map sẽ tự sắp xếp khóa. Với `toConcurrentMap`, dù kiểu kết quả là `ConcurrentMap`, API vẫn không bảo đảm tên class cụ thể hay mutability; nếu muốn một `ConcurrentHashMap` mutable chắc chắn, cần chọn factory tường minh.
+**Read the table carefully:** `CONCURRENT` is a characteristic of the **collector**, not a substitute guarantee for thread safety of every object stored inside the map. `UNORDERED` is a collection characteristic, not a promise that the map will sort keys. For `toConcurrentMap`, even though the return type is `ConcurrentMap`, the API still does not guarantee a concrete class name or mutability; if you specifically need a mutable `ConcurrentHashMap`, select an explicit factory.
 
-## 3. Các overload cần biết
+## 3. Overloads to Know
 
 ### `Collectors.toMap`
 
@@ -71,11 +71,11 @@ toMap(keyMapper, valueMapper, mergeFunction)
 toMap(keyMapper, valueMapper, mergeFunction, mapFactory)
 ~~~
 
-- **Hai tham số:** mỗi key phải xuất hiện nhiều nhất một lần theo `equals`; nếu không, `collect` ném `IllegalStateException`.
-- **Ba tham số:** khi key trùng, kết hợp hai value bằng `BinaryOperator<U> mergeFunction`.
-- **Bốn tham số:** chọn map implementation qua `Supplier<M> mapFactory`. Ví dụ `LinkedHashMap::new` nếu cần map mutable có thứ tự chèn, hoặc `TreeMap::new` nếu cần khóa được sắp theo comparator tự nhiên/phù hợp.
+- **Two arguments:** each key must appear at most once according to `equals`; otherwise, `collect` throws `IllegalStateException`.
+- **Three arguments:** on duplicate keys, combine two values using `BinaryOperator<U> mergeFunction`.
+- **Four arguments:** choose the map implementation via `Supplier<M> mapFactory`. For example, `LinkedHashMap::new` when a mutable map with insertion order is needed, or `TreeMap::new` when keys must be sorted by natural/custom comparator.
 
-`toMap` không phải concurrent collector, nhưng vẫn **được dùng với parallel stream**: stream framework kết hợp các map trung gian. Điều đó có thể tốn chi phí merge nhiều entry; không có nghĩa song song với `toMap` là sai hay không an toàn khi sử dụng đúng Stream API.
+`toMap` is not a concurrent collector, yet it can still **be used with parallel streams**: the stream framework merges intermediate maps. That can incur the cost of merging many entries; it does not mean parallelizing `toMap` is wrong or unsafe when used properly with the Stream API.
 
 ### `Collectors.toConcurrentMap`
 
@@ -85,24 +85,24 @@ toConcurrentMap(keyMapper, valueMapper, mergeFunction)
 toConcurrentMap(keyMapper, valueMapper, mergeFunction, mapFactory)
 ~~~
 
-Nhóm này trả về `ConcurrentMap` và là collector `CONCURRENT`/`UNORDERED`. Overload bốn tham số yêu cầu factory tạo một `ConcurrentMap`, chẳng hạn `ConcurrentHashMap::new` hoặc `ConcurrentSkipListMap::new` với kiểu khóa phù hợp.
+This group returns a `ConcurrentMap` and is a `CONCURRENT`/`UNORDERED` collector. The four-argument overload requires a factory producing a `ConcurrentMap`, such as `ConcurrentHashMap::new` or `ConcurrentSkipListMap::new` for compatible key types.
 
-Nó không bảo đảm stream tự chạy nhanh hơn. Hiệu năng phụ thuộc lượng dữ liệu, phân bố key, độ tranh chấp khi nhiều phần tử tạo cùng khóa, chi phí tính toán và môi trường. Hãy đo trên workload thật nếu hiệu năng là mục tiêu.
+It does not guarantee the stream will automatically run faster. Performance depends on element count, key distribution, contention when many elements produce the same key, computation cost, and environment. Measure on realistic workloads if performance is the goal.
 
-### `Collectors.toUnmodifiableMap` — xuất hiện từ Java 10
+### `Collectors.toUnmodifiableMap` — introduced in Java 10
 
 ~~~java
 toUnmodifiableMap(keyMapper, valueMapper)
 toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)
 ~~~
 
-Chỉ có **hai** overload này trong nhóm API đang xét. Không có overload nhận `mapFactory`, và kết quả được cam kết là **unmodifiable `Map`**. Nếu cần cấu trúc sắp xếp hay implementation cụ thể rồi muốn cung cấp read-only view, cần thiết kế riêng cách tạo/công bố dữ liệu; `toUnmodifiableMap` không cho chọn class đầu ra.
+There are only **two** overloads in this API group. There is no overload taking `mapFactory`, and the result is guaranteed to be an **unmodifiable `Map`**. If you need a sorted structure or a specific implementation and want to expose a read-only view, design data creation/publication separately; `toUnmodifiableMap` does not let you pick the output class.
 
-Phương thức này **không bỏ qua null**: theo Java API, nếu `keyMapper` hoặc `valueMapper` trả `null`, quá trình thu thập ném `NullPointerException`. Đó là điều kiện cần xử lý trước khi gọi collector.
+This method **does not ignore nulls**: per the Java API, if `keyMapper` or `valueMapper` returns `null`, collection throws `NullPointerException`. That condition must be handled before calling the collector.
 
-## 4. Ví dụ hoàn chỉnh 1 — Cùng đầu vào, ba kết quả và hai factory tường minh
+## 4. Complete Example 1 — Same Input, Three Results, and Two Explicit Factories
 
-Lưu thành **`CollectorComparisonDemo.java`**:
+Save as **`CollectorComparisonDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -165,14 +165,14 @@ public class CollectorComparisonDemo {
 }
 ~~~
 
-Biên dịch và chạy trên một JDK còn hỗ trợ mục tiêu Java 10:
+Compile and run on a JDK still supporting target Java 10:
 
 ~~~bash
 javac --release 10 CollectorComparisonDemo.java
 java CollectorComparisonDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 toMap={a=3, b=4, c=3}
@@ -183,21 +183,21 @@ chosen={a=3, b=4, c=3, d=5}
 chosen-concurrent={a=3, b=4, c=3, d=5}
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Ba dòng đầu có cùng các ánh xạ nhờ `keyMapper` và `valueMapper` giống nhau. Chúng dùng `new TreeMap<>(...)` chỉ **để in theo thứ tự ổn định**, không khẳng định các map nguồn được sắp xếp.
-2. `immutable.put("d", 5)` ném `UnsupportedOperationException` đúng với hợp đồng `toUnmodifiableMap`.
-3. `chosen` dùng supplier `LinkedHashMap::new`. Vì là class mutable được chỉ định rõ, thao tác `put` hợp lệ; trên stream tuần tự và không có duplicate, thứ tự chèn thể hiện theo thứ tự các từ nguồn.
-4. `chosenConcurrent` dùng supplier `ConcurrentHashMap::new`. Đây là lựa chọn rõ ràng khi người viết **cần chính xác một concurrent map mutable**; `put` thành công.
-5. `standard` từ overload hai tham số `toMap` **không được kiểm thử khả năng sửa** vì hợp đồng không bảo đảm mọi phiên bản/implementation trả map mutable. Nếu cần chắc chắn, hãy dùng factory như `chosen`.
+1. The first three lines share identical mappings thanks to identical `keyMapper` and `valueMapper`. They use `new TreeMap<>(...)` solely **to print in deterministic order**, not asserting that the source maps are sorted.
+2. `immutable.put("d", 5)` throws `UnsupportedOperationException`, matching the `toUnmodifiableMap` contract.
+3. `chosen` uses supplier `LinkedHashMap::new`. Being an explicitly specified mutable class, `put` succeeds; on a sequential stream with no duplicates, insertion order reflects source word order.
+4. `chosenConcurrent` uses supplier `ConcurrentHashMap::new`. This is the explicit choice when the author **specifically needs a mutable concurrent map**; `put` succeeds.
+5. `standard` from two-argument `toMap` **is not tested for mutability** because the contract does not guarantee every version/implementation returns a mutable map. When certainty is needed, use a factory like `chosen`.
 
-Không nên kết luận rằng `toConcurrentMap` sẽ nhanh hơn chỉ từ ví dụ nhỏ này. Đây là minh họa *contract* và kiểu kết quả, không phải benchmark.
+Do not conclude from this small example that `toConcurrentMap` will be faster. This demonstrates *contract* and result types, not a benchmark.
 
-## 5. Khóa trùng — mặc định ném lỗi, có merge thì kết hợp
+## 5. Duplicate Keys — Throw by Default, Combine When Merged
 
-**Duplicate key** là khi hai phần tử đầu vào được `keyMapper` chuyển thành hai khóa được coi bằng nhau theo `equals`, không phải chỉ khi input object trùng hoàn toàn.
+A **duplicate key** occurs when two input elements are mapped by `keyMapper` into two keys considered equal according to `equals`, not only when the input objects are identical.
 
-Với `"ant"` và `"apple"`, cả hai tạo khóa `"a"`. Nếu dùng overload hai tham số:
+For `"ant"` and `"apple"`, both produce key `"a"`. With the two-argument overload:
 
 ~~~java
 words.stream().collect(Collectors.toMap(keyMapper, valueMapper));
@@ -205,11 +205,11 @@ words.stream().collect(Collectors.toUnmodifiableMap(keyMapper, valueMapper));
 words.stream().collect(Collectors.toConcurrentMap(keyMapper, valueMapper));
 ~~~
 
-*Ba dòng là minh họa cú pháp trong method, với `words`, `keyMapper` và `valueMapper` giả định.* Cả ba đều **ném `IllegalStateException`** khi gặp khóa trùng.
+*These three lines are syntax illustrations inside a method, assuming `words`, `keyMapper`, and `valueMapper`.* All three **throw `IllegalStateException`** on duplicate keys.
 
-Đừng nhầm ngoại lệ này với `IllegalArgumentException` của `Map.of(...)` khi truyền literal key trùng. Trong Collector API đang xét, **`IllegalStateException`** là ngoại lệ của overload hai tham số gặp duplicate.
+Do not confuse this exception with `IllegalArgumentException` from `Map.of(...)` when passing duplicate literal keys. In these Collector APIs, **`IllegalStateException`** is the exception thrown when a two-argument overload encounters duplicates.
 
-### Dùng `mergeFunction` cho duplicate
+### Using `mergeFunction` for duplicates
 
 ~~~java
 Map<String, Integer> totals = words.stream()
@@ -217,19 +217,19 @@ Map<String, Integer> totals = words.stream()
                 s -> s.substring(0, 1), String::length, Integer::sum));
 ~~~
 
-Khi hai value cùng khóa `"a"` là `3` và `5`, `Integer::sum` cho `8`. Có thể dùng merge function tương tự với `toConcurrentMap` và `toUnmodifiableMap`.
+When two values for key `"a"` are `3` and `5`, `Integer::sum` gives `8`. Similar merge functions can be used with `toConcurrentMap` and `toUnmodifiableMap`.
 
-**Chú ý thiết kế merge:**
+**Merge design notes:**
 
-- Để thuận lợi khi thu thập song song, merge nên mang tính **kết hợp** (*associative*) và, khi thứ tự không được bảo đảm (đặc biệt với concurrent/unordered collector), nên mang tính **giao hoán** (*commutative*) nếu kết quả phải độc lập thứ tự.
-- `Integer::sum` là ví dụ dễ kiểm chứng: cộng các số nguyên nhỏ trong phạm vi không tràn cho cùng kết quả bất kể thứ tự nhóm.
-- Các merge function như `(oldValue, newValue) -> oldValue` hoặc phép nối chuỗi theo thứ tự có thể **phụ thuộc thứ tự xử lý**; với `toConcurrentMap` trên parallel stream, không nên dựa vào việc giá trị “đầu tiên” theo encounter order sẽ thắng.
-- Một merge function theo `Map.merge` trả `null` có thể dẫn tới việc mapping bị xóa; đó không phải phương thức chung để giữ một giá trị nullable. Hãy thiết kế chính sách duplicate minh bạch.
-- Các mapper và merge function cần tuân theo quy tắc non-interference của Stream API; đừng sửa nguồn hoặc state dùng chung một cách thiếu đồng bộ.
+- To work smoothly in parallel collection, the merge should be **associative** and, when order is not guaranteed (especially with concurrent/unordered collectors), **commutative** if results must be order-independent.
+- `Integer::sum` is an easy-to-verify example: adding small non-overflowing integers yields the same result regardless of grouping order.
+- Merge functions like `(oldValue, newValue) -> oldValue` or ordered string joining can **depend on processing order**; with `toConcurrentMap` on parallel streams, do not expect the "first" value in encounter order to win.
+- A merge function under `Map.merge` returning `null` can cause the mapping to be removed; it is not a general way to keep a nullable value. Design duplicate policies transparently.
+- Mappers and merge functions must obey the Stream API's non-interference rules; do not mutate the source or shared state without proper synchronization.
 
-### Ví dụ hoàn chỉnh 2 — Ném lỗi và xử lý trùng bằng `Integer::sum`
+### Complete Example 2 — Throwing vs. Resolving Duplicates with `Integer::sum`
 
-Lưu **`DuplicateKeysDemo.java`**:
+Save **`DuplicateKeysDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -283,7 +283,7 @@ public class DuplicateKeysDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 DuplicateKeysDemo.java
@@ -301,29 +301,29 @@ unmodifiable-sum={a=8, b=3}
 concurrent-sum={a=8, b=3}
 ~~~
 
-Ba kết quả cuối cùng bằng nhau về **dữ liệu**, không đồng nghĩa các collector giống nhau về thread-safety, mutability hoặc quy tắc thứ tự.
+The last three results match in **data**, which does not mean the collectors are identical in thread-safety, mutability, or ordering rules.
 
-## 6. So sánh quy tắc null
+## 6. Comparing Null Rules
 
-**`toUnmodifiableMap` có bảo đảm mạnh nhất trong ba nhóm về null**: không được tạo khóa `null` và không được tạo giá trị `null`. Nếu một mapper trả null, `collect` ném `NullPointerException`. Hãy chuẩn hóa đầu vào trước khi thu thập.
+**`toUnmodifiableMap` has the strongest null guarantee among the three**: it neither creates `null` keys nor creates `null` values. If a mapper returns null, `collect` throws `NullPointerException`. Sanitize inputs before collecting.
 
-Với `toMap` và `toConcurrentMap`, cần thận trọng hơn về phát biểu:
+For `toMap` and `toConcurrentMap`, statements should be more careful:
 
-- `toMap` hai tham số của JDK được kiểm thử ném NPE khi `valueMapper` trả null. Không nên dựa vào việc **null key** chắc chắn được nhận: API không cam kết implementation map cụ thể; `HashMap` và `TreeMap` có chính sách null khác nhau. Khi tự chọn `mapFactory`, phải tuân theo hợp đồng của class đó.
-- `toConcurrentMap` với collector mặc định của JDK được kiểm thử ném NPE nếu key hoặc value mapper trả null. Các concurrent map phổ biến như `ConcurrentHashMap` cũng không nhận null key/value. Ngay cả với custom factory, không nên dùng null làm tín hiệu thiếu dữ liệu trong một pipeline concurrent.
-- Với `toUnmodifiableMap`, **cả null key và null value bị cấm theo hợp đồng Javadoc**, không phụ thuộc vào sự tình cờ của một implementation.
+- Two-argument `toMap` on the tested JDK throws NPE when `valueMapper` returns null. Do not rely on **null keys** definitely being accepted: the API does not guarantee a concrete map implementation; `HashMap` and `TreeMap` have different null policies. When specifying `mapFactory`, follow that class's contract.
+- Default `toConcurrentMap` on the tested JDK throws NPE if the key or value mapper returns null. Common concurrent maps like `ConcurrentHashMap` also reject null keys/values. Even with a custom factory, avoid using null to signal missing data in a concurrent pipeline.
+- With `toUnmodifiableMap`, **both null keys and null values are forbidden by the Javadoc contract**, independent of implementation quirks.
 
-Nếu một mapper có thể trả null, chọn một trong ba cách:
+If a mapper can return null, pick one of three approaches:
 
-1. **Loại bỏ** bản ghi không có dữ liệu bắt buộc bằng `filter` trước `collect`, hoặc lọc sau bước `map` có khả năng sinh null.
-2. **Thay bằng giá trị domain hợp lệ**, chẳng hạn một key mặc định khác null, nếu quy tắc nghiệp vụ cho phép.
-3. **Báo lỗi rõ ràng** bằng `Objects.requireNonNull(value, "message")` hoặc kiểm tra dữ liệu đầu vào trước pipeline, thay vì để collector báo lỗi chung.
+1. **Drop** records missing required data using `filter` before `collect`, or filter after a `map` step that may produce null.
+2. **Substitute a valid domain value**, such as a non-null default key, if business rules permit.
+3. **Fail explicitly** with `Objects.requireNonNull(value, "message")` or validate input data before the pipeline, rather than letting the collector throw a generic error.
 
-Đừng âm thầm lọc mất một bản ghi bắt buộc nếu null biểu thị lỗi dữ liệu.
+Do not silently filter away a required record if null indicates a data error.
 
-### Ví dụ hoàn chỉnh 3 — Null key/value và một pipeline được làm sạch
+### Complete Example 3 — Null Keys/Values and a Sanitized Pipeline
 
-Lưu **`NullAndMappingDemo.java`**:
+Save **`NullAndMappingDemo.java`**:
 
 ~~~java
 import java.util.Map;
@@ -371,14 +371,14 @@ public class NullAndMappingDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 10 NullAndMappingDemo.java
 java NullAndMappingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 unmodifiable-null-key=NullPointerException
@@ -389,21 +389,21 @@ toMap-null-value=NullPointerException
 cleaned={a=1, bb=2}
 ~~~
 
-Những trường hợp kiểm tra lỗi cho thấy hành vi của JDK chạy ví dụ. Quy tắc **được tài liệu API cam kết trực tiếp** trong nhóm này là `toUnmodifiableMap` không nhận null key/value. `cleaned` cho thấy việc lọc null ở nguồn trước khi gọi `String::length` và collector.
+These error checks demonstrate the behavior of the JDK running the example. The rule **directly guaranteed by the API documentation** in this group is that `toUnmodifiableMap` rejects null keys and values. `cleaned` shows filtering nulls from the source before invoking `String::length` and the collector.
 
-**Lưu ý vị trí lỗi:** Nếu `valueMapper` là `String::length` và input chính nó là null, lời gọi mapper có thể ném NPE trước khi collector xử lý giá trị. Vì vậy, khi chẩn đoán stack trace, cần tìm **bước nào thực sự truy cập null**, không mặc định NPE luôn đến từ factory map.
+**Note on failure location:** If `valueMapper` is `String::length` and the input itself is null, invoking the mapper throws NPE before the collector handles any value. When diagnosing a stack trace, check **which step actually dereferenced null**, instead of assuming NPE always came from the map factory.
 
-## 7. Collector concurrent khác với parallel stream như thế nào?
+## 7. How Does a Concurrent Collector Differ from a Parallel Stream?
 
-`parallelStream()` yêu cầu Stream API cho phép xử lý pipeline song song khi thích hợp. Nhưng đặc tính **`CONCURRENT`** là lời hứa của **collector** về cách tích lũy vào vùng kết quả; hai khái niệm không giống nhau.
+`parallelStream()` asks the Stream API to allow parallel pipeline execution when appropriate. Yet the **`CONCURRENT`** characteristic is a **collector** promise about how it accumulates into a result container; the two concepts are not identical.
 
-- `toMap` có thể nhận dữ liệu từ parallel stream, nhưng bản thân collector **không mang `CONCURRENT`**. Framework tích lũy kết quả trung gian rồi dùng *combiner* ghép các map.
-- `toConcurrentMap` mang `CONCURRENT` và `UNORDERED`, nên trong điều kiện thích hợp có thể tích lũy đồng thời vào concurrent result container. Nó không yêu cầu key đã sắp xếp và không cam kết thứ tự encounter.
-- `toUnmodifiableMap` vẫn có thể dùng trên parallel stream; thành phẩm không sửa được. **Không biến nó thành concurrent collector** chỉ vì stream xử lý song song, cũng không tự làm các object value mutable an toàn luồng.
+- `toMap` can consume data from a parallel stream, though the collector itself **does not carry `CONCURRENT`**. The framework accumulates intermediate results and uses a *combiner* to merge maps.
+- `toConcurrentMap` carries `CONCURRENT` and `UNORDERED`, so under suitable conditions it can accumulate concurrently into a concurrent result container. It does not require sorted keys and does not guarantee encounter order.
+- `toUnmodifiableMap` can also be used on parallel streams; the finished product is unmodifiable. **Running on a parallel stream does not turn it into a concurrent collector**, nor does it make mutable value objects thread-safe.
 
-### Ví dụ hoàn chỉnh 4 — Cùng kết quả đếm, khác đặc tính collector
+### Complete Example 4 — Same Counting Result, Different Collector Characteristics
 
-Lưu **`ParallelMapCollectorsDemo.java`**:
+Save **`ParallelMapCollectorsDemo.java`**:
 
 ~~~java
 import java.util.Map;
@@ -452,7 +452,7 @@ public class ParallelMapCollectorsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 ParallelMapCollectorsDemo.java
@@ -471,15 +471,15 @@ toConcurrentMap-UNORDERED=true
 toUnmodifiableMap-CONCURRENT=false
 ~~~
 
-`IntStream.rangeClosed(1, 1000)` có 1.000 số, mỗi phần dư khi chia 4 xuất hiện 250 lần. Vì `Integer::sum` có kết quả không phụ thuộc thứ tự gộp trong phạm vi này, ba collector cho cùng map. Tuy nhiên chỉ `toConcurrentMap` có hai đặc tính collector cần lưu ý ở trên.
+`IntStream.rangeClosed(1, 1000)` has 1,000 numbers, with each remainder modulo 4 appearing 250 times. Since `Integer::sum` produces results independent of merge order in this range, all three collectors yield the same map. However, only `toConcurrentMap` has the two collector characteristics noted above.
 
-**Không suy ra lợi thế hiệu năng từ stdout.** Để chọn giữa `toMap` và `toConcurrentMap` cho tập lớn, nên đo benchmark có phương pháp: số phần tử, số key khác nhau, độ tranh chấp khi cùng key, chi phí mapper/merge, lượng luồng, cấu hình JVM và GC đều ảnh hưởng.
+**Do not infer a performance advantage from stdout.** To choose between `toMap` and `toConcurrentMap` for large datasets, run methodical benchmarks: element count, distinct key count, contention on duplicate keys, mapper/merge cost, thread count, JVM flags, and GC all affect results.
 
-## 8. Lựa chọn thứ tự, kiểu Map cụ thể và khả năng sửa
+## 8. Choosing Ordering, Concrete Map Type, and Mutability
 
-### Nếu cần Map mutable theo một class nhất định
+### If you need a mutable Map of a specific class
 
-Dùng overload bốn tham số của `toMap`:
+Use the four-argument overload of `toMap`:
 
 ~~~java
 LinkedHashMap<String, Integer> ordered = words.stream()
@@ -490,13 +490,13 @@ LinkedHashMap<String, Integer> ordered = words.stream()
                 LinkedHashMap::new));
 ~~~
 
-Đây là **đoạn minh họa trong method**, giả sử `words` chứa chuỗi và import phù hợp. Với stream tuần tự có encounter order, `LinkedHashMap` duy trì thứ tự chèn. Tuy nhiên policy `(left, right) -> right` là **chọn value phía phải** khi key trùng; hãy bảo đảm policy này khớp nghiệp vụ, thay vì chọn chỉ để thỏa chữ ký phương thức.
+This is an **illustrative snippet inside a method**, assuming `words` holds strings and appropriate imports exist. With a sequential stream having encounter order, `LinkedHashMap` preserves insertion order. However, the `(left, right) -> right` policy **selects the right-hand value** on key collisions; verify this matches business logic rather than adding it just to satisfy the method signature.
 
-Nếu muốn một map có khóa sắp xếp, chọn `TreeMap::new` với kiểu key/comparator phù hợp. Nếu cần truy cập đồng thời và chỉ rõ class, dùng overload bốn tham số của `toConcurrentMap` với `ConcurrentHashMap::new` hoặc implementation `ConcurrentMap` thích hợp.
+If you want a map with sorted keys, choose `TreeMap::new` with compatible key types/comparator. If concurrent access and a concrete class are needed, use the four-argument overload of `toConcurrentMap` with `ConcurrentHashMap::new` or a suitable `ConcurrentMap` implementation.
 
-### Nếu cần một Map không sửa đổi
+### If you need an unmodifiable Map
 
-Khi các mapper non-null và không yêu cầu loại implementation cụ thể:
+When mappers are non-null and no specific implementation class is required:
 
 ~~~java
 Map<String, Integer> result = words.stream()
@@ -506,105 +506,105 @@ Map<String, Integer> result = words.stream()
                 Integer::sum));
 ~~~
 
-`result` không thể bị sửa bằng `put` hoặc `remove`; đây là điểm khác biệt **được bảo đảm** so với hai nhóm collector còn lại. Tuy nhiên nếu value là `List` hoặc domain object mutable, `toUnmodifiableMap` không tự sao chép sâu những object ấy.
+`result` cannot be modified via `put` or `remove`; this is the **guaranteed** distinction compared to the other two collector groups. However, if values are mutable `List`s or domain objects, `toUnmodifiableMap` does not deep-copy them.
 
-Nếu đã có một map mutable được tạo trước đó, `Map.copyOf(mutableMap)` cũng có thể tạo một kết quả không sửa đổi từ các ánh xạ hiện có. Đây là lựa chọn cho **snapshot từ một map**, khác với `toUnmodifiableMap` thu thập **trực tiếp từ Stream**. Cả hai đều không tự đóng băng sâu giá trị mutable.
+If you already have a previously constructed mutable map, `Map.copyOf(mutableMap)` can also produce an unmodifiable result from existing mappings. That is an option for a **snapshot from an existing map**, unlike `toUnmodifiableMap` which collects **directly from a Stream**. Neither automatically deep-freezes mutable values.
 
-### Nếu cần map vừa sắp xếp vừa không cho caller sửa
+### If you need a map that is both sorted and unmodifiable to callers
 
-`toUnmodifiableMap` không nhận map factory, nên không hứa iteration order. Một lựa chọn thiết kế riêng là tạo `TreeMap`, xây dữ liệu xong và chỉ trả `Collections.unmodifiableSortedMap(...)` qua API, đồng thời **không tiết lộ/thay đổi backing map**. Wrapper này là view, không phải tự động deep snapshot; nếu backing map vẫn có người khác sửa thì nội dung quan sát có thể thay đổi. Lựa chọn nào phù hợp tùy yêu cầu thứ tự, quyền sở hữu dữ liệu và concurrent access.
+`toUnmodifiableMap` takes no map factory, so it promises no iteration order. One custom design option is to populate a `TreeMap` and return only `Collections.unmodifiableSortedMap(...)` through the API, while **never exposing or mutating the backing map**. This wrapper is a view, not automatically a deep snapshot; if anything else mutates the backing map, observed contents can change. Which choice fits depends on ordering requirements, data ownership, and concurrent access.
 
-## 9. Thread-safety, immutability và các giới hạn cần nhớ
+## 9. Thread-Safety, Immutability, and Limitations to Remember
 
-### `ConcurrentMap` không làm key/value tự an toàn luồng
+### `ConcurrentMap` does not make keys/values automatically thread-safe
 
-`toConcurrentMap` cho một container có hợp đồng truy cập đồng thời của `ConcurrentMap`. Nhưng nếu value là `ArrayList` hoặc một object có setter không được đồng bộ, việc lấy value rồi sửa nó vẫn có thể phát sinh data race. Map concurrent **không tự biến các đối tượng trong map thành thread-safe**.
+`toConcurrentMap` provides a container adhering to the `ConcurrentMap` concurrent-access contract. Yet if a value is an `ArrayList` or an object with unsynchronized setters, fetching the value and mutating it can still cause data races. A concurrent map **does not automatically make objects inside the map thread-safe**.
 
-Khi tổng hợp giá trị từ parallel stream, nên dùng merge function không có side effect không được đồng bộ, và không mutate một list dùng chung ngoài các quy tắc concurrency được thiết kế rõ ràng.
+When aggregating values from parallel streams, use merge functions without unsynchronized side effects, and do not mutate a shared list outside clearly designed concurrency rules.
 
-### `Unmodifiable` không nhất thiết là immutable sâu
+### `Unmodifiable` does not necessarily mean deep immutable
 
-`toUnmodifiableMap` chặn thay đổi **các cặp ánh xạ ở tầng map**, nhưng nếu một value được giữ dưới dạng reference đến object mutable, state bên trong value vẫn có thể thay đổi. Muốn snapshot sâu hơn, hãy sao chép/chuyển đổi từng value (và key nếu cần) sang cấu trúc immutable phù hợp **trước khi hoàn thiện** map.
+`toUnmodifiableMap` blocks modifying **the mapping pairs at the map layer**, yet if a value is held as a reference to a mutable object, state inside the value can still change. For a deeper snapshot, copy or convert each value (and key if needed) to an appropriate immutable structure **before finalizing** the map.
 
-### `parallelStream()` không bảo đảm nhanh
+### `parallelStream()` does not guarantee speed
 
-Với tập nhỏ hoặc mapper rẻ, chi phí chia việc và ghép kết quả có thể lớn hơn lợi ích. `toConcurrentMap` có thể hữu ích khi nhiều phần tử độc lập và không cần duy trì encounter order, nhưng key collision cao có thể tạo tranh chấp. Quyết định dựa vào profile/benchmark chứ không phải tên collector.
+For small datasets or cheap mappers, the overhead of splitting work and combining results can outweigh the benefits. `toConcurrentMap` can help when elements are mostly independent and encounter order does not matter, though high key contention can create lock/CAS contention. Decide based on profiling/benchmarking rather than collector names.
 
-### Không thay đổi source khi Stream đang chạy
+### Do not mutate the source while the Stream is running
 
-Tránh thay đổi collection nguồn từ pipeline `map`/`merge` hoặc từ một thread khác nếu không có giao thức đồng bộ/chế độ nguồn phù hợp. Collector concurrent không tự làm cho việc thay đổi nguồn tùy ý trở nên an toàn.
+Avoid mutating the source collection from inside `map`/`merge` pipeline steps or from another thread without an appropriate synchronization protocol or source mode. A concurrent collector does not make arbitrary source mutation safe.
 
-## 10. Quy trình chọn collector theo yêu cầu
+## 10. Process for Choosing a Collector by Requirement
 
-| Nhu cầu | Khuyến nghị ban đầu | Điều cần kiểm tra |
+| Requirement | Initial Recommendation | What to Verify |
 | --- | --- | --- |
-| Tạo lookup map chỉ đọc để công bố qua API | `toUnmodifiableMap` | Mapper không trả null; duplicate đã được xử lý; value có immutable không |
-| Gom thành một map theo key từ stream thông thường | `toMap` | Có duplicate không? Có cần factory để bảo đảm mutability/iteration order không |
-| Cần cụ thể một `HashMap`/`LinkedHashMap` mutable | `toMap(..., merge, factory)` | Merge policy phù hợp và supplier đúng class |
-| Cần một kết quả có interface `ConcurrentMap` và collector concurrent/unordered | `toConcurrentMap` | Không cần encounter order; merge an toàn khi song song |
-| Cần cụ thể `ConcurrentHashMap` mutable | `toConcurrentMap(..., merge, ConcurrentHashMap::new)` | Key/value hợp lệ; không dựa vào thứ tự duyệt |
-| Key có thể trùng, muốn cộng số lượng | Cả ba nhóm với `Integer::sum` | Kiểm tra overflow khi lượng dữ liệu lớn; merge phải phù hợp |
-| Key có thể trùng, muốn “bản ghi mới nhất” theo một trường thời gian | Merge dựa trên timestamp/priority rõ ràng | Không dùng thứ tự thread để quyết định “mới nhất” |
-| Mapper có thể trả null | Validate/filter/đổi cách mô hình trước `collect` | `toUnmodifiableMap` từ chối null; đừng dựa vào hành vi tình cờ của map implementation |
-| Cần Map có thứ tự khóa ổn định | Chọn `TreeMap` qua `toMap` factory, hoặc chiến lược riêng | `toUnmodifiableMap`/`toConcurrentMap` mặc định không hứa thứ tự |
-| Chỉ có map sẵn và muốn snapshot unmodifiable | `Map.copyOf(existingMap)` | Vẫn là sao chép nông của key/value; nguồn đang bị sửa đồng thời cần quản lý riêng |
+| Build a read-only lookup map to expose via API | `toUnmodifiableMap` | Mappers never return null; duplicates handled; whether values are immutable |
+| Collect into a map by key from a normal stream | `toMap` | Any duplicates? Need a factory to guarantee mutability/iteration order? |
+| Specifically need a mutable `HashMap`/`LinkedHashMap` | `toMap(..., merge, factory)` | Appropriate merge policy and exact supplier class |
+| Need a `ConcurrentMap` interface result with a concurrent/unordered collector | `toConcurrentMap` | Encounter order not needed; merge safe in parallel |
+| Specifically need a mutable `ConcurrentHashMap` | `toConcurrentMap(..., merge, ConcurrentHashMap::new)` | Valid keys/values; do not rely on iteration order |
+| Keys may repeat, want to sum quantities | Any of the three with `Integer::sum` | Check overflow for large counts; merge must fit |
+| Keys may repeat, want the "latest record" by a time field | Merge based on explicit timestamp/priority | Do not use thread execution order to decide "latest" |
+| Mapper may return null | Validate/filter/remodel before `collect` | `toUnmodifiableMap` rejects nulls; do not rely on accidental behavior of a map implementation |
+| Need a Map with stable key order | Choose `TreeMap` via `toMap` factory, or separate strategy | `toUnmodifiableMap`/`toConcurrentMap` make no default order guarantee |
+| Already have a map and want an unmodifiable snapshot | `Map.copyOf(existingMap)` | Still a shallow copy of keys/values; concurrent source mutations must be managed separately |
 
-**Checklist ngắn:** xác định (1) key có thể trùng không; (2) chính sách merge; (3) có null không; (4) cần sửa map sau đó không; (5) cần concurrent aggregation không; (6) có yêu cầu thứ tự không; (7) key/value có mutable không. Trả lời các câu này trước sẽ giúp tránh chọn collector bằng cảm tính.
+**Short checklist:** determine (1) can keys repeat; (2) merge policy; (3) are nulls possible; (4) must the map be modified afterward; (5) is concurrent aggregation needed; (6) is ordering required; (7) are keys/values mutable. Answering these upfront avoids picking collectors by guesswork.
 
-## 11. Lỗi phổ biến và hướng sửa
+## 11. Common Mistakes and Fixes
 
-**Lỗi 1 — “`toMap` mặc định luôn trả `HashMap` mutable.”** Không được Javadoc bảo đảm. Nếu code cần map mutable cụ thể, dùng overload có supplier.
+**Mistake 1 — "Default `toMap` always returns a mutable `HashMap`."** Not guaranteed by Javadoc. If code requires a specific mutable map, use the overload with a supplier.
 
-**Lỗi 2 — “`toConcurrentMap` không thể dùng với stream tuần tự.”** Sai. Collector này vẫn có thể được sử dụng với `stream()`; đặc tính concurrent/unordered chỉ cho biết cách collector có thể được dùng, không bắt buộc nguồn là parallel.
+**Mistake 2 — "`toConcurrentMap` cannot be used with sequential streams."** False. This collector can still be used with `stream()`; its concurrent/unordered characteristics describe how it may be used, not a requirement that the source be parallel.
 
-**Lỗi 3 — “`toMap` không được dùng với `parallelStream()`.”** Sai. Nó có thể được dùng song song; framework kết hợp các map trung gian. Khác biệt với `toConcurrentMap` là cách tích lũy và đặc tính collector, không phải một lệnh cấm.
+**Mistake 3 — "`toMap` cannot be used with `parallelStream()`."** False. It can be used in parallel; the framework combines intermediate maps. The difference from `toConcurrentMap` lies in accumulation mechanics and collector characteristics, not a prohibition.
 
-**Lỗi 4 — “`toUnmodifiableMap` có overload `mapFactory`.”** Không có. Nếu cần loại map hoặc ordering cụ thể, thiết kế việc tạo/công bố map theo cách khác.
+**Mistake 4 — "`toUnmodifiableMap` has a `mapFactory` overload."** It does not. If a specific map type or ordering is required, design map creation/publication differently.
 
-**Lỗi 5 — “Có key trùng thì collector sẽ tự ghi đè giá trị cũ.”** Với overload hai tham số của cả ba nhóm, key trùng ném `IllegalStateException`. Muốn ghi đè hay kết hợp, phải cung cấp merge function thích hợp.
+**Mistake 5 — "On duplicate keys, the collector overwrites the old value automatically."** In the two-argument overloads of all three groups, duplicate keys throw `IllegalStateException`. To overwrite or combine, supply an appropriate merge function.
 
-**Lỗi 6 — “Lấy `(a,b)->a` với parallel/concurrent sẽ luôn giữ phần tử đầu tiên của Stream.”** Không nên kỳ vọng điều này với `toConcurrentMap` là unordered collector. Nếu cần bản ghi theo tiêu chí nghiệp vụ, so sánh timestamp/sequence ID rõ ràng và định nghĩa quy tắc hòa.
+**Mistake 6 — "Using `(a,b)->a` with parallel/concurrent always keeps the first Stream element."** Do not expect this with `toConcurrentMap`, which is an unordered collector. If you need a record by business criterion, explicitly compare timestamp/sequence ID and define tie-breaking rules.
 
-**Lỗi 7 — “`toUnmodifiableMap` bỏ qua null hoặc tạo entry có null.”** Sai; mapper trả null key/value dẫn đến `NullPointerException`. Nếu null là hợp lệ trong domain, cần mô hình hóa hoặc xử lý trước.
+**Mistake 7 — "`toUnmodifiableMap` skips nulls or creates null entries."** False; a mapper returning a null key or value causes `NullPointerException`. If null is valid in the domain, model or handle it beforehand.
 
-**Lỗi 8 — “Map unmodifiable có nghĩa value immutable.”** Sai; value mutable vẫn có thể bị thay đổi qua reference khác. Cần freeze hoặc copy các tầng cần thiết.
+**Mistake 8 — "An unmodifiable Map means immutable values."** False; mutable values can still be modified through another reference. Freeze or copy layers as needed.
 
-**Lỗi 9 — “Map concurrent bảo đảm mọi phép sửa object value an toàn luồng.”** Không. Chỉ container tuân theo hợp đồng concurrent map; state bên trong value do chương trình chịu trách nhiệm.
+**Mistake 9 — "A concurrent Map guarantees thread-safe mutations on value objects."** No. Only the container obeys the concurrent map contract; internal value state remains the program's responsibility.
 
-**Lỗi 10 — “In trực tiếp Map rồi so sánh thứ tự là unit test đáng tin cậy.”** Không với map không có thứ tự được cam kết. So sánh `Map.equals` hoặc `size`/`get`; nếu phải in theo thứ tự, dùng `new TreeMap<>(result)` khi key hỗ trợ sắp xếp.
+**Mistake 10 — "Printing a Map directly and asserting order is a reliable unit test."** Not for maps with no guaranteed order. Compare `Map.equals` or `size`/`get`; if ordered printing is needed, use `new TreeMap<>(result)` when keys support sorting.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Cả ba collector nhận `keyMapper` và `valueMapper`. Khác biệt rõ nhất về mutability giữa `toUnmodifiableMap` và `toMap` là gì?
-2. `toMap` có thể dùng trên parallel stream không? Nó có phải concurrent collector không?
-3. `toConcurrentMap` có hai đặc tính collector nào quan trọng?
-4. Dùng overload hai tham số và xuất hiện hai phần tử có key bằng nhau thì ba collector xử lý thế nào?
-5. Vì sao `Integer::sum` phù hợp với bài toán đếm/gộp kết quả song song?
-6. Nếu key là `null` từ mapper, `toUnmodifiableMap` làm gì? Có nên dựa vào việc một implementation của `toMap` đôi khi nhận null key không?
-7. Khi cần chính xác `LinkedHashMap` mutable, dùng overload nào?
-8. Nếu dùng `toUnmodifiableMap` tạo `Map<String, List<String>>`, một list value mutable có tự trở thành không sửa được không?
-9. Vì sao `toConcurrentMap` trên parallel stream không bảo đảm lúc nào cũng chạy nhanh hơn `toMap`?
-10. Muốn có một map unmodifiable từ map đã tồn tại, có thể dùng API nào khác với việc thu thập Stream?
+1. All three collectors take `keyMapper` and `valueMapper`. What is the clearest difference in mutability between `toUnmodifiableMap` and `toMap`?
+2. Can `toMap` be used on a parallel stream? Is it a concurrent collector?
+3. What are the two important collector characteristics of `toConcurrentMap`?
+4. When using the two-argument overload and two elements produce equal keys, how do all three collectors behave?
+5. Why is `Integer::sum` suitable for parallel counting/summing?
+6. If a key from the mapper is `null`, what does `toUnmodifiableMap` do? Should you rely on a `toMap` implementation sometimes accepting a null key?
+7. When specifically needing a mutable `LinkedHashMap`, which overload do you use?
+8. When using `toUnmodifiableMap` to build `Map<String, List<String>>`, does a mutable list value automatically become unmodifiable?
+9. Why isn't `toConcurrentMap` on a parallel stream guaranteed to always be faster than `toMap`?
+10. To get an unmodifiable map from an already-existing map, which API can you use instead of collecting a Stream?
 
-**Đáp án:**
+**Answers:**
 
-1. `toUnmodifiableMap` **bảo đảm** kết quả không sửa được; `toMap` không bảo đảm mutability của loại map trả về.
-2. Có thể; nhưng `toMap` không phải collector `CONCURRENT`.
-3. `CONCURRENT` và `UNORDERED`.
-4. Cả ba ném `IllegalStateException` khi duplicate key mà không có merge function.
-5. Phép cộng (khi không tràn) kết hợp và giao hoán; kết quả không phụ thuộc thứ tự gộp.
-6. `NullPointerException`; không, hãy xử lý null rõ ràng.
+1. `toUnmodifiableMap` **guarantees** an unmodifiable result; `toMap` does not guarantee mutability of the returned map type.
+2. Yes, it can; however, `toMap` is not a `CONCURRENT` collector.
+3. `CONCURRENT` and `UNORDERED`.
+4. All three throw `IllegalStateException` on duplicate keys without a merge function.
+5. Addition (when non-overflowing) is associative and commutative; results do not depend on merge order.
+6. `NullPointerException`; no, handle nulls explicitly.
 7. `Collectors.toMap(keyMapper, valueMapper, mergeFunction, LinkedHashMap::new)`.
-8. Không; map ngoài unmodifiable nhưng list bên trong vẫn là cùng reference, cần xử lý riêng.
-9. Chi phí, mức độ tranh chấp, số lượng key, merge và môi trường thực thi có thể khác nhau; cần đo.
-10. `Map.copyOf(existingMap)`, nhớ rằng key/value object vẫn được sao chép nông.
+8. No; the outer map is unmodifiable, but inner lists remain the same references and must be handled separately.
+9. Overhead, contention levels, key counts, merge cost, and runtime environment can differ; measure.
+10. `Map.copyOf(existingMap)`, remembering that key/value objects are still shallow-copied.
 
-## 13. Tham khảo tài liệu Java vẫn còn áp dụng
+## 13. Java Documentation References Still Applicable
 
-- **Oracle Javadoc — `Collectors` (Java SE 26), chứa các overload `toMap`, `toConcurrentMap`, `toUnmodifiableMap`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
+- **Oracle Javadoc — `Collectors` (Java SE 26), containing `toMap`, `toConcurrentMap`, and `toUnmodifiableMap` overloads:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
 - **Oracle Javadoc — `Collector.Characteristics`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html
 - **Oracle Javadoc — `ConcurrentMap`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html
-- **Oracle Javadoc — `Map` và `Map.copyOf`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- **Oracle Javadoc — `Map` and `Map.copyOf`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
 - **Oracle Core Libraries Guide — Creating Unmodifiable Lists, Sets, and Maps:** https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html
 
-**Kết luận:** Chọn `toUnmodifiableMap` nếu **cần một kết quả map không sửa được** và dữ liệu đã hợp lệ; chọn `toMap` khi cần gom map thông thường hoặc chỉ định concrete implementation; chọn `toConcurrentMap` khi cần **collector concurrent/unordered** với `ConcurrentMap`. Với cả ba, hãy giải quyết **key trùng**, **null**, **hàm merge**, **thứ tự** và **tính mutable của key/value** dựa trên hợp đồng API thực tế, không dựa vào class mặc định tình cờ của JDK.
+**Conclusion:** Choose `toUnmodifiableMap` when **an unmodifiable map result is required** and data is valid; choose `toMap` for general map collection or when specifying a concrete implementation; choose `toConcurrentMap` when a **concurrent/unordered collector** returning a `ConcurrentMap` is required. With all three, handle **duplicate keys**, **nulls**, **merge functions**, **ordering**, and **key/value mutability** based on actual API contracts, not accidental default JDK classes.

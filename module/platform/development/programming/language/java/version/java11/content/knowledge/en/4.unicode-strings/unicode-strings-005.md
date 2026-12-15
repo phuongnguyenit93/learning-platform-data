@@ -1,16 +1,16 @@
-# String.lines() và phân tích dòng theo cơ chế lười trong Java 11
+# String.lines() and Lazy Line Parsing in Java 11
 
-## 1. Khi nào dùng String.lines()?
+## 1. When to use String.lines()?
 
-Từ **Java 11**, `java.lang.String` cung cấp phương thức:
+Starting in **Java 11**, `java.lang.String` provides the method:
 
 ```java
 public Stream<String> lines()
 ```
 
-Phương thức này trả về một `Stream<String>` chứa các dòng văn bản theo đúng thứ tự xuất hiện trong chuỗi. Mỗi phần tử là **nội dung của một dòng, không bao gồm ký tự kết thúc dòng**. Dữ liệu nguồn là một đối tượng `String` đã tồn tại trong bộ nhớ.
+This method returns a `Stream<String>` containing the lines of text in the exact order they appear in the string. Each element is **the content of a line, excluding line-ending characters**. The source data is a `String` object already existing in memory.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.stream.Stream;
@@ -20,7 +20,7 @@ Stream<String> lines = text.lines();
 lines.forEach(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java 11
@@ -28,33 +28,33 @@ String.lines()
 Stream API
 ```
 
-Lợi ích chính là khả năng kết hợp với Stream API để **duyệt, lọc, biến đổi và phân tích từng dòng khi cần**. Đối với thao tác chỉ cần vài dòng đầu hoặc tìm một dòng thỏa điều kiện, pipeline tuần tự thường có thể dừng sớm mà không phải tạo trước một mảng chứa tất cả các dòng.
+The main benefit is the ability to combine it with the Stream API to **iterate, filter, transform, and parse line by line on demand**. For operations that only need the first few lines or look for a line matching a condition, a sequential pipeline can often stop early without allocating an array of all lines upfront.
 
-Điểm cần phân biệt ngay từ đầu:
+A distinction to make from the start:
 
-- **Lười khi tách và cung cấp phần tử dòng**: `lines()` không cần tạo toàn bộ danh sách dòng trước khi pipeline tiêu thụ.
-- **Không lười khi tải chuỗi gốc**: đối tượng `String` đã nằm trong bộ nhớ trước khi gọi `lines()`. Nếu vừa gọi `Files.readString(...)` để đọc toàn bộ tệp, `String.lines()` không làm thao tác đọc tệp đó trở thành streaming.
-- `lines()` không xóa khoảng trắng đầu/cuối dòng, không bỏ dòng trống và không tự chuyển nội dung thành số hoặc đối tượng. Đó là công việc của các bước `map`, `filter` hoặc parser riêng.
+- **Lazy when splitting and supplying line elements**: `lines()` does not need to build the entire list of lines before the pipeline consumes them.
+- **Not lazy when loading the source string**: the `String` object is already in memory before `lines()` is called. If you just called `Files.readString(...)` to read an entire file, `String.lines()` does not make that file read streaming.
+- `lines()` does not trim leading/trailing whitespace on lines, does not drop empty lines, and does not automatically parse content into numbers or objects. That is the job of `map`, `filter`, or a separate parser.
 
-## 2. Quy tắc nhận diện một dòng
+## 2. Rules for recognizing a line
 
-Theo hợp đồng của `String.lines()`, có đúng ba dạng **ký tự kết thúc dòng** được nhận diện:
+According to the contract of `String.lines()`, there are exactly three recognized forms of **line terminators**:
 
-| Ký hiệu Java | Ký tự Unicode | Ý nghĩa |
+| Java notation | Unicode character | Meaning |
 | --- | --- | --- |
 | `\n` | U+000A | LF (line feed) |
 | `\r` | U+000D | CR (carriage return) |
-| `\r\n` | U+000D rồi U+000A | CRLF, được coi là **một** dấu kết thúc dòng |
+| `\r\n` | U+000D then U+000A | CRLF, treated as **one** line terminator |
 
-Định nghĩa dòng là: (1) không hoặc nhiều ký tự đứng trước một dấu kết thúc dòng; hoặc (2) một hoặc nhiều ký tự kết thúc ở cuối chuỗi mà không cần dấu kết thúc dòng. Các dấu kết thúc dòng **không thuộc về giá trị `String` của dòng**.
+A line is defined as: (1) zero or more characters followed by a line terminator; or (2) one or more characters at the end of the string without requiring a line terminator. Line terminators **are not part of the line's `String` value**.
 
-### Các trường hợp biên cần nhớ
+### Edge cases to remember
 
-Bảng sau thể hiện **chuỗi đầu vào dưới dạng Java string literal** và dãy dòng thu được (dấu ngoặc kép trong bảng chỉ để nhìn rõ dòng rỗng, không thuộc dữ liệu):
+The following table shows **input strings as Java string literals** and the resulting sequence of lines (quotes in the table only serve to make empty lines visible and are not part of the data):
 
-| Đầu vào | Các dòng trả về | Số dòng |
+| Input | Returned lines | Line count |
 | --- | --- | ---: |
-| `""` | không có phần tử | 0 |
+| `""` | no elements | 0 |
 | `"abc"` | `["abc"]` | 1 |
 | `"abc\n"` | `["abc"]` | 1 |
 | `"\n"` | `[""]` | 1 |
@@ -63,35 +63,35 @@ Bảng sau thể hiện **chuỗi đầu vào dưới dạng Java string literal
 | `"a\r\nb\rc\nd"` | `["a", "b", "c", "d"]` | 4 |
 | `"   "` | `["   "]` | 1 |
 
-Có hai quy tắc dễ nhầm:
+There are two rules that are easy to confuse:
 
-1. **Chuỗi rỗng có 0 dòng**. Nhưng một dấu `\n` đứng riêng tạo ra **1 dòng rỗng** vì nó kết thúc một dòng có 0 ký tự.
-2. **Không tạo thêm dòng rỗng ngay sau dấu kết thúc dòng ở cuối chuỗi**. Vì vậy `"abc\n"` có 1 dòng và `"abc\n\n"` có 2 dòng; dòng rỗng ở ví dụ thứ hai là dòng đứng *giữa hai dấu kết thúc*.
+1. **An empty string has 0 lines**. However, a standalone `\n` produces **1 empty line** because it terminates a line of 0 characters.
+2. **No extra empty line is created after a trailing line terminator at the end of the string**. Thus `"abc\n"` has 1 line and `"abc\n\n"` has 2 lines; the empty line in the second example is the line *between two terminators*.
 
-Một chuỗi có nhiều ký tự xuống dòng liên tiếp có thể chứa nhiều dòng rỗng có ý nghĩa. Nếu cần phân biệt chính xác danh sách rỗng với danh sách chứa phần tử `""`, kiểm tra cả `count()` hoặc bao mỗi dòng bằng dấu phân cách khi hiển thị; `List.toString()` của danh sách chứa chuỗi rỗng dễ gây nhầm.
+A string with consecutive newline characters can contain multiple meaningful empty lines. If you need to distinguish an empty list from a list containing an `""` element, check `count()` as well or wrap each line in delimiters when printing; `List.toString()` on a list containing empty strings is easy to misread.
 
-### Không đồng nghĩa với mọi dấu phân cách dòng của Unicode
+### Not synonymous with all Unicode line separators
 
-`String.lines()` chỉ coi **LF, CR và CRLF** là line terminator. Các ký tự khác đôi khi có chức năng ngắt dòng khi hiển thị, chẳng hạn **U+0085 (NEL), U+2028 (LINE SEPARATOR), U+2029 (PARAGRAPH SEPARATOR)**, không làm `lines()` tách dòng.
+`String.lines()` treats only **LF, CR, and CRLF** as line terminators. Other characters that sometimes break lines when rendered, such as **U+0085 (NEL), U+2028 (LINE SEPARATOR), U+2029 (PARAGRAPH SEPARATOR)**, do not cause `lines()` to split lines.
 
 ```java
 String text = "A\u2028B";
 System.out.println(text.lines().count()); // 1
 ```
 
-Dù chuỗi chứa ký tự phân cách dòng Unicode U+2028, `lines()` vẫn coi toàn bộ là một dòng. Điều này **không có nghĩa `String` mất hỗ trợ Unicode**: ký tự Unicode trong nội dung được giữ lại; chỉ có quy tắc xác định ranh giới dòng là giới hạn như trên.
+Even though the string contains the Unicode line separator U+2028, `lines()` still treats the whole string as one line. This **does not mean `String` lacks Unicode support**: Unicode characters in the content are preserved; only the line-boundary rule is restricted as shown above.
 
-Nếu định dạng dữ liệu thực sự sử dụng nhiều kiểu ngắt dòng Unicode, cần chọn bộ phân tách thích hợp (ví dụ regex `\R` của `java.util.regex.Pattern`) và kiểm thử riêng quy tắc dòng rỗng ở cuối. `String.lines()` và `split("\\R")` **không hoàn toàn tương đương** về ranh giới nhận diện hoặc cách biểu diễn dòng rỗng.
+If a data format genuinely uses multiple Unicode line breaks, choose an appropriate splitter (such as the `\R` regex in `java.util.regex.Pattern`) and test trailing empty-line rules separately. `String.lines()` and `split("\\R")` are **not completely equivalent** in recognized boundaries or how empty lines are represented.
 
-## 3. “Lười” hoạt động như thế nào?
+## 3. How does “laziness” work?
 
-Stream API phân biệt **intermediate operations** (thao tác trung gian) và **terminal operations** (thao tác kết thúc).
+The Stream API distinguishes **intermediate operations** from **terminal operations**.
 
-- `map`, `filter`, `skip`, `limit` tạo pipeline, thường chưa tiêu thụ các dòng ngay.
-- `findFirst`, `anyMatch`, `count`, `collect`, `forEach` kích hoạt việc tiêu thụ khi cần tạo kết quả.
-- Với một pipeline **tuần tự**, các thao tác kết thúc ngắn mạch như `findFirst`, `anyMatch` và `limit(n)` kết hợp với terminal operation có thể ngừng duyệt sau khi đủ thông tin. Một `filter` có thể phải duyệt nhiều hơn `n` dòng đầu vào mới tìm được `n` dòng thỏa điều kiện.
+- `map`, `filter`, `skip`, and `limit` build the pipeline and generally do not consume lines immediately.
+- `findFirst`, `anyMatch`, `count`, `collect`, and `forEach` trigger consumption when a result is needed.
+- With a **sequential** pipeline, short-circuiting terminal operations like `findFirst`, `anyMatch`, and `limit(n)` combined with a terminal operation can stop scanning once enough data is obtained. A `filter` may have to scan more than `n` input lines to find `n` matching lines.
 
-Ví dụ quan sát thứ tự thực hiện:
+Example to observe execution order:
 
 ```java
 import java.util.stream.Stream;
@@ -107,7 +107,7 @@ System.out.println("pipelineReady");
 System.out.println("result=" + pipeline.findFirst().orElse("none"));
 ```
 
-Kết quả khi chạy tuần tự:
+Result when run sequentially:
 
 ```text
 pipelineReady
@@ -115,17 +115,17 @@ processing=one
 result=ONE
 ```
 
-Không có dòng `processing=...` lúc xây dựng pipeline. `findFirst()` cần phần tử đầu tiên nên trong ví dụ này chỉ chuyển đổi `"one"`; phần `"two"` và `"three"` không cần được chuyển đổi. Đây là **cách quan sát hiện tượng**, không phải khuyến nghị đặt side effect trong `map` của code sản xuất. Trong code thực tế, nên giữ lambda thuần túy, không phụ thuộc vào việc mọi callback được chạy.
+No `processing=...` line is printed when constructing the pipeline. `findFirst()` needs the first element, so in this example only `"one"` is transformed; `"two"` and `"three"` do not need to be transformed. This is a **way to observe the phenomenon**, not a recommendation to put side effects inside `map` in production code. In real code, keep lambdas pure and do not rely on every callback being executed.
 
-### Không nhầm giữa lười và luôn thực hiện mọi bước
+### Do not confuse laziness with always executing every step
 
-Một số terminal operation có thể dùng thông tin kích thước nguồn và bỏ qua thao tác trung gian khi luật Stream API cho phép mà vẫn giữ nguyên kết quả cuối. Không nên dựa vào `peek` hoặc side effect trong `map` để đếm chính xác số lần pipeline xử lý khi đổi sang `count()`; nếu muốn kiểm soát side effect theo thứ tự, dùng `forEachOrdered` hoặc vòng lặp thông thường.
+Some terminal operations can use source size information and skip intermediate operations when Stream API rules allow while preserving the final result. Do not rely on `peek` or side effects in `map` to count exact pipeline invocations when switching to `count()`; if you need ordered side effects, use `forEachOrdered` or a regular loop.
 
-Cũng không nên mặc định song song hóa với `parallel()`: đầu vào String thường không cần parallel processing; thêm song song làm phức tạp chi phí và thứ tự side effect. Với bài toán phân tích dòng có tính tuần tự, dùng pipeline tuần tự giúp ý nghĩa của `findFirst`, `limit` và thứ tự dòng rõ ràng.
+Also do not parallelize by default with `parallel()`: String inputs generally do not need parallel processing; adding parallelism complicates cost and side-effect ordering. For sequential line-parsing problems, using a sequential pipeline keeps the semantics of `findFirst`, `limit`, and line ordering clear.
 
-## 4. Pipeline xử lý dòng trong thực tế
+## 4. Practical line-processing pipelines
 
-Giả sử có cấu hình hoặc nội dung nhập theo dòng:
+Suppose you have configuration or line-based input:
 
 ```text
 # options
@@ -135,7 +135,7 @@ port = 8080
 timeout = 30
 ```
 
-Để bỏ dòng trống, bỏ comment, cắt khoảng trắng, rồi chỉ lấy hai cấu hình đầu tiên:
+To skip blank lines, skip comments, strip whitespace, and take only the first two settings:
 
 ```java
 import java.util.List;
@@ -154,16 +154,16 @@ System.out.println(firstTwoSettings);
 // [host = localhost, port = 8080]
 ```
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. `lines()` lần lượt cung cấp nội dung từng dòng theo quy tắc CR/LF/CRLF.
-2. `map(String::strip)` bỏ khoảng trắng Unicode được Java xem là whitespace ở **đầu/cuối mỗi dòng**. `lines()` tự nó không làm bước này.
-3. `filter(line -> !line.isBlank())` loại dòng rỗng hoặc chỉ gồm whitespace.
-4. `filter(line -> !line.startsWith("#"))` bỏ comment sau khi đã `strip()`, do đó xử lý được comment có dấu cách đầu dòng.
-5. `limit(2)` chỉ nhận tối đa hai dòng **sau khi lọc**. Với terminal `collect` của pipeline tuần tự này, việc duyệt có thể dừng ngay khi lấy đủ hai dòng hợp lệ.
-6. `collect(Collectors.toList())` mới materialize danh sách kết quả. Java 11 có `Collectors.toList()`; cách viết `stream.toList()` chỉ có từ Java 16, vì vậy không dùng khi yêu cầu biên dịch với `--release 11`.
+1. `lines()` supplies each line's content in order according to CR/LF/CRLF rules.
+2. `map(String::strip)` removes Unicode whitespace recognized as whitespace by Java at the **start/end of each line**. `lines()` itself does not do this.
+3. `filter(line -> !line.isBlank())` drops empty or whitespace-only lines.
+4. `filter(line -> !line.startsWith("#"))` drops comments after `strip()`, thus handling comments with leading spaces.
+5. `limit(2)` accepts at most two lines **after filtering**. With the `collect` terminal operation on this sequential pipeline, iteration can stop as soon as two valid lines are collected.
+6. `collect(Collectors.toList())` materializes the result list. Java 11 has `Collectors.toList()`; `stream.toList()` was added in Java 16, so do not use it when compiling with `--release 11`.
 
-Nếu chỉ cần kiểm tra có dòng nào trùng điều kiện, thường không cần tạo danh sách:
+If you only need to check whether any line matches a condition, you usually do not need to build a list:
 
 ```java
 boolean hasPort = config.lines()
@@ -171,7 +171,7 @@ boolean hasPort = config.lines()
         .anyMatch(line -> line.startsWith("port ="));
 ```
 
-Khi tìm thấy điều kiện, `anyMatch` có thể dừng sớm. Còn nếu cần dòng hợp lệ đầu tiên:
+Once the condition is found, `anyMatch` can stop early. And if you need the first valid line:
 
 ```java
 String firstSetting = config.lines()
@@ -181,11 +181,11 @@ String firstSetting = config.lines()
         .orElse("not found");
 ```
 
-`findFirst()` trả về `Optional<String>`; `orElse` là cách chỉ định giá trị mặc định khi không tìm được phần tử. Với pipeline giữ thứ tự, phần tử tìm được là phần tử đầu tiên theo thứ tự dòng trong chuỗi.
+`findFirst()` returns `Optional<String>`; `orElse` specifies a default value when no element is found. With an ordered pipeline, the element found is the first one in line order within the string.
 
-### Chuyển đổi mỗi dòng thành dữ liệu có cấu trúc
+### Transforming each line into structured data
 
-`lines()` chỉ xác định ranh giới; việc phân tích trường là trách nhiệm của ứng dụng. Ví dụ nhập **đơn giản** theo dạng `key=value` (không hỗ trợ escape, dấu bằng nằm trong khóa, comment đa dòng hoặc cú pháp cấu hình phức tạp):
+`lines()` only determines boundaries; parsing fields is the application's responsibility. A **simple** `key=value` input example (without escapes, equals signs inside keys, multiline comments, or complex configuration syntax):
 
 ```java
 import java.util.Map;
@@ -206,11 +206,11 @@ Map<String, String> properties = config.lines()
         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 ```
 
-Ví dụ này hợp lệ trên Java 11; `Map.entry` có từ Java 9. `Collectors.toMap` **ném exception nếu có khóa trùng** mà không cung cấp merge function; với dữ liệu có thể trùng khóa, cần định nghĩa quy tắc xử lý rõ ràng. Không nên dùng parser ngắn trên cho CSV chuẩn, YAML hoặc định dạng có quoting/escaping phức tạp.
+This example is valid on Java 11; `Map.entry` has been available since Java 9. `Collectors.toMap` **throws an exception on duplicate keys** if no merge function is provided; for data that may contain duplicate keys, define an explicit handling rule. Do not use the short parser above for standard CSV, YAML, or formats with complex quoting/escaping.
 
-## 5. Chương trình hoàn chỉnh: kiểm chứng ranh giới và cơ chế lười
+## 5. Complete program: verifying boundaries and laziness
 
-Lưu đoạn sau vào tệp **`StringLinesDemo.java`**:
+Save the following to **`StringLinesDemo.java`**:
 
 ```java
 import java.util.List;
@@ -264,14 +264,14 @@ public class StringLinesDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 StringLinesDemo.java
 java StringLinesDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 total=5
@@ -288,28 +288,28 @@ processing=one
 result=ONE
 ```
 
-Giải thích những dòng dễ nhầm:
+Explanation of easily confused lines:
 
-- `total=5`: chuỗi đầu vào có dòng comment, hai dòng dữ liệu `Alice`/`Bob`, một dòng chỉ chứa hai khoảng trắng và dòng `Carol`. Dấu CRLF cuối không tạo thêm dòng thứ sáu.
-- `firstTwo=[Alice,10, Bob,20]`: bỏ comment và dòng trống rồi lấy hai dòng dữ liệu đầu tiên; dòng `Carol` không xuất hiện trong danh sách do `limit(2)`.
-- `blankBetween=[x, , y]`: dòng rỗng nằm giữa `x` và `y` được giữ nguyên; đây là ba phần tử.
-- `onlyTerminator=1` nhưng `empty=0`: một dấu xuống dòng đơn lẻ đại diện cho một dòng rỗng; chuỗi rỗng không có dòng.
-- `unicodeSeparator=1`: U+2028 không thuộc ba loại ký tự phân cách của `String.lines()`.
-- `pipelineReady` in trước `processing=one`: `map` chưa chạy khi khai báo pipeline. Lời gọi `findFirst()` kích hoạt xử lý phần tử đầu tiên.
+- `total=5`: the input string has a comment line, two data lines `Alice`/`Bob`, a line containing only two spaces, and the `Carol` line. The trailing CRLF does not create a sixth line.
+- `firstTwo=[Alice,10, Bob,20]`: drops comments and blank lines, then takes the first two data lines; `Carol` does not appear in the list because of `limit(2)`.
+- `blankBetween=[x, , y]`: the empty line between `x` and `y` is preserved; there are three elements.
+- `onlyTerminator=1` while `empty=0`: a single newline represents one empty line; an empty string has zero lines.
+- `unicodeSeparator=1`: U+2028 is not among the three separator types of `String.lines()`.
+- `pipelineReady` prints before `processing=one`: `map` does not run when declaring the pipeline. Calling `findFirst()` triggers processing of the first element.
 
-## 6. So sánh với các cách tách dòng khác
+## 6. Comparison with other line-splitting approaches
 
-| Cách tiếp cận | Đầu vào | Cơ chế chính | Điểm cần chú ý |
+| Approach | Input | Primary mechanism | Points to note |
 | --- | --- | --- | --- |
-| `text.lines()` | `String` đã ở bộ nhớ | Stream cung cấp dòng lười, nhận diện CR/LF/CRLF | Không giữ ký tự kết thúc dòng; không tự hỗ trợ mọi separator Unicode |
-| `text.split("\\R")` | `String` đã ở bộ nhớ | Regex tách rồi tạo mảng `String[]` | `\R` nhận diện nhiều kiểu linebreak Unicode hơn; quy tắc dòng rỗng ở cuối của `split` có thể khác |
-| `Pattern.compile("\\R").splitAsStream(text)` | `String` đã ở bộ nhớ | Stream tách bằng regex | Hỗ trợ regex nhưng không mặc nhiên có cùng quy tắc dòng trống như `String.lines()` |
-| `Files.readString(path, UTF_8).lines()` | Tệp | Đọc **toàn bộ tệp** vào `String` rồi tách dòng lười | Không phù hợp nếu tệp quá lớn để giữ toàn bộ trong bộ nhớ |
-| `Files.lines(path, UTF_8)` | Tệp | Đọc tệp dần thành `Stream<String>` | Cần đóng stream/tài nguyên; lỗi I/O có thể xuất hiện khi tiêu thụ |
+| `text.lines()` | `String` already in memory | Stream supplying lines lazily, recognizes CR/LF/CRLF | Does not keep line terminators; does not automatically support all Unicode separators |
+| `text.split("\\R")` | `String` already in memory | Regex splits and allocates a `String[]` array | `\R` recognizes more Unicode line breaks; `split`'s trailing empty-line rules can differ |
+| `Pattern.compile("\\R").splitAsStream(text)` | `String` already in memory | Stream splitting by regex | Supports regex, but does not inherently share the same empty-line rules as `String.lines()` |
+| `Files.readString(path, UTF_8).lines()` | File | Reads the **entire file** into a `String`, then splits lines lazily | Unsuitable if the file is too large to hold completely in memory |
+| `Files.lines(path, UTF_8)` | File | Reads the file incrementally into a `Stream<String>` | Must close the stream/resource; I/O errors can occur during consumption |
 
-Tài liệu API của JDK nêu rằng `String.lines()` có ưu điểm triển khai so với `split("\\R")` nhờ cung cấp phần tử lười và tìm nhanh dấu kết thúc dòng. Tuy nhiên, **hai API không tương đương ngữ nghĩa** nên cần chọn theo định dạng đầu vào; lợi ích hiệu năng thực tế phụ thuộc kích thước chuỗi và pipeline.
+The JDK API documentation notes that `String.lines()` has implementation advantages over `split("\\R")` by providing elements lazily and scanning quickly for line terminators. However, **the two APIs are not semantically equivalent**, so choose according to the input format; actual performance benefits depend on string size and the pipeline.
 
-Nếu cần đọc một tệp lớn mà không nạp tất cả nội dung thành một `String`:
+If you need to read a large file without loading its entire content into a single `String`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -317,7 +317,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 
-// Trong một phương thức có khai báo throws IOException:
+// Inside a method declared with throws IOException:
 Path path = Path.of("data.txt");
 try (Stream<String> lines =
         Files.lines(path, StandardCharsets.UTF_8)) {
@@ -326,13 +326,13 @@ try (Stream<String> lines =
 }
 ```
 
-`try-with-resources` là cần thiết vì stream từ `Files.lines` gắn với tài nguyên tệp. Trong khi đó, stream từ `String.lines()` chỉ duyệt chuỗi trong bộ nhớ, không sở hữu file handle. Dù `Files.lines` có tính lười, mỗi dòng rất dài vẫn cần đủ bộ nhớ cho riêng dòng đó. Khi đọc tệp, một số lỗi có thể phát sinh ở bước tiêu thụ stream dưới dạng `UncheckedIOException`; cần xử lý theo yêu cầu hệ thống.
+`try-with-resources` is necessary because the stream from `Files.lines` is backed by a file resource. By contrast, a stream from `String.lines()` only scans an in-memory string and owns no file handle. Even though `Files.lines` is lazy, each very long line still requires enough memory for that line alone. When reading a file, some errors may arise during stream consumption as `UncheckedIOException`; handle them according to system requirements.
 
-## 7. Giới hạn và lựa chọn thiết kế quan trọng
+## 7. Important limitations and design choices
 
-### Không bảo toàn nguyên dạng ký tự xuống dòng
+### Does not preserve original line-ending characters
 
-`lines()` bỏ CR/LF/CRLF khỏi các phần tử. Vì vậy, sau khi ghép kết quả bằng `Collectors.joining("\n")`, ta có thể **thay đổi CRLF thành LF** và **mất dấu xuống dòng cuối**:
+`lines()` strips CR/LF/CRLF from elements. Therefore, joining the result with `Collectors.joining("\n")` may **turn CRLF into LF** and **lose the trailing newline**:
 
 ```java
 import java.util.stream.Collectors;
@@ -344,62 +344,62 @@ String rebuilt = original.lines()
 System.out.println(original.equals(rebuilt)); // false
 ```
 
-Nếu cần giữ nguyên byte, dấu CRLF, dòng trống ở cuối hoặc mã hóa của tài liệu, `lines()` không phải bộ tách có thể khôi phục chính xác đầu vào. Cần parser giữ lại delimiters hoặc làm việc trên cấu trúc nguồn phù hợp.
+If you need to preserve exact bytes, CRLF markers, trailing blank lines, or document formatting, `lines()` is not a splitter that can reconstruct the input faithfully. You need a parser that preserves delimiters or operates on an appropriate source representation.
 
-### Mỗi Stream chỉ tiêu thụ một lần
+### Each Stream can be consumed only once
 
 ```java
 import java.util.stream.Stream;
 
 Stream<String> stream = "A\nB".lines();
 long count = stream.count();  // 2
-// stream.findFirst();        // Không hợp lệ: stream đã tiêu thụ
+// stream.findFirst();        // Invalid: stream has already been consumed
 ```
 
-Nếu cần thực hiện nhiều phép duyệt độc lập, gọi `text.lines()` mỗi lần để tạo stream mới, hoặc materialize vào `List` khi đầu vào đủ nhỏ và cần truy cập lặp lại. Một đối tượng `Stream` không được tái sử dụng sau terminal operation.
+If you need multiple independent passes, call `text.lines()` each time to create a new stream, or materialize into a `List` when the input is small enough and repeated access is needed. A `Stream` object cannot be reused after a terminal operation.
 
-### Phân tích cú pháp nhiều dòng không tự động được xử lý
+### Multiline syntax is not handled automatically
 
-Một dòng logic có thể kéo dài qua nhiều dòng vật lý: CSV có dấu xuống dòng bên trong trường được quote, JSON nhiều dòng, log stack trace, hoặc đoạn văn có quy tắc gộp khối. `String.lines()` chỉ cung cấp các **dòng vật lý** theo CR/LF/CRLF. Những tình huống này cần parser hiểu ngữ pháp định dạng; không thể chỉ `filter`/`map` độc lập từng dòng rồi giả định đã xử lý chính xác tài liệu.
+One logical record can span multiple physical lines: CSV with newlines inside quoted fields, multiline JSON, stack trace logs, or paragraphs with block-merging rules. `String.lines()` only provides **physical lines** delimited by CR/LF/CRLF. Those cases require a format-aware parser; you cannot simply `filter`/`map` each line independently and assume the document is parsed accurately.
 
-### Dữ liệu nhập bất thường và lỗi phân tích
+### Malformed input data and parsing errors
 
-`lines()` không xác thực định dạng. Với các dòng dữ liệu số, `Integer.parseInt(...)` vẫn có thể ném `NumberFormatException`. Nên xác định rõ có bỏ qua dòng không hợp lệ, báo lỗi kèm số dòng, hay dừng toàn bộ quá trình. Nếu cần số dòng, có thể dùng vòng lặp/iterator có bộ đếm cục bộ hoặc thiết kế stage đánh số rõ ràng thay vì nhét trạng thái thay đổi vào `map` chạy song song.
+`lines()` does not validate format. On numeric data lines, `Integer.parseInt(...)` can still throw `NumberFormatException`. Explicitly decide whether to skip invalid lines, report errors with line numbers, or abort the entire process. If line numbers are needed, use a loop/iterator with a local counter or an explicit numbering stage rather than putting mutable state inside a parallel `map`.
 
-### Kích thước dữ liệu và hành vi terminal operation
+### Data size and terminal operation behavior
 
-- `limit`/`findFirst`/`anyMatch` có thể giúp tránh xử lý phần đuôi chuỗi ở pipeline tuần tự.
-- `collect(Collectors.toList())`, `toArray()` và các phép tổng hợp cần duyệt hết sẽ phải xử lý mọi dòng thích hợp; `collect` còn giữ kết quả trong bộ nhớ.
-- `String.lines()` không giúp giảm bộ nhớ đã dùng để lưu `String` ban đầu. Nếu nguồn chưa ở bộ nhớ, hãy cân nhắc `Files.lines`/`BufferedReader` thay vì đọc toàn bộ tệp trước.
-- Không lạm dụng side effect trong `peek`/`map` để ghi trạng thái nghiệp vụ; việc tối ưu pipeline hoặc thực thi song song có thể thay đổi số lần/thứ tự gọi callback.
+- `limit`/`findFirst`/`anyMatch` can avoid processing the tail of the string in a sequential pipeline.
+- `collect(Collectors.toList())`, `toArray()`, and aggregations that must traverse everything will process all relevant lines; `collect` also holds results in memory.
+- `String.lines()` does not reduce the memory already used to store the initial `String`. If the source is not yet in memory, consider `Files.lines`/`BufferedReader` instead of reading the entire file first.
+- Do not abuse side effects in `peek`/`map` to record business state; pipeline optimizations or parallel execution can change how many times or in what order callbacks are invoked.
 
-## 8. Lỗi phổ biến và cách sửa
+## 8. Common errors and fixes
 
-| Hiện tượng | Nguyên nhân thực tế | Cách xử lý |
+| Symptom | Actual cause | How to handle |
 | --- | --- | --- |
-| Tưởng `"abc\n"` có hai dòng | Không có dòng rỗng mới sau dấu kết thúc ở cuối | Đối chiếu định nghĩa `lines()`; dùng định dạng giữ dấu kết thúc nếu cần |
-| Không tách tại U+2028 hoặc U+0085 | `lines()` chỉ tách CR/LF/CRLF | Dùng cách phân tách Unicode phù hợp và kiểm tra quy tắc dòng trống |
-| Dòng chỉ gồm dấu cách vẫn tồn tại | `lines()` không `trim`/`strip` hoặc bỏ dòng trắng | Thêm `map(String::strip)` và `filter(s -> !s.isBlank())` khi nghiệp vụ yêu cầu |
-| Thấy pipeline `map` chưa in gì | Stream là lazy; chưa gọi terminal operation | Gọi `collect`, `forEach`, `findFirst`... và tránh dựa vào side effect |
-| Gặp `IllegalStateException` khi sử dụng lại stream | Đã chạy terminal operation trên cùng stream | Tạo stream mới bằng `text.lines()` |
-| Ứng dụng vẫn dùng nhiều bộ nhớ dù dùng `lines()` | `String` gốc đã chứa toàn bộ nội dung; hoặc `collect` chứa toàn bộ kết quả | Đọc tệp bằng `Files.lines`, xử lý ngay khi có thể và giữ ít kết quả |
-| Gộp lại chuỗi nhưng mất CRLF/dấu newline cuối | Delimiters không được đưa vào phần tử | Giữ riêng delimiter nếu yêu cầu tái tạo chính xác |
-| Parse dữ liệu nhiều dòng sai | Dòng vật lý không bằng bản ghi logic | Sử dụng parser theo định dạng thay vì xử lý từng dòng độc lập |
+| Thinking `"abc\n"` has two lines | No new empty line is created after a trailing terminator | Check the `lines()` specification; use a terminator-preserving representation if needed |
+| Not splitting on U+2028 or U+0085 | `lines()` splits only on CR/LF/CRLF | Use an appropriate Unicode splitter and verify empty-line rules |
+| Space-only lines still remain | `lines()` does not `trim`/`strip` or drop blank lines | Add `map(String::strip)` and `filter(s -> !s.isBlank())` when business rules require it |
+| Pipeline `map` prints nothing yet | Stream is lazy; no terminal operation called yet | Call `collect`, `forEach`, `findFirst`, etc., and avoid relying on side effects |
+| Getting `IllegalStateException` when reusing a stream | A terminal operation already ran on the same stream | Create a new stream via `text.lines()` |
+| App still uses lots of memory despite `lines()` | Original `String` already holds all content; or `collect` holds all results | Read files via `Files.lines`, process immediately when possible, and retain minimal results |
+| Rejoining strings loses CRLF/trailing newline | Delimiters are not included in elements | Store delimiters separately if exact reconstruction is required |
+| Multiline data parsed incorrectly | Physical lines do not equal logical records | Use a format-specific parser instead of processing lines independently |
 
-## 9. Kiểm tra nhanh
+## 9. Quick check
 
-1. `"a\r\nb".lines().count()` bằng bao nhiêu? **2**, vì CRLF là một dấu kết thúc dòng.
-2. `"\n\n".lines().count()` bằng bao nhiêu? **2**, mỗi `\n` kết thúc một dòng rỗng; không có dòng thứ ba sau dấu cuối.
-3. Vì sao `String text = Files.readString(path); text.lines().limit(1)` không được gọi là đọc tệp lười? Vì **`Files.readString` đã đọc toàn bộ tệp** trước khi stream được tạo; chỉ việc tạo ra các phần tử dòng là lazy.
-4. `text.lines().map(String::strip).filter(String::isBlank).count()` đếm gì? Đếm số dòng trở thành trống/whitespace sau `strip()`, kể cả dòng rỗng nằm giữa hai dấu kết thúc; không đếm “dòng trống tưởng tượng” ngay sau dấu kết thúc cuối.
-5. Nếu cần giữ nguyên mọi ký tự xuống dòng để ký số hay so sánh nguyên bản, có nên chuyển thành `List<String>` bằng `lines()` rồi ghép lại? **Không**, vì `lines()` loại bỏ delimiters.
-6. Muốn lấy dòng hợp lệ đầu tiên mà không duyệt toàn bộ pipeline, chọn operation nào? Dùng `filter(...).findFirst()` trên pipeline tuần tự; chỉ cần xử lý đủ phần đầu để tìm kết quả.
+1. What is `"a\r\nb".lines().count()`? **2**, because CRLF is a single line terminator.
+2. What is `"\n\n".lines().count()`? **2**, each `\n` terminates an empty line; there is no third line after the final terminator.
+3. Why is `String text = Files.readString(path); text.lines().limit(1)` not called lazy file reading? Because **`Files.readString` already read the entire file** before the stream was created; only producing the line elements is lazy.
+4. What does `text.lines().map(String::strip).filter(String::isBlank).count()` count? It counts lines that become empty/whitespace after `strip()`, including empty lines between two terminators; it does not count an "imaginary empty line" right after a trailing terminator.
+5. If every newline character must be preserved verbatim for digital signing or exact comparison, should you convert to `List<String>` via `lines()` and join back? **No**, because `lines()` removes delimiters.
+6. To get the first valid line without traversing the entire pipeline, which operation should you choose? Use `filter(...).findFirst()` on a sequential pipeline; only enough of the prefix needs to be processed to find the result.
 
-## Tài liệu chuẩn hiện hành
+## Current official documentation
 
-- [Oracle JDK 26: String.lines()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#lines()) — hợp đồng của `lines()`, định nghĩa CR/LF/CRLF, các trường hợp rỗng và ghi chú về tính lười.
-- [Oracle JDK 11: String.lines()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html#lines()) — xác nhận API đã có từ Java 11 và giữ cùng ngữ nghĩa cốt lõi.
-- [Oracle JDK 26: Stream API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html) — intermediate/terminal operations, short-circuiting và các ràng buộc của Stream.
-- [Oracle JDK 26: Files.lines()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path,java.nio.charset.Charset)) — khi nguồn là tệp cần đọc theo dòng với quản lý tài nguyên.
+- [Oracle JDK 26: String.lines()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#lines()) — contract of `lines()`, definition of CR/LF/CRLF, empty cases, and notes on laziness.
+- [Oracle JDK 11: String.lines()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html#lines()) — confirms the API has existed since Java 11 with the same core semantics.
+- [Oracle JDK 26: Stream API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html) — intermediate/terminal operations, short-circuiting, and Stream constraints.
+- [Oracle JDK 26: Files.lines()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path,java.nio.charset.Charset)) — when the source is a file requiring line-by-line reading with resource management.
 
-**Ghi nhớ:** `String.lines()` là công cụ xử lý **dòng văn bản trong một chuỗi có sẵn**, với các phần tử được cung cấp lười theo CR/LF/CRLF. Kết hợp với Stream API để lọc và phân tích có kiểm soát; chọn bộ đọc tệp streaming hoặc parser định dạng chuyên dụng khi bài toán đòi hỏi tính chất khác.
+**Takeaway:** `String.lines()` is the tool for processing **lines of text in an existing string**, with elements supplied lazily according to CR/LF/CRLF. Combine it with the Stream API for controlled filtering and parsing; choose a streaming file reader or specialized format parser when the problem requires different properties.

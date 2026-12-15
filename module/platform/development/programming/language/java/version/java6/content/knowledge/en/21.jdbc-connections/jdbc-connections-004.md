@@ -1,30 +1,30 @@
-# Connection.isValid và kiểm tra tình trạng kết nối JDBC trong Java
+# Connection.isValid and Checking JDBC Connection Health in Java
 
-## 1. Tại sao một đối tượng Connection chưa đóng vẫn có thể hỏng?
+## 1. Why Can an Unclosed Connection Object Still Be Broken?
 
-Khi ứng dụng Java mở kết nối JDBC tới một hệ quản trị cơ sở dữ liệu, nó nhận về đối tượng `java.sql.Connection`. Kết nối có thể được dùng để thực thi truy vấn, quản lý transaction và đọc metadata. Tuy nhiên, **sự tồn tại của object không chứng minh đường truyền đến database hiện vẫn hoạt động**.
+When a Java application opens a JDBC connection to a database management system, it receives a `java.sql.Connection` object. That connection can be used to execute queries, manage transactions, and read metadata. However, **the existence of the object does not prove the communication channel to the database is still active**.
 
-Sau vài phút hoặc vài giờ, kết nối từng hoạt động tốt có thể bị mất hiệu lực vì:
+After minutes or hours, a previously healthy connection can become invalid because of:
 
-- Database restart, failover hoặc đóng session.
-- Firewall/NAT/load balancer xóa kết nối TCP nhàn rỗi.
-- Network partition, rớt VPN, lỗi DNS khi tái kết nối hoặc ngắt mạng tạm thời.
-- Database chủ động đóng idle sessions do giới hạn tài nguyên hoặc timeout.
-- Pool giữ một kết nối nhàn rỗi lâu hơn thời gian sống do hạ tầng cho phép.
-- Driver phát hiện lỗi giao thức hoặc lỗi kết nối nghiêm trọng.
+- Database restart, failover, or session termination.
+- Firewall/NAT/load balancer dropping idle TCP connections.
+- Network partitions, VPN drops, DNS errors on reconnect, or transient network outages.
+- Database actively closing idle sessions due to resource limits or timeouts.
+- The pool keeping an idle connection longer than the infrastructure allows.
+- The driver detecting a protocol error or fatal connection failure.
 
-Đây là lý do JDBC có **`Connection.isValid(int timeout)`**: yêu cầu driver **chủ động xác minh** rằng connection còn hợp lệ thay vì chỉ nhìn một cờ trạng thái cục bộ.
+That is why JDBC provides **`Connection.isValid(int timeout)`**: asking the driver to **actively verify** that the connection is still valid rather than only checking a local state flag.
 
-Cần phân biệt ba câu hỏi:
+Three questions must be distinguished:
 
-1. **`connection.isClosed()`**: object có đang được đánh dấu đã đóng theo hợp đồng JDBC không?
-2. **`connection.isValid(timeout)`**: driver có thể kiểm tra và xác nhận connection hiện còn hợp lệ trong giới hạn thời gian không?
-3. **Thao tác nghiệp vụ tiếp theo có thành công không?** Chỉ biết chắc khi chính thao tác đó thực hiện; tình trạng mạng có thể đổi ngay sau khi kiểm tra.
+1. **`connection.isClosed()`**: is the object currently marked as closed under the JDBC contract?
+2. **`connection.isValid(timeout)`**: can the driver check and confirm the connection is currently valid within the time limit?
+3. **Will the next business operation succeed?** You only know for certain when that operation actually runs; network conditions can change right after the check.
 
-Thông điệp chính: **`isClosed() == false` không chứng minh kết nối còn sống; `isValid(...) == true` chỉ là quan sát tại thời điểm kiểm tra, không phải bảo đảm tương lai.**
+Key takeaway: **`isClosed() == false` does not prove the connection is alive; `isValid(...) == true` is only an observation at check time, not a guarantee for the future.**
 
 ~~~text
-Ứng dụng / Connection pool
+Application / Connection pool
             |
             v
     Connection object
@@ -36,7 +36,7 @@ Thông điệp chính: **`isClosed() == false` không chứng minh kết nối c
   true              false
    |                 |
    v                 v
-Đã đóng       Không đủ để kết luận
+Closed       Insufficient to conclude
                        |
                        v
                 isValid(timeout)
@@ -46,112 +46,113 @@ Thông điệp chính: **`isClosed() == false` không chứng minh kết nối c
         true          false       SQLException
          |             |             |
          v             v             v
-    Có tín hiệu      Không hợp lệ  Lỗi lúc kiểm tra
-    hợp lệ lúc      / hết thời gian;  / lỗi input
-    kiểm tra        loại bỏ/recreate  theo driver
+    Valid signal    Invalid /     Error during check
+    at check time   timed out;    / invalid input
+                    discard /     per driver
+                    recreate
          |
          v
-   Thực hiện công việc
-   VẪN phải xử lý SQLException
+   Perform work
+   STILL must handle SQLException
 ~~~
 
-`Connection.isValid` nằm trong API `java.sql` tiêu chuẩn, có từ JDBC 4.0/Java 6 và **vẫn là cách kiểm tra connection hiện hành trên Java 17+**. Nó không phải tính năng đã legacy.
+`Connection.isValid` is part of the standard `java.sql` API, available since JDBC 4.0/Java 6, and **remains the current way to validate connections on Java 17+**. It is not a legacy feature.
 
-## 2. Hợp đồng chính xác của `Connection.isValid(int timeout)`
+## 2. Exact Contract of `Connection.isValid(int timeout)`
 
-Phương thức:
+Method:
 
 ~~~java
 boolean isValid(int timeout) throws SQLException;
 ~~~
 
-Đây là **chữ ký API**, không phải chương trình độc lập. Trong Java 17+, một cách gọi thường gặp:
+This is an **API signature**, not a standalone program. In Java 17+, a typical call is:
 
 ~~~java
 boolean alive = connection.isValid(2);
 ~~~
 
-Ở đây `connection` là đối tượng `Connection` do driver/JDBC pool trả về.
+Here `connection` is a `Connection` object returned by a driver/JDBC pool.
 
-Theo tài liệu Java SE:
+According to Java SE documentation:
 
-- `true` nếu connection **chưa đóng và vẫn hợp lệ**.
-- `false` nếu connection không hợp lệ **hoặc** operation kiểm tra không hoàn tất trước timeout.
-- Driver phải gửi **một query** trên connection hoặc dùng **cơ chế khác thực sự xác minh connection còn hợp lệ**. Chỉ kiểm tra một biến `boolean open` cục bộ là **không đủ** để một driver thật đáp ứng yêu cầu này.
-- Nếu driver dùng query để xác minh, query đó phải chạy trong **ngữ cảnh transaction hiện tại** của connection.
-- `timeout` là **số giây** chờ operation validation.
-- Nếu `timeout == 0`, **không áp timeout** cho operation validation. Điều này **không có nghĩa là kiểm tra tức thời**.
-- Nếu `timeout < 0`, lời gọi phải báo `SQLException` theo hợp đồng.
-- `isValid` có thể là một operation liên quan đến I/O và có chi phí; không phải accessor thuần bộ nhớ.
+- Returns `true` if the connection **has not been closed and is still valid**.
+- Returns `false` if the connection is invalid **or** the validation operation does not complete before the timeout.
+- The driver must submit **a query** on the connection or use **another mechanism that actually verifies the connection is still valid**. Merely checking a local `boolean open` flag is **not sufficient** for a real driver to satisfy this requirement.
+- If the driver uses a query to validate, that query must run in the connection's **current transaction context**.
+- `timeout` is the **number of seconds** to wait for the validation operation.
+- If `timeout == 0`, **no timeout** is applied to the validation operation. This **does not mean an instant check**.
+- If `timeout < 0`, the call must throw a `SQLException` per contract.
+- `isValid` can be an I/O-bound operation with a cost; it is not a pure in-memory accessor.
 
-### 2.1. Bảng ý nghĩa tham số timeout
+### 2.1. Timeout Parameter Reference Table
 
-| Lệnh | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `connection.isValid(1)` | Driver có tối đa khoảng một giây theo hạn mức operation validation |
-| `connection.isValid(3)` | Yêu cầu thời hạn validation ba giây |
-| `connection.isValid(0)` | Không giới hạn thời gian validation **bởi tham số này** |
-| `connection.isValid(-1)` | Không hợp lệ; phát `SQLException` |
-| `connection.isValid()` | **Không tồn tại** overload không tham số trong interface JDBC `Connection` |
+| `connection.isValid(1)` | Driver has up to about one second for the validation operation limit |
+| `connection.isValid(3)` | Requests a three-second validation deadline |
+| `connection.isValid(0)` | No validation time limit enforced **by this parameter** |
+| `connection.isValid(-1)` | Invalid; throws `SQLException` |
+| `connection.isValid()` | **Does not exist** — there is no no-arg overload in the JDBC `Connection` interface |
 
-Khi dùng một timeout khác không, vẫn cần kiểm tra khả năng và cấu hình driver. Một số giới hạn khác như socket timeout, network timeout và hệ điều hành có thể ảnh hưởng hành vi thực tế. **Không coi `isValid(2)` là một cam kết hard real-time chính xác tới mili giây trên mọi driver/platform**, nhưng theo hợp đồng driver phải áp thời hạn cho hoạt động validation.
+When using a non-zero timeout, you still need to check driver capabilities and configuration. Other limits such as socket timeout, network timeout, and OS behavior can affect real-world behavior. **Do not treat `isValid(2)` as a millisecond-accurate hard real-time guarantee across every driver/platform**, though by contract the driver must enforce the deadline on the validation operation.
 
-### 2.2. False và exception khác nhau ra sao?
+### 2.2. How False and Exceptions Differ
 
-Mẫu xử lý đúng:
+Proper handling pattern:
 
 ~~~java
 try {
     if (connection.isValid(2)) {
-        // Connection hiện đang vượt qua phép kiểm tra của driver.
+        // Connection currently passes the driver's check.
     } else {
-        // Không sử dụng tiếp: false có thể do invalid hoặc hết thời hạn.
+        // Do not continue using: false may mean invalid or timed out.
     }
 } catch (SQLException error) {
-    // Lỗi khi thực hiện kiểm tra hoặc tham số không hợp lệ.
+    // Error while performing check or invalid argument.
 }
 ~~~
 
-Đây là **snippet** trong method đã có `connection`; không phải một chương trình có `main`. Phân biệt `false` với `SQLException` giúp quan sát nguyên nhân:
+This is a **snippet** inside a method that already has `connection`; not a program with `main`. Distinguishing `false` from `SQLException` helps diagnose causes:
 
-- `false` không cho biết chính xác database restart, firewall timeout hay driver timeout; nó chỉ cho biết **không nhận được xác nhận hợp lệ**.
-- `SQLException` có thể mang `SQLState`, vendor error code và cause hữu ích cho chẩn đoán. Theo JavaDoc, timeout âm là trường hợp được nêu rõ sẽ phát `SQLException`.
-- Với health check hay pool validation, cả **false** và **lỗi trong lúc validation** thường khiến connection **không được xem là an toàn để tái sử dụng**. Chính sách cụ thể thuộc pool/ứng dụng.
-- Đừng tự chuyển mọi exception trong **truy vấn nghiệp vụ** thành “database đã chết”; lỗi constraint, cú pháp SQL hay quyền truy cập cũng có thể tạo `SQLException` trong khi connection vẫn sử dụng được.
+- `false` does not specify whether it was a database restart, firewall timeout, or driver timeout; it only tells you **validity could not be confirmed**.
+- `SQLException` may carry `SQLState`, vendor error code, and cause useful for diagnosis. Per Javadoc, negative timeout is explicitly documented to throw `SQLException`.
+- For health checks or pool validation, both **`false`** and **an error during validation** usually render the connection **unsafe to reuse**. Exact policy belongs to the pool/application.
+- Do not automatically treat every exception in **business queries** as "the database is dead"; constraint violations, SQL syntax errors, or permission denials can also throw `SQLException` while the connection remains usable.
 
-### 2.3. Query của driver có thể thực thi trong transaction đang mở
+### 2.3. Driver Query May Execute Inside an Open Transaction
 
-Đặc tả JDBC nói rằng nếu driver gửi query để validate thì query phải thực thi **trong transaction context hiện tại**.
+The JDBC specification states that if a driver sends a query to validate, that query must execute **in the current transaction context**.
 
-Ví dụ:
+Example:
 
 ~~~java
 connection.setAutoCommit(false);
-// Một transaction nghiệp vụ đang mở.
+// A business transaction is currently open.
 boolean valid = connection.isValid(2);
-// Chưa đồng nghĩa transaction đã commit/rollback.
+// Does not imply the transaction has committed or rolled back.
 ~~~
 
-Đây là snippet trong method có xử lý `SQLException`. Không suy luận rằng `isValid` **tự commit** hay **tự rollback**; đồng thời không coi validation luôn “không hề tương tác transaction”, vì driver có thể thực thi query trong context ấy.
+This is a snippet inside a method handling `SQLException`. Do not infer that `isValid` **auto-commits** or **auto-rolls back**; nor assume validation "never interacts with transactions", because the driver may execute a query within that context.
 
-Với transaction dài, cách đơn giản nhất thường là **tránh chèn những health-check round trips không cần thiết** vào giữa logic nghiệp vụ và dựa vào kết quả truy vấn/transaction thực, với error handling phù hợp.
+With long transactions, the simplest approach is usually **avoiding unnecessary health-check round trips** in the middle of business logic and relying on actual query/transaction results with proper error handling.
 
-## 3. `isClosed()`, `isValid()` và việc thực thi SQL
+## 3. `isClosed()`, `isValid()`, and SQL Execution
 
-### 3.1. Vì sao `isClosed()` không đủ?
+### 3.1. Why Is `isClosed()` Not Enough?
 
-`Connection.isClosed()` chỉ hỏi trạng thái đóng của connection object. Theo JavaDoc, method này chỉ được bảo đảm trả `true` sau khi `close()` được gọi (và có thể trả `true` trong một số trạng thái lỗi nghiêm trọng do driver nhận diện). Nó **không được thiết kế để phát hiện mọi trường hợp kết nối database đã không còn hợp lệ**.
+`Connection.isClosed()` only queries the closed status of the connection object. Per Javadoc, this method is only guaranteed to return `true` after `close()` has been called (and may return `true` under certain fatal error states detected by the driver). It is **not designed to detect all situations where the database connection is no longer valid**.
 
-Giả sử hạ tầng đã cắt TCP nhưng driver chưa thực hiện I/O nào. Object có thể vẫn ở trạng thái:
+Suppose infrastructure dropped the TCP connection while the driver has not yet performed any I/O. The object can still be in the state:
 
 ~~~text
 isClosed() = false
 isValid(2) = false
 ~~~
 
-Đây là **trường hợp mô phỏng có thể xảy ra**, không phải kết quả được bảo đảm cho mọi DB. Chỉ khi driver thực hiện validation nó mới có thể nhận ra đường kết nối thực không dùng được.
+This is a **plausible simulated scenario**, not a guaranteed outcome for every DB. Only when the driver performs validation can it realize the physical channel is unusable.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 connection.close()
@@ -159,52 +160,52 @@ isClosed() = true
 isValid(2) = false
 ~~~
 
-đúng với hành vi bình thường của một connection đã được đóng theo hợp đồng.
+matches the normal behavior of a connection closed per contract.
 
-**Không thay `isValid` bằng `!isClosed` trong code quản lý health.**
+**Do not replace `isValid` with `!isClosed` in health-management code.**
 
-### 3.2. Đã `isValid` thành công vẫn phải bắt lỗi SQL
+### 3.2. Even After `isValid` Succeeds, You Must Still Catch SQL Errors
 
-Giữa hai thời điểm:
+Between two points in time:
 
 ~~~text
 T1: connection.isValid(2) == true
 T2: connection.prepareStatement(...).executeQuery()
 ~~~
 
-mạng có thể ngắt, database có thể failover hoặc session có thể bị đóng. `isValid` tạo **ảnh chụp tức thời**, không khóa database vào trạng thái hoạt động cho tất cả thao tác tiếp theo.
+the network can drop, the database can fail over, or the session can be killed. `isValid` takes an **instantaneous snapshot**, not locking the database into an operational state for subsequent operations.
 
-Do đó:
+Therefore:
 
 ~~~java
 try (PreparedStatement statement =
         connection.prepareStatement("SELECT id FROM items WHERE id = ?")) {
     statement.setLong(1, id);
     try (ResultSet result = statement.executeQuery()) {
-        // Đọc kết quả.
+        // Read results.
     }
 } catch (SQLException e) {
-    // Xử lý lỗi nghiệp vụ/I/O thực tế; phân loại phù hợp.
+    // Handle real business/I/O error; classify appropriately.
 }
 ~~~
 
-Đây là snippet minh họa cần biến `connection` và `id`; **không phải ứng dụng độc lập**, và bảng `items` chỉ là giả định. Validation trước đó **không loại bỏ yêu cầu xử lý `SQLException` ở đây**.
+This is an illustrative snippet needing `connection` and `id` variables; **not a standalone application**, and the `items` table is hypothetical. Prior validation **does not eliminate the need to handle `SQLException` here**.
 
-Một chiến lược đáng tin cậy thường là để pool quản lý việc lấy connection hợp lệ, rồi ứng dụng **thực thi operation và xử lý lỗi thật**, thay vì luôn ping trước mỗi câu SQL.
+A reliable strategy is usually to let the pool manage acquiring a valid connection, and then have the application **execute the operation and handle real errors**, rather than always pinging before every SQL statement.
 
-## 4. JDBC driver thực hiện health probe ra sao?
+## 4. How Do JDBC Drivers Perform a Health Probe?
 
-Hợp đồng `isValid(...)` không buộc tất cả database phải có một câu SQL cụ thể. Driver có thể:
+The `isValid(...)` contract does not force all databases to use one specific SQL string. A driver may:
 
-- Gửi một câu truy vấn nhẹ tương thích dialect của database.
-- Dùng cơ chế protocol-level ping/round trip, nếu driver hỗ trợ và nó thật sự xác minh session.
-- Sử dụng cách khác được nhà phát triển driver thiết kế, miễn thỏa hợp đồng JDBC.
+- Send a lightweight query compatible with the database dialect.
+- Use a protocol-level ping/round trip if supported by the driver and it genuinely verifies the session.
+- Use another mechanism designed by the driver developer, as long as it satisfies the JDBC contract.
 
-Do vậy **`isValid(2)` không tương đương chắc chắn `SELECT 1`**. Một driver có thể không gửi chuỗi SQL ấy, hoặc gửi hoạt động validation khác.
+Thus **`isValid(2)` is not guaranteed to be equivalent to `SELECT 1`**. A driver might not send that SQL string, or might send a different validation operation.
 
-### 4.1. Tại sao ưu tiên `isValid` thay cho tự viết `SELECT 1`?
+### 4.1. Why Prefer `isValid` Over Manually Writing `SELECT 1`?
 
-Nếu viết thủ công:
+If written manually:
 
 ~~~java
 try (Statement statement = connection.createStatement();
@@ -213,118 +214,118 @@ try (Statement statement = connection.createStatement();
 }
 ~~~
 
-đây là **snippet minh họa ý tưởng**, không phải code có thể dùng cho mọi DB:
+this is an **illustrative conceptual snippet**, not code usable across all DBs:
 
-- Không phải tất cả SQL dialect và JDBC driver có cùng yêu cầu cú pháp.
-- Bạn phải tự cấu hình `Statement.setQueryTimeout(...)`, xử lý exception và đóng resource.
-- Query có thể tạo transaction work và round trip khác với cơ chế chuyên biệt của driver.
-- Nếu pool đã có phép validation, thêm query này có thể nhân đôi chi phí.
+- Not all SQL dialects and JDBC drivers share the same syntax requirements.
+- You must manually configure `Statement.setQueryTimeout(...)`, handle exceptions, and close resources.
+- The query can create transaction work and round trips different from the driver's specialized mechanism.
+- If the pool already performs validation, adding this query can double the cost.
 
-Trong hệ sinh thái JDBC hiện đại, **ưu tiên `Connection.isValid` nếu driver hỗ trợ đúng chuẩn**. Ví dụ tài liệu HikariCP khuyên không cấu hình `connectionTestQuery` cho driver JDBC 4 tuân thủ `isValid`; query tuỳ chỉnh chủ yếu dành cho trường hợp driver không thể dùng API tiêu chuẩn.
+In the modern JDBC ecosystem, **prefer `Connection.isValid` if the driver supports the standard properly**. For example, HikariCP documentation recommends not configuring `connectionTestQuery` for JDBC 4 drivers that comply with `isValid`; custom queries are mainly for cases where the driver cannot use the standard API.
 
-### 4.2. Nếu driver không tương thích thì sao?
+### 4.2. What If the Driver Is Non-Compliant?
 
-Một driver đời cũ hoặc implementation không đúng chuẩn có thể xử lý `isValid` không đầy đủ. Với dự án Java 17+, nên:
+An older driver or non-compliant implementation might implement `isValid` inadequately. For Java 17+ projects, you should:
 
-1. Nâng lên **JDBC driver còn được bảo trì** tương thích với DB server và JDK đang chạy.
-2. Kiểm thử `isValid(timeout)` trong integration environment, gồm tình huống mạng ngắt và database restart.
-3. Cấu hình pool theo tài liệu driver khi có một trường hợp đặc thù cần `connectionTestQuery`.
-4. Không đưa một câu `SELECT 1` tự viết vào mọi nơi như fallback mặc định, rồi làm mất lợi thế chuẩn hóa của JDBC 4.
+1. Upgrade to a **maintained JDBC driver** compatible with the running DB server and JDK.
+2. Test `isValid(timeout)` in an integration environment, including network drops and database restarts.
+3. Configure the pool per driver documentation when a special case requires `connectionTestQuery`.
+4. Do not sprinkle hand-written `SELECT 1` everywhere as a default fallback, forfeiting JDBC 4's standardization benefits.
 
-Không phụ thuộc vào API JDBC đã bị thay thế hoặc driver không được hỗ trợ chỉ để duy trì một cơ chế validation cũ.
+Do not rely on superseded JDBC APIs or unsupported drivers just to maintain an old validation mechanism.
 
-## 5. Timeout: giây, mili giây và các loại thời hạn khác nhau
+## 5. Timeouts: Seconds, Milliseconds, and Different Kinds of Deadlines
 
-Một trong những bug nghiêm trọng nhất là **trộn đơn vị**.
+One of the most serious bugs is **mixing up units**.
 
-| API / cấu hình | Đơn vị | Phạm vi |
+| API / configuration | Unit | Scope |
 | --- | --- | --- |
-| `Connection.isValid(int timeout)` | **Giây** | Thời gian chờ operation kiểm tra connection |
-| `Statement.setQueryTimeout(int seconds)` | **Giây** | Giới hạn cho các thao tác execute của Statement |
-| `Connection.setNetworkTimeout(Executor, int milliseconds)` | **Mili giây** | Giới hạn chờ phản hồi database của network requests theo driver |
-| `DriverManager.setLoginTimeout(int seconds)` | **Giây** | Thời gian đợi quá trình thiết lập login/connection, theo driver |
-| `HikariCP.validationTimeout` | **Mili giây** | Giới hạn cấu hình validation của pool |
-| `HikariCP.connectionTimeout` | **Mili giây** | Thời gian caller chờ mượn connection từ pool |
+| `Connection.isValid(int timeout)` | **Seconds** | Wait time for the connection-validation operation |
+| `Statement.setQueryTimeout(int seconds)` | **Seconds** | Limit for `Statement` execute operations |
+| `Connection.setNetworkTimeout(Executor, int milliseconds)` | **Milliseconds** | Limit waiting on database responses for driver network requests |
+| `DriverManager.setLoginTimeout(int seconds)` | **Seconds** | Wait time for login/connection establishment, per driver |
+| `HikariCP.validationTimeout` | **Milliseconds** | Pool validation configuration limit |
+| `HikariCP.connectionTimeout` | **Milliseconds** | Time caller waits to borrow a connection from the pool |
 
-**Không có phép chuyển đổi ngầm giữa các API này.**
+**There is no implicit conversion between these APIs.**
 
-Ví dụ:
-
-~~~java
-boolean ready = connection.isValid(3); // 3 giây
-~~~
-
-không giống:
+For example:
 
 ~~~java
-connection.setNetworkTimeout(executor, 3000); // 3000 mili giây
+boolean ready = connection.isValid(3); // 3 seconds
 ~~~
 
-Hai snippet minh họa hai phương thức khác nhau. Snippet thứ hai cần một `Executor executor` thích hợp do ứng dụng/pool cung cấp; driver có thể không hỗ trợ `setNetworkTimeout` và ném `SQLFeatureNotSupportedException`. Đừng thêm nó chỉ để “làm cho isValid nhanh hơn” khi pool đã quản lý network timeout.
+is not the same as:
 
-### 5.1. `isValid(0)` không phải kiểm tra “0 giây”
+~~~java
+connection.setNetworkTimeout(executor, 3000); // 3000 milliseconds
+~~~
 
-`0` **vô hiệu hóa timeout của operation validation**. Trong sự cố mạng, việc không có giới hạn rõ ràng có thể khiến thread chờ lâu tùy driver/socket/OS. Khi cần health check với latency budget, chọn một số giây dương và kiểm chứng driver thực sự áp hạn mức.
+The two snippets illustrate two different methods. The second needs a suitable `Executor executor` supplied by the application/pool; a driver may not support `setNetworkTimeout` and throw `SQLFeatureNotSupportedException`. Do not add it just to "make `isValid` faster" when the pool already manages network timeouts.
 
-Cẩn thận: `isValid` không phải công cụ đặt timeout khi **mở connection**. `DriverManager.getConnection(...)` hoặc `DataSource.getConnection()` có cơ chế cấu hình connection/login/socket timeout riêng.
+### 5.1. `isValid(0)` Does Not Mean a "0-Second" Check
 
-### 5.2. `setNetworkTimeout` không phải một bản sao của `isValid`
+`0` **disables the timeout on the validation operation**. During network issues, lacking an explicit limit can block the thread indefinitely depending on driver/socket/OS. When a health check needs a latency budget, pick a positive number of seconds and verify the driver actually enforces the cap.
 
-`setNetworkTimeout` có thể làm driver **đánh dấu connection đã đóng** nếu request chờ phản hồi database quá hạn; nó là cơ chế giới hạn I/O nghiêm ngặt hơn. Trong khi đó, `isValid(timeout)` trả `false` khi operation validation hết hạn theo hợp đồng; không nên mặc định mọi driver sẽ đóng connection khi `isValid` trả `false`.
+Careful: `isValid` is not a tool for setting a timeout when **opening a connection**. `DriverManager.getConnection(...)` or `DataSource.getConnection()` have separate mechanisms for configuring connection/login/socket timeouts.
 
-Nếu pool đã quản lý network timeout, việc thay đổi thủ công trên borrowed connection có thể làm hỏng giả định của pool. Hãy để pool và driver thực hiện chính sách giới hạn chung thay vì thay chúng tùy tiện trong mỗi business request.
+### 5.2. `setNetworkTimeout` Is Not a Copy of `isValid`
 
-### 5.3. Đừng dùng một thread khác chỉ để áp timeout mà bỏ mặc I/O đang chạy
+`setNetworkTimeout` can cause the driver to **mark the connection closed** if a request waits too long for a database response; it is a stricter I/O limiting mechanism. Meanwhile, `isValid(timeout)` returns `false` when the validation operation expires per contract; you should not assume every driver closes the connection when `isValid` returns `false`.
 
-Mẫu nguy hiểm:
+If a pool already manages network timeouts, changing it manually on a borrowed connection can break the pool's assumptions. Let the pool and driver enforce unified limits instead of altering them arbitrarily per business request.
+
+### 5.3. Do Not Use Another Thread Just to Impose a Timeout While Leaving I/O Running
+
+Dangerous pattern:
 
 ~~~text
 Future<Boolean> future = executor.submit(() -> connection.isValid(0));
-future.get(2, SECONDS);   // hết hạn từ phía caller
-// ... rồi coi I/O trên connection đã chấm dứt
+future.get(2, SECONDS);   // expires on caller side
+// ... then assume I/O on connection has stopped
 ~~~
 
-Đây là **sơ đồ anti-pattern**, không phải chương trình hoàn chỉnh. `Future.get(...)` hết hạn **không bảo đảm** I/O JDBC đã dừng hoặc connection vẫn ở trạng thái an toàn. Nếu timeout ở tầng caller mà driver thread còn hoạt động, việc tái sử dụng connection ngay sau đó có thể gây chồng thao tác. Ưu tiên timeout hỗ trợ bởi driver/pool và chính sách đóng/bỏ kết nối có lỗi.
+This is an **anti-pattern diagram**, not a complete program. `Future.get(...)` timing out **does not guarantee** JDBC I/O has stopped or that the connection remains in a safe state. If the caller times out while the driver thread is still running, reusing that connection immediately afterward can interleave operations. Prefer driver/pool-supported timeouts and policies that close/discard failing connections.
 
-## 6. Khi nào nên gọi `isValid`?
+## 6. When Should `isValid` Be Called?
 
-### 6.1. Trường hợp phù hợp
+### 6.1. Appropriate Cases
 
-- **Pool validation:** trước khi cấp lại một connection đã nhàn rỗi lâu, theo chính sách của connection pool.
-- **Health probe có giới hạn:** kiểm tra một connection lấy từ `DataSource` với timeout nhỏ và đóng/trả nó sau kiểm tra.
-- **Sau sự cố đã nhận biết:** kiểm tra connection theo một quy trình recovery được thiết kế, thường do pool quản lý.
-- **Integration testing driver:** xác minh driver thực sự phát hiện kết nối đã bị đóng ở phía database hoặc đường mạng.
-- **Chẩn đoán:** khi phân biệt object đã đóng với session vẫn mở nhưng không thể liên lạc.
+- **Pool validation:** before re-issuing a connection that has been idle for a long time, per connection pool policy.
+- **Bounded health probe:** checking a connection acquired from `DataSource` with a short timeout and closing/returning it afterward.
+- **After a known incident:** validating connections under a designed recovery workflow, usually managed by the pool.
+- **Driver integration testing:** verifying the driver actually detects connections closed on the database or network side.
+- **Diagnostics:** distinguishing a closed object from a session that is still open locally yet unreachable.
 
-### 6.2. Trường hợp không nên lạm dụng
+### 6.2. Cases Not to Overuse
 
-- **Trước mỗi truy vấn:** validation có thể là một round trip thừa, làm tăng latency và tải DB.
-- **Giữa transaction dài:** có thể gây thêm I/O trong transaction hiện tại.
-- **Để thay thế xử lý exception SQL:** trạng thái có thể thay đổi ngay sau probe.
-- **Làm bằng chứng nghiệp vụ:** `isValid` không xác nhận schema/migration, quyền SELECT, replication lag hay một bảng cụ thể.
-- **Trên một connection dùng chung nhiều thread không kiểm soát:** JDBC Connection thường không phải resource nên được thao tác đồng thời tùy tiện; pool cấp connection theo ownership mỗi request.
+- **Before every query:** validation can be a redundant round trip, increasing latency and DB load.
+- **In the middle of a long transaction:** can introduce extra I/O inside the active transaction.
+- **As a substitute for SQL exception handling:** status can change immediately after the probe.
+- **As business readiness proof:** `isValid` does not confirm schema/migrations, `SELECT` permissions, replication lag, or a specific table.
+- **On a connection shared across threads without control:** a JDBC `Connection` is generally not a resource to operate on concurrently at will; pools grant per-request connection ownership.
 
-Nếu đang dùng một **connection pool hiện đại**, hãy để pool quyết định **khi nào** cần validate, thay vì mỗi function nghiệp vụ lại tự ping. Code ở tầng ứng dụng nên dùng `DataSource` để mượn/trả connection và xử lý đúng lỗi thực tế.
+If using a **modern connection pool**, let the pool decide **when** to validate, rather than having every business function ping manually. Application-layer code should use `DataSource` to borrow/return connections and handle real errors properly.
 
-## 7. Ví dụ Java 17+ tự chạy: mô phỏng trạng thái của JDBC Connection
+## 7. Self-Runnable Java 17+ Example: Simulating JDBC Connection States
 
-### 7.1. Vì sao ví dụ này dùng test double?
+### 7.1. Why Does This Example Use a Test Double?
 
-JDK cung cấp `java.sql` nhưng **không tự đi kèm một JDBC driver và database hoạt động cho tất cả môi trường**. Một chương trình muốn chứng minh mạng thật phải có DB server, driver JAR, credentials và kết nối mà người học có thể truy cập.
+The JDK provides `java.sql` but **does not bundle a working JDBC driver and database for every environment**. A program proving real networking needs a DB server, driver JAR, credentials, and reachable connectivity for the learner.
 
-Để đảm bảo bài học có **ví dụ hoàn chỉnh, tự biên dịch và chạy được chỉ với Java 17+**, phần này dùng **dynamic proxy mô phỏng `Connection`**. Nó kiểm tra **logic ứng dụng** quanh `isValid`, không giả mạo việc đã thực hiện một DB round trip thật.
+To ensure the lesson has a **complete, self-compiling, and runnable example using only Java 17+**, this section uses a **dynamic proxy simulating `Connection`**. It verifies **application logic** around `isValid`, without pretending to have performed a real DB round trip.
 
-Test double mô phỏng:
+The test double simulates:
 
-- Connection đang mở và backend reachable → `isValid(2) == true`.
-- Backend được đánh dấu unreachable nhưng connection chưa bị gọi `close()` → `isClosed() == false`, `isValid(2) == false`.
-- Probe gặp lỗi driver → ném `SQLException`.
-- Timeout âm → ném `SQLException` với SQLState mô phỏng `HY092`.
-- Gọi `close()` → `isClosed() == true` và `isValid(2) == false`.
+- Open connection and reachable backend → `isValid(2) == true`.
+- Backend marked unreachable while `close()` has not been called on the connection → `isClosed() == false`, `isValid(2) == false`.
+- Probe encounters driver error → throws `SQLException`.
+- Negative timeout → throws `SQLException` with simulated SQLState `HY092`.
+- Calling `close()` → `isClosed() == true` and `isValid(2) == false`.
 
-**Giới hạn:** test double dùng `AtomicBoolean` để tạo trạng thái, **không đáp ứng yêu cầu round trip của một JDBC driver production**; nó chỉ được dùng cho unit/demo test. Phần 8 có ví dụ kết nối database thật khi người đọc có driver và DB.
+**Limitations:** the test double uses `AtomicBoolean` to represent state and **does not fulfill the round-trip requirement of a production JDBC driver**; it is strictly for unit/demo testing. Section 8 provides a real-database example for readers who have a driver and DB.
 
-### 7.2. Source hoàn chỉnh: `JdbcHealthDemo.java`
+### 7.2. Complete Source: `JdbcHealthDemo.java`
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -425,37 +426,37 @@ public class JdbcHealthDemo {
 }
 ~~~
 
-Các import đều thuộc Java SE. `Proxy.newProxyInstance(...)` tạo một object triển khai `Connection` mà không cần tự viết hàng chục method của interface. `InvocationHandler` nhận tên method và mô phỏng chỉ những lời gọi cần thiết:
+All imports belong to Java SE. `Proxy.newProxyInstance(...)` creates an object implementing `Connection` without writing dozens of interface methods by hand. `InvocationHandler` receives the method name and simulates only the necessary calls:
 
-- `isValid` kiểm tra timeout và trạng thái giả lập.
-- `isClosed` đọc biến trạng thái đóng.
-- `close` chuyển trạng thái đóng; `try-with-resources` gọi method này.
-- Các JDBC methods khác ném `SQLFeatureNotSupportedException` để không bị hiểu nhầm là có khả năng query database thật.
+- `isValid` checks the timeout and simulated state.
+- `isClosed` reads the closed state variable.
+- `close` transitions the closed state; `try-with-resources` calls this method.
+- Other JDBC methods throw `SQLFeatureNotSupportedException` so they are not mistaken for real database query capabilities.
 
-`AtomicBoolean` ở đây cho phép điều chỉnh trạng thái test rõ ràng. Nó **không chứng minh một connection thật nên được chia sẻ giữa nhiều thread**.
+`AtomicBoolean` here lets test state be adjusted cleanly. It **does not prove a real connection should be shared across threads**.
 
-### 7.3. Phương thức `check(...)` và ba trạng thái
+### 7.3. The `check(...)` Method and Three States
 
-Thay vì chỉ trả `boolean`, hàm demo phân biệt:
+Instead of returning only a `boolean`, the demo function distinguishes:
 
-| Trạng thái | Diễn giải |
+| State | Interpretation |
 | --- | --- |
-| `Health.VALID` | Driver/test double xác nhận connection hợp lệ tại thời điểm probe |
-| `Health.INVALID` | `isValid` trả false — không thể tin cậy connection để dùng tiếp |
-| `Health.ERROR` | `isValid` phát `SQLException`, cần chẩn đoán; không coi connection đã được xác nhận |
+| `Health.VALID` | Driver/test double confirmed the connection was valid at probe time |
+| `Health.INVALID` | `isValid` returned false — connection cannot be trusted for further use |
+| `Health.ERROR` | `isValid` threw `SQLException`, requiring diagnosis; do not treat the connection as confirmed |
 
-Điểm mạnh của ba trạng thái là dễ phân loại **metrics/logs** trong test. Tuy nhiên ứng dụng production **không nên luôn nuốt `SQLException`** như phương thức demo: nơi có chẩn đoán và phục hồi cần ghi nhận SQLState, nguyên nhân và quyết định có thay connection/thoát request hay không. Hàm demo dùng enum chỉ để output ổn định, tránh log hệ thống phụ thuộc driver.
+The advantage of three states is easy classification for **metrics/logs** in tests. However, production applications **should not always swallow `SQLException`** like the demo method: where diagnosis and recovery are needed, record SQLState, cause, and whether to replace the connection/abort the request. The demo function uses an enum solely for deterministic output without driver-dependent system logs.
 
-### 7.4. Biên dịch và chạy
+### 7.4. Compile and Run
 
-Lưu file đúng tên `JdbcHealthDemo.java` rồi chạy:
+Save the file with exact name `JdbcHealthDemo.java` and run:
 
 ~~~sh
 javac --release 17 JdbcHealthDemo.java
 java JdbcHealthDemo
 ~~~
 
-**Stdout chính xác** (đã biên dịch bằng JDK 24 với `--release 17` và chạy):
+**Exact stdout** (compiled with JDK 24 using `--release 17` and executed):
 
 ~~~text
 Initially closed: false
@@ -468,23 +469,23 @@ Closed after try-with-resources: true
 After close: INVALID
 ~~~
 
-Các dòng trên được tạo từ **mô phỏng được kiểm soát**, không phải phép đo một database thật.
+These lines were generated from a **controlled simulation**, not measurements of a real database.
 
-### 7.5. Điều cần rút ra từ output
+### 7.5. Takeaways from the Output
 
-1. Hai dòng đầu cho thấy trạng thái bình thường: object chưa đóng và validation xác nhận hợp lệ.
-2. `Closed after simulated outage: false` rồi `After simulated outage: INVALID` chứng minh **`isClosed` không thay thế `isValid`**.
-3. `On simulated SQLException: ERROR` cho thấy nhánh exception cần được xử lý riêng.
-4. `HY092` là **SQLState do test double đặt ra**, minh họa cách thu thập mã lỗi; không phải cam kết rằng mọi JDBC driver dùng đúng SQLState ấy cho timeout âm.
-5. `try-with-resources` gọi `close` nên output cuối báo object đã đóng và không còn hợp lệ.
+1. The first two lines show normal state: the object is unclosed and validation confirms validity.
+2. `Closed after simulated outage: false` followed by `After simulated outage: INVALID` proves **`isClosed` does not replace `isValid`**.
+3. `On simulated SQLException: ERROR` shows the exception branch needs separate handling.
+4. `HY092` is a **SQLState chosen by the test double**, illustrating error-code collection; it is not a promise that every JDBC driver uses that exact SQLState for negative timeouts.
+5. `try-with-resources` invokes `close`, so the final output reports the object is closed and no longer valid.
 
-**Phạm vi kiểm thử:** mọi nhánh demo đã chạy đúng với Java 17 syntax. Để xác minh mạng thật, driver và database là điều kiện bên ngoài; không suy ra từ mock rằng một driver production đã được chứng thực hoạt động.
+**Testing scope:** all demo branches ran properly with Java 17 syntax. Verifying real networking, drivers, and databases relies on external conditions; do not infer from a mock that a production driver has been verified.
 
-## 8. Ví dụ thứ hai: gọi `isValid` trên database thật khi có JDBC driver
+## 8. Second Example: Calling `isValid` on a Real Database with a JDBC Driver
 
-Dùng `DriverManager` giúp minh họa nhanh một phép probe thực. Trong ứng dụng server lâu dài, **`DataSource` và connection pool thường là lựa chọn tốt hơn**; `DriverManager` chủ yếu tiện cho công cụ nhỏ, test hoặc code học tập.
+Using `DriverManager` quickly demonstrates a real probe. In long-lived server applications, **`DataSource` and a connection pool are usually better choices**; `DriverManager` is mainly convenient for small tools, tests, or learning code.
 
-### 8.1. Chương trình `LiveJdbcProbe.java`
+### 8.1. Program `LiveJdbcProbe.java`
 
 ~~~java
 import java.sql.Connection;
@@ -518,71 +519,71 @@ public class LiveJdbcProbe {
 }
 ~~~
 
-**Lệnh biên dịch thuần JDK:**
+**Pure-JDK compile command:**
 
 ~~~sh
 javac --release 17 LiveJdbcProbe.java
 ~~~
 
-Đã biên dịch thành công với JDK 24, không cần driver JAR ở **thời điểm compile** vì chương trình chỉ tham chiếu các interface JDBC chuẩn.
+Compiled successfully with JDK 24, needing no driver JAR at **compile time** because the program references only standard JDBC interfaces.
 
-Nếu **chưa cung cấp `JDBC_URL`**, lệnh:
+If **`JDBC_URL` is not provided**, the command:
 
 ~~~sh
 java LiveJdbcProbe
 ~~~
 
-in **stdout chính xác**:
+prints the **exact stdout**:
 
 ~~~text
 Set JDBC_URL and provide a JDBC driver.
 ~~~
 
-Đã kiểm thử nhánh không có cấu hình. Đây là nhánh phòng vệ, **không** thực hiện kết nối database.
+The unconfigured branch was tested. This is a defensive branch and does **not** connect to a database.
 
-### 8.2. Chạy với một driver thật
+### 8.2. Running with a Real Driver
 
-Khi đã có database, driver JAR tương thích và credentials, cấu hình biến môi trường `JDBC_URL`, `JDBC_USER`, `JDBC_PASSWORD`. Ví dụ URL dành cho PostgreSQL:
+Once you have a database, a compatible driver JAR, and credentials, configure environment variables `JDBC_URL`, `JDBC_USER`, and `JDBC_PASSWORD`. Example URL for PostgreSQL:
 
 ~~~text
 jdbc:postgresql://localhost:5432/appdb
 ~~~
 
-Đây là **ví dụ cú pháp URL**, không phải khẳng định trên máy học có một PostgreSQL server ở đó. Hãy dùng hostname/database thật của môi trường mà bạn có quyền truy cập.
+This is an **example URL syntax**, not a claim that a PostgreSQL server exists there on the learner's machine. Use the real hostname/database of an environment you have permission to access.
 
-Đưa driver vào runtime classpath. Trên Linux/macOS, **mẫu lệnh**:
+Place the driver on the runtime classpath. On Linux/macOS, **command template**:
 
 ~~~sh
 java -cp ".:/path/to/postgresql-driver.jar" LiveJdbcProbe
 ~~~
 
-Trên Windows PowerShell/cmd, dấu phân cách classpath là `;`:
+On Windows PowerShell/cmd, the classpath separator is `;`:
 
 ~~~powershell
 java -cp ".;C:\drivers\postgresql-driver.jar" LiveJdbcProbe
 ~~~
 
-Những đường dẫn driver trong hai lệnh là **ví dụ để thay bằng đường dẫn JAR thực tế**, không phải file đã được tạo sẵn.
+The driver paths in these two commands are **examples to replace with your actual JAR path**, not pre-existing files.
 
-Nếu kết nối được thiết lập và driver xác nhận hợp lệ, stdout:
+If the connection succeeds and the driver confirms validity, stdout is:
 
 ~~~text
 Reachable now: true
 ~~~
 
-Nếu driver trả false, chương trình in `Reachable now: false` rồi ném `SQLException` với thông báo đã viết. Nếu không kết nối được, `DriverManager.getConnection(...)` có thể ném `SQLException` ngay **trước khi gọi `isValid`**. Không có DB/driver thực tế trong môi trường kiểm thử của bài, vì thế **chưa xác minh nhánh live database bằng runtime**.
+If the driver returns false, the program prints `Reachable now: false` and throws a `SQLException` with the written message. If connecting fails, `DriverManager.getConnection(...)` may throw `SQLException` **before `isValid` is called**. There was no live DB/driver in the lesson's test environment, so **the live database branch has not been runtime-verified**.
 
-### 8.3. Không hardcode credentials hoặc lộ thông tin trong log
+### 8.3. Do Not Hardcode Credentials or Leak Information in Logs
 
-Bài thực hành đọc credentials từ biến môi trường để tránh đặt trực tiếp trong source. Với production, cân nhắc secret manager, cấu hình TLS, IAM/database auth và luồng cấp/luân chuyển secrets. Biến môi trường cũng không phải giải pháp bảo mật tuyệt đối; giá trị có thể lộ qua cấu hình, process inspection hoặc logs nếu hệ thống vận hành sai.
+The exercise reads credentials from environment variables to avoid placing them directly in source code. For production, consider a secret manager, TLS configuration, IAM/database auth, and secret provisioning/rotation workflows. Environment variables are not an absolute security solution either; values can leak through config, process inspection, or logs if systems are misoperated.
 
-Không in URL chứa password, không log properties nguyên vẹn và không trả SQL exception chi tiết của nội bộ database cho người dùng cuối. Nếu cần log lỗi kết nối, ghi metadata đã loại dữ liệu bí mật, SQLState, vendor code và context phù hợp.
+Do not print URLs containing passwords, do not log raw properties, and do not return internal database SQL exception details to end users. When logging connection errors, record metadata stripped of secrets, along with SQLState, vendor code, and appropriate context.
 
-## 9. Dùng `DataSource` trong ứng dụng thực tế
+## 9. Using `DataSource` in Real Applications
 
-`javax.sql.DataSource` là cách cấu hình, quản lý và lấy connection được JavaDoc khuyến nghị cho nhiều ứng dụng. Một `DataSource` có thể do pool cung cấp và quản lý các kết nối vật lý ở phía sau.
+`javax.sql.DataSource` is the Javadoc-recommended way to configure, manage, and obtain connections for many applications. A `DataSource` can be backed by a pool managing physical connections underneath.
 
-Ví dụ health-check function:
+Health-check function example:
 
 ~~~java
 import java.sql.Connection;
@@ -602,47 +603,47 @@ public final class DatabaseReadiness {
 }
 ~~~
 
-Đây là **class Java 17+ hợp lệ**, nhưng cần caller cung cấp một `DataSource` thật được cấu hình. `reachable(...)` không phải test network tự chạy vì nó không tự tạo DB hoặc pool.
+This is a **valid Java 17+ class**, though the caller must supply a real configured `DataSource`. `reachable(...)` is not a self-running network test because it does not create a DB or pool itself.
 
-Ý nghĩa:
+Behavior:
 
-1. Mượn connection từ nguồn dữ liệu.
-2. Gọi validation với timeout ngắn.
-3. Khi kết thúc hoặc gặp exception, `try-with-resources` gọi `close()` trên connection đã mượn.
-4. Nếu đây là pool proxy, `close()` thường nghĩa là **trả logical connection về pool** (pool quyết định có nên loại bỏ physical connection). Không tự giả định mọi `close()` đều đóng socket vật lý.
-5. Nếu validation trả false hoặc ném exception, health result là `false`; pool/driver phải được cấu hình xử lý connection hỏng. Không cố tái sử dụng một connection vừa bị đánh dấu không an toàn.
+1. Borrows a connection from the data source.
+2. Calls validation with a short timeout.
+3. Upon completion or exception, `try-with-resources` calls `close()` on the borrowed connection.
+4. If this is a pool proxy, `close()` normally **returns the logical connection to the pool** (the pool decides whether to discard the physical connection). Never assume every `close()` tears down a physical socket.
+5. If validation returns false or throws an exception, the health result is `false`; the pool/driver must be configured to handle broken connections. Do not try to reuse a connection just marked unsafe.
 
-Trong chương trình production, có thể giữ exception để log/metrics:
+In production programs, exceptions can be preserved for logs/metrics:
 
 ~~~java
 try (Connection c = source.getConnection()) {
     if (!c.isValid(2)) {
-        // Ghi nhận failure; trả trạng thái not-ready.
+        // Record failure; return not-ready status.
     }
 } catch (SQLException e) {
-    // Ghi SQLState, vendorCode, loại lỗi nhưng không lộ secret.
+    // Log SQLState, vendorCode, error category without leaking secrets.
 }
 ~~~
 
-Đây là **snippet** có biến `source` đã được cung cấp, không phải chương trình độc lập.
+This is a **snippet** assuming `source` is already provided, not a standalone program.
 
-### 9.1. Readiness, liveness và “DB reachable” không giống nhau
+### 9.1. Readiness, Liveness, and "DB Reachable" Are Not Identical
 
-Nếu triển khai trong container orchestration:
+When deploying under container orchestration:
 
-- **Liveness:** ứng dụng còn xử lý được event loop/request cơ bản hay không. Không phải lúc nào cũng nên buộc nó phụ thuộc DB đang tạm mất.
-- **Readiness:** instance có sẵn sàng nhận traffic nghiệp vụ không; có thể phụ thuộc vào việc mượn connection và query các nguồn thiết yếu.
-- **Connection validation:** một connection cụ thể được driver xem là hợp lệ tại thời điểm ping.
+- **Liveness:** whether the application can still process its basic event loop/requests. It should not always depend on a temporarily unavailable DB.
+- **Readiness:** whether the instance is ready to receive business traffic; may depend on borrowing a connection and querying essential resources.
+- **Connection validation:** whether one specific connection is considered valid by the driver at ping time.
 
-Chỉ một `connection.isValid(2)` **không chứng minh** migrations đúng, table tồn tại, DB user có quyền đọc/ghi, replica theo kịp primary hoặc dịch vụ bên ngoài khác sẵn sàng. Với readiness có yêu cầu nghiệp vụ, cân nhắc một **read-only query tối thiểu** đúng hợp đồng hệ thống, nhưng không thay mọi health probe bằng transaction tốn kém.
+A `connection.isValid(2)` alone **does not prove** migrations succeeded, tables exist, the DB user has read/write permissions, replicas are caught up with the primary, or other external services are ready. For readiness with business requirements, consider a **minimal read-only query** matching system contracts, while avoiding turning every health probe into an expensive transaction.
 
-Tránh chạy phép kiểm tra database quá dày khiến health-check tự làm tăng tải, làm sự cố nặng hơn. Kết hợp timeout, cadence, caching ngắn và threshold theo thiết kế vận hành.
+Avoid running database checks so frequently that health checks themselves increase load and worsen outages. Combine timeouts, cadence, short caching, and thresholds per operational design.
 
-## 10. `Connection.isValid` trong connection pool
+## 10. `Connection.isValid` Inside Connection Pools
 
-Nhiều ứng dụng Java hiện đại dùng connection pool như HikariCP, Agroal hoặc pooling tích hợp trong application server. Pool duy trì một tập physical connections để giảm chi phí mở/kết nối lại database cho mỗi request.
+Many modern Java applications use connection pools like HikariCP, Agroal, or pooling built into application servers. A pool maintains a set of physical connections to reduce the cost of opening/reconnecting to the database for every request.
 
-Vai trò của pool:
+Role of the pool:
 
 ~~~text
 Pool (physical connections)
@@ -654,82 +655,82 @@ Pool (physical connections)
   v
 Borrow connection
   |
-  +--> Pool có thể kiểm tra validity theo policy
-  |    (ví dụ gọi JDBC4 Connection.isValid(timeout))
+  +--> Pool may check validity per policy
+  |    (e.g., calling JDBC4 Connection.isValid(timeout))
   |
   v
-Ứng dụng dùng logical Connection
+Application uses logical Connection
   |
   +--> SQL operations, transaction
   |
   v
 close() logical connection
   |
-  +--> Pool quyết định reuse / discard / replace
+  +--> Pool decides reuse / discard / replace
 ~~~
 
-### 10.1. `isValid` thường được pool gọi thay bạn
+### 10.1. `isValid` Is Usually Called by the Pool on Your Behalf
 
-Tài liệu HikariCP hiện hành ghi rằng, với driver JDBC4 phù hợp, nên **không cấu hình `connectionTestQuery`** và để pool dùng cơ chế validation `Connection.isValid(...)` mặc định. Điều này tránh query validation SQL tùy chỉnh không cần thiết.
+Current HikariCP documentation notes that with a compliant JDBC4 driver, you should **not configure `connectionTestQuery`** and instead let the pool use its default `Connection.isValid(...)` validation mechanism. This avoids unnecessary custom SQL validation queries.
 
-Đừng hiểu lầm: dùng pool không có nghĩa mỗi lần borrow đều bắt buộc được ping trong mọi điều kiện. Pool có các tối ưu và chính sách validation để cân bằng latency với độ an toàn, cũng như keepalive trên idle connections khi được cấu hình.
+Do not misunderstand: using a pool does not mean every single borrow must be pinged under all circumstances. Pools apply optimizations and validation policies to balance latency with safety, as well as keepalive on idle connections when configured.
 
-**Không tự xây vòng lặp ping bằng `isValid` trên tất cả physical connections của pool**, vì pool đã sở hữu lifecycle và synchronization của chúng.
+**Do not build your own loop pinging all physical connections in the pool with `isValid`**, because the pool already owns their lifecycle and synchronization.
 
-### 10.2. Các cấu hình pool quan trọng nhưng khác nhau
+### 10.2. Important Yet Distinct Pool Settings
 
-Với HikariCP, những tên cấu hình cần hiểu:
+For HikariCP, configuration names to understand:
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 | --- | --- |
-| `validationTimeout` | Giới hạn thời gian pool được phép validation (đơn vị **mili giây**) |
-| `connectionTimeout` | Thời gian mượn connection từ pool trước khi fail (mili giây) |
-| `maxLifetime` | Tuổi thọ tối đa của physical connection trong pool |
-| `idleTimeout` | Kiểm soát loại bỏ idle connections khi điều kiện pool phù hợp |
-| `keepaliveTime` | Chu kỳ ping connection nhàn rỗi để hạn chế bị hạ tầng đóng |
-| `connectionTestQuery` | Câu SQL validation tùy chỉnh khi thật sự cần; thường bỏ qua nếu JDBC4 driver hỗ trợ `isValid` |
+| `validationTimeout` | Time limit allowed for pool validation (in **milliseconds**) |
+| `connectionTimeout` | Time to borrow a connection from the pool before failing (milliseconds) |
+| `maxLifetime` | Maximum lifetime of a physical connection in the pool |
+| `idleTimeout` | Controls eviction of idle connections when pool conditions allow |
+| `keepaliveTime` | Interval for pinging idle connections to reduce drops by infrastructure |
+| `connectionTestQuery` | Custom validation SQL when truly needed; usually omitted if JDBC4 driver supports `isValid` |
 
-Không lấy số `2000` trong `validationTimeout=2000` rồi truyền vào `isValid(2000)`; cái thứ nhất là **2.000 ms**, cái thứ hai là **2.000 giây**. Pool thường có logic đổi đơn vị và kết hợp network timeout riêng.
+Do not take `2000` from `validationTimeout=2000` and pass it into `isValid(2000)`; the first is **2,000 ms**, the second is **2,000 seconds**. Pools normally handle unit conversion and combine separate network timeouts.
 
-Với một driver tốt, cấu hình connection pool đúng lifecycle/keepalive thường hữu ích hơn việc thêm một `connection.isValid` nữa vào mọi phương thức repository.
+With a good driver, configuring connection pool lifecycle/keepalive properly is usually more effective than adding another `connection.isValid` call inside every repository method.
 
-### 10.3. Chọn `maxLifetime` ngắn hơn giới hạn hạ tầng
+### 10.3. Choosing `maxLifetime` Shorter Than Infrastructure Limits
 
-Nếu database hoặc hạ tầng đóng connection sau một khoảng thời gian cố định, pool nên có chính sách retirement phù hợp thay vì để stale physical connection tồn tại quá lâu. Pool có thể tự thay connection đã hết hạn.
+If the database or infrastructure closes connections after a fixed duration, the pool should have a suitable retirement policy instead of letting stale physical connections linger too long. The pool can replace expired connections automatically.
 
-Tuy nhiên, max lifetime/idle timeout cần được xác định từ điều kiện deploy thực, không copy giá trị trên blog cho mọi hệ thống. Quan sát database connection cap, firewall idle timeout, pool sizing, failover, traffic pattern và tỷ lệ validation errors.
+However, max lifetime/idle timeout must be determined from actual deployment conditions, not copied from blog posts for every system. Observe database connection caps, firewall idle timeouts, pool sizing, failovers, traffic patterns, and validation error rates.
 
-## 11. Chiến lược lỗi và phục hồi sau khi `isValid` thất bại
+## 11. Error and Recovery Strategy After `isValid` Fails
 
-Một câu hỏi quan trọng: **isValid trả false thì có nên retry ngay trên cùng Connection?**
+An important question: **if `isValid` returns false, should you retry immediately on the same `Connection`?**
 
-Thông thường, **không**. Connection chưa được xác nhận hợp lệ, có thể bị hỏng về protocol/session state. Nếu đang sử dụng pool, trả/đóng logical handle để pool quản lý và lấy **connection mới** cho request tiếp theo theo policy retry của ứng dụng.
+Usually, **no**. The connection could not be confirmed valid and may have corrupted protocol/session state. If using a pool, return/close the logical handle for the pool to manage and acquire a **new connection** for the next attempt according to the application's retry policy.
 
-### 11.1. Retry chỉ có ý nghĩa theo transaction semantics
+### 11.1. Retrying Only Makes Sense with Transaction Semantics
 
-Giả sử đang thực hiện lệnh ghi tiền hoặc tạo đơn hàng:
+Suppose a balance update or order creation is executing:
 
 ~~~text
 START TRANSACTION
 UPDATE balances ...
-network error xảy ra khi COMMIT
+network error occurs during COMMIT
 ~~~
 
-Khi gặp lỗi, **không được tự gọi lại toàn bộ transaction mà không biết commit trước đó đã thành công chưa**. `isValid` sau lỗi không trả lời “transaction trước đã commit hay chưa”; nó chỉ kiểm tra hiện connection còn hợp lệ hay không.
+On error, **do not automatically re-run the entire transaction without knowing whether the previous commit succeeded**. `isValid` after an error does not answer "did the previous transaction commit?"; it only checks whether the connection is currently valid.
 
-Chiến lược phục hồi cần:
+A recovery strategy needs:
 
-- Phân loại lỗi có thể retry hay không (SQLState, vendor code, loại operation).
-- Dùng **idempotency key** hoặc cơ chế chống ghi trùng khi retry request quan trọng.
-- Hiểu kết quả không xác định của transaction đang chờ commit.
-- Để pool tạo connection mới nếu connection cũ bị lỗi giao thức.
-- Sử dụng backoff và giới hạn số lần thử để tránh retry storm khi database đang outage.
+- Error classification for retryability (SQLState, vendor code, operation type).
+- **Idempotency keys** or duplicate-write prevention when retrying critical requests.
+- Understanding the indeterminate outcome of an in-flight commit.
+- Letting the pool create a new connection if the old one suffered a protocol error.
+- Using backoff and retry limits to avoid retry storms during database outages.
 
-**Không biến `isValid` thành công thành giấy phép retry transaction đã thất bại mà không xem xét atomicity.**
+**Do not turn a passing `isValid` into a license to retry a failed transaction without considering atomicity.**
 
-### 11.2. `SQLState` giúp chẩn đoán nhưng không phải rule toàn năng
+### 11.2. `SQLState` Aids Diagnosis but Is Not an All-Powerful Rule
 
-`SQLException` có:
+`SQLException` provides:
 
 ~~~java
 String sqlState = e.getSQLState();
@@ -737,21 +738,21 @@ int vendorCode = e.getErrorCode();
 SQLException next = e.getNextException();
 ~~~
 
-Đây là snippet trong một `catch (SQLException e)`. Nhiều driver dùng SQLState class `08` để biểu thị các lỗi liên quan đến connection, nhưng cách báo lỗi cụ thể và vendor codes phụ thuộc driver. Không giả định mọi `SQLException` là lỗi mạng.
+This is a snippet inside a `catch (SQLException e)`. Many drivers use SQLState class `08` to denote connection-related errors, though exact reporting and vendor codes depend on the driver. Never assume every `SQLException` is a network error.
 
-Ngược lại, `SQLException` do dữ liệu vi phạm unique constraint không mặc nhiên có nghĩa connection cần bị bỏ. Pool có logic phát hiện exception làm connection không còn dùng được; đừng override cơ chế đó chỉ bằng một `catch` chung.
+Conversely, a `SQLException` caused by data violating a unique constraint does not automatically mean the connection must be discarded. Pools have logic to detect exceptions that render a connection unusable; do not override that mechanism with a blanket `catch`.
 
-### 11.3. Khi `close()` cũng phát exception
+### 11.3. When `close()` Also Throws an Exception
 
-`Connection.close()` khai báo `throws SQLException`. `try-with-resources` đảm bảo cố đóng resource khi rời scope. Nếu vừa có lỗi nghiệp vụ vừa có lỗi đóng connection, Java có cơ chế **suppressed exceptions**; đừng chỉ nhìn exception ngoài cùng rồi làm mất nguyên nhân.
+`Connection.close()` declares `throws SQLException`. `try-with-resources` guarantees attempting to close the resource when leaving scope. If both a business error and a connection-close error occur, Java provides **suppressed exceptions**; do not inspect only the outermost exception and lose the root cause.
 
-Nếu dùng pool, `close()` thường trả handle; nếu lỗi xảy ra khi trả về pool, cần xử lý theo tiêu chuẩn framework. Không nuốt hết lỗi và vẫn báo success cho transaction.
+When using a pool, `close()` normally returns the handle; if an error occurs while returning to the pool, handle it per framework standards. Never swallow all errors and still report transaction success.
 
-## 12. Cần kiểm tra trạng thái kết nối lúc nào trong transaction?
+## 12. When Should Connection Health Be Checked in a Transaction?
 
-### 12.1. Trước transaction
+### 12.1. Before the Transaction
 
-Lúc pool cho mượn connection, validation có thể hữu ích nếu connection đã idle lâu. Sau đó ứng dụng bắt đầu transaction.
+When the pool lends a connection, validation can be helpful if the connection has been idle for a long time. Afterward, the application starts the transaction.
 
 ~~~text
 borrow -> (pool validates if needed) -> begin transaction
@@ -760,80 +761,80 @@ borrow -> (pool validates if needed) -> begin transaction
                                   -> return connection
 ~~~
 
-Một lần kiểm tra hợp lý tại ranh giới lifecycle có thể phát hiện stale sessions trước khi business SQL gặp lỗi. Nhưng **không có bảo đảm 100%** do network có thể ngắt sau validation.
+A reasonable check at the lifecycle boundary can catch stale sessions before business SQL hits an error. Yet there is **no 100% guarantee** because the network can drop after validation.
 
-### 12.2. Trong transaction
+### 12.2. Inside the Transaction
 
-Vì validation query của driver phải thực thi **trong current transaction context**, chèn `isValid` nhiều lần giữa các thao tác có thể tăng latency và khiến transaction giữ locks lâu hơn.
+Because a driver's validation query must execute **in the current transaction context**, inserting `isValid` repeatedly between operations can increase latency and make the transaction hold locks longer.
 
-Không dùng `isValid` như heartbeat cho transaction kéo dài. Nếu một transaction phải tồn tại lâu, nên xem lại thiết kế nghiệp vụ/timeout/connection ownership; transaction dài thường tiềm ẩn rủi ro khác ngoài health validation.
+Do not use `isValid` as a heartbeat for long-running transactions. If a transaction must stay open for a long time, revisit business design/timeouts/connection ownership; long transactions typically carry risks beyond health validation.
 
-### 12.3. Khi transaction thất bại
+### 12.3. When a Transaction Fails
 
-Sau `SQLException` nghiêm trọng trong transaction:
+After a severe `SQLException` in a transaction:
 
-- Đừng mặc định rollback có thể luôn thành công nếu connection đã mất liên lạc.
-- Không cố tiếp tục dùng connection chỉ vì `isClosed()` vẫn false.
-- Nếu trạng thái commit không rõ, cần reconcile với dữ liệu/idempotency theo nghiệp vụ.
-- Để pool/driver quyết định có loại bỏ physical connection và tái tạo session hay không.
-- Bổ sung logging đúng lớp để phân biệt DB outage với business constraint errors.
+- Do not assume rollback can always succeed if the connection has lost connectivity.
+- Do not try to keep using the connection just because `isClosed()` is still false.
+- If commit status is indeterminate, reconcile with data/idempotency per business rules.
+- Let the pool/driver decide whether to discard the physical connection and recreate the session.
+- Add properly layered logging to distinguish DB outages from business constraint errors.
 
-## 13. Testing: không trộn unit test giả lập với integration test thật
+## 13. Testing: Do Not Mix Mock Unit Tests with Real Integration Tests
 
-Bài này gồm hai cấp kiểm thử có mục tiêu riêng.
+This lesson covers two testing tiers with distinct goals.
 
-| Cấp | Test cái gì? | Cần database thật? |
+| Tier | What is tested? | Needs real database? |
 | --- | --- | --- |
-| Unit test với dynamic proxy | Code xử lý true/false/SQLException, closed state, timeout âm | **Không** |
-| Driver integration test | Driver thực sự gửi validation round trip và áp timeout | **Có** |
-| Pool integration test | Pool loại stale connections và cấp connection mới | **Có** |
-| Fault injection | Đóng TCP, restart DB, network partition, idle timeout | **Có hạ tầng kiểm thử an toàn** |
-| Production monitoring | Tỷ lệ validation failures, borrow wait, failover, pool exhaustion | **Có** |
+| Unit test with dynamic proxy | Code handling true/false/`SQLException`, closed state, negative timeout | **No** |
+| Driver integration test | Driver actually sending a validation round trip and enforcing timeout | **Yes** |
+| Pool integration test | Pool evicting stale connections and supplying fresh ones | **Yes** |
+| Fault injection | TCP drop, DB restart, network partition, idle timeout | **Needs safe test infrastructure** |
+| Production monitoring | Validation failure rate, borrow wait, failover, pool exhaustion | **Yes** |
 
-### 13.1. Unit tests quan trọng
+### 13.1. Important Unit Tests
 
-Mẫu proxy ở mục 7 có thể được trích thành test fixture. Một bộ test nên bao gồm:
+The proxy pattern in section 7 can be extracted into a test fixture. A test suite should cover:
 
-1. `isClosed=false` và `isValid=true` ở trạng thái bình thường.
-2. Backend unreachable nhưng `isClosed=false`; `isValid=false`.
-3. Driver probe throws `SQLException`; ứng dụng không báo `VALID`.
-4. `isValid(-1)` gây `SQLException`.
-5. `close()` được gọi khi thoát `try-with-resources`.
-6. Sau đóng, `isClosed=true` và `isValid=false`.
-7. Không reuse connection sau khi đã nhận kết quả invalid/error.
-8. Kiểm tra timeout được truyền **theo giây**, không nhầm milliseconds.
+1. `isClosed=false` and `isValid=true` in normal state.
+2. Backend unreachable yet `isClosed=false`; `isValid=false`.
+3. Driver probe throws `SQLException`; application does not report `VALID`.
+4. `isValid(-1)` triggers `SQLException`.
+5. `close()` is called on exiting `try-with-resources`.
+6. After close, `isClosed=true` and `isValid=false`.
+7. Connection is not reused after receiving an invalid/error result.
+8. Timeout is passed **in seconds**, not confused with milliseconds.
 
-**Đây mới là kiểm thử logic application**, không xác nhận tính tuân thủ JDBC của một driver bên ngoài.
+**This only tests application logic**, and does not verify JDBC compliance of an external driver.
 
-### 13.2. Integration tests có giá trị thực tế
+### 13.2. Practical Integration Tests
 
-Khi có database thử nghiệm:
+When a test database is available:
 
-1. Mở connection qua driver được sử dụng trong production.
-2. Xác minh `isValid(2)` trả true trên connection vừa mở.
-3. Tạo tình huống DB đóng session hoặc kill connection được phép trong **test environment**.
-4. Xác minh lời gọi `isValid(timeout)` tiếp theo trả false hoặc phát lỗi mà code/pool xử lý an toàn.
-5. Đo **thời gian elapsed** thực tế và xác nhận timeout được driver/pool áp hợp lý.
-6. Xác minh connection cũ không được tái sử dụng sau khi health check thất bại.
-7. Lấy connection mới và xác nhận recovery sau khi DB trở lại.
-8. Kiểm tra transaction đang mở hoặc failover trong phạm vi tài nguyên kiểm thử.
-9. Kiểm tra health/liveness không gây retry storm hoặc leak resources.
+1. Open a connection using the production driver.
+2. Verify `isValid(2)` returns true on a newly opened connection.
+3. Trigger an authorized DB session close or connection kill in the **test environment**.
+4. Verify the next `isValid(timeout)` call returns false or throws an error handled safely by code/pool.
+5. Measure **actual elapsed time** and verify the driver/pool enforces the timeout reasonably.
+6. Verify the old connection is not reused after a failed health check.
+7. Acquire a new connection and confirm recovery once the DB returns.
+8. Test open transactions or failover within test resource boundaries.
+9. Verify health/liveness checks do not trigger retry storms or leak resources.
 
-Không thực hiện thử ngắt TCP, stop DB hoặc kill sessions trên production chỉ để chứng minh ví dụ.
+Never test TCP drops, DB stops, or session kills on production just to verify an example.
 
-### 13.3. Không suy luận thất bại từ việc network request thiếu phản hồi đúng một lần
+### 13.3. Do Not Infer Outage From a Single Unanswered Network Request
 
-Trong distributed systems, một validation timeout có thể là kết quả của network latency spike, server overload hoặc đường mạng tạm không ổn định. Vì thế:
+In distributed systems, a validation timeout can result from a network latency spike, server overload, or transient link instability. Therefore:
 
-- **Một physical connection có lỗi** → không tái sử dụng connection ấy khi chưa được xác nhận.
-- **Database service có outage toàn hệ thống** → cần tín hiệu tổng hợp qua nhiều connection/request/metrics, không kết luận chỉ từ một probe.
-- **Readiness/liveness** → dùng threshold và backoff phù hợp, tránh chuyển instance liên tục giữa ready/not-ready khi jitter.
+- **One failing physical connection** → do not reuse that connection until verified.
+- **System-wide database service outage** → requires aggregated signals across multiple connections/requests/metrics, not a conclusion from a single probe.
+- **Readiness/liveness** → use appropriate thresholds and backoff to avoid flapping instances between ready/not-ready on jitter.
 
-Trong thiết kế production, nên theo dõi thời gian mất kết nối, tỷ lệ kết nối hỏng, latency của pool borrow và số lỗi SQLState thay vì log một boolean trơ trọi.
+In production designs, track disconnection durations, broken-connection rates, pool borrow latency, and SQLState error counts rather than logging a bare boolean.
 
-## 14. Observability: ghi gì khi validation thất bại?
+## 14. Observability: What to Record When Validation Fails?
 
-Một sự kiện health failure hữu ích có thể có:
+A useful health failure event might include:
 
 ~~~text
 timestamp
@@ -842,101 +843,101 @@ database_role_or_alias
 validation_timeout_seconds
 elapsed_ms
 result = false | SQLException
-sql_state (nếu có)
-vendor_error_code (nếu có)
-driver_version (ở mức cấu hình/metadata)
+sql_state (if available)
+vendor_error_code (if available)
+driver_version (at config/metadata level)
 pool_active / pool_idle / pool_pending
 ~~~
 
-Đây là **schema telemetry minh họa**, không phải một format mặc định của JDBC.
+This is an **illustrative telemetry schema**, not a default JDBC format.
 
-Quy tắc bảo mật:
+Security rules:
 
-- Không log password, access token hoặc toàn bộ `Properties` kết nối.
-- Cẩn thận URL JDBC nếu URL chứa credentials/secret/hostname nhạy cảm.
-- Không ghi mỗi ping thành log error nếu pool thực hiện health check thường xuyên; ưu tiên counters, histograms và rate-limited diagnostics.
-- Không dùng exception message thô làm metric label có cardinality không giới hạn.
-- Ghi rõ kết quả **validation** khác với **business query failure**.
+- Do not log passwords, access tokens, or entire connection `Properties`.
+- Be careful with JDBC URLs if they contain credentials/secrets/sensitive hostnames.
+- Do not log every ping as an error if the pool performs frequent health checks; prefer counters, histograms, and rate-limited diagnostics.
+- Do not use raw exception messages as metric labels with unbounded cardinality.
+- Clearly distinguish **validation** failures from **business query failures**.
 
-Nếu dùng HikariCP, pool đã xuất nhiều chỉ số liên quan đến borrow, active, idle, pending và connection timeouts; tận dụng integration metrics sẵn có thay vì tự mở nhiều connection chỉ để đo health.
+If using HikariCP, the pool already exports metrics covering borrow, active, idle, pending, and connection timeouts; leverage built-in integration metrics instead of opening extra connections just to measure health.
 
-## 15. Các lỗi phổ biến và cách sửa
+## 15. Common Mistakes and How to Fix Them
 
-| Sai lầm | Tại sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Dùng `!connection.isClosed()` như health check | Chưa đóng cục bộ không chứng minh mạng còn hoạt động | `isValid(timeout)` khi thực sự cần check |
-| Dùng `isValid(0)` để “không chờ” | `0` nghĩa là **không áp timeout** | Số giây dương phù hợp |
-| Truyền `2000` vào `isValid` vì nghĩ mili giây | Thành 2.000 giây | Phân biệt timeout seconds vs pool milliseconds |
-| Dùng `isValid(-1)` | Không hợp lệ, gây `SQLException` | Validate cấu hình timeout trước |
-| Coi `isValid(true)` như bảo đảm query sau sẽ chạy | TOCTOU: tình trạng mạng có thể đổi | Bắt lỗi SQL tại operation thực |
-| Tự chạy `SELECT 1` ở mọi repository | Query dư thừa, có thể không portable | Để driver/pool dùng `isValid` |
-| Ping trước mỗi statement | Latency và DB load tăng | Pool quản lý validation theo lifecycle |
-| Dùng một connection đã `isValid=false` | Không có xác nhận an toàn | Trả/bỏ connection, mượn connection mới |
-| Ném mọi `SQLException` vào nhóm “mất kết nối” | Có cả lỗi dữ liệu/schema/quyền | Phân loại SQLState/vendor/operation |
-| Retry write transaction sau lỗi mạng một cách mù quáng | Có thể gây ghi trùng hoặc double-commit effect | Idempotency và recovery theo nghiệp vụ |
-| Gọi `isValid` trong transaction như heartbeat liên tục | Tốn I/O, chạy trong current transaction | Probe ở ranh giới hợp lý |
-| Đặt `setNetworkTimeout` không xem pool policy | Tác động lên mọi DB requests/driver lifecycle | Cấu hình ở pool/driver và test |
-| Dùng test double và tuyên bố DB thật đã reachable | Mock chỉ mô phỏng trạng thái | Integration test với driver/server thật |
-| Không đóng/trả connection khi check xong | Leak pool slots/sessions | `try-with-resources` |
-| Coi `isValid` là kiểm tra quyền hoặc schema | Nó chỉ xác minh validity của connection | Readiness/business checks chuyên biệt |
-| Log password trong sự cố connection | Lộ dữ liệu nhạy cảm | Structured logs có redaction |
+| Using `!connection.isClosed()` as a health check | Locally unclosed does not prove network is alive | Use `isValid(timeout)` when a check is truly needed |
+| Using `isValid(0)` to "not wait" | `0` means **apply no timeout** | Use an appropriate positive number of seconds |
+| Passing `2000` to `isValid` thinking milliseconds | Becomes 2,000 seconds | Distinguish seconds timeouts vs. pool milliseconds |
+| Using `isValid(-1)` | Invalid, throws `SQLException` | Validate timeout config beforehand |
+| Treating `isValid(true)` as a guarantee the next query will run | TOCTOU: network state can change | Catch SQL errors at the real operation |
+| Running `SELECT 1` manually in every repository | Redundant query, potentially non-portable | Let driver/pool use `isValid` |
+| Pinging before every statement | Latency and DB load increase | Let the pool manage validation by lifecycle |
+| Reusing a connection with `isValid=false` | No safety confirmation | Return/discard connection, borrow a new one |
+| Putting every `SQLException` into "connection lost" | Includes data/schema/permission errors | Classify by SQLState/vendor/operation |
+| Blindly retrying write transactions after network error | Can cause duplicate writes or double-commit effects | Business-level idempotency and recovery |
+| Calling `isValid` inside a transaction as a continuous heartbeat | Costs I/O, runs in current transaction | Probe at reasonable boundaries |
+| Setting `setNetworkTimeout` ignoring pool policy | Affects all DB requests/driver lifecycle | Configure at pool/driver level and test |
+| Using a test double and claiming real DB is reachable | Mock only simulates state | Integration test with real driver/server |
+| Not closing/returning connection after checking | Leaks pool slots/sessions | `try-with-resources` |
+| Treating `isValid` as a permission or schema check | It only verifies connection validity | Dedicated readiness/business checks |
+| Logging passwords during connection incidents | Leaks sensitive data | Structured logs with redaction |
 
-## 16. Câu hỏi kiểm tra kiến thức
+## 16. Knowledge Check Questions
 
-**Câu 1.** Vì sao `connection.isClosed() == false` chưa đủ để kết luận DB còn reachable?
+**Question 1.** Why is `connection.isClosed() == false` insufficient to conclude the DB is reachable?
 
-**Trả lời:** `isClosed` mô tả trạng thái đóng của object và không thực hiện phép xác minh database bắt buộc. Network/session có thể mất trong khi object chưa biết; `isValid` yêu cầu driver xác nhận qua query hoặc cơ chế thích hợp.
+**Answer:** `isClosed` describes the object's closed state and does not perform a mandatory database verification. Network/session loss can occur unbeknownst to the object; `isValid` asks the driver to verify via query or suitable mechanism.
 
-**Câu 2.** `connection.isValid(2)` dùng đơn vị gì?
+**Question 2.** What unit does `connection.isValid(2)` use?
 
-**Trả lời:** **Hai giây** cho operation validation theo hợp đồng JDBC. Không phải hai mili giây.
+**Answer:** **Two seconds** for the validation operation per JDBC contract. Not two milliseconds.
 
-**Câu 3.** `isValid(0)` có nghĩa gì?
+**Question 3.** What does `isValid(0)` mean?
 
-**Trả lời:** Không áp timeout qua tham số validation này. Nó không bảo đảm trả về ngay; cần lưu ý các timeout khác của driver/OS.
+**Answer:** No timeout applied via this validation parameter. It does not guarantee immediate return; other driver/OS timeouts still apply.
 
-**Câu 4.** Khi timeout validation hết hạn trước khi operation hoàn tất, `isValid` trả gì theo JavaDoc?
+**Question 4.** When the validation timeout expires before completion, what does `isValid` return per Javadoc?
 
-**Trả lời:** `false`. Khi tham số timeout âm, API nêu trường hợp `SQLException`.
+**Answer:** `false`. When the timeout parameter is negative, the API specifies `SQLException`.
 
-**Câu 5.** Driver có được implement `isValid` bằng cách chỉ đọc một flag “chưa close” mà không xác nhận database không?
+**Question 5.** May a driver implement `isValid` simply by reading an "unclosed" flag without checking the database?
 
-**Trả lời:** Không đáp ứng hợp đồng JDBC thật. Driver phải gửi query hoặc một cơ chế **thực sự xác minh** connection còn hợp lệ.
+**Answer:** It would not satisfy the real JDBC contract. The driver must send a query or use a mechanism that **genuinely verifies** the connection is still valid.
 
-**Câu 6.** `isValid` thực thi query trong transaction nào?
+**Question 6.** Under which transaction does `isValid` execute its query?
 
-**Trả lời:** Nếu driver dùng query để validate, query ấy chạy trong **current transaction context** của connection theo JavaDoc.
+**Answer:** If the driver uses a query to validate, that query runs in the connection's **current transaction context** per Javadoc.
 
-**Câu 7.** Sau `isValid(true)`, câu `UPDATE` ngay sau đó có chắc chắn thành công không?
+**Question 7.** After `isValid(true)`, is an immediate `UPDATE` guaranteed to succeed?
 
-**Trả lời:** Không. Connection/mạng có thể lỗi giữa hai operation; business SQL phải xử lý `SQLException` và transaction outcome đúng cách.
+**Answer:** No. Connection/network can fail between the two operations; business SQL must handle `SQLException` and transaction outcomes properly.
 
-**Câu 8.** Dùng HikariCP với driver JDBC4 đạt chuẩn, có nên luôn khai báo `connectionTestQuery=SELECT 1`?
+**Question 8.** When using HikariCP with a compliant JDBC4 driver, should you always set `connectionTestQuery=SELECT 1`?
 
-**Trả lời:** Không. Tài liệu HikariCP khuyến nghị để pool dùng `Connection.isValid` mặc định nếu driver hỗ trợ đúng chuẩn; query tùy chỉnh chỉ khi có yêu cầu đặc thù.
+**Answer:** No. HikariCP documentation recommends letting the pool use `Connection.isValid` by default when the driver supports the standard; custom queries are only for special requirements.
 
-**Câu 9.** `HikariCP.validationTimeout=2000` tương đương `Connection.isValid(2000)` không?
+**Question 9.** Is `HikariCP.validationTimeout=2000` equivalent to `Connection.isValid(2000)`?
 
-**Trả lời:** Không. `validationTimeout` tính bằng **mili giây**; `isValid` tính bằng **giây**.
+**Answer:** No. `validationTimeout` is in **milliseconds**; `isValid` is in **seconds**.
 
-**Câu 10.** Nếu `isValid` trả false trong khi transaction vừa COMMIT bị ngắt mạng, có thể xác định COMMIT chắc chắn chưa thành công không?
+**Question 10.** If `isValid` returns false after a `COMMIT` lost network connectivity, can you be sure the `COMMIT` failed?
 
-**Trả lời:** Không. Validation chỉ kiểm tra khả năng sử dụng connection ở thời điểm gọi; kết quả transaction trước có thể không xác định. Cần cơ chế reconcile/idempotency.
+**Answer:** No. Validation only tests connection usability at call time; the previous transaction's outcome may be indeterminate. Reconcile/idempotency mechanisms are required.
 
-**Câu 11.** Mock `Connection` ở mục 7 có chứng minh JDBC driver thật áp timeout được không?
+**Question 11.** Does the mock `Connection` in section 7 prove a real JDBC driver enforces timeouts?
 
-**Trả lời:** Không. Nó kiểm tra logic ứng dụng và các nhánh kết quả; chỉ integration test trên driver/database thật mới kiểm tra round trip/timeout thực tế.
+**Answer:** No. It tests application logic and result branches; only integration tests on a real driver/database test actual round trips and timeouts.
 
-**Câu 12.** Một readiness check đã trả true thì DB đã có schema phù hợp và đầy đủ quyền nghiệp vụ chưa?
+**Question 12.** Once a readiness check returns true, does the DB definitely have the right schema and full business permissions?
 
-**Trả lời:** Chưa chắc. `isValid` chỉ xác nhận connection, không xác minh bảng, migration, quyền và các dependency khác.
+**Answer:** Not necessarily. `isValid` only confirms the connection, not tables, migrations, permissions, or other dependencies.
 
-**Ghi nhớ:** Với JDBC hiện đại, **`Connection.isValid(timeout)` là API chuẩn kiểm tra connection**, `timeout` tính bằng **giây** và phải không âm. `isClosed` không phải health check; `isValid` cũng không bảo đảm công việc sau đó sẽ thành công. Trong production, ưu tiên **pool/DataSource** quản lý validation và lifecycle, áp timeout phù hợp, tránh ping dư thừa, luôn xử lý `SQLException` của business SQL, và không retry transaction không idempotent một cách mù quáng.
+**Remember:** In modern JDBC, **`Connection.isValid(timeout)` is the standard API for checking a connection**, with `timeout` in **seconds** and non-negative. `isClosed` is not a health check; nor does `isValid` guarantee subsequent work will succeed. In production, prefer **pools/`DataSource`** to manage validation and lifecycle, apply appropriate timeouts, avoid redundant pings, always handle `SQLException` on business SQL, and never blindly retry non-idempotent transactions.
 
-### Tài liệu chính thức và tham khảo hiện hành
+### Current Official Documentation and References
 
-- [Oracle Java SE 26 — java.sql.Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `isValid`, `isClosed`, `setNetworkTimeout`, transaction và `close`.
-- [Oracle Java SE 26 — java.sql.Statement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout` và các timeout thực thi.
-- [Oracle Java SE 26 — DriverManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DriverManager.html): kết nối, login timeout và service provider drivers.
-- [Oracle Java SE 26 — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): nguồn kết nối JDBC.
-- [HikariCP — tài liệu cấu hình chính thức](https://github.com/brettwooldridge/HikariCP): `validationTimeout`, `connectionTestQuery`, `keepaliveTime`, `maxLifetime`.
+- [Oracle Java SE 26 — java.sql.Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `isValid`, `isClosed`, `setNetworkTimeout`, transactions, and `close`.
+- [Oracle Java SE 26 — java.sql.Statement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout` and execution timeouts.
+- [Oracle Java SE 26 — DriverManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DriverManager.html): connections, login timeout, and service provider drivers.
+- [Oracle Java SE 26 — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): JDBC connection source.
+- [HikariCP — official configuration documentation](https://github.com/brettwooldridge/HikariCP): `validationTimeout`, `connectionTestQuery`, `keepaliveTime`, `maxLifetime`.

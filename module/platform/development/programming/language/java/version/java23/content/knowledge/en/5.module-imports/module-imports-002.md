@@ -1,40 +1,40 @@
-# Phần thực hành dùng cú pháp chính thức của Java 25 trở lên
+# Hands-On Practice Using Official Java 25+ Syntax
 
-> **Chương Import module · Java 23 — cập nhật 29/11/2026.** Cú pháp `import module M;` được giới thiệu dưới dạng **preview ở JDK 23 (JEP 476)**, tiếp tục preview ở **JDK 24 (JEP 494)** và trở thành **tính năng ngôn ngữ chính thức từ JDK 25 (JEP 511)**. Bài này **thực hành với JDK 25 LTS hoặc JDK 27**, không dùng những hướng dẫn preview cũ hoặc bật `--enable-preview` không cần thiết. Mục tiêu là dùng module imports đúng nơi, hiểu rõ ranh giới với Java Platform Module System (JPMS), và tránh lỗi trùng tên khi nhiều module cùng export kiểu có simple name giống nhau.
+> **Import module Chapter · Java 23 — updated November 29, 2026.** The `import module M;` syntax was introduced as a **preview feature in JDK 23 (JEP 476)**, remained in preview in **JDK 24 (JEP 494)**, and became an **official language feature in JDK 25 (JEP 511)**. This lesson **practices on JDK 25 LTS or JDK 27**, without relying on outdated preview guides or enabling `--enable-preview` unnecessarily. The goal is to apply module imports in the right places, understand their boundaries with the Java Platform Module System (JPMS), and avoid name collisions when multiple modules export types sharing the same simple name.
 
-## 1. Mục tiêu và kết quả đầu ra
+## 1. Objectives and Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Dùng đúng cú pháp **`import module java.base;`** trong source Java 25+ và hiểu vì sao một lệnh thay nhiều `import java.util.*`, `import java.util.function.*`, `import java.util.stream.*`.
-2. Biên dịch và chạy ứng dụng Java **không có `module-info.java`** nhưng vẫn dùng module import.
-3. Sử dụng **`import module java.sql;`**, biết public types từ những module phụ thuộc **`requires transitive`** cũng được đưa vào phạm vi on-demand.
-4. Nhận diện **name ambiguity** như `java.util.List` so với `java.awt.List`, rồi sửa bằng single-type import hoặc fully qualified name.
-5. Phân biệt **`import module M;`** và **`requires M;`**: import chỉ ảnh hưởng cách gọi tên trong compilation unit, còn requires khai báo dependency/readability trong module graph.
-6. Dùng đúng **`import module java.se;`** với **`--add-modules java.se`** trong chương trình chạy ở unnamed module, không mặc định `java.se` là root đã resolved.
-7. Biên dịch dự án **named module** có `module-info.java` với đúng module path và chạy bằng `java -m`.
-8. Lập checklist CI, source compatibility, bảo trì imports và các negative tests; hiểu rằng **module import không mở quyền truy cập nội bộ**.
+1. Correctly use **`import module java.base;`** in Java 25+ source code and understand why one statement replaces multiple `import java.util.*`, `import java.util.function.*`, and `import java.util.stream.*` lines.
+2. Compile and run a Java application **without `module-info.java`** while still using a module import.
+3. Use **`import module java.sql;`**, recognizing that public types from **`requires transitive`** dependency modules are also brought into on-demand scope.
+4. Identify **name ambiguity** such as `java.util.List` versus `java.awt.List`, and fix it using a single-type import or a fully qualified name.
+5. Distinguish **`import module M;`** from **`requires M;`**: import affects only name lookup within a compilation unit, whereas `requires` declares dependency/readability in the module graph.
+6. Properly use **`import module java.se;`** with **`--add-modules java.se`** in a program running in the unnamed module, rather than assuming `java.se` is resolved as a default root.
+7. Compile a **named module** project with `module-info.java` using the proper module path and run it via `java -m`.
+8. Build a CI checklist covering source compatibility, import maintenance, and negative tests, understanding that **module import does not open internal access**.
 
-### Phạm vi và quy ước
+### Scope and Conventions
 
-Trong bài, các chương trình có tên `*.java` dùng **cú pháp final JDK 25+**, không đụng đến API preview khác. Lệnh trong phần thực hành là **hướng dẫn chạy trong workspace riêng của người học**, không phải yêu cầu sửa thêm file trong repository module học này. Những ví dụ được đánh dấu **“cố ý sai”** chỉ dùng để quan sát lỗi compiler; **không** được đưa vào build phát hành.
+In this lesson, programs named `*.java` use **finalized JDK 25+ syntax** and do not rely on other preview APIs. Commands in the hands-on sections are **instructions to run in the learner's own workspace**, not requests to modify files in this learning module repository. Examples marked **"intentionally invalid"** are solely for observing compiler errors; they must **not** be included in release builds.
 
-**Hệ điều hành:** lệnh `javac`/`java` một dòng hoạt động tương tự trên Bash và Windows PowerShell. Những lệnh xuống dòng dành riêng PowerShell/Bash sẽ được ghi rõ. Dùng JDK 25 làm baseline, nhưng xác minh bản JDK thực tế bằng `java -version`/`javac -version`; JDK 27 vẫn hỗ trợ cú pháp đã final.
+**Operating systems:** single-line `javac`/`java` commands work identically on Bash and Windows PowerShell. Multi-line commands specific to PowerShell or Bash are labeled explicitly. Use JDK 25 as the baseline, but verify the actual JDK version with `java -version`/`javac -version`; JDK 27 also supports the finalized syntax.
 
-## 2. Từ preview Java 23 đến ngôn ngữ chính thức Java 25
+## 2. From Java 23 Preview to Official Java 25 Language Feature
 
-| Phiên bản | JEP | Trạng thái `import module` | Hướng dẫn hiện hành |
+| Release | JEP | Status of `import module` | Current Guidance |
 |---|---|---|---|
-| **JDK 23** | **JEP 476** | Preview lần đầu. | Chỉ học bối cảnh lịch sử, không chọn syntax/flags preview 23 làm baseline dự án mới. |
-| **JDK 24** | **JEP 494** | Second preview; điều chỉnh ưu tiên type-import-on-demand và `java.se`. | Hiểu tiến trình thiết kế, không cần chạy lại runtime đã qua chu kỳ. |
-| **JDK 25 LTS** | **JEP 511** | **Final/permanent**. | Dùng `javac --release 25`, **không dùng `--enable-preview`**. |
-| **JDK 26 / 27** | Kế thừa JEP 511 | **Vẫn chính thức**. | Kiểm thử theo JDK đang dùng; nếu cần binary target Java 25, chọn `--release 25`. |
+| **JDK 23** | **JEP 476** | First preview. | Study only for historical context; do not pick Java 23 preview syntax/flags as a baseline for new projects. |
+| **JDK 24** | **JEP 494** | Second preview; adjusted precedence for type-import-on-demand and `java.se`. | Understand the design evolution; no need to run an end-of-cycle runtime. |
+| **JDK 25 LTS** | **JEP 511** | **Final/permanent**. | Use `javac --release 25`, **do not use `--enable-preview`**. |
+| **JDK 26 / 27** | Inherits JEP 511 | **Remains official**. | Test against the JDK in use; if targeting Java 25 binaries, pass `--release 25`. |
 
-**Tại sao bài Java 23 lại chạy trên JDK 25?** Java 23 là thời điểm ý tưởng xuất hiện; đến Java 25, API/ngôn ngữ đã đủ ổn định để giảng dạy như cách viết có thể đưa vào sản phẩm. Một class được biên dịch bằng `--release 25` cần runtime đủ tương thích với classfile Java 25; nó **không tự chạy trên Java 21/23** chỉ nhờ bạn thêm flag.
+**Why does a Java 23 lesson run on JDK 25?** Java 23 was when the idea appeared; by Java 25, the language feature stabilized enough to be taught as production-ready style. A class compiled with `--release 25` requires a runtime compatible with Java 25 class files; it **will not run on Java 21/23** just by adding a flag.
 
-### Thiết lập
+### Setup
 
-Trên một máy có **JDK 25 LTS** (không phải chỉ JRE):
+On a machine with **JDK 25 LTS** (not just a JRE):
 
 ```bash
 java -version
@@ -42,36 +42,36 @@ javac -version
 java --list-modules
 ```
 
-Kiểm tra:
+Verify:
 
-- `java` và `javac` đang dùng **cùng JDK/toolchain** mà project công bố, không vô tình lấy một bản từ PATH khác `JAVA_HOME`.
-- Danh sách modules có **`java.base`, `java.sql` và `java.se`** trong image JDK đầy đủ. Runtime image tùy biến qua `jlink` có thể thiếu module; đó là vấn đề **runtime composition**, không phải cú pháp import.
-- IDE/Maven/Gradle và annotation processors phải hỗ trợ **source/release 25**. Nếu IDE hiển thị syntax error với `import module` nhưng CLI JDK 25 compile thành công, kiểm tra **language level** và phiên bản plugin/compiler.
+- `java` and `javac` come from **the same JDK/toolchain** declared by the project, not accidentally picked up from a different `PATH` entry than `JAVA_HOME`.
+- The module list includes **`java.base`, `java.sql`, and `java.se`** in a full JDK image. Custom runtime images built with `jlink` may omit modules; that is a **runtime composition** issue, not an import syntax issue.
+- IDE/Maven/Gradle and annotation processors must support **source/release 25**. If the IDE flags a syntax error on `import module` while JDK 25 CLI compilation succeeds, inspect the **language level** and plugin/compiler versions.
 
-**Cú pháp chính thức duy nhất cần nhớ:**
+**The only official syntax to remember:**
 
 ```java
 import module java.base;
 ```
 
-Lệnh này **chỉ được viết trong phần imports của một Java compilation unit** (ở đầu file, sau `package` nếu có), không đặt giữa method hoặc trong `module-info.java` như một thay thế cho khai báo `requires`.
+This statement **may only be placed in the imports section of a Java compilation unit** (at the top of the file, after `package` if present)—never inside a method or inside `module-info.java` as a replacement for a `requires` declaration.
 
-## 3. Cơ chế import module hoạt động thế nào?
+## 3. How Does Module Import Work?
 
-Một Java module có thể **export nhiều package**. Một ordinary import như `import java.util.List;` nhập một type cụ thể; `import java.util.*;` đưa các **top-level types public có thể truy cập** từ **một package** vào cơ chế lookup theo nhu cầu. `import module M;` rộng hơn:
+A Java module can **export multiple packages**. An ordinary import like `import java.util.List;` imports a specific type; `import java.util.*;` brings **accessible public top-level types** from **one package** into on-demand lookup. `import module M;` is broader:
 
-1. Đưa **public top-level classes và interfaces** của **mọi package được module `M` export tới module hiện tại** vào phạm vi **on-demand import**.
-2. Đưa tương tự các types từ những module mà module hiện tại **đọc được do đọc `M` qua `requires transitive`**.
-3. Không tự nhập **static methods/fields** của các class, không nhập các **non-exported packages**, và không biến types `private`/`package-private` thành public.
-4. Không thay đổi **module dependencies và readability** của một **named module**: `requires` trong `module-info.java` vẫn là nguồn khai báo module graph.
+1. Brings **public top-level classes and interfaces** from **every package that module `M` exports to the current module** into **on-demand import** scope.
+2. Similarly brings in types from modules that the current module **reads by reading `M` through `requires transitive`**.
+3. Does not automatically import **static methods/fields** of classes, does not import **non-exported packages**, and does not make `private`/`package-private` types public.
+4. Does not alter **module dependencies or readability** of a **named module**: `requires` in `module-info.java` remains the source of truth for the module graph.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Java source:  import module java.base;
                      |
                      v
-      java.base exports nhiều packages
+      java.base exports many packages
                      |
        +-------------+-------------+
        |             |             |
@@ -82,30 +82,30 @@ Java source:  import module java.base;
       List         Stream        Function
        \_____________|_____________/
                      |
-             Dùng simple names
-          trong cùng source file
+             Use simple names
+          in the same source file
 ```
 
-### So sánh trực tiếp các kiểu import
+### Direct Comparison of Import Forms
 
-| Cú pháp | Phạm vi type names | Có tự thêm dependency `requires`? | Ghi chú |
+| Syntax | Type Name Scope | Automatically Adds `requires` Dependency? | Notes |
 |---|---|---|---|
-| `import java.util.List;` | Một type `List`. | **Không.** | Ưu tiên rõ nhất khi có trùng simple name. |
-| `import java.util.*;` | Accessible types từ **package `java.util`**. | Không. | Không tự đưa `java.util.stream.Stream` vào scope. |
-| `import static java.util.Map.entry;` | Static member `entry` của `Map`. | Không. | Module import **không** thay static import. |
-| `import module java.base;` | Types public trong các packages do `java.base` export. | **Không.** | Rộng hơn package wildcard; on-demand. |
-| `import module java.sql;` | Public types do `java.sql` export và từ các transitive readable modules liên quan. | Không. | Có thể xuất hiện tên trùng từ nhiều packages. |
-| `requires java.sql;` trong `module-info.java` | Khai báo module `M` **đọc `java.sql`**. | **Có.** | Không tự đưa `Connection`/`Date` thành simple names trong source. |
+| `import java.util.List;` | One type `List`. | **No.** | Highest clarity when simple names collide. |
+| `import java.util.*;` | Accessible types from **package `java.util`**. | No. | Does not bring `java.util.stream.Stream` into scope. |
+| `import static java.util.Map.entry;` | Static member `entry` of `Map`. | No. | Module import **does not** replace static imports. |
+| `import module java.base;` | Public types in packages exported by `java.base`. | **No.** | Broader than package wildcard; on-demand. |
+| `import module java.sql;` | Public types exported by `java.sql` and eligible transitively readable modules. | No. | Same simple name can come from multiple packages. |
+| `requires java.sql;` in `module-info.java` | Declares module `M` **reads `java.sql`**. | **Yes.** | Does not bring `Connection`/`Date` into source as simple names. |
 
-**Dễ nhầm:** mặc dù từ `module` xuất hiện trong cả hai câu, `import module` thuộc **Java language import declarations** còn `requires` thuộc **JPMS module declarations**. Một source file không có module descriptor vẫn dùng `import module java.base;` được. Ngược lại, trong dự án named module, viết `import module java.sql;` **không tự sửa** module descriptor để đọc `java.sql`.
+**Common confusion:** although the keyword `module` appears in both statements, `import module` is a **Java language import declaration** while `requires` is a **JPMS module declaration**. A source file without a module descriptor can still use `import module java.base;`. Conversely, in a named module project, writing `import module java.sql;` **does not silently update** the module descriptor to read `java.sql`.
 
-## 4. Thực hành A — Từ nhiều import tường minh sang `import module java.base`
+## 4. Practice A — From Multiple Explicit Imports to `import module java.base`
 
-**Bài toán:** đếm số lần mỗi loại trái cây xuất hiện, giữ **thứ tự gặp lần đầu** để output có thể kiểm chứng. Chương trình chỉ dùng public APIs ổn định của `java.base`.
+**Problem:** count occurrences of each fruit while preserving **first-seen order** so the output is verifiable. The program uses only stable public APIs in `java.base`.
 
-### 4.1. Phiên bản truyền thống: `FruitCountExplicit.java`
+### 4.1. Traditional Version: `FruitCountExplicit.java`
 
-Tạo file trong một thư mục bài tập:
+Create the file in a practice directory:
 
 ```java
 import java.util.LinkedHashMap;
@@ -132,24 +132,24 @@ public final class FruitCountExplicit {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 25 FruitCountExplicit.java
 java FruitCountExplicit
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 {apple=2, pear=2, melon=1}
 ```
 
-**Vì sao có `LinkedHashMap`?** Collector `groupingBy` bình thường không hứa thứ tự lặp của `Map`. Ở đây dùng factory `LinkedHashMap::new` để giữ thứ tự nhóm được gặp trong **luồng tuần tự**; đây là một quyết định về **hợp đồng dữ liệu**, không liên quan cú pháp import. Nếu đổi thành `parallel()`, phải phân tích lại thứ tự/collector semantics thay vì đoán.
+**Why `LinkedHashMap`?** Plain `groupingBy` does not guarantee the iteration order of the returned `Map`. Using the `LinkedHashMap::new` factory preserves group encounter order in a **sequential stream**; this is a **data contract** choice unrelated to import syntax. Switching to `parallel()` would require re-analyzing ordering and collector semantics rather than guessing.
 
-### 4.2. Phiên bản cú pháp chính thức Java 25: `FruitCountModule.java`
+### 4.2. Official Java 25 Syntax Version: `FruitCountModule.java`
 
-Giữ logic y hệt, **chỉ thay năm dòng import** bằng một module import:
+Keep the logic identical, **replacing only the five import lines** with a single module import:
 
 ```java
 import module java.base;
@@ -172,69 +172,69 @@ public final class FruitCountModule {
 }
 ```
 
-Biên dịch, chạy trên **JDK 25+**:
+Compile and run on **JDK 25+**:
 
 ```bash
 javac --release 25 FruitCountModule.java
 java FruitCountModule
 ```
 
-Đầu ra **giống phiên bản ban đầu**:
+Output is **identical to the original version**:
 
 ```text
 {apple=2, pear=2, melon=1}
 ```
 
-**Điều thực sự thay đổi:** `Map`, `LinkedHashMap`, `Function`, `Collectors` và `Stream` giờ được **import on demand từ các exported packages của `java.base`**. Không thay algorithm, runtime data, method semantics hay GC. Module import là **source-level convenience**, không phải một “chế độ thực thi module” mới.
+**What actually changed:** `Map`, `LinkedHashMap`, `Function`, `Collectors`, and `Stream` are now **imported on demand from the exported packages of `java.base`**. It does not alter the algorithm, runtime data, method semantics, or GC. Module import is a **source-level convenience**, not a new "module execution mode".
 
-### 4.3. Checklist nghiệm thu bài A
+### 4.3. Practice A Acceptance Checklist
 
-- [ ] Lệnh `javac --release 25` thành công với **JDK 25 hoặc một JDK mới hơn có hỗ trợ release 25**.
-- [ ] Không bật `--enable-preview` ở compile hoặc run.
-- [ ] Output đúng `{apple=2, pear=2, melon=1}`, không chỉ có một `Map` với thứ tự bất kỳ.
-- [ ] Hai chương trình dùng **cùng logic**; import chỉ ảnh hưởng lookup tên trong source.
-- [ ] Giải thích được vì sao `java.base` gồm cả `java.util`, `java.util.function` và `java.util.stream`.
-- [ ] Hiểu vì sao module import **không tự import static members** (`Map.of` vẫn phải gọi qua `Map` hoặc có `import static` riêng).
+- [ ] `javac --release 25` succeeds on **JDK 25 or a newer JDK supporting release 25**.
+- [ ] `--enable-preview` is not enabled at compile or run time.
+- [ ] Output is strictly `{apple=2, pear=2, melon=1}`, not an arbitrary `Map` order.
+- [ ] Both programs share the **exact same logic**; imports affect only source-level name lookup.
+- [ ] Able to explain why `java.base` includes `java.util`, `java.util.function`, and `java.util.stream`.
+- [ ] Understand why module import **does not automatically import static members** (`Map.of` must still be called through `Map` or via a separate `import static`).
 
-### 4.4. Một lần thử sai có chủ đích
+### 4.4. An Intentional Mistake
 
-Nếu thay:
+If you replace the import with:
 
 ```java
 import module java.util;
 ```
 
-compiler sẽ báo lỗi vì **`java.util` là tên package, không phải tên module**. Tương tự:
+the compiler reports an error because **`java.util` is a package name, not a module name**. Likewise:
 
 ```java
 import java.base.*;
 ```
 
-**không tương đương** `import module java.base;`. `import package.*` chỉ áp dụng cho **một package/type** theo cú pháp wildcard truyền thống, trong khi `import module M;` gọi tên một **Java module**.
+is **not equivalent** to `import module java.base;`. `import package.*` applies only to **a single package or type** under traditional wildcard syntax, whereas `import module M;` names a **Java module**.
 
-**Không dùng ``java.util` package names để suy đoán module name.** Dùng `java --describe-module java.base`/`java --list-modules` để xác minh module thực nếu không chắc.
+**Do not use `java.util` package names to guess module names.** Use `java --describe-module java.base`/`java --list-modules` to verify real module names when unsure.
 
-## 5. Thực hành B — Khi nào module import là đủ, khi nào cần import khác?
+## 5. Practice B — When Is Module Import Enough, and When Are Other Imports Needed?
 
-Mục tiêu là hiểu **ranh giới của “public top-level types”**.
+The goal is to understand the **boundary of "public top-level types"**.
 
-### 5.1. Module import không phải static import
+### 5.1. Module Import Is Not Static Import
 
-Ví dụ:
+Example:
 
 ```java
 import module java.base;
 
 public class StaticMembersDemo {
     public static void main(String[] args) {
-        // Có Map và List, nhưng method entry() KHÔNG được nhập vào scope.
+        // Map and List are available, but entry() is NOT brought into scope.
         Map.Entry<String, Integer> e = Map.entry("a", 1);
         System.out.println(List.of(e));
     }
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 25 StaticMembersDemo.java
@@ -247,15 +247,15 @@ Output:
 [a=1]
 ```
 
-Nếu muốn gọi `entry("a", 1)` không có `Map.`, phải thêm:
+To call `entry("a", 1)` without `Map.`, you must add:
 
 ```java
 import static java.util.Map.entry;
 ```
 
-**Giải thích:** `import module java.base` đưa `Map` vào phạm vi type name. Nó **không đưa** static factory `Map.entry` hoặc mọi hằng như `Integer.MAX_VALUE` thành unqualified names. Module import không thay thế `import static`.
+**Explanation:** `import module java.base` puts `Map` into type-name scope. It **does not turn** the static factory `Map.entry` or constants like `Integer.MAX_VALUE` into unqualified names. Module import does not replace `import static`.
 
-### 5.2. Nested types được dùng qua tên bao ngoài
+### 5.2. Nested Types Are Referenced Through Their Enclosing Name
 
 ```java
 import module java.base;
@@ -268,49 +268,49 @@ public class NestedTypesDemo {
 }
 ```
 
-`Map.Entry` là nested interface được dùng **qua `Map`**. Không dựa vào `import module java.base;` để suy rằng simple name `Entry` phải được nhập riêng. Với nested type cần dùng nhiều lần, cân nhắc `import java.util.Map.Entry;` tường minh.
+`Map.Entry` is a nested interface accessed **through `Map`**. Do not rely on `import module java.base;` assuming the simple name `Entry` is imported on its own. For a nested type used repeatedly, consider an explicit `import java.util.Map.Entry;`.
 
-### 5.3. Module import không buộc ứng dụng trở thành named module
+### 5.3. Module Import Does Not Force an Application to Become a Named Module
 
-Hai ví dụ `FruitCountModule`/`NestedTypesDemo` **không có `module-info.java`**. Chúng nằm trong **unnamed module** nếu biên dịch/chạy qua classpath như bài tập. `import module java.base;` vẫn hợp lệ vì `java.base` luôn thuộc module graph/readability cơ bản.
+Both `FruitCountModule` and `NestedTypesDemo` **have no `module-info.java`**. They reside in the **unnamed module** when compiled and run on the classpath as exercises. `import module java.base;` is still valid because `java.base` is always part of the baseline module graph and readability.
 
-**Không bắt đầu một project JPMS chỉ để dùng `import module`.** Nếu bạn chỉ muốn giảm số import trong một file Java thông thường, tính năng này đã đáp ứng. Chỉ thêm `module-info.java` khi dự án thực sự cần hợp đồng module rõ ràng (strong encapsulation, explicit dependencies, services, jlink, deployment).
+**Do not turn a project into JPMS solely to use `import module`.** If your goal is simply to cut down imports in an ordinary Java file, this feature already works without `module-info.java`. Add `module-info.java` only when the project genuinely needs explicit module contracts (strong encapsulation, explicit dependencies, services, `jlink`, deployment).
 
-### 5.4. Có nên thay mọi imports bằng `import module java.base`?
+### 5.4. Should You Replace All Imports with `import module java.base`?
 
-**Không bắt buộc.** Mỗi hình thức import có ưu/nhược:
+**Not necessarily.** Each import style has pros and cons:
 
-| Cách viết | Ưu điểm | Hạn chế |
+| Style | Pros | Cons |
 |---|---|---|
-| `import java.util.List;` | Rõ type nào được sử dụng, giảm ambiguity, IDE/code review dễ theo dõi. | Nhiều dòng với file dùng nhiều packages. |
-| `import java.util.*;` | Gọn cho một package. | Không bao gồm subpackages, có thể tăng ambiguity. |
-| `import module java.base;` | Một dòng bao phủ nhiều exported packages, hữu ích cho ứng dụng/bài mẫu nhỏ. | Nhiều simple names cùng vào scope; đọc dependencies qua imports khó hơn. |
-| Qualified name `java.util.List` ngay tại điểm dùng | Không dựa vào import và tự rõ tên class. | Dài trong các expression phức tạp. |
+| `import java.util.List;` | Clear which type is used, minimizes ambiguity, easy to inspect in IDE/code review. | Verbose when a file uses many packages. |
+| `import java.util.*;` | Concise for one package. | Excludes subpackages; can increase ambiguity. |
+| `import module java.base;` | One line covers many exported packages; helpful for small apps and samples. | Many simple names enter scope; harder to read dependencies from imports alone. |
+| Qualified name `java.util.List` at use site | Independent of imports and self-documenting. | Verbose in complex expressions. |
 
-Nên để **codebase style guide** quyết định và không tự thay hàng nghìn dòng import chỉ để “hiện đại hóa”. Lợi ích chủ yếu là **readability/giảm boilerplate**, không phải tăng hiệu suất đáng kể ở runtime.
+Let your **codebase style guide** decide rather than rewriting thousands of import lines just to "modernize". The primary benefit is **readability/boilerplate reduction**, not noticeable runtime speedup.
 
-## 6. Thực hành C — `java.sql`, transitive dependencies và type `Date`
+## 6. Practice C — `java.sql`, Transitive Dependencies, and the `Date` Type
 
-**Bài toán:** một ứng dụng xử lý ngày dưới dạng `java.sql.Date`, dùng `java.util.List` và tạo `java.util.logging.Logger`. Hãy quan sát phạm vi của **`import module java.sql;`** và giải quyết tình trạng **`Date` bị trùng tên**.
+**Problem:** an application handles dates as `java.sql.Date`, uses `java.util.List`, and creates a `java.util.logging.Logger`. Observe the reach of **`import module java.sql;`** and resolve the **`Date` name collision**.
 
-### 6.1. Tại sao `java.sql` là ví dụ đáng học?
+### 6.1. Why Is `java.sql` an Instructive Example?
 
-Theo JLS và Oracle Java 25, `import module java.sql;` không chỉ đưa public types trong `java.sql` vào scope mà còn có thể bao gồm types ở các module **được đọc do `java.sql` `requires transitive`**, điển hình có `java.logging` và `java.xml`. Nhờ đó `Logger` có thể được dùng mà không cần một import package riêng, nếu module graph đã resolve đúng.
+According to the JLS and Oracle Java 25, `import module java.sql;` brings into scope not only public types in `java.sql`, but also types from modules **read because `java.sql` `requires transitive` them**, notably `java.logging` and `java.xml`. As a result, `Logger` can be used without a separate package import once the module graph is properly resolved.
 
-Tuy nhiên, cả `java.sql` lẫn `java.base` đều export các package chứa class **`Date`**:
+However, both `java.sql` and `java.base` export packages containing a class named **`Date`**:
 
-- `java.sql.Date`: adapter biểu diễn ngày SQL, có `Date.valueOf(String)`.
-- `java.util.Date`: class date/time cũ của Java; không nên chọn cho thiết kế ngày giờ hiện đại nếu `java.time` phù hợp hơn.
+- `java.sql.Date`: SQL date adapter offering `Date.valueOf(String)`.
+- `java.util.Date`: legacy Java date/time class; avoid in modern date/time design where `java.time` fits better.
 
-Đây là một ví dụ **name ambiguity mang tính giáo dục**; với code sản phẩm mới, chọn kiểu `java.time.LocalDate` và chỉ chuyển sang `java.sql.Date` khi API JDBC thực sự cần.
+This is a **pedagogical name ambiguity** example; for new production code, prefer `java.time.LocalDate` and convert to `java.sql.Date` only at the JDBC boundary when required.
 
-### 6.2. Mã hoàn chỉnh `SqlImportDemo.java`
+### 6.2. Complete Code `SqlImportDemo.java`
 
 ```java
 import module java.base;
 import module java.sql;
 
-// Single-type import chọn rõ java.sql.Date, thay vì java.util.Date.
+// Single-type import explicitly chooses java.sql.Date over java.util.Date.
 import java.sql.Date;
 
 public final class SqlImportDemo {
@@ -319,8 +319,8 @@ public final class SqlImportDemo {
                 Date.valueOf("2025-09-16"),
                 Date.valueOf("2026-11-29"));
 
-        // Logger được export từ java.logging, được java.sql đọc
-        // theo requires transitive.
+        // Logger is exported by java.logging, read by java.sql
+        // via requires transitive.
         Logger logger = Logger.getLogger("practice.module.imports");
 
         System.out.println("Dates=" + dates);
@@ -334,51 +334,51 @@ public final class SqlImportDemo {
 }
 ```
 
-**Lưu ý:** Ví dụ dùng `LocalDate.of` nhưng `LocalDate` là type của `java.time` được export bởi `java.base`. `List` đến từ `java.util`, `Logger` đến từ module `java.logging`, và `Date` được single-type import chọn từ `java.sql`. Không cần mở một kết nối database thật, vì đây là bài học **import resolution** chứ không phải JDBC connection management.
+**Note:** The example uses `LocalDate.of`, where `LocalDate` is a `java.time` type exported by `java.base`. `List` comes from `java.util`, `Logger` comes from `java.logging`, and `Date` is selected via single-type import from `java.sql`. No real database connection is opened because this is an **import resolution** lesson, not JDBC connection management.
 
-Chạy:
+Run:
 
 ```bash
 javac --release 25 SqlImportDemo.java
 java SqlImportDemo
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 Dates=[2025-09-16, 2026-11-29]
 Logger=practice.module.imports
 ```
 
-### 6.3. Nếu bỏ `import java.sql.Date;`?
+### 6.3. What If You Remove `import java.sql.Date;`?
 
-Giả sử chương trình chỉ giữ hai module imports:
+Suppose the program keeps only the two module imports:
 
 ```java
 import module java.base;
 import module java.sql;
 
 public class AmbiguousDate {
-    // CỐ Ý SAI: Date có thể là java.util.Date hoặc java.sql.Date.
+    // INTENTIONALLY INVALID: Date could be java.util.Date or java.sql.Date.
     Date date;
 }
 ```
 
-Compiler báo **ambiguous reference** vì simple name `Date` có nhiều type hợp lệ từ các packages được module imports đưa vào. Đây là **compile-time ambiguity**; không phải lỗi classpath runtime hay class loader.
+The compiler reports an **ambiguous reference** because simple name `Date` has multiple valid candidates from packages exposed by the module imports. This is a **compile-time ambiguity**, not a runtime classpath or class loader error.
 
-**Ba cách giải quyết:**
+**Three ways to resolve it:**
 
-1. **Single-type import:** thêm `import java.sql.Date;` như ví dụ chính.
-2. **Fully qualified name:** khai báo `java.sql.Date value;`, không dùng simple `Date`.
-3. **Thiết kế lại domain model:** dùng `java.time.LocalDate` trong business layer, chỉ convert sang `java.sql.Date` tại JDBC boundary nếu cần.
+1. **Single-type import:** add `import java.sql.Date;` as in the main example.
+2. **Fully qualified name:** declare `java.sql.Date value;`, avoiding simple `Date`.
+3. **Redesign the domain model:** use `java.time.LocalDate` in the business layer and convert to `java.sql.Date` only at the JDBC boundary if needed.
 
-**Đừng giải quyết bằng `--add-opens` hoặc `--add-exports`**: đó là các cơ chế JPMS về reflective access/exports, không xóa type-name ambiguity.
+**Do not fix it with `--add-opens` or `--add-exports`**: those are JPMS mechanisms for reflective access and exports; they do not remove type-name ambiguity.
 
-### 6.4. Transitive imports không phải “import tất cả các module có liên quan”
+### 6.4. Transitive Imports Do Not Mean "Import Every Related Module"
 
-Kết quả của `import module M;` phụ thuộc **exports của M**, các **`requires transitive`** và **readability thực tế**. Nó **không** tự đưa vào scope mọi type từ bất cứ module nào gián tiếp được dùng bên trong implementation của M.
+What `import module M;` exposes depends on **M's exports**, **`requires transitive` declarations**, and **actual readability**. It does **not** bring into scope every type from any module used internally inside M's implementation.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 module reports.api {
@@ -388,59 +388,59 @@ module reports.api {
 }
 ```
 
-Đây là **module descriptor minh họa**, các module `reports.model`/`reports.internal` cần tồn tại trong một dự án thực. Khi import module `reports.api` vào code có module graph hợp lệ, exported packages của `reports.model` có thể được đưa vào phạm vi nhờ **`requires transitive`**. **`requires reports.internal` thông thường không bảo đảm** public types của internal module được import theo quy tắc này. Và kể cả khi một module được đọc, packages **không export tới caller** vẫn không được mở ra.
+This is an **illustrative module descriptor**; the `reports.model`/`reports.internal` modules must exist in a real project. When importing `reports.api` in code with a valid module graph, exported packages of `reports.model` can enter scope thanks to **`requires transitive`**. A plain **`requires reports.internal` does not cause** public types of the internal module to be imported under this rule. And even when a module is read, packages **not exported to the caller** remain hidden.
 
-## 7. Thực hành D — Trùng `List` với `java.desktop` và cách sửa
+## 7. Practice D — `List` Collision with `java.desktop` and How to Fix It
 
-Đây là lỗi đại diện được chính Java Language Specification sử dụng: **`java.base` export `java.util.List`**, còn **`java.desktop` export `java.awt.List`**. Cả hai cùng có simple name `List`.
+This is the classic example used in the Java Language Specification itself: **`java.base` exports `java.util.List`**, while **`java.desktop` exports `java.awt.List`**. Both share the simple name `List`.
 
-### 7.1. Cố tình tạo lỗi để thấy ambiguity
+### 7.1. Intentionally Triggering the Error to Observe Ambiguity
 
-Tạo **`AmbiguousList.java`** trong thư mục thí nghiệm:
+Create **`AmbiguousList.java`** in your test folder:
 
 ```java
 import module java.base;
 import module java.desktop;
 
 public class AmbiguousList {
-    // CỐ Ý SAI: List của java.util hoặc java.awt?
+    // INTENTIONALLY INVALID: List from java.util or java.awt?
     List<String> values = List.of("a", "b");
 }
 ```
 
-Thử biên dịch:
+Try compiling:
 
 ```bash
 javac --release 25 AmbiguousList.java
 ```
 
-**Kỳ vọng:** compiler báo lỗi tương tự `reference to List is ambiguous` (nội dung, vị trí/format diagnostic cụ thể phụ thuộc JDK). Một type `java.awt.List` còn không phải generic type, nhưng compiler vẫn phải phân giải tên `List` trước; **sự trùng simple name** là vấn đề chính.
+**Expected:** the compiler reports an error similar to `reference to List is ambiguous` (exact text, location, and diagnostic formatting depend on the JDK). Furthermore, `java.awt.List` isn't even a generic type, yet the compiler still has to resolve the name `List` first; **simple-name collision** is the core issue.
 
-**Không đưa tệp cố ý sai vào cùng lệnh compile với các chương trình thành công**, vì một compile error có thể làm hỏng toàn bộ build job.
+**Do not compile intentionally broken files in the same command as valid programs**, as a single compile error will fail the entire build job.
 
-### 7.2. Sửa đúng bằng single-type import
+### 7.2. Fixing Properly with a Single-Type Import
 
-Tạo **`ResolvedList.java`**:
+Create **`ResolvedList.java`**:
 
 ```java
 import module java.base;
 import module java.desktop;
 
-// Single-type import chọn java.util.List khi tên bị trùng.
+// Single-type import picks java.util.List when names collide.
 import java.util.List;
 
 public final class ResolvedList {
     public static void main(String[] args) {
         List<String> colors = List.of("red", "green", "blue");
 
-        // java.awt.Color dùng được mà không cần import package riêng.
+        // java.awt.Color is usable without a separate package import.
         Color primary = Color.BLUE;
         System.out.println(colors + " / blue=" + primary.getBlue());
     }
 }
 ```
 
-Biên dịch/chạy bằng JDK 25:
+Compile and run on JDK 25:
 
 ```bash
 javac --release 25 ResolvedList.java
@@ -453,11 +453,11 @@ Output:
 [red, green, blue] / blue=255
 ```
 
-**Vì sao chạy được trên môi trường headless?** Chương trình không mở cửa sổ AWT hoặc khởi tạo GUI toolkit, chỉ tham chiếu `java.awt.Color`. Dù vậy, đây là demo Java SE desktop classes để dạy import; không khuyến nghị thêm phụ thuộc `java.desktop` vào một microservice server chỉ để viết cho gọn.
+**Why does it run in a headless environment?** The program opens no AWT window and initializes no GUI toolkit; it only references `java.awt.Color`. Even so, this is a demo of Java SE desktop classes for teaching imports; adding a `java.desktop` dependency to a server microservice just for brevity is not recommended.
 
-### 7.3. Có thể dùng `import java.util.*;` để ưu tiên
+### 7.3. Using `import java.util.*;` for Precedence
 
-Theo JLS Java 25, **type-import-on-demand declaration** như:
+Under JLS Java 25, a **type-import-on-demand declaration** such as:
 
 ```java
 import module java.base;
@@ -465,49 +465,49 @@ import module java.desktop;
 import java.util.*;
 ```
 
-có thể **shadow module imports** khi `java.util.List` cạnh tranh với `java.awt.List`. Đây là một quy tắc ưu tiên đã được tinh chỉnh trong giai đoạn preview JDK 24 và là một phần hợp đồng final Java 25.
+can **shadow module imports** when `java.util.List` competes with `java.awt.List`. This precedence rule was refined during the JDK 24 preview and is part of the finalized Java 25 contract.
 
-**Tuy nhiên, single-type import `import java.util.List;` rõ ý nhất** nếu bạn chỉ cần phân giải một type. Đừng lạm dụng package wildcard để tránh một lỗi mà chính nó có thể làm import nhiều tên không cần thiết.
+**However, the single-type import `import java.util.List;` expresses intent most clearly** if you only need to disambiguate one type. Do not overuse package wildcards to fix an error when doing so pulls in many unnecessary names.
 
-### 7.4. Còn một tên trùng: `Label`
+### 7.4. Another Collision: `Label`
 
-Trong JDK mới, `java.base` export `java.lang.classfile.Label` (một interface dùng trong Class-File API final từ JDK 24), còn `java.desktop` export `java.awt.Label`. Vì vậy:
+In newer JDKs, `java.base` exports `java.lang.classfile.Label` (an interface in the Class-File API finalized in JDK 24), while `java.desktop` exports `java.awt.Label`. Therefore:
 
 ```java
 import module java.base;
 import module java.desktop;
 
-// CỐ Ý SAI nếu không có single-type import tương ứng:
+// INTENTIONALLY INVALID without a corresponding single-type import:
 // Label label = new Label("demo");
 ```
 
-Nên viết `import java.awt.Label;` hoặc `java.awt.Label` đầy đủ nếu thực sự dùng AWT, tương tự với `List`. Một lỗi import trong Java 25 có thể xuất hiện **khi các JDK modules cung cấp thêm API public mới**, dù mã Java của bạn không đổi — lý do nên có compilation tests sau khi nâng JDK.
+Write `import java.awt.Label;` or qualify `java.awt.Label` in full if actually using AWT, just like with `List`. An import error in Java 25 can appear **when JDK modules expose new public APIs**, even if your own Java code hasn't changed—another reason to run compilation tests after JDK upgrades.
 
-### 7.5. Quy tắc xử lý nhanh
+### 7.5. Quick Resolution Rules
 
-| Tình huống | Cách làm | Tránh |
+| Situation | Approach | Avoid |
 |---|---|---|
-| Hai module export cùng simple type name | Dùng `import a.b.Type;` hoặc `a.b.Type`. | Đoán compiler sẽ ưu tiên import xuất hiện trước. |
-| Một type có tên trùng ở `java.lang` và một module import | Dùng import/qualified names có chủ đích theo quy tắc JLS. | Coi mọi tên ở `java.lang` luôn thắng module imports không điều kiện. |
-| Code phụ thuộc AWT + `java.base` | Dùng explicit import cho `List`, `Label` khi cần. | Thêm mọi module mà không kiểm soát name collisions. |
-| Một class ở package không export | Dùng public API thay thế hoặc sửa module contract nếu bạn sở hữu module. | Cố khai thác package private bằng module import. |
+| Two modules export the same simple type name | Use `import a.b.Type;` or `a.b.Type`. | Assuming the compiler favors whichever import appears first. |
+| A type name collides between `java.lang` and a module import | Use deliberate imports or qualified names per JLS rules. | Assuming every `java.lang` name unconditionally beats module imports. |
+| Code depends on AWT + `java.base` | Use explicit imports for `List`, `Label` when needed. | Adding every module without checking name collisions. |
+| A class lives in a non-exported package | Use a public API alternative or update the module contract if you own it. | Trying to reach package-private classes via module import. |
 
-## 8. Thực hành E — `import module java.se;` không đồng nghĩa “mọi thứ tự chạy được”
+## 8. Practice E — `import module java.se;` Does Not Mean "Everything Just Works"
 
-### 8.1. `java.se` là module tổng hợp
+### 8.1. `java.se` Is an Aggregator Module
 
-`java.se` là **aggregator module** của Java SE: nó không cần tự export packages như `java.base` hoặc `java.sql`, mà **`requires transitive` các module Java SE**. Từ **JDK 24**, `java.se` cũng transitively requires `java.base`; vì thế **`import module java.se;`** có thể đưa public top-level types từ **toàn bộ Java SE API được export** vào phạm vi on-demand.
+`java.se` is Java SE's **aggregator module**: it does not export packages directly like `java.base` or `java.sql`, but **`requires transitive` the Java SE modules**. Since **JDK 24**, `java.se` also transitively requires `java.base`; thus, **`import module java.se;`** brings public top-level types from **all exported Java SE APIs** into on-demand scope.
 
-Sự tiện lợi này đi kèm **nhiều tên hơn có thể gây ambiguity**, ví dụ `java.util.List` và `java.awt.List`. Khi cần, hãy **bổ sung explicit single-type import**.
+This convenience brings **more names that can cause ambiguity**, such as `java.util.List` and `java.awt.List`. When needed, **add explicit single-type imports**.
 
-**Điểm đặc biệt:** Trong chương trình chạy ở **unnamed module**, `java.se` **không phải default root module**. Theo Oracle Java 25, khi dùng `import module java.se;` trong loại chương trình này, cần **`--add-modules java.se`** để bảo đảm module được resolved.
+**Special note:** In a program running in the **unnamed module**, `java.se` **is not a default root module**. According to Oracle Java 25, when using `import module java.se;` in such a program, you need **`--add-modules java.se`** to ensure the module is resolved.
 
-### 8.2. Mã hoàn chỉnh `SeImportsDemo.java`
+### 8.2. Complete Code `SeImportsDemo.java`
 
 ```java
 import module java.se;
 
-// java.se nhập cả java.desktop và java.base, nên List có thể trùng.
+// java.se imports both java.desktop and java.base, so List can collide.
 import java.util.List;
 
 public final class SeImportsDemo {
@@ -516,7 +516,7 @@ public final class SeImportsDemo {
                 LocalDate.of(2025, 9, 16),
                 LocalDate.of(2026, 11, 29));
 
-        // Color đến từ java.desktop, không tạo giao diện.
+        // Color comes from java.desktop; creates no UI.
         Color primary = Color.BLUE;
 
         System.out.println("Dates=" + dates);
@@ -525,37 +525,37 @@ public final class SeImportsDemo {
 }
 ```
 
-**Build và chạy (JDK 25):**
+**Build and run (JDK 25):**
 
 ```bash
 javac --release 25 --add-modules java.se SeImportsDemo.java
 java --add-modules java.se SeImportsDemo
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Dates=[2025-09-16, 2026-11-29]
 Blue=255
 ```
 
-**Ba điều để phân biệt:**
+**Three things to keep distinct:**
 
-1. `--add-modules java.se` tham gia **module resolution** cho chương trình ở unnamed module; `import module java.se;` chỉ là **import declaration trong source**.
-2. `java.se` đại diện **Java SE modules**, không đồng nghĩa **mọi module có trong JDK** như `jdk.incubator.vector` hay mọi thư viện bên thứ ba.
-3. `java.se` tiện cho một số chương trình nhỏ, nhưng **quá rộng** cho codebase lớn: nếu chỉ cần `java.base` hoặc `java.sql`, nhập module cụ thể sẽ giảm nguy cơ tên trùng và làm intent rõ hơn.
+1. `--add-modules java.se` participates in **module resolution** for an unnamed-module program; `import module java.se;` is merely an **import declaration in source**.
+2. `java.se` represents **Java SE modules**, not **every module present in the JDK** such as `jdk.incubator.vector` or third-party libraries.
+3. `java.se` is handy for small programs, but **too broad** for large codebases: if you only need `java.base` or `java.sql`, importing the specific module cuts collision risk and clarifies intent.
 
-### 8.3. Bài thử âm tính
+### 8.3. Negative Test
 
-Thử bỏ `--add-modules java.se` khỏi compile hoặc run trong môi trường unnamed module. Bạn có thể gặp **module visibility/resolution problem**, nhất là khi compiler/runtime chỉ resolve default root modules. **Không “sửa” bằng `--enable-preview`**: đây là vấn đề **module graph**, không phải JEP 511 đang preview.
+Try omitting `--add-modules java.se` at compile or run time in an unnamed-module environment. You may hit a **module visibility/resolution problem**, especially when the compiler/runtime resolves only default root modules. **Do not "fix" it with `--enable-preview`**: this is a **module graph** issue, not JEP 511 being in preview.
 
-**Lưu ý build tools:** Khi dùng Maven/Gradle hoặc JDK image tùy biến, cần cấu hình tương ứng **compiler args**, **runtime args** và **JDK modules được phân phối**. Một local test thành công trên JDK đầy đủ không chứng minh một `jlink` runtime bị tối giản vẫn có `java.se`/`java.desktop`.
+**Build tool note:** With Maven/Gradle or custom JDK images, configure the corresponding **compiler args**, **runtime args**, and **distributed JDK modules**. A passing local test on a full JDK does not guarantee a stripped-down `jlink` runtime still includes `java.se` or `java.desktop`.
 
-## 9. Thực hành F — Một dự án JPMS thật với `module-info.java`
+## 9. Practice F — A Real JPMS Project with `module-info.java`
 
-Chúng ta đã dùng `import module` trong các chương trình không có module descriptor. Bây giờ xây **named module** để chứng minh `import` và `requires` thực hiện **hai nhiệm vụ riêng**.
+We have used `import module` in programs without a module descriptor. Now let's build a **named module** to prove that `import` and `requires` perform **two separate roles**.
 
-### 9.1. Cấu trúc dự án
+### 9.1. Project Structure
 
 ```text
 named-project/
@@ -565,10 +565,10 @@ named-project/
       tutorial/
         report/
           ReportApp.java
-  out/                         # javac sẽ tạo
+  out/                         # created by javac
 ```
 
-Module `tutorial.report` cần public SQL API, nên descriptor phải khai báo **`requires java.sql;`**. Không cần ghi `requires java.base;` vì mọi named module đều đọc `java.base` theo cơ chế cơ bản của Java.
+Module `tutorial.report` needs the public SQL API, so its descriptor must declare **`requires java.sql;`**. You do not write `requires java.base;` because every named module reads `java.base` implicitly by Java's rules.
 
 ### 9.2. `src/tutorial.report/module-info.java`
 
@@ -578,7 +578,7 @@ module tutorial.report {
 }
 ```
 
-**Chú ý:** Không có `import module java.sql;` trong descriptor vì nhiệm vụ của descriptor là **khai báo dependencies**. Ngay cả khi đặt một import declaration trong modular compilation unit theo quy tắc JLS, điều đó **không thay thế** `requires java.sql;`.
+**Note:** There is no `import module java.sql;` in the descriptor because the descriptor's job is to **declare dependencies**. Even if an import declaration is placed in a modular compilation unit per JLS rules, it **does not replace** `requires java.sql;`.
 
 ### 9.3. `src/tutorial.report/tutorial/report/ReportApp.java`
 
@@ -600,67 +600,67 @@ public final class ReportApp {
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `List` từ exported package `java.util` của module `java.base`.
-- `Date` được **chọn rõ** từ `java.sql` qua single-type import để không trùng `java.util.Date`.
-- `Logger` từ module `java.logging` mà `java.sql` **requires transitive**, vì thế vẫn có thể lookup khi module graph hợp lệ.
-- Không kết nối database thật hoặc truyền credentials; `Date.valueOf` chỉ kiểm chứng type visibility.
+- `List` comes from the exported package `java.util` of module `java.base`.
+- `Date` is **explicitly selected** from `java.sql` via single-type import to avoid colliding with `java.util.Date`.
+- `Logger` comes from module `java.logging`, which `java.sql` **`requires transitive`**, so it remains accessible when the module graph is valid.
+- No actual database connection or credentials are used; `Date.valueOf` simply verifies type visibility.
 
-### 9.4. Biên dịch và chạy named module
+### 9.4. Compiling and Running the Named Module
 
-Đứng ở thư mục **`named-project`**, dùng lệnh:
+From inside **`named-project`**, run:
 
 ```bash
 javac --release 25 --module-source-path src -d out -m tutorial.report
 java --module-path out -m tutorial.report/tutorial.report.ReportApp
 ```
 
-Kết quả:
+Result:
 
 ```text
 Report=2025-09-16
 Logger=tutorial.report
 ```
 
-Bạn có thể kiểm tra descriptor từ compiled module:
+You can inspect the descriptor from the compiled module:
 
 ```bash
 java --module-path out --describe-module tutorial.report
 ```
 
-Từ output hãy xác nhận `tutorial.report` **requires `java.sql`** và module graph resolved như mong muốn. Một phần tên module `java.logging` có thể không xuất hiện dưới dạng direct requires của `tutorial.report`; đây là **điểm khác nhau giữa khai báo trực tiếp và readability theo `requires transitive`**.
+From the output, verify that `tutorial.report` **requires `java.sql`** and the module graph resolved as expected. `java.logging` may not appear as a direct `requires` of `tutorial.report`; that illustrates the **difference between direct declaration and readability via `requires transitive`**.
 
-### 9.5. Cố tình xóa `requires java.sql;`
+### 9.5. Intentionally Removing `requires java.sql;`
 
-Đổi descriptor thành:
+Change the descriptor to:
 
 ```java
 module tutorial.report {
 }
 ```
 
-Nhưng giữ nguyên `import module java.sql;` và các types SQL trong `ReportApp.java`. Khi biên dịch lại:
+while keeping `import module java.sql;` and the SQL types in `ReportApp.java`. Recompile:
 
 ```bash
 javac --release 25 --module-source-path src -d out -m tutorial.report
 ```
 
-**Kỳ vọng:** compiler từ chối vì named module **không đọc `java.sql`**. `import module java.sql;` **không âm thầm thêm `requires java.sql`**. Đây là bài kiểm tra quan trọng nhất để phân biệt **source import** với **JPMS dependency declaration**.
+**Expected:** the compiler rejects it because the named module **does not read `java.sql`**. `import module java.sql;` **does not silently add `requires java.sql`**. This is the most important test for separating **source import** from **JPMS dependency declaration**.
 
-Khôi phục `requires java.sql;` và biên dịch lại từ source hợp lệ trước khi tiếp tục.
+Restore `requires java.sql;` and recompile from valid source before continuing.
 
-### 9.6. `requires transitive` dùng khi nào?
+### 9.6. When to Use `requires transitive`?
 
-Nếu xây thư viện `tutorial.api` có một public method trả type từ module khác (ví dụ `java.sql.Connection`), việc khai báo `requires transitive java.sql;` có thể cần thiết để **module clients đọc được type trong public API**, tùy hợp đồng library. Nhưng **không bật `transitive` bừa bãi** chỉ vì cần import. Quyết định này thay đổi **readability contract của module**, không chỉ số dòng import trong source.
+If you build a library `tutorial.api` with a public method returning a type from another module (such as `java.sql.Connection`), declaring `requires transitive java.sql;` may be necessary so **client modules can read the type in the public API**, depending on the library contract. However, **do not enable `transitive` casually** just to import something. That decision changes the **module's readability contract**, not merely the number of import lines in source files.
 
-**Security note:** `requires` không vượt qua `exports`/`opens`. Nếu một package không được export tới caller, `import module` không trao quyền truy cập cho caller; `--add-exports`/`--add-opens` không phải cách sửa thông thường để “nhập cho gọn” một internal API.
+**Security note:** `requires` does not override `exports`/`opens`. If a package is not exported to the caller, `import module` grants no access; `--add-exports`/`--add-opens` are not normal fixes for "shortening imports" on an internal API.
 
-## 10. Thực hành G — Compact source files ở JDK 25 đã tự import `java.base`
+## 10. Practice G — Compact Source Files in JDK 25 Already Import `java.base` Implicitly
 
-**Một đặc điểm của JDK 25 (JEP 512):** trong **compact source file với instance main method**, compiler tự coi source như đã có một **on-demand module import của `java.base`**. Vì vậy có thể dùng `List`, `Map`, `Stream` mà không khai báo `import module java.base;` tường minh.
+**A JDK 25 feature (JEP 512):** in a **compact source file with an instance main method**, the compiler automatically treats the source as if it has an **on-demand module import of `java.base`**. Therefore, `List`, `Map`, and `Stream` can be used without writing an explicit `import module java.base;`.
 
-### 10.1. Ví dụ `CompactModuleDemo.java`
+### 10.1. Example `CompactModuleDemo.java`
 
 ```java
 void main() {
@@ -673,7 +673,7 @@ void main() {
 }
 ```
 
-Đứng tại thư mục có file, chạy bằng **JDK 25+**:
+From the directory containing the file, run with **JDK 25+**:
 
 ```bash
 java CompactModuleDemo.java
@@ -686,60 +686,60 @@ Output:
 6
 ```
 
-**Điều gì đang xảy ra?** `void main()` không nằm trong một `class` do người học đặt tên; đây là **compact source file** đã chính thức ở Java 25. Java compiler coi module import `java.base` là **implicit** trong compact compilation unit. Đây là hành vi của **mẫu source này**, không có nghĩa mọi ordinary Java class đều tự import toàn bộ `java.base`.
+**What is happening?** `void main()` is not enclosed in an author-named `class`; this is a **compact source file**, finalized in Java 25. The Java compiler treats `import module java.base;` as **implicit** in a compact compilation unit. This behavior belongs to **this source form**, and does not mean every ordinary Java class implicitly imports all of `java.base`.
 
-### 10.2. Đối chiếu với ordinary source
+### 10.2. Contrasting with Ordinary Source
 
 File **`OrdinaryClass.java`**:
 
 ```java
 public class OrdinaryClass {
     public static void main(String[] args) {
-        // CỐ Ý SAI nếu thiếu import: List không tự có simple name
+        // INTENTIONALLY INVALID without an import: List has no automatic simple name
         // List<String> names = List.of("a");
         System.out.println("Ordinary class");
     }
 }
 ```
 
-Để dùng `List` trong ordinary source, bạn phải thêm một trong các import:
+To use `List` in an ordinary source file, you must add one of:
 
 ```java
 import java.util.List;
 ```
 
-hoặc:
+or:
 
 ```java
 import module java.base;
 ```
 
-**Không nhầm “import module final” với “compact sources final”**: hai tính năng đều chính thức trong JDK 25 nhưng là hai JEP khác nhau. Khi học `import module`, dùng **ordinary class** như `FruitCountModule` để thấy rõ tác dụng cú pháp; còn compact source đã có import `java.base` ngầm nên không thể dùng nó để chứng minh import statement là cần thiết.
+**Do not confuse "finalized module imports" with "finalized compact sources"**: both became official in JDK 25, but they are separate JEPs. When learning `import module`, use an **ordinary class** like `FruitCountModule` to clearly see the effect of the syntax; compact sources already have an implicit `java.base` import, so they cannot demonstrate that the import statement is required.
 
-### 10.3. Khi nào dùng compact source?
+### 10.3. When to Use Compact Sources?
 
-Phù hợp để nhập môn, thử ý tưởng, ví dụ nhỏ trong tài liệu. Với hệ thống lớn có package APIs, tests, dependency injection, modular builds và deployment, ordinary classes hoặc named modules thường thể hiện architecture rõ ràng hơn. **Không coi compact source là “phiên bản thay thế” cho mọi Java application**, cũng không suy nó tự đọc mọi module ngoài `java.base`.
+They fit introductory lessons, quick prototypes, and small documentation examples. For larger systems with package APIs, tests, dependency injection, modular builds, and deployment, ordinary classes or named modules generally express architecture more clearly. **Do not treat compact sources as a "replacement" for every Java application**, nor assume they automatically read modules beyond `java.base`.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common Cause | How to Check / Fix |
 |---|---|---|
-| `class, interface, enum, or record expected` gần `import module` | Đặt import giữa method/class hoặc sai vị trí source. | Đặt `import module M;` ở đầu compilation unit, sau `package`. |
-| `not a statement`/lỗi syntax ở `import module` | Compiler/source level quá cũ (ví dụ JDK 21, hoặc `--release 21`). | Dùng JDK 25+ với `--release 25`; IDE language level đồng bộ. |
-| `module not found` khi import `java.util` | `java.util` là **package**, không phải module. | Dùng `import java.util.*;` hoặc `import module java.base;`. |
-| `module not found: java.se` hoặc module not resolved ở unnamed module | `java.se` không nằm trong default root module set. | Thêm `--add-modules java.se` cho compiler/launcher tương ứng. |
-| `reference to List is ambiguous` | `java.util.List` và `java.awt.List` đều được import qua modules. | `import java.util.List;` hoặc viết `java.util.List` đầy đủ. |
-| `reference to Date is ambiguous` | `java.sql.Date` và `java.util.Date`. | Explicit `import java.sql.Date;` hoặc dùng `java.time.LocalDate`. |
-| `reference to Label is ambiguous` | `java.lang.classfile.Label` và `java.awt.Label`. | Chỉ rõ `java.awt.Label`/single-type import. |
-| `package is not visible` / module không đọc package | `module-info.java` thiếu `requires` hoặc package không exported. | Sửa module graph/public API, không chỉ đổi import syntax. |
-| `cannot find symbol: entry` | `import module java.base` không nhập `Map.entry` static method. | Viết `Map.entry(...)` hoặc thêm `import static java.util.Map.entry;`. |
-| `cannot find symbol: Entry` | Nested interface không tự có simple name vì module import. | Viết `Map.Entry` hoặc import `java.util.Map.Entry`. |
-| Chạy với JRE/image tối giản báo thiếu module/class | Runtime `jlink` không chứa module bạn dùng hoặc version không tương thích. | Kiểm tra `java --list-modules`, dependency graph, xây image đủ modules. |
-| Build CI báo `invalid source release: 25` | `javac` quá cũ. | Kiểm tra `javac -version`, JDK toolchain và Maven/Gradle compiler plugin. |
-| Local chạy nhưng server không chạy | Chạy bằng runtime cũ hơn target classfile hoặc khác module graph. | Pin Java runtime phù hợp, log versions/launcher args và integration tests. |
-| `java --add-modules java.se` không hiệu quả | Compile chưa resolve `java.se` hoặc JDK image thiếu module. | Đồng bộ compile/run flags và kiểm tra module có trong image. |
+| `class, interface, enum, or record expected` near `import module` | Import placed inside a method/class or wrong source position. | Place `import module M;` at the top of the compilation unit, after `package`. |
+| `not a statement` / syntax error on `import module` | Compiler/source level too old (e.g., JDK 21 or `--release 21`). | Use JDK 25+ with `--release 25`; align the IDE language level. |
+| `module not found` when importing `java.util` | `java.util` is a **package**, not a module. | Use `import java.util.*;` or `import module java.base;`. |
+| `module not found: java.se` or module not resolved in unnamed module | `java.se` is not in the default root module set. | Pass `--add-modules java.se` to the compiler and launcher. |
+| `reference to List is ambiguous` | Both `java.util.List` and `java.awt.List` are imported via modules. | Add `import java.util.List;` or write `java.util.List` in full. |
+| `reference to Date is ambiguous` | `java.sql.Date` and `java.util.Date`. | Explicit `import java.sql.Date;` or switch to `java.time.LocalDate`. |
+| `reference to Label is ambiguous` | `java.lang.classfile.Label` and `java.awt.Label`. | Explicitly specify `java.awt.Label` or a single-type import. |
+| `package is not visible` / module does not read package | `module-info.java` lacks `requires` or package is not exported. | Fix the module graph/public API, not just the import syntax. |
+| `cannot find symbol: entry` | `import module java.base` does not import static method `Map.entry`. | Write `Map.entry(...)` or add `import static java.util.Map.entry;`. |
+| `cannot find symbol: Entry` | Nested interface does not get a simple name via module import. | Write `Map.Entry` or import `java.util.Map.Entry`. |
+| Running on a minimal JRE/image fails with missing module/class | `jlink` runtime omits a needed module or version mismatches. | Check `java --list-modules`, dependency graph, and include required modules in the image. |
+| CI build reports `invalid source release: 25` | `javac` is too old. | Check `javac -version`, JDK toolchain, and Maven/Gradle compiler plugin. |
+| Works locally, fails on server | Server runs an older runtime than target class files or has a different module graph. | Pin the matching Java runtime, log versions/launcher args, and run integration tests. |
+| `java --add-modules java.se` has no effect | Compile step did not resolve `java.se` or the JDK image lacks the module. | Align compile/run flags and verify module presence in the image. |
 
-### 11.1. Dùng `java --describe-module` để tự xác minh
+### 11.1. Self-Verifying with `java --describe-module`
 
 ```bash
 java --list-modules
@@ -748,23 +748,23 @@ java --describe-module java.sql
 java --describe-module java.se
 ```
 
-Bạn có thể tìm:
+Look for:
 
-- **`exports`**: những packages module public ra ngoài.
-- **`requires transitive`**: nguồn gốc transitive readability/imports.
-- **`uses`/`provides`**: service mechanisms, **không phải** danh sách types mà module import tự tạo static values.
+- **`exports`**: packages exposed publicly by the module.
+- **`requires transitive`**: source of transitive readability/imports.
+- **`uses`/`provides`**: service mechanisms, **not** a list of types for which module import automatically creates static values.
 
-**Không tự parse output như một contract machine-readable ổn định** nếu bạn đang viết build automation. Với quyết định kiến trúc, đọc module descriptors và Javadoc/JLS; với tự động hóa, dùng Java module APIs khi cần.
+**Do not parse this output as a stable machine-readable contract** if writing build automation. For architectural decisions, read module descriptors and Javadoc/JLS; for automation, use the Java module APIs when needed.
 
-### 11.2. `import module` không đổi runtime behavior
+### 11.2. `import module` Does Not Change Runtime Behavior
 
-Nếu hai source files chỉ khác imports và cùng API calls, thường kết quả/runtime behavior **không đổi**. Khi nâng JDK mà thấy hiệu năng hay memory khác đi, cần xem compiler/runtime/dependencies/GC/JIT/modules đã thay đổi gì, không quy mọi chênh lệch cho một từ khóa `import module`.
+If two source files differ only in their imports and make the exact same API calls, runtime results and behavior **normally do not change**. When upgrading a JDK and observing performance or memory differences, examine what changed in the compiler, runtime, dependencies, GC, JIT, or modules rather than attributing every difference to the `import module` keyword.
 
-**Cách chẩn đoán:** tách **compiler error** về simple names/visibility khỏi **runtime error** về classfile, missing module, class loading và deployment.
+**Diagnostic rule:** separate **compile errors** about simple names and visibility from **runtime errors** about class files, missing modules, class loading, and deployment.
 
-### 11.3. Biên dịch preview của Java 23 không còn cần thiết
+### 11.3. Java 23 Preview Compilation Is No Longer Needed
 
-Các tutorial năm 2024 có thể hướng dẫn:
+Tutorials from 2024 may show:
 
 ```text
 # Historical context only — JDK 23 preview:
@@ -772,28 +772,28 @@ javac --enable-preview --release 23 Demo.java
 java --enable-preview Demo
 ```
 
-**Đừng áp dụng máy móc** cho JDK 25/27. `import module` đã final, nên lệnh cho source ổn định là:
+**Do not copy this mechanically** for JDK 25/27. `import module` is final, so the command for stable source is:
 
 ```bash
 javac --release 25 FruitCountModule.java
 java FruitCountModule
 ```
 
-Nếu project còn sử dụng **preview API khác**, hãy tách rõ lý do bật `--enable-preview` và biên dịch theo **preview của JDK hiện tại**; không phải do module imports.
+If a project uses **another preview API**, clearly document why `--enable-preview` is enabled and compile against the **current JDK's preview**; it is not because of module imports.
 
-### 11.4. Điều không nên làm để “sửa nhanh”
+### 11.4. What Not to Do as a "Quick Fix"
 
-- Không thêm `--add-exports java.base/jdk.internal...=ALL-UNNAMED` để tiếp cận internal APIs chỉ vì một module import báo lỗi.
-- Không trộn compiled classes cho release Java 25 vào JDK 21 runtime và cố đổi `--source`/`--target` chỉ ở launcher.
-- Không chuyển `requires transitive` để giải quyết tên `List` bị trùng — nó có thể làm **rộng dependency contract** mà vẫn không xử lý ambiguous imports.
-- Không “import mọi module cho tiện” trong ứng dụng server: source sẽ khó đọc và module image có thể lớn hơn mức cần thiết.
-- Không cho rằng `import module java.se` đồng nghĩa `open module` hoặc tự cấp quyền native/reflective access.
+- Do not add `--add-exports java.base/jdk.internal...=ALL-UNNAMED` to reach internal APIs just because a module import fails.
+- Do not mix classes compiled for Java 25 into a JDK 21 runtime while tweaking `--source`/`--target` only at launch.
+- Do not flip `requires` to `requires transitive` to solve a `List` collision—that widens the **dependency contract** without resolving ambiguous imports.
+- Do not "import every module for convenience" in a server application: source becomes harder to read and runtime images may grow unnecessarily.
+- Do not assume `import module java.se` means `open module` or automatically grants native/reflective access.
 
-## 12. Quy trình build và CI cho dự án Java 25+
+## 12. Build and CI Workflow for Java 25+ Projects
 
-### 12.1. Kiểm tra toolchain trước khi chạy bài
+### 12.1. Checking the Toolchain Before Running Exercises
 
-Trước khi chạy các file `*.java` trong thư mục thực hành:
+Before running the `*.java` files in your practice directory:
 
 ```bash
 java -version
@@ -801,11 +801,11 @@ javac -version
 java --list-modules
 ```
 
-Với project thực, nên **pin JDK vendor/build và major version** trong toolchain cấu hình Maven/Gradle/CI agent, thay vì dựa ngẫu nhiên vào `java` trên PATH. Điều này giúp tránh tình huống máy developer compile được Java 25 còn build agent dùng JDK 21.
+In real projects, **pin the JDK vendor/build and major version** in your Maven/Gradle/CI agent toolchain configuration rather than relying on whatever `java` happens to sit on `PATH`. This prevents situations where a developer's machine compiles Java 25 while a build agent runs JDK 21.
 
-### 12.2. Quy trình compile tối thiểu cho từng bài
+### 12.2. Minimal Compile Commands per Exercise
 
-**Bài A/B — ordinary classpath programs:**
+**Practice A/B — ordinary classpath programs:**
 
 ```bash
 javac --release 25 FruitCountExplicit.java
@@ -819,7 +819,7 @@ java StaticMembersDemo
 java NestedTypesDemo
 ```
 
-**Bài C/D — SQL và ambiguity đã sửa:**
+**Practice C/D — SQL and resolved ambiguity:**
 
 ```bash
 javac --release 25 SqlImportDemo.java
@@ -828,46 +828,46 @@ java SqlImportDemo
 java ResolvedList
 ```
 
-**Bài E — `java.se` root resolution:**
+**Practice E — `java.se` root resolution:**
 
 ```bash
 javac --release 25 --add-modules java.se SeImportsDemo.java
 java --add-modules java.se SeImportsDemo
 ```
 
-**Bài F — named module:**
+**Practice F — named module:**
 
 ```bash
-# Chạy bên trong thư mục named-project/.
+# Run inside the named-project/ directory.
 javac --release 25 --module-source-path src -d out -m tutorial.report
 java --module-path out -m tutorial.report/tutorial.report.ReportApp
 ```
 
-**Bài G — compact source:**
+**Practice G — compact source:**
 
 ```bash
 java CompactModuleDemo.java
 ```
 
-**Lưu ý:** Đây là các lệnh minh họa cho **từng nhóm file nguồn đã được người học tạo riêng**. Nếu chúng cùng nằm trong một thư mục, **không** chạy `javac *.java` vì các file `AmbiguousList.java`/`AmbiguousDate.java` cố ý sai sẽ khiến compilation bị lỗi. Dùng file cụ thể hoặc tách `positive-tests` và `negative-tests`.
+**Note:** These commands illustrate **individual groups of source files created separately by the learner**. If all files sit in the same directory, **do not** run `javac *.java` because intentionally broken files like `AmbiguousList.java` and `AmbiguousDate.java` will fail compilation. Compile specific files or separate `positive-tests` and `negative-tests`.
 
-### 12.3. Kiểm tra JDK 25 và JDK 27
+### 12.3. Testing on JDK 25 and JDK 27
 
-Ma trận tối thiểu:
+Minimal matrix:
 
-| Job | Compiler | Target | Runtime | Điều kiện |
+| Job | Compiler | Target | Runtime | Condition |
 |---|---|---|---|---|
-| **Baseline LTS** | JDK 25 | `--release 25` | JDK 25 | Các bài A–G thành công, không preview. |
-| **Backward-target trên JDK mới** | JDK 27 | `--release 25` | JDK 25 hoặc 27 theo môi trường test | Source chỉ dùng cú pháp/API Java 25 public, kiểm tra binary compatibility và behavior. |
-| **Java 27 baseline** | JDK 27 | `--release 27` | JDK 27 | Cú pháp vẫn chính thức, kiểm tra lỗi trùng tên do các API mới. |
-| **Negative tests** | JDK 25/27 | Đúng release | Không chạy | Compile các file intentionally broken **phải fail đúng loại lỗi**, không coi fail là regression bất ngờ. |
-| **Module image tối giản** | JDK 25/27 | Project target | Bundled runtime riêng | Các module cần thiết thực sự có trong runtime image; compile-only pass chưa đủ. |
+| **Baseline LTS** | JDK 25 | `--release 25` | JDK 25 | Practices A–G succeed, no preview flags. |
+| **Backward-target on newer JDK** | JDK 27 | `--release 25` | JDK 25 or 27 per test environment | Source uses only public Java 25 syntax/APIs; checks binary compatibility and behavior. |
+| **Java 27 baseline** | JDK 27 | `--release 27` | JDK 27 | Syntax remains standard; catches name collisions introduced by newer APIs. |
+| **Negative tests** | JDK 25/27 | Appropriate release | Do not run | Compiling intentionally broken files **must fail with the expected error kind**, not be misread as an unexpected regression. |
+| **Minimal module image** | JDK 25/27 | Project target | Dedicated bundled runtime | Required modules actually exist in the runtime image; compile-only passes are insufficient. |
 
-**Không sử dụng `--enable-preview` chỉ để hỗ trợ `import module`.** Nếu hệ thống bật preview vì một feature **khác** như Structured Concurrency đang preview trên JDK 27, ghi rõ feature đó trong build policy; không gán cờ preview cho JEP 511 đã final.
+**Do not enable `--enable-preview` merely to support `import module`.** If a system turns on preview for **another** feature—such as Structured Concurrency in preview on JDK 27—explicitly document that feature in the build policy rather than attributing the preview flag to finalized JEP 511.
 
-### 12.4. Maven/Gradle: chính sách hơn là một lệnh “thần kỳ”
+### 12.4. Maven/Gradle: Policy Over a "Magic" Command
 
-Ở dự án Maven, thuộc tính:
+In a Maven project, the property:
 
 ```xml
 <properties>
@@ -875,75 +875,75 @@ Ma trận tối thiểu:
 </properties>
 ```
 
-giúp xác định Java release target **nếu Maven Compiler Plugin và JDK toolchain tương thích**. Với Gradle, dùng **Java toolchain** chỉ định Java 25 cùng compiler options phù hợp. Khi build **named modules**, cần cấu hình module path/source set/output tương ứng, **không** cho rằng chỉ đổi một property là JPMS tự hoạt động.
+sets the Java release target **provided the Maven Compiler Plugin and JDK toolchain are compatible**. With Gradle, configure a **Java toolchain** specifying Java 25 along with matching compiler options. When building **named modules**, configure module path, source sets, and outputs accordingly; **do not** assume changing a single property automatically makes JPMS work.
 
-**Đừng dùng `sourceCompatibility = 23` rồi yêu cầu `import module` được final**: syntax này ở 23 là preview, còn ở 25 là final. Chọn source/release và runtime đúng mức hỗ trợ mà sản phẩm cam kết.
+**Do not set `sourceCompatibility = 23` and expect `import module` to be final**: that syntax was in preview in 23 and finalized in 25. Pick a source/release and runtime matching the support floor the product commits to.
 
-### 12.5. Kiểm tra để phát hành an toàn
+### 12.5. Checks for Safe Releases
 
-**CI nên kiểm tra:**
+**CI should verify:**
 
-- [ ] `javac` dùng JDK 25 hoặc build phù hợp bản target; IDE/compiler plugin nhận syntax module import.
-- [ ] Không có `--enable-preview` vô tình chỉ vì module imports.
-- [ ] Toàn bộ source file uses `import module` đều được định nghĩa **minimum Java version 25** nếu cú pháp final là yêu cầu.
-- [ ] Test các ca **ambiguous imports** và có explicit type imports nếu cần.
-- [ ] Named modules khai báo `requires` theo đúng dependency graph; không chỉ dựa vào source imports.
-- [ ] Module resolution flags (`--add-modules java.se` khi thực sự cần) đúng ở compiler và runtime.
-- [ ] Runtime image/container có các modules cần cho app (ví dụ `java.sql`/`java.desktop`) và không giả định all JDK modules luôn có.
-- [ ] Không thêm `--add-opens`/`--add-exports` hoặc `ALL-UNNAMED` một cách không kiểm soát để “sửa” cú pháp.
-- [ ] Các module third-party được pin phiên bản; exports, service providers và automatic module names có regression tests.
-- [ ] Có integration tests cho startup/module graph sau nâng JDK, không chỉ đơn vị `javac`.
+- [ ] `javac` uses JDK 25 or a build matching the target; IDE and compiler plugins recognize module import syntax.
+- [ ] `--enable-preview` is not accidentally enabled solely for module imports.
+- [ ] All source files using `import module` declare a **minimum Java version of 25** when finalized syntax is required.
+- [ ] **Ambiguous import** cases are tested, with explicit type imports added where necessary.
+- [ ] Named modules declare `requires` matching the dependency graph rather than relying solely on source imports.
+- [ ] Module resolution flags (`--add-modules java.se` where genuinely required) match across compiler and runtime.
+- [ ] The runtime image/container provides all modules needed by the app (e.g., `java.sql`/`java.desktop`) without assuming every JDK module is present.
+- [ ] No uncontrolled `--add-opens`/`--add-exports` or `ALL-UNNAMED` workarounds are added to "fix" syntax.
+- [ ] Third-party modules have pinned versions, with regression tests covering exports, service providers, and automatic module names.
+- [ ] Integration tests verify startup and the module graph after JDK upgrades, not just isolated `javac` runs.
 
-## 13. Ma trận kiểm thử đúng/sai có chủ đích
+## 13. Positive / Intentional Negative Test Matrix
 
-Một **bài thực hành module import tốt** cần **hai nhóm test**:
+A **good module-import lab** needs **two test groups**:
 
-1. **Positive tests:** chương trình compile và chạy với output xác định.
-2. **Negative tests:** chương trình **cố tình có compile error** và người học giải thích **tại sao**.
+1. **Positive tests:** programs compile and run with deterministic output.
+2. **Negative tests:** programs **intentionally trigger compile errors**, and learners explain **why**.
 
-| Test | File / hành động | Kết quả mong đợi | Điều học được |
+| Test | File / Action | Expected Result | Lesson Learned |
 |---|---|---|---|
-| **P1** | `FruitCountExplicit` và `FruitCountModule` | Cùng `{apple=2, pear=2, melon=1}` | Một module import thay nhiều type imports, không đổi logic. |
-| **P2** | `StaticMembersDemo` | `[a=1]` | `Map.entry` không được static-import tự động. |
-| **P3** | `NestedTypesDemo` | `key=9` | Dùng `Map.Entry` cho nested type. |
-| **P4** | `SqlImportDemo` | Hai dòng dates/logger đúng | Module `java.sql` và transitive readable exports. |
-| **P5** | `ResolvedList` | List + `blue=255` | Explicit import giải quyết `java.awt.List` vs `java.util.List`. |
-| **P6** | `SeImportsDemo` với flags | Dates + `Blue=255` | `java.se` và module resolution. |
-| **P7** | `ReportApp` trong `tutorial.report` | Report/logger đúng | `requires` và `import module` khác nhau. |
-| **P8** | `CompactModuleDemo` | `[java, module, imports]` rồi `6` | Compact source tự import `java.base`. |
-| **N1** | `import module java.util;` | **Compile fail** | Package không phải module. |
-| **N2** | `AmbiguousDate.java` | Compile fail vì simple `Date` trùng. | Explicit type import/qualified name. |
-| **N3** | `AmbiguousList.java` | Compile fail vì simple `List` trùng. | Multi-module imports tăng ambiguity. |
-| **N4** | Xóa `requires java.sql;` trong named module | Compile fail | Named module phải **đọc module**. |
-| **N5** | Build syntax final với `--release 21` | Compile fail | Release target thấp hơn syntax final JDK 25. |
-| **N6** | Không resolve `java.se` ở unnamed module | Có thể fail do module không thuộc default roots. | `--add-modules` và import là hai trách nhiệm. |
+| **P1** | `FruitCountExplicit` and `FruitCountModule` | Same `{apple=2, pear=2, melon=1}` | One module import replaces multiple type imports without changing logic. |
+| **P2** | `StaticMembersDemo` | `[a=1]` | `Map.entry` is not automatically static-imported. |
+| **P3** | `NestedTypesDemo` | `key=9` | Use `Map.Entry` for nested types. |
+| **P4** | `SqlImportDemo` | Two lines for dates/logger match | `java.sql` module and transitively readable exports. |
+| **P5** | `ResolvedList` | List + `blue=255` | Explicit import resolves `java.awt.List` vs `java.util.List`. |
+| **P6** | `SeImportsDemo` with flags | Dates + `Blue=255` | `java.se` and module resolution. |
+| **P7** | `ReportApp` in `tutorial.report` | Report/logger output matches | `requires` and `import module` are distinct. |
+| **P8** | `CompactModuleDemo` | `[java, module, imports]` then `6` | Compact source implicitly imports `java.base`. |
+| **N1** | `import module java.util;` | **Compile fails** | Package is not a module. |
+| **N2** | `AmbiguousDate.java` | Compile fails due to simple name `Date` collision. | Explicit type import or qualified name. |
+| **N3** | `AmbiguousList.java` | Compile fails due to simple name `List` collision. | Multi-module imports increase ambiguity. |
+| **N4** | Remove `requires java.sql;` in named module | Compile fails | A named module must **read the module**. |
+| **N5** | Build final syntax with `--release 21` | Compile fails | Release target is older than JDK 25 finalized syntax. |
+| **N6** | Omit resolving `java.se` in unnamed module | May fail because module is not in default roots. | `--add-modules` and `import` have separate responsibilities. |
 
-### Những tiêu chí vượt qua bài tập
+### Criteria to Pass the Exercise
 
-Học viên **không chỉ làm program in đúng output**, mà phải:
+Learners must **not only make programs print the expected output**, but also:
 
-- Mô tả được **type origin module/package** của `Map`, `Logger`, `Color`, `Date` và `LocalDate`.
-- Chỉ ra **source-level import** không cấp thêm quyền truy cập internal packages.
-- Chứng minh được **`requires java.sql` trong named module** là cần thiết bằng cách xóa/khôi phục descriptor.
-- Giải thích khác nhau giữa **module import**, **package wildcard** và **static import**.
-- Phân loại lỗi **name ambiguity**, **module readability**, **missing module image** và **Java source level**.
-- Chọn import style theo codebase thay vì tuyên bố “module imports luôn tốt hơn explicit imports”.
+- Identify the **module and package origin** of `Map`, `Logger`, `Color`, `Date`, and `LocalDate`.
+- Show that a **source-level import** grants no extra access to internal packages.
+- Prove that **`requires java.sql` in a named module** is necessary by removing and restoring it in the descriptor.
+- Explain the differences among **module import**, **package wildcard**, and **static import**.
+- Classify errors into **name ambiguity**, **module readability**, **missing module image**, and **Java source level**.
+- Pick an import style suited to the codebase rather than claiming "module imports are always better than explicit imports".
 
-### Kiểm tra thêm với hệ thống có nhiều JDK
+### Additional Checks for Multi-JDK Environments
 
-Nếu một đội vẫn hỗ trợ **Java 21 runtime** đồng thời muốn dùng source Java 25, có ba lựa chọn thực tế:
+If a team still supports a **Java 21 runtime** while wanting to use Java 25 source, there are three practical options:
 
-1. Giữ source target `--release 21` và **không dùng `import module`** trong phần phải chạy Java 21.
-2. Nâng minimum runtime của module/product lên **JDK 25**, cập nhật deployment docs và CI tests.
-3. Tách source set/artifacts theo release nếu thực sự cần nhiều baseline, có tests **cho từng artifact**.
+1. Keep the `--release 21` source target and **avoid `import module`** in code that must run on Java 21.
+2. Raise the module/product's minimum runtime to **JDK 25**, updating deployment docs and CI tests.
+3. Split release-specific source sets/artifacts if multiple baselines are truly required, with tests **for each artifact**.
 
-**Không** chỉ dùng bytecode rewriter để hạ classfile major version: syntax và API compatibility còn liên quan semantics và compiler. Hãy chọn release target đúng từ đầu.
+**Do not** merely run a bytecode rewriter to downgrade the class-file major version: syntax and API compatibility also involve language semantics and compiler checks. Choose the right release target from the outset.
 
-## 14. Bài tập tự làm: từ cơ bản đến tình huống dự án thật
+## 14. Self-Guided Exercises: From Basics to Real-World Scenarios
 
-### Bài tập 1 — Rút gọn imports mà giữ behavior
+### Exercise 1 — Shortening Imports While Preserving Behavior
 
-Cho source:
+Given source:
 
 ```java
 import java.util.ArrayList;
@@ -963,50 +963,50 @@ public class ExerciseOne {
 }
 ```
 
-**Yêu cầu:** thay import statements bằng **`import module java.base;`**, không sửa thân class. Dự đoán output, compile `--release 25` và giải thích vì sao vẫn dùng được `List`, `Map`, `ArrayList`, `Collectors`.
+**Task:** replace the import statements with **`import module java.base;`**, without editing the class body. Predict the output, compile with `--release 25`, and explain why `List`, `Map`, `ArrayList`, and `Collectors` remain usable.
 
-**Đáp án:** thay năm dòng import bằng:
+**Answer:** replace the five import lines with:
 
 ```java
 import module java.base;
 ```
 
-Chương trình in `true` vì `"Chi"` có độ dài 3. `Stream` trong source được import nhưng không thực sự gọi theo simple type name trong method; **loại import không sử dụng** trong phiên bản trước cũng là một cải tiến readability riêng. Module import không làm chương trình chạy nhanh hơn chỉ vì giảm số dòng.
+The program prints `true` because `"Chi"` has length 3. `Stream` in the original source was imported without ever being referenced by simple type name inside the method; **removing unused imports** in the original version is also a separate readability improvement. Module import does not make the program run faster just by reducing line count.
 
-### Bài tập 2 — Thiết kế lại để tránh ambiguity
+### Exercise 2 — Redesigning to Avoid Ambiguity
 
-Một chương trình import:
+A program imports:
 
 ```java
 import module java.base;
 import module java.desktop;
 ```
 
-và cần cả hai kiểu `java.util.List` (collection) và `java.awt.List` (UI widget).
+and needs both `java.util.List` (collection) and `java.awt.List` (UI widget).
 
-**Yêu cầu:** chọn cách viết source ít lỗi nhất, nhất là khi refactor.
+**Task:** choose the least error-prone way to write the source, especially across refactors.
 
-**Đáp án khuyến nghị:** chọn một kiểu bằng single-type import `import java.util.List;`, còn kiểu AWT viết **`java.awt.List` đầy đủ** ở nơi cần. Hoặc dùng **fully qualified names cho cả hai** nếu file rất dễ nhầm. Đừng cố làm cả hai có cùng simple name `List` trong cùng scope — Java không có alias syntax `import x as y` như một số ngôn ngữ khác.
+**Recommended answer:** select one type with a single-type import `import java.util.List;`, and write the AWT type in full as **`java.awt.List`** where needed. Or use **fully qualified names for both** if the file is particularly prone to confusion. Do not try to give both types the same simple name `List` in the same scope—Java has no alias syntax like `import x as y` found in some other languages.
 
-### Bài tập 3 — Xác định ý nghĩa transitive imports
+### Exercise 3 — Explaining the Meaning of Transitive Imports
 
-Bạn có:
+You have:
 
 ```java
 import module java.sql;
 ```
 
-**Hỏi:** vì sao có thể truy cập `Logger` mà không viết `import java.util.logging.Logger;`? Có đúng là mọi class trong module `java.logging` đều được nhập bất kể package visibility không?
+**Question:** why can `Logger` be accessed without writing `import java.util.logging.Logger;`? Is it true that every class in module `java.logging` is imported regardless of package visibility?
 
-**Đáp án:** `java.sql` phụ thuộc **`requires transitive java.logging`**; module import có thể đưa **public top-level types từ các exported packages** của module đọc được theo transitive relation vào lookup. **Không** phá `exports`, qualified exports hay visibility của Java.
+**Answer:** `java.sql` declares **`requires transitive java.logging`**; module import can bring **public top-level types from exported packages** of transitively read modules into lookup scope. It does **not** bypass `exports`, qualified exports, or Java visibility rules.
 
-### Bài tập 4 — Unnamed và named modules
+### Exercise 4 — Unnamed and Named Modules
 
-Cho một file `Demo.java` trong classpath có `import module java.sql;`. Sau đó chuyển vào một **named module `demo.app`** với `module-info.java`.
+Take a classpath file `Demo.java` containing `import module java.sql;`. Then move it into a **named module `demo.app`** with `module-info.java`.
 
-**Yêu cầu:** thêm khai báo cần thiết để code tiếp tục dùng `java.sql.Connection`. Giải thích tại sao thiếu khai báo lại compile fail.
+**Task:** add the required declaration so the code continues to use `java.sql.Connection`. Explain why compilation fails without it.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 module demo.app {
@@ -1014,23 +1014,23 @@ module demo.app {
 }
 ```
 
-`import module java.sql;` ở source **không thay** `requires java.sql;`. Với classpath/unnamed module, nhiều JDK standard modules đã được resolved theo default roots; nhưng named module cần **explicit readable dependency** theo JPMS.
+`import module java.sql;` in source **does not replace** `requires java.sql;`. For classpath/unnamed modules, many standard JDK modules are already resolved via default roots; a named module, however, requires an **explicit readable dependency** under JPMS.
 
-### Bài tập 5 — `java.se` có quá tiện?
+### Exercise 5 — Is `java.se` Too Convenient?
 
-Thử:
+Try:
 
 ```java
 import module java.se;
 ```
 
-**Hỏi:** vì sao chương trình unnamed module cần `--add-modules java.se` khi compile/run theo hướng dẫn? Vì sao có thể làm xuất hiện ambiguity dù ban đầu code chỉ có `import module java.base;`?
+**Question:** why does an unnamed-module program need `--add-modules java.se` at compile/run time per the instructions? Why might ambiguity appear even if the code originally compiled with `import module java.base;`?
 
-**Đáp án:** `java.se` là **aggregator** không mặc định là root cho unnamed module; `--add-modules java.se` để resolve nó. `java.se` kéo nhiều exported packages từ các Java SE modules, bao gồm desktop/SQL, khiến simple types như `List`/`Date` có thể trùng. Nếu muốn import ít hơn và rõ phạm vi, dùng module nhỏ hơn.
+**Answer:** `java.se` is an **aggregator** that is not a default root for the unnamed module; `--add-modules java.se` resolves it. `java.se` pulls in exported packages from many Java SE modules—including desktop and SQL—causing simple types like `List` and `Date` to collide. If you want fewer imports and clearer scope, import narrower modules.
 
-### Bài tập 6 — Viết một negative test có ích
+### Exercise 6 — Writing a Useful Negative Test
 
-Trong thư mục riêng, tạo file:
+In a separate folder, create:
 
 ```java
 import module java.base;
@@ -1041,119 +1041,119 @@ public class FailingImport {
 }
 ```
 
-**Yêu cầu:** xác nhận `javac --release 25 FailingImport.java` bị từ chối vì `List` ambiguous. Thêm `import java.util.List;`, biên dịch lại và xác nhận compile pass. Sau đó đổi member thành `java.awt.List values;` để xem **qualified type name** giải quyết vấn đề khác với import như thế nào.
+**Task:** verify that `javac --release 25 FailingImport.java` is rejected because `List` is ambiguous. Add `import java.util.List;`, recompile, and verify compilation passes. Then change the field to `java.awt.List values;` to see how a **qualified type name** solves the issue differently from an import.
 
-**Không** giữ file cố ý lỗi trong main source set của dự án thực hoặc lẫn với bộ sản phẩm phát hành.
+**Do not** leave intentionally broken files in the main source set of a real project or mixed with release deliverables.
 
-### Bài tập 7 — Gắn module import vào pipeline có version policy
+### Exercise 7 — Integrating Module Import into a Version-Policy Pipeline
 
-Một doanh nghiệp có thư viện đang hỗ trợ **Java 21 LTS**, nhưng nhóm mới đề xuất `import module java.base;` để giảm 20 dòng imports trong một file.
+An enterprise library still supports **Java 21 LTS**, yet a team proposes `import module java.base;` to cut 20 import lines in a file.
 
-**Quyết định đúng không phải tự động “đồng ý”.** Hãy lập phương án:
+**The right decision is not an automatic "yes".** Draft a plan:
 
-- Nếu phải giữ Java 21: tiếp tục explicit imports/`package.*` compatible, không dùng cú pháp final Java 25.
-- Nếu nâng baseline Java 25: cập nhật minimum runtime, compiler toolchain, CI test matrix và document migration.
-- Nếu muốn thử trước: tạo branch/sandbox dùng JDK 25, kiểm tra source và API compatibility, không ép toàn bộ sản phẩm dùng JDK mới chỉ vì style.
+- If Java 21 support must remain: keep compatible explicit imports / `package.*`, and do not use finalized Java 25 syntax.
+- If upgrading the baseline to Java 25: update the minimum runtime, compiler toolchain, CI test matrix, and migration documentation.
+- If testing beforehand: create a branch/sandbox on JDK 25 to verify source and API compatibility without forcing the entire product onto a newer JDK purely for style.
 
-**Kết luận bài tập:** lợi ích cú pháp là một yếu tố, không thay thế yêu cầu compatibility/supported runtime.
+**Exercise takeaway:** syntactic convenience is one factor, not a substitute for compatibility and supported-runtime requirements.
 
-## 15. Câu hỏi ôn tập và đáp án ngắn
+## 15. Review Questions and Short Answers
 
-### 15.1. Câu hỏi
+### 15.1. Questions
 
-1. `import module` lần đầu xuất hiện ở bản Java nào, và chính thức từ bản nào?
-2. JDK 25 có cần `--enable-preview` cho `import module java.base;` không?
-3. `import module java.base;` khác `import java.util.*;` ở phạm vi nào?
-4. `import module java.sql;` có thể đưa type từ module `java.logging` vào scope vì sao?
-5. `import module M;` có tự thêm `requires M;` vào `module-info.java` không?
-6. Module import có nhập các `private` class hoặc non-exported packages không?
-7. Module import có nhập static members để gọi trực tiếp `entry()` thay `Map.entry()` không?
-8. Vì sao `Map.Entry` thường phải viết qua `Map.` dù đã có module import?
-9. Tại sao `List` ambiguous khi cùng import `java.base` và `java.desktop`?
-10. Một `import java.util.List;` có thể giải quyết ambiguity do module imports không?
-11. `import java.util.*;` có thể shadow module import theo JLS Java 25 không?
-12. `java.sql.Date` và `java.util.Date` có cùng simple name không? Dùng loại nào cho business domain ngày thuần?
-13. `import module java.se;` có bao gồm các exported APIs của `java.base` không?
-14. Vì sao unnamed module cần chú ý `--add-modules java.se`?
-15. `java.se` có bảo đảm import được incubator `jdk.incubator.vector` không?
-16. Compact source file với `void main()` ở JDK 25 có cần tự viết `import module java.base;` không?
-17. Ordinary class có được implicit module import `java.base` giống compact file không?
-18. Trong named module, muốn dùng `java.sql.Connection` cần khai báo gì trong descriptor?
-19. Khi có syntax error ở `import module` trên JDK 25, những version settings nào cần kiểm tra?
-20. Nếu project cần chạy Java 21, có thể chọn `--release 25` để có syntax final nhưng vẫn chạy 21 không?
-21. `import module java.desktop;` có làm mọi chương trình Java tự có GUI không?
-22. Tại sao không nên dùng `--add-exports` để sửa lỗi simple name `List` ambiguous?
-23. Có nên thay mọi explicit imports bằng module imports trong thư viện public không?
-24. Khi nâng từ JDK 25 lên JDK 27, tại sao vẫn cần compilation tests dù import syntax đã final?
+1. In which Java release did `import module` first appear, and in which release did it become final?
+2. Does JDK 25 require `--enable-preview` for `import module java.base;`?
+3. How does `import module java.base;` differ in scope from `import java.util.*;`?
+4. Why can `import module java.sql;` bring types from `java.logging` into scope?
+5. Does `import module M;` automatically add `requires M;` to `module-info.java`?
+6. Does module import import `private` classes or non-exported packages?
+7. Does module import import static members so you can call `entry()` directly instead of `Map.entry()`?
+8. Why is `Map.Entry` still typically written via `Map.` even with a module import?
+9. Why is `List` ambiguous when both `java.base` and `java.desktop` are imported?
+10. Can `import java.util.List;` resolve an ambiguity caused by module imports?
+11. Can `import java.util.*;` shadow a module import under JLS Java 25?
+12. Do `java.sql.Date` and `java.util.Date` share the same simple name? Which type should be used for a pure-date business domain?
+13. Does `import module java.se;` include the exported APIs of `java.base`?
+14. Why does an unnamed module need attention to `--add-modules java.se`?
+15. Does `java.se` guarantee importing incubator modules like `jdk.incubator.vector`?
+16. Does a compact source file with `void main()` on JDK 25 need an explicit `import module java.base;`?
+17. Does an ordinary class receive an implicit module import of `java.base` like a compact file?
+18. In a named module, what must be declared in the descriptor to use `java.sql.Connection`?
+19. When encountering a syntax error on `import module` on JDK 25, which version settings should you inspect?
+20. If a project must run on Java 21, can you pass `--release 25` to get the finalized syntax and still run on 21?
+21. Does `import module java.desktop;` automatically give every Java program a GUI?
+22. Why shouldn't you use `--add-exports` to fix an ambiguous simple name `List` error?
+23. Should every explicit import be replaced with module imports in a public library?
+24. When upgrading from JDK 25 to JDK 27, why are compilation tests still needed even though the import syntax is final?
 
-### 15.2. Đáp án định hướng
+### 15.2. Guiding Answers
 
-| Nhóm | Trả lời |
+| Group | Answer |
 |---|---|
-| **1–3** | JDK 23 preview **JEP 476**, JDK 25 **final JEP 511**; không cần preview flag; `java.base` nhiều exported packages. |
-| **4–6** | `requires transitive` tạo readability xuyên module, chỉ public types trong exported packages; `import` không thay `requires`. |
-| **7–8** | Không tự import static members/nested simple types; viết `Map.entry`, `Map.Entry` hoặc import phù hợp. |
-| **9–11** | `java.awt.List` vs `java.util.List`; single-type import ưu tiên rõ; package on-demand có shadowing theo JLS. |
-| **12–15** | `Date` trùng, domain nên ưu tiên `java.time.LocalDate`; `java.se` aggregator cần root resolution trong unnamed module, không bao gồm mọi incubator/JDK modules. |
-| **16–18** | Compact file đã implicit import `java.base`; ordinary class không; named module cần `requires java.sql;`. |
-| **19–21** | Xem javac/JDK source level/release; classfile 25 không chạy trên Java 21; import không tự khởi tạo GUI. |
-| **22–24** | Ambiguity là name lookup, không phải exports; cân nhắc style/minimum runtime; JDK mới có thể thêm tên public làm phát sinh ambiguity. |
+| **1–3** | JDK 23 preview **JEP 476**, JDK 25 **final JEP 511**; no preview flag needed; `java.base` covers multiple exported packages. |
+| **4–6** | `requires transitive` propagates readability across modules; only public types in exported packages; `import` does not replace `requires`. |
+| **7–8** | Static members and nested simple types are not auto-imported; write `Map.entry`, `Map.Entry`, or add appropriate explicit imports. |
+| **9–11** | `java.awt.List` vs `java.util.List`; single-type import takes clear precedence; package on-demand shadows per JLS. |
+| **12–15** | `Date` collides, domain should prefer `java.time.LocalDate`; `java.se` aggregator needs root resolution in unnamed modules and excludes incubator/arbitrary JDK modules. |
+| **16–18** | Compact files have implicit `import module java.base`; ordinary classes do not; named modules need `requires java.sql;`. |
+| **19–21** | Check `javac`/JDK source level and release; Java 25 class files do not run on Java 21; importing does not initialize a GUI. |
+| **22–24** | Ambiguity is name lookup, not exports; weigh style and minimum runtime; newer JDKs may add public names that introduce new ambiguities. |
 
-### 15.3. Từ khóa nên ghi nhớ
+### 15.3. Key Terms to Remember
 
-| Từ khóa | Diễn giải ngắn |
+| Term | Brief Explanation |
 |---|---|
-| **Compilation unit** | Một đơn vị source Java có thể chứa package declaration, imports và declarations. |
-| **Module** | Nhóm packages có descriptor/dependencies/exports, là đơn vị của JPMS. |
-| **Exported package** | Package được module cho phép code bên ngoài truy cập theo chính sách exports. |
-| **Single-module-import** | `import module M;` nhập public top-level types từ exported packages theo nhu cầu. |
-| **On-demand import** | Chỉ đưa các type names vào cơ chế lookup khi được dùng; không nạp mọi class ngay khi khởi động. |
-| **Readability** | Module `A` được phép đọc public APIs exported từ module `B` nếu graph quy định. |
-| **`requires transitive`** | Public module dependency khiến modules đọc module hiện tại cũng đọc dependency transitively. |
-| **Unnamed module** | Module ngầm của code chạy trên classpath khi không có named module descriptor. |
-| **Named module** | Module có identity và descriptor `module-info.java`, chạy qua module path. |
-| **Shadowing** | Import/declaration có ưu tiên che tên được nhập on-demand ở ngữ cảnh khác. |
-| **Ambiguous reference** | Compiler không chọn được một type từ nhiều candidates cùng simple name. |
-| **`--release`** | Chọn source language/API/classfile target tương ứng bản Java. |
-| **`--add-modules`** | Điều chỉnh root modules để module resolution bổ sung modules cần thiết. |
+| **Compilation unit** | A Java source unit that may contain a package declaration, imports, and type/module declarations. |
+| **Module** | A group of packages with a descriptor, dependencies, and exports—the unit of JPMS. |
+| **Exported package** | A package exposed by a module to external code according to its export policy. |
+| **Single-module-import** | `import module M;`, importing public top-level types from exported packages on demand. |
+| **On-demand import** | Makes type names available to lookup when referenced; does not load all classes at startup. |
+| **Readability** | Module `A` is permitted to read public APIs exported from module `B` per the module graph. |
+| **`requires transitive`** | A public module dependency causing modules that read the current module to also read that dependency transitively. |
+| **Unnamed module** | The implicit module for code running on the classpath without a named module descriptor. |
+| **Named module** | A module with an explicit identity and `module-info.java` descriptor, run on the module path. |
+| **Shadowing** | A higher-precedence import or declaration hiding a name imported on demand from another context. |
+| **Ambiguous reference** | The compiler cannot pick a single type among multiple candidates sharing a simple name. |
+| **`--release`** | Selects source language, APIs, and class-file target corresponding to a Java version. |
+| **`--add-modules`** | Adjusts root modules so module resolution includes additional required modules. |
 
-## 16. Tài liệu chính thức và tổng kết
+## 16. Official Documentation and Summary
 
-### 16.1. JEP và trạng thái phiên bản
+### 16.1. JEPs and Release Status
 
-- [OpenJDK — JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476): **JDK 23**, giới thiệu cú pháp `import module M;` để giảm số imports khi dùng packages từ một module.
-- [OpenJDK — JEP 494: Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): **JDK 24**, tinh chỉnh ưu tiên của type-import-on-demand so với module import và `java.se` transitive dependency trên `java.base`.
-- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): **JDK 25**, chính thức hóa tính năng, không còn yêu cầu `--enable-preview`.
-- [Oracle — Java Language Changes, JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): bảng xác nhận module imports là **permanent** ở Java 25 sau hai vòng preview.
-- [Oracle — Java Language Changes, JDK 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): trạng thái kế thừa của các language features trong Java mới.
+- [OpenJDK — JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476): **JDK 23**, introduced `import module M;` to reduce imports across packages of a module.
+- [OpenJDK — JEP 494: Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): **JDK 24**, refined precedence of type-import-on-demand over module import and `java.se`'s transitive dependency on `java.base`.
+- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): **JDK 25**, finalized the feature, removing the need for `--enable-preview`.
+- [Oracle — Java Language Changes, JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms module imports are **permanent** in Java 25 after two preview rounds.
+- [Oracle — Java Language Changes, JDK 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): inherited status of language features in modern Java.
 
-### 16.2. Hướng dẫn import và Java Language Specification
+### 16.2. Import Guides and Java Language Specification
 
-- [Oracle — Module Import Declarations, JDK 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): nguồn thực hành quan trọng nhất; minh họa `java.base`, `java.sql`, ambiguity `List`/`Label`, shadowing, `java.se` và `--add-modules`.
-- [Oracle — Module Import Declarations, JDK 26](https://docs.oracle.com/en/java/javase/26/language/module-import-declarations.html): đối chiếu cùng cách dùng trên release sau JDK 25.
-- [JLS Java SE 25 — `7.5.5 Single-Module-Import Declarations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): định nghĩa chuẩn về public top-level types, exports, readability, transitive requires, name collisions và examples.
-- [JLS Java SE 25 — `7.7 Module Declarations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): phân biệt `requires`, `requires transitive` và module exports.
-- [Oracle — Compact Source Files and Instance Main Methods, JDK 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): compact source files implicit `import module java.base;` từ JDK 25 (JEP 512).
-- [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): lý do implicit module import cho chương trình nhập môn.
+- [Oracle — Module Import Declarations, JDK 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): primary practical reference; illustrates `java.base`, `java.sql`, `List`/`Label` ambiguity, shadowing, `java.se`, and `--add-modules`.
+- [Oracle — Module Import Declarations, JDK 26](https://docs.oracle.com/en/java/javase/26/language/module-import-declarations.html): cross-reference for identical usage after JDK 25.
+- [JLS Java SE 25 — `7.5.5 Single-Module-Import Declarations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): formal definition of public top-level types, exports, readability, `requires transitive`, name collisions, and examples.
+- [JLS Java SE 25 — `7.7 Module Declarations`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): distinguishes `requires`, `requires transitive`, and module exports.
+- [Oracle — Compact Source Files and Instance Main Methods, JDK 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): compact source files implicitly `import module java.base;` since JDK 25 (JEP 512).
+- [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): rationale for implicit module import in introductory programs.
 
-### 16.3. Tooling và module graph
+### 16.3. Tooling and the Module Graph
 
-- [Oracle — `javac` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `--module-source-path`, `--add-modules`, cách compiler giới hạn API theo target.
+- [Oracle — `javac` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `--module-source-path`, `--add-modules`, and how the compiler restricts APIs by target.
 - [Oracle — `java` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--module-path`, `-m`, `--add-modules`, `--list-modules`, `--describe-module`.
-- [Oracle — Module System, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): các API runtime để đọc module descriptors và module resolution.
-- [Oracle — `java.sql` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/module-summary.html): exported SQL APIs và transitive requires tới các module liên quan.
-- [Oracle — `java.se` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.se/module-summary.html): module tổng hợp Java SE, transitive dependencies.
-- [Oracle — `java.base` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/module-summary.html): các packages `java.util`, `java.util.function`, `java.util.stream` và nhiều APIs cơ sở.
-- [Oracle — `java.desktop` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/module-summary.html): lý do các types `java.awt.List`/`Label` có thể cạnh tranh với names từ `java.base`.
+- [Oracle — Module System, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): runtime APIs for inspecting module descriptors and resolution.
+- [Oracle — `java.sql` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/module-summary.html): exported SQL APIs and transitive requires to related modules.
+- [Oracle — `java.se` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.se/module-summary.html): Java SE aggregator module and transitive dependencies.
+- [Oracle — `java.base` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/module-summary.html): `java.util`, `java.util.function`, `java.util.stream`, and core APIs.
+- [Oracle — `java.desktop` Module, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/module-summary.html): why `java.awt.List`/`Label` can compete with names from `java.base`.
 
-### 16.4. Tổng kết bằng bốn nguyên tắc
+### 16.4. Summary in Four Principles
 
-**Một — Chọn đúng JDK:** bài học Java 23 giới thiệu một ý tưởng preview, nhưng **JDK 25 LTS/27 đã có `import module` chính thức**. Ví dụ hiện hành dùng `javac --release 25` và `java` phù hợp, **không cần preview flags**.
+**One — Pick the right JDK:** Java 23 introduced the preview idea, but **JDK 25 LTS/27 provides official `import module`**. Current examples use `javac --release 25` and the matching `java` command, **with no preview flags**.
 
-**Hai — Import không phải permission:** `import module M;` tạo cơ chế tìm **public top-level types từ exported packages**, không mở private APIs, không làm tăng reflective/native access, cũng không tự sinh `requires M;` trong JPMS descriptor.
+**Two — Importing is not permission:** `import module M;` enables lookup of **public top-level types from exported packages**; it does not expose private APIs, expand reflective/native access, or generate `requires M;` in a JPMS descriptor.
 
-**Ba — Phạm vi càng rộng càng cần kiểm soát tên:** `import module java.base;` có thể thay nhiều imports trong các bài nhỏ; `java.sql` kéo thêm exported transitive types; `java.se` còn rộng hơn và có thể phải `--add-modules java.se`. Khi `List`, `Date` hoặc `Label` trùng, dùng **single-type import hoặc qualified name** thay vì đổi bừa module graph.
+**Three — Broader scope requires tighter name control:** `import module java.base;` can replace several imports in small examples; `java.sql` brings in exported transitive types; `java.se` is even broader and may require `--add-modules java.se`. When `List`, `Date`, or `Label` collide, use **single-type imports or qualified names** instead of carelessly changing the module graph.
 
-**Bốn — Kiểm tra toàn bộ chuỗi build:** source syntax final không chứng minh runtime image đầy đủ, named module đọc được dependencies hay mọi loại import đều không ambiguous. Hãy có **positive/negative compiler tests, named-module integration test và minimum runtime policy** trước khi đưa thay đổi vào sản phẩm.
+**Four — Verify the entire build chain:** finalized source syntax does not guarantee a complete runtime image, readable named-module dependencies, or conflict-free imports. Include **positive/negative compiler tests, named-module integration tests, and a clear minimum-runtime policy** before shipping changes to production.
 
-**Kết quả kỳ vọng sau bài:** người học có thể tự tay thay explicit imports bằng `import module java.base;` trong chương trình Java 25, phân tích lỗi trùng tên, dựng named module đúng `requires`, dùng `java.se` có kiểm soát và giải thích chính xác **cú pháp chính thức** khác **cơ chế module resolution** ở đâu.
+**Expected outcome after this lesson:** learners can replace explicit imports with `import module java.base;` in Java 25 programs, diagnose name collisions, build a named module with proper `requires`, use `java.se` deliberately, and accurately explain how **official syntax** differs from **module resolution mechanics**.

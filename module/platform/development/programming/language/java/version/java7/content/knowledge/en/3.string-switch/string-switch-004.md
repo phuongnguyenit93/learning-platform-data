@@ -1,8 +1,8 @@
-# Chuẩn hóa chuỗi đầu vào trước khi phân nhánh bằng `switch` với `String`
+# Normalizing Input Strings Before Branching with `switch` on `String`
 
-## 1. Vấn đề: cùng một lệnh nhưng nhiều cách viết
+## 1. The problem: one command, many ways to write it
 
-Giả sử ứng dụng nhận một lệnh từ bàn phím, tham số dòng lệnh hoặc HTTP request. Người dùng có thể gửi:
+Suppose an application receives a command from keyboard input, command-line arguments, or an HTTP request. Users might send:
 
 ```text
 "start"
@@ -12,68 +12,68 @@ Giả sử ứng dụng nhận một lệnh từ bàn phím, tham số dòng l�
 "run"
 ```
 
-Nếu quy ước nghiệp vụ cho phép không phân biệt chữ hoa/thường, bỏ khoảng trắng ở hai đầu và chấp nhận `run` như bí danh của `start`, các giá trị trên cần đi vào **cùng một nhánh xử lý**. Tuy nhiên, phép `switch` trên `String` không tự thực hiện bất kỳ bước chuẩn hóa nào.
+If business rules allow case insensitivity, trimming leading/trailing whitespace, and accepting `run` as an alias for `start`, those values need to enter **the same processing branch**. However, switching on a `String` does not perform any normalization step automatically.
 
-Từ Java 7, có thể dùng `String` làm biểu thức lựa chọn của `switch`. Cơ chế này **vẫn hợp lệ trong Java hiện đại**. Việc khớp một nhãn `case` dựa trên nội dung chuỗi với tính phân biệt chữ hoa/thường; về ý nghĩa so sánh là `String.equals`, không phải so sánh địa chỉ đối tượng bằng `==`.
+Since Java 7, `String` can be used as the selector expression of a `switch`. This mechanism **remains valid in modern Java**. Matching a `case` label is based on string content with case sensitivity; in comparison semantics it corresponds to `String.equals`, not object address comparison with `==`.
 
 ```java
 String command = " START ";
 
 switch (command) {
     case "start":
-        System.out.println("Bắt đầu");
+        System.out.println("Start");
         break;
     default:
-        System.out.println("Không nhận diện");
+        System.out.println("Unrecognized");
 }
 ```
 
-Ở đây chương trình in `Không nhận diện` vì `" START "` khác `"start"`. **Chuẩn hóa chuỗi đầu vào trước khi phân nhánh** nghĩa là biến đầu vào thô thành một khóa so khớp theo *quy tắc đã được xác định*, sau đó mới đưa khóa đó vào `switch`.
+Here the program prints `Unrecognized` because `" START "` differs from `"start"`. **Normalizing input strings before branching** means turning raw input into a matching key according to *defined rules*, and only then passing that key into `switch`.
 
-Mục tiêu học tập của bài này là biết **nên chuẩn hóa gì**, **đặt bước chuẩn hóa ở đâu**, **xử lý `null` và Unicode thế nào** và **tránh biến đầu vào không hợp lệ thành một lệnh khác**. Chuẩn hóa không đồng nghĩa với tùy tiện loại bỏ mọi ký tự khác nhau.
+The learning goals of this lesson are knowing **what to normalize**, **where to place the normalization step**, **how to handle `null` and Unicode**, and **how to avoid turning invalid input into a different command**. Normalization is not synonymous with arbitrarily stripping out arbitrary differences.
 
-## 2. Quy trình chuẩn hóa theo hợp đồng đầu vào
+## 2. Normalization pipeline according to the input contract
 
-Với tập lệnh điều khiển không phân biệt chữ hoa/thường, một quy trình hợp lý trên Java hiện đại là:
+For a case-insensitive control command set, a sensible pipeline in modern Java is:
 
 ```text
-Giá trị đầu vào
+Input value
      |
      v
-Kiểm tra null / giới hạn kích thước
+Check null / size bounds
      |
      v
-Loại khoảng trắng ở hai đầu (strip)
+Strip leading/trailing whitespace (strip)
      |
      v
-Chuyển chữ hoa/thường ổn định (Locale.ROOT)
+Stable case conversion (Locale.ROOT)
      |
      v
-Chuẩn hóa Unicode về NFC nếu cần
+Normalize Unicode to NFC if needed
      |
      v
-Kiểm tra chuỗi rỗng / định dạng hợp lệ
+Check empty string / valid format
      |
      v
-switch theo khóa đã chuẩn hóa
+switch on normalized key
      |
-     +--> nhánh hợp lệ / bí danh đã công bố
+     +--> valid branch / documented alias
      |
-     +--> default: giá trị không được hỗ trợ
+     +--> default: unsupported value
 ```
 
-Không phải hệ thống nào cũng cần đủ mọi bước. Hãy xác định **quy tắc đầu vào trước**, ví dụ: "chấp nhận `START`, `Start` hoặc ` start ` như `start`; không cho phép khoảng trắng ở giữa từ; không tự xóa dấu tiếng Việt". Sau đó triển khai đúng quy tắc đó.
+Not every system needs all steps. Define the **input rules first**, for example: "accept `START`, `Start`, or ` start ` as `start`; disallow internal whitespace; do not strip Vietnamese diacritics automatically". Then implement exactly that rule.
 
-Với các lệnh ASCII đơn giản như `start`, `stop`, ba thao tác quan trọng thường là kiểm tra `null`, `strip()` và `toLowerCase(Locale.ROOT)`. Nếu tập khóa có chữ Unicode có dấu, chuẩn hóa dạng Unicode `NFC` giúp tránh một số trường hợp chuỗi nhìn giống nhau nhưng được lưu bằng các dãy mã khác nhau.
+For simple ASCII commands like `start` and `stop`, the three key operations are usually checking `null`, calling `strip()`, and calling `toLowerCase(Locale.ROOT)`. If the key set contains accented Unicode letters, normalizing to Unicode `NFC` avoids cases where visually identical strings are stored as different code sequences.
 
-**Luôn phân biệt** dữ liệu gốc (`raw input`) với khóa so khớp (`normalized key`). Có thể giữ dữ liệu gốc để hiển thị hoặc chẩn đoán lỗi; chỉ dùng khóa đã chuẩn hóa để phân nhánh theo hợp đồng.
+**Always distinguish** raw data (`raw input`) from the matching key (`normalized key`). You can keep the raw data for display or error diagnostics; only use the normalized key for branching per contract.
 
-## 3. Xử lý `null` trước khi đưa `String` vào `switch`
+## 3. Handling `null` before passing a `String` into `switch`
 
-Với cú pháp `switch` cổ điển nhận `String`, nếu biểu thức lựa chọn là `null`, Java ném `NullPointerException`. Những biểu thức gọi phương thức như `raw.strip()` cũng sẽ ném lỗi nếu `raw == null`.
+In classic `switch` syntax accepting `String`, if the selector expression is `null`, Java throws `NullPointerException`. Method calls such as `raw.strip()` will also throw if `raw == null`.
 
 ```java
-// raw có thể nhận null
+// raw may be null
 if (raw == null) {
     return "MISSING";
 }
@@ -87,18 +87,18 @@ switch (key) {
 }
 ```
 
-Đoạn trên chỉ minh họa **phần thân của một phương thức trả về `String`**, không phải chương trình chạy độc lập. Nó áp dụng một chính sách rõ ràng: `null` là đầu vào bị thiếu. Nếu nghiệp vụ yêu cầu báo lỗi thay vì trả trạng thái, có thể ném `IllegalArgumentException` hoặc trả đối tượng lỗi theo hợp đồng API.
+The snippet above only illustrates the **body of a method returning `String`**, not a standalone runnable program. It enforces a clear policy: `null` means missing input. If business rules require reporting an error instead of returning a status, you can throw `IllegalArgumentException` or return an error object per the API contract.
 
-Tránh dùng `String.valueOf(raw)` như một "cách sửa `null`" vô điều kiện: với `raw == null`, phương thức tạo ra chuỗi văn bản `"null"`, có thể vô tình được coi là một lệnh thật. Tương tự, không tự động biến `null` thành chuỗi rỗng nếu hệ thống cần phân biệt **thiếu trường** với **có trường nhưng trống**.
+Avoid using `String.valueOf(raw)` as an unconditional "null fix": when `raw == null`, that method produces the literal string `"null"`, which could accidentally be treated as a real command. Likewise, do not automatically turn `null` into an empty string if the system needs to distinguish **missing field** from **present but blank field**.
 
-## 4. `strip()`, `trim()` và khoảng trắng: chọn theo yêu cầu
+## 4. `strip()`, `trim()`, and whitespace: choosing by requirements
 
-Hai phương thức phổ biến để xử lý khoảng trắng hai đầu là:
+Two common methods for handling leading/trailing whitespace are:
 
-- `String.strip()` (Java 11+): loại các ký tự đầu/cuối mà `Character.isWhitespace` công nhận. Phù hợp cho nhiều đầu vào văn bản Unicode trong Java hiện đại.
-- `String.trim()`: loại các ký tự đầu/cuối có mã không lớn hơn U+0020, như khoảng trắng ASCII và nhiều ký tự điều khiển. `trim()` vẫn được hỗ trợ, nhưng **không đồng nghĩa** với xử lý mọi khoảng trắng Unicode.
+- `String.strip()` (Java 11+): removes leading/trailing characters recognized by `Character.isWhitespace`. Suitable for most Unicode text inputs in modern Java.
+- `String.trim()`: removes leading/trailing characters with code point at most U+0020, such as ASCII spaces and many control characters. `trim()` is still supported, but is **not equivalent** to handling all Unicode whitespace.
 
-Ví dụ:
+Example:
 
 ```java
 String raw = "  START  ";
@@ -106,50 +106,50 @@ String stripped = raw.strip(); // "START"
 String trimmed = raw.trim();   // "START"
 ```
 
-Hai phương thức đều trả **chuỗi mới**; `String` là bất biến, nên `raw` không bị sửa. Vì vậy phải gán kết quả:
+Both methods return a **new string**; `String` is immutable, so `raw` is not modified. Therefore, you must assign the result:
 
 ```java
 String raw = "  START  ";
-raw.strip();                     // Không sửa biến raw
-String key = raw.strip();        // key mới là "START"
+raw.strip();                     // Does not modify variable raw
+String key = raw.strip();        // key is now "START"
 ```
 
-**Giới hạn quan trọng:** `strip()` không có nghĩa là "xóa mọi ký tự hiển thị như khoảng trắng". Một số dấu cách không ngắt dòng (`non-breaking space`, ví dụ U+00A0), dấu cách đặc biệt và ký tự vô hình không nhất thiết được `Character.isWhitespace` công nhận. Nếu đầu vào giao thức yêu cầu chỉ có ký tự ASCII, cách đúng có thể là **từ chối ký tự khác** thay vì tìm cách xóa hết.
+**Important limitation:** `strip()` does not mean "remove every character that renders like a space". Certain non-breaking spaces (e.g. U+00A0), special spaces, and invisible characters are not necessarily recognized by `Character.isWhitespace`. If a protocol input permits only ASCII characters, the right approach may be to **reject other characters** instead of trying to strip everything out.
 
-Đặc biệt, `strip()` không loại khoảng trắng **ở giữa** lệnh:
+In particular, `strip()` does not remove whitespace **in the middle** of a command:
 
 ```java
-"st art".strip() // vẫn là "st art"
+"st art".strip() // remains "st art"
 ```
 
-Không nên mặc định áp dụng `replace(" ", "")`, vì hai lệnh khác nhau có thể bị nhập làm một. Tương tự, chỉ gộp nhiều khoảng trắng bên trong thành một dấu cách nếu **ngữ pháp đầu vào cho phép** các cách viết đó tương đương.
+Do not apply `replace(" ", "")` by default, because two distinct commands might get merged into one. Similarly, only collapse multiple internal spaces into a single space if **the input grammar allows** those spellings to be equivalent.
 
-Trên Java 7, `strip()` chưa tồn tại; `trim()` vẫn có thể dùng trong mã cần biên dịch bằng JDK cũ. Trong Java 17+ hiện nay, ưu tiên quyết định dựa trên **đặc tính dữ liệu đầu vào**, không chọn `trim()` chỉ vì ví dụ lịch sử.
+On Java 7, `strip()` did not exist; `trim()` can still be used in code that must compile with an older JDK. In Java 17+ today, base your decision on **input data characteristics**, rather than picking `trim()` purely out of historical examples.
 
-## 5. Chuyển chữ hoa/thường ổn định bằng `Locale.ROOT`
+## 5. Stable case conversion with `Locale.ROOT`
 
-`switch` phân biệt `"start"` và `"START"`. Nếu tập lệnh được định nghĩa **không phân biệt hoa/thường**, có thể chuẩn hóa về chữ thường:
+`switch` distinguishes `"start"` from `"START"`. If the command set is defined as **case-insensitive**, you can normalize to lowercase:
 
 ```java
 import java.util.Locale;
 
-// Bên trong phương thức:
+// Inside a method:
 String key = raw.strip().toLowerCase(Locale.ROOT);
 ```
 
-`Locale.ROOT` là locale trung tính, thích hợp cho các **khóa điều khiển, định danh giao thức và lệnh máy** cần hành vi nhất quán giữa các máy chủ. Viết `toLowerCase()` không tham số sẽ dùng locale mặc định của môi trường; quy tắc chuyển chữ có thể khác nhau theo ngôn ngữ. Ví dụ tiếng Thổ Nhĩ Kỳ có quy tắc riêng với chữ `I` và `i`, khiến phép so khớp lệnh thay đổi giữa máy.
+`Locale.ROOT` is a neutral locale, suitable for **control keys, protocol identifiers, and machine commands** that require consistent behavior across servers. Calling `toLowerCase()` with no arguments uses the environment's default locale; casing rules can vary by language. For example, Turkish has special rules for `I` and `i`, causing command matching to vary across machines.
 
-Ngược lại, nếu bạn xử lý **từ ngữ tự nhiên của một ngôn ngữ cụ thể**, có thể cần locale tương ứng với ngôn ngữ đó. `Locale.ROOT` không phải phép "chuyển toàn bộ Unicode thành cùng một dạng không phân biệt hoa/thường" trong mọi ngữ cảnh; việc chuyển chữ và phép *Unicode case folding* đầy đủ là các khái niệm khác nhau.
+Conversely, if you are processing **natural-language words of a specific language**, you may need the locale corresponding to that language. `Locale.ROOT` is not a "convert all Unicode into a single case-insensitive form" operation in every context; case mapping and full *Unicode case folding* are distinct concepts.
 
-Ngoài ra, **không phải mọi chuỗi cần bỏ phân biệt hoa/thường**. Mã truy cập, mật khẩu, token, ID phân biệt hoa/thường, chữ ký và một số tên tài nguyên phải được giữ nguyên hoặc xác minh theo quy tắc riêng. Chuẩn hóa lệnh điều khiển không có nghĩa là được phép chuẩn hóa những giá trị đó.
+Furthermore, **not every string should be made case-insensitive**. Access codes, passwords, tokens, case-sensitive IDs, signatures, and certain resource names must be preserved verbatim or verified under dedicated rules. Normalizing control commands does not authorize normalizing those values.
 
-Để các nhánh dễ hiểu, hãy đặt nhãn `case` theo **cùng dạng chuẩn**:
+To keep branches easy to understand, write `case` labels in the **same canonical form**:
 
 ```java
 String key = raw.strip().toLowerCase(Locale.ROOT);
 
 switch (key) {
-    case "start":           // Đúng: nhãn ở chữ thường
+    case "start":           // Correct: label in lowercase
         return "START";
     case "stop":
         return "STOP";
@@ -158,47 +158,47 @@ switch (key) {
 }
 ```
 
-`case "START":` sau khi đã chuyển `key` thành chữ thường thường sẽ không khớp. Nhãn `case` phải là một biểu thức hằng `String` hợp lệ ở thời điểm biên dịch; không thể dùng tùy ý `case someVariable:` hay `case "START".toLowerCase(Locale.ROOT):`.
+`case "START":` after converting `key` to lowercase will generally never match. A `case` label must be a valid compile-time constant expression of type `String`; you cannot arbitrarily write `case someVariable:` or `case "START".toLowerCase(Locale.ROOT):`.
 
-## 6. Unicode: chuỗi hiển thị giống nhau chưa chắc chứa cùng ký tự
+## 6. Unicode: visually identical strings may not share the same characters
 
-Trong Unicode, một chữ có dấu có thể được biểu diễn theo nhiều chuỗi mã. Ví dụ ký tự `é` có thể là:
+In Unicode, an accented letter can be represented by multiple code sequences. For example, the character `é` can be:
 
-- Một mã duy nhất: `U+00E9`.
-- Chữ `e` (`U+0065`) theo sau bởi dấu sắc kết hợp `U+0301`.
+- A single code point: `U+00E9`.
+- The letter `e` (`U+0065`) followed by the combining acute accent `U+0301`.
 
-Hai dạng có thể nhìn gần như giống hệt, nhưng `String.equals` có thể trả `false`. Nếu tập lệnh thực sự chứa ký tự có dấu, có thể chuẩn hóa về dạng chuẩn tắc `NFC` trước khi phân nhánh:
+The two forms can look nearly identical, yet `String.equals` can return `false`. If the command set actually includes accented characters, you can normalize to canonical form `NFC` before branching:
 
 ```java
 import java.text.Normalizer;
 import java.util.Locale;
 
-// Bên trong phương thức, sau khi đã kiểm tra raw != null:
+// Inside a method, after checking raw != null:
 String key = Normalizer.normalize(
         raw.strip().toLowerCase(Locale.ROOT),
         Normalizer.Form.NFC
 );
 ```
 
-**NFC** gộp những biểu diễn Unicode tương đương về một dạng chuẩn tắc, khi có thể. Cách này giúp nhãn `case "café":` khớp với chuỗi đầu vào được viết bằng `"cafe\u0301"` sau chuẩn hóa. Ví dụ này không yêu cầu xóa dấu.
+**NFC** merges canonically equivalent Unicode representations into one canonical form whenever possible. This lets the label `case "café":` match input written as `"cafe\u0301"` after normalization. This example does not require removing accents.
 
-Không nên áp dụng bừa `NFKC` (chuẩn hóa tương thích) hay xóa hết dấu. `NFKC` còn có thể biến các ký tự tương thích như một số dạng chữ fullwidth hoặc ký hiệu trình bày thành dạng khác; việc đó có thể hữu ích trong một số sản phẩm nhưng cũng có thể làm mất phân biệt có ý nghĩa. Việc xóa dấu biến `"má"` và `"ma"` thành cùng khóa, điều mà nghiệp vụ tiếng Việt có thể không mong muốn.
+Do not blindly apply `NFKC` (compatibility normalization) or strip all accents. `NFKC` can also turn compatibility characters such as certain fullwidth letters or presentation symbols into other forms; that can be helpful in some products, yet can also erase meaningful distinctions. Stripping accents turns `"má"` and `"ma"` into the same key, which Vietnamese business logic may not want.
 
-NFC **không bảo đảm** những chuỗi trông giống nhau ở mắt người sẽ được coi là cùng một khóa; ví dụ ký tự hình dạng giống nhau giữa các hệ chữ khác nhau vẫn có thể khác. Nếu chỉ chấp nhận tập lệnh ASCII cố định, hãy cân nhắc **giới hạn cú pháp đầu vào** và so khớp danh sách lệnh được phép, thay vì cố xử lý mọi trường hợp Unicode.
+NFC **does not guarantee** that strings that look alike to the human eye will be treated as the same key; for example, homoglyphs across different scripts can still differ. If you only accept a fixed ASCII command set, consider **restricting input syntax** and matching against an allowed command list rather than trying to handle all Unicode edge cases.
 
-## 7. Ví dụ hoàn chỉnh: chuẩn hóa một lần, phân nhánh một lần
+## 7. Complete example: normalize once, branch once
 
-Chương trình Java 17+ sau minh họa một chính sách cụ thể:
+The following Java 17+ program demonstrates a concrete policy:
 
-1. `null` được trả về trạng thái `MISSING`, không gây lỗi trong `switch`.
-2. Bỏ khoảng trắng được nhận diện ở hai đầu bằng `strip()`.
-3. Chuyển chữ về chữ thường với `Locale.ROOT` để máy khác nhau vẫn nhất quán.
-4. Chuẩn hóa Unicode về `NFC` để lệnh `café` nhận cả hai dạng mã hóa tương đương.
-5. Chuỗi rỗng sau chuẩn hóa được trả về `EMPTY`.
-6. Lệnh `start` hoặc `run` vào nhánh bắt đầu; `stop` hoặc `quit` vào nhánh dừng.
-7. Các chuỗi khác, kể cả khoảng trắng nằm giữa `"st art"`, vào `default`.
+1. `null` returns status `MISSING`, without causing an error in `switch`.
+2. Recognized leading/trailing whitespace is removed using `strip()`.
+3. Lowercased with `Locale.ROOT` so different machines remain consistent.
+4. Unicode normalized to `NFC` so the command `café` accepts both equivalent encodings.
+5. Empty string after normalization returns `EMPTY`.
+6. Commands `start` or `run` enter the start branch; `stop` or `quit` enter the stop branch.
+7. Other strings, including `"st art"` with internal whitespace, go to `default`.
 
-Tạo tệp **`InputNormalizationDemo.java`**:
+Create the file **`InputNormalizationDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -250,14 +250,14 @@ public class InputNormalizationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 InputNormalizationDemo.java
 java InputNormalizationDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 START
@@ -270,59 +270,59 @@ EMPTY
 MISSING
 ```
 
-Ở ví dụ thứ tư, `"CAFE\u0301"` chứa chữ `E` và dấu sắc kết hợp. Sau `toLowerCase(Locale.ROOT)` và `Normalizer.Form.NFC`, nó khớp với nhãn `"café"`. Chương trình sử dụng `switch` cổ điển với các nhánh `case` và `return`, nên **không cần `break`**: mỗi nhánh trả kết quả ngay và kết thúc phương thức, không rơi xuống nhánh kế tiếp.
+In the fourth case, `"CAFE\u0301"` contains the letter `E` and a combining acute accent. After `toLowerCase(Locale.ROOT)` and `Normalizer.Form.NFC`, it matches the `"café"` label. The program uses classic `switch` with `case` branches and `return`, so **no `break` is needed**: each branch returns a result immediately and exits the method, without falling through into the next branch.
 
-Đây là cách dùng `switch` với `String` đã có từ Java 7, kết hợp những API chuẩn hóa vẫn phù hợp ở Java hiện đại. `strip()` là API xuất hiện từ Java 11; do đó **chương trình đầy đủ ở đây chạy trên Java 17+, không biên dịch nguyên trạng bằng JDK 7**.
+This uses `switch` with `String` available since Java 7, combined with normalization APIs that remain appropriate in modern Java. `strip()` appeared in Java 11; therefore **this complete program runs on Java 17+, and does not compile verbatim under JDK 7**.
 
-## 8. Chuẩn hóa, xác thực và phân nhánh là ba trách nhiệm khác nhau
+## 8. Normalization, validation, and branching are three distinct responsibilities
 
-Chuẩn hóa chỉ giải quyết **những khác biệt được phép coi là tương đương**. Nó không thay thế việc xác thực đầu vào hoặc kiểm tra quyền:
+Normalization only resolves **differences permitted to be treated as equivalent**. It does not replace input validation or permission checks:
 
-- **Chuẩn hóa:** `" START "` thành `"start"` nếu cho phép bỏ khoảng trắng và không phân biệt hoa/thường.
-- **Xác thực:** chỉ cho phép các khóa thuộc tập `start`, `run`, `stop`, `quit`, `café`; có thể kiểm tra chiều dài, ký tự hợp lệ và định dạng trước khi xử lý.
-- **Phân nhánh:** `switch` chọn hành vi theo khóa đã được kiểm tra.
-- **Phân quyền nếu có:** hệ thống phải kiểm tra riêng người dùng có được thực hiện hành vi đó hay không; việc chọn đúng `case` không cấp quyền thực hiện.
+- **Normalization:** `" START "` becomes `"start"` if trimming whitespace and ignoring case are allowed.
+- **Validation:** only allow keys in the set `start`, `run`, `stop`, `quit`, `café`; length, allowed characters, and format can be checked prior to processing.
+- **Branching:** `switch` selects behavior based on the validated key.
+- **Authorization if applicable:** the system must separately verify whether the user is permitted to execute that action; matching a `case` does not grant execution permission.
 
-Đặc biệt, **không tự động thay các ký tự lạ bằng chuỗi rỗng** để "cứu" một giá trị đầu vào. Điều đó có thể biến hai lệnh khác nhau thành cùng một khóa. Nếu đầu vào có dấu cách ở giữa không được hợp đồng chấp nhận, trả kết quả `UNKNOWN` hoặc lỗi xác thực là chính xác hơn.
+In particular, **do not automatically replace unrecognized characters with an empty string** to "salvage" an input value. Doing so can turn two distinct commands into the same key. If input has internal spaces not permitted by the contract, returning `UNKNOWN` or a validation error is more accurate.
 
-Đối với dữ liệu không đáng tin cậy có thể rất dài, nên giới hạn kích thước trước các phép xử lý đắt hơn như chuyển chữ, chuẩn hóa Unicode hoặc biểu thức chính quy. Giới hạn cần dựa trên đặc điểm giao thức và sản phẩm; không tự giả định mọi lệnh đều được dài vô hạn. Hãy ghi nhận lỗi ở mức thích hợp, tránh lộ dữ liệu nhạy cảm trong log.
+For untrusted data that could be very long, bound the size before more expensive operations such as case conversion, Unicode normalization, or regular expressions. Limits should reflect protocol and product characteristics; never assume every command may be arbitrarily long. Log errors at an appropriate level and avoid exposing sensitive data in logs.
 
-Với lệnh được cấu hình bằng các bí danh, có thể tạo **một tập ánh xạ bí danh về lệnh chuẩn** trước khi `switch`. Khi số lượng lệnh ít và cố định, dùng nhiều `case` liên tiếp như ví dụ là dễ hiểu. Khi quy tắc động hoặc nhiều alias, một `Map<String, Command>` hoặc `enum` trung gian có thể dễ bảo trì hơn; vẫn áp dụng cùng chính sách chuẩn hóa cho các khóa tra cứu.
+For commands configured with aliases, you can build **an alias-to-canonical-command mapping** before `switch`. When the command count is small and fixed, consecutive `case` labels as shown are easy to understand. When rules are dynamic or there are many aliases, an intermediate `Map<String, Command>` or `enum` may be easier to maintain; still apply the same normalization policy to lookup keys.
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common errors and fixes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| `"START"` không vào `case "start"` | `switch` phân biệt chữ hoa/thường | Nếu hợp đồng cho phép, dùng `toLowerCase(Locale.ROOT)` |
-| `" start "` rơi vào `default` | Khoảng trắng hai đầu khác ký tự nhãn | Dùng `strip()` trước `switch` |
-| Gọi `raw.strip()` khi `raw == null` | Tham chiếu `null` | Xử lý `null` trước mọi thao tác |
-| Chuỗi chỉ gồm dấu cách rơi vào nhánh lạ | Không kiểm tra giá trị sau `strip()` | Dùng `key.isEmpty()` hoặc kiểm tra rõ tình huống `EMPTY` |
-| `"café"` không khớp chuỗi nhìn giống hệt | Unicode có dạng ghép/tách ký tự | Dùng `Normalizer.Form.NFC` nếu hợp đồng yêu cầu |
-| Đầu vào khác nhau giữa hai máy | Dùng `toLowerCase()` phụ thuộc locale mặc định | Chọn `Locale.ROOT` cho khóa kỹ thuật |
-| Gọi `strip()` mà `switch` vẫn dùng `raw` | `String` bất biến; kết quả không được lưu lại | Gán vào biến `key` và `switch (key)` |
-| Thêm nhiều nhãn `case` sau chuẩn hóa nhưng trùng nghĩa | Nhiều nhánh khó kiểm soát, nhãn trùng là lỗi biên dịch | Chuẩn hóa một lần, tổ chức alias về cùng hành vi |
-| Loại bỏ toàn bộ dấu/khoảng trắng mà không có yêu cầu | Hai giá trị khác nghĩa bị coi là một | Chỉ thực hiện biến đổi đã được hợp đồng công nhận |
-| Sử dụng `==` để kiểm tra chuỗi bên ngoài `switch` | `==` so sánh tham chiếu | Dùng `equals` hoặc chuyển thành khóa rồi `switch` |
-| Tin rằng `strip()` loại được mọi ký tự vô hình | Một số ký tự không thuộc `Character.isWhitespace` | Xác thực ký tự được chấp nhận theo đầu vào |
-| Chuẩn hóa mật khẩu, token hay ID phân biệt hoa/thường | Thay đổi dữ liệu có ý nghĩa xác thực | Tách quy tắc riêng; giữ nguyên hoặc so khớp chính xác |
+| `"START"` misses `case "start"` | `switch` is case-sensitive | If allowed by contract, use `toLowerCase(Locale.ROOT)` |
+| `" start "` falls into `default` | Leading/trailing whitespace differs from label | Use `strip()` before `switch` |
+| Calling `raw.strip()` when `raw == null` | `null` reference | Handle `null` before any operations |
+| Whitespace-only string enters unknown branch | Value not checked after `strip()` | Use `key.isEmpty()` or check `EMPTY` explicitly |
+| `"café"` does not match visually identical string | Unicode has composed/decomposed forms | Use `Normalizer.Form.NFC` if contract requires it |
+| Input behaves differently across machines | Using `toLowerCase()` dependent on default locale | Choose `Locale.ROOT` for technical keys |
+| Calling `strip()` while `switch` still uses `raw` | `String` is immutable; result was not saved | Assign to `key` and `switch (key)` |
+| Adding many `case` labels after normalization with duplicate meaning | Many branches hard to manage, duplicate labels fail compilation | Normalize once, organize aliases toward shared behavior |
+| Stripping all accents/whitespace without a requirement | Two differently meant values collapse into one | Perform only transformations recognized by the contract |
+| Using `==` to check strings outside `switch` | `==` compares references | Use `equals` or convert to a key then `switch` |
+| Believing `strip()` removes every invisible character | Some characters are not in `Character.isWhitespace` | Validate accepted characters against the input spec |
+| Normalizing passwords, tokens, or case-sensitive IDs | Alters data with authentication significance | Keep separate rules; preserve verbatim or match exactly |
 
-**Độ ưu tiên:** không bắt đầu bằng việc "làm sạch mạnh nhất", mà bằng việc liệt kê đầu vào hợp lệ, các biến thể được phép và phản hồi dành cho đầu vào không hợp lệ. Đây là cách bảo đảm bước chuẩn hóa hỗ trợ `switch` mà không tự đổi nghĩa dữ liệu.
+**Priority:** do not start with the "most aggressive cleanup", but rather by listing valid inputs, allowed variants, and responses for invalid inputs. That ensures the normalization step supports `switch` without silently altering data meaning.
 
-## 10. Bài tập và đáp án
+## 10. Exercises and answers
 
-**Bài 1.** Ứng dụng nhận `" YES "` và `"yes"` tương đương nhau. Hãy viết biểu thức tạo khóa ổn định trước `switch` trên Java 17+, giả sử `raw` đã được kiểm tra khác `null`.
+**Exercise 1.** An application treats `" YES "` and `"yes"` as equivalent. Write an expression producing a stable key before `switch` on Java 17+, assuming `raw` has already been checked non-`null`.
 
-**Bài 2.** Với chương trình `InputNormalizationDemo` ở trên, hãy dự đoán kết quả của `route(" St Art ")`, `route("start now")` và `route(null)`.
+**Exercise 2.** Using `InputNormalizationDemo` above, predict the output of `route(" St Art ")`, `route("start now")`, and `route(null)`.
 
-**Bài 3.** Đặt hai khóa `"café"` (dạng ký tự ghép sẵn) và `"cafe\u0301"` (chữ `e` + dấu sắc kết hợp) vào `String.equals` trước khi chuẩn hóa. Chúng có bắt buộc bằng nhau không? Cách làm nào giúp chúng khớp nếu hợp đồng coi chúng tương đương?
+**Exercise 3.** Pass `"café"` (precomposed character) and `"cafe\u0301"` (`e` + combining acute accent) into `String.equals` before normalizing. Are they guaranteed to be equal? What approach makes them match if the contract considers them equivalent?
 
-**Bài 4.** Vì sao không nên chuyển `"apiKeyAbC"` sang chữ thường chỉ để so sánh với `"apikeyabc"`? Vì sao `"s t a r t"` không nên tự động trở thành `"start"`?
+**Exercise 4.** Why should you not lowercase `"apiKeyAbC"` just to compare against `"apikeyabc"`? Why should `"s t a r t"` not automatically become `"start"`?
 
-**Đáp án:**
+**Answers:**
 
-1. `String key = raw.strip().toLowerCase(Locale.ROOT);`, với `import java.util.Locale;`. Nếu định dạng có Unicode cần xử lý tương đương chuẩn tắc, bổ sung `Normalizer.normalize(key, Normalizer.Form.NFC)`.
-2. `" St Art "` → `START`. `"start now"` → `UNKNOWN` vì khoảng trắng ở giữa không bị loại. `null` → `MISSING` trước khi gọi bất kỳ phương thức trên chuỗi nào.
-3. Không bắt buộc: hai chuỗi có thể khác nhau về dãy đơn vị mã. Chuẩn hóa cả hai về `Normalizer.Form.NFC` trước khi so sánh hoặc phân nhánh nếu điều đó đúng với hợp đồng.
-4. Mã khóa API có thể phân biệt chữ hoa/thường; đổi chữ có thể khiến xác thực sai. Khoảng trắng ở giữa từ có thể là lỗi nhập hoặc là dữ liệu khác nghĩa; tự xóa nó sẽ tạo quy tắc tương đương mà hệ thống chưa cho phép.
+1. `String key = raw.strip().toLowerCase(Locale.ROOT);`, with `import java.util.Locale;`. If the format has Unicode requiring canonical equivalence, add `Normalizer.normalize(key, Normalizer.Form.NFC)`.
+2. `" St Art "` → `START`. `"start now"` → `UNKNOWN` because internal whitespace is not removed. `null` → `MISSING` before calling any method on the string.
+3. Not guaranteed: the two strings can differ in their code-unit sequences. Normalize both to `Normalizer.Form.NFC` before comparing or branching if that matches the contract.
+4. API keys can be case-sensitive; changing case can cause incorrect authentication. Spaces between letters may be a typo or differently meant data; deleting them automatically creates an equivalence rule the system has not authorized.
 
-**Ghi nhớ:** Quy trình đáng tin cậy là **xác định hợp đồng đầu vào → xử lý `null` → chuẩn hóa đúng mức được phép → xác thực → `switch` theo khóa chuẩn → xử lý `default` rõ ràng**. Java 7 đã hỗ trợ `switch` với `String`; Java hiện đại vẫn sử dụng cơ chế đó và cung cấp thêm các API như `strip()` để viết bước chuẩn hóa rõ ràng hơn.
+**Takeaway:** The reliable workflow is **define input contract → handle `null` → normalize only as permitted → validate → `switch` on canonical key → handle `default` explicitly**. Java 7 already supported `switch` with `String`; modern Java still uses that mechanism and adds APIs like `strip()` to express the normalization step more clearly.

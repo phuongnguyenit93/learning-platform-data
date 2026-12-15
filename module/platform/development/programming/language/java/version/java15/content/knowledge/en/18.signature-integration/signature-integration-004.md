@@ -1,23 +1,23 @@
-# Ràng buộc mục đích, ngữ cảnh và thời hạn theo giao thức khi tích hợp chữ ký EdDSA
+# Binding Purpose, Context, and Time Windows by Protocol When Integrating EdDSA Signatures
 
-> **Java 15 và các JDK hiện đại:** JEP 339 đưa chữ ký số EdDSA (Ed25519/Ed448) vào Java. `java.security.Signature` xác minh **dãy byte được ký** bằng một public key, nhưng không tự xác minh thông điệp dành cho nghiệp vụ nào, cho ai, tại tenant/tài nguyên nào, có còn hiệu lực hay đã bị phát lại. Những yêu cầu đó phải được **thiết kế và kiểm tra ở tầng giao thức**. Bài này tập trung vào điều kiện chấp nhận chữ ký an toàn, không dựa vào API legacy hay preview.
+> **Java 15 and modern JDKs:** JEP 339 introduced EdDSA digital signatures (Ed25519/Ed448) into Java. `java.security.Signature` verifies **a signed byte sequence** against a public key, but it does not automatically verify which business operation the message belongs to, who it is intended for, which tenant or resource applies, whether it is still valid, or whether it has been replayed. Those requirements must be **designed and enforced at the protocol layer**. This lesson focuses on secure signature acceptance criteria without relying on legacy or preview APIs.
 
-## 1. Vì sao chữ ký mật mã đúng vẫn có thể bị sử dụng sai?
+## 1. Why Can a Mathematically Valid Signature Still Be Misused?
 
-Ví dụ một hệ thống ký chuỗi `approve=true` để chấp thuận hóa đơn. Một hệ thống khác cũng dùng đúng chuỗi đó để cấp quyền người dùng. Nếu cả hai chỉ chạy Ed25519 `verify()` với cùng khóa được chấp nhận, chữ ký tạo hợp pháp cho **hóa đơn** có thể bị **đặt vào ngữ cảnh cấp quyền**.
+Suppose one system signs the string `approve=true` to approve an invoice. Another system uses the exact same string to grant user permissions. If both merely run Ed25519 `verify()` using the same accepted key, a signature legitimately created for **an invoice** can be **reused in a permission-granting context**.
 
-Chữ ký vẫn hợp lệ: bytes không bị sửa, khóa không sai. Nhưng quyết định nghiệp vụ là sai vì **mục đích không được ràng buộc**.
+The signature remains valid: the bytes were not modified, and the key is correct. Yet the business decision is wrong because **purpose is not bound**.
 
-Tình huống tương tự:
+Similar scenarios include:
 
-- Một chứng từ của `tenant-A` được dùng cho tài nguyên `tenant-B`.
-- Lệnh `APPROVE` bị hiểu như `TRANSFER`.
-- Một request dành cho `billing-service` được gửi sang `admin-service`.
-- Một chữ ký cũ được gửi lại sau thời hạn hoặc nhiều lần trong cùng thời hạn.
-- `keyId` do client khai được dùng để chọn một khóa có quyền khác.
-- Một request có chữ ký đúng nhưng signer không được phép thao tác trên tài nguyên đó.
+- A voucher from `tenant-A` applied to a `tenant-B` resource.
+- An `APPROVE` command interpreted as `TRANSFER`.
+- A request intended for `billing-service` submitted to `admin-service`.
+- An old signature replayed after expiration or multiple times within the same validity window.
+- A client-declared `keyId` used to select a key with different permissions.
+- A properly signed request where the signer is not authorized to act on that resource.
 
-Do đó, một request chỉ được chấp nhận khi:
+Consequently, a request should be accepted only when:
 
 ~~~text
 ACCEPT =
@@ -30,51 +30,51 @@ ACCEPT =
   AND businessAuthorizationAllowed
 ~~~
 
-**Không đánh đồng** `Signature.verify() == true` với “hành động này được phép”.
+**Do not equate** `Signature.verify() == true` with "this action is authorized".
 
-## 2. Ba lớp cần phân biệt: signed bytes, signed claims và verifier policy
+## 2. Three Layers to Distinguish: Signed Bytes, Signed Claims, and Verifier Policy
 
-**Lớp 1 — signed bytes:** các byte chính xác được cung cấp cho `Signature.update(...)`. Ed25519 bảo vệ bytes đó, không bảo vệ ngữ cảnh ở ngoài input.
+**Layer 1 — signed bytes:** the exact bytes passed to `Signature.update(...)`. Ed25519 protects those bytes, not context outside the input.
 
-**Lớp 2 — signed claims:** những giá trị ứng dụng đóng gói bên trong signed bytes: version, purpose, issuer, audience, tenant, action, resource, timestamps, nonce và payload.
+**Layer 2 — signed claims:** application values packaged inside the signed bytes: version, purpose, issuer, audience, tenant, action, resource, timestamps, nonce, and payload.
 
-**Lớp 3 — trusted policy:** kỳ vọng của dịch vụ nhận, lấy từ endpoint, danh tính đã xác thực, registry khóa, quyền thực thi, đồng hồ và kho chống replay. Những giá trị kỳ vọng này **không được lấy bằng cách tin ngay claims do client khai**.
+**Layer 3 — trusted policy:** the receiving service's expectations, derived from the endpoint, authenticated identity, key registry, execution permissions, clock, and anti-replay store. These expected values **must never be obtained by blindly trusting client-supplied claims**.
 
-Ví dụ:
+For example:
 
 ~~~java
-// Mảnh minh họa SAI: không có kiểm tra mục đích độc lập.
+// WRONG illustrative snippet: no independent purpose check.
 String expectedPurpose = receivedPurpose;
 boolean validPurpose = expectedPurpose.equals(receivedPurpose);
 ~~~
 
-Điều kiện luôn đúng nếu chuỗi không null. Một kiểm tra hữu ích phải so với policy riêng:
+That condition is always true whenever the string is non-null. A meaningful check must compare against an independent policy:
 
 ~~~java
-// Mảnh minh họa đúng về ý tưởng, chưa phải chương trình độc lập.
+// Conceptually correct illustrative snippet, not a standalone program.
 String endpointPurpose = "INVOICE_APPROVAL";
 boolean validPurpose = endpointPurpose.equals(signedPurpose);
 ~~~
 
-Ngay cả sau khi chữ ký đã xác minh thành công, các claims vẫn cần được **đối chiếu** với policy. Một chữ ký có thể xác thực rằng signer **thực sự yêu cầu** chuyển tiền, nhưng không tự chứng minh signer **có quyền** chuyển số tiền đó.
+Even after signature verification succeeds, claims must still be **checked against policy**. A signature can prove that the signer **actually requested** a transfer, yet not prove the signer **is authorized** to transfer that amount.
 
-## 3. Ràng buộc purpose, type và protocol version
+## 3. Binding Purpose, Type, and Protocol Version
 
-Giao thức nên phân biệt những khái niệm sau:
+A protocol should distinguish the following concepts:
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Example |
 | --- | --- | --- |
-| `protocolVersion` | Định danh format/semantics cụ thể | `billing.invoice.v1` |
-| `purpose` | Lý do dùng chữ ký | `INVOICE_APPROVAL` |
-| `messageType` | Loại message, schema | `InvoiceCommand` |
-| `action` | Hành động cụ thể | `APPROVE` |
-| `domain` | Nhãn ngữ cảnh ổn định của signature | `com.example.billing/approve/v1` |
+| `protocolVersion` | Specific format/semantics identifier | `billing.invoice.v1` |
+| `purpose` | Reason the signature is used | `INVOICE_APPROVAL` |
+| `messageType` | Message kind, schema | `InvoiceCommand` |
+| `action` | Specific operation | `APPROVE` |
+| `domain` | Stable context label for the signature | `com.example.billing/approve/v1` |
 
-Không nhất thiết mọi dự án tách thành năm field; cần đủ để **hai chức năng khác nhau không tình cờ xem cùng signature là cùng loại yêu cầu**.
+Not every project needs to split these into five separate fields; there must be enough separation that **two distinct functions can never accidentally accept the same signature as the same request type**.
 
-### Domain separation ở tầng ứng dụng
+### Application-layer domain separation
 
-Thay vì chỉ ký payload `approve=true`, đưa nhãn domain và mục đích vào **dữ liệu thực được ký**:
+Instead of signing only the payload `approve=true`, place the domain label and purpose inside the **actual data being signed**:
 
 ~~~text
 encode(
@@ -88,17 +88,17 @@ encode(
 Signature.update(encodedBytes)
 ~~~
 
-Một request dành cho password reset phải dùng domain/purpose khác và có **validation rules riêng**. Điều này tạo cách ly về ngữ cảnh ngay cả khi ứng dụng cùng dùng thuật toán Ed25519.
+A password-reset request must use a different domain/purpose and have **distinct validation rules**. This establishes contextual isolation even when the application uses Ed25519 everywhere.
 
-**Lưu ý:** domain string ở tầng ứng dụng chỉ là một phần của **message được ký**, không phải tính năng cryptographic context của biến thể `Ed25519ctx` trong RFC 8032. Không tự thay đổi toán học của thuật toán; sử dụng `Signature.getInstance("Ed25519")` chuẩn.
+**Note:** an application-layer domain string is simply part of the **signed message**, not the cryptographic context feature of the `Ed25519ctx` variant in RFC 8032. Do not alter the algorithm's math yourself; use standard `Signature.getInstance("Ed25519")`.
 
-### Trường bên ngoài chữ ký không được bảo vệ
+### Fields outside the signature are unprotected
 
-Nếu chỉ ký `body` rồi đặt `purpose` ở một HTTP header không được ký, attacker có thể sửa purpose mà giữ nguyên signature. Đây không phải lỗi Ed25519; đó là lỗi **phạm vi bytes được ký**.
+If you sign only `body` and place `purpose` in an unsigned HTTP header, an attacker can alter the purpose while keeping the signature intact. This is not an Ed25519 bug; it is a **signed-bytes scope** bug.
 
-## 4. Ràng buộc issuer, audience, tenant, resource, action và keyId
+## 4. Binding Issuer, Audience, Tenant, Resource, Action, and Key ID
 
-Một signed envelope có thể chứa:
+A signed envelope can contain:
 
 ~~~text
 issuer   = partner-A
@@ -109,26 +109,26 @@ action   = APPROVE
 keyId    = partner-A-key-1
 ~~~
 
-**Ý nghĩa và phép kiểm tra:**
+**Semantics and checks:**
 
-- **Issuer:** người/tổ chức được tuyên bố là bên ký. Public key phải được ràng buộc với issuer bằng nguồn tin cậy.
-- **Audience:** hệ thống nhận dự kiến. Không chấp nhận bản tin cho dịch vụ khác.
-- **Tenant:** phạm vi dữ liệu và cô lập khách hàng. Phải khớp tenant đã xác thực từ ngữ cảnh server.
-- **Resource:** đối tượng cụ thể mà hành động tác động. Phải khớp route, database và quyền của signer.
-- **Action:** phải nằm trong tập hành động được phép của key và identity.
-- **Key ID:** nhãn tra cứu khóa trong **trusted registry**, không phải bằng chứng quyền.
+- **Issuer:** the party/organization claiming to sign. The public key must be bound to the issuer via a trusted source.
+- **Audience:** the intended receiving system. Reject messages addressed to another service.
+- **Tenant:** data boundary and customer isolation. Must match the tenant authenticated from server context.
+- **Resource:** the specific object targeted by the action. Must match the route, database record, and signer permissions.
+- **Action:** must belong to the action set permitted for that key and identity.
+- **Key ID:** a lookup label in the **trusted registry**, not proof of authority.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~text
 POST /tenants/tenant-B/invoices/invoice-42/approve
 ~~~
 
-Nếu signed claim cho `tenant-A`, request phải bị từ chối khi thực hiện trong ngữ cảnh `tenant-B`. Một chữ ký hợp lệ với khóa của tenant-A **không** biến nó thành hành động của tenant-B.
+If the signed claim specifies `tenant-A`, the request must be rejected when invoked in the context of `tenant-B`. A valid signature under tenant-A's key **does not** turn it into an action for tenant-B.
 
-### Chọn public key từ registry tin cậy
+### Selecting the public key from a trusted registry
 
-Một cấu hình khái niệm:
+Conceptual configuration:
 
 ~~~text
 trustedKeyRegistry[(issuer, keyId)] =>
@@ -140,19 +140,19 @@ trustedKeyRegistry[(issuer, keyId)] =>
   keyState         = active
 ~~~
 
-Verifier chỉ dùng key từ nguồn tin cậy. Không chấp nhận tùy ý public key hoặc URL `jku`/`x5u` do request cung cấp để làm nguồn xác thực danh tính. Kiểm tra algorithm allowlist, key usage, rotation/revocation và quyền trong phạm vi nghiệp vụ.
+The verifier uses keys only from a trusted source. Never accept an arbitrary public key or `jku`/`x5u` URL supplied by the request to authenticate identity. Check algorithm allowlist, key usage, rotation/revocation state, and business-scope permissions.
 
-Dù `keyId` đã được ký, hệ thống vẫn cần kiểm tra **nó có gắn với đúng public key, issuer và quyền hay không**. Client tự khai `keyId=admin` không cấp quyền admin.
+Even when `keyId` is signed, the system must verify **that it maps to the expected public key, issuer, and permissions**. A client sending `keyId=admin` does not grant admin privileges.
 
-## 5. Ràng buộc thời hạn: issuedAt, notBefore, expiresAt
+## 5. Binding Time Windows: `issuedAt`, `notBefore`, `expiresAt`
 
-Ba trường có ý nghĩa khác nhau:
+These three fields have distinct meanings:
 
-- `issuedAt`: signer khai thời điểm phát hành.
-- `notBefore`: thời điểm sớm nhất được nhận.
-- `expiresAt`: thời điểm bắt đầu **hết hiệu lực**.
+- `issuedAt`: issuance time declared by the signer.
+- `notBefore`: earliest time the message may be accepted.
+- `expiresAt`: time at which the message **becomes expired**.
 
-Thống nhất biểu diễn Unix epoch **seconds**, UTC. Một chính sách điển hình:
+Standardize on Unix epoch **seconds**, UTC. A typical policy:
 
 ~~~text
 issuedAt <= now
@@ -163,47 +163,47 @@ notBefore < expiresAt
 expiresAt - issuedAt <= maxTTL
 ~~~
 
-Với `expiresAt=1700000160`, thời điểm `now=1700000160` đã **hết hạn**, nếu quy tắc là nửa mở `[notBefore, expiresAt)`.
+With `expiresAt=1700000160`, at `now=1700000160` the message is already **expired** under the half-open interval `[notBefore, expiresAt)`.
 
-### Phải dùng đồng hồ của verifier
+### Always use the verifier's clock
 
 ~~~java
-// Mảnh mã trong một phương thức.
+// Code snippet inside a method.
 long now = java.time.Instant.now().getEpochSecond();
 ~~~
 
-Không dùng timestamp do client truyền làm `now` để kiểm tra chính client đó. Timestamp trong signed message không tự có nguồn thời gian đáng tin: chữ ký chỉ xác nhận signer đã **ký giá trị** đó.
+Never use a client-supplied timestamp as `now` to evaluate that same client's request. A timestamp inside a signed message does not carry its own trusted clock: the signature merely confirms the signer **signed that value**.
 
-### TTL tối đa và clock skew
+### Maximum TTL and clock skew
 
-Dù `expiresAt` đã được ký, signer có thể ký thời hạn quá xa với policy. Verifier nên giới hạn `maxTTL` cho từng purpose. Nếu hệ phân tán cần dung sai đồng hồ, chỉ cho phép **skew hữu hạn và có chủ đích**; một số hành động nhạy cảm cần từ chối ngay tại expiry, không gia hạn grace.
+Even though `expiresAt` is signed, a signer could sign an expiration far beyond policy. The verifier should enforce `maxTTL` per purpose. If a distributed system requires clock skew tolerance, allow only **finite, deliberate skew**; sensitive actions should reject immediately at expiry with no grace period.
 
-### Cảnh giác sai đơn vị và overflow
+### Watch out for unit mismatches and overflow
 
-`System.currentTimeMillis()` trả **mili giây**, `Instant.now().getEpochSecond()` trả **giây**. Không so trực tiếp hai đại lượng. Với timestamps nhận từ dữ liệu không tin cậy, validate range trước khi tính hiệu hoặc cộng skew để tránh `long` overflow.
+`System.currentTimeMillis()` returns **milliseconds**, whereas `Instant.now().getEpochSecond()` returns **seconds**. Never compare the two directly. For timestamps parsed from untrusted input, validate bounds before subtracting or adding skew to avoid `long` overflow.
 
-## 6. Nonce, replay và idempotency
+## 6. Nonce, Replay, and Idempotency
 
-Một signature đúng có thể được gửi lại **nguyên văn**; phép verify vẫn đúng vì message bytes và public key không đổi.
+A valid signature can be re-submitted **verbatim**; verification will still pass because the message bytes and public key are unchanged.
 
-Để chống replay:
+To prevent replay:
 
-1. Đưa `nonce` hoặc `requestId` **vào dữ liệu được ký**.
-2. Định nghĩa uniqueness scope, ví dụ signer + tenant + purpose + nonce.
-3. Chỉ **đánh dấu nonce đã dùng sau khi** chữ ký/ngữ cảnh/time policy được xác thực.
-4. Dùng kho trạng thái có **atomic uniqueness**, tránh hai request đồng thời cùng vượt qua bước kiểm tra.
-5. Giữ trạng thái đủ lâu theo thời hạn có thể replay; xử lý restart, multi-node, clock skew.
-6. Liên kết việc consume nonce với business side effect theo transaction/idempotency thích hợp.
+1. Include a `nonce` or `requestId` **inside the signed data**.
+2. Define the uniqueness scope, such as signer + tenant + purpose + nonce.
+3. Only **mark the nonce as used after** signature, context, and time policies pass.
+4. Use a state store with **atomic uniqueness**, preventing two concurrent requests from passing the check together.
+5. Retain state at least for the replayable validity window; handle restarts, multi-node deployments, and clock skew.
+6. Coordinate nonce consumption with business side effects using appropriate transactions/idempotency.
 
-**Vì sao một nonce được ký chưa đủ?** Kẻ tấn công có thể phát lại nguyên nonce + payload + chữ ký. Chỉ khi server **ghi nhớ đã xử lý**, request mới bị từ chối hoặc được trả kết quả cũ theo idempotency policy.
+**Why is signing a nonce alone not enough?** An attacker can replay the exact same nonce + payload + signature. Only when the server **records that it has been processed** is the duplicate rejected or answered with the cached result per idempotency policy.
 
-**Vì sao không đánh dấu nonce trước verify?** Một request giả có nonce đoán được có thể đầu độc replay cache và chặn request hợp lệ.
+**Why not mark the nonce before verifying?** A forged request with a predictable nonce could poison the replay cache and block legitimate requests.
 
-Một `HashSet` cục bộ chỉ phù hợp demo đơn luồng/đơn tiến trình; production cần database unique constraint, transactional insert hoặc atomic shared store phù hợp.
+A local `HashSet` is suitable only for single-threaded/single-process demos; production requires a database unique constraint, transactional insert, or an appropriate atomic shared store.
 
-## 7. Signed envelope: ký đúng trường và serialize không nhập nhằng
+## 7. Signed Envelope: Sign the Right Fields and Serialize Unambiguously
 
-Ví dụ các claims:
+Example claims:
 
 ~~~json
 {
@@ -227,29 +227,29 @@ Ví dụ các claims:
 }
 ~~~
 
-Đây là **cấu trúc minh họa**, chưa phải canonical JSON. Ed25519 ký **bytes**, không ký ý nghĩa trừu tượng của JSON: thứ tự keys, whitespace, escaping, Unicode NFC/NFD, newline hay biểu diễn số khác nhau có thể tạo chữ ký khác.
+This is an **illustrative structure**, not canonical JSON. Ed25519 signs **bytes**, not the abstract semantics of JSON: differences in key order, whitespace, escaping, Unicode NFC/NFD, newlines, or number formatting produce different signatures.
 
-Hai phương án hợp lý:
+Two sound strategies:
 
-- Ký **raw bytes** đã tạo đúng một lần, gửi nguyên signedBytes và verify trước khi parse.
-- Ký **canonical bytes** theo một tiêu chuẩn/định dạng được hai bên thỏa thuận chi tiết, có test vectors.
+- Sign **raw bytes** generated once, transmit `signedBytes` intact, and verify before parsing.
+- Sign **canonical bytes** under a detailed mutually agreed standard/format with test vectors.
 
-Không tự giả định sort keys + `toString()` là canonical JSON chuẩn.
+Never assume sorting keys + `toString()` yields standard canonical JSON.
 
-### Vì sao phải có framing?
+### Why is framing required?
 
-Nếu chỉ ghép field A và field B:
+If field A and field B are simply concatenated:
 
 ~~~text
 ("ab","c")  -> "abc"
 ("a","bc")  -> "abc"
 ~~~
 
-Hai cặp giá trị cho cùng bytes. Một format binary đơn giản có thể ghi `length-prefix` của UTF-8 bytes trước mỗi string, rồi timestamp dưới dạng số nguyên 64-bit. `String.length()` đếm UTF-16 units, **không** phải kích thước UTF-8. Trong Java, `DataOutputStream.writeInt`/`writeLong` dùng big-endian.
+Two distinct pairs yield the exact same bytes. A simple binary format can write a UTF-8 byte `length-prefix` before each string, and timestamps as 64-bit integers. `String.length()` counts UTF-16 code units, **not** UTF-8 byte size. In Java, `DataOutputStream.writeInt`/`writeLong` are big-endian.
 
-Khi đưa giao thức vào production, phải có version, max field length, nullable rules, canonicalization, parsing an toàn và xử lý unknown fields.
+When taking a protocol to production, define versioning, maximum field lengths, nullability rules, canonicalization, safe parsing, and unknown-field handling.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: purpose, audience, tenant, thời hạn và replay
+## 8. Complete Java 17+ Example: Purpose, Audience, Tenant, Time Window, and Replay
 
 File **`SignedProtocolDemo.java`**:
 
@@ -343,7 +343,7 @@ public final class SignedProtocolDemo {
             long now, Set<String> usedNonces)
             throws GeneralSecurityException, IOException {
 
-        // Policy kỳ vọng độc lập với dữ liệu request.
+        // Policy expectations are independent of request data.
         if (!expectedPurpose.equals(m.purpose)
                 || !expectedAudience.equals(m.audience)
                 || !expectedTenant.equals(m.tenant)
@@ -354,7 +354,7 @@ public final class SignedProtocolDemo {
             return false;
         }
 
-        // Thời gian demo là epoch seconds có range nhỏ.
+        // Demo timestamps are small-range epoch seconds.
         if (m.issuedAt < 0
                 || m.notBefore < m.issuedAt
                 || m.expiresAt <= m.notBefore
@@ -374,8 +374,8 @@ public final class SignedProtocolDemo {
             return false;
         }
 
-        // DEMO: một tiến trình, một luồng.
-        // Production cần replay store atomic/durable.
+        // DEMO: single-process, single-threaded.
+        // Production requires an atomic/durable replay store.
         return usedNonces.add(m.nonce);
     }
 
@@ -447,14 +447,14 @@ public final class SignedProtocolDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+ có Ed25519 provider:
+Compile and run on JDK 17+ with an Ed25519 provider:
 
 ~~~bash
 javac SignedProtocolDemo.java
 java SignedProtocolDemo
 ~~~
 
-**Stdout kỳ vọng:** (hai key pairs sinh độc lập bằng randomness an toàn, xác suất trùng nhau không đáng kể)
+**Expected stdout:** (the two key pairs are generated independently using secure randomness; collision probability is negligible)
 
 ~~~text
 first accepted: true
@@ -469,142 +469,142 @@ not-before rejected: true
 wrong key rejected: true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **Lần đầu:** signed bytes và khóa đúng, ngữ cảnh phù hợp, `now` nằm trong cửa sổ, nonce chưa dùng nên accept.
-2. **Lần hai:** signature vẫn đúng nhưng `consumed.add("request-123")` trả `false`; có tác dụng minh họa replay check.
-3. **Sai purpose/audience/tenant/resource:** chữ ký có thể hợp lệ về toán học, nhưng expected policy khác message, nên từ chối.
-4. **Body bị thay từ 100 thành 900:** bytes không còn như bản đã ký nên signature verification thất bại.
-5. **Hết hạn:** `now+61` lớn hơn `expiresAt=now+60`; request bị từ chối.
-6. **Chưa hiệu lực:** `now-10 < notBefore` nên bị từ chối.
-7. **Sai khóa:** public key khác không xác minh được signature của private key ban đầu.
+1. **First attempt:** signed bytes and key match, context matches, `now` is inside the window, and the nonce is unused, so it is accepted.
+2. **Second attempt:** the signature is still valid, but `consumed.add("request-123")` returns `false`, demonstrating the replay check.
+3. **Wrong purpose/audience/tenant/resource:** the signature may be mathematically valid, but expected policy differs from the message, so it is rejected.
+4. **Body modified from 100 to 900:** bytes no longer match the signed version, so signature verification fails.
+5. **Expired:** `now+61` exceeds `expiresAt=now+60`; request is rejected.
+6. **Not yet valid:** `now-10 < notBefore`, so it is rejected.
+7. **Wrong key:** a different public key cannot verify the original private key's signature.
 
-### Phạm vi và giới hạn demo
+### Scope and demo limitations
 
-- `KeyPair` mới được tạo để chạy test. Public key dùng trong verifier **giả định được tin cậy**; production phải lấy từ registry xác thực gắn signer/keyId/permissions.
-- `HashSet` chỉ là ví dụ tuần tự đơn tiến trình. Production cần atomic durable state và xử lý idempotency cùng side effect.
-- `now` cố định giúp stdout lặp lại. Production lấy giờ từ `Instant`/`Clock` tin cậy và áp policy/skew.
-- Format binary của `encode` có thứ tự và length-prefix, nhưng chưa có parser, input bounds, max bytes, null checks, chuẩn Unicode, version negotiation và test vectors hoàn chỉnh.
-- `issuer`/`action`/`keyId` trong `accept` được cố định để minh họa independent policy, không phải chiến lược quản lý khóa mở rộng.
-- Nếu application có các writes/transactions kéo dài, recheck trạng thái quyền, thời hạn, tài nguyên tại điểm commit.
+- A fresh `KeyPair` is generated for testing. The verifier's public key is **assumed trusted**; production must retrieve it from an authenticated registry binding signer/keyId/permissions.
+- `HashSet` is only a sequential single-process example. Production requires atomic durable state and idempotency coordinated with side effects.
+- Fixed `now` makes stdout deterministic. Production obtains time from a trusted `Instant`/`Clock` and applies skew policy.
+- `encode`'s binary format has ordering and length-prefixing, but lacks a parser, input bounds, max byte limits, null checks, Unicode normalization, version negotiation, and complete test vectors.
+- `issuer`/`action`/`keyId` in `accept` are hardcoded to illustrate independent policy, not a scalable key management strategy.
+- If the application performs long-running writes/transactions, recheck permissions, validity window, and resource state at commit time.
 
-Cùng API Ed25519 đã có từ Java 15 và không cần `--enable-preview`. Trên JDK còn hỗ trợ target 15, có thể kiểm tra:
+The same Ed25519 API has been available since Java 15 and does not require `--enable-preview`. On a JDK that supports target 15, you can verify:
 
 ~~~bash
 javac --release 15 SignedProtocolDemo.java
 ~~~
 
-## 9. Trình tự nhận/verify một request đúng
+## 9. Proper Order to Receive and Verify a Request
 
 ~~~text
-1. Nhận envelope, giới hạn kích thước và kiểm tra cấu trúc.
-2. Xác định endpoint, expected purpose/audience/tenant/resource.
-3. Tra trusted public key từ issuer/keyId allowlist.
-4. Kiểm tra thuật toán/key usage/key state.
-5. Verify đúng signedBytes bằng Signature Ed25519.
-6. So signed claims với context/policy độc lập phía server.
-7. Check issuedAt/notBefore/expiresAt/maxTTL với đồng hồ verifier.
-8. Check authorization và trạng thái nghiệp vụ.
-9. Consume nonce atomically cùng thao tác nghiệp vụ.
-10. Commit/return đúng một lần (hoặc đáp ứng idempotency policy).
+1. Receive envelope, enforce size limits, and validate structure.
+2. Determine endpoint and expected purpose/audience/tenant/resource.
+3. Look up trusted public key from issuer/keyId allowlist.
+4. Verify algorithm, key usage, and key status.
+5. Verify exact signedBytes using Ed25519 Signature.
+6. Compare signed claims against independent server-side context/policy.
+7. Check issuedAt/notBefore/expiresAt/maxTTL against the verifier's clock.
+8. Check authorization and business state.
+9. Atomically consume nonce alongside the business operation.
+10. Commit/return once (or satisfy idempotency policy).
 ~~~
 
-Một số kiểm tra **sơ bộ** như độ dài, schema hoặc audience khác rõ ràng có thể chạy trước crypto verify để giảm chi phí, nhưng không được tạo side effect hay tin nội dung chưa xác thực. Bước **accept cuối cùng** luôn phải thỏa tất cả điều kiện.
+Some **preliminary** checks such as length, schema, or an obvious audience mismatch can run before cryptographic verification to save resources, provided they cause no side effects and never trust unverified content. The **final accept** decision must always satisfy every condition.
 
-Không đánh dấu nonce đã dùng nếu chữ ký chưa được xác thực, bởi request giả có thể đầu độc kho replay.
+Never mark a nonce as used before the signature is verified, as forged requests could poison the replay store.
 
-## 10. Kết nối các tiêu chuẩn còn áp dụng
+## 10. Connecting Relevant Standards
 
 ### JWT/JWS: cross-token confusion
 
-**RFC 8725 — JSON Web Token Best Current Practices** cảnh báo token cho loại nghiệp vụ này bị chấp nhận ở loại khác. Giải pháp gồm:
+**RFC 8725 — JSON Web Token Best Current Practices** warns against tokens intended for one business purpose being accepted for another. Mitigations include:
 
-- Verify đúng algorithm cho phép, gắn algorithm với key policy.
-- Kiểm tra issuer `iss` và audience `aud` theo endpoint.
-- Sử dụng explicit token type như `typ` hoặc profile riêng khi cần.
-- Thiết kế **mutually exclusive validation rules** giữa các token types.
-- Không tin tùy ý `kid`, `jku`, `x5u` từ request để lấy khóa hoặc truy cập URL (nguy cơ key confusion/SSRF).
-- Kiểm tra timestamps, quyền hạn và trạng thái thu hồi theo chính sách.
+- Verifying only allowed algorithms, binding each algorithm to key policy.
+- Checking issuer `iss` and audience `aud` per endpoint.
+- Using explicit token types such as `typ` or distinct profiles when needed.
+- Designing **mutually exclusive validation rules** across token types.
+- Never trusting `kid`, `jku`, or `x5u` from a request to fetch keys or access URLs arbitrarily (key confusion/SSRF risk).
+- Checking timestamps, permissions, and revocation status per policy.
 
-JWT/JWS là format tiêu chuẩn riêng. Không coi binary encoder trong demo là JWT/JWS.
+JWT/JWS is a separate standard format. Do not treat the binary encoder in this demo as JWT/JWS.
 
 ### HTTP Message Signatures
 
-**RFC 9421 — HTTP Message Signatures** quy định signature base cho những thành phần HTTP được chọn cùng metadata như `created`, `expires`, `nonce`. Verifier phải chắc chắn **các thành phần quan trọng đều nằm trong phạm vi được ký**, key/algorithm được phép, time window phù hợp và replay được kiểm soát theo threat model.
+**RFC 9421 — HTTP Message Signatures** specifies a signature base over selected HTTP components along with metadata such as `created`, `expires`, and `nonce`. The verifier must ensure **all critical components are covered by the signature**, the key/algorithm are permitted, the time window is valid, and replay is controlled according to the threat model.
 
-Khi triển khai HTTP signatures, dùng đúng canonicalization/serialization của RFC 9421 và thư viện đã được kiểm thử, không tự tạo một biến thể giống tên chuẩn.
+When implementing HTTP signatures, use RFC 9421's exact canonicalization/serialization and a tested library rather than inventing a custom variant with a similar name.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gọi `Signature.verify()` rồi cho phép | Chữ ký đúng nhưng sai nghiệp vụ | Kiểm tra context/time/authorization |
-| Không ký `purpose` | Dùng chéo chức năng | Signed purpose + expected purpose độc lập |
-| Không ký `audience` | Mang request sang service khác | Bind audience và so với endpoint |
-| Không ký `tenant/resource/action` | Tác động nhầm đối tượng | Signed fields và quyền thực |
-| Đưa `expiresAt` ngoài chữ ký | Kéo dài hạn dùng | Bảo vệ timestamps trong signed bytes |
-| Dùng `issuedAt` của client làm thời gian hiện tại | Client tự quyết định còn hạn | Verifier clock |
-| Không giới hạn TTL | Request hợp lệ quá lâu | MaxTTL theo purpose |
-| So epoch milli với epoch seconds | Sai điều kiện thời gian | Định dạng/unities nhất quán |
-| Không chặn clock skew/overflow | Mở rộng cửa sổ bất hợp lý | Bound input + skew hữu hạn |
-| Chỉ ký nonce, không lưu state | Replay không bị chặn | Atomic nonce store |
-| Mark nonce trước verify | Replay store bị đầu độc | Chỉ consume sau kiểm tra hợp lệ |
-| `HashSet` trên mỗi replica | Replay vẫn chạy ở máy khác | Shared durable store/idempotency |
-| Dùng public key do attacker gửi | Tự ký giả được verify | Trusted key registry |
-| Tin `keyId` như permission | Selector bị lạm dụng | Key policy và authorization |
-| Không có schema/framing | Ghép fields mơ hồ | Length prefix/canonical encoding |
-| Bên nhận serialize JSON khác bên ký | Verify fail dù “nội dung giống” | Chính xác signed bytes |
-| Tin tùy ý thuật toán do token khai | Algorithm confusion/downgrade | Explicit allowlist |
-| Không phân loại JWT token types | Cross-token confusion | Type/validation rules riêng |
-| Thực hiện side effect trước verify | Request giả gây hậu quả | Fail closed và commit sau checks |
+| Calling only `Signature.verify()` and allowing the action | Valid signature, wrong business operation | Check context/time/authorization |
+| Not signing `purpose` | Cross-function reuse | Signed purpose + independent expected purpose |
+| Not signing `audience` | Request replayed to another service | Bind audience and match against endpoint |
+| Not signing `tenant/resource/action` | Acts on wrong target | Signed fields and real permissions |
+| Leaving `expiresAt` outside the signature | Expiration extended | Protect timestamps in signed bytes |
+| Using client's `issuedAt` as current time | Client decides validity itself | Verifier clock |
+| Not capping maximum TTL | Request stays valid too long | MaxTTL per purpose |
+| Comparing epoch millis to epoch seconds | Broken time check | Consistent format/units |
+| Not guarding clock skew or overflow | Window improperly widened | Bound inputs + finite skew |
+| Signing nonce without persisting state | Replay is not blocked | Atomic nonce store |
+| Marking nonce before verification | Replay store gets poisoned | Consume only after valid verification |
+| Per-replica `HashSet` | Replay succeeds on another instance | Shared durable store / idempotency |
+| Using attacker-supplied public key | Self-signed forgery verifies | Trusted key registry |
+| Treating `keyId` as permission | Selector abused | Key policy and authorization |
+| Missing schema/framing | Ambiguous field concatenation | Length-prefix / canonical encoding |
+| Receiver serializes JSON differently from signer | Verification fails despite "same content" | Exact signed bytes |
+| Trusting arbitrary token-declared algorithm | Algorithm confusion/downgrade | Explicit allowlist |
+| Not separating JWT token types | Cross-token confusion | Distinct types and validation rules |
+| Performing side effects before verify | Forged requests cause impact | Fail closed and commit after checks |
 
-## 12. Checklist kiểm thử và bài tập
+## 12. Testing Checklist and Exercises
 
-Các test quan trọng: happy path; sửa payload; sai purpose/audience/tenant/resource/action; sai signer/khóa; key revoked; `now < notBefore`; `now == expiresAt`; TTL quá dài; timestamp đơn vị/range sai; replay một lần và replay đồng thời; unknown protocol version; malformed input; signed field bị bỏ sót; serialize UTF-8/Unicode/newline khác; mỗi lỗi verify/key/parser đều fail closed.
+Essential tests: happy path; payload modification; wrong purpose/audience/tenant/resource/action; wrong signer/key; revoked key; `now < notBefore`; `now == expiresAt`; excessive TTL; wrong timestamp unit/range; single replay and concurrent replay; unknown protocol version; malformed input; omitted signed field; differing UTF-8/Unicode/newline serialization; every verify/key/parser failure fails closed.
 
-**Bài 1.** Chữ ký Ed25519 hợp lệ trên `approve=true` có tự chứng minh đây là lệnh phê duyệt hóa đơn không?
+**Exercise 1.** Does a valid Ed25519 signature over `approve=true` prove by itself that it is an invoice approval command?
 
-**Đáp án:** Không. Cần ký purpose/protocol/action và so với policy endpoint.
+**Answer:** No. You must sign purpose/protocol/action and compare them against endpoint policy.
 
-**Bài 2.** `expiresAt` nằm trong HTTP header không được ký. Attacker có thể kéo dài thời hạn mà signature vẫn đúng không?
+**Exercise 2.** `expiresAt` sits in an unsigned HTTP header. Can an attacker extend the expiration while keeping the signature valid?
 
-**Đáp án:** Có. Chữ ký chỉ bảo vệ bytes nằm trong signature base; phải đưa expiry vào phần được ký.
+**Answer:** Yes. The signature only protects bytes in the signature base; expiry must be included in the signed portion.
 
-**Bài 3.** Token có `audience=billing-service` nhưng được gửi sang `inventory-service`. Verify signature đúng có đủ accept?
+**Exercise 3.** A token has `audience=billing-service` but is sent to `inventory-service`. Is a valid signature check sufficient to accept it?
 
-**Đáp án:** Không. Audience không khớp; endpoint inventory-service phải từ chối.
+**Answer:** No. Audience mismatches; the `inventory-service` endpoint must reject it.
 
-**Bài 4.** Chữ ký đúng, nonce đã xử lý trước đó. Có được thực hiện nghiệp vụ lần nữa không?
+**Exercise 4.** A signature is valid, and the nonce was already processed earlier. May the business action execute again?
 
-**Đáp án:** Không. Replay/idempotency check phải ngăn side effect lặp.
+**Answer:** No. Replay/idempotency checks must prevent duplicate side effects.
 
-**Bài 5.** Vì sao không lấy `receivedPurpose` làm `expectedPurpose`?
+**Exercise 5.** Why must you not set `expectedPurpose` to `receivedPurpose`?
 
-**Đáp án:** Đó là kiểm tra một field với chính nó, không xác nhận expected context. Expected value phải đến từ policy tin cậy.
+**Answer:** That compares a field against itself without validating the expected context. The expected value must come from trusted policy.
 
-**Bài 6.** Hai tuples `("ab","c")` và `("a","bc")` có thể được ký thành cùng bytes nếu chỉ nối chuỗi không?
+**Exercise 6.** Can two tuples `("ab","c")` and `("a","bc")` be signed into identical bytes if simply concatenated?
 
-**Đáp án:** Có. Dùng canonical framing, ví dụ length-prefix UTF-8 cho từng field.
+**Answer:** Yes. Use canonical framing, such as length-prefixed UTF-8 for each field.
 
-**Bài 7.** Vì sao keyId trong request không đủ để quyết định signer có quyền?
+**Exercise 7.** Why is `keyId` in a request insufficient to decide whether the signer is authorized?
 
-**Đáp án:** KeyId chỉ gợi ý tra key. Key và issuer phải được kiểm chứng trong trusted registry và quyền ký phải được kiểm tra độc lập.
+**Answer:** `keyId` is merely a key lookup hint. The key and issuer must be verified in a trusted registry, and signing permissions must be checked independently.
 
-**Bài 8.** Có thể dùng `HashSet` ở mỗi replica để chống replay toàn hệ thống không?
+**Exercise 8.** Can a `HashSet` on each replica prevent replay system-wide?
 
-**Đáp án:** Không. Cần shared atomic/durable uniqueness và xử lý concurrency.
+**Answer:** No. You need shared atomic/durable uniqueness and concurrency handling.
 
-**Bài 9.** Timestamp đã được ký thì có thể bỏ kiểm tra TTL tối đa không?
+**Exercise 9.** If a timestamp is signed, can the maximum TTL check be omitted?
 
-**Đáp án:** Không. Signer có thể ký thời hạn quá dài; verifier cần policy maxTTL và đồng hồ độc lập.
+**Answer:** No. A signer could sign an overly long expiration; the verifier needs a `maxTTL` policy and an independent clock.
 
-**Bài 10.** Một JWT dùng cho access token có nên được nhận như password reset token nếu signature hợp lệ?
+**Exercise 10.** Should a JWT intended as an access token be accepted as a password reset token if its signature is valid?
 
-**Đáp án:** Không. Dùng token type, audience, issuer và validation rules riêng theo RFC 8725.
+**Answer:** No. Use distinct token types, audiences, issuers, and mutually exclusive validation rules per RFC 8725.
 
-## 13. Tài liệu tiêu chuẩn và API
+## 13. Standards and API References
 
-- **JEP 339 — EdDSA trong Java 15:** https://openjdk.org/jeps/339
+- **JEP 339 — EdDSA in Java 15:** https://openjdk.org/jeps/339
 - **RFC 8032 — EdDSA (Ed25519/Ed448):** https://www.rfc-editor.org/rfc/rfc8032
 - **Oracle Java SE 17 — `Signature`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html
 - **Oracle Java SE 17 — `Clock`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html
@@ -612,4 +612,4 @@ Các test quan trọng: happy path; sửa payload; sai purpose/audience/tenant/r
 - **RFC 9421 — HTTP Message Signatures:** https://www.rfc-editor.org/rfc/rfc9421.html
 - **RFC 7515 — JSON Web Signature (JWS):** https://www.rfc-editor.org/rfc/rfc7515
 
-**Kết luận:** `Signature.verify()` chỉ kiểm tra chữ ký trên bytes theo public key. Một giao thức an toàn phải đưa **protocol version, purpose, issuer/keyId, audience, tenant, resource/action, issuedAt/notBefore/expiresAt, nonce và payload** vào signed bytes, rồi verifier so chúng với **policy và trạng thái tin cậy**. Cuối cùng phải kiểm tra thời hạn, quyền ký và replay một cách atomic trước khi tạo side effect. Đây là điểm phân biệt giữa **“chữ ký hợp lệ”** và **“request được phép thực hiện”**.
+**Conclusion:** `Signature.verify()` only checks a signature over bytes against a public key. A secure protocol must include **protocol version, purpose, issuer/keyId, audience, tenant, resource/action, issuedAt/notBefore/expiresAt, nonce, and payload** in the signed bytes, and the verifier must compare them against **trusted policy and state**. Finally, verify time windows, signing permissions, and replay atomically before triggering side effects. That is the line between **"a valid signature"** and **"an authorized request"**.

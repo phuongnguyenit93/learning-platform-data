@@ -1,17 +1,17 @@
-# Tổ chức đầu ra dạng thư mục mô-đun trong Java
+# Organizing Module Directory Output in Java
 
-Khi biên dịch một ứng dụng Java dùng JPMS (Java Platform Module System), đầu ra nên được tổ chức thành **một thư mục riêng cho mỗi mô-đun**. Cấu trúc này giữ nguyên ranh giới mô-đun sau khi biên dịch: mỗi thư mục mô-đun có `module-info.class` ở thư mục gốc và các file `.class` nằm dưới đường dẫn package tương ứng.
+When compiling a Java application using JPMS (Java Platform Module System), the output should be organized into **a separate directory for each module**. This structure preserves module boundaries after compilation: each module directory contains `module-info.class` at its root and `.class` files nested under their corresponding package paths.
 
-Với `javac`, hai tùy chọn quan trọng là:
+With `javac`, two key options are:
 
-- `--module-source-path`: chỉ định thư mục gốc chứa mã nguồn của nhiều mô-đun.
-- `-d`: chỉ định thư mục gốc để ghi các file đã biên dịch.
+- `--module-source-path`: specifies the root directory containing the source code of multiple modules.
+- `-d`: specifies the root directory where compiled files are written.
 
-Ví dụ, nếu mã nguồn nằm trong `src/` và đầu ra nằm trong `out/`, sau khi biên dịch hai mô-đun, ta nhận được `out/com.acme.greeter/` và `out/com.acme.app/`. Mỗi thư mục là một *exploded module* (mô-đun đã giải nén), có thể được đưa trực tiếp lên module path để chạy.
+For example, if the source code resides in `src/` and the output is written to `out/`, compiling two modules produces `out/com.acme.greeter/` and `out/com.acme.app/`. Each directory is an *exploded module*, which can be placed directly on the module path to run.
 
-## 1. Phân biệt thư mục nguồn và thư mục đầu ra
+## 1. Distinguishing Source Directories and Output Directories
 
-Một dự án nhiều mô-đun có thể được tổ chức như sau:
+A multi-module project can be organized as follows:
 
 ```text
 project/
@@ -26,22 +26,22 @@ project/
 └── dist/
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `src/` là module source path root. Mỗi thư mục con trực tiếp đại diện cho tên một mô-đun.
-- `src/com.acme.greeter/module-info.java` khai báo mô-đun `com.acme.greeter`.
-- `src/com.acme.app/module-info.java` khai báo mô-đun `com.acme.app`.
-- Các thư mục bên dưới `module-info.java` tuân theo đường dẫn package, ví dụ `com/acme/greeter/api/`.
-- `out/` là nơi chứa kết quả biên dịch; không phải thư mục nguồn và cũng không đại diện cho một mô-đun duy nhất.
-- `dist/` có thể chứa các gói triển khai như modular JAR sau khi đóng gói.
+- `src/` is the module source path root. Each immediate subdirectory represents a module name.
+- `src/com.acme.greeter/module-info.java` declares the `com.acme.greeter` module.
+- `src/com.acme.app/module-info.java` declares the `com.acme.app` module.
+- Directories below `module-info.java` follow package paths, such as `com/acme/greeter/api/`.
+- `out/` holds compilation output; it is neither a source directory nor a representation of a single module.
+- `dist/` can hold deployment artifacts such as modular JARs after packaging.
 
-Tên thư mục mô-đun nên khớp với tên được khai báo trong `module-info.java`. Tên mô-đun được xác định bởi module descriptor đã biên dịch, không chỉ bởi tên thư mục hoặc tên file JAR.
+The module directory name should match the name declared in `module-info.java`. A module's name is determined by the compiled module descriptor, not merely by its directory name or JAR filename.
 
-## 2. Cấu trúc đầu ra do `javac -d` tạo ra
+## 2. Output Structure Created by `javac -d`
 
-Giả sử có hai mô-đun:
+Suppose there are two modules:
 
-**Mô-đun thư viện — `src/com.acme.greeter/module-info.java`:**
+**Library module — `src/com.acme.greeter/module-info.java`:**
 
 ```java
 module com.acme.greeter {
@@ -49,7 +49,7 @@ module com.acme.greeter {
 }
 ```
 
-**API của thư viện — `src/com.acme.greeter/com/acme/greeter/api/Greeter.java`:**
+**Library API — `src/com.acme.greeter/com/acme/greeter/api/Greeter.java`:**
 
 ```java
 package com.acme.greeter.api;
@@ -61,7 +61,7 @@ public final class Greeter {
 }
 ```
 
-**Mô-đun ứng dụng — `src/com.acme.app/module-info.java`:**
+**Application module — `src/com.acme.app/module-info.java`:**
 
 ```java
 module com.acme.app {
@@ -69,7 +69,7 @@ module com.acme.app {
 }
 ```
 
-**Điểm chạy của ứng dụng — `src/com.acme.app/com/acme/app/Main.java`:**
+**Application entry point — `src/com.acme.app/com/acme/app/Main.java`:**
 
 ```java
 package com.acme.app;
@@ -83,7 +83,7 @@ public final class Main {
 }
 ```
 
-Từ thư mục gốc của dự án, tạo một thư mục đầu ra rỗng rồi biên dịch cả hai mô-đun:
+From the project root directory, create an empty output directory and compile both modules:
 
 **PowerShell:**
 
@@ -99,13 +99,13 @@ mkdir -p out
 javac --module-source-path src -d out -m com.acme.greeter,com.acme.app
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `--module-source-path src` nói với trình biên dịch rằng `src` chứa các thư mục mã nguồn mô-đun.
-- `-d out` đặt thư mục gốc cho kết quả biên dịch.
-- `-m com.acme.greeter,com.acme.app` yêu cầu biên dịch hai mô-đun được nêu tên. Trình biên dịch xử lý các quan hệ phụ thuộc giữa chúng theo module descriptor.
+- `--module-source-path src` tells the compiler that `src` contains module source directories.
+- `-d out` sets the root directory for compiled output.
+- `-m com.acme.greeter,com.acme.app` requests compilation of the two named modules. The compiler handles the dependency relationships between them according to the module descriptors.
 
-Sau khi biên dịch, cấu trúc đầu ra có dạng:
+After compilation, the output structure looks like:
 
 ```text
 out/
@@ -117,47 +117,47 @@ out/
     └── com/acme/app/Main.class
 ```
 
-Điểm quan trọng là `module-info.class` nằm ở **gốc của từng thư mục mô-đun**. Các lớp được đặt dưới thư mục package bên trong mô-đun tương ứng. Không đặt tất cả `module-info.class` ở ngay `out/`, vì nhiều mô-đun cần module descriptor riêng.
+The key point is that `module-info.class` resides at **the root of each module directory**. Classes are placed under package directories inside the corresponding module. Do not place all `module-info.class` files directly inside `out/`, because multiple modules require separate module descriptors.
 
-Thư mục `out/com.acme.greeter/` và `out/com.acme.app/` là hai exploded modules. Các file nguồn `.java` không được sao chép sang đây; đầu ra chủ yếu gồm bytecode `.class` và module descriptor `.class`.
+The `out/com.acme.greeter/` and `out/com.acme.app/` directories are two exploded modules. `.java` source files are not copied here; the output primarily consists of `.class` bytecode and `.class` module descriptors.
 
-## 3. Chạy ứng dụng từ các thư mục mô-đun
+## 3. Running the Application from Module Directories
 
-Vì `out/` chứa các thư mục mô-đun đã biên dịch, có thể dùng trực tiếp nó làm module path:
+Because `out/` contains compiled module directories, it can be used directly as the module path:
 
 ```bash
 java --module-path out -m com.acme.app/com.acme.app.Main
 ```
 
-Trong lệnh trên:
+In the command above:
 
-- `--module-path out` cung cấp vị trí các mô-đun có thể được phân giải.
-- `-m com.acme.app/com.acme.app.Main` chọn mô-đun gốc `com.acme.app` và lớp chính `com.acme.app.Main`.
-- Khi phân giải `com.acme.app`, runtime đọc module descriptor và tìm `com.acme.greeter` vì ứng dụng khai báo `requires com.acme.greeter;`.
+- `--module-path out` provides the location of resolvable modules.
+- `-m com.acme.app/com.acme.app.Main` selects the root module `com.acme.app` and main class `com.acme.app.Main`.
+- When resolving `com.acme.app`, the runtime reads the module descriptor and locates `com.acme.greeter` because the application declares `requires com.acme.greeter;`.
 
-Kết quả chạy:
+Execution output:
 
 ```text
 Hello, JPMS!
 ```
 
-Trên Windows PowerShell, lệnh chạy tương tự:
+On Windows PowerShell, the run command is similar:
 
 ```powershell
 java --module-path out -m com.acme.app/com.acme.app.Main
 ```
 
-Có thể dùng `--module` thay cho dạng rút gọn `-m`:
+You can use `--module` instead of the short form `-m`:
 
 ```bash
 java --module-path out --module com.acme.app/com.acme.app.Main
 ```
 
-Module path phải trỏ đến vị trí mà runtime có thể tìm thấy mô-đun. Trong ví dụ này, trỏ đến `out/` là đúng vì các thư mục con trực tiếp của nó là các exploded modules. Trỏ vào `out/com.acme.app/com/acme/app/` là sai: đó là thư mục package/class, không phải gốc mô-đun.
+The module path must point to a location where the runtime can find modules. In this example, pointing to `out/` is right because its immediate subdirectories are exploded modules. Pointing to `out/com.acme.app/com/acme/app/` is wrong: that is a package/class directory, not a module root.
 
-## 4. Đóng gói một thư mục mô-đun thành modular JAR
+## 4. Packaging a Module Directory into a Modular JAR
 
-Thư mục mô-đun đã biên dịch có thể chạy trực tiếp, hoặc có thể đóng gói thành modular JAR để phân phối. Ví dụ, đóng gói riêng mô-đun thư viện:
+A compiled module directory can be run directly, or packaged into a modular JAR for distribution. For example, packaging only the library module:
 
 **PowerShell:**
 
@@ -173,15 +173,15 @@ mkdir -p dist
 jar --create --file dist/com.acme.greeter.jar -C out/com.acme.greeter .
 ```
 
-Tùy chọn `-C out/com.acme.greeter .` chuyển thư mục làm việc của lệnh `jar` vào gốc mô-đun đã biên dịch rồi đưa nội dung tại đó vào JAR. Vì vậy, `module-info.class` được đặt ở gốc JAR, bên cạnh cấu trúc package, giúp JAR giữ module descriptor.
+The `-C out/com.acme.greeter .` option changes the `jar` command's working directory to the root of the compiled module and adds its contents to the JAR. Thus, `module-info.class` is placed at the root of the JAR alongside the package structure, allowing the JAR to retain its module descriptor.
 
-Có thể kiểm tra descriptor trong JAR:
+You can inspect the descriptor inside the JAR:
 
 ```bash
 jar --describe-module --file dist/com.acme.greeter.jar
 ```
 
-Với ví dụ trên, thông tin chính có dạng:
+With the example above, the main output looks like:
 
 ```text
 com.acme.greeter
@@ -189,7 +189,7 @@ exports com.acme.greeter.api
 requires java.base mandated
 ```
 
-Sau khi đóng gói thư viện, có thể đặt JAR và thư mục mô-đun ứng dụng trên cùng module path. Ví dụ dưới đây dùng JAR cho thư viện và exploded module cho ứng dụng:
+After packaging the library, you can place both the JAR and the application module directory on the same module path. The example below uses a JAR for the library and an exploded module for the application:
 
 **PowerShell:**
 
@@ -203,65 +203,65 @@ java --module-path "dist/com.acme.greeter.jar;out/com.acme.app" -m com.acme.app/
 java --module-path "dist/com.acme.greeter.jar:out/com.acme.app" -m com.acme.app/com.acme.app.Main
 ```
 
-Kết quả vẫn là:
+The result is still:
 
 ```text
 Hello, JPMS!
 ```
 
-Lưu ý ký tự phân tách nhiều phần tử của module path phụ thuộc hệ điều hành: Windows dùng dấu chấm phẩy `;`, còn Linux/macOS dùng dấu hai chấm `:`.
+Note that the separator between multiple module path entries depends on the operating system: Windows uses a semicolon `;`, while Linux/macOS uses a colon `:`.
 
-## 5. Exploded module, modular JAR và classpath
+## 5. Exploded Modules, Modular JARs, and Classpath
 
-Ba cách tổ chức thường gặp có mục đích khác nhau:
+These three common forms serve different purposes:
 
-| Dạng | Cấu trúc | Cách sử dụng |
+| Form | Structure | Usage |
 |---|---|---|
-| Exploded module | Thư mục mô-đun chứa `module-info.class` và các package class | Đặt thư mục mô-đun hoặc thư mục cha chứa các mô-đun lên module path. |
-| Modular JAR | JAR có `module-info.class` ở gốc | Đặt file JAR lên module path. |
-| Classpath | Các thư mục/JAR được nạp vào unnamed module | Dùng cho mã chạy theo classpath, không áp dụng đầy đủ ranh giới named module như ví dụ JPMS này. |
+| Exploded module | Module directory containing `module-info.class` and package classes | Place the module directory or the parent directory containing modules on the module path. |
+| Modular JAR | JAR with `module-info.class` at the root | Place the JAR file on the module path. |
+| Classpath | Directories/JARs loaded into the unnamed module | Used for code running on the classpath, without enforcing full named module boundaries as in this JPMS example. |
 
-Một thư mục chứa nhiều exploded modules là cách tổ chức đầu ra thuận tiện trong quá trình phát triển và kiểm thử. Modular JAR thường phù hợp khi cần đóng gói từng mô-đun để phân phối hoặc triển khai.
+A directory containing multiple exploded modules is a convenient output organization during development and testing. Modular JARs are typically better suited when packaging individual modules for distribution or deployment.
 
-Không nên nhầm `out/` với classpath chỉ vì nó là thư mục. Ý nghĩa của nó phụ thuộc vào cách runtime sử dụng nó: khi truyền cho `--module-path`, runtime tìm các mô-đun theo cấu trúc và module descriptor; khi truyền cho `--class-path`, nội dung được xử lý theo cơ chế classpath.
+Do not confuse `out/` with a classpath just because it is a directory. Its meaning depends on how the runtime uses it: when passed to `--module-path`, the runtime locates modules according to structure and module descriptors; when passed to `--class-path`, the contents are processed via the classpath mechanism.
 
-## 6. Lỗi thường gặp khi tổ chức thư mục đầu ra
+## 6. Common Mistakes When Organizing Output Directories
 
-**Đặt sai module source path**
+**Setting the wrong module source path**
 
-Nếu dùng `--module-source-path src/com.acme.app` trong khi dự án có nhiều mô-đun nằm cạnh nhau, trình biên dịch không còn nhìn thấy toàn bộ cấu trúc nguồn như dự định. Hãy đặt module source path ở thư mục gốc chung, chẳng hạn `src`.
+If you use `--module-source-path src/com.acme.app` when the project has multiple modules side by side, the compiler can no longer see the entire source layout as intended. Set the module source path to the shared root directory, such as `src`.
 
-**Thiếu `module-info.java` ở gốc thư mục nguồn mô-đun**
+**Missing `module-info.java` at the root of the module source directory**
 
-Với named module tường minh, file descriptor nằm trực tiếp trong `src/<module-name>/module-info.java`. Không đặt file này dưới thư mục package.
+For an explicit named module, the descriptor file resides directly in `src/<module-name>/module-info.java`. Do not place this file inside a package directory.
 
-**Đặt sai tên thư mục mô-đun hoặc tên khai báo**
+**Mismatched module directory name or declared name**
 
-Tên thư mục nguồn nên khớp với tên trong `module-info.java`. Khi chạy, dùng đúng tên mô-đun đã khai báo, ví dụ `com.acme.app`.
+The source directory name should match the name inside `module-info.java`. When running, use the exact declared module name, such as `com.acme.app`.
 
-**Đặt module path vào thư mục package**
+**Pointing the module path to a package directory**
 
-Module path phải trỏ đến gốc exploded module hoặc vị trí chứa các mô-đun. Đường dẫn package như `out/com.acme.app/com/acme/app` không phải gốc mô-đun.
+The module path must point to the root of an exploded module or a location containing modules. A package path like `out/com.acme.app/com/acme/app` is not a module root.
 
-**Đầu ra cũ còn sót lại**
+**Stale leftover output**
 
-Biên dịch vào thư mục đã chứa kết quả cũ có thể để lại các class không còn tương ứng với mã nguồn hiện tại. Trong quy trình build, dùng thư mục đầu ra sạch hoặc tác vụ clean của build tool trước khi biên dịch lại. Không dùng thư mục chứa dữ liệu nguồn hay tài liệu làm thư mục đích `-d`.
+Compiling into a directory that already contains old output can leave behind classes that no longer correspond to the current source code. In your build workflow, use a clean output directory or your build tool's clean task before recompiling. Do not use a directory containing source data or documentation as the `-d` target directory.
 
-**Nhầm `-d` với `--module-path`**
+**Confusing `-d` with `--module-path`**
 
-`-d` là nơi `javac` ghi file đầu ra. `--module-path` là nơi trình biên dịch hoặc runtime tìm các mô-đun phụ thuộc. Hai đường dẫn có thể trỏ đến các vị trí khác nhau và giải quyết hai công việc khác nhau.
+`-d` is where `javac` writes output files. `--module-path` is where the compiler or runtime looks for dependency modules. These two paths can point to different locations and solve two different tasks.
 
-## 7. Checklist kiểm tra cấu trúc đầu ra
+## 7. Output Structure Verification Checklist
 
-Trước khi chạy ứng dụng mô-đun, hãy xác nhận:
+Before running a modular application, confirm:
 
-1. Mỗi mô-đun có thư mục nguồn riêng dưới module source path root.
-2. `module-info.java` nằm ngay trong thư mục gốc của mô-đun nguồn.
-3. Lệnh biên dịch dùng `--module-source-path` trỏ đến thư mục gốc chung.
-4. Lệnh `javac` dùng `-d` trỏ đến thư mục đầu ra riêng và sạch.
-5. Sau khi biên dịch, mỗi thư mục mô-đun trong output có `module-info.class` ở gốc.
-6. Các file class nằm dưới đúng đường dẫn package.
-7. Lệnh chạy dùng `--module-path` trỏ đến exploded modules hoặc modular JAR.
-8. Tên mô-đun và tên lớp chính trong `-m` khớp với module descriptor và package thực tế.
+1. Each module has its own source directory under the module source path root.
+2. `module-info.java` resides directly in the root directory of the source module.
+3. The compile command uses `--module-source-path` pointing to the shared root directory.
+4. The `javac` command uses `-d` pointing to a separate, clean output directory.
+5. After compilation, each module directory in the output contains `module-info.class` at its root.
+6. Class files reside under the proper package paths.
+7. The run command uses `--module-path` pointing to exploded modules or modular JARs.
+8. The module name and main class name in `-m` match the actual module descriptor and package.
 
-Giữ thư mục nguồn, thư mục đầu ra và thư mục phân phối tách biệt giúp cấu trúc JPMS rõ ràng ở cả lúc biên dịch lẫn runtime. Với nhiều mô-đun, việc duy trì một thư mục đầu ra cho mỗi mô-đun giúp module descriptor và package class đi cùng nhau, giảm nhầm lẫn khi phân giải phụ thuộc hoặc đóng gói ứng dụng.
+Keeping source directories, output directories, and distribution directories separate keeps the JPMS structure clear at both compile time and runtime. With multiple modules, maintaining one output directory per module keeps module descriptors and package classes together, reducing confusion when resolving dependencies or packaging the application.

@@ -1,10 +1,10 @@
-# Lọc đúng họ địa chỉ và giữ thứ tự yêu cầu khi trả kết quả tra cứu thuận
+# Filtering the Right Address Families and Preserving Requested Order in Forward Lookups
 
-> **Phạm vi:** Chương **Resolver SPI** của Java 18 (JEP 418). Bài tập trung vào hợp đồng `InetAddressResolver.lookupByName(host, policy)`: chỉ trả các họ IP được yêu cầu, sắp xếp nhóm IPv4/IPv6 theo `LookupPolicy` và giữ thứ tự ổn định trong từng nhóm. Các API trong bài vẫn được hỗ trợ trên JDK hiện đại; ví dụ dùng `java.net.spi` công khai, không dùng lớp nội bộ hoặc cơ chế legacy.
+> **Scope:** **Resolver SPI** chapter of Java 18 (JEP 418). This lesson focuses on the `InetAddressResolver.lookupByName(host, policy)` contract: returning only the requested IP families, ordering IPv4/IPv6 groups per `LookupPolicy`, and preserving stable order within each group. The APIs in this lesson remain supported on modern JDKs; examples use the public `java.net.spi` API without internal classes or legacy mechanisms.
 
-## 1. Hai yêu cầu độc lập của một lần tra cứu thuận
+## 1. Two Independent Requirements of a Forward Lookup
 
-Một hostname có thể có nhiều địa chỉ, ví dụ máy chủ dual-stack:
+A hostname can have multiple addresses, such as a dual-stack server:
 
 ~~~text
 api.lab.invalid
@@ -14,28 +14,28 @@ api.lab.invalid
   └── IPv6: 2001:db8::11
 ~~~
 
-Khi gọi `InetAddress.getAllByName("api.lab.invalid")`, ứng dụng có thể nhận nhiều kết quả. Resolver phải tuân theo hai khía cạnh của `LookupPolicy`:
+When calling `InetAddress.getAllByName("api.lab.invalid")`, an application may receive multiple results. The resolver must satisfy two aspects of `LookupPolicy`:
 
-1. **Lọc họ địa chỉ:** caller yêu cầu IPv4, IPv6 hoặc cả hai.
-2. **Thứ tự giữa các họ:** nếu có cả hai họ, caller có thể yêu cầu IPv4 trước, IPv6 trước hoặc thứ tự hệ thống.
+1. **Address family filtering:** the caller requests IPv4, IPv6, or both.
+2. **Inter-family ordering:** if both families are present, the caller may request IPv4 first, IPv6 first, or system order.
 
-Hai việc này phải được xử lý riêng. Cờ `IPV4` và `IPV6` quyết định địa chỉ nào được giữ lại; cờ `IPV4_FIRST` và `IPV6_FIRST` quyết định nhóm nào đứng trước khi kết quả có cả hai họ.
+These two tasks must be handled separately. The `IPV4` and `IPV6` flags determine which addresses are retained; the `IPV4_FIRST` and `IPV6_FIRST` flags determine which group goes first when the result contains both families.
 
 ~~~text
 lookupByName(host, policy)
           │
           ▼
-Đọc policy.characteristics()
+Read policy.characteristics()
           │
-          ├── IPV4 / IPV6: lọc họ địa chỉ
+          ├── IPV4 / IPV6: filter address families
           │
-          └── IPV4_FIRST / IPV6_FIRST: xếp thứ tự nhóm
+          └── IPV4_FIRST / IPV6_FIRST: order groups
           │
           ▼
-Stream<InetAddress> theo thứ tự yêu cầu
+Stream<InetAddress> in requested order
 ~~~
 
-Chữ ký phương thức trong `InetAddressResolver`:
+Method signature in `InetAddressResolver`:
 
 ~~~java
 Stream<InetAddress> lookupByName(
@@ -44,20 +44,20 @@ Stream<InetAddress> lookupByName(
         throws UnknownHostException;
 ~~~
 
-`lookupByName` trả về một `Stream<InetAddress>`. Resolver cần bảo đảm stream chứa địa chỉ phù hợp với hostname và policy, không trả địa chỉ thuộc họ bị caller loại trừ, đồng thời sắp xếp kết quả theo thứ tự yêu cầu.
+`lookupByName` returns a `Stream<InetAddress>`. The resolver must ensure the stream contains addresses matching the hostname and policy, never returns addresses of a family excluded by the caller, and orders results as requested.
 
-## 2. Đọc policy trước khi xử lý kết quả
+## 2. Reading the Policy Before Processing Results
 
-Bốn hằng số của `InetAddressResolver.LookupPolicy` là:
+The four constants of `InetAddressResolver.LookupPolicy` are:
 
-| Hằng số | Giá trị | Ý nghĩa |
+| Constant | Value | Meaning |
 |---|---:|---|
-| `IPV4` | 1 | Cho phép trả địa chỉ IPv4. |
-| `IPV6` | 2 | Cho phép trả địa chỉ IPv6. |
-| `IPV4_FIRST` | 4 | Ưu tiên nhóm IPv4 đứng trước IPv6. |
-| `IPV6_FIRST` | 8 | Ưu tiên nhóm IPv6 đứng trước IPv4. |
+| `IPV4` | 1 | Allow returning IPv4 addresses. |
+| `IPV6` | 2 | Allow returning IPv6 addresses. |
+| `IPV4_FIRST` | 4 | Place the IPv4 group before IPv6. |
+| `IPV6_FIRST` | 8 | Place the IPv6 group before IPv4. |
 
-Đọc bitmask bằng phép AND (`&`):
+Read the bitmask using bitwise AND (`&`):
 
 ~~~java
 int flags = policy.characteristics();
@@ -69,40 +69,40 @@ boolean ipv4First = (flags & LookupPolicy.IPV4_FIRST) != 0;
 boolean ipv6First = (flags & LookupPolicy.IPV6_FIRST) != 0;
 ~~~
 
-Tạo policy bằng `LookupPolicy.of(...)`, kết hợp cờ bằng OR (`|`):
+Create policies with `LookupPolicy.of(...)`, combining flags with OR (`|`):
 
 ~~~java
-// Chỉ IPv4
+// IPv4 only
 LookupPolicy ipv4Only = LookupPolicy.of(LookupPolicy.IPV4);
 
-// Chỉ IPv6
+// IPv6 only
 LookupPolicy ipv6Only = LookupPolicy.of(LookupPolicy.IPV6);
 
-// Cả hai, ưu tiên IPv4
+// Both, IPv4 first
 LookupPolicy dualV4First = LookupPolicy.of(
         LookupPolicy.IPV4 | LookupPolicy.IPV6 | LookupPolicy.IPV4_FIRST);
 
-// Cả hai, ưu tiên IPv6
+// Both, IPv6 first
 LookupPolicy dualV6First = LookupPolicy.of(
         LookupPolicy.IPV4 | LookupPolicy.IPV6 | LookupPolicy.IPV6_FIRST);
 
-// Cả hai, system order
+// Both, system order
 LookupPolicy dualSystemOrder = LookupPolicy.of(
         LookupPolicy.IPV4 | LookupPolicy.IPV6);
 ~~~
 
-Policy hợp lệ phải bật ít nhất một bit họ địa chỉ và không bật đồng thời hai bit `IPV4_FIRST`, `IPV6_FIRST`. `LookupPolicy.of(...)` ném `IllegalArgumentException` nếu vi phạm các điều kiện đó. Chi tiết cách tạo policy được trình bày trong bài về `LookupPolicy.of()`; ở đây ta tập trung vào cách resolver thực thi policy.
+A valid policy must set at least one address family bit and must not set both `IPV4_FIRST` and `IPV6_FIRST` simultaneously. `LookupPolicy.of(...)` throws `IllegalArgumentException` if those conditions are violated. Details on creating policies are covered in the `LookupPolicy.of()` lesson; here we focus on how the resolver enforces the policy.
 
-## 3. Lọc đúng họ IP
+## 3. Filtering the Right IP Families
 
-Không được chỉ kiểm tra xem danh sách có địa chỉ hay không rồi trả toàn bộ. Nếu caller yêu cầu IPv6, trả thêm IPv4 là vi phạm policy ngay cả khi IPv4 có thể kết nối được.
+Never simply check whether the list has addresses and return all of them. If the caller requests IPv6, also returning IPv4 violates the policy even if IPv4 is reachable.
 
-Dùng kiểu cụ thể của địa chỉ để nhận diện họ:
+Use the concrete type of each address to identify its family:
 
 - `Inet4Address`: IPv4.
 - `Inet6Address`: IPv6.
 
-Ví dụ lọc:
+Filtering example:
 
 ~~~java
 List<InetAddress> selected = new ArrayList<>();
@@ -116,18 +116,18 @@ for (InetAddress candidate : candidates) {
 }
 ~~~
 
-Bảng kết quả mong đợi:
+Expected result table:
 
-| Candidate ban đầu | Policy chỉ IPv4 | Policy chỉ IPv6 | Policy cả hai |
+| Initial Candidate | IPv4-Only Policy | IPv6-Only Policy | Both-Families Policy |
 |---|---|---|---|
-| `192.0.2.10` | Giữ | Loại | Giữ |
-| `2001:db8::10` | Loại | Giữ | Giữ |
-| `192.0.2.11` | Giữ | Loại | Giữ |
-| `2001:db8::11` | Loại | Giữ | Giữ |
+| `192.0.2.10` | Keep | Drop | Keep |
+| `2001:db8::10` | Drop | Keep | Keep |
+| `192.0.2.11` | Keep | Drop | Keep |
+| `2001:db8::11` | Drop | Keep | Keep |
 
-**Đừng suy luận họ IP từ chuỗi hiển thị.** Kiểu `InetAddress` đã cho biết địa chỉ là IPv4 hay IPv6. Cũng không nên coi mọi đối tượng không phải `Inet4Address` là IPv6; kiểm tra tường minh `Inet6Address` giúp nhánh xử lý rõ ràng và an toàn hơn.
+**Do not infer IP family from the display string.** The `InetAddress` type already indicates whether the address is IPv4 or IPv6. Nor should you assume every object that is not an `Inet4Address` is IPv6; checking `Inet6Address` explicitly keeps branches clear and safer.
 
-Nếu sau bước lọc không còn địa chỉ nào phù hợp, resolver phải báo `UnknownHostException`. Không trả `Stream.empty()` để biểu diễn trường hợp không tìm được địa chỉ; điều đó làm sai hợp đồng lỗi của lookup.
+If no matching addresses remain after filtering, the resolver must throw `UnknownHostException`. Do not return `Stream.empty()` to represent no address found; that breaks the lookup error contract.
 
 ~~~java
 if (selected.isEmpty()) {
@@ -136,34 +136,34 @@ if (selected.isEmpty()) {
 }
 ~~~
 
-## 4. Giữ thứ tự yêu cầu bằng stable partition
+## 4. Preserving Requested Order via Stable Partition
 
-Sau khi lọc, resolver cần xử lý thứ tự:
+After filtering, the resolver handles ordering:
 
-- `IPV4_FIRST`: tất cả IPv4 đứng trước tất cả IPv6.
-- `IPV6_FIRST`: tất cả IPv6 đứng trước tất cả IPv4.
-- Không có cờ `FIRST`: giữ system order.
+- `IPV4_FIRST`: all IPv4 addresses precede all IPv6 addresses.
+- `IPV6_FIRST`: all IPv6 addresses precede all IPv4 addresses.
+- No `FIRST` flag: preserve system order.
 
-Khi đổi thứ tự giữa các nhóm, nên **giữ thứ tự ban đầu bên trong từng nhóm**. Đây là stable partition: di chuyển cả nhóm IPv4 hoặc IPv6 mà không đảo các địa chỉ cùng họ.
+When reordering between groups, **preserve the original order within each group**. This is a stable partition: moving the IPv4 or IPv6 group as a whole without reversing addresses of the same family.
 
-Ví dụ đầu vào:
+Example input:
 
 ~~~text
-Nguồn dữ liệu:
+Data source:
 IPv6-A, IPv4-A, IPv4-B, IPv6-B
 ~~~
 
-Kết quả theo policy:
+Results by policy:
 
-| Policy | Kết quả |
+| Policy | Result |
 |---|---|
 | IPv4 only | IPv4-A, IPv4-B |
 | IPv6 only | IPv6-A, IPv6-B |
-| IPv4 và IPv6, `IPV4_FIRST` | IPv4-A, IPv4-B, IPv6-A, IPv6-B |
-| IPv4 và IPv6, `IPV6_FIRST` | IPv6-A, IPv6-B, IPv4-A, IPv4-B |
-| IPv4 và IPv6, không có cờ `FIRST` | IPv6-A, IPv4-A, IPv4-B, IPv6-B |
+| IPv4 and IPv6, `IPV4_FIRST` | IPv4-A, IPv4-B, IPv6-A, IPv6-B |
+| IPv4 and IPv6, `IPV6_FIRST` | IPv6-A, IPv6-B, IPv4-A, IPv4-B |
+| IPv4 and IPv6, no `FIRST` flag | IPv6-A, IPv4-A, IPv4-B, IPv6-B |
 
-Có thể thực hiện bằng cách tạo hai danh sách theo họ rồi ghép lại:
+This can be implemented by building two per-family lists and concatenating them:
 
 ~~~java
 List<InetAddress> ipv4 = new ArrayList<>();
@@ -186,7 +186,7 @@ if (ipv4First) {
     ordered.addAll(ipv6);
     ordered.addAll(ipv4);
 } else {
-    // System order: lọc nhưng giữ nguyên thứ tự nguồn.
+    // System order: filter while preserving original source order.
     for (InetAddress candidate : candidates) {
         if ((candidate instanceof Inet4Address && wantsIpv4)
                 || (candidate instanceof Inet6Address && wantsIpv6)) {
@@ -196,15 +196,15 @@ if (ipv4First) {
 }
 ~~~
 
-Cách làm này giữ nguyên thứ tự trong từng nhóm vì vòng lặp duyệt nguồn theo thứ tự ban đầu. Khi không có bit `FIRST`, vòng lặp cuối cũng giữ nguyên thứ tự nguồn sau khi lọc.
+This approach preserves order within each group because the loop iterates over the source in its initial order. When no `FIRST` bit is set, the final loop also preserves the source order after filtering.
 
-Với resolver tích hợp, system order do nền tảng và cấu hình hệ thống quyết định. Với resolver tùy biến có nguồn dữ liệu riêng, hãy xác định rõ thứ tự nguồn được dùng làm system order cho implementation đó. Nếu cần ủy quyền phần tên không quản lý cho resolver tích hợp, gọi `configuration.builtinResolver().lookupByName(host, policy)`; không tự gọi ngược `InetAddress.getAllByName(host)` từ bên trong resolver vì có thể quay lại chính resolver đang chạy.
+With the built-in resolver, system order is determined by the platform and system configuration. With a custom resolver backed by its own data source, clearly define the source order used as system order for that implementation. If you need to delegate unmanaged names to the built-in resolver, call `configuration.builtinResolver().lookupByName(host, policy)`; do not call `InetAddress.getAllByName(host)` back from inside the resolver, as it can route back to the currently running resolver.
 
-## 5. Ví dụ Java 18+: lọc và sắp xếp địa chỉ có thể kiểm chứng
+## 5. Java 18+ Example: Verifiable Address Filtering and Ordering
 
-Ví dụ dưới dùng hostname giả `dual.lab.invalid` và các địa chỉ thuộc dải dành cho tài liệu. Không cần DNS hoặc kết nối mạng. Nguồn dữ liệu cố ý đặt IPv6 trước để nhìn thấy sự khác nhau giữa system/source order, IPv4-first và IPv6-first.
+The example below uses the simulated hostname `dual.lab.invalid` and addresses from documentation ranges. No DNS or network connection is needed. The data source intentionally places IPv6 first to highlight the difference between system/source order, IPv4-first, and IPv6-first.
 
-Lưu thành `AddressOrderDemo.java`:
+Save as `AddressOrderDemo.java`:
 
 ~~~java
 import java.net.Inet4Address;
@@ -234,14 +234,14 @@ public final class AddressOrderDemo {
         }
 
         try {
-            // Tạo InetAddress từ byte, không thực hiện DNS lookup.
+            // Create InetAddress from bytes without performing a DNS lookup.
             return InetAddress.getByAddress(host, raw);
         } catch (UnknownHostException impossible) {
             throw new AssertionError(impossible);
         }
     }
 
-    // Thứ tự nguồn được định nghĩa rõ trong ví dụ: IPv6, IPv4, IPv4, IPv6.
+    // Source order explicitly defined in this example: IPv6, IPv4, IPv4, IPv6.
     private static final List<InetAddress> SOURCE_ORDER = List.of(
             address(HOST, 0x20, 0x01, 0x0d, 0xb8,
                     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10),
@@ -286,7 +286,7 @@ public final class AddressOrderDemo {
             result.addAll(ipv6);
             result.addAll(ipv4);
         } else {
-            // Không có bit FIRST: giữ thứ tự nguồn sau khi lọc.
+            // No FIRST bit: preserve source order after filtering.
             for (InetAddress candidate : SOURCE_ORDER) {
                 if ((candidate instanceof Inet4Address && wantsIpv4)
                         || (candidate instanceof Inet6Address && wantsIpv6)) {
@@ -300,7 +300,7 @@ public final class AddressOrderDemo {
                     "No address matching policy for " + host);
         }
 
-        // List.stream() giữ encounter order của danh sách.
+        // List.stream() preserves the list's encounter order.
         return List.copyOf(result).stream();
     }
 
@@ -335,14 +335,14 @@ public final class AddressOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~shell
 javac AddressOrderDemo.java
 java AddressOrderDemo
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 IPv4 only: [192.0.2.10, 192.0.2.11]
@@ -352,75 +352,75 @@ IPv4 first: [192.0.2.10, 192.0.2.11, 2001:db8:0:0:0:0:0:10, 2001:db8:0:0:0:0:0:1
 IPv6 first: [2001:db8:0:0:0:0:0:10, 2001:db8:0:0:0:0:0:11, 192.0.2.10, 192.0.2.11]
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-- IPv4-only không có địa chỉ IPv6.
-- IPv6-only không có địa chỉ IPv4.
-- Hai policy FIRST thay đổi vị trí của **nhóm** địa chỉ, không đảo thứ tự các phần tử trong nhóm.
-- Không có FIRST thì kết quả giữ thứ tự nguồn của ví dụ sau khi lọc.
+- IPv4-only contains no IPv6 addresses.
+- IPv6-only contains no IPv4 addresses.
+- The two FIRST policies change the position of address **groups**, without reversing element order within a group.
+- Without FIRST, the result preserves the example's source order after filtering.
 
-Đây là implementation minh họa trực tiếp thuật toán `lookupByName`; để `InetAddress` trong JVM sử dụng resolver này, cần đóng gói implementation trong một `InetAddressResolverProvider` và đăng ký service theo JEP 418. Ví dụ không tự thay đổi resolver toàn JVM.
+This implementation directly demonstrates the `lookupByName` algorithm; for `InetAddress` in the JVM to use this resolver, package the implementation inside an `InetAddressResolverProvider` and register the service per JEP 418. The example does not alter the JVM-wide resolver itself.
 
-## 6. Hợp đồng của Stream và xử lý trường hợp không có kết quả
+## 6. Stream Contract and Handling Empty Results
 
-Sau khi lọc và sắp xếp, resolver trả stream theo encounter order đã tạo. Một số điểm cần giữ:
+After filtering and ordering, the resolver returns a stream with the established encounter order. Things to uphold:
 
-- Stream không được là `null`.
-- Không trả phần tử `null`.
-- Không trả địa chỉ thuộc họ không được policy yêu cầu.
-- Nếu không tìm thấy địa chỉ phù hợp, ném `UnknownHostException`.
-- Không tiêu thụ stream rồi trả lại cùng stream đã dùng; stream chỉ được tiêu thụ một lần.
-- Nếu cần bảo đảm snapshot ổn định, thu thập kết quả vào một danh sách riêng rồi trả `List.copyOf(result).stream()` như ví dụ.
+- The stream must not be `null`.
+- Do not return `null` elements.
+- Do not return addresses belonging to a family disallowed by the policy.
+- If no matching address is found, throw `UnknownHostException`.
+- Do not consume the stream and return the already-used stream; a stream can be consumed only once.
+- If a stable snapshot is needed, collect results into a separate list and return `List.copyOf(result).stream()` as in the example.
 
-Không dùng `parallelStream()` để xử lý rồi giả định mọi thao tác tiêu thụ sẽ giữ thứ tự. Nếu cần stream song song ở bước nội bộ, phải hiểu rõ đặc tính encounter order và dùng thao tác có bảo toàn thứ tự. Đối với danh sách địa chỉ thường nhỏ, xử lý tuần tự thường đơn giản và dễ kiểm chứng hơn.
+Do not use `parallelStream()` for processing and assume all consumption operations will preserve order. If parallel streams are used internally, understand encounter order semantics and use order-preserving operations. For typically small address lists, sequential processing is simpler and easier to verify.
 
-Đối số `host` hoặc `policy` là `null` thì ném `NullPointerException`. Nếu hostname không tồn tại hoặc không có địa chỉ phù hợp với policy, ném `UnknownHostException`. Hai loại lỗi này không nên bị thay bằng `Stream.empty()` hoặc `null`.
+A `null` `host` or `policy` argument throws `NullPointerException`. If the hostname does not exist or has no addresses matching the policy, throw `UnknownHostException`. Neither error should be replaced by `Stream.empty()` or `null`.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Trả mọi candidate mà không lọc họ IP | Vi phạm yêu cầu IPv4-only hoặc IPv6-only. | Lọc theo `IPV4`/`IPV6` trước khi trả. |
-| Sắp xếp trước rồi quên lọc | Kết quả vẫn có thể chứa họ IP bị cấm. | Xác định tập địa chỉ phù hợp trước. |
-| Dùng `flags == LookupPolicy.IPV4` | Không nhận ra bit IPv4 khi mask có nhiều cờ. | Dùng `(flags & LookupPolicy.IPV4) != 0`. |
-| Luôn ép IPv4 đứng trước | Làm sai policy IPv6-first hoặc system order. | Chỉ sắp xếp nhóm khi bit FIRST tương ứng được bật. |
-| Đảo thứ tự toàn bộ danh sách | Các địa chỉ cùng họ cũng bị đảo ngoài yêu cầu. | Stable partition, giữ thứ tự trong mỗi nhóm. |
-| Xem source order trong mọi môi trường là giống nhau | Kết quả system order có thể sai theo nền tảng. | Tôn trọng thứ tự hệ thống hoặc nguồn resolver thực tế. |
-| Trả `Stream.empty()` khi không có IP phù hợp | Không báo lỗi lookup theo hợp đồng. | Ném `UnknownHostException`. |
-| Gọi `InetAddress.getAllByName(host)` để fallback bên trong resolver | Có thể quay lại resolver hiện tại và gây đệ quy. | Dùng resolver tích hợp từ `Configuration.builtinResolver()`. |
-| Tiêu thụ stream trước khi trả về | Caller nhận stream đã dùng và không thể đọc lại. | Tạo stream mới từ snapshot kết quả. |
+| Returning all candidates without filtering IP families | Violates IPv4-only or IPv6-only requirements. | Filter by `IPV4`/`IPV6` before returning. |
+| Sorting first and forgetting to filter | Results may still contain disallowed IP families. | Determine the matching address set first. |
+| Using `flags == LookupPolicy.IPV4` | Fails to detect the IPv4 bit when multiple flags are in the mask. | Use `(flags & LookupPolicy.IPV4) != 0`. |
+| Always forcing IPv4 first | Breaks IPv6-first or system-order policies. | Sort groups only when the corresponding FIRST bit is set. |
+| Reversing the entire list | Same-family addresses also get reordered unnecessarily. | Stable partition, preserving order within each group. |
+| Assuming source order is identical across all environments | System-order results may vary by platform. | Honor system order or the actual resolver source order. |
+| Returning `Stream.empty()` when no matching IP exists | Fails to report lookup error per the contract. | Throw `UnknownHostException`. |
+| Calling `InetAddress.getAllByName(host)` as fallback inside the resolver | Can route back to the current resolver and cause recursion. | Use the built-in resolver from `Configuration.builtinResolver()`. |
+| Consuming the stream before returning it | Caller receives a spent stream and cannot read it. | Create a new stream from a result snapshot. |
 
-## 8. Checklist kiểm chứng
+## 8. Verification Checklist
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test Case | Expected Result to Verify |
 |---|---|
-| Policy chỉ `IPV4` | Mọi phần tử là `Inet4Address`. |
-| Policy chỉ `IPV6` | Mọi phần tử là `Inet6Address`. |
-| Cả hai họ, `IPV4_FIRST` | Tất cả IPv4 đứng trước IPv6. |
-| Cả hai họ, `IPV6_FIRST` | Tất cả IPv6 đứng trước IPv4. |
-| Cả hai họ, không có FIRST | Giữ system/source order. |
-| Nhiều địa chỉ cùng họ | Giữ thứ tự của nguồn trong nhóm. |
-| Không có địa chỉ phù hợp | Ném `UnknownHostException`. |
-| `host == null` | Ném `NullPointerException`. |
-| `policy == null` | Ném `NullPointerException`. |
-| Hostname không được quản lý | Ủy quyền đúng resolver tích hợp nếu thiết kế có fallback. |
+| `IPV4`-only policy | All elements are `Inet4Address`. |
+| `IPV6`-only policy | All elements are `Inet6Address`. |
+| Both families, `IPV4_FIRST` | All IPv4 precede IPv6. |
+| Both families, `IPV6_FIRST` | All IPv6 precede IPv4. |
+| Both families, no FIRST | Preserves system/source order. |
+| Multiple addresses of the same family | Preserves source order within the group. |
+| No matching addresses | Throws `UnknownHostException`. |
+| `host == null` | Throws `NullPointerException`. |
+| `policy == null` | Throws `NullPointerException`. |
+| Unmanaged hostname | Delegates properly to the built-in resolver if fallback is designed. |
 
-Khi kiểm thử, hãy dùng ít nhất một hostname có cả IPv4 và IPv6, một hostname chỉ có một họ và một hostname không có địa chỉ. Kiểm tra cả **tập phần tử** lẫn **thứ tự**; chỉ so sánh số lượng kết quả không chứng minh resolver tuân thủ policy.
+When testing, use at least one hostname with both IPv4 and IPv6, one single-family hostname, and one hostname with no addresses. Verify both the **set of elements** and their **order**; checking only the result count does not prove the resolver obeys the policy.
 
-## 9. Câu hỏi tự đánh giá
+## 9. Self-Assessment Questions
 
-1. Vì sao lọc họ IP và sắp xếp thứ tự phải là hai bước riêng?
-2. Nếu policy chỉ có `IPV6`, resolver có được trả thêm IPv4 khi IPv6 không kết nối được không?
-3. `IPV4_FIRST` yêu cầu sắp xếp những gì? Nó có cho phép đảo thứ tự các địa chỉ IPv4 cùng nhóm không?
-4. Khi không có bit FIRST, resolver cần tôn trọng thứ tự nào?
-5. Vì sao trả `Stream.empty()` không tương đương với ném `UnknownHostException`?
-6. Tại sao không nên gọi `InetAddress.getAllByName(host)` từ chính `lookupByName` để fallback?
+1. Why must filtering IP families and sorting order be two separate steps?
+2. If the policy only has `IPV6`, may the resolver also return IPv4 when IPv6 cannot connect?
+3. What does `IPV4_FIRST` require sorting? Does it permit reordering IPv4 addresses within the same group?
+4. When no FIRST bit is set, which order must the resolver respect?
+5. Why is returning `Stream.empty()` not equivalent to throwing `UnknownHostException`?
+6. Why should you not call `InetAddress.getAllByName(host)` from `lookupByName` itself as a fallback?
 
-**Ghi nhớ:** Trước hết lọc theo `IPV4` và `IPV6`; tiếp theo sắp xếp nhóm theo `IPV4_FIRST` hoặc `IPV6_FIRST`; nếu không có cờ FIRST thì giữ system order. Stable partition giúp ưu tiên đúng họ địa chỉ mà vẫn bảo toàn thứ tự các địa chỉ trong từng nhóm. Trả stream không rỗng theo encounter order hoặc ném `UnknownHostException` khi không có địa chỉ phù hợp.
+**Takeaway:** First filter by `IPV4` and `IPV6`; next order groups according to `IPV4_FIRST` or `IPV6_FIRST`; if no FIRST flag is present, preserve system order. Stable partitioning prioritizes the requested address family while preserving address order within each group. Return a non-empty stream in encounter order or throw `UnknownHostException` when no matching address exists.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 26: `InetAddressResolver` – hợp đồng `lookupByName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
-- [Java SE 26: `InetAddressResolver.LookupPolicy` – các cờ họ địa chỉ và thứ tự](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html).
-- [Java SE 26: `InetAddressResolverProvider.Configuration` – resolver tích hợp](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).
+- [Java SE 26: `InetAddressResolver` – `lookupByName` contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 26: `InetAddressResolver.LookupPolicy` – address family and ordering flags](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html).
+- [Java SE 26: `InetAddressResolverProvider.Configuration` – built-in resolver](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).

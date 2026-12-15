@@ -1,6 +1,6 @@
-# Cú pháp lambda, target type và biến effectively final trong Java 27
+# Lambda Syntax, Target Types, and Effectively Final Variables in Java 27
 
-Trong **Java 27**, một biểu thức lambda (*lambda expression*) là cách ngắn gọn để cung cấp hành vi cho nơi đang cần một **functional interface**. Chẳng hạn, thay vì tạo một lớp riêng chỉ để định nghĩa quy tắc kiểm tra chuỗi, ta có thể viết:
+In **Java 27**, a *lambda expression* is a concise way to supply behavior wherever a **functional interface** is expected. For example, instead of creating a separate class just to define a string-checking rule, you can write:
 
 ```java
 import java.util.function.Predicate;
@@ -11,29 +11,29 @@ System.out.println(nonBlank.test("Java")); // true
 System.out.println(nonBlank.test("  "));   // false
 ```
 
-Ba câu hỏi quan trọng khi đọc đoạn mã này là:
+Three key questions when reading this code are:
 
-1. **Cú pháp:** `text -> !text.isBlank()` biểu diễn đầu vào và phần thân thực thi như thế nào?
-2. **Target type:** Tại sao compiler biết `text` là `String` và lambda có thể dùng với `Predicate<String>`?
-3. **Effectively final:** Khi lambda dùng biến cục bộ bên ngoài, vì sao có biến được phép tham chiếu và có biến gây lỗi biên dịch?
+1. **Syntax:** How does `text -> !text.isBlank()` represent the input and the execution body?
+2. **Target type:** Why does the compiler know `text` is a `String` and that the lambda works with `Predicate<String>`?
+3. **Effectively final:** When a lambda uses an outer local variable, why are some variables allowed while others cause a compile-time error?
 
-Bài học thuộc chương **Lambda và interface hàm**, trình bày các quy tắc ổn định trong Java SE 27, không phụ thuộc vào API đã lỗi thời hay cơ chế preview.
+This lesson belongs to the **Lambdas and Functional Interfaces** chapter and presents stable rules in Java SE 27, without relying on deprecated APIs or preview features.
 
-## 1. Lambda là một biểu thức có kiểu phụ thuộc ngữ cảnh
+## 1. A lambda is a context-typed expression
 
-Hình thức tổng quát:
+General form:
 
 ```java
 (parameters) -> body
 ```
 
-Trong đó:
+Where:
 
-- `parameters` là danh sách tham số, có thể rỗng; kiểu tham số có thể viết rõ hoặc được suy luận.
-- `->` ngăn cách tham số với thân lambda.
-- `body` là một biểu thức đơn hoặc một khối lệnh đặt trong `{ ... }`.
+- `parameters` is a parameter list, which may be empty; parameter types can be written explicitly or inferred.
+- `->` separates the parameters from the lambda body.
+- `body` is a single expression or a block of statements enclosed in `{ ... }`.
 
-Ví dụ, khi đã có một functional interface nhận hai số và trả tổng:
+For example, given a functional interface that takes two numbers and returns their sum:
 
 ```java
 import java.util.function.BinaryOperator;
@@ -43,24 +43,24 @@ BinaryOperator<Integer> add = (a, b) -> a + b;
 System.out.println(add.apply(3, 4)); // 7
 ```
 
-Lambda **không tự định nghĩa một kiểu hàm độc lập** theo cách có thể gán trực tiếp cho bất cứ `Object` nào. Trong Java, lambda là *poly expression*: kiểu của nó được xác định từ **ngữ cảnh kiểu đích** (*target typing*). Ở ví dụ trên, `BinaryOperator<Integer>` chính là target type.
+A lambda **does not define an independent function type** that can be assigned directly to just any `Object`. In Java, a lambda is a *poly expression*: its type is determined from the **target type context** (*target typing*). In the example above, `BinaryOperator<Integer>` is the target type.
 
-Đối tượng dùng để thực thi một lambda có thể được JVM tạo hoặc tái sử dụng theo cách triển khai riêng; không nên dựa vào tên lớp sinh ra, identity hay chi tiết bytecode để diễn giải ngữ nghĩa chương trình.
+The object used to execute a lambda may be created or reused by the JVM in an implementation-specific manner; do not rely on generated class names, object identity, or bytecode details to reason about program semantics.
 
-## 2. Các dạng cú pháp lambda cần nắm vững
+## 2. Lambda syntax forms to master
 
-| Hình thức | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 | --- | --- | --- |
-| Không tham số | `() -> "READY"` | Trả giá trị khi được gọi |
-| Một tham số, suy luận kiểu | `name -> name.length()` | Có thể bỏ ngoặc khi chỉ một tham số dạng tên đơn |
-| Một tham số, có ngoặc | `(name) -> name.length()` | Tương đương cách viết ngay trên |
-| Một tham số, kiểu tường minh | `(String name) -> name.length()` | Bắt buộc có ngoặc |
-| Hai tham số, suy luận kiểu | `(a, b) -> a + b` | Bắt buộc có ngoặc với nhiều tham số |
-| Hai tham số, kiểu tường minh | `(int a, int b) -> a + b` | Phù hợp khi target method nhận hai `int` |
-| Thân dạng biểu thức | `x -> x * 2` | Giá trị biểu thức có thể dùng làm kết quả |
-| Thân dạng khối | `x -> { return x * 2; }` | Có thể chứa nhiều câu lệnh |
+| No parameters | `() -> "READY"` | Returns a value when called |
+| Single parameter, inferred type | `name -> name.length()` | Parentheses may be omitted for a single simple identifier parameter |
+| Single parameter, with parentheses | `(name) -> name.length()` | Equivalent to the form immediately above |
+| Single parameter, explicit type | `(String name) -> name.length()` | Parentheses are required |
+| Two parameters, inferred types | `(a, b) -> a + b` | Parentheses are required for multiple parameters |
+| Two parameters, explicit types | `(int a, int b) -> a + b` | Fits when the target method takes two `int`s |
+| Expression body | `x -> x * 2` | The expression value can be used as the result |
+| Block body | `x -> { return x * 2; }` | Can contain multiple statements |
 
-Ví dụ đầy đủ cho các dạng thường gặp:
+Complete examples for common forms:
 
 ```java
 import java.util.function.Consumer;
@@ -82,29 +82,29 @@ Function<Integer, Integer> doubleValue = x -> {
 };
 ```
 
-Đây là các **functional interface khác nhau**, nên dù cú pháp lambda tương tự nhau, số tham số, kiểu tham số và kiểu kết quả cũng khác nhau.
+These are **different functional interfaces**, so even when the lambda syntax looks similar, the parameter count, parameter types, and result type differ.
 
-### 2.1. Kiểu tham số suy luận hay khai báo tường minh?
+### 2.1. Inferred vs. explicit parameter types
 
-Khi ngữ cảnh đã rõ, thường nên để compiler suy luận:
+When context is already clear, it is usually best to let the compiler infer types:
 
 ```java
 Predicate<String> longText = text -> text.length() >= 5;
 ```
 
-Kiểu `text` là `String` vì phương thức trừu tượng `Predicate<String>.test` nhận `String`.
+The type of `text` is `String` because the abstract method `Predicate<String>.test` takes a `String`.
 
-Nếu muốn viết tường minh:
+If you prefer writing the type explicitly:
 
 ```java
 Predicate<String> longText = (String text) -> text.length() >= 5;
 ```
 
-Hai đoạn có cùng ý nghĩa trong trường hợp này. Tuy nhiên, khi ghi kiểu tường minh, **kiểu đó phải tương thích chính xác theo quy tắc lambda với kiểu tham số của functional method**. Không thể tùy tiện thay `String` bằng `Object` chỉ vì `String` là một `Object`.
+Both snippets have the same meaning in this case. However, when writing explicit types, **the types must match the functional method's parameter types according to lambda compatibility rules**. You cannot arbitrarily replace `String` with `Object` merely because a `String` is an `Object`.
 
-### 2.2. Dùng `var` cho tham số lambda
+### 2.2. Using `var` for lambda parameters
 
-Java 27 cho phép khai báo tham số lambda bằng `var` khi có ngữ cảnh suy luận kiểu:
+Java 27 allows declaring lambda parameters with `var` when a type-inference context exists:
 
 ```java
 import java.util.function.BinaryOperator;
@@ -112,35 +112,35 @@ import java.util.function.BinaryOperator;
 BinaryOperator<Integer> sum = (var left, var right) -> left + right;
 ```
 
-Ở đây `var` **không làm lambda trở thành kiểu tùy ý**: kiểu thực của `left` và `right` vẫn đến từ `BinaryOperator<Integer>`. Dạng `var` hữu ích khi cần áp dụng annotation cho tham số hoặc muốn giữ cách viết nhất quán.
+Here, `var` **does not make the lambda dynamically or arbitrarily typed**: the actual types of `left` and `right` still come from `BinaryOperator<Integer>`. Using `var` is useful when you need to apply annotations to parameters or want a uniform declaration style.
 
-Không được trộn các phong cách khai báo trong **cùng danh sách tham số**:
+You cannot mix declaration styles within the **same parameter list**:
 
 ```java
-// LỖI BIÊN DỊCH:
+// COMPILE-TIME ERRORS:
 // BinaryOperator<Integer> wrong1 = (var a, b) -> a + b;
 // BinaryOperator<Integer> wrong2 = (int a, var b) -> a + b;
 // BinaryOperator<Integer> wrong3 = (a, Integer b) -> a + b;
 ```
 
-Các tham số phải cùng được suy luận theo cách viết không khai báo kiểu, hoặc cùng được khai báo bằng kiểu tường minh, hoặc cùng dùng `var`. Với một tham số dùng `var`, phải viết ngoặc: `(var text) -> ...`, không viết `var text -> ...`.
+All parameters must be inferred without declared types, all declared with explicit types, or all declared with `var`. For a single parameter using `var`, parentheses are required: `(var text) -> ...`, not `var text -> ...`.
 
-### 2.3. Tham số không dùng đến
+### 2.3. Unused parameters
 
-Trong Java 27 có cú pháp **unnamed variable** bằng ký hiệu `_`. Khi không cần đọc một tham số lambda, có thể viết rõ việc bỏ qua nó:
+Java 27 supports **unnamed variables** using the `_` symbol. When a lambda parameter does not need to be read, you can explicitly mark it as ignored:
 
 ```java
 import java.util.function.BiConsumer;
 
 BiConsumer<String, Integer> reportCount =
-        (_, count) -> System.out.println("Số lượng: " + count);
+        (_, count) -> System.out.println("Count: " + count);
 ```
 
-Ký hiệu `_` không phải một tên biến có thể tham chiếu trong thân lambda. Đừng nhầm cách viết này với việc đặt tên biến thông thường bằng dấu gạch dưới: cú pháp unnamed variables là một tính năng chuẩn hiện hành của Java.
+The `_` token is not a variable name that can be referenced in the lambda body. Do not confuse this syntax with naming regular variables with an underscore: unnamed variables are a standard current feature of Java.
 
-## 3. Thân dạng biểu thức và thân dạng khối
+## 3. Expression bodies and block bodies
 
-Thân lambda dạng biểu thức không cần `return`:
+An expression lambda body does not need `return`:
 
 ```java
 import java.util.function.Function;
@@ -148,7 +148,7 @@ import java.util.function.Function;
 Function<Integer, Integer> square = x -> x * x;
 ```
 
-Thân dạng khối cần quy tắc trả về tương ứng:
+A block body follows the corresponding return rules:
 
 ```java
 Function<Integer, Integer> square = x -> {
@@ -157,15 +157,15 @@ Function<Integer, Integer> square = x -> {
 };
 ```
 
-Lưu ý dấu chấm phẩy:
+Semicolon notes:
 
-- Với **thân biểu thức**, không thêm `;` ngay bên trong thân: `x -> x * x`.
-- Với **thân khối**, các câu lệnh bên trong dùng `;` bình thường.
-- Dấu `;` sau toàn bộ lambda trong ví dụ là dấu kết thúc câu lệnh **gán biến**, không thuộc thân lambda.
+- With an **expression body**, do not add `;` inside the body: `x -> x * x`.
+- With a **block body**, statements inside use `;` normally.
+- The `;` after the entire lambda in the examples terminates the **variable assignment** statement, not the lambda body itself.
 
-### 3.1. Functional method trả `void`
+### 3.1. `void`-returning functional methods
 
-`Consumer<T>` và `Runnable` có functional method trả `void`:
+`Consumer<T>` and `Runnable` have functional methods returning `void`:
 
 ```java
 import java.util.function.Consumer;
@@ -173,12 +173,12 @@ import java.util.function.Consumer;
 Consumer<String> print = text -> System.out.println(text);
 
 Runnable task = () -> {
-    System.out.println("Bắt đầu");
-    System.out.println("Hoàn tất");
+    System.out.println("Starting");
+    System.out.println("Done");
 };
 ```
 
-Một lambda có thân khối trả `void` có thể dùng `return;` không kèm giá trị để kết thúc sớm:
+A block-bodied lambda returning `void` can use a bare `return;` to exit early:
 
 ```java
 Consumer<String> printNonBlank = text -> {
@@ -189,9 +189,9 @@ Consumer<String> printNonBlank = text -> {
 };
 ```
 
-### 3.2. Functional method có kết quả
+### 3.2. Value-returning functional methods
 
-Với kiểu trả về khác `void`, một thân khối có khả năng hoàn thành bình thường phải trả về giá trị theo các đường đi phù hợp:
+For a non-`void` return type, a block body that can complete normally must return a value along all required paths:
 
 ```java
 Function<String, String> category = text -> {
@@ -202,10 +202,10 @@ Function<String, String> category = text -> {
 };
 ```
 
-Không hợp lệ khi thiếu giá trị trả về trên một nhánh:
+Missing a return value on a branch is invalid:
 
 ```java
-// LỖI BIÊN DỊCH: không trả kết quả trên mọi đường đi cần thiết.
+// COMPILE-TIME ERROR: does not return a result on all required paths.
 // Function<String, String> wrong = text -> {
 //     if (text.isBlank()) {
 //         return "EMPTY";
@@ -213,27 +213,27 @@ Không hợp lệ khi thiếu giá trị trả về trên một nhánh:
 // };
 ```
 
-Thân lambda phải **tương thích với kiểu kết quả** của functional method. Không phải bất cứ khối lệnh hợp lệ nào cũng có thể gán cho mọi functional interface.
+The lambda body must be **compatible with the result type** of the functional method. Not every valid block of statements can be assigned to every functional interface.
 
-### 3.3. `return` trong lambda không trả về từ phương thức bao quanh
+### 3.3. `return` inside a lambda does not return from the enclosing method
 
 ```java
 static void runExample() {
     Runnable task = () -> {
-        System.out.println("Trong lambda");
-        return; // Chỉ kết thúc lời gọi của lambda
+        System.out.println("Inside lambda");
+        return; // Only terminates this lambda invocation
     };
 
     task.run();
-    System.out.println("Sau lambda");
+    System.out.println("After lambda");
 }
 ```
 
-Lệnh `return;` bên trong lambda kết thúc **thân lambda**, không kết thúc `runExample()`. Nếu lambda không được gọi, thân lambda cũng không tự thực thi khi khai báo.
+The `return;` statement inside the lambda exits the **lambda body**, not `runExample()`. If the lambda is never invoked, its body does not execute when declared either.
 
-## 4. Functional interface là điều kiện để có target type
+## 4. A functional interface is required to provide a target type
 
-Một **functional interface** là interface có một functional method trừu tượng theo quy tắc của Java Language Specification. Cách khai báo điển hình:
+A **functional interface** is an interface with one abstract functional method according to the rules of the Java Language Specification. Typical declaration:
 
 ```java
 @FunctionalInterface
@@ -242,16 +242,16 @@ interface TextFormatter {
 }
 ```
 
-Dùng làm target type:
+Using it as a target type:
 
 ```java
 TextFormatter normalize = text -> text.strip().toLowerCase();
 System.out.println(normalize.format("  JAVA  ")); // java
 ```
 
-Annotation `@FunctionalInterface` **không bắt buộc** để interface hợp lệ làm target type, nhưng rất nên dùng khi tự thiết kế interface: compiler sẽ kiểm tra nó còn thỏa điều kiện functional interface sau mỗi lần chỉnh sửa.
+The `@FunctionalInterface` annotation is **not mandatory** for an interface to be a valid target type, but it is strongly recommended when designing your own interface: the compiler will verify that it still satisfies functional interface requirements after every edit.
 
-Một functional interface có thể có các phương thức `default` và `static`; chúng không làm tăng số functional method trừu tượng:
+A functional interface can contain `default` and `static` methods; they do not increase the number of abstract functional methods:
 
 ```java
 @FunctionalInterface
@@ -268,21 +268,21 @@ interface TextFormatter {
 }
 ```
 
-Các phương thức tương đương với một số public method của `Object` theo quy tắc của JLS cũng không được tính như những functional method độc lập. Vì vậy, diễn giải chính xác hơn “interface chỉ được có đúng một phương thức” là: **interface phải có một functional method trừu tượng thích hợp sau khi xét quy tắc kế thừa/ghi đè**.
+Methods matching certain public methods of `Object` under JLS rules are also not counted as separate functional methods. Therefore, a more accurate phrasing than "an interface can have only one method" is: **an interface must have a single effective abstract functional method after inheritance and overriding rules are applied**.
 
-Nếu thêm một abstract method không liên quan như `int measure(String text);` vào interface trên thì nó không còn là functional interface; đoạn gán lambda sẽ bị lỗi biên dịch.
+Adding an unrelated abstract method like `int measure(String text);` to the interface above stops it from being a functional interface; the lambda assignment will then fail to compile.
 
-## 5. Target typing: compiler tìm kiểu của lambda ở đâu?
+## 5. Target typing: where does the compiler get the lambda's type?
 
-**Target type** là kiểu functional interface mà ngữ cảnh yêu cầu lambda phải tương thích. Compiler dùng target type để quyết định:
+The **target type** is the functional interface type that the context requires the lambda to match. The compiler uses the target type to determine:
 
-1. Lambda cần nhận bao nhiêu tham số.
-2. Kiểu của từng tham số khi người viết không ghi tường minh.
-3. Thân lambda có hợp lệ và có trả về giá trị tương thích hay không.
-4. Các checked exception nào được phép phát sinh qua functional method.
-5. Lambda nào phù hợp với một lời gọi overloaded/generic.
+1. How many parameters the lambda must take.
+2. The type of each parameter when not written explicitly.
+3. Whether the lambda body is valid and returns a compatible value.
+4. Which checked exceptions are allowed to be thrown through the functional method.
+5. Which lambda fits an overloaded or generic invocation.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.function.Function;
@@ -292,19 +292,19 @@ Function<String, Integer> countChars = text -> text.length();
 Predicate<String> hasContent = text -> !text.isBlank();
 ```
 
-Hai lambda đều nhận một `String`, nhưng một lambda trả `Integer`, một lambda trả `boolean`. Tên tham số `text` **không mang sẵn kiểu**; target type quyết định.
+Both lambdas take a `String`, yet one returns `Integer` and the other returns `boolean`. The parameter name `text` **carries no inherent type**; the target type decides.
 
-### 5.1. Target type từ phép gán
+### 5.1. Target type from assignment
 
 ```java
 import java.util.function.Supplier;
 
-Supplier<String> greeting = () -> "Xin chào Java 27";
+Supplier<String> greeting = () -> "Hello Java 27";
 ```
 
-Dùng kiểu tường minh phía trái là cách đọc code rất rõ. Với lambda có tham số suy luận, đây cũng là nguồn cung cấp kiểu tham số.
+Writing an explicit type on the left-hand side makes the code very readable. For lambdas with inferred parameters, this is also the source of parameter types.
 
-### 5.2. Target type từ tham số phương thức
+### 5.2. Target type from a method parameter
 
 ```java
 import java.util.List;
@@ -324,24 +324,24 @@ long result = countMatching(
 System.out.println(result); // 2
 ```
 
-Trong `countMatching(..., value -> !value.isEmpty())`, tham số thứ hai của phương thức yêu cầu `Predicate<String>`. Vì thế `value` được suy luận là `String` và thân lambda phải tạo một giá trị `boolean`.
+In `countMatching(..., value -> !value.isEmpty())`, the second parameter of the method expects `Predicate<String>`. Thus `value` is inferred as `String` and the lambda body must yield a `boolean`.
 
-Cách này không yêu cầu khai báo một biến `Predicate<String>` trung gian, nhưng nếu điều kiện dài hoặc dùng nhiều nơi, đặt tên predicate sẽ dễ đọc hơn.
+This avoids declaring an intermediate `Predicate<String>` variable, though if the condition is long or reused, naming the predicate improves readability.
 
-### 5.3. Target type từ giá trị trả về của phương thức
+### 5.3. Target type from a method return type
 
 ```java
 import java.util.function.Supplier;
 
 static Supplier<String> createMessageSupplier() {
     String version = "Java 27";
-    return () -> "Học " + version;
+    return () -> "Learning " + version;
 }
 ```
 
-Khai báo `Supplier<String>` là kiểu trả về của phương thức, cũng chính là target type cho lambda sau `return`. Biến `version` được capture và phải tuân thủ quy tắc effectively final (xem phần sau).
+The `Supplier<String>` return type declaration of the method also serves as the target type for the lambda after `return`. The variable `version` is captured and must obey the effectively final rule (see below).
 
-### 5.4. Target type từ phép ép kiểu (*cast*)
+### 5.4. Target type from a cast
 
 ```java
 import java.util.function.Supplier;
@@ -349,23 +349,23 @@ import java.util.function.Supplier;
 Object action = (Supplier<String>) () -> "READY";
 ```
 
-Phép cast cung cấp target type `Supplier<String>` cho lambda. Sau phép ép kiểu, toàn biểu thức có thể được gán vào `Object`.
+The cast provides the target type `Supplier<String>` for the lambda. After casting, the whole expression can be assigned to `Object`.
 
-Trái lại, các biểu thức sau không hợp lệ:
+By contrast, the following expressions are invalid:
 
 ```java
-// LỖI: Object không phải functional interface.
+// ERROR: Object is not a functional interface.
 // Object action = () -> "READY";
 
-// LỖI: var không tự suy ra functional interface cho lambda.
+// ERROR: var cannot infer a functional interface for a lambda on its own.
 // var action = () -> "READY";
 ```
 
-**Lambda cần ngữ cảnh kiểu đích.** Nó không có một kiểu tự thân duy nhất mà `var` có thể suy luận chỉ từ `() -> ...`.
+**A lambda needs a target type context.** It has no unique standalone type that `var` can infer solely from `() -> ...`.
 
-## 6. Kiểu generic và suy luận kiểu từ target type
+## 6. Generics and type inference from target types
 
-Java có thể kết hợp type inference của generic method với target typing của lambda:
+Java can combine generic method type inference with lambda target typing:
 
 ```java
 import java.util.function.Function;
@@ -378,17 +378,17 @@ int length = convert("lambda", text -> text.length());
 System.out.println(length); // 6
 ```
 
-Ở lời gọi trên, compiler có đủ thông tin để suy luận:
+In the call above, the compiler has enough information to infer:
 
-- `T` phù hợp với `String`.
-- `R` phù hợp với kết quả của `text.length()` (khi gán vào `int` có thể unbox).
-- Tham số `text` của lambda được xác định theo `Function<T, R>`.
+- `T` matches `String`.
+- `R` matches the result of `text.length()` (which can be unboxed when assigned to `int`).
+- The lambda parameter `text` is determined from `Function<T, R>`.
 
-Không nên ghi kiểu tường minh khắp nơi chỉ để buộc compiler suy luận; hãy để kiểu của phương thức và đối số biểu thị rõ hợp đồng. Tuy nhiên, nếu compiler báo không thể suy luận type parameter, có thể tách một biến lambda có kiểu tường minh, chỉ định type witness cho generic method, hoặc làm rõ overload đang được dùng.
+Avoid scattering explicit types everywhere just to force inference; let method and argument types express the contract cleanly. However, if the compiler reports that a type parameter cannot be inferred, you can extract a typed lambda variable, supply a type witness on the generic method, or clarify which overload is intended.
 
-### 6.1. Boxing và primitive-specialized functional interface
+### 6.1. Boxing and primitive-specialized functional interfaces
 
-`Function<Integer, Integer>` dùng kiểu wrapper `Integer`, còn `IntUnaryOperator` làm việc trực tiếp với `int`:
+`Function<Integer, Integer>` uses the `Integer` wrapper type, whereas `IntUnaryOperator` operates directly on `int`:
 
 ```java
 import java.util.function.Function;
@@ -401,11 +401,11 @@ System.out.println(boxed.apply(5));     // 6
 System.out.println(primitive.applyAsInt(5)); // 6
 ```
 
-Hai lambda nhìn giống nhau nhưng target type và chữ ký functional method khác nhau. Trong logic xử lý lượng lớn số nguyên, các interface chuyên biệt có thể tránh boxing không cần thiết. Không nên tối ưu chỉ dựa vào suy đoán; cân nhắc workload thực tế.
+The two lambdas look identical, but their target types and functional method signatures differ. In logic processing large quantities of integers, specialized interfaces can avoid unnecessary boxing. Do not optimize based solely on guesswork; evaluate the actual workload.
 
-## 7. Overload resolution: cùng một lambda có thể gây nhập nhằng
+## 7. Overload resolution: the same lambda can be ambiguous
 
-Nếu hai overload đều chấp nhận các functional interface khác nhau nhưng lambda đều phù hợp, Java có thể không tự chọn được phương thức đích.
+If two overloads accept different functional interfaces and a lambda matches both, Java may be unable to pick a target method automatically.
 
 ```java
 import java.util.concurrent.Callable;
@@ -419,63 +419,63 @@ static void register(Callable<String> callable) {
     System.out.println("Callable");
 }
 
-// LỖI BIÊN DỊCH: lời gọi nhập nhằng.
+// COMPILE-TIME ERROR: ambiguous method call.
 // register(() -> "READY");
 ```
 
-Cả `Supplier<String>.get()` lẫn `Callable<String>.call()` đều không nhận tham số và trả `String`. Với `register(() -> "READY")`, không có target type duy nhất đủ rõ.
+Both `Supplier<String>.get()` and `Callable<String>.call()` take no parameters and return `String`. In `register(() -> "READY")`, there is no single unambiguous target type.
 
-Cách giải quyết thứ nhất: **gán lambda vào biến có kiểu**.
+First solution: **assign the lambda to a typed variable**.
 
 ```java
 Supplier<String> supplier = () -> "READY";
 register(supplier);
 ```
 
-Cách giải quyết thứ hai: **cast** để chỉ định target type.
+Second solution: **cast** to specify the target type.
 
 ```java
 register((Callable<String>) () -> "READY");
 ```
 
-Trong thiết kế API, tránh cung cấp nhiều overload nhận các functional interface không có sự phân biệt rõ về hành vi. Nếu nghiệp vụ cần hai ý nghĩa khác nhau, đặt tên phương thức rõ ràng có thể tốt hơn bắt người dùng cast thường xuyên.
+In API design, avoid providing multiple overloads that take functional interfaces without a clear behavioral distinction. If the domain requires two different meanings, distinct method names are often better than forcing callers to cast repeatedly.
 
-### 7.1. Lambda không phải phương thức overload độc lập
+### 7.1. A lambda is not an independent overloaded method
 
 ```java
-// Không hợp lệ theo ý định “tự chọn bằng kiểu giá trị trả về”:
+// Invalid under the assumption "auto-select by return value type":
 // execute(() -> 42);
 ```
 
-Nếu `execute` có nhiều overload, compiler vẫn phải áp dụng quy tắc overload resolution và target typing. Giá trị `42` trong thân lambda không đồng nghĩa với việc luôn ưu tiên một interface trả số. Không nên suy đoán overload được chọn từ cú pháp ngắn gọn của lambda khi tồn tại nhiều target type có thể áp dụng.
+If `execute` has multiple overloads, the compiler must still apply overload resolution and target typing rules. Returning `42` in the lambda body does not automatically mean a number-returning interface is always preferred. Do not assume an overload will be chosen from a short lambda syntax when multiple target types could apply.
 
-## 8. Biến effectively final là gì?
+## 8. What is an effectively final variable?
 
-Một biến cục bộ được coi là **effectively final** khi nó đáp ứng quy tắc trong Java Language Specification để có thể được xem như biến `final`, dù **không viết từ khóa `final`**. Trong trường hợp thông thường, đó là biến **được gán đúng một lần và không bị gán lại**, kể cả qua `++`/`--`.
+A local variable is considered **effectively final** when it satisfies the Java Language Specification conditions to be treated as `final`, even though **the `final` keyword is not written**. Typically, that means a variable **assigned once and never reassigned**, including via `++`/`--`.
 
 ```java
 import java.util.function.Supplier;
 
 String prefix = "[INFO] ";
-Supplier<String> label = () -> prefix + "Đã xử lý";
+Supplier<String> label = () -> prefix + "Processed";
 
-System.out.println(label.get()); // [INFO] Đã xử lý
+System.out.println(label.get()); // [INFO] Processed
 ```
 
-Biến `prefix` không được khai báo `final`, nhưng sau khi có giá trị nó không bị gán lại: đây là trường hợp effectively final.
+`prefix` is not declared `final`, but once given a value it is never reassigned: this is an effectively final variable.
 
-Viết `final` tường minh cũng hợp lệ:
+Writing `final` explicitly is also valid:
 
 ```java
 final String prefix = "[INFO] ";
-Supplier<String> label = () -> prefix + "Đã xử lý";
+Supplier<String> label = () -> prefix + "Processed";
 ```
 
-Điểm chính: **không cần thêm `final` cho tất cả biến được lambda capture**, nhưng compiler vẫn yêu cầu chúng giữ tính effectively final.
+Key takeaway: **you do not need to add `final` to every variable captured by a lambda**, yet the compiler still requires them to remain effectively final.
 
 ### 8.1. Capturing local variables
 
-Khi lambda tham chiếu một biến cục bộ hoặc tham số phương thức được khai báo ngoài thân lambda, nó **capture** biến đó.
+When a lambda references a local variable or method parameter declared outside the lambda body, it **captures** that variable.
 
 ```java
 static Runnable createPrinter(String message) {
@@ -483,45 +483,45 @@ static Runnable createPrinter(String message) {
 }
 ```
 
-Tham số `message` không bị gán lại trong phương thức nên có thể capture. Lambda vẫn sử dụng được giá trị đó khi được thực thi **sau khi `createPrinter` đã trả về**.
+The parameter `message` is not reassigned inside the method, so it can be captured. The lambda can still use that value when executed **after `createPrinter` has returned**.
 
-Không cần hiểu capture như việc lambda lấy một biến cục bộ có thể thay đổi và giữ một con trỏ tới ô nhớ trên stack của lời gọi cũ. Theo mô hình ngôn ngữ, chỉ các giá trị cục bộ thỏa điều kiện capture mới được dùng; không phụ thuộc vào chi tiết quản lý bộ nhớ do JVM triển khai.
+Do not think of capture as a lambda grabbing a mutable local variable and holding a pointer to a stack slot from an old call frame. Under the language model, only local values meeting the capture conditions may be used; it does not depend on JVM-specific memory management details.
 
-### 8.2. Gán lại trước hoặc sau dòng khai báo lambda đều vi phạm
+### 8.2. Reassignment before or after the lambda declaration violates the rule
 
 ```java
 int threshold = 10;
 threshold = 20;
 
-// LỖI BIÊN DỊCH: threshold không effectively final.
+// COMPILE-TIME ERROR: threshold is not effectively final.
 // java.util.function.IntPredicate high = n -> n > threshold;
 ```
 
-Ngay cả khi việc gán lại nằm **sau** khi tạo lambda, biến vẫn không đạt điều kiện effectively final:
+Even if the reassignment occurs **after** creating the lambda, the variable still fails the effectively final requirement:
 
 ```java
 int threshold = 10;
 
-// LỖI BIÊN DỊCH nếu sau đó gán lại threshold:
+// COMPILE-TIME ERROR if threshold is reassigned later:
 // java.util.function.IntPredicate high = n -> n > threshold;
 
 threshold++;
 ```
 
-Compiler phân tích các thao tác gán của biến trong phạm vi liên quan; không chỉ nhìn số lần thay đổi đã xảy ra **trước** biểu thức lambda.
+The compiler analyzes assignments to the variable across its scope, not only changes occurring **before** the lambda expression.
 
-Nếu cần cả cấu hình ban đầu lẫn trạng thái thay đổi, tách thành các biến với ý nghĩa khác nhau:
+If you need both the initial configuration and a changing state, separate them into distinct variables:
 
 ```java
 int threshold = 10;
 java.util.function.IntPredicate high = n -> n > threshold;
 
-int nextThreshold = threshold + 1; // Biến mới, không gán lại threshold.
+int nextThreshold = threshold + 1; // New variable; threshold is not reassigned.
 ```
 
-### 8.3. Có thể gán giá trị theo các nhánh loại trừ nhau
+### 8.3. Assigning values in mutually exclusive branches
 
-Một biến không có initializer có thể vẫn là effectively final nếu Java có thể chứng minh mỗi đường thực thi gán cho nó đúng một lần trước khi dùng:
+A variable without an initializer can still be effectively final if Java can prove every execution path assigns it exactly once before use:
 
 ```java
 boolean debug = true;
@@ -537,17 +537,17 @@ java.util.function.Supplier<String> getMode = () -> mode;
 System.out.println(getMode.get()); // DEBUG
 ```
 
-Dù xuất hiện hai câu lệnh gán trong source code, chỉ một nhánh chạy, và `mode` được gán đúng một lần trên mỗi đường đi. Compiler còn yêu cầu biến phải **definitely assigned** trước chỗ lambda sử dụng nó.
+Although two assignment statements appear in source code, only one branch executes, and `mode` is assigned once per path. The compiler also requires the variable to be **definitely assigned** before the lambda uses it.
 
-Không được dùng một biến chưa chắc có giá trị:
+You cannot use a variable that might not have a value:
 
 ```java
-// LỖI BIÊN DỊCH: value chưa definitely assigned.
+// COMPILE-TIME ERROR: value is not definitely assigned.
 // int value;
 // Runnable print = () -> System.out.println(value);
 ```
 
-### 8.4. Tham số phương thức cũng chịu quy tắc effectively final
+### 8.4. Method parameters are also subject to the effectively final rule
 
 ```java
 static Runnable makeTask(int retries) {
@@ -555,13 +555,13 @@ static Runnable makeTask(int retries) {
 }
 ```
 
-Hợp lệ vì `retries` không bị gán lại.
+Valid because `retries` is not reassigned.
 
-Nếu viết `retries++` trong phương thức đó, rồi tiếp tục capture `retries`, chương trình không còn biên dịch được. Điều kiện này áp dụng cho biến cục bộ và tham số được khai báo bên ngoài lambda, không chỉ cho biến có kiểu nguyên thủy.
+If you write `retries++` in that method and also capture `retries`, the program will no longer compile. This rule applies to local variables and parameters declared outside the lambda, not just primitive types.
 
-## 9. Mutability của đối tượng khác với tính final của biến tham chiếu
+## 9. Object mutability vs. reference variable finality
 
-Đây là chỗ dễ nhầm nhất.
+This is the most common source of confusion.
 
 ```java
 import java.util.ArrayList;
@@ -578,16 +578,16 @@ collect.accept("Lambda");
 System.out.println(messages); // [Java, Lambda]
 ```
 
-Biến cục bộ `messages` **không bị gán lại** nên effectively final. Nhưng đối tượng `ArrayList` mà nó tham chiếu vẫn **mutable**; gọi `add` làm thay đổi trạng thái đối tượng.
+The local variable `messages` is **never reassigned**, so it is effectively final. However, the `ArrayList` object it references is still **mutable**; calling `add` mutates the object's state.
 
-Do đó:
+Therefore:
 
-- Effectively final ràng buộc **phép gán lại biến cục bộ**, không bảo đảm bất biến sâu cho đối tượng.
-- `messages = new ArrayList<>()` sau khi lambda capture sẽ làm biến mất tính effectively final.
-- `messages.add(...)` không gán lại biến `messages`, vì vậy hợp lệ về mặt cú pháp.
-- Hợp lệ cú pháp không có nghĩa là thiết kế tốt trong mọi ngữ cảnh, đặc biệt khi có concurrency.
+- Effectively final constrains **reassignment of the local variable**, not deep immutability of the object.
+- Writing `messages = new ArrayList<>()` after the lambda captures it destroys effective finality.
+- Calling `messages.add(...)` does not reassign `messages`, so it is syntactically valid.
+- Being syntactically valid does not mean it is good design in every context, especially when concurrency is involved.
 
-### 9.1. Vì sao không dùng mảng một phần tử chỉ để “lách” effectively final?
+### 9.1. Why not use a single-element array to "work around" effectively final?
 
 ```java
 int[] counter = {0};
@@ -597,19 +597,19 @@ increment.run();
 System.out.println(counter[0]); // 1
 ```
 
-Đoạn trên biên dịch được vì biến `counter` không được gán lại. Tuy vậy, dùng mảng một phần tử như một **hộp chứa mutable** chỉ để tăng biến ngoài lambda thường che giấu tác dụng phụ và làm logic khó kiểm tra.
+This compiles because `counter` itself is not reassigned. Yet using a single-element array as a **mutable box** solely to increment a variable outside a lambda tends to hide side effects and make logic harder to reason about and test.
 
-Các lựa chọn sáng rõ hơn:
+Cleaner alternatives:
 
-- Nếu đang tính tổng trong stream, dùng `sum()`, `reduce(...)` hoặc collector phù hợp.
-- Nếu xử lý tuần tự, dùng vòng `for` thông thường với biến đếm rõ ràng.
-- Nếu chia sẻ trạng thái giữa nhiều luồng là yêu cầu thật, chọn cấu trúc concurrent hoặc cơ chế đồng bộ hóa phù hợp. `AtomicInteger` có thể giải quyết một số thao tác đếm nguyên tử, nhưng không biến toàn bộ quy trình thành thread-safe.
+- If summing in a stream, use `sum()`, `reduce(...)`, or an appropriate collector.
+- If processing sequentially, use a standard `for` loop with a clear counter variable.
+- If sharing state across threads is a genuine requirement, choose an appropriate concurrent structure or synchronization mechanism. `AtomicInteger` can handle certain atomic counting operations, though it does not make an entire workflow thread-safe.
 
-**Không nên chọn công cụ đồng thời chỉ để vượt qua lỗi effectively final.** Trước hết nên xem thuật toán có thể chuyển thành phép biến đổi không tác dụng phụ hay không.
+**Do not pick concurrency utilities just to bypass effectively final errors.** First check whether the algorithm can be expressed as a side-effect-free transformation.
 
-## 10. Lambda trong vòng lặp: lưu ý biến `i` và biến mỗi lượt
+## 10. Lambdas in loops: watch out for loop variable `i` vs. per-iteration variables
 
-Trong vòng `for` truyền thống, biến điều khiển thường bị tăng hoặc giảm:
+In a traditional `for` loop, the control variable is typically incremented or decremented:
 
 ```java
 import java.util.ArrayList;
@@ -617,24 +617,24 @@ import java.util.List;
 
 List<Runnable> tasks = new ArrayList<>();
 
-// LỖI BIÊN DỊCH vì i thay đổi sau mỗi vòng:
+// COMPILE-TIME ERROR because i changes on each iteration:
 // for (int i = 0; i < 3; i++) {
 //     tasks.add(() -> System.out.println(i));
 // }
 ```
 
-Nếu muốn tạo ba tác vụ giữ riêng chỉ số của mỗi lượt, hãy tạo một biến cục bộ mới:
+If you want three tasks each holding their iteration's index, create a new local variable per iteration:
 
 ```java
 for (int i = 0; i < 3; i++) {
-    int index = i; // Mỗi lượt có một index mới, không gán lại.
+    int index = i; // Each iteration gets a fresh index, never reassigned.
     tasks.add(() -> System.out.println(index));
 }
 
 tasks.forEach(Runnable::run);
 ```
 
-Kết quả:
+Output:
 
 ```text
 0
@@ -642,7 +642,7 @@ Kết quả:
 2
 ```
 
-Với *enhanced for*, biến phần tử là một biến riêng cho từng lượt:
+With an *enhanced for* loop, the element variable is already a distinct variable per iteration:
 
 ```java
 for (String name : List.of("Lan", "Minh")) {
@@ -650,13 +650,13 @@ for (String name : List.of("Lan", "Minh")) {
 }
 ```
 
-Việc lambda capture `name` hợp lệ nếu `name` không bị gán lại trong lượt tương ứng. Tuy vậy, nếu đã có `tasks` chứa các tác vụ từ vòng trước, ví dụ tiếp theo sẽ bổ sung tác vụ mới vào cùng danh sách; khi chạy chúng sẽ in toàn bộ giá trị đã capture. Khi viết ví dụ độc lập, khởi tạo danh sách mới để tránh nhầm.
+Capturing `name` in the lambda is valid as long as `name` is not reassigned within that iteration. Note that if `tasks` already contained tasks from the previous loop, the second loop appends new tasks to the same list; running them will print all captured values. When writing standalone examples, initialize a fresh list to avoid confusion.
 
-**Bài học:** Không giả định lambda lấy “giá trị mới nhất của biến `i`” như một ô nhớ có thể cập nhật. Java không cho capture biến cục bộ đang thay đổi như vậy. Hãy tạo một giá trị ổn định cho từng tác vụ.
+**Takeaway:** Do not assume a lambda reads the "latest value of `i`" as an updatable memory slot. Java does not allow capturing a changing local variable in that way. Create a stable value for each task.
 
-## 11. `this` và phạm vi tên trong thân lambda
+## 11. `this` and name scoping in a lambda body
 
-Trong lambda, `this` có ý nghĩa là **instance bao quanh** (nếu đang ở ngữ cảnh instance), không phải một đối tượng “lambda” sở hữu `this` như lớp anonymous riêng biệt.
+Inside a lambda, `this` means the **enclosing instance** (when in an instance context), not a "lambda" object with its own `this` like a separate anonymous class.
 
 ```java
 import java.util.function.Supplier;
@@ -670,11 +670,11 @@ class MessageFactory {
 }
 ```
 
-`this.prefix` chỉ trường của `MessageFactory`, không chỉ tới một đối tượng triển khai `Supplier`. Đồng thời, `text` là tham số phương thức và cần effectively final nếu được capture.
+`this.prefix` refers to the field of `MessageFactory`, not an object implementing `Supplier`. Meanwhile, `text` is a method parameter and must be effectively final if captured.
 
-Điều này khác với `this` bên trong **anonymous class**, nơi `this` là instance của chính anonymous class.
+This differs from `this` inside an **anonymous class**, where `this` is the instance of the anonymous class itself.
 
-### 11.1. Trường instance được phép thay đổi mà vẫn được đọc trong lambda
+### 11.1. Instance fields may change and still be read in a lambda
 
 ```java
 class CounterView {
@@ -690,57 +690,57 @@ class CounterView {
 }
 ```
 
-Quy tắc effectively final chỉ ràng buộc capture **biến cục bộ/tham số**, không cấm lambda đọc hoặc sửa trường instance. Nhưng giá trị của `count` có thể thay đổi sau khi tạo lambda, vì nó là trạng thái của đối tượng bao quanh.
+The effectively final rule restricts capturing **local variables and parameters**, not reading or modifying instance fields from a lambda. However, the value of `count` may change after the lambda is created because it is state of the enclosing object.
 
-Nếu nhiều luồng cùng đọc/ghi `count`, phải xét quy tắc Java Memory Model và đồng bộ hóa. **Effectively final không bảo đảm thread safety.**
+If multiple threads read/write `count`, you must consider Java Memory Model rules and synchronization. **Effectively final does not guarantee thread safety.**
 
-### 11.2. Biến tham số lambda không được trùng với tên local đang ở phạm vi bao quanh
+### 11.2. Lambda parameter names cannot shadow local names in the enclosing scope
 
 ```java
 String name = "Lan";
 
-// LỖI BIÊN DỊCH: trùng tên name ở local scope bao quanh.
+// COMPILE-TIME ERROR: duplicates local name in enclosing scope.
 // java.util.function.Function<String, String> f = name -> name.strip();
 ```
 
-Đổi tên tham số:
+Rename the parameter:
 
 ```java
 java.util.function.Function<String, String> f =
         value -> name + ": " + value.strip();
 ```
 
-Lambda có cách xét phạm vi tên gần với khối code bao quanh, chứ không mở ra một lexical scope tách biệt như một lớp mới. Dùng tên biến rõ nghĩa để tránh trùng và tránh che khuất dữ liệu quan trọng.
+A lambda resolves names similarly to an enclosing code block rather than opening a separate lexical scope like a new class. Use descriptive variable names to avoid collisions and accidental shadowing of important data.
 
-## 12. Checked exceptions trong lambda
+## 12. Checked exceptions in lambdas
 
-Kiểu `throws` của functional method ảnh hưởng trực tiếp đến checked exception mà thân lambda được phép phát sinh.
+The `throws` signature of the functional method directly governs which checked exceptions a lambda body may throw.
 
-`Runnable.run()` **không khai báo** checked exception:
+`Runnable.run()` **declares no** checked exceptions:
 
 ```java
 import java.io.IOException;
 
-// LỖI BIÊN DỊCH: IOException là checked exception.
+// COMPILE-TIME ERROR: IOException is a checked exception.
 // Runnable task = () -> {
-//     throw new IOException("Lỗi đọc");
+//     throw new IOException("Read error");
 // };
 ```
 
-Trong khi đó `Callable<V>.call()` khai báo `throws Exception`:
+Meanwhile, `Callable<V>.call()` declares `throws Exception`:
 
 ```java
 import java.io.IOException;
 import java.util.concurrent.Callable;
 
 Callable<String> task = () -> {
-    throw new IOException("Lỗi đọc");
+    throw new IOException("Read error");
 };
 ```
 
-Đoạn khai báo `task` trên hợp lệ; **khi gọi `task.call()`**, bên gọi phải xử lý hoặc khai báo ngoại lệ theo quy tắc thông thường.
+The `task` declaration above is valid; **when calling `task.call()`**, the caller must handle or declare the exception as usual.
 
-Không nên bắt mọi checked exception chỉ để chuyển chúng thành `RuntimeException` mà không có quy tắc thiết kế rõ ràng. Nếu API tự xây dựng cần thể hiện khả năng lỗi, có thể định nghĩa functional interface với `throws` phù hợp:
+Do not catch every checked exception just to wrap it into `RuntimeException` without a clear design rule. If a custom API needs to express failure modes, define a functional interface with an appropriate `throws` clause:
 
 ```java
 @FunctionalInterface
@@ -749,25 +749,25 @@ interface IOAction {
 }
 ```
 
-Việc chọn `Runnable`, `Callable` hay interface riêng phải bắt nguồn từ **hợp đồng lỗi** của thao tác, không chỉ từ độ ngắn của biểu thức lambda.
+Choosing `Runnable`, `Callable`, or a custom interface should stem from the operation's **error contract**, not simply from keeping the lambda expression short.
 
-## 13. Các functional interface chuẩn thường dùng
+## 13. Commonly used standard functional interfaces
 
-Phần lớn trường hợp không cần tự định nghĩa interface chỉ để truyền một hành vi đơn giản.
+In most cases, you do not need to define a custom interface just to pass simple behavior.
 
-| Interface | Functional method | Ý nghĩa | Ví dụ lambda |
+| Interface | Functional method | Purpose | Example lambda |
 | --- | --- | --- | --- |
-| `Predicate<T>` | `boolean test(T value)` | Kiểm tra điều kiện | `s -> !s.isBlank()` |
-| `Function<T,R>` | `R apply(T value)` | Biến đổi dữ liệu | `s -> s.length()` |
-| `Consumer<T>` | `void accept(T value)` | Thực hiện hành động | `s -> System.out.println(s)` |
-| `Supplier<T>` | `T get()` | Tạo/cung cấp giá trị | `() -> "READY"` |
-| `BiFunction<T,U,R>` | `R apply(T a, U b)` | Biến đổi hai đầu vào | `(a, b) -> a + b` |
-| `UnaryOperator<T>` | `T apply(T value)` | Biến đổi và giữ cùng kiểu | `s -> s.strip()` |
-| `BinaryOperator<T>` | `T apply(T a, T b)` | Kết hợp hai giá trị cùng kiểu | `(a, b) -> a + b` |
-| `Runnable` | `void run()` | Tác vụ không nhận và không trả giá trị | `() -> System.out.println("OK")` |
-| `Callable<V>` | `V call() throws Exception` | Tác vụ trả giá trị, có thể ném checked exception | `() -> "OK"` |
+| `Predicate<T>` | `boolean test(T value)` | Test a condition | `s -> !s.isBlank()` |
+| `Function<T,R>` | `R apply(T value)` | Transform data | `s -> s.length()` |
+| `Consumer<T>` | `void accept(T value)` | Perform an action | `s -> System.out.println(s)` |
+| `Supplier<T>` | `T get()` | Create/supply a value | `() -> "READY"` |
+| `BiFunction<T,U,R>` | `R apply(T a, U b)` | Transform two inputs | `(a, b) -> a + b` |
+| `UnaryOperator<T>` | `T apply(T value)` | Transform while preserving type | `s -> s.strip()` |
+| `BinaryOperator<T>` | `T apply(T a, T b)` | Combine two values of the same type | `(a, b) -> a + b` |
+| `Runnable` | `void run()` | Task taking and returning nothing | `() -> System.out.println("OK")` |
+| `Callable<V>` | `V call() throws Exception` | Task returning a value, may throw checked exceptions | `() -> "OK"` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.function.Function;
@@ -781,11 +781,11 @@ if (isUseful.test("Java")) {
 }
 ```
 
-Khi ý định là một hành vi nghiệp vụ cụ thể và cần tên có ý nghĩa như `PriceCalculator` hoặc `PermissionRule`, functional interface tự định nghĩa có thể diễn đạt hợp đồng rõ hơn một `Function<..., ...>` khó đọc.
+When the intent is a specific business behavior needing a meaningful name such as `PriceCalculator` or `PermissionRule`, a custom functional interface can express the contract more clearly than an opaque `Function<..., ...>`.
 
-## 14. Lambda và method reference: chọn cách nào?
+## 14. Lambda vs. method reference: which should you choose?
 
-Method reference là cú pháp biểu thị việc gọi **một phương thức đã có**, khi chữ ký phù hợp với target type.
+A method reference is syntax representing a call to **an existing method**, when its signature matches the target type.
 
 ```java
 import java.util.function.Function;
@@ -794,73 +794,73 @@ Function<String, Integer> length1 = text -> text.length();
 Function<String, Integer> length2 = String::length;
 ```
 
-Trong trường hợp này, hai biểu thức có cùng hành vi: nhận `String` và trả độ dài. Chọn `String::length` khi ngắn gọn, rõ ràng.
+In this case, both expressions have the same behavior: take a `String` and return its length. Choose `String::length` when it is concise and clear.
 
-Nhưng khi cần thêm logic, lambda dễ hiểu hơn:
+When additional logic is needed, a lambda is easier to read:
 
 ```java
 Function<String, String> normalize =
         text -> text.strip().toUpperCase(java.util.Locale.ROOT);
 ```
 
-Các dạng method reference phổ biến:
+Common forms of method references:
 
-- `String::length`: gọi instance method trên đối tượng đầu vào.
-- `Integer::parseInt`: gọi static method.
-- `System.out::println`: gọi instance method trên một receiver đã xác định.
-- `StringBuilder::new`: tham chiếu constructor phù hợp với functional interface.
+- `String::length`: call an instance method on the input object.
+- `Integer::parseInt`: call a static method.
+- `System.out::println`: call an instance method on a fixed receiver.
+- `StringBuilder::new`: reference a constructor matching the functional interface.
 
-Cả method reference và lambda đều cần một **target functional interface**. Method reference không xóa bỏ quy tắc target typing hay hợp đồng checked exception.
+Both method references and lambdas require a **target functional interface**. Method references do not bypass target typing rules or checked exception contracts.
 
-## 15. Lazy execution: tạo lambda khác với chạy lambda
+## 15. Lazy execution: creating a lambda vs. running a lambda
 
-Một lambda được gán hoặc truyền làm đối số **không đồng nghĩa thân lambda đã được thực thi**.
+Assigning or passing a lambda as an argument **does not mean the lambda body has executed**.
 
 ```java
 import java.util.function.Supplier;
 
 Supplier<String> message = () -> {
-    System.out.println("Đang tạo nội dung");
+    System.out.println("Generating content");
     return "READY";
 };
 
-System.out.println("Đã khai báo");
+System.out.println("Declared");
 System.out.println(message.get());
 ```
 
-Kết quả:
+Output:
 
 ```text
-Đã khai báo
-Đang tạo nội dung
+Declared
+Generating content
 READY
 ```
 
-Cơ chế này giải thích tác dụng của `Supplier<T>` trong API fallback hoặc deferred computation. Tuy nhiên, không phải tất cả API nhận lambda đều chạy nó vào cùng thời điểm:
+This mechanism explains why `Supplier<T>` is used in fallback or deferred-computation APIs. However, not all APIs accepting a lambda execute it at the same time:
 
-- `list.forEach(action)` gọi action trong lúc thực thi `forEach`.
-- `stream.map(mapper)` thiết lập bước biến đổi của pipeline; mapper thường chạy khi terminal operation yêu cầu dữ liệu.
-- `optional.map(mapper)` gọi mapper khi `Optional` có giá trị ngay tại lời gọi `map`.
-- `supplier.get()` chủ động yêu cầu thực thi tính toán.
+- `list.forEach(action)` calls `action` while `forEach` executes.
+- `stream.map(mapper)` sets up a pipeline transformation step; `mapper` typically runs when a terminal operation requests data.
+- `optional.map(mapper)` calls `mapper` immediately during the `map` call if the `Optional` holds a value.
+- `supplier.get()` actively triggers the computation.
 
-Do đó, **thời điểm chạy phụ thuộc vào API nhận lambda**, không phải chỉ riêng cú pháp `->`. Khi lambda capture biến và thay đổi trạng thái đối tượng, phải tính đến thời điểm thực thi thực tế.
+Thus, **execution timing depends on the API receiving the lambda**, not on the `->` syntax alone. When a lambda captures variables and mutates object state, you must account for when it actually executes.
 
-### 15.1. Capture và concurrency
+### 15.1. Capture and concurrency
 
 ```java
 java.util.List<String> buffer = new java.util.ArrayList<>();
 Runnable write = () -> buffer.add("x");
 ```
 
-Biến `buffer` effectively final, nhưng đối tượng `ArrayList` mutable **không thread-safe cho cập nhật đồng thời**. Nếu nhiều luồng chạy `write.run()` đồng thời, cần thiết kế đồng bộ hóa thích hợp.
+`buffer` is effectively final, but the mutable `ArrayList` object is **not thread-safe for concurrent updates**. If multiple threads invoke `write.run()` concurrently, proper synchronization must be designed.
 
-Tính effectively final cũng không biến `Supplier` thành cache: nếu supplier đọc trường mutable, mỗi lần gọi `get()` có thể nhận dữ liệu khác nhau; nếu thân lambda có tác dụng phụ, tác dụng phụ có thể xảy ra mỗi lần thực thi.
+Effective finality also does not turn a `Supplier` into a cache: if the supplier reads mutable fields, each `get()` call may observe different data; if the lambda body has side effects, those side effects can occur on every execution.
 
-## 16. Ví dụ hoàn chỉnh: target type, capture và suy luận kiểu
+## 16. Complete example: target types, capture, and type inference
 
-Chương trình sau dùng một functional interface tự khai báo, một số interface chuẩn, lambda có nhiều kiểu thân, method reference và biến cục bộ effectively final. Mọi thao tác sử dụng API chuẩn Java 27.
+The following program uses one custom functional interface, several standard interfaces, lambdas with multiple body styles, method references, and an effectively final local variable. All operations use standard Java 27 APIs.
 
-Tạo file `LambdaTargetTypeDemo.java`:
+Create `LambdaTargetTypeDemo.java`:
 
 ```java
 import java.util.List;
@@ -889,13 +889,13 @@ public class LambdaTargetTypeDemo {
     }
 
     public static void main(String[] args) {
-        // Target type cho lambda có một tham số String.
+        // Target type for a lambda taking a single String parameter.
         TextFormatter upper =
                 text -> text.strip().toUpperCase(Locale.ROOT);
 
         System.out.println(applyFormatter(" java 27 ", upper));
 
-        // minLength được capture nhưng không gán lại.
+        // minLength is captured and never reassigned.
         int minLength = 4;
         Predicate<String> longEnough =
                 text -> text.length() >= minLength;
@@ -910,94 +910,94 @@ public class LambdaTargetTypeDemo {
 
         System.out.println(labels);
 
-        // Method reference được đặt vào Function<String, Integer>.
+        // Method reference assigned to Function<String, Integer>.
         Function<String, Integer> length = String::length;
         System.out.println(convert("lambda", length));
 
-        // Lambda không nhận đối số, trả về String.
+        // Lambda taking no arguments, returning String.
         Supplier<String> status = () -> "READY";
         System.out.println(status.get());
 
-        // printer trả một lambda capture cả prefix và message.
-        Runnable log = printer("Trạng thái: ", status.get());
+        // printer returns a lambda capturing both prefix and message.
+        Runnable log = printer("Status: ", status.get());
         log.run();
     }
 }
 ```
 
-Chạy bằng JDK 27:
+Run with JDK 27:
 
 ```bash
 javac -encoding UTF-8 LambdaTargetTypeDemo.java
 java LambdaTargetTypeDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 JAVA 27
 [JAVA, LAMBDA]
 6
 READY
-Trạng thái: READY
+Status: READY
 ```
 
-Phân tích:
+Analysis:
 
-1. `TextFormatter` là một functional interface có `format(String)`, vì vậy tham số `text` của lambda được suy luận thành `String`.
-2. `upper` được truyền vào `applyFormatter` với target type đã khai báo rõ. Lời gọi `format` diễn ra khi phương thức gọi nó.
-3. `minLength` là biến cục bộ được capture trong `Predicate<String>`, không bị gán lại nên effectively final.
-4. `words.stream().map(String::strip)` biến đổi chuỗi trước khi lọc; `longEnough` được gọi với giá trị đã được `strip`.
-5. `upper::format` là method reference tới instance method trên một formatter đã tạo.
-6. `convert("lambda", length)` cho thấy generic method nhận một `Function<String,Integer>`; kết quả `Integer` có thể được in qua `println`.
-7. `Supplier<String>` và `Runnable` có functional method không tham số nhưng **khác kiểu kết quả**, nên cần target type phù hợp.
-8. `printer` capture hai tham số phương thức; sau khi `printer` trả về, lambda vẫn có thể sử dụng giá trị đã capture.
+1. `TextFormatter` is a functional interface with `format(String)`, so the lambda parameter `text` is inferred as `String`.
+2. `upper` is passed to `applyFormatter` with an explicit target type. The `format` call runs when the method invokes it.
+3. `minLength` is a local variable captured in `Predicate<String>` and is never reassigned, so it is effectively final.
+4. `words.stream().map(String::strip)` transforms strings before filtering; `longEnough` receives the stripped values.
+5. `upper::format` is a method reference to an instance method on an existing formatter.
+6. `convert("lambda", length)` shows a generic method accepting `Function<String,Integer>`; the `Integer` result can be printed via `println`.
+7. `Supplier<String>` and `Runnable` both have zero-argument functional methods but **different return types**, so they require appropriate target types.
+8. `printer` captures two method parameters; after `printer` returns, the lambda can still use the captured values.
 
-## 17. Lỗi biên dịch và hiểu nhầm thường gặp
+## 17. Common compile errors and misconceptions
 
-| Cách viết/giả định | Vấn đề | Cách sửa |
+| Syntax / Assumption | Problem | Fix |
 | --- | --- | --- |
-| `var action = () -> 42;` | Không có functional interface target type | Ghi `Supplier<Integer> action = () -> 42;` |
-| `Object action = () -> 42;` | `Object` không phải functional interface | Dùng target type phù hợp hoặc cast tường minh |
-| `(var x, y) -> ...` | Trộn tham số `var` và tham số suy luận không khai báo | Dùng `(var x, var y)` hoặc `(x, y)` |
-| `(String x, y) -> ...` | Trộn kiểu khai báo và kiểu suy luận | Ghi rõ cả hai hoặc để cả hai suy luận |
-| Lambda thân khối trả giá trị nhưng thiếu `return` | Không phù hợp kiểu kết quả functional method | `return` đầy đủ theo đường điều khiển |
-| `() -> { return 1; }` gán vào `Runnable` | `Runnable.run` trả `void` | Dùng `Supplier<Integer>`/`Callable<Integer>` |
-| Capture biến rồi gán lại bằng `=` hoặc `++` | Biến không effectively final | Dùng biến local không gán lại hoặc biến mới |
-| Dùng biến chưa definitely assigned trong lambda | Không bảo đảm có giá trị để capture | Khởi tạo trên mọi đường đi trước khi capture |
-| Capture `i` trong vòng `for (int i...)` | `i` bị tăng sau mỗi lượt | Tạo `int index = i;` ở trong thân vòng lặp |
-| Nghĩ `final List` là immutable | `final` chỉ ràng buộc gán lại tham chiếu | Dùng collection bất biến khi cần và kiểm soát mutation |
-| Dùng `ArrayList` chung từ nhiều lambda chạy song song | Có thể xảy ra race condition | Dùng thiết kế concurrent phù hợp, tránh mutable shared state |
-| Lambda ném checked exception trái với functional method | Vi phạm hợp đồng `throws` của target type | Xử lý lỗi hoặc chọn functional interface thích hợp |
-| Tin rằng khai báo lambda là thực thi luôn thân | Lambda chỉ thực thi khi được gọi qua API đích | Kiểm tra thời điểm chạy `get`, `run`, `apply` hoặc terminal operation |
-| Overload nhận `Supplier` và `Callable` với lambda `() -> "x"` | Lời gọi có thể nhập nhằng | Gán vào biến có kiểu hoặc cast phù hợp |
-| Dùng identity của lambda làm logic nghiệp vụ | Instance/cơ chế tạo lambda không phải hợp đồng identity bền vững | Định nghĩa key/value theo dữ liệu, không theo identity lambda |
+| `var action = () -> 42;` | No functional interface target type | Write `Supplier<Integer> action = () -> 42;` |
+| `Object action = () -> 42;` | `Object` is not a functional interface | Use an appropriate target type or explicit cast |
+| `(var x, y) -> ...` | Mixes `var` and undeclared inferred parameter | Use `(var x, var y)` or `(x, y)` |
+| `(String x, y) -> ...` | Mixes explicit type and inferred type | Declare both or infer both |
+| Block-bodied value lambda missing `return` | Incompatible with functional method return type | Provide `return` on all required paths |
+| `() -> { return 1; }` assigned to `Runnable` | `Runnable.run` returns `void` | Use `Supplier<Integer>`/`Callable<Integer>` |
+| Capturing a variable then reassigning with `=` or `++` | Variable is not effectively final | Use a non-reassigned local or a new variable |
+| Using a variable not definitely assigned in a lambda | No guaranteed value to capture | Initialize on every path before capture |
+| Capturing `i` in `for (int i...)` | `i` is modified on every iteration | Create `int index = i;` inside the loop body |
+| Thinking `final List` is immutable | `final` only prevents reassigning the reference | Use an immutable collection when needed and control mutation |
+| Sharing an `ArrayList` across parallel lambdas | Can cause race conditions | Use an appropriate concurrent design; avoid mutable shared state |
+| Throwing a checked exception disallowed by the functional method | Violates the target type's `throws` contract | Handle the error or choose a compatible functional interface |
+| Assuming declaring a lambda runs its body immediately | A lambda runs only when invoked via the target API | Check when `get`, `run`, `apply`, or terminal operations execute |
+| Overloads accepting `Supplier` and `Callable` with `() -> "x"` | Invocation can be ambiguous | Assign to a typed variable or cast appropriately |
+| Using lambda identity for business logic | Instance/creation mechanics are not a stable identity contract | Define keys/values by data, not lambda identity |
 
-## 18. Checklist khi thiết kế hoặc đọc lambda
+## 18. Checklist when writing or reading lambdas
 
-1. **Kiểu đích ở đâu?** Xem phép gán, tham số phương thức, kiểu trả về, cast hoặc ngữ cảnh generic.
-2. **Interface đích có đúng một functional method không?** Đếm theo quy tắc functional interface, không nhầm `default`/`static`.
-3. **Số lượng tham số và kiểu kết quả khớp không?** Kiểm tra void-compatible/value-compatible body.
-4. **Kiểu tham số có rõ không?** Giữ cùng phong cách suy luận, khai báo kiểu tường minh hoặc `var`.
-5. **Lambda có capture local variable hay tham số phương thức không?** Biến đó phải effectively final và definitely assigned trước khi dùng.
-6. **Có gán lại biến sau khi khai báo lambda không?** Việc gán lại có thể làm code không biên dịch dù nằm sau biểu thức lambda.
-7. **Có dùng mutable object qua một tham chiếu capture không?** Đánh giá tác dụng phụ, vòng đời và an toàn đồng thời.
-8. **Có tình huống vòng lặp với `i++` không?** Chụp giá trị riêng từng lượt bằng biến cục bộ mới nếu cần.
-9. **Có overload nhận nhiều functional interface gần giống nhau không?** Làm rõ target type bằng tên hàm, biến có kiểu hoặc cast.
-10. **Thân lambda có checked exception không?** Xác định hợp đồng `throws` của functional method.
-11. **Lambda chạy lúc nào?** Tìm chính xác API gọi `run`/`get`/`apply`/`accept`/`test`, và xét eager/lazy.
-12. **Có method reference đơn giản hơn không?** Dùng `Class::method` khi diễn đạt rõ ý định; giữ lambda nếu cần nhiều bước xử lý.
+1. **Where is the target type?** Check assignment, method argument, return type, cast, or generic context.
+2. **Does the target interface have exactly one functional method?** Count by functional interface rules, not mistaking `default`/`static` methods.
+3. **Do parameter count and return type match?** Verify void-compatible vs. value-compatible body rules.
+4. **Are parameter types consistent?** Keep one style: all inferred, all explicit types, or all `var`.
+5. **Does the lambda capture a local variable or method parameter?** That variable must be effectively final and definitely assigned before use.
+6. **Is the variable reassigned after the lambda declaration?** Reassignment causes a compile error even if placed after the lambda expression.
+7. **Is a mutable object accessed through a captured reference?** Evaluate side effects, lifecycle, and thread safety.
+8. **Is there a loop with `i++`?** Capture a per-iteration value in a fresh local variable if needed.
+9. **Are there overloads taking similar functional interfaces?** Disambiguate the target type via method naming, typed variables, or casts.
+10. **Does the lambda body throw checked exceptions?** Verify the functional method's `throws` contract.
+11. **When does the lambda run?** Find the exact API calling `run`/`get`/`apply`/`accept`/`test`, and check eager vs. lazy behavior.
+12. **Would a method reference be simpler?** Use `Class::method` when it clearly expresses intent; keep a lambda when multiple steps are needed.
 
-**Ghi nhớ:** Lambda là **biểu thức cần target type**; functional interface cung cấp chữ ký đầu vào/đầu ra; biến cục bộ mà lambda capture phải **effectively final**. Một tham chiếu effectively final vẫn có thể trỏ tới đối tượng mutable, nên tính đúng đắn và an toàn luồng vẫn phải được thiết kế riêng.
+**Remember:** A lambda is an **expression requiring a target type**; the functional interface provides the input/output signature; local variables captured by a lambda must be **effectively final**. An effectively final reference can still point to a mutable object, so correctness and thread safety must still be designed explicitly.
 
-## 19. Tài liệu chính thức Java SE 27
+## 19. Official Java SE 27 Documentation
 
-- [Java Language Specification 27 — §15.27, Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): ngữ pháp, thân lambda, target typing và semantics lúc chạy.
-- [JLS §15.27.1, Lambda Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.1): tham số suy luận, tường minh, `var` và unnamed parameters.
-- [JLS §15.27.2, Lambda Body](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.2): biểu thức/khối lệnh, `return` và tương thích với functional method.
-- [JLS §15.27.3, Type of a Lambda Expression](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.3): target type, type compatibility, assignment/invocation/cast context.
-- [JLS §4.12.4, `final` Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.12.4): effectively final và quy tắc gán lại biến.
-- [JLS §9.8, Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8): định nghĩa functional interface và cách xác định functional method.
-- [JLS §9.6.4.9, `@FunctionalInterface`](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.9): ý nghĩa annotation và kiểm tra compiler.
-- [`java.util.function` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/package-summary.html): `Function`, `Predicate`, `Consumer`, `Supplier` và các biến thể primitive.
-- [`java.util.concurrent.Callable` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Callable.html): functional method có giá trị trả về và checked exception.
+- [Java Language Specification 27 — §15.27, Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): syntax, lambda bodies, target typing, and runtime semantics.
+- [JLS §15.27.1, Lambda Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.1): inferred, explicit, `var`, and unnamed parameters.
+- [JLS §15.27.2, Lambda Body](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.2): expression/block bodies, `return`, and compatibility with the functional method.
+- [JLS §15.27.3, Type of a Lambda Expression](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27.3): target types, type compatibility, and assignment/invocation/cast contexts.
+- [JLS §4.12.4, `final` Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.12.4): effectively final and variable reassignment rules.
+- [JLS §9.8, Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8): definition of functional interfaces and determining the functional method.
+- [JLS §9.6.4.9, `@FunctionalInterface`](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.9): annotation meaning and compiler validation.
+- [`java.util.function` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/package-summary.html): `Function`, `Predicate`, `Consumer`, `Supplier`, and primitive variants.
+- [`java.util.concurrent.Callable` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Callable.html): functional method with a return value and checked exception.

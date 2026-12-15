@@ -1,49 +1,49 @@
-# Quản lý label, nhánh điều khiển, stack map và exception handler với Class-File API
+# Managing Labels, Control-Flow Branches, Stack Maps, and Exception Handlers with the Class-File API
 
-## 1. Vì sao bốn khái niệm này phải được xử lý cùng nhau?
+## 1. Why Must These Four Concepts Be Handled Together?
 
-Khi một công cụ tạo hoặc biến đổi bytecode, chỉ cần thay đổi một lệnh nhảy, chèn lệnh vào giữa phương thức hoặc di chuyển điểm bắt ngoại lệ cũng có thể làm tệp `.class` mất tính hợp lệ. Mã vẫn có thể có cú pháp bytecode đúng nhưng JVM từ chối nạp vì **operand stack**, **kiểu của local variables**, **đích nhảy** hoặc **stack map frames** không còn nhất quán.
+When a tool generates or transforms bytecode, merely changing a jump instruction, inserting instructions mid-method, or moving an exception-handling site can render a `.class` file invalid. The code might still have valid bytecode syntax, yet the JVM refuses to load it because the **operand stack**, **local variable types**, **jump targets**, or **stack map frames** are no longer consistent.
 
-Từ **JDK 24**, [JEP 484 — Class-File API](https://openjdk.org/jeps/484) trở thành tính năng **chính thức** của Java SE. API `java.lang.classfile` cho phép phân tích, tạo và biến đổi tệp `.class` bằng cách làm việc với các mô hình và builder có kiểu rõ ràng, thay cho việc tính thủ công offset và viết lại toàn bộ bảng cấu trúc ở mức byte.
+Starting in **JDK 24**, [JEP 484 — Class-File API](https://openjdk.org/jeps/484) became an **official** feature of Java SE. The `java.lang.classfile` API enables parsing, generating, and transforming `.class` files by working with strongly typed models and builders instead of manually calculating offsets and rewriting entire byte-level structural tables.
 
-Phạm vi bài học thuộc chương **Class-File API** của `JAVA_VERSION_JAVA24`: **quản lý `Label`, nhánh điều khiển, `StackMapTable` và exception handler**. Nội dung được đối chiếu đến **29/11/2026**: Class-File API **vẫn là API chuẩn trong JDK 25 LTS, 26 và 27**. Các ví dụ Java dưới đây chỉ dùng API có từ JDK 24 và **không cần `--enable-preview`**. Dự án mới nên lựa chọn JDK được nhà cung cấp hỗ trợ, chẳng hạn JDK 25 LTS, rồi kiểm tra phiên bản lớp đích và các thư viện liên quan.
+Scope of this lesson in the **Class-File API** chapter of `JAVA_VERSION_JAVA24`: **managing `Label`, control-flow branches, `StackMapTable`, and exception handlers**. Verified as of **29/11/2026**: the Class-File API **remains a standard API in JDK 25 LTS, 26, and 27**. The Java examples below use only APIs available since JDK 24 and **do not require `--enable-preview`**. New projects should choose a vendor-supported JDK, such as JDK 25 LTS, and verify target class versions and related libraries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **label** (vị trí logic trong bytecode) với **BCI** (bytecode index/offset số nguyên).
-2. Tạo nhánh có điều kiện và nhánh không điều kiện bằng `CodeBuilder`; bind mỗi label đúng vị trí và đúng một lần.
-3. Hiểu vì sao JVM cần `StackMapTable` tại các điểm điều khiển, khi nào để Class-File API sinh lại hoặc tái sử dụng frames.
-4. Tạo vùng bảo vệ `[tryStart, tryEnd)` và exception handler, xử lý operand stack lúc đi vào handler.
-5. Dùng `ClassFile.verify`, `javap -v` và kiểm tra runtime để xác nhận bytecode sau khi sinh/biến đổi.
-6. Tránh lỗi thường gặp khi chèn/xóa lệnh, đổi target hoặc biến đổi mã có `try/catch`.
+1. Distinguish a **label** (a logical position in bytecode) from a **BCI** (integer bytecode index/offset).
+2. Create conditional and unconditional branches with `CodeBuilder`; bind each label at the right position and exactly once.
+3. Understand why the JVM needs `StackMapTable` at control-flow merge/target points, and when to let the Class-File API regenerate or reuse frames.
+4. Create protected regions `[tryStart, tryEnd)` and exception handlers, managing the operand stack upon entering a handler.
+5. Use `ClassFile.verify`, `javap -v`, and runtime execution checks to validate bytecode after generation or transformation.
+6. Avoid common errors when inserting/deleting instructions, changing targets, or transforming code containing `try/catch`.
 
-## 2. Mô hình nền tảng: class, method, code và pseudo-instructions
+## 2. Foundational Model: Class, Method, Code, and Pseudo-Instructions
 
-Các thành phần thường gặp của API:
+Commonly encountered API types:
 
-| Kiểu Java | Vai trò |
+| Java Type | Role |
 | --- | --- |
-| `ClassFile` | Entry point tạo `ClassModel` từ bytes, xây dựng/biến đổi class và xác minh kết quả. |
-| `ClassModel` | Mô hình cấu trúc của một tệp `.class`. |
-| `MethodModel` | Mô hình phương thức; có thể đọc thuộc tính `Code` khi phương thức có thân mã. |
-| `CodeModel` / `CodeAttribute` | Mô hình các phần tử của thân phương thức và thuộc tính mã bytecode. |
-| `CodeBuilder` | Builder tạo lệnh, label, nhánh, exception handler và thông tin gắn với code. |
-| `Label` | Dấu mốc vị trí trong dòng lệnh, dùng làm đích nhảy và giới hạn vùng code. |
-| `LabelTarget` | Pseudo-instruction biểu diễn điểm bind label khi đọc/biến đổi `CodeModel`. |
-| `BranchInstruction` | Lệnh nhảy tham chiếu đến target label. |
-| `ExceptionCatch` | Pseudo-instruction mô tả entry của `exception_table`. |
-| `StackMapTableAttribute` | Thuộc tính mô tả trạng thái kiểu tại các điểm điều khiển để JVM verifier kiểm tra. |
+| `ClassFile` | Entry point to create a `ClassModel` from bytes, build/transform classes, and verify results. |
+| `ClassModel` | Structural model of a `.class` file. |
+| `MethodModel` | Method model; can read the `Code` attribute when the method has a body. |
+| `CodeModel` / `CodeAttribute` | Models elements of a method body and the bytecode attribute. |
+| `CodeBuilder` | Builder that emits instructions, labels, branches, exception handlers, and code-associated info. |
+| `Label` | Position marker in an instruction stream, used as jump targets and region boundaries. |
+| `LabelTarget` | Pseudo-instruction representing a label binding point when reading/transforming a `CodeModel`. |
+| `BranchInstruction` | Jump instruction referencing a target label. |
+| `ExceptionCatch` | Pseudo-instruction describing an entry in `exception_table`. |
+| `StackMapTableAttribute` | Attribute describing type state at control points for JVM verifier checking. |
 
-**Pseudo-instruction** như `LabelTarget` và `ExceptionCatch` là phần tử mô hình hóa thông tin của bytecode/metadata, **không có nghĩa JVM thực thi một opcode tên là `LabelTarget` hay `ExceptionCatch`**. Chúng giúp lập trình viên không phải thao tác trực tiếp với offset số.
+**Pseudo-instructions** such as `LabelTarget` and `ExceptionCatch` are elements modeling bytecode/metadata information; **they do not mean the JVM executes opcodes named `LabelTarget` or `ExceptionCatch`**. They save programmers from manually manipulating numeric offsets.
 
 ```mermaid
 flowchart TD
     A["ClassFile"] --> B["ClassModel / ClassBuilder"]
     B --> C["MethodModel / MethodBuilder"]
     C --> D["CodeModel / CodeBuilder"]
-    D --> E["Lệnh bytecode và BranchInstruction"]
+    D --> E["Bytecode instructions and BranchInstruction"]
     D --> F["Label / LabelTarget"]
     D --> G["ExceptionCatch (exception_table)"]
     D --> H["StackMapTable (verification frames)"]
@@ -52,91 +52,91 @@ flowchart TD
     F --> H
 ```
 
-Một lỗi điều khiển luồng thường ảnh hưởng **cả ba mối quan hệ**: target của branch, phạm vi xử lý exception và frame tương ứng. Vì vậy không nên sửa từng phần độc lập mà không kiểm tra lại toàn bộ phương thức.
+A control-flow mistake often affects **all three relationships**: branch targets, exception-handling ranges, and corresponding frames. Therefore, never edit one piece in isolation without re-checking the entire method.
 
-## 3. Label: điểm logic thay cho offset cố định
+## 3. Label: Logical Positions Instead of Fixed Offsets
 
-### 3.1. Tạo và bind label
+### 3.1. Creating and Binding Labels
 
-`Label` đại diện cho **một vị trí giữa các lệnh**. Khi xây dựng code:
+A `Label` represents **a position between instructions**. When building code:
 
-- `code.newLabel()` tạo label **chưa bind**.
-- `code.labelBinding(label)` bind label vào **vị trí hiện tại**.
-- `code.newBoundLabel()` tạo và bind tại vị trí hiện tại.
-- `code.startLabel()` và `code.endLabel()` đại diện điểm đầu/cuối block tương ứng.
-- `BlockCodeBuilder.breakLabel()` hỗ trợ ranh giới kết thúc block khi dùng helper có cấu trúc.
+- `code.newLabel()` creates an **unbound** label.
+- `code.labelBinding(label)` binds the label to the **current position**.
+- `code.newBoundLabel()` creates and binds a label at the current position.
+- `code.startLabel()` and `code.endLabel()` represent the start/end points of the corresponding block.
+- `BlockCodeBuilder.breakLabel()` provides the end boundary of a block when using structured helpers.
 
-Cú pháp cốt lõi:
+Core syntax:
 
 ```java
 Label nonNegative = code.newLabel();
 
 code.iload(0);
-code.ifge(nonNegative);     // nếu local slot 0 >= 0 thì nhảy đến label
+code.ifge(nonNegative);     // if local slot 0 >= 0, jump to label
 code.iconst_0();
 code.ireturn();
 
-code.labelBinding(nonNegative); // target của nhánh ifge
+code.labelBinding(nonNegative); // target of the ifge branch
 code.iload(0);
 code.ireturn();
 ```
 
-**Mỗi label cần được bind đúng một lần trong `CodeBuilder` nơi nó được dùng**. Nếu bỏ quên target, API mặc định báo lỗi khi sinh class (xem `DeadLabelsOption`); nếu bind hai lần, cách xây dựng cũng không hợp lệ. Một label lấy từ model đã parse **không tự động là label đã bind trong builder khác**; khi copy/transform cần xử lý các `LabelTarget` và target tương ứng.
+**Each label must be bound exactly once in the `CodeBuilder` where it is used**. Leaving a target unbound causes an error by default during class generation (see `DeadLabelsOption`); binding twice also makes the construction invalid. A label obtained from a parsed model **is not automatically bound in another builder**; when copying or transforming, you must handle `LabelTarget` and corresponding targets appropriately.
 
-### 3.2. Label không phải bytecode index
+### 3.2. A Label Is Not a Bytecode Index
 
-Khi file `.class` được tạo, một label có thể được ánh xạ sang BCI (*bytecode index*); trong file đã parse, `CodeAttribute.labelToBci(label)` hỗ trợ xem vị trí. Tuy nhiên, trước khi builder hoàn thành, **không nên tự tính BCI**.
+When a `.class` file is generated, a label maps to a BCI (*bytecode index*); in a parsed file, `CodeAttribute.labelToBci(label)` lets you inspect the position. However, before the builder finishes, **do not manually calculate BCIs**.
 
-Ví dụ chèn thêm `ldc`, `invokestatic` hoặc một khối kiểm tra vào đầu method sẽ làm các lệnh phía sau dịch chuyển. Label giúp target giữ ý nghĩa “nhảy tới block X” mà không cần thay số offset thủ công.
+For example, inserting an `ldc`, `invokestatic`, or check block at the start of a method shifts all subsequent instructions. Labels preserve the intent "jump to block X" without manually adjusting numeric offsets.
 
-| Thuộc tính | `Label` | BCI / offset |
+| Property | `Label` | BCI / Offset |
 | --- | --- | --- |
-| Bản chất | Định danh vị trí logic | Chỉ số byte trong `code` đã được tuần tự hóa |
-| Khi xây dựng | Có trước khi biết kích thước cuối của code | Chỉ ổn định khi bố trí lệnh hoàn tất |
-| Dùng trong API | `ifge(label)`, `goto_(label)`, `exceptionCatch(...)` | Chủ yếu để phân tích/hiển thị bytecode đã parse |
-| Khi chèn lệnh | Giữ được quan hệ target nếu bind/copy đúng | Có thể đổi do độ dài lệnh thay đổi |
+| Nature | Logical position identifier | Byte index inside serialized `code` |
+| At build time | Exists before final code size is known | Stable only once instruction layout finishes |
+| API usage | `ifge(label)`, `goto_(label)`, `exceptionCatch(...)` | Mainly for analyzing/displaying parsed bytecode |
+| When inserting instructions | Preserves target relationships if bound/copied properly | Shifts as instruction lengths change |
 
-Không cố tạo `Label` bằng một số nguyên offset giả định; hãy dùng các factory và phần tử mô hình do Class-File API cung cấp.
+Do not attempt to fabricate a `Label` from an assumed integer offset; always use the factories and model elements provided by the Class-File API.
 
-## 4. Nhánh điều khiển và kỷ luật operand stack
+## 4. Control-Flow Branches and Operand Stack Discipline
 
-### 4.1. Điều kiện tiêu thụ dữ liệu trên stack
+### 4.1. Conditions Consume Data from the Stack
 
-Nhiều lệnh nhảy có điều kiện **lấy toán hạng từ operand stack**, không đọc trực tiếp biến Java cấp nguồn:
+Many conditional jump instructions **pop operands from the operand stack**, rather than reading source-level Java variables directly:
 
-| Lệnh builder | Điều kiện và stack trước lệnh | Tác động |
+| Builder Instruction | Condition and Pre-Instruction Stack | Effect |
 | --- | --- | --- |
-| `ifeq(target)` | Một giá trị `int` ở đỉnh stack bằng 0 | Pop một `int`, nhảy nếu đúng |
-| `ifne(target)` | Một `int` khác 0 | Pop một `int` |
-| `ifge(target)` | Một `int` lớn hơn hoặc bằng 0 | Pop một `int` |
-| `if_icmplt(target)` | Hai `int`, so sánh toán hạng thứ nhất nhỏ hơn thứ hai | Pop hai `int` |
-| `ifnull(target)` | Một reference là `null` | Pop một reference |
-| `goto_(target)` | Không có toán hạng điều kiện | Nhảy không điều kiện |
-| `tableswitch(...)` / `lookupswitch(...)` | Một khóa `int` | Chọn target theo bảng ánh xạ và nhánh mặc định |
+| `ifeq(target)` | One `int` on top of stack equals 0 | Pops one `int`, jumps if true |
+| `ifne(target)` | One `int` is non-zero | Pops one `int` |
+| `ifge(target)` | One `int` is greater than or equal to 0 | Pops one `int` |
+| `if_icmplt(target)` | Two `int`s, testing if the first operand is less than the second | Pops two `int`s |
+| `ifnull(target)` | One reference is `null` | Pops one reference |
+| `goto_(target)` | No condition operand | Unconditional jump |
+| `tableswitch(...)` / `lookupswitch(...)` | One `int` key | Selects target from lookup table or default branch |
 
-Ví dụ:
+Example:
 
 ```java
-code.iload(0);        // push local slot 0 (int) lên operand stack
-code.ifge(nonNegative);// pop int; nếu >= 0 thì nhảy
+code.iload(0);        // push local slot 0 (int) onto operand stack
+code.ifge(nonNegative);// pop int; jump if >= 0
 ```
 
-Khi có nhiều nhánh nhập về cùng một điểm, các đường điều khiển phải mang trạng thái kiểu **tương thích** của stack và locals. Nếu một đường đẩy `int` nhưng đường khác đẩy reference, hoặc một đường còn thừa giá trị trên stack, JVM có thể báo `VerifyError` dù target label đã bind.
+When multiple branches merge at the same point, all control paths must carry **compatible** stack and local variable type states. If one path leaves an `int` while another leaves a reference, or one path leaves an extra value on the stack, the JVM can throw `VerifyError` even when the target label is bound.
 
-### 4.2. Không phải nhánh nào cũng cần đặt target thủ công
+### 4.2. Not Every Branch Requires Manual Target Placement
 
-Ngoài `ifge`, `ifeq` và `goto_`, `CodeBuilder` hỗ trợ helper **có cấu trúc** như `ifThen`, `ifThenElse`, `block` và `trying`. Các helper này hữu ích khi muốn giảm lỗi target và exception table; chúng tự xử lý một phần ranh giới block.
+In addition to `ifge`, `ifeq`, and `goto_`, `CodeBuilder` supports **structured** helpers such as `ifThen`, `ifThenElse`, `block`, and `trying`. These helpers are helpful for reducing target and exception-table mistakes; they handle part of block boundaries automatically.
 
-Đối với công cụ đọc và biến đổi bytecode có sẵn, thao tác trên `CodeModel` thường bắt buộc phải hiểu các target label cụ thể, nên khả năng tạo/bind label trực tiếp vẫn rất quan trọng.
+For tools reading and transforming existing bytecode, manipulating `CodeModel` often requires understanding explicit target labels, so creating and binding labels directly remains essential.
 
-## 5. Ví dụ hoàn chỉnh: tạo class có nhánh và exception handler
+## 5. Complete Example: Generating a Class with Branches and an Exception Handler
 
-Chương trình sau **tạo một tệp class bằng API chuẩn**, không dùng ASM/JDK internal API và không yêu cầu preview. Nó sinh class `demo.GeneratedOps` với hai phương thức `static`:
+The following program **creates a class file using the standard API**, without ASM/internal JDK APIs and without preview. It generates class `demo.GeneratedOps` with two `static` methods:
 
-- `nonNegative(int value)`: trả `0` nếu `value < 0`, ngược lại trả chính `value`. Đây là ví dụ nhánh có điều kiện.
-- `divideOrMinusOne(int left, int right)`: thực hiện chia số nguyên; nếu `right == 0` và phép chia ném `ArithmeticException`, trả `-1` từ handler. Đây là ví dụ bảng exception.
+- `nonNegative(int value)`: returns `0` if `value < 0`, otherwise returns `value` itself. This demonstrates conditional branching.
+- `divideOrMinusOne(int left, int right)`: performs integer division; if `right == 0` and division throws `ArithmeticException`, returns `-1` from the handler. This demonstrates the exception table.
 
-Lưu tệp **`GenerateOps.java`**:
+Save **`GenerateOps.java`**:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -173,10 +173,10 @@ public final class GenerateOps {
 
                                 code.iload(0);             // int value
                                 code.ifge(nonNegative);    // value >= 0
-                                code.iconst_0().ireturn(); // giá trị âm
+                                code.iconst_0().ireturn(); // negative value
 
                                 code.labelBinding(nonNegative);
-                                code.iload(0).ireturn();    // giá trị không âm
+                                code.iload(0).ireturn();    // non-negative value
                             });
 
                     // public static int divideOrMinusOne(int left, int right)
@@ -195,12 +195,12 @@ public final class GenerateOps {
                                 code.labelBinding(start);
                                 code.iload(0);   // left
                                 code.iload(1);   // right
-                                code.idiv();     // có thể ném ArithmeticException
+                                code.idiv();     // may throw ArithmeticException
                                 code.ireturn();
                                 code.labelBinding(end);
 
                                 code.labelBinding(handler);
-                                code.pop();      // bỏ reference exception trên stack
+                                code.pop();      // discard exception reference on stack
                                 code.iconst_m1();
                                 code.ireturn();
 
@@ -226,7 +226,7 @@ public final class GenerateOps {
 }
 ```
 
-Lệnh biên dịch/chạy với **JDK 24+** tại thư mục chứa `GenerateOps.java`:
+Compile/run commands with **JDK 24+** in the directory containing `GenerateOps.java`:
 
 ```bash
 javac --release 24 GenerateOps.java
@@ -234,11 +234,11 @@ java GenerateOps
 javap -classpath out -c -v demo.GeneratedOps
 ```
 
-`javap -c -v` hiển thị các lệnh, `Code`, `Exception table` và `StackMapTable`. **Không có `--enable-preview`** vì Class-File API đã final từ Java 24. Nếu dùng `javac` JDK 25/27 cùng `--release 24`, mã generator vẫn chỉ dựa vào API có từ JDK 24; class được **tạo ra** bằng `ClassFile.of()` có phiên bản class theo builder/JDK đang chạy, cần kiểm tra phiên bản bytecode đầu ra riêng.
+`javap -c -v` displays the instructions, `Code`, `Exception table`, and `StackMapTable`. **No `--enable-preview`** because the Class-File API has been final since Java 24. If using `javac` from JDK 25/27 with `--release 24`, the generator code still depends only on APIs from JDK 24; the class **produced** by `ClassFile.of()` has the class version of the running builder/JDK, so verify the output bytecode version separately.
 
-### 5.1. Kiểm tra chạy phương thức đã sinh
+### 5.1. Testing Execution of the Generated Methods
 
-Đặt tệp **`CheckGeneratedOps.java`** bên cạnh `GenerateOps.java`:
+Place **`CheckGeneratedOps.java`** next to `GenerateOps.java`:
 
 ```java
 public class CheckGeneratedOps {
@@ -251,14 +251,14 @@ public class CheckGeneratedOps {
 }
 ```
 
-Biên dịch và chạy bằng **cùng JDK đã sinh class**:
+Compile and run with **the same JDK that generated the class**:
 
 ```bash
 javac -cp out -d out CheckGeneratedOps.java
 java -Xverify:all -cp out CheckGeneratedOps
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 0
@@ -267,76 +267,76 @@ Kết quả kỳ vọng:
 -1
 ```
 
-Giá trị `-1` ở đây chỉ là **quy ước minh họa**; nó không phân biệt được trường hợp chia hợp lệ cho kết quả `-1`. Trong API sản phẩm, hãy chọn hợp đồng phản hồi rõ ràng, chẳng hạn ném exception, trả `OptionalInt` hoặc một kiểu kết quả có trạng thái riêng. Hơn nữa, phương thức sinh ra **không cần constructor** vì chỉ được dùng qua các phương thức `static`.
+The value `-1` here is only an **illustrative convention**; it cannot distinguish a valid division yielding `-1`. In production APIs, choose a clear contract—such as throwing an exception, returning `OptionalInt`, or returning a dedicated result type with status. Moreover, the generated class **needs no constructor** because it is used only via `static` methods.
 
-### 5.2. Từng bước ở nhánh `nonNegative`
+### 5.2. Step-by-Step in the `nonNegative` Branch
 
 ```text
 bci 0:  iload_0       -> stack: [value]
-bci 1:  ifge L_ok     -> pop value; nếu >= 0 đi L_ok
+bci 1:  ifge L_ok     -> pop value; if >= 0 jump to L_ok
          iconst_0     -> stack: [0]
-         ireturn      -> trả 0
+         ireturn      -> return 0
 
 L_ok:    iload_0      -> stack: [value]
-         ireturn      -> trả value
+         ireturn      -> return value
 ```
 
-Các BCI hiển thị là **minh họa**, không cam kết kích thước/offset của bytecode do mọi phiên bản JDK sinh ra. Điều quan trọng: **đầu mỗi nhánh có stack phù hợp** và mỗi đường kết thúc bằng `ireturn` với đúng một `int` trên stack.
+The BCIs shown are **illustrative**, not a guarantee of bytecode size/offsets emitted by every JDK version. What matters: **the entry to each branch has a consistent stack**, and every path ends with `ireturn` with exactly one `int` on the stack.
 
-## 6. Exception handler: vùng bảo vệ, loại ngoại lệ và stack đầu handler
+## 6. Exception Handlers: Protected Region, Exception Type, and Handler Entry Stack
 
-Lời gọi:
+The call:
 
 ```java
 code.exceptionCatch(start, end, handler,
         ClassDesc.of("java.lang.ArithmeticException"));
 ```
 
-tạo một entry trong `exception_table`, tương ứng:
+creates an entry in `exception_table`, corresponding to:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `start` | Điểm bắt đầu vùng được bảo vệ, **bao gồm** instruction tại đây |
-| `end` | Điểm kết thúc vùng bảo vệ, **không bao gồm** instruction tại đây |
-| `handler` | Điểm bắt đầu mã xử lý exception |
-| `catchType` | Kiểu ngoại lệ áp dụng; ở ví dụ là `ArithmeticException` |
+| `start` | Start of the protected region, **inclusive** of the instruction here |
+| `end` | End of the protected region, **exclusive** of the instruction here |
+| `handler` | Entry point of the exception-handling code |
+| `catchType` | Applicable exception type; `ArithmeticException` in this example |
 
-Tức là vùng code được bảo vệ theo khoảng **`[start, end)`**. Khi một instruction trong vùng này ném một ngoại lệ thuộc loại được bắt, JVM chuyển điều khiển tới `handler`.
+That is, the code region is protected over the half-open range **`[start, end)`**. When an instruction in this range throws an exception matching the catch type, the JVM transfers control to `handler`.
 
-**Stack lúc vào handler không rỗng**: JVM đặt **tham chiếu ngoại lệ vừa bắt** lên operand stack; các phần tử stack bình thường của đường trước đó không được giữ nguyên. Vì ví dụ không cần sử dụng exception object, câu lệnh `code.pop()` xóa reference này trước khi đẩy `-1` và `ireturn`.
+**The stack upon entering a handler is not empty**: the JVM pushes the **caught exception reference** onto the operand stack; normal stack items from the preceding path are discarded. Since the example does not need the exception object, `code.pop()` removes this reference before pushing `-1` and calling `ireturn`.
 
-Nếu muốn lưu ngoại lệ để xử lý thêm, dùng một slot reference phù hợp:
+If you want to store the exception for further handling, use an appropriate reference slot:
 
 ```java
-// Đoạn chèn ở đầu handler, thay cho pop():
-code.astore(2);  // lưu reference exception vào local slot 2
+// Snippet inserted at start of handler, replacing pop():
+code.astore(2);  // store exception reference into local slot 2
 ```
 
-Ví dụ này giả định phương thức `static int divideOrMinusOne(int, int)`: slot 0 và 1 giữ hai tham số `int`, slot 2 là vị trí cục bộ còn trống. Nếu bạn dùng instance method, `this` chiếm slot 0; nếu tham số gồm `long`/`double`, mỗi tham số chiếm hai slot. Việc quản lý local slots phải chính xác.
+This example assumes the `static int divideOrMinusOne(int, int)` method: slots 0 and 1 hold the two `int` parameters, leaving local slot 2 free. In an instance method, `this` occupies slot 0; if parameters include `long`/`double`, each takes two slots. Local slot accounting must be exact.
 
-### 6.1. Handler không phải câu lệnh `throws`
+### 6.1. A Handler Is Not a `throws` Clause
 
-- `exceptionCatch(...)` tạo **đường điều khiển khi runtime ném ngoại lệ**.
-- Thuộc tính `Exceptions` trong class file mô tả **các checked exception được khai báo** ở phương thức.
-- Chúng **không thay thế nhau**: khai báo `throws` không tự sinh code bắt ngoại lệ, còn thêm `exceptionCatch` không phải khai báo `throws`.
+- `exceptionCatch(...)` creates a **runtime control-flow path when an exception is thrown**.
+- The `Exceptions` attribute in a class file describes **checked exceptions declared** on the method.
+- They **do not replace one another**: declaring `throws` does not emit exception-catching code, and adding `exceptionCatch` is not a `throws` declaration.
 
-`exceptionCatchAll(start, end, handler)` hoặc một entry có kiểu bắt trống có thể bắt mọi `Throwable`; chỉ dùng khi thật sự cần semantics dạng `finally` hoặc dọn dẹp. Tránh nuốt cả lỗi nghiêm trọng một cách vô tình.
+`exceptionCatchAll(start, end, handler)` or an entry with an empty catch type catches any `Throwable`; use it only when you genuinely need `finally`-like semantics or cleanup. Avoid accidentally swallowing severe errors.
 
-### 6.2. Nhiều catch blocks và thứ tự ưu tiên
+### 6.2. Multiple Catch Blocks and Precedence Order
 
-Một phương thức có thể có nhiều entry cùng vùng bảo vệ. Các handler được JVM xét theo thứ tự phù hợp với `exception_table`; **handler rộng có thể che khuất handler hẹp** nếu đặt trước. Ví dụ bắt `Exception` trước `ArithmeticException` sẽ khiến nhánh xử lý chuyên biệt không còn khả năng được chọn cho các ngoại lệ toán học.
+A method can have multiple entries sharing a protected region. Handlers are evaluated by the JVM in `exception_table` order; **a broader handler can shadow a narrower handler** if placed first. For instance, catching `Exception` before `ArithmeticException` prevents the specialized handler from ever being chosen for arithmetic exceptions.
 
-Hãy định nghĩa rõ phạm vi và thứ tự, nhất là khi transform class hiện có. `CodeBuilder.trying(tryBlock, catchesBuilder)` và `CatchBuilder.catching(...)` là lựa chọn có cấu trúc để giảm lỗi quản lý label và exception table.
+Define scope and order clearly, especially when transforming existing classes. `CodeBuilder.trying(tryBlock, catchesBuilder)` and `CatchBuilder.catching(...)` are structured options that reduce label and exception-table errors.
 
 ```java
 code.trying(
     tryBlock -> {
-        // Phát bytecode có thể ném exception
+        // Emit bytecode that may throw exceptions
     },
     catches -> catches.catching(
         ClassDesc.of("java.lang.ArithmeticException"),
         handlerBlock -> {
-            // Khi vào handler, operand stack có reference ngoại lệ
+            // Upon entering handler, operand stack holds exception reference
             handlerBlock.pop();
             handlerBlock.iconst_m1().ireturn();
         }
@@ -344,27 +344,27 @@ code.trying(
 );
 ```
 
-Đoạn này minh họa **cú pháp builder**; khối `tryBlock` cần có **instruction thực sự** và logic điều khiển đầy đủ khi dùng vào code thật. Trong ví dụ hoàn chỉnh ở mục 5, `exceptionCatch(...)` được chọn để người học thấy rõ ba label đầu/cuối/handler.
+This snippet illustrates **builder syntax**; the `tryBlock` needs **real instructions** and complete control-flow logic when used in real code. In the complete example in Section 5, `exceptionCatch(...)` was chosen so learners can clearly see the three start/end/handler labels.
 
-## 7. Stack map frames: JVM cần biết kiểu tại điểm nối luồng
+## 7. Stack Map Frames: The JVM Needs Types at Merge Points
 
-`StackMapTable` là metadata của thuộc tính `Code`, giúp verifier xác định các **verification types** của local variables và operand stack tại các điểm liên quan đến điều khiển luồng. Nó khác:
+`StackMapTable` is metadata inside the `Code` attribute that helps the verifier determine the **verification types** of local variables and the operand stack at control-flow points. It differs from:
 
-- **Operand stack thực tế**: dữ liệu các lệnh như `iload`, `idiv`, `ireturn` đang thao tác lúc runtime.
-- **Max stack / max locals**: giới hạn kích thước tài nguyên của method.
-- **Java StackTraceElement**: thông tin gỡ lỗi khi ném exception.
-- **StackMapTable**: thông tin **kiểu** của state tại các block để verifier có thể kiểm tra tính an toàn.
+- **The runtime operand stack**: data that instructions like `iload`, `idiv`, and `ireturn` manipulate at runtime.
+- **Max stack / max locals**: resource size limits of the method.
+- **Java `StackTraceElement`**: debugging info when an exception is thrown.
+- **`StackMapTable`**: **type** state information at block entries so the verifier can prove type safety.
 
-Ví dụ trong hai phương thức đã sinh:
+Examples in the two generated methods:
 
-| Điểm điều khiển | Stack trước/sau về mặt ý nghĩa | Điều verifier phải xác định |
+| Control Point | Conceptual Stack Before/After | What the Verifier Must Determine |
 | --- | --- | --- |
-| Đích `nonNegative` của `ifge` | Trước `ifge` có một `int`; khi vào target stack rỗng | Local slot 0 là `int`, không có value thừa. |
-| Lệnh `ireturn` của mỗi nhánh | Một `int` nằm trên operand stack | Kiểu trả về phù hợp descriptor `(I)I`. |
-| Đầu `handler` | Một reference ngoại lệ được JVM đưa vào stack | Entry frame cần mô tả reference tương thích với loại catch, locals hợp lệ. |
-| Sau `pop` trong handler | Stack rỗng | `iconst_m1` đẩy `int` và `ireturn` dùng đúng kiểu. |
+| `nonNegative` target of `ifge` | Before `ifge` there is one `int`; on target entry stack is empty | Local slot 0 is `int`, no leftover values. |
+| `ireturn` in each branch | One `int` on the operand stack | Return type matches descriptor `(I)I`. |
+| Entry of `handler` | One exception reference pushed onto stack by JVM | Entry frame must describe a reference compatible with catch type, valid locals. |
+| After `pop` in handler | Stack is empty | `iconst_m1` pushes `int` and `ireturn` uses the matching type. |
 
-Có thể hình dung:
+Visualized:
 
 ```mermaid
 flowchart TD
@@ -372,53 +372,53 @@ flowchart TD
     B -->|value < 0| C["iconst_0; ireturn"]
     B -->|value >= 0| D["L_ok (stack map target)"]
     D --> E["iload_0; ireturn"]
-    F["iload_0; iload_1; idiv"] -->|bình thường| G["ireturn"]
-    F -->|ArithmeticException| H["handler (exception reference trên stack)"]
+    F["iload_0; iload_1; idiv"] -->|normal| G["ireturn"]
+    F -->|ArithmeticException| H["handler (exception reference on stack)"]
     H --> I["pop; iconst_m1; ireturn"]
 ```
 
-### 7.1. Mặc định tạo/tái sử dụng stack map
+### 7.1. Default Stack Map Generation/Reuse
 
-`ClassFile.StackMapsOption` có ba lựa chọn:
+`ClassFile.StackMapsOption` has three options:
 
-| Option | Hành vi | Khuyến nghị |
+| Option | Behavior | Recommendation |
 | --- | --- | --- |
-| **`STACK_MAPS_WHEN_REQUIRED` (mặc định)** | Cố tái sử dụng stack maps đã có nếu còn tương thích; nếu không thì tạo mới khi cần. | **Chọn mặc định** cho phần lớn công cụ biến đổi. |
-| `GENERATE_STACK_MAPS` | Buộc chạy sinh stack maps lại, có thể báo lỗi nếu phương thức không thể phân tích. | Hữu ích khi cố ý đổi control flow/exception table; ví dụ mục 5 dùng lựa chọn này. |
-| `DROP_STACK_MAPS` | Không sinh stack maps tự động. Muốn class có branch/handler hợp lệ, người dùng phải tự cung cấp frame thích hợp khi cần. | **Chỉ dùng khi hiểu đầy đủ quy tắc verification và chủ động quản lý `StackMapTableAttribute`.** |
+| **`STACK_MAPS_WHEN_REQUIRED` (default)** | Attempts to reuse existing stack maps if still compatible; otherwise generates new ones when needed. | **Choose as default** for most transformation tools. |
+| `GENERATE_STACK_MAPS` | Forces stack map regeneration; may fail if the method cannot be analyzed. | Useful when deliberately changing control flow/exception tables; Section 5's example uses this. |
+| `DROP_STACK_MAPS` | Does not generate stack maps automatically. For classes with branches/handlers to be valid, the user must supply frames when required. | **Use only when fully understanding verification rules and actively managing `StackMapTableAttribute`.** |
 
-Với class file hiện đại (major version **50 trở lên**), verifier dùng kiểm tra kiểu theo stack map; ở các target branch hoặc handler thường cần thông tin frame phù hợp. Việc sinh/tái sử dụng frame là chức năng của Class-File API, nên hầu hết công cụ **không nên tự điền `offset_delta` hay tự viết từng `verification_type_info`**.
+For modern class files (major version **50 and above**), the verifier uses type-checking via stack maps; branch targets and handlers usually require appropriate frame information. Frame generation/reuse is handled by the Class-File API, so most tools **should not manually compute `offset_delta` or hand-write individual `verification_type_info` entries**.
 
-**Đừng suy rằng chỉ cần tạo được đối tượng `Label` là verifier chấp nhận class.** Label chỉ định vị trí; stack maps và operand stack/local types tại vị trí đó vẫn phải tương thích.
+**Do not assume that merely creating a `Label` object makes the verifier accept the class.** Labels only mark positions; stack maps and operand stack/local types at those positions must still be compatible.
 
-### 7.2. Khi nào quá trình tạo stack map thất bại?
+### 7.2. When Does Stack Map Generation Fail?
 
-Một số nguyên nhân:
+Some common causes:
 
-- Có đoạn bytecode không tới được (*unreachable/dead code*) sau các nhánh không điều kiện, làm phân tích frame không thể suy ra đúng.
-- Có lệnh legacy `jsr`/`ret` được sinh hoặc giữ lại ở class version không phù hợp; đây là cơ chế bytecode cũ, **không nên dùng cho công cụ mới**.
-- Chuyển đổi làm sai kiểu stack tại điểm nối: một đường để lại `int`, đường khác để lại reference.
-- Handler nằm sai vùng, target không bind hoặc bắt reference exception nhưng xử lý bằng opcode đòi `int`.
-- Sinh stack map cho class có các type ngoài khả năng tra cứu hierarchy của resolver. Với class loader tùy chỉnh, cần cung cấp `ClassFile.ClassHierarchyResolverOption` thích hợp để tra cứu subtype/supertype khi sinh frames.
+- Unreachable bytecode (*unreachable/dead code*) after unconditional jumps, preventing frame analysis from inferring valid states.
+- Legacy `jsr`/`ret` instructions generated or retained in incompatible class versions; this is an obsolete bytecode mechanism and **should not be used in new tools**.
+- Transformations producing mismatched stack types at a merge point: one path leaves `int`, another leaves a reference.
+- Misplaced handler regions, unbound targets, or catching an exception reference while handling it with opcodes expecting `int`.
+- Generating stack maps for classes with types beyond the resolver's hierarchy lookup reach. With custom class loaders, supply an appropriate `ClassFile.ClassHierarchyResolverOption` to resolve subtype/supertype relations during frame generation.
 
-`ClassFile.DeadCodeOption` hỗ trợ xử lý một số dạng dead code (mặc định `PATCH_DEAD_CODE`). **Không coi tùy chọn này là cách sửa mọi thuật toán sinh code sai**: kiểm soát cấu trúc và loại bỏ lệnh thừa vẫn là việc của tác giả tool.
+`ClassFile.DeadCodeOption` helps handle certain forms of dead code (default `PATCH_DEAD_CODE`). **Do not treat this option as a cure-all for buggy code-generation algorithms**: maintaining clean structure and eliminating redundant instructions remains the tool author's responsibility.
 
-### 7.3. Tự cung cấp stack map có cần thiết không?
+### 7.3. Is Supplying Stack Maps Manually Necessary?
 
-Trong trường hợp đặc biệt, bạn có thể đọc `Attributes.stackMapTable()` từ `CodeAttribute` và cung cấp `StackMapTableAttribute` do mình kiểm soát. Nhưng:
+In special cases, you can read `Attributes.stackMapTable()` from `CodeAttribute` and supply a custom-controlled `StackMapTableAttribute`. However:
 
-1. `StackMapTableAttribute` là metadata **phụ thuộc vào labels và code offsets**.
-2. Stack maps **không được duyệt như các instruction thông thường** trong traversal của `CodeModel`; việc đọc thuộc tính và chỉnh `CodeElement` là hai thao tác khác nhau.
-3. Khi giữ frame cũ sau khi chèn/xóa nhánh hoặc đổi exception table, frame có thể không còn đúng.
-4. `DROP_STACK_MAPS` chỉ phù hợp nếu đã tự xây dựng frame chuẩn; không được hiểu là “bỏ kiểm tra của JVM”.
+1. `StackMapTableAttribute` is metadata **dependent on labels and code offsets**.
+2. Stack maps **are not traversed like ordinary instructions** in a `CodeModel` traversal; reading the attribute and editing `CodeElement`s are two distinct operations.
+3. Retaining old frames after inserting/deleting branches or altering the exception table can render frames invalid.
+4. `DROP_STACK_MAPS` is appropriate only if you build valid frames yourself; it must not be mistaken for "disabling JVM verification."
 
-Đối với chương trình hiện đại, nên để `STACK_MAPS_WHEN_REQUIRED` hoặc `GENERATE_STACK_MAPS` làm việc và xác minh kết quả thay vì thử tự thao tác bảng frame bằng byte array.
+For modern programs, let `STACK_MAPS_WHEN_REQUIRED` or `GENERATE_STACK_MAPS` do the work and verify the result instead of manually manipulating frame tables as byte arrays.
 
-## 8. Biến đổi class hiện có: giữ nhất quán control-flow graph
+## 8. Transforming Existing Classes: Keeping the Control-Flow Graph Consistent
 
-Công cụ *instrumentation*, *coverage* hay *bytecode rewriting* thường đọc một `ClassModel`, áp dụng `ClassTransform`/`CodeTransform` rồi xuất class mới.
+*Instrumentation*, *coverage*, or *bytecode rewriting* tools typically read a `ClassModel`, apply `ClassTransform`/`CodeTransform`, and emit a new class.
 
-Một phương thức có thể chứa những phần tử liên quan nhau:
+A method can contain interconnected elements:
 
 ```text
 CodeModel
@@ -429,23 +429,23 @@ CodeModel
   +-- ExceptionCatch(handler=L_catch, tryStart=L_start, tryEnd=L_end)
   +-- LabelTarget(L_catch)
   +-- ...
-  +-- StackMapTableAttribute (đọc riêng từ CodeAttribute)
+  +-- StackMapTableAttribute (read separately from CodeAttribute)
 ```
 
-Khi thực hiện transform:
+When transforming:
 
-1. **Tạo graph luồng điều khiển** dựa trên instruction, label target và exception handlers; không dựa vào số BCI cũ như dữ liệu bất biến.
-2. **Giữ hoặc tái ràng buộc labels** cho tất cả nhánh còn sống. Nếu xóa target, phải chuyển nhánh sang target hợp lệ hoặc loại bỏ nhánh đó đúng ngữ nghĩa.
-3. **Cập nhật vùng exception** khi chèn lệnh ở đầu/cuối `try`. Quyết định liệu lệnh mới có được bắt ngoại lệ hay không; đừng vô tình mở rộng hẹp vùng.
-4. **Kiểm tra stack và locals** ở mọi điểm nối và điểm bắt; luôn xét đường thực thi khi có exception, không chỉ luồng bình thường.
-5. **Tạo/tái tạo stack maps** qua Class-File API và rà lại thuộc tính/metadata phụ thuộc offset, đặc biệt line numbers, local-variable ranges, switch targets.
-6. **Xác minh class đầu ra**, chạy mã trên JVM mục tiêu và so sánh hành vi trước/sau với dữ liệu kiểm thử.
+1. **Construct the control-flow graph** from instructions, label targets, and exception handlers; do not treat old BCI numbers as immutable constants.
+2. **Preserve or rebind labels** for all live branches. If deleting a target, redirect branches to a valid target or remove the branch semantically.
+3. **Update exception regions** when inserting instructions at the start/end of a `try`. Decide explicitly whether the new instruction should be caught; do not accidentally widen or narrow the region.
+4. **Verify stack and locals** at all merge points and handler entries; always trace exception paths, not just the normal path.
+5. **Generate/regenerate stack maps** via the Class-File API and review offset-dependent attributes/metadata, especially line numbers, local-variable ranges, and switch targets.
+6. **Verify the output class**, run the code on the target JVM, and compare before/after behavior with test data.
 
-Đặc biệt, **`ClassFile.verify(...)` là một bước kiểm tra tĩnh**; nó không thể thay thế hoàn toàn việc JVM nạp class và chạy test. Nếu transformation thay đổi hợp đồng runtime, hãy kiểm thử cả việc liên kết class và xử lý ngoại lệ trên cấu hình classloader thật.
+In particular, **`ClassFile.verify(...)` is a static check**; it cannot substitute for the JVM loading the class and running tests. If a transformation alters runtime contracts, also test class linking and exception handling under the real classloader setup.
 
-### 8.1. Một lỗi khó phát hiện: đổi nhánh nhưng giữ handler cũ
+### 8.1. A Subtle Bug: Moving Branches While Keeping Old Handlers
 
-Giả sử trước transform có:
+Suppose before transformation we have:
 
 ```text
 L_start:
@@ -458,93 +458,92 @@ L_after:
   continue
 ```
 
-Nếu bạn chèn một instruction có thể ném ngoại lệ **ngay trước `L_start`**, instruction mới **không thuộc** `[L_start, L_end)`. Nếu chủ định nó cần được catch, phải chuyển `L_start` lên trước instruction đó (hoặc tạo vùng xử lý mới). Ngược lại, nếu chèn instruction ngay **trong** vùng `try`, ngoại lệ của lệnh mới có thể bị handler cũ bắt dù trước đây không có.
+If you insert a throwable instruction **just before `L_start`**, the new instruction is **outside** `[L_start, L_end)`. If you intended for it to be caught, you must move `L_start` before that instruction (or create a new protected region). Conversely, inserting an instruction **inside** the `try` region causes exceptions from the new instruction to be caught by the old handler even though they previously were not.
 
-Đây là quyết định **ngữ nghĩa nghiệp vụ**, không chỉ quyết định về số offset hay fix stack map. Cần ghi vào test để đảm bảo hành vi dự kiến.
+This is a **business semantics decision**, not merely an offset calculation or stack-map fix. Document it in tests to ensure intended behavior.
 
-## 9. Phân biệt các công cụ xác minh và quan sát
+## 9. Comparing Verification and Inspection Tools
 
-| Công cụ | Kiểm tra được gì | Giới hạn |
+| Tool | What It Checks | Limitations |
 | --- | --- | --- |
-| `ClassFile.verify(byte[])` | Kiểm tra tính hợp lệ và các lỗi verification phát hiện được; trả danh sách `VerifyError`. | Không thay thế kiểm thử nghiệp vụ, việc tải/link trong runtime thật hoặc kiểm tra mọi dependency động. |
-| `javap -c -v` | Xem opcodes, BCI, descriptors, exception table, StackMapTable, attributes. | Là công cụ quan sát, không tự sửa class. |
-| `java -Xverify:all ...` | Yêu cầu JVM thực hiện xác minh đầy đủ các class được tải. | Chỉ kiểm tra các class thực sự được tải và vẫn cần test các đường đi/ngoại lệ. |
-| Unit/integration tests | Kiểm chứng logic branch và handler theo input, exception, classloader và cấu hình thực tế. | Không thay thế việc rà bytecode/frames khi viết transformer. |
-| Benchmark/observability | Đánh giá overhead của instrumentation/transform trên ứng dụng thực tế. | Không bảo đảm tính đúng nếu verification hoặc logic sai. |
+| `ClassFile.verify(byte[])` | Checks structural validity and detectable verification errors; returns a list of `VerifyError`. | Does not replace business testing, real runtime loading/linking, or checking dynamic dependencies. |
+| `javap -c -v` | Views opcodes, BCIs, descriptors, exception table, `StackMapTable`, attributes. | An inspection tool; does not fix classes. |
+| `java -Xverify:all ...` | Instructs the JVM to perform full verification on loaded classes. | Checks only classes actually loaded and still requires testing paths/exceptions. |
+| Unit/integration tests | Validates branch and handler logic against inputs, exceptions, classloaders, and real configurations. | Does not replace reviewing bytecode/frames when writing a transformer. |
+| Benchmarks/observability | Evaluates overhead of instrumentation/transformation on real applications. | Does not guarantee correctness if verification or logic is flawed. |
 
-Với ví dụ ở mục 5, nên xác minh cả **ngữ nghĩa**:
+For Section 5's example, verify **semantics** as well:
 
-- `nonNegative(-7) == 0`, `nonNegative(0) == 0` và `nonNegative(5) == 5`.
-- `divideOrMinusOne(20, 4) == 5` và `divideOrMinusOne(20, 0) == -1`.
-- Lỗi `ArithmeticException` từ `idiv` được bắt, nhưng các ngoại lệ khác không được tự động biến thành `-1`.
-- Bảng `Exception table` có loại `java/lang/ArithmeticException` và các điểm `from`/`to`/`target` phù hợp.
-- `StackMapTable` của class mới có frame cần thiết tại đích nhảy và handler; JVM không báo `VerifyError` khi nạp class.
+- `nonNegative(-7) == 0`, `nonNegative(0) == 0`, and `nonNegative(5) == 5`.
+- `divideOrMinusOne(20, 4) == 5` and `divideOrMinusOne(20, 0) == -1`.
+- `ArithmeticException` from `idiv` is caught, while other exceptions are not silently turned into `-1`.
+- The `Exception table` contains `java/lang/ArithmeticException` with appropriate `from`/`to`/`target` points.
+- The new class's `StackMapTable` has the required frames at branch targets and handlers; the JVM raises no `VerifyError` when loading the class.
 
-### 9.1. Chọn đúng JDK và version đầu ra
+### 9.1. Choosing the Right JDK and Output Version
 
-`Class-File API` thuộc `java.base` từ **JDK 24**, nên chương trình **sử dụng API** có baseline **24+**. Tuy nhiên, cần phân biệt:
+The `Class-File API` belongs to `java.base` since **JDK 24**, so programs **using the API** have a **24+** baseline. However, distinguish:
 
-- **JDK chạy generator**: quyết định phiên bản API có sẵn và default major class-file version khi build.
-- **Class được sinh**: có thể cần major version cụ thể nếu mục tiêu là runtime khác; kiểm tra `javap -v` trước khi phát hành.
-- **JDK chạy class được sinh**: phải hỗ trợ major version và mọi API/dependency được reference trong class.
+- **JDK running the generator**: determines available API version and default major class-file version during builds.
+- **Generated class**: may require a specific major version when targeting a different runtime; verify with `javap -v` before publishing.
+- **JDK running the generated class**: must support the major version and all APIs/dependencies referenced in the class.
 
-Nếu sản phẩm cần chạy Java 21, không thể lấy class major 68 (Java 24) hoặc 69 (Java 25) rồi đưa trực tiếp cho JVM 21. Hãy thiết kế công cụ đặt class-file version đích và bảo đảm bytecode, frames, constant pool và API tham chiếu đều tương thích. Việc dùng Class-File API trên JDK mới **không tự động biến class được tạo thành class Java 21**.
+If a product must run on Java 21, you cannot take a major-68 (Java 24) or major-69 (Java 25) class and feed it directly to a Java 21 JVM. Design the tool to set the target class-file version and ensure bytecode, frames, constant pool, and referenced APIs are all compatible. Using the Class-File API on a newer JDK **does not automatically make generated classes Java 21-compatible**.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng / lỗi | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom / Error | Common Cause | How to Handle |
 | --- | --- | --- |
-| `IllegalArgumentException` vì label chưa bind | `newLabel()` được dùng làm target nhưng quên `labelBinding(...)`. | Bind đúng một lần vào builder phù hợp; kiểm tra toàn bộ target branch/handler. |
-| Label bind nhiều lần | Dùng chung một label cho nhiều vị trí. | Mỗi vị trí có label riêng hoặc tái sử dụng cùng label **chỉ khi đúng cùng vị trí**. |
-| `VerifyError: Inconsistent stackmap frames` | Types/stack height ở các nhánh nhập về không khớp. | Phân tích CFG và operand stack từng nhánh; tạo lại stack maps sau transform. |
-| `VerifyError: Expecting a stackmap frame at branch target` | Thiếu hoặc sai frame ở target. | Dùng generation mặc định/`GENERATE_STACK_MAPS` và kiểm tra opcode, labels. |
-| `VerifyError` tại exception handler | Handler mong stack rỗng dù có exception reference, hoặc loại catch/locals sai. | Bắt đầu handler bằng trạng thái stack chứa ngoại lệ; `pop` hoặc `astore` đúng loại. |
-| Exception không bị bắt | Vùng `[start, end)` không chứa instruction gây exception, hoặc catch type không tương thích. | Kiểm tra `javap -v` và vị trí labels, thiết kế lại vùng bảo vệ. |
-| Catch handler “che” handler khác | Entry catch rộng đứng trước catch chuyên biệt. | Sắp đúng thứ tự handler theo ngữ nghĩa mong muốn. |
-| Lỗi khi đổi JDK/classfile | Major version class lớn hơn runtime, resolver hoặc API không còn phù hợp. | Gắn version đầu ra với runtime mục tiêu; thử đúng JDK, không dựa vào default. |
-| Stack map generation thất bại | Dead code, legacy `jsr`/`ret` hoặc hierarchy không resolve. | Loại code không tới được, dùng resolver thích hợp, không tạo legacy jumps trong mã mới. |
-| Công cụ chỉ chạy trên classpath nhưng parser không thấy type hierarchy | Stack map generator cần loại cha chung của hai class chưa load được. | Cấu hình `ClassHierarchyResolverOption` cho dependency/classloader phù hợp. |
-| Dùng API từ `jdk.internal.org.objectweb.asm` | Phụ thuộc nội bộ JDK, encapsulation và tương thích thấp. | Với baseline 24+, ưu tiên `java.lang.classfile` chính thức; chỉ đánh giá thư viện ngoài khi có lý do rõ ràng. |
+| `IllegalArgumentException` due to unbound label | `newLabel()` used as target without `labelBinding(...)`. | Bind exactly once in the appropriate builder; check all branch/handler targets. |
+| Label bound multiple times | Reusing the same label for distinct locations. | Use a separate label per location, or reuse a label **only when at the exact same position**. |
+| `VerifyError: Inconsistent stackmap frames` | Types or stack height mismatch across merging branches. | Analyze CFG and operand stack per branch; regenerate stack maps after transformation. |
+| `VerifyError: Expecting a stackmap frame at branch target` | Missing or invalid frame at target. | Use default generation/`GENERATE_STACK_MAPS` and check opcodes and labels. |
+| `VerifyError` at exception handler | Handler expects empty stack despite exception reference, or catch type/locals mismatch. | Start the handler expecting the exception on the stack; `pop` or `astore` with the right type. |
+| Exception not caught | `[start, end)` region omits the throwing instruction, or catch type is incompatible. | Check `javap -v` and label positions; redesign protected region. |
+| One catch handler "shadows" another | Broader catch entry precedes specialized catch entry. | Order handlers according to intended semantics. |
+| Errors when changing JDK/classfile | Class major version exceeds runtime, resolver, or API capability. | Tie output version to target runtime; test on the exact JDK rather than relying on defaults. |
+| Stack map generation fails | Dead code, legacy `jsr`/`ret`, or unresolvable hierarchy. | Remove unreachable code, supply an appropriate resolver, avoid generating legacy jumps in new code. |
+| Tool runs on classpath only, parser cannot see type hierarchy | Stack map generator needs common supertype of two unloaded classes. | Configure `ClassHierarchyResolverOption` for the relevant dependencies/classloaders. |
+| Using APIs from `jdk.internal.org.objectweb.asm` | Internal JDK dependency, encapsulation and low compatibility. | For a 24+ baseline, prefer official `java.lang.classfile`; evaluate external libraries only when clearly justified. |
 
-Không dùng mẹo vô hiệu hóa verification hoặc xóa `StackMapTable` như cách “sửa nhanh” cho bytecode sai: điều đó che khuất nguyên nhân và có thể khiến lớp bị từ chối ở môi trường khác.
+Never use tricks that disable verification or strip `StackMapTable` as a "quick fix" for invalid bytecode: that hides the root cause and can cause the class to be rejected in other environments.
 
-## 11. Kịch bản áp dụng: transformer thêm logging trước và sau nhánh
+## 11. Applied Scenario: Transformer Adding Logging Before and After a Branch
 
-Giả sử một agent kiểm tra hiệu suất muốn chèn logging trước nhánh trả kết quả ở phương thức tính toán. Để an toàn, quy trình thiết kế nên:
+Suppose a performance-monitoring agent wants to insert logging before return branches in computational methods. To do so safely, the design process should:
 
-1. Đọc `ClassModel` và `CodeModel` của method cần instrument, xác định các `LabelTarget` và handler.
-2. Đặt điểm instrumentation **ngoài** hoặc **trong** vùng `try` dựa trên ngữ nghĩa ngoại lệ mong muốn.
-3. Không làm thay đổi giá trị đang nằm trên operand stack trước `ireturn`. Nếu muốn gọi logger, lưu giá trị trả về vào local slot riêng hoặc dùng stack operations hợp lệ rồi khôi phục stack.
-4. Nếu nhánh hoặc handler được chuyển đi, bind lại label và tạo stack maps đúng kiểu/đúng target.
-5. Dùng `ClassFile.verify`, `javap -v` và unit test với cả đường thành công và đường exception.
-6. Đo chi phí instrumentation sau khi đã kiểm tra tính đúng. Việc gọi logger ở nhánh nóng có thể ảnh hưởng throughput dù bytecode vẫn hợp lệ.
+1. Read `ClassModel` and `CodeModel` of the target method, identifying `LabelTarget`s and handlers.
+2. Place instrumentation **outside** or **inside** `try` regions based on desired exception semantics.
+3. Preserve the value sitting on the operand stack before `ireturn`. To call a logger, save the return value into a dedicated local slot or use valid stack operations and then restore the stack.
+4. If branches or handlers are moved, rebind labels and generate stack maps with matching types/targets.
+5. Run `ClassFile.verify`, `javap -v`, and unit tests covering both success and exception paths.
+6. Measure instrumentation overhead after verifying correctness. Calling a logger on hot paths can impact throughput even when bytecode is valid.
 
-**Ví dụ tư duy:** Trước transform, một phương thức có thể có `goto L_exit` tới block trả về. Sau transform, nếu chèn logging vào đầu `L_exit`, mọi nhánh nhảy tới label đó sẽ log. Nếu logging được đặt **sau** một lệnh `ireturn`, nó không chạy; trình sinh stack map còn có thể coi đoạn code đó là unreachable. Chính xác vị trí label quan trọng hơn vẻ ngoài của mã nguồn được decompile.
+**Mental check:** Before transformation, a method might have `goto L_exit` jumping to a return block. After transformation, inserting logging at the top of `L_exit` ensures every branch jumping to that label logs. If logging is placed **after** an `ireturn` instruction, it never executes; the stack map generator may even flag it as unreachable. Exact label placement matters more than how decompiled source looks.
 
-## 12. Bài tập và bộ kiểm tra chất lượng
+## 12. Exercises and Quality Checklist
 
-1. Sửa `nonNegative` thành `absoluteOrZero`: kiểm tra số âm rồi biến đổi, nhưng xác định chính sách đặc biệt cho `Integer.MIN_VALUE` trước khi dùng `Math.abs` để tránh tràn.
-2. Thêm phương thức `isZero(int)` trả `1` nếu giá trị bằng 0, ngược lại trả `0`, dùng `ifeq` và hai nhánh `ireturn`. Xác minh stack rỗng ở target.
-3. Thử bỏ `labelBinding(nonNegative)` trong ví dụ generator. Ghi nhận lỗi API khi sinh class rồi khôi phục label.
-4. Trong `divideOrMinusOne`, thay `code.pop()` bằng `code.astore(2)`; kiểm tra handler hoạt động. Sau đó cố ý bỏ cả hai cách tiêu thụ ngoại lệ, xem vì sao stack không hợp lệ trước `ireturn`.
-5. Di chuyển `start`/`end` để chỉ bảo vệ `idiv` (thay vì cả vùng load + div); xác nhận kết quả vẫn đúng khi chia cho 0 và đọc bảng `Exception table`.
-6. Dùng `ClassFile.of(ClassFile.StackMapsOption.STACK_MAPS_WHEN_REQUIRED)` thay `GENERATE_STACK_MAPS`; so sánh kết quả cùng hành vi, tránh suy ra hiệu năng chỉ từ ví dụ nhỏ.
-7. Dùng `javap -v` để nhận biết major version, BCI của branch, exception table và stack map frames. Ghi nhận các thông tin đó có thể đổi theo JDK/generator.
-8. Thử build bằng JDK 25/27 nhưng chạy class sinh trên JDK cũ hơn: giải thích `UnsupportedClassVersionError` và hướng đặt version đích đúng cách.
-9. Chọn một phương thức trong dự án có `try/catch/finally`, mô tả các vùng `[start, end)` và các đường nhảy, trước khi cân nhắc bất kỳ biến đổi bytecode nào.
+1. Modify `nonNegative` into `absoluteOrZero`: test for negative values and negate, while defining an explicit policy for `Integer.MIN_VALUE` before using `Math.abs` to avoid overflow.
+2. Add an `isZero(int)` method returning `1` if zero and `0` otherwise, using `ifeq` and two `ireturn` branches. Verify the stack is empty at the target.
+3. Try removing `labelBinding(nonNegative)` in the generator example. Record the API error during class generation, then restore the label.
+4. In `divideOrMinusOne`, replace `code.pop()` with `code.astore(2)`; verify the handler works. Then intentionally omit both ways of consuming the exception and observe why the stack is invalid before `ireturn`.
+5. Move `start`/`end` to protect only `idiv` (instead of both load + div); confirm the result remains correct on division by 0 and inspect the `Exception table`.
+6. Use `ClassFile.of(ClassFile.StackMapsOption.STACK_MAPS_WHEN_REQUIRED)` instead of `GENERATE_STACK_MAPS`; compare output and behavior, avoiding drawing performance conclusions from a tiny example alone.
+7. Use `javap -v` to inspect major version, branch BCIs, exception table, and stack map frames. Note that these details can vary by JDK/generator.
+8. Try building with JDK 25/27 while running the generated class on an older JDK: explain `UnsupportedClassVersionError` and how to set the target version properly.
+9. Pick a method in your project containing `try/catch/finally`, and map out its `[start, end)` regions and jump paths before considering any bytecode transformation.
 
-## 13. Nguồn chính thức và tài liệu đối chiếu
+## 13. Official Sources and References
 
-- [OpenJDK JEP 484 — Class-File API (JDK 24)](https://openjdk.org/jeps/484): mốc final và phạm vi API.
-- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): mô hình và các option mặc định.
-- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): `build`, `parse`, `verify`, các option và class-file version.
+- [OpenJDK JEP 484 — Class-File API (JDK 24)](https://openjdk.org/jeps/484): final milestone and API scope.
+- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): models and default options.
+- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): `build`, `parse`, `verify`, options, and class-file versions.
 - [Oracle JDK 24 — `CodeBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html): `newLabel`, `labelBinding`, branch opcodes, `trying`, `exceptionCatch`.
-- [Oracle JDK 24 — `Label`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Label.html): cách đọc và bind label.
-- [Oracle JDK 24 — `ExceptionCatch`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/ExceptionCatch.html): entry trong exception table.
-- [Oracle JDK 24 — `ClassFile.StackMapsOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html): default, generation, drop, yêu cầu verifier.
-- [Oracle JDK 24 — `StackMapTableAttribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/StackMapTableAttribute.html): thuộc tính stack map và phụ thuộc labels.
-- [Oracle JDK 27 — `CodeBuilder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) và [`StackMapsOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html): đối chiếu API hiện hành.
-- [Java Virtual Machine Specification, `4.7.3 Code Attribute](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7.3), [`4.7.4 StackMapTable](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7.4) và [`4.10.1 Type Checking](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.10.1): nền tảng verification.
+- [Oracle JDK 24 — `Label`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Label.html): reading and binding labels.
+- [Oracle JDK 24 — `ExceptionCatch`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/ExceptionCatch.html): exception table entry.
+- [Oracle JDK 24 — `ClassFile.StackMapsOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html): default, generation, drop, verifier requirements.
+- [Oracle JDK 24 — `StackMapTableAttribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/StackMapTableAttribute.html): stack map attribute and label dependencies.
+- [Oracle JDK 27 — `CodeBuilder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) and [`StackMapsOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html): cross-checking current APIs.
+- [Java Virtual Machine Specification, §4.7.3 Code Attribute](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7.3), [§4.7.4 StackMapTable](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7.4), and [§4.10.1 Type Checking](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.10.1): verification foundations.
 
-**Ghi nhớ:** `Label` mô tả vị trí logic; `BranchInstruction` và `ExceptionCatch` cùng trỏ đến các vị trí đó; `StackMapTable` mô tả kiểu tại những điểm quan trọng để JVM xác minh mã. Khi tạo hoặc biến đổi bytecode, hãy quản lý **label, operand stack, handler và stack maps như một hệ thống liên quan**, để Class-File API sinh/tái sử dụng frame theo hợp đồng, rồi xác minh bằng `ClassFile.verify` và thực thi trên JVM mục tiêu. Class-File API **đã final từ JDK 24** và còn phù hợp trên các JDK mới.
-
+**Key takeaway:** `Label` describes a logical position; `BranchInstruction` and `ExceptionCatch` both point to these positions; `StackMapTable` describes types at key points so the JVM can verify the code. When generating or transforming bytecode, manage **labels, operand stack, handlers, and stack maps as an interconnected system**, let the Class-File API generate/reuse frames per its contract, then verify with `ClassFile.verify` and execute on the target JVM. The Class-File API **has been final since JDK 24** and remains relevant on newer JDKs.

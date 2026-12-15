@@ -1,14 +1,14 @@
-# Objects.checkFromIndexSize với long và kiểm tra tràn phép cộng
+# Objects.checkFromIndexSize with long and Addition Overflow Checking
 
-## 1. Vì sao cần kiểm tra phạm vi theo vị trí và kích thước?
+## 1. Why Check Ranges by Position and Size?
 
-Một thao tác xử lý dữ liệu thường được mô tả bằng vị trí bắt đầu và số lượng phần tử cần đọc hoặc ghi. Ví dụ, đọc 512 byte bắt đầu tại offset 2.000.000.000 trong một tệp. Khi đó ta có:
+A data processing operation is often described by a starting position and the number of elements to read or write. For example, reading 512 bytes starting at offset 2,000,000,000 in a file. Here we have:
 
-- `fromIndex`: vị trí bắt đầu.
-- `size`: số phần tử hoặc số byte cần xử lý.
-- `length`: tổng độ dài hợp lệ của vùng dữ liệu.
+- `fromIndex`: the starting position.
+- `size`: the number of elements or bytes to process.
+- `length`: the total valid length of the data region.
 
-Java cung cấp `Objects.checkFromIndexSize(long, long, long)` để kiểm tra ba giá trị này trong miền `long`. Overload nhận `long` có từ Java 16 và vẫn hữu ích với offset tệp hoặc cấu trúc dữ liệu có chỉ số logic lớn.
+Java provides `Objects.checkFromIndexSize(long, long, long)` to validate these three values in the `long` domain. The `long` overload has existed since Java 16 and remains useful for file offsets or data structures with large logical indices.
 
 ~~~java
 import java.util.Objects;
@@ -21,22 +21,22 @@ long checkedPosition =
     Objects.checkFromIndexSize(position, requestedBytes, fileSize);
 ~~~
 
-Nếu phạm vi hợp lệ, phương thức trả về `fromIndex`. Nếu vị trí, kích thước hoặc độ dài không hợp lệ, nó ném `IndexOutOfBoundsException`.
+If the range is valid, the method returns `fromIndex`. If the position, size, or length is invalid, it throws `IndexOutOfBoundsException`.
 
-Điểm quan trọng là kiểm tra phạm vi mà không phải tự tính `fromIndex + size` trước khi xác thực. Phép cộng số nguyên `long` có thể overflow và tạo ra kết quả âm hoặc một giá trị nhỏ hơn thực tế. Dùng API kiểm tra phạm vi giúp tránh lỗi này.
+The key point is checking the range without manually computing `fromIndex + size` before validation. `long` integer addition can overflow and produce a negative result or a value smaller than the actual sum. Using the range-checking API avoids this bug.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu điều kiện hợp lệ của `checkFromIndexSize(long, long, long)`.
-- Phân biệt vị trí bắt đầu với số lượng phần tử.
-- Hiểu vì sao phép cộng `fromIndex + size` có thể overflow.
-- Kiểm tra range an toàn trước khi tính cận trên.
-- Dùng `Math.addExact` khi thật sự cần tính end offset.
-- Áp dụng cho array, `ByteBuffer`, `FileChannel` và abstraction có offset kiểu `long`.
+- Understand the validity conditions of `checkFromIndexSize(long, long, long)`.
+- Distinguish starting position from element count.
+- Understand why `fromIndex + size` can overflow.
+- Validate ranges safely before computing an upper bound.
+- Use `Math.addExact` when computing the end offset is truly needed.
+- Apply this to arrays, `ByteBuffer`, `FileChannel`, and abstractions with `long` offsets.
 
-## 2. Cú pháp và điều kiện hợp lệ
+## 2. Syntax and Validity Conditions
 
-Chữ ký overload long:
+The long overload signature:
 
 ~~~java
 long Objects.checkFromIndexSize(
@@ -46,7 +46,7 @@ long Objects.checkFromIndexSize(
 )
 ~~~
 
-Phạm vi được mô tả là `[fromIndex, fromIndex + size)`. Điều kiện hợp lệ tương đương:
+The described range is `[fromIndex, fromIndex + size)`. The equivalent validity conditions are:
 
 \[
 0 \le fromIndex \le length
@@ -56,24 +56,24 @@ Phạm vi được mô tả là `[fromIndex, fromIndex + size)`. Điều kiện 
 0 \le size \le length - fromIndex
 \]
 
-Trong đó:
+Where:
 
-- `fromIndex` là vị trí bắt đầu và được bao gồm.
-- `size` là số phần tử cần xử lý, không phải chỉ số cuối.
-- `length` là độ dài vùng dữ liệu.
-- Cận trên là vị trí ngay sau phần tử cuối, không được bao gồm.
-- Giá trị trả về là `fromIndex` nếu phạm vi hợp lệ.
+- `fromIndex` is the starting position, inclusive.
+- `size` is the number of elements to process, not the last index.
+- `length` is the length of the data region.
+- The upper bound is the position immediately after the last element, exclusive.
+- The return value is `fromIndex` if the range is valid.
 
-Ví dụ:
+Example:
 
 ~~~java
 long start = Objects.checkFromIndexSize(3L, 4L, 10L);
 long endExclusive = start + 4L;
 ~~~
 
-Phạm vi được kiểm tra là `[3, 7)`, bao gồm các vị trí 3, 4, 5 và 6. Số phần tử là 4.
+The checked range is `[3, 7)`, containing positions 3, 4, 5, and 6. The element count is 4.
 
-Các điều kiện không hợp lệ gồm:
+Invalid conditions include:
 
 - `fromIndex < 0`.
 - `size < 0`.
@@ -81,13 +81,13 @@ Các điều kiện không hợp lệ gồm:
 - `fromIndex > length`.
 - `size > length - fromIndex`.
 
-Nếu một trong các điều kiện trên xảy ra, phương thức ném `IndexOutOfBoundsException`. Không dựa vào chuỗi message cụ thể của exception để điều khiển nghiệp vụ.
+If any of these conditions occur, the method throws `IndexOutOfBoundsException`. Do not rely on the specific exception message string to drive business logic.
 
-## 3. Phân biệt size với chỉ số cuối
+## 3. Distinguishing size from the Last Index
 
-`size` biểu diễn số lượng phần tử cần xử lý. Nó không phải index cuối cùng và cũng không phải cận trên.
+`size` represents the count of elements to process. It is neither the last index nor the upper bound.
 
-Giả sử:
+Suppose:
 
 ~~~java
 long fromIndex = 3;
@@ -95,43 +95,43 @@ long size = 4;
 long length = 10;
 ~~~
 
-Phạm vi tương ứng là `[3, 7)`:
+The corresponding range is `[3, 7)`:
 
-| Vị trí | Có thuộc phạm vi? |
+| Position | Included in range? |
 | ---: | --- |
-| 2 | Không |
-| 3 | Có |
-| 4 | Có |
-| 5 | Có |
-| 6 | Có |
-| 7 | Không |
+| 2 | No |
+| 3 | Yes |
+| 4 | Yes |
+| 5 | Yes |
+| 6 | Yes |
+| 7 | No |
 
-Có thể tính cận trên sau khi xác thực:
+You can compute the upper bound after validation:
 
 ~~~java
 long checkedFrom = Objects.checkFromIndexSize(fromIndex, size, length);
 long endExclusive = checkedFrom + size;
 ~~~
 
-Vì phạm vi đã hợp lệ nên `checkedFrom + size` không vượt `length`. Nếu cần thể hiện rõ phép cộng phải kiểm tra overflow, dùng `Math.addExact`:
+Because the range is already valid, `checkedFrom + size` cannot exceed `length`. If you want to explicitly express overflow-checked addition, use `Math.addExact`:
 
 ~~~java
 long endExclusive = Math.addExact(checkedFrom, size);
 ~~~
 
-Không nhầm ba cách biểu diễn:
+Do not confuse the three representations:
 
-| Dữ liệu đầu vào | API phù hợp |
+| Input data | Appropriate API |
 | --- | --- |
-| Một phần tử tại index | `Objects.checkIndex(index, length)` |
-| Hai mốc bắt đầu và kết thúc | `Objects.checkFromToIndex(from, to, length)` |
-| Vị trí bắt đầu và số lượng | `Objects.checkFromIndexSize(from, size, length)` |
+| A single element at an index | `Objects.checkIndex(index, length)` |
+| Start and end endpoints | `Objects.checkFromToIndex(from, to, length)` |
+| Start position and count | `Objects.checkFromIndexSize(from, size, length)` |
 
-Chọn API dựa trên dạng dữ liệu đang có sẽ giúp tránh tự chuyển đổi range không cần thiết.
+Choosing the API based on the available input form avoids unnecessary manual range conversions.
 
-## 4. Khoảng rỗng và các trường hợp biên
+## 4. Empty Ranges and Boundary Cases
 
-`size = 0` biểu diễn một phạm vi rỗng. Phạm vi rỗng hợp lệ nếu `fromIndex` nằm trong khoảng từ 0 đến `length`, kể cả vị trí ngay sau phần tử cuối.
+`size = 0` represents an empty range. An empty range is valid if `fromIndex` is between 0 and `length`, including the position immediately after the last element.
 
 ~~~java
 long start = Objects.checkFromIndexSize(10L, 0L, 10L);
@@ -139,30 +139,30 @@ long start = Objects.checkFromIndexSize(10L, 0L, 10L);
 System.out.println(start); // 10
 ~~~
 
-Đây là phạm vi `[10, 10)`. Nó không chứa phần tử nào, nhưng là một vị trí bắt đầu hợp lệ cho thao tác không xử lý dữ liệu.
+This is the range `[10, 10)`. It contains no elements, yet it is a valid starting position for a zero-element operation.
 
-Bảng trường hợp biên với `length = 10`:
+Boundary table with `length = 10`:
 
-| fromIndex | size | Kết quả | Giải thích |
+| fromIndex | size | Result | Explanation |
 | ---: | ---: | --- | --- |
-| 0 | 10 | Hợp lệ | Bao phủ toàn bộ vùng. |
-| 3 | 4 | Hợp lệ | Bao phủ vị trí 3 đến 6. |
-| 9 | 1 | Hợp lệ | Chỉ bao phủ phần tử cuối. |
-| 10 | 0 | Hợp lệ | Khoảng rỗng ở cuối. |
-| 0 | 0 | Hợp lệ | Khoảng rỗng ở đầu. |
-| 10 | 1 | Không hợp lệ | Không còn phần tử tại vị trí 10. |
-| 11 | 0 | Không hợp lệ | Vị trí bắt đầu đã vượt length. |
-| -1 | 1 | Không hợp lệ | Vị trí bắt đầu âm. |
-| 3 | -1 | Không hợp lệ | Kích thước âm. |
-| 0 | 11 | Không hợp lệ | Kích thước vượt độ dài. |
+| 0 | 10 | Valid | Covers the entire region. |
+| 3 | 4 | Valid | Covers positions 3 through 6. |
+| 9 | 1 | Valid | Covers only the last element. |
+| 10 | 0 | Valid | Empty range at the end. |
+| 0 | 0 | Valid | Empty range at the start. |
+| 10 | 1 | Invalid | No element exists at position 10. |
+| 11 | 0 | Invalid | Start position already exceeds length. |
+| -1 | 1 | Invalid | Negative start position. |
+| 3 | -1 | Invalid | Negative size. |
+| 0 | 11 | Invalid | Size exceeds length. |
 
-Khoảng rỗng không có nghĩa mọi vị trí bất kỳ đều hợp lệ. `fromIndex` vẫn phải nằm trong `[0, length]`.
+An empty range does not mean any arbitrary position is valid. `fromIndex` must still lie within `[0, length]`.
 
-## 5. Vì sao fromIndex + size có thể overflow?
+## 5. Why Can fromIndex + size Overflow?
 
-Kiểu `long` có giá trị lớn nhất là `Long.MAX_VALUE`. Phép cộng số nguyên trong Java không tự ném exception khi kết quả vượt giới hạn; nó giữ lại các bit thấp và có thể tạo ra một giá trị âm.
+The `long` type has a maximum value of `Long.MAX_VALUE`. Integer addition in Java does not throw an exception when the result exceeds the limit; it wraps around keeping the low-order bits and can produce a negative value.
 
-Ví dụ:
+Example:
 
 ~~~java
 long length = Long.MAX_VALUE;
@@ -171,27 +171,27 @@ long size = 10;
 
 long endExclusive = fromIndex + size;
 
-System.out.println(endExclusive); // Giá trị bị overflow, trở thành số âm.
-System.out.println(endExclusive <= length); // true, dù phạm vi vượt giới hạn.
+System.out.println(endExclusive); // Overflowed value, becomes negative.
+System.out.println(endExclusive <= length); // true, even though the range exceeds the limit.
 ~~~
 
-Phạm vi bắt đầu chỉ còn cách cận trên hợp lệ 4 đơn vị, nhưng yêu cầu xử lý 10 đơn vị. Range thực tế không hợp lệ vì nó vượt quá `length`.
+The range starts only 4 units before the valid upper limit, yet requests processing 10 units. The actual range is invalid because it exceeds `length`.
 
-Điều kiện tự viết sau đây không an toàn:
+The following hand-written condition is unsafe:
 
 ~~~java
 if (fromIndex + size <= length) {
-    // Có thể chấp nhận nhầm một phạm vi đã overflow.
+    // May mistakenly accept an overflowed range.
 }
 ~~~
 
-Trong ví dụ, phép cộng bị overflow thành số âm. Giá trị âm vẫn nhỏ hơn `length`, khiến điều kiện có thể trả về `true` dù yêu cầu vượt giới hạn.
+In the example, the addition overflows to a negative number. That negative value is still less than `length`, causing the condition to evaluate to `true` even though the request is out of bounds.
 
-Đây là lỗi logic nghiêm trọng vì phép kiểm tra có vẻ hợp lệ nhưng đã mất thông tin về giá trị toán học ban đầu.
+This is a severe logic bug because the check appears valid while losing the original mathematical value.
 
-## 6. Dùng checkFromIndexSize thay cho phép cộng trước kiểm tra
+## 6. Using checkFromIndexSize Instead of Pre-Check Addition
 
-Hãy truyền trực tiếp vị trí, kích thước và độ dài vào API:
+Pass the position, size, and length directly to the API:
 
 ~~~java
 import java.util.Objects;
@@ -207,7 +207,7 @@ class RangeValidator {
 }
 ~~~
 
-Kiểm tra trường hợp gây overflow ở phần trước:
+Testing the overflow case from the previous section:
 
 ~~~java
 long length = Long.MAX_VALUE;
@@ -217,9 +217,9 @@ long size = 10;
 long checked = Objects.checkFromIndexSize(fromIndex, size, length);
 ~~~
 
-Lệnh trên ném `IndexOutOfBoundsException` vì không thể chứa đủ 10 phần tử từ vị trí bắt đầu đã cho trong vùng có độ dài `Long.MAX_VALUE`.
+This call throws `IndexOutOfBoundsException` because 10 elements cannot fit starting from the given position within a region of length `Long.MAX_VALUE`.
 
-Về mặt logic, sau khi xác nhận `length` và `fromIndex` không âm, có thể kiểm tra bằng phép trừ:
+Logically, after confirming `length` and `fromIndex` are non-negative, you can check using subtraction:
 
 ~~~java
 static boolean isRangeValid(
@@ -235,15 +235,15 @@ static boolean isRangeValid(
 }
 ~~~
 
-Phép trừ `length - fromIndex` chỉ được thực hiện sau khi các giá trị không âm và `fromIndex <= length` đã được xác nhận. Khi đó phép trừ không overflow.
+The subtraction `length - fromIndex` is only performed after confirming non-negative values and `fromIndex <= length`. Under those conditions, the subtraction cannot overflow.
 
-Trong code ứng dụng, nên ưu tiên `Objects.checkFromIndexSize` để dùng chung quy tắc chuẩn của JDK và nhận exception nhất quán. Hàm boolean trên chỉ minh họa cách viết điều kiện an toàn khi thật sự cần kết quả đúng/sai.
+In application code, prefer `Objects.checkFromIndexSize` to follow the standard JDK rules and produce consistent exceptions. The boolean helper above only illustrates how to write a safe condition when a true/false result is genuinely needed.
 
-## 7. Khi nào dùng Math.addExact?
+## 7. When to Use Math.addExact?
 
-Sau khi range đã được xác thực, đôi khi ứng dụng cần biết cận trên độc quyền để truyền cho một API khác hoặc lưu metadata.
+After the range is validated, an application sometimes needs the exclusive upper bound to pass to another API or store as metadata.
 
-Có thể dùng:
+You can use:
 
 ~~~java
 long checkedFrom =
@@ -252,33 +252,33 @@ long checkedFrom =
 long endExclusive = Math.addExact(checkedFrom, size);
 ~~~
 
-`Math.addExact` trả về tổng nếu phép cộng không overflow; nếu overflow, nó ném `ArithmeticException`.
+`Math.addExact` returns the sum if the addition does not overflow; if it overflows, it throws `ArithmeticException`.
 
-Trong trường hợp này, range đã hợp lệ nên tổng không thể vượt `length` và không thể lớn hơn `Long.MAX_VALUE`. Dùng `addExact` làm rõ ý định tính toán an toàn, đồng thời bảo vệ nếu logic xung quanh thay đổi về sau.
+In this case, because the range is already valid, the sum cannot exceed `length` or `Long.MAX_VALUE`. Using `addExact` clarifies the intent of overflow-safe arithmetic while guarding against future changes to surrounding logic.
 
-Không dùng `Math.addExact(fromIndex, size)` như một phép thay thế hoàn toàn cho range validation. Phép cộng không overflow vẫn có thể tạo ra một cận trên lớn hơn `length`:
+Do not use `Math.addExact(fromIndex, size)` as a full replacement for range validation. An addition that does not overflow can still produce an upper bound larger than `length`:
 
 ~~~java
 long length = 100;
 long fromIndex = 90;
 long size = 20;
 
-long endExclusive = Math.addExact(fromIndex, size); // 110, không overflow.
+long endExclusive = Math.addExact(fromIndex, size); // 110, no overflow.
 ~~~
 
-Tổng 110 vẫn nằm ngoài vùng có độ dài 100. Vì vậy, cần kiểm tra cả tính hợp lệ của range, không chỉ kiểm tra overflow.
+The sum 110 still falls outside a region of length 100. Therefore, you must check range validity, not merely overflow.
 
-Quy trình phù hợp:
+The proper workflow:
 
-1. Kiểm tra `fromIndex`, `size` và `length` bằng `checkFromIndexSize`.
-2. Chỉ sau khi hợp lệ mới tính cận trên nếu cần.
-3. Dùng `Math.addExact` khi muốn biểu đạt rõ phép cộng có kiểm soát overflow.
+1. Check `fromIndex`, `size`, and `length` using `checkFromIndexSize`.
+2. Compute the upper bound only after validation if needed.
+3. Use `Math.addExact` when you want to explicitly express overflow-checked addition.
 
-## 8. Kiểm tra range trước khi ép long về int
+## 8. Checking Ranges Before Casting long to int
 
-Một số API nhận index và size kiểu `int`, trong khi dữ liệu đầu vào của ứng dụng có thể là `long`. Hãy kiểm tra trong miền long trước, sau đó mới chuyển kiểu.
+Some APIs accept `int` indices and sizes, while application input may be `long`. Validate in the long domain first, then convert types.
 
-Ví dụ với mảng byte:
+Example with a byte array:
 
 ~~~java
 import java.util.Arrays;
@@ -304,21 +304,21 @@ class ByteArraySlices {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-- `data.length` được chuyển sang `long` để gọi overload tương ứng.
-- `checkFromIndexSize` xác nhận toàn bộ vùng nằm trong mảng.
-- Chỉ sau khi xác thực mới chuyển cận dưới và cận trên về `int`.
-- `Math.toIntExact` ném `ArithmeticException` nếu giá trị không thể biểu diễn bằng `int`.
-- Vì range nằm trong mảng nên các vị trí hợp lệ có thể chuyển về miền index của mảng.
+- `data.length` is converted to `long` to invoke the matching overload.
+- `checkFromIndexSize` confirms the entire region fits within the array.
+- Only after validation are the lower and upper bounds converted to `int`.
+- `Math.toIntExact` throws `ArithmeticException` if a value cannot be represented as `int`.
+- Because the range lies within the array, valid positions can be converted to the array's index range.
 
-Không ép `fromIndex` hoặc `size` về `int` trước khi kiểm tra. Việc thu hẹp sớm có thể làm mất bit cao và biến một đầu vào lớn thành một giá trị nhỏ có vẻ hợp lệ.
+Do not cast `fromIndex` or `size` to `int` before checking. Early narrowing can drop high-order bits and turn a large input into a small, seemingly valid value.
 
-Ví dụ này không mở rộng giới hạn mảng Java. Nó chỉ xử lý đầu vào kiểu `long` một cách an toàn trước khi gọi API array dùng `int`.
+This example does not extend Java array limits. It only handles `long` inputs safely before calling `int`-based array APIs.
 
-## 9. Ứng dụng với offset tệp và FileChannel
+## 9. Applying It to File Offsets and FileChannel
 
-`FileChannel` dùng vị trí tệp kiểu `long`. Khi đọc một vùng có vị trí bắt đầu và số byte yêu cầu, có thể kiểm tra bằng `checkFromIndexSize`:
+`FileChannel` uses `long` file positions. When reading a region with a starting position and requested byte count, you can validate with `checkFromIndexSize`:
 
 ~~~java
 import java.io.IOException;
@@ -345,29 +345,29 @@ class FileRangeReader {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `channel.size()` trả về độ dài tệp kiểu `long`.
-2. `target.remaining()` cho biết số byte còn có thể ghi vào buffer; giá trị này có kiểu `int`.
-3. Chuyển số byte cần đọc sang `long` để kiểm tra cùng offset và kích thước tệp.
-4. `checkFromIndexSize` xác thực toàn bộ range dự kiến.
-5. `channel.read(target, checkedPosition)` nhận offset kiểu `long`.
+1. `channel.size()` returns the file length as a `long`.
+2. `target.remaining()` reports how many bytes can still be written into the buffer; this value is an `int`.
+3. Convert the requested byte count to `long` to validate alongside the offset and file size.
+4. `checkFromIndexSize` validates the entire intended range.
+5. `channel.read(target, checkedPosition)` accepts a `long` offset.
 
-Tên `readOnce` nhấn mạnh rằng một lần gọi `FileChannel.read` có thể đọc ít byte hơn số lượng yêu cầu. Nếu ứng dụng cần đọc đủ, phải lặp và xử lý partial read, EOF và lỗi I/O.
+The name `readOnce` emphasizes that a single call to `FileChannel.read` may read fewer bytes than requested. If the application needs to read all bytes, it must loop and handle partial reads, EOF, and I/O errors.
 
-Việc kiểm tra cũng không khóa tệp. Nếu một tiến trình khác thay đổi kích thước tệp sau khi kiểm tra, thao tác đọc có thể cho kết quả khác với dự kiến. Range validation là bước kiểm tra đầu vào, không phải cơ chế đồng bộ file.
+Validation also does not lock the file. If another process changes the file size after validation, the read operation may produce results different from expected. Range validation is an input check, not a file synchronization mechanism.
 
-`ByteBuffer` vẫn có capacity, position và limit kiểu `int`. Overload long chỉ phù hợp với offset tệp và range logic; nó không biến buffer thành vùng nhớ có kích thước long.
+`ByteBuffer` still has `int` capacity, position, and limit. Long overloads are only suitable for file offsets and logical ranges; they do not turn a buffer into a long-sized memory region.
 
-## 10. So sánh ba phương thức kiểm tra
+## 10. Comparing the Three Checking Methods
 
-| Phương thức | Dữ liệu đầu vào | Dùng khi |
+| Method | Input data | Use when |
 | --- | --- | --- |
-| `Objects.checkIndex(index, length)` | Một index | Kiểm tra một phần tử. |
-| `Objects.checkFromToIndex(from, to, length)` | Hai đầu mút | Đã biết cận dưới và cận trên độc quyền. |
-| `Objects.checkFromIndexSize(from, size, length)` | Vị trí bắt đầu và số lượng | Đã biết điểm bắt đầu và số phần tử cần xử lý. |
+| `Objects.checkIndex(index, length)` | One index | Checking a single element. |
+| `Objects.checkFromToIndex(from, to, length)` | Two endpoints | Lower bound and exclusive upper bound are known. |
+| `Objects.checkFromIndexSize(from, size, length)` | Start position and count | Start point and number of elements to process are known. |
 
-Ví dụ hai cách biểu diễn cùng một vùng:
+Example of two ways to represent the same region:
 
 ~~~java
 long from = 4;
@@ -379,39 +379,39 @@ Objects.checkFromToIndex(from, to, length);
 Objects.checkFromIndexSize(from, size, length);
 ~~~
 
-Cả hai cùng kiểm tra vùng `[4, 9)`. Khác biệt là dạng đầu vào: một bên nhận `to`, bên còn lại nhận `size`.
+Both check the region `[4, 9)`. The difference is the input form: one takes `to`, the other takes `size`.
 
-Nếu chỉ có `from` và `size`, đừng tự tính `to = from + size` trước khi kiểm tra. Hãy gọi `checkFromIndexSize` trực tiếp.
+If you only have `from` and `size`, do not compute `to = from + size` manually before checking. Call `checkFromIndexSize` directly.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-1. **Dùng `fromIndex + size <= length` trước khi kiểm tra:** phép cộng có thể overflow. Dùng `Objects.checkFromIndexSize`.
-2. **Nhầm size với index cuối:** size là số lượng phần tử; range là `[fromIndex, fromIndex + size)`.
-3. **Quên kiểm tra size âm:** size phải lớn hơn hoặc bằng 0.
-4. **Cho rằng fromIndex bằng length luôn không hợp lệ:** nó hợp lệ khi size bằng 0, tạo khoảng rỗng ở cuối.
-5. **Cho rằng `Math.addExact` thay thế range validation:** phép cộng không overflow vẫn có thể vượt length.
-6. **Ép long về int trước khi xác thực:** có thể làm mất bit cao. Kiểm tra trong miền long trước rồi mới dùng `Math.toIntExact`.
-7. **Cho rằng overload long làm array hoặc `ByteBuffer` lớn hơn:** API kiểm tra chỉ xác thực range số học; cấu trúc đích vẫn có giới hạn riêng.
-8. **Cho rằng range hợp lệ đảm bảo I/O đọc đủ:** vẫn cần xử lý partial read, EOF và lỗi I/O.
-9. **Tự viết phép kiểm tra subtraction khi chưa xác thực đầu vào:** chỉ tính `length - fromIndex` sau khi bảo đảm các giá trị không âm và `fromIndex <= length`.
-10. **Phụ thuộc vào exception message:** chỉ dựa vào loại exception và hợp đồng API.
+1. **Using `fromIndex + size <= length` before checking:** the addition can overflow. Use `Objects.checkFromIndexSize`.
+2. **Confusing size with the last index:** size is the element count; the range is `[fromIndex, fromIndex + size)`.
+3. **Forgetting to reject negative size:** size must be greater than or equal to 0.
+4. **Assuming `fromIndex == length` is always invalid:** it is valid when size is 0, forming an empty range at the end.
+5. **Assuming `Math.addExact` replaces range validation:** a non-overflowing addition can still exceed length.
+6. **Casting long to int before validation:** this can lose high-order bits. Check in the long domain first, then use `Math.toIntExact`.
+7. **Assuming long overloads make arrays or `ByteBuffer` larger:** checking APIs only validate arithmetic ranges; target structures keep their own limits.
+8. **Assuming a valid range guarantees complete I/O reads:** you still need to handle partial reads, EOF, and I/O errors.
+9. **Writing a subtraction check without validating inputs first:** only compute `length - fromIndex` after ensuring non-negative values and `fromIndex <= length`.
+10. **Relying on exception messages:** depend only on the exception type and API contract.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Viết method nhận `long fromIndex`, `long size`, `long length`; dùng `Objects.checkFromIndexSize` và trả về vị trí bắt đầu đã xác thực.
-2. Với `length = 100`, xác định các cặp `(fromIndex, size)` hợp lệ: `(0, 100)`, `(90, 10)`, `(100, 0)`, `(100, 1)`, `(101, 0)`, `(-1, 1)`.
-3. Dùng `Long.MAX_VALUE` để tạo ví dụ mà `fromIndex + size` overflow. Giải thích vì sao điều kiện `fromIndex + size <= length` có thể chấp nhận sai.
-4. Viết hàm boolean kiểm tra range bằng điều kiện `size <= length - fromIndex`, bảo đảm kiểm tra các giá trị không âm trước phép trừ.
-5. Sau khi range hợp lệ, tính `endExclusive` bằng `Math.addExact`.
-6. Viết method nhận `byte[]` cùng hai tham số `long`; kiểm tra trước khi chuyển sang `int` để sao chép một đoạn.
-7. Viết method đọc một đoạn tệp bằng `FileChannel`, dùng `channel.size()` và `checkFromIndexSize`.
-8. Giải thích vì sao `Math.addExact` phát hiện overflow nhưng không tự phát hiện range vượt `length`.
+1. Write a method accepting `long fromIndex`, `long size`, and `long length`; use `Objects.checkFromIndexSize` and return the validated start position.
+2. With `length = 100`, identify the valid `(fromIndex, size)` pairs: `(0, 100)`, `(90, 10)`, `(100, 0)`, `(100, 1)`, `(101, 0)`, `(-1, 1)`.
+3. Use `Long.MAX_VALUE` to construct an example where `fromIndex + size` overflows. Explain why `fromIndex + size <= length` can falsely accept it.
+4. Write a boolean function checking a range using `size <= length - fromIndex`, ensuring non-negative checks occur before subtraction.
+5. After validating a range, compute `endExclusive` using `Math.addExact`.
+6. Write a method taking `byte[]` and two `long` parameters; validate before converting to `int` to copy a slice.
+7. Write a method reading a file slice using `FileChannel`, `channel.size()`, and `checkFromIndexSize`.
+8. Explain why `Math.addExact` detects overflow but does not by itself detect a range exceeding `length`.
 
-## Ghi nhớ
+## Key Takeaways
 
-`Objects.checkFromIndexSize(long, long, long)` được bổ sung trong Java 16 để kiểm tra một vùng dữ liệu bằng vị trí bắt đầu, số lượng phần tử và độ dài kiểu `long`. Điều kiện hợp lệ là `fromIndex` và `size` không âm, `fromIndex` không vượt `length`, đồng thời `size` không vượt `length - fromIndex`. Phương thức trả về `fromIndex` nếu hợp lệ và ném `IndexOutOfBoundsException` nếu không hợp lệ. Tránh tự cộng `fromIndex + size` trước khi xác thực vì phép cộng `long` có thể overflow và làm điều kiện kiểm tra sai. Khi cần cận trên, hãy kiểm tra range trước rồi mới tính; `Math.addExact` hữu ích để biểu đạt phép cộng có kiểm soát nhưng không thay thế range validation. Với API chỉ nhận `int`, hãy xác thực trong miền `long` trước rồi mới thu hẹp bằng `Math.toIntExact`. Đây là API ổn định, tiếp tục hữu ích khi làm việc với offset tệp và dữ liệu lớn, trong khi array và `ByteBuffer` vẫn giữ giới hạn riêng.
+`Objects.checkFromIndexSize(long, long, long)` was added in Java 16 to check a data region using a `long` starting position, element count, and length. The validity conditions are non-negative `fromIndex` and `size`, `fromIndex` not exceeding `length`, and `size` not exceeding `length - fromIndex`. The method returns `fromIndex` if valid and throws `IndexOutOfBoundsException` if invalid. Avoid adding `fromIndex + size` manually before validation because `long` addition can overflow and invalidate the check condition. When an upper bound is needed, validate the range first before computing it; `Math.addExact` is useful for expressing checked addition but does not replace range validation. For APIs taking only `int`, validate in the `long` domain first and then narrow with `Math.toIntExact`. This is a stable API that continues to be useful when working with file offsets and large data, while arrays and `ByteBuffer` retain their own limits.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Java 16 API – Objects.checkFromIndexSize(long, long, long)](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/Objects.html#checkFromIndexSize(long,long,long))
 - [Java 16 API – Objects.checkFromToIndex(long, long, long)](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/Objects.html#checkFromToIndex(long,long,long))

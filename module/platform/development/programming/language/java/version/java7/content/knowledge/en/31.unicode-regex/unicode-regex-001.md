@@ -1,44 +1,44 @@
-# Nhóm bắt có tên và đọc kết quả theo tên trong Java Regex
+# Named Capturing Groups and Accessing Results by Name in Java Regex
 
-## Mục tiêu
+## Objective
 
-**Nhóm bắt có tên** (*named capturing group*) cho phép gắn tên có ý nghĩa cho phần dữ liệu khớp một biểu thức chính quy. Thay vì chỉ truy cập kết quả bằng `matcher.group(1)`, `matcher.group(2)`, ta dùng tên như `matcher.group("year")`. Cách này làm code dễ đọc, nhất là khi biểu thức có nhiều nhóm và cần chỉnh sửa cấu trúc sau này.
+A **named capturing group** lets you attach a meaningful name to the part of the input that matches a regular expression. Instead of accessing results only with `matcher.group(1)`, `matcher.group(2)`, you can use a name such as `matcher.group("year")`. This makes code easier to read, especially when a regex has many groups and its structure needs changes later.
 
-Ví dụ `(?<prefix>[A-Z]{2})-(?<year>\d{4})` khớp `HD-2026` và bắt được `prefix = "HD"`, `year = "2026"`. Nhóm có tên đã được hỗ trợ từ Java 7 và **vẫn được dùng trong các phiên bản Java hiện đại**. Bài này dùng các chương trình Java 17+ có thể tự biên dịch, bao gồm nội dung Unicode phù hợp với ngữ cảnh Regex Unicode.
+For example, `(?<prefix>[A-Z]{2})-(?<year>\d{4})` matches `HD-2026` and captures `prefix = "HD"`, `year = "2026"`. Named groups have been supported since Java 7 and **are still used in modern Java versions**. This lesson uses self-contained Java 17+ programs, including Unicode examples suited to the Unicode Regex context.
 
-## 1. Cú pháp và các API liên quan
+## 1. Syntax and Related APIs
 
-| Cú pháp / lời gọi | Vai trò |
+| Syntax / Call | Role |
 | --- | --- |
-| `(?<code>[A-Z]{2})` | Đặt tên `code` cho nhóm bắt hai chữ in hoa. |
-| `matcher.group("code")` | Đọc văn bản nhóm `code` đã bắt trong lần khớp thành công gần nhất. |
-| `matcher.start("code")` | Chỉ số bắt đầu của nhóm (tính cả vị trí này). |
-| `matcher.end("code")` | Chỉ số kết thúc của nhóm (không tính vị trí này). |
-| `\k<code>` | Tham chiếu ngược đến nội dung của nhóm `code` ngay **trong regex**. |
-| `${code}` | Chèn kết quả nhóm `code` vào **chuỗi thay thế** của `Matcher.replaceAll` hoặc `replaceFirst`. |
-| `(?:...)` | Gom một biểu thức con nhưng không tạo capturing group mới. |
+| `(?<code>[A-Z]{2})` | Names a capturing group `code` that matches two uppercase letters. |
+| `matcher.group("code")` | Reads the text captured by group `code` in the most recent successful match. |
+| `matcher.start("code")` | Start index of the group (inclusive). |
+| `matcher.end("code")` | End index of the group (exclusive). |
+| `\k<code>` | Backreference to the content of group `code` directly **inside the regex**. |
+| `${code}` | Inserts the result of group `code` into the **replacement string** of `Matcher.replaceAll` or `replaceFirst`. |
+| `(?:...)` | Groups a subexpression without creating a new capturing group. |
 
-Cấu trúc đầy đủ: `(?<tenNhom>regexCon)`. Tên nhóm bắt đầu bằng chữ cái ASCII `A-Z` hoặc `a-z`, các ký tự tiếp theo chỉ được là chữ cái ASCII hoặc chữ số `0-9`. Các tên `userId`, `year2` hợp lệ; `2year`, `user_id`, `tên` không hợp lệ. Trong một `Pattern` không được khai báo hai nhóm cùng tên. Đây là **quy định về tên nhóm**, không phải giới hạn nội dung nhóm được phép khớp: nhóm tên `name` vẫn bắt được chữ Unicode.
+Full structure: `(?<groupName>subRegex)`. A group name starts with an ASCII letter `A-Z` or `a-z`, and subsequent characters may only be ASCII letters or digits `0-9`. Names like `userId` and `year2` are valid; `2year`, `user_id`, and `tên` are invalid. Two groups with the same name cannot be declared in the same `Pattern`. This is a **rule for group names**, not a restriction on the content a group is allowed to match: a group named `name` can still capture Unicode letters.
 
-Nhóm có tên vẫn được **đánh số** theo thứ tự dấu ngoặc mở của capturing group. `group(0)` hay `group()` là toàn bộ phần khớp; `group(1)` là nhóm bắt thứ nhất. `(?:...)` không tham gia đánh số. Khi đã đặt tên, ưu tiên đọc bằng tên vì dễ bảo trì.
+Named groups are still **numbered** in the order of the opening parentheses of capturing groups. `group(0)` or `group()` is the entire matched region; `group(1)` is the first capturing group. `(?:...)` does not participate in numbering. Once a group is named, prefer reading by name for maintainability.
 
-Lưu ý phiên bản: nhóm có tên và `group(String)` có từ **Java 7**, còn `start(String)` và `end(String)` có từ **Java 8**. Tất cả vẫn được hỗ trợ.
+Version note: named groups and `group(String)` have existed since **Java 7**, while `start(String)` and `end(String)` were added in **Java 8**. All of them remain supported.
 
-### Hai lần escape khi viết regex trong Java String
+### Double Escaping When Writing Regex in a Java String
 
-Java string literal và regex đều dùng backslash. Vì vậy:
+Both Java string literals and regex use backslashes. Therefore:
 
-| Regex muốn chạy | Viết trong Java source |
+| Regex to run | Written in Java source |
 | --- | --- |
 | `\d{4}` | `"\\d{4}"` |
 | `\k<word>` | `"\\k<word>"` |
 | `\p{L}+` | `"\\p{L}+"` |
 
-Viết `"\d"` trong Java sẽ không biên dịch vì `\d` không phải Java string escape hợp lệ.
+Writing `"\d"` in Java will not compile because `\d` is not a valid Java string escape.
 
-## 2. Tìm nhiều kết quả và đọc theo tên
+## 2. Finding Multiple Matches and Reading by Name
 
-Lưu thành **`NamedGroupsDemo.java`**:
+Save as **`NamedGroupsDemo.java`**:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -64,34 +64,34 @@ public class NamedGroupsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 NamedGroupsDemo.java
 java NamedGroupsDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 HD-2026 | HD | 2026 | [0, 2)
 AB-2048 | AB | 2048 | [9, 11)
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-1. `Pattern.compile` tạo regex đã biên dịch, còn `pattern.matcher(input)` tạo `Matcher` gắn với chuỗi đầu vào.
-2. Mỗi lần gọi `find()` thành công, `Matcher` trỏ đến **đoạn con** tiếp theo phù hợp. Ở đây có hai đoạn: `HD-2026` và `AB-2048`.
-3. `group()` là toàn bộ đoạn khớp; `group("prefix")` trả `HD` hoặc `AB`; `group("year")` trả `2026` hoặc `2048`.
-4. Khoảng `[start, end)` bao gồm vị trí bắt đầu và loại trừ vị trí kết thúc. Vì vậy `AB` nằm ở `[9, 11)`.
+1. `Pattern.compile` creates a compiled regex, and `pattern.matcher(input)` creates a `Matcher` bound to the input string.
+2. Each time `find()` succeeds, the `Matcher` points to the next matching **subsequence**. Here there are two matches: `HD-2026` and `AB-2048`.
+3. `group()` is the entire matched subsequence; `group("prefix")` returns `HD` or `AB`; `group("year")` returns `2026` or `2048`.
+4. The interval `[start, end)` includes the start index and excludes the end index. Therefore `AB` is at `[9, 11)`.
 
-**Chọn cách khớp đúng:** `find()` tìm một đoạn con phù hợp; `matches()` yêu cầu **toàn bộ** chuỗi phù hợp; `lookingAt()` yêu cầu phù hợp từ đầu chuỗi nhưng không nhất thiết đến hết. Sau thao tác khớp thất bại, không được đọc các nhóm như thể đang có kết quả thành công.
+**Choosing the right matching method:** `find()` searches for a matching subsequence; `matches()` requires the **entire** string to match; `lookingAt()` requires a match starting at the beginning of the string but not necessarily reaching the end. After a failed match operation, you must not read groups as if a match had succeeded.
 
-## 3. Nhóm tùy chọn: `null` khác với `""`
+## 3. Optional Groups: `null` vs. `""`
 
-Khi nhóm `(?<name>...)` nằm trong một phần tùy chọn và **không tham gia** lần khớp, `group("name")` trả về `null`, còn `start("name")` và `end("name")` trả `-1`. Nếu nhóm thực sự tham gia nhưng **khớp chuỗi rỗng**, `group("name")` trả `""` và hai vị trí bằng nhau. Không nên gộp hai trường hợp.
+When a group `(?<name>...)` lies inside an optional part and **did not participate** in the match, `group("name")` returns `null`, while `start("name")` and `end("name")` return `-1`. If the group actually participated but **matched an empty string**, `group("name")` returns `""` and both indices are equal. Do not conflate these two cases.
 
-Lưu thành **`OptionalGroupDemo.java`**:
+Save as **`OptionalGroupDemo.java`**:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -115,7 +115,7 @@ public class OptionalGroupDemo {
 }
 ~~~
 
-Chạy `javac -encoding UTF-8 OptionalGroupDemo.java` rồi `java OptionalGroupDemo`:
+Run `javac -encoding UTF-8 OptionalGroupDemo.java` then `java OptionalGroupDemo`:
 
 ~~~text
 MODE -> (missing)
@@ -123,13 +123,13 @@ LEVEL= -> []
 COLOR=blue -> [blue]
 ~~~
 
-Cụm `(?:=(?<value>.*))?` cho phép cả phần `=...` vắng mặt. Dấu `?:` giúp phần bao ngoài không trở thành một nhóm bắt mới. Nếu muốn cấm giá trị rỗng, cân nhắc đổi `.*` thành `.+` và quy định rõ input nào hợp lệ.
+The subexpression `(?:=(?<value>.*))?` allows the entire `=...` part to be absent. Using `?:` prevents the outer wrapper from becoming a new capturing group. If you want to disallow empty values, consider changing `.*` to `.+` and clearly specifying which inputs are valid.
 
-## 4. Tham chiếu ngược theo tên và thay thế theo tên
+## 4. Named Backreferences and Named Replacement
 
-Trong **regex**, cú pháp `\k<word>` yêu cầu phần sau phải giống văn bản nhóm `word` đã bắt trước đó. Còn trong **replacement string**, cú pháp `${year}` đưa nội dung nhóm `year` vào chuỗi kết quả. Hai cú pháp có ý nghĩa khác nhau.
+In a **regex**, the syntax `\k<word>` requires the later part to match the exact text previously captured by group `word`. In a **replacement string**, the syntax `${year}` inserts the content of group `year` into the result string. These two syntaxes serve different purposes.
 
-Lưu thành **`NamedGroupReuseDemo.java`**:
+Save as **`NamedGroupReuseDemo.java`**:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -152,7 +152,7 @@ public class NamedGroupReuseDemo {
 }
 ~~~
 
-Chạy `javac -encoding UTF-8 NamedGroupReuseDemo.java` rồi `java NamedGroupReuseDemo`:
+Run `javac -encoding UTF-8 NamedGroupReuseDemo.java` then `java NamedGroupReuseDemo`:
 
 ~~~text
 true
@@ -160,15 +160,15 @@ false
 05/11/2026
 ~~~
 
-`Pattern.CASE_INSENSITIVE` phù hợp cho ví dụ sử dụng `[A-Za-z]`. Nếu so khớp không phân biệt hoa/thường với chữ Unicode, cân nhắc dùng thêm `Pattern.UNICODE_CASE` và kiểm thử trên ngôn ngữ thực tế.
+`Pattern.CASE_INSENSITIVE` is appropriate for the example using `[A-Za-z]`. When performing case-insensitive matching on Unicode letters, consider adding `Pattern.UNICODE_CASE` and testing with real target-language text.
 
-**Lưu ý khi thay thế:** các ký tự `$` và backslash có ý nghĩa đặc biệt trong replacement string. Nếu giá trị thay thế lấy từ người dùng và phải được hiểu **nguyên văn**, sử dụng `Matcher.quoteReplacement(value)`. Nếu muốn thay bằng nội dung nhóm, dùng đúng `${name}`.
+**Note on replacement:** `$` and backslash characters have special meaning in replacement strings. If a replacement value comes from user input and must be interpreted **literally**, use `Matcher.quoteReplacement(value)`. If you want to substitute by a group's content, use `${name}` properly.
 
-## 5. Kết hợp nhóm có tên với Unicode
+## 5. Combining Named Groups with Unicode
 
-Tên nhóm chỉ dùng ký tự ASCII, nhưng nội dung nhóm có thể là tiếng Việt có dấu. `\p{L}` khớp các chữ cái Unicode; `\p{M}` khớp dấu kết hợp (*combining marks*). Ghép `[\p{L}\p{M}]+` giúp khớp chữ ở dạng dựng sẵn hoặc chữ có dấu kết hợp.
+Group names only use ASCII characters, but group content can be accented Vietnamese text. `\p{L}` matches Unicode letters; `\p{M}` matches *combining marks*. Combining them as `[\p{L}\p{M}]+` matches precomposed characters as well as base letters with combining marks.
 
-Lưu thành **`UnicodeNamedGroupDemo.java`**:
+Save as **`UnicodeNamedGroupDemo.java`**:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -188,61 +188,61 @@ public class UnicodeNamedGroupDemo {
 }
 ~~~
 
-Chạy trong terminal hỗ trợ UTF-8:
+Run in a terminal that supports UTF-8:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeNamedGroupDemo.java
 java UnicodeNamedGroupDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Nguyễn
 ~~~
 
-Một số ký hiệu rút gọn như `\w` và `\b` có hành vi phụ thuộc vào cờ Unicode. Khi cần xử lý dữ liệu nhiều ngôn ngữ, xem xét `Pattern.UNICODE_CHARACTER_CLASS` hoặc cờ `(?U)`, kiểm thử dữ liệu có dấu và cân nhắc chuẩn hóa Unicode nếu cần so sánh. Cờ này **không thay đổi quy định đặt tên nhóm**.
+Some shorthands such as `\w` and `\b` have behavior that depends on Unicode flags. When processing multilingual data, consider `Pattern.UNICODE_CHARACTER_CLASS` or the `(?U)` flag, test accented data, and consider Unicode normalization if comparison is needed. These flags **do not change the rules for naming groups**.
 
-`start(name)` và `end(name)` sử dụng chỉ số **UTF-16 code units** trong Java `String`, không phải số ký tự hiển thị. Một số ký tự ngoài BMP dùng hai code units; chuỗi có dấu kết hợp có thể gồm nhiều code points.
+`start(name)` and `end(name)` use **UTF-16 code unit** indices in Java `String`, not visible character counts. Characters outside the BMP use two code units; strings with combining marks can consist of multiple code points.
 
-## 6. Hành vi lỗi và điểm cần tránh
+## 6. Error Behavior and Pitfalls to Avoid
 
-| Tình huống | Hành vi / hướng xử lý |
+| Situation | Behavior / How to handle |
 | --- | --- |
-| Gọi `group("x")` trước khi có kết quả khớp thành công | `IllegalStateException`; kiểm tra `find()` / `matches()` trước. |
-| Truy cập một tên nhóm không có trong pattern | `IllegalArgumentException`; dùng chính xác tên đã khai báo. |
-| Dùng tên sai quy tắc (ví dụ `user_id`, `tên`) hoặc trùng tên | `PatternSyntaxException` khi biên dịch; chọn tên ASCII hợp lệ và duy nhất. |
-| Nhóm tùy chọn không tham gia | `group(name) == null`, `start(name) == -1`, `end(name) == -1`. |
-| Nhóm tham gia nhưng khớp rỗng | `group(name).equals("")` và `start(name) == end(name)`. |
-| Dùng `"\d"` trong Java | Sai cú pháp Java string; phải viết `"\\d"`. |
-| Dùng `\k<name>` trong replacement hoặc `${name}` trong regex | Nhầm ngữ cảnh; phân biệt tham chiếu ngược và chèn nhóm khi thay thế. |
-| Dùng `find()` để kiểm tra định dạng của toàn chuỗi | Có thể chấp nhận dữ liệu thừa; dùng `matches()` khi cần kiểm tra toàn bộ. |
+| Calling `group("x")` before a successful match | `IllegalStateException`; check `find()` / `matches()` first. |
+| Accessing a group name not present in the pattern | `IllegalArgumentException`; use the exact declared name. |
+| Using an invalid group name (e.g., `user_id`, `tên`) or duplicate name | `PatternSyntaxException` at compile time; choose a valid, unique ASCII name. |
+| Optional group did not participate | `group(name) == null`, `start(name) == -1`, `end(name) == -1`. |
+| Group participated but matched empty text | `group(name).equals("")` and `start(name) == end(name)`. |
+| Writing `"\d"` in Java | Invalid Java string syntax; must write `"\\d"`. |
+| Using `\k<name>` in replacement or `${name}` in regex | Wrong context; distinguish backreferences from group insertion in replacements. |
+| Using `find()` to validate the format of an entire string | May accept trailing/leading extraneous data; use `matches()` when validating the whole string. |
 
-Không sao chép máy móc cú pháp regex giữa các ngôn ngữ. Chẳng hạn Java dùng `(?<name>...)`, không dùng `(?P<name>...)` như Python.
+Do not copy regex syntax mechanically between languages. For instance, Java uses `(?<name>...)`, not Python's `(?P<name>...)`.
 
-Regex chỉ kiểm tra **mẫu văn bản**, không tự kiểm tra **ý nghĩa dữ liệu**. Mẫu ngày `(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})` có thể khớp `2026-99-99` dù ngày không tồn tại. Khi cần ngày hợp lệ, dùng API `java.time`, ví dụ `LocalDate` / `DateTimeFormatter`, sau bước trích xuất.
+Regex checks only **text patterns**, not **data semantics**. A date pattern `(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})` can match `2026-99-99` even though that date does not exist. When valid calendar dates are required, use the `java.time` API—such as `LocalDate` / `DateTimeFormatter`—after extraction.
 
-## 7. Cách áp dụng an toàn, dễ bảo trì
+## 7. Safe and Maintainable Practices
 
-- Đặt tên theo ý nghĩa dữ liệu (`userId`, `year`, `month`) để người đọc hiểu mục đích; dùng `(?:...)` cho các phần chỉ cần gom mà không cần kết quả.
-- Biên dịch và tái sử dụng `Pattern` khi cùng regex được chạy nhiều lần. `Pattern` bất biến và có thể được chia sẻ; `Matcher` giữ trạng thái, do đó nên tạo mới cho mỗi lần xử lý hoặc luồng.
-- Dùng `find()` cho bài toán trích các đoạn từ văn bản; dùng `matches()` khi toàn bộ chuỗi bắt buộc đúng cấu trúc.
-- Nếu cần ghép dữ liệu đầu vào **nguyên văn** vào pattern, sử dụng `Pattern.quote(text)`. Với replacement nguyên văn, sử dụng `Matcher.quoteReplacement(text)`. Tránh regex quá phức tạp trên đầu vào không tin cậy vì rủi ro backtracking lớn.
-- Kiểm thử các trường hợp: không khớp, khớp nhiều lần, nhóm tùy chọn thiếu, nhóm rỗng, tên nhóm sai, chuỗi có dấu Unicode, chuỗi có văn bản thừa ở hai đầu.
+- Name groups after what the data represents (`userId`, `year`, `month`) so readers understand their purpose; use `(?:...)` for parts that only need grouping without capturing results.
+- Compile and reuse `Pattern` when the same regex runs repeatedly. `Pattern` is immutable and can be shared; `Matcher` holds state, so create a new one per operation or thread.
+- Use `find()` for extracting segments from text; use `matches()` when the entire string must conform to the structure.
+- If you need to embed **literal** input text into a pattern, use `Pattern.quote(text)`. For literal replacements, use `Matcher.quoteReplacement(text)`. Avoid overly complex regexes on untrusted input due to high backtracking risk.
+- Test edge cases: no match, multiple matches, missing optional groups, empty groups, invalid group names, strings with Unicode accents, and strings with extra text at either end.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-1. Với `(?<country>[A-Z]{2})-(?<number>\d{3})` và `VN-123`, xác định kết quả `group()`, `group("country")`, `group("number")`.
-2. Với `"Mã: VN-123; mã: US-456"`, dùng `find()` và hai tên nhóm để đọc lần lượt từng mã.
-3. Thêm nhóm `suffix` tùy chọn; tạo một đầu vào khiến nhóm không tham gia và một đầu vào khiến nhóm tham gia nhưng khớp rỗng. Phân biệt `null` với `""`.
-4. Thêm một capturing group trước `country`, rồi so sánh độ ổn định của cách đọc `group(1)` với `group("country")`.
-5. Dùng `(?<word>[\p{L}\p{M}]+)` trích một từ tiếng Việt có dấu; giải thích vì sao tên `word` hợp lệ nhưng tên `từ` không hợp lệ.
+1. Given `(?<country>[A-Z]{2})-(?<number>\d{3})` and `VN-123`, determine the results of `group()`, `group("country")`, and `group("number")`.
+2. Given `"Mã: VN-123; mã: US-456"`, use `find()` and the two group names to read each code in sequence.
+3. Add an optional `suffix` group; create one input where the group does not participate and another where it participates and matches an empty string. Distinguish `null` from `""`.
+4. Add a capturing group before `country`, then compare the stability of reading `group(1)` versus `group("country")`.
+5. Use `(?<word>[\p{L}\p{M}]+)` to extract an accented Vietnamese word; explain why the name `word` is valid while `từ` is invalid.
 
-**Đáp án nhanh bài 1:** `group() = "VN-123"`, `group("country") = "VN"`, `group("number") = "123"`.
+**Quick answer to Exercise 1:** `group() = "VN-123"`, `group("country") = "VN"`, `group("number") = "123"`.
 
-## 9. Tài liệu chính thức
+## 9. Official Documentation
 
-- [Java SE 26: Pattern — nhóm bắt có tên, backreference, Unicode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html)
+- [Java SE 26: Pattern — named capturing groups, backreferences, Unicode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html)
 - [Java SE 25: Matcher — group(String), start(String), end(String), replaceAll](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Matcher.html)
 
-Các cú pháp, API và hướng dẫn trong bài hiện vẫn phù hợp với Java mới, không phụ thuộc vào cơ chế đã lỗi thời.
+All syntax, APIs, and guidelines in this lesson remain applicable to modern Java and do not rely on deprecated mechanisms.

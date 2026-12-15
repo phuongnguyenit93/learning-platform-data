@@ -1,38 +1,38 @@
-# ExceptionInInitializerError và tác động tới lần dùng sau (Java 15+)
+# ExceptionInInitializerError and Its Impact on Subsequent Uses (Java 15+)
 
-## 1. Lỗi khởi tạo lớp khác với lỗi nạp và liên kết lớp
+## 1. Class Initialization Errors Differ from Loading and Linking Errors
 
-Một lớp Java có thể được **nạp (loading)** và **liên kết (linking)** thành công nhưng lại **khởi tạo (initialization)** thất bại khi thực thi bộ khởi tạo trường `static` hoặc khối `static { ... }`. JVM biên dịch các công việc khởi tạo đó thành logic khởi tạo lớp, thường được gọi là **`<clinit>`**.
+A Java class can be **loaded** and **linked** successfully yet fail during **initialization** while executing `static` field initializers or `static { ... }` blocks. The JVM compiles those initialization tasks into class initialization logic, commonly called **`<clinit>`**.
 
-Theo Java Language Specification (JLS) `12.4.2, khi khởi tạo lớp thất bại vì một ngoại lệ **không phải `Error`**, JVM bọc nguyên nhân bằng **`ExceptionInInitializerError`** và đánh dấu `Class` tương ứng là **erroneous**. Khi mã cố dùng lại **cùng lớp đó** theo cách cần khởi tạo, JVM **không thử chạy lại initializer**, mà ném **`NoClassDefFoundError`**.
+According to Java Language Specification (JLS) `12.4.2`, when class initialization fails due to an exception **that is not an `Error`**, the JVM wraps the cause in **`ExceptionInInitializerError`** and marks the corresponding `Class` as **erroneous**. When code attempts to use **that same class** again in a way requiring initialization, the JVM **does not retry the initializer**, and instead throws **`NoClassDefFoundError`**.
 
-Đây vẫn là quy tắc của Java hiện đại. Chủ đề nằm trong ngữ cảnh **Khởi tạo và sinh mã** vì từ **Java 15**, phương thức `MethodHandles.Lookup.defineHiddenClass(...)` là API chính thức tạo *hidden class* từ bytecode. Tham số `initialize` của API quyết định **thời điểm khởi tạo**, và do đó quyết định lỗi xuất hiện ngay ở bước định nghĩa lớp hay được hoãn cho lần sử dụng đầu tiên.
+This remains the rule in modern Java. The topic sits in the context of **Initialization and Code Generation** because since **Java 15**, `MethodHandles.Lookup.defineHiddenClass(...)` is the official API for creating *hidden classes* from bytecode. The API's `initialize` parameter determines **initialization timing**, and therefore determines whether the error surfaces immediately at class definition or is deferred until first use.
 
-**Cần phân biệt ba vấn đề:**
+**Three issues must be distinguished:**
 
-1. **Class file sai hoặc truy cập không hợp lệ:** có thể báo `ClassFormatError`, `VerifyError`, `IllegalAccessException` hoặc lỗi tương ứng ngay ở giai đoạn định nghĩa/linking. Đây không nhất thiết là lỗi `<clinit>`.
-2. **Khởi tạo lần đầu thất bại:** thường nhận `ExceptionInInitializerError` khi initializer ném `RuntimeException`; `getCause()` chứa nguyên nhân thực tế.
-3. **Dùng lại cùng lớp sau khi khởi tạo thất bại:** thường nhận `NoClassDefFoundError` vì lớp đã ở trạng thái erroneous.
+1. **Malformed class file or invalid access:** can report `ClassFormatError`, `VerifyError`, `IllegalAccessException`, or corresponding errors right at the definition/linking stage. This is not necessarily a `<clinit>` error.
+2. **First initialization fails:** typically produces `ExceptionInInitializerError` when the initializer throws a `RuntimeException`; `getCause()` holds the actual cause.
+3. **Reusing the same class after failed initialization:** typically produces `NoClassDefFoundError` because the class is already in the erroneous state.
 
-Không cần API preview, `sun.misc.Unsafe` hay bất cứ API nội bộ lỗi thời nào để minh họa cơ chế này.
+No preview APIs, `sun.misc.Unsafe`, or any outdated internal APIs are needed to demonstrate this mechanism.
 
-## 2. Khi nào JVM thực hiện khởi tạo lớp?
+## 2. When Does the JVM Perform Class Initialization?
 
-Các giai đoạn có mục đích khác nhau:
+The phases serve different purposes:
 
-| Giai đoạn | Diễn ra điều gì? | Có bắt buộc chạy `static { ... }`? |
+| Phase | What happens? | Must `static { ... }` run? |
 | --- | --- | --- |
-| **Loading** | JVM tạo biểu diễn lớp từ class bytes, hoặc từ bytes được `Lookup.defineHiddenClass` cung cấp. | Không |
-| **Linking** | Kiểm tra/chuẩn bị lớp, xử lý các tham chiếu khi cần. | Không |
-| **Initialization** | Thực thi bộ khởi tạo trường `static` và các khối `static` theo quy tắc của ngôn ngữ. | Có |
+| **Loading** | The JVM creates a class representation from class bytes, or from bytes provided to `Lookup.defineHiddenClass`. | No |
+| **Linking** | Verifies/prepares the class and resolves references as needed. | No |
+| **Initialization** | Executes `static` field initializers and `static` blocks per language rules. | Yes |
 
-Những thao tác có thể dẫn đến yêu cầu khởi tạo gồm: tạo instance bằng `new`, gọi phương thức `static`, đọc/ghi trường `static` thuộc trường hợp yêu cầu khởi tạo, các thao tác reflection thích hợp, gọi `Lookup.ensureInitialized(...)` hoặc lần thực thi một static `MethodHandle` chưa khởi tạo lớp.
+Operations that can trigger an initialization request include: creating an instance with `new`, calling a `static` method, reading/writing a `static` field subject to initialization rules, appropriate reflection operations, calling `Lookup.ensureInitialized(...)`, or the first execution of a static `MethodHandle` whose class is not yet initialized.
 
-**Không phải mọi việc nhắc đến tên lớp đều khởi tạo nó.** Ví dụ, class literal `MyClass.class` không tự chạy initializer. Đọc một `static final` *compile-time constant* qua mã đã biên dịch cũng có thể không kích hoạt khởi tạo lớp chứa hằng. Tương tự, **việc tạo handle bằng `findStatic` không nhất thiết chạy `<clinit>`**; lần thực thi handle có thể là điểm khởi tạo thực sự. Chương trình chạy ở mục 6 kiểm chứng cụ thể trường hợp này.
+**Not every mention of a class name initializes it.** For instance, the class literal `MyClass.class` does not run the initializer by itself. Reading a `static final` *compile-time constant* via compiled code may also not trigger initialization of the class declaring the constant. Similarly, **creating a handle with `findStatic` does not necessarily run `<clinit>`**; invoking the handle can be the actual initialization point. The runnable program in Section 6 specifically verifies this case.
 
-## 3. Chu trình lỗi đầu tiên và lần dùng tiếp theo
+## 3. Lifecycle of the First Failure and Subsequent Uses
 
-Xét một khối `static` gọi phương thức luôn ném lỗi:
+Consider a `static` block calling a method that always throws an error:
 
 ~~~java
 static {
@@ -44,28 +44,28 @@ private static void fail() {
 }
 ~~~
 
-Đây là **đoạn minh họa nằm trong lớp**, không phải file độc lập. Khi JVM khởi tạo:
+This is an **illustrative snippet inside a class**, not a standalone file. When the JVM initializes it:
 
-1. `fail()` ném `IllegalStateException`.
-2. `IllegalStateException` không phải subtype của `Error`, nên JVM tạo `ExceptionInInitializerError` bọc lỗi gốc; `error.getCause()` trả về nguyên nhân.
-3. JVM đánh dấu lớp đang khởi tạo là **erroneous** và hoàn tất bước khởi tạo bằng lỗi.
-4. Các lần sử dụng **cùng `Class`** tiếp theo mà cần khởi tạo sẽ ném **`NoClassDefFoundError`**, thay vì thực thi lại `fail()`.
+1. `fail()` throws `IllegalStateException`.
+2. `IllegalStateException` is not a subtype of `Error`, so the JVM constructs `ExceptionInInitializerError` wrapping the root error; `error.getCause()` returns the cause.
+3. The JVM marks the initializing class as **erroneous** and completes the initialization step abruptly with the error.
+4. Subsequent uses of **the same `Class`** that require initialization throw **`NoClassDefFoundError`**, instead of executing `fail()` again.
 
-| Tình huống | Kết quả | Trạng thái lớp |
+| Scenario | Result | Class state |
 | --- | --- | --- |
-| Lần đầu, initializer ném `IllegalStateException` | `ExceptionInInitializerError` với cause `IllegalStateException` | Erroneous |
-| Lần dùng tiếp theo của chính lớp đó | `NoClassDefFoundError` | Vẫn erroneous |
-| Lần đầu, initializer ném trực tiếp `AssertionError` | `AssertionError` không bị bọc thêm | Erroneous |
-| Lần dùng tiếp theo sau `AssertionError` | `NoClassDefFoundError` | Vẫn erroneous |
-| Initializer kết thúc bình thường | Không có lỗi | Initialized; không cần chạy lại |
+| First attempt, initializer throws `IllegalStateException` | `ExceptionInInitializerError` with cause `IllegalStateException` | Erroneous |
+| Subsequent use of that same class | `NoClassDefFoundError` | Still erroneous |
+| First attempt, initializer throws `AssertionError` directly | `AssertionError` unwrapped | Erroneous |
+| Subsequent use after `AssertionError` | `NoClassDefFoundError` | Still erroneous |
+| Initializer completes normally | No error | Initialized; will not run again |
 
-**Không phải mọi lỗi trong initializer đều được bọc bằng `ExceptionInInitializerError`.** Java giữ nguyên một `Error` đã được ném trực tiếp. Hơn nữa, cả `ExceptionInInitializerError` lẫn `NoClassDefFoundError` đều là các subtype của `LinkageError` (thuộc `Error`), vì thế `catch (Exception ex)` **không** bắt được chúng.
+**Not every error in an initializer is wrapped in `ExceptionInInitializerError`.** Java propagates an `Error` thrown directly as-is. Furthermore, both `ExceptionInInitializerError` and `NoClassDefFoundError` are subtypes of `LinkageError` (which extends `Error`), so `catch (Exception ex)` **does not** catch them.
 
-Nếu initializer thất bại do initializer của một superclass hoặc superinterface liên quan, việc lan truyền lỗi có thêm quy tắc trong JLS `12.4.2. Đừng suy đoán rằng lỗi gốc luôn nằm ngay trong khối `static` của lớp được gọi; hãy kiểm tra stack trace và cause đầu tiên.
+If an initializer fails because of the initializer of an involved superclass or superinterface, error propagation follows additional rules in JLS `12.4.2`. Do not assume the root error always sits directly inside the `static` block of the called class; inspect the stack trace and initial cause.
 
-## 4. Định nghĩa hidden class: initialize=false và initialize=true
+## 4. Defining Hidden Classes: `initialize=false` and `initialize=true`
 
-Từ Java 15, `MethodHandles.Lookup.defineHiddenClass(...)` định nghĩa hidden class từ class file hợp lệ:
+Since Java 15, `MethodHandles.Lookup.defineHiddenClass(...)` defines a hidden class from a valid class file:
 
 ~~~java
 MethodHandles.Lookup owner = MethodHandles.lookup();
@@ -73,9 +73,9 @@ MethodHandles.Lookup hidden = owner.defineHiddenClass(classBytes, false);
 Class<?> hiddenType = hidden.lookupClass();
 ~~~
 
-`classBytes` phải chứa class file hợp lệ **cùng package với lookup class**. `owner` cần quyền truy cập phù hợp, cụ thể `full privilege access`. Các điều kiện về quyền/package được kiểm tra **riêng** với quá trình khởi tạo.
+`classBytes` must contain a valid class file **in the same package as the lookup class**. `owner` needs appropriate access, specifically `full privilege access`. Access/package conditions are checked **separately** from the initialization process.
 
-### 4.1. initialize=false: định nghĩa xong, khởi tạo sau
+### 4.1. `initialize=false`: Define Now, Initialize Later
 
 ~~~java
 MethodHandles.Lookup hidden = owner.defineHiddenClass(classBytes, false);
@@ -83,53 +83,53 @@ MethodHandle run = hidden.findStatic(
         hidden.lookupClass(), "value", MethodType.methodType(String.class));
 ~~~
 
-Ở đây JVM có thể tạo hidden class và static MethodHandle **mà chưa thực hiện initializer**. Khi chạy:
+Here the JVM can create the hidden class and static `MethodHandle` **without executing the initializer yet**. When running:
 
 ~~~java
 String value = (String) run.invokeExact();
 ~~~
 
-lần thực thi này cần khởi tạo hidden class. Nếu `<clinit>` ném `IllegalStateException`, lần `invokeExact` đầu tiên sẽ nhận `ExceptionInInitializerError`. Sau đó, gọi lại cùng handle thường nhận `NoClassDefFoundError` vì **lớp ẩn đó đã erroneous**.
+this execution requires initializing the hidden class. If `<clinit>` throws `IllegalStateException`, the first `invokeExact` receives `ExceptionInInitializerError`. Afterward, calling the same handle again typically receives `NoClassDefFoundError` because **that hidden class is already erroneous**.
 
-API chính thức `Lookup.ensureInitialized(Class<?>)` (có từ Java 15) cho phép yêu cầu khởi tạo một lớp một cách tường minh:
+The official API `Lookup.ensureInitialized(Class<?>)` (available since Java 15) lets you request initialization of a class explicitly:
 
 ~~~java
 hidden.ensureInitialized(hidden.lookupClass());
 ~~~
 
-Nếu đây là lần khởi tạo đầu tiên của lớp hỏng, lỗi đầu tiên xuất hiện tại `ensureInitialized`. Nếu lớp đã thất bại ở một lời gọi trước đó, `ensureInitialized` gặp `NoClassDefFoundError`.
+If this is the first initialization of the broken class, the initial error surfaces at `ensureInitialized`. If the class already failed on a previous call, `ensureInitialized` encounters `NoClassDefFoundError`.
 
-### 4.2. initialize=true: báo lỗi ngay khi định nghĩa
+### 4.2. `initialize=true`: Fail Immediately Upon Definition
 
 ~~~java
 MethodHandles.Lookup eager = owner.defineHiddenClass(classBytes, true);
 ~~~
 
-`initialize=true` khiến JVM **khởi tạo hidden class ngay trong lời gọi `defineHiddenClass`**. Khi initializer thất bại, API ném lỗi **trước khi trả được `Lookup`**. Với một `IllegalStateException` trong initializer, lỗi đầu tiên vẫn là `ExceptionInInitializerError`; chỉ **thời điểm xuất hiện** khác trường hợp `false`.
+`initialize=true` makes the JVM **initialize the hidden class inside the `defineHiddenClass` call itself**. When the initializer fails, the API throws the error **before returning a `Lookup`**. With an `IllegalStateException` in the initializer, the first error is still `ExceptionInInitializerError`; only **when it appears** differs from the `false` case.
 
-`initialize=false` không có nghĩa “sẽ không bao giờ khởi tạo”, càng không phải biện pháp sandbox. Nó chỉ **hoãn tác dụng phụ** tới khi mã kích hoạt khởi tạo.
+`initialize=false` does not mean “will never initialize”, much less act as a sandbox measure. It only **defers side effects** until code triggers initialization.
 
-### 4.3. Hai hidden class cùng bytes vẫn là hai lớp riêng
+### 4.3. Two Hidden Classes from the Same Bytes Are Still Two Separate Classes
 
-Mỗi lần `owner.defineHiddenClass(sameBytes, false)` có thể tạo **một hidden class mới với danh tính lớp riêng biệt**. Class thứ nhất đã erroneous **không** tự làm class thứ hai erroneous. Nếu cùng bytes chứa initializer lỗi, class thứ hai sẽ trải qua **lần khởi tạo đầu tiên của chính nó** và cũng thất bại.
+Each call to `owner.defineHiddenClass(sameBytes, false)` creates **a new hidden class with a distinct class identity**. The first class becoming erroneous **does not** automatically make the second class erroneous. If the same bytes contain a broken initializer, the second class undergoes **its own first initialization** and fails as well.
 
-Điều đó **không phải hồi phục hay khởi tạo lại lớp cũ**. Trạng thái erroneous gắn với từng lớp được JVM định nghĩa, không gắn với tên file nguồn hay một mảng `byte[]` trong ứng dụng.
+That is **neither recovery nor re-initialization of the old class**. The erroneous state is attached to each individual class defined by the JVM, not to a source filename or a `byte[]` array in the application.
 
-## 5. Thiết kế phép thử: ba lớp mẫu và bộ đếm
+## 5. Experiment Design: Three Template Classes and Counters
 
-Chương trình dưới đây chứa ba lớp mẫu lồng nhau:
+The program below contains three nested template classes:
 
-- **`FailingTemplate`:** khi khởi tạo, gọi một hàm của lớp chủ để tăng `failedRuns` rồi ném `IllegalStateException`. Nhờ bộ đếm, ta biết `<clinit>` chỉ được chạy một lần **trên mỗi định nghĩa lớp**.
-- **`HealthyTemplate`:** tăng `healthyRuns`, sau đó trả `"READY"`; dù gọi phương thức tĩnh hai lần, initializer chỉ chạy một lần.
-- **`ErrorTemplate`:** tăng `directErrorRuns` rồi ném trực tiếp `AssertionError`; kiểm thử đường xử lý không bọc thêm `Error`.
+- **`FailingTemplate`:** during initialization, calls a method on the host class to increment `failedRuns` and then throws `IllegalStateException`. Using the counter, we verify `<clinit>` runs only once **per class definition**.
+- **`HealthyTemplate`:** increments `healthyRuns`, then returns `"READY"`; even when its static method is called twice, the initializer runs only once.
+- **`ErrorTemplate`:** increments `directErrorRuns` and throws `AssertionError` directly; tests the unwrapped `Error` path.
 
-Dữ liệu class file đến từ `javac`, được đọc qua `getResourceAsStream(...)`. Các hàm tăng bộ đếm của lớp chủ được khai báo `public static` để hidden class **không cần `NESTMATE`** mới có thể gọi chúng. Chúng ta kiểm tra quyền định nghĩa hidden class riêng với logic lỗi khởi tạo; không cố tình tạo xung đột truy cập private không liên quan.
+Class file data comes from `javac`, read via `getResourceAsStream(...)`. The host class's counter-increment methods are declared `public static` so hidden classes **do not need `NESTMATE`** to call them. We test hidden class definition separately from initialization failure logic, avoiding unrelated private-access conflicts.
 
-Khi thử hidden class, chương trình dùng **phần chênh bộ đếm** so với trước mỗi lần định nghĩa, để tránh nhầm một class đặt tên đã khởi tạo lỗi với các bản hidden class được định nghĩa từ cùng bytes.
+When testing hidden classes, the program uses **the counter delta** relative to before each definition, avoiding confusion between an already failed named class and hidden class copies defined from the same bytes.
 
-## 6. Chương trình Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Program
 
-Lưu toàn bộ mã sau vào tệp **`HiddenInitConsequences.java`** (UTF-8):
+Save all the following code to **`HiddenInitConsequences.java`** (UTF-8):
 
 ~~~java
 import java.io.InputStream;
@@ -270,16 +270,16 @@ public class HiddenInitConsequences {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenInitConsequences.java
 java HiddenInitConsequences
 ~~~
 
-`javac` tạo `HiddenInitConsequences.class` và ba tệp `HiddenInitConsequences$FailingTemplate.class`, `HiddenInitConsequences$HealthyTemplate.class`, `HiddenInitConsequences$ErrorTemplate.class` trong cùng thư mục. Để lệnh `resource(...)` hoạt động, phải giữ các class file ở classpath khi chạy.
+`javac` creates `HiddenInitConsequences.class` and three files `HiddenInitConsequences$FailingTemplate.class`, `HiddenInitConsequences$HealthyTemplate.class`, and `HiddenInitConsequences$ErrorTemplate.class` in the same directory. For `resource(...)` to work, those class files must remain on the classpath when running.
 
-**Kết quả stdout chính xác** (đã biên dịch ở mức Java 17 và chạy trên JDK hiện đại):
+**Exact stdout output** (compiled at Java 17 level and run on a modern JDK):
 
 ~~~text
 namedFirst=ExceptionInInitializerError
@@ -306,75 +306,75 @@ errorLater=NoClassDefFoundError
 errorInitRuns=1
 ~~~
 
-Đọc kết quả theo thứ tự:
+Reading the output in order:
 
-- **`namedFirst` / `namedLater`:** lớp đặt tên khởi tạo lỗi trước, sau đó trở thành erroneous; `namedInitRuns=1` xác nhận không thử lại.
-- **`deferredNoInit=true` / `handleNoInit=true`:** định nghĩa hidden class với `false` và tạo static MethodHandle chưa kích hoạt initializer trong chương trình này.
-- **`hiddenFirst` / `hiddenLater` / `ensureLater`:** lần invoke đầu ném `ExceptionInInitializerError` với cause `IllegalStateException`; lần invoke sau và `ensureInitialized` trên cùng lớp ném `NoClassDefFoundError`.
-- **`eagerFirst`:** với `true`, lỗi phát sinh trực tiếp trong `defineHiddenClass`, trước khi trả lookup.
-- **`distinctFirst`:** lớp ẩn mới từ cùng bytes có lần khởi tạo đầu tiên độc lập; `distinctInitRuns=1` không có nghĩa lớp ẩn hỏng cũ đã được tái sử dụng.
-- **`healthyFirst` / `healthyAgain`:** cả hai trả `READY` nhưng `healthyInitRuns=1`.
-- **`errorFirst=AssertionError`:** `Error` gốc truyền thẳng ra, rồi `errorLater=NoClassDefFoundError` ở lần sau; `errorInitRuns=1`.
+- **`namedFirst` / `namedLater`:** the named class fails initialization first, then becomes erroneous; `namedInitRuns=1` confirms no retry occurs.
+- **`deferredNoInit=true` / `handleNoInit=true`:** defining the hidden class with `false` and creating a static `MethodHandle` did not trigger the initializer in this program.
+- **`hiddenFirst` / `hiddenLater` / `ensureLater`:** the first `invoke` throws `ExceptionInInitializerError` with cause `IllegalStateException`; the subsequent `invoke` and `ensureInitialized` on the same class throw `NoClassDefFoundError`.
+- **`eagerFirst`:** with `true`, the error occurs directly inside `defineHiddenClass`, before returning a lookup.
+- **`distinctFirst`:** a new hidden class from the same bytes has its own independent first initialization; `distinctInitRuns=1` does not mean the old broken hidden class was reused.
+- **`healthyFirst` / `healthyAgain`:** both return `READY`, yet `healthyInitRuns=1`.
+- **`errorFirst=AssertionError`:** the original `Error` propagates directly, and `errorLater=NoClassDefFoundError` follows on the next attempt; `errorInitRuns=1`.
 
-Chương trình in **tên loại ngoại lệ** bằng `getClass().getSimpleName()` thay vì so sánh toàn bộ `getMessage()` hoặc stack trace. Hidden class có tên chứa hậu tố do JVM tạo; thông điệp `NoClassDefFoundError` và một số thông tin định danh của lớp ẩn **không ổn định để đưa vào kiểm thử tuyệt đối**.
+The program prints **the exception class simple name** via `getClass().getSimpleName()` instead of comparing full `getMessage()` strings or stack traces. Hidden class names include a JVM-generated suffix; `NoClassDefFoundError` messages and some identifying details of hidden classes **are not stable for strict test assertions**.
 
-## 7. Hệ quả khi sử dụng lại lớp và xử lý đa luồng
+## 7. Consequences for Class Reuse and Multithreading
 
-### Không thể gọi lại initializer của cùng Class đã erroneous
+### Cannot Re-Run the Initializer of an Erroneous `Class`
 
-Sau khi `<clinit>` thất bại, các lần sử dụng khác của **cùng lớp** không thể biến lớp đó thành chưa khởi tạo. Những thao tác như gọi lại phương thức tĩnh, thực thi lại handle hoặc gọi `ensureInitialized` sẽ gặp lỗi theo quy trình của JVM.
+After `<clinit>` fails, further uses of **that same class** cannot revert the class to uninitialized. Operations such as calling a static method again, re-invoking a handle, or calling `ensureInitialized` will fail per JVM rules.
 
-**Không viết vòng lặp** bắt `ExceptionInInitializerError` rồi gọi lại class hỏng với kỳ vọng `<clinit>` sẽ thử thêm lần nữa. Cần sửa **nguyên nhân gốc**, ví dụ cấu hình không hợp lệ, file cấu hình thiếu, dữ liệu khởi tạo lỗi, hoặc một dependency thất bại. Sau đó, nếu kiến trúc cho phép, có thể tạo **định nghĩa lớp mới** (hidden class khác hoặc class loader khác), nhưng đó là **lớp mới có danh tính mới**, không phải khôi phục đối tượng `Class` đã lỗi.
+**Do not write a loop** catching `ExceptionInInitializerError` and calling the broken class again expecting `<clinit>` to make another attempt. You must fix the **root cause**, such as invalid configuration, a missing configuration file, bad initialization data, or a failed dependency. Then, if the architecture allows, you can create a **new class definition** (another hidden class or another class loader), though that is a **new class with a new identity**, not a recovery of the failed `Class` object.
 
-### Đồng bộ khởi tạo giữa các thread
+### Initialization Synchronization Across Threads
 
-JVM đồng bộ quá trình khởi tạo lớp theo quy tắc của JLS `12.4.2. Khi nhiều thread đồng thời yêu cầu khởi tạo một `Class`, chúng không tự do chạy `<clinit>` song song nhiều lần. Một thread thực hiện khởi tạo, các thread khác phải chờ theo quy tắc. Nếu khởi tạo thất bại, lớp trở thành erroneous.
+The JVM synchronizes class initialization according to JLS `12.4.2`. When multiple threads simultaneously request initialization of a `Class`, they do not freely run `<clinit>` multiple times in parallel. One thread performs initialization while the others wait per the rules. If initialization fails, the class becomes erroneous.
 
-Trong bài kiểm thử đa luồng, **không nên giả định một thread cụ thể luôn là thread nhìn thấy lỗi khởi tạo đầu tiên** vì lịch chạy có thể thay đổi. Nên kiểm tra số lần initializer thực sự chạy, ngoại lệ phù hợp và tính nhất quán của trạng thái sau khi tất cả thread hoàn tất.
+In multithreaded tests, **do not assume a particular thread will always be the one observing the first initialization error**, since scheduling can vary. Instead, verify the actual number of initializer runs, appropriate exception types, and state consistency after all threads complete.
 
-### NoClassDefFoundError không luôn có nghĩa thiếu class file
+### `NoClassDefFoundError` Does Not Always Mean a Missing Class File
 
-`NoClassDefFoundError` có thể báo thiếu một định nghĩa cần thiết **hoặc** lớp ở trạng thái erroneous sau khởi tạo hỏng. Khi debug, phải đọc **lỗi đầu tiên** và `ExceptionInInitializerError.getCause()`; chỉ nhìn `NoClassDefFoundError` ở các lần dùng sau dễ dẫn đến chẩn đoán nhầm thành thiếu JAR hoặc classpath.
+`NoClassDefFoundError` can report a missing required definition **or** a class in the erroneous state after a failed initialization. When debugging, always read the **first error** and `ExceptionInInitializerError.getCause()`; looking only at `NoClassDefFoundError` from later uses often leads to misdiagnosing a missing JAR or classpath issue.
 
-`ClassNotFoundException` khi cố nạp một class bằng tên là tình huống khác. Hidden class cũng không được tìm lại bằng tên nhị phân thông thường qua `Class.forName(String)`; phải giữ `Class<?>`, `Lookup` hoặc các `MethodHandle` mà framework đã nhận.
+`ClassNotFoundException` when attempting to load a class by name is a different situation. Nor can hidden classes be looked up by ordinary binary name through `Class.forName(String)`; a framework must retain the `Class<?>`, `Lookup`, or `MethodHandle`s it received.
 
-## 8. Lưu ý cho hệ thống sinh mã
+## 8. Notes for Code-Generation Systems
 
-| Quyết định | Khuyến nghị hiện hành |
+| Decision | Current recommendation |
 | --- | --- |
-| Chọn `initialize=false` hay `true` | `false` hoãn khởi tạo đến điểm cần dùng; `true` kiểm tra/khởi tạo sớm tại biên `defineHiddenClass`. Chọn dựa vào thời điểm muốn phát hiện lỗi và tác dụng phụ. |
-| Phân biệt lỗi class file và lỗi initializer | `ClassFormatError`, `VerifyError` và lỗi quyền/package trong quá trình định nghĩa không đồng nghĩa `ExceptionInInitializerError` do `<clinit>`. |
-| Ghi log chẩn đoán | Ghi **lỗi đầu tiên** và cause; đừng chỉ lưu `NoClassDefFoundError` ở lần dùng sau. |
-| Bytecode không tin cậy | Hidden class **không phải sandbox**. Không tạo/khởi tạo bytecode không tin cậy bằng `Lookup` đặc quyền. |
-| Khôi phục | Sửa nguyên nhân và tạo lớp mới khi thật sự cần; không tự retry `<clinit>` trên cùng `Class`. |
-| Kiểm thử | Kiểm tra cả **lần đầu và lần sau**, đường lỗi `Error` trực tiếp, thành công một lần, và trường hợp tạo hidden class mới. |
-| Giữ tham chiếu tới hidden class | Dùng `Lookup.lookupClass()` hoặc MethodHandle đã nhận; không phụ thuộc tên có hậu tố do JVM sinh. |
+| Choosing `initialize=false` vs. `true` | `false` defers initialization until needed; `true` checks/initializes early at the `defineHiddenClass` boundary. Choose based on when you want failures and side effects to appear. |
+| Distinguishing class-file errors from initializer errors | `ClassFormatError`, `VerifyError`, and access/package errors during definition are distinct from `ExceptionInInitializerError` caused by `<clinit>`. |
+| Diagnostic logging | Log the **first error** and cause; do not save only the subsequent `NoClassDefFoundError`. |
+| Untrusted bytecode | Hidden classes are **not a sandbox**. Do not define/initialize untrusted bytecode using a privileged `Lookup`. |
+| Recovery | Fix the cause and create a new class when truly appropriate; do not retry `<clinit>` on the same `Class`. |
+| Testing | Test both **first and subsequent uses**, direct `Error` failure paths, single-run success, and creating a new hidden class. |
+| Retaining references to hidden classes | Use the obtained `Lookup.lookupClass()` or `MethodHandle`; do not depend on JVM-generated suffixed names. |
 
-**Chú ý:** `ClassOption.NESTMATE` quyết định quan hệ nest và quyền truy cập private; `ClassOption.STRONG` ảnh hưởng vòng đời lớp ẩn. **Không option nào tự sửa logic `<clinit>` đang lỗi**. Cũng không nên lạm dụng `catch (Throwable)` trong logic ứng dụng để âm thầm bỏ qua lỗi khởi tạo; chương trình học sử dụng các nhánh `catch` cụ thể nhằm chứng minh hành vi.
+**Caution:** `ClassOption.NESTMATE` governs nest relationships and private access; `ClassOption.STRONG` affects hidden-class lifetime. **Neither option repairs broken `<clinit>` logic.** Nor should application logic abuse `catch (Throwable)` to silently ignore initialization failures; the study program uses specific `catch` branches solely to demonstrate behavior.
 
-## 9. Lỗi hiểu nhầm phổ biến
+## 9. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| Một lỗi `ExceptionInInitializerError` có nghĩa class file bị hỏng | Class file có thể hợp lệ; lỗi phát sinh ở **khởi tạo**, không phải nhất thiết ở linking. |
-| Lần dùng sau sẽ ném lại `IllegalStateException` ban đầu | Cùng lớp đã erroneous sẽ báo `NoClassDefFoundError` khi cần khởi tạo. |
-| Bắt lỗi rồi gọi lại sẽ giúp `static` initializer chạy lần nữa | JVM không tự khởi tạo lại **cùng lớp** đã hỏng. |
-| Mọi lỗi khởi tạo đều được bọc | Nếu nguyên nhân đã là `Error`, nó có thể đi ra trực tiếp. |
-| `defineHiddenClass(bytes, false)` không bao giờ khởi tạo | Nó chỉ hoãn; MethodHandle invocation hoặc `ensureInitialized` vẫn có thể kích hoạt. |
-| Hai hidden class sinh từ cùng `byte[]` dùng chung trạng thái lỗi | Mỗi định nghĩa hidden class có danh tính và trạng thái khởi tạo riêng. |
-| `NoClassDefFoundError` chỉ xảy ra khi thiếu file `.class` | Đây còn là lỗi chuẩn khi lớp đã ở trạng thái erroneous. |
-| Assert toàn bộ `getMessage()` của hidden class có thể ổn định trên mọi JDK | Hậu tố tên và thông điệp có thể thay đổi; kiểm tra loại lỗi, cause và bộ đếm đáng tin hơn. |
+| An `ExceptionInInitializerError` means the class file is corrupted | The class file can be valid; the failure occurred during **initialization**, not necessarily linking. |
+| Subsequent uses will rethrow the original `IllegalStateException` | The same erroneous class will report `NoClassDefFoundError` when initialization is needed. |
+| Catching the error and calling again makes the `static` initializer re-run | The JVM does not re-initialize **the same broken class**. |
+| Every initialization error is wrapped | If the cause is already an `Error`, it can propagate directly. |
+| `defineHiddenClass(bytes, false)` never initializes | It only defers; `MethodHandle` invocation or `ensureInitialized` can still trigger it. |
+| Two hidden classes generated from the same `byte[]` share error state | Each hidden class definition has its own identity and initialization state. |
+| `NoClassDefFoundError` only happens when a `.class` file is missing | It is also the standard error when a class is already in the erroneous state. |
+| Asserting exact `getMessage()` of a hidden class is stable across all JDKs | Name suffixes and messages can vary; checking exception types, causes, and counters is more reliable. |
 
-## 10. Checklist và tài liệu tham khảo
+## 10. Checklist and References
 
-Trước khi triển khai/kiểm thử một hidden class có initializer, hãy xác định **lỗi sẽ xuất hiện ở đâu** (khi `defineHiddenClass(true)`, khi `ensureInitialized` hay ở lần invoke đầu); kiểm tra nguyên nhân của `ExceptionInInitializerError`, khẳng định lần dùng sau cho `NoClassDefFoundError`, theo dõi số lần `<clinit>` chạy, và không nhầm **cùng bytes** với **cùng lớp**.
+Before deploying or testing a hidden class with an initializer, determine **where errors will surface** (during `defineHiddenClass(true)`, during `ensureInitialized`, or at first invocation); inspect the cause of `ExceptionInInitializerError`, verify `NoClassDefFoundError` on subsequent uses, track `<clinit>` execution counts, and avoid confusing **same bytes** with **same class**.
 
-Các nguồn chuẩn còn hiệu lực:
+Authoritative references still in force:
 
-- [Java Language Specification SE 26 — `12.4.1 When Initialization Occurs](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.1).
-- [Java Language Specification SE 26 — `12.4.2 Detailed Initialization Procedure](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.2): lỗi đầu tiên, trạng thái erroneous, `NoClassDefFoundError` và đồng bộ khởi tạo.
-- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass` và `ensureInitialized`.
-- [Java SE 26 — ExceptionInInitializerError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ExceptionInInitializerError.html): `getCause()` và cơ chế bọc nguyên nhân.
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): tính năng hidden class chính thức từ Java 15.
+- [Java Language Specification SE 26 — `12.4.1` When Initialization Occurs](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.1).
+- [Java Language Specification SE 26 — `12.4.2` Detailed Initialization Procedure](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.2): first error, erroneous state, `NoClassDefFoundError`, and initialization synchronization.
+- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass` and `ensureInitialized`.
+- [Java SE 26 — ExceptionInInitializerError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ExceptionInInitializerError.html): `getCause()` and cause-wrapping mechanism.
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): official hidden classes feature since Java 15.
 
-**Kết luận:** `ExceptionInInitializerError` thường cho biết **lần khởi tạo đầu tiên đã thất bại**; `NoClassDefFoundError` ở lần dùng sau cho biết **cùng lớp không thể được khởi tạo lại**. Trong mã sinh hidden class Java 15+, `initialize` chỉ thay đổi **thời điểm khởi tạo**, không thay đổi quy tắc trạng thái lỗi của JVM.
+**Conclusion:** `ExceptionInInitializerError` typically indicates that **the first initialization attempt failed**; `NoClassDefFoundError` on subsequent uses indicates that **the same class cannot be initialized again**. In Java 15+ hidden-class generation, `initialize` only changes **when initialization occurs**, not the JVM's error-state rules.

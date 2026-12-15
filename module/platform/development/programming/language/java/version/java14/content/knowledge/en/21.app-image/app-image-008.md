@@ -1,67 +1,67 @@
-# Kiểm tra mô-đun được nạp qua dịch vụ hoặc phản chiếu trong app image Java
+# Verifying Modules Loaded via Services or Reflection in a Java App Image
 
-> **Ngữ cảnh:** **Java 14 → App image**, nhưng bài sử dụng các kỹ thuật Java còn áp dụng trong JDK hiện hành. `jpackage` xuất hiện ở trạng thái incubating trong Java 14 và trở thành công cụ chính thức từ **Java 16** (JEP 392); các ví dụ dựa trên **Java 17+**, không dùng tên module incubator hoặc công cụ preview cũ. Điểm trọng tâm là: khi dùng **`ServiceLoader`**, **reflection** hoặc module được chọn động, một app image có thể thiếu những module mà phân tích phụ thuộc tĩnh không phát hiện.
+> **Context:** **Java 14 → App image**, though this lesson uses Java techniques that remain applicable in current JDKs. `jpackage` appeared in incubating state in Java 14 and became an official tool in **Java 16** (JEP 392); the examples are based on **Java 17+**, without using the incubator module name or legacy preview tools. The key point is that when using **`ServiceLoader`**, **reflection**, or dynamically selected modules, an app image can lack modules that static dependency analysis fails to detect.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **application image** của `jpackage` với **custom runtime image** của `jlink`; hiểu cái gì nằm trong app image nhưng chưa chắc đã được resolve hoặc load.
-2. Giải thích tại sao các module chứa **service providers** và các module chứa class được gọi bằng **reflection** có thể không xuất hiện trong phép phân tích `jdeps` thông thường.
-3. Hiểu quan hệ giữa `module-info.java`: `requires`, `uses`, `provides ... with`, `exports` và `opens`.
-4. Tìm các provider thực sự khả dụng bằng `ServiceLoader`, đối chiếu với `ModuleLayer.boot()` và danh sách module trong runtime image.
-5. Dùng `jlink --bind-services`, `jlink --suggest-providers` và `--add-modules` có chủ đích, thay vì đưa mọi module vào image một cách mù quáng.
-6. Biết thay đổi **quan trọng từ JDK 25**: `jpackage` **không còn tự động đưa service bindings vào runtime do nó tạo** như những bản trước; cần lựa chọn cấu hình rõ ràng.
-7. Tạo và kiểm chứng một ứng dụng modular gồm **service API, provider và app**, rồi so sánh image có/không có provider.
-8. Viết một probe dùng `Class.forName` để xác minh **class chỉ được gọi động**, và chỉ ra vì sao `jdeps --print-module-deps` chưa đủ.
-9. Chạy test trên **launcher của app image thật** ở hệ điều hành đích; tránh nhầm kết quả từ full JDK trên máy phát triển với bundled runtime.
-10. Chẩn đoán các lỗi `ServiceConfigurationError`, `ClassNotFoundException`, `NoClassDefFoundError` và `InaccessibleObjectException` theo đúng nguyên nhân.
+1. Distinguish a `jpackage` **application image** from a `jlink` **custom runtime image**; understand what is present in the app image yet not necessarily resolved or loaded.
+2. Explain why modules containing **service providers** and modules containing classes loaded via **reflection** may not show up in routine `jdeps` analysis.
+3. Understand the relationships in `module-info.java`: `requires`, `uses`, `provides ... with`, `exports`, and `opens`.
+4. Discover actually available providers with `ServiceLoader`, cross-checking against `ModuleLayer.boot()` and the module list inside the runtime image.
+5. Use `jlink --bind-services`, `jlink --suggest-providers`, and `--add-modules` deliberately, instead of blindly bundling every module into the image.
+6. Recognize an **important change since JDK 25**: `jpackage` **no longer includes service bindings automatically in the runtime it generates** as earlier releases did; explicit configuration choices are required.
+7. Build and verify a modular application consisting of a **service API, provider, and app**, then compare images with and without the provider.
+8. Write a probe using `Class.forName` to verify **classes only referenced dynamically**, and show why `jdeps --print-module-deps` is insufficient.
+9. Run tests using the **real app image launcher** on the target OS; avoid confusing results from a full JDK on a developer machine with the bundled runtime.
+10. Diagnose `ServiceConfigurationError`, `ClassNotFoundException`, `NoClassDefFoundError`, and `InaccessibleObjectException` by their true root causes.
 
-**Ý chính:** Kiểm tra **ba lớp khác nhau**: module có **trong runtime image** hay không; module có **được resolve trong layer** hay không; và **provider/class thực sự được tìm thấy, tải và sử dụng** hay không. Không có một phép `jdeps` duy nhất thay thế được cả ba.
+**Main takeaway:** Verify **three distinct layers**: whether the module is **in the runtime image**; whether the module is **resolved in the layer**; and whether the **provider/class is actually found, loaded, and usable**. No single `jdeps` invocation replaces all three.
 
-## 2. App image là gì? Runtime image là gì?
+## 2. What is an app image? What is a runtime image?
 
-Một **app image** là thư mục đầu ra do `jpackage --type app-image` tạo, chứa launcher của ứng dụng, app JAR/modules/resources và một Java runtime để khởi chạy ứng dụng mà người dùng không cần cài JDK riêng.
+An **app image** is the output directory created by `jpackage --type app-image`, containing the application's launcher, app JARs/modules/resources, and a Java runtime to run the application without requiring users to install a separate JDK.
 
-Một **custom runtime image** do `jlink` tạo chứa **một tập Java modules** cùng các phụ thuộc cần thiết, với các launcher/cấu trúc runtime tương ứng.
+A **custom runtime image** created by `jlink` contains **a set of Java modules** and their required dependencies, along with corresponding launchers/runtime layout.
 
-Ví dụ minh họa bố cục app image trên Linux:
+Illustrative example of an app image layout on Linux:
 
 ```text
 DemoApp/
   bin/
-    DemoApp           # launcher của ứng dụng
+    DemoApp           # application launcher
   lib/
-    app/              # ứng dụng/config do jpackage đưa vào
-    runtime/          # runtime được jlink tạo hoặc được cung cấp sẵn
+    app/              # application/config placed by jpackage
+    runtime/          # runtime generated by jlink or supplied beforehand
 ```
 
-Cấu trúc trên là **minh họa Linux**, không phải hợp đồng về mọi đường dẫn nội bộ. Windows và macOS có bố cục launcher khác nhau; một số file runtime và đường dẫn chi tiết là triển khai riêng, có thể thay đổi giữa bản JDK.
+The structure above is a **Linux illustration**, not a contract for every internal path. Windows and macOS have different launcher layouts; certain runtime files and exact subpaths are implementation details that can change across JDK releases.
 
-**Phân biệt bốn khái niệm:**
+**Distinguishing four concepts:**
 
-| Khái niệm | Dấu hiệu | Không thể suy ra |
+| Concept | Signal | What cannot be inferred |
 | --- | --- | --- |
-| **Module trong image** | Runtime chứa module đó; `java --list-modules` của custom runtime liệt kê được | Chưa chắc module đã được **resolve** trong boot layer của lần chạy cụ thể. |
-| **Module resolved trong layer** | `ModuleLayer.boot().findModule(name)` trả `Optional` có giá trị | Chưa chắc class/provider của module đã được load/khởi tạo. |
-| **Class đã load được** | `Class.forName(name)` hoặc `Class.getModule()` xác nhận class | Chưa chắc quyền truy cập phản chiếu sâu đã được cấp. |
-| **Service provider có thể sử dụng** | `ServiceLoader.load(service)` tìm được provider và khởi tạo thành công | Chưa chắc mọi provider mong đợi đều có mặt, hay provider hoạt động đúng nghiệp vụ. |
+| **Module in image** | The runtime contains that module; `java --list-modules` of a custom runtime lists it | Does not guarantee the module is **resolved** in the boot layer for a specific run. |
+| **Module resolved in layer** | `ModuleLayer.boot().findModule(name)` returns a non-empty `Optional` | Does not guarantee the module's classes/providers have been loaded/initialized. |
+| **Class loadable** | `Class.forName(name)` or `Class.getModule()` confirms the class | Does not guarantee deep reflective access has been granted. |
+| **Service provider usable** | `ServiceLoader.load(service)` finds the provider and instantiates it successfully | Does not guarantee every expected provider is present, or that the provider behaves correctly. |
 
-`--list-modules` quan sát **module có sẵn trong runtime**; `ModuleLayer.boot()` quan sát **module được resolve vào boot layer**. Một module chỉ được thêm vào image không tự biến mọi class của nó thành các class đã load.
+`--list-modules` inspects **modules available in the runtime**; `ModuleLayer.boot()` inspects **modules resolved into the boot layer**. Merely adding a module to the image does not load all of its classes.
 
-### 2.1. Vì sao việc đóng gói làm lộ lỗi trước đó?
+### 2.1. Why does packaging expose previously hidden bugs?
 
-Full JDK trên máy phát triển có nhiều Java modules. Khi chạy bằng `java` thông thường, một số modules được resolve nhờ tập root modules mặc định và thuật toán service binding của module resolution.
+A full JDK on a development machine includes many Java modules. When running via plain `java`, several modules get resolved through the default root module set and module resolution's service binding algorithm.
 
-Custom runtime do `jlink` tạo có thể **chỉ bao gồm module được chỉ định và closure của các phụ thuộc `requires`**. Một lớp được gọi bằng tên String hoặc một service provider không nằm trong closure ấy có thể bị bỏ ra khỏi runtime. Kết quả là app hoạt động trong IDE/full JDK, nhưng sau khi `jpackage` đóng gói thành image thì có thể không tìm thấy service hoặc class.
+A custom runtime built by `jlink` may **contain only the specified module and its `requires` dependency closure**. A class referenced by a String name or a service provider outside that closure can be left out of the runtime. Consequently, the app works in an IDE/full JDK, yet after `jpackage` bundles it into an image it may fail to locate services or classes.
 
-**Đừng khắc phục bằng cách yêu cầu người dùng cài full JDK.** Mục tiêu của app image là đóng gói runtime đúng; cần tìm đúng các module động và bổ sung chúng khi liên kết, sau đó test launcher đã đóng gói.
+**Do not fix this by asking users to install a full JDK.** The goal of an app image is to bundle the right runtime; find the dynamic modules and include them when linking, then test the packaged launcher.
 
-## 3. Phụ thuộc tĩnh, service discovery và reflection khác nhau thế nào?
+## 3. How do static dependencies, service discovery, and reflection differ?
 
-### 3.1. Phụ thuộc tĩnh: `requires`
+### 3.1. Static dependency: `requires`
 
-Trong module descriptor:
+In a module descriptor:
 
 ```java
 module demo.app {
@@ -69,12 +69,12 @@ module demo.app {
 }
 ```
 
-`demo.app` khai báo phụ thuộc đọc module `demo.api`. Khi liên kết với `jlink --add-modules demo.app`, jlink tìm closure cần thiết của `requires`, bao gồm `demo.api` và các module được yêu cầu tiếp theo.
+`demo.app` declares a readability dependency on `demo.api`. When linking with `jlink --add-modules demo.app`, jlink computes the required `requires` closure, including `demo.api` and any further required modules.
 
-### 3.2. Phụ thuộc động qua `ServiceLoader`: `uses` / `provides`
+### 3.2. Dynamic dependency via `ServiceLoader`: `uses` / `provides`
 
 ```java
-// module-info.java của consumer
+// consumer module-info.java
 module demo.app {
     requires demo.api;
     uses demo.spi.Greeter;
@@ -82,32 +82,32 @@ module demo.app {
 ```
 
 ```java
-// module-info.java của provider
+// provider module-info.java
 module demo.provider {
     requires demo.api;
     provides demo.spi.Greeter with demo.impl.HelloGreeter;
 }
 ```
 
-`uses` thể hiện module consumer sử dụng một service. `provides ... with` thể hiện module provider cung cấp implementation của service đó. **Consumer được khuyến nghị không `requires` trực tiếp module provider**, nhằm giữ khả năng thay thế implementation.
+`uses` indicates the consumer module consumes a service. `provides ... with` indicates the provider module supplies an implementation of that service. **Consumers are recommended not to `requires` provider modules directly**, preserving implementation substitutability.
 
-Vì `demo.app` chỉ `requires demo.api`, một phép liên kết **không binding service** có thể không đưa `demo.provider` vào image, dù module provider tồn tại trên module path lúc build.
+Because `demo.app` only `requires demo.api`, linking **without service binding** may omit `demo.provider` from the image even though the provider module is on the module path at build time.
 
-### 3.3. Phụ thuộc động qua reflection
+### 3.3. Dynamic dependency via reflection
 
 ```java
 Class<?> type = Class.forName("java.util.logging.Logger");
 ```
 
-Trong ví dụ này tên class là một **String**, không phải một reference kiểu `Logger` trong bytecode theo cách phân tích phụ thuộc tĩnh thường nhìn thấy. `jdeps` sẽ không suy ra chắc chắn tất cả các class/module có thể xuất hiện từ mọi giá trị String runtime, file cấu hình, annotation processor, plugin registry hoặc input.
+In this example, the class name is a **String**, not a `Logger` type reference in bytecode visible to standard static dependency analysis. `jdeps` cannot reliably infer every class/module that might arise from arbitrary runtime Strings, config files, annotation processors, plugin registries, or user input.
 
-Các framework dùng reflection để load serializers, drivers, providers, adapters hoặc UI classes thường gặp loại phụ thuộc này. Nó có thể được xây dựng từ config và chỉ xuất hiện trên một số nhánh chương trình, vì vậy phải kiểm tra **đường chạy thực tế**.
+Frameworks using reflection to load serializers, drivers, providers, adapters, or UI classes commonly exhibit this kind of dependency. It can be constructed from configuration and only execute on certain branches, so **actual execution paths** must be tested.
 
-**Ghi nhớ:** `jdeps` rất hữu ích để tìm dependency tĩnh, nhưng kết quả của nó **không phải danh sách đầy đủ mọi module mà ứng dụng có thể cần thông qua service discovery hoặc reflection**.
+**Remember:** `jdeps` is great for finding static dependencies, yet its output is **not a complete list of every module an application may need through service discovery or reflection**.
 
-## 4. Ví dụ modular hoàn chỉnh: API, provider và ứng dụng
+## 4. Complete modular example: API, provider, and application
 
-Ví dụ sau có ba Java modules:
+The following example has three Java modules:
 
 ```text
 src/
@@ -122,7 +122,7 @@ src/
     demo/app/Main.java
 ```
 
-### 4.1. Module `demo.api` định nghĩa service
+### 4.1. `demo.api` module defining the service
 
 File **`src/demo.api/module-info.java`**:
 
@@ -142,9 +142,9 @@ public interface Greeter {
 }
 ```
 
-`exports demo.spi` cho phép module khác sử dụng interface `Greeter`. Module API không biết implementation cụ thể.
+`exports demo.spi` allows other modules to use the `Greeter` interface. The API module has no knowledge of concrete implementations.
 
-### 4.2. Module `demo.provider` cung cấp service
+### 4.2. `demo.provider` module providing the service
 
 File **`src/demo.provider/module-info.java`**:
 
@@ -170,9 +170,9 @@ public final class HelloGreeter implements Greeter {
 }
 ```
 
-`HelloGreeter` là implementation thực sự. Module provider **không cần `exports demo.impl`** chỉ để `ServiceLoader` tạo provider theo hợp đồng module service; không nên xuất public API nội bộ không cần thiết.
+`HelloGreeter` is the actual implementation. The provider module **does not need `exports demo.impl`** just for `ServiceLoader` to instantiate the provider under the module service contract; avoid unnecessarily exporting internal packages as public API.
 
-### 4.3. Module `demo.app` sử dụng service
+### 4.3. `demo.app` module consuming the service
 
 File **`src/demo.app/module-info.java`**:
 
@@ -210,17 +210,17 @@ public class Main {
 }
 ```
 
-**Phân tích ba kết quả:**
+**Analyzing the three outputs:**
 
-- `provider-module=...` cho biết module `demo.provider` được **resolve** vào boot layer của launcher hay chưa.
-- `providers=...` lấy danh sách tên class mà `ServiceLoader` tìm được. `ServiceLoader.Provider.type()` cho phép xem kiểu provider mà không nhất thiết tạo tất cả instance trước khi chọn.
-- `greeting=...` chứng minh provider đã được **khởi tạo** và dùng thực tế, mạnh hơn việc chỉ thấy tên module trong ảnh.
+- `provider-module=...` indicates whether the `demo.provider` module was **resolved** into the launcher's boot layer.
+- `providers=...` collects the class names found by `ServiceLoader`. `ServiceLoader.Provider.type()` lets you inspect provider types without necessarily instantiating every instance upfront.
+- `greeting=...` proves the provider was **instantiated** and actually invoked, which is stronger than merely seeing the module name in the image.
 
-**Điểm đúng về JPMS:** Module consumer có `uses demo.spi.Greeter`. Nếu bỏ `uses` khỏi named module rồi gọi `ServiceLoader.load(Greeter.class)`, có thể gặp `ServiceConfigurationError` do module gọi không khai báo sử dụng service. Đừng cố chữa lỗi này chỉ bằng `--add-modules`.
+**Key JPMS rule:** The consumer module has `uses demo.spi.Greeter`. If you omit `uses` from a named module and call `ServiceLoader.load(Greeter.class)`, you can hit `ServiceConfigurationError` because the calling module did not declare service usage. Do not try to fix this error with `--add-modules` alone.
 
-### 4.4. Biên dịch và chạy từ full JDK
+### 4.4. Compiling and running from a full JDK
 
-Tạo các thư mục output `mods/demo.api`, `mods/demo.provider`, `mods/demo.app`. Các lệnh sau chạy trong Bash/sh trên Linux/macOS; với Windows hãy tạo thư mục bằng PowerShell và chạy các lệnh `javac` tương đương với dấu phân cách đường dẫn phù hợp:
+Create output directories `mods/demo.api`, `mods/demo.provider`, `mods/demo.app`. The commands below run in Bash/sh on Linux/macOS; on Windows, create directories in PowerShell and run the equivalent `javac` commands with appropriate path separators:
 
 ```bash
 mkdir -p mods/demo.api mods/demo.provider mods/demo.app
@@ -240,7 +240,7 @@ javac --release 17 --module-path mods -d mods/demo.app \
 java --module-path mods --module demo.app/demo.app.Main
 ```
 
-**Stdout trên full JDK trong môi trường test có ba module trên module path:**
+**Stdout on a full JDK in the test environment with all three modules on the module path:**
 
 ```text
 provider-module=true
@@ -248,15 +248,15 @@ providers=[demo.impl.HelloGreeter]
 greeting=Hello from provider
 ```
 
-Khi chạy modular app từ full JDK với service provider khả dụng trên module path, Java launcher có thể resolve service provider trong quá trình module resolution. Nhưng đó **không** là bằng chứng `jlink` sẽ đưa provider vào một runtime thu gọn nếu không có cấu hình service binding tương ứng.
+When running a modular app from a full JDK with a service provider available on the module path, the Java launcher can resolve the service provider during module resolution. However, that is **not** proof that `jlink` will include the provider in a stripped-down runtime without corresponding service binding configuration.
 
-**Thông tin kiểm chứng:** Bộ mã ở phần 4–6 đã được biên dịch/chạy trên JDK 21 với `--release 17`; kết quả của ba tình huống jlink được kiểm tra trực tiếp. Những lệnh dùng `jpackage` áp dụng theo tài liệu toolchain tương ứng, và cần xác minh thêm trên chính JDK/hệ điều hành bạn phát hành.
+**Verification info:** The code in sections 4–6 was compiled/run on JDK 21 with `--release 17`; results of the three jlink scenarios were verified directly. The `jpackage` commands follow the corresponding toolchain documentation and must be additionally verified on the exact JDK/OS you ship.
 
-## 5. Thử nghiệm 1: `jlink` không service-bind sẽ thiếu provider
+## 5. Experiment 1: `jlink` without service binding will miss the provider
 
-Dùng các class đã biên dịch ở thư mục `mods`.
+Use the compiled classes in `mods`.
 
-### 5.1. Liên kết chỉ module chính và requires closure
+### 5.1. Linking only the main module and requires closure
 
 ```bash
 jlink --module-path mods \
@@ -268,24 +268,24 @@ jlink --module-path mods \
   --module demo.app/demo.app.Main
 ```
 
-`--list-modules` có thể liệt kê cả các module runtime chuẩn, nhưng với ba module `demo.*` ở ví dụ, chỉ có **`demo.api` và `demo.app`**, **không có `demo.provider`**.
+`--list-modules` also lists standard runtime modules, yet among the three `demo.*` modules in the example, only **`demo.api` and `demo.app`** appear—**no `demo.provider`**.
 
-**Stdout của riêng lệnh chạy `Main`**:
+**Stdout of the `Main` execution alone**:
 
 ```text
 provider-module=false
 providers=[]
 ```
 
-Không có dòng `greeting=...` vì `ServiceLoader` không thấy implementation nào trong runtime image đó.
+There is no `greeting=...` line because `ServiceLoader` found no implementations in that runtime image.
 
-**Nguyên nhân:** Mặc dù `demo.provider` nằm ở `mods` khi build, nó không thuộc `requires` closure của `demo.app` và không có `--bind-services` hoặc root module tường minh để liên kết nó. `ServiceLoader` vẫn hợp lệ về cú pháp; nó đơn giản không tìm được provider.
+**Cause:** Although `demo.provider` sat in `mods` at build time, it is not in `demo.app`'s `requires` closure, and there was neither `--bind-services` nor an explicit root module to link it. `ServiceLoader` remains syntactically valid; it simply finds no providers.
 
-Điều này giải thích tình huống app chạy tốt trong IDE nhưng bản app image sau đóng gói chỉ trả danh sách provider rỗng.
+This explains the scenario where an app works fine in an IDE yet the packaged app image returns an empty provider list.
 
-### 5.2. Liên kết provider như một root module tường minh
+### 5.2. Linking the provider as an explicit root module
 
-Khi biết chính xác provider cần có:
+When you know the exact provider needed:
 
 ```bash
 jlink --module-path mods \
@@ -304,11 +304,11 @@ providers=[demo.impl.HelloGreeter]
 greeting=Hello from provider
 ```
 
-`--add-modules demo.provider` làm provider và phụ thuộc của nó nằm trong runtime. Đây là một lựa chọn có chủ đích khi bạn cần một danh sách provider đã được kiểm soát thay vì lấy tất cả provider tìm được.
+`--add-modules demo.provider` includes the provider and its dependencies in the runtime. This is a deliberate choice when you want a controlled list of providers instead of pulling in every discoverable provider.
 
-### 5.3. Liên kết tự động các provider qua `--bind-services`
+### 5.3. Automatically linking providers via `--bind-services`
 
-`jlink` có lựa chọn `--bind-services` để thêm service provider modules và dependencies tương ứng:
+`jlink` offers `--bind-services` to add service provider modules and their dependencies:
 
 ```bash
 jlink --module-path mods \
@@ -320,7 +320,7 @@ jlink --module-path mods \
   --module demo.app/demo.app.Main
 ```
 
-**Stdout của ví dụ:**
+**Stdout of the example:**
 
 ```text
 provider-module=true
@@ -328,35 +328,35 @@ providers=[demo.impl.HelloGreeter]
 greeting=Hello from provider
 ```
 
-Đây là lúc **`uses` trong `demo.app`** và **`provides ... with` trong `demo.provider`** cho phép service binding bổ sung provider. Với module path lớn, `--bind-services` có thể kéo thêm nhiều provider modules và các phụ thuộc của chúng, làm image lớn hơn. Hãy **kiểm tra tập module thực tế** chứ không coi `--bind-services` là lựa chọn miễn phí.
+Here **`uses` in `demo.app`** and **`provides ... with` in `demo.provider`** allow service binding to add the provider. With a large module path, `--bind-services` can pull in many provider modules and their dependencies, enlarging the image. **Inspect the actual module set** rather than treating `--bind-services` as free.
 
-### 5.4. Dùng `--suggest-providers` để khám phá
+### 5.4. Using `--suggest-providers` for discovery
 
-`jlink` còn có:
+`jlink` also provides:
 
 ```bash
 jlink --module-path mods \
   --suggest-providers demo.spi.Greeter
 ```
 
-Công cụ đề xuất provider module tìm được trên module path. Với bộ mẫu có một provider, output có nội dung tương tự:
+The tool suggests provider modules found on the module path. With our single-provider sample, the output resembles:
 
 ```text
 Suggested providers:
   demo.provider provides demo.spi.Greeter used by demo.app
 ```
 
-Định dạng văn bản và tập provider hiển thị phụ thuộc JDK/module path; không coi stdout chẩn đoán này là hợp đồng API ổn định. Sau khi xem gợi ý, chọn **`--bind-services`** hoặc bổ sung **root provider modules** theo yêu cầu của app.
+Text formatting and displayed providers depend on the JDK/module path; do not treat this diagnostic stdout as a stable API contract. After reviewing suggestions, choose **`--bind-services`** or add **root provider modules** according to app needs.
 
-**Không có nghĩa `--suggest-providers` đã sửa runtime image**. Nó chỉ giúp *khám phá* provider, không sinh image chạy sẵn.
+**`--suggest-providers` does not modify or build a runtime image**. It only helps *discover* providers; it does not produce a runnable image.
 
-## 6. Ba tầng xác minh: available, resolved, usable
+## 6. Three verification layers: available, resolved, usable
 
-Đừng dùng một tín hiệu rồi kết luận mọi thứ đã đúng.
+Do not rely on a single signal and conclude everything is working.
 
-### 6.1. Tầng A — Module có trong runtime image?
+### 6.1. Layer A — Is the module in the runtime image?
 
-Với **custom runtime image do `jlink` tạo**, thử:
+With a **custom runtime image built by `jlink`**, try:
 
 ```bash
 ./runtime-no-bind/bin/java --list-modules
@@ -364,13 +364,13 @@ Với **custom runtime image do `jlink` tạo**, thử:
 ./runtime-bind/bin/java --list-modules
 ```
 
-Các lệnh này cho biết **module có sẵn trong image**, không phải danh sách class được tải khi app chạy. Với bộ mẫu, bạn có thể lọc dòng `demo.*` bằng công cụ shell phù hợp; không được bỏ qua module JDK khác khi đánh giá kích thước/dependencies.
+These commands show **modules available in the image**, not the list of classes loaded when the app runs. For the sample, you can filter `demo.*` lines with suitable shell tools; do not ignore other JDK modules when evaluating size/dependencies.
 
-Với **app image `jpackage`**, đường dẫn runtime trong bundle có thể khác và `jpackage` thường dùng `--strip-native-commands` nên **có thể không có `bin/java` bên trong runtime**. Vì vậy cách xác minh **chính** là chạy launcher app và các probe trong chính ứng dụng (phần 4.3), hoặc kiểm tra một custom runtime riêng trước khi đưa vào app image; đừng phụ thuộc mãi vào một đường dẫn runtime nội bộ cụ thể.
+With a **`jpackage` app image**, the runtime path inside the bundle can differ, and `jpackage` normally uses `--strip-native-commands`, so **`bin/java` may not exist inside the runtime**. Therefore the **primary** verification is running the app launcher and in-app probes (section 4.3), or inspecting a separate custom runtime before embedding it into the app image; do not hard-code reliance on a specific internal runtime path.
 
-### 6.2. Tầng B — Module có trong boot layer không?
+### 6.2. Layer B — Is the module in the boot layer?
 
-Trong code đang chạy:
+In running code:
 
 ```java
 boolean present = ModuleLayer.boot()
@@ -379,11 +379,11 @@ boolean present = ModuleLayer.boot()
 System.out.println("provider-resolved=" + present);
 ```
 
-Đây là **snippet trong phương thức**, không phải file độc lập. `ModuleLayer.boot()` chỉ kiểm tra boot layer và những module trong các parent layers tương ứng. Với hệ thống plugin tạo **custom ModuleLayer** sau startup, module có thể được resolve trong layer riêng nhưng **không có trong boot layer**. Khi đó phải kiểm tra **layer thực sự chứa module** bằng `ModuleLayer` bạn đã tạo hoặc bằng `someLoadedClass.getModule().getLayer()`.
+This is an **in-method snippet**, not a standalone file. `ModuleLayer.boot()` checks only the boot layer and modules in parent layers if any. In plugin systems creating a **custom `ModuleLayer`** after startup, a module can be resolved inside that separate layer while **absent from the boot layer**. In that case, check the **actual layer containing the module** using the `ModuleLayer` you created or `someLoadedClass.getModule().getLayer()`.
 
-Không được suy ra «module absent» toàn JVM chỉ vì `ModuleLayer.boot().findModule(name)` trả empty trong một hệ thống có module layers do ứng dụng tự quản lý.
+Do not infer "module absent" across the whole JVM just because `ModuleLayer.boot().findModule(name)` returns empty in an application managing custom module layers.
 
-### 6.3. Tầng C — Service provider thực sự tìm được và dùng được?
+### 6.3. Layer C — Is the service provider actually discovered and usable?
 
 ```java
 var loader = java.util.ServiceLoader.load(demo.spi.Greeter.class);
@@ -394,26 +394,26 @@ var names = loader.stream()
 System.out.println("providers=" + names);
 ```
 
-Đây là **snippet dùng class `demo.spi.Greeter` từ bộ mẫu**, có thể đặt trong `Main`. Nó kiểm tra class provider mà `ServiceLoader` nhìn thấy trong ngữ cảnh loader/layer tương ứng.
+This **snippet uses `demo.spi.Greeter` from the sample** and can be placed inside `Main`. It checks provider classes visible to `ServiceLoader` in the current loader/layer context.
 
-Sau đó cần **thực sự gọi `provider.get()` hoặc duyệt instances** để xác minh không có lỗi ở khâu khởi tạo, thiếu constructor hợp lệ, dependency lúc chạy hoặc runtime exception của implementation. Chỉ thấy `Provider.type()` không đồng nghĩa mọi instance provider đã được tạo thành công.
+Next, you must **actually invoke `provider.get()` or iterate instances** to verify there are no initialization errors, missing valid constructors, runtime dependencies, or implementation exceptions. Seeing `Provider.type()` alone does not mean provider instances can all be constructed successfully.
 
-### 6.4. Tầng D — Class reflection có tải và truy cập được không?
+### 6.4. Layer D — Can a reflective class be loaded and accessed?
 
-Một class khác có thể được tạo theo tên String:
+Another class may be instantiated from a String name:
 
 ```java
 Class<?> type = Class.forName("com.example.plugins.FastCodec");
 System.out.println(type.getModule().getName());
 ```
 
-Đây là đoạn **minh họa**, class `com.example.plugins.FastCodec` phải tồn tại trong runtime/module hoặc class path thực tế thì mới chạy. `Class.forName` cho biết class có thể được **tìm/tải/khởi tạo theo dạng overload dùng một String**. Nếu dùng deep reflection trên thành viên private hoặc package chưa mở, còn cần kiểm tra quy tắc `exports`/`opens`. **Module có trong image không tự trao quyền reflective access.**
+This is an **illustrative snippet**; `com.example.plugins.FastCodec` must exist on the real runtime/module or class path to run. `Class.forName` confirms the class can be **found/loaded/initialized via the single-String overload**. If using deep reflection on private members or unopened packages, you must also check `exports`/`opens` rules. **Having a module in the image does not automatically grant reflective access.**
 
-## 7. Ví dụ chạy được: phụ thuộc reflection mà `jdeps` không thấy
+## 7. Runnable example: a reflection dependency invisible to `jdeps`
 
-Thí nghiệm này dùng một class **có thật trong JDK hiện hành**: `java.util.logging.Logger` thuộc module `java.logging`. Chương trình **chỉ nhắc đến tên class qua String**, không `import java.util.logging.Logger`, nên phân tích bytecode tĩnh không có phụ thuộc kiểu thông thường đến module này.
+This experiment uses a **real class in current JDKs**: `java.util.logging.Logger` in the `java.logging` module. The program **only names the class via a String**, without `import java.util.logging.Logger`, so static bytecode analysis sees no ordinary type dependency on that module.
 
-Lưu file **`ReflectiveProbe.java`**:
+Save **`ReflectiveProbe.java`**:
 
 ```java
 public class ReflectiveProbe {
@@ -438,7 +438,7 @@ public class ReflectiveProbe {
 }
 ```
 
-Biên dịch bằng JDK 17+:
+Compile with JDK 17+:
 
 ```bash
 mkdir -p classes
@@ -448,22 +448,22 @@ jdeps --print-module-deps classes
 java -cp classes ReflectiveProbe
 ```
 
-**Output của `jdeps --print-module-deps classes`** với bộ mẫu này:
+**Output of `jdeps --print-module-deps classes`** for this sample:
 
 ```text
 java.base
 ```
 
-**Stdout của chương trình trên full JDK trong thí nghiệm:**
+**Program stdout on a full JDK in the experiment:**
 
 ```text
 java.logging-resolved=true
 logger-loadable=true
 ```
 
-Giải thích: Không có reference đến `Logger` trong bytecode dưới dạng import/chữ ký method hoặc lệnh trực tiếp, nên `jdeps` chỉ báo `java.base` trong mẫu. Nhưng full JDK còn có `java.logging` và trong cấu hình chạy từ class path này module đã được resolve.
+Explanation: There is no reference to `Logger` in the bytecode as an import, method signature, or direct instruction, so `jdeps` reports only `java.base` in the sample. However, a full JDK also includes `java.logging`, and in this classpath launch configuration the module was resolved.
 
-### 7.1. Chạy với runtime tối thiểu chỉ có `java.base`
+### 7.1. Running with a minimal runtime containing only `java.base`
 
 ```bash
 jlink --add-modules java.base \
@@ -480,9 +480,9 @@ java.logging-resolved=false
 logger-loadable=false
 ```
 
-Dù `ReflectiveProbe` compile thành công và `jdeps` chỉ báo `java.base`, khi runtime không có `java.logging` thì `Class.forName("java.util.logging.Logger")` không tìm được class. Code chủ động bắt `ClassNotFoundException` nên chương trình in `false` thay vì crash.
+Even though `ReflectiveProbe` compiled cleanly and `jdeps` reported only `java.base`, when the runtime lacks `java.logging`, `Class.forName("java.util.logging.Logger")` cannot find the class. The code intentionally catches `ClassNotFoundException` so it prints `false` instead of crashing.
 
-### 7.2. Thêm module được dùng qua reflection
+### 7.2. Adding the module used via reflection
 
 ```bash
 jlink --add-modules java.base,java.logging \
@@ -499,25 +499,25 @@ java.logging-resolved=true
 logger-loadable=true
 ```
 
-**Ý nghĩa:** Khi một module chỉ xuất hiện thông qua **Class.forName**, cấu hình file, tên String hoặc framework, bạn phải **thêm module phù hợp vào custom runtime** và kiểm thử ở đường chạy thật. `jdeps` không thể luôn dự đoán được giá trị của những String động đó.
+**Takeaway:** When a module appears only through **`Class.forName`**, configuration files, String names, or frameworks, you must **add the appropriate module to the custom runtime** and test along the actual execution path. `jdeps` cannot always predict the values of dynamic Strings.
 
-Các kết quả trên được kiểm tra trên JDK 21 với `--release 17`. Với các runtime tùy biến, module graph/phân giải có thể khác nếu chọn root modules khác; hãy chạy probe bằng **chính bundled runtime/launcher** của ứng dụng.
+These results were verified on JDK 21 with `--release 17`. With custom runtimes, module graphs/resolution can vary depending on root module selection; run the probe using the application's **actual bundled runtime/launcher**.
 
-### 7.3. `jdeps` vẫn rất hữu ích, nhưng không đủ
+### 7.3. `jdeps` is still very useful, just not sufficient
 
-`jdeps --print-module-deps` xuất một danh sách các module để dùng làm đầu vào `jlink --add-modules`. Nó là điểm bắt đầu tốt cho ứng dụng không modular hoặc tập JAR phức tạp:
+`jdeps --print-module-deps` prints a module list suitable as input to `jlink --add-modules`. It is a good starting point for non-modular apps or complex sets of JARs:
 
 ```bash
 jdeps --multi-release 17 --print-module-deps app.jar
 ```
 
-Đây là lệnh **minh họa** khi file `app.jar` tồn tại và là artifact bạn muốn phân tích. Với third-party JAR dependencies, cần cung cấp class path/module path chính xác theo cách `jdeps` hỗ trợ để không nhận kết quả thiếu. `--ignore-missing-deps` chỉ bỏ qua thông báo missing, **không** làm các class/module thiếu tự xuất hiện trong image.
+This is an **illustrative** command assuming `app.jar` exists and is the artifact you want to analyze. For third-party JAR dependencies, supply the exact classpath/module path as supported by `jdeps` so results are not incomplete. `--ignore-missing-deps` only suppresses missing-dependency warnings; it does **not** make missing classes/modules appear in the image.
 
-**Checklist sau `jdeps`:** rà soát các `Class.forName`, `ServiceLoader.load`, `META-INF/services`, file cấu hình provider, driver/serializer/backend chọn động và tính năng ít khi chạy. Sau đó bổ sung đúng modules và integration-test packaged launcher.
+**Post-`jdeps` checklist:** audit `Class.forName`, `ServiceLoader.load`, `META-INF/services`, provider config files, dynamically chosen drivers/serializers/backends, and rarely executed features. Then add the right modules and integration-test the packaged launcher.
 
-## 8. Đóng gói với `jpackage --type app-image`
+## 8. Packaging with `jpackage --type app-image`
 
-`jpackage` tạo **application image** (launcher + application payload + Java runtime). Với modular app bộ mẫu:
+`jpackage` creates an **application image** (launcher + application payload + Java runtime). For the sample modular app:
 
 ```bash
 jpackage --type app-image \
@@ -527,22 +527,22 @@ jpackage --type app-image \
   --dest dist
 ```
 
-Thư mục đầu ra `dist/DemoApp` phải là một đường dẫn mới/chưa tồn tại khi dùng mẫu trên. Trên Linux, launcher thường ở `dist/DemoApp/bin/DemoApp`; với Windows và macOS, vị trí file thực thi sẽ khác.
+The output directory `dist/DemoApp` must be a new/non-existent path when using the snippet above. On Linux, the launcher is typically at `dist/DemoApp/bin/DemoApp`; on Windows and macOS, the executable location differs.
 
-**Quan trọng:** Lệnh trên dùng **mặc định của phiên bản `jpackage` đang chạy**. Không được dựa trên việc default của Java 17/21 tương đương Java 25+ về service binding.
+**Important:** The command above uses the **defaults of the running `jpackage` version**. Do not assume Java 17/21 defaults match Java 25+ regarding service binding.
 
-### 8.1. Thay đổi quan trọng từ JDK 25
+### 8.1. Important change starting in JDK 25
 
-Theo tài liệu Oracle Java SE 25 Packaging Overview và JDK 25 Release Notes:
+According to Oracle Java SE 25 Packaging Overview and the JDK 25 Release Notes:
 
-- Trước **JDK 25**, `jpackage` tạo runtime có áp dụng service bindings theo default của các bản đó.
-- **Từ JDK 25**, runtime do `jpackage` tạo **không tự thêm service bindings** mặc định.
-- Vì thế app dùng `ServiceLoader` có thể thiếu provider modules sau khi nâng cấp toolchain đóng gói, dù source code, module path và app launcher không thay đổi.
-- Muốn quay về hành vi thêm provider bằng service binding, **truyền `--bind-services` thông qua `--jlink-options`** hoặc **chỉ định rõ các provider module** cần thiết.
+- Before **JDK 25**, `jpackage` generated runtimes with service bindings applied under those releases' defaults.
+- **Starting in JDK 25**, runtimes generated by `jpackage` **no longer add service bindings automatically** by default.
+- Consequently, apps using `ServiceLoader` can miss provider modules after upgrading the packaging toolchain, even though source code, module path, and app launcher did not change.
+- To restore adding providers via service binding, **pass `--bind-services` through `--jlink-options`** or **explicitly specify the required provider modules**.
 
-Đây là một thay đổi **hiện hành phải tính đến**, không phải một mẹo của bản incubator Java 14.
+This is a **current change you must account for**, not a quirk of the Java 14 incubator release.
 
-**Ví dụ chỉ định service binding rõ ràng** (Bash/sh):
+**Example specifying service binding explicitly** (Bash/sh):
 
 ```bash
 jpackage --type app-image \
@@ -553,11 +553,11 @@ jpackage --type app-image \
   --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services"
 ```
 
-Lệnh này yêu cầu jpackage chuyển các flags trong **một chuỗi option** cho jlink. Bốn lựa chọn `--strip-*`/`--no-*` được giữ như cấu hình tối ưu runtime mà jpackage mặc định dùng; `--bind-services` được thêm vào cuối.
+This command tells jpackage to pass the flags inside **one option string** to jlink. The four `--strip-*`/`--no-*` options are kept as jpackage's default runtime optimization flags; `--bind-services` is appended at the end.
 
-**Tại sao ghi cả bốn lựa chọn mặc định?** Khi tự truyền `--jlink-options`, cần xác định lại tập options cho jlink; không nên mặc định rằng các tối ưu hóa của jpackage sẽ luôn được tự thêm vào sau flags bạn chỉ định. Oracle cung cấp chính mẫu options này trong JDK 25 Release Notes.
+**Why list all four default options?** When providing `--jlink-options` yourself, you must specify the full set of jlink options; do not assume jpackage's optimizations are automatically appended alongside your flags. Oracle provides this exact option pattern in the JDK 25 Release Notes.
 
-**Một cách khác:** Nếu biết provider đúng là `demo.provider`, có thể khai báo rõ:
+**An alternative:** If you know the exact provider is `demo.provider`, declare it explicitly:
 
 ```bash
 jpackage --type app-image \
@@ -568,19 +568,19 @@ jpackage --type app-image \
   --dest dist
 ```
 
-`--add-modules` yêu cầu đưa provider vào tập root modules khi jpackage tạo runtime; đây là lựa chọn có chủ đích, tránh kéo tất cả providers không cần thiết qua `--bind-services`.
+`--add-modules` tells jpackage to include the provider in the root module set when building the runtime; this is a deliberate choice avoiding pulling in unnecessary providers via `--bind-services`.
 
-**Lưu ý thao tác:** Hai lệnh tạo **hai app images có tên khác nhau** để tránh ghi đè; phải đảm bảo `dist/DemoApp` hoặc `dist/DemoExplicit` chưa có, hoặc dọn đúng đường dẫn đầu ra trong môi trường build có kiểm soát. Không chạy xóa thư mục đích một cách mù quáng ở dự án thật.
+**Operational note:** These two commands create **two differently named app images** to avoid overwriting; ensure `dist/DemoApp` or `dist/DemoExplicit` does not exist yet, or clean the output path in a controlled build environment. Do not blindly delete target directories in real projects.
 
-### 8.2. Kiểm tra launcher của image thực tế
+### 8.2. Testing the actual image launcher
 
-Với app image `DemoApp` tạo thành công trên Linux:
+For a `DemoApp` app image built successfully on Linux:
 
 ```bash
 ./dist/DemoApp/bin/DemoApp
 ```
 
-Bạn mong muốn những dòng kiểm chứng:
+You want to see these verification lines:
 
 ```text
 provider-module=true
@@ -588,20 +588,20 @@ providers=[demo.impl.HelloGreeter]
 greeting=Hello from provider
 ```
 
-Nếu thấy:
+If you see:
 
 ```text
 provider-module=false
 providers=[]
 ```
 
-thì cần kiểm tra provider module có được đóng gói/resolved hay không, cấu hình service binding, module path và phiên bản jpackage đang dùng. **Không phán đoán từ tên thư mục image hay việc launcher mở được**.
+check whether the provider module was packaged/resolved, check service binding settings, module path, and the jpackage version in use. **Do not judge solely from the image directory name or the fact that the launcher starts**.
 
-Trong CI, hãy chạy **chính launcher đóng gói** trên nền tảng mục tiêu và assert provider được tìm thấy. Không chỉ chạy `java --module-path mods` từ full JDK rồi coi việc đóng gói đã thành công.
+In CI, run the **packaged launcher itself** on the target platform and assert the provider is discovered. Do not run only `java --module-path mods` on a full JDK and treat packaging as verified.
 
-### 8.3. Nếu cung cấp runtime dựng sẵn
+### 8.3. When supplying a pre-built runtime
 
-Khi dùng:
+When using:
 
 ```bash
 jpackage --type app-image \
@@ -612,50 +612,50 @@ jpackage --type app-image \
   --dest dist
 ```
 
-`jpackage` sử dụng **custom runtime image có sẵn** từ `--runtime-image` thay vì tự liên kết runtime mới. Vì vậy, những module cần có phải **được đưa vào runtime-bind trước đó**. Không cho rằng `jpackage` sẽ tự sửa module graph của runtime mà bạn cung cấp. Hãy kiểm tra image đầu vào bằng `runtime-bind/bin/java --list-modules` và chạy launcher sau đóng gói.
+`jpackage` uses the **pre-built custom runtime image** from `--runtime-image` instead of linking a new runtime. Therefore, all required modules must **already be linked into `runtime-bind` beforehand**. Do not assume `jpackage` will repair the module graph of a supplied runtime. Inspect the input image via `runtime-bind/bin/java --list-modules` and run the launcher after packaging.
 
-**Ghi chú nền tảng:** Các gói cài đặt native và app image được tạo cho hệ điều hành mục tiêu; `jpackage` không tự cung cấp công cụ cross-platform packaging chung. Build/test trên từng platform bạn phát hành.
+**Platform note:** Native installers and app images are created for the target OS; `jpackage` does not provide a generic cross-platform packaging tool. Build/test on each platform you distribute.
 
-## 9. Phân biệt «module tồn tại» với «module đã load»
+## 9. Distinguishing "module exists" from "module loaded"
 
-Có bốn khái niệm người học hay gộp làm một:
+There are four concepts learners often merge into one:
 
 ### 9.1. Included in image
 
-`jlink` đã đưa module vào custom runtime. Ví dụ `java.logging` nằm trong image, có thể kiểm chứng bằng `--list-modules` của runtime tạo bằng jlink.
+`jlink` placed the module into the custom runtime. For example, `java.logging` is inside the image, verifiable via `--list-modules` on a jlink-built runtime.
 
 ### 9.2. Resolved in module layer
 
-Module resolution đã đưa module vào một layer. `ModuleLayer.boot().modules()` trả tập module trong boot layer; `findModule(name)` kiểm tra một tên. Với custom layers, dùng layer thích hợp. **Module đã resolve không đồng nghĩa toàn bộ classes của module đã được JVM khởi tạo.**
+Module resolution placed the module into a layer. `ModuleLayer.boot().modules()` returns the set of modules in the boot layer; `findModule(name)` checks one name. For custom layers, inspect the appropriate layer. **A resolved module does not mean all of its classes have been initialized by the JVM.**
 
 ### 9.3. Class loaded
 
-Một `Class<?>` có thể được lấy bằng `Class.forName` (trong ví dụ chính), `ClassLoader.loadClass` hoặc được JVM load theo đường dùng thực tế. `Class<?>.getModule()` cho biết class thuộc module nào; `getName()` có thể là `null` với **unnamed module** (classpath), nên khi in/report cần xử lý trường hợp này.
+A `Class<?>` can be obtained via `Class.forName` (as in the main example), `ClassLoader.loadClass`, or loaded by the JVM along an actual execution path. `Class<?>.getModule()` tells which module owns the class; `getName()` can be `null` for the **unnamed module** (classpath), so handle that case when printing/reporting.
 
 ### 9.4. Service provider instantiated
 
-`ServiceLoader.Provider.type()` giúp xem provider type, còn `Provider.get()`/iterator giúp tạo instance khi dùng. Quá trình này có thể ném `ServiceConfigurationError` nếu provider metadata/constructor/provider method sai hoặc dependency không dùng được.
+`ServiceLoader.Provider.type()` lets you inspect the provider type, while `Provider.get()`/iteration instantiates it when used. This step can throw `ServiceConfigurationError` if provider metadata/constructors/provider methods are invalid or dependencies are unavailable.
 
-**Cách audit đúng:** Không chỉ đọc `module-info.java` mà còn quan sát **đúng build artifact, đúng bundled runtime, đúng module layer, đúng class loader và đường gọi thật**.
+**Proper auditing:** Do not stop at reading `module-info.java`; observe the **exact build artifact, exact bundled runtime, exact module layer, exact class loader, and real call path**.
 
-## 10. Reflection: khi thiếu module khác khi thiếu quyền truy cập
+## 10. Reflection: missing module vs. missing access permission
 
-Hai nhóm lỗi cần tách:
+Two error categories must be separated:
 
-**A. Module/class không có hoặc không được resolve**
+**A. Module/class is missing or unresolved**
 
-- `ClassNotFoundException` khi `Class.forName(...)` không tìm được class.
-- `NoClassDefFoundError` hoặc `LinkageError` trong những tình huống phụ thuộc của class không khả dụng hoặc lỗi linking.
-- Nếu module cần dùng không nằm trong runtime image, thêm **module cần thiết** khi liên kết.
+- `ClassNotFoundException` when `Class.forName(...)` cannot locate the class.
+- `NoClassDefFoundError` or `LinkageError` when a class dependency is unavailable or linking fails.
+- If the needed module is missing from the runtime image, add the **required module** when linking.
 
-**B. Class có nhưng deep reflection không được phép**
+**B. Class exists, but deep reflection is denied**
 
-- Một class được tìm thấy qua `Class.forName` **không** nghĩa mọi private member có thể được truy cập.
-- Trong JPMS, `exports` chi phối khả năng truy cập public API qua module boundary; `opens` cho phép deep reflection trên package theo phạm vi khai báo.
-- `setAccessible(true)` có thể ném `java.lang.reflect.InaccessibleObjectException` nếu module/package không được mở thích hợp.
-- Khi thiết kế module, ưu tiên khai báo `opens some.package to framework.module` với **đích cần thiết**, hoặc cấu hình `--add-opens` có mục đích. Không tự mở toàn bộ module/package nếu không cần.
+- Finding a class via `Class.forName` does **not** mean private members can be accessed.
+- In JPMS, `exports` governs public API access across module boundaries; `opens` allows deep reflection on a package within its declared scope.
+- `setAccessible(true)` can throw `java.lang.reflect.InaccessibleObjectException` if the module/package is not appropriately opened.
+- When designing modules, prefer `opens some.package to framework.module` targeting **the specific consumer**, or configure `--add-opens` purposefully. Avoid opening entire modules/packages unnecessarily.
 
-Một snippet mô tả trong `module-info.java`:
+Illustrative snippet in `module-info.java`:
 
 ```java
 module my.app {
@@ -664,67 +664,67 @@ module my.app {
 }
 ```
 
-Đây là **ví dụ minh họa**, chỉ compile khi các module/packages tương ứng tồn tại. Nó diễn tả quyền deep reflection đối với package `my.app.model` được chỉ định, **không** bổ sung module bị thiếu vào runtime image.
+This is an **illustrative example** that compiles only when the referenced modules/packages exist. It grants deep reflection permission for the specified `my.app.model` package, and does **not** add a missing module to the runtime image.
 
-**Không dùng `--add-opens` để chữa `ClassNotFoundException` do module bị jlink bỏ khỏi image.** Một flag quyền truy cập chỉ có ý nghĩa nếu module và class đích thực sự hiện diện/resolved phù hợp.
+**Do not use `--add-opens` to fix a `ClassNotFoundException` caused by jlink omitting a module from the image.** An access flag only matters if the target module and class are actually present and properly resolved.
 
-### 10.1. Khi ứng dụng có custom `ModuleLayer`
+### 10.1. When the application uses a custom `ModuleLayer`
 
-Một số plugin systems tạo layer mới ở runtime:
+Some plugin systems create a new layer at runtime:
 
 ```java
-ModuleLayer pluginLayer = /* layer do app tạo từ Configuration */;
+ModuleLayer pluginLayer = /* layer created by the app from Configuration */;
 java.util.ServiceLoader<MyService> loader =
         java.util.ServiceLoader.load(pluginLayer, MyService.class);
 ```
 
-Đây là **pseudocode minh họa**, các tên `MyService` và `pluginLayer` cần được định nghĩa trong ứng dụng thật. Module ở custom layer có thể không xuất hiện trong `ModuleLayer.boot()`, nhưng vẫn được tìm qua `pluginLayer.findModule(...)`.
+This is **illustrative pseudocode**; `MyService` and `pluginLayer` must be defined in a real application. A module in a custom layer may not appear in `ModuleLayer.boot()`, yet can still be found via `pluginLayer.findModule(...)`.
 
-Đồng thời, một custom runtime image tối giản có thể **không chứa module/plugin mà app dự định tải sau khi khởi động**. Nếu plugin được đặt ngoài image, cần thiết kế module path, class loader, filesystem access và module-layer creation riêng. `--bind-services` tại link time không tự đưa vào những module chưa tồn tại trên module path ở lúc link.
+At the same time, a minimal custom runtime image might **not contain modules/plugins the app plans to load after startup**. If plugins live outside the image, design the module path, class loader, filesystem access, and module-layer creation explicitly. `--bind-services` at link time cannot automatically include modules that did not exist on the module path during linking.
 
-## 11. `ServiceLoader` trong JAR classpath không modular
+## 11. `ServiceLoader` in non-modular classpath JARs
 
-Không phải mọi app đều đã chuyển sang named modules. Với app chạy trên **classpath (unnamed module)**, cơ chế service truyền thống dùng file:
+Not every app has migrated to named modules. For apps running on the **classpath (unnamed module)**, the traditional service mechanism uses a file:
 
 ```text
 META-INF/services/com.example.spi.Codec
 ```
 
-Nội dung file là tên binary class của provider, ví dụ:
+The file contains the provider's binary class name, for example:
 
 ```text
 com.example.impl.FastCodec
 ```
 
-Đây là ví dụ **định dạng metadata trong JAR**, không phải tên class Java chuẩn có sẵn. Nếu JAR chứa `META-INF/services` được packaged cùng ứng dụng, `ServiceLoader` có thể tìm provider theo class loader phù hợp.
+This is an example of **JAR metadata format**, not a built-in standard Java class name. If the JAR containing `META-INF/services` is packaged with the application, `ServiceLoader` can discover the provider through the corresponding class loader.
 
-Nhưng:
+However:
 
-- `jlink` **không tự suy ra mọi third-party classpath JAR** từ sự hiện diện của `META-INF/services` trong một artifact khác.
-- `jdeps` không thay thế kiểm tra service descriptor và resource payload.
-- Nếu provider class được đóng gói trong app JAR/classpath, bản thân provider không nhất thiết là một **named module** độc lập. Khi đó kiểm tra bằng `ModuleLayer.boot().findModule("provider.name")` không phản ánh trạng thái classpath provider; phải dùng `ServiceLoader` và classloader của ứng dụng.
-- Với **automatic modules**, việc liên kết bằng `jlink` có những giới hạn khác so với explicit modules; nên chuẩn hóa modular artifacts hoặc cung cấp classpath JAR như app payload phù hợp thay vì giả định mọi automatic module có thể được link như module JDK.
-- Khi package có thư viện service loader không modular, test thực tế bằng launcher bundled là cách an toàn nhất.
+- `jlink` **does not automatically infer arbitrary third-party classpath JARs** from the presence of `META-INF/services` in another artifact.
+- `jdeps` does not replace checking service descriptors and resource payloads.
+- If a provider class is packaged inside an app JAR/classpath, the provider itself is not necessarily a standalone **named module**. In that case, checking `ModuleLayer.boot().findModule("provider.name")` does not reflect classpath provider status; use `ServiceLoader` and the application's classloader instead.
+- For **automatic modules**, linking with `jlink` has different constraints than explicit modules; standardize modular artifacts or supply classpath JARs as app payload rather than assuming every automatic module can be linked like a JDK module.
+- When packaging libraries using non-modular service loaders, real testing with the bundled launcher is the safest verification.
 
-**Đừng gộp `META-INF/services` của classpath JAR với `provides ... with` trong module descriptor.** Chúng là hai cách mô tả provider trong các môi trường triển khai khác nhau.
+**Do not conflate classpath JAR `META-INF/services` with `provides ... with` in a module descriptor.** They are two provider-declaration mechanisms for different deployment models.
 
-## 12. Công cụ chẩn đoán cần biết
+## 12. Essential diagnostic tools
 
-| Công cụ/API | Dùng để | Điều chưa chứng minh |
+| Tool/API | Purpose | What it does not prove |
 | --- | --- | --- |
-| `jdeps --print-module-deps` | Ước lượng closure phụ thuộc tĩnh để chọn root modules | Không biết tất cả reflective class names/service providers động. |
-| `jlink --suggest-providers ...` | Tìm provider modules cho một service trên module path | Không tạo image và không chứng minh provider được gọi thành công. |
-| `jlink --bind-services` | Link provider modules và dependencies có thể tìm thấy | Không bảo đảm mọi plugin động ngoài module path đã được bao gồm. |
-| `jlink --add-modules ...` | Chọn modules cần link như roots | Không tự cung cấp classpath payload hoặc quyền reflection. |
-| `jpackage --type app-image` | Tạo app launcher + app files + runtime | Không mặc định cùng closure service across all JDK versions. |
-| `runtime/bin/java --list-modules` | Xem module **có sẵn** trong custom runtime do jlink tạo | Không chứng minh class đã load. |
-| `java --show-module-resolution` | In quyết định resolve modules khi khởi động | Không chứng minh một provider đã khởi tạo hay chạy tốt. |
-| `ModuleLayer.boot().findModule` | Kiểm tra module được resolve ở boot layer | Không nhìn thấy mọi custom layer. |
-| `ServiceLoader.load` | Tìm/khởi tạo providers theo module/classloader rules | Không tự enable missing modules hoặc thêm JAR vào image. |
-| `Class.forName` / `Class.getModule` | Chứng minh class được tìm/tải và xem module của nó | Không tự bảo đảm deep reflection/private access. |
-| `-Xlog:class+load=info` | Quan sát JVM thực sự load classes nào (nhiều output) | Không thay thế kiểm tra runtime module closure/uses/provides. |
+| `jdeps --print-module-deps` | Estimate static dependency closure to select root modules | Does not know all dynamic reflective class names/service providers. |
+| `jlink --suggest-providers ...` | Find provider modules for a service on the module path | Does not build an image or prove the provider runs cleanly. |
+| `jlink --bind-services` | Link discoverable provider modules and dependencies | Does not guarantee external dynamic plugins outside the module path are included. |
+| `jlink --add-modules ...` | Select modules to link as roots | Does not supply classpath payloads or reflection permissions. |
+| `jpackage --type app-image` | Create app launcher + app files + runtime | Does not guarantee identical service closures across all JDK versions. |
+| `runtime/bin/java --list-modules` | View modules **present** in a jlink-built custom runtime | Does not prove classes were loaded. |
+| `java --show-module-resolution` | Print module resolution decisions at startup | Does not prove a provider instantiated or behaved properly. |
+| `ModuleLayer.boot().findModule` | Check if a module is resolved in the boot layer | Cannot see custom layers. |
+| `ServiceLoader.load` | Find/instantiate providers per module/classloader rules | Cannot enable missing modules or add JARs to the image. |
+| `Class.forName` / `Class.getModule` | Prove a class is found/loaded and check its module | Does not guarantee deep reflection/private access. |
+| `-Xlog:class+load=info` | Observe which classes the JVM actually loads (verbose output) | Does not replace verifying runtime module closure/uses/provides. |
 
-Ví dụ muốn xem module resolution:
+Example to inspect module resolution:
 
 ```bash
 java --show-module-resolution \
@@ -732,9 +732,9 @@ java --show-module-resolution \
   --module demo.app/demo.app.Main
 ```
 
-Output của option `--show-module-resolution` **phụ thuộc JDK/module path**, không nên hardcode toàn bộ log làm stdout mẫu. Mục tiêu là kiểm tra module nào được resolve nhờ dependency và service binding.
+The output of `--show-module-resolution` **depends on the JDK/module path**; do not hard-code the full log as expected stdout. The goal is to check which modules are resolved through dependencies and service binding.
 
-Ví dụ muốn log class loading từ runtime có launcher `java`:
+Example to log class loading from a runtime that has the `java` launcher:
 
 ```bash
 ./runtime-explicit/bin/java \
@@ -742,159 +742,159 @@ Ví dụ muốn log class loading từ runtime có launcher `java`:
   --module demo.app/demo.app.Main
 ```
 
-Log này có thể rất lớn; dùng tạm khi chẩn đoán. Dòng class load cho provider chỉ có khi code thực sự yêu cầu tải class; danh sách module resolved và class-loaded là hai điều khác nhau.
+This log can be very large; use it temporarily during diagnosis. Class load lines for a provider only appear when code actually triggers loading that class; the list of resolved modules and loaded classes are two distinct things.
 
-## 13. Quy trình kiểm tra một app image trong CI
+## 13. Procedure for testing an app image in CI
 
-Có thể tổ chức QA từng lớp:
+QA can be structured in layers:
 
-### Giai đoạn A — Phân tích build artifacts
+### Phase A — Analyze build artifacts
 
-1. Chạy test unit bình thường trên full JDK.
-2. Chạy `jdeps` với đúng class/module path để thu static dependencies.
-3. Tìm các điểm `ServiceLoader.load`, `Class.forName`, `ClassLoader.loadClass` và config nêu tên class/provider.
-4. Kiểm tra `module-info.java` của consumer có `uses` và provider có `provides ... with` đúng service.
-5. Kiểm tra third-party JAR có `META-INF/services` hoặc plugin declarations nếu dùng classpath.
+1. Run normal unit tests on a full JDK.
+2. Run `jdeps` with the proper class/module path to collect static dependencies.
+3. Search for `ServiceLoader.load`, `Class.forName`, `ClassLoader.loadClass`, and configs listing class/provider names.
+4. Check `module-info.java` to verify the consumer has `uses` and the provider has `provides ... with` for the exact service.
+5. Check third-party JARs for `META-INF/services` or plugin declarations if using the classpath.
 
-### Giai đoạn B — Dựng runtime riêng
+### Phase B — Build a dedicated runtime
 
-1. Liệt kê modules cần thiết: closure tĩnh **cộng** providers/reflection dependencies đã được xác nhận.
-2. Chọn `--add-modules provider.name` khi biết cụ thể hoặc `--bind-services` khi muốn link toàn bộ service providers có thể quan sát.
-3. Build image trên đúng JDK release/architecture; dùng `jlink --list-plugins` nếu muốn xem options có hỗ trợ.
-4. Xác minh image module inventory bằng `bin/java --list-modules` khi launcher runtime còn có.
-5. Chạy các smoke tests của service và reflection bằng **runtime thu gọn**, không chỉ bằng full JDK.
+1. List required modules: static closure **plus** confirmed provider/reflection dependencies.
+2. Pick `--add-modules provider.name` when known explicitly, or `--bind-services` when linking all discoverable service providers.
+3. Build the image on the target JDK release/architecture; use `jlink --list-plugins` to inspect supported options.
+4. Verify the image module inventory with `bin/java --list-modules` when the runtime launcher is retained.
+5. Run service and reflection smoke tests using the **stripped-down runtime**, not just the full JDK.
 
-### Giai đoạn C — Đóng app image
+### Phase C — Package the app image
 
-1. Gọi `jpackage --type app-image` với cấu hình rõ ràng; **trên JDK 25+ kiểm tra mặc định service binding đã thay đổi**.
-2. Chạy **launcher thật của app image** trên từng hệ điều hành/kiến trúc mục tiêu.
-3. Trong test, assert danh sách provider tối thiểu (hoặc provider cụ thể bắt buộc), không chỉ assert launcher exit code 0.
-4. Chạy đường reflection chính với class names thật từ config/feature toggles.
-5. Kiểm thử quyền deep reflection ở framework cần dùng, tránh chỉ kiểm tra `Class.forName`.
-6. Ghi lại JDK build version, module list và kết quả smoke tests như build evidence.
+1. Invoke `jpackage --type app-image` with explicit configuration; **on JDK 25+, account for the changed service binding default**.
+2. Run the **real app image launcher** on each target OS/architecture.
+3. In tests, assert the minimum expected provider list (or specific required providers), not merely launcher exit code 0.
+4. Exercise key reflection paths with real class names from configs/feature toggles.
+5. Test deep reflection permissions required by frameworks rather than only checking `Class.forName`.
+6. Record the JDK build version, module list, and smoke test results as build evidence.
 
-### Giai đoạn D — Kiểm tra tính năng ít khi chạy
+### Phase D — Verify rarely executed features
 
-1. Khởi chạy các code paths có plugin/provider optional: locale, logging backend, JDBC, XML, crypto provider, UI adapter, serializer...
-2. Nếu một class chỉ được tạo khi có cấu hình cụ thể, tạo test với cấu hình đó.
-3. Trường hợp thiếu module, phân biệt module **không packaged** với module **packaged nhưng không resolved**.
-4. Không làm việc theo kiểu «thêm tất cả module JDK cho chắc» nếu mục tiêu của app image là runtime gọn và kiểm soát attack surface.
+1. Exercise code paths with optional plugins/providers: locales, logging backends, JDBC, XML, crypto providers, UI adapters, serializers, etc.
+2. If a class is only instantiated under a specific config, create a test with that config.
+3. When a module is missing, distinguish a module **not packaged** from a module **packaged yet unresolved**.
+4. Do not adopt a "just add all JDK modules to be safe" approach if the app image aims for a lean runtime and minimal attack surface.
 
-## 14. Xử lý lỗi khi thực tế không thấy service hoặc class
+## 14. Troubleshooting when services or classes are actually missing
 
-| Biểu hiện | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `ServiceLoader.load(...).stream()` rỗng | Provider không được link/resolve, sai service name, sai layer/classloader | `--bind-services` hoặc explicit provider module, `uses/provides`, module path, app launcher. |
-| `ServiceConfigurationError` | Thiếu `uses` trong named consumer, provider metadata/constructor sai, provider không tải/khởi tạo được | Descriptor, implementation, nguyên nhân lồng trong exception và provider API. |
-| `ClassNotFoundException` qua `Class.forName` | Module/JAR không trong runtime hoặc không hiển thị với loader/resolution hiện tại | Image inventory, module layer, class loader, `--add-modules`, config name. |
-| `NoClassDefFoundError` / `LinkageError` | Một dependency của class không sẵn, incompatibility/linkage lỗi | Dependency graph, bytecode/JDK version, packaged JARs và module resolution. |
-| `InaccessibleObjectException` | Deep reflection bị JPMS encapsulation chặn | `opens`/`--add-opens` đúng package và target module. |
-| Full JDK chạy, app image thất bại | JDK đầy đủ có modules/paths khác bundled runtime | Test launcher và module list của image; kiểm tra service-binding default JDK25+. |
-| `ModuleLayer.boot().findModule` empty | Module không resolved ở boot, hoặc nằm trong custom layer | Layer thực tế, root modules, `ModuleLayer` tạo động. |
-| `jdeps` không báo module thực sự cần | Dependency chỉ được chọn động qua String/service/config | Bổ sung dynamic dependency inventory và integration tests. |
-| Service tìm thấy nhưng chạy lỗi | Provider instance tạo được nhưng logic/dependency/config sai | Gọi phương thức provider thật, phân tích exception và resources đã đóng gói. |
-| Image phình to bất ngờ sau `--bind-services` | Service binding kéo thêm provider modules/dependencies | So sánh `--list-modules`, chọn explicit provider nếu phù hợp. |
+| `ServiceLoader.load(...).stream()` is empty | Provider not linked/resolved, wrong service name, wrong layer/classloader | `--bind-services` or explicit provider module, `uses/provides`, module path, app launcher. |
+| `ServiceConfigurationError` | Missing `uses` in named consumer, bad provider metadata/constructor, provider failed to load/initialize | Descriptor, implementation, nested cause in exception, and provider API. |
+| `ClassNotFoundException` via `Class.forName` | Module/JAR missing from runtime or invisible to current loader/resolution | Image inventory, module layer, class loader, `--add-modules`, config name. |
+| `NoClassDefFoundError` / `LinkageError` | A class dependency is unavailable, version incompatibility/linkage failure | Dependency graph, bytecode/JDK version, packaged JARs, and module resolution. |
+| `InaccessibleObjectException` | Deep reflection blocked by JPMS encapsulation | `opens`/`--add-opens` for the exact package and target module. |
+| Works on full JDK, fails in app image | Full JDK has extra modules/paths absent from bundled runtime | Test launcher and image module list; check JDK25+ service-binding default. |
+| `ModuleLayer.boot().findModule` is empty | Module not resolved in boot, or lives in a custom layer | Actual layer, root modules, dynamically created `ModuleLayer`. |
+| `jdeps` omits a genuinely needed module | Dependency selected dynamically via String/service/config | Maintain dynamic dependency inventory and integration tests. |
+| Service found, yet fails when invoked | Provider instantiated, but logic/dependency/config is faulty | Call actual provider methods, inspect exceptions and packaged resources. |
+| Image swells unexpectedly after `--bind-services` | Service binding pulled in extra provider modules/dependencies | Compare `--list-modules`, switch to explicit providers if suitable. |
 
-**Chẩn đoán theo thứ tự:** (1) artifact có module/provider JAR hay không; (2) runtime có module và module được resolve ở layer nào; (3) `ServiceLoader`/`Class.forName` nhìn thấy class hay không; (4) instantiation, reflective access và hành vi nghiệp vụ có thành công không.
+**Diagnostic order:** (1) does the artifact include the module/provider JAR; (2) does the runtime include the module and in which layer is it resolved; (3) do `ServiceLoader`/`Class.forName` see the class; (4) do instantiation, reflective access, and business behavior succeed?
 
-## 15. Những lưu ý quan trọng khi đổi JDK và quản lý runtime
+## 15. Important considerations when changing JDKs and managing runtimes
 
-### 15.1. Không dựa vào default giữa các release
+### 15.1. Do not rely on defaults across releases
 
-Với JDK 17/21/25/26, toolchain có thể có các thay đổi về linking và packaging. Thay đổi JDK25 về **jpackage service binding** là ví dụ rõ ràng. Khi nâng cấp JDK build:
+Across JDK 17/21/25/26, the toolchain can change linking and packaging defaults. The JDK 25 **jpackage service binding** change is a clear example. When upgrading the build JDK:
 
-- Đọc release notes mới của `jpackage`, `jlink`, `ServiceLoader`.
-- Giữ các flags quan trọng trong build script versioned, thay vì phụ thuộc vào defaults không được ghi nhận.
-- Chạy lại smoke tests cho provider/reflection trên image mới.
-- So sánh module inventory và kích thước giữa hai build, nhưng không dùng kích thước nhỏ hơn làm thước đo duy nhất về correctness.
-- Nếu đưa một **prebuilt runtime** qua `--runtime-image`, cần tự cập nhật runtime đó khi JDK có bản vá bảo mật. `jlink` không làm cập nhật tự động sau khi image đã được phát hành.
+- Read the latest release notes for `jpackage`, `jlink`, and `ServiceLoader`.
+- Keep critical flags explicit in versioned build scripts instead of relying on undocumented defaults.
+- Re-run provider/reflection smoke tests on the new image.
+- Compare module inventory and size between builds, without treating smaller size as the sole measure of correctness.
+- If supplying a **prebuilt runtime** via `--runtime-image`, update that runtime yourself when JDK security patches arrive. `jlink` does not auto-update an image once released.
 
-### 15.2. Security và strong encapsulation
+### 15.2. Security and strong encapsulation
 
-- Hạn chế mở package/module qua `opens`; tránh `--add-opens ALL-UNNAMED` bừa bãi chỉ để chạy một framework lỗi cấu hình.
-- Không load plugin/provider từ nguồn không đáng tin; `ServiceLoader` có thể dẫn đến chạy code của implementation.
-- Kiểm tra JAR resources, cấu hình provider và quyền filesystem trong app image.
-- Cần version pinning/kiểm thử đối với providers vì binary compatibility ảnh hưởng việc load/khởi tạo.
-- App image có runtime riêng nên phải có cơ chế phát hành bản cập nhật/các bản vá, không mặc định nó kế thừa JDK vá trên máy người dùng.
+- Minimize opening packages/modules via `opens`; avoid blanket `--add-opens ALL-UNNAMED` just to run a misconfigured framework.
+- Do not load plugins/providers from untrusted sources; `ServiceLoader` can execute implementation code.
+- Audit JAR resources, provider configs, and filesystem permissions inside the app image.
+- Pin and test provider versions because binary compatibility affects loading and initialization.
+- Because an app image carries its own runtime, maintain an update/patching release process rather than assuming it inherits system JDK patches on user machines.
 
-### 15.3. Phụ thuộc tùy chọn không phải lỗi mọi lúc
+### 15.3. Optional dependencies are not always errors
 
-Không phải mọi module provider đều phải có trong mọi image. Nếu app có **optional features**, có thể chọn subset providers theo edition/platform. Điều quan trọng là **tuyên bố rõ tính năng bắt buộc và tính năng tùy chọn**, rồi test đúng môi trường:
+Not every provider module must exist in every image. If an app has **optional features**, you can ship subsets of providers by edition/platform. What matters is **clearly declaring mandatory vs. optional features**, and testing each environment accordingly:
 
-- Bắt buộc: assert provider/class phải có, không rỗng.
-- Tùy chọn: nếu thiếu phải có fallback được thiết kế và báo trạng thái rõ.
-- Phụ thuộc native: module có mặt nhưng native library/resource không có cũng có thể làm provider fail.
-- Khác OS/architecture: đóng gói và thử trên từng platform thay vì chép image giữa hệ điều hành.
+- Mandatory: assert the provider/class is present and non-empty.
+- Optional: if absent, have a designed fallback and clear status reporting.
+- Native dependencies: having the module present without its native library/resource can still cause the provider to fail.
+- Different OS/architecture: package and test on each platform rather than copying images across OSes.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài 1 — Vì sao provider bị thiếu?
+### Exercise 1 — Why was the provider missing?
 
-`demo.app` chỉ `requires demo.api; uses demo.spi.Greeter`, còn `demo.provider` khai báo `provides ... with`. Bạn chạy `jlink --add-modules demo.app` không `--bind-services`.
+`demo.app` only has `requires demo.api; uses demo.spi.Greeter`, while `demo.provider` declares `provides ... with`. You run `jlink --add-modules demo.app` without `--bind-services`.
 
-**Đáp án:** Closure của `requires` chỉ cần `demo.api`, không buộc đưa `demo.provider` vào image. `ServiceLoader` có thể trả rỗng. Thêm provider như một root (`--add-modules demo.app,demo.provider`) hoặc sử dụng `--bind-services`.
+**Answer:** The `requires` closure only needs `demo.api`, and does not force `demo.provider` into the image. `ServiceLoader` may return empty. Add the provider as a root (`--add-modules demo.app,demo.provider`) or use `--bind-services`.
 
-### Bài 2 — `ModuleLayer.boot` cho thấy provider, thế đã có instance chưa?
+### Exercise 2 — `ModuleLayer.boot` shows the provider; is an instance guaranteed yet?
 
-**Đáp án:** Chưa. Module đã được resolve nhưng provider có thể chưa được `ServiceLoader` tìm và khởi tạo. Kiểm tra `ServiceLoader.Provider.type()` rồi thực sự gọi provider trong đường chạy test.
+**Answer:** No. The module is resolved, yet the provider might not have been found and instantiated by `ServiceLoader`. Check `ServiceLoader.Provider.type()` and actually invoke the provider in test paths.
 
-### Bài 3 — `jdeps` chỉ báo `java.base` nhưng `Class.forName` lỗi
+### Exercise 3 — `jdeps` reports only `java.base`, yet `Class.forName` fails
 
-Một class chỉ gọi `Class.forName("java.util.logging.Logger")`. Image tạo từ `java.base`.
+A class only calls `Class.forName("java.util.logging.Logger")`. The image was built from `java.base`.
 
-**Đáp án:** `jdeps` không nhìn ra module qua tên String như phụ thuộc tĩnh. Thêm `java.logging` vào root modules của `jlink` và chạy lại trên custom runtime; bài đã đưa ví dụ có stdout kiểm chứng.
+**Answer:** `jdeps` does not see modules referenced only by String names as static dependencies. Add `java.logging` to `jlink`'s root modules and re-run on the custom runtime; the lesson showed an example with verified stdout.
 
-### Bài 4 — `--add-opens` có sửa thiếu module không?
+### Exercise 4 — Does `--add-opens` fix a missing module?
 
-**Đáp án:** Không. `--add-opens` sửa quyền deep reflection khi module/class **đã hiện diện/resolved**. Nếu `ClassNotFoundException` do module không tồn tại trong runtime, cần đóng gói/resolve module trước.
+**Answer:** No. `--add-opens` fixes deep reflection permissions when the module/class is **already present/resolved**. If `ClassNotFoundException` occurs because the module does not exist in the runtime, package/resolve the module first.
 
-### Bài 5 — Tại sao cần `uses`?
+### Exercise 5 — Why is `uses` needed?
 
-Consumer là named module gọi `ServiceLoader.load(Greeter.class)`. Nó chỉ `requires demo.api` mà không có `uses demo.spi.Greeter`.
+A consumer is a named module calling `ServiceLoader.load(Greeter.class)`. It only has `requires demo.api` without `uses demo.spi.Greeter`.
 
-**Đáp án:** Với named module, service loader yêu cầu khai báo `uses` tương ứng; thiếu có thể dẫn tới `ServiceConfigurationError`. `requires` nhằm truy cập API, không thay cho `uses`.
+**Answer:** For named modules, the service loader requires a matching `uses` declaration; omitting it can lead to `ServiceConfigurationError`. `requires` grants API access and does not replace `uses`.
 
-### Bài 6 — Khi nào dùng `--bind-services`?
+### Exercise 6 — When to use `--bind-services`?
 
-**Đáp án:** Khi muốn jlink kéo các provider modules tìm thấy cho services của module graph; cần kiểm tra image size và providers thực tế. Nếu chỉ cần một provider xác định, có thể explicit `--add-modules demo.provider`.
+**Answer:** When you want jlink to pull in discoverable provider modules for services in the module graph; check image size and actual providers afterward. If you only need one specific provider, you can explicitly pass `--add-modules demo.provider`.
 
-### Bài 7 — Điều gì thay đổi từ JDK 25?
+### Exercise 7 — What changed starting in JDK 25?
 
-**Đáp án:** `jpackage` không còn service-bind mặc định vào runtime do nó sinh. Khi nâng JDK, phải thêm `--bind-services` trong `--jlink-options` hoặc chỉ định các provider modules bắt buộc, rồi smoke-test app image thật.
+**Answer:** `jpackage` no longer enables service binding by default on the runtime it generates. When upgrading JDKs, add `--bind-services` inside `--jlink-options` or specify required provider modules explicitly, then smoke-test the real app image.
 
-### Bài 8 — Vì sao phải chạy launcher app image?
+### Exercise 8 — Why must you run the app image launcher?
 
-**Đáp án:** Full JDK của máy build có thể chứa modules và service providers mà runtime rút gọn không chứa. Chỉ launcher đóng gói mới kiểm tra chính xác tập module/paths/options người dùng nhận.
+**Answer:** The build machine's full JDK may contain modules and service providers absent from a stripped-down runtime. Only the packaged launcher tests the exact module set, paths, and options end users receive.
 
-### Bài 9 — Module được dùng trong custom `ModuleLayer` có hiện trong boot layer không?
+### Exercise 9 — Does a module used in a custom `ModuleLayer` appear in the boot layer?
 
-**Đáp án:** Không nhất thiết. `ModuleLayer.boot()` chỉ mô tả boot layer; cần kiểm tra layer custom hoặc `Class.getModule().getLayer()`.
+**Answer:** Not necessarily. `ModuleLayer.boot()` describes only the boot layer; inspect the custom layer or `Class.getModule().getLayer()`.
 
-### Bài 10 — Class tìm được qua reflection nhưng truy cập private method bị lỗi
+### Exercise 10 — Class found via reflection, yet accessing a private method fails
 
-**Đáp án:** Đây có thể là lỗi encapsulation, không phải lỗi thiếu module. Xem `opens package to module` hoặc `--add-opens` có giới hạn theo nhu cầu, và kiểm tra exception cụ thể.
+**Answer:** This may be an encapsulation error rather than a missing module. Check `opens package to module` or scoped `--add-opens` as needed, and inspect the exact exception.
 
-### Bài 11 — Thấy provider type nhưng lời gọi provider lỗi
+### Exercise 11 — Provider type is visible, yet invoking the provider fails
 
-**Đáp án:** `Provider.type()` chứng minh metadata/type khả dụng, không bảo đảm khởi tạo và chạy nghiệp vụ. Thử `Provider.get()` hoặc phương thức service, kiểm tra dependency/config/resource của provider.
+**Answer:** `Provider.type()` proves metadata/type availability, not successful instantiation and business execution. Test `Provider.get()` or the service method, and check provider dependencies/configs/resources.
 
-### Bài 12 — `jpackage --runtime-image` có tự tải provider module còn thiếu không?
+### Exercise 12 — Does `jpackage --runtime-image` automatically fetch missing provider modules?
 
-**Đáp án:** Không. Nó sử dụng runtime đã tạo. Nếu custom runtime thiếu provider/reflection module, phải dựng lại runtime có module cần thiết rồi mới đóng gói.
+**Answer:** No. It uses the supplied runtime as-is. If the custom runtime lacks a provider/reflection module, rebuild the runtime with the needed modules before packaging.
 
-## 17. Tài liệu chính thức còn áp dụng
+## 17. Current official documentation
 
-1. [Oracle Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): app image, runtime requirements và **thay đổi JDK 25 không service-bind mặc định**.
-2. [JDK 25 Release Notes — `jpackage` service bindings (JDK-8345185)](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): hướng dẫn khôi phục hành vi qua `--jlink-options` và `--bind-services`.
+1. [Oracle Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): app images, runtime requirements, and **the JDK 25 change disabling default service binding**.
+2. [JDK 25 Release Notes — `jpackage` service bindings (JDK-8345185)](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): instructions for restoring behavior via `--jlink-options` and `--bind-services`.
 3. [Java SE 25 — `jpackage` tool specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): `--type app-image`, `--add-modules`, `--runtime-image`, `--jlink-options`.
-4. [Java SE 25 — `jlink` tool specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): `--bind-services`, `--suggest-providers`, `--add-modules` và module image closure.
-5. [Java SE 25 — `jdeps` tool specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): phân tích dependencies và `--print-module-deps`, đầu vào của jlink.
-6. [Java SE 25 — `java` launcher specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--list-modules`, `--show-module-resolution`, `--add-modules` và module path.
-7. [Java SE 25 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): `uses`/`provides`, cách khám phá provider, `Provider.type`/`get` và module layers.
-8. [Java SE 25 — `ModuleLayer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): boot layer, `findModule`, custom module layers và resolution.
+4. [Java SE 25 — `jlink` tool specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): `--bind-services`, `--suggest-providers`, `--add-modules`, and module image closure.
+5. [Java SE 25 — `jdeps` tool specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): dependency analysis and `--print-module-deps`, input for jlink.
+6. [Java SE 25 — `java` launcher specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--list-modules`, `--show-module-resolution`, `--add-modules`, and module path.
+7. [Java SE 25 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): `uses`/`provides`, provider discovery, `Provider.type`/`get`, and module layers.
+8. [Java SE 25 — `ModuleLayer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): boot layer, `findModule`, custom module layers, and resolution.
 9. [Java SE 25 — `Module`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `Class.getModule`, `Module.getName`, `getLayer`, access/readability.
-10. [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` trở thành công cụ chính thức trong Java 16, sau giai đoạn incubating của Java 14/15.
-11. [Java SE 17 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): tham chiếu runtime tối thiểu của các ví dụ `--release 17`.
-12. [Java SE 17 — `jlink`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): các tùy chọn `--bind-services` và `--add-modules` trong release tối thiểu được sử dụng.
+10. [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` becoming an official tool in Java 16, after its Java 14/15 incubation phase.
+11. [Java SE 17 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): minimum runtime reference for `--release 17` examples.
+12. [Java SE 17 — `jlink`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): `--bind-services` and `--add-modules` options in the minimum target release used.
 
-**Ghi nhớ cuối bài:** **`jdeps` xác định dependency tĩnh**, không thể khẳng định đầy đủ các module chỉ được dùng qua `ServiceLoader` hoặc `Class.forName`. **`jlink`/`jpackage` quyết định module nào có trong bundled runtime**, còn **`ModuleLayer`, `ServiceLoader` và reflection** giúp xác minh runtime thật sự giải quyết và sử dụng chúng. Từ **JDK 25**, phải chủ động kiểm tra service binding của `jpackage`; tạo image xong luôn chạy **launcher đóng gói**, thử provider và class được gọi động, không chỉ dựa vào việc build không báo lỗi.
+**Final takeaway:** **`jdeps` identifies static dependencies**, and cannot fully guarantee modules used solely via `ServiceLoader` or `Class.forName`. **`jlink`/`jpackage` decide which modules reside in the bundled runtime**, while **`ModuleLayer`, `ServiceLoader`, and reflection** verify that the runtime actually resolves and uses them. Starting in **JDK 25**, proactively verify `jpackage` service binding; once the image is built, always run the **packaged launcher** to test dynamically loaded providers and classes rather than relying solely on a clean build exit.

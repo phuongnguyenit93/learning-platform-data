@@ -1,31 +1,31 @@
-# Giới hạn thời gian chờ và phân biệt nguyên nhân thất bại
+# Bounding Wait Time and Distinguishing Failure Causes
 
-Khi một tác vụ được chia thành nhiều subtask chạy đồng thời, ứng dụng thường cần một giới hạn thời gian cho toàn bộ thao tác. Nếu quá thời hạn, các subtask còn chạy phải được yêu cầu dừng; nếu một subtask thất bại, ứng dụng cần biết lỗi gốc để quyết định retry, trả lỗi dịch vụ hay dùng kết quả dự phòng.
+When a task is split into multiple concurrently running subtasks, an application often needs a time limit for the entire operation. If the deadline expires, still-running subtasks must be requested to stop; if a subtask fails, the application needs to know the root error to decide whether to retry, return a service error, or use a fallback result.
 
-Structured Concurrency gom các subtask vào một `StructuredTaskScope`. Với API mới nhất của JDK 27, có thể cấu hình timeout cho scope bằng `withTimeout(Duration)`. Tuy nhiên, **Structured Concurrency vẫn là preview trong JDK 27**. JEP 543 đã được tích hợp vào JDK 28 để hoàn thiện API mà không thay đổi so với preview thứ bảy, nhưng JDK 28 chưa phải bản GA tại thời điểm 2026-11-29. Bài này dùng cú pháp JDK 27 cho phần Structured Concurrency và đưa ra phương án ổn định bằng `ExecutorService`/`Future` cho các dự án chưa thể dùng preview.
+Structured Concurrency groups subtasks into a `StructuredTaskScope`. With the latest JDK 27 API, a scope timeout can be configured via `withTimeout(Duration)`. However, **Structured Concurrency is still a preview in JDK 27**. JEP 543 has been integrated into JDK 28 to finalize the API without changes relative to the seventh preview, but JDK 28 is not yet GA as of 2026-11-29. This article uses JDK 27 syntax for the Structured Concurrency portion and provides a stable alternative using `ExecutorService`/`Future` for projects that cannot yet adopt preview features.
 
-## 1. Trạng thái theo phiên bản Java
+## 1. Status by Java Version
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 19 | JEP 428 | Incubator lần đầu. |
-| Java 20 | JEP 437 | Incubator lần hai. |
-| Java 21 | JEP 453 | Preview lần đầu. |
-| Java 22 | JEP 462 | Preview lần hai. |
-| Java 23 | JEP 480 | Preview lần ba. |
-| Java 24 | JEP 499 | Preview lần bốn. |
-| Java 25 | JEP 505 | Preview lần năm; API được tổ chức lại quanh `open(...)` và `Joiner`. |
-| Java 26 | JEP 525 | Preview lần sáu. |
-| Java 27 | JEP 533 | Preview lần bảy; bổ sung cấu hình timeout và cách biểu diễn exception hiện hành. |
-| Java 28 | JEP 543 | Đã tích hợp để hoàn thiện Structured Concurrency, không thay đổi API so với JDK 27; bản phát hành GA vẫn đang chờ. |
+| Java 19 | JEP 428 | First Incubator. |
+| Java 20 | JEP 437 | Second Incubator. |
+| Java 21 | JEP 453 | First Preview. |
+| Java 22 | JEP 462 | Second Preview. |
+| Java 23 | JEP 480 | Third Preview. |
+| Java 24 | JEP 499 | Fourth Preview. |
+| Java 25 | JEP 505 | Fifth Preview; API reorganized around `open(...)` and `Joiner`. |
+| Java 26 | JEP 525 | Sixth Preview. |
+| Java 27 | JEP 533 | Seventh Preview; adds current timeout configuration and exception representation. |
+| Java 28 | JEP 543 | Integrated to finalize Structured Concurrency, with no API changes from JDK 27; GA release is still pending. |
 
-Ở JDK 27, `StructuredTaskScope`, `Subtask`, `Joiner`, `Configuration` và `CancelledByTimeoutException` đều là preview API. Cần bật preview khi biên dịch và chạy. Khi dùng JDK 28 có JEP 543 đã tích hợp, API trở thành API chuẩn và không cần `--enable-preview`.
+In JDK 27, `StructuredTaskScope`, `Subtask`, `Joiner`, `Configuration`, and `CancelledByTimeoutException` are all preview APIs. Preview must be enabled when compiling and running. When using JDK 28 with JEP 543 integrated, the API becomes standard and does not require `--enable-preview`.
 
-Không sao chép nguyên ví dụ từ những preview cũ. Mã hiện hành dùng `StructuredTaskScope.open(...)`, `Joiner.timeout()` và `ExecutionException`; một số phiên bản preview trước có tên lớp, kiểu exception và callback khác.
+Do not copy examples verbatim from older previews. Current code uses `StructuredTaskScope.open(...)`, `Joiner.timeout()`, and `ExecutionException`; some earlier preview versions had different class names, exception types, and callbacks.
 
-## 2. Timeout của scope giới hạn điều gì?
+## 2. What Does a Scope Timeout Limit?
 
-Timeout cấu hình trên `StructuredTaskScope` là **ngân sách thời gian cho cả nhóm subtask**, không phải timeout riêng cho từng subtask. Khi mở scope với `withTimeout(duration)`, đồng hồ bắt đầu ngay lúc scope được mở. Nếu thời hạn hết trước hoặc trong khi gọi `join()`, scope bị hủy và các subtask chưa hoàn tất bị interrupt.
+A timeout configured on `StructuredTaskScope` is a **time budget for the entire group of subtasks**, not an individual timeout per subtask. When opening a scope with `withTimeout(duration)`, the clock starts immediately when the scope is opened. If the deadline expires before or during `join()`, the scope is cancelled and incomplete subtasks are interrupted.
 
 ```java
 import java.time.Duration;
@@ -41,30 +41,30 @@ try (var scope = StructuredTaskScope.open(
 
     scope.join();
 
-    // Chỉ đọc kết quả sau khi join hoàn tất thành công.
+    // Only read results after join completes successfully.
     return new Dashboard(profile.get(), orders.get());
 }
 ```
 
-Với `open(configuration -> configuration.withTimeout(budget))`, Joiner mặc định đợi tất cả subtask thành công; nếu một subtask thất bại thì scope bị hủy. Nếu timeout hết trước hoặc trong `join()`, `join()` ném `ExecutionException` có cause là `StructuredTaskScope.CancelledByTimeoutException`.
+With `open(configuration -> configuration.withTimeout(budget))`, the default Joiner waits for all subtasks to succeed; if one subtask fails, the scope is cancelled. If the timeout expires before or during `join()`, `join()` throws `ExecutionException` with `StructuredTaskScope.CancelledByTimeoutException` as its cause.
 
-Vì thời gian bắt đầu ngay khi scope được mở, giai đoạn gọi `fork(...)` và phần xử lý trước `join()` đều tiêu thụ ngân sách. Nếu cần một deadline chung cho nhiều bước liên tiếp, hãy tính thời gian còn lại trước khi mở scope tiếp theo thay vì cấp lại toàn bộ timeout ban đầu.
+Because the timer starts as soon as the scope opens, the `fork(...)` phase and any processing before `join()` also consume the budget. If you need a shared deadline across multiple consecutive steps, compute the remaining time before opening the next scope rather than granting the full initial timeout again.
 
-## 3. Phân biệt ba nguyên nhân thường gặp
+## 3. Distinguishing Three Common Causes
 
-Với Joiner mặc định của `open(configuration -> ...)`, hai trường hợp đầu đều xuất hiện dưới dạng `ExecutionException`. Phải xem `getCause()` để phân biệt:
+With the default Joiner of `open(configuration -> ...)`, the first two cases both surface as `ExecutionException`. Inspect `getCause()` to distinguish them:
 
-| Nguyên nhân | Điều quan sát được tại `join()` | Cách nhận diện |
+| Cause | Observed at `join()` | How to Identify |
 | --- | --- | --- |
-| Hết timeout của scope | `ExecutionException` | `getCause()` là `StructuredTaskScope.CancelledByTimeoutException`. |
-| Một subtask thất bại | `ExecutionException` | `getCause()` là exception/error gốc của subtask, ví dụ `IOException`, `HttpTimeoutException` hoặc `IllegalArgumentException`. |
-| Thread sở hữu scope bị interrupt | `InterruptedException` trực tiếp | Đây là việc thread đang gọi `join()` bị ngắt; không phải lỗi từ một subtask và cũng không phải timeout của scope. |
+| Scope timeout expired | `ExecutionException` | `getCause()` is `StructuredTaskScope.CancelledByTimeoutException`. |
+| A subtask failed | `ExecutionException` | `getCause()` is the subtask's original exception/error, e.g., `IOException`, `HttpTimeoutException`, or `IllegalArgumentException`. |
+| Scope-owning thread interrupted | `InterruptedException` directly | The thread calling `join()` itself was interrupted; neither a subtask failure nor a scope timeout. |
 
-Một timeout riêng của HTTP client hoặc database thường là exception do chính subtask ném ra. Ví dụ, `HttpTimeoutException` là lỗi của request đó; nó khác với `CancelledByTimeoutException` do deadline toàn scope hết hạn.
+An individual HTTP client or database timeout is typically an exception thrown by the subtask itself. For example, `HttpTimeoutException` is a failure of that specific request; it differs from `CancelledByTimeoutException` caused by the overall scope deadline expiring.
 
-## 4. Ví dụ hoàn chỉnh: gọi hai dịch vụ với một deadline chung
+## 4. Complete Example: Calling Two Services with a Shared Deadline
 
-Giả sử trang tổng quan cần hồ sơ khách hàng và danh sách đơn hàng từ hai dịch vụ độc lập. Cả hai request chạy đồng thời, nhưng toàn bộ thao tác chỉ được phép mất tối đa 900 ms.
+Suppose a dashboard page requires a customer profile and order list from two independent services. Both requests run concurrently, but the entire operation may take at most 900 ms.
 
 ```java
 import java.io.IOException;
@@ -107,34 +107,34 @@ static Dashboard loadDashboard()
             throw ioException;
         }
 
-        // Giữ lại ExecutionException cho các lỗi chưa được phân loại.
+        // Preserve ExecutionException for unclassified errors.
         throw exception;
     }
 }
 
 static Profile fetchProfile() throws IOException {
-    // Gọi profile service; có thể ném IOException hoặc HttpTimeoutException.
+    // Call profile service; may throw IOException or HttpTimeoutException.
     return new Profile("Ada");
 }
 
 static List<Order> fetchOrders() throws IOException {
-    // Gọi order service.
+    // Call order service.
     return List.of(new Order("ORD-100"));
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- Nếu deadline 900 ms của scope hết trước khi hai request hoàn tất, cause là `CancelledByTimeoutException`; hàm chuyển nó thành `TimeoutException` ở tầng ứng dụng.
-- Nếu profile service ném `IOException`, `join()` ném `ExecutionException` có cause là `IOException`; hàm chuyển tiếp lỗi gốc.
-- Nếu request tự có timeout ngắn hơn deadline chung và ném `HttpTimeoutException`, đó vẫn là lỗi từ subtask. Có thể phân loại riêng trước nhánh `IOException` nếu nghiệp vụ cần retry request đó.
-- Nếu thread gọi `loadDashboard()` bị interrupt trong lúc `join()`, `InterruptedException` được truyền ra ngoài. Khối `try` vẫn đóng scope và chờ các subtask kết thúc.
+- If the scope's 900 ms deadline expires before both requests finish, the cause is `CancelledByTimeoutException`; the method translates it into an application-layer `TimeoutException`.
+- If the profile service throws `IOException`, `join()` throws `ExecutionException` with `IOException` as its cause; the method forwards the original error.
+- If a request has its own timeout shorter than the shared deadline and throws `HttpTimeoutException`, that is still a subtask failure. It can be classified separately before the `IOException` branch if business logic needs to retry that request.
+- If the thread calling `loadDashboard()` is interrupted during `join()`, `InterruptedException` propagates outward. The `try` block still closes the scope and waits for subtasks to finish.
 
-Trong code thực tế, hãy đặt timeout của từng HTTP/database request ngắn hơn hoặc bằng ngân sách toàn scope. Deadline tổng không thay thế timeout ở từng client, bởi một subtask có thể gọi nhiều hệ thống hoặc dùng API không có cơ chế interrupt.
+In production code, set each HTTP/database request timeout shorter than or equal to the overall scope budget. A total deadline does not replace per-client timeouts, because a subtask might call multiple systems or use an API without interruption support.
 
-## 5. Vì sao phải xem `ExecutionException.getCause()`?
+## 5. Why Must You Inspect `ExecutionException.getCause()`?
 
-`ExecutionException` là lớp bọc kết quả thất bại của Joiner mặc định. Nó cho biết một subtask làm nhóm công việc thất bại, còn `getCause()` cho biết nguyên nhân cụ thể.
+`ExecutionException` is the failure wrapper for the default Joiner. It indicates that a subtask caused the task group to fail, while `getCause()` reveals the specific reason.
 
 ```java
 try {
@@ -143,30 +143,30 @@ try {
     Throwable cause = exception.getCause();
 
     if (cause instanceof StructuredTaskScope.CancelledByTimeoutException) {
-        // Deadline chung của scope đã hết.
+        // The shared scope deadline expired.
     } else if (cause instanceof java.net.http.HttpTimeoutException) {
-        // Một HTTP request riêng bị timeout.
+        // An individual HTTP request timed out.
     } else if (cause instanceof IOException) {
-        // Lỗi I/O khác từ dịch vụ hoặc hệ thống file.
+        // Another I/O error from a service or filesystem.
     } else {
-        // Lỗi chưa được dự kiến.
+        // An unexpected error.
     }
 }
 ```
 
-Không nên chỉ ghi log `ExecutionException` rồi trả về một lỗi chung. Nếu không xem cause, hệ thống có thể nhầm deadline toàn thao tác với lỗi mạng, lỗi xác thực hoặc bug trong một subtask.
+Do not simply log `ExecutionException` and return a generic error. Without inspecting the cause, the system can confuse an overall operation deadline with a network error, authentication error, or bug inside a subtask.
 
-## 6. Đọc trạng thái từng subtask sau khi join
+## 6. Reading Individual Subtask States After Join
 
-`Subtask` có ba trạng thái:
+`Subtask` has three states:
 
-| Trạng thái | Ý nghĩa | Có thể gọi |
+| State | Meaning | Callable Methods |
 | --- | --- | --- |
-| `SUCCESS` | Subtask hoàn tất thành công. | `get()` để lấy kết quả. |
-| `FAILED` | Subtask kết thúc bằng exception hoặc error. | `exception()` để lấy lỗi gốc. |
-| `UNAVAILABLE` | Kết quả chưa có hoặc không còn được công bố. Subtask có thể chưa xong, được fork sau khi scope hủy, hoặc hoàn tất sau khi scope đã hủy. | Không gọi `get()` hay `exception()` để lấy kết quả. |
+| `SUCCESS` | The subtask completed successfully. | `get()` to obtain the result. |
+| `FAILED` | The subtask terminated with an exception or error. | `exception()` to obtain the original error. |
+| `UNAVAILABLE` | No result yet or no longer published. The subtask may not have finished, was forked after scope cancellation, or completed after the scope was cancelled. | Do not call `get()` or `exception()` to read a result. |
 
-Ví dụ kiểm tra trạng thái sau khi `join()` đã trả về hoặc ném exception:
+Example checking state after `join()` returns or throws an exception:
 
 ```java
 import java.util.concurrent.StructuredTaskScope.Subtask;
@@ -180,31 +180,31 @@ static void report(String name, Subtask<?> subtask) {
 }
 ```
 
-`UNAVAILABLE` không tự nói lên nguyên nhân là timeout. Nó chỉ cho biết không có kết quả để đọc. Muốn biết scope bị timeout hay do subtask thất bại, hãy kiểm tra outcome của `join()` và cause của exception trước.
+`UNAVAILABLE` does not itself imply the cause was a timeout. It only indicates there is no result to read. To know whether the scope timed out or failed due to a subtask error, check the outcome of `join()` and the exception's cause first.
 
-Với Joiner mặc định, một subtask thất bại sẽ làm scope hủy các subtask còn lại. Vì vậy, sau lỗi đầu tiên có thể có một subtask ở `FAILED`, một subtask ở `SUCCESS` nếu nó hoàn tất trước khi bị hủy, và các subtask khác ở `UNAVAILABLE`.
+With the default Joiner, one failed subtask causes the scope to cancel the remaining subtasks. Thus, after the first failure, there may be one subtask in `FAILED`, one in `SUCCESS` if it finished before cancellation, and others in `UNAVAILABLE`.
 
-## 7. Timeout của scope và timeout riêng của subtask
+## 7. Scope Timeout vs. Individual Subtask Timeout
 
-Một thao tác lớn có thể có nhiều tầng timeout:
+A large operation can have multiple layers of timeouts:
 
 ```text
-Request tổng: 900 ms
-├── Profile HTTP request: tối đa 600 ms
-└── Orders HTTP request: tối đa 700 ms
+Total request: 900 ms
+├── Profile HTTP request: max 600 ms
+└── Orders HTTP request: max 700 ms
 ```
 
-- Nếu profile request hết 600 ms trước, subtask profile ném `HttpTimeoutException`. Joiner mặc định hủy scope do subtask thất bại; cause của `ExecutionException` là `HttpTimeoutException`.
-- Nếu cả hai request chưa hoàn tất khi ngân sách 900 ms của scope hết, scope bị hủy do timeout; cause là `CancelledByTimeoutException`.
-- Nếu thread điều phối bị interrupt, `join()` ném `InterruptedException` bất kể hai deadline trên còn hay hết.
+- If the profile request exceeds 600 ms first, the profile subtask throws `HttpTimeoutException`. The default Joiner cancels the scope due to the subtask failure; the cause of `ExecutionException` is `HttpTimeoutException`.
+- If neither request has completed when the scope's 900 ms budget expires, the scope is cancelled due to timeout; the cause is `CancelledByTimeoutException`.
+- If the coordinating thread is interrupted, `join()` throws `InterruptedException` regardless of whether those two deadlines have expired.
 
-Thứ tự xảy ra quyết định nguyên nhân đầu tiên mà Joiner mặc định báo về. Nếu một lỗi subtask xuất hiện trước deadline và làm scope bị hủy, ứng dụng nhận lỗi subtask; nếu timeout scope xảy ra trước, ứng dụng nhận timeout scope. Không nên dựa vào thời gian log gần nhau để suy đoán nguyên nhân.
+Event ordering determines the first cause reported by the default Joiner. If a subtask failure occurs before the deadline and cancels the scope, the application receives the subtask failure; if the scope timeout occurs first, the application receives the scope timeout. Do not rely on closely spaced log timestamps to guess the cause.
 
-## 8. Timeout là yêu cầu hủy, không phải cưỡng chế dừng thread
+## 8. A Timeout Is a Cancellation Request, Not Forced Thread Termination
 
-Khi timeout hết, scope hủy các subtask chưa hoàn tất bằng cách interrupt thread đang chạy chúng. Java không cưỡng chế dừng một thread tại bất kỳ lệnh nào. Subtask phải hợp tác với interrupt để kết thúc nhanh.
+When a timeout expires, the scope cancels incomplete subtasks by interrupting the threads running them. Java does not forcibly stop a thread at arbitrary instructions. Subtasks must cooperate with interrupts to terminate promptly.
 
-Ví dụ một subtask dùng thao tác có thể interrupt:
+Example of a subtask using an interruptible operation:
 
 ```java
 static String fetchWithDelay(long delayMillis) throws InterruptedException {
@@ -213,20 +213,20 @@ static String fetchWithDelay(long delayMillis) throws InterruptedException {
 }
 ```
 
-Khi thread bị interrupt trong `Thread.sleep`, phương thức ném `InterruptedException` và subtask có thể kết thúc. Với vòng lặp tính toán dài, kiểm tra `Thread.currentThread().isInterrupted()` định kỳ và thoát sớm khi cần.
+When the thread is interrupted during `Thread.sleep`, the method throws `InterruptedException` and the subtask can exit. For long computational loops, check `Thread.currentThread().isInterrupted()` periodically and exit early when needed.
 
-Không nuốt interrupt:
+Do not swallow interrupts:
 
 ```java
-// Không nên: xóa tín hiệu hủy rồi tiếp tục chạy.
+// Avoid: clears the cancellation signal and keeps running.
 try {
     performInterruptibleWork();
 } catch (InterruptedException ignored) {
-    // tiếp tục xử lý như chưa có gì xảy ra
+    // continues processing as if nothing happened
 }
 ```
 
-Nếu phương thức có thể khai báo `InterruptedException`, hãy truyền exception đó lên caller. Nếu buộc phải chuyển thành unchecked exception, khôi phục interrupt status trước khi ném:
+If the method can declare `InterruptedException`, propagate that exception to the caller. If you must convert it into an unchecked exception, restore the interrupt status before throwing:
 
 ```java
 try {
@@ -237,27 +237,27 @@ try {
 }
 ```
 
-## 9. `close()` vẫn phải chờ subtask kết thúc
+## 9. `close()` Still Waits for Subtasks to Finish
 
-`StructuredTaskScope` được thiết kế để không cho subtask thoát khỏi phạm vi sở hữu. Khi đóng scope, `close()` hủy scope nếu cần, interrupt các subtask chưa xong rồi chờ tất cả thread trong scope kết thúc.
+`StructuredTaskScope` is designed to prevent subtasks from escaping their owning scope. When closing the scope, `close()` cancels the scope if needed, interrupts unfinished subtasks, and then waits for all threads in the scope to terminate.
 
-Điều đó có nghĩa timeout 900 ms không bảo đảm phương thức bao ngoài luôn trả về đúng sau 900 ms. Nếu một subtask bỏ qua interrupt hoặc bị kẹt trong thao tác không thể interrupt, `close()` có thể chờ rất lâu, thậm chí vô thời hạn.
+This means a 900 ms timeout does not guarantee the enclosing method will always return right at 900 ms. If a subtask ignores interrupts or is stuck in an uninterruptible operation, `close()` may wait for a very long time, or even indefinitely.
 
-Vì vậy:
+Therefore:
 
-- Chọn API I/O có hỗ trợ interrupt hoặc timeout riêng.
-- Đặt timeout ở tầng client để thao tác mạng có giới hạn rõ ràng.
-- Không giữ lock lâu trong khi thực hiện I/O có thể bị hủy.
-- Với vòng lặp CPU-bound, kiểm tra interrupt theo chu kỳ.
-- Không bắt `InterruptedException` rồi tiếp tục công việc như bình thường.
+- Choose I/O APIs that support interruption or have their own timeouts.
+- Set timeouts at the client layer so network operations have explicit bounds.
+- Do not hold locks for long periods while performing cancellable I/O.
+- For CPU-bound loops, check interrupts periodically.
+- Do not catch `InterruptedException` and continue work as normal.
 
-Structured Concurrency bảo đảm lifetime của nhóm task được quản lý cùng nhau; nó không thể biến một tác vụ không hợp tác thành tác vụ có thể dừng ngay lập tức.
+Structured Concurrency ensures that a task group's lifetime is managed together; it cannot turn an uncooperative task into one that stops immediately.
 
-## 10. Phân biệt interrupt của owner và interrupt của subtask
+## 10. Distinguishing Owner Interrupt from Subtask Interrupt
 
-`InterruptedException` từ `join()` có nghĩa thread sở hữu scope bị interrupt khi đang chờ. Khi exception này được ném, interrupt status của thread owner đã bị xóa.
+`InterruptedException` from `join()` means the scope-owning thread was interrupted while waiting. When this exception is thrown, the owner thread's interrupt status has been cleared.
 
-Nếu phương thức hiện tại khai báo `throws InterruptedException`, thường nên truyền exception lên caller để caller quyết định dừng thao tác. Nếu chuyển nó thành một exception khác, khôi phục interrupt status:
+If the current method declares `throws InterruptedException`, usually let the exception propagate to the caller so the caller can decide to stop the operation. If translating it to another exception, restore the interrupt status:
 
 ```java
 try {
@@ -268,22 +268,22 @@ try {
 }
 ```
 
-Không nhầm `InterruptedException` của owner với exception mà một subtask ném ra. Exception từ subtask được Joiner mặc định đóng gói trong `ExecutionException`; interrupt của owner được `join()` ném trực tiếp.
+Do not confuse an owner's `InterruptedException` with an exception thrown by a subtask. Exceptions from subtasks are wrapped by the default Joiner in `ExecutionException`; owner interruption is thrown directly by `join()`.
 
-## 11. Hành vi timeout của custom `Joiner`
+## 11. Timeout Behavior of Custom `Joiner`
 
-`Joiner` quyết định kết quả mà `join()` trả về hoặc exception mà nó ném ra. Với Joiner mặc định của `open(configuration -> ...)`, timeout được biểu diễn bằng `ExecutionException` có cause là `CancelledByTimeoutException`.
+`Joiner` decides the result `join()` returns or the exception it throws. With the default Joiner of `open(configuration -> ...)`, a timeout is represented by `ExecutionException` with `CancelledByTimeoutException` as its cause.
 
-Nếu tự triển khai `Joiner`, JDK 27 gọi phương thức `timeout()` khi deadline hết. Phương thức này có thể:
+If implementing a custom `Joiner`, JDK 27 invokes the `timeout()` method when the deadline expires. This method can:
 
-- Trả về một kết quả dự phòng hoặc kết quả tổng hợp từ các subtask đã hoàn tất.
-- Ném một exception ứng dụng có cause là `CancelledByTimeoutException`.
+- Return a fallback result or an aggregated result from already-completed subtasks.
+- Throw an application exception with `CancelledByTimeoutException` as its cause.
 
-Do đó, khi dùng custom Joiner, không được giả định mọi timeout đều trở thành `ExecutionException`. Hợp đồng của Joiner phải mô tả rõ kết quả timeout và cách ứng dụng phân biệt nó với kết quả bình thường. `timeout()` là tên API JDK 27; không dùng callback preview cũ `onTimeout()`.
+Consequently, when using a custom Joiner, do not assume every timeout turns into `ExecutionException`. The Joiner's contract must clearly document its timeout outcome and how the application distinguishes it from a normal result. `timeout()` is the JDK 27 API name; do not use the old preview callback `onTimeout()`.
 
-## 12. Phương án ổn định khi chưa thể dùng Structured Concurrency
+## 12. Stable Alternative When Structured Concurrency Cannot Be Used Yet
 
-Nếu dự án chạy JDK 21–27 nhưng không muốn phụ thuộc preview API, có thể dùng `ExecutorService` và `Future.get(timeout, unit)`. Virtual threads và `Executors.newVirtualThreadPerTaskExecutor()` là API ổn định từ Java 21.
+If a project runs on JDK 21–27 and does not want to depend on preview APIs, you can use `ExecutorService` and `Future.get(timeout, unit)`. Virtual threads and `Executors.newVirtualThreadPerTaskExecutor()` have been stable APIs since Java 21.
 
 ```java
 import java.time.Duration;
@@ -311,18 +311,18 @@ static <T> T runWithTimeout(Callable<T> task, Duration timeout)
 }
 ```
 
-Các trường hợp được phân biệt trực tiếp:
+Cases are distinguished directly:
 
-- `Future.get(timeout, unit)` ném `TimeoutException` khi chờ quá hạn.
-- Nếu task ném exception, `get()` ném `ExecutionException`; đọc `getCause()` để biết lỗi gốc.
-- Nếu thread đang chờ bị interrupt, `get()` ném `InterruptedException`.
-- Khi timeout hoặc owner bị interrupt, `future.cancel(true)` yêu cầu interrupt thread chạy task.
+- `Future.get(timeout, unit)` throws `TimeoutException` when waiting exceeds the deadline.
+- If the task throws an exception, `get()` throws `ExecutionException`; read `getCause()` for the original error.
+- If the waiting thread is interrupted, `get()` throws `InterruptedException`.
+- On timeout or owner interruption, `future.cancel(true)` requests interrupting the thread running the task.
 
-`ExecutorService.close()` cũng chờ các task kết thúc. Task phải phản hồi interrupt; nếu không, đóng executor vẫn có thể chờ lâu. Khác với Joiner mặc định của Structured Concurrency, ví dụ một `Future` ở trên chỉ quản lý một task; với nhiều task, cần lưu và hủy tất cả future liên quan.
+`ExecutorService.close()` also waits for tasks to finish. Tasks must respond to interrupts; otherwise, closing the executor can still wait for a long time. Unlike Structured Concurrency's default Joiner, the single-`Future` example above manages only one task; for multiple tasks, you must track and cancel all relevant futures.
 
-### Dùng `invokeAll` cho một nhóm task
+### Using `invokeAll` for a Group of Tasks
 
-`ExecutorService.invokeAll(tasks, timeout, unit)` là lựa chọn ổn định khi cần chạy một nhóm `Callable` và chờ tất cả hoàn tất hoặc hết thời gian. Những future chưa hoàn tất khi timeout sẽ bị hủy:
+`ExecutorService.invokeAll(tasks, timeout, unit)` is a stable option when you need to run a group of `Callable` tasks and wait for all to complete or time out. Futures not completed by the timeout are cancelled:
 
 ```java
 List<Future<String>> futures = executor.invokeAll(
@@ -333,7 +333,7 @@ List<Future<String>> futures = executor.invokeAll(
 
 for (Future<String> future : futures) {
     if (future.isCancelled()) {
-        // Task chưa hoàn tất trước khi invokeAll hết thời gian.
+        // Task did not finish before invokeAll timed out.
         continue;
     }
 
@@ -346,54 +346,54 @@ for (Future<String> future : futures) {
 }
 ```
 
-`invokeAll` chờ các task hoàn tất hoặc hết timeout; nó không có chính sách fail-fast giống Joiner mặc định khi một subtask thất bại. Nếu nghiệp vụ cần dừng các task còn lại ngay khi có lỗi đầu tiên, ứng dụng phải quản lý và hủy các future còn lại.
+`invokeAll` waits for tasks to complete or hit the timeout; it does not have a fail-fast policy like the default Joiner when one subtask fails. If business logic requires stopping the remaining tasks on the first failure, the application must manage and cancel the remaining futures manually.
 
-### Cẩn thận với `CompletableFuture.orTimeout(...)`
+### Be Careful with `CompletableFuture.orTimeout(...)`
 
-`orTimeout(...)` làm `CompletableFuture` hoàn tất exceptional khi hết thời gian, nhưng không tự bảo đảm thread đang thực thi công việc nền bị interrupt hoặc dừng. Dùng nó để giới hạn thời gian chờ kết quả ở tầng `CompletableFuture`; nếu cần hủy computation thật sự, phải giữ handle của task và thiết kế cơ chế cancellation riêng.
+`orTimeout(...)` completes the `CompletableFuture` exceptionally when the deadline expires, but it does not automatically ensure that the thread executing the background work is interrupted or stopped. Use it to bound wait time at the `CompletableFuture` layer; if actual cancellation of the computation is required, retain a handle to the task and design an explicit cancellation mechanism.
 
-## 13. Chạy mã Structured Concurrency trên JDK 27
+## 13. Running Structured Concurrency Code on JDK 27
 
-JDK 27 yêu cầu bật preview ở cả bước biên dịch và chạy:
+JDK 27 requires enabling preview at both compile and run steps:
 
 ```bash
 javac --enable-preview --release 27 -d out src/com/example/DashboardService.java
 java --enable-preview -cp out com.example.DashboardService
 ```
 
-Không thể dùng JDK 25 để biên dịch mã JDK 27 preview. Các preview API không được bảo đảm tương thích giữa các phiên bản; cần biên dịch lại với đúng JDK mục tiêu.
+You cannot use JDK 25 to compile JDK 27 preview code. Preview APIs are not guaranteed compatible across versions; recompile with the exact target JDK.
 
-JDK 28 đã tích hợp JEP 543 để hoàn thiện Structured Concurrency với API không đổi so với JDK 27. Khi dùng bản JDK 28 đã có thay đổi này, bỏ `--enable-preview` và biên dịch theo mức release tương ứng. Tuy nhiên, tại thời điểm 2026-11-29, JDK 28 vẫn chưa GA; với bản phát hành chính thức mới nhất là JDK 27, Structured Concurrency vẫn cần preview flags.
+JDK 28 has integrated JEP 543 to finalize Structured Concurrency with the API unchanged from JDK 27. When using a JDK 28 build containing this change, drop `--enable-preview` and compile with the corresponding release level. However, as of 2026-11-29, JDK 28 is not yet GA; on the latest official release, JDK 27, Structured Concurrency still requires preview flags.
 
-## 14. Những API cũ không nên sao chép vào mã mới
+## 14. Legacy APIs Not to Copy into New Code
 
-- Các ví dụ preview trước Java 25 dùng `ShutdownOnFailure` hoặc `ShutdownOnSuccess` thuộc thiết kế API cũ; JDK 27 dùng `Joiner` và các factory `Joiner.allSuccessfulOrThrow()`, `anySuccessfulOrThrow()` hoặc `awaitAllSuccessfulOrThrow()`.
-- API JDK 27 dùng `timeout()` trong custom Joiner; không dùng callback cũ `onTimeout()`.
-- Mặc định JDK 27 dùng `ExecutionException` và cause để phân biệt lỗi; không giả định các kiểu exception preview của JDK 25/26 vẫn giữ nguyên.
-- `UNAVAILABLE` không phải tên khác của timeout. Nó chỉ cho biết subtask không có kết quả khả dụng sau khi scope dừng.
-- Không dùng `Thread.stop()` hoặc cơ chế cưỡng chế dừng thread. Hãy thiết kế task có thể phản hồi interrupt.
+- Preview examples prior to Java 25 using `ShutdownOnFailure` or `ShutdownOnSuccess` belong to the old API design; JDK 27 uses `Joiner` and the `Joiner.allSuccessfulOrThrow()`, `anySuccessfulOrThrow()`, or `awaitAllSuccessfulOrThrow()` factories.
+- The JDK 27 API uses `timeout()` in custom Joiners; do not use the old `onTimeout()` callback.
+- By default, JDK 27 uses `ExecutionException` and its cause to distinguish errors; do not assume preview exception types from JDK 25/26 remain unchanged.
+- `UNAVAILABLE` is not another name for timeout. It simply indicates the subtask has no available outcome after the scope stopped.
+- Do not use `Thread.stop()` or mechanisms for forcibly killing threads. Design tasks to respond to interrupts.
 
-## 15. Checklist khi thiết kế timeout và xử lý lỗi
+## 15. Checklist for Designing Timeouts and Error Handling
 
-- [ ] Xác định ngân sách cho toàn scope và timeout riêng cho từng HTTP/database request.
-- [ ] Nhớ rằng timeout scope bắt đầu ngay khi mở scope.
-- [ ] Chỉ đọc `Subtask.get()` sau khi `join()` thành công và trạng thái là `SUCCESS`.
-- [ ] Với `ExecutionException`, kiểm tra `getCause()` để phân biệt timeout scope với lỗi subtask.
-- [ ] Phân biệt `CancelledByTimeoutException`, timeout riêng của client và `InterruptedException` của owner.
-- [ ] Dùng `Subtask.State` để phân biệt `SUCCESS`, `FAILED` và `UNAVAILABLE`.
-- [ ] Thiết kế subtask phản hồi interrupt; không nuốt `InterruptedException`.
-- [ ] Nhớ `close()` chờ các subtask thực sự kết thúc, kể cả sau timeout.
-- [ ] Nếu dùng custom Joiner, định nghĩa rõ kết quả của `timeout()`.
-- [ ] Chỉ dùng Structured Concurrency preview trên JDK 27 khi dự án chấp nhận preview; dùng `ExecutorService`/`Future` nếu cần API ổn định trên JDK hiện tại.
+- [ ] Define the overall scope budget and individual timeouts for each HTTP/database request.
+- [ ] Remember that the scope timeout starts as soon as the scope opens.
+- [ ] Only read `Subtask.get()` after `join()` succeeds and state is `SUCCESS`.
+- [ ] For `ExecutionException`, inspect `getCause()` to distinguish scope timeout from subtask failure.
+- [ ] Distinguish `CancelledByTimeoutException`, client-level timeouts, and owner `InterruptedException`.
+- [ ] Use `Subtask.State` to distinguish `SUCCESS`, `FAILED`, and `UNAVAILABLE`.
+- [ ] Design subtasks to respond to interrupts; do not swallow `InterruptedException`.
+- [ ] Remember `close()` waits for subtasks to actually finish, even after a timeout.
+- [ ] If using a custom Joiner, clearly define the result of `timeout()`.
+- [ ] Only use Structured Concurrency preview on JDK 27 when the project accepts preview; use `ExecutorService`/`Future` if a stable API on current JDKs is needed.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 533 – Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): trạng thái preview trong Java 27.
-- [JEP 543 – Structured Concurrency](https://openjdk.org/jeps/543): JEP hoàn thiện tính năng trong JDK 28.
-- [InfoQ – JEP 543 Finalizes Structured Concurrency in JDK 28](https://www.infoq.com/news/2026/10/jep-543-jdk-28/): xác nhận JEP 543 đã tích hợp, API không đổi so với JDK 27 và JDK 28 dự kiến GA tháng 3/2027.
-- [Java SE 27 API – `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `open`, `withTimeout`, `join`, `close`, `CancelledByTimeoutException` và quy tắc interruption.
-- [Java SE 27 API – `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): Joiner factory, `result()` và `timeout()`.
-- [Java SE 27 API – `StructuredTaskScope.Subtask`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html): lấy kết quả và exception của subtask.
-- [Java SE 27 API – `StructuredTaskScope.Subtask.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html): ý nghĩa `SUCCESS`, `FAILED` và `UNAVAILABLE`.
-- [Oracle Java 27 – Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): hướng dẫn scope, timeout, Joiner, cancellation và ví dụ.
-- [Inside.java – JEP targeted to JDK 28: 543 Structured Concurrency](https://inside.java/u/RonPressler/): thông tin từ thành viên nhóm phát triển Project Loom về JEP 543.
+- [JEP 533 – Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): preview status in Java 27.
+- [JEP 543 – Structured Concurrency](https://openjdk.org/jeps/543): JEP finalizing the feature in JDK 28.
+- [InfoQ – JEP 543 Finalizes Structured Concurrency in JDK 28](https://www.infoq.com/news/2026/10/jep-543-jdk-28/): confirms JEP 543 is integrated, API unchanged from JDK 27, and JDK 28 expected GA in March 2027.
+- [Java SE 27 API – `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `open`, `withTimeout`, `join`, `close`, `CancelledByTimeoutException`, and interruption rules.
+- [Java SE 27 API – `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): Joiner factories, `result()`, and `timeout()`.
+- [Java SE 27 API – `StructuredTaskScope.Subtask`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html): retrieving subtask results and exceptions.
+- [Java SE 27 API – `StructuredTaskScope.Subtask.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html): meaning of `SUCCESS`, `FAILED`, and `UNAVAILABLE`.
+- [Oracle Java 27 – Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): guide on scopes, timeouts, Joiner, cancellation, and examples.
+- [Inside.java – JEP targeted to JDK 28: 543 Structured Concurrency](https://inside.java/u/RonPressler/): information from Project Loom team member about JEP 543.

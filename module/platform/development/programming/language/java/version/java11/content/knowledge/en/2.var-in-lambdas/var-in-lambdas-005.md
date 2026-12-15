@@ -1,17 +1,17 @@
-# final, annotation và var trong tham số lambda (Java 11+)
+# `final`, Annotations, and `var` in Lambda Parameters (Java 11+)
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Từ Java 11 (JEP 323), tham số của **biểu thức lambda** có thể dùng `var` để compiler suy luận kiểu từ *functional interface* đích. Cách viết này đặc biệt hữu ích khi cần gắn `final` hoặc annotation lên tham số mà vẫn không phải lặp lại tên kiểu dài. Đây là cú pháp Java chuẩn và tiếp tục dùng được trên các JDK hiện đại.
+Starting from Java 11 (JEP 323), parameters of a **lambda expression** can use `var` so the compiler infers their types from the target *functional interface*. This notation is especially useful when attaching `final` or annotations to parameters without repeating long type names. This is standard Java syntax and continues to work on modern JDKs.
 
-Sau bài này, bạn cần phân biệt được ba khái niệm:
-- **`var`:** yêu cầu compiler suy luận **kiểu tĩnh** của tham số lambda; không tạo kiểu động.
-- **`final`:** cấm gán lại **biến tham số** sau khi nhận đối số; không biến đối tượng được tham chiếu thành bất biến.
-- **Annotation:** gắn metadata/ý nghĩa theo định nghĩa annotation và công cụ xử lý; tự nó không bảo đảm kiểm tra dữ liệu lúc chạy.
+After this lesson, you should be able to distinguish three concepts:
+- **`var`:** asks the compiler to infer the **static type** of a lambda parameter; does not create a dynamic type.
+- **`final`:** forbids reassigning the **parameter variable** after receiving the argument; does not make the referenced object immutable.
+- **Annotation:** attaches metadata/meaning according to the annotation definition and processing tools; by itself it does not guarantee runtime data checks.
 
-## 2. Ba cách khai báo tham số lambda vẫn hợp lệ
+## 2. Three Valid Ways to Declare Lambda Parameters
 
-Giả sử đích là `Function<String, Integer>`, tức phương thức trừu tượng nhận `String` và trả về `Integer`:
+Suppose the target is `Function<String, Integer>`, meaning the abstract method takes `String` and returns `Integer`:
 
 ```java
 Function<String, Integer> length1 = text -> text.length();
@@ -19,9 +19,9 @@ Function<String, Integer> length2 = (String text) -> text.length();
 Function<String, Integer> length3 = (var text) -> text.length(); // Java 11+
 ```
 
-Cả ba có cùng ý nghĩa về kiểu: `text` là `String`; kết quả `text.length()` là `int` và được boxing thành `Integer` theo kiểu trả về đích. `var` không suy luận từ giá trị truyền vào ở từng lần gọi, mà từ *target type* khi compiler kiểm tra lambda.
+All three have the same type semantics: `text` is `String`; the `text.length()` result is `int` and is boxed to `Integer` per the target return type. `var` does not infer from the argument passed at each invocation, but from the *target type* when the compiler checks the lambda.
 
-Đối với nhiều tham số, ba hình thức tương ứng là:
+For multiple parameters, the three corresponding forms are:
 
 ```java
 BinaryOperator<Integer> add1 = (left, right) -> left + right;
@@ -29,54 +29,54 @@ BinaryOperator<Integer> add2 = (Integer left, Integer right) -> left + right;
 BinaryOperator<Integer> add3 = (var left, var right) -> left + right;
 ```
 
-Các ví dụ là **mảnh mã minh họa**; muốn biên dịch riêng, cần đặt chúng trong phương thức/lớp và import `java.util.function.*`. `BinaryOperator<Integer>` xác định cả hai đối số và kết quả là `Integer`.
+These examples are **illustrative code snippets**; to compile them separately, place them inside a method/class and import `java.util.function.*`. `BinaryOperator<Integer>` specifies both arguments and the result as `Integer`.
 
-**Quy tắc đồng nhất bắt buộc:** trong một danh sách tham số lambda, hoặc tất cả đều ghi kiểu cụ thể, hoặc tất cả dùng `var`, hoặc tất cả chỉ dùng tên. Hai cách biểu diễn kiểu suy luận (`var` và tên trần) cũng không được trộn. Khi có `var`, dù chỉ một tham số, phải có cặp ngoặc: `(var text) -> ...`.
+**Mandatory uniformity rule:** within one lambda parameter list, either all parameters specify explicit types, all use `var`, or all use bare names. The two inferred-type forms (`var` and bare names) cannot be mixed either. When using `var`, even with only one parameter, parentheses are required: `(var text) -> ...`.
 
-## 3. `final` trên tham số lambda
+## 3. `final` on Lambda Parameters
 
-`final` áp dụng như với tham số phương thức: compiler không cho phép gán lại biến đã khai báo `final`. Java 11 cho phép đặt nó trước `var`:
+`final` applies just as it does to method parameters: the compiler disallows reassigning a variable declared `final`. Java 11 allows placing it before `var`:
 
 ```java
 Function<String, String> normalize =
     (final var text) -> text.trim().toUpperCase();
 ```
 
-Cách khai báo trên tương đương về tính chất `final` với `(final String text) -> ...` nhưng vẫn suy luận kiểu tham số. Nếu bỏ `final`, một tham số lambda thông thường **có thể** được gán lại trong body (dù thường nên tránh để mã dễ hiểu).
+The declaration above is equivalent in `final` behavior to `(final String text) -> ...` while keeping parameter type inference. Without `final`, a regular lambda parameter **can** be reassigned inside the body (though this is usually best avoided for readability).
 
 ```java
-// LỖI BIÊN DỊCH: không được gán lại tham số final.
+// COMPILE ERROR: cannot reassign a final parameter.
 Function<String, String> invalid = (final var text) -> {
     text = text.trim();
     return text;
 };
 ```
 
-`final` chỉ cố định *biến tham chiếu*, không đóng băng trạng thái của đối tượng:
+`final` only fixes the *reference variable*; it does not freeze the state of the object:
 
 ```java
 Function<StringBuilder, Integer> append =
     (final var builder) -> {
         builder.append("!");
         return builder.length();
-    }; // HỢP LỆ: gọi phương thức thay đổi đối tượng, không gán lại builder.
+    }; // VALID: calls a mutating method on the object, does not reassign builder.
 ```
 
-Cần phân biệt `final` **của tham số** với quy tắc **effectively final** của biến bên ngoài được lambda bắt giữ (*capture*):
+You must distinguish parameter **`final`** from the **effectively final** rule for outer variables *captured* by a lambda:
 
 ```java
 String prefix = "ID-";
-Function<Integer, String> label = (var id) -> prefix + id; // HỢP LỆ
-// prefix = "NEW-"; // Nếu bỏ comment, compiler báo lỗi vì prefix bị capture
+Function<Integer, String> label = (var id) -> prefix + id; // VALID
+// prefix = "NEW-"; // If uncommented, compiler errors because prefix is captured
 ```
 
-Ở đây `prefix` phải là `final` hoặc *effectively final* (không bị gán lại trên đường thực thi sau khi đã khởi tạo), mặc dù bạn không viết từ khóa `final`. Quy tắc capture tồn tại độc lập với việc tham số `id` có `final` hay có dùng `var`. Tương tự, một tham số lambda bị lambda lồng bên trong capture cũng phải là effectively final.
+Here `prefix` must be `final` or *effectively final* (never reassigned on any execution path after initialization), even though you did not write the `final` keyword. The capture rule exists independently of whether parameter `id` has `final` or uses `var`. Likewise, a lambda parameter captured by a nested lambda inside must also be effectively final.
 
-## 4. Annotation trên tham số: lợi ích chính của `var`
+## 4. Annotations on Parameters: The Primary Benefit of `var`
 
-Annotation trên tham số lambda có thể phục vụ kiểm tra tĩnh, hợp đồng API, phân tích mã hoặc tooling khác tùy loại annotation. Trước Java 11, nếu cần annotation trên tham số lambda, thường phải ghi kiểu cụ thể; Java 11 cho phép dùng `(@Marker var value)` để giữ suy luận kiểu.
+Annotations on lambda parameters can serve static analysis, API contracts, code analysis, or other tooling depending on the annotation type. Before Java 11, if an annotation was needed on a lambda parameter, an explicit type usually had to be written; Java 11 allows writing `(@Marker var value)` to preserve type inference.
 
-Ví dụ khai báo một annotation đơn giản:
+Example declaring a simple annotation:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -89,7 +89,7 @@ import java.lang.annotation.Target;
 @interface Reviewed {}
 ```
 
-Sử dụng nó trên tham số lambda có thể theo các dạng:
+Using it on a lambda parameter can take these forms:
 
 ```java
 Function<String, String> a = (@Reviewed var text) -> text.trim();
@@ -97,22 +97,22 @@ Function<String, String> b = (@Reviewed final var text) -> text.trim();
 Function<String, String> c = (@Reviewed String text) -> text.trim();
 ```
 
-`@Reviewed` ở đây chỉ là marker mẫu với `RetentionPolicy.SOURCE`: compiler chấp nhận cú pháp và annotation không được lưu để đọc qua reflection lúc chạy. Nó **không** tự kiểm tra `null`, độ dài chuỗi hay điều kiện nghiệp vụ. Muốn có kiểm tra thực sự, phải dùng annotation và bộ xử lý/tooling có hợp đồng rõ ràng, hoặc kiểm tra bằng mã Java.
+`@Reviewed` here is merely a sample marker with `RetentionPolicy.SOURCE`: the compiler accepts the syntax and the annotation is not retained for runtime reflection. It does **not** automatically check `null`, string length, or business conditions. To have real checks, you must use an annotation and processor/tooling with a clear contract, or check in Java code.
 
-Phải khai báo `@Target` phù hợp với vị trí gắn annotation: `ElementType.PARAMETER` cho annotation khai báo tham số; `ElementType.TYPE_USE` cho annotation trên vị trí sử dụng kiểu. Không phải mọi annotation đều hợp lệ ở đây. Các tên quen thuộc như `@NotNull`/`@Nullable` không mặc nhiên có trong Java SE với một ngữ nghĩa kiểm tra thống nhất; thư viện và công cụ cụ thể quyết định ý nghĩa của chúng.
+An appropriate `@Target` must be declared for the annotation placement: `ElementType.PARAMETER` for parameter declaration annotations; `ElementType.TYPE_USE` for type-use annotations. Not every annotation is valid here. Familiar names like `@NotNull`/`@Nullable` do not exist by default in Java SE with a unified checking semantics; specific libraries and tools define their meaning.
 
-Khi một lambda có nhiều tham số, **tất cả vẫn phải dùng `var` nếu chọn dạng này**, nhưng annotation và `final` có thể khác nhau giữa các tham số:
+When a lambda has multiple parameters, **all must still use `var` if this form is chosen**, though annotations and `final` can differ across parameters:
 
 ```java
 BiFunction<String, String, String> combine =
     (@Reviewed final var left, var right) -> left + "-" + right;
 ```
 
-Đoạn trên dùng `BiFunction` của `java.util.function` và annotation `Reviewed` đã khai báo ở trên. `left` không thể bị gán lại; `right` không mang `final` tường minh.
+The snippet above uses `BiFunction` from `java.util.function` and the `Reviewed` annotation declared earlier. `left` cannot be reassigned; `right` does not carry an explicit `final`.
 
-## 5. Ví dụ hoàn chỉnh: annotation + `final` + `var`
+## 5. Complete Example: Annotation + `final` + `var`
 
-Lưu đoạn sau thành **`LambdaParametersDemo.java`**. Chương trình không phụ thuộc thư viện bên ngoài, dùng cú pháp Java 11 trở lên.
+Save the following as **`LambdaParametersDemo.java`**. The program has no external library dependencies and uses Java 11+ syntax.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -149,14 +149,14 @@ public class LambdaParametersDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 11 LambdaParametersDemo.java
 java LambdaParametersDemo
 ```
 
-Nếu đang dùng đúng JDK 11, có thể chạy `javac LambdaParametersDemo.java` rồi `java LambdaParametersDemo`. Kết quả chuẩn:
+If using JDK 11 directly, you can run `javac LambdaParametersDemo.java` and then `java LambdaParametersDemo`. Expected output:
 
 ```text
 JAVA
@@ -165,51 +165,51 @@ true
 ID-42
 ```
 
-Giải thích theo từng lambda:
-1. `normalize`: `Function<String, String>` khiến `text` được suy luận là `String`; `final` cấm gán lại `text` nhưng cho phép gọi `trim()`, `toUpperCase()`.
-2. `isLong`: `Predicate<String>` yêu cầu kết quả `boolean`; annotation `@Reviewed` chỉ minh họa vị trí cú pháp, không thay đổi phép so sánh `length() >= 4`.
-3. `sum`: hai tham số đều được suy luận là `Integer` từ `BinaryOperator<Integer>`; phép `+` thực hiện unboxing/boxing cần thiết; cả hai tham số có `final`.
-4. `format`: `id` suy luận là `Integer`, còn `prefix` là biến cục bộ bên ngoài được capture và phải effectively final.
+Explanation per lambda:
+1. `normalize`: `Function<String, String>` causes `text` to be inferred as `String`; `final` forbids reassigning `text` while allowing calls to `trim()` and `toUpperCase()`.
+2. `isLong`: `Predicate<String>` requires a `boolean` result; the `@Reviewed` annotation only illustrates syntactic placement and does not alter the `length() >= 4` comparison.
+3. `sum`: both parameters are inferred as `Integer` from `BinaryOperator<Integer>`; `+` performs the required unboxing/boxing; both parameters have `final`.
+4. `format`: `id` is inferred as `Integer`, while `prefix` is an outer local variable that is captured and must be effectively final.
 
-## 6. Các lỗi cú pháp và hiểu nhầm thường gặp
+## 6. Common Syntax Errors and Misconceptions
 
-Những mẫu sau **cố ý sai và không biên dịch**; dấu `...` là phần body minh họa, không phải chương trình độc lập.
+The following patterns are **intentionally invalid and do not compile**; `...` represents an illustrative body, not a standalone program.
 
-| Mẫu sai | Lý do | Cách sửa |
+| Invalid Pattern | Reason | How to Fix |
 | --- | --- | --- |
-| `(var x, y) -> ...` | Trộn `var` và tham số chỉ ghi tên. | `(var x, var y) -> ...` hoặc `(x, y) -> ...`. |
-| `(var x, String y) -> ...` | Trộn kiểu suy luận và kiểu khai báo tường minh. | `(var x, var y) -> ...` hoặc `(String x, String y) -> ...` (khi phù hợp kiểu đích). |
-| `var x -> ...` | Dùng `var` bắt buộc có ngoặc quanh danh sách tham số. | `(var x) -> ...`. |
-| `(final x) -> ...` | Không thể dùng modifier trên tham số chỉ ghi tên. | `(final var x) -> ...` hoặc ghi kiểu tường minh. |
-| `(@Reviewed x) -> ...` | Annotation cần dạng khai báo tham số có kiểu hoặc `var`. | `(@Reviewed var x) -> ...`. |
-| `(var x[]) -> ...` | Không cho phép dấu ngoặc vuông hậu tố trên tham số `var`. | Suy luận dạng `(var x)` từ target type mảng hoặc khai báo `(String[] x)` phù hợp. |
-| `(var... items) -> ...` | Không dùng `var` làm loại tham số varargs. | Dùng kiểu tường minh tương ứng, chẳng hạn `(String... items) -> ...`, nếu functional interface phù hợp. |
-| `var fn = (var x) -> x;` | Lambda cần một kiểu đích (functional interface); riêng `var` cục bộ không cung cấp kiểu đích cho lambda. | `Function<String, String> fn = (var x) -> x;`. |
+| `(var x, y) -> ...` | Mixes `var` and a bare parameter name. | `(var x, var y) -> ...` or `(x, y) -> ...`. |
+| `(var x, String y) -> ...` | Mixes inferred type and explicit type declaration. | `(var x, var y) -> ...` or `(String x, String y) -> ...` (when matching the target type). |
+| `var x -> ...` | Using `var` requires parentheses around the parameter list. | `(var x) -> ...`. |
+| `(final x) -> ...` | Cannot use modifiers on bare-name parameters. | `(final var x) -> ...` or write an explicit type. |
+| `(@Reviewed x) -> ...` | Annotations require a parameter declaration form with a type or `var`. | `(@Reviewed var x) -> ...`. |
+| `(var x[]) -> ...` | Postfix square brackets are not allowed on `var` parameters. | Infer as `(var x)` from an array target type or declare `(String[] x)` appropriately. |
+| `(var... items) -> ...` | Cannot use `var` as a varargs parameter type. | Use the corresponding explicit type, such as `(String... items) -> ...`, if the functional interface matches. |
+| `var fn = (var x) -> x;` | A lambda needs a target type (functional interface); local `var` alone does not supply a target type for the lambda. | `Function<String, String> fn = (var x) -> x;`. |
 
-Mẫu `(final var x) -> { x = ...; ... }` có thể đúng về **cú pháp khai báo**, nhưng vẫn lỗi biên dịch vì gán lại tham số `final`. Cần tách biệt lỗi khai báo tham số với lỗi trong body.
+The pattern `(final var x) -> { x = ...; ... }` may be valid in **declaration syntax**, yet still fail to compile because it reassigns a `final` parameter. Separate parameter declaration errors from errors inside the body.
 
-## 7. Khi nào nên dùng cách nào?
+## 7. When to Use Which Form?
 
-- **Chỉ ghi tên** như `text -> text.trim()`: phù hợp nhất khi lambda ngắn và không cần annotation hay `final`.
-- **Ghi kiểu tường minh** như `(String text) -> ...`: hữu ích khi tên kiểu giúp người đọc hiểu hơn hoặc cần trình bày rõ một signature.
-- **Dùng `var`** như `(var text) -> ...`: hợp lý nhất khi cần annotation/`final` nhưng muốn compiler suy luận kiểu, nhất là với generic phức tạp.
-- **Dùng `final var`**: khi muốn compiler bắt lỗi gán lại biến tham số. Không dùng nó như lời hứa rằng đối tượng sẽ bất biến.
-- **Dùng annotation**: khi dự án có ý nghĩa và công cụ xử lý rõ ràng cho annotation ấy; đừng xem marker tùy ý là cơ chế xác thực dữ liệu.
+- **Bare name only** like `text -> text.trim()`: best suited when the lambda is short and does not need annotations or `final`.
+- **Explicit type** like `(String text) -> ...`: useful when the type name aids reader comprehension or when a signature needs to be stated clearly.
+- **Using `var`** like `(var text) -> ...`: most sensible when annotations/`final` are needed while letting the compiler infer types, especially with complex generics.
+- **Using `final var`**: when you want the compiler to catch reassignment of the parameter variable. Do not treat it as a guarantee that the object is immutable.
+- **Using annotations**: when the project has clear semantics and tooling for that annotation; do not treat arbitrary markers as data validation mechanisms.
 
-Với lambda nhiều tham số, hãy chọn **một** phong cách khai báo cho toàn bộ danh sách. Với codebase dùng formatter hoặc static analyzer, tuân thủ quy ước của dự án để tránh đổi hình thức liên tục mà không tăng độ rõ ràng.
+For multi-parameter lambdas, choose **one** declaration style for the entire list. In codebases using formatters or static analyzers, follow project conventions to avoid switching forms back and forth without improving clarity.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** `BiFunction<String, String, String> f = (final var a, var b) -> a + b;` có hợp lệ không? **Có.** Cả hai tham số đều dùng `var`; `final` chỉ áp dụng riêng cho `a`.
+**Q1.** Is `BiFunction<String, String, String> f = (final var a, var b) -> a + b;` valid? **Yes.** Both parameters use `var`; `final` applies specifically to `a`.
 
-**Câu 2.** Với `Function<String, Integer> length = (var s) -> s.length();`, khi truyền vào `"abc"` thì compiler có mới quyết định kiểu của `s` không? **Không.** Kiểu `String` đã được xác định lúc biên dịch từ `Function<String, Integer>`.
+**Q2.** For `Function<String, Integer> length = (var s) -> s.length();`, does the compiler wait until `"abc"` is passed to decide the type of `s`? **No.** The type `String` is already determined at compile time from `Function<String, Integer>`.
 
-**Câu 3.** Gắn `@Reviewed` trên tham số có tự làm dữ liệu qua kiểm tra chất lượng không? **Không.** Marker trong ví dụ chỉ có retention `SOURCE`; hành vi kiểm tra chỉ tồn tại khi có công cụ hoặc mã cụ thể thực hiện.
+**Q3.** Does placing `@Reviewed` on a parameter automatically ensure the data passes quality checks? **No.** The marker in the example only has `SOURCE` retention; checking behavior exists only when specific tools or code enforce it.
 
-**Câu 4.** Lambda dùng biến `prefix` bên ngoài và không ghi `final` cho biến đó có hợp lệ không? **Có**, nếu `prefix` effectively final. Việc gán lại `prefix` ở cùng phạm vi sẽ làm mã không biên dịch.
+**Q4.** Is a lambda using an outer `prefix` variable without `final` written on that variable valid? **Yes**, if `prefix` is effectively final. Reassigning `prefix` in the same scope causes the code not to compile.
 
-## 9. Ghi nhớ và tài liệu chuẩn
+## 9. Key Takeaways and Standard References
 
-`var` cho tham số lambda là tính năng Java 11, **vẫn được hỗ trợ**; nó giữ nguyên kiểm tra kiểu tĩnh. Annotation và `final` là lý do thực tế để chọn cách viết này. Mọi tham số trong cùng lambda phải tuân thủ quy tắc đồng nhất về cách ghi kiểu. `final` và quy tắc effectively final là hai khái niệm liên quan nhưng tác động lên các biến khác nhau trong ví dụ capture.
+`var` for lambda parameters is a Java 11 feature that **remains supported**; it preserves static type checking. Annotations and `final` are the practical reasons to choose this syntax. All parameters in the same lambda must obey the uniformity rule for type notation. `final` and the effectively final rule are two related concepts that apply to different variables in capture examples.
 
-Tham khảo đặc tả: [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323) và [Java Language Specification `15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27).
+Specification references: [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323) and [Java Language Specification `15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27).

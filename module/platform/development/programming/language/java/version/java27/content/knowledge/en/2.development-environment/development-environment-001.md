@@ -1,75 +1,75 @@
-# Lựa chọn bản phân phối và cài đặt JDK phù hợp với Java 27
+# Choosing a Distribution and Installing a Suitable JDK for Java 27
 
-Java 27 đã được phát hành chính thức. Để biên dịch và chạy chương trình bằng phiên bản này, bạn cần cài một **JDK 27** phù hợp với hệ điều hành và kiến trúc máy tính. Có nhiều nhà cung cấp JDK; các bản phân phối có thể khác nhau về lịch cập nhật, điều khoản sử dụng, nền tảng hỗ trợ và dịch vụ hỗ trợ, dù cùng hướng tới Java SE 27.
+Java 27 has been officially released. To compile and run programs with this version, you need to install a **JDK 27** that matches your operating system and computer architecture. There are multiple JDK vendors; distributions can differ in update schedules, terms of use, supported platforms, and support services, even though they all target Java SE 27.
 
-Bài viết này tập trung vào các bản phân phối còn được duy trì tại ngày **27/11/2026**. Khi tải JDK, hãy kiểm tra lại phiên bản cập nhật và danh sách nền tảng trên trang chính thức của nhà cung cấp vì các gói cài đặt có thể thay đổi theo thời gian.
+This article focuses on distributions still maintained as of **November 27, 2026**. When downloading a JDK, re-check the update version and platform list on the vendor's official website because installation packages can change over time.
 
-## 1. Phân biệt phiên bản Java và bản phân phối JDK
+## 1. Distinguishing Java Versions from JDK Distributions
 
-**Java 27** chỉ phiên bản của nền tảng Java. **Bản phân phối JDK** là bộ công cụ do một nhà cung cấp xây dựng, đóng gói và cập nhật, chẳng hạn Oracle JDK, Eclipse Temurin hoặc Amazon Corretto.
+**Java 27** refers to the version of the Java platform. A **JDK distribution** is the toolkit built, packaged, and updated by a vendor, such as Oracle JDK, Eclipse Temurin, or Amazon Corretto.
 
-Một JDK dùng cho phát triển thường bao gồm:
+A JDK used for development typically includes:
 
-- `java`: khởi chạy chương trình Java.
-- `javac`: biên dịch mã nguồn `.java` thành bytecode `.class`.
-- `jshell`: chạy thử các biểu thức và đoạn mã Java tương tác.
-- Các công cụ đóng gói, kiểm tra, tạo tài liệu và chẩn đoán như `jar`, `javadoc`, `jcmd` và `jstack`.
-- Thư viện chuẩn và môi trường chạy Java cần thiết.
+- `java`: launches a Java program.
+- `javac`: compiles `.java` source code into `.class` bytecode.
+- `jshell`: interactively evaluates Java expressions and code snippets.
+- Packaging, inspection, documentation, and diagnostic tools such as `jar`, `javadoc`, `jcmd`, and `jstack`.
+- The standard library and required Java runtime environment.
 
-Vì vậy, khi học lập trình hoặc xây dựng ứng dụng, hãy chọn gói **JDK**, không chỉ chọn một môi trường chạy tối giản. Bạn không cần cài thêm một JRE riêng để có trình biên dịch `javac`.
+Therefore, when learning programming or building applications, choose a **JDK** package, not just a minimal runtime environment. You do not need to install a separate JRE to have the `javac` compiler.
 
-Các nhà cung cấp có thể phát hành JDK với số bản dựng khác nhau. Ví dụ, cùng nhánh cập nhật Java 27 tháng 11/2026, Oracle JDK và Temurin có thể hiển thị `27.0.1.1+4`, trong khi Amazon Corretto hiển thị `27.0.1.1.4`. Hãy đối chiếu cả phiên bản Java, nhà cung cấp và thông tin bản dựng thay vì cho rằng chuỗi phiên bản phải giống hệt nhau.
+Vendors may release JDKs with different build numbers. For example, for the same November 2026 Java 27 update branch, Oracle JDK and Temurin may display `27.0.1.1+4`, while Amazon Corretto displays `27.0.1.1.4`. Compare the Java version, vendor, and build information instead of assuming the version string must be identical.
 
-## 2. Hiểu chu kỳ phát hành của Java 27 trước khi chọn
+## 2. Understanding the Java 27 Release Cycle Before Choosing
 
-JDK 27 được phát hành chính thức ngày **15/09/2026**. Bản cập nhật bảo mật và sửa lỗi `27.0.1.1` được phát hành ngày **17/11/2026**; đây là bản cập nhật nên ưu tiên khi cài mới tại thời điểm viết bài.
+JDK 27 was officially released on **September 15, 2026**. The security and bug-fix update `27.0.1.1` was released on **November 17, 2026**; this is the update to prioritize for a fresh installation at the time of writing.
 
-Java 27 là một **Feature Release**, không phải bản LTS. Java 25 hiện là bản LTS mới nhất. Theo lịch phát hành OpenJDK, JDK 28 dự kiến thay thế JDK 27 vào tháng 03/2027; lịch hỗ trợ cụ thể còn phụ thuộc vào nhà cung cấp JDK bạn chọn.
+Java 27 is a **Feature Release**, not an LTS release. Java 25 is currently the latest LTS release. According to the OpenJDK release schedule, JDK 28 is expected to replace JDK 27 in March 2027; the exact support schedule also depends on the JDK vendor you choose.
 
-Hãy quyết định theo mục tiêu:
+Decide based on your goal:
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 |---|---|
-| Học và thực hành đúng tính năng của Java 27 | JDK 27, luôn dùng bản cập nhật mới nhất từ nhà cung cấp |
-| Dự án hoặc bài tập yêu cầu biên dịch/chạy trên Java 27 | JDK 27 và cấu hình IDE, công cụ build cùng dùng phiên bản này |
-| Chọn nền tảng cho hệ thống cần chu kỳ bảo trì dài | Cân nhắc Java 25 LTS, trừ khi yêu cầu kỹ thuật bắt buộc Java 27 |
-| Kiểm thử khả năng tương thích khi nâng cấp | Cài song song JDK 25 LTS và JDK 27, sau đó chọn JDK theo từng dự án |
+| Learning and practicing Java 27 features specifically | JDK 27, always using the latest update from the vendor |
+| A project or assignment requiring compilation/execution on Java 27 | JDK 27, and configure the IDE and build tools to use this same version |
+| Choosing a platform for a system needing a long maintenance cycle | Consider Java 25 LTS, unless technical requirements mandate Java 27 |
+| Testing upgrade compatibility | Install JDK 25 LTS and JDK 27 side by side, then select the JDK per project |
 
-Không nên chọn Java 27 cho một hệ thống dài hạn chỉ vì đây là số phiên bản mới hơn. Với Feature Release, nhóm phát triển cần có kế hoạch cập nhật sang phiên bản kế tiếp khi chu kỳ hỗ trợ của nhà cung cấp kết thúc.
+Do not choose Java 27 for a long-term system merely because it has a higher version number. With a Feature Release, the development team needs a plan to update to the next version when the vendor's support cycle ends.
 
-## 3. Các bản phân phối JDK 27 đang được cung cấp
+## 3. Available JDK 27 Distributions
 
-Những lựa chọn dưới đây đều có bản JDK 27 chính thức. Hãy tải trực tiếp từ trang của nhà cung cấp và đọc điều khoản áp dụng cho đúng bản phân phối, phiên bản và mục đích sử dụng.
+The options below all have official JDK 27 builds. Download directly from the vendor's site and read the terms applicable to the specific distribution, version, and intended use.
 
-| Bản phân phối | Đặc điểm | Khi nào nên chọn |
+| Distribution | Characteristics | When to Choose |
 |---|---|---|
-| **Eclipse Temurin** | Bản dựng OpenJDK do Eclipse Adoptium cung cấp; các binary được kiểm thử và được cung cấp miễn phí, không giới hạn mục đích sử dụng theo thông báo của dự án. Có gói cài đặt và gói cho nhiều hệ điều hành. | Lựa chọn mặc định phù hợp cho người học, nhóm phát triển cần một JDK OpenJDK phổ biến và không có yêu cầu riêng từ nhà cung cấp khác. |
-| **Amazon Corretto** | Bản phân phối OpenJDK miễn phí, đa nền tảng và sẵn sàng cho môi trường production. Corretto 27 được AWS công bố hỗ trợ đến tháng 04/2027. Có gói macOS Intel x64 và Apple Silicon ARM64. | Phù hợp khi dự án chạy trên AWS hoặc tổ chức đã chuẩn hóa quy trình cập nhật và vận hành theo Corretto. Cũng là lựa chọn phù hợp cho máy Mac Intel cần JDK 27. |
-| **Oracle JDK** | Bản JDK do Oracle phát hành, có bộ cài và tài liệu cài đặt chính thức cho Windows, macOS và Linux. Oracle công bố JDK 27 được sử dụng trong production và phân phối lại miễn phí theo Oracle No-Fee Terms and Conditions đến tháng 03/2027. | Phù hợp khi dự án dùng hệ sinh thái Oracle, cần theo tài liệu hoặc quy trình hỗ trợ của Oracle, hoặc tổ chức đã chọn Oracle JDK. |
+| **Eclipse Temurin** | OpenJDK builds provided by Eclipse Adoptium; binaries are tested and provided free of charge without use-case restrictions according to the project's announcements. Installers and packages are available for multiple operating systems. | A suitable default choice for learners and development teams needing a widely used OpenJDK JDK with no specific requirements from another vendor. |
+| **Amazon Corretto** | Free, multi-platform, production-ready OpenJDK distribution. AWS announces support for Corretto 27 until April 2027. Includes packages for macOS Intel x64 and Apple Silicon ARM64. | Suitable when the project runs on AWS or the organization has standardized update and operations workflows on Corretto. Also a good choice for Intel Macs needing JDK 27. |
+| **Oracle JDK** | JDK released by Oracle with official installers and installation guides for Windows, macOS, and Linux. Oracle announces JDK 27 is free to use in production and redistribute under the Oracle No-Fee Terms and Conditions until March 2027. | Suitable when the project uses the Oracle ecosystem, needs to follow Oracle documentation or support processes, or the organization has chosen Oracle JDK. |
 
-### Chọn nhanh theo tình huống
+### Quick Selection by Scenario
 
-- **Chưa có yêu cầu từ dự án hoặc doanh nghiệp:** chọn Eclipse Temurin 27.
-- **Ứng dụng triển khai trên AWS:** có thể chọn Amazon Corretto 27 để đồng nhất JDK phát triển và vận hành.
-- **Cần Oracle JDK hoặc hỗ trợ thương mại từ Oracle:** chọn Oracle JDK và kiểm tra điều khoản sử dụng hiện hành.
-- **Dùng Mac Intel:** ưu tiên Amazon Corretto 27 hoặc một bản phân phối khác có binary macOS x64. Eclipse Temurin 27 hiện không phát hành bản macOS x64; trang tải Oracle JDK 27 hiện cũng chỉ liệt kê gói macOS ARM64.
-- **Cần thời gian hỗ trợ dài:** xem xét JDK 25 LTS và lịch hỗ trợ của nhà cung cấp trước khi chốt nền tảng.
+- **No project or enterprise requirement yet:** choose Eclipse Temurin 27.
+- **Application deployed on AWS:** you can choose Amazon Corretto 27 to align development and production JDKs.
+- **Need Oracle JDK or commercial support from Oracle:** choose Oracle JDK and verify the current terms of use.
+- **Using an Intel Mac:** prioritize Amazon Corretto 27 or another distribution with macOS x64 binaries. Eclipse Temurin 27 currently does not publish a macOS x64 build; the Oracle JDK 27 download page currently also lists only a macOS ARM64 package.
+- **Need a long support window:** evaluate JDK 25 LTS and the vendor's support schedule before finalizing the platform.
 
-Không có một nhà cung cấp luôn tốt nhất cho mọi dự án. Hãy ưu tiên bản phân phối mà nhóm phát triển có thể cập nhật đều đặn, kiểm soát được điều khoản sử dụng và dùng nhất quán trong môi trường phát triển, kiểm thử và triển khai.
+No single vendor is always best for every project. Prioritize a distribution that the development team can update regularly, whose terms of use are well understood, and that is used consistently across development, testing, and deployment environments.
 
-## 4. Xác định hệ điều hành và kiến trúc CPU
+## 4. Identifying Your Operating System and CPU Architecture
 
-Trước khi tải, xác định đúng hệ điều hành và kiến trúc CPU. Tải nhầm kiến trúc có thể khiến bộ cài không chạy hoặc JVM không khởi động được.
+Before downloading, identify your operating system and CPU architecture accurately. Downloading the wrong architecture can prevent the installer from running or the JVM from starting.
 
-| Nền tảng | Cách nhận biết thường gặp | Gói cần tìm |
+| Platform | Common Identifiers | Package to Look For |
 |---|---|---|
-| Windows trên máy Intel/AMD 64-bit | `x64` hoặc `AMD64` | Windows x64, thường là `.msi` hoặc `.exe` |
-| macOS trên Apple Silicon | `arm64` hoặc `aarch64` | macOS ARM64 / AArch64, thường là `.pkg` hoặc `.dmg` |
-| macOS trên máy Intel | `x86_64` | macOS x64; kiểm tra kỹ nhà cung cấp có phát hành Java 27 cho kiến trúc này hay không |
-| Linux trên Intel/AMD 64-bit | `x86_64` | Linux x64, thường là `.deb`, `.rpm` hoặc `.tar.gz` |
-| Linux trên máy chủ ARM 64-bit | `aarch64` hoặc `arm64` | Linux ARM64 / AArch64, chọn đúng định dạng gói của bản phân phối Linux |
+| Windows on 64-bit Intel/AMD | `x64` or `AMD64` | Windows x64, typically `.msi` or `.exe` |
+| macOS on Apple Silicon | `arm64` or `aarch64` | macOS ARM64 / AArch64, typically `.pkg` or `.dmg` |
+| macOS on Intel | `x86_64` | macOS x64; verify whether the vendor publishes Java 27 for this architecture |
+| Linux on 64-bit Intel/AMD | `x86_64` | Linux x64, typically `.deb`, `.rpm`, or `.tar.gz` |
+| Linux on 64-bit ARM servers | `aarch64` or `arm64` | Linux ARM64 / AArch64, choose the package format matching your Linux distribution |
 
-Có thể kiểm tra kiến trúc bằng lệnh sau:
+You can check your architecture with the following commands:
 
 ```powershell
 # Windows PowerShell
@@ -77,43 +77,43 @@ $env:PROCESSOR_ARCHITECTURE
 ```
 
 ```bash
-# macOS hoặc Linux
+# macOS or Linux
 uname -m
 ```
 
-Trên Windows, `AMD64` thường tương ứng với gói x64; `ARM64` tương ứng với gói ARM64 nếu nhà cung cấp có phát hành. Trên macOS, `arm64` là Apple Silicon và `x86_64` là máy Intel. Trên Linux, `x86_64` và `aarch64` là hai kiến trúc 64-bit phổ biến.
+On Windows, `AMD64` typically corresponds to the x64 package; `ARM64` corresponds to the ARM64 package if the vendor publishes one. On macOS, `arm64` is Apple Silicon and `x86_64` is an Intel Mac. On Linux, `x86_64` and `aarch64` are the two common 64-bit architectures.
 
-## 5. Tải JDK 27 từ nguồn chính thức
+## 5. Downloading JDK 27 from Official Sources
 
-Các trang tải chính thức:
+Official download pages:
 
 - [Eclipse Temurin 27](https://adoptium.net/temurin/releases/?version=27)
 - [Amazon Corretto 27](https://docs.aws.amazon.com/corretto/latest/corretto-27-ug/downloads-list.html)
 - [Oracle JDK 27](https://www.oracle.com/java/technologies/downloads/)
 
-Khi mở trang tải, chọn lần lượt:
+When opening the download page, select in order:
 
 1. **Version:** 27.
 2. **Package:** JDK.
-3. **Operating System:** hệ điều hành đang sử dụng.
-4. **Architecture:** x64 hoặc ARM64 đúng với máy.
-5. **Installer/Package Type:** định dạng phù hợp với hệ điều hành, ví dụ MSI trên Windows, PKG trên macOS hoặc DEB/RPM trên Linux.
+3. **Operating System:** the operating system in use.
+4. **Architecture:** x64 or ARM64 matching your machine.
+5. **Installer/Package Type:** the format appropriate for your operating system, such as MSI on Windows, PKG on macOS, or DEB/RPM on Linux.
 
-Nếu có nhiều bản cập nhật, chọn bản mới nhất của nhánh 27. Tại ngày 27/11/2026, nên chọn bản cập nhật `27.0.1.1` hoặc bản dựng tương ứng do nhà cung cấp phát hành. Không tải bản thử nghiệm Early Access hoặc nightly build để làm môi trường học và phát triển thông thường.
+If multiple updates are available, choose the latest update in the 27 branch. As of November 27, 2026, choose update `27.0.1.1` or the corresponding build released by the vendor. Do not download Early Access or nightly builds for standard learning and development environments.
 
-Chỉ tải từ website hoặc kho gói chính thức. Nếu nhà cung cấp công bố SHA-256 hoặc chữ ký số, hãy dùng chúng để kiểm tra file tải xuống trước khi cài, nhất là khi triển khai trên nhiều máy hoặc máy chủ.
+Download only from official websites or official package repositories. If the vendor publishes a SHA-256 checksum or digital signature, use it to verify the downloaded file before installing, especially when deploying across multiple machines or servers.
 
-## 6. Cài đặt trên Windows
+## 6. Installing on Windows
 
-Ví dụ dưới đây dùng Eclipse Temurin 27 trên Windows x64. Nếu chọn Oracle JDK hoặc Corretto, hãy tải đúng bộ cài Windows x64 từ trang tương ứng; các bước chạy trình cài đặt tương tự.
+The example below uses Eclipse Temurin 27 on Windows x64. If you choose Oracle JDK or Corretto, download the corresponding Windows x64 installer from its site; the installer steps are similar.
 
-1. Mở [trang tải Temurin 27](https://adoptium.net/temurin/releases/?version=27), chọn `JDK`, `Windows`, `x64` và gói `MSI`.
-2. Mở file `.msi` vừa tải để khởi động trình cài đặt.
-3. Chấp nhận điều khoản sử dụng nếu bạn đồng ý.
-4. Ở màn hình tùy chọn, bật tính năng thêm JDK vào `PATH`. Bật thêm tính năng cập nhật biến môi trường `JAVA_HOME` nếu trình cài đặt cung cấp tùy chọn này.
-5. Hoàn tất cài đặt, đóng cửa sổ terminal đang mở và mở một cửa sổ PowerShell mới.
+1. Open the [Temurin 27 download page](https://adoptium.net/temurin/releases/?version=27), select `JDK`, `Windows`, `x64`, and the `MSI` package.
+2. Open the downloaded `.msi` file to launch the installer.
+3. Accept the license terms if you agree.
+4. On the options screen, enable adding the JDK to `PATH`. Also enable updating the `JAVA_HOME` environment variable if the installer provides this option.
+5. Complete the installation, close any open terminal windows, and open a new PowerShell window.
 
-Kiểm tra:
+Verify:
 
 ```powershell
 java -version
@@ -122,28 +122,28 @@ where.exe java
 $env:JAVA_HOME
 ```
 
-Hai lệnh đầu phải hiển thị phiên bản Java 27. `where.exe java` cho biết Windows đang tìm thấy những file `java.exe` nào theo thứ tự trong `PATH`. Nếu kết quả trỏ tới một JDK cũ, hãy kiểm tra lại thứ tự các thư mục trong `PATH`.
+The first two commands should display Java version 27. `where.exe java` shows which `java.exe` files Windows finds in `PATH` order. If the result points to an older JDK, check the directory order in `PATH`.
 
-### Thiết lập `JAVA_HOME` thủ công
+### Setting `JAVA_HOME` Manually
 
-Nếu `JAVA_HOME` chưa được tạo tự động:
+If `JAVA_HOME` was not created automatically:
 
-1. Mở **Settings** và tìm **Edit the system environment variables**.
-2. Trong cửa sổ **System Properties**, chọn **Environment Variables**.
-3. Tạo biến `JAVA_HOME` trỏ tới thư mục gốc của JDK 27, ví dụ thư mục cài đặt nằm dưới `C:\Program Files\Eclipse Adoptium\`. Dùng đúng tên thư mục thực tế trên máy.
-4. Chỉnh biến `Path`, thêm `%JAVA_HOME%\bin`.
-5. Lưu thay đổi và mở terminal mới để kiểm tra lại.
+1. Open **Settings** and search for **Edit the system environment variables**.
+2. In the **System Properties** window, select **Environment Variables**.
+3. Create a `JAVA_HOME` variable pointing to the JDK 27 root directory, for example an installation directory under `C:\Program Files\Eclipse Adoptium\`. Use the actual directory name on your machine.
+4. Edit the `Path` variable and add `%JAVA_HOME%\bin`.
+5. Save the changes and open a new terminal to verify again.
 
-`JAVA_HOME` phải trỏ tới thư mục gốc của JDK; không thêm `\bin` vào giá trị của biến này. Đường dẫn thực tế thay đổi theo nhà cung cấp và bản cập nhật.
+`JAVA_HOME` must point to the JDK root directory; do not append `\bin` to its value. The actual path varies by vendor and update version.
 
-## 7. Cài đặt trên macOS
+## 7. Installing on macOS
 
-### Mac dùng Apple Silicon
+### Apple Silicon Macs
 
-1. Mở [trang tải Temurin 27](https://adoptium.net/temurin/releases/?version=27).
-2. Chọn `JDK`, `macOS`, `AArch64` và gói `PKG`.
-3. Mở file `.pkg`, làm theo trình hướng dẫn và hoàn tất cài đặt.
-4. Mở Terminal mới và kiểm tra:
+1. Open the [Temurin 27 download page](https://adoptium.net/temurin/releases/?version=27).
+2. Select `JDK`, `macOS`, `AArch64`, and the `PKG` package.
+3. Open the `.pkg` file, follow the wizard, and complete the installation.
+4. Open a new Terminal and verify:
 
 ```bash
 java -version
@@ -151,44 +151,44 @@ javac -version
 /usr/libexec/java_home -V
 ```
 
-Nếu cần chọn JDK 27 cho terminal hiện tại:
+If you need to select JDK 27 for the current terminal:
 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 27)
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Để áp dụng cho các phiên Terminal sau, thêm hai dòng `export` vào `~/.zshrc` nếu đang dùng zsh, sau đó chạy `source ~/.zshrc` hoặc mở Terminal mới.
+To apply this to future Terminal sessions, add the two `export` lines to `~/.zshrc` if you use zsh, then run `source ~/.zshrc` or open a new Terminal.
 
-### Mac dùng Intel
+### Intel Macs
 
-Eclipse Temurin 27 không cung cấp binary macOS x64. Hãy chọn một bản phân phối có gói Java 27 cho `x86_64`, chẳng hạn Amazon Corretto 27. Trên trang Corretto, tải gói macOS x64 dạng `.pkg`, cài đặt theo trình hướng dẫn rồi chạy các lệnh kiểm tra ở trên.
+Eclipse Temurin 27 does not provide macOS x64 binaries. Choose a distribution that has a Java 27 package for `x86_64`, such as Amazon Corretto 27. On the Corretto page, download the macOS x64 `.pkg` package, install it via the wizard, and run the verification commands above.
 
-Không chọn gói ARM64 cho máy Intel. Nếu một nhà cung cấp không liệt kê macOS x64 trong trang tải của Java 27, hãy xem đó là kiến trúc chưa được nhà cung cấp hỗ trợ cho phiên bản này.
+Do not choose an ARM64 package for an Intel Mac. If a vendor does not list macOS x64 on the Java 27 download page, treat that architecture as unsupported by that vendor for this version.
 
-## 8. Cài đặt trên Linux
+## 8. Installing on Linux
 
-Chọn đúng định dạng gói theo hệ điều hành:
+Choose the right package format for your operating system:
 
-- Debian hoặc Ubuntu: tải gói `.deb` cho Linux x64 hoặc AArch64 tương ứng.
-- Fedora, RHEL hoặc hệ thống tương thích RPM: tải gói `.rpm` đúng kiến trúc.
-- Hệ thống không có gói DEB/RPM phù hợp: dùng archive `.tar.gz` từ trang tải chính thức và làm theo hướng dẫn cài đặt của nhà cung cấp.
+- Debian or Ubuntu: download the `.deb` package for Linux x64 or AArch64 accordingly.
+- Fedora, RHEL, or RPM-compatible systems: download the `.rpm` package for your architecture.
+- Systems without a suitable DEB/RPM package: use the `.tar.gz` archive from the official download page and follow the vendor's installation instructions.
 
-Ví dụ cài một gói DEB đã tải về trên Debian/Ubuntu:
+Example of installing a downloaded DEB package on Debian/Ubuntu:
 
 ```bash
 sudo apt install ./ten-goi-jdk-27.deb
 ```
 
-Ví dụ cài gói RPM trên Fedora/RHEL:
+Example of installing an RPM package on Fedora/RHEL:
 
 ```bash
 sudo dnf install ./ten-goi-jdk-27.rpm
 ```
 
-Thay tên file mẫu bằng đúng tên gói đã tải. Nếu muốn cài và cập nhật bằng kho của Eclipse Adoptium, hãy làm theo hướng dẫn cấu hình repository trên [trang cài đặt Linux của Adoptium](https://adoptium.net/installation/linux/); tên gói JDK có dạng `temurin-27-jdk` sau khi repository tương ứng đã được cấu hình.
+Replace the sample filename with the actual name of the downloaded package. If you want to install and update via the Eclipse Adoptium repository, follow the repository configuration guide on the [Adoptium Linux installation page](https://adoptium.net/installation/linux/); the JDK package name takes the form `temurin-27-jdk` once the corresponding repository is configured.
 
-Kiểm tra sau cài đặt:
+Verify after installation:
 
 ```bash
 java -version
@@ -196,18 +196,18 @@ javac -version
 which -a java
 ```
 
-Nếu cần đặt `JAVA_HOME`, lấy đường dẫn thư mục gốc JDK từ vị trí cài đặt của nhà cung cấp rồi cấu hình trong shell hiện tại:
+If you need to set `JAVA_HOME`, get the JDK root directory path from the vendor's installation location and configure it in the current shell:
 
 ```bash
 export JAVA_HOME=/duong/dan/toi/jdk-27
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Thay `/duong/dan/toi/jdk-27` bằng đường dẫn thật trên máy. Để lưu lâu dài, thêm các dòng này vào file cấu hình shell mà bạn đang dùng, chẳng hạn `~/.bashrc` hoặc `~/.zshrc`, rồi mở terminal mới.
+Replace `/duong/dan/toi/jdk-27` with the actual path on your machine. To persist this, add these lines to your shell configuration file, such as `~/.bashrc` or `~/.zshrc`, then open a new terminal.
 
-## 9. Xác minh JDK đã sẵn sàng
+## 9. Verifying the JDK Is Ready
 
-Chạy cả `java` và `javac`:
+Run both `java` and `javac`:
 
 ```bash
 java --version
@@ -215,9 +215,9 @@ javac --version
 jshell --version
 ```
 
-Kết quả cần thể hiện nhánh phiên bản **27**. Chuỗi chi tiết có thể khác giữa Oracle JDK, Temurin và Corretto. Nếu `java` là phiên bản 27 nhưng `javac` không được tìm thấy hoặc thuộc phiên bản khác, hãy kiểm tra `JAVA_HOME` và thứ tự `PATH`.
+The output should show version branch **27**. The detailed string may differ between Oracle JDK, Temurin, and Corretto. If `java` is version 27 but `javac` is not found or belongs to a different version, check `JAVA_HOME` and the order of `PATH`.
 
-Bạn cũng có thể kiểm tra bằng một chương trình nhỏ. Tạo file `Hello.java`:
+You can also test with a small program. Create a file `Hello.java`:
 
 ```java
 class Hello {
@@ -227,37 +227,37 @@ class Hello {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac Hello.java
 java Hello
 ```
 
-Nếu terminal in ra `Java 27 is ready`, JDK đã có thể biên dịch và chạy một chương trình Java cơ bản.
+If the terminal prints `Java 27 is ready`, the JDK can compile and run a basic Java program.
 
-## 10. Xử lý các lỗi cài đặt thường gặp
+## 10. Troubleshooting Common Installation Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Terminal báo không tìm thấy `java` | Thư mục `bin` của JDK chưa nằm trong `PATH`, hoặc terminal chưa nạp biến môi trường mới | Kiểm tra `PATH`, thêm `%JAVA_HOME%\bin` trên Windows hoặc `$JAVA_HOME/bin` trên macOS/Linux; mở terminal mới |
-| `java` chạy được nhưng `javac` không tồn tại | Đang trỏ tới một môi trường chỉ có runtime hoặc `PATH` chưa trỏ tới JDK | Cài gói JDK và kiểm tra `JAVA_HOME` trỏ tới thư mục gốc của JDK |
-| `java -version` hiển thị phiên bản cũ | Máy có nhiều JDK và đường dẫn cũ đứng trước trong `PATH` | Dùng `where.exe java` trên Windows hoặc `which -a java` trên macOS/Linux để tìm các bản đang được gọi; sắp xếp lại `PATH` |
-| Bộ cài báo sai kiến trúc hoặc không tương thích | Đã tải nhầm x64/ARM64 hoặc nhà cung cấp không phát hành gói cho hệ điều hành đó | Kiểm tra kiến trúc bằng `uname -m` hoặc `$env:PROCESSOR_ARCHITECTURE`, rồi tải lại đúng gói |
-| IDE chạy phiên bản khác terminal | IDE hoặc cấu hình dự án đang chọn một JDK riêng | Chọn JDK 27 trong phần cấu hình Project SDK/Gradle JVM/Maven JDK tương ứng với IDE và công cụ build |
-| Cập nhật JDK nhưng terminal vẫn dùng bản cũ | Biến môi trường hoặc liên kết hệ thống chưa trỏ sang bản mới | Kiểm tra lại `JAVA_HOME`, `PATH` và cơ chế chọn phiên bản JDK của hệ điều hành |
+| Terminal reports `java` not found | The JDK's `bin` directory is not in `PATH`, or the terminal has not loaded the new environment variables | Check `PATH`, add `%JAVA_HOME%\bin` on Windows or `$JAVA_HOME/bin` on macOS/Linux; open a new terminal |
+| `java` runs but `javac` does not exist | Pointing to a runtime-only environment or `PATH` does not point to a JDK | Install a JDK package and verify `JAVA_HOME` points to the JDK root directory |
+| `java -version` shows an older version | The machine has multiple JDKs and an older path appears earlier in `PATH` | Use `where.exe java` on Windows or `which -a java` on macOS/Linux to find which installations are invoked; reorder `PATH` |
+| Installer reports wrong architecture or incompatibility | Downloaded the wrong x64/ARM64 package or the vendor does not release a package for that OS | Check architecture with `uname -m` or `$env:PROCESSOR_ARCHITECTURE`, then re-download the right package |
+| IDE runs a different version than the terminal | The IDE or project configuration selects a separate JDK | Select JDK 27 in the corresponding Project SDK/Gradle JVM/Maven JDK setting for your IDE and build tool |
+| Updated JDK but terminal still uses the old version | Environment variables or system links still point to the old version | Re-check `JAVA_HOME`, `PATH`, and the OS mechanism for selecting JDK versions |
 
-Khi một máy có nhiều JDK, hãy xác định rõ phiên bản theo từng dự án. Không cần gỡ JDK khác nếu chúng vẫn phục vụ dự án đang duy trì; điều quan trọng là IDE, công cụ build và môi trường chạy của mỗi dự án cùng dùng đúng phiên bản đã chọn.
+When a machine has multiple JDKs, specify the version clearly per project. There is no need to uninstall other JDKs if they still serve maintained projects; what matters is that the IDE, build tool, and runtime environment for each project all use the chosen version.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): phiên bản JDK hiện hành, gói tải, kiến trúc và điều khoản Oracle No-Fee Terms and Conditions.
-- [Oracle — JDK 27 Installation Guide](https://docs.oracle.com/en/java/javase/27/install/index.html): hướng dẫn cài Oracle JDK 27 trên Windows, macOS và Linux.
-- [OpenJDK — JDK Releases](https://ops.java/releases/): ngày phát hành, lịch cập nhật và chu kỳ hỗ trợ các nhánh JDK.
-- [Eclipse Adoptium — Temurin 27 Available](https://adoptium.net/news/2026/10/eclipse-temurin-27-available): công bố Temurin 27 và lưu ý không phát hành bản macOS x64.
-- [Eclipse Adoptium — November 2026 security update](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell): phiên bản Temurin 27.0.1.1+4 có bản vá trong đợt cập nhật tháng 11/2026.
-- [Eclipse Adoptium — Installation](https://adoptium.net/installation): hướng dẫn cài Temurin bằng gói phù hợp với hệ điều hành.
-- [Amazon Corretto — Downloads for Corretto 27](https://docs.aws.amazon.com/corretto/latest/corretto-27-ug/downloads-list.html): gói cài và checksum cho Windows, macOS và Linux.
-- [Amazon Corretto — FAQ](https://aws.amazon.com/corretto/faqs/): lịch hỗ trợ của Corretto 27 và các phiên bản LTS.
+- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): current JDK versions, download packages, architectures, and Oracle No-Fee Terms and Conditions.
+- [Oracle — JDK 27 Installation Guide](https://docs.oracle.com/en/java/javase/27/install/index.html): guide for installing Oracle JDK 27 on Windows, macOS, and Linux.
+- [OpenJDK — JDK Releases](https://ops.java/releases/): release dates, update schedules, and support cycles for JDK branches.
+- [Eclipse Adoptium — Temurin 27 Available](https://adoptium.net/news/2026/10/eclipse-temurin-27-available): announcement of Temurin 27 and note on not publishing a macOS x64 build.
+- [Eclipse Adoptium — November 2026 security update](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell): Temurin 27.0.1.1+4 patched in the November 2026 update cycle.
+- [Eclipse Adoptium — Installation](https://adoptium.net/installation): guide for installing Temurin using OS-appropriate packages.
+- [Amazon Corretto — Downloads for Corretto 27](https://docs.aws.amazon.com/corretto/latest/corretto-27-ug/downloads-list.html): installers and checksums for Windows, macOS, and Linux.
+- [Amazon Corretto — FAQ](https://aws.amazon.com/corretto/faqs/): support schedule for Corretto 27 and LTS versions.
 
-Các phiên bản, lịch hỗ trợ, kiến trúc và điều khoản sử dụng trong bài được đối chiếu theo thông tin công bố đến ngày **27/11/2026**. Trước khi triển khai thực tế, hãy kiểm tra lại trang phát hành của nhà cung cấp để chọn bản cập nhật mới nhất và điều khoản đang có hiệu lực.
+The versions, support schedules, architectures, and terms of use in this article were verified against information published up to **November 27, 2026**. Before actual deployment, re-check the vendor's release page to choose the latest update and currently effective terms.

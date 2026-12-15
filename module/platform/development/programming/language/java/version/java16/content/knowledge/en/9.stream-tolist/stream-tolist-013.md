@@ -1,14 +1,14 @@
-# Không dựa vào identity hoặc dùng danh sách kết quả làm khóa đồng bộ
+# Do Not Rely on Identity or Use the Resulting List as a Synchronization Lock
 
-`Stream.toList()` trả về một danh sách không sửa đổi được (*unmodifiable List*). Javadoc còn nêu rõ danh sách kết quả có thể là *value-based*: chương trình không được giả định mỗi lần gọi sẽ tạo một object có identity riêng hoặc ổn định. Vì vậy, tránh so sánh hai kết quả bằng `==`, lấy `System.identityHashCode()` làm mã định danh, hoặc dùng chính danh sách làm monitor cho `synchronized`.
+`Stream.toList()` returns an *unmodifiable List*. The Javadoc also explicitly notes that the resulting list may be *value-based*: the program must not assume each call creates an object with a distinct or stable identity. Therefore, avoid comparing two results with `==`, using `System.identityHashCode()` as an identifier, or using the list itself as a monitor for `synchronized`.
 
-Khi cần so sánh nội dung, hãy dùng `equals()`. Khi cần đồng bộ truy cập trạng thái dùng chung, hãy tạo một object khóa riêng do ứng dụng sở hữu. Nếu dùng danh sách làm khóa trong `HashMap`, hãy dựa trên `equals()`/`hashCode()` và bảo đảm nội dung tham gia tính hash không thay đổi trong thời gian danh sách nằm trong map.
+When you need to compare contents, use `equals()`. When you need to synchronize access to shared state, create a dedicated lock object owned by the application. If you use a list as a key in a `HashMap`, rely on `equals()`/`hashCode()` and ensure the contents participating in the hash calculation do not change while the list is in the map.
 
-## 1. Value-based nghĩa là gì trong trường hợp `Stream.toList()`?
+## 1. What does value-based mean in the case of `Stream.toList()`?
 
-Hợp đồng của `Stream.toList()` quy định kiểu trả về là `List<T>` không sửa đổi được. Javadoc cho phép implementation trả về một danh sách value-based và yêu cầu caller không đưa ra giả định về identity của object kết quả.
+The contract of `Stream.toList()` specifies an unmodifiable `List<T>` return type. The Javadoc allows the implementation to return a value-based list and instructs callers not to make assumptions about the identity of the resulting object.
 
-Điều này có nghĩa chương trình nên xem kết quả như một giá trị được sử dụng theo nội dung của nó. API không bảo đảm identity của object qua các lần gọi; mã nguồn không nên phụ thuộc vào việc hai biến có cùng tham chiếu hay không.
+This means the program should treat the result as a value used according to its contents. The API does not guarantee object identity across calls; source code should not depend on whether two variables share the same reference.
 
 ```java
 import java.util.List;
@@ -17,22 +17,22 @@ import java.util.stream.Stream;
 List<String> first = Stream.of("An", "Bình").toList();
 List<String> second = Stream.of("An", "Bình").toList();
 
-// Không dựa vào kết quả của phép so sánh này:
+// Do not rely on the result of this comparison:
 boolean sameReference = first == second;
 
-// So sánh nội dung theo hợp đồng của List:
+// Compare contents per the List contract:
 boolean sameContents = first.equals(second);
 
 System.out.println(sameContents); // true
 ```
 
-`List.equals()` so sánh các phần tử theo thứ tự. Nếu hai danh sách có cùng số phần tử và từng cặp phần tử tương ứng bằng nhau theo `equals()`, hai danh sách được xem là bằng nhau.
+`List.equals()` compares elements in order. If two lists have the same number of elements and each corresponding pair of elements is equal according to `equals()`, the two lists are considered equal.
 
-Việc kiểm tra null như `result == null` vẫn là kiểm tra null thông thường. Điều cần tránh là dùng `==` để quyết định hai object kết quả có phải cùng một instance hay không.
+Null checks such as `result == null` remain ordinary null checks. What to avoid is using `==` to decide whether two result objects are the same instance.
 
-## 2. Tránh dùng `==` để so sánh hai danh sách kết quả
+## 2. Avoid using `==` to compare two result lists
 
-`==` trên hai biến tham chiếu kiểm tra chúng có trỏ tới cùng một object hay không. Nó không so sánh nội dung danh sách.
+`==` on two reference variables checks whether they point to the same object. It does not compare list contents.
 
 ```java
 import java.util.List;
@@ -41,24 +41,24 @@ List<String> namesA = List.of("Java", "Stream").stream().toList();
 List<String> namesB = List.of("Java", "Stream").stream().toList();
 
 if (namesA.equals(namesB)) {
-    System.out.println("Hai danh sách có cùng nội dung");
+    System.out.println("Both lists have the same contents");
 }
 ```
 
-Nếu mục tiêu là kiểm tra nội dung, `equals()` diễn đạt chính xác ý định và không phụ thuộc identity của object. Không viết logic cache, kiểm tra trùng lặp hoặc quyết định nghiệp vụ dựa trên `first == second` với danh sách trả về từ `toList()`.
+If the goal is checking contents, `equals()` expresses that exact intent and does not depend on object identity. Do not write cache logic, duplicate checks, or business decisions based on `first == second` with lists returned from `toList()`.
 
-Nếu ứng dụng thật sự cần nhận diện một lần tạo dữ liệu cụ thể, hãy tạo một định danh riêng, chẳng hạn `UUID`, hoặc một object token do ứng dụng quản lý. Đừng dùng chính danh sách value-based làm định danh phiên bản hay định danh lần tạo.
+If the application genuinely needs to identify a specific data generation event, create a separate identifier—such as a `UUID`—or an application-managed token object. Do not use the value-based list itself as a version identifier or creation identifier.
 
-## 3. Phân biệt `hashCode()` với `System.identityHashCode()`
+## 3. Distinguishing `hashCode()` from `System.identityHashCode()`
 
-Hai phương thức có mục đích khác nhau:
+The two methods serve different purposes:
 
-| API | Ý nghĩa | Khi sử dụng |
+| API | Meaning | When to use |
 | --- | --- | --- |
-| `list.hashCode()` | Hash theo hợp đồng của `List`, nhất quán với `equals()` | Cấu trúc dữ liệu dựa trên giá trị như `HashMap` và `HashSet`. |
-| `System.identityHashCode(list)` | Hash dựa trên identity của object, không phụ thuộc việc override `hashCode()` | Không dùng làm mã định danh ổn định cho kết quả `Stream.toList()`. |
+| `list.hashCode()` | Hash per the `List` contract, consistent with `equals()` | Value-based data structures such as `HashMap` and `HashSet`. |
+| `System.identityHashCode(list)` | Hash based on object identity, independent of `hashCode()` overrides | Do not use as a stable identifier for `Stream.toList()` results. |
 
-Ví dụ, có thể dùng `hashCode()` để kiểm tra tính nhất quán với `equals()`:
+For example, `hashCode()` can be used to verify consistency with `equals()`:
 
 ```java
 import java.util.List;
@@ -70,15 +70,15 @@ System.out.println(first.equals(second));
 System.out.println(first.hashCode() == second.hashCode());
 ```
 
-Nếu hai danh sách bằng nhau theo `equals()`, chúng phải có cùng `hashCode()`. Chiều ngược lại không được bảo đảm: hai danh sách có cùng hash vẫn có thể khác nội dung.
+If two lists are equal according to `equals()`, they must have the same `hashCode()`. The converse is not guaranteed: two lists with the same hash can still have different contents.
 
-Không dùng `System.identityHashCode()` để tạo cache key, ID nghiệp vụ hoặc để xác định một danh sách có phải bản cũ hay không. Giá trị này không phải ID duy nhất và không thay thế một định danh do ứng dụng quản lý.
+Do not use `System.identityHashCode()` to build cache keys, business IDs, or to determine whether a list is a stale version. This value is not a unique ID and does not replace an application-managed identifier.
 
-## 4. Có thể dùng danh sách làm khóa `HashMap` không?
+## 4. Can the list be used as a `HashMap` key?
 
-Có thể dùng danh sách làm khóa trong cấu trúc dựa trên giá trị như `HashMap`, vì `HashMap` sử dụng `equals()` và `hashCode()`, không dùng identity của khóa. Điều kiện là nội dung ảnh hưởng đến `equals()`/`hashCode()` phải ổn định trong suốt thời gian danh sách được dùng làm khóa.
+A list can be used as a key in value-based structures like `HashMap`, because `HashMap` uses `equals()` and `hashCode()`, not key identity. The condition is that the contents affecting `equals()`/`hashCode()` must remain stable for as long as the list is used as a key.
 
-Ví dụ với phần tử `String` immutable:
+Example with immutable `String` elements:
 
 ```java
 import java.util.HashMap;
@@ -88,17 +88,17 @@ import java.util.Map;
 List<String> key = List.of("An", "Bình").stream().toList();
 
 Map<List<String>, String> labels = new HashMap<>();
-labels.put(key, "Nhóm A");
+labels.put(key, "Group A");
 
 String label = labels.get(List.of("An", "Bình"));
-System.out.println(label); // Nhóm A
+System.out.println(label); // Group A
 ```
 
-Lookup thành công vì danh sách truy vấn bằng danh sách khóa theo `List.equals()` và có cùng `hashCode()`. Không cần hai biến tham chiếu tới cùng một object.
+The lookup succeeds because the query list equals the key list per `List.equals()` and has the same `hashCode()`. The two variables do not need to reference the same object.
 
-Tuy nhiên, danh sách unmodifiable chỉ ngăn thay đổi cấu trúc. Nếu phần tử là object mutable và `equals()`/`hashCode()` của phần tử phụ thuộc vào trạng thái có thể thay đổi, hash của danh sách cũng có thể thay đổi. Khi đó map có thể không tìm lại được khóa ở bucket ban đầu.
+However, an unmodifiable list only prevents structural changes. If an element is a mutable object and its `equals()`/`hashCode()` depend on mutable state, the list's hash can also change. In that case, the map may fail to find the key in its original bucket.
 
-Ví dụ về tình huống cần tránh:
+Example of a situation to avoid:
 
 ```java
 import java.util.HashMap;
@@ -126,20 +126,20 @@ class MutableListKeyExample {
         List<MutableKey> key = source.stream().toList();
         Map<List<MutableKey>, String> map = new HashMap<>();
 
-        map.put(key, "Giá trị");
-        key.get(0).setName("Tên mới");
+        map.put(key, "Value");
+        key.get(0).setName("New name");
 
-        // Hash của key đã đổi; map có thể không tìm lại được entry.
+        // The key's hash has changed; the map may fail to find the entry again.
         System.out.println(map.get(key));
     }
 }
 ```
 
-Nếu cần dùng danh sách làm khóa, hãy ưu tiên phần tử immutable hoặc tạo một key snapshot chỉ chứa giá trị immutable. Đừng nhầm tính unmodifiable của danh sách với tính bất biến sâu của toàn bộ phần tử.
+If you need to use a list as a key, prefer immutable elements or create a key snapshot containing only immutable values. Do not confuse list unmodifiability with deep immutability of all elements.
 
-## 5. Không dùng danh sách kết quả làm monitor cho `synchronized`
+## 5. Do not use the resulting list as a monitor for `synchronized`
 
-Không viết:
+Do not write:
 
 ```java
 import java.util.List;
@@ -148,15 +148,15 @@ List<String> source = List.of("An", "Bình");
 List<String> result = source.stream().toList();
 
 synchronized (result) {
-    // Đồng bộ hóa dựa trên identity của danh sách value-based
+    // Synchronizing on the identity of a value-based list
 }
 ```
 
-Javadoc cảnh báo các thao tác nhạy cảm với identity, bao gồm synchronization, không đáng tin cậy trên object value-based và cần tránh. Ngoài ra, đồng bộ hóa trên một danh sách unmodifiable không tự làm các object phần tử mutable trở nên thread-safe.
+The Javadoc warns that identity-sensitive operations, including synchronization, are unreliable on value-based objects and should be avoided. Furthermore, synchronizing on an unmodifiable list does not automatically make mutable element objects thread-safe.
 
-Vấn đề lớn khi dùng object dữ liệu làm monitor là mọi bên tham gia phải khóa đúng cùng một object. Nếu implementation được phép thay đổi identity hoặc tái sử dụng instance, code đồng bộ dựa trên identity của kết quả không có hợp đồng ổn định.
+The major issue with using a data object as a monitor is that every participant must lock on the exact same object. If the implementation is permitted to alter identity or reuse instances, synchronization code based on result identity lacks a stable contract.
 
-Hãy tạo một lock object riêng:
+Create a dedicated lock object:
 
 ```java
 import java.util.List;
@@ -181,11 +181,11 @@ class NameRegistry {
 }
 ```
 
-`stateLock` là object riêng do `NameRegistry` sở hữu và có identity ổn định trong suốt vòng đời instance. Mọi lần đọc hoặc thay thế trường `snapshot` đều dùng cùng lock. Danh sách được trả ra là unmodifiable; trong ví dụ này phần tử là `String` immutable, nên caller có thể đọc snapshot sau khi phương thức trả về mà không cần khóa trên chính danh sách.
+`stateLock` is a private object owned by `NameRegistry` with a stable identity throughout the instance's lifetime. Every read or replacement of the `snapshot` field uses the same lock. The returned list is unmodifiable; in this example, the elements are immutable `String` instances, so callers can read the snapshot after the method returns without locking on the list itself.
 
-## 6. Khi cần khóa, hãy quản lý vòng đời và phạm vi của lock
+## 6. When locking is needed, manage the lifecycle and scope of the lock
 
-Một lock nên có phạm vi sở hữu rõ ràng và không được đưa ra ngoài cho code không liên quan. Thông thường, dùng một field `private final Object` trong class quản lý trạng thái:
+A lock should have clear ownership scope and must not be exposed externally to unrelated code. Typically, use a `private final Object` field inside the class managing state:
 
 ```java
 class Inventory {
@@ -206,32 +206,32 @@ class Inventory {
 }
 ```
 
-Trong ví dụ này, `lock` bảo vệ trạng thái `quantity`. Không dùng một collection được trả về từ API làm monitor. Nếu class có nhiều nhóm trạng thái độc lập, có thể dùng lock riêng cho từng nhóm khi điều đó giúp giảm tranh chấp và vẫn giữ được tính nhất quán của dữ liệu.
+In this example, `lock` protects the `quantity` state. Do not use a collection returned from an API as a monitor. If a class has multiple independent state groups, separate locks can be used per group when that reduces contention while maintaining data consistency.
 
-Không tạo `new Object()` ngay tại mỗi câu lệnh `synchronized`; các thread cần phối hợp phải đồng bộ trên cùng một lock instance. Cũng không trả lock ra khỏi class, vì caller có thể vô tình hoặc cố ý làm thay đổi hành vi đồng bộ nội bộ.
+Do not create `new Object()` directly inside each `synchronized` statement; threads that need to coordinate must synchronize on the same lock instance. Also do not return the lock outside the class, because callers could accidentally or intentionally alter internal synchronization behavior.
 
-## 7. Không dùng `IdentityHashMap` hoặc identity-based cache cho kết quả này
+## 7. Do not use `IdentityHashMap` or identity-based caches for this result
 
-`IdentityHashMap` cố ý so sánh key bằng `==` thay vì `equals()`. Cấu trúc này phù hợp với một số bài toán cần identity object thật sự, chẳng hạn xử lý object graph theo tham chiếu. Nhưng danh sách từ `Stream.toList()` không cung cấp bảo đảm identity để dùng làm key theo cách đó.
+`IdentityHashMap` intentionally compares keys using `==` instead of `equals()`. This structure fits certain problems requiring true object identity, such as traversing an object graph by reference. However, lists from `Stream.toList()` do not provide identity guarantees for use as keys in that manner.
 
-Nếu mục tiêu là cache theo nội dung danh sách, dùng `HashMap` thông thường với key có `equals()`/`hashCode()` ổn định. Nếu mục tiêu là nhận diện lần tạo, hãy dùng một ID riêng. Chọn cấu trúc dữ liệu theo ngữ nghĩa cần thiết, không theo identity tình cờ của object collection.
+If the goal is caching by list contents, use a regular `HashMap` with keys that have stable `equals()`/`hashCode()`. If the goal is identifying a creation instance, use a separate ID. Choose data structures based on required semantics, not incidental identity of a collection object.
 
-## 8. Những điểm cần nhớ
+## 8. Key takeaways
 
-- Kết quả `Stream.toList()` có thể là value-based; không giả định identity của các instance.
-- Dùng `equals()` để so sánh nội dung danh sách, không dùng `==` giữa hai kết quả.
-- `hashCode()` của `List` phù hợp với cấu trúc dựa trên giá trị; `System.identityHashCode()` không phải ID nghiệp vụ.
-- Có thể dùng `List` làm key trong `HashMap` nếu các giá trị tham gia `equals()`/`hashCode()` ổn định.
-- Unmodifiable chỉ bảo vệ cấu trúc list; object mutable bên trong vẫn có thể làm thay đổi kết quả `equals()`/`hashCode()`.
-- Không dùng danh sách kết quả làm monitor cho `synchronized` hoặc key trong `IdentityHashMap`.
-- Tạo lock riêng bằng `private final Object` và bảo đảm mọi thread dùng cùng lock để bảo vệ trạng thái chung.
+- The result of `Stream.toList()` may be value-based; do not assume instance identity.
+- Use `equals()` to compare list contents, not `==` between two results.
+- `List`'s `hashCode()` fits value-based structures; `System.identityHashCode()` is not a business ID.
+- A `List` can be used as a `HashMap` key if values participating in `equals()`/`hashCode()` are stable.
+- Unmodifiable only protects list structure; mutable objects inside can still change `equals()`/`hashCode()` results.
+- Do not use the resulting list as a monitor for `synchronized` or as a key in `IdentityHashMap`.
+- Create a dedicated lock with `private final Object` and ensure all threads use the same lock to protect shared state.
 
-Hãy xem danh sách từ `Stream.toList()` như một giá trị để đọc và so sánh theo nội dung. Nếu cần định danh hoặc đồng bộ hóa, hãy tạo cơ chế riêng có identity và vòng đời do ứng dụng kiểm soát. Cách này tránh phụ thuộc vào identity mà Java API không cam kết.
+Treat the list from `Stream.toList()` as a value to be read and compared by content. If identification or synchronization is needed, build a separate mechanism whose identity and lifecycle are controlled by the application. This avoids relying on identity guarantees the Java API does not make.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
-- [List.equals() và List.hashCode() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
+- [List.equals() and List.hashCode() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
 - [Object identity and synchronization – Java Language Specification, §17](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html)
 - [IdentityHashMap – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IdentityHashMap.html)

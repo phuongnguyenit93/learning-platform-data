@@ -1,8 +1,8 @@
-# Hành vi của `instanceof` khi giá trị được kiểm tra là `null`
+# Behavior of `instanceof` When the Tested Value Is `null`
 
-## 1. Kết luận cốt lõi
+## 1. Core takeaway
 
-Với `instanceof`, **giá trị tham chiếu `null` luôn làm phép kiểm tra kiểu trả về `false`**. Quy tắc này áp dụng cho cả cú pháp kiểm tra kiểu thông thường lẫn cú pháp so khớp mẫu kiểu (type pattern):
+With `instanceof`, **a `null` reference value always causes the type check to return `false`**. This rule applies to both traditional type-check syntax and type-pattern matching syntax:
 
 ```java
 Object value = null;
@@ -12,17 +12,17 @@ boolean withPattern = value instanceof String text; // false
 boolean asObject = value instanceof Object;        // false
 ```
 
-Ba biểu thức trên đều đánh giá thành `false`; **bản thân phép `instanceof` không ném `NullPointerException` vì toán hạng trái là `null`**. Khi kiểm tra bằng mẫu `String text`, vì phép kiểm tra không khớp nên **không có biến mẫu `text` được gán cho đường đi thành công**.
+All three expressions above evaluate to `false`; **`instanceof` itself does not throw `NullPointerException` because the left operand is `null`**. When testing with the `String text` pattern, because the check does not match, **no `text` pattern variable is bound for the matching path**.
 
-Đây là hành vi vẫn còn đúng trong Java hiện đại. Pattern matching cho `instanceof` được giới thiệu ở Java 14 dưới dạng preview và **được chuẩn hóa từ Java 16**. Các ví dụ chạy độc lập ở bài này sử dụng Java 17+ và không yêu cầu bật bất cứ tính năng preview cũ nào.
+This behavior remains true in modern Java. Pattern matching for `instanceof` was introduced in Java 14 as a preview and **standardized in Java 16**. The standalone runnable examples in this lesson use Java 17+ and do not require enabling any legacy preview features.
 
-**Mục tiêu:** hiểu chính xác cách `null` tương tác với `instanceof`, nhận biết khi nào biến mẫu được dùng, tránh hiểu nhầm `NullPointerException` và thiết kế nhánh xử lý `null` rõ ràng.
+**Objective:** understand accurately how `null` interacts with `instanceof`, recognize when a pattern variable is in scope, avoid `NullPointerException` misconceptions, and design explicit `null`-handling branches.
 
-## 2. Vì sao `null` không khớp một kiểu?
+## 2. Why doesn't `null` match a type?
 
-`instanceof` kiểm tra liệu một tham chiếu **khác `null`** có trỏ đến một đối tượng tương thích với kiểu hoặc mẫu ở bên phải hay không.
+`instanceof` checks whether a **non-`null`** reference points to an object compatible with the type or pattern on the right-hand side.
 
-Với cú pháp truyền thống:
+With traditional syntax:
 
 ```java
 Object candidate = null;
@@ -30,9 +30,9 @@ System.out.println(candidate instanceof CharSequence); // false
 System.out.println(candidate instanceof Object);       // false
 ```
 
-`null` không đại diện cho một đối tượng có kiểu thực tế ở runtime. Biến `candidate` **được khai báo kiểu `Object`** chỉ cho biết biến này *có thể chứa* tham chiếu đến đối tượng `Object`; nó không làm `null` trở thành một đối tượng `Object`.
+`null` does not represent an object with an actual runtime type. That `candidate` is **declared with type `Object`** only indicates the variable *may hold* a reference to an `Object`; it does not make `null` an `Object` instance.
 
-Với mẫu kiểu:
+With a type pattern:
 
 ```java
 Object candidate = null;
@@ -40,37 +40,37 @@ Object candidate = null;
 if (candidate instanceof String text) {
     System.out.println(text.length());
 } else {
-    System.out.println("Không phải String khác null");
+    System.out.println("Not a non-null String");
 }
 ```
 
-Điều kiện sai, chương trình đi vào `else`, in:
+The condition is false, so execution enters `else`, printing:
 
 ```text
-Không phải String khác null
+Not a non-null String
 ```
 
-Biến `text` được **giới thiệu bởi mẫu**, nhưng chỉ được gán và chỉ được phép sử dụng ở những vị trí mà trình biên dịch chứng minh việc khớp mẫu đã thành công. Trong nhánh `else` trên, `text` không khả dụng. Không có giá trị mặc định kiểu `null` nào được tự động gán cho nó khi so khớp thất bại.
+The variable `text` is **introduced by the pattern**, but it is only assigned and permitted where the compiler proves pattern matching succeeded. In the `else` branch above, `text` is not available. No default `null` value is automatically assigned to it when matching fails.
 
-### Quy tắc đánh giá của đặc tả Java
+### Java specification evaluation rules
 
-Theo JLS `15.20.2, đối với hai hình thức:
+According to JLS §15.20.2, for both forms:
 
-- `expression instanceof ReferenceType` — phép kiểm tra kiểu.
-- `expression instanceof Pattern` — phép so khớp mẫu.
+- `expression instanceof ReferenceType` — type comparison check.
+- `expression instanceof Pattern` — pattern match check.
 
-Nếu **giá trị đã đánh giá** của `expression` là tham chiếu `null`, kết quả phép `instanceof` là `false`. Nếu giá trị khác `null`, Java tiếp tục kiểm tra khả năng tương thích kiểu hoặc so khớp mẫu. Kết quả thành công của mẫu mới gắn giá trị với các biến mẫu tương ứng.
+If the **evaluated value** of `expression` is the `null` reference, the result of `instanceof` is `false`. If the value is non-`null`, Java proceeds to check type compatibility or match the pattern. Only a successful pattern match binds values to the corresponding pattern variables.
 
-Cần phân biệt **kiểu tĩnh** của biểu thức (được kiểm tra lúc biên dịch) với **giá trị runtime** là `null`. Một cú pháp `instanceof` có kiểu tĩnh không hợp lệ vẫn bị từ chối lúc biên dịch; việc bạn định gán `null` khi chạy không làm mã không hợp lệ trở nên hợp lệ.
+Distinguish the **static type** of the expression (checked at compile time) from a **runtime value** of `null`. An `instanceof` expression with an invalid static type is still rejected at compile time; intending to assign `null` at runtime does not make invalid code valid.
 
-## 3. `false` không có nghĩa “chắc chắn sai kiểu”
+## 3. `false` does not mean “definitely the wrong type”
 
-Điều kiện `value instanceof String text` trả về `false` trong **ít nhất hai tình huống khác nhau**:
+The condition `value instanceof String text` returns `false` in **at least two different situations**:
 
 1. `value == null`.
-2. `value` khác `null`, nhưng đối tượng không tương thích với `String`.
+2. `value` is non-`null`, but the object is not compatible with `String`.
 
-Ví dụ:
+Example:
 
 ```java
 Object first = null;
@@ -80,27 +80,27 @@ System.out.println(first instanceof String);  // false
 System.out.println(second instanceof String); // false
 ```
 
-Từ kết quả `false` **không thể kết luận** rằng đầu vào khác `null` hoặc nhất thiết thuộc một kiểu đối tượng khác. Nếu chức năng cần phân biệt *thiếu dữ liệu* với *sai kiểu*, hãy kiểm tra `null` tường minh:
+From a `false` result, you **cannot conclude** that the input is non-`null` or necessarily belongs to another object type. If a feature must distinguish *missing data* from *wrong type*, check `null` explicitly:
 
 ```java
 static String describe(Object value) {
     if (value == null) {
-        return "thiếu giá trị";
+        return "missing value";
     }
     if (value instanceof String text) {
-        return "chuỗi: " + text;
+        return "string: " + text;
     }
-    return "kiểu khác";
+    return "other type";
 }
 ```
 
-Đoạn trên là **phương thức minh họa**, cần đặt bên trong một lớp để biên dịch. Thứ tự ưu tiên này có ý nghĩa: nhánh đầu xử lý riêng trường hợp `null`; nhánh thứ hai xử lý đối tượng `String` thực sự; nhánh cuối xử lý đối tượng không phải chuỗi.
+The snippet above is an **illustrative method** that must be placed inside a class to compile. This order of priority is meaningful: the first branch handles `null` separately; the second handles an actual `String` object; the final branch handles non-string objects.
 
-Nếu nghiệp vụ chỉ cần biết “đây có phải `String` hợp lệ không”, `if (value instanceof String text)` là đủ; không bắt buộc phải viết `value != null && ...` vì `instanceof` đã loại `null`.
+If business logic only needs to know “is this a valid `String`?”, `if (value instanceof String text)` is sufficient; writing `value != null && ...` is unnecessary because `instanceof` already excludes `null`.
 
-## 4. Toán tử `&&` và tính an toàn của biến mẫu
+## 4. The `&&` operator and pattern variable safety
 
-Mẫu `instanceof` thường được kết hợp với toán tử AND ngắn mạch (`&&`):
+The `instanceof` pattern is often combined with the short-circuit AND operator (`&&`):
 
 ```java
 Object value = null;
@@ -110,59 +110,59 @@ if (value instanceof String text && !text.isBlank()) {
 }
 ```
 
-Đây là mã **hợp lệ và an toàn khi `value == null`**, bởi vì:
+This code is **valid and safe when `value == null`**, because:
 
-1. Java đánh giá `value instanceof String text` trước.
-2. Với `null`, điều kiện bên trái là `false`.
-3. `&&` **không đánh giá** vế phải khi vế trái là `false`.
-4. Vì vậy `text.isBlank()` không chạy, không có thao tác dereference nào trên giá trị `null`.
-5. Trình biên dịch cho phép dùng `text` trong vế phải vì đến được vị trí đó thì phép so khớp bên trái đã thành công.
+1. Java evaluates `value instanceof String text` first.
+2. For `null`, the left-hand condition is `false`.
+3. `&&` **does not evaluate** the right-hand side when the left-hand side is `false`.
+4. Hence `text.isBlank()` does not run, and no dereference occurs on `null`.
+5. The compiler allows `text` on the right-hand side because reaching that point means the pattern match on the left succeeded.
 
-Tương tự, khi `value` là một `String` khác `null`, biến mẫu `text` đã tham chiếu đến đối tượng đó và có thể gọi `isBlank()` an toàn.
+Likewise, when `value` is a non-`null` `String`, the pattern variable `text` references that object and `isBlank()` can be called safely.
 
-### Không dùng `||` theo cách tương tự
+### Do not use `||` in the same way
 
-Đoạn sau **không biên dịch được**; đây chỉ là minh họa lỗi:
+The following **does not compile**; it only illustrates an error:
 
 ```java
 Object value = null;
 
 if (value instanceof String text || text.isBlank()) {
-    // Sai: text không nằm trong phạm vi được bảo đảm ở vế phải.
+    // Error: text is not guaranteed to be in scope on the right-hand side.
 }
 ```
 
-Với OR ngắn mạch (`||`), vế phải được đánh giá **khi vế trái sai**. Khi đó mẫu có thể chưa khớp, nên biến `text` không được gán chắc chắn và không thể sử dụng ở vế phải. Đây là lỗi **phạm vi và gán biến mẫu lúc biên dịch**, chứ không phải `NullPointerException` lúc chạy.
+With short-circuit OR (`||`), the right-hand side is evaluated **when the left-hand side is false**. At that point, the pattern may not have matched, so `text` is not definitely assigned and cannot be used on the right-hand side. This is a **compile-time scope and definite-assignment error**, not a runtime `NullPointerException`.
 
-Nếu muốn xử lý `null` hoặc chuỗi trống:
+If you want to handle `null` or a blank string:
 
 ```java
 if (value == null || (value instanceof String text && text.isBlank())) {
-    System.out.println("Thiếu giá trị hoặc chuỗi trắng");
+    System.out.println("Missing value or blank string");
 }
 ```
 
-Ở đây, nhánh `null` được xử lý riêng bởi `value == null`; khi cần kiểm tra `text.isBlank()`, Java chỉ đi tới đó nếu mẫu `String text` đã khớp. Cả hai điều kiện đều nằm trong phạm vi an toàn.
+Here, the `null` case is handled separately by `value == null`; when evaluating `text.isBlank()`, Java reaches it only if the `String text` pattern matched. Both conditions are within safe scope.
 
-## 5. Phạm vi của biến mẫu khi phép kiểm tra thất bại
+## 5. Pattern variable scope when the check fails
 
-Biến mẫu khác với biến cục bộ được khai báo trước câu lệnh `if`. Phạm vi của nó phụ thuộc **luồng điều khiển**: trình biên dịch chỉ cho dùng biến khi chắc chắn phép so khớp đã thành công.
+A pattern variable differs from a local variable declared before an `if` statement. Its scope depends on **control flow**: the compiler allows using the variable only when the pattern match is guaranteed to have succeeded.
 
-### 5.1. Trong nhánh `if` đúng
+### 5.1. In the true branch of `if`
 
 ```java
 Object value = "Java";
 
 if (value instanceof String text) {
-    System.out.println(text.length()); // hợp lệ
+    System.out.println(text.length()); // valid
 } else {
-    // Không thể dùng text ở đây.
+    // Cannot use text here.
 }
 ```
 
-Đối với `null`, chương trình đi vào `else`; không thể coi `text` là biến có giá trị `null` tại đây.
+For `null`, execution enters `else`; `text` cannot be treated as a variable with value `null` here.
 
-### 5.2. Đảo điều kiện bằng `!` và kết thúc sớm
+### 5.2. Negating with `!` and returning early
 
 ```java
 static String normalize(Object value) {
@@ -174,41 +174,41 @@ static String normalize(Object value) {
 }
 ```
 
-Mẫu này hợp lệ vì sau `if` chỉ còn những đường đi đã **khớp `String`**. Nếu `value == null`, biểu thức `instanceof` sai, dấu `!` làm điều kiện đúng và phương thức trả `"not a String"` ngay; dòng `text.strip()` không bao giờ chạy trong trường hợp đó.
+This pattern is valid because after `if`, only paths that **matched `String`** remain. If `value == null`, the `instanceof` expression is false, `!` makes the condition true, and the method immediately returns `"not a String"`; `text.strip()` never runs in that case.
 
-Nếu bỏ lệnh `return` ra khỏi nhánh thất bại, compiler không thể mặc nhiên coi `text` đã được gán ở lệnh tiếp theo. Phạm vi biến mẫu phụ thuộc cả phép khớp lẫn việc nhánh thất bại có tiếp tục đến lệnh sau hay không.
+If you remove `return` from the failing branch, the compiler cannot assume `text` is assigned in the next statement. Pattern variable scope depends on both the match and whether the failing branch can continue to subsequent statements.
 
-### 5.3. Không sử dụng biến mẫu ở đường đi không khớp
+### 5.3. Do not use a pattern variable on a non-matching path
 
-Đoạn sau **không biên dịch được**:
+The following **does not compile**:
 
 ```java
 Object value = null;
 if (value instanceof String text) {
     System.out.println(text);
 } else {
-    System.out.println(text); // Lỗi: biến mẫu không khả dụng.
+    System.out.println(text); // Error: pattern variable is not available.
 }
 ```
 
-Để xử lý `null`, sử dụng biến gốc `value` trong nhánh `else` hoặc kiểm tra `value == null`. Đừng cố khởi tạo hay dùng `text` sau một lần so khớp thất bại.
+To handle `null`, use the original variable `value` in the `else` branch or check `value == null`. Do not attempt to initialize or use `text` after a failed match.
 
-## 6. `instanceof` an toàn với `null`, nhưng biểu thức bên trái vẫn có thể ném lỗi
+## 6. `instanceof` is null-safe, but the left-hand expression can still throw
 
-**Quan trọng:** Quy tắc “`instanceof` trả `false` khi toán hạng trái có giá trị `null`” áp dụng **sau khi Java đánh giá xong biểu thức bên trái**. Nếu quá trình đánh giá đó đã ném ngoại lệ, phép `instanceof` chưa có cơ hội xử lý `null`.
+**Important:** The rule “`instanceof` returns `false` when the left operand evaluates to `null`” applies **after Java finishes evaluating the left-hand expression**. If evaluating that expression throws an exception, `instanceof` never gets a chance to handle `null`.
 
-Đúng:
+Valid:
 
 ```java
 String input = null;
 
 boolean result = input instanceof CharSequence; // false
-boolean fromCall = getValue() instanceof String; // false, nếu getValue() trả null
+boolean fromCall = getValue() instanceof String; // false, if getValue() returns null
 ```
 
-Lệnh `getValue()` ở trên là **phương thức giả định** chỉ để diễn tả thứ tự đánh giá, không phải chương trình chạy độc lập. Nếu `getValue()` ném ngoại lệ trước khi trả về, ngoại lệ vẫn được truyền đi.
+`getValue()` above is a **hypothetical method** solely to illustrate evaluation order, not a standalone runnable program. If `getValue()` throws an exception before returning, the exception still propagates.
 
-Sai khi `input == null`:
+Fails when `input == null`:
 
 ```java
 String input = null;
@@ -216,25 +216,25 @@ String input = null;
 boolean result = input.trim() instanceof String;
 ```
 
-Ở đây `input.trim()` cố gọi phương thức qua tham chiếu `null` và ném `NullPointerException` **trước khi** phép `instanceof` được thực hiện. Thêm `instanceof` ở cuối không bảo vệ thao tác gọi phương thức đã xảy ra trước đó.
+Here `input.trim()` attempts to invoke a method through a `null` reference and throws `NullPointerException` **before** `instanceof` runs. Appending `instanceof` at the end does not guard a method call that already happened earlier.
 
-### Ép kiểu tham chiếu `null` có khác không?
+### Is casting a `null` reference different?
 
 ```java
 Object input = null;
-String converted = (String) input; // hợp lệ: converted vẫn null
-// converted.length();             // nếu chạy sẽ ném NullPointerException
+String converted = (String) input; // valid: converted is still null
+// converted.length();             // if executed, throws NullPointerException
 ```
 
-Ép một tham chiếu `null` sang kiểu tham chiếu tương thích vẫn cho kết quả `null`. Nguy cơ phát sinh khi chương trình **truy cập thành viên** qua tham chiếu `null`. Mẫu `instanceof` giúp tránh việc ép kiểu thủ công sau kiểm tra kiểu thành công.
+Casting a `null` reference to a compatible reference type still produces `null`. The risk arises when the program **accesses a member** through the `null` reference. The `instanceof` pattern avoids manual casting after a successful type check.
 
 ### `Class.isInstance(null)`
 
-`String.class.isInstance(null)` cũng trả `false`. Phương thức này hữu ích khi đối tượng `Class<?>` là dữ liệu được truyền vào, nhưng không khai báo biến mẫu. Nó là API khác với toán tử `instanceof` và **không tự cung cấp cơ chế flow scoping**.
+`String.class.isInstance(null)` also returns `false`. This method is useful when the `Class<?>` object is passed dynamically as data, though it does not declare a pattern variable. It is a different API from the `instanceof` operator and **does not provide flow scoping**.
 
-## 7. Chương trình Java 17+ hoàn chỉnh và đầu ra chính xác
+## 7. Complete Java 17+ program and exact output
 
-Lưu vào tệp **`NullInstanceofDemo.java`**:
+Save to the file **`NullInstanceofDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -311,14 +311,14 @@ public class NullInstanceofDemo {
 }
 ```
 
-Dùng JDK 17 trở lên, biên dịch và chạy:
+Using JDK 17 or later, compile and run:
 
 ```bash
 javac NullInstanceofDemo.java
 java NullInstanceofDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 nullTraditional=false
@@ -337,21 +337,21 @@ castedNull=true
 dereference=NPE
 ```
 
-**Phân tích kết quả:**
+**Output analysis:**
 
-1. Bốn dòng đầu cho thấy `null` không khớp với kiểu `String`, kiểu `Object` hay mẫu kiểu; `Class.isInstance` cũng trả `false`.
-2. `describe(null)` dùng kiểm tra `null` tường minh để phân biệt thiếu dữ liệu với kiểu đối tượng khác.
-3. Với `" java "`, mẫu `String text` thành công. `strip()` bỏ khoảng trắng biên và `toUpperCase(Locale.ROOT)` tạo `"JAVA"`.
-4. `"   "` là chuỗi hợp lệ về **kiểu**, nhưng `isBlank()` đúng nên được phân loại `blank`. **Khớp kiểu không đồng nghĩa dữ liệu đã đáp ứng quy tắc nghiệp vụ.**
-5. `lengthIfNonBlank(null)` trả `-1` nhờ `&&` ngắn mạch; không có lời gọi `text.isBlank()` trên `null`.
-6. `negativeGuard(null)` trả sớm, nên dòng `text.toLowerCase(...)` sau đó chỉ chạy với một đối tượng `String` thật.
-7. Ép kiểu tham chiếu `null` được phép, nên `castedNull=true`; lời gọi `candidate.toString()` mới ném `NullPointerException` và được bắt để in `dereference=NPE`.
+1. The first four lines show that `null` does not match `String`, `Object`, or a type pattern; `Class.isInstance` also returns `false`.
+2. `describe(null)` uses an explicit `null` check to distinguish missing data from other object types.
+3. For `" java "`, the `String text` pattern succeeds. `strip()` trims surrounding whitespace and `toUpperCase(Locale.ROOT)` produces `"JAVA"`.
+4. `"   "` is a valid string by **type**, but `isBlank()` is true so it is classified as `blank`. **Matching a type does not mean the data satisfies business rules.**
+5. `lengthIfNonBlank(null)` returns `-1` thanks to `&&` short-circuiting; no `text.isBlank()` call runs on `null`.
+6. `negativeGuard(null)` returns early, so the subsequent `text.toLowerCase(...)` runs only with a real `String` object.
+7. Casting a `null` reference is permitted, so `castedNull=true`; only calling `candidate.toString()` throws `NullPointerException`, which is caught to print `dereference=NPE`.
 
-Ví dụ cố ý **không sử dụng bất kỳ cú pháp preview nào** và không cần thư viện ngoài JDK.
+The example intentionally **uses no preview syntax** and requires no libraries outside the JDK.
 
-## 8. `null` với các dạng mẫu khác trong Java mới
+## 8. `null` with other pattern forms in newer Java
 
-Quy tắc của **toán tử `instanceof`** không thay đổi chỉ vì phiên bản Java bổ sung nhiều loại mẫu hơn. Ví dụ Java 21 có *record patterns*:
+The rule of the **`instanceof` operator** does not change just because Java releases add more pattern kinds. For example, Java 21 introduces *record patterns*:
 
 ```java
 record Point(int x, int y) {}
@@ -360,9 +360,9 @@ Object value = null;
 boolean matched = value instanceof Point(int x, int y); // false
 ```
 
-Đây là **minh họa cú pháp Java 21** (không phải mã Java 17), và `null` **không khớp mẫu record**. Trong phạm vi bài này, luôn nhớ: **`null` ở vế trái của `instanceof` làm phép kiểm tra trả `false`**.
+This is a **Java 21 syntax illustration** (not Java 17 code), and `null` **does not match a record pattern**. Within the scope of this lesson, always remember: **`null` on the left-hand side of `instanceof` makes the check return `false`**.
 
-Không nhầm điều đó với **pattern matching for `switch`**, được chuẩn hóa ở Java 21: một `switch` có thể có nhãn `case null` để xử lý `null` tường minh. Ví dụ Java 21:
+Do not confuse that with **pattern matching for `switch`**, standardized in Java 21: a `switch` can include a `case null` label to handle `null` explicitly. Java 21 example:
 
 ```java
 static String show(Object value) {
@@ -374,59 +374,59 @@ static String show(Object value) {
 }
 ```
 
-Hàm `show` chỉ là **phương thức minh họa** cần đặt trong lớp hợp lệ. `case null` thuộc quy tắc của `switch`, không có nghĩa `null instanceof String text` sẽ trả `true`. Vì đề bài là `instanceof`, chỉ cần biết khác biệt này để tránh suy luận sai giữa hai cấu trúc điều khiển.
+`show` is only an **illustrative method** that must be placed in a valid class. `case null` belongs to `switch` rules and does not mean `null instanceof String text` returns `true`. Since the topic is `instanceof`, simply note this difference to avoid drawing false conclusions across the two control structures.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Hiểu nhầm / lỗi | Điều thực sự xảy ra | Cách xử lý |
+| Misconception / error | What actually happens | How to handle it |
 | --- | --- | --- |
-| “`null instanceof String` ném `NullPointerException`” | `instanceof` trả `false` khi toán hạng trái là `null` | Để `instanceof` trực tiếp kiểm tra tham chiếu |
-| “Biến khai báo kiểu `Object` thì `null instanceof Object` phải đúng” | Kiểu khai báo không biến `null` thành đối tượng | Hiểu kiểm tra runtime cần tham chiếu khác `null` |
-| “Mẫu `String text` thất bại thì `text == null`” | Biến mẫu không được gán cho đường đi thất bại và không khả dụng tại đó | Dùng biến gốc và kiểm tra `value == null` |
-| “Không cần kiểm tra `null` ở nơi nào nữa” | Khi cần phân biệt thiếu dữ liệu với sai kiểu, `false` chưa đủ | Xử lý `value == null` bằng nhánh riêng |
-| Dùng `value instanceof String text || text.isBlank()` | Vế phải có thể chạy lúc mẫu chưa khớp; lỗi phạm vi biến mẫu | Dùng `&&` trong phần cần truy cập `text` |
-| Gọi `value.toString() instanceof String` khi `value == null` | Gọi `toString()` ném lỗi trước `instanceof` | Kiểm tra `value` trực tiếp hoặc `null` trước |
-| Cho rằng `String.class.isInstance(null)` là `true` | API này cũng trả `false` | Dùng `value == null` nếu muốn nhận diện null |
-| Cho rằng `instanceof String text` có thể bắt `null` như `switch case null` | Đây là hai cấu trúc với luật khác nhau | Dùng kiểm tra `null` riêng trong `if` |
-| Cho rằng khớp mẫu `String` bảo đảm chuỗi không rỗng | Kiểm tra kiểu không kiểm tra quy tắc nghiệp vụ | Kiểm tra `isBlank()`, độ dài hoặc ràng buộc khác sau khi khớp |
+| “`null instanceof String` throws `NullPointerException`” | `instanceof` returns `false` when the left operand is `null` | Let `instanceof` test the reference directly |
+| “Variable declared as `Object` means `null instanceof Object` must be true” | The declared type does not turn `null` into an object | Remember runtime checks require a non-`null` reference |
+| “When `String text` fails, `text == null`” | The pattern variable is not bound on the failing path and is unavailable there | Use the original variable and check `value == null` |
+| “No need to check `null` anywhere anymore” | When distinguishing missing data from wrong type, `false` is not enough | Handle `value == null` in a separate branch |
+| Using `value instanceof String text \|\| text.isBlank()` | Right-hand side can run when the pattern hasn't matched; pattern scope error | Use `&&` where `text` needs to be accessed |
+| Calling `value.toString() instanceof String` when `value == null` | Calling `toString()` throws before `instanceof` | Test `value` directly or check `null` first |
+| Assuming `String.class.isInstance(null)` is `true` | This API also returns `false` | Check `value == null` if you want to detect `null` |
+| Assuming `instanceof String text` catches `null` like `switch case null` | These are two constructs with different rules | Use a separate `null` check in `if` |
+| Assuming matching `String` guarantees a non-empty string | Type checking does not check business rules | Check `isBlank()`, length, or other constraints after matching |
 
-## 10. Thực hành tự kiểm tra
+## 10. Self-check exercises
 
-**Câu 1.** Khi `Object x = null;`, biểu thức `x instanceof Object` là `true` hay `false`?  
-**Đáp án:** `false`, vì không có đối tượng runtime được tham chiếu.
+**Question 1.** When `Object x = null;`, is `x instanceof Object` `true` or `false`?  
+**Answer:** `false`, because no runtime object is referenced.
 
-**Câu 2.** Khi `x == null`, đoạn `if (x instanceof String s) { System.out.println(s.length()); }` có gây `NullPointerException` không?  
-**Đáp án:** Không. Nhánh `if` không được thực hiện vì phép kiểm tra trả `false`.
+**Question 2.** When `x == null`, does `if (x instanceof String s) { System.out.println(s.length()); }` cause a `NullPointerException`?  
+**Answer:** No. The `if` branch is not executed because the check returns `false`.
 
-**Câu 3.** `if (x instanceof String s && s.length() > 2)` có an toàn với `null` không?  
-**Đáp án:** Có. Vế phải của `&&` chỉ chạy sau khi `instanceof` trả `true`.
+**Question 3.** Is `if (x instanceof String s && s.length() > 2)` safe for `null`?  
+**Answer:** Yes. The right-hand side of `&&` executes only after `instanceof` returns `true`.
 
-**Câu 4.** Có thể dùng `s` trong nhánh `else` của `if (x instanceof String s)` không?  
-**Đáp án:** Không. Nhánh `else` nằm trên đường đi mà mẫu chưa được chứng minh đã khớp.
+**Question 4.** Can `s` be used in the `else` branch of `if (x instanceof String s)`?  
+**Answer:** No. The `else` branch lies on a path where the pattern is not proven to have matched.
 
-**Câu 5.** `((String) x).length()` với `x == null` có khác `x instanceof String s` không?  
-**Đáp án:** Có. Phép ép kiểu tham chiếu `null` không tự ném lỗi, nhưng gọi `length()` qua kết quả `null` gây `NullPointerException`. Còn `instanceof` trả `false`.
+**Question 5.** Is `((String) x).length()` with `x == null` different from `x instanceof String s`?  
+**Answer:** Yes. Casting a `null` reference does not throw by itself, but calling `length()` on the `null` result throws `NullPointerException`. Meanwhile, `instanceof` returns `false`.
 
-**Câu 6.** `x instanceof String s` trả `false`; có suy ra chắc chắn `x` là `Integer` không?  
-**Đáp án:** Không. `x` có thể là `null` hoặc thuộc bất kỳ kiểu không khớp nào.
+**Question 6.** `x instanceof String s` returns `false`; can we deduce for sure that `x` is an `Integer`?  
+**Answer:** No. `x` could be `null` or belong to any non-matching type.
 
-**Câu 7.** Trong Java 21, `switch` có `case null` có làm `null instanceof Point(int x, int y)` thành `true` không?  
-**Đáp án:** Không. Hai cấu trúc có ngữ nghĩa riêng; `instanceof` vẫn trả `false` khi toán hạng trái là `null`.
+**Question 7.** In Java 21, does `switch` having `case null` make `null instanceof Point(int x, int y)` evaluate to `true`?  
+**Answer:** No. Both constructs have separate semantics; `instanceof` still returns `false` when the left operand is `null`.
 
-## 11. Ghi nhớ và nguồn chuẩn
+## 11. Key takeaways and authoritative sources
 
-Đối với `instanceof`:
+For `instanceof`:
 
-- **`null` không khớp bất kỳ kiểu hoặc mẫu nào ở vế phải**, nên kết quả là `false`.
-- **Không có biến mẫu thành công** nếu kiểm tra thất bại; phạm vi biến mẫu phụ thuộc luồng điều khiển.
-- **`&&` có thể bảo vệ việc gọi phương thức trên biến mẫu**, vì vế phải chỉ chạy khi khớp thành công.
-- **Phân biệt việc phép `instanceof` xử lý `null` với ngoại lệ phát sinh khi tính toán hạng bên trái**.
-- Nếu cần phân biệt **thiếu giá trị** và **sai kiểu**, viết nhánh `value == null` riêng.
-- Những quy tắc này vẫn có hiệu lực với pattern matching cho `instanceof` đã chuẩn hóa và Java hiện đại.
+- **`null` does not match any type or pattern on the right-hand side**, so the result is `false`.
+- **No pattern variable is bound** if the check fails; pattern variable scope depends on control flow.
+- **`&&` can guard method calls on a pattern variable**, because the right-hand side runs only when the match succeeds.
+- **Distinguish how `instanceof` handles `null` from exceptions thrown while evaluating the left-hand operand**.
+- If you need to distinguish **missing value** from **wrong type**, write a separate `value == null` branch.
+- These rules remain valid with standardized pattern matching for `instanceof` and modern Java.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [JLS Java SE 21 `15.20.2 — The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.20.2): mô tả cả phép kiểm tra kiểu và so khớp mẫu, bao gồm trường hợp giá trị là `null`.
-- [Oracle Java SE 17 — Pattern Matching for `instanceof`](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): biến mẫu, phạm vi theo luồng điều khiển và `&&`/`||`.
-- [OpenJDK JEP 394 — Pattern Matching for `instanceof`](https://openjdk.org/jeps/394): tính năng được chuẩn hóa trong Java 16.
-- [Oracle Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): ghi rõ `null` không khớp record pattern.
+- [JLS Java SE 21 §15.20.2 — The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.20.2): describes both type comparison and pattern matching, including `null` values.
+- [Oracle Java SE 17 — Pattern Matching for `instanceof`](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): pattern variables, flow scoping, and `&&`/`||`.
+- [OpenJDK JEP 394 — Pattern Matching for `instanceof`](https://openjdk.org/jeps/394): feature standardized in Java 16.
+- [Oracle Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): explicitly notes that `null` does not match a record pattern.

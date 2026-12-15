@@ -1,48 +1,48 @@
-# Dữ liệu locale có thể thay đổi khi cập nhật JDK
+# Locale Data Can Change Across JDK Updates
 
-Một đối tượng **Locale** chỉ mô tả ngôn ngữ, script, vùng và các extension theo BCP 47. Các quy tắc để hiển thị ngày tháng, giờ, số, tiền tệ, tên quốc gia, tên múi giờ và nhiều thông tin địa phương khác được cung cấp bởi dữ liệu locale của Java Runtime hoặc các LocaleServiceProvider đã cài đặt.
+A **Locale** object only describes language, script, region, and extensions according to BCP 47. The rules for displaying dates, times, numbers, currencies, country names, time zone names, and many other regional details are supplied by the Java Runtime's locale data or installed `LocaleServiceProvider` implementations.
 
-Dữ liệu này có thể thay đổi giữa các bản JDK vì JDK cập nhật dữ liệu từ **Unicode Common Locale Data Repository (CLDR)** và có thể cập nhật cách triển khai các API quốc tế hóa. Do đó, cùng một mã Java, cùng Locale và cùng dữ liệu đầu vào vẫn có thể tạo ra chuỗi hiển thị khác sau khi nâng cấp JDK. Đây là thay đổi hành vi cần được kiểm thử trong quy trình nâng cấp runtime.
+This data can change between JDK releases because the JDK updates its data from the **Unicode Common Locale Data Repository (CLDR)** and may update the implementation of internationalization APIs. As a result, the exact same Java code, same Locale, and same input data can still produce different display strings after a JDK upgrade. This is a behavioral change that needs to be tested as part of the runtime upgrade process.
 
-## 1. Phân biệt Locale với dữ liệu locale
+## 1. Distinguishing Locale from Locale Data
 
-Locale là một định danh có cấu trúc, không phải bản sao của toàn bộ quy tắc định dạng.
+Locale is a structured identifier, not a copy of all formatting rules.
 
-Ví dụ:
+For example:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("fr-FR");
 ~~~
 
-Đối tượng trên biểu thị tiếng Pháp tại Pháp. Nó không lưu cố định:
+This object represents French in France. It does not permanently store:
 
-- Mẫu ngày ngắn hoặc ngày đầy đủ.
-- Ký hiệu phân tách hàng nghìn và phần thập phân.
-- Vị trí ký hiệu tiền tệ và khoảng trắng giữa số với ký hiệu.
-- Tên tháng, tên ngày trong tuần, tên quốc gia hoặc tên múi giờ.
-- Ngày đầu tuần và một số quy tắc lịch.
-- Các bản dịch và tên hiển thị được dùng bởi API locale-sensitive.
+- Short or full date patterns.
+- Thousands and decimal separator characters.
+- Currency symbol position and spacing between the number and symbol.
+- Month names, day-of-week names, country names, or time zone names.
+- First day of the week and certain calendar rules.
+- Translations and display names used by locale-sensitive APIs.
 
-Khi gọi DateTimeFormatter, NumberFormat, DateFormat, Currency hoặc các API tương tự, Java tra cứu dữ liệu từ provider phù hợp với Locale và dịch vụ đang được yêu cầu.
+When calling `DateTimeFormatter`, `NumberFormat`, `DateFormat`, `Currency`, or similar APIs, Java looks up data from the appropriate provider for the requested Locale and service.
 
-Vì vậy, có hai lớp cần phân biệt:
+Therefore, there are two layers to distinguish:
 
-| Thành phần | Chức năng | Mức ổn định |
+| Component | Function | Stability level |
 |---|---|---|
-| Locale | Định danh ngôn ngữ, script, vùng và extension | Giá trị định danh ổn định theo BCP 47 |
-| Locale data | Mẫu định dạng, tên hiển thị, quy tắc tuần, ký hiệu và bản dịch | Có thể thay đổi theo JDK, CLDR hoặc provider |
-| LocaleServiceProvider | Cung cấp dữ liệu cho một nhóm dịch vụ locale-sensitive | Phụ thuộc provider được triển khai và cấu hình |
-| Default Locale | Locale mặc định lấy từ môi trường lúc JVM khởi động | Có thể khác giữa máy, container và môi trường chạy |
+| Locale | Identifier for language, script, region, and extensions | Identifier value is stable per BCP 47 |
+| Locale data | Formatting patterns, display names, week rules, symbols, and translations | May change across JDK, CLDR, or provider updates |
+| LocaleServiceProvider | Supplies data for a group of locale-sensitive services | Depends on the deployed and configured provider |
+| Default Locale | Default locale derived from the environment at JVM startup | May differ across machines, containers, and runtime environments |
 
-Locale.forLanguageTag("fr-FR") giúp chọn đúng locale một cách tường minh. Nó không đóng băng dữ liệu CLDR được JDK sử dụng cho fr-FR.
+`Locale.forLanguageTag("fr-FR")` explicitly selects the right locale. It does not freeze the CLDR data used by the JDK for `fr-FR`.
 
-## 2. Vì sao dữ liệu locale thay đổi khi nâng cấp JDK?
+## 2. Why Does Locale Data Change When Upgrading the JDK?
 
-JDK sử dụng **Common Locale Data Repository (CLDR)** do Unicode Consortium duy trì. CLDR chứa dữ liệu quốc tế hóa cho nhiều ngôn ngữ và khu vực, bao gồm mẫu ngày giờ, số, tiền tệ, tên địa danh, tên múi giờ và quy tắc địa phương.
+The JDK uses the **Common Locale Data Repository (CLDR)** maintained by the Unicode Consortium. CLDR contains internationalization data for many languages and regions, including date/time patterns, numbers, currencies, place names, time zone names, and local conventions.
 
-JDK 9 chuyển CLDR thành nguồn dữ liệu locale mặc định theo JEP 252. Từ đó, mỗi dòng JDK có thể tích hợp một phiên bản CLDR mới. Các phiên bản CLDR mới bổ sung locale, sửa bản dịch và điều chỉnh quy tắc theo tiêu chuẩn hoặc tập quán địa phương.
+JDK 9 made CLDR the default locale data source under JEP 252. Since then, each JDK release line can bundle a new CLDR version. Newer CLDR versions add locales, fix translations, and adjust rules according to standards or local practices.
 
-Bảng phiên bản CLDR được ghi trong Javadoc LocaleServiceProvider của JDK 26:
+CLDR version table recorded in the JDK 26 `LocaleServiceProvider` Javadoc:
 
 | JDK feature release | CLDR version |
 |---:|---:|
@@ -65,67 +65,67 @@ Bảng phiên bản CLDR được ghi trong Javadoc LocaleServiceProvider của 
 | 25 | 47 |
 | 26 | 48 |
 
-Theo tài liệu JDK, các bản update trong cùng một dòng feature release thường dùng cùng phiên bản CLDR, trừ khi release note nêu thay đổi riêng. Điều này không có nghĩa mọi bản JDK khác nhau đều tạo cùng kết quả: khi chuyển từ JDK 24 sang 25, dữ liệu CLDR tăng từ 46 lên 47; từ JDK 25 sang 26 tăng lên 48.
+According to the JDK documentation, update releases within the same feature release line typically use the same CLDR version unless the release notes state a specific change. That does not mean every different JDK release produces identical output: moving from JDK 24 to 25 bumps CLDR data from 46 to 47; from JDK 25 to 26 increases it to 48.
 
-## 3. Ví dụ thay đổi thực tế trong CLDR 48
+## 3. Real-World Example of Changes in CLDR 48
 
-Release note JDK 26 ghi nhận nhiều thay đổi từ CLDR 48 có thể ảnh hưởng đến kết quả định dạng:
+The JDK 26 release notes record several changes from CLDR 48 that can affect formatting output:
 
-- Ngày đầu tuần của Iceland được sửa từ Monday thành Sunday.
-- Dữ liệu phân nhóm số của Thụy Sĩ được sửa.
-- Một số mẫu giờ được thay đổi, bao gồm cách biểu diễn giờ khi không có phút.
-- Một số tên metazone và alias múi giờ được điều chỉnh.
-- Dữ liệu lịch Hijrah và các locale tiếng Anh theo khu vực được bổ sung hoặc sửa.
+- Iceland's first day of the week was corrected from Monday to Sunday.
+- Number grouping data for Switzerland was corrected.
+- Several time patterns were changed, including how hours are represented when minutes are absent.
+- Several metazone names and time zone aliases were adjusted.
+- Hijrah calendar data and regional English locales were added or corrected.
 
-Những thay đổi này có thể ảnh hưởng đến WeekFields, DateTimeFormatter, NumberFormat, DateFormatSymbols, TimeZone và các API sử dụng dữ liệu locale tương ứng.
+These changes can affect `WeekFields`, `DateTimeFormatter`, `NumberFormat`, `DateFormatSymbols`, `TimeZone`, and APIs using the corresponding locale data.
 
-Ví dụ, nếu ứng dụng hiển thị lịch tuần bắt đầu vào thứ Hai hoặc Chủ nhật, kết quả có thể đổi khi dữ liệu của locale được cập nhật. Nếu ứng dụng so sánh chuỗi tiền tệ với một snapshot cũ, thay đổi khoảng trắng không ngắt dòng hoặc ký hiệu phân nhóm cũng có thể làm test thất bại.
+For example, if an application displays a weekly calendar starting on Monday or Sunday, the output may change when the locale's data is updated. If an application compares currency strings against an old snapshot, changes in non-breaking spaces or grouping symbols can also cause tests to fail.
 
-Không phải mọi dịch vụ locale-sensitive đều lấy dữ liệu từ cùng một nguồn. Tài liệu Oracle JDK 26 lưu ý CLDR provider không cung cấp dữ liệu cho BreakIterator và Collator trong bản JDK đó. Khi kiểm tra một API cụ thể, hãy xác định provider và dữ liệu thực tế của chính dịch vụ ấy.
+Not every locale-sensitive service reads data from the same source. The Oracle JDK 26 documentation notes that the CLDR provider does not supply data for `BreakIterator` and `Collator` in that JDK release. When checking a specific API, identify the actual provider and data used by that service itself.
 
-## 4. Những API dễ bị ảnh hưởng
+## 4. APIs Most Likely to Be Affected
 
-| API | Dữ liệu có thể thay đổi | Tác động thường gặp |
+| API | Data that may change | Common impact |
 |---|---|---|
-| DateTimeFormatter.ofLocalizedDate() | Mẫu ngày, tên thứ, tên tháng | Chuỗi hiển thị thay đổi; chuỗi cũ có thể không parse được |
-| DateTimeFormatter.ofLocalizedTime() | Mẫu giờ, AM/PM, tên múi giờ | Chuỗi thời gian khác trước |
-| DateTimeFormatter.ofLocalizedDateTime() | Kết hợp mẫu ngày và giờ | Thứ tự, dấu phân cách hoặc tên hiển thị thay đổi |
-| NumberFormat | Dấu thập phân, dấu nhóm, chữ số | Chuỗi số khác nhau |
-| NumberFormat.getCurrencyInstance() | Ký hiệu tiền tệ, vị trí và khoảng trắng | Chuỗi tiền tệ khác nhau |
-| Currency.getDisplayName() | Tên tiền tệ theo locale | Nhãn hiển thị thay đổi |
-| DateFormatSymbols | Tên tháng, tên thứ, AM/PM | Giao diện lịch và form ngày tháng thay đổi |
-| WeekFields | Ngày đầu tuần, số ngày tối thiểu của tuần đầu năm | Lịch tuần và báo cáo tuần thay đổi |
-| Locale display-name APIs | Tên ngôn ngữ, vùng và script | Danh sách locale hiển thị khác nhau |
-| TimeZone / ZoneId | Tên múi giờ và quy tắc giờ mùa hè | Tên hoặc thời điểm quy đổi có thể thay đổi |
+| DateTimeFormatter.ofLocalizedDate() | Date pattern, weekday names, month names | Display string changes; old strings might fail to parse |
+| DateTimeFormatter.ofLocalizedTime() | Time pattern, AM/PM, time zone names | Time string differs from before |
+| DateTimeFormatter.ofLocalizedDateTime() | Combined date and time patterns | Order, separators, or display names change |
+| NumberFormat | Decimal mark, grouping separator, digits | Number strings differ |
+| NumberFormat.getCurrencyInstance() | Currency symbol, placement, and spacing | Currency strings differ |
+| Currency.getDisplayName() | Localized currency name | Display labels change |
+| DateFormatSymbols | Month names, weekday names, AM/PM | Calendar UI and date forms change |
+| WeekFields | First day of week, minimal days in first week | Weekly calendars and weekly reports change |
+| Locale display-name APIs | Language, region, and script names | Displayed locale lists differ |
+| TimeZone / ZoneId | Time zone names and daylight saving rules | Names or conversion times may change |
 
-Đặc biệt, API định dạng và API phân tích chuỗi có quan hệ chặt chẽ. Một chuỗi đã được tạo bởi JDK cũ có thể không còn khớp với mẫu localized date của JDK mới. Tài liệu migration của Oracle nêu rõ thay đổi locale data có thể dẫn đến kết quả khác hoặc exception khi parse ngày tháng.
+In particular, formatting APIs and parsing APIs are closely coupled. A string generated by an older JDK may no longer match the localized date pattern of a newer JDK. Oracle's migration guide explicitly states that locale data changes can lead to different results or exceptions when parsing dates.
 
-## 5. Phân biệt thay đổi CLDR với thay đổi timezone database
+## 5. Distinguishing CLDR Changes from Time Zone Database Changes
 
-Dữ liệu locale và dữ liệu múi giờ liên quan nhưng không phải cùng một bộ dữ liệu.
+Locale data and time zone data are related, but they are not the same dataset.
 
-- CLDR cung cấp nhiều thông tin locale-sensitive như mẫu ngày giờ, tên hiển thị và ký hiệu.
-- IANA Time Zone Database (tzdb) cung cấp quy tắc lịch sử và tương lai của các múi giờ, bao gồm thay đổi UTC offset và giờ mùa hè.
-- Provider của JDK và môi trường hệ điều hành có thể ảnh hưởng đến cách lấy dữ liệu cho từng dịch vụ.
+- CLDR provides many types of locale-sensitive information such as date/time patterns, display names, and symbols.
+- The IANA Time Zone Database (tzdb) provides historical and future rules for time zones, including UTC offset changes and daylight saving time.
+- JDK providers and the operating system environment can affect how data is obtained for each service.
 
-Ví dụ, một bản cập nhật JDK có thể cập nhật tzdb để phản ánh quyết định pháp lý mới của một quốc gia về giờ mùa hè. Khi đó, phép chuyển đổi giữa Instant và ZonedDateTime có thể cho kết quả khác ở một thời điểm trong tương lai, dù Locale không đổi.
+For example, a JDK update may update tzdb to reflect a country's new legal decision regarding daylight saving time. In that case, converting between `Instant` and `ZonedDateTime` may produce a different result for a future timestamp, even though the Locale did not change.
 
-JDK 26.0.2 cập nhật IANA time-zone data lên 2026b. Đây là ví dụ cho thấy khi nâng cấp JDK cần kiểm tra cả locale data lẫn quy tắc múi giờ nếu ứng dụng xử lý lịch, đặt lịch hoặc báo cáo theo vùng.
+JDK 26.0.2 updates IANA time-zone data to 2026b. This illustrates why, during a JDK upgrade, you need to test both locale data and time zone rules if the application handles calendars, scheduling, or regional reporting.
 
-Để tránh phụ thuộc múi giờ máy chạy, hãy dùng ZoneId rõ ràng khi nghiệp vụ gắn với một vùng cụ thể:
+To avoid depending on the host machine's time zone, use an explicit `ZoneId` when business logic is tied to a specific region:
 
 ~~~java
 ZoneId zone = ZoneId.of("Europe/Paris");
 ZonedDateTime appointment = instant.atZone(zone);
 ~~~
 
-Không nên mặc định rằng ZoneId.systemDefault() giống nhau giữa máy phát triển, CI, container và production.
+Do not assume that `ZoneId.systemDefault()` is identical across development machines, CI, containers, and production.
 
-## 6. Locale mặc định và provider được chọn
+## 6. Default Locale and Selected Provider
 
-Nếu không truyền Locale vào API định dạng, Java thường dùng Locale mặc định. Locale này được khởi tạo dựa trên môi trường của JVM.
+If no `Locale` is passed to a formatting API, Java usually uses the default Locale. This Locale is initialized based on the JVM's environment.
 
-Ví dụ:
+For example:
 
 ~~~java
 NumberFormat defaultFormat = NumberFormat.getNumberInstance();
@@ -133,69 +133,69 @@ NumberFormat explicitFormat =
         NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Hai formatter có thể tạo kết quả khác nhau vì chúng sử dụng locale khác nhau.
+The two formatters can produce different results because they use different locales.
 
-Java cung cấp hai nhóm default locale thường cần chú ý:
+Java provides two default locale categories that are often important to watch:
 
-- Locale.Category.FORMAT: dùng cho định dạng ngày, giờ, số và tiền tệ.
-- Locale.Category.DISPLAY: dùng cho tên hiển thị như tên ngôn ngữ hoặc quốc gia.
+- `Locale.Category.FORMAT`: used for formatting dates, times, numbers, and currencies.
+- `Locale.Category.DISPLAY`: used for display names such as language or country names.
 
-Có thể kiểm tra chúng bằng:
+You can inspect them with:
 
 ~~~java
 Locale formatLocale = Locale.getDefault(Locale.Category.FORMAT);
 Locale displayLocale = Locale.getDefault(Locale.Category.DISPLAY);
 ~~~
 
-Để xác định nguồn dữ liệu locale, JDK Reference Implementation hiện có ba provider chính:
+To determine the source of locale data, the current JDK Reference Implementation has three main providers:
 
-| Provider | Vai trò |
+| Provider | Role |
 |---|---|
-| CLDR | Dữ liệu dựa trên Unicode Common Locale Data Repository |
-| HOST | Dữ liệu phản ánh thiết lập locale tùy chỉnh của hệ điều hành; khả năng hỗ trợ tùy JDK và nền tảng |
-| SPI | Provider do ứng dụng hoặc thư viện triển khai qua java.text.spi và java.util.spi |
+| CLDR | Data based on the Unicode Common Locale Data Repository |
+| HOST | Data reflecting custom operating system locale settings; support depends on JDK and platform |
+| SPI | Providers implemented by applications or libraries via `java.text.spi` and `java.util.spi` |
 
-Trong Oracle JDK 26, CLDR là provider mặc định. HOST có thể dùng thiết lập hệ điều hành cho locale mặc định trên Windows và macOS; SPI dùng các LocaleServiceProvider đã cài đặt.
+In Oracle JDK 26, CLDR is the default provider. HOST can use operating system settings for the default locale on Windows and macOS; SPI uses installed `LocaleServiceProvider` implementations.
 
-## 7. Cấu hình thứ tự Locale Data Provider
+## 7. Configuring Locale Data Provider Order
 
-Có thể đặt thứ tự tìm provider bằng system property java.locale.providers. Các tên provider được phân cách bằng dấu phẩy và được tra cứu theo thứ tự ưu tiên.
+You can set the provider search order using the `java.locale.providers` system property. Provider names are comma-separated and looked up in priority order.
 
-Ví dụ:
+For example:
 
 ~~~bash
 java -Djava.locale.providers=CLDR MyApplication
 ~~~
 
-Đây là hành vi mặc định của JDK Reference Implementation hiện hành.
+This is the default behavior of the current JDK Reference Implementation.
 
-Nếu ứng dụng có custom LocaleServiceProvider và muốn ưu tiên provider đó trước CLDR:
+If the application has a custom `LocaleServiceProvider` and wants to prioritize it before CLDR:
 
 ~~~bash
 java -Djava.locale.providers=SPI,CLDR MyApplication
 ~~~
 
-Nếu muốn ưu tiên dữ liệu locale từ hệ điều hành trước CLDR, trên JDK có hỗ trợ HOST:
+If you want to prioritize operating system locale data before CLDR on a JDK that supports HOST:
 
 ~~~bash
 java -Djava.locale.providers=HOST,CLDR MyApplication
 ~~~
 
-Lưu ý:
+Notes:
 
-- Giá trị property được đọc và cache khi LocaleServiceProvider được khởi tạo.
-- Hãy cấu hình từ command line hoặc launcher trước khi ứng dụng khởi động.
-- Gọi System.setProperty("java.locale.providers", ...) sau khi các lớp locale đã được khởi tạo có thể không thay đổi thứ tự tra cứu.
-- HOST có thể khiến kết quả phụ thuộc máy hoặc hệ điều hành; cần kiểm thử đúng môi trường triển khai.
-- SPI chỉ hữu ích khi ứng dụng thực sự đóng gói provider triển khai các interface tương ứng.
+- The property value is read and cached when `LocaleServiceProvider` is initialized.
+- Configure it from the command line or launcher before the application starts.
+- Calling `System.setProperty("java.locale.providers", ...)` after locale classes have already been initialized may not change the lookup order.
+- HOST can make output machine- or OS-dependent; test on the actual deployment environment.
+- SPI is only useful when the application actually packages a provider implementing the corresponding interfaces.
 
-**Không dùng COMPAT hoặc JRE như cách quay lại dữ liệu locale cũ.** Hai tên này từng chỉ legacy locale data của JDK 8 và các JDK trước đó. Legacy provider đã bị loại khỏi JDK 23; đặt COMPAT/JRE trong java.locale.providers trên các JDK hiện hành không khôi phục được dữ liệu cũ.
+**Do not use COMPAT or JRE as a way to revert to old locale data.** These two names previously referred to the legacy locale data of JDK 8 and earlier JDKs. The legacy provider was removed in JDK 23; setting COMPAT/JRE in `java.locale.providers` on current JDKs does not restore old data.
 
-Nếu cần giữ một định dạng nghiệp vụ cụ thể, hãy định nghĩa formatter hoặc custom LocaleServiceProvider theo hợp đồng của ứng dụng, thay vì phụ thuộc một provider đã bị loại bỏ.
+If a specific business format must be preserved, define a formatter or custom `LocaleServiceProvider` according to the application's contract instead of relying on a removed provider.
 
-## 8. Dùng Locale và ZoneId tường minh
+## 8. Using Explicit Locale and ZoneId
 
-Một cách giảm khác biệt do môi trường là truyền Locale rõ ràng cho từng formatter:
+One way to reduce environment-driven differences is to pass an explicit `Locale` to each formatter:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("fr-FR");
@@ -208,44 +208,44 @@ NumberFormat numberFormatter =
         NumberFormat.getNumberInstance(locale);
 ~~~
 
-Điều này giúp kết quả không vô tình thay đổi chỉ vì Locale mặc định trên máy chạy khác nhau.
+This prevents results from accidentally changing simply because the default Locale differs across host machines.
 
-Tuy nhiên, Locale tường minh chỉ cố định lựa chọn ngôn ngữ và vùng. Nó không cố định phiên bản CLDR. Khi nâng cấp JDK, cùng Locale fr-FR vẫn có thể nhận mẫu ngày, tên tháng hoặc ký hiệu tiền tệ mới.
+However, an explicit Locale only fixes the language and region selection. It does not lock the CLDR version. When upgrading the JDK, the same `fr-FR` Locale can still receive new date patterns, month names, or currency symbols.
 
-Nếu nghiệp vụ cần một timezone cụ thể, truyền ZoneId rõ ràng:
+If business logic requires a specific time zone, pass an explicit `ZoneId`:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 ZonedDateTime localTime = instant.atZone(zone);
 ~~~
 
-Nếu cần định dạng ngày tháng theo một quy ước nghiệp vụ cố định, dùng pattern rõ ràng thay cho localized style. Pattern cố định có thể ổn định cấu trúc, nhưng tên tháng hoặc tên thứ dạng chữ vẫn lấy từ dữ liệu locale.
+If dates need to be formatted according to a fixed business convention, use an explicit pattern instead of a localized style. A fixed pattern stabilizes the structure, though textual month or weekday names are still drawn from locale data.
 
-## 9. Không dùng chuỗi hiển thị làm dữ liệu trao đổi
+## 9. Do Not Use Display Strings as Exchange Data
 
-Chuỗi được format cho người dùng không nên trở thành định dạng lưu trữ hoặc giao thức trao đổi giữa các hệ thống.
+Strings formatted for users should not become a storage format or an interchange protocol between systems.
 
-Không nên:
+Do not:
 
-- Lưu "08/03/2025" rồi giả định mọi JDK hoặc locale đều parse giống nhau.
-- Lưu "1.234,56 €" làm giá trị tiền tệ trong database.
-- Dùng tên tháng hoặc tên múi giờ đã localized làm khóa dữ liệu.
-- So sánh số bằng chuỗi đã format.
-- Gửi chuỗi localized qua API rồi parse lại bằng locale mặc định của server.
+- Store `"08/03/2025"` and assume every JDK or locale parses it the same way.
+- Store `"1.234,56 €"` as a monetary value in a database.
+- Use localized month names or time zone names as data keys.
+- Compare numbers using formatted strings.
+- Send localized strings over an API and parse them back using the server's default locale.
 
-Nên lưu dữ liệu có cấu trúc:
+Instead, store structured data:
 
-| Loại dữ liệu | Cách lưu/trao đổi phù hợp |
+| Data type | Appropriate storage/exchange representation |
 |---|---|
-| Ngày lịch không gắn giờ | LocalDate hoặc ISO-8601 yyyy-MM-dd |
-| Thời điểm tuyệt đối | Instant hoặc ISO-8601 UTC |
-| Thời điểm theo vùng | LocalDateTime/ZonedDateTime cùng ZoneId rõ ràng, tùy nghiệp vụ |
-| Số thập phân chính xác | BigDecimal hoặc dạng decimal theo schema |
-| Tiền tệ | Giá trị số cùng currency code ISO 4217 |
-| Locale người dùng | BCP 47 language tag, ví dụ fr-FR hoặc vi-VN |
-| Chuỗi hiển thị | Tạo tại biên giao diện theo locale được chọn |
+| Calendar date without time | `LocalDate` or ISO-8601 `yyyy-MM-dd` |
+| Absolute instant in time | `Instant` or ISO-8601 UTC |
+| Zoned date-time | `LocalDateTime`/`ZonedDateTime` with explicit `ZoneId`, depending on business rules |
+| Exact decimal numbers | `BigDecimal` or schema decimal type |
+| Currency | Numeric value alongside ISO 4217 currency code |
+| User locale | BCP 47 language tag, e.g., `fr-FR` or `vi-VN` |
+| Display string | Generated at the UI boundary using the selected locale |
 
-Ví dụ:
+For example:
 
 ~~~java
 LocalDate invoiceDate = LocalDate.of(2025, 3, 8);
@@ -256,13 +256,13 @@ Currency currency = Currency.getInstance("EUR");
 String currencyCode = currency.getCurrencyCode();
 ~~~
 
-Giá trị lưu trữ không chứa dấu phân nhóm hoặc ký hiệu tiền tệ phụ thuộc locale. Khi hiển thị, ứng dụng mới dùng NumberFormat với locale và currency đã chọn.
+Stored values do not contain locale-dependent grouping separators or currency symbols. Only at display time does the application use `NumberFormat` with the selected locale and currency.
 
-## 10. Định dạng cố định khi cần hợp đồng chuỗi ổn định
+## 10. Fixed Formats When a Stable String Contract Is Required
 
-Nếu hệ thống bắt buộc trao đổi chuỗi, hãy định nghĩa pattern và quy tắc parse rõ ràng thay vì dùng localized style.
+If a system must exchange strings, define an explicit pattern and parsing rules instead of using a localized style.
 
-Ví dụ ngày ISO:
+ISO date example:
 
 ~~~java
 DateTimeFormatter machineDate =
@@ -272,13 +272,13 @@ String encoded = machineDate.format(LocalDate.of(2025, 3, 8));
 LocalDate parsed = LocalDate.parse(encoded, machineDate);
 ~~~
 
-Kết quả là:
+Result:
 
 ~~~text
 2025-03-08
 ~~~
 
-Với format do ứng dụng tự định nghĩa:
+With an application-defined format:
 
 ~~~java
 DateTimeFormatter businessDate =
@@ -286,41 +286,41 @@ DateTimeFormatter businessDate =
                 .withResolverStyle(ResolverStyle.STRICT);
 ~~~
 
-Pattern tường minh cố định thứ tự trường và dấu phân cách. Nếu pattern có tên tháng hoặc tên thứ dạng chữ, phần tên đó vẫn có thể phụ thuộc locale data. Với giao thức máy, ưu tiên chữ số và ký hiệu được định nghĩa rõ trong schema.
+An explicit pattern fixes the field order and separators. If the pattern includes textual month or weekday names, those names can still depend on locale data. For machine protocols, prefer digits and symbols explicitly defined in the schema.
 
-Không nên tự viết parser mơ hồ cho các chuỗi như 03/04/2025 vì thứ tự ngày/tháng có thể khác nhau. Nếu nhận dữ liệu người dùng theo locale, hãy parse tại biên nhập liệu với locale đã biết, xác thực, sau đó chuyển thành kiểu dữ liệu chuẩn trước khi lưu.
+Do not write ambiguous custom parsers for strings like `03/04/2025` because the day/month order can vary. When receiving locale-formatted user input, parse it at the input boundary with the known locale, validate it, and then convert it into a canonical data type before storing.
 
-## 11. Kiểm thử trước khi nâng cấp JDK
+## 11. Testing Before Upgrading the JDK
 
-Locale data thay đổi là một dạng behavioral compatibility. Cần có kiểm thử hồi quy trước khi thay JDK ở CI, staging và production.
+Locale data changes are a form of behavioral compatibility issue. Regression testing is needed before swapping the JDK in CI, staging, and production.
 
-Một quy trình hữu ích:
+A useful workflow:
 
-1. Ghi lại JDK vendor, feature version và runtime version đang dùng.
-2. Ghi lại java.locale.providers, Locale FORMAT/DISPLAY mặc định và ZoneId mặc định.
-3. Liệt kê các locale quan trọng của sản phẩm, không chỉ locale của máy phát triển.
-4. Chạy bộ test format và parse trên JDK hiện tại và JDK mục tiêu.
-5. So sánh các chuỗi hiển thị quan trọng với golden output đã được duyệt.
-6. Kiểm tra round-trip parse/format và các trường hợp biên.
-7. Kiểm tra lịch tuần, giờ mùa hè, ngày chuyển đổi timezone và các thời điểm tương lai.
-8. Cập nhật snapshot có chủ đích nếu thay đổi đúng theo dữ liệu locale mới.
-9. Kiểm tra runtime image nếu ứng dụng dùng jlink để bảo đảm locale data cần thiết vẫn được đóng gói.
+1. Record the current JDK vendor, feature version, and runtime version.
+2. Record `java.locale.providers`, default `FORMAT`/`DISPLAY` Locales, and default `ZoneId`.
+3. List the product's important locales, not just the developer machine's locale.
+4. Run the format and parse test suite on both the current JDK and the target JDK.
+5. Compare key display strings against approved golden outputs.
+6. Verify round-trip parse/format behavior and edge cases.
+7. Check weekly calendars, daylight saving time, time zone transition dates, and future timestamps.
+8. Deliberately update snapshots if the change accurately reflects the new locale data.
+9. Verify the runtime image if the application uses `jlink` to ensure required locale data is still packaged.
 
-Nên có test cho:
+Tests should cover:
 
-- Ngày FULL, LONG, MEDIUM và SHORT ở các locale quan trọng.
-- Giờ 12/24 giờ, AM/PM và tên múi giờ.
-- Số âm, số lớn, số có nhiều chữ số thập phân và dấu phân nhóm.
-- Tiền tệ với nhiều currency code và locale khác nhau.
-- Ngày đầu tuần và số tuần trong năm.
-- Parse chuỗi đã lưu từ các phiên bản trước.
-- Các locale dùng chữ số không phải Latin hoặc Unicode extension nếu ứng dụng hỗ trợ.
+- `FULL`, `LONG`, `MEDIUM`, and `SHORT` dates across key locales.
+- 12/24-hour times, AM/PM, and time zone names.
+- Negative numbers, zero, numbers with many decimal places, and grouping separators.
+- Currencies with multiple currency codes and locales.
+- First day of the week and week-of-year numbers.
+- Parsing strings stored from previous versions.
+- Locales using non-Latin digits or Unicode extensions if supported by the application.
 
-Không nên chỉ chạy test trên một máy có Locale mặc định cố định. Hãy truyền Locale rõ ràng trong test và chạy thêm test tích hợp trên đúng môi trường OS/provider của production nếu dùng HOST.
+Do not run tests only on a single machine with a fixed default Locale. Pass explicit Locales in tests and run additional integration tests on the exact production OS/provider environment if `HOST` is used.
 
-## 12. Kiểm tra môi trường runtime
+## 12. Inspecting the Runtime Environment
 
-Đoạn mã sau giúp ghi nhận thông tin môi trường để chẩn đoán khác biệt sau khi nâng cấp:
+The following snippet helps log environment information to diagnose differences after an upgrade:
 
 ~~~java
 import java.time.ZoneId;
@@ -340,9 +340,9 @@ public class LocaleEnvironment {
 }
 ~~~
 
-Lưu ý rằng API Java không cung cấp một phương thức chuẩn để truy vấn trực tiếp phiên bản CLDR đang nhúng trong JDK. Hãy ghi lại JDK vendor/version và đối chiếu bảng CLDR của đúng bản JDK đang triển khai.
+Note that Java APIs do not provide a standard method to directly query the CLDR version embedded in the JDK. Record the JDK vendor/version and look up the CLDR table for the exact JDK release deployed.
 
-Nếu ứng dụng sử dụng timezone database, có thể kiểm tra phiên bản dữ liệu của một vùng bằng ZoneRulesProvider:
+If the application uses the time zone database, you can inspect the data version for a zone using `ZoneRulesProvider`:
 
 ~~~java
 NavigableMap<String, ZoneRules> versions =
@@ -350,15 +350,15 @@ NavigableMap<String, ZoneRules> versions =
 System.out.println(versions.lastKey());
 ~~~
 
-Phiên bản timezone database và phiên bản CLDR là hai thông tin riêng. Ghi lại cả hai khi ứng dụng cần tái hiện chính xác kết quả định dạng hoặc quy đổi thời gian.
+The time zone database version and the CLDR version are two separate pieces of information. Record both when the application needs to reproduce formatting or time conversion results accurately.
 
-## 13. Runtime image và module jdk.localedata
+## 13. Runtime Images and the jdk.localedata Module
 
-Với runtime image được tạo bằng jlink, locale data có thể bị lược bỏ để giảm kích thước.
+For runtime images built with `jlink`, locale data can be stripped out to reduce image size.
 
-Trong Oracle JDK 26, java.base chứa dữ liệu locale tiếng Anh Mỹ và các parent locale cần thiết; dữ liệu của nhiều locale khác nằm trong module jdk.localedata. Nếu runtime image không chứa module hoặc không giữ locale cần dùng, ứng dụng có thể thiếu dữ liệu cho một số locale.
+In Oracle JDK 26, `java.base` contains US English locale data and the necessary parent locales; data for many other locales resides in the `jdk.localedata` module. If a runtime image omits that module or does not retain the needed locales, the application may lack data for certain locales.
 
-Ví dụ tạo runtime image chỉ giữ tiếng Anh, tiếng Nhật và các locale của Ấn Độ:
+Example of creating a runtime image keeping only English, Japanese, and Indian locales:
 
 ~~~bash
 jlink --add-modules java.base,jdk.localedata \
@@ -366,30 +366,30 @@ jlink --add-modules java.base,jdk.localedata \
       --output runtime
 ~~~
 
-Danh sách module và locale thực tế cần phụ thuộc ứng dụng. Hãy kiểm thử chính runtime image đã đóng gói, không chỉ kiểm thử bằng một JDK đầy đủ trên máy lập trình.
+The actual modules and locales needed depend on the application. Test the packaged runtime image itself, not just a full JDK on a developer workstation.
 
-## 14. Những lỗi thường gặp và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ Locale chứa sẵn toàn bộ quy tắc định dạng | Cùng Locale có thể cho chuỗi khác sau khi nâng cấp JDK | Xem Locale là định danh; kiểm thử dữ liệu provider |
-| Dùng Locale mặc định trong logic nghiệp vụ | Kết quả phụ thuộc môi trường chạy | Truyền Locale rõ ràng |
-| Nghĩ Locale tường minh đóng băng CLDR | Dữ liệu CLDR vẫn thay đổi theo JDK | Kiểm thử lại trên JDK mục tiêu |
-| Lưu chuỗi localized vào database | Bản ghi cũ có thể không parse được sau nâng cấp | Lưu kiểu dữ liệu chuẩn hoặc chuỗi theo schema cố định |
-| So sánh chuỗi tiền tệ | Khác biệt dấu cách, ký hiệu hoặc dấu nhóm làm sai so sánh | So sánh BigDecimal và currency code |
-| Dùng HOST mà không kiểm thử môi trường | Kết quả khác giữa Windows, macOS hoặc hệ thống khác | Chỉ dùng khi cần OS locale và kiểm thử trên môi trường đích |
-| Đổi java.locale.providers bằng System.setProperty quá muộn | Provider order có thể đã được cache | Đặt property lúc khởi chạy JVM |
-| Dùng COMPAT/JRE để quay lại dữ liệu cũ trên JDK mới | Provider legacy đã bị loại từ JDK 23 | Chuyển sang CLDR hoặc định nghĩa formatter/provider riêng |
-| Chỉ kiểm tra format, không kiểm tra parse | Chuỗi mới có thể làm dữ liệu cũ không parse được | Có test tương thích parse dữ liệu lịch sử |
-| Chỉ kiểm thử trên JDK đầy đủ | Runtime image có thể thiếu jdk.localedata hoặc locale cần thiết | Kiểm thử bản image được tạo bằng jlink |
-| Nhầm CLDR với timezone database | Bỏ sót thay đổi quy tắc múi giờ | Kiểm thử CLDR và tzdb riêng biệt |
-| Chấp nhận snapshot mới tự động | Thay đổi hiển thị ngoài ý muốn lọt vào sản phẩm | Review và phê duyệt golden output khi nâng cấp |
+| Thinking Locale already contains all formatting rules | Same Locale can produce different strings after a JDK upgrade | Treat Locale as an identifier; test provider data |
+| Using the default Locale in business logic | Output depends on the runtime environment | Pass an explicit Locale |
+| Thinking an explicit Locale freezes CLDR | CLDR data still changes across JDK releases | Re-test on the target JDK |
+| Storing localized strings in a database | Old records may fail to parse after an upgrade | Store standard data types or fixed-schema strings |
+| Comparing currency strings | Differences in spaces, symbols, or grouping characters break comparisons | Compare `BigDecimal` and currency code |
+| Using HOST without testing the target environment | Output differs between Windows, macOS, or other systems | Use only when OS locale is needed and test on the target environment |
+| Setting `java.locale.providers` via `System.setProperty` too late | Provider order may already be cached | Set the property at JVM startup |
+| Using COMPAT/JRE to roll back to old data on newer JDKs | Legacy provider was removed in JDK 23 | Migrate to CLDR or define a custom formatter/provider |
+| Testing only formatting, not parsing | New strings may break parsing of old data | Include compatibility tests parsing historical data |
+| Testing only on a full JDK | Runtime image may lack `jdk.localedata` or required locales | Test the image built with `jlink` |
+| Confusing CLDR with the time zone database | Missing time zone rule changes | Test CLDR and tzdb separately |
+| Automatically accepting new snapshots | Unintended display changes slip into production | Review and approve golden outputs during upgrades |
 
-## 15. Ví dụ hoàn chỉnh: quan sát dữ liệu locale theo JDK
+## 15. Complete Example: Observing Locale Data by JDK
 
-Chương trình sau dùng Locale tường minh để định dạng ngày và tiền tệ. Nó đồng thời in ngày ISO để phân biệt dữ liệu hiển thị với giá trị chuẩn có thể lưu trữ.
+The following program uses an explicit Locale to format a date and currency. It also prints an ISO date to distinguish display data from a canonical storable value.
 
-Lưu thành **LocaleDataProbe.java**:
+Save as **LocaleDataProbe.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -422,14 +422,14 @@ public class LocaleDataProbe {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all LocaleDataProbe.java
 java LocaleDataProbe
 ~~~
 
-Kết quả khi kiểm thử trên OpenJDK 24.0.2:
+Output when tested on OpenJDK 24.0.2:
 
 ~~~text
 JDK feature: 24
@@ -439,24 +439,24 @@ localized currency: 1 234 567,89 €
 canonical date: 2025-03-08
 ~~~
 
-Chuỗi ngày và tiền tệ là dữ liệu hiển thị theo locale fr-FR và CLDR của JDK đang chạy. Khi nâng cấp JDK, hãy chạy lại chương trình và kiểm tra các chuỗi đó. Dòng canonical date giữ dạng ISO của LocalDate và phù hợp hơn cho trao đổi hoặc lưu trữ dữ liệu ngày.
+The date and currency strings are display data formatted according to the `fr-FR` locale and the running JDK's CLDR data. When upgrading the JDK, re-run the program and inspect those strings. The `canonical date` line preserves the ISO form of `LocalDate` and is better suited for data exchange or storage.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Locale là định danh BCP 47; dữ liệu định dạng được cung cấp bởi runtime hoặc LocaleServiceProvider.
-- Dữ liệu locale có thể thay đổi giữa các feature release khi JDK cập nhật CLDR.
-- JDK 26 dùng CLDR 48; JDK 25 dùng CLDR 47 và JDK 24 dùng CLDR 46.
-- JDK 9 chuyển CLDR thành nguồn locale data mặc định.
-- JDK 26 hỗ trợ các provider CLDR, HOST và SPI; COMPAT/JRE đã bị loại từ JDK 23.
-- Locale tường minh giảm phụ thuộc vào default locale nhưng không khóa phiên bản CLDR.
-- Dữ liệu locale có thể ảnh hưởng định dạng và phân tích ngày, giờ, số, tiền tệ, tên hiển thị và quy tắc tuần.
-- Timezone database là nguồn dữ liệu riêng; hãy kiểm thử tzdb khi nâng cấp.
-- Không dùng chuỗi localized làm dữ liệu lưu trữ hoặc giao thức.
-- Lưu ngày, thời điểm, số và tiền tệ bằng kiểu dữ liệu chuẩn; chỉ format khi hiển thị.
-- Đặt java.locale.providers trước khi JVM khởi tạo dịch vụ locale.
-- Kiểm thử trên JDK mục tiêu và runtime image thực tế; review các golden output trước khi phát hành.
+- `Locale` is a BCP 47 identifier; formatting data is supplied by the runtime or a `LocaleServiceProvider`.
+- Locale data can change between feature releases as the JDK updates CLDR.
+- JDK 26 uses CLDR 48; JDK 25 uses CLDR 47, and JDK 24 uses CLDR 46.
+- JDK 9 made CLDR the default locale data source.
+- JDK 26 supports the CLDR, HOST, and SPI providers; COMPAT/JRE was removed in JDK 23.
+- An explicit Locale reduces dependence on the default locale but does not lock the CLDR version.
+- Locale data can affect formatting and parsing of dates, times, numbers, currencies, display names, and week rules.
+- The time zone database is a separate data source; test tzdb when upgrading.
+- Do not use localized strings as storage data or protocols.
+- Store dates, instants, numbers, and currencies using canonical data types; format only for display.
+- Set `java.locale.providers` before the JVM initializes locale services.
+- Test on the target JDK and actual runtime image; review golden outputs before releasing.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252)
 - [Locale — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html)

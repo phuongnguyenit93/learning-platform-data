@@ -1,53 +1,53 @@
-# JSON, XML, HTML và ranh giới giữa chuỗi với bộ phân tích trong Java 15+
+# JSON, XML, HTML, and the Boundary Between Strings and Parsers in Java 15+
 
-> **Ngữ cảnh:** Bài thuộc nhóm **Ứng dụng văn bản** của Java 15. Text block giúp viết JSON, XML và HTML nhiều dòng gọn hơn; tuy nhiên, nó vẫn chỉ tạo ra một giá trị `String`. Khi cần hiểu cấu trúc, kiểm tra tính hợp lệ, lấy dữ liệu hoặc tạo đầu ra đúng chuẩn, chương trình phải dùng **parser/serializer theo định dạng**. Kiến thức và API trong bài vẫn áp dụng cho Java hiện đại.
+> **Context:** This lesson belongs to the **Text Processing Applications** module for Java 15. Text blocks make writing multi-line JSON, XML, and HTML cleaner; however, they still produce only a `String` value. When a program needs to understand structure, validate syntax, extract data, or generate compliant output, it must use a **format-specific parser/serializer**. The knowledge and APIs in this lesson still apply to modern Java.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định ranh giới giữa **cú pháp Java**, **giá trị `String`** và **cú pháp JSON/XML/HTML**.
-2. Giải thích vì sao text block **không phải trình phân tích**, cũng không tự bảo đảm văn bản bên trong hợp lệ.
-3. Dùng parser JSON, XML và HTML phù hợp để biến văn bản thành cấu trúc có thể truy cập.
-4. Dùng serializer hoặc DOM API để tạo tài liệu từ dữ liệu động, thay vì ghép chuỗi tùy ý.
-5. Phân biệt escape ở lớp Java, escape của JSON, XML entity và HTML entity.
-6. Nhận diện sai lầm về XML external entities (XXE), HTML không tin cậy (XSS), kiểm tra kiểu/giới hạn dữ liệu và xử lý lỗi parse.
+1. Identify the boundary between **Java syntax**, a **`String` value**, and **JSON/XML/HTML syntax**.
+2. Explain why a text block **is not a parser**, nor does it guarantee that the text inside is valid.
+3. Use appropriate JSON, XML, and HTML parsers to turn text into an accessible data structure.
+4. Use a serializer or DOM API to build documents from dynamic data instead of arbitrary string concatenation.
+5. Distinguish Java-level escapes, JSON escapes, XML entities, and HTML entities.
+6. Recognize pitfalls involving XML external entities (XXE), untrusted HTML (XSS), type/range validation, and parse error handling.
 
-## 1. Ba tầng phải phân biệt
+## 1. Three Layers You Must Distinguish
 
-Hãy hình dung luồng xử lý:
+Picture the processing pipeline:
 
 ~~~text
-Mã nguồn Java (literal / text block)
+Java source code (literal / text block)
           |
           v
-Java compiler: xử lý cú pháp, indentation, escape
+Java compiler: processes syntax, indentation, escapes
           |
           v
-Giá trị java.lang.String
+java.lang.String value
           |
-          |  Truyền cho parser phù hợp
+          |  Pass to appropriate parser
           v
 JSON tree / XML DOM / HTML DOM
           |
-          |  Truy cập node, xác thực dữ liệu, xử lý nghiệp vụ
+          |  Access nodes, validate data, run business logic
           v
-Giá trị Java / cấu trúc miền nghiệp vụ
+Java values / domain model structures
           |
           |  Serializer / DOM writer / template engine
           v
-JSON / XML / HTML đầu ra
+Output JSON / XML / HTML
 ~~~
 
-**Tầng 1 — Java:** Trình biên dịch chỉ cần literal có cú pháp Java hợp lệ. Dấu `"""` là cách viết nhiều dòng cho `String`, được chuẩn hóa trong Java 15. Java compiler có xử lý newline, indentation và escape sequence của text block.
+**Layer 1 — Java:** The compiler only requires the literal to have valid Java syntax. The `"""` delimiter is multi-line notation for a `String`, standardized in Java 15. The Java compiler handles newlines, indentation, and text block escape sequences.
 
-**Tầng 2 — String:** Sau khi biên dịch, Java nắm **dãy ký tự**: `{`, `"`, `<`, `&`, dấu cách, newline... Một `String` không có trường “đã được xác thực JSON” hoặc “an toàn để render HTML”.
+**Layer 2 — String:** After compilation, Java holds a **sequence of characters**: `{`, `"`, `<`, `&`, spaces, newlines, and so on. A `String` has no flag saying "JSON-validated" or "safe to render as HTML."
 
-**Tầng 3 — Định dạng dữ liệu:** JSON parser kiểm tra token và dựng object/array/scalar; XML parser kiểm tra tài liệu XML và dựng cây/node hoặc phát sự kiện; HTML parser áp dụng quy tắc phân tích HTML, thường có khả năng phục hồi cú pháp thiếu chuẩn. Từng parser có quy tắc riêng, không thể thay lẫn.
+**Layer 3 — Data Format:** A JSON parser checks tokens and builds objects/arrays/scalars; an XML parser checks the XML document and builds a tree/nodes or emits events; an HTML parser applies HTML parsing rules and often recovers from non-standard syntax. Each parser has its own rules and cannot be substituted for another.
 
-### Ví dụ nhỏ: Java chấp nhận một văn bản JSON sai
+### Mini Example: Java Accepts Invalid JSON Text
 
-**Tệp `StringIsNotParser.java` (độc lập, Java 17+):**
+**File `StringIsNotParser.java` (standalone, Java 17+):**
 
 ~~~java
 public class StringIsNotParser {
@@ -62,25 +62,25 @@ public class StringIsNotParser {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 StringIsNotParser.java
 java StringIsNotParser
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 true
 ~~~
 
-Đây là Java hợp lệ, nhưng văn bản `{"name": "Lan",}` có **dấu phẩy cuối** không được phép trong JSON chuẩn. Hai dòng `true` chỉ cho thấy nó là `String` và có chứa từ `Lan`; chúng **không chứng minh tính hợp lệ của JSON**. Việc parser ném lỗi mới phát hiện cú pháp JSON sai.
+This is valid Java, yet the text `{"name": "Lan",}` has a **trailing comma**, which is not allowed in standard JSON. The two `true` lines only show that it is a `String` and contains the word `Lan`; they **do not prove JSON validity**. Only a parser throwing an error detects malformed JSON syntax.
 
-## 2. Text block thuận tiện cho dữ liệu nhiều dòng, nhưng không thay parser
+## 2. Text Blocks Are Convenient for Multi-Line Data, Not a Replacement for Parsers
 
-Ví dụ ba hằng chuỗi:
+Consider three string constants:
 
 ~~~java
 String json = """
@@ -104,33 +104,33 @@ String html = """
     """;
 ~~~
 
-Đây là **đoạn mã minh họa đặt bên trong một phương thức Java**, không phải tệp độc lập. Tất cả biến đều có kiểu `String`. Các dấu ngoặc nhọn, thẻ XML/HTML, khóa JSON và entity `&amp;` chỉ được hiểu như **ký tự** tại tầng String. Chỉ khi truyền cho parser tương ứng, chương trình mới có thể xác định node `name`, thuộc tính `id` hay phần tử `h2`.
+This is an **illustrative snippet placed inside a Java method**, not a standalone file. All variables have type `String`. Curly braces, XML/HTML tags, JSON keys, and the `&amp;` entity are treated merely as **characters** at the String layer. Only when passed to the corresponding parser can the program identify the `name` node, the `id` attribute, or the `h2` element.
 
-### Những quy tắc text block quan trọng
+### Key Text Block Rules
 
-- Dấu mở `"""` phải theo sau bởi một line terminator trong mã nguồn; line terminator ngay sau dấu mở không tự trở thành ký tự đầu tiên của giá trị.
-- Trình biên dịch chuẩn hóa line terminator của text block thành LF, loại bỏ **incidental indentation** và trailing whitespace phụ.
-- Dấu đóng `"""` trên dòng riêng thường tạo **LF ở cuối** giá trị; đặt dấu đóng ngay cuối nội dung cuối thì có thể không có LF cuối.
-- Escape như `\n`, `\t`, `\s` và `\\` được **Java** xử lý sau bước loại bỏ khoảng trắng.
-- Sau các bước trên, kết quả là `String` bình thường; parser JSON/XML/HTML nhận đúng chuỗi này, không nhìn thấy cách mã nguồn ban đầu được viết.
+- The opening `"""` must be followed by a line terminator in source code; the line terminator immediately following the opening delimiter does not become the first character of the value.
+- The compiler normalizes text block line terminators to LF, removes **incidental indentation**, and strips extra trailing whitespace.
+- A closing `"""` on its own line generally produces a **trailing LF** in the value; placing the closing delimiter directly at the end of the final content can omit the trailing LF.
+- Escapes such as `\n`, `\t`, `\s`, and `\\` are processed by **Java** after whitespace stripping.
+- After these steps, the result is an ordinary `String`; JSON/XML/HTML parsers receive this exact string and do not see how the source code was originally formatted.
 
-Nếu khoảng trắng có ý nghĩa (nội dung `<pre>` của HTML, XML mixed content, giá trị chuỗi JSON), hãy xác nhận **giá trị sau xử lý của Java** bằng test. Text block không tự đảm bảo indentation hoặc newline bên trong phù hợp mong muốn.
+If whitespace is significant (HTML `<pre>` content, XML mixed content, JSON string values), verify **the post-processed Java value** with tests. Text blocks do not automatically guarantee that internal indentation or newlines match your expectations.
 
-## 3. Hai lớp escape: Java và định dạng đích
+## 3. Two Escape Layers: Java and the Target Format
 
-**Đừng nhầm escape của Java với escape của JSON/XML/HTML.** Một ký tự có thể phải đi qua nhiều lớp trước khi trở thành dữ liệu cuối cùng.
+**Do not confuse Java escapes with JSON/XML/HTML escapes.** A single character may need to pass through multiple layers before becoming the final data.
 
-| Dữ liệu mong muốn | Lớp Java | Lớp tài liệu |
+| Desired Data | Java Layer | Document Layer |
 | --- | --- | --- |
-| Newline trong một giá trị JSON string | Java phải tạo ra dấu gạch chéo ngược + chữ `n` trong văn bản JSON | JSON parser đọc `\n` và trả về newline trong giá trị |
-| Dấu `"` trong giá trị JSON | Java `String` có thể chứa dấu ngoặc kép thông thường | JSON serializer phải escape nó khi đặt trong JSON string |
-| Ký tự `&` trong nội dung XML | Java lưu `&` như ký tự bình thường | XML serializer xuất thành `&amp;` trong text node |
-| Ký tự `<` trong XML text node | Java lưu `<` bình thường | XML serializer xuất `&lt;` |
-| Văn bản người dùng chứa `<` trong HTML | Java lưu đúng giá trị đầu vào | Template engine/output encoder phải escape theo **ngữ cảnh HTML** |
+| Newline inside a JSON string value | Java must produce a backslash + `n` in the JSON text | The JSON parser reads `\n` and returns a newline in the value |
+| A `"` character in a JSON value | A Java `String` can contain a plain double quote | The JSON serializer must escape it when placing it inside a JSON string |
+| An `&` character in XML content | Java stores `&` as an ordinary character | The XML serializer outputs `&amp;` in a text node |
+| A `<` character in an XML text node | Java stores `<` normally | The XML serializer outputs `&lt;` |
+| User text containing `<` in HTML | Java stores the exact input value | The template engine/output encoder must escape according to the **HTML context** |
 
-### Ví dụ: muốn JSON chứa escape `\n`
+### Example: Producing JSON That Contains the `\n` Escape
 
-**Tệp `JsonEscapeLayers.java` (độc lập, Java 17+):**
+**File `JsonEscapeLayers.java` (standalone, Java 17+):**
 
 ~~~java
 public class JsonEscapeLayers {
@@ -145,38 +145,38 @@ public class JsonEscapeLayers {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 JsonEscapeLayers.java
 java JsonEscapeLayers
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 false
 ~~~
 
-Giải thích: Viết `\\n` trong mã nguồn text block khiến Java tạo **hai ký tự** `\` và `n` ở văn bản JSON. Đó chính là escape `\n` mà JSON parser có thể nhận. Nếu viết `\n` của Java ở bên trong một JSON string literal, Java biến nó thành newline thực **ngay trong dấu ngoặc kép JSON**, thường khiến JSON không hợp lệ.
+Explanation: Writing `\\n` in text block source causes Java to produce **two characters**, `\` and `n`, in the JSON text. That is the `\n` escape that a JSON parser can recognize. If you write Java's `\n` inside a JSON string literal, Java turns it into an actual newline **directly inside the JSON quotes**, which usually makes the JSON invalid.
 
-**Quy tắc khi có dữ liệu động:** Đừng tự xây dựng JSON qua `"\"message\":\"" + input + "\""` hoặc `formatted(input)`. Dấu ngoặc kép, newline, backslash và các ký tự điều khiển trong `input` có thể phá định dạng; dùng **JSON serializer** để mã hóa dữ liệu.
+**Rule for dynamic data:** Do not hand-assemble JSON via `"\"message\":\"" + input + "\""` or `formatted(input)`. Quotes, newlines, backslashes, and control characters in `input` can break the format; use a **JSON serializer** to encode the data.
 
-## 4. JSON: parse thành dữ liệu có kiểu, serialize từ dữ liệu Java
+## 4. JSON: Parse into Typed Data, Serialize from Java Data
 
-JSON có các kiểu cấu trúc **object**, **array** và giá trị **string**, **number**, **boolean**, **null**. JSON chuẩn yêu cầu:
-- Tên thuộc tính object là chuỗi trong dấu ngoặc kép.
-- Dấu ngoặc kép bên trong string phải được escape.
-- Không sử dụng comment kiểu `//` hoặc `/* ... */`.
-- Không có dấu phẩy cuối trong array/object.
-- Giá trị số, boolean và null có cú pháp riêng; `"true"` là string, `true` là boolean.
+JSON has structural types **object**, **array**, and values **string**, **number**, **boolean**, **null**. Standard JSON requires:
+- Object property names are double-quoted strings.
+- Double quotes inside strings must be escaped.
+- Comments like `//` or `/* ... */` are not allowed.
+- Trailing commas in arrays/objects are not allowed.
+- Numbers, booleans, and null have distinct syntax; `"true"` is a string, `true` is a boolean.
 
-JDK không cung cấp một JSON tree parser phổ quát sẵn trong `java.base`. Trong các ứng dụng Java hiện đại, có thể dùng thư viện chuyên dụng như **Jackson** để parse và serialize JSON. Ví dụ dưới đây dùng **Jackson 3.2.4** (Java 17+), thuộc nhánh đang được phát triển, với package `tools.jackson.*`. Không trộn import của Jackson 2 (`com.fasterxml.jackson.*`) vào ví dụ Jackson 3.
+The JDK does not provide a built-in general-purpose JSON tree parser in `java.base`. In modern Java applications, you can use a dedicated library such as **Jackson** to parse and serialize JSON. The example below uses **Jackson 3.2.4** (Java 17+), on the active development branch, with package `tools.jackson.*`. Do not mix Jackson 2 imports (`com.fasterxml.jackson.*`) into Jackson 3 examples.
 
-### 4.1. Cài thư viện cho hai ví dụ JSON/HTML
+### 4.1. Adding Libraries for the JSON and HTML Examples
 
-Với một **ứng dụng Gradle Java đơn giản**, tạo `build.gradle` như sau:
+For a **simple Gradle Java application**, create `build.gradle` as follows:
 
 ~~~groovy
 plugins {
@@ -204,13 +204,13 @@ java {
 }
 ~~~
 
-Đặt mã Java ở `src/main/java/JsonBoundaryDemo.java`. Nếu dự án đã có Gradle Wrapper, chạy `./gradlew run` trên macOS/Linux hoặc `gradlew.bat run` trên Windows; nếu Gradle đã cài toàn cục, dùng `gradle run`. Với ví dụ HTML bên dưới, đổi `mainClass` thành `HtmlBoundaryDemo` rồi chạy tương tự. Hai dependency được nêu cụ thể để ví dụ có thể biên dịch trong dự án có kết nối Maven Central.
+Place the Java code in `src/main/java/JsonBoundaryDemo.java`. If the project has a Gradle Wrapper, run `./gradlew run` on macOS/Linux or `gradlew.bat run` on Windows; if Gradle is installed globally, use `gradle run`. For the HTML example below, change `mainClass` to `HtmlBoundaryDemo` and run similarly. The two dependencies are specified concretely so the example compiles in a project with Maven Central access.
 
-Nếu ứng dụng hiện có sử dụng một phiên bản Jackson/jsoup khác, tuân theo BOM/quản lý phiên bản của dự án; giữ **package và API** nhất quán với major version đang dùng.
+If an existing application uses another Jackson/jsoup version, follow the project's BOM/dependency management; keep **packages and APIs** consistent with the major version in use.
 
-### 4.2. Ví dụ JSON hoàn chỉnh: parse + serialize
+### 4.2. Complete JSON Example: Parse + Serialize
 
-**Tệp `src/main/java/JsonBoundaryDemo.java`:**
+**File `src/main/java/JsonBoundaryDemo.java`:**
 
 ~~~java
 import java.util.Map;
@@ -246,7 +246,7 @@ public class JsonBoundaryDemo {
 }
 ~~~
 
-Chạy qua Gradle theo mục 4.1. Kết quả:
+Run via Gradle per Section 4.1. Output:
 
 ~~~text
 Lan
@@ -255,35 +255,35 @@ true
 true
 ~~~
 
-`readTree()` chuyển văn bản thành **`JsonNode` tree**; `path("name").asString()` đọc giá trị. `writeValueAsString()` lấy dữ liệu Java và tạo **văn bản JSON hợp lệ**, tự escape dấu ngoặc kép và newline trong `userInput`. Parse lại rồi `equals()` chứng minh giá trị được giữ nguyên.
+`readTree()` turns text into a **`JsonNode` tree**; `path("name").asString()` reads the value. `writeValueAsString()` takes Java data and produces **valid JSON text**, automatically escaping quotes and newlines in `userInput`. Re-parsing and comparing with `equals()` proves the original value is preserved.
 
-**Đừng dùng `asString()`/`asInt()` như phép xác thực schema duy nhất:** Những accessor có thể hỗ trợ chuyển kiểu. Nếu hợp đồng yêu cầu trường bắt buộc, đúng kiểu, đúng khoảng giá trị, phải kiểm tra trường tồn tại và loại node (hoặc deserialize vào kiểu/record có validation). JSON hợp lệ về cú pháp vẫn có thể sai yêu cầu nghiệp vụ.
+**Do not use `asString()`/`asInt()` as your sole schema validation:** such accessors may perform type coercion. If a contract requires mandatory fields, exact types, and value ranges, verify field presence and node types (or deserialize into a validated type/record). Syntactically valid JSON can still violate business requirements.
 
-**Không dùng regex/`substring()` để parse JSON tổng quát:** Ký tự `{`, `,` hoặc `"` có thể xuất hiện trong string đã escape, dữ liệu có thể lồng nhiều cấp, và thứ tự trường không nhất thiết cố định. Chọn parser để hiểu token và cấu trúc.
+**Do not use regex/`substring()` for general JSON parsing:** `{`, `,`, or `"` characters can appear inside escaped strings, data can be nested multiple levels deep, and field order is not guaranteed. Choose a parser that understands tokens and structure.
 
-## 5. XML: parse có cấu trúc và khóa truy cập tài nguyên ngoài
+## 5. XML: Structured Parsing and Locking Down External Resource Access
 
-XML có khái niệm **element**, **attribute**, **text node**, **namespace** và **entity reference**. Ví dụ `&amp;` trong XML source biểu diễn ký tự `&` trong nội dung text sau khi parse. XML parser nghiêm ngặt về tài liệu *well-formed*: thẻ đóng/mở khớp nhau, attribute được quote, ký tự đặc biệt trong text phải được escape phù hợp.
+XML has concepts of **element**, **attribute**, **text node**, **namespace**, and **entity reference**. For example, `&amp;` in XML source represents the `&` character in text content after parsing. An XML parser is strict about *well-formed* documents: opening/closing tags must match, attributes must be quoted, and special characters in text must be properly escaped.
 
-Java cung cấp **JAXP** trong module `java.xml`. Các lựa chọn vẫn được sử dụng:
-- **DOM (`DocumentBuilderFactory`):** Dựng cây `Document` để truy cập/sửa node; hợp với dữ liệu vừa phải.
-- **SAX:** Parser theo sự kiện, thuận lợi khi đọc tài liệu lớn theo luồng.
-- **StAX (`XMLInputFactory`):** Duyệt sự kiện/pull parser, kiểm soát luồng theo nhu cầu.
-- **Transformer/DOM API:** Tạo hoặc xuất XML từ cấu trúc, tránh ghép dấu `<` và `&` vào văn bản tùy ý.
+Java provides **JAXP** in the `java.xml` module. Still-supported options include:
+- **DOM (`DocumentBuilderFactory`):** Builds a `Document` tree for accessing/modifying nodes; suited for moderate-sized data.
+- **SAX:** Event-driven parser, convenient when streaming large documents.
+- **StAX (`XMLInputFactory`):** Event/pull parser, giving control over parsing flow on demand.
+- **Transformer/DOM API:** Creates or outputs XML from a structure, avoiding arbitrary concatenation of `<` and `&` into text.
 
-### 5.1. Vì sao phải cấu hình XML parser an toàn?
+### 5.1. Why Must an XML Parser Be Configured Safely?
 
-Với XML **không tin cậy**, DTD và external entities có thể khiến parser cố đọc tệp nội bộ, truy cập tài nguyên mạng hoặc tiêu tốn tài nguyên. Đây là rủi ro **XML External Entity (XXE)**. Nếu ứng dụng không cần DTD, nên **từ chối DOCTYPE** và chặn truy cập tài nguyên ngoài.
+With **untrusted** XML, DTDs and external entities can cause the parser to attempt reading local files, accessing network resources, or exhausting resources. This is the **XML External Entity (XXE)** risk. If the application does not need DTDs, **disallow DOCTYPE** and block external resource access.
 
-- Bật `XMLConstants.FEATURE_SECURE_PROCESSING` để kích hoạt các giới hạn bảo vệ của JAXP.
-- Từ chối `DOCTYPE` bằng feature thích hợp với parser đang dùng.
-- Đặt `XMLConstants.ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` thành chuỗi rỗng để cấm giao thức ngoài.
-- Không bật XInclude nếu không có nhu cầu đã được kiểm soát.
-- Nếu parser/provider không hỗ trợ một thiết lập bảo vệ bắt buộc, **dừng xử lý** thay vì bỏ qua lỗi rồi tiếp tục parse.
+- Enable `XMLConstants.FEATURE_SECURE_PROCESSING` to activate JAXP protective limits.
+- Disallow `DOCTYPE` with the appropriate feature for the parser in use.
+- Set `XMLConstants.ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` to empty strings to forbid external protocols.
+- Do not enable XInclude unless there is a controlled need.
+- If a parser/provider does not support a required security setting, **abort processing** rather than ignoring the error and continuing to parse.
 
-### 5.2. Ví dụ XML hoàn chỉnh: DOM parser an toàn
+### 5.2. Complete XML Example: Safe DOM Parser
 
-**Tệp `XmlBoundaryDemo.java` — chỉ cần JDK 17+, không cần thư viện thứ ba:**
+**File `XmlBoundaryDemo.java` — requires only JDK 17+, no third-party libraries:**
 
 ~~~java
 import java.io.StringReader;
@@ -330,14 +330,14 @@ public class XmlBoundaryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 XmlBoundaryDemo.java
 java XmlBoundaryDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 order
@@ -346,31 +346,31 @@ Lan & Minh
 15
 ~~~
 
-`"Lan &amp; Minh"` nằm trong **String XML thô**. Sau khi đi qua DOM parser, `getTextContent()` trả về `"Lan & Minh"`. Việc parse cũng tách được `id="7"` khỏi phần text và xác định phần tử `customer`.
+`"Lan &amp; Minh"` is inside the **raw XML String**. After passing through the DOM parser, `getTextContent()` returns `"Lan & Minh"`. Parsing also separates `id="7"` from the text content and locates the `customer` element.
 
-Đoạn mã dùng **JAXP default implementation của JDK** qua `newDefaultInstance()` để các thiết lập bảo vệ có hành vi xác định hơn. Khi sử dụng provider XML khác, vẫn phải kiểm tra khả năng hỗ trợ và thực thi các thiết lập bảo vệ. Trong ứng dụng thực, hãy giới hạn kích thước đầu vào, số node/độ sâu và xử lý exception theo chính sách; riêng việc chặn XXE **không thay thế** giới hạn tài nguyên.
+The snippet uses the **JDK's default JAXP implementation** via `newDefaultInstance()` so security settings behave more deterministically. When using another XML provider, you must still verify support and enforce protective settings. In real applications, limit input size, node count/depth, and handle exceptions per policy; blocking XXE alone **does not replace** resource limits.
 
-**Tạo XML động:** Hãy tạo `Document`/`Element`, dùng `setTextContent(input)` cho text node hoặc `setAttribute(name, value)` cho attribute, rồi xuất qua serializer/Transformer được cấu hình an toàn. Serializer sẽ xử lý `&`, `<` và dấu ngoặc theo đúng ngữ cảnh. Ghép thủ công `"<name>" + input + "</name>"` dễ tạo XML hỏng hoặc thay đổi cấu trúc nếu input có `<` hay `&`.
+**Creating dynamic XML:** Create a `Document`/`Element`, use `setTextContent(input)` for text nodes or `setAttribute(name, value)` for attributes, and serialize via a securely configured serializer/Transformer. The serializer handles `&`, `<`, and quotes appropriately by context. Manually concatenating `"<name>" + input + "</name>"` easily produces broken XML or alters structure if `input` contains `<` or `&`.
 
-### 5.3. XML String và encoding
+### 5.3. XML Strings and Encoding
 
-Với tài liệu được đọc từ **bytes**, decoding từ UTF-8/UTF-16 phải được thực hiện nhất quán với khai báo encoding và giao thức truyền nhận. Nếu đã truyền một `StringReader` cho parser, nội dung **đã là các ký tự Java**; parser không còn giải mã lại từ byte stream. Không tự sửa encoding declaration mà không hiểu dữ liệu nguồn, và đừng nhầm `String.length()` với số byte trên dây.
+For documents read from **bytes**, decoding from UTF-8/UTF-16 must match the encoding declaration and transport protocol. Once a `StringReader` is passed to the parser, the content **is already Java characters**; the parser no longer decodes from a byte stream. Do not alter the encoding declaration without understanding the source data, and do not confuse `String.length()` with the number of bytes on the wire.
 
-## 6. HTML: parser phục hồi cú pháp, sanitizer quyết định nội dung an toàn
+## 6. HTML: A Syntax-Recovering Parser, While a Sanitizer Determines Safe Content
 
-HTML và XML **không dùng cùng một bộ quy tắc phân tích**. HTML parser có thể tự đóng thẻ, bổ sung các nút `html`/`head`/`body` còn thiếu hoặc sửa nhiều cấu trúc không chuẩn theo HTML parsing rules. XML parser thường báo lỗi khi tài liệu không well-formed.
+HTML and XML **do not use the same set of parsing rules**. An HTML parser can auto-close tags, insert missing `html`/`head`/`body` elements, or repair many non-standard constructs according to HTML parsing rules. An XML parser typically fails with an error when a document is not well-formed.
 
-Trong Java, **jsoup** là một lựa chọn phổ biến để parse HTML thành DOM:
-- `Jsoup.parse(html)` chuyển `String` sang `Document`.
-- `doc.selectFirst("h2")` truy vấn theo CSS selector.
-- `element.text()` lấy **văn bản**, giải mã HTML entities phù hợp và bỏ cấu trúc thẻ trong cách lấy text.
-- `Jsoup.clean(untrustedHtml, Safelist.basic())` lọc một **HTML fragment** theo danh sách cho phép (safelist) về thẻ, thuộc tính và giao thức URL.
+In Java, **jsoup** is a popular choice for parsing HTML into a DOM:
+- `Jsoup.parse(html)` turns a `String` into a `Document`.
+- `doc.selectFirst("h2")` queries using a CSS selector.
+- `element.text()` extracts **text**, decoding HTML entities appropriately and stripping tag markup from the text output.
+- `Jsoup.clean(untrustedHtml, Safelist.basic())` filters an **HTML fragment** against an allow-list (safelist) of tags, attributes, and URL protocols.
 
-**Rất quan trọng:** `Jsoup.parse()` **chỉ phân tích** HTML, không tự làm sạch mọi nội dung độc hại. Khi render HTML từ người dùng, cần **output encoding đúng ngữ cảnh** hoặc **sanitization theo safelist phù hợp**. Dù đã parse được, nội dung vẫn phải được xem là không tin cậy.
+**Very important:** `Jsoup.parse()` **only parses** HTML; it does not automatically clean malicious content. When rendering user-supplied HTML, you need **context-appropriate output encoding** or **sanitization with a suitable safelist**. Even after parsing succeeds, the content must still be treated as untrusted.
 
-### Ví dụ HTML hoàn chỉnh: parse + sanitize
+### Complete HTML Example: Parse + Sanitize
 
-**Tệp `src/main/java/HtmlBoundaryDemo.java` (jsoup 1.24.1):**
+**File `src/main/java/HtmlBoundaryDemo.java` (jsoup 1.24.1):**
 
 ~~~java
 import org.jsoup.Jsoup;
@@ -403,7 +403,7 @@ public class HtmlBoundaryDemo {
 }
 ~~~
 
-Đổi `application.mainClass` trong `build.gradle` thành `'HtmlBoundaryDemo'` và chạy `./gradlew run` hoặc `gradlew.bat run`. Kết quả:
+Change `application.mainClass` in `build.gradle` to `'HtmlBoundaryDemo'` and run `./gradlew run` or `gradlew.bat run`. Output:
 
 ~~~text
 Thông báo
@@ -412,101 +412,101 @@ false
 Chào Lan
 ~~~
 
-`Jsoup.parse()` chuyển HTML thành cây; entity `&amp;` được đọc thành ký tự `&` trong text. `Jsoup.clean()` loại các thẻ và thuộc tính không nằm trong `Safelist.basic()`, bao gồm thẻ `script` trong trường hợp trên.
+`Jsoup.parse()` turns the HTML into a tree; the `&amp;` entity is read as the `&` character in text. `Jsoup.clean()` removes tags and attributes not in `Safelist.basic()`, including the `script` tag in this case.
 
-**Phạm vi của sanitizer:** `Safelist.basic()` dành cho **HTML fragment**, không phải một cơ chế xác thực toàn bộ website. Chỉ mở rộng safelist khi có nhu cầu và đã xem xét thẻ, thuộc tính URL, giao thức và ngữ cảnh render. Nếu nội dung là **plain text**, cách đơn giản hơn thường là render qua template engine có cơ chế **HTML escaping** mặc định, thay vì cho phép raw HTML.
+**Scope of the sanitizer:** `Safelist.basic()` is intended for **HTML fragments**, not as a full-website validation mechanism. Only expand a safelist when needed and after reviewing tags, URL attributes, protocols, and rendering context. If the content is **plain text**, the simpler approach is usually rendering through a template engine with **HTML escaping** enabled by default, rather than allowing raw HTML.
 
-### 6.1. Đọc HTML khác đưa HTML lên trang
+### 6.1. Reading HTML vs. Outputting HTML to a Page
 
-- **Đọc dữ liệu:** `Jsoup.parse(...)`, DOM traversal, selector, `text()`.
-- **Render dữ liệu người dùng như văn bản:** escape theo ngữ cảnh HTML text node hoặc dùng API frontend như `textContent`.
-- **Render một đoạn HTML được cho phép:** sanitize với safelist phù hợp rồi đưa vào đúng vị trí được thiết kế để nhận HTML.
-- **Render trong thuộc tính, URL, JavaScript hoặc CSS:** mỗi ngữ cảnh có quy tắc riêng. Chỉ thay `<` thành `&lt;` hoặc gọi HTML sanitizer không tự động làm an toàn mọi ngữ cảnh chèn dữ liệu.
+- **Reading data:** `Jsoup.parse(...)`, DOM traversal, selectors, `text()`.
+- **Rendering user data as text:** escape for the HTML text-node context or use frontend APIs such as `textContent`.
+- **Rendering an allowed HTML snippet:** sanitize with an appropriate safelist and insert into a location specifically designed to receive HTML.
+- **Rendering inside attributes, URLs, JavaScript, or CSS:** each context has its own rules. Simply replacing `<` with `&lt;` or calling an HTML sanitizer does not automatically secure every insertion context.
 
-## 7. Khác biệt về escape và kiểm tra tính hợp lệ
+## 7. Differences in Escaping and Validation
 
-| Góc nhìn | JSON | XML | HTML |
+| Aspect | JSON | XML | HTML |
 | --- | --- | --- | --- |
-| Cấu trúc | Object, array, string, number, boolean, null | Element, attribute, text, namespace | DOM HTML với tag, attribute, text |
-| Hành vi với cú pháp sai | Parser chuẩn thường báo lỗi | Parser strict báo lỗi tài liệu không well-formed | Parser có thể tự sửa/khôi phục nhiều lỗi |
-| Văn bản `&amp;` | Chỉ là các ký tự trong JSON string nếu đã escape đúng | Entity trong XML text; khi parse thành `&` | HTML entity; khi lấy text thành `&` |
-| Dữ liệu động | JSON serializer | DOM/writer/serializer XML | Output encoder hoặc sanitized HTML |
-| API Java minh họa | Jackson `JsonMapper` | JAXP `DocumentBuilderFactory` | jsoup `Jsoup.parse` |
-| Rủi ro thường gặp | Ghép chuỗi sai escape; thiếu kiểm tra kiểu/giới hạn | External entities/DTD, XInclude, resource exhaustion | XSS qua HTML không tin cậy hoặc ngữ cảnh render sai |
-| “Parse thành công” đủ an toàn? | **Không**, còn validation/schema và giới hạn tài nguyên | **Không**, còn chính sách external access và dữ liệu | **Không**, parsing khác sanitization |
+| Structure | Object, array, string, number, boolean, null | Element, attribute, text, namespace | HTML DOM with tags, attributes, text |
+| Behavior on invalid syntax | Standard parsers usually throw errors | Strict parsers reject non-well-formed documents | Parsers can auto-repair/recover from many errors |
+| Text `&amp;` | Just characters inside a JSON string if properly escaped | Entity in XML text; parsed as `&` | HTML entity; extracted as `&` in text |
+| Dynamic data | JSON serializer | XML DOM/writer/serializer | Output encoder or sanitized HTML |
+| Illustrated Java API | Jackson `JsonMapper` | JAXP `DocumentBuilderFactory` | jsoup `Jsoup.parse` |
+| Common risks | Broken escaping via string concatenation; missing type/range checks | External entities/DTD, XInclude, resource exhaustion | XSS from untrusted HTML or wrong rendering context |
+| Is "parse succeeded" safe enough? | **No**, still need schema validation and resource limits | **No**, still need external-access policy and data checks | **No**, parsing differs from sanitization |
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-1. **Syntax validation:** Có thể parse theo grammar không? JSON thiếu dấu ngoặc kép hoặc XML không đóng thẻ sẽ lỗi.
-2. **Structural/schema validation:** Có đúng những trường, kiểu, namespace, schema và ràng buộc cần thiết không? Một JSON object hợp lệ vẫn có thể thiếu trường bắt buộc.
-3. **Business/security validation:** Giá trị có hợp lệ, kích thước hợp lý, có bị chèn cấu trúc vào đầu ra hay tạo thao tác ngoài ý muốn không?
+1. **Syntax validation:** Can it be parsed according to the grammar? JSON missing quotes or XML with unclosed tags will fail.
+2. **Structural/schema validation:** Does it have the required fields, types, namespaces, schema, and constraints? A valid JSON object can still be missing a required field.
+3. **Business/security validation:** Are values valid, within reasonable sizes, free from injected output syntax or unintended actions?
 
-Parser đảm nhiệm tầng cú pháp/cấu trúc cơ bản; các tầng còn lại cần thiết kế và kiểm thử độc lập.
+The parser handles the basic syntax/structural layer; the remaining layers must be designed and tested independently.
 
-## 8. Hướng dẫn chọn cách làm trong ứng dụng thực tế
+## 8. Choosing the Right Approach in Real Applications
 
-### Trường hợp A — Viết mẫu tĩnh trong source
+### Case A — Writing Static Samples in Source Code
 
-Dùng text block để giữ một JSON/XML/HTML **cố định, do lập trình viên kiểm soát**. Dùng parser tương ứng hoặc test để chắc chắn mẫu hợp lệ. Đây là trường hợp text block hữu ích nhất: dễ đọc nhiều dòng, dễ so sánh nội dung.
+Use a text block to hold a **fixed JSON/XML/HTML sample controlled by the developer**. Use the corresponding parser or tests to ensure the sample is valid. This is where text blocks shine most: easy multi-line reading and content comparison.
 
-### Trường hợp B — Chèn dữ liệu thay đổi vào cấu trúc
+### Case B — Inserting Dynamic Data into Structure
 
-Dùng parser/model/serializer: với JSON, tạo Java object/record/Map rồi serialize; với XML, tạo node và xuất qua XML serializer; với HTML, dùng template engine có encoding mặc định hoặc HTML sanitizer nếu chủ đích chấp nhận markup. **Không dùng `String.formatted()` hay nối chuỗi làm bộ escape.**
+Use a parser/model/serializer: for JSON, build a Java object/record/Map and serialize; for XML, build nodes and output via an XML serializer; for HTML, use a template engine with default escaping or an HTML sanitizer if markup is intentionally accepted. **Do not use `String.formatted()` or string concatenation as an escaper.**
 
-### Trường hợp C — Xử lý dữ liệu từ bên ngoài
+### Case C — Processing External Data
 
-Giới hạn số byte/ký tự, độ sâu và số phần tử trước hoặc trong quá trình parse; xác thực cấu trúc, kiểu và giá trị; bắt lỗi để trả thông báo hữu ích mà không lộ dữ liệu nhạy cảm; cấu hình XML external-access; xử lý HTML theo mức tin cậy và ngữ cảnh render. Với dữ liệu lớn, cân nhắc streaming parser/generator thay vì giữ toàn bộ cây trong bộ nhớ.
+Enforce byte/character, depth, and element count limits before or during parsing; validate structure, types, and values; catch errors to return useful messages without leaking sensitive details; configure XML external-access restrictions; handle HTML according to trust level and rendering context. For large payloads, consider a streaming parser/generator rather than holding the entire tree in memory.
 
-### Trường hợp D — Dùng dữ liệu đã parse để tạo đầu ra mới
+### Case D — Using Parsed Data to Produce New Output
 
-Đừng coi `doc.toString()` hay `node.text()` là phép chuyển đổi tương đương cho mọi yêu cầu. `text()` trả **nội dung text** và bỏ cấu trúc; serializer đưa ra **markup có cấu trúc**. Hai mục đích khác nhau và có thể làm thay đổi whitespace, entity hoặc cách format.
+Do not treat `doc.toString()` or `node.text()` as equivalent conversions for every requirement. `text()` returns **text content** and drops structure; a serializer outputs **structured markup**. They serve different purposes and may alter whitespace, entities, or formatting.
 
-## 9. Lỗi phổ biến
+## 9. Common Mistakes
 
-1. **“Text block Java biên dịch được thì JSON/XML/HTML chắc chắn hợp lệ.”** Sai; compiler chỉ xử lý cú pháp Java. Phải parse/validate bằng công cụ của định dạng.
-2. **Dùng `contains()`, `split()` hoặc regex để parse toàn bộ JSON/XML/HTML.** Sai khi dữ liệu lồng nhau, có entity hoặc ký tự được escape. Dùng parser.
-3. **Chèn dữ liệu người dùng bằng `formatted()` vào JSON.** Có thể phá cú pháp hoặc thay đổi cấu trúc nếu có dấu `"`, backslash hoặc newline. Dùng serializer.
-4. **Nhầm `\n` của Java với `\n` của JSON.** Để JSON thô chứa literal `\n`, Java source cần tạo ra backslash + `n`, chẳng hạn bằng `\\n`.
-5. **Cho rằng `&amp;` trong một String XML đã là ký tự `&`.** Java String có thể còn chứa `&amp;`; XML parser mới giải entity trong text.
-6. **Parse XML không tin cậy với cấu hình mặc định bất kỳ.** Có thể gặp XXE, DTD hoặc external-resource access. Cấm các khả năng không cần thiết và giới hạn tài nguyên.
-7. **Cho rằng `Jsoup.parse()` tự làm HTML an toàn để render.** Parsing và sanitization là hai việc khác nhau. Dùng safelist/output encoding thích hợp.
-8. **Áp dụng cách xử lý XML cho HTML.** HTML parser có quy tắc sửa lỗi và cấu trúc riêng; không thể coi HTML tổng quát là XML well-formed.
-9. **Cho rằng parse hợp lệ đồng nghĩa dữ liệu nghiệp vụ hợp lệ.** Cần kiểm tra field bắt buộc, kiểu, miền giá trị và ràng buộc thực tế.
-10. **Bỏ qua newline cuối và indentation text block.** Giá trị Java truyền cho parser có thể có whitespace ngoài dự kiến. Test chuỗi thực và parser behavior.
-11. **Phụ thuộc serializer tạo output byte-for-byte giống source.** Parser/serializer có thể thay đổi indentation, attribute order, cách thể hiện entities hoặc style. So sánh theo cấu trúc/ngữ nghĩa khi phù hợp, theo byte chỉ khi hợp đồng yêu cầu.
-12. **Tự ý biến văn bản ngoài thành HTML mà không escape đúng ngữ cảnh.** Chuỗi dữ liệu và mã đánh dấu có ranh giới bảo mật; để renderer/encoder xử lý.
+1. **"If a Java text block compiles, the JSON/XML/HTML must be valid."** False; the compiler only checks Java syntax. You must parse/validate with the format's tools.
+2. **Using `contains()`, `split()`, or regex to parse general JSON/XML/HTML.** Fails with nested data, entities, or escaped characters. Use a parser.
+3. **Inserting user data into JSON with `formatted()`.** Can break syntax or alter structure if quotes, backslashes, or newlines are present. Use a serializer.
+4. **Confusing Java `\n` with JSON `\n`.** For raw JSON to contain literal `\n`, Java source must produce a backslash + `n`, such as via `\\n`.
+5. **Assuming `&amp;` in an XML String is already `&`.** The Java String may still hold `&amp;`; the XML parser decodes entities in text.
+6. **Parsing untrusted XML with arbitrary default settings.** Can expose XXE, DTD, or external-resource access. Disable unneeded capabilities and cap resources.
+7. **Assuming `Jsoup.parse()` makes HTML safe to render.** Parsing and sanitization are separate tasks. Use an appropriate safelist/output encoding.
+8. **Applying XML assumptions to HTML.** HTML parsers have error-recovery and structural rules of their own; general HTML cannot be assumed to be well-formed XML.
+9. **Assuming valid parsing equals valid business data.** You still must check required fields, types, value ranges, and domain constraints.
+10. **Ignoring trailing newlines and text block indentation.** The Java value passed to a parser may contain unexpected whitespace. Test the actual string and parser behavior.
+11. **Relying on a serializer to produce byte-for-byte identical output to the source.** Parsers/serializers may alter indentation, attribute order, entity representation, or formatting style. Compare structurally/semantically when appropriate, and byte-for-byte only when the contract demands it.
+12. **Arbitrarily turning external text into HTML without context-appropriate escaping.** Data strings and markup have a security boundary; let the renderer/encoder handle it.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1:** Text block chứa `{"a": 1,}` được Java biên dịch. Có nghĩa nó là JSON hợp lệ không?
+**Question 1:** A text block containing `{"a": 1,}` compiles in Java. Does that mean it is valid JSON?
 
-**Đáp án:** Không. Text block là `String`; JSON chuẩn không chấp nhận dấu phẩy cuối. JSON parser phải nhận dữ liệu và kiểm tra.
+**Answer:** No. A text block is a `String`; standard JSON does not allow trailing commas. A JSON parser must inspect and validate the data.
 
-**Câu 2:** Dữ liệu đầu vào là `A "VIP"`. Cách an toàn để xuất trường JSON `message`?
+**Question 2:** The input data is `A "VIP"`. What is the safe way to output the JSON field `message`?
 
-**Đáp án:** Tạo đối tượng Java/Map chứa chuỗi gốc rồi gọi JSON serializer (`writeValueAsString`). Không tự lắp dấu ngoặc kép bằng nối chuỗi.
+**Answer:** Create a Java object/Map containing the raw string and call a JSON serializer (`writeValueAsString`). Do not manually assemble quotes with string concatenation.
 
-**Câu 3:** Vì sao XML thô chứa `Lan &amp; Minh` nhưng `getTextContent()` trả `Lan & Minh`?
+**Question 3:** Why does raw XML contain `Lan &amp; Minh` while `getTextContent()` returns `Lan & Minh`?
 
-**Đáp án:** XML parser giải entity `&amp;` thành ký tự `&` của text node.
+**Answer:** The XML parser resolves the `&amp;` entity into the `&` character in the text node.
 
-**Câu 4:** Có thể render ngay chuỗi HTML do người dùng nhập sau `Jsoup.parse()` không?
+**Question 4:** Can you immediately render a user-entered HTML string after calling `Jsoup.parse()`?
 
-**Đáp án:** Không tự động. Parse không phải sanitize; phải xác định mức tin cậy, dùng output encoding hoặc safelist thích hợp với vị trí render.
+**Answer:** Not automatically. Parsing is not sanitizing; you must assess trust level and apply output encoding or a safelist appropriate for the rendering context.
 
-**Câu 5:** Khi nhận XML từ phía ngoài, nên làm gì với DOCTYPE và external entities nếu ứng dụng không dùng chúng?
+**Question 5:** When receiving XML from an external source, what should be done with DOCTYPE and external entities if the application does not use them?
 
-**Đáp án:** Từ chối DOCTYPE, cấm truy cập DTD/schema ngoài, bật secure processing và dừng nếu thiết lập bảo vệ bắt buộc không áp dụng được.
+**Answer:** Disallow DOCTYPE, block external DTD/schema access, enable secure processing, and abort if a required security setting cannot be applied.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Text block là cú pháp tạo `String`**; nó không parse hoặc bảo đảm JSON, XML, HTML hợp lệ.
-- **Parser biến văn bản thành cấu trúc**; **serializer biến cấu trúc thành văn bản định dạng đúng**.
-- **Escape có nhiều tầng:** Java, JSON, XML và HTML xử lý ký tự khác nhau; không lấy cách escape của tầng này thay cho tầng khác.
-- **Đầu vào không tin cậy cần thêm kiểm tra:** XML phải hạn chế external access; HTML phải encode hoặc sanitize theo ngữ cảnh; JSON cần validation kiểu/giới hạn.
-- **Khi có dữ liệu động, hãy tạo cấu trúc rồi serialize** thay vì dùng text block + nối chuỗi để tự tạo cú pháp.
+- **Text blocks are syntax for creating a `String`**; they neither parse nor guarantee valid JSON, XML, or HTML.
+- **Parsers turn text into structure**; **serializers turn structure into properly formatted text**.
+- **Escaping has multiple layers:** Java, JSON, XML, and HTML handle characters differently; never substitute one layer's escaping for another's.
+- **Untrusted input requires extra safeguards:** XML must restrict external access; HTML must be encoded or sanitized by context; JSON requires type/limit validation.
+- **When dealing with dynamic data, build a data structure and serialize it** rather than using text blocks + string concatenation to assemble syntax by hand.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
 - [Oracle – Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html)
 - [Jackson 3 migration guide](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md)

@@ -1,22 +1,22 @@
-# Chia sẻ tham chiếu của từng phần tử sau khi sao chép với `List.copyOf` (Java 10+)
+# Sharing Element References After Copying with `List.copyOf` (Java 10+)
 
-## 1. Mục tiêu và nguyên tắc cốt lõi
+## 1. Objectives and Core Principle
 
-`List.copyOf(Collection<? extends E>)` được bổ sung trong **Java 10**. Phương thức tạo ra một `List` **không hỗ trợ sửa cấu trúc qua API của danh sách** (*unmodifiable list*) chứa các phần tử có trong collection nguồn tại thời điểm gọi. Nhưng **`List.copyOf` không nhân bản từng đối tượng phần tử**.
+`List.copyOf(Collection<? extends E>)` was added in **Java 10**. The method creates a `List` **that does not support structural modifications via the list API** (*unmodifiable list*) containing the elements present in the source collection at call time. However, **`List.copyOf` does not clone individual element objects**.
 
-Nếu `source` chứa tham chiếu đến một đối tượng `Student`, thì danh sách do `List.copyOf(source)` tạo ra có thể giữ **chính tham chiếu đến `Student` ấy**. Kết quả là:
-- Sửa **trạng thái bên trong `Student`** có thể được nhìn thấy qua cả `source` và bản sao.
-- Thêm, xóa hoặc thay thế **vị trí phần tử của `source`** sau khi sao chép thường **không** làm thay đổi cấu trúc bản sao.
-- Không thể `add`, `remove`, `set` qua list trả về bởi `List.copyOf`; thao tác sửa đổi sẽ ném `UnsupportedOperationException`.
-- Khi phần tử là đối tượng bất biến như `String`, việc chia sẻ tham chiếu thường không gây vấn đề về thay đổi trạng thái phần tử.
+If `source` contains a reference to a `Student` object, the list created by `List.copyOf(source)` can hold **the exact same reference to that `Student`**. As a result:
+- Modifying the **internal state of `Student`** can be seen through both `source` and the copy.
+- Adding, removing, or replacing **element positions in `source`** after copying normally does **not** alter the structure of the copy.
+- You cannot call `add`, `remove`, or `set` on the list returned by `List.copyOf`; modification operations throw `UnsupportedOperationException`.
+- When elements are immutable objects like `String`, sharing references normally poses no issue regarding element state changes.
 
-Đây là điểm phân biệt giữa **bản sao nông về phần tử** (*shallow copy*) và **bản sao sâu** (*deep copy*). `List.copyOf` làm cho danh sách không thể sửa qua API của nó, nhưng không bảo đảm tất cả đối tượng mà danh sách trỏ tới đều bất biến.
+This is the distinction between a **shallow copy** of elements and a **deep copy**. `List.copyOf` makes the list unmodifiable through its API, but does not guarantee that every object the list points to is immutable.
 
-Bài này tập trung đúng vào việc **chia sẻ tham chiếu của các phần tử** trong chủ đề `List.copyOf`, đi từ mô hình tham chiếu đến ví dụ Java 17+ chạy được, tác động đến nested object và cách bảo vệ trạng thái ở ranh giới API. Quy tắc vẫn áp dụng trong Java hiện đại.
+This lesson focuses specifically on **reference sharing of elements** under the `List.copyOf` topic, moving from the reference model to a runnable Java 17+ example, the impact on nested objects, and how to protect state at API boundaries. The rules still apply in modern Java.
 
-## 2. Mô hình bộ nhớ: bản sao danh sách khác với bản sao đối tượng phần tử
+## 2. Memory Model: Copying a List Differs from Copying Element Objects
 
-Giả sử có hai danh sách:
+Suppose there are two lists:
 
 ~~~java
 var source = new ArrayList<Student>();
@@ -25,27 +25,27 @@ source.add(new Student("An"));
 List<Student> copy = List.copyOf(source);
 ~~~
 
-Đây là đoạn minh họa trong phương thức đã import `java.util.List`, `java.util.ArrayList` và định nghĩa lớp `Student`. Chương trình đầy đủ ở mục 8.
+This is an illustrative snippet inside a method that has imported `java.util.List`, `java.util.ArrayList`, and defined the `Student` class. The complete program is in section 8.
 
-Hình dung trạng thái:
+Visualizing the state:
 
 ~~~text
-source  ──► [ phần tử 0 ] ──► Student("An")
-                              ▲
-copy    ──► [ phần tử 0 ] ─────┘
+source  ──► [ element 0 ] ──► Student("An")
+                               ▲
+copy    ──► [ element 0 ] ─────┘
 
-source: có thể thay đổi cấu trúc
-copy:   không cho sửa cấu trúc qua List
-Student: cùng một đối tượng được cả hai tham chiếu
+source: structurally modifiable
+copy:   structurally unmodifiable via List
+Student: same object referenced by both
 ~~~
 
-**Hai điều không được nhầm:**
-1. **Đối tượng danh sách:** `source` và `copy` là các biến tham chiếu tới danh sách. Với đầu vào `source` là một `ArrayList` mutable thông thường, `List.copyOf(source)` tạo kết quả unmodifiable riêng về cấu trúc.
-2. **Đối tượng phần tử:** Các tham chiếu phần tử được đưa vào danh sách kết quả; `List.copyOf` **không gọi `new Student(...)`** hay một hàm `deepCopy()` cho từng phần tử.
+**Two things not to confuse:**
+1. **List objects:** `source` and `copy` are reference variables pointing to lists. With an ordinary mutable `ArrayList` input `source`, `List.copyOf(source)` produces a structurally separate unmodifiable result.
+2. **Element objects:** Element references are placed into the resulting list; `List.copyOf` **does not call `new Student(...)`** or a `deepCopy()` function for each element.
 
-Khi nói `copy` là một *snapshot*, ta đang nói tới **chuỗi các tham chiếu phần tử tại thời điểm sao chép**, không phải trạng thái sâu của từng đối tượng mãi mãi được chụp lại.
+When we say `copy` is a *snapshot*, we mean **the sequence of element references at copy time**, not the deep state of every object frozen forever.
 
-### Dùng `==` để quan sát identity của phần tử
+### Using `==` to Observe Element Identity
 
 ~~~java
 Student student = new Student("An");
@@ -56,13 +56,13 @@ var copy = List.copyOf(source);
 System.out.println(source.get(0) == copy.get(0)); // true
 ~~~
 
-`==` với hai biến tham chiếu kiểm tra **cùng đối tượng** (*reference identity*). Kết quả `true` cho thấy hai ô ở hai danh sách trỏ tới **chính `Student` đó**.
+`==` on two reference variables checks **same object** (*reference identity*). A `true` result shows that both slots in the two lists point to **that very `Student`**.
 
-Ngược lại, `equals()` có thể kiểm tra bằng giá trị tùy cách lớp triển khai. Hai object khác nhau vẫn có thể `equals() == true`. Vì thế, để kiểm tra việc chia sẻ tham chiếu trong bài học này, `==` trực tiếp và dễ hiểu hơn `equals()`.
+Conversely, `equals()` may check value equality depending on how the class implements it. Two different objects can still have `equals() == true`. Therefore, to check reference sharing in this lesson, `==` is more direct and clearer than `equals()`.
 
-## 3. Thay đổi trạng thái phần tử: cả hai danh sách cùng nhìn thấy
+## 3. Modifying Element State: Both Lists See It
 
-Giả sử `Student` là mutable:
+Suppose `Student` is mutable:
 
 ~~~java
 static final class Student {
@@ -74,7 +74,7 @@ static final class Student {
 }
 ~~~
 
-Dưới đây là đoạn minh họa đặt trong phương thức có thể sử dụng kiểu `Student`:
+Below is an illustrative snippet placed inside a method where the `Student` type is accessible:
 
 ~~~java
 var source = new ArrayList<Student>();
@@ -87,22 +87,22 @@ System.out.println(source.get(0).name); // Binh
 System.out.println(copy.get(0).name);   // Binh
 ~~~
 
-Vì `source.get(0)` và `copy.get(0)` trả về cùng một đối tượng `Student`, việc đổi field `name` tác động đến **object đó**, không phải đến cấu trúc list. Do vậy cả hai vị trí đều quan sát được tên mới.
+Because `source.get(0)` and `copy.get(0)` return the same `Student` object, changing the `name` field affects **that object**, not the list structure. Consequently, both positions observe the new name.
 
-Đảo chiều thao tác cũng được:
+Reversing the operation works as well:
 
 ~~~java
 copy.get(0).name = "Chi";
 System.out.println(source.get(0).name); // Chi
 ~~~
 
-Ở đây `copy.get(0).name = "Chi"` **không phải phép sửa list**. Nó chỉ đọc phần tử rồi sửa trạng thái của object mutable mà phần tử ấy trỏ tới. Không có `UnsupportedOperationException` từ `List.copyOf` cho phép gán field đó; mức độ cho phép sửa nằm ở thiết kế lớp `Student` và quyền truy cập field hoặc setter.
+Here `copy.get(0).name = "Chi"` **is not a list modification**. It simply reads the element and then modifies the state of the mutable object that element points to. There is no `UnsupportedOperationException` from `List.copyOf` for that field assignment; mutability permission comes from the `Student` class design and field or setter visibility.
 
-**Kết luận:** *unmodifiable list* không có nghĩa là *immutable elements*. Nếu API công bố danh sách chứa mutable object, người dùng có thể sửa đối tượng được chia sẻ và ảnh hưởng đến trạng thái của thành phần khác.
+**Conclusion:** *unmodifiable list* does not mean *immutable elements*. If an API exposes a list containing mutable objects, callers can mutate the shared objects and affect the state of other components.
 
-## 4. Thay đổi cấu trúc nguồn: bản sao giữ tham chiếu cũ
+## 4. Modifying Source Structure: The Copy Keeps Old References
 
-Hãy phân biệt **sửa bản thân đối tượng phần tử** với **thay đối tượng ở một vị trí trong list**.
+Distinguish **mutating the element object itself** from **replacing the object at a position in the list**.
 
 ~~~java
 var first = new Student("An");
@@ -111,7 +111,7 @@ source.add(first);
 
 var copy = List.copyOf(source);
 
-// Thay tham chiếu tại vị trí 0 trong danh sách nguồn:
+// Replace the reference at position 0 in the source list:
 source.set(0, new Student("Binh"));
 
 System.out.println(source.get(0).name); // Binh
@@ -119,12 +119,12 @@ System.out.println(copy.get(0).name);   // An
 System.out.println(copy.get(0) == first); // true
 ~~~
 
-Khi `source.set(0, ...)` chạy:
-- Danh sách nguồn đổi **tham chiếu ở vị trí 0** sang một đối tượng `Student` mới.
-- Danh sách `copy` vẫn giữ **tham chiếu ban đầu** tới `first`.
-- Vì vậy `copy.get(0).name` tiếp tục là `An`, trừ khi bản thân đối tượng `first` được sửa ở nơi khác.
+When `source.set(0, ...)` runs:
+- The source list changes **the reference at position 0** to a new `Student` object.
+- The `copy` list still holds **the original reference** to `first`.
+- Therefore `copy.get(0).name` remains `An`, unless the `first` object itself is modified elsewhere.
 
-Tương tự, khi thêm hoặc xóa phần tử trong danh sách nguồn mutable:
+Similarly, when adding or removing elements in a mutable source list:
 
 ~~~java
 var source = new ArrayList<String>();
@@ -137,44 +137,44 @@ System.out.println(source); // [A, B]
 System.out.println(copy);   // [A]
 ~~~
 
-`copy` không tự nhận phần tử mới. Dạng thay đổi cấu trúc nguồn **không được phản chiếu** trong snapshot do `List.copyOf` tạo từ một danh sách mutable thông thường.
+`copy` does not automatically receive the new element. This kind of structural modification of the source **is not reflected** in the snapshot created by `List.copyOf` from a standard mutable list.
 
-Đây là sự khác biệt bản chất: **sửa object mà cả hai cùng tham chiếu thì cả hai thấy; thay tham chiếu trong collection nguồn thì chỉ nguồn đổi**.
+This is the fundamental difference: **mutating an object referenced by both is seen by both; changing a reference inside the source collection changes only the source**.
 
-## 5. Cấm sửa danh sách không có nghĩa cấm sửa các phần tử
+## 5. Forbidding List Modification Does Not Mean Forbidding Element Modification
 
-Mọi collection trả về bởi `List.copyOf` không hỗ trợ những phép thay đổi cấu trúc qua API `List`:
+Every collection returned by `List.copyOf` does not support structural modification operations through the `List` API:
 
 ~~~java
 var source = new ArrayList<Student>();
 source.add(new Student("An"));
 var copy = List.copyOf(source);
 
-// copy.add(new Student("Binh")); // Hợp lệ về cú pháp/kiểu,
-// nhưng ném UnsupportedOperationException khi thực thi.
+// copy.add(new Student("Binh")); // Syntactically/type valid,
+// but throws UnsupportedOperationException at runtime.
 
-// copy.set(0, new Student("Chi")); // Cũng ném UnsupportedOperationException.
+// copy.set(0, new Student("Chi")); // Also throws UnsupportedOperationException.
 
-// copy.remove(0); // Cũng ném UnsupportedOperationException.
+// copy.remove(0); // Also throws UnsupportedOperationException.
 ~~~
 
-Tuy nhiên:
+However:
 
 ~~~java
-copy.get(0).name = "Minh"; // Có thể hợp lệ nếu Student.name được phép sửa
+copy.get(0).name = "Minh"; // May be valid if Student.name is allowed to be modified
 ~~~
 
-Không có mâu thuẫn:
-- `copy.set(0, replacement)` cố **đổi phần tử được lưu ở vị trí 0**, bị cấm.
-- `copy.get(0).name = "Minh"` chỉ **đổi trạng thái của object mà vị trí 0 đang trỏ đến**, không đổi cấu trúc list.
+There is no contradiction:
+- `copy.set(0, replacement)` tries to **change the element stored at position 0**, which is forbidden.
+- `copy.get(0).name = "Minh"` only **changes the state of the object that position 0 points to**, without changing the list structure.
 
-Nếu `Student` được thiết kế bất biến (không có field hoặc API cho sửa trạng thái sau khi tạo), phép sửa `name` sẽ không hợp lệ. Nhưng khi đó **tính bất biến đến từ lớp `Student`**, không phải từ `List.copyOf`.
+If `Student` is designed to be immutable (no fields or APIs allowing state mutation after creation), modifying `name` would not be valid. Yet in that case **the immutability comes from the `Student` class**, not from `List.copyOf`.
 
-Lưu ý thêm: `List.copyOf` không nhận collection nguồn `null` hoặc phần tử `null` trong nguồn; những trường hợp này phát sinh `NullPointerException`. Đây là điều kiện của API, không liên quan đến shallow hay deep copy.
+Additional note: `List.copyOf` does not accept a `null` source collection or `null` elements inside the source; those cases raise `NullPointerException`. This is an API precondition, unrelated to shallow versus deep copying.
 
-## 6. Tham chiếu lồng nhau: shallow copy lan tới các object con
+## 6. Nested References: Shallow Copy Extends to Child Objects
 
-Một object phần tử có thể giữ tham chiếu tới các object mutable khác, ví dụ `Student` giữ `Address`:
+An element object may hold references to other mutable objects, for instance `Student` holding `Address`:
 
 ~~~java
 static final class Address {
@@ -193,9 +193,9 @@ static final class Student {
 }
 ~~~
 
-Đây là mô hình kiểu minh họa; mã hoàn chỉnh ở mục 8.
+This is an illustrative type model; the full code is in section 8.
 
-Nếu cả `source` và `copy` cùng tham chiếu tới `Student`, thì chúng cũng có thể quan sát cùng `Student.address`:
+If both `source` and `copy` reference the same `Student`, they can also observe the same `Student.address`:
 
 ~~~java
 var source = new ArrayList<Student>();
@@ -207,32 +207,32 @@ source.get(0).address.city = "Da Nang";
 System.out.println(copy.get(0).address.city); // Da Nang
 ~~~
 
-`List.copyOf` không duyệt đồ thị đối tượng để tạo `Student` mới hay `Address` mới. Nó chỉ ghi nhận tham chiếu phần tử ở cấp `List`.
+`List.copyOf` does not traverse the object graph to create a new `Student` or a new `Address`. It only records element references at the `List` level.
 
-**Một lưu ý dễ bỏ sót:** kể cả khi class `Student` dùng `final Address address`, field `address` không thể trỏ sang `Address` khác sau khi khởi tạo, nhưng **bản thân `Address` vẫn có thể mutable**. Tương tự, một `record` chứa `Address` mutable không tự trở thành immutable sâu.
+**An easily overlooked point:** even if the `Student` class uses `final Address address`, the `address` field cannot point to a different `Address` after initialization, yet **the `Address` object itself can still be mutable**. Likewise, a `record` containing a mutable `Address` does not automatically become deeply immutable.
 
-Hãy hỏi liệu **trạng thái mà API muốn bảo vệ** chỉ nằm ở danh sách, ở object phần tử, hay sâu hơn trong các field của object phần tử.
+Ask whether **the state the API intends to protect** resides only in the list, in the element objects, or deeper inside fields of the element objects.
 
-## 7. So sánh `List.copyOf`, copy constructor và unmodifiable view
+## 7. Comparing `List.copyOf`, Copy Constructor, and Unmodifiable View
 
-Cùng một collection nguồn mutable, ba cách phổ biến sẽ có hệ quả khác nhau:
+Given the same mutable source collection, common approaches have different consequences:
 
-| Cách tạo | Sửa cấu trúc qua kết quả? | Sửa cấu trúc nguồn ảnh hưởng kết quả? | Sửa object phần tử gốc ảnh hưởng kết quả? |
+| Creation approach | Modify structure via result? | Source structural edits affect result? | Mutating original element object affects result? |
 | --- | --- | --- | --- |
-| `new ArrayList<>(source)` | Có | Không | Có |
-| `List.copyOf(source)` | Không | Không | Có |
-| `Collections.unmodifiableList(source)` | Không | **Có** | Có |
-| `Collections.unmodifiableList(new ArrayList<>(source))` | Không | Không | Có |
+| `new ArrayList<>(source)` | Yes | No | Yes |
+| `List.copyOf(source)` | No | No | Yes |
+| `Collections.unmodifiableList(source)` | No | **Yes** | Yes |
+| `Collections.unmodifiableList(new ArrayList<>(source))` | No | No | Yes |
 
-Giải thích:
-- **`new ArrayList<>(source)`** tạo cấu trúc list mới **có thể sửa**, nhưng sao chép nông các tham chiếu phần tử.
-- **`List.copyOf(source)`** chụp các tham chiếu phần tử vào một list **unmodifiable**; với nguồn là `ArrayList` mutable, thay đổi cấu trúc sau đó không làm snapshot đổi theo.
-- **`Collections.unmodifiableList(source)`** chỉ tạo **view** bọc quanh chính `source`. Nếu code khác thêm/xóa/thay thế phần tử trong `source`, view phản ánh cấu trúc mới.
-- **`Collections.unmodifiableList(new ArrayList<>(source))`** bọc một bản sao cấu trúc, không theo dõi cấu trúc nguồn nhưng vẫn **chia sẻ phần tử**.
+Explanation:
+- **`new ArrayList<>(source)`** creates a new **modifiable** list structure, while shallow-copying element references.
+- **`List.copyOf(source)`** captures element references into an **unmodifiable** list; when the source is a mutable `ArrayList`, subsequent structural changes do not change the snapshot.
+- **`Collections.unmodifiableList(source)`** only creates a **view** wrapping `source` itself. If other code adds/removes/replaces elements in `source`, the view reflects the new structure.
+- **`Collections.unmodifiableList(new ArrayList<>(source))`** wraps a structural copy, does not track the source structure, yet still **shares elements**.
 
-Hai phương thức `List.copyOf` và `Collections.unmodifiableList` thường được gọi chung là “read-only list” trong giao tiếp hằng ngày, nhưng **snapshot và view là hai hợp đồng khác nhau**.
+`List.copyOf` and `Collections.unmodifiableList` are often informally referred to together as "read-only lists," but **snapshot and view are two different contracts**.
 
-Ví dụ nhỏ:
+Small example:
 
 ~~~java
 var source = new ArrayList<String>();
@@ -248,11 +248,11 @@ System.out.println(snapshot); // [A]
 System.out.println(view);     // [B, C]
 ~~~
 
-Hai lệnh `set` và `add` thay đổi cấu trúc hoặc phần tử tại vị trí của `source`. View theo dõi `source`; snapshot giữ các tham chiếu đã chụp tại thời điểm gọi.
+The `set` and `add` statements change the structure or element at a position in `source`. The view tracks `source`; the snapshot retains the references captured at call time.
 
-## 8. Chương trình Java 17+ độc lập: kiểm tra tham chiếu, sửa object và thay phần tử
+## 8. Standalone Java 17+ Program: Checking References, Mutating Objects, and Replacing Elements
 
-Tạo tệp **ListCopyOfReferencesDemo.java**:
+Create the file **ListCopyOfReferencesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -306,14 +306,14 @@ public class ListCopyOfReferencesDemo {
         System.out.println("same address = "
                 + (source.get(0).address == snapshot.get(0).address));
 
-        // Thay đổi trạng thái của Student và Address đang được chia sẻ.
+        // Mutate the state of the shared Student and Address.
         original.name = "Binh";
         original.address.city = "Da Nang";
         System.out.println("source name = " + source.get(0).name);
         System.out.println("snapshot name = " + snapshot.get(0).name);
         System.out.println("snapshot city = " + snapshot.get(0).address.city);
 
-        // Thay đổi các tham chiếu trong cấu trúc nguồn.
+        // Change references in the source structure.
         source.set(0, new Student("02", "Chi", new Address("Ha Noi")));
         source.add(new Student("03", "Dung", new Address("Hue")));
 
@@ -324,19 +324,19 @@ public class ListCopyOfReferencesDemo {
         System.out.println("snapshot first = " + snapshot.get(0).name);
         System.out.println("view first = " + view.get(0).name);
 
-        // Bản sao nông khác cũng giữ cùng Student cũ.
+        // Another shallow copy also keeps the same old Student.
         snapshot.get(0).name = "Minh";
         System.out.println("shallow first = " + shallow.get(0).name);
         System.out.println("source first after edit = " + source.get(0).name);
 
-        // Sao chép sâu theo model Student/Address.
+        // Deep copy according to the Student/Address model.
         var deepMutable = new ArrayList<Student>();
         for (var student : snapshot) {
             deepMutable.add(student.deepCopy());
         }
         List<Student> deepReadOnly = List.copyOf(deepMutable);
 
-        // Chụp dữ liệu sang value object gồm các String bất biến.
+        // Capture data into value objects consisting of immutable Strings.
         List<StudentSnapshot> immutableValues = snapshot.stream()
                 .map(s -> new StudentSnapshot(s.id, s.name, s.address.city))
                 .toList();
@@ -366,14 +366,14 @@ public class ListCopyOfReferencesDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac ListCopyOfReferencesDemo.java
 java ListCopyOfReferencesDemo
 ~~~
 
-**Kết quả chuẩn:**
+**Exact output:**
 
 ~~~text
 same list = false
@@ -398,28 +398,28 @@ snapshot set = blocked
 copyOf null element = rejected
 ~~~
 
-### Giải thích các nhóm kết quả
+### Explanation of Output Groups
 
-1. **`same list = false`:** vì `source` trong ví dụ là `ArrayList` mutable, còn `snapshot` là kết quả unmodifiable riêng về cấu trúc. Không suy ra rằng mọi `List.copyOf(input)` đều phải trả instance mới với mọi loại input.
-2. **`same student = true`:** bản sao giữ cùng `Student` ban đầu, không tạo phần tử mới.
-3. **`same address = true`:** vì danh sách giữ cùng `Student`, nested object `Address` cũng vẫn là object được chia sẻ.
-4. **Sửa `original`:** các giá trị `name` và `city` quan sát được qua `snapshot` cùng thay đổi.
-5. **`source.set` và `source.add`:** `source` và view thấy cấu trúc mới, còn `snapshot` vẫn giữ một phần tử ban đầu là `original`.
-6. **Sửa qua `snapshot.get(0)`:** tên mới `Minh` xuất hiện ở bản sao nông `shallow` vì chúng chia sẻ `original`, nhưng không làm thay đối tượng ở `source.get(0)` sau khi nguồn đã được `set` sang object mới.
-7. **`deepReadOnly`:** sao chép cả `Student` và `Address`, nên việc đổi `Address` ở bản sao nông không đổi `deepReadOnly`.
-8. **`immutableValues`:** lưu giá trị `String` vào các record `StudentSnapshot` thay vì để lộ `Student` hoặc `Address` mutable, nên thể hiện snapshot giá trị độc lập.
-9. **`snapshot.set`:** `UnsupportedOperationException` chứng minh không thể thay đổi phần tử ở vị trí list qua API `snapshot`.
-10. **`List.copyOf` với `null`:** ném `NullPointerException` theo hợp đồng API.
+1. **`same list = false`:** because `source` in the example is a mutable `ArrayList`, while `snapshot` is a structurally separate unmodifiable result. Do not conclude that every `List.copyOf(input)` must return a new instance for every kind of input.
+2. **`same student = true`:** the copy retains the same original `Student`, without creating a new element.
+3. **`same address = true`:** because the list retains the same `Student`, the nested `Address` object is also still a shared object.
+4. **Mutating `original`:** the `name` and `city` values observed through `snapshot` change as well.
+5. **`source.set` and `source.add`:** `source` and `view` see the new structure, while `snapshot` keeps the one original element `original`.
+6. **Mutating through `snapshot.get(0)`:** the new name `Minh` appears in the shallow copy `shallow` because they share `original`, but does not affect the object at `source.get(0)` after the source was `set` to a new object.
+7. **`deepReadOnly`:** copies both `Student` and `Address`, so changing `Address` in the shallow copy does not change `deepReadOnly`.
+8. **`immutableValues`:** stores `String` values into `StudentSnapshot` records instead of exposing mutable `Student` or `Address`, thus representing an independent value snapshot.
+9. **`snapshot.set`:** `UnsupportedOperationException` confirms you cannot replace an element at a list position via the `snapshot` API.
+10. **`List.copyOf` with `null`:** throws `NullPointerException` per the API contract.
 
-Đây là ví dụ **Java 17+**, vì `record` và `Stream.toList()` được hỗ trợ từ những phiên bản sau Java 10. Các thao tác `List.copyOf`, so sánh reference và sao chép object vẫn phù hợp với Java 10.
+This is a **Java 17+** example because `record` and `Stream.toList()` were supported in versions after Java 10. The `List.copyOf` operations, reference comparisons, and object copying remain applicable from Java 10 onward.
 
-## 9. Cách tạo bản sao độc lập khi cần bảo vệ trạng thái
+## 9. How to Create Independent Copies When State Must Be Protected
 
-`List.copyOf(source)` phù hợp khi bạn muốn **chụp cấu trúc** nhưng chấp nhận việc phần tử được chia sẻ, đặc biệt nếu phần tử vốn đã immutable. Khi muốn một API không bị sửa dữ liệu từ bên ngoài, cần xác định **những object mutable nào phải được tách ra**.
+`List.copyOf(source)` is suitable when you want to **capture structure** while accepting element sharing, especially if elements are already immutable. When you want an API whose data cannot be modified from the outside, determine **which mutable objects must be isolated**.
 
-### Cách A — Copy từng phần tử, bao gồm trạng thái mutable lồng bên trong
+### Approach A — Copy Each Element, Including Nested Mutable State
 
-Giả sử lớp `Student` có `deepCopy()` như chương trình ở mục 8:
+Assuming the `Student` class has `deepCopy()` as in the program in section 8:
 
 ~~~java
 var independent = new ArrayList<Student>();
@@ -429,25 +429,25 @@ for (var student : source) {
 List<Student> result = List.copyOf(independent);
 ~~~
 
-Đây là đoạn minh họa trong một phương thức, không phải chương trình chạy độc lập.
+This is an illustrative snippet inside a method, not a standalone runnable program.
 
-Thứ tự các bước:
-1. Duyệt collection nguồn.
-2. Tạo một `Student` mới cho mỗi phần tử.
-3. Trong `Student.deepCopy()`, tạo thêm `Address` mới hoặc các object mutable cần tách biệt khác.
-4. Dùng `List.copyOf` để ngăn sửa **cấu trúc** danh sách kết quả.
+Step order:
+1. Iterate over the source collection.
+2. Create a new `Student` for each element.
+3. Inside `Student.deepCopy()`, create a new `Address` or other mutable objects that need separation.
+4. Use `List.copyOf` to prevent modifying the **structure** of the resulting list.
 
-**Kết quả:** `result` không chia sẻ `Student` và `Address` với nguồn trong mô hình này, nhưng những `Student` mới vẫn mutable. Người giữ `result` vẫn có thể viết `result.get(0).name = ...` nếu có quyền truy cập. **Bản sao sâu không đồng nghĩa bất biến sâu.**
+**Result:** `result` does not share `Student` and `Address` with the source in this model, yet those new `Student` instances are still mutable. Anyone holding `result` could still write `result.get(0).name = ...` if access allows. **Deep copy does not mean deep immutability.**
 
-### Cách B — Chụp dữ liệu sang value object thực sự bất biến
+### Approach B — Capture Data into Truly Immutable Value Objects
 
-Trong JDK 17+, có thể định nghĩa:
+In JDK 17+, you can define:
 
 ~~~java
 record StudentSnapshot(String id, String name, String city) {}
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 List<StudentSnapshot> safe = source.stream()
@@ -455,13 +455,13 @@ List<StudentSnapshot> safe = source.stream()
         .toList();
 ~~~
 
-`safe` chỉ chứa các giá trị `String`, không giữ tham chiếu tới `Student` hay `Address` mutable. `Stream.toList()` trả danh sách unmodifiable, và mỗi `StudentSnapshot` trong mô hình này có các thành phần `String` immutable.
+`safe` contains only `String` values and holds no references to mutable `Student` or `Address`. `Stream.toList()` returns an unmodifiable list, and each `StudentSnapshot` in this model has immutable `String` components.
 
-**Không suy rộng** rằng mọi `record` đều immutable sâu: một record có thành phần `Address` mutable hay `List<MutableStudent>` vẫn có thể để lộ trạng thái thay đổi được.
+**Do not generalize** that every `record` is deeply immutable: a record containing a mutable `Address` or `List<MutableStudent>` component can still expose mutable state.
 
-### Cách C — Giữ tham chiếu chung nếu phần tử thật sự immutable
+### Approach C — Share References When Elements Are Truly Immutable
 
-Ví dụ:
+Example:
 
 ~~~java
 var source = new ArrayList<String>();
@@ -474,75 +474,75 @@ System.out.println(source); // [B]
 System.out.println(copy);   // [A]
 ~~~
 
-Vì `String` là immutable, một tham chiếu `String` được chia sẻ không dẫn đến việc “sửa nội dung chuỗi” sau khi tạo. Thay `source[0]` bằng chuỗi khác là **đổi tham chiếu trong list nguồn**, nên không thay đổi `copy`.
+Because `String` is immutable, a shared `String` reference cannot lead to "editing the string's content" after creation. Replacing `source[0]` with another string **changes the reference in the source list**, so it does not change `copy`.
 
-Không cần deep-copy `String` bằng cách tạo thêm object `String` mới cho mục đích tách trạng thái; bản thân đối tượng chuỗi đã không cho thay đổi nội dung.
+There is no need to deep-copy `String` by allocating new `String` objects for state isolation; the string object itself already disallows content modification.
 
-## 10. Điều kiện đặc biệt: `List.copyOf` không bảo đảm luôn tạo list instance mới
+## 10. Special Condition: `List.copyOf` Does Not Guarantee Creating a New List Instance
 
-Với `source` là `ArrayList` mutable như các ví dụ chính, bạn có thể dựa vào việc kết quả không bị tác động bởi các lệnh `add`, `set`, `remove` trên nguồn sau đó. Nhưng với đầu vào đã là một danh sách unmodifiable thích hợp, **`List.copyOf` có thể không tạo thêm đối tượng danh sách mới**.
+With a mutable `ArrayList` `source` as in the main examples, you can rely on the result not being affected by subsequent `add`, `set`, or `remove` calls on the source. However, with an input that is already a suitable unmodifiable list, **`List.copyOf` may not create a new list object**.
 
 ~~~java
 List<String> original = List.of("A", "B");
 List<String> copy = List.copyOf(original);
 
-// Không dựa vào biểu thức original == copy để kiểm tra hợp đồng.
+// Do not rely on the expression original == copy to test the contract.
 System.out.println(copy); // [A, B]
 ~~~
 
-Không nên viết test yêu cầu `copy != original` trong mọi trường hợp. Java chỉ cam kết hành vi của một list unmodifiable chứa các phần tử phù hợp; identity của instance kết quả không phải mục tiêu API.
+Do not write tests requiring `copy != original` in all cases. Java only promises the behavior of an unmodifiable list containing the appropriate elements; identity of the resulting instance is not an API goal.
 
-**Phân biệt hai cấp identity:**
-- **Identity của chính list kết quả:** không được `List.copyOf` cam kết lúc nào cũng mới.
-- **Identity của từng object phần tử:** không được `List.copyOf` sao chép; cùng một object phần tử có thể xuất hiện ở nhiều danh sách.
+**Distinguish two levels of identity:**
+- **Identity of the resulting list itself:** not guaranteed by `List.copyOf` to always be new.
+- **Identity of each element object:** not copied by `List.copyOf`; the same element object can appear in multiple lists.
 
-Các phép thử `source.get(0) == copy.get(0)` trong bài quan sát **object phần tử**, không dùng identity của list để kết luận phần tử có được nhân bản hay không.
+The `source.get(0) == copy.get(0)` checks in this lesson observe **element objects**, rather than using list identity to conclude whether elements were cloned.
 
-## 11. Các lỗi phổ biến khi hiểu `List.copyOf`
+## 11. Common Mistakes When Understanding `List.copyOf`
 
-| Nhận định hoặc code | Sai ở đâu? | Cách hiểu đúng |
+| Claim or code | What is wrong? | Correct understanding |
 | --- | --- | --- |
-| “`List.copyOf` deep-copy tất cả phần tử.” | API không nhân bản các object phần tử. | Kết quả giữ tham chiếu phần tử; dùng copy theo model nếu cần độc lập. |
-| “Không `add` được thì `Student` cũng bất biến.” | Lệnh sửa object không phải thao tác sửa cấu trúc list. | Thiết kế `Student` immutable, hoặc sao chép phòng vệ. |
-| “Sửa `source.get(0).name` không ảnh hưởng `copy`.” | Hai danh sách có thể dùng chung `Student` tại vị trí đó. | Thay đổi object được chia sẻ có thể quan sát ở cả hai. |
-| “`source.set(0, replacement)` sẽ đổi `copy.get(0)`.” | Nó chỉ thay tham chiếu trong danh sách nguồn. | Snapshot vẫn trỏ tới object cũ. |
-| “`Collections.unmodifiableList(source)` là bản sao.” | Đây là view bọc trực tiếp nguồn. | Source thay cấu trúc thì view phản ánh thay đổi. |
-| “`copy == source` luôn là false.” | `List.copyOf` có thể tái sử dụng list unmodifiable đầu vào. | Không dựa vào identity list để xác định copy đã tạo instance mới. |
-| “`final` field giữ một `Address` nghĩa là địa chỉ bất biến.” | `final` chặn gán lại tham chiếu field, không chặn sửa trạng thái `Address`. | Cần immutable `Address` hoặc defensive copy. |
-| “`List.copyOf` xử lý `null` như `new ArrayList<>(source)`.” | `List.copyOf` không nhận phần tử `null`. | Kiểm tra/loại `null` theo hợp đồng trước khi gọi. |
-| “Kết quả unmodifiable chắc chắn thread-safe.” | Thread safety độc lập với việc cho phép sửa list và object phần tử. | Bảo vệ dữ liệu mutable được chia sẻ và có chiến lược đồng bộ phù hợp. |
+| "`List.copyOf` deep-copies all elements." | The API does not clone element objects. | The result holds element references; copy per model if isolation is needed. |
+| "If `add` is disallowed, then `Student` is immutable too." | Mutating an object is not a list structural modification. | Design `Student` to be immutable, or copy defensively. |
+| "Mutating `source.get(0).name` does not affect `copy`." | Both lists can share the same `Student` at that position. | Mutating a shared object can be observed in both. |
+| "`source.set(0, replacement)` will change `copy.get(0)`." | It only changes the reference in the source list. | The snapshot still points to the old object. |
+| "`Collections.unmodifiableList(source)` is a copy." | It is a view wrapping the source directly. | If the source changes structure, the view reflects the changes. |
+| "`copy == source` is always false." | `List.copyOf` can reuse an unmodifiable input list. | Do not rely on list identity to verify a new instance was created. |
+| "A `final` field holding an `Address` means the address is immutable." | `final` prevents reassigning the field reference, not mutating `Address` state. | Need an immutable `Address` or a defensive copy. |
+| "`List.copyOf` handles `null` like `new ArrayList<>(source)`." | `List.copyOf` rejects `null` elements. | Check/remove `null` per contract before calling. |
+| "An unmodifiable result is definitely thread-safe." | Thread safety is independent of whether the list and element objects can be modified. | Protect shared mutable data and have an appropriate synchronization strategy. |
 
-**Ghi chú về `Set.copyOf`/`Map.copyOf`:** Hai API Java 10 này cũng không deep-copy phần tử, khóa hay giá trị. Đặc biệt, với khóa `Map` hoặc phần tử `Set`, không nên sửa các field ảnh hưởng tới `equals()`/`hashCode()` khi đã đưa chúng vào collection dạng hash vì có thể phá vỡ tính đúng đắn của việc tra cứu.
+**Note on `Set.copyOf`/`Map.copyOf`:** These two Java 10 APIs also do not deep-copy elements, keys, or values. In particular, for `Map` keys or `Set` elements, do not mutate fields affecting `equals()`/`hashCode()` after placing them into hash-based collections, as that can break lookup correctness.
 
-## 12. Chọn cách triển khai khi công bố dữ liệu từ API
+## 12. Choosing an Implementation When Exposing Data from an API
 
-Giả sử một service đang quản lý `List<Student>` nội bộ. Mỗi cách trả dữ liệu ngụ ý một mức chia sẻ khác nhau:
+Suppose a service manages an internal `List<Student>`. Each way of returning data implies a different degree of sharing:
 
-**Trả nguồn trực tiếp:**
+**Returning the source directly:**
 
 ~~~java
 return internalStudents;
 ~~~
 
-Người gọi có thể sửa cấu trúc `internalStudents` nếu tham chiếu này có kiểu collection mutable; cũng có thể sửa từng phần tử nếu chúng mutable.
+Callers can modify the structure of `internalStudents` if the reference has a mutable collection type; they can also mutate individual elements if they are mutable.
 
-**Trả unmodifiable view của nguồn:**
+**Returning an unmodifiable view of the source:**
 
 ~~~java
 return Collections.unmodifiableList(internalStudents);
 ~~~
 
-Chặn thao tác sửa cấu trúc *qua view*, nhưng người gọi có thể quan sát thay đổi cấu trúc của `internalStudents` về sau; các phần tử mutable vẫn được chia sẻ.
+Blocks structural modifications *through the view*, but callers can observe later structural changes to `internalStudents`; mutable elements are still shared.
 
-**Trả `List.copyOf` của nguồn:**
+**Returning `List.copyOf` of the source:**
 
 ~~~java
 return List.copyOf(internalStudents);
 ~~~
 
-Tạo snapshot cấu trúc các tham chiếu phần tử ở thời điểm gọi, không cho sửa cấu trúc qua kết quả; các object `Student` mutable vẫn có thể được chia sẻ với trạng thái nội bộ.
+Creates a structural snapshot of element references at call time, disallowing structural modifications through the result; mutable `Student` objects can still be shared with internal state.
 
-**Trả dữ liệu tách biệt và không để lộ mutable object:**
+**Returning isolated data without exposing mutable objects:**
 
 ~~~java
 return internalStudents.stream()
@@ -550,54 +550,54 @@ return internalStudents.stream()
         .toList();
 ~~~
 
-Đây là ví dụ áp dụng kiểu `StudentSnapshot` ở mục 9 trong JDK 17+. Kết quả chứa những giá trị `String` được chụp lại, nên sửa `Student` hoặc `Address` nội bộ sau đó không đổi các giá trị đã công bố.
+This applies the `StudentSnapshot` type from section 9 in JDK 17+. The result contains captured `String` values, so modifying internal `Student` or `Address` later does not alter the published values.
 
-Lựa chọn tối ưu phụ thuộc vào **hợp đồng ownership**, nhu cầu cập nhật, kích thước object graph, chi phí sao chép, tính nhất quán dữ liệu và yêu cầu thread safety. Không nên deep-copy vô điều kiện dữ liệu lớn khi phần tử đã thực sự immutable; ngược lại, cũng không nên công bố tham chiếu mutable nếu người gọi không được phép thay đổi dữ liệu nội bộ.
+The optimal choice depends on **the ownership contract**, update requirements, object graph size, copying cost, data consistency, and thread-safety requirements. Do not unconditionally deep-copy large data when elements are already genuinely immutable; conversely, do not expose mutable references if callers are not allowed to alter internal data.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Sau `var copy = List.copyOf(source);`, nếu `source.get(0)` là đối tượng `Student` mutable thì `copy.get(0) == source.get(0)` có thể là `true` không?
+**Question 1.** After `var copy = List.copyOf(source);`, if `source.get(0)` is a mutable `Student` object, can `copy.get(0) == source.get(0)` be `true`?
 
-**Đáp án:** Có, và với danh sách nguồn chứa phần tử ấy mà chưa thay tham chiếu ở vị trí 0, hai lệnh thường lấy chính cùng một object. `List.copyOf` không deep-copy phần tử.
+**Answer:** Yes, and when the source list contains that element without having replaced the reference at index 0, both expressions typically retrieve the exact same object. `List.copyOf` does not deep-copy elements.
 
-**Câu 2.** Vì sao `copy.get(0).name = "Binh"` có thể chạy được, còn `copy.set(0, new Student(...))` lại ném ngoại lệ?
+**Question 2.** Why can `copy.get(0).name = "Binh"` succeed, whereas `copy.set(0, new Student(...))` throws an exception?
 
-**Đáp án:** Lệnh đầu sửa trạng thái object mutable đã lấy ra, không sửa cấu trúc danh sách. Lệnh sau cố thay phần tử tại một vị trí trong list unmodifiable.
+**Answer:** The first statement mutates the state of the retrieved mutable object without changing the list structure. The second attempts to replace an element at a position in an unmodifiable list.
 
-**Câu 3.** Sau `source.set(0, anotherStudent)`, `copy.get(0)` có tự trỏ tới `anotherStudent` không?
+**Question 3.** After `source.set(0, anotherStudent)`, does `copy.get(0)` automatically point to `anotherStudent`?
 
-**Đáp án:** Không, nếu `copy` là snapshot tạo từ `ArrayList` mutable trước phép `set`. Nó vẫn giữ tham chiếu tới object đã chụp tại thời điểm sao chép.
+**Answer:** No, if `copy` is a snapshot created from a mutable `ArrayList` before the `set`. It retains the reference to the object captured at copy time.
 
-**Câu 4.** Khác nhau giữa `List.copyOf(source)` và `Collections.unmodifiableList(source)` khi `source.add(x)` là gì?
+**Question 4.** What is the difference between `List.copyOf(source)` and `Collections.unmodifiableList(source)` when `source.add(x)` is called?
 
-**Đáp án:** Với nguồn mutable, `List.copyOf` giữ cấu trúc tại thời điểm gọi; view trực tiếp `Collections.unmodifiableList(source)` quan sát thay đổi cấu trúc nguồn.
+**Answer:** With a mutable source, `List.copyOf` keeps the structure at call time; the direct view `Collections.unmodifiableList(source)` observes changes to the source structure.
 
-**Câu 5.** `List.copyOf(source)` có tạo thêm `Address` mới trong mỗi `Student` không?
+**Question 5.** Does `List.copyOf(source)` create a new `Address` inside each `Student`?
 
-**Đáp án:** Không. Nó chỉ nhận tham chiếu `Student`; nếu `Student` giữ một `Address` mutable thì object đó có thể tiếp tục được dùng chung.
+**Answer:** No. It only takes `Student` references; if `Student` holds a mutable `Address`, that object can continue to be shared.
 
-**Câu 6.** Deep copy có tự động biến các phần tử thành immutable không?
+**Question 6.** Does a deep copy automatically turn elements into immutable objects?
 
-**Đáp án:** Không. Nó có thể tạo những object mutable mới độc lập với nguồn. Muốn bất biến sâu, cần thiết kế value object và các thành phần được công bố là immutable hoặc thực hiện defensive copy phù hợp.
+**Answer:** No. It can create new mutable objects independent of the source. For deep immutability, value objects and exposed components must be designed as immutable or have appropriate defensive copies performed.
 
-**Câu 7.** Với `List<String>`, chia sẻ tham chiếu phần tử thường an toàn hơn vì sao?
+**Question 7.** With `List<String>`, why is sharing element references generally safer?
 
-**Đáp án:** `String` là bất biến; không có thao tác sửa nội dung của object chuỗi đã được chia sẻ. Việc thay một phần tử trong nguồn là thay tham chiếu trong list nguồn, không đổi object cũ trong snapshot.
+**Answer:** `String` is immutable; there is no operation that edits the contents of a shared string object. Replacing an element in the source changes the reference inside the source list, without modifying the old object in the snapshot.
 
-**Câu 8.** Có thể dựa vào `List.copyOf(source) != source` với mọi nguồn để kiểm tra một bản sao mới đã được tạo không?
+**Question 8.** Can you rely on `List.copyOf(source) != source` for every source to verify a new copy was created?
 
-**Đáp án:** Không. API có thể tái sử dụng một list đầu vào đã unmodifiable phù hợp. Cần kiểm tra hợp đồng và nội dung, không dùng identity list làm tiêu chí chung.
+**Answer:** No. The API can reuse an input list that is already suitably unmodifiable. Verify contract and content rather than using list identity as a general criterion.
 
-## 14. Ghi nhớ cuối bài
+## 14. End-of-Lesson Takeaways
 
-1. **`List.copyOf` tạo list unmodifiable chứa tham chiếu phần tử, không deep-copy object phần tử.**
-2. **Sửa object phần tử được chia sẻ** có thể phản ánh ở cả nguồn và snapshot.
-3. **Thêm/xóa/thay thế vị trí của danh sách nguồn mutable** không tự thay đổi snapshot đã tạo.
-4. **`Collections.unmodifiableList(source)` là view**, khác với snapshot của `List.copyOf(source)`; cả hai vẫn có thể chia sẻ mutable elements.
-5. Muốn tách biệt state, phải **copy từng phần tử và nested mutable object**, hoặc công bố **immutable value objects** được chụp từ nguồn.
-6. Đừng đồng nhất *unmodifiable list*, *deep copy*, *deep immutability* và *thread safety*. Đây là các thuộc tính riêng cần bảo đảm theo hợp đồng cụ thể.
+1. **`List.copyOf` creates an unmodifiable list containing element references, without deep-copying element objects.**
+2. **Mutating a shared element object** can be reflected in both the source and the snapshot.
+3. **Adding, removing, or replacing positions in a mutable source list** does not alter an already-created snapshot.
+4. **`Collections.unmodifiableList(source)` is a view**, different from the snapshot of `List.copyOf(source)`; both can still share mutable elements.
+5. To isolate state, you must **copy each element and nested mutable object**, or publish **immutable value objects** captured from the source.
+6. Do not equate *unmodifiable list*, *deep copy*, *deep immutability*, and *thread safety*. These are distinct properties that must be ensured according to the specific contract.
 
-**Tài liệu tham khảo còn áp dụng:**
+**Currently applicable references:**
 - [Java SE 17 — `List.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 - [Java SE 17 — `Collections.unmodifiableList(List)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)).
 - [Java SE 17 — `ArrayList(Collection)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html#%3Cinit%3E(java.util.Collection)).

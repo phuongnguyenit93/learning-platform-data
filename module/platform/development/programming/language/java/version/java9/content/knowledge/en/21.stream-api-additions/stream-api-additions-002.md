@@ -1,54 +1,54 @@
-# `Stream.dropWhile` và phần còn lại sau tiền tố
+# `Stream.dropWhile` and the Remainder After a Prefix
 
-Từ Java 9, `Stream` có phương thức trung gian `dropWhile(Predicate)`. Phương thức này bỏ các phần tử khớp điều kiện ở **đầu luồng** và trả về phần còn lại, bắt đầu từ phần tử đầu tiên không khớp điều kiện. Với stream có encounter order, nó bỏ đúng tiền tố dài nhất thỏa mãn predicate.
+Since Java 9, `Stream` includes the intermediate method `dropWhile(Predicate)`. This method discards elements matching a condition at the **beginning of the stream** and returns the remainder, starting from the first element that does not match the condition. For a stream with an encounter order, it discards the exact longest prefix that satisfies the predicate.
 
-`dropWhile` hữu ích khi dữ liệu đã có thứ tự và ta muốn bỏ một đoạn mở đầu theo điều kiện, sau đó giữ nguyên toàn bộ phần đuôi. Nó khác `filter`: `filter` kiểm tra từng phần tử trong toàn bộ stream, còn `dropWhile` chỉ bỏ đoạn tiền tố liên tiếp.
+`dropWhile` is useful when the data is already ordered and we want to skip an opening segment based on a condition, then keep the entire tail unchanged. It differs from `filter`: `filter` checks every element across the entire stream, whereas `dropWhile` only discards a contiguous prefix.
 
-## 1. Cú pháp và giá trị trả về
+## 1. Syntax and Return Value
 
 ```java
 Stream<T> dropWhile(Predicate<? super T> predicate)
 ```
 
-- Đây là **intermediate operation** (thao tác trung gian), trả về một `Stream` mới trong pipeline.
-- Đây là thao tác **stateful** vì kết quả phụ thuộc vào việc xác định ranh giới giữa tiền tố cần bỏ và phần còn lại.
-- Phương thức không thực thi toàn bộ pipeline ngay tại lời gọi. Stream chỉ xử lý khi có terminal operation như `collect`, `forEach`, `count` hoặc `findFirst`.
-- Predicate phải không can thiệp làm thay đổi nguồn stream và nên không có trạng thái thay đổi trong lúc chạy (non-interfering, stateless).
-- Truyền predicate `null` sẽ gây `NullPointerException`.
+- This is an **intermediate operation**, returning a new `Stream` in the pipeline.
+- It is a **stateful** operation because the result depends on identifying the boundary between the prefix to discard and the remainder.
+- The method does not execute the entire pipeline immediately upon invocation. The stream is only processed when a terminal operation such as `collect`, `forEach`, `count`, or `findFirst` is present.
+- The predicate must not interfere by mutating the stream source and should not maintain mutable state during execution (non-interfering, stateless).
+- Passing a `null` predicate throws `NullPointerException`.
 
-`dropWhile` không sửa collection nguồn. Nó tạo một bước xử lý trong pipeline; stream nguồn vẫn tuân theo quy tắc dùng một lần của Stream API.
+`dropWhile` does not modify the source collection. It creates a processing step in the pipeline; the source stream still follows the single-use rule of the Stream API.
 
-## 2. Quy tắc với stream có thứ tự
+## 2. Rules for Ordered Streams
 
-Với một stream có encounter order, `dropWhile(predicate)` bỏ **tiền tố dài nhất** mà mọi phần tử trong tiền tố đều thỏa mãn predicate. Phần tử đầu tiên không thỏa mãn được giữ lại, cùng với tất cả phần tử theo sau nó, kể cả khi những phần tử sau lại thỏa mãn predicate.
+For a stream with an encounter order, `dropWhile(predicate)` discards the **longest prefix** in which every element satisfies the predicate. The first non-matching element is kept, along with all elements that follow it, even if those later elements satisfy the predicate again.
 
-Ví dụ, xét dãy:
+For example, consider the sequence:
 
 ```text
 [1, 2, 3, 4, 1, 2]
 ```
 
-Với điều kiện `n -> n < 3`, hai phần tử `1` và `2` ở đầu dãy bị bỏ. Phần tử `3` là phần tử đầu tiên không thỏa mãn điều kiện, nên nó và toàn bộ phần còn lại được giữ:
+With the condition `n -> n < 3`, the two elements `1` and `2` at the start of the sequence are discarded. The element `3` is the first element that does not satisfy the condition, so it and all remaining elements are kept:
 
 ```text
-Đầu vào:  [1, 2, 3, 4, 1, 2]
-Điều kiện: n < 3
-Đầu ra:   [3, 4, 1, 2]
+Input:     [1, 2, 3, 4, 1, 2]
+Condition: n < 3
+Output:    [3, 4, 1, 2]
 ```
 
-Điểm cần chú ý: hai phần tử `1` và `2` ở cuối dãy vẫn xuất hiện trong kết quả. Khi đã gặp phần tử đầu tiên không thỏa mãn predicate, `dropWhile` không tiếp tục loại bỏ các phần tử khớp điều kiện ở phía sau.
+Key point to note: the two elements `1` and `2` at the end of the sequence still appear in the result. Once the first element not satisfying the predicate is encountered, `dropWhile` does not continue removing later elements that match the condition.
 
-Ba trường hợp biên:
+Three edge cases:
 
-| Trường hợp | Kết quả |
+| Case | Result |
 | --- | --- |
-| Stream rỗng | Stream kết quả rỗng |
-| Phần tử đầu tiên không khớp predicate | Không bỏ phần tử nào; giữ toàn bộ stream |
-| Mọi phần tử đều khớp predicate | Bỏ toàn bộ; kết quả rỗng |
+| Empty stream | Empty result stream |
+| First element does not match the predicate | No elements discarded; keeps the entire stream |
+| All elements match the predicate | All elements discarded; empty result |
 
-## 3. Khác biệt giữa `dropWhile` và `filter`
+## 3. Difference Between `dropWhile` and `filter`
 
-Hai thao tác có thể nhận cùng một predicate nhưng ý nghĩa khác nhau.
+The two operations can take a related predicate yet have different semantics.
 
 ```java
 List<Integer> values = Arrays.asList(1, 2, 3, 4, 1, 2);
@@ -62,34 +62,34 @@ List<Integer> matching = values.stream()
     .collect(Collectors.toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 dropWhile: [3, 4, 1, 2]
 filter:    [3, 4]
 ```
 
-`dropWhile` giữ toàn bộ hậu tố từ vị trí đầu tiên không thỏa mãn điều kiện. `filter` giữ mọi phần tử thỏa mãn điều kiện ở bất kỳ vị trí nào và loại bỏ các phần tử không thỏa mãn ở toàn bộ stream.
+`dropWhile` keeps the entire suffix starting from the first position that fails the condition. `filter` keeps every element satisfying the condition at any position and removes non-matching elements across the entire stream.
 
-Chọn `dropWhile` khi yêu cầu là bỏ một đoạn đầu liên tiếp. Chọn `filter` khi yêu cầu là lọc tất cả phần tử theo điều kiện.
+Choose `dropWhile` when the requirement is to discard a contiguous leading segment. Choose `filter` when the requirement is to filter all elements according to a condition.
 
-## 4. Stream không có encounter order
+## 4. Streams Without an Encounter Order
 
-Với stream có encounter order, Java có thể xác định chính xác tiền tố dài nhất cần bỏ. Với stream không có encounter order (unordered stream), không tồn tại một vị trí đầu/cuối có ý nghĩa để xác định tiền tố.
+For a stream with an encounter order, Java can determine the exact longest prefix to discard. For a stream without an encounter order (an unordered stream), there is no meaningful start/end position to define a prefix.
 
-Trong trường hợp unordered, hợp đồng API cho phép `dropWhile` bỏ **một tập con bất kỳ** trong các phần tử thỏa mãn predicate. Kết quả có thể khác nhau giữa các lần chạy hoặc cách thực thi; không được giả định rằng mọi phần tử khớp điều kiện đều bị bỏ hoặc một phần tử cụ thể chắc chắn được giữ.
+In the unordered case, the API contract allows `dropWhile` to discard **any subset** of the elements satisfying the predicate. The result may vary across runs or execution strategies; you must not assume that every matching element will be discarded or that a specific element is guaranteed to be kept.
 
-Ví dụ, `HashSet` không bảo đảm thứ tự duyệt. Nếu tạo stream từ một `HashSet` rồi gọi `dropWhile`, không nên suy luận kết quả dựa trên thứ tự phần tử được viết trong mã nguồn.
+For instance, `HashSet` does not guarantee an iteration order. If you create a stream from a `HashSet` and call `dropWhile`, you should not infer the result based on the order in which elements were written in source code.
 
-Nếu logic cần một tiền tố xác định, hãy dùng nguồn có encounter order và giữ nguyên ràng buộc thứ tự. Không gọi `unordered()` trước `dropWhile` trừ khi chương trình chấp nhận ngữ nghĩa bỏ một tập con không xác định.
+If your logic requires a deterministic prefix, use a source with an encounter order and preserve the ordering constraint. Do not call `unordered()` before `dropWhile` unless the program accepts discarding an unspecified subset.
 
-## 5. Hành vi trong pipeline song song
+## 5. Behavior in Parallel Pipelines
 
-`dropWhile` vẫn có thể dùng với `parallelStream()` hoặc stream đã chuyển sang parallel. Với nguồn có thứ tự, kết quả vẫn phải tuân thủ quy tắc bỏ tiền tố dài nhất theo encounter order.
+`dropWhile` can still be used with `parallelStream()` or a stream switched to parallel. With an ordered source, the result must still obey the rule of discarding the longest prefix according to encounter order.
 
-Để bảo đảm quy tắc này, một pipeline song song có thể phải phối hợp các phần xử lý để xác định ranh giới tiền tố. Vì vậy, `dropWhile` trên ordered parallel stream có thể tốn chi phí đáng kể, đặc biệt khi nguồn lớn hoặc predicate khó xác định ranh giới.
+To guarantee this rule, a parallel pipeline may need to coordinate processing chunks to locate the prefix boundary. Consequently, `dropWhile` on an ordered parallel stream can incur significant overhead, especially when the source is large or the boundary is costly to determine.
 
-Nếu thứ tự không quan trọng đối với nghiệp vụ, gọi `unordered()` có thể nới lỏng ràng buộc encounter order và giúp pipeline song song hoạt động hiệu quả hơn:
+If order does not matter to the business logic, calling `unordered()` can relax the encounter-order constraint and allow the parallel pipeline to operate more efficiently:
 
 ```java
 List<Integer> result = values.parallelStream()
@@ -98,32 +98,32 @@ List<Integer> result = values.parallelStream()
     .collect(Collectors.toList());
 ```
 
-Không dùng kết quả ví dụ unordered để kiểm tra một danh sách đầu ra cố định: tập phần tử bị bỏ được phép thay đổi. Nếu yêu cầu là giữ đúng hậu tố sau tiền tố đầu tiên, không bỏ thứ tự.
+Do not use an unordered example result to assert a fixed output list: the set of discarded elements is permitted to vary. If the requirement is to keep the exact suffix after the first prefix, do not drop ordering.
 
-`sequential()` chỉ yêu cầu pipeline xử lý tuần tự; nó không tự tạo encounter order cho một nguồn vốn unordered. Muốn dựa vào vị trí đầu/cuối, cần một nguồn có thứ tự hoặc chủ động tạo thứ tự bằng thao tác thích hợp trước đó.
+`sequential()` only requests that the pipeline execute sequentially; it does not create an encounter order for an inherently unordered source. To rely on start/end positions, you need an ordered source or must explicitly establish an order with an appropriate upstream operation.
 
-## 6. Tính lazy, stateful và predicate
+## 6. Laziness, Statefulness, and Predicates
 
-Vì là intermediate operation, `dropWhile` không tiêu thụ stream ngay khi được gọi:
+Because it is an intermediate operation, `dropWhile` does not consume the stream immediately when called:
 
 ```java
 Stream<Integer> suffix = values.stream().dropWhile(n -> n < 3);
-// Chưa có terminal operation nên pipeline chưa được thực thi hoàn chỉnh.
+// No terminal operation yet, so the pipeline has not fully executed.
 
 List<Integer> result = suffix.collect(Collectors.toList());
 ```
 
-Đối với ordered stream, thao tác phải tìm được phần tử đầu tiên không thỏa mãn predicate để biết điểm bắt đầu của hậu tố. Khi đã qua ranh giới đó, các phần tử còn lại được chuyển tiếp mà không bị loại chỉ vì chúng lại khớp predicate.
+For an ordered stream, the operation must find the first element that does not satisfy the predicate to know where the suffix begins. Once past that boundary, remaining elements are forwarded without being dropped just because they match the predicate again.
 
-Predicate nên thuần về mặt tác động lên pipeline: không sửa collection nguồn, không thay đổi biến trạng thái dùng chung và không phụ thuộc vào số lần được gọi. Không nên dựa vào thứ tự hoặc số lần gọi predicate để tạo side effect; việc thực thi song song và tối ưu pipeline có thể ảnh hưởng cách các phần tử được xử lý.
+The predicate should be pure with respect to pipeline effects: do not modify the source collection, do not mutate shared state variables, and do not depend on the invocation count. Do not rely on the order or number of predicate invocations to produce side effects; parallel execution and pipeline optimizations can affect how elements are processed.
 
-Với stream vô hạn có thứ tự mà predicate đúng mãi mãi, sẽ không có phần tử đầu tiên sai điều kiện để xác định điểm kết thúc của tiền tố. Một terminal operation cần phần tử ở phía sau tiền tố đó có thể không bao giờ hoàn tất. Ví dụ, `Stream.iterate(0, n -> n + 1).dropWhile(n -> true).findFirst()` không thể tìm thấy phần tử đầu tiên của hậu tố vì predicate luôn đúng và luồng có vô hạn phần tử.
+With an ordered infinite stream where the predicate remains true forever, there is no first element where the condition is false to mark the end of the prefix. A terminal operation that needs elements after that prefix may never terminate. For example, `Stream.iterate(0, n -> n + 1).dropWhile(n -> true).findFirst()` cannot find the first element of the suffix because the predicate is always true and the stream has infinitely many elements.
 
-Ngược lại, nếu phần tử đầu tiên không khớp predicate, phần tử đó thuộc kết quả và pipeline có thể chuyển tiếp từ đầu stream.
+Conversely, if the first element does not match the predicate, that element belongs to the result and the pipeline can forward elements from the start of the stream.
 
-## 7. Ví dụ hoàn chỉnh chạy với Java 9 trở lên
+## 7. Complete Runnable Example for Java 9 and Later
 
-Chương trình sau minh họa tiền tố bị bỏ, trường hợp không bỏ phần tử nào, trường hợp bỏ toàn bộ và sự khác nhau với `filter`.
+The following program demonstrates a discarded prefix, the case where no elements are discarded, the case where all elements are discarded, and the difference from `filter`.
 
 ```java
 import java.util.Arrays;
@@ -158,14 +158,14 @@ public class Main {
 }
 ```
 
-Lưu mã vào tệp `Main.java`, sau đó biên dịch và chạy với JDK 9 trở lên:
+Save the code to `Main.java`, then compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 [3, 4, 1, 2]
@@ -174,18 +174,18 @@ Stdout chính xác:
 [3, 4]
 ```
 
-Giải thích:
+Explanation:
 
-1. `afterPrefix`: bỏ `1`, `2` ở đầu vì chúng nhỏ hơn `3`; giữ phần còn lại bắt đầu từ `3`.
-2. `unchanged`: phần tử đầu tiên là `1`, không nhỏ hơn `1`; không có tiền tố nào cần bỏ.
-3. `empty`: tất cả phần tử đều nhỏ hơn `10`; toàn bộ stream bị bỏ.
-4. `filtered`: chỉ giữ các giá trị từ `3` trở lên ở mọi vị trí, nên hai phần tử `1`, `2` cuối dãy không còn.
+1. `afterPrefix`: discards leading `1`, `2` because they are less than `3`; keeps the remainder starting from `3`.
+2. `unchanged`: the first element is `1`, which is not less than `1`; there is no prefix to discard.
+3. `empty`: every element is less than `10`; the entire stream is discarded.
+4. `filtered`: keeps only values `3` or greater at every position, so the trailing `1`, `2` are excluded.
 
-## 8. Các kiểu Stream nguyên thủy
+## 8. Primitive Stream Types
 
-Java 9 cũng bổ sung `dropWhile` cho `IntStream`, `LongStream` và `DoubleStream`. Cách sử dụng và quy tắc tiền tố tương tự `Stream<T>`, nhưng predicate tương ứng là `IntPredicate`, `LongPredicate` và `DoublePredicate`.
+Java 9 also added `dropWhile` to `IntStream`, `LongStream`, and `DoubleStream`. Usage and prefix rules mirror `Stream<T>`, with corresponding predicates `IntPredicate`, `LongPredicate`, and `DoublePredicate`.
 
-Ví dụ với `IntStream`:
+Example with `IntStream`:
 
 ```java
 int[] result = IntStream.of(1, 2, 3, 4, 1, 2)
@@ -193,24 +193,24 @@ int[] result = IntStream.of(1, 2, 3, 4, 1, 2)
     .toArray();
 ```
 
-Kết quả mảng là `[3, 4, 1, 2]`. Khi dùng ví dụ này, cần import `java.util.stream.IntStream`.
+The resulting array is `[3, 4, 1, 2]`. When using this example, import `java.util.stream.IntStream`.
 
-## 9. Lỗi thường gặp và cách chọn thao tác
+## 9. Common Mistakes and Choosing the Right Operation
 
-- Dùng `dropWhile` với mong muốn lọc toàn bộ stream: các phần tử khớp predicate ở sau ranh giới đầu tiên vẫn được giữ. Dùng `filter` nếu cần lọc mọi vị trí.
-- Nghĩ rằng `dropWhile` bỏ tất cả phần tử khớp predicate: nó chỉ bỏ tiền tố liên tiếp trên ordered stream.
-- Cho rằng phần tử đầu tiên khớp điều kiện sẽ luôn bị bỏ trong unordered stream: API không bảo đảm một tiền tố xác định khi không có encounter order.
-- Dùng `unordered()` nhưng vẫn kỳ vọng một kết quả theo đúng vị trí: thao tác này nới lỏng ngữ nghĩa thứ tự, vì vậy không phù hợp nếu nghiệp vụ cần hậu tố xác định.
-- Dùng predicate có side effect hoặc sửa nguồn: predicate cần non-interfering và stateless để pipeline cho kết quả đáng tin cậy.
-- Mong terminal operation trên stream vô hạn luôn kết thúc: nếu predicate đúng vô hạn và không có ranh giới tiền tố, phần hậu tố không thể bắt đầu.
-- Tạo một terminal operation rồi tiếp tục dùng lại cùng stream: stream đã được tiêu thụ không thể dùng lại; tạo pipeline mới từ nguồn nếu cần xử lý lần nữa.
+- Using `dropWhile` expecting to filter the entire stream: elements matching the predicate after the first boundary are still kept. Use `filter` if you need to filter at every position.
+- Thinking `dropWhile` discards all elements matching the predicate: it only discards the contiguous prefix on an ordered stream.
+- Assuming the first matching element will always be discarded in an unordered stream: the API does not guarantee a deterministic prefix without an encounter order.
+- Calling `unordered()` while still expecting a positionally exact result: this operation relaxes ordering semantics, so it is unsuitable if business logic requires a deterministic suffix.
+- Using a predicate with side effects or source mutations: predicates must be non-interfering and stateless for reliable pipeline results.
+- Expecting a terminal operation on an infinite stream to always finish: if the predicate is infinitely true and there is no prefix boundary, the suffix cannot begin.
+- Calling a terminal operation and then reusing the same stream: a consumed stream cannot be reused; create a new pipeline from the source if you need to process it again.
 
-## 10. Ghi nhớ
+## 10. Summary Notes
 
-1. `dropWhile` có từ Java 9 và là intermediate operation có trạng thái.
-2. Trên ordered stream, nó bỏ tiền tố dài nhất thỏa mãn predicate và giữ toàn bộ phần còn lại.
-3. Các phần tử khớp predicate ở phía sau phần tử đầu tiên không khớp vẫn được giữ.
-4. `filter` kiểm tra toàn bộ stream; `dropWhile` chỉ bỏ phần đầu liên tiếp.
-5. Trên unordered stream, tập phần tử khớp predicate bị bỏ không được xác định thành một tiền tố cụ thể.
-6. Ordered parallel `dropWhile` có thể tốn kém; chỉ dùng `unordered()` khi thứ tự không còn là yêu cầu.
-7. Predicate cần non-interfering và stateless; stream chỉ thực thi khi có terminal operation.
+1. `dropWhile` was introduced in Java 9 and is a stateful intermediate operation.
+2. On an ordered stream, it discards the longest prefix satisfying the predicate and keeps all remaining elements.
+3. Elements matching the predicate after the first non-matching element are still kept.
+4. `filter` checks the entire stream; `dropWhile` only discards the contiguous beginning.
+5. On an unordered stream, the set of matching elements discarded is not defined as a specific prefix.
+6. Ordered parallel `dropWhile` can be expensive; only use `unordered()` when order is no longer required.
+7. Predicates must be non-interfering and stateless; the stream only executes when a terminal operation is invoked.

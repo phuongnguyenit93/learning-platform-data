@@ -1,52 +1,52 @@
-# Kiểm thử và tối ưu — JFR event, metadata và bản ghi không đầy đủ (Java 11+)
+# Testing and Optimization — JFR Events, Metadata, and Incomplete Recordings (Java 11+)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**JDK Flight Recorder (JFR)** giúp lập trình viên và nhóm vận hành điều tra hành vi JVM bằng **sự kiện (events)**. Tuy nhiên, việc một tệp `.jfr` mở thành công, có metadata, hoặc chứa một số sự kiện **không có nghĩa mọi hoạt động mong đợi đều được thu thập đầy đủ**.
+**JDK Flight Recorder (JFR)** helps developers and operations teams investigate JVM behavior using **events**. However, a `.jfr` file opening successfully, containing metadata, or holding some events **does not mean every expected activity was completely captured**.
 
-Trong một cuộc điều tra hiệu năng, lỗi suy luận nguy hiểm thường là:
+During a performance investigation, a dangerous logical fallacy is:
 
-> “Tôi không thấy `jdk.SocketRead` hoặc custom event `demo.Detail` trong recording, vậy hoạt động đó không hề xảy ra.”
+> "I do not see `jdk.SocketRead` or custom event `demo.Detail` in the recording, so that activity never happened."
 
-Nhận định này có thể sai vì **event type chưa được enable, threshold hoặc period đã lọc sự kiện, recording không phủ đúng khoảng thời gian, dữ liệu cũ bị loại theo maxage/maxsize, thông tin stack không được thu, quá tải/lỗi ghi dữ liệu, sai phiên bản schema, hoặc bản ghi bị hỏng/truncated**.
+This conclusion can be false because **the event type was not enabled, a threshold or period filtered events out, the recording did not cover the right time window, older data was evicted due to maxage/maxsize, stack info was not collected, overload/write errors occurred, schema versions mismatched, or the recording was corrupted/truncated**.
 
-Bài học thuộc nhóm **Kiểm thử và tối ưu**, tập trung vào **JFR event, metadata và tính không đầy đủ của bản ghi**; sử dụng API chuẩn **Java 11** vẫn còn áp dụng trên những JDK hiện đại. Các phần chính:
+This lesson belongs to the **Testing and Optimization** group, focusing on **JFR events, metadata, and incomplete recordings**, using standard **Java 11** APIs that remain applicable on modern JDKs. Main topics:
 
-1. Phân biệt bốn lớp chất lượng dữ liệu: **file có đọc được**, **metadata có đúng**, **event có hiện diện**, **coverage có đủ cho câu hỏi nghiên cứu**.
-2. Hiểu các metadata `@Name`, `@Label`, `@Description`, `@Category`, `@DataAmount`, `@StackTrace` và API `EventType`/`ValueDescriptor`.
-3. Phân biệt **event type có metadata** và **event instance thực sự được ghi**.
-4. Biết cách dùng `Recording`, `EventSettings.withThreshold`, `withStackTrace` và `RecordingFile` để tạo và kiểm thử file.
-5. Hiểu những nguyên nhân phổ biến làm recording thiếu events, thiếu fields, thiếu stack hoặc thiếu đoạn thời gian.
-6. Phân biệt **file hợp lệ nhưng coverage thiếu** với **file bị cắt/hỏng không parse được**.
-7. Viết và chạy chương trình `JfrCoverageDemo.java` tương thích **Java 11**, có cả file đầy đủ, file bị lọc events và header JFR bị cắt.
-8. Lập test matrix và runbook khi cần dựa trên JFR để kết luận performance hoặc root cause.
-9. Tối ưu chi phí thu thập JFR mà không đánh đổi dữ liệu quan trọng một cách vô thức.
-10. Tách rõ **điều đã quan sát** và **điều chưa thể chứng minh**.
+1. Distinguish four levels of data quality: **file readability**, **metadata correctness**, **event presence**, and **coverage sufficiency for the investigation question**.
+2. Understand `@Name`, `@Label`, `@Description`, `@Category`, `@DataAmount`, `@StackTrace` metadata and the `EventType`/`ValueDescriptor` APIs.
+3. Distinguish **an event type having metadata** from **an event instance actually being recorded**.
+4. Know how to use `Recording`, `EventSettings.withThreshold`, `withStackTrace`, and `RecordingFile` to produce and test files.
+5. Understand common reasons a recording misses events, fields, stacks, or time ranges.
+6. Distinguish **a valid file with insufficient coverage** from **a truncated/corrupted unparseable file**.
+7. Write and run `JfrCoverageDemo.java` compatible with **Java 11**, covering a full file, a filtered-events file, and a truncated JFR header.
+8. Build a test matrix and runbook when relying on JFR to conclude performance findings or root causes.
+9. Optimize JFR collection overhead without blindly sacrificing critical evidence.
+10. Clearly separate **what was observed** from **what cannot yet be proven**.
 
-**Special Note:** chỉ dùng những API/cách làm vẫn có giá trị. Ví dụ Java có thể compile với `javac --release 11`; không lẫn các API xuất hiện sau Java 11 như `RecordingFile.write(Path, Predicate)` (được bổ sung ở Java 19), không dựa vào các flag thương mại JFR cũ hay giả định tất cả chức năng CLI/JMC đều giống nhau trên mọi JDK.
+**Special Note:** use only knowledge/practices that remain valid today. The Java code compiles with `javac --release 11`; do not mix in post-Java-11 APIs such as `RecordingFile.write(Path, Predicate)` (added in Java 19), do not rely on legacy commercial JFR flags, and do not assume all CLI/JMC features behave identically across every JDK.
 
 ---
 
-## 1. Bốn mức “đầy đủ” cần phân biệt
+## 1. Four Levels of "Completeness" to Distinguish
 
-Một file JFR có thể **hợp lệ về mặt cấu trúc** nhưng **không đủ để trả lời câu hỏi nghiệp vụ**. Hãy đánh giá theo nhiều lớp:
+A JFR file can be **structurally valid** yet **insufficient to answer a business question**. Evaluate across multiple layers:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ PASS | Giới hạn |
+| Inspection Layer | Question | PASS Example | Limitation |
 | --- | --- | --- | --- |
-| **1. File integrity / readability** | File có đúng định dạng JFR và parser đọc được không? | `new RecordingFile(file)` rồi đọc hết events thành công | Không chứng minh đủ mọi events đã xảy ra |
-| **2. Metadata / schema** | Tên type, tên field, type, labels, units có như mong đợi không? | `demo.Request`, field `bytes` có `@DataAmount(BYTES)` | Schema có thể hiện diện dù không có instance được ghi |
-| **3. Observed events** | Những event instances nào thực sự tồn tại trong file? | Có 1 `demo.Request` và 1 `demo.Detail` | Không chứng minh mọi event được tạo đều đến được file |
-| **4. Coverage / fitness for purpose** | File đã phủ **đúng process, thời gian, settings, request và nguồn bằng chứng** chưa? | Có đủ begin/end/business IDs theo contract, trong time window cần xét | Cần đối chiếu với nguồn ngoài JFR, như metrics/traces/logs |
+| **1. File integrity / readability** | Is the file valid JFR format and readable by the parser? | `new RecordingFile(file)` reads all events cleanly | Does not prove all expected events were captured |
+| **2. Metadata / schema** | Are type names, field names, types, labels, and units as expected? | `demo.Request`, field `bytes` has `@DataAmount(BYTES)` | Schema can appear even when zero instances were recorded |
+| **3. Observed events** | Which event instances actually exist in the file? | 1 `demo.Request` and 1 `demo.Detail` present | Does not prove every emitted event reached the file |
+| **4. Coverage / fitness for purpose** | Did the file cover **the right process, time, settings, requests, and evidence sources**? | All begin/end/business IDs per contract within the target time window | Requires cross-checking external sources like metrics/traces/logs |
 
-**File parse thành công ≠ recording đầy đủ.** Parser xác minh cấu trúc/format đủ để đọc; nó không thể biết một request đã xảy ra ngoài thời gian thu, event đã bị threshold loại hay một parent event chưa từng được commit.
+**File parses cleanly ≠ complete recording.** The parser verifies structural/format readability; it cannot know whether a request ran outside the capture window, an event was filtered by threshold, or a parent event was never committed.
 
-**Metadata hiện diện ≠ event đã xảy ra.** `RecordingFile.readEventTypes()` cho biết những **event types được mô tả trong recording**. Để biết có bao nhiêu instances, phải **đếm các `RecordedEvent`** theo tên type và time window.
+**Metadata present ≠ event occurred.** `RecordingFile.readEventTypes()` reports the **event types described in the recording**. To know instance counts, you must **count `RecordedEvent`s** by type name and time window.
 
-**Không có event ≠ không có hoạt động.** Khi phân tích incident, nên dùng trạng thái như **INSUFFICIENT_EVIDENCE / UNKNOWN_COVERAGE** thay vì tự biến count=0 thành một kết luận nhân quả.
+**Missing event ≠ no activity.** During incident analysis, use states such as **INSUFFICIENT_EVIDENCE / UNKNOWN_COVERAGE** instead of turning `count=0` into a causal claim.
 
-## 2. Event metadata là gì và vì sao cần kiểm thử?
+## 2. What Is Event Metadata and Why Test It?
 
-Một custom JFR Event có **schema** mô tả ý nghĩa của những giá trị được ghi:
+A custom JFR Event has a **schema** describing the meaning of recorded values:
 
 ```java
 @Name("demo.Request")
@@ -66,162 +66,162 @@ static final class Request extends Event {
 }
 ```
 
-Đây là đoạn khai báo **nằm trong một outer class**. Mã hoàn chỉnh runnable nằm ở phần 8.
+This declaration belongs **inside an outer class**. The complete runnable program appears in Section 8.
 
-### Các annotation chính
+### Key Annotations
 
-| Annotation | Công dụng | Kiểm tra |
+| Annotation | Purpose | Verification |
 | --- | --- | --- |
-| `@Name("demo.Request")` | Tên định danh type dùng khi enable/filter | `EventType.getName()` |
-| `@Label("Business request")` | Nhãn dễ đọc | `EventType.getLabel()` |
-| `@Description` | Mô tả ý nghĩa/điều kiện ghi | `EventType.getDescription()` |
-| `@Category` | Nhóm event theo danh mục | `EventType.getCategoryNames()` |
-| `@DataAmount(BYTES)` | Field `long` mang đơn vị bytes | `ValueDescriptor.getContentType()` / `getAnnotation(DataAmount.class)` |
-| `@StackTrace(true)` | **Default** về việc thu stack | Có thể bị override qua `EventSettings` |
+| `@Name("demo.Request")` | Type identifier used when enabling/filtering | `EventType.getName()` |
+| `@Label("Business request")` | Human-readable label | `EventType.getLabel()` |
+| `@Description` | Describes semantics/recording conditions | `EventType.getDescription()` |
+| `@Category` | Groups events by category | `EventType.getCategoryNames()` |
+| `@DataAmount(BYTES)` | `long` field carrying byte units | `ValueDescriptor.getContentType()` / `getAnnotation(DataAmount.class)` |
+| `@StackTrace(true)` | **Default** for stack capture | Can be overridden via `EventSettings` |
 
-**Chú ý:** metadata là thông tin mô tả. `@DataAmount(BYTES)` **không** biến 4096 bits thành 512 bytes; code phải ghi **đúng raw value theo unit**. `@StackTrace(true)` là default; recording có thể bật/tắt stack riêng và field `getStackTrace()` vẫn có thể là `null`.
+**Note:** metadata is descriptive. `@DataAmount(BYTES)` does **not** convert 4096 bits into 512 bytes; code must record **exact raw values matching the unit**. `@StackTrace(true)` is only a default; a recording can toggle stack capture separately, and `getStackTrace()` can still return `null`.
 
-### Vì sao phải kiểm tra metadata trước khi đọc field?
+### Why Validate Metadata Before Reading Fields?
 
-Một consumer viết:
+A consumer writing:
 
 ```java
 long bytes = event.getLong("bytes");
 ```
 
-chỉ đúng khi type đang xét có field `bytes` tương ứng kiểu `long`. Nếu bạn cố đọc field không tồn tại hoặc sai type, consumer có thể ném `IllegalArgumentException`; nếu code đơn giản bỏ lỗi đó, bản phân tích sẽ mất dữ liệu mà không được thông báo.
+works only if that event type has a `bytes` field of type `long`. Reading a nonexistent or wrong-typed field throws `IllegalArgumentException`; if code silently swallows that error, the analysis loses data without warning.
 
-Cách phòng ngừa:
+Safeguards:
 
-- Lọc theo `event.getEventType().getName()`.
-- Kiểm tra schema qua `EventType.getFields()` hoặc `event.hasField("bytes")`.
-- Kiểm tra `ValueDescriptor.getTypeName()`, `getContentType()` và annotation unit nếu kết quả được dùng để tính toán.
-- Không hardcode **numeric event type ID** như định danh ổn định giữa các JVM/recording files.
-- Version schema rõ ràng khi đổi field name, units hay meaning của events.
+- Filter by `event.getEventType().getName()`.
+- Verify schema via `EventType.getFields()` or `event.hasField("bytes")`.
+- Check `ValueDescriptor.getTypeName()`, `getContentType()`, and unit annotations when values drive calculations.
+- Never hardcode **numeric event type IDs** as stable identifiers across JVMs or recording files.
+- Explicitly version schemas when changing field names, units, or event semantics.
 
-### Không gán ý nghĩa sai cho metadata của event đã bị lọc
+### Do Not Misinterpret Metadata of Filtered Events
 
-Một type được JVM định nghĩa/đăng ký và có thể được mô tả trong metadata file, nhưng các event instances của nó có thể không được ghi do settings. Vì vậy **không bao giờ dùng chỉ `readEventTypes()` để khẳng định event đã xảy ra**.
+A type registered with the JVM can appear in file metadata even when zero instances were recorded due to settings. Thus **never use `readEventTypes()` alone to claim an event occurred**.
 
-Ngược lại, nếu file **không** mang một type mong đợi, cũng không thể kết luận ứng dụng không có class ấy: recording có thể chưa bật, chạy sai JVM, hoặc không có dữ liệu trong giai đoạn tương ứng.
+Conversely, if a file **lacks** an expected type, you cannot conclude the application lacks that class: the recording may not have enabled it, may have run on a different JVM, or no events occurred in that interval.
 
-## 3. Các nguyên nhân recording thiếu event dù file hợp lệ
+## 3. Why a Valid Recording Can Still Miss Events
 
-### 3.1. Event chưa được enable
+### 3.1. Event Not Enabled
 
-JFR có danh sách type rất phong phú; không nhất thiết tất cả đều bật trong mỗi profile. Recording có thể bật custom `demo.Request` nhưng không bật `demo.Detail`, hoặc không bật `jdk.SocketRead`.
+JFR contains many event types; not all are enabled in every profile. A recording might enable custom `demo.Request` while disabling `demo.Detail` or `jdk.SocketRead`.
 
 ```java
 recording.enable(Request.class).withThreshold(Duration.ZERO);
-// Nếu ứng dụng muốn thu Detail, cần enable type theo settings phù hợp.
+// If the application wants Detail, enable that type with appropriate settings.
 ```
 
-Đây là đoạn minh họa, cần `Recording recording` và class `Request`.
+This is an illustrative snippet requiring `Recording recording` and class `Request`.
 
-**Hậu quả:** business request xảy ra thật, nhưng event type không được enable → không có instance trong file.
+**Consequence:** the business request genuinely ran, yet the event type was disabled → zero instances in the file.
 
-### 3.2. Event bị lọc bởi threshold
+### 3.2. Event Filtered by Threshold
 
-Với **duration events**, `EventSettings.withThreshold(Duration)` có thể loại những events có duration nhỏ hơn ngưỡng:
+For **duration events**, `EventSettings.withThreshold(Duration)` drops events shorter than the threshold:
 
 ```java
 recording.enable(Detail.class)
         .withThreshold(Duration.ofDays(1));
 ```
 
-Nếu một `Detail` chạy 15ms, nó **không đáp ứng threshold 1 ngày**, nên không được ghi trong fixture. Đây là **file đúng định dạng** nhưng **không có event instance `Detail`**.
+If a `Detail` runs for 15 ms, it **does not meet the 1-day threshold**, so it is omitted from the fixture. This produces a **well-formed file** with **zero `Detail` event instances**.
 
-**Điểm quan trọng:** `detail.commit()` được gọi trong source code **không có nghĩa** event luôn tồn tại trong file. Settings là phần của contract thu thập.
+**Crucial point:** calling `detail.commit()` in source code **does not guarantee** the event appears in the file. Settings are part of the capture contract.
 
-Tương tự, việc dùng `@Threshold` ở event class có thể đặt default; `Recording.enable(...).withThreshold(...)` quyết định settings cụ thể của recording, có thể override default.
+Similarly, `@Threshold` on the event class sets a default; `Recording.enable(...).withThreshold(...)` governs the recording's active settings and can override that default.
 
-### 3.3. Sampling hoặc period không thu mọi occurrence
+### 3.3. Sampling or Periods Do Not Capture Every Occurrence
 
-Những loại events sampled/periodic như CPU/execution samples hoặc allocation samples chỉ cung cấp **mẫu**. Một phương thức không xuất hiện trong execution samples không chứng minh nó không chạy. Không lấy số samples làm **số lần method call chính xác** hoặc total allocated bytes nếu loại event chỉ sampling.
+Sampled/periodic events such as CPU/execution samples or allocation samples provide only **samples**. A method absent from execution samples is not proven never to have run. Never treat sample counts as **exact method call counts** or total allocated bytes when the event is sampled.
 
-Các events periodic phụ thuộc cấu hình `period`; khoảng time window ngắn hơn period có thể không chứa mẫu.
+Periodic events depend on the configured `period`; time windows shorter than the period may contain zero samples.
 
-**Không áp dụng một “sampling rate” tự suy đoán cho mọi JFR event.** Hãy đọc metadata, event settings và JDK docs tương ứng; custom event theo `commit()`, duration event, periodic event và sampled event có semantics khác nhau.
+**Do not assume one guessed "sampling rate" applies to all JFR events.** Read each event's metadata, settings, and JDK docs; `commit()` custom events, duration events, periodic events, and sampled events have distinct semantics.
 
-### 3.4. Recording sai khoảng thời gian
+### 3.4. Recording Covers the Wrong Time Window
 
-Một flow phổ biến:
+A common sequence:
 
 ```text
-12:00:00  Request A bắt đầu
-12:00:01  Request A kết thúc
-12:00:03  JFR recording bắt đầu
-12:00:05  JFR recording dump ra incident.jfr
+12:00:00  Request A starts
+12:00:01  Request A finishes
+12:00:03  JFR recording starts
+12:00:05  JFR recording dumps incident.jfr
 
-File hợp lệ. Request A không nằm trong khoảng được thu.
+File is valid. Request A falls outside the captured window.
 ```
 
-Không có cách nào để `RecordingFile` tái tạo event đã diễn ra **trước khi recording bắt đầu**. Khi viết báo cáo, xác định **actual start/stop times** của recording và thời gian incident. Đối với dump snapshot của recording đang chạy, không được nhầm **dump time** với **start time**.
+`RecordingFile` has no way to reconstruct events that happened **before the recording started**. In reports, record the recording's **actual start/stop times** alongside the incident window. For live-recording dump snapshots, never confuse **dump time** with **start time**.
 
-### 3.5. Data retention giới hạn bởi `maxage`/`maxsize`
+### 3.5. Data Retention Bounded by `maxage`/`maxsize`
 
-JFR có khả năng giữ dữ liệu theo tuổi và kích thước. `Recording.setMaxAge(Duration)` và `setMaxSize(long)` có thể khiến **những chunks cũ bị loại khỏi disk repository** khi vượt ngưỡng. Snapshot còn đọc được nhưng không chứa lịch sử xa hơn retention.
+JFR supports age- and size-based retention. `Recording.setMaxAge(Duration)` and `setMaxSize(long)` can cause **older chunks to be evicted from the disk repository** when limits are exceeded. The snapshot remains readable, yet omits history beyond retention.
 
 ```java
 recording.setMaxAge(Duration.ofMinutes(5));
 recording.setMaxSize(64L * 1024 * 1024);
 ```
 
-Đoạn minh họa dùng API Java 11. Đây là **giới hạn giữ dữ liệu**, không phải “cố gắng giữ đủ 5 phút mọi event trong mọi workload”. Với event volume cao và maxsize nhỏ, effective history có thể ngắn hơn mong đợi. Không để retention vô hạn trên production nếu storage không được quản trị.
+This snippet uses Java 11 APIs. This is a **retention cap**, not a promise to "retain 5 full minutes of every event under any workload". With high event rates and small `maxsize`, effective history can be much shorter. Never leave retention unbounded in production without managed storage.
 
-### 3.6. Disk/memory buffers, crash và data loss
+### 3.6. Disk/Memory Buffers, Crashes, and Data Loss
 
-JFR thu dữ liệu qua buffers/chunks. Trong một số sự cố, phần dữ liệu còn ở memory buffers **chưa kịp được ghi ra file**; crash, power loss, IO errors hoặc repository constraints có thể khiến các khoảng thời gian không còn đầy đủ. Một số runtime/công cụ có thể phát hiện/báo mất dữ liệu, nhưng **không mặc định mọi missing event đều có marker chính xác để suy ra được**.
+JFR collects data through buffers/chunks. During certain failures, data sitting in memory buffers may **not yet be flushed to disk**; crashes, power loss, I/O errors, or repository constraints can leave gaps. Some runtimes/tools can detect or report lost data, yet **do not assume every missing event leaves an exact diagnostic marker**.
 
-Nếu người dùng gửi một file sau sự cố:
-- Hỏi file được tạo bằng **dump thường, dump-on-exit, crash recovery hay copy thủ công**.
-- Kiểm tra JVM logging, disk write errors, thời điểm dump và repository/chunks còn lại.
-- Kiểm tra file có parse được, có metadata/events trong từng interval không.
-- Đối chiếu sequence/expected counts với application logs/metrics.
-- Không coi một file parse được là bằng chứng tất cả buffers đều đã flush.
+When someone sends a file after an incident:
+- Ask whether it was produced via **normal dump, dump-on-exit, crash recovery, or manual copy**.
+- Check JVM logs, disk write errors, dump timestamp, and remaining repository/chunks.
+- Verify whether the file parses and has metadata/events in each interval.
+- Cross-check sequences/expected counts against application logs/metrics.
+- Never treat a readable file as proof that all buffers flushed.
 
-### 3.7. Event chưa được commit
+### 3.7. Event Not Committed
 
-Custom event chỉ ghi khi logic ứng dụng thực sự **commit** trong điều kiện settings phù hợp. Ví dụ code:
+A custom event is recorded only when application logic actually calls **commit** under matching settings. Code example:
 
 ```java
 Request event = new Request();
 event.begin();
 doOperation();
 event.end();
-// Thiếu event.commit()
+// Missing event.commit()
 ```
 
-Đây là đoạn minh họa (các class/method cần định nghĩa). **Không có `commit()`** thì không nên mong event instance tồn tại trong file. Trong failure path, nếu code thoát trước `commit`, dữ liệu cũng có thể thiếu.
+This is an illustrative snippet (classes/methods to be defined). **Without `commit()`**, expect zero event instances in the file. On failure paths, exiting before `commit` also loses data.
 
-Với production, nên đặt `end/commit` trong `finally` khi phù hợp, đồng thời xử lý outcome/error code và tránh logging dữ liệu nhạy cảm.
+In production, place `end/commit` in `finally` where appropriate, recording outcome/error codes while avoiding sensitive data.
 
-### 3.8. Sai JVM hoặc sai service instance
+### 3.8. Wrong JVM or Service Instance
 
-Một request có thể được gateway gửi tới service instance khác với JVM đang ghi JFR. Không ghép hai recordings chỉ vì thread ID hoặc timestamp giống nhau; **thread ID chỉ có ý nghĩa trong phạm vi JVM**. Luôn ghi provenance: service, instance/node, JDK version, PID nếu phù hợp, recording ID/name và time range.
+A gateway may route a request to a different service instance than the JVM running JFR. Never correlate two recordings solely by thread ID or matching timestamps; **thread IDs are meaningful only within a single JVM**. Always record provenance: service, instance/node, JDK version, PID if relevant, recording ID/name, and time range.
 
-## 4. Ba trạng thái file JFR không nên trộn lẫn
+## 4. Three JFR File States Not to Confuse
 
-| Trạng thái | Ví dụ | Consumer quan sát | Kết luận đúng |
+| State | Example | Consumer Observes | Right Conclusion |
 | --- | --- | --- | --- |
-| **Đọc được, đủ dữ liệu yêu cầu** | Có `demo.Request` + `demo.Detail` trong fixture | Parse PASS, schema PASS, counts PASS | Đủ cho contract test này |
-| **Đọc được, thiếu event instance** | `demo.Detail` bị threshold 1 ngày lọc | Parse PASS, schema Request PASS, Detail count 0 | File hợp lệ nhưng **coverage không đủ** nếu cần Detail |
-| **File bị cắt/hỏng** | Chỉ còn 16 bytes đầu của file .jfr | Constructor/parser từ chối bằng `IOException` trong fixture | Không thể dùng file như recording hợp lệ; cần bản khác/chunks/backup |
+| **Readable, has required data** | `demo.Request` + `demo.Detail` present in fixture | Parse PASS, schema PASS, counts PASS | Sufficient for this contract test |
+| **Readable, missing event instance** | `demo.Detail` filtered by 1-day threshold | Parse PASS, Request schema PASS, Detail count 0 | File is valid, yet **coverage is insufficient** if Detail is required |
+| **Truncated/corrupted file** | Only first 16 bytes of `.jfr` file | Constructor/parser rejects with `IOException` in fixture | Cannot use file as valid recording; obtain another copy/chunks/backup |
 
-**Phân biệt rõ:**
-- “Metadata thiếu” là câu hỏi về **schema**, không tự động là lỗi binary file.
-- “Event thiếu” là câu hỏi về **occurrences và coverage**; file vẫn có thể hoàn toàn hợp lệ.
-- “File lỗi” là câu hỏi về **format/IO** và khả năng đọc. Một file bị cắt ở vùng khác có thể dẫn tới lỗi ở giai đoạn khác, hoặc chứa một số chunks vẫn đọc được tùy công cụ/version; **không được khẳng định mọi truncation đều báo giống nhau**.
+**Distinguish clearly:**
+- "Missing metadata" is a **schema** question, not automatically a binary file corruption.
+- "Missing events" is an **occurrences and coverage** question; the file may still be completely valid.
+- "Broken file" is a **format/I/O** readability question. A file truncated elsewhere can fail at a different stage or still yield some readable chunks depending on tool/version; **never claim all truncations fail identically**.
 
-### Parser không phải công cụ kiểm toán đầy đủ
+### The Parser Is Not a Full Audit Tool
 
-`RecordingFile.readAllEvents(file)` hoặc `RecordingFile.readEvent()` đọc những events **hiện diện trong file**, không có cách biết “ứng dụng định phát 10.000 events nhưng thực ra chỉ có 9.998” nếu không có nguồn dữ liệu mong đợi từ bên ngoài hoặc sequence/correlation protocol do bạn thiết kế.
+`RecordingFile.readAllEvents(file)` or `RecordingFile.readEvent()` reads events **present in the file**, with no way to know "the app intended to emit 10,000 events yet only 9,998 arrived" without external expected counts or an application-designed sequence/correlation protocol.
 
-Vì vậy test tốt cần **expected event contract**, không chỉ “file có hơn 0 events”.
+Thus strong tests require an **expected event contract**, not merely "file has > 0 events".
 
-## 5. API Java 11 cần dùng để kiểm thử
+## 5. Java 11 APIs Needed for Testing
 
-### 5.1. Tạo recording có kiểm soát
+### 5.1. Creating a Controlled Recording
 
 ```java
 try (Recording recording = new Recording()) {
@@ -234,23 +234,23 @@ try (Recording recording = new Recording()) {
             .withoutStackTrace();
 
     recording.start();
-    // Sinh events qua begin/end/commit.
+    // Emit events via begin/end/commit.
     recording.stop();
     recording.dump(file);
 }
 ```
 
-Đây là đoạn minh họa, cần class `Request/Detail` và biến `Path file`. Chương trình đầy đủ ở phần 8 khai báo tất cả.
+This is an illustrative snippet requiring `Request/Detail` classes and `Path file`. The complete program in Section 8 defines all of them.
 
-- `setToDisk(true)` yêu cầu recording lưu dữ liệu theo disk repository; cần quyền ghi và đủ disk.
-- `enable(Class)` chọn đúng custom event type.
-- `withThreshold(Duration.ZERO)` giảm nguy cơ fixture ngắn bị lọc.
-- `withStackTrace/withoutStackTrace` điều khiển thu stack cho type.
-- `start/stop/dump` xác lập một time window kiểm soát và xuất file.
+- `setToDisk(true)` configures the recording to persist to the disk repository; requires write permission and disk space.
+- `enable(Class)` selects the specific custom event type.
+- `withThreshold(Duration.ZERO)` reduces the risk of short fixtures being filtered out.
+- `withStackTrace/withoutStackTrace` toggles stack capture per type.
+- `start/stop/dump` bounds a controlled time window and writes the file.
 
-**Không đánh đồng** `Recording.dump(file)` với dừng recording: API cho phép dump khi recording đang chạy; trong fixture, ta chủ động gọi `stop` trước `dump` để có một bản chụp ổn định.
+**Do not equate** `Recording.dump(file)` with stopping a recording: the API allows dumping while active; in the fixture, we intentionally call `stop` before `dump` to capture a stable snapshot.
 
-### 5.2. Đọc metadata qua `readEventTypes()`
+### 5.2. Reading Metadata via `readEventTypes()`
 
 ```java
 try (RecordingFile reader = new RecordingFile(file)) {
@@ -265,9 +265,9 @@ try (RecordingFile reader = new RecordingFile(file)) {
 }
 ```
 
-Đoạn minh họa cần `Path file` và imports. `readEventTypes()` chỉ cho biết những **schema mô tả trong file**. **Để biết instance count phải đọc events**.
+Illustrative snippet requiring `Path file` and imports. `readEventTypes()` lists only **schemas described in the file**. **To determine instance counts, you must read events**.
 
-### 5.3. Đọc từng event và đếm thực tế
+### 5.3. Reading Events One by One and Counting
 
 ```java
 try (RecordingFile reader = new RecordingFile(file)) {
@@ -275,35 +275,35 @@ try (RecordingFile reader = new RecordingFile(file)) {
         RecordedEvent e = reader.readEvent();
         String name = e.getEventType().getName();
         if ("demo.Request".equals(name)) {
-            // Đọc dữ liệu an toàn, tăng request count.
+            // Safely read fields, increment request count.
         }
     }
 }
 ```
 
-Không gọi `readEvent()` sau khi `hasMoreEvents() == false`, vì API có thể ném `EOFException`. Ngoài ra có thể có `IOException` nếu file hỏng hoặc gặp lỗi IO khi đang đọc.
+Never call `readEvent()` when `hasMoreEvents() == false`, as the API may throw `EOFException`. `IOException` can also occur if the file is corrupted or hits an I/O error mid-read.
 
-### 5.4. Khi nào dùng `readAllEvents()`?
+### 5.4. When to Use `readAllEvents()`?
 
-`RecordingFile.readAllEvents(Path)` thuận tiện cho file test **nhỏ**. Javadoc Java 11 lưu ý phương thức này **không được thiết kế để đọc file lớn**. File nhiều gigabytes có thể làm đầy heap consumer nếu cố load toàn bộ vào List.
+`RecordingFile.readAllEvents(Path)` is convenient for **small** test files. The Java 11 Javadoc warns it is **not intended for reading large files**. Multi-gigabyte files can exhaust the consumer's heap if loaded entirely into a `List`.
 
-Với file lớn, nên dùng `hasMoreEvents/readEvent`, lọc theo type, time window và giữ counters/aggregates; nếu cần index, xây cấu trúc giới hạn memory phù hợp. **Nếu vòng lặp streaming vẫn add mọi event vào List, memory risk vẫn còn.**
+For large files, use `hasMoreEvents/readEvent`, filter by type and time window, and retain counters/aggregates; if indexing is needed, build a memory-bounded structure. **If a streaming loop still adds every event to a `List`, the memory risk remains.**
 
-### 5.5. `RecordedEvent` và null fields
+### 5.5. `RecordedEvent` and Null Fields
 
-Các phương thức hiện hành:
+Current methods:
 - `getEventType().getName()` — event type name.
 - `getStartTime()/getEndTime()/getDuration()` — time interval.
-- `getThread()` — có thể `null`.
-- `getStackTrace()` — có thể `null` nếu không thu stack.
-- `getString("requestId")` / `getLong("bytes")` / `getBoolean("success")` — chỉ khi schema có fields đúng type.
-- `hasField("name")` — kiểm tra trước khi đọc field giữa nhiều schema versions.
+- `getThread()` — may be `null`.
+- `getStackTrace()` — may be `null` if stack capture was disabled.
+- `getString("requestId")` / `getLong("bytes")` / `getBoolean("success")` — only when schema defines fields of matching types.
+- `hasField("name")` — check before reading fields across schema versions.
 
-**Stack null khác event missing.** Một event `demo.Request` có thể được ghi đầy đủ payload nhưng không có stack trace nếu recording tắt stack. Trong test không nên biến “stack unavailable” thành “event missing”; cần hai trạng thái chất lượng riêng.
+**Null stack differs from missing event.** A `demo.Request` event can be recorded with full payload yet lack a stack trace if stack capture was disabled. In tests, never turn "stack unavailable" into "event missing"; track two separate quality indicators.
 
-## 6. Kiểm tra metadata và đơn vị bằng `ValueDescriptor`
+## 6. Validating Metadata and Units with `ValueDescriptor`
 
-Với field:
+Given field:
 
 ```java
 @Label("Payload bytes")
@@ -311,7 +311,7 @@ Với field:
 long bytes;
 ```
 
-Metadata API có thể đọc:
+Metadata API can verify:
 
 ```java
 for (ValueDescriptor field : type.getFields()) {
@@ -326,78 +326,78 @@ for (ValueDescriptor field : type.getFields()) {
 }
 ```
 
-Đây là đoạn minh họa, cần `EventType type`, imports. Bài hoàn chỉnh sẽ kiểm tra các điều kiện này.
+This is an illustrative snippet requiring `EventType type` and imports. The complete program verifies these conditions.
 
-### Vì sao phải validate unit?
+### Why Validate Units?
 
-Một dashboard có thể format bytes theo **MiB** hoặc Mbps theo **bits**; nếu event schema đổi `bytes` thành `bits` mà vẫn giữ tên hoặc metadata cũ, số liệu sẽ bị diễn giải sai dù file parse thành công.
+A dashboard might format bytes as **MiB** or Mbps as **bits**; if an event schema switches `bytes` to `bits` while keeping the same field name or stale metadata, numbers will be misread even though the file parses cleanly.
 
-Tương tự:
-- `@Timespan(Timespan.MILLISECONDS)` cho duration được lưu trong field riêng.
-- `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)` cho timestamp epoch milliseconds.
-- `@Percentage` cho tỉ lệ dạng fraction, ví dụ 0.75 = 75%.
+Similarly:
+- `@Timespan(Timespan.MILLISECONDS)` for durations stored in a custom field.
+- `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)` for epoch-millisecond timestamps.
+- `@Percentage` for fractional ratios, e.g., 0.75 = 75%.
 
-**Annotation không tự convert raw values.** Đây là một loại **data-quality** cần test độc lập với event count.
+**Annotations do not auto-convert raw values.** This is a **data-quality** check that must be tested independently of event counts.
 
-### Schema có thể đổi giữa JDK/app versions
+### Schemas Can Change Across JDK/App Versions
 
-Built-in JVM event types và fields có thể khác theo JDK/vendor/version. Không assume một field tồn tại từ Java 11 tới mọi bản mới. Với custom events, đổi field name/type/meaning là thay đổi contract của ứng dụng.
+Built-in JVM event types and fields can vary across JDKs/vendors/versions. Never assume a Java 11 field exists identically in every newer release. For custom events, renaming/retyping/redefining a field breaks the application contract.
 
-Khi consumer đọc nhiều file:
-1. Xác định type bằng **tên**.
-2. Lấy fields thực có trong file.
-3. Dùng `hasField/getFields` để kiểm tra schema.
-4. Mapping type/version vào cấu trúc phân tích.
-5. Nếu thiếu required field, báo **SCHEMA_MISMATCH**, không âm thầm gán 0 hoặc empty string.
-6. Với optional field, xử lý null/absence có chủ đích.
-7. Báo JDK/vendor/app version trong kết quả phân tích.
+When a consumer reads multiple files:
+1. Identify types by **name**.
+2. Inspect the actual fields present in the file.
+3. Use `hasField/getFields` to validate schema.
+4. Map type/version into the analysis model.
+5. If a required field is missing, report **SCHEMA_MISMATCH** rather than silently defaulting to 0 or empty string.
+6. For optional fields, handle null/absence deliberately.
+7. Include JDK/vendor/app version in analysis outputs.
 
-## 7. Đặt định nghĩa “recording đủ” thành hợp đồng test
+## 7. Turning "Sufficient Recording" Into a Test Contract
 
-Trước khi viết parser hoặc dashboard, hãy xác định **minimum coverage contract** cho từng use case.
+Before writing a parser or dashboard, define the **minimum coverage contract** for each use case.
 
-Ví dụ fixture:
-- Trong mỗi recording hợp lệ, có đúng **một** `demo.Request` với `requestId="test-001"`.
-- Request có `bytes=4096` và `success=true`.
-- Schema `demo.Request` có `@Label("Business request")`.
-- Field `bytes` có `@DataAmount(BYTES)`.
-- Stack trace của Request được bật và có frames trong fixture.
-- Với mode **full**, có đúng **một** `demo.Detail`.
-- Với mode **filtered**, có đúng **0** `demo.Detail` vì recording đặt threshold một ngày.
-- File header bị cắt phải bị parser từ chối trong phép thử.
-- Không dùng event count của những built-in JVM events khác làm invariant; chúng có thể khác giữa JDKs.
+Fixture example:
+- Every valid recording contains exact **one** `demo.Request` with `requestId="test-001"`.
+- The request has `bytes=4096` and `success=true`.
+- Schema `demo.Request` carries `@Label("Business request")`.
+- Field `bytes` carries `@DataAmount(BYTES)`.
+- Request stack traces are enabled and contain frames in the fixture.
+- In **full** mode, there is exactly **one** `demo.Detail`.
+- In **filtered** mode, there are exactly **0** `demo.Detail` events because the recording sets a 1-day threshold.
+- A truncated-header file must be rejected by the parser in the negative test.
+- Never use counts of unrelated built-in JVM events as invariants; they vary across JDKs.
 
-**Chú ý:** “filtered” ở đây là **thiếu theo chủ đích** để kiểm tra cơ chế, không phải ví dụ corruption. Điều cần khẳng định từ phân tích là **Detail không được ghi trong file**. Chúng ta biết **nguyên nhân trong fixture** vì code tự đặt threshold; khi nhận file bên ngoài, không thể suy ra nguyên nhân đó nếu không có settings/logs chứng minh.
+**Note:** "filtered" here is **intentional omission** to test the mechanism, not corruption. What the analysis proves is that **Detail was not recorded in the file**. We know **the cause in the fixture** because our code set the threshold; on an external file, you cannot infer that cause without settings/logs proving it.
 
-### Status nên dùng trong hệ thống phân tích
+### Statuses to Use in an Analysis System
 
-| Status | Mô tả | Hành động |
+| Status | Description | Action |
 | --- | --- | --- |
-| `READABLE_COMPLETE_FOR_CONTRACT` | File parse PASS, schema/expected events/interval PASS | Tiếp tục phân tích |
-| `READABLE_INCOMPLETE_COVERAGE` | File parse PASS nhưng thiếu required event/time span/sequence | Cảnh báo và tìm nguồn khác |
-| `SCHEMA_MISMATCH` | Required fields/types/units không đúng | Version mapping hoặc sửa producer |
-| `INVALID_OR_UNREADABLE` | Parser báo IOException/unsupported format | Tìm snapshot/chunks/backup đáng tin |
-| `UNKNOWN_COVERAGE` | Không có expected counts/settings/recording interval | Không khẳng định completeness |
-| `PARTIAL_EVIDENCE` | Có data cho một subset, thiếu một số loại | Gắn mức tin cậy và giới hạn kết luận |
+| `READABLE_COMPLETE_FOR_CONTRACT` | File parses PASS, schema/expected events/interval PASS | Proceed with analysis |
+| `READABLE_INCOMPLETE_COVERAGE` | File parses PASS yet lacks required events/time span/sequence | Warn and seek additional sources |
+| `SCHEMA_MISMATCH` | Required fields/types/units mismatch | Version-map or fix producer |
+| `INVALID_OR_UNREADABLE` | Parser throws `IOException`/unsupported format | Find reliable snapshot/chunks/backup |
+| `UNKNOWN_COVERAGE` | Missing expected counts/settings/recording interval | Do not assert completeness |
+| `PARTIAL_EVIDENCE` | Data exists for a subset, missing some types | Attach confidence level and bound conclusions |
 
-Không có một API Java 11 duy nhất `recording.isCompleteForMyBusinessQuestion()`; những statuses này là **quy ước ứng dụng** mà bạn phải tự triển khai.
+No single Java 11 API `recording.isCompleteForMyBusinessQuestion()` exists; these statuses are **application conventions** you must implement yourself.
 
-## 8. Chương trình Java 11 hoàn chỉnh: hai file hợp lệ + một header hỏng
+## 8. Complete Java 11 Program: Two Valid Files + One Corrupted Header
 
-Chương trình `JfrCoverageDemo.java` dùng **JFR API chuẩn từ Java 11**. Nó:
+`JfrCoverageDemo.java` uses **standard Java 11 JFR APIs**. It:
 
-1. Định nghĩa `demo.Request` và `demo.Detail`.
-2. Tạo file **full**: bật cả hai types, threshold bằng 0.
-3. Tạo file **filtered**: Request threshold 0, Detail threshold **1 ngày**, trong khi code vẫn commit Detail ngắn.
-4. Mở mỗi file bằng `RecordingFile`; kiểm tra metadata của Request, unit bytes, business fields, stack và đếm instances.
-5. Tạo một file thứ ba từ **16 bytes đầu** của full file, làm header JFR không đầy đủ.
-6. Xác minh parser từ chối file hỏng bằng `IOException`.
-7. In **10 dòng kết quả ổn định**, sau khi tất cả assertions thành công.
-8. Xóa files tạm khi kết thúc; input hỏng dùng `deleteOnExit()` để tránh lỗi khóa file tạm thời trên Windows sau parse failure.
+1. Defines `demo.Request` and `demo.Detail`.
+2. Creates a **full** file: enables both types with threshold 0.
+3. Creates a **filtered** file: Request threshold 0, Detail threshold **1 day**, while code still commits a short Detail.
+4. Opens each file via `RecordingFile`; checks Request metadata, byte unit, business fields, stack trace, and instance counts.
+5. Creates a third file from the **first 16 bytes** of the full file as an incomplete JFR header.
+6. Verifies the parser rejects the corrupted file with `IOException`.
+7. Prints **10 deterministic result lines** after all assertions pass.
+8. Deletes temporary files on exit; uses `deleteOnExit()` on the corrupted input to avoid transient Windows file-locking errors after parse failure.
 
-**Chỉ chạy trong môi trường test.** Code không chứa dữ liệu cá nhân, không cần database/network và không cần thư viện ngoài JDK.
+**Run only in a test environment.** The code contains no personal data, requires no database/network, and uses no external libraries.
 
-### 8.1. Tệp `JfrCoverageDemo.java`
+### 8.1. File `JfrCoverageDemo.java`
 
 ```java
 import java.io.IOException;
@@ -559,9 +559,9 @@ public final class JfrCoverageDemo {
 }
 ```
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and Running
 
-Lưu tệp chính xác tên `JfrCoverageDemo.java`, rồi chạy trong thư mục riêng:
+Save the file with the exact name `JfrCoverageDemo.java`, then run in a dedicated directory:
 
 ```bash
 java -version
@@ -569,7 +569,7 @@ javac --release 11 -encoding UTF-8 JfrCoverageDemo.java
 java JfrCoverageDemo
 ```
 
-**Output chính xác đã được kiểm thử** (sau khi biên dịch với `--release 11` trên JDK hiện đại):
+**Verified exact output** (after compiling with `--release 11` on a modern JDK):
 
 ```text
 full.requests=1
@@ -584,86 +584,86 @@ truncatedHeaderRejected=true
 allChecks=PASS
 ```
 
-**Đã thực thi kiểm thử thành công**. Toàn bộ assertions đều chạy trước dòng `allChecks=PASS`. Nếu metadata, count, payload, stack hoặc hành vi parse khác điều kiện fixture, chương trình ném exception thay vì trả kết quả giả.
+**Tests executed successfully.** Every assertion runs before `allChecks=PASS`. If metadata, counts, payload, stack trace, or parser behavior violate fixture expectations, the program throws instead of printing fake results.
 
-**Phạm vi xác nhận:** `javac --release 11` chứng minh code sử dụng API/classfile target tương thích Java 11. Phiên thử đã chạy trên **một JDK hiện đại**; nếu hệ thống cam kết runtime Java 11, cần chạy riêng bằng **JDK 11 thực tế** trong CI. Không dùng thành công runtime của JDK mới làm chứng cứ đã chạy runtime JDK 11.
+**Verification scope:** `javac --release 11` proves the code uses Java-11-compatible APIs and classfile targets. The test run executed on a **modern JDK**; if your system commits to a Java 11 runtime, run separately on an **actual JDK 11** in CI. Do not cite a newer JDK runtime pass as proof of running on JDK 11.
 
-### 8.3. Vì sao file filtered vẫn đọc được?
+### 8.3. Why Is the Filtered File Still Readable?
 
-Trong phương thức `record`, cả Request và Detail đều được tạo/commit. Nhưng:
+In `record`, both Request and Detail are created and committed. However:
 
 ```java
 recording.enable(Detail.class)
         .withThreshold(Duration.ofDays(1));
 ```
 
-làm **duration 15ms của Detail** không đáp ứng threshold. Vì vậy:
+causes **Detail's 15 ms duration** to fall below the threshold. Consequently:
 
-- `filtered.requests=1`: Request được lưu.
-- `filtered.details=0`: Detail đã phát trong source nhưng bị lọc khỏi recording.
-- `filtered.schemaValid=true`: metadata Request còn đúng.
-- `filtered.fileReadable=true`: file vẫn hoàn toàn parse được.
+- `filtered.requests=1`: Request is saved.
+- `filtered.details=0`: Detail fired in code, yet was filtered out of the recording.
+- `filtered.schemaValid=true`: Request metadata remains valid.
+- `filtered.fileReadable=true`: the file still parses cleanly.
 
-**Điều KHÔNG thể làm:** chỉ nhìn `filtered.details=0` rồi kết luận “giai đoạn decode không xảy ra”. Trong fixture nó đã xảy ra và đã gọi `commit()`, nhưng bị threshold loại.
+**What you CANNOT do:** look solely at `filtered.details=0` and conclude "the decode stage never ran". In the fixture it ran and called `commit()`, yet was filtered out by the threshold.
 
-### 8.4. Vì sao metadata pass không đủ?
+### 8.4. Why Is Passing Metadata Insufficient?
 
-`full.schemaValid=true` và `filtered.schemaValid=true` kiểm tra:
-- Type `demo.Request` có label `Business request`.
-- Field `bytes` có content type `jdk.jfr.DataAmount`.
-- Annotation xác định đơn vị `BYTES`.
+`full.schemaValid=true` and `filtered.schemaValid=true` check:
+- Type `demo.Request` has label `Business request`.
+- Field `bytes` has content type `jdk.jfr.DataAmount`.
+- Annotation specifies unit `BYTES`.
 
-Điều đó nói **schema Request chính xác**, không phải toàn bộ recording đầy đủ. File filtered vẫn mất Detail. Do vậy phải chạy **hai nhóm assertions độc lập**: schema và event coverage.
+That proves **Request's schema is right**, not that the whole recording is complete. The filtered file still lacks Detail. Thus run **two independent assertion groups**: schema and event coverage.
 
-### 8.5. Vì sao stack được kiểm tra riêng?
+### 8.5. Why Is Stack Presence Checked Separately?
 
-`full.stackPresent=true` và trạng thái tương tự trong file filtered xác nhận Request có stack. Nhưng một event hợp lệ có thể có `getStackTrace()==null` khi stack không được bật hoặc dữ liệu đó không có. Trong production, **stack absent** có thể là một thiếu sót cho phân tích call path, nhưng không nhất thiết là missing event.
+`full.stackPresent=true` and the matching flag in the filtered file confirm Request captured a stack trace. Yet a valid event can have `getStackTrace()==null` when stacks are disabled or unavailable. In production, an **absent stack** may be a gap for call-path analysis without being a missing event.
 
-Không hardcode **số lượng stack frames** hoặc line numbers: chúng có thể thay đổi theo JDK, compiler optimization và call stack của runtime.
+Never hardcode **stack frame counts** or line numbers: they vary with JDK, compiler optimizations, and runtime call stacks.
 
-### 8.6. File hỏng mô phỏng điều gì?
+### 8.6. What Does the Corrupted File Simulate?
 
-Mã dùng:
+The code executes:
 
 ```java
 Files.write(broken,
         Arrays.copyOf(Files.readAllBytes(full), 16));
 ```
 
-Tạo file chỉ giữ 16 byte đầu, không đủ một JFR header hoàn chỉnh. Trong fixture, `RecordingFile` từ chối bằng `IOException`, dẫn đến `truncatedHeaderRejected=true`. Đây là test **parser rejecting corrupted input**.
+This creates a file retaining only the first 16 bytes, short of a complete JFR header. In the fixture, `RecordingFile` rejects it with `IOException`, yielding `truncatedHeaderRejected=true`. This tests **the parser rejecting corrupted input**.
 
-**Không suy rằng:** mọi truncation 16 bytes/16 KiB hoặc mọi tail corruption đều tạo **cùng loại exception**, hoặc rằng một file truncated có thể được “sửa” bằng việc thêm các bytes 0. JFR có chunks và metadata phụ thuộc cấu trúc; phục hồi cần xem tình trạng chunks còn hợp lệ và công cụ đúng version.
+**Do not assume:** that every 16-byte/16-KiB truncation or tail corruption throws **the exact same exception**, or that a truncated file can be "repaired" by appending zero bytes. JFR uses chunks and structural metadata; recovery depends on surviving valid chunks and version-matched tooling.
 
-**Windows lưu ý:** với input JFR header hỏng, một đường parser có thể để file bị khóa ngắn hạn sau exception trong cùng process. Demo dùng `deleteOnExit()` cho file thử lỗi để tránh làm chương trình fail khi dọn tệp ngay lập tức; việc chạy trong thư mục test riêng và xóa sau process exit vẫn là thực hành tốt.
+**Windows note:** on corrupted JFR headers, a parser path can briefly keep the file locked after an exception in the same process. The demo calls `deleteOnExit()` on the corrupted test file to avoid failing immediate cleanup; running in a dedicated test directory and cleaning up on process exit remains good practice.
 
-### 8.7. Vì sao không in file path, bytes hay events của JVM?
+### 8.7. Why Not Print File Paths, Byte Counts, or JVM Events?
 
-Program cố tình in những **invariants ổn định** và không assert:
-- Kích thước file JFR chính xác.
-- PID hoặc timestamp hiện tại.
-- Thứ tự tất cả JVM background events.
-- Count của `jdk.CPULoad`/GC/ThreadSleep mà fixture không kiểm soát.
-- Nội dung stack frames/line numbers.
-- Số bytes file bị buffer vào disk trước khi dump.
+The program deliberately prints **stable invariants** and avoids asserting:
+- Exact JFR file size.
+- Current PID or timestamps.
+- Ordering of all JVM background events.
+- Counts of `jdk.CPULoad`/GC/ThreadSleep outside fixture control.
+- Stack frame contents or line numbers.
+- Bytes buffered to disk prior to dump.
 
-Đây là cách tốt để có test chạy lại đáng tin trên JDK 11+.
+This is a sound pattern for reliable, repeatable tests on JDK 11+.
 
-## 9. File JFR cắt/hỏng và khả năng phục hồi
+## 9. Truncated/Corrupted JFR Files and Recoverability
 
-Khi bạn có file `incident.jfr` không mở được, đừng ngay lập tức **sửa bytes** theo phỏng đoán. Hãy phân biệt:
+When an `incident.jfr` fails to open, never immediately **patch bytes** by guessing. Distinguish:
 
-1. File không tồn tại hoặc quyền đọc bị từ chối.
-2. File có phần mở đầu không phải JFR/bị cắt trong header.
-3. File có format/version không được parser JDK đang dùng hỗ trợ.
-4. File chứa một số chunks hoàn chỉnh và một chunk cuối chưa hoàn chỉnh.
-5. File đọc được nhưng **thiếu các chunks cũ** do retention hoặc snapshot chỉ lấy một khoảng.
-6. JVM/process crash làm buffers/chunks chưa được flush.
+1. File does not exist or read permission denied.
+2. File starts with non-JFR bytes or is truncated inside the header.
+3. File format/version is unsupported by the current JDK's parser.
+4. File contains some complete chunks plus an incomplete trailing chunk.
+5. File is readable yet **misses older chunks** due to retention or a partial snapshot window.
+6. JVM/process crash left buffers/chunks unflushed.
 
-**Hướng xử lý:** lấy thêm snapshot/backup nếu có, lưu bản gốc **read-only**, xem JDK/tool version, kiểm tra GC/JFR/JVM logs và repository còn các chunk files không.
+**Action plan:** obtain extra snapshots/backups if available, keep the original **read-only**, check JDK/tool versions, inspect GC/JFR/JVM logs, and check whether the repository still holds chunk files.
 
-### Công cụ `jfr` hỗ trợ xem file
+### The `jfr` CLI Tool for File Inspection
 
-Với file hợp lệ:
+For valid files:
 
 ```bash
 jfr summary incident.jfr
@@ -671,31 +671,31 @@ jfr metadata incident.jfr
 jfr print --events demo.Request incident.jfr
 ```
 
-- `summary`: các event types/occurrence counts tổng hợp được.
-- `metadata`: schema/type/field annotations theo định dạng tool.
-- `print`: instances thỏa event filter.
+- `summary`: aggregated event types and occurrence counts.
+- `metadata`: schema/type/field annotations in tool format.
+- `print`: instances matching the event filter.
 
-Một file không có `demo.Request` có thể vì ứng dụng không định nghĩa type đó. Đừng coi kết quả filter rỗng là parser lỗi.
+A file lacking `demo.Request` may simply mean the app did not define that type. Never mistake an empty filter output for a parser error.
 
-### `jfr assemble` và chunk recovery
+### `jfr assemble` and Chunk Recovery
 
-Những bản JDK có công cụ `jfr assemble` có thể **ghép các chunk JFR hoàn chỉnh** từ repository thành file phân tích được:
+JDK versions shipping `jfr assemble` can **assemble complete JFR chunks** from a repository into an analyzable file:
 
 ```bash
 jfr assemble /path/to/jfr-repository recovered.jfr
 ```
 
-**Điều kiện:** phải có các **chunk files tương thích và thực sự còn tồn tại**. Lệnh này không thể tạo lại event đã mất vì threshold, chưa commit, sampling hoặc bị ghi đè do retention. Các file chunk chưa hoàn chỉnh như `.part` có thể bị loại khi assemble theo hành vi tool/version.
+**Precondition:** compatible **chunk files must actually still exist**. This command cannot resurrect events dropped by threshold, uncommitted, sampled out, or overwritten by retention. Incomplete chunk files like `.part` may be skipped during assembly depending on tool/version behavior.
 
-Dùng `jfr help assemble` hoặc tài liệu CLI của JDK bạn đang sử dụng; không giả định một cú pháp hoặc khả năng cứu dữ liệu giống nhau trên mọi version. **Không ghi đè nguyên bản** trong lúc thử cứu dữ liệu.
+Check `jfr help assemble` or your JDK's CLI docs; never assume identical syntax or recovery capabilities across versions. **Never overwrite the original** while attempting recovery.
 
-### Bảo mật
+### Security
 
-JFR có thể chứa stack, class/method names, paths, thread names và custom event fields. Chỉ mở file từ **nguồn đáng tin**, giới hạn file size/IO/memory và tránh chia sẻ raw recordings có secrets/PII. Javadoc `RecordingFile` Java 11 khuyến cáo chỉ dùng files đáng tin. Không upload file incident chứa khách hàng lên công cụ bên thứ ba nếu chính sách không cho phép.
+JFR recordings can contain stack traces, class/method names, paths, thread names, and custom event fields. Open files only from **trusted sources**, bound file size/I/O/memory, and avoid sharing raw recordings containing secrets/PII. The Java 11 `RecordingFile` Javadoc advises using only trusted files. Never upload customer incident recordings to third-party tools if policy forbids it.
 
-## 10. Phát hiện thiếu dữ liệu bằng business contract
+## 10. Detecting Missing Data Using a Business Contract
 
-Nếu một request đi qua ba stage A → B → C, custom events có thể ghi:
+If a request passes through three stages A → B → C, custom events can record:
 
 ```text
 demo.RequestStart(requestId=req-42)
@@ -705,101 +705,101 @@ demo.Stage(requestId=req-42, stage=C, seq=3)
 demo.RequestEnd(requestId=req-42, success=true)
 ```
 
-Đây là **một schema minh họa**, không phải tên events có sẵn trong JFR hay output của chương trình ở phần 8.
+This is **an illustrative schema**, not built-in JFR event names or output from the program in Section 8.
 
-Nếu file chỉ có seq=1 và seq=3, có **lỗ hổng coverage** so với contract. Nhưng nguyên nhân có thể là:
-- Event B không được commit vì code path/exception.
-- B bị filtered theo threshold/setting.
-- B được tạo ở **JVM khác**.
-- Recording bị gián đoạn đúng lúc đó.
-- B thực sự không chạy do branch business.
-- Consumer filter không match schema/type B.
-- Event nằm trong chunk đã bị retention loại.
+If a file holds only `seq=1` and `seq=3`, there is a **coverage gap** against the contract. Possible causes include:
+- Event B was never committed due to a code path or exception.
+- B was filtered by threshold/settings.
+- B was emitted in **another JVM**.
+- Recording was interrupted at that moment.
+- B genuinely did not execute due to business branching.
+- Consumer filter missed B's schema/type.
+- Event resided in a chunk evicted by retention.
 
-**Nên tách hai câu hỏi:** “Có thiếu event theo **expected protocol** không?” và “Tại sao thiếu?”. Một gap sequence chứng minh thiếu so với contract **nếu protocol thực sự bảo đảm đủ các seq**, nhưng **không tự xác định root cause**.
+**Separate two questions:** "Are events missing relative to the **expected protocol**?" and "Why are they missing?". A sequence gap proves missingness relative to the contract **if the protocol guarantees every sequence**, yet **does not by itself identify root cause**.
 
-### Provenance manifest hỗ trợ phân tích
+### Provenance Manifest to Aid Analysis
 
-Kèm file hoặc ghi trong hệ thống thu thập:
+Attach to the file or record in the collection system:
 
-| Trường | Ví dụ | Vì sao |
+| Field | Example | Why |
 | --- | --- | --- |
-| Application/service version | `reservation-api 2.5.1` | Biết custom schema |
-| JVM vendor/build | `OpenJDK ...` | Built-in JFR event schema có thể đổi |
-| JVM/process identity | Instance/node/process identifier | Không ghép nhầm file |
-| Recording ID/name | `Incident-2026-...` | Nhận diện snapshot |
-| Start/stop/dump interval | UTC instants | Kiểm tra time coverage |
-| Event settings | enabled/threshold/period/stack trace | Giải thích missing events |
-| Retention | maxage/maxsize, disk mode | Biết dữ liệu cũ có thể bị loại |
-| File size/hash | SHA-256 + byte length | Kiểm tra file bị sửa trong quá trình vận chuyển |
-| Expected counts/IDs | Business-level counters | Đối chiếu coverage |
-| Privacy classification | Data sensitivity / retention owner | Quyền và thời hạn lưu file |
+| Application/service version | `reservation-api 2.5.1` | Identifies custom schema |
+| JVM vendor/build | `OpenJDK ...` | Built-in JFR event schemas can change |
+| JVM/process identity | Instance/node/process identifier | Prevents mixing files |
+| Recording ID/name | `Incident-2026-...` | Identifies snapshot |
+| Start/stop/dump interval | UTC instants | Verifies time coverage |
+| Event settings | enabled/threshold/period/stack trace | Explains missing events |
+| Retention | maxage/maxsize, disk mode | Signals older data may be evicted |
+| File size/hash | SHA-256 + byte length | Verifies transport/storage integrity |
+| Expected counts/IDs | Business-level counters | Cross-checks coverage |
+| Privacy classification | Data sensitivity / retention owner | Access control and retention limits |
 
-**File hash chỉ kiểm tra tính toàn vẹn trong quá trình lưu/chuyển khi đã có hash đúng**. Nó không chứng minh events bị filter trước khi dump đã được ghi. Việc lưu expected business counters cũng cần tránh IDs mang dữ liệu nhạy cảm.
+**A file hash verifies integrity during storage/transfer when you have the reference hash.** It does not prove events filtered prior to dumping were captured. Storing expected business counters must also avoid sensitive IDs.
 
-## 11. Kiểm tra recording time window, threshold và retention
+## 11. Checking Recording Time Window, Thresholds, and Retention
 
-### Thời gian
+### Time
 
-JFR event có `getStartTime()/getEndTime()` dưới dạng `Instant`. Khi phân tích:
-- Lọc events đúng khoảng incident theo UTC.
-- Phân biệt **event duration** với thời gian snapshot file được tạo.
-- Event có thể bắt đầu trước dump và kết thúc sau một mốc filter; cần quy tắc **overlap** chứ không chỉ compare startTime.
-- Khi ghép files từ nhiều JVM, clock skew có thể làm thứ tự hiển thị khác thứ tự nhân quả.
-- Không dùng file order của chunks để kết luận logic nghiệp vụ chạy tuần tự.
+JFR events expose `getStartTime()/getEndTime()` as `Instant`. When analyzing:
+- Filter events to the exact incident range in UTC.
+- Distinguish **event duration** from when the snapshot file was dumped.
+- An event can start before a dump and end after a filter cutoff; use **overlap** rules rather than comparing `startTime` alone.
+- When merging files across JVMs, clock skew can make display order differ from causal order.
+- Never use chunk file order to conclude sequential business execution.
 
 ### Retention
 
-- `Recording.setMaxAge(Duration)`: giới hạn tuổi data ở disk repository.
-- `Recording.setMaxSize(long)`: giới hạn dung lượng data lưu.
-- `setToDisk(false)` có thể chỉ giữ dữ liệu bị giới hạn bởi memory buffers/rolling policies của runtime; không coi nó là khả năng giữ trọn lịch sử.
-- Trong production, `maxage/maxsize` là thiết kế resource, không phải lời hứa “đầy đủ 100%”.
-- Nếu incident xảy ra ngoài retained window, cần tìm những logs/metrics khác chứ không thể suy ra từ file.
+- `Recording.setMaxAge(Duration)`: limits data age in the disk repository.
+- `Recording.setMaxSize(long)`: limits retained data size.
+- `setToDisk(false)` may retain only data bounded by memory buffers/runtime rolling policies; do not mistake it for guaranteed full history.
+- In production, `maxage/maxsize` are resource safeguards, not a "100% complete" promise.
+- If an incident fell outside the retained window, consult other logs/metrics rather than extrapolating from the file.
 
-### Threshold/period/stack
+### Threshold/Period/Stack
 
-- Type enabled nhưng threshold lớn → nhiều duration events không ghi.
-- Periodic event có tần suất lấy mẫu giới hạn → không quan sát mọi instant.
-- Stack trace disabled → events vẫn có thể có payload nhưng thiếu call path.
-- Thay đổi settings trong lúc recording chạy có thể tạo vùng thời gian có mức chi tiết khác nhau.
-- Nhiều recordings cùng một JVM có settings riêng, cần lưu context và hiểu được các cấu hình đang có hiệu lực.
-- Trong perf test, tăng detail/stack có overhead và có thể đổi chính latency muốn đo.
+- Type enabled with a large threshold → many duration events omitted.
+- Periodic event with bounded sampling interval → does not observe every instant.
+- Stack trace disabled → events keep payloads yet lack call paths.
+- Changing settings mid-recording creates time spans with differing detail levels.
+- Multiple concurrent recordings on one JVM have separate settings; save context and understand effective active settings.
+- In performance tests, increasing detail/stack capture adds overhead and can perturb the latency being measured.
 
-**Không dùng cùng một tiêu chí completeness cho tất cả types.** Với `demo.Request` mỗi request cần event, ta có thể so business counters. Với `jdk.ExecutionSample`, chỉ nên kiểm tra sample coverage/period và statistical sufficiency, không so samples với số method calls như thể 1:1.
+**Do not apply the same completeness criteria to all event types.** For `demo.Request`, where every request emits an event, compare against business counters. For `jdk.ExecutionSample`, check sample coverage/period and statistical sufficiency rather than matching samples 1:1 to method calls.
 
-## 12. Tối ưu recording mà không đánh mất bằng chứng quan trọng
+## 12. Optimizing Recording Without Losing Critical Evidence
 
-Mục tiêu không phải “bật tất cả events, threshold 0, stack full vô hạn”; đó là cách dễ tăng CPU, disk, overhead và tăng rủi ro lộ dữ liệu.
+The goal is not "enable every event, threshold 0, unlimited full stacks"; that spikes CPU, disk, overhead, and data-exposure risks.
 
-Một chiến lược theo tầng:
+A tiered strategy:
 
-### Tầng 1 — Baseline ít tốn kém
+### Tier 1 — Low-Overhead Baseline
 
-- Chọn settings phù hợp như `default`.
-- Giữ những JVM health/GC/CPU events cần theo dõi.
-- Thu business events tần suất hợp lý, ít field và hạn chế cardinality.
-- Có retention/disk quota rõ ràng.
-- Ghi metadata contract tối thiểu.
+- Choose appropriate settings such as `default`.
+- Keep core JVM health/GC/CPU events needed for monitoring.
+- Emit business events at reasonable rates with compact fields and bounded cardinality.
+- Enforce explicit retention/disk quotas.
+- Record a minimal metadata contract.
 
-### Tầng 2 — Incident sampling / ngưỡng
+### Tier 2 — Incident Sampling / Thresholds
 
-- Khi có triệu chứng, bật thêm event types/threshold phục vụ câu hỏi hiện tại.
-- Với lock/I/O duration, dùng threshold có ý nghĩa để tránh chi phí volume quá lớn.
-- Với request tail latency, gắn ID an toàn vào **custom slow-request events**.
-- Với CPU sampling, hiểu đó là **statistical evidence**.
-- Với stack trace, bật cho loại event và giai đoạn thật sự cần.
+- When symptoms appear, enable extra event types/thresholds targeting the active question.
+- For lock/I/O durations, use meaningful thresholds to curb volume overhead.
+- For tail latency, attach safe IDs to **custom slow-request events**.
+- For CPU sampling, treat results as **statistical evidence**.
+- Enable stack traces only for event types and phases that truly need them.
 
-### Tầng 3 — Chẩn đoán sâu có thời hạn
+### Tier 3 — Time-Boxed Deep Diagnostics
 
-- Dùng `profile` hoặc cấu hình cụ thể trong thời gian ngắn.
-- Theo dõi overhead của recorder (CPU/disk/memory) so với baseline.
-- Giữ raw file theo policy, giới hạn quyền truy cập.
-- Sau incident, trở lại cấu hình phù hợp.
-- Thực hiện QA về file integrity và coverage trước khi dùng kết quả.
+- Use `profile` or targeted configurations for short windows.
+- Monitor recorder overhead (CPU/disk/memory) against baseline.
+- Store raw files per policy with restricted access.
+- Revert to baseline settings after the incident.
+- Run QA on file integrity and coverage before acting on findings.
 
-### Tối ưu code producer
+### Optimizing Producer Code
 
-Có thể tránh tính payload đắt tiền khi event bị tắt/không qua threshold:
+Avoid computing expensive payload fields when an event is disabled or below threshold:
 
 ```java
 Request event = new Request();
@@ -815,188 +815,188 @@ if (event.shouldCommit()) {
 }
 ```
 
-Đây là **đoạn minh họa**, với `doOperation/safeId/computeObservedBytes` do ứng dụng định nghĩa. Không dùng `shouldCommit()` để thay logic ghi audit bắt buộc: JFR là hệ thống chẩn đoán hiệu năng, không phải nguồn sự thật duy nhất cho compliance/audit/business transactions.
+This is an **illustrative snippet**, with `doOperation/safeId/computeObservedBytes` defined by the application. Never use `shouldCommit()` to replace mandatory audit logging: JFR is a performance diagnostic system, not a sole source of truth for compliance/audit/business transactions.
 
-**Cẩn trọng:** threshold cao có thể tạo khoảng coverage thiếu nếu hệ thống phân tích mong đợi event cho mọi request. Khi muốn đầy đủ 100% business-level audit, dùng một hệ thống transactional/logging đáng tin với semantics phù hợp, không chỉ custom JFR events.
+**Caution:** high thresholds create coverage gaps if downstream analytics expect an event per request. For 100% business-level auditing, use a reliable transactional/logging system with suitable semantics rather than custom JFR events alone.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Pitfalls and How to Handle Them
 
-| Nhận định/lỗi | Vì sao sai | Cách sửa |
+| Assumption / Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “File parse được nên recording đầy đủ” | Parser không kiểm chứng tất cả events mong đợi | Định nghĩa coverage contract và expected counts |
-| “Type có trong metadata nên event đã xảy ra” | Type descriptor khác event instance | Đếm `RecordedEvent` cùng tên |
-| “Không có event thì không có hoạt động” | Có thể disabled/threshold/period/out-of-window | Kiểm tra settings và nguồn ngoài |
-| “`commit()` xong chắc chắn có event” | Settings có thể lọc, recording chưa chạy | Enable/threshold/interval QA |
-| “Stack null nghĩa là event missing” | Stack có thể disabled | Phân biệt payload và stack coverage |
-| “`getThread()==null` nghĩa file lỗi” | JVM-wide events có thể không có thread | Null-safe parsing |
-| “`hasField` không cần vì schema luôn ổn định” | JDK/app versions đổi schema | Kiểm tra metadata/version |
-| “GC event type tồn tại thì GC đã pause” | Metadata không phải occurrence | Xem GC pause events thực và durations |
-| “CPU sample count = method call count” | Sampling không phải full trace | Dùng thống kê, không đếm exact |
-| “Không thấy event là recording hỏng” | File có thể hợp lệ nhưng filter | Phân loại readable-incomplete |
-| “File hỏng header thì phục hồi bằng bytes 0” | JFR binary/chunk metadata phức tạp | Bảo toàn file gốc, tìm chunks/backup |
-| “Mọi truncated file ném cùng lỗi” | Lỗi phụ thuộc nơi bị cắt/tool | Chỉ assert fixture cụ thể |
-| “`jfr assemble` tạo lại events bị threshold lọc” | Chỉ ghép chunks còn tồn tại | Không hứa phục hồi dữ liệu chưa bao giờ ghi |
-| “Không có JFR vì recording đã dump” | Dump không tự stop | Kiểm tra lifecycle và interval |
-| “maxage=5m thì luôn có đủ 5 phút” | maxsize, churn và chunks có thể làm coverage ngắn hơn | Theo dõi thực tế retention |
-| “File lớn cứ readAllEvents” | Có thể OOM consumer | Streaming bằng `hasMoreEvents/readEvent` |
-| “Type ID số giống nhau ở mọi JVM” | Type IDs có thể thay đổi | Dùng event name/schema |
-| “Có stack là biết toàn distributed request” | Stack là call path một thread/event | Dùng explicit trace IDs/context |
-| “JFR luôn flush hết khi JVM crash” | In-memory data/chunks có thể mất | Đối chiếu repository/logs |
-| “Bật tất cả stack/events càng tốt” | CPU/disk/privacy overhead | Cấu hình theo giả thuyết và ngân sách |
-| “JFR thay được business audit trail” | JFR không có semantics transactional exactly-once | Dùng audit/log phù hợp |
-| “Thấy correlation thì chắc nguyên nhân” | Cùng thời gian không chứng minh cause | Đối chiếu thread/stack/metrics/traces |
+| "The file parses, so the recording is complete." | Parser does not verify all expected events | Define coverage contract and expected counts |
+| "The type is in metadata, so the event occurred." | Type descriptor differs from event instance | Count matching `RecordedEvent`s |
+| "No event means no activity." | Could be disabled/threshold/period/out-of-window | Check settings and external sources |
+| "Calling `commit()` guarantees the event is present." | Settings can filter it, or recording wasn't running | Verify enable/threshold/interval |
+| "Null stack means the event is missing." | Stack capture may be disabled | Separate payload and stack coverage |
+| "`getThread()==null` means file corruption." | JVM-wide events can lack a thread | Null-safe parsing |
+| "`hasField` is unneeded because schemas never change." | JDK/app versions evolve schemas | Validate metadata/version |
+| "GC event type exists, so GC paused." | Metadata is not an occurrence | Inspect actual GC pause events and durations |
+| "CPU sample count = method call count." | Sampling is not full tracing | Interpret statistically, not as exact counts |
+| "Missing events mean the recording is corrupted." | File can be valid yet filtered | Classify as readable-incomplete |
+| "Corrupt headers can be fixed by padding zero bytes." | JFR binary/chunk metadata is complex | Preserve original, look for chunks/backups |
+| "All truncated files throw the exact same error." | Error depends on truncation point/tool | Assert only on controlled fixtures |
+| "`jfr assemble` recovers threshold-filtered events." | Only assembles surviving chunks | Never promise recovery of unrecorded data |
+| "Recording stopped because we dumped it." | Dump does not stop recording | Check lifecycle and intervals |
+| "`maxage=5m` always keeps a full 5 minutes." | `maxsize`, churn, and chunks can shorten history | Monitor actual retention |
+| "Just call `readAllEvents` on large files." | Can OOM the consumer | Stream with `hasMoreEvents/readEvent` |
+| "Numeric type IDs match across JVMs." | Type IDs can vary | Key off event name/schema |
+| "A stack trace reveals the entire distributed request." | Stack shows one thread/event call path | Propagate explicit trace IDs/context |
+| "JFR always flushes everything on JVM crash." | In-memory data/chunks can be lost | Cross-check repository/logs |
+| "Turn on all stacks/events just to be safe." | CPU/disk/privacy overhead | Configure by hypothesis and budget |
+| "JFR can replace a business audit trail." | JFR lacks transactional exactly-once semantics | Use proper audit/logging |
+| "Seeing correlation means root cause." | Overlapping time does not prove causation | Correlate threads/stacks/metrics/traces |
 
-## 14. Quy trình điều tra một bản ghi JFR nghi không đầy đủ
+## 14. Investigation Workflow for a Suspected Incomplete JFR Recording
 
-**Bước 1 — Xác định đúng nguồn.** Đúng service JVM, process, node/container, JDK build, khoảng incident? Có thể bạn đang mở file của replica khác.
+**Step 1 — Verify the source.** Correct service JVM, process, node/container, JDK build, incident window? You may be opening a file from another replica.
 
-**Bước 2 — Xác minh định dạng.** Dùng `jfr summary` hoặc `RecordingFile`. Nếu parse lỗi, lưu original, không viết đè và tìm repository chunks/backup. Không mở file không đáng tin.
+**Step 2 — Verify format.** Use `jfr summary` or `RecordingFile`. On parse failure, keep the original read-only and search repository chunks/backups. Never open untrusted files.
 
-**Bước 3 — Xem metadata.** `jfr metadata`/`readEventTypes()`; có expected types, fields và units không? Chú ý JDK/vendor/app schema versions.
+**Step 3 — Inspect metadata.** `jfr metadata`/`readEventTypes()`; are expected types, fields, and units present? Note JDK/vendor/app schema versions.
 
-**Bước 4 — Đếm instances.** Lọc theo `getEventType().getName()`, time window và correlation IDs nếu có. Lập expected/observed table.
+**Step 4 — Count instances.** Filter by `getEventType().getName()`, time window, and correlation IDs if available. Build an expected vs. observed table.
 
-**Bước 5 — Kiểm tra settings.** Enabled, threshold, period, stack setting, recording start/stop, maxage/maxsize, disk mode, JFC profile.
+**Step 5 — Check settings.** Enabled state, threshold, period, stack setting, recording start/stop, maxage/maxsize, disk mode, and JFC profile.
 
-**Bước 6 — Phân biệt thiếu schema và thiếu occurrence.** Cùng một type có thể có metadata nhưng 0 events; hai lỗi cần hướng sửa khác nhau.
+**Step 6 — Separate missing schema from missing occurrences.** A type can appear in metadata with 0 events; the two gaps require different fixes.
 
-**Bước 7 — Kiểm tra writer/producer.** Custom Event có được begin/end/commit? Exception path có bỏ commit? IsEnabled/shouldCommit? Các thread/JVM khác có phát event tương ứng?
+**Step 7 — Inspect the writer/producer.** Did the custom Event run begin/end/commit? Do exception paths skip commit? `isEnabled`/`shouldCommit`? Did other threads/JVMs emit it?
 
-**Bước 8 — Kiểm tra gaps.** Timestamps, sequence numbers, request IDs, chunk intervals; sự kiện có thể bị lọc, retention hoặc crash. Đánh dấu dữ liệu không đủ, không tự điền 0.
+**Step 8 — Check gaps.** Timestamps, sequence numbers, request IDs, chunk intervals; data may be missing due to filtering, retention, or crashes. Flag insufficient data instead of filling in zeros.
 
-**Bước 9 — Đối chiếu hệ thống ngoài JFR.** Tracing, structured logs, counters, metrics, GC logs, incident timeline. JFR là một nguồn bằng chứng, không phải nguồn duy nhất.
+**Step 9 — Correlate external systems.** Distributed tracing, structured logs, counters, metrics, GC logs, incident timelines. JFR is one source of evidence, never the sole source.
 
-**Bước 10 — Chốt kết luận có độ tin cậy.** Ghi observed facts, giả thuyết missing, những settings đã xác minh và giới hạn dữ liệu. Nếu có file không đầy đủ, nêu rõ **câu hỏi nào vẫn trả lời được** và câu hỏi nào phải để UNKNOWN.
+**Step 10 — State confidence-scoped conclusions.** Record observed facts, missingness hypotheses, verified settings, and data limits. On incomplete files, state **which questions can still be answered** and which remain UNKNOWN.
 
-**Bước 11 — Tối ưu có kiểm soát.** Thay threshold/period/stack chỉ khi biết loại sự kiện nào cần; đo lại overhead và coverage trong load test.
+**Step 11 — Optimize safely.** Change thresholds/periods/stacks only once you know which events are needed; re-measure overhead and coverage in load tests.
 
-**Bước 12 — Bảo mật và retention.** File .jfr có thể chứa thông tin nội bộ và nhạy cảm; phân quyền, xóa bản test/backup theo policy, lưu version/hash/traces cần thiết cho tái hiện.
+**Step 12 — Security and retention.** `.jfr` files can hold internal/sensitive details; enforce permissions, delete test/backup files per policy, and keep versions/hashes/traces needed for reproduction.
 
-## 15. Chiến lược kiểm thử tự động và CI
+## 15. Automated Testing and CI Strategy
 
-Cần có nhiều cấp test, thay vì chỉ assert `Files.exists("result.jfr")`:
+Test across multiple layers rather than merely asserting `Files.exists("result.jfr")`:
 
-### A. Positive recording
+### A. Positive Recording
 
-- Custom event type được enable với threshold 0.
-- Producer gọi `commit()`.
-- File parse hoàn toàn.
-- Metadata label/units đúng contract.
-- Đúng event count và raw field values.
-- Stack hiện diện nếu fixture yêu cầu.
-- Thời gian nằm trong recording interval.
+- Custom event type enabled with threshold 0.
+- Producer calls `commit()`.
+- File parses completely.
+- Metadata labels/units match the contract.
+- Exact event counts and raw field values match.
+- Stack trace present if required by fixture.
+- Timestamps fall within the recording interval.
 
-### B. Valid file nhưng filtered event
+### B. Valid File with Filtered Event
 
-- Event type Detail được enable với threshold cực cao.
-- Producer vẫn commit Detail.
-- Recording được dump thành file JFR hợp lệ.
-- Business Request vẫn ghi.
-- Detail count bằng 0.
-- Consumer báo **READABLE_INCOMPLETE_COVERAGE** nếu Detail là required theo contract.
-- Không báo `INVALID_OR_UNREADABLE`.
+- Event type `Detail` enabled with a very high threshold.
+- Producer still commits `Detail`.
+- Recording dumps into a valid JFR file.
+- Business `Request` is still recorded.
+- `Detail` count equals 0.
+- Consumer reports **READABLE_INCOMPLETE_COVERAGE** if `Detail` is contract-required.
+- Never reports `INVALID_OR_UNREADABLE`.
 
-### C. Binary corrupted input
+### C. Binary Corrupted Input
 
-- Tạo file truncated header trong sandbox.
-- `RecordingFile` phải từ chối theo fixture.
-- Code không biến IOException thành danh sách events rỗng.
-- Không sửa file gốc hoặc giả mạo phần dữ liệu thiếu.
-- Test cleanup phải hoạt động trên Windows/Linux khi parser mở file lỗi.
+- Create a truncated-header file in a sandbox.
+- `RecordingFile` must reject per fixture.
+- Code never turns `IOException` into an empty event list.
+- Never modifies original files or fabricates missing data.
+- Test cleanup must work on Windows/Linux after parser errors.
 
-### D. Schema mismatch
+### D. Schema Mismatch
 
-- Thay tên field hoặc loại field ở phiên bản event mới (test riêng có chủ đích).
-- Parser phải phát hiện required field không tồn tại.
-- Không silently substitute 0/empty.
-- Nếu field optional, consumer có chính sách default và metadata validation.
-- Không gán sai đơn vị bytes/milliseconds/percentage.
+- Rename or retype a field in a newer event version (deliberate separate test).
+- Parser must detect the missing required field.
+- Never silently substitute 0 or empty string.
+- For optional fields, consumer enforces a clear default policy and metadata validation.
+- Never misassign bytes/milliseconds/percentage units.
 
-### E. Coverage/time-window test
+### E. Coverage / Time-Window Test
 
-- Ghi event trước start, trong khoảng recording, sau stop — chỉ yêu cầu event được tạo đúng trong window.
-- Nếu recording áp `maxage/maxsize`, đối chiếu được retention window thực.
-- Với multiple JVMs, không join theo thread ID đơn thuần.
-- Với async, truyền correlation ID qua custom stages; đừng kỳ vọng JVM built-in events tự biết request ID.
+- Emit events before start, during recording, and after stop — require only in-window events.
+- When `maxage/maxsize` are set, verify against the effective retention window.
+- Across multiple JVMs, never join solely on thread ID.
+- Across async boundaries, propagate correlation IDs through custom stages; never expect built-in JVM events to carry request IDs automatically.
 
-### F. Performance test
+### F. Performance Test
 
-- Đo overhead bật/tắt stack, threshold, event types dưới cùng workload.
-- Theo dõi CPU, RSS, file size, disk IO và dropped event signals nếu runtime cung cấp.
-- Đảm bảo chính việc thu JFR không làm thay đổi P99 quá nhiều so với mục tiêu đo.
-- Khi load cao, kiểm tra percentiles/coverage thay vì tin mỗi average.
+- Measure overhead with stack/threshold/event-type settings toggled under identical workload.
+- Track CPU, RSS, file size, disk I/O, and dropped-event signals if exposed by runtime.
+- Ensure JFR collection itself does not distort P99 beyond measurement tolerance.
+- Under high load, verify percentiles/coverage rather than trusting averages alone.
 
-### G. Cross-JDK test
+### G. Cross-JDK Test
 
-- Compile target `--release 11` và chạy runtime JDK 11 nếu đó là baseline hỗ trợ.
-- Chạy thêm trên JDK production đang dùng.
-- Không dựa vào events/JFR tools chỉ có trên bản mới nếu mục tiêu là Java 11.
-- Built-in event field schemas có thể khác, nên kiểm tra trước.
-- Dữ liệu binary JFR mới có thể không đọc được bằng reader quá cũ; xác minh compatibility theo producer/consumer versions.
+- Compile targeting `--release 11` and run on JDK 11 runtime if that is a supported baseline.
+- Also test on the production JDK.
+- Avoid events/JFR tools added only in newer versions when targeting Java 11.
+- Built-in event schemas can differ, so check them upfront.
+- Newer JFR binary formats may be unreadable by older readers; verify producer/consumer version compatibility.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1.** `readEventTypes()` có type `demo.Detail`. Có đủ để kết luận Detail đã được ghi ít nhất một lần? **Không**. Cần đọc instances và đếm.
+**Exercise 1.** `readEventTypes()` includes `demo.Detail`. Is that enough to conclude Detail was recorded at least once? **No.** Read instances and count them.
 
-**Bài 2.** File có 1 Request và 0 Detail, parser không báo lỗi. Có chắc file binary hỏng? **Không**. Có thể Detail bị threshold/disabled hoặc không commit.
+**Exercise 2.** File has 1 Request and 0 Detail, with no parser errors. Is the binary file definitely corrupted? **No.** Detail could have been thresholded/disabled or uncommitted.
 
-**Bài 3.** Code gọi `detail.commit()` nhưng recording dùng threshold 1 ngày, event chỉ 15ms. Kết quả? **Không ghi Detail** trong fixture.
+**Exercise 3.** Code calls `detail.commit()` while the recording uses a 1-day threshold and the event lasted 15 ms. Outcome? **No Detail recorded** in the fixture.
 
-**Bài 4.** `full.schemaValid=true` có chứng minh file đủ mọi business events không? **Không**. Schema validation độc lập coverage.
+**Exercise 4.** Does `full.schemaValid=true` prove the file contains all business events? **No.** Schema validation is independent of coverage.
 
-**Bài 5.** `getStackTrace()==null` có nghĩa toàn event không có? **Không**. Event có thể được ghi nhưng stack không được thu.
+**Exercise 5.** Does `getStackTrace()==null` mean the entire event is missing? **No.** The event may be recorded without stack capture.
 
-**Bài 6.** `getLong("bytes")` trên event type không có `bytes` field có an toàn không? **Không**; kiểm tra type/hasField/metadata.
+**Exercise 6.** Is `getLong("bytes")` safe on an event type lacking a `bytes` field? **No**; check type/`hasField`/metadata.
 
-**Bài 7.** `@DataAmount(BYTES)` có tự convert giá trị bits sang bytes không? **Không**.
+**Exercise 7.** Does `@DataAmount(BYTES)` convert bits to bytes automatically? **No.**
 
-**Bài 8.** File bị cắt còn 16 bytes đầu, parser từ chối. Có thể sửa bằng append 0 và tin dữ liệu không mất? **Không**; tìm snapshot hoặc chunks còn hợp lệ.
+**Exercise 8.** A file truncated to its first 16 bytes is rejected by the parser. Can you fix it by appending zeros and trusting zero data loss? **No**; find a valid snapshot or surviving chunks.
 
-**Bài 9.** Có nên gọi `RecordingFile.readAllEvents` trên file hàng GB không? **Không**; dùng streaming/aggregation.
+**Exercise 9.** Should you call `RecordingFile.readAllEvents` on multi-GB files? **No**; use streaming/aggregation.
 
-**Bài 10.** Recording có `maxage=5m` và `maxsize` rất nhỏ. Có chắc đủ toàn bộ 5 phút events không? **Không**. Retention bị ảnh hưởng bởi size và volume.
+**Exercise 10.** A recording sets `maxage=5m` and a tiny `maxsize`. Are you guaranteed all 5 minutes of events? **No.** Retention depends on size and event volume.
 
-**Bài 11.** Request đã kết thúc trước `recording.start()`. Có thể tìm Request trong file này? **Không**, trừ khi có recording khác bắt đầu sớm hơn.
+**Exercise 11.** A request finished before `recording.start()`. Can it be found in this file? **No**, unless another recording started earlier.
 
-**Bài 12.** File có metadata event nhưng 0 instances. Có thể coi không có hoạt động trong ứng dụng? **Không**.
+**Exercise 12.** A file contains event metadata yet 0 instances. Can you conclude the activity never occurred? **No.**
 
-**Bài 13.** `jfr assemble` phục hồi được một event chưa bao giờ được ghi do threshold không? **Không**.
+**Exercise 13.** Does `jfr assemble` recover events dropped by a threshold? **No.**
 
-**Bài 14.** `JFR.dump` có dừng recording không? **Không**. `JFR.stop` mới kết thúc.
+**Exercise 14.** Does `JFR.dump` stop a recording? **No.** `JFR.stop` ends it.
 
-**Bài 15.** Một custom event có requestId từ service A, built-in `jdk.ThreadSleep` có sẵn requestId đó không? **Không**. Cần thread/time và context tự truyền.
+**Exercise 15.** A custom event carries `requestId` from service A; does built-in `jdk.ThreadSleep` automatically carry that `requestId`? **No.** Correlate via thread/time and propagated context.
 
-**Bài 16.** Nếu CPU sampling không ghi method X, có thể kết luận X chưa bao giờ chạy? **Không**, sampling không đếm toàn bộ.
+**Exercise 16.** If CPU sampling never captures method X, can you conclude X never ran? **No**, sampling is not exhaustive counting.
 
-**Bài 17.** Khi schema đổi từ `bytes` sang `payloadBits` nhưng dashboard vẫn đọc bytes, nên làm gì? **Phát hiện SCHEMA_MISMATCH**, xử lý version và unit rõ ràng.
+**Exercise 17.** When schema switches `bytes` to `payloadBits` while the dashboard still reads bytes, what should happen? **Detect `SCHEMA_MISMATCH`**, handling versioning and units explicitly.
 
-**Bài 18.** Tại sao một recording sau crash có thể thiếu events cuối? Dữ liệu có thể còn trong buffers/chunks chưa hoàn tất.
+**Exercise 18.** Why might a post-crash recording miss final events? Data may still sit in unflushed buffers or incomplete chunks.
 
-**Bài 19.** Vì sao không nên bật full stack vô hạn cho mọi event production? CPU/disk/overhead/privacy và retention pressure.
+**Exercise 19.** Why avoid enabling unbounded full stacks on all production events? CPU/disk/overhead/privacy costs and retention pressure.
 
-**Bài 20.** Cần xác nhận gì trước khi khẳng định `0` GC events nghĩa JVM không GC? **Đúng JVM, recording interval, enabled events, settings, thresholds, retention và dữ liệu file**.
+**Exercise 20.** What must be confirmed before claiming `0` GC events means the JVM performed no GC? **Correct JVM, recording interval, enabled events, settings, thresholds, retention, and file integrity**.
 
-### Checklist trước khi tin tưởng bản ghi JFR
+### Checklist Before Trusting a JFR Recording
 
-1. Đúng JDK build và JVM/process/node/time window?
-2. File parse được và không có IO/corruption errors?
-3. Type metadata/fields/units đúng contract?
-4. Event instance counts và IDs được đếm từ file, không suy từ type list?
-5. Enabled/threshold/period/stack settings được xác minh?
-6. Recording start/stop/dump và retention window hợp lệ?
-7. Có kiểm tra `getThread()/getStackTrace()` null?
-8. Cần xử lý missing events như UNKNOWN thay vì no-activity?
-9. Có phương án với file hỏng/header truncated?
-10. Có kiểm soát readAllEvents vs streaming, memory/IO quota?
-11. Có đối chiếu external counters/traces/business events?
-12. Có kiểm tra writer commit/failure paths?
-13. Có theo dõi dropped/lost data signals nếu runtime hỗ trợ?
-14. Có xử lý nhiều JVM/cross-version và schema evolution?
-15. Có thu JFR với overhead/bảo mật chấp nhận được?
-16. Có giữ file gốc, manifest và provenance cho incident?
-17. Đã kiểm thử trên runtime Java 11 thật nếu app cam kết Java 11?
+1. Right JDK build and JVM/process/node/time window?
+2. File parses cleanly with no I/O or corruption errors?
+3. Type metadata/fields/units match the contract?
+4. Event instance counts and IDs counted from events, not inferred from type list?
+5. Enabled/threshold/period/stack settings verified?
+6. Recording start/stop/dump and retention window valid?
+7. Checked for null `getThread()/getStackTrace()`?
+8. Treated missing events as UNKNOWN rather than no-activity?
+9. Handled corrupted/truncated-header files?
+10. Controlled `readAllEvents` vs. streaming and memory/I/O quotas?
+11. Cross-checked external counters/traces/business events?
+12. Audited writer commit/failure paths?
+13. Monitored dropped/lost data signals if supported by runtime?
+14. Handled multi-JVM/cross-version differences and schema evolution?
+15. Collected JFR within acceptable overhead and security budgets?
+16. Preserved original file, manifest, and provenance for the incident?
+17. Tested on an actual Java 11 runtime if the app targets Java 11?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
 - [Oracle Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom events, metadata, recording settings.
 - [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): enable/start/stop/dump, maxage/maxsize/toDisk.
@@ -1005,14 +1005,14 @@ Cần có nhiều cấp test, thay vì chỉ assert `Files.exists("result.jfr")`
 - [Oracle Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): event names/labels/categories/field metadata.
 - [Oracle Java SE 11 — ValueDescriptor](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html): field types/content types/annotations.
 - [Oracle Java SE 11 — DataAmount](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/DataAmount.html): BYTES/BITS content type.
-- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): readEventTypes, hasMoreEvents/readEvent, readAllEvents, IO/format errors and trust warning.
+- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): `readEventTypes`, `hasMoreEvents`/`readEvent`, `readAllEvents`, I/O/format errors, and trust warning.
 - [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): start/end/duration/thread/stack/fields.
-- [Oracle Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): hasField/getString/getLong và typed field access.
-- [Oracle Java SE 25 — JFR consumer package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): API đọc recording vẫn hiện hành.
-- [Oracle Java SE 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): summary/metadata/print/assemble/disassemble, phiên bản tool hiện đại.
-- [Dev.java — JFR parse/print/chunk tools](https://dev.java/learn/jvm/monitoring-troubleshooting/monitoring/jfr/): mô tả chunk files, assemble và giới hạn các fragments không hoàn chỉnh.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR trong OpenJDK từ Java 11.
-- [JDK Mission Control](https://openjdk.org/projects/jmc/): đọc event timeline, stack, CPU, GC và schema.
-- [Oracle Java SE 24 — RecordingFile](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): tham khảo điểm khác biệt API mới (`write(...)` chỉ có từ Java 19, không dùng ở ví dụ Java 11).
+- [Oracle Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `hasField`/`getString`/`getLong` and typed field access.
+- [Oracle Java SE 25 — JFR consumer package](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): recording reader API remains current.
+- [Oracle Java SE 25 — jfr command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): summary/metadata/print/assemble/disassemble, modern tool documentation.
+- [Dev.java — JFR parse/print/chunk tools](https://dev.java/learn/jvm/monitoring-troubleshooting/monitoring/jfr/): chunk files, assemble, and incomplete fragment limits.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR in OpenJDK since Java 11.
+- [JDK Mission Control](https://openjdk.org/projects/jmc/): inspecting event timelines, stacks, CPU, GC, and schemas.
+- [Oracle Java SE 24 — RecordingFile](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reference for newer API differences (`write(...)` added in Java 19; not used in Java 11 examples).
 
-**Kết luận:** **JFR file hợp lệ ≠ event đủ ≠ metadata đúng ≠ coverage đủ cho kết luận**. Muốn dùng JFR để kiểm thử/tối ưu hay điều tra incident, cần xác minh độc lập **cấu trúc file, schema, event instances, settings và time window**. Một event bị threshold lọc tạo ra file hoàn toàn hợp lệ nhưng thiếu bằng chứng; một file header bị cắt có thể không đọc được. Hãy xây coverage contract, kiểm tra bằng `RecordingFile/EventType/ValueDescriptor`, đối chiếu producer và dữ liệu ngoài JFR, đồng thời quản lý sampling, retention, overhead và quyền riêng tư.
+**Conclusion:** **Valid JFR file ≠ complete events ≠ accurate metadata ≠ sufficient coverage for a conclusion**. When using JFR for testing/optimization or incident investigation, independently verify **file structure, schema, event instances, settings, and time windows**. A threshold-filtered event yields a completely valid file lacking evidence; a truncated header makes the file unreadable. Establish a coverage contract, verify with `RecordingFile/EventType/ValueDescriptor`, correlate producer behavior with external data, and manage sampling, retention, overhead, and privacy.

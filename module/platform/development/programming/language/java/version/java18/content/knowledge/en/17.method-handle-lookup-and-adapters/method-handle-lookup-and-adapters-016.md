@@ -1,23 +1,23 @@
-# asVarargsCollector() và asFixedArity(): kiểm soát hành vi varargs thay vì suy đoán như lời gọi Java thường
+# `asVarargsCollector()` and `asFixedArity()`: Controlling Varargs Behavior Explicitly Instead of Guessing From Normal Java Calls
 
-## 1. Bài toán: cùng một kiểu handle, hai cách gọi khác nhau
+## 1. Problem: Same Handle Type, Two Different Invocation Behaviors
 
-Trong Java, dấu `...` ở khai báo phương thức là cú pháp *varargs*. Ví dụ `void log(String... messages)` được biên dịch với tham số cuối có kiểu mảng `String[]`; trình biên dịch Java có thể gom các đối số riêng lẻ vào một mảng tại vị trí gọi.
+In Java, `...` in a method declaration is *varargs* syntax. For instance, `void log(String... messages)` compiles with a trailing `String[]` array parameter; the Java compiler can pack individual arguments into an array at the call site.
 
-Với `java.lang.invoke.MethodHandle`, cần thêm một khái niệm khác: **handle có chế độ nhận số lượng đối số biến thiên** (*variable-arity method handle*, hay *varargs collector*). Các API công khai còn được hỗ trợ trên JDK hiện đại giúp kiểm soát trực tiếp chế độ này:
+With `java.lang.invoke.MethodHandle`, another concept enters: a **variable-arity method handle** (or *varargs collector*). Supported public APIs on modern JDKs let you control this mode directly:
 
-- `asVarargsCollector(arrayType)`: tạo handle có khả năng thu gom các đối số cuối thành mảng khi được gọi theo đường hỗ trợ chuyển đổi số lượng đối số.
-- `asFixedArity()`: lấy phiên bản handle có số tham số cố định; tham số cuối vẫn là mảng nhưng không tự gom các đối số rời.
-- `isVarargsCollector()`: quan sát handle hiện có đang ở chế độ varargs collector hay không.
-- `type()`: kiểm tra `MethodType` của handle, bao gồm tham số cuối là kiểu mảng.
+- `asVarargsCollector(arrayType)`: produces a handle capable of collecting trailing arguments into an array when invoked via paths supporting arity conversion.
+- `asFixedArity()`: obtains a fixed-arity version of the handle; the trailing parameter remains an array, yet no longer collects individual arguments automatically.
+- `isVarargsCollector()`: checks whether the handle is currently in varargs-collector mode.
+- `type()`: inspects the handle's `MethodType`, including the trailing array parameter.
 
-Đây là nội dung **Lookup và adapter** của module `JAVA_VERSION_JAVA18`, nơi người học kiểm chứng hợp đồng `MethodHandle` thay vì suy luận từ cú pháp lời gọi Java thông thường. Java 18 có thay đổi nội bộ Core Reflection qua JEP 416, nhưng quy tắc về kiểu và khả năng thích ứng của MethodHandle trong bài vẫn cần dùng trên các JDK hiện đại.
+This is **Lookup and Adapters** material in module `JAVA_VERSION_JAVA18`, where learners verify the `MethodHandle` contract instead of extrapolating from ordinary Java call syntax. Java 18 changed Core Reflection's internal implementation via JEP 416, yet the `MethodHandle` typing and adaptation rules in this lesson remain applicable on modern JDKs.
 
-**Điều cần nhớ trước tiên:** hai handle có thể cùng `type()` mà khác `isVarargsCollector()`, dẫn đến khả năng gọi bằng `invoke(...)` khác nhau. Phải kiểm tra **kiểu handle**, **chế độ variable arity** và **loại invocation** cùng lúc.
+**First thing to remember:** two handles can share the exact same `type()` while differing in `isVarargsCollector()`, leading to different `invoke(...)` behavior. You must check **handle type**, **variable-arity mode**, and **invocation kind** together.
 
-## 2. Tách ba khái niệm: mảng cuối, varargs collector và cách gọi
+## 2. Separating Three Concepts: Trailing Array, Varargs Collector, and Invocation Kind
 
-Xét phương thức Java:
+Consider the Java method:
 
 ```java
 static String render(String prefix, String[] items) {
@@ -25,45 +25,45 @@ static String render(String prefix, String[] items) {
 }
 ```
 
-Phương thức này **không khai báo `String...`**. Chữ ký JVM của nó vẫn có tham số cuối `String[]`:
+This method **does not declare `String...`**. Its JVM signature still has a trailing `String[]` parameter:
 
 ```text
 render(String, String[]) -> String
 ```
 
-Sau khi lấy handle bằng `findStatic(...)`, kiểu handle là:
+After obtaining a handle via `findStatic(...)`, the handle type is:
 
 ```text
 (String, String[])String
 ```
 
-Ở trạng thái fixed arity, để gọi handle cần một `String` và một **mảng `String[]`**. Chúng ta có thể chuyển handle đó thành varargs collector mà không sửa mã của `render`:
+In fixed-arity state, invoking the handle requires one `String` and one **`String[]` array**. We can turn that handle into a varargs collector without changing `render`'s source code:
 
 ```java
 MethodHandle variable = fixed.asVarargsCollector(String[].class);
 ```
 
-Đối với handle này, một lời gọi thích hợp bằng `invoke(...)` có thể truyền:
+For this handle, an appropriate call using `invoke(...)` can pass:
 
 ```java
-(String) variable.invoke("P", "a", "b"); // gom "a", "b" vào String[]
+(String) variable.invoke("P", "a", "b"); // collects "a", "b" into String[]
 ```
 
-Điểm khác biệt:
+Key distinctions:
 
-| Khái niệm | Câu hỏi giải đáp | Giá trị trong ví dụ |
+| Concept | Question Answered | Value in Example |
 |---|---|---|
-| Tham số cuối là mảng | Handle đích nhận kiểu gì? | `String[]` |
-| `isVarargsCollector()` | Handle có chấp nhận mở rộng số đối số bằng bộ gom mảng không? | `true` sau `asVarargsCollector(...)` |
-| `invoke(...)` | Có được thích ứng kiểu và số đối số theo hợp đồng handle không? | Có thể gom phần dư thành mảng với variable-arity handle |
-| `invokeExact(...)` | Chữ ký tại điểm gọi có trùng **chính xác** `type()` không? | Phải truyền một `String[]` thực sự, không tự gom hai `String` |
-| `asFixedArity()` | Có bỏ khả năng thu gom varargs không? | Có; kiểu vẫn có tham số cuối `String[]` |
+| Trailing parameter is an array | What type does the target handle accept? | `String[]` |
+| `isVarargsCollector()` | Does the handle accept expanding argument counts via an array collector? | `true` after `asVarargsCollector(...)` |
+| `invoke(...)` | Can types and argument count be adapted per handle contract? | Can pack trailing arguments into an array on a variable-arity handle |
+| `invokeExact(...)` | Does the call-site signature match `type()` **exactly**? | Must pass an actual `String[]`; never packs two `String`s automatically |
+| `asFixedArity()` | Does it remove varargs collection capability? | Yes; type still ends with `String[]` |
 
-Vì vậy **có tham số cuối là mảng không đồng nghĩa handle tự nhận các đối số rời**. Và **handle có khả năng varargs cũng không khiến `invokeExact()` tự thu gom đối số**.
+Thus, **having a trailing array parameter does not mean a handle automatically accepts loose arguments**. And **a varargs-capable handle does not make `invokeExact()` collect arguments automatically**.
 
-## 3. Ví dụ đầy đủ: chủ động bật và tắt chế độ varargs
+## 3. Complete Example: Explicitly Enabling and Disabling Varargs Mode
 
-Lưu ví dụ sau thành `VarargsHandleDemo.java`. Mã sử dụng API `java.lang.invoke` và `java.util.Arrays` có sẵn trên các JDK hiện đại.
+Save the following example as `VarargsHandleDemo.java`. The code uses `java.lang.invoke` and `java.util.Arrays` APIs available on modern JDKs.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -72,7 +72,7 @@ import java.lang.invoke.MethodType;
 import java.util.Arrays;
 
 public final class VarargsHandleDemo {
-    // Cố ý khai báo String[], không khai báo String...
+    // Deliberately declare String[], not String...
     public static String render(String prefix, String[] items) {
         return prefix + ":" + Arrays.toString(items);
     }
@@ -86,10 +86,10 @@ public final class VarargsHandleDemo {
         MethodHandle fixed = lookup.findStatic(
                 VarargsHandleDemo.class, "render", signature);
 
-        // Tạo phiên bản hỗ trợ thu gom các đối số cuối.
+        // Create a version supporting trailing-argument collection.
         MethodHandle variable = fixed.asVarargsCollector(String[].class);
 
-        // Đổi lại chế độ fixed arity.
+        // Switch back to fixed-arity mode.
         MethodHandle fixedAgain = variable.asFixedArity();
 
         System.out.println(fixed.type());               // (String,String[])String
@@ -104,66 +104,66 @@ public final class VarargsHandleDemo {
 
         String[] values = {"x", "y"};
 
-        // Fixed arity: truyền đúng mảng String[].
+        // Fixed arity: pass an exact String[] array.
         String a = (String) fixed.invokeExact("P", values);
         System.out.println(a); // P:[x, y]
 
-        // Variable arity + invoke: thu gom hai String riêng lẻ.
+        // Variable arity + invoke: collects two individual Strings.
         String b = (String) variable.invoke("P", "a", "b");
         System.out.println(b); // P:[a, b]
 
-        // Không có đối số sau prefix: thu gom thành String[] rỗng.
+        // No arguments after prefix: collects into an empty String[].
         String c = (String) variable.invoke("P");
         System.out.println(c); // P:[]
 
-        // Khi điểm gọi truyền String[] đúng kiểu, dùng mảng sẵn có.
+        // When call site passes matching String[], uses existing array.
         String d = (String) variable.invokeExact("P", values);
         System.out.println(d); // P:[x, y]
 
-        // Sau asFixedArity(), vẫn có thể dùng chính mảng String[].
+        // After asFixedArity(), passing a String[] array still works.
         String e = (String) fixedAgain.invokeExact("P", values);
         System.out.println(e); // P:[x, y]
     }
 }
 ```
 
-Các giá trị kỳ vọng thể hiện hai thuộc tính độc lập:
+Expected values demonstrate two independent properties:
 
-- `fixed.type()`, `variable.type()` và `fixedAgain.type()` đều là `(String,String[])String`.
-- Chỉ `variable.isVarargsCollector()` trả `true`, cho phép đường `invoke(...)` thích ứng từ `(String,String,String)String` hoặc `(String)String` sang tham số mảng cuối.
+- `fixed.type()`, `variable.type()`, and `fixedAgain.type()` are all `(String,String[])String`.
+- Only `variable.isVarargsCollector()` returns `true`, enabling `invoke(...)` paths to adapt `(String,String,String)String` or `(String)String` into the trailing array parameter.
 
-`asVarargsCollector(...)` tạo một **handle thích ứng**, không thay đổi định nghĩa của phương thức Java gốc. `asFixedArity()` cũng không chuyển tham số `String[]` thành nhiều tham số `String`; nó chỉ bỏ khả năng gom động của handle có variable arity.
+`asVarargsCollector(...)` creates an **adapted handle** without altering the original Java method definition. Likewise, `asFixedArity()` does not turn the `String[]` parameter into multiple `String` parameters; it simply removes dynamic collection capability from a variable-arity handle.
 
-## 4. Tại sao `invokeExact()` không tự gom các đối số?
+## 4. Why Does `invokeExact()` Not Collect Arguments Automatically?
 
-`MethodHandle.invokeExact(...)` là một phương thức *signature-polymorphic*. Trình biên dịch phát ra chữ ký của điểm gọi từ **kiểu tĩnh** của các đối số và **kiểu kết quả được biểu thức yêu cầu**. Khi chạy, chữ ký đó phải khớp chính xác với `MethodHandle.type()`.
+`MethodHandle.invokeExact(...)` is a *signature-polymorphic* method. The compiler emits a call-site signature from the **static types** of arguments and the **return type required by the expression**. At runtime, that signature must match `MethodHandle.type()` identically.
 
-Với handle `variable` của ví dụ, `type()` vẫn là:
+For the example's `variable` handle, `type()` is still:
 
 ```text
 (String, String[])String
 ```
 
-Dòng sau là hợp lệ vì truyền đúng một `String[]`:
+The following line is valid because it passes an actual `String[]`:
 
 ```java
 String[] values = {"a", "b"};
 String ok = (String) variable.invokeExact("P", values);
 ```
 
-Dòng sau **không hợp lệ khi chạy**, dù handle đang có `isVarargsCollector() == true`:
+The following line **fails at runtime**, even though `isVarargsCollector() == true`:
 
 ```java
-// Điểm gọi yêu cầu (String,String,String)String,
-// không khớp với (String,String[])String.
+// Call site requires (String,String,String)String,
+// which does not match (String,String[])String.
 String bad = (String) variable.invokeExact("P", "a", "b");
 ```
 
-Kết quả là `WrongMethodTypeException`. `invokeExact` không thực hiện việc thu gom phần dư thành mảng. Cờ variable arity có ý nghĩa đối với các đường gọi hỗ trợ thích ứng, điển hình là `invoke(...)`.
+The outcome is `WrongMethodTypeException`. `invokeExact` performs no trailing-argument collection into an array. The variable-arity flag applies to invocation paths supporting adaptation, characteristically `invoke(...)`.
 
-### Một ví dụ lỗi có thể kiểm tra bằng mã
+### A Failing Example You Can Verify in Code
 
-Đặt đoạn mã sau bên trong `main` sau khi đã tạo `variable`:
+Place the following snippet inside `main` after `variable` is created:
 
 ```java
 try {
@@ -174,24 +174,24 @@ try {
 }
 ```
 
-Phép gọi `invokeExact(...)` thất bại **trước khi chạy `render(...)`** vì chữ ký điểm gọi không tương thích. Muốn truyền hai phần tử rời, dùng:
+The `invokeExact(...)` call fails **before running `render(...)`** because the call-site signature is incompatible. To pass two separate elements, use:
 
 ```java
 String result = (String) variable.invoke("P", "a", "b");
 ```
 
-Hoặc chuẩn bị mảng rõ ràng và giữ `invokeExact(...)`:
+Or construct the array explicitly and keep `invokeExact(...)`:
 
 ```java
 String result = (String) variable.invokeExact(
         "P", new String[] {"a", "b"});
 ```
 
-Khi viết framework, đây là lý do không nên suy luận rằng cách gọi gần giống `render("P", "a", "b")` trong Java thông thường sẽ luôn hoạt động với `invokeExact`. Hành vi được quyết định bởi **`MethodType` và cơ chế invocation**.
+When building frameworks, this is why you should never assume a call looking like `render("P", "a", "b")` in regular Java will automatically work with `invokeExact`. Behavior is governed by **`MethodType` and the invocation mechanism**.
 
-## 5. `asFixedArity()` loại bỏ điều gì, giữ lại điều gì?
+## 5. What Does `asFixedArity()` Remove, and What Does It Keep?
 
-`asFixedArity()` trả một handle tương ứng nhưng không có khả năng variable-arity collection. Nó giữ ngữ nghĩa thực thi của mục tiêu và giữ kiểu mảng cuối trong ví dụ. Có thể dùng khi framework cần bảo đảm **số tham số tại điểm gọi cố định**, vì bên gọi đã chuẩn bị đầy đủ đối số (bao gồm mảng cuối).
+`asFixedArity()` returns a corresponding handle without variable-arity collection capability. It preserves the target's execution semantics and keeps the trailing array parameter in our example. Use it when a framework wants to guarantee **fixed arity at the call site**, because the caller already constructs all arguments (including the trailing array).
 
 ```java
 MethodHandle fixedAgain = variable.asFixedArity();
@@ -202,7 +202,7 @@ String ok = (String) fixedAgain.invokeExact("P", items);
 // P:[one, two]
 ```
 
-Nhưng gọi fixed handle với ba `String` riêng lẻ sẽ không được biến đổi thành `String[]`:
+Yet invoking the fixed handle with three separate `String`s will not pack them into `String[]`:
 
 ```java
 try {
@@ -213,59 +213,59 @@ try {
 }
 ```
 
-**So sánh kết quả:**
+**Comparison of outcomes:**
 
-| Cách gọi | `variable` | `fixedAgain` |
+| Invocation | `variable` | `fixedAgain` |
 |---|---|---|
-| `invokeExact("P", String[])` với kết quả cast `String` | Thành công | Thành công |
-| `invoke("P", "a", "b")` | Gom thành `String[]` rồi gọi | Không tự gom; không khớp chữ ký |
-| `invoke("P")` | Gom thành mảng rỗng | Thiếu đối số mảng |
+| `invokeExact("P", String[])` with `String` cast | Succeeds | Succeeds |
+| `invoke("P", "a", "b")` | Packs into `String[]` then calls | Does not pack; signature mismatch |
+| `invoke("P")` | Packs into empty array | Missing array argument |
 | `type()` | `(String,String[])String` | `(String,String[])String` |
 | `isVarargsCollector()` | `true` | `false` |
 
-Một lời gọi `invoke(...)` thông thường vẫn có những phép chuyển đổi kiểu `asType(...)` cho phép; `asFixedArity()` không có nghĩa mọi chuyển đổi bị cấm. Nó chỉ không hỗ trợ **tự động thay đổi số lượng đối số bằng cách thu gom varargs**. Khi cần kiểu khớp tuyệt đối, sử dụng `invokeExact(...)` và kiểm tra `type()`.
+An ordinary `invoke(...)` call still permits `asType(...)` type conversions; `asFixedArity()` does not mean all conversions are forbidden. It solely disables **automatic arity changes via varargs collection**. When strict exact types are needed, use `invokeExact(...)` and verify `type()`.
 
-## 6. Đối số cuối đã là mảng: không tự suy đoán việc đóng gói
+## 6. When the Trailing Argument Is Already an Array: Do Not Guess Packing Behavior
 
-Trường hợp dễ nhầm nhất là caller **đã có `String[]`**, nhưng lại cho rằng variable-arity handle chắc chắn sẽ coi cả mảng như **một phần tử** hoặc chắc chắn bung mảng ra thành nhiều phần tử.
+The most error-prone scenario is when the caller **already holds a `String[]`**, yet assumes a variable-arity handle will either definitely treat the whole array as **one element** or definitely unpack it into multiple elements.
 
-Đúng hơn, cần xét **chữ ký tại điểm gọi** và kiểu mảng cuối được yêu cầu.
+More accurately, examine **the call-site signature** and the required trailing array type.
 
 ```java
 String[] values = {"x", "y"};
 
-// Điểm gọi (String,String[])String: mảng được dùng trực tiếp.
+// Call site (String,String[])String: array is passed directly.
 String directArray =
         (String) variable.invokeExact("P", values);
 ```
 
-Với `invoke(...)`, khi điểm gọi có kiểu phù hợp với tham số mảng cuối, có thể truyền trực tiếp mảng thay vì thu gom các phần tử:
+With `invoke(...)`, when the call site has a type matching the trailing array parameter, you can pass the array directly instead of collecting elements:
 
 ```java
 String directArray =
         (String) variable.invoke("P", values);
 ```
 
-Trong tình huống này, `render(...)` nhận một `String[]` có hai phần tử `x` và `y`. Ngược lại:
+In this situation, `render(...)` receives a `String[]` with two elements `x` and `y`. Conversely:
 
 ```java
 String collected =
         (String) variable.invoke("P", "x", "y");
 ```
 
-đòi hỏi bộ gom tạo một mảng tham số cuối từ hai chuỗi riêng lẻ.
+requires the collector to allocate a trailing array from two separate strings.
 
-### Lưu ý khi dùng `invokeWithArguments(...)`
+### Note on Using `invokeWithArguments(...)`
 
-`invokeWithArguments(...)` nhận các giá trị qua danh sách hoặc varargs `Object...` và dùng cơ chế thích ứng tổng quát hơn `invokeExact(...)`. Cú pháp Java ở nơi gọi `invokeWithArguments(Object...)` có thể tự xử lý mảng theo quy tắc varargs của **chính phương thức này**, làm mã khó đọc nếu truyền trực tiếp một mảng tham chiếu.
+`invokeWithArguments(...)` accepts values via a list or `Object...` varargs and uses a more general adaptation mechanism than `invokeExact(...)`. Java syntax at a `invokeWithArguments(Object...)` call site can process arrays under **that method's own varargs rules**, making code hard to read if an array reference is passed directly.
 
-Khi dữ liệu đã ở trong một mảng hoặc danh sách động, hãy xác định rõ đó là **danh sách các đối số của handle** hay **một đối số duy nhất có kiểu mảng**. Dùng biến trung gian đúng kiểu hoặc overload nhận `List<?>` khi phù hợp, kiểm chứng kết quả trên JDK đang dùng và tránh suy đoán theo cú pháp dấu `...`. Đặc biệt, `invokeWithArguments` không phải công cụ thay thế tương đương cho mọi đường gọi `invokeExact` trong hot path: cách chuyển kiểu, phân bổ đối tượng và hiệu năng có thể khác.
+When data is already in a dynamic array or list, clarify whether it represents **the handle's argument list** or **a single array-typed argument**. Use properly typed intermediate variables or the `List<?>` overload where appropriate, verify results on your target JDK, and avoid guessing from `...` syntax. In particular, `invokeWithArguments` is not a drop-in substitute for every `invokeExact` path in hot code: conversions, object allocations, and performance can differ.
 
-## 7. Khác biệt với `asCollector(arrayType, arrayLength)`
+## 7. Difference From `asCollector(arrayType, arrayLength)`
 
-`asVarargsCollector(...)` hỗ trợ **nhiều số lượng đối số** tại những lời gọi thích ứng. Ngược lại, `asCollector(arrayType, arrayLength)` tạo một handle có **số tham số cuối được xác định khi tạo adapter**.
+`asVarargsCollector(...)` supports **varying argument counts** on adaptive invocations. By contrast, `asCollector(arrayType, arrayLength)` creates a handle with a **fixed parameter count determined at adapter creation**.
 
-Ví dụ từ cùng `fixed`:
+Example from the same `fixed` handle:
 
 ```java
 MethodHandle exactlyTwo = fixed.asCollector(String[].class, 2);
@@ -281,7 +281,7 @@ System.out.println(result);
 // P:[a, b]
 ```
 
-Cách hoạt động:
+How it works:
 
 ```text
 fixed:        (String, String[])String
@@ -295,15 +295,15 @@ exactlyTwo:   (String, String, String)String
              render("P", new String[] {"a", "b"})
 ```
 
-So sánh:
+Comparison:
 
-| API | Khi nào xác định số phần tử cần gom? | Kiểu của handle trả về | Tự nhận số đối số biến thiên khi gọi `invoke`? |
+| API | When Is Element Count Fixed? | Resulting Handle Type | Accepts Varying Argument Counts on `invoke`? |
 |---|---|---|---|
-| `asVarargsCollector(String[].class)` | Theo điểm gọi thích ứng | Trong ví dụ vẫn là `(String,String[])String` | Có |
-| `asCollector(String[].class, 2)` | Ngay lúc tạo adapter: `2` phần tử | `(String,String,String)String` | Không; handle này có arity cố định |
-| `asFixedArity()` | Không tạo collector mới | Giữ kiểu của handle hiện tại | Không |
+| `asVarargsCollector(String[].class)` | At each adaptive call site | In our example remains `(String,String[])String` | Yes |
+| `asCollector(String[].class, 2)` | At adapter creation: `2` elements | `(String,String,String)String` | No; fixed arity |
+| `asFixedArity()` | Creates no element collector | Keeps current handle's type | No |
 
-Có thể dùng `asSpreader(...)` để tạo adapter ở chiều ngược: nhận một mảng và phân rã nó thành số đối số đã định sẵn cho handle đích. Với `exactlyTwo`:
+You can use `asSpreader(...)` to create an adapter in the reverse direction: taking an array and spreading it into a predetermined number of arguments for the target handle. With `exactlyTwo`:
 
 ```java
 MethodHandle acceptsArray =
@@ -317,11 +317,11 @@ String text = (String) acceptsArray.invokeExact("P", values);
 System.out.println(text); // P:[x, y]
 ```
 
-`asCollector` và `asSpreader` là những adapter hữu ích cho framework có chữ ký cố định. Chúng **khác về ý nghĩa** với chế độ varargs collector, ngay cả khi cùng mục tiêu cuối là chuyển giữa mảng và các phần tử riêng lẻ.
+`asCollector` and `asSpreader` are useful adapters for frameworks with fixed signatures. They **differ semantically** from varargs-collector mode, even when sharing the end goal of converting between arrays and individual elements.
 
-## 8. Phương thức Java khai báo `String...` và handle nhận được từ Lookup
+## 8. Java Methods Declared With `String...` and Handles Returned by `Lookup`
 
-Đến đây, ví dụ cố ý khai báo `String[]` để bắt đầu với handle fixed arity. Còn nếu phương thức đích khai báo varargs ở **mã Java gốc** thì sao?
+So far, the example deliberately declared `String[]` to start with a fixed-arity handle. What if the target method declares varargs in **the original Java source**?
 
 ```java
 public static String declaredVarargs(String prefix, String... items) {
@@ -329,7 +329,7 @@ public static String declaredVarargs(String prefix, String... items) {
 }
 ```
 
-Ở mức bytecode và `MethodType`, tham số cuối vẫn là `String[]`. Tuy nhiên, metadata của phương thức có cờ varargs. Khi lấy handle bằng `Lookup.findStatic(...)` cho một phương thức được khai báo là varargs, handle trả về có thể dùng trực tiếp ở chế độ variable arity theo hợp đồng Lookup:
+At the bytecode and `MethodType` level, the trailing parameter is still `String[]`. However, the method metadata carries the varargs flag. When looking up a handle with `Lookup.findStatic(...)` for a method declared as varargs, the returned handle can directly support variable-arity mode under the `Lookup` contract:
 
 ```java
 MethodHandle fromVarargsDeclaration =
@@ -346,24 +346,24 @@ System.out.println(fromVarargsDeclaration.isVarargsCollector());
 // true
 ```
 
-Đoạn mã giả định phương thức `declaredVarargs` được thêm vào chính lớp `VarargsHandleDemo`. Các API tìm hoặc chuyển từ metadata reflection, chẳng hạn `unreflect(...)`, cũng cần được kiểm chứng cờ variable arity theo hợp đồng của thành viên đích. Vì thế:
+This snippet assumes `declaredVarargs` was added to `VarargsHandleDemo`. APIs that look up or convert from reflection metadata, such as `unreflect(...)`, should also have their variable-arity flag verified per the target member's contract. Therefore:
 
-- Không suy ra trạng thái varargs chỉ từ việc nhìn thấy tham số cuối là `String[]`.
-- Kiểm tra `isVarargsCollector()` trên **handle thực tế**.
-- Khi giao diện framework yêu cầu arity cố định, dùng `asFixedArity()` một cách tường minh.
-- Khi muốn nhận danh sách phần tử riêng lẻ và handle chưa phải varargs collector, dùng `asVarargsCollector(...)` với kiểu mảng cuối hợp lệ.
+- Do not infer varargs state merely from seeing a trailing `String[]` parameter.
+- Inspect `isVarargsCollector()` on the **actual handle**.
+- When a framework interface demands fixed arity, call `asFixedArity()` explicitly.
+- When you want to accept separate elements and the handle is not yet a varargs collector, call `asVarargsCollector(...)` with a valid trailing array type.
 
-### Không nhầm với overload resolution của Java
+### Do Not Confuse With Java Overload Resolution
 
-Khi viết `declaredVarargs("P", "a", "b")` bằng lời gọi Java thông thường, **trình biên dịch** biết danh sách overload và có thể dùng quy tắc varargs của ngôn ngữ Java để chọn lời gọi.
+When writing `declaredVarargs("P", "a", "b")` in regular Java code, **the compiler** sees all overloads and can apply Java language varargs rules to pick the call.
 
-Khi dùng `MethodHandle`, handle đã xác định **một phương thức đích** ở bước tra cứu. `asVarargsCollector(...)` chỉ thay đổi cách biến đối số tại điểm gọi thành tham số mảng cuối; nó **không tìm lại overload khác** dựa trên số lượng hoặc kiểu đối số mới. Nếu cần target khác, phải có handle trỏ tới target đó.
+When using `MethodHandle`, the handle has already locked onto **one target method** during lookup. `asVarargsCollector(...)` changes only how call-site arguments are packed into the trailing array parameter; it **does not re-resolve a different overload** based on the new argument count or types. If you need a different target, you must hold a handle pointing to that target.
 
-## 9. Điều kiện áp dụng và các nhóm lỗi
+## 9. Applicability Conditions and Error Categories
 
-`asVarargsCollector(arrayType)` chỉ áp dụng được khi cấu trúc kiểu của handle cho phép dùng kiểu mảng được chỉ định ở tham số cuối. Trong ví dụ, handle có tham số cuối `String[]` và dùng `String[].class` nên điều kiện phù hợp.
+`asVarargsCollector(arrayType)` applies only when the handle's type structure permits the specified array type at the trailing parameter. In our example, the handle ends with `String[]` and uses `String[].class`, satisfying the condition.
 
-Không thể coi mọi handle đều có thể đổi thành varargs collector tùy ý:
+Do not assume every handle can arbitrarily become a varargs collector:
 
 ```java
 MethodHandle twice = MethodHandles.lookup().findStatic(
@@ -371,32 +371,32 @@ MethodHandle twice = MethodHandles.lookup().findStatic(
         "twice",
         MethodType.methodType(int.class, int.class));
 
-// Không hợp lệ nếu muốn dùng int[] để gom nhưng target
-// không có tham số cuối thích hợp làm nơi nhận mảng.
+// Invalid if wanting int[] collection when target lacks
+// a suitable trailing parameter to accept the array.
 // twice.asVarargsCollector(int[].class);
 ```
 
-Đoạn này chỉ minh họa điều kiện kiểu; lớp `MathOps` giả định có phương thức static tương ứng. Trong chương trình thực tế, khi yêu cầu không đáp ứng điều kiện của `asVarargsCollector`, thao tác tạo adapter có thể ném `IllegalArgumentException`.
+This snippet merely illustrates the type condition; `MathOps` is assumed to hold a matching static method. In real programs, when a request fails `asVarargsCollector` requirements, creating the adapter throws `IllegalArgumentException`.
 
-### Phân loại lỗi theo giai đoạn
+### Classifying Errors by Phase
 
-| Giai đoạn | Vấn đề | Triệu chứng thường gặp |
+| Phase | Issue | Typical Symptom |
 |---|---|---|
-| Tìm handle | Sai tên, sai kiểu tham số hoặc thiếu quyền | `NoSuchMethodException`, `IllegalAccessException` |
-| Tạo varargs collector | Kiểu mảng yêu cầu không hợp lệ hoặc không tương thích với tham số cuối | `IllegalArgumentException` |
-| Tạo collector có số phần tử cố định | `arrayLength` không hợp lệ hoặc kiểu không thích hợp | `IllegalArgumentException` |
-| Gọi `invokeExact` | Số/kiểu tham số hoặc kiểu kết quả tại điểm gọi không trùng `type()` | `WrongMethodTypeException` |
-| Gọi `invoke` trên fixed handle | Muốn tự gom nhiều đối số vào một mảng nhưng handle không có khả năng đó | Thường `WrongMethodTypeException` |
-| Chuyển kiểu khi gọi/adapt | Giá trị không chuyển thành kiểu phần tử yêu cầu | Có thể `ClassCastException` hoặc ngoại lệ chuyển kiểu phù hợp |
-| Chạy phương thức đích | Chính `render`/logic đích ném lỗi | Ngoại lệ từ target được truyền tới caller |
+| Handle lookup | Wrong name, wrong parameter types, or insufficient privileges | `NoSuchMethodException`, `IllegalAccessException` |
+| Creating varargs collector | Requested array type invalid or incompatible with trailing parameter | `IllegalArgumentException` |
+| Creating fixed-count collector | Invalid `arrayLength` or incompatible type | `IllegalArgumentException` |
+| Calling `invokeExact` | Argument count/types or return type at call site mismatches `type()` | `WrongMethodTypeException` |
+| Calling `invoke` on fixed handle | Attempting to pack multiple arguments into an array on a non-collector handle | Typically `WrongMethodTypeException` |
+| Conversion during invoke/adapt | Value cannot convert to required element type | Potentially `ClassCastException` or related conversion exception |
+| Executing target method | `render` / target logic throws an error itself | Target exception propagates directly to caller |
 
-Với MethodHandle, `invokeExact(...)`/`invoke(...)` nhìn chung truyền ngoại lệ do phương thức đích ném **trực tiếp**, không tự bọc như `Method.invoke(...)` thường bọc trong `InvocationTargetException`. Cần phân biệt lỗi ở adapter với lỗi của nghiệp vụ đích.
+With `MethodHandle`, `invokeExact(...)` and `invoke(...)` generally propagate exceptions thrown by the target method **directly**, without wrapping them the way `Method.invoke(...)` wraps in `InvocationTargetException`. Separate adapter errors from target business logic errors.
 
-**Không dùng `asFixedArity()` để bỏ qua kiểm tra quyền:** quyền tìm member được xác định khi tạo handle bằng `Lookup`, còn các adapter này chỉ điều chỉnh khả năng gọi. Chúng cũng không thay đổi lớp đích, trạng thái của đối tượng hay tính thread-safe của logic được gọi.
+**Do not use `asFixedArity()` to skip permission checks:** member lookup privileges are determined when creating the handle via `Lookup`, while these adapters adjust only invocation behavior. Nor do they alter the target class, object state, or thread-safety of the invoked logic.
 
-## 10. Tình huống ứng dụng: framework gọi plugin với mảng đối số
+## 10. Application Scenario: Framework Invoking Plugins With Argument Arrays
 
-Giả sử một framework có API:
+Suppose a framework exposes an API:
 
 ```java
 interface TaskInvoker {
@@ -404,7 +404,7 @@ interface TaskInvoker {
 }
 ```
 
-Framework nhận một `MethodHandle` trỏ tới `(String,String[])String`. Nếu tầng gọi đã xây dựng mảng từ dữ liệu JSON hoặc giao thức RPC, nên giữ **arity cố định**:
+The framework receives a `MethodHandle` pointing to `(String,String[])String`. If the calling layer already builds an array from JSON payloads or RPC protocols, keep **fixed arity**:
 
 ```java
 MethodHandle stable = incomingHandle.asFixedArity();
@@ -413,7 +413,7 @@ String[] arguments = {"--verbose", "--dry-run"};
 String value = (String) stable.invokeExact("build", arguments);
 ```
 
-Cách này giúp hợp đồng “category + một mảng arguments” dễ kiểm chứng, không phụ thuộc bên gọi vô tình truyền từng phần tử riêng lẻ hoặc nhầm giữa một giá trị và danh sách các giá trị. Nếu hệ thống cần API tiện dụng để gọi từ code có nhiều đối số rời, có thể cung cấp riêng một varargs collector:
+This makes the "category + single arguments array" contract easy to verify, immune to callers accidentally passing individual elements or confusing a single value with a list of values. If the system also needs a convenience API for callers with loose arguments, expose a separate varargs collector:
 
 ```java
 MethodHandle flexible =
@@ -423,28 +423,28 @@ String value = (String) flexible.invoke(
         "build", "--verbose", "--dry-run");
 ```
 
-Hai cách có thể gọi **cùng logic đích**, nhưng mang hợp đồng tham số khác nhau tại điểm gọi. Việc lựa chọn chế độ dựa trên hình dạng dữ liệu ở ranh giới API, không phải dựa trên kỳ vọng rằng varargs luôn nhanh hơn hoặc luôn dễ dùng hơn. Với code gọi thường xuyên, cần cache handle/adapter phù hợp và đo trên JDK đang vận hành; không suy luận con số hiệu năng từ tên phương thức.
+Both approaches can invoke **the exact same target logic**, while presenting different call-site parameter contracts. Choose the mode based on data shape at the API boundary, not on expectations that varargs is always faster or always simpler. For frequently invoked paths, cache appropriate handles/adapters and measure on the deployment JDK rather than guessing performance numbers from method names.
 
-## 11. Bộ kiểm chứng hợp đồng trên JDK hiện tại
+## 11. Contract Verification Suite on Current JDKs
 
-Có thể xây dựng kiểm thử cho lớp `VarargsHandleDemo` từ phần 3 bằng những điều kiện quan sát được sau:
+You can write verification checks for `VarargsHandleDemo` from section 3 using these observable conditions:
 
-| Ca kiểm chứng | Thao tác | Kỳ vọng |
+| Test Case | Operation | Expected Result |
 |---|---|---|
-| Kiểu handle ban đầu | `fixed.type()` | `(String,String[])String` |
-| Chế độ ban đầu | `fixed.isVarargsCollector()` | `false` do `render` khai báo `String[]` |
-| Bật varargs collector | `fixed.asVarargsCollector(String[].class)` | `isVarargsCollector() == true` |
-| Kiểu sau khi bật | So sánh `fixed.type()` và `variable.type()` | Bằng nhau trong ví dụ |
-| Gọi 0 phần tử sau prefix | `(String) variable.invoke("P")` | `P:[]` |
-| Gọi 2 phần tử rời | `(String) variable.invoke("P","a","b")` | `P:[a, b]` |
-| Gọi với mảng | `(String) variable.invokeExact("P", values)` | Đọc đúng phần tử của mảng |
-| Sai `invokeExact` | `(String) variable.invokeExact("P","a","b")` | `WrongMethodTypeException` |
-| Tắt varargs collection | `variable.asFixedArity()` | `isVarargsCollector() == false` |
-| Fixed nhận nhiều phần tử rời | `(String) fixedAgain.invoke("P","a","b")` | Không được gom, báo lỗi kiểu |
-| Collector số phần tử cố định | `fixed.asCollector(String[].class, 2)` | `type() == (String,String,String)String` |
-| Phương thức Java khai báo `String...` | Lookup tới `declaredVarargs` | Kiểm tra `isVarargsCollector() == true` |
+| Initial handle type | `fixed.type()` | `(String,String[])String` |
+| Initial mode | `fixed.isVarargsCollector()` | `false` because `render` declared `String[]` |
+| Enable varargs collector | `fixed.asVarargsCollector(String[].class)` | `isVarargsCollector() == true` |
+| Type after enabling | Compare `fixed.type()` and `variable.type()` | Equal in this example |
+| Call with 0 items after prefix | `(String) variable.invoke("P")` | `P:[]` |
+| Call with 2 loose items | `(String) variable.invoke("P","a","b")` | `P:[a, b]` |
+| Call with array | `(String) variable.invokeExact("P", values)` | Reads array elements accurately |
+| Invalid `invokeExact` | `(String) variable.invokeExact("P","a","b")` | `WrongMethodTypeException` |
+| Disable varargs collection | `variable.asFixedArity()` | `isVarargsCollector() == false` |
+| Fixed receives loose items | `(String) fixedAgain.invoke("P","a","b")` | Does not pack; throws type error |
+| Fixed-count collector | `fixed.asCollector(String[].class, 2)` | `type() == (String,String,String)String` |
+| Java method declaring `String...` | Lookup `declaredVarargs` | Verify `isVarargsCollector() == true` |
 
-Một vài assertion trực tiếp, giả định đã có `fixed`, `variable` và `fixedAgain`:
+A few direct assertions assuming `fixed`, `variable`, and `fixedAgain` exist:
 
 ```java
 if (fixed.isVarargsCollector()) {
@@ -466,15 +466,15 @@ if (!"P:[a, b]".equals(text)) {
 }
 ```
 
-Khi chạy thử cần xử lý `Throwable` theo ngữ cảnh test. Nếu target đã qua nhiều adapter (`asType`, `bindTo`, `asCollector`), hãy in `handle.type()` và `isVarargsCollector()` **sau từng bước**. Đây là cách kiểm chứng rõ ràng hơn việc nhìn vào mã Java đích rồi suy đoán trạng thái của handle.
+When running tests, handle `Throwable` appropriately for the test context. If a target passes through multiple adapters (`asType`, `bindTo`, `asCollector`), print `handle.type()` and `isVarargsCollector()` **after every step**. That is much more reliable than inspecting Java target source and guessing the handle's state.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Hai handle đều có kiểu `(String,String[])String`. Tại sao một handle chấp nhận `invoke("P","a","b")` còn handle kia không?
-2. Vì sao `variable.invokeExact("P","a","b")` vẫn có thể ném `WrongMethodTypeException` dù `variable.isVarargsCollector()` là `true`?
-3. `asFixedArity()` có thay tham số cuối `String[]` thành `String` không? Nó thực sự bỏ khả năng gì?
-4. `asCollector(String[].class, 2)` khác `asVarargsCollector(String[].class)` ở thời điểm quyết định số phần tử gom như thế nào?
-5. Nếu phương thức Java khai báo `String...`, ta nên kiểm tra đặc tính nào của handle từ `findStatic` thay vì suy đoán theo chữ ký mảng?
-6. Khi hệ thống đã có mảng đối số từ JSON, tại sao handle fixed arity thường tạo hợp đồng đầu vào dễ kiểm chứng hơn?
+1. Two handles both have type `(String,String[])String`. Why does one accept `invoke("P","a","b")` while the other does not?
+2. Why can `variable.invokeExact("P","a","b")` still throw `WrongMethodTypeException` even though `variable.isVarargsCollector()` is `true`?
+3. Does `asFixedArity()` turn the trailing `String[]` parameter into `String`? What capability does it actually remove?
+4. How does `asCollector(String[].class, 2)` differ from `asVarargsCollector(String[].class)` regarding when the element count to collect is decided?
+5. When a Java method declares `String...`, which property of the handle returned by `findStatic` should you check instead of guessing from the array signature?
+6. When a system already holds an argument array parsed from JSON, why does a fixed-arity handle usually provide an easier-to-verify input contract?
 
-**Ghi nhớ:** `asVarargsCollector()` điều chỉnh khả năng **gom các đối số cuối khi gọi theo cơ chế thích ứng**; `asFixedArity()` đưa handle về **arity cố định**. Cả hai đều cần được hiểu cùng `handle.type()`, `isVarargsCollector()` và lựa chọn `invoke` hoặc `invokeExact`. Varargs của mã nguồn Java và variable-arity MethodHandle có liên quan nhưng **không thể đánh đồng**.
+**Key Takeaways:** `asVarargsCollector()` enables **collecting trailing arguments on adaptive invocations**; `asFixedArity()` restores **fixed arity**. Both must be understood alongside `handle.type()`, `isVarargsCollector()`, and choosing `invoke` vs. `invokeExact`. Java source varargs and variable-arity `MethodHandle`s are related yet **must not be conflated**.

@@ -1,86 +1,86 @@
-# Bài tập FFM: đọc cấu trúc nhị phân và gọi một hàm trong thư viện native
+# FFM Exercise: Reading Binary Structures and Calling a Native Library Function
 
-## Phạm vi và mục tiêu
+## Scope and Objectives
 
-Bài thực hành thuộc chương **Vận dụng và nâng cấp** của module **JAVA_VERSION_JAVA22**. Bạn sẽ đọc một gói dữ liệu cảm biến bằng Foreign Function & Memory API (FFM), chuyển dữ liệu sang vùng nhớ phù hợp với C, rồi gọi một hàm trong thư viện native để tính nhiệt độ trung bình.
+This practice exercise belongs to the **Practice and Migration** chapter of module **JAVA_VERSION_JAVA22**. You will read a sensor data packet using the Foreign Function & Memory API (FFM), transfer the data into a memory region suitable for C, and call a function in a native library to compute the average temperature.
 
-FFM trở thành API chính thức từ Java 22, nằm trong package `java.lang.foreign` của `java.base`. Bài dùng API chính thức này; các cơ chế được thực hành vẫn có mặt trong [tài liệu FFM của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html). Bạn không cần bật preview hay thêm module incubator. Xem thêm [hướng dẫn FFM của Java 22](https://docs.oracle.com/en/java/javase/22/core/foreign-function-and-memory-api.html).
+FFM became a permanent API in Java 22, located in the `java.lang.foreign` package of `java.base`. This exercise uses that permanent API; the mechanisms practiced here remain present in [Java 27's FFM documentation](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html). You do not need to enable preview or add an incubator module. See also the [Java 22 FFM guide](https://docs.oracle.com/en/java/javase/22/core/foreign-function-and-memory-api.html).
 
-Sau bài học, bạn cần giải thích được:
+After this lesson, you should be able to explain:
 
-- Cách mô tả kích thước, offset, byte order và alignment của dữ liệu nhị phân.
-- Cách phân biệt định dạng lưu trữ với cách biểu diễn dữ liệu theo ABI của thư viện C.
-- Cách dùng `SymbolLookup`, `FunctionDescriptor` và `Linker` để tạo một downcall.
-- Ai sở hữu vùng nhớ, vùng nhớ sống bao lâu và con trỏ được dùng trong khoảng thời gian nào.
-- Cách nhận diện lỗi dữ liệu, lỗi liên kết và lỗi trả về từ hàm C.
+- How to describe the size, offset, byte order, and alignment of binary data.
+- How to distinguish storage format from data representation according to the C library's ABI.
+- How to use `SymbolLookup`, `FunctionDescriptor`, and `Linker` to create a downcall.
+- Who owns memory regions, how long memory lives, and over what duration pointers are valid.
+- How to distinguish data errors, linking errors, and error returns from the C function.
 
-## 1. Tình huống và yêu cầu bài tập
+## 1. Scenario and Exercise Requirements
 
-Một thiết bị gửi gói dữ liệu gồm header và một dãy bản ghi cảm biến. Mỗi bản ghi chứa loại cảm biến, mã cảm biến và nhiệt độ. Một thư viện C có hàm tính trung bình của mảng `double`.
+A device sends a data packet consisting of a header and a sequence of sensor records. Each record contains a sensor kind, a sensor ID, and a temperature. A C library provides a function that computes the average of a `double` array.
 
-Luồng xử lý cần xây dựng:
+Processing flow to build:
 
 ```text
-Gói byte little-endian, bản ghi 7 byte
+Little-endian byte packet, 7-byte records
                  |
                  v
-Kiểm tra header, số bản ghi, độ dài và giá trị
+Validate header, record count, length, and values
                  |
                  v
-Các Reading trong Java, nhiệt độ theo độ C
+Reading instances in Java, temperature in °C
                  |
                  v
-Mảng double trong bộ nhớ native, theo ABI của máy
+double array in native memory, per machine ABI
                  |
                  v
 average_temperature(values, count, result)
                  |
                  v
-Kiểm tra mã trả về và đọc kết quả
+Check return code and read result
 ```
 
-Chương trình phải từ chối gói không hợp lệ trước khi gọi native. Hàm C chỉ nhận các giá trị đã giải mã; nó không nhận trực tiếp các bản ghi đóng gói.
+The program must reject invalid packets before making a native call. The C function receives only decoded values; it does not directly receive packed records.
 
-### Điều kiện thực hành
+### Practice Prerequisites
 
-- JDK 22 trở lên; `java` và `javac` cần trỏ tới phiên bản phù hợp.
-- Máy 64 bit với ABI C thông dụng trên Windows, Linux hoặc macOS.
-- Compiler C hỗ trợ C11. Thư viện native phải được build cho cùng hệ điều hành và kiến trúc với JVM đang chạy.
-- Các lệnh dưới đây chạy trong thư mục thực hành riêng, nơi bạn lưu `sensor.c` và `FfmSensorExercise.java`.
+- JDK 22 or later; `java` and `javac` must point to a matching version.
+- A 64-bit machine with a standard C ABI on Windows, Linux, or macOS.
+- A C compiler supporting C11. The native library must be built for the same OS and architecture as the running JVM.
+- Run the commands below in a dedicated practice directory where you save `sensor.c` and `FfmSensorExercise.java`.
 
-Trong ví dụ, C `int` có kích thước 4 byte và C `double` có kích thước 8 byte, dùng biểu diễn nhị phân thông dụng của các nền tảng trên. Mã C có kiểm tra một số giả định này ở thời điểm biên dịch.
+In this example, C `int` is 4 bytes and C `double` is 8 bytes, using the standard binary representations on those platforms. The C code checks several of these assumptions at compile time.
 
-## 2. Đặc tả gói nhị phân
+## 2. Binary Packet Specification
 
-### 2.1. Header dài 8 byte
+### 2.1. 8-Byte Header
 
-| Offset | Số byte | Trường | Quy tắc |
+| Offset | Bytes | Field | Rule |
 | --- | ---: | --- | --- |
-| 0 | 4 | `magic` | Bốn byte ASCII `FFM1`: `46 46 4D 31`. |
-| 4 | 2 | `version` | Số nguyên không dấu, little-endian; giá trị hợp lệ là 1. |
-| 6 | 2 | `count` | Số nguyên không dấu, little-endian; từ 1 đến 65.535. |
+| 0 | 4 | `magic` | Four ASCII bytes `FFM1`: `46 46 4D 31`. |
+| 4 | 2 | `version` | Unsigned integer, little-endian; valid value is 1. |
+| 6 | 2 | `count` | Unsigned integer, little-endian; from 1 to 65,535. |
 
-### 2.2. Mỗi bản ghi dài 7 byte, không có padding
+### 2.2. Each Record Is 7 Bytes, Without Padding
 
-Offset trong bảng tính từ đầu từng bản ghi.
+Offsets in the table are relative to the start of each record.
 
-| Offset | Số byte | Trường | Quy tắc |
+| Offset | Bytes | Field | Rule |
 | --- | ---: | --- | --- |
-| 0 | 1 | `kind` | Số nguyên không dấu; bài này chỉ chấp nhận 1. |
-| 1 | 4 | `sensorId` | Số nguyên không dấu 32 bit, little-endian. |
-| 5 | 2 | `temperatureTenths` | Số nguyên có dấu 16 bit, little-endian; đơn vị 0,1 °C. |
+| 0 | 1 | `kind` | Unsigned integer; this exercise accepts only 1. |
+| 1 | 4 | `sensorId` | 32-bit unsigned integer, little-endian. |
+| 5 | 2 | `temperatureTenths` | 16-bit signed integer, little-endian; units of 0.1 °C. |
 
-Miền nhiệt độ của bài là từ -40,0 °C đến 125,0 °C, tức giá trị lưu từ `-400` đến `1250`. Mã cảm biến được lưu trong Java bằng `long` để biểu diễn đầy đủ miền `uint32`.
+The temperature range in this exercise is -40.0 °C to 125.0 °C, meaning stored values from `-400` to `1250`. The sensor ID is stored in Java using `long` to represent the full `uint32` range.
 
-Gói hợp lệ có đúng:
+A valid packet has exact byte length:
 
 ```text
-8 + count × 7 byte
+8 + count × 7 bytes
 ```
 
-Không chấp nhận byte thừa ở cuối. Đây là quy tắc của định dạng bài tập; nếu giao thức thực tế cho phép extension hoặc nhiều gói nối tiếp, parser phải có hợp đồng khác.
+Trailing extra bytes are not accepted. This is a rule of the exercise format; if a real protocol allows extensions or concatenated packets, the parser must have a different contract.
 
-### 2.3. Dữ liệu mẫu có thể kiểm tra bằng tay
+### 2.3. Sample Data You Can Verify by Hand
 
 ```text
 46 46 4D 31 01 00 03 00
@@ -89,21 +89,21 @@ Không chấp nhận byte thừa ở cuối. Đây là quy tắc của định d
 01 EB 03 00 00 36 01
 ```
 
-| Bản ghi | sensorId | Giá trị lưu | Nhiệt độ |
+| Record | sensorId | Stored Value | Temperature |
 | --- | ---: | ---: | ---: |
-| 1 | 1001 | 235 | 23,5 °C |
-| 2 | 1002 | -50 | -5,0 °C |
-| 3 | 1003 | 310 | 31,0 °C |
+| 1 | 1001 | 235 | 23.5 °C |
+| 2 | 1002 | -50 | -5.0 °C |
+| 3 | 1003 | 310 | 31.0 °C |
 
-Gói có 29 byte. Trung bình cần thu được là `16.5` °C.
+The packet is 29 bytes. The expected average is `16.5` °C.
 
-Các byte `CE FF` được đọc thành `short` có dấu `-50`. Không chuyển trường nhiệt độ sang số không dấu; chỉ `version`, `count` và `sensorId` cần được mở rộng theo quy tắc unsigned tương ứng.
+Bytes `CE FF` are decoded as signed `short` `-50`. Do not convert the temperature field to an unsigned number; only `version`, `count`, and `sensorId` require unsigned widening.
 
-## 3. Mô tả layout đúng với định dạng
+## 3. Describing a Layout Matching the Format
 
-Một `ValueLayout` có kiểu Java dùng để truy cập, kích thước, alignment và byte order. Các layout Java mặc định dùng byte order của máy. Với định dạng quy định little-endian, bạn phải chỉ định rõ thay vì dựa vào máy phát triển. Xem [ValueLayout](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/ValueLayout.html).
+A `ValueLayout` carries the Java carrier type used for access, size, alignment, and byte order. Default Java layouts use native machine byte order. For a format specified as little-endian, specify it explicitly rather than relying on the development machine. See [ValueLayout](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/ValueLayout.html).
 
-Phần quan trọng của layout bản ghi:
+Core part of the record layout:
 
 ```java
 ValueLayout.OfInt leInt =
@@ -118,35 +118,35 @@ StructLayout recordLayout = MemoryLayout.structLayout(
 );
 ```
 
-Ở đây `sensorId` bắt đầu tại offset 1, nên cần layout có alignment 1. Trường nhiệt độ cũng dùng alignment 1 vì bản ghi được đóng gói và bước giữa hai bản ghi là 7 byte.
+Here `sensorId` starts at offset 1, so it requires a layout with alignment 1. The temperature field also uses alignment 1 because records are packed and the stride between records is 7 bytes.
 
-`MemoryLayout.structLayout` không tự chèn padding để mô phỏng compiler C. Nếu dùng layout đòi alignment 4 cho trường ở offset 1, việc tạo struct layout có thể bị từ chối. Việc hạ alignment của toàn bộ struct sau đó không tự sửa alignment của từng thành viên. Quy tắc này được mô tả trong [MemoryLayout.structLayout](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.html#structLayout(java.lang.foreign.MemoryLayout...)).
+`MemoryLayout.structLayout` does not automatically insert padding to mimic a C compiler. If you use a layout requiring 4-byte alignment for a field at offset 1, struct layout creation can be rejected. Lowering the alignment of the whole struct afterward does not fix member alignments. This rule is documented in [MemoryLayout.structLayout](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.html#structLayout(java.lang.foreign.MemoryLayout...)).
 
-Định dạng tệp được quyết định bởi đặc tả giao thức. Một C `struct` có các trường tương tự có thể có padding và kích thước khác. Vì vậy, bài giải mã dữ liệu trước rồi cấp phát một mảng `double` riêng cho hàm C.
+The wire/file format is dictated by the protocol specification. A C `struct` with similar fields might have different padding and size. Therefore, this exercise decodes the data first and allocates a separate `double` array for the C function.
 
-## 4. Hợp đồng của hàm native
+## 4. Contract of the Native Function
 
-Thư viện xuất một hàm C:
+The library exports one C function:
 
 ```c
 int average_temperature(const double *values, int count, double *result);
 ```
 
-Hợp đồng cụ thể:
+Specific contract:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `values` | Trỏ tới ít nhất `count` phần tử `double` liên tiếp, được căn chỉnh phù hợp. |
-| `count` | Số phần tử; phải lớn hơn 0. |
-| `result` | Trỏ tới vùng ghi được, đủ chứa một `double`. |
-| Giá trị trả về `0` | Thành công; `*result` chứa trung bình. |
-| Giá trị trả về `-1` | Một con trỏ là NULL hoặc `count <= 0`; không sử dụng giá trị đầu ra. |
-| Thời gian dùng con trỏ | Chỉ trong thời gian hàm chạy; thư viện không lưu con trỏ cho lần dùng sau. |
-| Quyền sở hữu | Bên Java cấp phát và giải phóng; hàm C không gọi `free`. |
+| `values` | Points to at least `count` contiguous, properly aligned `double` elements. |
+| `count` | Number of elements; must be greater than 0. |
+| `result` | Points to a writable region large enough for one `double`. |
+| Return value `0` | Success; `*result` contains the average. |
+| Return value `-1` | Either pointer is NULL or `count <= 0`; do not use the output value. |
+| Pointer lifetime | Valid only for the duration of the call; the library does not retain pointers for later use. |
+| Ownership | Java allocates and frees; the C function does not call `free`. |
 
-Kiểm tra NULL và `count` trong C không xác minh được kích thước thực của buffer. Bên gọi vẫn phải bảo đảm cấp phát đủ số phần tử. Khi con trỏ đã được đưa vào C, những phép đọc/ghi trong C không trở thành các thao tác có kiểm tra biên của `MemorySegment`.
+NULL and `count` checks in C cannot verify the actual buffer size. The caller must still ensure enough elements are allocated. Once a pointer is passed into C, reads/writes inside C do not become bounds-checked `MemorySegment` operations.
 
-### 4.1. Mã C đầy đủ: sensor.c
+### 4.1. Complete C Code: sensor.c
 
 ```c
 #include <stddef.h>
@@ -183,62 +183,62 @@ SENSOR_API int average_temperature(
 }
 ```
 
-Hàm ngắn để tập trung vào cơ chế liên kết và vòng đời bộ nhớ. Trong một hệ thống thực, lợi ích của việc gọi C đến từ thư viện hoặc thuật toán đang có; thao tác tính trung bình đơn giản này cũng có thể viết trực tiếp bằng Java.
+The function is kept brief to focus on linking mechanics and memory lifetimes. In a real system, the value of calling C comes from an existing library or algorithm; a simple average like this could also be written directly in Java.
 
-### 4.2. Biên dịch thư viện
+### 4.2. Compiling the Library
 
-**Windows, dùng MSVC:** mở terminal phát triển đã chọn toolchain x64 và cài thành phần C/C++ cần thiết.
+**Windows, using MSVC:** open a developer terminal configured for the x64 toolchain with the required C/C++ components installed.
 
 ```powershell
 cl /nologo /std:c11 /TC /O2 /W4 /LD sensor.c /link /OUT:sensor.dll
 ```
 
-Tệp `.c` được biên dịch như C; `/std:c11` cho phép dùng `_Static_assert`. Tham khảo [chuẩn ngôn ngữ của MSVC](https://learn.microsoft.com/en-us/cpp/build/reference/std-specify-language-standard-version) và [cách xuất hàm từ DLL](https://learn.microsoft.com/en-us/cpp/build/reference/dll-build-a-dll?view=msvc-170).
+The `.c` file is compiled as C; `/std:c11` enables `_Static_assert`. See [MSVC language standard reference](https://learn.microsoft.com/en-us/cpp/build/reference/std-specify-language-standard-version) and [exporting functions from a DLL](https://learn.microsoft.com/en-us/cpp/build/reference/dll-build-a-dll?view=msvc-170).
 
-**Linux, dùng GCC:**
+**Linux, using GCC:**
 
 ```bash
 gcc -std=c11 -O2 -Wall -Wextra -fPIC -shared sensor.c -o libsensor.so
 ```
 
-`-fPIC` tạo mã độc lập vị trí để dùng trong thư viện chia sẻ. Tham khảo [GCC: Code Generation Options](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html) và [GCC: Link Options](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html).
+`-fPIC` generates position-independent code for shared libraries. See [GCC: Code Generation Options](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html) and [GCC: Link Options](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html).
 
-**macOS, dùng Apple Clang:**
+**macOS, using Apple Clang:**
 
 ```bash
 clang -std=c11 -O2 -Wall -Wextra -dynamiclib sensor.c -o libsensor.dylib
 ```
 
-Chọn kiến trúc build khớp với JVM, đặc biệt khi máy có thể chạy cả môi trường ARM64 và x64. Cách driver Clang xử lý thư viện động Darwin được thể hiện trong [mã nguồn toolchain Darwin của LLVM](https://github.com/llvm/llvm-project/blob/main/clang/lib/Driver/ToolChains/Darwin.cpp).
+Choose a build architecture matching the JVM, especially on machines that can run both ARM64 and x64 environments. How the Clang driver handles Darwin dynamic libraries is shown in [LLVM's Darwin toolchain source](https://github.com/llvm/llvm-project/blob/main/clang/lib/Driver/ToolChains/Darwin.cpp).
 
-## 5. Từ chữ ký C đến downcall trong Java
+## 5. From C Signature to Java Downcall
 
 ### 5.1. FunctionDescriptor
 
-Với các giả định ABI đã nêu, descriptor của hàm là:
+Under the stated ABI assumptions, the function descriptor is:
 
 ```java
 FunctionDescriptor descriptor = FunctionDescriptor.of(
-        ValueLayout.JAVA_INT,  // giá trị trả về: int
+        ValueLayout.JAVA_INT,  // return value: int
         ValueLayout.ADDRESS,   // const double *values
         ValueLayout.JAVA_INT,  // int count
         ValueLayout.ADDRESS    // double *result
 );
 ```
 
-Đối số đầu tiên của `FunctionDescriptor.of` là layout của giá trị trả về. Những đối số còn lại là layout của tham số theo đúng thứ tự. Với hàm C trả `void`, dùng `FunctionDescriptor.ofVoid`. Xem [FunctionDescriptor](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/FunctionDescriptor.html).
+The first argument to `FunctionDescriptor.of` is the return layout. Remaining arguments are parameter layouts in exact order. For a C function returning `void`, use `FunctionDescriptor.ofVoid`. See [FunctionDescriptor](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/FunctionDescriptor.html).
 
-Descriptor trên tạo kiểu gọi Java tương ứng:
+This descriptor yields the Java invocation type:
 
 ```text
 (MemorySegment, int, MemorySegment) -> int
 ```
 
-Dấu `const` của tham số C không được descriptor tự kiểm tra. Đây là phần hợp đồng mà mã C phải tôn trọng.
+The `const` qualifier on the C parameter is not enforced by the descriptor itself. That part of the contract must be honored by the C code.
 
-Nếu đổi thư viện, hãy đối chiếu header và ABI thực tế. C `long` không có cùng kích thước trên mọi hệ điều hành; không thay mọi kiểu số nguyên C bằng `JAVA_LONG`. `Linker.canonicalLayouts()` cho phép tra layout chuẩn theo ABI, gồm các kiểu như `int`, `long`, `double` và `size_t`. Xem [Linker: mô tả chữ ký C](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Linker.html).
+If you change libraries, verify the actual header and ABI. C `long` does not have the same size across all operating systems; do not blindly map every C integer type to `JAVA_LONG`. `Linker.canonicalLayouts()` lets you look up standard ABI layouts for types like `int`, `long`, `double`, and `size_t`. See [Linker: describing C signatures](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Linker.html).
 
-### 5.2. SymbolLookup và MethodHandle
+### 5.2. SymbolLookup and MethodHandle
 
 ```java
 SymbolLookup symbols = SymbolLookup.libraryLookup(libraryPath, arena);
@@ -248,21 +248,21 @@ MethodHandle average = Linker.nativeLinker()
         .downcallHandle(symbol, descriptor);
 ```
 
-Dùng đường dẫn tuyệt đối giúp xác định thư viện cần tải. `libraryLookup(Path, Arena)` gắn vòng đời lookup và thư viện với arena được truyền vào. Không giữ handle để gọi sau khi arena đó đã đóng. Xem [SymbolLookup](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/SymbolLookup.html).
+Using an absolute path makes clear which library is loaded. `libraryLookup(Path, Arena)` ties the lifetime of the lookup and loaded library to the passed arena. Do not keep the handle for invocation after that arena closes. See [SymbolLookup](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/SymbolLookup.html).
 
-`invokeExact` yêu cầu kiểu đối số và kiểu trả về tại điểm gọi khớp chính xác với kiểu của handle:
+`invokeExact` requires argument and return types at the call site to match the handle's type exactly:
 
 ```java
 int status = (int) average.invokeExact(values, count, result);
 ```
 
-Ở đây `values` và `result` được khai báo là `MemorySegment`, `count` là `int`, và kết quả được ép sang `int`. Đổi `count` thành `long` hoặc bỏ cách nhận giá trị trả về có thể dẫn tới `WrongMethodTypeException`. Xem [MethodHandle.invokeExact](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/invoke/MethodHandle.html#invokeExact(java.lang.Object...)).
+Here `values` and `result` are typed as `MemorySegment`, `count` as `int`, and the return value is cast to `int`. Changing `count` to `long` or omitting the return value cast can trigger `WrongMethodTypeException`. See [MethodHandle.invokeExact](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/invoke/MethodHandle.html#invokeExact(java.lang.Object...)).
 
-## 6. Mã Java đầy đủ
+## 6. Complete Java Code
 
-Lưu phần sau thành `FfmSensorExercise.java`.
+Save the following as `FfmSensorExercise.java`.
 
-Mã hỗ trợ hai cách nhận dữ liệu: dùng gói mẫu nếu chỉ truyền đường dẫn thư viện, hoặc đọc một tệp nhị phân nếu truyền thêm đường dẫn tệp.
+The code supports two ways of receiving data: using the built-in sample packet if only the library path is passed, or reading a binary file if a file path is passed as the second argument.
 
 ```java
 import java.io.IOException;
@@ -321,7 +321,7 @@ public final class FfmSensorExercise {
     private static final long TEMPERATURE_OFFSET =
             RECORD.byteOffset(groupElement("temperatureTenths"));
 
-    // 8 + 65_535 * 7; giới hạn của định dạng đã đặc tả.
+    // 8 + 65_535 * 7; limit of the specified format.
     private static final int MAX_PACKET_BYTES = Math.toIntExact(
             HEADER.byteSize() + 65_535L * RECORD.byteSize()
     );
@@ -419,7 +419,7 @@ public final class FfmSensorExercise {
             MethodHandle average = Linker.nativeLinker()
                     .downcallHandle(symbol, descriptor);
 
-            // Native byte order và alignment phù hợp cho double.
+            // Native byte order and alignment appropriate for double.
             MemorySegment values = arena.allocate(JAVA_DOUBLE, count);
             MemorySegment result = arena.allocate(JAVA_DOUBLE);
 
@@ -463,7 +463,7 @@ public final class FfmSensorExercise {
         double javaMean = averageInJava(readings);
         double nativeMean = averageInNative(libraryPath, readings);
 
-        // Ngưỡng đối chiếu của bài tập, đơn vị độ C.
+        // Exercise comparison threshold, in degrees Celsius.
         if (Math.abs(nativeMean - javaMean) > 1e-9) {
             throw new IllegalStateException(
                     "Native mean differs from Java baseline");
@@ -475,47 +475,47 @@ public final class FfmSensorExercise {
 }
 ```
 
-### 6.1. Vì sao kiểm tra độ dài trước vòng lặp?
+### 6.1. Why Check the Length Before the Loop?
 
-Header có thể khai `count = 3` nhưng chỉ còn đủ dữ liệu cho hai bản ghi. Kiểm tra công thức kích thước giúp báo lỗi giao thức rõ ràng trước khi truy cập từng trường.
+A header may declare `count = 3` while only enough bytes remain for two records. Checking the size formula upfront produces a clear protocol error before accessing individual fields.
 
-Các phép tính dùng `long` và `Math.addExact`/`Math.multiplyExact` để giữ ý định kiểm tra số học khi công thức được mở rộng. Riêng định dạng hiện tại bị giới hạn bởi `uint16`, nên kích thước tối đa chỉ là 458.753 byte.
+The calculations use `long` and `Math.addExact`/`Math.multiplyExact` to preserve overflow-safe arithmetic intent if the formula is later extended. In the current format, `uint16` caps the maximum packet size at 458,753 bytes.
 
-`readPacket` đọc tối đa giới hạn cộng một byte để nhận diện tệp quá lớn. Cách này tránh tải không giới hạn một tệp vào mảng trước khi parser có cơ hội kiểm tra header.
+`readPacket` reads at most the limit plus one byte to detect oversized files. This avoids loading an unbounded file into an array before the parser gets a chance to inspect the header.
 
-### 6.2. Vì sao dùng asSlice?
+### 6.2. Why Use asSlice?
 
-Mỗi slice có kích thước đúng bằng một bản ghi. Nhờ đó, các offset của trường luôn được tính từ đầu bản ghi, thay vì trộn lẫn offset gói, offset bản ghi và offset trường.
+Each slice has the exact size of one record. Consequently, field offsets are always computed relative to the start of the record rather than mixing packet offsets, record offsets, and field offsets.
 
-`asSlice` tạo view dùng chung vùng nhớ; nó không sao chép dữ liệu. Phương thức truy cập kiểm tra biên của segment tương ứng. Xem [MemorySegment](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html).
+`asSlice` creates a view sharing the same underlying memory; it does not copy data. Accessors perform bounds checks against the sliced segment. See [MemorySegment](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html).
 
-Nếu sau này thay đổi offset một trường, hãy thay layout và lấy offset bằng `byteOffset`; tránh duy trì thêm một bộ hằng số số học không gắn với đặc tả.
+If a field offset changes later, update the layout and obtain offsets via `byteOffset`; avoid maintaining a separate set of arithmetic constants disconnected from the specification.
 
-### 6.3. Vì sao mảng đưa vào C dùng JAVA_DOUBLE?
+### 6.3. Why Does the Array Passed to C Use JAVA_DOUBLE?
 
-Dữ liệu trên đường truyền luôn little-endian, còn các giá trị mà C đọc qua `double *` cần được lưu theo biểu diễn native trên máy đang chạy. Hai lớp biểu diễn này có mục đích khác nhau.
+Data on the wire is always little-endian, whereas values read by C via `double *` must be stored in the native representation of the running machine. These two representation layers serve different purposes.
 
-Sau khi giải mã nhiệt độ thành `double`, chương trình dùng `arena.allocate(JAVA_DOUBLE, count)` để cấp phát cả dãy với kích thước và alignment lấy từ layout. Cấp phát một biến đầu ra dùng `arena.allocate(JAVA_DOUBLE)`. Xem [SegmentAllocator.allocate](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/SegmentAllocator.html#allocate(java.lang.foreign.MemoryLayout,long)).
+After decoding temperatures into `double`, the program uses `arena.allocate(JAVA_DOUBLE, count)` to allocate the array with size and alignment derived from the layout. Allocating the single output slot uses `arena.allocate(JAVA_DOUBLE)`. See [SegmentAllocator.allocate](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/SegmentAllocator.html#allocate(java.lang.foreign.MemoryLayout,long)).
 
-Mảng byte ban đầu được bọc bằng `MemorySegment.ofArray` để đọc trong Java. Với downcall thông thường dùng ở đây, các đối số con trỏ được cấp phát thành native segment riêng.
+The initial byte array is wrapped with `MemorySegment.ofArray` for reading in Java. For typical downcalls used here, pointer arguments are allocated as separate native segments.
 
-### 6.4. Vì sao đọc result trước khi arena đóng?
+### 6.4. Why Read result Before the Arena Closes?
 
-`Arena.ofConfined()` phù hợp với luồng gọi đồng bộ trên một thread. Khi arena đóng, các vùng nhớ do arena cấp phát hết hiệu lực. Trả về một giá trị `double` đã đọc giúp kết quả sống độc lập với vùng nhớ native. Xem [Arena](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html).
+`Arena.ofConfined()` suits synchronous calls on a single thread. When the arena closes, memory regions allocated by it become invalid. Returning the already-read `double` value lets the result live independently of native memory. See [Arena](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html).
 
-Không đổi thành trả về segment `result` rồi mới đọc nó bên ngoài `try`. Tương tự, không lưu `values`, địa chỉ hàm hoặc handle để dùng sau khối quản lý vòng đời.
+Do not change it to return the `result` segment and read it outside the `try`. Similarly, do not retain `values`, function addresses, or handles for use after the lifetime block ends.
 
-Việc hàm C không giữ con trỏ là một phần thiết yếu của thiết kế. Nếu API thực tế dùng con trỏ bất đồng bộ, cần quản lý arena theo vòng đời công việc và đợi native ngừng sử dụng trước khi đóng.
+The fact that the C function does not retain pointers is an essential part of the design. If a real API uses pointers asynchronously, you must manage the arena according to the work's lifetime and wait until native code stops using them before closing.
 
-## 7. Biên dịch và chạy chương trình
+## 7. Compiling and Running the Program
 
-Biên dịch Java:
+Compile the Java source:
 
 ```text
 javac --release 22 FfmSensorExercise.java
 ```
 
-Lệnh này kiểm tra mã nguồn dựa trên API Java 22 khi dùng một JDK có hỗ trợ target đó. Không truyền tùy chọn preview.
+This checks the source code against the Java 22 API when using a JDK that supports that target. Do not pass preview flags.
 
 **Windows:**
 
@@ -535,11 +535,11 @@ java --enable-native-access=ALL-UNNAMED -cp . FfmSensorExercise ./libsensor.so
 java --enable-native-access=ALL-UNNAMED -cp . FfmSensorExercise ./libsensor.dylib
 ```
 
-`ALL-UNNAMED` phù hợp với ví dụ chạy trên classpath. Với ứng dụng module hóa, cấp native access cho tên module thực sự gọi các phương thức restricted, ví dụ `--enable-native-access=com.example.sensor`.
+`ALL-UNNAMED` applies to examples running on the classpath. For modularized applications, grant native access to the exact module calling restricted methods, such as `--enable-native-access=com.example.sensor`.
 
-Tải thư viện và tạo downcall là các thao tác restricted. Linker không thể tự xác minh descriptor có đúng với chữ ký của symbol trong thư viện hay không. Cấu hình native access phải đi cùng hợp đồng ABI đúng; bật quyền không thay thế bước đối chiếu chữ ký. Xem [hướng dẫn restricted methods của Java hiện đại](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html).
+Loading a library and creating a downcall are restricted operations. The Linker cannot automatically verify whether a descriptor matches the symbol signature in the library. Native access configuration must accompany a valid ABI contract; enabling permission does not replace verifying signatures. See [modern Java's restricted methods guide](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html).
 
-Kết quả mong đợi với gói mẫu:
+Expected output for the sample packet:
 
 ```text
 sensor=1001 temperature=23.5 C
@@ -549,13 +549,13 @@ javaMean=16.500000 C
 nativeMean=16.500000 C
 ```
 
-`Locale.ROOT` giúp cách in số trong ví dụ giữ dấu chấm thập phân trên các máy có thiết lập ngôn ngữ khác nhau.
+`Locale.ROOT` keeps decimal points formatted with a dot across machines with different locale settings.
 
-Chương trình còn đối chiếu kết quả với phép tính Java theo cùng dãy nhiệt độ. Ngưỡng `1e-9` °C là tiêu chí của bài thực hành; dữ liệu cảm biến chỉ có độ phân giải 0,1 °C. Khi thay thuật toán hoặc miền dữ liệu, cần xác định lại tiêu chí số học theo yêu cầu ứng dụng.
+The program also cross-checks the result against a Java calculation over the same temperature sequence. The `1e-9` °C threshold is an exercise criterion; the sensor data itself only has 0.1 °C resolution. When changing algorithms or data ranges, redefine the numerical tolerance per application requirements.
 
-## 8. Chạy với một tệp nhị phân thật
+## 8. Running with an Actual Binary File
 
-Để tạo đúng dữ liệu mẫu trên Windows, dùng PowerShell:
+To generate the exact sample data on Windows, use PowerShell:
 
 ```powershell
 [byte[]] $packetBytes = @(
@@ -568,69 +568,69 @@ $packetPath = Join-Path (Get-Location) 'sample.bin'
 [System.IO.File]::WriteAllBytes($packetPath, $packetBytes)
 ```
 
-Sau đó:
+Then run:
 
 ```powershell
 java --enable-native-access=ALL-UNNAMED -cp . FfmSensorExercise ".\sensor.dll" ".\sample.bin"
 ```
 
-Trên hệ điều hành khác, tạo `sample.bin` bằng một công cụ ghi byte nhị phân rồi truyền đường dẫn làm đối số thứ hai. Không lưu chuỗi ký tự hex thành tệp văn bản: 29 byte dữ liệu và một đoạn văn bản biểu diễn hex là hai nội dung khác nhau.
+On other operating systems, create `sample.bin` with a binary-writing tool and pass its path as the second argument. Do not save a hex character string as a text file: 29 bytes of binary data and a text string representing hex are two different things.
 
-Trong ví dụ, dữ liệu tệp được đọc vào mảng có giới hạn rồi truy cập qua segment. Khi cần xử lý tệp lớn hơn, có thể tìm hiểu `FileChannel.map(..., Arena)`; lúc đó vòng đời mapping và khả năng tệp bị thay đổi cũng trở thành phần của thiết kế.
+In the example, file data is read into a bounded array and accessed via a segment. When larger files must be handled, explore `FileChannel.map(..., Arena)`; then the mapping lifetime and the possibility of concurrent file modification become part of the design.
 
-## 9. Các tình huống cần tự kiểm tra
+## 9. Scenarios to Verify Yourself
 
-Các tình huống sau giúp bạn xác nhận hợp đồng của lời giải khi thực hành.
+The scenarios below help you validate your solution's contract while practicing.
 
-| Thay đổi | Kết quả cần quan sát |
+| Modification | Expected Observation |
 | --- | --- |
-| Giữ gói mẫu nguyên vẹn | Đọc ba bản ghi và nhận trung bình 16,5 °C. |
-| Chỉ giữ 7 byte đầu | Từ chối do header chưa đủ. |
-| Đổi byte đầu từ `46` thành `00` | Từ chối magic không hợp lệ. |
-| Đổi version từ `01 00` thành `02 00` | Từ chối version chưa hỗ trợ. |
-| Đổi count từ `03 00` thành `00 00` | Từ chối gói rỗng theo quy tắc bài. |
-| Khai count là 4 nhưng giữ nguyên 29 byte | Từ chối vì độ dài không khớp. |
-| Bỏ một byte cuối gói | Từ chối gói bị cắt. |
-| Thêm một byte cuối gói | Từ chối byte thừa. |
-| Đổi `kind` đầu tiên thành 2 | Từ chối loại cảm biến chưa hỗ trợ. |
-| Đổi nhiệt độ thành `E3 04` tức 1251 | Từ chối vì vượt 125,0 °C. |
-| Đổi sensorId đầu tiên thành `FF FF FF FF` | In mã 4294967295, không in -1. |
-| Đổi tên symbol trong Java | Báo thiếu symbol, chưa gọi native. |
+| Keep sample packet intact | Reads three records and produces mean 16.5 °C. |
+| Keep only the first 7 bytes | Rejected due to truncated header. |
+| Change first byte from `46` to `00` | Rejected due to invalid magic. |
+| Change version from `01 00` to `02 00` | Rejected due to unsupported version. |
+| Change count from `03 00` to `00 00` | Rejected as empty packet per exercise rule. |
+| Set count to 4 while keeping 29 bytes | Rejected due to length mismatch. |
+| Remove the last byte of the packet | Rejected as truncated packet. |
+| Append one byte to the packet | Rejected due to trailing byte. |
+| Change the first `kind` to 2 | Rejected due to unsupported sensor kind. |
+| Change temperature to `E3 04`, i.e., 1251 | Rejected because it exceeds 125.0 °C. |
+| Change the first sensorId to `FF FF FF FF` | Prints ID 4294967295, not -1. |
+| Change symbol name in Java | Reports missing symbol without calling native code. |
 
-Riêng kiểm tra mã lỗi C, có thể thử một lời gọi hợp lệ về bộ nhớ nhưng truyền `count = 0`. Kết quả phải là `-1`, và bên Java không đọc ô kết quả. Không thử truyền một số đếm vượt kích thước buffer để tạo lỗi: hàm C trong bài không có thông tin để tự kiểm tra điều đó.
+Specifically to test the C error code, you can try a memory-valid call while passing `count = 0`. The return value must be `-1`, and Java must not read the result slot. Do not pass a count exceeding the buffer size to trigger an error: the C function here has no information to detect that on its own.
 
-Để quan sát vòng đời arena, có thể cấp phát một segment nhỏ trong một `try (Arena ...)`, đóng arena rồi gọi `get` từ Java; truy cập sẽ thất bại vì segment hết hiệu lực. Thử nghiệm này khác với giữ một con trỏ trong C rồi dùng sau khi vùng nhớ đã được giải phóng.
+To observe arena lifetimes, allocate a small segment inside a `try (Arena ...)`, close the arena, and call `get` from Java; the access will fail because the segment is no longer valid. That experiment differs from retaining a pointer in C and dereferencing it after the memory has been freed.
 
-## 10. Chẩn đoán lỗi theo đúng lớp
+## 10. Diagnosing Errors at the Right Layer
 
-| Biểu hiện | Nơi cần kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Không biên dịch được `java.lang.foreign` | Phiên bản JDK và cấu hình target; ví dụ yêu cầu API chính thức từ 22. |
-| Không tìm thấy compiler C | Môi trường toolchain; trên Windows cần terminal phát triển có cấu hình phù hợp. |
-| Không tải được thư viện dù tệp tồn tại | Kiến trúc, định dạng thư viện, thư viện phụ thuộc và quyền truy cập. |
-| Không tìm thấy `average_temperature` | Tên export; đã build như C và đã xuất hàm hay chưa. |
-| Nhiệt độ hoặc số bản ghi vô lý | Byte order, vị trí offset và signed/unsigned. |
-| Lỗi alignment khi mô tả hoặc đọc bản ghi | Layout thành viên có phù hợp với dữ liệu đóng gói 7 byte hay không. |
-| `WrongMethodTypeException` | Kiểu tại `invokeExact`, gồm cả kiểu trả về và kiểu của `count`. |
-| Cảnh báo hoặc lỗi liên quan native access | Tùy chọn launcher đã cấp cho đúng module hoặc classpath hay chưa. |
-| Truy cập segment sau khi đóng thất bại | Phạm vi arena và vị trí đọc kết quả. |
-| Hàm C trả `-1` | Điều kiện lỗi đã đặc tả trong hàm, không phải lỗi tra symbol. |
-| JVM lỗi nghiêm trọng trong lời gọi C | Đối chiếu chữ ký, ABI, kích thước buffer và thời gian sống của con trỏ. |
+| Cannot compile `java.lang.foreign` | JDK version and target config; example requires the permanent API from 22+. |
+| C compiler not found | Toolchain environment; on Windows, use a properly configured developer terminal. |
+| Library fails to load even though file exists | Architecture, library format, dependent libraries, and access permissions. |
+| `average_temperature` symbol not found | Export name; whether compiled as C and whether the function was exported. |
+| Nonsensical temperatures or record counts | Byte order, field offsets, and signed vs. unsigned handling. |
+| Alignment error when describing or reading records | Whether member layouts fit 7-byte packed records. |
+| `WrongMethodTypeException` | Types at `invokeExact`, including the return type and the type of `count`. |
+| Native access warning or error | Whether launcher options granted permission to the right module or classpath. |
+| Access to segment fails after closing | Arena scope and where the result is read. |
+| C function returns `-1` | Error condition specified in the function, not a symbol lookup error. |
+| Severe JVM crash during C call | Verify signature, ABI, buffer sizes, and pointer lifetimes. |
 
-Giữ riêng thông báo lỗi parser và lỗi thư viện giúp tìm nguyên nhân nhanh hơn. Không bắt mọi lỗi rồi trả về trung bình `0.0`, vì `0.0` cũng có thể là một kết quả nhiệt độ hợp lệ.
+Keeping parser error messages separate from library errors speeds up root-cause identification. Do not catch all errors and return a default average of `0.0`, since `0.0` can also be a valid temperature reading.
 
-Mã minh họa dùng `throws Throwable` để thể hiện trực tiếp yêu cầu của `MethodHandle.invokeExact`. Khi đưa vào ứng dụng, nên đóng gói downcall trong một lớp có hợp đồng lỗi rõ ràng, giữ nguyên nguyên nhân lỗi và quản lý arena ở phạm vi phù hợp.
+The sample code uses `throws Throwable` to directly reflect `MethodHandle.invokeExact`'s signature. In production applications, wrap downcalls behind a layer with a clear error contract, preserving the root cause and managing arenas at an appropriate scope.
 
-## 11. Bài tập mở rộng có định hướng
+## 11. Guided Extension Exercises
 
-1. **Đóng gói parser:** chuyển `decode` thành một thành phần nhận segment và trả dữ liệu Java độc lập với vùng nhớ đầu vào. Giữ quy tắc kiểm tra trước khi gọi native.
+1. **Encapsulate the parser:** refactor `decode` into a component that accepts a segment and returns Java data independent of the input memory region. Keep validation before the native call.
 
-2. **Hỗ trợ version 2:** thêm một trường mới vào bản ghi và xây layout riêng theo version. Không đổi kích thước bản ghi version 1 khi vẫn phải đọc dữ liệu cũ.
+2. **Support version 2:** add a new field to the record and build a separate layout per version. Do not change the size of version 1 records while old data must still be read.
 
-3. **Tái sử dụng thư viện:** tách arena quản lý thư viện khỏi arena cho từng buffer. Arena của thư viện cần sống lâu hơn tất cả lời gọi dùng handle; arena cho mỗi yêu cầu có thể đóng sau khi lời gọi đồng bộ hoàn tất.
+3. **Reuse the library:** separate the arena managing the library from the per-buffer arena. The library arena must outlive all calls using its handles; the per-request arena can close once the synchronous call completes.
 
-4. **Mô tả một C struct thật:** viết hàm C cung cấp `sizeof`, `_Alignof` và `offsetof` cho struct cần dùng, rồi đối chiếu layout Java. Bài này chuyển từ định dạng lưu trữ cố định sang vấn đề ABI; padding phải được xác minh theo compiler và nền tảng.
+4. **Describe a real C struct:** write a C function exposing `sizeof`, `_Alignof`, and `offsetof` for the target struct, then reconcile the Java layout. This shifts from a fixed storage format to an ABI problem; padding must be verified per compiler and platform.
 
-5. **Đặt giới hạn tài nguyên của ứng dụng:** ngoài giới hạn của định dạng, quy định số bản ghi tối đa phù hợp với dịch vụ. Kiểm tra ở đầu luồng và trả thông báo có ý nghĩa khi vượt giới hạn.
+5. **Enforce application resource limits:** beyond format limits, define a maximum record count appropriate for the service. Validate early in the flow and return a meaningful error when exceeded.
 
-Sản phẩm hoàn thành của bài thực hành cần gồm đặc tả dữ liệu, parser có kiểm tra đầu vào, thư viện C có hợp đồng rõ, descriptor khớp chữ ký, lời gọi chạy trong vòng đời arena hợp lệ và kết quả số học đối chiếu được bằng dữ liệu mẫu.
+The finished deliverables of this exercise should include the data specification, a validating parser, a C library with a clear contract, a signature-matching descriptor, calls running within valid arena lifetimes, and numerical results verified against the sample data.

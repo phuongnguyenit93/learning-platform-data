@@ -1,99 +1,99 @@
-# Nâng cấp và triển khai
+# Upgrades and Deployment
 
-## Triển khai từng bước, quan sát và chuẩn bị quay lui
+## Phased Rollout, Observability, and Rollback Readiness
 
-Nâng JDK trên môi trường production là một thay đổi vận hành, không chỉ là thay đường dẫn cài đặt Java. Một bản JDK mới có thể làm thay đổi hành vi thư viện, TLS/provider, locale, GC, JIT, container sizing, logging và cách các agent quan sát JVM. Cách triển khai an toàn là **đo baseline, thay một chiều thay đổi mỗi lần, rollout theo từng nhóm nhỏ, quan sát bằng cùng bộ tín hiệu và giữ sẵn artifact cũ để quay lui**.
+Upgrading the JDK in production is an operational change, not merely changing a Java installation path. A new JDK release can alter library behavior, TLS/providers, locales, GC, JIT, container sizing, logging, and how monitoring agents observe the JVM. The safe rollout strategy is **measure a baseline, change one dimension at a time, roll out in small cohorts, observe with a consistent signal set, and keep previous artifacts ready to roll back**.
 
-Trong phạm vi JDK 27, dùng các công cụ hiện hành như Java Flight Recorder (JFR), `jcmd`, JVM Unified Logging (`-Xlog`), `jdeps` và Migration Guide. JFR và `jcmd` là công cụ chẩn đoán tích hợp trong JDK; Unified Logging là cơ chế log JVM hiện hành. Không dựa vào các cờ GC/logging cũ đã được thay thế bởi `-Xlog`.
+Within JDK 27, use current built-in tools such as Java Flight Recorder (JFR), `jcmd`, JVM Unified Logging (`-Xlog`), `jdeps`, and the Migration Guide. JFR and `jcmd` are diagnostic tools integrated into the JDK; Unified Logging is the current JVM logging mechanism. Do not rely on legacy GC/logging flags superseded by `-Xlog`.
 
-### 1. Nguyên tắc triển khai nâng JDK
+### 1. Principles for Deploying a JDK Upgrade
 
-Một rollout tốt cần trả lời được bốn câu hỏi trước khi đưa traffic vào bản mới:
+A solid rollout answers four questions before sending traffic to the new build:
 
-1. **Đang thay đổi chính xác điều gì?** JDK runtime, compiler/toolchain, thư viện, GC flags, container base image, OS hay application code?
-2. **Làm sao biết bản mới khỏe?** Chỉ số nghiệp vụ, latency, lỗi, tài nguyên JVM, GC, thread và log có baseline so sánh.
-3. **Khi nào dừng hoặc quay lui?** Có ngưỡng định lượng, người chịu trách nhiệm và thao tác rollback đã được diễn tập.
-4. **Artifact nào đang chạy?** Có digest, source commit, JDK build, dependency, cấu hình build và provenance để xác định chính xác binary đã triển khai.
+1. **What exact dimension is changing?** JDK runtime, compiler/toolchain, libraries, GC flags, container base image, OS, or application code?
+2. **How do we know the new version is healthy?** Business metrics, latency, errors, JVM resources, GC, threads, and logs with a comparable baseline.
+3. **When do we pause or roll back?** Quantitative thresholds, designated decision owners, and a rehearsed rollback procedure.
+4. **Which exact artifact is running?** Digest, source commit, JDK build, dependencies, build configuration, and provenance identifying the deployed binary.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Giữ nguyên một artifact đã build và promote artifact đó qua staging, canary rồi production; không build lại một binary khác ở mỗi môi trường.
-- Khi cần cô lập ảnh hưởng runtime, chạy cùng artifact trên JDK cũ và JDK mới. Nếu đồng thời đổi JDK, source, dependency và GC flags, sẽ khó xác định nguyên nhân khi có regression.
-- Không tune GC chỉ vì JDK mới có collector hoặc mặc định khác. Đo trước bằng workload đại diện, sau đó mới thay một nhóm cờ có giả thuyết rõ ràng.
-- Chia rollout theo instance, zone, region hoặc phần trăm traffic. Luôn có nhóm baseline dùng JDK cũ để so sánh trong cùng thời gian.
-- Chỉ mở rộng khi canary đã nhận đủ traffic đại diện và đi qua các chu kỳ quan trọng như peak hours, batch jobs hoặc scheduled tasks.
-- Chuẩn bị rollback cả binary/runtime image, cấu hình và routing; kiểm tra khả năng tương thích ngược của dữ liệu trước khi bắt đầu.
+- Keep a single built artifact and promote that exact artifact through staging, canary, and production; do not rebuild a separate binary per environment.
+- When isolating runtime impact, run the exact same artifact on the old JDK and the new JDK. Changing JDK, source code, dependencies, and GC flags simultaneously makes root-cause analysis hard if a regression occurs.
+- Do not tune GC merely because the new JDK has a different collector or default. Measure first under representative workload, then adjust one small flag group backed by a clear hypothesis.
+- Slice rollouts by instance, zone, region, or traffic percentage. Always retain an old-JDK baseline control group running concurrently.
+- Expand only after the canary has processed sufficient representative traffic and crossed critical cycles such as peak hours, batch jobs, or scheduled tasks.
+- Prepare rollback for both binary/runtime image, configuration, and routing; verify backward data compatibility before starting.
 
-### 2. Không thay nhiều chiều cùng lúc
+### 2. Do Not Change Multiple Dimensions Simultaneously
 
-Một bản nâng cấp thường chứa nhiều thành phần có thể thay đổi độc lập. Hãy ghi rõ từng chiều và thứ tự dự kiến:
+An upgrade often involves multiple components that can change independently. Document each dimension and planned sequence:
 
-| Chiều thay đổi | Ví dụ | Cách cô lập ảnh hưởng |
+| Change Dimension | Example | How to Isolate Impact |
 |---|---|---|
-| JDK runtime | JDK 23 lên JDK 27, hoặc đổi vendor/build | Chạy cùng artifact trên runtime mới; giữ nguyên app config, GC flags và container base image nếu có thể. |
-| Compiler/toolchain | Chuyển compiler JDK hoặc `--release` | Thực hiện trong một change riêng; so sánh bytecode, tests và artifact digest. |
-| Dependency/framework | Nâng framework, JDBC driver, agent, logging library | Nâng riêng theo dependency group; đọc compatibility matrix của vendor. |
-| GC/heap flags | Đổi collector, `-Xms`, `-Xmx`, pause goal | Giữ runtime/app cố định; đo allocation, pause, throughput và RSS trước/sau. |
-| Container/OS | Base image, libc, architecture, cgroup limit | Giữ JDK và application artifact cố định khi kiểm tra image/OS. |
-| Application code/config | Refactor, feature flag, timeout, pool size | Không ghép với JDK migration nếu không bắt buộc; nếu phải ghép, tách rollout bằng feature flag hoặc release riêng. |
+| JDK runtime | JDK 23 to JDK 27, or changing vendor/build | Run the same artifact on the new runtime; keep app config, GC flags, and container base image unchanged if possible. |
+| Compiler/toolchain | Switching compiler JDK or `--release` | Execute as a separate change; compare bytecode, tests, and artifact digests. |
+| Dependencies/frameworks | Upgrading frameworks, JDBC drivers, agents, logging libraries | Upgrade separately by dependency group; consult vendor compatibility matrices. |
+| GC/heap flags | Changing collector, `-Xms`, `-Xmx`, pause goals | Keep runtime/app fixed; measure allocation, pauses, throughput, and RSS before/after. |
+| Container/OS | Base image, libc, architecture, cgroup limits | Keep JDK and application artifact fixed when validating image/OS changes. |
+| Application code/config | Refactors, feature flags, timeouts, pool sizes | Do not bundle with JDK migration unless mandatory; if coupled, isolate rollout via feature flags or a separate release. |
 
-Ví dụ kế hoạch hai bước:
+Example two-step plan:
 
-1. **Bước A – runtime-only:** giữ nguyên JAR/container application layer, dependency, GC flags và cấu hình nghiệp vụ; chỉ đổi JDK runtime. So sánh với nhóm cũ.
-2. **Bước B – build/toolchain:** sau khi runtime-only ổn định, chuyển compiler/build tool hoặc nâng dependency cần thiết; tạo artifact mới và chạy một rollout riêng.
+1. **Step A – runtime-only:** keep the JAR/application container layer, dependencies, GC flags, and business configuration unchanged; change only the JDK runtime. Compare against the old cohort.
+2. **Step B – build/toolchain:** once runtime-only stabilizes, switch compiler/build tools or upgrade required dependencies; produce a new artifact and run a separate rollout.
 
-Nếu JDK mới bắt buộc một dependency mới để khởi động, ghi rõ dependency đó là điều kiện tiên quyết và đưa nó thành một thay đổi có thể kiểm tra độc lập. Không gộp thêm các thay đổi không liên quan vào cùng đợt.
+If the new JDK strictly requires a new dependency to start, record that dependency as a prerequisite and make it an independently testable change. Do not bundle unrelated changes into the same rollout window.
 
-### 3. Lập baseline trước khi nâng cấp
+### 3. Establishing a Pre-Upgrade Baseline
 
-Baseline là dữ liệu của phiên bản hiện tại trong điều kiện tải đại diện. Thu thập ít nhất:
+The baseline is data from the current version under representative load. Collect at least:
 
-| Nhóm | Tín hiệu cần lưu | Cách so sánh |
+| Category | Signals to Record | How to Compare |
 |---|---|---|
-| Nghiệp vụ | Request/s, job throughput, số giao dịch thành công, queue lag, thời gian hoàn tất batch | Chuẩn hóa theo lượng traffic hoặc số bản ghi xử lý. |
-| Độ tin cậy | HTTP 5xx, exception, timeout, retry, failed jobs, restart/OOM | So sánh tỷ lệ trên cùng loại request và cùng cửa sổ thời gian. |
-| Độ trễ | p50, p95, p99, maximum; latency theo endpoint hoặc job type | So sánh percentile, không chỉ average. |
-| CPU | CPU process/container, throttling, run queue | Chuẩn hóa theo request/s và giới hạn CPU. |
-| Bộ nhớ | Heap used/committed/max, RSS/container memory, direct/native memory, allocation rate | Theo dõi xu hướng và headroom, không chỉ giá trị tức thời. |
-| GC | Pause count/time, pause percentile, allocation pressure, Full GC, concurrent cycle | So sánh theo workload và collector đang dùng. |
-| Thread/concurrency | Live/daemon/virtual thread count, blocked threads, pool queue, rejected tasks | Kiểm tra saturation và thay đổi hành vi đồng thời. |
-| JVM/startup | Startup time, class loading, JIT warmup, warnings, agent initialization | So sánh cold start và steady state riêng. |
+| Business | Requests/s, job throughput, successful transactions, queue lag, batch completion time | Normalize by traffic volume or records processed. |
+| Reliability | HTTP 5xx, exceptions, timeouts, retries, failed jobs, restarts/OOMs | Compare rates across identical request types and time windows. |
+| Latency | p50, p95, p99, maximum; latency per endpoint or job type | Compare percentiles, not averages alone. |
+| CPU | Process/container CPU, throttling, run queue | Normalize by requests/s and CPU limits. |
+| Memory | Heap used/committed/max, RSS/container memory, direct/native memory, allocation rate | Track trends and headroom, not just instantaneous snapshots. |
+| GC | Pause count/duration, pause percentiles, allocation pressure, Full GCs, concurrent cycles | Compare per workload and active collector. |
+| Threads/concurrency | Live/daemon/virtual thread counts, blocked threads, pool queues, rejected tasks | Check saturation and concurrency behavior shifts. |
+| JVM/startup | Startup time, class loading, JIT warmup, warnings, agent initialization | Compare cold start and steady state separately. |
 
-Ghi lại thời gian, build version, JDK vendor/version/build, OS/architecture, CPU/memory limit, container image digest, flags, dependency set và traffic profile của baseline. Nếu không ghi các yếu tố này, một thay đổi môi trường khác có thể bị hiểu nhầm là ảnh hưởng của JDK.
+Record timestamps, build versions, JDK vendor/version/build, OS/architecture, CPU/memory limits, container image digests, flags, dependency sets, and traffic profiles for the baseline. Without recording these factors, an environmental shift may be misattributed to the JDK.
 
-Baseline nên bao gồm cả thời gian bình thường và tải cao. Với dịch vụ có batch ban đêm, tác vụ định kỳ, báo cáo hoặc consumer queue, phải đo các chu kỳ đó trước khi kết luận rollout thành công.
+The baseline should cover both normal and peak periods. For services with nightly batches, periodic jobs, reports, or queue consumers, measure those cycles before declaring a rollout successful.
 
-### 4. Kiểm tra tương thích trước canary
+### 4. Pre-Canary Compatibility Checks
 
-JDK 27 Migration Guide khuyến nghị thử chạy ứng dụng trên JDK mới trước khi recompiling, cập nhật third-party libraries, compile khi cần và chạy `jdeps` để tìm phụ thuộc vào API nội bộ. Đây là quy trình lặp: chạy được chưa có nghĩa mọi hành vi đã giống phiên bản cũ.
+The JDK 27 Migration Guide recommends running the application on the new JDK first before recompiling, updating third-party libraries, recompiling where needed, and running `jdeps` to locate internal API dependencies. This is an iterative process: merely starting does not mean all behavior matches the older release.
 
-Checklist tương thích:
+Compatibility checklist:
 
-- **Application và bytecode:** chạy test unit, integration, contract, serialization/deserialization, reflection, module access và class loading.
-- **Thư viện bên thứ ba:** xác nhận phiên bản hỗ trợ JDK đích; chú ý framework, ORM, JDBC driver, HTTP client, logging, metrics, tracing, bytecode enhancer, agent và application server.
-- **JDK internals/deprecation:** chạy `jdeps -jdkinternals` trên JAR/class cần kiểm tra; xử lý API nội bộ và cảnh báo deprecated/for-removal.
-- **JVM options:** rà soát cờ GC, JIT, module access, security, logging và options đã obsolete/removed. Không giữ các cờ cũ chỉ vì JVM trước đây bỏ qua warning.
-- **Security/network:** kiểm tra TLS handshake, cipher/protocol, truststore/keystore, certificate chain, provider, proxy và DNS.
-- **Locale/time:** kiểm tra định dạng ngày, tiền tệ, timezone, charset, collation và dữ liệu i18n; kết quả có thể thay đổi theo dữ liệu locale của JDK.
-- **Native integration:** kiểm tra JNI/JNA, native library, profiler/monitoring agent, architecture và libc của image.
-- **Container:** xác minh JVM nhìn thấy đúng CPU/memory limits; kiểm tra RSS và native memory chứ không chỉ heap.
-- **Build và deployment:** xác minh toolchain, runtime, test runner, startup scripts, health probes và image entrypoint dùng đúng JDK.
+- **Application and bytecode:** run unit, integration, contract, serialization/deserialization, reflection, module access, and class-loading tests.
+- **Third-party libraries:** verify versions supporting the target JDK; pay attention to frameworks, ORMs, JDBC drivers, HTTP clients, logging, metrics, tracing, bytecode enhancers, agents, and application servers.
+- **JDK internals/deprecations:** run `jdeps -jdkinternals` on relevant JARs/classes; address internal APIs and deprecated/for-removal warnings.
+- **JVM options:** review GC, JIT, module access, security, logging flags, and obsolete/removed options. Do not keep legacy flags simply because previous JVMs ignored warnings.
+- **Security/network:** test TLS handshakes, ciphers/protocols, truststores/keystores, certificate chains, providers, proxies, and DNS.
+- **Locale/time:** check date formatting, currencies, timezones, charsets, collation, and i18n data; results may shift with updated JDK locale data.
+- **Native integration:** check JNI/JNA, native libraries, profilers/monitoring agents, architecture, and image libc.
+- **Containers:** verify the JVM sees accurate CPU/memory limits; monitor RSS and native memory rather than heap alone.
+- **Build and deployment:** verify toolchains, runtimes, test runners, startup scripts, health probes, and image entrypoints use the intended JDK.
 
-Ví dụ tìm phụ thuộc JDK internal API:
+Example scanning for JDK internal API dependencies:
 
 ```bash
 jdeps -jdkinternals build/libs/application.jar
 ```
 
-Không xem `--add-exports` hoặc `--add-opens` là giải pháp lâu dài mặc định. Nếu cần dùng tạm, ghi rõ module/package, lý do, owner và thời hạn loại bỏ; ưu tiên API công khai được hỗ trợ.
+Do not treat `--add-exports` or `--add-opens` as permanent default solutions. When needed temporarily, document the module/package, rationale, owner, and removal deadline; prefer supported public APIs.
 
-### 5. Chuẩn bị quan sát JVM trên JDK 27
+### 5. Preparing JVM Observability on JDK 27
 
-Nên dùng một bộ tín hiệu thống nhất giữa bản cũ và bản mới. JFR giúp ghi sự kiện JVM theo thời gian, bao gồm thread samples, lock profiles và GC details. `jcmd` gửi diagnostic command đến JVM đang chạy. Unified Logging cung cấp một cơ chế chung cho GC và các thành phần JVM.
+Use a unified signal set across old and new builds. JFR records time-series JVM events including thread samples, lock profiles, and GC details. `jcmd` sends diagnostic commands to a running JVM. Unified Logging provides a common logging framework for GC and JVM subsystems.
 
-#### 5.1 JVM Unified Logging và GC
+#### 5.1 JVM Unified Logging and GC
 
-Trên JDK hiện đại, dùng `-Xlog` để cấu hình log GC. Ví dụ cấu hình có rotation:
+On modern JDKs, use `-Xlog` to configure GC logs. Example configuration with rotation:
 
 ```bash
 java \
@@ -101,169 +101,169 @@ java \
   -jar application.jar
 ```
 
-Khi điều tra chi tiết G1, có thể tăng mức log trong một khoảng thời gian kiểm soát:
+When investigating G1 details, temporarily raise log verbosity within a controlled window:
 
 ```bash
 -Xlog:gc*=debug
 ```
 
-Không bật mức chi tiết cao vô thời hạn nếu chưa đánh giá dung lượng log và overhead. Các cờ cũ như `-XX:+PrintGCDetails` và `-XX:+PrintGC` đã được thay bằng Unified Logging; không đưa chúng vào cấu hình mới.
+Do not enable high-verbosity logging indefinitely without assessing log volume and overhead. Legacy flags such as `-XX:+PrintGCDetails` and `-XX:+PrintGC` were replaced by Unified Logging; do not put them into new configs.
 
-Các tín hiệu GC cần so sánh:
+GC signals to compare:
 
-- Pause time và phân phối pause (p50/p95/p99 nếu công cụ tổng hợp được).
-- Tổng thời gian ứng dụng dừng và số lần pause trên một lượng request nhất định.
-- Allocation rate, promotion/old-generation occupancy và tốc độ tăng heap.
-- Concurrent cycle có theo kịp allocation hay không.
-- Full GC, evacuation failure, humongous allocation và dấu hiệu heap không đủ headroom.
-- RSS/container memory so với heap committed; native memory có thể tăng dù heap không đổi.
+- Pause time and pause distribution (p50/p95/p99 if tooling aggregates them).
+- Total stop-the-world time and pause count per fixed request volume.
+- Allocation rate, promotion/old-generation occupancy, and heap growth rate.
+- Whether concurrent cycles keep up with allocation.
+- Full GCs, evacuation failures, humongous allocations, and signs of insufficient heap headroom.
+- RSS/container memory vs. committed heap; native memory can grow even if heap stays constant.
 
-Không suy ra GC tốt hơn chỉ từ số lần collection. Một collector có thể chạy nhiều collection ngắn hơn nhưng cải thiện latency; collector khác có thể có throughput tốt hơn nhưng pause dài hơn. Đánh giá theo SLO và workload thật.
+Do not conclude GC improved solely from fewer collections. One collector may perform more shorter collections while improving latency; another may yield higher throughput with longer pauses. Evaluate against SLOs and real workloads.
 
-#### 5.2 Dùng `jcmd` kiểm tra tiến trình
+#### 5.2 Using `jcmd` to Inspect Processes
 
-`jcmd` là công cụ diagnostic được Oracle khuyến nghị dùng thay cho các utility cũ như `jstack`, `jinfo` và `jmap` trong nhiều tình huống. Chạy trên cùng máy với JVM và cùng effective user/group đã khởi chạy JVM.
+`jcmd` is the diagnostic tool recommended by Oracle in place of older utilities like `jstack`, `jinfo`, and `jmap` in many situations. Run it on the same host and under the same effective user/group that launched the JVM.
 
 ```bash
-# Xác định tiến trình Java
+# Identify Java processes
 jcmd -l
 
-# Xem phiên bản JVM, command line và flags
+# Inspect JVM version, command line, and flags
 jcmd <pid> VM.version
 jcmd <pid> VM.command_line
 jcmd <pid> VM.flags
 
-# Xem thông tin heap và thread
+# Inspect heap and threads
 jcmd <pid> GC.heap_info
 jcmd <pid> Thread.print
 ```
 
-Không chạy heap dump hoặc class histogram liên tục trên canary chỉ để thu thập baseline. Đây là thao tác chẩn đoán có thể tốn tài nguyên và có thể chứa dữ liệu nhạy cảm; chỉ thực hiện khi có mục tiêu điều tra, quyền truy cập và dung lượng lưu trữ phù hợp.
+Do not continuously trigger heap dumps or class histograms on canaries just to gather baselines. These diagnostic actions can consume significant resources and capture sensitive data; invoke them only with a clear investigation goal, authorization, and adequate storage.
 
-#### 5.3 Ghi JFR
+#### 5.3 Recording JFR
 
-JFR được tích hợp trong JVM. Template `default.jfc` thu thập bộ dữ liệu cơ bản với overhead thấp; `profile.jfc` thu thập chi tiết hơn và có thể tác động hiệu năng lớn hơn. Bắt đầu với default cho quan sát thông thường; dùng profile trong cửa sổ điều tra ngắn khi cần phân tích sâu.
+JFR is built into the JVM. The `default.jfc` template collects core data at low overhead; `profile.jfc` captures finer detail with potentially higher overhead. Start with default for routine observation; use profile in short diagnostic windows when deep analysis is required.
 
-Ví dụ ghi profile trong hai phút:
+Example two-minute profile recording:
 
 ```bash
 jcmd <pid> JFR.start name=JdkCanary settings=profile duration=2m filename=/var/log/app/jdk-canary.jfr
 ```
 
-Kiểm tra recording:
+Check active recordings:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Có thể xem file bằng JDK Mission Control (JMC) hoặc dùng `jfr` command-line tool để in event. JMC là công cụ riêng, không nằm trong cài đặt JDK tiêu chuẩn. Kiểm soát quyền truy cập, retention và việc chia sẻ file JFR vì recording có thể chứa thông tin vận hành nhạy cảm.
+Files can be inspected with JDK Mission Control (JMC) or printed using the `jfr` command-line tool. JMC is a separate tool not included in standard JDK installations. Control access permissions, retention, and sharing of JFR files because recordings may contain sensitive operational data.
 
-### 6. Xây dựng health signals và ngưỡng quyết định
+### 6. Defining Health Signals and Decision Thresholds
 
-Không đặt một ngưỡng latency, CPU hoặc GC chung cho mọi dịch vụ. Ngưỡng phải lấy từ SLO, error budget, baseline và năng lực phục vụ đã kiểm chứng. Trước canary, viết rõ điều kiện **GO**, **HOLD** và **ROLLBACK**.
+Do not apply a single generic latency, CPU, or GC threshold to every service. Thresholds must come from SLOs, error budgets, baselines, and verified capacity. Before starting canary, write down **GO**, **HOLD**, and **ROLLBACK** criteria.
 
-| Tín hiệu | GO – tiếp tục | HOLD – tạm dừng mở rộng | ROLLBACK – quay về bản cũ |
+| Signal | GO – Proceed | HOLD – Pause Expansion | ROLLBACK – Revert to Old |
 |---|---|---|---|
-| Error rate/5xx | Nằm trong SLO và không xấu hơn baseline ngoài biên cho phép | Có tăng bất thường nhưng chưa vượt ngưỡng rollback; cần phân tích | Vượt ngưỡng đã định trước hoặc làm cạn error budget nhanh. |
-| Latency p95/p99 | Ổn định theo workload và nằm trong SLO | Tăng dai dẳng ở một endpoint/nhóm request | Vượt SLO hoặc làm timeout/cascade failure. |
-| Throughput | Đáp ứng tải tương đương với bản cũ | Giảm nhẹ hoặc chưa đủ mẫu traffic | Không đáp ứng tải dự kiến, backlog tăng liên tục. |
-| CPU/memory | Có headroom và không tăng theo xu hướng bất thường | Throttling/RSS/heap tăng cần xác minh | OOM, restart loop, saturation hoặc vượt giới hạn an toàn. |
-| GC/JFR | Pause, allocation và Full GC phù hợp baseline/SLO | GC pressure hoặc lock contention tăng cần điều tra | Pause/Full GC làm gián đoạn service hoặc gây lỗi theo ngưỡng. |
-| Business correctness | Số liệu, dữ liệu và kết quả nghiệp vụ khớp | Có sai lệch chưa xác định phạm vi | Sai dữ liệu, duplicate/lost transaction hoặc lỗi tính toán nghiêm trọng. |
-| Compatibility | Không có lỗi mới về TLS, provider, class loading, agent | Có warning/lỗi phụ cần xác định ảnh hưởng | Startup failure, linkage/security regression hoặc mất tích hợp thiết yếu. |
+| Error rate / 5xx | Within SLO and no worse than baseline beyond allowed margin | Unusual increase not yet breaching rollback threshold; analyze | Breaches pre-defined threshold or rapidly burns error budget. |
+| Latency p95/p99 | Stable under load and within SLO | Persistent increase on an endpoint/request group | Breaches SLO or triggers timeouts/cascading failures. |
+| Throughput | Handles load equivalent to old build | Slight drop or insufficient traffic sample | Fails expected load; backlog climbs continuously. |
+| CPU / memory | Adequate headroom without abnormal upward trend | Throttling/RSS/heap rise needs verification | OOM, restart loop, saturation, or breaches safety ceiling. |
+| GC / JFR | Pauses, allocation, and Full GCs match baseline/SLO | Elevated GC pressure or lock contention needs investigation | Pauses/Full GCs disrupt service or breach error thresholds. |
+| Business correctness | Metrics, records, and business outcomes match | Unscoped discrepancy detected | Data corruption, duplicate/lost transactions, or severe calculation errors. |
+| Compatibility | No new TLS, provider, class-loading, or agent errors | Minor warnings/errors requiring impact triage | Startup failure, linkage/security regression, or loss of critical integration. |
 
-Mỗi ngưỡng cần có cửa sổ đo và yêu cầu số lượng mẫu tối thiểu. Ví dụ, một endpoint ít traffic không nên bị rollback chỉ vì một request chậm; ngược lại, lỗi nghiêm trọng về dữ liệu hoặc bảo mật không cần chờ đủ cửa sổ thống kê mới dừng rollout.
+Every threshold requires a measurement window and minimum sample size. For example, a low-traffic endpoint should not trigger rollback from a single slow request; conversely, severe data or security defects do not wait for statistical windows before halting rollout.
 
-Phân biệt lỗi canary với lỗi toàn hệ thống bằng nhóm đối chứng. Nếu cả nhóm cũ và mới cùng xấu đi, có thể nguyên nhân là dependency, traffic hoặc hạ tầng chung; nếu chỉ nhóm mới xấu, nghi ngờ thay đổi JDK/runtime tăng lên.
+Separate canary issues from system-wide issues using the control group. If both old and new cohorts degrade together, a shared dependency, traffic spike, or infrastructure issue is likely; if only the new cohort degrades, suspicion on the JDK/runtime change rises.
 
-### 7. Rollout theo từng giai đoạn
+### 7. Phased Rollout
 
-Một rollout mẫu có thể dùng các giai đoạn sau. Tỷ lệ traffic chỉ mang tính minh họa; chọn theo khả năng cô lập, quy mô hệ thống và lượng request cần để có kết luận thống kê.
+A sample rollout may use the following stages. Traffic percentages are illustrative; choose based on isolation boundaries, system scale, and request volume needed for statistical confidence.
 
-| Giai đoạn | Phạm vi | Việc cần làm | Điều kiện chuyển tiếp |
+| Stage | Scope | Actions | Promotion Gate |
 |---|---|---|---|
-| 0. Chuẩn bị | Không có production traffic | Chốt baseline, compatibility matrix, artifact digest, provenance, rollback package và runbook. | Test và kiểm tra artifact đạt; rollback đã diễn tập. |
-| 1. Lab/staging | Môi trường cô lập | Chạy smoke, integration, load, soak, batch và security tests bằng đúng JDK/image dự kiến. | Không có blocker; số liệu trong ngưỡng. |
-| 2. Shadow/dark launch | Một instance hoặc traffic sao chép không ghi dữ liệu | So sánh response/metrics; tránh side effect kép khi replay request. | Không có sai khác nghiệp vụ không giải thích được. |
-| 3. Canary nhỏ | Một instance/zone hoặc khoảng 1% traffic | Giữ nhóm cũ làm đối chứng; theo dõi startup, error, latency, GC, JFR và logs. | Đủ mẫu, không vượt ngưỡng và qua cửa sổ tải đại diện. |
-| 4. Mở rộng | Ví dụ 5% → 25% → 50% | Mỗi lần chỉ tăng một bậc; giữ thời gian quan sát và so sánh control group. | Mỗi bậc đạt GO trước khi tăng tiếp. |
-| 5. Hoàn tất | 100% traffic | Theo dõi sau rollout, xác nhận batch/scheduled jobs, xóa canary controls theo change plan. | Không còn dirty alert; có bằng chứng ổn định sau peak cycle. |
+| 0. Preparation | No production traffic | Lock baseline, compatibility matrix, artifact digest, provenance, rollback package, and runbook. | Tests and artifact checks pass; rollback rehearsed. |
+| 1. Lab/staging | Isolated environment | Run smoke, integration, load, soak, batch, and security tests on the exact planned JDK/image. | No blockers; metrics within thresholds. |
+| 2. Shadow/dark launch | One instance or mirrored non-mutating traffic | Compare responses/metrics; avoid duplicate side effects when replaying requests. | No unexplained business discrepancies. |
+| 3. Small canary | One instance/zone or ~1% traffic | Keep old cohort as control; watch startup, errors, latency, GC, JFR, and logs. | Sufficient samples, within thresholds, passed representative load window. |
+| 4. Expansion | E.g., 5% → 25% → 50% | Increase one step at a time; hold observation intervals and compare against control group. | Each tier meets GO criteria before advancing. |
+| 5. Completion | 100% traffic | Monitor post-rollout, confirm batch/scheduled jobs, remove canary controls per change plan. | Zero dirty alerts; stability proven across peak cycles. |
 
-Nếu có thể, triển khai canary theo zone hoặc instance để nhanh chóng chuyển traffic về nhóm cũ. Không xóa nhóm cũ hoặc artifact cũ ngay khi vừa đạt 100%; giữ chúng trong thời hạn rollback đã được thống nhất.
+Where possible, deploy canaries by zone or instance so traffic shifts back rapidly to the old cohort. Do not delete the old cohort or old artifacts immediately upon reaching 100%; keep them throughout the agreed rollback window.
 
-### 8. Shadow traffic và kiểm tra correctness
+### 8. Shadow Traffic and Correctness Verification
 
-Shadow traffic có thể giúp so sánh hành vi mà không đưa response từ bản mới đến người dùng. Tuy nhiên, không gửi request có side effect đến cả hai bản một cách mù quáng.
+Shadow traffic helps compare behavior without returning the new build's responses to users. However, never blindly dispatch mutating requests to both versions.
 
-- Với request chỉ đọc, so sánh status, response shape, kết quả nghiệp vụ và latency.
-- Với request ghi, dùng bản sao dữ liệu, sandbox hoặc cơ chế chặn side effect; không tạo giao dịch, email, payment hay message trùng.
-- Loại bỏ hoặc che dữ liệu nhạy cảm trước khi lưu request/response để so sánh.
-- Xác định trước trường nào được phép khác, ví dụ timestamp, generated ID hoặc thứ tự không ổn định.
-- Kiểm tra cả dữ liệu đầu ra và tác động phụ như event phát đi, message queue, cache invalidation và audit log.
+- For read-only requests, compare status codes, response shapes, business outputs, and latency.
+- For mutating requests, use cloned data, sandboxes, or side-effect suppression; never duplicate transactions, emails, payments, or messages.
+- Strip or mask sensitive data before storing request/response pairs for comparison.
+- Predefine which fields are allowed to differ, such as timestamps, generated IDs, or non-deterministic ordering.
+- Verify both output payloads and side effects such as emitted events, message queues, cache invalidations, and audit logs.
 
-Với ứng dụng xử lý tiền, số lượng, thời gian hoặc dữ liệu quan trọng, correctness là điều kiện chặn rollout độc lập với latency. Một bản mới nhanh hơn nhưng tạo sai dữ liệu phải được dừng.
+For applications handling money, quantities, time, or critical records, correctness gates rollout independently of latency. A faster new build producing incorrect data must be stopped.
 
-### 9. Chuẩn bị rollback trước khi triển khai
+### 9. Preparing Rollback Before Deployment
 
-Rollback chỉ khả thi nếu artifact cũ, cấu hình và đường routing còn sẵn. Trước canary, chuẩn bị:
+Rollback is viable only if old artifacts, configurations, and routing paths remain ready. Before canary, prepare:
 
-1. **Artifact cũ bất biến:** lưu image/JAR theo digest, không ghi đè tag hoặc version đã phát hành.
-2. **Runtime cũ sẵn sàng:** giữ image JDK cũ và cách khởi chạy đã biết hoạt động.
-3. **Configuration version:** lưu flags, environment variables, secrets references, JVM options, pool sizes và feature flags theo release.
-4. **Routing:** có thể rút traffic khỏi canary hoặc chuyển deployment về revision trước.
-5. **Database compatibility:** schema change phải theo hướng expand/contract; bản ứng dụng cũ phải đọc/ghi được schema trong cửa sổ rollback.
-6. **Data recovery:** backup/restore, replay hoặc compensating action nếu migration dữ liệu không tương thích.
-7. **Người quyết định:** xác định incident commander, người vận hành rollback, người xác minh sức khỏe sau rollback và kênh thông báo.
-8. **Diễn tập:** chạy rollback trên staging, đo thời gian phục hồi và xác minh phiên bản cũ thực sự phục vụ được request.
+1. **Immutable old artifacts:** store images/JARs by digest; never overwrite released tags or versions.
+2. **Ready old runtime:** keep the old JDK image and a known-working launch path.
+3. **Versioned configuration:** store flags, environment variables, secret references, JVM options, pool sizes, and feature flags per release.
+4. **Routing:** ability to drain traffic off the canary or revert the deployment to the previous revision.
+5. **Database compatibility:** schema changes must follow expand/contract; the old application version must still read/write the schema throughout the rollback window.
+6. **Data recovery:** backups/restores, replay, or compensating actions if incompatible data migrations occur.
+7. **Decision owners:** designate incident commander, rollback operator, post-rollback health verifier, and communication channels.
+8. **Rehearsal:** practice rollback in staging, measure recovery time, and verify the old version actually serves traffic.
 
-Không giả định đổi container image về JDK cũ là đủ. Nếu rollout đã chạy database migration phá tương thích, ghi dữ liệu theo format mới hoặc phát message không tương thích, binary cũ có thể không hoạt động. Tránh destructive schema migration trong cùng cửa sổ nâng JDK; dùng expand/contract qua các release độc lập.
+Never assume reverting the container image's JDK is sufficient. If the rollout ran breaking database migrations, wrote data in a new format, or emitted incompatible messages, the old binary may fail. Avoid destructive schema migrations within the same JDK upgrade window; use expand/contract across independent releases.
 
-### 10. Tiêu chí rollback và cách thực hiện
+### 10. Rollback Criteria and Execution
 
-Rollback ngay khi có lỗi nghiêm trọng đã định trước, ví dụ:
+Roll back immediately upon predefined critical failures, such as:
 
-- Data corruption, mất giao dịch, duplicate side effect hoặc vi phạm bảo mật.
-- Startup/readiness thất bại trên nhóm mới hoặc restart/OOM loop.
-- Error rate, latency hoặc throughput vượt ngưỡng rollback đã phê duyệt.
-- GC pause/Full GC, RSS hoặc CPU saturation làm service mất khả năng đáp ứng SLO.
-- Dependency/agent/TLS/provider không tương thích khiến chức năng thiết yếu không hoạt động.
-- Không thể xác định artifact/configuration đang chạy hoặc mất khả năng quan sát đủ để ra quyết định.
+- Data corruption, lost transactions, duplicate side effects, or security breaches.
+- Startup/readiness failures on the new cohort or restart/OOM loops.
+- Error rates, latency, or throughput breaching approved rollback thresholds.
+- GC pauses/Full GCs, RSS, or CPU saturation causing SLO failure.
+- Dependency/agent/TLS/provider incompatibilities breaking essential capabilities.
+- Inability to identify running artifacts/configurations or loss of observability needed for decisions.
 
-Runbook rollback:
+Rollback runbook:
 
-1. Dừng tăng traffic và khóa bước promotion tiếp theo.
-2. Ghi nhận thời điểm, release ID, artifact digest, JDK build, config version và metric/log liên quan.
-3. Chuyển traffic khỏi canary; nếu lỗi lan rộng, dừng toàn bộ deployment mới.
-4. Triển khai lại artifact/image đã biết tốt cùng configuration version tương ứng.
-5. Xác minh runtime thực tế, readiness, error rate, latency, queue lag và business correctness.
-6. Kiểm tra dữ liệu/side effect đã phát sinh trong lúc canary; chạy reconciliation hoặc compensating action nếu cần.
-7. Giữ log, JFR, GC log, deployment events và provenance để điều tra sau sự cố.
-8. Không thử lại rollout cho đến khi có nguyên nhân, biện pháp khắc phục và kế hoạch kiểm chứng mới.
+1. Stop increasing traffic and lock further promotion steps.
+2. Record timestamp, release ID, artifact digest, JDK build, config version, and relevant metrics/logs.
+3. Shift traffic off the canary; if failures spread, halt the entire new deployment.
+4. Redeploy the known-good artifact/image with its matching configuration version.
+5. Verify actual runtime, readiness, error rates, latency, queue lag, and business correctness.
+6. Inspect data/side effects produced during the canary; execute reconciliation or compensating actions if required.
+7. Retain logs, JFR, GC logs, deployment events, and provenance for post-incident investigation.
+8. Do not retry rollout until root cause, remediation, and a fresh verification plan exist.
 
-Nếu chỉ có tín hiệu chưa rõ nguyên nhân, dùng HOLD: giữ nguyên tỷ lệ traffic hiện tại, thu thêm dữ liệu và không tiếp tục promotion. Không biến HOLD thành tiếp tục rollout chỉ vì chưa có alert đỏ.
+If signals are ambiguous, use HOLD: freeze current traffic share, gather additional evidence, and halt promotion. Never turn HOLD into continuing rollout merely because no red alert fired.
 
-### 11. Artifact provenance: biết chính xác binary được build từ đâu
+### 11. Artifact Provenance: Knowing Exactly Where a Binary Was Built
 
-Mỗi artifact triển khai cần gắn với bằng chứng nguồn gốc build. Provenance giúp xác minh artifact được tạo từ source, dependency và builder nào; cũng giúp tái tạo hoặc điều tra khi có sự cố.
+Every deployed artifact should be linked to build origin evidence. Provenance verifies which source, dependencies, and builder produced an artifact, aiding reproducibility and incident response.
 
-Tối thiểu lưu các thông tin sau:
+At minimum, record:
 
-| Trường | Ví dụ thông tin |
+| Field | Example Information |
 |---|---|
-| Source identity | Repository URI, commit SHA, tag/release và trạng thái working tree. |
-| Artifact identity | SHA-256 của JAR/image, registry/repository, immutable version hoặc digest. |
+| Source identity | Repository URI, commit SHA, tag/release, and working tree status. |
+| Artifact identity | SHA-256 of JAR/image, registry/repository, immutable version or digest. |
 | Builder identity | CI system, runner image, workflow/pipeline revision, build invocation ID. |
 | JDK build | Vendor, `java -version`, `javac -version`, build number, architecture. |
 | Build configuration | Maven/Gradle version, wrapper checksum, compiler `--release`, JVM/build flags, environment. |
-| Dependencies | Lockfile, resolved dependency coordinates và checksum; SBOM nếu pipeline tạo. |
+| Dependencies | Lockfile, resolved dependency coordinates and checksums; SBOM if generated by pipeline. |
 | Output | Artifact digest, container image digest, generated SBOM/attestation. |
-| Deployment | Environment, rollout revision, config digest, thời điểm và người/phê duyệt triển khai. |
+| Deployment | Environment, rollout revision, config digest, timestamp, and deployer/approver. |
 
-Không chỉ lưu tag như `app:latest` hoặc `jdk:27`. Tag có thể được trỏ sang image khác; dùng digest bất biến để xác định chính xác image đã chạy. Khi promote từ staging sang production, dùng cùng artifact digest đã kiểm thử.
+Do not record only mutable tags like `app:latest` or `jdk:27`. Tags can be repointed to other images; use immutable digests to identify the exact running image. When promoting from staging to production, promote the exact same tested artifact digest.
 
-Có thể dùng SLSA Build Provenance/in-toto attestation để chuẩn hóa thông tin build. Trong mô hình này, `subject` xác định artifact đầu ra; `buildDefinition` mô tả loại build và tham số; `resolvedDependencies` ghi dependency đã resolve; `runDetails.builder` định danh builder và metadata của lần chạy. Attestation nên được ký và xác minh theo builder identity được tin cậy trước khi deploy.
+SLSA Build Provenance/in-toto attestations can standardize build metadata. In this model, `subject` identifies output artifacts; `buildDefinition` describes build type and parameters; `resolvedDependencies` records resolved dependencies; `runDetails.builder` identifies the builder and run metadata. Attestations should be signed and verified against a trusted builder identity before deployment.
 
-Ví dụ manifest triển khai nội bộ (rút gọn, không thay thế attestation đã ký):
+Example internal deployment manifest (abbreviated; does not replace signed attestations):
 
 ```yaml
 release: orders-api-2026.11.29.3
@@ -291,90 +291,90 @@ deployment:
   rollout: canary
 ```
 
-Các giá trị trên chỉ minh họa cấu trúc; thay bằng URI, digest và version thực tế của hệ thống. Không đưa secret, token hoặc credential vào manifest/provenance. Giữ attestation cùng artifact và xác minh digest trước khi rollout.
+These values illustrate structure only; substitute your system's real URIs, digests, and versions. Never store secrets, tokens, or credentials in manifests/provenance. Keep attestations alongside artifacts and verify digests before rollout.
 
-### 12. Theo dõi JDK và runtime thực tế trong mỗi instance
+### 12. Tracking Actual JDK and Runtime on Every Instance
 
-Một rollout có thể vô tình trộn nhiều JDK build nếu node, container hoặc launcher không đồng nhất. Khi instance khởi động, ghi metadata không nhạy cảm vào startup log/metric:
+A rollout can accidentally mix multiple JDK builds if nodes, containers, or launchers diverge. At instance startup, log/emit non-sensitive metadata:
 
-- `Runtime.version()` hoặc output `java -version`.
+- `Runtime.version()` or `java -version` output.
 - Vendor/build/runtime image digest.
-- Artifact version và commit SHA.
-- JVM input arguments và cấu hình GC/heap đã được cho phép ghi nhận.
+- Artifact version and commit SHA.
+- Allowed non-sensitive JVM input arguments and GC/heap configuration.
 - Host/architecture/container resource limits.
 
-Có thể dùng `jcmd <pid> VM.version`, `VM.command_line` và `VM.flags` để kiểm tra tiến trình thực tế. Không log secrets được truyền nhầm qua JVM arguments hoặc environment. Dashboard phải phân nhóm theo JDK build và artifact digest để không trộn canary với baseline.
+Use `jcmd <pid> VM.version`, `VM.command_line`, and `VM.flags` to inspect live processes. Do not log secrets accidentally passed in JVM arguments or environment variables. Dashboards must segment by JDK build and artifact digest so canary metrics are never blended with baseline metrics.
 
-### 13. Không tune GC theo cảm tính khi đổi JDK
+### 13. Do Not Guess-Tune GC When Changing JDKs
 
-JDK mới có thể thay đổi collector implementation, ergonomics hoặc mặc định. Nếu đang dùng G1, tài liệu JDK 27 khuyến nghị bắt đầu với cấu hình mặc định, sau đó chỉ thay pause-time goal hoặc heap size nếu số liệu cho thấy cần thiết. Khi chuyển collector, nên bỏ các cờ ảnh hưởng GC cũ trước và đo lại.
+A new JDK can change collector implementations, ergonomics, or defaults. If using G1, JDK 27 docs recommend starting with default settings and adjusting pause-time goals or heap sizes only when measurements demonstrate a need. When switching collectors, remove legacy collector-specific flags first and re-measure.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Thu GC log và JFR ở baseline và canary với cùng workload.
-2. Kiểm tra allocation rate, heap occupancy, pause distribution, Full GC và RSS.
-3. Phân biệt áp lực do allocation/application với cấu hình heap/collector.
-4. Đưa ra một giả thuyết cụ thể, ví dụ heap headroom thiếu hoặc object allocation tăng.
-5. Thay một nhóm cấu hình nhỏ trong một canary riêng; so sánh với baseline.
-6. Giữ thay đổi nếu cải thiện SLO mà không làm xấu throughput, memory headroom hoặc chi phí.
+1. Collect GC logs and JFR from baseline and canary under matching workloads.
+2. Inspect allocation rate, heap occupancy, pause distribution, Full GCs, and RSS.
+3. Distinguish application allocation pressure from heap/collector configuration.
+4. Formulate a specific hypothesis, such as insufficient heap headroom or elevated allocation.
+5. Adjust one small flag group in a separate canary; compare with baseline.
+6. Keep the change only if it improves SLOs without harming throughput, memory headroom, or cost.
 
-Không thêm đồng thời `-Xms`, `-Xmx`, pause goal, young generation size và collector mới rồi đánh giá một lần. Nếu kết quả xấu, sẽ không biết tham số nào gây ra.
+Do not simultaneously alter `-Xms`, `-Xmx`, pause goals, young generation size, and collector in one pass. If metrics worsen, you will not know which parameter caused it.
 
-### 14. Lưu bằng chứng sau mỗi giai đoạn
+### 14. Archiving Evidence After Each Stage
 
-Mỗi lần chuyển giai đoạn rollout nên tạo một record gồm:
+Each rollout stage transition should produce a record containing:
 
-- Release ID, artifact digest, JDK build và configuration revision.
-- Phạm vi traffic/instance, thời điểm bắt đầu-kết thúc và số request/job đã quan sát.
-- Baseline/canary dashboard snapshot, SLO/error budget và quyết định GO/HOLD/ROLLBACK.
-- Log ứng dụng/JVM, GC log, JFR recording nếu đã thu, deployment event và incident ticket.
-- Người ra quyết định, người thực thi và ghi chú khác biệt môi trường.
+- Release ID, artifact digest, JDK build, and configuration revision.
+- Traffic/instance scope, start-end timestamps, and observed request/job counts.
+- Baseline/canary dashboard snapshots, SLO/error budget status, and GO/HOLD/ROLLBACK decision.
+- Application/JVM logs, GC logs, JFR recordings if captured, deployment events, and incident tickets.
+- Decision maker, operator, and notes on environmental differences.
 
-Giữ dữ liệu theo retention policy và bảo vệ file JFR/log khỏi truy cập trái phép. Chỉ lưu đủ để điều tra, tuân thủ chính sách dữ liệu và không đưa payload/secret vào metric label.
+Retain data per retention policy and protect JFR/log files from unauthorized access. Store just enough to investigate, respect data policies, and never place payloads/secrets into metric labels.
 
-### 15. Ví dụ runbook nâng runtime JDK 27
+### 15. Example JDK 27 Runtime Upgrade Runbook
 
-Runbook rút gọn cho dịch vụ đã chạy ổn định trên JDK cũ:
+Condensed runbook for a service running stably on an older JDK:
 
-**Trước ngày rollout**
+**Before rollout day**
 
-1. Chốt baseline trong ít nhất một chu kỳ tải đại diện.
-2. Chạy compatibility checks, `jdeps -jdkinternals`, tests và load/soak trên JDK 27.
-3. Build artifact một lần; lưu digest, SBOM và provenance; xác minh image/runtime JDK.
-4. Chuẩn bị deployment revision cũ, config cũ, route rollback và xác nhận schema tương thích ngược.
-5. Diễn tập rollback và xác nhận dashboard/alert hoạt động.
+1. Lock baseline over at least one representative load cycle.
+2. Run compatibility checks, `jdeps -jdkinternals`, tests, and load/soak tests on JDK 27.
+3. Build artifact once; store digest, SBOM, and provenance; verify image/runtime JDK.
+4. Prepare old deployment revision, old config, rollback route, and confirm backward-compatible schemas.
+5. Rehearse rollback and verify dashboards/alerts function.
 
-**Trong rollout**
+**During rollout**
 
-1. Đưa một instance/zone vào canary; giữ nhóm cũ làm đối chứng.
-2. Kiểm tra startup metadata, readiness, 5xx, latency, throughput, CPU, RSS, heap, GC và queue lag.
-3. Dùng JFR/JMC khi có latency hoặc contention bất thường; không bật profile recording lâu hơn cần thiết.
-4. Chờ đủ request và chu kỳ batch; quyết định GO/HOLD/ROLLBACK theo ngưỡng đã ký duyệt.
-5. Mở rộng traffic từng bậc; lưu evidence và artifact/config revision tại mỗi bậc.
+1. Route one instance/zone into canary; keep old cohort as control.
+2. Check startup metadata, readiness, 5xx, latency, throughput, CPU, RSS, heap, GC, and queue lag.
+3. Use JFR/JMC on abnormal latency or contention; do not leave profile recordings running longer than needed.
+4. Wait for sufficient requests and batch cycles; make GO/HOLD/ROLLBACK decisions against signed-off thresholds.
+5. Expand traffic step by step; archive evidence and artifact/config revisions at each step.
 
-**Sau rollout**
+**After rollout**
 
-1. Theo dõi sau khi đạt 100% và qua các scheduled jobs/peak cycles.
-2. Xác nhận không có drift về JDK build, image digest hoặc config giữa các instance.
-3. Giữ artifact cũ và đường rollback hết thời hạn rollback.
-4. Tổng kết số liệu, warnings, GC/JFR findings và các thay đổi tiếp theo thành change riêng.
+1. Monitor after reaching 100% and across scheduled jobs/peak cycles.
+2. Confirm zero drift in JDK build, image digest, or config across instances.
+3. Retain old artifacts and rollback path through the full rollback window.
+4. Summarize metrics, warnings, GC/JFR findings, and follow-up tuning as separate changes.
 
-### 16. Checklist vận hành
+### 16. Operational Checklist
 
-- [ ] Có baseline định lượng cho cùng workload và nhóm đối chứng.
-- [ ] Đã kiểm tra API nội bộ, deprecated/removed API, dependency, agent, TLS, locale, native integration và container.
-- [ ] Đã tách runtime upgrade khỏi compiler, dependency, GC tuning và application changes.
-- [ ] Artifact được build một lần, bất biến và định danh bằng digest.
-- [ ] Có SBOM/provenance hoặc manifest đủ để truy ngược source, builder, JDK và dependency.
-- [ ] Có Unified Logging, JFR strategy, `jcmd` access và dashboards phù hợp.
-- [ ] Đã định nghĩa GO/HOLD/ROLLBACK theo SLO, baseline, sample window và owner.
-- [ ] Canary có traffic đại diện, nhóm cũ làm đối chứng và thời gian quan sát đủ dài.
-- [ ] Database/schema/message compatibility cho phép quay lui.
-- [ ] Artifact/runtime/config cũ còn sẵn; rollback đã diễn tập.
-- [ ] Mỗi lần mở rộng có record về artifact digest, JDK build, metrics và quyết định.
-- [ ] Chỉ đóng rollout sau khi qua peak/batch cycle và không còn regression chưa giải thích.
+- [ ] Quantitative baseline exists for matching workloads and a control group.
+- [ ] Checked internal APIs, deprecated/removed APIs, dependencies, agents, TLS, locales, native integration, and containers.
+- [ ] Separated runtime upgrade from compiler, dependency, GC tuning, and application changes.
+- [ ] Artifact is built once, immutable, and identified by digest.
+- [ ] SBOM/provenance or manifest can trace source, builder, JDK, and dependencies.
+- [ ] Unified Logging, JFR strategy, `jcmd` access, and dashboards are in place.
+- [ ] GO/HOLD/ROLLBACK defined per SLO, baseline, sample window, and owner.
+- [ ] Canary receives representative traffic with an active control group and sufficient observation time.
+- [ ] Database/schema/message compatibility allows rollback.
+- [ ] Old artifacts/runtime/config remain ready; rollback was rehearsed.
+- [ ] Every expansion step records artifact digest, JDK build, metrics, and decision.
+- [ ] Rollout closes only after passing peak/batch cycles with zero unexplained regressions.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Oracle JDK Migration Guide, Release 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html)
 - [Preparing for Migration — Oracle JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html)

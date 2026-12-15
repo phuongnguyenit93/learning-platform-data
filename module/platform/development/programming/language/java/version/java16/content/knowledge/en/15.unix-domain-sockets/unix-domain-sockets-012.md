@@ -1,12 +1,12 @@
-# Non-blocking connect và `finishConnect()` khi dùng Selector
+# Non-Blocking Connect and `finishConnect()` with Selector
 
-Java 16 bổ sung Unix-domain socket cho NIO thông qua `StandardProtocolFamily.UNIX`, `SocketChannel` và `ServerSocketChannel`. Vì `SocketChannel` là selectable channel, client có thể kết nối ở chế độ non-blocking rồi dùng `Selector` để chờ kết quả kết nối mà không giữ một thread chờ riêng cho từng socket.
+Java 16 added Unix-domain sockets to NIO via `StandardProtocolFamily.UNIX`, `SocketChannel`, and `ServerSocketChannel`. Because `SocketChannel` is a selectable channel, a client can connect in non-blocking mode and use a `Selector` to wait for connection completion without dedicating a waiting thread per socket.
 
-Quy trình cốt lõi là: chuyển channel sang non-blocking, gọi `connect(address)`, đăng ký `OP_CONNECT` nếu kết nối còn pending, chờ selector báo connectable, rồi gọi `finishConnect()`. Chỉ khi `finishConnect()` trả `true` mới xem channel đã kết nối hoàn tất và chuyển interest sang các thao tác tiếp theo như `OP_READ`.
+The core workflow is: switch the channel to non-blocking, call `connect(address)`, register `OP_CONNECT` if the connection is pending, wait for the selector to report connectable, and call `finishConnect()`. Only when `finishConnect()` returns `true` should the channel be considered fully connected and its interest switched to subsequent operations such as `OP_READ`.
 
-## 1. Blocking connect và non-blocking connect
+## 1. Blocking Connect vs. Non-Blocking Connect
 
-Ở chế độ blocking mặc định, `connect()` chờ cho đến khi kết nối thành công hoặc thất bại:
+In default blocking mode, `connect()` waits until the connection succeeds or fails:
 
 ```java
 import java.io.IOException;
@@ -20,52 +20,52 @@ class BlockingUnixClient {
         UnixDomainSocketAddress address = UnixDomainSocketAddress.of(socketPath);
 
         try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(address); // Chờ cho tới khi kết nối xong hoặc lỗi.
-            System.out.println("Đã kết nối");
+            channel.connect(address); // Waits until connected or failed.
+            System.out.println("Connected");
         }
     }
 }
 ```
 
-Ở chế độ non-blocking, `connect()` khởi động thao tác kết nối và trả về ngay:
+In non-blocking mode, `connect()` initiates the connection operation and returns immediately:
 
-- Trả `true`: kết nối hoàn tất ngay trong lời gọi này.
-- Trả `false`: thao tác kết nối đang pending; cần chờ readiness và gọi `finishConnect()`.
+- Returns `true`: the connection completed immediately during this call.
+- Returns `false`: the connection operation is pending; you must wait for readiness and call `finishConnect()`.
 
-Non-blocking connect hữu ích khi một thread quản lý nhiều kết nối bằng `Selector`, hoặc khi ứng dụng cần tiếp tục xử lý công việc khác trong lúc kết nối đang được thiết lập.
+Non-blocking connect is useful when one thread manages multiple connections with a `Selector`, or when the application must continue other work while the connection is being established.
 
-## 2. Trình tự `connect()` → `OP_CONNECT` → `finishConnect()`
+## 2. Sequence: `connect()` → `OP_CONNECT` → `finishConnect()`
 
 ```mermaid
 flowchart TD
-    A[Open SocketChannel với UNIX] --> B[configureBlocking false]
+    A[Open SocketChannel with UNIX] --> B[configureBlocking false]
     B --> C[connect address]
-    C -->|true| F[Đã kết nối]
+    C -->|true| F[Connected]
     C -->|false| D[register OP_CONNECT]
     D --> E[selector.select]
     E --> G[Key isConnectable]
     G --> H[finishConnect]
     H -->|true| F
     H -->|false| E
-    H -->|IOException| X[Xử lý lỗi và đóng channel]
-    F --> I[Chuyển interest sang OP_READ/OP_WRITE khi cần]
+    H -->|IOException| X[Handle error and close channel]
+    F --> I[Switch interest to OP_READ/OP_WRITE as needed]
 ```
 
-Các bước có ý nghĩa cụ thể:
+Each step has a specific purpose:
 
-1. Mở `SocketChannel` với `StandardProtocolFamily.UNIX`.
-2. Gọi `configureBlocking(false)` trước khi đăng ký channel với selector.
-3. Gọi `connect(address)` đúng một lần để bắt đầu kết nối.
-4. Nếu kết quả là `false`, đăng ký `SelectionKey.OP_CONNECT`.
-5. Khi selector báo key connectable, gọi `finishConnect()`.
-6. Nếu `finishConnect()` trả `true`, kết nối đã hoàn tất; thay `OP_CONNECT` bằng interest phù hợp như `OP_READ`.
-7. Nếu `finishConnect()` trả `false`, kết nối vẫn pending; tiếp tục chờ `OP_CONNECT`.
+1. Open `SocketChannel` with `StandardProtocolFamily.UNIX`.
+2. Call `configureBlocking(false)` before registering the channel with the selector.
+3. Call `connect(address)` exactly once to start connecting.
+4. If the result is `false`, register `SelectionKey.OP_CONNECT`.
+5. When the selector reports the key connectable, call `finishConnect()`.
+6. If `finishConnect()` returns `true`, the connection is complete; replace `OP_CONNECT` with an appropriate interest such as `OP_READ`.
+7. If `finishConnect()` returns `false`, the connection is still pending; continue waiting for `OP_CONNECT`.
 
-Không gọi lặp lại `connect()` để kiểm tra trạng thái. `finishConnect()` là phương thức hoàn tất thao tác connect đã bắt đầu trước đó.
+Never call `connect()` repeatedly to check status. `finishConnect()` is the method that completes the previously initiated connect operation.
 
-## 3. Ví dụ non-blocking connect với Selector
+## 3. Example of Non-Blocking Connect with Selector
 
-Ví dụ sau mở một Unix-domain `SocketChannel`, kết nối non-blocking, chờ `OP_CONNECT`, gọi `finishConnect()` và sau khi kết nối thành công thì chuyển key sang `OP_READ`:
+The example below opens a Unix-domain `SocketChannel`, initiates a non-blocking connect, waits for `OP_CONNECT`, calls `finishConnect()`, and once connected switches the key to `OP_READ`:
 
 ```java
 import java.io.IOException;
@@ -110,7 +110,7 @@ class NonBlockingUnixClient {
 
                     if (selectedKey.isConnectable()) {
                         if (channel.finishConnect()) {
-                            // Chỉ đăng ký đọc sau khi connect hoàn tất.
+                            // Register read only after connect completes.
                             selectedKey.interestOps(SelectionKey.OP_READ);
                         }
                     }
@@ -120,7 +120,7 @@ class NonBlockingUnixClient {
 
                         if (bytesRead == -1) {
                             selectedKey.cancel();
-                            return; // Peer đã đóng kết nối.
+                            return; // Peer closed the connection.
                         }
 
                         if (bytesRead > 0) {
@@ -136,33 +136,33 @@ class NonBlockingUnixClient {
 }
 ```
 
-Để chạy ví dụ, cần có server Unix-domain socket đang bind đúng `socketPath` và gửi dữ liệu cho client. Vòng lặp tiếp tục chờ dữ liệu cho đến khi peer đóng hoặc channel bị hủy. Phần đọc dùng `flip()` rồi `compact()` để giữ lại các byte chưa xử lý nếu buffer có dữ liệu tồn dư.
+To run the example, a Unix-domain socket server must be bound to `socketPath` and sending data to the client. The loop continues waiting for data until the peer closes or the channel is canceled. Reading uses `flip()` followed by `compact()` to retain unprocessed bytes if data remains in the buffer.
 
-Nếu `connect()` trả `true` ngay, key được đăng ký trực tiếp với `OP_READ`; không cần chờ `OP_CONNECT` hoặc gọi `finishConnect()`. Nếu trả `false`, key bắt đầu ở `OP_CONNECT` và chỉ chuyển sang `OP_READ` sau khi `finishConnect()` trả `true`.
+If `connect()` returns `true` immediately, the key is registered directly with `OP_READ`; there is no need to wait for `OP_CONNECT` or call `finishConnect()`. If it returns `false`, the key starts with `OP_CONNECT` and switches to `OP_READ` only after `finishConnect()` returns `true`.
 
-## 4. `finishConnect()` có thể trả `false`
+## 4. `finishConnect()` Can Return `false`
 
-Sự kiện `OP_CONNECT` cho biết thao tác kết nối có thể được tiếp tục kiểm tra; nó không phải bằng chứng rằng kết nối chắc chắn đã thành công. Vì vậy phải kiểm tra kết quả `finishConnect()`:
+The `OP_CONNECT` event indicates the connection operation can be checked for progress; it is not proof that the connection has succeeded. Therefore, you must check the return value of `finishConnect()`:
 
 ```java
 if (key.isConnectable()) {
     if (channel.finishConnect()) {
         key.interestOps(SelectionKey.OP_READ);
     } else {
-        // Vẫn pending: giữ OP_CONNECT và chờ selector lần tiếp theo.
+        // Still pending: keep OP_CONNECT and wait for the next selector cycle.
     }
 }
 ```
 
-Không chuyển sang `OP_READ` khi `finishConnect()` còn trả `false`. Channel chưa sẵn sàng cho giao thức trao đổi dữ liệu của ứng dụng.
+Do not switch to `OP_READ` while `finishConnect()` still returns `false`. The channel is not yet ready for the application's data exchange protocol.
 
-Nếu connect thất bại, `finishConnect()` ném `IOException` (ví dụ server không tồn tại, pathname không có listener hoặc kết nối bị từ chối). Hãy xử lý lỗi ở tầng quản lý kết nối, hủy key và đóng channel. Đừng tiếp tục chờ `OP_CONNECT` mãi sau khi đã nhận lỗi cuối cùng.
+If connect fails, `finishConnect()` throws `IOException` (for example, server does not exist, pathname has no listener, or connection refused). Handle the error at the connection management layer, cancel the key, and close the channel. Do not continue waiting on `OP_CONNECT` indefinitely after receiving a terminal error.
 
-`finishConnect()` chỉ cần thiết khi một connect đang pending. Nếu channel chưa kết nối và chưa có thao tác connect đang chờ, phương thức ném `NoConnectionPendingException`; nếu channel đã kết nối, nó trả `true` ngay. `AlreadyConnectedException` là lỗi có thể gặp khi gọi `connect()` lần nữa trên channel đã kết nối.
+`finishConnect()` is needed only while a connect is pending. If the channel is not connected and no connect is pending, the method throws `NoConnectionPendingException`; if the channel is already connected, it returns `true` immediately. `AlreadyConnectedException` can occur if `connect()` is called again on an already-connected channel.
 
-## 5. Thêm timeout cho giai đoạn kết nối
+## 5. Adding a Timeout to the Connect Phase
 
-Selector có thể chờ vô thời hạn nếu không có timeout. Với client cần giới hạn thời gian kết nối, hãy tính deadline bằng `System.nanoTime()` và gọi `select(timeoutMillis)` với thời gian còn lại. Dùng đồng hồ monotonic tránh việc thay đổi giờ hệ thống làm sai thời hạn:
+Selector can wait indefinitely if no timeout is supplied. For clients that must bound connection time, compute a deadline with `System.nanoTime()` and call `select(timeoutMillis)` with the remaining time. Using a monotonic clock prevents system clock changes from skewing the deadline:
 
 ```java
 import java.io.IOException;
@@ -180,7 +180,7 @@ class ConnectWithTimeout {
     static SocketChannel connect(Path socketPath, long timeout, TimeUnit unit)
             throws IOException {
         if (timeout <= 0) {
-            throw new IllegalArgumentException("timeout phải lớn hơn 0");
+            throw new IllegalArgumentException("timeout must be greater than 0");
         }
 
         UnixDomainSocketAddress address = UnixDomainSocketAddress.of(socketPath);
@@ -191,7 +191,7 @@ class ConnectWithTimeout {
             channel.configureBlocking(false);
             if (channel.connect(address)) {
                 connected = true;
-                return channel; // Caller sở hữu và phải đóng channel.
+                return channel; // Caller owns and must close the channel.
             }
 
             try (Selector selector = Selector.open()) {
@@ -232,23 +232,23 @@ class ConnectWithTimeout {
 }
 ```
 
-Khi kết nối thành công, selector được đóng và key được deregister, còn channel vẫn mở để caller tiếp tục dùng hoặc đăng ký với selector của event loop chính. Caller chịu trách nhiệm đóng channel. Khi timeout hoặc có lỗi, khối `finally` đóng channel để không rò rỉ tài nguyên.
+When connecting succeeds, the selector is closed and the key is deregistered, while the channel remains open for the caller to use or register with a main event-loop selector. The caller is responsible for closing the channel. On timeout or error, the `finally` block closes the channel so resources do not leak.
 
-Lưu ý `TimeUnit.toNanos()` có thể bão hòa ở giá trị rất lớn; với timeout cấu hình thực tế, hãy giới hạn giá trị đầu vào hợp lý. Nếu cần timeout chính xác theo đơn vị nhỏ hơn millisecond, dùng API chờ phù hợp hoặc tính toán cẩn thận vì `Selector.select(long)` nhận millisecond.
+Note that `TimeUnit.toNanos()` can saturate on very large values; for practical configured timeouts, bound the input values reasonably. If sub-millisecond timeout precision is required, use an appropriate waiting API or compute carefully because `Selector.select(long)` takes milliseconds.
 
-## 6. Vì sao phải chuyển từ `OP_CONNECT` sang `OP_READ`?
+## 6. Why Must You Switch from `OP_CONNECT` to `OP_READ`?
 
-`SelectionKey` mô tả những sự kiện mà ứng dụng muốn selector thông báo:
+`SelectionKey` describes the events the application wants the selector to notify on:
 
-| Interest op | Ý nghĩa với client `SocketChannel` |
+| Interest op | Meaning for client `SocketChannel` |
 | --- | --- |
-| `OP_CONNECT` | Connect non-blocking có thể hoàn tất và cần gọi `finishConnect()`. |
-| `OP_READ` | Channel đã kết nối và có dữ liệu có thể đọc hoặc peer đã đóng. |
-| `OP_WRITE` | Channel có thể ghi thêm dữ liệu mà không block. |
+| `OP_CONNECT` | Non-blocking connect can be completed and requires calling `finishConnect()`. |
+| `OP_READ` | Channel is connected and has readable data or the peer closed. |
+| `OP_WRITE` | Channel can write additional data without blocking. |
 
-Sau khi connect hoàn tất, giữ `OP_CONNECT` không còn cần thiết. Hãy thay bằng `OP_READ` khi ứng dụng muốn nhận dữ liệu. Chỉ thêm `OP_WRITE` khi còn dữ liệu trong outbound buffer cần gửi; socket thường xuyên writable, nên đăng ký `OP_WRITE` liên tục có thể khiến selector đánh thức liên tục và gây busy loop.
+After connect completes, keeping `OP_CONNECT` is no longer needed. Replace it with `OP_READ` when the application wants to receive data. Only add `OP_WRITE` while data remains in the outbound buffer to send; sockets are normally writable, so registering `OP_WRITE` continuously can cause the selector to wake up repeatedly and create a busy loop.
 
-Ví dụ chuyển interest sau khi hoàn tất connect:
+Example switching interest after connect completes:
 
 ```java
 if (channel.finishConnect()) {
@@ -256,25 +256,25 @@ if (channel.finishConnect()) {
 }
 ```
 
-Khi có dữ liệu cần gửi:
+When there is data to send:
 
 ```java
 key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
 ```
 
-Sau khi outbound buffer đã được ghi hết, bỏ `OP_WRITE`:
+Once the outbound buffer is fully written, remove `OP_WRITE`:
 
 ```java
 key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
 ```
 
-Các thao tác thay đổi `interestOps` nên được thực hiện trong event loop sở hữu selector hoặc phối hợp bằng `selector.wakeup()` khi thread khác cần cập nhật đăng ký.
+Operations modifying `interestOps` should run on the event loop owning the selector or coordinate via `selector.wakeup()` when another thread needs to update registration.
 
-## 7. Channel phải non-blocking trước khi đăng ký Selector
+## 7. Channel Must Be Non-Blocking Before Registering with Selector
 
-`SelectableChannel.register()` yêu cầu channel ở chế độ non-blocking. Nếu channel vẫn blocking, đăng ký sẽ ném `IllegalBlockingModeException`.
+`SelectableChannel.register()` requires the channel to be in non-blocking mode. If the channel is still blocking, registration throws `IllegalBlockingModeException`.
 
-Thứ tự đúng:
+Correct order:
 
 ```java
 SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX);
@@ -284,66 +284,66 @@ int initialOps = connected ? SelectionKey.OP_READ : SelectionKey.OP_CONNECT;
 channel.register(selector, initialOps);
 ```
 
-Không gọi `configureBlocking(true)` trong khi channel vẫn còn đăng ký với selector. Muốn chuyển về blocking mode, trước hết phải hủy các key và bảo đảm channel không còn đăng ký với selector nào; với event-driven client, thường nên giữ non-blocking trong toàn bộ vòng đời I/O.
+Never call `configureBlocking(true)` while a channel is still registered with a selector. To switch back to blocking mode, first cancel all keys and ensure the channel is no longer registered with any selector; for event-driven clients, it is usually best to stay non-blocking for the entire I/O lifecycle.
 
-## 8. Quản lý selected keys và tránh vòng lặp bận
+## 8. Managing Selected Keys and Avoiding Busy Loops
 
-`selector.selectedKeys()` là tập key đã được chọn từ lần select gần nhất. Sau khi xử lý từng key, phải gọi `Iterator.remove()` để xóa key khỏi selected-key set. Nếu không, key cũ có thể tiếp tục xuất hiện và logic xử lý bị lặp.
+`selector.selectedKeys()` is the set of keys selected from the latest select call. After processing each key, you must call `Iterator.remove()` to remove the key from the selected-key set. Otherwise, stale keys remain present and processing repeats unnecessarily.
 
-Một số nguyên tắc:
+Some rules:
 
-- Luôn xóa selected key sau khi lấy ra xử lý.
-- Kiểm tra `key.isValid()` trước khi truy cập trạng thái readiness.
-- Không giả định một lần `select()` chỉ trả đúng một loại readiness.
-- Đọc/ghi non-blocking có thể trả `0`; điều đó có nghĩa hiện tại chưa tiến triển, không phải EOF.
-- `read()` trả `-1` nghĩa peer đã đóng output hoặc kết nối đã kết thúc theo giao thức.
-- Hủy key khi đóng channel hoặc không còn quan tâm tới sự kiện đó.
-- Không giữ `OP_WRITE` khi không còn dữ liệu cần gửi.
+- Always remove a selected key after taking it for processing.
+- Check `key.isValid()` before accessing readiness states.
+- Do not assume one `select()` returns only a single readiness type.
+- Non-blocking read/write may return `0`; that means no progress right now, not EOF.
+- `read()` returning `-1` means the peer closed output or the connection ended per protocol.
+- Cancel the key when closing the channel or no longer interested in its events.
+- Do not keep `OP_WRITE` when no data remains to be sent.
 
-## 9. Lỗi thường gặp khi non-blocking connect Unix-domain socket
+## 9. Common Mistakes When Non-Blocking Connecting a Unix-Domain Socket
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Gọi `register()` khi channel blocking | Quên `configureBlocking(false)`. | Chuyển non-blocking trước khi register. |
-| Xem `connect() == false` là thất bại | `false` nghĩa là kết nối đang pending. | Đăng ký `OP_CONNECT` và chờ `finishConnect()`. |
-| Xem `isConnectable()` là đã kết nối | Readiness chỉ cho biết có thể tiếp tục hoàn tất. | Gọi `finishConnect()` và kiểm tra kết quả. |
-| Bỏ qua trường hợp `finishConnect() == false` | Kết nối vẫn pending. | Giữ `OP_CONNECT`, tiếp tục chờ. |
-| Chuyển sang `OP_READ` quá sớm | Connect chưa hoàn tất. | Chỉ đổi interest sau khi `finishConnect()` trả `true`. |
-| Gọi `connect()` nhiều lần | Không theo dõi trạng thái pending. | Gọi một lần, sau đó dùng `finishConnect()`. |
-| Chờ selector vô hạn | Không đặt timeout cho giai đoạn connect. | Dùng deadline monotonic và `select(timeout)`. |
-| Không remove selected key | Key cũ tiếp tục nằm trong selected-key set. | Gọi `iterator.remove()` khi xử lý. |
-| Luôn đăng ký `OP_WRITE` | Socket thường xuyên writable, gây wakeup liên tục. | Chỉ bật khi outbound buffer còn dữ liệu. |
+| Calling `register()` on a blocking channel | Forgot `configureBlocking(false)`. | Switch to non-blocking before registering. |
+| Treating `connect() == false` as failure | `false` means the connection is pending. | Register `OP_CONNECT` and wait for `finishConnect()`. |
+| Treating `isConnectable()` as already connected | Readiness only signals progress can be checked. | Call `finishConnect()` and check its result. |
+| Ignoring `finishConnect() == false` | Connection is still pending. | Keep `OP_CONNECT` and continue waiting. |
+| Switching to `OP_READ` too early | Connect has not completed yet. | Only update interest after `finishConnect()` returns `true`. |
+| Calling `connect()` multiple times | Not tracking pending state. | Call once, then use `finishConnect()`. |
+| Waiting on selector indefinitely | No timeout configured for connect phase. | Use a monotonic deadline and `select(timeout)`. |
+| Not removing selected keys | Stale keys remain in selected-key set. | Call `iterator.remove()` when processing. |
+| Always registering `OP_WRITE` | Socket is normally writable, causing repeated wakeups. | Enable only when outbound buffer has data. |
 
-## 10. Kiểm thử các trạng thái kết nối
+## 10. Testing Connection States
 
-Kiểm thử tích hợp nên chạy server Unix-domain socket trên một pathname tạm, rồi xác minh client xử lý được cả kết nối hoàn tất ngay và kết nối pending. Thời điểm `connect()` trả `true` hay `false` phụ thuộc nền tảng và trạng thái server; không viết test giả định mọi lần gọi đều phải trả một giá trị cụ thể.
+Integration tests should run a Unix-domain socket server on a temporary pathname and verify that the client handles both immediate and pending connections. Whether `connect()` returns `true` or `false` depends on the platform and server state; do not write tests assuming every call must return one specific boolean.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-- Server đã bind và đang lắng nghe: client hoàn tất connect, sau đó đọc/ghi được dữ liệu.
-- Server chưa tồn tại hoặc pathname không có listener: connect/finishConnect báo lỗi phù hợp.
-- Server đóng trong quá trình thiết lập: client xử lý `IOException` và đóng channel.
-- Timeout cấu hình ngắn: client hủy kết nối pending và giải phóng selector/channel.
-- Channel được đăng ký selector sau khi chuyển non-blocking.
-- Khi connect xong, `OP_CONNECT` được bỏ và interest chuyển sang `OP_READ` hoặc trạng thái cần thiết.
+- Server already bound and listening: client completes connect, then reads/writes data.
+- Server does not exist or pathname has no listener: connect/finishConnect fails appropriately.
+- Server closes during setup: client handles `IOException` and closes the channel.
+- Short configured timeout: client cancels pending connection and releases selector/channel.
+- Channel is registered with selector after switching to non-blocking.
+- Once connected, `OP_CONNECT` is removed and interest transitions to `OP_READ` or the required state.
 
-Unix-domain socket phụ thuộc nền tảng. Dùng JUnit assumptions hoặc điều kiện môi trường khi hệ điều hành không hỗ trợ, nhưng vẫn cần CI trên các nền tảng mà ứng dụng tuyên bố hỗ trợ.
+Unix-domain sockets are platform-dependent. Use JUnit assumptions or environment conditions when an OS lacks support, while maintaining CI on platforms the application claims to support.
 
-## 11. Những điểm cần nhớ
+## 11. Key Points to Remember
 
-- Unix-domain `SocketChannel` được mở bằng `SocketChannel.open(StandardProtocolFamily.UNIX)`.
-- Gọi `configureBlocking(false)` trước khi đăng ký selector.
-- `connect()` trả `true` nếu hoàn tất ngay, `false` nếu đang pending.
-- Chỉ khi `connect()` trả `false` mới cần chờ `OP_CONNECT` và gọi `finishConnect()`.
-- `finishConnect()` có thể trả `false`; tiếp tục chờ khi thao tác vẫn pending.
-- Chỉ chuyển sang `OP_READ` sau khi `finishConnect()` trả `true`.
-- Lỗi kết nối được xử lý qua `IOException`; timeout nên dùng deadline dựa trên `System.nanoTime()`.
-- Xóa selected keys sau khi xử lý và chỉ bật `OP_WRITE` khi có dữ liệu chờ gửi.
-- Selector giúp một thread quản lý nhiều channel, nhưng event loop vẫn phải xử lý partial read/write và đóng tài nguyên đúng cách.
+- A Unix-domain `SocketChannel` is opened with `SocketChannel.open(StandardProtocolFamily.UNIX)`.
+- Call `configureBlocking(false)` before registering with a selector.
+- `connect()` returns `true` if completed immediately, `false` if pending.
+- Only when `connect()` returns `false` do you need to wait for `OP_CONNECT` and call `finishConnect()`.
+- `finishConnect()` can return `false`; continue waiting while the operation remains pending.
+- Only switch to `OP_READ` after `finishConnect()` returns `true`.
+- Connection failures are handled via `IOException`; timeouts should use deadlines based on `System.nanoTime()`.
+- Remove selected keys after processing and enable `OP_WRITE` only when data is waiting to be sent.
+- Selector enables one thread to manage many channels, yet the event loop must still handle partial reads/writes and close resources properly.
 
-Hãy xem non-blocking connect là một state transition: bắt đầu kết nối, chờ readiness, hoàn tất bằng `finishConnect()`, rồi mới chuyển sang đọc/ghi dữ liệu ứng dụng. Selector chỉ thông báo khi có thể tiếp tục thao tác; `finishConnect()` mới xác nhận kết quả kết nối.
+Treat non-blocking connect as a state transition: initiate connection, wait for readiness, complete with `finishConnect()`, and only then transition to reading/writing application data. Selector only notifies when the operation can proceed; `finishConnect()` confirms the connection result.
 
-## Tài liệu tham khảo
+## References
 
 - [SocketChannel – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [SocketChannel – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html)

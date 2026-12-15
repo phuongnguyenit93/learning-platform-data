@@ -1,26 +1,26 @@
-# Java 10 – Thiết kế dữ liệu chỉ đọc: Thay toàn bộ ảnh chụp cấu hình thay vì sửa tại chỗ
+# Java 10 – Read-Only Data Design: Replacing the Entire Configuration Snapshot Instead of Mutating in Place
 
-> **Bối cảnh:** Java 10 → **Thiết kế dữ liệu chỉ đọc** → **Thay toàn bộ ảnh chụp cấu hình thay vì sửa tại chỗ**. Nội dung tập trung vào kiến thức còn áp dụng trên Java 17+ và các JDK hiện đại. `Map.copyOf`, `List.copyOf` có từ Java 10; `Map.of`/`List.of` từ Java 9; `var` từ Java 10; `record` dùng trong ví dụ có từ Java 16. `volatile`, Java Memory Model và `AtomicReference` vẫn là cơ chế chuẩn để công bố/cập nhật state trong Java hiện đại.
+> **Context:** Java 10 → **Read-Only Data Design** → **Replacing the Entire Configuration Snapshot Instead of Mutating in Place**. The content focuses on knowledge still applicable on Java 17+ and modern JDKs. `Map.copyOf` and `List.copyOf` have existed since Java 10; `Map.of`/`List.of` since Java 9; `var` since Java 10; `record` used in examples since Java 16. `volatile`, the Java Memory Model, and `AtomicReference` remain standard mechanisms for publishing/updating state in modern Java.
 
-## 1. Mục tiêu và kết luận cốt lõi
+## 1. Objectives and Core Takeaways
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả chiến lược **xây → kiểm tra → đóng băng → công bố → đọc một phiên bản** cho cấu hình dùng chung.
-2. Giải thích vì sao **thay một tham chiếu tới snapshot hoàn chỉnh** thường phù hợp hơn sửa các phần tử Map/field của cấu hình đang được nhiều luồng sử dụng.
-3. Dùng `Map.copyOf`, `List.copyOf`, value object/record và defensive copy để ngăn việc sửa nguồn làm hỏng cấu hình đã công bố.
-4. Chọn `volatile` khi chỉ cần công bố một phiên bản mới, và `AtomicReference`/CAS/lock khi có nhiều writer cần hợp nhất cập nhật.
-5. Hiểu quan hệ `happens-before`, vì sao `volatile Map` không làm `HashMap.put` thread-safe, và vì sao unmodifiable collection không tự deep-immutable.
-6. Giữ tính nhất quán của mỗi request bằng cách lấy một local snapshot thay vì đọc registry nhiều lần.
-7. Tránh mất cập nhật (lost update) với thao tác read-modify-write, đồng thời viết callback `updateAndGet` không có side effect.
-8. Đánh giá versioning, validation, rollback, resource lifecycle và chi phí copy của snapshot.
-9. Chạy và phân tích chương trình Java 17+ có hai writer cập nhật đồng thời, snapshot cũ và snapshot mới.
+1. Describe the **build → validate → freeze → publish → read one version** strategy for shared configuration.
+2. Explain why **swapping a reference to a complete snapshot** is usually better than mutating Map entries/fields of a configuration actively used by multiple threads.
+3. Use `Map.copyOf`, `List.copyOf`, value objects/records, and defensive copying to prevent source modifications from corrupting published configuration.
+4. Choose `volatile` when simply publishing a new version, and `AtomicReference`/CAS/locks when multiple writers must merge updates.
+5. Understand `happens-before` relationships, why a `volatile Map` does not make `HashMap.put` thread-safe, and why unmodifiable collections are not automatically deeply immutable.
+6. Keep each request consistent by capturing a single local snapshot rather than reading the registry multiple times.
+7. Avoid lost updates with read-modify-write operations, and write `updateAndGet` callbacks without side effects.
+8. Evaluate versioning, validation, rollback, resource lifecycles, and snapshot copying costs.
+9. Run and analyze a Java 17+ program with two writers updating concurrently, an old snapshot, and a new snapshot.
 
-**Nguyên tắc:** Khi dữ liệu cấu hình được **đọc rất thường xuyên nhưng cập nhật hiếm**, hãy tạo một immutable snapshot mới, **công bố một reference** và cho reader đọc **một reference mỗi lượt xử lý**. Không mutate phiên bản đã công bố.
+**Principle:** When configuration data is **read very frequently yet updated rarely**, build a new immutable snapshot, **publish a single reference**, and have readers read **one reference per processing pass**. Never mutate a published version.
 
-## 2. Vấn đề khi sửa cấu hình đang chia sẻ tại chỗ
+## 2. Problems When Mutating Shared Configuration in Place
 
-Một dịch vụ có ba giá trị liên quan: bật tính năng, địa chỉ máy chủ và giới hạn retry. Đoạn dưới chỉ là minh họa về state rời rạc:
+A service has three related values: feature toggle, server endpoint, and retry limit. The snippet below illustrates discrete state fields:
 
 ~~~java
 class SharedConfig {
@@ -30,7 +30,7 @@ class SharedConfig {
 }
 ~~~
 
-Writer cập nhật:
+Writer updates:
 
 ~~~java
 config.enabled = true;
@@ -38,9 +38,9 @@ config.endpoint = "api-v2";
 config.retryLimit = 5;
 ~~~
 
-Reader có thể chạy **giữa các phép ghi** và quan sát `enabled=true`, `endpoint` vẫn là `api-v1`. Mỗi field `volatile` có visibility/ordering của riêng nó, nhưng Java **không** biến chuỗi ba phép ghi thành một transaction. Nếu reader đọc từng field riêng, không có cam kết cả ba thuộc cùng phiên bản cấu hình nghiệp vụ.
+A reader can run **between writes** and observe `enabled=true` while `endpoint` is still `api-v1`. Each `volatile` field has its own visibility/ordering, yet Java **does not** turn a sequence of three writes into a transaction. If a reader reads each field individually, there is no guarantee all three belong to the same business configuration version.
 
-Trường hợp map:
+The map case:
 
 ~~~java
 class RiskyConfigStore {
@@ -48,53 +48,53 @@ class RiskyConfigStore {
             new java.util.HashMap<>();
 
     void update(String key, String value) {
-        settings.put(key, value); // Không an toàn nếu nhiều thread truy cập
+        settings.put(key, value); // Unsafe if multiple threads access concurrently
     }
 }
 ~~~
 
-`volatile` áp dụng cho **việc đọc/ghi reference của field**, không tự đồng bộ phép `put`/`remove` trên HashMap bên trong. Khi có concurrent mutation không bảo vệ, việc đọc/duyệt HashMap có thể race hoặc cho kết quả không nhất quán. Thậm chí `ConcurrentHashMap` giúp thao tác trên entry thread-safe theo hợp đồng riêng cũng **không tự cung cấp một snapshot nguyên tử của nhiều key** nếu nghiệp vụ yêu cầu chúng phải cùng đổi.
+`volatile` applies to **reading/writing the field reference**, not synchronizing `put`/`remove` calls on the underlying `HashMap`. With unprotected concurrent mutations, reading/iterating a `HashMap` can race or yield inconsistent results. Even `ConcurrentHashMap`, which makes per-entry operations thread-safe under its own contract, **does not automatically provide an atomic snapshot of multiple keys** when business logic requires them to change together.
 
-Suy ra: Nếu một nhóm field/mapping cần nhất quán ở mức **toàn bộ phiên bản**, hãy đóng gói nhóm đó trong **một object state** thay vì dựa vào cập nhật nhiều ô độc lập.
+Therefore: if a group of fields/mappings must stay consistent at the **whole-version** level, encapsulate that group in **a single state object** instead of relying on updating multiple independent slots.
 
-## 3. Mô hình build → validate → freeze → publish → read
+## 3. The Build → Validate → Freeze → Publish → Read Model
 
 ~~~text
 Writer / config-reload pipeline
     |
-    +--> Parse input và chuẩn hóa
-    +--> Validate toàn bộ điều kiện liên quan
-    +--> Dựng state mới, không lộ mutable builder
-    +--> Defensive copy và chốt phần tử immutable
+    +--> Parse input and normalize
+    +--> Validate all related conditions
+    +--> Build new state without exposing mutable builders
+    +--> Defensive copy and lock down immutable elements
     |
     v
 Immutable Config(generation N+1)
     |
-    +--> volatile write hoặc AtomicReference update
+    +--> volatile write or AtomicReference update
     |
     v
 Registry.current ---> Config(N+1)
     |
-    +--> Reader đọc current MỘT lần
+    +--> Reader reads current ONCE
     |
     v
-Local snapshot -> xử lý toàn bộ request
+Local snapshot -> process entire request
 ~~~
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. **Build:** dựng cấu hình mới trong một phạm vi do writer sở hữu; không đưa object đang dở dang cho reader.
-2. **Validate:** kiểm tra endpoint, quyền, giới hạn, null, xung đột cross-field và version.
-3. **Freeze:** chuyển mutable builders thành các cấu trúc immutable/unmodifiable với immutable elements.
-4. **Publish:** chuyển reference tới object hoàn chỉnh bằng cơ chế có memory semantics phù hợp.
-5. **Read:** reader lấy một reference, dùng thống nhất toàn bộ các trường của snapshot ấy.
-6. **Replace:** khi reload tiếp, dựng object khác và thay reference; **không sửa object cũ**.
+1. **Build:** construct the new configuration inside a scope owned by the writer; never hand an incomplete object to readers.
+2. **Validate:** verify endpoints, permissions, limits, nulls, cross-field conflicts, and version.
+3. **Freeze:** turn mutable builders into immutable/unmodifiable structures with immutable elements.
+4. **Publish:** swap the reference to the complete object using a mechanism with proper memory semantics.
+5. **Read:** the reader grabs one reference and uses all fields of that snapshot uniformly.
+6. **Replace:** on the next reload, build another object and swap the reference; **do not mutate the old object**.
 
-Trong mô hình này, reader A có thể giữ snapshot phiên bản N trong khi reader B bắt đầu sau khi publish và dùng N+1. Đây là **tính nhất quán theo phiên bản trong từng lần xử lý**, không bắt buộc mọi request đang chạy đồng loạt chuyển phiên bản tức thời. Khi không còn ai giữ N, garbage collector có thể thu hồi dữ liệu N.
+In this model, reader A may hold snapshot version N while reader B starts after publication and uses N+1. This is **per-invocation version consistency**, without forcing every in-flight request to switch versions instantaneously. Once nothing holds N, the garbage collector can reclaim N's data.
 
-### 3.1. Dùng immutable state làm đơn vị thay thế
+### 3.1. Using Immutable State as the Unit of Replacement
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 record AppConfig(long generation,
@@ -110,13 +110,13 @@ record AppConfig(long generation,
 }
 ~~~
 
-`record` có thể dùng như data carrier. Trong compact constructor, các tham số `flags`/`endpoints` được thay bằng collection đã chốt trước khi gán cho record components. `String` là immutable, nên ví dụ này có cấu trúc ổn định sau khi tạo. Field `generation` thể hiện phiên bản logic; có thể log và kiểm tra các yêu cầu monotonic version.
+A `record` can serve as a data carrier. In the compact constructor, the `flags`/`endpoints` parameters are replaced with frozen collections before assignment to record components. `String` is immutable, so this example has stable structure after creation. The `generation` field expresses the logical version; monotonic version requirements can be logged and checked.
 
-**Chú ý:** Record không tự deep-copy tất cả component. Nếu một component là `byte[]`, `StringBuilder`, `List<MutablePolicy>` hay entity có setter, cần xử lý sao chép phòng vệ hoặc chuyển thành immutable value object.
+**Caution:** Records do not automatically deep-copy all components. If a component is `byte[]`, `StringBuilder`, `List<MutablePolicy>`, or an entity with setters, defensive copying or conversion into immutable value objects is required.
 
-## 4. Tận dụng Java 10: `Map.copyOf` và `List.copyOf`
+## 4. Leveraging Java 10: `Map.copyOf` and `List.copyOf`
 
-### 4.1. Tách cấu trúc khỏi nguồn mutable
+### 4.1. Detaching Structure from Mutable Sources
 
 ~~~java
 var builder = new java.util.HashMap<String, String>();
@@ -128,7 +128,7 @@ System.out.println(builder.get("mode")); // unsafe
 System.out.println(frozen.get("mode"));  // safe
 ~~~
 
-Khi thao tác copy hoàn tất đúng cách, `Map.copyOf` trả một **Map không thể sửa mapping**; những lần sửa nguồn về sau không làm thay đổi mapping của kết quả. Tương tự:
+Once the copy completes properly, `Map.copyOf` returns a **Map whose mappings cannot be altered**; subsequent modifications to the source do not change the result's mappings. Similarly:
 
 ~~~java
 var sourceHosts = new java.util.ArrayList<>(
@@ -139,9 +139,9 @@ sourceHosts.add("api-secondary");
 System.out.println(snapshotHosts); // [api-primary]
 ~~~
 
-Hai API `copyOf` từ Java 10 đặc biệt phù hợp ở **ranh giới chuyển từ builder mutable sang state chỉ đọc**.
+Both `copyOf` APIs from Java 10 are especially well-suited at the **transition boundary from mutable builder to read-only state**.
 
-### 4.2. Phân biệt unmodifiable **view** với snapshot cấu trúc
+### 4.2. Distinguishing an Unmodifiable **View** from a Structural Snapshot
 
 ~~~java
 var backing = new java.util.HashMap<String, String>();
@@ -154,11 +154,11 @@ System.out.println(view.get("feature"));     // on
 System.out.println(detached.get("feature")); // off
 ~~~
 
-`Collections.unmodifiableMap` trả một wrapper **view** không cho gọi mutator thông qua wrapper nhưng phản ánh sửa đổi của backing Map qua alias khác. `Map.copyOf` là lựa chọn thích hợp khi cần **không phản ánh cập nhật mapping của nguồn** sau copy.
+`Collections.unmodifiableMap` returns a **view** wrapper that blocks calling mutators through the wrapper yet reflects mutations of the backing Map made via another alias. `Map.copyOf` is the right choice when **mapping updates from the source must not be reflected** after copying.
 
-Không được suy luận rằng mọi object có tên “unmodifiable” đều độc lập khỏi nguồn. Nếu đã có Map unmodifiable phù hợp, Java có thể **tái sử dụng instance** trong `copyOf`; API không hứa `==` luôn true hoặc luôn false. Dùng nội dung và hợp đồng, không dùng identity hay tên implementation class.
+Do not conclude that every object named “unmodifiable” is independent of its source. If an already-unmodifiable Map is suitable, Java may **reuse the instance** in `copyOf`; the API does not promise `==` is always true or always false. Rely on contents and contracts, not identity or implementation class names.
 
-### 4.3. Shallow copy khác deep immutability
+### 4.3. Shallow Copy Differs from Deep Immutability
 
 ~~~java
 final class MutablePolicy {
@@ -176,33 +176,33 @@ policy.change(9);
 System.out.println(map.get("primary").maxRetries()); // 9
 ~~~
 
-`Map.copyOf` **không** copy object `MutablePolicy`. Nó giữ reference value và bảo vệ cấu trúc Map; nếu value bị mutate qua alias, reader vẫn thấy thay đổi. Nếu nhiều thread mutate/read value không đồng bộ, snapshot Map không tự giải quyết data race đó.
+`Map.copyOf` **does not** copy the `MutablePolicy` object. It keeps the value reference and protects Map structure; if the value is mutated through an alias, readers still observe the change. If multiple threads mutate/read the value without synchronization, a Map snapshot does not solve that data race.
 
-Chọn cách khắc phục theo domain:
+Choose a fix suited to the domain:
 
-- Dùng immutable value object như `record Policy(int maxRetries) {}`.
-- Sao chép riêng từng object mutable sang DTO immutable.
-- Không công bố reference tới builder/source còn được tiếp tục sửa.
-- Với array primitive, `clone()` ở constructor/getter hoặc biểu diễn bằng immutable collection có thể cần thiết; với array object mutable, clone array vẫn chưa deep-copy element.
-- Dùng immutable key để `equals`/`hashCode` không đổi sau khi đưa vào Map.
+- Use immutable value objects such as `record Policy(int maxRetries) {}`.
+- Individually copy mutable objects into immutable DTOs.
+- Do not publish references to builders/sources that continue to be modified.
+- For primitive arrays, `clone()` in constructors/getters or representing via immutable collections may be necessary; for arrays of mutable objects, cloning the array still does not deep-copy elements.
+- Use immutable keys so `equals`/`hashCode` do not change after insertion into the Map.
 
-### 4.4. Null, thứ tự, identity
+### 4.4. Nulls, Ordering, Identity
 
-| Thuộc tính | Hợp đồng thích hợp |
+| Property | Appropriate Contract |
 | --- | --- |
-| `Map.copyOf` | Từ chối source null, key null, value null; Map kết quả unmodifiable |
-| `List.copyOf` | Từ chối source/element null; List kết quả unmodifiable |
-| Thứ tự `List.copyOf` | Bảo toàn thứ tự encounter của source phù hợp |
-| Thứ tự `Map.copyOf` | Không cam kết iteration order, kể cả source là LinkedHashMap |
-| Phần tử lồng nhau | Không deep-copy key/value hoặc List element |
-| Cấp phát mới | Có thể reuse nguồn unmodifiable phù hợp; không hứa identity |
-| Thực hiện đồng thời với source mutable bị sửa | Không tự tạo snapshot atomic; cần phối hợp writer và copier |
+| `Map.copyOf` | Rejects null source, null key, null value; resulting Map is unmodifiable |
+| `List.copyOf` | Rejects null source/element; resulting List is unmodifiable |
+| Ordering of `List.copyOf` | Preserves encounter order of suitable source |
+| Ordering of `Map.copyOf` | Does not guarantee iteration order, even if source is `LinkedHashMap` |
+| Nested elements | Does not deep-copy keys/values or List elements |
+| New allocation | May reuse suitable unmodifiable source; does not promise identity |
+| Executed concurrently with mutating mutable source | Does not automatically create an atomic snapshot; writer and copier must coordinate |
 
-Nếu cần endpoint ưu tiên theo thứ tự, nên giữ `List<String>` hơn là suy ra thứ tự từ `Map.copyOf`.
+If prioritized endpoints must stay ordered, keep a `List<String>` rather than inferring order from `Map.copyOf`.
 
-## 5. `volatile`: công bố toàn bộ một state qua một reference
+## 5. `volatile`: Publishing an Entire State Through One Reference
 
-Một store đơn giản:
+A simple store:
 
 ~~~java
 final class VolatileConfigStore {
@@ -222,33 +222,33 @@ final class VolatileConfigStore {
 }
 ~~~
 
-Writer xây `AppConfig` mới hoàn chỉnh **trước** phép gán `current`. Reader đọc `current` thông qua volatile read và nhận một object snapshot đã được công bố đúng theo Java Memory Model. Một phép ghi volatile vào field happens-before các volatile read phù hợp sau đó theo synchronization order của cùng field; nhờ vậy các ghi xây dựng trước publish được quan sát theo quan hệ HB.
+The writer builds the complete new `AppConfig` **before** assigning `current`. Readers read `current` via a volatile read and obtain a snapshot object properly published under the Java Memory Model. A volatile write to a field happens-before subsequent matching volatile reads in the synchronization order of that same field; thus construction writes prior to publication are observable via the HB relation.
 
-`volatile` giúp **visibility/ordering của reference**, không biến object mà reference trỏ tới thành immutable. Khi snapshot chứa mutable elements hoặc writer tiếp tục sửa chính object đã publish, code vẫn có thể race.
+`volatile` provides **visibility/ordering of the reference**, not immutability of the object the reference points to. When a snapshot contains mutable elements or the writer keeps mutating the published object itself, code can still race.
 
-**Giới hạn quan trọng:**
+**Important limits:**
 
-- Gán một tham chiếu là một thao tác; không có “nửa reference”.
-- Người đọc có thể thấy phiên bản cũ hoặc mới tùy vị trí đọc trong lịch trình cập nhật.
-- Một lần đọc một snapshot immutable cho nhóm field nhất quán; **hai lần đọc registry liên tiếp có thể trả hai phiên bản**.
-- `volatile` không biến ba phép ghi vào ba field thành atomic transaction.
-- `volatile` không tự giải quyết lost update của nhiều writer.
-- Các cơ chế này áp dụng trong **một JVM/process**; không tự làm mọi server/distributed cache đổi config nguyên tử.
+- Assigning a reference is a single action; there is no “half reference.”
+- Readers may see the old or new version depending on where the read falls relative to the update schedule.
+- One read of an immutable snapshot gives a consistent group of fields; **two consecutive reads from the registry can return two different versions**.
+- `volatile` does not turn three writes to three fields into an atomic transaction.
+- `volatile` does not prevent lost updates from multiple writers.
+- These mechanisms apply within **a single JVM/process**; they do not automatically switch configuration atomically across servers or distributed caches.
 
-### 5.1. Chốt local snapshot một lần
+### 5.1. Capture a Local Snapshot Once
 
-Ví dụ **không phù hợp** khi mode và endpoint phải thuộc cùng version:
+**Unsuitable** example when mode and endpoint must belong to the same version:
 
 ~~~java
-// Hai lời gọi snapshot() có thể trả hai generation khác nhau:
+// Two calls to snapshot() may return two different generations:
 if ("fast".equals(store.snapshot().flags().get("mode"))) {
     callEndpoint(store.snapshot().endpoints().get(0));
 }
 ~~~
 
-`callEndpoint` là phương thức giả định của ứng dụng. Reader có thể đọc mode của N rồi endpoint của N+1 nếu writer công bố giữa hai lần.
+`callEndpoint` is a hypothetical application method. A reader could read `mode` from N and then `endpoint` from N+1 if a writer publishes between the two calls.
 
-Cách nên dùng:
+Recommended approach:
 
 ~~~java
 var cfg = store.snapshot();
@@ -258,28 +258,28 @@ if ("fast".equals(cfg.flags().get("mode"))) {
 }
 ~~~
 
-Giữ reference `cfg` cố định cho toàn bộ request hoặc operation. Các method nội bộ nên nhận `cfg` thay vì tự truy vấn store nhiều lần khi cần cùng version.
+Keep the `cfg` reference fixed for the entire request or operation. Internal methods should accept `cfg` instead of re-querying the store multiple times when the same version is required.
 
-### 5.2. Tại sao đọc immutable snapshot có thể không cần lock mỗi field?
+### 5.2. Why Reading an Immutable Snapshot Can Avoid Per-Field Locks
 
-Khi object đã được xây xong, các phần tử đều immutable/không còn mutation, và reference được công bố qua cơ chế HB, các reader chỉ đọc có thể duyệt/lookup snapshot mà không cần monitor riêng trên từng Map entry. Đây là ưu điểm lớn trong hệ thống read-heavy. Khi cập nhật, writer chịu chi phí xây/copy/publish phiên bản mới.
+Once the object is fully constructed, its elements are immutable/never mutated, and the reference is published via an HB relationship, read-only readers can traverse/lookup the snapshot without separate monitors on each Map entry. This is a major advantage in read-heavy systems. On updates, the writer pays the cost of building, copying, and publishing the new version.
 
-Đừng dùng object từ `Map.of`, `List.of` hoặc `copyOf` như monitor `synchronized` chỉ vì thấy nó có thể được tái sử dụng: unmodifiable factory objects được mô tả là value-based, identity không được khuyên dựa vào để khóa. Khi cần lock, tạo object riêng do ứng dụng sở hữu.
+Do not use objects from `Map.of`, `List.of`, or `copyOf` as `synchronized` monitors just because they might be reused: unmodifiable factory objects are described as value-based, and relying on their identity for locking is discouraged. When a lock is needed, create a dedicated object owned by the application.
 
-## 6. Nhiều writer và lỗi `lost update`
+## 6. Multiple Writers and the `lost update` Bug
 
-Tưởng tượng snapshot ban đầu:
+Imagine an initial snapshot:
 
 ~~~text
 generation = 0
 flags = {}
 ~~~
 
-Writer A và writer B cùng đọc version 0. A tạo Map mới có `alpha=on`; B tạo Map mới có `beta=on`. Nếu cả hai gọi `store.replace(...)` từ các bản old độc lập, lần `set` sau có thể ghi đè **toàn bộ** bản của lần trước. Kết quả chỉ còn một key.
+Writer A and writer B both read version 0. A creates a new Map with `alpha=on`; B creates a new Map with `beta=on`. If both call `store.replace(...)` from independent old versions, the later `set` can overwrite the **entire** version from the earlier write. Only one key survives.
 
-Lỗi không phải vì phép gán tham chiếu bị xé: từng `set` có thể hoàn toàn nguyên tử, nhưng chuỗi thao tác **read → build → set** không nguyên tử như một cập nhật dựa trên giá trị cũ.
+The bug is not caused by reference-assignment tearing: each `set` can be completely atomic, yet the **read → build → set** sequence is not atomic as an update dependent on the prior value.
 
-### 6.1. `AtomicReference.updateAndGet` giải quyết cập nhật phụ thuộc state cũ
+### 6.1. `AtomicReference.updateAndGet` Solves Updates Dependent on Prior State
 
 ~~~java
 final class AtomicConfigStore {
@@ -304,126 +304,126 @@ final class AtomicConfigStore {
 }
 ~~~
 
-`updateAndGet` thực hiện cập nhật dựa trên state mà nó đọc và thử thay bằng compare-and-set. Nếu một writer khác thay reference trước, thuật toán có thể **gọi lại function** với state mới; nhờ đó không mất update do hai writer dùng cùng old snapshot.
+`updateAndGet` computes the update from the state it reads and attempts replacement via compare-and-set. If another writer swapped the reference first, the algorithm can **re-invoke the function** with the new state; thus neither update is lost due to two writers using the same old snapshot.
 
-**Bắt buộc:** Hàm `old -> new AppConfig(...)` nên **không có side effects bên ngoài**. Không gửi email, ghi database, phát event, tính phí, log một hành động không idempotent hoặc commit giao dịch trong callback — nó có thể chạy lại khi contention. Nên tách side effect sau bước cập nhật thành công và quản lý exactly-once/idempotency ở tầng phù hợp.
+**Mandatory:** The function `old -> new AppConfig(...)` must **have no external side effects**. Do not send emails, write to databases, emit events, charge accounts, log non-idempotent actions, or commit transactions inside the callback—it can run multiple times under contention. Isolate side effects after the update succeeds and manage exactly-once/idempotency at the appropriate layer.
 
-### 6.2. `compareAndSet` và version conflict
+### 6.2. `compareAndSet` and Version Conflicts
 
 ~~~java
 var old = reference.get();
-var candidate = transform(old); // giả định hàm thuần
+var candidate = transform(old); // assumed pure function
 boolean published = reference.compareAndSet(old, candidate);
 ~~~
 
-Đây là **đoạn minh họa**, với `reference` kiểu `AtomicReference<AppConfig>` và `transform` do chương trình định nghĩa. `compareAndSet` so sánh **reference identity** của expected old; nếu false, caller có thể retry với state hiện tại hoặc báo xung đột. Dùng generation/version token riêng cho ý nghĩa domain và khi cần đối phó vấn đề ABA.
+This is an **illustrative snippet**, with `reference` of type `AtomicReference<AppConfig>` and `transform` defined by the program. `compareAndSet` compares **reference identity** of the expected `old`; if false, the caller can retry against the current state or report a conflict. Use a dedicated generation/version token for domain meaning and when addressing ABA issues.
 
-Không nhầm identity của object state do ứng dụng quản lý cho CAS với identity của value-based `Map.copyOf`/`List.copyOf`: **không dùng identity collection factory-produced làm ID phiên bản**.
+Do not confuse application-managed state object identity for CAS with identity of value-based `Map.copyOf`/`List.copyOf`: **do not use factory-produced collection identities as version IDs**.
 
-### 6.3. Khi nào `set` vẫn là lựa chọn đúng?
+### 6.3. When Is `set` Still the Right Choice?
 
-Nếu nguồn cung cấp **một cấu hình đầy đủ** và policy là “bản được phê duyệt mới thay thế hoàn toàn bản trước”, `AtomicReference.set` hoặc field `volatile` đủ để publish một reference. Nhưng nếu nhiều loader có thể hoàn thành **không theo thứ tự version** (bản cũ tải chậm về sau), nên kiểm tra version monotonic và điều phối bằng CAS/lock để không vô tình rollback.
+If a source supplies **a complete configuration** and the policy is “the newly approved version replaces the previous one wholesale,” `AtomicReference.set` or a `volatile` field suffices to publish a single reference. However, if multiple loaders may finish **out of version order** (a slow older load finishes later), check monotonic version and coordinate via CAS/locks to avoid accidental rollbacks.
 
-Nếu có nhiều writer thay các phần **khác nhau** của state, cần hợp nhất bằng `updateAndGet`/CAS/lock thay vì blind replace dựa trên snapshot cũ.
+If multiple writers alter **different** parts of the state, merge updates using `updateAndGet`/CAS/locks rather than blind replacement based on an old snapshot.
 
-## 7. Nhất quán giữa các field: một state thay vì nhiều volatile fields
+## 7. Cross-Field Consistency: One State Instead of Multiple Volatile Fields
 
-Với trạng thái:
+With state:
 
 ~~~java
 record RoutePolicy(boolean enabled, String endpoint, int retryLimit) {}
 ~~~
 
-registry giữ:
+the registry holds:
 
 ~~~java
 private volatile RoutePolicy current =
         new RoutePolicy(false, "api-v1", 1);
 ~~~
 
-Writer tạo `new RoutePolicy(true, "api-v2", 5)` rồi gán:
+The writer creates `new RoutePolicy(true, "api-v2", 5)` and assigns:
 
 ~~~java
 current = new RoutePolicy(true, "api-v2", 5);
 ~~~
 
-Reader đọc một lần:
+The reader reads once:
 
 ~~~java
 var snapshot = current;
-// Các accessor trên snapshot đọc cùng một phiên bản.
+// Accessors on snapshot read the exact same version.
 ~~~
 
-Đây là các đoạn mã minh họa **bên trong một class**, không phải file độc lập. Nếu object `RoutePolicy` immutable và không bị mutate sau khi publish, reader không quan sát “enabled mới, endpoint cũ” từ **cùng object snapshot**. Việc writer thay một reference giúp bảo toàn các invariant cross-field đã validate.
+These are illustrative snippets **inside a class**, not a standalone file. If `RoutePolicy` is immutable and never mutated after publication, readers will never observe “new `enabled`, old `endpoint`” from **the same snapshot object**. Swapping a single reference helps preserve validated cross-field invariants.
 
-Nhưng không được mở rộng khẳng định này thành “thay một JVM reference là một giao dịch phân tán”: database, connection pool, remote service, cache trên host khác và các tác dụng phụ bên ngoài có lifecycle riêng. Phải dùng version coordination/transaction/rollout protocol nếu muốn các hệ thống đó chuyển cùng nhau.
+Do not overextend this claim into “swapping one JVM reference is a distributed transaction”: databases, connection pools, remote services, caches on other hosts, and external side effects have their own lifecycles. Version coordination, transactions, or rollout protocols are required if those systems must transition together.
 
-## 8. Pipeline reload đáng tin: validate trước rồi publish
+## 8. A Reliable Reload Pipeline: Validate First, Then Publish
 
 ~~~text
-Nhận config mới
+Receive new config
    ↓
 Parse/normalize/validate input
    ↓
-Kiểm tra invariant xuyên field, null, quyền, version
+Check cross-field invariants, nulls, permissions, version
    ↓
-Dựng object immutable và defensive-copy Map/List
+Build immutable object and defensively copy Map/List
    ↓
-Candidate có hợp lệ hoàn toàn?
-   ├── Không → giữ snapshot cũ; báo lỗi rõ
-   └── Có
+Is candidate completely valid?
+   ├── No → keep old snapshot; report clear error
+   └── Yes
          ↓
-   Kiểm tra conflict/version nếu nhiều writer
+   Check conflict/version if multiple writers
          ↓
-   Publish đúng một reference
+   Publish exactly one reference
          ↓
-   Ghi log/metrics generation và điều phối resource lifecycle
+   Log/record generation metrics and coordinate resource lifecycles
 ~~~
 
-Các điều kiện nên xem xét:
+Conditions to check:
 
-- Nếu feature bật, endpoint và thông số retry phải hợp lệ.
-- Key/value/element null có được cho phép không; `Map.copyOf`/`List.copyOf` từ chối null.
-- Các ID/khóa trùng có được xử lý theo một chính sách rõ ràng trước khi tạo Map.
-- Version/generation có được yêu cầu tăng đơn điệu, nguồn dữ liệu có timestamp đáng tin không.
-- Các rule bảo mật, allowlist, tenant scope hoặc quota đã được kiểm tra.
-- Builder có còn alias dẫn tới object lồng nhau mutable sau publish không.
-- Tài nguyên ngoài config (connection, file descriptor, credential lease) cần tạo/đóng theo phiên bản như thế nào.
+- If a feature is enabled, endpoint and retry settings must be valid.
+- Are null keys/values/elements allowed? `Map.copyOf`/`List.copyOf` reject null.
+- Are duplicate IDs/keys handled by an explicit policy before building the Map?
+- Must version/generation increase monotonically, and does the data source have reliable timestamps?
+- Have security rules, allowlists, tenant scopes, or quotas been validated?
+- Does the builder retain any alias leading to nested mutable objects after publication?
+- How must external resources (connections, file descriptors, credential leases) be created/closed per version?
 
-Nếu parse/validate thất bại, **không sửa current**, vì reader vẫn cần dùng bản hợp lệ trước đó. Đây là tính chất “all-or-nothing publication” tại JVM; không cần rollback từng field như cách sửa tại chỗ.
+If parsing/validation fails, **do not alter `current`**, because readers still need the prior valid version. This is “all-or-nothing publication” within the JVM; no field-by-field rollback is needed as with in-place mutation.
 
-### 8.1. Versioning và rollback
+### 8.1. Versioning and Rollback
 
-Đưa `generation` vào immutable state giúp log “request dùng config N”, so sánh trước/sau, phân biệt loader cũ hoàn tất chậm, kiểm tra monotonicity và audit. Rollback nên được thực hiện bằng việc **công bố một snapshot hợp lệ** theo policy phiên bản, không dùng một chuỗi thao tác sửa từng key của bản đang phục vụ.
+Including `generation` in immutable state helps log “request uses config N,” compare before/after, distinguish slow older loaders, enforce monotonicity, and audit. Rollback should be done by **publishing a valid snapshot** under the versioning policy, not by running a sequence of per-key mutations on the live serving version.
 
-Đừng dùng `System.identityHashCode` hoặc `Map == otherMap` để làm generation token. Với factory collections, identity không phải hợp đồng phiên bản.
+Do not use `System.identityHashCode` or `Map == otherMap` as generation tokens. For factory collections, identity is not a versioning contract.
 
-### 8.2. Old request tiếp tục dùng snapshot cũ
+### 8.2. Old Requests Continue Using the Old Snapshot
 
 ~~~text
 T0: registry.current → generation 1
-    Request A đọc reference generation 1
+    Request A reads reference generation 1
 
-T1: Writer validate xong generation 2
-T2: Writer publish một reference → generation 2
+T1: Writer finishes validating generation 2
+T2: Writer publishes one reference → generation 2
 
-T3: Request A vẫn dùng generation 1
-    Request B đọc registry và dùng generation 2
+T3: Request A still uses generation 1
+    Request B reads registry and uses generation 2
 ~~~
 
-Đây là hành vi dự kiến; không có mutation trên generation 1. Các request cũ có thể làm snapshot cũ còn sống cho tới khi hoàn tất. Nếu business yêu cầu dừng ngay mọi request dùng config cũ, bạn cần barrier/cancellation/graceful drain, không được giả định một phép `volatile set` tự hủy các task đó.
+This is expected behavior; no mutation occurs on generation 1. In-flight requests may keep the old snapshot alive until completion. If business requirements demand immediately stopping all requests using the old config, you need barriers, cancellation, or graceful draining—never assume a `volatile set` cancels those tasks on its own.
 
-## 9. Ví dụ Java 17+ độc lập đã kiểm chứng
+## 9. Verified Standalone Java 17+ Example
 
-Chương trình minh họa:
+The program demonstrates:
 
-- Input Map/List mutable được sửa sau khi tạo `AppConfig`, nhưng snapshot đã chốt không đổi.
-- Writer thread publish generation 2 qua `volatile` reference, reader giữ generation 1 vẫn đọc được old state.
-- `Collections.unmodifiableMap` live view khác `Map.copyOf` detached structural snapshot.
-- Hai writer cùng update thông qua `AtomicReference.updateAndGet`, kết quả có cả hai key và generation tăng hai lần.
-- Output có thứ tự ổn định: dùng `TreeSet` khi in key từ Map; dùng `Thread.join` để bảo đảm test hoàn tất. `join` cũng tạo happens-before nên demo không phải benchmark isolating visibility của `volatile`.
+- Mutable input Map/List modified after creating `AppConfig`, yet the frozen snapshot does not change.
+- Writer thread publishes generation 2 via a `volatile` reference; a reader holding generation 1 still reads the old state.
+- `Collections.unmodifiableMap` live view differs from `Map.copyOf` detached structural snapshot.
+- Two writers update concurrently via `AtomicReference.updateAndGet`; the result contains both keys and generation increments twice.
+- Deterministic output order: uses `TreeSet` when printing keys from a Map; uses `Thread.join` to ensure test completion. `join` also creates a happens-before edge, so the demo is not a benchmark isolating `volatile` visibility.
 
-Lưu file đúng tên **`ConfigSnapshotDemo.java`**:
+Save the file as **`ConfigSnapshotDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -559,14 +559,14 @@ public class ConfigSnapshotDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 ConfigSnapshotDemo.java
 java ConfigSnapshotDemo
 ~~~
 
-**Stdout chính xác** (đã biên dịch và chạy thành công trên JDK hiện có):
+**Exact stdout** (compiled and run successfully on current JDK):
 
 ~~~text
 initial-mode=safe
@@ -584,46 +584,46 @@ atomic-flags=[alpha, beta]
 old-atomic-still-empty=true
 ~~~
 
-### 9.1. Phân tích các kết quả
+### 9.1. Analysis of Results
 
-1. `initial-mode=safe`, `initial-endpoints=1`: thay đổi Map/List nguồn sau khi record đã tạo không thay đổi cấu trúc snapshot.
-2. `before-generation=1`, `before-mode=safe`: reader cầm snapshot phiên bản cũ.
-3. `after-generation=2`, `after-mode=fast`, `after-endpoints=[api-v2]`: sau publish, registry trỏ tới một object mới đã đầy đủ các field.
-4. `snapshot-mutation=blocked`: Map trong record không cho `put`.
-5. `live-view=on`, `detached=off`: wrapper view vẫn phản ánh backing Map, trong khi Map.copyOf không nhận sửa đổi sau copy.
-6. `atomic-generation=2` và `atomic-flags=[alpha, beta]`: hai writer cùng thêm flag riêng, `updateAndGet` bảo toàn hai cập nhật.
-7. `old-atomic-still-empty=true`: người đọc đã cầm snapshot cũ không bị đổi state khi registry update.
+1. `initial-mode=safe`, `initial-endpoints=1`: modifying the source Map/List after record creation does not alter snapshot structure.
+2. `before-generation=1`, `before-mode=safe`: the reader holding the old snapshot sees the old version.
+3. `after-generation=2`, `after-mode=fast`, `after-endpoints=[api-v2]`: after publication, the registry points to a complete new object with all fields populated.
+4. `snapshot-mutation=blocked`: the Map inside the record disallows `put`.
+5. `live-view=on`, `detached=off`: the view wrapper still reflects the backing Map, whereas `Map.copyOf` does not receive edits after copying.
+6. `atomic-generation=2` and `atomic-flags=[alpha, beta]`: two writers concurrently add separate flags, and `updateAndGet` preserves both updates.
+7. `old-atomic-still-empty=true`: a reader already holding an old snapshot does not see its state change when the registry updates.
 
-### 9.2. Giới hạn của demo
+### 9.2. Limitations of the Demo
 
-`Thread.join()` cũng tạo happens-before và dùng để chờ kết thúc nên không thể dùng output này làm phép đo hiệu lực của `volatile` một cách riêng biệt. Ví dụ không thực hiện I/O network, không chứng minh mọi lịch trình đồng thời, không tự xử lý phân phối config qua nhiều JVM, và không deep-immutable mọi kiểu phần tử có thể có. Tính đúng đắn cần được lập luận bằng **Java Memory Model + immutable snapshot + giao thức update**.
+`Thread.join()` also establishes a happens-before edge and is used to wait for completion, so this output cannot serve as an isolated measurement of `volatile`'s effect. The example performs no network I/O, does not exhaustively prove all concurrent schedules, does not handle config distribution across multiple JVMs, and does not make arbitrary element types deeply immutable. Correctness must be reasoned from **Java Memory Model + immutable snapshot + update protocol**.
 
-## 10. Những trường hợp cần đánh giá kỹ
+## 10. Cases Requiring Careful Evaluation
 
-### 10.1. Builder mutable vẫn còn reference sau publish
+### 10.1. Mutable Builder Reference Still Held After Publication
 
-Không được dựng một `Map` mới rồi publish trực tiếp nó, sau đó tiếp tục `put` trên chính Map ấy:
+Never build a new `Map`, publish it directly, and then continue calling `put` on that same Map:
 
 ~~~java
-// Phản ví dụ:
+// Anti-pattern:
 var builder = new HashMap<String, String>();
 builder.put("mode", "safe");
-// current = builder; // Nếu current chia sẻ mutable Map, builder còn alias
+// current = builder; // If current shares the mutable Map, builder keeps an alias
 builder.put("mode", "unsafe");
 ~~~
 
-Nếu muốn snapshot độc lập, dùng `Map.copyOf(builder)` tại ranh giới và không để mutable nested objects tiếp tục bị sửa. Một instance record dùng `Map.copyOf` trong constructor giúp thực thi invariant ở mỗi nơi khởi tạo.
+If an independent snapshot is wanted, use `Map.copyOf(builder)` at the boundary and ensure mutable nested objects are no longer modified. A record instance using `Map.copyOf` in its constructor enforces the invariant at every construction site.
 
-### 10.2. Source bị sửa **đồng thời trong lúc copy**
+### 10.2. Source Modified **Concurrently During Copying**
 
 ~~~java
 // Thread A: mutableMap.put(...)
 // Thread B: Map.copyOf(mutableMap)
 ~~~
 
-`Map.copyOf` không phải cơ chế khóa. Copy từ `HashMap` đang mutate không đồng bộ có thể race/không nhất quán. Nếu source dùng chung, bảo vệ cả update lẫn copy bằng cùng monitor, hoặc chuẩn bị riêng một bản mới trước khi công bố.
+`Map.copyOf` is not a locking mechanism. Copying from a `HashMap` undergoing unsynchronized mutation can race or be inconsistent. If a source is shared, guard both updates and copying with the same monitor, or prepare a separate copy before publishing.
 
-### 10.3. Array hoặc object lồng nhau mutable
+### 10.3. Mutable Nested Arrays or Objects
 
 ~~~java
 record ByteSnapshot(byte[] content) {
@@ -637,37 +637,37 @@ record ByteSnapshot(byte[] content) {
 }
 ~~~
 
-Với array primitive, copy ở constructor và getter giúp tránh caller làm đổi mảng nội bộ. Với array object mutable hoặc List chứa entity có setter, cần thêm chính sách copy/immutable element riêng.
+For primitive arrays, copying in the constructor and getter keeps callers from mutating the internal array. For arrays of mutable objects or Lists containing entities with setters, an additional element copying/immutability policy is required.
 
-### 10.4. `final` không giống bất biến
+### 10.4. `final` Is Not the Same as Immutable
 
 ~~~java
 final var map = new java.util.HashMap<String, String>();
-map.put("mode", "fast"); // vẫn hợp lệ
+map.put("mode", "fast"); // still valid
 ~~~
 
-`final` chỉ ngăn gán lại reference; Map vẫn mutable. Tương tự, `volatile` không tự ngăn mutation, còn `Map.copyOf` không tự làm thread-safe mọi value object chứa trong Map.
+`final` only prevents reassigning the reference; the Map remains mutable. Likewise, `volatile` does not automatically prevent mutation, and `Map.copyOf` does not automatically make value objects inside the Map thread-safe.
 
-## 11. Trình tự reload đáng tin trong production
+## 11. Reliable Reload Sequence in Production
 
-Một flow được kiểm soát có thể gồm:
+A controlled flow can include:
 
-1. Nhận dữ liệu cấu hình mới từ file, database hoặc config service.
-2. Parse, normalize và kiểm tra kiểu.
-3. Xác thực invariant xuyên field, ID, null, endpoint, retry limit và quyền truy cập.
-4. Chuyển dữ liệu lồng nhau sang immutable value objects; `Map.copyOf`/`List.copyOf` sau khi đã hoàn tất builder.
-5. Gắn `generation`/`version` rõ ràng; từ chối bản cũ nếu cần monotonicity.
-6. Chọn một writer hoặc cơ chế CAS/lock để thực hiện publish không mất update.
-7. Công bố **một reference duy nhất**.
-8. Log generation có kiểm soát, cập nhật metrics và điều phối lifecycle tài nguyên ngoài state.
-9. Cho request đang dùng bản cũ hoàn tất theo policy; giữ bản cũ còn sống nếu request vẫn tham chiếu.
-10. Nếu cần rollback, **công bố lại một snapshot hợp lệ**; không tự sửa từng key của snapshot đang phục vụ.
+1. Receive new configuration data from a file, database, or config service.
+2. Parse, normalize, and type-check.
+3. Validate cross-field invariants, IDs, nulls, endpoints, retry limits, and access permissions.
+4. Convert nested data into immutable value objects; call `Map.copyOf`/`List.copyOf` once builders are complete.
+5. Attach an explicit `generation`/`version`; reject older versions if monotonicity is required.
+6. Choose a single writer or CAS/lock mechanism to publish without lost updates.
+7. Publish **one single reference**.
+8. Log generation in a controlled manner, update metrics, and coordinate lifecycles of external resources.
+9. Let in-flight requests using the old version complete per policy; keep the old version alive while requests still reference it.
+10. If rollback is needed, **re-publish a valid snapshot**; do not manually mutate individual keys of the live serving snapshot.
 
-Nếu validate thất bại, nên **giữ nguyên current** và báo lỗi cụ thể, thay vì publish object dở dang rồi cố sửa tiếp. Đây là một lợi thế quan trọng khi thay thế toàn bộ snapshot.
+If validation fails, **keep `current` unchanged** and report a concrete error, rather than publishing a half-valid object and trying to patch it afterward. This is a major advantage of full-snapshot replacement.
 
-### 11.1. Version chống loader cũ ghi đè loader mới
+### 11.1. Versions Preventing Old Loaders from Overwriting New Loaders
 
-Nếu loader A bắt đầu trước nhưng hoàn tất sau loader B, thao tác `set` đơn thuần có thể publish bản A có version cũ. Nếu domain không cho downgrade, dùng kiểm tra version và CAS/lock:
+If loader A starts earlier yet finishes after loader B, a simple `set` can publish loader A's older version. When the domain forbids downgrades, check versions with CAS/locks:
 
 ~~~java
 registry.updateAndGet(old -> {
@@ -678,153 +678,153 @@ registry.updateAndGet(old -> {
 });
 ~~~
 
-Đoạn này là minh họa với `registry` kiểu `AtomicReference<AppConfig>` và `candidate` đã validate. Không làm I/O trong callback. Quy tắc “version lớn hơn” cần phù hợp với dữ liệu nguồn thật: nếu có restart/reset generation hoặc nhiều source độc lập, hãy xác định thứ tự phiên bản cẩn thận.
+This snippet illustrates `registry` of type `AtomicReference<AppConfig>` and an already-validated `candidate`. Do not perform I/O inside the callback. A “greater version” rule must match the real data source: if restarts/generation resets or multiple independent sources exist, define version ordering carefully.
 
-### 11.2. Resource lifecycle không nằm gọn trong Map
+### 11.2. Resource Lifecycles Do Not Fit Entirely Inside a Map
 
-Thay config trỏ tới endpoint mới không tự động mở connection mới một cách nguyên tử cùng database, và cũng không tự đóng connection cũ an toàn cho request đang chạy. Khi các tài nguyên bên ngoài phải được chuyển tiếp, dùng state/resource holder theo phiên bản, cơ chế drain, rollback và coordination riêng. Snapshot replacement chỉ giải quyết **công bố một state logic trong JVM**.
+Changing a config pointing to a new endpoint does not atomically open new database connections, nor safely close old connections for in-flight requests. When external resources must transition, use versioned state/resource holders, draining mechanisms, rollbacks, and dedicated coordination. Snapshot replacement only solves **publishing logical state inside one JVM**.
 
-## 12. Hiệu năng và khi nào không nên dùng snapshot replacement
+## 12. Performance and When Not to Use Snapshot Replacement
 
-| Hoàn cảnh | Cách chọn | Lưu ý |
+| Situation | Recommended Choice | Caveats |
 | --- | --- | --- |
-| Nhiều reader, ít writer, config nhỏ/vừa | Immutable snapshot + `volatile` | Hot-path read nhẹ, writer copy |
-| Nhiều writer, mỗi người cập nhật một key trong cùng state | `AtomicReference` + CAS/updateAndGet hoặc lock | Có thể retry và copy nhiều lần |
-| Map rất lớn, cập nhật từng entry liên tục | Concurrent Map hoặc thiết kế phân vùng state | Không tự có snapshot nhất quán nhiều key |
-| Config thay hoàn toàn theo nguồn duy nhất | Build/validate/freeze rồi `set` | Có thể cần version monotonic |
-| Reader cần tất cả field cùng generation | Một immutable object state, đọc một lần | Giữ reference xuyên call chain |
-| Cấu hình gắn với connection dài sống | Versioned resource lifecycle + snapshot | Cần xử lý drain/cleanup |
-| State khởi tạo một lần, không reload | Immutable `static final` hoặc constructor injection | Không cần dynamic registry |
+| Many readers, few writers, small/medium config | Immutable snapshot + `volatile` | Lightweight hot-path reads, writer pays copy cost |
+| Multiple writers, each updating a key in the same state | `AtomicReference` + CAS/`updateAndGet` or lock | May retry and copy multiple times |
+| Very large Map, continuous per-entry updates | Concurrent Map or partitioned state design | Does not automatically provide multi-key consistent snapshots |
+| Config replaced wholesale from a single source | Build/validate/freeze then `set` | May need monotonic version check |
+| Reader needs all fields from the same generation | One immutable state object, read once | Pass reference through the call chain |
+| Config tied to long-lived connections | Versioned resource lifecycle + snapshot | Requires drain/cleanup handling |
+| State initialized once, never reloaded | Immutable `static final` or constructor injection | No dynamic registry needed |
 
-Chi phí phải xét theo **số phần tử cần copy, kích thước object graph, nhịp cập nhật và thời gian request giữ snapshot**. Khi nhiều generation còn được reader giữ, memory footprint tăng tạm thời. `Map.copyOf` có thể tái sử dụng nguồn unmodifiable phù hợp; đây là tối ưu hóa implementation chứ không phải lời hứa identity hoặc tốc độ. Không khẳng định mọi `copyOf` luôn `O(1)` hay zero allocation.
+Cost must be evaluated against **number of elements copied, object graph size, update cadence, and how long requests retain snapshots**. When multiple generations are kept alive by readers, memory footprint grows temporarily. `Map.copyOf` may reuse a suitable unmodifiable source; this is an implementation optimization, not an identity or speed promise. Do not claim every `copyOf` is `O(1)` or zero-allocation.
 
-## 13. Lỗi thường gặp khi review code
+## 13. Common Code Review Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Sửa riêng nhiều volatile fields | Không có transaction trên cả nhóm | Immutable state + một reference |
-| `volatile Map` khiến `put` thread-safe | Chỉ reference có volatile semantics | Tránh mutate sau publish |
-| `Collections.unmodifiableMap` là detached snapshot | Đây là live view của backing Map | `Map.copyOf` trên source ổn định |
-| `Map.copyOf` deep-copy value object | Chỉ chốt mapping/tham chiếu phần tử | Immutable values/defensive copy |
-| Record tự deep-immutable | Mutable component vẫn mutable | Compact constructor và copy sâu khi cần |
-| Gọi snapshot nhiều lần trong một request | Có thể mix generation N và N+1 | Đọc một lần vào local variable |
-| Hai writer cùng read rồi set | Có thể lost update | CAS/updateAndGet/lock |
-| Callback `updateAndGet` có side effect | CAS có thể retry | Hàm thuần, effect sau khi commit |
-| Copy Map khi writer khác mutate Map | Không có consistent snapshot atomic | Đồng bộ hoặc build dữ liệu riêng |
-| Dựa identity của Map factory | Value-based Map không hứa identity | Dùng generation/token logic |
-| Dựa iteration order `Map.copyOf` | Không được bảo đảm | Dùng List/sort |
-| Một JVM set là toàn bộ distributed transaction | Không phối hợp process/service khác | Version/rollout protocol |
-| Publish trước validate xong | Reader thấy state sai hoặc nửa hợp lệ | Validate trước publish |
-| Nghĩ old readers tự chuyển sang new | Họ giữ reference cũ | Policy drain/barrier khi cần |
-| Chạy test một lần không thấy race | Không chứng minh absence of race | Lập luận JMM và test đúng invariant |
+| Updating multiple separate `volatile` fields | No transaction across the whole group | Immutable state + single reference |
+| Assuming `volatile Map` makes `put` thread-safe | Only the reference has volatile semantics | Avoid mutating after publication |
+| Treating `Collections.unmodifiableMap` as a detached snapshot | It is a live view over the backing Map | `Map.copyOf` on a stable source |
+| Assuming `Map.copyOf` deep-copies value objects | Only freezes mappings/element references | Immutable values / defensive copying |
+| Assuming records are automatically deeply immutable | Mutable components remain mutable | Compact constructor and deep copies when needed |
+| Calling `snapshot()` multiple times in one request | Can mix generation N and N+1 | Read once into a local variable |
+| Two writers both reading then calling `set` | Can cause lost updates | CAS/`updateAndGet`/lock |
+| `updateAndGet` callback has side effects | CAS may retry | Pure function; perform effects after commit |
+| Copying a Map while another writer mutates it | No atomic consistent snapshot | Synchronize or build data separately |
+| Relying on factory Map identity | Value-based Maps promise no identity | Use logical generation/token |
+| Relying on `Map.copyOf` iteration order | Not guaranteed | Use a `List`/sort |
+| Treating one JVM `set` as a distributed transaction | Does not coordinate other processes/services | Version/rollout protocol |
+| Publishing before validation finishes | Readers see invalid or half-valid state | Validate before publishing |
+| Thinking old readers automatically switch to new | They hold the old reference | Drain/barrier policy when needed |
+| Running a test once and seeing no race | Does not prove absence of races | Reason via JMM and test invariants properly |
 
-## 14. Checklist kiểm thử và vận hành
+## 14. Testing and Operations Checklist
 
-Khi đưa thiết kế này vào code thật, kiểm tra:
+When bringing this design into real code, verify:
 
-1. Sau khi tạo snapshot, sửa source mutable có làm snapshot đổi mapping/list không? Kết quả mong muốn: **không**.
-2. Các thao tác mutator trên snapshot có bị từ chối? Kết quả: `UnsupportedOperationException` ở collection unmodifiable.
-3. Object value/element có còn alias mutable có thể được sửa không?
-4. Khi reload lỗi validate, reference hiện tại có giữ bản hợp lệ cũ không?
-5. Một request đọc một snapshot có luôn dùng cùng generation xuyên hàm gọi không?
-6. Khi writer publish N+1, reader giữ N có còn đọc N ổn định không?
-7. Với hai writer dùng state cũ, có lost update không? Đã áp dụng CAS/lock?
-8. Có chính sách rõ ràng khi version cũ hoàn thành sau version mới không?
-9. Callback `updateAndGet` có side effects có thể bị chạy lại không?
-10. Có null keys/values/elements trong nguồn `copyOf` không?
-11. Có cần thứ tự config entries không? Nếu có, đừng dựa vào `Map.copyOf` order.
-12. Reader đang dùng resource liên quan phiên bản cũ có được graceful drain không?
-13. Test có tránh `assertSame`/`assertNotSame` trên Map factory-produced không?
-14. Có đo GC/latency ở nhịp reload thật, thay vì giả định copy rẻ hoặc đắt?
-15. Có ghi lại generation và lỗi reload để chẩn đoán mà không tiết lộ thông tin nhạy cảm trong config không?
+1. After creating a snapshot, does mutating the mutable source change the snapshot's mappings/list? Expected: **no**.
+2. Are mutator operations on the snapshot rejected? Expected: `UnsupportedOperationException` on unmodifiable collections.
+3. Do value/element objects still have mutable aliases that can be modified?
+4. When a reload fails validation, does the current reference keep the old valid version?
+5. Does a request reading one snapshot consistently use the same generation across method calls?
+6. When a writer publishes N+1, do readers holding N continue reading N stably?
+7. With two writers using old state, are there lost updates? Is CAS/locking applied?
+8. Is there a clear policy when an older version finishes after a newer version?
+9. Does the `updateAndGet` callback have side effects that could repeat on retry?
+10. Are there any null keys/values/elements in the `copyOf` source?
+11. Is ordering of config entries needed? If so, do not rely on `Map.copyOf` order.
+12. Are readers using resources tied to an old version gracefully drained?
+13. Do tests avoid `assertSame`/`assertNotSame` on factory-produced Maps?
+14. Have GC/latency been measured at real reload rates, instead of assuming copying is cheap or expensive?
+15. Are generations and reload errors logged for diagnostics without leaking sensitive config secrets?
 
-**Về concurrency test:** Một stress test không thấy lỗi không chứng minh chương trình không có data race. Dựa vào JMM/happens-before và kiểm thử các invariant có thể quan sát. Dùng `CountDownLatch`/`join` để điều phối kiểm thử, không dùng `Thread.sleep` như bảo đảm đồng bộ.
+**On concurrency tests:** a stress test passing without errors does not prove a program is free of data races. Rely on JMM/happens-before reasoning and test observable invariants. Use `CountDownLatch`/`join` for test coordination rather than `Thread.sleep` as a synchronization guarantee.
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** Tại sao ba field `volatile` riêng không đảm bảo reader thấy một bộ cấu hình cùng version?
+**Question 1.** Why do three separate `volatile` fields fail to guarantee readers see a same-version configuration set?
 
-**Đáp án:** Các field được cập nhật bằng các phép ghi khác nhau. Reader có thể chạy giữa chúng và trộn các giá trị trước/sau cập nhật; volatile không tạo transaction nhiều field.
+**Answer:** The fields are updated by separate writes. Readers can execute between them and mix pre- and post-update values; `volatile` does not create a multi-field transaction.
 
-**Câu 2.** `volatile Map<String,String> cfg = new HashMap<>()` có làm nhiều thread cùng `cfg.put(...)` an toàn không?
+**Question 2.** Does `volatile Map<String,String> cfg = new HashMap<>()` make concurrent `cfg.put(...)` calls safe?
 
-**Đáp án:** Không. Volatile chỉ áp dụng cho reference field, không biến HashMap thành concurrent map.
+**Answer:** No. `volatile` applies only to the reference field; it does not turn `HashMap` into a concurrent map.
 
-**Câu 3.** Sửa nguồn sau `Map.copyOf(source)` có làm result nhận mapping mới không?
+**Question 3.** Does modifying the source after `Map.copyOf(source)` make the result receive new mappings?
 
-**Đáp án:** Không khi copy hoàn tất hợp lệ; result không phản ánh thay đổi mapping của source sau đó. Nó không deep-copy object value.
+**Answer:** No, once the copy completes validly; the result does not reflect later source mapping changes. It does not deep-copy value objects.
 
-**Câu 4.** `Collections.unmodifiableMap(source)` có tách nội dung khỏi source mutable không?
+**Question 4.** Does `Collections.unmodifiableMap(source)` detach contents from a mutable source?
 
-**Đáp án:** Không. Đây là wrapper live view; sửa source qua alias có thể hiện ra khi đọc view.
+**Answer:** No. It is a live view wrapper; modifying the source through an alias can show up when reading the view.
 
-**Câu 5.** `record Config(Map<String,String> flags)` có tự sao chép Map trong constructor mặc định không?
+**Question 5.** Does `record Config(Map<String,String> flags)` copy the Map automatically in its default constructor?
 
-**Đáp án:** Không. Cần `Map.copyOf(flags)` hoặc chính sách phòng vệ thích hợp nếu caller có thể sửa nguồn.
+**Answer:** No. `Map.copyOf(flags)` or an appropriate defensive policy is needed if callers can modify the source.
 
-**Câu 6.** Nếu `Map.copyOf` chứa value `StringBuilder`, state đã immutable sâu chưa?
+**Question 6.** If `Map.copyOf` holds a `StringBuilder` value, is the state deeply immutable?
 
-**Đáp án:** Chưa. Value giữ cùng tham chiếu và vẫn có thể bị mutate; phải chuyển sang String/value object immutable.
+**Answer:** Not yet. The value retains the same reference and can still be mutated; convert it to `String` or an immutable value object.
 
-**Câu 7.** Reader lấy snapshot N rồi writer publish N+1. Reader có bị chuyển sang N+1 tự động không?
+**Question 7.** A reader grabs snapshot N and then a writer publishes N+1. Does the reader automatically switch to N+1?
 
-**Đáp án:** Không. Reader giữ reference N; nếu snapshot N không bị mutate thì reader đọc ổn định N.
+**Answer:** No. The reader holds reference N; if snapshot N is never mutated, the reader reads N stably.
 
-**Câu 8.** Vì sao nên đọc `var cfg = registry.snapshot();` một lần trong request?
+**Question 8.** Why read `var cfg = registry.snapshot();` once per request?
 
-**Đáp án:** Vì các lời gọi snapshot liên tiếp có thể thấy các generation khác nhau khi writer publish giữa các lần; local reference giữ một phiên bản cho toàn bộ thao tác.
+**Answer:** Because consecutive snapshot calls may observe different generations if a writer publishes in between; a local reference keeps a single version for the entire operation.
 
-**Câu 9.** Khi nào `volatile` đủ?
+**Question 9.** When is `volatile` sufficient?
 
-**Đáp án:** Khi writer được điều phối hoặc ý định là thay một bản cấu hình hoàn chỉnh, không phải gộp read-modify-write từ nhiều writer.
+**Answer:** When writers are coordinated or the intent is to replace a complete configuration snapshot wholesale, not merge read-modify-write changes from multiple writers.
 
-**Câu 10.** Hai writer cùng đọc thế hệ 0, lần lượt thêm key A/B rồi `set`; điều gì có thể xảy ra?
+**Question 10.** Two writers both read generation 0, add keys A and B respectively, and call `set`; what can happen?
 
-**Đáp án:** Lost update: kết quả cuối có thể chỉ còn một key. Cần CAS/updateAndGet/lock khi mong cả hai thay đổi.
+**Answer:** Lost update: the final result may contain only one key. CAS/`updateAndGet`/locks are needed when both changes must be preserved.
 
-**Câu 11.** Tại sao hàm truyền vào `AtomicReference.updateAndGet` phải side-effect-free?
+**Question 11.** Why must the function passed to `AtomicReference.updateAndGet` be side-effect-free?
 
-**Đáp án:** CAS có thể thất bại khi contention và callback có thể chạy lại. Side effects như gửi email/ghi database có thể bị lặp.
+**Answer:** CAS can fail under contention and the callback may be re-executed. Side effects such as sending emails or writing to a database could run repeatedly.
 
-**Câu 12.** `AtomicReference.set` có đồng nghĩa một distributed transaction trên nhiều máy chủ không?
+**Question 12.** Is `AtomicReference.set` equivalent to a distributed transaction across multiple servers?
 
-**Đáp án:** Không. Nó thay một reference trong một JVM; các dịch vụ/process khác cần coordination/version riêng.
+**Answer:** No. It swaps one reference within one JVM; other services/processes need separate coordination/versioning.
 
-**Câu 13.** Nếu `List.copyOf` chứa array mutable thì list có immutable sâu chưa?
+**Question 13.** If `List.copyOf` holds mutable arrays, is the list deeply immutable?
 
-**Đáp án:** Chưa. Cấu trúc List không thay đổi, nhưng array element vẫn sửa được qua alias.
+**Answer:** Not yet. The List structure does not change, yet array elements can still be mutated through aliases.
 
-**Câu 14.** `Map.copyOf` có luôn tạo một object mới không?
+**Question 14.** Does `Map.copyOf` always create a new object?
 
-**Đáp án:** Không. Nó có thể tái sử dụng một Map unmodifiable thích hợp; identity không phải hợp đồng.
+**Answer:** No. It may reuse a suitably unmodifiable Map; identity is not part of the contract.
 
-**Câu 15.** Khi reload dữ liệu nguồn bị lỗi parse/validation, nên làm gì với current?
+**Question 15.** When reloading source data fails parsing/validation, what should happen to `current`?
 
-**Đáp án:** Giữ snapshot đã công bố trước đó; chỉ publish candidate đã được validate/freeze toàn bộ.
+**Answer:** Keep the previously published snapshot; only publish a candidate that has been completely validated and frozen.
 
-**Câu 16.** Tại sao test ví dụ in key bằng `TreeSet`?
+**Question 16.** Why does the demo print keys using `TreeSet`?
 
-**Đáp án:** Để stdout ổn định, không phụ thuộc thứ tự duyệt của Map/HashMap không được cam kết.
+**Answer:** For deterministic stdout, independent of the unguaranteed iteration order of `Map`/`HashMap`.
 
-**Câu 17.** Có nên tiếp tục sửa `HashMap` nguồn khi một thread khác đang gọi `Map.copyOf(source)` không?
+**Question 17.** Should you continue mutating a source `HashMap` while another thread is calling `Map.copyOf(source)`?
 
-**Đáp án:** Không nếu không có phối hợp; copy không tự tạo atomic snapshot của HashMap mutable bị sửa đồng thời. Dùng chung khóa hoặc build riêng.
+**Answer:** Not without coordination; copying does not automatically create an atomic snapshot of a concurrently mutated mutable `HashMap`. Share a lock or build separately.
 
-**Câu 18.** Khi config đang được request cũ dùng, làm sao chuyển endpoint mới mà không cắt nguồn cũ đột ngột?
+**Question 18.** When an old config is in use by active requests, how do you transition to a new endpoint without abruptly cutting off the old resource?
 
-**Đáp án:** Thiết kế resource lifecycle theo phiên bản, cho request cũ drain, chuẩn bị resource mới, publish ở boundary phù hợp. Snapshot replacement không tự đóng/mở mọi tài nguyên ngoài.
+**Answer:** Design versioned resource lifecycles, let old requests drain, prepare new resources, and publish at the appropriate boundary. Snapshot replacement does not automatically open/close external resources.
 
-## 16. Tài liệu tham khảo chính thức còn áp dụng
+## 16. Current Applicable Official References
 
-1. [Java SE 17 – Map.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): hợp đồng unmodifiable mapping, không phản ánh sửa đổi nguồn sau copy và từ chối null.
-2. [Java SE 17 – List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): snapshot cấu trúc List, thứ tự, null và phần tử mutable.
-3. [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): `get`/`set`/`compareAndSet`/`updateAndGet`; callback có thể bị thực thi lại khi tranh chấp CAS.
-4. [Java Language Specification – Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): `volatile`, `happens-before`, quy tắc đồng bộ và data races.
-5. [Java SE 17 – Collections.unmodifiableMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)): unmodifiable view có backing Map.
-6. [Java SE 17 – CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): điều phối thread và memory consistency.
-7. [Java SE 17 – Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): record và trách nhiệm phòng vệ mutable components.
-8. [Oracle – Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/17/core/creating-immutable-lists-sets-and-maps.html): khác biệt giữa unmodifiable copies và views.
-9. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` từ Java 10, chỉ suy luận kiểu cục bộ chứ không mang tính bất biến/đồng bộ.
-10. [Java SE 17 – HashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html): Map mutable và giới hạn concurrent access không đồng bộ.
+1. [Java SE 17 – Map.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): unmodifiable mapping contract, ignores post-copy source mutations, and rejects null.
+2. [Java SE 17 – List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): List structural snapshot, ordering, nulls, and mutable elements.
+3. [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): `get`/`set`/`compareAndSet`/`updateAndGet`; callbacks may be re-executed under CAS contention.
+4. [Java Language Specification – Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): `volatile`, `happens-before`, synchronization rules, and data races.
+5. [Java SE 17 – Collections.unmodifiableMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)): unmodifiable view backed by a Map.
+6. [Java SE 17 – CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): thread coordination and memory consistency.
+7. [Java SE 17 – Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): records and responsibility for defending mutable components.
+8. [Oracle – Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/17/core/creating-immutable-lists-sets-and-maps.html): differences between unmodifiable copies and views.
+9. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` since Java 10; local type inference only, imparting neither immutability nor synchronization.
+10. [Java SE 17 – HashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html): mutable Map and limits on unsynchronized concurrent access.
 
-**Kết luận:** Khi cần nhiều reader dùng một nhóm thông số cấu hình có quan hệ với nhau, hãy **xây và kiểm tra phiên bản mới hoàn chỉnh**, bảo vệ object graph khỏi mutation rồi **công bố một tham chiếu mới** bằng `volatile` hoặc `AtomicReference`. Reader nên giữ **một local snapshot** cho mỗi lượt xử lý. Nếu có nhiều writer cập nhật dựa trên state cũ, cần CAS/`updateAndGet`/lock để tránh lost update và không đưa side effect vào callback có thể retry. Đây là tính nhất quán theo phiên bản **trong một JVM**, không phải một giao dịch tự động trên các hệ thống khác.
+**Conclusion:** When multiple readers rely on a related group of configuration parameters, **build and validate a complete new version**, protect the object graph from mutation, and **publish one new reference** using `volatile` or `AtomicReference`. Readers should capture **one local snapshot** per processing pass. If multiple writers update based on prior state, use CAS/`updateAndGet`/locks to prevent lost updates and avoid putting side effects inside retryable callbacks. This provides per-version consistency **within a single JVM**, not an automatic transaction across external systems.

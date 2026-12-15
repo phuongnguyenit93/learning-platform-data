@@ -1,68 +1,68 @@
-# Dùng giá trị byte và mã Unicode làm bằng chứng khi terminal hiển thị sai
+# Using Byte Values and Unicode Code Points as Evidence When Terminals Misrender
 
-## 1. Mục tiêu
+## 1. Objective
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 đưa UTF-8 thành charset mặc định cho nhiều API Java theo [JEP 400](https://openjdk.org/jeps/400). Tuy nhiên, điều này không bảo đảm mọi byte xuất hiện ở terminal đều được giải mã và vẽ đúng. Terminal có thể dùng charset khác, IDE có thể chuyển tiếp dữ liệu qua lớp riêng, và font có thể thiếu glyph.
+In the **JAVA_VERSION_JAVA18** module, Java 18 makes UTF-8 the default charset for many Java APIs under [JEP 400](https://openjdk.org/jeps/400). However, this does not guarantee that every byte emitted to a terminal will be decoded and rendered properly. The terminal may use a different charset, an IDE may forward data through its own layer, and fonts may lack glyphs.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Hai loại bằng chứng độc lập sẽ được dùng:
+This lesson belongs to the **Encoding Verification** chapter. Two independent kinds of evidence will be used:
 
-- **Byte hex:** cho biết byte thực tế, ví dụ **c3 a9** là UTF-8 của U+00E9 (**é**).
-- **Unicode code point:** cho biết chuỗi Java chứa giá trị nào, ví dụ U+0065 U+0301 là **e** cộng dấu sắc kết hợp, khác U+00E9 dù thường nhìn giống nhau.
+- **Hex bytes:** reveal the actual bytes, for example **c3 a9** is the UTF-8 encoding of U+00E9 (**é**).
+- **Unicode code points:** reveal which values a Java string actually holds, for example U+0065 U+0301 is **e** plus a combining acute accent, distinct from U+00E9 even though they typically look alike.
 
-Không kết luận dữ liệu hỏng chỉ vì glyph trên màn hình sai. Kiểm tra code point trong **String**, byte sau encode, charset của luồng xuất và byte thực tế ở đích trước khi sửa chương trình.
+Do not conclude that data is corrupted merely because the glyph on screen looks wrong. Check the code points in the **String**, the encoded bytes, the output stream's charset, and the actual bytes at the destination before modifying the program.
 
-## 2. Bốn lớp cần phân biệt
+## 2. Four Layers to Distinguish
 
 ```text
-Mã nguồn / dữ liệu đầu vào
+Source code / input data
         |
         v
 Java String (UTF-16 code units, Unicode code points)
         |
-        | PrintStream.encode theo charset của stream
+        | PrintStream.encode using the stream's charset
         v
-Byte trên stdout / stderr
+Bytes on stdout / stderr
         |
-        | terminal hoặc consumer giải mã byte
+        | terminal or consumer decodes bytes
         v
-Ký tự được terminal tiếp nhận
+Characters received by terminal
         |
         | font, shaping, glyph coverage
         v
-Hình ảnh người dùng nhìn thấy
+Visual image seen by user
 ```
 
-| Lớp | Dấu hiệu | Bằng chứng |
+| Layer | Symptom | Evidence |
 | --- | --- | --- |
-| Mã nguồn / dữ liệu đầu vào | Chuỗi sai trước khi in | Code point, byte nguồn, cách đọc file |
-| Java output stream | PrintStream mã hóa không phù hợp | System.out.charset(), System.err.charset() |
-| Terminal / consumer | Byte đúng nhưng giải mã sai | Charset terminal, locale/code page, byte capture |
-| Font / bộ dựng chữ | Byte và chuỗi đúng nhưng hiện ô vuông hoặc emoji sai | Glyph coverage, font fallback, text shaping |
+| Source code / input data | String is already wrong before printing | Code points, source bytes, how the file was read |
+| Java output stream | PrintStream encodes inappropriately | System.out.charset(), System.err.charset() |
+| Terminal / consumer | Bytes are right, decoding is wrong | Terminal charset, locale/code page, byte capture |
+| Font / text renderer | Bytes and string are right, but boxes or broken emoji appear | Glyph coverage, font fallback, text shaping |
 
-**Các charset không giống nhau:**
+**These charsets are not the same:**
 
-- **Charset.defaultCharset()** là charset mặc định của JVM. Từ Java 18, mặc định là UTF-8 trong cấu hình thông thường theo JEP 400.
-- **System.out.charset()** và **System.err.charset()** cho biết charset của từng PrintStream. Phương thức **PrintStream.charset()** có từ Java 18.
-- **System.console().charset()** cho biết charset của Console khi có console. **Console.charset()** có từ Java 17; **System.console()** có thể trả null trong IDE, service hoặc môi trường không có console.
-- Charset của terminal hoặc chương trình nhận pipe là cách consumer giải mã byte. Java không thể suy ra font chỉ từ **Charset.defaultCharset()**.
+- **Charset.defaultCharset()** is the JVM's default charset. Since Java 18, the default is UTF-8 under typical configurations per JEP 400.
+- **System.out.charset()** and **System.err.charset()** report the charset of each PrintStream. The **PrintStream.charset()** method was added in Java 18.
+- **System.console().charset()** reports the Console's charset when a console is present. **Console.charset()** was added in Java 17; **System.console()** may return null in an IDE, service, or headless environment.
+- The charset of a terminal or pipe consumer governs how the consumer decodes bytes. Java cannot infer available fonts solely from **Charset.defaultCharset()**.
 
-Vì vậy, default charset là UTF-8 chưa chứng minh System.out, terminal và font cùng xử lý UTF-8 đúng.
+Therefore, a UTF-8 default charset does not prove that System.out, the terminal, and the font all handle UTF-8 properly.
 
-## 3. Code point không phải số glyph
+## 3. Code Points Are Not Glyphs
 
-String của Java dùng đơn vị mã UTF-16. Một code point ngoài BMP dùng cặp surrogate, nên String.length() không phải số code point. Một glyph người dùng nhìn thấy cũng có thể gồm nhiều code point.
+Java String uses UTF-16 code units. A non-BMP code point uses a surrogate pair, so String.length() is not the code point count. A user-perceived glyph may also consist of multiple code points.
 
-| Chuỗi | Code point | UTF-16 length | UTF-8 hex |
+| String | Code points | UTF-16 length | UTF-8 hex |
 | --- | --- | ---: | --- |
 | A | U+0041 | 1 | 41 |
-| é dựng sẵn | U+00E9 | 1 | c3 a9 |
-| e + dấu sắc tổ hợp | U+0065 U+0301 | 2 | 65 cc 81 |
+| Precomposed é | U+00E9 | 1 | c3 a9 |
+| e + combining acute | U+0065 U+0301 | 2 | 65 cc 81 |
 | 🚀 | U+1F680 | 2 | f0 9f 9a 80 |
 | 👩‍💻 | U+1F469 U+200D U+1F4BB | 5 | f0 9f 91 a9 e2 80 8d f0 9f 92 bb |
 
-👩‍💻 có ba code point nhưng thường được dựng như một emoji ghép. U+200D là ZERO WIDTH JOINER. Terminal hoặc font không hỗ trợ sequence này có thể hiển thị thành nhiều hình riêng dù chuỗi và byte đều hợp lệ.
+👩‍💻 has three code points yet is typically rendered as a single joined emoji. U+200D is ZERO WIDTH JOINER. A terminal or font that does not support this sequence may render multiple separate figures even though both the string and bytes are valid.
 
-NFC và NFD cũng khác nhau:
+NFC and NFD also differ:
 
 ```java
 String composed = "é";           // U+00E9
@@ -73,11 +73,11 @@ System.out.println(composed.codePointCount(0, composed.length())); // 1
 System.out.println(decomposed.codePointCount(0, decomposed.length())); // 2
 ```
 
-Nếu hai dạng trông giống nhau nhưng equals là false, chưa thể kết luận terminal bị lỗi. Chỉ chuẩn hóa bằng Normalizer khi hợp đồng dữ liệu yêu cầu; trong chẩn đoán hãy ghi lại code point ban đầu trước khi chuẩn hóa.
+If two forms look alike yet equals returns false, you cannot conclude the terminal is broken. Normalize with Normalizer only when the data contract requires it; during diagnostics, record the original code points before normalizing.
 
-## 4. Chương trình chẩn đoán trên Java 18+
+## 4. Diagnostic Program on Java 18+
 
-Lưu đoạn mã dưới đây thành **TerminalEncodingDiagnostic.java** bằng UTF-8. Chương trình in charset mặc định, charset của stdout/stderr và charset của Console nếu có; ghi một tệp báo cáo UTF-8 bằng API tường minh; kiểm tra byte và giải mã nghiêm ngặt; in code point cùng byte hex bằng ký tự ASCII.
+Save the code below as **TerminalEncodingDiagnostic.java** in UTF-8. The program prints the default charset, stdout/stderr charsets, and Console charset if available; writes a UTF-8 report file using an explicit API; verifies bytes and decodes strictly; and prints code points alongside hex bytes using ASCII characters.
 
 ```java
 import java.io.Console;
@@ -109,15 +109,15 @@ public final class TerminalEncodingDiagnostic {
         String restored = decodeUtf8Strict(reportBytes);
 
         require(reportText.equals(restored),
-                "File UTF-8 đọc lại không giống chuỗi ban đầu");
+                "UTF-8 file read back differs from original string");
         require(reportBytes[reportBytes.length - 1] == 0x0A,
-                "File báo cáo thiếu byte LF cuối dòng");
+                "Report file is missing trailing LF byte");
 
         requireHex("é", "c3a9");
         requireHex("e\u0301", "65cc81");
         requireHex("🚀", "f09f9a80");
 
-        // Gửi raw bytes riêng một lần chạy để tránh trộn hai encoding.
+        // Send raw bytes in a separate run to avoid mixing two encodings.
         if (args.length > 0 && args[0].equals("raw-utf8")) {
             System.out.write(expectedUtf8);
             System.out.write(0x0A);
@@ -167,7 +167,7 @@ public final class TerminalEncodingDiagnostic {
         String actualHex = HexFormat.of().formatHex(
                 value.getBytes(StandardCharsets.UTF_8));
         if (!actualHex.equals(expectedHex)) {
-            throw new AssertionError("UTF-8 vector sai: " + actualHex);
+            throw new AssertionError("Wrong UTF-8 vector: " + actualHex);
         }
     }
 
@@ -177,170 +177,170 @@ public final class TerminalEncodingDiagnostic {
 }
 ```
 
-Biên dịch trên JDK 18 hoặc mới hơn:
+Compile on JDK 18 or newer:
 
 ```bash
 javac -encoding UTF-8 TerminalEncodingDiagnostic.java
 java TerminalEncodingDiagnostic
 ```
 
-Tham số **-encoding UTF-8** nói rõ charset của mã nguồn cho compiler. Nếu file .java đã bị lưu sai encoding hoặc compiler đọc sai, String SAMPLE có thể sai trước khi chương trình bắt đầu in.
+The **-encoding UTF-8** flag explicitly tells the compiler the source code's charset. If the .java file was saved in the wrong encoding or the compiler reads it with the wrong encoding, String SAMPLE can already be corrupted before the program begins printing.
 
-### Cách đọc kết quả
+### How to Read the Output
 
-- **DEFAULT_CHARSET** thường là UTF-8 từ Java 18 theo JEP 400.
-- **STDOUT_CHARSET** là charset thực tế của PrintStream đang ghi ra stdout. **STDERR_CHARSET** có thể khác, nên kiểm tra riêng nếu log lỗi hiển thị khác log thường.
-- **CONSOLE_CHARSET=<no-console>** nghĩa là JVM không có đối tượng Console; thường gặp khi chạy trong IDE, service hoặc môi trường không có console. Không xem đây là lỗi chương trình.
-- **SAMPLE_CODE_POINTS** cho biết nội dung String thực sự chứa. Ký tự có dấu hoặc emoji hiển thị sai nhưng code point đúng có thể là lỗi ở tầng output/terminal/font.
-- **SAMPLE_UTF8_HEX** cho biết byte UTF-8 kỳ vọng được tạo từ SAMPLE; **FILE_UTF8_HEX** là byte đã đọc lại từ file.
-- **FILE_ROUND_TRIP=PASS** chứng minh tệp báo cáo đúng theo phép kiểm tra của chương trình. Nó chưa chứng minh terminal đang giải mã hoặc dựng glyph đúng.
+- **DEFAULT_CHARSET** is typically UTF-8 from Java 18 per JEP 400.
+- **STDOUT_CHARSET** is the actual charset of the PrintStream writing to stdout. **STDERR_CHARSET** may differ, so inspect it separately if error logs render differently from normal logs.
+- **CONSOLE_CHARSET=<no-console>** means the JVM has no Console object; this is common when running inside an IDE, service, or headless environment. Do not treat this as a program bug.
+- **SAMPLE_CODE_POINTS** shows what the String actually contains. Accented characters or emoji rendering incorrectly while code points are right points to an output/terminal/font layer issue.
+- **SAMPLE_UTF8_HEX** shows the expected UTF-8 bytes generated from SAMPLE; **FILE_UTF8_HEX** shows the bytes read back from disk.
+- **FILE_ROUND_TRIP=PASS** proves the report file is intact according to the program's checks. It does not prove the terminal is decoding or rendering glyphs properly.
 
-**PrintStream.charset()** là API công khai từ Java 18. Có thể dùng trực tiếp trên JDK hiện đại để kiểm tra charset của chính stream, thay vì dựa vào thuộc tính nội bộ của JVM.
+**PrintStream.charset()** is a public API since Java 18. It can be used directly on modern JDKs to inspect the stream's own charset instead of relying on internal JVM properties.
 
-## 5. Kiểm tra byte mà không cần tin vào terminal
+## 5. Checking Bytes Without Trusting the Terminal
 
-Chương trình trên tạo **terminal-encoding-report.txt** bằng Files.writeString với UTF-8 tường minh và xác minh bằng Files.readAllBytes. Đây là bằng chứng ở tầng file, không phụ thuộc cách terminal vẽ ký tự.
+The program above writes **terminal-encoding-report.txt** using Files.writeString with explicit UTF-8 and verifies it with Files.readAllBytes. This is file-level evidence independent of how the terminal draws characters.
 
-Nếu cần kiểm tra file bên ngoài, dùng công cụ hiển thị byte:
+If you need to inspect external files, use a byte-display tool:
 
 ```powershell
 Format-Hex -Path terminal-encoding-report.txt
 ```
 
-Trên Linux hoặc macOS, có thể dùng:
+On Linux or macOS, you can use:
 
 ```bash
 xxd -g 1 terminal-encoding-report.txt
-# hoặc
+# or
 od -An -tx1 -c terminal-encoding-report.txt
 ```
 
-Các công cụ này cho biết byte thực tế. Với nội dung UTF-8 có tiếng Việt hoặc emoji, hãy tìm byte mốc đã biết thay vì đọc phần ký tự hiển thị của công cụ. Ví dụ é dựng sẵn phải có c3 a9; emoji 🚀 phải có f0 9f 9a 80.
+These tools reveal the actual bytes. For UTF-8 content with Vietnamese or emoji, look for known anchor bytes rather than reading the tool's character-preview column. For instance, precomposed é must appear as c3 a9; emoji 🚀 must appear as f0 9f 9a 80.
 
-Để kiểm tra byte của stdout, có thể chạy chương trình với đầu ra được chuyển hướng vào file nhị phân bằng shell phù hợp, sau đó xem file bằng công cụ hex. Lưu ý một số shell/IDE có cơ chế redirect hoặc ghi file riêng; hãy xác định công cụ nào đang nhận stdout và liệu nó có chuyển mã hay không. Tệp báo cáo được ghi trực tiếp bằng Files.writeString trong chương trình là phép đối chiếu đơn giản hơn.
+To inspect stdout bytes, you can run the program with output redirected to a binary file in an appropriate shell, then view the file with a hex tool. Note that some shells/IDEs have their own redirection or file-writing mechanisms; verify which tool receives stdout and whether it transcodes it. The report file written directly by Files.writeString in the program is a simpler baseline.
 
-### Chế độ gửi raw UTF-8
+### Raw UTF-8 Mode
 
-Chạy:
+Run:
 
 ```bash
 java TerminalEncodingDiagnostic raw-utf8
 ```
 
-Chế độ này dùng System.out.write(byte[]) để gửi byte UTF-8 trực tiếp, bỏ qua encoder ký tự của PrintStream. So sánh với lần chạy bình thường:
+This mode uses System.out.write(byte[]) to send UTF-8 bytes directly, bypassing PrintStream's character encoder. Compare against the normal run:
 
-- Nếu chế độ println hiển thị đúng còn raw-utf8 sai, charset của PrintStream và cách terminal giải mã raw UTF-8 có thể không khớp.
-- Nếu println sai nhưng raw UTF-8 đúng, hãy kiểm tra STDOUT_CHARSET và charset mà terminal đang mong đợi.
-- Nếu cả hai hiển thị sai nhưng file UTF-8 và code point đúng, tập trung kiểm tra terminal/consumer và font.
-- Nếu SAMPLE_CODE_POINTS hoặc byte trong file đã sai, vấn đề xảy ra trước tầng terminal: kiểm tra mã nguồn, compiler encoding hoặc bước giải mã dữ liệu đầu vào.
+- If println mode renders cleanly while raw-utf8 does not, PrintStream's charset and how the terminal decodes raw UTF-8 may not match.
+- If println fails while raw UTF-8 succeeds, inspect STDOUT_CHARSET and the charset the terminal expects.
+- If both render improperly while the UTF-8 file and code points are right, focus on the terminal/consumer and font.
+- If SAMPLE_CODE_POINTS or file bytes are already wrong, the issue occurred before the terminal layer: check source encoding, compiler encoding, or input decoding.
 
-Không trộn lẫn các lần ghi text và raw bytes trong cùng một luồng sản phẩm mà không có hợp đồng rõ ràng. Chế độ raw ở đây chỉ là phép thử chẩn đoán.
+Do not mix text writes and raw byte writes on the same production stream without a clear contract. Raw mode here is strictly a diagnostic check.
 
-## 6. Phân biệt lỗi charset với lỗi font và bộ dựng chữ
+## 6. Distinguishing Charset Bugs from Font and Shaping Issues
 
-Một khi đã xác nhận code point trong String đúng, byte xuất ra đúng theo charset đã thống nhất và consumer giải mã byte bằng đúng charset, lỗi còn lại có thể nằm ở font hoặc bộ dựng chữ.
+Once you have confirmed that the String's code points are right, the emitted bytes match the agreed charset, and the consumer decodes bytes using that charset, any remaining discrepancy likely lies in the font or text-shaping engine.
 
-| Biểu hiện | Khả năng | Hướng xác minh |
+| Symptom | Likely cause | Verification direction |
 | --- | --- | --- |
-| Tiếng Việt thành Tiáº¿ng Viá»‡t | Byte UTF-8 bị giải mã như charset khác (mojibake) | So STDOUT_CHARSET, charset terminal và byte thực tế |
-| Emoji thành ? hoặc � | Charset encoder không biểu diễn được dữ liệu hoặc byte lỗi bị thay thế | Kiểm tra code point, encoder, byte hex; dùng encoder REPORT khi cần |
-| Emoji thành ô vuông/tofu | Font thiếu glyph hoặc fallback không hoạt động | Chọn font có glyph; kiểm tra cùng nội dung trong terminal/font khác |
-| e và dấu sắc tách rời | Font hoặc shaping không ghép combining mark đúng; hoặc chuỗi không ở dạng mong đợi | Xem code point có U+0065 U+0301 hay không; thử font khác |
-| 👩‍💻 tách thành nhiều emoji | Terminal/font không hỗ trợ đúng chuỗi emoji có ZWJ | Kiểm tra U+200D và thử terminal/font có hỗ trợ emoji sequence |
-| Dòng tiếng Việt trong IDE sai nhưng file đọc bằng UTF-8 đúng | Console của IDE có cấu hình/decoder riêng | So sánh với terminal ngoài và kiểm tra thiết lập encoding của IDE |
+| Vietnamese becomes Tiáº¿ng Viá»‡t | UTF-8 bytes decoded as another charset (mojibake) | Compare STDOUT_CHARSET, terminal charset, and actual bytes |
+| Emoji becomes ? or � | Charset encoder cannot represent data or invalid bytes were replaced | Check code points, encoder, hex bytes; use a REPORT encoder when needed |
+| Emoji becomes boxes/tofu | Font lacks glyph or fallback is not working | Choose a font with glyph coverage; test the same content in another terminal/font |
+| e and acute accent appear detached | Font or shaping fails to combine combining mark; or string is not in the expected form | Check if code points are U+0065 U+0301; test another font |
+| 👩‍💻 splits into multiple emoji | Terminal/font lacks proper ZWJ emoji sequence support | Check U+200D and test a terminal/font supporting emoji sequences |
+| Vietnamese lines wrong in IDE but UTF-8 file reads cleanly | IDE console has its own configuration/decoder | Compare with an external terminal and inspect IDE encoding settings |
 
-**Mojibake** thường là dấu hiệu giải mã byte bằng charset sai. **Tofu** (ô vuông rỗng) thường là dấu hiệu không có glyph phù hợp. Hai biểu hiện có thể giống nhau trong một số font, vì vậy vẫn cần byte hex và code point để kết luận.
+**Mojibake** is typically a sign of decoding bytes with the wrong charset. **Tofu** (empty boxes) is typically a sign of missing glyph coverage. The two symptoms can look similar in some fonts, so hex bytes and code points are still needed to draw a conclusion.
 
-Code point đúng cũng không bảo đảm mọi terminal vẽ được ký tự đó. Unicode có thể chứa ký tự kết hợp, variation selector, zero-width joiner và emoji sequence; việc ghép chúng thành một glyph phụ thuộc khả năng của font và text shaping engine.
+Valid code points do not guarantee every terminal can render the character. Unicode can contain combining marks, variation selectors, zero-width joiners, and emoji sequences; combining them into one glyph depends on the capabilities of the font and text-shaping engine.
 
-## 7. Kiểm tra môi trường terminal và luồng nhận
+## 7. Inspecting the Terminal Environment and Receiving Stream
 
 ### Windows
 
-Trong Command Prompt hoặc PowerShell, lệnh sau hiển thị active console code page:
+In Command Prompt or PowerShell, the following command displays the active console code page:
 
 ```powershell
 chcp
 ```
 
-Mã trang của console là một thông tin về cách console xử lý văn bản; nó không cho biết font có glyph hay không. Windows Terminal, PowerShell host, ứng dụng IDE và chương trình nhận pipe có thể có các lớp cấu hình khác nhau. Đừng thay code page một cách máy móc trước khi xác định byte chương trình đang phát.
+The console code page tells you something about how the console handles text; it does not tell you whether the font has a glyph. Windows Terminal, the PowerShell host, IDEs, and piped programs can have different configuration layers. Do not blindly change the code page before checking what bytes the program is emitting.
 
-### Linux và macOS
+### Linux and macOS
 
-Kiểm tra locale/charset của môi trường:
+Check the environment's locale/charset:
 
 ```bash
 locale
 locale charmap
 ```
 
-LANG, LC_CTYPE và LC_ALL có thể ảnh hưởng cách một số chương trình native xử lý văn bản. Nếu Java chạy qua SSH, container hoặc pipeline, hãy kiểm tra cả môi trường ở phía tiến trình chạy Java và terminal phía người dùng. Một locale UTF-8 ở máy local không tự động chứng minh môi trường remote đang dùng UTF-8.
+LANG, LC_CTYPE, and LC_ALL can affect how some native tools handle text. If Java runs over SSH, in a container, or in a pipeline, inspect both the environment of the Java process and the user-side terminal. A UTF-8 locale on the local machine does not automatically prove the remote environment uses UTF-8.
 
-### IDE, log collector và pipeline
+### IDEs, Log Collectors, and Pipelines
 
-Khi System.console() là null, chương trình có thể đang ghi vào IDE, test runner, log collector hoặc pipe. Consumer đó có thể dùng decoder khác terminal ngoài. Hãy kiểm tra:
+When System.console() is null, the program may be writing to an IDE, test runner, log collector, or pipe. That consumer may use a different decoder than an external terminal. Check:
 
-- System.out.charset() và System.err.charset() của Java process.
-- Cấu hình encoding của console trong IDE hoặc test runner.
-- Charset mà log viewer dùng để đọc file/log stream.
-- Byte thực tế sau khi đi qua pipeline hoặc SSH, nếu có.
+- System.out.charset() and System.err.charset() of the Java process.
+- Console encoding settings in the IDE or test runner.
+- The charset the log viewer uses to read the log file/stream.
+- Actual bytes after passing through a pipeline or SSH, if applicable.
 
-Đừng mặc định mọi công cụ đều dùng cùng charset chỉ vì chương trình Java đang chạy trên JDK 18+.
+Do not assume every tool uses the same charset simply because the Java program runs on JDK 18+.
 
-## 8. Quy trình chẩn đoán theo bằng chứng
+## 8. Evidence-Based Diagnostic Procedure
 
-Khi gặp lỗi hiển thị, đi theo thứ tự sau để khoanh vùng:
+When encountering a display error, follow this sequence to isolate it:
 
-1. **Kiểm tra chuỗi trước khi in:** ghi code point bằng String.codePoints() và tên bằng Character.getName. Nếu sai, truy ngược nơi tạo String hoặc giải mã input.
-2. **Kiểm tra byte kỳ vọng:** encode bằng StandardCharsets.UTF_8, ghi hex và so với vector chuẩn hoặc golden file.
-3. **Kiểm tra encoder của output:** đọc System.out.charset()/System.err.charset() trên Java 18+; khi có console, đối chiếu System.console().charset().
-4. **Kiểm tra byte ở đích:** ghi file UTF-8 bằng Files.writeString hoặc capture raw stdout, rồi đọc bằng Files.readAllBytes/hex viewer.
-5. **Kiểm tra consumer:** xác minh terminal, shell, IDE, SSH hoặc log collector giải mã đúng charset.
-6. **Kiểm tra font:** chỉ sau khi code point và byte đều đúng, mới tập trung vào glyph coverage, font fallback và khả năng dựng combining mark/emoji.
+1. **Check the string before printing:** log code points with String.codePoints() and names with Character.getName. If wrong, trace back to where the String was created or input was decoded.
+2. **Check expected bytes:** encode with StandardCharsets.UTF_8, print hex, and compare against reference vectors or a golden file.
+3. **Check the output encoder:** read System.out.charset()/System.err.charset() on Java 18+; if a console exists, check System.console().charset().
+4. **Check bytes at the destination:** write a UTF-8 file using Files.writeString or capture raw stdout, then read with Files.readAllBytes/hex viewer.
+5. **Check the consumer:** verify that the terminal, shell, IDE, SSH, or log collector decodes with the right charset.
+6. **Check the font:** only after both code points and bytes are right, inspect glyph coverage, font fallback, and combining mark/emoji shaping.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```text
-Code point của String có đúng?
-   |-- Không --> Sai ở source/input/decode trước khi in.
+Are the String's code points right?
+   |-- No --> Bug in source/input/decode before printing.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Byte đầu ra có đúng theo hợp đồng?
-   |-- Không --> Kiểm tra PrintStream charset/encode.
+Do the output bytes match the contract?
+   |-- No --> Check PrintStream charset/encoding.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Consumer giải mã đúng charset?
-   |-- Không --> Sửa cấu hình terminal/IDE/pipeline.
+Does the consumer decode with the right charset?
+   |-- No --> Fix terminal/IDE/pipeline configuration.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Glyph vẫn sai?
-   |-- Có --> Kiểm tra font, fallback và text shaping.
-   +-- Không --> Hiển thị đã đúng.
+Is the glyph still wrong?
+   |-- Yes --> Check font, fallback, and text shaping.
+   +-- No --> Display is verified.
 ```
 
-Nếu chuỗi được chuẩn hóa Unicode hoặc biến đổi theo nghiệp vụ trước khi in, phải xác định điểm chuẩn so sánh trước bước biến đổi. Đừng coi NFC/NFD là lỗi mã hóa nếu hợp đồng cho phép hai dạng tương đương; cũng đừng tự chuẩn hóa khi yêu cầu là bảo toàn byte nguyên gốc.
+If strings undergo Unicode normalization or business transformations before printing, establish your comparison baseline prior to the transformation step. Do not treat NFC/NFD as an encoding bug if the contract permits both equivalent forms; likewise, do not normalize automatically when byte preservation is required.
 
-## 9. Bài thực hành
+## 9. Exercises
 
-1. Chạy TerminalEncodingDiagnostic và lưu lại DEFAULT_CHARSET, STDOUT_CHARSET, STDERR_CHARSET, CONSOLE_CHARSET.
-2. Đối chiếu SAMPLE_CODE_POINTS và SAMPLE_UTF8_HEX. Xác nhận é là U+00E9/c3a9, còn e + dấu sắc là U+0065 U+0301/65cc81.
-3. Mở terminal-encoding-report.txt bằng hex viewer. Kiểm tra file có byte UTF-8 đúng và kết thúc bằng 0a.
-4. Chạy chế độ raw-utf8 và so với chế độ println. Ghi nhận khác biệt, nếu có, rồi dùng charset của stream và terminal để giải thích.
-5. Mở cùng file hoặc chạy cùng chương trình trong terminal/font khác. Nếu byte và code point không đổi nhưng glyph đổi, đó là bằng chứng cho vấn đề font/bộ dựng chữ.
-6. Thử đưa một chuỗi có combining mark hoặc emoji ZWJ vào fixture. Kiểm tra code point trước, rồi mới đánh giá hình dạng glyph.
+1. Run TerminalEncodingDiagnostic and record DEFAULT_CHARSET, STDOUT_CHARSET, STDERR_CHARSET, and CONSOLE_CHARSET.
+2. Compare SAMPLE_CODE_POINTS and SAMPLE_UTF8_HEX. Confirm that é is U+00E9/c3a9, whereas e + acute accent is U+0065 U+0301/65cc81.
+3. Open terminal-encoding-report.txt in a hex viewer. Verify the file has exact UTF-8 bytes and ends with 0a.
+4. Run raw-utf8 mode and compare it with println mode. Note any differences and explain them using stream and terminal charsets.
+5. Open the same file or run the same program in a different terminal/font. If bytes and code points stay unchanged while glyphs change, that proves a font/rendering issue.
+6. Try adding a string with combining marks or a ZWJ emoji to the fixture. Check code points first before evaluating glyph appearance.
 
-**Tiêu chí hoàn thành:** bạn có thể dùng byte hex và Unicode code point để chứng minh chuỗi Java có đúng hay không; xác định được charset của PrintStream và console khi có; phân biệt lỗi encode/decode với lỗi font; và đưa ra bằng chứng ở đúng lớp thay vì sửa charset mặc định một cách phỏng đoán. Đây là kỹ năng vẫn cần thiết trên JDK hiện đại dù UTF-8 đã trở thành charset mặc định từ Java 18.
+**Completion criteria:** you can use hex bytes and Unicode code points to prove whether a Java string is right; inspect the charsets of PrintStream and console when present; distinguish encode/decode bugs from font issues; and provide evidence at the right layer instead of guessing at default charset settings. This skill remains essential on modern JDKs even though UTF-8 has been the default charset since Java 18.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi charset mặc định từ Java 18 và phạm vi của thay đổi.
-- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): charset() cho biết charset mà stream sử dụng; API này có từ Java 18.
-- [Java SE Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): charset và reader/writer của console.
-- [Java SE String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): codePoints() và cách biểu diễn chuỗi.
-- [Unicode Standard Annex #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): ranh giới grapheme cluster và phân đoạn văn bản Unicode.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change in Java 18 and its scope.
+- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): charset() reports the charset used by the stream; available since Java 18.
+- [Java SE Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): console charset and reader/writer.
+- [Java SE String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): codePoints() and string representation.
+- [Unicode Standard Annex #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): grapheme cluster boundaries and Unicode text segmentation.

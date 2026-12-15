@@ -1,44 +1,44 @@
-# Primitive Patterns: lịch sử preview Java 27 và hướng thay thế ổn định
+# Primitive Patterns: Java 27 preview history and stable alternatives
 
-Primitive patterns từng được thiết kế để mở rộng pattern matching sang các kiểu nguyên thủy như `int`, `long`, `float`, `double` và `boolean`. Trong bản preview, chúng cho phép kiểm tra một phép chuyển kiểu có bảo toàn thông tin hay không, lấy giá trị đã chuyển trong pattern variable, dùng kiểu nguyên thủy trong record pattern và mở rộng kiểu selector của `switch`.
+Primitive patterns were originally designed to extend pattern matching to primitive types such as `int`, `long`, `float`, `double`, and `boolean`. In the preview, they made it possible to check whether a type conversion preserves information, capture the converted value in a pattern variable, use primitive types inside record patterns, and expand `switch` selector types.
 
-Tính năng được preview lần đầu trong Java 23 (JEP 455), tiếp tục qua Java 24, 25 và 26, rồi preview lần thứ năm trong Java 27 theo JEP 532. **JDK 27/JEP 532 là bản preview cuối cùng đã được phát hành.** Ở Java 27, đây vẫn là tính năng preview, chưa phải cú pháp ổn định.
+The feature was first previewed in Java 23 (JEP 455), continued through Java 24, 25, and 26, and entered its fifth preview in Java 27 under JEP 532. **JDK 27/JEP 532 is the final preview that was released.** In Java 27, it remains a preview feature, not stable syntax.
 
-**Trạng thái mới nhất (29/11/2026):** ngày 09/11/2026, những người phụ trách đặc tả ngôn ngữ Java thông báo dừng phát triển Primitive Types in Patterns, `instanceof`, and `switch`. **Dự thảo JEP 8393282 cho preview lần thứ sáu đã bị rút. Primitive Patterns được lên kế hoạch loại bỏ khỏi JDK 28, kể cả khi bật `--enable-preview`.** Thông báo nêu lý do là thiết kế chuyển đổi số chính xác cần được xem xét cùng hướng phát triển số học và kiểu số do người dùng định nghĩa của Project Valhalla. Vì vậy, các cú pháp preview trong bài chỉ có giá trị tham khảo lịch sử hoặc bảo trì mã đã tồn tại và bị cố định trên JDK 27; không dùng chúng cho mã mới hoặc hệ thống cần chạy trên JDK 28 trở lên. Thông báo cũng đề cập hướng phát triển riêng mang tên Constant Patterns, nhưng đó là thiết kế khác và cần chờ đặc tả/release chính thức trước khi sử dụng. <https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html>
+**Latest status (29/11/2026):** on 09/11/2026, the Java language specification stewards announced that development of Primitive Types in Patterns, `instanceof`, and `switch` is stopping. **Draft JEP 8393282 for a sixth preview has been withdrawn. Primitive Patterns is scheduled to be removed from JDK 28, even when `--enable-preview` is enabled.** The announcement states that the design of exact numeric conversions needs to be considered alongside Project Valhalla's direction for numerics and user-defined numeric types. Therefore, the preview syntaxes in this guide are only for historical reference or maintaining existing code pinned to JDK 27; do not use them in new code or systems that need to run on JDK 28 or later. The announcement also mentioned a separate direction named Constant Patterns, which is a different design and requires waiting for an official specification/release before use. <https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html>
 
-**Khuyến nghị hiện hành:** với mã mới, dùng các cơ chế Java ổn định: kiểm tra miền trước khi thu hẹp kiểu số, `Math.*Exact` cho phép toán nguyên cần phát hiện tràn, `Double.isFinite`/`Float.isFinite` để loại `NaN` và vô cực, `if`/`else` để phân loại khoảng số, và record patterns với `var` khi chỉ cần đọc thành phần theo kiểu gốc. Các ví dụ primitive patterns phía dưới được giữ lại riêng để đọc hoặc bảo trì mã JDK 27.
+**Current recommendation:** for new code, use stable Java mechanisms: range checks before narrowing numeric types, `Math.*Exact` for integer arithmetic that needs overflow detection, `Double.isFinite`/`Float.isFinite` to exclude `NaN` and infinities, `if`/`else` for numeric range classification, and record patterns with `var` when you only need to read components in their original types. The primitive patterns examples below are kept specifically for reading or maintaining JDK 27 code.
 
-## 1. Tái hiện mã preview lịch sử trên JDK 27
+## 1. Reproducing historical preview code on JDK 27
 
-Chỉ dùng phần này khi cần tái hiện hoặc bảo trì mã cũ đã được biên dịch cho JDK 27. Đây không phải cấu hình khuyến nghị cho dự án mới. Hãy dùng cả `javac` và `java` từ cùng một JDK 27; kiểm tra phiên bản trước khi thực hành:
+Use this section only when you need to reproduce or maintain legacy code compiled for JDK 27. This is not a recommended configuration for new projects. Use both `javac` and `java` from the same JDK 27; verify versions before practicing:
 
 ```bash
 java -version
 javac -version
 ```
 
-Với file nguồn `PrimitivePatternsLab.java`, biên dịch như sau:
+For a source file `PrimitivePatternsLab.java`, compile as follows:
 
 ```bash
 javac --enable-preview --release 27 -d out PrimitivePatternsLab.java
 ```
 
-Chạy chương trình cũng phải bật preview:
+Running the program also requires enabling preview:
 
 ```bash
 java --enable-preview -cp out PrimitivePatternsLab
 ```
 
-Hai tùy chọn có ý nghĩa khác nhau:
+The two options have different meanings:
 
-- `--release 27` yêu cầu trình biên dịch áp dụng mức ngôn ngữ và API của Java 27.
-- `--enable-preview` cho phép sử dụng các tính năng preview của chính release đang được chọn.
+- `--release 27` instructs the compiler to apply the language level and APIs of Java 27.
+- `--enable-preview` permits using the preview features of the selected release itself.
 
-Chỉ bật preview ở bước biên dịch là chưa đủ; runtime cũng cần `--enable-preview`. Hai lệnh trên chỉ dành cho JDK 27. Theo thông báo của nhóm ngôn ngữ Java, JDK 28 sẽ loại bỏ tính năng này hoàn toàn, nên thêm `--enable-preview` vào lệnh chạy JDK 28 cũng không khôi phục được cú pháp. Mã sử dụng preview của một release cũ không được đảm bảo sẽ biên dịch hoặc chạy trên release mới hơn. Nếu dùng Maven, Gradle hoặc IDE để tái hiện bài thực hành trên JDK 27, cấu hình tương ứng phải truyền tùy chọn preview cho cả compiler và tiến trình chạy ứng dụng hoặc test.
+Enabling preview at compile time alone is not enough; the runtime also needs `--enable-preview`. These two commands apply only to JDK 27. According to the Java language team's announcement, JDK 28 will remove this feature completely, so adding `--enable-preview` to a JDK 28 run command will not restore the syntax. Code using a preview feature from an older release is not guaranteed to compile or run on a newer release. If using Maven, Gradle, or an IDE to reproduce the exercise on JDK 27, the corresponding configuration must pass the preview option to both the compiler and the application or test runner process.
 
-## 2. Cú pháp lịch sử: kiểm tra phép chuyển kiểu bằng `instanceof`
+## 2. Historical syntax: checking conversions with `instanceof`
 
-Trong Java thông thường, ép kiểu số có thể làm mất dữ liệu mà không ném ngoại lệ. Ví dụ, ép một `int` lớn sang `byte` chỉ giữ lại phần giá trị biểu diễn được trong `byte`; kết quả có thể khác xa giá trị ban đầu.
+In regular Java, numeric casting can lose data without throwing an exception. For example, casting a large `int` to `byte` keeps only the portion of the value representable in `byte`; the result can differ greatly from the original value.
 
 ```java
 int amount = 2345323;
@@ -47,24 +47,24 @@ byte narrowed = (byte) amount;
 System.out.println(narrowed); // 107
 ```
 
-Primitive patterns cho phép kiểm tra trước xem phép chuyển kiểu có an toàn hay không. Pattern chỉ khớp khi chuyển đổi không làm mất thông tin:
+Primitive patterns made it possible to check beforehand whether a conversion is safe. The pattern matches only when the conversion loses no information:
 
 ```java
 static void printAsByte(int value) {
     if (value instanceof byte small) {
-        System.out.println("Giá trị byte: " + small);
+        System.out.println("Byte value: " + small);
     } else {
-        System.out.println("Không thể chuyển chính xác sang byte: " + value);
+        System.out.println("Cannot convert exactly to byte: " + value);
     }
 }
 
-// printAsByte(42);  -> Giá trị byte: 42
-// printAsByte(200); -> Không thể chuyển chính xác sang byte: 200
+// printAsByte(42);  -> Byte value: 42
+// printAsByte(200); -> Cannot convert exactly to byte: 200
 ```
 
-`value instanceof byte small` vừa kiểm tra phép chuyển `int` sang `byte`, vừa tạo biến pattern `small` với giá trị đã chuyển nếu kiểm tra thành công. Khi giá trị nằm ngoài miền của `byte` (`-128` đến `127`), pattern không khớp; chương trình không nhận một giá trị đã bị cắt cụt.
+`value instanceof byte small` both checks the `int` to `byte` conversion and creates the pattern variable `small` with the converted value if the check succeeds. When the value lies outside the `byte` range (`-128` to `127`), the pattern does not match; the program does not receive a truncated value.
 
-Nếu chỉ cần kết quả đúng/sai mà không cần biến mới, có thể dùng dạng so sánh kiểu:
+If you only need a true/false result without a new variable, you can use the type comparison form:
 
 ```java
 if (value instanceof byte) {
@@ -72,129 +72,129 @@ if (value instanceof byte) {
 }
 ```
 
-Dạng này chỉ kiểm tra tính an toàn, không tự thực hiện phép chuyển và không tạo biến pattern. Khi cần dùng kết quả chuyển đổi, dạng có pattern variable thường rõ ràng hơn.
+This form only checks safety; it does not perform the conversion automatically and does not create a pattern variable. When you need the converted result, the form with a pattern variable is usually clearer.
 
-Tính an toàn không đồng nghĩa với việc hai kiểu có cùng miền giá trị. Nó phụ thuộc vào phép chuyển cụ thể và giá trị đang được kiểm tra:
+Safety does not mean two types share the same value range. It depends on the specific conversion and the value being checked:
 
 ```java
 static void inspectNumber(float value) {
     if (value instanceof double precise) {
-        System.out.println("Chuyển chính xác sang double: " + precise);
+        System.out.println("Converted exactly to double: " + precise);
     }
 
     if (value instanceof int whole) {
-        System.out.println("Giá trị nguyên chính xác: " + whole);
+        System.out.println("Exact integer value: " + whole);
     } else {
-        System.out.println("Chuyển sang int sẽ làm mất thông tin: " + value);
+        System.out.println("Converting to int will lose information: " + value);
     }
 }
 ```
 
-Chuyển `float` sang `double` luôn bảo toàn chính xác giá trị nhị phân của `float`. Chuyển `float` sang `int` chỉ an toàn khi giá trị có thể biểu diễn chính xác bằng `int`, chẳng hạn không có phần thập phân và nằm trong miền của `int`. `2.5f` không khớp `int`, vì ép kiểu thông thường sẽ bỏ phần thập phân.
+Converting `float` to `double` always preserves the exact binary value of the `float`. Converting `float` to `int` is safe only when the value can be represented exactly as an `int`, such as having no fractional part and fitting within the `int` range. `2.5f` does not match `int`, because a regular cast would drop the fractional part.
 
-## 3. Cú pháp lịch sử: primitive patterns trong record pattern
+## 3. Historical syntax: primitive patterns in record patterns
 
-Record patterns đã là tính năng ổn định từ Java 21. Phần mở rộng cho phép kiểu thành phần nguyên thủy xuất hiện trực tiếp trong record pattern vẫn là preview trong Java 27.
+Record patterns have been a stable feature since Java 21. The extension allowing primitive component types to appear directly inside a record pattern remained in preview in Java 27.
 
 ```java
 record Cup(double volume) { }
 
 static void inspectCup(Cup cup) {
     if (cup instanceof Cup(float volume)) {
-        System.out.println("Thể tích biểu diễn chính xác bằng float: " + volume);
+        System.out.println("Volume represented exactly as float: " + volume);
     } else {
-        System.out.println("Không thể chuyển thể tích sang float mà giữ nguyên giá trị");
+        System.out.println("Cannot convert volume to float while preserving value");
     }
 
     if (cup instanceof Cup(int whole)) {
-        System.out.println("Thể tích nguyên: " + whole);
+        System.out.println("Whole volume: " + whole);
     }
 }
 
 // inspectCup(new Cup(34.567f));
-// Có thể khớp Cup(float volume), vì giá trị float được lưu chính xác trong double.
+// Can match Cup(float volume), because the float value is stored exactly in double.
 //
 // inspectCup(new Cup(34.567d));
-// Không khớp Cup(float volume) nếu chuyển về float làm thay đổi giá trị.
+// Does not match Cup(float volume) if converting back to float changes the value.
 ```
 
-Pattern `Cup(float volume)` kiểm tra thành phần `double` của record có thể chuyển về `float` mà không mất thông tin hay không. Với `Cup(int whole)`, phép chuyển còn đòi hỏi giá trị không có phần thập phân và nằm trong miền `int`. Nếu không đạt điều kiện, toàn bộ record pattern không khớp.
+The pattern `Cup(float volume)` checks whether the record's `double` component can be converted to `float` without losing information. For `Cup(int whole)`, the conversion also requires the value to have no fractional part and lie within the `int` range. If the condition is not met, the entire record pattern fails to match.
 
-Primitive patterns cũng có thể được lồng trong record pattern nhiều cấp. Mỗi thành phần nguyên thủy được kiểm tra theo quy tắc chuyển đổi an toàn tương tự; record pattern bên ngoài chỉ khớp khi các thành phần con tương ứng đều khớp.
+Primitive patterns could also be nested across multiple levels of record patterns. Each primitive component is checked under the same safe-conversion rules; the outer record pattern matches only when all corresponding subpatterns match.
 
-## 4. Cú pháp lịch sử: kiểu nguyên thủy làm selector của `switch`
+## 4. Historical syntax: primitive types as `switch` selectors
 
-Trước phần mở rộng này, selector của `switch` hỗ trợ `char`, `byte`, `short`, `int`, enum, `String` và các kiểu wrapper tương ứng theo quy tắc Java. Trong Java 27 preview, selector còn có thể là `long`, `float`, `double`, `boolean` và các kiểu boxed tương ứng (`Long`, `Float`, `Double`, `Boolean`).
+Before this extension, `switch` selectors supported `char`, `byte`, `short`, `int`, enums, `String`, and their corresponding wrapper types according to Java rules. In the Java 27 preview, the selector could also be `long`, `float`, `double`, `boolean`, and their corresponding boxed types (`Long`, `Float`, `Double`, `Boolean`).
 
-Ví dụ phân loại một dung lượng kiểu `long` bằng guarded patterns:
+Example classifying a `long` capacity using guarded patterns:
 
 ```java
 static String classifySize(long bytes) {
     return switch (bytes) {
-        case long value when value < 0L -> "Dữ liệu không hợp lệ";
-        case long value when value < 1_000_000L -> "Nhỏ";
-        case long value when value < 1_000_000_000L -> "Trung bình";
-        case long value -> "Lớn";
+        case long value when value < 0L -> "Invalid data";
+        case long value when value < 1_000_000L -> "Small";
+        case long value when value < 1_000_000_000L -> "Medium";
+        case long value -> "Large";
     };
 }
 ```
 
-Pattern `long value` liên kết giá trị selector với biến `value`. Mệnh đề `when` bổ sung điều kiện cho từng nhánh. Pattern cuối không có guard nên khớp mọi giá trị `long` còn lại và giúp switch expression đầy đủ nhánh.
+The pattern `long value` binds the selector value to the variable `value`. The `when` clause adds a condition to each branch. The final pattern has no guard, so it matches all remaining `long` values and makes the switch expression exhaustive.
 
-Có thể dùng `float` hoặc `double` làm selector để phân loại số đo, điểm số hay ngưỡng hiệu năng:
+`float` or `double` could be used as a selector to classify measurements, scores, or performance thresholds:
 
 ```java
 static String classifyScore(float score) {
     return switch (score) {
-        case float value when value < 0.0f -> "Điểm âm";
-        case float value when value <= 5.0f -> "Trong khoảng hợp lệ";
-        case float value -> "Lớn hơn giới hạn hoặc không phải số (NaN)";
+        case float value when value < 0.0f -> "Negative score";
+        case float value when value <= 5.0f -> "Within valid range";
+        case float value -> "Above limit or Not-a-Number (NaN)";
     };
 }
 ```
 
-Selector `boolean` cũng được hỗ trợ:
+A `boolean` selector was also supported:
 
 ```java
 static String accessMessage(boolean authenticated) {
     return switch (authenticated) {
-        case true -> "Cho phép truy cập";
-        case false -> "Từ chối truy cập";
+        case true -> "Access granted";
+        case false -> "Access denied";
     };
 }
 ```
 
-Với selector `long`, `float`, `double` hoặc `boolean`, nhãn hằng `case` phải có cùng kiểu với selector hoặc kiểu boxed tương ứng. Ví dụ, khi selector là `float`, dùng `0.0f`; nhãn `0` có kiểu `int` và không tương thích. Hai hằng dấu phẩy động có cùng biểu diễn cũng không thể xuất hiện thành hai nhãn riêng biệt vì chúng tạo nhãn trùng lặp.
+With a `long`, `float`, `double`, or `boolean` selector, `case` constant labels must have the same type as the selector or its corresponding boxed type. For example, when the selector is `float`, use `0.0f`; the label `0` has type `int` and is incompatible. Two floating-point constants with the same representation also cannot appear as separate labels because they create duplicate labels.
 
-## 5. Cú pháp lịch sử: dùng `when` và kiểm soát thứ tự nhánh
+## 5. Historical syntax: using `when` and controlling branch order
 
-`when` là guard: nhánh chỉ khớp nếu giá trị khớp pattern và biểu thức boolean sau `when` trả về `true`. Biến pattern có thể được sử dụng ngay trong guard:
+`when` is a guard: the branch matches only if the value matches the pattern and the boolean expression after `when` evaluates to `true`. The pattern variable can be used directly inside the guard:
 
 ```java
 static String describeTemperature(double celsius) {
     return switch (celsius) {
-        case double t when t < 0.0d -> "Dưới điểm đóng băng";
-        case double t when t < 25.0d -> "Mát";
-        case double t when t < 35.0d -> "Ấm";
-        case double t -> "Nóng hoặc giá trị đặc biệt";
+        case double t when t < 0.0d -> "Below freezing";
+        case double t when t < 25.0d -> "Cool";
+        case double t when t < 35.0d -> "Warm";
+        case double t -> "Hot or special value";
     };
 }
 ```
 
-Các nhánh được xét theo thứ tự xuất hiện. Compiler báo lỗi nếu một nhánh không thể được chọn vì nhánh trước đã bao phủ mọi giá trị của nó; đây là lỗi dominance. Một pattern không có guard thường bao phủ toàn bộ giá trị có thể chuyển an toàn theo kiểu của nó, do đó nên đặt pattern tổng quát sau các nhánh cụ thể.
+Branches are evaluated in order of appearance. The compiler reports an error if a branch can never be selected because an earlier branch already covers all of its values; this is a dominance error. An unguarded pattern typically covers all values that can be safely converted to its type, so general patterns should be placed after specific branches.
 
-Ví dụ, nếu selector là `float`, `case double d` là pattern bao phủ mọi giá trị `float` vì chuyển từ `float` sang `double` luôn chính xác. Nếu đặt pattern này trước một nhánh khác, nhánh sau có thể bị compiler báo là unreachable do bị pattern trước chi phối.
+For example, if the selector is `float`, `case double d` is a pattern that covers all `float` values because converting from `float` to `double` is always exact. Placing this pattern before another branch may cause the compiler to report the subsequent branch as unreachable due to being dominated by the earlier pattern.
 
-Đối với switch trên số thực, hãy đặc biệt chú ý:
+For switches on floating-point numbers, pay particular attention to:
 
-- Dùng hậu tố đúng kiểu cho hằng: `1L`, `1.0f`, `1.0d`.
-- Không khai báo hai nhãn float/double có cùng biểu diễn nhị phân.
-- Bổ sung nhánh bao phủ các giá trị còn lại, gồm cả `NaN` nếu logic nghiệp vụ cần phân loại riêng.
-- Đặt các nhánh hẹp hoặc có điều kiện trước pattern tổng quát.
+- Use type-correct suffixes for constants: `1L`, `1.0f`, `1.0d`.
+- Do not declare two float/double labels with the same binary representation.
+- Add a branch covering remaining values, including `NaN` if business logic needs to classify it separately.
+- Place narrow or guarded branches before general patterns.
 
-## 6. Chương trình mẫu để bảo trì mã JDK 27
+## 6. Sample program for maintaining JDK 27 code
 
-Tạo file `PrimitivePatternsLab.java` với nội dung sau. Ví dụ kết hợp kiểm tra phép chuyển số, record pattern, primitive switch selector và guard `when`:
+Create a file named `PrimitivePatternsLab.java` with the following contents. The example combines numeric conversion checks, record patterns, a primitive switch selector, and `when` guards:
 
 ```java
 public class PrimitivePatternsLab {
@@ -204,15 +204,15 @@ public class PrimitivePatternsLab {
         if (value instanceof byte small) {
             System.out.println(value + " -> byte " + small);
         } else {
-            System.out.println(value + " không chuyển chính xác sang byte");
+            System.out.println(value + " does not convert exactly to byte");
         }
     }
 
     static String classifyScore(float score) {
         return switch (score) {
-            case float value when value < 0.0f -> "Điểm âm";
-            case float value when value <= 5.0f -> "Trong khoảng hợp lệ";
-            case float value -> "Ngoài khoảng hoặc NaN";
+            case float value when value < 0.0f -> "Negative score";
+            case float value when value <= 5.0f -> "Within valid range";
+            case float value -> "Out of range or NaN";
         };
     }
 
@@ -220,7 +220,7 @@ public class PrimitivePatternsLab {
         if (cup instanceof Cup(float volume)) {
             System.out.println("float: " + volume);
         } else {
-            System.out.println("Không thể chuyển chính xác sang float");
+            System.out.println("Cannot convert exactly to float");
         }
     }
 
@@ -237,33 +237,33 @@ public class PrimitivePatternsLab {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out PrimitivePatternsLab.java
 java --enable-preview -cp out PrimitivePatternsLab
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 42 -> byte 42
-200 không chuyển chính xác sang byte
-Trong khoảng hợp lệ
-Ngoài khoảng hoặc NaN
+200 does not convert exactly to byte
+Within valid range
+Out of range or NaN
 float: 34.567
-Không thể chuyển chính xác sang float
+Cannot convert exactly to float
 ```
 
-Kết quả của ví dụ `Cup` thể hiện khác biệt giữa hai giá trị đầu vào. `34.567f` được mở rộng thành `double` khi truyền vào constructor; giá trị `double` lưu lại chính xác giá trị nhị phân ban đầu của `float`, nên có thể chuyển ngược về `float`. Literal `34.567d` là một giá trị `double` khác và thường không thể chuyển về `float` mà giữ nguyên giá trị.
+The output of the `Cup` example shows the difference between the two input values. `34.567f` is widened to `double` when passed to the constructor; the `double` value stores the exact original binary value of the `float`, so it can be converted back to `float`. The literal `34.567d` is a different `double` value and generally cannot be converted to `float` while preserving its value.
 
-## 7. Cách viết ổn định được khuyến nghị cho mã mới
+## 7. Recommended stable writing style for new code
 
-Do primitive patterns được lên kế hoạch loại khỏi JDK 28, mã ứng dụng nên diễn đạt rõ điều kiện chuyển đổi bằng các API và cấu trúc ngôn ngữ đã ổn định. Đây là phần nên áp dụng cho mã mới và không cần `--enable-preview`.
+Because primitive patterns are scheduled to be removed from JDK 28, application code should explicitly express conversion conditions using stable APIs and language constructs. This is the section to apply to new code and requires no `--enable-preview`.
 
-### Kiểm tra miền trước khi thu hẹp kiểu số nguyên
+### Range checking before narrowing integer types
 
-Với `int` sang `byte`, kiểm tra miền giá trị rồi mới ép kiểu:
+For `int` to `byte`, check the range before casting:
 
 ```java
 import java.util.Optional;
@@ -276,7 +276,7 @@ static Optional<Byte> toByteExact(int value) {
 }
 ```
 
-Với `long` sang `int`, có thể dùng `Math.toIntExact`, API ổn định sẽ ném `ArithmeticException` nếu giá trị vượt miền `int`:
+For `long` to `int`, you can use `Math.toIntExact`, a stable API that throws `ArithmeticException` if the value exceeds the `int` range:
 
 ```java
 static int toIntExact(long value) {
@@ -284,9 +284,9 @@ static int toIntExact(long value) {
 }
 ```
 
-### Kiểm tra chuyển đổi từ số thực
+### Checking conversions from floating-point numbers
 
-Nếu nghiệp vụ yêu cầu một `double` phải chuyển thành `int` mà không mất phần thập phân hoặc vượt miền, hãy kiểm tra hữu hạn, miền giá trị và tính nguyên trước khi ép kiểu:
+If business rules require a `double` to convert to `int` without losing a fractional part or overflowing the range, check finiteness, value range, and integrality before casting:
 
 ```java
 import java.util.OptionalInt;
@@ -302,45 +302,45 @@ static OptionalInt toIntExact(double value) {
 }
 ```
 
-`Math.rint` trả về giá trị nguyên gần nhất dưới dạng `double`; phép so sánh với giá trị gốc đảm bảo không bỏ phần thập phân. Nếu làm việc với tiền tệ hoặc số thập phân có yêu cầu chính xác theo nghiệp vụ, hãy cân nhắc `BigDecimal` và các phương thức như `intValueExact()` thay vì dùng `float` hoặc `double`.
+`Math.rint` returns the closest integer value as a `double`; comparing against the original value ensures no fractional part is dropped. When working with currency or decimal numbers that require exactness per business rules, consider `BigDecimal` and methods like `intValueExact()` instead of `float` or `double`.
 
-### Dùng `if` để phân loại `long`, `float`, `double` hoặc `boolean`
+### Using `if` to classify `long`, `float`, `double`, or `boolean`
 
-JDK 28 sẽ không còn hỗ trợ phần mở rộng selector nguyên thủy của preview. Với điều kiện theo khoảng, `if`/`else` là cách ổn định và dễ đọc:
+JDK 28 will no longer support the preview's primitive selector extensions. For range-based conditions, `if`/`else` is stable and readable:
 
 ```java
 static String classifyScore(double score) {
     if (Double.isNaN(score)) {
-        return "Không phải số";
+        return "Not a number";
     }
     if (score < 0.0d) {
-        return "Điểm âm";
+        return "Negative score";
     }
     if (score <= 5.0d) {
-        return "Trong khoảng hợp lệ";
+        return "Within valid range";
     }
-    return "Vượt giới hạn";
+    return "Above limit";
 }
 ```
 
-Với một tập giá trị hữu hạn, có thể ánh xạ dữ liệu sang `enum` bằng điều kiện rõ ràng rồi dùng `switch` ổn định trên enum. Với `boolean`, dùng `if` hoặc toán tử điều kiện `?:` nếu chỉ cần chọn một trong hai giá trị.
+For a finite set of values, you can map data to an `enum` with explicit conditions and then use a stable `switch` on the enum. For `boolean`, use `if` or the conditional operator `?:` if you only need to pick one of two values.
 
-### Giữ pattern matching ổn định ở ranh giới kiểu tham chiếu
+### Keeping pattern matching stable at reference-type boundaries
 
-Pattern matching cho kiểu tham chiếu và record patterns đã ổn định. Nếu cần đọc thành phần record có kiểu nguyên thủy mà không chuyển sang kiểu khác, dùng `var` để lấy đúng kiểu đã khai báo:
+Pattern matching for reference types and record patterns are stable. If you need to read a primitive record component without converting it to another type, use `var` to obtain the exact declared type:
 
 ```java
 record Cup(double volume) { }
 
 static void printCup(Cup cup) {
     if (cup instanceof Cup(var volume)) {
-        // volume có kiểu double, đúng kiểu thành phần record.
-        System.out.println("Thể tích: " + volume);
+        // volume has type double, matching the record component type.
+        System.out.println("Volume: " + volume);
     }
 }
 ```
 
-Nếu kiểm tra một đối tượng wrapper, dùng reference type pattern ổn định:
+If checking a wrapper object, use a stable reference type pattern:
 
 ```java
 static void printInteger(Object value) {
@@ -350,37 +350,37 @@ static void printInteger(Object value) {
 }
 ```
 
-`Cup(var volume)` không kiểm tra khả năng chuyển `double` sang `float`; nó chỉ lấy thành phần với kiểu gốc `double`. Nếu cần chuyển đổi, hãy gọi hàm kiểm tra miền/độ chính xác riêng.
+`Cup(var volume)` does not check whether `double` can be converted to `float`; it simply extracts the component in its original `double` type. If conversion is needed, call a separate range/precision check helper.
 
-### Theo dõi Constant Patterns
+### Following Constant Patterns
 
-Thông báo rút Primitive Patterns cho biết nhóm ngôn ngữ dự định đưa ra một tính năng khác tên Constant Patterns. Thiết kế được mô tả là mang một phần công việc sang switch, gồm hỗ trợ thêm kiểu nguyên thủy trong switch và cho phép hằng số xuất hiện lồng trong record patterns. Đây không phải Primitive Patterns được đổi tên: nó không đồng nghĩa với pattern variable kiểm tra phép chuyển số chính xác. Tại thời điểm cập nhật bài này, chỉ xem Constant Patterns là hướng thiết kế được thông báo; chờ JEP và tài liệu release chính thức trước khi đưa vào mã.
+The Primitive Patterns withdrawal announcement noted that the language team intends to introduce a separate feature called Constant Patterns. The design is described as bringing part of the work to `switch`, including supporting more primitive types in `switch` and allowing constants to appear nested inside record patterns. This is not Primitive Patterns under a different name: it is not synonymous with pattern variables that check exact numeric conversions. As of this article's update, treat Constant Patterns only as an announced design direction; wait for an official JEP and release documentation before adopting it in code.
 
-## 8. Bài tập tùy chọn để hiểu mã JDK 27 cũ
+## 8. Optional exercises for understanding legacy JDK 27 code
 
-1. Viết phương thức nhận một `int` và dùng `instanceof` pattern để kiểm tra xem giá trị có thể chuyển chính xác sang `short` hay không. In ra biến pattern nếu thành công.
-2. Tạo record `SensorReading(double value)` và kiểm tra thành phần có thể chuyển chính xác sang `float` hoặc `int` bằng record pattern.
-3. Viết switch expression nhận `long durationMillis`, phân loại thời lượng âm, dưới một giây, dưới một phút và từ một phút trở lên. Dùng `when` cho các khoảng giá trị.
-4. Viết switch expression nhận `boolean` để trả về hai thông báo khác nhau. Sau đó giải thích khi nào cách viết này dễ đọc hơn toán tử điều kiện `?:`.
-5. Thử thay `case float value` cuối cùng bằng một pattern tổng quát đặt ở đầu switch, quan sát lỗi dominance và giải thích vì sao các nhánh sau không thể được chọn.
+1. Write a method that takes an `int` and uses an `instanceof` pattern to check whether the value can be converted exactly to `short`. Print the pattern variable if successful.
+2. Create a record `SensorReading(double value)` and check whether the component can be converted exactly to `float` or `int` using a record pattern.
+3. Write a switch expression taking `long durationMillis` that classifies negative duration, under one second, under one minute, and one minute or more. Use `when` for value ranges.
+4. Write a switch expression taking `boolean` to return two different messages. Then explain when this style is more readable than the conditional operator `?:`.
+5. Try replacing the final `case float value` with a general pattern placed at the start of the switch, observe the dominance error, and explain why the subsequent branches cannot be selected.
 
-## 9. Trạng thái và giới hạn áp dụng
+## 9. Status and applicability limits
 
-- Java 27 (JEP 532) là lần preview thứ năm và là bản preview cuối cùng đã phát hành có Primitive Patterns. Chỉ bật tính năng này khi cần tái hiện hoặc bảo trì mã dành riêng cho JDK 27.
-- Dự thảo JEP 8393282 cho preview thứ sáu đã bị rút. Theo thông báo ngày 09/11/2026, JDK 28 được lên kế hoạch loại bỏ Primitive Patterns hoàn toàn, kể cả khi có `--enable-preview`. Trước khi nâng cấp từ JDK 27, phải thay `instanceof` với kiểu nguyên thủy, primitive patterns trong record và switch selector `long`/`float`/`double`/`boolean` bằng giải pháp ổn định tương ứng.
-- Mã dùng preview của một release không có cam kết tương thích với release kế tiếp. Không phát hành thư viện hoặc API công khai phụ thuộc vào cú pháp preview này.
-- Primitive patterns từng giúp kiểm tra phép chuyển số có bảo toàn thông tin, nhưng chúng không thay thế quy tắc nghiệp vụ như giới hạn quota, đơn vị đo hoặc quy tắc làm tròn.
-- Không dùng `float` hoặc `double` cho tiền tệ hay số thập phân cần chính xác theo nghiệp vụ. Chọn kiểu dữ liệu phù hợp, chẳng hạn `BigDecimal`, và xác định quy tắc làm tròn rõ ràng.
+- Java 27 (JEP 532) is the fifth preview and the final released preview containing Primitive Patterns. Enable this feature only when reproducing or maintaining code specifically targeting JDK 27.
+- Draft JEP 8393282 for a sixth preview has been withdrawn. Per the November 9, 2026 announcement, JDK 28 is scheduled to remove Primitive Patterns completely, even with `--enable-preview`. Before upgrading from JDK 27, replace `instanceof` with primitive types, primitive patterns in records, and `long`/`float`/`double`/`boolean` switch selectors with the corresponding stable alternatives.
+- Code using a preview feature from one release has no compatibility guarantee with the next release. Do not publish libraries or public APIs that depend on this preview syntax.
+- Primitive patterns used to help verify information-preserving numeric conversions, but they do not replace business rules such as quota limits, units of measure, or rounding rules.
+- Do not use `float` or `double` for currency or decimal numbers requiring business exactness. Choose an appropriate data type, such as `BigDecimal`, and define explicit rounding rules.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): mục tiêu và phạm vi preview của Java 27.
-- [JEP 8393282: Primitive Types in Patterns, instanceof, and switch (Sixth Preview, withdrawn)](https://openjdk.org/jeps/8393282): dự thảo JEP cho preview thứ sáu đã bị rút.
-- [Java SE 27 Language Guide — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): tổng quan các ngữ cảnh pattern nguyên thủy.
-- [Java SE 27 Language Guide — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): phép chuyển an toàn, exactness và cách dùng `instanceof`.
-- [Java SE 27 Language Guide — Record Patterns](https://docs.oracle.com/en/java/javase/27/language/record-patterns.html): record pattern và pattern cho thành phần nguyên thủy.
-- [Java SE 27 Language Guide — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html): primitive selector, nhãn `case` và điều kiện exhaustiveness.
-- [Java SE 27 Language Guide — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): cách bật preview cho compiler và runtime.
-- [Java Language Specification, Java SE 27 — Primitive Types in Patterns (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): đặc tả ngôn ngữ preview cho Java 27.
-- [Withdrawing the Primitive Patterns preview feature — Amber spec-experts, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): thông báo dừng phát triển, rút preview thứ sáu và loại bỏ khỏi JDK 28.
-- [Withdrawing the Primitive Patterns Preview Feature — Inside Java, 11/11/2026](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): thông báo công khai về quyết định rút tính năng.
+- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): goals and preview scope for Java 27.
+- [JEP 8393282: Primitive Types in Patterns, instanceof, and switch (Sixth Preview, withdrawn)](https://openjdk.org/jeps/8393282): withdrawn draft JEP for the sixth preview.
+- [Java SE 27 Language Guide — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): overview of primitive pattern contexts.
+- [Java SE 27 Language Guide — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): safe conversions, exactness, and `instanceof` usage.
+- [Java SE 27 Language Guide — Record Patterns](https://docs.oracle.com/en/java/javase/27/language/record-patterns.html): record patterns and patterns for primitive components.
+- [Java SE 27 Language Guide — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html): primitive selectors, `case` labels, and exhaustiveness conditions.
+- [Java SE 27 Language Guide — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): how to enable preview for compiler and runtime.
+- [Java Language Specification, Java SE 27 — Primitive Types in Patterns (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): preview language specification for Java 27.
+- [Withdrawing the Primitive Patterns preview feature — Amber spec-experts, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): announcement stopping development, withdrawing the sixth preview, and removing from JDK 28.
+- [Withdrawing the Primitive Patterns Preview Feature — Inside Java, 11/11/2026](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): public announcement regarding the decision to withdraw the feature.

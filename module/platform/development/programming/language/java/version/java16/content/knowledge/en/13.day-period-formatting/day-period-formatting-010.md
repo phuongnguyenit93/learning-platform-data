@@ -1,46 +1,46 @@
-# Kiểm thử nhiều locale và thay đổi dữ liệu CLDR giữa các JDK
+# Multi-locale testing and CLDR data changes across JDKs
 
-> **Chương:** Định dạng day period  
-> **Phạm vi:** Xây dựng chiến lược kiểm thử cho các formatter phụ thuộc locale, đặc biệt pattern day period `B`, khi ứng dụng chạy trên nhiều locale và nhiều phiên bản JDK. Nội dung tập trung vào kiểm thử hành vi, phát hiện thay đổi dữ liệu CLDR, cấu hình locale provider hiện hành và cách xử lý khác biệt trước khi phát hành.
+> **Chapter:** Day period formatting  
+> **Scope:** Building a testing strategy for locale-dependent formatters—especially the day-period pattern `B`—when applications run across multiple locales and JDK versions. The content focuses on behavioral testing, detecting CLDR data changes, current locale provider configuration, and handling differences before release.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao cùng một formatter có thể tạo văn bản khác nhau giữa locale hoặc JDK.
-2. Thiết kế ma trận kiểm thử locale và JDK cho chức năng ngày giờ.
-3. Phân biệt kiểm thử hợp đồng định dạng với kiểm thử snapshot bản dịch.
-4. Phát hiện thay đổi dữ liệu CLDR khi nâng JDK.
-5. Ghi nhận cấu hình runtime và locale provider để tái hiện lỗi.
-6. Loại bỏ phụ thuộc vào dữ liệu locale legacy đã bị loại khỏi JDK hiện đại.
+1. Explain why the same formatter can produce different text across locales or JDKs.
+2. Design a locale and JDK test matrix for date-time features.
+3. Distinguish format contract testing from translation snapshot testing.
+4. Detect CLDR data changes when upgrading the JDK.
+5. Record runtime and locale provider configurations to reproduce issues.
+6. Eliminate dependencies on legacy locale data removed from modern JDKs.
 
-## 1. Vì sao cần kiểm thử nhiều locale và nhiều JDK?
+## 1. Why test across multiple locales and JDKs?
 
-`DateTimeFormatter` không tự chứa toàn bộ bản dịch và quy tắc hiển thị. Với các formatter localized hoặc pattern có văn bản như `a`, `B`, tên tháng, tên thứ và tên múi giờ, Java tra dữ liệu locale của runtime.
+`DateTimeFormatter` does not embed all translations and display rules itself. For localized formatters or text-bearing patterns such as `a`, `B`, month names, weekday names, and time-zone names, Java looks up the runtime's locale data.
 
-Kết quả có thể khác vì:
+Results can differ because:
 
-- Hai locale dùng quy ước giờ 12 tiếng và 24 tiếng khác nhau.
-- Tên day period và ranh giới khoảng trong ngày khác theo locale.
-- Dữ liệu CLDR được cập nhật giữa các phiên bản JDK.
-- Locale provider hoặc cấu hình chạy khác nhau.
-- Parser của JDK mới có thể chấp nhận hoặc từ chối văn bản khác trước đó.
+- Two locales use different 12-hour and 24-hour clock conventions.
+- Day-period names and interval boundaries differ by locale.
+- CLDR data is updated across JDK versions.
+- Locale providers or runtime configurations differ.
+- A newer JDK's parser may accept or reject text differently than before.
 
-Một thay đổi dữ liệu locale có thể làm chuỗi hiển thị thay đổi mà mã nguồn không đổi. Với chức năng parse, khác biệt còn có thể làm dữ liệu đầu vào cũ không còn được chấp nhận.
+A locale data change can alter displayed strings without any source code change. For parsing, differences can even cause previously accepted inputs to no longer be accepted.
 
-Vì vậy, kiểm thử chỉ trên máy lập trình viên hoặc chỉ với một locale không đủ để đánh giá một ứng dụng đa ngôn ngữ.
+Therefore, testing only on a developer machine or with a single locale is insufficient to evaluate a multilingual application.
 
-## 2. CLDR và dữ liệu locale trong JDK
+## 2. CLDR and locale data in the JDK
 
-CLDR (Common Locale Data Repository) là kho dữ liệu locale do Unicode Consortium duy trì. Dữ liệu này bao gồm quy ước định dạng ngày giờ, số, tiền tệ, tên ngôn ngữ, khu vực, múi giờ và các văn bản liên quan.
+CLDR (Common Locale Data Repository) is a locale data repository maintained by the Unicode Consortium. This data includes conventions for formatting dates, times, numbers, currencies, language names, regions, time zones, and related text.
 
-JDK đã tích hợp CLDR từ trước, và CLDR trở thành nguồn dữ liệu locale mặc định từ JDK 9 theo JEP 252. Các API như `DateTimeFormatter`, `NumberFormat` và nhiều API trong `java.text`/`java.util` sử dụng dữ liệu locale của runtime.
+The JDK integrated CLDR earlier, and CLDR became the default locale data source starting in JDK 9 under JEP 252. APIs such as `DateTimeFormatter`, `NumberFormat`, and many APIs in `java.text`/`java.util` use the runtime's locale data.
 
-### CLDR thay đổi theo phiên bản JDK
+### CLDR changes across JDK versions
 
-Oracle JDK công bố phiên bản CLDR đi kèm từng dòng JDK. Bảng dưới đây minh họa các mốc có ích khi phân tích thay đổi:
+Oracle JDK publishes the CLDR version bundled with each JDK release line. The table below illustrates useful milestones when analyzing changes:
 
-| Dòng JDK | Phiên bản CLDR |
+| JDK release | CLDR version |
 | --- | --- |
 | JDK 16 | CLDR 38 |
 | JDK 17 | CLDR 39 |
@@ -50,35 +50,35 @@ Oracle JDK công bố phiên bản CLDR đi kèm từng dòng JDK. Bảng dướ
 | JDK 26 | CLDR 48 |
 | JDK 27 | CLDR 48.2 |
 
-Các bản cập nhật trong cùng một dòng JDK thường dùng cùng phiên bản CLDR, trừ khi tài liệu của nhà cung cấp nêu khác. Nhà cung cấp JDK khác có thể đóng gói hoặc cập nhật dữ liệu khác nhau; hãy xác minh bản phân phối thực tế thay vì chỉ suy ra từ số phiên bản Java.
+Updates within the same JDK release line typically use the same CLDR version unless vendor release notes state otherwise. Other JDK vendors may package or update data differently; verify the actual distribution rather than inferring solely from the Java version number.
 
-Java 16 là mốc giới thiệu pattern day period `B`, nhưng không nên dùng JDK 16 đã hết vòng đời cập nhật làm runtime production hiện nay. Khi kiểm thử nâng cấp, hãy chạy trên các JDK còn được tổ chức hoặc nhà cung cấp hỗ trợ.
+Java 16 is the milestone that introduced the day-period pattern `B`, but end-of-life JDK 16 should not be used as a modern production runtime. When testing upgrades, run on JDKs still supported by your organization or vendor.
 
-### Điều gì có thể thay đổi?
+### What can change?
 
-Ví dụ với `DateTimeFormatter`:
+For `DateTimeFormatter`, for example:
 
-- Văn bản của `B` hoặc `BBBB` có thể được cập nhật.
-- Ranh giới giữa các khoảng day period có thể thay đổi theo CLDR.
-- Tên tháng, thứ, múi giờ và cách viết số có thể đổi.
-- Mẫu localized `FormatStyle` có thể đổi dấu phân cách hoặc thứ tự thành phần.
-- Một chuỗi từng parse được có thể không còn khớp dữ liệu locale mới.
+- Text for `B` or `BBBB` may be updated.
+- Boundaries between day periods may shift according to CLDR.
+- Month names, weekday names, time zones, and number spellings may change.
+- Localized `FormatStyle` patterns may change separators or component order.
+- A string that previously parsed may no longer match updated locale data.
 
-Không xem thay đổi văn bản locale là lỗi JDK mặc định. Trước tiên cần xác định sản phẩm có cam kết chuỗi chính xác hay chỉ cam kết ý nghĩa và khả năng sử dụng.
+Do not treat a locale text change as a JDK bug by default. First determine whether the product commits to an exact string or only to meaning and usability.
 
-## 3. Locale provider hiện hành
+## 3. Current locale providers
 
-JDK dùng locale provider để lấy dữ liệu cho các dịch vụ định dạng và tên gọi. Các provider được Oracle JDK hiện đại công bố gồm:
+The JDK uses locale providers to obtain data for formatting services and names. The providers documented by modern Oracle JDK include:
 
-| Provider | Vai trò |
+| Provider | Role |
 | --- | --- |
-| `CLDR` | Dữ liệu từ Unicode Common Locale Data Repository |
-| `SPI` | Dịch vụ locale do ứng dụng hoặc thư viện cài qua Service Provider Interface |
-| `HOST` | Một số tùy chỉnh locale của hệ điều hành; khả năng hỗ trợ phụ thuộc JDK và nền tảng |
+| `CLDR` | Data from the Unicode Common Locale Data Repository |
+| `SPI` | Locale services installed by an application or library via the Service Provider Interface |
+| `HOST` | Certain OS locale customizations; support level depends on the JDK and platform |
 
-Nếu không cấu hình `java.locale.providers`, hành vi mặc định hiện hành tương đương `CLDR`. Khi có cấu hình, danh sách provider được xét theo thứ tự đã khai báo.
+When `java.locale.providers` is not configured, current default behavior is equivalent to `CLDR`. When configured, the provider list is consulted in the declared order.
 
-Ví dụ xem cấu hình lúc chạy:
+Example inspecting runtime configuration:
 
 ```java
 import java.util.Locale;
@@ -91,45 +91,45 @@ System.out.println("Default FORMAT locale: "
         + Locale.getDefault(Locale.Category.FORMAT));
 ```
 
-Giá trị `<default>` ở đây có nghĩa ứng dụng không đặt property; không có nghĩa provider không tồn tại. Với JDK hiện đại, mặc định là CLDR.
+The value `<default>` here means the application did not set the property; it does not mean no provider exists. On modern JDKs, the default is CLDR.
 
-### Cấu hình provider phải được đặt lúc khởi động
+### Provider configuration must be set at startup
 
-`java.locale.providers` được đọc và cache khi lớp `LocaleServiceProvider` được khởi tạo. Nếu ứng dụng cần provider order riêng, hãy cấu hình ở lệnh khởi chạy JVM:
+`java.locale.providers` is read and cached when the `LocaleServiceProvider` class is initialized. If an application needs a custom provider order, configure it on the JVM launch command:
 
 ```bash
 java -Djava.locale.providers=CLDR -jar application.jar
 ```
 
-`CLDR` là mặc định nên ví dụ trên chỉ minh họa cách truyền cấu hình rõ ràng. Không dùng `System.setProperty()` sau khi ứng dụng đã khởi tạo dịch vụ locale để mong thay đổi provider order; cách đó không bảo đảm có hiệu lực.
+`CLDR` is the default, so the example above only illustrates passing the configuration explicitly. Do not call `System.setProperty()` after the application has already initialized locale services expecting to change the provider order; that is not guaranteed to take effect.
 
-Trong kiểm thử đa locale, ưu tiên truyền `Locale` tường minh vào formatter. Chỉ cấu hình provider riêng khi đó thực sự là một phần của môi trường sản phẩm cần kiểm thử.
+In multi-locale testing, prefer passing `Locale` explicitly to formatters. Only configure a custom provider when it is genuinely part of the product environment under test.
 
-### Không dựa vào provider legacy
+### Do not rely on legacy providers
 
-JDK 23 đã loại bỏ dữ liệu locale legacy `JRE` (còn được gọi bằng tên `COMPAT`). Nếu ứng dụng còn đặt `JRE` hoặc `COMPAT` trong `java.locale.providers`, cấu hình đó không còn cung cấp dữ liệu tương thích cũ trên JDK 23 trở lên.
+JDK 23 removed the legacy `JRE` locale data (also known by the name `COMPAT`). If an application still includes `JRE` or `COMPAT` in `java.locale.providers`, that configuration no longer provides old compatibility data on JDK 23 and later.
 
-Không thêm `JRE`/`COMPAT` làm giải pháp cho test hoặc production mới. Nếu sản phẩm phải giữ một chuỗi hiển thị cụ thể, hãy xác định pattern và nội dung theo hợp đồng của sản phẩm, hoặc quản lý dữ liệu tùy chỉnh bằng cơ chế SPI được hỗ trợ sau khi đánh giá phạm vi triển khai.
+Do not add `JRE`/`COMPAT` as a workaround for new tests or production. If the product must preserve a specific display string, define the pattern and content as part of the product contract, or manage custom data via the supported SPI mechanism after evaluating deployment scope.
 
-## 4. Xây dựng ma trận locale cần kiểm thử
+## 4. Building the locale matrix to test
 
-Không cần chạy mọi locale mà JDK biết. Hãy chọn tập locale theo cam kết sản phẩm và nhóm hành vi có rủi ro.
+You do not need to run every locale known to the JDK. Select a set of locales based on product commitments and risk-prone behavior groups.
 
-Ví dụ một sản phẩm hỗ trợ:
+Example for a supported product:
 
-| Locale | Mục tiêu kiểm tra |
+| Locale | Testing goal |
 | --- | --- |
-| `vi-VN` | Văn bản tiếng Việt và quy ước giờ của locale |
-| `en-US` | Quy ước đồng hồ 12 tiếng phổ biến |
-| `en-GB` | So sánh cùng ngôn ngữ nhưng khu vực khác |
-| `fr-FR` | Một ngôn ngữ khác với quy tắc văn bản riêng |
-| `ar-EG` | Locale có thể có hệ chữ và quy tắc số khác |
+| `vi-VN` | Vietnamese text and locale time conventions |
+| `en-US` | Common 12-hour clock conventions |
+| `en-GB` | Comparing the same language across a different region |
+| `fr-FR` | Another language with distinct text rules |
+| `ar-EG` | Locale that may have a different script and numbering rules |
 
-Danh sách này chỉ là ví dụ. Chọn locale theo người dùng thực tế, thị trường, nội dung sản phẩm và yêu cầu hỗ trợ.
+This list is only an example. Choose locales based on real users, markets, product content, and support requirements.
 
-### Kiểm tra locale được runtime hỗ trợ
+### Checking locales supported by the runtime
 
-Có thể kiểm tra locale mà runtime công bố:
+You can inspect locales published by the runtime:
 
 ```java
 import java.util.Arrays;
@@ -142,47 +142,47 @@ boolean listed = Arrays.asList(Locale.getAvailableLocales())
 System.out.println("Locale listed: " + listed);
 ```
 
-Việc locale xuất hiện trong danh sách không bảo đảm mọi dịch vụ đều có đầy đủ mọi tên hoặc mẫu văn bản. Dịch vụ locale có thể fallback theo candidate locale. Vì vậy, hãy kiểm tra trực tiếp chức năng mà ứng dụng sử dụng.
+A locale appearing in this list does not guarantee that every service has complete names or text patterns for it. Locale services can fall back along candidate locales. Therefore, directly test the features your application uses.
 
-### Nhóm dữ liệu nên bao phủ
+### Data groups to cover
 
-- Locale chính và locale phụ của sản phẩm.
-- Locale dùng đồng hồ 12 tiếng và 24 tiếng.
-- Locale có day period linh hoạt.
-- Locale có thể fallback về cách hiển thị AM/PM.
-- Locale có script hoặc hệ chữ khác nếu sản phẩm hỗ trợ.
-- Locale có tùy chọn numbering system hoặc calendar nếu ứng dụng dùng các extension đó.
+- Primary and secondary product locales.
+- Locales using 12-hour and 24-hour clocks.
+- Locales with flexible day periods.
+- Locales that may fall back to AM/PM display.
+- Locales with different scripts or writing systems if supported by the product.
+- Locales with numbering system or calendar extensions if the application uses them.
 
-## 5. Xây dựng ma trận JDK cần kiểm thử
+## 5. Building the JDK matrix to test
 
-Chọn JDK theo ma trận hỗ trợ và kế hoạch nâng cấp của ứng dụng. Một ví dụ cho dự án đang chuyển từ runtime cũ sang các dòng LTS mới:
+Select JDKs based on the application's support matrix and upgrade roadmap. One example for a project migrating from an older runtime to newer LTS lines:
 
-| Môi trường | Vai trò |
+| Environment | Role |
 | --- | --- |
-| JDK production hiện tại | Baseline để so sánh hành vi |
-| JDK LTS tiếp theo được phê duyệt | Xác nhận tương thích trước nâng cấp |
-| JDK LTS mới nhất được tổ chức hỗ trợ | Kiểm tra thay đổi locale và runtime mới |
-| JDK mới hơn trong giai đoạn đánh giá | Phát hiện sớm thay đổi trước khi đưa vào production |
+| Current production JDK | Baseline for comparing behavior |
+| Next approved LTS JDK | Verify compatibility before upgrading |
+| Latest LTS JDK supported by the organization | Check locale and new runtime changes |
+| Newer JDK under evaluation | Detect changes early before moving to production |
 
-Nếu cần phân tích lịch sử, có thể lưu kết quả JDK 16 để hiểu thay đổi từ lúc tính năng `B` xuất hiện. Không tiếp tục duy trì JDK 16 làm mục tiêu triển khai nếu nó không còn nằm trong chính sách hỗ trợ.
+If historical analysis is needed, you can retain JDK 16 results to understand changes since `B` was introduced. Do not continue maintaining JDK 16 as a deployment target if it is no longer within support policy.
 
-### Ma trận locale × JDK
+### Locale × JDK matrix
 
-Ví dụ:
+Example:
 
 | JDK / Locale | `vi-VN` | `en-US` | `en-GB` | `fr-FR` |
 | --- | --- | --- | --- | --- |
-| JDK production | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
-| JDK LTS tiếp theo | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
-| JDK LTS mới nhất | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
+| Production JDK | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
+| Next LTS JDK | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
+| Latest LTS JDK | PASS/Review | PASS/Review | PASS/Review | PASS/Review |
 
-Mỗi ô cần lưu kết quả test và môi trường thực tế. Đánh dấu `Review` khi chuỗi khác baseline nhưng chưa xác định đó là thay đổi được chấp nhận hay lỗi sản phẩm.
+Each cell should store the test result and actual environment. Mark `Review` when a string differs from the baseline but it is not yet determined whether it is an acceptable update or a product defect.
 
-## 6. Chọn các thời điểm đại diện cho day period
+## 6. Choosing representative times for day periods
 
-Để kiểm thử `B`, không chỉ dùng một giờ giữa buổi chiều. Nên chọn thời điểm trải trên cả ngày và quanh những ranh giới mà sản phẩm quan tâm.
+To test `B`, do not use only a single mid-afternoon hour. Pick times spread across the day and around boundaries relevant to the product.
 
-Ví dụ tập dữ liệu:
+Sample dataset example:
 
 ```java
 import java.time.LocalTime;
@@ -202,45 +202,45 @@ List<LocalTime> samples = List.of(
 );
 ```
 
-Các mốc trên là tập đầu vào mẫu để quan sát, không phải ranh giới day period chung cho mọi locale. Nếu sản phẩm cần kiểm tra ranh giới cụ thể, xác định kỳ vọng theo locale được hỗ trợ và tài liệu CLDR tương ứng.
+These marks are sample inputs for observation, not universal day-period boundaries across all locales. If the product needs to verify specific boundaries, define expectations per supported locale and the corresponding CLDR documentation.
 
-Với mỗi thời điểm, nên kiểm tra:
+For each time, you should check:
 
-- Format bằng `h:mm B`.
-- Format bằng `h:mm BBBB` nếu giao diện dùng dạng đầy đủ.
-- Format bằng `h:mm a` để so sánh với AM/PM khi cần.
-- Parse lại chuỗi do chính formatter tạo ra.
-- Kiểm tra hiển thị ở locale khác mà sản phẩm cam kết.
+- Formatting with `h:mm B`.
+- Formatting with `h:mm BBBB` if the UI uses the full form.
+- Formatting with `h:mm a` to compare with AM/PM when needed.
+- Parsing back the string generated by the formatter itself.
+- Checking display across other locales committed by the product.
 
-Không suy luận rằng một locale phải trả về morning lúc 06:00 hoặc afternoon lúc 12:00. Ranh giới là dữ liệu locale.
+Do not infer that a locale must return morning at 06:00 or afternoon at 12:00. Boundaries are locale data.
 
-## 7. Kiểm thử hợp đồng thay vì khóa cứng mọi chuỗi
+## 7. Testing contracts instead of hard-coding every string
 
-Trước khi viết assertion, phân loại điều sản phẩm thực sự cam kết:
+Before writing assertions, classify what the product actually commits to:
 
-| Loại hợp đồng | Ví dụ | Cách kiểm thử |
+| Contract type | Example | How to test |
 | --- | --- | --- |
-| Hành vi | Formatter không lỗi và tạo văn bản | Assert không rỗng |
-| Round-trip | Chuỗi do formatter tạo parse lại được thành cùng giờ | Format rồi parse bằng cùng formatter |
-| Locale | Request dùng đúng locale đã chọn | Truyền locale tường minh, kiểm tra locale đầu vào |
-| Hiển thị chính xác | Một câu chữ cụ thể phải xuất hiện theo thiết kế | Snapshot/expected text được quản lý theo môi trường |
-| Nghiệp vụ | Ca làm bắt đầu lúc 06:00 | Test domain rule riêng, không suy ra từ `B` |
+| Behavior | Formatter does not error and produces text | Assert non-blank |
+| Round-trip | String generated by formatter parses back to the same time | Format then parse with the same formatter |
+| Locale | Request uses the selected locale | Pass locale explicitly, verify input locale |
+| Exact display | Specific phrasing must appear per design | Snapshots/expected text managed per environment |
+| Business logic | Shift starts at 06:00 | Test separate domain rule, do not derive from `B` |
 
-Với formatter có day period, test chức năng chung nên ưu tiên:
+For day-period formatters, general functional tests should prioritize:
 
-- Kết quả không rỗng.
-- Cùng một formatter và locale có thể parse lại dữ liệu đã định dạng.
-- Các trường giờ/phút quan trọng được giữ lại.
-- Các locale được sản phẩm hỗ trợ không gây exception ngoài dự kiến.
+- Non-empty output.
+- The same formatter and locale can parse back the formatted data.
+- Important hour/minute fields are preserved.
+- Product-supported locales do not throw unexpected exceptions.
 
-Không nên assert rằng:
+Do not assert that:
 
-- Mọi locale phải có đủ morning, afternoon, evening và night.
-- Chuỗi của `B` phải bằng một câu tiếng Anh hoặc tiếng Việt cố định.
-- `BBBB` luôn dài hơn `B`.
-- Mọi JDK phải tạo ra byte-for-byte cùng một chuỗi.
+- Every locale must have distinct morning, afternoon, evening, and night labels.
+- `B` output must equal a fixed English or Vietnamese phrase.
+- `BBBB` is always longer than `B`.
+- Every JDK must produce byte-for-byte identical strings.
 
-### Ví dụ JUnit: round-trip theo locale
+### JUnit example: round-trip by locale
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -276,78 +276,78 @@ class DayPeriodLocaleTest {
 }
 ```
 
-Test trên xác minh hợp đồng format/parse cho các locale mẫu trên JDK đang chạy. Trong CI, chạy cùng test trên từng JDK mục tiêu để phát hiện khác biệt giữa runtime.
+This test verifies the format/parse contract for sample locales on the running JDK. In CI, run the same test across each target JDK to detect runtime differences.
 
-### Kiểm thử nhiều thời điểm
+### Testing multiple times
 
-Mở rộng test bằng danh sách giờ đại diện, bao gồm nửa đêm, gần sáng, buổi trưa, buổi chiều và tối. Dùng cùng danh sách đầu vào trên mọi JDK để so sánh hành vi có thể tái lập.
+Expand tests with a list of representative hours, including midnight, early morning, noon, afternoon, and evening. Use the same input list across all JDKs for reproducible behavioral comparison.
 
-Nếu ứng dụng có chức năng nhận chuỗi do người dùng nhập, thêm test cho:
+If the application accepts user-entered strings, add tests for:
 
-- Chuỗi hợp lệ được tạo bởi formatter hiện tại.
-- Chuỗi sai locale.
-- Giờ và day period mâu thuẫn.
-- Chuỗi cũ đã lưu từ phiên bản ứng dụng trước, nếu hệ thống từng lưu văn bản localized.
+- Valid strings produced by the current formatter.
+- Wrong-locale strings.
+- Conflicting hour and day period.
+- Legacy strings stored from earlier application versions, if the system ever stored localized text.
 
-Không biến chuỗi localized thành định dạng lưu trữ mới. Nếu có dữ liệu lịch sử như vậy, cần kế hoạch chuyển đổi rõ ràng.
+Do not turn localized strings into a new storage format. If such historical data exists, establish a clear migration plan.
 
-## 8. Khi nào cần snapshot đầu ra?
+## 8. When are output snapshots needed?
 
-Snapshot hữu ích khi nội dung hiển thị là một phần của hợp đồng sản phẩm, ví dụ:
+Snapshots are useful when display content is part of a product contract, for example:
 
-- Chuỗi trên hóa đơn hoặc tài liệu người dùng tải xuống.
-- Thông báo có yêu cầu pháp lý hoặc nội dung được phê duyệt.
-- Thiết kế UI yêu cầu chính xác dấu câu, khoảng trắng hoặc thứ tự thành phần.
-- Hệ thống cần phát hiện thay đổi bản dịch trước khi phát hành.
+- Strings on invoices or downloadable user documents.
+- Notifications with legal requirements or approved wording.
+- UI designs requiring exact punctuation, spacing, or component order.
+- Systems needing to detect translation changes before release.
 
-Snapshot không nên được dùng để bắt mọi khác biệt locale thành lỗi tự động. Một chuỗi khác có thể là cập nhật đúng của CLDR.
+Snapshots should not be used to treat every locale difference as an automatic failure. A changed string may be a valid CLDR update.
 
-### Quy trình review snapshot
+### Snapshot review process
 
-1. Tạo snapshot theo từng locale và JDK baseline.
-2. Lưu metadata cùng snapshot: vendor, runtime version, locale, provider order và pattern.
-3. Khi nâng JDK, tạo snapshot mới trong cùng điều kiện đầu vào.
-4. So sánh khác biệt về nội dung và phân loại từng thay đổi.
-5. Xác nhận với nhóm sản phẩm/ngôn ngữ nếu thay đổi ảnh hưởng trải nghiệm.
-6. Chỉ cập nhật snapshot sau khi khác biệt được chấp nhận.
+1. Generate snapshots per locale and baseline JDK.
+2. Store metadata alongside the snapshot: vendor, runtime version, locale, provider order, and pattern.
+3. When upgrading the JDK, generate new snapshots under the same input conditions.
+4. Diff content changes and classify each change.
+5. Confirm with product/localization teams if changes affect user experience.
+6. Update snapshots only after differences are approved.
 
-Ví dụ bảng review:
+Example review table:
 
-| Locale | Baseline | JDK mới | Kết luận |
+| Locale | Baseline | New JDK | Conclusion |
 | --- | --- | --- | --- |
-| `en-US` | `3:30 PM` | `3:30 PM` | Không đổi |
-| `en-US` với `B` | Chuỗi baseline | Chuỗi mới | Review nội dung day period |
-| `vi-VN` | Chuỗi baseline | Chuỗi mới | Review bản dịch và ngữ cảnh |
+| `en-US` | `3:30 PM` | `3:30 PM` | Unchanged |
+| `en-US` with `B` | Baseline string | New string | Review day-period content |
+| `vi-VN` | Baseline string | New string | Review translation and context |
 
-Các giá trị trong bảng chỉ minh họa cách tổ chức review; không phải đầu ra được cam kết của JDK.
+Values in the table only illustrate how to organize reviews; they are not guaranteed JDK outputs.
 
-### Không tự động cập nhật snapshot khi test thất bại
+### Do not auto-update snapshots when tests fail
 
-Không dùng chế độ “accept all changes” ngay sau khi nâng JDK. Trước tiên cần xem thay đổi có ảnh hưởng:
+Do not use an “accept all changes” mode immediately after a JDK upgrade. First examine whether changes affect:
 
-- Ý nghĩa ngôn ngữ.
-- Khả năng parse dữ liệu cũ.
-- Chiều rộng và xuống dòng của giao diện.
-- Hợp đồng API hoặc định dạng file.
-- Nội dung đã được người dùng lưu hoặc chia sẻ.
+- Linguistic meaning.
+- Ability to parse legacy data.
+- UI width and line wrapping.
+- API contracts or file formats.
+- Content already saved or shared by users.
 
-Nếu khác biệt chỉ là bản dịch hiển thị và phù hợp locale mới, cập nhật snapshot sau review. Nếu thay đổi phá vỡ hợp đồng sản phẩm, xử lý ở lớp format riêng hoặc điều chỉnh dữ liệu sản phẩm.
+If the difference is purely a display translation update suited to the new locale data, update snapshots after review. If the change breaks a product contract, handle it in a custom formatting layer or adjust product data.
 
-## 9. Ghi nhận môi trường để tái hiện lỗi
+## 9. Recording environment info to reproduce failures
 
-Khi test thất bại, log tối thiểu các thông tin sau:
+When a test fails, log at minimum the following details:
 
 - `Runtime.version()`.
 - `java.vendor`.
 - `java.vm.name`.
-- `java.locale.providers` nếu được đặt.
+- `java.locale.providers` if set.
 - `Locale.getDefault(Locale.Category.FORMAT)`.
-- Locale đầu vào thực tế của formatter.
-- Pattern hoặc `FormatStyle` được dùng.
-- `ZoneId` nếu định dạng một thời điểm có múi giờ.
-- Giá trị thời gian đầu vào và văn bản đầu ra.
+- Actual input locale of the formatter.
+- Pattern or `FormatStyle` used.
+- `ZoneId` if formatting a zoned instant.
+- Input time value and output text.
 
-Ví dụ helper chẩn đoán:
+Diagnostic helper example:
 
 ```java
 import java.time.ZoneId;
@@ -366,152 +366,152 @@ static void logLocaleEnvironment(Locale requestedLocale, ZoneId zone) {
 }
 ```
 
-Không có một system property công khai, ổn định để mọi vendor trả về chính xác phiên bản CLDR đang dùng. Với Oracle JDK, có thể đối chiếu dòng JDK với bảng phiên bản CLDR trong tài liệu `LocaleServiceProvider`. Với vendor khác, dùng thông tin phát hành của vendor.
+There is no public, stable system property across all vendors that returns the exact CLDR version in use. For Oracle JDK, you can cross-reference the JDK release line with the CLDR version table in the `LocaleServiceProvider` documentation. For other vendors, consult vendor release notes.
 
-Không dựa vào reflection tới lớp nội bộ như `sun.util.locale.provider.*` để đọc CLDR version. Đây là chi tiết triển khai nội bộ, không phải API công khai ổn định.
+Do not rely on reflection into internal classes such as `sun.util.locale.provider.*` to read the CLDR version. That is an internal implementation detail, not a stable public API.
 
-## 10. Kiểm tra cấu hình locale provider
+## 10. Checking locale provider configuration
 
-Trong CI và production, hãy xác minh ứng dụng không vô tình phụ thuộc vào cấu hình provider riêng trên máy lập trình viên.
+In CI and production, verify that the application does not accidentally depend on a custom provider setting on a developer's machine.
 
-### Mặc định hiện hành
+### Current default
 
-Với Oracle JDK hiện đại, provider mặc định là CLDR. Nếu không đặt `java.locale.providers`, có thể ghi log `<default>` và đối chiếu với tài liệu runtime.
+On modern Oracle JDKs, the default provider is CLDR. If `java.locale.providers` is unset, you can log `<default>` and check against the runtime documentation.
 
-Nếu ứng dụng chủ động sử dụng provider order:
+If the application actively sets a provider order:
 
 ```bash
 java -Djava.locale.providers=CLDR -jar application.jar
 ```
 
-Hãy đặt property ở command line hoặc cấu hình JVM của container/service. Property được đọc và cache khi dịch vụ locale khởi tạo; không thay đổi nó sau khi ứng dụng bắt đầu.
+Set the property on the command line or in the container/service JVM configuration. The property is read and cached when locale services initialize; do not change it after the application starts.
 
-### Khi có custom SPI provider
+### When using a custom SPI provider
 
-Chỉ dùng `SPI` khi sản phẩm thực sự sở hữu một locale service provider tùy chỉnh. Khi đó cần kiểm thử:
+Only use `SPI` when the product genuinely owns a custom locale service provider. In that case, test:
 
-- Provider được đóng gói và phát hiện đúng trong classpath/module path.
-- Thứ tự `SPI,CLDR` đúng với chủ đích.
-- Provider trả dữ liệu nhất quán cho locale mà nó tuyên bố hỗ trợ.
-- Hành vi fallback sang CLDR được kiểm tra.
-- Mỗi phiên bản provider có test và quy trình phát hành riêng.
+- Provider is packaged and discovered properly on the classpath/module path.
+- Order `SPI,CLDR` matches intent.
+- Provider returns consistent data for the locales it claims to support.
+- Fallback behavior to CLDR is tested.
+- Each provider release has its own tests and release process.
 
-Đối với ứng dụng thông thường, ưu tiên CLDR mặc định và truyền locale rõ ràng. Không thêm provider tùy chỉnh chỉ để giữ một snapshot cũ mà chưa đánh giá chi phí bảo trì.
+For typical applications, prefer default CLDR and pass locales explicitly. Do not add a custom provider just to preserve an old snapshot without evaluating maintenance costs.
 
-## 11. Kiểm thử nâng cấp JDK trong CI
+## 11. Testing JDK upgrades in CI
 
-Một pipeline có thể chạy cùng bộ test locale trên nhiều JDK:
+A pipeline can run the same locale test suite across multiple JDKs:
 
 ```mermaid
 flowchart TD
-    A["Commit / Pull Request"] --> B["Build một artifact"]
-    B --> C["Chọn ma trận JDK được hỗ trợ"]
-    C --> D["Chạy test locale trên mỗi JDK"]
-    D --> E["Lưu runtime metadata và snapshot"]
-    E --> F{"Test hành vi có đạt?"}
-    F -->|Không| G["Chặn pipeline và phân tích lỗi"]
-    F -->|Có| H["So sánh snapshot với baseline"]
-    H --> I{"Có khác biệt văn bản?"}
-    I -->|Không| J["Đạt kiểm thử locale"]
-    I -->|Có| K["Review khác biệt theo locale"]
-    K --> L{"Khác biệt được chấp nhận?"}
-    L -->|Không| M["Điều chỉnh sản phẩm hoặc formatter"]
-    L -->|Có| N["Cập nhật snapshot có kiểm soát"]
+    A["Commit / Pull Request"] --> B["Build single artifact"]
+    B --> C["Select supported JDK matrix"]
+    C --> D["Run locale tests on each JDK"]
+    D --> E["Save runtime metadata and snapshots"]
+    E --> F{"Behavioral tests pass?"}
+    F -->|No| G["Block pipeline and analyze failure"]
+    F -->|Yes| H["Compare snapshots with baseline"]
+    H --> I{"Any text differences?"}
+    I -->|No| J["Locale testing passed"]
+    I -->|Yes| K["Review differences by locale"]
+    K --> L{"Differences acceptable?"}
+    L -->|No| M["Adjust product or formatter"]
+    L -->|Yes| N["Update snapshots under control"]
     N --> J
 ```
 
-### Nguyên tắc chạy ma trận
+### Principles for running the matrix
 
-- Dùng cùng artifact và cùng dữ liệu đầu vào trên các JDK nếu mục tiêu là so sánh runtime.
-- Nếu build riêng cho từng JDK, ghi lại khác biệt build tool và dependency.
-- Truyền locale tường minh trong test.
-- Không để `HOST` hoặc default locale của agent CI làm thay đổi kết quả ngoài ý muốn.
-- Lưu báo cáo riêng cho từng JDK/vendor.
-- Chạy test trên runtime thực tế mà production sẽ dùng, không chỉ compiler JDK.
+- Use the same artifact and the same input data across JDKs if the goal is runtime comparison.
+- If building separately per JDK, record build tool and dependency differences.
+- Pass locales explicitly in tests.
+- Do not let `HOST` or the CI agent's default locale alter outputs unintentionally.
+- Save separate reports for each JDK/vendor.
+- Run tests on the actual runtime that production will use, not just the compiler JDK.
 
-Ví dụ cấu hình Maven/Surefire có thể chạy trong các job JDK riêng:
+Example Maven/Surefire configuration that can run in separate JDK jobs:
 
 ```bash
 mvn -B clean verify
 ```
 
-Lệnh này cần được chạy một lần trong mỗi job với `JAVA_HOME`/toolchain trỏ tới JDK tương ứng. Cấu hình ma trận cụ thể tùy hệ thống CI của dự án.
+This command needs to run once per job with `JAVA_HOME`/toolchain pointing to the respective JDK. Specific matrix configuration depends on the project's CI system.
 
-## 12. Xử lý thay đổi khi nâng JDK
+## 12. Handling changes during JDK upgrades
 
-Khi test locale thay đổi sau nâng cấp, xử lý theo thứ tự:
+When locale tests change after an upgrade, proceed in order:
 
-1. Xác nhận vendor, runtime version và provider order của hai môi trường.
-2. Xác nhận cùng locale, pattern, `ZoneId` và dữ liệu đầu vào.
-3. Xác định khác biệt đến từ CLDR, provider, default locale hay thay đổi mã ứng dụng.
-4. Kiểm tra thay đổi ảnh hưởng format, parse hay cả hai.
-5. Xem dữ liệu đã lưu có chứa chuỗi localized hay chỉ chứa kiểu thời gian chuẩn.
-6. Phân loại khác biệt là cập nhật hợp lệ, regression hoặc thay đổi hợp đồng.
-7. Cập nhật test/snapshot hoặc sửa sản phẩm theo kết luận đã review.
+1. Confirm vendor, runtime version, and provider order of both environments.
+2. Confirm identical locale, pattern, `ZoneId`, and input data.
+3. Determine whether the difference comes from CLDR, provider, default locale, or application code changes.
+4. Check whether the change affects formatting, parsing, or both.
+5. Check whether stored data contains localized strings or only canonical temporal types.
+6. Classify the difference as a valid update, regression, or contract change.
+7. Update tests/snapshots or fix the product according to the reviewed conclusion.
 
-### Nếu chuỗi localized cũ không parse được
+### If legacy localized strings fail to parse
 
-Đừng giả định rằng một chuỗi hiển thị từ JDK cũ sẽ parse ổn định bằng JDK mới. Dữ liệu locale có thể thay đổi tên, dấu phân cách và quy tắc.
+Do not assume a display string from an older JDK will parse reliably on a newer JDK. Locale data can change names, separators, and rules.
 
-Thiết kế bền vững:
+Resilient design:
 
-- Lưu `Instant`, `LocalDate`, `LocalTime`, `LocalDateTime` hoặc `ZonedDateTime` tùy ý nghĩa dữ liệu.
-- Nếu cần giữ ngôn ngữ lúc tạo văn bản, lưu locale tag như metadata riêng.
-- Dùng pattern/format đã xác định khi trao đổi giữa hệ thống.
-- Chỉ parse chuỗi localized ở biên giao diện, nơi locale đầu vào đã biết.
+- Store `Instant`, `LocalDate`, `LocalTime`, `LocalDateTime`, or `ZonedDateTime` depending on data semantics.
+- If you need to preserve the language used when generating text, store the locale tag as separate metadata.
+- Use well-defined patterns/formats when exchanging between systems.
+- Parse localized strings only at the UI boundary, where the input locale is known.
 
-Nếu hệ thống cũ đã lưu chuỗi localized, xây dựng migration có dữ liệu mẫu và quy tắc rõ ràng. Không đổi locale provider toàn JVM để né lỗi parse.
+If a legacy system has stored localized strings, build a migration with sample data and explicit rules. Do not switch JVM-wide locale providers to dodge parse errors.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to confirm |
 | --- | --- |
-| JDK | Đã kiểm thử trên tất cả JDK production được hỗ trợ chưa? |
-| Vendor | Đã ghi nhận vendor và version của runtime chưa? |
-| CLDR | Đã đánh giá khác biệt dữ liệu locale giữa baseline và JDK mới chưa? |
-| Locale | Đã bao phủ mọi locale sản phẩm cam kết chưa? |
-| Provider | Có phụ thuộc cấu hình provider không còn hỗ trợ không? |
-| Legacy | Đã loại `JRE`/`COMPAT` khỏi cấu hình hiện đại chưa? |
-| Day period | Đã kiểm tra các thời điểm đại diện và các ranh giới liên quan chưa? |
-| Parse | Có test chuỗi hợp lệ, sai locale và xung đột không? |
-| Snapshot | Mọi khác biệt văn bản đều được review trước khi cập nhật chưa? |
-| Metadata | Log có runtime, locale, provider, pattern và zone cần thiết chưa? |
-| Lưu trữ | Database/API lưu kiểu thời gian chuẩn thay vì văn bản localized chưa? |
-| CI | Ma trận JDK × locale có chạy tự động và lưu báo cáo chưa? |
+| JDK | Tested on all supported production JDKs? |
+| Vendor | Runtime vendor and version recorded? |
+| CLDR | Locale data differences evaluated between baseline and new JDK? |
+| Locale | All product-committed locales covered? |
+| Provider | No dependency on unsupported provider configurations? |
+| Legacy | `JRE`/`COMPAT` removed from modern configurations? |
+| Day period | Representative times and relevant boundaries tested? |
+| Parse | Tests for valid strings, wrong locale, and conflicts included? |
+| Snapshot | Every text difference reviewed before updating? |
+| Metadata | Logs include runtime, locale, provider, pattern, and zone? |
+| Storage | Database/API stores canonical temporal types instead of localized text? |
+| CI | JDK × locale matrix runs automatically and saves reports? |
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — Tạo ma trận locale
+### Exercise 1 — Create a locale matrix
 
-Chọn bốn locale mà ứng dụng cần hỗ trợ. Định dạng cùng một `LocalTime` bằng `h:mm a`, `h:mm B` và `h:mm BBBB`. Ghi lại khác biệt trên JDK đang dùng.
+Select four locales your application needs to support. Format the same `LocalTime` with `h:mm a`, `h:mm B`, and `h:mm BBBB`. Record differences on the current JDK.
 
-### Bài 2 — So sánh JDK
+### Exercise 2 — Compare JDKs
 
-Chạy cùng bộ test trên hai dòng JDK được tổ chức hỗ trợ. Lưu vendor, runtime version, provider order và đầu ra cho từng locale. Phân loại khác biệt.
+Run the same test suite on two JDK lines supported by your organization. Save vendor, runtime version, provider order, and output for each locale. Classify differences.
 
-### Bài 3 — Test round-trip
+### Exercise 3 — Round-trip testing
 
-Viết JUnit test format/parse cho nhiều locale và nhiều thời điểm. Kiểm tra dữ liệu giờ được giữ lại mà không yêu cầu chuỗi bản dịch giống nhau giữa các JDK.
+Write JUnit format/parse tests for multiple locales and multiple times. Verify time data is preserved without requiring identical translated strings across JDKs.
 
-### Bài 4 — Review snapshot
+### Exercise 4 — Snapshot review
 
-Tạo snapshot cho một locale. Thay JDK, tạo snapshot mới và xác định thay đổi nào là cập nhật dữ liệu locale, thay đổi nào là lỗi sản phẩm.
+Create a snapshot for one locale. Switch JDKs, create a new snapshot, and identify which changes are locale data updates and which are product bugs.
 
-### Bài 5 — Kiểm tra provider
+### Exercise 5 — Provider check
 
-Chạy ứng dụng với cấu hình provider mặc định. Kiểm tra log runtime và `java.locale.providers`; xác nhận test không phụ thuộc vào provider legacy `JRE`/`COMPAT`.
+Run the application with the default provider configuration. Inspect runtime logs and `java.locale.providers`; confirm tests do not rely on the legacy `JRE`/`COMPAT` provider.
 
-### Bài 6 — Thiết kế lưu trữ
+### Exercise 6 — Storage design
 
-Một hệ thống lưu chuỗi `3:30 in the afternoon` trong database rồi parse lại sau khi nâng JDK. Đề xuất cách lưu trữ và migration để tránh phụ thuộc dữ liệu locale.
+A system stores the string `3:30 in the afternoon` in a database and parses it back after a JDK upgrade. Propose a storage and migration design to avoid depending on locale data.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 27 — `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html) — provider hiện hành, cấu hình `java.locale.providers`, thời điểm property được đọc và bảng CLDR theo JDK.
-- [Java SE 25 — Internationalization Overview](https://docs.oracle.com/en/java/javase/25/intl/internationalization-overview.html) — CLDR là dữ liệu locale mặc định và các provider `CLDR`, `HOST`, `SPI`.
-- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252) — CLDR trở thành dữ liệu locale mặc định từ JDK 9.
-- [Oracle JDK Migration Guide — Migrate Away From the COMPAT Locale Data Provider](https://docs.oracle.com/en/java/javase/23/migrate/preparing-migration.html) — legacy `JRE`/`COMPAT` provider bị loại khỏi JDK 23.
-- [Oracle JDK Migration Guide — Be Aware of Changes to Locale Data](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html) — khác biệt dữ liệu locale và ảnh hưởng đến format/parse.
-- [Unicode CLDR — Releases](https://cldr.unicode.org/index/downloads) — thông tin phát hành và thay đổi dữ liệu CLDR.
+- [Java SE 27 — `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html) — current providers, `java.locale.providers` configuration, when the property is read, and CLDR table by JDK.
+- [Java SE 25 — Internationalization Overview](https://docs.oracle.com/en/java/javase/25/intl/internationalization-overview.html) — CLDR as default locale data and the `CLDR`, `HOST`, `SPI` providers.
+- [JEP 252 — Use CLDR Locale Data by Default](https://openjdk.org/jeps/252) — CLDR became default locale data in JDK 9.
+- [Oracle JDK Migration Guide — Migrate Away From the COMPAT Locale Data Provider](https://docs.oracle.com/en/java/javase/23/migrate/preparing-migration.html) — legacy `JRE`/`COMPAT` provider removed in JDK 23.
+- [Oracle JDK Migration Guide — Be Aware of Changes to Locale Data](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html) — locale data differences and impact on formatting/parsing.
+- [Unicode CLDR — Releases](https://cldr.unicode.org/index/downloads) — CLDR release info and data changes.
 
-**Nguyên tắc áp dụng:** Kiểm thử theo ma trận JDK và locale, truyền locale rõ ràng, ghi lại runtime/provider, review snapshot khi dữ liệu CLDR thay đổi và lưu thời gian bằng kiểu dữ liệu chuẩn. Dùng CLDR hiện hành; không dựa vào provider legacy đã bị loại bỏ.
+**Guiding principle:** Test across a JDK and locale matrix, pass locales explicitly, record runtime/provider details, review snapshots when CLDR data changes, and store times using standard temporal types. Use current CLDR; do not rely on removed legacy providers.

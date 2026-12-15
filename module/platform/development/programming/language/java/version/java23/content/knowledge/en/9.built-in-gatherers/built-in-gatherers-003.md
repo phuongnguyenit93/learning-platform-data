@@ -1,38 +1,38 @@
-# Bài toán phép biến đổi trung gian có trạng thái
+# The Problem of Stateful Intermediate Transformations
 
-Một số phép biến đổi trên Stream cần nhớ dữ liệu đã gặp trước đó. Ví dụ: gom giao dịch thành từng lô, tính tổng lũy kế, tạo trung bình trượt hoặc gọi một dịch vụ cho nhiều phần tử với số tác vụ đồng thời có giới hạn. Các thao tác như `map` và `filter` xử lý từng phần tử độc lập nên không biểu diễn trực tiếp được những bài toán này.
+Some transformations on a Stream need to remember previously encountered data. Examples include grouping transactions into batches, computing running totals, creating moving averages, or calling a service for multiple elements with a bounded number of concurrent tasks. Operations like `map` and `filter` process each element independently and therefore cannot directly express these problems.
 
-**Gatherer** mở rộng Stream bằng một loại phép biến đổi trung gian có thể giữ trạng thái, đệm dữ liệu, phát ra không hoặc nhiều kết quả cho mỗi phần tử, và thực hiện hành động khi kết thúc nguồn dữ liệu. Lớp `java.util.stream.Gatherers` cung cấp năm phép biến đổi dựng sẵn. API này được chuẩn hóa từ **JDK 24** theo JEP 485; các ví dụ trong bài dùng API ổn định của JDK 24 trở lên và đối chiếu theo Java SE 26. Không cần bật preview để sử dụng.
+**Gatherer** extends Stream with a kind of intermediate transformation that can maintain state, buffer data, emit zero or more results per element, and perform an action when the data source finishes. The `java.util.stream.Gatherers` class provides five built-in transformations. This API was standardized in **JDK 24** under JEP 485; the examples in this article use the stable API of JDK 24 and later and cross-reference Java SE 26. No preview flag is needed to use it.
 
-## 1. Khi nào phép biến đổi cần trạng thái?
+## 1. When Does a Transformation Need State?
 
-Một phép biến đổi trung gian có trạng thái giữ lại thông tin từ phần tử trước để quyết định cách xử lý phần tử tiếp theo. Có thể nhận ra yêu cầu này qua một số dạng bài toán:
+A stateful intermediate transformation retains information from previous elements to decide how to process the next element. This requirement can be recognized through several problem patterns:
 
-| Nhu cầu | Ví dụ | Kết quả mong muốn |
+| Need | Example | Desired Result |
 |---|---|---|
-| Gom theo số lượng cố định | Chia 8 bản ghi thành các lô, mỗi lô 3 bản ghi | `[1,2,3]`, `[4,5,6]`, `[7,8]` |
-| Nhìn lại một vùng dữ liệu gần nhất | Tính trung bình của 3 lần đo gần nhất | Cửa sổ trượt theo từng phần tử |
-| Tích lũy nhưng vẫn giữ từng mốc | Theo dõi tổng tiền sau mỗi giao dịch | `10, 25, 18, 40` |
-| Chỉ cần kết quả tổng hợp cuối cùng | Tính tổng hoặc ghép nội dung của toàn bộ nguồn | Một kết quả sau khi xử lý xong |
-| Chuyển đổi nhiều phần tử bằng tác vụ có chi phí chờ | Gọi dịch vụ lấy chi tiết cho từng mã sản phẩm | Kết quả theo thứ tự nguồn, với giới hạn tác vụ đồng thời |
+| Group by a fixed count | Split 8 records into batches of 3 records each | `[1,2,3]`, `[4,5,6]`, `[7,8]` |
+| Look back at a recent data window | Compute the average of the last 3 measurements | A sliding window per element |
+| Accumulate while keeping each milestone | Track total balance after each transaction | `10, 25, 18, 40` |
+| Need only a single final aggregated result | Sum or concatenate the contents of the entire source | One result after processing completes |
+| Transform multiple elements using waiting tasks | Call a service to fetch details for each product ID | Results in source order, with bounded concurrent tasks |
 
-Có thể dùng vòng lặp và biến tạm để giải quyết từng bài toán. Tuy nhiên, khi phép biến đổi cần nằm giữa các bước của một Stream pipeline, cách đó thường buộc phải tách pipeline, thu thập dữ liệu vào collection trung gian hoặc viết một lớp xử lý riêng. `Stream.gather(...)` cho phép biểu diễn trực tiếp bước này như một intermediate operation.
+Loops and temporary variables can solve each of these problems. However, when the transformation belongs between steps of a Stream pipeline, that approach often forces breaking up the pipeline, collecting data into an intermediate collection, or writing a custom processing class. `Stream.gather(...)` allows expressing this step directly as an intermediate operation.
 
-### Vị trí của gather trong pipeline
+### Position of `gather` in a Pipeline
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["filter / map"]
+    A["Data source"] --> B["filter / map"]
     B --> C["gather(Gatherers...)"]
-    C --> D["map / filter tiếp"]
+    C --> D["further map / filter"]
     D --> E["Terminal operation"]
 ~~~
 
-`gather` là một **stateful intermediate operation**: nó trả về một Stream mới và được thực thi khi terminal operation bắt đầu duyệt pipeline. Kết quả của Gatherer vẫn là một Stream nên có thể tiếp tục `map`, `filter`, `limit`, `toList` hoặc một terminal operation khác.
+`gather` is a **stateful intermediate operation**: it returns a new Stream and is executed when the terminal operation begins traversing the pipeline. The output of a Gatherer is still a Stream, so it can be followed by `map`, `filter`, `limit`, `toList`, or another terminal operation.
 
-## 2. Năm phép biến đổi dựng sẵn
+## 2. The Five Built-in Transformations
 
-Các phép biến đổi được gọi qua lớp `Gatherers`:
+The transformations are invoked through the `Gatherers` class:
 
 ~~~java
 import java.util.List;
@@ -40,19 +40,19 @@ import java.util.stream.Gatherers;
 import java.util.stream.Stream;
 ~~~
 
-| API | Dạng biến đổi | Dữ liệu trạng thái dùng để làm gì? |
+| API | Transformation Shape | What Is the State Data Used For? |
 |---|---|---|
-| `windowFixed(size)` | Nhiều phần tử thành một nhóm | Giữ phần tử cho đến khi đủ kích thước cửa sổ |
-| `windowSliding(size)` | Nhiều phần tử thành các nhóm chồng lấp | Giữ vùng dữ liệu gần nhất và dịch cửa sổ sau mỗi phần tử |
-| `fold(initial, folder)` | Nhiều phần tử thành một kết quả | Cập nhật một bộ tích lũy cho tới hết nguồn |
-| `scan(initial, scanner)` | Mỗi phần tử tạo một kết quả tích lũy | Giữ giá trị tích lũy và phát ra từng prefix |
-| `mapConcurrent(maxConcurrency, mapper)` | Mỗi phần tử tạo một kết quả | Điều phối các phép chuyển đổi đồng thời bằng virtual thread |
+| `windowFixed(size)` | Multiple elements into one group | Hold elements until the window size is reached |
+| `windowSliding(size)` | Multiple elements into overlapping groups | Keep the most recent data window and shift after each element |
+| `fold(initial, folder)` | Multiple elements into one result | Update an accumulator until the source ends |
+| `scan(initial, scanner)` | Each element produces an accumulated result | Maintain the accumulated value and emit each prefix |
+| `mapConcurrent(maxConcurrency, mapper)` | Each element produces one result | Coordinate concurrent transformations using virtual threads |
 
-Bốn phép đầu tiên trực tiếp giải quyết bài toán gom nhóm hoặc tích lũy theo lịch sử phần tử. `mapConcurrent` là phép biến đổi dựng sẵn dành cho việc thực thi mapper đồng thời có giới hạn; nó không phải một bộ tích lũy prefix hay cửa sổ dữ liệu.
+The first four directly solve grouping or accumulating problems based on element history. `mapConcurrent` is a built-in transformation for executing a mapper concurrently with a bound; it is not a prefix accumulator or data window.
 
-## 3. windowFixed: gom thành các cửa sổ cố định
+## 3. `windowFixed`: Grouping into Fixed Windows
 
-`Gatherers.windowFixed(windowSize)` chia các phần tử theo thứ tự gặp thành các nhóm có kích thước cố định. Mỗi phần tử thuộc đúng một nhóm.
+`Gatherers.windowFixed(windowSize)` splits elements in encounter order into groups of a fixed size. Each element belongs to exactly one group.
 
 ~~~java
 List<List<Integer>> batches =
@@ -63,17 +63,17 @@ List<List<Integer>> batches =
 System.out.println(batches);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[1, 2, 3], [4, 5, 6], [7, 8]]
 ~~~
 
-Nhóm cuối có thể ít phần tử hơn kích thước đã yêu cầu. Nếu nguồn rỗng, không có cửa sổ nào được phát ra.
+The last group may have fewer elements than the requested size. If the source is empty, no windows are emitted.
 
-### Bài toán thực tế: xử lý giao dịch theo lô
+### Practical Problem: Batch Transaction Processing
 
-Giả sử hệ thống nhận các mã giao dịch theo thứ tự và cần gửi từng lô 100 giao dịch đến một bước xử lý tiếp theo:
+Suppose a system receives transaction IDs in order and needs to send batches of 100 transactions to a downstream processing step:
 
 ~~~java
 List<List<Transaction>> batches =
@@ -82,7 +82,7 @@ List<List<Transaction>> batches =
                 .toList();
 ~~~
 
-Mỗi phần tử của `batches` là một nhóm tối đa 100 giao dịch. Nếu muốn xử lý ngay từng lô, có thể đặt thao tác xử lý ở sau Gatherer thay vì giữ toàn bộ kết quả trong một danh sách:
+Each element of `batches` is a group of up to 100 transactions. If you want to process each batch immediately, you can place the processing step after the Gatherer instead of holding all results in a list:
 
 ~~~java
 transactions.stream()
@@ -90,13 +90,13 @@ transactions.stream()
         .forEach(batch -> batchProcessor.process(batch));
 ~~~
 
-Các danh sách cửa sổ do API phát ra là **unmodifiable**. Không gọi `add`, `remove` hoặc `clear` trên chúng. Nếu bước tiếp theo cần thay đổi danh sách, hãy tạo một bản sao có thể sửa đổi, chẳng hạn `new ArrayList<>(batch)`.
+The window lists emitted by the API are **unmodifiable**. Do not call `add`, `remove`, or `clear` on them. If the next step needs to modify a list, make a modifiable copy, such as `new ArrayList<>(batch)`.
 
-Tham số `windowSize` phải lớn hơn 0; giá trị nhỏ hơn 1 gây `IllegalArgumentException`. Tài liệu API cũng lưu ý các cửa sổ có thể được cấp phát liên tiếp và sớm vì lý do hiệu năng. Chọn kích thước cửa sổ lớn không cần thiết có thể làm tăng mức dùng bộ nhớ trong quá trình đánh giá.
+The `windowSize` parameter must be greater than 0; a value less than 1 throws `IllegalArgumentException`. The API documentation also notes that windows may be allocated contiguously and eagerly for performance reasons. Choosing an unnecessarily large window size can increase memory usage during evaluation.
 
-## 4. windowSliding: cửa sổ trượt trên dữ liệu gần nhất
+## 4. `windowSliding`: Sliding Windows over Recent Data
 
-`Gatherers.windowSliding(windowSize)` tạo các nhóm chồng lấp. Khi có phần tử mới, cửa sổ bỏ phần tử cũ nhất và thêm phần tử mới vào cuối.
+`Gatherers.windowSliding(windowSize)` creates overlapping groups. When a new element arrives, the window drops the oldest element and appends the new element at the end.
 
 ~~~java
 List<List<Integer>> windows =
@@ -107,17 +107,17 @@ List<List<Integer>> windows =
 System.out.println(windows);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6]]
 ~~~
 
-Với cửa sổ kích thước 3, mỗi kết quả kế tiếp dịch đi một phần tử. Nếu nguồn rỗng thì không có cửa sổ. Nếu tổng số phần tử của nguồn nhỏ hơn kích thước cửa sổ, API phát ra duy nhất một cửa sổ chứa toàn bộ phần tử hiện có.
+With a window size of 3, each subsequent result shifts by one element. If the source is empty, there are no windows. If the total number of elements in the source is smaller than the window size, the API emits a single window containing all available elements.
 
-### Bài toán thực tế: trung bình trượt của cảm biến
+### Practical Problem: Sensor Moving Average
 
-Một hệ thống giám sát có thể muốn làm mượt dữ liệu nhiệt độ bằng trung bình của ba lần đo gần nhất:
+A monitoring system might want to smooth temperature readings using the average of the last three measurements:
 
 ~~~java
 record Reading(double temperature) {}
@@ -134,19 +134,19 @@ List<Double> movingAverages =
 System.out.println(movingAverages);
 ~~~
 
-Kết quả gần đúng:
+Approximate output:
 
 ~~~text
 [21.0, 22.333333333333332, 22.666666666666668]
 ~~~
 
-Mỗi cửa sổ được chuyển thành một giá trị trung bình bằng `map`. Bước tính toán này diễn ra sau khi Gatherer đã tạo nhóm, nên phần tính trung bình không cần tự quản lý lịch sử phần tử.
+Each window is converted into an average value using `map`. This calculation occurs after the Gatherer has created the groups, so the averaging logic does not need to manage element history itself.
 
-`windowSliding` cũng trả về các danh sách không thể sửa đổi. Tài liệu API không cam kết kiểu triển khai cụ thể hoặc khả năng tuần tự hóa của các danh sách này. Khi thu thập tất cả cửa sổ bằng `toList()`, cần tính đến việc terminal operation sẽ giữ lại toàn bộ các kết quả cửa sổ.
+`windowSliding` also returns unmodifiable lists. The API documentation makes no guarantees about the concrete implementation type or serializability of these lists. When collecting all windows with `toList()`, keep in mind that the terminal operation will retain all window results in memory.
 
-## 5. fold: tích lũy thành một kết quả cuối
+## 5. `fold`: Accumulating into a Single Final Result
 
-`Gatherers.fold(initial, folder)` thực hiện phép tích lũy có thứ tự. Supplier `initial` tạo giá trị ban đầu; hàm `folder` nhận bộ tích lũy hiện tại và phần tử kế tiếp, sau đó trả về trạng thái mới.
+`Gatherers.fold(initial, folder)` performs an ordered accumulation. The `initial` Supplier creates the starting value; the `folder` function receives the current accumulator and the next element, then returns the new state.
 
 ~~~java
 List<Integer> totals =
@@ -160,13 +160,13 @@ List<Integer> totals =
 System.out.println(totals);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [100]
 ~~~
 
-Nếu không có exception trong quá trình xử lý, `fold` chỉ phát ra một phần tử. Với nguồn rỗng, giá trị khởi tạo được phát ra như kết quả của phép fold:
+If no exception occurs during processing, `fold` emits only one element. For an empty source, the initial value is emitted as the result of the fold:
 
 ~~~java
 List<Integer> emptyTotal =
@@ -177,9 +177,9 @@ List<Integer> emptyTotal =
 // [0]
 ~~~
 
-### Dùng fold để xây dựng một báo cáo
+### Using `fold` to Build a Report
 
-Ví dụ ghép các dòng nhật ký thành một chuỗi:
+Example of joining log lines into a single string:
 
 ~~~java
 String report =
@@ -197,13 +197,13 @@ String report =
 System.out.println(report);
 ~~~
 
-Ở ví dụ này, `StringBuilder::new` tạo một bộ tích lũy mới cho mỗi lần thực thi Gatherer. Hàm `folder` cập nhật bộ tích lũy và trả lại chính đối tượng đó. Sau khi fold hoàn tất, kết quả được chuyển thành String rồi tiếp tục đi qua Stream pipeline.
+In this example, `StringBuilder::new` creates a fresh accumulator for each Gatherer execution. The `folder` function updates the accumulator and returns that same object. Once the fold finishes, the result is converted to a String and continues through the Stream pipeline.
 
-`fold` phù hợp khi chỉ cần kết quả tổng hợp cuối cùng. Đây là phép biến đổi trung gian nên kết quả vẫn là một phần tử của Stream; có thể tiếp tục xử lý nó trước terminal operation. Nếu mục tiêu chỉ là lấy một giá trị cuối cùng và không cần một Stream ở giữa, hãy cân nhắc các terminal operation như `reduce` hoặc `collect`.
+`fold` is suitable when only the final aggregated result is needed. Because it is an intermediate transformation, the result remains an element in the Stream; it can be processed further before the terminal operation. If the goal is simply to obtain a single final value without needing an intermediate Stream, consider terminal operations such as `reduce` or `collect`.
 
-## 6. scan: phát ra từng giá trị tích lũy
+## 6. `scan`: Emitting Each Accumulated Value
 
-`Gatherers.scan(initial, scanner)` cũng giữ một giá trị tích lũy, nhưng khác `fold` ở cách phát kết quả: sau mỗi phần tử đầu vào, nó phát ra giá trị tích lũy mới. Đây là phép **prefix scan**.
+`Gatherers.scan(initial, scanner)` also maintains an accumulated value, but differs from `fold` in how it emits results: after each input element, it emits the new accumulated value. This is a **prefix scan** operation.
 
 ~~~java
 List<Integer> runningTotals =
@@ -217,17 +217,17 @@ List<Integer> runningTotals =
 System.out.println(runningTotals);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [10, 7, 12, 20]
 ~~~
 
-Giá trị ban đầu `0` được dùng để tính prefix đầu tiên, nhưng bản thân nó không được phát ra như một phần tử độc lập. Nguồn có 4 phần tử thì ví dụ tạo 4 giá trị tích lũy. Nếu nguồn rỗng, không có giá trị prefix nào được phát ra.
+The initial value `0` is used to compute the first prefix, but is not itself emitted as a standalone element. With a source of 4 elements, the example produces 4 accumulated values. If the source is empty, no prefix values are emitted.
 
-### Bài toán thực tế: số dư sau mỗi giao dịch
+### Practical Problem: Balance After Each Transaction
 
-Với danh sách biến động số dư, có thể tạo chuỗi số dư sau từng giao dịch:
+Given a list of balance changes, you can produce the sequence of balances after each transaction:
 
 ~~~java
 List<Long> balances =
@@ -241,7 +241,7 @@ List<Long> balances =
 // [500, 380, 460, 430]
 ~~~
 
-Đầu ra có thể tiếp tục được lọc hoặc chuyển đổi, ví dụ tìm các mốc số dư thấp hơn ngưỡng:
+The output can continue to be filtered or transformed, for example finding balance milestones below a threshold:
 
 ~~~java
 List<Long> lowBalances =
@@ -253,11 +253,11 @@ List<Long> lowBalances =
 // [30]
 ~~~
 
-`scan` phù hợp cho dashboard, tiến độ xử lý, số dư, số lượng tích lũy và các phép tính mà mỗi trạng thái trung gian đều có ý nghĩa. Nếu chỉ cần tổng cuối cùng, `fold` tạo ít kết quả trung gian hơn.
+`scan` is suitable for dashboards, processing progress, account balances, cumulative counts, and calculations where every intermediate state is meaningful. If only the final total is needed, `fold` produces fewer intermediate results.
 
-## 7. mapConcurrent: chuyển đổi đồng thời có giới hạn
+## 7. `mapConcurrent`: Bounded Concurrent Transformation
 
-`Gatherers.mapConcurrent(maxConcurrency, mapper)` thực thi mapper đồng thời với số tác vụ tối đa được cấu hình, sử dụng virtual threads. API giữ thứ tự gặp của Stream trong kết quả, kể cả khi các tác vụ hoàn tất theo thứ tự khác nhau.
+`Gatherers.mapConcurrent(maxConcurrency, mapper)` executes the mapper concurrently up to the configured maximum number of tasks, using virtual threads. The API preserves the Stream's encounter order in the output, even if tasks complete in a different order.
 
 ~~~java
 List<ProductDetails> details =
@@ -269,68 +269,68 @@ List<ProductDetails> details =
                 .toList();
 ~~~
 
-Ví dụ này giới hạn tối đa 8 phép lấy chi tiết sản phẩm đang được xử lý đồng thời. Nếu yêu cầu cho mã sản phẩm thứ ba hoàn tất trước yêu cầu thứ hai, kết quả phát ra vẫn theo thứ tự của `productIds`.
+This example limits concurrent product detail fetches to at most 8 in flight. If the request for the third product ID completes before the second, the emitted results still follow the order of `productIds`.
 
-Phép biến đổi này hữu ích cho công việc có thời gian chờ như gọi HTTP, đọc dữ liệu từ dịch vụ khác hoặc truy vấn nguồn bên ngoài. Nó giúp tăng số yêu cầu đang chờ xử lý mà không cần tự xây dựng executor và hàng đợi tác vụ cho một bước map đơn giản.
+This transformation is useful for work involving waiting time such as HTTP calls, reading data from another service, or querying external sources. It helps increase the number of in-flight requests without manually building an executor and task queue for a simple map step.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- `maxConcurrency` phải lớn hơn 0; nếu nhỏ hơn 1, API ném `IllegalArgumentException`.
-- Mapper không được là `null`.
-- Kết quả giữ encounter order, không phải thứ tự hoàn tất tác vụ.
-- Khi downstream không còn cần kết quả, các tác vụ đang chạy được thử hủy theo cơ chế best-effort.
-- Nếu mapper hoàn tất bất thường cho một kết quả cần phát ra downstream, exception tương ứng được ném lại dưới dạng `RuntimeException`; các tác vụ còn lại sẽ được yêu cầu hủy.
-- Giới hạn concurrency nên phù hợp với quota và khả năng chịu tải của dịch vụ đích.
+- `maxConcurrency` must be greater than 0; if less than 1, the API throws `IllegalArgumentException`.
+- The mapper must not be `null`.
+- Results preserve encounter order, not task completion order.
+- When downstream no longer needs results, in-flight tasks are cancelled on a best-effort basis.
+- If a mapper completes abnormally for a result that needs to be emitted downstream, the corresponding exception is rethrown as a `RuntimeException`; the remaining tasks are requested to cancel.
+- The concurrency limit should match the target service's quota and load capacity.
 
-Mapper có thể chạy đồng thời trên nhiều virtual thread. Tránh cập nhật một biến mutable dùng chung bên trong mapper nếu không có cơ chế đồng bộ phù hợp. Tốt hơn là để mỗi lần gọi mapper tạo và trả về kết quả riêng, sau đó dùng các bước Stream tiếp theo để tổng hợp.
+The mapper may run concurrently across multiple virtual threads. Avoid updating a shared mutable variable inside the mapper without proper synchronization. It is better for each mapper invocation to create and return its own result, then use subsequent Stream steps to aggregate.
 
-## 8. Chọn đúng phép biến đổi
+## 8. Choosing the Right Transformation
 
-Có thể chọn nhanh theo dạng kết quả mong muốn:
+You can quickly choose based on the desired output shape:
 
-| Câu hỏi | Dùng API |
+| Question | Use API |
 |---|---|
-| Cần chia dữ liệu thành các lô rời nhau? | `windowFixed(size)` |
-| Cần các nhóm chồng lấp, nhìn lại N phần tử gần nhất? | `windowSliding(size)` |
-| Chỉ cần một kết quả tích lũy cuối cùng? | `fold(initial, folder)` |
-| Cần giá trị tích lũy sau từng phần tử? | `scan(initial, scanner)` |
-| Cần gọi mapper đồng thời với số tác vụ giới hạn và giữ thứ tự kết quả? | `mapConcurrent(maxConcurrency, mapper)` |
+| Need to split data into non-overlapping batches? | `windowFixed(size)` |
+| Need overlapping groups looking back at the last N elements? | `windowSliding(size)` |
+| Need only a single final accumulated result? | `fold(initial, folder)` |
+| Need the accumulated value after every element? | `scan(initial, scanner)` |
+| Need to call a mapper concurrently with bounded tasks and preserved result order? | `mapConcurrent(maxConcurrency, mapper)` |
 
-### fold, scan và reduce khác nhau thế nào?
+### How Do `fold`, `scan`, and `reduce` Differ?
 
-| API | Loại thao tác | Đầu ra |
+| API | Operation Type | Output |
 |---|---|---|
-| `Stream.reduce(...)` | Terminal operation | Một kết quả cuối, không còn Stream để nối tiếp |
-| `Gatherers.fold(...)` | Stateful intermediate operation | Một phần tử tổng hợp trong Stream |
-| `Gatherers.scan(...)` | Stateful intermediate operation | Một phần tử tích lũy cho mỗi phần tử đầu vào |
+| `Stream.reduce(...)` | Terminal operation | One final result, no Stream left to chain |
+| `Gatherers.fold(...)` | Stateful intermediate operation | One aggregated element inside a Stream |
+| `Gatherers.scan(...)` | Stateful intermediate operation | One accumulated element per input element |
 
-Nếu chỉ cần kết quả cuối cùng, terminal reduction thường đơn giản hơn. Nếu muốn đưa kết quả tổng hợp qua thêm các bước Stream, `fold` giữ nó trong pipeline. Nếu cần quan sát toàn bộ các mốc tích lũy, chọn `scan`.
+If you only need the final value, a terminal reduction is usually simpler. If you want to pass the aggregated result through additional Stream steps, `fold` keeps it in the pipeline. If you need to observe every accumulated milestone, choose `scan`.
 
-## 9. Thứ tự, song song và bộ nhớ
+## 9. Ordering, Parallelism, and Memory
 
-### Thứ tự xử lý
+### Processing Order
 
-Các phép cửa sổ dựa trên encounter order: thứ tự các phần tử mà nguồn Stream cung cấp. `fold` là phép tích lũy có thứ tự; `scan` tạo prefix theo thứ tự đó. Không đổi nguồn thành unordered nếu kết quả phụ thuộc vào lịch sử hoặc thứ tự phần tử.
+The window operations rely on encounter order: the order in which elements are supplied by the Stream source. `fold` is an ordered accumulation; `scan` produces prefixes in that order. Do not make the source unordered if results depend on element history or order.
 
-`mapConcurrent` có thể chạy mapper đồng thời nhưng vẫn giữ encounter order ở đầu ra. Điều này giúp bước tiếp theo nhận kết quả theo thứ tự đầu vào trong khi các tác vụ có thể hoàn tất không theo thứ tự.
+`mapConcurrent` can execute the mapper concurrently while still preserving encounter order in the output. This allows the next step to receive results in input order even while tasks may complete out of order.
 
-### Parallel Stream không tự động làm mọi Gatherer chạy song song
+### Parallel Streams Do Not Automatically Run Every Gatherer in Parallel
 
-Một Gatherer có thể có trạng thái riêng, bộ tích lũy, hàm tích hợp phần tử, hàm kết hợp các trạng thái và hàm kết thúc. Để xử lý một Gatherer theo kiểu chia nguồn thành các phân vùng rồi hợp nhất, cần có combiner đúng ngữ nghĩa. Gatherer dùng combiner mặc định chỉ được đánh giá tuần tự. Vì vậy, việc gọi `parallel()` trên nguồn không bảo đảm mọi phép Gatherer sẽ được phân vùng và chạy song song.
+A Gatherer can have its own state, accumulator, integrator function, state combiner function, and finisher function. To process a Gatherer by splitting the source into partitions and merging them, a semantically valid combiner is required. A Gatherer using the default combiner is evaluated only sequentially. Therefore, calling `parallel()` on the source does not guarantee that every Gatherer operation will be partitioned and run in parallel.
 
-`mapConcurrent` là trường hợp có cơ chế đồng thời riêng: mapper được thực thi bằng virtual threads với giới hạn `maxConcurrency`. Không cần biến toàn bộ Stream thành parallel stream chỉ để dùng giới hạn đồng thời này.
+`mapConcurrent` is a case with its own concurrency mechanism: the mapper is executed using virtual threads bounded by `maxConcurrency`. There is no need to turn the entire Stream into a parallel stream just to use this concurrency limit.
 
-### Quản lý bộ nhớ
+### Memory Management
 
-- `windowFixed` và `windowSliding` cần giữ dữ liệu để tạo cửa sổ; tránh chọn kích thước lớn hơn yêu cầu.
-- Các cửa sổ được trả về là danh sách không thể sửa đổi. Không phụ thuộc vào kiểu triển khai hoặc khả năng serialize của chúng.
-- Dùng `toList()` sẽ giữ toàn bộ kết quả trong bộ nhớ. Với nguồn lớn, cân nhắc xử lý từng cửa sổ ở downstream thay vì thu thập tất cả.
-- `fold` chỉ phát một kết quả tổng hợp, còn `scan` phát kết quả cho từng phần tử. Nếu không cần lịch sử prefix, dùng `fold` để tránh giữ các giá trị tích lũy trung gian ở bước thu thập cuối.
-- Với `mapConcurrent`, không đặt `maxConcurrency` quá cao so với quota dịch vụ, số kết nối hoặc bộ nhớ cần cho từng tác vụ.
+- `windowFixed` and `windowSliding` need to buffer data to form windows; avoid choosing a size larger than required.
+- Returned windows are unmodifiable lists. Do not rely on their concrete implementation type or serializability.
+- Using `toList()` holds all results in memory. For large sources, consider processing each window downstream rather than collecting all of them.
+- `fold` emits only one aggregated result, whereas `scan` emits a result for every element. If prefix history is not needed, use `fold` to avoid holding intermediate accumulated values in the final collection step.
+- With `mapConcurrent`, do not set `maxConcurrency` too high relative to service quotas, connection limits, or the memory required per task.
 
-## 10. Kết hợp Gatherer trong pipeline
+## 10. Composing Gatherers in a Pipeline
 
-Vì Gatherer là intermediate operation, có thể nối các bước trước và sau nó. Ví dụ: tạo cửa sổ 3 lần đo, tính trung bình mỗi cửa sổ rồi chỉ giữ các giá trị vượt ngưỡng:
+Because a Gatherer is an intermediate operation, steps can be chained before and after it. For example: create windows of 3 measurements, compute the average of each window, and keep only values above a threshold:
 
 ~~~java
 List<Reading> readings = List.of(
@@ -351,40 +351,39 @@ List<Double> highAverages =
                 .toList();
 ~~~
 
-Nhiều Gatherer cũng có thể được ghép bằng `andThen` để tạo một Gatherer kết hợp. Ví dụ, nếu hai Gatherer có kiểu đầu ra/đầu vào tương thích, `first.andThen(second)` kết nối đầu ra của bước đầu vào bước sau. Cách ghép này diễn đạt một chuỗi biến đổi như một đơn vị, nhưng không thay đổi ý nghĩa trạng thái của từng bước.
+Multiple Gatherers can also be composed using `andThen` to create a combined Gatherer. For instance, if two Gatherers have compatible output/input types, `first.andThen(second)` connects the output of the first step to the next. This composition expresses a chain of transformations as a single unit, without changing the stateful semantics of each step.
 
-## 11. Khi nào cần Gatherer tự định nghĩa?
+## 11. When Is a Custom Gatherer Needed?
 
-Các phép dựng sẵn đáp ứng những nhu cầu phổ biến: cửa sổ cố định, cửa sổ trượt, tích lũy cuối, prefix scan và map đồng thời. Nếu bài toán cần quy tắc trạng thái khác, ví dụ loại bỏ phần tử trùng liên tiếp, phát kết quả khi gặp ranh giới nhóm hoặc dừng đọc nguồn khi đạt ngưỡng, có thể cần tự định nghĩa `Gatherer`.
+The built-in operations cover common needs: fixed windows, sliding windows, final accumulation, prefix scan, and concurrent mapping. If a problem requires different stateful rules—such as deduplicating consecutive elements, emitting results upon encountering group boundaries, or stopping source consumption when a threshold is reached—you may need to define a custom `Gatherer`.
 
-Một Gatherer tự định nghĩa thường mô tả bốn thành phần:
+A custom Gatherer typically defines four components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `initializer()` | Tạo trạng thái riêng cho một lần xử lý |
-| `integrator()` | Nhận phần tử đầu vào, cập nhật trạng thái và có thể phát kết quả xuống downstream |
-| `combiner()` | Hợp nhất hai trạng thái khi phép biến đổi hỗ trợ xử lý song song |
-| `finisher()` | Phát kết quả còn lại hoặc thực hiện hành động cuối khi hết nguồn |
+| `initializer()` | Create private state for a single execution |
+| `integrator()` | Accept an input element, update state, and optionally emit results downstream |
+| `combiner()` | Merge two states when the transformation supports parallel processing |
+| `finisher()` | Emit remaining results or perform final actions when the source ends |
 
-Integrator có thể trả về `false` để báo rằng không cần nhận thêm phần tử đầu vào. Điều này hỗ trợ short-circuit, nhưng cần thiết kế cẩn thận nếu nguồn hoặc pipeline có thể được chia phân vùng. Không tự viết Gatherer chỉ để thay thế một trong năm phép dựng sẵn đã đáp ứng đúng yêu cầu.
+The integrator can return `false` to signal that no further input elements are needed. This supports short-circuiting, though it must be designed carefully if the source or pipeline may be partitioned. Do not write a custom Gatherer just to replace one of the five built-in operations that already meets the requirement.
 
-## 12. Checklist khi sử dụng
+## 12. Usage Checklist
 
-- [ ] Dùng JDK 24 trở lên; không bật preview cho Stream Gatherers.
-- [ ] Xác định kết quả cần là nhóm rời nhau, cửa sổ trượt, tổng cuối, prefix hay phép map đồng thời.
-- [ ] Chọn đúng kích thước cửa sổ và xử lý trường hợp nguồn rỗng hoặc ngắn hơn kích thước.
-- [ ] Không sửa trực tiếp các danh sách cửa sổ do API trả về.
-- [ ] Dùng Supplier để tạo trạng thái ban đầu mới cho mỗi lần đánh giá.
-- [ ] Chọn `fold` khi cần kết quả tổng hợp cuối và `scan` khi cần từng mốc tích lũy.
-- [ ] Không giả định `parallel()` tự động phân vùng mọi Gatherer; kiểm tra khả năng kết hợp trạng thái.
-- [ ] Đặt `mapConcurrent` theo giới hạn dịch vụ đích và không chia sẻ mutable state thiếu đồng bộ trong mapper.
-- [ ] Tránh thu thập tất cả cửa sổ hoặc kết quả lớn vào một collection khi có thể xử lý dần ở downstream.
+- [ ] Use JDK 24 or later; do not enable preview for Stream Gatherers.
+- [ ] Determine whether the desired output is disjoint batches, sliding windows, a final total, prefixes, or concurrent mapping.
+- [ ] Choose the right window size and handle cases where the source is empty or shorter than the window size.
+- [ ] Do not directly mutate window lists returned by the API.
+- [ ] Use a Supplier to create a fresh initial state for each evaluation.
+- [ ] Choose `fold` when only the final aggregated result is needed and `scan` when every accumulated milestone is needed.
+- [ ] Do not assume `parallel()` automatically partitions every Gatherer; check state-combining capability.
+- [ ] Configure `mapConcurrent` according to target service limits and do not share unsynchronized mutable state in the mapper.
+- [ ] Avoid collecting all windows or large results into a single collection when they can be processed incrementally downstream.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485)
 - [Gatherers — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html)
 - [Gatherer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html)
 - [Stream.gather — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer))
 - [Package java.util.stream — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
-

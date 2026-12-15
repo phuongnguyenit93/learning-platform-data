@@ -1,30 +1,30 @@
-# BodyHandlers.ofString và giải mã charset của HTTP Response trong Java 11
+# BodyHandlers.ofString and Charset Decoding of HTTP Responses in Java 11
 
-## Mục tiêu
+## Objectives
 
-Một HTTP response chứa **bytes**, còn một chương trình Java xử lý văn bản bằng **`String`** (UTF-16). Để chuyển bytes thành chữ tiếng Việt, JSON, HTML hoặc văn bản theo charset khác, HTTP Client phải **chọn đúng character encoding**. Nếu chọn sai, phản hồi vẫn có status 200 nhưng nội dung có thể thành chuỗi lỗi dấu (*mojibake*), chứa ký tự thay thế `U+FFFD` hoặc không khớp dữ liệu gốc.
+An HTTP response contains **bytes**, while a Java program processes text using **`String`** (UTF-16). To convert bytes into Vietnamese text, JSON, HTML, or text in another charset, the HTTP Client must **select the right character encoding**. If the wrong one is chosen, the response may still have status 200, yet the content turns into garbled characters (*mojibake*), contains replacement characters `U+FFFD`, or mismatches the original data.
 
-Java 11 cung cấp hai factory method thuộc `java.net.http.HttpResponse.BodyHandlers`:
+Java 11 provides two factory methods in `java.net.http.HttpResponse.BodyHandlers`:
 
-- **`BodyHandlers.ofString()`:** để handler chọn charset dựa trên **`Content-Type` của HTTP response**, mặc định UTF-8 khi không có charset được hỗ trợ.
-- **`BodyHandlers.ofString(Charset charset)`:** dùng **charset do ứng dụng chỉ định** để giải mã, không phụ thuộc giá trị charset được khai báo trong response.
+- **`BodyHandlers.ofString()`:** lets the handler choose the charset based on the **HTTP response `Content-Type`**, defaulting to UTF-8 when no supported charset is present.
+- **`BodyHandlers.ofString(Charset charset)`:** uses the **application-specified charset** for decoding, regardless of the charset declared in the response.
 
-Sau bài học bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Chọn overload phù hợp với hợp đồng API/server và giải thích chính xác đường đi **bytes → charset → `String`**.
-2. Phân biệt `Content-Type`/`charset` với `Accept`, `Content-Encoding`, kiểu Java `String` và charset nguồn của request.
-3. Kiểm thử UTF-8 với tiếng Việt và ký tự bổ sung, ISO-8859-1, UTF-16LE, thiếu header, charset không được hỗ trợ và header khai sai.
-4. Hiểu hành vi đối với body rỗng, BOM UTF-8, byte UTF-8 không hợp lệ và HTTP 404.
-5. Dùng `BodyHandlers.ofByteArray()` cùng `CharsetDecoder` khi muốn **kiểm chứng bytes và từ chối dữ liệu lỗi**, thay vì chấp nhận ký tự thay thế.
-6. Áp dụng cho cả `HttpClient.send` và `sendAsync`, tránh các API incubator/legacy không thuộc Java 11.
+1. Choose the right overload for the API/server contract and accurately explain the **bytes → charset → `String`** path.
+2. Distinguish `Content-Type`/`charset` from `Accept`, `Content-Encoding`, Java's `String` type, and the request's source charset.
+3. Test UTF-8 with Vietnamese and supplementary characters, ISO-8859-1, UTF-16LE, missing headers, unsupported charsets, and misdeclared headers.
+4. Understand behavior for empty bodies, UTF-8 BOM, invalid UTF-8 bytes, and HTTP 404.
+5. Use `BodyHandlers.ofByteArray()` together with `CharsetDecoder` when you want to **validate bytes and reject malformed data** instead of accepting replacement characters.
+6. Apply these to both `HttpClient.send` and `sendAsync`, avoiding incubator/legacy APIs outside Java 11.
 
-Nội dung dựa trên Javadoc Java SE 11 và các phiên bản JDK hiện hành; `BodyHandlers.ofString` là API công khai được hỗ trợ, không phải cơ chế đã lỗi thời.
+Content is based on the Java SE 11 Javadoc and current JDK versions; `BodyHandlers.ofString` is a supported public API, not a deprecated mechanism.
 
-## 1. HTTP response từ bytes đến Java String
+## 1. HTTP response from bytes to Java String
 
-### 1.1. Bytes, charset và String không đồng nhất
+### 1.1. Bytes, charset, and String are not the same
 
-Một HTTP response có thể gồm:
+An HTTP response may look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -34,28 +34,28 @@ Content-Length: 5
 Hello
 ~~~
 
-Header `Content-Type` mô tả **kiểu media** (ở đây `text/plain`) và có thể bao gồm tham số `charset` cho phần body. HTTP Client nhận bytes của body; muốn nhận `String` đúng, phải giải mã bytes theo charset phù hợp.
+The `Content-Type` header describes the **media type** (here `text/plain`) and may include a `charset` parameter for the body. The HTTP Client receives the body bytes; to obtain an accurate `String`, it must decode bytes using the appropriate charset.
 
-Ví dụ từ các bytes thực tế:
+Examples from actual bytes:
 
-| Nội dung mong muốn | Bytes | Charset đúng | Kết quả |
+| Intended content | Bytes | Correct charset | Result |
 | --- | --- | --- | --- |
-| `A` | `41` | UTF-8 hoặc ISO-8859-1 | `"A"` |
+| `A` | `41` | UTF-8 or ISO-8859-1 | `"A"` |
 | `é` | `C3 A9` | UTF-8 | `"é"` |
 | `é` | `E9` | ISO-8859-1 | `"é"` |
 | `ắ` | `E1 BA AF` | UTF-8 | `"ắ"` |
-| `🙂` (U+1F642) | `F0 9F 99 82` | UTF-8 | Một Unicode code point, hai UTF-16 code units |
+| `🙂` (U+1F642) | `F0 9F 99 82` | UTF-8 | One Unicode code point, two UTF-16 code units |
 
-Cùng một chữ **é** nhưng có cách mã hóa khác nhau. Nếu server gửi bytes `E9` theo ISO-8859-1 mà client đọc bằng UTF-8, byte đó không tạo một chuỗi UTF-8 hợp lệ đầy đủ. Ngược lại, nếu bytes UTF-8 của tiếng Việt bị đọc như ISO-8859-1, kết quả có thể là các chữ lạ dù mạng và HTTP đều hoạt động bình thường.
+The same letter **é** can be encoded differently. If the server sends byte `E9` in ISO-8859-1 and the client reads it as UTF-8, that byte does not form a valid complete UTF-8 sequence. Conversely, if UTF-8 bytes of Vietnamese text are read as ISO-8859-1, the result becomes strange characters even though the network and HTTP worked fine.
 
-**Không dùng `String.length()` để suy ra số bytes đã truyền.** `String.length()` đo UTF-16 code units; kích thước UTF-8 được xác định bằng `string.getBytes(StandardCharsets.UTF_8).length`. Một code point supplementary cần hai `char` trong Java nhưng thường là bốn bytes UTF-8.
+**Do not use `String.length()` to infer the number of bytes transmitted.** `String.length()` measures UTF-16 code units; UTF-8 byte length is determined via `string.getBytes(StandardCharsets.UTF_8).length`. A supplementary code point needs two `char`s in Java, yet typically four UTF-8 bytes.
 
-### 1.2. `BodyHandler<String>` và `BodySubscriber<String>`
+### 1.2. `BodyHandler<String>` and `BodySubscriber<String>`
 
-`HttpResponse.BodyHandlers.ofString(...)` tạo **`HttpResponse.BodyHandler<String>`**. Handler được HTTP Client sử dụng khi các header của response đã có để lựa chọn một `BodySubscriber<String>`; subscriber tiêu thụ bytes và hoàn thành kết quả ở dạng `String`.
+`HttpResponse.BodyHandlers.ofString(...)` creates an **`HttpResponse.BodyHandler<String>`**. The handler is invoked by the HTTP Client once response headers arrive to select a `BodySubscriber<String>`; the subscriber consumes bytes and completes the result as a `String`.
 
 ~~~java
-// Đoạn minh họa trong method có sẵn client/request.
+// Illustrative snippet inside a method with existing client/request.
 HttpResponse<String> response = client.send(
         request,
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -64,67 +64,67 @@ String body = response.body();
 int status = response.statusCode();
 ~~~
 
-Kiểu `T` của response phụ thuộc handler:
+The type `T` of the response depends on the handler:
 
-| Handler phản hồi | Kiểu kết quả | Ý nghĩa |
+| Response handler | Result type | Meaning |
 | --- | --- | --- |
-| `BodyHandlers.ofString()` | `HttpResponse<String>` | Giải mã text theo charset từ response/fallback. |
-| `BodyHandlers.ofString(UTF_8)` | `HttpResponse<String>` | Giải mã text bằng UTF-8 được chỉ định. |
-| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Giữ raw bytes, chưa giải mã thành text. |
-| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Đọc body theo stream; caller chịu trách nhiệm tiêu thụ/đóng. |
-| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Ghi bytes vào file thay vì giữ toàn bộ String trong heap. |
+| `BodyHandlers.ofString()` | `HttpResponse<String>` | Decodes text using charset from response or fallback. |
+| `BodyHandlers.ofString(UTF_8)` | `HttpResponse<String>` | Decodes text with explicitly specified UTF-8. |
+| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Keeps raw bytes without decoding into text. |
+| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Reads body as a stream; caller is responsible for consuming/closing. |
+| `BodyHandlers.ofFile(path)` | `HttpResponse<Path>` | Writes bytes to a file instead of holding the full String in heap. |
 
-Với `ofString`, khi `HttpResponse<String>` được trả về từ `send` hoặc future hoàn tất thành công với `sendAsync`, toàn bộ response body đã được đọc và chuyển thành String. Không cần tự gọi `InputStream.read` cho handler này.
+With `ofString`, when `HttpResponse<String>` returns from `send` or when the future completes normally with `sendAsync`, the entire response body has been read and converted to a `String`. There is no need to call `InputStream.read` yourself for this handler.
 
-Các BodyHandler dựng sẵn **không tự từ chối một response chỉ vì status 404/500**: status phải do ứng dụng kiểm tra riêng.
+Built-in BodyHandlers **do not automatically reject a response just because status is 404/500**: status must be checked separately by the application.
 
-## 2. Hai overload `ofString`: thứ tự ưu tiên charset
+## 2. Two `ofString` overloads: charset priority order
 
-### 2.1. `BodyHandlers.ofString()` — theo response `Content-Type`
+### 2.1. `BodyHandlers.ofString()` — following response `Content-Type`
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public static HttpResponse.BodyHandler<String> ofString()
 ~~~
 
-Theo Javadoc Java 11: body được giải mã bằng charset khai báo trong **`Content-Type` của response**. Nếu **không có header này hoặc charset không được hỗ trợ**, handler dùng **`StandardCharsets.UTF_8`**.
+Per Java 11 Javadoc: the body is decoded using the charset declared in the response's **`Content-Type`**. If **this header is absent or the charset is unsupported**, the handler uses **`StandardCharsets.UTF_8`**.
 
-Ví dụ nếu server gửi:
+For example, if the server sends:
 
 ~~~http
 Content-Type: text/plain; charset=ISO-8859-1
 ~~~
 
-và body chứa byte `E9` thì:
+and the body contains byte `E9`, then:
 
 ~~~java
 HttpResponse<String> response =
         client.send(request, HttpResponse.BodyHandlers.ofString());
-// Nếu server gửi byte E9 và khai ISO-8859-1,
-// body chứa đúng chữ "é".
+// If the server sends byte E9 and declares ISO-8859-1,
+// body contains the exact letter "é".
 ~~~
 
-Ngược lại, nếu server gửi:
+Conversely, if the server sends:
 
 ~~~http
 Content-Type: text/plain; charset=UTF-8
 ~~~
 
-thì handler giải mã theo UTF-8. Nếu response không có `Content-Type`, test Java 11 sẽ dùng UTF-8 fallback; điều đó **không chứng minh server thật gửi UTF-8**. Nếu server thực sự gửi Latin-1 nhưng bỏ header, text vẫn có thể hỏng.
+the handler decodes as UTF-8. If the response lacks `Content-Type`, Java 11 tests will use the UTF-8 fallback; that **does not prove the real server sent UTF-8**. If the server actually sent Latin-1 without the header, the text can still be corrupted.
 
-**Không tự suy ra `text/plain` luôn có charset mặc định giống mọi chuẩn HTTP hoặc quy ước riêng của một framework.** Đây là hợp đồng **cụ thể của Java `BodyHandlers.ofString()`**, không phải tuyên bố về mọi HTTP client.
+**Do not assume `text/plain` always has the same default charset across all HTTP standards or a particular framework's conventions.** This is the **specific contract of Java's `BodyHandlers.ofString()`**, not a claim about every HTTP client.
 
-### 2.2. `BodyHandlers.ofString(Charset)` — khóa một charset
+### 2.2. `BodyHandlers.ofString(Charset)` — locking in a charset
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public static HttpResponse.BodyHandler<String> ofString(
         Charset charset)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -132,55 +132,55 @@ HttpResponse<String> response = client.send(
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ~~~
 
-Với overload này, **charset được chỉ định được dùng để decode body**, kể cả khi response `Content-Type` ghi một charset khác.
+With this overload, **the specified charset is used to decode the body**, even when the response `Content-Type` states another charset.
 
-Điều này hữu ích khi bạn có **hợp đồng đáng tin cậy** rằng endpoint luôn gửi UTF-8, nhưng server bỏ header hoặc khai không đúng. Tuy nhiên, nếu phía server thực sự dùng Latin-1, ép UTF-8 sẽ khiến nội dung bị lỗi.
+This is useful when you have a **trusted contract** that the endpoint always sends UTF-8, yet the server omits the header or misdeclares it. However, if the server actually uses Latin-1, forcing UTF-8 will corrupt the content.
 
-Các charset chuẩn phổ biến trong Java 11:
+Common standard charsets in Java 11:
 
-- `StandardCharsets.UTF_8`: Unicode UTF-8, lựa chọn thường gặp cho JSON/text hiện đại.
-- `StandardCharsets.ISO_8859_1`: ánh xạ single-byte Latin-1.
-- `StandardCharsets.US_ASCII`: dữ liệu ASCII 7-bit.
-- `StandardCharsets.UTF_16LE` / `UTF_16BE`: Unicode UTF-16 theo endian cụ thể.
-- `StandardCharsets.UTF_16`: UTF-16 với cơ chế byte-order mark/fallback theo charset này.
+- `StandardCharsets.UTF_8`: Unicode UTF-8, the typical choice for modern JSON/text.
+- `StandardCharsets.ISO_8859_1`: single-byte Latin-1 mapping.
+- `StandardCharsets.US_ASCII`: 7-bit ASCII data.
+- `StandardCharsets.UTF_16LE` / `UTF_16BE`: Unicode UTF-16 with specific endianness.
+- `StandardCharsets.UTF_16`: UTF-16 with byte-order mark/fallback rules for that charset.
 
-Không tạo Charset bằng tên chuỗi không rõ nguồn nếu có sẵn hằng số trong `StandardCharsets`. Nếu cần hỗ trợ một giao thức bên ngoài quy định charset khác, kiểm tra `Charset.isSupported(...)` hoặc quản lý lỗi `UnsupportedCharsetException`, đồng thời kiểm thử với bytes thực.
+Do not construct a `Charset` from an arbitrary string name when a constant in `StandardCharsets` already exists. If you must support an external protocol specifying another charset, check `Charset.isSupported(...)` or handle `UnsupportedCharsetException`, and test with actual bytes.
 
-### 2.3. Bảng quyết định nhanh
+### 2.3. Quick decision table
 
-| Response body thực tế | Header `Content-Type` | Handler | Kết quả mong muốn |
+| Actual response body | `Content-Type` header | Handler | Expected result |
 | --- | --- | --- | --- |
-| UTF-8 có tiếng Việt | `charset=UTF-8` | `ofString()` | Đúng |
-| UTF-8 có tiếng Việt | Không có header | `ofString()` | Đúng nhờ fallback UTF-8 |
-| UTF-8 có tiếng Việt | `charset=X-NOT-SUPPORTED` | `ofString()` | Đúng nhờ fallback UTF-8 |
+| UTF-8 with Vietnamese text | `charset=UTF-8` | `ofString()` | Correct |
+| UTF-8 with Vietnamese text | No header | `ofString()` | Correct thanks to UTF-8 fallback |
+| UTF-8 with Vietnamese text | `charset=X-NOT-SUPPORTED` | `ofString()` | Correct thanks to UTF-8 fallback |
 | Latin-1 byte `E9` | `charset=ISO-8859-1` | `ofString()` | `é` |
-| Latin-1 byte `E9` | `charset=ISO-8859-1` | `ofString(UTF_8)` | Sai/ví dụ xuất hiện `U+FFFD` |
-| UTF-8 tiếng Việt | Server khai nhầm Latin-1 | `ofString()` | Mojibake do tin header |
-| UTF-8 tiếng Việt | Server khai nhầm Latin-1 | `ofString(UTF_8)` | Đúng khi hợp đồng thực tế bảo đảm UTF-8 |
-| UTF-16LE | `charset=UTF-16LE` | `ofString()` | Đúng |
-| Bytes bất kỳ | Bất kỳ | `ofByteArray()` | Giữ nguyên bytes, tự giải mã theo quy tắc ứng dụng |
+| Latin-1 byte `E9` | `charset=ISO-8859-1` | `ofString(UTF_8)` | Wrong / e.g., `U+FFFD` appears |
+| Vietnamese UTF-8 | Server misdeclares Latin-1 | `ofString()` | Mojibake from trusting header |
+| Vietnamese UTF-8 | Server misdeclares Latin-1 | `ofString(UTF_8)` | Correct when actual contract guarantees UTF-8 |
+| UTF-16LE | `charset=UTF-16LE` | `ofString()` | Correct |
+| Arbitrary bytes | Any | `ofByteArray()` | Preserves raw bytes; decode yourself per application rules |
 
-**Quan trọng:** trường hợp server **khai sai** charset là lỗi hợp đồng trao đổi dữ liệu. Đừng âm thầm «sửa» dựa trên một lần test rồi áp dụng toàn hệ thống; cần biết chính xác API, charset thực, ràng buộc và các trường hợp ngoại lệ.
+**Important:** a server **misdeclaring** its charset is a data-exchange contract bug. Do not silently "patch" it from one test and apply globally; verify the exact API, actual charset, constraints, and edge cases.
 
-## 3. `Content-Type`, `Content-Encoding` và các header khác
+## 3. `Content-Type`, `Content-Encoding`, and other headers
 
-### 3.1. `Content-Type` không phải `Content-Encoding`
+### 3.1. `Content-Type` is not `Content-Encoding`
 
-Một response có thể có:
+A response may have:
 
 ~~~http
 Content-Type: application/json; charset=UTF-8
 Content-Encoding: gzip
 ~~~
 
-- **`Content-Type`** cho biết **media type** và có thể chỉ ra **charset** của **văn bản sau khi đã giải mã content coding**.
-- **`Content-Encoding`** mô tả một phép biến đổi representation như gzip, là vấn đề **nén/giải nén**, không phải bảng mã ký tự.
-- **`Content-Length`** liên quan đến kích thước thông điệp theo framing, **không phải** số ký tự trong Java String.
-- Header `Accept-Charset` (nếu ứng dụng dùng) diễn tả một số khả năng chấp nhận từ phía client, **không thay đổi bytes server đã gửi** và không buộc `ofString()` tự chọn charset khác với header response.
+- **`Content-Type`** indicates the **media type** and may specify the **charset** of the **text after content coding has been decoded**.
+- **`Content-Encoding`** describes a representation transformation such as gzip, which is about **compression/decompression**, not character encoding.
+- **`Content-Length`** relates to framed message size, **not** the character count in a Java `String`.
+- `Accept-Charset` (if sent by an application) expresses client preferences, **does not alter the bytes the server already sent**, and does not make `ofString()` override the response header.
 
-Không kỳ vọng thay `BodyHandlers.ofString(UTF_8)` là đủ để giải quyết payload bị nén mà client chưa được cấu hình/triển khai phần content coding phù hợp. Phân biệt **giải nén bytes** và **giải mã bytes thành text**.
+Do not expect switching to `BodyHandlers.ofString(UTF_8)` to handle compressed payloads when the client has not implemented or configured the appropriate content-coding decompression. Distinguish **decompressing bytes** from **decoding bytes into text**.
 
-### 3.2. `Content-Type` không tự làm JSON thành object
+### 3.2. `Content-Type` does not turn JSON into an object
 
 ~~~java
 HttpResponse<String> result =
@@ -188,20 +188,20 @@ HttpResponse<String> result =
 String jsonText = result.body();
 ~~~
 
-Dù header là `application/json; charset=UTF-8`, `ofString` chỉ giải mã thành **String**, không parse JSON thành Map/record/domain object. JSON parsing là bước riêng, sử dụng parser phù hợp với hệ thống, kiểm tra schema và lỗi dữ liệu. Tương tự, `text/html` không tự được giải mã HTML entities; charset decoding và cú pháp nội dung là hai tầng khác nhau.
+Even if the header is `application/json; charset=UTF-8`, `ofString` only decodes into a **String**; it does not parse JSON into a `Map`, record, or domain object. JSON parsing is a separate step using a parser suitable for your system, checking schema and data errors. Likewise, `text/html` does not automatically decode HTML entities; charset decoding and content syntax are two different layers.
 
-Nếu endpoint có thể trả HTML khi lỗi thay vì JSON khi thành công, phải kiểm tra **`statusCode()`** và **`Content-Type`** trước khi parse dữ liệu nghiệp vụ.
+If an endpoint can return HTML on error instead of JSON on success, check **`statusCode()`** and **`Content-Type`** before parsing business data.
 
-## 4. Ví dụ Java 11 chạy độc lập: server cục bộ và 10 nhóm kiểm thử
+## 4. Standalone Java 11 example: local server and 10 test groups
 
-Chương trình sau không phụ thuộc API công khai ngoài Internet. Nó dùng:
+The following program does not depend on public APIs over the Internet. It uses:
 
-- `java.net.http.HttpClient` của **Java 11** để gửi GET và nhận response.
-- `com.sun.net.httpserver.HttpServer` của module JDK `jdk.httpserver` chỉ để **tạo server kiểm thử trên `127.0.0.1`**.
-- Các charset được cung cấp bởi `StandardCharsets`.
-- Các byte payload cố định để kiểm chứng trường hợp header đúng/sai, nội dung lỗi và quy tắc fallback.
+- `java.net.http.HttpClient` from **Java 11** to send GET requests and receive responses.
+- `com.sun.net.httpserver.HttpServer` from JDK module `jdk.httpserver` solely to **create a test server on `127.0.0.1`**.
+- Charsets provided by `StandardCharsets`.
+- Fixed byte payloads to verify valid/invalid headers, malformed content, and fallback rules.
 
-Tạo file **BodyStringCharsetDemo.java** với toàn bộ nội dung:
+Create the file **BodyStringCharsetDemo.java** with the complete contents:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -411,18 +411,18 @@ public class BodyStringCharsetDemo {
 }
 ~~~
 
-### Cách biên dịch và chạy
+### How to compile and run
 
-Tại thư mục chứa `BodyStringCharsetDemo.java`, dùng JDK 11 hoặc một JDK mới hỗ trợ target 11:
+In the directory containing `BodyStringCharsetDemo.java`, use JDK 11 or a newer JDK supporting target 11:
 
 ~~~bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 BodyStringCharsetDemo.java
 java --add-modules jdk.httpserver -cp . BodyStringCharsetDemo
 ~~~
 
-`jdk.httpserver` chỉ dùng để **mô phỏng server trong test**. Ứng dụng thật chỉ dùng HTTP Client thuộc module `java.net.http` không cần thêm module server này. Chương trình kiểm thử trên HTTP/1.1 loopback, cổng động (0), tránh phụ thuộc Internet. `HttpClient` được tái sử dụng; `ExecutorService` của server được tắt trong `finally`.
+`jdk.httpserver` is only used to **simulate the server in tests**. Real applications that only use the HTTP Client in module `java.net.http` do not need this server module. The program tests over HTTP/1.1 loopback on an ephemeral port (0), avoiding Internet dependencies. `HttpClient` is reused; the server's `ExecutorService` is shut down in `finally`.
 
-**Đầu ra khi toàn bộ assertion thành công:**
+**Output when all assertions pass:**
 
 ~~~text
 PASS UTF-8 declared charset
@@ -438,50 +438,50 @@ PASS sendAsync response decoding
 ALL CHARSET RESPONSE TESTS PASSED
 ~~~
 
-Các phép kiểm thử dùng `check(...)` ném `AssertionError` khi sai, không phụ thuộc cờ `-ea` của Java. `--release 11` bảo đảm cú pháp/API phù hợp Java 11 trong bước biên dịch; với sản phẩm phải chạy Java 11 thật, CI vẫn cần chạy thêm trên **runtime Java 11** chứ không chỉ biên dịch bằng JDK mới.
+The checks use `check(...)`, which throws `AssertionError` on failure without depending on Java's `-ea` flag. `--release 11` verifies Java 11 syntax/API compatibility at compile time; for products that must run on Java 11, CI should still test on a **Java 11 runtime** rather than only compiling with a newer JDK.
 
-### Các case khó mà chương trình chứng minh
+### Edge cases proved by the program
 
-**GET UTF-8:** endpoint `/utf8` gửi chuỗi tiếng Việt có dấu và ký tự `U+1F642` ngoài BMP; `ofString()` đọc đúng vì header chỉ định UTF-8.
+**GET UTF-8:** endpoint `/utf8` sends accented Vietnamese text and non-BMP character `U+1F642`; `ofString()` reads it properly because the header specifies UTF-8.
 
-**Latin-1:** endpoint `/latin1` trả byte `E9`, header `ISO-8859-1`. `ofString()` đọc đúng `café`, còn `ofString(UTF_8)` không thể giải mã byte `E9` đơn lẻ thành `é` và có ký tự thay thế.
+**Latin-1:** endpoint `/latin1` returns byte `E9` with header `ISO-8859-1`. `ofString()` reads `café` properly, while `ofString(UTF_8)` cannot decode a standalone `E9` byte as `é` and produces a replacement character.
 
-**Fallback:** endpoint `/no-header` không đặt `Content-Type`, còn `/unsupported` khai tên charset không tồn tại. Cả hai chứa UTF-8 thật nên `ofString()` đọc đúng nhờ fallback UTF-8.
+**Fallback:** endpoint `/no-header` omits `Content-Type`, and `/unsupported` declares a nonexistent charset name. Both contain real UTF-8 bytes so `ofString()` decodes them correctly via the UTF-8 fallback.
 
-**Header sai:** endpoint `/wrong` gửi bytes UTF-8 thật nhưng khai Latin-1. `ofString()` không thể tự biết ý định của server, vì thế đọc ra chuỗi khác. Overload cố định `ofString(UTF_8)` đọc đúng; `ofByteArray()` chứng minh raw bytes vốn không đổi.
+**Wrong header:** endpoint `/wrong` sends actual UTF-8 bytes yet declares Latin-1. `ofString()` cannot guess the server's intent, so it reads a different string. The fixed `ofString(UTF_8)` overload decodes accurately; `ofByteArray()` proves the raw bytes are unchanged.
 
-**UTF-16LE:** endpoint `/utf16le` gửi bytes của chữ `ắ` theo UTF-16LE và khai đúng charset. `ofString()` đọc đúng; cưỡng ép UTF-8 là sai.
+**UTF-16LE:** endpoint `/utf16le` sends the bytes of `ắ` in UTF-16LE and declares the right charset. `ofString()` reads it properly; forcing UTF-8 fails.
 
-**Body rỗng:** response không có byte body tương ứng với `String` rỗng `""`; điều này không đồng nghĩa HTTP request đã thất bại.
+**Empty body:** a response with zero body bytes corresponds to the empty `String` `""`; this does not mean the HTTP request failed.
 
-**Malformed UTF-8:** endpoint `/malformed` gửi bytes `C3 28` — là một dãy sai chuẩn UTF-8. `ofString(UTF_8)` của Java trong ví dụ biến dữ liệu lỗi thành `"\uFFFD("`; decoder có `CodingErrorAction.REPORT` phát hiện và báo lỗi.
+**Malformed UTF-8:** endpoint `/malformed` sends bytes `C3 28` — an invalid UTF-8 sequence. Java's `ofString(UTF_8)` in the example turns the malformed data into `"\uFFFD("`; a decoder with `CodingErrorAction.REPORT` detects and rejects it.
 
-**BOM:** endpoint `/bom` gửi `EF BB BF 41`, chuỗi thu được là `"\uFEFFA"`. `U+FEFF` là ký tự dữ liệu đầu chuỗi trong test này; không nên mặc định mọi phép giải mã UTF-8 đều tự xóa BOM.
+**BOM:** endpoint `/bom` sends `EF BB BF 41`, yielding `"\uFEFFA"`. `U+FEFF` is a leading character in the string in this test; do not assume every UTF-8 decoder strips the BOM automatically.
 
-**404:** endpoint `/not-found` trả HTTP 404 nhưng vẫn có body văn bản có dấu. Handler vẫn giải mã body; `statusCode()` được kiểm riêng.
+**404:** endpoint `/not-found` returns HTTP 404 yet still carries an accented text body. The handler still decodes the body; `statusCode()` is checked separately.
 
-**sendAsync:** `BodyHandlers.ofString(UTF_8)` dùng tương tự khi gửi bất đồng bộ; kiểu trả về là `CompletableFuture<HttpResponse<String>>`. Chương trình dùng `join()` để chờ kết quả ở cuối test, không phải lời khuyên chặn event loop của ứng dụng.
+**sendAsync:** `BodyHandlers.ofString(UTF_8)` works identically for asynchronous sends; the return type is `CompletableFuture<HttpResponse<String>>`. The program calls `join()` to wait at the end of the test, which is not advice to block an application event loop.
 
-## 5. Khi bytes không hợp lệ: replacement khác strict validation
+## 5. When bytes are invalid: replacement vs. strict validation
 
-### 5.1. Vì sao ký tự thay thế có thể xuất hiện?
+### 5.1. Why can replacement characters appear?
 
-Khi một decoder được cấu hình theo chế độ **REPLACE**, dãy byte không thể giải mã sẽ được thay bằng ký tự như `U+FFFD`. Điều này tạo một `String` để hiển thị nhưng **không bảo toàn bytes ban đầu**.
+When a decoder is configured in **REPLACE** mode, undecodable byte sequences are replaced with a character such as `U+FFFD`. This produces a displayable `String` but **does not preserve the original bytes**.
 
-Với dữ liệu ngắn:
+With short data:
 
 ~~~text
 bytes:      C3 28
-UTF-8:      C3 cần byte continuation, nhưng 28 là '('
+UTF-8:      C3 requires a continuation byte, but 28 is '('
 replacement: U+FFFD + '('
 Java String: "\uFFFD("
 ~~~
 
-Không nên dùng phép thử **«không có exception»** làm bằng chứng response body đúng charset. Khi có replacement, bản gốc có thể đã bị mất thông tin. Với API nhận văn bản chỉ để hiển thị, replacement đôi khi được chấp nhận theo chính sách; với chữ ký số, định danh, mã định tuyến, dữ liệu cấu hình hoặc nội dung phải khớp chính xác, **không nên chấp nhận im lặng**.
+Do not use **"no exception thrown"** as proof that a response body matches the charset. When replacement occurs, original information may already be lost. For APIs receiving text purely for display, replacement may be acceptable by policy; for digital signatures, identifiers, routing codes, configuration data, or content requiring exact matching, **do not accept it silently**.
 
-### 5.2. Nếu cần từ chối bytes lỗi, giữ raw bytes và dùng decoder strict
+### 5.2. If you need to reject malformed bytes, keep raw bytes and use a strict decoder
 
-Đoạn code độc lập về mặt thuật toán (đặt trong method có import phù hợp và `byte[] rawBytes` đã có):
+Algorithmically self-contained snippet (placed inside a method with appropriate imports and an existing `byte[] rawBytes`):
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -490,12 +490,12 @@ CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
 
 String strictText = decoder.decode(
         ByteBuffer.wrap(rawBytes)).toString();
-// Có thể ném CharacterCodingException khi dữ liệu không hợp lệ.
+// May throw CharacterCodingException when data is invalid.
 ~~~
 
-Đây là đoạn **minh họa**, không phải chương trình độc lập. Các lớp `CharsetDecoder`, `CodingErrorAction` và `CharacterCodingException` vẫn được hỗ trợ; cách này cho phép chọn policy rõ ràng thay vì trông chờ handler báo lỗi.
+This is an **illustrative snippet**, not a standalone program. `CharsetDecoder`, `CodingErrorAction`, and `CharacterCodingException` remain supported; this lets you enforce an explicit policy rather than hoping a handler fails.
 
-Lấy raw bytes:
+Retrieving raw bytes:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -503,51 +503,51 @@ HttpResponse<byte[]> response = client.send(
 byte[] rawBytes = response.body();
 ~~~
 
-Sau đó dùng decoder strict theo charset **được hợp đồng bên ngoài quy định**. Nếu response khai charset khác, phải xác minh chứ không tự dùng UTF-8 trong mọi tình huống. Với tệp rất lớn, không cần tải toàn bộ body vào RAM chỉ để decode; dùng luồng hoặc xử lý từng buffer và quản lý trạng thái decoder.
+Then run the strict decoder with the charset **mandated by the external contract**. If the response declares another charset, verify it rather than assuming UTF-8 in all situations. For very large files, do not load the entire body into RAM just to decode it; stream or process buffer by buffer while managing decoder state.
 
-**Khác biệt quan trọng:** ví dụ chuẩn của `ofString` có thể thay byte lỗi; `Files.readString(path, UTF_8)` lại có hợp đồng ném `IOException` cho byte malformed/unmappable. Không suy luận mọi API «bytes thành String» có cùng chính sách lỗi giải mã.
+**Important difference:** the standard `ofString` examples can replace invalid bytes; `Files.readString(path, UTF_8)` has a contract that throws `IOException` on malformed/unmappable bytes. Do not assume every "bytes to String" API shares the same decoding error policy.
 
-## 6. Cách xử lý server khai sai Content-Type
+## 6. How to handle a server misdeclaring Content-Type
 
-Khi hệ thống thực tế trả văn bản lỗi dấu, quy trình điều tra an toàn là:
+When a live system returns garbled characters, a safe investigation workflow is:
 
-1. **Ghi nhận `Content-Type` response** (bao gồm tham số charset) và status code, nhưng tránh log body có dữ liệu nhạy cảm.
-2. **Lấy raw bytes** bằng `BodyHandlers.ofByteArray()` trong môi trường kiểm thử hoặc chẩn đoán được cho phép.
-3. **So với byte mẫu theo giao thức**: ví dụ `"ắ".getBytes(UTF_8)` khác bytes theo UTF-16LE/charset khác.
-4. **Kiểm chính xác bên phát** đang serialize/encode thế nào; đừng chỉ sửa phép hiển thị của client.
-5. **Chọn policy:** tin header `ofString()` khi server chuẩn; cố định `ofString(UTF_8)` khi giao thức bảo đảm UTF-8; hoặc xử lý tùy theo `Content-Type`/validation khi hệ thống thực sự hỗ trợ nhiều charset.
-6. **Viết regression test** cho ít nhất một chuỗi ASCII, tiếng Việt có dấu, ký tự ngoài BMP và một byte lỗi/trường hợp header sai.
+1. **Record the response `Content-Type`** (including charset parameter) and status code, while avoiding logging bodies containing sensitive data.
+2. **Capture raw bytes** with `BodyHandlers.ofByteArray()` in an authorized test or diagnostic environment.
+3. **Compare against expected protocol bytes:** e.g., `"ắ".getBytes(UTF_8)` differs from UTF-16LE or another charset's bytes.
+4. **Verify how the sender** is actually serializing/encoding data, rather than merely patching client display logic.
+5. **Choose a policy:** trust the header with `ofString()` when the server is compliant; lock `ofString(UTF_8)` when the protocol guarantees UTF-8; or branch on `Content-Type`/validation when multiple charsets are genuinely supported.
+6. **Write regression tests** covering at least an ASCII string, accented Vietnamese text, a non-BMP character, and a malformed-byte/wrong-header case.
 
-Đừng «fix» mojibake bằng một chuỗi `new String(old.getBytes(...), ...)` áp dụng chung không có hợp đồng; khi dữ liệu đã bị thay thế bằng `U+FFFD`, nhiều thông tin gốc có thể đã mất và không thể phục hồi tin cậy.
+Do not "fix" mojibake with an ad-hoc `new String(old.getBytes(...), ...)` chain without a contract; once data has been replaced with `U+FFFD`, original information may already be lost and cannot be reliably recovered.
 
-### 6.1. Có nên tự xây `BodyHandler` theo header?
+### 6.1. Should you build a custom `BodyHandler` for headers?
 
-Nếu cần quy tắc phức tạp (ví dụ từ chối charset không hỗ trợ thay vì UTF-8 fallback), có thể tự tạo `HttpResponse.BodyHandler<T>` và chọn `BodySubscriber` theo `ResponseInfo.headers()` hoặc nhận bytes rồi validate riêng.
+If you need complex rules (such as rejecting unsupported charsets instead of falling back to UTF-8), you can build a custom `HttpResponse.BodyHandler<T>` and select a `BodySubscriber` from `ResponseInfo.headers()` or receive bytes and validate separately.
 
-Với phần lớn ứng dụng có một charset được quy định rõ, **`BodyHandlers.ofString(StandardCharsets.UTF_8)` đơn giản và dễ kiểm thử hơn**. Chỉ viết custom handler khi thật sự có yêu cầu vượt hợp đồng dựng sẵn, vì tự parse header/charset và xử lý lỗi sẽ mang thêm trách nhiệm bảo mật và tương thích.
+For most applications with a clearly specified charset, **`BodyHandlers.ofString(StandardCharsets.UTF_8)` is simpler and easier to test**. Only write a custom handler when requirements genuinely exceed the built-in contract, because parsing headers/charsets and handling errors yourself brings extra security and compatibility responsibilities.
 
-## 7. Bộ kiểm thử hồi quy nên có
+## 7. Regression test suite to include
 
-| Test | Fixture | Mong đợi |
+| Test | Fixture | Expectation |
 | --- | --- | --- |
-| Declared UTF-8 | Response có `charset=UTF-8`, tiếng Việt và emoji | `ofString()` == chuỗi chuẩn |
+| Declared UTF-8 | Response with `charset=UTF-8`, Vietnamese and emoji | `ofString()` == expected string |
 | Declared Latin-1 | `charset=ISO-8859-1`, byte `E9` | `ofString()` == `"é"` |
-| Fixed charset | Latin-1 header, handler `ofString(UTF_8)` | Không «tuân» header, có thể replacement |
-| No header | Không có `Content-Type`, bytes UTF-8 | `ofString()` fallback UTF-8 |
-| Unsupported charset | `charset=X-NOT-SUPPORTED`, bytes UTF-8 | Fallback UTF-8 |
-| Incorrect header | UTF-8 bytes, header ISO-8859-1 | `ofString()` sai, fixed UTF-8 đúng theo hợp đồng |
-| UTF-16LE | `charset=UTF-16LE` và bytes UTF-16LE | `ofString()` == chữ gốc |
-| Empty response | 0 byte | `body().equals("")` |
-| Malformed UTF-8 | `C3 28` | Replacement khi đọc text; strict decoder ném lỗi |
-| UTF-8 BOM | `EF BB BF 41` | Body chứa `U+FEFF` + `A` |
-| HTTP 404 | status 404 và text UTF-8 | Body vẫn được giải mã, kiểm status riêng |
-| sendAsync | Cùng URL, handler `ofString(UTF_8)` | Future có `HttpResponse<String>` đúng |
+| Fixed charset | Latin-1 header, `ofString(UTF_8)` handler | Does not "obey" header, may produce replacement |
+| No header | No `Content-Type`, UTF-8 bytes | `ofString()` falls back to UTF-8 |
+| Unsupported charset | `charset=X-NOT-SUPPORTED`, UTF-8 bytes | UTF-8 fallback |
+| Incorrect header | UTF-8 bytes, ISO-8859-1 header | `ofString()` wrong, fixed UTF-8 right per contract |
+| UTF-16LE | `charset=UTF-16LE` and UTF-16LE bytes | `ofString()` == original character |
+| Empty response | 0 bytes | `body().equals("")` |
+| Malformed UTF-8 | `C3 28` | Replacement when read as text; strict decoder throws error |
+| UTF-8 BOM | `EF BB BF 41` | Body contains `U+FEFF` + `A` |
+| HTTP 404 | status 404 and UTF-8 text | Body still decoded; check status separately |
+| sendAsync | Same URL, `ofString(UTF_8)` handler | Future produces correct `HttpResponse<String>` |
 
-Trong CI, nên kiểm **exact String** và raw byte fixtures khi có yêu cầu bảo toàn dữ liệu. Test theo mã `U+XXXX` tránh phụ thuộc font và trạng thái copy/paste. Dùng server loopback có cổng động thay vì thực hiện request ra một dịch vụ công khai dễ thay đổi.
+In CI, assert **exact String** and raw byte fixtures where data integrity is required. Writing tests with `U+XXXX` escapes avoids font and copy/paste issues. Use a loopback server on a dynamic port rather than making requests to mutable public services.
 
-## 8. Lưu ý vận hành và lỗi phổ biến
+## 8. Operational notes and common mistakes
 
-### 8.1. Đừng chặn event loop khi chọn `sendAsync`
+### 8.1. Do not block an event loop when choosing `sendAsync`
 
 ~~~java
 CompletableFuture<String> future =
@@ -562,95 +562,95 @@ CompletableFuture<String> future =
               });
 ~~~
 
-Đoạn minh họa này giữ chuỗi xử lý bất đồng bộ; chỉ gọi `future.join()` tại nơi ứng dụng thực sự cần đợi, như cuối một test hoặc command-line task. Nếu xử lý body mất nhiều CPU hoặc blocking, dùng executor thích hợp và không giả định callback luôn chạy trên một thread cố định.
+This illustrative snippet keeps the processing chain asynchronous; call `future.join()` only where the application genuinely needs to wait, such as at the end of a test or CLI task. If body processing is CPU-heavy or blocking, use an appropriate executor and do not assume callbacks always run on a fixed thread.
 
-### 8.2. `ofString` không phù hợp với mọi response
+### 8.2. `ofString` is not right for every response
 
-- **Binary:** ảnh, zip, PDF, protobuf... dùng `ofByteArray`, stream hoặc file; đừng giải mã tùy ý thành String.
-- **Văn bản khổng lồ:** `ofString` lưu toàn body vào bộ nhớ trước khi hoàn tất. Với dữ liệu lớn, cân nhắc `ofInputStream`, `ofLines` hoặc custom streaming subscriber, đồng thời quản lý việc tiêu thụ và đóng tài nguyên.
-- **Tài liệu JSON:** `ofString` giải mã body thành text nhưng **không parse JSON** và không xác minh cấu trúc.
-- **Body theo chunk:** `ofString` sẽ ghép dữ liệu thành một String; ứng dụng không cần tự ghép từng TCP packet, nhưng không được suy ra `Content-Length` luôn có sẵn.
-- **HTTP status lỗi:** `BodyHandlers` dựng sẵn chấp nhận body bất kể status; đừng đưa body 404 vào parser success mà không kiểm.
-- **Server không đáng tin:** một header charset sai hoặc charset hiếm có thể khiến text khác với mong đợi. Đặt giới hạn kích thước body và validate nội dung theo yêu cầu ứng dụng.
+- **Binary:** images, ZIPs, PDFs, protobufs... use `ofByteArray`, streams, or files; do not arbitrarily decode into a `String`.
+- **Huge text:** `ofString` stores the entire body in memory before completing. For large data, consider `ofInputStream`, `ofLines`, or a custom streaming subscriber while managing consumption and closing resources.
+- **JSON documents:** `ofString` decodes the body into text, **not** parsing JSON or verifying structure.
+- **Chunked bodies:** `ofString` assembles the data into one `String`; the application does not need to stitch TCP packets manually, yet cannot assume `Content-Length` is always present.
+- **Error HTTP statuses:** built-in `BodyHandlers` accept bodies regardless of status; do not feed a 404 body into a success parser without checking.
+- **Untrusted servers:** a wrong charset header or rare charset can make text differ from expectations. Set body size limits and validate content per application requirements.
 
-### 8.3. Những sai lầm cần tránh
+### 8.3. Mistakes to avoid
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Nghĩ `ofString()` **luôn** UTF-8. | Có thể dùng charset từ `Content-Type`. | Đọc Javadoc, kiểm header và fixture Latin-1. |
-| Nghĩ `ofString(UTF_8)` vẫn tuân `charset=ISO-8859-1`. | Overload này sử dụng charset truyền vào. | Chọn overload phù hợp hợp đồng API. |
-| Hiểu fallback UTF-8 là server chắc chắn gửi UTF-8. | Fallback chỉ là quyết định giải mã của Java. | Kiểm raw bytes/giao thức phía server. |
-| Dùng `new String(bytes)` dựa vào charset mặc định máy. | Dễ lệch môi trường/runtime. | Chỉ định `StandardCharsets.UTF_8` hoặc charset hợp đồng. |
-| Dùng `String.length()` làm số bytes HTTP. | UTF-16 khác UTF-8. | Dùng bytes và encoding xác định. |
-| Bắt mọi chuỗi có `U+FFFD` rồi khẳng định chắc chắn lỗi mạng. | Ký tự thay thế có thể đến từ decoder hoặc nằm sẵn trong nội dung hợp lệ. | So raw bytes, validate theo policy. |
-| Giải mã response nhị phân bằng `ofString`. | Có thể làm mất thông tin nhị phân. | Dùng `ofByteArray`/stream/file. |
-| Dùng `trim()` hoặc `strip()` trước khi test exact String. | Che lỗi mất khoảng trắng/newline. | So sánh chính xác body gốc. |
-| Không kiểm HTTP 4xx/5xx. | `ofString` vẫn trả text của lỗi. | Kiểm `statusCode()` độc lập. |
-| Giả định `ofString` tự giải nén và parse JSON. | Charset decoding không phải decompression/parsing. | Tách riêng tầng content coding và parser. |
-| Dùng `HttpClient.close()` khi compile `--release 11`. | `close()` được bổ sung sau Java 11. | Tuân API baseline, quản lý executor/stream mình tạo. |
-| Chỉ kiểm ASCII trong bài test. | Không phát hiện lỗi dấu và supplementary. | Fixture tiếng Việt, Latin-1, UTF-16LE và emoji. |
+| Thinking `ofString()` is **always** UTF-8. | It can use the charset from `Content-Type`. | Read Javadoc, check headers and Latin-1 fixtures. |
+| Thinking `ofString(UTF_8)` still follows `charset=ISO-8859-1`. | This overload uses the passed-in charset. | Pick the overload matching the API contract. |
+| Interpreting UTF-8 fallback as proof the server sent UTF-8. | Fallback is only Java's decoding choice. | Check raw bytes / server-side protocol. |
+| Using `new String(bytes)` relying on machine default charset. | Easily diverges across environments/runtimes. | Specify `StandardCharsets.UTF_8` or the contract charset. |
+| Using `String.length()` as HTTP byte count. | UTF-16 differs from UTF-8. | Use bytes and explicit encoding. |
+| Assuming every string with `U+FFFD` proves a network error. | Replacement characters may come from the decoder or legitimately exist in content. | Inspect raw bytes, validate per policy. |
+| Decoding binary responses with `ofString`. | Can lose binary data. | Use `ofByteArray`/stream/file. |
+| Calling `trim()` or `strip()` before exact String assertions. | Hides whitespace/newline loss. | Compare exact original body. |
+| Skipping HTTP 4xx/5xx checks. | `ofString` still returns error text. | Check `statusCode()` independently. |
+| Assuming `ofString` auto-decompresses and parses JSON. | Charset decoding is not decompression or parsing. | Separate content-coding and parsing layers. |
+| Using `HttpClient.close()` when compiling with `--release 11`. | `close()` was added after Java 11. | Stick to the baseline API; manage executors/streams you create. |
+| Testing only ASCII. | Misses accent/diacritic and supplementary-character bugs. | Test Vietnamese, Latin-1, UTF-16LE, and emoji fixtures. |
 
-## 9. Câu hỏi tự đánh giá
+## 9. Self-assessment questions
 
-**Câu 1.** Response có `Content-Type: text/plain; charset=ISO-8859-1` và body là byte `E9`. `BodyHandlers.ofString()` trả gì?
+**Question 1.** A response has `Content-Type: text/plain; charset=ISO-8859-1` and body byte `E9`. What does `BodyHandlers.ofString()` return?
 
-**Đáp án:** `"é"`, vì handler sử dụng charset của `Content-Type`.
+**Answer:** `"é"`, because the handler uses the charset from `Content-Type`.
 
-**Câu 2.** Với response đó, nếu dùng `BodyHandlers.ofString(StandardCharsets.UTF_8)` thì sao?
+**Question 2.** For that same response, what happens if you use `BodyHandlers.ofString(StandardCharsets.UTF_8)`?
 
-**Đáp án:** Handler giải mã bằng UTF-8 bất kể header; byte `E9` đơn lẻ không phải UTF-8 hợp lệ, trong ví dụ test được chuyển thành ký tự thay thế `U+FFFD`.
+**Answer:** The handler decodes with UTF-8 regardless of the header; a lone `E9` byte is not valid UTF-8 and in the test example is converted into replacement character `U+FFFD`.
 
-**Câu 3.** Response không có header `Content-Type`, nhưng bytes là UTF-8. `ofString()` chọn charset gì?
+**Question 3.** A response has no `Content-Type` header, but its bytes are UTF-8. Which charset does `ofString()` choose?
 
-**Đáp án:** UTF-8 fallback theo Javadoc Java 11.
+**Answer:** UTF-8 fallback per the Java 11 Javadoc.
 
-**Câu 4.** Nếu header khai charset không được hỗ trợ, `ofString()` luôn ném exception trước khi đọc body không?
+**Question 4.** If the header declares an unsupported charset, does `ofString()` always throw an exception before reading the body?
 
-**Đáp án:** Không. Theo hợp đồng dựng sẵn, charset không hỗ trợ dẫn đến **fallback UTF-8**. Điều đó không bảo đảm bytes server thật tương thích UTF-8.
+**Answer:** No. Per the built-in contract, an unsupported charset leads to **UTF-8 fallback**. That does not guarantee the server's actual bytes are UTF-8 compatible.
 
-**Câu 5.** Response chứa bytes UTF-8 của tiếng Việt, nhưng header khai sai Latin-1. Phương án nào an toàn?
+**Question 5.** A response contains UTF-8 bytes of Vietnamese text, but the header wrongly declares Latin-1. What is the safe approach?
 
-**Đáp án:** Xác minh hợp đồng/bytes của server, sửa header ở phía phát khi có thể. Chỉ cố định `ofString(UTF_8)` nếu endpoint thực sự cam kết gửi UTF-8; không đoán dựa vào một ví dụ ngắn.
+**Answer:** Verify the server's contract/bytes and fix the header on the sender side when possible. Only lock `ofString(UTF_8)` if the endpoint truly guarantees UTF-8; do not guess from one short example.
 
-**Câu 6.** `ofString()` có trả về bản gốc `byte[]` không?
+**Question 6.** Does `ofString()` return the original `byte[]`?
 
-**Đáp án:** Không, nó trả `String` đã được giải mã. Muốn kiểm bytes nguyên trạng, dùng `BodyHandlers.ofByteArray()`.
+**Answer:** No, it returns a decoded `String`. To inspect exact raw bytes, use `BodyHandlers.ofByteArray()`.
 
-**Câu 7.** Khi body chứa bytes UTF-8 không hợp lệ, làm sao yêu cầu chương trình **báo lỗi** thay vì dùng `U+FFFD`?
+**Question 7.** When a body contains invalid UTF-8 bytes, how do you make the program **report an error** instead of using `U+FFFD`?
 
-**Đáp án:** Nhận raw bytes bằng `ofByteArray()` và sử dụng `CharsetDecoder` đặt `CodingErrorAction.REPORT` cho `onMalformedInput`/`onUnmappableCharacter`.
+**Answer:** Receive raw bytes via `ofByteArray()` and use a `CharsetDecoder` configured with `CodingErrorAction.REPORT` for `onMalformedInput`/`onUnmappableCharacter`.
 
-**Câu 8.** `ofString()` có tự xử lý JSON hoặc coi HTTP 404 là exception nghiệp vụ không?
+**Question 8.** Does `ofString()` automatically parse JSON or treat HTTP 404 as a business exception?
 
-**Đáp án:** Không. Nó giải mã bytes thành text; parsing JSON và xử lý `statusCode()` là trách nhiệm tầng ứng dụng.
+**Answer:** No. It decodes bytes into text; JSON parsing and `statusCode()` handling are the application layer's responsibility.
 
-**Câu 9.** Tại sao `"🙂"` và UTF-8 bytes của nó có độ dài khác nhau?
+**Question 9.** Why do `"🙂"` and its UTF-8 bytes have different lengths?
 
-**Đáp án:** Ký tự U+1F642 dùng **2 UTF-16 code units** trong Java String nhưng **4 bytes UTF-8**. Không dùng `String.length()` làm kích thước payload.
+**Answer:** Character U+1F642 uses **2 UTF-16 code units** in a Java `String` but **4 UTF-8 bytes**. Do not use `String.length()` as payload size.
 
-**Câu 10.** Khi dùng `sendAsync(..., BodyHandlers.ofString(...))`, kiểu kết quả là gì?
+**Question 10.** When using `sendAsync(..., BodyHandlers.ofString(...))`, what is the return type?
 
-**Đáp án:** `CompletableFuture<HttpResponse<String>>`. Charset decoding của handler không đổi so với `send`; chỉ khác cách chờ/ghép xử lý phản hồi.
+**Answer:** `CompletableFuture<HttpResponse<String>>`. The handler's charset decoding does not change compared to `send`; only how the response is awaited/composed differs.
 
-## Checklist áp dụng
+## Application checklist
 
-- [ ] Biết phản hồi HTTP truyền **bytes** và Java nhận **String** thông qua charset decoding.
-- [ ] Phân biệt `ofString()` theo header với `ofString(Charset)` cố định.
-- [ ] Biết fallback **UTF-8** khi thiếu header hoặc charset không được hỗ trợ.
-- [ ] Kiểm tra raw bytes khi gặp mojibake, không áp dụng chuyển mã tùy tiện.
-- [ ] Phân biệt `Content-Type`, `Content-Encoding` và các thao tác parse dữ liệu.
-- [ ] Kiểm thử UTF-8 tiếng Việt, Latin-1, UTF-16LE, malformed bytes, BOM, body rỗng, 404 và `sendAsync`.
-- [ ] Nếu cần từ chối bytes không hợp lệ, sử dụng `ofByteArray` + `CharsetDecoder` với `CodingErrorAction.REPORT`.
-- [ ] Không dùng `ofString` cho binary/tệp quá lớn nếu nghiệp vụ yêu cầu streaming.
-- [ ] Chạy thành công `BodyStringCharsetDemo.java` bằng `javac --release 11 --add-modules jdk.httpserver`; stdout khớp ví dụ.
-- [ ] Biết rằng `ofString` không tự giải quyết mọi lỗi HTTP, JSON parsing hay charset từ server sai.
+- [ ] Know that HTTP responses transmit **bytes** and Java receives **String** via charset decoding.
+- [ ] Distinguish header-driven `ofString()` from fixed `ofString(Charset)`.
+- [ ] Know the **UTF-8** fallback when the header is missing or the charset is unsupported.
+- [ ] Inspect raw bytes when encountering mojibake rather than applying arbitrary transcoding.
+- [ ] Distinguish `Content-Type`, `Content-Encoding`, and data parsing steps.
+- [ ] Test Vietnamese UTF-8, Latin-1, UTF-16LE, malformed bytes, BOM, empty body, 404, and `sendAsync`.
+- [ ] When invalid bytes must be rejected, use `ofByteArray` + `CharsetDecoder` with `CodingErrorAction.REPORT`.
+- [ ] Avoid `ofString` for binary payloads or overly large files when streaming is required.
+- [ ] Run `BodyStringCharsetDemo.java` successfully with `javac --release 11 --add-modules jdk.httpserver`; stdout matches the example.
+- [ ] Know that `ofString` does not automatically handle HTTP errors, JSON parsing, or wrong server charsets.
 
-## Nguồn tham khảo chính thức
+## Official references
 
 1. [Java SE 11 — `HttpResponse.BodyHandlers`: `ofString()`, `ofString(Charset)`, `ofByteArray()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
-2. [Java SE 11 — `HttpResponse.BodySubscribers`: giải mã body thành String](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html)
-3. [Java SE 11 — `HttpClient`: `send` và `sendAsync`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-4. [Java SE 11 — `HttpHeaders`: truy xuất response headers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html)
-5. [Java SE 11 — `CharsetDecoder`: `REPORT`, `REPLACE` và malformed input](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html)
+2. [Java SE 11 — `HttpResponse.BodySubscribers`: decoding body to String](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html)
+3. [Java SE 11 — `HttpClient`: `send` and `sendAsync`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+4. [Java SE 11 — `HttpHeaders`: retrieving response headers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html)
+5. [Java SE 11 — `CharsetDecoder`: `REPORT`, `REPLACE`, and malformed input](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html)
 6. [Java SE 11 — `StandardCharsets`: UTF-8, ISO-8859-1, UTF-16LE](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html)
-7. [Java SE 26 — `HttpResponse.BodyHandlers`: đối chiếu API hiện vẫn được hỗ trợ](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
+7. [Java SE 26 — `HttpResponse.BodyHandlers`: reference for API that remains supported](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)

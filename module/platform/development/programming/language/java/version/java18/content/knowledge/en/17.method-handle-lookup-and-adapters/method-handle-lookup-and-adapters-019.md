@@ -1,56 +1,56 @@
-# Thực hành bộ gọi động nhỏ với public API, receiver được bind và chuyển đổi tham số tường minh
+# Practice Building a Small Dynamic Invoker With Public APIs, Bound Receivers, and Explicit Parameter Conversion
 
-> **Chương:** Lookup và adapter — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài thực hành xây dựng một *dynamic invoker* nhỏ bằng `MethodHandle`, chỉ truy cập các API `public` được Java SE công bố. Người học sẽ dùng `MethodHandles.publicLookup()` để tìm method, `bindTo()` để cố định receiver, `asType()` để đưa nhiều chữ ký về một dạng gọi chung, và `MethodHandles.filterArguments()` khi thực sự cần chuyển đổi tham số theo quy tắc do ứng dụng định nghĩa. Tất cả đều là API còn hỗ trợ từ Java 18 trên JDK hiện đại; không phụ thuộc Java internals hoặc cách mở quyền reflection lỗi thời.
+> **Chapter:** Lookup and Adapters — **Module:** `JAVA_VERSION_JAVA18`. This lab builds a small *dynamic invoker* using `MethodHandle`, accessing only `public` APIs published by Java SE. Learners will use `MethodHandles.publicLookup()` to find methods, `bindTo()` to bind receivers, `asType()` to unify multiple signatures into one common call shape, and `MethodHandles.filterArguments()` when application-defined parameter conversion is genuinely needed. All are supported APIs from Java 18 through modern JDKs, without relying on Java internals or legacy reflection access tricks.
 
-Giả sử một ứng dụng muốn đăng ký các thao tác nhỏ theo tên, chẳng hạn:
+Suppose an application wants to register small named operations, such as:
 
-- `tail`: lấy phần đuôi của chuỗi `"MethodHandle"` từ một vị trí `int`.
-- `repeat`: lặp lại chuỗi `"Ha "` một số lần.
-- `upper`: chuyển chuỗi `"chào java"` sang chữ hoa theo `Locale`.
-- `tailFromText`: nhận vị trí dưới dạng `String` như `"6"`, parse thành `int` rồi cắt chuỗi.
+- `tail`: returns the tail substring of `"MethodHandle"` starting at an `int` index.
+- `repeat`: repeats `"Ha "` a specified number of times.
+- `upper`: converts `"chào java"` to uppercase using a `Locale`.
+- `tailFromText`: accepts the index as a `String` like `"6"`, parses it to `int`, and slices the string.
 
-Có thể viết `switch` để gọi trực tiếp từng API. Nhưng bài này dùng dispatcher theo tên để luyện cách **tạo, bind và thích nghi** một method handle. Một thư viện triển khai handler/plugin có thể áp dụng mô hình tương tự, với điều kiện phải quản lý rõ các operation được cho phép và kiểu dữ liệu đầu vào.
+You could write a `switch` to call each API directly. Instead, this lesson uses a name-based dispatcher to practice **creating, binding, and adapting** method handles. A library implementing handlers or plugins can apply a similar model, provided it strictly governs permitted operations and input data types.
 
-Điểm quan trọng nhất: `MethodHandle` không phải một lệnh “gọi bất kỳ method nào bằng reflection”. Nó luôn có `MethodType` cụ thể; các adapter tạo **handle mới với chữ ký mới**. Bộ gọi động chỉ hoạt động ổn định khi hiểu rõ đường đi của dữ liệu và các conversion được hỗ trợ.
+The most important point: `MethodHandle` is not an instruction to "call any method via reflection." It always has a concrete `MethodType`; adapters produce **new handles with new signatures**. A dynamic invoker works reliably only when data flow and supported conversions are clearly understood.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng `publicLookup().findVirtual(...)` để lấy method handle cho public API của `String`.
-2. Đọc `MethodHandle.type()`, bao gồm receiver đứng đầu của instance method.
-3. Cố định receiver bằng `bindTo(...)` và quan sát cách tham số đầu biến mất khỏi chữ ký.
-4. Chuẩn hóa handle một tham số thành `(Object)Object` bằng `asType(...)`.
-5. Dùng `invokeExact` với descriptor chính xác sau khi chuẩn hóa.
-6. Tạo conversion tường minh `String → int` bằng `filterArguments(...)` thay vì giả định `asType` biết parse chuỗi.
-7. Phân biệt lỗi lookup, lỗi ghép adapter, lỗi conversion và lỗi do method đích ném.
-8. Thiết kế allowlist nhỏ cho public API và biết ranh giới của mô hình khi đưa vào production.
+1. Use `publicLookup().findVirtual(...)` to obtain method handles for `String`'s public API.
+2. Read `MethodHandle.type()`, including an instance method's leading receiver.
+3. Bind the receiver with `bindTo(...)` and observe how the first parameter disappears from the signature.
+4. Normalize single-parameter handles to `(Object)Object` using `asType(...)`.
+5. Call `invokeExact` with the exact normalized descriptor.
+6. Build an explicit `String → int` conversion using `filterArguments(...)` instead of assuming `asType` knows how to parse strings.
+7. Separate lookup errors, adapter-assembly errors, conversion errors, and exceptions thrown by target methods.
+8. Design a small allowlist for public APIs and understand the model's boundaries in production.
 
-## 2. Sơ đồ bộ gọi động
+## 2. Diagram of the Dynamic Invoker
 
-Mỗi operation được đăng ký bằng một tên và một method handle. Khi caller gửi tên operation cùng dữ liệu, dispatcher lấy đúng adapter đã đăng ký rồi gọi với chữ ký chung `(Object)Object`.
+Each operation is registered under a name and a method handle. When a caller passes an operation name and argument, the dispatcher retrieves the registered adapter and invokes it with the common `(Object)Object` signature.
 
 ```mermaid
 flowchart TD
-    A["Tên operation + một đối số Object"] --> B{"Có trong allowlist?"}
-    B -- "Không" --> X["Từ chối: unknown operation"]
-    B -- "Có" --> C["Handle chung: (Object)Object"]
-    C --> D{"Adapter tiền xử lý?"}
+    A["Operation name + one Object argument"] --> B{"In allowlist?"}
+    B -- "No" --> X["Reject: unknown operation"]
+    B -- "Yes" --> C["Common handle: (Object)Object"]
+    C --> D{"Preprocessing adapter?"}
     D -- "tailFromText" --> E["filterArguments: String -> int"]
-    D -- "tail / repeat / upper" --> F["asType: cast hoặc unbox"]
-    E --> G["Handle đã bind receiver"]
+    D -- "tail / repeat / upper" --> F["asType: cast or unbox"]
+    E --> G["Receiver-bound handle"]
     F --> G
     G --> H["String public API"]
-    H --> I["Trả giá trị qua adapter: Object"]
+    H --> I["Return value through adapter: Object"]
 ```
 
-Chủ đích ở đây là **adapter được xây trước**, không dò tìm method bằng tên tùy ý ở mỗi request. Các thao tác được đăng ký có giới hạn và có chữ ký đã kiểm tra.
+The intent here is **building adapters upfront**, not searching for methods by arbitrary names on every request. Registered operations are bounded and have pre-verified signatures.
 
-## 3. Lookup an toàn: public API thay vì deep reflection
+## 3. Safe Lookup: Public APIs Instead of Deep Reflection
 
-`MethodHandles.publicLookup()` tạo một `Lookup` có quyền tối thiểu. Nó chỉ tìm được các member `public` của các class `public` thuộc package được **export không điều kiện**. Vì vậy, nó thích hợp khi muốn chia sẻ method handles tới những người gọi không có đặc quyền truy cập vào class nội bộ.
+`MethodHandles.publicLookup()` creates a `Lookup` with minimal privileges. It finds only `public` members of `public` classes in **unconditionally exported** packages. Thus it fits well when exposing method handles to callers that should have no privileges to internal classes.
 
-Ví dụ public API:
+Public API example:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.publicLookup();
@@ -61,56 +61,56 @@ MethodHandle substring = lookup.findVirtual(
         MethodType.methodType(String.class, int.class));
 ```
 
-`String` là public type trong package `java.lang` thuộc module `java.base`, được export công khai. Method `substring(int)` là public. Không cần `setAccessible(true)`, `privateLookupIn`, `--add-opens` hoặc `--add-exports`.
+`String` is a public type in package `java.lang` of module `java.base`, which is publicly exported. `substring(int)` is public. No `setAccessible(true)`, `privateLookupIn`, `--add-opens`, or `--add-exports` is needed.
 
-Ngược lại, nếu muốn truy cập private field của một class hoặc package không export, `publicLookup` sẽ không “tự bỏ qua” module encapsulation. Tùy loại truy cập và lookup context, `findVirtual`/`findStatic` có thể báo `IllegalAccessException` hoặc `NoSuchMethodException`. Bài này cố ý không thực hiện kiểu truy cập đó.
+Conversely, if you try to access a private field or a non-exported package, `publicLookup` will not "ignore" module encapsulation. Depending on access kind and lookup context, `findVirtual`/`findStatic` throws `IllegalAccessException` or `NoSuchMethodException`. This lesson deliberately avoids such access.
 
-### 3.1. Chọn đúng `MethodType` khi lookup
+### 3.1. Choosing the Right `MethodType` During Lookup
 
-`findVirtual` yêu cầu một `MethodType` mô tả kiểu trả về và **những tham số được khai báo trong method**, không kèm receiver. Chẳng hạn:
+`findVirtual` expects a `MethodType` describing the return type and **parameters declared by the method**, without the receiver. For example:
 
 ```java
 MethodType.methodType(String.class, int.class)
 ```
 
-là mô tả của `String.substring(int)`. Nhưng **handle nhận được** có receiver đứng đầu:
+describes `String.substring(int)`. However, the **resulting handle** places the receiver first:
 
 ```text
 String.substring(int)  -> String
 findVirtual handle     -> (String,int)String
 ```
 
-Nếu bạn truyền `MethodType.methodType(String.class, String.class, int.class)` cho `findVirtual(String.class,"substring",...)`, lookup sẽ tìm sai chữ ký Java và có thể ném `NoSuchMethodException`. Receiver là tham số của *handle*, không phải tham số khai báo của *method* khi tra cứu.
+If you pass `MethodType.methodType(String.class, String.class, int.class)` to `findVirtual(String.class,"substring",...)`, the lookup searches for the wrong Java signature and can throw `NoSuchMethodException`. The receiver is a *handle* parameter, not a declared *method* parameter during lookup.
 
-## 4. Bind receiver: từ instance method sang phép gọi trên một đối tượng cố định
+## 4. Binding the Receiver: From Instance Method to Fixed-Object Invocation
 
-Sau `findVirtual`, handle có kiểu `(String,int)String`. Nếu dispatcher luôn cắt chuỗi `"MethodHandle"`, ta có thể cố định receiver:
+After `findVirtual`, the handle has type `(String,int)String`. If the dispatcher always slices `"MethodHandle"`, we can bind the receiver:
 
 ```java
 MethodHandle tail = substring.bindTo("MethodHandle");
 ```
 
-Kết quả:
+Result:
 
 ```text
 before bindTo: (String,int)String
 after  bindTo: (int)String
 ```
 
-Lời gọi `tail` không còn cần truyền chuỗi receiver; chỉ nhận vị trí bắt đầu:
+Calling `tail` no longer requires passing the receiver string; it takes only the start index:
 
 ```java
 String result = (String) tail.invokeExact(6);
 System.out.println(result); // Handle
 ```
 
-`bindTo` không thực thi target, chỉ tạo **method handle mới**. Handle `substring` ban đầu vẫn giữ kiểu và hành vi cũ, vì method handles là immutable.
+`bindTo` does not execute the target; it only creates a **new method handle**. The original `substring` handle keeps its old type and behavior because method handles are immutable.
 
-### 4.1. Vì sao `bindTo` không bind được tùy ý tham số primitive?
+### 4.1. Why Cannot `bindTo` Arbitrarily Bind Primitive Parameters?
 
-`bindTo(Object value)` chỉ cố định **tham số tham chiếu đứng đầu** của handle. Nếu tham số đầu là primitive `int`, không thể dùng `bindTo` để cố định nó như một primitive argument; thay vào đó dùng `MethodHandles.insertArguments`.
+`bindTo(Object value)` fixes only a handle's **leading reference parameter**. If the first parameter is primitive `int`, `bindTo` cannot bind it as a primitive argument; use `MethodHandles.insertArguments` instead.
 
-Ví dụ:
+Example:
 
 ```java
 // tail.type() == (int)String
@@ -121,27 +121,27 @@ MethodHandle fixedTail = MethodHandles.insertArguments(
 String result = (String) fixedTail.invokeExact();
 ```
 
-`insertArguments` có thể cố định tham số ở vị trí được chỉ định, gồm cả primitive (với giá trị boxed thích hợp), chứ không bị giới hạn ở reference parameter đứng đầu như `bindTo`.
+`insertArguments` can bind parameters at specified positions, including primitives (via compatible boxed values), rather than being limited to a leading reference parameter like `bindTo`.
 
-### 4.2. Receiver bind không phải receiver động
+### 4.2. Bound Receivers Are Not Dynamic Receivers
 
-Khi đã `bindTo("MethodHandle")`, operation `tail` gắn với đúng chuỗi đó. Nếu muốn cắt một chuỗi bất kỳ do caller truyền vào, **không bind receiver**, mà đăng ký một handle có hai đối số hoặc xây API với receiver động.
+Once you call `bindTo("MethodHandle")`, `tail` is tied to that exact string. To slice an arbitrary string passed by the caller, **do not bind the receiver**; register a two-argument handle or design an API accepting a dynamic receiver.
 
-Bài học chọn receiver cố định để minh họa `bindTo` và đơn giản hóa dispatcher thành mô hình mỗi operation nhận đúng một đối số. Trong ứng dụng thực tế, hãy quyết định rõ receiver nên được bind hay được caller truyền vào.
+This lesson binds a fixed receiver to illustrate `bindTo` and keep the dispatcher simple as a one-argument-per-operation model. In real applications, decide explicitly whether the receiver should be bound or supplied by callers.
 
-## 5. Chuẩn hóa nhiều chữ ký thành một giao diện gọi
+## 5. Normalizing Multiple Signatures Into One Invocation Interface
 
-Ba handle sau khi bind receiver đều còn một tham số:
+After binding receivers, all three handles take one parameter:
 
-| Operation | API được lookup | Handle sau `bindTo` |
+| Operation | Looked-Up API | Handle After `bindTo` |
 |---|---|---|
 | `tail` | `String.substring(int)` | `(int)String` |
 | `repeat` | `String.repeat(int)` | `(int)String` |
 | `upper` | `String.toUpperCase(Locale)` | `(Locale)String` |
 
-Nếu dispatcher nhận một `Object` rồi gọi các handle trực tiếp bằng `invokeExact`, call-site descriptor sẽ là `(Object)Object`, **không trùng** bất cứ kiểu nào trong bảng trên. Đó không phải vì giá trị runtime sai; mà vì `invokeExact` kiểm tra chính xác kiểu tĩnh của đối số và kiểu trả về.
+If the dispatcher receives an `Object` and invokes those handles directly with `invokeExact`, the call-site descriptor is `(Object)Object`, which **matches none** of the types in the table above. That is not because the runtime value is wrong, but because `invokeExact` checks static argument and return types strictly.
 
-Giải pháp có chủ đích: tạo adapter **một lần khi đăng ký**:
+Deliberate solution: build an adapter **once at registration time**:
 
 ```java
 MethodType generic = MethodType.methodType(
@@ -153,36 +153,36 @@ MethodHandle adapted = tail.asType(generic);
 // adapted.type() == (Object)Object
 ```
 
-Bây giờ dispatcher có thể gọi:
+Now the dispatcher can invoke:
 
 ```java
 Object input = Integer.valueOf(6);
 Object output = (Object) adapted.invokeExact(input);
 ```
 
-Tại call site, argument có kiểu tĩnh `Object` và cast trực tiếp kết quả là `Object`. Descriptor `(Object)Object` khớp **adapter.type()**, nên `invokeExact` chính xác.
+At the call site, the argument has static type `Object` and the return value is directly cast to `Object`. Descriptor `(Object)Object` matches **`adapter.type()`**, so `invokeExact` succeeds.
 
-### 5.1. Những conversion nào thực sự xảy ra?
+### 5.1. What Conversions Actually Happen?
 
-Adapter `(Object)Object → (int)String` hoạt động theo các bước:
+The `(Object)Object → (int)String` adapter executes in steps:
 
-1. Kiểm tra đầu vào `Object` có thể chuyển thành tham số `int` hay không (ví dụ `Integer` được unbox).
-2. Gọi target `(int)String`.
-3. Trả `String` dưới kiểu `Object` bằng phép widening reference.
+1. Check whether the `Object` input can convert to `int` (e.g., unboxing `Integer`).
+2. Invoke target `(int)String`.
+3. Return `String` as `Object` via reference widening.
 
-Mỗi phép chuyển đổi phải được `asType` cho phép. Một `String` như `"6"` **không** được tự parse thành `int`. Nếu caller gửi `"6"` cho operation `tail`, adapter sẽ báo lỗi chuyển kiểu, không làm phép `Integer.parseInt` hộ ứng dụng.
+Each conversion must be permitted by `asType`. A `String` like `"6"` **is not** automatically parsed into `int`. If a caller sends `"6"` to `tail`, the adapter throws a type conversion error rather than performing `Integer.parseInt` on the application's behalf.
 
-Đây là phân biệt giữa *type adaptation* của JVM và *business conversion* của ứng dụng.
+This separates JVM *type adaptation* from application *business conversion*.
 
-## 6. Chuyển đổi tham số tường minh bằng `filterArguments`
+## 6. Explicit Parameter Conversion With `filterArguments`
 
-Để operation `tailFromText` nhận chỉ số dạng chuỗi `"6"`, tạo một filter có chữ ký:
+To let `tailFromText` accept a string index `"6"`, create a filter with signature:
 
 ```text
 parseIndex(String) -> int
 ```
 
-Sau đó đặt filter trước target `tail`:
+Then attach the filter in front of `tail`:
 
 ```java
 MethodHandle parseIndex = MethodHandles.lookup().findStatic(
@@ -196,25 +196,25 @@ MethodHandle tailFromText =
 // tailFromText.type() == (String)String
 ```
 
-Khi gọi `tailFromText`:
+When invoking `tailFromText`:
 
 ```text
 String "6"  -> parseIndex(String) -> int 6
-           -> String.substring(int) trên receiver đã bind
+           -> String.substring(int) on bound receiver
            -> String "Handle"
 ```
 
-Như vậy, *business conversion* từ chuỗi sang số được thể hiện bằng một **method handle riêng có hợp đồng rõ ràng**, không giả vờ `asType` tự hiểu dữ liệu.
+Thus *business conversion* from string to integer is expressed as a **separate method handle with an explicit contract**, rather than pretending `asType` understands data formats.
 
-`filterArguments(target, pos, filters...)` thực hiện lần lượt các filter unary trên những tham số tương ứng rồi gọi target với giá trị đã biến đổi. Filter phải trả đúng kiểu mà tham số target ở vị trí tương ứng cần; nếu mismatch, việc xây adapter có thể bị từ chối bằng `IllegalArgumentException`.
+`filterArguments(target, pos, filters...)` runs unary filters in sequence on their target positions before forwarding transformed values to the target. Each filter must return the exact type expected at the target's corresponding position; any mismatch rejects adapter construction with `IllegalArgumentException`.
 
-Chuyển đổi `"abc"` qua `Integer.parseInt` sẽ ném `NumberFormatException`. Đây là lỗi **dữ liệu không hợp lệ**, không phải `WrongMethodTypeException`. Cần phân biệt chúng trong hợp đồng API của dispatcher.
+Parsing `"abc"` via `Integer.parseInt` throws `NumberFormatException`. That is an **invalid input data** error, not `WrongMethodTypeException`. Keep them separate in the dispatcher's API contract.
 
-## 7. Lab hoàn chỉnh: TinyDynamicInvoker
+## 7. Complete Lab: `TinyDynamicInvoker`
 
-Ví dụ dưới đây là một chương trình Java độc lập. Nó dùng public API của `String`, đăng ký một số operation cố định, chuẩn hóa mọi handle về `(Object)Object`, và minh họa cả đường thành công lẫn thất bại.
+The example below is a standalone Java program. It uses `String`'s public API, registers a fixed set of operations, normalizes every handle to `(Object)Object`, and demonstrates both success and failure paths.
 
-Tạo file `TinyDynamicInvoker.java`:
+Create file `TinyDynamicInvoker.java`:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -227,7 +227,7 @@ import java.util.Objects;
 
 public final class TinyDynamicInvoker {
 
-    // Mỗi operation nhận đúng một Object và trả về Object.
+    // Every operation accepts one Object and returns Object.
     private static final MethodType CALL_TYPE =
             MethodType.methodType(Object.class, Object.class);
 
@@ -239,19 +239,19 @@ public final class TinyDynamicInvoker {
         Objects.requireNonNull(handle, "handle");
 
         if (name.isBlank()) {
-            throw new IllegalArgumentException("Tên operation trống");
+            throw new IllegalArgumentException("Operation name is blank");
         }
         if (handle.type().parameterCount() != 1
                 || handle.type().returnType() == void.class) {
             throw new IllegalArgumentException(
-                    "Chỉ nhận handle có một tham số và có kết quả");
+                    "Only accepts handles with one parameter and a return value");
         }
         if (operations.containsKey(name)) {
             throw new IllegalArgumentException(
-                    "Operation đã tồn tại: " + name);
+                    "Operation already exists: " + name);
         }
 
-        // Chuẩn hóa ở lúc đăng ký, không tạo adapter lại cho mỗi call.
+        // Normalize at registration time, not rebuilding adapters per call.
         MethodHandle adapted = handle.asType(CALL_TYPE);
         operations.put(name, adapted);
     }
@@ -260,16 +260,16 @@ public final class TinyDynamicInvoker {
         MethodHandle adapted = operations.get(name);
         if (adapted == null) {
             throw new IllegalArgumentException(
-                    "Operation không được cho phép: " + name);
+                    "Operation not permitted: " + name);
         }
 
-        // Argument có kiểu tĩnh Object; return cast là Object.
-        // Call-site descriptor khớp chính xác (Object)Object.
+        // Argument has static type Object; return cast is Object.
+        // Call-site descriptor matches (Object)Object identically.
         return (Object) adapted.invokeExact(argument);
     }
 
     public static int parseIndex(String text) {
-        // Quy tắc chuyển đổi ứng dụng định nghĩa rõ ràng.
+        // Explicit application-defined conversion rule.
         return Integer.parseInt(text);
     }
 
@@ -283,7 +283,7 @@ public final class TinyDynamicInvoker {
         try {
             action.run();
             throw new AssertionError(
-                    "Kịch bản phải thất bại: " + label);
+                    "Scenario must fail: " + label);
         } catch (RuntimeException expected) {
             System.out.printf("%s: %s%n",
                     label, expected.getClass().getSimpleName());
@@ -294,7 +294,7 @@ public final class TinyDynamicInvoker {
         MethodHandles.Lookup publicApi =
                 MethodHandles.publicLookup();
 
-        // A. Chỉ lookup các public methods thuộc java.lang.String.
+        // A. Look up only public methods on java.lang.String.
         MethodHandle substring = publicApi.findVirtual(
                 String.class, "substring",
                 MethodType.methodType(String.class, int.class));
@@ -307,7 +307,7 @@ public final class TinyDynamicInvoker {
 
         System.out.println("lookup substring = " + substring.type());
 
-        // B. Cố định receiver của từng instance method.
+        // B. Bind receiver for each instance method.
         MethodHandle tail = substring.bindTo("MethodHandle");
         MethodHandle laugh = repeat.bindTo("Ha ");
         MethodHandle upper = toUpper.bindTo("chào java");
@@ -316,7 +316,7 @@ public final class TinyDynamicInvoker {
         System.out.println("bound repeat     = " + laugh.type());
         System.out.println("bound upper      = " + upper.type());
 
-        // C. Filter tường minh String -> int.
+        // C. Explicit String -> int filter.
         MethodHandle parse = MethodHandles.lookup().findStatic(
                 TinyDynamicInvoker.class, "parseIndex",
                 MethodType.methodType(int.class, String.class));
@@ -325,7 +325,7 @@ public final class TinyDynamicInvoker {
                 MethodHandles.filterArguments(tail, 0, parse);
         System.out.println("filtered tail    = " + tailFromText.type());
 
-        // D. Đăng ký allowlist và chuẩn hóa về (Object)Object.
+        // D. Register allowlist and normalize to (Object)Object.
         TinyDynamicInvoker dispatcher = new TinyDynamicInvoker();
         dispatcher.register("tail", tail);
         dispatcher.register("repeat", laugh);
@@ -341,44 +341,44 @@ public final class TinyDynamicInvoker {
         System.out.println("tailFromText= " +
                 dispatcher.call("tailFromText", "6"));
 
-        // E. Các loại lỗi có nguồn gốc khác nhau.
+        // E. Error kinds from distinct sources.
         expectFailure("unknown operation", () -> {
             dispatcher.call("notRegistered", 6);
         });
-        expectFailure("String không được asType parse thành int", () -> {
+        expectFailure("String is not parsed by asType to int", () -> {
             dispatcher.call("tail", "6");
         });
-        expectFailure("NumberFormatException từ filter", () -> {
+        expectFailure("NumberFormatException from filter", () -> {
             dispatcher.call("tailFromText", "abc");
         });
-        expectFailure("substring index ngoài phạm vi", () -> {
+        expectFailure("substring index out of range", () -> {
             dispatcher.call("tail", Integer.valueOf(200));
         });
-        expectFailure("repeat nhận số âm", () -> {
+        expectFailure("repeat receives negative count", () -> {
             dispatcher.call("repeat", Integer.valueOf(-1));
         });
 
-        // F. Bind receiver khác với cố định một tham số primitive.
+        // F. Binding receiver differs from fixing a primitive parameter.
         MethodHandle startAt6 =
                 MethodHandles.insertArguments(tail, 0, 6);
         String fromNoArgHandle =
                 (String) startAt6.invokeExact();
         System.out.println("insertArguments = " + fromNoArgHandle);
 
-        // G. Một lời gọi exact trực tiếp cần chữ ký (int)String.
+        // G. A direct exact invocation requires signature (int)String.
         String direct = (String) tail.invokeExact(6);
         System.out.println("direct exact    = " + direct);
     }
 }
 ```
 
-Chạy trên Java 18 hoặc JDK hiện đại:
+Run on Java 18 or a modern JDK:
 
 ```text
 java TinyDynamicInvoker.java
 ```
 
-Đầu ra tiêu biểu:
+Typical output:
 
 ```text
 lookup substring = (String,int)String
@@ -391,124 +391,124 @@ repeat      = [Ha Ha Ha ]
 upper       = CHÀO JAVA
 tailFromText= Handle
 unknown operation: IllegalArgumentException
-String không được asType parse thành int: ClassCastException
-NumberFormatException từ filter: NumberFormatException
-substring index ngoài phạm vi: StringIndexOutOfBoundsException
-repeat nhận số âm: IllegalArgumentException
+String is not parsed by asType to int: ClassCastException
+NumberFormatException from filter: NumberFormatException
+substring index out of range: StringIndexOutOfBoundsException
+repeat receives negative count: IllegalArgumentException
 insertArguments = Handle
 direct exact    = Handle
 ```
 
-Các tên class exception trong ví dụ là để phân biệt nguồn lỗi. Không nên assert chuỗi message/stack trace nguyên văn giữa các bản JDK; hãy kiểm tra loại exception và contract. Nếu bạn đổi chuỗi receiver, chỉ số truyền vào cũng phải được điều chỉnh để còn nằm trong giới hạn.
+The exception class names in the example isolate error sources. Do not assert exact message text or stack traces across JDK releases; verify exception types and contracts. If you change the bound receiver string, update passed indices to stay within bounds.
 
-### 7.1. Vì sao `register` kiểm tra arity?
+### 7.1. Why Does `register` Check Arity?
 
-Dispatcher cố ý có chữ ký thống nhất:
+The dispatcher intentionally enforces a uniform signature:
 
 ```text
 (Object)Object
 ```
 
-Do đó, mọi handle được đăng ký phải có **một tham số**. Ví dụ một handle `(String,int)String` chưa bind receiver vẫn có hai tham số, nên không hợp lệ với dispatcher này. `asType` không tự thêm hoặc bỏ tham số tùy ý. Việc kiểm tra `parameterCount()` giúp phát hiện lỗi thiết kế sớm hơn.
+Therefore every registered handle must accept **one parameter**. For example, an unbound `(String,int)String` handle still has two parameters and is incompatible with this dispatcher. `asType` never adds or removes parameters arbitrarily. Checking `parameterCount()` catches design errors early.
 
-Lớp demo cũng yêu cầu return type khác `void` vì caller mong đợi một giá trị `Object`. Có thể thiết kế dispatcher khác để hỗ trợ `void`, nhiều tham số hoặc kết quả bất đồng bộ, nhưng phải đưa quy tắc ấy vào contract trước khi mở rộng.
+The demo class also requires a non-`void` return type because callers expect an `Object` return value. You can design another dispatcher supporting `void`, multiple parameters, or async results, provided those rules are part of the contract before extending.
 
-### 7.2. Vì sao gọi `invokeExact` sau khi đã dùng `asType`?
+### 7.2. Why Call `invokeExact` After Using `asType`?
 
-Dispatcher không dựa vào chuyển đổi ngầm trong mỗi `invokeExact`. Nó đã tạo adapter có đúng kiểu `(Object)Object` tại lúc đăng ký. Khi xử lý request, lời gọi `adapted.invokeExact(argument)` được biên dịch với đối số `Object` và cast return `Object`, nên là lời gọi **exact vào adapter**.
+The dispatcher does not rely on implicit conversion at each `invokeExact`. It builds an adapter with exact type `(Object)Object` at registration time. When handling requests, `adapted.invokeExact(argument)` compiles with an `Object` argument and `Object` return cast, making it an **exact call to the adapter**.
 
-Conversion `Object → int` hoặc `Object → Locale` xảy ra **trong adapter `asType`** trước khi target thực thi. Đây là khác biệt quan trọng giữa “`invokeExact` tự ép kiểu” (sai) và “gọi exact một adapter đã chứa các bước chuyển đổi” (đúng).
+Conversions `Object → int` or `Object → Locale` happen **inside the `asType` adapter** before the target executes. That is the critical difference between "`invokeExact` auto-casts types" (false) and "exact invocation of an adapter encapsulating conversion steps" (true).
 
-## 8. Ma trận chuyển đổi: API nào thực hiện bước nào?
+## 8. Conversion Matrix: Which API Performs Which Step?
 
-| Chuỗi thao tác | Kiểu trước | Kiểu sau | Ai chịu trách nhiệm chuyển? |
+| Operation Chain | Type Before | Type After | Who Performs the Conversion? |
 |---|---|---|---|
-| `findVirtual(String.substring(int))` | chữ ký Java nhận `int` | `(String,int)String` | `Lookup` bổ sung receiver vào handle |
-| `bindTo("MethodHandle")` | `(String,int)String` | `(int)String` | `bindTo` cố định receiver tham chiếu |
-| `filterArguments(tail,0,parse)` | `(int)String` | `(String)String` | Filter `parseIndex` đổi chuỗi thành số |
-| `asType((Object)Object)` trên `tail` | `(int)String` | `(Object)Object` | Adapter cast/unbox input và đổi return |
-| `asType((Object)Object)` trên `upper` | `(Locale)String` | `(Object)Object` | Adapter cast input `Object` về `Locale` |
-| `asType((Object)Object)` trên `tailFromText` | `(String)String` | `(Object)Object` | Adapter cast `Object → String`; filter parse sau đó |
-| `invokeExact(argument)` trong dispatcher | `(Object)Object` | `(Object)Object` | Exact matching, không tự biến đổi call site |
-| `insertArguments(tail,0,6)` | `(int)String` | `()String` | Cố định một primitive argument |
+| `findVirtual(String.substring(int))` | Java signature taking `int` | `(String,int)String` | `Lookup` prepends receiver to handle |
+| `bindTo("MethodHandle")` | `(String,int)String` | `(int)String` | `bindTo` fixes reference receiver |
+| `filterArguments(tail,0,parse)` | `(int)String` | `(String)String` | `parseIndex` filter converts string to int |
+| `asType((Object)Object)` on `tail` | `(int)String` | `(Object)Object` | Adapter casts/unboxes input and widens return |
+| `asType((Object)Object)` on `upper` | `(Locale)String` | `(Object)Object` | Adapter casts `Object` input to `Locale` |
+| `asType((Object)Object)` on `tailFromText` | `(String)String` | `(Object)Object` | Adapter casts `Object → String`; filter parses next |
+| `invokeExact(argument)` in dispatcher | `(Object)Object` | `(Object)Object` | Exact matching; no call-site adaptation |
+| `insertArguments(tail,0,6)` | `(int)String` | `()String` | Fixes a primitive argument |
 
-Dù các conversion được dựng từ `MethodHandle`, **contract của dữ liệu đầu vào** vẫn thuộc về ứng dụng. Đừng dùng `asType` như trình phân tích JSON, kiểm tra quyền nghiệp vụ hoặc parser chuỗi số.
+Even though conversions are assembled out of `MethodHandle`s, **the input data contract** still belongs to the application. Never use `asType` as a JSON parser, business authorization check, or numeric string parser.
 
-## 9. Những nhóm lỗi cần xử lý riêng
+## 9. Error Categories to Handle Separately
 
-Một bộ gọi động dễ chẩn đoán phải phân biệt lỗi xảy ra ở **lookup**, **dựng adapter**, **conversion** và **method đích**.
+A diagnosable dynamic invoker must separate errors occurring at **lookup**, **adapter construction**, **conversion**, and **target method execution**.
 
-| Giai đoạn | Ví dụ lỗi | Ý nghĩa |
+| Phase | Example Error | Meaning |
 |---|---|---|
-| Lookup | `NoSuchMethodException` | Sai tên, tham số hoặc kiểu trả về khi tìm member |
-| Lookup | `IllegalAccessException` | Lookup không có quyền truy cập member/module theo quy tắc Java |
-| Bind receiver | `ClassCastException` hoặc lỗi liên quan tới binding | Giá trị bind không phù hợp kiểu tham số tham chiếu đầu |
-| Dựng adapter | `WrongMethodTypeException`/`IllegalArgumentException` tùy API và kiểu biến đổi | Yêu cầu chuyển đổi hoặc ghép filter không phù hợp |
-| Exact call | `WrongMethodTypeException` | Call-site descriptor không trùng `MethodHandle.type()` của handle được gọi |
-| Conversion | `ClassCastException` | Đối số `Object` không thể cast/unbox sang kiểu target |
-| Conversion | `NullPointerException` | Cố unbox một giá trị null sang primitive |
-| Filter ứng dụng | `NumberFormatException` | `parseIndex` không parse được chuỗi số |
-| Target | `StringIndexOutOfBoundsException` | `substring` nhận chỉ số ngoài giới hạn |
-| Target | `IllegalArgumentException` | `String.repeat` từ chối số lần lặp âm |
-| Dispatcher | `IllegalArgumentException` có message do ứng dụng định nghĩa | Operation chưa có trong allowlist hoặc trùng tên |
+| Lookup | `NoSuchMethodException` | Wrong name, parameter types, or return type when looking up member |
+| Lookup | `IllegalAccessException` | Lookup lacks member/module access under Java rules |
+| Bind receiver | `ClassCastException` or binding-related error | Bound value incompatible with leading reference parameter type |
+| Build adapter | `WrongMethodTypeException`/`IllegalArgumentException` depending on API and transform | Invalid conversion request or incompatible filter composition |
+| Exact call | `WrongMethodTypeException` | Call-site descriptor differs from invoked handle's `MethodHandle.type()` |
+| Conversion | `ClassCastException` | `Object` argument cannot cast/unbox to target type |
+| Conversion | `NullPointerException` | Attempted to unbox `null` into a primitive |
+| Application filter | `NumberFormatException` | `parseIndex` could not parse numeric string |
+| Target | `StringIndexOutOfBoundsException` | `substring` received out-of-range index |
+| Target | `IllegalArgumentException` | `String.repeat` rejected negative repeat count |
+| Dispatcher | `IllegalArgumentException` with app-defined message | Operation missing from allowlist or duplicate name |
 
-Không dùng cách bắt mọi `Throwable` rồi trả lỗi “method not found” — vì làm thế sẽ che lỗi dữ liệu, bug target và `Error` nghiêm trọng. Khi expose qua HTTP/RPC, có thể map các trường hợp input validation sang response phù hợp, còn lỗi cấu hình lookup/adapter nên được phát hiện lúc bootstrap và log dưới dạng lỗi tích hợp.
+Never catch every `Throwable` and return a generic "method not found" error—that hides data bugs, target defects, and serious `Error`s. When exposing over HTTP/RPC, map input validation failures to appropriate responses, while catching lookup/adapter configuration bugs at bootstrap and logging them as integration errors.
 
-### 9.1. Không có `InvocationTargetException` tự động
+### 9.1. No Automatic `InvocationTargetException`
 
-Core Reflection `Method.invoke` bọc exception của method đích trong `InvocationTargetException`. Ngược lại, `MethodHandle.invokeExact` và `invoke` cho phép exception của target đi qua theo hợp đồng `throws Throwable`, không tự động gói vào `InvocationTargetException`. Vì vậy `NumberFormatException` từ filter hoặc `StringIndexOutOfBoundsException` từ target trong lab là chính exception gốc.
+Core Reflection `Method.invoke` wraps target-method exceptions in `InvocationTargetException`. By contrast, `MethodHandle.invokeExact` and `invoke` let target exceptions pass through under the `throws Throwable` contract, without wrapping in `InvocationTargetException`. Thus `NumberFormatException` from the filter or `StringIndexOutOfBoundsException` from the target in this lab is the original exception directly.
 
-### 9.2. `asType` không bảo đảm mọi chuyển đổi đều hợp lệ
+### 9.2. `asType` Does Not Guarantee Every Conversion Is Valid
 
-`asType` chỉ hỗ trợ những chuyển đổi được Javadoc quy định (như một số reference casts, boxing/unboxing và widening primitive), không tự parse số từ chuỗi hoặc thực hiện chuyển đổi nghiệp vụ. `String "6"` không phải một `Integer`; muốn chấp nhận nó, hãy dùng parser/filter tường minh như `tailFromText`.
+`asType` supports only conversions specified by Javadoc (such as certain reference casts, boxing/unboxing, and primitive widening), never parsing numbers from strings or performing domain conversions. `String "6"` is not an `Integer`; to accept it, use an explicit parser/filter like `tailFromText`.
 
-## 10. `invoke` so với `invokeExact` trong cùng lab
+## 10. `invoke` vs. `invokeExact` in the Same Lab
 
-Từ handle `tail.type() == (int)String`, lời gọi exact đúng là:
+Starting from `tail.type() == (int)String`, a valid exact call is:
 
 ```java
 String result = (String) tail.invokeExact(6);
 ```
 
-Với `invoke`, call site có thể có kiểu khác và JVM cố thích nghi như `asType`:
+With `invoke`, the call site can use different types and the JVM attempts adaptation as if via `asType`:
 
 ```java
 Integer boxed = Integer.valueOf(6);
 Object result = tail.invoke(boxed);
 ```
 
-Ở đây call site mô tả `(Integer)Object`, khác `(int)String`, nhưng thích nghi có thể unbox tham số `Integer → int` và đổi `String → Object`. Đừng suy ra rằng `invoke` sẽ parse một chuỗi `"6"` hoặc tự bỏ mọi giới hạn.
+Here the call site has descriptor `(Integer)Object`, differing from `(int)String`, yet adaptation unboxes `Integer → int` and widens `String → Object`. Do not extrapolate that `invoke` will parse `"6"` or drop all constraints.
 
-**Vì sao lab dùng `asType` khi đăng ký?** Vì cách đó công bố rõ chữ ký chung của dispatcher, có thể kiểm tra `adapted.type()`, tái sử dụng adapter và tránh để mỗi nơi gọi xử lý type negotiation riêng lẻ. Với một lời gọi lẻ đã biết signature, `invoke` vẫn là API hợp lệ.
+**Why did the lab use `asType` at registration?** Because doing so publishes the dispatcher's uniform signature upfront, allows asserting `adapted.type()`, reuses the adapter, and avoids per-call-site type negotiation. For a single isolated call with a known signature, `invoke` remains a valid API.
 
-## 11. Quyền truy cập và thiết kế operation allowlist
+## 11. Access Rights and Designing the Operation Allowlist
 
-`publicLookup` có phạm vi quyền nhỏ hơn `MethodHandles.lookup()` ở nhiều tình huống, nhưng **một public method vẫn có thể tạo tác dụng phụ**. API có thể sửa trạng thái, gọi dịch vụ mạng hoặc ghi dữ liệu. Vì vậy chỉ cho phép những operation mà ứng dụng đã kiểm duyệt.
+`publicLookup` has narrower privileges than `MethodHandles.lookup()` in many scenarios, yet **a public method can still have side effects**. Public APIs can mutate state, make network calls, or write data. Therefore permit only operations vetted by the application.
 
-Trong lab, registry chỉ có `tail`, `repeat`, `upper` và `tailFromText`. Caller chọn một tên trong danh sách đó; nó **không** được truyền class name, method name hoặc `MethodType` tùy ý để hệ thống tự lookup.
+In the lab, the registry holds only `tail`, `repeat`, `upper`, and `tailFromText`. Callers pick a name from that allowlist; they **cannot** pass arbitrary class names, method names, or `MethodType`s for runtime lookup.
 
-Các nguyên tắc nên giữ khi đưa mô hình vào hệ thống lớn:
+Principles to maintain when bringing this pattern into larger systems:
 
-1. Tạo và kiểm chứng handle khi khởi động thay vì khi nhận request.
-2. Giới hạn danh sách operation, quyền người gọi và kiểu argument của từng operation.
-3. Nếu dùng `publicLookup`, chỉ dựa vào public APIs được export chính thức; không cố truy cập `jdk.internal.*` hay field private.
-4. Không suy diễn rằng public method nào cũng “an toàn để gọi từ bên ngoài”.
-5. Kiểm tra giá trị như chỉ số cắt chuỗi, số lần repeat và locale hợp lệ trước khi gọi target.
-6. Không log token, dữ liệu bí mật hoặc giá trị nhạy cảm của receiver đã bind.
-7. Nếu dispatcher bị gọi đồng thời, dùng registry bất biến sau bootstrap hoặc áp dụng đồng bộ hóa phù hợp khi cập nhật.
-8. Giới hạn tài nguyên cho input có thể gây tải lớn; ví dụ `String.repeat` với count rất lớn có thể tiêu tốn bộ nhớ.
-9. Ưu tiên lỗi có thông tin rõ (unknown operation, invalid input, target failure) thay vì tự retry mọi ngoại lệ.
-10. Kiểm thử trên đúng JDK và deployment module/classpath của ứng dụng.
+1. Build and validate handles at startup rather than per request.
+2. Constrain the operation list, caller permissions, and argument types per operation.
+3. With `publicLookup`, rely solely on officially exported public APIs; never try accessing `jdk.internal.*` or private fields.
+4. Never assume every public method is "safe to expose externally."
+5. Validate values such as substring indices, repeat counts, and valid locales before invoking targets.
+6. Never log tokens, secrets, or sensitive state inside bound receivers.
+7. If the dispatcher is invoked concurrently, make the registry immutable after bootstrap or synchronize updates properly.
+8. Bound resource usage for inputs that can trigger heavy allocation; e.g., `String.repeat` with huge counts consumes significant memory.
+9. Prefer clear error categories (unknown operation, invalid input, target failure) over blindly retrying exceptions.
+10. Test on the target JDK and deployment module/classpath layout.
 
-`MethodHandle` là cơ chế gọi có kiểu, **không phải security boundary** thay thế xác thực hoặc authorization của ứng dụng.
+`MethodHandle` is a typed invocation mechanism, **not a security boundary** replacing application authentication or authorization.
 
-## 12. Mở rộng thiết kế có chủ đích
+## 12. Deliberate Design Extensions
 
-Mô hình một argument `(Object)Object` đơn giản nhưng không đại diện mọi bài toán. Một số hướng mở rộng hợp lệ:
+The single-argument `(Object)Object` model is simple yet does not cover every problem. Valid extension directions include:
 
-### 12.1. Giữ receiver động
+### 12.1. Keeping the Receiver Dynamic
 
-Không gọi `bindTo` với `String.substring(int)`. Handle có kiểu `(String,int)String`, nên dispatcher phải nhận cả receiver và index:
+Do not call `bindTo` on `String.substring(int)`. The handle has type `(String,int)String`, so the dispatcher must accept both receiver and index:
 
 ```java
 MethodHandle substring = MethodHandles.publicLookup()
@@ -518,70 +518,69 @@ MethodHandle substring = MethodHandles.publicLookup()
 String result = (String) substring.invokeExact("MethodHandle", 6);
 ```
 
-Khi muốn chuẩn hóa, có thể tạo adapter kiểu `(Object,Object)Object` nhưng cần thiết kế rõ hai argument và các conversion. Đừng đăng ký handle hai tham số vào dispatcher chỉ nhận một argument.
+When normalizing, you can build a `(Object,Object)Object` adapter, provided both arguments and their conversions are explicitly designed. Never register a two-parameter handle into a single-argument dispatcher.
 
-### 12.2. Dùng `insertArguments` để bind tham số khác receiver
+### 12.2. Using `insertArguments` to Bind Non-Receiver Parameters
 
-Với `tail.type() == (int)String`, có thể cố định chỉ số `6`:
+With `tail.type() == (int)String`, you can fix index `6`:
 
 ```java
 MethodHandle fixed = MethodHandles.insertArguments(tail, 0, 6);
 String result = (String) fixed.invokeExact();
 ```
 
-Khi cần bind một reference receiver có sẵn ở tham số đầu, `bindTo` trực quan hơn. Khi cần bind primitive hoặc tham số ở vị trí khác, `insertArguments` cung cấp cơ chế phù hợp.
+When binding an existing reference receiver at position 0, `bindTo` is more intuitive. When binding primitives or parameters at other positions, `insertArguments` provides the right mechanism.
 
-### 12.3. Chuẩn hóa dữ liệu động bằng converter có hợp đồng riêng
+### 12.3. Normalizing Dynamic Inputs With Contracted Converters
 
-Nếu chấp nhận đầu vào String, đừng ép caller gửi `Integer` chỉ vì `asType` unbox được. Hãy viết filter như `parseIndex`, bổ sung validate range và chính sách lỗi có chủ đích. Những adapter như `filterArguments` giúp đường chuyển đổi trở thành một phần của *cấu trúc handle*, thay vì dựa vào ép kiểu ngầm và điều kiện rải rác.
+If accepting string inputs, do not force callers to send `Integer` just because `asType` unboxes. Write filters like `parseIndex`, add range validation, and enforce an explicit error policy. Adapters such as `filterArguments` make conversion paths part of the *handle structure*, instead of relying on implicit casts and scattered conditionals.
 
-### 12.4. Khi nào không cần dispatcher?
+### 12.4. When Do You Not Need a Dispatcher?
 
-Nếu chỉ có một hoặc hai public methods với chữ ký đã biết, lời gọi Java thông thường hoặc một interface rõ ràng thường đơn giản và dễ đọc hơn. Dispatcher bằng `MethodHandle` hữu ích khi cần cấu hình operation động, xây adapter có kiểu hoặc tích hợp framework, nhưng không phải cách thay thế mặc định cho lời gọi method thông thường.
+If there are only one or two public methods with known signatures, regular Java calls or a clean interface are usually simpler and more readable. A `MethodHandle` dispatcher pays off when operations are configured dynamically, typed adapters are composed, or frameworks integrate dynamically—not as a default replacement for normal method calls.
 
-## 13. Checklist kiểm chứng kết quả
+## 13. Verification Checklist
 
-Dùng checklist sau khi đọc hoặc tự mở rộng lab:
+Use this checklist after reading or extending the lab:
 
-- [ ] Lookup chỉ dùng public members của public types trong package được export.
-- [ ] `findVirtual` nhận `MethodType` mô tả **signature method khai báo**, không chèn receiver vào khi tra cứu.
-- [ ] Handle nhận được sau `findVirtual` có receiver ở tham số đầu.
-- [ ] `bindTo` cố định reference receiver và trả handle mới với một tham số ít hơn.
-- [ ] `asType` tạo adapter có `type()` chính xác là `(Object)Object`.
-- [ ] Dispatcher cast kết quả `(Object)` ngay trên lời gọi `invokeExact` để call site khớp adapter.
-- [ ] `filterArguments` đổi `String → int` trước khi `substring` được gọi.
-- [ ] Dữ liệu `"6"` đi tới `tail` thuần sẽ thất bại; tới `tailFromText` sẽ thành công.
-- [ ] Unknown operation được chặn bởi allowlist.
-- [ ] Lỗi format, lỗi chuyển kiểu và lỗi từ target không bị nhầm lẫn.
-- [ ] Không dùng API nội bộ, không yêu cầu `--add-opens`, không dùng reflection để bypass quyền.
-- [ ] Trạng thái registry và dữ liệu receiver được quản lý theo nhu cầu concurrency và bảo mật của ứng dụng.
+- [ ] Lookup accesses only public members of public types in exported packages.
+- [ ] `findVirtual` receives a `MethodType` describing the **declared method signature**, without inserting the receiver during lookup.
+- [ ] Handles returned from `findVirtual` place the receiver as the first parameter.
+- [ ] `bindTo` fixes the reference receiver and returns a new handle with one fewer parameter.
+- [ ] `asType` creates an adapter whose `type()` is exactly `(Object)Object`.
+- [ ] The dispatcher casts the return to `(Object)` right on `invokeExact` so the call site matches the adapter.
+- [ ] `filterArguments` converts `String → int` before `substring` is called.
+- [ ] Input `"6"` sent to plain `tail` fails; sent to `tailFromText`, it succeeds.
+- [ ] Unknown operations are blocked by the allowlist.
+- [ ] Format errors, type-conversion errors, and target errors are kept distinct.
+- [ ] No internal APIs, no `--add-opens` flags, and no reflection permission bypasses are used.
+- [ ] Registry state and bound receiver data are managed for application concurrency and security needs.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Vì sao `publicLookup` tìm được `String.substring(int)` nhưng không thể dùng để lấy private field bất kỳ của ứng dụng?
-2. Vì sao `findVirtual(String.class, "substring", MethodType.methodType(String.class, int.class))` tạo handle kiểu `(String,int)String`?
-3. Sau `substring.bindTo("MethodHandle")`, handle có kiểu gì?
-4. Nếu gọi `tail.invokeExact(Integer.valueOf(6))` với cast return `String`, vì sao bị `WrongMethodTypeException`?
-5. Vì sao `asType((Object)Object)` cho phép dispatcher nhận một `Integer` dù target thực sự đòi `int`?
-6. Tại sao `asType` không tự biến `"6"` thành `6`?
-7. `filterArguments(tail,0,parseIndex)` tạo chữ ký nào?
-8. Nếu parser nhận `"abc"`, exception xuất hiện thuộc tầng conversion hay target?
-9. Vì sao `bindTo` không phù hợp để bind tham số primitive đứng đầu, và `insertArguments` giúp thế nào?
-10. Vì sao `(Object) adapted.invokeExact(argument)` cần cast kết quả `Object` ngay trên invocation?
-11. Nếu operation `repeat` nhận số âm, exception đến từ adapter hay từ method `String.repeat`?
-12. Vì sao không nên cho người dùng truyền tên class/method bất kỳ để tự `publicLookup` ở runtime?
-13. Khi app cần hỗ trợ nhiều tham số, phần nào của dispatcher phải thiết kế lại?
-14. Vì sao method handle được bind với một receiver khác với method handle nhận receiver động?
+1. Why can `publicLookup` find `String.substring(int)` yet cannot access an arbitrary private field in the application?
+2. Why does `findVirtual(String.class, "substring", MethodType.methodType(String.class, int.class))` produce a `(String,int)String` handle?
+3. After `substring.bindTo("MethodHandle")`, what type does the handle have?
+4. When calling `tail.invokeExact(Integer.valueOf(6))` with a `String` return cast, why does `WrongMethodTypeException` occur?
+5. Why does `asType((Object)Object)` allow the dispatcher to accept an `Integer` even though the target actually expects `int`?
+6. Why does `asType` not automatically turn `"6"` into `6`?
+7. What signature does `filterArguments(tail,0,parseIndex)` produce?
+8. If the parser receives `"abc"`, does the thrown exception belong to the conversion layer or the target layer?
+9. Why is `bindTo` unsuitable for binding a leading primitive parameter, and how does `insertArguments` help?
+10. Why does `(Object) adapted.invokeExact(argument)` need the `(Object)` cast right on the invocation?
+11. If `repeat` receives a negative number, does the exception come from the adapter or from `String.repeat`?
+12. Why should you not allow users to pass arbitrary class/method names for `publicLookup` at runtime?
+13. When an app needs to support multiple parameters, which parts of the dispatcher must be redesigned?
+14. Why does a receiver-bound method handle differ from a handle accepting a dynamic receiver?
 
-**Tiêu chí hoàn thành:** Bạn tự tạo được dispatcher cho public APIs, đọc và giải thích `MethodHandle.type()` trước/sau `bindTo`, `filterArguments` và `asType`, gọi exact adapter `(Object)Object`, phân loại lỗi hợp lý và đánh giá được giới hạn thiết kế.
+**Completion criteria:** you can independently build a public-API dispatcher, read and explain `MethodHandle.type()` before and after `bindTo`, `filterArguments`, and `asType`, invoke a `(Object)Object` adapter exactly, classify errors cleanly, and evaluate design boundaries.
 
-## 15. Tài liệu chuẩn
+## 15. Official References
 
-- [MethodHandles — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.html): `publicLookup`, `filterArguments`, `insertArguments` và các handle combinators.
-- [MethodHandles.Lookup — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findVirtual`, `findStatic` và hợp đồng quyền lookup.
-- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type`, `bindTo`, `asType`, `invokeExact`, `invoke` và conversion.
-- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): hợp đồng `filterArguments` và `insertArguments` trên JDK hiện đại.
-- [MethodType — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): chữ ký có kiểu và hàm tạo `methodType`.
-- [String — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `substring`, `repeat` và `toUpperCase(Locale)` là public APIs được dùng trong lab.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh của Java 18; phân biệt việc Java dùng MethodHandle trong implementation Core Reflection với các API được học ở đây.
-
+- [MethodHandles — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.html): `publicLookup`, `filterArguments`, `insertArguments`, and handle combinators.
+- [MethodHandles.Lookup — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findVirtual`, `findStatic`, and lookup privilege contracts.
+- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type`, `bindTo`, `asType`, `invokeExact`, `invoke`, and conversions.
+- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): `filterArguments` and `insertArguments` contracts on modern JDKs.
+- [MethodType — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): typed signatures and `methodType` factory.
+- [String — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `substring`, `repeat`, and `toUpperCase(Locale)` public APIs used in the lab.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context, distinguishing `MethodHandle` inside Core Reflection's implementation from the APIs taught here.

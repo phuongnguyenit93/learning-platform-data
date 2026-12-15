@@ -1,26 +1,26 @@
-# Truyền hành vi như một tham số (Java 8 Lambda)
+# Behavior Parameterization (Java 8 Lambda)
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-Một phương thức thường nhận **dữ liệu**: một số, một chuỗi, một danh sách hoặc đối tượng. Nhưng nhiều bài toán có quy trình xử lý giống nhau, chỉ khác **quy tắc xử lý**. Chẳng hạn, cùng duyệt một danh sách sản phẩm nhưng có lần lọc theo giá, lần khác lọc theo tên; cùng sắp xếp danh sách tên nhưng khi cần theo độ dài, khi cần theo chữ cái.
+A method typically takes **data**: a number, a string, a list, or an object. However, many problems share the same processing flow and differ only in their **processing rules**. For example, iterating over the same list of products while filtering by price in one case and by name in another; or sorting the same list of names by length in one case and alphabetically in another.
 
-**Truyền hành vi như một tham số (behavior parameterization)** nghĩa là thiết kế phương thức nhận một đối tượng đại diện cho hành vi mà người gọi chọn. Phương thức giữ quy trình chung, còn người gọi cung cấp cách xử lý thay đổi theo ngữ cảnh.
+**Behavior parameterization** means designing a method to accept an object representing the behavior chosen by the caller. The method keeps the general processing flow, while the caller supplies the context-specific logic.
 
 ~~~text
-Phương thức chung: select(products, condition)
+General method: select(products, condition)
                                   |
                                   +-- price >= 80
                                   +-- price < 80
                                   +-- name.length() > 2
 ~~~
 
-Từ Java 8, lambda expression và method reference cho phép biểu diễn hành vi ngắn gọn. Các API này vẫn là một phần của Java hiện đại.
+Since Java 8, lambda expressions and method references allow concise representation of behavior. These APIs remain part of modern Java.
 
-Điểm cần phân biệt: **truyền lambda không tự thực thi lambda**. Phương thức nhận callback phải gọi nó; phương thức nhận có quyền quyết định gọi lúc nào, bao nhiêu lần và trên luồng nào. Lambda tự thân không tạo luồng hoặc làm mã chạy bất đồng bộ.
+An important distinction: **passing a lambda does not automatically execute the lambda**. The method receiving the callback must invoke it; the receiving method decides when, how many times, and on which thread to invoke it. A lambda itself does not create a thread or make code run asynchronously.
 
-## 2. Vì sao functional interface làm được việc này?
+## 2. Why Do Functional Interfaces Make This Possible?
 
-Java sử dụng **functional interface** làm kiểu đích của lambda. Đó là interface có đúng một phương thức trừu tượng cần cài đặt (Single Abstract Method — SAM). Interface vẫn có thể có phương thức `default`, `static`, hoặc khai báo lại các phương thức của `Object`. Annotation `@FunctionalInterface` giúp trình biên dịch kiểm tra ràng buộc SAM và nên dùng cho interface tự định nghĩa.
+Java uses a **functional interface** as the target type of a lambda. It is an interface with exactly one abstract method to implement (Single Abstract Method — SAM). The interface may still have `default` methods, `static` methods, or redeclarations of `Object` methods. The `@FunctionalInterface` annotation lets the compiler check the SAM constraint and should be used on custom-defined interfaces.
 
 ~~~java
 @FunctionalInterface
@@ -29,7 +29,7 @@ interface PriceRule {
 }
 ~~~
 
-Một phương thức nhận quy tắc:
+A method that accepts a rule:
 
 ~~~java
 static int calculate(int originalPrice, PriceRule rule) {
@@ -37,18 +37,18 @@ static int calculate(int originalPrice, PriceRule rule) {
 }
 ~~~
 
-Các lời gọi minh họa:
+Illustrative calls:
 
 ~~~java
 int discounted = calculate(200, p -> p - p / 10); // 180
 int withFee = calculate(200, p -> p + 30);        // 230
 ~~~
 
-`calculate` không phải biết trước “giảm giá” hay “thêm phí”. Đối số `p -> ...` cung cấp thân của `PriceRule.apply(int)`; `rule.apply(originalPrice)` là chỗ hành vi thật sự được thực thi.
+`calculate` does not need to know in advance about "discount" or "fee". The argument `p -> ...` provides the body of `PriceRule.apply(int)`; `rule.apply(originalPrice)` is where the behavior is actually executed.
 
-Lambda được **target typing**: kiểu của các tham số, kết quả và ngoại lệ phải tương thích chữ ký SAM tại vị trí sử dụng. Vì vậy, `PriceRule rule = p -> p * 2;` hợp lệ, còn `var rule = p -> p * 2;` không hợp lệ do thiếu kiểu đích. Java không khai báo tham số lambda bằng một “kiểu hàm” độc lập; functional interface chính là hợp đồng kiểu của hành vi.
+Lambdas undergo **target typing**: the parameter types, return type, and exceptions must be compatible with the SAM signature at the usage site. Therefore, `PriceRule rule = p -> p * 2;` is valid, whereas `var rule = p -> p * 2;` is invalid due to the lack of a target type. Java does not declare lambda parameters with an independent "function type"; the functional interface itself is the type contract of the behavior.
 
-Các dạng viết phổ biến:
+Commonly written forms:
 
 ~~~java
 p -> p * 2
@@ -57,13 +57,13 @@ p -> p * 2
 (a, b) -> Integer.compare(a, b)
 ~~~
 
-Đây là **các biểu thức minh họa tùy target type**, không phải những dòng khai báo độc lập có thể đặt trực tiếp trong lớp. Thân lambda dạng biểu thức có giá trị trả về phù hợp với SAM; thân dạng khối cần `return` nếu SAM đòi một giá trị.
+These are **illustrative expressions depending on a target type**, not standalone declarations that can be placed directly inside a class. An expression body yields a return value matching the SAM; a block body requires `return` if the SAM expects a value.
 
-## 3. Ví dụ chạy được: truyền điều kiện lọc và quy tắc biến đổi
+## 3. Runnable Example: Passing Filter Conditions and Transformation Rules
 
-Thay vì viết riêng `selectExpensive`, `selectCheap`, `selectLongName`, hãy viết một phương thức `select` nhận `Predicate<T>` để hỏi phần tử có đạt điều kiện không. Một phương thức `transform` nhận `Function<T,R>` để quyết định cách chuyển đổi từng phần tử.
+Instead of writing separate `selectExpensive`, `selectCheap`, and `selectLongName` methods, write one `select` method that takes a `Predicate<T>` to test whether an element meets a condition. And a `transform` method that takes a `Function<T,R>` to decide how to convert each element.
 
-Tạo tệp **BehaviorParameterDemo.java**:
+Create the file **BehaviorParameterDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -136,48 +136,48 @@ public class BehaviorParameterDemo {
 }
 ~~~
 
-Chạy bằng JDK 17+ (mã chỉ dùng tính năng đã có từ Java 8):
+Run with JDK 17+ (the code only uses features available since Java 8):
 
 ~~~bash
 javac BehaviorParameterDemo.java
 java BehaviorParameterDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 [Sach, Vo]
 [But]
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. `select` chỉ phụ trách duyệt, kiểm tra và thu thập kết quả; không chứa điều kiện giá được mã hóa cứng.
-2. `condition.test(item)` gọi hành vi mà người dùng truyền ở lần gọi đó; `p -> p.getPrice() >= 80` và `p -> p.getPrice() < 80` là hai hành vi khác nhau.
-3. `transform` gọi `mapper.apply(item)`; `Product::getName` là method reference tương ứng với `p -> p.getName()` trong ngữ cảnh này.
-4. Generic `<T, R>` giúp hai phương thức dùng được cho nhiều kiểu dữ liệu. `? super T` cho phép hàm nhận kiểu cha của T; `? extends R` cho phép kết quả là kiểu con của R. Khi mới học có thể bắt đầu với `Predicate<T>` và `Function<T,R>` rồi bổ sung wildcard khi thiết kế API tái sử dụng.
+1. `select` is only responsible for iterating, testing, and collecting results; it contains no hardcoded price condition.
+2. `condition.test(item)` invokes the behavior passed by the caller at that call site; `p -> p.getPrice() >= 80` and `p -> p.getPrice() < 80` are two different behaviors.
+3. `transform` invokes `mapper.apply(item)`; `Product::getName` is a method reference equivalent to `p -> p.getName()` in this context.
+4. Generics `<T, R>` allow both methods to work across many data types. `? super T` allows a function accepting a supertype of T; `? extends R` allows results of a subtype of R. When starting out, you can begin with `Predicate<T>` and `Function<T,R>` and add wildcards when designing reusable APIs.
 
-Ví dụ cố ý sử dụng vòng lặp để chỉ rõ nơi thực thi callback. Trong chương trình thực tế, nhiều bài toán lọc/biến đổi có thể dùng Stream API có sẵn.
+The example intentionally uses a loop to show exactly where the callback executes. In real-world programs, many filtering/transformation problems can use the built-in Stream API.
 
-## 4. Những functional interface hiện vẫn dùng thường xuyên
+## 4. Functional Interfaces Still Frequently Used Today
 
-| Kiểu | Phương thức SAM | Ý nghĩa hành vi |
+| Type | SAM Method | Behavioral Meaning |
 | --- | --- | --- |
-| `Predicate<T>` | `boolean test(T value)` | Đánh giá điều kiện; hợp với lọc |
-| `Function<T,R>` | `R apply(T value)` | Chuyển đổi từ T sang R |
-| `Consumer<T>` | `void accept(T value)` | Xử lý giá trị, không trả kết quả |
-| `Supplier<T>` | `T get()` | Cung cấp hoặc tạo giá trị khi được gọi |
-| `UnaryOperator<T>` | `T apply(T value)` | Biến đổi giá trị nhưng giữ cùng kiểu |
-| `BiFunction<T,U,R>` | `R apply(T left, U right)` | Kết hợp hai đối số thành một kết quả |
-| `Comparator<T>` | `int compare(T a, T b)` | Quy định thứ tự sắp xếp |
-| `Runnable` | `void run()` | Một tác vụ không trả kết quả |
-| `Callable<V>` | `V call()` | Tác vụ trả kết quả và cho phép checked exception |
+| `Predicate<T>` | `boolean test(T value)` | Evaluates a condition; suitable for filtering |
+| `Function<T,R>` | `R apply(T value)` | Transforms from T to R |
+| `Consumer<T>` | `void accept(T value)` | Processes a value, returns no result |
+| `Supplier<T>` | `T get()` | Supplies or creates a value when called |
+| `UnaryOperator<T>` | `T apply(T value)` | Transforms a value while keeping the same type |
+| `BiFunction<T,U,R>` | `R apply(T left, U right)` | Combines two arguments into one result |
+| `Comparator<T>` | `int compare(T a, T b)` | Defines sorting order |
+| `Runnable` | `void run()` | A task that returns no result |
+| `Callable<V>` | `V call()` | A task that returns a result and allows checked exceptions |
 
-Đối với dữ liệu nguyên thủy, có thêm các biến thể chuyên dụng như `IntPredicate`, `IntUnaryOperator`, `LongConsumer`, `ToIntFunction<T>`. Chúng giúp tránh boxing/unboxing không cần thiết khi có nhiều giá trị nguyên thủy. Không cần tạo functional interface mới nếu một interface chuẩn thể hiện đúng hợp đồng.
+For primitive data, specialized variants exist such as `IntPredicate`, `IntUnaryOperator`, `LongConsumer`, and `ToIntFunction<T>`. They help avoid unnecessary boxing/unboxing when working with many primitive values. There is no need to create a new functional interface if a standard interface already expresses the exact contract.
 
-### 4.1. Sắp xếp: đưa quy tắc vào `Comparator`
+### 4.1. Sorting: Passing Rules via `Comparator`
 
-Tạo tệp **SortBehaviorDemo.java**:
+Create the file **SortBehaviorDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -209,11 +209,11 @@ java SortBehaviorDemo
 [An, Hoa, Lan, Binh]
 ~~~
 
-`List.sort` thực hiện thao tác sắp xếp; `Comparator` là hành vi quyết định thứ tự. `String::length` đưa ra khóa thứ nhất, `thenComparing` giải quyết trường hợp bằng độ dài theo thứ tự từ điển. Thay comparator sẽ thay quy tắc mà không phải sửa thuật toán.
+`List.sort` performs the sorting operation; `Comparator` is the behavior that determines the order. `String::length` provides the primary key, and `thenComparing` breaks ties in length lexicographically. Swapping the comparator changes the rule without modifying the sorting algorithm.
 
-### 4.2. Stream: truyền nhiều hành vi vào cùng pipeline
+### 4.2. Stream: Passing Multiple Behaviors into the Same Pipeline
 
-Dựa trên biến `products` và lớp `Product` trong phần 3, đoạn **minh họa đặt trong `main`** này tương đương kết quả lọc và lấy tên:
+Based on the `products` variable and `Product` class in section 3, this **illustrative snippet placed in `main`** produces the equivalent filtered and mapped names:
 
 ~~~java
 List<String> names = products.stream()
@@ -224,45 +224,45 @@ List<String> names = products.stream()
 System.out.println(names); // [Sach, Vo]
 ~~~
 
-`filter` nhận `Predicate<Product>`, `map` nhận `Function<Product,String>`, `collect` tiêu thụ stream và trả kết quả. Stream có **lazy evaluation** đối với các phép toán trung gian: hành vi được lưu trong pipeline và thực thi khi có terminal operation như `collect`. Đừng suy diễn rằng tất cả API nhận lambda đều lazy; điều đó tùy hợp đồng phương thức nhận hành vi.
+`filter` takes a `Predicate<Product>`, `map` takes a `Function<Product,String>`, and `collect` consumes the stream and returns the result. Streams have **lazy evaluation** for intermediate operations: behaviors are stored in the pipeline and executed when a terminal operation such as `collect` runs. Do not assume that all APIs taking lambdas are lazy; that depends on the contract of the receiving method.
 
-Với Stream, nên ưu tiên các lambda không tạo side effect bên ngoài, không sửa source collection và không dựa vào thứ tự tác động phụ, nhất là khi có xử lý song song.
+With Streams, prefer lambdas that do not produce external side effects, do not mutate the source collection, and do not rely on the order of side effects, especially when parallel processing is involved.
 
-### 4.3. Truyền tác vụ để thực hiện sau
+### 4.3. Passing Tasks for Later Execution
 
 ~~~java
 Runnable task = () -> System.out.println("Xu ly don hang");
-// Tạo đối tượng hành vi: chưa in.
-task.run(); // In: Xu ly don hang
+// Creates the behavior object: nothing printed yet.
+task.run(); // Prints: Xu ly don hang
 ~~~
 
-`Runnable` cũng có thể được đưa vào executor; executor quyết định cơ chế thực thi. Việc truyền lambda không tự tạo thread, không bảo đảm callback chạy một lần và không bảo đảm callback chạy ngay. API quản lý tác vụ phải định nghĩa các điều này.
+A `Runnable` can also be submitted to an executor; the executor determines the execution mechanism. Passing a lambda does not automatically create a thread, guarantee single execution, or guarantee immediate execution. The task-management API must define these guarantees.
 
-## 5. Lựa chọn cách biểu diễn hành vi
+## 5. Choosing How to Represent Behavior
 
-- **Lambda** phù hợp khi hành vi ngắn và diễn đạt rõ ở nơi gọi: `p -> p.getPrice() >= 80`.
-- **Method reference** phù hợp khi chỉ gọi phương thức đã tồn tại: `Product::getName`, `System.out::println`, `String::length`.
-- **Lớp triển khai interface** phù hợp khi hành vi cần tên riêng, nhiều trạng thái, cấu hình hoặc được tái sử dụng có hệ thống. Functional interface vẫn có thể được cài bằng lớp hoặc anonymous class, không bắt buộc dùng lambda.
-- **Phương thức thông thường** phù hợp cho quy tắc cố định, không có nhu cầu caller thay đổi. Không cần biến mọi phương thức thành hàm nhận callback.
+- **Lambda** is suitable when the behavior is short and clearly expressed at the call site: `p -> p.getPrice() >= 80`.
+- **Method reference** is suitable when simply calling an existing method: `Product::getName`, `System.out::println`, `String::length`.
+- **A class implementing the interface** is suitable when the behavior needs a dedicated name, multiple fields of state, configuration, or systematic reuse. Functional interfaces can still be implemented by a named class or anonymous class; using a lambda is not mandatory.
+- **A regular method** is suitable for fixed rules that callers do not need to vary. There is no need to turn every method into one that accepts a callback.
 
-Một callback nên đại diện cho **một trách nhiệm có thể diễn đạt bằng SAM**. Nếu một quy trình yêu cầu nhiều phương thức liên quan hoặc hợp đồng phức tạp, có thể cần một interface thông thường nhiều phương thức hoặc một đối tượng chiến lược có tên thay vì ép vào một lambda dài.
+A callback should represent **a single responsibility expressible as a SAM**. If a workflow requires multiple related methods or a complex contract, a regular multi-method interface or a named strategy object may be needed instead of forcing everything into a long lambda.
 
-## 6. Thiết kế phương thức nhận hành vi có hợp đồng rõ ràng
+## 6. Designing Methods That Accept Behavior with Clear Contracts
 
-Khi tạo API, lần lượt xác định:
+When creating an API, determine in order:
 
-1. **Phần cố định**: phương thức duyệt, sắp xếp, lặp, chạy lại hay quản lý tài nguyên?
-2. **Phần biến đổi**: điều kiện (`Predicate`), phép chuyển (`Function`), hành động (`Consumer`), nhà cung cấp giá trị (`Supplier`) hay hợp đồng riêng?
-3. **Lúc gọi**: callback được gọi ngay, trì hoãn, gọi một lần hay nhiều lần?
-4. **Ngữ cảnh**: có thể chạy trên luồng khác hoặc thực hiện song song không? Có thứ tự ổn định không?
-5. **Lỗi**: nếu callback ném exception, phương thức nhận sẽ truyền tiếp, chuyển đổi hay xử lý thế nào?
-6. **Tiền điều kiện**: callback có được `null` không? Nếu không, kiểm tra bằng `Objects.requireNonNull` và báo lỗi sớm.
+1. **The fixed part**: does the method iterate, sort, loop, retry, or manage resources?
+2. **The variable part**: a condition (`Predicate`), transformation (`Function`), action (`Consumer`), value provider (`Supplier`), or a custom contract?
+3. **Invocation timing**: is the callback invoked immediately, deferred, called once, or called multiple times?
+4. **Execution context**: can it run on another thread or in parallel? Is ordering deterministic?
+5. **Errors**: if the callback throws an exception, does the receiving method propagate, convert, or handle it?
+6. **Preconditions**: is a `null` callback allowed? If not, validate with `Objects.requireNonNull` and fail fast.
 
-Ví dụ API `retry(operation)` có thể gọi `operation` nhiều lần; người gọi phải biết để tránh gửi lại thanh toán hoặc tạo tác dụng phụ trùng lặp. API `processAsync(callback)` cần nêu rõ callback có thể chạy trên luồng khác. Tên hàm và chữ ký SAM đơn thuần chưa đủ để suy ra số lần gọi hoặc luồng thực thi.
+For example, a `retry(operation)` API may invoke `operation` multiple times; callers must know this to avoid resending payments or causing duplicate side effects. A `processAsync(callback)` API must clearly state that the callback may run on another thread. A method name and SAM signature alone are not enough to infer invocation count or execution thread.
 
-## 7. Capture biến, phạm vi và side effect
+## 7. Variable Capture, Scope, and Side Effects
 
-Lambda có thể dùng biến local bên ngoài nhưng biến local được capture phải là `final` hoặc **effectively final** (được gán một lần và không gán lại):
+A lambda can use outer local variables, but captured local variables must be `final` or **effectively final** (assigned once and never reassigned):
 
 ~~~java
 int threshold = 80;
@@ -272,53 +272,53 @@ java.util.function.IntPredicate expensive =
 System.out.println(expensive.test(100)); // true
 ~~~
 
-Đoạn minh họa sau **không thể biên dịch**:
+The following snippet **will not compile**:
 
 ~~~java
 int threshold = 80;
 java.util.function.IntPredicate rule = p -> p >= threshold;
-threshold = 100; // Không còn effectively final
+threshold = 100; // No longer effectively final
 ~~~
 
-Điều kiện effectively final áp dụng cho **biến local**, không làm đối tượng mà nó trỏ tới trở thành immutable. Lambda có thể sửa nội dung một collection được capture hoặc sửa field của object. Nếu callback được dùng ở nhiều luồng, phải xét đồng bộ hóa và chia sẻ trạng thái; effectively final không đảm bảo thread safety.
+The effectively final condition applies to the **local variable**, and does not make the object it points to immutable. A lambda can modify the contents of a captured collection or mutate an object's fields. If the callback is used across multiple threads, synchronization and shared state must be considered; effectively final does not guarantee thread safety.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Trong lambda, `this` tham chiếu đối tượng bao quanh; lambda không tạo một `this` riêng như anonymous inner class.
-- `return` bên trong thân lambda dạng khối chỉ kết thúc lambda, không kết thúc phương thức chứa nó.
-- Side effect có thể hợp lý trong `Consumer`, nhưng phải rõ tác động và thứ tự thực thi; hạn chế dùng side effect trong các bước `Stream.map` hoặc `Stream.filter`.
-- Nếu callback capture object lớn hoặc tài nguyên có vòng đời ngắn và được lưu giữ lâu, cần xét thời gian sống của những tham chiếu đó.
+- Inside a lambda, `this` refers to the enclosing object; a lambda does not create its own `this` like an anonymous inner class does.
+- `return` inside a block lambda body only exits the lambda, not the enclosing method.
+- Side effects may be appropriate in a `Consumer`, but their impact and execution order must be clear; avoid side effects in `Stream.map` or `Stream.filter` steps.
+- If a callback captures a large object or short-lived resource and is retained for a long time, consider the lifetime of those references.
 
-## 8. Những giới hạn và lỗi phổ biến
+## 8. Common Limitations and Pitfalls
 
-### 8.1. Phân biệt truyền giá trị với truyền hành vi
+### 8.1. Distinguishing Passing a Value from Passing Behavior
 
-Giả sử có API `execute(Runnable action)`. Lời gọi `execute(doWork())` sẽ **thực thi `doWork()` trước** rồi truyền kết quả; nó còn có thể không biên dịch nếu `doWork` trả `void`. Khi muốn trì hoãn lời gọi, dùng `execute(() -> doWork())` hoặc một method reference phù hợp. Cần xác định nơi nào thực sự gọi `action.run()`.
+Suppose there is an API `execute(Runnable action)`. Calling `execute(doWork())` will **execute `doWork()` first** and pass its result; it will also fail to compile if `doWork` returns `void`. When you want to defer execution, use `execute(() -> doWork())` or an appropriate method reference. Be clear about where `action.run()` is actually invoked.
 
-### 8.2. Chọn đúng SAM
+### 8.2. Choosing the Right SAM
 
-`Predicate.test` trả `boolean`; `Function.apply` trả một giá trị; `Consumer.accept` không trả kết quả; `Supplier.get` không nhận đầu vào. Tránh ép một loại hành vi vào interface mang ý nghĩa khác chỉ để mã biên dịch.
+`Predicate.test` returns `boolean`; `Function.apply` returns a value; `Consumer.accept` returns nothing; `Supplier.get` takes no input. Avoid forcing one kind of behavior into an interface with a different meaning just to make the code compile.
 
-### 8.3. Checked exception
+### 8.3. Checked Exceptions
 
-`Function.apply`, `Predicate.test`, `Consumer.accept` không khai báo checked exception như `IOException`. Lambda triển khai chúng phải tự xử lý checked exception hoặc dùng một functional interface tùy biến có chữ ký `throws`. Không nuốt lỗi rồi bỏ qua; hãy quy định cách xử lý ngoại lệ tại ranh giới callback. `Callable.call` có `throws Exception` nhưng phù hợp tác vụ có kết quả, không phải giải pháp thay thế chung cho tất cả API.
+`Function.apply`, `Predicate.test`, and `Consumer.accept` do not declare checked exceptions such as `IOException`. A lambda implementing them must handle checked exceptions itself or use a custom functional interface with a `throws` signature. Do not swallow errors and ignore them; define how exceptions are handled at the callback boundary. `Callable.call` has `throws Exception` and fits tasks that return a result, not a universal replacement for all APIs.
 
-### 8.4. Target type và overload mơ hồ
+### 8.4. Target Types and Ambiguous Overloads
 
-Lambda không thể gán trực tiếp cho `Object` hay khai báo bằng `var` mà không có target type. Khi một tên phương thức bị overload bởi hai functional interface có chữ ký tương tự, lời gọi bằng lambda có thể mơ hồ. Nên ưu tiên tên phương thức dễ hiểu hoặc khai báo/ép kiểu đích một cách có chủ đích.
+A lambda cannot be assigned directly to `Object` or declared with `var` without a target type. When a method name is overloaded with two functional interfaces having similar signatures, a call with a lambda may be ambiguous. Prefer clear method names or intentionally declare/cast the target type.
 
-### 8.5. Hành vi phụ và hiệu năng
+### 8.5. Side Behavior and Performance
 
-Callback có thể bị gọi nhiều lần, vì vậy tránh tác vụ nặng hoặc I/O ngoài ý muốn trong một predicate sẽ chạy với mọi phần tử. Với `Function<Integer,Integer>` trong vòng lặp lớn, boxing có thể phát sinh; cân nhắc `IntUnaryOperator` khi phù hợp và đo hiệu năng trước khi tối ưu. Không giả định mọi lambda “nhanh hơn” đối tượng thông thường; trình biên dịch/JVM quyết định triển khai và tối ưu thực tế.
+A callback may be invoked many times, so avoid heavy operations or unintended I/O inside a predicate that runs on every element. With `Function<Integer,Integer>` in a large loop, boxing may occur; consider `IntUnaryOperator` when appropriate and measure performance before optimizing. Do not assume every lambda is "faster" than a regular object; the compiler and JVM decide the actual implementation and optimizations.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài 1 — Đổi quy tắc, không đổi thuật toán:** dùng `select` ở phần 3 để chọn sản phẩm có tên dài hơn hai ký tự; in tên của kết quả. Với dữ liệu mẫu, kết quả là `[Sach, But]`. Hãy chỉ ra phương thức `select` vẫn giữ nguyên.
+**Exercise 1 — Change the rule, keep the algorithm:** use `select` from section 3 to choose products whose name is longer than two characters; print the names of the results. With the sample data, the result is `[Sach, But]`. Show that the `select` method itself remains unchanged.
 
-**Bài 2 — Đổi phép biến đổi:** dùng `transform(products, Product::getPrice)` để lấy giá tất cả sản phẩm. Kết quả là `List<Integer>` chứa `[120, 30, 80]`. Giải thích vì sao getter trả `int` mà danh sách generic chứa `Integer` (boxing).
+**Exercise 2 — Change the transformation:** use `transform(products, Product::getPrice)` to get the prices of all products. The result is a `List<Integer>` containing `[120, 30, 80]`. Explain why the getter returns `int` while the generic list holds `Integer` (boxing).
 
-**Bài 3 — Người nhận kiểm soát số lần chạy:** tự viết `repeat(int times, Runnable action)`, gọi `action.run()` đúng số lần yêu cầu. Quy định `times < 0` và `action == null` phải được xử lý như thế nào; thử `times = 0`, `1`, `3` với một lambda in dòng văn bản.
+**Exercise 3 — Receiver controls invocation count:** write `repeat(int times, Runnable action)` that invokes `action.run()` the exact number of times requested. Define how `times < 0` and `action == null` should be handled; test `times = 0`, `1`, `3` with a lambda that prints a line of text.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Truyền hành vi như một tham số** tách cách xử lý có thể thay đổi khỏi quy trình chung. Java biểu diễn hành vi bằng đối tượng có kiểu functional interface; lambda và method reference giúp viết ngắn và rõ. Điều quan trọng hơn cú pháp là **hợp đồng thực thi callback**: loại đầu vào/đầu ra, thời điểm và số lần chạy, side effect, exception, capture biến và bối cảnh luồng. Các nguyên tắc này vẫn áp dụng rộng rãi trong Java hiện đại, từ Collection và Stream đến executor và nhiều API callback.
+**Behavior parameterization** separates variable processing logic from the fixed workflow. Java represents behavior as an object of a functional interface type; lambdas and method references make it concise and readable. More important than syntax is the **callback execution contract**: input/output types, invocation timing and count, side effects, exceptions, variable capture, and threading context. These principles still apply broadly in modern Java, from Collections and Streams to executors and various callback APIs.

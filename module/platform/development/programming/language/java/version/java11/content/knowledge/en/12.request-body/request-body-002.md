@@ -1,8 +1,8 @@
-# `HttpRequest.BodyPublishers.ofString` với charset trong Java 11
+# `HttpRequest.BodyPublishers.ofString` with Charset in Java 11
 
-## 1. Tổng quan: gửi `String` là gửi byte, không phải gửi đối tượng Java
+## 1. Overview: Sending a `String` Means Sending Bytes, Not a Java Object
 
-Từ **Java 11**, HTTP Client chuẩn nằm trong module `java.net.http`. Khi tạo một HTTP request có body là văn bản, cách phổ biến là dùng:
+Starting in **Java 11**, the standard HTTP Client resides in module `java.net.http`. When creating an HTTP request with a text body, a common approach is to use:
 
 ```java
 HttpRequest.BodyPublisher publisher =
@@ -10,62 +10,62 @@ HttpRequest.BodyPublisher publisher =
                 "Xin chào", StandardCharsets.UTF_8);
 ```
 
-`BodyPublishers.ofString(String, Charset)` tạo một `HttpRequest.BodyPublisher` đưa nội dung `String` qua bước **mã hóa ký tự thành byte** bằng charset được chỉ định. Đây là phần quan trọng của request body: HTTP truyền các byte của payload, không truyền trực tiếp đối tượng `String` hay các đơn vị UTF-16 mà Java dùng để lưu chuỗi.
+`BodyPublishers.ofString(String, Charset)` creates an `HttpRequest.BodyPublisher` that passes the `String` content through a **character-to-byte encoding** step using the specified charset. This is a key part of the request body: HTTP transmits payload bytes, not `String` objects directly or the UTF-16 code units Java uses to store strings.
 
-Có hai overload cùng tồn tại trên Java 11 và các JDK hiện hành:
+Two overloads coexist in Java 11 and modern JDKs:
 
 ```java
-// Dùng UTF-8 mặc định theo hợp đồng API.
+// Uses UTF-8 by default per API contract.
 HttpRequest.BodyPublisher p1 =
         HttpRequest.BodyPublishers.ofString(text);
 
-// Chỉ định charset rõ ràng.
+// Specifies the charset explicitly.
 HttpRequest.BodyPublisher p2 =
         HttpRequest.BodyPublishers.ofString(
                 text, StandardCharsets.UTF_8);
 ```
 
-**`ofString(text)` mặc định là UTF-8**, không dùng charset mặc định của hệ điều hành. `ofString(text, charset)` dùng đúng charset do caller cung cấp. Trường hợp hai overload đều dùng UTF-8, chúng sinh cùng nội dung byte cho cùng một `String`.
+**`ofString(text)` defaults to UTF-8**, not the operating system's default charset. `ofString(text, charset)` uses the exact charset provided by the caller. When both overloads use UTF-8, they produce the exact same byte content for the same `String`.
 
-Điểm cần nhớ: **charset mã hóa request body** và **header `Content-Type` mô tả request body** là hai việc khác nhau. `ofString` không tự tạo `Content-Type` tương ứng.
+Point to remember: the **charset encoding the request body** and the **`Content-Type` header describing the request body** are two separate things. `ofString` does not automatically generate a corresponding `Content-Type`.
 
-## 2. Các khái niệm thường bị trộn lẫn
+## 2. Concepts Often Confused
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Chuỗi logic | `"Xin chào ☕"` | Nội dung văn bản ứng dụng muốn gửi |
-| `Charset` | `StandardCharsets.UTF_8` | Quy tắc chuyển ký tự thành các byte |
-| Body publisher | `BodyPublishers.ofString(text, UTF_8)` | Nguồn cung cấp các byte cho HTTP Client |
-| Media type | `text/plain`, `application/json` | Mô tả dạng dữ liệu |
-| Header `Content-Type` | `text/plain; charset=UTF-8` | Giúp phía nhận biết cách diễn giải payload |
-| Độ dài body | `publisher.contentLength()` | Số **byte**, không phải số ký tự |
-| `HttpRequest` | `HttpRequest.newBuilder(uri).POST(publisher).build()` | Mô tả một yêu cầu HTTP; chưa gửi dữ liệu |
-| `HttpClient` | `client.send(request, handler)` | Gửi yêu cầu và xử lý phản hồi |
+| Logical string | `"Xin chào ☕"` | Text content the application wants to send |
+| `Charset` | `StandardCharsets.UTF_8` | Rule for converting characters into bytes |
+| Body publisher | `BodyPublishers.ofString(text, UTF_8)` | Source supplying bytes to the HTTP Client |
+| Media type | `text/plain`, `application/json` | Describes the data format |
+| `Content-Type` header | `text/plain; charset=UTF-8` | Helps the receiver know how to interpret the payload |
+| Body length | `publisher.contentLength()` | Number of **bytes**, not number of characters |
+| `HttpRequest` | `HttpRequest.newBuilder(uri).POST(publisher).build()` | Describes an HTTP request; has not sent data yet |
+| `HttpClient` | `client.send(request, handler)` | Sends the request and processes the response |
 
-Luồng dữ liệu:
+Data flow:
 
 ```text
-String của Java
+Java String
     |
-    | ofString(body, Charset) — mã hóa ký tự
+    | ofString(body, Charset) — character encoding
     v
-byte[] / luồng các ByteBuffer của BodyPublisher
+byte[] / stream of ByteBuffers from BodyPublisher
     |
     | HttpRequest.POST(publisher) + Content-Type
     v
-HttpClient gửi HTTP request
+HttpClient sends HTTP request
     |
     v
-Server nhận byte + giải mã/parse theo hợp đồng Content-Type
+Server receives bytes + decodes/parses per Content-Type contract
 ```
 
-`BodyPublisher` là một `Flow.Publisher<ByteBuffer>`. HTTP Client sẽ subscribe vào publisher khi truyền body. Điều này **không có nghĩa text được lấy từ file hay socket theo kiểu streaming**: với `ofString`, ứng dụng đã có toàn bộ `String` và publisher đại diện cho nội dung đã được mã hóa từ chuỗi đó.
+`BodyPublisher` is a `Flow.Publisher<ByteBuffer>`. The HTTP Client subscribes to the publisher when transmitting the body. This **does not mean the text is streamed from a file or socket**: with `ofString`, the application already has the entire `String` and the publisher represents the already-encoded content from that string.
 
-Nếu cần truyền dữ liệu rất lớn từ nguồn khác, cân nhắc `ofFile` hoặc `ofInputStream` thay vì dựng một `String` khổng lồ; lựa chọn phụ thuộc bộ nhớ, hiệu năng và yêu cầu lặp lại request.
+If you need to transfer very large data from another source, consider `ofFile` or `ofInputStream` instead of building a giant `String`; the choice depends on memory, performance, and request replay requirements.
 
-## 3. API: chữ ký, charset mặc định và giá trị trả về
+## 3. API: Signatures, Default Charset, and Return Value
 
-### 3.1. Hai overload chính
+### 3.1. Two Main Overloads
 
 ```java
 import java.net.http.HttpRequest;
@@ -81,50 +81,50 @@ HttpRequest.BodyPublisher explicitUtf8 =
                 body, StandardCharsets.UTF_8);
 ```
 
-Cả hai đều có từ Java 11. Loại trả về là `HttpRequest.BodyPublisher`, không phải `String`, `byte[]` hay `HttpRequest`. Gọi `ofString` **không gửi request**. Phải gắn publisher vào `HttpRequest.Builder` và gọi `HttpClient.send` hoặc `sendAsync` khi thật sự muốn gửi qua mạng.
+Both have existed since Java 11. The return type is `HttpRequest.BodyPublisher`, not `String`, `byte[]`, or `HttpRequest`. Calling `ofString` **does not send a request**. You must attach the publisher to an `HttpRequest.Builder` and call `HttpClient.send` or `sendAsync` when you actually want to send over the network.
 
-### 3.2. Dùng `StandardCharsets` thay vì đoán charset hệ thống
+### 3.2. Use `StandardCharsets` Instead of Guessing the System Charset
 
-Các hằng chuẩn hữu ích:
+Useful standard constants:
 
-- `StandardCharsets.UTF_8` — lựa chọn ưu tiên cho API văn bản hiện đại; tương thích rộng và hỗ trợ Unicode.
-- `StandardCharsets.UTF_16BE`, `StandardCharsets.UTF_16LE` — dùng khi giao thức thực sự quy định mã hóa UTF-16 với byte order cụ thể.
-- `StandardCharsets.UTF_16` — UTF-16 có quy ước BOM/byte-order riêng; **không tự coi nó tương đương UTF-16BE**.
-- `StandardCharsets.ISO_8859_1`, `US_ASCII` — chỉ chọn khi endpoint hoặc định dạng đầu vào **quy định rõ**. Chúng không biểu diễn đầy đủ Unicode, dễ mất thông tin.
+- `StandardCharsets.UTF_8` — the preferred choice for modern text APIs; widely compatible and supports Unicode.
+- `StandardCharsets.UTF_16BE`, `StandardCharsets.UTF_16LE` — use when a protocol explicitly specifies UTF-16 encoding with a specific byte order.
+- `StandardCharsets.UTF_16` — UTF-16 with its own BOM/byte-order convention; **do not assume it is identical to UTF-16BE**.
+- `StandardCharsets.ISO_8859_1`, `US_ASCII` — choose only when the endpoint or input format **explicitly specifies it**. They cannot represent all of Unicode and risk data loss.
 
-Thông thường:
+Typically:
 
 ```java
 HttpRequest.BodyPublishers.ofString(text, StandardCharsets.UTF_8)
 ```
 
-tốt hơn việc phụ thuộc charset hệ thống qua các thao tác như `text.getBytes()` **không có đối số**. Không cần `Charset.forName("UTF-8")` nếu đã có `StandardCharsets.UTF_8`, vừa rõ ý nghĩa vừa tránh sai tên charset ở runtime.
+is better than relying on the system default charset via operations like **no-arg** `text.getBytes()`. There is no need for `Charset.forName("UTF-8")` when `StandardCharsets.UTF_8` is available—it is both clearer in intent and avoids runtime charset-name typos.
 
-### 3.3. `contentLength()` đo số byte đã mã hóa
+### 3.3. `contentLength()` Measures Encoded Bytes
 
-Ví dụ:
+Example:
 
 ```java
 String text = "Xin chào ☕";
 
-System.out.println(text.length()); // 10 — đơn vị UTF-16
+System.out.println(text.length()); // 10 — UTF-16 units
 
 HttpRequest.BodyPublisher p =
         HttpRequest.BodyPublishers.ofString(
                 text, StandardCharsets.UTF_8);
 
-System.out.println(p.contentLength()); // 13 — byte UTF-8
+System.out.println(p.contentLength()); // 13 — UTF-8 bytes
 ```
 
-Chuỗi trên có 10 đơn vị UTF-16 nhưng thành 13 byte UTF-8. Ký tự `à` cần 2 byte UTF-8 và `☕` cần 3 byte, trong khi chữ ASCII thông thường cần 1 byte.
+The string above has 10 UTF-16 code units but encodes to 13 UTF-8 bytes. The character `à` takes 2 UTF-8 bytes and `☕` takes 3 bytes, while plain ASCII letters take 1 byte.
 
-`contentLength()` trả số byte body mà publisher dự kiến phát đi, **không phải số ký tự, code point hay tổng độ dài HTTP request**. Interface `BodyPublisher` cho phép một số publisher khác báo `-1` nếu không biết độ dài trước, nhưng `ofString` biết độ dài nội dung đã mã hóa. Với body rỗng, publisher có độ dài 0.
+`contentLength()` returns the number of body bytes the publisher expects to emit, **not the number of characters, code points, or total HTTP request length**. The `BodyPublisher` interface allows some other publishers to report `-1` if the length is unknown beforehand, whereas `ofString` knows the encoded content length. For an empty body, the publisher has length 0.
 
-**Không tự thiết lập `Content-Length` bằng `text.length()`.** HTTP Client xử lý phần framing/request content length theo body publisher và giao thức HTTP tương ứng; tên header này cũng có thể bị implementation hạn chế không cho người dùng tùy ý đặt.
+**Do not set `Content-Length` manually using `text.length()`.** The HTTP Client handles framing/request content length based on the body publisher and the corresponding HTTP protocol; this header name may also be restricted by the implementation from arbitrary user assignment.
 
-## 4. Charset trong body và `Content-Type` phải khớp nhau
+## 4. Body Charset and `Content-Type` Must Match
 
-Một request text/plain UTF-8 thông thường:
+A typical UTF-8 `text/plain` request:
 
 ```java
 import java.net.URI;
@@ -141,12 +141,12 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-`ofString(..., UTF_8)` quyết định **byte thật**. Header `Content-Type: text/plain; charset=UTF-8` thông báo cho server rằng body là văn bản thuần mã hóa UTF-8. Hai thành phần cần phù hợp; Java không tự kiểm tra xem nhãn charset trong header có khớp charset bạn dùng để tạo byte hay không.
+`ofString(..., UTF_8)` determines the **actual bytes**. The header `Content-Type: text/plain; charset=UTF-8` informs the server that the body is plain text encoded in UTF-8. The two parts must agree; Java does not automatically check whether the charset label in the header matches the charset you used to produce the bytes.
 
-Ví dụ về **hai cách viết không nhất quán**:
+Example of an **inconsistent way of writing it**:
 
 ```java
-// Sai contract: body là UTF-16BE nhưng header nói UTF-8.
+// Contract mismatch: body is UTF-16BE but header claims UTF-8.
 HttpRequest inconsistent = HttpRequest.newBuilder(
         URI.create("https://api.example.com/messages"))
         .header("Content-Type", "text/plain; charset=UTF-8")
@@ -155,13 +155,13 @@ HttpRequest inconsistent = HttpRequest.newBuilder(
         .build();
 ```
 
-Đoạn mã có thể xây request hợp lệ về mặt Java, nhưng server giải mã body theo UTF-8 sẽ đọc sai hoặc từ chối dữ liệu. Builder không tự chuyển đổi UTF-16BE về UTF-8 để khớp header.
+This snippet builds a valid request as far as Java is concerned, yet a server decoding the body as UTF-8 will misread or reject the data. The builder does not automatically transcode UTF-16BE to UTF-8 to match the header.
 
-Một số media type có quy tắc charset riêng. Chẳng hạn với JSON trao đổi giữa các hệ thống hiện đại, định dạng theo RFC 8259 sử dụng UTF-8 và `Content-Type: application/json` là cách khai báo thông thường. Với `text/plain`, nêu `charset=UTF-8` rõ ràng giúp tránh nhầm lẫn. **Ưu tiên hợp đồng API/server**, không áp một quy tắc charset header cho mọi media type.
+Some media types have their own charset rules. For example, with JSON exchanged between modern systems, the format per RFC 8259 uses UTF-8 and `Content-Type: application/json` is the standard declaration. For `text/plain`, specifying `charset=UTF-8` explicitly helps avoid ambiguity. **Prioritize the API/server contract**, rather than applying one charset header rule to all media types.
 
-### Có tự sinh `Content-Type` khi gọi `ofString` không?
+### Does Calling `ofString` Automatically Generate `Content-Type`?
 
-**Không.** So sánh:
+**No.** Compare:
 
 ```java
 HttpRequest noType = HttpRequest.newBuilder(
@@ -174,13 +174,13 @@ System.out.println(
 // true
 ```
 
-`BodyPublishers.ofString` xác định cách biến chuỗi thành byte. Nếu cần header, caller phải đặt `.header("Content-Type", "...")` theo format của payload. Không nên nghĩ việc có charset là tự động suy ra media type.
+`BodyPublishers.ofString` determines how to convert the string to bytes. If a header is needed, the caller must set `.header("Content-Type", "...")` matching the payload format. Do not assume that specifying a charset automatically implies a media type.
 
-## 5. Chương trình Java 11+ có thể chạy: xem chính xác byte do publisher tạo
+## 5. Runnable Java 11+ Program: Inspecting the Exact Bytes Produced by the Publisher
 
-Chương trình sau không cần mạng: nó tạo HTTP request với `ofString`, rồi dùng một `Flow.Subscriber<ByteBuffer>` để lấy các byte mà publisher phát. Đây là cách **kiểm thử publisher**; khi chạy production, HTTP Client sẽ thực hiện subscription thay ứng dụng.
+The following program requires no network: it constructs an HTTP request with `ofString`, then uses a `Flow.Subscriber<ByteBuffer>` to collect the bytes emitted by the publisher. This is a way to **test the publisher**; in production runs, the HTTP Client performs the subscription on the application's behalf.
 
-Lưu nguyên đoạn code vào file **`OfStringCharsetDemo.java`**:
+Save the complete code into **`OfStringCharsetDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -194,7 +194,7 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 
 public class OfStringCharsetDemo {
-    // Helper kiểm thử: thu byte đã được BodyPublisher publish.
+    // Test helper: collects bytes published by a BodyPublisher.
     static byte[] collect(HttpRequest.BodyPublisher publisher)
             throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -291,14 +291,14 @@ public class OfStringCharsetDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run on JDK 11 or later:
 
 ```bash
 javac --release 11 OfStringCharsetDemo.java
 java OfStringCharsetDemo
 ```
 
-Stdout đã kiểm tra:
+Verified stdout:
 
 ```text
 method=POST
@@ -316,43 +316,43 @@ contentTypeMissing=true
 emptyLength=0
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `method=POST`: builder đã được cấu hình để gửi POST, nhưng trong chương trình này **chưa gọi `HttpClient.send`** nên không có kết nối mạng.
-2. `contentType=...`: header được đặt rõ ràng bằng `.header(...)`, không tự xuất hiện nhờ `ofString`.
-3. `chars=10` khác `utf8Bytes=13`: số đơn vị UTF-16 không phải số byte UTF-8.
-4. `publisherLength=13`: publisher biết trước độ dài byte cần publish.
-5. `utf8RoundTrip=true`: giải mã bằng cùng UTF-8 khôi phục chính xác chuỗi.
-6. `defaultIsUtf8=true`: overload `ofString(text)` tạo cùng byte với `ofString(text, UTF_8)`.
-7. `wrongDecodeWorks=false`: giải mã byte UTF-8 bằng Latin-1 cho kết quả khác. Charset hai phía không khớp.
-8. `utf16beBytes=20`: cùng 10 đơn vị UTF-16 khi encode UTF-16BE chiếm 20 byte, vì charset này dùng 2 byte cho mỗi đơn vị UTF-16 của chuỗi mẫu.
-9. `latin1RoundTrip=false`: `ISO_8859_1` không biểu diễn được ký tự `☕`, nên chuyển đổi qua charset ấy không bảo toàn dữ liệu. Đây là **ví dụ lỗi để cảnh báo**, không khuyến nghị Latin-1 cho API Unicode.
-10. `contentTypeMissing=true` xác nhận `ofString` không tự gắn media type; `emptyLength=0` cho body rỗng.
+1. `method=POST`: the builder was configured to send a POST, but this program **has not called `HttpClient.send`**, so no network connection is made.
+2. `contentType=...`: the header was explicitly set with `.header(...)`, not added automatically by `ofString`.
+3. `chars=10` differs from `utf8Bytes=13`: the number of UTF-16 units is not the number of UTF-8 bytes.
+4. `publisherLength=13`: the publisher knows in advance the byte length to publish.
+5. `utf8RoundTrip=true`: decoding with the same UTF-8 recovers the exact string.
+6. `defaultIsUtf8=true`: the `ofString(text)` overload produces the same bytes as `ofString(text, UTF_8)`.
+7. `wrongDecodeWorks=false`: decoding UTF-8 bytes as Latin-1 produces a different result. The charsets on the two sides do not match.
+8. `utf16beBytes=20`: the same 10 UTF-16 code units occupy 20 bytes when encoded as UTF-16BE, because this charset uses 2 bytes per UTF-16 unit in the sample string.
+9. `latin1RoundTrip=false`: `ISO_8859_1` cannot represent `☕`, so converting through that charset does not preserve data. This is a **warning failure example**, not a recommendation of Latin-1 for Unicode APIs.
+10. `contentTypeMissing=true` confirms `ofString` does not attach a media type; `emptyLength=0` for an empty body.
 
-Một điểm kỹ thuật: `Flow.Subscriber` trong ví dụ là test helper gom toàn bộ byte vào RAM và có timeout, không phải thiết kế mặc định cho body lớn. Trong thực tế, `HttpClient` tự subscribe để lấy byte; code ứng dụng thường chỉ cần `ofString` và request builder.
+One technical note: the `Flow.Subscriber` in the example is a test helper that buffers all bytes in RAM and has a timeout, not a default design for large bodies. In practice, `HttpClient` subscribes to consume bytes itself; application code usually only needs `ofString` and the request builder.
 
-## 6. Hiểu sai charset có thể gây hỏng dữ liệu ở đâu?
+## 6. Where Can Charset Misunderstandings Corrupt Data?
 
-### 6.1. Mã hóa và giải mã phải thống nhất
+### 6.1. Encoding and Decoding Must Agree
 
-Ví dụ body `"Xin chào ☕"` encode UTF-8 tạo byte. Nếu phía nhận decode những byte ấy bằng ISO-8859-1 hoặc UTF-16BE, ký tự có dấu và ký tự Unicode ngoài ASCII có thể bị sai.
+For example, encoding `"Xin chào ☕"` in UTF-8 produces bytes. If the receiver decodes those bytes as ISO-8859-1 or UTF-16BE, accented characters and non-ASCII Unicode characters can become corrupted.
 
 ```text
-Client Java String
+Java String Client
       |
       | ofString(body, UTF_8)
       v
 UTF-8 bytes  -- HTTP -->  server
                               |
-                              | decode UTF-8 (đúng) -> chuỗi ban đầu
-                              | decode Latin-1 (sai) -> văn bản lỗi
+                              | decode UTF-8 (correct) -> original string
+                              | decode Latin-1 (wrong) -> garbled text
 ```
 
-Không có cơ chế tự nhận diện chắc chắn charset chỉ từ một dãy byte bất kỳ. Cách đúng là **định nghĩa charset theo giao thức**, ghi nhãn Content-Type phù hợp khi cần và sử dụng cùng quy tắc ở phía nhận.
+There is no reliable mechanism to auto-detect the charset solely from an arbitrary sequence of bytes. The right approach is to **define the charset in the protocol**, label `Content-Type` appropriately when needed, and apply the same rule on the receiving side.
 
-### 6.2. `String.length()` không đủ để tính byte
+### 6.2. `String.length()` Is Insufficient to Compute Bytes
 
-Trong Java, `String.length()` là số **đơn vị UTF-16**, không phải số Unicode code point hay byte. Một code point ngoài BMP có thể chiếm 2 đơn vị UTF-16; trong UTF-8 thường là 4 byte. Vì vậy:
+In Java, `String.length()` is the number of **UTF-16 code units**, not Unicode code points or bytes. A code point outside the BMP can occupy 2 UTF-16 units; in UTF-8 it is typically 4 bytes. Thus:
 
 ```java
 String text = "Xin chào ☕";
@@ -362,15 +362,15 @@ int encodedByteLength =
         text.getBytes(StandardCharsets.UTF_8).length; // 13
 ```
 
-Không dùng `String.length()` để tính `Content-Length` hoặc để cắt byte payload theo chiều dài ký tự. `BodyPublisher.contentLength()` mới thể hiện độ dài body theo byte của publisher này.
+Do not use `String.length()` to calculate `Content-Length` or to slice a byte payload by character length. `BodyPublisher.contentLength()` is what reflects this publisher's body length in bytes.
 
-### 6.3. Charset không biểu diễn được ký tự và replacement
+### 6.3. Unmappable Characters and Replacements
 
-Không phải charset nào cũng chứa toàn bộ Unicode. Với các charset hạn chế, những ký tự không thể biểu diễn có thể bị **thay bằng ký tự thay thế** khi encode qua các API chuyển chuỗi thông thường. Ví dụ `ISO_8859_1` không có ký tự `☕`, nên khi encode rồi decode lại sẽ không bằng chuỗi ban đầu.
+Not every charset includes all of Unicode. With restricted charsets, unrepresentable characters may be **replaced with a replacement character** when encoded via standard string conversion APIs. For example, `ISO_8859_1` lacks `☕`, so encoding and decoding back will not equal the original string.
 
-Nếu hệ thống đòi hỏi **không chấp nhận bất kỳ mất mát dữ liệu nào**, nên ưu tiên UTF-8 nếu protocol cho phép. Khi bắt buộc dùng charset hạn chế, validate tập ký tự đầu vào hoặc dùng `CharsetEncoder` với `CodingErrorAction.REPORT` trước khi tạo publisher từ byte đã kiểm chứng.
+If the system requires **zero data loss**, prefer UTF-8 if the protocol permits. When forced to use a restricted charset, validate the input character set or use a `CharsetEncoder` with `CodingErrorAction.REPORT` before constructing a publisher from the verified bytes.
 
-Ví dụ helper **đặt trong lớp**, dùng khi protocol bắt buộc charset khác và yêu cầu báo lỗi thay vì âm thầm thay thế:
+Example helper **placed inside a class**, used when a protocol mandates another charset and requires reporting errors instead of silently substituting:
 
 ```java
 import java.net.http.HttpRequest;
@@ -395,22 +395,22 @@ static HttpRequest.BodyPublisher encodeStrictly(
 }
 ```
 
-Lý do dùng `ofByteArray` ở đây: helper đã thực hiện mã hóa một lần bằng một encoder có chính sách lỗi rõ ràng; publisher chỉ cần xuất **đúng byte đã được kiểm tra**. Không phải cứ gọi `ofByteArray` là dữ liệu tự nhiên đã đúng charset — nội dung byte vẫn do caller chịu trách nhiệm.
+Why `ofByteArray` is used here: the helper already encoded once using an encoder with an explicit error policy; the publisher just needs to emit **the exact verified bytes**. Simply calling `ofByteArray` does not automatically guarantee the data has the right charset—the caller remains responsible for the byte contents.
 
-### 6.4. Tránh lẫn mã hóa ký tự với nén hoặc mã hóa URL
+### 6.4. Avoid Confusing Character Encoding with Compression or URL Encoding
 
-- Charset encoding: `String -> byte[]` theo UTF-8, UTF-16BE, ...
-- Percent-encoding của URL/form: dữ liệu được biểu diễn với `%HH` hoặc `+` theo quy tắc thành phần URI/form.
-- Compression: nén byte bằng gzip/deflate (nếu được yêu cầu), khác việc chọn charset.
-- Encryption: mã hóa bảo mật dữ liệu; không phải `Charset`.
+- Charset encoding: `String -> byte[]` per UTF-8, UTF-16BE, ...
+- URL/form percent-encoding: data represented with `%HH` or `+` according to URI/form component rules.
+- Compression: compressing bytes with gzip/deflate (if requested), separate from choosing a charset.
+- Encryption: cryptographic protection of data; not a `Charset`.
 
-`ofString` thực hiện **charset encoding**, **không tự** JSON-serialize, URL-encode, gzip, tạo multipart boundary hoặc mã hóa bảo mật. Các biến đổi khác phải do code hoặc thư viện chuyên dụng thực hiện theo format.
+`ofString` performs **charset encoding**; it **does not automatically** JSON-serialize, URL-encode, gzip, generate multipart boundaries, or encrypt. Other transformations must be performed in code or by dedicated libraries according to the format.
 
-## 7. Thực hành POST body dạng văn bản và dạng JSON
+## 7. Practical POST Bodies: Plain Text and JSON
 
-### 7.1. Văn bản thuần `text/plain`
+### 7.1. Plain Text `text/plain`
 
-Ví dụ chuẩn:
+Standard example:
 
 ```java
 import java.net.URI;
@@ -427,18 +427,18 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Dấu `#`, dấu cách và ký tự tiếng Việt ở **request body** chỉ là dữ liệu văn bản; không phải dấu `#fragment` của URI, vì code không đặt chúng vào URL. `ofString` chuyển chuỗi thành byte UTF-8; không percent-encode dấu `#` trong body text.
+The `#` sign, spaces, and Vietnamese characters in the **request body** are simply text data; they are not a URI `#fragment`, because the code did not put them in the URL. `ofString` converts the string to UTF-8 bytes; it does not percent-encode `#` in a text body.
 
-### 7.2. JSON cần serialization trước khi tạo body
+### 7.2. JSON Requires Serialization Before Creating the Body
 
-Giả sử endpoint nhận JSON. Có thể tạo `HttpRequest`:
+Suppose an endpoint accepts JSON. You can build an `HttpRequest`:
 
 ```java
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 
-// JSON hợp lệ được tạo sẵn trong ví dụ, không có dữ liệu nhập tự do.
+// Valid JSON pre-built in the example, without free-form user input.
 String json = "{\"message\":\"Xin chào ☕\"}";
 
 HttpRequest request = HttpRequest.newBuilder(
@@ -449,19 +449,19 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Trong trao đổi JSON giữa các hệ thống hiện đại, **UTF-8** là lựa chọn chuẩn theo RFC 8259. Header `application/json` là dạng phổ biến; không cần suy luận rằng mọi JSON endpoint phải có `charset=UTF-8` parameter. Chú ý:
+In JSON exchange between modern systems, **UTF-8** is the standard choice per RFC 8259. The `application/json` header is the common form; do not infer that every JSON endpoint must include a `charset=UTF-8` parameter. Note:
 
-- `ofString` không xác nhận chuỗi là JSON hợp lệ.
-- `ofString` không escape dấu ngoặc kép, backslash, newline hoặc các ký tự cần escape theo JSON.
-- Không ghép chuỗi JSON thủ công với dữ liệu người dùng chưa được serialize; hãy dùng JSON serializer (ví dụ Jackson, Gson hoặc thư viện JSON đã được dự án lựa chọn) để sinh văn bản JSON đúng.
-- Sau khi đã có JSON string đúng, `ofString(json, UTF_8)` chịu trách nhiệm chuyển nó thành byte.
-- Header và contract server quyết định kiểu nội dung, không phải extension của đối tượng Java.
+- `ofString` does not validate that the string is valid JSON.
+- `ofString` does not escape quotes, backslashes, newlines, or characters requiring JSON escaping.
+- Do not concatenate JSON strings manually with unserialized user input; use a JSON serializer (such as Jackson, Gson, or the JSON library chosen by the project) to generate valid JSON text.
+- Once you have a valid JSON string, `ofString(json, UTF_8)` is responsible for converting it into bytes.
+- The header and server contract determine the content type, not the Java object's properties.
 
-Lưu ý **không có API JSON serializer tích hợp trong `BodyPublishers.ofString`**. Dù gọi `POST(BodyPublishers.ofString(s))`, Java không tự hiểu `s` là object hoặc định dạng JSON.
+Note that **there is no built-in JSON serializer API in `BodyPublishers.ofString`**. Even when calling `POST(BodyPublishers.ofString(s))`, Java does not treat `s` as an object or JSON format.
 
-### 7.3. Form body `application/x-www-form-urlencoded`
+### 7.3. Form Body `application/x-www-form-urlencoded`
 
-Khi endpoint **quy định** body dạng HTML form, cần chuẩn hóa các tên/giá trị theo form encoding **trước khi** chuyển cả chuỗi form thành byte:
+When an endpoint **specifies** an HTML form body, normalize field names/values per form encoding **before** converting the entire form string to bytes:
 
 ```java
 import java.net.URI;
@@ -489,16 +489,16 @@ System.out.println(request.bodyPublisher()
 // 24
 ```
 
-Hai bước có chức năng **khác nhau**:
+The two steps serve **different functions**:
 
-1. `URLEncoder.encode(value, UTF_8)` biến **giá trị form** thành ký tự `%HH`/`+` để `&`, `+` và các ký tự đặc biệt không phá cấu trúc form.
-2. `BodyPublishers.ofString(form, UTF_8)` biến toàn bộ chuỗi form đã đúng cú pháp thành các byte HTTP body.
+1. `URLEncoder.encode(value, UTF_8)` turns the **form value** into `%HH`/`+` characters so `&`, `+`, and special characters do not break form structure.
+2. `BodyPublishers.ofString(form, UTF_8)` turns the syntactically valid form string into HTTP body bytes.
 
-Không dùng `URLEncoder` cho **toàn bộ JSON** hoặc text/plain. Nếu server chờ `application/json` mà client gửi một chuỗi percent-encoded, payload sẽ không còn là JSON hợp lệ.
+Do not use `URLEncoder` on **entire JSON** or `text/plain`. If the server expects `application/json` and the client sends a percent-encoded string, the payload is no longer valid JSON.
 
-## 8. Gửi request thực tế: `HttpClient` dùng publisher như thế nào?
+## 8. Sending Real Requests: How Does `HttpClient` Use the Publisher?
 
-Bài tập trên không cần mạng để test charset. Khi thực sự gửi đến endpoint đã xác thực, trình tự thường là:
+The exercises above do not need a network to test charsets. When actually sending to a verified endpoint, the typical sequence is:
 
 ```java
 import java.net.URI;
@@ -508,7 +508,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
-// Đặt trong phương thức khai báo throws Exception.
+// Place inside a method declaring throws Exception.
 HttpClient client = HttpClient.newHttpClient();
 
 HttpRequest request = HttpRequest.newBuilder(
@@ -526,138 +526,138 @@ HttpResponse<String> response = client.send(
 System.out.println(response.statusCode());
 ```
 
-Đây là **đoạn minh họa** yêu cầu server thật, không có stdout cố định vì kết quả phụ thuộc endpoint, kết nối và API. Ở Java 11, `HttpClient.send` có thể ném `IOException` hoặc `InterruptedException`; API mạng cũng cần chính sách timeout, retry và xử lý HTTP status phù hợp.
+This is an **illustrative snippet** requiring a real server, with no fixed stdout because the outcome depends on the endpoint, connection, and API. In Java 11, `HttpClient.send` can throw `IOException` or `InterruptedException`; network APIs also require appropriate timeout, retry, and HTTP status handling policies.
 
-**Không nhầm hai phía mã hóa:**
+**Do not confuse the two encoding directions:**
 
-- `HttpRequest.BodyPublishers.ofString(text, charset)`: **encode** body gửi **đi**.
-- `HttpResponse.BodyHandlers.ofString(charset)`: **decode** body phản hồi nhận **về**.
+- `HttpRequest.BodyPublishers.ofString(text, charset)`: **encodes** the **outbound** body.
+- `HttpResponse.BodyHandlers.ofString(charset)`: **decodes** the **inbound** response body.
 
-Charset phản hồi có thể khác charset yêu cầu. `BodyHandlers.ofString()` không tham số có chính sách chọn charset theo response `Content-Type` với UTF-8 fallback, nhưng nó **không quyết định** charset của request. Hai phía có hợp đồng dữ liệu riêng.
+The response charset can differ from the request charset. The no-arg `BodyHandlers.ofString()` follows a policy selecting the charset from the response `Content-Type` with a UTF-8 fallback, but it **does not determine** the request charset. Both directions have separate data contracts.
 
-### Content-Type, Content-Length và các header khác
+### Content-Type, Content-Length, and Other Headers
 
-`Content-Type` mô tả **loại payload**, có thể có charset theo media type. `Content-Length` (khi dùng) mô tả **số byte của payload**. Do `ofString` tạo publisher với độ dài byte xác định, HTTP Client có thể chọn framing phù hợp.
+`Content-Type` describes the **payload type**, optionally including a charset per the media type. `Content-Length` (when used) describes the **number of bytes of the payload**. Since `ofString` produces a publisher with a known byte length, the HTTP Client can select suitable framing.
 
-Không hard-code `Content-Length` theo `String.length()` và không tự thêm header thuộc nhóm bị HTTP Client quản lý/hạn chế. Với Java 11 `HttpRequest.Builder`, việc cố ghi một số header như `Content-Length` có thể bị từ chối bằng `IllegalArgumentException`.
+Do not hard-code `Content-Length` using `String.length()`, and do not manually add headers managed/restricted by the HTTP Client. With Java 11 `HttpRequest.Builder`, attempting to set certain headers such as `Content-Length` may be rejected with `IllegalArgumentException`.
 
-Độ dài body cũng **không** bao gồm header, phương thức HTTP, URL hay độ dài ký tự trong query. Kiểm tra bằng `publisher.contentLength()` hoặc số byte thực được encode.
+Body length also **does not** include headers, HTTP method, URL, or character length in query strings. Verify using `publisher.contentLength()` or the actual encoded byte count.
 
-## 9. Phân biệt các publisher để chọn đúng nhu cầu
+## 9. Comparing Publishers to Choose the Right One
 
-| Publisher | Dữ liệu đầu vào | Ai quyết định charset? | Khi phù hợp |
+| Publisher | Input data | Who decides the charset? | When suitable |
 | --- | --- | --- | --- |
-| `ofString(text)` | `String` | API dùng **UTF-8** | Text/JSON đã chuẩn bị sẵn, không cần charset khác |
-| `ofString(text, charset)` | `String` | Caller truyền `Charset` | Muốn khai báo rõ encoding hoặc server yêu cầu charset cụ thể |
-| `ofByteArray(bytes)` | Byte thô đã chuẩn bị | Người đã tạo `bytes` | Đã encode bằng cơ chế kiểm soát chặt; binary format |
-| `ofFile(path)` | Nội dung file | Không tự chuyển mã; gửi byte từ file | Payload có sẵn dưới dạng file, tránh dựng text lớn |
-| `ofInputStream(supplier)` | Dữ liệu theo stream | Không tự chuyển mã; caller phải chuẩn bị byte | Body tạo dần hoặc nguồn stream lớn |
+| `ofString(text)` | `String` | API uses **UTF-8** | Pre-built text/JSON, no other charset needed |
+| `ofString(text, charset)` | `String` | Caller passes `Charset` | Want explicit encoding or server requires a specific charset |
+| `ofByteArray(bytes)` | Pre-built raw bytes | Whoever created `bytes` | Already encoded with strict control; binary formats |
+| `ofFile(path)` | File contents | Does not transcode; sends bytes from file | Payload already exists as a file, avoids building a large string |
+| `ofInputStream(supplier)` | Streaming data | Does not transcode; caller must prepare bytes | Incrementally produced body or large stream source |
 
-`ofFile` và `ofInputStream` không có nhiệm vụ "đọc file text rồi tự encode UTF-8". Nếu file hoặc stream chứa byte sai charset với `Content-Type` đã công bố, phía nhận vẫn sẽ lỗi. Với `ofInputStream`, supplier nên cung cấp stream phù hợp mỗi lần HTTP Client cần subscribe/retry.
+`ofFile` and `ofInputStream` do not "read a text file and auto-encode to UTF-8". If the file or stream contains bytes in the wrong charset relative to the declared `Content-Type`, the receiver will still fail. With `ofInputStream`, the supplier should provide a suitable stream each time the HTTP Client needs to subscribe/retry.
 
-`ofString` rất tiện với body **vừa hoặc nhỏ**. Với body rất lớn, việc giữ toàn bộ text và byte đã encode trong bộ nhớ có thể kém hiệu quả. Xem xét nguồn byte streaming, JSON streaming generator hoặc file tạm được quản lý an toàn tùy trường hợp. Không chọn publisher streaming chỉ vì "HTTP có thể gửi theo chunk": đó là tầng framing khác với việc dữ liệu nguồn đã tồn tại trong RAM hay chưa.
+`ofString` is very convenient for **small or medium** bodies. For very large bodies, holding the entire text and encoded bytes in memory can be inefficient. Consider streaming byte sources, streaming JSON generators, or safely managed temporary files as appropriate. Do not choose a streaming publisher merely because "HTTP can send chunks": that is a different framing layer from whether the source data already resides in RAM.
 
-## 10. Bẫy dễ gặp trong ứng dụng thực tế
+## 10. Common Pitfalls in Real-World Applications
 
-### Bẫy A: Nghĩ `ofString(s)` dùng default charset của máy
+### Pitfall A: Thinking `ofString(s)` Uses the Machine's Default Charset
 
-Sai. Tài liệu Java 11 quy định rõ `ofString(String)` dùng **UTF-8**. Nếu server cần một charset khác, phải dùng overload có `Charset` và công bố hợp đồng tương ứng. Không dựa vào khác biệt Windows/Linux làm lời giải thích khi overload này đã định nghĩa charset cụ thể.
+False. The Java 11 specification clearly states `ofString(String)` uses **UTF-8**. If the server needs a different charset, use the `Charset` overload and declare the corresponding contract. Do not rely on Windows/Linux differences as an explanation when this overload already defines a fixed charset.
 
-### Bẫy B: Khai báo `Content-Type` khác với cách encode
+### Pitfall B: Declaring a `Content-Type` Different from the Actual Encoding
 
-Ví dụ header `charset=ISO-8859-1` nhưng publisher tạo UTF-8. Nếu dữ liệu chỉ có ASCII, bug dễ bị che giấu. Khi xuất hiện tiếng Việt hoặc Unicode, lỗi lộ ra. Nên test cả ký tự có dấu và ký tự ngoài ASCII.
+For example, header `charset=ISO-8859-1` while the publisher produces UTF-8. If the data is ASCII-only, the bug is easily masked. Once Vietnamese or Unicode characters appear, the failure surfaces. Test with accented and non-ASCII characters.
 
-### Bẫy C: Nhầm độ dài ký tự với byte
+### Pitfall C: Confusing Character Length with Byte Length
 
-`text.length()` hoặc `text.codePointCount(...)` không phải độ dài body. Với text Unicode, `contentLength()` có thể lớn hơn số ký tự. Giao việc tính HTTP framing cho HTTP Client.
+`text.length()` or `text.codePointCount(...)` is not the body length. With Unicode text, `contentLength()` can exceed the character count. Leave HTTP framing calculations to the HTTP Client.
 
-### Bẫy D: Dùng charset không biểu diễn hết dữ liệu
+### Pitfall D: Using a Charset That Cannot Represent All Data
 
-Mã hóa với Latin-1 hoặc US-ASCII có thể mất ký tự. Nếu protocol cho phép, dùng UTF-8. Nếu bị ràng buộc charset khác, validate/encode strict và báo lỗi khi gặp ký tự ngoài miền biểu diễn.
+Encoding with Latin-1 or US-ASCII can lose characters. If the protocol permits, use UTF-8. If constrained to another charset, validate/strictly encode and report errors when encountering out-of-range characters.
 
-### Bẫy E: Tưởng `ofString` tự tạo JSON hoặc form
+### Pitfall E: Thinking `ofString` Automatically Builds JSON or Forms
 
-`ofString` chỉ mã hóa **chuỗi đã cung cấp**. Nó không serialize POJO, không percent-encode form field, không xác nhận JSON đúng schema. Tạo body đúng định dạng trước rồi mới publish.
+`ofString` only encodes the **provided string**. It does not serialize POJOs, percent-encode form fields, or validate JSON against a schema. Format the body properly before publishing.
 
-### Bẫy F: Nhầm `Content-Type` của request và response
+### Pitfall F: Confusing Request and Response `Content-Type`
 
-Header của request do client đặt cho body gửi đi. Response là dữ liệu do server tạo; dùng `BodyHandlers.ofString(charset)` phù hợp với encoding phản hồi. Charset ở hai chiều có thể khác nhau.
+Request headers are set by the client for the outbound body. The response is produced by the server; use `BodyHandlers.ofString(charset)` matching the response encoding. Charsets in the two directions may differ.
 
-### Bẫy G: Nhầm build request với gửi request
+### Pitfall G: Confusing Building a Request with Sending a Request
 
-`HttpRequest.newBuilder(...).POST(...).build()` chỉ tạo request immutable. Phải gọi `HttpClient.send` hoặc `sendAsync` để giao tiếp mạng. Bài test publisher không chứng minh remote server đã nhận request.
+`HttpRequest.newBuilder(...).POST(...).build()` only builds an immutable request. You must call `HttpClient.send` or `sendAsync` to perform network I/O. Publisher tests do not prove a remote server received the request.
 
-### Bẫy H: Tự thiết lập `Content-Length` sai hoặc dùng encode nhiều lần
+### Pitfall H: Manually Setting Wrong `Content-Length` or Double-Encoding
 
-Độ dài của publisher là độ dài **byte đã encode**. Nếu đã percent-encode các trường form, chỉ encode thành byte **một lần**. Không dùng `URLEncoder.encode` trên toàn bộ string đã encode rồi lại coi nó là raw body.
+The publisher length is the **encoded byte length**. If form fields are already percent-encoded, encode into bytes **only once**. Do not run `URLEncoder.encode` over an already-encoded string and treat it as a raw body.
 
-### Bẫy I: Không kiểm tra định dạng Unicode đầu vào
+### Pitfall I: Not Checking Input Unicode Validity
 
-Java `String` có thể chứa chuỗi UTF-16 không hợp lệ (ví dụ surrogate đứng một mình). Các đường chuyển mã tiện lợi có thể thay thế ký tự lỗi; khi tính toàn vẹn quan trọng cần xác thực đầu vào hoặc dùng `CharsetEncoder` cấu hình `REPORT`.
+A Java `String` can contain invalid UTF-16 sequences (such as lone surrogates). Convenience transcoding paths may substitute replacement characters; when data integrity matters, validate inputs or use a `CharsetEncoder` configured with `REPORT`.
 
-## 11. Checklist cho một POST body dạng text
+## 11. Checklist for a Text POST Body
 
-1. Xác định **media type** endpoint cần: `text/plain`, `application/json`, `application/x-www-form-urlencoded` hay kiểu khác.
-2. Chuẩn bị **nội dung logic** đúng cú pháp của media type trước. Với JSON, dùng serializer; với form, encode từng field theo quy tắc form.
-3. Chọn **Charset** theo contract — thông thường `StandardCharsets.UTF_8`.
-4. Tạo publisher bằng `BodyPublishers.ofString(body, UTF_8)`, hoặc `ofString(body)` khi cố ý dùng default UTF-8.
-5. Đặt header `Content-Type` phù hợp định dạng và charset theo quy tắc media type.
-6. Không tính `Content-Length` bằng ký tự; tin vào byte length của publisher và HTTP Client.
-7. Với dữ liệu cần bảo toàn tuyệt đối, kiểm tra Unicode và xử lý charset không hỗ trợ thay vì chấp nhận replacement âm thầm.
-8. Biên dịch và test với tiếng Việt, dấu, ký tự ngoài ASCII và chuỗi rỗng.
-9. Phân biệt việc tạo `HttpRequest` với việc gửi `HttpClient.send/sendAsync`; xử lý timeout, response status, retry và bảo mật riêng.
-10. Đối chiếu log/test ở mức **byte và Content-Type**, tránh chỉ nhìn chuỗi đã được IDE hiển thị.
+1. Identify the **media type** required by the endpoint: `text/plain`, `application/json`, `application/x-www-form-urlencoded`, or another type.
+2. Prepare **logical content** with valid syntax for the media type first. For JSON, use a serializer; for forms, encode each field per form rules.
+3. Choose the **Charset** per contract—typically `StandardCharsets.UTF_8`.
+4. Create the publisher with `BodyPublishers.ofString(body, UTF_8)`, or `ofString(body)` when intentionally using default UTF-8.
+5. Set the `Content-Type` header matching the format and charset according to media type rules.
+6. Do not compute `Content-Length` from character count; rely on the publisher's byte length and HTTP Client.
+7. For data requiring strict preservation, validate Unicode and handle unsupported charsets instead of accepting silent replacements.
+8. Compile and test with Vietnamese, accented characters, non-ASCII characters, and empty strings.
+9. Distinguish creating `HttpRequest` from sending via `HttpClient.send/sendAsync`; handle timeouts, response statuses, retries, and security separately.
+10. Cross-check logs/tests at the **byte and Content-Type level**, rather than looking solely at how the IDE renders strings.
 
-## 12. Câu hỏi luyện tập (kèm đáp án)
+## 12. Practice Questions (with Answers)
 
-**1.** `BodyPublishers.ofString("Xin chào")` dùng charset nào nếu không truyền đối số thứ hai?
+**1.** Which charset does `BodyPublishers.ofString("Xin chào")` use if no second argument is passed?
 
-**Đáp án:** UTF-8 theo hợp đồng Java 11. Không phụ thuộc charset mặc định của OS.
+**Answer:** UTF-8 per the Java 11 contract. It does not depend on the OS default charset.
 
-**2.** Sự khác biệt giữa `ofString(s)` và `ofString(s, StandardCharsets.UTF_8)` là gì?
+**2.** What is the difference between `ofString(s)` and `ofString(s, StandardCharsets.UTF_8)`?
 
-**Đáp án:** Với cùng `s`, hai overload sinh cùng body byte UTF-8. Overload hai tham số ghi rõ charset và cho phép chọn charset khác khi protocol yêu cầu.
+**Answer:** For the same `s`, both overloads produce the same UTF-8 body bytes. The two-parameter overload makes the charset explicit and lets you pick a different charset when required by the protocol.
 
-**3.** Khi `text.length() == 10` và `publisher.contentLength() == 13`, có phải publisher tạo sai không?
+**3.** When `text.length() == 10` and `publisher.contentLength() == 13`, did the publisher get it wrong?
 
-**Đáp án:** Không. `String.length()` đếm đơn vị UTF-16, `contentLength()` đếm byte sau encoding; các ký tự Unicode có thể cần nhiều byte trong UTF-8.
+**Answer:** No. `String.length()` counts UTF-16 code units, whereas `contentLength()` counts bytes after encoding; Unicode characters can require multiple bytes in UTF-8.
 
-**4.** Gọi `ofString(text, UTF_16BE)` rồi gắn header `text/plain; charset=UTF-8` có lỗi biên dịch không?
+**4.** Does calling `ofString(text, UTF_16BE)` with header `text/plain; charset=UTF-8` cause a compile error?
 
-**Đáp án:** Không. Nhưng header và byte body không thống nhất, server có thể giải mã sai. Java builder không tự điều chỉnh charset.
+**Answer:** No. However, the header and body bytes disagree, and the server may decode the payload incorrectly. The Java builder does not automatically reconcile charsets.
 
-**5.** `ofString` có tự thêm `Content-Type: text/plain; charset=UTF-8` không?
+**5.** Does `ofString` automatically add `Content-Type: text/plain; charset=UTF-8`?
 
-**Đáp án:** Không. Caller đặt header khi cần; media type phải đến từ hợp đồng API.
+**Answer:** No. The caller sets headers when needed; the media type must come from the API contract.
 
-**6.** Có nên gọi `URLEncoder.encode(json, UTF_8)` trước khi `ofString(json, UTF_8)` để gửi JSON không?
+**6.** Should you call `URLEncoder.encode(json, UTF_8)` before `ofString(json, UTF_8)` when sending JSON?
 
-**Đáp án:** Không. URLEncoder dành cho form encoding, không phải JSON serialization. Tạo JSON hợp lệ bằng serializer rồi mã hóa UTF-8 với `ofString`.
+**Answer:** No. `URLEncoder` is for form encoding, not JSON serialization. Build valid JSON with a serializer and encode as UTF-8 with `ofString`.
 
-**7.** Khi gửi request với `application/x-www-form-urlencoded`, vì sao có thể cần cả `URLEncoder` và `BodyPublishers.ofString`?
+**7.** When sending a request with `application/x-www-form-urlencoded`, why might both `URLEncoder` and `BodyPublishers.ofString` be needed?
 
-**Đáp án:** `URLEncoder` bảo vệ cấu trúc các field `key=value&...`, còn `ofString` chuyển **chuỗi form đã định dạng đúng** thành byte gửi qua HTTP.
+**Answer:** `URLEncoder` protects the structure of `key=value&...` fields, while `ofString` converts the **properly formatted form string** into bytes sent over HTTP.
 
-**8.** Có thể dùng `BodyHandlers.ofString(StandardCharsets.UTF_8)` để quyết định charset của request body không?
+**8.** Can `BodyHandlers.ofString(StandardCharsets.UTF_8)` be used to control the charset of the request body?
 
-**Đáp án:** Không. `BodyHandlers` xử lý body của **response**. `BodyPublishers` tạo body của **request**.
+**Answer:** No. `BodyHandlers` handles the **response** body. `BodyPublishers` produces the **request** body.
 
-**9.** Nếu chuỗi chứa `☕` và charset `ISO_8859_1` không biểu diễn được, có bảo đảm roundtrip chính xác không?
+**9.** If a string contains `☕` and the `ISO_8859_1` charset cannot represent it, is an accurate roundtrip guaranteed?
 
-**Đáp án:** Không. Có thể xảy ra thay thế/mất thông tin. Dùng UTF-8 nếu protocol cho phép, hoặc encoder strict và báo lỗi.
+**Answer:** No. Replacement/data loss can occur. Use UTF-8 if the protocol allows, or a strict encoder that reports errors.
 
-**10.** `HttpRequest.newBuilder(uri).POST(publisher).build()` đã gửi byte lên server chưa?
+**10.** Has `HttpRequest.newBuilder(uri).POST(publisher).build()` sent bytes to the server yet?
 
-**Đáp án:** Chưa. Nó mới xây request; cần `HttpClient.send` hoặc `sendAsync`.
+**Answer:** Not yet. It only builds the request; `HttpClient.send` or `sendAsync` is required.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String)` mặc định UTF-8 và `ofString(String, Charset)`.
-- [Oracle Java SE 26 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): các overload vẫn được hỗ trợ trong JDK hiện hành.
-- [Oracle Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): publisher kế thừa `Flow.Publisher<ByteBuffer>`, `contentLength()` là số byte.
-- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `POST`, `header`, `build` và các header hạn chế.
-- [Oracle Java SE 11 — StandardCharsets](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset được hỗ trợ chuẩn.
-- [Oracle Java SE 11 — CharsetEncoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetEncoder.html): kiểm soát encoding và xử lý ký tự không thể biểu diễn.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): quy tắc UTF-8 cho JSON trao đổi giữa các hệ thống.
+- [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String)` defaulting to UTF-8 and `ofString(String, Charset)`.
+- [Oracle Java SE 26 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): overloads remain supported in current JDKs.
+- [Oracle Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): publisher extends `Flow.Publisher<ByteBuffer>`, `contentLength()` is in bytes.
+- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `POST`, `header`, `build`, and restricted headers.
+- [Oracle Java SE 11 — StandardCharsets](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard supported charsets.
+- [Oracle Java SE 11 — CharsetEncoder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetEncoder.html): controlling encoding and handling unmappable characters.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): UTF-8 rules for JSON exchanged between systems.
 
-**Ghi nhớ:** `BodyPublishers.ofString` giải quyết bước **String → bytes**. Overload một đối số dùng UTF-8, overload hai đối số dùng charset được chỉ định. Header `Content-Type` cần phản ánh đúng format/charset thực tế; `contentLength()` đo byte, không đo ký tự. Việc sinh JSON, form-encode, gọi mạng và giải mã response là những trách nhiệm riêng.
+**Takeaway:** `BodyPublishers.ofString` handles the **String → bytes** step. The single-argument overload uses UTF-8, and the two-argument overload uses the specified charset. The `Content-Type` header must accurately reflect the format and charset; `contentLength()` measures bytes, not characters. Generating JSON, form-encoding, making network calls, and decoding responses are separate responsibilities.

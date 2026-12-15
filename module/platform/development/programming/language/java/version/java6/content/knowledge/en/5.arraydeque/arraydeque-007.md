@@ -1,100 +1,100 @@
-# Chọn ArrayDeque cho ngăn xếp và hàng đợi trong một luồng
+# Choosing ArrayDeque for Single-Threaded Stacks and Queues
 
-## 1. Bắt đầu từ thứ tự xử lý
+## 1. Start from processing order
 
-Giả sử chương trình đang giữ ba công việc A, B, C theo thứ tự được tạo:
+Suppose a program holds three jobs A, B, and C in creation order:
 
-- Nếu A phải được xử lý trước B rồi C, ta cần **hàng đợi FIFO**: phần tử vào trước được lấy ra trước.
-- Nếu thao tác C phải được hoàn tác trước B rồi A, ta cần **ngăn xếp LIFO**: phần tử vào sau được lấy ra trước.
+- If A must be processed before B and then C, we need a **FIFO queue**: first in, first out.
+- If action C must be undone before B and then A, we need a **LIFO stack**: last in, first out.
 
-Cả hai đều có thể dùng `ArrayDeque`. Điểm quyết định là **quy ước đầu thêm và đầu lấy**, không phải đổi sang một lớp khác cho mỗi thuật toán.
+Both can use `ArrayDeque`. The deciding point is **the convention for which end adds and which end removes**, rather than switching to a different class for each algorithm.
 
-`Deque` là hàng đợi hai đầu: có đầu trước và đầu sau. `ArrayDeque` là một cách cài đặt `Deque` bằng mảng có thể mở rộng. Khi chỉ một luồng sở hữu và sử dụng cấu trúc, đây là lựa chọn thực tế cho danh sách công việc chờ hoặc lịch sử thao tác. Bài học dùng API hiện còn áp dụng trong Java hiện đại; toàn bộ chương trình minh họa biên dịch được với Java 17 trở lên. Xem hợp đồng hiện hành của [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+`Deque` is a double-ended queue: it has a front (`First`) and a back (`Last`). `ArrayDeque` is a resizable-array implementation of `Deque`. When only one thread owns and uses the structure, it is a practical choice for pending job lists or action histories. This lesson uses APIs that still apply in modern Java; all demo programs compile on Java 17 or later. See the current contract of [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Học theo thứ tự: chọn FIFO hay LIFO → chọn kiểu biến → ghép đúng phương thức thêm/lấy → xác định cách xử lý khi rỗng → kiểm tra ai có quyền truy cập cấu trúc.
+Learn in sequence: choose FIFO or LIFO → choose variable type → pair the right add/remove methods → decide how to handle emptiness → verify who can access the structure.
 
-## 2. Chọn kiểu biến để bộc lộ ý định
+## 2. Choose variable types to express intent
 
-Đây là các khai báo minh họa, cần đặt trong phương thức và có các lệnh import tương ứng:
+These are illustrative declarations that belong inside a method with corresponding imports:
 
 ```java
 Deque<String> undoHistory = new ArrayDeque<>();
 Queue<String> pendingJobs = new ArrayDeque<>();
 ```
 
-- Biến `undoHistory` có kiểu `Deque` để dùng các thao tác ngăn xếp như `push`, `pop`, `peek`.
-- Biến `pendingJobs` có kiểu `Queue` để nơi sử dụng chỉ thấy giao diện hàng đợi như `offer`, `poll`, `peek`. Cách khai báo này giúp tránh vô tình thêm công việc vào đầu trước bằng `push`.
-- Cả hai đối tượng thực tế đều là `ArrayDeque`. Kiểu giao diện diễn đạt cách dùng; lớp cài đặt cung cấp nơi lưu phần tử.
+- Variable `undoHistory` has type `Deque` to use stack operations such as `push`, `pop`, `peek`.
+- Variable `pendingJobs` has type `Queue` so call sites only see queue methods such as `offer`, `poll`, `peek`. This declaration helps prevent accidentally pushing a job onto the front with `push`.
+- Both runtime objects are `ArrayDeque`. The interface type expresses usage; the implementation class provides storage.
 
-Cần lưu ý: `Queue` nói chung không luôn có thứ tự FIFO; chẳng hạn hàng đợi ưu tiên có quy tắc khác. Trong bài này, FIFO xuất phát từ hợp đồng của `ArrayDeque` khi dùng các phương thức hàng đợi. Xem [Queue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html).
+Note: `Queue` in general is not always FIFO; for instance, a priority queue has a different ordering rule. In this lesson, FIFO comes from `ArrayDeque`'s contract when using queue methods. See [Queue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html).
 
-Đặt tên theo vai trò như `undoHistory`, `pendingJobs`, `nodesToVisit` giúp người đọc kiểm tra thứ tự xử lý ngay tại nơi sử dụng.
+Role-based naming such as `undoHistory`, `pendingJobs`, and `nodesToVisit` helps readers verify processing order right at the call site.
 
-## 3. Hai quy ước thao tác cần nhớ
+## 3. Two operation conventions to remember
 
-Quy ước hiển thị dưới đây luôn viết **đầu trước ở bên trái, đầu sau ở bên phải**.
+The display convention below always writes **front on the left, back on the right**.
 
-| Mục đích | Thêm phần tử | Lấy và xóa phần tử | Xem mà không xóa |
+| Purpose | Add element | Retrieve and remove element | Peek without removing |
 | --- | --- | --- | --- |
-| Ngăn xếp LIFO | `push(e)`, tương đương `addFirst(e)` | `pop()`, tương đương `removeFirst()` | `peek()`, tương đương `peekFirst()` |
-| Hàng đợi FIFO | `offer(e)`, tương đương `offerLast(e)` | `poll()`, tương đương `pollFirst()` | `peek()`, tương đương `peekFirst()` |
+| LIFO Stack | `push(e)`, equivalent to `addFirst(e)` | `pop()`, equivalent to `removeFirst()` | `peek()`, equivalent to `peekFirst()` |
+| FIFO Queue | `offer(e)`, equivalent to `offerLast(e)` | `poll()`, equivalent to `pollFirst()` | `peek()`, equivalent to `peekFirst()` |
 
-Ví dụ tự lần theo:
+Trace example:
 
 ```text
-Ngăn xếp:
+Stack:
 push(A) -> [A]
 push(B) -> [B, A]
 push(C) -> [C, B, A]
-pop()   -> C, còn [B, A]
+pop()   -> C, leaving [B, A]
 
-Hàng đợi:
+Queue:
 offer(A) -> [A]
 offer(B) -> [A, B]
 offer(C) -> [A, B, C]
-poll()   -> A, còn [B, C]
+poll()   -> A, leaving [B, C]
 ```
 
-Vì `push` và `pop` cùng thao tác ở đầu trước nên phần tử vừa thêm đứng ngay tại nơi sẽ lấy tiếp theo. Với FIFO, thêm ở đầu sau và lấy ở đầu trước giữ cho công việc cũ đứng trước công việc mới.
+Because `push` and `pop` both operate at the front, the most recently added element sits right where the next removal occurs. For FIFO, adding at the back and removing at the front keeps older jobs ahead of newer ones.
 
-Có thể tự dùng `addLast` và `removeLast` để tạo LIFO ở đầu sau, nhưng nên giữ một quy ước nhất quán trong cùng thuật toán. Đừng thêm bằng `push` rồi lấy bằng `pollLast` và vẫn gọi đó là ngăn xếp: cặp ấy lấy phần tử cũ nhất. Các quan hệ phương thức ở trên được quy định trong [Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
+You could use `addLast` and `removeLast` to build a LIFO at the back, but keep one consistent convention within an algorithm. Do not add with `push` and remove with `pollLast` while still calling it a stack: that pair removes the oldest element. The method equivalences above are specified in [Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
 
-## 4. Quyết định cách xử lý khi rỗng
+## 4. Decide how to handle emptiness
 
-Đọc/lấy phần tử có hai nhóm phương thức:
+Reading/removing elements has two method families:
 
-| Ý định | Trả về `null` khi rỗng | Ném `NoSuchElementException` khi rỗng |
+| Intent | Returns `null` when empty | Throws `NoSuchElementException` when empty |
 | --- | --- | --- |
-| Xem đầu trước | `peek()`, `peekFirst()` | `element()`, `getFirst()` |
-| Lấy và xóa đầu trước | `poll()`, `pollFirst()` | `remove()`, `removeFirst()`, `pop()` |
+| Peek at front | `peek()`, `peekFirst()` | `element()`, `getFirst()` |
+| Retrieve and remove front | `poll()`, `pollFirst()` | `remove()`, `removeFirst()`, `pop()` |
 
-Đây là quy ước của [Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
+This is the convention of [Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
 
-Chọn theo ý nghĩa nghiệp vụ:
+Choose based on business semantics:
 
-- Hàng đợi đã xử lý hết là tình huống bình thường: dùng `poll()` và dừng khi nhận `null`.
-- Thuật toán khẳng định ngăn xếp phải có phần tử: `pop()` làm lỗi vi phạm giả định lộ ra ngay.
-- Thao tác hoàn tác khi lịch sử rỗng là bình thường: dùng `pollFirst()` rồi xử lý `null`, thay vì bắt ngoại lệ để điều khiển luồng chương trình.
+- Exhausting a queue is a normal case: use `poll()` and stop when receiving `null`.
+- The algorithm asserts the stack must be non-empty: `pop()` exposes assumption violations immediately.
+- Undoing when history is empty is normal: use `pollFirst()` and handle `null`, rather than catching exceptions for control flow.
 
-Trong `ArrayDeque`, không được thêm `null`; việc đó ném `NullPointerException`. Vì vậy `poll()` trả `null` có thể dùng để nhận diện rỗng. Cẩn thận với tự mở hộp:
+In `ArrayDeque`, `null` cannot be added; doing so throws `NullPointerException`. Thus, `poll()` returning `null` reliably identifies emptiness. Watch out for unboxing:
 
 ```java
-// Minh họa lỗi khi numbers đang rỗng:
-int next = numbers.poll(); // null bị chuyển sang int -> NullPointerException
+// Bug illustration when numbers is empty:
+int next = numbers.poll(); // null unboxed to int -> NullPointerException
 
-// Cách kiểm tra kết quả:
+// How to check the result:
 Integer value = numbers.poll();
 if (value != null) {
     int next = value;
-    // Dùng next ở đây.
+    // Use next here.
 }
 ```
 
-Đoạn trên là minh họa, không phải chương trình độc lập; `numbers` cần là một `Queue<Integer>` hoặc `Deque<Integer>` đã được khởi tạo.
+The snippet above is illustrative, not a standalone program; `numbers` must be an initialized `Queue<Integer>` or `Deque<Integer>`.
 
-## 5. Chương trình chạy được: cùng dữ liệu, hai thứ tự
+## 5. Runnable program: same data, two orders
 
-Lưu đúng tên tệp `DequeChoiceDemo.java`:
+Save under the exact filename `DequeChoiceDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -155,14 +155,14 @@ public class DequeChoiceDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp, với JDK 17 trở lên:
+Compile and run in the file's directory with JDK 17 or later:
 
 ```shell
 javac --release 17 DequeChoiceDemo.java
 java DequeChoiceDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 stack=[C, B, A]
@@ -184,78 +184,78 @@ offer.null=NullPointerException
 initial.two.size=4
 ```
 
-Các điểm cần tự đối chiếu:
+Points to cross-check yourself:
 
-1. Sau `peek`, kích thước vẫn bằng 3: xem phần tử không làm thay đổi cấu trúc.
-2. C được hoàn tác trước A, nhưng A được chạy trước C.
-3. Sau vòng lặp xử lý công việc, `peek` và `poll` đều trả `null`.
-4. Hai khối `catch` cuối phần xử lý rỗng/null chỉ để quan sát hợp đồng API, không phải mẫu xử lý nghiệp vụ bắt buộc.
-5. Tham số `2` của constructor là sức chứa ban đầu tối thiểu, không phải giới hạn hai phần tử. Bốn phần tử vẫn được thêm; không thể dùng tham số này để chặn tồn đọng công việc.
+1. After `peek`, size remains 3: inspecting an element does not modify the structure.
+2. C is undone before A, whereas A runs before C.
+3. After the job-processing loop, both `peek` and `poll` return `null`.
+4. The last two `catch` blocks for empty/null handling exist solely to observe the API contract, not as mandatory business-handling patterns.
+5. The constructor argument `2` is a minimum initial capacity, not a two-element limit. Four elements are still added; this parameter cannot be used to cap job backlogs.
 
-## 6. Vì sao ArrayDeque thường phù hợp?
+## 6. Why is ArrayDeque often suitable?
 
-Khi thuật toán chủ yếu thêm/lấy ở hai đầu, mảng có thể mở rộng đáp ứng mô hình này mà không cần mỗi phần tử có một nút liên kết riêng. Phần lớn thao tác của `ArrayDeque` có thời gian hằng số khấu hao: một lần mở rộng có thể đắt hơn, nhưng chi phí được phân bổ qua nhiều lần thêm. Tìm một phần tử theo giá trị như `contains` hoặc `remove(Object)` cần duyệt và có chi phí tuyến tính. Vì vậy đừng biến hàng đợi thành nơi tìm/xóa tùy ý liên tục rồi kỳ vọng mọi thao tác đều nhanh như `poll`. Xem [đặc tính ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+When an algorithm mostly adds/removes at either end, a resizable array fits that pattern without needing a separate linked node per element. Most `ArrayDeque` operations run in amortized constant time: a resize step may be costlier, yet the cost is spread over many insertions. Searching for an element by value such as `contains` or `remove(Object)` requires scanning and has linear cost. Therefore, do not turn the queue into a place for frequent arbitrary searches/removals and expect every operation to be as fast as `poll`. See [ArrayDeque characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Khi chọn cấu trúc, hỏi thuật toán cần làm gì thường xuyên:
+When picking a structure, ask what the algorithm must do frequently:
 
-| Nhu cầu thực tế | Hướng chọn |
+| Actual need | Selection direction |
 | --- | --- |
-| Giữ các bước cần hoàn tác theo thứ tự ngược, một luồng | `Deque<E>` với `ArrayDeque<E>`, dùng `push/pop` |
-| Giữ công việc chờ theo thứ tự đến, một luồng | `Queue<E>` với `ArrayDeque<E>`, dùng `offer/poll` |
-| Truy cập trực tiếp phần tử theo vị trí thứ i | Xem xét `List`; giao diện `Deque` không có `get(i)` |
-| Lấy công việc theo độ ưu tiên | Xem xét hàng đợi ưu tiên; đổi yêu cầu thứ tự trước khi đổi lớp |
-| Đặt trần công việc đang chờ và chờ khi đầy/rỗng | Xem xét `BlockingQueue` có sức chứa giới hạn |
+| Keep steps to undo in reverse order, single-threaded | `Deque<E>` with `ArrayDeque<E>`, using `push/pop` |
+| Keep pending jobs in arrival order, single-threaded | `Queue<E>` with `ArrayDeque<E>`, using `offer/poll` |
+| Direct access to the i-th element by index | Consider `List`; the `Deque` interface has no `get(i)` |
+| Retrieve jobs by priority | Consider a priority queue; change the ordering requirement before changing classes |
+| Cap pending jobs and wait when full/empty | Consider a bounded `BlockingQueue` |
 
-Bảng là hướng suy luận từ cách truy cập, không phải cam kết một lớp luôn nhanh nhất. Với dữ liệu lớn hoặc yêu cầu độ trễ cụ thể, đo đúng khối lượng công việc của ứng dụng. Không dựa vào tỷ lệ tăng mảng, vị trí chỉ số nội bộ hay một con số sức chứa cố định của một phiên bản JDK để viết thuật toán.
+The table guides reasoning from access patterns, not a promise that one class is always fastest. For large datasets or specific latency requirements, measure your application's actual workload. Do not rely on array growth ratios, internal index positions, or a fixed capacity number from one JDK release when writing algorithms.
 
-`offer` trên `ArrayDeque` không có nghĩa là cấu trúc sẽ từ chối thêm khi đạt sức chứa ban đầu. Cấu trúc tự mở rộng; bộ nhớ vẫn hữu hạn. Nếu tốc độ tạo công việc vượt tốc độ xử lý trong thời gian dài, cần giới hạn hoặc chính sách điều tiết của ứng dụng.
+`offer` on `ArrayDeque` does not mean the structure refuses insertions once initial capacity is reached. The structure grows automatically; memory remains finite. If job creation outpaces processing over a long period, you need an application-level cap or throttling policy.
 
-## 7. “Trong một luồng” là điều kiện sở hữu dữ liệu
+## 7. "In a single thread" is a data-ownership condition
 
-Chương trình có thể có nhiều luồng nhưng mỗi tác vụ vẫn tạo và dùng `ArrayDeque` riêng. Điều cần xác nhận là **không có truy cập đồng thời không được đồng bộ tới cùng đối tượng**.
+A program can have many threads while each task still creates and uses its own `ArrayDeque`. What must be confirmed is that **there is no unsynchronized concurrent access to the same object**.
 
-Ví dụ cách tổ chức dễ kiểm soát là tạo deque bên trong phương thức và không truyền nó ra cho tác vụ nền. Ngược lại, đặt deque trong trường `static` hoặc trường của một đối tượng được nhiều yêu cầu cùng sử dụng có thể làm nhiều luồng chạm vào cùng dữ liệu. Từ khóa `final` trên biến chỉ ngăn gán lại tham chiếu, không tự bảo vệ các thao tác trên deque.
+An easy-to-control arrangement is creating the deque inside a method and not passing it out to background tasks. Conversely, placing a deque in a `static` field or a field of an object shared by many requests can let multiple threads touch the same data. The `final` keyword on a variable only prevents reassigning the reference; it does not protect operations on the deque.
 
-Khi thật sự cần chia sẻ:
+When sharing is truly required:
 
-- `ConcurrentLinkedDeque` hỗ trợ truy cập đồng thời ở hai đầu; phù hợp khi cần deque dùng chung mà không cần đợi phần tử xuất hiện. Các chuỗi nhiều thao tác vẫn không tự trở thành một giao dịch nguyên tử. Xem [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
-- `BlockingQueue` hỗ trợ các thao tác chờ dữ liệu hoặc chờ chỗ trống; chọn cách cài đặt có giới hạn nếu yêu cầu là giới hạn số công việc chờ. Đây là hướng dành cho mô hình bên tạo/bên xử lý công việc giữa các luồng. Xem [BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+- `ConcurrentLinkedDeque` supports concurrent access at both ends; suitable when a shared deque is needed without waiting for elements to appear. Multi-operation sequences still do not automatically become an atomic transaction. See [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
+- `BlockingQueue` supports waiting for data or space; choose a bounded implementation if the requirement is limiting pending jobs. This is the direction for producer/consumer models across threads. See [BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
 
-Không dùng việc “chạy thử chưa thấy lỗi” làm bằng chứng rằng một deque dùng chung đã an toàn. Cần xác định rõ quyền truy cập và cơ chế phối hợp.
+Do not use "test runs haven't failed yet" as proof that a shared deque is safe. Access ownership and coordination mechanisms must be established explicitly.
 
-## 8. Những lỗi chọn đúng lớp nhưng dùng sai
+## 8. Mistakes of picking the right class but using it wrongly
 
-### Trộn FIFO và LIFO
+### Mixing FIFO and LIFO
 
-Trong một hàng đợi công việc, thay `offer` bằng `push` khiến công việc mới chen lên đầu. Có thể chương trình vẫn chạy, nhưng thứ tự nghiệp vụ đã thay đổi. Giữ biến kiểu `Queue` và dùng duy nhất `offer/poll` giúp ý định rõ hơn.
+In a job queue, replacing `offer` with `push` causes new jobs to cut to the front. The program may still run, yet business ordering has changed. Keeping the variable typed as `Queue` and using only `offer/poll` makes intent clearer.
 
-### Duyệt để xóa nhưng làm mất phần tử kế tiếp
+### Looping to drain while dropping the next element
 
-Muốn xử lý hết hàng đợi thì dùng một lần `poll` cho mỗi lượt:
+To process the entire queue, call `poll` once per iteration:
 
 ```java
-// Minh họa, pendingJobs đã được khởi tạo:
+// Illustration, pendingJobs is already initialized:
 String job;
 while ((job = pendingJobs.poll()) != null) {
     process(job);
 }
 ```
 
-`process` ở đây đại diện cho hàm xử lý của ứng dụng. Không gọi thêm `poll()` ở điều kiện và lại `poll()` trong thân vòng lặp: khi đó mỗi lượt có thể lấy mất hai phần tử nhưng chỉ xử lý một.
+Here `process` represents the application's handler function. Do not call `poll()` in the loop condition and call `poll()` again inside the loop body: each iteration would consume two elements while processing only one.
 
-### Nghĩ peek đã hoàn tất việc lấy
+### Thinking peek completes the removal
 
-Nếu cứ đọc bằng `peek()` rồi lặp mà không xóa, phần tử đầu vẫn giữ nguyên. Chương trình có thể xử lý mãi một công việc. Chọn `poll()` khi cần lấy khỏi hàng chờ.
+If you keep reading with `peek()` in a loop without removing, the front element remains in place. The program can process the same job forever. Choose `poll()` when removing from the queue is intended.
 
-### Dùng trạng thái rỗng để suy luận sai trong chương trình nhiều luồng
+### Misapplying empty-state reasoning in multi-threaded code
 
-Trong ví dụ một luồng, `!isEmpty()` rồi `pop()` là dễ hiểu vì không có luồng khác lấy mất phần tử ở giữa. Khi thay đổi sang dữ liệu dùng chung, không mang nguyên giả định ấy sang thiết kế mới: ngay cả khi từng thao tác riêng lẻ an toàn, việc kiểm tra rồi lấy vẫn là hai thao tác khác nhau.
+In a single-threaded example, `!isEmpty()` followed by `pop()` is straightforward because no other thread can remove the element in between. When switching to shared data, do not carry that assumption straight over to the new design: even when individual operations are safe, checking and then removing remain two distinct operations.
 
-## 9. Tự thực hành
+## 9. Self-practice
 
-1. Trong ví dụ, đổi phần hàng đợi thành `Deque<String>` và thay ba lời gọi `offer` bằng `push`, giữ nguyên `poll`. Dự đoán kết quả trước khi chạy.
-2. Viết hàm lấy thao tác hoàn tác bằng `pollFirst()`, trả thông báo riêng khi lịch sử rỗng mà không bắt ngoại lệ.
-3. Với `new ArrayDeque<>(2)`, thêm 100 số rồi kiểm tra `size()`. Giải thích tại sao kết quả không phải 2.
-4. Một ứng dụng tạo việc trên luồng A và xử lý trên luồng B cần chờ khi chưa có việc. Nêu vì sao `ArrayDeque` dùng chung chưa đáp ứng hợp đồng ấy và cần lựa chọn theo yêu cầu đồng thời nào.
+1. In the example, change the queue part to `Deque<String>` and replace the three `offer` calls with `push`, keeping `poll` unchanged. Predict the output before running.
+2. Write a method to retrieve an undo step via `pollFirst()`, returning a custom message when history is empty without catching an exception.
+3. With `new ArrayDeque<>(2)`, add 100 numbers and check `size()`. Explain why the result is not 2.
+4. An application creates jobs on thread A and processes them on thread B, needing to wait when no jobs exist. Explain why a shared `ArrayDeque` does not satisfy that contract and which concurrency option fits the requirement.
 
-Đáp án định hướng: câu 1 lấy C, B, A vì thêm và lấy đều ở đầu trước; câu 2 phải kiểm tra giá trị `null`; câu 3 nhận 100 vì constructor không đặt giới hạn; câu 4 cần cơ chế truy cập đồng thời và thao tác chờ, chẳng hạn một cách cài đặt `BlockingQueue` phù hợp.
+Guided answers: Question 1 outputs C, B, A because both insertion and removal happen at the front; Question 2 must check for `null`; Question 3 gets 100 because the constructor sets no limit; Question 4 requires a concurrent access mechanism with blocking wait semantics, such as an appropriate `BlockingQueue` implementation.

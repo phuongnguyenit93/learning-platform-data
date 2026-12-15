@@ -1,68 +1,68 @@
-# Cấu hình --add-opens cho deep reflection đúng module và package
+# Configuring --add-opens for Deep Reflection on the Exact Module and Package
 
-## 1. Khi nào cần --add-opens?
+## 1. When is --add-opens needed?
 
-Java module system kiểm soát package nào một module cho module khác truy cập. Với code thông thường, một package cần được export để module khác truy cập các kiểu public. Với deep reflection, chẳng hạn đọc hoặc thay đổi private field bằng Reflection API, package cần được mở (open) cho module thực hiện thao tác đó.
+The Java module system controls which packages a module exposes to other modules. For ordinary code, a package must be exported for other modules to access public types. For deep reflection, such as reading or modifying private fields with the Reflection API, the package must be opened to the module performing that operation.
 
-Khi thư viện cần deep reflection vào một package chưa được mở, ứng dụng có thể gặp `InaccessibleObjectException`. Tùy chọn JVM `--add-opens` cho phép mở một package cụ thể của module nguồn tới một hoặc nhiều module đích trong lúc chạy.
+When a library needs deep reflection into a package that is not open, the application may encounter `InaccessibleObjectException`. The JVM option `--add-opens` allows opening a specific package of a source module to one or more target modules at runtime.
 
-`--add-opens` hữu ích khi:
+`--add-opens` is useful when:
 
-- Một framework hoặc thư viện cần đọc private field để ánh xạ object.
-- Một thư viện serialization cần deep reflection vào package của ứng dụng.
-- Một dependency cũ cần truy cập package của JDK mà chưa có bản nâng cấp tương thích.
-- Ứng dụng đã xác định rõ package và module caller cần được cấp quyền tạm thời.
+- A framework or library needs to read private fields to map objects.
+- A serialization library needs deep reflection into an application package.
+- A legacy dependency needs access to a JDK package with no compatible upgrade available yet.
+- The application has clearly identified the package and caller module requiring temporary permission.
 
-`--add-opens` thay đổi ranh giới truy cập của một tiến trình JVM. Nó không sửa thư viện và không biến package nội bộ thành API ổn định. Ưu tiên nâng cấp hoặc thay dependency để loại bỏ nhu cầu truy cập sâu khi có thể.
+`--add-opens` modifies the access boundaries of a JVM process. It does not fix the library and does not turn an internal package into a stable API. Prefer upgrading or replacing dependencies to remove the need for deep access whenever possible.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Đọc đúng cấu trúc của tùy chọn `--add-opens`.
-- Xác định module nguồn, package cần mở và module caller.
-- Cấu hình cho named module và code chạy trên classpath.
-- Phân biệt `--add-opens` với `opens` trong `module-info.java` và `--add-exports`.
-- Đặt tùy chọn ở đúng lệnh khởi chạy JVM.
-- Giới hạn phạm vi mở package và xác minh cấu hình đã có hiệu lực.
+- Read the structure of the `--add-opens` option accurately.
+- Identify the source module, package to open, and caller module.
+- Configure it for named modules and code running on the classpath.
+- Distinguish `--add-opens` from `opens` in `module-info.java` and `--add-exports`.
+- Place the option in the right JVM launch command.
+- Limit package-opening scope and verify the configuration took effect.
 
-## 2. Cú pháp của --add-opens
+## 2. Syntax of --add-opens
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 --add-opens source-module/package=target-module(,target-module)*
 ~~~
 
-Ý nghĩa từng thành phần:
+Meaning of each component:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `source-module` | Module sở hữu package cần mở. |
-| `package` | Tên package cần mở, viết bằng dấu chấm. |
-| `target-module` | Module cần được phép deep reflection vào package đó. |
-| `ALL-UNNAMED` | Tất cả unnamed modules, thường là code được nạp từ classpath. |
+| `source-module` | Module owning the package to open. |
+| `package` | Name of the package to open, dot-separated. |
+| `target-module` | Module allowed deep reflection into that package. |
+| `ALL-UNNAMED` | All unnamed modules, typically code loaded from the classpath. |
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --add-opens java.base/java.lang=com.example.mapper -jar app.jar
 ~~~
 
-Đọc từ trái sang phải:
+Reading left to right:
 
-- `java.base` là module chứa package nguồn.
-- `java.lang` là package cần mở.
-- `com.example.mapper` là named module được cấp quyền.
-- JVM đang chạy ứng dụng với cấu hình mở package đó cho module đích.
+- `java.base` is the module containing the source package.
+- `java.lang` is the package to open.
+- `com.example.mapper` is the named module granted permission.
+- The JVM runs the application with configuration opening that package to the target module.
 
-Cấu trúc này có hướng rõ ràng: module nguồn/package ở bên trái dấu `=`, module nhận quyền ở bên phải. Không đảo vị trí hai module.
+This structure has a clear direction: source module/package on the left of `=`, receiving module on the right. Do not swap the two modules.
 
-Một tùy chọn có thể mở cùng package cho nhiều target module bằng cách liệt kê tên module, phân cách bằng dấu phẩy. Chỉ liệt kê các caller thực sự cần quyền.
+A single option can open the same package to multiple target modules by listing module names separated by commas. Only list callers that genuinely need permission.
 
-## 3. Xác định đúng module nguồn và package
+## 3. Identifying the right source module and package
 
-Không nên đoán module chỉ từ tên class. Hãy đọc exception message và xác định module chứa class/package bị truy cập.
+Do not guess the module solely from a class name. Read the exception message and identify the module containing the accessed class/package.
 
-Ví dụ lỗi:
+Example error:
 
 ~~~text
 java.lang.reflect.InaccessibleObjectException:
@@ -71,80 +71,80 @@ module java.base does not "opens java.lang"
 to unnamed module @4a54c0de
 ~~~
 
-Từ message này:
+From this message:
 
-- Module nguồn là `java.base`.
-- Package nguồn là `java.lang`.
-- Caller thuộc `unnamed module`.
-- Vì vậy, nếu cần mở tạm thời cho code trên classpath, target có thể là `ALL-UNNAMED`.
+- The source module is `java.base`.
+- The source package is `java.lang`.
+- The caller belongs to `unnamed module`.
+- Therefore, if temporary opening for classpath code is needed, the target can be `ALL-UNNAMED`.
 
-Lệnh tương ứng:
+Corresponding command:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-Đây chỉ là ví dụ minh họa cách đọc message và cú pháp. Mở `java.lang` cho mọi unnamed module là quyền rộng; không dùng lệnh này như cấu hình mặc định cho mọi ứng dụng. Trước hết hãy kiểm tra thư viện nào đang truy cập package và liệu có bản nâng cấp loại bỏ nhu cầu đó hay không.
+This example only illustrates reading the message and syntax. Opening `java.lang` to all unnamed modules is a broad permission; do not use this command as a default configuration for every application. First check which library accesses the package and whether an upgrade removes that need.
 
-Có thể xem module có trong runtime:
+You can list modules present in the runtime:
 
 ~~~bash
 java --list-modules
 ~~~
 
-Xem các package/module được cung cấp bởi một module:
+View packages/modules exposed by a module:
 
 ~~~bash
 java --describe-module java.base
 ~~~
 
-Nếu module đến từ một JAR, có thể kiểm tra descriptor:
+If a module comes from a JAR, inspect its descriptor:
 
 ~~~bash
 jar --describe-module --file path/to/library.jar
 ~~~
 
-Tên module trong lệnh `--add-opens` phải là tên module thực tế, không nhất thiết là tên file JAR hoặc tên package.
+The module name in the `--add-opens` command must be the actual module name, not necessarily the JAR filename or package name.
 
-## 4. Xác định đúng module caller
+## 4. Identifying the right caller module
 
-Module đích là module chứa code thực hiện deep reflection, không phải module chứa class bị truy cập.
+The target module is the module containing code performing deep reflection, not the module containing the accessed class.
 
-Caller có thể thuộc hai dạng:
+The caller can take two forms:
 
-- **Named module:** module có tên được khai báo trong `module-info.java` hoặc được xác định khi đóng gói module.
-- **Unnamed module:** code chạy trên classpath, không thuộc named module cụ thể.
+- **Named module:** a module with a name declared in `module-info.java` or determined during modular packaging.
+- **Unnamed module:** code running on the classpath, not belonging to a specific named module.
 
-Trong exception message, caller trên classpath thường xuất hiện như:
+In exception messages, a caller on the classpath typically appears as:
 
 ~~~text
 to unnamed module @4a54c0de
 ~~~
 
-Khi cấu hình JVM, dùng `ALL-UNNAMED`:
+When configuring the JVM, use `ALL-UNNAMED`:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-`ALL-UNNAMED` áp dụng cho tất cả unnamed modules trong JVM. Nếu nhiều thư viện chạy trên classpath, tất cả đều thuộc phạm vi nhận quyền đối với package đã mở. Vì thế, nếu có thể, hãy đưa dependency cần thiết vào named module hoặc dùng một kiến trúc không cần mở package rộng như vậy.
+`ALL-UNNAMED` applies to all unnamed modules in the JVM. If multiple libraries run on the classpath, all of them fall under the granted permission for the opened package. Therefore, when possible, move required dependencies into named modules or use an architecture that avoids opening packages so broadly.
 
-Nếu message nêu caller là `com.example.mapper`, dùng đúng tên đó:
+If the message states the caller is `com.example.mapper`, use that exact name:
 
 ~~~bash
 java --add-opens com.example.model/com.example.model.api=com.example.mapper ...
 ~~~
 
-Không dùng tên package `com.example.mapper` thay cho module name trừ khi hai tên đó tình cờ giống nhau và module descriptor thực sự xác nhận tên module.
+Do not use a package name `com.example.mapper` in place of a module name unless the two names happen to match and the module descriptor confirms the module name.
 
-## 5. Ví dụ mở package của một named module
+## 5. Example of opening a package of a named module
 
-Giả sử ứng dụng có hai module:
+Suppose an application has two modules:
 
-- `com.example.model` chứa class `Account`.
-- `com.example.mapper` dùng reflection để đọc private field của `Account`.
+- `com.example.model` contains class `Account`.
+- `com.example.mapper` uses reflection to read private fields of `Account`.
 
-Module model export package để module mapper có thể biên dịch và sử dụng kiểu public:
+The model module exports the package so the mapper module can compile and use public types:
 
 ~~~java
 // module com.example.model
@@ -167,7 +167,7 @@ public class Account {
 }
 ~~~
 
-Module mapper:
+Mapper module:
 
 ~~~java
 // module com.example.mapper
@@ -176,7 +176,7 @@ module com.example.mapper {
 }
 ~~~
 
-Code mapper dùng reflection:
+Mapper code using reflection:
 
 ~~~java
 package com.example.mapper;
@@ -200,59 +200,59 @@ public class AccountInspector {
 }
 ~~~
 
-Package `com.example.model.api` đã được export, nên mapper truy cập được class public `Account`. Nhưng `exports` không cấp quyền deep reflection vào private field `token`. Khi chạy, có thể mở package cho đúng module mapper:
+Package `com.example.model.api` is exported, so mapper can access public class `Account`. However, `exports` does not grant deep reflection into private field `token`. At runtime, you can open the package strictly to the mapper module:
 
 ~~~bash
 java --add-opens com.example.model/com.example.model.api=com.example.mapper --module-path mods --module com.example.mapper/com.example.mapper.Main
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `com.example.model` là module nguồn.
-- `com.example.model.api` là package cần mở.
-- `com.example.mapper` là module caller.
-- `--module-path mods` chỉ vị trí các module.
-- `--module com.example.mapper/com.example.mapper.Main` chọn module và main class.
+- `com.example.model` is the source module.
+- `com.example.model.api` is the package to open.
+- `com.example.mapper` is the caller module.
+- `--module-path mods` points to module locations.
+- `--module com.example.mapper/com.example.mapper.Main` selects the module and main class.
 
-Nếu không có `--add-opens` hoặc một chỉ thị `opens` phù hợp, `trySetAccessible()` có thể trả về `false`; nếu dùng `setAccessible(true)`, thao tác có thể ném `InaccessibleObjectException`.
+Without `--add-opens` or an appropriate `opens` directive, `trySetAccessible()` may return `false`; if `setAccessible(true)` is used, the operation may throw `InaccessibleObjectException`.
 
-Ví dụ này minh họa cơ chế module trên package của ứng dụng. Với thư viện thực tế, hãy chỉ mở package có trong exception message và chỉ cho module caller thực sự cần quyền.
+This example illustrates module mechanics on an application package. For real libraries, open only the package named in the exception message and only to the caller module genuinely needing permission.
 
-## 6. Cấu hình cho thư viện chạy trên classpath
+## 6. Configuring for libraries running on the classpath
 
-Nếu thư viện được nạp từ classpath, caller thường thuộc unnamed module. Ví dụ message:
+If a library is loaded from the classpath, the caller typically belongs to the unnamed module. Example message:
 
 ~~~text
 module java.base does not "opens java.lang" to unnamed module
 ~~~
 
-Cấu hình launcher:
+Launcher configuration:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -cp "app.jar:lib/*" com.example.Main
 ~~~
 
-Trên Windows, classpath separator là dấu chấm phẩy:
+On Windows, the classpath separator is a semicolon:
 
 ~~~powershell
 java --add-opens java.base/java.lang=ALL-UNNAMED -cp "app.jar;lib/*" com.example.Main
 ~~~
 
-Với lệnh `-jar`, đặt tùy chọn JVM trước `-jar`:
+With the `-jar` command, place JVM options before `-jar`:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-Không đặt tùy chọn JVM sau tên class hoặc sau `-jar` rồi mong launcher hiểu đó là option của JVM. Phần sau tên main class hoặc JAR được chuyển thành tham số ứng dụng.
+Do not place JVM options after the class name or after `-jar` expecting the launcher to interpret them as JVM options. Anything after the main class name or JAR is passed as application arguments.
 
-Lưu ý rằng `ALL-UNNAMED` mở package cho tất cả code trong unnamed modules của tiến trình. Nếu chỉ một dependency cần reflection, quyền này có phạm vi rộng hơn module đích cụ thể. Hãy cân nhắc cập nhật dependency hoặc chuyển nó sang named module nếu phù hợp với kiến trúc ứng dụng.
+Note that `ALL-UNNAMED` opens the package to all code in unnamed modules of the process. If only one dependency needs reflection, this permission has broader scope than a specific target module. Consider updating the dependency or moving it to a named module if appropriate for the application's architecture.
 
-## 7. --add-opens khác opens trong module-info.java như thế nào?
+## 7. How does --add-opens differ from opens in module-info.java?
 
-Nếu bạn sở hữu module nguồn và biết package nào cần mở, có thể khai báo quyền mở ngay trong `module-info.java`.
+If you own the source module and know which package needs opening, you can declare the open permission right inside `module-info.java`.
 
-Mở package cho một named module cụ thể:
+Opening a package to a specific named module:
 
 ~~~java
 module com.example.model {
@@ -261,9 +261,9 @@ module com.example.model {
 }
 ~~~
 
-Đây là qualified open: package chỉ được mở cho module `com.example.mapper`.
+This is a qualified open: the package is opened only to module `com.example.mapper`.
 
-Có thể mở package không giới hạn target bằng:
+You can open a package without restricting targets using:
 
 ~~~java
 module com.example.model {
@@ -271,77 +271,77 @@ module com.example.model {
 }
 ~~~
 
-Hoặc khai báo toàn bộ module là open module:
+Or declare the entire module as an open module:
 
 ~~~java
 open module com.example.model {
-    // Các requires nếu cần.
+    // requires as needed.
 }
 ~~~
 
-Hai cách sau rộng hơn qualified open vì cho phép deep reflection vào nhiều caller hơn. Chỉ dùng khi thiết kế module thực sự yêu cầu.
+The latter two are broader than a qualified open because they allow deep reflection from more callers. Use them only when module design truly requires it.
 
-So sánh:
+Comparison:
 
-| Cách cấu hình | Nơi khai báo | Phạm vi |
+| Configuration | Where Declared | Scope |
 | --- | --- | --- |
-| `--add-opens source/package=target` | Lệnh khởi chạy JVM | Mở package cụ thể trong tiến trình đang chạy. |
-| `opens package to target;` | `module-info.java` của module nguồn | Mở package cho module được chỉ định theo descriptor. |
-| `opens package;` | `module-info.java` | Mở package cho mọi module. |
-| `open module name { ... }` | `module-info.java` | Mở mọi package của module cho deep reflection. |
+| `--add-opens source/package=target` | JVM launch command | Opens specific package in the running process. |
+| `opens package to target;` | Source module's `module-info.java` | Opens package to the module specified in the descriptor. |
+| `opens package;` | `module-info.java` | Opens package to all modules. |
+| `open module name { ... }` | `module-info.java` | Opens all packages of the module for deep reflection. |
 
-Nếu sở hữu module và muốn quyền mở là một phần hợp đồng module, qualified `opens` thường thể hiện ý định rõ ràng. Nếu cần cấu hình tạm thời cho một dependency hoặc module JDK mà không thể sửa descriptor, `--add-opens` là lựa chọn runtime.
+If you own the module and want opening permissions to be part of the module contract, qualified `opens` usually expresses intent clearly. If temporary configuration is needed for a dependency or JDK module whose descriptor cannot be modified, `--add-opens` is the runtime choice.
 
-Không thể sửa `module-info.java` của module `java.base` trong JDK đã cài để thêm một directive `opens` tùy ý; khi cần kiểm tra tương thích tạm thời, launcher option là cơ chế thích hợp hơn.
+You cannot edit `module-info.java` of the installed JDK's `java.base` module to add an arbitrary `opens` directive; when temporary compatibility checks are needed, launcher options are the appropriate mechanism.
 
-## 8. Phân biệt --add-opens với --add-exports
+## 8. Distinguishing --add-opens from --add-exports
 
-Hai tùy chọn giải quyết hai loại quyền truy cập khác nhau:
+These two options address two different kinds of access permissions:
 
-| Tùy chọn | Cho phép | Không cho phép |
+| Option | Permits | Does Not Permit |
 | --- | --- | --- |
-| `--add-opens` | Deep reflection vào các thành viên package, gồm private members theo quy tắc reflection. | Không thay thế export để code biên dịch/truy cập trực tiếp kiểu public trong package. |
-| `--add-exports` | Truy cập thông thường đến các kiểu public trong package được export. | Không cấp quyền deep reflection vào private members. |
+| `--add-opens` | Deep reflection into package members, including private members per reflection rules. | Does not replace export for code to compile/directly access public types in the package. |
+| `--add-exports` | Ordinary access to public types in the exported package. | Does not grant deep reflection into private members. |
 
-Ví dụ:
+Examples:
 
 ~~~bash
-# Cho phép deep reflection:
+# Permit deep reflection:
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 
-# Cho phép truy cập kiểu public trong package chưa export:
+# Permit accessing public types in an unexported package:
 java --add-exports java.base/sun.security.x509=ALL-UNNAMED -jar app.jar
 ~~~
 
-Nếu exception ghi `does not "opens package"`, điều tra `--add-opens`.
+If the exception says `does not "opens package"`, investigate `--add-opens`.
 
-Nếu lỗi ghi `does not export package`, đó là dấu hiệu của quyền export và cần xem xét `--add-exports` hoặc API công khai thay thế.
+If the error says `does not export package`, that indicates an export permission issue and requires evaluating `--add-exports` or a replacement public API.
 
-Không thêm cả hai tùy chọn theo thói quen. Xác định đúng thao tác bị chặn rồi cấp đúng loại quyền.
+Do not add both options out of habit. Identify the exact blocked operation and grant the right permission type.
 
-## 9. --add-opens là tùy chọn runtime
+## 9. --add-opens is a runtime option
 
-`--add-opens` điều chỉnh quyền truy cập trong JVM đang chạy. Nó không làm cho một package trở thành exported package khi biên dịch source code.
+`--add-opens` adjusts access permissions in the running JVM. It does not make a package an exported package when compiling source code.
 
-Nếu code cần tham chiếu trực tiếp một kiểu public từ package không export, cần giải quyết bằng API/module configuration phù hợp cho compile-time, chẳng hạn `--add-exports` khi trường hợp sử dụng được chấp nhận.
+If code needs to directly reference a public type from a non-exported package, resolve it via appropriate compile-time API/module configuration, such as `--add-exports` when the use case is acceptable.
 
-Với reflection, việc kiểm tra thường diễn ra ở runtime khi framework gọi `trySetAccessible()` hoặc `setAccessible(true)`. Do đó, tùy chọn phải được truyền đến đúng JVM thực sự chạy ứng dụng hoặc test.
+For reflection, checks typically happen at runtime when a framework calls `trySetAccessible()` or `setAccessible(true)`. Therefore, the option must be passed to the exact JVM actually running the application or tests.
 
-Một số nơi cần kiểm tra:
+Places to check:
 
-- Lệnh `java` trong script khởi động.
-- JVM options của service manager.
-- Cấu hình runtime của container.
-- JVM forked bởi Maven Surefire hoặc Gradle Test.
-- Cấu hình IDE nếu lỗi chỉ xảy ra khi chạy từ IDE.
+- The `java` command in startup scripts.
+- Service manager JVM options.
+- Container runtime configuration.
+- JVMs forked by Maven Surefire or Gradle Test.
+- IDE run configurations if the error occurs only when running from an IDE.
 
-Đặt option ở JVM build không đảm bảo nó xuất hiện ở JVM test fork hoặc JVM production. Xác minh command line của đúng tiến trình.
+Setting an option on the build JVM does not guarantee it appears on the forked test JVM or production JVM. Verify the command line of the exact process.
 
-## 10. Cấu hình trong Maven và Gradle test
+## 10. Configuring in Maven and Gradle tests
 
-Nếu lỗi chỉ xuất hiện khi chạy test, cần đặt option vào JVM thực thi test.
+If the error appears only during tests, place the option on the JVM executing tests.
 
-Với Maven Surefire, có thể thêm vào `argLine`:
+With Maven Surefire, add it to `argLine`:
 
 ~~~xml
 <plugin>
@@ -353,9 +353,9 @@ Với Maven Surefire, có thể thêm vào `argLine`:
 </plugin>
 ~~~
 
-Nếu dự án đã dùng `argLine` cho JaCoCo hoặc agent khác, cần kết hợp các option hiện có thay vì ghi đè chúng.
+If the project already uses `argLine` for JaCoCo or another agent, combine with existing options instead of overwriting them.
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -366,106 +366,106 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Đây là ví dụ cấu hình cho test JVM. Với ứng dụng production, cấu hình phải nằm ở launcher hoặc service runtime thực sự khởi chạy ứng dụng.
+This is an example configuration for the test JVM. For production applications, configuration must reside in the launcher or service runtime actually starting the application.
 
-Không thêm tùy chọn toàn cục vào mọi test hoặc mọi service nếu chỉ một thư viện cụ thể cần quyền. Ghi lại dependency, package và lý do mở để có thể gỡ bỏ khi nâng cấp.
+Do not add global options to all tests or all services if only one specific library needs permission. Record the dependency, package, and reason for opening so it can be removed upon upgrade.
 
-## 11. Chọn phạm vi mở nhỏ nhất
+## 11. Choosing the smallest opening scope
 
-`--add-opens` cấp quyền theo package, không theo từng class hoặc từng field. Vì vậy, package được mở sẽ cho target module thực hiện deep reflection đối với các lớp trong package theo quy tắc module.
+`--add-opens` grants permission per package, not per individual class or field. Therefore, an opened package allows the target module to perform deep reflection on classes in that package under module rules.
 
-Thứ tự lựa chọn nên là:
+Selection priority should be:
 
-1. Một source module cụ thể.
-2. Một package cụ thể trong module đó.
-3. Một target named module cụ thể.
-4. Chỉ dùng `ALL-UNNAMED` khi caller thực sự chạy trên classpath và không thể xác định một named module phù hợp.
-5. Không mở toàn bộ module nếu chỉ một package cần reflection.
+1. One specific source module.
+2. One specific package in that module.
+3. One specific target named module.
+4. Use `ALL-UNNAMED` only when the caller genuinely runs on the classpath and a suitable named module cannot be identified.
+5. Do not open the entire module if only one package needs reflection.
 
-Ví dụ hẹp:
+Narrow example:
 
 ~~~bash
 java --add-opens com.example.model/com.example.model.api=com.example.mapper ...
 ~~~
 
-Ví dụ rộng hơn:
+Broader example:
 
 ~~~bash
 java --add-opens com.example.model/com.example.model.api=ALL-UNNAMED ...
 ~~~
 
-Lệnh thứ hai cho tất cả unnamed modules quyền deep reflection vào package đó. Không dùng nó nếu caller là named module và tên module có thể xác định.
+The second command grants all unnamed modules deep reflection permission into that package. Do not use it if the caller is a named module and its module name can be identified.
 
-Mở package không xác thực danh tính nghiệp vụ của caller và không thay thế authorization ở tầng ứng dụng. Đây là thay đổi quyền truy cập trong JVM, cần được quản lý như một phần cấu hình bảo mật.
+Opening a package does not authenticate the caller's business identity and does not replace application-layer authorization. It is an access permission change in the JVM and should be managed as part of security configuration.
 
-## 12. Không dùng --illegal-access thay cho --add-opens
+## 12. Do not use --illegal-access instead of --add-opens
 
-Các hướng dẫn cũ có thể đề nghị:
+Old guides may recommend:
 
 ~~~bash
 java --illegal-access=permit -jar app.jar
 ~~~
 
-Đây là cơ chế chuyển tiếp trong các phiên bản Java trước khi strong encapsulation trở thành mặc định. Java 16 đã bật strong encapsulation mặc định cho phần lớn JDK internals. Từ Java 17, theo JEP 403, `--illegal-access` không còn mở lại các package nội bộ; option này không phải cách sửa lỗi cho JDK hiện đại.
+This was a transitional mechanism in Java versions before strong encapsulation became the default. Java 16 enabled strong encapsulation by default for most JDK internals. From Java 17 onward, per JEP 403, `--illegal-access` no longer reopens internal packages; this option is not a fix for modern JDKs.
 
-Khi cần một ngoại lệ tạm thời, hãy dùng `--add-opens` cho đúng module/package/caller và ghi nhận lý do. Sau đó nâng cấp hoặc thay dependency để có thể bỏ option.
+When a temporary exception is needed, use `--add-opens` for the exact module/package/caller and document the reason. Then upgrade or replace the dependency so the option can be removed.
 
-Không thêm `--add-opens` hàng loạt để che tất cả lỗi reflection. Mỗi package mở thêm đều làm rộng bề mặt truy cập trong tiến trình.
+Do not add `--add-opens` wholesale to mask all reflection errors. Every additional opened package widens the access surface inside the process.
 
-## 13. Quy trình xác định và xác minh option
+## 13. Workflow for determining and verifying the option
 
-Khi gặp `InaccessibleObjectException`, làm theo quy trình:
+When encountering `InaccessibleObjectException`, follow this workflow:
 
-1. Lấy đầy đủ exception message và stack trace.
-2. Đọc module nguồn và package trong phần `does not "opens ..."`.
-3. Xác định caller module sau từ `to ...`.
-4. Tìm frame của framework hoặc thư viện thực hiện reflection.
-5. Xác định artifact/version và kiểm tra bản nâng cấp.
-6. Nếu vẫn cần mở package, viết option theo dạng `source-module/package=target-module`.
-7. Đặt option vào đúng JVM chạy ứng dụng hoặc test.
-8. Khởi động lại tiến trình; thay đổi command line không áp dụng hồi tố cho JVM đã chạy.
-9. Chạy lại đúng luồng gây lỗi.
-10. Kiểm tra log và xác nhận lỗi đã biến mất.
-11. Ghi lại option cùng dependency và điều kiện gỡ bỏ.
-12. Khi dependency đã được sửa, xóa option và chạy lại test để bảo đảm không còn phụ thuộc.
+1. Obtain the complete exception message and stack trace.
+2. Read the source module and package in the `does not "opens ..."` clause.
+3. Identify the caller module after `to ...`.
+4. Locate the frame of the framework or library performing reflection.
+5. Identify the artifact/version and check for upgrades.
+6. If package opening is still needed, write the option as `source-module/package=target-module`.
+7. Place the option on the exact JVM running the application or tests.
+8. Restart the process; command-line changes do not apply retroactively to an already running JVM.
+9. Re-run the exact flow that triggered the error.
+10. Check logs and confirm the error is gone.
+11. Record the option along with the dependency and removal conditions.
+12. Once the dependency is fixed, delete the option and re-run tests to ensure no dependency remains.
 
-Có thể xác minh option launcher nhận được bằng cách chạy lại command line đầy đủ trong môi trường tương ứng. Với hệ thống production, kiểm tra cấu hình thực tế của process/container thay vì chỉ kiểm tra file cấu hình nguồn.
+You can verify the options received by the launcher by running the full command line in the corresponding environment. For production systems, inspect the actual process/container runtime configuration rather than only checking source configuration files.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common mistakes and fixes
 
-1. **Đảo module nguồn và module đích:** module sở hữu package phải đứng trước dấu `/`; caller module đứng sau dấu `=`.
-2. **Dùng dấu slash sai chỗ:** cú pháp là `source-module/package=target-module`; tên package viết bằng dấu chấm.
-3. **Dùng tên package thay cho module name:** xác định module name từ exception hoặc module descriptor.
-4. **Dùng `ALL-UNNAMED` cho named module:** target phải là tên module caller nếu caller là named module.
-5. **Dùng `--add-exports` cho private reflection:** deep reflection cần `--add-opens`.
-6. **Dùng `--add-opens` để sửa compile-time access:** option này áp dụng cho runtime; xem xét export/API phù hợp cho compile-time.
-7. **Đặt option sau tên main class hoặc sau `-jar`:** launcher coi phần đó là tham số ứng dụng; đặt JVM option trước điểm chọn main/JAR/module.
-8. **Chỉ cấu hình ở build JVM:** test fork hoặc production JVM có thể không nhận option; cấu hình đúng process.
-9. **Mở `ALL-UNNAMED` không cần thiết:** quyền được cấp cho mọi unnamed module; ưu tiên target named module cụ thể.
-10. **Mở toàn bộ module:** chỉ mở package cần thiết; tránh `open module` nếu không có yêu cầu rõ ràng.
-11. **Dựa vào `--illegal-access`:** option cũ không còn mở lại package từ Java 17; dùng API công khai hoặc cấu hình hẹp khi chuyển tiếp.
-12. **Không gỡ option sau khi nâng cấp thư viện:** giữ lại cấu hình không còn cần thiết làm tăng quyền truy cập không cần thiết.
+1. **Swapping source module and target module:** the module owning the package must precede `/`; the caller module follows `=`.
+2. **Misplacing slashes:** the syntax is `source-module/package=target-module`; package names use dots.
+3. **Using a package name instead of a module name:** identify the module name from the exception or module descriptor.
+4. **Using `ALL-UNNAMED` for a named module:** the target must be the caller module's name if the caller is a named module.
+5. **Using `--add-exports` for private reflection:** deep reflection requires `--add-opens`.
+6. **Using `--add-opens` to fix compile-time access:** this option applies to runtime; evaluate appropriate exports/APIs for compile time.
+7. **Placing the option after the main class name or after `-jar`:** the launcher treats that portion as application arguments; place JVM options before the main/JAR/module selection.
+8. **Configuring only on the build JVM:** test forks or production JVMs may not receive the option; configure the exact process.
+9. **Opening `ALL-UNNAMED` unnecessarily:** permission is granted to all unnamed modules; prefer a specific target named module.
+10. **Opening an entire module:** open only the required package; avoid `open module` without a clear requirement.
+11. **Relying on `--illegal-access`:** the legacy option no longer reopens packages as of Java 17; use public APIs or narrow configurations during transition.
+12. **Failing to remove the option after upgrading libraries:** keeping unneeded configuration grants unnecessary access permissions.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. Cho message `module java.base does not "opens java.lang" to unnamed module`; viết option `--add-opens` tương ứng.
-2. Cho caller module là `com.example.mapper`, source module là `com.example.model`, package là `com.example.model.api`; viết option đúng.
-3. Phân tích từng phần trong cú pháp `--add-opens source-module/package=target-module`.
-4. Giải thích vì sao `ALL-UNNAMED` có phạm vi rộng hơn một named module.
-5. Viết `module-info.java` dùng qualified `opens package to target;` và so sánh với option runtime.
-6. Phân biệt `--add-opens` với `--add-exports` qua hai exception message.
-7. Đặt option vào Maven Surefire và Gradle Test JVM.
-8. Tìm option thực tế trong command line của một JVM chạy ứng dụng.
-9. Thử `trySetAccessible()` trước và sau khi mở package trong một ví dụ module nhỏ.
-10. Đề xuất kế hoạch nâng cấp dependency để gỡ bỏ một option `--add-opens` đang dùng.
-11. Giải thích vì sao không nên mở toàn bộ package cho `ALL-UNNAMED`.
-12. Kiểm tra vì sao `--illegal-access=permit` không phải giải pháp trên Java 17 trở đi.
+1. Given message `module java.base does not "opens java.lang" to unnamed module`; write the corresponding `--add-opens` option.
+2. Given caller module `com.example.mapper`, source module `com.example.model`, package `com.example.model.api`; write the right option.
+3. Break down each part in the syntax `--add-opens source-module/package=target-module`.
+4. Explain why `ALL-UNNAMED` has a broader scope than a single named module.
+5. Write `module-info.java` using qualified `opens package to target;` and compare it with the runtime option.
+6. Distinguish `--add-opens` from `--add-exports` via two exception messages.
+7. Place the option in Maven Surefire and Gradle Test JVMs.
+8. Inspect the actual options in the command line of a running application JVM.
+9. Test `trySetAccessible()` before and after opening a package in a small module example.
+10. Propose a dependency upgrade plan to remove an `--add-opens` option currently in use.
+11. Explain why you should not open all packages to `ALL-UNNAMED`.
+12. Verify why `--illegal-access=permit` is not a solution on Java 17 and later.
 
-## Ghi nhớ
+## Key takeaways
 
-`--add-opens` có cú pháp `source-module/package=target-module` và được truyền cho JVM lúc chạy. Module nguồn là nơi chứa package cần mở; target là module thực hiện deep reflection. Nếu caller thuộc classpath, target thường là `ALL-UNNAMED`; nếu caller là named module, dùng đúng module name. `--add-opens` cho phép deep reflection, trong khi `--add-exports` cho phép truy cập thông thường tới kiểu public; hai tùy chọn không thay thế nhau. Nếu sở hữu module nguồn, có thể dùng qualified `opens package to target;` trong `module-info.java`. Chỉ mở package và caller cần thiết, đặt option vào đúng JVM process và xem đây là giải pháp chuyển tiếp khi dependency chưa thể nâng cấp. Trên Java hiện đại, ưu tiên API công khai và thư viện tương thích thay vì dựa vào truy cập JDK internal.
+`--add-opens` has the syntax `source-module/package=target-module` and is passed to the JVM at runtime. The source module is the one containing the package to open; the target is the module performing deep reflection. If the caller is on the classpath, the target is typically `ALL-UNNAMED`; if the caller is a named module, use its exact module name. `--add-opens` permits deep reflection, whereas `--add-exports` permits ordinary access to public types; the two options do not replace each other. If you own the source module, you can use qualified `opens package to target;` in `module-info.java`. Open only the required package and caller, place the option on the exact JVM process, and treat it as a transitional solution while dependencies cannot yet be upgraded. On modern Java, prefer public APIs and compatible libraries over relying on JDK internal access.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [JEP 261 – Module System](https://openjdk.org/jeps/261)
 - [JEP 396 – Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396)

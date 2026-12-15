@@ -1,124 +1,124 @@
-# JEP 416: Method, Constructor và Field được triển khai dựa trên cơ chế method handle
+# JEP 416: Method, Constructor, and Field Reimplemented on Method Handles
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Reflection và hiệu năng** của mô-đun **Java 18**, JEP 416 (*Reimplement Core Reflection with Method Handles*) là một thay đổi quan trọng ở **bên trong JDK**. Từ Java 18, các thao tác cốt lõi của reflection đối với `Method`, `Constructor` và `Field` được triển khai dựa trên cơ chế `java.lang.invoke.MethodHandle`. Đây vẫn là nền tảng cần hiểu khi đánh giá reflection trên JDK hiện đại.
+In the **Reflection and Performance** chapter of the **Java 18** module, JEP 416 (*Reimplement Core Reflection with Method Handles*) is an important change **inside the JDK**. Starting in Java 18, the core reflection operations for `Method`, `Constructor`, and `Field` are implemented on top of the `java.lang.invoke.MethodHandle` mechanism. This remains a foundational concept to understand when evaluating reflection on modern JDKs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích JEP 416 thay đổi **cách triển khai** core reflection mà không làm thay đổi hợp đồng công khai của các API reflection.
-- Phân biệt đối tượng metadata `Method`, `Constructor`, `Field` với `MethodHandle` dùng để biểu diễn thao tác gọi/đọc/ghi có kiểu xác định.
-- Viết ví dụ đối chiếu phương thức, constructor và field giữa reflection với Method Handle API.
-- Giải thích vì sao **mức độ ổn định của đối tượng reflection** có thể ảnh hưởng đến khả năng tối ưu của JIT; không suy diễn một kết quả hiệu năng cố định cho mọi ứng dụng.
-- Thiết kế một phép đo đáng tin cậy khi cân nhắc dùng reflection hay Method Handle trực tiếp.
+- Explain how JEP 416 changes the **implementation** of core reflection without altering the public contract of the reflection APIs.
+- Distinguish metadata objects `Method`, `Constructor`, and `Field` from a `MethodHandle` used to represent a typed invoke/read/write operation.
+- Write an example comparing methods, constructors, and fields between reflection and the Method Handle API.
+- Explain why **the stability of a reflection object** can affect JIT optimization opportunities; avoid extrapolating a fixed performance outcome for every application.
+- Design a reliable measurement when deciding between reflection and direct Method Handle usage.
 
-> **Giới hạn phạm vi:** Bài học dựa vào các API đang được hỗ trợ từ JDK 18 trở lên. Các đường triển khai cũ chỉ được nhắc đến để giải thích mục tiêu thiết kế của JEP; không sử dụng thủ thuật truy cập nội bộ JDK, cờ nội bộ hoặc cơ chế đã lỗi thời làm giải pháp triển khai.
+> **Scope note:** This lesson relies on APIs supported from JDK 18 onward. Legacy implementation paths are mentioned only to explain the design goals of the JEP; do not use JDK internal access workarounds, internal flags, or deprecated mechanisms as an implementation solution.
 
-## 1. JEP 416 thay đổi điều gì?
+## 1. What does JEP 416 change?
 
-**Core reflection** là phần API trong gói `java.lang.reflect` cho phép chương trình quan sát và thao tác với thành viên của lớp khi chạy. Các điểm thường gặp:
+**Core reflection** is the part of the API in the `java.lang.reflect` package that allows a program to inspect and manipulate class members at runtime. Common entry points include:
 
-- `Method.invoke(Object receiver, Object... args)`: gọi một phương thức.
-- `Constructor.newInstance(Object... initargs)`: tạo đối tượng thông qua constructor.
-- `Field.get(Object receiver)`, `Field.set(Object receiver, Object value)` và các biến thể cho kiểu nguyên thủy: đọc/ghi trường.
+- `Method.invoke(Object receiver, Object... args)`: invokes a method.
+- `Constructor.newInstance(Object... initargs)`: creates an instance via a constructor.
+- `Field.get(Object receiver)`, `Field.set(Object receiver, Object value)`, and primitive variants: read/write a field.
 
-Trước Java 18, phần triển khai nội bộ của những thao tác này có sự kết hợp giữa các cơ chế khác nhau. JEP 416 thống nhất cách triển khai cốt lõi bằng **method handles** khi hệ thống đã qua giai đoạn khởi tạo cần thiết. Mục tiêu của JEP là làm mã triển khai của JDK dễ bảo trì hơn, giảm số cơ chế gọi phản chiếu đặc thù và tạo cơ hội cho JVM/JIT tối ưu các đường gọi.
+Prior to Java 18, the internal implementation of these operations combined different mechanisms. JEP 416 unifies the core implementation using **method handles** once the system has passed the required bootstrap/initialization stage. The goal of the JEP is to make JDK implementation code easier to maintain, reduce the number of specialized reflective invocation mechanisms, and give the JVM/JIT opportunities to optimize invocation paths.
 
-Điều JEP 416 **không yêu cầu** lập trình viên làm:
+What JEP 416 **does not require** developers to do:
 
-- Không cần thay mọi lời gọi `Method.invoke` thành `MethodHandle.invokeExact` khi nâng cấp lên Java 18.
-- Không phải khai báo một API `Method`, `Constructor` hoặc `Field` mới.
-- Không có lời hứa rằng mọi lời gọi reflection sẽ nhanh hơn Method Handle trực tiếp hay nhanh hơn bản JDK trước đó trong mọi tình huống.
-- Không mở rộng quyền truy cập vào `private` member hoặc xuyên qua ranh giới module.
+- You do not need to rewrite every `Method.invoke` call into `MethodHandle.invokeExact` when upgrading to Java 18.
+- You do not have to adopt a new `Method`, `Constructor`, or `Field` API.
+- There is no guarantee that every reflection call will be faster than direct Method Handles or faster than previous JDK releases in every scenario.
+- It does not expand access permissions to `private` members or across module boundaries.
 
-JEP 416 là thay đổi cách JDK **thực hiện** core reflection. API vẫn được sử dụng như trước, và code nghiệp vụ nên dựa trên **hợp đồng API**, không dựa vào lớp triển khai bên trong.
+JEP 416 changes how the JDK **implements** core reflection. The API continues to be used as before, and business code should rely on the **API contract**, not on internal implementation classes.
 
-### Sơ đồ khái niệm
+### Conceptual diagram
 
 ~~~text
-Ma ung dung
+Application code
    |
    +--> java.lang.reflect.Method.invoke(...)
    +--> java.lang.reflect.Constructor.newInstance(...)
    +--> java.lang.reflect.Field.get/set(...)
                 |
                 v
-       Core reflection trong JDK
+       Core reflection in the JDK
                 |
                 v
-        Co che Method Handle
+        Method Handle mechanism
                 |
                 v
-         JVM / JIT / member dich
+         JVM / JIT / target member
 
-Neu ung dung dung truc tiep java.lang.invoke:
-   MethodHandles.Lookup --> MethodHandle --> JVM / JIT / member dich
+If the application uses java.lang.invoke directly:
+   MethodHandles.Lookup --> MethodHandle --> JVM / JIT / target member
 ~~~
 
-Sơ đồ thể hiện quan hệ **ở mức khái niệm**. Nó không khẳng định rằng mỗi lần `invoke` JDK đều tạo một `MethodHandle` mới hoặc bỏ qua toàn bộ logic kiểm tra đầu vào và ngoại lệ của reflection.
+The diagram shows the relationship **at a conceptual level**. It does not claim that on every `invoke` the JDK creates a new `MethodHandle` or skips reflection's input validation and exception-wrapping logic.
 
-## 2. Ba nhóm thao tác được chú ý trong JEP 416
+## 2. Three operation groups highlighted in JEP 416
 
-| API reflection công khai | Thao tác | Cách tiếp cận tương ứng khi dùng Method Handle API trực tiếp |
+| Public reflection API | Operation | Corresponding approach when using the Method Handle API directly |
 | --- | --- | --- |
-| `Method.invoke(receiver, args...)` | Gọi phương thức instance hoặc static | `Lookup.findVirtual(...)`, `Lookup.findStatic(...)` hoặc cơ chế tìm handle phù hợp |
-| `Constructor.newInstance(args...)` | Tạo instance bằng constructor | `Lookup.findConstructor(...)` |
-| `Field.get(receiver)` / `Field.set(receiver, value)` | Đọc/ghi instance field | `Lookup.findGetter(...)` / `Lookup.findSetter(...)` |
-| `Field.get(null)` / `Field.set(null, value)` | Đọc/ghi static field | `Lookup.findStaticGetter(...)` / `Lookup.findStaticSetter(...)` |
+| `Method.invoke(receiver, args...)` | Invoke an instance or static method | `Lookup.findVirtual(...)`, `Lookup.findStatic(...)`, or an appropriate handle lookup mechanism |
+| `Constructor.newInstance(args...)` | Create an instance via constructor | `Lookup.findConstructor(...)` |
+| `Field.get(receiver)` / `Field.set(receiver, value)` | Read/write an instance field | `Lookup.findGetter(...)` / `Lookup.findSetter(...)` |
+| `Field.get(null)` / `Field.set(null, value)` | Read/write a static field | `Lookup.findStaticGetter(...)` / `Lookup.findStaticSetter(...)` |
 
-Bảng trên mô tả **các thao tác tương đương về mục đích**. Không nên suy ra JDK luôn dùng chính xác phương thức `Lookup` ở cột cuối trong mọi nhánh triển khai. Những handle do lập trình viên tự tìm phải tuân thủ quy tắc quyền truy cập, kiểu và chuyển đổi riêng của `java.lang.invoke`.
+The table above describes **operations equivalent in intent**. You should not infer that the JDK always uses the exact `Lookup` method in the last column across every implementation branch. Handles looked up directly by developers must follow the access, typing, and conversion rules specific to `java.lang.invoke`.
 
-### `Method` và `MethodHandle` không phải cùng một loại đối tượng
+### `Method` and `MethodHandle` are not the same kind of object
 
-`Method` là đối tượng reflection có metadata: tên, modifiers, kiểu tham số, kiểu trả về, annotation, lớp khai báo. Bạn có thể duyệt các phương thức bằng `getDeclaredMethods()`, chọn một `Method` theo tên và gọi `invoke(...)`.
+`Method` is a reflection object carrying metadata: name, modifiers, parameter types, return type, annotations, and declaring class. You can iterate over methods via `getDeclaredMethods()`, pick a `Method` by name, and call `invoke(...)`.
 
-`MethodHandle` là đối tượng thể hiện một thao tác có **method type** cụ thể. Chẳng hạn, handle của instance method `int add(int)` trong lớp `Counter` có thể mang kiểu:
+`MethodHandle` is an object representing an operation with a specific **method type**. For example, the handle of an instance method `int add(int)` in class `Counter` can have the type:
 
 ~~~text
 (Counter, int)int
 ~~~
 
-Tham số đầu tiên của handle kiểu này là receiver, được xem như **đối số đầu tiên của handle**. Trong khi đó, `Method.invoke(receiver, 5)` dành riêng một tham số `receiver` và nhận các đối số còn lại qua `Object...`. Hai API cùng làm việc với method đích nhưng khác cú pháp và hợp đồng gọi.
+The first parameter of a handle of this form is the receiver, treated as the **first argument of the handle**. By contrast, `Method.invoke(receiver, 5)` dedicates a separate `receiver` parameter and receives the remaining arguments via `Object...`. Both APIs operate on the target method, but they differ in syntax and invocation contract.
 
-## 3. Vì sao cách triển khai này liên quan đến hiệu năng?
+## 3. Why does this implementation relate to performance?
 
-Method handles là cơ chế gọi động đã được JVM/JIT hỗ trợ tối ưu từ lâu. Khi JDK dùng chúng làm nền tảng cho core reflection, trình biên dịch tối ưu có thêm khả năng nhận biết thao tác đích trong những trường hợp thuận lợi.
+Method handles are a dynamic invocation mechanism that the JVM/JIT has long been able to optimize. When the JDK uses them as the foundation for core reflection, the optimizing compiler gains additional ability to recognize the target operation under favorable conditions.
 
-Một trường hợp đáng chú ý trong mô tả JEP 416 là **đối tượng `Method`, `Constructor` hoặc `Field` được giữ trong trường `static final`**. JIT có thể thấy tham chiếu ổn định và dễ tối ưu đường thực thi hơn khi metadata được chọn động mỗi lần.
+One notable case mentioned in the JEP 416 specification is when a **`Method`, `Constructor`, or `Field` object is held in a `static final` field**. The JIT can observe a stable reference and optimize the execution path more readily than when metadata is selected dynamically on every call.
 
-Ví dụ:
+For example:
 
 ~~~java
 private static final Method CACHED_METHOD = lookupMethod();
 ~~~
 
-So với việc luân phiên nhiều đối tượng `Method` trong một biến và gọi cùng một vị trí mã, đối tượng ổn định có thể tạo điều kiện thuận lợi hơn cho constant folding và inlining. Tuy nhiên, mức độ tối ưu phụ thuộc mã ứng dụng, phiên bản JDK, JIT, kiểu lời gọi và môi trường.
+Compared to rotating multiple `Method` objects through a variable at the same call site, a stable object can create more favorable conditions for constant folding and inlining. However, the degree of optimization depends on application code, JDK version, JIT behavior, call shape, and environment.
 
-**Không diễn giải `static final` như một nút bật tốc độ:** cất `Method` trong field này không tự động bảo đảm JVM sẽ inline method đích hay loại bỏ mọi chi phí boxing, truy cập và điều phối. Mục tiêu là giúp mã dễ tái sử dụng metadata và tạo cơ hội tối ưu; kết quả vẫn phải đo.
+**Do not interpret `static final` as a speed switch:** storing a `Method` in such a field does not automatically guarantee that the JVM will inline the target method or eliminate all boxing, access-check, and dispatch overhead. The goal is to make metadata reuse clean and create optimization opportunities; actual results must still be measured.
 
-### Tác động có thể khác nhau tùy kiểu thao tác
+### Impact can vary by operation kind
 
-Báo cáo thiết kế ban đầu của JEP 416 đưa ra kết quả microbenchmark có trường hợp tăng tốc và có trường hợp chậm hơn, đặc biệt khi đối tượng reflection **không trở thành hằng ổn định cho JIT**. Những con số của thí nghiệm tại thời điểm phát triển JEP không phải đặc tả hiệu năng của mọi bản JDK sau này.
+The original JEP 416 design report presented microbenchmark results with cases that sped up and cases that slowed down, especially when the reflection object **does not become a stable constant for the JIT**. Experimental numbers recorded during JEP development are not a performance specification for every subsequent JDK release.
 
-Khi đánh giá hôm nay, cần xem xét:
+When evaluating today, consider:
 
-| Đặc điểm mã | Ảnh hưởng cần kiểm chứng |
+| Code characteristic | Effect to verify |
 | --- | --- |
-| `Method`/`Constructor`/`Field` được tái sử dụng ổn định | Giảm chi phí lookup lặp; có thể thuận lợi cho tối ưu JIT |
-| Đối tượng reflection đổi liên tục tại cùng điểm gọi | Đường gọi động khó chuyên biệt hóa hơn trong một số trường hợp |
-| Mỗi lần gọi lại chạy `getDeclaredMethod(...)` hoặc `getDeclaredField(...)` | Chi phí tìm metadata dễ lấn át chi phí thực thi member |
-| Method đích cực ngắn, gọi nhiều lần | Chi phí adapter, boxing/varargs và điều phối trở nên dễ quan sát |
-| Method đích làm I/O hoặc tính toán lớn | Thời gian của công việc thực tế thường quan trọng hơn khác biệt giữa hai cách gọi |
-| Đường gọi chưa được JIT làm nóng | Kết quả có thể khác rõ với đường gọi hoạt động lâu trong production |
-| Method Handle được tìm và lưu lại | Giảm lookup khi gọi lại, nhưng yêu cầu quản lý method type chính xác |
+| `Method`/`Constructor`/`Field` reused stably | Eliminates repeated lookup cost; may favor JIT optimization |
+| Reflection object changes continuously at the same call site | Dynamic invocation path may be harder to specialize in some cases |
+| Running `getDeclaredMethod(...)` or `getDeclaredField(...)` on every call | Metadata lookup cost easily dominates member execution cost |
+| Very short target method called many times | Adapter, boxing/varargs, and dispatch overhead become easy to observe |
+| Target method performs I/O or heavy computation | Actual work time usually outweighs differences between invocation mechanisms |
+| Call path not yet warmed up by JIT | Results can differ sharply from long-running production paths |
+| Method Handle looked up and stored | Avoids repeated lookup on reuse, but requires exact method type management |
 
-**Nguyên tắc thực hành:** Tối ưu theo điểm nóng đã được đo. Hãy phân biệt chi phí *tìm member*, *chuẩn bị handle*, *gọi member* và *thực thi phần thân member*.
+**Practical rule:** Optimize based on measured hotspots. Separate the cost of *finding the member*, *preparing the handle*, *invoking the member*, and *executing the member body*.
 
-## 4. Ví dụ Java hoàn chỉnh: đối chiếu ba nhóm API
+## 4. Complete Java example: comparing the three API groups
 
-File sau chạy trên JDK 18 trở lên bằng thư viện chuẩn. Nó minh họa cách dùng `Method`, `Constructor`, `Field` và Method Handle tương ứng. Đây là **ví dụ kiểm tra hành vi**, không phải microbenchmark.
+The following file runs on JDK 18 or later using the standard library. It demonstrates how to use `Method`, `Constructor`, `Field`, and their corresponding Method Handles. This is a **behavior-verification example**, not a microbenchmark.
 
-Tạo `Jep416Demo.java`:
+Create `Jep416Demo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -141,12 +141,12 @@ public class Jep416Demo {
         }
     }
 
-    // Metadata reflection duoc tra cuu mot lan, giu o static final.
+    // Reflection metadata looked up once and stored in static final fields.
     private static final Constructor<Counter> REF_CONSTRUCTOR;
     private static final Method REF_METHOD;
     private static final Field REF_FIELD;
 
-    // Handle truc tiep cung duoc tra cuu mot lan.
+    // Direct handles also looked up once.
     private static final MethodHandle MH_CONSTRUCTOR;
     private static final MethodHandle MH_METHOD;
     private static final MethodHandle MH_FIELD_GET;
@@ -204,14 +204,14 @@ public class Jep416Demo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~sh
 javac Jep416Demo.java
 java Jep416Demo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 reflection method = 15
@@ -220,35 +220,35 @@ reflection field  = 30
 handle field      = 40
 ~~~
 
-### Phân tích ví dụ
+### Example walkthrough
 
-**Constructor.** `REF_CONSTRUCTOR.newInstance(10)` khởi tạo một `Counter` và trả về đối tượng kiểu `Counter` nhờ khai báo generic `Constructor<Counter>`. Với `MH_CONSTRUCTOR`, `findConstructor(...)` dùng `MethodType` có kiểu trả về `void` để *mô tả constructor*, nhưng handle nhận được khi gọi có kết quả là `Counter`. Vì vậy, biểu thức `(Counter) MH_CONSTRUCTOR.invokeExact(20)` hợp lệ.
+**Constructor.** `REF_CONSTRUCTOR.newInstance(10)` instantiates a `Counter` and returns an object of type `Counter` thanks to the generic declaration `Constructor<Counter>`. For `MH_CONSTRUCTOR`, `findConstructor(...)` uses a `MethodType` with return type `void` to *describe the constructor*, while the resulting handle returns `Counter` when invoked. Therefore, `(Counter) MH_CONSTRUCTOR.invokeExact(20)` is valid.
 
-**Method.** `REF_METHOD.invoke(byReflection, 5)` trả về `Object` và hộp giá trị `int` thành `Integer`. `MH_METHOD.invokeExact(byHandle, 5)` yêu cầu kiểu tại điểm gọi khớp chính xác `(Counter, int)int`; phép ép kết quả `(int)` trong mã Java giúp thể hiện chữ ký mong đợi tại điểm gọi.
+**Method.** `REF_METHOD.invoke(byReflection, 5)` returns `Object` and boxes the `int` value into `Integer`. `MH_METHOD.invokeExact(byHandle, 5)` requires the call-site type to match `(Counter, int)int` exactly; the `(int)` result cast in Java source expresses the expected return type at the call site.
 
-**Field.** Reflection hỗ trợ `Field.setInt/getInt` cho trường `int`. Method Handle tương ứng có kiểu `(Counter, int)void` cho setter và `(Counter)int` cho getter. `invokeExact` không tự biến một lời gọi sai kiểu thành lời gọi hợp lệ.
+**Field.** Reflection provides `Field.setInt/getInt` for an `int` field. The corresponding Method Handles have types `(Counter, int)void` for the setter and `(Counter)int` for the getter. `invokeExact` does not automatically turn a mismatched call-site type into a valid invocation.
 
-**Khả năng tối ưu.** Cả metadata reflection và các MethodHandle trong ví dụ đều được tra cứu một lần và lưu trong `static final` để thuận tiện cho việc dùng lại. Chương trình chỉ gọi mỗi đường rất ít lần nên **không thể kết luận đường nào nhanh hơn** từ đầu ra hoặc thời gian chạy của ví dụ này.
+**Optimization potential.** Both the reflection metadata and the MethodHandles in the example are looked up once and stored in `static final` fields to support reuse. The program invokes each path only a handful of times, so **you cannot conclude which path is faster** from the output or runtime of this example.
 
-## 5. Hợp đồng API reflection vẫn được giữ nguyên
+## 5. The reflection API contract remains unchanged
 
-JEP 416 thay đổi phần triển khai cốt lõi, nhưng lập trình viên vẫn phải tuân thủ hợp đồng của `java.lang.reflect`.
+JEP 416 changes the core implementation, yet developers must still adhere to the contract of `java.lang.reflect`.
 
-| Vấn đề | Reflection API công khai | Khi trực tiếp dùng Method Handle |
+| Aspect | Public Reflection API | Using Method Handle directly |
 | --- | --- | --- |
-| Xác định thành viên | `getMethod(...)`, `getDeclaredMethod(...)`, `getConstructor(...)`, `getField(...)` | `Lookup.findVirtual/findStatic/findConstructor/findGetter/...` và `MethodType` |
-| Gọi instance method | `method.invoke(receiver, args...)` | Receiver là đối số theo kiểu handle, chẳng hạn `(Counter, int)int` |
-| Gọi static method | `method.invoke(null, args...)`; receiver ở vị trí đầu bị bỏ qua | Handle static không có receiver instance trong chữ ký |
-| Giá trị primitive | `Method.invoke` trả `Object`, giá trị primitive được boxing | `invokeExact` có kiểu trả về theo method type, có thể là primitive |
-| Lỗi của method/constructor đích | Lỗi từ code đích được bọc trong `InvocationTargetException` theo hợp đồng gọi phản chiếu tương ứng | Lỗi của method đích thường đi thẳng ra điểm gọi handle, không tự được bọc giống reflection |
-| Quyền truy cập | Phải tuân thủ access checks; có quy tắc riêng cho `trySetAccessible()`, JPMS | `Lookup` kiểm soát quyền khi tìm handle và các quy tắc liên quan; không phải đường vòng qua JPMS |
-| Điều kiện thành công | Receiver đúng kiểu, đối số hợp lệ, member được phép truy cập | Method type, quyền lookup và kiểu đối số tại `invoke`/`invokeExact` phải phù hợp |
+| Member lookup | `getMethod(...)`, `getDeclaredMethod(...)`, `getConstructor(...)`, `getField(...)` | `Lookup.findVirtual/findStatic/findConstructor/findGetter/...` and `MethodType` |
+| Instance method invocation | `method.invoke(receiver, args...)` | Receiver is an argument in the handle type, e.g. `(Counter, int)int` |
+| Static method invocation | `method.invoke(null, args...)`; first receiver argument is ignored | Static handle has no receiver instance in its signature |
+| Primitive values | `Method.invoke` returns `Object`, primitive values are boxed | `invokeExact` uses the return type of the method type, which can be primitive |
+| Target method/constructor exception | Exceptions from target code are wrapped in `InvocationTargetException` per reflection invocation contract | Target exceptions typically propagate directly out of the handle call without reflection-style wrapping |
+| Access checks | Must obey access checks; separate rules for `trySetAccessible()`, JPMS | `Lookup` enforces access when finding the handle and related rules; not a bypass around JPMS |
+| Success conditions | Correct receiver type, valid arguments, accessible member | Matching method type, lookup access rights, and compatible call-site types at `invoke`/`invokeExact` |
 
-**Điểm hay bị nhầm:** việc JDK triển khai reflection bằng method handles **không biến** `Method.invoke(...)` thành API có hợp đồng giống hệt `MethodHandle.invokeExact(...)`. Reflection vẫn có lớp adapter thực thi các quy tắc riêng: kiểm tra receiver, biến đổi đối số theo hợp đồng, boxing kết quả và bọc ngoại lệ từ method đích.
+**Common misconception:** the JDK implementing reflection with method handles **does not turn** `Method.invoke(...)` into an API with the exact same contract as `MethodHandle.invokeExact(...)`. Reflection still has an adapter layer enforcing its own rules: checking the receiver, converting arguments per contract, boxing return values, and wrapping target exceptions.
 
-### Phân biệt ngoại lệ với ví dụ ngắn
+### Distinguishing exceptions with a short example
 
-Giả sử lớp đích khai báo:
+Suppose the target class declares:
 
 ~~~java
 public void fail() {
@@ -256,47 +256,47 @@ public void fail() {
 }
 ~~~
 
-Nếu method được gọi qua `Method.invoke(...)`, lỗi do **phần thân** `fail()` ném sẽ xuất hiện ở bên gọi dưới dạng `InvocationTargetException`, với `getCause()` là `IllegalStateException`. Nếu gọi cùng phương thức bằng handle trực tiếp phù hợp, lời gọi không tự áp dụng lớp bọc `InvocationTargetException` của reflection.
+If the method is invoked via `Method.invoke(...)`, the error thrown by the **body** of `fail()` appears to the caller as `InvocationTargetException`, with `getCause()` equal to `IllegalStateException`. If the same method is invoked via an appropriate direct handle, the call does not apply reflection's `InvocationTargetException` wrapper.
 
-Vì vậy, khi thay reflection bằng Method Handle trong mã ứng dụng, bạn cần xem lại **chữ ký kiểu, chuyển đổi tham số và chiến lược xử lý ngoại lệ**. Cải thiện hiệu năng giả định không đủ để coi hai đường gọi hoán đổi được cho nhau.
+Therefore, when replacing reflection with Method Handles in application code, you must review **type signatures, parameter conversions, and exception-handling strategies**. An assumed performance improvement is not enough to treat the two invocation paths as interchangeable.
 
-## 6. Hiểu đúng `invoke` và `invokeExact`
+## 6. Understanding `invoke` and `invokeExact` accurately
 
-Method Handle API có hai cách gọi thường gặp:
+The Method Handle API provides two common invocation methods:
 
-- `invokeExact(...)` đòi hỏi **kiểu tại điểm gọi** khớp chính xác method type của handle; sai có thể dẫn đến `WrongMethodTypeException`.
-- `invoke(...)` cho phép một số chuyển đổi kiểu theo cơ chế method handle, nhưng vẫn chịu quy tắc method type và có thể lỗi khi không thể chuyển đổi.
+- `invokeExact(...)` requires the **call-site type** to match the handle's method type exactly; a mismatch can throw `WrongMethodTypeException`.
+- `invoke(...)` allows certain type conversions according to method handle rules, but is still governed by method-type rules and can fail when conversion is impossible.
 
-Ví dụ, với handle lấy từ `findVirtual(Counter.class, "plus", methodType(int.class, int.class))`:
+For example, with a handle obtained from `findVirtual(Counter.class, "plus", methodType(int.class, int.class))`:
 
 ~~~java
 Counter counter = new Counter(10);
 
-// Dung: (Counter, int)int
+// Valid: (Counter, int)int
 int a = (int) MH_METHOD.invokeExact(counter, 5);
 
-// De gay loi: kieu ket qua tai diem goi bi yeu cau la Object.
+// Will fail: call-site return type is inferred as Object.
 // Object b = MH_METHOD.invokeExact(counter, 5);
 
-// Co the thich nghi mot so kieu qua invoke (khac invokeExact).
+// Can adapt certain types via invoke (unlike invokeExact).
 Object c = MH_METHOD.invoke(counter, 5);
 ~~~
 
-Đoạn ví dụ nằm trong ngữ cảnh lớp `Jep416Demo` ở mục 4, nơi `MH_METHOD` đã được khai báo. `invokeExact` là lời gọi *signature polymorphic*; ngay cả kiểu kết quả mà compiler nhìn thấy cũng phải tương thích chính xác.
+This snippet sits in the context of the `Jep416Demo` class from section 4, where `MH_METHOD` is already declared. `invokeExact` is a *signature polymorphic* call; even the result type seen by the compiler must match compatibly and exactly.
 
-Trong khi đó, `Method.invoke` được khai báo trả `Object`, nên bạn thường cần ép kiểu hoặc unbox kết quả sau đó. Chênh lệch cú pháp cũng có thể tạo ra chi phí khác nhau, nhưng **không suy ra được tốc độ** chỉ bằng cách đọc chữ ký.
+Meanwhile, `Method.invoke` is declared to return `Object`, so you typically cast or unbox the result afterward. Syntax differences can also introduce different runtime costs, though **you cannot deduce speed** merely by reading method signatures.
 
-### Varargs và quá trình đóng hộp
+### Varargs and boxing
 
-`Method.invoke(Object, Object...)` tự nó là phương thức varargs. Nếu method đích có tham số mảng, bạn phải truyền **mảng như một đối số** đúng cách; không thể mặc định `Method.invoke` tự đóng gói varargs cho chữ ký method đích. Với Method Handle, kiểu mảng, kiểu thành phần và tính năng varargs collector cũng phải được xử lý theo API `java.lang.invoke` tương ứng.
+`Method.invoke(Object, Object...)` is itself a varargs method. If the target method takes an array parameter, you must pass the **array as a single argument** properly; you cannot assume `Method.invoke` automatically packs varargs for the target method's signature. With Method Handles, array types, component types, and varargs collector behavior must likewise be handled according to the `java.lang.invoke` API.
 
-Khi benchmark, nếu một đường gọi liên tục tạo mảng `Object[]` hoặc boxing còn đường kia sử dụng primitive trực tiếp, kết quả là đo **cả chi phí adapter và cấp phát**, không đơn thuần đo nội bộ JEP 416.
+When benchmarking, if one path repeatedly allocates `Object[]` arrays or boxes values while the other uses primitives directly, the measurement captures **both adapter and allocation costs**, not purely JEP 416 internals.
 
-## 7. JIT và trường `static final`: hiểu có điều kiện
+## 7. JIT and `static final` fields: conditional understanding
 
-JEP 416 đề cập đến sự khác biệt hiệu năng giữa đối tượng reflection được biểu diễn như hằng có thể nhận biết tại lúc JIT biên dịch và đối tượng thay đổi ở điểm gọi.
+JEP 416 notes the performance difference between a reflection object represented as a constant recognizable at JIT compilation time and an object that varies at the call site.
 
-Mẫu tái sử dụng metadata thường dùng:
+A common metadata-reuse pattern:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -325,102 +325,102 @@ public final class CachedReflection {
 }
 ~~~
 
-Đối tượng `COMPUTE` được tìm đúng một lần và tái sử dụng. Điểm gọi với metadata ổn định **có thể** thuận lợi cho JIT. Tuy nhiên:
+The `COMPUTE` object is looked up exactly once and reused. A call site with stable metadata **can** be favorable to the JIT. However:
 
-- Trường `static final` là một điều kiện mã hữu ích cho tối ưu, **không phải bảo đảm** performance.
-- Nếu hành vi ứng dụng yêu cầu chọn member theo cấu hình, schema hoặc plugin ở runtime, không thể ép mọi metadata thành hằng chỉ để đạt benchmark đẹp.
-- Mảng, map, cấu trúc cache hay gọi qua các lớp trừu tượng có thể khiến JIT khó chứng minh hằng ở một điểm gọi; tác động cụ thể thay đổi theo JDK và ngữ cảnh.
-- Tối ưu hóa của JIT có thể thay đổi trong các bản JDK về sau. Không nên sao chép các con số microbenchmark từ lúc JEP được đề xuất làm cam kết cho production.
+- A `static final` field is a useful code condition for optimization, **not a guarantee** of performance.
+- If application behavior requires choosing members based on runtime configuration, schemas, or plugins, you cannot force every metadata reference into a constant just for clean benchmarks.
+- Arrays, maps, cache structures, or calls through abstraction layers may make it harder for the JIT to prove constancy at a call site; exact impact varies by JDK and context.
+- JIT optimizations can change in later JDK releases. Do not copy microbenchmark numbers from when the JEP was proposed as a production commitment.
 
-Mã ứng dụng cần ưu tiên **rõ ràng, đúng chức năng và giảm lookup lặp** trước khi theo đuổi tối ưu trong từng lời gọi reflection.
+Application code should prioritize **clarity, correctness, and eliminating repeated lookups** before pursuing per-call reflection micro-optimizations.
 
-## 8. Thiết kế benchmark để kiểm chứng trên JDK hiện tại
+## 8. Designing a benchmark to verify on the current JDK
 
-Nếu mục tiêu thật sự là quyết định có thay reflection bằng Method Handle trực tiếp hay không, hãy thực hiện phép đo trên **đúng phiên bản JDK, hệ điều hành và kiểu tải** mà hệ thống sử dụng.
+If the real goal is deciding whether to replace reflection with direct Method Handles, measure on the **exact JDK version, operating system, and workload shape** used by your system.
 
-Một thử nghiệm hợp lý có thể so sánh:
+A sound experiment can compare:
 
-1. **Direct call**: `counter.plus(5)`, dùng làm đường tham chiếu.
-2. **Reflection có cache**: `CACHED_METHOD.invoke(counter, 5)`.
-3. **Method Handle có cache**: handle đã được tìm trước, gọi đúng method type.
-4. **Reflection động**: điểm gọi sử dụng những `Method` khác nhau nếu đây là hành vi thật trong ứng dụng.
+1. **Direct call**: `counter.plus(5)`, as the baseline reference.
+2. **Cached reflection**: `CACHED_METHOD.invoke(counter, 5)`.
+3. **Cached Method Handle**: pre-looked-up handle invoked with exact method type.
+4. **Dynamic reflection**: a call site using different `Method` instances if that reflects actual application behavior.
 
-Cần đo riêng **lookup/setup** và **invocation** vì hai chi phí trả lời những câu hỏi khác nhau. Ví dụ framework chỉ tìm method khi khởi động nhưng xử lý hàng triệu request thì trọng tâm là đường gọi nóng; một công cụ phân tích metadata một lần thường cần tập trung vào lookup và tính đơn giản hơn.
+Measure **lookup/setup** and **invocation** separately because these two costs answer different questions. For example, a framework that resolves methods only at startup while serving millions of requests focuses on the hot invocation path; a one-off metadata inspection tool usually cares more about lookup and simplicity.
 
-### Dùng JMH khi cần kết quả đáng tin cậy
+### Use JMH when reliable results are needed
 
-JMH (*Java Microbenchmark Harness*) là công cụ benchmark chuyên dụng đang được sử dụng trong hệ sinh thái OpenJDK. Khi xây benchmark ngoài phạm vi bài học này, hãy:
+JMH (*Java Microbenchmark Harness*) is the dedicated benchmarking tool used across the OpenJDK ecosystem. When building benchmarks outside the scope of this lesson:
 
-- Chạy **warmup** để JIT có cơ hội tối ưu, đo nhiều lần và sử dụng **fork** JVM phù hợp.
-- Tiêu thụ kết quả hoặc làm cho side effect quan sát được để tránh phép tính bị JVM loại bỏ.
-- Giữ cùng dữ liệu đầu vào, cùng mục đích gọi và cùng xử lý kết quả cho các phương án.
-- Không đưa lookup và khởi tạo handle vào vòng đo invocation, trừ khi ứng dụng thực tế làm như vậy.
-- Phân biệt Method Handle `invokeExact` và `invoke` vì khả năng chuyển đổi kiểu khác nhau.
-- Thử cả đường **metadata ổn định** và đường **metadata thay đổi** nếu workload có cả hai.
-- Ghi rõ JDK build, tham số JVM và số lượng thread khi so sánh hoặc công bố kết quả.
+- Run **warmup** so the JIT can optimize, measure across multiple iterations, and use appropriate JVM **forks**.
+- Consume results or produce observable side effects so the JVM does not eliminate the computation.
+- Keep the same input data, invocation goal, and result handling across alternatives.
+- Do not include lookup or handle initialization inside the invocation measurement loop unless the real application does so.
+- Distinguish Method Handle `invokeExact` from `invoke` because their type-conversion capabilities differ.
+- Test both **stable metadata** and **changing metadata** paths if your workload exhibits both.
+- Record the exact JDK build, JVM flags, and thread count when comparing or publishing results.
 
-Không lấy `System.nanoTime()` bao quanh một vài lời gọi trong `main` rồi kết luận tốc độ API. Lần chạy đầu thường gồm nạp lớp, khởi tạo, biên dịch nóng và nhiều chi phí khác khiến phép so sánh dễ sai.
+Do not wrap `System.nanoTime()` around a few calls in `main` and draw conclusions about API speed. Initial runs typically include class loading, initialization, hot compilation, and other noise that skews comparisons.
 
-### Đọc kết quả thế nào?
+### How to interpret results?
 
-| Nếu benchmark cho thấy… | Kiểm tra thêm trước khi kết luận |
+| If the benchmark shows… | Check further before concluding |
 | --- | --- |
-| Reflection cached gần bằng lời gọi trực tiếp | JIT đã tối ưu được gì? Method đích có bị loại khỏi phép đo không? |
-| Method Handle nhanh hơn reflection | Có đang đo boxing, varargs, điều phối và khác biệt hợp đồng của hai API không? |
-| Reflection động chậm hơn reflection cached | Chi phí lookup, tính đa hình tại điểm gọi và khả năng constant folding có khác nhau không? |
-| Thứ tự xếp hạng đổi giữa hai JDK | JIT/JDK đã thay đổi; kết quả phải gắn với môi trường đo cụ thể |
-| Chênh lệch rất nhỏ | Nhiễu đo, warmup, GC và độ ổn định của môi trường có đủ để kết luận không? |
+| Cached reflection is close to direct call | What did the JIT optimize? Was the target method eliminated from the measurement? |
+| Method Handle is faster than reflection | Are you measuring boxing, varargs, dispatch, and contract differences between the two APIs? |
+| Dynamic reflection is slower than cached reflection | Do lookup cost, call-site polymorphism, and constant-folding opportunities differ? |
+| Ranking order flips between two JDKs | The JIT/JDK changed; results must stay tied to the specific measured environment |
+| Very small difference | Are measurement noise, warmup, GC, and environment stability tight enough to conclude? |
 
-## 9. Khi nào dùng reflection, khi nào dùng Method Handle trực tiếp?
+## 9. When to use reflection vs. direct Method Handle?
 
-**Giữ reflection** khi bạn cần khám phá metadata ở runtime: tìm method/constructor/field bằng tên, đọc annotation, xây framework dependency injection, serialization, mapping hoặc test tool. Với JDK từ Java 18, các thao tác lõi này đã có đường triển khai dựa trên method handles theo JEP 416. Không cần viết lại chỉ để được hưởng thay đổi nội bộ.
+**Keep reflection** when you need runtime metadata discovery: looking up methods/constructors/fields by name, reading annotations, or building dependency injection, serialization, mapping, or testing frameworks. On JDKs from Java 18 onward, these core operations already sit on a method-handle-based implementation under JEP 416. There is no need to rewrite code merely to benefit from the internal change.
 
-**Xem xét Method Handle trực tiếp** khi bạn đã xác định đích gọi, cần điều khiển chữ ký chặt chẽ, xây adapter/lời gọi động bằng `java.lang.invoke`, hoặc đo được chi phí reflection nằm trên đường nóng. Đổi sang Method Handle cũng mang theo công việc kiểm tra access rules, method type, chuyển đổi và ngoại lệ.
+**Consider direct Method Handles** when you already know the target, need strict signature control, are building dynamic adapters/invokers with `java.lang.invoke`, or have measured that reflection overhead sits on a hot path. Switching to Method Handles also brings responsibility for access rules, method types, conversions, and exception behavior.
 
-**Xem xét lời gọi Java trực tiếp** khi lớp và method đích đã được biết rõ tại compile time và không có nhu cầu động. Đây thường là thiết kế dễ bảo trì nhất, còn reflection là công cụ cho những nhu cầu thực sự yêu cầu động.
+**Consider direct Java calls** when the target class and method are known at compile time and there is no dynamic requirement. This is usually the most maintainable design, while reflection remains the tool for genuinely dynamic needs.
 
-Trong mọi trường hợp, **strong encapsulation** vẫn có hiệu lực. `MethodHandle` không phải cách bỏ qua `exports`, `opens` hay quyền truy cập của member. Nếu một framework phải truy cập sâu, hãy thiết kế hợp đồng public hoặc cấu hình module theo phạm vi được phép thay vì dựa vào cơ chế nội bộ.
+In all cases, **strong encapsulation** still applies. `MethodHandle` is not a way to bypass `exports`, `opens`, or member access checks. If a framework needs deep access, design public contracts or configure module rules within permitted scope rather than relying on internals.
 
-## 10. Sai lầm thường gặp
+## 10. Common mistakes
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “JEP 416 tạo ra API `MethodHandle` trong Java 18.” | `java.lang.invoke` đã có trước; JEP 416 dùng cơ chế này để triển khai core reflection từ Java 18. |
-| “`Method.invoke` bây giờ tương đương gọi `invokeExact`.” | Hợp đồng reflection vẫn khác về receiver, đối số, boxing và ngoại lệ. |
-| “JEP 416 bảo đảm reflection luôn nhanh hơn.” | Không. Hiệu năng phụ thuộc workload, kiểu member, cách lưu metadata, JIT và phiên bản JDK. |
-| “`static final Method` luôn được inline.” | `static final` có thể tạo cơ hội tối ưu nhưng không bảo đảm compiler sẽ inline. |
-| “Dùng Method Handle trực tiếp vượt được private/member đóng trong module.” | Cả hai cơ chế phải tuân thủ quyền truy cập và JPMS. |
-| “Benchmark một lần gọi trong `main` phản ánh production.” | Cần warmup, fork, phép đo hợp lệ và dữ liệu tải đại diện. |
-| “Thay reflection bằng Method Handle không ảnh hưởng xử lý lỗi.” | Ngoại lệ của method đích, kiểu tại điểm gọi và quyền lookup có hợp đồng khác nhau. |
+| “JEP 416 introduced the `MethodHandle` API in Java 18.” | `java.lang.invoke` existed earlier; JEP 416 uses it to implement core reflection starting in Java 18. |
+| “`Method.invoke` is now equivalent to calling `invokeExact`.” | Reflection's contract still differs on receiver, arguments, boxing, and exceptions. |
+| “JEP 416 guarantees reflection is always faster.” | No. Performance depends on workload, member kind, how metadata is stored, JIT, and JDK version. |
+| “A `static final Method` is always inlined.” | `static final` can create optimization opportunities, but does not guarantee compiler inlining. |
+| “Using Method Handles directly bypasses private/encapsulated module members.” | Both mechanisms must respect access checks and JPMS. |
+| “A single-call benchmark in `main` reflects production.” | Proper warmup, forks, valid measurement, and representative load data are required. |
+| “Replacing reflection with Method Handles does not affect error handling.” | Target method exceptions, call-site types, and lookup permissions have different contracts. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** Trong JDK từ Java 18, vì sao một ứng dụng vẫn có thể gọi `Method.invoke` dù JEP 416 nói đến method handles?
+**Question 1.** In JDKs from Java 18 onward, why can an application still call `Method.invoke` even though JEP 416 talks about method handles?
 
-**Trả lời:** JEP 416 thay đổi **phần triển khai bên trong core reflection**, không loại bỏ hoặc thay hợp đồng của `Method.invoke`. Ứng dụng tiếp tục dùng API reflection chuẩn.
+**Answer:** JEP 416 changes the **internal implementation of core reflection**, without removing or altering the contract of `Method.invoke`. Applications continue to use the standard reflection API.
 
-**Câu 2.** Vì sao nên cân nhắc lưu `Method` trong `static final` cho một điểm gọi lặp lại?
+**Question 2.** Why should you consider storing a `Method` in a `static final` field for a repeated call site?
 
-**Trả lời:** Vì có thể tránh tìm metadata nhiều lần và giúp JIT thấy một đối tượng reflection ổn định, tạo điều kiện tối ưu. Đó là một cơ hội, không bảo đảm tốc độ trong mọi JDK/workload.
+**Answer:** Because it avoids repeated metadata lookup and lets the JIT observe a stable reflection object, creating conditions for optimization. It is an opportunity, not a speed guarantee across every JDK/workload.
 
-**Câu 3.** Vì sao `(int) handle.invokeExact(counter, 5)` cần kiểu kết quả ở điểm gọi?
+**Question 3.** Why does `(int) handle.invokeExact(counter, 5)` require the result type at the call site?
 
-**Trả lời:** `invokeExact` yêu cầu kiểu tại điểm gọi khớp đúng method type của handle, trong ví dụ là `(Counter, int)int`. Kiểu kết quả cũng là một phần của hợp đồng này.
+**Answer:** `invokeExact` requires the call-site type to match the handle's method type exactly, which in this example is `(Counter, int)int`. The return type is part of this contract.
 
-**Câu 4.** Nếu `Method.invoke` gọi vào method ném `IllegalStateException`, bên gọi quan sát được điều gì? Còn một Method Handle gọi trực tiếp cùng method?
+**Question 4.** If `Method.invoke` invokes a method that throws `IllegalStateException`, what does the caller observe? What about a direct Method Handle invoking the same method?
 
-**Trả lời:** Theo hợp đồng reflection, lỗi từ phần thân method được bọc trong `InvocationTargetException`; handle trực tiếp không tự thêm lớp bọc ngoại lệ đó.
+**Answer:** Under the reflection contract, exceptions thrown by the method body are wrapped in `InvocationTargetException`; a direct handle does not add that reflection exception wrapper.
 
-**Câu 5.** Nhóm benchmark nào là chưa công bằng khi so sánh hai API?
+**Question 5.** What kind of benchmark is unfair when comparing the two APIs?
 
-**Trả lời:** So một lời gọi reflection vừa thực hiện `getDeclaredMethod`, vừa tạo `Object[]` và boxing mỗi lần với Method Handle đã cache và gọi `invokeExact`, rồi kết luận khác biệt chỉ do cơ chế triển khai. Phải tách lookup, adapter và invocation theo mục tiêu phép đo.
+**Answer:** Comparing a reflection call that performs `getDeclaredMethod`, allocates `Object[]`, and boxes arguments on every iteration against a cached Method Handle calling `invokeExact`, and concluding the difference is solely due to the internal implementation. You must separate lookup, adapter overhead, and invocation according to the measurement goal.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **JEP 416, có từ Java 18, triển khai lại các thao tác cốt lõi của `Method`, `Constructor` và `Field` dựa trên method handles.**
-- **API reflection công khai không đổi hợp đồng**: quyền truy cập, receiver, chuyển đổi đối số, boxing và xử lý ngoại lệ tiếp tục có ý nghĩa.
-- JIT **có thể** tối ưu tốt hơn khi đối tượng reflection ổn định, đặc biệt ở điểm gọi với metadata có thể được nhận diện như hằng; kết quả thực tế cần benchmark.
-- Dùng Method Handle trực tiếp khi nhu cầu kiểu gọi và kết quả đo chứng minh lợi ích. Không thay toàn bộ reflection theo cảm tính.
-- Để ra quyết định trên **JDK đang dùng**, hãy đo workload đại diện, phân biệt lookup và invocation, bảo đảm warmup/fork, và không suy rộng con số đo từ một phiên bản JDK sang phiên bản khác.
+- **JEP 416, introduced in Java 18, reimplements the core operations of `Method`, `Constructor`, and `Field` on top of method handles.**
+- **The public reflection API contract does not change**: access control, receiver handling, argument conversion, boxing, and exception handling continue to apply.
+- The JIT **may** optimize better when reflection objects are stable, especially at call sites where metadata can be treated as constant; actual results require benchmarking.
+- Use Method Handles directly when call-site typing needs and measured evidence justify it. Do not replace reflection wholesale by intuition.
+- To make decisions on the **JDK you use**, measure representative workloads, separate lookup from invocation, ensure warmup/forks, and do not extrapolate numbers from one JDK version to another.
 
-**Tài liệu tham khảo:** [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416); Javadoc `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, `java.lang.reflect.Field`; Javadoc `java.lang.invoke.MethodHandle`, `java.lang.invoke.MethodHandles.Lookup` và `java.lang.invoke.MethodType` trên đúng phiên bản JDK đang sử dụng.
+**References:** [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416); Javadoc for `java.lang.reflect.Method`, `java.lang.reflect.Constructor`, `java.lang.reflect.Field`; Javadoc for `java.lang.invoke.MethodHandle`, `java.lang.invoke.MethodHandles.Lookup`, and `java.lang.invoke.MethodType` on the exact JDK version in use.

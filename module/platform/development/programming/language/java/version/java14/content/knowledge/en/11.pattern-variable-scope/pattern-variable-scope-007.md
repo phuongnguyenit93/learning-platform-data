@@ -1,8 +1,8 @@
-# Xung đột tên và khai báo mẫu ở các nhánh độc lập
+# Name Conflicts and Pattern Declarations in Independent Branches
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Khi dùng **pattern matching cho `instanceof`**, Java cho phép kết hợp kiểm tra kiểu và khai báo biến mẫu (*pattern variable*) trong một biểu thức:
+When using **pattern matching for `instanceof`**, Java lets you combine a type check and a pattern variable declaration in a single expression:
 
 ~~~java
 if (input instanceof String value) {
@@ -10,58 +10,58 @@ if (input instanceof String value) {
 }
 ~~~
 
-Ở đây `value` có kiểu `String` và **chỉ được sử dụng ở những vị trí mà trình biên dịch biết chắc phép so khớp đã thành công**. Quy tắc này gọi là **flow scoping** — phạm vi phụ thuộc vào luồng điều khiển, không chỉ vào cặp ngoặc nhọn.
+Here `value` has type `String` and **can be used only where the compiler knows for certain the match succeeded**. This rule is called **flow scoping** — scope depends on control flow, not solely on curly braces.
 
-Vì vậy, hai khai báo biến mẫu cùng tên có thể:
-- **Hợp lệ** nếu nằm ở những nhánh hoặc vùng phạm vi **không chồng lấn**.
-- **Bị từ chối khi biên dịch** nếu tên mới trùng một biến cục bộ đang trong phạm vi hoặc hai khai báo cùng tên cùng xuất hiện trong một biểu thức với quy tắc xung đột.
-- **Có phạm vi kéo dài sau câu lệnh `if`** khi các đường đi khác đã kết thúc bằng `return` hoặc `throw`; điều này ảnh hưởng tới khả năng khai báo lại tên sau đó.
+Therefore, two pattern variable declarations with the same name can be:
+- **Valid** if they reside in **non-overlapping** branches or scope regions.
+- **Rejected at compile time** if the new name collides with a local variable already in scope or two declarations with the same name appear in one expression under conflicting rules.
+- **Kept in scope after an `if` statement** when the other paths terminated via `return` or `throw`; this affects whether the name can be redeclared afterward.
 
-Đề bài của chương này là phân biệt rõ **“cùng tên”** với **“trùng phạm vi”**: trong Java, có thể dùng lại một tên ở nhánh độc lập, nhưng không được dựa vào cảm giác rằng các điều kiện “loại trừ nhau” để khai báo tùy ý.
+The topic of this chapter is distinguishing **"same name"** from **"overlapping scope"**: in Java, you can reuse a name in independent branches, yet you cannot rely on an intuition that conditions are "mutually exclusive" to declare names arbitrarily.
 
-**Phiên bản và tính hiện hành:** Pattern matching cho `instanceof` có trong Java 14 dưới dạng preview, đã trở thành tính năng **chính thức từ Java 16 (JEP 394)** và tiếp tục dùng trong Java hiện đại. Ví dụ chính sử dụng **Java 17+ không cần `--enable-preview`**. Phần mở rộng riêng về pattern matching trong `switch` dùng cú pháp **Java 21+** đã được chuẩn hóa, tuyệt đối không nhầm với `switch` theo mẫu ở các bản preview cũ.
+**Versions and currency:** Pattern matching for `instanceof` appeared in Java 14 as a preview, became an **official feature in Java 16 (JEP 394)**, and continues in modern Java. Main examples use **Java 17+ without `--enable-preview`**. The separate extension for pattern matching in `switch` uses standardized **Java 21+** syntax; never confuse it with `switch` patterns in older preview releases.
 
-## 2. Tại sao pattern variable có phạm vi khác biến cục bộ thông thường?
+## 2. Why Does a Pattern Variable Have Different Scope from a Regular Local Variable?
 
-Biến cục bộ thông thường có phạm vi gắn với khối khai báo:
+A regular local variable has scope tied to its enclosing declaration block:
 
 ~~~java
 void example() {
-    String name = "A"; // Có hiệu lực trong khối phương thức.
+    String name = "A"; // Valid within the method block.
     if (true) {
-        System.out.println(name); // Đọc được biến bên ngoài.
+        System.out.println(name); // Can read the outer variable.
     }
 }
 ~~~
 
-Biến mẫu chỉ xuất hiện khi **đã so khớp thành công**, ví dụ:
+A pattern variable exists only when **the match has succeeded**, for example:
 
 ~~~java
 void inspect(Object input) {
     if (input instanceof String text) {
         System.out.println(text.toUpperCase());
     } else {
-        // text không ở trong phạm vi ở nhánh else.
+        // text is not in scope in the else branch.
     }
-    // text cũng không mặc định ở trong phạm vi sau if.
+    // text is not automatically in scope after if either.
 }
 ~~~
 
-Hai đoạn trên là **mã minh họa phương thức**, không phải một chương trình độc lập có `main`.
+Both snippets above are **method illustrations**, not a standalone program with `main`.
 
-Điều kiện `input instanceof String text` chỉ tạo giá trị cho `text` khi `input` là một `String`. Đối với `input == null` hoặc kiểu khác, phép so khớp không thành công, vì vậy không thể cho phép truy cập `text` trên đường đi đó.
+The condition `input instanceof String text` gives `text` a value only when `input` is a `String`. For `input == null` or another type, the match fails, so access to `text` cannot be allowed on that path.
 
-### 2.1. Khái niệm “definitely matched”
+### 2.1. The "definitely matched" concept
 
-Đặc tả Java sử dụng khái niệm **definitely matched** để xác định nơi một pattern variable có thể được dùng. Với `input instanceof String text`, biến `text` chắc chắn đã được gán khi **biểu thức trả `true`**. Trong biểu thức phủ định `!(input instanceof String text)`, biến `text` lại chắc chắn đã khớp khi **biểu thức phủ định trả `false`**.
+The Java specification uses the concept **definitely matched** to determine where a pattern variable may be used. For `input instanceof String text`, `text` is definitely assigned when **the expression returns `true`**. In the negated expression `!(input instanceof String text)`, `text` is definitely matched when **the negated expression returns `false`**.
 
-Nhờ đó, compiler biết biến nào tồn tại ở từng đoạn của `if`, `else`, `&&`, `||` và một số câu lệnh điều khiển khác.
+Because of this, the compiler knows which variables exist in each part of `if`, `else`, `&&`, `||`, and several other control-flow statements.
 
-**Lưu ý:** Flow scoping không giống Java tự động làm cho tên biến ở mọi nhánh đều có thể truy cập. Compiler chỉ cho phép sử dụng một pattern variable tại những điểm có chứng cứ rằng **chính khai báo đó** đã khớp và được khởi tạo.
+**Note:** Flow scoping is not Java automatically making a variable name accessible across all branches. The compiler permits using a pattern variable only at points where there is proof that **that exact declaration** matched and was initialized.
 
-## 3. Hai nhánh độc lập dùng cùng tên: hợp lệ
+## 3. Two Independent Branches Using the Same Name: Valid
 
-### 3.1. Trong chuỗi `if / else if`
+### 3.1. Inside an `if / else if` chain
 
 ~~~java
 static String describe(Object input) {
@@ -76,18 +76,18 @@ static String describe(Object input) {
 }
 ~~~
 
-Đây là **phương thức độc lập về mặt cú pháp**, cần được đặt trong lớp Java. Cả ba pattern đều khai báo tên `value` nhưng **không xung đột**:
+This is a **syntactically standalone method**, which needs to be placed inside a Java class. All three patterns declare the name `value` with **no conflict**:
 
-1. Ở nhánh `String`, `value` là `String`, được dùng để lấy độ dài.
-2. Ở nhánh `Integer`, `value` là `Integer`, được dùng như số.
-3. Ở nhánh `List<?>`, `value` là `List<?>`, được dùng để đếm phần tử.
-4. Mỗi khai báo thuộc phạm vi của **nhánh khớp tương ứng**. Không có thời điểm nào cả ba khai báo `value` cùng ở trong phạm vi và bị tham chiếu theo cách mơ hồ.
+1. In the `String` branch, `value` is `String`, used to get its length.
+2. In the `Integer` branch, `value` is `Integer`, used as a number.
+3. In the `List<?>` branch, `value` is `List<?>`, used to count elements.
+4. Each declaration belongs to the scope of its **corresponding matched branch**. At no point are all three `value` declarations in scope simultaneously and referenced ambiguously.
 
-**Tên giống nhau không có nghĩa là cùng một biến.** Chúng là ba pattern variable khác nhau, mỗi biến có kiểu và điểm khai báo riêng. Không thể lấy `value` của nhánh `String` đem dùng trong nhánh `Integer` hoặc sau toàn bộ chuỗi `if`.
+**Having the same name does not mean they are the same variable.** They are three distinct pattern variables, each with its own type and declaration point. You cannot take `value` from the `String` branch and use it in the `Integer` branch or after the entire `if` chain.
 
-Trong code nghiệp vụ dài, cân nhắc tên mô tả kiểu/nội dung như `text`, `count` hoặc `items` để tránh nhầm lẫn. Dùng cùng tên hữu ích khi mọi nhánh biểu diễn cùng vai trò “giá trị vừa khớp”, nhưng **không phải bắt buộc**.
+In longer business code, consider names describing the type or content like `text`, `count`, or `items` to avoid confusion. Using the same name is useful when all branches represent the same role of "the just-matched value", though it is **not required**.
 
-### 3.2. Hai câu lệnh `if` liên tiếp cũng có thể dùng cùng tên
+### 3.2. Two consecutive `if` statements can also use the same name
 
 ~~~java
 static void independent(Object left, Object right) {
@@ -100,33 +100,33 @@ static void independent(Object left, Object right) {
 }
 ~~~
 
-Đoạn trên hợp lệ: cả hai `if` là những phép so khớp độc lập. Biến mẫu `item` của `if` thứ nhất **không còn trong phạm vi** khi bước sang `if` thứ hai, vì sau `if` đầu tiên vẫn có đường đi bình thường mà việc so khớp `String` thất bại.
+This snippet is valid: both `if` statements are independent matches. The pattern variable `item` of the first `if` **is no longer in scope** upon reaching the second `if`, because after the first `if` there is still a normal path where matching `String` failed.
 
-Một sai lầm thường gặp là nghĩ “tên `item` đã xuất hiện trong cùng phương thức nên không được dùng lại”. Với pattern variable, phải xét **phạm vi theo luồng điều khiển**, không chỉ xét từ đầu đến cuối tệp.
+A common mistake is thinking "the name `item` already appeared in the same method so it cannot be reused." For pattern variables, you must examine **control-flow-based scope**, not simply scan from top to bottom of the file.
 
-### 3.3. Cũng có thể dùng lại tên trong nhánh `else`
+### 3.3. A name can also be reused in the `else` branch
 
 ~~~java
 static void print(Object input) {
     if (input instanceof String label) {
         System.out.println("Text: " + label);
     } else {
-        String label = "fallback"; // Hợp lệ: tên pattern không ở scope tại đây.
+        String label = "fallback"; // Valid: pattern name is not in scope here.
         System.out.println(label);
     }
 }
 ~~~
 
-`label` của nhánh `then` chỉ xuất hiện khi `instanceof` đúng, còn `label` được khai báo trong `else` là một biến cục bộ **khác**. Vì các phạm vi không chồng lấn, trình biên dịch cho phép.
+`label` in the `then` branch exists only when `instanceof` is true, while `label` declared in `else` is a **different** local variable. Because the scopes do not overlap, the compiler allows it.
 
-**Không suy luận ngược:** không phải mọi nhánh `else` đều tự động độc lập; nếu điều kiện phức tạp hoặc có phép phủ định, cần xét phạm vi theo đúng biểu thức. Ví dụ `if (!(input instanceof String label)) ... else ...` thì biến mẫu `label` có thể có phạm vi trong **nhánh `else`**, không phải nhánh `then`.
+**Do not reason backward:** not every `else` branch is automatically independent; if the condition is complex or has negation, determine scope according to the exact expression. For instance, with `if (!(input instanceof String label)) ... else ...`, the pattern variable `label` can be in scope in the **`else` branch**, not the `then` branch.
 
-## 4. Khi tên đang trong phạm vi: xung đột thực sự
+## 4. When a Name Is Already in Scope: Real Conflicts
 
-### 4.1. Đụng tên biến cục bộ khai báo từ trước
+### 4.1. Colliding with a previously declared local variable
 
 ~~~java
-// KHÔNG HỢP LỆ: ví dụ cố ý gây lỗi biên dịch.
+// INVALID: example intentionally causing a compile error.
 static void invalid(Object input) {
     String text = "outer";
     if (input instanceof String text) {
@@ -135,9 +135,9 @@ static void invalid(Object input) {
 }
 ~~~
 
-Biến cục bộ `text` đã tồn tại tại vị trí `instanceof String text`. Java không cho pattern variable **che khuất một biến cục bộ khác đang trong phạm vi** theo cách này. Trình biên dịch báo lỗi vì biến `text` đã được định nghĩa.
+The local variable `text` already exists at `instanceof String text`. Java does not allow a pattern variable to **shadow another local variable already in scope** in this way. The compiler reports an error because `text` is already defined.
 
-**Cách sửa 1 — đổi tên pattern variable:**
+**Fix 1 — rename the pattern variable:**
 
 ~~~java
 static void valid(Object input) {
@@ -149,23 +149,23 @@ static void valid(Object input) {
 }
 ~~~
 
-**Cách sửa 2 — giảm phạm vi biến cũ**, bằng cách tổ chức lại thành các khối độc lập có mục đích rõ ràng. Không nên thêm ngoặc tùy tiện nếu vẫn làm hai tên chồng phạm vi.
+**Fix 2 — narrow the old variable's scope**, by reorganizing into independent blocks with clear purposes. Avoid adding arbitrary braces if the two names would still overlap in scope.
 
-### 4.2. Đụng tên một biến khai báo bên trong nhánh đã khớp
+### 4.2. Colliding with a variable declared inside the matched branch
 
 ~~~java
-// KHÔNG HỢP LỆ: ví dụ cố ý gây lỗi.
+// INVALID: example intentionally causing an error.
 static void invalidNested(Object input) {
     if (input instanceof String matched) {
-        String matched = "another"; // Tên đã ở trong scope của nhánh.
+        String matched = "another"; // Name is already in the branch's scope.
         System.out.println(matched);
     }
 }
 ~~~
 
-Trong nhánh `then`, `matched` của pattern đã khớp và ở trong phạm vi. Khai báo thêm một biến cục bộ trùng tên trong chính nhánh này không hợp lệ.
+Inside the `then` branch, `matched` from the pattern has matched and is in scope. Declaring another local variable with the same name inside that very branch is invalid.
 
-**Cách sửa:** dùng trực tiếp `matched` hoặc đặt tên khác nếu thực sự cần biến mới:
+**Fix:** use `matched` directly or choose another name if a new variable is genuinely needed:
 
 ~~~java
 static void validNested(Object input) {
@@ -176,9 +176,9 @@ static void validNested(Object input) {
 }
 ~~~
 
-### 4.3. Trường của đối tượng khác biến cục bộ
+### 4.3. An object field differs from a local variable
 
-Không phải mọi khai báo trùng tên đều gây lỗi. Pattern variable có thể **che khuất field** trong phần phạm vi nó có hiệu lực:
+Not every same-name declaration causes an error. A pattern variable can **shadow a field** where it is in scope:
 
 ~~~java
 class Holder {
@@ -187,19 +187,19 @@ class Holder {
     void show(Object input) {
         if (input instanceof String label) {
             System.out.println(label);      // Pattern variable.
-            System.out.println(this.label); // Field của đối tượng.
+            System.out.println(this.label); // Object field.
         }
     }
 }
 ~~~
 
-Đoạn trên là một lớp hợp lệ. `this.label` truy cập field, trong khi `label` đơn lẻ truy cập pattern variable khi đã match. Tuy nhiên, để mã dễ đọc, nên dùng tên mô tả như `matchedLabel`; không nên cố tình cho nhiều ý nghĩa cùng một tên nếu không cần.
+The snippet above is a valid class. `this.label` accesses the field, whereas bare `label` accesses the pattern variable when matched. Still, for readability, prefer a descriptive name like `matchedLabel`; do not intentionally overload one name with multiple meanings unnecessarily.
 
-**Kết luận nhỏ:** Không thể chỉ nhìn thấy “hai tên giống nhau” rồi kết luận hợp lệ hay không. Phải biết **loại khai báo** (local/pattern/field), **phạm vi có chồng nhau không** và **cách tham chiếu**.
+**Mini-conclusion:** You cannot merely see "two identical names" and conclude whether code is valid. You must know the **declaration kind** (local/pattern/field), **whether scopes overlap**, and **how it is referenced**.
 
-## 5. `&&`: biến mẫu hợp lệ ở vế phải, nhưng không thể khai báo trùng tên
+## 5. `&&`: Pattern Variable Valid on the RHS, Cannot Redeclare Same Name
 
-`&&` đánh giá vế phải chỉ khi vế trái là `true`. Vì vậy biến mẫu ở vế trái có thể được sử dụng ở vế phải:
+`&&` evaluates the RHS only when the LHS is `true`. Thus a pattern variable on the LHS can be used on the RHS:
 
 ~~~java
 static boolean nonBlank(Object input) {
@@ -207,20 +207,20 @@ static boolean nonBlank(Object input) {
 }
 ~~~
 
-`text` được phép trong `!text.isBlank()` vì khi vế phải được đánh giá, `input instanceof String text` chắc chắn đã khớp.
+`text` is allowed in `!text.isBlank()` because when the RHS is evaluated, `input instanceof String text` has definitely matched.
 
-Nhưng hai pattern **cùng tên** trong một `&&` là lỗi:
+However, two patterns with the **same name** in one `&&` are an error:
 
 ~~~java
-// KHÔNG HỢP LỆ: hai khai báo pattern cùng tên trong một &&.
+// INVALID: two pattern declarations with the same name in one &&.
 static boolean invalidAnd(Object left, Object right) {
     return left instanceof String item && right instanceof String item;
 }
 ~~~
 
-Bên phải `&&` nằm trên đường mà pattern `item` ở vế trái đã khớp; khai báo tiếp `item` đè lên biến đang ở trong phạm vi, nên biên dịch thất bại.
+The right side of `&&` lies on the path where `item` from the left side has matched; declaring `item` again clashes with the variable already in scope, so compilation fails.
 
-**Sửa bằng tên khác:**
+**Fix using different names:**
 
 ~~~java
 static boolean validAnd(Object left, Object right) {
@@ -230,24 +230,24 @@ static boolean validAnd(Object left, Object right) {
 }
 ~~~
 
-Với `&&`, cả hai biến `leftText` và `rightText` đều được sử dụng hợp lệ sau khi từng điều kiện trước đó khớp.
+With `&&`, both `leftText` and `rightText` are validly usable after each preceding condition matches.
 
-## 6. `||`: hai điều kiện khác nhau không đồng nghĩa hai biến mẫu độc lập
+## 6. `||`: Two Different Conditions Do Not Mean Two Independent Pattern Variables
 
-Một lỗi khó phát hiện:
+A subtle mistake:
 
 ~~~java
-// KHÔNG HỢP LỆ: không được khai báo cùng tên ở cả hai nhánh của ||.
+// INVALID: cannot declare the same name on both sides of ||.
 static boolean invalidOr(Object a, Object b) {
     return a instanceof String value || b instanceof String value;
 }
 ~~~
 
-Mặc dù `a` và `b` là hai đối tượng và `||` chỉ cần một vế đúng, Java vẫn **cấm hai khai báo pattern cùng tên ở hai toán hạng của cùng biểu thức `||`**. Đây là quy tắc xung đột rõ ràng của đặc tả; ngay cả khi không dùng `value` ở phần thân sau đó, khai báo cũng không hợp lệ.
+Even though `a` and `b` are two objects and `||` only needs one side true, Java **forbids two pattern declarations with the same name in the two operands of the same `||` expression**. This is an explicit conflict rule in the specification; even without using `value` in a subsequent body, the declaration itself is invalid.
 
-Khác với hai câu lệnh `if` độc lập, hai vế `||` nằm **bên trong một biểu thức hợp nhất**. Khi kết quả là `true`, không thể bảo đảm biến nào trong các pattern đó đã được khởi tạo. Vì vậy không có một `value` chung cho toàn bộ nhánh.
+Unlike two independent `if` statements, both sides of `||` sit **inside one unified expression**. When the result is `true`, there is no way to guarantee which of those patterns initialized the variable. Thus there is no single shared `value` for the whole branch.
 
-**Sửa đơn giản nhất khi chỉ cần kiểm tra:**
+**Simplest fix when only a check is needed:**
 
 ~~~java
 static boolean eitherString(Object a, Object b) {
@@ -255,7 +255,7 @@ static boolean eitherString(Object a, Object b) {
 }
 ~~~
 
-**Nếu cần sử dụng cả hai giá trị theo vai trò riêng**, có thể tách thành hai nhánh `if`:
+**If both values need to be used according to their own roles**, split into two `if` branches:
 
 ~~~java
 static String firstString(Object a, Object b) {
@@ -269,20 +269,20 @@ static String firstString(Object a, Object b) {
 }
 ~~~
 
-Hai pattern `text` ở đây độc lập, mỗi đường `return` của nhánh chỉ sử dụng biến đã khớp. Điều này hợp lệ và dễ giải thích hơn cố gắng hợp nhất hai khai báo cùng tên vào `||`.
+Both `text` patterns here are independent, and each branch's `return` uses only the variable that matched. This is valid and easier to reason about than trying to merge two same-named declarations into `||`.
 
-### 6.1. Không dùng pattern variable của vế trái ở vế phải `||`
+### 6.1. Do not use the LHS pattern variable on the RHS of `||`
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 static boolean invalidOrAccess(Object input) {
     return input instanceof String text || text.isBlank();
 }
 ~~~
 
-Vế phải `||` chỉ chạy khi điều kiện trái là **`false`** — chính là lúc pattern `String text` **chưa khớp**. Vì thế `text` không ở trong phạm vi để đọc tại đó.
+The RHS of `||` runs only when the LHS condition is **`false`** — precisely when the `String text` pattern **did not match**. Therefore `text` is not in scope to be read there.
 
-Khi muốn thực hiện thêm điều kiện trên một chuỗi đã khớp, dùng `&&`:
+When you want to check an additional condition on a matched string, use `&&`:
 
 ~~~java
 static boolean isShortText(Object input) {
@@ -290,11 +290,11 @@ static boolean isShortText(Object input) {
 }
 ~~~
 
-Còn nếu chỉ cần biểu diễn hai điều kiện thay thế, tách các điều kiện và sử dụng giá trị bên trong nhánh chắc chắn đã khớp.
+And if you simply need to express two alternative conditions, separate the conditions and use each value inside a branch guaranteed to have matched.
 
-## 7. Phủ định `!`, guard clause và phạm vi kéo dài
+## 7. Negation `!`, Guard Clauses, and Extended Scope
 
-Phạm vi biến mẫu không nhất thiết kết thúc ngay sau dấu `}` của một `if`. Ví dụ:
+Pattern variable scope does not necessarily end immediately at the closing `}` of an `if`. For example:
 
 ~~~java
 static String upper(Object input) {
@@ -305,24 +305,24 @@ static String upper(Object input) {
 }
 ~~~
 
-Nếu điều kiện `!(input instanceof String text)` đúng, phương thức `return` ngay. Vì vậy **mọi đường đi đến lệnh sau `if`** đều là đường mà phép so khớp `String text` đã thành công. Java cho phép sử dụng `text` tới hết phần còn lại của phạm vi phù hợp.
+If `!(input instanceof String text)` is true, the method executes `return` immediately. Thus **every execution path reaching the statement after `if`** is a path where matching `String text` succeeded. Java allows using `text` for the remainder of the appropriate scope.
 
-### 7.1. Xung đột do tưởng biến đã hết scope
+### 7.1. Conflict caused by thinking the variable went out of scope
 
 ~~~java
-// KHÔNG HỢP LỆ: text vẫn trong scope sau guard.
+// INVALID: text is still in scope after the guard.
 static String invalidGuard(Object input) {
     if (!(input instanceof String text)) {
         throw new IllegalArgumentException("Must be text");
     }
-    String text = "new"; // Khai báo lại bị trùng.
+    String text = "new"; // Duplicate redeclaration.
     return text;
 }
 ~~~
 
-Đây là lỗi khác với hai `if` độc lập. Vì nhánh thất bại **không thể hoàn thành bình thường** (`throw`), biến `text` được xem là đã khớp tại lệnh ngay sau `if`. Tên của nó tiếp tục có hiệu lực, nên không được khai báo một local `text` khác ở đây.
+This error differs from two independent `if` statements. Because the failure branch **cannot complete normally** (`throw`), `text` is considered matched at the statement immediately after `if`. Its name remains active, so you cannot declare another local `text` here.
 
-**Cách sửa:** dùng lại `text`; nếu cần biến xử lý trung gian, dùng tên khác:
+**Fix:** reuse `text`; if an intermediate processing variable is needed, use a different name:
 
 ~~~java
 static String validGuard(Object input) {
@@ -334,25 +334,25 @@ static String validGuard(Object input) {
 }
 ~~~
 
-### 7.2. Đối chiếu với `if` có hai đường đi bình thường
+### 7.2. Contrast with an `if` that has two normal paths
 
 ~~~java
 static String reuseAfterIf(Object input) {
     if (input instanceof String name) {
         System.out.println("Matched: " + name);
     }
-    String name = "after-if"; // Hợp lệ.
+    String name = "after-if"; // Valid.
     return name;
 }
 ~~~
 
-Dòng `String name = "after-if"` hợp lệ vì đường đi khi `input` **không phải `String`** vẫn đi tới cuối `if`. Trình biên dịch không thể kết luận biến mẫu `name` đã khớp trên mọi đường sau `if`, nên pattern variable này không được đưa vào phạm vi sau `if`.
+The line `String name = "after-if"` is valid because the path when `input` **is not a `String`** still reaches the end of the `if`. The compiler cannot conclude pattern variable `name` matched on all paths after `if`, so this pattern variable is not brought into scope after `if`.
 
-**Bài học:** Giữa hai ví dụ `invalidGuard` và `reuseAfterIf`, sự khác biệt chính là **luồng điều khiển**, không phải số dấu ngoặc nhọn.
+**Lesson:** Between `invalidGuard` and `reuseAfterIf`, the key difference is **control flow**, not the number of curly braces.
 
-## 8. Chương trình chạy được: tên giống nhau trên các nhánh độc lập
+## 8. Runnable Program: Same Name in Independent Branches
 
-Lưu nguyên mã sau vào tệp **`PatternNameBranchesDemo.java`**. Ví dụ chỉ dùng cú pháp chính thức từ Java 16 và biên dịch với `--release 17`.
+Save the following code verbatim into **`PatternNameBranchesDemo.java`**. The example uses only official syntax from Java 16 and compiles with `--release 17`.
 
 ~~~java
 import java.util.List;
@@ -418,14 +418,14 @@ public final class PatternNameBranchesDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 PatternNameBranchesDemo.java
 java PatternNameBranchesDemo
 ~~~
 
-**Stdout chính xác đã kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 String:5
@@ -441,25 +441,25 @@ Matched: first
 after-if
 ~~~
 
-### 8.1. Giải thích các điểm quan trọng
+### 8.1. Explanation of Key Points
 
-- `classify("hello")`: nhánh `String value`, lấy `value.length() == 5`.
-- `classify(7)`: nhánh `Integer value`, nhân `7 * 2 == 14`.
-- `classify(List.of("a", "b"))`: nhánh `List<?> value`, số phần tử là `2`.
-- `classify(2.5)`: không khớp ba loại, trả `Other`.
-- `independent("java", 4)`: hai phép kiểm tra `if` khác nhau đều khớp, mỗi phép có biến `item` **riêng**, tạo `left=JAVA right=5`. Đây là minh chứng rằng tên biến mẫu có thể được khai báo lại khi **phạm vi cũ đã kết thúc**.
-- `earlyExit("ok")`: đường không phải chuỗi đã bị loại bởi `return`, nên `text` có thể dùng ở phần tiếp theo. Với số `10`, trả `not-text`.
-- `chained("yes")`: `&&` cho phép dùng `text` ở vế phải; chuỗi không rỗng nên kết quả `nonempty=yes`.
-- `chained("")`: pattern `String text` vẫn khớp nhưng `!text.isBlank()` sai, nên kết quả `blank-or-not-string`.
-- `scopeEnds("first")`: pattern `name` chỉ ở nhánh đầu; biến cục bộ `String name` mới ở sau `if` không xung đột, trả `after-if`.
+- `classify("hello")`: `String value` branch, computes `value.length() == 5`.
+- `classify(7)`: `Integer value` branch, multiplies `7 * 2 == 14`.
+- `classify(List.of("a", "b"))`: `List<?> value` branch, element count is `2`.
+- `classify(2.5)`: matches none of the three, returns `Other`.
+- `independent("java", 4)`: two different `if` checks both match, each having its **own** `item` variable, producing `left=JAVA right=5`. This proves a pattern variable name can be redeclared once **the previous scope has ended**.
+- `earlyExit("ok")`: the non-string path was eliminated by `return`, so `text` can be used afterward. For `10`, returns `not-text`.
+- `chained("yes")`: `&&` lets you use `text` on the RHS; non-empty string yields `nonempty=yes`.
+- `chained("")`: pattern `String text` matches, yet `!text.isBlank()` is false, yielding `blank-or-not-string`.
+- `scopeEnds("first")`: pattern `name` is only in the first branch; the new local variable `String name` after `if` does not conflict, returning `after-if`.
 
-**Đã kiểm tra:** toàn bộ tệp này biên dịch bằng `javac --release 17` và chạy ra đúng 11 dòng trên.
+**Verified:** this entire file compiles with `javac --release 17` and prints the exact 11 lines above.
 
-## 9. Java 21+: pattern variable cùng tên ở các nhánh `switch`
+## 9. Java 21+: Same-Named Pattern Variables in `switch` Branches
 
-Phần này là **mở rộng hiện đại, không yêu cầu Java 17**. Pattern matching cho `switch` trở thành tính năng chính thức từ **Java 21 (JEP 441)**; cú pháp `case String item` và `when` dưới đây chạy với `--release 21`, không cần `--enable-preview`.
+This section is a **modern extension, not required for Java 17**. Pattern matching for `switch` became an official feature in **Java 21 (JEP 441)**; the `case String item` and `when` syntax below runs with `--release 21`, without needing `--enable-preview`.
 
-Các **switch rule** tách biệt có thể khai báo pattern variable cùng tên, vì mỗi biến có phạm vi ở guard và nhánh đi kèm của **chính case đó**:
+Separate **switch rules** can declare pattern variables with the same name, because each variable is scoped to the guard and branch of **that case alone**:
 
 ~~~java
 public final class PatternSwitchBranchesDemo {
@@ -483,14 +483,14 @@ public final class PatternSwitchBranchesDemo {
 }
 ~~~
 
-Biên dịch/chạy trên **JDK 21 trở lên**:
+Compile and run on **JDK 21 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 --release 21 PatternSwitchBranchesDemo.java
 java PatternSwitchBranchesDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 Text:4
@@ -500,112 +500,112 @@ Null
 Other
 ~~~
 
-Giải thích:
+Explanation:
 
-- `case String item when !item.isBlank()`: biến `item` có hiệu lực trong **`when`** và biểu thức sau `->`. Với chuỗi `"Java"`, in `Text:4`.
-- `case String item ->`: khai báo một **biến khác**, dù cùng tên `item`. Trường hợp chuỗi rỗng được xử lý ở đây.
-- `case Integer item ->`: khai báo biến `item` kiểu `Integer` cho một case riêng.
-- `case null` và `default` không được dùng `item` ở các case phía trên.
+- `case String item when !item.isBlank()`: `item` is valid inside **`when`** and the expression after `->`. For `"Java"`, prints `Text:4`.
+- `case String item ->`: declares a **different variable**, even though also named `item`. The empty-string case is handled here.
+- `case Integer item ->`: declares variable `item` of type `Integer` for a separate case.
+- `case null` and `default` cannot use `item` from earlier cases.
 
-**Không nhầm với Java 17:** `case String item` chưa là cú pháp `switch` được chuẩn hóa của Java 17. Nếu dự án dùng Java 17, hãy sử dụng chuỗi `if/else if` với `instanceof` như ở phần 8.
+**Do not confuse with Java 17:** `case String item` is not yet standardized `switch` syntax in Java 17. If your project uses Java 17, use an `if/else if` chain with `instanceof` as in section 8.
 
-**Không lạm dụng trường hợp same-name:** Nếu case label bị **dominated** bởi một pattern tổng quát đứng trước, nó vẫn là lỗi dù đặt tên khác. Ví dụ `case CharSequence text` đứng trước `case String text` không hợp lệ, vì mọi chuỗi `String` đều đã được bắt bởi `CharSequence`. Với dạng `case ...:` theo nhóm câu lệnh, còn có quy tắc ngăn fall-through tới nhánh pattern có biến chưa được khởi tạo; để nội dung dễ hiểu, ví dụ ở đây dùng **arrow rules `->`**.
+**Do not misuse same-name cases:** If a case label is **dominated** by an earlier general pattern, it is still an error even with a different name. For instance, `case CharSequence text` before `case String text` is invalid, because every `String` is already caught by `CharSequence`. For statement-group `case ...:` syntax, there are also rules preventing fall-through into a pattern branch whose variable is uninitialized; to keep things clear, the example here uses **arrow rules `->`**.
 
-## 10. Phân biệt các tình huống qua bảng nhanh
+## 10. Quick Distinction Table Across Scenarios
 
-| Tình huống | Có thể dùng cùng tên? | Vì sao? |
+| Scenario | Can use the same name? | Why? |
 | --- | --- | --- |
-| `if (o instanceof String s) ... else if (o instanceof Integer s) ...` | **Có** | Hai nhánh khớp có phạm vi biến mẫu không chồng lấn |
-| Hai `if` liên tiếp, mỗi `if` có `instanceof ... s` và cùng hoàn thành bình thường | **Có** | `s` thứ nhất không ở trong phạm vi tại `if` thứ hai |
-| Khai báo biến local `String s` trong nhánh `else` của `if (o instanceof String s)` | **Có** | Pattern `s` không có hiệu lực trong nhánh `else` ấy |
-| Sau `if (o instanceof String s) { ... }`, khai báo local `String s` | **Có**, khi không có quy tắc khác kéo dài phạm vi | Phép match không chắc chắn đúng ở đoạn sau |
-| Đã có local `String s` ở ngoài, rồi `if (o instanceof String s)` | **Không** | Pattern trùng tên local đang trong phạm vi |
-| Trong nhánh `if (o instanceof String s)` khai báo thêm local `String s` | **Không** | Scope của pattern bao trùm nhánh |
-| `a instanceof String s && b instanceof String s` | **Không** | Pattern `s` ở vế trái đang trong scope của vế phải |
-| `a instanceof String s || b instanceof String s` | **Không** | `||` cấm hai toán hạng giới thiệu pattern cùng tên |
-| `a instanceof String s && !s.isEmpty()` | **Có** | Vế phải chỉ chạy sau khi `s` đã khớp |
-| Sau `if (!(o instanceof String s)) return;`, khai báo local `String s` | **Không** | `s` đã chắc chắn khớp nên vẫn trong scope |
-| Java 21+: `case String s -> ...` và `case Integer s -> ...` | **Có** | Hai switch rule độc lập |
-| Pattern `s` che khuất field `this.s` | **Có thể** | Pattern variable có thể shadow field, không được shadow local đang scope |
+| `if (o instanceof String s) ... else if (o instanceof Integer s) ...` | **Yes** | The two matched branches have non-overlapping pattern variable scopes |
+| Two consecutive `if`s, each with `instanceof ... s` and both able to complete normally | **Yes** | The first `s` is not in scope at the second `if` |
+| Declaring local `String s` in the `else` branch of `if (o instanceof String s)` | **Yes** | Pattern `s` is not active in that `else` branch |
+| After `if (o instanceof String s) { ... }`, declaring local `String s` | **Yes**, when no other rule extends scope | The match is not guaranteed true afterward |
+| Outer local `String s` already exists, then `if (o instanceof String s)` | **No** | Pattern conflicts with local already in scope |
+| Inside `if (o instanceof String s)` declaring another local `String s` | **No** | Pattern's scope covers the branch |
+| `a instanceof String s && b instanceof String s` | **No** | Pattern `s` on LHS is in scope on RHS |
+| `a instanceof String s || b instanceof String s` | **No** | `||` forbids both operands from introducing same-named patterns |
+| `a instanceof String s && !s.isEmpty()` | **Yes** | RHS runs only after `s` has matched |
+| After `if (!(o instanceof String s)) return;`, declaring local `String s` | **No** | `s` definitely matched and remains in scope |
+| Java 21+: `case String s -> ...` and `case Integer s -> ...` | **Yes** | Two independent switch rules |
+| Pattern `s` shadowing field `this.s` | **Possible** | A pattern variable can shadow a field, not a local in scope |
 
-Bảng này diễn tả **các trường hợp được giả định đúng theo cấu trúc nêu ở từng dòng**; mọi chương trình vẫn phải tuân thủ type checking và các điều kiện hợp lệ khác của Java.
+This table describes **scenarios assuming valid structure as shown in each row**; every program must still satisfy type checking and other Java validity rules.
 
-## 11. Quy trình xác định xung đột tên khi đọc code
+## 11. Step-by-Step Process for Identifying Name Conflicts When Reading Code
 
-Khi code có hai lần viết `instanceof Type name` hoặc `case Type name`, hãy kiểm tra theo thứ tự:
+When code writes `instanceof Type name` or `case Type name` twice, check in order:
 
-1. **Xác định phiên bản Java.** Dùng `instanceof` pattern chính thức từ Java 16; `switch` pattern chính thức từ Java 21. Đừng coi một cú pháp preview lịch sử là API hiện tại.
-2. **Xác định biểu thức khai báo pattern** và đường điều khiển mà nó chắc chắn đã khớp. Với `instanceof` trực tiếp là nhánh `true`; với `!` thì đảo lại.
-3. **Xác định chỗ đang xét có nằm trong phạm vi khai báo trước không**: nhánh `then`, vế phải `&&`, sau guard `return/throw`, hoặc case rule tương ứng.
-4. **Xác định có biến cục bộ/parameter đã tồn tại cùng tên không.** Nếu có trong phạm vi, đừng khai báo pattern cùng tên.
-5. **Kiểm tra xung đột nội tại của một biểu thức `&&`, `||` hoặc `?:`.** Không suy diễn “hai vế loại trừ nhau” là đủ; đặc tả còn quy định rõ các tên pattern bị cấm khi hai toán hạng cùng giới thiệu.
-6. **Nếu hai nhánh thật sự độc lập**, có thể dùng cùng tên, nhưng cân nhắc tên rõ nghĩa để giảm nhầm lẫn khi bảo trì.
-7. **Không cố dùng pattern variable ngoài phạm vi**; nếu cần mang dữ liệu ra xa hơn, hãy tạo biến kết quả có kiểu và cách gán rõ ràng trên mọi đường đi.
+1. **Identify the Java version.** Use official `instanceof` patterns from Java 16+; official `switch` patterns from Java 21+. Do not treat historical preview syntax as current API.
+2. **Identify the pattern-declaring expression** and the control-flow path where it definitely matched. For direct `instanceof`, that is the `true` path; with `!`, it is reversed.
+3. **Check whether the point in question lies inside the earlier declaration's scope**: `then` branch, RHS of `&&`, after a `return/throw` guard, or the corresponding case rule.
+4. **Check whether a local variable/parameter with the same name already exists.** If one is in scope, do not declare a pattern with the same name.
+5. **Check for intrinsic conflicts inside a single `&&`, `||`, or `?:` expression.** Do not assume "both sides are mutually exclusive" is enough; the spec explicitly forbids same-named patterns introduced by both operands.
+6. **If two branches are truly independent**, the same name can be used, though consider descriptive names to reduce confusion during maintenance.
+7. **Do not try to use a pattern variable out of scope**; if data must travel farther, create a result variable with a clear type and definite assignment across all paths.
 
-Đặc biệt, **một dấu ngoặc đóng không luôn đánh dấu hết phạm vi pattern**. Guard clauses có `return`/`throw` có thể kéo dài phạm vi đó sang các lệnh theo sau.
+In particular, **a closing brace does not always mark the end of a pattern's scope**. Guard clauses with `return`/`throw` can extend that scope into subsequent statements.
 
-## 12. Lỗi phổ biến và hướng khắc phục
+## 12. Common Mistakes and How to Fix Them
 
-### Lỗi A — Dùng biến mẫu trong nhánh `else` sai
+### Mistake A — Using a pattern variable in the wrong `else` branch
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 if (input instanceof String text) {
     System.out.println(text.length());
 } else {
-    System.out.println(text); // Không có text từ pattern ở đây.
+    System.out.println(text); // No text from the pattern here.
 }
 ~~~
 
-**Sửa:** chỉ dùng `text` trong nhánh chắc chắn khớp; ở `else` xử lý `input` gốc hoặc tạo biến khác.
+**Fix:** use `text` only in the branch guaranteed to match; in `else`, process the original `input` or create another variable.
 
-### Lỗi B — Xem pattern ở `if` như local biến tồn tại tới cuối phương thức
+### Mistake B — Treating an `if` pattern like a local variable lasting to the end of the method
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 if (input instanceof String text) {
     System.out.println(text.length());
 }
-System.out.println(text); // Phần này có thể được tới khi không khớp.
+System.out.println(text); // Reachable when unmatched.
 ~~~
 
-**Sửa:** đặt logic cần `text` bên trong nhánh đã khớp hoặc dùng guard clause để loại bỏ đường không khớp trước khi dùng `text` ở phía sau.
+**Fix:** place logic needing `text` inside the matched branch or use a guard clause to eliminate the unmatched path before using `text` afterward.
 
-### Lỗi C — Khai báo biến trùng tên trong một `&&`
+### Mistake C — Declaring duplicate variable names inside one `&&`
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 if (a instanceof String s && b instanceof String s) {
     System.out.println(s);
 }
 ~~~
 
-**Sửa:** dùng hai tên `leftString`, `rightString` và truy cập mỗi biến ở đường đi hợp lệ.
+**Fix:** use two names `leftString`, `rightString` and access each variable on its valid path.
 
-### Lỗi D — Khai báo tên lặp trong `||` rồi tưởng Java chọn một biến
+### Mistake D — Repeating a name in `||` expecting Java to pick one variable
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 if (a instanceof String s || b instanceof String s) {
     System.out.println("At least one String");
 }
 ~~~
 
-Cả hai pattern cùng tên trong biểu thức vẫn bị từ chối dù không gọi `s` trong thân. **Sửa:** chỉ kiểm tra kiểu nếu không cần biến, hoặc tách thành hai `if` độc lập.
+Both same-named patterns in the expression are rejected even if `s` is never referenced in the body. **Fix:** check only the types if no variable is needed, or split into two independent `if` statements.
 
-### Lỗi E — Đặt biến local cùng tên ngay sau guard `throw`
+### Mistake E — Placing a same-named local variable right after a `throw` guard
 
 ~~~java
-// KHÔNG HỢP LỆ:
+// INVALID:
 if (!(input instanceof String text)) {
     throw new IllegalArgumentException();
 }
-String text = "fallback"; // Trùng pattern đang có phạm vi.
+String text = "fallback"; // Collides with pattern still in scope.
 ~~~
 
-**Sửa:** dùng `text` đã match hoặc đổi tên thành `fallback` / `normalized`.
+**Fix:** use the matched `text` or rename to `fallback` / `normalized`.
 
-### Lỗi F — Nhầm xung đột local với shadowing field
+### Mistake F — Confusing local conflicts with field shadowing
 
 ~~~java
 class Example {
@@ -620,25 +620,25 @@ class Example {
 }
 ~~~
 
-Đoạn trên **hợp lệ**; nếu tên `code` đã là **local** trong phương thức thay vì field thì kết luận có thể khác. **Sửa về mặt thiết kế:** nên đặt pattern `matchedCode` nếu việc trùng tên khiến người đọc khó nhận ra.
+This snippet is **valid**; if `code` were a **local** in the method instead of a field, the outcome would differ. **Design fix:** name the pattern `matchedCode` if reusing the name makes the code harder for readers to follow.
 
-### Lỗi G — Dùng mẫu `switch` của Java 21 trên cấu hình Java 17
+### Mistake G — Using Java 21 `switch` patterns on a Java 17 configuration
 
 ~~~java
-// Chỉ dành cho Java 21+, KHÔNG phải Java 17:
+// Java 21+ only, NOT Java 17:
 return switch (input) {
     case String s -> s.length();
     default -> 0;
 };
 ~~~
 
-**Sửa:** dùng `if (input instanceof String s)` trên Java 17, hoặc biên dịch nhắm Java 21+ khi toàn bộ hệ thống hỗ trợ. Không dựa vào các cờ preview cũ.
+**Fix:** use `if (input instanceof String s)` on Java 17, or compile targeting Java 21+ once the entire stack supports it. Do not rely on old preview flags.
 
-## 13. Bài tập và lời giải
+## 13. Exercises and Solutions
 
-### Bài 1 — Xác định phạm vi
+### Exercise 1 — Determine scope
 
-Cho đoạn mã minh họa trong một phương thức:
+Given an illustrative snippet inside a method:
 
 ~~~java
 if (left instanceof String v) {
@@ -649,13 +649,13 @@ if (right instanceof Integer v) {
 }
 ~~~
 
-**Câu hỏi:** Có lỗi khai báo `v` hai lần không? Vì sao?
+**Question:** Is there an error declaring `v` twice? Why?
 
-**Đáp án:** **Không**, với cấu trúc trên hai câu `if` độc lập và biến mẫu `v` của câu trước không ở trong phạm vi tại câu sau. Mỗi nhánh chỉ truy cập biến của chính lần match tương ứng.
+**Answer:** **No**, in this structure the two `if` statements are independent and the first statement's pattern variable `v` is not in scope at the second statement. Each branch accesses only the variable from its own match.
 
-### Bài 2 — Sửa xung đột tên trong `&&`
+### Exercise 2 — Fix a name conflict in `&&`
 
-Đoạn sau không biên dịch:
+The following does not compile:
 
 ~~~java
 if (left instanceof String value && right instanceof String value) {
@@ -663,9 +663,9 @@ if (left instanceof String value && right instanceof String value) {
 }
 ~~~
 
-Hãy sửa để in tổng độ dài hai chuỗi khi cả hai đều là `String`.
+Fix it to print the sum of the two string lengths when both are `String`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 if (left instanceof String leftText
@@ -674,9 +674,9 @@ if (left instanceof String leftText
 }
 ~~~
 
-Hai pattern khác tên; vế phải và phần thân `if` chỉ được đánh giá khi phép match trước đó thành công.
+The two patterns have different names; the RHS and `if` body run only when the preceding match succeeded.
 
-### Bài 3 — Chọn phạm vi đúng với guard clause
+### Exercise 3 — Choose the right scope with a guard clause
 
 ~~~java
 static int count(Object input) {
@@ -687,15 +687,15 @@ static int count(Object input) {
 }
 ~~~
 
-**Câu hỏi:** Dòng cuối có hợp lệ không? Có thể thêm `String text = "new";` ngay trước dòng cuối không?
+**Question:** Is the last line valid? Can `String text = "new";` be added right before the last line?
 
-**Đáp án:** Dòng cuối **hợp lệ**. Không được khai báo `String text` trùng tên ở đó: mọi đường đi tới cuối phương thức đã đi qua phép match thành công và pattern `text` vẫn ở trong phạm vi.
+**Answer:** The last line is **valid**. You cannot declare a duplicate `String text` there: every path reaching the end of the method has passed the successful match, and pattern `text` is still in scope.
 
-### Bài 4 — Tư duy về `||`
+### Exercise 4 — Reasoning about `||`
 
-Bạn muốn trả về chuỗi đầu tiên trong hai `Object` nếu là `String`, hoặc trả về `"<none>"` nếu không có chuỗi nào. Hãy tránh dùng hai pattern cùng tên trong một `||`.
+You want to return the first `String` out of two `Object`s if one is a `String`, or return `"<none>"` if neither is. Avoid using two same-named patterns in a single `||`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 static String firstText(Object a, Object b) {
@@ -709,22 +709,22 @@ static String firstText(Object a, Object b) {
 }
 ~~~
 
-Mỗi biến `text` chỉ thuộc phạm vi của một nhánh riêng. Khi `a` không phải `String`, việc so khớp `b` diễn ra độc lập. Không có biến nào được dùng trước khi match.
+Each `text` belongs only to the scope of its separate branch. When `a` is not a `String`, matching `b` happens independently. No variable is used before matching.
 
-## 14. Tóm tắt kiến thức cần nhớ
+## 14. Summary of Key Takeaways
 
-- **Flow scoping** quyết định phạm vi của biến mẫu dựa vào việc phép match **chắc chắn thành công** ở đường đi hiện tại.
-- Trong **`if / else if`** và các **`if` liên tiếp độc lập**, có thể khai báo cùng tên pattern variable khi phạm vi không chồng lấn.
-- Không khai báo pattern variable trùng với một **local variable hoặc parameter đang trong phạm vi**, cũng không khai báo local trùng pattern ngay trong nhánh mà pattern đang có hiệu lực.
-- `&&` cho phép **sử dụng** biến của vế trái ở vế phải sau khi match, nhưng không cho hai pattern cùng tên xung đột.
-- `||` **không cho** hai toán hạng giới thiệu pattern cùng tên; điều kiện đúng cũng không bảo đảm biến từ vế nào đã khởi tạo để dùng ở thân.
-- Phủ định `!` và **early return/throw** có thể làm pattern variable **tiếp tục có phạm vi sau `if`**.
-- Với Java **21+**, pattern variables ở các **case rules độc lập** của `switch` có thể dùng cùng tên; chú ý `when`, phạm vi case và quy tắc dominance.
-- Luôn ưu tiên tên dễ hiểu và code đơn giản; chỉ dùng lại cùng một tên khi nó làm logic thực sự rõ hơn.
+- **Flow scoping** determines a pattern variable's scope based on whether the match **definitely succeeded** along the current path.
+- In **`if / else if`** and **consecutive independent `if` statements**, the same pattern variable name can be declared when scopes do not overlap.
+- Do not declare a pattern variable with the same name as a **local variable or parameter already in scope**, nor declare a local matching the pattern inside a branch where the pattern is active.
+- `&&` lets you **use** the LHS variable on the RHS after matching, but does not allow two conflicting same-named patterns.
+- `||` **forbids** both operands from introducing same-named patterns; nor does a true condition guarantee which side initialized a variable for use in the body.
+- Negation `!` and **early return/throw** can keep a pattern variable **in scope after `if`**.
+- With Java **21+**, pattern variables in **independent case rules** of `switch` can use the same name; watch out for `when`, case scope, and dominance rules.
+- Always prefer clear names and simple code; reuse the same name only when it genuinely makes the logic clearer.
 
-**Nguồn đặc tả chính thức:**
-- [Java Language Specification SE 17 — `6.3, Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.3): quy tắc “definitely matched”, `&&`, `||`, `if` và phạm vi biến mẫu.
-- [Java Language Specification SE 17 — `6.4, Shadowing](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.4): phân biệt local name conflicts và field shadowing.
-- [OpenJDK JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): tính năng `instanceof` pattern chính thức từ Java 16.
-- [Oracle Java SE 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): phạm vi pattern ở nhánh `case`, `when`, các quy tắc Java 21.
-- [OpenJDK JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): phiên bản chính thức của pattern `switch` từ Java 21.
+**Official specification sources:**
+- [Java Language Specification SE 17 — `6.3, Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.3): "definitely matched" rules, `&&`, `||`, `if`, and pattern variable scope.
+- [Java Language Specification SE 17 — `6.4, Shadowing](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.4): distinguishing local name conflicts from field shadowing.
+- [OpenJDK JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): official `instanceof` pattern feature since Java 16.
+- [Oracle Java SE 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): pattern scope in `case` branches, `when`, and Java 21 rules.
+- [OpenJDK JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): official release of pattern `switch` in Java 21.

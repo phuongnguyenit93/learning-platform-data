@@ -1,29 +1,29 @@
-# Con trỏ, vùng nhớ kích thước không xác định và trách nhiệm khi dùng reinterpret
+# Pointers, Unbounded Memory Regions, and Responsibilities When Using reinterpret
 
-## 1. Vì sao một con trỏ được biểu diễn bằng segment có kích thước 0?
+## 1. Why Is a Pointer Represented by a Zero-Length Segment?
 
-Foreign Function and Memory API (FFM API) biểu diễn địa chỉ native bằng `MemorySegment`. Một segment thông thường chứa cả địa chỉ, kích thước vùng nhớ và scope xác định thời gian được phép truy cập. Tuy nhiên, khi một hàm native trả về con trỏ, Java thường chỉ nhận được địa chỉ bắt đầu; kích thước vùng nhớ và thời gian vùng nhớ còn hợp lệ phụ thuộc vào hợp đồng của thư viện native.
+The Foreign Function and Memory API (FFM API) represents native addresses using `MemorySegment`. A normal segment holds an address, a memory region size, and a scope determining how long access is permitted. However, when a native function returns a pointer, Java usually receives only the starting address; the size of the memory region and how long it remains valid depend on the native library's contract.
 
-Ví dụ, một hàm C có kiểu trả về `char*` có thể trả về:
+For example, a C function returning `char*` might return:
 
-- Con trỏ đến một ký tự đơn.
-- Con trỏ đến mảng ký tự có độ dài được trả về qua tham số khác.
-- Con trỏ đến chuỗi kết thúc bằng ký tự `\0`.
-- Con trỏ đến vùng nhớ do thư viện quản lý và chỉ hợp lệ cho đến lần gọi tiếp theo.
+- A pointer to a single character.
+- A pointer to a character array whose length is returned via another parameter.
+- A pointer to a `\0`-terminated string.
+- A pointer to memory managed by the library that stays valid only until the next call.
 
-Chỉ nhìn vào địa chỉ không thể biết trường hợp nào đang xảy ra. Vì vậy, FFM API dùng **zero-length memory segment** (segment có kích thước 0) để đại diện cho con trỏ mà kích thước vùng nhớ chưa được xác định. Segment này giữ địa chỉ nhưng không cho phép đọc hoặc ghi trực tiếp.
+Looking solely at the address cannot tell which case applies. Therefore, the FFM API uses a **zero-length memory segment** (a segment with size 0) to represent a pointer whose memory region size has not yet been determined. This segment holds the address but does not allow direct reads or writes.
 
-Đây là một giới hạn an toàn có chủ ý: khi chưa biết kích thước vùng nhớ, JVM không thể kiểm tra một thao tác truy cập có nằm trong giới hạn hợp lệ hay không. Lập trình viên phải chủ động cung cấp thông tin kích thước và vòng đời trước khi dereference con trỏ.
+This is an intentional safety boundary: without knowing the memory size, the JVM cannot check whether an access lies within valid bounds. The developer must explicitly supply size and lifetime information before dereferencing the pointer.
 
-## 2. Khi nào FFM API tạo zero-length segment?
+## 2. When Does the FFM API Create a Zero-Length Segment?
 
-Zero-length segment được dùng trong các trường hợp phổ biến sau:
+Zero-length segments are used in the following common scenarios:
 
-1. Một foreign function trả về con trỏ.
-2. Một con trỏ được truyền từ native code vào Java qua upcall stub.
-3. Java đọc một địa chỉ từ segment khác bằng `get(ValueLayout.ADDRESS, offset)`.
+1. A foreign function returns a pointer.
+2. A pointer is passed from native code into Java via an upcall stub.
+3. Java reads an address from another segment using `get(ValueLayout.ADDRESS, offset)`.
 
-Ví dụ, đọc một trường con trỏ trong cấu trúc native:
+For example, reading a pointer field in a native structure:
 
 ```java
 import java.lang.foreign.MemorySegment;
@@ -34,7 +34,7 @@ static MemorySegment readPointer(MemorySegment nativeStruct, long pointerOffset)
 }
 ```
 
-`get(ValueLayout.ADDRESS, pointerOffset)` trả về một native segment biểu diễn địa chỉ được lưu tại offset đó. Trong trường hợp không gắn target layout, segment trả về có `byteSize() == 0` và thuộc global scope. Có thể truyền segment này như một con trỏ cho foreign function khác, nhưng không thể đọc dữ liệu qua nó.
+`get(ValueLayout.ADDRESS, pointerOffset)` returns a native segment representing the address stored at that offset. When no target layout is attached, the returned segment has `byteSize() == 0` and belongs to the global scope. You can pass this segment as a pointer to another foreign function, but you cannot read data through it.
 
 ```java
 MemorySegment pointer = readPointer(nativeStruct, pointerOffset);
@@ -42,59 +42,59 @@ MemorySegment pointer = readPointer(nativeStruct, pointerOffset);
 System.out.println(pointer.byteSize()); // 0
 
 if (pointer.address() == 0L) {
-    // Đây là con trỏ NULL; xử lý theo hợp đồng của API native.
+    // This is a NULL pointer; handle according to the native API's contract.
     return;
 }
 
-// Không đọc trực tiếp từ pointer ở đây: segment có kích thước 0.
+// Do not read directly from pointer here: the segment has size 0.
 ```
 
-`MemorySegment.NULL` là segment kích thước 0 đại diện cho địa chỉ null. Có thể kiểm tra địa chỉ bằng `pointer.address() == 0L`; tránh so sánh danh tính đối tượng bằng `==` với `MemorySegment.NULL`.
+`MemorySegment.NULL` is a zero-length segment representing the null address. You can check the address with `pointer.address() == 0L`; avoid object identity comparison using `==` against `MemorySegment.NULL`.
 
-## 3. Kích thước và vòng đời là hai thông tin độc lập
+## 3. Size and Lifetime Are Two Independent Pieces of Information
 
-Một segment có hai giới hạn quan trọng:
+A segment has two important bounds:
 
-- **Spatial bounds (giới hạn không gian):** địa chỉ bắt đầu và số byte có thể truy cập.
-- **Temporal bounds (giới hạn thời gian):** scope quyết định segment còn hợp lệ hay đã hết vòng đời.
+- **Spatial bounds:** the starting address and number of accessible bytes.
+- **Temporal bounds:** the scope determining whether the segment is still valid or has expired.
 
-Zero-length segment không có giới hạn không gian hữu ích để dereference. Đồng thời, con trỏ từ native function hoặc đọc từ một segment thường gắn với global scope. Global scope khiến bản thân wrapper không hết hiệu lực theo thời gian, nhưng **không bảo đảm vùng nhớ native phía sau vẫn còn được cấp phát**.
+A zero-length segment has no useful spatial bounds for dereferencing. At the same time, pointers returned from native functions or read from a segment are typically attached to the global scope. The global scope prevents the wrapper itself from expiring over time, **but it does not guarantee that the underlying native memory is still allocated**.
 
-Ví dụ: thư viện native trả về con trỏ đến buffer nội bộ và cam kết buffer chỉ hợp lệ đến lần gọi API tiếp theo. Java có thể giữ zero-length segment lâu hơn thời hạn đó, nhưng địa chỉ đã trở thành con trỏ treo (*dangling pointer*). Scope của segment không thể tự phát hiện thư viện đã thu hồi hoặc tái sử dụng vùng nhớ.
+For example: a native library returns a pointer to an internal buffer and promises the buffer is valid only until the next API call. Java can hold the zero-length segment longer than that window, yet the address has already become a *dangling pointer*. The segment's scope cannot automatically detect that the library has freed or reused the memory.
 
-Trước khi sử dụng con trỏ, phải xác định từ hợp đồng native:
+Before using a pointer, determine from the native contract:
 
-- Kích thước vùng nhớ tính bằng byte hoặc số phần tử.
-- Cách xác định kích thước: tham số riêng, trường độ dài, layout cố định, sentinel có giới hạn, hay quy tắc khác.
-- Ai sở hữu vùng nhớ và ai có trách nhiệm giải phóng.
-- Vùng nhớ còn hợp lệ đến thời điểm nào, có bị thư viện ghi đè hoặc thu hồi khi gọi hàm khác không.
-- Quy tắc đồng bộ nếu nhiều thread cùng truy cập.
+- The memory size in bytes or number of elements.
+- How the size is determined: a separate parameter, a length field, a fixed layout, a bounded sentinel, or another rule.
+- Who owns the memory and who is responsible for freeing it.
+- Until when the memory remains valid, and whether it can be overwritten or freed when calling another function.
+- Synchronization rules if multiple threads access it concurrently.
 
-Nếu API native không cung cấp đủ thông tin để xác định kích thước và thời gian hợp lệ, hãy giữ con trỏ ở dạng opaque và chỉ chuyển nó đến hàm native có hợp đồng phù hợp. Không tự đoán kích thước từ địa chỉ.
+If the native API does not provide enough information to determine size and validity duration, keep the pointer opaque and only pass it to native functions with matching contracts. Do not guess a size from the address.
 
-## 4. `reinterpret(long)`: gán lại giới hạn kích thước
+## 4. `reinterpret(long)`: Reassigning the Size Bound
 
-`MemorySegment.reinterpret(long newSize)` tạo một segment mới có cùng địa chỉ và scope với segment ban đầu, nhưng có kích thước `newSize`:
+`MemorySegment.reinterpret(long newSize)` creates a new segment with the same address and scope as the original segment, but with size `newSize`:
 
 ```java
 MemorySegment zeroLength = nativeStruct.get(ValueLayout.ADDRESS, pointerOffset);
 
-// Chỉ hợp lệ nếu hợp đồng native xác nhận vùng nhớ tại địa chỉ này
-// có ít nhất 16 byte và còn sống trong suốt thời gian sử dụng.
+// Valid only if the native contract confirms the memory at this address
+// has at least 16 bytes and remains alive throughout usage.
 MemorySegment bytes = zeroLength.reinterpret(16);
 
 int firstValue = bytes.get(ValueLayout.JAVA_INT, 0);
 ```
 
-`reinterpret` không cấp phát vùng nhớ mới, không sao chép dữ liệu, không thay đổi địa chỉ và cũng không giải phóng vùng nhớ. Nó chỉ tạo một cách nhìn (*view*) mới trên cùng vùng nhớ với giới hạn kích thước do lập trình viên cung cấp.
+`reinterpret` does not allocate new memory, does not copy data, does not change the address, and does not free memory. It merely creates a new *view* over the same memory region with a size bound supplied by the developer.
 
-Vì zero-length segment thường có global scope, `reinterpret(16)` cũng giữ global scope. Segment mới có thể truy cập từ nhiều thread và không tự hết hiệu lực khi thư viện native giải phóng buffer. Do đó, `reinterpret(long)` chỉ thay đổi giới hạn không gian; nó không giải quyết quyền sở hữu hoặc vòng đời của tài nguyên native.
+Because zero-length segments usually have global scope, `reinterpret(16)` also retains global scope. The new segment can be accessed from multiple threads and does not automatically expire when the native library frees the buffer. Thus, `reinterpret(long)` changes only the spatial bound; it does not address ownership or the lifetime of native resources.
 
-Nếu `newSize` âm, phương thức ném `IllegalArgumentException`. Nếu segment không phải native segment, phương thức ném `UnsupportedOperationException`. Dù `newSize` không âm và lời gọi thành công, Java vẫn không xác minh vùng nhớ thực tế có đủ byte như vậy hay không.
+If `newSize` is negative, the method throws `IllegalArgumentException`. If the segment is not a native segment, it throws `UnsupportedOperationException`. Even when `newSize` is non-negative and the call succeeds, Java still does not verify whether the actual memory has that many bytes.
 
-## 5. Xác định kích thước trước khi reinterpret
+## 5. Determining Size Before Calling reinterpret
 
-Thông tin kích thước thường đến từ một tham số hoặc trường dữ liệu khác do native API cung cấp. Ví dụ, một hàm trả về con trỏ mảng số nguyên cùng với số phần tử:
+Size information often comes from another parameter or data field supplied by the native API. For instance, a function returns a pointer to an integer array along with its element count:
 
 ```java
 import java.lang.foreign.Arena;
@@ -107,20 +107,20 @@ static void readNativeIntArray(
 
     if (pointer.address() == 0L) {
         if (elementCount == 0) {
-            return; // Quy tắc này phải phù hợp với hợp đồng native.
+            return; // This rule must match the native contract.
         }
-        throw new IllegalStateException("Native API trả về NULL");
+        throw new IllegalStateException("Native API returned NULL");
     }
 
     if (elementCount < 0) {
-        throw new IllegalArgumentException("Số phần tử âm");
+        throw new IllegalArgumentException("Negative element count");
     }
 
     long byteSize = Math.multiplyExact(
             elementCount,
             ValueLayout.JAVA_INT.byteSize());
 
-    // Native owner phải bảo đảm buffer còn hợp lệ trong khối này.
+    // The native owner must guarantee the buffer remains valid within this block.
     try (Arena accessArena = Arena.ofConfined()) {
         MemorySegment values = pointer.reinterpret(byteSize, accessArena, null);
 
@@ -132,13 +132,13 @@ static void readNativeIntArray(
 }
 ```
 
-`Math.multiplyExact` giúp phát hiện tràn số khi đổi số phần tử thành số byte. Việc kiểm tra `elementCount` không âm cũng ngăn dữ liệu độ dài sai đi vào phép tính. Những kiểm tra này chỉ bảo vệ phép tính phía Java; chúng vẫn không chứng minh con trỏ thật sự trỏ đến một vùng nhớ đủ lớn. Điều đó phải được bảo đảm bởi native API.
+`Math.multiplyExact` helps detect integer overflow when converting element count to byte count. Checking that `elementCount` is non-negative also prevents invalid length data from entering the calculation. These checks only guard Java-side arithmetic; they still do not prove the pointer actually points to a sufficiently large memory region. That must be guaranteed by the native API.
 
-Trong ví dụ, `reinterpret(byteSize, accessArena, null)` gắn segment mới với scope của `accessArena`. Khi arena đóng, Java không cho phép truy cập segment mới nữa. `null` có nghĩa là không đăng ký cleanup action. Arena này chỉ giới hạn thời gian Java được phép truy cập; nó **không tự giải phóng** buffer do thư viện native sở hữu.
+In this example, `reinterpret(byteSize, accessArena, null)` binds the new segment to the scope of `accessArena`. When the arena closes, Java no longer permits accessing the new segment. `null` means no cleanup action is registered. This arena only bounds how long Java is allowed to access it; it **does not automatically free** a buffer owned by the native library.
 
-## 6. `reinterpret(long, Arena, Consumer)`: gắn kích thước, scope và cleanup
+## 6. `reinterpret(long, Arena, Consumer)`: Attaching Size, Scope, and Cleanup
 
-Khi Java nhận một vùng nhớ native do chính native allocator cấp phát và ứng dụng có trách nhiệm giải phóng, có thể gắn vòng đời vùng nhớ với một arena:
+When Java receives a native memory region allocated by a native allocator and the application is responsible for freeing it, you can attach the memory's lifetime to an arena:
 
 ```java
 import java.lang.foreign.Arena;
@@ -152,37 +152,37 @@ static MemorySegment manageNativeAllocation(
         Consumer<MemorySegment> nativeFree) {
 
     if (rawPointer.address() == 0L) {
-        throw new OutOfMemoryError("Native allocator trả về NULL");
+        throw new OutOfMemoryError("Native allocator returned NULL");
     }
     if (byteSize < 0) {
-        throw new IllegalArgumentException("Kích thước không hợp lệ");
+        throw new IllegalArgumentException("Invalid size");
     }
 
     return rawPointer.reinterpret(byteSize, owner, nativeFree);
 }
 ```
 
-Ở đây `nativeFree` là cleanup action gọi đúng hàm giải phóng do thư viện cấp, chẳng hạn `free` tương ứng với `malloc`. Khi `owner.close()` được gọi, scope của segment bị vô hiệu hóa và cleanup action được thực thi để trả vùng nhớ cho native allocator.
+Here `nativeFree` is a cleanup action calling the exact deallocation function provided by the library, such as `free` paired with `malloc`. When `owner.close()` is called, the segment's scope is invalidated and the cleanup action runs to return the memory to the native allocator.
 
-Overload này thực hiện ba việc:
+This overload performs three things:
 
-1. Giữ nguyên địa chỉ con trỏ.
-2. Gán giới hạn kích thước `byteSize` do chương trình cung cấp.
-3. Gắn segment với scope của `owner` và đăng ký cleanup action chạy khi scope đó bị đóng.
+1. Preserves the pointer address.
+2. Assigns the `byteSize` bound provided by the program.
+3. Attaches the segment to `owner`'s scope and registers a cleanup action to run when that scope closes.
 
-Cleanup action nhận một `MemorySegment` mới đại diện cùng địa chỉ và kích thước, nhưng thuộc global scope và có thể truy cập từ bất kỳ thread nào. Vì vậy, cleanup có thể truyền segment đó cho foreign function `free`. Không để cleanup action rò rỉ segment này cho code khác, vì vùng nhớ có thể đã bị giải phóng ngay sau khi cleanup hoàn tất.
+The cleanup action receives a new `MemorySegment` representing the same address and size, but belonging to the global scope and accessible from any thread. Thus, cleanup can pass that segment to a `free` foreign function. Do not let the cleanup action leak this segment to other code, as the memory may already be freed right after cleanup completes.
 
-Hãy chỉ dùng cleanup để giải phóng tài nguyên mà Java thực sự sở hữu. Nếu thư viện native giữ quyền sở hữu và tự giải phóng buffer, không đăng ký thêm `free`; nếu không, có thể xảy ra lỗi giải phóng hai lần (*double free*). Nếu cleanup ném exception, thao tác đóng arena cũng có thể thất bại bằng runtime exception.
+Use cleanup only to free resources that Java genuinely owns. If the native library retains ownership and frees the buffer itself, do not also register `free`; otherwise, a *double free* bug may occur. If cleanup throws an exception, closing the arena may also fail with a runtime exception.
 
-## 7. Overload đổi scope mà không truyền kích thước
+## 7. Overload Changing Scope Without Passing Size
 
-FFM API còn có `reinterpret(Arena arena, Consumer<MemorySegment> cleanup)`. Overload này giữ địa chỉ, gắn segment với scope của arena được cung cấp và đăng ký cleanup action. Nó không nhận đối số `newSize`; với zero-length pointer, API trả về segment có kích thước không giới hạn.
+The FFM API also provides `reinterpret(Arena arena, Consumer<MemorySegment> cleanup)`. This overload preserves the address, binds the segment to the provided arena's scope, and registers a cleanup action. It takes no `newSize` argument; for a zero-length pointer, the API returns a segment with unbounded size.
 
-Kích thước không giới hạn không có nghĩa Java đã phát hiện kích thước thật của allocation. Nó chỉ có nghĩa giới hạn không gian đã bị gỡ bỏ. Chỉ dùng dạng này nếu hợp đồng native bảo đảm cách truy cập không cần giới hạn kích thước hữu hạn và lập trình viên có thể chứng minh mọi phép truy cập đều hợp lệ. Với mảng hoặc cấu trúc có kích thước xác định, nên ưu tiên overload có `newSize` để giữ giới hạn không gian rõ ràng.
+Unbounded size does not mean Java discovered the true allocation size. It merely means the spatial bound check has been removed. Use this form only if the native contract guarantees access requires no finite size bound and the developer can prove every access is valid. For arrays or structures of known size, prefer the overloads with `newSize` to maintain explicit spatial bounds.
 
-## 8. Khi kích thước đã biết tĩnh: `AddressLayout.withTargetLayout`
+## 8. When Size Is Statically Known: `AddressLayout.withTargetLayout`
 
-Nếu kích thước vùng nhớ đích được biết ngay khi định nghĩa layout, có thể gắn target layout vào `AddressLayout`. Khi đọc con trỏ, FFM API sẽ tạo segment có kích thước bằng `targetLayout.byteSize()` thay vì zero-length segment:
+If the target memory size is already known when defining the layout, you can attach a target layout to an `AddressLayout`. When reading the pointer, the FFM API creates a segment with size equal to `targetLayout.byteSize()` instead of a zero-length segment:
 
 ```java
 import java.lang.foreign.AddressLayout;
@@ -197,50 +197,50 @@ MemorySegment fourInts = nativeStruct.get(fourIntsPointer, pointerOffset);
 int last = fourInts.getAtIndex(ValueLayout.JAVA_INT, 3);
 ```
 
-Đoạn này mô tả con trỏ đến đúng bốn phần tử `int`. Đây là cách phù hợp khi layout đích cố định và đáng tin cậy. `AddressLayout.withTargetLayout` cũng là restricted method, vì vậy vẫn cần native access được bật. Nếu kích thước chỉ biết lúc chạy, hãy lấy kích thước từ hợp đồng native rồi dùng `reinterpret(newSize)` hoặc overload có arena phù hợp.
+This snippet describes a pointer to exactly four `int` elements. It is suitable when the target layout is fixed and reliable. `AddressLayout.withTargetLayout` is also a restricted method, so native access must still be enabled. If the size is known only at runtime, obtain the size from the native contract and use `reinterpret(newSize)` or an appropriate arena overload.
 
-## 9. Vì sao `reinterpret` là restricted method?
+## 9. Why Is `reinterpret` a Restricted Method?
 
-Các thao tác truy cập `MemorySegment` bình thường được JVM kiểm tra dựa trên địa chỉ, kích thước và scope. `reinterpret` cho phép lập trình viên thay đổi các giới hạn này mà JVM không thể xác minh vùng nhớ vật lý thực sự có hợp lệ hay không.
+Normal `MemorySegment` access operations are checked by the JVM based on address, size, and scope. `reinterpret` lets developers change these bounds without the JVM being able to verify whether the physical memory is actually valid.
 
-Nếu gán kích thước lớn hơn vùng allocation, thao tác đọc hoặc ghi có thể truy cập sang vùng nhớ khác, làm hỏng dữ liệu native, gây crash JVM hoặc tạo lỗi bảo mật. Nếu gán scope dài hơn vòng đời allocation, chương trình có thể truy cập vùng nhớ đã bị giải phóng (*use-after-free*). Vì vậy, `reinterpret` được đánh dấu là restricted method và chỉ dùng được khi module gọi đã bật native access.
+If the assigned size exceeds the allocation, reads or writes can touch unrelated memory, corrupt native data, crash the JVM, or create security vulnerabilities. If a scope outlives the allocation's lifetime, the program can access freed memory (*use-after-free*). Therefore, `reinterpret` is marked as a restricted method and can be used only when the calling module has native access enabled.
 
-Với ứng dụng chạy trên classpath (unnamed module), có thể bật native access bằng:
+For applications running on the classpath (unnamed module), native access can be enabled with:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp out com.example.Main
 ```
 
-Với ứng dụng dùng named module, chỉ định tên module:
+For applications using named modules, specify the module name:
 
 ```bash
 java --enable-native-access=com.example.app -m com.example.app/com.example.Main
 ```
 
-Nếu module gọi restricted method chưa được cấp native access, Java ném `IllegalCallerException`. Đây không phải cờ preview; nó là quyền cho phép module sử dụng các API native/restricted.
+If a module calling a restricted method has not been granted native access, Java throws `IllegalCallerException`. This is not a preview flag; it is a permission allowing a module to use native/restricted APIs.
 
-## 10. Checklist trước khi dereference một con trỏ
+## 10. Checklist Before Dereferencing a Pointer
 
-Trước khi gọi `reinterpret` hoặc đọc/ghi qua segment đại diện con trỏ, hãy xác nhận:
+Before calling `reinterpret` or reading/writing through a segment representing a pointer, verify:
 
-1. **Con trỏ không null:** kiểm tra `pointer.address() != 0L` theo quy tắc của API native.
-2. **Kích thước có nguồn đáng tin cậy:** lấy từ tài liệu thư viện, tham số độ dài, trường cấu trúc hoặc layout cố định. Không suy đoán từ địa chỉ.
-3. **Tính toán kích thước không tràn:** kiểm tra số phần tử và dùng `Math.multiplyExact` khi nhân với kích thước phần tử.
-4. **Alignment phù hợp:** địa chỉ phải đáp ứng yêu cầu căn chỉnh của layout được dùng khi truy cập.
-5. **Quyền sở hữu rõ ràng:** biết ai cấp phát và ai phải giải phóng. Chỉ gọi đúng allocator/deallocator theo cặp.
-6. **Thời gian sống đủ dài:** vùng nhớ phải còn hợp lệ trong toàn bộ thời gian Java hoặc native code sử dụng nó.
-7. **Scope phù hợp:** dùng arena để giới hạn thời gian Java truy cập; hiểu rằng scope không tự giữ cho allocation do bên ngoài quản lý còn sống.
-8. **Cleanup an toàn:** nếu đăng ký cleanup, không giải phóng hai lần và không làm rò rỉ segment được truyền cho cleanup.
-9. **Native access được bật:** module gọi `reinterpret` hoặc `withTargetLayout` phải được cấp quyền tương ứng.
+1. **The pointer is non-null:** check `pointer.address() != 0L` according to the native API's rules.
+2. **The size comes from a reliable source:** take it from library documentation, a length parameter, a struct field, or a fixed layout. Do not guess from the address.
+3. **Size calculation does not overflow:** validate element counts and use `Math.multiplyExact` when multiplying by element size.
+4. **Alignment is valid:** the address must satisfy the alignment requirement of the layout used during access.
+5. **Ownership is clear:** know who allocates and who must free. Call the exact matching allocator/deallocator pair.
+6. **Lifetime is long enough:** the memory must remain valid for the entire time Java or native code uses it.
+7. **Scope is appropriate:** use an arena to bound how long Java accesses it; understand that a scope does not keep an externally managed allocation alive on its own.
+8. **Cleanup is safe:** if registering cleanup, do not double-free and do not leak the segment passed to the cleanup action.
+9. **Native access is enabled:** the module calling `reinterpret` or `withTargetLayout` must be granted the appropriate permission.
 
-Nếu không chứng minh được kích thước và thời gian sống của vùng nhớ, đừng dereference con trỏ. Hãy yêu cầu native API cung cấp độ dài hoặc một hàm truy cập có kiểm tra thay vì mở rộng giới hạn segment theo phỏng đoán.
+If you cannot prove the size and lifetime of the memory region, do not dereference the pointer. Ask the native API to provide a length or a checked accessor function instead of expanding segment bounds by guesswork.
 
-## 11. Phạm vi API và tài liệu tham khảo
+## 11. API Scope and References
 
-Foreign Function and Memory API trở thành API chính thức trong Java 22 thông qua JEP 454. `MemorySegment.reinterpret` và `AddressLayout.withTargetLayout` vẫn xuất hiện trong tài liệu Java SE hiện hành, nhưng được đánh dấu restricted vì có thể phá vỡ bảo đảm an toàn bộ nhớ nếu dùng sai. Bài này chỉ dùng các chữ ký API đã được chuẩn hóa, không sử dụng các tên API preview cũ như `MemoryAddress` hoặc `ResourceScope`.
+The Foreign Function and Memory API became an official API in Java 22 via JEP 454. `MemorySegment.reinterpret` and `AddressLayout.withTargetLayout` continue to appear in current Java SE documentation, but are marked restricted because they can break memory safety guarantees if misused. This article uses only standardized API signatures and does not use legacy preview API names such as `MemoryAddress` or `ResourceScope`.
 
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — trạng thái và thiết kế API chính thức từ Java 22.
-- [Java SE 22 API: MemorySegment](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html) — zero-length segment, `get(AddressLayout, long)` và các overload `reinterpret`.
-- [Java SE 26 API: MemorySegment](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/MemorySegment.html) — hợp đồng hiện hành, cảnh báo restricted methods và trách nhiệm cleanup.
-- [Java SE 26 API: Linker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Linker.html) — ví dụ quản lý con trỏ trả về từ foreign function và giải phóng native allocation bằng cleanup action.
-- [Oracle Java SE 26 Core Libraries Guide: Foreign Functions That Return Pointers](https://docs.oracle.com/en/java/javase/26/core/java-core-libraries-developer-guide.pdf) — hướng dẫn về con trỏ, kích thước vùng nhớ và vòng đời tài nguyên native.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — status and design of the official API since Java 22.
+- [Java SE 22 API: MemorySegment](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html) — zero-length segments, `get(AddressLayout, long)`, and `reinterpret` overloads.
+- [Java SE 26 API: MemorySegment](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/MemorySegment.html) — current contract, restricted methods warnings, and cleanup responsibilities.
+- [Java SE 26 API: Linker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Linker.html) — examples managing pointers returned from foreign functions and releasing native allocations via cleanup actions.
+- [Oracle Java SE 26 Core Libraries Guide: Foreign Functions That Return Pointers](https://docs.oracle.com/en/java/javase/26/core/java-core-libraries-developer-guide.pdf) — guide on pointers, memory region sizes, and native resource lifetimes.

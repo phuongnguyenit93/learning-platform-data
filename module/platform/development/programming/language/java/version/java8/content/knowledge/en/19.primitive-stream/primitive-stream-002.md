@@ -1,121 +1,121 @@
-# Boxing, unboxing và chi phí xử lý số trong Primitive Stream (Java 8)
+# Boxing, Unboxing, and Numeric Processing Cost in Primitive Streams (Java 8)
 
-> **Phạm vi:** `IntStream`, `LongStream`, `DoubleStream` và cách chuyển đổi với `Stream<Integer>`, `Stream<Long>`, `Stream<Double>`. Đây là API được giới thiệu từ Java 8 và **vẫn còn áp dụng trên Java hiện đại**. Trọng tâm là hiểu chính xác việc boxing/unboxing, ảnh hưởng tới bộ nhớ và phép tính số, cùng cách kiểm chứng hiệu năng đúng phương pháp. Các đoạn mã Java sử dụng API tương thích Java 8, chạy với JDK 17+.
+> **Scope:** `IntStream`, `LongStream`, `DoubleStream`, and conversions with `Stream<Integer>`, `Stream<Long>`, and `Stream<Double>`. These APIs were introduced in Java 8 and are **still applicable in modern Java**. The focus is on accurately understanding boxing/unboxing, its impact on memory and numeric computation, and how to properly benchmark performance. The Java snippets use Java 8-compatible APIs and run on JDK 17+.
 
-## 1. Cần phân biệt: giá trị nguyên thủy và đối tượng bao
+## 1. Essential Distinction: Primitive Values vs. Wrapper Objects
 
-Trong Java, `int` là **kiểu nguyên thủy** (primitive), còn `Integer` là **kiểu tham chiếu** (wrapper). Tương tự với `long/Long` và `double/Double`.
+In Java, `int` is a **primitive type**, whereas `Integer` is a **reference type** (wrapper). The same applies to `long/Long` and `double/Double`.
 
-- **Boxing:** chuyển một giá trị nguyên thủy sang wrapper, ví dụ `int` → `Integer`.
-- **Unboxing:** lấy giá trị nguyên thủy từ wrapper, ví dụ `Integer` → `int`.
-- **Autoboxing / auto-unboxing:** trình biên dịch tự chèn các phép chuyển đổi phù hợp vào biểu thức và lời gọi hàm; điều đó không bảo đảm chi phí bằng 0 khi chạy.
+- **Boxing:** converting a primitive value to its wrapper, e.g., `int` → `Integer`.
+- **Unboxing:** extracting the primitive value from a wrapper, e.g., `Integer` → `int`.
+- **Autoboxing / auto-unboxing:** the compiler automatically inserts the appropriate conversions into expressions and method calls; this does not guarantee zero runtime cost.
 
 ```java
 int primitive = 42;
-Integer wrapped = primitive; // Autoboxing: tương đương Integer.valueOf(primitive)
-int again = wrapped;         // Unboxing: tương đương wrapped.intValue()
+Integer wrapped = primitive; // Autoboxing: equivalent to Integer.valueOf(primitive)
+int again = wrapped;         // Unboxing: equivalent to wrapped.intValue()
 
 Integer missing = null;
-// int broken = missing;      // Ném NullPointerException nếu thực thi.
+// int broken = missing;      // Throws NullPointerException if executed.
 ```
 
-Nhìn bề ngoài các biến đều chứa “42”, nhưng mô hình khác nhau:
+Superficially both variables hold "42", but their models differ:
 
-| Thuộc tính | `int` | `Integer` |
+| Property | `int` | `Integer` |
 | --- | --- | --- |
-| Bản chất | Giá trị nguyên thủy 32-bit có dấu | Đối tượng/tham chiếu kiểu wrapper |
-| Có thể nhận `null`? | Không | Có |
-| Thao tác số học | Trực tiếp trên kiểu nguyên thủy | Thường cần unbox để thực hiện phép tính |
-| Dùng trong generic `List<T>` / `Stream<T>` | Không thể dùng trực tiếp `T=int` | Dùng `Integer` |
-| Nơi lưu trữ | Phụ thuộc vị trí biến và tối ưu JVM | Có tham chiếu; đối tượng có thể được tạo/giữ tùy ngữ cảnh |
+| Nature | 32-bit signed primitive value | Wrapper object/reference |
+| Can hold `null`? | No | Yes |
+| Arithmetic operations | Directly on the primitive type | Usually requires unboxing to perform operations |
+| Use in generics `List<T>` / `Stream<T>` | Cannot use `T=int` directly | Uses `Integer` |
+| Storage | Depends on variable location and JVM optimizations | Has a reference; objects may be allocated/retained depending on context |
 
-**Không suy luận rằng mỗi lần autoboxing chắc chắn cấp phát một đối tượng mới.** Wrapper có thể được cache, và JVM hiện đại có thể tối ưu một số allocation qua escape analysis/scalar replacement. Chi phí thực tế tùy mã, dữ liệu và cấu hình runtime. Tuy nhiên, dữ liệu dạng `List<Integer>` vẫn là một collection **các tham chiếu tới `Integer`**, khác với `int[]` chứa các `int`.
+**Do not assume every autoboxing operation necessarily allocates a new object.** Wrappers can be cached, and modern JVMs can optimize away some allocations via escape analysis/scalar replacement. Actual cost depends on code, data, and runtime configuration. Nevertheless, a structure like `List<Integer>` remains a collection **of references to `Integer`**, unlike `int[]` which stores `int` values directly.
 
-### Autoboxing xuất hiện ở đâu trong Stream?
+### Where Does Autoboxing Appear in Streams?
 
 ```java
 Stream<Integer> boxedStream = Stream.of(1, 2, 3);
-// Stream<T> yêu cầu T là reference type, nên các int trở thành Integer.
+// Stream<T> requires T to be a reference type, so ints become Integers.
 
 int total = boxedStream
         .mapToInt(Integer::intValue)
         .sum(); // 6
 ```
 
-`Stream<Integer>` xử lý các phần tử tham chiếu kiểu `Integer`. Phép `mapToInt(Integer::intValue)` chuyển lại các phần tử sang `int`; nếu nguồn đã là danh sách wrapper, ta không “xóa” được chi phí lưu trữ wrapper trước đó chỉ bằng cách unbox trong một bước sau.
+`Stream<Integer>` processes reference elements of type `Integer`. Calling `mapToInt(Integer::intValue)` converts the elements back to `int`; if the source is already a list of wrappers, you cannot "erase" the prior wrapper storage cost merely by unboxing in a later step.
 
-## 2. Vì sao Java có `IntStream`, `LongStream` và `DoubleStream`?
+## 2. Why Does Java Have `IntStream`, `LongStream`, and `DoubleStream`?
 
-`Stream<T>` dùng generics, mà generics Java không nhận kiểu nguyên thủy `int`, `long`, `double` làm đối số kiểu trực tiếp. Java cung cấp ba **primitive specialization** của Stream:
+`Stream<T>` uses generics, and Java generics do not accept primitive types `int`, `long`, or `double` directly as type arguments. Java provides three **primitive specializations** of Stream:
 
-| Primitive stream | Kiểu phần tử | Một số terminal operation đặc trưng |
+| Primitive stream | Element type | Notable terminal operations |
 | --- | --- | --- |
 | `IntStream` | `int` | `sum()`, `average()`, `min()`, `max()`, `summaryStatistics()` |
 | `LongStream` | `long` | `sum()`, `average()`, `min()`, `max()`, `summaryStatistics()` |
 | `DoubleStream` | `double` | `sum()`, `average()`, `min()`, `max()`, `summaryStatistics()` |
 
-Các pipeline này dùng primitive-specialized functional interface như `IntPredicate`, `IntUnaryOperator`, `IntConsumer`, `ToIntFunction<T>` thay vì yêu cầu `Integer` tại mỗi bước.
+These pipelines use primitive-specialized functional interfaces such as `IntPredicate`, `IntUnaryOperator`, `IntConsumer`, and `ToIntFunction<T>` instead of requiring `Integer` at every step.
 
-Ví dụ so sánh cùng một phép tổng:
+Example comparing the same summation:
 
 ```java
-// Xử lý kiểu wrapper; reduce có thể kéo theo chuyển đổi wrapper/primitive.
+// Processes wrapper types; reduce may involve wrapper/primitive conversions.
 int boxedTotal = Stream.of(1, 2, 3, 4, 5)
         .reduce(0, Integer::sum);
 
-// Pipeline primitive giữ kiểu int từ nguồn đến terminal.
+// Primitive pipeline preserves int type from source to terminal.
 int primitiveTotal = IntStream.of(1, 2, 3, 4, 5)
         .sum();
-// Cả hai đều có kết quả 15.
+// Both yield 15.
 ```
 
-Với nhu cầu xử lý hàng loạt số, `IntStream` có thể tránh các thao tác boxing ở nhiều điểm trên pipeline. Đây là lý do thiết kế đáng cân nhắc, **không phải bảo đảm mọi chương trình dùng `IntStream` đều nhanh hơn** một vòng `for` hay một pipeline boxed trong mọi điều kiện.
+For bulk numeric processing, `IntStream` can avoid boxing at many points along the pipeline. This is a design rationale worth considering, **not a guarantee that every program using `IntStream` is faster** than a `for` loop or a boxed pipeline under all conditions.
 
-**Lưu ý loại số:** Java Stream API không có `FloatStream`, `ByteStream`, `ShortStream` hoặc `CharStream` chuyên biệt. Với `byte`, `short`, `char`, nhiều phép tính có thể mở rộng lên `int` và xử lý bằng `IntStream`. Chuyển đổi cần xét quy tắc dấu/độ rộng và ý nghĩa dữ liệu.
+**Numeric type note:** The Java Stream API has no specialized `FloatStream`, `ByteStream`, `ShortStream`, or `CharStream`. For `byte`, `short`, and `char`, many calculations can be widened to `int` and processed with `IntStream`. Conversions must account for signedness/width rules and data semantics.
 
-## 3. Các cổng chuyển đổi quan trọng trong pipeline
+## 3. Key Conversion Gateways in a Pipeline
 
-### 3.1. Tạo primitive stream từ nguồn primitive
+### 3.1. Creating a Primitive Stream from a Primitive Source
 
 ```java
 int[] values = {1, 2, 3, 4, 5};
 
 IntStream byArray = Arrays.stream(values);
 IntStream byOf = IntStream.of(1, 2, 3, 4, 5);
-IntStream byRange = IntStream.range(1, 6);          // 1..5, loại trừ 6
-IntStream byClosed = IntStream.rangeClosed(1, 5);  // 1..5, gồm cả 5
+IntStream byRange = IntStream.range(1, 6);          // 1..5, excluding 6
+IntStream byClosed = IntStream.rangeClosed(1, 5);  // 1..5, including 5
 ```
 
-Các dòng trên minh họa **bốn cách tạo stream riêng**; mỗi stream dùng một lần để chạy terminal. `Arrays.stream(int[])` và `IntStream.of(int...)` cho `IntStream` trực tiếp. `range` phù hợp cho dãy số/giá trị chỉ số; tránh tạo `List<Integer>` chỉ để có các số liên tiếp.
+The lines above illustrate **four separate ways to create a stream**; each stream is consumed once by a terminal operation. `Arrays.stream(int[])` and `IntStream.of(int...)` produce an `IntStream` directly. `range` is suited for numeric/index sequences; avoid building a `List<Integer>` solely to hold consecutive integers.
 
-Một bẫy về kiểu:
+A type pitfall:
 
 ```java
-long one = Stream.of(values).count();     // 1: Stream<int[]> chứa một mảng.
-long five = Arrays.stream(values).count(); // 5: IntStream chứa năm int.
+long one = Stream.of(values).count();     // 1: Stream<int[]> containing one array.
+long five = Arrays.stream(values).count(); // 5: IntStream containing five ints.
 ```
 
-`Stream.of(int[])` **không phải** là cách trải mảng `int[]` thành `Stream<Integer>`. Nếu cần đi từ mảng sang wrapper stream, dùng `Arrays.stream(values).boxed()`.
+`Stream.of(int[])` **does not** flatten an `int[]` array into `Stream<Integer>`. If you need to go from an array to a wrapper stream, use `Arrays.stream(values).boxed()`.
 
-### 3.2. `boxed()`: primitive → wrapper stream
+### 3.2. `boxed()`: Primitive → Wrapper Stream
 
 ```java
 IntStream ints = IntStream.rangeClosed(1, 3);
 Stream<Integer> objects = ints.boxed(); // Stream<Integer>: 1, 2, 3
 ```
 
-`boxed()` cũng tồn tại trên `LongStream` và `DoubleStream`, cho `Stream<Long>` và `Stream<Double>` tương ứng. Hãy đặt `boxed()` gần **ranh giới thật sự cần object**, chẳng hạn giao API `List<Integer>`, dùng collector cho kiểu reference hoặc gộp với nguồn object.
+`boxed()` also exists on `LongStream` and `DoubleStream`, yielding `Stream<Long>` and `Stream<Double>` respectively. Place `boxed()` near the **boundary where objects are actually needed**, such as passing a `List<Integer>`, using a reference-type collector, or merging with an object source.
 
 ```java
 List<Integer> ids = IntStream.rangeClosed(1, 3)
         .boxed()
         .collect(Collectors.toList());
-// ids = [1, 2, 3] (Collectors.toList là API Java 8)
+// ids = [1, 2, 3] (Collectors.toList is a Java 8 API)
 ```
 
-Chú ý: `boxed()` không bảo đảm tạo mới một object cho mỗi giá trị; runtime có thể dùng cache hoặc tối ưu. Điều có thể khẳng định từ kiểu là sau phép gọi này pipeline có dạng `Stream<Integer>`, và API phía sau xử lý kiểu tham chiếu.
+Note: `boxed()` does not guarantee allocating a new object for every value; the runtime may cache or optimize. What the type system guarantees is that after this call the pipeline has type `Stream<Integer>`, and downstream APIs operate on reference types.
 
-### 3.3. `mapToInt`, `mapToLong`, `mapToDouble`: object → primitive
+### 3.3. `mapToInt`, `mapToLong`, `mapToDouble`: Object → Primitive
 
 ```java
 List<Integer> ids = Arrays.asList(1, 2, 3);
@@ -129,9 +129,9 @@ int lengthSum = names.stream()
         .sum(); // 4 + 6 + 3 = 13
 ```
 
-Trường hợp `names` đáng chú ý: nguồn là object `String` nhưng **kết quả mapper là `int`**; ta có thể duy trì pipeline primitive từ phép biến đổi đó cho tới terminal, không phải tạo `Integer` trung gian.
+The `names` case is notable: the source consists of `String` objects, yet **the mapper returns `int`**; we can keep a primitive pipeline from that transformation to the terminal operation without creating intermediate `Integer` objects.
 
-Chọn hàm tạo kiểu rộng đủ lớn nếu kết quả có thể vượt giới hạn `int`:
+Choose a mapper returning a sufficiently wide type if the result may exceed the `int` limit:
 
 ```java
 long totalLength = names.stream()
@@ -139,7 +139,7 @@ long totalLength = names.stream()
         .sum();
 ```
 
-### 3.4. `mapToObj`: primitive → object không nhất thiết qua wrapper
+### 3.4. `mapToObj`: Primitive → Object Without Necessarily Going Through a Wrapper
 
 ```java
 List<String> labels = IntStream.range(1, 4)
@@ -148,9 +148,9 @@ List<String> labels = IntStream.range(1, 4)
 // [item-1, item-2, item-3]
 ```
 
-`mapToObj` gọi `IntFunction<? extends U>` để tạo object kiểu `U`. Đây là chuyển đổi **có chủ đích sang kiểu object cần thiết**; ở ví dụ này `U=String` nên không phải “box `int` thành `Integer` rồi mới tạo `String`” theo hợp đồng API.
+`mapToObj` invokes `IntFunction<? extends U>` to produce an object of type `U`. This is an **intentional conversion to the needed object type**; in this example `U=String`, so there is no need to "box `int` into `Integer` before creating the `String`" per the API contract.
 
-### 3.5. Mở rộng primitive trước khi cộng
+### 3.5. Widening Primitives Before Summing
 
 ```java
 long total = IntStream.of(Integer.MAX_VALUE, 1)
@@ -158,13 +158,13 @@ long total = IntStream.of(Integer.MAX_VALUE, 1)
         .sum(); // 2_147_483_648L
 ```
 
-`asLongStream()` chuyển từng `int` sang `long` trên pipeline; nó phù hợp để tránh tràn tổng 32-bit khi kết quả nằm trong phạm vi `long`. Phải mở rộng **trước** terminal `sum()`: nếu `IntStream.sum()` đã tràn thì gán kết quả sau đó vào `long` không khôi phục được giá trị đúng.
+`asLongStream()` converts each `int` to `long` in the pipeline; it is appropriate for avoiding 32-bit sum overflow when the result fits within `long`. You must widen **before** the terminal `sum()`: if `IntStream.sum()` has already overflowed, assigning the result to a `long` afterward will not recover the true value.
 
-## 4. Ví dụ hoàn chỉnh: thấy rõ các phép chuyển đổi và kết quả số
+## 4. Complete Example: Observing Conversions and Numeric Results
 
-Chương trình có các nhánh tách biệt: tổng primitive, boxing thành List, unboxing lại khi cộng, tính bình phương/thống kê, xử lý `null`, mở rộng `int` thành `long` và cảnh báo nguồn kiểu mảng.
+This program demonstrates separate branches: primitive sum, boxing to a List, unboxing back when summing, squaring/statistics, handling `null`, widening `int` to `long`, and the array-source pitfall.
 
-Lưu nguyên vẹn vào tệp **`PrimitiveBoxingDemo.java`**:
+Save verbatim to **`PrimitiveBoxingDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -180,15 +180,15 @@ public class PrimitiveBoxingDemo {
     public static void main(String[] args) {
         int[] raw = {1, 2, 3, 4, 5};
 
-        // Giữ pipeline primitive và mở rộng sang long khi cộng.
+        // Keep the primitive pipeline and widen to long when summing.
         long sumPrimitive = Arrays.stream(raw).asLongStream().sum();
 
-        // Chỉ chuyển sang Integer khi cần một List<Integer>.
+        // Convert to Integer only when a List<Integer> is needed.
         List<Integer> boxed = Arrays.stream(raw)
                 .boxed()
                 .collect(Collectors.toList());
 
-        // Nguồn đã là List<Integer>; cần unbox khi tính số học.
+        // Source is already List<Integer>; unbox when performing arithmetic.
         long sumAfterUnboxing = boxed.stream()
                 .mapToInt(Integer::intValue)
                 .asLongStream()
@@ -201,24 +201,24 @@ public class PrimitiveBoxingDemo {
         OptionalDouble average = Arrays.stream(raw).average();
         IntSummaryStatistics stats = Arrays.stream(raw).summaryStatistics();
 
-        // Cùng dữ liệu, khác độ rộng của phép cộng.
+        // Same data, different arithmetic width.
         int overflowed = IntStream.of(Integer.MAX_VALUE, 1).sum();
         long widened = IntStream.of(Integer.MAX_VALUE, 1)
                 .asLongStream()
                 .sum();
 
-        // Unbox null sẽ NPE; lọc null trước khi mapToInt.
+        // Unboxing null throws NPE; filter out nulls before mapToInt.
         List<Integer> nullable = Arrays.asList(7, null, 9);
         int withoutNull = nullable.stream()
                 .filter(Objects::nonNull)
                 .mapToInt(Integer::intValue)
                 .sum();
 
-        // Một int[] là một phần tử trong Stream<int[]>.
+        // An int[] is a single element in Stream<int[]>.
         long arrayAsSingleObject = Stream.of(raw).count();
         long arrayAsPrimitiveElements = Arrays.stream(raw).count();
 
-        // Chuyển sang object ở đúng nơi thật sự cần String.
+        // Convert to object at the exact point where String is actually needed.
         List<String> labels = IntStream.range(1, 4)
                 .mapToObj(n -> "item-" + n)
                 .collect(Collectors.toList());
@@ -256,14 +256,14 @@ public class PrimitiveBoxingDemo {
 }
 ```
 
-Chạy bằng JDK 17+; cờ `--release 8` xác nhận mã chỉ dùng cú pháp/API phù hợp Java 8:
+Run with JDK 17+; the `--release 8` flag confirms the code uses only Java 8-compatible syntax and APIs:
 
 ```bash
 javac --release 8 PrimitiveBoxingDemo.java
 java PrimitiveBoxingDemo
 ```
 
-**Stdout của ví dụ (đã chạy trên OpenJDK 24):**
+**Example stdout (run on OpenJDK 24):**
 
 ```text
 Primitive sum: 15
@@ -281,55 +281,55 @@ Labels: [item-1, item-2, item-3]
 Checks passed.
 ```
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-- `sumPrimitive` và `sumAfterUnboxing` đều là **15**: boxing/unboxing không tự làm thay đổi kết quả số nguyên của những phép tính hợp lệ; sự khác biệt là kiểu dữ liệu và các chi phí *có thể* phát sinh.
-- `boxed` thực sự có kiểu `List<Integer>`; còn `raw` là `int[]`.
-- `average` trả `OptionalDouble` vì nguồn rỗng không có trung bình; `summaryStatistics` cho `count/sum/min/max` bằng **5/15/1/5**.
-- `overflowed` thành **-2147483648** do cộng trong `int` bị tràn; `widened` thành **2147483648** vì chuyển sang `LongStream` trước khi cộng.
-- `withoutNull` trả **16** sau khi bỏ `null`; nếu gọi `Integer::intValue` trên `null` sẽ ném `NullPointerException`.
-- `arrayAsSingleObject` là **1** vì `Stream.of(raw)` có một phần tử kiểu `int[]`; `arrayAsPrimitiveElements` là **5** vì `Arrays.stream(raw)` trải năm số nguyên.
+- `sumPrimitive` and `sumAfterUnboxing` are both **15**: boxing/unboxing does not itself alter the integer result of valid arithmetic; the difference lies in data types and *potential* overhead.
+- `boxed` actually has type `List<Integer>`, whereas `raw` is `int[]`.
+- `average` returns `OptionalDouble` because an empty source has no average; `summaryStatistics` gives `count/sum/min/max` equal to **5/15/1/5**.
+- `overflowed` becomes **-2147483648** due to `int` addition overflow; `widened` becomes **2147483648** because it converts to `LongStream` before summing.
+- `withoutNull` returns **16** after excluding `null`; calling `Integer::intValue` on `null` would throw `NullPointerException`.
+- `arrayAsSingleObject` is **1** because `Stream.of(raw)` contains one element of type `int[]`; `arrayAsPrimitiveElements` is **5** because `Arrays.stream(raw)` streams the five integers.
 
-Chương trình cố ý dùng các stream **mới** cho từng phép tính; Stream đã chạy terminal (`sum`, `collect`, `count`, v.v.) không được tái sử dụng.
+The program intentionally creates **fresh** streams for each computation; a Stream that has executed a terminal operation (`sum`, `collect`, `count`, etc.) cannot be reused.
 
-## 5. Chi phí xử lý số đến từ đâu?
+## 5. Where Does Numeric Processing Cost Come From?
 
-### 5.1. Chi phí boxing
+### 5.1. Boxing Cost
 
-Với nguồn có nhiều giá trị `int`, pipeline tạo wrapper có thể cần biểu diễn mỗi giá trị bằng `Integer` thay vì primitive. Tùy trường hợp, chi phí có thể gồm:
+For a source with many `int` values, a pipeline that creates wrappers may need to represent each value as an `Integer` instead of a primitive. Depending on the case, costs may include:
 
-1. **Tạo/giữ object:** một số wrapper cần được cấp phát; GC có thể phải quản lý những object còn sống.
-2. **Vùng nhớ và tham chiếu:** `List<Integer>` thường có mảng tham chiếu cùng các object wrapper; `int[]` lưu trực tiếp các `int` liên tiếp trong mảng, nên có thể tiết kiệm bộ nhớ và tăng tính cục bộ dữ liệu.
-3. **Truy cập gián tiếp:** đọc một phần tử `Integer` thường cần lấy tham chiếu rồi đọc giá trị; với `int[]` có thể truy cập primitive tại vị trí tương ứng.
-4. **Unboxing và kiểm tra null:** khi API chờ `int`, giá trị wrapper phải được chuyển; nếu là `null` sẽ lỗi.
+1. **Object creation/retention:** some wrappers may need to be allocated; GC may have to manage live objects.
+2. **Memory footprint and references:** `List<Integer>` typically holds an array of references plus wrapper objects; `int[]` stores `int` values contiguously in the array, which can save memory and improve data locality.
+3. **Indirection:** reading an `Integer` element typically requires dereferencing a reference and then reading the value; `int[]` accesses the primitive directly at the index.
+4. **Unboxing and null checks:** when an API expects `int`, wrapper values must be unboxed; if `null`, an error occurs.
 
-Đây là **các nguồn chi phí có thể phát sinh**, không phải công thức “mỗi boxing = một allocation + một cache miss”. JVM có cache và các tối ưu hóa khác nhau. Kết quả phụ thuộc dữ liệu, cách dùng wrapper, hot path, phiên bản JDK/JIT và môi trường đo.
+These are **potential sources of cost**, not a rigid formula that "every boxing = one allocation + one cache miss." The JVM has caches and various optimizations. Results depend on data, wrapper usage, hot paths, JDK/JIT version, and measurement environment.
 
-### 5.2. Chi phí lambda/Stream cũng cần được tính
+### 5.2. Lambda and Stream Overhead Also Matter
 
-Một pipeline `IntStream` không có boxing do `Stream<Integer>` gây ra ở mỗi phần tử, nhưng vẫn có chi phí xây pipeline, dispatch, traversal và thao tác trung gian. HotSpot có thể inline/fuse nhiều bước, nhưng mức độ tối ưu hóa không được API đảm bảo.
+An `IntStream` pipeline avoids per-element boxing caused by `Stream<Integer>`, yet still incurs pipeline construction, dispatch, traversal, and intermediate-operation overhead. HotSpot may inline or fuse multiple steps, but the degree of optimization is not guaranteed by the API.
 
-Với số phần tử ít, một vòng `for` đơn giản có thể cạnh tranh hoặc nhanh hơn pipeline Stream. Với khối lượng lớn, pipeline primitive đôi khi có ưu thế rõ rệt trước boxed pipeline; tuy vậy **không có thứ tự hiệu năng tuyệt đối** chỉ dựa trên tên API.
+With few elements, a simple `for` loop can be competitive with or faster than a Stream pipeline. With large volumes, primitive pipelines sometimes show a clear advantage over boxed pipelines; however, **there is no absolute performance ranking** based solely on API names.
 
-### 5.3. Khi boxing là điều hợp lý
+### 5.3. When Boxing Is Reasonable
 
-Không nên “né wrapper bằng mọi giá”. `Integer` vẫn cần thiết hoặc tự nhiên trong các tình huống:
+Do not "avoid wrappers at all costs." `Integer` remains necessary or natural in situations such as:
 
-- API/collection công khai nhận `List<Integer>`, `Map<Integer, ...>` hay `Stream<Integer>`;
-- Kết quả cần phân biệt **không có giá trị** bằng `null` ở boundary đã định nghĩa (cẩn thận xử lý null);
-- Đầu ra cần đối tượng có hành vi/generic API phù hợp;
-- Chi phí xử lý nghiệp vụ khác áp đảo chi phí chuyển đổi, và phép đo cho thấy tối ưu hóa không đáng kể.
+- Public APIs/collections accepting `List<Integer>`, `Map<Integer, ...>`, or `Stream<Integer>`;
+- Results that need to distinguish **no value** via `null` at a defined boundary (with careful null handling);
+- Outputs requiring objects with behavior or generic APIs;
+- Other business processing costs dominate conversion overhead, and measurements show optimization is negligible.
 
-Cách thiết kế thường hợp lý là **giữ số ở primitive càng lâu càng đúng với ý nghĩa tính toán, rồi boxing khi đi vào API cần object**; tránh liên tục `boxed().mapToInt(...).boxed()` không có lý do.
+A generally sound design is to **keep numbers as primitives for as long as computation requires, then box when entering APIs that need objects**; avoid pointless `boxed().mapToInt(...).boxed()` round-trips.
 
-## 6. Những vấn đề đúng sai còn quan trọng hơn tốc độ
+## 6. Correctness Matters More Than Speed
 
-### 6.1. Null khi unboxing
+### 6.1. Nulls When Unboxing
 
 ```java
 List<Integer> numbers = Arrays.asList(5, null, 7);
 
-// Sai khi có null:
+// Fails when null is present:
 // int total = numbers.stream().mapToInt(Integer::intValue).sum();
 
 int total = numbers.stream()
@@ -339,13 +339,13 @@ int total = numbers.stream()
 // total == 12
 ```
 
-Bỏ `null` là **quyết định nghiệp vụ**, không phải mặc định bắt buộc: có nơi phải báo lỗi dữ liệu, có nơi phải thay giá trị bằng 0, có nơi cần thống kê riêng số giá trị thiếu. Đừng âm thầm lọc null nếu điều đó làm sai nghĩa kết quả.
+Dropping `null` is a **business decision**, not a mandatory default: some systems must raise a data error, some replace missing values with 0, and others track missing values separately. Do not silently filter out nulls if doing so distorts the meaning of the result.
 
-### 6.2. Tràn số nguyên xảy ra cả với primitive stream
+### 6.2. Integer Overflow Occurs in Primitive Streams Too
 
 ```java
 int wrong = IntStream.of(Integer.MAX_VALUE, 1).sum();
-// -2147483648 do tràn 32-bit.
+// -2147483648 due to 32-bit overflow.
 
 long correctForTheseInputs = IntStream.of(Integer.MAX_VALUE, 1)
         .asLongStream()
@@ -353,38 +353,38 @@ long correctForTheseInputs = IntStream.of(Integer.MAX_VALUE, 1)
 // 2147483648
 ```
 
-`IntStream.sum()` trả `int`, còn `LongStream.sum()` trả `long`. `IntSummaryStatistics.getSum()` trả `long`, tuy nhiên `long` cũng có giới hạn và không bảo đảm tránh mọi trường hợp tràn. Nếu cần phép cộng **báo lỗi khi tràn**, cân nhắc `Math.addExact` trên `long`; với tổng lớn hơn `long`, cân nhắc `BigInteger` hoặc mô hình dữ liệu khác.
+`IntStream.sum()` returns `int`, whereas `LongStream.sum()` returns `long`. `IntSummaryStatistics.getSum()` returns `long`, though `long` also has limits and does not guarantee avoiding every overflow case. If you need addition that **throws on overflow**, consider `Math.addExact` on `long`; for sums larger than `long`, consider `BigInteger` or another data model.
 
-**Phân biệt:** cast sau phép tính `(long) intSum` không sửa được kết quả `intSum` đã tràn. Cần cast/mở rộng **trước khi phép cộng xảy ra**.
+**Distinction:** casting after the operation `(long) intSum` does not fix an `intSum` that has already overflowed. You must cast or widen **before the addition occurs**.
 
-### 6.3. Số thực và độ chính xác
+### 6.3. Floating-Point Numbers and Precision
 
-`DoubleStream` giúp tránh boxing giữa các bước số thực, nhưng vẫn dùng quy tắc dấu phẩy động `double`:
+`DoubleStream` avoids boxing between floating-point steps, but still obeys IEEE `double` floating-point rules:
 
-- Không thể biểu diễn chính xác mọi phân số thập phân ở dạng nhị phân.
-- Phép cộng số thực có thể cho kết quả khác khi đổi cách nhóm/thứ tự do làm tròn; các quy luật toán học trên số thực lý tưởng không luôn giữ ở mức bit.
-- Không dùng `double` để lưu và cộng tiền tệ cần độ chính xác thập phân tuyệt đối; chọn mô hình đơn vị nhỏ nhất dạng số nguyên hoặc `BigDecimal`, có chính sách làm tròn rõ ràng.
+- Not every decimal fraction can be represented exactly in binary.
+- Floating-point addition can yield different results when grouping or order changes due to rounding; ideal real-number algebraic laws do not always hold bit-for-bit.
+- Do not use `double` to store and sum monetary values requiring exact decimal precision; choose an integer minor-unit model or `BigDecimal` with an explicit rounding policy.
 
-Primitive stream tối ưu kiểu dữ liệu số, **không thay đổi các giới hạn toán học của `int/long/double`**.
+Primitive streams optimize numeric representation, **they do not alter the mathematical limits of `int/long/double`**.
 
-### 6.4. Stream rỗng và kiểu Optional chuyên biệt
+### 6.4. Empty Streams and Specialized Optionals
 
-`IntStream.min()` / `max()` trả `OptionalInt`; `IntStream.average()` trả `OptionalDouble`. Khác với `Optional<Integer>` và `Optional<Double>`, các wrapper tùy chọn chuyên biệt có thể chứa giá trị primitive trực tiếp theo API.
+`IntStream.min()` / `max()` return `OptionalInt`; `IntStream.average()` returns `OptionalDouble`. Unlike `Optional<Integer>` and `Optional<Double>`, these specialized optional wrappers hold primitive values directly per the API.
 
 ```java
 OptionalDouble avg = IntStream.empty().average();
 if (avg.isPresent()) {
     System.out.println(avg.getAsDouble());
 } else {
-    System.out.println("Không có phần tử để tính trung bình");
+    System.out.println("No elements to compute average");
 }
 ```
 
-Không gọi `getAsInt()` hoặc `getAsDouble()` khi optional rỗng. `sum()` của stream rỗng là 0 theo identity phép cộng, nhưng điều đó **không đồng nghĩa** rằng dữ liệu đã có một phần tử bằng 0.
+Do not call `getAsInt()` or `getAsDouble()` on an empty optional. `sum()` of an empty stream is 0 by the additive identity, but that **does not mean** the data contained an element equal to 0.
 
-## 7. Cách chọn pipeline thực tế
+## 7. Practical Pipeline Selection
 
-### Trường hợp A — nguồn là `int[]` và cần tính toán số
+### Case A — Source is `int[]` and numeric computation is needed
 
 ```java
 int[] samples = {2, 4, 6, 8};
@@ -395,9 +395,9 @@ long total = Arrays.stream(samples)
         .sum(); // 18
 ```
 
-Giữ pipeline primitive, không cần boxing thành `Integer`.
+Keep the pipeline primitive; no boxing to `Integer` is needed.
 
-### Trường hợp B — nguồn là `List<Integer>`
+### Case B — Source is `List<Integer>`
 
 ```java
 List<Integer> samples = Arrays.asList(2, 4, 6, 8);
@@ -407,9 +407,9 @@ long total = samples.stream()
         .sum(); // 20
 ```
 
-Nguồn đã có wrapper. `mapToLong` chuyển trực tiếp sang primitive `long` để tiếp tục tính; không tạo thêm `List<Long>` trung gian. Đoạn này giả định các phần tử khác `null`.
+The source already contains wrappers. `mapToLong` converts directly to primitive `long` for subsequent calculation without creating an intermediate `List<Long>`. This snippet assumes non-null elements.
 
-### Trường hợp C — nguồn là object, cần tính trường số
+### Case C — Source is objects, needing computation on a numeric property
 
 ```java
 List<String> labels = Arrays.asList("one", "two", "three");
@@ -419,9 +419,9 @@ long totalChars = labels.stream()
         .sum(); // 3 + 3 + 5 = 11
 ```
 
-`String` vốn là object; không cần bắt nguồn bằng `IntStream`, chỉ chuyển sang primitive khi phép biến đổi xuất ra số.
+`String` is already an object; there is no need to start with `IntStream`—simply switch to a primitive stream when a transformation produces numbers.
 
-### Trường hợp D — cần nhóm, sắp xếp/thu thập object
+### Case D — Grouping, sorting, or collecting objects is needed
 
 ```java
 Map<Integer, Long> frequencies = IntStream.of(1, 2, 2, 3)
@@ -429,86 +429,86 @@ Map<Integer, Long> frequencies = IntStream.of(1, 2, 2, 3)
         .collect(Collectors.groupingBy(
                 Integer::intValue,
                 Collectors.counting()));
-// {1=1, 2=2, 3=1}; thứ tự Map không cam kết.
+// {1=1, 2=2, 3=1}; Map iteration order is not guaranteed.
 ```
 
-Ở biên giới `Map<Integer,Long>`, kiểu khóa và kiểu giá trị bắt buộc là object trong Java generics. Boxing tại điểm này có lý do; nếu bài toán chỉ cần tổng, tránh tạo Map không cần thiết.
+At the `Map<Integer,Long>` boundary, both key and value types must be objects in Java generics. Boxing at this point is justified; if the problem only needs a sum, avoid creating an unnecessary Map.
 
-### Trường hợp E — tránh một vòng boxing rồi unboxing
+### Case E — Avoiding a boxing-then-unboxing round-trip
 
 ```java
-// Vòng chuyển đổi thừa khi chỉ cần tổng:
+// Redundant conversion round-trip when only a sum is needed:
 int wasteful = IntStream.range(1, 1000)
         .boxed()
         .mapToInt(Integer::intValue)
         .sum();
 
-// Giữ primitive:
+// Keep it primitive:
 int betterShape = IntStream.range(1, 1000).sum();
-// Cả hai cho 499500.
+// Both yield 499500.
 ```
 
-Đặt tên `betterShape` nói về **cấu trúc API hợp lý hơn**, không khẳng định tốc độ đo được. JVM có thể tối ưu round-trip boxed/unboxed trong một số bối cảnh, nhưng viết kiểu primitive xuyên suốt khiến ý đồ và giới hạn kiểu rõ ràng.
+The name `betterShape` refers to **cleaner API structure**, not a guaranteed measured speedup. The JVM may optimize away a boxed/unboxed round-trip in some contexts, but keeping types primitive throughout makes intent and type bounds explicit.
 
-## 8. Đo chi phí boxing đúng cách với JMH
+## 8. Properly Measuring Boxing Cost with JMH
 
-Nếu câu hỏi là “`IntStream` hay `Stream<Integer>` nhanh hơn bao nhiêu?” thì **chỉ nhìn source code chưa đủ**. Dùng **JMH (Java Microbenchmark Harness)** của OpenJDK để thiết kế benchmark có kiểm soát.
+If the question is "How much faster is `IntStream` than `Stream<Integer>`?", **merely reading source code is not enough**. Use OpenJDK's **JMH (Java Microbenchmark Harness)** to design controlled benchmarks.
 
-Một thí nghiệm có giá trị nên so sánh **đúng điều kiện**:
+A valid experiment should compare **under matching conditions**:
 
-| Biến cần kiểm soát | Cách xử lý |
+| Variable to control | How to handle it |
 | --- | --- |
-| Cùng dữ liệu thực tế | Cùng phân bố giá trị, kích thước nguồn, tỷ lệ giá trị null nếu có |
-| Cùng ý nghĩa kết quả | Hai đường tính phải cho cùng tổng; xác minh trước khi đo |
-| Có/không tính chi phí tạo nguồn | Đo riêng `int[]` với `List<Integer>`, và nếu cần, đo thêm chi phí chuyển đổi giữa hai dạng |
-| JIT/warmup | Dùng warmup, nhiều lần chạy và process fork của JMH |
-| Tránh phép tính bị tối ưu bỏ | Để benchmark trả giá trị hoặc dùng `Blackhole` theo hướng dẫn JMH |
-| GC và allocation | Quan sát allocation/GC bên cạnh thời gian/throughput; không chỉ đo CPU |
-| Môi trường | Ghi JDK/JVM, thiết bị, tải nền, cờ chạy, kích thước heap |
-| Parallel | Đo riêng song song với mức độ song song và nguồn phù hợp; không coi parallel là mặc định nhanh hơn |
+| Same realistic data | Same value distribution, source size, and null ratio if applicable |
+| Same semantic result | Both code paths must yield the same sum; verify before measuring |
+| Source creation included or excluded | Measure `int[]` vs. `List<Integer>` separately, and if needed, measure conversion cost between the two |
+| JIT/warmup | Use JMH warmup, multiple iterations, and process forks |
+| Prevent dead-code elimination | Return computed values from benchmark methods or use `Blackhole` per JMH guidelines |
+| GC and allocation | Observe allocation/GC alongside time/throughput; do not measure CPU time alone |
+| Environment | Record JDK/JVM, hardware, background load, JVM flags, and heap size |
+| Parallelism | Measure parallel separately with appropriate parallelism level and source; do not assume parallel is faster by default |
 
-**Thiết kế đề xuất** (hai benchmark đối chiếu):
+**Suggested design** (two comparative benchmarks):
 
-- `primitiveSum` đọc cùng mảng `int[]`, tính tổng bằng `Arrays.stream(data).asLongStream().sum()`.
-- `boxedSum` đọc nguồn `List<Integer>` đã chuẩn bị sẵn, tính tổng bằng `list.stream().mapToLong(Integer::longValue).sum()`.
-- Nếu mục đích là đo **phí boxing từ primitive sang danh sách**, thêm benchmark thứ ba bao gồm `Arrays.stream(data).boxed().collect(Collectors.toList())`. Đó là bài đo **khác** với việc chỉ tiêu thụ một danh sách đã có.
+- `primitiveSum` reads the same `int[]` array and sums via `Arrays.stream(data).asLongStream().sum()`.
+- `boxedSum` reads a pre-built `List<Integer>` source and sums via `list.stream().mapToLong(Integer::longValue).sum()`.
+- If the goal is to measure **the cost of boxing from primitives into a list**, add a third benchmark covering `Arrays.stream(data).boxed().collect(Collectors.toList())`. That is a **different** measurement from merely consuming an existing list.
 
-Không dùng một lần `System.nanoTime()` quanh hai pipeline rồi tuyên bố “nhanh gấp N lần”; phép đo đó dễ bị ảnh hưởng bởi JIT compilation, warmup, OS scheduling, GC, dead-code elimination và tối ưu hóa đặc thù dữ liệu. JMH giúp giảm nhiều sai lệch, nhưng vẫn cần benchmark thiết kế đúng và kiểm tra kết quả.
+Do not wrap two pipelines in a single `System.nanoTime()` check and declare "N times faster"; such measurements are easily skewed by JIT compilation, warmup, OS scheduling, GC, dead-code elimination, and data-specific optimizations. JMH mitigates many biases, though well-designed benchmarks and result verification are still required.
 
-Với ứng dụng thật, ngoài microbenchmark hãy đo **độ trễ cuối tới cuối, allocation, GC, throughput** ở đường xử lý thực tế. Đôi khi phần chi phí lớn nhất nằm ở I/O, parsing, truy vấn dữ liệu hay logic nghiệp vụ, không phải boxing.
+In real applications, beyond microbenchmarks, measure **end-to-end latency, allocation, GC, and throughput** on realistic execution paths. Often the largest cost lies in I/O, parsing, data queries, or business logic rather than boxing.
 
-## 9. Bảng chẩn đoán lỗi thường gặp
+## 9. Common Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Muốn `Stream<int>` nhưng trình biên dịch báo lỗi | Generic type không nhận primitive | Dùng `IntStream` hoặc `Stream<Integer>` tùy bài toán |
-| `Stream.of(intArray).count()` trả 1 | Luồng gồm một object kiểu `int[]` | Dùng `Arrays.stream(intArray)` hoặc `IntStream.of(intArray)` |
-| `List<Integer>` có `null` gây `NullPointerException` | Unboxing khi `mapToInt(Integer::intValue)` | Xử lý dữ liệu thiếu có chủ đích |
-| `IntStream.sum()` âm dù mọi phần tử dương | Tràn `int` | Mở rộng sang `LongStream` trước khi cộng; xét giới hạn `long` |
-| `Stream<Integer>.reduce(...)` nhìn dài và khó đọc | Dùng generic wrapper cho phép tính số đơn giản | Cân nhắc `mapToInt(...).sum()` |
-| `boxed().mapToInt(...)` chỉ để cộng | Round-trip kiểu không cần thiết | Giữ pipeline primitive khi có thể |
-| Đếm/giá trị trung bình cho stream rỗng bị xử lý sai | Nhầm `OptionalInt/OptionalDouble` với số mặc định | Kiểm tra `isPresent` hoặc dùng `orElse` có chủ đích |
-| Quan sát kết quả benchmark thay đổi bất thường | Warmup/JIT/GC/nguồn dữ liệu chưa được kiểm soát | Đo bằng JMH, đối chiếu ứng dụng thực tế |
-| `parallel()` làm chậm hơn | Chi phí chia tác vụ và gom kết quả lớn hơn lợi ích | Dùng tuần tự làm đường chuẩn, benchmark riêng |
-| So sánh `Integer` bằng `==` cho kết quả khó hiểu | So sánh tham chiếu object thay vì giá trị | Dùng `equals`/`Objects.equals`, tránh phụ thuộc cache wrapper |
+| Want `Stream<int>` but compiler fails | Generic types do not accept primitives | Use `IntStream` or `Stream<Integer>` depending on the task |
+| `Stream.of(intArray).count()` returns 1 | Stream contains a single `int[]` object | Use `Arrays.stream(intArray)` or `IntStream.of(intArray)` |
+| `List<Integer>` with `null` throws `NullPointerException` | Unboxing during `mapToInt(Integer::intValue)` | Handle missing data intentionally |
+| `IntStream.sum()` is negative despite all positive elements | `int` overflow | Widen to `LongStream` before summing; check `long` bounds |
+| `Stream<Integer>.reduce(...)` looks verbose and hard to read | Using generic wrappers for simple numeric math | Consider `mapToInt(...).sum()` |
+| `boxed().mapToInt(...)` just to sum | Unnecessary type round-trip | Keep the pipeline primitive when possible |
+| Empty stream count/average handled incorrectly | Confusing `OptionalInt/OptionalDouble` with default numbers | Check `isPresent` or use `orElse` intentionally |
+| Benchmark results fluctuate unpredictably | Warmup/JIT/GC/data source uncontrolled | Measure with JMH and cross-check in the real application |
+| `parallel()` makes execution slower | Task splitting and combining overhead outweighs benefit | Use sequential as baseline, benchmark separately |
+| Comparing `Integer` with `==` gives unexpected results | Comparing object references instead of values | Use `equals`/`Objects.equals`, avoid relying on wrapper caching |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Cho `int[] data = {3, 4, 5}`. Viết pipeline tính tổng bình phương **không dùng `boxed()`**. Đáp án: `Arrays.stream(data).map(n -> n*n).sum()` trả `50`.
-2. Vì sao `IntStream.range(1, 4).boxed()` có kiểu `Stream<Integer>` chứ không phải `Stream<int>`? Đáp án: `Stream<T>` yêu cầu đối số kiểu tham chiếu; `Integer` là wrapper.
-3. Với `List<Integer> data = Arrays.asList(2, null, 8)`, vì sao `data.stream().mapToInt(Integer::intValue).sum()` lỗi? Nêu chính sách xử lý `null` phù hợp trong ứng dụng của bạn.
-4. Tính kết quả `IntStream.of(Integer.MAX_VALUE, 1).sum()` và khi thêm `asLongStream()` trước `sum()`. Đáp án lần lượt là `-2147483648` và `2147483648L`.
-5. `Stream.of(new int[]{1,2,3}).count()` trả bao nhiêu? Đáp án: `1`; vì stream có một phần tử kiểu mảng.
-6. Có thể kết luận `IntStream` luôn nhanh hơn vòng `for` hay `Stream<Integer>` trên mọi JDK không? Đáp án: không; cần benchmark có kiểm soát và kiểm tra end-to-end.
-7. Khi cần output `List<Integer>`, có nên `boxed()` không? Có thể có: định dạng kết quả đòi wrapper thì việc boxing ở boundary là hợp lý.
-8. `IntStream.empty().average()` biểu diễn gì? Đáp án: `OptionalDouble.empty()`; không coi “không có dữ liệu” mặc nhiên là trung bình 0.
+1. Given `int[] data = {3, 4, 5}`, write a pipeline to compute the sum of squares **without using `boxed()`**. Answer: `Arrays.stream(data).map(n -> n*n).sum()` returns `50`.
+2. Why does `IntStream.range(1, 4).boxed()` have type `Stream<Integer>` rather than `Stream<int>`? Answer: `Stream<T>` requires a reference type argument; `Integer` is the wrapper.
+3. With `List<Integer> data = Arrays.asList(2, null, 8)`, why does `data.stream().mapToInt(Integer::intValue).sum()` fail? State an appropriate `null`-handling policy for your application.
+4. Compute the result of `IntStream.of(Integer.MAX_VALUE, 1).sum()` and when `asLongStream()` is added before `sum()`. Answers are `-2147483648` and `2147483648L` respectively.
+5. What does `Stream.of(new int[]{1,2,3}).count()` return? Answer: `1`, because the stream contains one array element.
+6. Can we conclude that `IntStream` is always faster than a `for` loop or `Stream<Integer>` across all JDKs? Answer: no; controlled benchmarking and end-to-end verification are required.
+7. When `List<Integer>` output is required, should `boxed()` be used? Yes: when the output format requires wrappers, boxing at the boundary is appropriate.
+8. What does `IntStream.empty().average()` represent? Answer: `OptionalDouble.empty()`; do not treat "no data" as an average of 0 by default.
 
-## Tài liệu chính thức và còn áp dụng
+## Official and Still-Applicable References
 
 - [Java SE 25 — `IntStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): `boxed`, `mapToObj`, `asLongStream`, `sum`, `average`, `summaryStatistics`.
-- [Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `mapToInt`, `mapToLong`, phép toán trên object stream và quy tắc xử lý pipeline.
-- [Java SE 25 — `LongStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/LongStream.html), [`DoubleStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/DoubleStream.html): các primitive stream tương ứng.
-- [Oracle Java — Autoboxing và Unboxing](https://docs.oracle.com/javase/tutorial/java/data/autoboxing.html): cơ chế boxing/unboxing căn bản từ Java 5, vẫn còn đúng về mặt ngôn ngữ Java hiện đại.
-- [OpenJDK — Java Microbenchmark Harness (JMH)](https://github.com/openjdk/jmh): dự án benchmark chính thức, giải thích cách khởi tạo, chạy và thiết kế bài đo.
+- [Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `mapToInt`, `mapToLong`, object stream operations, and pipeline processing rules.
+- [Java SE 25 — `LongStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/LongStream.html), [`DoubleStream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/DoubleStream.html): corresponding primitive streams.
+- [Oracle Java — Autoboxing and Unboxing](https://docs.oracle.com/javase/tutorial/java/data/autoboxing.html): fundamental boxing/unboxing mechanics since Java 5, still accurate for modern Java.
+- [OpenJDK — Java Microbenchmark Harness (JMH)](https://github.com/openjdk/jmh): official benchmarking project explaining setup, execution, and benchmark design.
 
-**Điểm cần ghi nhớ:** `IntStream/LongStream/DoubleStream` giúp duy trì các phép toán trên primitive, tránh đưa wrapper vào những bước **không cần** kiểu object. Chọn đúng điểm `boxed()`/`mapToInt()`/`mapToLong()`, kiểm soát `null` và tràn số, đồng thời đo bằng JMH trước khi đưa ra kết luận về tốc độ.
+**Key takeaway:** `IntStream/LongStream/DoubleStream` help keep operations on primitives and avoid introducing wrappers in steps that **do not need** object types. Choose the right points for `boxed()`/`mapToInt()`/`mapToLong()`, manage `null` and overflow, and measure with JMH before drawing conclusions about speed.

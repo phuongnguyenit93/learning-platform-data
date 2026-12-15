@@ -1,26 +1,26 @@
-# sequencedKeySet, sequencedValues và sequencedEntrySet
+# sequencedKeySet, sequencedValues, and sequencedEntrySet
 
-Trong Java 21, SequencedMap cung cấp ba phương thức để lấy các view có thứ tự của key, value và entry: sequencedKeySet(), sequencedValues() và sequencedEntrySet(). Mỗi view giữ cùng encounter order với map, đồng thời công khai các thao tác đầu/cuối và đảo thứ tự thông qua các interface sequenced tương ứng.
+In Java 21, SequencedMap provides three methods to obtain ordered views of keys, values, and entries: sequencedKeySet(), sequencedValues(), and sequencedEntrySet(). Each view preserves the same encounter order as the map, while exposing first/last and reverse-order operations through the corresponding sequenced interfaces.
 
-Các view này được liên kết với map nền. Khi map thay đổi, nội dung và thứ tự mà view quan sát được cũng thay đổi; khi thực hiện thao tác xóa được hỗ trợ qua view, ánh xạ tương ứng bị xóa khỏi map.
+These views are connected to the backing map. When the map changes, the contents and order observed by the view also change; when a supported removal operation is performed through a view, the corresponding mapping is removed from the map.
 
-## 1. Ba view và kiểu trả về
+## 1. The Three Views and Return Types
 
-Ba phương thức có kiểu trả về khác nhau vì key, value và entry có những quy tắc riêng:
+The three methods have different return types because keys, values, and entries have distinct rules:
 
-| Phương thức | Kiểu trả về | Đặc điểm |
+| Method | Return type | Characteristics |
 |---|---|---|
-| sequencedKeySet() | SequencedSet<K> | Tập key duy nhất theo encounter order của map |
-| sequencedValues() | SequencedCollection<V> | Các value theo encounter order; value có thể trùng nhau |
-| sequencedEntrySet() | SequencedSet<Map.Entry<K, V>> | Tập entry theo encounter order; mỗi key xuất hiện tối đa một lần |
+| sequencedKeySet() | SequencedSet<K> | Set of unique keys in the map's encounter order |
+| sequencedValues() | SequencedCollection<V> | Values in encounter order; values may be duplicated |
+| sequencedEntrySet() | SequencedSet<Map.Entry<K, V>> | Set of entries in encounter order; each key appears at most once |
 
-Cả ba phương thức thuộc java.util.SequencedMap, có từ Java 21. Điểm khác biệt so với keySet(), values() và entrySet() là kiểu trả về của các phương thức sequenced thể hiện trực tiếp hợp đồng thứ tự và cho phép gọi các thao tác của SequencedSet hoặc SequencedCollection.
+All three methods belong to java.util.SequencedMap, available since Java 21. The difference from keySet(), values(), and entrySet() is that the return types of the sequenced methods directly express the ordering contract and allow calling operations from SequencedSet or SequencedCollection.
 
-Ba view dùng cùng thứ tự mà map định nghĩa. Nếu map là LinkedHashMap theo thứ tự chèn, chúng phản ánh thứ tự chèn. Nếu map là TreeMap, chúng phản ánh thứ tự key theo comparator. Vì vậy, thứ tự view không phải lúc nào cũng là thứ tự các lệnh put đã được gọi.
+All three views use the same order defined by the map. If the map is a LinkedHashMap in insertion order, they reflect insertion order. If the map is a TreeMap, they reflect key order by comparator. Therefore, the order of the views is not always the order in which put calls were made.
 
-## 2. Lấy và duyệt các view
+## 2. Obtaining and Iterating Over the Views
 
-Ví dụ sau dùng LinkedHashMap để encounter order dễ quan sát:
+The following example uses LinkedHashMap so the encounter order is easy to observe:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -52,13 +52,13 @@ public class SequencedMapViews {
 }
 ~~~
 
-keys và entries là các set nên không có phần tử trùng theo quy tắc của Set. values là một collection, không phải set: nếu nhiều key cùng ánh xạ tới một value, giá trị đó xuất hiện nhiều lần trong view.
+keys and entries are sets, so they contain no duplicate elements according to Set rules. values is a collection, not a set: if multiple keys map to the same value, that value appears multiple times in the view.
 
-Các view cũng có thể duyệt bằng vòng lặp hoặc Stream như những collection thông thường. Thứ tự duyệt là encounter order của map tại thời điểm duyệt.
+The views can also be iterated using a loop or Stream like standard collections. The iteration order is the map's encounter order at the time of iteration.
 
-## 3. Thao tác ở đầu và cuối
+## 3. Operations at the Beginning and End
 
-Do kiểu trả về là sequenced, có thể dùng các phương thức đầu/cuối trên từng view:
+Because the return types are sequenced, you can use first/last methods on each view:
 
 ~~~java
 SequencedSet<String> keys = scores.sequencedKeySet();
@@ -75,7 +75,7 @@ System.out.println(lastValue);
 System.out.println(firstEntry);
 ~~~
 
-Các thao tác xóa ở hai đầu cũng tác động đến map nền:
+Removal operations at both ends also affect the backing map:
 
 ~~~java
 String removedKey = keys.removeFirst();
@@ -83,13 +83,13 @@ Integer removedValue = values.removeLast();
 Map.Entry<String, Integer> removedEntry = entries.removeFirst();
 ~~~
 
-Mỗi lệnh trên xóa phần tử tương ứng khỏi view và xóa ánh xạ liên quan khỏi map. Với sequencedValues(), nếu nhiều entry có cùng value thì removeFirst() hoặc removeLast() xóa ánh xạ tương ứng với lần xuất hiện đầu tiên hoặc cuối cùng của value theo encounter order.
+Each of the statements above removes the corresponding element from the view and deletes the associated mapping from the map. With sequencedValues(), if multiple entries have the same value, removeFirst() or removeLast() removes the mapping corresponding to the first or last occurrence of that value in encounter order.
 
-Các lệnh xóa ở ví dụ là những thao tác riêng biệt. Khi chạy liên tiếp trên cùng một map, mỗi lệnh sẽ nhìn thấy thứ tự và nội dung sau những thay đổi của lệnh trước.
+The removal statements in the example are separate operations. When run sequentially on the same map, each statement sees the order and contents resulting from the previous statement's changes.
 
-## 4. Các view là backed view
+## 4. The Views Are Backed Views
 
-View không phải bản sao độc lập. Có thể giữ một view rồi tiếp tục cập nhật map:
+A view is not an independent copy. You can hold a view and continue updating the map:
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -109,13 +109,13 @@ keys.remove("Binh");
 System.out.println(scores); // {An=9, Chi=10}
 ~~~
 
-Khi thêm hoặc cập nhật ánh xạ qua map, các view phản ánh thay đổi đó. Khi xóa key qua keys, ánh xạ tương ứng bị xóa khỏi scores, và view values cùng entry cũng phản ánh kết quả.
+When inserting or updating a mapping through the map, the views reflect those changes. When removing a key through keys, the corresponding mapping is removed from scores, and the values and entry views reflect the result as well.
 
-Điều này hữu ích khi một phương thức chỉ cần đọc hoặc loại bỏ key, value hay entry theo thứ tự mà không cần nhận hoặc thao tác trực tiếp trên toàn bộ map.
+This is useful when a method only needs to read or remove keys, values, or entries in order without needing to receive or directly manipulate the entire map.
 
-## 5. Đảo thứ tự bằng reversed()
+## 5. Reversing Order with reversed()
 
-Các view sequenced có phương thức reversed(). Phương thức này trả về view theo encounter order ngược và vẫn liên kết với cấu trúc dữ liệu gốc:
+Sequenced views have a reversed() method. This method returns a view in the reverse encounter order and remains linked to the original data structure:
 
 ~~~java
 SequencedSet<String> keys = scores.sequencedKeySet();
@@ -128,9 +128,9 @@ System.out.println(values.reversed());
 System.out.println(entries.reversed());
 ~~~
 
-Với map có thứ tự [An, Binh, Chi], các view đảo lần lượt quan sát key [Chi, Binh, An], value và entry theo thứ tự tương ứng. Không cần sao chép các phần tử sang collection mới chỉ để duyệt ngược.
+For a map with order [An, Binh, Chi], the reversed views observe keys [Chi, Binh, An], values, and entries in the corresponding order. There is no need to copy elements into a new collection just to iterate in reverse.
 
-Map cũng có reversed(). View đảo của map và các view đảo của key, value, entry đều thể hiện cùng một hướng encounter order:
+The map also has reversed(). The reversed view of the map and the reversed views of keys, values, and entries all express the same encounter order direction:
 
 ~~~java
 SequencedMap<String, Integer> reverseMap = scores.reversed();
@@ -140,11 +140,11 @@ System.out.println(reverseMap.sequencedValues());
 System.out.println(reverseMap.sequencedEntrySet());
 ~~~
 
-Vì đây là các view, những thay đổi được hỗ trợ qua view đảo vẫn tác động đến map nền. Hướng đầu/cuối được hiểu theo thứ tự mà view đang công bố.
+Because these are views, supported modifications through a reversed view still affect the backing map. The first/last direction is interpreted according to the order exposed by the view.
 
-## 6. Thay đổi dữ liệu qua map và qua view
+## 6. Modifying Data Through the Map and Through Views
 
-Các view cho phép quan sát và xóa phần tử, nhưng không cung cấp đủ dữ liệu để tạo một ánh xạ mới. Do đó, thao tác thêm phần tử qua các view không được hỗ trợ:
+Views allow observing and removing elements, but do not provide enough data to construct a new mapping. Consequently, adding elements through the views is not supported:
 
 ~~~java
 keys.add("Dung"); // UnsupportedOperationException
@@ -152,20 +152,20 @@ values.add(7);    // UnsupportedOperationException
 entries.add(Map.entry("Dung", 7)); // UnsupportedOperationException
 ~~~
 
-Muốn thêm một ánh xạ, hãy gọi put, putFirst hoặc putLast trên map. Muốn thay value của một key, gọi put(key, newValue):
+To add a mapping, call put, putFirst, or putLast on the map. To replace a key's value, call put(key, newValue):
 
 ~~~java
 scores.putLast("Dung", 7);
 scores.put("An", 10);
 ~~~
 
-Sau các lệnh này, các view đang được giữ sẽ phản ánh nội dung và encounter order mới. Với sequencedEntrySet(), không nên dựa vào Map.Entry.setValue() để thay đổi map vì khả năng hỗ trợ thao tác đó phụ thuộc hợp đồng của entry được trả về. Dùng map.put(key, value) là cách rõ ràng để cập nhật ánh xạ.
+After these statements, any retained views reflect the new contents and encounter order. With sequencedEntrySet(), you should not rely on Map.Entry.setValue() to modify the map because support for that operation depends on the contract of the returned entry. Calling map.put(key, value) is the clear way to update a mapping.
 
-Các thao tác xóa qua view vẫn có thể không được hỗ trợ nếu map nền là map bất biến hoặc view chỉ đọc. Kiểu trả về sequenced không đồng nghĩa với việc map có thể sửa đổi.
+Removal operations through views may still be unsupported if the backing map is an immutable map or a read-only view. A sequenced return type does not imply that the map is modifiable.
 
-## 7. Value trùng nhau và thao tác xóa
+## 7. Duplicate Values and Removal Operations
 
-Một điểm cần chú ý là sequencedValues() là SequencedCollection, không phải SequencedSet. Một map có thể có nhiều key cùng value:
+One point to note is that sequencedValues() is a SequencedCollection, not a SequencedSet. A map can have multiple keys sharing the same value:
 
 ~~~java
 SequencedMap<String, String> states = new LinkedHashMap<>();
@@ -180,32 +180,32 @@ values.removeFirst();
 System.out.println(states); // {job-2=RUNNING, job-3=READY}
 ~~~
 
-removeFirst() loại bỏ lần xuất hiện đầu tiên của READY theo encounter order, tức entry có key job-1. Entry job-3 vẫn còn. Tương tự, removeLast() loại bỏ lần xuất hiện cuối cùng của value được chọn.
+removeFirst() removes the first occurrence of READY in encounter order, namely the entry with key job-1. The job-3 entry remains. Similarly, removeLast() removes the last occurrence of the selected value.
 
-Khi cần biết chính xác key nào sẽ bị xóa, nên thao tác qua sequencedEntrySet() hoặc lấy key ở đầu/cuối rồi gọi map.remove(key). Không nên suy ra key chỉ từ value nếu value có thể trùng.
+When you need to know exactly which key will be removed, operate through sequencedEntrySet() or obtain the key at the beginning/end and call map.remove(key). You should not infer the key solely from a value if values may be duplicated.
 
-## 8. Những lưu ý về thứ tự và trạng thái map
+## 8. Notes on Ordering and Map State
 
-- **Thứ tự phụ thuộc implementation:** LinkedHashMap theo thứ tự chèn, LinkedHashMap cấu hình access-order có thể đổi encounter order sau thao tác truy cập, còn TreeMap sắp xếp theo comparator của key.
-- **View không đóng băng thứ tự:** khi map nền thay đổi, view tiếp tục phản ánh trạng thái mới. Không xem view như snapshot tại thời điểm gọi phương thức.
-- **Không thêm qua view:** key set, values và entry set không thể tự tạo một ánh xạ mới; hãy thêm qua map.
-- **Xóa phụ thuộc khả năng sửa đổi:** map bất biến hoặc view chỉ đọc không hỗ trợ xóa qua view.
-- **Collection rỗng:** các phương thức getFirst() và getLast() của view ném NoSuchElementException nếu view không có phần tử.
-- **Value có thể trùng:** sequencedValues() giữ từng lần xuất hiện theo thứ tự, không loại bỏ value trùng.
+- **Order depends on the implementation:** LinkedHashMap uses insertion order, LinkedHashMap configured with access-order can change encounter order after access operations, and TreeMap sorts by key comparator.
+- **Views do not freeze the order:** when the backing map changes, the view continues to reflect the new state. Do not treat a view as a snapshot at the time the method was called.
+- **No adding through views:** key set, values, and entry set cannot create a new mapping on their own; add through the map.
+- **Removal depends on modifiability:** immutable maps or read-only views do not support removal through views.
+- **Empty collections:** the getFirst() and getLast() methods of a view throw NoSuchElementException if the view has no elements.
+- **Values can duplicate:** sequencedValues() retains each occurrence in order and does not deduplicate values.
 
-Với TreeMap, các view sequenced tuân theo thứ tự comparator. Việc đảo view làm đảo hướng duyệt; nó không biến map thành map theo thứ tự chèn.
+With TreeMap, sequenced views follow comparator order. Reversing a view flips the iteration direction; it does not turn the map into an insertion-order map.
 
-## 9. Chọn view theo mục đích
+## 9. Choosing a View by Purpose
 
-| Mục đích | View phù hợp |
+| Purpose | Appropriate view |
 |---|---|
-| Duyệt hoặc lấy key đầu/cuối | sequencedKeySet() |
-| Duyệt value theo thứ tự, kể cả khi có giá trị trùng | sequencedValues() |
-| Xử lý key và value cùng nhau theo thứ tự | sequencedEntrySet() |
-| Xóa key ở đầu/cuối | sequencedKeySet().removeFirst() hoặc removeLast() |
-| Xóa value ở lần xuất hiện đầu/cuối | sequencedValues().removeFirst() hoặc removeLast() |
-| Xóa ánh xạ đầu/cuối và nhận cả key-value | sequencedEntrySet().removeFirst() hoặc removeLast() |
-| Duyệt ngược | Gọi reversed() trên view hoặc map |
-| Thêm hoặc cập nhật ánh xạ | Gọi put, putFirst hoặc putLast trên map |
+| Iterate over or retrieve the first/last key | sequencedKeySet() |
+| Iterate over values in order, including duplicates | sequencedValues() |
+| Process keys and values together in order | sequencedEntrySet() |
+| Remove the first/last key | sequencedKeySet().removeFirst() or removeLast() |
+| Remove the first/last occurrence of a value | sequencedValues().removeFirst() or removeLast() |
+| Remove the first/last mapping and receive both key and value | sequencedEntrySet().removeFirst() or removeLast() |
+| Iterate in reverse | Call reversed() on the view or map |
+| Insert or update a mapping | Call put, putFirst, or putLast on the map |
 
-Khi một API chỉ cần làm việc với danh sách key, dãy value hoặc tập entry có thứ tự, hãy nhận trực tiếp kiểu view tương ứng. Cách này giữ rõ ý định của mã và tận dụng được các thao tác đầu/cuối mà SequencedMap chuẩn hóa từ Java 21.
+When an API only needs to work with an ordered list of keys, sequence of values, or set of entries, accept the corresponding view type directly. This keeps the code's intent clear and takes advantage of the first/last operations standardized by SequencedMap since Java 21.

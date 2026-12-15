@@ -1,16 +1,16 @@
-# Hợp đồng equals, hashCode và tác động lên tập hợp trong Java
+# The equals and hashCode Contract and Its Impact on Java Collections
 
-> **Phạm vi:** Java 8 — Collection. Bài học giải thích hai phương thức của `Object`, cách Java Collections Framework nhận biết phần tử/khóa tương đương, hậu quả khi vi phạm hợp đồng và những cách thiết kế vẫn đúng trong các JDK hiện hành.
+> **Scope:** Java 8 — Collection. This lesson explains the two `Object` methods, how the Java Collections Framework identifies equivalent elements/keys, consequences of violating the contract, and design practices that remain valid in current JDKs.
 
-## 1. Vì sao hai phương thức này quan trọng?
+## 1. Why Do These Two Methods Matter?
 
-Trong Java, một đối tượng có thể được so sánh theo **cùng tham chiếu** hoặc theo **ý nghĩa bằng nhau**. Hai khái niệm không đồng nhất:
+In Java, objects can be compared by **reference identity** or by **logical equality**. The two concepts are not identical:
 
-- Toán tử `==` trên **hai biến kiểu tham chiếu** kiểm tra chúng trỏ đến **cùng một object** hay không. Với kiểu nguyên thủy, `==` so sánh giá trị nguyên thủy.
-- Phương thức `equals(Object)` kiểm tra **quan hệ bằng nhau do lớp định nghĩa**. Mặc định của `Object.equals` là đồng nhất tham chiếu, nhưng nhiều lớp như `String`, các wrapper và các value object đã ghi đè để so sánh nội dung.
-- Phương thức `hashCode()` trả một số `int` hỗ trợ tổ chức dữ liệu theo hash. Nó **không phải ID duy nhất** và không thể thay thế `equals`.
+- The `==` operator on **two reference-type variables** checks whether they point to **the same object**. On primitive types, `==` compares primitive values.
+- The `equals(Object)` method checks **class-defined equality**. `Object.equals` defaults to reference identity, yet many classes such as `String`, wrappers, and value objects override it to compare contents.
+- The `hashCode()` method returns an `int` supporting hash-based data organization. It is **not a unique ID** and cannot replace `equals`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String first = new String("JAVA");
@@ -21,114 +21,114 @@ System.out.println(first.equals(second));  // true
 System.out.println(first.hashCode() == second.hashCode()); // true
 ~~~
 
-Đây là **đoạn minh họa** trong một phương thức Java, không phải chương trình độc lập. Hai `new String(...)` tạo hai object khác nhau nhưng mang cùng nội dung; `String.equals` so sánh nội dung, vì thế chúng có cùng hash code theo hợp đồng.
+This is an **illustrative snippet** inside a Java method, not a standalone program. The two `new String(...)` calls create two distinct objects carrying the same contents; `String.equals` compares contents, so they have the same hash code per contract.
 
-Tác động trực tiếp: `HashSet` xem hai chuỗi trên là một giá trị logic; `HashMap` xem chúng là **cùng khóa logic**. Nếu dùng lớp tự viết mà không cài đặt `equals` và `hashCode` đúng, những phần tử nhìn như trùng nhau có thể vẫn được lưu thành nhiều mục.
+Direct impact: `HashSet` treats these two strings as a single logical value; `HashMap` treats them as **the same logical key**. If you use a custom class without properly implementing `equals` and `hashCode`, elements that appear duplicate may still be stored as multiple entries.
 
-### 1.1. "Bằng nhau" phải được định nghĩa theo nghiệp vụ
+### 1.1. "Equality" Must Be Defined According to Business Semantics
 
-Ví dụ hai sản phẩm cùng mã SKU và thị trường:
+For example, two products sharing SKU code and market:
 
 ~~~text
 ProductKey("P-01", "VN")
 ProductKey("P-01", "VN")
 ~~~
 
-Nếu nghiệp vụ coi hai cặp dữ liệu này là cùng một khóa, `equals` phải trả `true`, bất kể chúng được tạo bởi hai lần `new`.
+If business logic treats these two pairs of data as the same key, `equals` must return `true`, regardless of whether they were created by two separate `new` calls.
 
-Nhưng nếu đối tượng là **thực thể có vòng đời** mà ID chưa được cấp khi tạo, định nghĩa equality dựa trên ID có thể cần chiến lược riêng. Không có một công thức áp dụng đúng cho mọi domain object: trước tiên chọn **thuộc tính định danh logic**, sau đó mới cài đặt các phương thức.
+However, if an object is an **entity with a lifecycle** whose ID is not assigned upon creation, ID-based equality may require a dedicated strategy. There is no single formula valid for every domain object: first select the **logical identifying attributes**, and only then implement the methods.
 
-## 2. Hợp đồng của Object.equals(Object)
+## 2. The Object.equals(Object) Contract
 
-Các lớp cài đặt `equals` phải tuân thủ những tính chất cơ bản trong Javadoc:
+Classes implementing `equals` must obey the fundamental properties in the Javadoc:
 
-| Tính chất | Quy tắc | Ví dụ |
+| Property | Rule | Example |
 | --- | --- | --- |
-| **Reflexive — phản xạ** | Với đối tượng `x` không null, `x.equals(x)` là `true` | Một mã sản phẩm luôn bằng chính nó |
-| **Symmetric — đối xứng** | `x.equals(y)` và `y.equals(x)` phải cùng kết quả | Không được một chiều đúng, chiều còn lại sai |
-| **Transitive — bắc cầu** | Nếu `x.equals(y)` và `y.equals(z)`, thì `x.equals(z)` | Không được có chuỗi bằng nhau nhưng đầu và cuối khác |
-| **Consistent — nhất quán** | Gọi lại nhiều lần cho kết quả giống nhau khi thông tin liên quan không thay đổi | Không dựa vào đồng hồ ngẫu nhiên |
-| **Non-null** | Với `x` không null, `x.equals(null)` là `false` | Không ném lỗi chỉ vì so sánh với null |
+| **Reflexive** | For non-null `x`, `x.equals(x)` is `true` | A product code always equals itself |
+| **Symmetric** | `x.equals(y)` and `y.equals(x)` must return the same result | One direction cannot be true while the reverse is false |
+| **Transitive** | If `x.equals(y)` and `y.equals(z)`, then `x.equals(z)` | Cannot have an equality chain where start and end differ |
+| **Consistent** | Repeated calls return the same result when relevant data does not change | Do not rely on random clocks |
+| **Non-null** | For non-null `x`, `x.equals(null)` is `false` | Do not throw an error just from comparing against null |
 
-Các quy tắc này phải đúng cho **mọi cặp/triple đối tượng hợp lệ**, không chỉ dữ liệu được dùng trong một test đơn lẻ.
+These rules must hold for **every valid pair/triple of objects**, not only data used in a single unit test.
 
-### 2.1. Đối xứng là lỗi dễ mắc khi có kế thừa
+### 2.1. Symmetry Is an Easy Mistake with Inheritance
 
-Giả sử lớp `Animal` coi mọi object có cùng tên là bằng nhau, còn lớp con `Pet` thêm điều kiện về chủ sở hữu. Nếu `Animal.equals` chấp nhận `instanceof Animal` nhưng `Pet.equals` đòi cùng lớp, ta có thể gặp `a.equals(p) == true` và `p.equals(a) == false`.
+Suppose class `Animal` considers any objects with the same name equal, while subclass `Pet` adds an owner condition. If `Animal.equals` accepts `instanceof Animal` while `Pet.equals` requires the same exact class, you can end up with `a.equals(p) == true` and `p.equals(a) == false`.
 
-Cách xử lý cần được thiết kế có hệ thống:
+Handling this requires systematic design:
 
-1. Ưu tiên **value object bất biến** và có thể đánh dấu `final` nếu muốn mỗi value type có định nghĩa equality riêng, không bị subclass làm thay đổi.
-2. Khi cần kế thừa, xác định rõ liệu các subtype có thể bằng nhau hay không, chọn chiến lược `getClass()` hoặc một thiết kế khác phù hợp và **kiểm thử đối xứng/bắc cầu**.
-3. Tránh tự động thêm trường mới vào `equals` của subclass khi lớp cha cho phép bằng nhau qua `instanceof` mà không xét hợp đồng chung.
+1. Prefer **immutable value objects** and consider marking them `final` if each value type should have its own equality definition not altered by subclasses.
+2. When inheritance is needed, define clearly whether subtypes can equal each other, choose `getClass()` or another suitable design, and **test symmetry/transitivity**.
+3. Avoid blindly adding new fields to a subclass's `equals` when the superclass allows equality via `instanceof` without checking the overall contract.
 
-`getClass() == other.getClass()` và `instanceof` không phải "một đúng, một sai" cho mọi hệ thống; lựa chọn phụ thuộc việc các subtype có cùng mô hình identity hay không. Ví dụ chạy được ở mục 6 dùng lớp `final` để tránh toàn bộ vấn đề kế thừa.
+`getClass() == other.getClass()` and `instanceof` are not "one always right, one always wrong" for every system; the choice depends on whether subtypes share the same identity model. The runnable example in Section 6 uses `final` classes to avoid inheritance issues altogether.
 
-### 2.2. Phương thức đúng là override, không phải overload
+### 2.2. The Right Method Is Override, Not Overload
 
-Chữ ký cần ghi đè:
+Signature to override:
 
 ~~~java
 @Override
 public boolean equals(Object other)
 ~~~
 
-Đây là **chữ ký phương thức minh họa**, không phải chương trình biên dịch riêng lẻ.
+This is an **illustrative method signature**, not a standalone compiling program.
 
-Sai thường gặp:
+Common mistake:
 
 ~~~java
-// Chỉ tạo overload; KHÔNG override Object.equals(Object).
+// Creates only an overload; does NOT override Object.equals(Object).
 public boolean equals(ProductKey other) {
     // ...
     return false;
 }
 ~~~
 
-Khai báo `equals(ProductKey)` không thay thế `Object.equals(Object)`. Collection thường làm việc với tham chiếu kiểu `Object` hoặc API có tham số `Object`, vì thế overload này không đáp ứng hợp đồng.
+Declaring `equals(ProductKey)` does not replace `Object.equals(Object)`. Collections typically work with `Object` references or APIs taking `Object` parameters, so this overload fails to satisfy the contract.
 
-**Thói quen tốt:** luôn viết `@Override` khi định nghĩa `equals` và `hashCode`. Trình biên dịch sẽ giúp phát hiện chữ ký không thực sự ghi đè một phương thức có sẵn.
+**Good habit:** always write `@Override` when defining `equals` and `hashCode`. The compiler will catch signatures that do not actually override an existing method.
 
-## 3. Hợp đồng của Object.hashCode()
+## 3. The Object.hashCode() Contract
 
-Quy tắc căn bản:
+Fundamental rules:
 
-1. **Nhất quán trong cùng một lần chạy**, miễn là những thông tin được dùng bởi `equals` không bị thay đổi, thì các lần gọi `hashCode()` trên cùng một đối tượng phải trả cùng `int`.
-2. **Hai đối tượng bằng nhau theo `equals` phải có cùng hash code**: nếu `a.equals(b) == true` thì bắt buộc `a.hashCode() == b.hashCode()`.
-3. **Hai đối tượng khác nhau theo `equals` không bắt buộc có hash code khác nhau**. Va chạm hash (**collision**) được phép; phân biệt cuối cùng vẫn dựa vào equality.
+1. **Consistent within the same execution:** as long as information used by `equals` is unchanged, repeated calls to `hashCode()` on the same object must return the same `int`.
+2. **Two objects equal under `equals` must have the same hash code:** if `a.equals(b) == true`, then `a.hashCode() == b.hashCode()` is mandatory.
+3. **Two objects unequal under `equals` do not have to have different hash codes.** Hash **collisions** are permitted; final distinction still rests on equality.
 
-Dạng kéo theo cần nhớ:
+Implication to remember:
 
 ~~~text
 a.equals(b) == true
     ==> a.hashCode() == b.hashCode()
 ~~~
 
-**Chiều ngược lại là sai:**
+**The converse is false:**
 
 ~~~text
 a.hashCode() == b.hashCode()
-    KHÔNG suy ra a.equals(b) == true
+    DOES NOT imply a.equals(b) == true
 ~~~
 
-Không cần hash code không trùng, không cần hash code luôn dương và không được xem `hashCode` là một khóa bền vững giữa các tiến trình/JVM. API Java không hứa hash code của một object sẽ như nhau khi chạy lại ứng dụng khác thời điểm.
+Hash codes do not need to be unique, do not need to be positive, and must not be treated as a durable key across processes/JVMs. The Java API does not promise an object's hash code will be identical across different runs of an application.
 
-### 3.1. Vì sao cần cả hai phương thức?
+### 3.1. Why Are Both Methods Needed?
 
-Một hash-based collection như `HashSet` hoặc `HashMap` dùng hash để xác định **vùng tra cứu/nhóm ứng viên**, rồi dùng `equals` khi cần phân biệt các khóa có hash liên quan. Đây là mô hình khái niệm; không phải cam kết về số bucket hay thuật toán nội bộ của mọi JDK.
+A hash-based collection such as `HashSet` or `HashMap` uses the hash to locate a **lookup region / candidate group**, and then uses `equals` when disambiguating keys with related hashes. This is a conceptual model, not a guarantee of bucket count or internal algorithm across all JDKs.
 
-| Tình huống | Kết quả hợp đồng |
+| Situation | Contract Outcome |
 | --- | --- |
-| `equals == true` và `hashCode` giống nhau | Hợp lệ: hai khóa/giá trị tương đương |
-| `equals == false` nhưng `hashCode` giống nhau | Hợp lệ: collision; hai khóa khác nhau vẫn có thể cùng tồn tại |
-| `equals == true` nhưng `hashCode` khác nhau | **Vi phạm**; tìm kiếm và loại trùng theo hash có thể sai |
-| `hashCode` thay đổi sau khi đưa object vào HashSet/HashMap | Có thể khiến `contains/get/remove` không tìm được object |
+| `equals == true` and same `hashCode` | Valid: two equivalent keys/values |
+| `equals == false` yet same `hashCode` | Valid: collision; two distinct keys can coexist |
+| `equals == true` yet different `hashCode` | **Violation**; hash-based lookup and deduplication can fail |
+| `hashCode` changes after inserting object into HashSet/HashMap | Can cause `contains/get/remove` to fail to find the object |
 
-Tối ưu tốc độ tìm kiếm không cho phép phá quy tắc equality. Một hash code "phân tán tốt" giúp hạn chế collision nhưng **không thay thế được việc cài `equals` đúng**.
+Optimizing lookup speed never justifies breaking equality rules. A "well-distributed" hash code reduces collisions, yet **cannot substitute for implementing `equals` correctly**.
 
-### 3.2. Không bắt buộc dùng Objects.hash
+### 3.2. Objects.hash Is Optional
 
-Từ Java 7 đã có:
+Available since Java 7:
 
 ~~~java
 @Override
@@ -137,13 +137,13 @@ public int hashCode() {
 }
 ~~~
 
-Đây là đoạn minh họa cho một lớp có hai trường `sku` và `region`, cần `import java.util.Objects;`. `Objects.hash` thuận tiện và nhất quán với việc so sánh các trường tương ứng.
+This is an illustrative snippet for a class with fields `sku` and `region`, requiring `import java.util.Objects;`. `Objects.hash` is convenient and aligns with comparing the corresponding fields.
 
-Có thể viết `hashCode` bằng công thức thủ công chuẩn hoặc dùng code generation, miễn tuân thủ hợp đồng. Tránh viết hash từ một tập trường trong khi `equals` lại so sánh tập trường khác theo cách làm các object bằng nhau có thể cho hash khác nhau.
+You can write `hashCode` manually with standard formulas or use code generation, provided it obeys the contract. Avoid hashing from one set of fields while `equals` compares a different set in a way that allows equal objects to yield different hashes.
 
-### 3.3. Hash collision không tạo equality
+### 3.3. Hash Collisions Do Not Create Equality
 
-Ví dụ hai đối tượng có hash code cố ý giống nhau:
+Example of two objects intentionally given the same hash code:
 
 ~~~java
 @Override
@@ -152,18 +152,18 @@ public int hashCode() {
 }
 ~~~
 
-Đoạn này là **một phương thức minh họa**. Trả hằng `7` về mặt hình thức **không vi phạm** hợp đồng nếu `equals` đúng, nhưng thường có hiệu năng kém khi dữ liệu lớn vì nhiều đối tượng có cùng hash. Vì thế không nên dùng nó trong production; chỉ hữu ích khi học và kiểm thử xử lý collision.
+This is an **illustrative method**. Returning constant `7` formally **does not violate** the contract if `equals` is correct, yet usually causes poor performance on large datasets because many objects share the same hash. Thus it should not be used in production; it is only useful when learning and testing collision handling.
 
-## 4. Cài equals/hashCode cho value object Java 8
+## 4. Implementing equals/hashCode for a Java 8 Value Object
 
-Với giá trị định danh bằng cặp `sku` và `region`, thiết kế một lớp:
+For a value identified by the pair `sku` and `region`, design a class:
 
-- `final`: tránh subclass thay đổi cách so sánh.
-- Trường `private final`: hạn chế thay đổi trạng thái sau khi thêm vào Set/Map.
-- Constructor xác nhận đầu vào phù hợp; ở đây yêu cầu hai chuỗi khác null.
-- `equals(Object)` so sánh đúng hai trường nghiệp vụ.
-- `hashCode()` tính từ chính hai trường đó.
-- `toString()` chỉ dùng để hiển thị, **không phải** cách định nghĩa equality.
+- `final`: prevents subclasses from altering comparison behavior.
+- `private final` fields: discourages state changes after insertion into a Set/Map.
+- Constructor validates inputs appropriately; here requiring two non-null strings.
+- `equals(Object)` compares the exact two business fields.
+- `hashCode()` computes from those exact same two fields.
+- `toString()` is for display only, **not** how equality is defined.
 
 ~~~java
 import java.util.Objects;
@@ -201,38 +201,38 @@ public final class ProductKey {
 }
 ~~~
 
-Đây là **lớp độc lập có thể biên dịch** khi lưu thành `ProductKey.java`; phần ví dụ có `main` trong mục 10 sử dụng một lớp lồng `ProductKey` tương đương, để chạy trực tiếp bằng một tệp.
+This is a **standalone compilable class** when saved as `ProductKey.java`; the example with `main` in Section 10 uses an equivalent nested `ProductKey` class so it can run directly from a single file.
 
-### 4.1. Vì sao thường chọn final fields?
+### 4.1. Why Often Choose final Fields?
 
-Khi một `ProductKey` được dùng làm khóa `HashMap`, các trường mà `equals`/`hashCode` dựa vào **không được thay đổi trong thời gian nó làm khóa**. Trường `final` kiểu `String` vừa dễ bảo đảm tính này vừa làm đối tượng an toàn hơn khi chia sẻ giữa các thành phần.
+When a `ProductKey` is used as a `HashMap` key, the fields `equals`/`hashCode` depend on **must not change while it serves as a key**. `final` fields of type `String` both help enforce this and make the object safer to share across components.
 
-Tuy nhiên, **`final` không làm mọi object bất biến sâu**. Nếu một trường `final List<String> codes` tham chiếu đến một List còn sửa được, nội dung List có thể đổi và làm thay đổi kết quả equality/hash. Cần cân nhắc defensive copy và immutable collection theo hợp đồng ứng dụng.
+However, **`final` does not make every object deeply immutable**. If a `final List<String> codes` field references a mutable List, the List's contents can change and alter equality/hash results. Consider defensive copies and immutable collections per application contract.
 
-### 4.2. Null và so sánh trường
+### 4.2. Nulls and Field Comparison
 
-Nếu thuộc tính có thể null, dùng `Objects.equals(a, b)` để so sánh an toàn:
+If properties can be null, use `Objects.equals(a, b)` for safe comparison:
 
 ~~~java
 return Objects.equals(this.code, other.code)
         && Objects.equals(this.description, other.description);
 ~~~
 
-Đây là biểu thức minh họa trong `equals`. `Objects.equals(null, null)` trả `true`; `Objects.equals(null, "X")` trả `false`. Với code chính ở trên, constructor đã từ chối null nên có thể gọi `sku.equals` trực tiếp.
+This is an illustrative expression inside `equals`. `Objects.equals(null, null)` returns `true`; `Objects.equals(null, "X")` returns `false`. In the main code above, the constructor rejects null, so `sku.equals` can be called directly.
 
-**Không gọi `x.equals(...)` khi `x` có thể null**: việc đó ném `NullPointerException` trước khi có kết quả so sánh.
+**Do not call `x.equals(...)` when `x` may be null:** that throws `NullPointerException` before producing a comparison result.
 
-### 4.3. Có nên đưa mọi trường vào equals?
+### 4.3. Should Every Field Be Included in equals?
 
-Không nhất thiết. Một `ProductKey` định danh bằng `sku + region` không cần đưa các thuộc tính hiển thị như tên mô tả hay giá đang thay đổi vào equality. Chỉ chọn trường theo **ngữ nghĩa bằng nhau** của value type.
+Not necessarily. A `ProductKey` identified by `sku + region` does not need display attributes like a description label or fluctuating price in equality. Only select fields according to the value type's **equality semantics**.
 
-Nếu cần so sánh mọi thuộc tính như một snapshot, cũng có thể đưa tất cả trường cần thiết vào; lúc đó nên bảo đảm chúng ổn định. Quan trọng là quy tắc phải rõ, nhất quán và được kiểm thử.
+If you need to compare all properties as a snapshot, you can include all necessary fields; in that case ensure they remain stable. What matters is that the rule is clear, consistent, and tested.
 
-## 5. Tác động lên HashSet và HashMap
+## 5. Impact on HashSet and HashMap
 
-### 5.1. HashSet loại phần tử trùng theo equality
+### 5.1. HashSet Deduplicates by Equality
 
-Với `Set<E>`, một phần tử `e` được thêm mới khi không có phần tử đang lưu nào bằng `e` theo hợp đồng `equals`. `HashSet` dùng hash để tổ chức tra cứu nhưng phải tuân thủ quan hệ bằng nhau.
+For `Set<E>`, an element `e` is newly added when no currently stored element equals `e` under the `equals` contract. `HashSet` uses hashes to organize lookup, yet must obey the equality relation.
 
 ~~~java
 Set<ProductKey> products = new HashSet<>();
@@ -242,11 +242,11 @@ boolean second = products.add(new ProductKey("P-01", "VN"));
 // first == true, second == false, products.size() == 1
 ~~~
 
-Đây là **đoạn minh họa** yêu cầu lớp `ProductKey` của mục 4 cùng import `Set`/`HashSet`. Việc gọi `new` hai lần không khiến chúng tự động trở thành hai phần tử khác nhau nếu `equals` xem chúng bằng nhau.
+This is an **illustrative snippet** requiring the `ProductKey` class from Section 4 plus `Set`/`HashSet` imports. Calling `new` twice does not automatically make them two distinct elements if `equals` considers them equal.
 
-Nếu lớp không override `equals`, Object mặc định chỉ xét cùng tham chiếu; hai lần `new ProductKey(...)` lúc đó có thể bị xem là hai phần tử khác nhau. Do đó, lỗi trùng phần tử thường là lỗi **mô hình equality**, không phải lỗi `HashSet`.
+If a class does not override `equals`, default `Object` only checks reference identity; two `new ProductKey(...)` calls would then be treated as two distinct elements. Thus, duplicate-element bugs are usually **equality model bugs**, not `HashSet` bugs.
 
-### 5.2. HashMap thay thế value khi key đã có
+### 5.2. HashMap Replaces the Value When the Key Already Exists
 
 ~~~java
 Map<ProductKey, String> inventory = new HashMap<>();
@@ -259,45 +259,45 @@ String previous =
 // inventory.get(new ProductKey("P-01", "VN")) == "new"
 ~~~
 
-Đây là **đoạn minh họa**. Khi một khóa mới được coi là bằng khóa có sẵn, `put` thay thế value gắn với khóa logic đó; nó không tạo entry thứ hai. `HashMap` vẫn phân biệt các khóa không bằng nhau ngay cả khi xảy ra hash collision.
+This is an **illustrative snippet**. When a new key is considered equal to an existing key, `put` replaces the value associated with that logical key; it does not create a second entry. `HashMap` still distinguishes unequal keys even when hash collisions occur.
 
-**Giới hạn quan trọng:** Không dựa vào thứ tự duyệt của `HashMap`, `HashSet` hay một số lượng bucket cụ thể. Hợp đồng chính ở đây là **quan hệ bằng nhau và ánh xạ khóa → giá trị**.
+**Important limitation:** Do not rely on the iteration order of `HashMap`, `HashSet`, or a specific bucket count. The primary contract here is **equality relation and key → value mapping**.
 
-### 5.3. Chỉ override equals mà quên hashCode
+### 5.3. Overriding equals While Forgetting hashCode
 
-Giả sử hai `ProductKey` được định nghĩa bằng nhau qua `equals` nhưng vẫn giữ `Object.hashCode` gốc. Vì hash mặc định của hai object **không được ràng buộc phải bằng nhau khi ta tùy biến equals**, bộ sưu tập dựa trên hash có thể không phát hiện khóa bằng nhau; `contains`/`get`/`remove` có thể hoạt động không đúng kỳ vọng.
+Suppose two `ProductKey`s are defined as equal via `equals` yet retain the original `Object.hashCode`. Because two objects' default hashes **are not forced to match when you customize `equals`**, hash-based collections can fail to recognize equal keys; `contains`/`get`/`remove` may misbehave.
 
-Quy tắc thực hành: **đã override equals thì phải override hashCode tương thích**. Điều ngược lại không bắt buộc về mặt ngôn ngữ, nhưng cần hiểu rõ lý do thay đổi hash mà không thay đổi equality; trong phần lớn value object, cả hai phương thức đi cùng nhau.
+Practical rule: **if you override `equals`, you must override `hashCode` compatibly**. The reverse is not required by the language, though you should understand why you would alter hashing without altering equality; for most value objects, both methods go together.
 
-### 5.4. Hash collision vẫn xử lý được
+### 5.4. Hash Collisions Are Still Handled Properly
 
-Hai object không bằng nhau nhưng cùng `hashCode` có thể cùng lưu trong `HashSet`. Cơ chế tra cứu cần đối chiếu equality ở những ứng viên liên quan. Vì thế điều kiện:
+Two unequal objects sharing the same `hashCode` can coexist in a `HashSet`. The lookup mechanism checks equality across the relevant candidates. Hence the condition:
 
 ~~~text
 sameHashCode(a, b) == true
 ~~~
 
-**không tương đương** với:
+is **not equivalent** to:
 
 ~~~text
 a.equals(b) == true
 ~~~
 
-Không dùng `hashCode` để thay mã khóa nghiệp vụ, mã định danh duy nhất toàn hệ thống hay fingerprint bảo mật; số `int` có miền hữu hạn nên collision là điều có thể xảy ra.
+Do not use `hashCode` as a substitute for a business key, globally unique identifier, or security fingerprint; `int` has a finite range, so collisions are possible.
 
-## 6. List, Set và Map có hợp đồng bằng nhau khác nhau
+## 6. List, Set, and Map Have Different Equality Contracts
 
-Bản thân giao diện Collection không quy định mọi implementation đều phải so sánh cấu trúc theo cùng một cách. Những giao diện chuyên biệt như `List`, `Set` và `Map` có hợp đồng riêng:
+The `Collection` interface itself does not mandate that all implementations compare structure the same way. Specialized interfaces such as `List`, `Set`, and `Map` each have their own contract:
 
-| Loại | Bằng nhau khi | Hệ quả |
+| Type | Equal When | Consequence |
 | --- | --- | --- |
-| `List` | Cùng số phần tử; từng phần tử ở cùng vị trí tương đương theo `equals` | **Thứ tự có ý nghĩa**, phần tử trùng lặp được phép |
-| `Set` | Cùng số phần tử và chứa các phần tử tương đương | **Thứ tự không quyết định equality** |
-| `Map` | Cùng tập các ánh xạ khóa → value tương đương | **Thứ tự entry không quyết định equality** |
-| `HashSet` / `HashMap` | Tuân thủ hợp đồng của Set/Map và dùng hash trong triển khai | Cần khóa/phần tử có `hashCode` tương thích `equals` |
-| `TreeSet` / `TreeMap` | Dùng thứ tự tự nhiên hoặc Comparator để tổ chức và nhận biết phần tử/khóa | Cần quan hệ `compare(...) == 0` **nhất quán với `equals`** nếu muốn thỏa hợp đồng Set/Map |
+| `List` | Same size; elements at each corresponding position are equal under `equals` | **Order matters**, duplicate elements are allowed |
+| `Set` | Same size and contain equivalent elements | **Order does not determine equality** |
+| `Map` | Same set of equivalent key → value mappings | **Entry order does not determine equality** |
+| `HashSet` / `HashMap` | Follow Set/Map contracts and use hashing internally | Require keys/elements with `hashCode` compatible with `equals` |
+| `TreeSet` / `TreeMap` | Use natural ordering or a Comparator to organize and identify elements/keys | Require `compare(...) == 0` **consistent with `equals`** to satisfy the Set/Map contract |
 
-### 6.1. Danh sách giữ trùng lặp
+### 6.1. Lists Preserve Duplicates
 
 ~~~java
 List<String> list = Arrays.asList("A", "B", "A");
@@ -306,17 +306,17 @@ System.out.println(list.size());        // 3
 System.out.println(list.contains("A")); // true
 ~~~
 
-Đây là **đoạn minh họa**. `List` có thể chứa nhiều phần tử bằng nhau; `contains` kiểm tra sự tồn tại theo equality chứ không buộc tập hợp phải duy nhất.
+This is an **illustrative snippet**. A `List` can hold multiple equal elements; `contains` checks membership by equality rather than enforcing uniqueness.
 
-Hai List:
+Two Lists:
 
 ~~~java
 Arrays.asList("A", "B").equals(Arrays.asList("B", "A"))
 ~~~
 
-trả `false` vì vị trí phần tử khác nhau. Dù cùng chứa hai giá trị `A` và `B`, List có ordering là một phần của hợp đồng equality.
+returns `false` because element positions differ. Although both contain `A` and `B`, `List` includes ordering as part of its equality contract.
 
-### 6.2. Set không phụ thuộc thứ tự phần tử
+### 6.2. Sets Do Not Depend on Element Order
 
 ~~~java
 Set<String> left = new HashSet<>(Arrays.asList("A", "B"));
@@ -325,28 +325,28 @@ Set<String> right = new HashSet<>(Arrays.asList("B", "A"));
 System.out.println(left.equals(right)); // true
 ~~~
 
-Đây là **đoạn minh họa**. Không được từ dòng trên suy ra `HashSet` sẽ in `[A, B]` theo một thứ tự cố định; điều được bảo đảm là tính bằng nhau theo tập phần tử.
+This is an **illustrative snippet**. Do not infer from the lines above that `HashSet` will print `[A, B]` in a fixed order; what is guaranteed is equality by element membership.
 
-### 6.3. Hash của chính tập hợp có ý nghĩa riêng
+### 6.3. A Collection's Own Hash Has Specific Meaning
 
-Hợp đồng `Set.hashCode()` được định nghĩa bằng tổng các hash code của phần tử, với hash của `null` được coi là `0`. `List.hashCode()` dùng cách kết hợp nhạy với thứ tự theo đặc tả. `Map.hashCode()` là tổng hash code của các entry.
+The `Set.hashCode()` contract is defined as the sum of its elements' hash codes, with `null`'s hash defined as `0`. `List.hashCode()` uses an order-sensitive combination per the specification. `Map.hashCode()` is the sum of its entries' hash codes.
 
-Điều này giúp hai Set/Map/List **bằng nhau theo hợp đồng của giao diện** cũng có hash code tương thích. Nhưng nó **không** có nghĩa Set/Map có thể dùng một cách vô tư làm phần tử/khóa trong hash collection rồi tiếp tục bị sửa: nếu nội dung làm hash của chúng thay đổi, vấn đề mutable key vẫn xuất hiện.
+This ensures two Sets/Maps/Lists that are **equal under their interface contract** also have compatible hash codes. However, it does **not** mean a Set/Map can casually be used as an element/key in a hash collection and then continue to be mutated: if contents changing its hash are modified, the mutable-key problem still arises.
 
-## 7. TreeSet/TreeMap: comparator khác hashCode
+## 7. TreeSet/TreeMap: Comparator Differs from hashCode
 
-`TreeSet` và `TreeMap` tổ chức phần tử theo **natural ordering** (`Comparable.compareTo`) hoặc `Comparator.compare`. Chúng **không dựa vào `hashCode` để nhận biết phần tử tương đương**. Đối với TreeSet, hai phần tử được coi trùng từ góc nhìn của cấu trúc khi phép so sánh thứ tự cho kết quả `0`.
+`TreeSet` and `TreeMap` organize elements using **natural ordering** (`Comparable.compareTo`) or `Comparator.compare`. They **do not rely on `hashCode` to identify equivalent elements**. For `TreeSet`, two elements are considered duplicates from the structure's perspective when ordering comparison returns `0`.
 
-Vì hợp đồng của `Set` nói theo `equals`, để TreeSet hoạt động nhất quán với Set, nên bảo đảm:
+Because the `Set` contract speaks in terms of `equals`, for `TreeSet` to behave consistently with `Set`, ensure:
 
 ~~~text
 compare(a, b) == 0
-    tương đương a.equals(b) == true
+    is equivalent to a.equals(b) == true
 ~~~
 
-Nếu so sánh thứ tự và `equals` không nhất quán, TreeSet/TreeMap vẫn có hành vi được xác định theo comparator, nhưng có thể **vi phạm hợp đồng tổng quát của Set/Map**. Không phải lỗi `hashCode`; đây là một quan hệ tương đương khác.
+If ordering comparison and `equals` are inconsistent, `TreeSet`/`TreeMap` still has well-defined behavior under the comparator, yet can **violate the general `Set`/`Map` contract**. That is not a `hashCode` issue; it is a different equivalence relation.
 
-### 7.1. Ví dụ kinh điển: BigDecimal("2.0") và BigDecimal("2.00")
+### 7.1. Classic Example: BigDecimal("2.0") and BigDecimal("2.00")
 
 ~~~java
 BigDecimal a = new BigDecimal("2.0");
@@ -356,7 +356,7 @@ System.out.println(a.equals(b));      // false
 System.out.println(a.compareTo(b));   // 0
 ~~~
 
-Đây là **đoạn minh họa**. `BigDecimal.equals` xét cả giá trị số **và scale**; `compareTo` so sánh giá trị số, nên hai biểu diễn trên bằng nhau về giá trị nhưng khác về `equals`.
+This is an **illustrative snippet**. `BigDecimal.equals` checks both numeric value **and scale**; `compareTo` compares numeric value, so these two representations are numerically equal yet unequal under `equals`.
 
 ~~~java
 Set<BigDecimal> hashed = new HashSet<>();
@@ -371,11 +371,11 @@ sorted.add(new BigDecimal("2.00"));
 // sorted.size() == 1
 ~~~
 
-Với `HashSet`, `equals` là `false` nên hai phần tử riêng biệt được giữ. Với `TreeSet`, `compareTo` trả `0` nên lần thêm thứ hai không tạo phần tử mới. Đây là tình huống minh họa sự không nhất quán nổi tiếng của natural ordering `BigDecimal` với `equals`.
+With `HashSet`, `equals` is `false`, so two separate elements are kept. With `TreeSet`, `compareTo` returns `0`, so the second insertion does not create a new element. This illustrates the well-known inconsistency between `BigDecimal`'s natural ordering and `equals`.
 
-**Không viết**: "TreeSet loại trùng bằng hashCode". `hashCode` không phải tiêu chí tương đương của TreeSet.
+**Do not write**: "TreeSet deduplicates using hashCode". `hashCode` is not `TreeSet`'s equivalence criterion.
 
-### 7.2. Comparator theo chiều dài có thể làm mất giá trị khác nhau
+### 7.2. A Comparator by Length Can Drop Distinct Values
 
 ~~~java
 Set<String> byLength = new TreeSet<>(
@@ -383,10 +383,10 @@ Set<String> byLength = new TreeSet<>(
 byLength.add("ab");
 byLength.add("cd");
 
-// size == 1, vì compare("ab","cd") == 0.
+// size == 1, because compare("ab","cd") == 0.
 ~~~
 
-Đây là **đoạn minh họa**. Theo `String.equals`, `"ab"` khác `"cd"`; comparator chỉ so sánh độ dài xem chúng là bằng nhau. Nếu mục đích là sắp xếp theo độ dài **nhưng vẫn giữ các chuỗi khác nhau**, phải có tie-breaker phù hợp:
+This is an **illustrative snippet**. Under `String.equals`, `"ab"` differs from `"cd"`; the comparator only compares length and treats them as equal. If the goal is sorting by length **while keeping distinct strings**, add an appropriate tie-breaker:
 
 ~~~java
 Comparator<String> lengthThenText =
@@ -398,13 +398,13 @@ fixed.add("ab");
 fixed.add("cd"); // size == 2.
 ~~~
 
-Đoạn này là **minh họa Java 8**. Quan hệ `compare(a,b)==0` của comparator mới tương ứng với hai chuỗi bằng nhau theo `String.equals` (với đầu vào String không null).
+This snippet is a **Java 8 illustration**. The `compare(a,b)==0` relation of the new comparator matches two strings being equal under `String.equals` (for non-null String inputs).
 
-## 8. Đừng thay đổi trạng thái tham gia equals/hashCode khi đang lưu trong Set/Map
+## 8. Do Not Mutate State Participating in equals/hashCode While Stored in a Set/Map
 
-### 8.1. Vấn đề mutable key
+### 8.1. The Mutable Key Problem
 
-Ví dụ một object có trường `code` có thể đổi:
+Example of an object with a mutable `code` field:
 
 ~~~java
 final class MutableKey {
@@ -427,39 +427,39 @@ final class MutableKey {
 }
 ~~~
 
-Đây là **lớp minh họa**, cần import `java.util.Objects` và nằm trong file thích hợp. Hai phương thức có vẻ tương thích ngay tại thời điểm đối tượng không bị sửa. Nhưng hãy xem:
+This is an **illustrative class**, requiring `import java.util.Objects` and placement in a suitable file. Both methods look compatible as long as the object is not mutated. Now look:
 
 ~~~java
 MutableKey key = new MutableKey("A");
 Set<MutableKey> keys = new HashSet<>();
 keys.add(key);
 
-key.code = "B"; // THAY ĐỔI trường tham gia hash/equality.
+key.code = "B"; // MUTATES field participating in hash/equality.
 
 boolean found = keys.contains(key);
 ~~~
 
-Mã trên **không còn bảo đảm `found == true`**. Khi object đang nằm trong HashSet mà hash code của nó bị đổi, cấu trúc nội bộ không tự chuyển phần tử sang vị trí mới. `contains` hoặc `remove` có thể thất bại, thậm chí object cũ vẫn tồn tại khi duyệt tập hợp.
+The code above **no longer guarantees `found == true`**. When an object resides in a `HashSet` and its hash code changes, the internal structure does not automatically move the element to a new position. `contains` or `remove` can fail, and the old object can even remain present when iterating the set.
 
-Tương tự, thay đổi trạng thái của **khóa HashMap** có thể làm `map.get(key)` trả `null` dù entry vẫn tồn tại. Không dựa vào việc một thử nghiệm nhỏ có vẻ chạy đúng: theo Javadoc của Set/Map, hậu quả thay đổi thông tin dùng để so sánh phần tử/khóa khi nó đang ở trong cấu trúc không được bảo đảm.
+Similarly, mutating the state of a **`HashMap` key** can make `map.get(key)` return `null` even though the entry still exists. Do not rely on a small experiment appearing to work: per the Set/Map Javadoc, the consequences of mutating fields used for element/key comparison while inside the structure are unspecified.
 
-### 8.2. Giải pháp
+### 8.2. Solutions
 
-- Ưu tiên khóa **immutable value object**, các trường dùng trong `equals`/`hashCode` không thay đổi.
-- Nếu cần cập nhật một giá trị định danh logic, **remove bằng khóa cũ trước**, tạo khóa mới rồi add/put lại; chỉ thực hiện khi các điều kiện giao dịch và cạnh tranh được kiểm soát.
-- Không đưa list/map/set mutable làm một phần của khóa trừ khi có thiết kế đóng băng dữ liệu hợp lệ.
-- Với ORM/entity, cần cân nhắc ID do cơ sở dữ liệu cấp sau khi persist; tránh xây hash từ một ID thay đổi từ `null` sang có giá trị trong lúc entity đã được dùng làm khóa.
-- Đừng dùng `System.identityHashCode` như một "cách sửa" khi domain mong muốn bằng nhau theo nội dung; nó có ý nghĩa khác.
+- Prefer **immutable value object** keys whose `equals`/`hashCode` fields never change.
+- If a logical identifier must be updated, **remove using the old key first**, create a new key, and add/put again; do so only when transactional and concurrency conditions are controlled.
+- Do not include mutable lists/maps/sets as part of a key unless there is a valid data-freezing design.
+- For ORM/entities, consider database-assigned IDs assigned after persisting; avoid hashing on an ID that transitions from `null` to a value while the entity is already used as a key.
+- Do not use `System.identityHashCode` as a "fix" when domain logic expects content equality; it has a different meaning.
 
-### 8.3. HashMap với key bất biến nhưng value thay đổi
+### 8.3. HashMap with Immutable Keys and Mutable Values
 
-Thay đổi **value** của một entry HashMap là nghiệp vụ bình thường, bởi map tổ chức lookup theo **key**, không phải `value.hashCode()`. Ví dụ `map.put(existingKey, newValue)` là thao tác hợp lệ. Cần phân biệt nó với việc sửa các trường làm **key.hashCode()` thay đổi.
+Changing the **value** of a `HashMap` entry is normal business usage, because a map organizes lookups by **key**, not `value.hashCode()`. For example, `map.put(existingKey, newValue)` is a valid operation. Distinguish that from mutating fields that alter **`key.hashCode()`**.
 
-## 9. Stream.distinct, Collectors.toSet và groupingBy liên quan thế nào?
+## 9. How Do Stream.distinct, Collectors.toSet, and groupingBy Relate?
 
-### 9.1. distinct() định nghĩa duy nhất qua equals
+### 9.1. distinct() Defines Uniqueness via equals
 
-`Stream.distinct()` là thao tác loại phần tử trùng theo `Object.equals(Object)`. Với stream **ordered**, nếu có nhiều phần tử bằng nhau, kết quả ổn định giữ **phần tử xuất hiện đầu tiên trong encounter order**. Với stream unordered, không có bảo đảm phải giữ đại diện nào nếu nhiều object khác nhau nhưng equals bằng nhau.
+`Stream.distinct()` removes duplicate elements according to `Object.equals(Object)`. For **ordered** streams, when multiple equal elements exist, the result stably retains **the first occurrence in encounter order**. For unordered streams, there is no guarantee which representative is kept when distinct objects compare equal.
 
 ~~~java
 List<String> values = Arrays.asList("x", "y", "x", "z");
@@ -470,7 +470,7 @@ List<String> unique = values.stream()
 // unique = [x, y, z]
 ~~~
 
-Đây là đoạn minh họa. Việc loại trùng là **ngữ nghĩa của equals**; không được coi hashCode có thể dùng thay cho equals trong phép phân biệt.
+This is an illustrative snippet. Deduplication uses **`equals` semantics**; `hashCode` must never be treated as a substitute for `equals` in disambiguation.
 
 ### 9.2. Collectors.toSet()
 
@@ -479,24 +479,24 @@ Set<ProductKey> uniqueProducts = products.stream()
         .collect(Collectors.toSet());
 ~~~
 
-Đây là đoạn minh họa, giả định `products` là một collection các `ProductKey`. Collector trả Set với hợp đồng loại trùng theo equality. **Không** dựa vào kiểu Set cụ thể, độ sửa được, serialization hoặc thứ tự duyệt của kết quả; `Collectors.toSet()` là **unordered collector**.
+This is an illustrative snippet assuming `products` is a collection of `ProductKey`. The collector returns a Set with deduplication by equality. **Do not** rely on concrete Set type, mutability, serializability, or iteration order of the result; `Collectors.toSet()` is an **unordered collector**.
 
-Sự khác nhau với `distinct().collect(toList())`: trường hợp sau trả **List** vẫn giữ thứ tự xuất hiện của các phần tử đầu tiên nếu nguồn ordered, còn `toSet` không hứa thứ tự duyệt.
+Difference from `distinct().collect(toList())`: the latter returns a **List** preserving encounter order of first occurrences when the source is ordered, whereas `toSet` promises no iteration order.
 
-### 9.3. groupingBy dùng Map key
+### 9.3. groupingBy Uses Map Keys
 
 ~~~java
 Map<String, List<ProductKey>> byRegion = products.stream()
         .collect(Collectors.groupingBy(ProductKey::getRegion));
 ~~~
 
-Đây là **đoạn minh họa** yêu cầu `ProductKey` có getter `getRegion()` (ví dụ lớp ở mục 4 chưa khai báo getter) và import `Collectors`/`Map`/`List`. `groupingBy` dùng kết quả classifier làm khóa Map; equality/hashCode của loại khóa quyết định phần tử nào được gom về cùng nhóm, theo Map được tạo.
+This is an **illustrative snippet** requiring `ProductKey` to have a `getRegion()` getter (the class in Section 4 did not declare getters) and importing `Collectors`/`Map`/`List`. `groupingBy` uses the classifier result as the Map key; the key type's equality/hashCode determines which elements are grouped together in the resulting Map.
 
-Một classifier tạo **key object mới cho mỗi phần tử** vẫn nhóm đúng nếu các key object có `equals/hashCode` đúng. Nếu không, cùng giá trị logic có thể bị chia thành những khóa khác nhau. Với `groupingByConcurrent`, nguyên lý tương đương khóa vẫn áp dụng trong một ConcurrentMap nhưng có thêm những quy tắc về đồng thời/ordering.
+A classifier creating a **new key object for each element** still groups properly if the key objects have correct `equals/hashCode`. Otherwise, the same logical value can get split across separate keys. With `groupingByConcurrent`, the same key-equivalence principle applies in a `ConcurrentMap`, along with additional concurrency/ordering rules.
 
-## 10. Chương trình Java 8 đầy đủ và stdout có thể kiểm chứng
+## 10. Complete Java 8 Program and Verifiable Stdout
 
-Lưu toàn bộ chương trình sau thành **EqualityCollectionsDemo.java**. Mã dùng API có từ Java 8, không in thứ tự duyệt của HashSet/HashMap và không dựa vào một số hash code cụ thể của JVM.
+Save the entire program below as **EqualityCollectionsDemo.java**. The code uses Java 8 APIs, avoids printing HashSet/HashMap iteration order, and does not rely on any specific JVM hash code values.
 
 ~~~java
 import java.math.BigDecimal;
@@ -564,7 +564,7 @@ public final class EqualityCollectionsDemo {
 
         @Override
         public int hashCode() {
-            return 7; // Cố ý tạo collision để minh họa.
+            return 7; // Intentionally create collisions for illustration.
         }
     }
 
@@ -636,14 +636,14 @@ public final class EqualityCollectionsDemo {
 }
 ~~~
 
-Lệnh trên **JDK 17+** với mức ngôn ngữ và API **Java 8**:
+Command on **JDK 17+** targeting **Java 8** language level and API:
 
 ~~~bash
 javac --release 8 EqualityCollectionsDemo.java
 java EqualityCollectionsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 same reference = false
@@ -668,22 +668,22 @@ set equality = true
 list equality = false
 ~~~
 
-### 10.1. Kiểm tra từng nhóm kết quả
+### 10.1. Checking Each Result Group
 
-1. `a` và `b` là hai object khác nhau (`== false`), nhưng cùng `sku`/`region` nên `equals true` và có hash code bằng nhau.
-2. `List` vẫn giữ ba phần tử, gồm cả hai object bằng nhau; `contains` nhận diện một object mới có giá trị logic tương đương.
-3. `HashSet` chỉ giữ hai khóa logic `P1@VN` và `P1@SG`, không quan tâm chúng được tạo mấy lần.
-4. `HashMap.put(a, "old")` trả `null` vì chưa có key; `put(b, "new")` trả `"old"` và thay value của cùng key logic. Kích thước Map vẫn bằng `1`.
-5. Ba object `CollidingKey` có hash code cùng bằng `7` nhưng ID `1` và `2` khác nhau; Set giữ **hai** phần tử logic. Lần thêm ID `1` thứ hai là trùng.
-6. `BigDecimal("2.0")` và `BigDecimal("2.00")` không bằng nhau theo `equals` nhưng `compareTo == 0`; vì vậy `HashSet` có hai phần tử còn `TreeSet` chỉ có một.
-7. `Stream.distinct()` giữ đại diện xuất hiện đầu tiên của nhóm bằng nhau trong ordered stream, rồi trả List có hai giá trị `[P1@VN, P1@SG]`.
-8. Hai Set cùng nội dung thì bằng nhau dù thứ tự tạo khác; hai List đảo vị trí phần tử thì không bằng nhau.
+1. `a` and `b` are two distinct objects (`== false`), yet share `sku`/`region` so `equals` is `true` and their hash codes match.
+2. `List` keeps all three elements, including two equal objects; `contains` recognizes a new object with equivalent logical value.
+3. `HashSet` keeps only the two logical keys `P1@VN` and `P1@SG`, regardless of how many times they were instantiated.
+4. `HashMap.put(a, "old")` returns `null` because the key is absent; `put(b, "new")` returns `"old"` and replaces the value of the same logical key. Map size stays `1`.
+5. Three `CollidingKey` objects all share hash code `7` yet have distinct IDs `1` and `2`; the Set keeps **two** logical elements. The second insertion of ID `1` is a duplicate.
+6. `BigDecimal("2.0")` and `BigDecimal("2.00")` are unequal under `equals` yet `compareTo == 0`; hence `HashSet` holds two elements while `TreeSet` holds only one.
+7. `Stream.distinct()` preserves the first-appearing representative of each equal group in the ordered stream, returning a List of two values `[P1@VN, P1@SG]`.
+8. Two Sets with the same contents are equal despite different insertion orders; two Lists with swapped positions are not equal.
 
-## 11. Các trường hợp nâng cao vẫn quan trọng
+## 11. Advanced Cases That Still Matter
 
-### 11.1. Trường array: cần Arrays.equals/hashCode
+### 11.1. Array Fields: Require Arrays.equals/hashCode
 
-Mảng trong Java **không override `Object.equals` để so sánh nội dung**. Hai mảng có các phần tử giống hệt nhau vẫn có thể `arrayA.equals(arrayB) == false` nếu là hai instance.
+Arrays in Java **do not override `Object.equals` to compare contents**. Two arrays with identical elements still yield `arrayA.equals(arrayB) == false` if they are different instances.
 
 ~~~java
 byte[] a = {1, 2, 3};
@@ -693,118 +693,118 @@ System.out.println(a.equals(b));          // false
 System.out.println(Arrays.equals(a, b));  // true
 ~~~
 
-Đây là **đoạn minh họa** với import `java.util.Arrays`.
+This is an **illustrative snippet** with `import java.util.Arrays`.
 
-Nếu value object có trường mảng, dùng `Arrays.equals` với mảng một chiều phù hợp và `Arrays.hashCode` cho chính trường đó. Với mảng chứa mảng, cân nhắc `Arrays.deepEquals` và `Arrays.deepHashCode`. `Objects.equals(arrayA, arrayB)` **không thay thế** `Arrays.equals` trong tình huống cần so nội dung mảng.
+If a value object has an array field, use `Arrays.equals` for 1D arrays and `Arrays.hashCode` for that field. For nested arrays, consider `Arrays.deepEquals` and `Arrays.deepHashCode`. `Objects.equals(arrayA, arrayB)` **does not replace** `Arrays.equals` when array content comparison is needed.
 
-Cần defensive copy khi nhận/trả mảng nếu muốn value object thực sự bất biến; nếu không, caller có thể thay dữ liệu byte sau khi object đã được đưa vào Set/Map.
+Defensive copies are required when accepting/returning arrays if the value object must be truly immutable; otherwise callers can mutate byte data after the object has been placed in a Set/Map.
 
-### 11.2. BigDecimal: chuẩn hóa theo nhu cầu domain
+### 11.2. BigDecimal: Normalize According to Domain Needs
 
-Nếu nghiệp vụ cần coi `2.0` và `2.00` là cùng giá trị số, phải quyết định cách chuẩn hóa hoặc định nghĩa key phù hợp (ví dụ dùng quy tắc scale cố định). Không tùy tiện sửa `BigDecimal.equals` vì đây là lớp thư viện không thể ghi đè. Cần nhớ `BigDecimal.stripTrailingZeros` có thể thay scale và cách biểu diễn; kiểm tra kỹ nếu quy tắc equality có ý nghĩa kế toán hoặc hiển thị.
+If business logic needs `2.0` and `2.00` to represent the same numeric value, decide how to normalize or define a suitable key (e.g., using a fixed scale rule). You cannot arbitrarily modify `BigDecimal.equals` since it is a library class that cannot be overridden. Keep in mind `BigDecimal.stripTrailingZeros` can alter scale and representation; check carefully if equality rules affect accounting or display.
 
-### 11.3. Enum và kiểu bất biến
+### 11.3. Enums and Immutable Types
 
-Enum có danh tính instance được Java kiểm soát; `EnumSet` và `EnumMap` là các cấu trúc chuyên dụng hiệu quả khi phần tử/khóa là enum. Chúng không yêu cầu tự viết equals/hashCode cho từng enum constant.
+Enum instance identity is managed by Java; `EnumSet` and `EnumMap` are efficient specialized structures when elements/keys are enums. They do not require manually writing equals/hashCode per enum constant.
 
-Với các value type bất biến như `String`, `Integer`, `UUID` hoặc một lớp định danh được thiết kế đúng, dùng làm khóa Set/Map thường dễ bảo trì hơn so với một entity có nhiều trường biến đổi.
+With immutable value types such as `String`, `Integer`, `UUID`, or a properly designed identifier class, using them as Set/Map keys is usually far easier to maintain than an entity with many mutable fields.
 
-### 11.4. Record từ Java 16 (không thuộc cú pháp Java 8)
+### 11.4. Records Since Java 16 (Not Part of Java 8 Syntax)
 
-Ở Java 16+, `record` đã là tính năng chính thức, có cách tạo `equals`, `hashCode` và `toString` dựa trên các thành phần record. Ví dụ **chỉ dành cho Java 16+**:
+In Java 16+, `record` is an official language feature that generates `equals`, `hashCode`, and `toString` based on record components. Example **for Java 16+ only**:
 
 ~~~java
 record ProductKey(String sku, String region) {}
 ~~~
 
-Record thích hợp cho nhiều value object, nhưng **không tự bất biến sâu** nếu một thành phần tham chiếu đến object mutable. Ngoài ra, equality của record có ngữ nghĩa do các record component quyết định; không phải mọi domain entity đều nên chuyển thành record.
+Records fit many value objects, yet **are not automatically deeply immutable** if a component references a mutable object. In addition, a record's equality semantics are determined by all record components; not every domain entity should be turned into a record.
 
-**Mã runnable trong mục 10 không dùng record**, vì module đặt mục tiêu tương thích API/cú pháp Java 8.
+**The runnable code in Section 10 does not use records**, because the module targets Java 8 API/syntax compatibility.
 
-### 11.5. IdentityHashMap là trường hợp chuyên biệt
+### 11.5. IdentityHashMap Is a Specialized Case
 
-`IdentityHashMap` so sánh key bằng `==` thay vì `equals` và dùng ngữ nghĩa identity thay cho hợp đồng thông thường của `Map`. Nó phục vụ một số bài toán chuyên biệt như theo dõi object identity trong thuật toán đồ thị/serialization hoặc quản lý đối tượng đã đi qua.
+`IdentityHashMap` compares keys using `==` instead of `equals` and uses identity semantics rather than the standard `Map` contract. It serves specialized tasks such as tracking object identity in graph/serialization algorithms or managing visited objects.
 
-**Không dùng IdentityHashMap chỉ để né việc viết equals/hashCode** nếu ý định nghiệp vụ là tra cứu theo giá trị. Đó sẽ là một thay đổi ngữ nghĩa, không phải sửa lỗi.
+**Do not use IdentityHashMap merely to avoid writing equals/hashCode** when business intent is value-based lookup. That would change semantics rather than fix a bug.
 
-## 12. Các lỗi phổ biến và cách phòng tránh
+## 12. Common Mistakes and How to Avoid Them
 
-### Lỗi 1 — Override equals nhưng quên hashCode
+### Mistake 1 — Overriding equals While Forgetting hashCode
 
-Hai object bằng nhau trả hash khác nhau, khiến HashSet/HashMap có thể không nhận diện cùng khóa. **Sửa:** cài cả hai, sử dụng trường nhất quán và test.
+Two equal objects return different hashes, causing HashSet/HashMap to fail to recognize the same key. **Fix:** implement both using consistent fields, and test.
 
-### Lỗi 2 — So sánh bằng == khi muốn so nội dung String
+### Mistake 2 — Comparing with == When Intending String Content Comparison
 
-`a == b` kiểm tra identity, không kiểm tra nội dung. **Sửa:** `Objects.equals(a,b)` hoặc `a.equals(b)` khi biết `a` không null.
+`a == b` checks identity, not content. **Fix:** `Objects.equals(a,b)` or `a.equals(b)` when `a` is known non-null.
 
-### Lỗi 3 — Thay equals bằng hashCode
+### Mistake 3 — Replacing equals with hashCode
 
-Hash collision được phép. **Sửa:** định nghĩa equality và không kết luận chỉ từ cùng hash.
+Hash collisions are legal. **Fix:** define equality properly and never draw conclusions solely from matching hashes.
 
-### Lỗi 4 — Cài equals(ProductKey) thay vì equals(Object)
+### Mistake 4 — Implementing equals(ProductKey) Instead of equals(Object)
 
-Đó là overload, không phải override. **Sửa:** dùng `@Override public boolean equals(Object other)`.
+That is an overload, not an override. **Fix:** use `@Override public boolean equals(Object other)`.
 
-### Lỗi 5 — Vi phạm đối xứng/bắc cầu khi có kế thừa
+### Mistake 5 — Violating Symmetry/Transitivity Under Inheritance
 
-Lớp cha và lớp con dùng tập trường khác nhau hoặc điều kiện so kiểu mâu thuẫn. **Sửa:** thiết kế equality tổng thể, ưu tiên final value type khi phù hợp, test các cặp/triple subtype.
+Superclass and subclass use different field sets or conflicting type checks. **Fix:** design equality holistically, prefer final value types where suitable, and test subtype pairs/triples.
 
-### Lỗi 6 — Sửa khóa sau khi put hoặc phần tử sau khi add
+### Mistake 6 — Mutating a Key After put or an Element After add
 
-Thay trường tạo hash/equality sau khi đưa vào HashMap/HashSet phá giả định cấu trúc. **Sửa:** key bất biến hoặc remove/reinsert có kiểm soát.
+Changing fields participating in hash/equality after inserting into HashMap/HashSet breaks structural assumptions. **Fix:** immutable keys or controlled remove/reinsert.
 
-### Lỗi 7 — Dùng Comparator không nhất quán với equals
+### Mistake 7 — Using a Comparator Inconsistent with equals
 
-`TreeSet` có thể coi hai object không bằng nhau là một phần tử hoặc ngược lại. **Sửa:** thêm tie-breaker phù hợp nếu muốn comparator biểu diễn cùng quan hệ bằng nhau.
+`TreeSet` may treat two unequal objects as one element or vice versa. **Fix:** add an appropriate tie-breaker if the comparator should express the same equality relation.
 
-### Lỗi 8 — Mong List tự loại trùng
+### Mistake 8 — Expecting List to Deduplicate Automatically
 
-`List` cho phép trùng lặp. **Sửa:** dùng `Set` nếu cần tính duy nhất hoặc `distinct` nếu vẫn cần List của các phần tử riêng biệt theo thứ tự.
+`List` allows duplicates. **Fix:** use `Set` when uniqueness is needed, or `distinct` if you still need an ordered List of unique elements.
 
-### Lỗi 9 — Mong HashSet/HashMap có thứ tự cố định
+### Mistake 9 — Expecting HashSet/HashMap to Have a Fixed Order
 
-Hash-based collection không hứa thứ tự duyệt. **Sửa:** nếu cần trật tự đưa vào, xét `LinkedHashSet`/`LinkedHashMap` theo hợp đồng; nếu cần sắp xếp theo khóa, xét `TreeSet`/`TreeMap` với comparator phù hợp.
+Hash-based collections do not promise iteration order. **Fix:** if insertion order is needed, consider `LinkedHashSet`/`LinkedHashMap` per contract; if sorted key order is needed, consider `TreeSet`/`TreeMap` with a suitable comparator.
 
-### Lỗi 10 — So sánh mảng bằng Object.equals
+### Mistake 10 — Comparing Arrays with Object.equals
 
-Hai mảng có cùng nội dung có thể bị coi khác. **Sửa:** `Arrays.equals/hashCode` hoặc deep variants khi phù hợp.
+Two arrays with identical contents may be treated as unequal. **Fix:** `Arrays.equals/hashCode` or deep variants when appropriate.
 
-### Lỗi 11 — Dùng thuộc tính luôn thay đổi để tính hash của entity
+### Mistake 11 — Using Volatile Attributes to Hash an Entity
 
-Ví dụ status, nhãn hiển thị hoặc thời gian cập nhật thay đổi có thể làm lookup sai. **Sửa:** chọn identity logic ổn định hoặc tách value key khỏi entity.
+For instance, status, display labels, or update timestamps changing can break lookups. **Fix:** choose a stable logical identity or separate a value key from the entity.
 
-### Lỗi 12 — Cho rằng final field bảo đảm bất biến sâu
+### Mistake 12 — Assuming final Fields Guarantee Deep Immutability
 
-`final List<String>` vẫn trỏ đến List mutable. **Sửa:** sao chép phòng vệ, immutable types hoặc tách dữ liệu mutable khỏi equality.
+`final List<String>` still points to a mutable List. **Fix:** defensive copies, immutable types, or excluding mutable data from equality.
 
-### Lỗi 13 — HashCode dùng cho security hay ID bền vững
+### Mistake 13 — Using hashCode for Security or Durable IDs
 
-`hashCode()` là số `int` phục vụ cấu trúc dữ liệu, không phải cryptographic hash hay ID duy nhất. **Sửa:** dùng UUID/ID domain hoặc thuật toán băm chuyên dụng phù hợp mục đích.
+`hashCode()` is an `int` for data structures, not a cryptographic hash or unique ID. **Fix:** use UUIDs/domain IDs or dedicated hashing algorithms suited to the purpose.
 
-### Lỗi 14 — Dùng test thiếu tình huống biên
+### Mistake 14 — Using Tests Without Edge Cases
 
-Test chỉ `a.equals(a)` mà không test null, cùng giá trị khác instance, collision, kế thừa, mutation và container. **Sửa:** xem checklist mục 13.
+Testing only `a.equals(a)` without testing null, equal-value distinct instances, collisions, inheritance, mutation, and containers. **Fix:** see checklist in Section 13.
 
-## 13. Checklist và cách kiểm thử
+## 13. Checklist and Testing Approach
 
-Với một value object `Key` bất biến, có thể xây test theo các nhóm:
+For an immutable value object `Key`, you can structure tests into these groups:
 
-1. **Reflexive:** `a.equals(a)` đúng.
+1. **Reflexive:** `a.equals(a)` is true.
 2. **Symmetric:** `a.equals(b) == b.equals(a)`.
-3. **Transitive:** nếu `a` bằng `b` và `b` bằng `c` thì `a` bằng `c`.
-4. **Consistent:** kết quả như nhau khi dữ liệu liên quan không thay đổi.
+3. **Transitive:** if `a` equals `b` and `b` equals `c`, then `a` equals `c`.
+4. **Consistent:** identical results when relevant data does not change.
 5. **Null:** `!a.equals(null)`.
-6. **Hash agreement:** nếu `a.equals(b)` thì hai hash code bằng nhau.
-7. **Collision tolerance:** object khác nhau nhưng cùng hash vẫn được Set/Map phân biệt.
-8. **HashSet:** add hai instance bằng nhau chỉ tăng size một lần; `contains(new Key(...))` đúng.
-9. **HashMap:** put key bằng nhau thay value; `get` với instance tương đương trả đúng.
-10. **Ordering:** TreeSet comparator phải nhất quán equality nếu ứng dụng yêu cầu hợp đồng Set; test ít nhất một cặp cùng trọng số sort nhưng khác identity.
-11. **Stability:** key không bị sửa phần tham gia hash/equality sau khi được đưa vào collection.
-12. **Array/null fields:** so sánh đúng kiểu dữ liệu, tránh NPE, dùng `Arrays.equals` hoặc `Objects.equals` khi cần.
-13. **Stream:** `distinct()`/`Collectors.toSet()` cho số phần tử logic hợp lý; không phụ thuộc thứ tự Set.
-14. **Hiệu năng:** nếu nhiều hash collision, vẫn đúng kết quả nhưng có thể chậm; tối ưu hash sau khi xác nhận correctness.
+6. **Hash agreement:** if `a.equals(b)`, then both hash codes match.
+7. **Collision tolerance:** unequal objects sharing a hash remain distinguished by Set/Map.
+8. **HashSet:** adding two equal instances increments size once; `contains(new Key(...))` succeeds.
+9. **HashMap:** putting an equal key replaces value; `get` with an equivalent instance returns the right value.
+10. **Ordering:** TreeSet comparator must be consistent with equality if the application expects the Set contract; test at least one pair with equal sort weight yet distinct identity.
+11. **Stability:** key parts participating in hash/equality are not mutated after insertion into a collection.
+12. **Array/null fields:** compare according to data type, avoid NPE, use `Arrays.equals` or `Objects.equals` as needed.
+13. **Stream:** `distinct()`/`Collectors.toSet()` yield sensible logical element counts; do not rely on Set order.
+14. **Performance:** under heavy hash collisions, results stay correct yet may be slower; optimize hashing after confirming correctness.
 
-Ví dụ các kiểm tra cơ bản (minh họa, sử dụng lớp `ProductKey` ở mục 4):
+Basic test assertions example (illustrative, using the `ProductKey` class from Section 4):
 
 ~~~java
 ProductKey a = new ProductKey("A", "VN");
@@ -818,43 +818,43 @@ assert !a.equals(null);
 assert !a.equals(b) || a.hashCode() == b.hashCode();
 ~~~
 
-**Lưu ý:** Java `assert` chỉ chạy khi bật assertion, ví dụ `java -ea ClassName`; trong kiểm thử tự động thực tế, dùng framework test hiện hành và assertions có thông báo rõ ràng. Không dựa vào `assert` bị tắt mặc định để kiểm tra input nghiệp vụ ở production.
+**Note:** Java `assert` only runs when assertions are enabled, e.g., `java -ea ClassName`; in real automated testing, use current test frameworks and assertions with clear messages. Do not rely on `assert`—which is disabled by default—to validate business input in production.
 
-## 14. Cách chọn collection theo equality và ordering
+## 14. Choosing a Collection by Equality and Ordering
 
-| Yêu cầu | Lựa chọn thường phù hợp |
+| Requirement | Usually Suitable Choice |
 | --- | --- |
-| Giữ mọi phần tử, kể cả trùng, và bảo toàn vị trí | `List` |
-| Chỉ lưu phần tử khác nhau theo `equals`; không cần thứ tự | `HashSet` |
-| Loại trùng theo `equals` và duyệt theo thứ tự thêm | `LinkedHashSet` |
-| Set sắp xếp theo natural order/comparator | `TreeSet`; bảo đảm comparator consistent with equals |
-| Ánh xạ theo khóa logic, không yêu cầu thứ tự | `HashMap` với key ổn định |
-| Ánh xạ theo thứ tự chèn | `LinkedHashMap` |
-| Map theo thứ tự khóa | `TreeMap` với comparator nhất quán với equals |
-| Khóa/phần tử thuộc enum | `EnumMap` / `EnumSet` nếu phù hợp |
-| List loại trùng nhưng giữ phần tử đầu tiên của ordered stream | `stream.distinct().collect(toList())` |
+| Keep all elements, including duplicates, and preserve positions | `List` |
+| Store only distinct elements by `equals`; no ordering needed | `HashSet` |
+| Deduplicate by `equals` and iterate in insertion order | `LinkedHashSet` |
+| Set sorted by natural order/comparator | `TreeSet`; ensure comparator is consistent with equals |
+| Map by logical key, no ordering required | `HashMap` with stable keys |
+| Map preserving insertion order | `LinkedHashMap` |
+| Map ordered by keys | `TreeMap` with comparator consistent with equals |
+| Keys/elements are enum constants | `EnumMap` / `EnumSet` when appropriate |
+| Deduplicated List preserving first occurrences from an ordered stream | `stream.distinct().collect(toList())` |
 
-Không có collection nào sửa được một chiến lược equality sai. **Chọn đúng cách định nghĩa bằng nhau trước, chọn cấu trúc lưu trữ sau.**
+No collection can fix a broken equality strategy. **Choose the right equality definition first, and the storage structure second.**
 
-## 15. Tổng kết
+## 15. Summary
 
-- `equals(Object)` định nghĩa **bằng nhau logic**, phải phản xạ, đối xứng, bắc cầu, nhất quán và trả false với null.
-- `hashCode()` phải **giống nhau cho hai object bằng nhau**; collision giữa object không bằng nhau là hợp lệ.
-- `HashSet` và `HashMap` phụ thuộc hợp đồng này để nhận biết phần tử/khóa trùng; **đã override equals, phải override hashCode tương thích**.
-- `List` cho phép trùng lặp và so equality theo **vị trí**; `Set` so equality theo thành viên, không dựa vào thứ tự.
-- `TreeSet`/`TreeMap` phân biệt khóa/giá trị qua `compareTo` hoặc `Comparator`, nên cần ordering consistent with equals để thỏa hợp đồng Set/Map.
-- **Không sửa trường tham gia equals/hashCode khi object là phần tử của hash Set hoặc key của hash Map**.
-- `Stream.distinct` và `Collectors.toSet` cũng chịu ảnh hưởng định nghĩa equality của object.
-- Ưu tiên value object ổn định, test hợp đồng và sử dụng `Objects.equals`/`Objects.hash`, `Arrays.equals`/`Arrays.hashCode` phù hợp.
-- Những quy tắc trên vẫn áp dụng cho Java 8 và các JDK hiện nay; record là một tùy chọn Java 16+ khi mô hình value object phù hợp, không phải thay thế cho việc hiểu hợp đồng.
+- `equals(Object)` defines **logical equality** and must be reflexive, symmetric, transitive, consistent, and return false for null.
+- `hashCode()` must **match for any two equal objects**; collisions between unequal objects are valid.
+- `HashSet` and `HashMap` depend on this contract to identify duplicate elements/keys; **if you override `equals`, you must override `hashCode` compatibly**.
+- `List` permits duplicates and compares equality by **position**; `Set` compares equality by membership regardless of order.
+- `TreeSet`/`TreeMap` distinguish keys/values via `compareTo` or `Comparator`, so ordering consistent with equals is needed to satisfy the Set/Map contract.
+- **Do not mutate fields participating in `equals`/`hashCode` while an object is an element of a hash Set or key of a hash Map.**
+- `Stream.distinct` and `Collectors.toSet` are also governed by an object's equality definition.
+- Prefer stable value objects, test the contract, and use `Objects.equals`/`Objects.hash` and `Arrays.equals`/`Arrays.hashCode` appropriately.
+- These rules still apply to Java 8 and current JDKs; `record` is a Java 16+ option when modeling suitable value objects, not a substitute for understanding the contract.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Oracle Java SE 8 — Object: equals và hashCode](https://docs.oracle.com/javase/8/docs/api/java/lang/Object.html)
+- [Oracle Java SE 8 — Object: equals and hashCode](https://docs.oracle.com/javase/8/docs/api/java/lang/Object.html)
 - [Oracle Java SE 25 — Object](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html)
-- [Oracle Java SE 25 — Set và HashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html)
-- [Oracle Java SE 25 — Map và HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
-- [Oracle Java SE 25 — TreeSet: yêu cầu ordering nhất quán với equals](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html)
+- [Oracle Java SE 25 — Set and HashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html)
+- [Oracle Java SE 25 — Map and HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
+- [Oracle Java SE 25 — TreeSet: ordering consistent with equals requirement](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html)
 - [Oracle Java SE 25 — Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html)
-- [Oracle Java SE 25 — BigDecimal: equals khác compareTo](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html)
+- [Oracle Java SE 25 — BigDecimal: equals differs from compareTo](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html)
 - [Oracle Java SE 25 — Stream.distinct](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)

@@ -1,35 +1,35 @@
-# Tạo runtime image bằng `--module-path`, `--add-modules` và `--output`
+# Creating a Runtime Image with `--module-path`, `--add-modules`, and `--output`
 
-Từ Java 9, công cụ `jlink` có thể liên kết các mô-đun cần thiết thành một **runtime image tùy chỉnh**. Image này chứa JVM cùng đúng tập mô-đun nền tảng và mô-đun ứng dụng đã chọn, giúp triển khai ứng dụng modular mà không phải phân phối toàn bộ JDK.
+Since Java 9, the `jlink` tool can link the required modules into a **custom runtime image**. This image contains the JVM along with the exact set of selected platform modules and application modules, allowing a modular application to be deployed without distributing the entire JDK.
 
-Ba tùy chọn chính trong quy trình:
+Three main options in this workflow:
 
-- `--module-path`: chỉ nơi `jlink` tìm các mô-đun đầu vào, bao gồm mô-đun ứng dụng và các mô-đun của JDK.
-- `--add-modules`: chỉ định mô-đun gốc cần đưa vào image. `jlink` resolve các dependency bắt buộc của chúng.
-- `--output`: chỉ định thư mục đích để tạo runtime image.
+- `--module-path`: tells `jlink` where to find input modules, including application modules and JDK modules.
+- `--add-modules`: specifies the root modules to include in the image. `jlink` resolves their mandatory dependencies.
+- `--output`: specifies the target directory for creating the runtime image.
 
-`jlink` là công cụ của JDK, không phải lệnh chạy ứng dụng. Sau khi tạo image, ứng dụng có thể chạy bằng `java` nằm ngay trong image đó.
+`jlink` is a JDK tool, not a command for running an application. Once the image is created, the application can run using the `java` executable located directly inside that image.
 
-## 1. Runtime image là gì?
+## 1. What Is a Runtime Image?
 
-Runtime image là một bản phân phối runtime được liên kết từ các mô-đun. Nó thường chứa:
+A runtime image is a runtime distribution linked from modules. It typically contains:
 
-- Runtime launcher như `bin/java`.
-- JVM và thư viện runtime cần thiết.
-- Các mô-đun nền tảng như `java.base`, cùng các mô-đun ứng dụng được chọn.
-- Metadata và tài nguyên nội bộ để runtime nạp các mô-đun.
+- A runtime launcher such as `bin/java`.
+- The JVM and required runtime libraries.
+- Platform modules such as `java.base`, along with the selected application modules.
+- Internal metadata and resources so the runtime can load the modules.
 
-Runtime image do `jlink` tạo ra có thể chạy ứng dụng modular mà không cần cài toàn bộ JDK trên máy triển khai. Image không phải một JDK đầy đủ: các công cụ phát triển như `javac`, `javadoc` và `jlink` không được đưa vào trừ khi có cơ chế riêng.
+A runtime image created by `jlink` can run a modular application without installing the full JDK on the deployment machine. The image is not a full JDK: development tools such as `javac`, `javadoc`, and `jlink` are not included unless added through a separate mechanism.
 
-Runtime image gắn với nền tảng và kiến trúc mà bộ JDK đầu vào hỗ trợ. Hãy tạo image bằng JDK phù hợp với hệ điều hành và kiến trúc CPU đích.
+A runtime image is tied to the platform and architecture supported by the input JDK. Build the image using a JDK that matches the target operating system and CPU architecture.
 
-## 2. Chuẩn bị mô-đun ứng dụng
+## 2. Preparing Application Modules
 
-`jlink` cần các mô-đun có descriptor tường minh. Ứng dụng trên classpath hoặc JAR automatic module không thể được liên kết trực tiếp thành runtime image; hãy đóng gói ứng dụng dưới dạng named module có `module-info.class`.
+`jlink` requires modules with explicit descriptors. Applications on the classpath or automatic module JARs cannot be linked directly into a runtime image; package the application as a named module containing `module-info.class`.
 
-Ví dụ tạo mô-đun `com.example.greeter` sử dụng `java.logging` để ghi log.
+As an example, create a `com.example.greeter` module that uses `java.logging` for logging.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 project/
@@ -66,23 +66,23 @@ public class Main {
 }
 ```
 
-`requires java.logging` khai báo dependency trực tiếp. `java.base` được JPMS yêu cầu ngầm định, vì vậy không cần viết `requires java.base;`.
+`requires java.logging` declares a direct dependency. `java.base` is implicitly required by JPMS, so you do not need to write `requires java.base;`.
 
-## 3. Biên dịch và đóng gói modular JAR
+## 3. Compiling and Packaging the Modular JAR
 
-Chạy từ thư mục gốc `project/`. Tạo thư mục output:
+Run from the project root `project/`. Create the output directories:
 
 ```bash
 mkdir -p mods app-mods
 ```
 
-Biên dịch mô-đun:
+Compile the module:
 
 ```bash
 javac --module-source-path src -d mods -m com.example.greeter
 ```
 
-Sau khi biên dịch, mô-đun đã giải nén nằm trong `mods/com.example.greeter`. Đóng gói thành modular JAR và ghi nhận lớp main:
+After compilation, the exploded module resides in `mods/com.example.greeter`. Package it into a modular JAR and record the main class:
 
 ```bash
 jar --create \
@@ -91,13 +91,13 @@ jar --create \
     -C mods/com.example.greeter .
 ```
 
-JAR này có `module-info.class` ở gốc archive nên là explicit named module. Có thể kiểm tra descriptor trước khi liên kết:
+This JAR has `module-info.class` at the root of the archive, making it an explicit named module. You can inspect its descriptor before linking:
 
 ```bash
 jar --describe-module --file app-mods/com.example.greeter.jar
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 com.example.greeter
@@ -107,71 +107,71 @@ requires java.logging
 main-class com.example.greeter.Main
 ```
 
-## 4. `--module-path` — chỉ định nơi tìm mô-đun
+## 4. `--module-path` — Specifying Where to Find Modules
 
-Cú pháp:
+Syntax:
 
 ```bash
 jlink --module-path <module-path> ...
 ```
 
-Module path là danh sách các thư mục hoặc vị trí chứa mô-đun. Trong ví dụ, cần hai nguồn:
+The module path is a list of directories or locations containing modules. In the example, two sources are needed:
 
-- Thư mục `jmods` của JDK, chứa các mô-đun nền tảng như `java.base` và `java.logging`.
-- Thư mục `app-mods`, chứa modular JAR `com.example.greeter.jar`.
+- The JDK's `jmods` directory, containing platform modules such as `java.base` and `java.logging`.
+- The `app-mods` directory, containing the modular JAR `com.example.greeter.jar`.
 
-Trên Linux/macOS, dấu phân cách các phần tử module path là dấu hai chấm `:`:
+On Linux/macOS, the separator between module path entries is a colon `:`:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:app-mods" ...
 ```
 
-Trên Windows, dấu phân cách là dấu chấm phẩy `;`:
+On Windows, the separator is a semicolon `;`:
 
 ```powershell
 $modulePath = "$env:JAVA_HOME\jmods;app-mods"
 jlink --module-path $modulePath ...
 ```
 
-Nếu không truyền `--module-path`, `jlink` mặc định dùng thư mục `jmods` của JDK đang chạy khi thư mục đó tồn tại. Khi cần thêm mô-đun ứng dụng, phải bổ sung vị trí chứa chúng vào module path.
+If `--module-path` is not passed, `jlink` defaults to using the `jmods` directory of the running JDK when that directory exists. When application modules need to be added, their location must be included in the module path.
 
-Module path không phải classpath. `jlink` cần descriptor mô-đun để resolve dependency và liên kết image; JAR thường trên classpath và automatic module không thay thế được explicit module.
+The module path is not the classpath. `jlink` requires module descriptors to resolve dependencies and link the image; ordinary JARs on the classpath and automatic modules cannot substitute for explicit modules.
 
-## 5. `--add-modules` — chọn mô-đun gốc
+## 5. `--add-modules` — Selecting Root Modules
 
-Cú pháp:
+Syntax:
 
 ```bash
 jlink --add-modules module.name[,another.module...] ...
 ```
 
-Giá trị là **tên mô-đun**, không phải tên tệp JAR hay package. Các mô-đun được liệt kê trở thành root modules của image.
+Values are **module names**, not JAR filenames or package names. The listed modules become the root modules of the image.
 
-Ví dụ:
+Example:
 
 ```bash
 --add-modules com.example.greeter
 ```
 
-Vì `com.example.greeter` yêu cầu `java.logging`, và mọi named module đều yêu cầu `java.base`, `jlink` resolve thêm các dependency bắt buộc. Không cần liệt kê lại toàn bộ dependency closure trong `--add-modules`.
+Because `com.example.greeter` requires `java.logging`, and every named module requires `java.base`, `jlink` resolves the mandatory dependencies automatically. You do not need to list the entire dependency closure in `--add-modules`.
 
-Có thể chỉ định nhiều root module bằng dấu phẩy:
+Multiple root modules can be specified as a comma-separated list:
 
 ```bash
 --add-modules com.example.greeter,java.sql
 ```
 
-Chỉ thêm `java.sql` nếu ứng dụng thực sự cần module đó. Thêm root không cần thiết làm runtime image lớn hơn.
+Only add `java.sql` if the application actually needs that module. Adding unnecessary roots makes the runtime image larger.
 
-`ALL-MODULE-PATH` là lựa chọn đặc biệt để thêm tất cả mô-đun quan sát được trên module path. Nó tiện trong một số quy trình plugin hoặc đóng gói, nhưng thường tạo image lớn hơn việc chọn root modules cụ thể:
+`ALL-MODULE-PATH` is a special option that adds all observable modules on the module path. It is convenient in certain plugin or packaging workflows, but usually produces a larger image than selecting specific root modules:
 
 ```bash
 --add-modules ALL-MODULE-PATH
 ```
 
-### Dependency tĩnh và service provider
+### Static Dependencies and Service Providers
 
-Dependency được khai báo bằng `requires` sẽ được resolve theo đồ thị mô-đun. Nếu ứng dụng dùng `ServiceLoader` và cần liên kết các provider quan sát được trên module path, có thể thêm `--bind-services`:
+Dependencies declared with `requires` are resolved according to the module graph. If the application uses `ServiceLoader` and needs providers observable on the module path to be linked, you can add `--bind-services`:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:app-mods" \
@@ -180,19 +180,19 @@ jlink --module-path "$JAVA_HOME/jmods:app-mods" \
     --output runtime
 ```
 
-`--bind-services` yêu cầu công cụ liên kết các mô-đun provider cho những service mà các root modules sử dụng, cùng dependency của provider. Chỉ dùng khi kiến trúc ứng dụng cần service binding; nếu provider là dependency bắt buộc và đã được chỉ định tường minh, có thể đưa provider vào `--add-modules`.
+`--bind-services` instructs the tool to link provider modules for the services used by the root modules, along with the providers' dependencies. Use this only when the application architecture requires service binding; if a provider is a mandatory dependency and explicitly known, it can be placed directly in `--add-modules`.
 
-## 6. `--output` — tạo runtime image
+## 6. `--output` — Creating the Runtime Image
 
-Cú pháp:
+Syntax:
 
 ```bash
 jlink --output <directory>
 ```
 
-Đường dẫn là thư mục đích cho runtime image. Hãy chọn một thư mục mới chưa tồn tại để tránh ghi đè nhầm một image hoặc dữ liệu triển khai cũ.
+The path is the target directory for the runtime image. Choose a new directory that does not already exist to avoid accidentally overwriting an old image or deployment data.
 
-Lệnh đầy đủ trên Linux/macOS:
+Full command on Linux/macOS:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:app-mods" \
@@ -200,7 +200,7 @@ jlink --module-path "$JAVA_HOME/jmods:app-mods" \
     --output runtime
 ```
 
-Lệnh tương đương trên Windows PowerShell:
+Equivalent command on Windows PowerShell:
 
 ```powershell
 $modulePath = "$env:JAVA_HOME\jmods;app-mods"
@@ -209,42 +209,42 @@ jlink --module-path $modulePath `
     --output runtime
 ```
 
-Khi thành công, `runtime/` chứa runtime image có thể phân phối. Công cụ `jlink` không sửa JDK đầu vào hoặc JAR ứng dụng; nó tạo image ở thư mục đích.
+When successful, `runtime/` contains a distributable runtime image. The `jlink` tool does not modify the input JDK or application JARs; it creates the image at the target directory.
 
-## 7. Chạy ứng dụng bằng runtime image
+## 7. Running the Application Using the Runtime Image
 
-Không cần dùng `java` từ JDK phát triển nữa. Gọi launcher trong image:
+You no longer need `java` from the development JDK. Invoke the launcher inside the image:
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 runtime/bin/java --module com.example.greeter/com.example.greeter.Main Ada
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\runtime\bin\java.exe --module com.example.greeter/com.example.greeter.Main Ada
 ```
 
-Kết quả trên standard output:
+Output on standard output:
 
 ```text
 Hello, Ada!
 ```
 
-Ứng dụng cũng ghi log `INFO: Preparing greeting` ra standard error; thời gian và định dạng dòng log phụ thuộc môi trường.
+The application also logs `INFO: Preparing greeting` to standard error; the timestamp and log line format depend on the environment.
 
-### Kiểm tra những mô-đun có trong image
+### Checking Which Modules Are Inside the Image
 
-Dùng chính runtime vừa tạo:
+Use the newly created runtime itself:
 
 ```bash
 runtime/bin/java --list-modules
 runtime/bin/java --describe-module com.example.greeter
 ```
 
-Với ví dụ này, danh sách mô-đun gồm:
+For this example, the module list includes:
 
 ```text
 com.example.greeter
@@ -252,11 +252,11 @@ java.base@24.0.2
 java.logging@24.0.2
 ```
 
-Phiên bản hiển thị theo JDK được dùng để tạo image. Kết quả cho thấy image có mô-đun ứng dụng cùng hai mô-đun nền tảng mà dependency closure yêu cầu.
+The version shown reflects the JDK used to create the image. The output shows that the image contains the application module along with the two platform modules required by its dependency closure.
 
-## 8. Tạo launcher riêng cho ứng dụng
+## 8. Creating a Custom Launcher for the Application
 
-`jlink` có tùy chọn `--launcher` để tạo lệnh khởi chạy tiện dụng trong image:
+`jlink` provides the `--launcher` option to create a convenient launch command inside the image:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:app-mods" \
@@ -265,26 +265,26 @@ jlink --module-path "$JAVA_HOME/jmods:app-mods" \
     --output runtime
 ```
 
-Cú pháp là `--launcher <command>=<module>[/<main-class>]`. Sau khi tạo image:
+The syntax is `--launcher <command>=<module>[/<main-class>]`. After creating the image:
 
-- Linux/macOS: chạy `runtime/bin/greeter Ada`.
-- Windows: chạy `runtime\bin\greeter.bat Ada`.
+- Linux/macOS: run `runtime/bin/greeter Ada`.
+- Windows: run `runtime\bin\greeter.bat Ada`.
 
-Launcher gọi đúng module và main class đã cấu hình, giúp script triển khai không phải lặp lại tham số `--module`.
+The launcher invokes the configured module and main class, keeping deployment scripts from having to repeat the `--module` argument.
 
-## 9. Tùy chỉnh kích thước image
+## 9. Customizing Image Size
 
-`jlink` có các plugin để điều chỉnh nội dung và kích thước runtime image. Một số tùy chọn phổ biến:
+`jlink` has plugins to adjust the content and size of the runtime image. Some common options:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `--strip-debug` | Loại bỏ thông tin debug khỏi image |
-| `--no-header-files` | Không đưa header files vào image |
-| `--no-man-pages` | Không đưa man pages vào image |
-| `--compress zip-6` | Nén tài nguyên bằng mức nén được chỉ định |
-| `--bind-services` | Liên kết provider modules cho service được sử dụng |
+| `--strip-debug` | Strips debug information from the image |
+| `--no-header-files` | Excludes header files from the image |
+| `--no-man-pages` | Excludes man pages from the image |
+| `--compress zip-6` | Compresses resources using the specified compression level |
+| `--bind-services` | Links provider modules for used services |
 
-Ví dụ image tối ưu thêm:
+Example of a further optimized image:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:app-mods" \
@@ -296,49 +296,49 @@ jlink --module-path "$JAVA_HOME/jmods:app-mods" \
     --output runtime
 ```
 
-Các plugin có thể thay đổi theo phiên bản JDK. Kiểm tra danh sách thực tế trước khi dùng:
+Available plugins may vary across JDK versions. Check the actual list before using them:
 
 ```bash
 jlink --list-plugins
 ```
 
-Không nên loại bỏ resource, locale hoặc thành phần runtime chỉ để giảm dung lượng nếu ứng dụng hoặc thư viện cần chúng.
+Do not strip resources, locales, or runtime components just to save disk space if the application or libraries depend on them.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi hoặc biểu hiện | Nguyên nhân | Cách xử lý |
+| Error or Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `Module ... not found` | Tên module sai hoặc thư mục chứa module không có trong module path | Kiểm tra `--module-path`, tên trong `module-info.java` và nội dung JAR |
-| `Module ... not found` với `java.base` | Thiếu JDK `jmods` hoặc đang dùng sai JDK đầu vào | Thêm `$JAVA_HOME/jmods` vào module path và dùng `jlink` từ JDK tương ứng |
-| `automatic module ... not supported` | Đầu vào là automatic module hoặc JAR không có descriptor tường minh | Chuyển thư viện sang explicit named module trước khi liên kết |
-| `Module ... does not read ...` hoặc dependency không resolve | Descriptor thiếu `requires` hoặc module phụ thuộc không có trên module path | Bổ sung dependency đúng trong descriptor và đưa module vào module path |
-| Image thiếu một module được nạp động | Module đó không nằm trong dependency closure và chưa được chọn làm root | Thêm tên module vào `--add-modules`; với service provider, xem xét `--bind-services` |
-| Thư mục output đã tồn tại | Đích tạo image không phải thư mục mới phù hợp | Chọn một đường dẫn output mới; chỉ xóa image cũ khi đã xác định rõ đó là artifact có thể thay thế |
-| Image chạy trên máy build nhưng không chạy trên máy đích | Image không tương thích OS/CPU hoặc thiếu quyền thực thi | Tạo image cho nền tảng đích và kiểm tra quyền thực thi của launcher |
-| Ứng dụng thiếu resource sau khi liên kết | Build chưa đóng gói resource hoặc plugin đã loại bỏ resource cần thiết | Kiểm tra nội dung modular JAR và cấu hình plugin |
+| `Module ... not found` | Wrong module name or directory containing the module is missing from the module path | Check `--module-path`, the name in `module-info.java`, and JAR contents |
+| `Module ... not found` for `java.base` | Missing JDK `jmods` or using the wrong input JDK | Add `$JAVA_HOME/jmods` to the module path and use `jlink` from the matching JDK |
+| `automatic module ... not supported` | Input is an automatic module or a JAR without an explicit descriptor | Convert the library to an explicit named module before linking |
+| `Module ... does not read ...` or dependency fails to resolve | Descriptor is missing `requires` or the dependent module is absent from the module path | Add the proper dependency in the descriptor and place the module on the module path |
+| Image is missing a dynamically loaded module | That module is not in the dependency closure and was not selected as a root | Add the module name to `--add-modules`; for service providers, consider `--bind-services` |
+| Output directory already exists | The image destination is not a suitable fresh directory | Choose a new output path; delete an old image only when confirmed to be a replaceable artifact |
+| Image runs on build machine but fails on target machine | Image is incompatible with OS/CPU or lacks execute permissions | Build the image for the target platform and check launcher execute permissions |
+| Application is missing resources after linking | Build did not package resources or a plugin excluded necessary resources | Check modular JAR contents and plugin configuration |
 
-## 11. Quy trình triển khai đề xuất
+## 11. Recommended Deployment Workflow
 
-1. Xác định các named module mà ứng dụng trực tiếp cần và khai báo `requires` đúng trong `module-info.java`.
-2. Biên dịch và đóng gói ứng dụng thành modular JAR có `module-info.class`.
-3. Kiểm tra descriptor của JAR bằng `jar --describe-module`.
-4. Đặt JDK `jmods` và các modular JAR ứng dụng trên `--module-path`.
-5. Chọn root modules tối thiểu bằng `--add-modules`; để JPMS resolve các dependency bắt buộc.
-6. Thêm `--bind-services` nếu cần provider modules được tìm qua service binding.
-7. Dùng `--output` để tạo image tại một thư mục mới.
-8. Chạy `bin/java` trong image, kiểm tra `--list-modules` và chạy các bài kiểm thử trên môi trường tương đương máy đích.
-9. Đóng gói thư mục runtime image cùng cấu hình triển khai của ứng dụng.
+1. Identify the named modules the application directly needs and declare `requires` properly in `module-info.java`.
+2. Compile and package the application into a modular JAR containing `module-info.class`.
+3. Verify the JAR's descriptor using `jar --describe-module`.
+4. Place the JDK `jmods` and the application's modular JARs on `--module-path`.
+5. Select the minimal root modules with `--add-modules`; let JPMS resolve mandatory dependencies.
+6. Add `--bind-services` if provider modules discovered via service binding are needed.
+7. Use `--output` to create the image in a new directory.
+8. Run `bin/java` inside the image, inspect `--list-modules`, and run tests in an environment matching the target machine.
+9. Package the runtime image directory along with the application's deployment configuration.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `--module-path` chỉ nơi tìm JDK modules và application modules.
-- `--add-modules` chọn root modules; các dependency `requires` được resolve tự động.
-- `--output` xác định nơi tạo runtime image; nên dùng đường dẫn đích mới.
-- `jlink` cần explicit named modules; classpath JAR và automatic modules không phải đầu vào modular phù hợp.
-- Dùng `--bind-services` khi cần đưa provider modules của `ServiceLoader` vào image.
-- Chạy ứng dụng bằng `java` nằm trong image; image chỉ chứa runtime và tập module đã liên kết, không phải toàn bộ JDK.
+- `--module-path` specifies where to find JDK modules and application modules.
+- `--add-modules` selects root modules; `requires` dependencies are resolved automatically.
+- `--output` specifies where to create the runtime image; use a fresh destination path.
+- `jlink` requires explicit named modules; classpath JARs and automatic modules are not suitable modular inputs.
+- Use `--bind-services` when `ServiceLoader` provider modules need to be included in the image.
+- Run the application using `java` inside the image; the image contains only the runtime and linked module set, not the full JDK.
 
-## Tài liệu tham khảo
+## References
 
 - [The `jlink` Command — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html)
 - [The `jar` Command — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html)

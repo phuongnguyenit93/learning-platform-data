@@ -1,24 +1,24 @@
-# Quan hệ `requires` và khả năng đọc trực tiếp trong JPMS
+# `requires` Relationships and Direct Readability in JPMS
 
-Trong Java Platform Module System (JPMS), `requires` khai báo một mô-đun phụ thuộc vào mô-đun khác. Khai báo này tạo quan hệ đọc (*readability*): mã trong mô-đun phụ thuộc có thể tham chiếu các kiểu public thuộc những package mà mô-đun được đọc đã `exports`. Khả năng đọc và quyền truy cập package là hai điều kiện riêng; có `requires` không đồng nghĩa với việc mọi package của mô-đun kia đều trở thành API công khai.
+In the Java Platform Module System (JPMS), `requires` declares that a module depends on another module. This declaration creates a *readability* relationship: code in the dependent module can reference public types belonging to packages that the read module has exported (`exports`). Readability and package accessibility are two separate conditions; having `requires` does not mean every package of the other module becomes a public API.
 
-## 1. Readability là gì?
+## 1. What is Readability?
 
-Một mô-đun có tên chỉ có thể dùng kiểu từ mô-đun khác khi mô-đun hiện tại đọc được mô-đun cung cấp kiểu đó và package chứa kiểu được export tới bên gọi. Quan hệ đọc được hình thành từ các chỉ thị `requires` trong `module-info.java` và được mở rộng theo quy tắc `requires transitive`.
+A named module can only use types from another module when the current module can read the module providing that type and the package containing the type is exported to the caller. Readability relationships are formed from `requires` directives in `module-info.java` and are extended according to `requires transitive` rules.
 
-Ví dụ, nếu `com.example.app` khai báo `requires com.example.service`, thì `com.example.app` đọc trực tiếp `com.example.service`. Quan hệ này không tự động hai chiều: `com.example.service` không vì thế mà đọc được `com.example.app`.
+For example, if `com.example.app` declares `requires com.example.service`, then `com.example.app` directly reads `com.example.service`. This relationship is not automatically bidirectional: `com.example.service` cannot read `com.example.app` just because of that.
 
 ```text
 com.example.app  --requires-->  com.example.service
-       app đọc được service
-       service không tự động đọc được app
+       app reads service
+       service does not automatically read app
 ```
 
-Readability là một phần của đồ thị mô-đun được resolve khi biên dịch hoặc khởi tạo module layer. Nó không phải thao tác import class và cũng không tự động nạp mọi class trong dependency.
+Readability is part of the module graph resolved at compile time or when initializing a module layer. It is not a class import operation and does not automatically load every class in the dependency.
 
-## 2. `requires` tạo khả năng đọc trực tiếp
+## 2. `requires` Creates Direct Readability
 
-Cú pháp cơ bản trong `module-info.java`:
+Basic syntax in `module-info.java`:
 
 ```java
 module com.example.app {
@@ -26,13 +26,13 @@ module com.example.app {
 }
 ```
 
-Khi biên dịch và chạy, module finder phải tìm được `com.example.service` trên module path hoặc trong các nguồn mô-đun mà runtime sử dụng. Nếu không tìm thấy một dependency bắt buộc, quá trình compile hoặc resolve sẽ báo lỗi, thường là `module not found` hoặc thông báo không resolve được mô-đun.
+At compile time and runtime, the module finder must locate `com.example.service` on the module path or in the module sources used by the runtime. If a required dependency is not found, compilation or resolution reports an error, typically `module not found` or a message stating that the module cannot be resolved.
 
-Mỗi mô-đun thông thường cũng đọc `java.base` theo quan hệ ngầm định. Vì vậy không cần viết `requires java.base;` trong module descriptor. Descriptor có thể hiển thị dependency này với modifier `MANDATED` khi đọc bằng API hoặc công cụ.
+Every normal module also reads `java.base` via an implicit relationship. Therefore, you do not need to write `requires java.base;` in the module descriptor. The descriptor may show this dependency with the `MANDATED` modifier when inspected via API or tools.
 
-### Readability chưa đủ để truy cập kiểu
+### Readability Alone Is Not Enough to Access Types
 
-Giả sử `com.example.service` khai báo:
+Suppose `com.example.service` declares:
 
 ```java
 module com.example.service {
@@ -40,23 +40,23 @@ module com.example.service {
 }
 ```
 
-Ứng dụng đọc được mô-đun service và có thể truy cập kiểu public trong `com.example.service.api`. Package `com.example.service.internal` vẫn được đóng gói nội bộ nếu không được export. Ngay cả khi ứng dụng biết tên class, `requires` không cấp quyền truy cập vào package chưa export.
+The application reads the service module and can access public types in `com.example.service.api`. The package `com.example.service.internal` remains internally encapsulated if it is not exported. Even if the application knows the class name, `requires` does not grant access to unexported packages.
 
-Phân biệt các chỉ thị thường gặp:
+Distinguishing common directives:
 
-| Chỉ thị | Vai trò |
+| Directive | Role |
 | --- | --- |
-| `requires` | Tạo khả năng đọc trực tiếp một mô-đun phụ thuộc. |
-| `exports` | Cho phép mô-đun đọc package truy cập các kiểu public trong package đó. |
-| `opens` | Cho phép reflection sâu trên package trong runtime theo quy tắc mở package. |
+| `requires` | Creates direct readability to a dependent module. |
+| `exports` | Allows modules that read the package to access public types in that package. |
+| `opens` | Allows deep reflection on a package at runtime according to package-opening rules. |
 
-`exports` là hợp đồng truy cập ở mức mã nguồn/bytecode; `opens` phục vụ các framework hoặc thư viện cần reflection sâu. Không dùng `opens` để thay thế `exports` khi muốn công khai API Java thông thường.
+`exports` is an access contract at the source/bytecode level; `opens` serves frameworks or libraries that need deep reflection. Do not use `opens` as a replacement for `exports` when you want to expose a regular Java API.
 
-## 3. `requires transitive` truyền khả năng đọc cho mô-đun phụ thuộc
+## 3. `requires transitive` Propagates Readability to Dependent Modules
 
-`requires transitive` dùng khi API công khai của một mô-đun phụ thuộc làm lộ kiểu thuộc mô-đun khác. Mọi mô-đun đọc mô-đun trung gian cũng sẽ đọc được dependency được đánh dấu `transitive`.
+`requires transitive` is used when the public API of a module exposes types belonging to another module. Every module that reads the intermediate module will also read the dependency marked `transitive`.
 
-Ví dụ đồ thị:
+Example graph:
 
 ```text
 com.example.app
@@ -68,15 +68,15 @@ com.example.geometry.core
 com.example.geometry.api
 ```
 
-`com.example.app` khai báo trực tiếp dependency tới `geometry.core`. Vì `geometry.core` công khai dependency `geometry.api` bằng `requires transitive`, ứng dụng cũng đọc được `geometry.api` mà không cần khai báo thêm một dòng `requires` riêng.
+`com.example.app` directly declares a dependency on `geometry.core`. Because `geometry.core` exposes the `geometry.api` dependency using `requires transitive`, the application also reads `geometry.api` without needing to declare a separate `requires` line.
 
-Điều này đặc biệt hữu ích khi API của `geometry.core` trả về hoặc nhận tham số thuộc `geometry.api`. Nếu không truyền readability, người dùng của `geometry.core` sẽ phải tự khai báo thêm dependency vào `geometry.api` chỉ để biên dịch với chữ ký public của thư viện.
+This is especially useful when the API of `geometry.core` returns or accepts parameters belonging to `geometry.api`. Without propagating readability, consumers of `geometry.core` would have to declare an additional dependency on `geometry.api` themselves just to compile against the library's public signatures.
 
-Không nên đánh dấu mọi dependency là `transitive`. Việc đó làm dependency trở thành một phần của hợp đồng mô-đun mà người dùng phải quan tâm, tăng phạm vi phụ thuộc và khiến thay đổi kiến trúc khó hơn. Chỉ dùng khi kiểu của dependency thực sự xuất hiện trong API được export hoặc có lý do hợp đồng rõ ràng.
+Do not mark every dependency as `transitive`. Doing so turns the dependency into part of the module contract that consumers must care about, increases the dependency surface, and makes architectural changes harder. Only use it when types from the dependency actually appear in the exported API or there is a clear contract reason.
 
-## 4. Ví dụ chạy được: truyền readability qua `requires transitive`
+## 4. Runnable Example: Propagating Readability via `requires transitive`
 
-Ví dụ gồm ba mô-đun. `geometry.core` công khai API có sử dụng `Point` của `geometry.api`; ứng dụng chỉ khai báo `requires geometry.core` nhưng vẫn dùng được `Point` nhờ `requires transitive`.
+The example consists of three modules. `geometry.core` exposes an API that uses `Point` from `geometry.api`; the application only declares `requires geometry.core` yet can still use `Point` thanks to `requires transitive`.
 
 ```text
 src/
@@ -155,7 +155,7 @@ public class Main {
 }
 ```
 
-Chạy từ thư mục chứa `src`:
+Run from the directory containing `src`:
 
 ```powershell
 javac --release 17 --module-source-path src -d out -m com.example.geometry.api,com.example.geometry.core,com.example.geometry.app
@@ -168,13 +168,13 @@ STDOUT:
 Origin: 0, 0
 ```
 
-Điểm cần quan sát: `Main` import `Point`, nhưng `com.example.geometry.app` không khai báo `requires com.example.geometry.api`. Việc biên dịch vẫn hợp lệ vì `geometry.core` đã công khai quan hệ đọc tới `geometry.api` bằng `requires transitive`.
+Point to observe: `Main` imports `Point`, yet `com.example.geometry.app` does not declare `requires com.example.geometry.api`. Compilation is still valid because `geometry.core` exposed the readability relationship to `geometry.api` via `requires transitive`.
 
-Nếu đổi dòng trong descriptor của `geometry.core` thành `requires com.example.geometry.api;`, `geometry.app` sẽ không còn readability tới `geometry.api`. Khi đó đoạn `Main` dùng `Point` sẽ không biên dịch cho đến khi ứng dụng khai báo dependency trực tiếp hoặc thư viện khôi phục hợp đồng transitive phù hợp.
+If you change the line in `geometry.core`'s descriptor to `requires com.example.geometry.api;`, `geometry.app` will no longer have readability to `geometry.api`. In that case, the code in `Main` using `Point` will not compile until the application declares the direct dependency or the library restores the appropriate transitive contract.
 
-## 5. `requires static`: cần khi biên dịch, có thể vắng mặt lúc chạy
+## 5. `requires static`: Needed at Compile Time, Optional at Runtime
 
-`requires static` khai báo dependency cần thiết lúc biên dịch nhưng không bắt buộc phải hiện diện khi chạy. Nếu dependency có mặt trên module path, điều đó tự nó chưa bảo đảm mô-đun đã được resolve vào runtime layer. Khi cần bật tính năng tùy chọn, dependency phải có mặt trong đồ thị đã resolve, ví dụ được thêm làm root bằng `--add-modules` hoặc được kéo vào bởi một root module khác.
+`requires static` declares a dependency that is required at compile time but does not have to be present at runtime. If the dependency is present on the module path, that by itself does not guarantee the module is resolved into the runtime layer. When optional features need to be enabled, the dependency must be present in the resolved graph—for example, added as a root via `--add-modules` or pulled in by another root module.
 
 ```java
 module com.example.report {
@@ -182,9 +182,9 @@ module com.example.report {
 }
 ```
 
-Trường hợp thường gặp là thư viện annotation hoặc integration tùy chọn. `requires static` không tự biến class sử dụng dependency thành an toàn khi dependency bị thiếu. Nếu bytecode đi vào nhánh cần class đó, ứng dụng vẫn có thể gặp `NoClassDefFoundError` hoặc lỗi liên kết tương ứng.
+Common cases are annotation libraries or optional integrations. `requires static` does not automatically make classes using the dependency safe when the dependency is missing. If bytecode enters a branch requiring that class, the application can still encounter a `NoClassDefFoundError` or a corresponding linkage error.
 
-Ví dụ dưới đây cô lập tham chiếu tới API metrics trong `MetricsBridge`. Lớp khởi động kiểm tra module layer trước khi gọi cầu nối; nếu module không được resolve, class cầu nối không được gọi.
+The example below isolates references to the metrics API in `MetricsBridge`. The startup class checks the module layer before calling the bridge; if the module is not resolved, the bridge class is not invoked.
 
 **`src/com.example.metrics.api/module-info.java`**
 
@@ -251,13 +251,13 @@ final class MetricsBridge {
 }
 ```
 
-Biên dịch cả hai mô-đun từ thư mục chứa `src`:
+Compile both modules from the directory containing `src`:
 
 ```powershell
 javac --release 17 --module-source-path src -d out -m com.example.metrics.api,com.example.report
 ```
 
-Khi muốn bật metrics, thêm mô-đun tùy chọn vào đồ thị runtime:
+When you want to enable metrics, add the optional module to the runtime graph:
 
 ```powershell
 java --module-path out --add-modules com.example.metrics.api -m com.example.report/com.example.report.Main
@@ -269,7 +269,7 @@ STDOUT:
 Metrics enabled
 ```
 
-Khi kiểm tra trường hợp không có metrics, chỉ đặt mô-đun ứng dụng lên module path:
+To test the case without metrics, place only the application module on the module path:
 
 ```powershell
 java --module-path out/com.example.report -m com.example.report/com.example.report.Main
@@ -281,23 +281,23 @@ STDOUT:
 Metrics module is absent.
 ```
 
-Ở lần chạy thứ hai, `com.example.metrics.api` không có trong runtime graph; ứng dụng vẫn khởi động vì dependency là `static` và nhánh sử dụng `MetricsBridge` không được gọi. Nếu tính năng tùy chọn thực sự được dùng, phải bảo đảm mô-đun tương ứng đã được resolve và có mặt khi chạy.
+In the second run, `com.example.metrics.api` is absent from the runtime graph; the application still starts because the dependency is `static` and the branch using `MetricsBridge` is not called. If the optional feature is actually used, you must ensure the corresponding module is resolved and present at runtime.
 
-`requires static transitive` kết hợp hai ý nghĩa: dependency cần ở compile time, tùy chọn ở runtime, và readability được truyền cho các mô-đun phụ thuộc. Chỉ dùng tổ hợp này khi hợp đồng API thực sự cần; việc truyền một dependency tùy chọn sang người dùng có thể khiến họ phải xử lý các kiểu mà runtime không đảm bảo luôn có.
+`requires static transitive` combines both meanings: the dependency is required at compile time, optional at runtime, and readability is propagated to dependent modules. Only use this combination when the API contract truly requires it; propagating an optional dependency to consumers may force them to handle types that the runtime does not guarantee are always present.
 
-## 6. Đồ thị đọc được và quá trình resolve
+## 6. Readability Graph and the Resolution Process
 
-Runtime không chỉ đọc từng dòng `requires` riêng lẻ. Khi resolve một tập root modules, JPMS tìm các dependency bắt buộc và tính closure của đồ thị. Các quan hệ transitive tiếp tục được theo dõi qua nhiều lớp dependency.
+The runtime does not just read individual `requires` lines in isolation. When resolving a set of root modules, JPMS finds required dependencies and computes the closure of the graph. Transitive relationships continue to be followed across multiple dependency layers.
 
-Ví dụ nếu `app` đọc `service`, `service` đọc `repository`, và `repository` đọc transitive `domain`, readability của `app` có thể bao gồm các mô-đun được đưa vào closure theo các cạnh bắt buộc và transitive tương ứng. Không nên suy ra readability chỉ từ một descriptor riêng lẻ mà bỏ qua cấu hình runtime thực tế.
+For example, if `app` reads `service`, `service` reads `repository`, and `repository` transitively reads `domain`, the readability of `app` can include modules brought into the closure via the respective required and transitive edges. You should not infer readability solely from an isolated descriptor while ignoring the actual runtime configuration.
 
-Đồ thị dependency của các named modules phải không có chu trình. Nếu A cần B và B cần A theo các khai báo `requires`, quá trình biên dịch hoặc resolve sẽ báo lỗi chu trình mô-đun. Hãy tách hợp đồng chung thành mô-đun thứ ba hoặc đảo chiều dependency qua abstraction/service khi cần phá vòng phụ thuộc.
+The dependency graph of named modules must be acyclic. If A needs B and B needs A according to `requires` declarations, compilation or resolution reports a module cycle error. Extract the shared contract into a third module or invert the dependency via an abstraction/service when you need to break a dependency cycle.
 
-`requires` cũng không đảm bảo module được tìm thấy ở mọi môi trường. Module path dùng khi biên dịch và runtime phải cung cấp đúng module cần thiết. Dependency có trên compile module path nhưng bị thiếu trên runtime module path có thể khiến ứng dụng không resolve hoặc không liên kết được.
+`requires` also does not guarantee that a module will be found in every environment. The module path used at compile time and runtime must provide the exact required modules. A dependency present on the compile module path but missing from the runtime module path can prevent the application from resolving or linking.
 
-## 7. Kiểm tra readability tại runtime
+## 7. Checking Readability at Runtime
 
-Đối với chẩn đoán runtime, `Module.canRead(Module other)` cho biết một module hiện tại có đọc được module khác trong cấu hình đã chạy hay không. `Module.isExported(String packageName, Module other)` có thể giúp kiểm tra package có được export tới module đích hay không.
+For runtime diagnostics, `Module.canRead(Module other)` reports whether a current module can read another module in the running configuration. `Module.isExported(String packageName, Module other)` can help check whether a package is exported to the target module.
 
 ```java
 Module app = Main.class.getModule();
@@ -308,27 +308,27 @@ System.out.println("API package exported: "
         + api.isExported("com.example.geometry.api", app));
 ```
 
-Đoạn trên là mã chẩn đoán, giả định `Main` và `Point` đã được biên dịch và nạp thành công. Nó không thay thế khai báo module descriptor và không nên được dùng để che giấu dependency thiết kế sai.
+The snippet above is diagnostic code and assumes `Main` and `Point` have already been compiled and loaded successfully. It does not replace module descriptor declarations and should not be used to mask poorly designed dependencies.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| `module not found` | Module cần thiết không có trên module path hoặc tên module sai. | Kiểm tra tên trong `module-info.java`, vị trí JAR và `--module-path`. |
-| `module X does not read module Y` | Không có quan hệ readability trực tiếp hoặc transitive phù hợp. | Kiểm tra chuỗi `requires` từ module hiện tại đến Y. |
-| Package không được export | Module được đọc nhưng package không nằm trong `exports` hoặc qualified export không nhắm tới caller. | Kiểm tra `exports` và danh sách target module. |
-| `NoClassDefFoundError` khi chạy | Dependency tùy chọn hoặc dependency runtime bị thiếu khi code cần class đó. | Kiểm tra `requires static`, module path runtime và đường thực thi gọi class tùy chọn. |
-| Circular dependence | Đồ thị `requires` có chu trình. | Tách abstraction dùng chung hoặc điều chỉnh hướng phụ thuộc. |
+| `module not found` | The required module is not on the module path or the module name is wrong. | Check the name in `module-info.java`, the JAR location, and `--module-path`. |
+| `module X does not read module Y` | There is no appropriate direct or transitive readability relationship. | Check the `requires` chain from the current module to Y. |
+| Package is not exported | The module is read, but the package is not in `exports` or a qualified export does not target the caller. | Check `exports` and the list of target modules. |
+| `NoClassDefFoundError` at runtime | An optional or runtime dependency is missing when code needs that class. | Check `requires static`, the runtime module path, and the execution path calling the optional class. |
+| Circular dependence | The `requires` graph contains a cycle. | Extract a shared abstraction or adjust the dependency direction. |
 
-Không giải quyết lỗi readability bằng cách export toàn bộ package hoặc mở module một cách rộng rãi. Hãy sửa đúng quan hệ dependency và chỉ công khai package cần thiết.
+Do not fix readability errors by exporting every package or opening modules broadly. Fix the dependency relationships properly and expose only the necessary packages.
 
-## 9. Nguyên tắc thiết kế
+## 9. Design Principles
 
-1. Dùng `requires` cho dependency mà module cần trực tiếp trong implementation hoặc API nội bộ.
-2. Dùng `requires transitive` khi dependency là một phần của hợp đồng public mà người dùng module trung gian cần đọc để biên dịch và sử dụng API.
-3. Dùng `requires static` cho dependency compile-time tùy chọn, đồng thời cô lập các đường thực thi cần dependency đó và bảo đảm module được resolve khi bật tính năng.
-4. Giữ dependency một chiều và đồ thị không chu trình. Đưa abstraction dùng chung vào module riêng nếu nhiều module cần cùng một hợp đồng.
-5. Phân biệt readability với exports/opens. Mỗi mô-đun nên export package công khai tối thiểu và chỉ mở reflection khi có nhu cầu rõ ràng.
-6. Kiểm tra module path ở cả compile time và runtime. Build thành công không chứng minh runtime có đủ các module cần thiết.
+1. Use `requires` for dependencies that the module needs directly in its implementation or internal API.
+2. Use `requires transitive` when a dependency is part of the public contract that consumers of the intermediate module must read to compile and use the API.
+3. Use `requires static` for optional compile-time dependencies while isolating execution paths that need that dependency and ensuring the module is resolved when the feature is enabled.
+4. Keep dependencies unidirectional and the graph acyclic. Place shared abstractions in a separate module if multiple modules need the same contract.
+5. Distinguish readability from exports/opens. Each module should export the minimal public packages and open for reflection only when there is a clear need.
+6. Verify the module path at both compile time and runtime. A successful build does not prove the runtime has all required modules.
 
-Hiểu đúng `requires` giúp xác định mô-đun nào được phép tham chiếu kiểu của mô-đun khác, kiểm soát dependency được truyền qua API và tránh công khai quá mức. `requires transitive` là một phần của hợp đồng mô-đun; `requires static` dành cho dependency chỉ bắt buộc khi biên dịch. Chọn đúng loại quan hệ sẽ giữ đồ thị JPMS rõ ràng và giúp ứng dụng chạy ổn định trong các môi trường module path khác nhau.
+Understanding `requires` properly helps determine which module is allowed to reference types from another module, control dependencies propagated through APIs, and avoid over-exposing internals. `requires transitive` is part of the module contract; `requires static` is for dependencies required only at compile time. Choosing the right relationship keeps the JPMS graph clear and helps applications run reliably across different module path environments.

@@ -1,12 +1,12 @@
-# Làm phẳng collection lồng nhau và giữ thứ tự phát trong từng mapper
+# Flattening Nested Collections and Preserving Emission Order Within Each Mapper
 
-`Stream.mapMulti` có thể làm phẳng dữ liệu dạng collection lồng nhau bằng cách duyệt từng collection con và gọi `Consumer.accept` cho mỗi phần tử cần phát. Mỗi phần tử nguồn có thể đóng góp không, một hoặc nhiều phần tử vào Stream kết quả.
+`Stream.mapMulti` can flatten nested collection data by iterating over each child collection and calling `Consumer.accept` for each element to emit. Each source element can contribute zero, one, or many elements to the resulting Stream.
 
-Khi xử lý collection lồng nhau, thứ tự rất quan trọng. Nếu Stream nguồn có encounter order và các collection con có thứ tự duyệt xác định, ta có thể giữ nguyên thứ tự đó bằng cách phát kết quả theo đúng thứ tự vòng lặp. `mapMulti` không tự sắp xếp hay đảo thứ tự các phần tử; thứ tự đầu ra phụ thuộc vào thứ tự phần tử nguồn, thứ tự duyệt collection con và thứ tự gọi `accept` trong mapper.
+When processing nested collections, order matters. If the source Stream has an encounter order and the child collections have a deterministic iteration order, you can preserve that order by emitting results in the exact order of the loop. `mapMulti` does not sort or reverse elements on its own; output order depends on the order of source elements, the iteration order of child collections, and the order in which `accept` is called inside the mapper.
 
-## 1. Cơ chế làm phẳng bằng Consumer
+## 1. Flattening Mechanism Using a Consumer
 
-Giả sử Stream nguồn chứa các danh sách số nguyên. Mỗi danh sách là một phần tử nguồn; ta muốn nối các số trong tất cả danh sách thành một Stream duy nhất.
+Suppose the source Stream contains lists of integers. Each list is a source element; we want to concatenate the numbers across all lists into a single Stream.
 
 ```java
 import java.util.List;
@@ -26,23 +26,23 @@ List<Integer> flattened = groups.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [3, 1, 4, 2, 5]
 ```
 
-Mapper được gọi cho từng danh sách trong Stream nguồn. Vòng lặp duyệt các phần tử của danh sách hiện tại và phát từng số qua `emit.accept`.
+The mapper is invoked for each list in the source Stream. The loop iterates over the elements of the current list and emits each number via `emit.accept`.
 
-- Danh sách thứ nhất phát `3`, rồi `1`.
-- Danh sách thứ hai phát `4`, rồi `2`, rồi `5`.
-- Danh sách rỗng không gọi `accept`, nên không đóng góp phần tử đầu ra.
+- The first list emits `3`, then `1`.
+- The second list emits `4`, then `2`, then `5`.
+- The empty list does not call `accept`, so it contributes no output elements.
 
-Stream kết quả là phép nối các phần tử con theo thứ tự duyệt của từng danh sách, đồng thời theo encounter order của Stream nguồn.
+The resulting Stream is the concatenation of child elements in the iteration order of each list, as well as the encounter order of the source Stream.
 
-## 2. Thứ tự gọi accept quyết định thứ tự trong một mapper
+## 2. The Order of accept Calls Determines Order Within a Mapper
 
-Trong một lần gọi mapper, các câu lệnh được thực thi theo thứ tự chương trình. Nếu gọi `accept` lần lượt với A, B rồi C, mapper phát A, B rồi C.
+Within a single mapper invocation, statements execute in program order. If you call `accept` sequentially with A, B, and then C, the mapper emits A, B, and then C.
 
 ```java
 import java.util.List;
@@ -58,7 +58,7 @@ List<String> expanded = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [
@@ -67,13 +67,13 @@ Kết quả:
 ]
 ```
 
-Các kết quả được phát theo thứ tự gọi `accept` trong từng lần mapper. Mapper của phần tử nguồn tiếp theo tiếp tục đóng góp kết quả theo encounter order khi Stream có thứ tự.
+Results are emitted in the order `accept` is called within each mapper invocation. The mapper for the next source element continues contributing results according to encounter order when the Stream is ordered.
 
-Nếu thay đổi thứ tự gọi `accept`, thứ tự các phần tử đầu ra tương ứng cũng thay đổi. Vì vậy, vòng lặp và thứ tự duyệt collection con là phần quyết định trình tự dữ liệu được làm phẳng.
+If you change the order of `accept` calls, the order of the corresponding output elements changes as well. Therefore, the loop and child collection iteration order determine the sequence of the flattened data.
 
-## 3. Làm phẳng danh sách dòng hàng trong đơn hàng
+## 3. Flattening Line-Item Lists in Orders
 
-Trong ứng dụng thực tế, một đơn hàng có nhiều dòng hàng. Ta có thể chuyển danh sách đơn hàng thành danh sách dòng hàng mà vẫn giữ thứ tự các đơn và thứ tự dòng hàng bên trong từng đơn.
+In real applications, an order has multiple line items. We can turn a list of orders into a list of line items while preserving both the order of orders and the order of line items within each order.
 
 ```java
 import java.util.List;
@@ -101,23 +101,23 @@ List<LineItem> allItems = orders.stream()
     .toList();
 ```
 
-Kết quả theo thứ tự:
+Result in order:
 
 ```text
 BOOK-01, PEN-02, BAG-03, NOTE-04
 ```
 
-Hai dòng hàng của đơn `O-100` đứng trước hai dòng hàng của `O-101`, vì Stream nguồn là Stream có encounter order từ một `List`. Trong mỗi đơn, các dòng hàng được phát theo thứ tự xuất hiện trong `order.items()`.
+The two line items of order `O-100` come before the two line items of `O-101`, because the source Stream has an encounter order from a `List`. Within each order, line items are emitted in the order they appear in `order.items()`.
 
-Cách viết này hữu ích khi cần biến dữ liệu cha-con thành một luồng phẳng để tiếp tục lọc, tính toán hoặc chuyển đổi.
+This style is useful when parent-child data needs to be turned into a flat flow for further filtering, calculation, or transformation.
 
-## 4. Lọc phần tử con mà vẫn giữ thứ tự còn lại
+## 4. Filtering Child Elements While Preserving Remaining Order
 
-Làm phẳng không có nghĩa phải phát mọi phần tử con. Mapper có thể kiểm tra điều kiện trước khi gọi Consumer. Những phần tử được giữ lại vẫn xuất hiện theo thứ tự duyệt ban đầu.
+Flattening does not mean emitting every child element. The mapper can check conditions before calling the Consumer. Kept elements still appear in their original traversal order.
 
-Ví dụ, chỉ lấy dòng hàng có số lượng dương:
+For example, taking only line items with a positive quantity:
 
-Tiếp tục dùng kiểu `Order`, `LineItem` và danh sách `orders` đã khai báo ở mục 3:
+Continuing with the `Order`, `LineItem` types and the `orders` list declared in section 3:
 
 ```java
 List<String> availableSkus = orders.stream()
@@ -131,13 +131,13 @@ List<String> availableSkus = orders.stream()
     .toList();
 ```
 
-Mapper duyệt các dòng hàng theo thứ tự trong từng đơn. Dòng không hợp lệ không được phát; các dòng còn lại giữ nguyên thứ tự tương đối. Đây là tính chất thường được gọi là ổn định (stable) đối với việc lọc: loại bỏ một số phần tử không làm đảo vị trí tương đối của các phần tử còn lại.
+The mapper iterates over line items in order within each order. Invalid items are not emitted; the remaining items keep their relative order. This is the property often called stability with respect to filtering: removing some elements does not reorder the relative positions of the remaining ones.
 
-Nếu muốn sắp xếp SKU, hãy thực hiện một thao tác sắp xếp riêng trong pipeline. `mapMulti` chỉ phát theo thứ tự đã duyệt, không tự sắp xếp.
+If you want to sort the SKUs, perform a separate sorting operation in the pipeline. `mapMulti` only emits in the traversed order and does not sort on its own.
 
-## 5. Làm phẳng nhiều cấp collection bằng các vòng lặp lồng nhau
+## 5. Flattening Multiple Levels of Collections with Nested Loops
 
-Dữ liệu có thể lồng nhiều hơn hai cấp. Ví dụ, một công ty có nhiều phòng ban, mỗi phòng ban có nhiều nhóm và mỗi nhóm có nhiều nhân viên. Có thể duyệt từng cấp trong cùng mapper:
+Data can be nested deeper than two levels. For instance, a company has multiple departments, each department has multiple teams, and each team has multiple employees. You can traverse each level inside the same mapper:
 
 ```java
 import java.util.List;
@@ -174,25 +174,25 @@ List<String> employeeNames = departments.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [An, Binh, Chi, Dung]
 ```
 
-Thứ tự được tạo theo ba cấp:
+The order is determined across three levels:
 
-1. Encounter order của các phòng ban trong Stream nguồn.
-2. Thứ tự các nhóm trong danh sách của từng phòng ban.
-3. Thứ tự nhân viên trong danh sách của từng nhóm.
+1. Encounter order of departments in the source Stream.
+2. Order of teams in each department's list.
+3. Order of employees in each team's list.
 
-Vòng lặp ngoài cùng hoàn tất các nhóm của một phòng ban trước khi chuyển sang phòng ban tiếp theo. Vì thế, danh sách kết quả phản ánh đúng thứ tự duyệt lồng nhau.
+The outer loop finishes all teams of one department before moving to the next department. Therefore, the resulting list accurately reflects the nested traversal order.
 
-Nếu một cấp chứa collection rỗng, vòng lặp ở cấp đó không chạy và không phát phần tử. Điều này tự nhiên tương ứng với việc một nhánh nguồn đóng góp không phần tử đầu ra.
+If any level contains an empty collection, the loop at that level does not run and emits no elements. This naturally corresponds to a source branch contributing zero output elements.
 
-## 6. So sánh với flatMap
+## 6. Comparing with flatMap
 
-`flatMap` cũng có thể làm phẳng collection lồng nhau. Tiếp tục dùng `orders`, `Order` và `LineItem` ở mục 3; cách viết tương đương là:
+`flatMap` can also flatten nested collections. Continuing with `orders`, `Order`, and `LineItem` from section 3, an equivalent way is:
 
 ```java
 List<LineItem> allItems = orders.stream()
@@ -200,7 +200,7 @@ List<LineItem> allItems = orders.stream()
     .toList();
 ```
 
-Dùng `mapMulti`:
+Using `mapMulti`:
 
 ```java
 List<LineItem> allItems = orders.stream()
@@ -212,46 +212,46 @@ List<LineItem> allItems = orders.stream()
     .toList();
 ```
 
-Cả hai pipeline đều nối các dòng hàng của từng đơn vào một Stream kết quả. Với Stream có thứ tự và collection con có thứ tự duyệt xác định, cả hai cách đều giữ encounter order.
+Both pipelines concatenate the line items of each order into a single resulting Stream. With an ordered Stream and child collections that have a deterministic iteration order, both approaches preserve encounter order.
 
-Khác biệt nằm ở cách biểu đạt:
+The difference lies in how they are expressed:
 
-- `flatMap` nhận một Stream con cho mỗi phần tử nguồn rồi làm phẳng các Stream con.
-- `mapMulti` nhận Consumer và cho phép mapper phát từng phần tử trực tiếp.
-- `mapMulti` thuận tiện khi việc duyệt collection con bằng vòng lặp, có điều kiện hoặc nhiều nhánh phát kết quả.
-- `flatMap` tự nhiên khi dữ liệu con đã có dạng Stream và cần kết hợp các thao tác Stream trên dữ liệu con.
+- `flatMap` takes a nested Stream for each source element and flattens the nested Streams.
+- `mapMulti` takes a Consumer and lets the mapper emit each element directly.
+- `mapMulti` is convenient when traversing child collections involves loops, conditions, or multiple emission branches.
+- `flatMap` is natural when child data already exists as a Stream and you want to compose Stream operations on child data.
 
-Không có quy tắc rằng `mapMulti` luôn nhanh hơn `flatMap`. API không cam kết mọi cách triển khai đều tránh buffer hoặc mọi workload đều có cùng đặc tính hiệu năng. Hãy chọn cách viết dễ hiểu và đo đạc nếu cần tối ưu.
+There is no rule that `mapMulti` is always faster than `flatMap`. The API does not guarantee that every implementation avoids buffers or that every workload has the same performance characteristics. Choose the more readable style and measure if optimization is needed.
 
-## 7. Thứ tự của collection con phụ thuộc loại collection
+## 7. Child Collection Order Depends on Collection Type
 
-`mapMulti` giữ thứ tự mà mapper phát ra. Tuy nhiên, mapper chỉ có thể duyệt theo thứ tự mà collection con cung cấp. Không phải mọi kiểu collection đều cam kết một encounter order ổn định.
+`mapMulti` preserves the order in which the mapper emits elements. However, the mapper can only iterate in the order provided by the child collection. Not every collection type guarantees a stable encounter order.
 
-| Collection | Đặc điểm thứ tự duyệt |
+| Collection | Iteration order characteristic |
 |---|---|
-| `List` | Có thứ tự theo vị trí phần tử |
-| `LinkedHashSet` | Giữ thứ tự chèn |
-| `TreeSet` | Theo thứ tự của comparator hoặc thứ tự tự nhiên |
-| `HashSet` | Không cam kết thứ tự duyệt |
+| `List` | Ordered by element position |
+| `LinkedHashSet` | Preserves insertion order |
+| `TreeSet` | Follows comparator order or natural order |
+| `HashSet` | Does not guarantee iteration order |
 
-Ví dụ, nếu mỗi nhóm lưu dữ liệu trong `HashSet`, không nên giả định phần tử sẽ được phát theo thứ tự thêm vào. `mapMulti` không tự khôi phục thứ tự chèn mà collection không cam kết.
+For example, if each group stores data in a `HashSet`, you should not assume elements will be emitted in insertion order. `mapMulti` cannot restore an insertion order that the collection does not guarantee.
 
-`Map` không triển khai `Collection`, nhưng nếu làm phẳng các giá trị của Map bằng `map.values()`, thứ tự duyệt cũng phụ thuộc loại Map: `LinkedHashMap` giữ thứ tự chèn, `TreeMap` duyệt theo thứ tự khóa và `HashMap` không cam kết thứ tự.
+`Map` does not implement `Collection`, but if you flatten Map values using `map.values()`, iteration order also depends on the Map type: `LinkedHashMap` preserves insertion order, `TreeMap` iterates in key order, and `HashMap` does not guarantee order.
 
-Nếu thứ tự nghiệp vụ quan trọng, hãy chọn collection có thứ tự phù hợp hoặc sắp xếp dữ liệu trước khi phát. Với một `List`, thứ tự vị trí vốn đã rõ ràng nên vòng lặp for-each là đủ.
+If business order matters, choose an appropriately ordered collection or sort the data before emitting. With a `List`, positional order is already well defined, so a for-each loop is sufficient.
 
-## 8. Encounter order của Stream nguồn
+## 8. Encounter Order of the Source Stream
 
-Ngoài thứ tự của collection con, cần xét thứ tự của Stream nguồn:
+In addition to child collection order, consider the order of the source Stream:
 
-- `list.stream()` có encounter order theo thứ tự phần tử trong List.
-- `Stream.of(a, b, c)` có encounter order theo thứ tự các đối số.
-- Stream từ một nguồn không có thứ tự, chẳng hạn `HashSet`, không cung cấp thứ tự nghiệp vụ đáng tin cậy.
-- Gọi `unordered()` cho phép pipeline bỏ ràng buộc encounter order, có thể hữu ích cho một số xử lý song song nhưng không phù hợp khi thứ tự là yêu cầu đầu ra.
+- `list.stream()` has an encounter order matching the order of elements in the List.
+- `Stream.of(a, b, c)` has an encounter order matching the order of arguments.
+- A Stream from an unordered source, such as a `HashSet`, does not provide a reliable business order.
+- Calling `unordered()` allows the pipeline to drop encounter-order constraints, which can help some parallel processing but is unsuitable when order is an output requirement.
 
-Với Stream có encounter order, `mapMulti` là thao tác bảo toàn thứ tự: các nhóm kết quả gắn với phần tử nguồn được kết hợp theo encounter order của nguồn, còn trong mỗi nhóm kết quả được phát theo thứ tự gọi Consumer.
+For a Stream with encounter order, `mapMulti` is an order-preserving operation: groups of results associated with source elements are combined according to the source's encounter order, and within each group results are emitted in the order the Consumer is called.
 
-Ví dụ:
+Example:
 
 ```java
 List<List<String>> groups = List.of(
@@ -266,13 +266,13 @@ List<String> result = groups.stream()
     .toList();
 ```
 
-Kết quả là `[A, B, C, D]`. Nếu nguồn hoặc collection con không có thứ tự xác định, kết quả không thể được xem là có một thứ tự nghiệp vụ cố định.
+The result is `[A, B, C, D]`. If the source or child collections do not have a defined order, the result cannot be treated as having a fixed business order.
 
-## 9. Thứ tự khi dùng parallel Stream
+## 9. Ordering When Using a Parallel Stream
 
-Với Stream có encounter order, việc chuyển sang parallel không tự động xóa thứ tự kết quả. Mapper của các phần tử nguồn khác nhau có thể được thực thi đồng thời, nhưng pipeline có thứ tự vẫn duy trì encounter order của kết quả ở các thao tác có bảo toàn thứ tự, chẳng hạn `toList()`.
+For a Stream with encounter order, switching to parallel does not automatically erase result order. Mappers for different source elements may execute concurrently, yet an ordered pipeline still maintains encounter order in order-preserving operations such as `toList()`.
 
-Ví dụ:
+Example:
 
 ```java
 List<List<Integer>> groups = List.of(
@@ -290,11 +290,11 @@ List<Integer> result = groups.parallelStream()
     .toList();
 ```
 
-Với nguồn List có thứ tự, kết quả của `toList()` vẫn theo encounter order: `[1, 2, 3, 4, 5, 6]`. Tuy nhiên, không nên dựa vào thứ tự các mapper bắt đầu hoặc kết thúc để thực hiện tác dụng phụ như ghi log theo trình tự nghiệp vụ. Các mapper của nhiều phần tử nguồn có thể chạy đồng thời.
+With an ordered List source, the result of `toList()` still follows encounter order: `[1, 2, 3, 4, 5, 6]`. However, do not rely on the order in which mappers start or finish to perform side effects such as logging in business order. Mappers for multiple source elements may run concurrently.
 
-Nếu terminal operation là `forEach`, hành động có thể được gọi theo thứ tự bất kỳ khi chạy song song. Dùng `forEachOrdered` nếu cần thực hiện hành động cuối theo encounter order:
+If the terminal operation is `forEach`, the action may be invoked in arbitrary order when running in parallel. Use `forEachOrdered` if the final action needs to execute in encounter order:
 
-Tiếp tục dùng danh sách `groups` đã khai báo trong ví dụ parallel Stream ở trên:
+Continuing with the `groups` list declared in the parallel Stream example above:
 
 ```java
 groups.parallelStream()
@@ -304,18 +304,18 @@ groups.parallelStream()
     .forEachOrdered(System.out::println);
 ```
 
-Trong parallel Stream, không cập nhật collection mutable dùng chung từ mapper. Hãy phát phần tử qua Consumer và để Stream hoặc collector quản lý việc kết hợp kết quả.
+In a parallel Stream, do not update a shared mutable collection from the mapper. Emit elements through the Consumer and let the Stream or collector manage combining the results.
 
-## 10. Các thao tác phía sau có thể thay đổi thứ tự
+## 10. Downstream Operations Can Change Order
 
-`mapMulti` phát các phần tử theo trình tự của mapper, nhưng các thao tác phía sau có thể thay đổi cách sắp xếp:
+`mapMulti` emits elements in the mapper's sequence, but downstream operations can alter the ordering:
 
-- `sorted()` sắp xếp lại phần tử theo thứ tự tự nhiên hoặc comparator.
-- `unordered()` bỏ ràng buộc encounter order của pipeline.
-- `distinct()` loại bỏ phần tử trùng lặp; với Stream có thứ tự, thao tác này giữ lần xuất hiện đầu tiên theo encounter order.
-- `limit()` chỉ giữ một số phần tử đầu theo encounter order nếu pipeline có thứ tự.
+- `sorted()` reorders elements by natural order or a comparator.
+- `unordered()` drops the pipeline's encounter-order constraint.
+- `distinct()` removes duplicates; on an ordered Stream, it keeps the first occurrence in encounter order.
+- `limit()` keeps only the first few elements in encounter order if the pipeline is ordered.
 
-Ví dụ, pipeline sau làm phẳng rồi sắp xếp lại kết quả:
+For example, the following pipeline flattens and then re-sorts the results:
 
 ```java
 import java.util.List;
@@ -333,34 +333,33 @@ List<Integer> sorted = groups.stream()
     .toList();
 ```
 
-Kết quả được sắp xếp theo thứ tự tự nhiên, không còn phản ánh thứ tự ban đầu của các nhóm. Nếu mục tiêu là giữ thứ tự phát, không thêm thao tác làm thay đổi thứ tự sau `mapMulti`.
+The result is sorted in natural order and no longer reflects the original order of the groups. If the goal is to keep the emission order, do not add order-changing operations after `mapMulti`.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Nghĩ rằng mapMulti tự sắp xếp collection.** Phương thức chỉ phát theo thứ tự mapper duyệt và gọi `accept`. Muốn sắp xếp phải dùng collection có thứ tự hoặc thao tác sắp xếp riêng.
+**Thinking mapMulti sorts collections automatically.** The method only emits in the order the mapper iterates and calls `accept`. To sort, use an ordered collection or a separate sorting operation.
 
-**Giả định mọi Collection có thứ tự ổn định.** `List` có thứ tự vị trí, nhưng `HashSet` và `HashMap` không cam kết thứ tự duyệt. Hãy chọn nguồn dữ liệu phù hợp với yêu cầu thứ tự.
+**Assuming every Collection has a stable order.** `List` has positional order, whereas `HashSet` and `HashMap` do not guarantee iteration order. Choose data sources suited to your ordering requirements.
 
-**Đảo thứ tự vòng lặp lồng nhau.** Vòng lặp ngoài quyết định nhóm nào được phát trước; vòng lặp trong quyết định thứ tự phần tử trong nhóm. Hãy đặt vòng lặp theo thứ tự nghiệp vụ mong muốn.
+**Reversing the nesting of loops.** The outer loop determines which group is emitted first; the inner loop determines the order of elements within the group. Nest loops according to the desired business order.
 
-**Dùng parallel Stream rồi dựa vào thời điểm mapper chạy.** Các mapper có thể chạy đồng thời. Hãy phân biệt thứ tự kết quả của pipeline có encounter order với thứ tự thực thi tác dụng phụ.
+**Using a parallel Stream and relying on when mappers run.** Mappers can run concurrently. Distinguish the result order of an encounter-ordered pipeline from the execution order of side effects.
 
-**Thêm unordered() nhưng vẫn mong giữ thứ tự.** Sau khi bỏ ràng buộc encounter order, không dựa vào vị trí đầu ra để biểu diễn thứ tự nghiệp vụ.
+**Adding unordered() while still expecting order to be preserved.** After dropping encounter-order constraints, do not rely on output positions to represent business order.
 
-**Thêm sorted() rồi mong giữ thứ tự gốc.** `sorted()` thay đổi thứ tự kết quả theo comparator hoặc thứ tự tự nhiên. Chỉ dùng khi thực sự muốn sắp xếp.
+**Adding sorted() while expecting original order to remain.** `sorted()` changes result order according to a comparator or natural order. Use it only when sorting is actually wanted.
 
-**Giữ Consumer để gọi sau mapper.** Hãy gọi `accept` ngay trong lần gọi mapper. Không lưu Consumer để phát kết quả bất đồng bộ sau khi mapper kết thúc.
+**Keeping the Consumer to call after the mapper.** Call `accept` immediately within the mapper invocation. Do not store the Consumer to emit results asynchronously after the mapper finishes.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Duyệt collection con và gọi `emit.accept(value)` để làm phẳng dữ liệu.
-- Thứ tự gọi `accept` quyết định thứ tự các phần tử được phát trong một mapper.
-- Với Stream nguồn có encounter order và collection con có thứ tự duyệt xác định, kết quả làm phẳng giữ thứ tự nguồn và thứ tự bên trong từng collection.
-- `List` có thứ tự vị trí; `LinkedHashSet` giữ thứ tự chèn; `TreeSet` theo comparator; `HashSet` không cam kết thứ tự.
-- Stream có thứ tự vẫn có thể xử lý song song mà giữ thứ tự kết quả ở các thao tác bảo toàn encounter order như `toList()`.
-- Mapper chạy song song có thể thực thi đồng thời; không dựa vào thứ tự tác dụng phụ.
-- `sorted()` và `unordered()` có thể làm thay đổi hoặc bỏ ràng buộc thứ tự; hãy dùng khi phù hợp với yêu cầu.
-- Chọn `mapMulti` khi vòng lặp phát dữ liệu con rõ ràng; chọn `flatMap` khi Stream con là cách biểu diễn tự nhiên.
+- Iterate over child collections and call `emit.accept(value)` to flatten data.
+- The order of `accept` calls determines the order of elements emitted within one mapper.
+- With an encounter-ordered source Stream and child collections with deterministic iteration order, flattened results preserve source order and per-collection order.
+- `List` has positional order; `LinkedHashSet` preserves insertion order; `TreeSet` follows comparator order; `HashSet` does not guarantee order.
+- An ordered Stream can still process in parallel while preserving result order in encounter-order-preserving operations like `toList()`.
+- Parallel mappers can execute concurrently; do not rely on side-effect ordering.
+- `sorted()` and `unordered()` can change or drop ordering constraints; use them when appropriate for your requirements.
+- Choose `mapMulti` when a loop emitting child data is clear; choose `flatMap` when a nested Stream is the natural representation.
 
-Khi hiểu cả thứ tự của Stream nguồn, thứ tự duyệt collection con và thứ tự gọi Consumer, ta có thể làm phẳng collection lồng nhau bằng `mapMulti` mà vẫn giữ đúng trình tự dữ liệu cần thiết cho ứng dụng.
-
+When you account for source Stream order, child collection iteration order, and Consumer call order, you can flatten nested collections with `mapMulti` while preserving the exact data sequence your application needs.

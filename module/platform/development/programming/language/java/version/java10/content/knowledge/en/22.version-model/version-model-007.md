@@ -1,38 +1,38 @@
-# Đọc thông tin JDK từ `java --version` (Java 10+)
+# Reading JDK Information from `java --version` (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Để biết **lệnh `java` trong terminal đang trỏ đến bản Java nào**, cách nhanh nhất trên các JDK hiện đại là:
-
-~~~bash
-java --version
-~~~
-
-Lệnh hiển thị thông tin phiên bản của Java launcher/runtime được tìm thấy trong môi trường lệnh hiện tại, rồi **thoát mà không chạy chương trình ứng dụng**. Những thông tin thường thấy gồm **số phiên bản**, **nhà phân phối**, **ngày phát hành bản build**, **môi trường runtime**, **máy ảo Java (JVM)** và **số build**.
-
-Tuy nhiên, không nên kết luận rằng máy chỉ cài đúng một JDK, IDE dùng cùng JDK, hoặc có sẵn trình biên dịch `javac` chỉ từ một lần chạy `java --version`.
-
-Sau bài học, bạn sẽ có thể:
-
-1. Chạy `java --version` và đọc đúng từng phần của kết quả.
-2. Hiểu **mô hình đánh số phiên bản từ Java 10**, với `FEATURE.INTERIM.UPDATE.PATCH` và thông tin pre-release/build.
-3. Phân biệt `java --version`, `java -version`, `javac --version` và phiên bản Java thực tế mà ứng dụng chạy.
-4. Xác định vì sao `PATH`, `JAVA_HOME`, IDE hoặc build tool có thể dùng những JDK khác nhau.
-5. Kiểm tra phiên bản bằng API Java hiện đại: `Runtime.version()` và `Runtime.Version`.
-6. Tránh parse kết quả terminal theo một mẫu cứng không portable.
-7. Xác định ranh giới: thông tin phiên bản **không tự chứng minh** bản cài đặt có đủ module, công cụ phát triển, hỗ trợ LTS hoặc bản vá bảo mật mới nhất.
-
-**Phạm vi:** Bài thuộc nhóm **Mô hình phiên bản**, trong chủ đề **Java 10**, với trọng tâm là **đọc thông tin JDK từ `java --version`**. Các kiến thức bên dưới vẫn được dùng trong JDK hiện đại. Chương trình minh họa độc lập được viết để biên dịch/chạy bằng **Java 17 trở lên**.
-
-## 2. Chạy lệnh và nhận biết kết quả
-
-Mở Terminal, Command Prompt hoặc PowerShell rồi nhập:
+To find out **which Java installation the `java` command in a terminal points to**, the fastest way on modern JDKs is:
 
 ~~~bash
 java --version
 ~~~
 
-Ví dụ **minh họa**, không phải đầu ra bắt buộc của máy bạn:
+This command prints version information for the Java launcher/runtime found in the current command environment, then **exits without running an application program**. Commonly displayed details include the **version number**, **distributor**, **build release date**, **runtime environment**, **Java Virtual Machine (JVM)**, and **build number**.
+
+However, you must not conclude that the machine has only one JDK installed, that your IDE uses the same JDK, or that the `javac` compiler is available simply from running `java --version` once.
+
+After this lesson, you will be able to:
+
+1. Run `java --version` and read each part of the output accurately.
+2. Understand **the version-numbering model since Java 10**, with `FEATURE.INTERIM.UPDATE.PATCH` and pre-release/build details.
+3. Distinguish `java --version`, `java -version`, `javac --version`, and the actual Java version an application runs on.
+4. Explain why `PATH`, `JAVA_HOME`, an IDE, or a build tool may use different JDKs.
+5. Check the version using the modern Java API: `Runtime.version()` and `Runtime.Version`.
+6. Avoid parsing terminal output against a rigid, non-portable pattern.
+7. Recognize boundaries: version info **does not prove** an installation has all modules, development tools, LTS support, or the latest security patches.
+
+**Scope:** This lesson belongs to the **Version Model** group under **Java 10**, focusing on **reading JDK info from `java --version`**. The concepts below continue to be used in modern JDKs. The standalone demo program is written to compile and run on **Java 17 or newer**.
+
+## 2. Running the command and recognizing the output
+
+Open Terminal, Command Prompt, or PowerShell and enter:
+
+~~~bash
+java --version
+~~~
+
+**Illustrative** example, not mandatory output from your machine:
 
 ~~~text
 openjdk 17.0.12 2024-07-16
@@ -40,25 +40,25 @@ OpenJDK Runtime Environment (build 17.0.12+7)
 OpenJDK 64-Bit Server VM (build 17.0.12+7, mixed mode, sharing)
 ~~~
 
-Đây là **một ví dụ về dạng output của một bản OpenJDK**, không phải cam kết mọi JDK luôn in đúng ba dòng hoặc đúng chuỗi này. Với Oracle JDK, Eclipse Temurin, Microsoft Build of OpenJDK, Amazon Corretto, GraalVM hay những nhà phân phối khác, phần nhãn sản phẩm, VM, build, ngày và các thông tin bổ sung có thể khác nhau.
+This is **one example of an OpenJDK build's output**, not a guarantee that every JDK always prints exactly three lines or these exact strings. Across Oracle JDK, Eclipse Temurin, Microsoft Build of OpenJDK, Amazon Corretto, GraalVM, or other distributors, product labels, VM names, builds, dates, and extra details may differ.
 
-### Cách đọc ví dụ trên
+### How to read the example above
 
-| Thành phần | Ví dụ | Cách hiểu |
+| Component | Example | How to interpret |
 | --- | --- | --- |
-| Tên sản phẩm | `openjdk` | Nhãn sản phẩm/runtime được nhà phân phối sử dụng |
-| Version | `17.0.12` | Feature 17, interim 0, update 12; không có phần patch khác 0 |
-| Ngày | `2024-07-16` | Ngày liên quan tới bản phát hành được hiển thị, không phải ngày hiện tại của hệ thống |
-| Runtime | `OpenJDK Runtime Environment` | Mô tả môi trường thực thi |
-| Build | `17.0.12+7` | Version `17.0.12` và **số build 7**, không phải version `17.0.12.7` |
-| VM | `OpenJDK 64-Bit Server VM` | Thông tin về JVM được triển khai |
-| VM mode | `mixed mode, sharing` | Những chi tiết về chế độ JVM, phụ thuộc implementation |
+| Product name | `openjdk` | Product/runtime label used by the distributor |
+| Version | `17.0.12` | Feature 17, interim 0, update 12; no non-zero patch part |
+| Date | `2024-07-16` | Date associated with the displayed release, not the current system date |
+| Runtime | `OpenJDK Runtime Environment` | Execution environment description |
+| Build | `17.0.12+7` | Version `17.0.12` and **build number 7**, not version `17.0.12.7` |
+| VM | `OpenJDK 64-Bit Server VM` | Information about the JVM implementation |
+| VM mode | `mixed mode, sharing` | Implementation-dependent JVM mode details |
 
-**Điểm cần ghi nhớ:** các dòng hiển thị cho biết **chương trình `java` vừa được gọi đang sử dụng runtime nào**. Nó không tự liệt kê toàn bộ các JDK đã cài trong máy, không khẳng định `javac` tồn tại, và không tự cho biết một dự án cụ thể đã được biên dịch cho phiên bản nào.
+**Key takeaway:** the displayed lines show **which runtime the invoked `java` program is using**. They do not list all JDKs installed on the machine, do not confirm `javac` exists, and do not indicate which Java version a particular project was compiled for.
 
-### Một output Java 10 có thể khác như thế nào?
+### How might Java 10 output differ?
 
-Ở dòng phiên bản của một bản Java 10, **feature = 10**. Những mẫu số có thể gặp theo mô hình Java 10:
+In the version line of a Java 10 release, **feature = 10**. Number patterns you may encounter under the Java 10 model:
 
 ~~~text
 10
@@ -68,26 +68,26 @@ OpenJDK 64-Bit Server VM (build 17.0.12+7, mixed mode, sharing)
 10-ea+3
 ~~~
 
-Đây là **những ví dụ về chuỗi phiên bản**, không phải năm dòng mà `java --version` chắc chắn sẽ in. `-ea` thể hiện pre-release; `+13` thể hiện build number trong mẫu có nó.
+These are **version string examples**, not five lines `java --version` is guaranteed to print. `-ea` denotes pre-release; `+13` denotes a build number in samples that include it.
 
-Không nên cố dựng một output Java 10 cụ thể rồi yêu cầu mọi nhà phân phối hiện nay phải giống nguyên văn. Cách đọc **cấu trúc thông tin** hữu ích hơn ghi nhớ một dòng mẫu.
+Do not invent a concrete Java 10 output and expect every modern distributor to match it verbatim. Knowing how to read **the structure of the information** is far more useful than memorizing a sample line.
 
-## 3. Mô hình phiên bản từ Java 10: JEP 322
+## 3. Version model since Java 10: JEP 322
 
-Từ **JDK 10**, JEP 322 (*Time-Based Release Versioning*) xác định ý nghĩa chính của bốn thành phần trong số phiên bản:
+Starting in **JDK 10**, JEP 322 (*Time-Based Release Versioning*) defines the primary meaning of the four version-number components:
 
 ~~~text
 FEATURE.INTERIM.UPDATE.PATCH
 ~~~
 
-| Thành phần | Vai trò | Ví dụ với `17.0.12` |
+| Component | Role | Example with `17.0.12` |
 | --- | --- | --- |
-| `FEATURE` | Số **feature release**; tăng ở mỗi kỳ phát hành tính năng | `17` |
-| `INTERIM` | Số interim release dành cho các thay đổi tương thích trong mô hình | `0` |
-| `UPDATE` | Số update release, thường chứa sửa lỗi và bản vá | `12` |
-| `PATCH` | Số emergency patch release nếu cần | Ngầm hiểu `0` khi không xuất hiện |
+| `FEATURE` | **Feature release** number; increments at each feature release cycle | `17` |
+| `INTERIM` | Interim release number for compatible changes in the model | `0` |
+| `UPDATE` | Update release number, typically containing bug fixes and patches | `12` |
+| `PATCH` | Emergency patch release number if needed | Implicitly `0` when omitted |
 
-**Không phải mọi thành phần đều phải xuất hiện trong chuỗi.** Các thành phần `0` cuối được bỏ đi:
+**Not all components need to appear in the string.** Trailing `0` components are dropped:
 
 ~~~text
 10           → feature=10, interim=0, update=0, patch=0
@@ -96,116 +96,116 @@ FEATURE.INTERIM.UPDATE.PATCH
 21.0.4       → feature=21, interim=0, update=4, patch=0
 ~~~
 
-Những chuỗi trên là ví dụ giải thích **version-number semantics**, không nói rằng đó là phiên bản đang chạy trên máy của người đọc.
+These strings illustrate **version-number semantics**, not a claim about what is running on the reader's machine.
 
-### `10` không phải `1.10`
+### `10` is not `1.10`
 
-Trong mô hình hiện đại, **Java 10 có feature number `10`**, Java 17 có `17`, Java 21 có `21`. Không gắn thêm tiền tố `1.` trước feature number.
+In the modern model, **Java 10 has feature number `10`**, Java 17 has `17`, and Java 21 has `21`. Do not prepend a `1.` prefix before the feature number.
 
-Nếu cần hỗ trợ một hệ thống cũ có cách hiển thị phiên bản lịch sử khác, hãy xử lý riêng yêu cầu tương thích đó. Đối với bài học và code Java 10+ hiện tại, **dùng `feature()`** thay cho việc suy luận từ những tiền tố kiểu cũ.
+If you must support a legacy system with an older historical versioning format, handle that compatibility requirement separately. For this lesson and modern Java 10+ code, **use `feature()`** instead of inferring from old-style prefixes.
 
-### `FEATURE` không phải mức độ thay đổi nhỏ/lớn của SemVer
+### `FEATURE` is not the minor/major change scale of SemVer
 
-Dù có nhiều đoạn số phân cách bằng dấu chấm, mô hình JDK không đơn giản là **semantic versioning `major.minor.patch`** theo mọi quy tắc thông dụng của thư viện. Các thành phần có ý nghĩa được JEP 322 quy định.
+Despite having multiple dot-separated numbers, the JDK model is not simply **semantic versioning `major.minor.patch`** under common library conventions. The components' meanings are defined by JEP 322.
 
-Ví dụ:
+For example:
 - `17.0.12`: **feature 17**, update 12.
 - `21.0.4`: **feature 21**, update 4.
-- Không so sánh toàn bộ chuỗi bằng thứ tự từ điển: chuỗi `"9"` có thể xếp sau `"17"` theo thứ tự chữ cái, dù phiên bản số `9` thấp hơn `17`.
+- Do not compare full strings lexicographically: the string `"9"` sorts after `"17"` alphabetically, even though numeric version `9` is lower than `17`.
 
-Trong Java, dùng `Runtime.Version` để phân tích và so sánh phiên bản **hợp cú pháp**, thay vì tự viết phép so sánh chuỗi tùy tiện.
+In Java, use `Runtime.Version` to parse and compare **syntactically valid** versions instead of writing ad-hoc string comparisons.
 
-## 4. Đọc phần pre-release, build và thông tin tùy chọn
+## 4. Reading pre-release, build, and optional information
 
-Bên cạnh số phiên bản, một Java version string có thể mang thông tin **pre-release** và **build**.
+Besides the version number, a Java version string may carry **pre-release** and **build** details.
 
-Mẫu tổng quát, rút gọn:
+Abbreviated general pattern:
 
 ~~~text
 VNUM[-PRE][+BUILD[-OPT]]
 ~~~
 
-Các dạng hợp lệ có thể bao gồm những biến thể về optional metadata theo đặc tả `Runtime.Version`. Không nên coi dòng trên là regex hoàn chỉnh cho mọi biến thể của version-string grammar.
+Valid forms may include optional metadata variations under the `Runtime.Version` specification. Do not treat the line above as a complete regex for every variation of the version-string grammar.
 
-| Ví dụ | Phân tích | Lưu ý |
+| Example | Breakdown | Note |
 | --- | --- | --- |
-| `10` | Version number chỉ có feature 10 | Các thành phần thiếu có giá trị 0 khi truy vấn qua API |
-| `10.0.2+13` | Update 2, build 13 | `13` sau `+` là build, **không phải patch** |
-| `17.0.12+7-LTS` | Feature 17, update 12, build 7, optional `LTS` | Nhãn optional do bản phát hành/nhà phân phối cung cấp |
-| `21-ea+3` | Feature 21, pre-release `ea`, build 3 | `ea` thường chỉ early access, không phải bản GA |
+| `10` | Version number with feature 10 only | Missing components equal 0 when queried via the API |
+| `10.0.2+13` | Update 2, build 13 | `13` after `+` is the build, **not patch** |
+| `17.0.12+7-LTS` | Feature 17, update 12, build 7, optional `LTS` | Optional label supplied by the release/distributor |
+| `21-ea+3` | Feature 21, pre-release `ea`, build 3 | `ea` usually indicates early access, not a GA release |
 
-**Dấu `+` trong version-string không đồng nghĩa phép cộng số phiên bản.** Nó đánh dấu phần build theo grammar của Java. Không cố parse `17.0.12+7` thành bốn số bằng cách thay `+` bằng dấu chấm.
+**The `+` sign in a version string is not numeric addition.** It marks the build section under Java's grammar. Do not parse `17.0.12+7` into four numbers by replacing `+` with a dot.
 
-### Ý nghĩa của nhãn LTS
+### Meaning of the LTS label
 
-Một số nhà phân phối ghi chữ `LTS` hoặc thông tin liên quan trong output. Đây là **thông tin về dòng hỗ trợ/phân phối**, không tự chứng minh quyền hỗ trợ của người dùng, hợp đồng bảo trì hay bản patch mới nhất.
+Some distributors print `LTS` or related text in the output. That is **information about the support/distribution line**, and does not by itself prove user support rights, a maintenance contract, or the latest patches.
 
-Trong thực tế:
-- Cần biết **nhà cung cấp/distribution**, version đầy đủ và build.
-- Cần kiểm tra **chính sách hỗ trợ và thông báo bảo mật của nhà cung cấp** đối với bản cài đặt đang dùng.
-- Không dùng việc xuất hiện hoặc vắng mặt nhãn `LTS` làm phép kiểm tra an ninh duy nhất.
+In practice:
+- You need to know the **vendor/distribution**, full version, and build.
+- You need to check the **vendor's support policy and security advisories** for the exact installation in use.
+- Do not use the presence or absence of an `LTS` label as the sole security check.
 
-### Số build không đồng nhất giữa mọi nhà phân phối
+### Build numbers are not uniform across distributors
 
-Hai runtime cùng feature/update vẫn có thể khác **vendor**, JVM implementation, patch downstream hoặc thông tin build. Do đó, kết quả `java --version` không chỉ có một khuôn in duy nhất.
+Two runtimes with the same feature/update may still differ by **vendor**, JVM implementation, downstream patches, or build info. Therefore, `java --version` output has no single rigid template.
 
-Khi ghi log sự cố, lưu **toàn bộ output gốc** và đường dẫn thực của launcher thay vì chỉ sao chép feature number.
+When logging incidents, save **the complete original output** and the launcher's actual path rather than copying only the feature number.
 
-## 5. `java --version` khác gì `java -version`?
+## 5. How does `java --version` differ from `java -version`?
 
-Trên JDK hiện đại, hai câu lệnh đều dùng để hiển thị thông tin version rồi **thoát**:
+On modern JDKs, both commands display version info and **exit**:
 
 ~~~bash
 java --version
 java -version
 ~~~
 
-Khác biệt quan trọng theo đặc tả `java` launcher trong JDK hiện đại:
+Important difference under the modern JDK `java` launcher specification:
 
-| Lệnh | Dòng dữ liệu thông thường | Ý nghĩa |
+| Command | Typical output stream | Meaning |
 | --- | --- | --- |
-| `java --version` | **stdout** | In thông tin sản phẩm/version và thoát |
-| `java -version` | **stderr** | In thông tin sản phẩm/version và thoát |
-| `java --show-version` | **stdout** | In version rồi **tiếp tục chạy chương trình** nếu có main class/JAR |
-| `java -showversion` | **stderr** | In version rồi **tiếp tục chạy chương trình** nếu có |
+| `java --version` | **stdout** | Print product/version info and exit |
+| `java -version` | **stderr** | Print product/version info and exit |
+| `java --show-version` | **stdout** | Print version then **continue running the program** if a main class/JAR is given |
+| `java -showversion` | **stderr** | Print version then **continue running the program** if provided |
 
-Sự khác nhau giữa `stdout` và `stderr` có ý nghĩa khi ghi file, pipe hoặc tự động hóa. Với lệnh dùng để lấy version trong terminal, **`java --version` thường dễ thu stdout hơn**.
+The difference between `stdout` and `stderr` matters when redirecting to files, piping, or automating. For terminal commands intended to capture the version, **`java --version` is usually easier to capture from stdout**.
 
-Ví dụ trên shell POSIX (Linux/macOS), khi không có thông báo khác xen vào:
+Example on a POSIX shell (Linux/macOS), when no other messages intervene:
 
 ~~~bash
 java --version > java-version.txt
 ~~~
 
-Dòng lệnh này chuyển **stdout** sang tệp `java-version.txt`. Với `java -version`, vì version thường được in ra **stderr**, phép chuyển chỉ `stdout` như trên có thể không lưu các dòng version vào tệp.
+This redirects **stdout** to `java-version.txt`. With `java -version`, because the version is normally printed to **stderr**, redirecting only `stdout` like this may leave the version lines out of the file.
 
-Nếu cần thu cả output trong một hệ thống tự động hóa, hãy đọc đúng hai luồng stdout/stderr, không giả định mọi runtime/vendor in cùng một tập thông báo. Launcher có thể ghi thông báo hoặc cảnh báo khác ở stderr, kể cả khi version chính được in ở stdout.
+If automation needs all output, read both stdout and stderr properly, and do not assume every runtime/vendor prints the exact same set of messages. The launcher may still write warnings or other notices to stderr even when the main version goes to stdout.
 
-### Lệnh không chạy `main`
+### The command does not execute `main`
 
 ~~~bash
 java --version
 ~~~
 
-Lệnh này **không biên dịch một tệp `.java`**, không thực hiện `main(String[] args)`, không chạy unit test và không kiểm tra toàn bộ phụ thuộc của dự án. Nó là phép **nhận diện runtime/launcher**.
+This command **does not compile a `.java` file**, does not execute `main(String[] args)`, does not run unit tests, and does not validate all project dependencies. It is purely a **runtime/launcher identification** check.
 
-Nếu muốn vừa thấy version vừa chạy chương trình, dùng tùy chọn show-version tương ứng và cung cấp main class/JAR. Đừng nhầm `--version` với `--show-version` trong script.
+If you want to print the version and run a program, use the corresponding show-version option and supply a main class or JAR. Do not confuse `--version` with `--show-version` in scripts.
 
-## 6. `java` không phải `javac`: biết runtime chưa đủ biết JDK
+## 6. `java` is not `javac`: knowing the runtime is not knowing the JDK
 
-Hai công cụ có vai trò khác nhau:
+The two tools have distinct roles:
 
-- **`java`**: launcher dùng để thực thi ứng dụng Java trên runtime/JVM phù hợp.
-- **`javac`**: trình biên dịch Java source code thành bytecode.
+- **`java`**: launcher used to run Java applications on a suitable runtime/JVM.
+- **`javac`**: compiler translating Java source code into bytecode.
 
-Kiểm tra độc lập:
+Verify them independently:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-Ví dụ một máy có cả hai bản cùng dòng feature:
+Example on a machine where both share the same feature line:
 
 ~~~text
 $ java --version
@@ -216,41 +216,41 @@ $ javac --version
 javac 17.0.12
 ~~~
 
-**Đây chỉ là output minh họa**; dấu `...` biểu thị những phần khác nhau tùy hệ thống, không phải bản xuất chuẩn để copy vào test.
+**This is illustrative output only**; `...` denotes system-dependent parts, not a canonical output to copy into tests.
 
-### Vì sao cần kiểm tra cả hai?
+### Why check both?
 
-- Một môi trường có thể chạy được `java` nhưng **không có `javac` trên PATH**, chẳng hạn runtime image tối giản.
-- `java` và `javac` có thể đến từ **hai thư mục cài đặt khác nhau** nếu PATH được cấu hình không nhất quán.
-- IDE có thể dùng một JDK cho project, còn terminal dùng JDK khác.
-- Maven/Gradle có thể sử dụng **Java toolchain** không trùng với bản Java mà shell tự chọn.
-- Trong container, image build và image runtime có thể khác nhau.
+- An environment may be able to run `java` yet **lack `javac` on PATH**, such as a minimal runtime image.
+- `java` and `javac` may come from **two different installation directories** if PATH is configured inconsistently.
+- An IDE may use one JDK for the project while the terminal uses another.
+- Maven/Gradle may use a **Java toolchain** that differs from the shell's default Java.
+- In containers, the build image and runtime image may differ.
 
-Không nói rằng chỉ cần `java --version` thành công là **cả bộ JDK phát triển đầy đủ đã được cài đặt và có thể sử dụng**. Muốn xác minh compiler thực sự có sẵn, chạy `javac --version`; nếu phải biên dịch dự án, hãy chạy một tác vụ build thực.
+Never claim that `java --version` succeeding means **a full development JDK is installed and ready**. To verify the compiler is available, run `javac --version`; if a project must be built, run an actual build task.
 
-### Khác biệt giữa phiên bản JDK chạy compiler và phiên bản bytecode mục tiêu
+### Difference between the JDK running the compiler and the target bytecode version
 
-Một JDK mới hơn có thể biên dịch mã cho mục tiêu Java cũ hơn với cờ `--release` khi mục tiêu được JDK đó hỗ trợ:
+A newer JDK can compile code targeting an older Java release with `--release` when supported by that JDK:
 
 ~~~bash
 javac --release 17 Example.java
 ~~~
 
-Đây là **ví dụ cú pháp**, giả sử có tệp `Example.java`. Nó không có nghĩa `java --version` của máy sẽ đổi thành 17; cờ `--release 17` yêu cầu compiler giới hạn API/ngôn ngữ và class-file target theo Java 17.
+This is a **syntax example**, assuming `Example.java` exists. It does not mean `java --version` on the machine changes to 17; `--release 17` instructs the compiler to restrict APIs/language and class-file target to Java 17.
 
-Ngược lại, `java --version` là thông tin về launcher/runtime **đang gọi**, không phải bằng chứng chương trình của bạn được build với cờ `--release` nào.
+Conversely, `java --version` reports the launcher/runtime **being invoked**, not proof of which `--release` flag built your program.
 
-## 7. `PATH`, `JAVA_HOME` và lý do nhiều bản JDK dễ bị nhầm
+## 7. `PATH`, `JAVA_HOME`, and why multiple JDKs are easily confused
 
-Khi gõ:
+When you type:
 
 ~~~bash
 java --version
 ~~~
 
-Shell dùng quy tắc tìm executable, thường dựa vào **PATH** hoặc cơ chế command resolution tương đương. Biến **`JAVA_HOME`** có thể được ứng dụng/build tool sử dụng, nhưng **không tự bảo đảm** rằng câu lệnh `java` trần sẽ gọi `JAVA_HOME/bin/java`.
+The shell uses executable lookup rules, typically relying on **PATH** or an equivalent command-resolution mechanism. The **`JAVA_HOME`** variable may be used by applications or build tools, but it **does not automatically guarantee** that a bare `java` command invokes `JAVA_HOME/bin/java`.
 
-### Linux và macOS
+### Linux and macOS
 
 ~~~bash
 command -v java
@@ -260,16 +260,16 @@ java --version
 javac --version
 ~~~
 
-Đây là các lệnh kiểm tra trong shell POSIX. `command -v` cho biết command được shell tìm thấy, nhưng kết quả có thể là một symlink hoặc shim/version manager chứ không nhất thiết là đường dẫn vật lý cuối cùng.
+These are inspection commands in POSIX shells. `command -v` shows the command found by the shell, which may be a symlink or shim/version manager rather than the final physical path.
 
-Để thử trực tiếp bản Java tại `JAVA_HOME` đã cấu hình, nếu thư mục đó hợp lệ:
+To test the Java installation at configured `JAVA_HOME` directly, if that directory is valid:
 
 ~~~bash
 "$JAVA_HOME/bin/java" --version
 "$JAVA_HOME/bin/javac" --version
 ~~~
 
-Nếu `JAVA_HOME` không được đặt hoặc trỏ sai thư mục, hai câu trên có thể thất bại. Đây là bước **kiểm tra**, không phải thao tác sửa cấu hình.
+If `JAVA_HOME` is unset or points to the wrong directory, those two commands may fail. This is an **inspection step**, not a configuration change.
 
 ### Windows PowerShell
 
@@ -283,31 +283,31 @@ java --version
 javac --version
 ~~~
 
-Trong PowerShell, **`where` đơn lẻ** có thể là alias của `Where-Object`; vì vậy dùng **`where.exe`** khi muốn gọi chương trình tìm executable của Windows.
+In PowerShell, bare **`where`** may be an alias for `Where-Object`; therefore use **`where.exe`** when invoking the Windows executable-locator utility.
 
-Nếu `JAVA_HOME` đã cấu hình đúng:
+If `JAVA_HOME` is configured properly:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\java.exe" --version
 & "$env:JAVA_HOME\bin\javac.exe" --version
 ~~~
 
-Ký tự **`&`** trong PowerShell ở đây là *call operator* để thực thi đường dẫn có thể chứa khoảng trắng. Nó không có nghĩa nối hai lệnh với nhau.
+The **`&`** character in PowerShell here is the *call operator* to invoke a path that may contain spaces. It does not chain two commands together.
 
-### Cách điều tra khi kết quả không như dự kiến
+### How to investigate unexpected results
 
-Nếu dự án yêu cầu Java 17 nhưng terminal hiển thị Java 21:
-1. Xem `java --version` và `javac --version`.
-2. Xem executable thực được chọn bằng `command -v java` hoặc `Get-Command java`/`where.exe java`.
-3. Kiểm tra `JAVA_HOME` và thư mục `bin` của JDK mong muốn.
-4. Kiểm tra cấu hình IDE, Maven/Gradle toolchain và runtime mà ứng dụng thực sự dùng.
-5. Chỉ thay đổi PATH/JAVA_HOME khi có yêu cầu nghiệp vụ rõ ràng; một hệ thống có thể cố ý giữ nhiều JDK để build và chạy các dự án khác nhau.
+If a project requires Java 17 but the terminal shows Java 21:
+1. Check `java --version` and `javac --version`.
+2. Inspect the actual selected executable via `command -v java` or `Get-Command java`/`where.exe java`.
+3. Inspect `JAVA_HOME` and the `bin` directory of the intended JDK.
+4. Check IDE settings, Maven/Gradle toolchains, and the runtime the application actually uses.
+5. Change PATH/JAVA_HOME only with a clear operational requirement; a system may intentionally keep multiple JDKs for building and running different projects.
 
-**Ghi nhớ:** Một kết quả `java --version` chỉ cho biết **một lệnh trong một phiên shell**, không phải toàn bộ trạng thái Java của máy.
+**Remember:** One `java --version` output tells you about **one command in one shell session**, not the machine's entire Java setup.
 
-## 8. Đọc phiên bản từ bên trong Java: `Runtime.version()`
+## 8. Reading the version from inside Java: `Runtime.version()`
 
-Đối với một ứng dụng đang chạy, thay vì khởi động một `java` khác từ shell rồi parse output vendor-specific, bạn có thể dùng:
+For a running application, instead of spawning another `java` process from the shell and parsing vendor-specific output, use:
 
 ~~~java
 Runtime.Version current = Runtime.version();
@@ -315,17 +315,17 @@ System.out.println(current);
 System.out.println(current.feature());
 ~~~
 
-Đây là đoạn mã minh họa trong phương thức Java. `Runtime.version()` cung cấp thông tin phiên bản của runtime **chính ứng dụng hiện tại đang chạy**.
+This snippet belongs inside a Java method. `Runtime.version()` provides version information for the runtime **executing the current application itself**.
 
-Đặc biệt, từ **Java 10**, `Runtime.Version` có các accessor hiện đại:
+Specifically, since **Java 10**, `Runtime.Version` has modern accessors:
 - `feature()` — feature release;
 - `interim()` — interim release;
 - `update()` — update release;
 - `patch()` — emergency patch release;
-- `version()` — danh sách các thành phần phiên bản;
-- `pre()`, `build()`, `optional()` — thông tin phụ dạng `Optional`.
+- `version()` — list of version components;
+- `pre()`, `build()`, `optional()` — supplementary `Optional` info.
 
-Ví dụ:
+Example:
 
 ~~~java
 Runtime.Version v = Runtime.Version.parse("17.0.12+7-LTS");
@@ -338,20 +338,20 @@ System.out.println(v.build().orElse(-1));    // 7
 System.out.println(v.optional().orElse("")); // LTS
 ~~~
 
-Đoạn này **phân tích chuỗi ví dụ đã biết**, không phụ thuộc bản JDK của người đọc. Lệnh `Runtime.Version.parse(...)` yêu cầu chuỗi phiên bản hợp cú pháp; không đưa trực tiếp **toàn bộ ba dòng output `java --version`** vào hàm parse.
+This snippet **parses a known sample string**, independent of the reader's JDK. `Runtime.Version.parse(...)` requires a syntactically valid version string; never pass **all three lines of `java --version` output** directly to `parse`.
 
-### Vì sao `feature()` tốt hơn `major()`?
+### Why is `feature()` better than `major()`?
 
-Từ Java 10, `Runtime.Version.major()`, `minor()` và `security()` đã bị **deprecated** vì tên cũ không còn phù hợp với ý nghĩa phiên bản theo JEP 322. Mã Java hiện đại nên dùng:
-- `feature()` thay vì `major()`;
-- `interim()` thay vì `minor()`;
-- `update()` thay vì `security()`.
+Since Java 10, `Runtime.Version.major()`, `minor()`, and `security()` have been **deprecated** because the old names no longer match JEP 322 version semantics. Modern Java code should use:
+- `feature()` instead of `major()`;
+- `interim()` instead of `minor()`;
+- `update()` instead of `security()`.
 
-Điều này trực tiếp đáp ứng Special Note của module: **chỉ sử dụng cách làm còn áp dụng và được khuyến nghị trong Java hiện đại**.
+This directly aligns with the module's Special Note: **use only practices that remain valid and recommended in modern Java**.
 
-### Kiểm tra phiên bản tối thiểu
+### Checking a minimum version
 
-Nếu yêu cầu của ứng dụng là chạy trên **Java 17+**, xét feature number:
+If an application requires running on **Java 17+**, check the feature number:
 
 ~~~java
 int requiredFeature = 17;
@@ -362,19 +362,19 @@ if (Runtime.version().feature() < requiredFeature) {
 }
 ~~~
 
-Đây là **snippet** chứ không phải một chương trình độc lập.
+This is a **snippet**, not a standalone program.
 
-Lưu ý: nếu bytecode được build bằng class-file version mới hơn mức runtime có thể tải, JVM có thể ném `UnsupportedClassVersionError` **trước khi đoạn kiểm tra trong `main` chạy**. Vì thế một check trong Java **không thay thế** việc chọn đúng runtime và target của compiler.
+Note: if bytecode is built with a newer class-file version than the runtime can load, the JVM may throw `UnsupportedClassVersionError` **before the check in `main` runs**. Therefore, an in-Java check **does not replace** choosing the right runtime and compiler target.
 
-Đối với yêu cầu bảo mật như “phải có ít nhất update X của dòng Y”, chỉ so sánh `feature()` là chưa đủ. Hãy xác định rõ chính sách update/vendor, build cần thiết, và kiểm tra theo nguồn hỗ trợ tương ứng.
+For security requirements such as "must have at least update X of line Y," comparing `feature()` alone is insufficient. Define explicit update/vendor policies, required builds, and verify against the corresponding support source.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, với stdout xác định
+## 9. Complete Java 17+ program with deterministic stdout
 
-Chương trình dưới đây được chia làm hai phần:
-- **Mặc định, không đối số:** phân tích các version string mẫu cố định, cho stdout tái lập được.
-- **Có đối số `--current`:** in metadata của runtime **thực sự đang chạy**, nên output phần này phụ thuộc máy/JDK/vendor.
+The program below is divided into two parts:
+- **Default, no arguments:** parses fixed sample version strings, yielding reproducible stdout.
+- **With `--current` argument:** prints metadata of **the actually running** runtime, so that part depends on the host/JDK/vendor.
 
-Tạo tệp **JdkVersionReaderDemo.java**:
+Create **`JdkVersionReaderDemo.java`**:
 
 ~~~java
 public class JdkVersionReaderDemo {
@@ -440,14 +440,14 @@ public class JdkVersionReaderDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17+:
+Compile with JDK 17+:
 
 ~~~bash
 javac --release 17 JdkVersionReaderDemo.java
 java JdkVersionReaderDemo
 ~~~
 
-**Đầu ra chính xác khi không truyền đối số:**
+**Exact output when run with no arguments:**
 
 ~~~text
 feature(10) = 10
@@ -465,13 +465,13 @@ pre(21-ea) = ea
 17 meets minimum 17 = true
 ~~~
 
-Để in cả thông tin runtime thực:
+To also print live runtime information:
 
 ~~~bash
 java JdkVersionReaderDemo --current
 ~~~
 
-Khi có `--current`, 13 dòng mẫu phía trên vẫn xuất hiện, sau đó thêm:
+With `--current`, the 13 sample lines above still appear, followed by:
 
 ~~~text
 === Current runtime (environment-dependent) ===
@@ -485,22 +485,22 @@ java.vm.name = ...
 java.home = ...
 ~~~
 
-Các dấu `...` ở đây **chỉ là ký hiệu cho dữ liệu môi trường, không phải giá trị đầu ra cố định**. Chúng sẽ khác nhau giữa các bản Java, vendor, OS và cách cài đặt.
+Here `...` **merely denotes environment-dependent data, not fixed output values**. They will vary across Java releases, vendors, OSes, and installations.
 
-### Vì sao ví dụ này đáng tin hơn parse ba dòng terminal bằng regex?
+### Why is this example more reliable than parsing three terminal lines with regex?
 
-1. `Runtime.Version.parse` giải thích **cấu trúc version** bằng API có hợp đồng, không cắt chuỗi tùy tiện.
-2. `feature`, `update`, `patch` trả `int`, cho phép so sánh số học.
-3. `pre()`, `build()`, `optional()` trả `Optional`, tránh giả định version string nào cũng có các trường này.
-4. `Runtime.version()` lấy version của **runtime đang thực thi chính chương trình**, không khởi động thêm một executable khác trên PATH.
-5. Các thuộc tính `java.vendor`, `java.vm.name`, `java.home` giúp chẩn đoán môi trường thực tế.
-6. Chỉ phần `--current` phụ thuộc môi trường; đầu ra từ các version mẫu cố định không thay đổi theo máy.
+1. `Runtime.Version.parse` interprets **version structure** through an API contract instead of slicing strings arbitrarily.
+2. `feature`, `update`, and `patch` return `int`, enabling numeric comparisons.
+3. `pre()`, `build()`, and `optional()` return `Optional`, avoiding the assumption that every version string has those fields.
+4. `Runtime.version()` reads the version of **the runtime executing the program itself**, without launching another executable on PATH.
+5. `java.vendor`, `java.vm.name`, and `java.home` aid real-world environment diagnostics.
+6. Only the `--current` section depends on the environment; output from fixed sample versions does not vary across machines.
 
-**Giới hạn:** `java.home` là đường dẫn runtime đang sử dụng, không chứng minh rằng một terminal khác có PATH giống hệt, cũng không phải bằng chứng duy nhất rằng một compiler `javac` sẽ tồn tại ở vị trí nào.
+**Limitation:** `java.home` is the path of the runtime in use; it does not prove another terminal has an identical PATH, nor is it proof on its own of where a `javac` compiler resides.
 
-## 10. Đọc và so sánh version bằng API thay vì tự cắt chuỗi
+## 10. Reading and comparing versions via the API instead of string slicing
 
-### Không so sánh bằng từ điển
+### Do not compare lexicographically
 
 ~~~java
 String left = "9";
@@ -509,9 +509,9 @@ String right = "17";
 System.out.println(left.compareTo(right) > 0); // true
 ~~~
 
-Với so sánh **chuỗi ký tự**, ký tự đầu `9` xếp sau `1`, nhưng **Java feature 9** rõ ràng thấp hơn **feature 17**.
+In **character-string** comparison, `'9'` sorts after `'1'`, yet **Java feature 9** is clearly lower than **feature 17**.
 
-Đối với version hợp cú pháp:
+For syntactically valid versions:
 
 ~~~java
 Runtime.Version v9 = Runtime.Version.parse("9");
@@ -520,191 +520,191 @@ Runtime.Version v17 = Runtime.Version.parse("17");
 System.out.println(v9.compareTo(v17) < 0); // true
 ~~~
 
-Mặc dù bài tập trung Java 10+, việc dùng chuỗi `"9"` ở đây chỉ là **một ví dụ số học để chỉ ra lỗi so sánh chuỗi**, không khuyến nghị sử dụng JDK 9 cho môi trường hiện tại.
+Although this lesson focuses on Java 10+, using `"9"` here is simply **a numeric example illustrating string-comparison errors**, not a recommendation to use JDK 9 in modern environments.
 
-### Chọn tiêu chí so sánh phù hợp
+### Choosing the right comparison criterion
 
-Có hai câu hỏi khác nhau:
+Two distinct questions exist:
 
-- **“Ứng dụng cần ít nhất Java 17?”** Có thể kiểm tra `Runtime.version().feature() >= 17`.
-- **“Ứng dụng cần một bản cập nhật bảo mật cụ thể của một vendor?”** Phải xét đầy đủ dòng phiên bản, update/build/vendor và chính sách của hệ thống; kiểm tra feature đơn độc không đủ.
+- **"Does the app need at least Java 17?"** You can check `Runtime.version().feature() >= 17`.
+- **"Does the app need a specific vendor security update?"** You must evaluate the full version line, update/build/vendor, and system policies; checking feature alone is insufficient.
 
-`Runtime.Version.compareTo` so sánh các thành phần version và thông tin liên quan theo hợp đồng, nhưng **không phải bộ kiểm tra lỗ hổng bảo mật hoặc tính hợp lệ của mọi chính sách hỗ trợ**.
+`Runtime.Version.compareTo` compares version components and related metadata per its contract, yet **it is not a vulnerability scanner or validator for every support policy**.
 
-### `Runtime.Version.parse` không nhận nguyên cả output
+### `Runtime.Version.parse` does not accept full CLI output
 
-Một ví dụ output đầu tiên của launcher có thể là:
+An example first line of launcher output might be:
 
 ~~~text
 openjdk 17.0.12 2024-07-16
 ~~~
 
-Không gọi:
+Do not call:
 
 ~~~java
 Runtime.Version.parse("openjdk 17.0.12 2024-07-16");
 ~~~
 
-Cách này **không hợp cú pháp một version string**, vì còn chứa nhãn sản phẩm và ngày. Nếu cần thu version từ công cụ bên ngoài:
-- Trước hết xác định bạn cần **feature**, **version đầy đủ**, **vendor** hay cả build.
-- Nếu code đang chạy trong Java, **ưu tiên `Runtime.version()`**.
-- Nếu hệ thống orchestration cần kiểm tra một Java executable bên ngoài, gọi trực tiếp executable đã xác định và xử lý output theo giao kèo của công cụ/nhà phân phối; tránh giả định tất cả vendor có cấu trúc chuỗi cố định.
+That **does not match the syntax of a version string**, because it also contains a product label and date. If you must collect versions from an external tool:
+- First clarify whether you need **feature**, **full version**, **vendor**, or also build.
+- If code is already running in Java, **prefer `Runtime.version()`**.
+- If an orchestration system needs to inspect an external Java executable, invoke the exact executable directly and handle output per that tool/distributor's contract; avoid assuming all vendors share a fixed string layout.
 
-## 11. Một số lệnh bổ sung để chẩn đoán môi trường
+## 11. Additional commands for environment diagnostics
 
-| Cần biết | Lệnh/API | Lưu ý |
+| What you need | Command/API | Note |
 | --- | --- | --- |
-| Version runtime được terminal gọi | `java --version` | Thường stdout, thoát sau khi in |
-| Version runtime theo cú pháp cũ của launcher | `java -version` | Được hỗ trợ, thường stderr |
-| Version trình biên dịch được terminal gọi | `javac --version` | Không chứng minh `java` trỏ cùng thư mục |
-| Đường dẫn `java` trong shell POSIX | `command -v java` | Có thể trỏ shim/symlink |
-| Đường dẫn `java` trên Windows | `where.exe java` hoặc `Get-Command java` | Phụ thuộc PATH/PATHEXT và command resolution |
-| Runtime version **trong process đang chạy** | `Runtime.version()` | Đáng tin hơn shell ngoài để nhận diện process |
-| Runtime vendor | `System.getProperty("java.vendor")` | Có thể khác dòng tên sản phẩm in ở terminal |
-| Runtime home | `System.getProperty("java.home")` | Không nhất thiết bằng `JAVA_HOME` được đặt ở terminal |
-| Java specification version | `System.getProperty("java.specification.version")` | Thể hiện spec Java, không phải toàn bộ build string |
-| Xem cấu hình JVM chi tiết | `java -XshowSettings:properties -version` | Output nhiều; cách hiển thị phụ thuộc launcher/JDK |
+| Runtime version invoked by terminal | `java --version` | Usually stdout; exits after printing |
+| Runtime version via legacy launcher flag | `java -version` | Supported; usually stderr |
+| Compiler version invoked by terminal | `javac --version` | Does not prove `java` points to the same directory |
+| `java` path in POSIX shell | `command -v java` | May point to a shim/symlink |
+| `java` path on Windows | `where.exe java` or `Get-Command java` | Depends on PATH/PATHEXT and command resolution |
+| Runtime version **inside running process** | `Runtime.version()` | More reliable than external shell for identifying the process |
+| Runtime vendor | `System.getProperty("java.vendor")` | May differ from the product name printed in terminal |
+| Runtime home | `System.getProperty("java.home")` | Not necessarily equal to terminal `JAVA_HOME` |
+| Java specification version | `System.getProperty("java.specification.version")` | Indicates Java spec, not the full build string |
+| Detailed JVM settings | `java -XshowSettings:properties -version` | Verbose output; formatting depends on launcher/JDK |
 
-Tùy chọn `-XshowSettings:properties` hữu ích để nhìn các thuộc tính hệ thống khi chẩn đoán. Nó **không thay thế** `java --version` cho câu hỏi đơn giản “Java runtime hiện tại là bản nào”.
+`-XshowSettings:properties` is helpful for inspecting system properties during diagnostics. It **does not replace** `java --version` for the simple question "what is the current Java runtime?"
 
-### Có nhiều phiên bản là bình thường
+### Having multiple versions installed is normal
 
-Một máy có thể cố ý dùng:
-- Một JDK mới để **biên dịch** với `javac --release 17`.
-- Một Java 17 runtime để **chạy** ứng dụng ở production.
-- Một JDK khác do IDE hoặc test runner lựa chọn.
+One machine may intentionally use:
+- A newer JDK to **compile** with `javac --release 17`.
+- A Java 17 runtime to **run** applications in production.
+- Another JDK chosen by an IDE or test runner.
 
-Do đó, nếu test báo lỗi chỉ ở IDE nhưng terminal `java --version` đúng, hãy kiểm tra cấu hình **runtime cho tác vụ thật**, không chỉ thay PATH theo phản xạ.
+Therefore, if tests fail only in the IDE while `java --version` in the terminal looks right, check **the runtime configured for the actual task** rather than reflexively changing PATH.
 
-## 12. Kịch bản lỗi thực tế và cách kiểm tra
+## 12. Real-world failure scenarios and how to check
 
-### Tình huống 1 — Terminal báo `java: command not found`
+### Scenario 1 — Terminal reports `java: command not found`
 
-Nguyên nhân có thể là executable chưa cài, PATH không chứa thư mục `bin`, shell chưa làm mới môi trường, hoặc cài đặt bị sai. `JAVA_HOME` có thể đang đúng nhưng PATH vẫn chưa trỏ đến `bin`.
+Possible causes: executable not installed, PATH lacks the `bin` directory, shell has not refreshed its environment, or broken installation. `JAVA_HOME` may be set properly while PATH still does not point to `bin`.
 
-**Cách xử lý:** xác định đường dẫn Java mong muốn, thử executable bằng đường dẫn đầy đủ, rồi kiểm tra cấu hình shell. Không kết luận rằng Java chưa được cài chỉ vì lệnh trần không được tìm thấy.
+**How to handle:** locate the desired Java path, test the executable using its full path, then fix shell configuration. Never assume Java is uninstalled simply because the bare command is not found.
 
-### Tình huống 2 — `java --version` và `javac --version` khác feature
+### Scenario 2 — `java --version` and `javac --version` show different features
 
-Ví dụ đầu ra cho thấy Java runtime feature 17, compiler feature 21. Hệ thống vẫn có thể hoạt động hợp lệ nếu dùng compiler 21 để build cho mục tiêu 17 với `--release 17`, nhưng cũng có thể là cấu hình PATH sai.
+For instance, output shows runtime feature 17 and compiler feature 21. The setup may be valid if using compiler 21 to build for target 17 with `--release 17`, or it could indicate a misconfigured PATH.
 
-**Cách kiểm tra:** xác định mục tiêu build/runtime của dự án, xem đường dẫn từng executable và chạy build thực thay vì suy đoán.
+**How to check:** verify the project's build/runtime targets, inspect each executable's path, and run an actual build instead of guessing.
 
-### Tình huống 3 — IDE dùng JDK khác terminal
+### Scenario 3 — IDE uses a different JDK than the terminal
 
-Đây là tình huống phổ biến trong các môi trường có nhiều JDK. `java --version` chỉ kiểm tra terminal, còn IDE có project SDK, run configuration hoặc build toolchain riêng.
+This is common in multi-JDK environments. `java --version` checks only the terminal, whereas IDEs have separate project SDKs, run configurations, and build toolchains.
 
-**Cách kiểm tra:** in `Runtime.version()` và `java.home` từ **quá trình do IDE chạy**. Khi cần, so sánh với kết quả terminal.
+**How to check:** print `Runtime.version()` and `java.home` from **the process launched by the IDE**. Compare against terminal results if needed.
 
-### Tình huống 4 — Thấy chữ `LTS` và nghĩ đã có mọi bản vá
+### Scenario 4 — Seeing `LTS` and assuming all patches are present
 
-Nhãn hỗ trợ **không phải chứng nhận bảo mật**. Một dòng LTS có nhiều bản update khác nhau; vendor và phạm vi hỗ trợ cũng khác.
+A support label **is not a security certification**. An LTS line spans many update releases; vendors and support scopes also differ.
 
-**Cách xử lý:** ghi lại **version đầy đủ**, build và vendor; đối chiếu thông báo cập nhật từ nhà cung cấp tương ứng.
+**How to handle:** record the **full version**, build, and vendor; check update advisories from the corresponding provider.
 
-### Tình huống 5 — Build báo `UnsupportedClassVersionError`
+### Scenario 5 — Build/run reports `UnsupportedClassVersionError`
 
-Lỗi này thường cho thấy runtime đang cố tải một class-file version mà nó không hỗ trợ. Có thể compiler hoặc dependencies được build với target cao hơn runtime hiện tại.
+This usually indicates the runtime is attempting to load a class-file version it does not support. Either the compiler or dependencies were built targeting a higher release than the current runtime.
 
-**Cách kiểm tra:** đối chiếu `java --version` của **runtime thực chạy**, `javac --version`, cờ `--release`/toolchain, và class-file target của artifact. Chỉ tăng một biến phiên bản in ra ngoài terminal chưa chắc sửa đúng task chạy.
+**How to check:** cross-check `java --version` of **the actual executing runtime**, `javac --version`, `--release`/toolchain settings, and artifact class-file targets. Changing an environment variable printed in the terminal may not fix the running task.
 
-### Tình huống 6 — `java -version > file.txt` tạo file rỗng
+### Scenario 6 — `java -version > file.txt` creates an empty file
 
-Vì `-version` có thể viết version ra **stderr** theo đặc tả JDK hiện đại, trong khi `>` chỉ chuyển hướng stdout ở shell thông thường.
+Because `-version` can write version info to **stderr** under the modern JDK spec, whereas `>` redirects only stdout in typical shells.
 
-**Cách xử lý:** dùng `java --version > file.txt` khi muốn thu stdout của lệnh version, hoặc thu stderr theo nhu cầu; giữ thông tin lỗi và mã thoát khi viết script.
+**How to handle:** use `java --version > file.txt` when capturing version stdout, or redirect stderr as needed; preserve error info and exit codes in scripts.
 
-### Tình huống 7 — Script chấp nhận feature 17 nhưng không phát hiện build sai
+### Scenario 7 — Script checks feature 17 and misses a wrong build
 
-Kiểm tra `feature() >= 17` chỉ xác nhận điều kiện feature tối thiểu. Nó không xác nhận rằng update/build chứa bản vá cụ thể.
+Checking `feature() >= 17` confirms only the minimum feature requirement. It does not confirm that a specific update/build contains a required patch.
 
-**Cách xử lý:** tách **chính sách feature compatibility** khỏi **chính sách bảo mật/vendor patch level**. Những điều kiện này có thể cần dữ liệu bên ngoài `Runtime.Version`.
+**How to handle:** separate **feature compatibility policy** from **security/vendor patch-level policy**. The latter may require data outside `Runtime.Version`.
 
-### Tình huống 8 — Parse dòng đầu output bằng một regex cố định
+### Scenario 8 — Parsing the first output line with a rigid regex
 
-Các distribution có thể thêm/bớt tiền tố `java`/`openjdk`, nhãn `LTS`, ngày hoặc metadata. Regex viết riêng cho một ví dụ có thể thất bại khi chạy trên vendor khác.
+Distributions may add or omit `java`/`openjdk` prefixes, `LTS` labels, dates, or metadata. A regex tailored to one example can break on another vendor.
 
-**Cách xử lý:** sử dụng API Java chuẩn khi kiểm tra process hiện tại; trong scripts quản lý JDK ngoài, cố định executable/toolchain hoặc dùng cơ chế phát hiện version do hệ thống build quản lý.
+**How to handle:** use standard Java APIs when inspecting the current process; in external JDK management scripts, pin executables/toolchains or use version detection managed by the build system.
 
-## 13. Checklist kiểm tra phiên bản JDK trong dự án
+## 13. Checklist for checking JDK versions in a project
 
-Trước khi quyết định “máy đã có đúng Java”, trả lời lần lượt:
+Before concluding "the machine has the right Java," answer in order:
 
-1. **Đang chạy lệnh trong môi trường nào?** Terminal host, container, CI, máy ảo, IDE hay runtime của ứng dụng?
-2. **`java --version` đang báo feature nào?** Đọc đúng con số đầu của version-number.
-3. **Đã ghi lại build và vendor chưa?** Cần thiết nếu lỗi có thể khác theo bản phát hành.
-4. **Đã kiểm tra `javac --version` khi cần compile chưa?** Runtime không chứng minh compiler.
-5. **Đã tìm executable thực qua PATH chưa?** Tránh nhầm launcher từ một JDK khác.
-6. **`JAVA_HOME` và đường dẫn Java đang chạy có cùng nguồn không?** Không mặc nhiên bằng nhau.
-7. **Build tool có toolchain riêng không?** Nếu có, kiểm tra đúng JDK mà toolchain chọn.
-8. **Artifact đã được build cho target nào?** `--release`/class-file version không suy ra từ runtime.
-9. **Ứng dụng thực sự đang chạy runtime nào?** Có thể in `Runtime.version()` và `java.home` từ process.
-10. **Đầu ra của phiên bản có pre-release `ea` hoặc build đặc biệt không?** Đừng dùng bản chưa ổn định cho môi trường đòi hỏi bản GA nếu không được phép.
-11. **Có cần một bản cập nhật bảo mật cụ thể không?** Kiểm tra vendor/support/patch policy, không chỉ `FEATURE`.
-12. **Script có giả định stdout hay stderr không?** `java --version` và `java -version` khác nhau theo hợp đồng của launcher hiện đại.
+1. **In which environment is the command running?** Host terminal, container, CI, VM, IDE, or application runtime?
+2. **Which feature is `java --version` reporting?** Read the first number of the version number accurately.
+3. **Have build and vendor been recorded?** Needed if bugs vary by release.
+4. **Has `javac --version` been checked when compiling is needed?** Runtime presence does not prove compiler presence.
+5. **Has the real executable on PATH been located?** Avoid picking up a launcher from another JDK.
+6. **Do `JAVA_HOME` and the running Java path share the same installation?** Never assume they match.
+7. **Does the build tool have its own toolchain?** If so, verify the exact JDK selected by the toolchain.
+8. **Which target was the artifact built for?** `--release`/class-file version cannot be inferred from the runtime.
+9. **Which runtime is the application actually running on?** Print `Runtime.version()` and `java.home` from the process.
+10. **Does the version output show pre-release `ea` or a special build?** Do not use unstable builds where GA is required unless permitted.
+11. **Is a specific security update required?** Check vendor/support/patch policies, not only `FEATURE`.
+12. **Does any script assume stdout vs. stderr?** `java --version` and `java -version` differ under the modern launcher contract.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Lệnh nào xem nhanh phiên bản của Java launcher/runtime được shell hiện tại tìm thấy?
+**Q1.** Which command quickly displays the version of the Java launcher/runtime found by the current shell?
 
-**Đáp án:** `java --version`.
+**Answer:** `java --version`.
 
-**Câu 2.** `java --version` có chứng minh rằng `javac` tồn tại và cùng phiên bản không?
+**Q2.** Does `java --version` prove that `javac` exists and has the same version?
 
-**Đáp án:** Không. Cần kiểm tra độc lập bằng `javac --version` và đường dẫn của từng executable.
+**Answer:** No. You must check independently with `javac --version` and the path of each executable.
 
-**Câu 3.** Chuỗi `17.0.12` được hiểu như thế nào?
+**Q3.** How is the string `17.0.12` interpreted?
 
-**Đáp án:** `FEATURE=17`, `INTERIM=0`, `UPDATE=12`, `PATCH=0` (không được ghi vì giá trị 0 ở cuối).
+**Answer:** `FEATURE=17`, `INTERIM=0`, `UPDATE=12`, `PATCH=0` (omitted because its trailing value is 0).
 
-**Câu 4.** Trong `10.0.2+13`, số `13` có phải patch number không?
+**Q4.** In `10.0.2+13`, is `13` the patch number?
 
-**Đáp án:** Không. Nó là **build number**. Update là `2`; patch không được ghi nên có giá trị 0.
+**Answer:** No. It is the **build number**. Update is `2`; patch is omitted, meaning 0.
 
-**Câu 5.** `21-ea+3` cho biết điều gì?
+**Q5.** What does `21-ea+3` indicate?
 
-**Đáp án:** Feature 21; pre-release identifier `ea` (thường là early access); build 3. Đây là ví dụ về version string, không xác nhận bản đó đang được cài trên máy.
+**Answer:** Feature 21; pre-release identifier `ea` (typically early access); build 3. This is a version-string example and does not confirm it is installed on the machine.
 
-**Câu 6.** Vì sao `java --version` không đủ để khẳng định ứng dụng chạy từ IDE đang dùng đúng JDK?
+**Q6.** Why is `java --version` insufficient to confirm an app launched from an IDE uses the right JDK?
 
-**Đáp án:** IDE hoặc build tool có cấu hình launcher/toolchain khác với PATH của terminal. Cần kiểm tra từ chính process được IDE chạy.
+**Answer:** The IDE or build tool may configure a launcher/toolchain different from the terminal's PATH. You must inspect from inside the IDE-launched process.
 
-**Câu 7.** Lệnh nào in thông tin version rồi **thoát** qua stdout trên launcher JDK hiện đại?
+**Q7.** Which command prints version info and **exits** via stdout on the modern JDK launcher?
 
-**Đáp án:** `java --version`. `java -version` cũng thoát nhưng in version ra stderr theo đặc tả hiện đại.
+**Answer:** `java --version`. `java -version` also exits, but prints version info to stderr under the modern specification.
 
-**Câu 8.** API nào lấy feature number của **runtime đang chạy trong ứng dụng**?
+**Q8.** Which API retrieves the feature number of **the runtime executing inside an application**?
 
-**Đáp án:** `Runtime.version().feature()`.
+**Answer:** `Runtime.version().feature()`.
 
-**Câu 9.** Vì sao không nên dùng `String.compareTo` để xếp `"9"` và `"17"`?
+**Q9.** Why shouldn't you use `String.compareTo` to order `"9"` and `"17"`?
 
-**Đáp án:** So sánh chuỗi là thứ tự từ điển, không phải thứ tự số. Dùng `Runtime.Version` để so sánh các version hợp cú pháp.
+**Answer:** String comparison uses lexicographical order, not numeric order. Use `Runtime.Version` to compare syntactically valid versions.
 
-**Câu 10.** `java --version` có tự kiểm tra rằng máy đang ở bản vá bảo mật mới nhất không?
+**Q10.** Does `java --version` verify that the machine has the latest security patches?
 
-**Đáp án:** Không. Lệnh chỉ báo phiên bản đang gọi; muốn đánh giá cập nhật phải xét vendor, build và thông báo hỗ trợ/bảo mật có hiệu lực.
+**Answer:** No. The command only reports the invoked version; evaluating patches requires checking vendor, build, and active support/security advisories.
 
-**Câu 11.** `javac --release 17` có làm `java --version` trên máy thành 17 không?
+**Q11.** Does `javac --release 17` make `java --version` on the machine become 17?
 
-**Đáp án:** Không. Cờ compiler điều khiển target của quá trình biên dịch; nó không đổi launcher Java được terminal tìm thấy.
+**Answer:** No. The compiler flag controls the compilation target; it does not change the Java launcher found by the terminal.
 
-**Câu 12.** Tại sao một đoạn code dùng `Runtime.version().feature() < 17` có thể không chạy được trên Java quá cũ?
+**Q12.** Why might code containing `Runtime.version().feature() < 17` fail to run on a much older Java?
 
-**Đáp án:** Nếu class-file version của ứng dụng cao hơn runtime hỗ trợ, JVM có thể không tải lớp, ném `UnsupportedClassVersionError` trước khi code kiểm tra trong `main` được thực thi.
+**Answer:** If the application's class-file version exceeds what the runtime supports, the JVM may fail to load the class and throw `UnsupportedClassVersionError` before the check in `main` executes.
 
-## 15. Ghi nhớ cuối bài
+## 15. End-of-lesson takeaways
 
-1. **`java --version`** là cách phổ biến và hiện hành để đọc thông tin **launcher/runtime Java đang được terminal gọi**, rồi thoát.
-2. Output có thể chứa **version, nhà phân phối, ngày, runtime/JVM và build**; không giả định tất cả vendor dùng đúng một khuôn ba dòng.
-3. Từ **Java 10, JEP 322** xác định ý nghĩa của `FEATURE.INTERIM.UPDATE.PATCH`; các phần `0` cuối được bỏ, còn `+BUILD` và `-PRE` có vai trò riêng.
-4. **`java --version` thường dùng stdout**, còn `java -version` dùng stderr theo launcher hiện đại; quan trọng khi redirect/log.
-5. **`java` là launcher; `javac` là compiler**. Muốn biết JDK phát triển có sẵn phải kiểm tra thêm `javac --version`.
-6. Kết quả chịu ảnh hưởng bởi **PATH/command resolution**; `JAVA_HOME`, IDE, Maven/Gradle và ứng dụng có thể dùng JDK khác.
-7. Với code Java cần kiểm tra phiên bản của **chính process hiện tại**, ưu tiên **`Runtime.version()`**, `feature()`, `update()`, `patch()` và các thuộc tính hệ thống thích hợp, không tự parse toàn bộ output terminal theo regex cứng.
-8. **Đọc được số phiên bản không tự chứng minh tính tương thích, mức hỗ trợ LTS hay trạng thái bản vá bảo mật**. Những yêu cầu này cần xác minh thêm bằng cấu hình build/runtime và chính sách nhà cung cấp.
+1. **`java --version`** is the standard, current command to read info about **the Java launcher/runtime invoked by the terminal**, then exit.
+2. Output can include **version, distributor, date, runtime/JVM, and build**; do not assume all vendors share a fixed three-line layout.
+3. Since **Java 10, JEP 322** defines `FEATURE.INTERIM.UPDATE.PATCH`; trailing `0`s are omitted, while `+BUILD` and `-PRE` play distinct roles.
+4. **`java --version` normally uses stdout**, while `java -version` uses stderr on modern launchers; this matters when redirecting or logging.
+5. **`java` is the launcher; `javac` is the compiler**. To verify a development JDK is available, also check `javac --version`.
+6. Results depend on **PATH/command resolution**; `JAVA_HOME`, IDEs, Maven/Gradle, and applications may use different JDKs.
+7. For Java code checking **the current process's** version, prefer **`Runtime.version()`**, `feature()`, `update()`, `patch()`, and appropriate system properties instead of parsing full terminal output with rigid regexes.
+8. **Reading a version number does not prove compatibility, LTS support, or security patch status.** Those requirements must be verified via build/runtime configuration and vendor policies.
 
-**Tài liệu tham khảo chính thức, còn áp dụng:**
+**Official, still-applicable references:**
 - [Oracle Java SE 17 — `java` launcher, `--version`, `-version`, `--show-version`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html).
 - [Oracle Java SE 17 — `javac` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html).
 - [Oracle Java SE 17 — `Runtime.Version`, `feature()`, `update()`, `patch()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html).

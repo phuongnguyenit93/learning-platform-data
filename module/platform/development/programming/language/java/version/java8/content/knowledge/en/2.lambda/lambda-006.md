@@ -1,14 +1,14 @@
-# Kiểu tham số tường minh hoặc được suy luận trong lambda Java
+# Explicit vs. Inferred Parameter Types in Java Lambdas
 
-## Mục tiêu
+## Objectives
 
-Lambda expression, được giới thiệu từ Java 8 và vẫn sử dụng rộng rãi trong Java hiện hành, có hai cách khai báo tham số: **ghi kiểu tường minh** (explicitly typed) hoặc **để trình biên dịch suy luận kiểu** (implicitly typed). Chọn cách nào phụ thuộc vào kiểu đích, độ rõ ràng và phiên bản Java cần hỗ trợ.
+Lambda expressions, introduced in Java 8 and still widely used in current Java, offer two ways to declare parameters: **explicitly typed** or **implicitly typed** (type-inferred by the compiler). Which to choose depends on the target type, readability, and the Java version you need to support.
 
-Sau bài này, bạn sẽ hiểu kiểu tham số lambda lấy từ đâu; viết đúng cú pháp một, nhiều và không tham số; phân biệt các trường hợp hợp lệ/bị lỗi; đọc ảnh hưởng của generic và overload; đồng thời biết khi nào dùng cú pháp `var` bổ sung từ Java 11.
+After this lesson, you will understand where lambda parameter types come from; write correct syntax for single, multiple, and zero parameters; distinguish valid cases from compilation errors; read the effects of generics and overloads; and know when to use the `var` syntax added in Java 11.
 
-## 1. Compiler biết kiểu tham số từ đâu?
+## 1. Where Does the Compiler Get Parameter Types?
 
-Lambda là cách viết phần triển khai cho **phương thức trừu tượng duy nhất** (single abstract method, SAM) của một **functional interface**. Ví dụ:
+A lambda is a way of writing the implementation for the **single abstract method** (SAM) of a **functional interface**. For example:
 
 ~~~java
 @FunctionalInterface
@@ -17,24 +17,24 @@ interface TextLength {
 }
 ~~~
 
-Khi gán một lambda cho functional interface:
+When assigning a lambda to a functional interface:
 
 ~~~java
 TextLength length = text -> text.length();
 ~~~
 
-Compiler biết từ phương thức `lengthOf(String)` rằng `text` trong lambda có kiểu `String` và body phải cho ra giá trị tương thích với `int`. Việc xác định kiểu theo **ngữ cảnh mà lambda được đặt vào** gọi là **target typing**.
+The compiler learns from `lengthOf(String)` that `text` in the lambda has type `String` and the body must produce a value compatible with `int`. Determining types from the **context where the lambda is placed** is called **target typing**.
 
 ~~~text
 TextLength (functional interface)
   -> int lengthOf(String text) (SAM)
   -> text -> text.length() (lambda)
-  -> text có kiểu String tại compile time
+  -> text has type String at compile time
 ~~~
 
-Kiểu được suy luận ở **thời điểm biên dịch**, không phải kiểu động được lựa chọn khi chạy. Compiler dựa vào target type, không suy kiểu chỉ từ tên biến hay chỉ từ phép toán bên trong body.
+Types are inferred at **compile time**, not dynamically chosen at runtime. The compiler relies on the target type, not merely on variable names or operations inside the body alone.
 
-Target type có thể đến từ khai báo biến, tham số phương thức, kiểu trả về, phép ép kiểu hoặc ngữ cảnh biểu thức mà Java cho phép target typing. Ví dụ:
+A target type can come from a variable declaration, method parameter, return type, cast expression, or an expression context where Java allows target typing. For example:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
@@ -47,29 +47,29 @@ java.util.function.BiFunction<Integer, Integer, Integer> sum =
         (left, right) -> left + right;
 ~~~
 
-Trong hai lambda đầu, `s` là `String`. Trong lambda thứ ba, `left` và `right` là `Integer` theo kiểu đích `BiFunction<Integer, Integer, Integer>`.
+In the first two lambdas, `s` is `String`. In the third lambda, `left` and `right` are `Integer` according to the target type `BiFunction<Integer, Integer, Integer>`.
 
-Một lambda **không tự có kiểu đích** chỉ vì trông giống một hàm. Dòng sau không hợp lệ ngay cả trên JDK mới:
+A lambda **does not have a target type on its own** just because it looks like a function. The following line is invalid even on modern JDKs:
 
 ~~~java
-// Không hợp lệ: compiler chưa biết functional interface mục tiêu
+// Invalid: compiler does not know the target functional interface yet
 // var length = s -> s.length();
 ~~~
 
-Cần khai báo kiểu đích rõ ràng, chẳng hạn `Function<String, Integer>` như trên. `var` cho biến cục bộ không thể tự xác định functional interface chỉ từ lambda.
+An explicit target type must be declared, such as `Function<String, Integer>` above. Local variable `var` cannot determine a functional interface from a lambda alone.
 
-## 2. Tham số suy luận kiểu (implicitly typed)
+## 2. Inferred Parameter Types (Implicitly Typed)
 
-Khi target type đã rõ, có thể bỏ khai báo kiểu của tham số:
+When the target type is already clear, parameter type declarations can be omitted:
 
-| Số tham số | Cú pháp hợp lệ | Vì sao |
+| Parameter count | Valid syntax | Why |
 | --- | --- | --- |
-| Không tham số | `() -> "ready"` | Bắt buộc có cặp ngoặc rỗng |
-| Một tham số | `value -> value.length()` | Có thể bỏ ngoặc nếu chỉ viết tên tham số |
-| Một tham số | `(value) -> value.length()` | Giữ ngoặc cũng hợp lệ |
-| Nhiều tham số | `(left, right) -> left + right` | Cần ngoặc và dấu phẩy |
+| Zero parameters | `() -> "ready"` | Empty parentheses are required |
+| One parameter | `value -> value.length()` | Parentheses can be omitted if writing only the parameter name |
+| One parameter | `(value) -> value.length()` | Keeping parentheses is also valid |
+| Multiple parameters | `(left, right) -> left + right` | Parentheses and commas are required |
 
-Ví dụ:
+Examples:
 
 ~~~java
 java.util.function.Function<String, String> upper =
@@ -80,13 +80,13 @@ java.util.Comparator<String> byLength =
                 Integer.compare(left.length(), right.length());
 ~~~
 
-`Comparator<String>` có phương thức SAM `int compare(String, String)`. Vì vậy compiler hiểu `left` và `right` là `String` và kiểm tra body trả về `int`.
+`Comparator<String>` has the SAM `int compare(String, String)`. Thus the compiler knows `left` and `right` are `String` and checks that the body returns `int`.
 
-Không thể viết `left, right -> ...` mà bỏ ngoặc: việc bỏ ngoặc chỉ áp dụng với **một tham số đơn giản, không ghi kiểu**.
+You cannot write `left, right -> ...` without parentheses: omitting parentheses applies only to a **single simple parameter with no explicit type**.
 
-## 3. Tham số ghi kiểu tường minh (explicitly typed)
+## 3. Explicit Parameter Types (Explicitly Typed)
 
-Nếu muốn nhìn thấy kiểu ngay trong lambda, khai báo như tham số phương thức:
+If you want the types visible directly in the lambda, declare them like method parameters:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
@@ -96,55 +96,55 @@ java.util.function.BiFunction<Integer, Integer, Integer> sum =
         (Integer left, Integer right) -> left + right;
 ~~~
 
-Quy tắc:
+Rules:
 
-1. **Có kiểu thì phải có ngoặc:** `(String word) -> ...` là đúng; `String word -> ...` là sai.
-2. **Với nhiều tham số, tất cả phải có kiểu cụ thể**, ví dụ `(String first, String second) -> ...`.
-3. Kiểu được ghi phải khớp kiểu tham số trong function type của functional interface mục tiêu theo quy tắc Java, không tự ý đổi sang kiểu cha/con.
-4. Tên tham số được chọn theo ý nghĩa sử dụng, không cần trùng tên ở khai báo SAM; nhưng không được xung đột với tên biến cục bộ đã có trong phạm vi bao ngoài.
+1. **With a type, parentheses are required:** `(String word) -> ...` is valid; `String word -> ...` is invalid.
+2. **With multiple parameters, all must have explicit types**, e.g. `(String first, String second) -> ...`.
+3. The written types must match the parameter types in the target functional interface's function type according to Java rules; you cannot arbitrarily substitute a supertype or subtype.
+4. Parameter names are chosen for usage meaning and do not need to match the SAM declaration; however, they must not collide with local variable names already in the enclosing scope.
 
-Ví dụ `Function<String, Integer>` không nhận lambda khai báo tham số `Object` thay vì `String`:
+For example, `Function<String, Integer>` rejects a lambda declaring parameter `Object` instead of `String`:
 
 ~~~java
 java.util.function.Function<String, Integer> correct =
         (String word) -> word.length();
 
-// Sai: parameter type Object không khớp String của SAM.
+// Invalid: parameter type Object does not match SAM's String.
 // java.util.function.Function<String, Integer> wrong =
 //         (Object word) -> word.toString().length();
 ~~~
 
-Cách ghi tường minh thường hữu ích khi kiểu khó nhận ra, cần bổ sung annotation/modifier trên tham số, hoặc cần giúp compiler chọn đúng overload. Khi target type đã rõ và body ngắn, viết suy luận thường dễ đọc hơn.
+Explicit typing is often helpful when types are hard to see, annotations or modifiers are needed on parameters, or the compiler needs help selecting an overload. When the target type is obvious and the body is short, inferred parameters are usually easier to read.
 
-## 4. Không được trộn cách viết trong cùng một lambda
+## 4. Do Not Mix Forms Within the Same Lambda
 
-Với nhiều tham số, bạn phải chọn **một cách thống nhất**:
+With multiple parameters, you must pick **one consistent form**:
 
 ~~~java
-// Đúng: tất cả suy luận từ BiFunction<String, String, String>
+// Valid: all inferred from BiFunction<String, String, String>
 java.util.function.BiFunction<String, String, String> a =
         (left, right) -> left + right;
 
-// Đúng: tất cả ghi kiểu tường minh
+// Valid: all explicitly typed
 java.util.function.BiFunction<String, String, String> b =
         (String left, String right) -> left + right;
 
-// Sai: trộn kiểu tường minh với kiểu suy luận
+// Invalid: mixing explicit type with inferred type
 // java.util.function.BiFunction<String, String, String> c =
 //         (String left, right) -> left + right;
 
-// Sai: trộn kiểu suy luận với kiểu tường minh
+// Invalid: mixing inferred type with explicit type
 // java.util.function.BiFunction<String, String, String> d =
 //         (left, String right) -> left + right;
 ~~~
 
-Hai dòng sai sẽ bị từ chối ở **compile time**; đây không chỉ là quy tắc style. Nếu đổi một tham số sang kiểu tường minh thì phải đổi các tham số còn lại của cùng lambda.
+The two invalid lines are rejected at **compile time**; this is not merely a style rule. Changing one parameter to an explicit type requires doing the same for all other parameters in the same lambda.
 
-Riêng lambda không tham số vẫn viết `() -> ...`; theo định nghĩa của Java Language Specification, lambda không có tham số được phân loại là **explicitly typed** dù thực tế không có kiểu tham số nào để khai báo.
+Zero-parameter lambdas are still written `() -> ...`; by the Java Language Specification's definition, a zero-parameter lambda is classified as **explicitly typed** even though there are no parameter types to write.
 
-## 5. Ví dụ hoàn chỉnh chạy được trên JDK 17+, tương thích cú pháp và API Java 8
+## 5. Complete Runnable Example on JDK 17+, Compatible with Java 8 Syntax and APIs
 
-Lưu thành tệp **`LambdaParameterTypesDemo.java`**:
+Save as **`LambdaParameterTypesDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -193,14 +193,14 @@ public class LambdaParameterTypesDemo {
 }
 ~~~
 
-Dùng JDK 17 hoặc bản mới hơn có hỗ trợ `--release 8`:
+Use JDK 17 or newer supporting `--release 8`:
 
 ~~~bash
 javac --release 8 LambdaParameterTypesDemo.java
 java LambdaParameterTypesDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 inferred=4
@@ -212,21 +212,21 @@ sorted=[An, Chi, Binh]
 filtered=[Chi, Binh]
 ~~~
 
-Giải thích theo target type:
+Explanation by target type:
 
-- `Function<String, Integer>` quy định tham số là `String`, kết quả là `Integer`. `String.length()` trả về `int` và được boxing để phù hợp `Integer`.
-- `BiFunction<Integer, Integer, Integer>` quy định hai tham số `Integer`; phép cộng trong body sử dụng unboxing rồi boxing kết quả.
-- `List.sort` nhận comparator cho phần tử `String`, nên `left` và `right` được suy ra phù hợp với `String`.
-- `Stream<String>.filter` nhận predicate trên `String`, nên `name` là `String`.
-- Dòng `lengthInferred` và `lengthExplicit` khác cú pháp khai báo tham số; **không khác hợp đồng của `Function`**.
+- `Function<String, Integer>` specifies parameter `String` and result `Integer`. `String.length()` returns `int` and is boxed to match `Integer`.
+- `BiFunction<Integer, Integer, Integer>` specifies two `Integer` parameters; addition in the body uses unboxing and then boxes the result.
+- `List.sort` takes a comparator for `String` elements, so `left` and `right` are inferred to match `String`.
+- `Stream<String>.filter` takes a predicate on `String`, so `name` is `String`.
+- `lengthInferred` and `lengthExplicit` differ in parameter declaration syntax; they **do not differ in the `Function` contract**.
 
-Ví dụ nhắm baseline Java 8 để minh họa khả năng tương thích; khi triển khai phần mềm thực tế hãy dùng JDK còn được hỗ trợ. Không cần chạy một runtime đã cũ chỉ để học cú pháp Java 8.
+The example targets a Java 8 baseline to illustrate compatibility; when building real software, use a supported JDK. You do not need to run an outdated runtime just to learn Java 8 syntax.
 
-## 6. Target type khi lambda là đối số phương thức
+## 6. Target Type When a Lambda Is a Method Argument
 
-Target type không bắt buộc nằm ngay bên trái toán tử gán `=`. Có thể lấy từ kiểu tham số của phương thức nhận lambda.
+A target type does not have to sit directly to the left of `=`. It can come from the parameter type of a method receiving the lambda.
 
-Lưu thành tệp **`LambdaTargetExample.java`**:
+Save as **`LambdaTargetExample.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -248,7 +248,7 @@ public class LambdaTargetExample {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 8 LambdaTargetExample.java
@@ -261,13 +261,13 @@ Stdout:
 2
 ~~~
 
-Compiler xác định `word` là `String` vì tham số thứ hai của `countMatching` có kiểu `Predicate<String>`, có SAM `boolean test(String)`. Nhờ target type, một lambda có thể truyền thẳng vào API generic mà không phải gõ lại toàn bộ tên kiểu.
+The compiler determines `word` is `String` because the second parameter of `countMatching` has type `Predicate<String>`, whose SAM is `boolean test(String)`. Thanks to target typing, a lambda can be passed straight into generic APIs without retyping full type names.
 
-**Phân biệt hai cơ chế liên quan:** compiler có thể **suy luận tham số kiểu generic** của một lời gọi và cũng có thể **suy luận kiểu tham số lambda** từ functional interface sau khi áp dụng các ràng buộc kiểu. Chúng tương tác với nhau, nhưng không nên kết luận kiểu lambda chỉ từ tên của tham số hoặc từ kiểu trả về.
+**Distinguish two related mechanisms:** the compiler can **infer generic type arguments** of an invocation and can also **infer lambda parameter types** from the functional interface after applying type constraints. They interact with each other, yet you should not deduce a lambda's types solely from a parameter's name or return type.
 
-## 7. Overload và lỗi mơ hồ
+## 7. Overloads and Ambiguity Errors
 
-Khi nhiều overload nhận các functional interface khác nhau, một lambda suy luận có thể tương thích với hơn một lựa chọn. Ví dụ sau là **mã minh họa**, chưa phải chương trình độc lập:
+When multiple overloads accept different functional interfaces, an inferred lambda may be compatible with more than one choice. The following is **illustrative code**, not a standalone program:
 
 ~~~java
 @FunctionalInterface
@@ -280,52 +280,52 @@ interface IntegerRule {
     boolean test(Integer value);
 }
 
-// Giả sử có hai overload:
+// Suppose there are two overloads:
 // void check(StringRule rule) { ... }
 // void check(IntegerRule rule) { ... }
 
-// Không hợp lệ: body true phù hợp cả hai target
+// Invalid: body true fits both targets
 // check(value -> true);
 
-// Tham số tường minh giúp chọn StringRule
+// Explicit parameter selects StringRule
 // check((String value) -> true);
 
-// Hoặc ép kiểu để nêu đúng target type
+// Or cast to specify the exact target type
 // check((StringRule) value -> true);
 ~~~
 
-Với `value -> true`, body không cung cấp thông tin để loại trừ một trong hai interface. Khi khai báo `(String value)`, overload nhận `IntegerRule` không còn tương thích vì tham số SAM của nó là `Integer`. Trong các trường hợp khó hơn, ghi kiểu tường minh chưa chắc giải quyết được mơ hồ: cần xem chính xác các chữ ký overload hoặc gán lambda vào biến có kiểu cụ thể trước khi truyền vào.
+With `value -> true`, the body provides no information to rule out either interface. When declaring `(String value)`, the overload taking `IntegerRule` is no longer compatible because its SAM parameter is `Integer`. In harder cases, explicit parameter types might still not resolve ambiguity: check the exact overload signatures or assign the lambda to an explicitly typed variable before passing it.
 
-Lỗi `reference to ... is ambiguous` là vấn đề **overload resolution/target typing**. Không nên sửa bằng cách ép kiểu tùy tiện mà không kiểm tra hợp đồng API thực sự mong muốn.
+The error `reference to ... is ambiguous` is an **overload resolution / target typing** issue. Do not fix it with arbitrary casts without checking the API contract you actually intend.
 
-## 8. Java 11 bổ sung `var` vào tham số lambda
+## 8. Java 11 Adds `var` to Lambda Parameters
 
-Từ **Java 11**, có thêm cú pháp:
+Since **Java 11**, an additional syntax is available:
 
 ~~~java
 java.util.function.BiFunction<String, String, String> join =
         (var first, var second) -> first + second;
 ~~~
 
-`var` ở đây vẫn nhận kiểu từ functional interface: `first` và `second` là `String` tại compile time. Nó **không phải kiểu động** và không thay thế target type.
+Here `var` still receives its type from the functional interface: `first` and `second` are `String` at compile time. It is **not a dynamic type** and does not replace target typing.
 
-| Cách khai báo | Phiên bản đầu tiên hỗ trợ | Kiểu tham số |
+| Declaration style | First supported version | Parameter typing |
 | --- | --- | --- |
-| `(first, second) -> first + second` | Java 8 | Suy luận |
-| `(String first, String second) -> first + second` | Java 8 | Tường minh |
-| `(var first, var second) -> first + second` | Java 11 | Vẫn suy luận |
+| `(first, second) -> first + second` | Java 8 | Inferred |
+| `(String first, String second) -> first + second` | Java 8 | Explicit |
+| `(var first, var second) -> first + second` | Java 11 | Still inferred |
 
-Quy tắc `var`:
+`var` rules:
 
-- Nếu một tham số dùng `var` thì **mọi tham số khác** trong cùng lambda cũng phải dùng `var`.
-- `(var first, second)` và `(var first, String second)` đều không hợp lệ.
-- Ngay cả một tham số `var` cũng phải nằm trong ngoặc: `(var text) -> ...` đúng; `var text -> ...` sai.
-- Có thể thêm modifier phù hợp như `final var`; một lợi ích của cú pháp này là hỗ trợ annotation/modifier khi vẫn suy luận kiểu.
-- Đừng nhầm mốc **Java 10** của `var` cho **biến cục bộ** với mốc **Java 11** của `var` cho **tham số lambda**.
+- If one parameter uses `var`, **every other parameter** in the same lambda must also use `var`.
+- `(var first, second)` and `(var first, String second)` are both invalid.
+- Even a single `var` parameter must be enclosed in parentheses: `(var text) -> ...` is valid; `var text -> ...` is invalid.
+- Valid modifiers such as `final var` can be added; one benefit of this syntax is supporting annotations/modifiers while still inferring types.
+- Do not confuse the **Java 10** milestone of `var` for **local variables** with the **Java 11** milestone of `var` for **lambda parameters**.
 
-### Ví dụ Java 11+ chạy được
+### Runnable Java 11+ Example
 
-Lưu thành **`LambdaVarDemo.java`**:
+Save as **`LambdaVarDemo.java`**:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -346,85 +346,85 @@ public class LambdaVarDemo {
 }
 ~~~
 
-Dùng JDK 17+ để biên dịch theo API Java 11:
+Use JDK 17+ to compile against Java 11 APIs:
 
 ~~~bash
 javac --release 11 LambdaVarDemo.java
 java LambdaVarDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 java lambda
 false
 ~~~
 
-Ví dụ này dùng `var` ở tham số lambda cùng `String.strip()` và `String.isBlank()`, đều được hỗ trợ từ Java 11. Nếu đổi thành `--release 8`, mã sẽ **không biên dịch**. Khi dự án cần tương thích Java 8, tiếp tục dùng dạng `text -> ...` hoặc `(String text) -> ...` và những API có trong baseline đó.
+This example uses `var` in lambda parameters along with `String.strip()` and `String.isBlank()`, all supported since Java 11. Changing `--release 8` will cause the code **not to compile**. When a project needs Java 8 compatibility, continue using `text -> ...` or `(String text) -> ...` and APIs present in that baseline.
 
-Không nên coi cú pháp không có `var` là lỗi thời: `text -> ...` vẫn là cách viết hợp lệ và được dùng rộng rãi trong Java hiện đại.
+Do not treat the syntax without `var` as obsolete: `text -> ...` remains valid and widely used in modern Java.
 
-## 9. Phạm vi tên và biến bên ngoài được capture
+## 9. Name Scope and Captured Outer Variables
 
-Tên tham số lambda không được xung đột với biến cục bộ đã được khai báo trong phạm vi bao ngoài:
+Lambda parameter names must not conflict with local variables already declared in the enclosing scope:
 
 ~~~java
 String label = "Java";
 
-// Không hợp lệ: tham số lambda trùng tên biến local bên ngoài
+// Invalid: lambda parameter has the same name as an outer local variable
 // java.util.function.Function<String, String> bad =
 //         label -> label.toUpperCase();
 
-// Hợp lệ: dùng tên tham số khác
+// Valid: use a different parameter name
 java.util.function.Function<String, String> good =
         text -> label + " " + text;
 ~~~
 
-Biến cục bộ từ ngoài được lambda sử dụng như `label` phải là `final` hoặc **effectively final**, nghĩa là không bị gán lại sau lần khởi tạo. Quy tắc này giống nhau dù bạn dùng tham số suy luận, tường minh hay `var`. Đừng nhầm nó với khả năng gán lại tham số **bên trong** lambda; trong thực hành nên tránh gán lại tham số nếu không thật cần thiết.
+Outer local variables used by a lambda such as `label` must be `final` or **effectively final**, meaning they are never reassigned after initialization. This rule is the same whether you use inferred, explicit, or `var` parameters. Do not confuse it with reassigning a parameter **inside** the lambda; in practice, avoid reassigning parameters unless genuinely necessary.
 
-## 10. Nên dùng cách viết nào?
+## 10. Which Syntax Should You Use?
 
-| Tình huống | Cách viết nên cân nhắc | Lý do |
+| Situation | Style to consider | Reason |
 | --- | --- | --- |
-| Lambda ngắn, target type rõ | `item -> item.getName()` | Ít lặp kiểu, dễ đọc |
-| Comparator có generic rõ | `(left, right) -> ...` | Tham số đã được SAM quyết định |
-| Muốn thể hiện ngay kiểu dữ liệu | `(String text) -> ...` | Rõ ở điểm đọc lambda |
-| Compiler báo overload ambiguous | `(String text) -> ...` hoặc target cast | Có thể làm rõ function type |
-| Dùng modifier/annotation với suy luận, Java 11+ | `(final var text) -> ...` | Hỗ trợ cú pháp khai báo vẫn suy luận |
-| Cần tương thích `--release 8` | `text -> ...` hoặc `(String text) -> ...` | `var` lambda chưa tồn tại |
+| Short lambda, clear target type | `item -> item.getName()` | Less type repetition, readable |
+| Comparator with clear generic type | `(left, right) -> ...` | Parameters are already decided by the SAM |
+| Want data type visible immediately | `(String text) -> ...` | Clear at the lambda call/reading site |
+| Compiler reports ambiguous overload | `(String text) -> ...` or target cast | Can clarify the function type |
+| Using modifiers/annotations with inference, Java 11+ | `(final var text) -> ...` | Supports declaration modifiers while inferring type |
+| Need `--release 8` compatibility | `text -> ...` or `(String text) -> ...` | Lambda `var` did not exist yet |
 
-Ưu tiên làm **target type dễ nhận ra**. Nếu một lambda dài hoặc khó hiểu, có thể tách ra biến có kiểu `Predicate<String>`/`Function<String, R>`/`Comparator<T>` rõ ràng, đặt tên biến theo ý nghĩa và chỉ ghi kiểu tường minh khi điều đó giúp người đọc.
+Prioritize making the **target type easy to recognize**. If a lambda is long or hard to read, extract it into a variable with an explicit `Predicate<String>`/`Function<String, R>`/`Comparator<T>` type, give the variable a meaningful name, and write explicit parameter types only when they help the reader.
 
-## 11. Lỗi phổ biến và hướng sửa
+## 11. Common Mistakes and How to Fix Them
 
-1. **Quên ngoặc khi ghi kiểu:** `String text -> ...` sai; viết `(String text) -> ...`.
-2. **Trộn tham số typed và inferred:** `(String a, b)` sai; chọn `(a, b)` hoặc `(String a, String b)`.
-3. **Nhầm `var` là tính năng Java 8:** `(var a, var b)` chỉ có từ Java 11.
-4. **Trộn `var` với kiểu khác:** `(var a, String b)` và `(var a, b)` đều không biên dịch.
-5. **Không có kiểu đích:** `var fn = x -> ...` thiếu functional interface mà compiler cần.
-6. **Kiểu tường minh không khớp SAM:** `(Object x)` không thay được `(String x)` cho `Function<String, ...>`.
-7. **Dùng raw generic:** `Function` không khai báo `<T, R>` khiến thông tin kiểu bị mất; dùng generic cụ thể.
-8. **Nhiều overload phù hợp:** compiler có thể không tự chọn; kiểm tra chữ ký và làm rõ target type.
-9. **Nhầm capture với inference:** effectively final kiểm soát biến local ở ngoài được lambda dùng, không phải cách suy luận kiểu tham số.
+1. **Forgetting parentheses with explicit types:** `String text -> ...` is wrong; write `(String text) -> ...`.
+2. **Mixing typed and inferred parameters:** `(String a, b)` is wrong; choose `(a, b)` or `(String a, String b)`.
+3. **Mistaking `var` for a Java 8 feature:** `(var a, var b)` exists only from Java 11 onward.
+4. **Mixing `var` with other forms:** `(var a, String b)` and `(var a, b)` both fail to compile.
+5. **Missing target type:** `var fn = x -> ...` lacks the functional interface the compiler needs.
+6. **Explicit type mismatch with SAM:** `(Object x)` cannot replace `(String x)` for `Function<String, ...>`.
+7. **Using raw generics:** `Function` without `<T, R>` loses type information; use concrete generic type arguments.
+8. **Multiple matching overloads:** the compiler may not pick automatically; check signatures and clarify the target type.
+9. **Confusing capture with inference:** effectively final governs outer local variables used by a lambda, not how parameter types are inferred.
 
-Khi gặp lỗi biên dịch, kiểm tra theo thứ tự: functional interface mục tiêu → chữ ký SAM → số lượng và cách khai báo tham số → kiểu dữ liệu thực tế → nội dung body → mức Java của `--release`.
+When encountering a compilation error, check in order: target functional interface -> SAM signature -> parameter count and declaration form -> actual data types -> body content -> Java level of `--release`.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Đổi `Predicate<String> valid = text -> text.length() > 2;` thành dạng có kiểu tham số tường minh.
-2. Với `BiFunction<Integer, Integer, Integer> multiply = (a, b) -> a * b;`, compiler suy ra kiểu của `a` và `b` từ đâu?
-3. Vì sao `(String left, right) -> left + right` không hợp lệ? Viết phiên bản đúng cho cả hai cách.
-4. Có dùng được `(var text) -> text.length()` với `--release 8` không? Vì sao?
-5. Vì sao `value -> true` có thể mơ hồ khi truyền cho hai overload `StringRule` và `IntegerRule`? Viết cách chỉ rõ target type.
-6. Tại sao `var formatter = x -> x.toString();` không hợp lệ? Khai báo `Function<String, String>` sẽ giải quyết như thế nào?
+1. Convert `Predicate<String> valid = text -> text.length() > 2;` to the explicitly typed parameter form.
+2. Given `BiFunction<Integer, Integer, Integer> multiply = (a, b) -> a * b;`, where does the compiler infer the types of `a` and `b` from?
+3. Why is `(String left, right) -> left + right` invalid? Write valid versions for both styles.
+4. Can `(var text) -> text.length()` be used with `--release 8`? Why or why not?
+5. Why can `value -> true` be ambiguous when passed to two overloads taking `StringRule` and `IntegerRule`? Write ways to specify the target type clearly.
+6. Why is `var formatter = x -> x.toString();` invalid? How does declaring `Function<String, String>` solve it?
 
-**Tiêu chí đạt:** Bạn diễn giải được target typing, viết đúng tham số typed và inferred, nhận biết cú pháp Java 11 của `var`, xác định được lỗi compile time và lựa chọn cách viết phù hợp phiên bản Java dự án.
+**Passing criteria:** You can explain target typing, write typed and inferred parameters correctly, recognize Java 11 `var` syntax, diagnose compile-time errors, and choose the style appropriate for your project's Java version.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- Java Language Specification (Java SE 26), `15.27 Lambda Expressions`, đặc biệt `15.27.1` và `15.27.3`: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html
-- Oracle Java Language Changes for Java SE 11 và JEP 323: https://docs.oracle.com/en/java/javase/11/language/java-language-changes-release.html
-- Oracle Local Variable Type Inference (quy tắc `var` với lambda): https://docs.oracle.com/en/java/javase/20/language/local-variable-type-inference.html
-- Oracle Java 8 tutorial, Lambda Expressions và Target Typing (tài liệu nguồn về tính năng Java 8): https://docs.oracle.com/javase/tutorial/java/javaOO/lambdaexpressions.html
+- Java Language Specification (Java SE 26), §15.27 Lambda Expressions, especially §15.27.1 and §15.27.3: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html
+- Oracle Java Language Changes for Java SE 11 and JEP 323: https://docs.oracle.com/en/java/javase/11/language/java-language-changes-release.html
+- Oracle Local Variable Type Inference (`var` rules with lambdas): https://docs.oracle.com/en/java/javase/20/language/local-variable-type-inference.html
+- Oracle Java 8 Tutorial, Lambda Expressions and Target Typing (historical source on Java 8 feature): https://docs.oracle.com/javase/tutorial/java/javaOO/lambdaexpressions.html
 
-Khi xây dựng phần mềm mới, đọc đặc tả JDK còn được hỗ trợ; chỉ dùng nguồn Java 8 để xác nhận **mốc lịch sử và mức tương thích** của cú pháp gốc. Hai cách khai báo tham số này đều tiếp tục có giá trị trong Java hiện đại.
+When building new software, read the specification of a currently supported JDK; use Java 8 sources only to confirm **historical milestones and compatibility baselines** of the original syntax. Both parameter declaration styles continue to be valuable in modern Java.

@@ -1,47 +1,47 @@
-# CDS và cơ chế AOT được bản JDK lựa chọn hỗ trợ
+# CDS and AOT Mechanisms Supported by Selected JDK Builds
 
-Khi một ứng dụng Java khởi động, Java Virtual Machine (JVM) phải chuẩn bị môi trường chạy, tìm và nạp các lớp, liên kết các tham chiếu cần thiết, khởi tạo những thành phần của ứng dụng và, khi có đủ thông tin runtime, tối ưu mã được thực thi thường xuyên. Với ứng dụng chạy ngắn, tác vụ dòng lệnh, serverless hoặc dịch vụ cần scale nhanh, **thời gian khởi động (startup)** và **thời gian đạt hiệu năng ổn định (warm-up)** có thể quan trọng không kém throughput sau khi hệ thống đã chạy lâu.
+When a Java application starts, the Java Virtual Machine (JVM) must prepare the runtime environment, locate and load classes, link required references, initialize application components, and, once enough runtime information is gathered, optimize frequently executed code. For short-lived applications, command-line tools, serverless functions, or services that must scale rapidly, **startup time** and **time to reach steady performance (warm-up)** can matter just as much as long-term throughput.
 
-Trong hệ sinh thái Java 27, hai nhóm cơ chế đáng tìm hiểu là:
+In the Java 27 ecosystem, two groups of mechanisms merit attention:
 
-- **Class Data Sharing (CDS) và Application Class Data Sharing (AppCDS):** lưu một số dữ liệu lớp ở dạng archive để JVM có thể sử dụng lại nhanh hơn và chia sẻ những trang bộ nhớ phù hợp giữa nhiều tiến trình.
-- **Ahead-of-Time (AOT) cache của HotSpot:** ghi nhận những gì ứng dụng thực sự làm trong một đợt *training*, rồi chuẩn bị các artifact trước lần chạy sau để giảm một phần công việc startup/warm-up. AOT cache dựa trên CDS nhưng có phạm vi tối ưu rộng hơn, tùy phiên bản và implementation.
+- **Class Data Sharing (CDS) and Application Class Data Sharing (AppCDS):** store selected class metadata in an archive format so the JVM can reuse it faster and share eligible memory pages across multiple processes.
+- **HotSpot Ahead-of-Time (AOT) cache:** records what an application actually does during a *training* run, then prepares artifacts before subsequent launches to reduce part of startup and warm-up work. The AOT cache builds on CDS while expanding optimization scope depending on version and implementation.
 
-Từ khóa **“được bản JDK lựa chọn hỗ trợ”** là ràng buộc quan trọng. Những tùy chọn như `-XX:AOTCache`, `-XX:AOTMode` và `-XX:ArchiveClassesAtExit` được tài liệu hóa cho **HotSpot trong các bản JDK tương ứng**; không được mặc định mọi Java Virtual Machine, nhà cung cấp JDK hoặc GraalVM Native Image có cùng tính năng và cú pháp.
+The phrase **"supported by selected JDK builds"** is an important constraint. Options such as `-XX:AOTCache`, `-XX:AOTMode`, and `-XX:ArchiveClassesAtExit` are documented for **HotSpot in corresponding JDK releases**; do not assume every Java Virtual Machine, JDK vendor, or GraalVM Native Image shares identical features and flags.
 
-Bài thuộc chương **Chẩn đoán và hiệu năng** trong module **Java 27 và các kiến thức liên quan**. Nội dung ưu tiên các cơ chế **vẫn áp dụng ở Java SE 27**; ví dụ cũ về CDS chỉ được nêu khi còn là tính năng hiện hành và có lý do sử dụng, không coi các cờ thử nghiệm hoặc hướng dẫn từ thời Java 8 là đường đi mặc định cho JDK 27.
+This lesson belongs to the **Diagnostics and Performance** chapter of **Java 27 and Related Knowledge**. It prioritizes mechanisms **still applicable in Java SE 27**; older CDS approaches are mentioned only where they remain current and purposeful, rather than treating experimental flags or Java 8-era instructions as the default path for JDK 27.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you can:
 
-1. Giải thích khác biệt giữa **class loading**, **class data sharing**, **AOT cache**, **JIT compilation** và **native-image**.
-2. Biết vì sao archive có thể cải thiện startup nhưng không thể thay thế việc tối ưu SQL, I/O hay logic ứng dụng.
-3. Nhận diện **CDS archive mặc định** của một bản phân phối JDK hỗ trợ, không tạo lại archive không cần thiết.
-4. Tạo và sử dụng **dynamic AppCDS archive** bằng `-XX:ArchiveClassesAtExit` và `-XX:SharedArchiveFile`.
-5. Thực hiện quy trình **AOT training → assembly → production** bằng các option được tài liệu Java SE 27 mô tả.
-6. Phân biệt chế độ `AOTMode=auto`, `record`, `create`, `required` và `off`; biết trường hợp nên tránh fail-fast trên production.
-7. Dùng `-Xlog:cds`, `-Xlog:aot`, `-Xlog:class+load` và `jcmd` để quan sát thay vì đoán cache đã có hiệu lực.
-8. Hiểu cache phụ thuộc **ứng dụng, JDK release/build, OS/CPU, classpath/module path và một số runtime options**.
-9. Thiết kế training đủ đại diện, tránh cache thừa hoặc không khớp với lần chạy production.
-10. Đánh giá hiệu quả bằng benchmark có **cold/warm run**, latency, throughput, RSS/PSS, disk footprint và resource constraints.
-11. Biết khi nào CDS, HotSpot AOT cache, hoặc một công cụ AOT/natively compiled của vendor khác phù hợp hơn.
+1. Explain the differences between **class loading**, **class data sharing**, **AOT cache**, **JIT compilation**, and **native-image**.
+2. Understand why archives can improve startup yet cannot replace optimizing SQL, I/O, or application logic.
+3. Identify the **default CDS archive** in a supported JDK distribution and avoid recreating archives unnecessarily.
+4. Create and use a **dynamic AppCDS archive** with `-XX:ArchiveClassesAtExit` and `-XX:SharedArchiveFile`.
+5. Execute the **AOT training → assembly → production** workflow using options documented in Java SE 27.
+6. Distinguish `AOTMode=auto`, `record`, `create`, `required`, and `off`, and know when to avoid fail-fast behavior in production.
+7. Use `-Xlog:cds`, `-Xlog:aot`, `-Xlog:class+load`, and `jcmd` to verify rather than guess whether a cache took effect.
+8. Understand cache sensitivity to **application artifacts, JDK release/build, OS/CPU, classpath/module path, and runtime options**.
+9. Design representative training workloads, avoiding bloated or mismatched caches on production launches.
+10. Evaluate results with benchmarks measuring **cold/warm runs**, latency, throughput, RSS/PSS, disk footprint, and resource limits.
+11. Decide when CDS, HotSpot AOT cache, or another vendor's AOT/native-compiled tooling is the right fit.
 
-## 2. Phân biệt startup, warm-up và steady-state
+## 2. Distinguishing Startup, Warm-Up, and Steady State
 
-### 2.1. Ba giai đoạn không đồng nhất
+### 2.1. Three distinct phases
 
-| Khái niệm | Điều đang xảy ra | Tác động mà CDS/AOT có thể mang lại |
+| Concept | What is happening | Potential impact of CDS/AOT |
 |---|---|---|
-| **Startup** | VM khởi động; classes được tìm/nạp/liên kết; cấu hình và thành phần ứng dụng khởi tạo | Giảm một phần công việc xử lý class và những artifact có thể tái sử dụng |
-| **Warm-up** | JIT quan sát các phương thức chạy nhiều, thu thập profile và tối ưu | Một số AOT optimization có thể chuyển công việc sang giai đoạn chuẩn bị |
-| **Steady-state** | Ứng dụng đã xử lý đủ workload, JIT và caches tương đối ổn định | Không nhất thiết tăng throughput đáng kể, có thể gần như tương đương |
+| **Startup** | VM initializes; classes are found/loaded/linked; config and app components initialize | Eliminates part of class processing and provides reusable prepared artifacts |
+| **Warm-up** | JIT observes hot methods, collects profiles, and optimizes | Some AOT optimizations shift preparation work ahead of time |
+| **Steady-state** | Application has processed enough workload; JIT and caches stabilize | Not guaranteed to raise peak throughput noticeably; may be nearly identical |
 
-Một cải thiện **startup 100 ms** có thể quan trọng cho command-line tool chỉ chạy 300 ms, nhưng ít tác động đến dịch vụ chạy nhiều tháng. Ngược lại, dịch vụ cần scale từ 0 lên hàng chục instances sau một sự kiện tải tăng đột biến có thể hưởng lợi lớn từ khả năng sẵn sàng nhanh.
+A **100 ms startup improvement** matters greatly for a CLI tool running 300 ms total, yet barely affects a service running for months. Conversely, services scaling from zero to dozens of instances after sudden load spikes benefit substantially from faster readiness.
 
-### 2.2. Đừng đồng nhất thời điểm main bắt đầu với startup end-to-end
+### 2.2. Do not equate `main` entry with end-to-end startup
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class StartupTimer {
@@ -53,36 +53,36 @@ public final class StartupTimer {
 }
 ~~~
 
-Đồng hồ bắt đầu **sau** giai đoạn JVM startup đã xảy ra trước khi `main` được gọi. Nó không đo tổng thời gian thực tế từ lúc OS tạo process cho tới lúc ứng dụng nhận request đầu tiên.
+This timer starts **after** JVM startup has already occurred before `main` is invoked. It does not measure wall time from OS process launch until the application handles its first request.
 
-Để đo startup, phải chọn một mốc rõ: process start → `main`, process start → log sẵn sàng, process start → HTTP health-check thực sự sẵn sàng, hay startup → đáp ứng request đầu tiên theo SLA.
+To measure startup properly, define a clear milestone: process start → `main`, process start → ready log, process start → passing HTTP health check, or startup → first request served within SLA.
 
-### 2.3. AOT không tự loại bỏ JIT
+### 2.3. AOT does not eliminate the JIT
 
-“Chuẩn bị trước khi chạy” trong HotSpot AOT cache **không đồng nghĩa** mọi class, mọi phương thức Java được chuyển thành một native executable cố định. HotSpot vẫn có runtime, GC, dynamic class loading và cơ chế biên dịch JIT trong các trường hợp thích hợp.
+"Preparing ahead of time" in HotSpot AOT cache **does not mean** every class and method is compiled into a fixed native executable. HotSpot retains its runtime, GC, dynamic class loading, and JIT compilation where appropriate.
 
-Có thể hình dung:
+Conceptually:
 
 ~~~text
-Không cache:
-  Java bytecode -> JVM load/link -> chạy -> quan sát profile -> JIT tối ưu
+No cache:
+  Java bytecode -> JVM load/link -> execute -> collect profiles -> JIT optimizes
 
 CDS:
-  Java bytecode + shared class metadata archive -> JVM -> chạy/JIT
+  Java bytecode + shared class metadata archive -> JVM -> execute/JIT
 
 HotSpot AOT cache:
-  Training -> ghi thông tin -> tạo cache -> JVM tải artifact phù hợp -> chạy/JIT
+  Training -> record info -> build cache -> JVM loads eligible artifacts -> execute/JIT
 ~~~
 
-AOT cache có thể rút ngắn phần công việc mà runtime phải làm lại; nó **không** sửa các bottleneck về network, database, lock contention hoặc code thuật toán chậm.
+An AOT cache reduces work the runtime otherwise repeats; it **does not** fix network, database, lock contention, or inefficient algorithm bottlenecks.
 
-## 3. CDS: Class Data Sharing là gì?
+## 3. CDS: What Is Class Data Sharing?
 
-### 3.1. Archive chia sẻ dữ liệu lớp
+### 3.1. Archive sharing class metadata
 
-CDS cho phép HotSpot lưu dữ liệu của những lớp được chọn vào archive đã ở dạng phù hợp với VM. Khi khởi chạy, JVM có thể memory-map phần dữ liệu tương ứng, giảm việc đọc và xử lý lại class bytes từ JAR/runtime image.
+CDS lets HotSpot save data for selected classes into a VM-ready archive. At startup, the JVM memory-maps those regions, reducing repeated parsing and loading of class bytes from JARs or the runtime image.
 
-Với những vùng dữ liệu có thể chia sẻ an toàn, nhiều tiến trình Java trên cùng máy cũng có thể sử dụng các trang vật lý chung thay vì mỗi tiến trình giữ bản sao hoàn toàn riêng biệt.
+For read-only safely shareable regions, multiple Java processes on the same host can share physical memory pages instead of keeping separate copies per process.
 
 ~~~mermaid
 flowchart TB
@@ -91,137 +91,137 @@ flowchart TB
     A -->|memory map| D[JVM process C]
 ~~~
 
-**Điểm cần hiểu:** shared pages không có nghĩa toàn bộ heap, thread stacks, JIT code cache hoặc object sống của các tiến trình được hợp nhất. Mỗi JVM vẫn có bộ nhớ và trạng thái riêng.
+**Key point:** shared pages do not merge heaps, thread stacks, JIT code caches, or live objects across processes. Each JVM maintains isolated memory and runtime state.
 
-### 3.2. CDS archive mặc định
+### 3.2. Default CDS archive
 
-Nhiều bản phân phối HotSpot JDK hiện hành, bao gồm Oracle JDK, cung cấp một **default CDS archive** được tạo sẵn với những lớp platform phổ biến. Nếu không tắt, JVM thường thử dùng nó theo mặc định.
+Many current HotSpot JDK distributions, including Oracle JDK, ship a pre-built **default CDS archive** containing common platform classes. Unless disabled, the JVM attempts to use it automatically.
 
-Trong bản phân phối Oracle JDK, archive thường được đặt gần thành phần VM, ví dụ dưới `JAVA_HOME/lib/server/classes.jsa` trên các hệ Unix-like; đường dẫn thực tế phụ thuộc layout nhà cung cấp và hệ điều hành. **Không hardcode đường dẫn này** trong ứng dụng: cần kiểm tra bản JDK thực tế và log JVM.
+In Oracle JDK distributions, this archive typically sits near VM components, such as `JAVA_HOME/lib/server/classes.jsa` on Unix-like systems; exact paths vary by vendor layout and OS. **Do not hardcode this path** in applications: inspect the target JDK and JVM logs instead.
 
-Có thể quan sát:
+You can observe it via:
 
 ~~~bash
 java -Xlog:cds=info -version
 ~~~
 
-Nếu JVM không nhận tag log hoặc tùy chọn này, trước hết kiểm tra vendor/VM bằng `java -version` và `java -Xlog:help` thay vì khẳng định JDK đó chắc chắn có HotSpot CDS.
+If a JVM does not recognize this log tag or flag, check vendor/VM details with `java -version` and `java -Xlog:help` first rather than assuming it uses HotSpot CDS.
 
-### 3.3. Kiểm soát chế độ CDS
+### 3.3. Controlling CDS modes
 
-| Cờ | Hành vi | Đề xuất |
+| Flag | Behavior | Recommendation |
 |---|---|---|
-| `-Xshare:auto` | Sử dụng shared class data nếu có thể | Chế độ mặc định và thường phù hợp |
-| `-Xshare:off` | Không thử dùng CDS | So sánh/baseline hoặc chẩn đoán |
-| `-Xshare:on` | Bắt buộc dùng CDS, nếu không được thì fail | Chỉ nên dùng cho kiểm tra, không làm default production |
+| `-Xshare:auto` | Use shared class data if available | Default and generally appropriate |
+| `-Xshare:off` | Disable CDS usage | Baselines or diagnostics |
+| `-Xshare:on` | Require CDS; fail startup if unusable | Use for testing only, not production default |
 
-Nếu chạy thành công với `-Xshare:off` mà lỗi khi `-Xshare:on`, vấn đề có thể nằm ở compatibility/archive, không nhất thiết là lỗi trong source code Java.
+If an app succeeds with `-Xshare:off` and fails with `-Xshare:on`, the problem likely lies in archive compatibility rather than Java source code.
 
-### 3.4. Vì sao CDS có thể giảm memory footprint?
+### 3.4. Why can CDS reduce memory footprint?
 
-Một archive được memory-map có thể khiến **virtual address space** trông lớn hơn trong một số công cụ, nhưng các trang read-only thực sự có thể được chia sẻ giữa nhiều tiến trình. Vì vậy, không kết luận “CDS dùng nhiều RAM hơn” chỉ từ một số liệu virtual memory.
+A memory-mapped archive can make **virtual address space** look larger in some tools, yet read-only pages can actually be shared across processes. Do not claim "CDS uses more RAM" from a virtual-memory column alone.
 
-Trong môi trường container, nên xem RSS/PSS hoặc số liệu phân bổ memory cgroup trong điều kiện đúng workload. Tùy OS/container/runtime layout, mức chia sẻ trang vật lý có thể khác nhau.
+In container environments, measure RSS/PSS or cgroup memory metrics under realistic workloads. Actual physical page sharing varies across OS, container runtimes, and image layers.
 
-## 4. AppCDS: mở rộng archive tới lớp ứng dụng
+## 4. AppCDS: Extending the Archive to Application Classes
 
-### 4.1. CDS platform và AppCDS khác nhau ở đâu?
+### 4.1. How platform CDS differs from AppCDS
 
-**CDS archive mặc định** thường tập trung vào các lớp core/platform có lợi cho nhiều chương trình.
+The **default CDS archive** focuses on core/platform classes useful to most programs.
 
-**AppCDS** lưu thêm những class từ ứng dụng/dependencies được JVM quan sát và hỗ trợ archive, ví dụ các class trong `app.jar` hoặc JAR dependencies. Điều này có thể cải thiện startup riêng của workload có nhiều framework classes.
+**AppCDS** additionally archives eligible classes from your application and its dependencies (e.g., `app.jar` or dependency JARs), improving startup especially for workloads loading many framework classes.
 
 ~~~text
 Default CDS:
-  classes JDK phổ biến
+  Common JDK classes
 
 AppCDS:
-  default classes + những classes của app/framework được archive
+  Default classes + eligible archived app/framework classes
 ~~~
 
-Không phải **mọi** class được load đều chắc chắn được archive; HotSpot kiểm tra class loader, classpath/module path và một số ràng buộc tương thích.
+Not **every** loaded class can be archived; HotSpot checks class loaders, classpath/module path layout, and compatibility rules.
 
-### 4.2. Dynamic AppCDS bằng ArchiveClassesAtExit
+### 4.2. Dynamic AppCDS via `ArchiveClassesAtExit`
 
-Mẫu hiện hành của Oracle Java SE 27:
+Current pattern in Oracle Java SE 27:
 
 ~~~bash
-# Training/run thử với application JAR đã build.
+# Training run against the built application JAR.
 java -XX:ArchiveClassesAtExit=app.jsa \
      -cp app.jar com.example.Main
 
-# Chạy lần sau dùng dynamic archive đã tạo.
+# Subsequent run using the generated dynamic archive.
 java -XX:SharedArchiveFile=app.jsa \
      -cp app.jar com.example.Main
 ~~~
 
-Đây là **mẫu command**, giả định `app.jar` có class `com.example.Main`. Trong những tình huống phù hợp, `app.jsa` chứa lớp được load trong lần chạy training và sử dụng default static archive làm nền.
+These are **command templates**, assuming `app.jar` contains `com.example.Main`. In eligible setups, `app.jsa` records classes loaded during the training run layered over the default static archive.
 
-`ArchiveClassesAtExit` được hỗ trợ nhưng là lựa chọn CDS-style; với workload trên HotSpot JDK 27 có **AOT cache** phù hợp, nên đánh giá AOT cache trước vì nó có thể thực hiện nhiều tối ưu hơn.
+`ArchiveClassesAtExit` remains supported as the CDS-style workflow; on HotSpot JDK 27 workloads supporting **AOT cache**, evaluate AOT cache first since it can cover broader optimizations.
 
-### 4.3. Dynamic archive và static archive
+### 4.3. Dynamic archives and static archives
 
-HotSpot có thể dùng tối đa hai archive CDS trong mô hình static/dynamic:
+HotSpot supports up to two CDS archives in the static/dynamic model:
 
-- **Static archive:** chứa bộ dữ liệu nền.
-- **Dynamic archive:** bổ sung lớp trên nền static archive, có thể ghi nhận liên hệ đến archive nền.
+- **Static archive:** provides the base dataset.
+- **Dynamic archive:** adds application classes atop a static archive and records a link to its base archive.
 
-Nếu chỉ cung cấp `app.jsa` tạo từ default static archive, JVM có thể tìm archive nền theo metadata phù hợp; không cần người dùng tự ghép đường dẫn trong mọi trường hợp.
+When passing only `app.jsa` built atop the default static archive, the JVM locates the base archive from metadata automatically; users do not always have to concatenate paths manually.
 
-Khi phải chỉ định cả hai archive:
+When specifying both archives explicitly:
 
 ~~~text
 -XX:SharedArchiveFile=<static_archive>:<dynamic_archive>
 ~~~
 
-Trên **Windows**, dùng `;` thay cho dấu `:` để phân cách hai đường dẫn theo quy tắc option này. Dấu phân cách đó không liên quan tới dấu phân cách của `java.class.path` trong source code.
+On **Windows**, use `;` instead of `:` to separate the two paths per this option's syntax. That separator rule is unrelated to `java.class.path` handling in Java code.
 
-### 4.4. Khi nào AppCDS đáng cân nhắc?
+### 4.4. When is AppCDS worth considering?
 
-- Ứng dụng server khởi động nhiều framework classes.
-- Nhiều instance cùng dùng các classes chung.
-- Startup là một KPI thật và đã được đo.
-- Có khả năng giữ binary/classpath ổn định từ training đến production.
-- Không muốn hoặc không thể thay đổi quy trình hiện tại sang AOT cache ngay.
+- Server applications loading many framework classes at startup.
+- Multiple instances sharing identical class sets.
+- Startup time is a real, measured KPI.
+- Binaries and classpaths remain consistent from training to production.
+- You cannot or do not wish to migrate immediately to the AOT cache workflow.
 
-Nhưng với ứng dụng nhỏ chỉ vài class, chi phí thêm archive/CI/deployment có thể lớn hơn lợi ích thực tế.
+For tiny utilities loading only a handful of classes, archive management and CI complexity may outweigh any gains.
 
-## 5. AOT cache của HotSpot trong Java 27
+## 5. HotSpot AOT Cache in Java 27
 
-### 5.1. Khái niệm và phạm vi
+### 5.1. Concept and scope
 
-HotSpot AOT cache là nơi chứa những artifact chuẩn bị trước để dùng lại cho một application/JDK/nền tảng cụ thể. Nó phát triển từ CDS, gắn với **Project Leyden** và các cải tiến như:
+The HotSpot AOT cache stores ahead-of-time prepared artifacts tailored to a specific application, JDK, and platform. Evolving from CDS under **Project Leyden**, it builds on enhancements such as:
 
 - **JEP 483 (JDK 24):** Ahead-of-Time Class Loading & Linking.
-- **JEP 514 (JDK 25):** Ahead-of-Time Command-Line Ergonomics, giảm công sức tạo và dùng cache.
-- **JEP 515 (JDK 25):** Ahead-of-Time Method Profiling, giúp giảm một phần chi phí warm-up dựa trên profile thu trong training.
-- **JEP 516 (JDK 26):** Ahead-of-Time Object Caching with Any GC, mở rộng khả năng dùng object caching với các garbage collectors, kể cả ZGC.
+- **JEP 514 (JDK 25):** Ahead-of-Time Command-Line Ergonomics, simplifying cache creation and usage.
+- **JEP 515 (JDK 25):** Ahead-of-Time Method Profiling, reducing warm-up cost using profiles captured during training.
+- **JEP 516 (JDK 26):** Ahead-of-Time Object Caching with Any GC, extending AOT object caching across garbage collectors including ZGC.
 
-Các JEP trên đã trở thành một phần lịch sử phát triển tính năng đang được sử dụng trong JDK 27; không cần bật preview flag của những bản thử nghiệm cũ.
+These JEPs are established steps in the evolution of JDK 27's feature set; older experimental preview flags are not required.
 
-### 5.2. AOT cache lưu những gì?
+### 5.2. What does an AOT cache store?
 
-Tùy JDK/HotSpot build và tối ưu hóa cụ thể, cache có thể bao gồm dữ liệu class loading/linking, object graph phù hợp với caching và thông tin hỗ trợ tối ưu warm-up như method profiling.
+Depending on the exact JDK/HotSpot build and enabled optimizations, the cache can hold class loading/linking data, cacheable object graphs, and warm-up aids such as method profiling data.
 
-**Không mặc định AOT cache là một executable chứa sẵn mã máy cho toàn bộ ứng dụng.** Những artifact cụ thể, khả năng hỗ trợ và lợi ích phải đọc theo tài liệu **đúng bản JDK**.
+**Do not assume an AOT cache is a standalone native machine-code executable for the entire app.** Check the exact capabilities, supported artifacts, and benefits documented for your **exact JDK build**.
 
-Một cache có thể giúp tải nhanh classes mà ứng dụng hay dùng, nhưng không thể biết trước tất cả dữ liệu runtime như token đăng nhập, phản hồi API, thời gian mạng hay trạng thái DB.
+A cache speeds up loading and warming frequently used code, yet cannot precompute runtime-specific inputs like login tokens, live API responses, network timing, or database state.
 
-### 5.3. Training và cache phải tương ứng application thật
+### 5.3. Training and cache must match the real application
 
-AOT cache thường đặc thù theo:
+An AOT cache is generally tied to:
 
-1. Ứng dụng được biểu diễn bởi `-cp`, `-jar` hoặc `--module-path` / module graph.
-2. JDK release/build phù hợp.
-3. OS và CPU architecture.
-4. Các VM options có ảnh hưởng đến class loading/module graph hoặc cơ chế AOT.
-5. Nội dung và phiên bản JAR classes/dependencies đã training.
+1. Application layout defined via `-cp`, `-jar`, or `--module-path` / module graph.
+2. Matching JDK release and build.
+3. OS and CPU architecture.
+4. VM options affecting class loading, module graphs, or AOT mechanics.
+5. Exact contents and versions of JARs and dependencies used during training.
 
-Thay `app.jar`, thêm agent hoặc đổi cách khởi động có thể khiến cache bị từ chối hoặc chỉ dùng một phần dữ liệu. Không dùng cache như artifact “build once, run on every platform”.
+Swapping `app.jar`, adding bytecode agents, or changing launch flags can cause cache rejection or partial utilization. Never treat a cache as a universal "build once, run anywhere" artifact.
 
-## 6. Quy trình AOT hiện hành: record, create, production
+## 6. Current AOT Workflow: Record, Create, Production
 
-### 6.1. Ba pha logic
+### 6.1. Three logical phases
 
 ~~~mermaid
 flowchart LR
@@ -230,85 +230,85 @@ flowchart LR
     P -->|runtime startup/warm-up| R[Application]
 ~~~
 
-- **Record/training:** chạy ứng dụng với workload đại diện, ghi lại dữ liệu cần cho AOT.
-- **Create/assembly:** biến dữ liệu training thành artifact AOT; ứng dụng thường **không** thực thi logic nghiệp vụ trong pha assembly.
-- **Production:** nạp cache phù hợp và chạy ứng dụng như bình thường.
+- **Record/training:** run the application under a representative workload to record data needed for AOT.
+- **Create/assembly:** convert recorded training data into an AOT cache artifact; application business logic typically does **not** run during assembly.
+- **Production:** load the compatible cache and run the application normally.
 
-### 6.2. Hai lệnh: AOTCacheOutput rồi AOTCache
+### 6.2. Two-command workflow: `AOTCacheOutput` then `AOTCache`
 
-Ở HotSpot JDK 27, quy trình thuận tiện:
+In HotSpot JDK 27, the streamlined workflow is:
 
 ~~~bash
-# Training. Khi kết thúc, JVM phối hợp tạo app.aot.
+# Training. On exit, the JVM coordinates creating app.aot.
 java -XX:AOTCacheOutput=app.aot \
      -cp app.jar com.example.Main
 
-# Production. Dùng cache khi hợp lệ.
+# Production. Uses the cache if valid.
 java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ~~~
 
-`-XX:AOTCacheOutput=app.aot` ở chế độ `AOTMode=auto` (mặc định) khởi động một training run và thực hiện assembly sau đó. Pha assembly có thể dùng **một JVM con**. Điều này tiêu tốn thêm bộ nhớ/CPU tạm thời trong quá trình tạo cache.
+`-XX:AOTCacheOutput=app.aot` in default `AOTMode=auto` runs a training session and performs assembly afterward. Assembly may spawn a **child JVM process**, temporarily consuming extra CPU and memory while building the cache.
 
-`-XX:AOTCache=app.aot` ở `auto` thường là lựa chọn production: nếu cache không tương thích, JVM có thể tiếp tục không dùng cache thay vì dừng ứng dụng.
+`-XX:AOTCache=app.aot` in `auto` mode is typically right for production: if the cache is incompatible, the JVM falls back to running without the cache rather than failing startup.
 
-### 6.3. Ba lệnh tách rời
+### 6.3. Three separate commands
 
-Nếu muốn kiểm soát riêng training và assembly:
+To separate training and assembly explicitly:
 
 ~~~bash
-# 1. Record: ứng dụng chạy workload đại diện.
+# 1. Record: application runs representative workload.
 java -XX:AOTMode=record \
      -XX:AOTConfiguration=app.aotconfig \
      -cp app.jar com.example.Main
 
-# 2. Create: chuẩn bị cache; app không chạy nghiệp vụ.
+# 2. Create: assemble cache; app does not run business logic.
 java -XX:AOTMode=create \
      -XX:AOTConfiguration=app.aotconfig \
      -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 
-# 3. Production: sử dụng cache.
+# 3. Production: use the cache.
 java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ~~~
 
-Dùng **cùng application artifacts và các tùy chọn cấu hình có ý nghĩa** giữa các pha, thay vì chạy record với dependencies khác rồi đóng gói cache cho một binary khác.
+Keep **identical application artifacts and relevant configuration flags** across phases rather than recording against one set of dependencies and assembling against another.
 
-Quy trình ba pha thích hợp khi môi trường tạo cache cần nhiều tài nguyên hơn môi trường ghi workload training, hoặc khi pipeline CI muốn kiểm tra artifact trung gian.
+The three-phase workflow is helpful when cache assembly needs more RAM/CPU than the environment running training, or when CI pipelines inspect intermediate artifacts.
 
-### 6.4. Kết thúc training thế nào?
+### 6.4. How should training end?
 
-Thông thường, training kết thúc khi JVM thoát một cách thích hợp. Với dịch vụ web không tự dừng, cần một phương án kết thúc training có kiểm soát:
+Normally, training ends when the JVM exits cleanly. For long-running web services that do not exit on their own, use a controlled termination mechanism:
 
-- Cho service chạy các workload tiêu biểu và shutdown bình thường.
-- Dùng diagnostic command `jcmd <pid> AOT.end_recording` khi HotSpot build hỗ trợ.
-- Có thể dùng `HotSpotAOTCacheMXBean.endRecording()` trong `jdk.management` nếu API quản lý phù hợp với ứng dụng.
+- Run representative workloads against the service and shut it down gracefully.
+- Invoke diagnostic command `jcmd <pid> AOT.end_recording` when supported by the HotSpot build.
+- Call `HotSpotAOTCacheMXBean.endRecording()` in `jdk.management` if programmatic control suits the application.
 
-Không nên chèn logic chỉ dành cho training vào hàng loạt điểm code nghiệp vụ nếu điều đó khiến workload training khác xa cách ứng dụng vận hành thật. `endRecording()` kết thúc phần ghi AOT nhưng không nhất thiết **shutdown ứng dụng**; cần quy trình dừng service riêng.
+Avoid scattering training-only branches throughout business code if that skews training away from real production execution. Note that `endRecording()` ends AOT recording without necessarily **shutting down the application**; handle service shutdown separately.
 
-## 7. Ý nghĩa các option AOTMode trong Java SE 27
+## 7. Meaning of `AOTMode` Options in Java SE 27
 
-### 7.1. Bảng tra cứu
+### 7.1. Reference table
 
-| Option | Ý nghĩa | Dùng khi |
+| Option | Meaning | When to use |
 |---|---|---|
-| `-XX:AOTMode=auto` | Mặc định: dựa trên cache/output mà chọn record, required hoặc off; có thể bỏ qua cache không dùng được | Production và workflow thông thường |
-| `-XX:AOTMode=off` | Không dùng AOT cache | Baseline/chẩn đoán |
-| `-XX:AOTMode=record` | Chạy training, ghi cấu hình và/hoặc tạo cache theo option | Training tường minh |
-| `-XX:AOTMode=create` | Assembly từ `.aotconfig` thành `.aot` | Bước tạo artifact riêng |
-| `-XX:AOTMode=required` | Yêu cầu phải load cache hợp lệ, nếu không fail startup | Kiểm tra fail-fast trong CI |
-| `-XX:AOTMode=on` | Alias tương đương `required` trong Java SE 27, không khuyến nghị dùng mới | Tránh sử dụng trong script mới |
+| `-XX:AOTMode=auto` | Default: infers record, required, or off from cache/output options; skips unusable caches | Production and standard workflows |
+| `-XX:AOTMode=off` | Disables AOT cache | Baselines and diagnostics |
+| `-XX:AOTMode=record` | Runs training, writing configuration and/or cache per options | Explicit training phase |
+| `-XX:AOTMode=create` | Assembles `.aotconfig` into `.aot` | Separate assembly step |
+| `-XX:AOTMode=required` | Requires a valid cache to load; fails startup otherwise | Fail-fast checks in CI |
+| `-XX:AOTMode=on` | Equivalent alias for `required` in Java SE 27; deprecated for new scripts | Avoid in new scripts |
 
-**Khuyến nghị:** dùng `required` khi cần kiểm chứng tương thích (ví dụ CI smoke test), nhưng **không biến nó thành cấu hình mặc định production** nếu JVM options có thể bị thay đổi bởi agent, APM hoặc nền tảng vận hành.
+**Recommendation:** use `required` for compatibility verification (e.g., CI smoke tests), yet **do not make it the production default** if JVM flags may be modified externally by APM agents or platform tooling.
 
-### 7.2. Các cặp option không được dùng cùng nhau
+### 7.2. Option pairs that cannot be combined
 
-`-XX:AOTCache=...` dùng để chỉ cache đầu vào, hoặc trong chế độ create là file đầu ra. `-XX:AOTCacheOutput=...` là đích của quy trình training + assembly thuận tiện.
+`-XX:AOTCache=...` specifies the input cache, or the output file in `create` mode. `-XX:AOTCacheOutput=...` specifies the destination for the combined training + assembly workflow.
 
-Theo tài liệu HotSpot 27, **không dùng `-XX:AOTCache` và `-XX:AOTCacheOutput` trong cùng một invocation**. Nếu chỉ muốn hai bước, dùng `AOTCacheOutput` ở training và `AOTCache` ở production.
+Per HotSpot 27 documentation, **do not pass both `-XX:AOTCache` and `-XX:AOTCacheOutput` in the same invocation**. In the two-step flow, use `AOTCacheOutput` for training and `AOTCache` for production.
 
-### 7.3. Chẩn đoán fail-fast
+### 7.3. Fail-fast verification
 
 ~~~bash
 java -XX:AOTMode=required \
@@ -317,9 +317,9 @@ java -XX:AOTMode=required \
      -cp app.jar com.example.Main
 ~~~
 
-Nếu archive không tồn tại hoặc không tương thích, chế độ `required` sẽ fail startup. Đây là cách hữu ích để xác nhận cấu hình CI.
+If the archive is missing or incompatible, `required` fails startup immediately—ideal for catching mismatches in CI.
 
-Sau khi xác minh, production thường dùng:
+After verification, production usually runs:
 
 ~~~bash
 java -XX:AOTMode=auto \
@@ -328,11 +328,11 @@ java -XX:AOTMode=auto \
      -cp app.jar com.example.Main
 ~~~
 
-Không nên chỉ nhìn tiến trình khởi động thành công để kết luận cache đã được dùng, vì `auto` có thể fallback thành chạy không có AOT cache.
+Do not assume a process starting cleanly proves the cache was accepted, because `auto` silently falls back to running without the AOT cache.
 
-## 8. Ví dụ Java độc lập cho CDS/AOT
+## 8. Standalone Java Example for CDS/AOT
 
-Đoạn dưới có thể chạy chỉ với JDK 27 và không yêu cầu framework, database hoặc service bên ngoài. Lưu tên `AotStartupDemo.java`:
+The snippet below runs using only JDK 27 without external frameworks, databases, or services. Save as `AotStartupDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -358,25 +358,25 @@ public final class AotStartupDemo {
 }
 ~~~
 
-### 8.1. Biên dịch và tạo JAR
+### 8.1. Compile and package as a JAR
 
 ~~~bash
 javac AotStartupDemo.java
 jar --create --file app.jar AotStartupDemo.class
 ~~~
 
-Ví dụ này không cần `Main-Class` trong manifest vì các command phía sau chạy qua `-cp app.jar AotStartupDemo`.
+No `Main-Class` manifest entry is required here since subsequent commands launch via `-cp app.jar AotStartupDemo`.
 
-### 8.2. Chạy bình thường với log class loading
+### 8.2. Normal run with class-loading logs
 
 ~~~bash
 java -Xlog:class+load=info \
      -cp app.jar AotStartupDemo
 ~~~
 
-Log có thể cho biết một class được load từ runtime image, JAR hay shared archive. Đừng dựa vào thứ tự class loading log như một API ổn định giữa các HotSpot updates.
+Logs indicate whether each class loaded from the runtime image, a JAR, or a shared archive. Do not rely on exact class-loading log ordering as a stable API across HotSpot updates.
 
-### 8.3. Tạo và dùng dynamic AppCDS
+### 8.3. Create and use dynamic AppCDS
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=demo.jsa \
@@ -387,9 +387,9 @@ java -Xlog:cds=info \
      -cp app.jar AotStartupDemo
 ~~~
 
-Nếu nhận thông báo archive không hợp lệ, hãy kiểm tra JDK, classpath và các option đồng nhất trước khi kết luận feature có lỗi.
+If the archive is reported invalid, verify matching JDK, classpath, and VM flags before concluding the feature is broken.
 
-### 8.4. Tạo và dùng AOT cache
+### 8.4. Create and use an AOT cache
 
 ~~~bash
 java -XX:AOTCacheOutput=demo.aot \
@@ -400,61 +400,61 @@ java -Xlog:aot=info \
      -cp app.jar AotStartupDemo
 ~~~
 
-`demo.jsa` và `demo.aot` là **hai loại artifact khác nhau**. Không đổi tên file `.jsa` thành `.aot` rồi mong chúng có thể dùng thay nhau.
+`demo.jsa` and `demo.aot` are **two different artifact formats**. Never rename a `.jsa` file to `.aot` and expect them to work interchangeably.
 
-### 8.5. Đây là demo API, không phải benchmark đại diện
+### 8.5. This is an API demo, not a representative benchmark
 
-Vì ứng dụng quá nhỏ, mức chênh lệch có thể không đáng kể hoặc bị nhiễu bởi OS process launch và filesystem cache. Kết quả của một lần đo demo không chứng minh CDS/AOT luôn cải thiện dịch vụ production. Việc đánh giá phải theo workload và startup milestone thật.
+Because the demo program is tiny, timing differences can be negligible or dominated by OS process launch and filesystem caching. Results from a single demo run do not prove CDS/AOT improves every production service. Evaluate against real workloads and readiness milestones.
 
-## 9. Dùng jcmd với CDS hoặc AOT
+## 9. Using `jcmd` with CDS or AOT
 
-### 9.1. jcmd VM.cds cho JVM đang chạy
+### 9.1. `jcmd VM.cds` on a running JVM
 
-Trong một số tình huống, không dễ chỉnh sửa startup script để ghi archive AppCDS. HotSpot cung cấp diagnostic command:
+Sometimes modifying launch scripts to capture an AppCDS archive is inconvenient. HotSpot provides a diagnostic command:
 
 ~~~bash
-# Liệt kê JVM đang chạy để lấy PID.
+# List running JVMs to find the PID.
 jcmd -l
 
-# Dump CDS archive cho JVM cụ thể.
+# Dump a CDS archive for a specific JVM.
 jcmd <pid> VM.cds static_dump current-static.jsa
 
-# Nếu chuẩn bị dynamic dump, JVM đích phải bật
-# -XX:+RecordDynamicDumpInfo lúc startup.
+# For a dynamic dump, the target JVM must have enabled
+# -XX:+RecordDynamicDumpInfo at startup.
 jcmd <pid> VM.cds dynamic_dump current-dynamic.jsa
 ~~~
 
-Các lệnh trên chỉ nên chạy khi bạn có quyền quan sát tiến trình đó. Đúng PID và user có quyền attach JVM là điều kiện cần. `VM.cds` có thể gây pause có chi phí tùy số lớp đã load; không tự động thực hiện trên mọi production replica cùng lúc.
+Run these commands only on processes you are authorized to inspect, with the exact PID and sufficient attach permissions. `VM.cds` can incur pause overhead depending on loaded class count; do not run it across all production replicas at once.
 
-### 9.2. AOT.end_recording
+### 9.2. `AOT.end_recording`
 
-JDK 27 có diagnostic command:
+JDK 27 provides the diagnostic command:
 
 ~~~bash
 jcmd <pid> AOT.end_recording
 ~~~
 
-Lệnh này dùng khi **JVM đích đã bắt đầu một AOT training run** bằng option phù hợp. Nếu JVM đang chạy production bình thường và chưa ghi AOT, không thể gọi `AOT.end_recording` để tự động sinh archive từ đầu.
+This applies when **the target JVM already started an AOT training run** with the appropriate startup flags. If a production JVM launched normally without AOT recording enabled, calling `AOT.end_recording` will not generate an archive from scratch.
 
-Thời điểm kết thúc training cần đủ để những luồng khởi tạo, dependency và đường code cần tối ưu đã chạy đại diện.
+End training only after initialization paths, dependencies, and representative code paths have executed sufficiently.
 
-### 9.3. Không nhầm VM.cds với AOT.end_recording
+### 9.3. Do not confuse `VM.cds` with `AOT.end_recording`
 
-| Công cụ | Đối tượng | Kết quả |
+| Tool | Target | Output |
 |---|---|---|
-| `-XX:ArchiveClassesAtExit=...` | Dynamic CDS | `.jsa` khi JVM kết thúc phù hợp |
-| `jcmd <pid> VM.cds ...` | CDS | Archive `.jsa` |
-| `-XX:AOTCacheOutput=...` | AOT workflow | AOT artifact `.aot` sau training/assembly |
-| `jcmd <pid> AOT.end_recording` | AOT đang record | Kết thúc phần ghi AOT đang chạy |
-| `-XX:AOTCache=...` | AOT production | Nạp `.aot` khi tương thích |
+| `-XX:ArchiveClassesAtExit=...` | Dynamic CDS | `.jsa` upon clean JVM exit |
+| `jcmd <pid> VM.cds ...` | CDS | `.jsa` archive |
+| `-XX:AOTCacheOutput=...` | AOT workflow | `.aot` artifact after training/assembly |
+| `jcmd <pid> AOT.end_recording` | Active AOT recording | Stops active AOT recording |
+| `-XX:AOTCache=...` | AOT production | Loads `.aot` if compatible |
 
-Không lấy `jcmd VM.cds` để giả lập việc tạo đầy đủ HotSpot AOT cache hoặc ngược lại.
+Do not use `jcmd VM.cds` expecting to create a full HotSpot AOT cache or vice versa.
 
-## 10. Cache compatibility: tại sao không dùng được?
+## 10. Cache Compatibility: Why Does a Cache Get Rejected?
 
-### 10.1. Application identity và classpath
+### 10.1. Application identity and classpath
 
-Một archive ứng dụng phụ thuộc tập class mà runtime dự kiến. Ví dụ:
+An application archive depends on the exact set of classes expected at runtime. For example:
 
 ~~~text
 Training:
@@ -464,185 +464,185 @@ Production:
   -cp app.jar:lib/b.jar:lib/a.jar
 ~~~
 
-Đổi thứ tự classpath có thể làm thay đổi class resolution/identity hoặc các assumption mà archive cần. Không đoán rằng hai classpath “trông như nhau” luôn dùng chung cache.
+Reordering the classpath can alter class resolution, identity, or archive assumptions. Never assume two classpaths that "look the same" share a cache.
 
-Khác biệt giữa exploded classes directory, JAR đóng gói, nested JAR và fat JAR/boot loader cũng có thể tác động việc archive các classes; phải kiểm tra cách launcher/framework thực sự bố trí classpath.
+Differences between exploded class directories, packaged JARs, nested JARs, and fat-JAR/boot loaders can also affect archiving; check how your launcher/framework constructs the actual classpath.
 
-### 10.2. JDK release/build và OS/architecture
+### 10.2. JDK release/build and OS/architecture
 
-Không tái sử dụng `app.aot` từ:
+Never reuse `app.aot` across:
 
-- JDK 26 sang JDK 27 như một artifact bất biến.
-- Linux x86_64 sang Windows hoặc macOS.
-- Linux x86_64 sang Linux aarch64.
-- Một runtime khác vendor/implementation mà không có tài liệu bảo đảm tương thích.
+- JDK 26 to JDK 27 as an invariant binary artifact.
+- Linux x86_64 to Windows or macOS.
+- Linux x86_64 to Linux aarch64.
+- A different runtime vendor/implementation lacking documented compatibility.
 
-JDK patch/build hoặc khác cấu hình runtime cũng có thể ảnh hưởng khả năng sử dụng. **Quy trình đáng tin cậy là tạo archive trong build matrix khớp target** và xác minh bằng fail-fast smoke test.
+Even JDK patch builds or altered runtime flags can invalidate compatibility. **A reliable workflow builds archives in a matrix matching deployment targets** and verifies with fail-fast smoke tests.
 
-### 10.3. Module graph và instrumentation agents
+### 10.3. Module graphs and instrumentation agents
 
-Những option làm thay đổi module path hoặc class loading có thể làm archive không còn tương thích. Ví dụ tài liệu HotSpot ghi nhận `--upgrade-module-path`, `--patch-module` và `--limit-modules` có các hạn chế với CDS, còn một số JVMTI instrumentation/callback có thể làm AOT cache không nạp được.
+Options altering the module path or class loading can invalidate archives. HotSpot documentation notes restrictions on `--upgrade-module-path`, `--patch-module`, and `--limit-modules` with CDS, while certain JVMTI instrumentation or class-file transformations can prevent loading an AOT cache.
 
-Các công cụ APM/tracing dùng Java agents có thể thay đổi bytecode lúc startup. Vì vậy, training/assembly với **không agent** rồi production với **agent sửa classes** có thể làm cache bị bỏ qua.
+APM/tracing Java agents often rewrite bytecode at startup. Training **without an agent** and running production **with a bytecode-transforming agent** can cause the cache to be ignored.
 
-Không tắt observability hoặc agent bảo mật chỉ để “ép” cache hoạt động. Hãy xác định lựa chọn ưu tiên, hỗ trợ của vendor và đo lợi ích thực.
+Do not disable observability or security agents merely to "force" a cache to load. Weigh priorities, vendor agent compatibility, and measured gains.
 
-### 10.4. Chênh lệch property, environment, framework mode
+### 10.4. Differences in properties, environment, and framework modes
 
-Nếu startup code dựa vào property để chọn module/classes, training khác production có thể làm đường code học được không đại diện.
+If startup logic branches on properties to load different modules or classes, mismatched training fails to capture production paths:
 
 ~~~text
-Training:  -Dapp.profile=dev
+Training:   -Dapp.profile=dev
 Production: -Dapp.profile=prod
 ~~~
 
-Ngay cả khi archive vẫn có thể được nạp, cache có thể bỏ sót những classes mà production thực sự dùng. Tốt hơn nên chọn **workload và configuration training gần production**, không ghi trực tiếp secrets vào archive hay log.
+Even if the archive still loads, it may miss classes production actually uses. Use **training workloads and configurations close to production**, while keeping secrets out of archives and logs.
 
-### 10.5. Cache là artifact cần integrity
+### 10.5. Caches are security-sensitive build artifacts
 
-Archive ảnh hưởng đường class loading của JVM. Vì vậy cần:
+Archives sit on the JVM's class-loading path. Therefore:
 
-- Lưu cache trong thư mục chỉ pipeline/release owner có quyền ghi.
-- Dùng checksum/signature/provenance nếu cache được phân phối.
-- Phân biệt cache theo application version, JDK build, OS và CPU.
-- Không dùng `app.aot` do người dùng không tin cậy upload.
-- Tạo lại cache sau khi thay classes/dependencies; không ép tải archive không khớp.
-- Không công khai dữ liệu nhạy cảm trong quá trình training hoặc lưu artifacts mà không kiểm tra nội dung/nguồn.
+- Store caches in directories writable only by the build/release pipeline.
+- Protect distributed caches with checksums, signatures, and provenance metadata.
+- Key caches by application version, JDK build, OS, and CPU architecture.
+- Never load an `app.aot` uploaded by an untrusted party.
+- Rebuild caches whenever classes or dependencies change; never force mismatched archives.
+- Keep sensitive data out of training runs and inspect artifacts before publishing broadly.
 
-`-XX:+VerifySharedSpaces` có thể thực hiện kiểm tra CRC32 phát hiện hỏng archive CDS ngoài ý muốn; **CRC32 không phải chữ ký số chống giả mạo**. Vẫn cần quản trị nguồn artifacts.
+`-XX:+VerifySharedSpaces` performs CRC32 checks to detect accidental CDS archive corruption; **CRC32 is not a cryptographic tamper-proof signature**. Artifact provenance controls are still essential.
 
-## 11. Quan sát bằng Unified Logging
+## 11. Observing Behavior with Unified Logging
 
-### 11.1. Các log tags thường hữu ích
+### 11.1. Useful log tags
 
 ~~~bash
-# Chẩn đoán class data sharing.
+# Diagnose Class Data Sharing.
 java -Xlog:cds=info -cp app.jar AotStartupDemo
 
-# Chẩn đoán AOT cache.
+# Diagnose AOT cache.
 java -Xlog:aot=info \
      -XX:AOTCache=demo.aot \
      -cp app.jar AotStartupDemo
 
-# Nguồn class loading, mức độ chi tiết có thể lớn.
+# Class loading sources; output can be verbose.
 java -Xlog:class+load=info -cp app.jar AotStartupDemo
 ~~~
 
-Kiểm tra tags và mức log mà **VM đang chạy** hỗ trợ:
+Inspect tags and levels supported by **the running VM**:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Không nên mặc định một JVM khác HotSpot có cùng tags hoặc cùng dòng output. Nên lưu **JDK vendor, build number, VM name và flags** cùng log khi so sánh các lần triển khai.
+Do not assume a non-HotSpot JVM emits identical tags or messages. Record **JDK vendor, build number, VM name, and flags** alongside logs when comparing deployments.
 
-### 11.2. Hiểu log của auto mode
+### 11.2. Reading `auto` mode logs
 
-Nếu `AOTMode=auto` và archive không phù hợp, JVM có thể tiếp tục chạy bình thường. Điều này **không phải** bằng chứng cache đã giúp startup.
+If `AOTMode=auto` rejects an archive, the JVM proceeds normally. Clean startup **is not** proof that the cache helped.
 
-Cần tìm thông tin chấp nhận/từ chối archive và thống nhất cách kiểm tra trong pipeline. Một smoke test với `-XX:AOTMode=required` có thể dùng để **ép báo lỗi sớm khi archive không nạp được**; không nên làm yêu cầu cứng ở mọi production instance có cấu hình thay đổi.
+Check logs for explicit acceptance/rejection messages and standardize pipeline checks. A smoke test with `-XX:AOTMode=required` catches **unusable archives early**, without forcing brittle fail-fast behavior across dynamic production hosts.
 
-### 11.3. Log nhiều không đồng nghĩa nhanh hơn
+### 11.3. More logging does not make startup faster
 
-`-Xlog:class+load=info` có thể tạo lượng output lớn và làm biến dạng thời gian khởi động, đặc biệt khi ghi đồng bộ ra terminal hoặc log collector. Benchmark nên:
+`-Xlog:class+load=info` emits heavy output that distorts startup timings, especially when written synchronously to terminals or log collectors. Benchmarks should:
 
-1. Dùng logging đủ để xác minh configuration ở lượt riêng.
-2. Tắt hoặc giảm log ở các lượt đo hiệu năng.
-3. Ghi nhận mọi khác biệt flags giữa các phép đo.
+1. Use logging in a separate verification pass to confirm cache acceptance.
+2. Disable or minimize logging during performance measurement passes.
+3. Document any flag differences between passes.
 
-Chỉ bật log chi tiết khi cần chẩn đoán, không trộn thời gian xuất log vào “chi phí CDS/AOT”.
+Enable verbose logging only during diagnostics; never include logging overhead inside "CDS/AOT cost."
 
-## 12. Đánh giá hiệu năng đúng phương pháp
+## 12. Evaluating Performance Methodically
 
-### 12.1. So sánh ba biến thể
+### 12.1. Comparing three variants
 
-Để biết cơ chế nào có ích, so sánh:
+To measure actual value, compare:
 
-- **Baseline:** JDK và ứng dụng không dùng custom AOT cache. Khi cần tách ảnh hưởng CDS, có thể đo thêm một lượt `-Xshare:off`.
-- **CDS/AppCDS:** default archive hoặc `SharedArchiveFile=demo.jsa`.
-- **AOT cache:** `AOTCache=demo.aot` và kiểm tra thực sự có nạp.
+- **Baseline:** JDK and application without custom AOT cache (optionally add a `-Xshare:off` run to isolate default CDS impact).
+- **CDS/AppCDS:** default archive or `SharedArchiveFile=demo.jsa`.
+- **AOT cache:** `AOTCache=demo.aot`, verified to have actually loaded.
 
-Mọi phép thử phải giữ ổn định application release, JDK build, machine resources, flags không liên quan, cấu hình DB/mock và trạng thái hệ thống.
+Keep application release, JDK build, machine resources, unrelated flags, DB/mock setup, and system state constant across variants.
 
-### 12.2. Những KPI đáng đo
+### 12.2. KPIs worth measuring
 
-| Chỉ số | Mục tiêu quan sát |
+| Metric | Observation target |
 |---|---|
-| Process start → main | Phần khởi động JVM trước application logic |
-| Process start → ready | Trải nghiệm sẵn sàng của CLI/service |
-| First-request latency | Khả năng xử lý request ngay sau startup |
-| p50/p95 latency trong warm-up | Độ trễ những phút đầu |
-| Steady-state throughput | Hiệu suất khi JVM đã chạy ổn định |
-| RSS/PSS/memory cgroup | Memory thực tế, mức chia sẻ trang giữa tiến trình |
-| Archive file size | Chi phí disk image, phân phối và đọc cache |
-| CPU cycles / I/O trong startup | Xác định bottleneck đã dịch chuyển chưa |
-| Build/training time và CI resources | Chi phí để có artifact AOT |
-| Cache acceptance rate | Bao nhiêu instance thật sự dùng cache |
-| Error rate / correctness | Không được hy sinh tính đúng đắn vì tối ưu |
+| Process start → `main` | JVM startup prior to application logic |
+| Process start → ready | Readiness experience for CLI/service |
+| First-request latency | Responsiveness right after startup |
+| p50/p95 latency during warm-up | Latency over the first few minutes |
+| Steady-state throughput | Performance once warmed up |
+| RSS/PSS/cgroup memory | Real physical memory and cross-process page sharing |
+| Archive file size | Disk image footprint, transfer, and read cost |
+| Startup CPU cycles / I/O | Whether bottlenecks shifted elsewhere |
+| Build/training time and CI cost | Resources spent generating AOT artifacts |
+| Cache acceptance rate | Percentage of instances actually using the cache |
+| Error rate / correctness | Never sacrifice correctness for startup speed |
 
-### 12.3. Cold vs warm filesystem cache
+### 12.3. Cold vs. warm filesystem cache
 
-Một lần khởi chạy đầu sau khi cài đặt có thể phải đọc dữ liệu từ storage lạnh; những lần sau được OS page cache hỗ trợ. Nếu đo CDS/AOT mà không tách **filesystem cache** khỏi tác động JVM optimization, kết luận có thể sai.
+The first launch after deployment reads uncached files from storage, whereas subsequent launches hit the OS page cache. Measuring CDS/AOT without separating **filesystem cache effects** from JVM optimization leads to flawed conclusions.
 
-Không nhất thiết phải drop OS caches trên môi trường production; nên có kịch bản đo lặp lại, ghi rõ điều kiện cold/warm và dùng cùng cách đo cho baseline/cached variant.
+You do not need to drop OS caches in production; instead, establish repeatable measurement protocols, label cold vs. warm runs explicitly, and measure baseline and cached variants identically.
 
-### 12.4. Phân phối nhiều tiến trình JVM
+### 12.4. Multi-process JVM density
 
-Với 10 tiến trình cùng dùng một archive trên cùng host, phần shared mapped pages có thể tiết kiệm bộ nhớ hệ thống. Nhưng process isolation/container image layers có thể ảnh hưởng liệu các trang có thực sự chung backing file hay không.
+When 10 JVM processes share an archive on one host, shared mapped pages can save physical RAM. However, container isolation or overlay image layers can determine whether pages actually share one backing file.
 
-Đừng nhân “số byte archive” với “số instance” rồi khẳng định đó là tổng RAM tiết kiệm. Nên đo PSS hoặc chỉ số physical memory tương đương trong chính hạ tầng triển khai.
+Never multiply "archive byte size" by "instance count" and claim that exact RAM savings. Measure PSS or equivalent physical memory metrics directly in your target runtime infrastructure.
 
-### 12.5. Đừng công bố con số tăng tốc từ demo cực nhỏ
+### 12.5. Do not extrapolate speedups from tiny demos
 
-Các JEP và bài benchmark của vendor có thể công bố mức tăng trên một tập workload cụ thể, nhưng không nên chuyển thành cam kết “startup nhanh hơn 30% trên mọi ứng dụng”.
+Vendor JEP benchmarks report gains on specific test suites, not a universal guarantee of "30% faster startup for every app."
 
-Nếu ứng dụng phải chờ DB migration 10 giây hoặc chờ cấu hình mạng, tối ưu 200 ms ở class loading có thể không thay đổi đáng kể readiness tổng thể.
+If an application waits 10 seconds on database migrations or remote config fetches, shaving 200 ms off class loading will barely move total readiness time.
 
-## 13. Training workload đại diện: chìa khóa của AOT cache
+## 13. Representative Training Workloads: The Key to AOT Cache
 
-### 13.1. Tại sao không chỉ gọi main rồi thoát ngay?
+### 13.1. Why not just invoke `main` and exit immediately?
 
-Trong các framework lớn, nhiều lớp chỉ được load khi:
+In large frameworks, many classes only load when:
 
-- HTTP server nhận request đầu tiên.
-- Một module bắt đầu xử lý dữ liệu hoặc serialization.
-- Một JDBC driver/database adapter được khởi tạo.
-- Một endpoint hiếm gặp được gọi.
-- Scheduler chạy batch hoặc job theo lịch.
+- The HTTP server receives its first request.
+- A module begins serialization or data processing.
+- A JDBC driver/database adapter initializes.
+- A rare endpoint is invoked.
+- A scheduler runs periodic jobs or batches.
 
-Nếu chỉ chạy startup tối thiểu, cache có thể bỏ qua một phần lớp hoặc profile quan trọng. Một training run hữu ích nên bao gồm các code paths ảnh hưởng startup/warm-up của workload mục tiêu, trong điều kiện tài nguyên phù hợp.
+A trivial startup-only run leaves important classes and profiles out of the cache. Useful training runs exercise the startup and warm-up code paths of your target workload under representative settings.
 
-### 13.2. Kế hoạch training service
+### 13.2. Service training plan
 
 ~~~mermaid
 flowchart TD
-    S[Start training JVM với AOTCacheOutput] --> H[Chờ service ready]
-    H --> W[Thực thi workload representative]
-    W --> E[Kết thúc recording an toàn]
-    E --> A[Assembly artifact .aot]
-    A --> V[Smoke test required mode]
-    V --> P[Publish cache cùng app và JDK target]
+    S[Start training JVM with AOTCacheOutput] --> H[Wait for service ready]
+    H --> W[Execute representative workload]
+    W --> E[End recording cleanly]
+    E --> A[Assemble .aot artifact]
+    A --> V[Smoke test in required mode]
+    V --> P[Publish cache with matching app and JDK]
 ~~~
 
-Có thể dùng integration tests đã tồn tại để tạo request workload, nhưng tránh các thao tác gây side effect không kiểm soát. Ví dụ training chỉ nên dùng database test/synthetic data, không gửi thanh toán thực hoặc email thật chỉ để warm-up.
+Existing integration tests can drive training requests, provided unsafe side effects are avoided. Use test/synthetic databases—never trigger real payments or customer emails solely to warm up an AOT cache.
 
-### 13.3. Khi training có dữ liệu bí mật
+### 13.3. Handling secrets during training
 
-Không đưa production credentials, personally identifiable information hoặc dữ liệu nhạy cảm vào một pipeline tạo artifact được chia sẻ rộng. Cache chứa các artifact tối ưu hóa gắn với ứng dụng/training và nên được xem là **file build có yêu cầu kiểm soát truy cập**.
+Never feed production credentials, PII, or sensitive customer records into a widely shared CI cache-building pipeline. Treat caches as **build artifacts requiring access controls**.
 
-Tùy threat model, có thể dùng dữ liệu giả lập tương ứng cấu trúc mà vẫn kích hoạt code paths cần thiết.
+Depending on your threat model, use synthetic data matching real schemas and structures so required code paths still execute.
 
-### 13.4. Không cố “preload toàn bộ classes” vô điều kiện
+### 13.4. Do not blindly "preload every class"
 
-Việc buộc JVM load tất cả các classes trong một thư viện lớn có thể làm tăng thời gian/đĩa của training và archive, trong khi phần lớn classes không xuất hiện ở những đường code có ý nghĩa.
+Forcing the JVM to load every class inside massive dependencies bloats training time, disk usage, and archive size with classes never executed on meaningful paths.
 
-Mục tiêu là **workload đại diện**, không phải max số classes được archive. Cần đánh giá artifact footprint và lợi ích bằng số liệu.
+Aim for **representative workloads**, not maximum archived class counts. Evaluate archive size vs. measured gains quantitatively.
 
-## 14. Triển khai trong CI/CD và container
+## 14. CI/CD and Container Deployment
 
-### 14.1. AOT artifact là một phần release
+### 14.1. AOT artifacts belong to the release
 
-Một mô hình artifact:
+Illustrative release layout:
 
 ~~~text
 release/
@@ -656,62 +656,62 @@ release/
   manifest.json
 ~~~
 
-`manifest.json` ở đây chỉ là ví dụ metadata do hệ thống phát hành của bạn quản lý, **không phải file JDK bắt buộc**. Có thể ghi application checksum, JDK vendor/build, OS/arch, cache checksum, flags và dấu mốc training.
+`manifest.json` here represents release metadata managed by your pipeline, **not a JDK-required file**. Store application checksums, JDK vendor/build, OS/arch, cache checksum, flags, and training metadata.
 
-Không nên phát hành một cache duy nhất cho tất cả nền tảng. Với đa kiến trúc, tạo artifact trong build matrix khớp target.
+Do not ship a single cache across heterogeneous targets. Build per-target artifacts in your release matrix.
 
-### 14.2. Container và đường dẫn tuyệt đối/relative
+### 14.2. Containers and absolute vs. relative paths
 
-Một container production có thể sử dụng:
+A production container might run:
 
 ~~~bash
 java -XX:AOTCache=/opt/app/aot/app.aot \
      -cp /opt/app/app.jar com.example.Main
 ~~~
 
-Nếu classpath production ở `/opt/app` nhưng training dùng đường dẫn/layout khác, cần kiểm tra điều kiện tương thích của AOT. Đừng chỉ copy file `app.aot` vào container rồi giả định VM chắc chắn nạp được.
+If production uses `/opt/app` while training ran from a different path or directory layout, check AOT compatibility constraints. Do not simply copy `app.aot` into a container image and assume the VM will accept it.
 
-Nên train/assemble trong môi trường gần giống runtime image hoặc cung cấp được cấu hình/đường dẫn phù hợp theo tài liệu HotSpot.
+Train and assemble inside an environment matching the runtime image layout, or verify path/layout options per HotSpot documentation.
 
-### 14.3. Training + assembly có thể đòi RAM tạm thời lớn hơn
+### 14.3. Training + assembly can require extra temporary RAM
 
-Quy trình `-XX:AOTCacheOutput` có thể khởi động JVM thứ hai cho assembly khi training JVM kết thúc. Trong môi trường resource-constrained, cấu hình heap lớn có thể khiến bước tạo cache thiếu memory dù ứng dụng chạy bình thường.
+`-XX:AOTCacheOutput` may launch a second JVM for assembly when training exits. On memory-constrained runners, a large heap setting can cause assembly to run out of memory even though the app runs fine normally.
 
-Giải pháp có thể là:
+Mitigations include:
 
-- Tách thành ba pha `record`/`create`/`production`.
-- Dùng runner CI nhiều RAM hơn cho pha tạo cache.
-- Giới hạn/tối ưu memory budget của các pha theo hướng dẫn vendor.
-- Không ép cache generation chạy trong production pod với giới hạn bộ nhớ chặt.
+- Split into the three-phase `record`/`create`/`production` flow.
+- Allocate higher-RAM CI runners for assembly.
+- Size per-phase memory budgets per vendor guidance.
+- Never run cache generation inside tight production pods.
 
-### 14.4. Rollback và cache mismatch
+### 14.4. Rollbacks and cache mismatches
 
-Nếu rollback ứng dụng từ phiên bản B sang A nhưng vẫn trỏ đến cache tạo cho B, JVM có thể từ chối archive. Quy trình release nên gắn cache với đúng version và giữ lại artifact phù hợp cho rollback.
+Rolling back from version B to version A while still pointing at B's cache will cause the JVM to reject the archive. Tie caches strictly to release versions and keep matching artifacts for rollback.
 
-Với `AOTMode=auto`, service có thể tiếp tục chạy không cache; điều này bảo vệ availability nhưng có thể làm startup latency tăng. Cần quan sát tỷ lệ cache load thành công để tránh suy thoái hiệu năng âm thầm.
+Under `AOTMode=auto`, the service still boots without the cache—preserving availability at the cost of slower startup. Monitor cache acceptance rates in production to catch silent performance regressions.
 
-## 15. So sánh CDS, HotSpot AOT cache và native-image
+## 15. Comparing CDS, HotSpot AOT Cache, and Native-Image
 
-### 15.1. Chúng giải quyết các mục tiêu khác nhau
+### 15.1. They solve different goals
 
-| Tiêu chí | CDS/AppCDS HotSpot | HotSpot AOT cache | Native-image toolchain khác |
+| Criterion | HotSpot CDS/AppCDS | HotSpot AOT cache | Other native-image toolchains |
 |---|---|---|---|
-| Output | Archive `.jsa` | Cache `.aot` | Thường là executable hoặc shared library native |
-| Runtime | JVM/HotSpot bình thường | JVM/HotSpot bình thường | Runtime/AOT model của toolchain tương ứng |
-| Class linking/runtime | Tối ưu class data | Có thể cache thêm liên kết/đối tượng/profiling | Phân tích và biên dịch trước theo toolchain |
-| JIT | Vẫn có thể hoạt động bình thường | Vẫn có thể hoạt động bình thường | Tùy implementation/native-image model |
-| Dynamic features | Theo khả năng JVM và archive compatibility | Theo HotSpot và những ràng buộc cache | Có thể cần cấu hình reflection/resource/proxy |
-| Tính di động cache/artifact | Phụ thuộc JDK/architecture và runtime | Phụ thuộc app/JDK/OS/CPU | Binary đặc thù OS/CPU/toolchain |
-| Mục tiêu thường gặp | Startup và footprint | Startup và warm-up | Startup, memory, triển khai native theo sản phẩm |
-| Chi phí vận hành | Archive generation/caching | Training, assembly, release alignment | Build native và quản lý metadata/compatibility |
+| Output | `.jsa` archive | `.aot` cache | Usually native executable or shared library |
+| Runtime | Standard JVM/HotSpot | Standard JVM/HotSpot | Toolchain-specific runtime/AOT model |
+| Class linking/runtime | Optimizes class metadata | Can also cache linking/objects/profiling | Ahead-of-time static analysis and compilation |
+| JIT | Remains active normally | Remains active normally | Depends on toolchain/native-image model |
+| Dynamic features | Full JVM compatibility within archive rules | HotSpot compatibility within cache constraints | May require explicit reflection/resource/proxy config |
+| Portability | Tied to JDK/arch/runtime | Tied to app/JDK/OS/CPU | Native binary tied to OS/CPU/toolchain |
+| Typical focus | Startup and footprint | Startup and warm-up | Fast startup, low memory, native distribution |
+| Operational cost | Archive generation/caching | Training, assembly, release alignment | Native builds and metadata maintenance |
 
-**AOT của HotSpot không đồng nhất với “GraalVM Native Image”.** Không dùng `-XX:AOTCacheOutput` để giả định nó tạo `app.exe` hoặc binary native cho app Java.
+**HotSpot AOT is not "GraalVM Native Image."** Do not expect `-XX:AOTCacheOutput` to emit `app.exe` or a native OS binary.
 
-### 15.2. Những JDK không dùng HotSpot
+### 15.2. Non-HotSpot JDKs
 
-Một Java runtime triển khai JVM khác (ví dụ OpenJ9) có thể có cơ chế class sharing riêng. Các flag HotSpot `-XX:...` nêu trong bài có thể bị từ chối hoặc diễn giải khác.
+Alternative JVM implementations (such as OpenJ9) provide their own class-sharing mechanisms. HotSpot `-XX:...` flags shown here may be rejected or behave differently.
 
-Vì thế, trước khi hướng dẫn người khác bật CDS/AOT, cần ghi rõ:
+Before advising others to enable CDS/AOT, document:
 
 ~~~text
 JDK vendor:
@@ -722,110 +722,110 @@ Deployment packaging:
 Supported CDS/AOT features:
 ~~~
 
-Nếu `java -version` cho thấy runtime khác HotSpot, hãy mở tài liệu **của VM đó** thay vì sao chép command HotSpot.
+If `java -version` shows a non-HotSpot VM, consult **that VM's documentation** instead of copying HotSpot flags.
 
-### 15.3. Khi nào không nên sử dụng?
+### 15.3. When should you skip CDS/AOT?
 
-- Ứng dụng thường chạy hàng tuần, startup không quan trọng.
-- Thời gian khởi động chủ yếu do external I/O, không phải class loading/warm-up.
-- Build/deployment thay đổi classpath liên tục không kiểm soát.
-- Môi trường có instrumentation class transformation không tương thích.
-- Không có thời gian/nguồn lực kiểm thử cache trên ma trận JDK + OS + CPU.
-- Lợi ích đo được nhỏ hơn chi phí training, disk, startup cache read và maintenance.
+- Long-running services where startup time is negligible.
+- Startup is dominated by external I/O rather than class loading or warm-up.
+- Classpaths shift unpredictably across deployments.
+- Incompatible instrumentation agents transform classes at startup.
+- You lack budget to build and test caches across your JDK + OS + CPU matrix.
+- Measured benefits are smaller than training, storage, cache-read, and maintenance costs.
 
-Không dùng AOT như “tối ưu miễn phí” khi chưa có bằng chứng hiệu quả.
+Do not adopt AOT as a "free optimization" without measured evidence of benefit.
 
-## 16. Lỗi và anti-pattern thường gặp
+## 16. Common Errors and Anti-Patterns
 
-| Vấn đề | Nguyên nhân thường gặp | Hướng khắc phục |
+| Issue | Common cause | Resolution |
 |---|---|---|
-| Không thấy CDS được dùng | Archive mặc định thiếu hoặc bị tắt, JDK VM khác | `java -version`, `-Xlog:cds`, kiểm tra option |
-| `-Xshare:on` làm ứng dụng không chạy | Archive không tương thích | Chỉ dùng kiểm tra; production thường dùng `auto` |
-| AppCDS không nhận class ứng dụng | Layout classes/loader, classpath hoặc archive không khớp | Train với app đóng gói đúng, kiểm tra class loading log |
-| `app.jsa` được đưa vào `-XX:AOTCache` | Nhầm loại artifact | Dùng `-XX:SharedArchiveFile` cho CDS |
-| `app.aot` được đưa vào `-XX:SharedArchiveFile` | Nhầm AOT với CDS archive | Dùng `-XX:AOTCache` |
-| App chạy được với AOT auto nhưng không nhanh hơn | Cache bị bỏ qua mà không fail | `-Xlog:aot`, smoke test required |
-| `AOTMode=required` làm production fail | Runtime options/agent thay đổi | Không dùng required như mặc định; xác minh compatibility |
-| Dùng `AOTMode=on` trong script mới | Alias không khuyến nghị | Dùng `required` khi muốn fail-fast |
-| Gộp `AOTCache` và `AOTCacheOutput` một lần chạy | Option xung đột | Phân biệt training với production |
-| Thay JAR nhưng giữ archive cũ | Cache gắn classpath/app identity | Tạo lại theo release |
-| Copy cache Linux sang Windows | Cache không portable đa OS/CPU | Build matrix per target |
-| Dùng JVM agent ở production nhưng không có khi training | Lệch class transformation/instrumentation | Đánh giá tương thích agent và chính sách thực thi |
-| Training chỉ chạy `main` không kích hoạt workload | Cache thiếu code paths quan trọng | Chạy integration workload đại diện |
-| Log quá nhiều trong benchmark | Logging làm nhiễu timing | Tách verification run khỏi measurement run |
-| So sánh cold run với warm run khác kiểu | OS page cache/JIT khác nhau | Quy trình đo thống nhất, nhiều lần lặp |
-| Đo thời gian bên trong `main` như tổng startup | Bỏ sót VM startup | Đo từ process launch tới readiness |
-| Tưởng AOT cache tự giảm mọi độ trễ | Bottleneck thực ở DB/network | Phân tích performance profile và readiness |
-| Không gắn cache với application version | Rollback mismatch, suy giảm âm thầm | Versioning, checksum, manifest |
-| Tưởng mọi JVM đều hỗ trợ option HotSpot | `Unrecognized VM option` | Kiểm tra JDK implementation và docs phù hợp |
+| CDS not used | Default archive missing/disabled or non-HotSpot VM | Check `java -version`, `-Xlog:cds`, and flags |
+| `-Xshare:on` prevents app from launching | Incompatible archive | Use only for tests; production usually uses `auto` |
+| AppCDS skips app classes | Class/loader layout, classpath, or archive mismatch | Train with final packaged app; inspect class-load logs |
+| Passing `app.jsa` to `-XX:AOTCache` | Wrong artifact format | Use `-XX:SharedArchiveFile` for CDS |
+| Passing `app.aot` to `-XX:SharedArchiveFile` | Confusing AOT with CDS archive | Use `-XX:AOTCache` |
+| App runs with AOT `auto` but isn't faster | Cache rejected silently | Check `-Xlog:aot` and run `required` smoke tests |
+| `AOTMode=required` breaks production | Runtime options/agents changed | Avoid `required` as production default; verify compatibility |
+| Using `AOTMode=on` in new scripts | Deprecated alias | Use `required` for fail-fast checks |
+| Combining `AOTCache` and `AOTCacheOutput` | Conflicting flags | Separate training from production |
+| Updating JARs while keeping old archive | Cache tied to classpath/app identity | Rebuild cache per release |
+| Copying Linux cache to Windows | Cache is not cross-OS/CPU portable | Build in per-target matrix |
+| Running production agent absent in training | Bytecode instrumentation mismatch | Align agent usage and test compatibility |
+| Training runs only `main` without workload | Cache misses critical runtime paths | Run representative integration workloads |
+| Heavy logging during benchmarks | Logging distorts startup times | Separate verification runs from timing runs |
+| Comparing cold runs against warm runs | OS page cache and JIT differ | Standardize protocols and repeat runs |
+| Timing inside `main` as full startup | Misses VM startup cost | Measure from process launch to readiness |
+| Assuming AOT fixes all latency | Real bottleneck is DB/network | Profile performance and readiness stages |
+| Not versioning caches with app releases | Rollback mismatches and silent degradation | Version, checksum, and manifest caches |
+| Assuming every JVM supports HotSpot flags | `Unrecognized VM option` | Check JDK implementation and matching docs |
 
-## 17. Checklist ứng dụng trước khi bật CDS/AOT
+## 17. Pre-Rollout Checklist for CDS/AOT
 
-### 17.1. Checklist kỹ thuật
+### 17.1. Technical checklist
 
-1. **Xác định JVM:** `java -version`, vendor, HotSpot hay VM khác, OS/arch và JDK build.
-2. **Đặt KPI:** startup end-to-end, warm-up p95 hay memory sharing là mục tiêu?
-3. **Kiểm tra CDS mặc định:** archive có sẵn và load được chưa?
-4. **Chọn cơ chế:** chỉ cần default CDS, dynamic AppCDS, hay AOT cache đầy đủ?
-5. **Đóng gói ổn định:** classpath/module path và dependency versions có được khóa không?
-6. **Training đại diện:** workload và options gần production, không làm side effect không mong muốn?
-7. **Chọn cache workflow:** hai bước `AOTCacheOutput` hoặc ba bước `record/create/production`?
-8. **Chạy smoke test fail-fast:** xác minh cache có nạp được bằng `required` trong CI?
-9. **Production auto:** có fallback khi cache không tương thích mà vẫn giữ khả năng quan sát?
-10. **Logging hợp lý:** lưu log kiểm tra `cds`/`aot`, không bật class load debug thường xuyên?
-11. **Giữ cache đúng release:** gắn với JDK build, app version và OS/CPU.
-12. **Tài nguyên CI:** đủ disk/RAM/CPU cho training và assembly?
-13. **Benchmark:** nhiều lần chạy, cold/warm, thống kê phân phối và đúng readiness milestone?
-14. **Quan sát memory:** heap, RSS/PSS, cache file size và cgroup memory.
-15. **Đảm bảo integrity:** cache artifact được tạo bởi pipeline tin cậy và được bảo vệ khỏi sửa đổi.
-16. **Rollback:** app và cache cũ có được phát hành/khôi phục đồng bộ?
-17. **Cập nhật JDK:** có bước tạo cache lại và integration test trên build mới?
-18. **Vendor differences:** mọi tham số đều được đối chiếu với tài liệu của JDK sẽ triển khai?
+1. **Identify JVM:** `java -version`, vendor, HotSpot vs. other VM, OS/arch, and JDK build.
+2. **Set KPIs:** is end-to-end startup, warm-up p95, or memory sharing the goal?
+3. **Check default CDS:** is the default archive present and loading?
+4. **Pick mechanism:** default CDS, dynamic AppCDS, or full AOT cache?
+5. **Stabilize packaging:** are classpath/module path and dependency versions locked?
+6. **Representative training:** do workload and flags mirror production without unwanted side effects?
+7. **Choose cache workflow:** two-step `AOTCacheOutput` or three-step `record`/`create`/`production`?
+8. **Run fail-fast smoke test:** verify cache acceptance with `required` in CI?
+9. **Production `auto`:** does fallback protect availability while monitoring acceptance?
+10. **Sensible logging:** verify `cds`/`aot` in validation, avoid heavy class-load logging routinely?
+11. **Align with releases:** bind cache to JDK build, app version, and OS/CPU.
+12. **CI resources:** sufficient disk, RAM, and CPU for training and assembly?
+13. **Benchmarking:** repeated runs, cold/warm separation, distributions, and true readiness milestones?
+14. **Observe memory:** heap, RSS/PSS, cache file size, and cgroup limits.
+15. **Ensure integrity:** cache produced by trusted pipeline and protected from tampering.
+16. **Rollback:** are old app versions and matching caches deployed/reverted together?
+17. **JDK upgrades:** rebuild caches and re-run integration tests on new JDK builds?
+18. **Vendor differences:** verify all flags against the documentation of your deployment JDK?
 
-### 17.2. Thứ tự thử nghiệm hợp lý
+### 17.2. Sensible experimentation sequence
 
 ~~~text
-Đo baseline -> kiểm tra default CDS -> đo AppCDS/AOT trên workload thật
-              -> xác minh cache acceptance -> đánh giá chi phí CI/deployment
-              -> quyết định có dùng production hay không.
+Measure baseline -> verify default CDS -> measure AppCDS/AOT on real workload
+                 -> confirm cache acceptance -> weigh CI/deployment cost
+                 -> decide whether to adopt in production.
 ~~~
 
-Điểm dừng là **lợi ích đo được và sự đơn giản vận hành**, không phải số lượng VM flags được bật.
+The stopping point is **measurable benefit and operational simplicity**, not how many VM flags you enabled.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. CDS và AppCDS giống và khác nhau ở điều gì?
-2. Vì sao một default CDS archive có thể được nhiều JVM chia sẻ ở mức page memory?
-3. Có thể dùng `-Xshare:off` để làm gì? Tại sao không nên dùng `-Xshare:on` làm mặc định production?
-4. `-XX:ArchiveClassesAtExit=app.jsa` tạo artifact loại nào?
-5. Vì sao `app.jsa` không thể đổi đuôi thành `app.aot` để dùng như AOT cache?
-6. Các pha training, assembly, production trong HotSpot AOT cache có nhiệm vụ gì?
-7. `-XX:AOTCacheOutput=app.aot` và `-XX:AOTCache=app.aot` được dùng ở bước nào?
-8. Khi nào nên tách `record` và `create` thành hai JVM invocation riêng?
-9. `AOTMode=auto` và `required` khác nhau ra sao khi cache bị từ chối?
-10. Vì sao `AOTMode=on` không phải lựa chọn khuyến nghị cho script mới?
-11. Kết quả chạy thành công với `AOTMode=auto` có chứng minh cache đã được nạp không?
-12. Những khác biệt nào giữa classpath training và production có thể gây cache mismatch?
-13. Vì sao archive tạo trên một JDK release hoặc OS có thể không dùng được ở release/OS khác?
-14. `jcmd VM.cds` khác `jcmd AOT.end_recording` ở mục đích và đầu ra thế nào?
-15. Vì sao một training run chỉ “hello world” có thể không đủ cho Spring/Quarkus service thực?
-16. Việc bật JIT logging/class loading logging trong benchmark có thể làm sai kết quả ra sao?
-17. Tại sao đồng hồ `System.nanoTime()` bắt đầu trong `main` không đo startup toàn bộ JVM?
-18. Vì sao AOT cache của HotSpot không giống một GraalVM native executable?
-19. Nếu Java runtime không phải HotSpot, cần làm gì trước khi sao chép `-XX:AOTCache`?
-20. Khi triển khai hàng chục containers, nên đo RSS, PSS và archive footprint theo cách nào?
-21. Nếu thêm Java instrumentation agent ở production, vì sao cache có thể mất hiệu lực?
-22. Điều gì nên được đưa vào manifest/versioning của cache để rollback đúng?
+1. How do CDS and AppCDS resemble and differ from each other?
+2. Why can a default CDS archive share memory pages across multiple JVMs?
+3. What is `-Xshare:off` useful for? Why shouldn't `-Xshare:on` be a production default?
+4. What kind of artifact does `-XX:ArchiveClassesAtExit=app.jsa` create?
+5. Why can't `app.jsa` simply be renamed to `app.aot` and used as an AOT cache?
+6. What are the roles of the training, assembly, and production phases in HotSpot AOT cache?
+7. At which steps are `-XX:AOTCacheOutput=app.aot` and `-XX:AOTCache=app.aot` used?
+8. When should `record` and `create` be split into two separate JVM invocations?
+9. How do `AOTMode=auto` and `required` differ when a cache is rejected?
+10. Why is `AOTMode=on` discouraged in new scripts?
+11. Does a successful launch under `AOTMode=auto` prove the cache was loaded?
+12. What differences between training and production classpaths can cause cache mismatches?
+13. Why might an archive built on one JDK release or OS fail on another?
+14. How do `jcmd VM.cds` and `jcmd AOT.end_recording` differ in purpose and output?
+15. Why is a "hello world" training run insufficient for real Spring/Quarkus services?
+16. How can enabling JIT or class-loading logs distort benchmark results?
+17. Why does a `System.nanoTime()` timer inside `main` fail to measure full JVM startup?
+18. How does a HotSpot AOT cache differ from a GraalVM native executable?
+19. If a Java runtime is not HotSpot, what should you check before copying `-XX:AOTCache`?
+20. When deploying dozens of containers, how should you measure RSS, PSS, and archive footprint?
+21. Why can adding a Java instrumentation agent in production invalidate a cache?
+22. What belongs in a cache manifest/versioning record to support clean rollbacks?
 
-## 19. Tài liệu tham khảo hiện hành
+## 19. Current References
 
-- [Java SE 27 — The java Command, Application Class Data Sharing và Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): các tùy chọn `-Xshare`, `-XX:SharedArchiveFile`, `-XX:ArchiveClassesAtExit`, `-XX:AOTCacheOutput`, `-XX:AOTCache`, `-XX:AOTConfiguration` và `-XX:AOTMode`.
-- [Java SE 27 — Java Virtual Machine Guide: Class Data Sharing](https://docs.oracle.com/en/java/javase/27/vm/class-data-sharing.html): CDS, AppCDS, default archive và `-Xshare`.
-- [Java SE 27 — jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `VM.cds`, `AOT.end_recording` và các diagnostic commands.
-- [Java SE 27 API — HotSpotAOTCacheMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/HotSpotAOTCacheMXBean.html): `endRecording()`, management interface trong module `jdk.management`.
-- [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): nền tảng cho AOT cache của HotSpot.
-- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): quy trình AOT cache thuận tiện và các option tương ứng.
-- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): mở rộng thông tin warm-up qua method profile.
-- [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): object caching của AOT với các garbage collectors, bao gồm ZGC.
-- [Oracle — JDK 26 Release Notes, JEP 516](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): xác nhận thay đổi hỗ trợ GC của AOT cache trước Java 27.
-- [Inside Java — Run Into the New Year with Java’s AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): hướng dẫn workflow, tài nguyên training/assembly và lưu ý tính tương thích.
+- [Java SE 27 — The `java` Command, Application Class Data Sharing and Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xshare`, `-XX:SharedArchiveFile`, `-XX:ArchiveClassesAtExit`, `-XX:AOTCacheOutput`, `-XX:AOTCache`, `-XX:AOTConfiguration`, and `-XX:AOTMode`.
+- [Java SE 27 — Java Virtual Machine Guide: Class Data Sharing](https://docs.oracle.com/en/java/javase/27/vm/class-data-sharing.html): CDS, AppCDS, default archives, and `-Xshare`.
+- [Java SE 27 — `jcmd` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `VM.cds`, `AOT.end_recording`, and diagnostic commands.
+- [Java SE 27 API — `HotSpotAOTCacheMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/jdk/management/HotSpotAOTCacheMXBean.html): `endRecording()`, management interface in module `jdk.management`.
+- [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): foundation for HotSpot AOT cache.
+- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): streamlined AOT cache workflows and options.
+- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): extending warm-up aids via method profiles.
+- [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): AOT object caching across garbage collectors, including ZGC.
+- [Oracle — JDK 26 Release Notes, JEP 516](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): confirming GC support changes for AOT caches prior to Java 27.
+- [Inside Java — Run Into the New Year with Java’s AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): workflow guidance, training/assembly resources, and compatibility notes.

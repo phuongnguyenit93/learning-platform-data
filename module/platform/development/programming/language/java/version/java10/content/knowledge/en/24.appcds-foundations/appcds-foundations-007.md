@@ -1,67 +1,67 @@
-# Lựa chọn các lớp thực sự được ứng dụng sử dụng khi tạo AppCDS archive
+# Selecting Classes Actually Used by the Application When Creating an AppCDS Archive
 
-*Chủ đề Java 10 — Nền tảng AppCDS (Application Class-Data Sharing). Trọng tâm: chọn đúng tập class được ứng dụng **nạp trong luồng chạy thực tế**, tránh đưa cả thư viện không dùng vào archive; tạo, đối chiếu và xác minh archive bằng cơ chế HotSpot còn được hỗ trợ trên Java 17+; đồng thời hiểu lựa chọn AOT mới trên JDK 24/25.*
+*Topic: Java 10 — AppCDS Foundations (Application Class-Data Sharing). Focus: selecting the right set of classes **loaded during actual execution flows**, avoiding putting entire unused libraries into the archive; creating, comparing, and verifying archives using HotSpot mechanisms still supported on Java 17+; and understanding the new AOT option on JDK 24/25.*
 
-## 1. Vấn đề và câu trả lời ngắn
+## 1. The Problem and Short Answer
 
-Một ứng dụng Java có thể khai báo hàng trăm JAR, mỗi JAR chứa hàng nghìn lớp. Nhưng khi khởi động, ứng dụng có thể chỉ thực sự **nạp (load)** một phần nhỏ số lớp đó. AppCDS cho phép lưu thông tin lớp đã được JVM xử lý trước vào một archive để các lần chạy sau dùng lại nhanh hơn. Vì archive tiêu tốn dung lượng đĩa, RAM ánh xạ và công sức xây dựng, không nên cố đóng gói **mọi lớp xuất hiện trong dependency tree**.
+A Java application may declare hundreds of JARs, each containing thousands of classes. Yet at startup, the application may actually **load** only a small fraction of those classes. AppCDS lets the JVM pre-save processed class information into an archive so subsequent runs reuse it faster. Because archives consume disk space, mapped RAM, and build effort, you should not try to package **every class appearing in the dependency tree**.
 
-**Nguyên tắc chọn:** quan sát **những lớp JVM nạp trong một hoặc nhiều lượt chạy đại diện**, ưu tiên những lớp cần cho đường khởi động và thao tác đầu tiên có tác động tới độ trễ. Không chọn chỉ theo tên package, số lượng JAR, tệp `.class` hoặc một danh sách dependency có mặt trên classpath.
+**Selection principle:** observe **which classes the JVM loads across one or more representative runs**, prioritizing classes needed on the startup path and early latency-sensitive operations. Do not select merely by package name, JAR count, `.class` files, or a dependency list present on the classpath.
 
-Ví dụ ứng dụng có ba lớp:
+Consider an application with three classes:
 
-- `demo.App` — entry point, chắc chắn chạy.
-- `demo.HotService` — được gọi trong mỗi lần chạy thường.
-- `demo.RareService` — chỉ được gọi khi có tham số `--rare`.
+- `demo.App` — entry point, guaranteed to run.
+- `demo.HotService` — invoked in every typical run.
+- `demo.RareService` — invoked only when the `--rare` argument is passed.
 
-Khi chạy một lượt đại diện **không có `--rare`**, JVM nạp `App` và `HotService`; `RareService` không được tải trong lượt đó. Class list/archiving dựa trên lượt này có thể tập trung vào các lớp đã được quan sát. Khi một lần chạy sau cần `RareService`, chương trình vẫn có thể nạp nó **bình thường từ JAR**, dù lớp ấy không nằm trong archive.
+When running a representative pass **without `--rare`**, the JVM loads `App` and `HotService`; `RareService` is not loaded in that run. A class list/archiving step based on this run can focus on the observed classes. When a subsequent run needs `RareService`, the program can still load it **normally from the JAR**, even though that class is not in the archive.
 
-**Lựa chọn lớp cho AppCDS là tối ưu hóa phạm vi được chia sẻ, không phải giới hạn những lớp ứng dụng được phép sử dụng.**
+**Selecting classes for AppCDS is optimizing the shared scope, not restricting which classes the application is allowed to use.**
 
-## 2. AppCDS là gì và liên hệ với Java 10
+## 2. What Is AppCDS and Its Connection to Java 10?
 
-**CDS** (*Class-Data Sharing*) là kỹ thuật của HotSpot lưu trước dữ liệu đã xử lý của các class trong một archive `.jsa`. JVM có thể memory-map những vùng phù hợp của archive; nhiều tiến trình Java tương thích có thể chia sẻ phần metadata chỉ đọc của lớp. Điều này thường làm giảm việc đọc/diễn giải bytecode và các chi phí khởi tạo lớp liên quan lúc startup.
+**CDS** (*Class-Data Sharing*) is a HotSpot technique that pre-saves processed class data in a `.jsa` archive. The JVM can memory-map eligible regions of the archive; multiple compatible Java processes can share read-only class metadata. This commonly reduces bytecode reading/parsing and related class-preparation costs at startup.
 
-**AppCDS**, được giới thiệu cho ứng dụng trong Java 10 qua **JEP 310**, mở rộng phạm vi CDS từ những lớp cốt lõi sang lớp của ứng dụng và thư viện được nạp trong ngữ cảnh được hỗ trợ. Mục đích chính:
+**AppCDS**, introduced for applications in Java 10 via **JEP 310**, extends CDS scope from core classes to application and library classes loaded in supported contexts. Main purposes:
 
-1. **Rút ngắn startup** khi ứng dụng cần nạp nhiều class.
-2. **Giảm footprint có thể chia sẻ giữa tiến trình JVM**, đặc biệt khi chạy nhiều instance trên cùng host.
-3. **Tái sử dụng dữ liệu class** đã chuẩn bị trong archive, thay vì mỗi JVM phải xử lý toàn bộ từ JAR vào đầu mỗi lần chạy.
+1. **Shorten startup** when an application needs to load many classes.
+2. **Reduce shareable footprint across JVM processes**, especially when running multiple instances on the same host.
+3. **Reuse class data** prepared in the archive, instead of each JVM processing everything from JARs at the start of every run.
 
-AppCDS **không** lưu đối tượng ứng dụng bất kỳ, không tự giữ dữ liệu database của người dùng, không bảo đảm giảm thời gian chạy một thuật toán CPU-bound, và không phải thay thế cho JIT. Các tối ưu hóa AOT khác ở JDK hiện đại có thể làm nhiều hơn, nhưng bài này tập trung vào **chọn các lớp thực sự dùng** trong AppCDS.
+AppCDS **does not** store arbitrary application objects, automatically persist user database data, guarantee faster execution of CPU-bound algorithms, or replace the JIT compiler. Other AOT optimizations in modern JDKs can do more, but this lesson focuses on **selecting classes actually used** in AppCDS.
 
-Theo hướng dẫn `java` của JDK 25, dữ liệu class lưu trong archive có thể lớn khoảng **2–5 lần** so với dữ liệu class tương ứng trong JAR/JDK runtime image. Đây là lý do thực tế nên tránh đưa vô tội vạ mọi class không dùng vào archive. Con số này mô tả cách biểu diễn dữ liệu lớp, **không** có nghĩa kích thước tổng archive luôn bằng 2–5 lần toàn bộ JAR.
+Per the JDK 25 `java` guide, class data stored in an archive can be roughly **2–5 times larger** than the corresponding class data in a JAR or JDK runtime image. This is a practical reason to avoid dumping every unused class indiscriminately into the archive. This figure describes how class data is represented, **not** that total archive size is always 2–5 times the entire JAR size.
 
-### 2.1. AppCDS vẫn áp dụng, nhưng bối cảnh JDK đã tiến hóa
+### 2.1. AppCDS still applies, while the JDK context has evolved
 
-- **Java 10:** JEP 310 đưa Application CDS vào HotSpot.
-- **Java 13+:** JEP 350 hỗ trợ **dynamic CDS archive**, có thể ghi archive lúc ứng dụng thoát bằng `-XX:ArchiveClassesAtExit`; giảm nhu cầu tạo class list thủ công.
-- **Java 17+:** cách tạo static/dynamic AppCDS archive và kiểm tra class sharing vẫn dùng được trên HotSpot thông dụng.
-- **JDK 24:** JEP 483 đưa mô hình **AOT cache** cho việc nạp/liên kết class trước.
-- **JDK 25:** JEP 514 đơn giản hóa thao tác tạo AOT cache và có thêm tối ưu hóa từ JEP 515. Với dự án mới đang triển khai JDK 25, nên **đánh giá AOT cache cùng AppCDS**, thay vì mặc định cách làm thủ công từ Java 10 luôn là lựa chọn tốt nhất.
+- **Java 10:** JEP 310 introduced Application CDS into HotSpot.
+- **Java 13+:** JEP 350 added **dynamic CDS archives**, capable of writing the archive at application exit via `-XX:ArchiveClassesAtExit`; reducing the need to build class lists manually.
+- **Java 17+:** static/dynamic AppCDS archive creation and class sharing verification remain usable on common HotSpot distributions.
+- **JDK 24:** JEP 483 introduced the **AOT cache** model for ahead-of-time class loading/linking.
+- **JDK 25:** JEP 514 simplified AOT cache creation and added further optimizations from JEP 515. For new projects deploying on JDK 25, **evaluate AOT cache alongside AppCDS**, rather than assuming the manual Java 10 approach is always the best choice.
 
-Vì vậy, không nên hướng dẫn như thể Java 10 là JDK duy nhất có AppCDS hoặc các flag xưa đã lỗi thời vẫn bắt buộc. Phần dưới cung cấp **quy trình hiện còn hoạt động** trên Java 17+ và nêu cách tiếp cận AOT mới khi phù hợp.
+Therefore, do not teach as if Java 10 were the only JDK with AppCDS or as if obsolete legacy flags were still required. Below we provide a **workflow still active on Java 17+** and note the modern AOT approach where appropriate.
 
-## 3. “Thực sự được sử dụng” là gì? Phân biệt load, link, initialize, execute
+## 3. What Does "Actually Used" Mean? Distinguishing Load, Link, Initialize, Execute
 
-Cần hiểu chính xác mức quan sát của cơ chế CDS.
+Understand precisely what the CDS mechanism observes.
 
-| Khái niệm | Ví dụ | Liên quan tới AppCDS |
+| Concept | Example | Relation to AppCDS |
 | --- | --- | --- |
-| Class **có mặt** trong JAR | `RareService.class` được đóng gói trong `app.jar` | Chưa chứng minh nó được nạp |
-| Class **được load** | JVM tạo mô tả cho `HotService` khi cần | Là tín hiệu quan trọng khi thu thập class list/training |
-| Class **được link/verify** | JVM thực hiện các bước theo quy tắc linkage | CDS có thể lưu dữ liệu phục vụ việc sử dụng lại ở JVM tương thích |
-| Class **được initialize** | Thực hiện static initializer theo luật Java | Không đồng nghĩa mỗi class load đều đã chạy static initializer |
-| Method **được execute** | `HotService.message()` chạy trong request | Thường làm class liên quan được load, nhưng load không đòi hỏi mọi method phải chạy |
-| Class **được archive thành công** | Log nạp cho thấy `source: shared objects file` | Cần kiểm chứng riêng; không phải mọi class được load đều chắc chắn đủ điều kiện archive |
+| Class **present** in JAR | `RareService.class` packaged in `app.jar` | Does not prove it is loaded |
+| Class **loaded** | JVM builds descriptor for `HotService` when needed | Key signal when collecting class list/training |
+| Class **linked/verified** | JVM performs steps per linkage rules | CDS can store data for reuse in compatible JVMs |
+| Class **initialized** | Executes static initializer per Java rules | Loading a class does not mean its static initializer has run |
+| Method **executed** | `HotService.message()` runs in a request | Usually triggers loading related classes, though loading does not require all methods to run |
+| Class **archived successfully** | Load log shows `source: shared objects file` | Must verify separately; not every loaded class is guaranteed eligible for archiving |
 
-Một class được JVM **nạp** có thể chưa từng được sử dụng theo nghĩa business feature thật sự, ví dụ framework chủ động quét class, reflection hoặc service discovery. Ngược lại, một class không được nạp trong training vẫn có thể cần trong một nhánh chạy hiếm ở production.
+A class **loaded** by the JVM might never have been used in terms of real business features—for example, framework classpath scanning, reflection, or service discovery. Conversely, a class unloaded during training may still be needed on a rare execution branch in production.
 
-**Tiêu chí lựa chọn không phải “đã chạy một method nào chưa?”** mà là “lớp đó có được JVM load trong workload mục tiêu, đủ điều kiện archiving và hữu ích cho đường startup hoặc early workload không?”. Các class đủ điều kiện cuối cùng còn chịu ràng buộc HotSpot, class loader, JAR, module và cấu hình runtime.
+**The selection criterion is not "has a method executed yet?"** but rather "is this class loaded by the JVM in the target workload, eligible for archiving, and helpful for startup or early workload paths?". Final eligible classes remain subject to HotSpot, class loader, JAR, module, and runtime configuration constraints.
 
-### 3.1. Classpath không phải danh sách class đã load
+### 3.1. Classpath is not a list of loaded classes
 
-Ví dụ:
+Example:
 
 ~~~text
 app.jar
@@ -69,64 +69,64 @@ app.jar
   demo/HotService.class
   demo/RareService.class
 
-Lần chạy thông thường:
+Typical run:
   demo.App            loaded
   demo.HotService     loaded
   demo.RareService    not loaded
 ~~~
 
-Các class có mặt trên classpath là **ứng viên**; JVM không bắt buộc mở và xử lý tất cả `.class` trong JAR lúc khởi động. Việc tự đọc `jar tf app.jar` rồi đem mọi class vào class list tạo ra công sức và dung lượng không cần thiết, đồng thời không phản ánh workload.
+Classes present on the classpath are **candidates**; the JVM is not required to open and process every `.class` inside JARs at startup. Running `jar tf app.jar` and stuffing every class into a class list creates unnecessary effort and bloat while failing to reflect the workload.
 
-### 3.2. Class list là bằng chứng từ một run, không phải sự thật của mọi run
+### 3.2. A class list is evidence from one run, not a truth for all runs
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 java -Xshare:off -XX:DumpLoadedClassList=app.classlist -cp app.jar demo.App
 ~~~
 
-lượt chạy này phản ánh **đường code và điều kiện được kích hoạt khi đó**. Nó không tự kích hoạt mọi nhánh trong hệ thống. Nếu cần tối ưu hóa startup REST endpoint hoặc job cụ thể, phải chọn training workload phù hợp với thực tế.
+that run reflects **the code paths and conditions triggered at that time**. It does not automatically trigger every branch in the system. If you need to optimize startup of a specific REST endpoint or job, choose a training workload matching reality.
 
-**Đừng hiểu lầm:** class list được sinh có thể chứa cả lớp chuẩn JDK và những lớp thư viện được nạp; nó **không chỉ chứa class do nhóm phát triển viết**, và một dòng class list không tự bảo đảm JVM sẽ archive class ấy thành công.
+**Do not misunderstand:** the generated class list may also contain standard JDK classes and loaded library classes; it **does not contain only classes written by your team**, and a line in the class list does not automatically guarantee the JVM will archive that class successfully.
 
-## 4. Mục tiêu chọn lớp phải xuất phát từ workload
+## 4. Class Selection Goals Must Stem From the Workload
 
-Một AppCDS archive tốt cần phục vụ **mục tiêu vận hành**, không phải “archive càng nhiều class càng tốt”.
+A good AppCDS archive should serve **operational goals**, not "archive as many classes as possible."
 
-### 4.1. Ứng dụng CLI hoặc serverless startup ngắn
+### 4.1. Short-lived CLI or serverless startup apps
 
-Ưu tiên những lớp được nạp từ:
+Prioritize classes loaded from:
 
-- Entry point và phần cấu hình cơ bản.
-- Các lớp framework bắt buộc để bắt đầu xử lý tác vụ.
-- Phần khởi tạo DI/serialization/HTTP client cần thiết.
-- Những đường code có mặt trong **lệnh chạy tiêu biểu**.
+- Entry point and basic configuration.
+- Mandatory framework classes to begin task processing.
+- Necessary DI/serialization/HTTP client initialization.
+- Code paths present in a **typical command invocation**.
 
-Không cần ép tải các provider/format chưa dùng chỉ vì chúng có mặt trong dependency.
+There is no need to force-load unused providers/formats simply because they sit in dependencies.
 
-### 4.2. Dịch vụ HTTP server dài hạn
+### 4.2. Long-running HTTP server services
 
-Định nghĩa mục tiêu rõ: giảm **thời gian tiến trình sẵn sàng nhận request**, giảm **độ trễ request đầu tiên**, hay tối ưu **nhiều JVM cùng host**?
+Define the target clearly: reducing **time until the process is ready to accept requests**, reducing **first-request latency**, or optimizing **multiple JVMs on the same host**?
 
-Training có thể cần đi qua:
+Training may need to traverse:
 
-1. Startup thực với cùng các cờ JVM, classpath/module path và profile cấu hình mục tiêu.
-2. Khởi tạo phần framework/container.
-3. Readiness/health check đúng với hệ thống.
-4. Một vài request **đại diện, an toàn và không ghi dữ liệu thật** để nạp serialization/validation/provider hay các lớp sẽ cần ở request đầu tiên.
-5. Shutdown sạch để kết thúc việc ghi archive động nếu dùng `ArchiveClassesAtExit`.
+1. Real startup with identical JVM flags, classpath/module path, and target config profile.
+2. Framework/container initialization.
+3. System-accurate readiness/health checks.
+4. A few **representative, safe, non-mutating requests** to load serialization/validation/providers or classes needed on the first request.
+5. Clean shutdown to finish writing the dynamic archive if using `ArchiveClassesAtExit`.
 
-Không nên tạo hàng loạt request business nguy hiểm chỉ để nạp thêm class; có thể dùng test fixture, database giả lập, staging dữ liệu vô hại và mã hóa giới hạn workload.
+Do not issue batches of dangerous business requests just to load more classes; use test fixtures, mock databases, harmless staging data, and bounded workloads.
 
-### 4.3. Ứng dụng nhiều tính năng tùy chọn
+### 4.3. Applications with many optional features
 
-Nếu một tính năng chỉ được chạy bởi một phần nhỏ người dùng hoặc không nằm trong đường khởi động cần tối ưu, lớp của nó **không nhất thiết phải xuất hiện trong archive mặc định**. Tuy nhiên, nếu tính năng hiếm lại có SLA “first-use latency” rất quan trọng, có thể tạo profile archive riêng hoặc đưa scenario ấy vào training **sau khi đo trade-off**.
+If a feature is used by only a small fraction of users or does not lie on the startup path being optimized, its classes **do not necessarily need to appear in the default archive**. However, if a rare feature has a strict "first-use latency" SLA, you can build a dedicated archive profile or include that scenario in training **after measuring the trade-off**.
 
-Với kiến trúc plug-in, các class được nạp qua class loader đặc biệt phải được kiểm tra về **điều kiện archive của implementation đang dùng**, không giả định cứ load qua reflection/custom loader là tất cả được chia sẻ.
+With plug-in architectures, classes loaded via specialized class loaders must be checked against **the active implementation's archiving conditions**; do not assume loading via reflection/custom loader makes everything shareable.
 
-## 5. Ví dụ tối thiểu: class được dùng thường xuyên và class chỉ dùng theo nhánh
+## 5. Minimal Example: Frequently Used Class vs Branch-Only Class
 
-Tạo file `src/demo/App.java` với toàn bộ code sau:
+Create `src/demo/App.java` with the full code below:
 
 ~~~java
 package demo;
@@ -156,44 +156,44 @@ final class RareService {
 }
 ~~~
 
-Đây là **một file Java đầy đủ**, hợp lệ với Java 17. `HotService` và `RareService` là hai class package-private được khai báo trong cùng source file với `App`; compiler vẫn tạo ba file `.class` riêng.
+This is **one complete Java file**, valid for Java 17. `HotService` and `RareService` are two package-private classes declared in the same source file as `App`; the compiler still emits three separate `.class` files.
 
-Tạo cây thư mục và đóng gói JAR. Ví dụ trên bash (Linux/macOS/Git Bash):
+Create the directory tree and package the JAR. Example on bash (Linux/macOS/Git Bash):
 
 ~~~bash
 mkdir -p src/demo out
-# Lưu nội dung Java ở trên vào src/demo/App.java
+# Save the Java content above into src/demo/App.java
 javac --release 17 -d out src/demo/App.java
 jar --create --file app.jar --main-class demo.App -C out .
 ~~~
 
-Trên PowerShell Windows, có thể tạo `src\demo`/`out` bằng `New-Item -ItemType Directory` rồi chạy hai lệnh `javac` và `jar` giống cách trên. Đây là bước **build thông thường**: có thể dùng pipeline Maven/Gradle trong dự án thật, miễn là kết quả JAR và classpath đáp ứng các ràng buộc CDS.
+On Windows PowerShell, create `src\demo`/`out` with `New-Item -ItemType Directory` and run the same `javac` and `jar` commands. This is a **normal build step**: Maven/Gradle pipelines can be used in real projects, as long as the resulting JAR and classpath satisfy CDS constraints.
 
-Kiểm tra hai luồng chạy:
+Test both execution paths:
 
 ~~~bash
 java -cp app.jar demo.App
 java -cp app.jar demo.App --rare
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
-# Run không có --rare:
+# Run without --rare:
 HOT=ready
 
-# Run có --rare:
+# Run with --rare:
 HOT=ready
 RARE=optional
 ~~~
 
-Hai trường hợp dùng **cùng JAR**. Nhưng `RareService` chỉ cần được nạp trong lần thứ hai. Đây là cơ sở trực quan cho quy tắc: **một class có sẵn trong JAR không nhất thiết đã được sử dụng trong run dùng làm training**.
+Both cases use the **same JAR**. Yet `RareService` only needs to be loaded on the second run. This is the intuitive basis for the rule: **a class available in the JAR was not necessarily used during the training run**.
 
-## 6. Quy trình AppCDS tĩnh: thu thập những class đã nạp rồi tạo archive
+## 6. Static AppCDS Workflow: Collecting Loaded Classes Then Creating the Archive
 
-Đây là quy trình được tài liệu `java` của JDK 17/25 tiếp tục hỗ trợ cho HotSpot. Nó giúp nhìn thấy rõ cách chọn class theo run đại diện.
+This workflow continues to be supported by JDK 17/25 `java` documentation for HotSpot. It clearly exposes how classes are selected from a representative run.
 
-### Bước 1 — Thu thập class list
+### Step 1 — Collect the class list
 
 ~~~bash
 java -Xshare:off \
@@ -201,40 +201,40 @@ java -Xshare:off \
   -cp app.jar demo.App
 ~~~
 
-Lệnh viết theo cú pháp shell bash với dấu `\` nối dòng. Trên PowerShell, viết thành một dòng để tránh khác biệt nối dòng:
+The command uses bash line-continuation `\`. On PowerShell, write it on one line to avoid line-continuation differences:
 
 ~~~powershell
 java -Xshare:off -XX:DumpLoadedClassList=app.classlist -cp app.jar demo.App
 ~~~
 
-Kết quả của chương trình:
+Program output:
 
 ~~~text
 HOT=ready
 ~~~
 
-Ý nghĩa các tùy chọn:
+Meaning of options:
 
-| Option | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `-Xshare:off` | Tắt sử dụng archive trong lượt thu thập; đây là cách minh họa được hướng dẫn `java` dùng để lấy danh sách load |
-| `-XX:DumpLoadedClassList=app.classlist` | Ghi danh sách class JVM nạp trong lượt chạy |
-| `-cp app.jar` | Cho JVM biết ứng dụng nằm trong JAR nào |
-| `demo.App` | Chạy entry point để tạo luồng load thực tế |
+| `-Xshare:off` | Disables archive use during collection; this is how the `java` guide demonstrates obtaining the load list |
+| `-XX:DumpLoadedClassList=app.classlist` | Records the list of classes loaded by the JVM during the run |
+| `-cp app.jar` | Tells the JVM which JAR holds the application |
+| `demo.App` | Runs the entry point to generate the real loading flow |
 
-**Quan sát thật khi kiểm thử JDK 24:**
+**Actual observation when tested on JDK 24:**
 
 ~~~text
-app.classlist chứa demo/App:          true
-app.classlist chứa demo/HotService:   true
-app.classlist chứa demo/RareService:  false
+app.classlist contains demo/App:          true
+app.classlist contains demo/HotService:   true
+app.classlist contains demo/RareService:  false
 ~~~
 
-Class list còn chứa rất nhiều class của Java runtime: trong một lượt kiểm thử cụ thể có **1.358 dòng**. **Con số này phụ thuộc JDK và workload**, không phải chuẩn bắt buộc của Java.
+The class list also contains many Java runtime classes: in one specific test run, it had **1,358 lines**. **This number depends on the JDK and workload**, not a mandatory Java standard.
 
-Điều quan trọng không phải số dòng tuyệt đối mà là: class thuộc **nhánh hot** đã xuất hiện, class thuộc **nhánh rare không kích hoạt** chưa xuất hiện.
+What matters is not the absolute line count, but that classes on the **hot branch** appeared while classes on the **untriggered rare branch** did not.
 
-### Bước 2 — Sinh static archive từ class list
+### Step 2 — Generate static archive from the class list
 
 ~~~bash
 java -Xshare:dump \
@@ -243,24 +243,24 @@ java -Xshare:dump \
   -cp app.jar
 ~~~
 
-PowerShell một dòng:
+Single-line PowerShell:
 
 ~~~powershell
 java -Xshare:dump -XX:SharedArchiveFile=app-static.jsa -XX:SharedClassListFile=app.classlist -cp app.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-Xshare:dump` yêu cầu HotSpot tạo CDS archive.
-- `-XX:SharedClassListFile` cung cấp class list được ghi trong training.
-- `-XX:SharedArchiveFile` chỉ định file archive đích.
-- `-cp app.jar` cung cấp classpath tương thích với các class cần archive.
+- `-Xshare:dump` tells HotSpot to generate the CDS archive.
+- `-XX:SharedClassListFile` supplies the class list recorded during training.
+- `-XX:SharedArchiveFile` specifies the destination archive file.
+- `-cp app.jar` supplies the classpath compatible with the classes to archive.
 
-**Quan trọng:** classpath dùng để tạo archive tĩnh theo hướng dẫn này cần gồm **JAR**, không dùng thư mục `out` đầy class như một phần classpath không rỗng. Trong thử nghiệm, archive được tạo thành công từ `app.jar`.
+**Important:** the classpath used to build a static archive per this guide should consist of **JARs**, not a class-filled `out` directory as a non-empty classpath entry. In testing, the archive was built successfully from `app.jar`.
 
-Quá trình dump có thể thực hiện xử lý/lưu thông tin class để các lần JVM sau nạp được nhanh hơn. **Không khẳng định mỗi class trong class list đều chắc chắn được lưu**: HotSpot có thể bỏ một số lớp do ràng buộc kỹ thuật hoặc không phù hợp.
+The dump process processes and stores class information so subsequent JVMs can load faster. **Do not claim every class in the class list is guaranteed to be stored**: HotSpot may skip some classes due to technical constraints or ineligibility.
 
-### Bước 3 — Chạy lại với archive
+### Step 3 — Re-run with the archive
 
 ~~~bash
 java -Xshare:on \
@@ -268,15 +268,15 @@ java -Xshare:on \
   -cp app.jar demo.App
 ~~~
 
-Stdout ứng dụng:
+Application stdout:
 
 ~~~text
 HOT=ready
 ~~~
 
-`-Xshare:on` dùng ở **bài kiểm thử** để yêu cầu sharing hoạt động; nếu archive không sử dụng được, JVM sẽ báo lỗi thay vì âm thầm fallback. Ở môi trường production, cần cân nhắc tùy chọn/chế độ khởi động của HotSpot và chính sách fallback phù hợp, không mặc định tất cả triển khai có cùng mức hỗ trợ cho mọi flag `-X`/`-XX`.
+`-Xshare:on` is used in **test exercises** to require sharing to work; if the archive is unusable, the JVM will error out rather than silently falling back. In production environments, evaluate HotSpot startup options/modes and appropriate fallback policies, without assuming every deployment shares identical support for all `-X`/`-XX` flags.
 
-### Bước 4 — Kiểm chứng class thực sự được chia sẻ
+### Step 4 — Verify classes are actually shared
 
 ~~~bash
 java -Xshare:on \
@@ -285,23 +285,23 @@ java -Xshare:on \
   -cp app.jar demo.App
 ~~~
 
-Tìm bản ghi tương ứng trong log:
+Search for the corresponding entry in the log:
 
 ~~~text
 demo.HotService source: shared objects file
 ~~~
 
-Đoạn trên là **phần ý nghĩa của log**, không phải toàn bộ một dòng log với timestamp/tag. Nếu thấy `source: shared objects file` cho class cụ thể, đó là bằng chứng class đang được nạp từ CDS archive trong run ấy.
+The snippet above is the **meaningful part of the log**, not a full log line with timestamps/tags. Seeing `source: shared objects file` for a specific class is evidence that class was loaded from the CDS archive in that run.
 
-Với chương trình mẫu, kết quả thực nghiệm:
+For the sample program, experimental results:
 
 ~~~text
-HotService được ghi vào class list: true
-HotService được nạp từ archive:     true
-RareService nạp trong run thường:   false
+HotService recorded in class list: true
+HotService loaded from archive:    true
+RareService loaded in normal run:  false
 ~~~
 
-### Bước 5 — Chạy nhánh hiếm với cùng archive
+### Step 5 — Run the rare branch with the same archive
 
 ~~~bash
 java -Xshare:on \
@@ -317,32 +317,32 @@ HOT=ready
 RARE=optional
 ~~~
 
-JDK 24 kiểm thử cho thấy `demo.RareService` **được nạp trong run này** nhưng **không lấy từ shared objects file**. Ứng dụng vẫn chạy đúng vì HotSpot lấy class chưa có trong archive từ JAR theo đường class loading thông thường.
+JDK 24 testing showed `demo.RareService` **was loaded in this run** but **did not come from shared objects file**. The application still ran correctly because HotSpot loaded the unarchived class from the JAR via the normal class-loading path.
 
-**Kết luận thực hành:** AppCDS không đòi bạn tạo một archive chứa mọi class có thể được gọi. Nếu một class chưa có trong archive, chương trình có thể nạp nó bình thường. Tuy nhiên, nếu class ấy xuất hiện trong startup workload quan trọng về latency, việc chưa archive có thể làm mất cơ hội tối ưu cho đường đó.
+**Practical conclusion:** AppCDS does not require you to build an archive containing every class that might ever be called. If a class is absent from the archive, the program can load it normally. However, if that class appears on a latency-critical startup workload, leaving it unarchived forfeits optimization opportunities for that path.
 
-## 7. Quy trình AppCDS động: chọn class được load tại lúc chạy
+## 7. Dynamic AppCDS Workflow: Selecting Classes Loaded at Runtime
 
-Từ JDK 13 (JEP 350), dynamic CDS giúp giảm số bước: cho ứng dụng chạy một lượt training và tạo archive khi JVM thoát.
+Since JDK 13 (JEP 350), dynamic CDS reduces steps: run the application for a training pass and create the archive on JVM exit.
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app-dynamic.jsa \
   -cp app.jar demo.App
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 java -XX:ArchiveClassesAtExit=app-dynamic.jsa -cp app.jar demo.App
 ~~~
 
-Sau khi JVM **kết thúc bình thường**, archive động có thể được ghi ra:
+After the JVM **exits normally**, the dynamic archive can be written out:
 
 ~~~text
 app-dynamic.jsa
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 java -Xshare:on \
@@ -351,135 +351,135 @@ java -Xshare:on \
   -cp app.jar demo.App
 ~~~
 
-Trong ví dụ đã kiểm thử, `HotService` được nạp từ `shared objects file` và chương trình in:
+In the tested example, `HotService` loaded from `shared objects file` and the program printed:
 
 ~~~text
 HOT=ready
 ~~~
 
-Archive động chủ yếu lưu phần class **không có sẵn trong base CDS archive**. Nó thường nhỏ hơn một static archive có chứa nhiều thông tin lớp cơ sở. **Không được xem kích thước archive động nhỏ là bảo đảm ứng dụng chạy nhanh hơn archive tĩnh**: phương pháp cần được đo.
+Dynamic archives primarily store classes **not already present in the base CDS archive**. They are usually smaller than a static archive containing extensive base class data. **Do not treat a smaller dynamic archive size as a guarantee that the application runs faster than with a static archive**: methods must be measured.
 
-Ở môi trường thử nghiệm cụ thể:
+In the specific test environment:
 
-| Phần được tạo | Kết quả |
+| Created Artifact | Result |
 | --- | --- |
-| Static archive từ class list | Có file `app-static.jsa` |
-| Dynamic archive từ training run | Có file `app-dynamic.jsa` |
-| `demo.HotService` từ static archive | Có |
-| `demo.HotService` từ dynamic archive | Có |
-| `demo.RareService` trong run thường | Không được load |
-| `demo.RareService` trong run `--rare` | Load thành công từ đường không chia sẻ |
+| Static archive from class list | `app-static.jsa` created |
+| Dynamic archive from training run | `app-dynamic.jsa` created |
+| `demo.HotService` from static archive | Yes |
+| `demo.HotService` from dynamic archive | Yes |
+| `demo.RareService` in normal run | Not loaded |
+| `demo.RareService` in `--rare` run | Loaded successfully via non-shared path |
 
-Một snapshot về file size trong thử nghiệm là **10.092.544 byte** cho static archive và **262.144 byte** cho dynamic archive. Đây chỉ là kết quả cụ thể trên JDK/OS/workload đó; **không phải** mức dung lượng chuẩn hoặc con số dùng để dự đoán production.
+One file size snapshot in testing was **10,092,544 bytes** for the static archive and **262,144 bytes** for the dynamic archive. These are only specific observations on that JDK/OS/workload; **not** standard sizes or numbers for predicting production.
 
-### 7.1. Khi nào chọn static class list?
+### 7.1. When to choose a static class list?
 
-Dùng static workflow khi cần:
+Use the static workflow when you need to:
 
-- Kiểm toán **chính xác một class list** đã thu thập và lưu như artifact build.
-- Hiểu tại sao một class được/không được chọn.
-- Kết hợp training từ những scenario có kiểm soát và chạy dump tái lập.
-- Điều chỉnh tập class có chủ đích và so sánh sự thay đổi với build khác.
+- Audit **the exact class list** collected and store it as a build artifact.
+- Understand why a class was or was not selected.
+- Combine training from controlled scenarios and execute reproducible dumps.
+- Deliberately tune the class set and compare diffs across builds.
 
-### 7.2. Khi nào chọn dynamic archive?
+### 7.2. When to choose a dynamic archive?
 
-Dùng dynamic workflow khi:
+Use the dynamic workflow when you:
 
-- Muốn tránh bước tạo và quản lý class list thủ công.
-- Có thể chạy một **training workload thực tế** đến lúc JVM thoát.
-- Cần tạo overlay archive trên default CDS archive trong quy trình build/deploy.
-- Đang dùng HotSpot phiên bản hỗ trợ chức năng này và tương thích với JAR/config runtime.
+- Want to avoid manually generating and managing class lists.
+- Can run a **realistic training workload** until JVM exit.
+- Need to create an overlay archive atop the default CDS archive in a build/deploy pipeline.
+- Are using a HotSpot release supporting this feature and compatible with your JAR/runtime config.
 
-Không có nghĩa dynamic archive tự biết mọi class sẽ xuất hiện trong production: **nó cũng dựa vào những class được load ở training**.
+Dynamic archives do not magically know every class that will appear in production: **they also depend on classes loaded during training**.
 
-## 8. Lựa chọn class bằng các scenario đại diện
+## 8. Selecting Classes Through Representative Scenarios
 
-Một training workload nên **đại diện cho đường code bạn muốn tối ưu**. Không nhất thiết phải thực thi mọi tính năng nghiệp vụ.
+A training workload should **represent the code paths you want to optimize**. It does not have to execute every business feature.
 
-### 8.1. Mức khởi động tối thiểu
+### 8.1. Minimal startup level
 
-Chỉ khởi chạy ứng dụng, khởi tạo framework và thoát. Cách này chọn lớp phục vụ bootstrap. Nó phù hợp khi mục tiêu là giảm startup của CLI ngắn hoặc thời gian chuẩn bị JVM.
+Simply launch the application, initialize the framework, and exit. This selects classes needed for bootstrap. It fits when the goal is reducing short-CLI startup or JVM preparation time.
 
-Rủi ro: trong server, các lớp như serializer hoặc controller handler có thể được load **muộn, ở request đầu tiên**, nên lượt training chỉ boot sẽ bỏ sót các class ảnh hưởng “first request latency”.
+Risk: in a server, classes like serializers or controller handlers may be loaded **late, on the first request**, so a boot-only training run will miss classes affecting "first request latency."
 
-### 8.2. Mức khởi động + các request đầu tiên
+### 8.2. Startup + first requests level
 
-Đưa vào một số endpoint hoặc tác vụ representative:
+Include representative endpoints or tasks:
 
 ~~~text
 boot application
   -> dependency injection initialization
   -> HTTP/router ready
   -> health/readiness endpoint
-  -> một request điển hình /orders/{id}
-  -> serialization thành JSON
+  -> a typical /orders/{id} request
+  -> JSON serialization
   -> graceful shutdown
 ~~~
 
-Không gọi endpoint gây thanh toán, xóa dữ liệu hoặc thay đổi trạng thái production chỉ để nạp class. Dùng environment staging/training và test fixtures.
+Do not call endpoints that charge payments, delete data, or mutate production state solely to load classes. Use staging/training environments and test fixtures.
 
-Ưu điểm: capture thêm class thực sự cần ngay sau startup. Nhược điểm: archive có thể lớn hơn, phải bảo trì khi API/feature set đổi.
+Pros: captures extra classes genuinely needed right after startup. Cons: archive may grow larger and require maintenance when APIs/features change.
 
-### 8.3. Mức đa scenario
+### 8.3. Multi-scenario level
 
-Nếu cần nhiều đường code có SLA rõ, có thể thiết kế nhiều **profile training riêng** hoặc một kịch bản kết hợp, tùy tính năng của HotSpot và ngân sách lưu archive. Đo runtime startup và first-use latency cho từng lựa chọn.
+If multiple code paths have strict SLAs, you can design separate **training profiles** or a combined scenario, depending on HotSpot features and archive storage budgets. Measure runtime startup and first-use latency for each option.
 
-Không tự chỉnh class list bằng cách hợp nhất dòng từ nhiều classloader/run mà không tuân thủ grammar/ID/source metadata của file class list: class list có thể chứa thông tin phụ trợ cho archived classes. Cách an toàn là dùng công cụ chính thức, quá trình build hoặc một training run có các scenario cần thiết.
+Do not manually edit class lists by merging lines across multiple classloaders/runs without respecting the class list file's grammar/ID/source metadata: class lists can contain auxiliary metadata for archived classes. The safe path is using official tools, build pipelines, or a single training run covering the needed scenarios.
 
-### 8.4. Mức tải đầy mọi class — thường không cần
+### 8.4. Loading every single class — usually unnecessary
 
-Đừng đi qua toàn bộ classpath rồi gọi `Class.forName(...)` cho từng lớp chỉ để chúng xuất hiện trong list:
+Do not walk the entire classpath calling `Class.forName(...)` on every class just to force them into the list:
 
-- Có thể kích hoạt side effect hoặc class initialization ngoài ý muốn.
-- Có thể chạm vào class yêu cầu môi trường/vùng dữ liệu chưa sẵn sàng.
-- Kích thước archive tăng mà startup không được cải thiện.
-- Framework/plugin có thể có class không phù hợp để archive.
-- Có thể làm mất sự khác biệt giữa **lớp cần cho workload thật** và **lớp chỉ tồn tại trong dependency**.
+- Can trigger unintended side effects or class initialization.
+- Can touch classes requiring unready environments/data regions.
+- Archive size grows while startup does not improve.
+- Frameworks/plugins may contain classes unsuitable for archiving.
+- Can blur the distinction between **classes needed for real workloads** and **classes merely sitting in dependencies**.
 
-`Class.forName` mặc định có thể kích hoạt class initialization, nên càng không phù hợp như một “scanner vô hại” để ép tải mọi class.
+`Class.forName` by default can trigger class initialization, making it even less suitable as a "harmless scanner" forcing all classes to load.
 
-## 9. Lập danh sách lớp theo số liệu đo thay vì dự đoán
+## 9. Building Class Lists From Measurements Instead of Guesses
 
-Khi đánh giá một candidate class, nên hỏi:
+When evaluating a candidate class, ask:
 
-| Câu hỏi | Gợi ý đánh giá |
+| Question | Evaluation Hint |
 | --- | --- |
-| Class có được nạp trong run đại diện không? | `DumpLoadedClassList`, `-Xlog:class+load=info` |
-| Class nằm ở startup/early requests hay ở nhánh hiếm? | Tracing kịch bản, profiling startup |
-| Class đủ điều kiện/được archive thật chưa? | Log class load `shared objects file`, log CDS |
-| Lớp đến từ JAR/module nào? | Class loader và source trong log |
-| Đưa thêm class có làm archive lớn quá không? | So file size và số class thực tế có ích |
-| Chạy với archive có rút ngắn startup không? | Benchmark A/B nhiều lượt |
-| Có giảm footprint khi nhiều JVM chạy cùng host không? | Đo PSS/RSS và shared pages phù hợp OS |
-| Classpath/JAR/JDK có thay đổi thường xuyên không? | Chính sách rebuild archive |
-| Dữ liệu production có nhánh nào không xuất hiện trong training? | Kế hoạch fallback và đo first-use latency |
+| Is the class loaded in a representative run? | `DumpLoadedClassList`, `-Xlog:class+load=info` |
+| Is the class on startup/early requests or a rare branch? | Scenario tracing, startup profiling |
+| Is the class eligible / actually archived? | Class load log `shared objects file`, CDS log |
+| Which JAR/module does the class come from? | Class loader and source in logs |
+| Does adding classes bloat the archive excessively? | Compare file size and genuinely useful class count |
+| Does running with the archive shorten startup? | Multi-run A/B benchmarks |
+| Does it reduce footprint when multiple JVMs share a host? | Measure OS-appropriate PSS/RSS and shared pages |
+| Do classpath/JARs/JDK change frequently? | Archive rebuild policy |
+| Does production have branches absent from training? | Fallback plan and first-use latency measurement |
 
-Không nên dùng số dòng `app.classlist` làm KPI duy nhất. Nó có thể gồm nhiều class JDK core và class chỉ được load do framework. KPI cần gắn với mục tiêu startup/footprint thực tế.
+Do not use the line count of `app.classlist` as the sole KPI. It can include many core JDK classes and framework-scanned classes. KPIs must align with real startup/footprint goals.
 
-### 9.1. Cách kiểm tra `classlist`
+### 9.1. How to inspect `classlist`
 
-Nội dung class list không chỉ gồm tên package bình thường; class names dùng dấu `/`:
+Class list contents do not just use ordinary package dot notation; class names use `/`:
 
 ~~~text
 demo/App
 demo/HotService
 ~~~
 
-Lọc bằng công cụ text của hệ điều hành:
+Filter with OS text tools:
 
 ~~~bash
 grep 'demo/' app.classlist
 ~~~
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ~~~powershell
 Select-String -Path app.classlist -Pattern 'demo/'
 ~~~
 
-**Lưu ý:** Các ví dụ output ở đây chỉ là lớp ứng dụng. Class list thực có thể chứa hàng nghìn dòng gồm thông tin class chuẩn và metadata khác. Chỉ lọc xem danh sách, **không** tự xóa mọi dòng khác trước khi dump nếu chưa hiểu format/quan hệ.
+**Note:** The output examples here show only application classes. Real class lists can contain thousands of lines including standard class info and other metadata. Only filter to inspect the list; **do not** delete all other lines before dumping unless you understand the format and dependencies.
 
-### 9.2. Cách xác minh archive được nạp
+### 9.2. How to verify the archive is loaded
 
 ~~~bash
 java -XX:SharedArchiveFile=app-static.jsa \
@@ -487,15 +487,15 @@ java -XX:SharedArchiveFile=app-static.jsa \
   -cp app.jar demo.App
 ~~~
 
-Tìm class quan tâm:
+Look for the class of interest:
 
 ~~~text
 demo.HotService source: shared objects file
 ~~~
 
-Một dòng chỉ có `demo.HotService source: file:/.../app.jar` (hoặc nguồn JAR tương đương) **không** chứng minh class đang được share. Nó cho thấy class được load bình thường từ JAR.
+A line showing only `demo.HotService source: file:/.../app.jar` (or an equivalent JAR source) **does not** prove the class is being shared. It shows the class was loaded normally from the JAR.
 
-Có thể thêm:
+You can also add:
 
 ~~~bash
 java -Xlog:cds=info \
@@ -503,297 +503,297 @@ java -Xlog:cds=info \
   -cp app.jar demo.App
 ~~~
 
-Đây là log hỗ trợ chẩn đoán CDS; xem log phù hợp bản JDK. Đừng dựa vào một câu log nguyên văn bất biến giữa mọi HotSpot release.
+This is diagnostic logging supporting CDS; inspect logs appropriate for your JDK version. Do not rely on a verbatim log sentence remaining unchanged across every HotSpot release.
 
-## 10. Giới hạn và điều kiện tương thích của archive
+## 10. Archive Limitations and Compatibility Conditions
 
-Dù class đã được load ở training, việc tái sử dụng AppCDS archive còn bị ràng buộc bởi môi trường.
+Even when classes were loaded during training, reusing an AppCDS archive remains constrained by the environment.
 
-### 10.1. Cùng JDK build và kiến trúc tương thích
+### 10.1. Same JDK build and compatible architecture
 
-CDS archive có dữ liệu nội bộ của JVM. Một archive được tạo bởi **JDK build cụ thể** không phải file portable giữa mọi vendor/version/OS/CPU. Khi nâng JDK hoặc đổi runtime image, thông thường phải **tạo lại archive bằng đúng môi trường đích**.
+CDS archives hold internal JVM data. An archive generated by a **specific JDK build** is not a portable file across arbitrary vendors/versions/OSes/CPUs. When upgrading the JDK or changing the runtime image, you generally must **regenerate the archive using the exact target environment**.
 
-Không phát hành `app.jsa` cùng một lần rồi tái sử dụng vô hạn cho mọi phiên bản Java và nền tảng. Trong container, nên tạo archive trong image/build chain phù hợp với runtime mà image sẽ chạy.
+Do not release `app.jsa` once and reuse it indefinitely across all Java versions and platforms. In containers, build the archive inside an image/build chain matching the runtime the image will execute.
 
-### 10.2. JAR/classpath phải phù hợp
+### 10.2. JAR/classpath must match
 
-Tài liệu `java` hiện hành có các ràng buộc cho classpath/module path và JAR content:
+Current `java` documentation imposes constraints on classpath/module path and JAR contents:
 
-- Với AppCDS static/dynamic dùng các workflow minh họa, classpath/module path không nên chứa những **thư mục class không rỗng** không được hỗ trợ để archive.
-- Dùng JAR đã đóng gói ổn định; ví dụ `-cp app.jar` thay vì `-cp out`.
-- Classpath khi tạo archive phải phù hợp với lúc chạy; theo hướng dẫn JDK 25, classpath ở lúc tạo archive cần là **cùng hoặc là prefix** của classpath runtime trong các trường hợp được cho phép.
-- JAR bị sửa sau khi archive tạo có thể khiến archive không thể nạp. Đừng chỉ nhìn file name giống nhau rồi kết luận nội dung vẫn phù hợp.
-- Module path và custom classloader có ràng buộc khác; hãy kiểm tra Javadoc/launch documentation của JDK đang sử dụng.
+- For static/dynamic AppCDS using the demonstrated workflows, classpath/module path should not include **non-empty class directories** unsupported for archiving.
+- Use stably packaged JARs; e.g., `-cp app.jar` instead of `-cp out`.
+- Classpath at archive creation time must match runtime; per the JDK 25 guide, archive-creation classpath must be the **same as or a prefix** of the runtime classpath in permitted scenarios.
+- A JAR modified after archive creation can prevent the archive from loading. Do not look only at matching filenames and conclude contents are still compatible.
+- Module path and custom classloaders carry separate constraints; check the Javadoc/launch documentation of your JDK.
 
-**Kiểm tra an toàn:** chạy thử với `-Xshare:on` trong CI cho runtime cấu hình đó; nếu archive không dùng được, sửa quy trình build/training thay vì giả định JVM đã sử dụng nó.
+**Safety check:** test with `-Xshare:on` in CI for that runtime configuration; if the archive is unusable, fix the build/training pipeline rather than assuming the JVM used it.
 
-### 10.3. Không dựa vào archive có sẵn để che thiếu dependency
+### 10.3. Do not rely on an archive to hide missing dependencies
 
-Một class nằm trong archive không có nghĩa ứng dụng có thể bỏ JAR chứa nó khỏi artifact triển khai. CDS không phải cơ chế publish class độc lập hay thay thế dependency declaration/classpath. Giữ classpath đúng với ứng dụng.
+A class residing in the archive does not mean the application can drop the JAR containing it from deployment artifacts. CDS is not a standalone class publishing mechanism or a replacement for dependency declarations/classpath. Keep the classpath accurate for the application.
 
-### 10.4. Bảo vệ tính toàn vẹn artifact
+### 10.4. Protect artifact integrity
 
-Archive cũng là một artifact của triển khai. Hãy xây nó từ code/JDK đáng tin, kiểm soát quyền ghi và chống thay đổi trái phép. HotSpot có tùy chọn kiểm tra integrity như `-XX:+VerifySharedSpaces` trong một số bối cảnh; nhưng kiểm tra checksum **không thay thế** xác thực nguồn build, quyền truy cập file và cơ chế cung ứng phần mềm an toàn.
+An archive is also a deployment artifact. Build it from trusted code/JDK, restrict write permissions, and prevent unauthorized modification. HotSpot offers integrity checks like `-XX:+VerifySharedSpaces` in some contexts; however, checksum checks **do not replace** build origin verification, file access controls, and secure software supply-chain mechanisms.
 
-## 11. Lựa chọn archive tĩnh và archive động: ưu/nhược
+## 11. Choosing Static vs Dynamic Archive: Pros/Cons
 
-| Tiêu chí | Static AppCDS | Dynamic AppCDS |
+| Criterion | Static AppCDS | Dynamic AppCDS |
 | --- | --- | --- |
-| Cách chọn class | Thu thập class list qua run đại diện | JVM ghi những class phù hợp đã load khi run training |
-| Công đoạn chính | Classlist → archive → runtime | Training/exit tạo archive → runtime |
-| Kiểm tra danh sách ứng viên | Rất rõ vì có `.classlist` | Cần dựa vào log/tracing nếu muốn danh sách chi tiết |
-| Phụ thuộc default CDS base archive | Có thể tạo static archive riêng | Dynamic thường là top-layer trên base archive |
-| Dung lượng | Có thể bao gồm nhiều class base | Thường gọn hơn do không lưu lặp class base |
-| Mức tùy biến | Phù hợp quy trình build cần class list rõ | Phù hợp workflow ít thao tác hơn |
-| Rủi ro thiếu nhánh | Vẫn có nếu training không đại diện | Vẫn có nếu training không đại diện |
-| Cách kiểm chứng | `-Xlog:class+load=info`, `-Xshare:on` | Tương tự |
-| Nền tảng | HotSpot hỗ trợ trên JDK hiện đại | JDK 13+ HotSpot |
+| Class selection method | Collect class list via representative run | JVM records eligible loaded classes during training run |
+| Main stages | Classlist → archive → runtime | Training/exit builds archive → runtime |
+| Inspecting candidates | Very transparent via `.classlist` | Must rely on logs/tracing for detailed list |
+| Default CDS base dependency | Can produce a standalone static archive | Dynamic is usually a top-layer over base archive |
+| Size | May include many base classes | Usually leaner by avoiding duplicating base classes |
+| Customization level | Suits build pipelines needing explicit class lists | Suits lower-touch workflows |
+| Risk of missing branches | Present if training is unrepresentative | Present if training is unrepresentative |
+| Verification method | `-Xlog:class+load=info`, `-Xshare:on` | Same |
+| Platform | Supported on modern HotSpot JDKs | JDK 13+ HotSpot |
 
-Trong một ứng dụng mới trên JDK 25, có thể cân nhắc **AOT cache** như một lựa chọn ưu tiên để đạt tối ưu hóa nạp/liên kết class sâu hơn. Nó **không xóa bài học quan trọng**: archive/cache vẫn cần một workload training thể hiện những class và đường code thật sự được sử dụng.
+In a new application on JDK 25, consider **AOT cache** as a primary option for deeper class loading/linking optimizations. It **does not erase the core lesson**: an archive/cache still needs a training workload exercising the classes and code paths actually used.
 
-## 12. Bối cảnh hiện đại: AOT cache của JDK 24/25
+## 12. Modern Context: JDK 24/25 AOT Cache
 
-Vì Special Note yêu cầu chỉ lấy kiến thức còn áp dụng, cần đặt AppCDS trong bối cảnh JDK mới:
+Because the Special Note requires only currently applicable knowledge, place AppCDS in modern JDK context:
 
-- JDK 24 đưa **Ahead-of-Time Class Loading & Linking** qua JEP 483. AOT cache có thể lưu những class đã nạp và liên kết dựa trên training.
-- JDK 25 đưa **Ahead-of-Time Command-Line Ergonomics** qua JEP 514: tạo AOT cache bằng một lệnh ở những runtime hỗ trợ, thay vì người dùng tự điều phối nhiều bước.
-- Các tối ưu hóa khác như **Ahead-of-Time Method Profiling** (JEP 515) hướng tới cải thiện warmup. Đây là phạm vi rộng hơn AppCDS tĩnh truyền thống.
+- JDK 24 introduced **Ahead-of-Time Class Loading & Linking** via JEP 483. An AOT cache can store loaded and linked classes based on training.
+- JDK 25 introduced **Ahead-of-Time Command-Line Ergonomics** via JEP 514: creating an AOT cache with one command on supported runtimes, instead of manually orchestrating multiple steps.
+- Other optimizations like **Ahead-of-Time Method Profiling** (JEP 515) target improved warmup. This goes beyond traditional static AppCDS.
 
-Ví dụ **trên JDK 25+ hỗ trợ tùy chọn tương ứng**, sau khi đóng gói `app.jar`:
+Example **on JDK 25+ supporting the corresponding options**, after packaging `app.jar`:
 
 ~~~bash
 java -XX:AOTCacheOutput=app.aot -cp app.jar demo.App
 java -XX:AOTCache=app.aot -cp app.jar demo.App
 ~~~
 
-Lệnh đầu dùng run của ứng dụng làm training và tạo cache `app.aot` theo mô hình JDK 25. Lệnh thứ hai sử dụng cache. **Hai lệnh này không được khai báo là chạy được trên Java 17**, vì chức năng AOT cache kiểu mới chưa có trong JDK 17. Chương trình Java dùng trong bài vẫn biên dịch `--release 17`, còn các JVM flags phụ thuộc **JDK chạy**.
+The first command uses the application run for training and creates cache `app.aot` under the JDK 25 model. The second command uses the cache. **These two commands are not claimed to work on Java 17**, because the newer AOT cache feature does not exist in JDK 17. The Java program in this lesson still compiles with `--release 17`, whereas JVM flags depend on the **running JDK**.
 
-Khi lựa chọn AppCDS hay AOT cache, cần đo thực tế:
+When choosing between AppCDS and AOT cache, measure actually:
 
 - Startup latency.
 - Warmup/first-response latency.
-- Dung lượng archive/cache.
-- RAM footprint (đặc biệt khi nhiều JVM dùng chung).
-- Khả năng tái lập cache sau đổi JDK/image.
-- Sự tương thích với classpath/module path và các đặc tính ứng dụng.
+- Archive/cache size.
+- RAM footprint (especially when shared across multiple JVMs).
+- Cache reproducibility after changing JDK/image.
+- Compatibility with classpath/module path and application characteristics.
 
-**Không trộn** một archive `.jsa` của AppCDS với file `.aot` rồi giả định hai cơ chế dùng cùng một flag. Chọn workflow rõ theo JDK triển khai.
+**Do not mix** an AppCDS `.jsa` archive with a `.aot` file and assume both mechanisms take the same flags. Pick a clear workflow matching the deployed JDK.
 
-## 13. Cách benchmark có ích cho việc chọn class
+## 13. Meaningful Benchmarking for Class Selection
 
-Chỉ thấy log “shared objects file” **chưa chứng minh** startup đã nhanh hơn đáng kể. Một benchmark phù hợp nên:
+Merely seeing a "shared objects file" log **does not prove** startup became significantly faster. An appropriate benchmark should:
 
-1. Định nghĩa endpoint/tác vụ và tiêu chí kết thúc (ví dụ “HTTP ready” hoặc “hoàn thành command”).
-2. Dùng **cùng JDK, cùng JAR, cùng môi trường, cùng tài nguyên CPU/RAM**.
-3. Chạy nhiều lượt có và không có archive/cache; không lấy một run đơn lẻ làm kết luận.
-4. Kiểm soát warm/cold OS file cache nếu mục tiêu có xét tới.
-5. Tách thời gian JVM bootstrap, framework start, kết nối DB/network và request đầu tiên khi có thể.
-6. So median/p50, p95 và độ biến thiên, không chỉ so trung bình.
-7. Với footprint, đo phù hợp OS, ví dụ thông tin shared pages/PSS khi có nhiều JVM đồng thời.
-8. So cả **kích thước archive** và **mức cải thiện**, tránh chấp nhận archive rất lớn để đổi lấy mức lợi không đáng kể.
-9. Chạy lại sau thay đổi dependency, JDK, image container hoặc classpath.
+1. Define the endpoint/task and completion criterion (e.g., "HTTP ready" or "command completed").
+2. Use the **same JDK, same JAR, same environment, same CPU/RAM resources**.
+3. Run multiple iterations with and without the archive/cache; do not draw conclusions from a single run.
+4. Control warm/cold OS file cache if relevant to the target.
+5. Separate JVM bootstrap, framework start, DB/network connections, and first request when possible.
+6. Compare median/p50, p95, and variance, not just means.
+7. For footprint, measure OS-appropriately, such as shared pages/PSS when multiple JVMs run concurrently.
+8. Compare both **archive size** and **improvement**, avoiding accepting a huge archive for negligible gains.
+9. Re-run after changes to dependencies, JDK, container image, or classpath.
 
-Ví dụ ý tưởng khảo sát:
+Conceptual exploration example:
 
 ~~~text
-Profile A: chỉ startup
-  archive size = nhỏ hơn
-  startup time = đo từ nhiều lần
-  first request = có thể chậm hơn vì một số class chưa archive
+Profile A: startup only
+  archive size = smaller
+  startup time = measured over multiple runs
+  first request = may be slower because some classes are unarchived
 
 Profile B: startup + first request
-  archive size = có thể lớn hơn
-  startup time = cần đo
-  first request = có thể nhanh hơn
+  archive size = may be larger
+  startup time = needs measurement
+  first request = may be faster
 
-Profile C: tải mọi tính năng
-  archive size = có thể rất lớn
-  lợi ích = chưa chắc vượt A/B
+Profile C: load all features
+  archive size = may be very large
+  benefit = not guaranteed to beat A/B
 ~~~
 
-Không có profile nào “luôn tốt nhất” nếu chưa có workload và số đo. Mục đích của việc **lựa chọn các lớp thật sự dùng** là tìm một điểm cân bằng hợp lý theo sản phẩm.
+No profile is "always best" without a workload and measurements. The purpose of **selecting classes actually used** is finding a sensible balance for the product.
 
-## 14. Debug khi AppCDS không cho kết quả mong đợi
+## 14. Debugging When AppCDS Does Not Deliver Expected Results
 
-### 14.1. Class có trong JAR nhưng không trong class list
+### 14.1. Class is in JAR but missing from class list
 
-**Khả năng:** đường code tương ứng không được kích hoạt ở training, class chỉ load theo request/reflection/plugin, hoặc điều kiện khởi động khác.
+**Possibility:** the corresponding code path was not triggered during training, the class loads only on requests/reflection/plugins, or startup conditions differed.
 
-**Cách xử lý:** tái hiện workload dự kiến trên môi trường training an toàn; bật `-Xlog:class+load=info`, tìm class, xem nó được load lúc nào. Không tự chép tên tất cả class vào list như cách thay thế điều tra.
+**How to handle:** reproduce the expected workload in a safe training environment; enable `-Xlog:class+load=info`, locate the class, and observe when it loads. Do not manually copy all class names into the list as a substitute for investigation.
 
-### 14.2. Có trong class list nhưng không load từ archive
+### 14.2. Present in class list but not loaded from archive
 
-**Khả năng:** class không đủ điều kiện được archive, lỗi path/JAR, classloader không tương thích, archive chưa có class ấy, mismatch JDK/build hoặc chưa thật sự dùng archive.
+**Possibility:** class is ineligible for archiving, path/JAR error, incompatible classloader, archive lacks the class, JDK/build mismatch, or archive was not actually used.
 
-**Cách xử lý:** xem log CDS và class-load, xác minh command-line, build JDK, JAR content, classpath/module path. Nếu cần, dùng `-Xshare:on` trong CI/test để phát hiện archive bị bỏ qua; không tự khẳng định chỉ cần classlist chứa tên là đủ.
+**How to handle:** inspect CDS and class-load logs, verify command line, JDK build, JAR contents, classpath/module path. If needed, use `-Xshare:on` in CI/tests to catch skipped archives; do not assume having the name in classlist suffices.
 
-### 14.3. Chạy với archive bị từ chối
+### 14.3. Archive rejected at runtime
 
-**Khả năng:** JDK build khác, JAR thay đổi, path không phù hợp, cấu hình JVM khác ràng buộc khi dump.
+**Possibility:** different JDK build, modified JAR, incompatible paths, JVM config differing from dump-time constraints.
 
-**Cách xử lý:** xem thông báo lỗi cụ thể; tạo lại archive từ chính artifact/runtime sẽ triển khai, giữ các đường dẫn/config theo giới hạn JDK đã chọn.
+**How to handle:** read the specific error message; regenerate the archive from the exact artifact/runtime to be deployed, keeping paths/configs within the chosen JDK's limits.
 
-### 14.4. Có sharing nhưng startup không cải thiện
+### 14.4. Sharing active but startup does not improve
 
-**Khả năng:** ứng dụng quá nhỏ, startup bị chi phối bởi I/O mạng/DB, JVM khác đang sử dụng default CDS đủ tốt, lớp archive không nằm trên critical path, hay kích thước archive làm I/O lớn hơn.
+**Possibility:** application is too small, startup is dominated by network/DB I/O, JVM already leverages default CDS well enough, archived classes are not on the critical path, or archive size increases I/O.
 
-**Cách xử lý:** benchmark profiler có tiêu chí rõ. Có thể giảm/tăng phạm vi training tùy điểm nghẽn; không mặc định AppCDS luôn thắng.
+**How to handle:** benchmark/profile with clear criteria. You may narrow/expand training scope depending on the bottleneck; do not assume AppCDS always wins.
 
-### 14.5. Classloader hoặc instrumentation biến đổi bytecode
+### 14.5. Classloaders or instrumentation transforming bytecode
 
-Một số framework, agent, reflection, bytecode generation, dynamic proxy hoặc custom class loader có hành vi nạp/biến đổi class đặc biệt. Chúng có thể giới hạn lớp được archive hoặc làm runtime khác với training. Với những trường hợp ấy:
+Certain frameworks, agents, reflection, bytecode generation, dynamic proxies, or custom class loaders exhibit special class loading/transformation behavior. They can limit archivable classes or make runtime diverge from training. In those cases:
 
-- Giữ cấu hình agent/instrumentation tương thích giữa train và run.
-- Kiểm tra class thực sự share, không chỉ tên.
-- Không dựa vào archive làm cơ chế thực thi bắt buộc của ứng dụng.
-- Ưu tiên tài liệu tương thích của framework/JDK cho loại class loader cụ thể.
+- Keep agent/instrumentation configuration compatible between train and run.
+- Verify which classes are actually shared, not just names.
+- Do not rely on the archive as a mandatory execution mechanism for the application.
+- Prefer framework/JDK compatibility documentation for the specific class loader type.
 
-## 15. Các sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Accurate Fact |
 | --- | --- |
-| “Có mặt trong `app.jar` nghĩa là đã sử dụng.” | Class có thể chưa từng được load trong run. |
-| “Archive cả dependency tree thì luôn nhanh nhất.” | Archive lớn và những class không dùng có thể tạo chi phí không có lợi ích. |
-| “`DumpLoadedClassList` chỉ chứa class do ta viết.” | Nó có thể chứa JDK và thư viện khác. |
-| “Có dòng trong class list nghĩa là class đã được archive.” | Cần xem quy tắc eligibility và log shared class khi runtime. |
-| “Chỉ những method thực thi mới tạo class load.” | JVM có thể load class vì linkage, reflection hoặc framework. |
-| “Class chưa được archive sẽ không chạy.” | JVM có thể nạp bình thường từ JAR khi cần. |
-| “Một training run bao trùm mọi request.” | Chỉ phản ánh những đường code đã đi qua. |
-| “Buộc tải mọi lớp bằng `Class.forName` là vô hại.” | Có thể kích hoạt initialization và side effect, làm archive phình to. |
-| “Archive classlist có thể tạo trực tiếp từ `jar tf`.” | JAR inventory không phải danh sách class thực sự loaded/eligible. |
-| “AppCDS chỉ tối ưu lớp của JDK.” | AppCDS mở rộng sang lớp ứng dụng/thư viện đủ điều kiện. |
-| “Tạo static archive buộc phải để class trong thư mục `out`.” | Với workflow CDS này, dùng JAR ổn định; classpath directory không rỗng bị hạn chế. |
-| “`-Xshare:on` luôn phải dùng ở production.” | Nó hữu ích cho test strict; lựa chọn production phụ thuộc chính sách fallback và HotSpot. |
-| “Kích thước `.jsa` nhỏ chứng minh startup nhanh.” | Phải đo startup/first request/memory thực tế. |
-| “Dùng lại archive qua bất kỳ JDK build nào.” | Archive liên quan runtime/JDK build; thường cần tái tạo. |
-| “JAR thay đổi nhưng tên giống nhau nên archive vẫn hợp lệ.” | Nội dung JAR và cấu hình classpath phải tương thích. |
-| “Dynamic archive tự tìm mọi lớp có thể chạy.” | Nó dựa trên loaded classes của training run. |
-| “AppCDS ghi heap object hoặc lưu state DB.” | AppCDS lưu dữ liệu class theo cơ chế HotSpot, không lưu business state tùy ý. |
-| “AOT cache JDK 25 giống hệt `.jsa` AppCDS.” | Là workflow/khả năng khác, có những tối ưu hóa rộng hơn. |
-| “Cứ thấy `HOT=ready` nghĩa là class đã shared.” | Output ứng dụng chỉ chứng minh correctness; cần log `source: shared objects file`. |
-| “Dùng flag deprecated `-XX:+UseAppCDS` mới bật sharing.” | Trên JDK hiện đại flag này đã obsolete; dùng workflow `-XX:SharedArchiveFile` tương ứng. |
+| "Present in `app.jar` means already used." | The class may never have been loaded during a run. |
+| "Archiving the whole dependency tree is always fastest." | Huge archives and unused classes create overhead with no benefit. |
+| "`DumpLoadedClassList` only contains classes we wrote." | It can include JDK and third-party library classes. |
+| "Being a line in the class list means the class was archived." | Check eligibility rules and runtime shared class logs. |
+| "Only executing methods triggers class loads." | JVM can load classes for linkage, reflection, or frameworks. |
+| "Unarchived classes will fail to run." | JVM loads them normally from the JAR when needed. |
+| "One training run covers all requests." | It only reflects the code paths traversed. |
+| "Forcing all classes to load via `Class.forName` is harmless." | Can trigger initialization and side effects, bloating the archive. |
+| "Archive classlist can be built directly from `jar tf`." | JAR inventory is not the list of actually loaded/eligible classes. |
+| "AppCDS only optimizes JDK classes." | AppCDS extends to eligible application/library classes. |
+| "Creating a static archive requires keeping classes in the `out` directory." | With this CDS workflow, use a stable JAR; non-empty classpath directories are restricted. |
+| "`-Xshare:on` must always be used in production." | Useful for strict tests; production choice depends on fallback policy and HotSpot. |
+| "A small `.jsa` size proves fast startup." | Must measure actual startup/first request/memory. |
+| "Reuse an archive across any JDK build." | Archives are tied to runtime/JDK build; usually require regeneration. |
+| "JAR changed but filename stayed the same so archive stays valid." | JAR contents and classpath configuration must be compatible. |
+| "Dynamic archive automatically discovers every runnable class." | It relies on loaded classes from the training run. |
+| "AppCDS saves heap objects or DB state." | AppCDS saves class data per HotSpot mechanics, not arbitrary business state. |
+| "JDK 25 AOT cache is identical to AppCDS `.jsa`." | Different workflow/capabilities with broader optimizations. |
+| "Seeing `HOT=ready` means classes were shared." | Application output only proves correctness; need `source: shared objects file` log. |
+| "Must pass deprecated `-XX:+UseAppCDS` to enable sharing." | On modern JDKs this flag is obsolete; use the corresponding `-XX:SharedArchiveFile` workflow. |
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practical Exercises With Answers
 
-### Bài 1 — Có class nhưng không load
+### Exercise 1 — Class exists but unloaded
 
-`app.jar` có `App`, `HotService` và `RareService`. Training chỉ chạy `demo.App` không có `--rare`. Lớp nào thuộc nhánh hot?
+`app.jar` has `App`, `HotService`, and `RareService`. Training only runs `demo.App` without `--rare`. Which classes belong to the hot path?
 
-**Đáp án:** `App` và `HotService`. `RareService` có trong JAR nhưng không được load trong run mẫu, nên không bắt buộc có trong class list đó.
+**Answer:** `App` and `HotService`. `RareService` is in the JAR but was not loaded in the sample run, so it is not necessarily in that class list.
 
-### Bài 2 — Tại sao vẫn chạy được?
+### Exercise 2 — Why does it still run?
 
-Sau khi tạo archive không chứa `RareService`, bạn chạy `demo.App --rare` và kết quả là `RARE=optional`.
+After creating an archive without `RareService`, you run `demo.App --rare` and get `RARE=optional`.
 
-**Đáp án:** Class loading vẫn hoạt động bình thường. Khi không tìm được class phù hợp trong archive, JVM có thể nạp class từ JAR theo cơ chế thông thường.
+**Answer:** Class loading still works normally. When a matching class is not found in the archive, the JVM loads the class from the JAR via the normal mechanism.
 
-### Bài 3 — Xác minh class share bằng gì?
+### Exercise 3 — How to verify a class is shared?
 
-Một run in đúng `HOT=ready`. Có đủ kết luận `HotService` đã lấy từ archive không?
+A run prints `HOT=ready` accurately. Is that enough to conclude `HotService` came from the archive?
 
-**Đáp án:** Chưa. Cần bật `-Xlog:class+load=info`, kiểm tra log nguồn `demo.HotService source: shared objects file`.
+**Answer:** Not yet. Enable `-Xlog:class+load=info` and check for `demo.HotService source: shared objects file`.
 
-### Bài 4 — Vì sao không archive mọi class?
+### Exercise 4 — Why not archive every class?
 
-**Đáp án:** Archive có overhead, class không dùng không giúp startup critical path. Tập class thực sự cần trong run đại diện thường nhỏ hơn toàn bộ dependency tree.
+**Answer:** Archives carry overhead, and unused classes do not help the startup critical path. The set of classes actually needed in a representative run is usually much smaller than the full dependency tree.
 
-### Bài 5 — Static workflow gồm mấy giai đoạn?
+### Exercise 5 — How many stages are in the static workflow?
 
-**Đáp án:** Thu class list bằng training (`DumpLoadedClassList`) → dump archive (`-Xshare:dump` với `SharedClassListFile`) → chạy lại với `SharedArchiveFile` và xác minh.
+**Answer:** Collect class list via training (`DumpLoadedClassList`) → dump archive (`-Xshare:dump` with `SharedClassListFile`) → re-run with `SharedArchiveFile` and verify.
 
-### Bài 6 — Dynamic workflow được hỗ trợ từ bao giờ?
+### Exercise 6 — Since when has the dynamic workflow been supported?
 
-**Đáp án:** Từ JDK 13 qua JEP 350. `-XX:ArchiveClassesAtExit=app-dynamic.jsa` có thể tạo dynamic archive khi JVM thoát; sau đó dùng `-XX:SharedArchiveFile=app-dynamic.jsa`.
+**Answer:** Since JDK 13 via JEP 350. `-XX:ArchiveClassesAtExit=app-dynamic.jsa` can create a dynamic archive on JVM exit; then pass `-XX:SharedArchiveFile=app-dynamic.jsa`.
 
-### Bài 7 — Tại sao `.classlist` có nhiều lớp hơn code bạn viết?
+### Exercise 7 — Why does `.classlist` have more classes than the code you wrote?
 
-**Đáp án:** JVM cũng load class chuẩn của Java runtime và các thư viện/framework. Class list dựa vào những gì JVM quan sát, không chỉ những class trong package ứng dụng.
+**Answer:** The JVM also loads standard Java runtime classes and library/framework classes. The class list is based on what the JVM observed, not solely your application package classes.
 
-### Bài 8 — HTTP server tối ưu request đầu tiên
+### Exercise 8 — HTTP server optimizing the first request
 
-Training chỉ đi tới “server ready”. Request đầu tiên vẫn chậm vì nạp serializer. Làm gì?
+Training only goes up to "server ready." The first request is still slow due to loading a serializer. What should you do?
 
-**Đáp án:** Nếu SLA yêu cầu, thêm request đại diện an toàn vào training rồi đo lại. Không nhất thiết ép load toàn bộ class của hệ thống.
+**Answer:** If SLAs require it, include a safe representative request in training and re-measure. You do not necessarily force-load every class in the system.
 
-### Bài 9 — Archive tạo với JDK khác
+### Exercise 9 — Archive created with a different JDK
 
-Archive được sinh bằng một JDK build nhưng runtime container đã nâng sang build khác. Dùng lại có ổn không?
+An archive was generated with one JDK build, but the runtime container upgraded to another build. Is reusing it safe?
 
-**Đáp án:** Không được mặc định tương thích. Tạo lại archive bằng runtime/JDK build tương ứng, xác minh bằng log/strict test.
+**Answer:** Compatibility cannot be assumed. Regenerate the archive with the matching runtime/JDK build, and verify via logs/strict tests.
 
-### Bài 10 — Class nằm trong list nhưng không shared
+### Exercise 10 — Class is in the list but not shared
 
-**Đáp án:** Có nhiều khả năng: class không eligible, jar/classpath mismatch, loader/instrumentation, archive runtime bị bỏ qua. Điều tra log CDS/class load và cấu hình build; class list là **ứng viên**, không phải chứng nhận sharing.
+**Answer:** Several possibilities: class ineligible, jar/classpath mismatch, loader/instrumentation, or runtime skipped the archive. Investigate CDS/class load logs and build config; the class list is a **candidate**, not a sharing certificate.
 
-### Bài 11 — Archive động nhỏ hơn archive tĩnh
+### Exercise 11 — Dynamic archive smaller than static archive
 
-Đo thấy dynamic 262.144 byte và static 10.092.544 byte. Có thể kết luận dynamic luôn nhanh hơn không?
+Measured dynamic at 262,144 bytes and static at 10,092,544 bytes. Can you conclude dynamic is always faster?
 
-**Đáp án:** Không. Những số đó của một môi trường minh họa; dynamic thường chỉ lưu lớp bổ sung so với base archive. Hiệu năng phải đo trong workload thật.
+**Answer:** No. Those numbers are from an illustrative environment; dynamic usually only stores supplementary classes atop the base archive. Performance must be measured on real workloads.
 
-### Bài 12 — JDK 25 nên dùng gì?
+### Exercise 12 — What should JDK 25 use?
 
-Ứng dụng mới chạy JDK 25, cần tối ưu startup. Có nên mặc định dùng duy nhất quy trình Java 10 không?
+A new app running JDK 25 needs startup optimization. Should you default exclusively to the Java 10 workflow?
 
-**Đáp án:** Không. AppCDS vẫn có thể dùng, nhưng nên đánh giá **AOT cache** của JDK 24/25 (JEP 483, JEP 514), đo kết quả và chọn workflow phù hợp với hệ thống.
+**Answer:** No. AppCDS can still be used, but you should evaluate JDK 24/25 **AOT cache** (JEP 483, JEP 514), measure results, and select the workflow fitting your system.
 
-### Bài 13 — Có thể bỏ JAR khi đã có archive?
+### Exercise 13 — Can you drop the JAR once you have an archive?
 
-**Đáp án:** Không. Archive không phải một bộ thay thế dependency chuẩn. Giữ artifact và classpath tương thích, vì app có thể còn cần tải nhiều class khác bình thường.
+**Answer:** No. An archive is not a standard dependency replacement. Keep artifacts and classpath compatible, as the app may still need to load other classes normally.
 
-### Bài 14 — Tối ưu hóa trong multi-user service
+### Exercise 14 — Optimization in a multi-user service
 
-Có nên thay đổi classpath/CDS archive động khác nhau cho mỗi request người dùng không?
+Should you swap different dynamic classpaths/CDS archives per user request?
 
-**Đáp án:** Không nên. Archive gắn với tiến trình/runtime và deployment workflow. Chọn profile đại diện cho một deployment, không thay đổi toàn JVM tùy user giữa request.
+**Answer:** No. Archives are tied to process/runtime and deployment workflows. Choose a representative profile for a deployment, rather than altering the whole JVM per user mid-request.
 
-### Bài 15 — `Class.forName` với mọi tên trong JAR
+### Exercise 15 — `Class.forName` over every name in the JAR
 
-Bạn viết một vòng quét tất cả class và gọi `Class.forName(className)` khi training. Đây có phải cách tốt nhất?
+You write a loop scanning all classes and calling `Class.forName(className)` during training. Is this the best approach?
 
-**Đáp án:** Không. Có thể kích hoạt initialization/side effect, tải cả lớp không cần, làm phình archive và thất bại ở những class cần môi trường khác. Ưu tiên chạy **đường sử dụng thực**.
+**Answer:** No. It can trigger initialization/side effects, load unnecessary classes, bloat the archive, and fail on classes requiring different environments. Prefer exercising **actual usage paths**.
 
-### Bài 16 — Đo hiệu năng
+### Exercise 16 — Performance measurement
 
-Tại sao cần đo nhiều lượt, không chỉ chạy `java -Xshare:on` một lần?
+Why must you measure multiple runs rather than running `java -Xshare:on` once?
 
-**Đáp án:** Startup chịu ảnh hưởng OS file cache, CPU load, JIT, container/filesystem, network và nhiều yếu tố khác. Dùng baseline và số liệu lặp lại với môi trường/cấu hình tương đương để kết luận.
+**Answer:** Startup is affected by OS file cache, CPU load, JIT, container/filesystem, network, and many other factors. Use baselines and repeated measurements under equivalent environments/configs to conclude.
 
-## 17. Checklist triển khai AppCDS hướng vào lớp thực sự dùng
+## 17. Checklist for Deploying AppCDS Focused on Actually Used Classes
 
-- [ ] Đã xác định mục tiêu startup, first-request hay memory sharing chưa?
-- [ ] Training workload có đi qua đường code **thật sự quan trọng** chưa?
-- [ ] Có phân biệt class có mặt trong JAR với class load trong run chưa?
-- [ ] Có tránh ép tải class không dùng chỉ vì muốn archive đầy hơn không?
-- [ ] Nếu dùng static workflow, có tạo `classlist` bằng `DumpLoadedClassList` từ run đại diện không?
-- [ ] Classpath ở các bước tạo list/dump/runtime có tương thích, JAR không bị thay đổi không?
-- [ ] Có hiểu class list chứa class JDK và framework, không chỉ application class không?
-- [ ] Có kiểm tra class thực sự được chia sẻ bằng `-Xlog:class+load=info` không?
-- [ ] Có dùng `-Xshare:on` trong test/CI khi cần phát hiện archive không dùng được không?
-- [ ] Có chính sách class không được archive vẫn được JVM load từ JAR bình thường không?
-- [ ] Nếu dùng dynamic workflow, training có thoát bình thường để ghi archive không?
-- [ ] Có kiểm tra JDK build, OS/CPU architecture và runtime image phù hợp không?
-- [ ] Có tái tạo archive sau khi JDK/JAR/dependency/container thay đổi không?
-- [ ] Có phân tích lớp loaded do reflection, agent, plugin, custom loader khi relevant không?
-- [ ] Có tránh dùng `Class.forName` quét và initialize tất cả class không?
-- [ ] Có kiểm soát quyền ghi archive và nguồn build đáng tin cậy không?
-- [ ] Có benchmark nhiều lượt với/không archive theo cùng workload không?
-- [ ] Có đánh giá archive size và hiệu quả startup thay vì tối đa hóa số class không?
-- [ ] Có xem xét first-request latency của những lớp chỉ load khi request đến không?
-- [ ] Nếu dùng JDK 25+, đã xem xét AOT cache mới và đo so sánh với AppCDS chưa?
-- [ ] Có tránh các flag CDS obsolete từ các hướng dẫn rất cũ không?
-- [ ] Có giữ tài liệu về kịch bản training và điều kiện tái tạo archive trong pipeline triển khai không?
+- [ ] Defined whether the target is startup, first-request, or memory sharing?
+- [ ] Does the training workload traverse **truly critical** code paths?
+- [ ] Distinguished classes present in JARs from classes loaded during a run?
+- [ ] Avoided force-loading unused classes just to make the archive fuller?
+- [ ] If using static workflow, generated `classlist` with `DumpLoadedClassList` from a representative run?
+- [ ] Are classpaths across list/dump/runtime steps compatible, with JARs unmodified?
+- [ ] Understood the class list includes JDK and framework classes, not just application classes?
+- [ ] Verified classes are actually shared via `-Xlog:class+load=info`?
+- [ ] Used `-Xshare:on` in tests/CI when needed to detect unusable archives?
+- [ ] Ensured unarchived classes still load normally from JARs?
+- [ ] If using dynamic workflow, does training exit cleanly to write the archive?
+- [ ] Checked matching JDK build, OS/CPU architecture, and runtime image?
+- [ ] Regenerating the archive after JDK/JAR/dependency/container changes?
+- [ ] Analyzed classes loaded via reflection, agents, plugins, custom loaders where relevant?
+- [ ] Avoided using `Class.forName` to scan and initialize all classes?
+- [ ] Controlled archive write permissions and trusted build sources?
+- [ ] Benchmarked multiple runs with/without the archive on identical workloads?
+- [ ] Evaluated archive size vs startup effectiveness rather than maximizing class count?
+- [ ] Considered first-request latency for classes only loaded when requests arrive?
+- [ ] If using JDK 25+, evaluated the new AOT cache and benchmarked against AppCDS?
+- [ ] Avoided obsolete CDS flags from very old guides?
+- [ ] Documented training scenarios and archive regeneration triggers in the deployment pipeline?
 
-## 18. Tài liệu chính thức còn hiệu lực
+## 18. Official References Still Valid
 
-- [JDK 25 `java` launcher — Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): phân tích vì sao chỉ archive class thực sự dùng, static/dynamic archive, cách tạo và xác minh bằng `class+load`, các ràng buộc classpath.
-- [JDK 17 `java` launcher — Application Class Data Sharing](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#application-class-data-sharing): quy trình `DumpLoadedClassList`, `SharedClassListFile`, `SharedArchiveFile`, `ArchiveClassesAtExit` áp dụng trên Java 17.
-- [JEP 310 — Application Class-Data Sharing (Java 10)](https://openjdk.org/jeps/310): bối cảnh AppCDS mở rộng CDS sang lớp ứng dụng.
-- [JEP 350 — Dynamic CDS Archives (Java 13)](https://openjdk.org/jeps/350): tạo dynamic CDS archive khi ứng dụng thoát.
-- [JEP 483 — Ahead-of-Time Class Loading & Linking (JDK 24)](https://openjdk.org/jeps/483): bước phát triển cho AOT class loading/linking.
-- [JEP 514 — Ahead-of-Time Command-Line Ergonomics (JDK 25)](https://openjdk.org/jeps/514): workflow `-XX:AOTCacheOutput` và `-XX:AOTCache`.
-- [JEP 515 — Ahead-of-Time Method Profiling (JDK 25)](https://openjdk.org/jeps/515): tối ưu hóa warmup bổ sung trên JDK mới.
-- [JDK 25 `java` launcher — Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): cú pháp lệnh mới, điều kiện tương thích và vòng đời cache.
-- [JDK 25 `java` launcher — Restrictions on Class Path and Module Path](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#restrictions-on-class-path-and-module-path): giới hạn JAR/classpath/module path khi dùng CDS archive.
+- [JDK 25 `java` launcher — Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): explains why only actually used classes should be archived, static/dynamic archives, creation and verification via `class+load`, classpath constraints.
+- [JDK 17 `java` launcher — Application Class Data Sharing](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#application-class-data-sharing): `DumpLoadedClassList`, `SharedClassListFile`, `SharedArchiveFile`, `ArchiveClassesAtExit` workflows applicable on Java 17.
+- [JEP 310 — Application Class-Data Sharing (Java 10)](https://openjdk.org/jeps/310): context of AppCDS extending CDS to application classes.
+- [JEP 350 — Dynamic CDS Archives (Java 13)](https://openjdk.org/jeps/350): creating a dynamic CDS archive on application exit.
+- [JEP 483 — Ahead-of-Time Class Loading & Linking (JDK 24)](https://openjdk.org/jeps/483): evolution step for AOT class loading/linking.
+- [JEP 514 — Ahead-of-Time Command-Line Ergonomics (JDK 25)](https://openjdk.org/jeps/514): `-XX:AOTCacheOutput` and `-XX:AOTCache` workflow.
+- [JEP 515 — Ahead-of-Time Method Profiling (JDK 25)](https://openjdk.org/jeps/515): additional warmup optimization on newer JDKs.
+- [JDK 25 `java` launcher — Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): new command syntax, compatibility conditions, and cache lifecycle.
+- [JDK 25 `java` launcher — Restrictions on Class Path and Module Path](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#restrictions-on-class-path-and-module-path): JAR/classpath/module path restrictions when using CDS archives.
 
-**Kết luận:** Để chọn các lớp **thực sự được ứng dụng sử dụng**, hãy chạy một **training workload đại diện**, thu thập lớp đã load hoặc tạo dynamic archive, rồi xác minh lớp quan trọng đang được nạp từ shared archive trong runtime thật. Không đưa mọi class của các JAR vào archive chỉ vì chúng tồn tại. Class không được archive vẫn có thể load từ JAR bình thường; tối ưu hóa phải được đo theo startup, first-request và footprint. Trên JDK 25+, nên đánh giá thêm AOT cache hiện đại, nhưng nguyên tắc chọn theo workload thực tế vẫn là trọng tâm.
+**Conclusion:** To select classes **actually used by the application**, run a **representative training workload**, collect loaded classes or create a dynamic archive, and verify key classes are loading from the shared archive in the real runtime. Do not stuff every class from all JARs into the archive simply because they exist. Unarchived classes can still load normally from JARs; optimizations must be measured across startup, first-request, and footprint. On JDK 25+, evaluate modern AOT cache as well, while keeping workload-driven selection at the core.

@@ -1,21 +1,21 @@
-# Thay đổi record bằng cách tạo instance mới và giữ invariant
+# Updating Records by Creating New Instances and Preserving Invariants
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record được chuẩn hóa từ Java 16 và tiếp tục phù hợp với Java hiện đại để biểu diễn dữ liệu theo giá trị. Vì component của record không thể được gán lại sau khi khởi tạo, cách cập nhật tự nhiên là tạo **instance mới** từ dữ liệu cũ và phần thay đổi. Bài học này hướng dẫn thiết kế các phương thức tạo bản sao có chỉnh sửa, bảo vệ invariant và cập nhật dữ liệu lồng nhau an toàn.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records were standardized in Java 16 and remain well-suited in modern Java for representing value-based data. Because record components cannot be reassigned after initialization, the natural way to update one is to create a **new instance** from the existing data and the changed values. This lesson shows how to design copy-with-changes methods, protect invariants, and safely update nested data.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao record không có setter và cách cập nhật bằng cách tạo instance mới.
-- Viết các phương thức kiểu `withX(...)` để thay đổi một hoặc nhiều component.
-- Đặt validation trong canonical constructor để mọi instance mới đều giữ invariant.
-- Cập nhật record chứa collection hoặc record lồng nhau mà không làm thay đổi dữ liệu cũ.
-- Dùng cách biến đổi bất biến với Stream, Map và các cấu trúc dữ liệu thông dụng.
-- Phân biệt tính bất biến của record với bất biến sâu, thread-safety và equality theo giá trị.
+- Explain why records have no setters and how updates work by creating new instances.
+- Write `withX(...)`-style methods to change one or more components.
+- Place validation in the canonical constructor so every new instance preserves invariants.
+- Update records containing collections or nested records without mutating old data.
+- Use immutable transformations with Streams, Maps, and common data structures.
+- Distinguish record immutability from deep immutability, thread-safety, and value equality.
 
-## 1. Vì sao cập nhật record bằng instance mới?
+## 1. Why Update a Record by Creating a New Instance?
 
-Ví dụ record biểu diễn sản phẩm:
+Example record representing a product:
 
 ```java
 public record Product(
@@ -26,17 +26,17 @@ public record Product(
 ) {}
 ```
 
-Các component được lưu trong những trường instance `private final`. Sau khi constructor hoàn tất, không thể gán lại `price` hoặc `stock`. Record không tự sinh setter, vì vậy cách sau không hợp lệ:
+Components are stored in `private final` instance fields. After the constructor finishes, `price` or `stock` cannot be reassigned. Records do not generate setters, so the following is invalid:
 
 ```java
 Product product = new Product(
         "P-01", "Keyboard", new BigDecimal("750000"), 12);
 
-// Không hợp lệ: không có setter và component không thể gán lại.
+// Invalid: there is no setter and components cannot be reassigned.
 // product.setPrice(new BigDecimal("700000"));
 ```
 
-Nếu giá cần thay đổi, ta tạo một Product khác với giá mới:
+If the price needs to change, create another `Product` with the new price:
 
 ```java
 Product discounted = new Product(
@@ -47,21 +47,21 @@ Product discounted = new Product(
 );
 ```
 
-`product` vẫn giữ giá cũ; `discounted` là một instance riêng chứa giá mới. Cách làm này thường được gọi là *immutable update* hoặc *copy with changes*.
+`product` still holds the old price; `discounted` is a separate instance holding the new price. This approach is commonly called *immutable update* or *copy with changes*.
 
-Lợi ích của cách cập nhật này:
+Benefits of this update style:
 
-- Mỗi instance giữ trạng thái ổn định sau khi tạo.
-- Không có setter công khai để thay đổi dữ liệu bỏ qua validation.
-- Có thể giữ lại instance cũ để so sánh, audit hoặc dùng trong một phép tính khác.
-- Dễ kết hợp với Stream và các phép biến đổi trả về giá trị mới.
-- Khi component tham gia `equals()`/`hashCode()`, mỗi trạng thái được so sánh theo dữ liệu của chính nó.
+- Each instance maintains stable state after creation.
+- There are no public setters that mutate data while bypassing validation.
+- Old instances can be retained for comparison, auditing, or other calculations.
+- Composes easily with Streams and value-returning transformations.
+- Since components participate in `equals()`/`hashCode()`, each state is compared by its own data.
 
-## 2. Viết phương thức with để tạo bản sao có thay đổi
+## 2. Writing `with` Methods to Create Modified Copies
 
-Java không tự sinh phương thức `withName`, `withPrice` hoặc cú pháp cập nhật `with` cho record. Nếu cần thao tác này, ta tự định nghĩa phương thức trả về một instance mới.
+Java does not automatically generate `withName`, `withPrice`, or a `with` update syntax for records. When needed, you define methods that return a new instance.
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -109,7 +109,7 @@ public record Product(
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Product original = new Product(
@@ -120,15 +120,15 @@ Product repriced = original.withPrice(new BigDecimal("700000"));
 Product restocked = original.withStock(20);
 ```
 
-Mỗi phương thức `withX` gọi constructor để tạo record mới. Constructor kiểm tra lại toàn bộ invariant, kể cả component không thay đổi. Nhờ đó, đường cập nhật luôn tuân theo cùng quy tắc với đường khởi tạo.
+Each `withX` method calls the constructor to create a new record. The constructor re-checks all invariants, even for unchanged components. As a result, updates always enforce the same rules as initial creation.
 
-### 2.1. Vì sao không tự gán lại từng trường?
+### 2.1. Why Not Reassign Fields Directly?
 
-Một phương thức cập nhật trong record không thể viết `this.price = newPrice` vì trường component là final. Ta cũng không nên dùng reflection hoặc cơ chế bên ngoài để phá tính bất biến. Việc tạo instance mới là cách cập nhật được thiết kế cho record.
+An update method inside a record cannot write `this.price = newPrice` because component fields are `final`. You should also avoid using reflection or external mechanisms to break immutability. Creating a new instance is the designed update model for records.
 
-### 2.2. Cập nhật nhiều component cùng lúc
+### 2.2. Updating Multiple Components Together
 
-Nếu một thao tác nghiệp vụ luôn thay đổi nhiều component liên quan, hãy tạo một phương thức mô tả đúng thao tác đó:
+If a business operation always updates several related components together, define a method expressing that operation:
 
 ```java
 public Product withPriceAndStock(BigDecimal newPrice, int newStock) {
@@ -136,11 +136,11 @@ public Product withPriceAndStock(BigDecimal newPrice, int newStock) {
 }
 ```
 
-Ví dụ trên là phương thức bổ sung trong record `Product` ở phần trước. Nó hữu ích khi thay đổi giá và tồn kho cần được xem như một thao tác thống nhất. Không cần tạo phương thức cho mọi tổ hợp có thể; chỉ thêm các thao tác có ý nghĩa với người dùng kiểu dữ liệu.
+The snippet above is an additional method inside the `Product` record from the previous section. It is useful when changing price and stock must be treated as a single unified action. Do not create methods for every possible combination; add only operations that are meaningful to consumers of the type.
 
-### 2.3. Có thể nối nhiều phương thức with
+### 2.3. Chaining Multiple `with` Methods
 
-Vì mỗi phương thức trả về một Product mới, có thể nối các thao tác:
+Because each method returns a new `Product`, operations can be chained:
 
 ```java
 Product updated = original
@@ -149,23 +149,23 @@ Product updated = original
         .withStock(8);
 ```
 
-Mỗi bước tạo một instance trung gian rồi bước tiếp theo tạo instance khác. Với record nhỏ, cách viết này rõ ràng. Nếu một thao tác cần thay đổi nhiều component, một phương thức duy nhất như `withPriceAndStock` có thể thể hiện ý định tốt hơn và tránh tạo các bản trung gian không cần thiết.
+Each step creates an intermediate instance before the next step creates another. For small records, this style is clean. If an operation must update multiple components at once, a single method like `withPriceAndStock` better expresses intent and avoids unnecessary intermediate allocations.
 
-## 3. Giữ invariant bằng canonical constructor
+## 3. Enforcing Invariants via the Canonical Constructor
 
-*Invariant* là điều kiện phải luôn đúng đối với mọi instance hợp lệ. Ví dụ:
+An *invariant* is a condition that must always hold for every valid instance. For example:
 
-- Mã sản phẩm không được rỗng.
-- Giá và số lượng không âm.
-- Ngày bắt đầu không sau ngày kết thúc.
-- Tiền phải có đơn vị tiền tệ.
-- Trạng thái đơn hàng phải tuân theo quy tắc miền.
+- Product code must not be blank.
+- Price and quantity must be non-negative.
+- Start date must not be after end date.
+- Money must have a currency.
+- Order status must obey domain rules.
 
-Record có thể dùng compact canonical constructor để xác thực và chuẩn hóa component. Đây là vị trí quan trọng vì constructor được gọi cả khi tạo instance lần đầu lẫn khi các phương thức `withX` tạo bản sao.
+A record can use a compact canonical constructor to validate and normalize components. This is a critical enforcement point because the constructor runs both on initial creation and whenever `withX` methods create copies.
 
-### 3.1. Invariant trên từng component
+### 3.1. Per-Component Invariants
 
-Ví dụ `Money`:
+Example `Money`:
 
 ```java
 import java.math.BigDecimal;
@@ -190,13 +190,13 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-`withAmount` không tự kiểm tra lại giá trị bằng một bộ điều kiện riêng. Nó chuyển dữ liệu mới vào constructor; constructor kiểm tra số tiền không âm, đơn vị tiền không null và chuẩn hóa scale.
+`withAmount` does not repeat its own validation checks. It delegates to the constructor, which checks non-negative amount, non-null currency, and normalizes scale.
 
-Chuẩn hóa `BigDecimal` chỉ phù hợp khi miền nghiệp vụ xác định scale không phải một phần của giá trị. Với tiền tệ, hãy xác định chính sách số chữ số thập phân và làm tròn phù hợp với đơn vị tiền trước khi áp dụng cách chuẩn hóa này.
+Normalizing `BigDecimal` is only appropriate when the business domain dictates that scale is not part of the value. For monetary values, define the decimal-place and rounding policies suited to each currency before applying such normalization.
 
-### 3.2. Invariant liên quan nhiều component
+### 3.2. Multi-Component Invariants
 
-Một số quy tắc chỉ có thể kiểm tra khi xem nhiều component cùng lúc. Ví dụ khoảng ngày:
+Some rules can only be checked when inspecting multiple components together. For example, a date range:
 
 ```java
 import java.time.LocalDate;
@@ -222,7 +222,7 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 DateRange range = new DateRange(
@@ -231,29 +231,29 @@ DateRange range = new DateRange(
 
 DateRange nextRange = range.withStart(LocalDate.of(2026, 2, 1));
 
-// Ném IllegalArgumentException vì ngày bắt đầu mới sau ngày kết thúc.
+// Throws IllegalArgumentException because the new start date is after the end date.
 DateRange invalid = range.withStart(LocalDate.of(2027, 1, 1));
 ```
 
-`withStart` chỉ thay component `start`, nhưng constructor kiểm tra cả `start` và `end`. Nếu thay đổi làm vi phạm invariant, instance mới không được tạo. Instance `range` cũ vẫn hợp lệ và không bị ảnh hưởng.
+`withStart` only replaces the `start` component, yet the constructor validates both `start` and `end`. If the change violates the invariant, no new instance is created. The original `range` instance remains valid and untouched.
 
-### 3.3. Đừng lặp validation trong mọi phương thức with
+### 3.3. Do Not Duplicate Validation in Every `with` Method
 
-Nếu validation chỉ được viết trong `withPrice` nhưng constructor công khai không kiểm tra, caller vẫn có thể tạo dữ liệu sai bằng constructor. Ngược lại, nếu constructor đã kiểm tra đầy đủ, các phương thức with không cần sao chép cùng logic kiểm tra.
+If validation exists only in `withPrice` while the public constructor performs no checks, callers can still construct invalid data through the constructor. Conversely, once the constructor validates thoroughly, `with` methods do not need to duplicate the same validation logic.
 
-Một nguyên tắc tốt:
+A sound rule of thumb:
 
-1. Đặt invariant tại constructor của record.
-2. Mọi phương thức tạo bản sao đều gọi constructor.
-3. Chỉ đặt thêm kiểm tra trong phương thức with khi đó là quy tắc riêng của thao tác, không phải invariant chung.
+1. Place invariants in the record's constructor.
+2. Have every copy-creating method delegate to the constructor.
+3. Add extra checks inside a `with` method only when a rule applies specifically to that transition, rather than being a general invariant.
 
-## 4. Cập nhật record lồng nhau và collection
+## 4. Updating Nested Records and Collections
 
-Record có thể chứa record khác hoặc collection. Tạo instance mới ở lớp ngoài là chưa đủ nếu các component bên trong vẫn bị chia sẻ và có thể thay đổi.
+A record can contain other records or collections. Creating a new outer instance is not enough if inner components remain shared and mutable.
 
-### 4.1. Sao chép collection trong constructor
+### 4.1. Copying Collections in the Constructor
 
-Ví dụ dòng đơn hàng:
+Example order line:
 
 ```java
 import java.math.BigDecimal;
@@ -280,7 +280,7 @@ public record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
 }
 ```
 
-Đơn hàng chứa danh sách dòng hàng:
+An order containing a list of order lines:
 
 ```java
 import java.util.List;
@@ -303,11 +303,11 @@ public record Order(UUID id, List<OrderLine> lines) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa thông qua accessor và không giữ thay đổi cấu trúc của danh sách nguồn. Vì `OrderLine` cũng là record chỉ chứa các kiểu bất biến, danh sách dòng hàng trong ví dụ này phù hợp làm snapshot.
+`List.copyOf` creates a list that cannot be modified via the accessor and ignores structural changes to the source list. Since `OrderLine` is also a record containing only immutable types, the line list in this example is suitable as a snapshot.
 
-### 4.2. Cập nhật một phần tử trong danh sách
+### 4.2. Updating One Element Inside a List
 
-Muốn thay số lượng của một dòng hàng, ta tạo dòng mới rồi tạo Order mới với danh sách mới:
+To change the quantity of one order line, create a new line and then create a new `Order` with the new list:
 
 ```java
 public Order withLineQuantity(String sku, int newQuantity) {
@@ -334,13 +334,13 @@ public Order withLineQuantity(String sku, int newQuantity) {
 }
 ```
 
-Đây là phương thức bổ sung bên trong record `Order` ở phần trước. Cần có các import `java.util.ArrayList`, `java.util.List` và `java.util.Objects`. Danh sách tạm được thay đổi cục bộ, nhưng `lines` của Order cũ không bị sửa. Khi tạo Order mới, constructor lại dùng `List.copyOf` và kiểm tra invariant.
+This is an additional method inside the `Order` record from the previous section. It requires imports `java.util.ArrayList`, `java.util.List`, and `java.util.Objects`. The temporary list is mutated locally, while the old `Order`'s `lines` remains untouched. When constructing the new `Order`, the constructor applies `List.copyOf` and checks invariants again.
 
-Nếu một SKU có thể xuất hiện nhiều lần và cần cập nhật tất cả dòng cùng SKU, hãy bỏ `break` và xác định rõ quy tắc tổng hợp. Nếu SKU phải duy nhất, hãy kiểm tra invariant đó trong constructor `Order`.
+If a SKU can appear multiple times and all matching lines should be updated, remove `break` and define aggregation rules clearly. If SKUs must be unique, enforce that invariant in `Order`'s constructor.
 
-### 4.3. Phiên bản dùng Stream
+### 4.3. Stream-Based Version
 
-Với thao tác đơn giản, có thể tạo danh sách mới bằng Stream:
+For straightforward transformations, you can build the new list with a Stream:
 
 ```java
 List<OrderLine> updatedLines = order.lines().stream()
@@ -352,25 +352,25 @@ List<OrderLine> updatedLines = order.lines().stream()
 Order updatedOrder = order.withLines(updatedLines);
 ```
 
-`map` trả về dòng hàng mới ở vị trí cần cập nhật và giữ nguyên các dòng khác. `Stream.toList()` từ Java 16 trả về danh sách unmodifiable; constructor Order vẫn sao chép để bảo vệ invariant của chính nó.
+`map` returns a new line at the target position and keeps the remaining lines as-is. `Stream.toList()` from Java 16 returns an unmodifiable list; `Order`'s constructor still copies to guard its own invariants.
 
-Nếu cần báo lỗi khi SKU không tồn tại, kiểm tra trước bằng `anyMatch` hoặc dùng một vòng lặp để vừa tìm vừa tạo danh sách. Đừng âm thầm trả lại đơn hàng cũ nếu nghiệp vụ yêu cầu mã hàng phải tồn tại.
+If an error must be thrown when the SKU does not exist, check beforehand with `anyMatch` or use a loop that searches and builds the list in one pass. Do not silently return the old order if business rules require the SKU to exist.
 
-### 4.4. Bất biến nông và bất biến sâu
+### 4.4. Shallow vs. Deep Immutability
 
-`List.copyOf` chỉ sao chép cấu trúc danh sách, không sao chép sâu từng phần tử. Nếu một record chứa `List<MutableItem>`, người dùng vẫn có thể gọi phương thức thay đổi trạng thái của từng `MutableItem`.
+`List.copyOf` only copies the list structure; it does not deep-copy individual elements. If a record holds `List<MutableItem>`, callers can still invoke mutating methods on each `MutableItem`.
 
-Các lựa chọn:
+Options:
 
-- Ưu tiên phần tử bất biến, chẳng hạn record khác chỉ chứa các kiểu bất biến.
-- Chuyển phần tử mutable thành snapshot record khi tạo danh sách.
-- Nếu bắt buộc giữ object mutable, cung cấp API có kiểm soát và không tuyên bố object graph là bất biến sâu.
+- Prefer immutable elements, such as other records holding only immutable types.
+- Transform mutable elements into snapshot records when constructing the list.
+- If holding mutable objects is unavoidable, provide a controlled API and do not claim the object graph is deeply immutable.
 
-Một record chỉ có thể được xem là bất biến sâu khi toàn bộ trạng thái có thể quan sát qua component cũng không thể bị thay đổi ngoài ý muốn.
+A record can only be considered deeply immutable when all state observable through its components is also immune to unintended mutation.
 
-## 5. Cập nhật record trong pipeline Stream
+## 5. Updating Records Inside Stream Pipelines
 
-Vì phương thức with trả về instance mới, có thể dùng trực tiếp trong `map` để biến đổi danh sách:
+Because `with` methods return new instances, they can be used directly inside `map` to transform lists:
 
 ```java
 List<Product> repriced = products.stream()
@@ -379,9 +379,9 @@ List<Product> repriced = products.stream()
         .toList();
 ```
 
-Mỗi phần tử đầu vào tạo ra một Product mới với giá giảm 5%. Danh sách nguồn và các Product cũ không bị sửa. Constructor vẫn kiểm tra giá mới theo invariant.
+Each input element produces a new `Product` with a 5% price reduction. The source list and old `Product` instances remain untouched. The constructor continues checking the new price against invariants.
 
-### 5.1. Chỉ cập nhật phần tử thỏa điều kiện
+### 5.1. Updating Only Elements Matching a Condition
 
 ```java
 List<Product> restocked = products.stream()
@@ -391,9 +391,9 @@ List<Product> restocked = products.stream()
         .toList();
 ```
 
-Phần tử không thỏa điều kiện được giữ nguyên tham chiếu. Điều này an toàn khi Product và toàn bộ component của nó bất biến. Nếu component chứa trạng thái mutable, việc giữ nguyên tham chiếu có thể làm hai danh sách chia sẻ cùng object mutable.
+Elements not matching the condition keep their existing reference. This is safe when `Product` and all its components are immutable. If components contain mutable state, keeping existing references may cause two lists to share the same mutable object.
 
-### 5.2. Biến đổi rồi sắp xếp
+### 5.2. Transforming and Then Sorting
 
 ```java
 List<Product> result = products.stream()
@@ -403,17 +403,17 @@ List<Product> result = products.stream()
         .toList();
 ```
 
-Pipeline thực hiện cập nhật giá bằng instance mới, sau đó sắp xếp theo giá đã cập nhật. Comparator đọc accessor của record mới.
+The pipeline applies price updates using new instances, then sorts by the updated price. The comparator reads the accessor of the newly created records.
 
-### 5.3. Không dùng side effect để cập nhật record
+### 5.3. Avoid Using Side Effects to Update Records
 
-Không nên cố thay đổi record trong `forEach` hoặc lưu kết quả vào biến dùng chung chỉ để mô phỏng setter. Stream được thiết kế tốt nhất theo hướng chuyển đổi giá trị; `map` biểu đạt trực tiếp việc tạo dữ liệu mới.
+Do not try to mutate records inside `forEach` or store results into shared variables merely to mimic setters. Streams work best as value-transforming pipelines; `map` directly expresses creating new data.
 
-Nếu cần cập nhật một collection mutable đang được quản lý bởi một lớp khác, hãy thực hiện thao tác đó tại ranh giới phù hợp. Bản thân record vẫn được tạo mới và giữ invariant qua constructor.
+If you need to update a mutable collection managed by another class, perform that update at the appropriate boundary. Each record itself should still be constructed fresh and maintain invariants via its constructor.
 
-## 6. Cập nhật giá trị trong Map
+## 6. Updating Values in a `Map`
 
-Record thường được dùng làm value của Map. Khi cần thay đổi dữ liệu, tạo value mới rồi thay thế entry:
+Records are often used as `Map` values. When data changes, create a new value and replace the entry:
 
 ```java
 Map<String, Product> productsByCode = new HashMap<>();
@@ -425,11 +425,11 @@ productsByCode.computeIfPresent(
 );
 ```
 
-`computeIfPresent` nhận value hiện tại và trả về value thay thế. Phương thức `withStock` tạo Product mới; đối tượng Product cũ không thay đổi.
+`computeIfPresent` receives the current value and returns the replacement value. `withStock` creates a new `Product`; the old `Product` instance does not change.
 
-Nếu record được dùng làm **key**, không được thay đổi giá trị tham gia equality/hash code sau khi đã đưa vào map. Record không cho gán lại component, nhưng component mutable vẫn có thể làm key thay đổi hash. Nếu khóa logic thay đổi, hãy xóa entry theo key cũ và thêm entry với key mới, hoặc thiết kế key chứa các kiểu bất biến.
+If a record is used as a **key**, values participating in equality/hash code must not change after insertion into the map. Records prevent reassigning components, yet mutable components can still shift a key's hash. If a logical key changes, remove the entry under the old key and insert an entry with the new key, or design the key with immutable types.
 
-Ví dụ key bất biến:
+Immutable key example:
 
 ```java
 import java.util.HashMap;
@@ -454,22 +454,22 @@ class InventoryIndex {
 }
 ```
 
-Ta thay khóa bằng cách remove và put. Không có thao tác “sửa key tại chỗ” trong HashMap.
+Keys are replaced via remove and put. There is no "in-place key mutation" operation in `HashMap`.
 
-## 7. Phân biệt with method, factory và builder
+## 7. Distinguishing `with` Methods, Factories, and Builders
 
-Với record, các cách tạo instance mới có mục đích khác nhau:
+For records, different ways of creating new instances serve distinct purposes:
 
-| Cách | Mục đích | Khi nên dùng |
+| Approach | Purpose | When to use |
 |---|---|---|
-| Canonical constructor | Tạo instance và kiểm tra toàn bộ invariant | Mọi lần khởi tạo hoặc copy |
-| `withX(...)` tự viết | Tạo bản sao thay đổi một vài component | Cập nhật nhỏ, có ý nghĩa rõ |
-| Factory method | Tạo instance theo một quy tắc đặt tên hoặc lựa chọn | Có nhiều cách tạo hoặc cần che constructor |
-| Builder | Gom nhiều tham số tùy chọn trước khi tạo object | Đầu vào phức tạp, nhiều tùy chọn hoặc API cần cấu hình từng bước |
+| Canonical constructor | Create an instance and enforce all invariants | Every creation or copy |
+| Hand-written `withX(...)` | Create a copy changing a few components | Small updates with clear meaning |
+| Factory method | Create an instance using a named rule or preset | Multiple creation paths or hiding the constructor |
+| Builder | Collect many optional parameters before building | Complex inputs, many optional fields, or step-by-step APIs |
 
-Record không tự sinh builder hay wither. Không nên thêm builder chỉ vì record có nhiều component; nếu tất cả component đều bắt buộc và constructor đã rõ ràng, canonical constructor thường đủ dùng.
+Records do not automatically generate builders or withers. Avoid adding a builder merely because a record has several components; if all components are required and the constructor is clear, the canonical constructor is usually enough.
 
-Ví dụ factory:
+Factory example:
 
 ```java
 import java.math.BigDecimal;
@@ -494,11 +494,11 @@ public record Percentage(BigDecimal value) {
 }
 ```
 
-`zero()` diễn tả một cách tạo có tên; `withValue` diễn tả cập nhật từ một giá trị đã có. Cả hai đều đi qua constructor và giữ cùng invariant.
+`zero()` expresses a named creation path; `withValue` expresses updating from an existing value. Both pass through the constructor and enforce the same invariant.
 
-## 8. Equality, hashCode và vòng đời của bản sao
+## 8. Equality, `hashCode`, and Copy Lifecycle
 
-Record sinh `equals()` và `hashCode()` dựa trên tất cả component. Khi một component thay đổi, instance mới thường không bằng instance cũ:
+A record generates `equals()` and `hashCode()` from all components. When a component changes, the new instance is typically not equal to the old instance:
 
 ```java
 Product before = new Product(
@@ -511,64 +511,64 @@ System.out.println(before.stock());        // 12
 System.out.println(after.stock());         // 20
 ```
 
-Điều này hữu ích cho value object và snapshot. Nhưng nếu kiểu biểu diễn entity có danh tính riêng và equality chỉ dựa trên ID, record có thể không phải lựa chọn thích hợp vì equality mặc định xét tất cả component. Trong trường hợp đó, class thông thường cho phép thiết kế equality theo định danh và quản lý vòng đời mutable.
+This makes sense for value objects and snapshots. However, if a type represents an entity with its own identity where equality relies solely on ID, a record may be unsuitable because default equality checks every component. In such cases, a regular class lets you design identity-based equality and manage a mutable lifecycle.
 
-Không dùng một record đã được đưa vào `HashSet` hoặc làm key của `HashMap` nếu các component tham gia hash có thể thay đổi gián tiếp. Bản thân record không cho gán lại component, nhưng component tham chiếu tới collection hoặc object mutable vẫn có thể thay đổi.
+Do not keep a record inside a `HashSet` or as a `HashMap` key if components participating in hashing can change indirectly. The record itself prevents component reassignment, yet components referencing mutable collections or mutable objects can still change.
 
-## 9. Các giới hạn cần nhớ
+## 9. Limitations to Keep in Mind
 
-### 9.1. Tạo instance mới không tự động bảo đảm thread-safety
+### 9.1. Creating New Instances Does Not Automatically Guarantee Thread-Safety
 
-Record bất biến với các component bất biến có thể được chia sẻ giữa nhiều luồng an toàn hơn vì trạng thái của nó không thay đổi. Tuy nhiên, việc cập nhật một tham chiếu dùng chung vẫn cần cơ chế đồng bộ phù hợp.
+An immutable record with immutable components is safer to share across threads because its state does not change. However, updating a shared reference still requires appropriate synchronization.
 
-Ví dụ, hai luồng cùng đọc một giá trị hiện tại rồi ghi hai instance mới có thể ghi đè kết quả của nhau nếu tham chiếu được quản lý không đúng. Dùng transaction, lock hoặc cơ chế atomic như `AtomicReference.updateAndGet` khi bài toán yêu cầu cập nhật nguyên tử. Không suy ra rằng mọi thao tác trên collection hoặc Map chứa record đều tự động thread-safe.
+For example, two threads reading the current value and writing two new instances can overwrite each other's updates if the shared reference is not managed properly. Use transactions, locks, or atomic mechanisms such as `AtomicReference.updateAndGet` when atomic updates are required. Do not conclude that all operations on collections or Maps holding records are automatically thread-safe.
 
-### 9.2. Tạo bản sao có thể tốn allocation
+### 9.2. Creating Copies Can Incur Allocations
 
-Mỗi phương thức with tạo một instance mới. Với record nhỏ và các phép cập nhật thông thường, đây thường là lựa chọn rõ ràng và dễ kiểm soát. Nếu xử lý khối lượng dữ liệu rất lớn, hãy đo hiệu năng bằng workload thực tế trước khi tối ưu. Đừng chuyển sang mutable chỉ dựa trên giả định rằng allocation chắc chắn là nút thắt.
+Every `with` method allocates a new instance. For small records and typical updates, this is usually clean and predictable. When processing very high data volumes, benchmark with realistic workloads before optimizing. Do not switch to mutable objects solely on the assumption that allocation will be a bottleneck.
 
-### 9.3. Không biến record thành entity mutable bằng component mutable
+### 9.3. Do Not Turn a Record into a Mutable Entity Using Mutable Components
 
-Đưa `AtomicInteger`, `Date` mutable, collection có thể sửa hoặc một entity mutable vào component không làm record trở thành một object immutable. Hãy chọn kiểu component bất biến hoặc sao chép phòng vệ. Với dữ liệu ngày giờ, ưu tiên `java.time` như `LocalDate`, `Instant` và `YearMonth`.
+Putting an `AtomicInteger`, mutable `Date`, modifiable collection, or mutable entity inside a component does not make the record an immutable object. Choose immutable component types or apply defensive copying. For date/time data, prefer `java.time` types such as `LocalDate`, `Instant`, and `YearMonth`.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mong đợi record có setter | Không thể cập nhật component | Tạo phương thức `withX` trả instance mới |
-| Viết validation chỉ trong with method | Constructor vẫn có thể tạo instance sai | Đặt invariant trong canonical constructor |
-| Phương thức with bỏ sót component | Bản sao vô tình làm mất dữ liệu cũ | Truyền lại tất cả component không đổi |
-| Dùng List mutable trực tiếp làm component | Dữ liệu có thể bị sửa từ bên ngoài | Sao chép bằng `List.copyOf` |
-| Nghĩ List.copyOf là deep copy | Phần tử mutable vẫn thay đổi | Dùng phần tử bất biến hoặc chuyển thành snapshot |
-| Cập nhật record key sau khi đưa vào Map | Hash/equality có thể thay đổi nếu component mutable | Dùng key bất biến; remove/put khi khóa logic đổi |
-| Dùng record cho entity có lifecycle mutable | Equality theo toàn bộ component có thể không phù hợp | Cân nhắc class quản lý danh tính và trạng thái |
-| Cho rằng instance mới đồng nghĩa thread-safe | Tham chiếu dùng chung vẫn có thể bị race | Dùng cơ chế đồng bộ/atomic phù hợp |
+| Expecting a record to have setters | Cannot mutate components | Write `withX` methods returning new instances |
+| Writing validation only inside `with` methods | Constructor can still create invalid instances | Place invariants in the canonical constructor |
+| `with` method omits a component | Copy accidentally loses existing data | Forward all unchanged components |
+| Using a mutable `List` directly as a component | Data can be mutated from outside | Copy using `List.copyOf` |
+| Thinking `List.copyOf` is a deep copy | Mutable elements still change | Use immutable elements or convert to snapshots |
+| Mutating a record key after inserting into a `Map` | Hash/equality may shift if components are mutable | Use immutable keys; remove/put when logical key changes |
+| Using a record for an entity with a mutable lifecycle | All-component equality may not fit | Consider a class managing identity and state |
+| Assuming new instances imply thread-safety | Shared references can still race | Use proper synchronization/atomic updates |
 
-## 11. Checklist thiết kế
+## 11. Design Checklist
 
-Trước khi thêm phương thức cập nhật cho record, hãy kiểm tra:
+Before adding update methods to a record, verify:
 
-1. Phương thức có trả về instance mới và giữ nguyên instance cũ không?
-2. Mọi component không đổi có được truyền lại đầy đủ không?
-3. Canonical constructor có kiểm tra toàn bộ invariant không?
-4. Component collection đã được sao chép phòng vệ chưa?
-5. Phần tử bên trong collection có bất biến không?
-6. Phương thức with thể hiện một thao tác nghiệp vụ có tên rõ ràng không?
-7. Equality/hashCode sau khi cập nhật có phù hợp với cách dùng trong Map/Set không?
-8. Nếu tham chiếu được chia sẻ giữa nhiều luồng, thao tác thay tham chiếu có cần atomicity không?
+1. Does the method return a new instance while leaving the old instance untouched?
+2. Are all unchanged components passed along completely?
+3. Does the canonical constructor check all invariants?
+4. Have collection components been defensively copied?
+5. Are elements inside collections immutable?
+6. Does the `with` method represent a clearly named domain operation?
+7. Are `equals`/`hashCode` after an update compatible with how the record is used in `Map`/`Set`?
+8. If references are shared across threads, does replacing the reference require atomicity?
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Cập nhật sản phẩm:** Tạo `Product(code, name, price, stock)` với invariant mã/tên không rỗng, giá và tồn kho không âm. Viết `withPrice`, `withStock` và `withName`. Chứng minh instance gốc không đổi sau khi gọi từng phương thức.
+**Exercise 1 — Product updates:** Create `Product(code, name, price, stock)` with invariants requiring non-blank code/name and non-negative price/stock. Write `withPrice`, `withStock`, and `withName`. Demonstrate that the original instance remains unchanged after each call.
 
-**Bài 2 — Giữ invariant nhiều component:** Tạo `DateRange(start, end)` yêu cầu ngày bắt đầu không sau ngày kết thúc. Viết `withStart` và `withEnd`. Thử cập nhật làm khoảng ngày không hợp lệ và xác định ngoại lệ.
+**Exercise 2 — Multi-component invariants:** Create `DateRange(start, end)` requiring start not to be after end. Write `withStart` and `withEnd`. Attempt an update producing an invalid date range and verify the exception.
 
-**Bài 3 — Cập nhật đơn hàng:** Tạo `Order` chứa `List<OrderLine>`. Sao chép danh sách trong constructor. Viết `withLineQuantity(sku, quantity)` để tạo dòng mới và đơn hàng mới; xác định cách xử lý khi SKU không tồn tại hoặc xuất hiện nhiều lần.
+**Exercise 3 — Order updates:** Create `Order` holding `List<OrderLine>`. Copy the list in the constructor. Write `withLineQuantity(sku, quantity)` to construct a new line and a new order; specify how missing SKUs or duplicate SKUs are handled.
 
-**Bài 4 — Biến đổi Stream:** Từ danh sách sản phẩm, giảm giá 10% bằng `map(product -> product.withPrice(...))`, lọc sản phẩm còn hàng và sắp xếp theo giá mới. Giải thích vì sao danh sách nguồn không bị sửa.
+**Exercise 4 — Stream transformation:** Given a list of products, discount prices by 10% using `map(product -> product.withPrice(...))`, filter in-stock products, and sort by the new price. Explain why the source list is not mutated.
 
-**Bài 5 — Map value và key:** Dùng `computeIfPresent` để cập nhật value là record. Sau đó tạo record key mới và thay entry bằng remove/put. Giải thích vì sao không nên dùng component mutable trong key.
+**Exercise 5 — Map values and keys:** Use `computeIfPresent` to update a record value. Then construct a new record key and replace the entry using remove/put. Explain why mutable components should not be used in keys.
 
 ---
 
-**Ghi nhớ:** Record không được cập nhật bằng setter. Hãy tạo instance mới từ các component cũ và giá trị cần đổi, đồng thời để canonical constructor bảo vệ invariant ở mọi đường tạo dữ liệu. Khi record chứa collection hoặc object lồng nhau, phải bảo vệ cả những tham chiếu bên trong. Cách tiếp cận này đặc biệt phù hợp với DTO, snapshot và value object trong Java hiện đại.
+**Remember:** Records are not updated with setters. Create a new instance from existing components and changed values, while letting the canonical constructor enforce invariants on every creation path. When a record contains collections or nested objects, protect those inner references as well. This approach fits DTOs, snapshots, and value objects particularly well in modern Java.

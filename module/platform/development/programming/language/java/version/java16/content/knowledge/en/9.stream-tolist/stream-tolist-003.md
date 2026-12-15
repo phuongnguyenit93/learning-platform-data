@@ -1,12 +1,12 @@
-# Hợp đồng unmodifiable và `UnsupportedOperationException` khi sửa danh sách
+# The Unmodifiable Contract and `UnsupportedOperationException` When Modifying the List
 
-`Stream.toList()` có từ Java 16 và trả về một `List` không sửa đổi được (*unmodifiable list*). Theo hợp đồng API, mọi lời gọi phương thức thay đổi danh sách này đều ném `UnsupportedOperationException`. Quy tắc đó áp dụng cả khi cố thêm, xóa, thay thế hoặc sắp xếp phần tử.
+`Stream.toList()` has been available since Java 16 and returns an *unmodifiable list*. By API contract, any call to a method that modifies this list throws `UnsupportedOperationException`. This rule applies when attempting to add, remove, replace, or sort elements.
 
-Điều này giúp thể hiện rõ ý định của chương trình: pipeline tạo ra một kết quả danh sách để đọc và chuyển giao. Nếu bên nhận cần chỉnh sửa danh sách, hãy tạo một collection mutable có chủ đích, chẳng hạn `new ArrayList<>(result)` hoặc `Collectors.toCollection(ArrayList::new)`.
+This helps express program intent clearly: the pipeline produces a list result for reading and passing along. If the recipient needs to modify the list, deliberately create a mutable collection, such as `new ArrayList<>(result)` or `Collectors.toCollection(ArrayList::new)`.
 
-## 1. Hợp đồng của `Stream.toList()`
+## 1. The contract of `Stream.toList()`
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 import java.util.List;
@@ -18,9 +18,9 @@ List<String> names = List.of("An", "Bình", "Chi").stream()
 System.out.println(names); // [An, Bình, Chi]
 ```
 
-Bạn có thể đọc danh sách bằng các thao tác như `size()`, `get()`, `contains()`, duyệt bằng `for` hoặc `forEach()`, và tiếp tục tạo stream từ danh sách đó. Tuy nhiên, không thể dùng danh sách này để thay đổi tập hợp phần tử.
+You can read the list using operations such as `size()`, `get()`, and `contains()`, iterate with `for` or `forEach()`, and create new streams from it. However, you cannot use this list to alter the set of elements.
 
-Javadoc của `Stream.toList()` quy định rõ: danh sách trả về là unmodifiable và lời gọi bất kỳ mutator method nào luôn gây ra `UnsupportedOperationException`. API không cam kết lớp triển khai cụ thể hoặc khả năng tuần tự hóa của danh sách. Vì vậy, hãy khai báo và sử dụng nó qua interface `List<T>`:
+The Javadoc for `Stream.toList()` explicitly specifies that the returned list is unmodifiable and calling any mutator method always results in `UnsupportedOperationException`. The API makes no guarantees about the concrete implementation class or serializability of the list. Therefore, declare and use it through the `List<T>` interface:
 
 ```java
 import java.util.List;
@@ -32,23 +32,23 @@ List<String> result = source.stream()
     .toList();
 ```
 
-Không ép kiểu `result` thành `ArrayList`, cũng không dựa vào tên lớp nội bộ mà debugger hiển thị. Lớp triển khai là chi tiết do JDK quyết định.
+Do not cast `result` to `ArrayList`, and do not rely on internal class names shown by a debugger. The implementation class is a detail decided by the JDK.
 
-Javadoc hiện hành còn cho biết instance trả về có thể là *value-based*. Không dựa vào identity của danh sách bằng `==`, `System.identityHashCode()` hoặc dùng chính danh sách làm monitor cho `synchronized`; các thao tác phụ thuộc identity không được bảo đảm đáng tin cậy.
+The current Javadoc also states that the returned instance may be *value-based*. Do not rely on the list's identity via `==`, `System.identityHashCode()`, or by using the list itself as a monitor for `synchronized`; identity-dependent operations are not guaranteed to be reliable.
 
-## 2. Những thao tác nào ném `UnsupportedOperationException`?
+## 2. Which operations throw `UnsupportedOperationException`?
 
-Các nhóm thao tác sau đều làm thay đổi danh sách nên không được hỗ trợ:
+The following operation groups modify the list and are therefore unsupported:
 
-| Nhóm thao tác | Ví dụ | Mục đích |
+| Operation group | Examples | Purpose |
 | --- | --- | --- |
-| Thêm phần tử | `add(e)`, `add(index, e)`, `addAll(...)` | Thêm một hoặc nhiều phần tử. |
-| Xóa phần tử | `remove(e)`, `remove(index)`, `removeAll(...)`, `retainAll(...)`, `clear()` | Xóa phần tử hoặc làm rỗng danh sách. |
-| Thay thế phần tử | `set(index, e)`, `replaceAll(...)` | Ghi giá trị khác vào vị trí hiện có. |
-| Sắp xếp tại chỗ | `sort(comparator)` | Thay đổi thứ tự phần tử ngay trên danh sách. |
-| Xóa theo điều kiện | `removeIf(predicate)` | Xóa các phần tử thỏa điều kiện. |
+| Adding elements | `add(e)`, `add(index, e)`, `addAll(...)` | Adds one or more elements. |
+| Removing elements | `remove(e)`, `remove(index)`, `removeAll(...)`, `retainAll(...)`, `clear()` | Removes elements or empties the list. |
+| Replacing elements | `set(index, e)`, `replaceAll(...)` | Writes another value into an existing position. |
+| In-place sorting | `sort(comparator)` | Changes element order directly on the list. |
+| Conditional removal | `removeIf(predicate)` | Removes elements matching a condition. |
 
-Ví dụ, các lệnh dưới đây đều không hợp lệ với danh sách lấy từ `toList()`:
+For example, all of the following statements are invalid on a list obtained from `toList()`:
 
 ```java
 import java.util.List;
@@ -63,13 +63,13 @@ names.sort(String::compareTo);      // UnsupportedOperationException
 names.clear();                     // UnsupportedOperationException
 ```
 
-Các lệnh trong ví dụ được minh họa riêng lẻ; thực tế chương trình dừng tại lời gọi đầu tiên ném exception nếu không xử lý exception đó.
+The statements in the example are shown individually; in practice, the program stops at the first call that throws an exception if that exception is not handled.
 
-Hợp đồng `Stream.toList()` nói rõ mutator method luôn ném exception. Do đó, không nên dựa vào việc một lời gọi có thể không làm thay đổi dữ liệu để mong nó thành công. Ví dụ, `removeIf(...)` với predicate không khớp phần tử nào vẫn là một mutator method và không phải cách kiểm tra danh sách có thể sửa đổi hay không.
+The `Stream.toList()` contract explicitly states that mutator methods always throw an exception. Therefore, you should not rely on a call making no actual change to the data and expect it to succeed. For example, `removeIf(...)` with a predicate matching no elements is still a mutator method and is not a way to test whether a list is modifiable.
 
-## 3. Không thể sửa danh sách qua iterator hoặc view
+## 3. Cannot modify the list through an iterator or view
 
-Danh sách không trở nên mutable khi truy cập thông qua một đối tượng trung gian. Iterator của danh sách không hỗ trợ xóa phần tử; `ListIterator` cũng không hỗ trợ thêm hoặc thay thế phần tử:
+The list does not become mutable when accessed through an intermediate object. The list's iterator does not support removing elements; `ListIterator` likewise does not support adding or replacing elements:
 
 ```java
 import java.util.List;
@@ -87,7 +87,7 @@ listIterator.set("Anh"); // UnsupportedOperationException
 listIterator.add("Dung"); // UnsupportedOperationException
 ```
 
-Tương tự, `subList(from, to)` tạo một view trên một đoạn của danh sách. Nếu danh sách gốc không sửa đổi được, view này cũng không cho phép thay đổi phần tử:
+Similarly, `subList(from, to)` creates a view over a slice of the list. If the underlying list is unmodifiable, this view also does not allow modifying elements:
 
 ```java
 import java.util.List;
@@ -99,46 +99,46 @@ System.out.println(firstTwo); // [An, Bình]
 firstTwo.clear();             // UnsupportedOperationException
 ```
 
-Đừng tìm cách sửa danh sách bằng iterator, `subList`, hoặc một API khác nhận `List` làm đầu vào. Những cách đó vẫn thao tác trên cùng hợp đồng không sửa đổi.
+Do not try to modify the list via an iterator, `subList`, or another API that takes a `List` as input. Those approaches still operate under the same unmodifiable contract.
 
-## 4. Unmodifiable không đồng nghĩa với immutable sâu
+## 4. Unmodifiable does not mean deeply immutable
 
-`unmodifiable` mô tả khả năng thay đổi cấu trúc danh sách: không thể thêm, xóa hoặc thay thế phần tử. Nó không tự làm cho từng object nằm trong danh sách trở nên bất biến.
+`unmodifiable` describes structural mutability of the list: elements cannot be added, removed, or replaced. It does not automatically make each object inside the list immutable.
 
-Ví dụ, `StringBuilder` có thể thay đổi trạng thái của chính nó. Danh sách không cho phép thay phần tử, nhưng vẫn cho phép gọi phương thức trên object mà `get()` trả về:
+For example, `StringBuilder` can mutate its own state. The list does not allow replacing elements, yet still allows calling methods on the object returned by `get()`:
 
 ```java
 import java.util.List;
 import java.util.stream.Stream;
 
-StringBuilder message = new StringBuilder("Xin chào");
+StringBuilder message = new StringBuilder("Hello");
 List<StringBuilder> messages = Stream.of(message).toList();
 
-messages.get(0).append(" Java"); // Hợp lệ: sửa object StringBuilder
-System.out.println(messages.get(0)); // Xin chào Java
+messages.get(0).append(" Java"); // Valid: modifies the StringBuilder object
+System.out.println(messages.get(0)); // Hello Java
 
-messages.set(0, new StringBuilder("Khác")); // UnsupportedOperationException
+messages.set(0, new StringBuilder("Other")); // UnsupportedOperationException
 ```
 
-Hai thao tác có bản chất khác nhau:
+The two operations differ in nature:
 
-- `messages.get(0).append(...)` gọi phương thức trên object đang được tham chiếu. Cấu trúc danh sách không đổi.
-- `messages.set(0, ...)` thay object được lưu tại vị trí số 0. Đây là thao tác sửa danh sách nên bị từ chối.
+- `messages.get(0).append(...)` invokes a method on the referenced object. The list structure does not change.
+- `messages.set(0, ...)` replaces the object stored at index 0. This is a list-modifying operation and is rejected.
 
-Nếu yêu cầu nghiệp vụ cần dữ liệu bất biến sâu, chỉ dùng `toList()` là chưa đủ. Hãy thiết kế phần tử theo hướng immutable, hoặc tạo bản sao độc lập của từng phần tử bằng logic sao chép phù hợp với kiểu dữ liệu.
+If business requirements demand deeply immutable data, using `toList()` alone is insufficient. Design the elements to be immutable, or create independent copies of each element using copying logic appropriate for the data type.
 
-## 5. Phân biệt unmodifiable list, unmodifiable view và immutable object
+## 5. Distinguishing unmodifiable list, unmodifiable view, and immutable object
 
-Ba khái niệm này liên quan nhưng không giống nhau:
+These concepts are related, though not identical:
 
-| Khái niệm | Có thể sửa cấu trúc qua đối tượng đó? | Dữ liệu có thể thay đổi từ nơi khác? |
+| Concept | Can structure be modified through that object? | Can data change from elsewhere? |
 | --- | --- | --- |
-| Danh sách từ `Stream.toList()` | Không | Trạng thái của object phần tử mutable vẫn có thể thay đổi. |
-| View từ `Collections.unmodifiableList(source)` | Không | Có. Nếu mã khác sửa `source`, view phản ánh thay đổi đó. |
-| Danh sách mutable như `ArrayList` | Có | Có thể sửa qua chính danh sách hoặc tham chiếu khác tới phần tử. |
-| Immutable object / cấu trúc immutable sâu | Không có trạng thái quan sát được để sửa | Không, nếu toàn bộ trạng thái bên trong cũng bất biến. |
+| List from `Stream.toList()` | No | The state of mutable element objects can still change. |
+| View from `Collections.unmodifiableList(source)` | No | Yes. If other code modifies `source`, the view reflects those changes. |
+| Mutable list such as `ArrayList` | Yes | Can be modified via the list itself or another reference to an element. |
+| Immutable object / deeply immutable structure | No observable state to modify | No, provided all internal state is also immutable. |
 
-Ví dụ về unmodifiable view:
+Example of an unmodifiable view:
 
 ```java
 import java.util.ArrayList;
@@ -149,18 +149,18 @@ List<String> source = new ArrayList<>(List.of("An", "Bình"));
 List<String> view = Collections.unmodifiableList(source);
 
 // view.add("Chi"); // UnsupportedOperationException
-source.add("Chi");  // Hợp lệ: source vẫn mutable
+source.add("Chi");  // Valid: source is still mutable
 
 System.out.println(view); // [An, Bình, Chi]
 ```
 
-View chỉ chặn việc sửa thông qua `view`; nó không đóng băng collection gốc. `Stream.toList()` là terminal operation thu các phần tử stream thành kết quả danh sách không sửa đổi được, nên không nên đánh đồng hợp đồng này với một wrapper view được tạo quanh một collection mutable mà mã khác vẫn giữ tham chiếu.
+A view only blocks modifications made through `view`; it does not freeze the underlying collection. `Stream.toList()` is a terminal operation that collects stream elements into an unmodifiable list result, so this contract should not be equated with a wrapper view created around a mutable collection to which other code still holds a reference.
 
-## 6. Khi cần chỉnh sửa, hãy tạo danh sách mutable
+## 6. When modification is needed, create a mutable list
 
-Nếu cần thêm, xóa, thay thế hoặc sắp xếp kết quả sau khi thu thập, hãy chọn một trong hai cách sau.
+If you need to add, remove, replace, or sort results after collecting, choose one of the following two approaches.
 
-**Cách 1: Thu thập trực tiếp thành `ArrayList`.** Dùng `Collectors.toCollection(ArrayList::new)` khi muốn pipeline tạo ra collection mutable ngay từ đầu:
+**Approach 1: Collect directly into an `ArrayList`.** Use `Collectors.toCollection(ArrayList::new)` when you want the pipeline to produce a mutable collection from the start:
 
 ```java
 import java.util.ArrayList;
@@ -171,11 +171,11 @@ List<String> editableNames = List.of("An", "Bình", "Chi").stream()
     .filter(name -> !name.isBlank())
     .collect(Collectors.toCollection(ArrayList::new));
 
-editableNames.add("Dung"); // Hợp lệ
-editableNames.set(0, "Anh"); // Hợp lệ
+editableNames.add("Dung"); // Valid
+editableNames.set(0, "Anh"); // Valid
 ```
 
-**Cách 2: Sao chép kết quả đã thu thập.** Dùng constructor `ArrayList(Collection)` khi muốn giữ kết quả ban đầu không sửa đổi được và tạo một bản làm việc riêng:
+**Approach 2: Copy the collected result.** Use the `ArrayList(Collection)` constructor when you want to keep the original result unmodifiable and create a separate working copy:
 
 ```java
 import java.util.ArrayList;
@@ -184,27 +184,27 @@ import java.util.List;
 List<String> result = List.of("An", "Bình", "Chi").stream().toList();
 List<String> editableCopy = new ArrayList<>(result);
 
-editableCopy.remove("Bình"); // Hợp lệ
-editableCopy.add("Dung");    // Hợp lệ
+editableCopy.remove("Bình"); // Valid
+editableCopy.add("Dung");    // Valid
 
 System.out.println(result);       // [An, Bình, Chi]
 System.out.println(editableCopy); // [An, Chi, Dung]
 ```
 
-Đây là bản sao nông (*shallow copy*): danh sách mới có cấu trúc riêng, nhưng nếu phần tử là object mutable thì hai danh sách vẫn có thể chứa tham chiếu tới cùng object. Nếu cần bản sao sâu, phải sao chép từng phần tử theo quy tắc của kiểu dữ liệu.
+This is a *shallow copy*: the new list has its own structure, but if elements are mutable objects, both lists can still hold references to the same objects. If you need a deep copy, you must copy each element according to the rules of its data type.
 
-Không chọn `Collectors.toList()` chỉ vì mong nhận được `ArrayList`. Hợp đồng của collector này không bảo đảm kiểu triển khai hoặc khả năng sửa đổi. Khi cần mutable, `Collectors.toCollection(ArrayList::new)` diễn đạt yêu cầu rõ ràng hơn.
+Do not choose `Collectors.toList()` merely hoping to get an `ArrayList`. That collector's contract does not guarantee the implementation type or mutability. When mutability is needed, `Collectors.toCollection(ArrayList::new)` expresses the requirement more clearly.
 
-## 7. `UnsupportedOperationException` nên được xử lý thế nào?
+## 7. How should `UnsupportedOperationException` be handled?
 
-`UnsupportedOperationException` là unchecked exception, thuộc nhóm `RuntimeException`. Khi exception xuất hiện tại một thao tác sửa danh sách từ `toList()`, hãy kiểm tra lại yêu cầu dữ liệu và cách tạo collection.
+`UnsupportedOperationException` is an unchecked exception in the `RuntimeException` hierarchy. When an exception occurs on an operation modifying a list from `toList()`, review the data requirements and how the collection is created.
 
-- Nếu kết quả chỉ để đọc, giữ nguyên danh sách và bỏ lời gọi sửa đổi.
-- Nếu cần sửa kết quả, tạo `ArrayList` mutable trước khi sửa.
-- Nếu API nhận `List<T>` từ nơi khác, đọc hợp đồng của API đó; kiểu tham chiếu `List<T>` không tự nói lên danh sách có mutable hay không.
-- Không dùng `try/catch (UnsupportedOperationException)` để dò khả năng sửa đổi rồi mới quyết định luồng xử lý. Hãy xác định loại collection ngay tại nơi tạo ra nó.
+- If the result is read-only, keep the list as is and remove the modifying call.
+- If the result needs to be modified, create a mutable `ArrayList` before modifying it.
+- If an API receives a `List<T>` from elsewhere, read that API's contract; the `List<T>` reference type alone does not indicate whether the list is mutable.
+- Do not use `try/catch (UnsupportedOperationException)` to probe mutability before deciding control flow. Determine the collection type right where it is created.
 
-Ví dụ, một phương thức có thể nói rõ quyền sở hữu và khả năng chỉnh sửa trong tên biến hoặc tài liệu API:
+For example, a method can make ownership and mutability clear through variable names or API documentation:
 
 ```java
 import java.util.ArrayList;
@@ -219,23 +219,23 @@ workingCopy.add("Chi");
 System.out.println(workingCopy);
 ```
 
-Hai biến có cùng interface `List<String>`, nhưng hợp đồng sử dụng khác nhau được thể hiện rõ qua cách khởi tạo.
+Both variables share the same `List<String>` interface, but their usage contracts are clearly expressed through how they are initialized.
 
-## 8. Ghi nhớ khi sử dụng trong Java hiện đại
+## 8. Key takeaways for modern Java
 
-- `Stream.toList()` có từ Java 16 và là terminal operation.
-- Danh sách trả về không sửa đổi được; mọi mutator method đều ném `UnsupportedOperationException`.
-- Các thao tác đọc vẫn dùng bình thường.
-- Iterator, `ListIterator` và `subList` không mở ra con đường sửa đổi khác.
-- Trạng thái của object mutable bên trong vẫn có thể thay đổi; unmodifiable không phải immutable sâu.
-- Không dựa vào lớp triển khai, khả năng tuần tự hóa hoặc identity của danh sách trả về.
-- Dùng `ArrayList` hoặc `Collectors.toCollection(...)` nếu nghiệp vụ cần collection mutable.
+- `Stream.toList()` has been available since Java 16 and is a terminal operation.
+- The returned list is unmodifiable; all mutator methods throw `UnsupportedOperationException`.
+- Read operations continue to work normally.
+- Iterator, `ListIterator`, and `subList` do not open another path for modification.
+- The state of mutable objects inside can still change; unmodifiable does not mean deeply immutable.
+- Do not rely on the implementation class, serializability, or identity of the returned list.
+- Use `ArrayList` or `Collectors.toCollection(...)` if the business logic requires a mutable collection.
 
-Hãy chọn `Stream.toList()` khi muốn chuyển kết quả pipeline thành danh sách không sửa đổi được. Nếu cần thay đổi tập hợp phần tử, hãy thể hiện rõ điều đó bằng một collection mutable. Cách chọn collection phù hợp giúp hợp đồng giữa nơi tạo dữ liệu và nơi sử dụng dữ liệu dễ hiểu, dễ bảo trì.
+Choose `Stream.toList()` when you want to turn pipeline results into an unmodifiable list. If you need to change the set of elements, express that clearly with a mutable collection. Choosing the right collection makes the contract between the data producer and the data consumer easy to understand and maintain.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Collection – Unmodifiable Collections, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html)
-- [Collectors.toCollection() và Collectors.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Collectors.toCollection() and Collectors.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
 - [Collections.unmodifiableList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List))

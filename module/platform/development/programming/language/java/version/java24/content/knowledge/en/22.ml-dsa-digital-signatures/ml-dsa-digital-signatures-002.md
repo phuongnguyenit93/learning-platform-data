@@ -1,148 +1,148 @@
-# Các bộ tham số ML-DSA-44, ML-DSA-65 và ML-DSA-87
+# Parameter Sets ML-DSA-44, ML-DSA-65, and ML-DSA-87
 
-## 1. Vì sao một thuật toán chữ ký có ba bộ tham số?
+## 1. Why does one signature algorithm have three parameter sets?
 
-**ML-DSA** (*Module-Lattice-Based Digital Signature Algorithm*) là thuật toán chữ ký số dựa trên bài toán mạng mô-đun (*module lattices*) được NIST chuẩn hóa trong **FIPS 204, công bố ngày 13/08/2024**. Thuật toán được thiết kế để chống lại những cuộc tấn công đã biết, kể cả từ đối thủ sở hữu máy tính lượng tử quy mô lớn trong tương lai. Từ **Java 24 (JEP 497)**, HotSpot/JDK cung cấp ML-DSA qua những API mật mã Java quen thuộc: `KeyPairGenerator`, `KeyFactory` và `Signature`.
+**ML-DSA** (*Module-Lattice-Based Digital Signature Algorithm*) is a digital signature algorithm based on *module lattice* problems, standardized by NIST in **FIPS 204, published on August 13, 2024**. The algorithm is designed to resist known attacks, including those from an adversary possessing a large-scale quantum computer in the future. Starting in **Java 24 (JEP 497)**, HotSpot/JDK provides ML-DSA through familiar Java cryptography APIs: `KeyPairGenerator`, `KeyFactory`, and `Signature`.
 
-Chữ ký số giải quyết hai yêu cầu chính: **xác thực nguồn phát** dựa vào public key đáng tin cậy và **phát hiện thay đổi của nội dung đã ký**. Chữ ký **không mã hóa hoặc giữ bí mật thông điệp**. ML-DSA cũng không phải **ML-KEM**: ML-KEM (FIPS 203, JEP 496 của Java 24) dùng để thiết lập bí mật chung, còn ML-DSA dùng để **ký và xác minh**.
+Digital signatures address two primary requirements: **origin authentication** based on a trusted public key and **detecting modification of signed content**. Signatures **do not encrypt or keep the message secret**. Nor is ML-DSA the same as **ML-KEM**: ML-KEM (FIPS 203, Java 24 JEP 496) is used to establish a shared secret, whereas ML-DSA is used to **sign and verify**.
 
-Đề bài của chương **Chữ ký số ML-DSA** trong module **JAVA_VERSION_JAVA24** là **“Các bộ tham số ML-DSA-44, ML-DSA-65 và ML-DSA-87”**. Cả ba dùng cùng một họ thuật toán, nhưng thay đổi mức an toàn, kích thước khóa, chữ ký và chi phí triển khai. Chọn bộ tham số là một quyết định **cấp giao thức và vận hành**, không phải chọn theo một con số càng lớn càng tốt.
+The topic of this lesson in the **ML-DSA Digital Signatures** chapter of module **JAVA_VERSION_JAVA24** is **"Parameter Sets ML-DSA-44, ML-DSA-65, and ML-DSA-87"**. All three use the same algorithm family, while varying the security level, key and signature sizes, and deployment cost. Choosing a parameter set is a **protocol-level and operational** decision, not simply picking the largest number.
 
-> **Trạng thái hiện hành, cập nhật 29/11/2026:** JEP 497 đã đưa **ML-DSA thành một khả năng mật mã được hỗ trợ chính thức trong JDK 24**. Đây **không phải preview**, **không cần `--enable-preview`**, và `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` tiếp tục là những tên thuật toán/bộ tham số chuẩn trong **JDK 25–27**. Không dùng thuật toán/tên gọi của một bản CRYSTALS-Dilithium tiền chuẩn hóa rồi mặc định rằng byte keys/chữ ký tương thích với **FIPS 204 ML-DSA**.
+> **Current status, updated November 29, 2026:** JEP 497 introduced **ML-DSA as an officially supported cryptographic capability in JDK 24**. It is **not preview**, **does not require `--enable-preview`**, and `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` continue to be standard algorithm/parameter-set names in **JDK 25–27**. Do not use pre-standardization CRYSTALS-Dilithium algorithms/names and assume that key or signature bytes are compatible with **FIPS 204 ML-DSA**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc đúng **các mức an toàn NIST 2/3/5**, phân biệt chúng với con số 44/65/87.
-2. So sánh **raw public keys**, **expanded private keys**, **chữ ký** và **32-byte seed** của FIPS 204.
-3. Tạo khóa, ký, kiểm tra chữ ký cho cả ba bộ tham số bằng **JCA/JDK 24+**, có thử nghiệm kiểm tra thông điệp bị sửa.
-4. Hiểu sự khác nhau giữa **FIPS raw bytes** và khóa được `getEncoded()` theo chuẩn `X.509`/`PKCS#8`.
-5. Chọn bộ tham số theo threat model, băng thông, lưu trữ, yêu cầu interoperability và chính sách an toàn, rồi lập kế hoạch nâng cấp.
+1. Correctly interpret **NIST security levels 2/3/5**, distinguishing them from the numbers 44/65/87.
+2. Compare **raw public keys**, **expanded private keys**, **signatures**, and the **32-byte seed** of FIPS 204.
+3. Generate keys, sign, and verify signatures for all three parameter sets using **JCA/JDK 24+**, including testing tampered messages.
+4. Understand the difference between **FIPS raw bytes** and keys obtained via `getEncoded()` in `X.509`/`PKCS#8` format.
+5. Select a parameter set based on threat model, bandwidth, storage, interoperability requirements, and security policy, and plan upgrades accordingly.
 
-Nguồn nền tảng: [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [JEP 497](https://openjdk.org/jeps/497), [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html), [Oracle JDK 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html).
+Foundational sources: [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [JEP 497](https://openjdk.org/jeps/497), [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html), [Oracle JDK 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html).
 
-## 2. Ba bộ tham số theo FIPS 204
+## 2. The three parameter sets under FIPS 204
 
-### 2.1. Bảng kích thước và mức an toàn
+### 2.1. Size and security level table
 
-**Bảng dưới lấy đúng số liệu raw sizes trong Table 2 của NIST FIPS 204.** Đơn vị là **byte**, không phải bit; kích thước private key ở đây là **expanded private key** theo đặc tả, không phải `PKCS#8` hay seed form.
+**The table below takes the exact raw sizes from Table 2 of NIST FIPS 204.** The unit is **bytes**, not bits; the private key size here is the specification's **expanded private key**, not `PKCS#8` or the seed form.
 
-| Thuộc tính | **ML-DSA-44** | **ML-DSA-65** | **ML-DSA-87** |
+| Property | **ML-DSA-44** | **ML-DSA-65** | **ML-DSA-87** |
 | --- | ---: | ---: | ---: |
 | **NIST security category** | **2** | **3** | **5** |
-| Mức an toàn mục tiêu tương đương (xấp xỉ) | AES-128 | AES-192 | AES-256 |
-| **Ma trận `(k, ℓ)`** | **(4, 4)** | **(6, 5)** | **(8, 7)** |
-| Public key FIPS raw | **1.312 B** | **1.952 B** | **2.592 B** |
-| Expanded private key FIPS raw | **2.560 B** | **4.032 B** | **4.896 B** |
-| Chữ ký FIPS raw | **2.420 B** | **3.309 B** | **4.627 B** |
-| Seed dùng để tái tạo private key (nếu chọn dạng seed) | 32 B | 32 B | 32 B |
-| Kích thước `Signature.sign()` với Sun provider theo bộ tham số | 2.420 B | 3.309 B | 4.627 B |
+| Approximate equivalent target security level | AES-128 | AES-192 | AES-256 |
+| **Matrix `(k, ℓ)`** | **(4, 4)** | **(6, 5)** | **(8, 7)** |
+| FIPS raw public key | **1,312 B** | **1,952 B** | **2,592 B** |
+| FIPS raw expanded private key | **2,560 B** | **4,032 B** | **4,896 B** |
+| FIPS raw signature | **2,420 B** | **3,309 B** | **4,627 B** |
+| Seed used to regenerate private key (if seed form is chosen) | 32 B | 32 B | 32 B |
+| `Signature.sign()` size with Sun provider by parameter set | 2,420 B | 3,309 B | 4,627 B |
 
-Đối chiếu [FIPS 204, bảng 1–2](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf), [Oracle Standard Algorithm Names JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html) và [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html).
+Compare against [FIPS 204, Tables 1–2](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf), [Oracle Standard Algorithm Names JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html), and [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html).
 
-**Cách đọc mức an toàn:** NIST category 2/3/5 là **nhóm yêu cầu độ khó tấn công tham chiếu**, thường được mô tả gần với AES-128/192/256. Nó không có nghĩa các tên `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` đại diện cho **khóa 44/65/87 bit** hoặc thông điệp chỉ được dài 44/65/87 byte. Khả năng chống những thuật toán tấn công cụ thể phải được đánh giá theo mật mã học và chính sách hiện hành.
+**How to read security levels:** NIST categories 2/3/5 are **reference attack-difficulty tiers**, commonly described as roughly corresponding to AES-128/192/256. They do not mean `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` represent **44/65/87-bit keys** or that messages may only be 44/65/87 bytes long. Resistance against specific attack algorithms must be evaluated according to cryptography and current policy.
 
-### 2.2. Ý nghĩa của 44, 65, 87
+### 2.2. Meaning of 44, 65, 87
 
-Tên bộ tham số ghi lại **hai giá trị `(k, ℓ)`** liên quan đến kích thước ma trận và các vector đa thức trong ML-DSA:
+The parameter set names record **two values `(k, ℓ)`** related to the dimensions of the matrix and polynomial vectors in ML-DSA:
 
-- **ML-DSA-44:** `k = 4` và `ℓ = 4`.
-- **ML-DSA-65:** `k = 6` và `ℓ = 5`.
-- **ML-DSA-87:** `k = 8` và `ℓ = 7`.
+- **ML-DSA-44:** `k = 4` and `ℓ = 4`.
+- **ML-DSA-65:** `k = 6` and `ℓ = 5`.
+- **ML-DSA-87:** `k = 8` and `ℓ = 7`.
 
-Các giá trị khác như `η`, `τ`, `β`, `γ₁`, `γ₂` và `ω` cũng thay đổi theo parameter set. **Không** phải chỉ tăng `k`/`ℓ` là có thể tự tạo một bộ `ML-DSA-99` khác; FIPS 204 định nghĩa chính xác **ba bộ chuẩn**. Trong Java, sử dụng `NamedParameterSpec` có sẵn thay vì xây một tập tham số tùy biến không được provider hỗ trợ.
+Other values such as `η`, `τ`, `β`, `γ₁`, `γ₂`, and `ω` also vary by parameter set. You **cannot** simply increase `k`/`ℓ` to invent a custom `ML-DSA-99` set; FIPS 204 defines exactly **three standard sets**. In Java, use the built-in `NamedParameterSpec` constants rather than constructing custom parameter sets unsupported by providers.
 
-### 2.3. Hai quan sát kỹ thuật quan trọng
+### 2.3. Two important technical observations
 
-1. **Chữ ký lớn hơn khóa công khai.** Với ML-DSA-65, một chữ ký khoảng **3,3 KB**, trong khi raw public key khoảng **1,95 KB**. Nếu ký rất nhiều thông điệp nhỏ, **signature bytes** có thể trở thành phần lớn kích thước bản tin.
-2. **Private key có thể biểu diễn bằng seed 32 byte**, nhưng việc có thể tái tạo từ seed **không làm thay đổi** kích thước expanded secret key của FIPS 204. Hình thức lưu trữ private key trong Java/JCA/PKCS#8 phụ thuộc **định dạng và provider**; không áp dụng phép tính “`kp.getPrivate().getEncoded().length == 2_560`” như một hợp đồng API.
+1. **Signatures are larger than public keys.** With ML-DSA-65, a signature is roughly **3.3 KB**, whereas the raw public key is roughly **1.95 KB**. When signing many small messages, **signature bytes** can become the majority of the message size.
+2. **A private key can be represented by a 32-byte seed**, yet being regenerable from a seed **does not change** the FIPS 204 expanded secret key size. How private keys are stored in Java/JCA/PKCS#8 depends on **format and provider**; do not treat "`kp.getPrivate().getEncoded().length == 2_560`" as an API contract.
 
-## 3. ML-DSA hoạt động theo mô hình chữ ký số nào?
+## 3. Which digital signature model does ML-DSA follow?
 
 ```mermaid
 flowchart TD
-    P[Chọn parameter set: 44 / 65 / 87] --> K[KeyPairGenerator: private + public key]
-    K --> A[Signer giữ private key]
-    K --> B[Verifier nhận public key tin cậy]
-    A --> S[Signature.update message bytes, rồi sign]
-    S --> R[Thông điệp + chữ ký + thuật toán / key ID]
-    R --> V[Verifier: Signature.update và verify]
+    P[Select parameter set: 44 / 65 / 87] --> K[KeyPairGenerator: private + public key]
+    K --> A[Signer holds private key]
+    K --> B[Verifier receives trusted public key]
+    A --> S[Signature.update message bytes, then sign]
+    S --> R[Message + signature + algorithm / key ID]
+    R --> V[Verifier: Signature.update and verify]
     B --> V
-    V --> T{Chữ ký hợp lệ và public key đáng tin?}
-    T -->|Có| OK[Xác thực nội dung theo key / protocol]
-    T -->|Không| BAD[Từ chối và báo lỗi]
+    V --> T{Valid signature and trusted public key?}
+    T -->|Yes| OK[Authenticate content per key / protocol]
+    T -->|No| BAD[Reject and report error]
 ```
 
-**Cùng một bộ tham số ở cả hai phía** là điều kiện cần nhưng chưa đủ. Người xác minh cũng phải dùng **public key thật của người ký**, hiểu **cách mã hóa thông điệp**, kiểm tra mục đích sử dụng khóa và tin cậy vào nguồn phân phối khóa hoặc chứng chỉ.
+**Having the same parameter set on both sides** is necessary but not sufficient. The verifier must also use the **signer's genuine public key**, understand **how the message is encoded**, check the key's intended usage, and trust the key distribution source or certificate.
 
-Trong một ứng dụng sản xuất:
+In a production application:
 
-- **Private key** chỉ được giữ bởi signer và là tài sản nhạy cảm.
-- **Public key** có thể phân phối qua chứng chỉ, metadata khóa hoặc giao thức có xác thực, nhưng không được tự động tin chỉ vì nhận được một public key trên mạng.
-- **Thông điệp đã ký** là chuỗi byte chính xác: khác một byte, thêm dấu xuống dòng, đổi encoding hoặc thay đổi thứ tự các trường đều có thể làm `verify` trả `false`.
-- **Thuật toán/bộ tham số** phải được ghi rõ trong protocol metadata hoặc định dạng key; không được chọn mức bảo mật từ input không đáng tin một cách tùy ý.
+- The **Private key** is held exclusively by the signer and is a sensitive asset.
+- The **Public key** can be distributed via certificates, key metadata, or an authenticated protocol, but must not be trusted automatically merely because a public key arrived over the network.
+- The **Signed message** is an exact byte sequence: differing by a single byte, adding a newline, changing character encoding, or reordering fields can cause `verify` to return `false`.
+- The **Algorithm/parameter set** must be explicitly stated in protocol metadata or the key format; never let untrusted input arbitrarily choose the security level.
 
-> **Không nhầm với ML-KEM:** ML-KEM-512/768/1024 là bộ tham số của cơ chế đóng gói khóa, không phải ba bộ ML-DSA. Không thể dùng `KeyPairGenerator.getInstance("ML-KEM")` để thay `Signature.getInstance("ML-DSA")`.
+> **Do not confuse with ML-KEM:** ML-KEM-512/768/1024 are parameter sets of the key encapsulation mechanism, not the three ML-DSA sets. You cannot use `KeyPairGenerator.getInstance("ML-KEM")` in place of `Signature.getInstance("ML-DSA")`.
 
-## 4. Cần chọn bộ tham số nào?
+## 4. Which parameter set should you choose?
 
-### 4.1. Nguyên tắc lựa chọn
+### 4.1. Selection principles
 
-| Trường hợp | Bộ tham số đáng cân nhắc | Lý do và giới hạn |
+| Scenario | Parameter set to consider | Rationale and constraints |
 | --- | --- | --- |
-| Băng thông/đường truyền rất hạn chế, vẫn cần bảo mật hậu lượng tử theo yêu cầu **category 2** | **ML-DSA-44** | Public key và chữ ký nhỏ nhất trong ba bộ; phải xác nhận policy/giao thức thực sự cho phép |
-| Hệ thống cần cân bằng kích thước và mục tiêu an toàn **category 3** | **ML-DSA-65** | Là mức giữa; **SUN provider dùng 65 làm mặc định nếu không initialize**, nhưng sản phẩm vẫn nên chọn tường minh |
-| Chính sách tổ chức/yêu cầu tương ứng **category 5**, dữ liệu ký cần bảo vệ lâu dài | **ML-DSA-87** | Mức an toàn mục tiêu cao nhất trong ba bộ; public key, private key và chữ ký lớn nhất |
-| Giao thức/cert profile quy định chính xác một bộ tham số | **Theo giao thức**, không tự suy | Mismatch có thể làm chữ ký/chứng chỉ không tương thích; “bảo mật mạnh hơn” không thay được định danh thuật toán |
-| Đang dùng RSA/ECDSA/Ed25519 và cần di trú PQC | **Theo roadmap và hỗ trợ hai phía** | Không đổi một field `Signature` rồi coi hệ PKI, JWT và client đã hỗ trợ đầy đủ |
+| Very constrained bandwidth/links, still needing post-quantum security at **category 2** | **ML-DSA-44** | Smallest public key and signature of the three; confirm policy/protocol actually permits it |
+| System needing a balance between size and **category 3** security target | **ML-DSA-65** | The middle tier; **the SUN provider uses 65 as default if uninitialized**, though production code should select explicitly |
+| Organizational policy/requirements matching **category 5**, signed data needing long-term protection | **ML-DSA-87** | Highest target security level of the three; largest public key, private key, and signature |
+| Protocol/certificate profile specifies one exact parameter set | **Follow the protocol**, do not guess | Mismatches can render signatures/certificates incompatible; "stronger security" does not substitute for the algorithm identifier |
+| Currently using RSA/ECDSA/Ed25519 and needing PQC migration | **Follow roadmap and two-sided support** | Do not swap one `Signature` field and assume PKI, JWT, and clients fully support it |
 
-**Không biến bảng trên thành khuyến nghị phổ quát rằng mọi ứng dụng nên chọn ML-DSA-65.** Bộ 65 là một lựa chọn cân bằng thường gặp và là *default của SUN provider khi không chỉ định*, nhưng quyết định cuối phải dựa trên threat model, tiêu chuẩn giao thức, chính sách quản trị khóa, thời gian bảo vệ và khả năng tương tác.
+**Do not turn the table above into a blanket recommendation that every application should choose ML-DSA-65.** Set 65 is a common balanced choice and the *SUN provider default when unspecified*, but the final decision must rest on threat model, protocol standards, key governance policy, protection lifetime, and interoperability.
 
-### 4.2. Tính toán tác động lên lưu trữ và wire format
+### 4.2. Calculating storage and wire-format impact
 
-Với **10.000 chữ ký độc lập**, chỉ tính **raw signature bytes của FIPS 204**, chưa gồm envelope, JSON, Base64, metadata, public key hoặc certificate chain:
+For **10,000 independent signatures**, counting **FIPS 204 raw signature bytes only**, excluding envelopes, JSON, Base64, metadata, public keys, or certificate chains:
 
-| Bộ tham số | Chữ ký đơn lẻ | 10.000 chữ ký |
+| Parameter set | Single signature | 10,000 signatures |
 | --- | ---: | ---: |
-| ML-DSA-44 | 2.420 B | **24,20 MB** |
-| ML-DSA-65 | 3.309 B | **33,09 MB** |
-| ML-DSA-87 | 4.627 B | **46,27 MB** |
+| ML-DSA-44 | 2,420 B | **24.20 MB** |
+| ML-DSA-65 | 3,309 B | **33.09 MB** |
+| ML-DSA-87 | 4,627 B | **46.27 MB** |
 
-Đây là **phép nhân minh họa**, không phải benchmark hay số liệu hệ thống thật. Trên wire:
+This is an **illustrative multiplication**, not a benchmark or production measurement. On the wire:
 
-- Mã hóa **Base64url** trong JWT/JOSE làm giá trị chữ ký lớn thêm khoảng một phần ba; kích thước cuối còn phụ thuộc quy tắc bỏ padding.
-- Chứng chỉ **X.509** chứa nhiều trường ASN.1, signature và public key được bọc bằng cấu trúc PKIX; không dùng `rawKeySize` để suy trực tiếp kích thước chứng chỉ.
-- Với nhiều bản tin được ký riêng, lưu trữ/chuyển tiếp có thể tăng lên hàng MB hoặc GB; cần kiểm tra **HTTP header limits, message queue limits, gateway/proxy, MTU fragmentation**, memory buffers và công suất verify.
+- **Base64url** encoding in JWT/JOSE inflates the signature value by roughly one-third; final length also depends on padding-omission rules.
+- **X.509** certificates contain multiple ASN.1 fields, with the signature and public key wrapped in PKIX structures; do not infer certificate size directly from `rawKeySize`.
+- With many individually signed messages, storage/transit volume can grow into MBs or GBs; check **HTTP header limits, message queue limits, gateways/proxies, MTU fragmentation**, memory buffers, and verification capacity.
 
-### 4.3. Không có một “bộ nhanh nhất” cho mọi CPU
+### 4.3. There is no single "fastest set" for every CPU
 
-Mức độ mạnh hơn thường làm tăng kích thước và **chi phí phép toán**, nhưng thứ hạng thời gian `sign`/`verify` thực tế phụ thuộc JDK build, provider, CPU vector extensions, số lần warmup, policy ngẫu nhiên, thậm chí key caching. Không tuyên bố ML-DSA-44 luôn nhanh hơn trong tất cả giai đoạn hay ML-DSA-87 “chỉ chậm hơn 10%” khi chưa đo.
+Stronger levels generally increase sizes and **arithmetic cost**, but actual `sign`/`verify` timing rankings depend on JDK build, provider, CPU vector extensions, warmup counts, randomness policy, and even key caching. Do not claim ML-DSA-44 is always faster in every phase or that ML-DSA-87 is "only 10% slower" without measuring.
 
-**Benchmark nên đo riêng**: tạo khóa/giây, ký/giây, verify/giây, thời gian P95/P99, allocations, CPU, kích thước serialized message và tác động ở một luồng lẫn nhiều luồng. Để đo ở mức vi mô, sử dụng JMH hoặc quy trình benchmark phù hợp; không dùng `System.nanoTime()` trên **một** lần ký để đưa ra kết luận production.
+**Benchmarks should measure separately**: key generations/sec, signs/sec, verifications/sec, P95/P99 latency, allocations, CPU, serialized message sizes, and behavior single-threaded as well as multi-threaded. For microbenchmarking, use JMH or a proper benchmarking harness; do not use `System.nanoTime()` on **a single** signing call to draw production conclusions.
 
-## 5. Java 24: API chuẩn để chọn 44, 65 hoặc 87
+## 5. Java 24: Standard APIs to select 44, 65, or 87
 
-Java không yêu cầu dùng một package đặc thù ML-DSA ngoài JCA để chọn bộ tham số:
+Java does not require an ML-DSA-specific package outside JCA to select a parameter set:
 
-| Tác vụ | API JDK 24 | Giá trị thường dùng |
+| Task | JDK 24 API | Common values |
 | --- | --- | --- |
-| Chọn bộ tham số | `java.security.spec.NamedParameterSpec` | `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87` |
-| Sinh cặp khóa | `java.security.KeyPairGenerator` | `getInstance("ML-DSA")` rồi `initialize(spec)` |
-| Ký và xác minh | `java.security.Signature` | `getInstance("ML-DSA")`, `initSign`/`initVerify`, `update`, `sign`/`verify` |
-| Đọc/khôi phục khóa được mã hóa | `java.security.KeyFactory` | `getInstance("ML-DSA")`, `X509EncodedKeySpec`, `PKCS8EncodedKeySpec` khi provider hỗ trợ |
-| Chọn tường minh bộ tham số qua tên thuật toán | JCA Standard Algorithm Names | `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"` |
+| Select parameter set | `java.security.spec.NamedParameterSpec` | `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87` |
+| Generate key pair | `java.security.KeyPairGenerator` | `getInstance("ML-DSA")` then `initialize(spec)` |
+| Sign and verify | `java.security.Signature` | `getInstance("ML-DSA")`, `initSign`/`initVerify`, `update`, `sign`/`verify` |
+| Read/restore encoded keys | `java.security.KeyFactory` | `getInstance("ML-DSA")`, `X509EncodedKeySpec`, `PKCS8EncodedKeySpec` when provider supports them |
+| Select parameter set explicitly via algorithm name | JCA Standard Algorithm Names | `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"` |
 
-**SUN provider** trong JDK 24 cung cấp `KeyPairGenerator`/`KeyFactory`/`Signature` cho `ML-DSA` và ba tên cụ thể; xem [Oracle JDK 24 Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html). **Không** hardcode tên provider `"SUN"` nếu dự án cần hoạt động trên nhiều nhà cung cấp JVM/HSM: nên chọn qua `getInstance("ML-DSA")`, rồi kiểm tra provider và policy ở môi trường mục tiêu.
+The **SUN provider** in JDK 24 provides `KeyPairGenerator`/`KeyFactory`/`Signature` for `ML-DSA` and the three specific names; see [Oracle JDK 24 Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html). **Do not** hardcode provider name `"SUN"` if the project must run across multiple JVM vendors/HSMs: obtain instances via `getInstance("ML-DSA")`, then verify the provider and policy in the target environment.
 
-### 5.1. Vì sao phải `initialize(NamedParameterSpec...)`?
+### 5.1. Why call `initialize(NamedParameterSpec...)`?
 
-Trong SUN provider, nếu gọi:
+In the SUN provider, if you call:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA");
-KeyPair pair = generator.generateKeyPair(); // SUN provider: mặc định ML-DSA-65
+KeyPair pair = generator.generateKeyPair(); // SUN provider: defaults to ML-DSA-65
 ```
 
-thì **SUN dùng ML-DSA-65** khi không có tham số khởi tạo. Nhưng **JCA cho phép provider có default riêng hoặc thay đổi trong tương lai**; để thực thi yêu cầu bảo mật nhất quán, luôn ghi:
+then **SUN uses ML-DSA-65** when no initialization parameters are given. However, **JCA allows providers to have their own defaults or change them in the future**; to enforce security requirements consistently, always write:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA");
@@ -150,11 +150,11 @@ generator.initialize(NamedParameterSpec.ML_DSA_87);
 KeyPair pair = generator.generateKeyPair();
 ```
 
-Chọn bằng `NamedParameterSpec` ngăn chuyện môi trường mới âm thầm đổi bộ tham số chỉ vì cấu hình provider thay đổi. **Không** truyền số nguyên `44`, `65`, `87` vào `initialize(int keysize)`: tên đó **không phải số bit khóa**.
+Selecting via `NamedParameterSpec` prevents a new environment from silently switching parameter sets simply because provider configuration changed. **Do not** pass integers `44`, `65`, `87` into `initialize(int keysize)`: those names are **not key bit lengths**.
 
-## 6. Ví dụ độc lập: tạo và xác minh chữ ký của cả ba bộ
+## 6. Standalone example: creating and verifying signatures across all three sets
 
-File `MldsaParameterSets24.java` dưới đây dùng **JCA chính thức của Java 24**, tạo một cặp khóa riêng cho mỗi bộ, ký đúng một thông điệp, kiểm tra thông điệp gốc hợp lệ và **thông điệp bị sửa** không còn hợp lệ. Nó chỉ in tên bộ tham số, độ dài chữ ký và kết quả xác minh; **không in private keys**.
+The `MldsaParameterSets24.java` file below uses **official Java 24 JCA**, creates a separate key pair for each set, signs the exact same message, verifies that the original message is valid, and verifies that a **tampered message** is no longer valid. It prints only the parameter set name, signature length, and verification outcomes; **it never prints private keys**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -193,7 +193,7 @@ public class MldsaParameterSets24 {
             boolean validOriginal = verifier.verify(signatureBytes);
 
             byte[] modified = message.clone();
-            modified[0] ^= 1; // thay đúng 1 bit, chỉ dùng trong bài test
+            modified[0] ^= 1; // flip 1 bit, for testing only
             Signature verifierForModified = Signature.getInstance("ML-DSA");
             verifierForModified.initVerify(keys.getPublic());
             verifierForModified.update(modified);
@@ -216,7 +216,7 @@ public class MldsaParameterSets24 {
 }
 ```
 
-**Trên JDK 24:**
+**On JDK 24:**
 
 ```bash
 java --version
@@ -225,9 +225,9 @@ javac --release 24 MldsaParameterSets24.java
 java MldsaParameterSets24
 ```
 
-**Không cần `--enable-preview`**: ML-DSA của JEP 497 là khả năng JCA chính thức từ Java 24. Ví dụ cũng có thể biên dịch trên **JDK 25–27** bằng `javac MldsaParameterSets24.java` và chạy bằng `java MldsaParameterSets24`.
+**No `--enable-preview` needed**: JEP 497's ML-DSA is an official JCA capability since Java 24. The example can also be compiled on **JDK 25–27** with `javac MldsaParameterSets24.java` and run with `java MldsaParameterSets24`.
 
-Kết quả logic được kỳ vọng khi JDK có provider ML-DSA tương thích FIPS 204:
+Expected logical output when the JDK has a FIPS 204-compliant ML-DSA provider:
 
 ```text
 ML-DSA-44: signature=2420 bytes, original=true, modified=false
@@ -235,17 +235,17 @@ ML-DSA-65: signature=3309 bytes, original=true, modified=false
 ML-DSA-87: signature=4627 bytes, original=true, modified=false
 ```
 
-**Những gì ví dụ chứng minh:** chọn đúng ba bộ, sinh chữ ký chuẩn độ dài, xác minh qua cùng public key và kiểm tra phát hiện nội dung thay đổi. Nó **chưa** chứng minh danh tính người ký khi public key chưa được phân phối qua một **kênh xác thực**, chưa kiểm tra certificate chain và chưa kiểm thử giao thức mạng thực tế.
+**What the example proves:** correctly choosing the three sets, producing standard-length signatures, verifying against the matching public key, and detecting modified content. It **does not yet** prove the signer's identity if the public key has not been distributed over an **authenticated channel**, does not validate certificate chains, and does not test a real network protocol.
 
-### 6.1. Chữ ký có phải luôn giống nhau khi ký lại cùng thông điệp?
+### 6.1. Must signatures always be identical when re-signing the same message?
 
-**Không nên dựa vào sự bằng nhau của hai byte arrays chữ ký**. FIPS 204 có quy tắc về lựa chọn ngẫu nhiên/deterministic trong quá trình ký; hành vi provider, cách sinh randomness và bộ tham số là vấn đề của implementation/giao thức. Tiêu chí đúng trong sản phẩm là **chữ ký được `verify` thành công cho cùng thông điệp và public key**, không phải hai lần `sign` phải có byte giống nhau.
+**Do not rely on equality between two signature byte arrays**. FIPS 204 specifies rules regarding randomized/deterministic choices during signing; provider behavior, randomness generation, and parameter handling are implementation/protocol concerns. The right criterion in production is that **`Signature.verify` succeeds** for the same message and public key, not that two `sign` calls produce identical bytes.
 
-## 7. Ví dụ: truyền public key qua X.509 encoding và xác minh
+## 7. Example: transmitting a public key via X.509 encoding and verifying
 
-Trong hệ thống thật, bên kiểm tra chữ ký thường **không giữ object `PublicKey` mà signer đã dùng trong cùng JVM**. Nó nhận byte của khóa công khai theo một định dạng chuẩn, xác minh nguồn đáng tin cậy, rồi khôi phục key bằng `KeyFactory`.
+In real systems, the signature verifier usually **does not hold the `PublicKey` object the signer used in the same JVM**. It receives the public key bytes in a standard format, verifies a trusted source, and reconstructs the key with `KeyFactory`.
 
-File `MldsaPublicKeyImport24.java` minh họa riêng **ML-DSA-65**:
+`MldsaPublicKeyImport24.java` demonstrates **ML-DSA-65** specifically:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -271,7 +271,7 @@ public class MldsaPublicKeyImport24 {
         signer.update(payload);
         byte[] signed = signer.sign();
 
-        // SubjectPublicKeyInfo (X.509 DER), KHÔNG phải raw FIPS public key.
+        // SubjectPublicKeyInfo (X.509 DER), NOT raw FIPS public key.
         byte[] spki = keys.getPublic().getEncoded();
         if (spki == null) {
             throw new IllegalStateException("Public key is not exportable");
@@ -295,195 +295,195 @@ public class MldsaPublicKeyImport24 {
 }
 ```
 
-Lệnh dùng trên **JDK 24**:
+Commands to run on **JDK 24**:
 
 ```bash
 javac --release 24 MldsaPublicKeyImport24.java
 java MldsaPublicKeyImport24
 ```
 
-**Không khẳng định `spki.length == 1952`.** Số **1.952 B** ở bảng FIPS 204 là **public key thô**; `X509EncodedKeySpec` bọc nó trong cấu trúc **ASN.1 SubjectPublicKeyInfo**, có algorithm identifier/OID và các trường mã hóa khác. `spki.length` sẽ **lớn hơn** 1.952 B. Tương tự, khóa riêng theo `PKCS8EncodedKeySpec` không có nghĩa `getEncoded()` dài đúng **4.032 B** — nó có thể chứa **seed form** và ASN.1 metadata.
+**Do not assert `spki.length == 1952`.** The **1,952 B** value in the FIPS 204 table is the **raw public key**; `X509EncodedKeySpec` wraps it in an **ASN.1 SubjectPublicKeyInfo** structure containing an algorithm identifier/OID and other encoding fields. `spki.length` will be **greater than** 1,952 B. Likewise, a private key via `PKCS8EncodedKeySpec` does not mean `getEncoded()` is exactly **4,032 B** — it may contain the **seed form** and ASN.1 metadata.
 
-**Đây chỉ là minh họa chuyển đổi định dạng**, không phải quy trình xác thực nguồn key. Trên production, trước khi chấp nhận public key import, phải kiểm tra **chứng chỉ, fingerprint được pin, key registry đã xác thực hoặc trust policy**. Một chữ ký hợp lệ dưới khóa công khai do kẻ tấn công tự đưa cho verifier **không** xác minh được người ký mà hệ thống đang mong đợi.
+**This only demonstrates format conversion**, not a key-source authentication workflow. In production, before accepting an imported public key, you must check **certificates, pinned fingerprints, an authenticated key registry, or trust policy**. A valid signature under a public key handed directly to the verifier by an attacker **does not** verify the signer the system expects.
 
-## 8. Kích thước private key, seed và các lớp mã hóa
+## 8. Private key sizes, seeds, and encoding layers
 
-Để không mắc lỗi khi thiết kế database schema, HSM API hoặc giao thức trao khóa, cần phân biệt ít nhất **bốn kích thước**:
+To avoid mistakes when designing database schemas, HSM APIs, or key-exchange protocols, distinguish at least **four sizes**:
 
-1. **Raw public key của FIPS 204:** 1.312 / 1.952 / 2.592 byte theo bộ tham số.
-2. **Expanded private key của FIPS 204:** 2.560 / 4.032 / 4.896 byte.
-3. **Seed đủ để tái tạo cặp khóa:** 32 byte trong dạng seed được tiêu chuẩn/giao thức hỗ trợ.
-4. **`PublicKey.getEncoded()` / `PrivateKey.getEncoded()`:** thường là **X.509 SubjectPublicKeyInfo DER** / **PKCS#8 DER**, gồm OID, metadata và có thể các biểu diễn private key khác nhau; **không** mặc định bằng kích thước raw ở bảng FIPS.
+1. **FIPS 204 raw public key:** 1,312 / 1,952 / 2,592 bytes depending on parameter set.
+2. **FIPS 204 expanded private key:** 2,560 / 4,032 / 4,896 bytes.
+3. **Seed sufficient to regenerate the key pair:** 32 bytes in seed representations supported by the standard/protocol.
+4. **`PublicKey.getEncoded()` / `PrivateKey.getEncoded()`:** typically **X.509 SubjectPublicKeyInfo DER** / **PKCS#8 DER**, including OID, metadata, and potentially different private key representations; **never** assume equality with the raw sizes in the FIPS table.
 
 ```text
-Khóa ML-DSA-65 của một signer
-    ├─ Raw public key (FIPS 204): 1.952 byte
-    ├─ Expanded private key (FIPS 204): 4.032 byte
-    ├─ Key generation seed: 32 byte
+A signer's ML-DSA-65 keys
+    ├─ Raw public key (FIPS 204): 1,952 bytes
+    ├─ Expanded private key (FIPS 204): 4,032 bytes
+    ├─ Key generation seed: 32 bytes
     ├─ X.509 SubjectPublicKeyInfo: ASN.1 wrapper + public key
-    └─ PKCS#8 PrivateKeyInfo: ASN.1 wrapper + representation của secret key
+    └─ PKCS#8 PrivateKeyInfo: ASN.1 wrapper + secret key representation
 
-Một chữ ký FIPS 204 ML-DSA-65: 3.309 byte
-    └─ Khi truyền qua JOSE/JWS: mã hóa Base64url và thêm JSON metadata
+One FIPS 204 ML-DSA-65 signature: 3,309 bytes
+    └─ When sent over JOSE/JWS: Base64url-encoded plus JSON metadata
 ```
 
-**Lưu ý về seed:** seed 32 byte là **bí mật** và có thể tái tạo toàn bộ khóa. Nó **không** phải public key, không phải `salt` vô hại và không nên in/log. Không tự triển khai thuật toán mở rộng seed từ đặc tả nếu JCA/PKCS#8 đã hỗ trợ định dạng chuẩn. Nếu dùng HSM hoặc khóa non-exportable, `getEncoded()` có thể trả `null`: đó là một đặc điểm bảo vệ khóa, không phải lỗi cần “bypass” bằng reflection.
+**Note on seeds:** the 32-byte seed is a **secret** and can regenerate the entire key. It is **not** a public key, not a harmless `salt`, and should not be printed/logged. Do not implement seed expansion algorithms from the specification yourself when JCA/PKCS#8 already supports standard formats. When using an HSM or non-exportable keys, `getEncoded()` may return `null`: that is a key-protection feature, not a bug to "bypass" with reflection.
 
-### 8.1. OID và tính tương tác X.509
+### 8.1. OIDs and X.509 interoperability
 
-Các OID cho ML-DSA theo bộ tham số là:
+The OIDs for ML-DSA by parameter set are:
 
-| Bộ | OID (`id-ml-dsa-*`) |
+| Set | OID (`id-ml-dsa-*`) |
 | --- | --- |
 | ML-DSA-44 | `2.16.840.1.101.3.4.3.17` |
 | ML-DSA-65 | `2.16.840.1.101.3.4.3.18` |
 | ML-DSA-87 | `2.16.840.1.101.3.4.3.19` |
 
-Chúng được mô tả trong [RFC 9881 (10/2025)](https://www.rfc-editor.org/rfc/rfc9881.html) và tài liệu **SUN provider của JDK 24**. Khi chuyển đổi chứng chỉ PKIX, dùng library/provider hiểu đúng **OID** và quy tắc `AlgorithmIdentifier`; **không** thay một tên thuật toán trong cấu hình certificate rồi mặc định mọi hệ điều hành/trình duyệt/JVM phiên bản cũ sẽ xác minh được.
+They are specified in [RFC 9881 (10/2025)](https://www.rfc-editor.org/rfc/rfc9881.html) and the **JDK 24 SUN provider** documentation. When working with PKIX certificates, use libraries/providers that properly understand the **OIDs** and `AlgorithmIdentifier` rules; **do not** swap an algorithm name in a certificate config and assume every OS, browser, and older JVM version will verify it.
 
-## 9. Chọn bộ tham số trong hệ thống thực tế: ba kịch bản
+## 9. Choosing parameter sets in real systems: three scenarios
 
-### 9.1. Hệ thống ký bản cập nhật phần mềm
+### 9.1. Software update signing system
 
-**Bài toán:** một nhà phát hành ký manifest/artifact và máy khách xác minh trước khi cài.
+**Problem:** a publisher signs a manifest/artifact and client machines verify before installing.
 
-- Lựa chọn 44/65/87 dựa vào **thời gian cần bảo vệ, mức rủi ro và khả năng của phần mềm cập nhật ở phía client**.
-- Dùng public key root hoặc certificate chain được phân phối **qua kênh đã xác thực**; thiết kế **key rotation** và **thu hồi/trusted key update**.
-- Ký một **manifest có định dạng canonical**, bao gồm digest, version, artifact name, publisher, timestamp/chính sách anti-rollback nếu giao thức cần.
-- Chữ ký cỡ 2,4–4,6 KB thường không đáng kể so với gói update lớn, nhưng cần benchmark với thiết bị embedded/IoT có CPU và RAM giới hạn.
+- Choose 44/65/87 based on **required protection lifetime, risk profile, and client-side updater capabilities**.
+- Use a root public key or certificate chain distributed **over an authenticated channel**; design **key rotation** and **revocation/trusted key updates**.
+- Sign a **canonical-format manifest**, including digest, version, artifact name, publisher, and timestamp/anti-rollback policy if required by the protocol.
+- Signatures around 2.4–4.6 KB are usually negligible compared to large update packages, but benchmark embedded/IoT devices with constrained CPU and RAM.
 
-**Không** ký một file rồi chỉ kiểm tra `verify` mà bỏ qua việc kiểm tra certificate/fingerprint của signer, hoặc cho phép update cũ ghi đè update mới mà không có cơ chế anti-rollback.
+**Do not** sign a file and only check `verify` while skipping signer certificate/fingerprint checks, or allow an old update to overwrite a newer update without anti-rollback protection.
 
-### 9.2. JWT / JWS và API messages
+### 9.2. JWT / JWS and API messages
 
-**Bài toán:** gateway truyền nhiều signed messages nhỏ.
+**Problem:** a gateway transmits many small signed messages.
 
-- Kích thước chữ ký **có thể lớn hơn toàn bộ JSON payload**; Base64url còn tăng wire size.
-- Từ **RFC 9964 (05/2026)**, IETF đã chuẩn hóa cách dùng ML-DSA trong **JOSE và COSE**, gồm các định danh algorithm và biểu diễn keys. Do đó không nên dùng các draft/alg aliases cũ hoặc tự phát minh `"alg":"MLDSA256"`.
-- Các framework JWT hiện tại **không nhất thiết tự hỗ trợ ML-DSA chỉ vì JDK hỗ trợ `Signature`**. Cần thử từ issuer → JWKS/COSE key distribution → gateway → services.
-- Với một hệ thống ký hàng triệu messages, thêm 889 byte/chữ ký từ ML-DSA-44 lên ML-DSA-65 là chi phí đáng tính; nhưng **không tự hạ security category** chỉ để tiết kiệm dữ liệu nếu policy yêu cầu category cao hơn.
+- Signature size **can exceed the entire JSON payload**; Base64url increases wire size further.
+- As of **RFC 9964 (05/2026)**, the IETF standardized ML-DSA usage in **JOSE and COSE**, including algorithm identifiers and key representations. Therefore, avoid old drafts/aliases or inventing `"alg":"MLDSA256"`.
+- Existing JWT frameworks **do not automatically support ML-DSA just because the JDK supports `Signature`**. Test end-to-end from issuer → JWKS/COSE key distribution → gateway → services.
+- For a system signing millions of messages, adding 889 bytes/signature going from ML-DSA-44 to ML-DSA-65 is a real cost worth calculating; yet **never lower the security category** just to save bytes if policy requires a higher category.
 
-RFC 9964 nêu **`ctx` phải là chuỗi rỗng** trong cách dùng JOSE/COSE được chuẩn hóa. **Không** áp dụng một context string tùy ý ở signer và kỳ vọng consumer JOSE chuẩn xác minh được. Phân biệt **domain separation trong payload/giao thức** với tham số context tùy chọn của FIPS 204.
+RFC 9964 states **`ctx` must be the empty string** in standardized JOSE/COSE usage. **Do not** set an arbitrary context string on the signer and expect standard JOSE consumers to verify it. Distinguish **domain separation inside the payload/protocol** from FIPS 204's optional context parameter.
 
-### 9.3. PKI, chứng chỉ và sản phẩm có tuổi đời dài
+### 9.3. PKI, certificates, and long-lived products
 
-**Bài toán:** khóa dùng trong certificate chain, ký firmware hoặc lưu chứng cứ xác thực nhiều năm.
+**Problem:** keys used in certificate chains, firmware signing, or multi-year verification evidence.
 
-- Kích thước public key, CA signature, leaf certificate và chain có thể tăng đáng kể, ảnh hưởng storage, handshake bandwidth và các giới hạn giao thức.
-- Dùng profile **RFC 9881** cho X.509 cùng với chuẩn PKIX và chính sách tin cậy của hệ thống; **có chuẩn OID không đồng nghĩa tất cả TLS/PKI stacks đều đã hỗ trợ**.
-- Đối với hệ thống muốn kết hợp thuật toán cổ điển và PQC trong giai đoạn chuyển tiếp, hãy dùng **thiết kế composite/hybrid theo chuẩn và policy tương ứng**, không nối hai chữ ký thành một blob tùy ý rồi gọi đó là một “ML-DSA hybrid signature”.
-- Tách rõ **xác thực nguồn** khỏi **bảo mật bí mật**: chuyển chứng chỉ sang ML-DSA không tự chuyển key establishment sang ML-KEM.
+- Public key, CA signature, leaf certificate, and chain sizes can grow substantially, affecting storage, handshake bandwidth, and protocol limits.
+- Use the **RFC 9881** profile for X.509 alongside PKIX standards and your system's trust policy; **having standardized OIDs does not mean all TLS/PKI stacks already support them**.
+- For systems wanting to combine classical and PQC algorithms during transition, use a **standards- and policy-aligned composite/hybrid design**, not two signatures concatenated into an arbitrary blob labeled an "ML-DSA hybrid signature."
+- Separate **origin authentication** from **confidentiality**: migrating certificates to ML-DSA does not automatically migrate key establishment to ML-KEM.
 
-Mọi kịch bản đều cần khả năng rollback ứng dụng và chuyển đổi khóa có cấu trúc; không thể rollback bằng cách bỏ qua xác minh chữ ký khi gặp thuật toán mới.
+All scenarios require application rollback capability and structured key transition; never roll back by skipping signature verification when encountering an unfamiliar algorithm.
 
-## 10. Các lưu ý mật mã và hạn chế về interoperability
+## 10. Cryptographic caveats and interoperability limitations
 
-### 10.1. ML-DSA là chữ ký FIPS 204, không đồng nghĩa mọi tên Dilithium cũ
+### 10.1. ML-DSA is a FIPS 204 signature, not interchangeable with every legacy Dilithium name
 
-ML-DSA được phát triển từ họ **CRYSTALS-Dilithium**, nhưng FIPS 204 chuẩn hóa **những tham số, quy trình và cách mã hóa cụ thể**. Một key hoặc signature do thư viện “Dilithium2/3/5” tiền chuẩn hóa tạo ra **không được mặc định tương thích byte-for-byte** với `ML-DSA-44/65/87`.
+ML-DSA grew out of the **CRYSTALS-Dilithium** family, but FIPS 204 standardized **specific parameters, procedures, and encodings**. Keys or signatures produced by pre-standardization "Dilithium2/3/5" libraries **must not be assumed byte-for-byte compatible** with `ML-DSA-44/65/87`.
 
-Khi trao đổi giữa JDK 24, OpenSSL, HSM, browser, CA hoặc firmware, hãy kiểm tra **FIPS 204 compliance, tên thuật toán chuẩn, key format, signature encoding và test vectors**. Tránh thay tên chuỗi mà không nâng library và di trú dữ liệu khóa.
+When interoperating between JDK 24, OpenSSL, HSMs, browsers, CAs, or firmware, verify **FIPS 204 compliance, standard algorithm names, key formats, signature encodings, and test vectors**. Avoid merely renaming strings without upgrading libraries and migrating key data.
 
-### 10.2. Đừng tự thêm `SHA256withML-DSA`
+### 10.2. Do not invent `SHA256withML-DSA`
 
-FIPS 204 có biến thể **Pure ML-DSA** và **HashML-DSA** cho các giao thức có prehash. Nhưng `Signature.getInstance("ML-DSA")` không có nghĩa có thể tự làm:
+FIPS 204 defines **Pure ML-DSA** and **HashML-DSA** variants for protocols requiring prehashing. However, `Signature.getInstance("ML-DSA")` does not mean you should do:
 
 ```java
-// Ví dụ CỐ Ý KHÔNG KHUYẾN NGHỊ như một phép thay thế FIPS HashML-DSA:
+// INTENTIONALLY DISCOURAGED example as a substitute for FIPS HashML-DSA:
 // byte[] digest = MessageDigest.getInstance("SHA-256").digest(message);
 // signer.update(digest);
 // signer.sign();
 ```
 
-Đoạn trên sẽ ký **các byte digest như một thông điệp đầu vào**, **không tự chuyển** sang giao thức `HashML-DSA` đã chuẩn hóa. Trong chương trình cần interoperable, ký **đúng byte payload đã canonicalize** bằng API/protocol hỗ trợ biến thể ML-DSA được chỉ định. Java 24 Standard Names nêu `ML-DSA` và ba parameter-set names; không tự giả định mọi provider đều cung cấp `"SHA256withML-DSA"` hoặc context-string API giống OpenSSL.
+That snippet signs **the digest bytes as an input message**, **without converting** to the standardized `HashML-DSA` protocol. In interoperable programs, sign the **exact canonicalized payload bytes** using an API/protocol that supports the specified ML-DSA variant. Java 24 Standard Names list `ML-DSA` and the three parameter-set names; do not assume every provider exposes `"SHA256withML-DSA"` or an OpenSSL-like context-string API.
 
-### 10.3. Danh tính và chính sách khóa quan trọng ngang thuật toán
+### 10.3. Identity and key policy matter as much as the algorithm
 
-- **Kiểm tra trust anchor/key ID/certificate chain.** `verify()==true` chỉ khẳng định chữ ký phù hợp với public key và thông điệp được cung cấp; không tự chứng minh public key đó thuộc đúng doanh nghiệp.
-- **Không lưu private key trong source repository, log hoặc artifact công khai.** Ưu tiên KMS/HSM/keystore phù hợp, phân quyền sign/verify và audit key usage.
-- **Mỗi khóa có mục đích xác định.** Không tái sử dụng cùng private key không kiểm soát cho nhiều loại protocol hoặc tenant; đưa version, tenant/purpose và thông điệp vào **envelope có mã hóa rõ ràng**.
-- **Chọn SecureRandom/provider thích hợp.** Không tự cấp seed dự đoán được; hệ thống kiểm soát FIPS cần provider/hardware đáp ứng chứng nhận riêng.
-- **Bảo vệ chống replay/rollback ở cấp giao thức.** Chữ ký hợp lệ vẫn có thể là chữ ký của bản tin cũ; thêm timestamp, nonce/counter, expiry và anti-rollback khi cần.
-- **Tạo riêng đối tượng `Signature` cho thao tác đồng thời.** Không chia sẻ một instance mutable cho nhiều request/virtual threads mà không đồng bộ.
+- **Verify trust anchors/key IDs/certificate chains.** `verify()==true` only confirms the signature matches the supplied public key and message; it does not prove that public key belongs to the right organization.
+- **Never store private keys in source repositories, logs, or public artifacts.** Prefer an appropriate KMS/HSM/keystore with sign/verify permissions and key usage auditing.
+- **Each key has a defined purpose.** Do not reuse the same private key uncontrolled across multiple protocols or tenants; include version, tenant/purpose, and message in an **explicitly encoded envelope**.
+- **Choose an appropriate `SecureRandom`/provider.** Never supply predictable seeds; FIPS-regulated systems require separately validated providers/hardware.
+- **Protect against replay/rollback at the protocol layer.** A valid signature may still come from an old message; add timestamps, nonces/counters, expiry, and anti-rollback where needed.
+- **Use a dedicated `Signature` instance for concurrent operations.** Never share a single mutable instance across multiple requests/virtual threads without synchronization.
 
-**“FIPS 204 compliant algorithm” không đồng nghĩa “môi trường triển khai đã được FIPS 140 xác nhận”.** Nếu có yêu cầu pháp lý/chứng nhận, xác minh **cryptographic module/provider** đang được kiểm định và chính sách vận hành, không chỉ kiểm tra tên `ML-DSA` xuất hiện trong JDK.
+**"FIPS 204 compliant algorithm" does not mean "the deployment environment is FIPS 140 validated."** If regulatory/certification requirements apply, verify the **cryptographic module/provider** under evaluation and operational policy, not merely whether the name `ML-DSA` appears in the JDK.
 
-## 11. Bảng lỗi thường gặp khi dùng ba parameter sets
+## 11. Common mistakes when using the three parameter sets
 
-| Triệu chứng hoặc nhận định | Nguyên nhân | Cách xử lý |
+| Symptom or assumption | Cause | Resolution |
 | --- | --- | --- |
-| “44/65/87 là số bit của khóa” | Hiểu nhầm tên tham số | Nhớ `(k, ℓ) = (4,4)/(6,5)/(8,7)`; security categories là 2/3/5 |
-| Sinh khóa bằng `initialize(44)` | Truyền nhầm tên bộ tham số thành keysize integer | Dùng `NamedParameterSpec.ML_DSA_44` hoặc provider algorithm `"ML-DSA-44"` |
-| Mã luôn chạy ML-DSA-65 dù muốn 87 | Không `initialize` khi dùng `getInstance("ML-DSA")` trên SUN | Khởi tạo tường minh đúng parameter set |
-| Chữ ký ML-DSA-44 dài 2.420 B bị coi là sai vì vượt public key 1.312 B | Nhầm mục đích/kích thước | Bảng FIPS 204: chữ ký lớn hơn public key là bình thường |
-| `getEncoded().length` của public key không bằng 1.952 B | Đo độ dài `SubjectPublicKeyInfo` thay vì raw FIPS | Phân biệt DER X.509 wrapper và raw public key |
-| Private key `getEncoded()` không bằng 4.032 B | PKCS#8 có metadata và có thể biểu diễn seed | Không ép kích thước raw expanded key lên encoding JCA |
-| `NoSuchAlgorithmException` | Runtime trước Java 24, JVM/provider không hỗ trợ hoặc tên thuật toán sai | Kiểm tra `java --version`, provider, `KeyPairGenerator/Signature.getInstance` và Standard Names |
-| `InvalidAlgorithmParameterException` | Provider không chấp nhận bộ tham số hoặc `initialize` sai | Dùng `NamedParameterSpec` chuẩn và provider hỗ trợ ML-DSA |
-| `InvalidKeyException` khi `initSign`/`initVerify` | Nhầm key type/bộ tham số hoặc provider không hỗ trợ encoding | Dùng private key để ký, public key để xác minh; cùng parameter set và provider tương thích |
-| `verify()==false` | Message bytes khác, signature bị thay đổi hoặc dùng sai public key | Kiểm tra encoding/canonicalization/payload và key registry; không “bỏ qua verify” |
-| `verify()==true` với public key lấy từ request nhưng vẫn có giả mạo | Public key chưa có trust anchor | Xác minh certificate/fingerprint/key ID ngoài phép toán chữ ký |
-| Ký một SHA-256 digest rồi gọi là HashML-DSA | Nhầm prehash application code với biến thể FIPS 204 | Dùng giao thức và API hỗ trợ variant chính xác |
-| Dùng `Signature.getInstance("ML-DSA")` mà framework JWT từ chối | JCA algorithm support khác JOSE/JWS provider support | Triển khai theo RFC 9964 và kiểm thử end-to-end |
-| Gặp certificate unknown signature algorithm | Consumer PKIX chưa hỗ trợ OID của ML-DSA | Đối chiếu RFC 9881 và khả năng của CA/SDK/trust store |
-| Cần FIPS-certified module nên cho rằng JDK có ML-DSA là đủ | Nhầm tiêu chuẩn thuật toán với chứng nhận module | Kiểm tra FIPS 140 validation của cryptographic provider/HSM thực sự |
+| "44/65/87 are key bit sizes" | Misunderstanding parameter names | Remember `(k, ℓ) = (4,4)/(6,5)/(8,7)`; security categories are 2/3/5 |
+| Generating keys with `initialize(44)` | Passing parameter-set number as integer keysize | Use `NamedParameterSpec.ML_DSA_44` or provider algorithm `"ML-DSA-44"` |
+| Code always runs ML-DSA-65 despite wanting 87 | Not calling `initialize` when using `getInstance("ML-DSA")` on SUN | Explicitly initialize with the exact parameter set |
+| Treating a 2,420 B ML-DSA-44 signature as wrong because it exceeds the 1,312 B public key | Confusing purposes/sizes | Per FIPS 204 table: signatures being larger than public keys is normal |
+| Public key `getEncoded().length` is not 1,952 B | Measuring `SubjectPublicKeyInfo` instead of raw FIPS | Distinguish the DER X.509 wrapper from the raw public key |
+| Private key `getEncoded()` is not 4,032 B | PKCS#8 carries metadata and may encode a seed | Do not enforce raw expanded key size on JCA encodings |
+| `NoSuchAlgorithmException` | Pre-Java 24 runtime, unsupported JVM/provider, or wrong algorithm name | Check `java --version`, providers, `KeyPairGenerator/Signature.getInstance`, and Standard Names |
+| `InvalidAlgorithmParameterException` | Provider rejects parameter set or invalid `initialize` call | Use standard `NamedParameterSpec` and an ML-DSA-capable provider |
+| `InvalidKeyException` on `initSign`/`initVerify` | Wrong key type/parameter set or unsupported encoding in provider | Use private key to sign, public key to verify; matching parameter set and compatible provider |
+| `verify()==false` | Different message bytes, altered signature, or wrong public key | Check byte-level encoding, canonicalization, payload, and key registry; never "skip verify" |
+| `verify()==true` with a request-supplied public key yet spoofing succeeds | Public key lacks a trust anchor | Verify certificate/fingerprint/key ID outside the signature operation |
+| Signing a SHA-256 digest and calling it HashML-DSA | Confusing application prehashing with the FIPS 204 variant | Use the protocol and API supporting the exact variant |
+| `Signature.getInstance("ML-DSA")` works but JWT framework rejects it | JCA algorithm support differs from JOSE/JWS provider support | Implement per RFC 9964 and test end-to-end |
+| Encountering certificate unknown signature algorithm | PKIX consumer does not yet support ML-DSA OIDs | Check RFC 9881 and CA/SDK/trust-store capabilities |
+| Needing a FIPS-certified module and assuming JDK ML-DSA suffices | Confusing algorithm standard with module validation | Verify FIPS 140 validation of the actual cryptographic provider/HSM |
 
-## 12. Chiến lược benchmark và triển khai
+## 12. Benchmarking and rollout strategy
 
-### 12.1. Đo đúng chi phí từng bộ
+### 12.1. Measuring each set's cost accurately
 
-Một bài benchmark đầy đủ cần giữ nguyên payload và environment giữa ba bộ:
+A thorough benchmark must keep payload and environment identical across the three sets:
 
-| Metric | Vì sao phải đo |
+| Metric | Why measure it |
 | --- | --- |
-| `KeyPairGenerator.generateKeyPair()` latency | Tạo khóa có thể xảy ra lúc boot/rotate, khác tần suất của ký message |
-| `Signature.sign()` throughput/P95 | Ảnh hưởng signer service, CI signing, CA/HSM |
-| `Signature.verify()` throughput/P95 | Gateway và clients có thể verify nhiều hơn sign |
-| Signature bytes + envelope bytes | Ảnh hưởng bandwidth/size limit của JOSE, COSE, X.509, message queues |
-| Peak heap/RSS, allocations, CPU | Quan trọng với embedded, edge gateways và high-concurrency servers |
-| Cross-provider verification | Dữ liệu có chạy được giữa JDK, OpenSSL, HSM và services khác không |
-| Certificate/JWT/key rotation behavior | Đổi bộ tham số có cần rollout schema/key IDs/cert chain và clients? |
+| `KeyPairGenerator.generateKeyPair()` latency | Key generation may occur at boot/rotation, unlike message-signing frequency |
+| `Signature.sign()` throughput/P95 | Affects signer services, CI signing, CA/HSM |
+| `Signature.verify()` throughput/P95 | Gateways and clients may verify far more often than sign |
+| Signature bytes + envelope bytes | Affects bandwidth/size limits of JOSE, COSE, X.509, message queues |
+| Peak heap/RSS, allocations, CPU | Critical for embedded systems, edge gateways, and high-concurrency servers |
+| Cross-provider verification | Whether data works across JDK, OpenSSL, HSM, and other services |
+| Certificate/JWT/key rotation behavior | Whether changing parameter sets requires rolling out schemas/key IDs/cert chains and clients |
 
-Chạy **mỗi phương án cùng JDK/vendor/build và hardware**, warmup JIT, sử dụng cùng message bytes, số lượng kiểm thử đủ lớn, lặp nhiều lần và báo median/percentiles. Đừng coi thời gian chạy ví dụ `MldsaParameterSets24` là số liệu benchmark: chương trình đó chủ yếu là bài kiểm tra chức năng.
+Run **each option on the same JDK/vendor/build and hardware**, warm up the JIT, use the same message bytes, execute a sufficiently large sample size across multiple iterations, and report median/percentiles. Do not treat runtime numbers from `MldsaParameterSets24` as benchmark metrics: that program is primarily a functional check.
 
-### 12.2. Chuyển từ RSA/ECDSA/Dilithium cũ sang ML-DSA
+### 12.2. Migrating from RSA/ECDSA/legacy Dilithium to ML-DSA
 
-Một lộ trình triển khai có thể là:
+A practical rollout sequence:
 
-1. **Inventory**: các trường thuật toán trong DB, TLS certificates, JWT headers, firmware manifests, HSM, ca/clients và SDKs.
-2. **Chọn profile**: category 2/3/5 theo policy và giao thức; viết rõ `"ML-DSA-44"`, `"ML-DSA-65"` hoặc `"ML-DSA-87"` trong policy.
-3. **Hỗ trợ verify trước** ở các consumers, cập nhật trust store/JWK/COSE libraries/certificate parsers, benchmark các giới hạn payload.
-4. **Thử nghiệm ký** trên một môi trường cô lập; xác minh từ Java và provider độc lập theo FIPS 204 + RFC phù hợp.
-5. **Phân phối public keys/certificates có xác thực**, quản trị private keys và cập nhật key IDs/version; xây dựng khả năng cùng tồn tại nhiều thuật toán trong giai đoạn chuyển tiếp nếu policy cho phép.
-6. **Canary**, giám sát `NoSuchAlgorithmException`, `InvalidKeyException`, `verify(false)`, latency, kích thước bản tin và tỷ lệ client thất bại; rollout có điều kiện.
-7. **Ngừng thuật toán cũ theo lộ trình** đã phê duyệt, không “hạ xuống verify-all/accept-any-key” để giữ khả năng tương thích.
+1. **Inventory**: algorithm fields in DBs, TLS certificates, JWT headers, firmware manifests, HSMs, CAs/clients, and SDKs.
+2. **Choose profile**: category 2/3/5 per policy and protocol; explicitly specify `"ML-DSA-44"`, `"ML-DSA-65"`, or `"ML-DSA-87"` in policy.
+3. **Add verification support first** on consumers, update trust stores/JWK/COSE libraries/certificate parsers, and benchmark payload limits.
+4. **Pilot signing** in an isolated environment; verify from Java and an independent provider against FIPS 204 + relevant RFCs.
+5. **Distribute authenticated public keys/certificates**, manage private keys, and update key IDs/versions; support controlled multi-algorithm coexistence during transition if policy allows.
+6. **Canary**, monitor `NoSuchAlgorithmException`, `InvalidKeyException`, `verify(false)`, latency, message size, and client failure rate; gate broader rollout.
+7. **Deprecate legacy algorithms on an approved schedule**, without "downgrading to verify-all/accept-any-key" to preserve compatibility.
 
-Không sử dụng `--enable-preview` chỉ để dùng ML-DSA trên Java 24; nó vốn là khả năng chính thức. Khi nâng lên Java 25–27, **API JCA cơ bản và ba parameter-set names vẫn áp dụng**, nhưng phải kiểm thử provider, certificate ecosystem và giao thức thực tế.
+Do not pass `--enable-preview` just to use ML-DSA on Java 24; it is already a standard capability. When upgrading to Java 25–27, **the core JCA APIs and three parameter-set names still apply**, though you must test providers, certificate ecosystems, and real protocols.
 
-## 13. Checklist lựa chọn bộ tham số
+## 13. Parameter-set selection checklist
 
-1. **Ghi yêu cầu NIST category**: 2, 3 hay 5 — không chọn theo “số bit 44/65/87”.
-2. **Đối chiếu FIPS 204**: public keys 1.312/1.952/2.592 B; expanded private keys 2.560/4.032/4.896 B; signatures 2.420/3.309/4.627 B.
-3. **Phân biệt raw với key encoding**: `getEncoded()` là X.509/PKCS#8/format provider và không tự có kích thước raw.
-4. **Chọn tường minh `NamedParameterSpec`** ở `KeyPairGenerator`; không dựa vào default SUN là ML-DSA-65.
-5. **Sử dụng `Signature` đúng byte payload**; không thêm `MessageDigest` phía trước rồi gọi là FIPS HashML-DSA.
-6. **Thử test thành công và thất bại**: message gốc, message bị sửa, wrong key, wrong algorithm/parameter set.
-7. **Đảm bảo trust**: public key/certificate đã được xác thực; `verify()==true` một mình không xác thực danh tính.
-8. **Đánh giá size/performance**: signed JWT/COSE, PKIX/certificate chains, network, storage và verify capacity.
-9. **Bảo vệ private key và seed**: key lifecycle, KMS/HSM, rotation/revocation, không log hoặc export không cần thiết.
-10. **Kiểm tra interoperability**: FIPS 204 vs Dilithium tiền chuẩn hóa, RFC 9881 và RFC 9964 theo đúng use case.
-11. **Kiểm tra provider & compliance**: JDK 24+ thực sự có ML-DSA, chính sách FIPS 140 nếu tổ chức yêu cầu.
-12. **Thiết kế upgrade**: phát hành thuật toán/parameter-set ID cùng chữ ký và kiểm thử nhiều JDK/providers.
+1. **State the NIST category requirement**: 2, 3, or 5 — do not choose by "44/65/87 bits."
+2. **Verify against FIPS 204**: public keys 1,312/1,952/2,592 B; expanded private keys 2,560/4,032/4,896 B; signatures 2,420/3,309/4,627 B.
+3. **Distinguish raw from key encoding**: `getEncoded()` is X.509/PKCS#8/provider format and does not automatically equal raw size.
+4. **Set `NamedParameterSpec` explicitly** on `KeyPairGenerator`; do not rely on SUN's ML-DSA-65 default.
+5. **Use `Signature` on the exact payload bytes**; do not prepend `MessageDigest` and call it FIPS HashML-DSA.
+6. **Run positive and negative tests**: original message, modified message, wrong key, wrong algorithm/parameter set.
+7. **Ensure trust**: public key/certificate is authenticated; `verify()==true` alone does not authenticate identity.
+8. **Evaluate size/performance**: signed JWT/COSE, PKIX/certificate chains, network, storage, and verification capacity.
+9. **Protect private keys and seeds**: key lifecycle, KMS/HSM, rotation/revocation, no unnecessary logging or export.
+10. **Verify interoperability**: FIPS 204 vs. pre-standard Dilithium, RFC 9881, and RFC 9964 per use case.
+11. **Check provider & compliance**: JDK 24+ actually includes ML-DSA, plus FIPS 140 policy if required by your organization.
+12. **Plan for upgrades**: publish algorithm/parameter-set IDs alongside signatures and test across JDKs/providers.
 
-## 14. Tài liệu chính thức và tiêu chuẩn hiện hành
+## 14. Official documentation and current standards
 
-1. [NIST FIPS 204 — Module-Lattice-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/204/final) và [PDF FIPS 204](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf): **bảng 1** `(k,ℓ)`, mức category, **bảng 2** kích thước raw key/signature. Trang NIST có ghi **errata 31/07/2026** cần theo dõi khi triển khai theo đặc tả.
-2. [OpenJDK — JEP 497: Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497): tích hợp ML-DSA **chính thức từ Java 24**.
-3. [Oracle JDK 24 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): tên `ML-DSA`, `ML-DSA-44/65/87` cho `KeyPairGenerator`, `KeyFactory`, `Signature`.
-4. [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): các hằng `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87` có từ JDK 24.
-5. [Oracle JDK 24 — SUN Provider](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): implementations ML-DSA cho `KeyFactory`/`KeyPairGenerator`/`Signature` và **default ML-DSA-65**.
-6. [Oracle Java 24 — Signature Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Signature.html) và [KeyPairGenerator Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyPairGenerator.html): vòng đời `initSign/update/sign`, `initVerify/update/verify`, khởi tạo param.
-7. [Oracle JDK 27 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/27/docs/specs/security/standard-names.html): kiểm chứng ba bộ ML-DSA vẫn là tên chuẩn trên JDK mới.
-8. [IETF RFC 9881 — ML-DSA in X.509 PKI](https://www.rfc-editor.org/rfc/rfc9881.html), **10/2025**: OID, `AlgorithmIdentifier`, key/cert encoding và profile PKIX.
-9. [IETF RFC 9964 — ML-DSA for JOSE and COSE](https://www.rfc-editor.org/rfc/rfc9964.html), **05/2026**: algorithm/key IDs và quy tắc sử dụng chữ ký ML-DSA trong JWT/JWS, CBOR/COSE.
-10. [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/): ví dụ chính thức `KeyPairGenerator.getInstance("ML-DSA")`, `NamedParameterSpec.ML_DSA_65` và `Signature.getInstance("ML-DSA")`.
+1. [NIST FIPS 204 — Module-Lattice-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/204/final) and [FIPS 204 PDF](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf): **Table 1** `(k,ℓ)`, categories, and **Table 2** raw key/signature sizes. The NIST page lists **July 31, 2026 errata** to track when implementing to the specification.
+2. [OpenJDK — JEP 497: Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497): ML-DSA integrated **officially in Java 24**.
+3. [Oracle JDK 24 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): names `ML-DSA`, `ML-DSA-44/65/87` for `KeyPairGenerator`, `KeyFactory`, and `Signature`.
+4. [Oracle JDK 24 — NamedParameterSpec](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): constants `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87` available since JDK 24.
+5. [Oracle JDK 24 — SUN Provider](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): ML-DSA implementations for `KeyFactory`/`KeyPairGenerator`/`Signature` and **ML-DSA-65 default**.
+6. [Oracle Java 24 — Signature Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Signature.html) and [KeyPairGenerator Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyPairGenerator.html): `initSign/update/sign`, `initVerify/update/verify` lifecycles, parameter initialization.
+7. [Oracle JDK 27 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/27/docs/specs/security/standard-names.html): verifies the three ML-DSA sets remain standard names on newer JDKs.
+8. [IETF RFC 9881 — ML-DSA in X.509 PKI](https://www.rfc-editor.org/rfc/rfc9881.html), **10/2025**: OIDs, `AlgorithmIdentifier`, key/certificate encoding, and PKIX profile.
+9. [IETF RFC 9964 — ML-DSA for JOSE and COSE](https://www.rfc-editor.org/rfc/rfc9964.html), **05/2026**: algorithm/key IDs and usage rules for ML-DSA signatures in JWT/JWS and CBOR/COSE.
+10. [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/): official example of `KeyPairGenerator.getInstance("ML-DSA")`, `NamedParameterSpec.ML_DSA_65`, and `Signature.getInstance("ML-DSA")`.

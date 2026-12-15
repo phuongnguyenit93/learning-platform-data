@@ -1,23 +1,23 @@
-# Thay thế tập cấu hình qua `RecordingStream.setSettings(Map<String,String>)` (Java 14+)
+# Replacing Configuration via `RecordingStream.setSettings(Map<String,String>)` (Java 14+)
 
-> Bài học thuộc nhóm `RecordingStream` của Java Flight Recorder (JFR). Trọng tâm là **`setSettings` thay thế trọn bộ settings**, không phải thêm hoặc chỉ sửa vài khóa; cách giữ các thiết lập cần thiết khi chuyển cấu hình ngay cả khi stream đang chạy. API có từ Java 14 và vẫn tồn tại trong Java SE 17/21/26; ví dụ biên dịch bằng JDK 17+ mà không dùng kỹ thuật legacy hay preview.
+> This lesson belongs to the Java Flight Recorder (JFR) `RecordingStream` group. The focus is that **`setSettings` replaces the entire set of settings**, rather than adding or modifying only a few keys; and how to preserve needed settings when switching configurations even while the stream is running. The API has existed since Java 14 and remains present in Java SE 17/21/26; the examples compile on JDK 17+ without legacy techniques or preview features.
 
-## 1. `RecordingStream` và settings điều khiển những gì?
+## 1. What Do `RecordingStream` and Settings Control?
 
-`jdk.jfr.consumer.RecordingStream` là API trong module `jdk.jfr`, cho phép ứng dụng **theo dõi sự kiện JFR từ chính JVM hiện tại** và nhận chúng qua callback `onEvent(...)`. Những sự kiện đó có thể là GC, CPU load, method profiling, monitor contention hoặc custom event do ứng dụng phát ra.
+`jdk.jfr.consumer.RecordingStream` is an API in the `jdk.jfr` module that lets an application **monitor JFR events from the current JVM** and receive them via `onEvent(...)` callbacks. Those events can be GC, CPU load, method profiling, monitor contention, or custom events emitted by the application.
 
-Có hai khía cạnh tách biệt cần nhớ:
+There are two separate aspects to remember:
 
-- **Recording settings** quyết định loại event nào được bật, tần suất ghi, threshold, stack trace và những tùy chọn được hỗ trợ riêng bởi từng event.
-- **Event handlers** đăng ký bằng `onEvent(...)` quyết định callback nào sẽ xử lý một event được stream phát ra. Việc đăng ký callback không đồng nghĩa tự động bật loại event đó.
+- **Recording settings** decide which event types are enabled, recording frequency, thresholds, stack traces, and options supported individually by each event.
+- **Event handlers** registered via `onEvent(...)` decide which callback processes an event emitted by the stream. Registering a callback does not automatically enable that event type.
 
-Mỗi setting của JFR được biểu diễn bằng **một cặp String–String** trong `Map<String,String>`. Tên setting có dạng:
+Each JFR setting is represented as **a String–String pair** in `Map<String,String>`. A setting name has the form:
 
 ```text
 <event-name>#<setting-name> = <setting-value>
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, String> settings = Map.of(
@@ -27,47 +27,47 @@ Map<String, String> settings = Map.of(
 );
 ```
 
-Đây là **snippet minh họa** cần `import java.util.Map;` và đặt trong phương thức. `jdk.CPULoad` và `jdk.JavaMonitorEnter` là các tên event JFR chuẩn có ở JDK thông dụng. Các setting như `enabled`, `period` và `threshold` chỉ nên áp dụng cho event hỗ trợ chúng; không phải event nào cũng có `period` hoặc `threshold`.
+This is an **illustrative snippet** requiring `import java.util.Map;` inside a method. `jdk.CPULoad` and `jdk.JavaMonitorEnter` are standard JFR event names present in common JDKs. Settings such as `enabled`, `period`, and `threshold` should only be applied to events that support them; not every event has `period` or `threshold`.
 
-**`Map` chứa các chuỗi cấu hình**, không phải danh sách callback, không phải danh sách tất cả event đã thu thập, và không phải cấu hình JVM toàn cục.
+**The `Map` holds configuration strings**, not a list of callbacks, not a list of all collected events, and not global JVM configuration.
 
-## 2. Hợp đồng chính xác của `setSettings`
+## 2. Exact Contract of `setSettings`
 
-Chữ ký API:
+API signature:
 
 ```java
 void setSettings(Map<String, String> settings)
 ```
 
-JavaDoc Oracle định nghĩa `setSettings` là **“Replaces all settings for this recording stream”** — nghĩa là thay **toàn bộ** settings của chính stream đó.
+Oracle's JavaDoc defines `setSettings` as **“Replaces all settings for this recording stream”** — meaning it replaces **all** settings of that stream itself.
 
-Điều này có hệ quả quan trọng:
+This has important consequences:
 
-1. Một lần gọi `stream.setSettings(newSettings)` thiết lập **tập setting mới** cho stream, thay vì chỉ ghi thêm cặp key–value vào tập cũ.
-2. Các **setting tường minh** có trong tập trước nhưng **vắng mặt trong map mới** không được tự động giữ lại.
-3. Nếu muốn giữ lại những setting đang cần, phải **tạo một map đầy đủ** bao gồm chúng rồi truyền cả map cho `setSettings`.
-4. Tập thay thế chỉ áp dụng cho **recording stream hiện tại**. Nó không đồng nghĩa sửa `Configuration` nguồn trên disk, không tái cấu hình tất cả recording khác và không thay callback `onEvent`.
-5. Không suy luận rằng **mọi event vắng mặt trong map mới đều chắc chắn bị disable**. Khi không có cấu hình tường minh, trạng thái hiệu dụng còn tùy default và đặc tả setting của event/JFR. Điều chắc chắn từ hợp đồng API là **các entry cũ không được tự động merge**.
+1. A call to `stream.setSettings(newSettings)` establishes a **new settings set** for the stream, rather than appending key–value pairs to the old set.
+2. **Explicit settings** present in the previous set yet **absent from the new map** are not automatically preserved.
+3. If you want to keep needed settings, you must **build a complete map** including them and pass the entire map to `setSettings`.
+4. The replacement set applies only to the **current recording stream**. It does not modify the source `Configuration` on disk, does not reconfigure other recordings, and does not change `onEvent` callbacks.
+5. Do not infer that **every event absent from the new map is necessarily disabled**. When no explicit configuration is present, the effective state still depends on event/JFR defaults and setting specs. What is guaranteed by the API contract is that **old entries are not automatically merged**.
 
-### Trước và sau: minh họa map
+### Before and After: Map Illustration
 
 ```text
-Lần 1:
+Call 1:
   jdk.CPULoad#enabled    = true
   jdk.CPULoad#period     = 1 s
 
-Lần 2:
+Call 2:
   jdk.JavaMonitorEnter#enabled   = true
   jdk.JavaMonitorEnter#threshold = 0 ms
 
-Sau lần 2, map cũ không được trộn vào map mới.
+After Call 2, the old map is not merged into the new map.
 ```
 
-Không hiểu lần 2 là `putAll` vào map lần 1. `setSettings` không có tham số thể hiện “merge” hay “patch”; chữ ký và tài liệu chỉ mô tả **replacement**.
+Do not think Call 2 acts like `putAll` into Call 1's map. `setSettings` has no parameter indicating “merge” or “patch”; the signature and documentation describe **replacement** only.
 
-## 3. Cách viết code: replace toàn bộ versus đổi một setting
+## 3. Coding Patterns: Replacing Everything vs. Changing One Setting
 
-### 3.1. Muốn **thay hoàn toàn**: dùng `setSettings`
+### 3.1. Wanting a **Complete Replacement**: Use `setSettings`
 
 ```java
 stream.setSettings(Map.of(
@@ -75,20 +75,20 @@ stream.setSettings(Map.of(
     "jdk.CPULoad#period", "1 s"
 ));
 
-// Sau này chuyển sang tập setting khác:
+// Later, switch to a different settings set:
 stream.setSettings(Map.of(
     "jdk.JavaMonitorEnter#enabled", "true",
     "jdk.JavaMonitorEnter#threshold", "0 ms"
 ));
 ```
 
-Đây là snippet trong phương thức đã có biến `RecordingStream stream`. Lần hai **không kế thừa** entry `jdk.CPULoad#period` của lần một. Dù entry ở map ban đầu là `enabled=true`, không nên mặc định tính năng CPULoad tiếp tục bật theo setting cũ sau khi thay tập.
+This is a snippet inside a method that already has a `RecordingStream stream` variable. The second call **does not inherit** the `jdk.CPULoad#period` entry from the first call. Even though the initial map had `enabled=true`, you should not assume CPULoad remains enabled under the old setting after replacing the set.
 
-**Không dùng `setSettings` như API “đổi riêng một khóa”** nếu mục đích là giữ nguyên mọi tùy chọn hiện tại.
+**Do not use `setSettings` as a “change a single key” API** if your goal is to preserve all current options.
 
-### 3.2. Muốn điều chỉnh một event trong stream: `enable`/`disable`
+### 3.2. Wanting to Adjust One Event in the Stream: `enable`/`disable`
 
-`RecordingStream` còn có phương thức chuyên dụng để thay đổi điều khiển event:
+`RecordingStream` also provides dedicated methods to change event controls:
 
 ```java
 stream.enable("jdk.CPULoad")
@@ -96,13 +96,13 @@ stream.enable("jdk.CPULoad")
 stream.disable("jdk.JavaMonitorEnter");
 ```
 
-`enable` trả về `EventSettings` để tiếp tục cấu hình các thuộc tính được event hỗ trợ; `disable` cũng là API chuyên dụng. Đây là cách dễ đọc để cấu hình có mục tiêu **một event** mà không phải tự xây map đầy đủ. **Không chạy `setSettings` với map nhỏ ngay sau đó rồi nghĩ rằng toàn bộ thiết lập tạo bởi `enable` được giữ lại.**
+`enable` returns `EventSettings` to further configure properties supported by the event; `disable` is also a dedicated API. This is a readable way to make targeted settings for **one event** without manually building a full map. **Do not call `setSettings` with a small map right afterward expecting all settings created by `enable` to survive.**
 
-Các callback như `stream.onEvent("jdk.CPULoad", event -> {...})` là mặt xử lý dữ liệu của stream; việc gọi `disable` hay `setSettings` không có nghĩa tự hủy đăng ký listener đó.
+Callbacks such as `stream.onEvent("jdk.CPULoad", event -> {...})` belong to the stream's data-handling side; calling `disable` or `setSettings` does not automatically unregister that listener.
 
-### 3.3. Muốn “gộp thay đổi” nhưng chỉ có API replacement
+### 3.3. Wanting to “Merge Changes” When Only a Replacement API Exists
 
-Vì `RecordingStream` không cung cấp một getter công khai tên `getSettings()` để lấy lại toàn bộ settings đang áp dụng, ứng dụng nên **giữ một bản map cấu hình mà chính nó quản lý**:
+Because `RecordingStream` does not expose a public getter named `getSettings()` to retrieve all currently active settings, the application should **maintain a configuration map that it manages itself**:
 
 ```java
 import java.util.HashMap;
@@ -113,23 +113,23 @@ current.put("jdk.CPULoad#enabled", "true");
 current.put("jdk.CPULoad#period", "1 s");
 stream.setSettings(current);
 
-// Tạo bản trạng thái mong muốn mới:
+// Create a new desired-state copy:
 Map<String, String> next = new HashMap<>(current);
 next.put("jdk.CPULoad#period", "2 s");
 next.put("jdk.JavaMonitorEnter#enabled", "true");
 
-// Gọi lại bằng TOÀN BỘ map, không chỉ các khóa vừa thay:
+// Call again with the ENTIRE map, not just the changed keys:
 stream.setSettings(next);
 current = next;
 ```
 
-Đây là **snippet trình bày thuật toán**: các import nằm ở đầu tệp, các câu lệnh phải ở một phương thức có biến `stream`. Nếu cần cấu hình bất biến giữa nhiều thread, hãy lưu snapshot bằng `Map.copyOf(next)` (chỉ khi không có null key/value) và đồng bộ thao tác cập nhật trạng thái/áp dụng theo chiến lược của ứng dụng.
+This is an **algorithmic snippet**: imports belong at the top of the file, and statements must sit inside a method with variable `stream`. If you need an immutable configuration across threads, store a snapshot via `Map.copyOf(next)` (only when there are no null keys/values) and synchronize state updates/applications according to your application's strategy.
 
-**Phân biệt quan trọng:** sử dụng `new HashMap<>(current)` tạo một map Java mới và `put` các thay đổi; còn **`setSettings` vẫn là replacement**. Việc merge xảy ra ở **mã của bạn trước lời gọi**, không phải bên trong API `RecordingStream`.
+**Important distinction:** using `new HashMap<>(current)` creates a new Java map and `put`s changes; **`setSettings` itself is still a replacement**. Merging happens in **your code before the call**, not inside the `RecordingStream` API.
 
-## 4. Chuyển giữa các cấu hình JFR `default` và `profile`
+## 4. Switching Between JFR `default` and `profile` Configurations
 
-`jdk.jfr.Configuration` đại diện một cấu hình JFR có tên và settings. JDK thường cung cấp các cấu hình chuẩn `default` và `profile`, vốn khác nhau về số lượng, chi phí và loại dữ liệu quan sát. Có thể đọc settings bằng `Configuration.getSettings()`:
+`jdk.jfr.Configuration` represents a named JFR configuration with settings. JDKs typically ship standard `default` and `profile` configurations, which differ in volume, overhead, and types of observed data. Settings can be read via `Configuration.getSettings()`:
 
 ```java
 import jdk.jfr.Configuration;
@@ -140,7 +140,7 @@ Configuration profileConfig = Configuration.getConfiguration("profile");
 
 try (RecordingStream stream = new RecordingStream(defaultConfig)) {
     stream.onEvent("jdk.CPULoad", event -> {
-        // Xử lý event với API RecordedEvent theo nhu cầu.
+        // Process event with RecordedEvent API as needed.
     });
     stream.startAsync();
     Thread.sleep(1_000);
@@ -149,15 +149,15 @@ try (RecordingStream stream = new RecordingStream(defaultConfig)) {
 }
 ```
 
-Đây là **snippet nằm trong phương thức có `throws Exception` hoặc xử lý `IOException`, `ParseException`, `InterruptedException`**; chương trình hoàn chỉnh độc lập có ở mục 7.
+This is a **snippet inside a method with `throws Exception` or handling `IOException`, `ParseException`, `InterruptedException`**; a complete standalone program appears in Section 7.
 
-- Constructor `RecordingStream(defaultConfig)` khởi tạo stream với settings của profile `default`.
-- `startAsync()` khởi chạy xử lý bất đồng bộ để code điều khiển tiếp tục chạy trên thread gọi.
-- `setSettings(profileConfig.getSettings())` **thay toàn bộ** tập settings của stream đang hoạt động bằng tập `profile`; không cần đóng rồi tạo stream mới để chuyển profile.
-- `Thread.sleep(...)` trong snippet chỉ giữ chương trình sống để quan sát chuyển đổi, **không phải cơ chế đồng bộ bảo đảm mọi event đã được tiêu thụ**.
-- `try-with-resources` tự `close()` để giải phóng tài nguyên JFR sau đoạn thí nghiệm.
+- The `RecordingStream(defaultConfig)` constructor initializes the stream with the `default` profile's settings.
+- `startAsync()` starts asynchronous processing so control code continues running on the calling thread.
+- `setSettings(profileConfig.getSettings())` **replaces the entire** settings set of the active stream with the `profile` set; there is no need to close and recreate the stream to switch profiles.
+- `Thread.sleep(...)` in the snippet only keeps the program alive to observe the switch; it is **not a synchronization mechanism guaranteeing all events were consumed**.
+- `try-with-resources` automatically calls `close()` to free JFR resources after the experiment.
 
-**Có thể sửa một profile chuẩn trước khi áp dụng** bằng cách sao chép settings sang `HashMap`:
+**You can modify a standard profile before applying it** by copying settings into a `HashMap`:
 
 ```java
 Map<String, String> profileWithExtra =
@@ -166,48 +166,48 @@ profileWithExtra.put("jdk.CPULoad#enabled", "true");
 stream.setSettings(profileWithExtra);
 ```
 
-`Configuration.getSettings()` trả settings của profile; việc sửa riêng đối tượng Map nhận được **không làm đổi cấu hình `Configuration`**. Tạo bản sao bằng `HashMap` làm ý đồ rõ ràng và tránh giả định map nguồn có thể chỉnh sửa.
+`Configuration.getSettings()` returns the profile's settings; modifying the returned Map object alone **does not alter the `Configuration` object**. Creating a copy with `HashMap` makes intent clear and avoids assuming the source map is mutable.
 
-### Không nhầm JFR profile với setting duy nhất
+### Do Not Confuse a JFR Profile with a Single Setting
 
-Một map chỉ có `"jdk.CPULoad#enabled"` **không tương đương** preset `default` hoặc `profile`, vốn gồm nhiều entry cho nhiều sự kiện. Nếu cần giữ tất cả settings preset và chỉ sửa một điều kiện, hãy bắt đầu từ `getSettings()` của preset rồi bổ sung entry trước khi gọi `setSettings`.
+A map containing only `"jdk.CPULoad#enabled"` **is not equivalent** to the `default` or `profile` presets, which contain many entries for many events. If you need to keep all preset settings and tweak only one condition, start from the preset's `getSettings()` and add/modify entries before calling `setSettings`.
 
-**Không gọi `setSettings(Map.of())` để “khôi phục mặc định”.** Hợp đồng là thay tập settings bằng map rỗng; nó không hứa nạp lại `default.jfc`. Muốn quay về preset, hãy gọi `setSettings(defaultConfig.getSettings())`.
+**Do not call `setSettings(Map.of())` to “restore defaults”.** The contract is to replace the settings set with an empty map; it does not promise to reload `default.jfc`. To return to the preset, explicitly call `setSettings(defaultConfig.getSettings())`.
 
-## 5. Chi tiết về khóa và giá trị trong `Map<String,String>`
+## 5. Details on Keys and Values in `Map<String,String>`
 
-| Thành phần | Ý nghĩa / ví dụ | Lưu ý |
-|---|---|---|
-| `jdk.CPULoad` | Tên event JFR | Nên dùng tên thật được JFR hỗ trợ; với custom event có thể đặt bằng `@Name` |
-| `#enabled` | Bật/tắt event, ví dụ `"true"`, `"false"` | Là một setting, không phải lời gọi handler |
-| `#period` | Chu kỳ sample, ví dụ `"1 s"` | Chỉ dùng với event có setting period |
-| `#threshold` | Ngưỡng thời lượng, ví dụ `"0 ms"` | Phù hợp với event hỗ trợ threshold |
-| `#stackTrace` | Có thu thập stack trace hay không | Có thể tăng dung lượng và overhead |
-| `Map<String,String>` | Các khóa/giá trị dạng String | `setSettings` yêu cầu argument map **không được null** |
+| Component | Meaning / Example | Notes |
+| --- | --- | --- |
+| `jdk.CPULoad` | JFR event name | Use a real JFR-supported name; custom events can set it with `@Name` |
+| `#enabled` | Enable/disable event, e.g. `"true"`, `"false"` | A setting, not a handler call |
+| `#period` | Sampling period, e.g. `"1 s"` | Use only with events that have a period setting |
+| `#threshold` | Duration threshold, e.g. `"0 ms"` | Fits events supporting threshold |
+| `#stackTrace` | Whether to collect stack traces | Can increase storage and overhead |
+| `Map<String,String>` | String keys/values | `setSettings` requires a **non-null** map argument |
 
-Có thể tìm chính xác tên event và settings hỗ trợ bằng `jdk.jfr.FlightRecorder.getFlightRecorder().getEventTypes()` và `EventType.getSettingDescriptors()` khi cần cấu hình động; với tên trùng giữa class loaders, API `enable(Class)` hoặc ID của event có thể tránh nhập nhằng.
+You can discover exact event names and supported settings via `jdk.jfr.FlightRecorder.getFlightRecorder().getEventTypes()` and `EventType.getSettingDescriptors()` when dynamic configuration is needed; for duplicate names across class loaders, the `enable(Class)` API or event IDs can avoid ambiguity.
 
-**Không tự chế đặt tất cả mọi setting cho một event** rồi trông đợi chúng luôn có hiệu lực. Một event như `jdk.CPULoad` có thể hỗ trợ `period` trong khi event khác chủ yếu có `threshold`. Khi triển khai, kiểm tra trên **JDK thực tế** và dùng cấu hình JFR có sẵn hoặc `EventSettings` để giảm lỗi nhập tên.
+**Do not invent arbitrary settings for an event** and expect them to always take effect. An event like `jdk.CPULoad` may support `period` while another mainly has `threshold`. When implementing, verify on the **actual JDK** and use existing JFR configurations or `EventSettings` to minimize typos.
 
-`Map` được truyền vào là một tập settings, **không phải** một command “upsert”. JavaDoc yêu cầu `settings != null`; không gọi `setSettings(null)`. Các key/value nên là chuỗi hợp lệ theo mô tả JFR (đơn vị thời gian, giá trị boolean, tên event và setting), và tránh truyền dữ liệu người dùng không kiểm soát vào cấu hình profiling.
+The passed `Map` is a settings set, **not** an “upsert” command. JavaDoc requires `settings != null`; never call `setSettings(null)`. Keys/values should be valid strings per JFR descriptors (time units, boolean values, event and setting names), and avoid passing untrusted user data into profiling configuration.
 
-## 6. Thay settings trong lúc stream chạy: tác dụng và giới hạn
+## 6. Changing Settings While the Stream Is Running: Effects and Limits
 
-Oracle minh họa chuyển `default` sang `profile` **sau `startAsync()`**, nên việc cập nhật settings ngay khi stream đang chạy là tình huống API hỗ trợ.
+Oracle demonstrates switching `default` to `profile` **after `startAsync()`**, so updating settings while a stream is running is a supported scenario.
 
-Tuy vậy, phải phân biệt **thay đổi cấu hình recording** với **thời điểm event đến callback**:
+However, you must distinguish **changing recording configuration** from **when events reach callbacks**:
 
-1. `setSettings` thay thế các thiết lập để ghi sự kiện; các sự kiện mới có thể được sản xuất theo cấu hình mới.
-2. JFR ghi vào buffer và chuyển dữ liệu tới stream theo cơ chế bất đồng bộ. Callback `onEvent` có thể còn nhận những event **đã được ghi trước lúc chuyển cấu hình**.
-3. Không đảm bảo gọi `setSettings` xong thì mọi callback được gọi ngay sau đó chỉ thuộc “pha mới”, hoặc có đúng một số event xác định trong vài trăm ms.
-4. Nếu cần phân tách giai đoạn đo chính xác, ứng dụng phải thiết kế cơ chế nhận diện thời gian/phase thích hợp và đồng bộ theo hợp đồng có thể kiểm chứng, không dùng mỗi `Thread.sleep` làm “barrier”.
-5. Profile `profile` có thể thu thập nhiều dữ liệu và tăng overhead so với `default`; phải cân nhắc tài nguyên CPU, buffer, lưu trữ, tần suất sự kiện và bảo mật khi bật profiling sâu trong production.
+1. `setSettings` replaces the settings for recording events; new events can then be produced under the new configuration.
+2. JFR writes into buffers and transfers data to the stream asynchronously. The `onEvent` callback can still receive events **recorded before the configuration switch**.
+3. There is no guarantee that once `setSettings` returns, every subsequent callback belongs strictly to the “new phase”, or that an exact number of events arrives within a few hundred milliseconds.
+4. If precise measurement phase separation is needed, the application must design appropriate timestamp/phase identification and verifiable synchronization contracts, rather than using `Thread.sleep` alone as a “barrier”.
+5. The `profile` configuration can collect significantly more data and increase overhead compared to `default`; consider CPU, buffers, storage, event frequency, and security when enabling deep profiling in production.
 
-`setSettings` **không đổi** callbacks đăng ký trước đó qua `onEvent` và không tự đóng stream. Dùng `close()` hoặc `try-with-resources` đúng vòng đời. Ngược lại, việc không thấy event sau khi đổi cấu hình **không chứng minh** listener đã bị xóa; có thể event không được enabled, chưa phát sinh, hoặc chưa flush ra stream.
+`setSettings` **does not change** callbacks previously registered via `onEvent` and does not close the stream. Follow the proper `close()` or `try-with-resources` lifecycle. Conversely, seeing no events after a configuration change **does not prove** the listener was removed; the event may simply be disabled, not have occurred, or not have flushed to the stream yet.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh, kết quả xác định và đã kiểm chứng
+## 7. Complete, Deterministic, Verified Java 17+ Example
 
-Tệp **`RecordingStreamSettingsDemo.java`** sau chạy trên HotSpot OpenJDK 24 và dùng API chuẩn hiện đại. Chương trình tạo hai tập settings không giao nhau, gọi `setSettings` hai lần **trên cùng một stream**, và in **các key từ map do ứng dụng truyền vào** để tránh nhầm chúng với số lượng event JFR đến bất đồng bộ.
+The following **`RecordingStreamSettingsDemo.java`** runs on HotSpot OpenJDK 24 and uses standard modern APIs. The program builds two disjoint settings sets, calls `setSettings` twice **on the same stream**, and prints **the keys from the maps passed by the application** to avoid confusing them with asynchronous JFR event counts.
 
 ```java
 import java.util.Map;
@@ -242,14 +242,14 @@ public class RecordingStreamSettingsDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 17+ có module `jdk.jfr`):
+Compile and run (JDK 17+ with `jdk.jfr` module):
 
 ```bash
 javac -encoding UTF-8 RecordingStreamSettingsDemo.java
 java RecordingStreamSettingsDemo
 ```
 
-**Stdout chính xác đã xác minh trên OpenJDK 24**:
+**Exact stdout verified on OpenJDK 24**:
 
 ```text
 firstKeys=[jdk.CPULoad#enabled, jdk.CPULoad#period]
@@ -258,36 +258,36 @@ oldKeyInSecond=false
 sameStream=true
 ```
 
-**Diễn giải chính xác kết quả:**
+**Accurate interpretation of the result:**
 
-- `firstKeys` là hai key `jdk.CPULoad` ban đầu mà chương trình đưa vào `setSettings(first)`.
-- `secondKeys` là hai key `jdk.JavaMonitorEnter` được đưa vào `setSettings(second)`.
-- `oldKeyInSecond=false` khẳng định **map mới trong mã** không chứa entry `jdk.CPULoad#enabled`, vì `Map.of(...)` tạo hai map riêng.
-- Theo **hợp đồng `setSettings` của Oracle**, lời gọi thứ hai dùng map `second` làm **tập settings mới thay thế** cho stream, không merge với `first`.
-- `sameStream=true` là nhãn thông báo chủ động của ví dụ, thể hiện code sử dụng cùng biến `stream` trong cả hai lần gọi; đây **không phải một phép đo runtime về event stream**.
-- Chương trình cố ý dùng callback rỗng; nó kiểm thử đường gọi API và kết quả map một cách ổn định, **không** khẳng định thu được hay mất đi một số lượng event nhất định.
+- `firstKeys` are the two initial `jdk.CPULoad` keys passed by the program to `setSettings(first)`.
+- `secondKeys` are the two `jdk.JavaMonitorEnter` keys passed to `setSettings(second)`.
+- `oldKeyInSecond=false` confirms **the new map in code** does not contain the `jdk.CPULoad#enabled` entry, because `Map.of(...)` creates two separate maps.
+- Per **Oracle's `setSettings` contract**, the second call uses the `second` map as the **replacement settings set** for the stream, without merging with `first`.
+- `sameStream=true` is an explicit status label printed by the example showing the code uses the same `stream` variable in both calls; it is **not a runtime measurement of the event stream**.
+- The program intentionally uses empty callbacks; it tests the API call path and map contents deterministically, **without** asserting that a specific number of events were captured or dropped.
 
-`Thread.sleep(350)` chỉ giữ stream còn sống đủ để minh họa chuyển settings khi hoạt động. Trong CI hoặc môi trường container hạn chế JFR, nếu JVM không hỗ trợ Flight Recorder hoặc không tạo được repository thì constructor có thể báo lỗi; đây là **yêu cầu môi trường**, không phải vấn đề biên dịch. Khi chạy thử nghiệp vụ thật, hãy dùng JVM hỗ trợ JFR.
+`Thread.sleep(350)` merely keeps the stream alive long enough to demonstrate switching settings while active. In CI or JFR-restricted container environments, if the JVM does not support Flight Recorder or cannot create a repository, the constructor may fail; this is an **environment requirement**, not a compilation issue. For real business testing, use a JVM that supports JFR.
 
-## 8. Sai lầm phổ biến khi dùng `setSettings`
+## 8. Common Mistakes When Using `setSettings`
 
-### Sai 1 — tưởng map mới là bản vá nhỏ
+### Mistake 1 — Thinking the New Map Is a Small Patch
 
 ```java
 stream.enable("jdk.CPULoad").withPeriod(java.time.Duration.ofSeconds(1));
 stream.setSettings(Map.of("jdk.JavaMonitorEnter#enabled", "true"));
 ```
 
-Nếu ý định giữ period/enable của `jdk.CPULoad`, cách viết này **sai về ý đồ**: lần `setSettings` cuối đã **thay toàn bộ** tập settings, không được đảm bảo giữ thiết lập CPULoad cũ. Sửa bằng cách tạo đầy đủ map mong muốn rồi gọi một lần `setSettings`, hoặc dùng `enable`/`disable` cho thay đổi có mục tiêu.
+If the intent was to preserve `jdk.CPULoad` enable/period, this is **wrong in intent**: the final `setSettings` call **replaced the entire** settings set and is not guaranteed to keep the old CPULoad settings. Fix it by constructing the complete desired map and calling `setSettings` once, or using `enable`/`disable` for targeted changes.
 
-### Sai 2 — chỉ giữ một phần profile
+### Mistake 2 — Keeping Only Part of a Profile
 
 ```java
 Configuration profile = Configuration.getConfiguration("profile");
 stream.setSettings(Map.of("jdk.CPULoad#enabled", "true"));
 ```
 
-Đoạn này không áp dụng profile `profile`. Việc có biến `profile` không đủ: bạn đã truyền vào map chỉ có **một** entry. Sửa:
+This does not apply the `profile` configuration. Merely holding a `profile` variable is not enough: you passed a map with only **one** entry. Fix:
 
 ```java
 Map<String, String> desired =
@@ -296,50 +296,50 @@ desired.put("jdk.CPULoad#enabled", "true");
 stream.setSettings(desired);
 ```
 
-Cả ba snippet ở mục này là mã **minh họa** trong phương thức có biến `stream` và import tương ứng; không phải các chương trình độc lập.
+All three snippets in this section are **illustrative code** inside a method with a `stream` variable and corresponding imports; they are not standalone programs.
 
-### Sai 3 — nghĩ `Map.of()` mặc định rỗng chính là `default.jfc`
+### Mistake 3 — Thinking an Empty `Map.of()` Means `default.jfc`
 
 ```java
 stream.setSettings(Map.of());
 ```
 
-Map rỗng **không** được API định nghĩa là yêu cầu nạp preset. Dùng `Configuration.getConfiguration("default").getSettings()` nếu muốn thay bằng đúng cấu hình JFR `default`.
+An empty map is **not** defined by the API as a request to load a preset. Use `Configuration.getConfiguration("default").getSettings()` if you want to replace with the exact JFR `default` configuration.
 
-### Sai 4 — muốn đo chính xác thời điểm chuyển chỉ bằng `Thread.sleep`
+### Mistake 4 — Trying to Measure the Exact Switch Point Using Only `Thread.sleep`
 
-Sau `setSettings`, event đã phát sinh từ trước có thể vẫn được chuyển đến callback. Không nên dùng một lần `sleep(100)` và kết luận toàn bộ event callback tiếp theo chỉ phản ánh tập settings mới. Hãy đánh dấu thời điểm/correlation ID trong event nghiệp vụ và có phương pháp đo phù hợp.
+After `setSettings`, previously generated events can still be delivered to callbacks. Do not use a single `sleep(100)` and conclude that every subsequent callback reflects only the new settings set. Tag business events with timestamps/correlation IDs and use a proper measurement approach.
 
-### Sai 5 — dùng `getSettings()` tưởng là getter của `RecordingStream`
+### Mistake 5 — Calling `getSettings()` Thinking It Is a Getter on `RecordingStream`
 
-`Configuration` có `getSettings()`; `jdk.jfr.Recording` cũng có API getter settings riêng. **`RecordingStream` không công bố `getSettings()` trong các API JDK 17/26 tương ứng**. Để cập nhật có kiểm soát, giữ map cấu hình mong muốn trong ứng dụng, hoặc đọc từ `Configuration` rồi tạo map mới như mục 3.
+`Configuration` has `getSettings()`; `jdk.jfr.Recording` also has its own settings getter API. **`RecordingStream` does not expose `getSettings()` in the corresponding JDK 17/26 APIs**. For controlled updates, maintain the desired configuration map in your application, or read from `Configuration` and build a new map as in Section 3.
 
-### Sai 6 — nhầm configuration với callback
+### Mistake 6 — Confusing Configuration with Callbacks
 
-`stream.onEvent("jdk.CPULoad", consumer)` là đăng ký **cách xử lý** event. Muốn thấy event, còn cần event được JFR ghi và phát sinh thật. `setSettings` là cơ chế cấu hình **cách ghi**; không phải đăng ký hoặc hủy `consumer`.
+`stream.onEvent("jdk.CPULoad", consumer)` registers **how to handle** the event. To see events, JFR must also record them and they must actually occur. `setSettings` is the mechanism for configuring **what/how to record**; it does not register or unregister a `consumer`.
 
-### Sai 7 — set settings quá tốn tài nguyên trong production
+### Mistake 7 — Applying Overly Expensive Settings in Production
 
-Bật quá nhiều event, hạ threshold thấp hoặc đặt period quá dày có thể làm tăng chi phí ghi, kích thước dữ liệu và áp lực xử lý callback. Cần benchmark, điều chỉnh `setMaxAge`/`setMaxSize` khi phù hợp và bảo vệ dữ liệu nhạy cảm có trong recording. Không chạy profiling nặng vô hạn chỉ vì có thể chỉnh settings động.
+Enabling too many events, lowering thresholds, or setting overly frequent periods can raise recording cost, data size, and callback processing pressure. Benchmark first, tune `setMaxAge`/`setMaxSize` when appropriate, and protect sensitive data inside recordings. Do not run heavy profiling indefinitely just because settings can be changed dynamically.
 
-## 9. Checklist trước khi áp dụng vào dịch vụ đang chạy
+## 9. Checklist Before Applying to a Running Service
 
-1. Xác định rõ mục tiêu là **thay toàn bộ tập settings** hay chỉ sửa một event. Với trường hợp sau, cân nhắc `enable()`/`disable()` hoặc merge map trong ứng dụng.
-2. Đảm bảo map truyền cho `setSettings` gồm **tất cả entry bạn muốn duy trì**; không trông đợi API tự giữ entry cũ.
-3. Dùng tên event + `#setting` hợp lệ và giá trị `String` đúng định dạng của JFR trên JDK mục tiêu.
-4. Nếu bắt đầu từ `default`/`profile`, lấy `Configuration.getSettings()` rồi thêm/sửa bằng bản sao `HashMap` nếu cần.
-5. Tránh dùng `Map.of()` để giả định tự khôi phục preset; muốn khôi phục, truyền rõ `defaultConfig.getSettings()`.
-6. Cấu hình callback `onEvent` riêng; không giả định nó bật event hoặc `setSettings` xóa listener.
-7. Nếu dùng `startAsync` và chỉnh settings trong lúc hoạt động, phân biệt event được ghi **trước** và **sau** thời điểm đổi, lưu ý buffering.
-8. Khi thử nghiệm, đừng assert số event đến đúng theo một thời gian `sleep` cố định; test riêng cấu trúc settings và luồng callback có đồng bộ thích hợp.
-9. Đảm bảo xử lý lỗi môi trường JFR, exception từ callback, vòng đời `close()` và giải phóng stream.
-10. Theo dõi overhead CPU, event throughput, repository/buffer và chính sách bảo vệ dữ liệu khi thay profile.
-11. Dùng API JDK hiện đại (`jdk.jfr`, JDK 17+), không dựa vào tài liệu preview hoặc công cụ JFR cũ đã lỗi thời.
+1. Clarify whether the goal is **replacing the entire settings set** or modifying one event. For the latter, consider `enable()`/`disable()` or merging the map in application code.
+2. Ensure the map passed to `setSettings` contains **every entry you want to keep**; do not expect the API to retain old entries automatically.
+3. Use valid event name + `#setting` keys and `String` values formatted as expected by JFR on the target JDK.
+4. When starting from `default`/`profile`, obtain `Configuration.getSettings()` and edit via a `HashMap` copy if needed.
+5. Avoid passing `Map.of()` expecting it to restore a preset; to restore, explicitly pass `defaultConfig.getSettings()`.
+6. Configure `onEvent` callbacks separately; do not assume they enable events or that `setSettings` removes listeners.
+7. If using `startAsync` and updating settings while running, distinguish events recorded **before** and **after** the change, accounting for buffering.
+8. During testing, do not assert an exact event count based on a fixed `sleep`; test settings structure and callback flow separately with proper synchronization.
+9. Ensure handling of JFR environment errors, callback exceptions, `close()` lifecycle, and stream cleanup.
+10. Monitor CPU overhead, event throughput, repository/buffers, and data-protection policies when switching profiles.
+11. Use modern JDK APIs (`jdk.jfr`, JDK 17+) rather than relying on preview docs or obsolete JFR tools.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - Oracle Java SE 26 API, `jdk.jfr.consumer.RecordingStream` — `setSettings`: https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
 - Oracle Java SE 17 API, `RecordingStream` — `enable`, `disable`, `startAsync`, `setSettings`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
 - Oracle Java SE 17 API, `jdk.jfr.Configuration` — `getConfiguration`, `getSettings`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Configuration.html
-- Oracle Java SE 17 API, `jdk.jfr.Recording` — `getSettings` và `setSettings` của recording thường: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html
-- Oracle Java SE 17 API, `EventSettings` — cấu hình từng event: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/EventSettings.html
+- Oracle Java SE 17 API, `jdk.jfr.Recording` — `getSettings` and `setSettings` of a regular recording: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html
+- Oracle Java SE 17 API, `EventSettings` — per-event configuration: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/EventSettings.html

@@ -1,29 +1,29 @@
-# Nest-based access: Tương thích công cụ sinh lớp, instrument và thu gọn artifact (Java 11+)
+# Nest-based access: Compatibility with class generators, instrumentation, and artifact shrinkers (Java 11+)
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-**Nest-based access control** (JEP 181) được đưa vào Java 11 để các lớp thuộc cùng một *nest* có thể truy cập trực tiếp những thành viên `private` của nhau ở cấp JVM. Thay vì phụ thuộc các accessor synthetic do compiler sinh để lớp lồng nhau gọi tới field/method private của lớp bao ngoài, bytecode Java 11 có thể sử dụng quan hệ nest được mô tả trong class file.
+**Nest-based access control** (JEP 181) was introduced in Java 11 so that classes belonging to the same *nest* can directly access each other's `private` members at the JVM level. Instead of relying on compiler-generated synthetic accessors for a nested class to call private fields/methods of an enclosing class, Java 11 bytecode can use the nest relationship described in the class file.
 
-Tính năng này vẫn hiện hành ở những JDK mới, nhưng tạo ra trách nhiệm quan trọng cho **công cụ sinh lớp, bytecode instrumentation, agent, minifier/obfuscator, shrinker và shader**: các công cụ phải đọc, ghi, đổi tên, loại bỏ hoặc bảo toàn cấu trúc nest một cách chính xác.
+This feature remains active in newer JDKs, yet places an important responsibility on **class generators, bytecode instrumentation, agents, minifiers/obfuscators, shrinkers, and shaders**: tools must read, write, rename, strip, or preserve nest structures accurately.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Hiểu hai attribute `NestHost` và `NestMembers`, yêu cầu **khai báo hai chiều**, cùng runtime package và class-file major version **55** của Java 11.
-- Phân biệt class nested thực sự với một class do generator tạo có tên chứa ký tự `$` hoặc ở cùng package.
-- Kiểm tra nestmate bằng `Class.getNestHost()`, `getNestMembers()`, `isNestmateOf(Class<?>)` và `javap -v -p`.
-- Thiết kế generator/transformer mà không phá vỡ quyền truy cập private, stack map frames và class-loader identity.
-- Nắm giới hạn của `java.lang.instrument.Instrumentation`: **không được thay đổi `NestHost`/`NestMembers` của class đã load qua retransform/redefine**.
-- Thực hiện relocation, shading, shrink và đóng JAR với metadata cùng các class được tham chiếu còn nhất quán.
-- Chạy chương trình **Java 11 thực sự biên dịch với `--release 11`**, kiểm tra kết quả khi chạy từ thư mục class và từ JAR.
-- Thiết kế smoke tests và CI matrix để phát hiện lỗi trong **artifact sau biến đổi**, không chỉ trong source ban đầu.
+- Understand the two attributes `NestHost` and `NestMembers`, the **bidirectional declaration** requirement, plus runtime packages and Java 11's class-file major version **55**.
+- Distinguish a genuine nested class from a generator-created class whose name contains `$` or resides in the same package.
+- Verify nestmates using `Class.getNestHost()`, `getNestMembers()`, `isNestmateOf(Class<?>)`, and `javap -v -p`.
+- Design generators/transformers without breaking private access, stack map frames, and class-loader identity.
+- Understand the limitation of `java.lang.instrument.Instrumentation`: **you cannot alter `NestHost`/`NestMembers` of an already-loaded class via retransform/redefine**.
+- Perform relocation, shading, shrinking, and JAR packaging while keeping metadata and referenced classes consistent.
+- Run a real **Java 11 program compiled with `--release 11`**, verifying results both from a classes directory and from a JAR.
+- Design smoke tests and CI matrices to catch bugs in the **post-transformation artifact**, not solely in the initial source.
 
-**Special Note:** chỉ dùng kiến thức hiện vẫn có giá trị. Ví dụ tương thích Java 11, tài liệu tham chiếu có cả đặc tả JVM hiện đại. Không hướng dẫn lách verifier hoặc tự động đổi private sang public.
+**Special Note:** use only knowledge that remains valid. Examples are Java 11-compatible, and references include modern JVM specifications. Do not teach bypassing the verifier or automatically changing private to public.
 
-## 1. Nest là gì trong Java Virtual Machine?
+## 1. What is a nest in the Java Virtual Machine?
 
-Một nest là nhóm các class hoặc interface được phép truy cập private members của nhau. Một class đóng vai trò **nest host**; những class còn lại thuộc nest là **members**. Có thể xem nhóm này là một đơn vị quyền truy cập private, nhưng JVM vẫn định nghĩa **mỗi class trong một class file riêng**.
+A nest is a group of classes or interfaces allowed to access each other's private members. One class serves as the **nest host**; the remaining classes in the nest are **members**. You can view this group as a unit of private access control, yet the JVM still defines **each class in a separate class file**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public class Outer {
@@ -37,7 +37,7 @@ public class Outer {
 }
 ```
 
-Đây chỉ là **source minh họa** và không chứa method main. Với `javac --release 11`, compiler tạo `Outer.class` và `Outer$Reader.class`. Quan hệ được biểu diễn tương tự:
+This is solely **illustrative source** and contains no `main` method. With `javac --release 11`, the compiler generates `Outer.class` and `Outer$Reader.class`. The relationship is represented roughly as:
 
 ```text
 Outer.class                        Outer$Reader.class
@@ -45,38 +45,38 @@ Outer.class                        Outer$Reader.class
   NestMembers:                       NestHost:
     Outer$Reader                       Outer
          |                              |
-         +------ xác nhận hai chiều ----+
-                  private access
+         +---- bidirectional check -----+
+                   private access
 ```
 
-Từ Java 11, `NestHost` và `NestMembers` là các attribute thuộc class-file version 55 trở lên. Quyền truy cập không được cấp chỉ dựa trên cú pháp tên hay việc lớp con nằm cùng package ở source code.
+Starting from Java 11, `NestHost` and `NestMembers` are attributes belonging to class-file version 55 and above. Access is not granted merely based on name syntax or a subclass sitting in the same package in source code.
 
-### Hai thuộc tính có ý nghĩa khác nhau
+### Two attributes with different meanings
 
-| Attribute | Vị trí | Vai trò |
+| Attribute | Location | Role |
 | --- | --- | --- |
-| `NestMembers` | Class là host | Liệt kê những lớp được host thừa nhận là thành viên nest |
-| `NestHost` | Class là member | Chỉ ra host mà member yêu cầu được nhận là nestmate |
+| `NestMembers` | Class acting as host | Lists classes recognized by the host as nest members |
+| `NestHost` | Class acting as member | Indicates the host from which the member claims nestmate status |
 
-Host tự thuộc nest của mình. Một class không có `NestHost` được xem là host của chính mình; nếu cũng không có `NestMembers` thì nest chỉ có **một class**.
+The host automatically belongs to its own nest. A class without `NestHost` is treated as its own host; if it also lacks `NestMembers`, the nest contains **only one class**.
 
-**JVM yêu cầu mối quan hệ phù hợp hai chiều:** member chỉ về host và host công bố member trong danh sách. Member cũng phải thuộc **cùng runtime package** với host, tức không chỉ trùng chữ trong `package demo.example;` mà còn phải phù hợp identity của defining class loader.
+**The JVM requires a consistent bidirectional relationship:** the member points to the host and the host publishes the member in its list. The member must also belong to the **same runtime package** as the host—meaning not merely matching the text in `package demo.example;`, but also matching the identity of the defining class loader.
 
-### Không nhầm với metadata nested class khác
+### Do not confuse with other nested-class metadata
 
-| Attribute | Chức năng | Thay thế NestHost/NestMembers? |
+| Attribute | Function | Replaces NestHost/NestMembers? |
 | --- | --- | --- |
-| `InnerClasses` | Mô tả nested/inner classes, class modifiers và thông tin dùng cho reflection | **Không** |
-| `EnclosingMethod` | Ghi enclosing method/constructor của local hoặc anonymous class | **Không** |
-| `Signature` | Mô tả generic signatures dùng bởi reflection/tooling | **Không** |
-| `RuntimeVisibleAnnotations` | Giữ annotation runtime cho framework | **Không** |
-| `NestHost/NestMembers` | Quy tắc membership của nest và quyền private | **Có, chính chúng là thông tin cần thiết** |
+| `InnerClasses` | Describes nested/inner classes, class modifiers, and info used by reflection | **No** |
+| `EnclosingMethod` | Records the enclosing method/constructor of a local or anonymous class | **No** |
+| `Signature` | Describes generic signatures used by reflection/tooling | **No** |
+| `RuntimeVisibleAnnotations` | Retains runtime annotations for frameworks | **No** |
+| `NestHost/NestMembers` | Nest membership rules and private access rights | **Yes, these exact attributes are required** |
 
-Một công cụ có thể cần giữ nhiều attribute vì lý do reflection, DI hoặc serialization. Nhưng **giữ InnerClasses không đủ để thay cho NestHost/NestMembers** nếu bytecode dựa trên private access của nestmates.
+A tool may need to preserve multiple attributes for reflection, DI, or serialization. However, **preserving `InnerClasses` is not enough to substitute for `NestHost/NestMembers`** when bytecode relies on nestmate private access.
 
-## 2. Vì sao công cụ sinh class hoặc transformer dễ gây lỗi?
+## 2. Why do class generators or transformers easily cause bugs?
 
-Pipeline điển hình:
+Typical pipeline:
 
 ```text
 Java source / generator
@@ -99,72 +99,72 @@ JVM load + link + verify + access checks
 application + framework reflection
 ```
 
-Nếu transformer không hiểu class-file version mới, nó có thể:
+If a transformer does not understand newer class-file versions, it may:
 
-- Không đọc nổi class-file 55 hoặc cao hơn.
-- Chỉ sao chép method body mà vô tình **mất nest attributes**.
-- Đổi tên class trong constant pool nhưng không cập nhật tên host/member.
-- Chuyển một member sang package khác, khiến nest không còn cùng runtime package.
-- Viết lại bytecode nhưng không duy trì `StackMapTable` đúng.
-- Thu gọn nhầm class được gọi qua reflection hoặc được liệt kê trong metadata.
-- Định nghĩa proxy bằng classloader khác rồi giả định tên cùng package mang lại private access.
-- Thử thay đổi nest topology khi class **đã load**, điều mà Instrumentation không hỗ trợ.
+- Fail to parse/write class-file 55 or higher.
+- Copy only method bodies and accidentally **drop nest attributes**.
+- Rename classes in the constant pool without updating host/member names.
+- Move a member to another package, causing the nest to lose the same runtime package.
+- Rewrite bytecode without maintaining a valid `StackMapTable`.
+- Shrink away a class invoked via reflection or listed in metadata.
+- Define a proxy with a different class loader and assume sharing a package name grants private access.
+- Attempt to alter nest topology when a class is **already loaded**, which Instrumentation does not support.
 
-**Biên dịch thành công không đồng nghĩa artifact an toàn.** Một số lỗi phát sinh **khi load class, resolve private method, gọi reflection hoặc chạy trong classloader khác**. Bởi vậy phải kiểm thử artifact cuối sau khi bytecode được biến đổi.
+**Successful compilation does not mean the artifact is safe.** Some bugs surface **when loading classes, resolving private methods, calling reflection, or running in a different class loader**. Therefore, you must test the final artifact after bytecode transformation.
 
-## 3. Tên có dấu `$` và cùng package không tạo nestmate
+## 3. A name with `$` and same package do not create a nestmate
 
-Một lớp do generator đặt tên `Outer$Proxy` chưa chắc là nested class của `Outer`. Trong Java, ký tự `$` là ký tự hợp lệ của identifier/binary name; nó **không tự cấp private access**.
+A class named `Outer$Proxy` by a generator is not necessarily a nested class of `Outer`. In Java, `$` is a valid identifier/binary-name character; it **does not grant private access on its own**.
 
-Ví dụ hai trường hợp:
+Example of two cases:
 
 ```text
 Case A: Outer.class + Outer$Reader.class
-  - Reader được compiler sinh từ class lồng nhau.
-  - Có NestHost, host có NestMembers tương ứng.
-  - Có thể là nestmates.
+  - Reader was generated by the compiler from a nested class.
+  - Has NestHost; host has matching NestMembers.
+  - Can be nestmates.
 
 Case B: Outer.class + Outer$Proxy.class
-  - Proxy được định nghĩa là top-level class độc lập.
-  - Chỉ đặt tên có '$', không có membership đúng.
-  - KHÔNG tự thành nestmate.
+  - Proxy was defined as an independent top-level class.
+  - Merely named with '$', lacking proper membership.
+  - NOT automatically a nestmate.
 ```
 
-Ngay cả khi A và B cùng package trên đĩa, classloader thực tế và metadata vẫn quyết định.
+Even when A and B are in the same package on disk, the actual class loader and metadata still decide.
 
-### `MethodHandles.Lookup.defineClass(byte[])` trong Java 11
+### `MethodHandles.Lookup.defineClass(byte[])` in Java 11
 
-API `Lookup.defineClass` định nghĩa class vào cùng runtime package, class loader và protection domain với lookup class trong các điều kiện quyền `PACKAGE` cho phép. Điều này hữu ích cho generator cần class trong cùng package, **nhưng không tự thêm class đó vào nest**.
+The `Lookup.defineClass` API defines a class in the same runtime package, class loader, and protection domain as the lookup class when `PACKAGE` privileges permit. This is useful for generators needing classes in the same package, **yet it does not automatically add that class to the nest**.
 
-Một class được định nghĩa đúng package có thể có quyền package-private phù hợp, nhưng **private access tới một nest khác** là chuyện riêng. Không lấy kết quả thành công của `defineClass` làm bằng chứng có nestmate access.
+A class defined in the right package can have appropriate package-private access, yet **private access to another nest** is a separate matter. Do not take a successful `defineClass` call as proof of nestmate access.
 
-Ở JDK mới hơn có API hidden class với tùy chọn `NESTMATE`; nó **không thuộc Java 11**, nên không được dùng trong ví dụ yêu cầu compile `--release 11`. Nếu một thư viện muốn dùng API JDK mới, phải tách rõ baseline runtime.
+Newer JDKs have a hidden-class API with the `NESTMATE` option; that **does not belong to Java 11**, so it must not be used in examples requiring `--release 11` compilation. If a library wishes to use newer JDK APIs, it must cleanly separate runtime baselines.
 
-### Cách tạo một member đúng quyền
+### How to create a properly authorized member
 
-Một generator làm việc với class files cần:
+A generator working with class files must:
 
-1. Xác định host thật và tất cả members dự kiến.
-2. Ghi `NestMembers` nhất quán trên host.
-3. Ghi `NestHost` trỏ đúng host trên member.
-4. Giữ class names/package/loading context phù hợp.
-5. Sinh bytecode, descriptors và access flags đúng đặc tả.
-6. Đảm bảo host/member được định nghĩa vào JVM trong trạng thái hợp lệ.
-7. Không dùng khả năng tạo nest để bỏ qua chính sách bảo mật của ứng dụng.
+1. Identify the real host and all intended members.
+2. Write `NestMembers` consistently on the host.
+3. Write `NestHost` pointing to the right host on the member.
+4. Keep class names/packages/loading contexts aligned.
+5. Emit bytecode, descriptors, and access flags per specification.
+6. Ensure host/members are defined into the JVM in a valid state.
+7. Never use nest-creation capability to bypass application security policies.
 
-Một công cụ đáng tin có thể làm điều đó **trước khi class được định nghĩa**. Không nên tạo quyền private rộng hơn nhu cầu thực tế, hoặc sửa member public/private bất hợp lý chỉ để chạy qua verification.
+A trustworthy tool can do this **before classes are defined**. You should not grant broader private access than actually needed, or change members between public/private unreasonably just to pass verification.
 
-## 4. Ví dụ Java 11 đầy đủ: nestmates thật và class giống tên generated
+## 4. Complete Java 11 example: real nestmates vs. a class with a generated-looking name
 
-Chương trình `NestToolingDemo.java` kiểm tra ba private-access paths:
+The program `NestToolingDemo.java` tests three private-access paths:
 
-- `Reader`, là thành viên thật, đọc private field của host.
-- `Bridge`, là thành viên thật, gọi private method của member `Calculator`.
-- `NestToolingDemo$Generated`, là **top-level class** cùng package có ký tự `$` trong tên, **không** là nestmate.
+- `Reader`, a real member, reads the host's private field.
+- `Bridge`, a real member, calls a private method of member `Calculator`.
+- `NestToolingDemo$Generated`, a **top-level class** in the same package with `$` in its name, is **not** a nestmate.
 
-Ngoài ra chương trình lấy `getNestMembers()` và đếm các method được đặt tên kiểu accessor `access$...`. Kết quả đếm là đặc tính của **fixture biên dịch bởi javac**, không phải quy tắc rằng mọi synthetic method trên Java 11 đều biến mất.
+In addition, the program retrieves `getNestMembers()` and counts methods named with accessor pattern `access$...`. That count is a property of the **javac-compiled fixture**, not a rule that all synthetic methods disappear in Java 11.
 
-### 4.1. Tệp `NestToolingDemo.java`
+### 4.1. File `NestToolingDemo.java`
 
 ```java
 package demo.nest;
@@ -242,24 +242,24 @@ public final class NestToolingDemo {
     }
 }
 
-// Top-level class riêng biệt, chỉ có tên chứa '$'.
+// Separate top-level class, merely having '$' in its name.
 final class NestToolingDemo$Generated {
     private NestToolingDemo$Generated() { }
 }
 ```
 
-**Chú ý dấu đóng `}` của host:** `NestToolingDemo$Generated` được khai báo **bên ngoài** host nên **không** là nested class, dù cùng file source và cùng package. Mục đích là mô phỏng **cách đặt tên** của một generator; chương trình không gọi ASM/Byte Buddy.
+**Note the host's closing `}`:** `NestToolingDemo$Generated` is declared **outside** the host, so it is **not** a nested class, even though it shares the source file and package. The purpose is to simulate **how a generator might name a class**; the program does not invoke ASM/Byte Buddy.
 
-### 4.2. Biên dịch và chạy
+### 4.2. Compile and run
 
-Lưu tệp đúng tên `NestToolingDemo.java`, sau đó:
+Save the file as `NestToolingDemo.java`, then:
 
 ```bash
 javac --release 11 -encoding UTF-8 -d out NestToolingDemo.java
 java -cp out demo.nest.NestToolingDemo
 ```
 
-**Stdout đã kiểm tra thực tế sau khi biên dịch bằng `--release 11`:**
+**Stdout verified in practice after compiling with `--release 11`:**
 
 ```text
 host=NestToolingDemo
@@ -271,31 +271,31 @@ memberCount=4
 syntheticAccessors=0
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-1. `getNestHost()` trên `Reader` trả `NestToolingDemo`.
-2. `Reader.class.isNestmateOf(host)` là `true`.
-3. Class `NestToolingDemo$Generated` có tên giống nested nhưng `isNestmateOf` là `false`.
-4. `Reader` truy cập được `label` private của host.
-5. `Bridge` gọi được method private `Calculator.plusOne()`; kết quả `42`.
-6. Nest chứa host và ba lớp thành viên: `Reader`, `Calculator`, `Bridge`, tổng `4`.
-7. Compiler không sinh method bắt đầu bằng `access$` trong fixture này.
+1. `getNestHost()` on `Reader` returns `NestToolingDemo`.
+2. `Reader.class.isNestmateOf(host)` is `true`.
+3. `NestToolingDemo$Generated` has a nested-looking name, yet `isNestmateOf` is `false`.
+4. `Reader` accesses the host's private `label`.
+5. `Bridge` calls private method `Calculator.plusOne()`; result `42`.
+6. The nest contains the host and three member classes: `Reader`, `Calculator`, `Bridge`, totaling `4`.
+7. The compiler generated no methods starting with `access$` in this fixture.
 
-Khi dùng `Class.getNestMembers()` trong code thật, **không dựa vào thứ tự members**. Javadoc chỉ xác định host ở vị trí đầu; thứ tự các member khác không được bảo đảm. Nếu cần kiểm tra membership cụ thể, hãy dùng `isNestmateOf(...)` hoặc so tập hợp class.
+When using `Class.getNestMembers()` in real code, **do not rely on member order**. The Javadoc specifies only that the host is at the first position; the order of other members is not guaranteed. If you need to verify specific membership, use `isNestmateOf(...)` or compare sets of classes.
 
-## 5. Kiểm tra classfile bằng `javap -v -p`
+## 5. Inspecting class files with `javap -v -p`
 
-Sau khi build:
+After building:
 
 ```bash
 javap -v -p -classpath out demo.nest.NestToolingDemo
 javap -v -p -classpath out 'demo.nest.NestToolingDemo$Reader'
 ```
 
-Dấu nháy đơn quanh binary name có `$` an toàn trong Bash/PowerShell. Với Windows CMD, có thể dùng nháy kép. Output đầy đủ của `javap` dài; các **mục quan trọng** là:
+Single quotes around a binary name with `$` are safe in Bash/PowerShell. In Windows CMD, double quotes can be used. Full `javap` output is long; the **important items** are:
 
 ```text
-// Trích yếu mô tả mục cần thấy, không phải toàn bộ javap.
+// Excerpt describing items to look for, not full javap output.
 major version: 55
 
 // Host:
@@ -308,29 +308,29 @@ NestMembers:
 NestHost: class demo/nest/NestToolingDemo
 ```
 
-Thứ tự members trong minh họa **không phải cam kết của JVMS**. Kết quả kiểm thử thực tế đã xác nhận:
+Member ordering in the illustration is **not a JVMS guarantee**. Practical test results confirmed:
 
 - Class major version = **55**.
-- Host có attribute `NestMembers`.
-- Member Reader có attribute `NestHost`.
+- Host has the `NestMembers` attribute.
+- Member Reader has the `NestHost` attribute.
 
-Một lệnh grep `NestHost` trong constant pool **không đủ** để chứng minh membership. Cần xem attribute của class được inspect và **kiểm tra chạy thật**.
+Grepping `NestHost` in the constant pool is **not enough** to prove membership. You must inspect the attributes of the examined class and **run real runtime tests**.
 
-### Runtime reflection API Java 11
+### Java 11 runtime reflection APIs
 
-| API | Kết quả/ý nghĩa |
+| API | Result / meaning |
 | --- | --- |
-| `getNestHost()` | Class host của nest mà đối tượng Class thuộc về |
-| `getNestMembers()` | Danh sách các member Class thuộc cùng nest; có thể gặp linkage lỗi nếu metadata sai |
-| `isNestmateOf(otherClass)` | Hai class có cùng nest host hợp lệ hay không |
+| `getNestHost()` | Host class of the nest to which the `Class` belongs |
+| `getNestMembers()` | List of `Class` members belonging to the same nest; may hit linkage errors if metadata is broken |
+| `isNestmateOf(otherClass)` | Whether two classes share a valid nest host |
 
-Đây là API còn hiện hành ở JDK mới. Nó **không** chứng minh một class là nested lexical theo source; những thông tin đó cần API khai báo class phù hợp và metadata khác.
+These APIs remain current in newer JDKs. They do **not** prove a class is lexically nested in source; that information requires appropriate class-declaration APIs and other metadata.
 
-## 6. Đóng JAR và kiểm tra bản phân phối
+## 6. Packaging JARs and inspecting the distribution artifact
 
-Một lỗi thường gặp: unit test chạy trong IDE/target classes tốt nhưng JAR phát hành thiếu nested class, mất attribute sau shrink hoặc đổi tên không đồng bộ.
+A common bug: unit tests pass in the IDE/`target/classes` yet the released JAR is missing a nested class, loses attributes after shrinking, or renames out of sync.
 
-Sau khi biên dịch:
+After compiling:
 
 ```bash
 jar --create --file demo.jar -C out .
@@ -338,159 +338,159 @@ jar tf demo.jar
 java -cp demo.jar demo.nest.NestToolingDemo
 ```
 
-Trong thử nghiệm, bản **JAR đã chạy cho đúng toàn bộ 7 dòng stdout** như chương trình chạy từ thư mục classes. Điều này xác nhận riêng pipeline đóng gói đơn giản của fixture.
+In testing, the **JAR run produced all 7 stdout lines identically** to running from the classes directory. This verifies just the simple packaging pipeline of this fixture.
 
-Inspect JAR cuối:
+Inspect the final JAR:
 
 ```bash
 javap -v -p -classpath demo.jar demo.nest.NestToolingDemo
 javap -v -p -classpath demo.jar 'demo.nest.NestToolingDemo$Reader'
 ```
 
-**Kiểm tra trong JAR:**
+**Checks inside the JAR:**
 
 - `demo/nest/NestToolingDemo.class`.
 - `demo/nest/NestToolingDemo$Reader.class`.
 - `demo/nest/NestToolingDemo$Calculator.class`.
 - `demo/nest/NestToolingDemo$Bridge.class`.
-- Metadata host/member nhất quán trong **bản phân phối cuối cùng**.
-- Các class thật sự chạy và private access không gặp linkage/access error.
+- Host/member metadata is consistent in the **final distribution artifact**.
+- The classes actually run and private access incurs no linkage/access errors.
 
-Đừng chỉ kiểm tra `jar tf`: có đủ tên file class chưa chắc đã có Nest attributes đúng. Ngược lại, một host có `NestMembers` trỏ đến class đã bị xóa sau shrinking có thể làm một số đường phản chiếu như `getNestMembers()` thất bại. Chạy `javap` và smoke test là cần thiết.
+Do not check only `jar tf`: having all class filenames does not guarantee valid Nest attributes. Conversely, a host whose `NestMembers` points to a class deleted after shrinking can cause reflection paths like `getNestMembers()` to fail. Running `javap` and smoke tests is essential.
 
-## 7. Java agents và instrumentation: thời điểm thay đổi là quyết định
+## 7. Java agents and instrumentation: timing of changes is decisive
 
-### 7.1. Load-time transformer
+### 7.1. Load-time transformers
 
-Một `ClassFileTransformer` được gọi khi JVM chuẩn bị định nghĩa class có thể tạo/biến đổi class bytes. Nếu một tool **đổi tên, sinh hoặc bỏ class**, nó phải bảo đảm những metadata nest của host/member vẫn đúng trước thời điểm JVM cần đến chúng.
+A `ClassFileTransformer` invoked right before the JVM defines a class can generate/transform class bytes. If a tool **renames, generates, or drops classes**, it must ensure host/member nest metadata is already consistent before the JVM needs it.
 
-Cần kiểm soát:
+Must control:
 
-1. Classfile version của input/output, tối thiểu major 55 nếu dùng Nest attrs.
-2. `NestHost` trên member, `NestMembers` trên host.
-3. Tên class trong constant pool, method/field descriptors và references.
-4. Runtime package, classloader và module constraints.
-5. `StackMapTable`, frames và invokes nếu body method đổi.
-6. Khả năng host/member bị define ở các thời điểm khác nhau.
-7. Lỗi classfile/linkage phải được test như lỗi build/runtime, không che bằng catch rộng rồi dùng bytecode hỏng.
+1. Input/output class-file versions, at least major 55 if using Nest attributes.
+2. `NestHost` on members, `NestMembers` on the host.
+3. Class names in constant pool, method/field descriptors, and references.
+4. Runtime package, class-loader, and module constraints.
+5. `StackMapTable`, frames, and invokes if method bodies change.
+6. The possibility of host/member being defined at different times.
+7. Class-file/linkage errors must be tested as build/runtime errors, not hidden behind broad catches that proceed with broken bytecode.
 
-**Không có quyền bất biến “muốn thêm class vào nest nào cũng được”**. Quan hệ nest cấp quyền private mạnh; chỉ generator/agent đáng tin được thao tác metadata này.
+**There is no unrestricted right to "add any class to any nest."** Nest relationships grant strong private access; only trusted generators/agents should manipulate this metadata.
 
-### 7.2. Class đã load: `retransformClasses` và `redefineClasses`
+### 7.2. Already-loaded classes: `retransformClasses` and `redefineClasses`
 
-Theo Javadoc `java.lang.instrument.Instrumentation` của **Java 11**, khi class đã được định nghĩa, hai phương thức:
+Per the **Java 11** `java.lang.instrument.Instrumentation` Javadoc, once a class is defined, the two methods:
 
 - `Instrumentation.retransformClasses(...)`
 - `Instrumentation.redefineClasses(...)`
 
-**không được thay đổi `NestHost` hoặc `NestMembers`**. Chúng cũng không phải công cụ tùy tiện thêm/xóa/đổi tên field và method hoặc đổi inheritance.
+**must not change `NestHost` or `NestMembers`**. Nor are they tools to arbitrarily add/remove/rename fields and methods or change inheritance.
 
-Vì vậy:
+Therefore:
 
-- Không thể load class rồi dùng retransform để thêm một nest member mới vào host.
-- Không thể “hotfix” một JAR bị relocate sai nest bằng cách sửa nest attrs trên class đã load.
-- Có thể instrument **method body** nếu giữ nest metadata và tuân thủ ràng buộc retransform/redefine, bytecode verifier và capability của JVM.
-- Nếu cần topology khác, sửa tại **build/load-time trước định nghĩa class** hoặc thiết kế lại API/proxy.
+- You cannot load a class and then use retransform to add a new nest member to the host.
+- You cannot "hotfix" a JAR with broken nest relocation by patching nest attributes on an already-loaded class.
+- You can instrument **method bodies** if nest metadata is preserved and retransform/redefine rules, bytecode verifier rules, and JVM capabilities are respected.
+- If a different topology is required, fix it at **build/load time before class definition** or redesign the API/proxy.
 
-Không đánh đồng giới hạn này với load-time transformer. Kết quả không được chấp nhận có thể dẫn đến `UnsupportedOperationException`, `UnmodifiableClassException`, `ClassFormatError` hoặc lỗi linkage khác tùy bối cảnh; không assert một exception message cố định.
+Do not conflate this limitation with load-time transformers. Unaccepted changes can result in `UnsupportedOperationException`, `UnmodifiableClassException`, `ClassFormatError`, or other linkage errors depending on context; do not assert a fixed exception message.
 
-### 7.3. Agent cũ và classfile version 55
+### 7.3. Older agents and class-file version 55
 
-Nếu thư viện bytecode của agent không hiểu NestHost/NestMembers:
+If an agent's bytecode library does not understand `NestHost`/`NestMembers`:
 
-- Có thể không parse/viết được class.
-- Có thể bỏ attribute nó không biết.
-- Có thể tính lại frames sai khi chèn nhánh/instruction.
-- Có thể đổi private invocation sai.
-- Có thể tạo proxy trong loader khác, dẫn đến thay đổi runtime package.
+- It may fail to parse/write the class.
+- It may drop unknown attributes.
+- It may recompute frames incorrectly when inserting branches/instructions.
+- It may rewrite private invocations wrongly.
+- It may create proxies in another loader, causing a runtime-package mismatch.
 
-Khắc phục là **nâng cấp bytecode library/agent** có khả năng đọc/ghi target classfile của sản phẩm và test với agent thật. Không tắt verifier, không sửa private thành public và không ép dùng công cụ chỉ tương thích classfile cũ.
+The fix is to **upgrade the bytecode library/agent** to support reading/writing the product's target class files and test with the real agent. Do not disable the verifier, do not change private to public, and do not force usage of tools compatible only with old class files.
 
-## 8. ASM, Byte Buddy, Javassist và generator hiện đại
+## 8. ASM, Byte Buddy, Javassist, and modern generators
 
-Đối với bất kỳ framework biến đổi bytecode, hãy xác minh:
+For any bytecode transformation framework, verify:
 
-- Nó hỗ trợ **major version 55** khi nhận Java 11 bytecode, và các major version cao hơn nếu sản phẩm đang compile bằng JDK mới.
-- Nó hiểu và bảo toàn `NestHost`/`NestMembers`, không chỉ `InnerClasses`.
-- Nó có cách nhất quán cập nhật các tên class khi relocate.
-- Nó kiểm tra method bytecode và `StackMapTable` sau khi thêm instruction.
-- Nó quản lý quyền/lookup phù hợp với classloader/module target.
+- It supports **major version 55** when consuming Java 11 bytecode, and higher major versions if the product compiles on newer JDKs.
+- It understands and preserves `NestHost`/`NestMembers`, not just `InnerClasses`.
+- It consistently updates class names during relocation.
+- It validates method bytecode and `StackMapTable` after adding instructions.
+- It manages privileges/lookups properly for target class loaders/modules.
 
-Ví dụ trong API visitor kiểu ASM có tên callback:
+For example, in an ASM-style visitor API there are callbacks named:
 
 ```text
 visitNestHost(hostInternalName)
 visitNestMember(memberInternalName)
 ```
 
-Đây là tên API minh họa của bytecode toolkit, **không phải chương trình Java SE tự chạy**. Thư viện và phiên bản được chọn phải hỗ trợ các callback này cùng classfile target.
+These are illustrative API names from a bytecode toolkit, **not a runnable Java SE program**. The chosen library and version must support these callbacks together with the target class-file version.
 
-### Không nên hardcode một phiên bản toolkit cũ
+### Do not hardcode an old toolkit version
 
-Khi dự án target Java 11 nhưng chạy JDK mới, một tool có thể gặp bytecode mới hơn do dependency được build trên JDK cao hơn. Test chỉ input của một project nhỏ ở classfile 55 chưa đủ để đảm bảo agent đọc mọi dependency. Nên có test matrix theo **classfile major cao nhất có thể gặp trong dependency tree** và runtime thật.
+When a project targets Java 11 yet runs on a newer JDK, a tool may encounter newer bytecode from dependencies built on higher JDKs. Testing only a small project's own class-file 55 input is not enough to guarantee an agent can read every dependency. Maintain a test matrix covering the **highest class-file major version possible in the dependency tree** and the real runtime.
 
-**Class-File API của JDK mới** có thể là lựa chọn cho một công cụ được build cho runtime mới, nhưng không tồn tại trong baseline Java 11. Nếu cần code `javac --release 11`, đừng đưa nó vào source chính mà không có cách tách version tương ứng.
+The **newer JDK Class-File API** can be an option for a tool built for newer runtimes, yet it does not exist in the Java 11 baseline. If code must compile with `javac --release 11`, do not put it in main source without appropriate version separation.
 
-## 9. Shading/relocation: sửa đồng bộ mọi tham chiếu tên lớp
+## 9. Shading/relocation: update all class-name references synchronously
 
-Giả sử ban đầu:
+Suppose originally:
 
 ```text
 lib.core.Outer
 lib.core.Outer$Reader
 ```
 
-Sau khi shade:
+After shading:
 
 ```text
 app.shaded.lib.core.Outer
 app.shaded.lib.core.Outer$Reader
 ```
 
-Nếu chỉ đổi `Outer` mà giữ member ở package cũ, runtime package không còn phù hợp. Nếu đổi tên cả hai file nhưng không sửa attribute nest, member có thể trỏ tới host cũ không tồn tại hoặc host không công bố member mới.
+If only `Outer` is moved while keeping the member in the old package, the runtime package no longer matches. If both files are renamed without updating nest attributes, the member may point to a nonexistent old host or the host may not publish the new member.
 
-Cần xem xét:
+You must inspect:
 
-- Binary class names và class references trong constant pool.
-- `NestHost` và `NestMembers`.
-- `InnerClasses`/`EnclosingMethod`, metadata generic/annotations cần thiết.
-- Field/method descriptors, method handles, invokedynamic/condy references khi có.
-- Chuỗi class names được framework đọc qua reflection hoặc config, nếu có.
-- `META-INF/services` và resources cho ServiceLoader.
-- `module-info.class`/module descriptors khi jar có module.
-- Các biến thể của multi-release JAR trong `META-INF/versions/11` hoặc bản khác.
-- JAR signatures và manifest nếu có ký artifact.
+- Binary class names and class references in the constant pool.
+- `NestHost` and `NestMembers`.
+- `InnerClasses`/`EnclosingMethod`, plus necessary generic/annotation metadata.
+- Field/method descriptors, method handles, invokedynamic/condy references when present.
+- Class-name strings read by frameworks via reflection or config, if any.
+- `META-INF/services` and resources for `ServiceLoader`.
+- `module-info.class`/module descriptors when the JAR is modular.
+- Multi-release JAR variants under `META-INF/versions/11` or other versions.
+- JAR signatures and manifests if the artifact is signed.
 
-Đừng nghĩ “đổi tên file class” là relocation đầy đủ. Bytecode phải được cập nhật **ở tất cả nơi mang tham chiếu tới class** theo contract. Artifact có chữ ký số cũng cần kiểm tra lại chữ ký sau khi đổi bytecode; không giữ chữ ký cũ như bằng chứng artifact mới vẫn nguyên vẹn.
+Do not think "renaming the class file" is complete relocation. Bytecode must be updated **everywhere a reference to the class exists** per contract. Digitally signed artifacts must also be re-signed after bytecode modification; do not keep old signatures as proof the new artifact is intact.
 
-### Multi-release JAR
+### Multi-release JARs
 
-Với một JAR chứa nhiều phiên bản cùng binary name, runtime có thể chọn classfile khác nhau tùy JDK và cờ manifest. Tooling phải xử lý nest metadata ở **các biến thể thực sự được chạy**, không chỉ class mặc định ở root JAR. Đặc biệt, một pipeline build target Java 11 và Java mới cần test đúng phiên bản được classloader chọn.
+For a JAR containing multiple versions under the same binary name, the runtime may select different class files depending on the JDK and manifest flags. Tooling must process nest metadata in **the variants actually executed**, not only the default classes at the JAR root. In particular, a pipeline building targets for both Java 11 and newer Java must test the exact version selected by the class loader.
 
-## 10. Shrinking/obfuscation: giữ topology hoặc cập nhật chính xác
+## 10. Shrinking/obfuscation: preserve topology or update accurately
 
-Shrinker được phép loại class không dùng, nhưng có nhiều đường sử dụng **không thể nhìn thấy bằng static call graph**, như reflection, dependency injection, serialization, JNI, annotation scanning hoặc service loading.
+Shrinkers are allowed to remove unused classes, yet there are many usage paths **invisible to a static call graph**, such as reflection, dependency injection, serialization, JNI, annotation scanning, or service loading.
 
-Khi xử lý nest, phải bảo đảm:
+When processing nests, ensure:
 
-1. Class còn được gọi thực tế không bị xóa.
-2. Nếu class bị xóa hợp lệ, metadata nest của host không còn tham chiếu sai tới member đó khi contract yêu cầu.
-3. Các member còn tồn tại có `NestHost` đúng, host còn có `NestMembers` tương ứng.
-4. Rename/obfuscate cập nhật references trong attribute cùng bytecode khác.
-5. Metadata `InnerClasses`, `EnclosingMethod`, `Signature` và annotations liên quan được giữ/tái tạo nếu framework yêu cầu.
-6. Các reflection keep rules dựa trên **cách sử dụng thật**, không theo quy tắc “giữ mọi class có dấu `$`”.
+1. Classes actually invoked at runtime are not deleted.
+2. If a class is validly removed, the host's nest metadata no longer holds stale references to that member when the contract requires it.
+3. Surviving members have the right `NestHost`, and the host has matching `NestMembers`.
+4. Renaming/obfuscation updates references inside attributes alongside other bytecode.
+5. `InnerClasses`, `EnclosingMethod`, `Signature`, and related annotations are kept/regenerated if frameworks require them.
+6. Reflection keep rules are based on **actual usage**, not a rule like "keep every class with `$`."
 
-Theo tài liệu ProGuard hiện hành, `NestHost` và `NestMembers` là những **essential class-file attributes** mà ProGuard tự giữ và xử lý nếu cần. Tuy vậy, không suy ra mọi phiên bản hay mọi shrinker khác đều có tính chất đó; phải kiểm tra output thật của công cụ đã chọn.
+Per current ProGuard documentation, `NestHost` and `NestMembers` are **essential class-file attributes** that ProGuard automatically preserves and handles as needed. However, do not assume every version or every other shrinker shares that behavior; inspect the actual output of your chosen tool.
 
-**Giữ attribute ≠ giữ class.** Một shrinker có thể giữ nest metadata nhưng vẫn loại class không dùng; nếu danh sách host không được cập nhật, reflection có thể lỗi. Ngược lại, giữ tất cả class nhưng bỏ NestHost/NestMembers có thể phá private access.
+**Keeping attributes ≠ keeping classes.** A shrinker might preserve nest metadata yet still delete unused classes; if the host's list is not updated, reflection can fail. Conversely, keeping all classes yet dropping `NestHost`/`NestMembers` can break private access.
 
-**Không giữ mọi class tên có dấu `$` chỉ để tránh lỗi**: ngoài nested classes còn có những tên được generator tạo, và giữ tất cả có thể làm artifact phình to. Tạo keep rules theo contract DI/serialization/proxy và thực hiện smoke test sau shrink.
+**Do not keep all classes with `$` in their names just to avoid errors**: besides nested classes, there are generator-created names, and keeping everything can bloat the artifact. Write keep rules aligned with DI/serialization/proxy contracts and run smoke tests after shrinking.
 
-## 11. ClassLoader, JPMS và reflection
+## 11. ClassLoader, JPMS, and reflection
 
-### Runtime package thực sự
+### Actual runtime package
 
-Hai class có tên `demo.nest.Outer` và `demo.nest.Outer$Member` nhưng do **hai defining class loader khác nhau** định nghĩa sẽ không tự có nestmate access:
+Two classes named `demo.nest.Outer` and `demo.nest.Outer$Member` defined by **two different defining class loaders** will not automatically have nestmate access:
 
 ```text
 ParentLoader:
@@ -499,58 +499,58 @@ ParentLoader:
 ChildLoader:
   demo.nest.Outer$Member
 
-Tên package giống nhau != cùng runtime package
+Same package name != same runtime package
 ```
 
-Với ứng dụng plugin hoặc hot loading, đây là nguồn lỗi thường gặp. Ghi classloader identity (và module context nếu cần) trong log chẩn đoán; không log secret.
+In plugin or hot-loading applications, this is a common source of bugs. Log class-loader identity (and module context if needed) in diagnostics; do not log secrets.
 
-### JPMS khác nest membership
+### JPMS differs from nest membership
 
-- `exports` một package cho module khác điều khiển việc truy cập API public theo JPMS.
-- `opens` cho phép một số tình huống deep reflection theo chính sách module.
-- Một `MethodHandles.Lookup` có quyền phù hợp có thể truy cập các members được phép.
+- `exports` on a package to another module controls public API access under JPMS.
+- `opens` enables certain deep-reflection scenarios per module policy.
+- A `MethodHandles.Lookup` with appropriate privileges can access permitted members.
 
-Nhưng **không điều nào tự tạo nestmate relationship**. Một công cụ không được dùng `setAccessible(true)` như giải pháp thay cho việc metadata/classloader sai, nhất là khi module không mở.
+Yet **none of these automatically creates a nestmate relationship**. A tool must not use `setAccessible(true)` as a workaround for broken metadata/class loaders, especially when a module is not open.
 
-### Phản chiếu có thể gặp LinkageError
+### Reflection can hit LinkageError
 
-`Class.getNestMembers()` không chỉ đọc chuỗi tên: runtime có thể cần tải/xác minh các members. Nếu member bị thiếu hoặc khai báo host sai, call reflection có thể gặp `LinkageError`. Không kiểm thử bằng cách chỉ in tên host sau khi thu gọn; hãy thử truy cập private method thực tế và kiểm tra membership.
+`Class.getNestMembers()` does not merely read name strings: the runtime may need to load/verify members. If a member is missing or declares the wrong host, the reflection call can throw `LinkageError`. Do not test merely by printing the host name after shrinking; actually invoke real private methods and verify membership.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common errors and how to handle them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng chẩn đoán |
+| Symptom | Possible cause | Diagnostic direction |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Bytecode classfile cao hơn JDK/runtime | Kiểm tra major version bằng javap, runtime JDK |
-| `ClassFormatError` | Generator viết constant pool/attribute sai | Inspect classfile theo JVMS, kiểm tra tool |
-| `VerifyError` | Instrument method/frames không hợp lệ | Kiểm tra StackMapTable, invokes, branch targets |
-| `IllegalAccessError` | Private access không còn hợp lệ | Inspect NestHost/NestMembers, runtime package |
-| `IncompatibleClassChangeError` | Linkage hoặc nest relationship sai ở một đường thực thi | Check host/member mapping, loader |
-| `NoClassDefFoundError` | JAR thiếu member/class được tham chiếu | `jar tf`, classloader, keep rules |
-| `LinkageError` từ getNestMembers | Host/member tham chiếu không nhất quán hoặc không load được | Class file và missing classes |
-| `ClassNotFoundException` khi framework scan | Reflected class name sai sau shading | Update config/resource/keep rules |
-| Agent không thể retransform | Muốn đổi NestHost/NestMembers sau load | Sửa trước khi define, không hotfix |
-| Chạy từ IDE tốt nhưng JAR hỏng | Shader/shrinker/package đã sửa class | Chạy integration test từ final artifact |
-| Không có quyền private dù cùng package | Không cùng nest hoặc khác classloader | `isNestmateOf`, `getNestHost`, loader identity |
-| Framework mất nested class | Reflection/annotation/InnerClasses bị shrink | Giữ metadata và class theo contract |
+| `UnsupportedClassVersionError` | Class-file bytecode newer than JDK/runtime | Check major version with `javap`, runtime JDK |
+| `ClassFormatError` | Generator wrote malformed constant pool/attribute | Inspect class file per JVMS, check tool |
+| `VerifyError` | Instrumented method/frames invalid | Check `StackMapTable`, invokes, branch targets |
+| `IllegalAccessError` | Private access no longer valid | Inspect `NestHost`/`NestMembers`, runtime package |
+| `IncompatibleClassChangeError` | Linkage or nest relationship wrong on an execution path | Check host/member mapping, loader |
+| `NoClassDefFoundError` | JAR missing referenced member/class | `jar tf`, class loader, keep rules |
+| `LinkageError` from `getNestMembers` | Host/member references inconsistent or unloadable | Class files and missing classes |
+| `ClassNotFoundException` during framework scan | Reflected class name wrong after shading | Update config/resources/keep rules |
+| Agent cannot retransform | Tried to alter `NestHost`/`NestMembers` after load | Fix before definition, do not hotfix |
+| Runs fine from IDE yet breaks in JAR | Shader/shrinker/packager modified classes | Run integration tests from final artifact |
+| No private access despite same package | Not in same nest or different class loader | `isNestmateOf`, `getNestHost`, loader identity |
+| Framework loses nested class | Reflection/annotations/`InnerClasses` shrunk away | Preserve metadata and classes per contract |
 
-Ngoại lệ thực tế phụ thuộc **thời điểm JVM load, link, resolve, verify hoặc thực thi**. Không cam kết một classfile hỏng luôn ném đúng một loại lỗi; ghi lại đường gọi và bytes của artifact đã biên dịch.
+The actual exception depends on **when the JVM loads, links, resolves, verifies, or executes**. Do not promise that a broken class file will always throw one exact error type; record the call path and bytes of the compiled artifact.
 
-## 13. Chiến lược kiểm thử tương thích công cụ trong CI/CD
+## 13. CI/CD tool-compatibility testing strategy
 
-| Lớp kiểm tra | Việc nên làm |
+| Verification layer | What to do |
 | --- | --- |
-| Source → classfile | Biên dịch `--release 11`, chạy unit test private access |
-| Classfile metadata | `javap -v -p` kiểm tra major 55 và Nest attrs |
-| Transformer | Chạy dưới agent/tool thật, kiểm tra method/verifier/private access |
-| Shading | So class names và references sau relocate, classloader hợp lệ |
-| Shrinking | Kiểm tra keep rules, class/member tồn tại và host list |
-| Packaging | `jar tf` + `javap` từ **JAR cuối** |
-| Runtime reflection | `getNestHost/getNestMembers/isNestmateOf` không lỗi |
-| Integration | Chạy đường gọi private thật và framework qua artifact phát hành |
-| Version matrix | JDK 11 thật và runtime production mới hơn; tool versions đang dùng |
-| Security | Không nới private access, không tắt verifier hoặc mở module vô tội vạ |
+| Source → class file | Compile `--release 11`, run unit tests for private access |
+| Class-file metadata | `javap -v -p` checks major 55 and Nest attributes |
+| Transformer | Run under real agent/tool, check methods/verifier/private access |
+| Shading | Verify class names and references after relocation, valid class loaders |
+| Shrinking | Verify keep rules, existing classes/members, and host list |
+| Packaging | `jar tf` + `javap` on the **final JAR** |
+| Runtime reflection | `getNestHost/getNestMembers/isNestmateOf` succeed without error |
+| Integration | Run real private call paths and frameworks through the release artifact |
+| Version matrix | Real JDK 11 and newer production runtimes; active tool versions |
+| Security | Do not relax private access, disable the verifier, or open modules indiscriminately |
 
-**Mẫu quy trình cho ví dụ:**
+**Sample workflow for the example:**
 
 ```bash
 javac --release 11 -encoding UTF-8 -d out NestToolingDemo.java
@@ -563,61 +563,61 @@ java -cp demo.jar demo.nest.NestToolingDemo
 javap -v -p -classpath demo.jar 'demo.nest.NestToolingDemo$Reader'
 ```
 
-**Phân biệt compiler và runtime:** `javac --release 11` trên JDK mới đảm bảo mức API/classfile target 11, **không tự chứng minh** chương trình chạy trên máy có JDK 11 thật. Nếu sản phẩm tuyên bố hỗ trợ runtime Java 11, CI phải chạy một lượt trên JDK 11 thật, đồng thời có thử nghiệm với JDK production mới.
+**Distinguish compiler from runtime:** `javac --release 11` on a newer JDK ensures Java 11 API/class-file target compatibility, **yet does not by itself prove** the program runs on a machine with an actual JDK 11. If the product declares support for a Java 11 runtime, CI must execute a pass on real JDK 11, alongside testing on the newer production JDK.
 
-**Không chỉ kiểm tra target/classes:** test artifact sau agent/shade/shrink, bởi những bước đó có thể thay đổi classfiles dù source ban đầu hoàn toàn chính xác.
+**Do not test only `target/classes`:** test the artifact after agent/shading/shrinking, because those steps can alter class files even when the initial source is completely accurate.
 
-## 14. Bài tập và tự kiểm tra
+## 14. Exercises and self-check
 
-**Bài 1.** Một generator tạo `Outer$Proxy` trong cùng package với `Outer`. Có chắc truy cập được private của Outer? **Không**; tên có dấu `$` và package source không xác lập nest.
+**Exercise 1.** A generator creates `Outer$Proxy` in the same package as `Outer`. Is it guaranteed to access `Outer`'s private members? **No**; a name with `$` and source package do not establish a nest.
 
-**Bài 2.** Member có `NestHost=Outer`, nhưng host không liệt kê member trong `NestMembers`. Quan hệ nest có hợp lệ không? **Không**, thiếu xác nhận hai chiều.
+**Exercise 2.** A member has `NestHost=Outer`, yet the host does not list the member in `NestMembers`. Is the nest relationship valid? **No**, bidirectional confirmation is missing.
 
-**Bài 3.** Agent đã load `Outer.class` rồi gọi `retransformClasses` để thêm member mới vào NestMembers. Có hợp lệ không? **Không**, API cấm thay đổi nest attributes theo cách này.
+**Exercise 3.** An agent has already loaded `Outer.class` and then calls `retransformClasses` to add a new member to `NestMembers`. Is that valid? **No**, the API forbids changing nest attributes this way.
 
-**Bài 4.** Load-time transformer có thể tái tạo NestHost/NestMembers trước class definition không? **Có thể**, nếu kết quả hợp lệ và host/member đồng bộ; không dùng kết luận này cho retransform class đã load.
+**Exercise 4.** Can a load-time transformer reconstruct `NestHost`/`NestMembers` before class definition? **Yes**, if the result is valid and host/member are synchronized; do not extend this conclusion to retransforming already-loaded classes.
 
-**Bài 5.** Sau shrinking `getNestMembers()` lỗi vì một member đã bị xóa. Nên sửa bằng cách tạo member giả có tên giống không? **Không**. Xác minh giữ class cần thiết, hoặc shrinker cập nhật topology và test đúng contract.
+**Exercise 5.** After shrinking, `getNestMembers()` fails because a member was deleted. Should you fix it by generating a dummy member with the same name? **No**. Ensure required classes are kept, or have the shrinker update topology and test the exact contract.
 
-**Bài 6.** Relocate host sang `app.shaded` nhưng để member ở package cũ. Rủi ro? **Mất quan hệ cùng runtime package**, private access có thể lỗi.
+**Exercise 6.** Relocating the host to `app.shaded` while leaving the member in the old package. Risk? **Loss of same runtime package**; private access can fail.
 
-**Bài 7.** Hai class tên package giống hệt nhau nhưng được định nghĩa bởi hai class loader khác nhau. Có chắc cùng nest không? **Không**.
+**Exercise 7.** Two classes have identical package names yet are defined by two different class loaders. Are they guaranteed to be in the same nest? **No**.
 
-**Bài 8.** Tool giữ `InnerClasses` nhưng xóa `NestHost/NestMembers`. Private access của Java 11 còn bảo đảm? **Không**, chúng là hai loại metadata khác nhau.
+**Exercise 8.** A tool preserves `InnerClasses` yet strips `NestHost`/`NestMembers`. Is Java 11 private access still guaranteed? **No**, those are two different kinds of metadata.
 
-**Bài 9.** `javap -v` hiển thị major **55** tương ứng target nào? **Java 11**.
+**Exercise 9.** `javap -v` displays major **55**—which target does that correspond to? **Java 11**.
 
-**Bài 10.** Vì sao chạy unit test từ thư mục classes chưa đủ? Vì shading/shrinking/packaging có thể đổi classnames/attributes; phải test **JAR sau biến đổi**.
+**Exercise 10.** Why is running unit tests from a classes directory not enough? Because shading/shrinking/packaging can alter class names/attributes; you must test the **post-transformation JAR**.
 
-**Bài 11.** `syntheticAccessors=0` chứng minh không còn mọi synthetic method trên Java 11? **Không**, chỉ thấy không có accessor mang prefix đó trong fixture này.
+**Exercise 11.** Does `syntheticAccessors=0` prove no synthetic methods exist anywhere in Java 11? **No**, it only shows no accessors with that prefix existed in this fixture.
 
-**Bài 12.** Ba API phản chiếu về nest là gì? `getNestHost()`, `getNestMembers()`, `isNestmateOf(...)`.
+**Exercise 12.** What are the three nest reflection APIs? `getNestHost()`, `getNestMembers()`, `isNestmateOf(...)`.
 
-### Checklist trước khi phát hành
+### Pre-release checklist
 
-1. Classfile version được bytecode library hỗ trợ?
-2. NestHost và NestMembers hai chiều nhất quán?
-3. Generated class không dựa vào ký tự `$` để xin quyền private?
-4. Host/member trong cùng runtime package/classloader đúng?
-5. Agent không đổi nest topology sau load?
-6. Relocation sửa references trong class attrs và bytecode?
-7. Shrinker giữ classes/metadata cần thiết, loại bỏ tham chiếu không hợp lệ?
-8. Các API reflection và framework scanning vẫn hoạt động?
-9. Final artifact chạy trên runtime JDK thuộc phạm vi hỗ trợ?
-10. Không dùng workaround mở rộng private/module access trái chính sách?
+1. Is the class-file version supported by the bytecode library?
+2. Are `NestHost` and `NestMembers` bidirectionally consistent?
+3. Do generated classes avoid relying on `$` to claim private access?
+4. Are host/members in the right matching runtime package/class loader?
+5. Does the agent avoid altering nest topology after load?
+6. Does relocation update references in class attributes and bytecode?
+7. Does the shrinker keep needed classes/metadata and prune invalid references?
+8. Do reflection APIs and framework scanning still work?
+9. Does the final artifact run on JDK runtimes within the supported range?
+10. Are policy-violating workarounds widening private/module access avoided?
 
-## Tài liệu tham khảo
+## References
 
-- [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): thiết kế và động cơ nest-based access từ Java 11.
+- [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): design and motivation for nest-based access since Java 11.
 - [Oracle Java SE 11 — java.lang.Class](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getNestHost`, `getNestMembers`, `isNestmateOf`.
-- [JVMS Java SE 25 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): `NestHost`/`NestMembers` và điều kiện classfile.
-- [JVMS Java SE 25 — Loading, Linking, Access Control](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html): runtime nest membership và private access.
-- [Oracle Java SE 11 — Instrumentation](https://docs.oracle.com/en/java/javase/11/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): giới hạn redefine/retransform với Nest attributes.
-- [Oracle Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass(byte[])`, lookup capabilities và package.
-- [Oracle Java SE 25 — java.lang.Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): các API nest vẫn hiện hành.
-- [ProGuard Manual — Attributes](https://www.guardsquare.com/manual/configuration/attributes): NestHost và NestMembers thuộc essential attributes trong ProGuard.
-- [Oracle Java SE 11 — javap](https://docs.oracle.com/en/java/javase/11/tools/javap.html): disassemble và inspect classfile.
-- [Oracle Java SE 11 — jar](https://docs.oracle.com/en/java/javase/11/tools/jar.html): đóng gói và xem JAR.
-- [OpenJDK JEP 238 — Multi-Release JAR](https://openjdk.org/jeps/238): biến thể class theo JDK trong cùng artifact.
+- [JVMS Java SE 25 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): `NestHost`/`NestMembers` and class-file rules.
+- [JVMS Java SE 25 — Loading, Linking, Access Control](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html): runtime nest membership and private access.
+- [Oracle Java SE 11 — Instrumentation](https://docs.oracle.com/en/java/javase/11/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): redefine/retransform restrictions on Nest attributes.
+- [Oracle Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass(byte[])`, lookup capabilities, and packages.
+- [Oracle Java SE 25 — java.lang.Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): nest APIs remain current.
+- [ProGuard Manual — Attributes](https://www.guardsquare.com/manual/configuration/attributes): `NestHost` and `NestMembers` are essential attributes in ProGuard.
+- [Oracle Java SE 11 — javap](https://docs.oracle.com/en/java/javase/11/tools/javap.html): disassembling and inspecting class files.
+- [Oracle Java SE 11 — jar](https://docs.oracle.com/en/java/javase/11/tools/jar.html): packaging and listing JARs.
+- [OpenJDK JEP 238 — Multi-Release JAR](https://openjdk.org/jeps/238): JDK-specific class variants in a single artifact.
 
-**Kết luận:** nest-based private access phụ thuộc **metadata của classfile và class identity khi JVM load**, không chỉ source hoặc tên chứa `$`. Công cụ sinh lớp, javaagent, shader và shrinker phải bảo toàn hoặc tái tạo hợp lệ `NestHost/NestMembers` cùng các tham chiếu liên quan. Hãy dùng `javap`, reflection và private-access smoke test, đặc biệt **sau đóng artifact**, để chứng minh ứng dụng Java 11+ còn hoạt động đúng.
+**Conclusion:** nest-based private access depends on **class-file metadata and class identity when loaded by the JVM**, not merely source code or names containing `$`. Class generators, javaagents, shaders, and shrinkers must validly preserve or regenerate `NestHost/NestMembers` and related references. Use `javap`, reflection, and private-access smoke tests—especially **after packaging the artifact**—to prove the Java 11+ application still works properly.

@@ -1,97 +1,97 @@
-# Đọc sự kiện JFR về pinning và thay đổi chẩn đoán `jdk.tracePinnedThreads`
+# Reading JFR Pinning Events and Diagnostic Changes to `jdk.tracePinnedThreads`
 
-## 1. Mục tiêu và trạng thái kỹ thuật hiện hành
+## 1. Objectives and current technical status
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **carrier thread**, *mount/unmount* và **pinning** của virtual threads; biết vì sao pinning kéo dài có thể làm giảm khả năng phục vụ đồng thời.
-2. Phân biệt **cách phát hiện cũ bằng `-Djdk.tracePinnedThreads`** với **chẩn đoán hiện hành bằng Java Flight Recorder (JFR)** trên JDK 24 trở lên.
-3. Ghi một file `.jfr` bằng `java -XX:StartFlightRecording` hoặc `jcmd`, lọc `jdk.VirtualThreadPinned` và đọc các trường quan trọng.
-4. Phân biệt **tranh chấp monitor**, **chờ I/O**, **pinning thực sự** và **thiếu sự kiện do ngưỡng JFR**, tránh sửa `synchronized` một cách máy móc.
-5. Đọc JFR bằng chương trình Java với API `jdk.jfr.consumer` và xây quy trình kiểm thử khi nâng cấp JDK.
+1. Explain **carrier threads**, *mount/unmount*, and **pinning** of virtual threads; understand why prolonged pinning can reduce concurrency capacity.
+2. Distinguish the **legacy detection approach via `-Djdk.tracePinnedThreads`** from **current diagnostics using Java Flight Recorder (JFR)** on JDK 24 and later.
+3. Record a `.jfr` file using `java -XX:StartFlightRecording` or `jcmd`, filter `jdk.VirtualThreadPinned`, and read key fields.
+4. Distinguish **monitor contention**, **I/O waiting**, **actual pinning**, and **missing events due to JFR thresholds**, avoiding mechanical edits to `synchronized`.
+5. Read JFR programmatically in Java via the `jdk.jfr.consumer` API and build a testing workflow when upgrading JDKs.
 
-> **Kiến thức áp dụng đến tháng 11/2026:** Virtual threads là tính năng chuẩn từ **Java 21 (JEP 444)**. **Java 24 (JEP 491 — Synchronize Virtual Threads without Pinning)** cải tiến việc virtual thread chờ trong `synchronized`/`Object.wait()` để có thể nhả carrier; không cần bật preview. Từ Java 24 trở đi, tham số hệ thống **`-Djdk.tracePinnedThreads=full|short` đã bị loại bỏ khỏi cơ chế chẩn đoán**; không dùng tham số ấy để tìm pinning. Thay vào đó, sử dụng **JFR `jdk.VirtualThreadPinned`**, hiện vẫn được Oracle hướng dẫn trên JDK 25/26/27. JDK 24 không phải LTS và đã qua vòng cập nhật thông thường; đối với dự án mới, nên chọn JDK còn được nhà cung cấp hỗ trợ, chẳng hạn JDK 25 LTS.
+> **Knowledge valid as of November 2026:** Virtual threads have been a standard feature since **Java 21 (JEP 444)**. **Java 24 (JEP 491 — Synchronize Virtual Threads without Pinning)** improved virtual thread waiting inside `synchronized`/`Object.wait()` so carriers can be released; no preview flag is needed. From Java 24 onward, the system property **`-Djdk.tracePinnedThreads=full|short` was removed from the diagnostic mechanism**; do not use that property to find pinning. Instead, use **JFR `jdk.VirtualThreadPinned`**, which remains Oracle's guidance on JDK 25/26/27. JDK 24 is non-LTS and past its normal update cycle; for new projects, choose a vendor-supported JDK such as JDK 25 LTS.
 
-Bài thuộc chương **Virtual thread và synchronized** của module `JAVA_VERSION_JAVA24`. Khi khảo sát các khả năng Java 24 như Stream Gatherers, Class-File API, AOT hoặc mật mã hậu lượng tử, cần đánh giá chính xác giới hạn concurrency của ứng dụng; tuy nhiên JFR và JEP 491 là cơ chế quan sát/tối ưu **virtual threads**, không tự tác động đến tính đúng của những API khác.
+This lesson belongs to the **Virtual threads and synchronized** chapter of the `JAVA_VERSION_JAVA24` module. When exploring Java 24 capabilities such as Stream Gatherers, the Class-File API, AOT, or post-quantum cryptography, it is necessary to accurately assess application concurrency limits; however, JFR and JEP 491 are observation/optimization mechanisms for **virtual threads**, not affecting the correctness of those other APIs directly.
 
-## 2. Hiểu đúng pinning, carrier và sự thay đổi của JEP 491
+## 2. Properly understanding pinning, carriers, and JEP 491's change
 
-Virtual thread vẫn chạy trên một **platform thread** do Java scheduler cấp tạm thời, gọi là **carrier**. Khi một tác vụ chờ I/O được JDK hỗ trợ, virtual thread có thể **unmount** khỏi carrier để carrier phục vụ virtual thread khác.
+A virtual thread still runs on a **platform thread** temporarily assigned by the Java scheduler, called a **carrier**. During a JDK-supported I/O wait, a virtual thread can **unmount** from its carrier so the carrier serves another virtual thread.
 
 ```text
-Tình huống chờ có thể unmount:
+Unmount-capable waiting scenario:
 
-Virtual thread A --mount--> Carrier-1 --chạy Java-->
+Virtual thread A --mount--> Carrier-1 --run Java-->
          |                                     |
-         +--- gọi thao tác chờ ----------------+
-         |                   unmount A; Carrier-1 rảnh
+         +--- invoke waiting operation --------+
+         |                   unmount A; Carrier-1 free
          v
-      A tạm chờ          Carrier-1 --> Virtual thread B
+      A waits          Carrier-1 --> Virtual thread B
 
-Khi A có thể tiếp tục, scheduler đưa A lên một carrier phù hợp.
+When A can resume, the scheduler puts A onto a suitable carrier.
 ```
 
-Nếu virtual thread **bị pinned** trong lúc thao tác có khả năng block, JVM không thể tháo virtual thread ấy ra khỏi carrier. Carrier phải đợi theo; số carrier khả dụng giảm. Pinning bản thân **không làm chương trình sai**. Vấn đề hiệu năng xuất hiện khi sự kiện xảy ra **thường xuyên, kéo dài hoặc nhiều carrier cùng bị giữ lại**, đặc biệt dưới tải I/O cao.
+If a virtual thread **is pinned** during a potentially blocking operation, the JVM cannot detach that virtual thread from its carrier. The carrier must wait along with it; available carrier count decreases. Pinning itself **does not make a program incorrect**. Performance problems arise when events occur **frequently, last long, or hold many carriers concurrently**, especially under high I/O load.
 
-### Trước và sau Java 24
+### Before and after Java 24
 
-| Tình huống | JDK 21–23 | JDK 24+ sau JEP 491 |
+| Situation | JDK 21–23 | JDK 24+ after JEP 491 |
 |---|---|---|
-| `Thread.sleep`/I/O có thể unmount khi không có yếu tố cản trở | Có | Có |
-| Virtual thread gọi thao tác blocking trong `synchronized` thuần Java | Thường **pin carrier** | **Không còn pin chỉ vì giữ monitor**; vẫn có thể unmount |
-| Virtual thread chờ để vào `synchronized` đang bị thread khác giữ | Có thể giữ carrier | JDK có thể unmount thay vì giữ carrier |
-| `Object.wait()` trong luồng Java thông thường | Có hạn chế/không unmount như mong muốn | Hỗ trợ unmount và khôi phục monitor phù hợp |
-| Có **native frame, JNI, foreign function** hoặc một số **VM frame** khi block | Có thể pin | **Vẫn có thể pin** |
-| Một số tình huống **class initialization** hoặc chờ JVM nội bộ | Có thể pin | **Vẫn có thể pin** |
-| `-Djdk.tracePinnedThreads=full|short` | Có tác dụng in stack trace cho một số ca pinning | **Không còn là công cụ chẩn đoán được hỗ trợ** |
-| `jdk.VirtualThreadPinned` trong JFR | Có | **Vẫn có**, tập nguyên nhân đã thay đổi |
+| `Thread.sleep`/I/O can unmount when unobstructed | Yes | Yes |
+| Virtual thread calls blocking operation inside pure-Java `synchronized` | Usually **pins carrier** | **No longer pins solely for holding monitor**; can still unmount |
+| Virtual thread waits to enter `synchronized` held by another thread | May hold carrier | JDK can unmount instead of holding carrier |
+| `Object.wait()` in normal Java execution | Had limitations/did not unmount as desired | Supports unmounting and proper monitor restoration |
+| Active **native frame, JNI, foreign function**, or certain **VM frames** when blocking | May pin | **May still pin** |
+| Certain **class initialization** or internal JVM wait situations | May pin | **May still pin** |
+| `-Djdk.tracePinnedThreads=full|short` | Printed stack traces for some pinning cases | **No longer a supported diagnostic tool** |
+| `jdk.VirtualThreadPinned` in JFR | Present | **Still present**, set of causes changed |
 
-Điều thay đổi lớn nhất của JEP 491 là cơ chế **monitor**. Vì vậy, khuyến nghị cũ “thấy `synchronized` thì phải thay bằng `ReentrantLock` để tránh pinning” **không còn đúng như một quy tắc chung trên JDK 24+**. Vẫn cần chọn công cụ đồng bộ dựa vào tính đúng, khả năng bảo trì, phạm vi khóa và contention thực tế.
+JEP 491's biggest change is to the **monitor** mechanism. Thus, old advice like “if you see `synchronized`, replace it with `ReentrantLock` to avoid pinning” **is no longer valid as a general rule on JDK 24+**. Synchronization tools should still be chosen based on correctness, maintainability, lock scope, and real contention.
 
-Cũng đừng suy ra rằng **mọi chỗ dùng `Object.wait` hoặc `synchronized` đều không thể phát sinh event**: nếu tại thời điểm blocking còn có native/VM frame khiến thread không unmount được, một sự kiện pinning vẫn có thể xuất hiện, với nguyên nhân là **native/VM frame**, không đơn thuần do cú pháp `synchronized`.
+Nor should you conclude that **nowhere using `Object.wait` or `synchronized` can ever emit an event**: if a native/VM frame prevents unmounting at the blocking point, a pinning event can still appear, with the cause being the **native/VM frame**, not merely the `synchronized` syntax.
 
-## 3. Vì sao `jdk.tracePinnedThreads` trở thành cách làm cũ?
+## 3. Why did `jdk.tracePinnedThreads` become obsolete?
 
-Trong các hướng dẫn **Java 21–23**, hai lựa chọn sau từng được dùng:
+In **Java 21–23** guides, two options were previously used:
 
 ```text
 -Djdk.tracePinnedThreads=full
 -Djdk.tracePinnedThreads=short
 ```
 
-Trên các bản cũ, chúng làm JVM in stack trace tới stderr khi virtual thread block trong trạng thái pinned; bản `full` chi tiết hơn `short`. Khả năng này chủ yếu hỗ trợ tìm pinning do monitor trước JEP 491, và không bao quát tốt tất cả trường hợp pinning có thể xảy ra.
+In those older releases, they made the JVM print stack traces to stderr when a virtual thread blocked while pinned; `full` was more verbose than `short`. That capability primarily helped find pre-JEP 491 monitor-related pinning, and did not cleanly cover all possible pinning cases.
 
-**Từ JDK 24, JEP 491 đã loại bỏ cơ chế chẩn đoán này.** Việc truyền `-D...` vẫn có thể được JVM chấp nhận như một **system property tùy ý**, nhưng nó **không kích hoạt lại cách phát stack trace cũ**. Vì vậy, sự im lặng của stderr khi truyền property trên JDK 24/25/26 **không chứng minh** chương trình không có pinning.
+**Starting in JDK 24, JEP 491 removed this diagnostic mechanism.** Passing `-D...` may still be accepted by the JVM as an **arbitrary system property**, yet it **does not re-enable the old stack-trace output**. Therefore, silence on stderr when passing that property on JDK 24/25/26 **does not prove** the program has no pinning.
 
-| Vấn đề muốn giải quyết | Trước Java 24 | Java 24+ và bản hiện hành |
+| Problem to solve | Before Java 24 | Java 24+ and current releases |
 |---|---|---|
-| Tìm pinning và stack trace | `-Djdk.tracePinnedThreads=full|short`, JFR | **JFR `jdk.VirtualThreadPinned`**, JDK Mission Control, Java JFR consumer API |
-| Xác định event bao lâu mới được lưu | Khó chủ động với property cũ | Chỉnh **threshold** của JFR, mặc định thường **20 ms** |
-| Biết block ở đâu, vì sao và carrier nào | Stack trace cũ có giới hạn | Các trường JFR như `blockingOperation`, `pinnedReason`, `carrierThread`, `eventThread`, `stackTrace` |
-| Khám phá các virtual threads đang chờ | Thread dump hoặc công cụ khác | `jcmd <PID> Thread.dump_to_file -format=json ...` kết hợp JFR |
-| Phân tích dài hạn và lọc theo nhiều phiên chạy | Text stderr khó tổng hợp | File `.jfr`, `jfr summary`, `jfr print` hoặc công cụ phân tích |
+| Finding pinning and stack traces | `-Djdk.tracePinnedThreads=full|short`, JFR | **JFR `jdk.VirtualThreadPinned`**, JDK Mission Control, Java JFR consumer API |
+| Controlling how long an event must last to be stored | Hard to tune with old property | Adjust JFR **threshold**, typically **20 ms** by default |
+| Knowing where it blocked, why, and which carrier | Old stack traces were limited | JFR fields such as `blockingOperation`, `pinnedReason`, `carrierThread`, `eventThread`, `stackTrace` |
+| Inspecting waiting virtual threads | Thread dumps or other tools | `jcmd <PID> Thread.dump_to_file -format=json ...` combined with JFR |
+| Long-term analysis and filtering across runs | Plain stderr text hard to aggregate | `.jfr` files, `jfr summary`, `jfr print`, or analysis tools |
 
-**Ranh giới phiên bản cần nhớ:** nếu đang điều tra một hệ thống buộc chạy **JDK 21/23**, tài liệu cũ vẫn mô tả đúng hành vi của **chính JDK đó**. Trong chương trình mới chạy JDK 24+, hãy dùng hướng dẫn hiện hành thay vì sao chép nguyên các mẹo khắc phục pinning từ hệ thống trước JEP 491.
+**Version boundary to remember:** if investigating a system pinned to **JDK 21/23**, older docs still accurately describe **that JDK's** behavior. In new programs running JDK 24+, follow current guidance instead of copying pinning workarounds verbatim from pre-JEP 491 systems.
 
-## 4. JFR ghi gì khi virtual thread thực sự pinned?
+## 4. What does JFR record when a virtual thread is actually pinned?
 
-JFR là hệ thống ghi sự kiện chẩn đoán có sẵn trong JDK. Sự kiện **`jdk.VirtualThreadPinned`** được ghi khi một virtual thread **thực sự bị giữ trên carrier** trong thời gian vượt ngưỡng được cấu hình. Trên cấu hình chuẩn Oracle JDK 24+ nó thường **được bật**, với ngưỡng mặc định **20 ms**.
+JFR is the diagnostic event-recording system built into the JDK. The **`jdk.VirtualThreadPinned`** event is recorded when a virtual thread is **actually held on a carrier** for longer than the configured threshold. On standard Oracle JDK 24+ configurations it is usually **enabled**, with a default **20 ms** threshold.
 
-Các trường cần đọc:
+Fields to read:
 
-| Trường | Ý nghĩa và cách dùng |
+| Field | Meaning and usage |
 |---|---|
-| `startTime` | Mốc thời gian bắt đầu sự kiện; đối chiếu với latency, request ID, log/trace của dịch vụ. |
-| `duration` | Khoảng thời gian bị pin/block theo event; **không phải** tổng thời gian hoàn tất request hay thời gian CPU. |
-| `eventThread` | Virtual thread gặp sự kiện; ID hữu ích hơn tên nếu virtual thread không được đặt tên. |
-| `carrierThread` | Platform thread bị giữ trong lúc pinned; giúp xem tác động lên carrier pool. |
-| `blockingOperation` | Phương thức/loại thao tác đang chờ, ví dụ `LockSupport.park`, `Object.wait`, `Contended monitor enter`. |
-| `pinnedReason` | Lý do không thể unmount, ví dụ native/VM frame hoặc đang chờ class initialization. |
-| `stackTrace` | Stack trace liên quan, dùng để tìm code của ứng dụng và đường gọi tới thư viện. |
+| `startTime` | Event start timestamp; correlate with latency, request IDs, service logs/traces. |
+| `duration` | Duration pinned/blocked per the event; **not** total request completion time or CPU time. |
+| `eventThread` | Virtual thread encountering the event; ID is more useful than name if the virtual thread is unnamed. |
+| `carrierThread` | Platform thread held while pinned; helps assess impact on the carrier pool. |
+| `blockingOperation` | Method/kind of waiting operation, e.g. `LockSupport.park`, `Object.wait`, `Contended monitor enter`. |
+| `pinnedReason` | Reason unmounting was impossible, e.g. native/VM frame or waiting on class initialization. |
+| `stackTrace` | Associated stack trace, used to locate application code and library call paths. |
 
-**Chú ý phiên bản:** các trường mở rộng `blockingOperation`, `pinnedReason`, `carrierThread` xuất hiện trong sự kiện trên JDK hiện đại sau JEP 491. Khi dùng công cụ đọc nhiều phiên bản JFR (bao gồm JDK 21–23), hãy xem schema thực tế bằng `jfr metadata` và kiểm tra sự hiện diện của field trước khi truy cập; không giả định mọi bản JDK có tập trường hoàn toàn giống nhau.
+**Version note:** extended fields `blockingOperation`, `pinnedReason`, and `carrierThread` appear in events on modern post-JEP 491 JDKs. When building tools reading multiple JFR versions (including JDK 21–23), inspect actual schemas via `jfr metadata` and check field presence before accessing; do not assume every JDK release has an identical field set.
 
-Ví dụ hình thức của event đã lược giản để đọc ý nghĩa (chỉ minh họa; **không phải** kết quả được tạo từ một ví dụ mã ở phần sau):
+Simplified structural example of an event for reading field meaning (illustrative only; **not** output generated from a code example below):
 
 ```text
 jdk.VirtualThreadPinned {
@@ -107,18 +107,18 @@ jdk.VirtualThreadPinned {
 }
 ```
 
-Ở đây, `pinnedReason` chỉ ra **nguyên nhân không unmount được**, còn `blockingOperation` cho biết **đang chờ việc gì**. Từ stack trace, truy ngược về code ứng dụng/thư viện rồi xem tần suất và thời lượng. **Không kết luận rằng `LockSupport.park` hoặc `Object.wait` tự nó luôn gây pinning**: cùng thao tác ấy có thể unmount bình thường nếu không có native/VM frame cản trở.
+Here, `pinnedReason` indicates the **reason unmounting failed**, while `blockingOperation` indicates **what it was waiting on**. From the stack trace, trace back to application/library code and inspect frequency and duration. **Do not conclude that `LockSupport.park` or `Object.wait` itself always causes pinning**: the same operation unmounts normally when no native/VM frame blocks it.
 
-Những loại event khác hữu ích khi phân tích:
+Other helpful event types when analyzing:
 
-- `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd`: theo dõi vòng đời virtual thread, **thường tắt mặc định** để hạn chế chi phí.
-- `jdk.VirtualThreadSubmitFailed`: phản ánh thất bại khi submit/unpark, thường **bật mặc định**; nó **không có nghĩa thread bị pinned**.
-- `jdk.JavaMonitorEnter` / `jdk.JavaMonitorWait`: giúp quan sát contention/monitor wait; cần phân biệt **chờ monitor** với việc **pin carrier**.
-- `jdk.SocketRead`, `jdk.ThreadSleep`, `jdk.ThreadPark`: cung cấp ngữ cảnh blocking mà không nhất thiết đồng nghĩa pinning.
+- `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd`: track virtual thread lifecycle, **usually disabled by default** to limit overhead.
+- `jdk.VirtualThreadSubmitFailed`: reflects submit/unpark failures, usually **enabled by default**; it **does not mean a thread was pinned**.
+- `jdk.JavaMonitorEnter` / `jdk.JavaMonitorWait`: help observe monitor contention/waits; distinguish **waiting on a monitor** from **carrier pinning**.
+- `jdk.SocketRead`, `jdk.ThreadSleep`, `jdk.ThreadPark`: provide blocking context without necessarily meaning pinning.
 
-## 5. Thu JFR khi khởi chạy ứng dụng
+## 5. Capturing JFR at application startup
 
-Trước hết kiểm tra công cụ thuộc JDK phù hợp:
+First verify the tools belong to the right JDK:
 
 ```bash
 java --version
@@ -126,21 +126,21 @@ javac --version
 jfr --help
 ```
 
-Dùng **JDK 24+** để thu và phân tích theo ngữ nghĩa của JEP 491. Với ứng dụng đã biên dịch tên `App`:
+Use **JDK 24+** to capture and analyze under JEP 491 semantics. For a compiled application named `App`:
 
 ```bash
 java -XX:StartFlightRecording=filename=pinning.jfr,settings=profile,dumponexit=true App
 ```
 
-Hoặc với JAR chạy được:
+Or with a runnable JAR:
 
 ```bash
 java -XX:StartFlightRecording=filename=pinning.jfr,settings=profile,dumponexit=true -jar app.jar
 ```
 
-`settings=profile` chọn profile JFR cho ghi nhận hiệu năng; `filename` xác định file đầu ra và `dumponexit=true` yêu cầu ghi ra khi JVM dừng. File JFR có thể chứa stack traces và thông tin về tên class, thread, đường dẫn hoặc metadata ứng dụng, vì vậy phải quản lý quyền đọc và thời gian lưu giữ như một artifact chẩn đoán.
+`settings=profile` selects the JFR profile for performance recording; `filename` specifies the output file and `dumponexit=true` requests writing when the JVM stops. JFR files can contain stack traces and information about class names, threads, paths, or application metadata, so manage read permissions and retention like any diagnostic artifact.
 
-Khi JVM kết thúc và đã tạo `pinning.jfr`, xem tổng quan và lọc sự kiện:
+Once the JVM exits and `pinning.jfr` is created, view a summary and filter events:
 
 ```bash
 jfr summary pinning.jfr
@@ -148,37 +148,37 @@ jfr print --events jdk.VirtualThreadPinned pinning.jfr
 jfr print --events jdk.VirtualThreadPinned --stack-depth 30 pinning.jfr
 ```
 
-Tùy mục đích, mở cùng file bằng **JDK Mission Control (JMC)** để xem timeline, thread view và call stacks, hoặc xuất JSON phục vụ phân tích:
+Depending on your goal, open the same file in **JDK Mission Control (JMC)** to inspect timelines, thread views, and call stacks, or export JSON for analysis:
 
 ```bash
 jfr print --json --events jdk.VirtualThreadPinned pinning.jfr
 ```
 
-**Không có event `jdk.VirtualThreadPinned` không mặc nhiên là lỗi:** ứng dụng có thể không hề pin, không có lần nào kéo dài quá ngưỡng, workload không đi qua code gây pin, hoặc event bị tắt bởi cấu hình JFR. Phải kiểm tra thời gian thu, ngưỡng và tải thử trước khi kết luận.
+**Seeing no `jdk.VirtualThreadPinned` events is not automatically an error:** the application may not be pinning at all, no occurrence may have exceeded the threshold, the workload may not hit pinning code, or the event may be disabled by JFR config. Verify capture duration, thresholds, and test load before concluding.
 
-## 6. Thu JFR trên JVM đang chạy bằng jcmd
+## 6. Capturing JFR on a running JVM using jcmd
 
-Nếu ứng dụng đã chạy mà chưa bật JFR từ đầu:
+If the application is already running without JFR enabled from startup:
 
 ```bash
 jcmd -l
 ```
 
-Xác định PID của đúng tiến trình Java. **Thay `<PID>`** bằng số thật trong các lệnh sau:
+Identify the PID of the right Java process. **Replace `<PID>`** with the real number in the following commands:
 
 ```bash
 jcmd <PID> JFR.start name=VirtualPinning settings=profile duration=60s filename=pinning.jfr
 jcmd <PID> JFR.check
 ```
 
-Sau khi hết 60 giây và file được ghi xong:
+After 60 seconds elapse and the file is written:
 
 ```bash
 jfr summary pinning.jfr
 jfr print --events jdk.VirtualThreadPinned --stack-depth 30 pinning.jfr
 ```
 
-Nếu cần thu theo một khoảng tùy chọn, có thể khởi động recording không đặt `duration`, để ứng dụng tiếp tục chạy, rồi dump thủ công:
+If you need to record for an arbitrary interval, start a recording without `duration`, let the application keep running, and dump manually:
 
 ```bash
 jcmd <PID> JFR.start name=OnDemand settings=profile
@@ -186,46 +186,46 @@ jcmd <PID> JFR.dump name=OnDemand filename=pinning-on-demand.jfr
 jcmd <PID> JFR.stop name=OnDemand
 ```
 
-Các lệnh `JFR.dump` và `JFR.stop` ở trên phải thực hiện **sau khi workload cần quan sát đã chạy**, không cần dùng một lệnh chờ dài trong terminal. Công cụ `jcmd` cần quyền truy cập/attach phù hợp đến JVM đích; trên container hoặc môi trường bị giới hạn attach, chọn hình thức **khởi chạy JVM với JFR** thay vì giả định `jcmd` luôn hoạt động.
+The `JFR.dump` and `JFR.stop` commands above must run **after the target workload has executed**, without needing a long sleep command in the terminal. `jcmd` requires appropriate access/attach permissions to the target JVM; in containers or attach-restricted environments, choose **starting the JVM with JFR** instead of assuming `jcmd` always works.
 
-Để bổ sung ảnh chụp trạng thái các thread:
+To supplement with a snapshot of thread states:
 
 ```bash
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-Thread dump hữu ích cho việc xem thread đang ở trạng thái nào nhưng **không thay thế** JFR ghi pinning theo thời gian. Dữ liệu thread dump là ảnh chụp có hạn; các virtual thread rất ngắn có thể đã biến mất trước lúc thu.
+Thread dumps are useful for checking what state threads are in, yet **do not replace** JFR recording pinning over time. Thread dump data is a point-in-time snapshot; very short-lived virtual threads may have vanished before capture.
 
-## 7. Hạ threshold trong phiên chẩn đoán khi cần
+## 7. Lowering the threshold in a diagnostic session when needed
 
-Mặc định `jdk.VirtualThreadPinned` chỉ được ghi nếu thời lượng vượt ngưỡng, thường 20 ms. Để tìm những sự kiện ngắn hơn trong một lần thử có kiểm soát, tạo file `.jfc` riêng bằng công cụ JDK:
+By default, `jdk.VirtualThreadPinned` is only recorded if duration exceeds the threshold, typically 20 ms. To catch shorter events during a controlled test, generate a custom `.jfc` file using the JDK tool:
 
 ```bash
 jfr configure --output pinning-1ms.jfc jdk.VirtualThreadPinned#enabled=true jdk.VirtualThreadPinned#stackTrace=true jdk.VirtualThreadPinned#threshold=1ms
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 java -XX:StartFlightRecording=filename=pinning-1ms.jfr,settings=pinning-1ms.jfc,dumponexit=true App
 jfr print --events jdk.VirtualThreadPinned pinning-1ms.jfr
 ```
 
-**Tại sao không luôn đặt 0–1 ms?** Ngưỡng thấp làm tăng lượng sự kiện/stack trace, có thể tác động đến độ lớn bản ghi và chi phí chẩn đoán. Chỉ chỉnh cho môi trường test hoặc khi có mục tiêu điều tra cụ thể. Giữ `enabled=true`, `stackTrace=true`, và xác minh **file configuration được JVM thực sự sử dụng**.
+**Why not always set 0–1 ms?** Lower thresholds increase event/stack-trace volume, which can affect recording size and diagnostic overhead. Only adjust for test environments or targeted investigations. Keep `enabled=true`, `stackTrace=true`, and verify **which configuration file the JVM actually uses**.
 
-Nếu cần xác nhận schema JFR trong bản ghi:
+If you need to verify the JFR schema in a recording:
 
 ```bash
 jfr metadata --events jdk.VirtualThreadPinned pinning-1ms.jfr
 ```
 
-Kết quả metadata cho biết tên và kiểu các field; cách này cũng hữu ích khi so file từ JDK 21/23 với JDK 24+.
+Metadata output shows field names and types; this is also useful when comparing files from JDK 21/23 against JDK 24+.
 
-## 8. Thực hành: chờ trong synchronized trên JDK 24+
+## 8. Practice: waiting inside synchronized on JDK 24+
 
-Thử nghiệm sau mô phỏng vài virtual thread cùng truy cập một monitor. Trong **JDK 21–23**, chờ lâu **bên trong `synchronized`** có thể giữ carrier theo hạn chế cũ. Trên **JDK 24+**, chỉ việc giữ monitor như vậy **không còn là nguyên nhân pinning tự thân**.
+The following experiment simulates several virtual threads accessing one monitor. In **JDK 21–23**, long waits **inside `synchronized`** could hold carriers under the legacy limitation. On **JDK 24+**, holding a monitor like this **is no longer an inherent cause of pinning**.
 
-Tạo file `MonitorDemo.java`:
+Create `MonitorDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -264,7 +264,7 @@ public class MonitorDemo {
 }
 ```
 
-Biên dịch bằng JDK 24:
+Compile with JDK 24:
 
 ```bash
 javac MonitorDemo.java
@@ -272,17 +272,17 @@ java -XX:StartFlightRecording=filename=monitor.jfr,settings=profile,dumponexit=t
 jfr print --events jdk.VirtualThreadPinned monitor.jfr
 ```
 
-**Dự kiến:** chương trình in `Completed...`; trên JDK 24+, việc sleep trong monitor **không tự sinh `jdk.VirtualThreadPinned` vì monitor**, dù các thread vẫn **chờ nhau vì mutual exclusion**. Không thấy pinned event là kết quả **hợp lý**, không phải thiếu tính năng.
+**Expected:** the program prints `Completed...`; on JDK 24+, sleeping inside the monitor **does not inherently emit `jdk.VirtualThreadPinned` due to the monitor**, even though threads still **wait for one another due to mutual exclusion**. Seeing no pinned events is a **reasonable** outcome, not a missing feature.
 
-Thử nghiệm này **không đảm bảo tạo được event pinning thật**: muốn quan sát pinning còn lại cần workload đi qua một **native/foreign frame** hoặc điều kiện VM có khả năng pin, chẳng hạn đợi class initialization. Không thêm JNI/FFM chỉ để “ép” bài học sinh ra event, trừ khi bạn có môi trường test cô lập và hiểu rõ điều kiện.
+This experiment **does not guarantee producing a real pinning event**: observing remaining pinning requires a workload passing through a **native/foreign frame** or a pinnable VM condition such as waiting on class initialization. Do not add JNI/FFM just to “force” the lesson to emit an event, unless you have an isolated test environment and understand the conditions.
 
-**Hai tín hiệu phải phân biệt:** nếu `jfr print` không có pinned event nhưng `jdk.JavaMonitorEnter` xuất hiện với thời gian chờ lớn, ứng dụng có thể đang **bị contention** trên lock mà không bị pinning. Cách cải thiện khi ấy là giảm phạm vi lock, giảm trạng thái chia sẻ hoặc điều chỉnh workload, **không chỉ** chuyển từ `synchronized` sang `ReentrantLock`.
+**Two signals to distinguish:** if `jfr print` shows no pinned events while `jdk.JavaMonitorEnter` appears with large wait times, the application may be **experiencing lock contention** without pinning. The fix then is shrinking lock scope, reducing shared state, or adjusting workload—**not merely** switching from `synchronized` to `ReentrantLock`.
 
-## 9. Đọc file JFR bằng Java: lọc sự kiện có cấu trúc
+## 9. Reading JFR files in Java: structured event filtering
 
-Với pipeline giám sát hoặc bộ so sánh nhiều bản JDK, bạn có thể đọc JFR bằng **`jdk.jfr.consumer.RecordingFile`**, là API công khai đã có trước JDK 24. Ví dụ sau đọc **từng event** (không tải toàn bộ file một lần) và kiểm tra sự tồn tại của những field được bổ sung theo phiên bản.
+For monitoring pipelines or multi-JDK comparison suites, you can read JFR using **`jdk.jfr.consumer.RecordingFile`**, a public API available prior to JDK 24. The following example reads **event by event** (without loading the entire file at once) and checks for the presence of fields added across versions.
 
-Tạo `PinningReport.java`:
+Create `PinningReport.java`:
 
 ```java
 import java.io.IOException;
@@ -337,86 +337,86 @@ public class PinningReport {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac PinningReport.java
 java PinningReport pinning.jfr
 ```
 
-Vì dùng các method `hasField`, `getString`, `getThread` của `RecordedObject`, chương trình không giả định mọi file JFR đều có `carrierThread` và `pinnedReason`. Tuy nhiên, tổng `totalMillis` là **tổng thời lượng các event đã được ghi**, không phải một đo đạc chính xác về tổng thời gian mất của ứng dụng; nhiều event có thể chồng lấp trên nhiều carrier. Nếu cần phân tích thống kê, nên nhóm theo `blockingOperation`, `pinnedReason`, carrier ID và stack trace, rồi đối chiếu tải/throughput.
+Because it uses `RecordedObject`'s `hasField`, `getString`, and `getThread` methods, the program does not assume every JFR file has `carrierThread` and `pinnedReason`. However, `totalMillis` is the **sum of durations of recorded events**, not an exact measure of total lost application wall time; multiple events can overlap across carriers. For statistical analysis, group by `blockingOperation`, `pinnedReason`, carrier ID, and stack trace, then correlate with load/throughput.
 
-Khi cần đọc một đoạn stack trace chi tiết hơn, dùng `jfr print --stack-depth 30`. Khi muốn thống kê và vẽ xu hướng, có thể xuất JSON bằng `jfr print --json` hoặc dùng trực tiếp JFR consumer API để lọc theo thời gian, loại event và call site.
+When needing deeper stack traces, use `jfr print --stack-depth 30`. To compute statistics and plot trends, export JSON with `jfr print --json` or use the JFR consumer API directly to filter by time, event type, and call site.
 
-## 10. Quy trình chẩn đoán pinning còn lại trên Java hiện đại
+## 10. Workflow for diagnosing remaining pinning on modern Java
 
-**Bước 1 — Xác minh JDK và tải:** xem `java --version` của tiến trình thực tế, bao gồm container image/CI/server. Kiểm tra rằng workload test đủ đại diện cho I/O và mức đồng thời, vì không phải mọi code path đều gây pinning.
+**Step 1 — Verify JDK and workload:** check `java --version` of the actual process, including container images/CI/servers. Verify that the test workload adequately represents I/O and concurrency, since not every code path causes pinning.
 
-**Bước 2 — Thu JFR:** dùng `profile` hoặc cấu hình `.jfc` tương ứng, bắt đầu ghi **trước** giai đoạn có vấn đề. Kiểm tra file JFR được tạo, các event có bật và ngưỡng thích hợp.
+**Step 2 — Capture JFR:** use `profile` or an appropriate `.jfc` config, starting recording **before** the problematic period. Check the generated JFR file, enabled events, and suitable thresholds.
 
-**Bước 3 — Đọc `jdk.VirtualThreadPinned`:** ưu tiên `duration`, `pinnedReason`, `blockingOperation`, `carrierThread` và stack trace. Tìm call site của ứng dụng và thư viện, phân biệt native/FFM, class initialization và điều kiện JVM khác.
+**Step 3 — Read `jdk.VirtualThreadPinned`:** prioritize `duration`, `pinnedReason`, `blockingOperation`, `carrierThread`, and stack trace. Locate application and library call sites, distinguishing native/FFM, class initialization, and other JVM conditions.
 
-**Bước 4 — Đối chiếu các tín hiệu khác:** nếu pinned events thấp nhưng latency vẫn cao, kiểm tra monitor contention (`jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`), socket I/O, connection pool, rate limits, thread scheduling, GC, CPU và backend. JEP 491 giải quyết một nguồn mất carrier, **không loại bỏ mọi nút thắt throughput**.
+**Step 4 — Cross-check other signals:** if pinned events are low yet latency stays high, check monitor contention (`jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`), socket I/O, connection pools, rate limits, thread scheduling, GC, CPU, and backends. JEP 491 fixes one source of lost carriers; it **does not remove every throughput bottleneck**.
 
-**Bước 5 — Chỉ sửa theo nguyên nhân thật:**
+**Step 5 — Fix only according to the real cause:**
 
-| Dấu hiệu | Điều nên làm |
+| Signal | Recommended action |
 |---|---|
-| `pinnedReason` cho thấy native/VM frame | Tìm thư viện native/FFM hoặc đoạn code gọi qua native; đánh giá cách gọi không blocking, điều kiện quay lại Java, hoặc sửa/đổi thư viện có hỗ trợ virtual threads. |
-| Đợi class initialization kéo dài | Rà soát static initialization, việc giữ khóa lúc khởi tạo và I/O/blocking trong `<clinit>`; chuyển phần khởi tạo nặng sang giai đoạn startup có kiểm soát nếu phù hợp. |
-| Tranh chấp `synchronized` nhiều nhưng không có pinning | Tối ưu contention theo lock/critical section, giảm trạng thái chia sẻ; không tự động thay lock chỉ để tránh pinning. |
-| I/O blocking nhiều nhưng không có pinned event | Virtual thread có thể đang unmount như thiết kế; đo connection pool, timeout, backend latency và số task chờ. |
-| `jdk.VirtualThreadSubmitFailed` xuất hiện | Điều tra lỗi scheduler, thiếu tài nguyên, áp lực submit; đây **không phải** bằng chứng của pinning. |
-| JFR chỉ có vài event ngắn | Xem tần suất và tác động lên carrier thực tế; tránh tối ưu hóa thiếu bằng chứng. |
+| `pinnedReason` shows native/VM frame | Locate native/FFM library or code calling through native; evaluate non-blocking calls, conditions for returning to Java, or upgrading/switching to a virtual-thread-friendly library. |
+| Long wait on class initialization | Audit static initialization, lock holding during init, and I/O/blocking in `<clinit>`; move heavy initialization to controlled startup if appropriate. |
+| High `synchronized` contention without pinning | Optimize contention via lock/critical section scope and reduced shared state; do not automatically swap locks solely to avoid pinning. |
+| Heavy blocking I/O without pinned events | Virtual threads may be unmounting as designed; measure connection pools, timeouts, backend latency, and waiting task counts. |
+| `jdk.VirtualThreadSubmitFailed` appears | Investigate scheduler errors, resource exhaustion, submit pressure; this is **not** proof of pinning. |
+| JFR shows only a few brief events | Assess frequency and actual carrier impact; avoid optimization without evidence. |
 
-**Bước 6 — Kiểm tra lại sau thay đổi:** chạy cùng workload, cùng cấu hình JFR, so sánh phân bố duration, số carrier bị chiếm, throughput, p95/p99 latency và CPU. Có thể theo dõi virtual-thread scheduler qua công cụ/JMX trên JDK hỗ trợ; không coi duy nhất số event pinned là KPI toàn diện của hệ thống.
+**Step 6 — Re-verify after changes:** run the same workload and JFR config, comparing duration distributions, occupied carriers, throughput, p95/p99 latency, and CPU. You can monitor the virtual-thread scheduler via tools/JMX on supporting JDKs; do not treat pinned event count alone as a comprehensive system KPI.
 
-## 11. Những nhầm lẫn và lỗi thường gặp
+## 11. Common confusions and mistakes
 
-| Triệu chứng hoặc nhận định | Cách hiểu/sửa đúng |
+| Symptom or claim | Proper understanding / fix |
 |---|---|
-| “Có `synchronized`, chắc chắn pin carrier.” | **Sai trên Java 24+** với monitor thông thường sau JEP 491. Kiểm chứng JFR dưới tải. |
-| “Gắn `-Djdk.tracePinnedThreads=full` nhưng không có stack trace, vậy không pin.” | Property cũ **không còn công dụng ở JDK 24+**. Dùng JFR. |
-| “JFR không có `jdk.VirtualThreadPinned`, chắc chắn mọi request đều không pin.” | Có thể không đủ tải, record sai khoảng hoặc event nằm dưới ngưỡng 20 ms; kiểm tra `.jfc`, threshold và workload. |
-| “Thấy `jdk.JavaMonitorEnter` nghĩa là virtual thread bị pin.” | Event monitor contention và pinning là hai khái niệm khác nhau; phải xem `jdk.VirtualThreadPinned`. |
-| “Thay toàn bộ `synchronized` bằng `ReentrantLock` giúp Java 24 nhanh hơn.” | Không có bảo đảm; cần benchmark, xét semantics và contention. |
-| “`Object.wait` là nguyên nhân pinning như Java 21.” | JEP 491 xử lý tình huống thông thường; chỉ một số điều kiện native/VM frame vẫn có thể pin. |
-| “Thấy `LockSupport.park` trong stack trace là lỗi.” | Đây là thao tác chờ hợp lệ; xác định `pinnedReason` và phần stack cản trở unmount. |
-| “JFR cũ và mới có cùng mọi field.” | Schema có thể thay đổi. Dùng `jfr metadata` và `RecordedObject.hasField`. |
-| “Tổng duration các event chính là tổng latency đã mất.” | Các event có thể song song; cần liên hệ request/throughput và số carrier. |
-| “Thu JFR nhưng `jfr print` báo thiếu file.” | File chưa được dump/ghi sau `duration`, sai `filename` hoặc đường dẫn. Dùng `jcmd ... JFR.check` rồi ghi/dump và xác minh nơi lưu. |
+| “There is `synchronized`, so it definitely pins the carrier.” | **False on Java 24+** for ordinary monitors after JEP 491. Verify with JFR under load. |
+| “Passed `-Djdk.tracePinnedThreads=full` and saw no stack trace, so no pinning.” | Old property **no longer works on JDK 24+**. Use JFR. |
+| “JFR has no `jdk.VirtualThreadPinned`, so definitely no requests pin.” | Load may be insufficient, recording window wrong, or events below the 20 ms threshold; check `.jfc`, threshold, and workload. |
+| “Seeing `jdk.JavaMonitorEnter` means the virtual thread is pinned.” | Monitor contention events and pinning are two separate concepts; check `jdk.VirtualThreadPinned`. |
+| “Replacing all `synchronized` with `ReentrantLock` makes Java 24 faster.” | No guarantee; must benchmark and weigh semantics and contention. |
+| “`Object.wait` is a pinning cause just like Java 21.” | JEP 491 handles ordinary cases; only certain native/VM frame conditions can still pin. |
+| “Seeing `LockSupport.park` in the stack trace is a bug.” | That is a valid waiting operation; inspect `pinnedReason` and the stack portion blocking unmount. |
+| “Old and new JFR have identical fields.” | Schemas can evolve. Use `jfr metadata` and `RecordedObject.hasField`. |
+| “Sum of event durations equals total latency lost.” | Events can overlap concurrently; correlate with requests/throughput and carrier counts. |
+| “Captured JFR yet `jfr print` says file missing.” | File has not been dumped/written after `duration`, wrong `filename`, or wrong path. Use `jcmd ... JFR.check`, dump, and verify location. |
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercises
 
-1. Trên JDK 24+, chạy `MonitorDemo` với recording JFR. Quan sát rằng thời gian thực thi vẫn gần tổng thời gian vào monitor tuần tự nhưng **pinning do monitor không còn là cơ chế mặc định**. Giải thích sự khác nhau giữa contention và pinning.
-2. Dùng `jfr configure` tạo hai cấu hình với threshold **20 ms** và **1 ms**. Chạy lại workload thực tế có native/VM blocking (nếu có) và so sánh sự kiện; không mong đợi sinh pinning chỉ từ demo `synchronized`.
-3. Chạy `jfr summary`, `jfr print --stack-depth 30`, `jfr metadata` trên cùng file và giải thích vai trò mỗi công cụ.
-4. Dùng `PinningReport.java` để đọc file `.jfr`. Nếu không có event, giải thích vì sao kết quả `count=0` không phải lỗi chương trình.
-5. Xem cấu trúc `jdk.VirtualThreadPinned` trong một file JFR từ JDK 21/23 (nếu có) và một file từ JDK 24+, đối chiếu `hasField("pinnedReason")` và `hasField("carrierThread")`.
-6. Với một backend I/O chậm, đối chiếu `jdk.SocketRead` và `jdk.VirtualThreadPinned`. Vì sao socket chờ lâu vẫn có thể **không** gây pinning?
-7. Đánh giá một bài viết cũ đề nghị thay toàn bộ `synchronized` bằng `ReentrantLock`. Giải thích những điều kiện cần xác minh lại trên Java 24+.
+1. On JDK 24+, run `MonitorDemo` with a JFR recording. Observe that total runtime still approximates the sum of sequential monitor entries yet **monitor-related pinning is no longer the default mechanism**. Explain the difference between contention and pinning.
+2. Use `jfr configure` to create two configs with **20 ms** and **1 ms** thresholds. Re-run a realistic workload with native/VM blocking (if available) and compare events; do not expect pinning solely from the `synchronized` demo.
+3. Run `jfr summary`, `jfr print --stack-depth 30`, and `jfr metadata` on the same file and explain the role of each tool.
+4. Use `PinningReport.java` to read a `.jfr` file. If there are no events, explain why `count=0` is not a program bug.
+5. Inspect the structure of `jdk.VirtualThreadPinned` in a JFR file from JDK 21/23 (if available) and one from JDK 24+, comparing `hasField("pinnedReason")` and `hasField("carrierThread")`.
+6. With a slow I/O backend, compare `jdk.SocketRead` and `jdk.VirtualThreadPinned`. Why can a long-waiting socket still **not** cause pinning?
+7. Evaluate an older article recommending replacing all `synchronized` with `ReentrantLock`. Explain which conditions must be re-verified on Java 24+.
 
-**Checklist hoàn thành:**
+**Completion checklist:**
 
-- [ ] Phân biệt được virtual thread, carrier, mount/unmount và pinned state.
-- [ ] Biết JEP 491 của Java 24 loại bỏ **monitor-related pinning thông thường**, nhưng native/VM-related pinning vẫn còn.
-- [ ] Biết `jdk.tracePinnedThreads` là **di sản chẩn đoán Java 21–23** và không còn giải pháp trên JDK 24+.
-- [ ] Thu được file `.jfr` qua startup flag hoặc `jcmd`.
-- [ ] Lọc được `jdk.VirtualThreadPinned`; hiểu `duration`, `blockingOperation`, `pinnedReason`, `carrierThread`, `eventThread`, `stackTrace`.
-- [ ] Biết threshold mặc định thường 20 ms và cách tạo cấu hình JFR riêng để điều tra.
-- [ ] Phân biệt `jdk.JavaMonitorEnter`/`jdk.VirtualThreadSubmitFailed` với event pinning.
-- [ ] Có thể đọc JFR bằng Java consumer API, kể cả khi schema event thay đổi.
-- [ ] Chỉ tối ưu sau khi đã có bằng chứng liên hệ pinning với độ trễ, tải và giới hạn tài nguyên.
+- [ ] Can distinguish virtual threads, carriers, mount/unmount, and pinned state.
+- [ ] Know that Java 24's JEP 491 eliminates **ordinary monitor-related pinning**, while native/VM-related pinning remains.
+- [ ] Know that `jdk.tracePinnedThreads` is a **Java 21–23 diagnostic legacy** and no longer a solution on JDK 24+.
+- [ ] Can capture a `.jfr` file via startup flags or `jcmd`.
+- [ ] Can filter `jdk.VirtualThreadPinned`; understand `duration`, `blockingOperation`, `pinnedReason`, `carrierThread`, `eventThread`, `stackTrace`.
+- [ ] Know the typical 20 ms default threshold and how to create custom JFR configurations for investigation.
+- [ ] Can distinguish `jdk.JavaMonitorEnter`/`jdk.VirtualThreadSubmitFailed` from pinning events.
+- [ ] Can read JFR using the Java consumer API, even when event schemas change.
+- [ ] Optimize only after gathering evidence linking pinning to latency, load, and resource limits.
 
-## Tài liệu tham khảo chính thức và có giá trị hiện hành
+## Official and currently valid references
 
-1. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi core implementation về monitor từ Java 24 và chẩn đoán cũ.
-2. [Oracle Java 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html) — định nghĩa pinned, các JFR events, threshold và thread dumps.
-3. [Oracle Java 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html) — ví dụ `jdk.VirtualThreadPinned` có `blockingOperation`, `pinnedReason`, `carrierThread`; các trường hợp pinning còn lại.
-4. [Oracle Java 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — kiểm tra rằng JFR và hướng chẩn đoán tiếp tục áp dụng.
+1. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — core monitor implementation changes from Java 24 and legacy diagnostics.
+2. [Oracle Java 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html) — definition of pinned, JFR events, thresholds, and thread dumps.
+3. [Oracle Java 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html) — `jdk.VirtualThreadPinned` example with `blockingOperation`, `pinnedReason`, `carrierThread`; remaining pinning cases.
+4. [Oracle Java 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — confirms JFR and diagnostic guidance continue to apply.
 5. [Oracle Java 24 — `jfr` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jfr.html) — `print`, `summary`, `configure`, `metadata`, `--stack-depth`.
-6. [Oracle Java 24 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html) — `jcmd` và lệnh điều khiển JFR trên JVM đang chạy.
+6. [Oracle Java 24 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html) — `jcmd` and commands controlling JFR on a running JVM.
 7. [Oracle Java 24 — `RecordedObject`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html) — `hasField`, `getString`, `getThread`.
-8. [Oracle Java 24 — `RecordingFile`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html) — đọc từng `RecordedEvent` từ file.
-9. [Oracle Java 24 — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — xác nhận JEP 491 và trạng thái của cải tiến runtime.
-10. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — nền tảng virtual threads chuẩn hóa từ Java 21 để so sánh chính xác qua phiên bản.
+8. [Oracle Java 24 — `RecordingFile`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html) — reading each `RecordedEvent` from a file.
+9. [Oracle Java 24 — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — confirms JEP 491 and the status of the runtime improvement.
+10. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — foundation of virtual threads standardized in Java 21 for accurate cross-version comparison.

@@ -1,24 +1,24 @@
-# Quan hệ giữa Lookup.in(), MethodHandles.privateLookupIn() và Lookup.dropLookupMode()
+# Relationship Between Lookup.in(), MethodHandles.privateLookupIn(), and Lookup.dropLookupMode()
 
-## 1. Mục tiêu: di chuyển ngữ cảnh, xin quyền hợp lệ và chủ động thu hẹp quyền
+## 1. Objective: moving context, requesting valid privileges, and intentionally narrowing privileges
 
-Trong Java, `java.lang.invoke.MethodHandle` đại diện cho một lời gọi hoặc thao tác truy cập thành viên đã được liên kết. Để tìm một method handle cho method, constructor hoặc field, ta thường bắt đầu với đối tượng **`MethodHandles.Lookup`**.
+In Java, `java.lang.invoke.MethodHandle` represents a bound invocation or member access operation. To look up a method handle for a method, constructor, or field, you typically start with a **`MethodHandles.Lookup`** object.
 
-Một `Lookup` **không phải** công cụ bỏ qua Java access control. Nó mang **ngữ cảnh truy cập (lookup class)** và **một tập quyền truy cập (lookup modes)**; khi tạo handle bằng `findVirtual`, `findStatic`, `findGetter`, `findConstructor`... Java xét thành viên đó có được truy cập từ ngữ cảnh này hay không. Sau khi handle đã được tạo hợp lệ, mỗi lần gọi handle không làm lại phép kiểm tra quyền như mỗi lần gọi reflective `Method.invoke`.
+A `Lookup` is **not** a tool for bypassing Java access control. It carries an **access context (lookup class)** and a **set of access privileges (lookup modes)**; when creating a handle via `findVirtual`, `findStatic`, `findGetter`, `findConstructor`, etc., Java checks whether the member is accessible from this context. Once a handle has been validly created, each invocation of the handle does not repeat the access check performed on every reflective `Method.invoke` call.
 
-Ba thao tác trọng tâm có mục đích khác nhau:
+Three core operations serve different purposes:
 
-1. **`lookup.in(Target.class)`**: chuyển lookup class sang `Target`, nhưng **không cấp thêm quyền**; quyền có thể bị loại theo ranh giới nest, package và module.
-2. **`MethodHandles.privateLookupIn(Target.class, callerLookup)`**: xin một lookup có quyền truy cập **private** trong class đích, **chỉ khi** caller đã có đủ quyền và điều kiện modules/`opens` cho phép. Đây là phép kiểm tra quyền rõ ràng, không phải “hack bypass private”.
-3. **`lookup.dropLookupMode(mode)`**: tạo một lookup cùng lookup class nhưng **cố ý bỏ một phần khả năng**, thường để trao cho code khác một capability giới hạn.
+1. **`lookup.in(Target.class)`**: switches the lookup class to `Target`, yet **grants no additional privileges**; privileges may be stripped across nest, package, and module boundaries.
+2. **`MethodHandles.privateLookupIn(Target.class, callerLookup)`**: requests a lookup with **private** access in the target class, **only when** the caller already has sufficient privileges and module/`opens` conditions permit it. This is an explicit access check, not a "private-bypass hack."
+3. **`lookup.dropLookupMode(mode)`**: creates a lookup with the same lookup class while **intentionally removing a subset of capabilities**, typically to hand a restricted capability to other code.
 
-**Tư duy đúng:** `in` = đổi điểm nhìn **không tăng quyền**; `privateLookupIn` = **chuyển ngữ cảnh có kiểm tra điều kiện cấp quyền private**; `dropLookupMode` = **giảm quyền có chủ ý**. Không thể gọi `in` sau khi đã hạ quyền rồi lấy lại những mode bị mất.
+**Right mindset:** `in` = change viewpoint **without increasing privileges**; `privateLookupIn` = **switch context with private-privilege verification**; `dropLookupMode` = **intentional privilege reduction**. You cannot call `in` after downgrading privileges to regain lost modes.
 
-Các API này tiếp tục được tài liệu hóa trong **Java SE 17/21/25/26**. Ví dụ chính của bài biên dịch bằng **Java 17+**. Đặc biệt, bit `ORIGINAL` là chi tiết API được bổ sung từ **Java 16**; bài dùng semantics hiện đại thay vì sao chép mô hình mode chưa đầy đủ của JDK 14.
+These APIs continue to be documented in **Java SE 17/21/25/26**. The main example in this lesson compiles with **Java 17+**. In particular, the `ORIGINAL` bit is an API detail added in **Java 16**; this lesson uses modern semantics rather than copying JDK 14's incomplete mode model.
 
-## 2. Lookup là một capability và quyền được xét khi tạo handle
+## 2. Lookup is a capability and privileges are checked at handle creation
 
-Lấy lookup từ class đang gọi:
+Obtaining a lookup from the calling class:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -26,94 +26,94 @@ import java.lang.invoke.MethodHandles;
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ~~~
 
-Đoạn trên là **mã minh họa bên trong class/method**, không phải file chạy độc lập. `MethodHandles.lookup()` là **caller-sensitive**: lookup class gắn với class thực sự gọi phương thức, không phải class mà code tình cờ nhắc tới trong một biểu thức.
+The snippet above is **illustrative code inside a class/method**, not a standalone runnable file. `MethodHandles.lookup()` is **caller-sensitive**: the lookup class binds to the class that actually calls the method, not a class the code happens to mention in an expression.
 
-Ví dụ trong `com.acme.Service`, một lookup được lấy bằng `MethodHandles.lookup()` có thể có quyền với những thành viên private của chính class đó (và nestmates theo quy tắc của Java). Nhưng nếu chuyển nó sang một class không liên quan, ta phải tôn trọng quyền Java và giới hạn module.
+For example, in `com.acme.Service`, a lookup obtained via `MethodHandles.lookup()` can have access to private members of that class itself (and nestmates under Java rules). However, when transferring it to an unrelated class, Java privileges and module limits must be respected.
 
-Một số thành phần quan trọng:
+Key components:
 
-| API / thuộc tính | Ý nghĩa |
+| API / property | Meaning |
 | --- | --- |
-| `lookup.lookupClass()` | Class dùng làm ngữ cảnh chính khi kiểm tra khả năng truy cập |
-| `lookup.previousLookupClass()` | Class nguồn trước đó khi lookup **được chuyển qua module khác**, hoặc `null` nếu chưa có nguồn module trước |
-| `lookup.lookupModes()` | Bit mask mô tả các mode hiện có |
-| `lookup.hasFullPrivilegeAccess()` | Cho biết lookup có **cả `PRIVATE` và `MODULE`**, thường gọi là full privilege access |
-| `MethodHandles.lookup()` | Lookup xuất phát từ class gọi với tập quyền phù hợp với caller |
-| `MethodHandles.publicLookup()` | Lookup tối thiểu cho các public type/member đủ điều kiện export vô điều kiện; có mode `UNCONDITIONAL` |
+| `lookup.lookupClass()` | The class used as the primary context when checking accessibility |
+| `lookup.previousLookupClass()` | The prior source class when a lookup **was transferred across modules**, or `null` if there is no prior module source |
+| `lookup.lookupModes()` | Bitmask describing the currently held modes |
+| `lookup.hasFullPrivilegeAccess()` | Indicates whether the lookup has **both `PRIVATE` and `MODULE`**, commonly called full privilege access |
+| `MethodHandles.lookup()` | Lookup originating from the calling class with privileges matching the caller |
+| `MethodHandles.publicLookup()` | Minimal lookup for public types/members eligible for unconditional export; has mode `UNCONDITIONAL` |
 
-**Không dùng `hasPrivateAccess()` trong code mới:** phương thức đó đã bị **deprecated** vì kiểm tra riêng bit `PRIVATE` không có nghĩa lookup đồng thời còn quyền `MODULE` để được xem là full-privilege. Dùng `hasFullPrivilegeAccess()` và `lookupModes()` khi cần.
+**Do not use `hasPrivateAccess()` in new code:** that method is **deprecated** because checking the `PRIVATE` bit alone does not mean the lookup simultaneously retains the `MODULE` privilege required to be considered full-privilege. Use `hasFullPrivilegeAccess()` and `lookupModes()` when needed.
 
-Các mode thường thấy:
+Common modes:
 
-| Mode | Vai trò khái quát |
+| Mode | General role |
 | --- | --- |
-| `PUBLIC` | Truy cập public members/types trong phạm vi rules về module readability/export |
-| `MODULE` | Quyền truy cập gắn với **cùng module** của lookup class |
-| `PACKAGE` | Quyền truy cập **cùng runtime package** |
-| `PRIVATE` | Khả năng truy cập private trên lookup class / nestmates trong phạm vi hợp lệ |
-| `PROTECTED` | Quyền cho protected members, kèm các ràng buộc class/package/receiver |
-| `UNCONDITIONAL` | Public lookup: public types trong package được **unconditionally exported** |
-| `ORIGINAL` | Lookup đến từ class gốc/VM bootstrap, thêm những khả năng đặc biệt liên quan caller-sensitive; **Java 16+** |
+| `PUBLIC` | Access public members/types within module readability/export rules |
+| `MODULE` | Access privileges tied to the **same module** as the lookup class |
+| `PACKAGE` | Access privileges within the **same runtime package** |
+| `PRIVATE` | Private access capability on the lookup class / nestmates within valid scope |
+| `PROTECTED` | Privileges for protected members, subject to class/package/receiver constraints |
+| `UNCONDITIONAL` | Public lookup: public types in **unconditionally exported** packages |
+| `ORIGINAL` | Lookup from original class/VM bootstrap, adding special capabilities related to caller-sensitive methods; **Java 16+** |
 
-Mỗi mode là một **bit**, xem bằng:
+Each mode is a **bit**, inspected via:
 
 ~~~java
 boolean hasPrivate =
         (lookup.lookupModes() & MethodHandles.Lookup.PRIVATE) != 0;
 ~~~
 
-Có một mode trong bit mask **không thay thế** các kiểm tra về class visibility, nestmates, package, module `exports/opens` hoặc kiểu member. Không nên đọc một bit rồi kết luận lookup truy cập được “bất kỳ private member ở bất kỳ đâu”.
+Having a mode in the bitmask **does not replace** checks for class visibility, nestmates, package, module `exports/opens`, or member kind. Do not read a single bit and conclude the lookup can access "any private member anywhere."
 
-## 3. `Lookup.in(Target.class)`: đổi lookup class mà không nâng quyền
+## 3. `Lookup.in(Target.class)`: changing lookup class without elevating privileges
 
-Cú pháp:
+Syntax:
 
 ~~~java
 MethodHandles.Lookup moved = lookup.in(Target.class);
 ~~~
 
-Kết quả (thông thường) là một lookup dùng `Target.class` làm **lookup class mới**, nhưng **không bao giờ có nhiều quyền hơn** lookup ban đầu. Việc chuyển target qua các ranh giới có thể mất quyền:
+The result (ordinarily) is a lookup using `Target.class` as its **new lookup class**, yet **never having more privileges than** the initial lookup. Crossing boundaries toward the target can lose privileges:
 
-| Quan hệ giữa class nguồn và class đích | Quyền có thể bị mất |
+| Relationship between source class and target class | Privileges that may be lost |
 | --- | --- |
-| **Cùng chính lookup class** | Không thay đổi; có thể trả lại chính lookup ban đầu |
-| Class khác nhưng **cùng nest** | Mất `ORIGINAL`; `PRIVATE` có thể giữ theo quan hệ nestmate |
-| Class khác, **khác nest** nhưng cùng runtime package | Mất `PRIVATE` (và các quyền đặc biệt như `ORIGINAL`); vẫn có thể giữ `PACKAGE`/`MODULE` |
-| **Khác runtime package**, cùng module | Mất `PACKAGE` và khả năng private do cùng nest/package không còn; `MODULE` có thể giữ |
-| **Khác module** | Mất `MODULE`; thường chỉ còn các khả năng public chung trong phạm vi truy cập liên module |
-| Target không accessible từ lookup gốc | Lookup kết quả có thể **không còn mode nào**, kể cả public |
+| **Same exact lookup class** | No change; may return the original lookup itself |
+| Different class yet **same nest** | Loses `ORIGINAL`; `PRIVATE` may be kept via nestmate relationship |
+| Different class, **different nest**, yet same runtime package | Loses `PRIVATE` (and special privileges like `ORIGINAL`); may retain `PACKAGE`/`MODULE` |
+| **Different runtime package**, same module | Loses `PACKAGE` and private access due to leaving nest/package; `MODULE` may be kept |
+| **Different module** | Loses `MODULE`; usually keeps only general public capabilities within cross-module access scope |
+| Target inaccessible from original lookup | Resulting lookup may **retain no modes at all**, including public |
 
-Lưu ý: khi chuyển class, `PROTECTED` cũng chịu quy tắc riêng về inheritance/package; không nên coi nó được giữ nguyên chỉ vì tên thành viên là `protected`.
+Note: when switching classes, `PROTECTED` is also governed by specific inheritance/package rules; do not assume it is preserved merely because a member is named `protected`.
 
-### Cùng nest và cùng package không phải là một
+### Same nest and same package are not the same
 
-Java **nestmates** cho phép những class cùng một nest được truy cập private của nhau theo quy tắc ngôn ngữ/JVM. Hai class **cùng package** nhưng **khác nest** thì không tự được đọc private của nhau.
+Java **nestmates** allow classes in the same nest to access each other's private members per language/JVM rules. Two classes in the **same package** yet in **different nests** cannot automatically read each other's private members.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 MethodHandles.Lookup nest =
         MethodHandles.lookup().in(Outer.Nested.class);
 ~~~
 
-có thể còn `PRIVATE` khi `Nested` là nestmate của class gọi và lookup gốc có đầy đủ quyền. Ngược lại, chuyển sang một **top-level class khác** dù ở cùng package sẽ không tự có quyền private.
+can retain `PRIVATE` when `Nested` is a nestmate of the calling class and the original lookup holds full privileges. Conversely, moving to **another top-level class** even in the same package will not automatically carry private access.
 
-**Quan trọng:** `in` không phải API “lấy private lookup của bất kỳ class”. Khi cần private access hợp lệ trên class đích ngoài nest, dùng **`MethodHandles.privateLookupIn`** và chấp nhận điều kiện bảo mật của nó.
+**Important:** `in` is not an API to "get a private lookup of any class." When valid private access on a target class outside your nest is required, use **`MethodHandles.privateLookupIn`** and accept its security checks.
 
-### Chuyển module bằng `in` và `previousLookupClass()`
+### Crossing modules with `in` and `previousLookupClass()`
 
-Khi `lookup.in(Target.class)` chuyển từ class C trong module M1 sang class T trong module M2 khác M1:
+When `lookup.in(Target.class)` transitions from class C in module M1 to class T in module M2 distinct from M1:
 
-- Lookup mới ghi **T là lookup class** và **C là previous lookup class**.
-- Quyền `MODULE` bị loại, các quyền truy cập không-public có thể bị thu hẹp mạnh.
-- Public type/member được phép truy cập phải thỏa các điều kiện **đối với cả lookup class và previous lookup class** khi previous có mặt.
-- Chuyển qua một **module thứ ba** không phải module hiện tại hay module trước đó có thể loại **tất cả** các quyền.
+- The new lookup records **T as lookup class** and **C as previous lookup class**.
+- The `MODULE` privilege is dropped, and non-public access privileges may be sharply narrowed.
+- Accessible public types/members must satisfy conditions **for both the lookup class and the previous lookup class** when previous is present.
+- Moving into a **third module** distinct from both the current and previous modules can strip **all** privileges.
 
-Quy tắc này ngăn code được trao một lookup public liên module sử dụng việc `in(A).in(B).in(C)` để vượt qua yêu cầu về module readability hoặc exports. Đặc biệt, **chuyển ngược về class ban đầu không khôi phục quyền private đã mất**.
+This rule prevents code handed a cross-module public lookup from using `in(A).in(B).in(C)` to bypass module readability or export requirements. In particular, **moving back to the original class does not restore lost private privileges**.
 
-## 4. `privateLookupIn(Target.class, caller)`: cấp lookup private có kiểm tra điều kiện
+## 4. `privateLookupIn(Target.class, caller)`: granting private lookup with condition checks
 
-Cú pháp đầy đủ:
+Full syntax:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -122,61 +122,61 @@ MethodHandles.Lookup privateOnTarget =
         MethodHandles.privateLookupIn(Target.class, callerLookup);
 ~~~
 
-Đây là phương thức **static của `MethodHandles`**, không phải instance method `callerLookup.privateLookupIn(...)`. `Target.class` phải là class/interface hợp lệ, không phải primitive, void hoặc array class.
+This is a **static method on `MethodHandles`**, not an instance method `callerLookup.privateLookupIn(...)`. `Target.class` must be a valid class/interface, not a primitive, void, or array class.
 
-### Điều kiện bắt buộc ở lookup nguồn
+### Mandatory conditions on the source lookup
 
-`callerLookup` cần có **cả hai mode**:
+`callerLookup` must have **both modes**:
 
-- `PRIVATE`, và
+- `PRIVATE`, and
 - `MODULE`.
 
-Đó chính là khái niệm **full privilege access** cho phép chứng minh nguồn gốc lookup và thực hiện các kiểm tra về module. Một lookup chỉ còn `MODULE` nhưng không `PRIVATE`, hoặc chỉ còn `PRIVATE` nhưng không `MODULE`, **không đủ** để gọi `privateLookupIn` thành công.
+That is precisely the concept of **full privilege access**, enabling proof of lookup origin and module checks. A lookup with only `MODULE` without `PRIVATE`, or only `PRIVATE` without `MODULE`, is **not enough** for `privateLookupIn` to succeed.
 
-Hệ quả thực tế:
+Practical consequence:
 
 ~~~java
 MethodHandles.Lookup base = MethodHandles.lookup();
 MethodHandles.Lookup limited =
         base.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 
-// Không đủ PRIVATE để xin lookup private khác:
+// Lacks PRIVATE to request another private lookup:
 MethodHandles.privateLookupIn(Target.class, limited); // IllegalAccessException
 ~~~
 
-Đoạn này là **minh họa lỗi có chủ đích**, không phải file độc lập. Phần ví dụ chạy được bên dưới sẽ bắt `IllegalAccessException` đúng cách.
+This snippet is an **intentional error illustration**, not a standalone file. The runnable example below catches `IllegalAccessException` properly.
 
-### Trường hợp class đích trong **cùng module**
+### Case where target class is in the **same module**
 
-Nếu caller có `PRIVATE` + `MODULE` và target thuộc **cùng module**, `privateLookupIn` có thể tạo một lookup có `PRIVATE` trên target. Kết quả có full privilege access đối với class đích, nhưng **không có `ORIGINAL`**.
+If the caller has `PRIVATE` + `MODULE` and the target belongs to the **same module**, `privateLookupIn` can create a lookup with `PRIVATE` on the target. The result has full privilege access on the target class, yet **lacks `ORIGINAL`**.
 
-Điều này có thể hợp lệ cả khi target ở package khác trong cùng module: điều kiện `opens` giữa các module **không phát sinh** nếu ta không vượt module boundary. Dù vậy quyền nguồn vẫn phải hợp lệ.
+This can be valid even when the target is in a different package within the same module: cross-module `opens` conditions **do not arise** when not crossing a module boundary. Still, source privileges must be valid.
 
-### Trường hợp class đích thuộc **module khác**
+### Case where target class belongs to **another module**
 
-Giả sử caller ở module **M1**, target ở module **M2**. Cần đồng thời:
+Suppose caller is in module **M1** and target is in module **M2**. All of the following are simultaneously required:
 
-1. Lookup nguồn có **`PRIVATE` và `MODULE`**.
-2. Module M1 **`reads` M2** (thường qua `requires m2;` hoặc quan hệ readability được thiết lập hợp lệ).
-3. Module M2 **`opens` package chứa target** cho M1 (`opens p;` hoặc `opens p to m1;` / cơ chế mở package hợp lệ).
+1. Source lookup has **`PRIVATE` and `MODULE`**.
+2. Module M1 **`reads` M2** (typically via `requires m2;` or a validly established readability edge).
+3. Module M2 **`opens` the package containing target** to M1 (`opens p;` or `opens p to m1;` / valid package-opening mechanism).
 
-`exports` **không thay thế** `opens` khi yêu cầu **deep private access**. Một public class nằm trong package được export cho M1 vẫn có thể **không cho** M1 nhận private lookup nếu package đó không được mở.
+`exports` **does not substitute for** `opens` when **deep private access** is requested. A public class in a package exported to M1 can still **deny** M1 a private lookup if that package is not opened.
 
-Khi thành công **qua module khác**:
+When succeeding **across modules**:
 
-- `lookupClass()` của kết quả là target.
-- `previousLookupClass()` ghi caller class trước khi chuyển.
-- Kết quả có `PRIVATE` trên target, nhưng **mất `MODULE`**.
-- Vì thiếu `MODULE`, kết quả **không có full privilege access** và **không thể dùng tiếp làm nguồn để `privateLookupIn` lần thứ hai**.
+- The result's `lookupClass()` is target.
+- `previousLookupClass()` records the caller class prior to the transition.
+- The result has `PRIVATE` on target, yet **loses `MODULE`**.
+- Because it lacks `MODULE`, the result **does not have full privilege access** and **cannot be reused as the source for a second `privateLookupIn`**.
 
-Đây là khác biệt dễ bỏ sót: *private lookup* khác với *full privilege lookup*. **Có quyền PRIVATE trong module đích** không tự động có quyền MODULE để cấp tiếp một private lookup khác.
+This is an easily missed distinction: a *private lookup* differs from a *full privilege lookup*. **Having PRIVATE privilege in the target module** does not automatically grant MODULE privilege to issue another private lookup.
 
-### Thiết lập module-info (ví dụ kiến trúc)
+### `module-info` setup (architectural example)
 
-Giả sử ứng dụng modular có hai module:
+Suppose a modular application has two modules:
 
 ~~~java
-// module-info.java của module m.vault:
+// module-info.java of module m.vault:
 module m.vault {
     exports vault.api;
     opens vault.api to m.client;
@@ -184,15 +184,15 @@ module m.vault {
 ~~~
 
 ~~~java
-// module-info.java của module m.client:
+// module-info.java of module m.client:
 module m.client {
     requires m.vault;
 }
 ~~~
 
-Các khối trên là **hai file module-info khác nhau ở hai module**, không phải một file Java duy nhất. Module `m.vault` cho client đọc API công khai thông qua `exports` và cho phép deep reflection trên package cụ thể qua `opens ... to m.client`. Đây là thiết lập minh họa **giới hạn mở package cho đúng module cần thiết**, không nên mặc định `open module m.vault` để phơi toàn bộ package.
+The blocks above are **two separate module-info files in two modules**, not a single Java file. Module `m.vault` lets the client read the public API via `exports` and permits deep reflection on the specific package via `opens ... to m.client`. This setup illustrates **scoping package opening to the exact module that needs it**, rather than defaulting to `open module m.vault` and exposing every package.
 
-Trong class ở `m.client`:
+In a class inside `m.client`:
 
 ~~~java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -204,104 +204,104 @@ boolean hasPrivate =
 boolean hasModule =
         (deep.lookupModes() & MethodHandles.Lookup.MODULE) != 0;
 
-// Sau một lần chuyển thành công qua module khác:
+// After a successful cross-module transfer:
 // hasPrivate == true, hasModule == false.
 ~~~
 
-Đây là **mã minh họa trong class** có class `SecretBox` hợp lệ thuộc package `vault.api`. Những kết luận về quyền dựa trên **Javadoc của Java 17/25**, không phải số đo từ một file modular đã được chạy thử trong bài này.
+This is **illustrative code inside a class** with a valid `SecretBox` class in package `vault.api`. The privilege conclusions are based on the **Java 17/25 Javadoc**, not measurements from a modular file executed in this article.
 
-**Cảnh báo phân quyền:** việc `opens` một package cho module khác trao quyền rất mạnh. Javadoc lưu ý lookup này còn có thể định nghĩa classes trong runtime package đích theo điều kiện tương ứng. Chỉ mở package cho những module đáng tin và cần thiết, không thêm `--add-opens ...=ALL-UNNAMED` một cách máy móc để “chữa” mọi lỗi truy cập.
+**Authorization warning:** `opens`-ing a package to another module grants very strong privileges. The Javadoc notes that this lookup can also define classes in the target runtime package under corresponding conditions. Open packages only to trusted and necessary modules, and do not mechanically add `--add-opens ...=ALL-UNNAMED` to "fix" every access error.
 
-## 5. `dropLookupMode(mode)`: bỏ quyền có chủ ý và có thể kéo theo nhiều mode
+## 5. `dropLookupMode(mode)`: intentional privilege removal that can cascade across modes
 
-Cú pháp:
+Syntax:
 
 ~~~java
 MethodHandles.Lookup restricted =
         lookup.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-Method tạo ra một lookup cùng lookup class như đầu vào, nhưng **không còn** mode được yêu cầu. Điều quan trọng là một số mode có quan hệ phụ thuộc, vì vậy **có thể mất thêm các mode khác**. Đặc tả Java 17+ nêu:
+The method creates a lookup with the same lookup class as the input, yet **without** the requested mode. Crucially, some modes have dependency relationships, so **additional modes may also be lost**. The Java 17+ specification states:
 
-| Gọi trên lookup thông thường | Hiệu ứng |
+| Call on an ordinary lookup | Effect |
 | --- | --- |
-| `dropLookupMode(PRIVATE)` | Mất `PRIVATE`; **`PROTECTED` và `ORIGINAL` cũng luôn bị loại** |
-| `dropLookupMode(PACKAGE)` | Mất `PACKAGE` **và `PRIVATE`**; đồng thời mất `PROTECTED`, `ORIGINAL` |
-| `dropLookupMode(MODULE)` | Mất `MODULE`, `PACKAGE` và `PRIVATE`; đồng thời mất `PROTECTED`, `ORIGINAL` |
-| `dropLookupMode(PUBLIC)` | Trên lookup thông thường, **không còn quyền truy cập** |
-| `dropLookupMode(PROTECTED)` | Bỏ `PROTECTED` và `ORIGINAL`; có thể giữ `PRIVATE` và `MODULE` |
-| `dropLookupMode(ORIGINAL)` | Bỏ `ORIGINAL` (và `PROTECTED` do quy tắc chung), giữ các mode khác nếu đủ điều kiện |
-| `dropLookupMode(UNCONDITIONAL)` | Trên `publicLookup()` (vốn chỉ có `UNCONDITIONAL`), kết quả **không còn quyền** |
+| `dropLookupMode(PRIVATE)` | Drops `PRIVATE`; **`PROTECTED` and `ORIGINAL` are always dropped too** |
+| `dropLookupMode(PACKAGE)` | Drops `PACKAGE` **and `PRIVATE`**; also drops `PROTECTED` and `ORIGINAL` |
+| `dropLookupMode(MODULE)` | Drops `MODULE`, `PACKAGE`, and `PRIVATE`; also drops `PROTECTED` and `ORIGINAL` |
+| `dropLookupMode(PUBLIC)` | On an ordinary lookup, **retains no access privileges** |
+| `dropLookupMode(PROTECTED)` | Drops `PROTECTED` and `ORIGINAL`; can keep `PRIVATE` and `MODULE` |
+| `dropLookupMode(ORIGINAL)` | Drops `ORIGINAL` (and `PROTECTED` by general rule), keeping other modes if eligible |
+| `dropLookupMode(UNCONDITIONAL)` | On `publicLookup()` (which only has `UNCONDITIONAL`), result **retains no privileges** |
 
-Với các lookup không phải public lookup, **`PROTECTED` và `ORIGINAL` luôn bị xóa** khi gọi `dropLookupMode`, bất kể mode được yêu cầu là gì. Điều này là **quy tắc API**, không phải một tác dụng phụ ngẫu nhiên trên JVM.
+For non-public lookups, **`PROTECTED` and `ORIGINAL` are always cleared** when calling `dropLookupMode`, regardless of which mode is requested. This is an **API rule**, not a random JVM side effect.
 
-**Quan trọng:** chỉ được truyền **một trong các hằng số mode hợp lệ**. Truyền giá trị không hợp lệ vào `dropLookupMode` ném `IllegalArgumentException`; không dùng OR nhiều mode rồi giả định nó sẽ “xóa hết các mode được OR”.
+**Important:** you may pass only **one of the valid mode constants**. Passing an invalid value to `dropLookupMode` throws `IllegalArgumentException`; do not bitwise-OR multiple modes assuming it will "drop all ORed modes."
 
-### Tại sao `dropLookupMode(PRIVATE)` không giống `dropLookupMode(MODULE)`?
+### Why isn't `dropLookupMode(PRIVATE)` the same as `dropLookupMode(MODULE)`?
 
-Một lookup được hạn chế bằng:
+A lookup restricted via:
 
 ~~~java
 MethodHandles.Lookup packageScoped =
         MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-vẫn có thể giữ `PACKAGE` và `MODULE`. Code được trao `packageScoped` có thể nhận những access hợp lệ trong package mà **không** được truy cập private. Ngược lại:
+can still keep `PACKAGE` and `MODULE`. Code handed `packageScoped` can receive valid package-level access **without** accessing private members. Conversely:
 
 ~~~java
 MethodHandles.Lookup publicOnly =
         MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.MODULE);
 ~~~
 
-mất cả `PRIVATE` lẫn `PACKAGE`; nó không còn quyền truy cập nội bộ theo module/package như lookup trước.
+loses both `PRIVATE` and `PACKAGE`; it no longer has internal module/package access like the previous lookup.
 
-Javadoc mô tả rõ mẫu cấp quyền: một lookup **có `PACKAGE` nhưng không `PRIVATE`** là capability phù hợp để ủy quyền **package access** mà không trao private. Một lookup **có `MODULE` nhưng không `PACKAGE`** có thể phục vụ **public access trong module** mà không trao quyền package.
+The Javadoc explicitly describes this delegation pattern: a lookup **with `PACKAGE` but without `PRIVATE`** is an appropriate capability for delegating **package access** without granting private access. A lookup **with `MODULE` but without `PACKAGE`** can serve **module-internal public access** without granting package privileges.
 
-Đây là lý do các hệ thống plugin, framework, serializers hoặc dependency injection đôi khi cần chia sẻ **lookup đã được giảm quyền**, thay vì đưa toàn bộ `MethodHandles.lookup()` có full privilege.
+This is why plugin systems, frameworks, serializers, or dependency injection containers sometimes need to share a **downgraded lookup**, rather than handing out the full-privilege `MethodHandles.lookup()`.
 
-## 6. So sánh ba thao tác: kết quả và khả năng gọi tiếp
+## 6. Comparing the three operations: outcomes and subsequent calls
 
-| Tiêu chí | `in(Target.class)` | `privateLookupIn(Target.class, caller)` | `dropLookupMode(mode)` |
+| Criterion | `in(Target.class)` | `privateLookupIn(Target.class, caller)` | `dropLookupMode(mode)` |
 | --- | --- | --- | --- |
-| Loại method | Instance của `Lookup` | Static của `MethodHandles` | Instance của `Lookup` |
-| Có đổi lookup class? | **Có** (trừ target trùng hiện tại) | **Có**, thành target | **Không** |
-| Có thể có thêm `PRIVATE` trên target? | **Không tự cấp thêm** | **Có, nếu đáp ứng điều kiện** | **Không** |
-| Có tự kiểm tra module `opens`? | Chuyển public rights, không cấp deep private | **Có** khi vượt module | Không chuyển module |
-| Có thể làm giảm mode? | **Có**, do ranh giới class/package/module | **Có hoặc đổi tập quyền**, đặc biệt mất `MODULE` khi vượt module | **Luôn chủ động giảm** theo rule |
-| Có giữ `previousLookupClass`? | Tùy có chuyển module hay không | Target khác module ghi nguồn trước | Giữ thông tin ngữ cảnh trước nếu có |
-| Có thể nâng lại quyền sau khi mất mode? | Không | Chỉ bằng một **lookup nguồn độc lập đủ quyền** và điều kiện truy cập hợp lệ | Không |
-| Mục đích điển hình | Chuyển ngữ cảnh nhưng không nâng quyền | Adapter/framework cần private member hợp lệ | Delegation theo nguyên tắc ít quyền nhất |
+| Method kind | Instance on `Lookup` | Static on `MethodHandles` | Instance on `Lookup` |
+| Changes lookup class? | **Yes** (unless target matches current) | **Yes**, to target | **No** |
+| Can gain `PRIVATE` on target? | **Never self-grants** | **Yes, if conditions are met** | **No** |
+| Checks module `opens`? | Transfers public rights, does not grant deep private | **Yes** when crossing modules | Does not cross modules |
+| Can reduce modes? | **Yes**, due to class/package/module boundaries | **Yes or alters privilege set**, notably loses `MODULE` cross-module | **Always intentionally reduces** per rules |
+| Retains `previousLookupClass`? | Depends on whether a module boundary is crossed | Cross-module target records prior source | Retains prior context if present |
+| Can regain privileges after losing modes? | No | Only via an **independent, adequately privileged source lookup** and valid access conditions | No |
+| Typical purpose | Context switch without privilege elevation | Adapter/framework legitimately needing private members | Delegation under the principle of least privilege |
 
-Mẫu quan hệ dễ nhớ:
+Easy-to-remember relationship diagram:
 
 ~~~text
-MethodHandles.lookup() trong C
+MethodHandles.lookup() in C
               |
               +-- .in(D.class)
-              |       -> context D, quyền không tăng
+              |       -> context D, privileges do not increase
               |
               +-- MethodHandles.privateLookupIn(D.class, original)
-              |       -> context D, quyền PRIVATE nếu đủ điều kiện
-              |       -> qua module khác: mất MODULE
+              |       -> context D, PRIVATE privilege if conditions met
+              |       -> across modules: loses MODULE
               |
               +-- .dropLookupMode(PRIVATE)
-                      -> context C, quyền đã bị thu hẹp
-                      -> không dùng .in(C.class) để lấy lại PRIVATE
+                      -> context C, privileges narrowed
+                      -> cannot use .in(C.class) to regain PRIVATE
 ~~~
 
-Cần tránh một suy luận sai: `privateLookupIn` không có nghĩa “bất kỳ ai cũng có thể nâng quyền”, vì **lookup nguồn và module declaration là những điều kiện bảo mật**. Nó tạo capability theo quyền được ủy quyền, không mở lối phá vỡ Java access checks.
+Avoid a false inference: `privateLookupIn` does not mean "anyone can elevate privileges," because **the source lookup and module declarations are security preconditions**. It creates a capability under authorized delegation, not an opening to break Java access checks.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: kiểm chứng cả ba phương thức
+## 7. Complete Java 17+ program: verifying all three methods
 
-Ví dụ được thiết kế để có:
+The example is structured to include:
 
-- `LookupRelationshipsDemo` và class lồng nhau `NestVault` thuộc **cùng nest**.
-- `PackageSibling` là **top-level class khác nest** nhưng cùng unnamed package.
-- Một lookup private trong `PackageSibling` được tạo bằng `privateLookupIn` có điều kiện hợp lệ.
-- Các lookup bị `dropLookupMode` để quan sát quyền bị mất.
-- Chuyển thử tới `java.lang.String` thuộc module `java.base` để thấy ranh giới liên module.
+- `LookupRelationshipsDemo` and nested class `NestVault` in the **same nest**.
+- `PackageSibling` as a **top-level class in a different nest** yet in the same unnamed package.
+- A private lookup on `PackageSibling` created via `privateLookupIn` under valid conditions.
+- Lookups modified by `dropLookupMode` to observe lost privileges.
+- Transitioning to `java.lang.String` in module `java.base` to observe cross-module boundaries.
 
-Tạo file **`LookupRelationshipsDemo.java`**:
+Create the file **`LookupRelationshipsDemo.java`**:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -405,14 +405,14 @@ class PackageSibling {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 LookupRelationshipsDemo.java
 java LookupRelationshipsDemo
 ~~~
 
-**Stdout đã kiểm chứng trên OpenJDK với `javac --release 17`:**
+**Verified stdout on OpenJDK with `javac --release 17`:**
 
 ~~~text
 baseFull=true
@@ -439,61 +439,61 @@ jdkPreviousClassIsOriginal=true
 javaLangNotOpenByDefault=true
 ~~~
 
-### Điều gì được chứng minh?
+### What is proven?
 
-1. **`baseFull=true`:** lookup lấy trực tiếp trong class gọi có `PRIVATE` + `MODULE`.
-2. **`nestPrivate=true`, `nestOriginal=false`:** khi chuyển tới nestmate khác, có thể **giữ private** nhưng **mất `ORIGINAL`**; đổi lookup class không còn là lookup gốc.
-3. **`siblingPackage=true`, `siblingPrivate=false`:** class cùng package nhưng khác nest có thể chia sẻ quyền package, không được truy cập private chỉ bằng `in`.
-4. **`privilegedPrivate=true`:** `privateLookupIn(PackageSibling.class, base)` thành công trong cùng module vì nguồn có đủ quyền; handle đọc được method private trả `sibling-secret`.
-5. **`inDidNotElevate=true`:** cố tạo handle đến private method từ `sibling` sau khi gọi `in` thất bại với `IllegalAccessException`, đúng luật bảo vệ thành viên.
-6. **Các dòng `drop...`:** bỏ `PRIVATE` không tự bỏ `MODULE`; bỏ `PACKAGE` kéo theo mất `PRIVATE`; bỏ `MODULE` kéo theo mất cả `PACKAGE`/`PRIVATE`, nhưng có thể còn `PUBLIC`.
-7. **`privateLookupNeedsPrivateAndModule=true`:** `privateLookupIn` từ nguồn đã mất `PRIVATE` không được cấp quyền.
-8. **`roundTripRestoresPrivate=false`:** quay lại class cũ bằng `in` không lấy lại quyền đã mất.
-9. **`jdkPublic=true`, `jdkModule=false`, `jdkPreviousClassIsOriginal=true`:** chuyển sang `String.class` trong `java.base` mang ngữ cảnh previous class và mất `MODULE`.
-10. **`javaLangNotOpenByDefault=true`:** default `java.base` không mở `java.lang` cho deep reflection từ ứng dụng unnamed module, nên `privateLookupIn(String.class, base)` bị từ chối. Đây không phải lỗi vì method private không tồn tại, mà là **giới hạn module access**.
+1. **`baseFull=true`:** a lookup obtained directly in the calling class has `PRIVATE` + `MODULE`.
+2. **`nestPrivate=true`, `nestOriginal=false`:** when moving to another nestmate, it can **retain private** yet **loses `ORIGINAL`**; changing the lookup class means it is no longer the original lookup.
+3. **`siblingPackage=true`, `siblingPrivate=false`:** classes in the same package yet different nests can share package privileges, without gaining private access merely via `in`.
+4. **`privilegedPrivate=true`:** `privateLookupIn(PackageSibling.class, base)` succeeds in the same module because the source has adequate privileges; the handle reads the private method returning `sibling-secret`.
+5. **`inDidNotElevate=true`:** attempting to create a handle to a private method from `sibling` after calling `in` fails with `IllegalAccessException`, upholding member-protection rules.
+6. **The `drop...` lines:** dropping `PRIVATE` does not automatically drop `MODULE`; dropping `PACKAGE` cascades to losing `PRIVATE`; dropping `MODULE` cascades to losing both `PACKAGE`/`PRIVATE`, yet can retain `PUBLIC`.
+7. **`privateLookupNeedsPrivateAndModule=true`:** `privateLookupIn` from a source that has lost `PRIVATE` is not granted privilege.
+8. **`roundTripRestoresPrivate=false`:** returning to the old class via `in` does not restore lost privileges.
+9. **`jdkPublic=true`, `jdkModule=false`, `jdkPreviousClassIsOriginal=true`:** moving to `String.class` in `java.base` records the previous class context and loses `MODULE`.
+10. **`javaLangNotOpenByDefault=true`:** by default `java.base` does not open `java.lang` for deep reflection from an unnamed-module application, so `privateLookupIn(String.class, base)` is denied. This is not an error about the private method not existing, but a **module access boundary**.
 
-Ví dụ chạy trong unnamed module với các class đặt chung file để minh họa nest/package. Trong dự án named module, luật `reads`/`opens` bổ sung vẫn có hiệu lực như phần 4.
+The example runs in the unnamed module with classes placed in a single file to illustrate nest/package behavior. In a named-module project, the additional `reads`/`opens` rules from section 4 still apply.
 
-## 8. Quy tắc kiểm tra các lỗi khi liên kết MethodHandle
+## 8. Rules for checking errors when linking a MethodHandle
 
-Khi gọi:
+When calling:
 
 ~~~java
 MethodHandle handle =
         lookup.findVirtual(Target.class, "work", MethodType.methodType(void.class));
 ~~~
 
-có một số loại lỗi khác nhau:
+several distinct error categories can occur:
 
-| Lỗi / hiện tượng | Khả năng nguyên nhân |
+| Error / symptom | Likely cause |
 | --- | --- |
-| `IllegalAccessException` khi `findVirtual/findGetter` | Thành viên hoặc class không accessible theo lookup class/modes/module |
-| `NoSuchMethodException` | Method name hoặc `MethodType` không khớp chữ ký mong muốn |
-| `NoSuchFieldException` | Field name hoặc field type không đúng |
-| `IllegalAccessException` từ `privateLookupIn` | Nguồn không đủ `PRIVATE+MODULE`, hoặc module `reads/opens` chưa cho phép |
-| `IllegalArgumentException` khi dùng `in` với array/primitive/void | Class không hợp lệ làm lookup class mới |
-| `IllegalArgumentException` khi `dropLookupMode` nhận mode không hợp lệ | Phải truyền đúng một mode được API định nghĩa |
-| `WrongMethodTypeException` lúc invoke | Cách gọi handle không khớp type của handle |
-| `NullPointerException` khi truyền target/lookup null | Cần kiểm tra đối số trước khi tạo lookup |
+| `IllegalAccessException` on `findVirtual/findGetter` | Member or class is not accessible under lookup class/modes/module |
+| `NoSuchMethodException` | Method name or `MethodType` does not match the expected signature |
+| `NoSuchFieldException` | Field name or field type is incorrect |
+| `IllegalAccessException` from `privateLookupIn` | Source lacks `PRIVATE+MODULE`, or module `reads/opens` does not permit it |
+| `IllegalArgumentException` when using `in` with array/primitive/void | Invalid class as a new lookup class |
+| `IllegalArgumentException` when `dropLookupMode` receives invalid mode | Must pass a single API-defined mode |
+| `WrongMethodTypeException` at invoke time | Invocation style does not match the handle's type |
+| `NullPointerException` when passing null target/lookup | Validate arguments before creating lookup |
 
-Trong ví dụ ở phần 7, `IllegalAccessException` là **kết quả kỳ vọng** ở những bước thử bảo vệ private và JPMS. Trong code thật, không nên catch `IllegalAccessException` rồi tự động bật một cờ mở toàn bộ module hoặc làm cho mọi package thành `open`.
+In the section 7 example, `IllegalAccessException` is the **expected outcome** in the steps testing private and JPMS protection. In production code, never catch `IllegalAccessException` and automatically turn on a flag opening an entire module or marking every package `open`.
 
-### Cách debug theo thứ tự
+### Step-by-step debugging order
 
-1. In **`lookup.lookupClass()`** và **`lookup.previousLookupClass()`** (nếu cần).
-2. Đọc **`lookup.lookupModes()`** bằng phép AND với các hằng số mode, không suy diễn từ `toString()` của lookup.
-3. Xác minh **class target có accessible** với ngữ cảnh lookup không.
-4. Nếu cùng package nhưng khác nest, đừng nhầm `PACKAGE` với `PRIVATE`.
-5. Nếu chuyển module, kiểm tra **module reads**, **exports** cho public access và **opens** cho deep private access.
-6. Nếu đã gọi `dropLookupMode`, xác minh những mode bị mất **do quy tắc kéo theo**, không chỉ mode truyền vào.
-7. Kiểm tra chữ ký **`MethodType`** và kiểu return/parameters chính xác trước khi kết luận lỗi do access.
-8. Viết test chỉ bao quanh thao tác có thể ném lỗi, không cho exception ngoài ý muốn ở setup làm test pass giả.
+1. Print **`lookup.lookupClass()`** and **`lookup.previousLookupClass()`** (if needed).
+2. Read **`lookup.lookupModes()`** using bitwise AND with mode constants rather than inferring from the lookup's `toString()`.
+3. Verify whether the **target class is accessible** from the lookup context.
+4. If in the same package yet different nest, do not confuse `PACKAGE` with `PRIVATE`.
+5. If crossing modules, verify **module reads**, **exports** for public access, and **opens** for deep private access.
+6. If `dropLookupMode` was called, verify modes lost **by cascading rules**, not just the passed mode.
+7. Verify the exact **`MethodType`** signature and return/parameter types before concluding the error is an access issue.
+8. Write tests wrapping only the operation expected to throw, preventing unexpected setup exceptions from causing false-positive passes.
 
-## 9. Mẫu thiết kế quyền hạn an toàn cho thư viện và framework
+## 9. Safe privilege patterns for libraries and frameworks
 
-### Mẫu A: chỉ cần public API
+### Pattern A: only public API needed
 
-Nếu framework chỉ cần gọi public method ở class nằm trong package export phù hợp, dùng `MethodHandles.publicLookup()` hoặc lookup giới hạn bằng các mode, tránh đòi private access.
+If a framework only needs to call public methods on classes in properly exported packages, use `MethodHandles.publicLookup()` or a mode-restricted lookup, avoiding requests for private access.
 
 ~~~java
 MethodHandles.Lookup publicOnly = MethodHandles.publicLookup();
@@ -501,11 +501,11 @@ MethodHandle trim = publicOnly.findVirtual(
         String.class, "trim", MethodType.methodType(String.class));
 ~~~
 
-Đây là đoạn minh họa trong phương thức, yêu cầu import `MethodHandle`, `MethodType`. Không nên dùng `privateLookupIn` để thực hiện một việc public lookup đã đáp ứng.
+This is an illustrative snippet inside a method requiring imports for `MethodHandle` and `MethodType`. Do not use `privateLookupIn` to do a job that `publicLookup` already satisfies.
 
-### Mẫu B: chỉ ủy quyền package access
+### Pattern B: delegating only package access
 
-Thay vì đưa toàn bộ lookup thu được từ `MethodHandles.lookup()` cho code không cần private, bạn có thể **giảm quyền**:
+Instead of handing the entire lookup from `MethodHandles.lookup()` to code that does not need private access, you can **reduce privileges**:
 
 ~~~java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -513,131 +513,131 @@ MethodHandles.Lookup packageCapability =
         caller.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-`packageCapability` vẫn có thể thực hiện một số thao tác package/module hợp lệ nhưng không còn `PRIVATE`. Không được gọi nó là “lookup public duy nhất” vì `PACKAGE`/`MODULE` có thể vẫn còn.
+`packageCapability` can still perform valid package/module operations yet no longer holds `PRIVATE`. Do not call it a "public-only lookup" because `PACKAGE`/`MODULE` may still remain.
 
-### Mẫu C: private access đúng ranh giới được ủy quyền
+### Pattern C: private access strictly within authorized boundaries
 
-Nếu một framework có yêu cầu hợp lệ đọc private member của class đích, dùng lookup nguồn do thành phần **có quyền thực** cung cấp, và gọi:
+If a framework legitimately needs to read private members of a target class, use a source lookup provided by a component **that genuinely holds the privilege**, and call:
 
 ~~~java
 MethodHandles.Lookup privateTarget =
         MethodHandles.privateLookupIn(Target.class, trustedCallerLookup);
 ~~~
 
-Ở đây `trustedCallerLookup` phải có `PRIVATE` + `MODULE`, target hợp lệ, và nếu vượt module, cấu hình `reads/opens` phải cho phép. Đây là **capability mạnh**. Không chuyển nó đến plugin không tin cậy nếu plugin chỉ cần quyền đọc public methods.
+Here `trustedCallerLookup` must have `PRIVATE` + `MODULE`, target must be valid, and across modules `reads/opens` configuration must allow it. This is a **strong capability**. Do not forward it to an untrusted plugin if the plugin only needs to read public methods.
 
-**Không lạm dụng `--add-opens`:** nếu một package được mở cho module khác, module nhận quyền có thể sử dụng deep reflection trên nội bộ package. Cấu hình cần hẹp, có kiểm soát, và thống nhất với người sở hữu module.
+**Do not abuse `--add-opens`:** when a package is opened to another module, the receiving module can use deep reflection on the package internals. Configuration should be narrow, controlled, and agreed upon with the module owner.
 
-### Mẫu D: hiểu rằng đã tạo MethodHandle thì quyền không được kiểm lại mỗi lần gọi
+### Pattern D: understand that once a MethodHandle is created, privileges are not re-checked on every call
 
-Điểm rất quan trọng về bảo mật: **quyền được kiểm tra khi tạo handle**, còn việc gọi handle sau đó không tự kiểm tra lại toàn bộ quyền `Lookup`. Do vậy:
+A crucial security point: **privileges are checked when creating the handle**, whereas subsequent calls to the handle do not automatically re-check all `Lookup` privileges. Therefore:
 
-- Không giao một handle truy cập private cho code không nên có khả năng đó.
-- `dropLookupMode(...)` tạo **lookup khác**, không tước quyền từ lookup gốc hoặc tự thu hồi các method handles đã cấp trước.
-- Nếu cần thu hồi/giới hạn hành động của plugin, hãy quản lý vòng đời và cơ chế ủy quyền của chính API/framework; không hiểu `dropLookupMode` là phương tiện “revoke tất cả handle đã phát hành”.
+- Do not hand a handle accessing private members to code that should not have that capability.
+- `dropLookupMode(...)` creates **another lookup**; it does not strip privileges from the original lookup or automatically revoke previously issued method handles.
+- If you need to revoke or restrict a plugin's actions, manage authorization and lifecycle in your own API/framework; do not view `dropLookupMode` as a way to "revoke all issued handles."
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common misconceptions
 
-**Lỗi 1 — “`lookup.in(Target.class)` tương đương `privateLookupIn(Target.class, lookup)`.”**  
-Sai. `in` không cấp thêm quyền; `privateLookupIn` có thể cấp quyền private trong ngữ cảnh khác nhưng chỉ khi đủ điều kiện.
+**Mistake 1 — "`lookup.in(Target.class)` is equivalent to `privateLookupIn(Target.class, lookup)`."**  
+False. `in` does not grant additional privileges; `privateLookupIn` can grant private privileges in another context, yet only when conditions are met.
 
-**Lỗi 2 — “Cùng package là xem được private của nhau.”**  
-Sai. Quy tắc private gắn với class/nestmates, khác với package access.
+**Mistake 2 — "Same package means seeing each other's private members."**  
+False. Private rules bind to class/nestmates, distinct from package access.
 
-**Lỗi 3 — “Chuyển qua module khác bằng `in` vẫn có quyền `MODULE`.”**  
-Sai. Chuyển module làm mất `MODULE` và điều chỉnh public access theo cả lookup/previous lookup.
+**Mistake 3 — "Moving to another module via `in` retains the `MODULE` privilege."**  
+False. Crossing modules drops `MODULE` and adjusts public access according to both lookup and previous lookup.
 
-**Lỗi 4 — “Một lookup có `PRIVATE` thì gọi tiếp `privateLookupIn` ở đâu cũng được.”**  
-Sai. Cần **cả `PRIVATE` và `MODULE`**. Lookup private từ **module khác** thường đã mất `MODULE`.
+**Mistake 4 — "A lookup with `PRIVATE` can call `privateLookupIn` anywhere."**  
+False. **Both `PRIVATE` and `MODULE`** are required. A private lookup from **another module** has normally already lost `MODULE`.
 
-**Lỗi 5 — “Chỉ cần `exports` package là có quyền private.”**  
-Sai. Cross-module private lookup cần **`opens`** package đích cho module nguồn, ngoài điều kiện readability.
+**Mistake 5 — "`exports` on the package is enough for private privilege."**  
+False. Cross-module private lookup requires **`opens`** on the target package to the source module, in addition to readability.
 
-**Lỗi 6 — “Gọi `dropLookupMode(PACKAGE)` chỉ xóa PACKAGE.”**  
-Sai. Nó còn xóa `PRIVATE` và các mode `PROTECTED/ORIGINAL` theo quy tắc.
+**Mistake 6 — "Calling `dropLookupMode(PACKAGE)` only removes PACKAGE."**  
+False. It also removes `PRIVATE`, along with `PROTECTED/ORIGINAL` per the rules.
 
-**Lỗi 7 — “Gọi `dropLookupMode(MODULE)` chỉ xóa MODULE.”**  
-Sai. Nó xóa luôn `PACKAGE` và `PRIVATE` (cùng `PROTECTED/ORIGINAL`).
+**Mistake 7 — "Calling `dropLookupMode(MODULE)` only removes MODULE."**  
+False. It also removes `PACKAGE` and `PRIVATE` (along with `PROTECTED/ORIGINAL`).
 
-**Lỗi 8 — “Có thể gọi `in(Original.class)` để lấy lại `PRIVATE`.”**  
-Sai. Các bit đã mất không được tự khôi phục từ lookup hạ quyền.
+**Mistake 8 — "You can call `in(Original.class)` to get `PRIVATE` back."**  
+False. Dropped bits are never automatically restored from a downgraded lookup.
 
-**Lỗi 9 — “`dropLookupMode` thu hồi các MethodHandles tạo trước đó.”**  
-Sai. Nó tạo lookup giới hạn; handles được tạo hợp lệ trước đó không tự bị revoke.
+**Mistake 9 — "`dropLookupMode` revokes previously created MethodHandles."**  
+False. It creates a restricted lookup; handles validly created beforehand are not automatically revoked.
 
-**Lỗi 10 — “Dùng `hasPrivateAccess()` để xác nhận full privilege.”**  
-Không nên. API đã deprecated; dùng `hasFullPrivilegeAccess()` và xem `lookupModes()`.
+**Mistake 10 — "Use `hasPrivateAccess()` to confirm full privilege."**  
+Not recommended. That API is deprecated; use `hasFullPrivilegeAccess()` and check `lookupModes()`.
 
-**Lỗi 11 — “Có `ORIGINAL` là bắt buộc để gọi `privateLookupIn`.”**  
-Sai. Điều kiện trực tiếp là `PRIVATE` và `MODULE`. `ORIGINAL` cung cấp các khả năng khác và chỉ áp dụng trong mô hình Java 16+.
+**Mistake 11 — "`ORIGINAL` is mandatory to call `privateLookupIn`."**  
+False. The direct requirement is `PRIVATE` and `MODULE`. `ORIGINAL` provides other capabilities and applies only in the Java 16+ model.
 
-**Lỗi 12 — “`publicLookup()` và lookup chỉ còn `PUBLIC` giống hệt nhau.”**  
-Không hẳn. `publicLookup()` có `UNCONDITIONAL`, trong khi lookup có `PUBLIC` chịu các quy tắc module readability/export, nhất là khi có previous lookup class.
+**Mistake 12 — "`publicLookup()` and a lookup retaining only `PUBLIC` are identical."**  
+Not quite. `publicLookup()` has `UNCONDITIONAL`, whereas a lookup with `PUBLIC` is subject to module readability/export rules, especially when a previous lookup class is present.
 
-**Lỗi 13 — “Một tên method tìm thất bại luôn là do quyền access.”**  
-Không. Cũng có thể sai chữ ký `MethodType`, tên hoặc kiểu member.
+**Mistake 13 — "A failed method lookup always means an access privilege error."**  
+No. It can also be a wrong `MethodType` signature, name, or member kind.
 
-**Lỗi 14 — “`--add-opens ALL-UNNAMED` là giải pháp mặc định cho bất kỳ private lookup nào.”**  
-Không nên. Mở package là quyết định ủy quyền sâu. Cần cấu hình đúng module mục tiêu, giảm phạm vi và có lý do bảo mật rõ ràng.
+**Mistake 14 — "`--add-opens ALL-UNNAMED` is the default fix for any private lookup."**  
+Not recommended. Opening a package is a deep authorization decision. Configure the exact target module, narrow the scope, and maintain a clear security rationale.
 
-## 11. Quy trình thực hành nhanh
+## 11. Quick practical workflow
 
-Trước khi dùng `Lookup` trên một target class, trả lời lần lượt:
+Before using `Lookup` on a target class, answer in order:
 
-1. Mục tiêu chỉ cần **public** hay phải có private?
-2. Lookup gốc được tạo **ở class nào**? Có `PRIVATE`, `MODULE` và quyền mà caller thực sự sở hữu không?
-3. Target là **cùng class, nestmate, cùng package, cùng module hay khác module**?
-4. Nếu chỉ đổi ngữ cảnh, `in(Target.class)` có đủ không? Nó có làm rơi một mode đang cần?
-5. Nếu cần private ở target **ngoài nest**, có đủ quyền để dùng `privateLookupIn` không?
-6. Nếu khác module, M1 có **reads M2** và M2 có **opens package của target tới M1** không?
-7. Nếu đang chia sẻ lookup cho thành phần khác, có thể dùng `dropLookupMode` để giới hạn đúng khả năng họ cần không?
-8. Sau khi hạ quyền, **đừng dựa vào `in` để phục hồi**; nếu cần quyền cao hơn, chỉ một thành phần **độc lập có quyền phù hợp** mới có thể cấp lookup mới qua quy trình hợp lệ.
-9. Kiểm tra `lookupClass()`, `previousLookupClass()` và `lookupModes()` rồi thử tạo **handle thực tế**.
-10. Bảo vệ các capability mạnh: đừng phát tán lookup private hoặc handle truy cập private cho code không đáng tin.
+1. Does the goal need only **public** access or must it have private access?
+2. **In which class** was the original lookup created? Does it have `PRIVATE`, `MODULE`, and the privileges the caller truly owns?
+3. Is the target in the **same class, nestmate, same package, same module, or another module**?
+4. If merely switching context, is `in(Target.class)` sufficient? Does it drop a mode that is still needed?
+5. If private access on a target **outside the nest** is needed, are privileges sufficient to use `privateLookupIn`?
+6. If in another module, does M1 **read M2** and does M2 **open the target's package to M1**?
+7. If sharing a lookup with another component, can `dropLookupMode` restrict it to the exact capabilities they need?
+8. After downgrading privileges, **do not rely on `in` to restore them**; if higher privileges are needed, only an **independent component with appropriate privileges** can grant a new lookup through a valid path.
+9. Inspect `lookupClass()`, `previousLookupClass()`, and `lookupModes()`, then test creating an **actual handle**.
+10. Protect powerful capabilities: do not leak private lookups or handles accessing private members to untrusted code.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `Lookup.in(Target.class)` có tự cấp quyền private của Target không?  
-**Đáp án:** Không. Nó chuyển ngữ cảnh nhưng không tăng quyền.
+**Question 1.** Does `Lookup.in(Target.class)` automatically grant private access to Target?  
+**Answer:** No. It switches context without increasing privileges.
 
-**Câu 2.** Hai class cùng package nhưng khác nest, gọi `lookup.in(Other.class)` có giữ `PRIVATE` không?  
-**Đáp án:** Thông thường không. `PACKAGE` có thể giữ, còn `PRIVATE` bị mất.
+**Question 2.** For two classes in the same package yet different nests, does calling `lookup.in(Other.class)` keep `PRIVATE`?  
+**Answer:** Normally no. `PACKAGE` can be kept, while `PRIVATE` is lost.
 
-**Câu 3.** `privateLookupIn` yêu cầu hai mode nào ở lookup nguồn?  
-**Đáp án:** `PRIVATE` và `MODULE`.
+**Question 3.** Which two modes does `privateLookupIn` require on the source lookup?  
+**Answer:** `PRIVATE` and `MODULE`.
 
-**Câu 4.** Qua module khác, chỉ `exports package` có đủ cho private access không?  
-**Đáp án:** Không. Cần nguồn `reads` module đích và module đích `opens` package tới module nguồn.
+**Question 4.** Across modules, is `exports package` alone enough for private access?  
+**Answer:** No. The source must `reads` the target module and the target module must `opens` the package to the source module.
 
-**Câu 5.** `privateLookupIn(Target, caller)` thành công qua module khác sẽ còn `MODULE` ở lookup kết quả không?  
-**Đáp án:** Không. Lookup có thể có `PRIVATE` nhưng mất `MODULE`, nên không có full privilege.
+**Question 5.** Will a successful cross-module `privateLookupIn(Target, caller)` retain `MODULE` on the resulting lookup?  
+**Answer:** No. The lookup may have `PRIVATE` yet loses `MODULE`, so it does not have full privilege.
 
-**Câu 6.** `dropLookupMode(PACKAGE)` có thể làm mất PRIVATE không?  
-**Đáp án:** Có. Cả `PACKAGE`, `PRIVATE` và hai mode `PROTECTED/ORIGINAL` theo quy tắc chung.
+**Question 6.** Can `dropLookupMode(PACKAGE)` cause PRIVATE to be lost?  
+**Answer:** Yes. `PACKAGE`, `PRIVATE`, and the two modes `PROTECTED/ORIGINAL` are dropped per the general rule.
 
-**Câu 7.** Nếu gọi `base.dropLookupMode(MODULE)`, kết quả có còn PACKAGE hoặc PRIVATE không?  
-**Đáp án:** Không, cả hai bị loại theo bậc thang.
+**Question 7.** If `base.dropLookupMode(MODULE)` is called, will the result retain PACKAGE or PRIVATE?  
+**Answer:** No, both are dropped in cascade.
 
-**Câu 8.** `lookup.in(Other.class).in(Original.class)` có tự phục hồi private nếu đã mất không?  
-**Đáp án:** Không.
+**Question 8.** Does `lookup.in(Other.class).in(Original.class)` automatically restore private access once lost?  
+**Answer:** No.
 
-**Câu 9.** Một handle private đã tạo hợp lệ có tự mất quyền sau khi ta gọi `dropLookupMode` trên lookup khác không?  
-**Đáp án:** Không. Quyền được kiểm tra khi handle được tạo; không có cơ chế revoke handle tự động do drop mode.
+**Question 9.** Does a validly created private handle automatically lose privileges after calling `dropLookupMode` on another lookup?  
+**Answer:** No. Access is checked when the handle is created; there is no automatic handle revocation caused by dropping modes.
 
-**Câu 10.** API nào nên dùng thay `hasPrivateAccess()` khi muốn biết lookup có full privilege?  
-**Đáp án:** `hasFullPrivilegeAccess()`.
+**Question 10.** Which API should be used instead of `hasPrivateAccess()` to check if a lookup has full privilege?  
+**Answer:** `hasFullPrivilegeAccess()`.
 
-**Câu 11.** Khi chuyển từ một class unnamed module sang `String.class` trong `java.base`, `previousLookupClass()` có ý nghĩa gì?  
-**Đáp án:** Nó ghi class nguồn trước khi chuyển module; quyền public sau chuyển được đánh giá theo ngữ cảnh các module liên quan.
+**Question 11.** When moving from an unnamed-module class to `String.class` in `java.base`, what does `previousLookupClass()` signify?  
+**Answer:** It records the source class before the module transition; public access after the transition is evaluated against the contexts of the involved modules.
 
-**Câu 12.** Nếu `privateLookupIn(String.class, caller)` từ ứng dụng thường bị `IllegalAccessException`, nên mặc định mở toàn bộ `java.base` không?  
-**Đáp án:** Không. Dùng API công khai của `String` nếu có thể; chỉ mở package khi có lý do được chủ sở hữu nền tảng cho phép và đã đánh giá bảo mật.
+**Question 12.** If `privateLookupIn(String.class, caller)` from a regular application throws `IllegalAccessException`, should you open all of `java.base` by default?  
+**Answer:** No. Use `String`'s public API if possible; only open a package when justified and permitted by the platform owner after a security review.
 
-## 13. Nguồn Java chính thức
+## 13. Official Java sources
 
-- **Oracle Java SE 17 — `MethodHandles.Lookup`:** mô tả `in`, `dropLookupMode`, bit mask, `previousLookupClass`, cross-module access, quyền khi tạo MethodHandle. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Oracle Java SE 25 — `MethodHandles.Lookup`:** các quy tắc vẫn còn áp dụng ở JDK hiện đại, đặc biệt drop mode kéo theo và chuyển qua module. https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Oracle Java SE 17 — `MethodHandles.privateLookupIn`:** yêu cầu `PRIVATE` + `MODULE`, `reads/opens` khi vượt module, kết quả có private nhưng mất module. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)
-- **Oracle Java SE 25 — `MethodHandles.privateLookupIn`:** tài liệu cập nhật điều kiện deep reflection và khả năng giới hạn module. https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)
-- **Oracle Java SE 17 — `Module`:** phân biệt readability, exported packages và opened packages. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Module.html
-- **JLS 17 §6.6 Access Control:** private/package/protected và các quy tắc Java access. https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.6
+- **Oracle Java SE 17 — `MethodHandles.Lookup`:** describes `in`, `dropLookupMode`, bitmasks, `previousLookupClass`, cross-module access, and privileges at MethodHandle creation. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Oracle Java SE 25 — `MethodHandles.Lookup`:** rules still applicable in modern JDKs, notably cascading mode drops and cross-module transitions. https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Oracle Java SE 17 — `MethodHandles.privateLookupIn`:** `PRIVATE` + `MODULE` requirement, `reads/opens` cross-module rules, result keeping private yet losing module. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)
+- **Oracle Java SE 25 — `MethodHandles.privateLookupIn`:** updated documentation on deep reflection conditions and module restriction capabilities. https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)
+- **Oracle Java SE 17 — `Module`:** distinguishes readability, exported packages, and opened packages. https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Module.html
+- **JLS 17 §6.6 Access Control:** private/package/protected and Java access rules. https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.6

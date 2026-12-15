@@ -1,58 +1,58 @@
-# Java 10 — Lambda và tham chiếu phương thức khi không có kiểu đích với `var`
+# Java 10 — Lambdas and Method References Without a Target Type with `var`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao `var action = x -> x + 1;` và `var action = String::trim;` **không biên dịch được**, dù lambda và method reference là cú pháp Java hợp lệ.
-- Nhận ra **kiểu đích (target type)** trong phép gán, lời gọi phương thức, câu lệnh `return`, phép ép kiểu; từ đó chọn functional interface thích hợp.
-- Dùng `var` đúng với các kết quả **đã có kiểu tĩnh**, chẳng hạn giá trị trả về của factory hoặc phương thức nhận lambda làm đối số.
-- Phân biệt `var` cho biến cục bộ (Java 10) với `var` viết trong danh sách tham số lambda (Java 11), tránh suy luận sai rằng thay đổi sau đã loại bỏ nhu cầu về kiểu đích.
-- Đọc lỗi biên dịch và sửa code mà không phải dùng `Object` hoặc ép kiểu tùy tiện.
+- Explain why `var action = x -> x + 1;` and `var action = String::trim;` **do not compile**, even though lambdas and method references are valid Java syntax.
+- Recognize the **target type** in assignments, method calls, `return` statements, and casts, and select an appropriate functional interface accordingly.
+- Use `var` properly with results that **already have a static type**, such as return values from factories or methods taking a lambda as an argument.
+- Distinguish `var` for local variables (Java 10) from `var` written in lambda parameter lists (Java 11), avoiding the misconception that the latter removed the target-type requirement.
+- Read compilation errors and fix code without resorting to `Object` or arbitrary casts.
 
-**Phạm vi:** các quy tắc ngôn ngữ Java chính thức vẫn áp dụng ở các JDK hiện đại, cùng thư viện `java.util.function`. Lambda và method reference được giới thiệu ở Java 8; **tương tác với `var` là phần cần hiểu khi học Java 10**.
+**Scope:** official Java language rules still apply in modern JDKs, along with the `java.util.function` library. Lambdas and method references were introduced in Java 8; **their interaction with `var` is essential to understand when learning Java 10**.
 
-## 1. Ba khái niệm then chốt
+## 1. Three Key Concepts
 
-### 1.1. Functional interface và chữ ký hàm (SAM)
+### 1.1. Functional Interfaces and Single Abstract Method (SAM) Signatures
 
-Lambda và method reference được gán cho **functional interface**: interface có đúng một phương thức trừu tượng theo quy tắc của Java. Các phương thức tương ứng với `Object` không làm tăng số lượng phương thức trừu tượng cần triển khai. Annotation `@FunctionalInterface` giúp trình biên dịch kiểm tra ý định, nhưng không bắt buộc để một interface đủ điều kiện.
+Lambdas and method references are assigned to a **functional interface**: an interface with exactly one abstract method under Java's rules. Methods corresponding to `Object` methods do not increase the count of abstract methods to implement. The `@FunctionalInterface` annotation helps the compiler verify design intent, though it is not required for an interface to qualify.
 
-Các kiểu thường dùng:
+Commonly used types:
 
-| Functional interface | Phương thức trừu tượng | Ví dụ chức năng |
+| Functional interface | Abstract method | Example purpose |
 |---|---|---|
-| `Function<T, R>` | `R apply(T value)` | Chuyển `String` thành `Integer` |
-| `UnaryOperator<T>` | `T apply(T value)` | Biến đổi giá trị giữ nguyên kiểu |
-| `Predicate<T>` | `boolean test(T value)` | Kiểm tra điều kiện |
-| `Consumer<T>` | `void accept(T value)` | Xử lý giá trị nhưng không trả kết quả |
-| `Supplier<T>` | `T get()` | Tạo/cung cấp giá trị, không nhận đối số |
-| `Runnable` | `void run()` | Thực hiện tác vụ không nhận đối số |
-| `IntUnaryOperator` | `int applyAsInt(int value)` | Biến đổi `int` không cần boxing |
+| `Function<T, R>` | `R apply(T value)` | Transform `String` into `Integer` |
+| `UnaryOperator<T>` | `T apply(T value)` | Transform a value while keeping the same type |
+| `Predicate<T>` | `boolean test(T value)` | Check a condition |
+| `Consumer<T>` | `void accept(T value)` | Process a value without returning a result |
+| `Supplier<T>` | `T get()` | Create/provide a value with no arguments |
+| `Runnable` | `void run()` | Execute a task with no arguments |
+| `IntUnaryOperator` | `int applyAsInt(int value)` | Transform an `int` without boxing |
 
-Ví dụ, khai báo `Function<String, Integer> length = s -> s.length();` cho trình biên dịch biết đầu vào của `s` là `String` và kết quả cần tương thích `Integer` (giá trị `int` từ `length()` được boxing). Kiểu đích quyết định cách kiểm tra lambda.
+For example, the declaration `Function<String, Integer> length = s -> s.length();` tells the compiler that the input `s` has type `String` and the result must be compatible with `Integer` (the `int` from `length()` is boxed). The target type governs how the lambda is type-checked.
 
-### 1.2. Lambda và method reference là *poly expression*
+### 1.2. Lambdas and Method References Are *Poly Expressions*
 
-Hai biểu thức này được ngôn ngữ Java phân loại là **poly expression**: để xác định chúng có hợp lệ hay không và chúng tương ứng với kiểu nào, trình biên dịch cần ngữ cảnh cung cấp **target type**.
+Both expressions are classified in the Java language as **poly expressions**: to determine whether they are valid and what type they correspond to, the compiler requires a context that supplies a **target type**.
 
 ```java
 Function<String, String> clean = text -> text.trim();
 Function<String, String> cleanAgain = String::trim;
 ```
 
-Đây là **hai mảnh mã minh họa**, cần `import java.util.function.Function;` và đặt trong phạm vi khai báo hợp lệ. Trong cả hai:
+These are **two illustrative snippets**, requiring `import java.util.function.Function;` and placement in a valid declaration scope. In both:
 
-1. Vế trái cung cấp `Function<String, String>`.
-2. Phương thức trừu tượng là `String apply(String)`.
-3. Lambda `text -> text.trim()` được kiểm tra với `text` có kiểu `String`.
-4. `String::trim` được ánh xạ thành thao tác nhận một `String` rồi gọi `trim()` trên đối tượng đó.
+1. The left-hand side supplies `Function<String, String>`.
+2. The abstract method is `String apply(String)`.
+3. The lambda `text -> text.trim()` is checked with `text` having type `String`.
+4. `String::trim` is mapped to an operation taking a `String` and invoking `trim()` on that object.
 
-**Bản thân `text -> text.trim()` không có một “kiểu lambda chung” độc lập để trình biên dịch tự đặt tên.** Tương tự, `String::trim` là cú pháp mô tả cách gọi phương thức, không tự trở thành `Function<String, String>` nếu không có đích phù hợp.
+**By itself, `text -> text.trim()` does not have a standalone "generic lambda type" for the compiler to name.** Likewise, `String::trim` is syntax describing how to invoke a method; it does not turn into `Function<String, String>` without a suitable target.
 
-### 1.3. `var` cần kiểu suy ra được từ initializer
+### 1.3. `var` Needs an Inferable Type from the Initializer
 
-`var` của Java 10 là **suy luận kiểu biến cục bộ** tại thời điểm biên dịch (JEP 286). Với `var value = expression;`, trình biên dịch lấy kiểu từ biểu thức khởi tạo rồi gán kiểu tĩnh đó cho biến. Nó không chọn ngẫu nhiên một functional interface phù hợp với lambda và cũng không dùng các phép gán ở dòng sau để đoán lại kiểu.
+Java 10's `var` is compile-time **local-variable type inference** (JEP 286). Given `var value = expression;`, the compiler takes the type from the initializer expression and assigns that static type to the variable. It does not arbitrarily pick a matching functional interface for a lambda, nor does it use assignments on later lines to retroactively guess the type.
 
 ```java
 var count = 5;                             // int
@@ -60,30 +60,30 @@ var title = "Java";                        // String
 var numbers = java.util.List.of(1, 2, 3); // List<Integer>
 ```
 
-Những initializer này tự cung cấp kiểu có thể suy ra. Ngược lại, một lambda hoặc method reference **đứng trực tiếp ở vế phải của `var`** thiếu ngữ cảnh để có kiểu đích.
+These initializers supply an inferable type on their own. By contrast, a lambda or method reference **placed directly on the right-hand side of `var`** lacks the context needed for a target type.
 
-## 2. Các lỗi đúng trọng tâm: lambda/method reference không có target type
+## 2. Core Errors: Lambdas/Method References Without a Target Type
 
-Những đoạn dưới đây là **ví dụ lỗi biên dịch có chủ đích; không gộp chúng vào chương trình chạy được**:
+The snippets below are **intentional compile-error examples; do not combine them into a runnable program**:
 
 ```java
-// Sai: trình biên dịch không thể suy ra functional interface cho lambda.
+// Error: the compiler cannot infer a functional interface for the lambda.
 var doubleValue = n -> n * 2;
 
-// Sai: viết rõ kiểu tham số cũng không xác định target interface.
+// Error: explicitly writing the parameter type still does not determine the target interface.
 var clean = (String s) -> s.trim();
 
-// Sai: method reference cần functional interface đích.
+// Error: a method reference needs a target functional interface.
 var trim = String::trim;
 
-// Sai: thêm var vào THAM SỐ lambda không tạo target type cho cả lambda.
+// Error: adding var to a lambda PARAMETER does not create a target type for the whole lambda.
 var cleanAgain = (var s) -> s.trim();
 
-// Sai: Object không phải một functional interface.
+// Error: Object is not a functional interface.
 Object any = String::trim;
 ```
 
-Thông báo thường gặp của `javac`/JShell có ý nghĩa tương đương:
+Common `javac`/JShell messages convey the equivalent meaning:
 
 ```text
 cannot infer type for local variable ...
@@ -93,31 +93,31 @@ cannot infer type for local variable ...
   (method reference needs an explicit target-type)
 ```
 
-Nội dung chính xác, số dòng và vị trí dấu mũ của chẩn đoán có thể thay đổi theo JDK/IDE; **quy tắc bị vi phạm là không có kiểu đích của functional interface**.
+Exact wording, line numbers, and caret positions of diagnostics may vary across JDKs/IDEs; **the violated rule is the absence of a target functional interface type**.
 
-Vì sao `(String s) -> s.trim()` vẫn sai với `var`? Dù đầu vào đã rõ là `String` và thân lambda trả `String`, vẫn còn nhiều functional interface có thể tương thích, chẳng hạn `Function<String, String>`, `UnaryOperator<String>` hoặc interface tự định nghĩa. Trình biên dịch không tự chọn thay người viết.
+Why is `(String s) -> s.trim()` still invalid with `var`? Even though the input is clearly `String` and the lambda body returns `String`, multiple functional interfaces could still match—such as `Function<String, String>`, `UnaryOperator<String>`, or a custom interface. The compiler will not choose on the author's behalf.
 
-Thêm ngoặc đơn như `var fn = (String::trim);`, hay đặt lambda vào một phép gán cho `Object`, không tạo ra target type phù hợp. Muốn dùng lambda hoặc method reference, hãy **cung cấp functional interface ở một ngữ cảnh được Java hỗ trợ**.
+Adding parentheses like `var fn = (String::trim);` or placing a lambda into an assignment to `Object` does not produce a valid target type. To use a lambda or method reference, **provide a functional interface in a context supported by Java**.
 
-## 3. Nguồn của kiểu đích: các ngữ cảnh hợp lệ
+## 3. Sources of Target Types: Valid Contexts
 
-| Ngữ cảnh | Ví dụ hợp lệ | Kiểu đích đến từ đâu? |
+| Context | Valid example | Where does the target type come from? |
 |---|---|---|
-| Khai báo biến tường minh | `UnaryOperator<String> op = String::trim;` | Kiểu biến `UnaryOperator<String>` |
-| Gán cho biến đã khai báo | `op = s -> s.strip();` | Kiểu đã có của `op`; giả sử `op` là `UnaryOperator<String>` |
-| Đối số phương thức | `applyText(" Hi ", String::trim);` | Kiểu tham số nhận hàm của `applyText` |
-| Trả về từ phương thức | `return String::trim;` | Kiểu trả về được khai báo là một functional interface |
-| Ép kiểu tường minh | `(UnaryOperator<String>) String::trim` | Target type trong phép cast |
-| Toán tử điều kiện có ngữ cảnh | `UnaryOperator<String> op = flag ? String::trim : String::toUpperCase;` | Kiểu của biến bên trái truyền vào các nhánh |
-| Biểu thức truyền qua hàm | `var result = applyText(" Hi ", String::trim);` | Lambda/ref lấy kiểu từ tham số phương thức; `var` lấy **kiểu trả về** |
+| Explicit variable declaration | `UnaryOperator<String> op = String::trim;` | The variable's type `UnaryOperator<String>` |
+| Assignment to a declared variable | `op = s -> s.strip();` | Existing type of `op`; assuming `op` is `UnaryOperator<String>` |
+| Method argument | `applyText(" Hi ", String::trim);` | Type of the function-accepting parameter of `applyText` |
+| Return from a method | `return String::trim;` | Declared return type is a functional interface |
+| Explicit cast | `(UnaryOperator<String>) String::trim` | Target type inside the cast |
+| Conditional operator with context | `UnaryOperator<String> op = flag ? String::trim : String::toUpperCase;` | Left-hand variable type propagated into the branches |
+| Expression passed through a function | `var result = applyText(" Hi ", String::trim);` | Lambda/ref gets its type from the method parameter; `var` gets the **return type** |
 
-Các mẫu chứa `op`, `flag` hay `applyText` là mảnh minh họa phải được khai báo phù hợp ở chương trình sử dụng.
+Patterns referencing `op`, `flag`, or `applyText` are illustrative fragments that must be declared appropriately in a full program.
 
-Điểm đáng nhớ ở hàng cuối: **`var` có thể đứng ở vế trái của một lời gọi chứa lambda** vì lời gọi đã có kiểu trả về rõ ràng. Điều không hợp lệ là dùng bare lambda/method reference làm initializer trực tiếp mà không có target.
+Note the last row: **`var` can stand on the left-hand side of a call containing a lambda** because the call itself has a clear return type. What is invalid is using a bare lambda/method reference as a direct initializer with no target.
 
-## 4. Cách sửa lỗi và lựa chọn phù hợp
+## 4. How to Fix Errors and Choose Appropriately
 
-### Cách 1 — Khai báo functional interface tường minh (thường rõ ràng nhất)
+### Approach 1 — Declare the Functional Interface Explicitly (Usually Clearer)
 
 ```java
 IntUnaryOperator doubleValue = n -> n * 2;
@@ -126,52 +126,52 @@ Predicate<String> nonBlank = s -> !s.isBlank();
 Supplier<StringBuilder> create = StringBuilder::new;
 ```
 
-Cần import `java.util.function.IntUnaryOperator`, `UnaryOperator`, `Predicate` và `Supplier`; các dòng này dành để đặt trong method/khối lệnh. `String.isBlank()` xuất hiện từ Java 11, vẫn là API phổ biến trên JDK hiện đại.
+Requires importing `java.util.function.IntUnaryOperator`, `UnaryOperator`, `Predicate`, and `Supplier`; these lines belong inside a method/block. `String.isBlank()` appeared in Java 11 and remains a standard API on modern JDKs.
 
-Lợi điểm: tên interface bộc lộ **ý nghĩa hợp đồng** — trả kết quả, kiểm tra điều kiện, tạo dữ liệu hay sinh tác dụng phụ. Với người đọc, `IntUnaryOperator` rõ hơn ép cả lambda sang `Object` hoặc một kiểu generic quá rộng.
+Advantage: the interface name reveals the **contract intent**—returning a result, testing a condition, supplying data, or producing a side effect. For readers, `IntUnaryOperator` is clearer than casting a lambda to `Object` or an overly broad generic type.
 
-### Cách 2 — Cast đến functional interface rồi mới dùng `var`
+### Approach 2 — Cast to a Functional Interface Before Using `var`
 
 ```java
 var doubleValue = (IntUnaryOperator) (n -> n * 2);
 var clean = (UnaryOperator<String>) String::trim;
 ```
 
-Hai initializer này hợp lệ vì phép cast cung cấp target type cho lambda/method reference. `var` sau đó suy ra kiểu **`IntUnaryOperator`** và **`UnaryOperator<String>`**, không tạo ra “kiểu var” trong runtime.
+Both initializers are valid because the cast supplies a target type to the lambda/method reference. `var` then infers **`IntUnaryOperator`** and **`UnaryOperator<String>`**, without creating any "var type" at runtime.
 
-Đây là giải pháp khi cần giữ `var` vì một lý do cụ thể; trong mã thông thường, khai báo kiểu interface trực tiếp ở cách 1 thường ít dấu ngoặc và dễ hiểu hơn. Cast cũng không biến một lambda không phù hợp chữ ký thành hợp lệ.
+This works when `var` must be kept for a specific reason; in ordinary code, declaring the interface type directly as in Approach 1 usually involves fewer parentheses and reads more cleanly. Nor does a cast make a lambda with an incompatible signature valid.
 
-### Cách 3 — Truyền lambda vào phương thức biết trước kiểu tham số
+### Approach 3 — Pass the Lambda to a Method with Known Parameter Types
 
 ```java
 static String applyText(String source, UnaryOperator<String> transform) {
     return transform.apply(source);
 }
 
-// Bên trong một phương thức khác:
+// Inside another method:
 var text = applyText("  Java  ", String::trim);
 ```
 
-`String::trim` có target type `UnaryOperator<String>` từ tham số thứ hai; `text` được suy ra là `String` từ kiểu trả về của `applyText`.
+`String::trim` receives target type `UnaryOperator<String>` from the second parameter; `text` is inferred as `String` from the return type of `applyText`.
 
-### Cách 4 — Lấy một functional interface đã được trả về có kiểu
+### Approach 4 — Obtain an Already-Typed Returned Functional Interface
 
 ```java
 static UnaryOperator<String> selectRule(boolean trim) {
     return trim ? String::trim : String::toUpperCase;
 }
 
-// Bên trong một phương thức khác:
+// Inside another method:
 var rule = selectRule(true);
 ```
 
-`return`/các nhánh conditional có target type `UnaryOperator<String>` do kiểu trả về của `selectRule`. Sau đó, `var rule` suy ra đúng kiểu interface từ **lời gọi phương thức**. Không tồn tại lambda “không có kiểu đích” trong ví dụ này.
+The `return`/conditional branches have target type `UnaryOperator<String>` from the return type of `selectRule`. Afterward, `var rule` infers the exact interface type from the **method call**. There is no "untargeted" lambda in this example.
 
-Cần tránh hiểu sai: `var rule = flag ? String::trim : String::toUpperCase;` **không hợp lệ** chỉ vì hai nhánh đều trông giống hàm. Cả hai vẫn cần một target type, ví dụ `UnaryOperator<String> rule = flag ? String::trim : String::toUpperCase;`.
+Avoid the misconception: `var rule = flag ? String::trim : String::toUpperCase;` is **not valid** merely because both branches look like functions. Both still need a target type, such as `UnaryOperator<String> rule = flag ? String::trim : String::toUpperCase;`.
 
-## 5. Ví dụ Java 17+ hoàn chỉnh, biên dịch và chạy được
+## 5. Complete, Compilable, and Runnable Java 17+ Example
 
-Tệp: **`TargetTypingDemo.java`**
+File: **`TargetTypingDemo.java`**
 
 ```java
 import java.util.function.Function;
@@ -180,12 +180,12 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 public class TargetTypingDemo {
-    // Kiểu trả về cho phép biên dịch cả hai method references.
+    // Return type allows compiling both method references.
     static UnaryOperator<String> choose(boolean trim) {
         return trim ? String::trim : String::toUpperCase;
     }
 
-    // Target type cho tham số fn được biết từ khai báo phương thức.
+    // Target type for parameter fn is known from the method declaration.
     static String apply(String text, UnaryOperator<String> fn) {
         return fn.apply(text);
     }
@@ -195,16 +195,16 @@ public class TargetTypingDemo {
     }
 
     public static void main(String[] args) {
-        // Các functional interface cung cấp target type.
+        // Functional interfaces supply the target type.
         IntUnaryOperator doubleIt = n -> n * 2;
         Function<String, String> trim = String::trim;
         Supplier<StringBuilder> factory = StringBuilder::new;
 
-        // Cast cung cấp target type; var suy ra kiểu từ cast.
+        // Cast supplies the target type; var infers the type from the cast.
         var plusThree = (IntUnaryOperator) (n -> n + 3);
         var viaCast = (UnaryOperator<String>) String::toUpperCase;
 
-        // Kết quả lời gọi đã có kiểu tĩnh; var sử dụng được.
+        // Call results already have static types; var can be used.
         var viaFactory = choose(false);
         var viaCall = apply("  Java  ", String::trim);
         var viaReturn = identityString();
@@ -222,14 +222,14 @@ public class TargetTypingDemo {
 }
 ```
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ```bash
 javac --release 17 TargetTypingDemo.java
 java TargetTypingDemo
 ```
 
-**Kết quả stdout:**
+**Stdout output:**
 
 ```text
 double=8
@@ -243,49 +243,49 @@ returnFunction=ok
 conditional=[Java]
 ```
 
-**Phân tích theo từng nhóm:**
+**Analysis by group:**
 
-- `doubleIt` và `trim` có kiểu interface được viết trực tiếp; chúng không dùng `var` để đoán lambda/ref.
-- `factory` dùng constructor reference `StringBuilder::new` với đích `Supplier<StringBuilder>`: mỗi lần `get()` có thể tạo một `StringBuilder` mới; builder mới có độ dài bằng 0.
-- `plusThree` và `viaCast` hợp lệ vì phép cast cung cấp target type, rồi `var` suy ra kiểu của kết quả cast.
-- `viaFactory` có kiểu `UnaryOperator<String>` vì `choose` trả về interface đó; `viaReturn` tương tự.
-- `viaCall` có kiểu `String` vì `apply` trả `String`. Method reference trong lời gọi được kiểm tra với tham số `UnaryOperator<String>`.
-- `choose(true)` chọn `String::trim`, `choose(false)` chọn `String::toUpperCase`. Hai nhánh được kiểm tra cùng một target type từ kiểu trả về của phương thức.
+- `doubleIt` and `trim` have directly written interface types; they do not use `var` to guess the lambda/ref.
+- `factory` uses constructor reference `StringBuilder::new` with target `Supplier<StringBuilder>`: each `get()` call can create a new `StringBuilder`; a fresh builder has length 0.
+- `plusThree` and `viaCast` are valid because the cast supplies the target type, and `var` then infers the type of the cast result.
+- `viaFactory` has type `UnaryOperator<String>` because `choose` returns that interface; `viaReturn` behaves similarly.
+- `viaCall` has type `String` because `apply` returns `String`. The method reference inside the call is checked against the `UnaryOperator<String>` parameter.
+- `choose(true)` picks `String::trim`, while `choose(false)` picks `String::toUpperCase`. Both branches are checked against the same target type from the method's return type.
 
-Tất cả đều là cách dùng API ngôn ngữ ổn định. Không cần preview flag, thư viện bên ngoài, hoặc khai báo module đặc biệt.
+All of these use stable language APIs. No preview flags, external libraries, or special module declarations are needed.
 
-## 6. Method reference cần kiểu đích để ghép chữ ký
+## 6. Method References Need a Target Type to Match Signatures
 
-Method reference không gọi phương thức ngay tại nơi viết; nó mô tả cách gọi sẽ diễn ra khi phương thức trừu tượng của functional interface được gọi. Vì vậy, số lượng và kiểu tham số đầu vào, kiểu trả về, cũng như overload cần chọn phụ thuộc **target functional interface**.
+A method reference does not invoke the method where it is written; it describes the invocation that will happen when the functional interface's abstract method is called. Therefore, parameter count and types, return type, and overload selection depend on the **target functional interface**.
 
-| Dạng | Ví dụ có kiểu đích | Ánh xạ ý nghĩa |
+| Form | Example with target type | Meaning mapping |
 |---|---|---|
-| Tham chiếu phương thức static | `Function<String, Integer> parse = Integer::valueOf;` | Nhận `String`, gọi `Integer.valueOf(String)` |
-| Tham chiếu method của một đối tượng có sẵn | `Supplier<String> get = "java"::toUpperCase;` | Không nhận đối số, gọi `toUpperCase()` trên chuỗi đã gắn |
-| Tham chiếu instance method theo **kiểu** | `Function<String, String> clean = String::trim;` | Tham số `String` trở thành receiver của `trim()` |
-| Constructor reference | `Supplier<StringBuilder> make = StringBuilder::new;` | Gọi constructor không đối số |
-| Method reference có nhiều overload | `Function<Integer, String> show = String::valueOf;` | Target buộc chữ ký 1 đối số `Integer`, giúp phân giải overload phù hợp |
+| Static method reference | `Function<String, Integer> parse = Integer::valueOf;` | Takes `String`, calls `Integer.valueOf(String)` |
+| Bound instance method reference | `Supplier<String> get = "java"::toUpperCase;` | Takes no arguments, calls `toUpperCase()` on the bound string |
+| Unbound instance method reference (by **type**) | `Function<String, String> clean = String::trim;` | `String` parameter becomes the receiver of `trim()` |
+| Constructor reference | `Supplier<StringBuilder> make = StringBuilder::new;` | Invokes the no-arg constructor |
+| Method reference with overloads | `Function<Integer, String> show = String::valueOf;` | Target forces a 1-arg `Integer` signature, resolving the right overload |
 
-Ví dụ với `String::trim`, một lập trình viên có thể hình dung tham số ngầm là receiver. Nhưng với các method reference có overload hoặc có constructor nhận tham số, chỉ tên method/constructor không đủ để xác định chữ ký thực sự cần dùng.
+For `String::trim`, a developer might mentally picture the implicit receiver parameter. Yet for overloaded method references or parameterized constructors, the method/constructor name alone is not enough to determine the actual signature needed.
 
-**Giới hạn:** Đích phải tương thích về số đối số, kiểu tham số, kiểu trả về và ngoại lệ được khai báo. Nếu chọn functional interface sai, code vẫn lỗi dù đã “bổ sung kiểu đích”.
+**Limitation:** The target must be compatible in argument count, parameter types, return type, and declared exceptions. Choosing the wrong functional interface still produces errors even after "adding a target type".
 
-Ví dụ sai có chủ đích:
+Intentional error example:
 
 ```java
-Supplier<String> invalid = String::trim; // Không có String receiver
+Supplier<String> invalid = String::trim; // No String receiver
 ```
 
-`Supplier<String>` có phương thức `get()` không đối số, trong khi `String::trim` dạng unbound instance method cần một `String` làm receiver. Sửa thành `Function<String, String> valid = String::trim;` hoặc, nếu muốn gắn một đối tượng cụ thể, `Supplier<String> valid = " Java "::trim;`.
+`Supplier<String>` has a zero-argument `get()` method, whereas `String::trim` as an unbound instance method requires a `String` receiver. Fix it to `Function<String, String> valid = String::trim;` or, if binding a specific object, `Supplier<String> valid = " Java "::trim;`.
 
-## 7. Khác biệt quan trọng: `var` ở Java 10 và `var` ở tham số lambda từ Java 11
+## 7. Key Distinction: `var` in Java 10 vs. `var` in Lambda Parameters Since Java 11
 
-- **Java 10 / JEP 286:** `var` thay phần khai báo kiểu của **biến cục bộ**, nhưng initializer phải đủ thông tin để có kiểu.
-- **Java 11 / JEP 323:** có thể viết `var` ở **tham số của lambda**. Kiểu các tham số lambda vẫn được suy ra từ target functional interface. Việc dùng `var` ở đây **không** tự tạo functional interface cho toàn bộ lambda.
+- **Java 10 / JEP 286:** `var` replaces the type declaration of a **local variable**, provided the initializer has enough information to determine a type.
+- **Java 11 / JEP 323:** `var` may be written on **lambda parameters**. Lambda parameter types are still inferred from the target functional interface. Using `var` here **does not** generate a functional interface for the whole lambda.
 
-Ví dụ chạy được với JDK 17+ (cú pháp tham số `var` có từ Java 11):
+Runnable example on JDK 17+ (`var` parameter syntax available since Java 11):
 
-Tệp: **`LambdaParametersDemo.java`**
+File: **`LambdaParametersDemo.java`**
 
 ```java
 import java.util.function.Function;
@@ -309,15 +309,15 @@ java LambdaParametersDemo
 value=Java
 ```
 
-Ngữ cảnh `Function<String, String>` vẫn là **phần không thể thiếu**. Cố đổi khai báo thành `var normalize = (var text) -> text.strip();` thì lỗi thiếu target type vẫn tồn tại.
+The `Function<String, String>` context remains **indispensable**. Trying to change the declaration to `var normalize = (var text) -> text.strip();` still produces the missing target type error.
 
-Ngoài ra, khi chọn khai báo tham số lambda bằng `var`, phải dùng `var` nhất quán với mọi tham số của cùng lambda, không trộn kiểu khai báo như `(var a, String b) -> ...`. Thường người học không cần `var` trong tham số lambda nếu không có lý do về nhất quán cú pháp hoặc annotation; `text -> text.strip()` với target type tường minh vẫn dễ đọc.
+Additionally, when choosing `var` for lambda parameters, you must use `var` consistently across all parameters of the same lambda—never mix declaration styles such as `(var a, String b) -> ...`. Learners usually do not need `var` on lambda parameters unless needed for syntactic consistency or annotations; `text -> text.strip()` with an explicit target type remains easy to read.
 
-## 8. `var`, kiểu generic và suy luận có thể rộng hơn mong muốn
+## 8. `var`, Generic Types, and Broader-Than-Expected Inference
 
-Đừng nhầm **suy luận kiểu trả về lời gọi phương thức** với **suy luận functional interface từ bare lambda**.
+Do not confuse **return-type inference of a method call** with **functional-interface inference from a bare lambda**.
 
-Ví dụ: `Function.identity()` là phương thức có kiểu trả về đã khai báo, do đó dùng với `var` là **hợp lệ**. Tuy nhiên, nếu không có thông tin bổ sung, tham số kiểu generic có thể được suy luận thành `Object`:
+For instance, `Function.identity()` is a method with a declared return type, so using it with `var` is **valid**. However, without additional information, the generic type parameter may be inferred as `Object`:
 
 ```java
 var broad = Function.identity();           // Function<Object, Object>
@@ -327,11 +327,11 @@ Object a = broad.apply("hello");
 String b = precise.apply("hello");
 ```
 
-Cần `import java.util.function.Function;` và đặt trong một method. Trình biên dịch đã biết kiểu của mỗi lời gọi `identity()`, nhưng độ cụ thể của generic phụ thuộc target type và type witness.
+Requires `import java.util.function.Function;` and placement inside a method. The compiler knows the type of each `identity()` call, yet generic specificity depends on target type and type witnesses.
 
-Không nên chuyển một lambda không có kiểu đích thành `Object` để “giữ tính linh hoạt”. Khi muốn biểu diễn tác vụ không tham số, dùng `Runnable`; khi muốn chuyển đổi, dùng `Function`/`UnaryOperator`; khi muốn kiểm tra điều kiện, dùng `Predicate`. Nếu interface chuẩn không biểu đạt hợp đồng mong muốn (ví dụ ngoại lệ checked khác biệt), có thể thiết kế functional interface riêng.
+Avoid converting an untargeted lambda to `Object` just to "keep flexibility". To represent a zero-argument task, use `Runnable`; for transformations, use `Function`/`UnaryOperator`; for condition checks, use `Predicate`. If standard interfaces do not express the desired contract (e.g., different checked exceptions), define a custom functional interface.
 
-Ví dụ functional interface riêng:
+Custom functional interface example:
 
 ```java
 @FunctionalInterface
@@ -339,69 +339,69 @@ interface Formatter {
     String format(String source);
 }
 
-// Với Formatter được khai báo trong chương trình:
+// With Formatter declared in the program:
 Formatter formatter = value -> "[" + value.strip() + "]";
 ```
 
-Dạng này vẫn cần target type là `Formatter`, chứ `var formatter = value -> ...` vẫn sai.
+This form still needs target type `Formatter`; `var formatter = value -> ...` remains invalid.
 
-## 9. Cách chẩn đoán nhanh và sửa trong dự án
+## 9. Quick Diagnosis and Fixes in Projects
 
-Khi gặp `cannot infer type` với lambda/method reference:
+When encountering `cannot infer type` with a lambda/method reference:
 
-1. **Xác định initializer:** Nếu vế phải của `var` là `->` hoặc `::` trực tiếp, nghi ngờ thiếu target type trước tiên.
-2. **Xác định hợp đồng hàm:** Có bao nhiêu tham số? Đầu vào/đầu ra là kiểu gì? Có side effect hoặc checked exception không? Từ đó chọn đúng `Function`, `UnaryOperator`, `Predicate`, `Consumer`, `Supplier`, `Runnable` hoặc interface riêng.
-3. **Đặt kiểu tại nơi rõ nghĩa nhất:** Thường là khai báo biến hoặc tham số phương thức. Chỉ dùng cast nếu nó giúp ích cho cách tổ chức mã.
-4. **Nếu `var` đứng trước một lời gọi phương thức:** Kiểm tra target type của **lambda tại vị trí đối số**, rồi kiểm tra kiểu trả về của **cả lời gọi** để biết `var` sẽ suy ra gì.
-5. **Với method reference:** Kiểm tra static/bound/unbound/constructor reference, số tham số, overload và kiểu trả về. Nếu khó đọc, chuyển tạm thành lambda tương đương đã có target type.
-6. **Biên dịch bằng target Java của dự án:** Ví dụ `javac --release 17 ...`; sửa mọi lỗi thực sự thay vì che lỗi bằng cast `Object` hoặc `@SuppressWarnings`.
+1. **Inspect the initializer:** If the right-hand side of `var` is directly `->` or `::`, suspect a missing target type first.
+2. **Identify the function contract:** How many parameters? What are the input/output types? Are there side effects or checked exceptions? Pick the right `Function`, `UnaryOperator`, `Predicate`, `Consumer`, `Supplier`, `Runnable`, or custom interface.
+3. **Place the type where it reads clearest:** Usually on the variable declaration or method parameter. Use a cast only if it helps organize the code.
+4. **If `var` precedes a method call:** Check the target type of the **lambda at the argument position**, then check the return type of **the entire call** to see what `var` infers.
+5. **For method references:** Check static/bound/unbound/constructor reference form, parameter count, overloads, and return type. If hard to read, temporarily convert to an equivalent targeted lambda.
+6. **Compile with the project's Java target:** e.g., `javac --release 17 ...`; fix genuine errors instead of hiding them with `Object` casts or `@SuppressWarnings`.
 
-**Bảng trước/sau:**
+**Before/After Table:**
 
-| Sai: thiếu kiểu đích | Đúng: có kiểu đích | Vì sao |
+| Error: missing target type | Fix: has target type | Why |
 |---|---|---|
-| `var f = x -> x + 1;` | `IntUnaryOperator f = x -> x + 1;` | Biết hàm nhận/trả `int` |
-| `var f = String::trim;` | `UnaryOperator<String> f = String::trim;` | Chọn SAM `String apply(String)` |
-| `var f = (String s) -> s.trim();` | `Function<String, String> f = s -> s.trim();` | Nêu interface thay vì chỉ nêu kiểu tham số |
-| `var f = (var s) -> s.strip();` | `Function<String, String> f = (var s) -> s.strip();` | `var` trong lambda vẫn cần interface đích |
-| `Object f = String::trim;` | `Object f = (Function<String, String>) String::trim;` | Cast cung cấp target trước khi upcast lên `Object` |
-| `var f = flag ? String::trim : String::toUpperCase;` | `UnaryOperator<String> f = flag ? String::trim : String::toUpperCase;` | Cả hai nhánh nhận kiểu đích từ phép gán |
+| `var f = x -> x + 1;` | `IntUnaryOperator f = x -> x + 1;` | Specifies function taking/returning `int` |
+| `var f = String::trim;` | `UnaryOperator<String> f = String::trim;` | Selects SAM `String apply(String)` |
+| `var f = (String s) -> s.trim();` | `Function<String, String> f = s -> s.trim();` | Specifies the interface rather than just the parameter type |
+| `var f = (var s) -> s.strip();` | `Function<String, String> f = (var s) -> s.strip();` | `var` in lambda still needs a target interface |
+| `Object f = String::trim;` | `Object f = (Function<String, String>) String::trim;` | Cast provides target before upcasting to `Object` |
+| `var f = flag ? String::trim : String::toUpperCase;` | `UnaryOperator<String> f = flag ? String::trim : String::toUpperCase;` | Both branches receive target type from the assignment |
 
-Các ô mã trong bảng là **mảnh minh họa**, giả định có import, biến và phạm vi khai báo phù hợp. Bảng so sánh lỗi kiểu; nó không khuyến khích lưu functional interface dưới dạng `Object` nếu không cần thiết.
+Code cells in the table are **illustrative fragments**, assuming appropriate imports, variables, and declaration scope. The table compares type errors; it does not encourage storing functional interfaces as `Object` unnecessarily.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Vì sao `var convert = (String s) -> s.toUpperCase();` không biên dịch, dù kiểu tham số và kết quả đều rõ?
+**Question 1.** Why does `var convert = (String s) -> s.toUpperCase();` fail to compile, even though both parameter and return types are clear?
 
-> Vì Java cần một functional interface target cho toàn bộ lambda. Chữ ký đầu vào/đầu ra không tự xác định interface cụ thể.
+> Because Java requires a target functional interface for the entire lambda. Input/output signatures alone do not identify a concrete interface.
 
-**Câu 2.** `var f = (UnaryOperator<String>) String::trim;` có hợp lệ không? Kiểu tĩnh của `f` là gì?
+**Question 2.** Is `var f = (UnaryOperator<String>) String::trim;` valid? What is the static type of `f`?
 
-> Có. Cast cung cấp target type; `f` có kiểu `UnaryOperator<String>`.
+> Yes. The cast supplies the target type; `f` has type `UnaryOperator<String>`.
 
-**Câu 3.** `var result = applyText("  hi  ", String::trim);` có hợp lệ không nếu `applyText` nhận `UnaryOperator<String>` và trả `String`?
+**Question 3.** Is `var result = applyText("  hi  ", String::trim);` valid if `applyText` accepts `UnaryOperator<String>` and returns `String`?
 
-> Có. Method reference có target tại tham số của `applyText`; `result` là `String`.
+> Yes. The method reference gets its target from `applyText`'s parameter; `result` is `String`.
 
-**Câu 4.** Dùng `(var s) -> s.trim()` theo Java 11 có cho phép viết `var f = (var s) -> s.trim();` không?
+**Question 4.** Does using Java 11's `(var s) -> s.trim()` allow writing `var f = (var s) -> s.trim();`?
 
-> Không. `var` trong tham số lambda chỉ thay cách khai báo tham số; lambda vẫn phải có target functional interface.
+> No. `var` in lambda parameters only changes how parameters are declared; the lambda still requires a target functional interface.
 
-**Câu 5.** Vì sao `Supplier<String> f = String::trim;` sai, còn `Function<String, String> f = String::trim;` đúng?
+**Question 5.** Why is `Supplier<String> f = String::trim;` wrong, whereas `Function<String, String> f = String::trim;` is right?
 
-> `String::trim` cần một receiver `String`. `Supplier` không có tham số; `Function` có một tham số phù hợp.
+> `String::trim` requires a `String` receiver. `Supplier` takes no parameters; `Function` takes one matching parameter.
 
-**Câu 6.** `var fn = Function.identity();` có hợp lệ không? Có chắc kiểu là `Function<String, String>` vì về sau gọi với chuỗi?
+**Question 6.** Is `var fn = Function.identity();` valid? Is its type guaranteed to be `Function<String, String>` because it is called with a string later?
 
-> Hợp lệ, nhưng khi không có ngữ cảnh generic bổ sung, kiểu suy ra thường là `Function<Object, Object>`; phép gọi sau không quyết định lại kiểu. Dùng `Function<String, String> fn = Function.identity();` hoặc `var fn = Function.<String>identity();` khi cần kiểu cụ thể.
+> Valid, but without additional generic context the inferred type is typically `Function<Object, Object>`; later calls do not re-determine the type. Use `Function<String, String> fn = Function.identity();` or `var fn = Function.<String>identity();` when a specific type is needed.
 
-## 11. Nguồn chính thức
+## 11. Official Sources
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): nguồn gốc `var` ở Java 10 và các giới hạn initializer.
-- [OpenJDK — FAQ cho `var`/JEP 286](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): giải thích vì sao lambda và method reference không đủ để suy ra kiểu cho `var`.
-- [Java Language Specification, Java 17 — Method Reference Expressions (`15.13)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.13): quy tắc target type, cú pháp và phân giải method reference.
-- [Java Language Specification, Java 17 — Type of a Lambda Expression (`15.27.3)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.27.3): kiểu đích và functional interface.
-- [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): phân biệt `var` trong tham số lambda (Java 11) với `var` khai báo biến cục bộ (Java 10).
-- [Java SE 17 — `java.util.function`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html): các functional interface thường dùng trong code hiện đại.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): origin of `var` in Java 10 and initializer limits.
+- [OpenJDK — FAQ for `var`/JEP 286](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): explains why lambdas and method references cannot infer a type for `var`.
+- [Java Language Specification, Java 17 — Method Reference Expressions (§15.13)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.13): target type rules, syntax, and method reference resolution.
+- [Java Language Specification, Java 17 — Type of a Lambda Expression (§15.27.3)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.27.3): target types and functional interfaces.
+- [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): distinguishes `var` in lambda parameters (Java 11) from `var` in local variable declarations (Java 10).
+- [Java SE 17 — `java.util.function`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html): functional interfaces commonly used in modern code.
 
-**Ghi nhớ cốt lõi:** `var` lấy kiểu từ một initializer **đã có kiểu tĩnh**. Lambda và method reference đứng một mình là những **poly expression cần functional interface target**. Muốn kết hợp chúng, hãy cung cấp target thông qua khai báo interface, tham số/kiểu trả về phương thức hoặc cast rõ ràng. Quy tắc này vẫn áp dụng trong Java hiện đại.
+**Core takeaway:** `var` takes its type from an initializer that **already has a static type**. Standalone lambdas and method references are **poly expressions that require a target functional interface**. To combine them, supply a target through an interface declaration, method parameter/return type, or explicit cast. This rule still applies in modern JDKs.

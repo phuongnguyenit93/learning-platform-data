@@ -1,123 +1,123 @@
-# Cancellation, interruption và khả năng phản hồi của transport trong HTTP bất đồng bộ (Java 11)
+# Cancellation, Interruption, and Transport Responsiveness in Asynchronous HTTP (Java 11)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Với `java.net.http.HttpClient`, ứng dụng Java 11 có thể gửi HTTP request bằng `sendAsync(...)` và nhận ngay một `CompletableFuture<HttpResponse<T>>`. Tuy nhiên, việc **người dùng hủy thao tác**, **future chuyển sang trạng thái cancelled**, **thread đang chờ bị interrupt**, **transport ngừng gửi/nhận**, và **server thực sự ngừng xử lý** là những sự kiện **không tương đương**.
+With `java.net.http.HttpClient`, a Java 11 application can send an HTTP request via `sendAsync(...)` and immediately receive a `CompletableFuture<HttpResponse<T>>`. However, **a user cancelling an operation**, **a future transitioning to the cancelled state**, **a waiting thread being interrupted**, **the transport stopping sending/receiving**, and **the server actually stopping processing** are **not equivalent** events.
 
-Ví dụ: người dùng đóng màn hình khi một request tạo đơn hàng đang gửi. Ứng dụng có thể ngừng chờ response trong tích tắc, nhưng request đã đến server và đơn hàng vẫn được tạo. Nếu sau đó retry một cách vô điều kiện, nghiệp vụ có thể bị thực hiện hai lần.
+Example: a user closes the screen while an order-creation request is being sent. The application may stop waiting for the response in a split second, yet the request already reached the server and the order was still created. If retried unconditionally afterward, the business action could execute twice.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Phân biệt hủy `CompletableFuture` với dừng HTTP exchange và side effect phía server.
-- Hiểu Java 11 hỗ trợ và **không bảo đảm** điều gì khi `cancel(...)` được gọi.
-- Phân biệt `Thread.interrupt()`, `InterruptedException`, `CompletableFuture.get()/join()` và `HttpClient.send()`.
-- Chọn `HttpRequest.timeout(...)`, `connectTimeout(...)`, `orTimeout(...)`, deadline nghiệp vụ và cancellation đúng mục đích.
-- Hiểu hành vi transport HTTP/1.1, HTTP/2 trên JDK mới mà không áp đặt ngược bảo đảm đó cho Java 11.
-- Thiết kế HTTP client có khả năng phản hồi tốt với tải, body streaming, cancellation, giới hạn concurrency và shutdown.
-- Thực hành mã **Java 11 chạy độc lập**, cùng các trích đoạn tích hợp HTTP thực có giới hạn được nêu rõ.
+- Distinguish cancelling a `CompletableFuture` from stopping an HTTP exchange and server-side effects.
+- Understand what Java 11 supports and **does not guarantee** when `cancel(...)` is called.
+- Distinguish `Thread.interrupt()`, `InterruptedException`, `CompletableFuture.get()/join()`, and `HttpClient.send()`.
+- Choose `HttpRequest.timeout(...)`, `connectTimeout(...)`, `orTimeout(...)`, business deadlines, and cancellation for the right purposes.
+- Understand HTTP/1.1 and HTTP/2 transport behavior on newer JDKs without retroactively assuming those guarantees for Java 11.
+- Design an HTTP client that remains responsive under load, streaming bodies, cancellation, concurrency limits, and shutdown.
+- Practice with **standalone runnable Java 11** code alongside real HTTP integration snippets whose limitations are clearly stated.
 
-Các API được giới thiệu vẫn hữu ích trên JDK hiện đại; khác biệt do phiên bản JDK được tách rõ. Không xem chi tiết implementation hoặc một lần test thành bảo đảm giao thức.
+The APIs presented remain useful on modern JDKs; JDK-version differences are explicitly separated. Never treat implementation details or a single test run as protocol guarantees.
 
-## 2. Bốn tầng trạng thái phải tách riêng
+## 2. Four State Layers That Must Be Kept Separate
 
-| Tầng | Thao tác/sự kiện | Bạn thực sự biết gì? | Điều **không được suy ra** |
+| Layer | Action/event | What you actually know | What **must not be inferred** |
 | --- | --- | --- | --- |
-| **Future ứng dụng** | `future.cancel(true)` | Future có thể chuyển sang completed exceptionally với `CancellationException` | Mạng đã dừng; server chưa nhận request |
-| **Thread chờ** | `thread.interrupt()`, `InterruptedException` | Thread được yêu cầu ngắt; thao tác chờ có thể kết thúc bằng exception | HTTP exchange chắc chắn đã bị hủy |
-| **HTTP transport** | Cố hủy exchange, đóng kết nối, reset HTTP/2 stream | Client có thể cố giải phóng tài nguyên theo triển khai/JDK | Không có byte nào đã rời client; tài nguyên giải phóng tức thì |
-| **Nghiệp vụ server** | Nhận và xử lý POST/PUT/GET | Phụ thuộc trạng thái thực trên server | Việc cancel ở client hoàn tác transaction đã commit |
+| **Application Future** | `future.cancel(true)` | The future may transition to completed exceptionally with `CancellationException` | Network stopped; server never received the request |
+| **Waiting thread** | `thread.interrupt()`, `InterruptedException` | Thread received an interrupt signal; wait call may terminate with an exception | HTTP exchange was definitely cancelled |
+| **HTTP transport** | Attempt to cancel exchange, close connection, reset HTTP/2 stream | Client may try to free resources depending on implementation/JDK | Zero bytes left the client; resources freed instantaneously |
+| **Server business logic** | Receiving and processing POST/PUT/GET | Depends on actual server state | Client-side cancel rolled back a committed transaction |
 
-Một future bị hủy chỉ xác định **cách caller nhận kết quả trong tương lai**. Transport và server có thể đang ở trạng thái khác. Đây là lý do cần idempotency, tra cứu trạng thái tác vụ và thiết kế dừng có kiểm soát cho hoạt động có side effect.
+A cancelled future determines only **how the caller receives future results**. Transport and server may be in different states. That is why idempotency, task-status lookups, and controlled shutdown designs are required for operations with side effects.
 
-### Sơ đồ thời gian của một tình huống thực tế
+### Timeline Diagram of a Real-World Scenario
 
 ```text
-T0 client gọi sendAsync(POST tạo đơn)
-T1 byte request đi qua mạng
-T2 server bắt đầu thực hiện nghiệp vụ
-T3 người dùng nhấn "Hủy"
-T4 client gọi future.cancel(true)
-T5 future báo CancellationException cho người chờ
-T6 server có thể vẫn commit nghiệp vụ
-T7 việc giải phóng kết nối có thể diễn ra sau đó
+T0 client calls sendAsync(POST create order)
+T1 request bytes travel across the network
+T2 server begins executing business logic
+T3 user clicks "Cancel"
+T4 client calls future.cancel(true)
+T5 future delivers CancellationException to waiter
+T6 server may still commit business transaction
+T7 connection release may occur later
 ```
 
-Đây là **một kịch bản có thể xảy ra**, không phải thứ tự bắt buộc của mọi request. Không dùng kết quả `isCancelled()` để kết luận server đã bỏ giao dịch.
+This is **one possible scenario**, not a mandatory order for every request. Never use `isCancelled()` to conclude the server abandoned the transaction.
 
-## 3. Java 11 khác JDK hiện đại ở mức bảo đảm cancellation
+## 3. How Java 11 Differs from Modern JDKs in Cancellation Guarantees
 
-### 3.1. Hợp đồng `CompletableFuture` nói gì?
+### 3.1. What Does the `CompletableFuture` Contract Say?
 
-Trên Java 11, `CompletableFuture.cancel(boolean mayInterruptIfRunning)` làm future hoàn thành **bằng hủy**, tức một dạng exceptional completion. Người chờ future có thể nhận `CancellationException` (hoặc exception bọc nó ở dependent stage).
+In Java 11, `CompletableFuture.cancel(boolean mayInterruptIfRunning)` completes the future **by cancellation**, a form of exceptional completion. Waiters on the future may receive `CancellationException` (or an exception wrapping it in dependent stages).
 
-Theo `CompletableFuture` thông thường, tham số `mayInterruptIfRunning` **không tự điều khiển thread đang làm việc** vì `CompletableFuture` không trực tiếp sở hữu hoạt động nền. Hai lời gọi `cancel(true)` và `cancel(false)` **không phải** hai cơ chế chắc chắn ngắt/không ngắt I/O, trừ khi implementation cụ thể cung cấp hành vi bổ sung.
+For a plain `CompletableFuture`, the `mayInterruptIfRunning` parameter **does not directly control the executing thread** because `CompletableFuture` does not directly own the background operation. Calling `cancel(true)` vs `cancel(false)` **does not constitute** two guaranteed interrupt/non-interrupt mechanisms for I/O unless a specific implementation supplies extra behavior.
 
-Hệ quả:
+Consequences:
 
-- `future.isCancelled()` mô tả trạng thái future, **không** chứng minh network đã dừng.
-- `future.isDone()` có thể `true` vì thành công, thất bại, timeout hoặc cancel; **không** đồng nghĩa thành công.
-- Dependent stage như `thenApply(...)` có thể hoàn thành lỗi theo upstream, nhưng hủy một stage **không tự động bảo đảm** hủy exchange ở stage khác.
-- Khi một task đã hoàn tất, `cancel(...)` không biến một response thành canceled.
+- `future.isCancelled()` describes the future's state, **not** proof that the network stopped.
+- `future.isDone()` can be `true` due to success, failure, timeout, or cancellation; it does **not** mean success.
+- Dependent stages like `thenApply(...)` may fail following upstream, but cancelling one stage **does not automatically guarantee** cancelling exchanges in another stage.
+- Once a task has completed, `cancel(...)` does not turn a response into cancelled.
 
-### 3.2. Javadoc `java.net.http` Java SE 11
+### 3.2. Java SE 11 `java.net.http` Javadoc
 
-Tài liệu package `java.net.http` của **Java 11** nói rằng gọi `cancel` trên `CompletableFuture` do HTTP API trả về **có thể không ngắt thao tác nền**, dù vẫn hữu ích để làm các stage phụ thuộc chưa hoàn thành kết thúc ở trạng thái ngoại lệ.
+The **Java 11** `java.net.http` package documentation states that calling `cancel` on a `CompletableFuture` returned by the HTTP API **may not interrupt the underlying operation**, although it remains useful for causing incomplete dependent stages to terminate exceptionally.
 
-Vì vậy, nếu **mã và runtime là JDK 11**, hãy coi `sendAsync(...).cancel(true)` là cơ chế **hủy nhu cầu nhận kết quả ở phía ứng dụng**, **không phải bảo đảm transport sẽ bị dừng**. Một số bản phát hành có thể chứa bản vá triển khai, nhưng không thiết kế hợp đồng nghiệp vụ dựa vào một hành vi không được tài liệu Java SE 11 bảo đảm.
+Therefore, if **your code and runtime target JDK 11**, treat `sendAsync(...).cancel(true)` as **cancelling the application's interest in receiving the result**, **not a guarantee that transport will halt**. Some releases may include implementation patches, but never build business contracts around behavior not guaranteed by the Java SE 11 specification.
 
-### 3.3. JDK 16+/17/21/25: nỗ lực hủy exchange tốt hơn nhưng vẫn best effort
+### 3.3. JDK 16+/17/21/25: Stronger Cancellation Effort, Still Best Effort
 
-Javadoc của các JDK mới hơn mô tả **implementation `HttpClient` mặc định** trả future có khả năng hủy HTTP exchange. Trên future có thể hủy và chưa hoàn tất, `cancel(true)` **cố gắng** hủy exchange để giải phóng tài nguyên nhanh hơn:
+Javadocs on newer JDKs specify that the **default `HttpClient` implementation** returns cancellable futures capable of cancelling the HTTP exchange. On a cancellable, incomplete future, `cancel(true)` **attempts** to cancel the exchange to release resources sooner:
 
-- Hủy **không bảo đảm được áp dụng ở thời điểm chính xác**.
-- Request **vẫn có thể đã được gửi**, vì công việc có thể chạy bất đồng bộ trên thread khác.
-- Tài nguyên nền có thể chỉ được giải phóng **bất đồng bộ**.
-- Với **HTTP/1.1**, nỗ lực hủy có thể khiến kết nối nền bị **đóng đột ngột**.
-- Với **HTTP/2**, nỗ lực hủy có thể làm **reset stream**; một số tình huống khác (đặc biệt với interruption của `send()`) có thể ảnh hưởng cả kết nối.
+- Cancellation **is not guaranteed to take effect at an exact instant**.
+- The request **may still already have been sent**, because work can execute asynchronously on another thread.
+- Underlying resources may only be released **asynchronously**.
+- With **HTTP/1.1**, cancellation attempts may cause the underlying connection to be **abruptly closed**.
+- With **HTTP/2**, cancellation attempts may **reset the stream**; certain cases (especially interruption of `send()`) may affect the entire connection.
 
-**Không diễn giải “cancelable” thành “server chắc chắn chưa xử lý”.** Các chi tiết transport là **best effort của default JDK HttpClient**, không phải giao dịch hủy từ xa với bảo đảm toàn cục. Với client khác hoặc implementation khác, cần xem tài liệu riêng.
+**Do not interpret "cancellable" as "server definitely did not process it".** Transport details are **best effort of the default JDK HttpClient**, not a remote cancellation transaction with global guarantees. For other clients or implementations, consult their specific documentation.
 
-### 3.4. Bảng chọn cách suy luận theo JDK
+### 3.4. Decision Table by JDK
 
-| Tình huống | Java 11 | JDK hiện đại có ghi nhận cancellable HTTP future |
+| Scenario | Java 11 | Modern JDK documenting cancellable HTTP futures |
 | --- | --- | --- |
-| Gọi `cancel(true)` trên future chưa hoàn tất | Future có thể chuyển cancelled; không bảo đảm ngắt I/O | Future chuyển cancelled; **có nỗ lực** hủy HTTP exchange đối với default implementation |
-| `isCancelled() == true` | Chỉ chứng minh future cancelled | Vẫn **không** chứng minh server chưa xử lý |
-| Bắt `InterruptedException` khi `send()` | Thread chờ bị interrupt; Java 11 không nêu cam kết cụ thể việc cancel transport ở mô tả `send` | Default JDK client cố hủy exchange theo Javadoc mới, nhưng không bảo đảm ngay |
-| `sendAsync` đã trả `HttpResponse<InputStream>` | Future có thể đã hoàn thành dù body stream chưa đọc | Tương tự; cần quản lý trực tiếp body stream |
-| Chỉ muốn giới hạn thời gian chờ kết quả | Dùng timeout/deadline | Dùng timeout/deadline, cộng cancellation/cleanup dựa vào JDK |
+| Calling `cancel(true)` on incomplete future | Future can become cancelled; no guarantee of interrupting I/O | Future becomes cancelled; **attempts** to cancel HTTP exchange on default implementation |
+| `isCancelled() == true` | Proves only that the future was cancelled | Still **does not** prove the server has not processed it |
+| Catching `InterruptedException` in `send()` | Waiting thread interrupted; Java 11 makes no specific promise to cancel transport in `send` docs | Default JDK client attempts to cancel exchange per newer Javadocs, without instant guarantee |
+| `sendAsync` already returned `HttpResponse<InputStream>` | Future may have completed even though body stream is unread | Same; body stream must be managed directly |
+| Only want to limit wait time for result | Use timeouts/deadlines | Use timeouts/deadlines plus JDK-appropriate cancellation/cleanup |
 
-Bảng nhằm **tránh áp đặt hành vi của JDK mới lên Java 11**, đồng thời giữ kiến thức có giá trị cho hệ thống nâng cấp hiện nay.
+This table prevents **projecting newer JDK behavior onto Java 11**, while keeping knowledge applicable to systems upgrading today.
 
-## 4. `Thread.interrupt()` khác `CompletableFuture.cancel()`
+## 4. `Thread.interrupt()` Differs from `CompletableFuture.cancel()`
 
-### 4.1. Interrupt là tín hiệu cho thread, không phải cho HTTP server
+### 4.1. Interrupt Is a Signal to a Thread, Not to the HTTP Server
 
-`Thread.interrupt()` đặt trạng thái interrupt của thread. Nhiều thao tác chờ hỗ trợ interrupt (chẳng hạn `Thread.sleep`, `Object.wait`, `Future.get`) sẽ ném `InterruptedException`. Nhưng thread chỉ dừng công việc một cách có kiểm soát nếu code đang chờ hoặc chủ động kiểm tra/cộng tác với tín hiệu này.
+`Thread.interrupt()` sets a thread's interrupt status. Many blocking operations supporting interruption (such as `Thread.sleep`, `Object.wait`, `Future.get`) will throw `InterruptedException`. However, a thread stops work cleanly only if code is currently waiting or actively checks and cooperates with that signal.
 
-Thông thường, khi một phương thức chờ ném `InterruptedException`, **cờ interrupt bị xóa**. Nếu không thể truyền exception lên caller, nên khôi phục nó:
+Normally, when a waiting method throws `InterruptedException`, **the interrupt flag is cleared**. If you cannot propagate the exception to the caller, restore it:
 
 ```java
 try {
     Thread.sleep(1000);
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Ghi nhận yêu cầu dừng hoặc chuyển tiếp lên tầng điều phối.
+    // Record stop request or propagate to coordinating layer.
 }
 ```
 
-Đây là **trích đoạn**. Không bắt `InterruptedException` rồi bỏ qua và tiếp tục làm việc lâu dài như không có gì xảy ra. Khi tầng trên cũng dùng interrupt để dừng, việc nuốt interrupt có thể làm chương trình tắt chậm hoặc treo.
+This is an **excerpt**. Never catch `InterruptedException`, ignore it, and continue doing long work as if nothing happened. When upper layers also rely on interruption to shut down, swallowing interrupts can cause slow shutdowns or hangs.
 
-### 4.2. `send()` đồng bộ và `sendAsync()` bất đồng bộ
+### 4.2. Synchronous `send()` vs Asynchronous `sendAsync()`
 
 ```java
 HttpResponse<String> response =
         client.send(request, HttpResponse.BodyHandlers.ofString());
 ```
 
-`send()` là lời gọi **đồng bộ** và khai báo `throws IOException, InterruptedException`. Nếu thread chờ bị ngắt, caller có thể nhận `InterruptedException`. Với default client JDK mới, tài liệu nói cố gắng hủy exchange, nhưng có thể request đã tới server; trên Java 11 không mặc định suy ra bảo đảm này.
+`send()` is a **synchronous** call declaring `throws IOException, InterruptedException`. If the waiting thread is interrupted, the caller can receive `InterruptedException`. With newer default JDK clients, docs note an attempt to cancel the exchange, though the request may already have reached the server; on Java 11, do not assume that guarantee.
 
-Ngược lại:
+Conversely:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -125,53 +125,53 @@ CompletableFuture<HttpResponse<String>> future =
                 request, HttpResponse.BodyHandlers.ofString());
 ```
 
-`sendAsync()` trở về với future, không bắt caller phải chờ. Interrupt **thread gọi `sendAsync` sau khi nó đã trả về** không phải cách đáng tin để hủy một exchange do các thread khác đang tiến hành. Muốn biểu diễn yêu cầu hủy, quản lý future/cancellation token và tài nguyên HTTP theo JDK mục tiêu.
+`sendAsync()` returns with a future without making the caller wait. Interrupting **the thread that called `sendAsync` after it has already returned** is not a reliable way to cancel an exchange being driven by other threads. To express cancellation intent, manage the future/cancellation token and HTTP resources per target JDK.
 
-### 4.3. `get()` và `join()` có hành vi chờ khác nhau
+### 4.3. `get()` and `join()` Have Different Waiting Behaviors
 
-| Cách chờ | Khi future bị hủy | Khi **thread chờ** bị interrupt |
+| Wait method | When future is cancelled | When **waiting thread** is interrupted |
 | --- | --- | --- |
-| `future.get()` | Có thể ném `CancellationException` | Ném `InterruptedException` khi đang chờ; caller phải xử lý |
-| `future.get(timeout, unit)` | Có thể ném `CancellationException` | Có thể ném `InterruptedException`; nếu quá hạn chờ, ném `TimeoutException` |
-| `future.join()` | Ném `CancellationException` với future bị hủy | **Không** khai báo `InterruptedException`; không xem việc interrupt thread là hủy future |
-| `future.orTimeout(...)` | Nếu future đã cancel, timeout không làm nó thành công trở lại | Đặt cơ chế hoàn thành future khi hết thời hạn; **không** tự chứng minh transport đã dừng |
+| `future.get()` | May throw `CancellationException` | Throws `InterruptedException` while waiting; caller must handle |
+| `future.get(timeout, unit)` | May throw `CancellationException` | May throw `InterruptedException`; if wait expires, throws `TimeoutException` |
+| `future.join()` | Throws `CancellationException` for cancelled future | **Does not** declare `InterruptedException`; does not treat thread interrupt as cancelling the future |
+| `future.orTimeout(...)` | If future already cancelled, timeout does not make it succeed | Sets mechanism to complete future upon expiration; **does not** prove transport stopped |
 
-**Rất quan trọng:** `get(timeout, unit)` chỉ giới hạn **thời gian chờ của lời gọi get**. Khi nó ném `TimeoutException`, underlying future **không tự động bị cancel**. Cần chính sách tiếp theo: tiếp tục đợi, hủy future, dừng công việc nghiệp vụ hoặc thông báo caller.
+**Very important:** `get(timeout, unit)` limits only **the wait time of the `get` call**. When it throws `TimeoutException`, the underlying future **is not automatically cancelled**. You need a follow-up policy: keep waiting, cancel the future, halt business work, or notify the caller.
 
-## 5. `orTimeout`, `completeOnTimeout` và HTTP request timeout
+## 5. `orTimeout`, `completeOnTimeout`, and HTTP Request Timeout
 
-Trong Java 11 có nhiều cơ chế deadline nhưng không thay thế cho nhau:
+Java 11 offers several deadline mechanisms that do not replace one another:
 
-| API | Tác động chính | Khi hữu ích |
+| API | Primary effect | When useful |
 | --- | --- | --- |
-| `HttpClient.Builder.connectTimeout(Duration)` | Thời hạn thiết lập kết nối mới (theo hợp đồng HTTP client) | Tránh kẹt quá lâu ở bước kết nối |
-| `HttpRequest.Builder.timeout(Duration)` | Thời hạn của HTTP request theo Javadoc `HttpRequest`; có thể ném `HttpTimeoutException` | Giới hạn thời gian request theo chính sách ứng dụng |
-| `future.get(n, TimeUnit.SECONDS)` | Giới hạn thời gian **caller chờ kết quả**, không làm future hoàn thành lỗi | Caller có deadline chờ riêng |
-| `future.orTimeout(n, unit)` | **Chính future đó** hoàn thành đặc biệt với `TimeoutException` nếu chưa kết thúc sau deadline | Biểu diễn timeout trong chuỗi `CompletableFuture` |
-| `future.completeOnTimeout(value, n, unit)` | **Chính future đó** hoàn thành bình thường bằng giá trị dự phòng nếu hết hạn | Chỉ hợp lý khi fallback không làm người dùng hiểu nhầm thao tác gốc đã thành công |
-| `future.cancel(true)` | Cố hủy future; việc tác động transport khác nhau theo JDK | Người dùng bỏ tác vụ, workflow không còn cần kết quả |
+| `HttpClient.Builder.connectTimeout(Duration)` | Time limit for establishing a new connection (per HTTP client contract) | Avoid hanging too long during connect |
+| `HttpRequest.Builder.timeout(Duration)` | HTTP request time limit per `HttpRequest` Javadoc; may throw `HttpTimeoutException` | Bound request duration per application policy |
+| `future.get(n, TimeUnit.SECONDS)` | Limits how long the **caller waits for the result**, without failing the future | Caller has its own wait deadline |
+| `future.orTimeout(n, unit)` | **That same future** completes exceptionally with `TimeoutException` if unfinished by deadline | Expressing timeouts inside a `CompletableFuture` chain |
+| `future.completeOnTimeout(value, n, unit)` | **That same future** completes normally with a fallback value on expiration | Only valid if fallback cannot mislead users into assuming the original operation succeeded |
+| `future.cancel(true)` | Attempts to cancel the future; transport impact varies by JDK | User aborts task, workflow no longer needs result |
 
-**`orTimeout` không phải lời gọi HTTP transport cancellation riêng.** Trên Java 11, việc future hoàn thành vì timeout cũng **không bảo đảm** HTTP I/O nền đã dừng. Vì vậy, không dùng mỗi `orTimeout` để kiểm soát số socket hoặc request đang còn hoạt động.
+**`orTimeout` is not a dedicated HTTP transport cancellation call.** On Java 11, completing a future due to timeout also **does not guarantee** underlying HTTP I/O has stopped. Therefore, never rely solely on `orTimeout` to control active sockets or in-flight requests.
 
-Ví dụ **trích đoạn** dành cho một future mà ứng dụng tạo:
+Illustrative **excerpt** for an application-created future:
 
 ```java
 CompletableFuture<String> result = new CompletableFuture<>();
 result.orTimeout(3, TimeUnit.SECONDS);
 
-// Khi chưa hoàn thành sau 3 giây, result kết thúc bằng TimeoutException.
-// Việc này không tự hủy một network request bất kỳ.
+// If still incomplete after 3 seconds, result completes with TimeoutException.
+// This does not automatically cancel any network request.
 ```
 
-Cần import `java.util.concurrent.CompletableFuture` và `java.util.concurrent.TimeUnit`. `orTimeout` **trả về cùng future**, không tạo một future “timeout wrapper” độc lập. Nếu gọi trên future của `sendAsync`, nó có thể đổi trạng thái chính future đó và các dependent stage.
+Requires importing `java.util.concurrent.CompletableFuture` and `java.util.concurrent.TimeUnit`. `orTimeout` **returns the same future**, not a separate "timeout wrapper" future. If called on a `sendAsync` future, it can mutate the state of that exact future and dependent stages.
 
-**Không dùng `completeOnTimeout("OK", ...)` để giả định server đã xử lý thành công:** nếu task thực vẫn chạy, một kết quả giả thành công có thể gây sai lệch nghiệp vụ.
+**Do not use `completeOnTimeout("OK", ...)` to pretend the server succeeded:** if the real task is still running, a fake success result can corrupt business state.
 
-## 6. Mã Java 11 chạy độc lập: kiểm tra cancellation và interruption không phụ thuộc mạng
+## 6. Standalone Runnable Java 11 Code: Verifying Cancellation and Interruption Without Network Dependencies
 
-Chương trình sau minh họa **trạng thái `CompletableFuture`** và **interruption của thread chờ** bằng các thao tác chuẩn Java 11. Nó **không gọi HTTP** và **không mô phỏng khả năng ngắt transport**; đó chính là ranh giới cần nhớ khi đọc output.
+The following program illustrates **`CompletableFuture` states** and **waiting-thread interruption** using standard Java 11 operations. It **makes no HTTP calls** and **does not simulate transport interruption**; that boundary must be kept in mind when reading the output.
 
-Tạo file **`FutureCancellation11Demo.java`**:
+Create the file **`FutureCancellation11Demo.java`**:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -214,7 +214,7 @@ public class FutureCancellation11Demo {
         timed.complete("ready");
         System.out.println("completed value: " + timed.join());
 
-        // Chỉ minh họa interrupt tại một thao tác chờ có thể interrupt.
+        // Illustrates interrupt only on an interruptible waiting operation.
         Thread.currentThread().interrupt();
         try {
             Thread.sleep(1);
@@ -224,19 +224,19 @@ public class FutureCancellation11Demo {
         }
         System.out.println("interrupt restored: "
                 + Thread.currentThread().isInterrupted());
-        Thread.interrupted(); // Xóa flag thử nghiệm trước khi kết thúc.
+        Thread.interrupted(); // Clear demo flag before exiting.
     }
 }
 ```
 
-Biên dịch/chạy bằng **JDK 11** (hoặc JDK mới hơn có `--release 11`):
+Compile/run with **JDK 11** (or newer JDK with `--release 11`):
 
 ```bash
 javac --release 11 -encoding UTF-8 FutureCancellation11Demo.java
 java FutureCancellation11Demo
 ```
 
-Đầu ra dự kiến **xác định, không phụ thuộc network**:
+Expected **deterministic, network-independent** output:
 
 ```text
 cancel returned: true
@@ -251,18 +251,18 @@ sleep interrupted: yes
 interrupt restored: true
 ```
 
-Giải thích:
+Explanation:
 
-1. `source` chưa hoàn thành khi gọi `cancel(true)`, nên hủy thành công và `isCancelled()/isDone()` đều thành `true`.
-2. `dependent` cần kết quả bình thường của `source`, nên cũng hoàn thành đặc biệt; `join()` của nó ném `CompletionException` có cause là `CancellationException`.
-3. `source.join()` ném trực tiếp `CancellationException`.
-4. `orTimeout` trả về **cùng** đối tượng `timed`. Code hoàn thành `timed` ngay với `"ready"` trước deadline 5 giây, nên không có timeout thật.
-5. Sau khi tự đặt cờ interrupt, `Thread.sleep` lập tức ném `InterruptedException`; catch khôi phục cờ, rồi dòng sau in `true`. Dòng `Thread.interrupted()` cuối chỉ dọn trạng thái demo.
-6. **Không có kết luận transport nào** từ ví dụ này vì chương trình không tạo HTTP exchange. Muốn đánh giá hủy network thật cần thử với server có thể ghi nhận khi nhận request và khi client ngắt kết nối.
+1. `source` was incomplete when `cancel(true)` was called, so cancellation succeeded and `isCancelled()/isDone()` both became `true`.
+2. `dependent` requires `source`'s normal result, so it also completes exceptionally; its `join()` throws `CompletionException` wrapping `CancellationException`.
+3. `source.join()` throws `CancellationException` directly.
+4. `orTimeout` returns the **exact same** `timed` object. Code completes `timed` immediately with `"ready"` before the 5-second deadline, so no timeout occurs.
+5. After setting the interrupt flag, `Thread.sleep` immediately throws `InterruptedException`; the `catch` restores the flag, so the next line prints `true`. The final `Thread.interrupted()` merely cleans up the demo state.
+6. **No transport conclusions** follow from this example because the program performs no HTTP exchange. Evaluating real network cancellation requires testing against a server recording when requests arrive and when clients disconnect.
 
-## 7. Trích đoạn Java 11 tích hợp `sendAsync` với cancel và deadline
+## 7. Java 11 Snippet Integrating `sendAsync` with Cancel and Deadlines
 
-Ví dụ sau là **trích đoạn bên trong một method**, cần `client` là `HttpClient` đã tạo, `uri` là endpoint hợp lệ, và xử lý vòng đời của client ở cấp ứng dụng:
+The following is an **excerpt inside a method**, requiring an already created `HttpClient` `client`, a valid endpoint `uri`, and application-level client lifecycle management:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -278,32 +278,32 @@ CompletableFuture<HttpResponse<String>> exchange =
 CompletableFuture<Integer> status =
         exchange.thenApply(HttpResponse::statusCode);
 
-// Người dùng hoặc workflow không còn cần request:
+// User or workflow no longer needs the request:
 boolean accepted = exchange.cancel(true);
 
-// accepted/isCancelled chỉ báo trạng thái future.
-// Java 11 KHÔNG bảo đảm transport đã dừng và
-// không chứng minh server chưa xử lý request.
+// accepted/isCancelled only report future state.
+// Java 11 does NOT guarantee transport stopped and
+// does not prove the server never processed the request.
 ```
 
-Cần import `java.net.http.HttpRequest`, `java.net.http.HttpResponse`, `java.net.http.HttpClient`, `java.time.Duration` và `java.util.concurrent.CompletableFuture`; `status` là dependent future (trong trường hợp bị hủy có thể kết thúc lỗi). Không lấy đoạn này làm chương trình mạng chạy độc lập vì nó yêu cầu server thật.
+Requires importing `java.net.http.HttpRequest`, `java.net.http.HttpResponse`, `java.net.http.HttpClient`, `java.time.Duration`, and `java.util.concurrent.CompletableFuture`; `status` is a dependent future (which may terminate exceptionally upon cancellation). Do not treat this excerpt as a standalone runnable network program since it requires a live server.
 
-**Tại sao giữ `exchange` riêng?** Nếu chỉ lưu `status` và gọi `status.cancel(true)`, bạn đang thao tác với **dependent future**, không có bảo đảm hủy upstream exchange. Khi cần yêu cầu hủy nguyên request, giữ reference tới future trả trực tiếp từ `sendAsync`. Dù thế, trên Java 11 vẫn không có cam kết dừng I/O.
+**Why keep `exchange` separately?** If you only store `status` and call `status.cancel(true)`, you are acting on a **dependent future**, with no guarantee of cancelling the upstream exchange. When requesting cancellation of the overall request, keep a reference to the future returned directly by `sendAsync`. Even so, Java 11 still makes no promise to halt I/O.
 
-### 7.1. Đừng áp dụng `cancel` máy móc cho GET/POST
+### 7.1. Do Not Apply `cancel` Mechanically to GET/POST
 
-Cancel chỉ có ý nghĩa ở tầng tài nguyên/caller; yêu cầu nghiệp vụ còn phải xét HTTP method và idempotency:
+Cancel is meaningful only at the resource/caller layer; business requirements must also evaluate HTTP methods and idempotency:
 
-- **GET** thường được thiết kế không tạo side effect nghiệp vụ, nhưng có thể đã được server xử lý, ghi audit/log, tiêu thụ tài nguyên hoặc kích hoạt hành vi ngoài ý muốn nếu endpoint thiết kế kém.
-- **POST** tạo đơn/thanh toán có thể đã commit ngay cả khi future bị hủy; retry cần **idempotency key** và hỗ trợ chống xử lý trùng ở server.
-- **PUT/DELETE** có ngữ nghĩa idempotent theo HTTP khi được triển khai đúng, nhưng không vì thế mà hủy chắc chắn được server; cần hiểu chính xác hợp đồng endpoint, điều kiện cập nhật và tính đúng đắn.
-- Một request có thể đã gửi một phần request body; cancellation không bảo đảm body chưa đến server.
+- **GET** is normally designed to cause no business side effects, though the server may still have processed it, written audit logs, consumed resources, or triggered unintended behavior on poorly designed endpoints.
+- **POST** creating orders/payments may already have committed even if the future was cancelled; retries require an **idempotency key** and server-side deduplication support.
+- **PUT/DELETE** carry idempotent semantics under HTTP when properly implemented, yet that still does not mean the server can be reliably cancelled; understand the exact endpoint contract, update preconditions, and correctness guarantees.
+- A request may already have transmitted part of its request body; cancellation does not guarantee the body never reached the server.
 
-Tối ưu hóa transport **không thay thế** chính sách retry, deduplication và truy vấn trạng thái nghiệp vụ ở hệ thống đích.
+Transport optimizations **do not replace** retry policies, deduplication, and business state lookups on the target system.
 
-## 8. `send()` và xử lý `InterruptedException` đúng
+## 8. `send()` and Handling `InterruptedException` Properly
 
-Nếu cần dùng `send()` đồng bộ, đừng biến interrupt thành lỗi bị nuốt:
+When synchronous `send()` is needed, never let interrupts be swallowed:
 
 ```java
 static HttpResponse<String> fetch(
@@ -319,16 +319,16 @@ static HttpResponse<String> fetch(
 }
 ```
 
-Đây là **phương thức minh họa**, cần import `java.io.IOException`, `java.net.http.HttpClient`, `HttpRequest` và `HttpResponse`. Cách này vừa khôi phục trạng thái interrupt, vừa chuyển quyết định dừng lên tầng gọi. Caller có thể chọn dừng workflow hoặc ghi nhận cancellation.
+This is an **illustrative method** requiring imports for `java.io.IOException`, `java.net.http.HttpClient`, `HttpRequest`, and `HttpResponse`. This both restores the interrupt status and escalates the stop decision to the caller. The caller can stop the workflow or record cancellation.
 
-Lưu ý:
+Note:
 
-- `InterruptedException` chứng minh **thread gọi API bị interrupt**, không bảo đảm server chưa xử lý request.
-- Với Java 11, Javadoc `send` chỉ khai báo interruption; không tự thêm bảo đảm transport của các JDK mới.
-- Với các JDK hiện đại, default client **cố** hủy exchange khi `send()` bị interrupt, nhưng không cam kết thời điểm hay hiệu lực tuyệt đối.
-- Không retry ngay một POST sau `InterruptedException` nếu không biết tình trạng transaction phía server.
+- `InterruptedException` proves **the API-calling thread was interrupted**, not that the server has not processed the request.
+- For Java 11, `send`'s Javadoc only declares interruption; do not assume transport cancellation guarantees from newer JDKs.
+- For modern JDKs, the default client **attempts** to cancel the exchange when `send()` is interrupted, without guaranteeing exact timing or absolute effect.
+- Never immediately retry a POST after `InterruptedException` without knowing the server-side transaction state.
 
-### Nếu chỉ interrupt một thread đang `get()` future?
+### What If Only a Thread Calling `get()` on a Future Is Interrupted?
 
 ```java
 try {
@@ -337,29 +337,29 @@ try {
     process(response);
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Quyết định chính sách đối với exchange đang chạy riêng.
+    // Decide policy for the separately running exchange.
 } catch (TimeoutException ex) {
-    // Chỉ quá hạn chờ get: exchange chưa chắc đã bị cancel.
+    // Only get wait timed out: exchange is not necessarily cancelled.
 }
 ```
 
-Đây là **trích đoạn** cần xử lý thêm `ExecutionException` và các ngoại lệ liên quan, import `TimeUnit`, `TimeoutException`. `process(response)` là hàm nghiệp vụ do ứng dụng định nghĩa. Không dùng nguyên trích đoạn để biên dịch độc lập.
+This is an **excerpt** requiring additional handling for `ExecutionException` and related exceptions, plus imports for `TimeUnit` and `TimeoutException`. `process(response)` is an application-defined business method. Do not attempt to compile this excerpt standalone.
 
-Nếu cần yêu cầu hủy exchange sau `get` timeout/interrupt, code có thể gọi `exchange.cancel(true)`, nhưng **tác dụng transport phụ thuộc JDK**. Việc gián đoạn thread chờ future không tự động có nghĩa HTTP client phải ngừng công việc ở thread nền.
+If you need to request cancelling the exchange after a `get` timeout/interrupt, code can call `exchange.cancel(true)`, though **transport impact depends on the JDK**. Interrupting a thread waiting on a future does not automatically mean the HTTP client must stop background thread work.
 
-## 9. Response body streaming: future hoàn thành chưa chắc body đã xử lý xong
+## 9. Streaming Response Bodies: Future Completion Does Not Mean Body Processing Is Done
 
-`HttpClient.sendAsync` có thể dùng nhiều `BodyHandler<T>`:
+`HttpClient.sendAsync` can use various `BodyHandler<T>` implementations:
 
-| Body handler | `T` | Ý nghĩa liên quan cancellation |
+| Body handler | `T` | Cancellation-related meaning |
 | --- | --- | --- |
-| `BodyHandlers.ofString()` | `String` | Body được thu thập thành chuỗi; phải cân nhắc memory cho response lớn |
-| `BodyHandlers.ofByteArray()` | `byte[]` | Body thu thập thành mảng byte; giới hạn kích thước |
-| `BodyHandlers.ofInputStream()` | `InputStream` | Future có thể hoàn thành khi stream đã được cung cấp, **trước khi caller đọc hết body** |
-| `BodyHandlers.ofLines()` | `Stream<String>` | Caller phải tiêu thụ/đóng stream, và future có thể hoàn thành trước khi stream được đọc hết |
-| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Caller subscribe, `request(n)`/`cancel()` và quản lý backpressure theo Flow |
+| `BodyHandlers.ofString()` | `String` | Body accumulated into a string; consider memory for large responses |
+| `BodyHandlers.ofByteArray()` | `byte[]` | Body accumulated into a byte array; bound sizes |
+| `BodyHandlers.ofInputStream()` | `InputStream` | Future may complete once the stream is provided, **before the caller reads the whole body** |
+| `BodyHandlers.ofLines()` | `Stream<String>` | Caller must consume/close the stream, and future may complete before all lines are read |
+| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Caller subscribes, issues `request(n)`/`cancel()`, and manages Flow backpressure |
 
-**Trường hợp dễ nhầm:** một `CompletableFuture<HttpResponse<InputStream>>` đã `isDone() == true` vì `HttpResponse` và stream đã có. Gọi `future.cancel(true)` lúc đó thường trả `false` vì future đã hoàn tất. Điều này **không** có nghĩa body đã tải xong hoặc không còn I/O. Muốn ngừng đọc body, **đóng `InputStream`**:
+**Common trap:** a `CompletableFuture<HttpResponse<InputStream>>` already has `isDone() == true` once `HttpResponse` and the stream are supplied. Calling `future.cancel(true)` then usually returns `false` because the future is already complete. This does **not** mean the body finished downloading or no I/O remains. To stop reading the body, **close the `InputStream`**:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -377,24 +377,24 @@ try (InputStream body = response.body()) {
 }
 ```
 
-Đây là **trích đoạn**, cần import `InputStream`, `IOException`, `HttpResponse`; `shouldStop()` và `consume(...)` là hàm nghiệp vụ chưa định nghĩa, không phải chương trình chạy độc lập. Khi vòng lặp kết thúc sớm, `try-with-resources` đóng stream. Tùy giao thức và tình trạng exchange, việc đóng sớm có thể ảnh hưởng khả năng tái sử dụng kết nối. Không giữ body stream treo để chờ future được cancel.
+This is an **excerpt** requiring imports for `InputStream`, `IOException`, and `HttpResponse`; `shouldStop()` and `consume(...)` are undefined business functions, not a standalone runnable program. When the loop breaks early, `try-with-resources` closes the stream. Depending on protocol and exchange state, early closing can affect connection reuse. Do not leave body streams open expecting future cancellation to handle them.
 
-Với custom `Flow.Subscriber` của response body, nếu không thể tiếp tục, gọi `Flow.Subscription.cancel()` và giải phóng tài nguyên do ứng dụng sở hữu. `cancel()` là **best effort**: publisher có thể còn gửi một số tín hiệu đang trên đường và không bắt buộc phát `onComplete` hoặc `onError` sau cancel. Nếu có thể xử lý hết dữ liệu an toàn, tiếp tục cấp demand và đọc đến terminal để giải phóng tài nguyên có kiểm soát.
+With a custom response-body `Flow.Subscriber`, if unable to continue, call `Flow.Subscription.cancel()` and release application-owned resources. `cancel()` is **best effort**: the publisher may still emit in-flight signals and is not required to emit `onComplete` or `onError` after cancellation. When safe to finish reading data, continue supplying demand until terminal completion to release resources cleanly.
 
-## 10. Khả năng phản hồi của HTTP transport và ứng dụng
+## 10. Responsiveness of HTTP Transport and Application
 
-“Có cancel” không đồng nghĩa “ứng dụng phản hồi nhanh”. Một service HTTP bất đồng bộ có thể vẫn bị nghẽn vì queue, backpressure, callback chậm, body lớn hoặc thiếu timeout.
+"Having cancellation" does not equal "a responsive application". An asynchronous HTTP service can still stall due to queues, backpressure, slow callbacks, huge bodies, or missing timeouts.
 
-### 10.1. Không block luồng xử lý phản hồi
+### 10.1. Do Not Block Response-Processing Threads
 
-`sendAsync` thường trả future ngay, nhưng callback sau đó có thể chạy trên thread hoàn tất future hoặc default executor, phụ thuộc cách dùng `CompletionStage`:
+`sendAsync` typically returns a future right away, yet downstream callbacks may execute on the thread completing the future or the default executor depending on `CompletionStage` usage:
 
 ```java
 exchange.thenApply(HttpResponse::body)
         .thenApply(this::parseLargeDocument);
 ```
 
-Đây là **trích đoạn trong một lớp có phương thức `parseLargeDocument`**, không chạy độc lập. Nếu parse lớn gây block lâu, có thể trì hoãn callback khác, tăng latency và gây áp lực CPU. Với tác vụ tốn CPU, chọn `thenApplyAsync` cùng một `Executor` được quản lý theo năng lực hệ thống.
+This is an **excerpt inside a class having `parseLargeDocument`**, not standalone runnable code. If heavy parsing blocks for long, it can delay other callbacks, increase latency, and pressure CPU. For CPU-intensive work, choose `thenApplyAsync` with an `Executor` sized for system capacity.
 
 ```java
 CompletableFuture<Result> parsed =
@@ -402,157 +402,157 @@ CompletableFuture<Result> parsed =
                 .thenApplyAsync(this::parseLargeDocument, cpuExecutor);
 ```
 
-Đây là **trích đoạn cần định nghĩa `Result`, `parseLargeDocument` và `cpuExecutor`**. Cần đặt giới hạn concurrency/queue theo tải thực, không tạo thread mới vô hạn. Dùng executor chỉ định cũng không tự sửa được tài nguyên HTTP I/O còn chạy sau khi future bị hủy.
+This is an **excerpt requiring definitions for `Result`, `parseLargeDocument`, and `cpuExecutor`**. Bound concurrency/queues per real load rather than spawning threads unboundedly. Using a dedicated executor also does not automatically clean up HTTP I/O resources still running after a future is cancelled.
 
-### 10.2. Dùng các deadline ở đúng tầng
+### 10.2. Place Deadlines at the Right Layers
 
-Thiết kế thường có:
+Designs typically include:
 
-1. **Connect timeout**: thời hạn thiết lập kết nối mới.
-2. **Request timeout**: giới hạn thời gian thực hiện HTTP request theo API.
-3. **Business deadline**: caller không chờ quá mức có thể chấp nhận.
-4. **Cancellation policy**: dừng nhận kết quả, hủy transport nếu implementation hỗ trợ, hoặc đóng body stream đã cấp.
-5. **Shutdown deadline**: khi ứng dụng tắt, chờ một khoảng có giới hạn rồi áp dụng chính sách dừng còn lại.
+1. **Connect timeout**: limit for establishing a new connection.
+2. **Request timeout**: limit for executing the HTTP request per API.
+3. **Business deadline**: caller does not wait past acceptable limits.
+4. **Cancellation policy**: stop consuming results, cancel transport if supported by implementation, or close supplied body streams.
+5. **Shutdown deadline**: when the application shuts down, wait a bounded interval before applying remaining stop policies.
 
-Không đặt cùng một con số thời gian cho mọi tầng mà không phân tích hành vi thực. Nếu operation có streaming body kéo dài, phải kiểm tra cách timeout tương tác với response body trong bản JDK cụ thể; không suy ra `orTimeout(5s)` luôn chặn mọi byte I/O sau 5 giây.
+Never slap the same number onto every layer without analyzing actual behavior. If an operation has a long-running streaming body, check how timeouts interact with response bodies on your exact JDK; do not assume `orTimeout(5s)` always halts all byte I/O after 5 seconds.
 
-### 10.3. Phân biệt hủy kết quả với giải phóng tài nguyên
+### 10.3. Separate Cancelling Results from Releasing Resources
 
-Khi người dùng rời trang, nhiều hệ thống chỉ cần **không cập nhật UI bằng kết quả cũ**. Điều này có thể giải quyết bằng **generation/version token** trên state ứng dụng mà không giả vờ transport đã hủy.
+When a user navigates away from a page, many systems only need **not to update the UI with stale results**. This can be solved with a **generation/version token** on application state without pretending the transport was cancelled.
 
-Nếu cần giảm lưu lượng và giải phóng kết nối, hãy:
+When you actually need to shed traffic and release connections:
 
-- Theo dõi future gốc và trạng thái request.
-- Áp dụng cancel theo JDK mục tiêu, sau đó kiểm tra resource metrics.
-- Với streaming body, đóng/cancel nguồn dữ liệu.
-- Giới hạn số request đang gửi và thời gian chạy.
-- Dùng server-side cancellation protocol nếu nghiệp vụ thực sự cần dừng job từ xa; HTTP future cancellation không phải protocol hủy job.
+- Track the original future and request state.
+- Apply cancellation appropriate to the target JDK, then verify resource metrics.
+- For streaming bodies, close/cancel the data source.
+- Bound in-flight requests and execution duration.
+- Use a server-side cancellation protocol if business logic truly must stop a remote job; HTTP future cancellation is not a job-cancellation protocol.
 
-Kết quả UI “canceled” có thể được hiển thị nhanh, trong khi cleanup transport diễn ra trễ hơn. Đây là trạng thái bình thường nếu hệ thống vận hành đúng và có giới hạn tài nguyên.
+A UI "cancelled" state can display quickly while transport cleanup finishes later. That is normal behavior when a system operates correctly with bounded resources.
 
-## 11. Quản lý retry, idempotency và tính đúng đắn
+## 11. Managing Retries, Idempotency, and Correctness
 
-Nếu một request bị ngắt trong khi server xử lý, client có thể nhận một trong các tình huống:
+If a request is interrupted while the server processes it, the client may observe one of these outcomes:
 
-| Quan sát ở client | Điều có thể đã xảy ra ở server | Quyết định an toàn |
+| Client observation | What may have happened on the server | Safe decision |
 | --- | --- | --- |
-| Future canceled | Server chưa nhận, đã nhận một phần hoặc đã commit | Không suy đoán; dùng idempotency/truy vấn trạng thái |
-| `TimeoutException` từ `get(timeout)` | Tác vụ mạng có thể vẫn chạy, server có thể vẫn xử lý | Đặt deadline + quyết định cancel riêng |
-| `HttpTimeoutException` | Yêu cầu HTTP không hoàn thành trong thời hạn | Vẫn không suy ra side effect chưa xảy ra |
-| `InterruptedException` trên `send()` | Thời gian ngắt không đồng bộ với commit server | Không retry mù quáng |
-| `IOException` (connection reset) | Server có thể đã xử lý rồi mất đường trả response | Retry theo chính sách và idempotency |
-| HTTP status 500 | Server trả lỗi; có thể đã thay đổi một phần trạng thái | Đọc hợp đồng API và logic nghiệp vụ |
+| Future cancelled | Server never received, partially received, or already committed | Do not guess; use idempotency/status lookup |
+| `TimeoutException` from `get(timeout)` | Network task may still be running, server may still be processing | Enforce deadline + separate cancel decision |
+| `HttpTimeoutException` | HTTP request did not complete within limit | Still do not infer side effects never happened |
+| `InterruptedException` on `send()` | Interruption timing is asynchronous relative to server commit | Do not blindly retry |
+| `IOException` (connection reset) | Server may have processed it and lost the response path | Retry per policy and idempotency |
+| HTTP status 500 | Server returned an error; state may be partially mutated | Read API contract and business logic |
 
-Với hoạt động có side effect (đơn hàng, thanh toán, tạo resource), giải pháp thường cần:
+For operations with side effects (orders, payments, resource creation), solutions typically need:
 
-- **Idempotency key** ổn định cho một business operation qua các attempt.
-- **Server deduplication** hoặc transaction semantics có thể kiểm chứng; một header `Idempotency-Key` không có tác dụng nếu server không hỗ trợ.
-- **Status lookup** theo operation ID để phân giải kết quả không chắc chắn.
-- Retry có giới hạn, backoff và tổng deadline; tránh retry mọi lỗi.
-- Dữ liệu request body phát lại phải ổn định nếu operation gửi lại.
-- Observability đủ để phân biệt caller cancel với downstream failure.
+- A stable **idempotency key** for a single business operation across attempts.
+- **Server deduplication** or verifiable transaction semantics; sending an `Idempotency-Key` header does nothing if the server ignores it.
+- **Status lookup** by operation ID to resolve uncertain outcomes.
+- Bounded retries with backoff and overall deadline; avoid retrying all errors.
+- Replayable request body data must remain identical if an operation is resent.
+- Sufficient observability to distinguish caller cancellation from downstream failures.
 
-**Cancel không phải rollback.** Dừng nhận HTTP response không đồng nghĩa server đã hủy giao dịch hoặc giải phóng mọi tác vụ.
+**Cancel is not rollback.** Stopping consumption of an HTTP response does not mean the server rolled back the transaction or stopped all tasks.
 
-## 12. Lifecycle và shutdown: phân biệt API JDK
+## 12. Lifecycle and Shutdown: Distinguishing JDK APIs
 
-Từ **Java 21**, `HttpClient` triển khai `AutoCloseable` và có `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, `isTerminated()`. Các API này **không có trong Java 11**.
+Since **Java 21**, `HttpClient` implements `AutoCloseable` and provides `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, and `isTerminated()`. These APIs **do not exist in Java 11**.
 
-Trên Java 11, đừng viết `client.close()` hoặc `client.shutdownNow()` rồi tin mã sẽ chạy. Thay vào đó:
+On Java 11, do not write `client.close()` or `client.shutdownNow()` expecting code to run. Instead:
 
-- Tái sử dụng client cho những request cùng cấu hình.
-- Ngừng nhận việc mới khi ứng dụng shutdown.
-- Theo dõi future đang xử lý, request timeout, retry và các body stream do caller sở hữu.
-- Dừng executor **do ứng dụng tạo và sở hữu**, nhưng chỉ sau khi xử lý công việc phụ thuộc; `executor.shutdown()` không phải API đóng toàn bộ HTTP client.
-- Dùng cơ chế riêng cho shutdown deadline và resource metrics.
+- Reuse the client for requests sharing configuration.
+- Stop accepting new work during application shutdown.
+- Track in-flight futures, request timeouts, retries, and caller-owned body streams.
+- Shut down executors **created and owned by the application**, only after dependent work is handled; `executor.shutdown()` is not an API that closes the entire HTTP client.
+- Use separate mechanisms for shutdown deadlines and resource metrics.
 
-Trên **JDK 21+**, có thể gọi `client.shutdown()`, `client.awaitTermination(duration)`, rồi `shutdownNow()` nếu cần best effort theo chính sách. Tuy nhiên, một body `InputStream` hoặc `Publisher` chưa được đọc/cancel có thể làm shutdown lâu; `shutdownNow()` cũng không đảm bảo mọi I/O dừng ngay lập tức.
+On **JDK 21+**, you can call `client.shutdown()`, `client.awaitTermination(duration)`, and `shutdownNow()` as best effort per policy. However, an unread/uncancelled `InputStream` or `Publisher` body can prolong shutdown; `shutdownNow()` also does not guarantee all I/O halts instantaneously.
 
-**Không đánh đồng** shutdown client (phạm vi toàn client, ảnh hưởng nhiều request) với cancel một future (phạm vi một exchange/chain) hoặc đóng một response stream (phạm vi body riêng).
+**Do not equate** shutting down a client (client-wide scope affecting many requests) with cancelling one future (single exchange/chain scope) or closing one response stream (single body scope).
 
-## 13. Những lỗi phổ biến cần tránh
+## 13. Common Mistakes to Avoid
 
-| Sai lầm | Vấn đề | Cách đúng |
+| Mistake | Problem | Correct approach |
 | --- | --- | --- |
-| `future.cancel(true)` rồi cho rằng request chưa gửi | Server có thể đã xử lý | Treat cancellation as local result state; idempotency/status lookup |
-| Giả định Java 11 cancel chắc chắn hủy I/O | Javadoc Java 11 không bảo đảm | Thiết kế phiên bản-aware; đo transport riêng |
-| Áp hành vi JDK 21 lên `--release 11` | Sai hợp đồng hoặc không biên dịch | Đọc API Java SE 11 và ghi phần mới riêng |
-| Dùng `future.orTimeout` như một socket-close API | Future có thể timeout còn I/O chạy | Tách timeout kết quả và cleanup transport |
-| `get(timeout)` timeout rồi quên future gốc | Request vẫn có thể chạy | Giữ reference exchange và áp policy sau timeout |
-| Chỉ cancel dependent stage | Không bảo đảm hủy upstream exchange | Giữ future trả trực tiếp từ `sendAsync` nếu cần yêu cầu cancel |
-| Ngắt thread gọi `sendAsync` sau khi nó trả về | Không điều khiển chính xác I/O nền | Quản lý future/cancel token/body |
-| Nuốt `InterruptedException` | Ứng dụng không phản hồi với shutdown | Truyền tiếp hoặc restore interrupt |
-| Xem `join()` như `get()` có checked interrupt | Cơ chế chờ khác nhau | Chọn API chờ theo yêu cầu interruption |
-| Cancel sau khi nhận `InputStream` rồi bỏ quên body | Future đã hoàn thành nhưng stream vẫn mở | Đọc đến EOF hoặc đóng body stream |
-| Hủy custom subscription rồi đợi terminal bắt buộc | `cancel` không bảo đảm `onComplete`/`onError` | Quản lý trạng thái hủy và cleanup độc lập |
-| Coi HTTP 500 là `onError` của Flow | HTTP status có thể có body hoàn chỉnh | Kiểm tra status và body riêng |
-| Retry POST sau timeout không dùng idempotency | Có thể ghi dữ liệu trùng | Dùng server deduplication/operation ID |
-| Block lâu trong callback async | Tăng độ trễ và làm nghẽn executor | Tách xử lý nặng, giới hạn queue/concurrency |
-| Dùng `client.close()` trong Java 11 | API không tồn tại | Java 11 quản lý client theo app; JDK 21+ mới có close |
-| Xem `shutdownNow()` là bảo đảm tuyệt đối | Vẫn có tác vụ/bộ nhớ/tài nguyên chưa giải phóng | Best effort + timeout + monitoring |
+| Calling `future.cancel(true)` and assuming the request was never sent | Server may already have processed it | Treat cancellation as local result state; use idempotency/status lookup |
+| Assuming Java 11 `cancel` guarantees aborting I/O | Java 11 Javadoc makes no such guarantee | Design version-aware logic; measure transport separately |
+| Assuming JDK 21 behavior on `--release 11` | Wrong contract or fails to compile | Read Java SE 11 APIs and document newer behavior separately |
+| Using `future.orTimeout` as a socket-closing API | Future can time out while I/O keeps running | Separate result timeout from transport cleanup |
+| Letting `get(timeout)` expire and forgetting the root future | Request can keep running | Keep exchange reference and apply post-timeout policy |
+| Cancelling only a dependent stage | Does not guarantee cancelling upstream exchange | Keep the future directly returned by `sendAsync` when requesting cancellation |
+| Interrupting the thread that called `sendAsync` after it returned | Does not reliably control background I/O | Manage future/cancel token/body |
+| Swallowing `InterruptedException` | Application fails to respond to shutdown | Propagate or restore interrupt flag |
+| Treating `join()` like `get()` with checked interrupts | Waiting mechanics differ | Pick the wait API matching interruption requirements |
+| Cancelling after receiving `InputStream` and abandoning the body | Future is complete while stream remains open | Read to EOF or close body stream |
+| Cancelling a custom subscription and expecting mandatory terminal signals | `cancel` does not guarantee `onComplete`/`onError` | Manage cancellation state and cleanup independently |
+| Treating HTTP 500 as a Flow `onError` | HTTP status may carry a complete body | Inspect status and body separately |
+| Retrying POST after timeout without idempotency | Risks duplicate writes | Use server deduplication/operation IDs |
+| Blocking for long in async callbacks | Increases latency and stalls executors | Offload heavy work, bound queues/concurrency |
+| Calling `client.close()` in Java 11 | API does not exist | Manage client at app level in Java 11; JDK 21+ adds close |
+| Treating `shutdownNow()` as an absolute guarantee | Tasks/memory/resources may still linger | Best effort + timeout + monitoring |
 
-## 14. Checklist triển khai và kiểm thử
+## 14. Implementation and Testing Checklist
 
-Trước khi đưa một luồng HTTP bất đồng bộ vào production, trả lời:
+Before deploying an asynchronous HTTP flow to production, verify:
 
-1. **Phiên bản JDK** đang biên dịch và chạy là gì? Cancellation docs có nêu nỗ lực hủy transport không?
-2. **Future gốc** từ `sendAsync` có được giữ lại để yêu cầu hủy đúng exchange không?
-3. **Thời hạn** connect, request, wait và business deadline được phân biệt chưa?
-4. **Interruption** ở đường đồng bộ có được truyền hoặc restore thay vì nuốt?
-5. **BodyHandler** trả `String`, `InputStream`, `Stream<String>` hay `Publisher`? Ai quản lý việc đọc/đóng/cancel?
-6. **Side effect** trên server có thể đã xảy ra sau khi caller cancel không? Có operation ID/idempotency?
-7. **Callback async** có block lâu hoặc tích lũy nhiều dữ liệu trong memory không?
-8. **Concurrent requests** và queue có bị giới hạn để tránh dồn tài nguyên khi upstream chậm?
-9. **Transport cancellation** có được quan sát thực qua server log, connection metrics và end-to-end test theo HTTP/1.1 và HTTP/2?
-10. **Shutdown** có ngừng nhận việc, xử lý các in-flight request, body stream và executor đúng ownership không?
+1. **JDK version** used for compiling and running? Do cancellation docs describe transport cancellation attempts?
+2. Is the **root future** from `sendAsync` retained so cancellation targets the right exchange?
+3. Are connect, request, wait, and business **deadlines** clearly separated?
+4. Is **interruption** on synchronous paths propagated or restored rather than swallowed?
+5. Does `BodyHandler` return `String`, `InputStream`, `Stream<String>`, or `Publisher`? Who owns reading/closing/cancelling?
+6. Could **side effects** on the server have occurred after caller cancellation? Are operation IDs/idempotency in place?
+7. Do **async callbacks** block for long or buffer excessive memory?
+8. Are **concurrent requests** and queues bounded to prevent resource pileup when upstream is slow?
+9. Is **transport cancellation** actually observed via server logs, connection metrics, and end-to-end tests on HTTP/1.1 and HTTP/2?
+10. Does **shutdown** stop new work and handle in-flight requests, body streams, and executors per ownership?
 
-Kịch bản nên thử: cancel trước khi gửi, trong lúc gửi body, sau headers nhưng chưa đọc body, trong lúc nhận body lớn, sau khi future hoàn tất, request timeout, thread interrupt khi `send`, mất kết nối đúng lúc server commit, response HTTP 4xx/5xx, và nhiều request cùng lúc. Cần kiểm tra kết quả nghiệp vụ **trên server**, không chỉ `future.isCancelled()`.
+Scenarios to test: cancel before sending, while sending request body, after headers before reading body, while receiving a large body, after future completion, request timeout, thread interrupt during `send`, connection drop right as the server commits, HTTP 4xx/5xx responses, and concurrent requests. Verify business state **on the server**, not merely `future.isCancelled()`.
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-**Bài 1.** Java 11 gọi `future.cancel(true)` và `future.isCancelled() == true`. Có chắc server không nhận request?
+**Exercise 1.** In Java 11, `future.cancel(true)` is called and `future.isCancelled() == true`. Is it certain the server did not receive the request?
 
-**Đáp án:** Không. Đó là trạng thái future. Javadoc `java.net.http` Java 11 không bảo đảm cancellation sẽ ngắt underlying operation; server có thể đã nhận hoặc xử lý request.
+**Answer:** No. That is only the future's state. The Java 11 `java.net.http` Javadoc does not guarantee cancellation interrupts the underlying operation; the server may have received or processed the request.
 
-**Bài 2.** `future.get(2, TimeUnit.SECONDS)` ném `TimeoutException`. Future có tự cancel không?
+**Exercise 2.** `future.get(2, TimeUnit.SECONDS)` throws `TimeoutException`. Is the future automatically cancelled?
 
-**Đáp án:** Không. Đây là timeout của người chờ `get`. Future gốc có thể vẫn chưa hoàn tất và transport có thể vẫn chạy.
+**Answer:** No. That is the `get` waiter's timeout. The original future may remain incomplete and transport may still be running.
 
-**Bài 3.** `future.orTimeout(2, TimeUnit.SECONDS)` trả về một future khác hẳn, để future gốc chạy bình thường?
+**Exercise 3.** Does `future.orTimeout(2, TimeUnit.SECONDS)` return a completely separate future while leaving the original running normally?
 
-**Đáp án:** Không. `orTimeout` trả về **chính future đó**, có thể hoàn thành đặc biệt nếu deadline tới trước. Đây vẫn không phải bảo đảm hủy I/O trên Java 11.
+**Answer:** No. `orTimeout` returns **that exact future**, which completes exceptionally if the deadline arrives first. On Java 11 this still does not guarantee cancelling I/O.
 
-**Bài 4.** Future `sendAsync(..., ofInputStream())` đã hoàn tất, nhưng ứng dụng chưa đọc body stream. Gọi `future.cancel(true)` có đủ không?
+**Exercise 4.** A `sendAsync(..., ofInputStream())` future completed, yet the application has not read the body stream. Is calling `future.cancel(true)` enough?
 
-**Đáp án:** Không. Future có thể đã hoàn thành, nên `cancel` không giải quyết body đang mở. Phải đọc hoặc đóng `InputStream`, và quản lý stream theo hợp đồng response.
+**Answer:** No. The future may already be complete, so `cancel` will not clean up the open body. You must read or close the `InputStream`, and manage the stream per response contract.
 
-**Bài 5.** Tại sao restore interrupt trong `catch (InterruptedException ex)` có ý nghĩa?
+**Exercise 5.** Why is restoring the interrupt in `catch (InterruptedException ex)` important?
 
-**Đáp án:** Các thao tác chờ có thể xóa cờ interrupt khi ném exception. Restore giúp các tầng điều phối phía trên biết thread được yêu cầu dừng nếu exception không tự được xử lý theo chính sách dừng.
+**Answer:** Waiting operations typically clear the interrupt flag when throwing. Restoring it lets upper orchestration layers observe the stop signal when the exception is not directly handled via termination.
 
-**Bài 6.** JDK mới mô tả HTTP/2 stream reset khi cancel. Có suy ra server chưa chạy nghiệp vụ không?
+**Exercise 6.** Newer JDKs describe resetting an HTTP/2 stream on cancel. Can you infer the server never ran the business logic?
 
-**Đáp án:** Không. Reset transport có thể đến sau khi request đã được xử lý. Cancellation không phải rollback.
+**Answer:** No. The transport reset may arrive after the request was already processed. Cancellation is not rollback.
 
-**Bài 7.** Một POST được retry sau timeout với cùng body nhưng server không hỗ trợ idempotency. Có an toàn không?
+**Exercise 7.** A POST is retried after timeout with the same body, but the server does not support idempotency. Is that safe?
 
-**Đáp án:** Chưa chắc. Server có thể xử lý cả hai attempt. Cần chính sách nghiệp vụ, idempotency hoặc tra cứu trạng thái giao dịch, không dựa vào HTTP cancellation.
+**Answer:** Not necessarily. The server may process both attempts. You need business policies, idempotency, or transaction status lookup rather than relying on HTTP cancellation.
 
-## 16. Tóm tắt và tài liệu chính thức
+## 16. Summary and Official Documentation
 
-- Trên **Java 11**, future cancellation **không có bảo đảm** dừng HTTP transport; hủy kết quả cục bộ khác với hủy network và hoàn tác nghiệp vụ.
-- `Thread.interrupt` ảnh hưởng thread đang chờ; `send` có thể ném `InterruptedException`, nhưng server có thể đã nhận request. Với `get(timeout)`, timeout chờ không tự hủy future.
-- `CompletableFuture.orTimeout` kết thúc **chính future đó** nếu quá hạn, **không** được dùng làm bằng chứng underlying I/O đã ngừng.
-- Trên các **JDK mới**, default `HttpClient` có hành vi **best effort** khi cancel HTTP exchange: HTTP/1.1 có thể đóng connection, HTTP/2 có thể reset stream; không bảo đảm thời điểm và không tự rollback server.
-- Nếu body streaming đã được trao cho caller, xử lý/đóng `InputStream` hoặc cancel subscription; không dùng future state để suy đoán body đã tải xong.
-- Muốn khả năng phản hồi tốt phải kết hợp deadlines, resource cleanup, giới hạn concurrency, quản lý interrupt, idempotency, observability và shutdown đúng JDK.
+- On **Java 11**, future cancellation **carries no guarantee** of stopping HTTP transport; cancelling local results differs from cancelling network activity and undoing business effects.
+- `Thread.interrupt` affects waiting threads; `send` can throw `InterruptedException`, yet the server may have received the request. With `get(timeout)`, wait timeouts do not automatically cancel the future.
+- `CompletableFuture.orTimeout` completes **that exact future** on expiration, and **must not** be used as evidence that underlying I/O stopped.
+- On **newer JDKs**, default `HttpClient` makes a **best-effort** attempt to cancel HTTP exchanges: HTTP/1.1 may close connections, HTTP/2 may reset streams; timing is unguaranteed and server rollback never happens automatically.
+- Once a streaming body is handed to the caller, process/close `InputStream` or cancel the subscription; never use future state to guess whether the body finished downloading.
+- High responsiveness requires combining deadlines, resource cleanup, concurrency limits, interrupt management, idempotency, observability, and JDK-appropriate shutdown.
 
-**Nguồn API Oracle/Java SE còn áp dụng:**
+**Still-applicable Oracle/Java SE sources:**
 
-- [`java.net.http` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/package-summary.html) — nêu rõ `cancel` của returned future có thể không interrupt underlying operation.
+- [`java.net.http` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/package-summary.html) — explicitly notes `cancel` on returned futures may not interrupt the underlying operation.
 - [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `send`, `sendAsync`, request/response lifecycle.
 - [`CompletableFuture` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — `cancel`, `get`, `join`, `orTimeout`, `completeOnTimeout`.
 - [`HttpRequest.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — request timeout.
-- [`HttpClient` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) — JDK mới mô tả nỗ lực hủy HTTP exchange.
-- [`HttpClient` — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html) — `cancel(true)`, interruption và API lifecycle thêm từ JDK 21.
-- [`HttpClient` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html) — đối chiếu API trên JDK hiện đại.
+- [`HttpClient` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) — newer JDK describing attempts to cancel HTTP exchanges.
+- [`HttpClient` — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html) — `cancel(true)`, interruption, and lifecycle APIs added in JDK 21.
+- [`HttpClient` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html) — reference for APIs on modern JDKs.

@@ -1,29 +1,29 @@
-# Padding, offset và alignment khi ánh xạ cấu trúc C sang Java
+# Padding, Offset, and Alignment When Mapping C Structs to Java
 
-## Bộ nhớ ngoại lai trong Java hiện đại
+## Foreign Memory in Modern Java
 
-Foreign Function & Memory (FFM) API cho phép Java mô tả và truy cập vùng nhớ bên ngoài heap, đồng thời liên kết với hàm native. API này được hoàn thiện trong JDK 22 theo JEP 454 và tiếp tục là API chính thức trong các JDK hiện hành. Các ví dụ dưới đây dùng `java.lang.foreign` với `MemoryLayout`, `MemorySegment`, `Arena` và `Linker`; không cần bật preview trên JDK 22 trở lên.
+The Foreign Function & Memory (FFM) API lets Java describe and access off-heap memory as well as link with native functions. This API was finalized in JDK 22 under JEP 454 and continues as an official API in current JDKs. The examples below use `java.lang.foreign` with `MemoryLayout`, `MemorySegment`, `Arena`, and `Linker`; no preview flag is needed on JDK 22 or later.
 
-Khi Java đọc hoặc ghi một cấu trúc C (`struct`), hai phía phải hiểu vùng nhớ theo cùng một cách. C compiler quyết định kích thước, căn chỉnh và vị trí của từng trường theo ABI (Application Binary Interface), kiến trúc, hệ điều hành và các tùy chọn biên dịch. Java phải mô tả chính xác bố cục đó bằng `MemoryLayout`. Nếu offset hoặc kích thước sai, Java có thể đọc nhầm trường, ghi đè dữ liệu bên cạnh hoặc truyền cấu trúc sai cho hàm native.
+When Java reads or writes a C structure (`struct`), both sides must interpret memory in the same way. The C compiler determines the size, alignment, and position of each field according to the ABI (Application Binary Interface), architecture, operating system, and compiler options. Java must describe that exact layout using `MemoryLayout`. If an offset or size is wrong, Java might read the wrong field, overwrite adjacent data, or pass a malformed structure to a native function.
 
-## 1. Kích thước, offset, alignment và padding
+## 1. Size, Offset, Alignment, and Padding
 
-Bốn khái niệm này mô tả những khía cạnh khác nhau của bố cục bộ nhớ:
+These four concepts describe different aspects of memory layout:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Kích thước (`byteSize`) | Số byte mà một trường hoặc toàn bộ cấu trúc chiếm. |
-| Offset (`byteOffset`) | Số byte tính từ đầu cấu trúc đến vị trí bắt đầu của một trường. |
-| Alignment (`byteAlignment`) | Yêu cầu địa chỉ bắt đầu phải là bội số của một số byte nhất định. Ví dụ alignment 4 nghĩa là địa chỉ phải chia hết cho 4. |
-| Padding | Các byte đệm compiler đặt giữa các trường hoặc ở cuối cấu trúc để đáp ứng alignment và kích thước cấu trúc. |
+| Size (`byteSize`) | The number of bytes occupied by a field or an entire structure. |
+| Offset (`byteOffset`) | The number of bytes from the start of the structure to the starting position of a field. |
+| Alignment (`byteAlignment`) | The requirement that a starting address be a multiple of a specific number of bytes. For example, alignment 4 means the address must be divisible by 4. |
+| Padding | Cushion bytes placed by the compiler between fields or at the end of a structure to satisfy alignment and structure size requirements. |
 
-Giả sử một ABI phổ biến có các đặc điểm sau:
+Suppose a common ABI has the following characteristics:
 
-- `char`: kích thước 1 byte, alignment 1.
-- `int`: kích thước 4 byte, alignment 4.
-- `short`: kích thước 2 byte, alignment 2.
+- `char`: size 1 byte, alignment 1.
+- `int`: size 4 bytes, alignment 4.
+- `short`: size 2 bytes, alignment 2.
 
-Với cấu trúc C:
+Given the C structure:
 
 ```c
 struct Record {
@@ -33,27 +33,27 @@ struct Record {
 };
 ```
 
-Compiler thường đặt các trường như sau:
+The compiler typically places the fields as follows:
 
-| Thành phần | Offset | Kích thước | Lý do |
+| Component | Offset | Size | Reason |
 | --- | ---: | ---: | --- |
-| `kind` | 0 | 1 | Trường đầu tiên bắt đầu tại byte 0. |
-| Padding | 1 | 3 | Đưa `id` đến offset 4, là bội số của 4. |
-| `id` | 4 | 4 | Bắt đầu tại địa chỉ căn chỉnh 4 byte. |
-| `score` | 8 | 2 | Offset 8 đáp ứng alignment 2. |
-| Padding cuối | 10 | 2 | Đưa kích thước cấu trúc lên 12, là bội số của alignment cấu trúc 4. |
+| `kind` | 0 | 1 | The first field starts at byte 0. |
+| Padding | 1 | 3 | Advances `id` to offset 4, a multiple of 4. |
+| `id` | 4 | 4 | Starts at a 4-byte aligned address. |
+| `score` | 8 | 2 | Offset 8 satisfies alignment 2. |
+| Trailing padding | 10 | 2 | Brings structure size to 12, a multiple of the struct alignment of 4. |
 
-Do đó, trong ví dụ ABI này, `sizeof(struct Record)` là 12 byte và alignment của cấu trúc là 4 byte. Padding cuối cũng quan trọng như padding giữa các trường: khi tạo mảng `struct Record`, phần tử tiếp theo bắt đầu sau toàn bộ 12 byte của phần tử hiện tại.
+Thus, in this ABI example, `sizeof(struct Record)` is 12 bytes and the struct's alignment is 4 bytes. Trailing padding is just as important as padding between fields: when creating an array of `struct Record`, the next element starts after all 12 bytes of the current element.
 
-Các con số trên chỉ minh họa một ABI thông dụng. Ngôn ngữ C không bảo đảm mọi nền tảng đều có kích thước và alignment như vậy; compiler còn có thể thay đổi bố cục theo tùy chọn đóng gói hoặc căn chỉnh đặc biệt.
+These numbers only illustrate one common ABI. The C language does not guarantee the same sizes and alignments on every platform; compilers can also alter layouts under special packing or alignment options.
 
-## 2. Mô tả struct bằng MemoryLayout
+## 2. Describing a Struct with MemoryLayout
 
-`MemoryLayout.structLayout(...)` tạo một `StructLayout`, trong đó các thành phần được đặt nối tiếp theo thứ tự khai báo. Factory này **không tự chèn padding** để căn chỉnh thành phần tiếp theo. Nếu offset hiện tại không đáp ứng alignment của thành phần kế tiếp, việc tạo layout có thể thất bại. Muốn mô tả đúng C struct, hãy chèn `MemoryLayout.paddingLayout(byteSize)` tại những vị trí cần đệm.
+`MemoryLayout.structLayout(...)` creates a `StructLayout` in which components are placed consecutively in declaration order. This factory **does not automatically insert padding** to align the next component. If the current offset does not satisfy the next component's alignment, layout creation can fail. To accurately describe a C struct, insert `MemoryLayout.paddingLayout(byteSize)` where padding is needed.
 
-`PaddingLayout` có alignment tự nhiên bằng 1. Nó chiếm đúng số byte đã khai báo nhưng không làm tăng alignment của struct. Alignment của một group layout thông thường là alignment lớn nhất trong các thành phần của nó.
+`PaddingLayout` has a natural alignment of 1. It occupies the exact declared number of bytes without increasing the struct's alignment. The alignment of a typical group layout is the largest alignment among its components.
 
-Layout tường minh cho ví dụ `Record` ở trên:
+Explicit layout for the `Record` example above:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -77,13 +77,13 @@ long scoreOffset = RECORD_LAYOUT.byteOffset(groupElement("score"));
 // size = 12, alignment = 4, idOffset = 4, scoreOffset = 8
 ```
 
-Các layout `JAVA_BYTE`, `JAVA_INT` và `JAVA_SHORT` phù hợp với ví dụ ABI đã nêu. Khi ánh xạ chương trình C thực tế trên nhiều nền tảng, hãy lấy layout kiểu C từ native linker thay vì giả định các kiểu C luôn có cùng kích thước với kiểu Java cùng tên.
+The `JAVA_BYTE`, `JAVA_INT`, and `JAVA_SHORT` layouts fit the stated ABI example. When mapping real C programs across multiple platforms, retrieve C type layouts from the native linker instead of assuming C types always have the same size as similarly named Java types.
 
-## 3. Dùng canonical layouts của native linker
+## 3. Using Canonical Layouts from the Native Linker
 
-`Linker.nativeLinker().canonicalLayouts()` trả về ánh xạ từ tên kiểu dữ liệu của ABI native hiện tại sang layout tương ứng. Native linker bảo đảm cung cấp layout cho các kiểu C cơ bản như `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `size_t`, `wchar_t` và `void*`.
+`Linker.nativeLinker().canonicalLayouts()` returns a mapping from data type names of the current native ABI to their corresponding layouts. The native linker guarantees layouts for fundamental C types such as `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `size_t`, `wchar_t`, and `void*`.
 
-Điều này đặc biệt quan trọng với `long` và `size_t`. Chẳng hạn, C `long` có thể có kích thước 8 byte trên Linux/x64 nhưng 4 byte trên Windows/x64; `size_t` cũng phụ thuộc mô hình dữ liệu 32-bit hay 64-bit. Dùng `ValueLayout.JAVA_LONG` cho C `long` ở mọi nền tảng sẽ không chính xác.
+This is especially important for `long` and `size_t`. For instance, C `long` can be 8 bytes on Linux/x64 but 4 bytes on Windows/x64; `size_t` also depends on a 32-bit or 64-bit data model. Using `ValueLayout.JAVA_LONG` for C `long` on every platform is inaccurate.
 
 ```java
 import java.lang.foreign.Linker;
@@ -100,19 +100,19 @@ MemoryLayout C_LONG = C_TYPES.get("long");
 MemoryLayout C_SIZE_T = C_TYPES.get("size_t");
 ```
 
-Các layout trong map mang theo kích thước, alignment và đặc tính phù hợp với ABI đang chạy. Map này không phải một bảng ánh xạ cố định cho mọi hệ điều hành; nó mô tả native platform mà JVM hiện tại đang sử dụng.
+The layouts in the map carry sizes, alignments, and properties appropriate for the running ABI. This map is not a fixed lookup table for every operating system; it describes the native platform currently used by the JVM.
 
-## 4. Tính padding theo alignment của từng trường
+## 4. Computing Padding from Each Field's Alignment
 
-Với một struct thông thường không dùng thuộc tính đóng gói hoặc căn chỉnh đặc biệt, có thể tính padding trước mỗi trường theo công thức:
+For a regular struct without special packing or alignment attributes, padding before each field can be calculated using the formula:
 
 \[
 padding = (alignment - (offset \bmod alignment)) \bmod alignment
 \]
 
-Sau khi chèn padding, trường bắt đầu tại offset là bội số của alignment yêu cầu. Khi đã thêm tất cả trường, tính padding cuối để tổng kích thước là bội số của alignment của struct.
+After inserting padding, the field begins at an offset that is a multiple of the required alignment. Once all fields have been added, calculate trailing padding so that the total size is a multiple of the struct's alignment.
 
-Ví dụ helper sau dựng layout `Record` từ các canonical layout của ABI. Helper giả định alignment của struct bằng alignment lớn nhất trong các trường, đúng với struct thông thường không bị thay đổi bằng thuộc tính compiler riêng:
+The helper example below builds the `Record` layout from the ABI's canonical layouts. The helper assumes the struct's alignment equals the largest alignment among its fields, which holds for ordinary structs not modified by compiler-specific attributes:
 
 ```java
 import java.lang.foreign.Linker;
@@ -168,13 +168,13 @@ static MemoryLayout recordLayout() {
 }
 ```
 
-Helper này tránh hardcode các số padding của ví dụ. Với struct có `_Alignas`, `#pragma pack`, `__attribute__((packed))` hoặc quy tắc ABI đặc biệt, cần điều chỉnh alignment và cách tính theo đúng compiler đã tạo thư viện native.
+This helper avoids hardcoding the example's padding numbers. For structs with `_Alignas`, `#pragma pack`, `__attribute__((packed))`, or special ABI rules, adjust the alignment and calculation to match the exact compiler that built the native library.
 
-## 5. Đọc và ghi trường bằng offset
+## 5. Reading and Writing Fields by Offset
 
-Sau khi có layout đúng, `byteOffset(PathElement...)` tính vị trí trường theo đường dẫn layout. Với trường trực tiếp của struct, dùng `PathElement.groupElement("tên_trường")`. Với trường lồng nhau, nối nhiều path element; với phần tử mảng có chỉ số cố định, thêm `PathElement.sequenceElement(index)`.
+Once you have the right layout, `byteOffset(PathElement...)` computes a field's position via a layout path. For direct struct fields, use `PathElement.groupElement("field_name")`. For nested fields, chain multiple path elements; for array elements at a fixed index, add `PathElement.sequenceElement(index)`.
 
-Ví dụ sau cấp phát một vùng nhớ theo layout rồi đọc và ghi từng trường. Các kiểu truy cập lấy từ canonical layout để giữ đúng kích thước và alignment của ABI hiện tại:
+The following example allocates memory according to the layout and then reads and writes each field. Access types are retrieved from canonical layouts to preserve the exact size and alignment of the current ABI:
 
 ```java
 import java.lang.foreign.Arena;
@@ -192,7 +192,7 @@ ValueLayout.OfByte C_CHAR = (ValueLayout.OfByte) c.get("char");
 ValueLayout.OfInt C_INT = (ValueLayout.OfInt) c.get("int");
 ValueLayout.OfShort C_SHORT = (ValueLayout.OfShort) c.get("short");
 
-MemoryLayout recordLayout = recordLayout(); // layout được tạo ở ví dụ trước
+MemoryLayout recordLayout = recordLayout(); // layout created in the previous example
 
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment record = arena.allocate(recordLayout);
@@ -211,11 +211,11 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`Arena.allocate(recordLayout)` cấp phát vùng nhớ có kích thước và alignment theo layout. Các thao tác `MemorySegment.get` và `set` vẫn kiểm tra giới hạn vùng nhớ và alignment của kiểu truy cập. Vì vậy, một offset tính sai hoặc một layout không phản ánh đúng cấu trúc native có thể gây lỗi truy cập hoặc làm sai dữ liệu.
+`Arena.allocate(recordLayout)` allocates memory with the size and alignment specified by the layout. `MemorySegment.get` and `set` operations still check memory bounds and the alignment of the access type. Consequently, an incorrectly computed offset or a layout that does not reflect the real native structure can cause access errors or corrupt data.
 
-### Trường lồng nhau và mảng
+### Nested Fields and Arrays
 
-Layout path có thể đi qua nhiều cấp. Ví dụ, nếu `header` là một struct con và `items` là một sequence, có thể tính offset của một trường lồng nhau như sau:
+A layout path can traverse multiple levels. For example, if `header` is a sub-struct and `items` is a sequence, you can compute the offset of a nested field as follows:
 
 ```java
 long headerCodeOffset = OUTER_LAYOUT.byteOffset(
@@ -230,13 +230,13 @@ long thirdItemValueOffset = OUTER_LAYOUT.byteOffset(
 );
 ```
 
-Kích thước của layout phần tử quyết định bước nhảy giữa các phần tử trong sequence. Khi sequence chứa struct, kích thước struct phải bao gồm cả padding cuối; nếu thiếu tail padding, offset của phần tử thứ hai trở đi sẽ sai.
+The size of the element layout determines the stride between elements in the sequence. When a sequence contains structs, the struct size must include trailing padding; if tail padding is missing, offsets from the second element onward will be wrong.
 
-## 6. Alignment đặc biệt và packed struct
+## 6. Special Alignment and Packed Structs
 
-Một số chương trình C dùng quy tắc căn chỉnh khác struct thông thường. Ví dụ, compiler có thể hỗ trợ `#pragma pack` hoặc `__attribute__((packed))` để giảm padding. Đây là chỉ thị phụ thuộc compiler/ABI; layout Java phải mô phỏng đúng kết quả thực tế của compiler.
+Some C programs use alignment rules different from ordinary structs. For example, compilers may support `#pragma pack` or `__attribute__((packed))` to reduce padding. These are compiler/ABI-dependent directives; the Java layout must replicate the compiler's actual output.
 
-`withByteAlignment(long)` tạo layout có alignment constraint khác. Giá trị alignment phải là lũy thừa của 2. Với một struct packed dùng alignment 1 cho trường `int`, ý tưởng mô tả có thể như sau:
+`withByteAlignment(long)` creates a layout with a different alignment constraint. The alignment value must be a power of 2. For a packed struct using alignment 1 for an `int` field, the representation idea looks like:
 
 ```java
 MemoryLayout packedInt = C_INT.withByteAlignment(1).withName("id");
@@ -247,13 +247,13 @@ MemoryLayout packedRecord = MemoryLayout.structLayout(
 );
 ```
 
-Khi đó trường `id` có thể bắt đầu ngay sau `kind`, không cần padding để căn chỉnh 4 byte. Chỉ dùng cách này nếu struct native thực sự được biên dịch với quy tắc packed tương ứng. Một số native linker có thể từ chối packed struct khi layout được dùng trong function descriptor; khả năng hỗ trợ phụ thuộc linker và ABI.
+Then the `id` field can start immediately after `kind`, without padding for 4-byte alignment. Only use this approach if the native struct is genuinely compiled with the corresponding packed rules. Some native linkers may reject packed structs when the layout is used in a function descriptor; support depends on the linker and ABI.
 
-Với cấu trúc được căn chỉnh lớn hơn alignment tự nhiên của các trường, có thể đặt alignment cho layout nhóm bằng `withByteAlignment(...)` và bổ sung padding cuối để kích thước đáp ứng yêu cầu ABI. Không nên tự đặt alignment theo suy đoán; hãy xác minh bằng compiler C.
+For structures aligned larger than the natural alignment of their fields, you can set alignment on the group layout with `withByteAlignment(...)` and add trailing padding so the size meets ABI requirements. Do not guess alignment; verify it with the C compiler.
 
-## 7. Xác minh layout với compiler C
+## 7. Verifying Layouts with the C Compiler
 
-Trước khi dùng layout Java để trao đổi dữ liệu với thư viện native, hãy xác minh kích thước, alignment và offset bằng chính compiler cùng tùy chọn đã dùng để biên dịch thư viện. Trong C11, có thể dùng `sizeof`, `_Alignof` và `offsetof`:
+Before using a Java layout to exchange data with a native library, verify size, alignment, and offsets using the exact compiler and flags used to compile the library. In C11, you can use `sizeof`, `_Alignof`, and `offsetof`:
 
 ```c
 #include <stddef.h>
@@ -274,25 +274,25 @@ int main(void) {
 }
 ```
 
-Đối chiếu các giá trị này với `recordLayout.byteSize()`, `recordLayout.byteAlignment()` và các kết quả `byteOffset(...)` ở Java. Nếu thư viện được biên dịch bằng cờ như `-fpack-struct`, `#pragma pack` hoặc tùy chọn ABI khác, chương trình kiểm tra phải dùng cùng cấu hình.
+Compare these values against `recordLayout.byteSize()`, `recordLayout.byteAlignment()`, and the `byteOffset(...)` results in Java. If the library was compiled with flags like `-fpack-struct`, `#pragma pack`, or other ABI options, the verification program must use the exact same configuration.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Cho rằng `structLayout` tự chèn padding:** các thành phần được đặt nối tiếp; phải mô tả padding cần thiết một cách tường minh.
-- **Bỏ qua padding cuối:** kích thước struct và stride của mảng struct sẽ không còn khớp với `sizeof` phía C.
-- **Dùng offset hardcode cho mọi nền tảng:** kích thước và alignment của kiểu C có thể thay đổi theo ABI. Lấy kiểu cơ bản từ `canonicalLayouts()` rồi tính offset từ layout.
-- **Dùng kiểu Java cùng tên để thay thế kiểu C:** C `long` không phải lúc nào cũng có cùng kích thước với Java `long`; `size_t` cũng phụ thuộc mô hình dữ liệu.
-- **Giảm alignment để tránh lỗi tạo layout:** chỉ làm vậy khi native struct thật sự được đóng gói hoặc ABI yêu cầu alignment yếu hơn.
-- **Xem byte padding là dữ liệu:** padding phục vụ bố cục, không phải trường có ý nghĩa. Giá trị của các byte này có thể không được khởi tạo; không dùng chúng làm dữ liệu nghiệp vụ hoặc định dạng truyền mạng.
-- **Bỏ qua byte order:** alignment và padding không quyết định thứ tự byte của số nguyên. Khi đọc định dạng nhị phân hoặc giao thức mạng, phải theo byte order được đặc tả riêng, không mặc định nó giống bố cục native.
+- **Assuming `structLayout` inserts padding automatically:** components are placed consecutively; required padding must be declared explicitly.
+- **Omitting trailing padding:** the struct size and the stride of struct arrays will no longer match `sizeof` on the C side.
+- **Hardcoding offsets for all platforms:** C type sizes and alignments can change across ABIs. Obtain basic types from `canonicalLayouts()` and compute offsets from the layout.
+- **Substituting Java types of the same name for C types:** C `long` does not always have the same size as Java `long`; `size_t` also depends on the data model.
+- **Lowering alignment to avoid layout creation errors:** only do this when the native struct is genuinely packed or the ABI requires weaker alignment.
+- **Treating padding bytes as data:** padding serves layout purposes, not meaningful fields. The values of these bytes may be uninitialized; do not use them as business data or wire format fields.
+- **Ignoring byte order:** alignment and padding do not determine the byte order of integers. When reading binary formats or network protocols, follow the explicitly specified byte order rather than assuming it matches the native layout.
 
-`structLayout` mô tả các trường nối tiếp của C struct. Với C `union`, các thành phần dùng chung offset bắt đầu; cần dùng `MemoryLayout.unionLayout(...)` thay vì `structLayout(...)`.
+`structLayout` describes sequential fields of a C struct. For a C `union`, members share the same starting offset; use `MemoryLayout.unionLayout(...)` instead of `structLayout(...)`.
 
-## Kết luận
+## Conclusion
 
-Để ánh xạ C struct chính xác, trước hết xác định ABI và layout của từng kiểu C. Sau đó tính padding trước mỗi trường, offset của trường, alignment của struct và padding cuối; mô tả các thành phần đó bằng `structLayout` và `paddingLayout`. Dùng `byteOffset` để truy cập trường theo tên, dùng canonical layouts để thích ứng với nền tảng và xác minh kết quả bằng `sizeof`, `_Alignof` cùng `offsetof` từ compiler C.
+To map a C struct accurately, first determine the ABI and the layout of each C type. Then compute the padding before each field, field offsets, struct alignment, and trailing padding; describe those components using `structLayout` and `paddingLayout`. Use `byteOffset` to access fields by name, use canonical layouts to adapt to the platform, and verify results using `sizeof`, `_Alignof`, and `offsetof` from the C compiler.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [MemoryLayout — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/MemoryLayout.html)

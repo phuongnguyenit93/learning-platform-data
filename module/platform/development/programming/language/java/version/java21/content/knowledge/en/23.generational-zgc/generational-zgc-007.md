@@ -1,14 +1,14 @@
-# Đánh giá pause time, allocation stall, CPU và throughput
+# Evaluating Pause Time, Allocation Stalls, CPU, and Throughput
 
-## Mục tiêu
+## Goal
 
-Generational ZGC được thiết kế để duy trì độ trễ thấp bằng cách thực hiện phần lớn công việc thu gom rác đồng thời với ứng dụng. Tuy nhiên, pause time ngắn không tự động chứng minh cấu hình GC phù hợp. Collector vẫn sử dụng CPU, cần đủ headroom trong heap và có thể làm thread ứng dụng chờ khi không cấp phát được bộ nhớ kịp thời.
+Generational ZGC is designed to maintain low latency by performing most garbage collection work concurrently with the application. However, short pause times do not automatically prove a GC configuration is suitable. The collector still consumes CPU, requires sufficient heap headroom, and can force application threads to wait when memory cannot be allocated promptly.
 
-Khi đánh giá Generational ZGC, cần xem đồng thời bốn nhóm chỉ số: **pause time**, **allocation stall**, **CPU** và **throughput**. Bài học này trình bày cách thu thập dữ liệu, cách đọc từng chỉ số, cách chạy benchmark có thể so sánh và cách nhận biết tình trạng GC đang ảnh hưởng đến ứng dụng.
+When evaluating Generational ZGC, four metric groups should be examined together: **pause time**, **allocation stalls**, **CPU**, and **throughput**. This lesson explains how to collect data, how to read each metric, how to run comparable benchmarks, and how to recognize when GC is impacting the application.
 
-## 1. Xác định đúng phiên bản và chế độ ZGC trước khi đo
+## 1. Verify Exact Version and ZGC Mode Before Measuring
 
-Generational ZGC được đưa vào JDK 21 dưới dạng tính năng experimental. Khi đánh giá đúng cấu hình Java 21, cần bật ZGC và generational mode bằng các cờ JVM tương ứng:
+Generational ZGC was introduced in JDK 21 as an experimental feature. When evaluating the exact Java 21 configuration, ZGC and generational mode must be enabled with the corresponding JVM flags:
 
 ```bash
 java \
@@ -18,46 +18,46 @@ java \
   -jar application.jar
 ```
 
-Các bản JDK mới hơn đã thay đổi trạng thái của generational mode: từ JDK 23, Generational ZGC trở thành chế độ mặc định của ZGC; JDK 24 loại bỏ chế độ non-generational. Vì vậy, không mang nguyên bộ cờ dành cho Java 21 sang một JDK mới hơn mà không kiểm tra tài liệu và danh sách option của đúng runtime.
+Newer JDKs have changed the status of generational mode: starting in JDK 23, Generational ZGC becomes ZGC's default mode; JDK 24 removes the non-generational mode. Therefore, do not carry the exact set of Java 21 flags to a newer JDK without checking the documentation and option list for that exact runtime.
 
-Trước khi thu thập số liệu, ghi lại ít nhất:
+Before collecting metrics, record at least:
 
-- Phiên bản và vendor của JDK (`java -version`).
-- Collector thực tế được bật và các JVM flags liên quan.
-- `-Xms`, `-Xmx`, giới hạn bộ nhớ container và CPU quota.
-- Số lượng instance, cấu hình ứng dụng và cấu hình dependency.
-- Phiên bản ứng dụng, workload và dữ liệu đầu vào của lần đo.
+- JDK version and vendor (`java -version`).
+- Actual collector enabled and related JVM flags.
+- `-Xms`, `-Xmx`, container memory limit, and CPU quota.
+- Instance count, application settings, and dependency settings.
+- Application version, workload, and input dataset of the run.
 
-Không thể so sánh hai lần chạy một cách đáng tin cậy nếu một lần vô tình chạy ZGC không generational hoặc dùng một JDK khác với cấu hình mặc định khác.
+Two runs cannot be reliably compared if one accidentally runs non-generational ZGC or uses a different JDK with different defaults.
 
-## 2. Bốn chỉ số phải đánh giá cùng nhau
+## 2. Four Metrics to Evaluate Together
 
-| Chỉ số | Câu hỏi cần trả lời | Dấu hiệu cần chú ý |
+| Metric | Question to answer | Signs to watch |
 |---|---|---|
-| Pause time | Ứng dụng bị dừng bởi các pha GC trong bao lâu? | p95/p99/max pause, tần suất pause và safepoint |
-| Allocation stall | Thread ứng dụng có phải chờ để được cấp phát bộ nhớ không? | Số lần stall, thời gian stall tổng và stall dài nhất |
-| CPU | Công việc GC đồng thời tiêu thụ bao nhiêu năng lực xử lý? | CPU toàn tiến trình, CPU GC, throttling và run queue |
-| Throughput | Ứng dụng hoàn thành được bao nhiêu công việc trong một đơn vị thời gian? | Request/second, operation/second và tỷ lệ lỗi |
+| Pause time | How long is the application stopped by GC phases? | p95/p99/max pause, pause frequency, and safepoints |
+| Allocation stalls | Do application threads have to wait to allocate memory? | Stall count, total stall duration, and longest stall |
+| CPU | How much processing capacity does concurrent GC work consume? | Process-wide CPU, GC CPU, throttling, and run queue |
+| Throughput | How much work does the application complete per unit of time? | Requests/second, operations/second, and error rate |
 
-Các chỉ số có quan hệ với nhau. Ví dụ, CPU thiếu headroom có thể làm các pha GC đồng thời tiến triển chậm hơn; heap có thể thiếu vùng trống để cấp phát và gây allocation stall. Một cấu hình có pause time rất thấp nhưng tiêu thụ nhiều CPU hoặc giảm throughput vẫn có thể không phù hợp với mục tiêu vận hành.
+These metrics are interrelated. For example, insufficient CPU headroom can slow down concurrent GC phases; the heap may lack free regions for allocation and trigger allocation stalls. A configuration with very low pause times that consumes excessive CPU or reduces throughput may still not fit operational goals.
 
-## 3. Đánh giá pause time
+## 3. Evaluating Pause Time
 
-Pause time là khoảng thời gian ứng dụng bị dừng trong các pha stop-the-world của GC. ZGC hướng đến pause rất ngắn, nhưng không có nghĩa mọi pause bằng 0 hoặc mọi request đều có latency thấp.
+Pause time is the duration the application is stopped during stop-the-world GC phases. ZGC aims for very short pauses, though that does not mean every pause is zero or every request has low latency.
 
-Khi phân tích pause time, cần xem:
+When analyzing pause times, inspect:
 
-- **p50:** mức pause điển hình.
-- **p95 và p99:** các pause dài hơn mà một phần workload gặp phải.
-- **Maximum:** pause dài nhất trong khoảng quan sát.
-- **Frequency:** số pause trong một đơn vị thời gian.
-- **Total pause time:** tổng thời gian ứng dụng bị dừng do các pause được ghi nhận.
+- **p50:** typical pause level.
+- **p95 and p99:** longer pauses experienced by part of the workload.
+- **Maximum:** longest pause within the observation window.
+- **Frequency:** number of pauses per unit of time.
+- **Total pause time:** cumulative time the application stopped due to recorded pauses.
 
-Không chỉ dùng giá trị trung bình. Một vài pause dài có thể ảnh hưởng mạnh đến tail latency dù average pause vẫn rất thấp.
+Do not rely solely on averages. A few long pauses can heavily impact tail latency even when the average pause stays very low.
 
-### Đọc pause trong GC log
+### Reading pauses in GC logs
 
-Có thể bật unified logging của JVM:
+You can enable JVM unified logging:
 
 ```bash
 java \
@@ -68,9 +68,9 @@ java \
   -jar application.jar
 ```
 
-GC log ghi lại chu kỳ thu gom, các pha GC và thông tin safepoint. Tên pha và mức chi tiết có thể thay đổi theo JDK update; hãy dùng log của chính runtime đang chạy thay vì phụ thuộc vào một chuỗi log cố định.
+GC logs record collection cycles, GC phases, and safepoint details. Phase names and detail levels may vary across JDK updates; use logs from the exact running runtime rather than depending on a single rigid log string.
 
-Để xem chi tiết hơn trong một lần điều tra, có thể tăng mức log:
+To see finer detail during an investigation, you can raise the log level:
 
 ```bash
 java \
@@ -81,110 +81,110 @@ java \
   -jar application.jar
 ```
 
-Mức debug tạo thêm dữ liệu và có thể tăng overhead ghi log. Chỉ bật khi cần chẩn đoán, sau đó quay về mức log phù hợp cho vận hành.
+Debug level generates more data and can increase logging overhead. Enable it only when diagnosing, then return to a log level suited for operations.
 
-### Phân biệt GC pause với request latency
+### Distinguishing GC pauses from request latency
 
-Pause time không phải tổng latency của request. Request còn có thể chờ network, database, lock, scheduler hoặc thread pool. Ngược lại, request có thể bị ảnh hưởng bởi một pause xảy ra ngay trước hoặc trong thời điểm xử lý dù bản thân pause rất ngắn.
+Pause time is not total request latency. Requests can also wait on network, database, locks, schedulers, or thread pools. Conversely, a request can be affected by a pause occurring right before or during its processing even if the pause itself is very brief.
 
-Hãy đối chiếu timestamp của GC log với biểu đồ latency p95/p99 của ứng dụng. Nếu request latency tăng nhưng không có GC pause tương ứng, cần kiểm tra các nguyên nhân khác thay vì quy kết ngay cho ZGC.
+Correlate GC log timestamps with the application's p95/p99 latency charts. If request latency rises without a corresponding GC pause, investigate other causes rather than immediately blaming ZGC.
 
-Ngoài GC pause, hãy quan sát safepoint log. Một số safepoint của JVM không phải pha GC; nếu chỉ xem GC pause, có thể bỏ sót thời gian dừng do hoạt động JVM khác.
+Besides GC pauses, inspect safepoint logs. Some JVM safepoints are not GC phases; looking only at GC pauses can miss stop times caused by other JVM activities.
 
-## 4. Đánh giá allocation stall
+## 4. Evaluating Allocation Stalls
 
-Allocation stall xảy ra khi thread ứng dụng cần cấp phát object nhưng JVM chưa thể đáp ứng ngay từ vùng heap sẵn sàng. Thread đó phải chờ trong khi GC hoặc hoạt động quản lý heap tạo thêm khả năng cấp phát.
+An allocation stall happens when an application thread needs to allocate an object, yet the JVM cannot immediately satisfy it from ready heap regions. That thread must wait while GC or heap management activities create more allocation capacity.
 
-Allocation stall khác với GC pause:
+Allocation stalls differ from GC pauses:
 
-- GC pause dừng các thread ứng dụng trong một pha stop-the-world.
-- Allocation stall có thể chỉ làm một hoặc một nhóm thread cấp phát bị chờ; các thread khác vẫn có thể tiếp tục chạy.
-- Vì vậy, pause time thấp không loại trừ khả năng request bị chậm do allocation stall.
+- A GC pause stops application threads during a stop-the-world phase.
+- An allocation stall may only block one or a subset of allocating threads; other threads can still keep running.
+- Therefore, low pause times do not rule out requests slowing down due to allocation stalls.
 
-Trong GC log chi tiết, tìm các sự kiện hoặc thông báo `Allocation Stall` và ghi lại:
+In detailed GC logs, look for `Allocation Stall` events or messages and record:
 
-1. Số lần xảy ra trong mỗi khoảng thời gian.
-2. Tổng thời gian thread bị stall.
-3. Stall dài nhất và phân bố thời lượng.
-4. Thread nào bị ảnh hưởng nếu log cung cấp thông tin đó.
-5. Heap occupancy, allocation rate và hoạt động GC xung quanh thời điểm stall.
+1. Occurrence count per time interval.
+2. Total time threads spent stalled.
+3. Longest stall and duration distribution.
+4. Which threads were affected if the log provides that information.
+5. Heap occupancy, allocation rate, and GC activity around the time of the stall.
 
-Một stall rất ngắn nhưng xảy ra thường xuyên có thể làm tăng CPU scheduling và tail latency. Một stall hiếm nhưng kéo dài có thể tạo ra request p99 rất xấu. Cần xem cả số lần và thời lượng, không chỉ một giá trị tổng.
+Very short but frequent stalls can increase CPU scheduling overhead and tail latency. A rare yet prolonged stall can produce very poor p99 request latency. Examine both count and duration, not just a single aggregate figure.
 
-### Nguyên nhân thường gặp
+### Common causes
 
-- Allocation rate tăng đột biến do traffic hoặc workload tạo nhiều object tạm thời.
-- Heap max quá nhỏ so với live set và tốc độ cấp phát.
-- GC concurrent cycle không theo kịp tốc độ tạo object.
-- CPU bị bão hòa hoặc container bị throttling, làm GC thiếu thời gian xử lý.
-- Ứng dụng giữ quá nhiều object sống lâu, làm giảm vùng heap có thể tái sử dụng.
-- Có burst cấp phát lớn hoặc workload thay đổi đột ngột.
+- Sudden spikes in allocation rate due to traffic or workloads creating many temporary objects.
+- Maximum heap too small relative to live set and allocation speed.
+- Concurrent GC cycles unable to keep pace with object creation speed.
+- Saturated CPU or container throttling starving GC of processing time.
+- Application retaining too many long-lived objects, shrinking reusable heap space.
+- Large allocation bursts or abrupt workload shifts.
 
-Generational ZGC phân biệt object trẻ và object già để thu gom object ngắn hạn hiệu quả hơn. Khi đánh giá, hãy quan sát hoạt động young/old generation trong log và JFR, nhưng không giả định mọi workload đều có cùng tỷ lệ object sống ngắn hoặc cùng hành vi promotion.
+Generational ZGC separates young and old objects to collect short-lived objects more efficiently. When evaluating, observe young/old generation activity in logs and JFR, without assuming every workload shares the same short-lived ratio or promotion behavior.
 
-## 5. Đánh giá CPU và chi phí GC đồng thời
+## 5. Evaluating CPU and Concurrent GC Cost
 
-ZGC thực hiện phần lớn công việc đồng thời với ứng dụng. Điều này giảm thời gian pause nhưng không làm công việc GC biến mất. GC sử dụng CPU để đánh dấu, xử lý reference và di chuyển object; CPU đó cạnh tranh với CPU dành cho business logic.
+ZGC performs most work concurrently with the application. This reduces pause times without eliminating GC work. GC uses CPU to mark, process references, and relocate objects; that CPU competes with CPU for business logic.
 
-Nên đo:
+Measure:
 
-- CPU utilization toàn tiến trình và từng container.
-- CPU time của JVM/GC nếu công cụ quan sát cho phép phân tách.
-- Số core thực tế được cấp và CPU quota của container.
-- CPU throttling, run queue và thời gian thread runnable phải chờ CPU.
-- CPU seconds trên mỗi request hoặc trên một triệu operation.
-- Thay đổi CPU khi tăng tải và khi GC cycle diễn ra dày hơn.
+- Process-wide and per-container CPU utilization.
+- JVM/GC CPU time if observability tools allow separating it.
+- Actual allocated cores and container CPU quota.
+- CPU throttling, run queue, and time runnable threads wait for CPU.
+- CPU seconds per request or per million operations.
+- CPU changes as load increases and GC cycles run more frequently.
 
-Không kết luận chỉ từ phần trăm CPU. Ví dụ, 70% CPU trên container 2 vCPU khác hoàn toàn 70% trên máy 32 core. Với container, cần đọc CPU quota và throttling thay vì chỉ nhìn số core của host.
+Do not draw conclusions from CPU percentage alone. For instance, 70% CPU on a 2-vCPU container is completely different from 70% on a 32-core machine. For containers, read CPU quota and throttling instead of looking only at host core counts.
 
-Nếu CPU đã bão hòa, GC concurrent work có thể chậm lại và làm tăng heap pressure hoặc allocation stall. Tăng số worker hoặc tăng concurrency trong tình huống đó có thể làm cạnh tranh CPU nặng hơn.
+If CPU is already saturated, concurrent GC work can slow down and increase heap pressure or allocation stalls. Increasing worker counts or concurrency in that situation can worsen CPU contention.
 
-## 6. Đánh giá throughput
+## 6. Evaluating Throughput
 
-Throughput thể hiện lượng công việc ứng dụng hoàn tất trong một đơn vị thời gian, chẳng hạn:
+Throughput reflects how much work the application completes per unit of time, such as:
 
-- HTTP request hoàn tất mỗi giây.
-- Message xử lý mỗi giây.
-- Transaction hoàn tất mỗi giây.
-- Operation nghiệp vụ hoàn tất mỗi phút.
+- HTTP requests completed per second.
+- Messages processed per second.
+- Transactions completed per second.
+- Business operations completed per minute.
 
-Hãy đo throughput cùng với latency và error rate. Nếu throughput tăng nhưng p99 vượt SLO hoặc tỷ lệ timeout tăng, cấu hình đó không phải cải thiện vận hành.
+Measure throughput alongside latency and error rate. If throughput rises while p99 breaches SLOs or timeout rates climb, that configuration is not an operational improvement.
 
-Generational ZGC tối ưu cho latency thấp và có thể sử dụng thêm CPU cho công việc GC đồng thời. Do đó, khi so sánh với collector khác, throughput có thể khác nhau. Không nên mặc định ZGC luôn có throughput cao hơn hoặc thấp hơn G1; kết quả phụ thuộc allocation rate, live set, heap, CPU, workload và phiên bản JDK.
+Generational ZGC optimizes for low latency and may consume extra CPU for concurrent GC work. Consequently, compared to other collectors, throughput can differ. Do not assume ZGC always has higher or lower throughput than G1; outcomes depend on allocation rate, live set, heap, CPU, workload, and JDK version.
 
-### So sánh ở cùng điều kiện
+### Comparing under identical conditions
 
-Một benchmark có ý nghĩa cần giữ nhất quán:
+A meaningful benchmark must keep consistent:
 
-- Cùng phiên bản ứng dụng và dữ liệu đầu vào.
-- Cùng loại máy/container, CPU quota và giới hạn bộ nhớ.
-- Cùng mức tải, thời gian warm-up và thời gian steady-state.
-- Cùng dependency, network path và cấu hình connection pool.
-- Cùng SLO latency và tiêu chí tính request thành công.
-- Ghi nhận rõ khác biệt về heap flags và cấu hình collector giữa các lần chạy.
+- Same application version and input dataset.
+- Same machine/container type, CPU quota, and memory limits.
+- Same load level, warm-up duration, and steady-state duration.
+- Same dependencies, network path, and connection pool settings.
+- Same latency SLO and criteria for successful requests.
+- Explicit documentation of heap flag and collector configuration differences between runs.
 
-Nên đo nhiều vòng và dùng phân vị thay vì chỉ lấy một lần chạy. Có thể chạy một bài load test tăng tải dần để tìm điểm throughput tối đa trước khi p99, allocation stall hoặc error rate vượt ngưỡng.
+Run multiple rounds and use percentiles instead of taking a single run. You can run a step-load test to find maximum throughput before p99, allocation stalls, or error rates breach thresholds.
 
-## 7. Theo dõi heap, allocation rate và live set để giải thích kết quả
+## 7. Tracking Heap, Allocation Rate, and Live Set to Explain Results
 
-Pause time, allocation stall, CPU và throughput cho biết biểu hiện. Để hiểu nguyên nhân, cần xem thêm các chỉ số bộ nhớ:
+Pause time, allocation stalls, CPU, and throughput show the symptoms. To understand root causes, inspect additional memory metrics:
 
-| Chỉ số bổ sung | Ý nghĩa |
+| Additional metric | Meaning |
 |---|---|
-| Heap used/committed/max | Mức sử dụng và headroom của heap |
-| Live set sau GC | Lượng object còn sống sau khi thu gom |
-| Allocation rate | Tốc độ ứng dụng tạo object mới |
-| Young/old generation activity | Tần suất và thời gian hoạt động của từng generation |
-| Promotion/aging behavior | Cách object sống lâu chuyển sang vùng quản lý dài hạn |
-| GC cycle duration | Thời gian các chu kỳ concurrent GC cần để hoàn thành |
+| Heap used/committed/max | Heap usage level and headroom |
+| Post-GC live set | Volume of objects remaining alive after collection |
+| Allocation rate | Speed at which the application creates new objects |
+| Young/old generation activity | Frequency and duration of each generation's activity |
+| Promotion/aging behavior | How long-lived objects move to long-term managed areas |
+| GC cycle duration | Time concurrent GC cycles take to complete |
 
-Ví dụ, allocation rate tăng mạnh trong khi live set ổn định thường gợi ý workload tạo nhiều object ngắn hạn. Nếu live set tăng liên tục, cần điều tra retention hoặc cache tăng trưởng. Nếu GC cycle kéo dài cùng CPU throttling, vấn đề có thể nằm ở thiếu CPU headroom thay vì chỉ heap nhỏ.
+For example, a sharp rise in allocation rate while live set stays steady usually suggests a workload creating many short-lived objects. If live set grows continuously, investigate retention or growing caches. If GC cycles stretch out alongside CPU throttling, the issue may lie in insufficient CPU headroom rather than just a small heap.
 
-Không chỉ nhìn heap used hiện tại. Hãy xem xu hướng theo thời gian, giá trị sau các chu kỳ GC và mức biến động trong giờ cao điểm.
+Do not look solely at current heap used. Examine trends over time, post-GC values, and fluctuations during peak hours.
 
-## 8. Dùng Java Flight Recorder để đối chiếu
+## 8. Using Java Flight Recorder for Correlation
 
-Java Flight Recorder (JFR) thu thập sự kiện runtime như GC, heap summary, allocation sampling, thread và CPU. Có thể bật recording khi khởi chạy ứng dụng:
+Java Flight Recorder (JFR) captures runtime events such as GC, heap summaries, allocation sampling, threads, and CPU. A recording can be enabled when launching the application:
 
 ```bash
 java \
@@ -195,45 +195,45 @@ java \
   -jar application.jar
 ```
 
-Mở file recording bằng JDK Mission Control hoặc công cụ phân tích JFR phù hợp. Đối chiếu các sự kiện GC pause/concurrent phase, heap summary, allocation sample, thread state và CPU load với cùng khoảng thời gian trong GC log và metric ứng dụng.
+Open the recording file in JDK Mission Control or an appropriate JFR analysis tool. Correlate GC pause/concurrent phase events, heap summaries, allocation samples, thread states, and CPU load over the same time range in GC logs and application metrics.
 
-Allocation sampling là dữ liệu lấy mẫu, không phải phép đếm chính xác mọi object được cấp phát. Dùng nó để tìm class hoặc call path có allocation đáng chú ý; không diễn giải sample count như tổng số allocation tuyệt đối.
+Allocation sampling is sampled data, not an exact count of every allocated object. Use it to find classes or call paths with notable allocations; do not interpret sample counts as absolute total allocations.
 
-JFR và GC log bổ sung cho nhau: log thuận tiện để theo dõi chu kỳ GC và stall; JFR hữu ích khi cần tương quan GC với allocation, thread và CPU. Recording chi tiết có chi phí nhất định, nên kiểm tra overhead trong môi trường gần production.
+JFR and GC logs complement each other: logs are convenient for tracking GC cycles and stalls; JFR helps correlate GC with allocations, threads, and CPU. Detailed recording has some overhead, so verify its cost in a near-production environment.
 
-## 9. Quy trình benchmark có thể lặp lại
+## 9. Repeatable Benchmarking Process
 
-Một quy trình thực tế nên gồm các giai đoạn sau:
+A practical process should include the following stages:
 
-1. **Chốt baseline:** ghi JDK, flags, heap, CPU/memory limit, ứng dụng, dependency và workload.
-2. **Warm-up:** chạy đủ lâu để ứng dụng đạt trạng thái ổn định, tránh lấy startup làm kết quả đại diện.
-3. **Steady-state:** giữ tải ổn định trong khoảng thời gian đủ dài để quan sát nhiều chu kỳ GC.
-4. **Peak/burst:** tạo tải tăng nhanh để quan sát allocation spike, stall và khả năng phục hồi.
-5. **Soak:** chạy lâu hơn để phát hiện live set tăng, retention hoặc xu hướng throughput suy giảm.
-6. **Lặp lại:** chạy nhiều vòng trong điều kiện tương đương và so sánh phân vị.
-7. **Đối chiếu:** ghép GC log/JFR với request latency, throughput, error rate và CPU metrics.
+1. **Lock down the baseline:** record JDK, flags, heap, CPU/memory limits, application, dependencies, and workload.
+2. **Warm-up:** run long enough for the application to reach steady state, avoiding treating startup as representative.
+3. **Steady-state:** maintain stable load long enough to observe multiple GC cycles.
+4. **Peak/burst:** generate rapid load spikes to observe allocation spikes, stalls, and recovery.
+5. **Soak:** run longer to detect growing live set, retention, or throughput degradation trends.
+6. **Repeat:** run multiple rounds under equivalent conditions and compare percentiles.
+7. **Correlate:** align GC logs/JFR with request latency, throughput, error rate, and CPU metrics.
 
-Không dùng một microbenchmark nhỏ để kết luận collector phù hợp cho service thực tế. Workload phải đại diện cho kích thước payload, tỷ lệ request, object lifetime, concurrency và dependency của ứng dụng.
+Do not use a small microbenchmark to conclude which collector suits a real service. Workloads must represent the application's payload sizes, request mix, object lifetimes, concurrency, and dependencies.
 
-## 10. Bảng diễn giải triệu chứng
+## 10. Symptom Interpretation Table
 
-| Quan sát | Nguyên nhân có thể | Bước điều tra tiếp theo |
+| Observation | Possible cause | Next investigation step |
 |---|---|---|
-| Pause thấp, p99 request cao | I/O, lock, scheduler, allocation stall hoặc safepoint khác | Đối chiếu timestamp JFR, safepoint log và trace request |
-| Pause thấp nhưng có Allocation Stall | Heap headroom thấp, allocation burst, GC không theo kịp | Xem allocation rate, live set, heap max và GC cycle duration |
-| Allocation Stall tăng cùng CPU throttling | GC concurrent work và ứng dụng thiếu CPU | Kiểm tra quota, throttling, CPU seconds/request và tải |
-| CPU tăng nhưng throughput không tăng | GC overhead, contention hoặc dependency đã bão hòa | Xem CPU profile, GC phases, queue time và dependency latency |
-| Throughput tốt nhưng p99 xấu | Burst, tail allocation, stall hiếm hoặc dependency chậm | Xem histogram p99/max, stall duration và trace theo thời điểm |
-| Heap occupancy tăng qua nhiều chu kỳ | Live set tăng, cache hoặc object retention | So sánh heap summary và allocation/retention profile |
-| Pause tăng đột biến | Safepoint hoặc GC phase bất thường, áp lực hệ thống | Kiểm tra GC phase log và safepoint log chi tiết |
+| Low pauses, high request p99 | I/O, locks, scheduler, allocation stalls, or other safepoints | Correlate JFR timestamps, safepoint logs, and request traces |
+| Low pauses but Allocation Stalls occur | Low heap headroom, allocation bursts, GC falling behind | Inspect allocation rate, live set, heap max, and GC cycle duration |
+| Allocation Stalls rise with CPU throttling | Concurrent GC work and application lack CPU | Check quota, throttling, CPU seconds/request, and load |
+| CPU increases without throughput rising | GC overhead, contention, or saturated dependencies | Inspect CPU profile, GC phases, queue times, and dependency latency |
+| Good throughput but poor p99 | Bursts, tail allocations, rare stalls, or slow dependencies | Inspect p99/max histograms, stall durations, and point-in-time traces |
+| Heap occupancy grows across cycles | Growing live set, caches, or object retention | Compare heap summaries and allocation/retention profiles |
+| Sudden pause spikes | Unusual safepoint or GC phase, system pressure | Inspect detailed GC phase logs and safepoint logs |
 
-Các triệu chứng chỉ gợi ý hướng điều tra, không phải kết luận nguyên nhân. Luôn xác nhận bằng dữ liệu cùng timestamp và workload.
+Symptoms only suggest directions for investigation, not definitive root causes. Always confirm with data from the same timestamps and workload.
 
-## 11. Ví dụ bảng kết quả benchmark
+## 11. Example Benchmark Results Table
 
-Giả sử một service chạy cùng workload trên hai cấu hình GC. Bảng dưới đây chỉ minh họa cách trình bày kết quả; các số liệu không phải benchmark tham chiếu cho ZGC:
+Suppose a service runs the same workload under two GC configurations. The table below only illustrates how to present results; the numbers are not reference benchmarks for ZGC:
 
-| Metric | Cấu hình A | Cấu hình B |
+| Metric | Configuration A | Configuration B |
 |---|---:|---:|
 | GC pause p99 | 1.8 ms | 0.9 ms |
 | GC pause max | 7.0 ms | 3.2 ms |
@@ -243,35 +243,35 @@ Giả sử một service chạy cùng workload trên hai cấu hình GC. Bảng 
 | Throughput | 8,900 req/s | 8,500 req/s |
 | Request latency p99 | 42 ms | 55 ms |
 
-Trong ví dụ giả định, cấu hình B có pause thấp hơn nhưng có allocation stall, dùng CPU cao hơn, throughput thấp hơn và request p99 xấu hơn. Nếu chỉ chọn theo pause time, có thể đưa ra quyết định sai. Cần kiểm tra heap headroom, allocation burst và CPU capacity để xác định liệu B có thể được cải thiện hay cấu hình A phù hợp hơn với SLO.
+In this hypothetical example, Configuration B has lower pauses yet exhibits allocation stalls, higher CPU usage, lower throughput, and worse request p99. Choosing based solely on pause time could lead to the wrong decision. Inspect heap headroom, allocation bursts, and CPU capacity to determine whether B can be improved or Configuration A better fits SLOs.
 
-## 12. Nguyên tắc tuning dựa trên bằng chứng
+## 12. Evidence-Based Tuning Principles
 
-Khi thấy vấn đề, thay đổi từng yếu tố và đo lại:
+When issues appear, change one factor at a time and re-measure:
 
-- Nếu có allocation stall, kiểm tra heap headroom, live set, allocation rate, CPU throttling và tốc độ GC cycle trước khi chỉ tăng `-Xmx`.
-- Nếu CPU cao, xác định phần CPU do GC hay application; xem container quota và workload trước khi thêm CPU.
-- Nếu throughput thấp, kiểm tra CPU, lock contention, dependency saturation và GC overhead.
-- Nếu pause đã thấp nhưng latency vẫn cao, điều tra toàn bộ request path thay vì tiếp tục tối ưu pause.
-- Nếu heap tăng đều, điều tra object retention và cache lifecycle thay vì mặc định đổi collector.
+- If allocation stalls occur, inspect heap headroom, live set, allocation rate, CPU throttling, and GC cycle speed before merely raising `-Xmx`.
+- If CPU is high, distinguish GC CPU from application CPU; check container quotas and workload before adding CPU.
+- If throughput is low, inspect CPU, lock contention, dependency saturation, and GC overhead.
+- If pauses are already low yet latency remains high, investigate the entire request path instead of further optimizing pauses.
+- If the heap grows steadily, investigate object retention and cache lifecycles instead of switching collectors by default.
 
-Không thay đổi đồng thời heap size, CPU quota, concurrency và cấu hình GC trong một lần benchmark. Khi nhiều biến đổi cùng lúc, khó xác định thay đổi nào tạo ra kết quả.
+Do not change heap size, CPU quota, concurrency, and GC configuration simultaneously in a single benchmark run. When multiple variables change at once, it is hard to tell which change produced the outcome.
 
-## 13. Checklist đánh giá Generational ZGC
+## 13. Generational ZGC Evaluation Checklist
 
-Trước khi quyết định đưa cấu hình vào production, hãy xác nhận:
+Before deciding to promote a configuration to production, confirm:
 
-1. Đúng JDK và đúng generational mode đang được chạy chưa?
-2. GC log có timestamp, phase và safepoint đủ để phân tích không?
-3. Pause time được đánh giá bằng p95/p99/max và tần suất thay vì chỉ average chưa?
-4. Allocation stall count và duration đã được kiểm tra riêng với GC pause chưa?
-5. CPU utilization, CPU throttling và CPU time trên mỗi request đã được đo chưa?
-6. Throughput có được đánh giá cùng latency percentile và error rate không?
-7. Heap headroom, live set, allocation rate và young/old generation activity có được quan sát không?
-8. Benchmark có warm-up, steady-state, peak/burst và soak test không?
-9. Các lần so sánh có cùng workload, tài nguyên và dependency không?
-10. Các thay đổi tuning có được thực hiện từng bước và đo lại không?
+1. Are the exact JDK and generational mode running?
+2. Do GC logs have timestamps, phases, and safepoints sufficient for analysis?
+3. Is pause time evaluated via p95/p99/max and frequency rather than averages alone?
+4. Have allocation stall count and duration been checked separately from GC pauses?
+5. Have CPU utilization, CPU throttling, and CPU time per request been measured?
+6. Is throughput evaluated alongside latency percentiles and error rates?
+7. Are heap headroom, live set, allocation rate, and young/old generation activity observed?
+8. Does the benchmark include warm-up, steady-state, peak/burst, and soak tests?
+9. Do compared runs share the same workload, resources, and dependencies?
+10. Are tuning changes applied one step at a time and re-measured?
 
-## Kết luận
+## Conclusion
 
-Đánh giá Generational ZGC không thể chỉ dựa vào pause time. Pause p99/max cho biết mức dừng ứng dụng; allocation stall cho thấy thread cấp phát có phải chờ heap hay không; CPU cho biết chi phí concurrent GC và headroom còn lại; throughput cho biết lượng công việc thực sự hoàn tất. Hãy kết hợp GC log, safepoint log, JFR và metric ứng dụng trong cùng khoảng thời gian, chạy workload đại diện và so sánh ở cùng điều kiện. Trên Java 21 cần xác nhận generational mode được bật theo cách của phiên bản này; các JDK mới hơn đã chuyển Generational ZGC thành chế độ mặc định và thay đổi các flag liên quan.
+Evaluating Generational ZGC cannot rely solely on pause time. Pause p99/max shows application stop durations; allocation stalls show whether allocating threads had to wait for heap; CPU shows concurrent GC cost and remaining headroom; throughput shows actual completed work. Combine GC logs, safepoint logs, JFR, and application metrics across the same time window, run representative workloads, and compare under identical conditions. On Java 21, verify generational mode is enabled in the way required by that version; newer JDKs have made Generational ZGC the default mode and changed the associated flags.

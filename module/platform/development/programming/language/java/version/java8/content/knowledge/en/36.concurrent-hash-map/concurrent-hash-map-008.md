@@ -1,37 +1,37 @@
-# Phân biệt nguyên tử từng thao tác với giao dịch nhiều khóa trong ConcurrentHashMap (Java 8)
+# Distinguishing Per-Operation Atomicity from Multi-Key Transactions in ConcurrentHashMap (Java 8)
 
-Một hệ thống có hai tài khoản A và B, mỗi tài khoản có số dư **100**. Người dùng chuyển **30** từ A sang B. Nhà phát triển sử dụng `ConcurrentHashMap<String,Integer>` và viết hai thao tác:
+A system has two accounts, A and B, each with a balance of **100**. A user transfers **30** from A to B. A developer uses `ConcurrentHashMap<String,Integer>` and writes two operations:
 
 ```java
 balances.computeIfPresent("A", (key, value) -> value - 30);
 balances.computeIfPresent("B", (key, value) -> value + 30);
 ```
 
-Mỗi thao tác `computeIfPresent` ở trên có tính **nguyên tử đối với cập nhật của khóa được tác động**. Nhưng **cả hai thao tác gộp lại không phải một giao dịch nguyên tử**. Sau khi A bị trừ 30 nhưng trước khi B được cộng 30, một luồng khác có thể nhìn thấy `A=70, B=100, tổng=170`, trong khi tổng trước và sau chuyển tiền phải luôn là **200**. Nếu chương trình bị dừng hoặc ném lỗi sau bước đầu, giao dịch còn có nguy cơ dở dang.
+Each `computeIfPresent` operation above is **atomic with respect to updating its affected key**. However, **the two operations together do not form an atomic transaction**. After A is debited 30 and before B is credited 30, another thread can observe `A=70, B=100, total=170`, whereas the total before and after the transfer should always be **200**. If the program stops or throws an error after the first step, the transfer is also left half-done.
 
-Đó là ranh giới phải hiểu khi dùng `ConcurrentHashMap`:
+That is the boundary you must understand when using `ConcurrentHashMap`:
 
-> **Nguyên tử cho một phép cập nhật đơn lẻ/khóa không tự tạo tính nguyên tử, nhất quán hay khả năng rollback cho một chuỗi thay đổi trên nhiều khóa.**
+> **Atomicity for a single operation/key does not automatically create atomicity, consistency, or rollback capability for a sequence of changes across multiple keys.**
 
-Bài này giải thích đầy đủ cơ chế, giới hạn, ví dụ race thực sự, phương án đồng bộ nhiều khóa, bất biến nghiệp vụ, bất biến giá trị, chiến lược CAS, khả năng đọc snapshot nhất quán và khi nào bắt buộc dùng giao dịch database. Các mã độc lập trong bài **biên dịch ở mức Java 8 và đã được chạy, kiểm tra stdout**. Mọi API được chọn đều hiện còn dùng; không dựa vào thủ thuật legacy hoặc những tiện ích chỉ có từ các phiên bản Java mới hơn.
+This lesson thoroughly explains the mechanism, limitations, real race examples, multi-key synchronization approaches, business invariants, value immutability, CAS strategies, consistent snapshot reads, and when database transactions are mandatory. All standalone programs in this lesson **compile at Java 8 level and have been run with stdout verified**. Every chosen API remains in active use; no legacy tricks or features exclusive to newer Java versions are required.
 
-## 1. Hiểu đúng ba khái niệm: thread-safe, atomic và transaction
+## 1. Properly understanding three concepts: thread-safe, atomic, and transaction
 
-Ba từ thường bị đánh đồng nhưng nói về ba yêu cầu khác nhau.
+These three terms are often conflated, yet they address three distinct requirements.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| **Thread-safe collection** | Các luồng có thể gọi phương thức của collection đồng thời mà không làm hỏng cấu trúc nội bộ? | Nhiều thread đọc/ghi một `ConcurrentHashMap` |
-| **Atomic operation** | Một phép cập nhật nhất định có được quan sát như một đơn vị, không bị chen giữa ngay trong logic cập nhật được bảo đảm? | `merge("count",1,Integer::sum)` cập nhật một khóa |
-| **Multi-key transaction** | Nhiều thay đổi có được xem là một đơn vị với bất biến xuyên khóa, rollback, isolation và có thể durability tùy hợp đồng? | Chuyển tiền từ A sang B mà mọi observer hợp lệ không thấy trạng thái nửa chừng |
+| **Thread-safe collection** | Can threads call collection methods concurrently without corrupting internal structures? | Multiple threads reading/writing one `ConcurrentHashMap` |
+| **Atomic operation** | Is a given update observed as a single unit, without interleaving within its guaranteed update logic? | `merge("count",1,Integer::sum)` updating one key |
+| **Multi-key transaction** | Are multiple changes treated as a single unit with cross-key invariants, rollback, isolation, and possibly durability per contract? | Transferring money from A to B so no valid observer sees a half-finished state |
 
-**ConcurrentHashMap** là một map hỗ trợ truy cập đồng thời và cung cấp những thao tác cập nhật nguyên tử ở phạm vi được tài liệu API xác định. Nó **không tự biến** một dãy nhiều lệnh `get`, `put`, `compute`, `remove` thành một transaction.
+**`ConcurrentHashMap`** is a map supporting concurrent access and offering atomic update operations within the scope defined by its API documentation. It **does not automatically turn** a sequence of `get`, `put`, `compute`, and `remove` calls into a transaction.
 
-Từ “atomic” phải gắn với một **phạm vi cụ thể**. Nói “hệ thống này dùng ConcurrentHashMap nên mọi hoạt động đều atomic” là phát biểu quá rộng.
+The word "atomic" must be tied to a **specific scope**. Saying "this system uses `ConcurrentHashMap`, so everything is atomic" is an overbroad statement.
 
-### Ví dụ bất biến nghiệp vụ
+### Business invariant example
 
-Một ledger chỉ có hai số dư cần duy trì:
+A ledger has only two balances to maintain:
 
 ```text
 balance[A] >= 0
@@ -39,45 +39,45 @@ balance[B] >= 0
 balance[A] + balance[B] = 200
 ```
 
-Một phép chuyển `A -> B` số lượng 30 phải đảm bảo các điều kiện đó theo chính sách của hệ thống. Dùng hai phép cập nhật nguyên tử riêng không đủ để bảo đảm bất biến tổng **tại mọi thời điểm được quan sát**.
+A transfer `A -> B` of amount 30 must uphold those conditions per system policy. Using two separate atomic per-key updates is insufficient to uphold the sum invariant **at every observable instant**.
 
-Trong hệ thống thực tế, tổng ban đầu có thể khác 200, phải có quy định về số âm, phí chuyển, giới hạn, đồng tiền, precision và các tài khoản bên ngoài. Ví dụ này cố ý dùng hai số nguyên nhỏ để cô lập bài toán concurrency.
+In real systems, the initial total may differ from 200, and policies are needed for negative balances, fees, limits, currencies, precision, and external accounts. This example intentionally uses two small integers to isolate the concurrency problem.
 
-## 2. ConcurrentHashMap bảo đảm những gì?
+## 2. What does ConcurrentHashMap guarantee?
 
-`ConcurrentHashMap<K,V>` được thiết kế cho truy cập đồng thời, với các đặc tính hữu ích:
+`ConcurrentHashMap<K,V>` is designed for concurrent access with useful properties:
 
-- Các phép truy cập như `get` và `put` được dùng an toàn giữa các thread theo hợp đồng map.
-- `putIfAbsent` là thao tác có điều kiện nguyên tử cho một mapping.
-- `replace(key, oldValue, newValue)` hỗ trợ conditional update một mapping.
-- `remove(key, value)` hỗ trợ conditional removal.
-- `computeIfAbsent`, `computeIfPresent`, `compute`, `merge` cho phép tính toán và cập nhật một mapping theo hợp đồng nguyên tử của phép gọi.
-- Các iterator và view như `entrySet()` thường **weakly consistent** trong khi map đang thay đổi, không biến vòng lặp qua nhiều entry thành một snapshot có giao dịch.
-- Map không cho phép key hoặc value là `null`; không dùng `null` làm “số dư chưa khởi tạo” một cách ngầm định.
+- Access methods such as `get` and `put` are safe across threads per the map contract.
+- `putIfAbsent` is an atomic conditional operation for one mapping.
+- `replace(key, oldValue, newValue)` supports conditional updates on one mapping.
+- `remove(key, value)` supports conditional removal.
+- `computeIfAbsent`, `computeIfPresent`, `compute`, and `merge` compute and update a single mapping per the call's atomic contract.
+- Iterators and views such as `entrySet()` are generally **weakly consistent** while the map changes, not turning multi-entry loops into transactional snapshots.
+- The map forbids `null` keys and values; never implicitly treat `null` as an "uninitialized balance."
 
-Điểm then chốt: **mỗi bảo đảm chỉ áp dụng ở phạm vi phương thức**. Khi thực hiện:
+The crux: **each guarantee applies only at method scope**. When executing:
 
 ```java
 map.compute("A", (k, old) -> newA);
 map.compute("B", (k, old) -> newB);
 ```
 
-đó vẫn là **hai lần hoàn thành riêng**, không có API “commit cả A và B đồng thời” được suy ra từ ConcurrentHashMap.
+those remain **two separate completions**, with no "commit A and B simultaneously" API implied by `ConcurrentHashMap`.
 
-### Có được nói “ConcurrentHashMap atomic mọi thứ trên một khóa” không?
+### Can we say "ConcurrentHashMap makes everything atomic on a single key"?
 
-Cũng phải nói chính xác hơn: các thao tác **được tài liệu là atomic**, như `compute`, `merge`, conditional update, có bảo đảm nhất định cho mapping liên quan. Nhưng việc **ghép nhiều lời gọi**, kể cả cùng một khóa, không tự tạo atomicity cho cả chuỗi:
+Be more precise: operations **documented as atomic**, such as `compute`, `merge`, and conditional updates, carry specific guarantees for the target mapping. However, **chaining multiple calls**, even on the same key, does not make the sequence atomic:
 
 ```java
 Integer old = map.get("count");
 map.put("count", old + 1);
 ```
 
-Cả get và put có thể an toàn riêng lẻ, nhưng phép **read–modify–write tổng hợp** trên hai lời gọi không atomic. Hai thread có thể đọc cùng old value rồi ghi đè kết quả của nhau.
+Both `get` and `put` may be safe individually, yet the **composite read–modify–write** across two calls is not atomic. Two threads can read the same old value and overwrite each other's results.
 
-## 3. Lost update: hai lời gọi thread-safe chưa chắc thành một phép tăng nguyên tử
+## 3. Lost update: two thread-safe calls do not make an atomic increment
 
-Giả sử `count=0`, hai thread thực hiện:
+Suppose `count=0`, and two threads run:
 
 ```text
 Thread A                    Thread B
@@ -87,38 +87,38 @@ get("count") -> 0
 put("count", 1)
                             put("count", 1)
 
-Kết quả cuối: 1, trong khi hai lần tăng kỳ vọng phải là 2.
+Final result: 1, whereas two increments expected 2.
 ```
 
-Điều này không chứng minh `ConcurrentHashMap.put` thiếu an toàn. Nó chứng minh **đọc và viết trong hai lời gọi riêng không bảo vệ phép tính có điều kiện của ứng dụng**.
+This does not prove `ConcurrentHashMap.put` is unsafe. It proves **reading and writing in two separate calls does not protect the application's conditional calculation**.
 
-Với counter theo khóa, dùng:
+For per-key counters, use:
 
 ```java
 map.merge("count", 1, Integer::sum);
 ```
 
-hoặc:
+or:
 
 ```java
 map.compute("count", (k, old) -> old == null ? 1 : old + 1);
 ```
 
-Các phép đó kết hợp tính toán/cập nhật **cho mapping của khóa được thao tác**. Dù vậy, chúng không tạo một transaction cho **hai khóa khác nhau**.
+These operations combine computation and updating **for the target key's mapping**. Even so, they do not create a transaction across **two different keys**.
 
-### Các trường hợp phù hợp của nguyên tử một khóa
+### Appropriate cases for single-key atomicity
 
-- Đếm số lượng event theo loại, mỗi loại là một key.
-- Khởi tạo cache value theo nhu cầu bằng `computeIfAbsent`.
-- Thay đổi một trạng thái máy đơn lẻ bằng `replace(old,new)`.
-- Gộp count hoặc tổng theo một key bằng `merge`.
-- Chỉ cập nhật một aggregate immutable được lưu trong **một mapping**, nếu phù hợp thiết kế.
+- Counting events by type, one key per type.
+- Lazily initializing cached values via `computeIfAbsent`.
+- Transitioning a single state machine via `replace(old,new)`.
+- Summing counts or totals for one key via `merge`.
+- Updating a single immutable aggregate stored in **one mapping**, where the design permits.
 
-Không biến câu “atomic một key” thành lời khuyên rằng mọi thao tác phức tạp phải nhét vào một callback `compute`. Callback có thể giữ khóa/nút liên quan đủ lâu để cản các cập nhật đồng thời; nên ngắn, không block I/O và không cập nhật đệ quy các key khác của cùng map.
+Never twist "single-key atomic" into advice to cram complex workflows into a `compute` callback. Callbacks can hold related locks/nodes long enough to block concurrent updates; keep them short, free of blocking I/O, and free of recursive updates to other keys in the same map.
 
-## 4. Ví dụ Java 8 số 1 — get/put làm mất cập nhật, merge cho đúng kết quả
+## 4. Java 8 Example 1 — get/put loses updates, merge gives the exact result
 
-Tệp **`SingleKeyAtomicityDemo.java`** tạo race có kiểm soát bằng `CountDownLatch`. Hai thread cố ý đọc cùng giá trị trước khi được phép ghi, nhờ đó tái hiện lost update không phụ thuộc tốc độ CPU. Sau đó bốn thread dùng `merge` để tăng cùng key nhiều lần.
+File **`SingleKeyAtomicityDemo.java`** creates a controlled race with `CountDownLatch`. Two threads deliberately read the same value before being allowed to write, reproducing a lost update regardless of CPU speed. Then four threads use `merge` to increment the same key repeatedly.
 
 ```java
 import java.util.concurrent.*;
@@ -188,21 +188,21 @@ public class SingleKeyAtomicityDemo {
 }
 ```
 
-Chạy trên JDK 8:
+Run on JDK 8:
 
 ```bash
 javac -encoding UTF-8 SingleKeyAtomicityDemo.java
 java SingleKeyAtomicityDemo
 ```
 
-Khi dùng JDK mới và muốn xác minh chỉ dùng API Java 8:
+When using a newer JDK and verifying only Java 8 APIs are used:
 
 ```bash
 javac --release 8 -encoding UTF-8 SingleKeyAtomicityDemo.java
 java SingleKeyAtomicityDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 getThenPut=1
@@ -210,17 +210,17 @@ mergeResult=4000
 PASS
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-1. Hai thread ở lần thử đầu cùng đọc 0, nên cả hai đều viết 1. Map không bị hỏng; **ngữ nghĩa tăng hai lần đã bị mất một lần cập nhật**.
-2. Trong lần thử thứ hai, mỗi `merge("count",1,Integer::sum)` là một cập nhật nguyên tử cho key đó. Bốn thread, mỗi thread 1.000 lần, cho tổng **4.000**.
-3. Các worker đều được `join()` trước khi đọc kết quả cuối, do đó không đọc khi phép tính còn chạy.
-4. Ví dụ sử dụng `CountDownLatch` thay vì `Thread.sleep` để tạo interleaving xác định.
-5. Tính nguyên tử của merge này **không kéo dài** sang phép cập nhật một key khác nằm ở câu lệnh tiếp theo.
+1. Both threads in the first test read 0, so both write 1. The map is not corrupted; **the double-increment semantics lost one update**.
+2. In the second test, each `merge("count",1,Integer::sum)` is an atomic update for that key. Four threads × 1,000 updates yield **4,000**.
+3. All workers are `join()`ed before reading the final result, so we do not read mid-computation.
+4. The example uses `CountDownLatch` rather than `Thread.sleep` to force deterministic interleaving.
+5. This merge's atomicity **does not extend** to updating another key in the next statement.
 
-## 5. Giao dịch hai khóa: từng compute nguyên tử vẫn thấy trạng thái trung gian
+## 5. Two-key transfer: individual atomic computes still expose intermediate state
 
-Đưa vấn đề lên mức cao hơn:
+Stepping up to the next level:
 
 ```java
 ConcurrentHashMap<String,Integer> balances =
@@ -228,39 +228,39 @@ ConcurrentHashMap<String,Integer> balances =
 balances.put("A", 100);
 balances.put("B", 100);
 
-// Một phép chuyển 30 đơn vị:
+// A transfer of 30 units:
 balances.computeIfPresent("A", (k, v) -> v - 30);
 balances.computeIfPresent("B", (k, v) -> v + 30);
 ```
 
-Cả hai lời gọi đều đúng về cơ chế cập nhật cho key riêng. Nhưng giữa chúng:
+Both calls are valid update mechanisms for their individual keys. Yet between them:
 
 ```text
-Trước:       A=100, B=100, tổng=200
-Sau trừ A:   A= 70, B=100, tổng=170  <-- observer có thể nhìn thấy
-Sau cộng B:  A= 70, B=130, tổng=200
+Before:          A=100, B=100, total=200
+After debit A:   A= 70, B=100, total=170  <-- observer can see this
+After credit B:  A= 70, B=130, total=200
 ```
 
-Một người đọc A rồi B có thể thấy tổng 170. Một process crash ở thời điểm giữa hai bước có thể khiến dữ liệu in-memory dở dang; sau restart, nếu không có nguồn dữ liệu bền vững, còn có thể mất toàn bộ state.
+Someone reading A then B can see total 170. A process crash between the two steps can leave in-memory data half-finished; after restart, without durable storage, all state can even be lost.
 
-**Cảnh báo kỹ thuật:** kết quả `170` trong ví dụ không phải một lỗi hiếm do ConcurrentHashMap “thiếu memory barrier”. Tại thời điểm giữa hai lời gọi, **đó là trạng thái thật của hai mapping**. Không có transaction nào hứa che trạng thái ấy khỏi reader.
+**Technical warning:** seeing `170` in the example is not a rare bug caused by `ConcurrentHashMap` "missing a memory barrier." At the instant between the two calls, **that is the real state of the two mappings**. No transaction promised to hide that state from readers.
 
-### Atomicity là tính chất của operation, không phải của câu chuyện nghiệp vụ
+### Atomicity is a property of an operation, not of a business story
 
-Một phép chuyển tiền logic chứa ít nhất:
+A logical money transfer includes at least:
 
-1. Kiểm tra tài khoản nguồn tồn tại.
-2. Xác minh số dư đủ.
-3. Trừ số dư nguồn.
-4. Cộng số dư đích.
-5. Ghi dấu giao dịch, trạng thái/ID, tránh thực hiện lặp.
-6. Công bố kết quả theo hợp đồng ứng dụng.
+1. Checking the source account exists.
+2. Verifying sufficient funds.
+3. Debiting the source balance.
+4. Crediting the destination balance.
+5. Recording the transaction, status/ID, preventing duplicate execution.
+6. Publishing the result per application contract.
 
-Nếu những bước này tác động nhiều key hoặc nhiều hệ thống, không thể bảo đảm cả giao dịch chỉ bằng việc đổi `put` sang `compute` cho từng khóa.
+If these steps touch multiple keys or multiple systems, you cannot guarantee the whole transaction merely by switching `put` to `compute` per key.
 
-## 6. Ví dụ Java 8 số 2 — nhìn thấy giao dịch nửa chừng
+## 6. Java 8 Example 2 — observing a half-completed transfer
 
-Tệp **`TwoKeyTransferGapDemo.java`** cố ý dừng giữa hai thao tác, dùng latch để luồng đọc quan sát đúng trạng thái nửa chừng.
+File **`TwoKeyTransferGapDemo.java`** deliberately pauses between the two operations, using latches so the reader thread observes the exact mid-transfer state.
 
 ```java
 import java.util.concurrent.*;
@@ -333,7 +333,7 @@ javac -encoding UTF-8 TwoKeyTransferGapDemo.java
 java TwoKeyTransferGapDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 midA=70
@@ -345,62 +345,62 @@ finalTotal=200
 PASS
 ```
 
-Điểm cần nhớ: `midTotal=170` không đến từ một thread không an toàn hay read hỏng. Cả hai `get` đều trả chính xác mapping đang tồn tại ở thời điểm đọc. Vấn đề là **một giao dịch cần hai key nhưng thiếu cơ chế để bảo vệ hai key như một đơn vị**.
+Key takeaway: `midTotal=170` did not come from an unsafe thread or corrupted read. Both `get` calls accurately returned the mappings present at read time. The issue is **a transaction needing two keys without a mechanism protecting both keys as a single unit**.
 
-**Một rủi ro khác:** nếu code ném exception sau trừ A nhưng trước cộng B, invariant không tự được khôi phục. Chỉ nhìn thấy tổng cuối đúng trong một lần thử không đủ chứng minh giao dịch luôn nhất quán dưới mọi lỗi/crash.
+**Another risk:** if code throws an exception after debiting A and before crediting B, the invariant is not restored automatically. Seeing the final sum match in a happy-path run does not prove the transfer stays consistent under failures/crashes.
 
-## 7. Tại sao bọc hai compute trong một callback compute(A) không giải quyết được?
+## 7. Why doesn't nesting both computes inside compute(A) solve it?
 
-Một ý tưởng thường thấy:
+A common idea:
 
 ```java
-// Không phải chiến lược giao dịch nhiều khóa.
+// Not a multi-key transaction strategy.
 balances.compute("A", (key, current) -> {
     balances.merge("B", 30, Integer::sum);
     return current - 30;
 });
 ```
 
-**Không nên dùng đoạn này làm giải pháp.** `compute("A")` chỉ cam kết atomically cập nhật mapping A theo phạm vi API; một `merge("B")` trong callback không tự trở thành commit chung với A. Thứ tự có thể làm invariant tạm sai, callback có thể thất bại sau khi đã cập nhật B, và thao tác đệ quy/cập nhật map từ mapping function có thể gây vấn đề khóa hoặc bị API từ chối.
+**Do not use this as a solution.** `compute("A")` only commits to updating mapping A atomically per the API scope; a `merge("B")` inside its callback does not become a joint commit with A. Ordering can temporarily break the invariant, the callback can fail after updating B, and recursive/cross-key map updates inside a mapping function can cause locking problems or be rejected by the API.
 
-JavaDoc của `ConcurrentHashMap.compute`/`computeIfAbsent`/`computeIfPresent` khuyến nghị mapping function nên **ngắn và đơn giản**, không cố cập nhật các mapping khác của chính map trong khi callback đang thực thi. Đây không phải nơi để làm I/O, mở transaction remote hoặc điều khiển nhiều key theo cách ad hoc.
+The Javadoc for `ConcurrentHashMap.compute`/`computeIfAbsent`/`computeIfPresent` advises that mapping functions be **short and simple**, without attempting to update other mappings of the same map while the callback executes. This is not the place for I/O, remote transactions, or ad-hoc multi-key coordination.
 
-Một câu lệnh duy nhất ở **mã nguồn Java** không đồng nghĩa một transaction. Ngược lại, một khối synchronized chứa nhiều câu lệnh có thể tạo critical section đúng nếu **mọi luồng liên quan** tôn trọng cùng khóa và hợp đồng không đòi durability.
+A single statement in **Java source code** does not equal a transaction. Conversely, a `synchronized` block containing multiple statements can establish a valid critical section if **all participating threads** respect the same lock and the contract does not demand durability.
 
-## 8. Phương án A — một monitor/lock chung cho toàn bộ ledger in-memory
+## 8. Approach A — one shared monitor/lock for the entire in-memory ledger
 
-Với trạng thái nhỏ, một đối tượng ledger có thể sở hữu map và một lock chung:
+For small state, a ledger object can own the map and a shared lock:
 
 ```java
 synchronized void transfer(...) {
-    // Validate, trừ A, cộng B trong cùng monitor.
+    // Validate, debit A, credit B under the same monitor.
 }
 
 synchronized Snapshot snapshot() {
-    // Đọc cả A, B trong cùng monitor.
+    // Read both A and B under the same monitor.
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ chứng minh invariant.
-- Transfer và những reader dùng **cùng monitor** không chen vào giữa các bước.
-- Có thể validate đầy đủ **trước khi mutation**.
-- Hợp với một tiến trình/instance nhỏ và ít contention.
+- Easy to understand and prove invariants.
+- Transfers and readers using **the same monitor** never interleave mid-step.
+- Can validate completely **before mutation**.
+- Fits a single small process/instance with low contention.
 
-Giới hạn:
+Limitations:
 
-- Mỗi transfer phải đợi nhau: lock có thể trở thành bottleneck.
-- Nếu code khác giữ tham chiếu tới map và đọc trực tiếp **không lấy lock**, nó vẫn có thể quan sát trạng thái trung gian.
-- Lock chỉ bảo vệ **trong cùng JVM/tiến trình**. Nó không đồng bộ với server khác có map riêng.
-- Nếu process crash, `synchronized` không đảm bảo lưu bền hay rollback trên disk/database.
-- Trong code production, không giữ lock qua I/O hoặc tác vụ callback không kiểm soát, vì dễ khiến tiến trình khác bị chặn.
+- Transfers wait on each other: the lock can become a bottleneck.
+- If other code holds a reference to the map and reads directly **without acquiring the lock**, it can still see intermediate states.
+- The lock only protects **within the same JVM/process**. It does not synchronize with other servers holding separate maps.
+- On process crash, `synchronized` provides no durability or disk/database rollback.
+- In production code, never hold locks across I/O or uncontrolled callbacks, as other threads can stall.
 
-**Điểm then chốt:** giải pháp đúng không chỉ là “writer lock”. Các reader cần snapshot nhất quán cũng phải **tuân thủ cùng giao thức đồng bộ**, hoặc nhận một aggregate immutable đã được publish atomically.
+**Crucial point:** the right solution is not just "lock writers." Readers needing a consistent snapshot must also **follow the same synchronization protocol**, or receive an immutable aggregate published atomically.
 
-## 9. Ví dụ Java 8 số 3 — synchronized transfer và snapshot nhất quán
+## 9. Java 8 Example 3 — synchronized transfer and consistent snapshot
 
-Tệp **`SynchronizedLedgerDemo.java`** chứa ledger với map private, mọi transfer và snapshot đều dùng monitor của cùng đối tượng. Hai thread thực hiện 1.000 lần chuyển ngược chiều; kiểm thử cả nhánh thiếu số dư.
+File **`SynchronizedLedgerDemo.java`** contains a ledger with a private map where every transfer and snapshot acquires the same object monitor. Two threads run 1,000 transfers in opposite directions; the insufficient-funds branch is also tested.
 
 ```java
 import java.util.concurrent.*;
@@ -492,7 +492,7 @@ javac -encoding UTF-8 SynchronizedLedgerDemo.java
 java SynchronizedLedgerDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 snapshot=A=2000,B=2000
@@ -501,54 +501,54 @@ insufficientRejected=true
 PASS
 ```
 
-**Vì sao chương trình này tốt hơn ví dụ lỗi?**
+**Why is this program better than the buggy example?**
 
-- Tất cả thao tác liên quan đến hai mapping diễn ra **trong cùng monitor**.
-- `snapshot()` và `sum()` cũng lấy monitor, nên không đọc xen giữa lúc chuyển tiền.
-- Kiểm số dư đủ được làm **trước khi trừ/cộng**. Thử chuyển 3.000 từ A khi chỉ có 2.000 bị từ chối và tổng vẫn 4.000.
-- Các thread khác phải qua API của `Ledger`, map được giữ **private**. Nếu bạn lộ map qua getter hoặc để code khác đọc trực tiếp, giao thức bảo vệ snapshot có thể bị phá.
-- Ví dụ dùng `int` để ngắn gọn; hệ thống tiền thật không nên tùy tiện dùng số thực nhị phân hoặc một int không xét tràn số. Cân nhắc số nguyên ở đơn vị nhỏ nhất với overflow validation, hoặc `BigDecimal` khi domain yêu cầu.
+- All operations touching both mappings execute **under the same monitor**.
+- `snapshot()` and `sum()` also acquire the monitor, preventing reads mid-transfer.
+- Sufficient-funds validation runs **before debiting/crediting**. Trying to transfer 3,000 from A when only 2,000 is available is rejected and the total stays 4,000.
+- Other threads must go through `Ledger`'s API; the map is kept **private**. If you expose the map via a getter or let code read directly, the snapshot-protection protocol can be bypassed.
+- The example uses `int` for brevity; real financial systems should not arbitrarily use binary floating point or an `int` without overflow checks. Consider integer minor units with overflow validation, or `BigDecimal` when the domain requires it.
 
-**Một nhận xét thiết kế:** trong demo này, vì mọi truy cập đều được bảo vệ bởi một monitor chung, bản thân `ConcurrentHashMap` không phải điều kiện bắt buộc để bảo vệ critical section: một `HashMap` được encapsulate đầy đủ cũng có thể hoạt động. Dùng ConcurrentHashMap không thay thế monitor, và monitor không tự thêm durability.
+**Design observation:** in this demo, because every access is guarded by one shared monitor, `ConcurrentHashMap` itself is not strictly required to protect the critical section: a properly encapsulated `HashMap` would also work. Using `ConcurrentHashMap` does not replace the monitor, and the monitor does not add durability.
 
-## 10. Phương án B — khóa các tài khoản liên quan theo thứ tự thống nhất
+## 10. Approach B — locking involved accounts in a consistent order
 
-Khi nhiều chuyển tiền giữa các cặp tài khoản độc lập, một lock chung có thể làm giảm throughput. Một lựa chọn là dùng **lock theo tài khoản**:
+When many transfers happen between independent pairs of accounts, a single global lock can hurt throughput. An alternative is **per-account locking**:
 
-1. Xác định hai tài khoản tham gia.
-2. Lấy lock của cả hai theo **thứ tự tổng quát cố định** (ví dụ sort theo account ID).
-3. Validate số dư/điều kiện.
-4. Cập nhật cả hai mapping trong critical section.
-5. Thả lock theo thứ tự ngược, ngay cả khi exception xảy ra.
-6. Mọi reader cần snapshot cùng hai account cũng phải lấy **đủ hai lock với cùng thứ tự**.
+1. Identify both participating accounts.
+2. Acquire locks for both in a **fixed global order** (e.g., sorted by account ID).
+3. Validate balances/conditions.
+4. Update both mappings inside the critical section.
+5. Release locks in reverse order, even if an exception occurs.
+6. Any reader needing a snapshot of both accounts must also acquire **both locks in the same order**.
 
-**Vì sao phải sắp thứ tự khóa?**
+**Why must locks be ordered?**
 
 ```text
-Không có thứ tự thống nhất:
+Without a consistent order:
 
-Thread 1: giữ lock A -> chờ lock B
-Thread 2: giữ lock B -> chờ lock A
+Thread 1: holds lock A -> waits for lock B
+Thread 2: holds lock B -> waits for lock A
 
 => deadlock.
 ```
 
-Khi mọi transfer đều lấy A trước B (hoặc key nhỏ trước key lớn), không xảy ra chu trình chờ giữa hai lock theo cách trên.
+When every transfer acquires A before B (or smaller key before larger key), that circular wait between two locks cannot occur.
 
-### Hạn chế của lock theo key
+### Limitations of per-key locking
 
-- Quản lý vòng đời lock: nếu account mới/xóa, việc tạo và thu hồi lock phải an toàn, tránh thay lock khi vẫn có thread dùng lock cũ.
-- Snapshot qua nhiều hơn hai account cần cùng giao thức lock đủ các key, theo thứ tự thống nhất.
-- Có thể gây nghẽn nếu nhiều transfer cùng chạm một tài khoản nóng.
-- Không hỗ trợ transaction liên JVM hoặc database; chỉ bảo vệ vùng nhớ trong tiến trình.
-- Không nên gọi I/O hoặc callback không kiểm soát trong khi giữ nhiều lock.
-- Khi có exception giữa hai mutation trong critical section, reader tuân thủ lock không thấy trạng thái giữa chừng, nhưng **dữ liệu có thể đã bị sửa một nửa khi lock được thả do exception**. Do đó phải validate trước, làm mutation ngắn, hạn chế chỗ có thể ném exception, và thiết kế recovery/rollback nếu có thao tác thất bại.
+- Lock lifecycle management: if accounts are created/deleted, creating and reclaiming locks must be safe so a lock isn't swapped while another thread uses the old one.
+- Snapshots across more than two accounts require the same protocol acquiring all relevant keys' locks in a consistent order.
+- Can bottleneck if many transfers hit one hot account.
+- Does not support cross-JVM or database transactions; protects in-process memory only.
+- Never run I/O or uncontrolled callbacks while holding multiple locks.
+- If an exception occurs between two mutations inside the critical section, lock-obeying readers won't see intermediate states, yet **data may be left half-mutated when locks unlock due to the exception**. Hence validate upfront, keep mutations short, minimize throwable steps, and design recovery/rollback if any step can fail.
 
-**Quan trọng:** lock ngăn luồng khác chen vào; nó không phải một cơ chế rollback. Nói “đã khóa cả hai nên giao dịch ACID” là không chính xác.
+**Important:** locks prevent other threads from interleaving; they are not a rollback mechanism. Saying "we locked both so it is ACID" is inaccurate.
 
-## 11. Ví dụ Java 8 số 4 — hai lock cố định, luôn lấy A trước B
+## 11. Java 8 Example 4 — two fixed locks, always acquiring A before B
 
-Để code dễ kiểm thử, **`OrderedAccountLocksDemo.java` chỉ hỗ trợ đúng hai tài khoản A và B**. Phương thức `withBothLocks` luôn khóa A rồi B dù chiều chuyển tiền là A→B hay B→A. Ứng dụng nhiều tài khoản cần mở rộng giao thức bằng sort account IDs và quản lý lock registry ổn định.
+To keep the code easy to test, **`OrderedAccountLocksDemo.java` supports only the two accounts A and B**. `withBothLocks` always locks A then B regardless of whether the transfer direction is A→B or B→A. Multi-account applications must generalize the protocol by sorting account IDs and managing a stable lock registry.
 
 ```java
 import java.util.concurrent.*;
@@ -651,7 +651,7 @@ javac -encoding UTF-8 OrderedAccountLocksDemo.java
 java OrderedAccountLocksDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 A=1000
@@ -660,18 +660,18 @@ total=2000
 PASS
 ```
 
-**Điểm thực hành:**
+**Practical points:**
 
-- Có hai đối tượng ReentrantLock, nhưng chúng được lấy **theo cùng thứ tự A rồi B** trong mọi đường chuyển và đọc snapshot.
-- Lock được thả trong `finally`, kể cả khi callback ném exception.
-- `snapshot()` đọc cả hai giá trị bên trong cùng critical section. Nó không phải hai lệnh get tự do ở ngoài.
-- Cả hai thread thực hiện 500 lần chuyển ngược chiều. Vì các số dư ban đầu đủ lớn, thứ tự scheduling không gây lỗi thiếu số dư.
-- Đây là mô hình **minh họa việc phối hợp hai lock trong một JVM**, không phải thư viện ledger đa tài khoản production: không có persistence, transaction log, timeout, idempotency, định nghĩa overflow hay quy tắc tạo/xóa account động.
-- Kiểm tra `containsKey` bên ngoài lock trong ví dụ an toàn chỉ do **tập hai tài khoản cố định** và không có operation xóa. Với tập account động, kiểm tồn tại phải là một phần của giao thức đồng bộ.
+- There are two `ReentrantLock` objects, acquired **in the same order A then B** across every transfer and snapshot path.
+- Locks are released in `finally`, even if the action throws an exception.
+- `snapshot()` reads both values inside the same critical section. It is not two free `get` calls outside.
+- Both threads execute 500 opposing transfers. Because initial balances are large enough, scheduling order does not trigger insufficient funds.
+- This is a model **illustrating two-lock coordination within one JVM**, not a production multi-account ledger library: it lacks persistence, transaction logs, timeouts, idempotency, overflow guards, and dynamic account creation/removal rules.
+- Checking `containsKey` outside the lock in this example is safe only because the **set of two accounts is fixed** with no removal operation. With a dynamic account set, existence checks must belong to the synchronization protocol.
 
-## 12. Phương án C — gom bất biến nhiều trường vào một giá trị immutable dưới một key
+## 12. Approach C — folding multi-field invariants into one immutable value under one key
 
-Nếu có một aggregate nhỏ cần luôn nhất quán và thuộc **một chủ sở hữu logic**, bạn có thể lưu hai số dư **bên trong một immutable value**:
+If you have a small aggregate that must always stay consistent and belongs to **one logical owner**, you can store both balances **inside one immutable value**:
 
 ```java
 final class Pair {
@@ -685,39 +685,39 @@ final class Pair {
 }
 ```
 
-Map chỉ có một mapping chứa toàn bộ aggregate:
+The map holds a single mapping containing the whole aggregate:
 
 ```java
 ConcurrentHashMap<String, Pair> map = new ConcurrentHashMap<>();
 map.put("ledger", new Pair(100, 100));
 ```
 
-Khi cần cập nhật cặp:
+When updating the pair:
 
 ```java
 map.compute("ledger", (key, oldPair) ->
     new Pair(oldPair.a - 30, oldPair.b + 30));
 ```
 
-Từ góc nhìn reader gọi `map.get("ledger")`, nó nhận tham chiếu tới **một Pair hoàn chỉnh**: hoặc phiên bản trước hoặc phiên bản sau. Vì các trường final và object immutable, reader không thấy “a mới, b cũ” **trong cùng phiên bản Pair**.
+From the perspective of a reader calling `map.get("ledger")`, it receives a reference to **one complete `Pair`**: either the previous version or the next version. Because the fields are `final` and the object is immutable, a reader never sees "new a, old b" **within the same `Pair` version**.
 
-### Đây có phải transaction nhiều khóa không?
+### Is this a multi-key transaction?
 
-**Không.** Chúng ta đã **đổi mô hình dữ liệu** để chuyển bất biến vốn trải trên hai map keys thành **một value gắn với một map key**. Do đó có thể tận dụng atomic compute cho một mapping. Đây là giải pháp hợp lý khi aggregate nhỏ và có thể cập nhật trọn trong bộ nhớ.
+**No.** We **changed the data model** to turn an invariant spanning two map keys into **one value bound to one map key**. Consequently, we can leverage atomic `compute` on a single mapping. This is a reasonable solution when the aggregate is small and can be updated wholly in memory.
 
-Đánh đổi:
+Trade-offs:
 
-- Tăng contention trên một key nóng.
-- Mỗi mutation tạo object mới; nếu aggregate lớn, chi phí copy/GC có thể cao.
-- Khó đáp ứng cập nhật độc lập cực thường xuyên trên các phần của aggregate.
-- Không tự thực hiện commit lên database hoặc message broker.
-- Không phù hợp nếu dữ liệu phải chia cho nhiều node độc lập mà không có giao thức nhất quán phân tán.
+- Increases contention on one hot key.
+- Every mutation allocates a new object; if the aggregate is large, copy/GC costs can be high.
+- Difficult to sustain very frequent independent updates to parts of the aggregate.
+- Does not commit automatically to databases or message brokers.
+- Unsuitable if data must be split across independent nodes without a distributed consistency protocol.
 
-**Không nên dùng một giá trị mutable rồi tin ConcurrentHashMap tự bảo vệ các field của value.** Map bảo vệ mapping, không tự biến các đối tượng được lưu trong map thành thread-safe.
+**Never use a mutable value expecting `ConcurrentHashMap` to protect its fields automatically.** The map protects the mapping; it does not automatically make objects stored inside the map thread-safe.
 
-## 13. Ví dụ Java 8 số 5 — immutable aggregate, một key, nhiều thread
+## 13. Java 8 Example 5 — immutable aggregate, one key, multiple threads
 
-Tệp **`ImmutableAggregateDemo.java`** đặt hai số dư trong một Pair bất biến, dùng `compute` để cập nhật theo một key và giữ invariant tổng. Hai thread chuyển A→B và hai thread chuyển B→A; mỗi thread chạy 500 lần.
+File **`ImmutableAggregateDemo.java`** puts both balances inside an immutable `Pair`, uses `compute` to update under one key, and preserves the sum invariant. Two threads transfer A→B and two transfer B→A; each runs 500 times.
 
 ```java
 import java.util.concurrent.*;
@@ -795,7 +795,7 @@ javac -encoding UTF-8 ImmutableAggregateDemo.java
 java ImmutableAggregateDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 finalA=1000
@@ -806,66 +806,66 @@ originalB=1000
 PASS
 ```
 
-**Tại sao bất biến được giữ?**
+**Why is the invariant preserved?**
 
-- Mỗi lần `compute("ledger", ...)` nhận Pair hiện có và tạo **một Pair mới** có tổng giữ nguyên.
-- Việc publish Pair mới diễn ra trong phép cập nhật nguyên tử **trên đúng key "ledger"**.
-- Reader lấy Pair bằng một `get` thấy một snapshot pair nhất quán; không đọc a/b từ hai mapping riêng.
-- Pair gốc vẫn giữ 1000/1000 vì immutable, chứng minh snapshot đã publish trước đó không bị sửa tại chỗ.
-- Giá trị `final` cũng hỗ trợ safe publication khi object được xây dựng hợp lệ rồi công bố qua cơ chế thread-safe của map.
+- Each `compute("ledger", ...)` takes the current `Pair` and creates **a new `Pair`** preserving the sum.
+- Publishing the new `Pair` occurs inside the atomic update **on the single key `"ledger"`**.
+- Readers retrieving `Pair` with a single `get` see a consistent pair snapshot, never reading `a`/`b` from two separate mappings.
+- The original `Pair` stays `1000/1000` because it is immutable, proving a previously published snapshot is never mutated in place.
+- `final` fields also support safe publication when the object is properly constructed and published through the map's thread-safe mechanism.
 
-**Giới hạn thiết kế:** ví dụ giả định mọi thay đổi A/B đều đi qua một Pair duy nhất trong map và không có hệ thống bên ngoài cần commit chung. Nếu phải ghi cùng lúc hai bản ghi SQL khác nhau, single-key compute trong JVM không thay được database transaction.
+**Design limit:** the example assumes all changes to A/B pass through a single `Pair` in the map and no external system must commit together. If two distinct SQL rows must be updated together, single-key `compute` in the JVM cannot replace a database transaction.
 
-## 14. Phương án D — AtomicReference và CAS cho toàn bộ state bất biến
+## 14. Approach D — AtomicReference and CAS for the entire immutable state
 
-Một cách khác để publish **toàn bộ state** như một object immutable là:
+Another way to publish **the entire state** as one immutable object is:
 
 ```java
 AtomicReference<State> ref =
     new AtomicReference<>(new State(100, 100));
 ```
 
-Khi transfer, dùng vòng lặp compare-and-set:
+On transfer, use a compare-and-set loop:
 
-1. Đọc phiên bản State hiện tại.
-2. Validate bất biến.
-3. Tạo State mới.
-4. Dùng `compareAndSet(before, after)` để thay **nguyên tử một tham chiếu**.
-5. Nếu có một update cạnh tranh đã thay ref, đọc lại và tính lại từ state mới.
+1. Read the current `State` version.
+2. Validate invariants.
+3. Construct a new `State`.
+4. Use `compareAndSet(before, after)` to replace **one reference atomically**.
+5. If a competing update changed `ref`, re-read and recompute from the new state.
 
-Đây là **optimistic concurrency** cho một aggregate in-memory. Nó không dùng hai mapping keys cần commit độc lập, mà cập nhật **một tham chiếu tới snapshot toàn bộ state**.
+This is **optimistic concurrency** for an in-memory aggregate. It does not involve two mapping keys needing independent commits; instead it updates **a single reference to a snapshot of the whole state**.
 
-### CAS đảm bảo điều gì và không đảm bảo điều gì?
+### What does CAS guarantee and what does it not guarantee?
 
-Nó giúp reader của `ref.get()` thấy một State đã được publish trọn vẹn, miễn là State immutable và mọi mutation đi qua cùng AtomicReference. CAS thất bại khi một thread khác thay ref, nên cần retry.
+It ensures readers calling `ref.get()` see a fully published `State`, provided `State` is immutable and every mutation goes through the same `AtomicReference`. CAS fails when another thread changed `ref`, requiring a retry.
 
-Nhưng CAS **không**:
+However, CAS does **not**:
 
-- Commit một transaction vào nhiều database rows.
-- Bảo đảm durable khi process crash.
-- Cập nhật đồng thời cache ở server khác hoặc hệ thống bên ngoài.
-- Cho phép callback có side effect không idempotent trong vòng lặp mà không có thiết kế riêng: callback có thể được tính lại nhiều lần.
-- Loại bỏ yêu cầu xử lý contention, starvation, overflow hoặc validation domain.
+- Commit a transaction across multiple database rows.
+- Guarantee durability across process crashes.
+- Simultaneously update caches on other servers or external systems.
+- Permit callbacks with non-idempotent side effects inside the loop without dedicated design: the callback may be recomputed multiple times.
+- Eliminate the need to handle contention, starvation, overflow, or domain validation.
 
-### Đừng thực hiện side effect trước CAS thành công
+### Never execute side effects before CAS succeeds
 
-Đoạn sau là sai về thiết kế nếu gửi email/chuyển tiền thật mỗi khi tính state mới:
+The following is a design error if sending real emails/payments each time a new state is computed:
 
 ```java
-// Không nên làm kiểu này trong retry loop:
+// Do not do this inside a retry loop:
 for (;;) {
     State before = ref.get();
-    sendPayment(); // Side effect có thể xảy ra nhiều lần!
+    sendPayment(); // Side effect may happen multiple times!
     State after = new State(...);
     if (ref.compareAndSet(before, after)) break;
 }
 ```
 
-Một vòng CAS có thể retry nhiều lần. Chỉ đặt **phép tính thuần** và tạo object mới trong vòng lặp. Side effect bên ngoài cần quy trình commit/transaction/outbox riêng sau khi trạng thái được chấp thuận theo domain.
+A CAS loop can retry multiple times. Place only **pure computation** and new object allocation inside the loop. External side effects need their own commit/transaction/outbox workflow after the domain state is accepted.
 
-## 15. Ví dụ Java 8 số 6 — AtomicReference + immutable State + compareAndSet
+## 15. Java 8 Example 6 — AtomicReference + immutable State + compareAndSet
 
-Tệp **`AtomicReferenceLedgerDemo.java`** bảo vệ cùng lúc hai số dư trong một State immutable. Hai thread chuyển tiền ngược chiều, CAS đảm bảo mỗi lần chuyển được publish thành **một phiên bản state duy nhất**.
+File **`AtomicReferenceLedgerDemo.java`** protects both balances together inside an immutable `State`. Two threads transfer in opposite directions; CAS ensures each transfer is published as **a single state version**.
 
 ```java
 import java.util.concurrent.atomic.*;
@@ -952,7 +952,7 @@ javac -encoding UTF-8 AtomicReferenceLedgerDemo.java
 java AtomicReferenceLedgerDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 A=5000
@@ -961,21 +961,21 @@ total=10000
 PASS
 ```
 
-**Lý giải:**
+**Explanation:**
 
-- Mỗi State có hai trường final, không bị mutate sau khi publish.
-- CAS thay thế **một tham chiếu** chỉ khi state chưa bị thread khác thay. Nếu CAS thất bại, vòng lặp đọc lại và tính từ trạng thái mới.
-- Hai luồng cùng cố update một state không làm mất update vì chỉ phiên bản khớp `before` mới được chấp thuận.
-- Reader `snapshot()` lấy **một State** rồi đọc hai field từ cùng snapshot.
-- Nếu nhiều thao tác khác sửa data **ngoài ref**, bất biến hệ thống rộng hơn không tự được đảm bảo.
-- Demo chỉ mô tả trạng thái trong một process, không mô tả transaction bền vững hay multi-service.
+- Each `State` has two `final` fields and is never mutated after publication.
+- CAS replaces **one reference** only when the state has not been changed by another thread. If CAS fails, the loop re-reads and recomputes from the newer state.
+- Two threads concurrently updating the same state do not lose updates because only a version matching `before` is accepted.
+- Reader `snapshot()` fetches **one `State`** and reads both fields from that same snapshot.
+- If other operations modify data **outside `ref`**, broader system invariants are not automatically preserved.
+- The demo models in-process state only, not durable or multi-service transactions.
 
-## 16. Vì sao mutable object trong ConcurrentHashMap vẫn có thể không an toàn?
+## 16. Why can a mutable object inside ConcurrentHashMap still be unsafe?
 
-Giả sử:
+Suppose:
 
 ```java
-// Không phải chương trình standalone.
+// Not a standalone program.
 final class MutablePair {
     volatile int a;
     volatile int b;
@@ -984,32 +984,32 @@ final class MutablePair {
 ConcurrentHashMap<String, MutablePair> map = new ConcurrentHashMap<>();
 map.put("ledger", new MutablePair());
 
-// Giả sử một thread cập nhật:
+// Suppose one thread updates:
 MutablePair pair = map.get("ledger");
 pair.a = 70;
 pair.b = 130;
 ```
 
-ConcurrentHashMap bảo vệ việc **lưu/lấy tham chiếu** tới MutablePair, nhưng các thay đổi hai field của object đó **không tự thành một transaction**. Kể cả dùng `volatile` cho từng field, hai lần gán riêng vẫn có thể bị reader quan sát xen giữa.
+`ConcurrentHashMap` protects **storing/retrieving the reference** to `MutablePair`, yet mutating two fields on that object **does not form a transaction**. Even with `volatile` on each field, two separate assignments can still be observed interleaved by a reader.
 
-Với `ArrayList`, `HashMap` hoặc object mutable làm value, còn có vấn đề thread-safety riêng của object được lưu: map thread-safe **không tự làm mọi collection value thread-safe**.
+With `ArrayList`, `HashMap`, or mutable objects as values, there is also the stored object's own thread-safety: a thread-safe map **does not automatically make every value collection thread-safe**.
 
-Giải pháp tùy domain:
+Solutions depending on domain:
 
-- Đổi value thành immutable snapshot và thay tham chiếu bằng `compute` hoặc CAS.
-- Đồng bộ nhất quán quanh cả quá trình mutate và read.
-- Dùng collection/value có concurrency semantics phù hợp **nếu invariant chỉ ở phạm vi đó**.
-- Nếu cần transaction trên nhiều bản ghi ngoài JVM, dùng transactional data store.
+- Replace the value with an immutable snapshot and swap references via `compute` or CAS.
+- Synchronize consistently around both mutations and reads.
+- Use a collection/value with suitable concurrency semantics **when the invariant stays within that scope**.
+- When transactions across multiple records outside the JVM are needed, use a transactional datastore.
 
-### Counter per key: LongAdder có phải giao dịch nhiều khóa không?
+### Per-key counters: is LongAdder a multi-key transaction?
 
-Không. `LongAdder` hữu ích cho counter có contention cao; có thể kết hợp với `ConcurrentHashMap<String,LongAdder>`, ví dụ khởi tạo value bằng `computeIfAbsent`. Nhưng tổng qua nhiều LongAdder hoặc các bước cập nhật nhiều key vẫn **không trở thành snapshot nguyên tử**. Ngoài ra, `LongAdder.sum()` có semantics phù hợp thống kê nhưng không nên coi là đọc snapshot linearizable trong khi đang có update cạnh tranh.
+No. `LongAdder` is useful for high-contention counters; it can pair with `ConcurrentHashMap<String,LongAdder>`, e.g., initializing values with `computeIfAbsent`. Yet summing across multiple `LongAdder`s or updating multiple keys still **does not become an atomic snapshot**. Moreover, `LongAdder.sum()` has statistics-oriented semantics and should not be treated as a linearizable snapshot read during competing updates.
 
-Chọn counter cho telemetry khác chọn cấu trúc giữ **số dư tài chính với bất biến xuyên tài khoản**.
+Choosing telemetry counters differs from choosing structures holding **financial balances with cross-account invariants**.
 
-## 17. get hai khóa không phải đọc một snapshot nhất quán
+## 17. Reading two keys with get is not reading a consistent snapshot
 
-Ngay cả khi transfer đã dùng một lock đúng, một reader làm:
+Even when transfers use a proper lock, a reader doing:
 
 ```java
 int a = balances.get("A");
@@ -1017,99 +1017,99 @@ int b = balances.get("B");
 return a + b;
 ```
 
-**mà không lấy cùng lock** vẫn có thể thấy giá trị ở hai thời điểm khác nhau. Với nhiều transfer đang chạy, reader còn có thể ghép A của phiên bản này với B của phiên bản khác.
+**without acquiring the same lock** can still observe values from two different points in time. With multiple active transfers, the reader could even combine A from one version with B from another.
 
-Để có snapshot nhất quán:
+To get a consistent snapshot:
 
-- Với **một monitor chung**, reader phải lấy monitor trước khi đọc cả hai.
-- Với **lock theo key**, reader phải lấy **đủ các lock** liên quan theo cùng thứ tự.
-- Với **immutable aggregate + một key**, reader lấy value một lần rồi đọc các field từ value đó.
-- Với **AtomicReference<State>**, reader lấy ref một lần và đọc một State.
-- Với database, dùng **transaction và isolation level** phù hợp để đọc một snapshot theo contract.
+- With **one shared monitor**, readers must acquire the monitor before reading both.
+- With **per-key locks**, readers must acquire **all relevant locks** in the same order.
+- With **immutable aggregate + one key**, readers fetch the value once and read fields from that value.
+- With **`AtomicReference<State>`**, readers fetch `ref` once and read one `State`.
+- With a database, use **transactions and an appropriate isolation level** to read a snapshot per contract.
 
-Một vòng lặp qua `map.entrySet()` không phải phép “freeze” ConcurrentHashMap: iterator **weakly consistent**, có thể phản ánh một số update trong khi đi qua map mà không đưa ra snapshot giao dịch. Các phép bulk processing/aggregation khi map đang thay đổi cũng không được tự suy là transaction.
+Looping over `map.entrySet()` does not "freeze" `ConcurrentHashMap`: its iterator is **weakly consistent**, potentially reflecting some updates during traversal without delivering a transactional snapshot. Bulk processing/aggregation while the map changes must likewise not be assumed transactional.
 
-### Tại sao new HashMap<>(concurrentMap) không đủ?
+### Why is `new HashMap<>(concurrentMap)` not enough?
 
-Sao chép map đang thay đổi có thể thu được dữ liệu ở nhiều thời điểm khác nhau trong quá trình copy. Không có hợp đồng rằng constructor sao chép biến các cập nhật đồng thời thành **một trạng thái nhất quán ở một thời điểm**.
+Copying a mutating map can capture data from different moments during the copy. There is no contract stating the copy constructor turns concurrent updates into **a consistent state at one instant**.
 
-Nếu muốn snapshot, cần một giao thức lock/phiên bản hoặc dữ liệu immutable được publish atomically. Sau khi đã tạo snapshot hợp lệ, có thể đưa nó vào `Collections.unmodifiableMap` để ngăn caller sửa snapshot, nhưng **unmodifiable không chứng minh quá trình lấy snapshot là atomic**.
+If you want a snapshot, use a lock/versioning protocol or atomically published immutable data. Once a valid snapshot is created, you can wrap it in `Collections.unmodifiableMap` to stop callers from modifying the snapshot, yet **`unmodifiable` does not prove the snapshot capture itself was atomic**.
 
-## 18. Các mức bảo đảm thường gặp: atomicity, isolation, durability
+## 18. Common guarantee levels: atomicity, isolation, durability
 
-Đối với ứng dụng quản lý nghiệp vụ, cần hỏi thêm ngoài câu “thread-safe chưa?”.
+For business applications, you must ask more than "is it thread-safe?".
 
-| Thuộc tính | Ý nghĩa | ConcurrentHashMap tự đảm bảo? |
+| Property | Meaning | Automatically guaranteed by ConcurrentHashMap? |
 | --- | --- | --- |
-| Thao tác một key có bảo đảm atomic theo API | Update mapping không bị chen giữa trong phạm vi thao tác | **Có đối với các API atomic tương ứng** |
-| Atomic commit nhiều key | Hoặc tất cả thay đổi, hoặc không thay đổi | **Không** |
-| Snapshot nhất quán xuyên nhiều key khi đọc | Reader không thấy kết hợp của nhiều phiên bản | **Không mặc định** |
-| Rollback tự động nếu bước 2 thất bại | Trả trạng thái về trước transaction | **Không** |
-| Durability qua process crash | Dữ liệu đã commit còn sau restart | **Không, chỉ là memory** |
-| Transaction trên nhiều server/nút | Các tiến trình khác cùng tuân một commit | **Không** |
-| Isolation level kiểu SQL | Read committed/repeatable read/serializable | **Không có contract transaction SQL** |
-| Idempotency của chuyển tiền | Retry không chuyển trùng | **Không** |
+| Single-key operation atomic per API | Mapping update cannot interleave within operation scope | **Yes for corresponding atomic APIs** |
+| Multi-key atomic commit | Either all changes apply, or none | **No** |
+| Consistent snapshot read across multiple keys | Reader never sees a mix of versions | **Not by default** |
+| Automatic rollback if step 2 fails | Restores pre-transaction state | **No** |
+| Durability across process crash | Committed data survives restart | **No, memory only** |
+| Transaction across multiple servers/nodes | Separate processes obey one commit | **No** |
+| SQL-style isolation levels | Read committed / repeatable read / serializable | **No SQL transaction contract** |
+| Transfer idempotency | Retries do not transfer twice | **No** |
 
-**Một critical section đúng cũng không tự có ACID đầy đủ.** Nó có thể bảo vệ atomicity/isolation in-memory cho những participant tuân thủ lock, nhưng không tạo bền vững hay distributed commit.
+**Even a correct critical section does not automatically provide full ACID.** It can protect in-memory atomicity/isolation for lock-abiding participants, without creating durability or distributed commits.
 
-### Nếu cần giao dịch nhiều khóa thật sự?
+### What if genuine multi-key transactions are needed?
 
-Hãy ưu tiên kiến trúc lưu dữ liệu phù hợp:
+Prefer an appropriate data-storage architecture:
 
-1. **Một database transaction** khi nhiều row/bảng nằm trong cùng transactional datastore.
-2. **Pessimistic row locking** hoặc isolation đủ mạnh, cộng với validation toàn bộ bất biến trước commit.
-3. **Optimistic locking/version column** và retry có kiểm soát khi dùng compare-and-set ở database.
-4. **Outbox/idempotency** khi phải gửi message hoặc tích hợp side effect ngoài transaction.
-5. **Saga/compensation** khi hoạt động trải qua nhiều service hoặc datastore không hỗ trợ transaction chung, với semantics được giải thích rõ.
-6. Đối với trạng thái chỉ cần **một JVM** và không cần durability, có thể chọn monitor, ordered locks hoặc immutable aggregate/CAS như ví dụ.
+1. **A database transaction** when multiple rows/tables live in the same transactional datastore.
+2. **Pessimistic row locking** or sufficiently strong isolation, plus full invariant validation before commit.
+3. **Optimistic locking/version columns** with controlled retries when using compare-and-set in a database.
+4. **Outbox/idempotency** when sending messages or triggering side effects outside a transaction.
+5. **Saga/compensation** when operations span multiple services or datastores lacking shared transactions, with clearly defined semantics.
+6. For state confined to **one JVM** without durability requirements, you can choose a monitor, ordered locks, or immutable aggregate/CAS as shown.
 
-Lựa chọn cụ thể phụ thuộc tải, số account, SLA, yêu cầu lỗi/crash, khả năng scale, hệ lưu trữ và độ nghiêm ngặt của invariant.
+The right choice depends on load, account count, SLA, failure/crash requirements, scaling, storage engine, and invariant strictness.
 
-## 19. Kiểm soát lỗi giữa hai thay đổi
+## 19. Handling failures between two mutations
 
-Ngay cả khi có lock, đoạn:
+Even with a lock, the snippet:
 
 ```java
 lock.lock();
 try {
     debit();
-    credit(); // Có thể ném exception.
+    credit(); // May throw an exception.
 } finally {
     lock.unlock();
 }
 ```
 
-không tự rollback debit nếu credit thất bại. Nó chỉ làm các luồng **tuân lock** không quan sát được hai lời gọi đan xen trong lúc lock được giữ.
+does not automatically roll back `debit` if `credit` fails. It only prevents **lock-obeying** threads from observing the two calls interleaved while the lock is held.
 
-Để xử lý:
+To handle this:
 
-- Thực hiện **toàn bộ validation trước mutation** trong lock.
-- Giữ đường mutation ngắn và tránh I/O/remote calls khi đã thay một phần state.
-- Kiểm tràn số: dùng `Math.addExact` hoặc tính toán có kiểm tra phạm vi trước commit nếu dùng long/int.
-- Khi state là immutable, tạo bản mới hoàn chỉnh **trước khi publish**; nếu constructor/validation ném exception, mapping/ref cũ chưa bị thay.
-- Với cơ sở dữ liệu, dùng transaction có rollback tự động theo hợp đồng.
-- Nếu giao dịch trải nhiều service, định nghĩa **compensation và trạng thái trung gian** thay vì giả vờ rollback đồng bộ giữa nhiều hệ thống.
+- Perform **all validation before mutation** inside the lock.
+- Keep the mutation path short and avoid I/O/remote calls after partially mutating state.
+- Check for overflow: use `Math.addExact` or range-checked arithmetic before committing when using `long`/`int`.
+- With immutable state, build the complete new instance **before publishing**; if constructors/validation throw, the old mapping/reference remains untouched.
+- With databases, use transactions providing automatic rollback per contract.
+- If a transaction spans multiple services, define **compensation and intermediate states** rather than pretending synchronous rollback works across independent systems.
 
-### Ví dụ snapshot immutable có lợi gì khi exception xảy ra?
+### How does an immutable snapshot help when an exception occurs?
 
-Trong `map.compute("ledger", callback)`, callback tạo một object immutable mới trước khi map publish nó. Nếu callback **ném exception** theo hợp đồng của `ConcurrentHashMap.compute`, mapping hiện tại không bị thay bởi phép compute đó. Điều này làm việc bảo toàn invariant trong một mapping dễ hơn so với sửa nhiều object mutable riêng.
+In `map.compute("ledger", callback)`, the callback builds a new immutable object before the map publishes it. If the callback **throws an exception**, per `ConcurrentHashMap.compute`'s contract, the existing mapping is untouched by that compute call. This makes preserving invariants within a single mapping much easier than mutating multiple separate mutable objects.
 
-**Nhưng không đưa side effect vào callback** như gửi email hoặc ghi database, bởi lỗi ở lần tính value không tự hoàn tác các tác dụng bên ngoài.
+**Never place side effects inside the callback** such as sending email or writing to a database, because a failure during value computation does not undo external actions.
 
-## 20. Xác thực nghiệp vụ trước commit và các tình huống cạnh tranh
+## 20. Business validation before commit and contention scenarios
 
-Hệ thống chuyển số dư còn có các ràng buộc thường gặp:
+Balance-transfer systems commonly have additional constraints:
 
-- Account nguồn và đích phải tồn tại, không bị đóng.
-- Amount phải dương, không overflow, cùng đơn vị.
-- Số dư nguồn không bị âm theo policy.
-- Tổng hai số dư giữ nguyên nếu không có phí/điều chỉnh.
-- Một transaction ID chỉ được thực hiện một lần.
-- Nếu có transaction đồng thời, hai lần rút không được cùng tiêu số dư ban đầu.
-- Nếu có retry, phải biết thao tác trước đã commit hay chưa.
-- Reader hiển thị số dư và lịch sử phải tuân một nguồn dữ liệu nhất quán.
+- Source and destination accounts must exist and not be closed.
+- Amount must be positive, free of overflow, in the same currency unit.
+- Source balance must not go negative per policy.
+- The sum of both balances stays constant unless fees/adjustments apply.
+- A transaction ID must execute at most once.
+- With concurrent transfers, two withdrawals must not spend the same initial balance twice.
+- On retries, you must know whether the earlier attempt already committed.
+- Readers displaying balances and history must consult a consistent data source.
 
-Một check độc lập:
+A standalone check:
 
 ```java
 if (map.get("A") >= amount) {
@@ -1117,275 +1117,275 @@ if (map.get("A") >= amount) {
 }
 ```
 
-**không nguyên tử như một check-and-update**. Một transfer khác có thể rút tiền giữa `get` và `computeIfPresent`, làm số dư âm. Nếu invariant chỉ thuộc A, có thể đưa check vào **cùng callback compute của A**. Nếu invariant bao gồm **A và B cùng lúc**, cần giao thức atomic trên cả hai hoặc aggregate state như đã trình bày.
+**is not atomic as a check-and-update**. Another transfer can withdraw funds between `get` and `computeIfPresent`, driving the balance negative. If the invariant involves only A, put the check inside **A's own `compute` callback**. If the invariant spans **A and B simultaneously**, use a two-key atomic protocol or aggregate state as demonstrated.
 
-### Tách trách nhiệm validation và mutation
+### Separating validation from mutation
 
-Khi có nhiều điều kiện phụ thuộc các key, kiểm trước khi lấy lock rồi tin kết quả không thay đổi là một TOCTOU bug (*time-of-check to time-of-use*). Cần kiểm điều kiện **trong critical section**, hoặc đọc version và CAS/retry với dữ liệu bất biến.
+When multiple conditions depend on keys, checking before acquiring locks and trusting conditions stayed unchanged is a TOCTOU bug (*time-of-check to time-of-use*). Validate conditions **inside the critical section**, or read versions and CAS/retry over immutable data.
 
-Nếu transaction có nhiều key, việc map thread-safe không thay thế một unit-of-work đảm bảo các điều kiện được kiểm trên **cùng một phiên bản trạng thái**.
+When a transaction spans multiple keys, a thread-safe map does not replace a unit-of-work ensuring conditions are checked against **the exact same state version**.
 
-## 21. Bảo đảm visibility và publication không đồng nghĩa invariant xuyên khóa
+## 21. Visibility and publication guarantees do not mean cross-key invariants
 
-`ConcurrentHashMap` có các bảo đảm về memory consistency cho các thao tác truy cập/cập nhật tương ứng. Khi một thread publish một value đúng cách, thread khác có thể quan sát object đã được khởi tạo theo hợp đồng.
+`ConcurrentHashMap` provides memory-consistency guarantees for its access/update operations. When one thread publishes a value properly, another thread can observe the initialized object per contract.
 
-Nhưng:
+However:
 
-- Visibility tốt của mapping A không khiến mapping B tự đồng bộ thành cùng phiên bản.
-- Việc `get(A)` thấy cập nhật mới không bảo đảm `get(B)` đã thấy bước tiếp theo.
-- `volatile` ở hai field riêng không tạo atomic update cho cả hai.
-- `synchronized` trên một object chỉ bảo vệ vùng code lấy đúng monitor đó.
-- `ReentrantLock` ở hai account cần được lấy **cả hai** nếu invariant liên quan hai account.
-- CAS trên một AtomicReference chỉ bảo vệ **một tham chiếu**; đây là lý do ta gói toàn bộ invariant vào một immutable State trước khi publish.
+- Good visibility of mapping A does not synchronize mapping B to the same logical version.
+- Seeing a newer update in `get(A)` does not guarantee `get(B)` already reflects the next step.
+- `volatile` on two separate fields does not create an atomic update across both.
+- `synchronized` on an object only protects code acquiring that exact monitor.
+- `ReentrantLock` on two accounts requires acquiring **both** when invariants relate both accounts.
+- CAS on an `AtomicReference` protects only **one reference**; this is why we bundle the whole invariant into an immutable `State` before publishing.
 
-Câu cần tự hỏi là: **đâu là linearization point của toàn bộ operation mà người dùng quan tâm?** Với ví dụ chuyển tiền bằng một Pair immutable dưới một key, điểm publish là cập nhật mapping/ref. Với hai thao tác compute riêng, **không có một điểm commit chung**.
+The question to ask yourself is: **where is the linearization point of the entire operation the user cares about?** In the immutable `Pair` under one key example, the publication point is updating that mapping/reference. With two separate `compute` calls, **there is no single common commit point**.
 
-## 22. Các bẫy của iteration và bulk operation
+## 22. Pitfalls of iteration and bulk operations
 
-`ConcurrentHashMap.entrySet()` trả view của các mapping; iterator không fail-fast theo cùng cách với một số collection khác, nhưng nó **không cung cấp snapshot transaction** khi concurrent updates diễn ra.
+`ConcurrentHashMap.entrySet()` returns a view of mappings; its iterator does not fail-fast like some other collections, yet it **does not provide a transactional snapshot** while concurrent updates occur.
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa, map có thể đang thay đổi.
+// Illustrative snippet, map may be mutating concurrently.
 int total = 0;
 for (Integer balance : balances.values()) {
     total += balance;
 }
 ```
 
-Đoạn tính tổng có thể đọc trạng thái từ các thời điểm khác nhau. Với một bảng giá trị thay đổi đồng thời, tổng kiểu này có thể phù hợp **telemetry xấp xỉ** nhưng không phù hợp để chứng minh bất biến tài chính.
+This summation loop can read states from different instants. On a concurrently mutating table, such a sum may suit **approximate telemetry** but is unfit for proving financial invariants.
 
-Các phương thức như `forEach`, `search` và `reduce` trong ConcurrentHashMap hỗ trợ xử lý đồng thời theo API, nhưng không làm tập dữ liệu “đóng băng” để có snapshot giao dịch. Tương tự, `size`/`mappingCount` hoặc các phép thống kê khi đang có concurrent modification không phải công cụ chứng minh transaction trên nhiều key.
+Methods like `forEach`, `search`, and `reduce` on `ConcurrentHashMap` support concurrent processing per API, yet do not "freeze" the dataset into a transactional snapshot. Likewise, `size`/`mappingCount` or statistics taken during concurrent modifications are not tools for proving multi-key transactions.
 
-Khi yêu cầu kết quả nhất quán:
+When consistent results are required:
 
-1. Xác định độ mạnh của snapshot cần có.
-2. Chọn giao thức đồng bộ hoặc phiên bản immutable.
-3. Tách đọc đang cần gần thời gian thực với đọc cần consistency mạnh.
-4. Nếu dùng DB, chọn isolation theo yêu cầu báo cáo và kiểm behavior của driver/ORM.
+1. Determine how strong a snapshot is needed.
+2. Choose a synchronization protocol or immutable versioning.
+3. Separate near-real-time reads from strongly consistent reads.
+4. If using a DB, pick isolation matching reporting needs and verify driver/ORM behavior.
 
-## 23. Những phương án phổ biến và khi nào chọn
+## 23. Common approaches and when to choose each
 
-| Cách làm | Phạm vi bảo đảm | Lợi thế | Giới hạn |
+| Approach | Guarantee scope | Strengths | Limitations |
 | --- | --- | --- | --- |
-| `merge/compute` một key | Một mapping | Đơn giản, không lost update trên key | Không bao trùm nhiều key |
-| Monitor chung | Một instance và mọi participant tuân monitor | Dễ chứng minh invariant | Contention, không durable |
-| Lock theo account có thứ tự | Nhiều account trong một JVM nếu tất cả participant tuân protocol | Cho phép cặp account độc lập hoạt động song song ở thiết kế tổng quát | Quản lý lock khó, dễ lỗi deadlock nếu sai thứ tự |
-| Immutable aggregate trong một CHM key | Một value chứa toàn bộ invariant | Reader lấy một snapshot hoàn chỉnh | Hot key, chi phí copy |
-| `AtomicReference<State>` + CAS | Một phiên bản immutable state | Không cần blocking monitor cho phép publish | Retry/contended CAS, một process |
-| Database transaction | Các bản ghi trong transactional scope | Atomic commit/rollback/durability theo DB | Chi phí I/O/lock/isolation, cần thiết kế |
-| Distributed saga/outbox | Nhiều service và side effect | Phù hợp workflow phân tán | Eventual consistency, compensation/phức tạp |
+| Single-key `merge/compute` | One mapping | Simple, no lost updates per key | Does not span multiple keys |
+| Shared monitor | One instance and all monitor-abiding participants | Easy to prove invariants | Contention, not durable |
+| Ordered per-account locks | Multiple accounts in one JVM if all participants obey protocol | Allows independent account pairs to run concurrently in general designs | Hard lock lifecycle, deadlock risk if misordered |
+| Immutable aggregate in one CHM key | One value holding entire invariant | Readers fetch a complete snapshot | Hot key, copy cost |
+| `AtomicReference<State>` + CAS | One immutable state version | No blocking monitor for publication | CAS retries/contention, single process |
+| Database transaction | Records within transactional scope | Atomic commit/rollback/durability per DB | I/O/lock/isolation cost, requires design |
+| Distributed saga/outbox | Multiple services and side effects | Suits distributed workflows | Eventual consistency, compensation complexity |
 
-**Không có “một cấu trúc đúng cho mọi bài toán”.** Nếu chỉ đếm lượt xem per key, dùng ConcurrentHashMap + merge/LongAdder có thể là hợp lý. Nếu cần chuyển tiền thật giữa các account lưu ở database, không chỉ dùng một lock local trong JVM hoặc ConcurrentHashMap.
+**There is no "one right structure for every problem."** If you only count per-key views, `ConcurrentHashMap` + `merge`/`LongAdder` may be sensible. If you need real money transfers between accounts stored in a database, never rely solely on a local JVM lock or `ConcurrentHashMap`.
 
-## 24. Ma trận test concurrency và bất biến
+## 24. Concurrency and invariant test matrix
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 | --- | --- | --- |
-| Lost update get/put | Hai thread đọc cùng 0 rồi cùng put 1 | Kết quả có thể là 1, không phải 2 |
-| Atomic merge một key | Bốn thread, mỗi thread 1.000 merge | Tổng chính xác 4.000 |
-| Hai-key transfer không lock | Dừng giữa debit A và credit B | Observer thấy tổng trung gian 170 |
-| Sau transfer hai-key | Cho credit B hoàn tất | Tổng trở lại 200 |
-| Process/exception sau debit | Lỗi trước credit | Không tự rollback bằng CHM |
-| Monitor transfer | Hai luồng chuyển 1.000 lần ngược chiều | Tổng bất biến, số dư cuối đúng |
-| Monitor reader | Snapshot lấy cùng lock | Không xen vào giữa transfer |
-| Insufficient funds | Transfer vượt số dư | Bị từ chối trước thay đổi |
-| Ordered account locks | Hai luồng A↔B, luôn khóa A rồi B | Không deadlock trong demo, tổng đúng |
-| Reader dùng lock | Snapshot khóa cả A, B | Đọc được cặp nhất quán |
-| Reader không dùng lock | Đọc A/B trực tiếp | Có thể thấy trạng thái rời |
-| Immutable Pair | Nhiều luồng compute một key | Tổng giữ nguyên theo mỗi Pair |
-| Old immutable object | Giữ reference Pair trước update | Giá trị cũ không bị mutate |
-| AtomicReference CAS | Hai luồng cập nhật State | Không mất update, snapshot nguyên tử |
-| CAS contention | compareAndSet thất bại, thử lại | Tính lại từ State mới |
-| Mutable value in CHM | Value chứa hai field mutable | Map không bảo vệ mutation xuyên field |
-| Iterator dưới concurrent writes | Map liên tục cập nhật | Không assume transaction snapshot |
-| Failure trong callback compute | Callback ném trước khi return value | Mapping của phép compute giữ nguyên |
-| Exception trong hai-key update | Mutation thứ hai ném | Cần rollback/recovery riêng |
-| Multiple map instances | Hai JVM dùng hai map độc lập | Lock trong một JVM không đồng bộ node khác |
-| DB transaction rollback | Bước thứ hai SQL thất bại | Transaction rollback theo hợp đồng DB |
-| Retry sau timeout | Có side effect chưa rõ outcome | Idempotency, không double commit |
-| Stress với nhiều khóa | Transfer đồng thời giữa nhiều pair | Tổng, nonnegative, no-deadlock |
-| Livelock/starvation | CAS retry kéo dài | Đo contention, có chính sách giới hạn |
-| Integer overflow | Cộng số dư lớn | Validate/Math.addExact, không silently wrap |
+| Lost update `get`/`put` | Two threads both read 0 and both put 1 | Result can be 1, not 2 |
+| Atomic single-key `merge` | Four threads, 1,000 merges each | Exact sum 4,000 |
+| Unlocked two-key transfer | Pause between debit A and credit B | Observer sees intermediate sum 170 |
+| After two-key transfer | Let credit B complete | Sum returns to 200 |
+| Crash/exception after debit | Error before credit | Not auto-rolled back by CHM |
+| Monitor transfer | Two threads run 1,000 opposing transfers | Invariant sum, exact final balances |
+| Monitor reader | Snapshot acquires same lock | Does not interleave mid-transfer |
+| Insufficient funds | Transfer exceeds balance | Rejected before any change |
+| Ordered account locks | Two threads A↔B, always lock A then B | No deadlock in demo, exact total |
+| Lock-using reader | Snapshot locks both A and B | Reads consistent pair |
+| Lock-bypassing reader | Reads A/B directly | Can observe inconsistent states |
+| Immutable `Pair` | Multiple threads compute one key | Sum preserved in every `Pair` |
+| Old immutable object | Hold `Pair` reference pre-update | Old value never mutated |
+| `AtomicReference` CAS | Two threads update `State` | No lost updates, atomic snapshot |
+| CAS contention | `compareAndSet` fails, retries | Recomputes from newer `State` |
+| Mutable value in CHM | Value has two mutable fields | Map does not protect cross-field mutation |
+| Iterator under concurrent writes | Map continuously updated | Do not assume transactional snapshot |
+| Failure inside `compute` callback | Callback throws before returning value | Target mapping stays unchanged |
+| Exception in two-key update | Second mutation throws | Needs explicit rollback/recovery |
+| Multiple map instances | Two JVMs with two independent maps | Lock in one JVM does not sync other node |
+| DB transaction rollback | Second SQL step fails | Transaction rolls back per DB contract |
+| Retry after timeout | Side effect with unknown outcome | Idempotency, no double commit |
+| Multi-key stress | Concurrent transfers across many pairs | Total, non-negative, no deadlock |
+| Livelock/starvation | Prolonged CAS retries | Measure contention, apply bounded policy |
+| Integer overflow | Adding large balances | Validate/`Math.addExact`, no silent wraparound |
 
-**Test phải nhìn vào bất biến, không chỉ “không ném exception”.** Một race có thể kết thúc mà không throw nhưng dữ liệu vẫn sai. Dùng `CountDownLatch` để dựng lịch interleaving có chủ đích; chạy stress với nhiều thread nhiều lần để tìm lỗi khác. Đừng dựa vào một lần thực thi nhanh và kết luận không có race.
+**Tests must check invariants, not merely "threw no exception."** A race can finish without throwing while leaving corrupted data. Use `CountDownLatch` to construct deliberate interleavings; run stress tests with many threads repeatedly to uncover other bugs. Never rely on one fast execution to conclude there are no races.
 
-### QA các ví dụ trong bài
+### QA of examples in this lesson
 
-Sáu chương trình đã được biên dịch với `javac --release 8 -encoding UTF-8` trên JDK thử nghiệm, rồi chạy bằng `java`. Các test kiểm:
+All six programs were compiled with `javac --release 8 -encoding UTF-8` on the test JDK and executed with `java`. Tests verified:
 
-- Chênh lệch `get+put` so với `merge`.
-- Trạng thái trung gian 170 và trạng thái cuối 200.
-- Bất biến tổng trong monitor.
-- Chuyển hai chiều với hai lock cố định.
-- Immutable Pair qua compute.
-- AtomicReference State qua CAS.
+- Difference between `get+put` and `merge`.
+- Intermediate state 170 and final state 200.
+- Total invariant under monitor.
+- Bidirectional transfers with two fixed locks.
+- Immutable `Pair` via `compute`.
+- Immutable `AtomicReference` `State` via CAS.
 
-Các demo là **mô hình giáo dục** với số dư và khóa cố định; đừng sao chép nguyên xi làm giải pháp giao dịch tài chính production.
+The demos are **educational models** with fixed balances and keys; do not copy them verbatim as a production financial transaction engine.
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `ConcurrentHashMap` biến mọi code thành transaction | Thấy trạng thái nửa chừng | Xác định phạm vi atomicity |
-| `get` rồi `put` để tăng count | Lost update | `merge`/`compute` |
-| Hai `compute` riêng để chuyển A→B | Không atomic cross-key | Lock chung, lock cả key, aggregate/DB |
-| Cập nhật B bên trong `compute(A)` | Không commit chung, nguy cơ recursion/deadlock | Không mutate map khác trong mapping function |
-| Chỉ khóa writer, reader đọc ngoài lock | Snapshot không nhất quán | Đồng bộ cả read lẫn write |
-| Lộ map private qua getter rồi kỳ vọng bất biến | Caller bypass protocol | Encapsulation |
-| Khóa A rồi B / B rồi A theo chiều transfer | Deadlock | Lock theo thứ tự cố định |
-| Nghĩ lock có rollback | State đã thay một phần vẫn có thể tồn tại khi exception | Validate trước, immutable publication/DB txn |
-| Nghĩ `synchronized` đủ trên nhiều JVM | Mỗi process có monitor riêng | Shared transactional store/distributed design |
-| Lưu mutable object value rồi update fields riêng | Invariant qua fields bị thấy nửa chừng | Immutable snapshot hoặc lock |
-| Đọc hai key bằng hai `get` rồi coi là snapshot | Hai thời điểm đọc khác nhau | Snapshot protocol |
-| Sao chép CHM đang thay đổi rồi coi atomic | Snapshot có thể trộn phiên bản | Lock/immutable version |
-| Dùng `LongAdder.sum()` để kiểm tổng tài chính trong lúc update | Không phải transaction snapshot | Mô hình có invariant mạnh |
-| CAS loop có I/O side effect | Retry làm side effect lặp | Tính toán thuần trong CAS |
-| Coi `compute` làm transaction SQL | Không durable, không rollback DB | Database transaction |
-| Dùng mỗi `int` cho số tiền lớn | Overflow, precision | Long with checks/BigDecimal theo domain |
-| Retry transfer thiếu transaction ID | Double-transfer | Idempotency key |
-| Không kiểm tài khoản tồn tại trong lock | TOCTOU với account động | Validate trong giao thức đồng bộ |
-| Bulk iteration để chứng minh invariant mạnh | Weakly consistent | Snapshot đúng contract |
-| Dùng `putAll` hoặc `replaceAll` làm multi-key commit | Không có bảo đảm transaction toàn bộ | Lock/DB txn |
-| Đo thời gian chạy rồi suy ra thread-safety | Race có thể hiếm | Deterministic interleaving + stress |
-| Gán lỗi “ConcurrentHashMap không an toàn” | Chẩn đoán sai | Phân biệt operation atomic và business invariant |
+| Thinking `ConcurrentHashMap` turns all code into transactions | Exposes half-finished states | Identify atomicity scope |
+| `get` then `put` to increment a counter | Lost update | `merge`/`compute` |
+| Two separate `compute` calls to transfer A→B | Not atomic cross-key | Shared lock, per-key locks, aggregate/DB |
+| Updating B inside `compute(A)` | No joint commit, recursion/deadlock risk | Do not mutate other keys inside mapping functions |
+| Locking only writers while readers skip locks | Inconsistent snapshots | Synchronize both reads and writes |
+| Exposing private map via getter while expecting invariants | Callers bypass protocol | Encapsulation |
+| Locking A then B / B then A by transfer direction | Deadlock | Always acquire locks in a fixed order |
+| Thinking locks provide rollback | Half-modified state remains on exception | Validate upfront, immutable publication/DB txn |
+| Thinking `synchronized` suffices across multiple JVMs | Each process has its own monitor | Shared transactional store / distributed design |
+| Storing mutable value object and mutating fields separately | Cross-field invariant observed half-updated | Immutable snapshot or locking |
+| Reading two keys with two `get`s and treating as snapshot | Two different read instants | Snapshot protocol |
+| Copying a mutating CHM and calling it atomic | Copy can mix versions | Locking / immutable version |
+| Using `LongAdder.sum()` to audit financial totals mid-update | Not a transactional snapshot | Stronger-invariant model |
+| CAS loop with I/O side effects | Retries repeat side effects | Pure computation inside CAS |
+| Treating `compute` as a SQL transaction | Not durable, no DB rollback | Database transaction |
+| Using plain `int` for large monetary amounts | Overflow, precision issues | `long` with checks / `BigDecimal` per domain |
+| Retrying transfer without a transaction ID | Double-transfer | Idempotency key |
+| Skipping account-existence checks inside locks | TOCTOU with dynamic accounts | Validate within synchronization protocol |
+| Bulk iteration to prove strong invariants | Weakly consistent | Contract-appropriate snapshot |
+| Treating `putAll` or `replaceAll` as multi-key commits | No whole-operation transaction guarantee | Locks / DB txn |
+| Timing runs to infer thread safety | Races can be rare | Deterministic interleaving + stress tests |
+| Blaming "`ConcurrentHashMap` is unsafe" | Wrong diagnosis | Distinguish operation atomicity from business invariants |
 
-## 26. Bài tập thực hành có đáp án
+## 26. Practice exercises with answers
 
-### Bài 1 — counter trên một key
+### Exercise 1 — single-key counter
 
-**Đề:** ba thread cùng tăng counter 1.000 lần bằng `count=map.get(k); map.put(k,count+1)`. Có chắc kết quả là 3.000 không?
+**Prompt:** three threads increment a counter 1,000 times using `count=map.get(k); map.put(k,count+1)`. Is the result guaranteed to be 3,000?
 
-**Đáp án:** không. Dãy get–put không atomic, có thể lost update. Dùng `merge(k,1,Integer::sum)` hoặc `compute` cho cùng mapping; không thêm transaction hai khóa nếu chỉ có một key.
+**Answer:** no. The `get–put` sequence is not atomic and can lose updates. Use `merge(k,1,Integer::sum)` or `compute` on that mapping; do not add two-key transactions when only one key is involved.
 
-### Bài 2 — chuyển từ A sang B
+### Exercise 2 — transfer from A to B
 
-**Đề:** A=100, B=100. Dùng hai `computeIfPresent` cập nhật A-30 và B+30. Mọi reader đều chắc chắn thấy tổng 200 chứ?
+**Prompt:** A=100, B=100. Use two `computeIfPresent` calls to apply A-30 and B+30. Will every reader definitely see total 200?
 
-**Đáp án:** không. Reader có thể nhìn thấy A=70,B=100,tổng=170 giữa hai thao tác. Cần giao thức atomic xuyên hai account nếu invariant luôn phải đúng ở view được công bố.
+**Answer:** no. A reader can observe A=70, B=100, total=170 between the two operations. You need an atomic protocol across both accounts if the invariant must always hold in published views.
 
-### Bài 3 — reader không khóa
+### Exercise 3 — unlocked reader
 
-**Đề:** writer dùng `synchronized transfer`, nhưng endpoint báo cáo đọc trực tiếp map bằng hai `get`. Snapshot đã an toàn chưa?
+**Prompt:** writers use `synchronized transfer`, yet a reporting endpoint reads the map directly with two `get` calls. Are snapshots safe?
 
-**Đáp án:** chưa. Reader không tham gia cùng monitor, vẫn có thể đọc giữa hai mutation. Cần đọc qua API snapshot có lock hoặc dùng aggregate immutable được publish atomically.
+**Answer:** not yet. The reader does not share the same monitor and can still read between two mutations. Read through a locked snapshot API or use an atomically published immutable aggregate.
 
-### Bài 4 — hai lock theo chiều chuyển
+### Exercise 4 — locking in transfer direction
 
-**Đề:** thread A→B khóa A rồi B; thread B→A khóa B rồi A. Điều gì có thể xảy ra?
+**Prompt:** thread A→B locks A then B; thread B→A locks B then A. What can happen?
 
-**Đáp án:** deadlock khi mỗi thread giữ một lock và chờ lock còn lại. Phải đặt **thứ tự khóa thống nhất** cho mọi chiều chuyển và cả snapshot.
+**Answer:** deadlock when each thread holds one lock and waits for the other. Enforce a **consistent lock order** across all transfer directions and snapshots.
 
-### Bài 5 — immutable Pair
+### Exercise 5 — immutable Pair
 
-**Đề:** lưu `Pair(a,b)` immutable trong đúng một CHM key và update bằng `compute`. Reader lấy Pair một lần có thể thấy a mới và b cũ trong cùng Pair không?
+**Prompt:** store immutable `Pair(a,b)` under a single CHM key and update via `compute`. Can a reader fetching `Pair` once see new `a` and old `b` in the same `Pair`?
 
-**Đáp án:** không nếu Pair thật sự immutable và được publish đúng, vì reader tham chiếu đến một version hoàn chỉnh. Đây là atomic **một mapping chứa aggregate**, không phải multi-key transaction.
+**Answer:** no if `Pair` is truly immutable and properly published, because the reader references one complete version. This is atomic **single-mapping aggregate replacement**, not a multi-key transaction.
 
-### Bài 6 — AtomicReference CAS
+### Exercise 6 — AtomicReference CAS
 
-**Đề:** hai thread cùng đọc State trước, tạo State mới. Nếu cả hai gọi compareAndSet với cùng reference before, cả hai có thành công không?
+**Prompt:** two threads read the same prior `State` and create new `State` instances. If both call `compareAndSet` with the same `before` reference, can both succeed?
 
-**Đáp án:** không. Chỉ phép CAS khớp state hiện tại được publish; thread còn lại cần đọc state mới và retry. Phải tránh side effect trong vòng retry.
+**Answer:** no. Only the CAS matching the currently published state succeeds; the other thread must read the newer state and retry. Avoid side effects inside the retry loop.
 
-### Bài 7 — compute callback cập nhật map khác
+### Exercise 7 — compute callback updating another key
 
-**Đề:** để chuyển tiền, đặt `map.merge("B",...)` trong callback `map.compute("A",...)`. Có được bảo đảm cùng commit không?
+**Prompt:** to transfer money, put `map.merge("B",...)` inside `map.compute("A",...)`'s callback. Are both guaranteed to commit together?
 
-**Đáp án:** không. Scope atomic của compute A không tự mở rộng sang B. Callback cũng không nên cập nhật các mapping khác của cùng map; cần thiết kế lock/aggregate/transaction.
+**Answer:** no. `compute("A")`'s atomic scope does not expand to B. Callbacks also should not update other mappings of the same map; design proper locks/aggregates/transactions.
 
-### Bài 8 — yêu cầu ACID
+### Exercise 8 — ACID requirements
 
-**Đề:** hai tài khoản lưu ở hai bản ghi SQL; ứng dụng chạy nhiều server. Một `synchronized` method trên mỗi server có đủ không?
+**Prompt:** two accounts live in two SQL rows; the application runs across multiple servers. Is a `synchronized` method on each server enough?
 
-**Đáp án:** không. Monitor chỉ có hiệu lực trong một JVM, không đảm bảo các server cùng lock hoặc rollback/durability trong database. Cần transaction DB và isolation phù hợp.
+**Answer:** no. A monitor applies only within one JVM, guaranteeing neither cross-server locking nor database rollback/durability. Use database transactions and appropriate isolation.
 
-### Bài 9 — lỗi sau khi trừ tiền
+### Exercise 9 — error after debiting
 
-**Đề:** đã trừ A xong nhưng cộng B ném exception, trong khi giữ lock. Sau `finally unlock`, dữ liệu có tự rollback không?
+**Prompt:** A has been debited, then crediting B throws an exception while holding the lock. After `finally unlock`, does the data automatically roll back?
 
-**Đáp án:** không. Lock loại bỏ interleaving của những participant tuân khóa, nhưng **không có rollback tự động**. Cần tính trước đầy đủ và publish immutable state, hoặc transaction có rollback thực sự.
+**Answer:** no. Locks prevent interleaving among lock-obeying participants, yet provide **no automatic rollback**. Compute everything upfront and publish immutable state, or use a transaction with real rollback.
 
-### Bài 10 — snapshot nhiều key
+### Exercise 10 — multi-key snapshot
 
-**Đề:** `new HashMap<>(concurrentMap)` có luôn là ảnh chụp tức thời nhất quán không?
+**Prompt:** is `new HashMap<>(concurrentMap)` always an instantaneous consistent snapshot?
 
-**Đáp án:** không khi nguồn đang có concurrent updates. Việc copy đọc các mapping tại những thời điểm khác nhau. Phải bảo vệ snapshot theo giao thức được chọn.
+**Answer:** no when the source undergoes concurrent updates. Copying reads mappings at different instants. Protect snapshots via the chosen protocol.
 
-### Bài 11 — nhiều service
+### Exercise 11 — multiple services
 
-**Đề:** một lần cập nhật phải ghi database và gửi message tới queue. `map.compute` có giúp chúng commit cùng nhau không?
+**Prompt:** an update must write to a database and send a message to a queue. Does `map.compute` commit them together?
 
-**Đáp án:** không. Cần transactional outbox hoặc pattern bảo đảm phù hợp, cùng idempotency/compensation nếu có nhiều hệ thống độc lập. Map chỉ quản lý bộ nhớ của tiến trình.
+**Answer:** no. You need a transactional outbox or appropriate guarantee pattern, plus idempotency/compensation across independent systems. The map manages only in-process memory.
 
-### Bài 12 — LongAdder
+### Exercise 12 — LongAdder
 
-**Đề:** sử dụng `ConcurrentHashMap<String,LongAdder>` để đếm lượt truy cập. Có thể dùng nó làm sổ cái nhiều tài khoản được đảm bảo tổng chính xác mọi lúc không?
+**Prompt:** using `ConcurrentHashMap<String,LongAdder>` to count hits. Can it serve as a multi-account ledger guaranteed to have an exact total at every instant?
 
-**Đáp án:** không. LongAdder phù hợp thống kê/count contention, không phải multi-key transactional state hay snapshot có invariant tài chính.
+**Answer:** no. `LongAdder` suits contended statistics/counting, not multi-key transactional state or snapshots with financial invariants.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-**1. Có phải hai thao tác atomic liên tiếp tự tạo một transaction atomic không?**  
-Không. Atomicity không tự mở rộng qua nhiều lời gọi.
+**1. Do two consecutive atomic operations automatically form an atomic transaction?**  
+No. Atomicity does not automatically span multiple calls.
 
-**2. ConcurrentHashMap bảo vệ điều gì?**  
-Các thao tác map thread-safe và bảo đảm nguyên tử theo hợp đồng của từng phương thức, không tự bảo vệ invariant toàn hệ thống.
+**2. What does ConcurrentHashMap protect?**  
+Thread-safe map operations and atomicity per each method's contract, not system-wide invariants automatically.
 
-**3. Vì sao get rồi put có thể làm mất increment?**  
-Hai thread có thể đọc cùng giá trị cũ rồi cùng ghi một giá trị mới.
+**3. Why can get followed by put lose increments?**  
+Two threads can read the same old value and both write the same new value.
 
-**4. merge/compute giúp điều gì với một key?**  
-Kết hợp logic cập nhật một mapping theo bảo đảm atomic của API.
+**4. What do merge/compute help with for a single key?**  
+Combining update logic for one mapping under the API's atomic guarantee.
 
-**5. Vì sao chuyển A→B bằng hai compute chưa đủ?**  
-Giữa hai lời gọi, trạng thái nửa chừng có thể hiển thị hoặc tồn tại sau lỗi.
+**5. Why is transferring A→B with two computes insufficient?**  
+Between the two calls, a half-finished state can be visible or persist after a failure.
 
-**6. Muốn snapshot từ hai key dưới monitor phải làm gì?**  
-Reader phải lấy cùng monitor với writer trong lúc đọc cả hai.
+**6. What must you do to snapshot two keys under a monitor?**  
+The reader must acquire the same monitor as writers while reading both.
 
-**7. Vì sao khóa theo key dễ deadlock?**  
-Hai thread có thể lấy hai lock theo thứ tự ngược nhau và chờ lẫn nhau.
+**7. Why does per-key locking risk deadlock?**  
+Two threads can acquire two locks in opposite orders and wait for each other.
 
-**8. Giá trị immutable trong một CHM key có lợi gì?**  
-Cả invariant của aggregate được publish như một snapshot khi mapping cập nhật.
+**8. How does storing an immutable value under one CHM key help?**  
+The entire aggregate invariant is published as one snapshot when the mapping updates.
 
-**9. AtomicReference.compareAndSet có tự lưu bền ra disk không?**  
-Không. Nó chỉ cập nhật tham chiếu trong bộ nhớ theo ngữ nghĩa CAS.
+**9. Does AtomicReference.compareAndSet persist to disk automatically?**  
+No. It only updates an in-memory reference with CAS semantics.
 
-**10. Có nên đặt I/O trong vòng CAS retry không?**  
-Không, vì có thể thực hiện side effect nhiều lần khi CAS thất bại.
+**10. Should you place I/O inside a CAS retry loop?**  
+No, because side effects may execute multiple times when CAS fails.
 
-**11. Lock có tự rollback khi exception xảy ra không?**  
-Không.
+**11. Do locks automatically roll back when an exception occurs?**  
+No.
 
-**12. entrySet iterator có cho transactional snapshot không?**  
-Không, nó weakly consistent khi có concurrent modification.
+**12. Does the entrySet iterator give a transactional snapshot?**  
+No, it is weakly consistent during concurrent modifications.
 
-**13. Có phải mutable value trở nên thread-safe chỉ vì nằm trong ConcurrentHashMap?**  
-Không.
+**13. Does a mutable value become thread-safe merely by living inside ConcurrentHashMap?**  
+No.
 
-**14. Khi nào nên dùng database transaction?**  
-Khi invariant và commit cần bao trùm nhiều bản ghi, bền vững qua crash hoặc nhiều instance, theo yêu cầu của datastore.
+**14. When should you use database transactions?**  
+When invariants and commits must span multiple records, survive crashes, or span multiple instances per datastore guarantees.
 
-**15. Cách kiểm một ứng dụng có đúng không chỉ bằng stress test?**  
-Ngoài stress, tạo interleaving có kiểm soát, assert invariant, test lỗi/rollback, concurrent readers và tính nhất quán giữa các process khi cần.
+**15. How do you verify correctness beyond stress tests alone?**  
+Besides stress tests, build controlled interleavings, assert invariants, test error/rollback paths, concurrent readers, and cross-process consistency where needed.
 
-**16. Tại sao phải xác định phạm vi của “atomic”?**  
-Vì atomic một mapping, atomic một immutable aggregate và transaction trên nhiều bản ghi là các bảo đảm khác nhau.
+**16. Why must you specify the scope of "atomic"?**  
+Because single-mapping atomicity, single-immutable-aggregate atomicity, and multi-record transactions offer different guarantees.
 
-## Tài liệu Java SE 8 chính thức
+## Official Java SE 8 documentation
 
-- [ConcurrentHashMap](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): thread-safety, per-key atomic operations, compute/merge, weakly consistent iterators, bulk operations.
-- [ConcurrentMap](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentMap.html): các phương thức cập nhật có điều kiện theo key.
-- [Map](https://docs.oracle.com/javase/8/docs/api/java/util/Map.html): hợp đồng Map và khác biệt đối với concurrent implementations.
-- [AtomicReference](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/AtomicReference.html): get, set, compareAndSet và cơ chế CAS.
-- [ReentrantLock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/ReentrantLock.html): explicit lock, try/finally unlock, phối hợp nhiều lock.
-- [Lock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/Lock.html): nguyên tắc dùng lock và memory synchronization.
-- [CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html): dựng interleaving xác định cho test concurrency.
-- [LongAdder](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/LongAdder.html): counter có contention, lưu ý sum khi cập nhật đồng thời.
-- [Math](https://docs.oracle.com/javase/8/docs/api/java/lang/Math.html): kiểm tra tràn với addExact khi dùng số nguyên.
-- [Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html): chạy và chờ kết thúc luồng trong các demo.
+- [ConcurrentHashMap](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): thread safety, per-key atomic operations, `compute`/`merge`, weakly consistent iterators, bulk operations.
+- [ConcurrentMap](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentMap.html): conditional per-key update methods.
+- [Map](https://docs.oracle.com/javase/8/docs/api/java/util/Map.html): Map contract and differences with concurrent implementations.
+- [AtomicReference](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/AtomicReference.html): `get`, `set`, `compareAndSet`, and CAS mechanism.
+- [ReentrantLock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/ReentrantLock.html): explicit lock, try/finally unlock, multi-lock coordination.
+- [Lock](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/locks/Lock.html): locking principles and memory synchronization.
+- [CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html): constructing deterministic interleavings for concurrency tests.
+- [LongAdder](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/LongAdder.html): contended counters, `sum` notes under concurrent updates.
+- [Math](https://docs.oracle.com/javase/8/docs/api/java/lang/Math.html): overflow checks with `addExact` for integers.
+- [Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html): starting and joining threads in demos.
 
-**Ghi nhớ:** `ConcurrentHashMap` cho các phép đọc/ghi và cập nhật có điều kiện an toàn theo **phạm vi từng thao tác**, nhưng **không có multi-key transaction**. Một phép chuyển tiền gồm hai `compute` vẫn có khoảng giữa hai cập nhật, có thể lộ trạng thái không nhất quán. Nếu invariant sống trên nhiều key, cần lock chung/ordered locks với reader cùng tuân protocol, hoặc đổi mô hình sang **immutable aggregate trong một key** hay **AtomicReference<State> + CAS** khi chỉ trong một JVM. Khi cần atomic commit nhiều bản ghi, rollback, durability hoặc nhiều service, hãy chọn **transactional datastore/kiến trúc phân tán phù hợp**, không kỳ vọng collection thread-safe tự làm thay.
+**Remember:** `ConcurrentHashMap` provides safe reads/writes and conditional updates at **per-operation scope**, yet **has no multi-key transactions**. A transfer composed of two `compute` calls has a gap between updates that can expose inconsistent state. If invariants span multiple keys, use a shared lock or ordered locks obeyed by readers too, or remodel as an **immutable aggregate under one key** or **`AtomicReference<State>` + CAS** within a single JVM. When atomic multi-record commits, rollback, durability, or multiple services are required, choose a **transactional datastore / suitable distributed architecture** rather than expecting a thread-safe collection to do the job.

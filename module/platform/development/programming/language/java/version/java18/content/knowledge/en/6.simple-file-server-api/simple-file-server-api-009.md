@@ -1,136 +1,136 @@
-# HttpContext và tiền tố đường dẫn: kiểm chứng cách URI được ánh xạ khi gắn file handler
+# HttpContext and Path Prefixes: Verifying How URIs Are Mapped When Attaching a File Handler
 
-## 1. HttpContext là gì?
+## 1. What is HttpContext?
 
-Một HttpServer có thể phục vụ nhiều phần của ứng dụng trên cùng địa chỉ IP và cổng. Mỗi phần được gắn với một HttpContext: đối tượng liên kết một URI path gốc với một HttpHandler. Context cũng chứa danh sách Filter và các thuộc tính dùng chung cho những exchange được xử lý qua context đó.
+An HttpServer can serve multiple parts of an application on the same IP address and port. Each part is attached to an HttpContext: an object linking a root URI path to an HttpHandler. A context also holds a list of Filters and shared attributes for exchanges processed through that context.
 
-Ví dụ:
+Example:
 
-| Context path | Handler | Mục đích |
+| Context path | Handler | Purpose |
 | --- | --- | --- |
-| / | File handler | Phục vụ nội dung tĩnh mặc định. |
-| /assets/ | File handler | Phục vụ tài nguyên tĩnh dưới vùng assets. |
-| /api/health/ | Handler tự viết | Trả trạng thái health. |
+| / | File handler | Serves default static content. |
+| /assets/ | File handler | Serves static resources under the assets area. |
+| /api/health/ | Custom handler | Returns health status. |
 
-Tạo context bằng API:
+Create a context via the API:
 
 ~~~java
 HttpContext context = server.createContext(
         "/assets/", SimpleFileServer.createFileHandler(root));
 ~~~
 
-Trong đó:
+Where:
 
-- **server** là HttpServer đã được tạo và bind.
-- **/assets/** là context path, phải bắt đầu bằng dấu gạch chéo.
-- **createFileHandler(root)** trả về HttpHandler phục vụ tệp trong root.
-- **HttpContext** là nơi có thể gắn Filter, Authenticator và cấu hình khác.
+- **server** is an already created and bound HttpServer.
+- **/assets/** is the context path, which must start with a forward slash.
+- **createFileHandler(root)** returns an HttpHandler that serves files inside root.
+- **HttpContext** is where you can attach Filters, an Authenticator, and other settings.
 
-Phương thức createContext(path, handler) ném IllegalArgumentException nếu path không hợp lệ hoặc context cùng path đã tồn tại; ném NullPointerException nếu path hoặc handler là null. Context path là đường dẫn URI, không phải đường dẫn thư mục trên ổ đĩa.
+The createContext(path, handler) method throws IllegalArgumentException if the path is invalid or a context with the same path already exists; it throws NullPointerException if path or handler is null. A context path is a URI path, not a directory path on disk.
 
-## 2. HttpServer chọn context như thế nào?
+## 2. How does HttpServer choose a context?
 
-Khi nhận HTTP request, HttpServer lấy **path của request URI** và tìm context có path là **tiền tố khớp dài nhất** (*longest matching prefix*). Context cụ thể hơn được ưu tiên trước context tổng quát.
+Upon receiving an HTTP request, HttpServer takes the **path of the request URI** and finds the context whose path is the **longest matching prefix**. A more specific context takes precedence over a more general one.
 
-Ví dụ có ba context:
+For example, with three contexts:
 
 ~~~text
-/                  -> context gốc
-/assets/           -> context tài nguyên
-/assets/icons/     -> context biểu tượng
+/                  -> root context
+/assets/           -> assets context
+/assets/icons/     -> icons context
 ~~~
 
-Request /assets/icons/logo.svg khớp cả ba tiền tố, nhưng /assets/icons/ dài nhất nên context này được chọn. Request /assets/site.css chọn /assets/; request /index.html chọn /.
+A request `/assets/icons/logo.svg` matches all three prefixes, but `/assets/icons/` is longest, so that context is chosen. Request `/assets/site.css` selects `/assets/`; request `/index.html` selects `/`.
 
-Quy tắc định tuyến có thể hình dung:
+The routing rule can be pictured as:
 
 ~~~text
 HTTP request
     |
     v
-Lấy URI path (không lấy query string)
+Extract URI path (excluding query string)
     |
     v
-Tìm các HttpContext có path khớp
+Find matching HttpContexts
     |
     v
-Chọn context có tiền tố khớp dài nhất
+Select context with the longest matching prefix
     |
-    +---- không có context phù hợp ----> 404 Not Found
-    |
-    v
-Chạy Filter chain của context đó
+    +---- no matching context ----> 404 Not Found
     |
     v
-Gọi HttpHandler của context
+Run that context's Filter chain
+    |
+    v
+Invoke the context's HttpHandler
     |
     v
 HTTP response
 ~~~
 
-Thứ tự đăng ký context không quyết định context nào thắng. Độ dài của tiền tố khớp mới là yếu tố quyết định. Nếu hai context có cùng path, createContext không cho đăng ký trùng path.
+Context registration order does not decide which context wins. The length of the matching prefix is what decides. If two contexts share the same path, createContext refuses duplicate registration.
 
-## 3. Hành vi path matching trên JDK hiện đại
+## 3. Path matching behavior on modern JDKs
 
-Đây là điểm cần kiểm chứng theo JDK đang dùng. Tài liệu JDK 27 mô tả hai khái niệm:
+This is a detail worth verifying on the JDK you are running. JDK 27 documentation describes two concepts:
 
-- **Path prefix matching:** các segment đường dẫn phải khớp đầy đủ. Context /assets khớp /assets, /assets/ và /assets/site.css, nhưng không khớp /assets-old/site.css.
-- **String prefix matching:** chỉ so sánh tiền tố chuỗi. Theo cách này /assets cũng khớp /assets-old/site.css.
+- **Path prefix matching:** path segments must match completely. Context `/assets` matches `/assets`, `/assets/`, and `/assets/site.css`, but does not match `/assets-old/site.css`.
+- **String prefix matching:** compares only string prefixes. Under this rule, `/assets` also matches `/assets-old/site.css`.
 
-**JDK built-in hiện nay:** triển khai HttpServer mặc định của JDK dùng **path prefix matching** trên JDK 26 và JDK 27. Khi dùng triển khai mặc định này, ranh giới segment được giữ nguyên:
+**Modern built-in JDK:** the JDK's default HttpServer implementation uses **path prefix matching** in JDK 26 and JDK 27. With this default implementation, segment boundaries are preserved:
 
-| Context path | Request path | Khớp? | Lý do |
+| Context path | Request path | Matches? | Reason |
 | --- | --- | --- | --- |
-| /assets | /assets | Có | Path giống nhau. |
-| /assets | /assets/ | Có | Segment assets khớp. |
-| /assets | /assets/site.css | Có | Request đi tiếp từ segment assets. |
-| /assets | /assets-old/site.css | Không | assets và assets-old là hai segment khác nhau. |
-| /assets/ | /assets | Không | Request thiếu dấu / cuối của context path. |
-| /assets/ | /assets/site.css | Có | Request bắt đầu bằng context path. |
-| /assets/ | /assets-old/site.css | Không | Không có segment / sau assets. |
-| /Assets/ | /assets/site.css | Không | So khớp phân biệt chữ hoa/chữ thường. |
+| /assets | /assets | Yes | Identical paths. |
+| /assets | /assets/ | Yes | Segment assets matches. |
+| /assets | /assets/site.css | Yes | Request continues from the assets segment. |
+| /assets | /assets-old/site.css | No | assets and assets-old are two different segments. |
+| /assets/ | /assets | No | Request lacks the trailing `/` of the context path. |
+| /assets/ | /assets/site.css | Yes | Request starts with the context path. |
+| /assets/ | /assets-old/site.css | No | There is no `/` segment after assets. |
+| /Assets/ | /assets/site.css | No | Matching is case-sensitive. |
 
-API Note của HttpServer lưu ý các HttpServerProvider khác nhau có thể triển khai cách so khớp khác nhau khi context path không kết thúc bằng dấu gạch chéo. Vì vậy, khi thiết kế route, **nên kết thúc context path theo ranh giới thư mục**, ví dụ /assets/, /api/, /health/. Cách viết này thể hiện rõ phạm vi route và giảm phụ thuộc vào khác biệt giữa các implementation.
+The HttpServer API Note points out that different HttpServerProvider implementations may match differently when a context path does not end with a slash. Therefore, when designing routes, **end directory-style context paths on a slash boundary**, such as `/assets/`, `/api/`, or `/health/`. This makes route scope clear and reduces dependence on implementation differences.
 
-Không nên bê nguyên giả định string-prefix từ ví dụ cũ sang JDK hiện đại. Khi cần hành vi nhất quán, hãy dùng context path có dấu gạch chéo cuối và kiểm thử trên đúng JDK/provider được triển khai.
+Do not carry old string-prefix assumptions over to modern JDKs blindly. When consistent behavior is needed, use context paths with trailing slashes and test on the exact JDK/provider being deployed.
 
-## 4. So khớp literal, phân biệt hoa thường và encoded path
+## 4. Literal matching, case sensitivity, and encoded paths
 
-Javadoc JDK 27 mô tả path matching là **literal**:
+JDK 27 Javadoc describes path matching as **literal**:
 
-- So sánh phân biệt chữ hoa/chữ thường.
-- Không tự chuyển đổi URI path từ dạng percent-encoded sang dạng đã decode để tìm context.
-- Không tự chuyển đổi ngược từ dạng đã decode sang encoded để tìm context.
-- Phần query string không thuộc URI path nên không quyết định context.
+- Comparison is case-sensitive.
+- Does not automatically decode percent-encoded URI paths to find a context.
+- Does not automatically encode decoded paths back to encoded forms to find a context.
+- The query string is not part of the URI path and therefore does not determine context selection.
 
-Ví dụ context /café/ không nên được kỳ vọng tự khớp request path /caf%C3%A9/. Khi URL có ký tự cần percent-encode, hãy kiểm tra request URI thực tế và dùng một quy ước route rõ ràng, ưu tiên path ASCII cho context.
+For example, a context `/café/` should not be expected to match request path `/caf%C3%A9/`. When URLs contain characters needing percent-encoding, inspect the actual request URI and use a clear routing convention, preferring ASCII paths for contexts.
 
-| Request URI | URI path dùng để định tuyến | Ghi chú |
+| Request URI | URI path used for routing | Notes |
 | --- | --- | --- |
-| /assets/site.css?v=2 | /assets/site.css | Query ?v=2 không tham gia chọn context. |
-| /assets/site.css | /assets/site.css | Khớp context /assets/. |
-| /Assets/site.css | /Assets/site.css | Khác chữ hoa/thường với /assets/. |
-| /caf%C3%A9/menu | /caf%C3%A9/menu | Không được tự coi %C3%A9 là é khi so context. |
+| /assets/site.css?v=2 | /assets/site.css | Query `?v=2` plays no role in context selection. |
+| /assets/site.css | /assets/site.css | Matches context `/assets/`. |
+| /Assets/site.css | /Assets/site.css | Differs in casing from `/assets/`. |
+| /caf%C3%A9/menu | /caf%C3%A9/menu | `%C3%A9` is not automatically treated as `é` when matching contexts. |
 
-Định tuyến context không phải cơ chế chuẩn hóa URL hoặc kiểm tra quyền truy cập file. Sau khi context được chọn, handler vẫn phải xử lý tài nguyên theo hợp đồng riêng.
+Context routing is not a URL normalization or file access control mechanism. Once a context is chosen, the handler must still process the resource according to its own contract.
 
-## 5. Gắn SimpleFileServer file handler vào context
+## 5. Attaching a SimpleFileServer file handler to a context
 
-SimpleFileServer.createFileHandler(rootDirectory) tạo một HttpHandler độc lập. Khi gắn vào context, có hai khái niệm đường dẫn khác nhau:
+SimpleFileServer.createFileHandler(rootDirectory) creates a standalone HttpHandler. When attaching it to a context, there are two distinct path concepts:
 
-- **Context path** xác định request nào được chuyển tới handler.
-- **rootDirectory** là thư mục hệ thống tệp mà file handler dùng làm gốc để phân giải request URI thành tài nguyên.
+- **Context path** determines which requests are routed to the handler.
+- **rootDirectory** is the filesystem directory the file handler uses as the base to resolve the request URI into a resource.
 
-Javadoc mô tả file handler phân giải request URI dựa trên rootDirectory. Context path không biến thành một đường dẫn thư mục trên ổ đĩa và không nên giả định rằng server sẽ tự cắt context prefix khỏi URI trước khi handler nhận request.
+The Javadoc states that the file handler resolves the request URI relative to rootDirectory. The context path does not turn into a disk directory path, and you should not assume the server automatically strips the context prefix from the URI before the handler sees the request.
 
-Điểm này cũng giải thích khác biệt giữa hai factory:
+This also explains the difference between the two factories:
 
-- SimpleFileServer.createFileServer(addr, root, level) tạo sẵn file handler tại context gốc /.
-- SimpleFileServer.createFileHandler(root) chỉ trả về handler. Khi muốn mount handler ở /assets/ hoặc một path riêng, ứng dụng tự tạo HttpServer và gọi createContext(path, handler).
+- SimpleFileServer.createFileServer(addr, root, level) pre-creates the file handler at the root context `/`.
+- SimpleFileServer.createFileHandler(root) returns only the handler. When you want to mount the handler at `/assets/` or a custom path, the application creates the HttpServer and calls createContext(path, handler).
 
-Vì vậy, muốn dùng file handler ở nhiều context hoặc kết hợp với route API riêng, hãy dùng createFileHandler. Factory createFileServer phù hợp khi muốn một file server đơn giản phục vụ từ context /.
+Therefore, to use the file handler across multiple contexts or alongside custom API routes, use createFileHandler. The createFileServer factory fits when you just want a simple file server serving from context `/`.
 
-Ví dụ, với root là public và context /assets/, cấu trúc phù hợp là:
+For example, with root `public` and context `/assets/`, the appropriate layout is:
 
 ~~~text
 public/
@@ -141,21 +141,21 @@ public/
             logo.svg
 ~~~
 
-Các request được định tuyến và tài nguyên tương ứng:
+Routed requests and their corresponding resources:
 
-| Request URI | Context được chọn | Tài nguyên dưới root |
+| Request URI | Selected context | Resource under root |
 | --- | --- | --- |
 | /index.html | / | public/index.html |
 | /assets/site.css | /assets/ | public/assets/site.css |
 | /assets/icons/logo.svg | /assets/icons/ | public/assets/icons/logo.svg |
 
-Nếu gắn file handler vào /assets/, hãy tổ chức root sao cho đường dẫn URI đầy đủ có thể được phân giải bên dưới root. Đừng chỉ tạo public/site.css rồi mong request /assets/site.css tự động bỏ đoạn /assets/.
+If you attach a file handler to `/assets/`, organize root so the full URI path resolves beneath root. Do not just create `public/site.css` and expect a request for `/assets/site.css` to strip the `/assets/` segment automatically.
 
-## 6. Ví dụ hoàn chỉnh: kiểm chứng context được chọn
+## 6. Complete example: verifying the selected context
 
-Ví dụ sau tạo ba context file handler lồng nhau. Một wrapper handler thêm response header X-Demo-Context để cho biết context nào đã xử lý request. Các handler đều dùng chung root public, vì vậy request /assets/icons/logo.svg sẽ được phục vụ từ public/assets/icons/logo.svg.
+The following example creates three nested file-handler contexts. A wrapper handler adds an `X-Demo-Context` response header to indicate which context processed the request. All handlers share the `public` root, so a request to `/assets/icons/logo.svg` is served from `public/assets/icons/logo.svg`.
 
-Chuẩn bị thư mục:
+Prepare the directory:
 
 ~~~text
 public/
@@ -166,7 +166,7 @@ public/
             logo.svg
 ~~~
 
-Lưu thành ContextMappingDemo.java:
+Save as `ContextMappingDemo.java`:
 
 ~~~java
 import com.sun.net.httpserver.HttpHandler;
@@ -192,23 +192,23 @@ public class ContextMappingDemo {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
             throw new IllegalArgumentException(
-                    "Thư mục public không hợp lệ: " + root);
+                    "Invalid public directory: " + root);
         }
 
         HttpServer server = HttpServer.create(
                 new InetSocketAddress("127.0.0.1", 0), 0);
 
-        // Context tổng quát: nhận request không có route cụ thể hơn.
+        // General context: handles requests without a more specific route.
         server.createContext("/", markContext(
                 "root",
                 SimpleFileServer.createFileHandler(root)));
 
-        // Context tài nguyên: khớp /assets/... nhưng không khớp /assets-old/...
+        // Assets context: matches /assets/... but does not match /assets-old/...
         server.createContext("/assets/", markContext(
                 "assets",
                 SimpleFileServer.createFileHandler(root)));
 
-        // Context cụ thể nhất: ưu tiên cho /assets/icons/...
+        // Most specific context: prioritized for /assets/icons/...
         server.createContext("/assets/icons/", markContext(
                 "icons",
                 SimpleFileServer.createFileHandler(root)));
@@ -217,7 +217,7 @@ public class ContextMappingDemo {
         try {
             int port = server.getAddress().getPort();
             System.out.println("Server: http://127.0.0.1:" + port + "/");
-            System.out.println("Nhấn Enter để dừng...");
+            System.out.println("Press Enter to stop...");
             System.in.read();
         } finally {
             server.stop(1);
@@ -226,14 +226,14 @@ public class ContextMappingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac ContextMappingDemo.java
 java ContextMappingDemo
 ~~~
 
-Thay <port> bằng cổng được chương trình in ra:
+Replace `<port>` with the port printed by the program:
 
 ~~~bash
 curl -i http://127.0.0.1:<port>/index.html
@@ -243,74 +243,74 @@ curl -i http://127.0.0.1:<port>/assets-old/site.css
 curl -i http://127.0.0.1:<port>/Assets/site.css
 ~~~
 
-Quan sát response header X-Demo-Context:
+Observe the `X-Demo-Context` response header:
 
-| Request | Header mong đợi | Giải thích |
+| Request | Expected header | Explanation |
 | --- | --- | --- |
-| /index.html | root | Chỉ context / khớp. |
-| /assets/site.css | assets | /assets/ cụ thể hơn /. |
-| /assets/icons/logo.svg | icons | /assets/icons/ là tiền tố khớp dài nhất. |
-| /assets-old/site.css | root | /assets/ không khớp ranh giới segment. |
-| /Assets/site.css | root | Path phân biệt hoa thường. |
+| /index.html | root | Only the `/` context matches. |
+| /assets/site.css | assets | `/assets/` is more specific than `/`. |
+| /assets/icons/logo.svg | icons | `/assets/icons/` is the longest matching prefix. |
+| /assets-old/site.css | root | `/assets/` does not match across segment boundary. |
+| /Assets/site.css | root | Paths are case-sensitive. |
 
-Ở hai request cuối, root handler vẫn nhận request vì có context /. Nếu bỏ context /, những request không khớp /assets/ hoặc context nào khác sẽ nhận 404.
+For the last two requests, the root handler still receives the request because the `/` context exists. If the `/` context is omitted, requests matching neither `/assets/` nor another context receive `404`.
 
-File handler chỉ hỗ trợ GET và HEAD; các method khác nhận 405 Method Not Allowed. Nếu cần route cho POST, PUT hoặc OPTIONS, hãy đăng ký handler riêng hoặc kết hợp handler có điều kiện.
+The file handler supports only `GET` and `HEAD`; other methods receive `405 Method Not Allowed`. If routes are needed for `POST`, `PUT`, or `OPTIONS`, register a separate handler or compose handlers conditionally.
 
-## 7. Context path không phải file path
+## 7. Context path is not file path
 
-Ba khái niệm thường bị nhầm:
+Three frequently confused concepts:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Context path | /assets/ | Tiền tố URI dùng để chọn HttpContext. |
-| Request URI path | /assets/site.css | Path client yêu cầu; dùng trong quá trình định tuyến và xử lý request. |
-| Root directory | D:/demo/public hoặc /opt/demo/public | Thư mục hệ thống tệp làm gốc cho file handler. |
+| Context path | /assets/ | URI prefix used to select an HttpContext. |
+| Request URI path | /assets/site.css | Path requested by client; used during routing and request handling. |
+| Root directory | D:/demo/public or /opt/demo/public | Filesystem directory acting as the base for the file handler. |
 
-Context /assets/ không có nghĩa root phải là thư mục tên assets. Tuy nhiên, do file handler phân giải URI path đối với root, nếu request là /assets/site.css thì cấu trúc file nên có root/assets/site.css.
+Context `/assets/` does not mean root must be a directory named `assets`. However, because the file handler resolves the URI path relative to root, if the request is `/assets/site.css`, the file layout should have `root/assets/site.css`.
 
-Nếu muốn URL ngắn hơn nhưng lưu file ở một cấu trúc khác, có thể tự viết HttpHandler để ánh xạ URI theo quy tắc của ứng dụng rồi đọc file an toàn. Không nên giả định createFileHandler có tùy chọn cấu hình prefix stripping hoặc base path; API factory không cung cấp tham số đó.
+If you want shorter URLs while storing files in another layout, you can write a custom HttpHandler to map the URI per application rules and read files safely. Do not assume `createFileHandler` has prefix-stripping or base-path configuration options; the factory API does not provide such parameters.
 
-## 8. Lỗi thường gặp khi thiết kế context
+## 8. Common mistakes when designing contexts
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| /assets-old/a.css đi vào context /assets/ | Context path được đăng ký không có dấu / cuối hoặc provider dùng cách so khớp khác. | Dùng /assets/ và xác minh behavior của JDK/provider. |
-| /Assets/a.css không vào /assets/ | Path matching phân biệt chữ hoa/chữ thường. | Thống nhất casing trong URL và context path. |
-| /assets/a.css chọn handler root thay vì assets | Context assets không được đăng ký, path sai hoặc URI không khớp literal. | Kiểm tra context.getPath() và request URI path thực tế. |
-| Request đã vào file handler nhưng nhận 404 | File không nằm ở đường dẫn được phân giải từ root và request URI. | Kiểm tra cấu trúc root/assets/..., không chỉ context path. |
-| Request không khớp context nào | Server không có context gốc/fallback phù hợp. | Đăng ký context cần thiết hoặc xử lý route fallback. |
-| Đăng ký hai context cùng path bị lỗi | Context path phải duy nhất trong một server. | Chọn path riêng hoặc thay handler của context hiện có theo API. |
-| %2F hoặc encoded path không vào context dự kiến | Context matching không tự decode encoded URI forms. | Dùng URL/path nhất quán; xử lý decode có kiểm soát ở tầng handler nếu nghiệp vụ yêu cầu. |
+| `/assets-old/a.css` enters context `/assets/` | Context path registered without trailing `/`, or provider uses different matching rules. | Use `/assets/` and verify JDK/provider behavior. |
+| `/Assets/a.css` misses `/assets/` | Path matching is case-sensitive. | Standardize casing in URLs and context paths. |
+| `/assets/a.css` selects root handler instead of assets | Assets context not registered, wrong path, or URI does not match literally. | Check `context.getPath()` and the actual request URI path. |
+| Request reaches file handler but gets 404 | File is not at the path resolved from root and request URI. | Check the `root/assets/...` layout, not just the context path. |
+| Request matches no context | Server has no appropriate root/fallback context. | Register needed contexts or handle fallback routes. |
+| Registering two contexts with the same path fails | Context paths must be unique within a server. | Choose distinct paths or replace the existing context's handler via the API. |
+| `%2F` or encoded paths miss expected context | Context matching does not decode encoded URI forms automatically. | Use consistent URLs/paths; handle controlled decoding in the handler layer if business logic requires it. |
 
-## 9. Nguyên tắc thiết kế route hiện đại
+## 9. Modern route-design principles
 
-1. **Dùng context path kết thúc bằng / cho route dạng thư mục:** ví dụ /assets/, /api/, /health/. Điều này giúp thể hiện ranh giới segment và tránh nhập nhằng với tên gần giống.
-2. **Đặt route cụ thể trước về mặt thiết kế:** dù thứ tự đăng ký không quyết định ưu tiên, cấu trúc /assets/icons/ rõ ràng là route con của /assets/.
-3. **Dùng longest matching prefix có chủ đích:** route con nhận request trước route cha; kiểm thử cả trường hợp đúng, sai casing và segment gần giống.
-4. **Tách context path khỏi filesystem layout:** xác định rõ request URI sẽ được file handler phân giải thành đường dẫn nào dưới root.
-5. **Không dựa vào legacy string-prefix behavior:** trên JDK built-in hiện đại, mặc định là path-prefix matching. Khi dùng provider khác, đọc tài liệu provider và kiểm thử route thực tế.
-6. **Không coi route matching là bảo mật file:** file handler vẫn cần root directory được chọn an toàn; không phục vụ thư mục chứa secret hoặc dữ liệu riêng.
+1. **Use context paths ending in `/` for directory-like routes:** e.g., `/assets/`, `/api/`, `/health/`. This marks segment boundaries clearly and avoids confusion with similarly named prefixes.
+2. **Design specific routes deliberately:** even though registration order does not determine priority, `/assets/icons/` is clearly a sub-route of `/assets/`.
+3. **Use longest matching prefix intentionally:** child routes receive requests before parent routes; test matching, wrong-casing, and near-matching segments.
+4. **Separate context path from filesystem layout:** clearly verify what path under root the file handler will resolve a request URI to.
+5. **Do not rely on legacy string-prefix behavior:** on modern built-in JDKs, path-prefix matching is the default. When using another provider, read its docs and test actual routes.
+6. **Do not treat route matching as file security:** the file handler still needs a safely chosen root directory; never serve directories containing secrets or private data.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. HttpContext liên kết những thành phần nào của HttpServer?
-2. Vì sao request /assets/icons/logo.svg chọn /assets/icons/ thay vì /assets/?
-3. Trên JDK built-in 26/27, /assets/ có khớp /assets-old/ không? Vì sao?
-4. Vì sao context path nên kết thúc bằng / khi đại diện một thư mục route?
-5. Request /assets/site.css?v=3 được định tuyến dựa trên phần nào của URI?
-6. Vì sao /Assets/site.css không khớp context /assets/?
-7. Khi gắn createFileHandler(root) vào context /assets/, root cần chứa file theo cấu trúc nào?
-8. Nếu không có context nào khớp request URI, server trả kết quả gì?
-9. Vì sao không nên giả định context prefix được cắt bỏ khỏi URI trước khi file handler phân giải đường dẫn?
-10. Vì sao nên kiểm thử behavior trên đúng JDK và HttpServerProvider sẽ được dùng?
+1. Which components of HttpServer does HttpContext connect?
+2. Why does a request for `/assets/icons/logo.svg` select `/assets/icons/` instead of `/assets/`?
+3. On built-in JDK 26/27, does `/assets/` match `/assets-old/`? Why?
+4. Why should a context path end with `/` when representing a route directory?
+5. Based on which part of the URI is a request `/assets/site.css?v=3` routed?
+6. Why does `/Assets/site.css` not match the `/assets/` context?
+7. When attaching `createFileHandler(root)` to the `/assets/` context, in what layout must root contain the files?
+8. If no context matches the request URI, what does the server return?
+9. Why should you not assume the context prefix is stripped from the URI before the file handler resolves paths?
+10. Why should behavior be tested on the exact JDK and HttpServerProvider that will be used?
 
-**Bài thực hành:** chạy ContextMappingDemo, gửi năm request trong ví dụ và ghi lại X-Demo-Context. Sau đó thay context /assets/ bằng /assets và thử /assets-old/site.css; quan sát rằng JDK built-in hiện đại vẫn dùng ranh giới segment. Thử thêm context /assets/icons/ và kiểm tra longest matching prefix. Khôi phục context có dấu / cuối sau khi thử.
+**Hands-on exercise:** run `ContextMappingDemo`, send the five requests in the example, and record `X-Demo-Context`. Then change the `/assets/` context to `/assets` and test `/assets-old/site.css`; observe that the modern built-in JDK still respects segment boundaries. Try adding `/assets/icons/` and check longest matching prefix. Restore the trailing `/` context afterward.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): quy tắc longest matching prefix, so khớp literal, case-sensitive và API createContext.
-- [Oracle JDK 27 — module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): path matching mặc định của JDK built-in là pathPrefix; ví dụ ranh giới segment và phạm vi triển khai.
-- [Oracle JDK 27 — HttpContext](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): quan hệ giữa URI path, handler, filter và context.
-- [Oracle JDK 27 — SimpleFileServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): createFileHandler, cách phân giải request URI đối với root directory, method được hỗ trợ và directory listing.
-- [Oracle JDK 18 — HttpServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): API context và định tuyến được dùng từ phiên bản giới thiệu.
+- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): longest matching prefix rule, literal matching, case sensitivity, and `createContext` API.
+- [Oracle JDK 27 — module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): built-in JDK default path matching is `pathPrefix`; segment boundary examples and implementation scope.
+- [Oracle JDK 27 — HttpContext](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): relationship among URI path, handler, filter, and context.
+- [Oracle JDK 27 — SimpleFileServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileHandler`, how request URI is resolved against root directory, supported methods, and directory listings.
+- [Oracle JDK 18 — HttpServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): context and routing API used since the introducing release.

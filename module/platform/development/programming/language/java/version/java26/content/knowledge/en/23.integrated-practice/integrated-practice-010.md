@@ -1,93 +1,93 @@
-# Bộ kiểm thử lỗi, tài nguyên, bảo mật và báo cáo nghiệm thu
+# Error, Resource, Security Test Suite and Acceptance Report
 
-Bài thực hành này xây dựng một bộ kiểm thử nghiệm thu cho dịch vụ Java 26 có các luồng gọi HTTP, xử lý kết quả bằng pattern matching, phối hợp công việc đồng thời, mã hóa payload và chạy trên JVM đã tối ưu. Mục tiêu là chứng minh dịch vụ đáp ứng hợp đồng chức năng, giải phóng tài nguyên khi thành công lẫn thất bại, bảo vệ dữ liệu và có bằng chứng đủ rõ để quyết định phát hành.
+This lab builds an acceptance test suite for a Java 26 service containing flows that call HTTP endpoints, process results with pattern matching, coordinate concurrent tasks, encrypt payloads, and run on a tuned JVM. The goal is to prove the service meets functional contracts, releases resources on both success and failure, protects data, and produces clear evidence for a release decision.
 
-Bộ kiểm thử phải tách API ổn định khỏi preview và incubator. Các kiểm tra bắt buộc của production chỉ dựa trên API đã được phát hành chính thức. Structured Concurrency, primitive patterns, PEM preview và Vector API có thể có lane thử nghiệm riêng, nhưng không được làm điều kiện bắt buộc để chạy ứng dụng production khi nhóm chưa chấp nhận rủi ro phụ thuộc API chưa ổn định.
+The test suite must separate stable APIs from preview and incubator features. Mandatory production checks rely solely on officially finalized APIs. Structured Concurrency, primitive patterns, PEM preview, and the Vector API may have dedicated experimental lanes, but must not be made mandatory gates to run a production application if the team has not accepted the risk of depending on unstable APIs.
 
-Một điểm cập nhật phiên bản cần ghi rõ: JDK 27 đã phát hành ngày 15-09-2026 và là release mới hơn JDK 26. JDK 26 vẫn là target của bài học này; khi nghiệm thu triển khai mới, phải ghi rõ đang kiểm tra JDK 26 hay JDK 27 và dùng đúng patch/build được tổ chức hỗ trợ. Các API preview/incubator liên quan vẫn tiếp tục ở trạng thái thử nghiệm trong JDK 27, nên không thể kết luận chúng đã ổn định chỉ vì đã xuất hiện qua nhiều preview/incubator release.
+One version update to note explicitly: JDK 27 was released on 15-09-2026 and is newer than JDK 26. JDK 26 remains the target of this lesson; when accepting new deployments, clearly state whether JDK 26 or JDK 27 is being tested and use the exact patch/build supported by the organization. The related preview/incubator APIs remain experimental in JDK 27, so they cannot be considered stable merely because they have appeared across multiple preview/incubator releases.
 
-## 1. Kịch bản nghiệm thu
+## 1. Acceptance Scenario
 
-Giả sử nhóm phát triển một dịch vụ xử lý đơn hàng. Khi nhận yêu cầu tạo đơn, dịch vụ:
+Suppose a team develops an order processing service. Upon receiving an order creation request, the service:
 
-1. Kiểm tra dữ liệu và phân loại kết quả nghiệp vụ.
-2. Gọi HTTP đến dịch vụ giá, kho và vận chuyển.
-3. Phối hợp các tác vụ độc lập, áp dụng timeout và hủy công việc khi một nhánh thất bại.
-4. Mã hóa payload nhạy cảm trước khi gửi hoặc lưu trữ.
-5. Ghi nhận kết quả và trạng thái giao dịch.
-6. Khởi chạy bằng JVM có thể sử dụng AOT cache và garbage collector được cấu hình cho môi trường đích.
+1. Validates input data and classifies business results.
+2. Makes HTTP calls to pricing, inventory, and shipping services.
+3. Coordinates independent tasks, enforcing timeouts and cancelling work when a branch fails.
+4. Encrypts sensitive payloads before sending or storing them.
+5. Records results and transaction state.
+6. Runs on a JVM capable of using an AOT cache and a garbage collector configured for the target environment.
 
-Bộ kiểm thử cần trả lời bốn câu hỏi:
+The test suite must answer four questions:
 
-- **Đúng chức năng:** API trả đúng status, body, mã lỗi và trạng thái dữ liệu theo hợp đồng?
-- **An toàn tài nguyên:** stream, HTTP client, statement, connection, executor và tác vụ con được giải phóng khi mọi nhánh kết thúc?
-- **An toàn dữ liệu:** TLS, chữ ký JAR, HPKE, key lifecycle và log không làm lộ dữ liệu hoặc bí mật?
-- **Sẵn sàng triển khai:** đúng JDK, đúng target, cache được nạp, hiệu năng đạt ngưỡng đã thống nhất và có thể rollback?
+- **Functional correctness:** Do APIs return the expected status codes, bodies, error codes, and data states per contract?
+- **Resource safety:** Are streams, HTTP clients, statements, connections, executors, and child tasks released when every branch completes?
+- **Data security:** Do TLS, JAR signing, HPKE, key lifecycles, and logs avoid leaking data or secrets?
+- **Deployment readiness:** Is the right JDK and target used, is the cache loaded, does performance meet agreed thresholds, and is rollback possible?
 
-Không dùng một kết quả “ứng dụng chạy được” để thay thế cả bốn nhóm bằng chứng. Mỗi nhóm cần test case, log hoặc artifact kiểm chứng riêng.
+Do not use a single "application starts and runs" check as a substitute for all four categories of evidence. Each category requires dedicated test cases, logs, or verification artifacts.
 
-## 2. Chốt phiên bản và trạng thái tính năng trước khi viết test
+## 2. Locking Versions and Feature Status Before Writing Tests
 
-Các tính năng trong Java 26 không cùng một mức ổn định. Bảng sau là căn cứ để quyết định lane kiểm thử:
+Features in Java 26 do not share the same stability level. The table below is the basis for deciding test lanes:
 
-| Tính năng | Trạng thái trong JDK 26 | Cách đưa vào nghiệm thu |
+| Feature | Status in JDK 26 | How to include in acceptance |
 |---|---|---|
-| HTTP/3 cho HTTP Client API — JEP 517 | Tính năng chính thức | Có thể nằm trong production acceptance nếu server và mạng hỗ trợ |
-| Pattern matching cho instanceof, switch và record patterns đã finalized ở các release trước | API/ngôn ngữ ổn định | Dùng trong code production và contract tests |
-| Primitive Types in Patterns, instanceof, and switch — JEP 530 | Preview lần thứ tư | Chỉ chạy trong preview lane với --enable-preview |
-| Structured Concurrency — JEP 525 | Preview lần thứ sáu | Chỉ chạy trong preview lane với --enable-preview |
-| Vector API — JEP 529 | Incubator lần thứ mười một | Chỉ chạy trong incubator lane với --add-modules jdk.incubator.vector |
-| PEM Encodings — JEP 524 | Preview lần thứ hai | Chỉ chạy trong preview lane với --enable-preview |
-| HPKE trong JCA Cipher | API Java SE chính thức từ JDK 26 | Có thể dùng trong production khi provider và suite đã được xác minh |
-| AOT Object Caching with Any GC — JEP 516 | Tính năng JVM chính thức | Kiểm tra cache trên đúng target; đo lợi ích bằng benchmark |
-| G1 GC throughput — JEP 522 | Tối ưu JVM chính thức | Đánh giá bằng tải và số đo GC, không bằng unit test |
-| Remove the Applet API — JEP 504 | API đã bị loại bỏ | Kiểm tra dependency không còn tham chiếu API đã bị xóa |
+| HTTP/3 for the HTTP Client API — JEP 517 | Official feature | Can be part of production acceptance if server and network support it |
+| Pattern matching for `instanceof`, `switch`, and record patterns finalized in earlier releases | Stable API/language | Use in production code and contract tests |
+| Primitive Types in Patterns, `instanceof`, and `switch` — JEP 530 | Fourth Preview | Run only in the preview lane with `--enable-preview` |
+| Structured Concurrency — JEP 525 | Sixth Preview | Run only in the preview lane with `--enable-preview` |
+| Vector API — JEP 529 | Eleventh Incubator | Run only in the incubator lane with `--add-modules jdk.incubator.vector` |
+| PEM Encodings — JEP 524 | Second Preview | Run only in the preview lane with `--enable-preview` |
+| HPKE in JCA `Cipher` | Official Java SE API since JDK 26 | Can be used in production once provider and suite are verified |
+| AOT Object Caching with Any GC — JEP 516 | Official JVM feature | Verify cache on exact target; measure gains via benchmarks |
+| G1 GC throughput — JEP 522 | Official JVM optimization | Evaluate via load and GC measurements, not unit tests |
+| Remove the Applet API — JEP 504 | Removed API | Verify dependencies no longer reference the removed API |
 
-JDK 27 tiếp tục thay đổi số lần preview/incubator:
+JDK 27 continues advancing preview/incubator counts:
 
-| Tính năng | JDK 27 | Ý nghĩa khi nghiệm thu |
+| Feature | JDK 27 | Acceptance implication |
 |---|---|---|
-| Structured Concurrency | JEP 533, preview lần thứ bảy | Vẫn cần preview flag; API tiếp tục thay đổi |
-| Vector API | JEP 537, incubator lần thứ mười hai | Vẫn là incubator module |
-| Primitive Types in Patterns | JEP 532, preview lần thứ năm | Vẫn không phải ngôn ngữ ổn định |
-| PEM Encodings | JEP 538, preview lần thứ ba | Vẫn không nên là dependency production mặc định |
+| Structured Concurrency | JEP 533, Seventh Preview | Still requires preview flag; API continued changing |
+| Vector API | JEP 537, Twelfth Incubator | Still an incubator module |
+| Primitive Types in Patterns | JEP 532, Fifth Preview | Still not a stable language feature |
+| PEM Encodings | JEP 538, Third Preview | Still should not be a default production dependency |
 
-Tại ngày 28-11-2026, Oracle đã phát hành JDK 27.0.1.1 ngày 17-11-2026; bản build tương ứng của các vendor khác có thể mang số hiệu riêng. Với deployment mới, chọn patch mới nhất còn được vendor hỗ trợ và được tổ chức phê duyệt. JDK 26 là target của các ví dụ trong bài, không phải release mới nhất hiện nay.
+As of 28-11-2026, Oracle released JDK 27.0.1.1 on 17-11-2026; corresponding builds from other vendors may carry distinct build numbers. For new deployments, select the latest patch still supported by the vendor and approved by the organization. JDK 26 is the target for this lesson's examples, not the newest release available today.
 
-Khi nâng lên JDK 27, kiểm tra thêm các thay đổi ổn định: JEP 523 đưa G1 thành garbage collector mặc định trong mọi môi trường; JEP 527 bổ sung post-quantum hybrid key exchange cho TLS 1.3; JEP 536 bật JFR in-process data redaction cho command-line arguments, environment variables và system properties theo mặc định. JDK 27 cũng bổ sung jcmd VM.security_properties để xem security properties đang có hiệu lực và báo số file descriptor đang mở trong VM.info trên nền tảng hỗ trợ.
+When upgrading to JDK 27, also check stable changes: JEP 523 makes G1 the default garbage collector in all environments; JEP 527 adds post-quantum hybrid key exchange for TLS 1.3; JEP 536 enables JFR in-process data redaction for command-line arguments, environment variables, and system properties by default. JDK 27 also adds `jcmd VM.security_properties` to inspect effective security properties and reports open file descriptor counts in `VM.info` on supported platforms.
 
-JDK 27 thêm AOTMode=required như alias của AOTMode=on; tài liệu release note khuyến nghị dùng required thay cho on vì on dự kiến được deprecated và loại bỏ trong tương lai. Các ví dụ JDK 26 trong bài vẫn dùng on; khi target JDK 27, cập nhật lệnh và ghi đúng mode trong report. Đồng thời rà soát startup script để loại các launcher option đã bị xóa như -noverify, -Xverify:none, -noclassgc và -verifyremote. Không giữ option cũ chỉ vì JVM trước đó bỏ qua hoặc chấp nhận nó.
+JDK 27 adds `AOTMode=required` as an alias for `AOTMode=on`; release notes recommend using `required` instead of `on` because `on` is expected to be deprecated and removed in the future. The JDK 26 examples in this lesson still use `on`; when targeting JDK 27, update the commands and record the exact mode in the report. Also audit startup scripts to remove deleted launcher options such as `-noverify`, `-Xverify:none`, `-noclassgc`, and `-verifyremote`. Do not retain legacy options merely because earlier JVMs ignored or accepted them.
 
-Với preview feature của JDK 26, cả biên dịch và chạy đều phải bật preview bằng đúng JDK 26. Incubator module cần được thêm vào module graph bằng --add-modules; không đồng nhất yêu cầu này với preview flag. Một artifact được biên dịch bằng preview của JDK 26 không được xem là artifact Java ổn định có thể chạy tùy ý trên JDK khác.
+For JDK 26 preview features, both compilation and execution must enable preview using the exact JDK 26. Incubator modules must be added to the module graph via `--add-modules`; do not conflate this requirement with the preview flag. An artifact compiled with JDK 26 preview features must not be treated as a stable Java artifact runnable arbitrarily on other JDKs.
 
-## 3. Xây dựng test plan theo hợp đồng
+## 3. Building a Contract-Based Test Plan
 
-Trước khi chạy test, ghi rõ yêu cầu, điều kiện, kết quả mong đợi và bằng chứng. Mỗi test case cần có ID ổn định để báo cáo nghiệm thu có thể truy ngược về log, test report và build.
+Before running tests, explicitly document requirements, preconditions, expected results, and evidence. Each test case needs a stable ID so the acceptance report can trace back to logs, test reports, and builds.
 
-| Nhóm | Nội dung cần kiểm tra | Bằng chứng |
+| Category | What to verify | Evidence |
 |---|---|---|
-| HTTP contract | Method, path, status, headers, schema, timeout, retry | Test report và response capture đã loại dữ liệu nhạy cảm |
-| Pattern matching | Mỗi loại kết quả, nhánh lỗi, null và kiểu không được hỗ trợ | Unit/contract test |
-| Đồng thời | Kết quả, timeout, cancellation, lỗi tác vụ con, không rò rỉ task | Test report, thread/task metrics |
-| Resource lifecycle | Đóng stream, response body, connection, statement, executor | Test với close tracking và integration test |
-| Bảo mật | TLS, HPKE, JAR signature, key access, secret handling | Verification output, security scan, audit evidence |
-| AOT/JVM | Cache compatibility, GC behavior, startup và warm-up | JVM log, benchmark report, target metadata |
-| Migration | API đã bị loại bỏ, preview flags, JDK build và dependency | Compile report, dependency report, runtime inventory |
+| HTTP contract | Method, path, status, headers, schema, timeout, retry | Test report and sanitized response captures |
+| Pattern matching | Every result type, error branches, null, and unsupported types | Unit/contract tests |
+| Concurrency | Results, timeouts, cancellation, subtask failures, no leaked tasks | Test report, thread/task metrics |
+| Resource lifecycle | Closing streams, response bodies, connections, statements, executors | Close-tracking tests and integration tests |
+| Security | TLS, HPKE, JAR signatures, key access, secret handling | Verification output, security scans, audit evidence |
+| AOT/JVM | Cache compatibility, GC behavior, startup, and warm-up | JVM logs, benchmark reports, target metadata |
+| Migration | Removed APIs, preview flags, JDK builds, and dependencies | Compile reports, dependency reports, runtime inventory |
 
-Định nghĩa severity trước khi chạy:
+Define severities before executing tests:
 
-- **Blocker:** có thể làm lộ dữ liệu/secret, làm sai dữ liệu nghiệp vụ, bỏ qua kiểm tra chữ ký hoặc khiến dịch vụ không khởi động trên target được hỗ trợ.
-- **Major:** lỗi timeout/cancellation, resource leak, sai HTTP contract hoặc hiệu năng vượt ngưỡng vận hành.
-- **Minor:** sai lệch log/metrics hoặc thông báo không ảnh hưởng dữ liệu và hợp đồng chính.
-- **Observation:** khác biệt có thể chấp nhận, đã có owner và kế hoạch theo dõi.
+- **Blocker:** can leak data/secrets, corrupt business data, bypass signature checks, or prevent the service from starting on a supported target.
+- **Major:** timeout/cancellation bugs, resource leaks, broken HTTP contracts, or performance exceeding operational thresholds.
+- **Minor:** log/metric discrepancies or messages that do not affect data or core contracts.
+- **Observation:** acceptable difference with an assigned owner and tracking plan.
 
-Không hạ severity chỉ để đạt trạng thái PASS. Một lỗi bảo mật hoặc dữ liệu sai không được chuyển thành observation nếu chưa có biện pháp xử lý và người chịu trách nhiệm.
+Do not downgrade severities just to achieve a PASS status. A security flaw or data corruption issue must not be reclassified as an observation without remediation and an accountable owner.
 
-## 4. Kiểm thử HTTP Client và HTTP/3
+## 4. Testing HTTP Client and HTTP/3
 
-JEP 517 bổ sung HTTP/3 cho Java HTTP Client API. Test cần xác nhận cả response contract lẫn protocol thực sự được thương lượng. Việc gọi API với preference HTTP/3 không tự chứng minh kết nối đã dùng HTTP/3; hãy kiểm tra giá trị HttpResponse.version().
+JEP 517 adds HTTP/3 to the Java HTTP Client API. Tests must verify both the response contract and the protocol actually negotiated. Calling the API with an `HTTP_3` preference does not by itself prove the connection used HTTP/3; inspect `HttpResponse.version()`.
 
-Ví dụ kiểm tra endpoint HTTP/3 trong môi trường nghiệm thu có server hỗ trợ QUIC:
+Example checking an HTTP/3 endpoint in an acceptance environment with a QUIC-capable server:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -128,33 +128,33 @@ class Http3AcceptanceTest {
 }
 ~~~
 
-Domain và payload trong ví dụ là dữ liệu giả lập. Test thực tế phải dùng endpoint test/staging và dữ liệu tổng hợp.
+The domain and payload in the example are synthetic data. Real tests must use test/staging endpoints and synthetic data.
 
-Tách hai chính sách:
+Separate two policies:
 
-- Nếu hợp đồng yêu cầu HTTP/3, test phải xác nhận response.version() là HTTP_3. Môi trường test phải cho phép QUIC/UDP, TLS và đường mạng tương ứng.
-- Nếu HTTP/3 chỉ là preference, test fallback theo danh sách protocol được tổ chức cho phép. Không ép test pass bằng cách chấp nhận mọi protocol nếu production policy yêu cầu HTTP/2 trở lên.
+- If the contract requires HTTP/3, tests must assert `response.version()` is `HTTP_3`. The test environment must permit QUIC/UDP, TLS, and the corresponding network path.
+- If HTTP/3 is only a preference, test fallback against the list of protocols permitted by your organization. Do not force a test to pass by accepting any protocol if production policy requires HTTP/2 or newer.
 
-Các trường hợp cần có:
+Cases to include:
 
-| ID gợi ý | Điều kiện | Kết quả cần xác minh |
+| Suggested ID | Condition | What to verify |
 |---|---|---|
-| HTTP-001 | HTTP/3 server khỏe | Status, schema và version HTTP_3 đúng |
-| HTTP-002 | Server không hỗ trợ HTTP/3 | Fallback đúng policy; không giả định đã dùng HTTP/3 |
-| HTTP-003 | Certificate không tin cậy | TLS handshake thất bại; không tắt kiểm tra certificate để test pass |
-| HTTP-004 | Response chậm vượt request timeout | Client kết thúc theo timeout contract |
-| HTTP-005 | Server trả 4xx/5xx | Mã lỗi và Problem Details đúng hợp đồng |
-| HTTP-006 | Body lớn hoặc stream dài | Đọc đủ dữ liệu, đóng body và không giữ connection ngoài scope |
-| HTTP-007 | Kết nối bị reset giữa chừng | Lỗi được ánh xạ đúng; retry chỉ thực hiện theo policy |
-| HTTP-008 | Retry cùng idempotency key | Không tạo đơn hoặc thanh toán trùng nếu API cam kết idempotency |
+| HTTP-001 | Healthy HTTP/3 server | Status, schema, and `HTTP_3` version match |
+| HTTP-002 | Server does not support HTTP/3 | Falls back per policy; does not assume HTTP/3 was used |
+| HTTP-003 | Untrusted certificate | TLS handshake fails; never disable certificate checks to make tests pass |
+| HTTP-004 | Response slower than request timeout | Client terminates according to timeout contract |
+| HTTP-005 | Server returns 4xx/5xx | Error codes and Problem Details match contract |
+| HTTP-006 | Large body or long stream | Reads full data, closes body, and does not hold connections outside scope |
+| HTTP-007 | Connection reset mid-flight | Error mapped properly; retries happen only per policy |
+| HTTP-008 | Retry with same idempotency key | Does not create duplicate orders or payments when API promises idempotency |
 
-Không dùng một timeout ngắn cố định để đo hiệu năng trong unit test. Dùng server thử nghiệm có khả năng điều khiển delay, reset và response body; thời gian chờ phải đủ ổn định để tránh test chập chờn. Kiểm tra timeout và retry bằng trạng thái cuối, số lần gọi và idempotency record.
+Do not use a short fixed timeout to measure performance in unit tests. Use a test server capable of controlling delays, resets, and response bodies; wait times must be stable enough to avoid flaky tests. Verify timeouts and retries via final state, call counts, and idempotency records.
 
-## 5. Kiểm thử pattern matching và hợp đồng lỗi
+## 5. Testing Pattern Matching and Error Contracts
 
-Các dạng pattern matching cho kiểu tham chiếu, switch type patterns và record patterns đã ổn định từ các release trước Java 26. Chúng phù hợp để phân loại kết quả API rõ ràng mà không phải ép kiểu thủ công.
+Reference-type pattern matching, switch type patterns, and record patterns have been stable since releases prior to Java 26. They fit classifying API outcomes cleanly without manual casts.
 
-Ví dụ mô hình kết quả:
+Example result model:
 
 ~~~java
 import java.time.Duration;
@@ -184,65 +184,65 @@ final class OrderResultMapper {
 }
 ~~~
 
-Contract tests phải kiểm tra mọi loại kết quả được phép:
+Contract tests must cover every permitted result type:
 
-- Accepted chứa order ID hợp lệ và trạng thái thành công.
-- Rejected chứa error code ổn định và status theo API contract.
-- RetryLater có retryAfter trong phạm vi hợp lệ.
-- Null được xử lý đúng chính sách; switch trên null có thể ném NullPointerException nếu không có nhánh null.
-- Nếu sealed hierarchy thay đổi, test/compile phải phát hiện nhánh mới chưa được xử lý.
+- `Accepted` contains a valid order ID and success status.
+- `Rejected` contains a stable error code and HTTP status matching the API contract.
+- `RetryLater` has `retryAfter` within valid bounds.
+- `null` is handled per policy; switching on `null` can throw `NullPointerException` without a `null` case.
+- If the sealed hierarchy changes, compilation/tests catch unhandled new branches.
 
-Không dùng primitive patterns trong production baseline của JDK 26 nếu chưa chấp nhận preview dependency. JEP 530 trong JDK 26 là preview lần thứ tư; nếu muốn đánh giá, tạo lane riêng và biên dịch/chạy bằng --enable-preview. Khi lên JDK 27, kiểm tra lại JEP 532 và Javadoc tương ứng; không tái sử dụng kết luận preview của JDK 26 cho release khác.
+Do not use primitive patterns in a JDK 26 production baseline unless preview dependencies are accepted. JEP 530 in JDK 26 is a Fourth Preview; to evaluate it, use a separate lane compiled and run with `--enable-preview`. When moving to JDK 27, re-check JEP 532 and its Javadoc; do not carry preview conclusions from JDK 26 into another release.
 
-Các trường hợp lỗi cần bao phủ:
+Error cases to cover:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| Thiếu customer ID | Lỗi validation với code công khai |
-| Quantity bằng 0 hoặc âm | Từ chối trước khi ghi dữ liệu |
-| SKU không tồn tại | Not found theo hợp đồng |
-| Kho không đủ hàng | Conflict hoặc mã nghiệp vụ đã công bố |
-| Giá dịch vụ upstream timeout | Retryable error hoặc gateway timeout theo policy |
-| Response JSON sai schema | Lỗi upstream; không ánh xạ thành đơn hàng hợp lệ |
-| Result type mới chưa được mapper xử lý | Compile/test phát hiện thay đổi contract |
+| Missing customer ID | Validation error with public error code |
+| Quantity 0 or negative | Rejected before persisting data |
+| Non-existent SKU | Not found per contract |
+| Insufficient inventory | Conflict or published business code |
+| Upstream pricing service timeout | Retryable error or gateway timeout per policy |
+| Malformed upstream JSON schema | Upstream error; never mapped into a valid order |
+| New `Result` subtype unhandled by mapper | Compile/test catches contract change |
 
-Không assert toàn bộ exception message nếu message không phải API contract. Ưu tiên exception type, error code, HTTP status và trạng thái dữ liệu sau lỗi.
+Do not assert entire exception messages unless the message is part of the API contract. Prefer exception types, error codes, HTTP status codes, and post-error data state.
 
-## 6. Kiểm thử concurrency, timeout và cancellation
+## 6. Testing Concurrency, Timeouts, and Cancellation
 
-Trong production baseline, dùng API đồng thời đã ổn định như ExecutorService, virtual threads, CompletableFuture hoặc các cơ chế đã được công bố. Một nhóm tác vụ cần có timeout, giới hạn tài nguyên và chính sách hủy rõ ràng.
+In the production baseline, use stable concurrency APIs such as `ExecutorService`, virtual threads, `CompletableFuture`, or other finalized mechanisms. A task group needs explicit timeouts, resource bounds, and a cancellation policy.
 
-Nếu dùng Structured Concurrency của JDK 26 (JEP 525), đây là preview lần thứ sáu. Acceptance test của lane preview cần tập trung vào:
+If using JDK 26 Structured Concurrency (JEP 525), note it is the Sixth Preview. Acceptance tests in the preview lane should focus on:
 
-- Một tác vụ con thất bại thì scope có báo lỗi theo policy không?
-- Timeout hoặc cancellation có yêu cầu các tác vụ còn lại dừng không?
-- Sau khi scope đóng, có tác vụ con nào tiếp tục chạy ngoài lifetime dự kiến không?
-- Exception của tác vụ con có được giữ nguyên nguyên nhân để chẩn đoán không?
-- Tài nguyên của các tác vụ con có được giải phóng khi parent thất bại hoặc bị interrupt không?
+- When a child task fails, does the scope report errors according to its policy?
+- Does timeout or cancellation signal remaining tasks to stop?
+- After the scope closes, do any child tasks continue running beyond the expected lifetime?
+- Are child task exceptions preserved with their root causes for diagnostics?
+- Are child task resources released when the parent fails or is interrupted?
 
-Không copy ví dụ StructuredTaskScope từ JDK cũ mà không đọc JDK 26 Javadoc; API đã thay đổi qua nhiều preview. Compile và run lane này bằng cùng JDK 26 với --enable-preview. Nếu kiểm tra trên JDK 27, phải dùng API và preview flag của JDK 27, đồng thời ghi nhận đó là JEP 533 seventh preview.
+Do not copy `StructuredTaskScope` examples from older JDKs without reading the JDK 26 Javadoc; the API changed across multiple previews. Compile and run this lane with the exact JDK 26 and `--enable-preview`. If testing on JDK 27, use JDK 27's API and preview flag, and document it as JEP 533 Seventh Preview.
 
-Bộ kiểm thử đồng thời:
+Concurrency test matrix:
 
-| ID gợi ý | Tình huống | Kết quả |
+| Suggested ID | Scenario | Outcome |
 |---|---|---|
-| CON-001 | Ba upstream cùng phản hồi thành công | Kết quả tổng hợp đúng và không mất dữ liệu |
-| CON-002 | Một upstream thất bại sớm | Hủy hoặc tiếp tục các nhánh còn lại đúng policy |
-| CON-003 | Một upstream timeout | Request kết thúc trong giới hạn đã cam kết |
-| CON-004 | Caller bị hủy | Tác vụ con dừng và tài nguyên được giải phóng |
-| CON-005 | Nhiều request cùng lúc | Không vượt connection/thread/task limit |
-| CON-006 | Retry đồng thời cùng idempotency key | Chỉ có một side effect nghiệp vụ |
-| CON-007 | Một tác vụ con ném exception | Exception được truyền và báo cáo đúng nguyên nhân |
+| CON-001 | Three upstreams succeed together | Aggregated result accurate with no lost data |
+| CON-002 | One upstream fails early | Remaining branches cancelled or continued per policy |
+| CON-003 | One upstream times out | Request finishes within committed deadline |
+| CON-004 | Caller is cancelled | Child tasks stop and resources are released |
+| CON-005 | Many concurrent requests | Does not exceed connection/thread/task limits |
+| CON-006 | Concurrent retries with same idempotency key | Only one business side effect occurs |
+| CON-007 | One child task throws an exception | Exception propagated and reported with true root cause |
 
-Không dùng Thread.sleep để hy vọng các thread chạy theo thứ tự. Dùng latch, barrier, Future hoặc test server điều khiển được thời điểm phản hồi. Kiểm tra số tác vụ còn sống sau khi test kết thúc và thu thập mọi exception từ task.
+Do not use `Thread.sleep` hoping threads execute in a given order. Use latches, barriers, `Future`s, or test servers with controllable response timing. Verify zero lingering live tasks after test completion and collect all task exceptions.
 
-## 7. Kiểm thử vòng đời tài nguyên
+## 7. Testing Resource Lifecycles
 
-Một request có thể tạo nhiều tài nguyên: HttpClient, response body stream, file stream, JDBC Connection, Statement, ResultSet, executor và task con. Mỗi tài nguyên phải có owner và scope đóng rõ ràng.
+A single request can allocate multiple resources: `HttpClient`, response body streams, file streams, JDBC `Connection`, `Statement`, `ResultSet`, executors, and child tasks. Every resource must have a clear owner and closing scope.
 
-### 7.1. HTTP response body
+### 7.1. HTTP Response Body
 
-Khi dùng BodyHandlers.ofInputStream(), caller chịu trách nhiệm đóng stream. Không giữ response body sau khi request scope kết thúc.
+When using `BodyHandlers.ofInputStream()`, the caller is responsible for closing the stream. Do not retain a response body past the end of the request scope.
 
 ~~~java
 try (HttpClient client = HttpClient.newBuilder().build()) {
@@ -256,16 +256,16 @@ try (HttpClient client = HttpClient.newBuilder().build()) {
 
     try (java.io.InputStream body = response.body()) {
         byte[] payload = body.readAllBytes();
-        // Xử lý payload trong phạm vi stream còn mở.
+        // Process payload while stream remains open.
     }
 }
 ~~~
 
-Nếu body được chuyển sang một consumer khác, phải chuyển giao quyền sở hữu stream rõ ràng và xác định consumer nào đóng nó. Không vừa đóng ở caller vừa giả định consumer còn có thể đọc tiếp.
+If the body is handed off to another consumer, transfer stream ownership explicitly and define which consumer closes it. Never both close it in the caller and assume the consumer can still read from it.
 
 ### 7.2. JDBC
 
-Khi dùng JDBC, đóng theo thứ tự ngược: ResultSet, Statement, Connection. Dùng try-with-resources để việc đóng vẫn diễn ra khi câu SQL hoặc phần ánh xạ dữ liệu ném exception.
+With JDBC, close in reverse order: `ResultSet`, `Statement`, `Connection`. Use try-with-resources so closing still runs when SQL statements or data mapping throw exceptions.
 
 ~~~java
 try (var connection = dataSource.getConnection();
@@ -286,45 +286,45 @@ try (var connection = dataSource.getConnection();
 }
 ~~~
 
-Nếu transaction do framework quản lý, tuân theo owner và transaction manager; không tự ý đóng connection được framework giữ trong transaction hiện tại.
+If transactions are framework-managed, follow the framework owner and transaction manager rules; do not manually close a connection held by the framework for an active transaction.
 
-### 7.3. Executor và tác vụ con
+### 7.3. Executors and Child Tasks
 
-ExecutorService hiện hành hỗ trợ AutoCloseable, nên có thể quản lý bằng try-with-resources trong scope phù hợp. Đảm bảo các task kết thúc hoặc bị hủy trước khi scope đóng. Không giữ executor dùng chung trong một request rồi đóng nó sau mỗi lần gọi; lifecycle phải phù hợp với owner của executor.
+Current `ExecutorService` implements `AutoCloseable`, allowing management via try-with-resources in an appropriate scope. Ensure tasks finish or are cancelled before the scope closes. Never wrap a shared executor in a single request's try-with-resources and shut it down after one call; lifecycle must match the executor's owner.
 
-Kiểm tra bằng:
+Verify via:
 
-- Test stream/statement wrapper ghi nhận close được gọi.
-- Test exception giữa chừng để xác nhận mọi tài nguyên đã mở đều được đóng.
-- Integration test kiểm tra connection pool không tăng số connection đang mượn sau khi request kết thúc.
-- Kiểm tra task/thread còn sống sau cancellation.
-- Quan sát file descriptor, connection pool metrics và heap/thread metrics trong stress test.
+- Stream/statement wrappers recording that `close()` was invoked.
+- Mid-execution exception tests confirming all opened resources are closed.
+- Integration tests checking that connection pools do not increase leased connections after requests finish.
+- Verifying no live tasks/threads remain after cancellation.
+- Monitoring file descriptors, connection pool metrics, and heap/thread metrics under stress tests.
 
-Trên JDK 27, có thể dùng jcmd VM.info để xem số file descriptor đang mở trên nền tảng hỗ trợ. So sánh số liệu trước/sau một chuỗi request lặp lại để phát hiện xu hướng tăng không hồi phục; không dùng một snapshot đơn lẻ làm bằng chứng leak.
+On JDK 27, `jcmd VM.info` can display open file descriptor counts on supported platforms. Compare metrics before and after a repeated sequence of requests to spot non-recovering upward trends; do not use a single snapshot as proof of a leak.
 
-Không dùng số file descriptor hoặc thời gian GC của một lần chạy làm assertion cứng trong unit test. Dùng ngưỡng và xu hướng trong performance/stress test có môi trường kiểm soát.
+Do not hard-code exact file descriptor counts or single-run GC timings as rigid assertions in unit tests. Use thresholds and trends in controlled performance/stress environments.
 
-## 8. Kiểm thử HPKE và dữ liệu nhạy cảm
+## 8. Testing HPKE and Sensitive Data
 
-JDK 26 cung cấp Cipher algorithm HPKE theo RFC 9180 cùng HPKEParameterSpec. Đây là API Java SE chính thức từ JDK 26, không cần --enable-preview. HPKE kết hợp KEM, KDF và AEAD; test cần xác nhận sender/recipient dùng cùng suite, info và AAD.
+JDK 26 provides the HPKE `Cipher` algorithm per RFC 9180 along with `HPKEParameterSpec`. This is an official Java SE API starting in JDK 26, requiring no `--enable-preview`. HPKE combines KEM, KDF, and AEAD; tests must confirm sender and recipient use the same suite, `info`, and AAD.
 
-Các ca bảo mật bắt buộc:
+Mandatory security cases:
 
-| ID gợi ý | Kiểm tra | Kết quả |
+| Suggested ID | Test | Outcome |
 |---|---|---|
-| SEC-001 | Sender mã hóa bằng recipient public key, recipient giải mã bằng private key | Plaintext khôi phục đúng |
-| SEC-002 | Sửa một byte ciphertext | Giải mã thất bại |
-| SEC-003 | Dùng AAD khác nhau | Xác thực thất bại |
-| SEC-004 | Dùng recipient private key khác | Giải mã thất bại |
-| SEC-005 | Dùng sai KEM/KDF/AEAD | Khởi tạo bị từ chối hoặc lỗi theo provider contract |
-| SEC-006 | Thay encapsulation | Giải mã thất bại |
-| SEC-007 | Base mode nhận payload | Không được xem đó là bằng chứng xác thực sender |
-| SEC-008 | Gửi lại envelope cũ | Ứng dụng áp dụng replay policy riêng |
-| SEC-009 | Target JDK 27 yêu cầu PQ hybrid TLS 1.3 | Handshake thương lượng nhóm key exchange nằm trong policy |
+| SEC-001 | Sender encrypts with recipient public key, recipient decrypts with private key | Plaintext recovered accurately |
+| SEC-002 | Modify one byte of ciphertext | Decryption fails |
+| SEC-003 | Use different AAD | Authentication fails |
+| SEC-004 | Use a different recipient private key | Decryption fails |
+| SEC-005 | Mismatched KEM/KDF/AEAD | Initialization rejected or errors per provider contract |
+| SEC-006 | Swap encapsulation | Decryption fails |
+| SEC-007 | Base mode receives payload | Must not be treated as proof of sender authentication |
+| SEC-008 | Replay an old envelope | Application enforces its own replay policy |
+| SEC-009 | JDK 27 target requiring PQ hybrid TLS 1.3 | Handshake negotiates a key exchange group within policy |
 
-Base mode không xác thực danh tính sender. Nếu nghiệp vụ cần xác minh sender, dùng HPKE auth mode, PSK mode hoặc chữ ký/xác thực ở tầng giao thức theo thiết kế đã được review. HPKE cũng không tự giải quyết replay qua nhiều session; API phải kiểm tra message ID, counter hoặc trạng thái nghiệp vụ.
+Base mode does not authenticate the sender's identity. If business rules require sender verification, use HPKE auth mode, PSK mode, or protocol-level signatures/authentication per a reviewed design. HPKE also does not automatically prevent replay across sessions; APIs must check message IDs, counters, or business state.
 
-Ví dụ kiểm tra dữ liệu bị sửa nên xác nhận thao tác giải mã ném lỗi xác thực:
+An example tamper check should assert that decryption throws an authentication error:
 
 ~~~java
 byte[] damaged = ciphertext.clone();
@@ -336,88 +336,88 @@ assertThrows(
                               info, aad, damaged));
 ~~~
 
-Helper decryptWithHpke trong ví dụ đại diện cho adapter dùng HPKEParameterSpec và Cipher của JDK 26. Trong test thật, plaintext chỉ được sử dụng sau khi doFinal() hoàn tất thành công; không log ciphertext nhạy cảm cùng key material hoặc plaintext.
+The `decryptWithHpke` helper in the example represents an adapter using JDK 26's `HPKEParameterSpec` and `Cipher`. In real tests, use plaintext only after `doFinal()` completes successfully; never log sensitive ciphertext alongside key material or plaintext.
 
-## 9. Kiểm thử chữ ký JAR và quản lý secret
+## 9. Testing JAR Signatures and Secret Management
 
-Artifact phát hành phải được ký và xác minh bằng chính sách thuật toán hiện hành. Dùng keytool/jarsigner với password prompt hoặc nguồn secret được bảo vệ; không đặt password literal trong command line, shell history, CI log hoặc repository.
+Release artifacts must be signed and verified under current algorithm policies. Run `keytool`/`jarsigner` using password prompts or protected secret sources; never place literal passwords on command lines, shell history, CI logs, or repositories.
 
-Các bước nghiệm thu:
+Acceptance steps:
 
-1. Kiểm tra keystore có alias và private key entry đúng.
-2. Xác minh certificate chain, fingerprint, thời hạn và mục đích code signing.
-3. Ký artifact trong job có quyền truy cập khóa.
-4. Dùng timestamp service được tin cậy nếu quy trình phát hành yêu cầu.
-5. Chạy xác minh strict.
-6. Chỉ publish artifact sau khi chữ ký và danh tính signer đạt policy.
+1. Verify the keystore contains the right alias and private key entry.
+2. Verify certificate chain, fingerprint, validity period, and code-signing purpose.
+3. Sign the artifact in a job authorized to access the key.
+4. Use a trusted timestamp service if release procedures require it.
+5. Run strict verification.
+6. Publish the artifact only after signature and signer identity pass policy.
 
-Lệnh xác minh:
+Verification command:
 
 ~~~sh
 jarsigner -verify -strict -verbose -certs app-signed.jar
 ~~~
 
-Không truyền store password hoặc key password khi chỉ xác minh chữ ký. Kết quả chữ ký hợp lệ về mặt mật mã không tự chứng minh certificate thuộc tổ chức mong đợi; phải đối chiếu fingerprint và trust chain.
+Do not pass store passwords or key passwords when only verifying signatures. A cryptographically valid signature does not by itself prove the certificate belongs to the expected organization; match the fingerprint and trust chain.
 
-Kiểm tra thêm:
+Additional checks:
 
-- Không có secret trong log, crash dump hoặc report.
-- Private key không được đóng gói trong JAR hoặc container runtime.
-- Quyền đọc keystore và quyền sử dụng HSM chỉ cấp cho job phát hành.
-- Thuật toán bị disabled không được bật lại chỉ để chấp nhận chữ ký cũ.
-- Nếu dùng PEM Encodings API của JDK 26 (JEP 524), nhớ đó là preview lần thứ hai; dùng lane riêng và không đặt làm dependency bắt buộc cho production baseline.
+- No secrets in logs, crash dumps, or reports.
+- Private keys are never packaged inside JARs or runtime containers.
+- Keystore read access and HSM usage permissions are granted solely to release jobs.
+- Disabled algorithms are never re-enabled merely to accept legacy signatures.
+- If using JDK 26's PEM Encodings API (JEP 524), remember it is the Second Preview; isolate it in its own lane and never make it a required production baseline dependency.
 
-JDK 27 bổ sung post-quantum hybrid key exchange cho TLS 1.3 qua JEP 527. Nếu target triển khai là JDK 27 và policy yêu cầu hybrid key exchange, kiểm tra handshake thực tế và nhóm key_share được thương lượng. Đây là cơ chế bảo vệ kênh TLS; không nhầm với HPKE mã hóa payload theo RFC 9180.
+JDK 27 adds post-quantum hybrid key exchange for TLS 1.3 via JEP 527. If the deployment target is JDK 27 and policy requires hybrid key exchange, inspect real handshakes and the negotiated `key_share` group. This protects the TLS transport channel; do not confuse it with RFC 9180 HPKE payload encryption.
 
-## 10. Kiểm thử AOT cache và hiệu năng JVM
+## 10. Testing AOT Cache and JVM Performance
 
-AOT object caching với mọi GC (JEP 516) là tối ưu chính thức của JDK 26. Bộ nghiệm thu phải chứng minh cache thuộc đúng application artifact, JDK release, OS và CPU architecture. Cache sai target có thể bị bỏ qua trong AOTMode=auto; vì vậy phải có kiểm tra fail-fast trong staging.
+AOT object caching with any GC (JEP 516) is an official JDK 26 optimization. Acceptance must prove the cache matches the exact application artifact, JDK release, OS, and CPU architecture. A mismatched cache can be silently skipped under `AOTMode=auto`, so fail-fast verification in staging is mandatory.
 
-Các bước:
+Steps:
 
-- Tạo cache từ đúng build và classpath sẽ deploy.
-- Training bằng workload startup và nghiệp vụ đại diện.
-- Tạo cache riêng cho từng target OS/CPU/JDK.
-- Kiểm tra cache bằng AOTMode=on.
-- Dùng AOTMode=auto trong production nếu cần fallback khi cache không tương thích.
-- Ghi log AOT để xác nhận cache thực sự được nạp.
-- Deploy và rollback application cùng cache theo một cặp build bất biến.
+- Build the cache from the exact build and classpath to be deployed.
+- Train using representative startup and business workloads.
+- Build a separate cache for each target OS/CPU/JDK.
+- Verify the cache with `AOTMode=on`.
+- Use `AOTMode=auto` in production if fallback is desired when a cache is incompatible.
+- Capture AOT logs confirming the cache actually loaded.
+- Deploy and roll back the application and its matching cache as an immutable pair.
 
-Với JDK 27, dùng AOTMode=required thay cho AOTMode=on để yêu cầu cache phải được nạp và tránh dựa vào option sẽ được thay thế. JDK 26 vẫn dùng AOTMode=on theo tài liệu của release đó.
+On JDK 27, use `AOTMode=required` instead of `AOTMode=on` to enforce cache loading and avoid relying on an option slated for replacement. JDK 26 still uses `AOTMode=on` per its release documentation.
 
-JEP 522 cải thiện throughput của G1 bằng cách giảm synchronization. Nếu production dùng G1, đo throughput, pause time, allocation rate và CPU utilization trước/sau trên cùng workload. Không kết luận cải thiện từ một lần chạy hoặc một unit test.
+JEP 522 improves G1 throughput by reducing synchronization. If production uses G1, measure before/after throughput, pause times, allocation rates, and CPU utilization on the same workload. Never conclude improvements from a single run or a unit test.
 
-Nếu target là JDK 27, G1 trở thành default collector trong mọi môi trường theo JEP 523. Hãy ghi rõ collector thực tế trong acceptance report thay vì dựa vào default của một release trước đó; cấu hình tường minh trong JVM options vẫn cần được kiểm tra theo target.
+If targeting JDK 27, G1 becomes the default collector in all environments per JEP 523. State the actual collector explicitly in the acceptance report rather than relying on an earlier release's defaults; explicit collector flags in JVM options still need target verification.
 
-Vector API của JDK 26 vẫn là incubator lần thứ mười một. Nếu thử nghiệm, phải so sánh kết quả vector với scalar reference trên dữ liệu rỗng, một phần tử, độ dài không chia hết vector lane, giá trị biên và overflow. Đo hiệu năng riêng trên CPU mục tiêu; không giả định mọi CPU đều có cùng vector width hoặc cùng lợi ích.
+The Vector API in JDK 26 remains in its Eleventh Incubator. If experimenting with it, compare vector outputs against a scalar reference across empty inputs, single elements, lengths not divisible by vector lanes, boundary values, and overflow cases. Benchmark separately on target CPUs; do not assume every CPU shares the same vector width or speedup.
 
-Một số quy tắc benchmark:
+Benchmarking rules:
 
-- Chạy warm-up và nhiều iteration, ghi lại JDK build, CPU, OS, GC và heap.
-- Tách cold start, warm start và steady-state throughput.
-- Dùng dữ liệu giống nhau giữa scalar và vector implementation.
-- Kiểm tra kết quả bằng checksum hoặc equality để tránh benchmark code bị tối ưu bỏ.
-- Không đặt một ngưỡng millisecond cứng trong unit test.
-- Chỉ đưa tối ưu vào production khi lợi ích đo được lớn hơn chi phí phức tạp và rủi ro tương thích.
+- Run warm-up and multiple iterations; record JDK build, CPU, OS, GC, and heap.
+- Separate cold start, warm start, and steady-state throughput.
+- Feed identical inputs to scalar and vector implementations.
+- Verify results via checksum or equality so dead-code elimination does not optimize away the benchmarked code.
+- Never put rigid millisecond thresholds inside unit tests.
+- Adopt optimizations in production only when measured gains outweigh added complexity and compatibility risks.
 
-## 11. Lane stable, preview và incubator trong CI
+## 11. Stable, Preview, and Incubator Lanes in CI
 
-Một pipeline nghiệm thu nên có ít nhất ba lane độc lập:
+An acceptance pipeline should have at least three independent lanes:
 
-| Lane | Thành phần | Điều kiện chạy | Gate phát hành |
+| Lane | Components | Execution conditions | Release gate |
 |---|---|---|---|
-| Stable production | HTTP Client HTTP/3, pattern matching đã finalized, HPKE, keytool/jarsigner, AOT/G1 | JDK build được hỗ trợ; không bật preview | Bắt buộc PASS |
-| Preview evaluation | Structured Concurrency, primitive patterns, PEM preview | JDK 26 với --enable-preview khi đánh giá JDK 26; JDK khác phải dùng đúng release và API của release đó | Không làm gate production mặc định |
-| Incubator evaluation | Vector API | --add-modules jdk.incubator.vector và đúng JDK incubator version | Không làm gate production mặc định |
+| Stable production | HTTP Client HTTP/3, finalized pattern matching, HPKE, keytool/jarsigner, AOT/G1 | Supported JDK build; preview disabled | Mandatory PASS |
+| Preview evaluation | Structured Concurrency, primitive patterns, PEM preview | JDK 26 with `--enable-preview` when evaluating JDK 26; other JDKs must use their exact release and APIs | Not a default production gate |
+| Incubator evaluation | Vector API | `--add-modules jdk.incubator.vector` and exact JDK incubator version | Not a default production gate |
 
-Ví dụ lệnh compile/run cho preview lane trên JDK 26:
+Example compile/run commands for the preview lane on JDK 26:
 
 ~~~sh
 javac --release 26 --enable-preview -d out-preview src-preview/*.java
 java --enable-preview -cp out-preview com.example.PreviewAcceptance
 ~~~
 
-Ví dụ cho Vector API incubator:
+Example for the Vector API incubator:
 
 ~~~sh
 javac --release 26 --add-modules jdk.incubator.vector \
@@ -427,69 +427,69 @@ java --add-modules jdk.incubator.vector \
   -cp out-vector com.example.VectorAcceptance
 ~~~
 
-Nếu một module dùng cả preview feature và Vector API, compile/run phải mang cả hai tùy chọn phù hợp. Không thêm --enable-preview cho incubator API nếu không có preview feature nào khác cần nó.
+If a module uses both preview features and the Vector API, compile and run must pass both appropriate flags. Do not add `--enable-preview` for an incubator API unless another preview feature requires it.
 
-Lane preview/incubator phải ghi:
+Preview/incubator lanes must record:
 
-- JDK vendor, full version string và feature release.
-- JEP/API version đang thử nghiệm.
-- Cờ compiler và runtime.
-- Test case đã chạy.
-- Lý do cần thử nghiệm và người chịu trách nhiệm.
-- Kế hoạch bỏ, cập nhật hoặc thay thế khi API thay đổi.
+- JDK vendor, full version string, and feature release.
+- JEP/API version under evaluation.
+- Compiler and runtime flags.
+- Test cases executed.
+- Justification for testing and accountable owner.
+- Plan to remove, update, or replace if the API changes.
 
-Không phát hành dependency preview/incubator chỉ vì lane thử nghiệm PASS. Quyết định production cần phê duyệt kiến trúc, đánh giá khả năng migration và kế hoạch fallback.
+Never ship preview/incubator dependencies merely because the experimental lane passed. Production adoption requires architecture approval, migration-cost assessment, and a fallback plan.
 
-## 12. Ma trận kiểm thử tổng hợp
+## 12. Consolidated Test Matrix
 
-Bảng dưới đây có thể dùng làm bộ test ID ban đầu. Nhóm phát triển cần điều chỉnh expected result theo hợp đồng thực tế của dịch vụ.
+The table below serves as a starter set of test IDs. Teams should adapt expected results to the service's actual contracts.
 
-| ID | Nhóm | Kịch bản | Điều kiện PASS |
+| ID | Category | Scenario | PASS criteria |
 |---|---|---|---|
-| INT-001 | HTTP | HTTP/3 endpoint thành công | Status/body đúng và protocol đúng policy |
-| INT-002 | HTTP | Timeout upstream | Request kết thúc đúng deadline, không tạo đơn dở dang |
-| INT-003 | HTTP | Upstream 5xx | Error mapping đúng, retry có giới hạn |
-| INT-004 | Pattern | Mỗi subtype của OrderResult | Mapper trả đúng kết quả |
-| INT-005 | Pattern | Null hoặc subtype không hợp lệ | Lỗi theo null/error contract |
-| INT-006 | Concurrency | Một task con thất bại | Cancellation và lỗi theo policy |
-| INT-007 | Concurrency | Caller bị hủy | Không còn task ngoài scope |
-| INT-008 | Resource | HTTP body stream đọc xong | Stream đóng đúng một owner |
-| INT-009 | Resource | JDBC query lỗi giữa chừng | ResultSet, Statement, Connection được đóng |
-| INT-010 | Resource | Pool stress | Không tăng connection mượn tồn đọng |
-| INT-011 | Security | HPKE round-trip | Plaintext khôi phục chính xác |
-| INT-012 | Security | Sửa ciphertext/AAD | Giải mã thất bại |
-| INT-013 | Security | Replay envelope | Replay policy từ chối hoặc trả kết quả idempotent đúng hợp đồng |
-| INT-014 | Security | JAR signature | Strict verification và signer identity đạt policy |
-| INT-015 | Security | Secret scan | Không tìm thấy password/private key/token trong log/artifact |
-| INT-016 | JVM | AOT cache đúng target | AOTMode=on nạp thành công |
-| INT-017 | JVM | Cache sai target | Fail-fast trong staging hoặc fallback có log theo policy |
-| INT-018 | JVM | G1 workload | Throughput/pause đạt ngưỡng đã thống nhất |
-| INT-019 | Vector | Vector và scalar đối chiếu | Kết quả giống nhau trên dữ liệu test |
-| INT-020 | Compatibility | Compile production lane | Không dùng preview/incubator ngoài allowlist |
-| INT-021 | Compatibility | Dependency scan | Không phụ thuộc API đã bị loại bỏ như Applet API |
-| INT-022 | Compatibility | JDK matrix | Test pass trên mọi JDK target đã công bố |
-| INT-023 | Security/JDK 27 | TLS 1.3 post-quantum hybrid key exchange | Nhóm key_share thực tế đáp ứng policy |
+| INT-001 | HTTP | HTTP/3 endpoint succeeds | Status/body accurate and protocol matches policy |
+| INT-002 | HTTP | Upstream timeout | Request finishes by deadline without partial orders |
+| INT-003 | HTTP | Upstream 5xx | Accurate error mapping, bounded retries |
+| INT-004 | Pattern | Each `OrderResult` subtype | Mapper returns expected output |
+| INT-005 | Pattern | Null or invalid subtype | Errors conform to null/error contract |
+| INT-006 | Concurrency | One child task fails | Cancellation and error handling follow policy |
+| INT-007 | Concurrency | Caller cancelled | Zero tasks remain outside scope |
+| INT-008 | Resource | HTTP body stream read completes | Stream closed by single owner |
+| INT-009 | Resource | JDBC query fails mid-flight | `ResultSet`, `Statement`, and `Connection` closed |
+| INT-010 | Resource | Pool stress | No growth in leaked/borrowed connections |
+| INT-011 | Security | HPKE round-trip | Plaintext recovered accurately |
+| INT-012 | Security | Tamper ciphertext/AAD | Decryption fails |
+| INT-013 | Security | Replay envelope | Replay policy rejects or returns idempotent result per contract |
+| INT-014 | Security | JAR signature | Strict verification and signer identity meet policy |
+| INT-015 | Security | Secret scan | Zero passwords/private keys/tokens found in logs/artifacts |
+| INT-016 | JVM | Target-matched AOT cache | `AOTMode=on` loads successfully |
+| INT-017 | JVM | Mismatched cache | Fails fast in staging or falls back with logged warning per policy |
+| INT-018 | JVM | G1 workload | Throughput/pauses meet agreed thresholds |
+| INT-019 | Vector | Vector vs. scalar comparison | Identical results across test inputs |
+| INT-020 | Compatibility | Production lane compile | No preview/incubator usage outside allowlist |
+| INT-021 | Compatibility | Dependency scan | No dependence on removed APIs like the Applet API |
+| INT-022 | Compatibility | JDK matrix | Tests pass on all declared target JDKs |
+| INT-023 | Security/JDK 27 | TLS 1.3 post-quantum hybrid key exchange | Negotiated `key_share` group satisfies policy |
 
-## 13. Tiêu chí nghiệm thu
+## 13. Acceptance Criteria
 
-Một build chỉ được đánh dấu ACCEPTED khi đáp ứng tất cả điều kiện bắt buộc đã thống nhất:
+A build may be marked ACCEPTED only when all agreed mandatory conditions are met:
 
-- Tất cả test Blocker và Major trong stable production lane đều PASS.
-- Không có lỗi dữ liệu, lỗi giao dịch dở dang hoặc resource leak chưa xử lý.
-- Không có secret hoặc plaintext nhạy cảm trong log/artifact.
-- HTTP/TLS và chữ ký JAR đáp ứng trust policy.
-- HPKE test xác nhận ciphertext/AAD tamper bị từ chối và sender authentication được xử lý đúng yêu cầu.
-- AOT cache được kiểm tra trên đúng target và có log chứng minh trạng thái nạp.
-- Hiệu năng đạt ngưỡng đã định trước trên workload đại diện.
-- Preview/incubator được ghi nhận riêng, không bị hiểu nhầm là dependency ổn định.
-- Có bằng chứng rollback về application artifact và cache tương ứng.
-- Có owner và thời hạn cho mọi observation được chấp nhận.
+- All Blocker and Major tests in the stable production lane PASS.
+- Zero unresolved data corruption, partial transactions, or resource leaks.
+- Zero secrets or sensitive plaintexts in logs/artifacts.
+- HTTP/TLS and JAR signatures satisfy trust policies.
+- HPKE tests verify ciphertext/AAD tampering is rejected and sender authentication matches requirements.
+- AOT cache is validated on the exact target with logs proving load status.
+- Performance meets predefined thresholds on representative workloads.
+- Preview/incubator usage is documented separately and not mistaken for stable dependencies.
+- Rollback evidence exists for both the application artifact and matching cache.
+- Every accepted observation has an owner and due date.
 
-Nếu có Blocker, trạng thái là REJECTED. Nếu chỉ còn Major đã được phê duyệt ngoại lệ, trạng thái phải là CONDITIONAL ACCEPTANCE với owner, deadline, phạm vi ảnh hưởng và kế hoạch rollback. Không dùng PASS cho test chưa chạy; ghi NOT RUN và lý do.
+If any Blocker exists, the result is REJECTED. If only approved Major exceptions remain, the status must be CONDITIONAL ACCEPTANCE with owner, deadline, blast radius, and rollback plan. Never mark unrun tests as PASS; record NOT RUN with the reason.
 
-## 14. Mẫu báo cáo nghiệm thu
+## 14. Acceptance Report Template
 
-Dùng mẫu sau để lưu cùng build artifact hoặc hồ sơ phát hành. Không đưa password, private key, access token, dữ liệu cá nhân hoặc plaintext nhạy cảm vào báo cáo.
+Use the following template to archive alongside build artifacts or release records. Never place passwords, private keys, access tokens, personal data, or sensitive plaintexts inside the report.
 
 ~~~text
 ACCEPTANCE REPORT
@@ -534,13 +534,13 @@ RESOURCE
 
 SECURITY
 - TLS/certificate validation:
-- TLS key exchange group, nếu policy yêu cầu:
+- TLS key exchange group, if required by policy:
 - HPKE suite and tamper tests:
 - Sender authentication policy:
 - Replay policy:
 - JAR signature and signer identity:
 - Secret scan:
-- JFR command-line/environment/property redaction, nếu dùng JDK 27:
+- JFR command-line/environment/property redaction, if using JDK 27:
 - Security warnings:
 
 JVM / PERFORMANCE
@@ -579,67 +579,66 @@ APPROVED BY:
 DATE:
 ~~~
 
-Lưu report dưới dạng artifact của pipeline với build ID, không sửa đè báo cáo của build trước. Nếu cần đính kèm log, loại bỏ header Authorization, cookie, key material, password, token và payload nhạy cảm trước khi lưu.
+Store the report as a pipeline artifact keyed by build ID without overwriting prior builds' reports. When attaching logs, strip `Authorization` headers, cookies, key material, passwords, tokens, and sensitive payloads before archiving.
 
-## 15. Những lỗi thường gặp khi nghiệm thu
+## 15. Common Acceptance Mistakes
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Chỉ kiểm tra status 200 | Không xác minh schema, protocol hoặc side effect | Kiểm tra body, headers, version và trạng thái dữ liệu |
-| Gửi HTTP/3 preference rồi kết luận đã dùng HTTP/3 | Có thể fallback sang protocol khác | Kiểm tra HttpResponse.version() |
-| Dùng preview API trong stable build | Tăng rủi ro tương thích và vận hành | Tách preview lane và bật đúng flag |
-| Dùng Vector API nhưng không có scalar baseline | Không chứng minh kết quả đúng | So sánh vector/scalar trên nhiều biên dữ liệu |
-| Chỉ test concurrency khi mọi task thành công | Bỏ sót cancellation, timeout và task leak | Tiêm lỗi ở từng nhánh và kiểm tra scope cleanup |
-| Đóng HTTP client nhưng quên body stream | Response body vẫn giữ tài nguyên | Đóng stream bằng try-with-resources |
-| Mock JDBC rồi kết luận transaction rollback đúng | Mock không xác minh database transaction | Có integration test với database thật |
-| HPKE base mode bị xem là xác thực sender | Base mode không xác minh danh tính người gửi | Dùng auth/PSK mode hoặc chữ ký theo threat model |
-| Chỉ test HPKE round-trip | Không phát hiện tamper, sai AAD hoặc replay | Thêm negative và replay tests |
-| JAR verified nhưng không kiểm tra signer | Chữ ký hợp lệ không đồng nghĩa signer đáng tin | Đối chiếu fingerprint, chain và trust policy |
-| AOTMode=auto chạy thành công được xem là cache đã dùng | JVM có thể fallback khi cache không nạp | Kiểm tra staging bằng AOTMode=on và xem log |
-| Đặt threshold performance trong unit test | Dễ flaky theo tải và máy | Dùng benchmark/performance environment |
-| Báo cáo ghi PASS cho test chưa chạy | Mất độ tin cậy của nghiệm thu | Ghi NOT RUN và lý do |
-| Ghi secret vào report hoặc log | Tạo thêm bản sao của bí mật | Sanitization trước khi lưu bằng chứng |
-| Gắn test JDK 26 với JDK 27 mà không đổi flags | Preview/incubator API và JEP đã đổi | Tạo ma trận riêng cho từng JDK release |
+| Checking only status 200 | Fails to verify schema, protocol, or side effects | Inspect body, headers, version, and persisted state |
+| Sending HTTP/3 preference and assuming HTTP/3 was used | Client may fall back to another protocol | Check `HttpResponse.version()` |
+| Using preview APIs in a stable build | Increases compatibility and operational risk | Isolate a preview lane and enable exact flags |
+| Using Vector API with no scalar baseline | Cannot prove numerical correctness | Compare vector/scalar outputs across boundary inputs |
+| Testing concurrency only when every task succeeds | Misses cancellation, timeouts, and task leaks | Inject failures per branch and verify scope cleanup |
+| Closing HTTP client while forgetting the body stream | Response body continues holding resources | Close stream via try-with-resources |
+| Mocking JDBC and concluding rollback works | Mocks do not verify real database transactions | Run integration tests against a real database |
+| Treating HPKE base mode as sender authentication | Base mode does not verify sender identity | Use auth/PSK mode or signatures per threat model |
+| Testing only HPKE round-trip | Misses tampering, bad AAD, or replays | Add negative and replay tests |
+| JAR verified without checking the signer | Valid signature does not mean a trusted signer | Match fingerprint, chain, and trust policy |
+| Treating `AOTMode=auto` success as proof the cache loaded | JVM falls back silently if cache fails to load | Test staging with `AOTMode=on` and inspect logs |
+| Putting performance thresholds in unit tests | Easily flakes under machine load | Use dedicated benchmark/performance environments |
+| Marking unexecuted tests as PASS | Undermines acceptance credibility | Mark NOT RUN with justification |
+| Putting secrets into reports or logs | Creates extra copies of secrets | Sanitize before archiving evidence |
+| Carrying JDK 26 tests onto JDK 27 without updating flags | Preview/incubator APIs and JEPs changed | Maintain separate matrices per JDK release |
 
-## 16. Checklist cuối trước khi ký nghiệm thu
+## 16. Final Pre-Signoff Checklist
 
-- [ ] Ghi chính xác JDK vendor, full version string, OS và CPU architecture.
-- [ ] Xác định production lane chỉ dùng API ổn định.
-- [ ] Ghi riêng preview và incubator JEP cùng compiler/runtime flags.
-- [ ] HTTP contract kiểm tra status, schema, timeout, protocol và retry.
-- [ ] Pattern matching xử lý mọi subtype và null theo hợp đồng.
-- [ ] Concurrency test có failure, cancellation, timeout và kiểm tra task leak.
-- [ ] HTTP body, stream, JDBC resource và executor được đóng đúng owner.
-- [ ] Transaction không để lại dữ liệu dở dang khi lỗi.
-- [ ] HPKE có round-trip, tamper, wrong key, AAD và sender-auth tests.
-- [ ] TLS certificate và JAR signer được xác minh theo trust policy.
-- [ ] Không có password, token, private key hoặc plaintext nhạy cảm trong log/report.
-- [ ] AOT cache được ghép đúng application artifact và target.
-- [ ] AOTMode=on PASS ở staging; production fallback được theo dõi.
-- [ ] G1/AOT/Vector performance được đo bằng workload đại diện.
-- [ ] Không phụ thuộc Applet API đã bị loại bỏ hoặc API lỗi thời.
-- [ ] Tất cả Blocker/Major có quyết định rõ ràng.
-- [ ] Báo cáo có evidence, owner, approval và rollback plan.
-- [ ] Chỉ publish artifact sau khi kết quả nghiệm thu đạt policy.
+- [ ] Exact JDK vendor, full version string, OS, and CPU architecture recorded.
+- [ ] Production lane verified to use only stable APIs.
+- [ ] Preview and incubator JEPs plus compiler/runtime flags documented separately.
+- [ ] HTTP contract verifies status, schema, timeout, protocol, and retry.
+- [ ] Pattern matching handles all subtypes and `null` per contract.
+- [ ] Concurrency tests cover failure, cancellation, timeouts, and task-leak checks.
+- [ ] HTTP bodies, streams, JDBC resources, and executors are closed by their proper owners.
+- [ ] Transactions leave no partial data on error.
+- [ ] HPKE has round-trip, tamper, wrong-key, AAD, and sender-auth tests.
+- [ ] TLS certificates and JAR signers are verified against trust policies.
+- [ ] Zero passwords, tokens, private keys, or sensitive plaintexts in logs/reports.
+- [ ] AOT cache is matched to the exact application artifact and target.
+- [ ] `AOTMode=on` passes in staging; production fallback is monitored.
+- [ ] G1/AOT/Vector performance measured with representative workloads.
+- [ ] No dependence on the removed Applet API or obsolete APIs.
+- [ ] All Blockers/Majors have explicit dispositions.
+- [ ] Report includes evidence, owner, signoff, and rollback plan.
+- [ ] Publish artifacts only after acceptance meets policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): trạng thái các JEP trong JDK 26, gồm HTTP/3, Structured Concurrency, Vector API, primitive patterns, PEM, AOT và G1.
-- [Significant Changes in JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): thay đổi HTTP Client, HTTP/3 và các cải tiến runtime.
-- [Java SE 26 Preview API List](https://docs.oracle.com/en/java/javase/26/docs/api/preview-list.html): xác định chính xác API preview trong JDK 26.
-- [JEP 517 — HTTP/3 for the HTTP Client API](https://openjdk.org/jeps/517): hỗ trợ HTTP/3 trong Java HTTP Client.
-- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): trạng thái và mục tiêu API concurrency trong JDK 26.
-- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): trạng thái incubator và mô hình vector computation.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): giới hạn preview của primitive patterns.
-- [RFC 9180 — Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180): mô hình KEM, KDF, AEAD và các mode HPKE.
-- [Java SE 26 — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): tham số và suite cho HPKE trong JDK 26.
-- [Java SE 26 — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): API mã hóa, AAD và thao tác doFinal.
-- [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): cache object AOT và khả năng dùng với các garbage collector.
-- [JEP 522 — G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): thay đổi throughput của G1 trong JDK 26.
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): trạng thái JDK 27 hiện hành, preview/incubator tiếp tục và các thay đổi cần kiểm tra khi nâng cấp.
-- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): structured concurrency, Vector API, primitive patterns, PEM và hybrid key exchange cho TLS 1.3 trong JDK 27.
-- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): thay đổi default collector trong JDK 27.
-- [JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527): hybrid key exchange hậu lượng tử cho TLS 1.3 trong JDK 27.
-- [JEP 536 — JFR In-Process Data Redaction](https://openjdk.org/jeps/536): redaction dữ liệu nhạy cảm ngay trong tiến trình trước khi ghi JFR recording trên JDK 27.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng lỗi HTTP có cấu trúc.
-
+- [Oracle JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): status of JEPs in JDK 26, including HTTP/3, Structured Concurrency, Vector API, primitive patterns, PEM, AOT, and G1.
+- [Significant Changes in JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): HTTP Client, HTTP/3 changes, and runtime improvements.
+- [Java SE 26 Preview API List](https://docs.oracle.com/en/java/javase/26/docs/api/preview-list.html): exact inventory of preview APIs in JDK 26.
+- [JEP 517 — HTTP/3 for the HTTP Client API](https://openjdk.org/jeps/517): HTTP/3 support in the Java HTTP Client.
+- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): status and goals of the concurrency API in JDK 26.
+- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): incubator status and vector computation model.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): preview scope of primitive patterns.
+- [RFC 9180 — Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180): KEM, KDF, AEAD model, and HPKE modes.
+- [Java SE 26 — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): parameters and suites for HPKE in JDK 26.
+- [Java SE 26 — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): encryption API, AAD, and `doFinal` operations.
+- [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): AOT object caching and compatibility across garbage collectors.
+- [JEP 522 — G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): G1 throughput change in JDK 26.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): current JDK 27 status, continued preview/incubator features, and upgrade checks.
+- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): structured concurrency, Vector API, primitive patterns, PEM, and TLS 1.3 hybrid key exchange in JDK 27.
+- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): default collector change in JDK 27.
+- [JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527): post-quantum hybrid key exchange for TLS 1.3 in JDK 27.
+- [JEP 536 — JFR In-Process Data Redaction](https://openjdk.org/jeps/536): in-process redaction of sensitive data before writing JFR recordings in JDK 27.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured HTTP error format.

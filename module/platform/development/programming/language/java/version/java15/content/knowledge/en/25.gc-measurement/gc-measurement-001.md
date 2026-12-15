@@ -1,56 +1,56 @@
-# Xây dựng tải đại diện và mục tiêu p95, p99 khi đo lường GC trong Java 15+
+# Building Representative Workloads and p95, p99 Targets When Measuring GC in Java 15+
 
-## 1. Vì sao “GC pause thấp” chưa đủ để đánh giá một ứng dụng?
+## 1. Why Is "Low GC Pause" Not Enough to Evaluate an Application?
 
-Khi tối ưu JVM, một dashboard có thể cho thấy **GC stop-the-world pause tối đa chỉ vài mili giây**, trong khi người dùng vẫn gặp **p95 hoặc p99 request latency** cao. Đây không phải mâu thuẫn: hai phép đo mô tả **hai tập sự kiện khác nhau**.
+When tuning a JVM, a dashboard may show a **maximum stop-the-world GC pause of only a few milliseconds**, while users still experience high **p95 or p99 request latency**. This is not a contradiction: the two measurements describe **two different sets of events**.
 
-- **Request latency** đo khoảng thời gian một yêu cầu hoàn tất ở **ranh giới đã quy định**: từ client/edge/service ingress tới response completion.
-- **GC pause duration** đo thời gian JVM **tạm dừng các luồng ứng dụng** trong một pha stop-the-world.
-- **GC cycle duration** có thể bao gồm nhiều công việc diễn ra **concurrent** với ứng dụng; không được đồng nhất toàn bộ cycle với pause.
-- **p95/p99** là các vị trí trong **phân phối mẫu** (request hoặc GC pause events); không phải giá trị tối đa hay deadline cứng.
+- **Request latency** measures how long a request takes to complete at a **defined boundary**: from client/edge/service ingress to response completion.
+- **GC pause duration** measures how long the JVM **pauses application threads** during a stop-the-world phase.
+- **GC cycle duration** can include substantial work that runs **concurrently** with the application; the entire cycle must not be equated with a pause.
+- **p95/p99** are positions in a **sample distribution** (of requests or GC pause events); they are not maximum values or hard deadlines.
 
-**Tải đại diện (representative workload)** là một mô hình tải phản ánh tương đối trung thực loại request, kích thước payload, số lượng người dùng đồng thời, tần suất cấp phát object, tỷ lệ object sống lâu, cache/DB/RPC, burst và sự bão hòa tài nguyên của hệ thống thực.
+A **representative workload** is a load model that faithfully reflects request types, payload sizes, concurrent user count, object allocation rate, long-lived object ratio, cache/DB/RPC behavior, bursts, and resource saturation of the real system.
 
-**Mục tiêu p95/p99** của một dịch vụ phải bám vào nhu cầu người dùng và **service-level objectives (SLOs)**, ví dụ **95% request ≤50 ms** và **99% request ≤100 ms** trong một cửa sổ đã định nghĩa. Các ngưỡng 50 và 100 ms ở bài này **chỉ là ví dụ**, không phải thông số mặc định do Java, G1, ZGC hoặc Shenandoah bảo đảm.
+A service's **p95/p99 targets** must be grounded in user needs and **service-level objectives (SLOs)**, for example **95% of requests ≤50 ms** and **99% of requests ≤100 ms** within a defined window. The 50 and 100 ms thresholds in this article are **only examples**, not default numbers guaranteed by Java, G1, ZGC, or Shenandoah.
 
-**Phạm vi phiên bản:** các cách đo như `System.nanoTime()`, Unified Logging `-Xlog`, Java Flight Recorder và histogram/SLO vẫn phù hợp từ Java 15 đến **JDK hiện hành**. Tránh sử dụng các cờ GC logging hoặc collector mode đã lỗi thời.
+**Version scope:** measurement methods such as `System.nanoTime()`, Unified Logging `-Xlog`, Java Flight Recorder, and histograms/SLOs remain applicable from Java 15 through the **current JDK**. Avoid using obsolete GC logging flags or collector modes.
 
-## 2. Xác định ranh giới SLI trước khi chọn benchmark
+## 2. Define SLI Boundaries Before Choosing a Benchmark
 
-Một giao dịch HTTP điển hình:
+A typical HTTP transaction:
 
 ~~~text
 Client ─► Load Balancer ─► Queue ─► Java handler ─► DB / RPC
    ▲                                             │
    └────────── Response ◄──── Serialization ◄─────┘
 
-Có thể chậm do:
+Can be slow due to:
 network, proxy, queue wait, CPU, lock, memory pressure,
 GC pause, allocation stall, database, retry, timeout...
 ~~~
 
-Nếu chỉ đo tại đầu/cuối handler Java, ta có thể **bỏ sót hàng đợi tại proxy hoặc executor trước handler**. Nếu SLO đo thời gian client nhìn thấy, cần tính cả những khoảng liên quan ở phía client/edge/network.
+If you only measure at the entry/exit of the Java handler, you can **miss queueing at the proxy or executor before the handler**. If the SLO measures client-visible latency, you must account for the relevant intervals on the client/edge/network side.
 
-| SLI hoặc metric | Ranh giới đo | Vì sao cần? |
+| SLI or metric | Measurement boundary | Why is it needed? |
 | --- | --- | --- |
-| `client_round_trip_ms` | Client gửi tới nhận kết quả | Gần trải nghiệm người dùng |
-| `edge_request_ms` | Edge nhận tới trả response | Có thể chứa proxy/queue |
-| `service_request_ms` | Ingress service tới completion | Hữu ích cho service SLO |
-| `worker_queue_wait_ms` | Được nhận vào queue tới được xử lý | Nhận diện saturation |
-| `downstream_call_ms` | Gọi DB/RPC tới hoàn tất | Tách phụ thuộc |
-| `gc_stw_pause_ms` | Bắt đầu tới kết thúc một GC pause | Chỉ số JVM, **khác request** |
-| `gc_cycle_ms` | Chu kỳ GC, gồm concurrent work | Không coi là tổng STW |
+| `client_round_trip_ms` | Client send to result received | Close to user experience |
+| `edge_request_ms` | Edge receive to response returned | May include proxy/queue |
+| `service_request_ms` | Service ingress to completion | Useful for service SLO |
+| `worker_queue_wait_ms` | Enqueued to processing started | Identifies saturation |
+| `downstream_call_ms` | DB/RPC call to completion | Isolates dependencies |
+| `gc_stw_pause_ms` | Start to end of a GC pause | JVM metric, **distinct from requests** |
+| `gc_cycle_ms` | GC cycle, including concurrent work | Do not treat as total STW |
 
-**Không được cộng thêm một GC pause vào các span request nếu các span ấy đã bao gồm thời gian bị dừng**: sẽ đếm trùng. Với các RPC song song, tổng duration của mọi span có thể lớn hơn thời gian end-to-end thực tế vì chúng chồng lấp.
+**Do not add a GC pause on top of request spans if those spans already include the paused time**: that double-counts. For parallel RPCs, the sum of all span durations can exceed the actual end-to-end duration because they overlap.
 
-Khi định nghĩa SLI, phải nêu: **điểm bắt đầu/kết thúc, loại request, trạng thái request nào được tính, cách xử lý lỗi/timeout, đơn vị và cửa sổ đo**. Đây là điều kiện để so các bản GC/JDK công bằng.
+When defining an SLI, you must specify: **start/end points, request types, which request statuses are included, how errors/timeouts are handled, units, and the measurement window**. This is a prerequisite for comparing GC/JDK builds fairly.
 
-## 3. p95, p99 và ngân sách của những request chậm
+## 3. p95, p99, and the Budget for Slow Requests
 
-Với `N` giá trị latency được sắp xếp tăng dần, quy tắc **nearest-rank** đơn giản định nghĩa vị trí của percentile `p` là `ceil(p × N)`, chỉ số từ 1:
+For `N` latency values sorted in ascending order, the simple **nearest-rank** rule defines the position of percentile `p` as `ceil(p × N)`, 1-based index:
 
 ~~~text
-N = 1000 request đã sắp xếp:
+N = 1000 sorted requests:
 p50 = x[500]
 p95 = x[950]
 p99 = x[990]
@@ -58,129 +58,129 @@ p99.9 = x[999]
 max = x[1000]
 ~~~
 
-Nhiều hệ thống observability dùng histogram và **nội suy quantile**, nên giá trị ước lượng có thể khác một phép nearest-rank trên dữ liệu raw. Không coi chênh lệch nhỏ là lỗi nếu phương pháp và bucket khác nhau.
+Many observability systems use histograms and **quantile interpolation**, so estimated values may differ from a nearest-rank calculation on raw data. Do not treat small discrepancies as errors when methods and buckets differ.
 
-### Hai SLO minh họa
+### Two Illustrative SLOs
 
-| Mục tiêu | Trong 1.000 request phải có tối thiểu | Được vượt ngưỡng tối đa |
+| Objective | Out of 1,000 requests, at least | Allowed to exceed threshold at most |
 | --- | ---: | ---: |
-| **95% hoàn tất ≤50 ms** | 950 | 50 request >50 ms |
-| **99% hoàn tất ≤100 ms** | 990 | 10 request >100 ms |
+| **95% complete ≤50 ms** | 950 | 50 requests >50 ms |
+| **99% complete ≤100 ms** | 990 | 10 requests >100 ms |
 
-Cùng một request 250 ms **vượt cả hai ngưỡng**. **Không cộng ngân sách 50 + 10 để tuyên bố có thể có 60 request chậm độc lập**. Nếu có availability SLO, error-budget cho availability là một định nghĩa khác; không tùy tiện bỏ request lỗi/timeout ra khỏi latency denominator.
+The same 250 ms request **exceeds both thresholds**. **Do not add the budgets 50 + 10 to claim there can be 60 independent slow requests.** If there is an availability SLO, the error budget for availability is a separate definition; do not arbitrarily exclude failed/timed-out requests from the latency denominator.
 
-**Không chọn SLO chỉ bằng cách sao chép p99 hiện tại.** Cần tham khảo kỳ vọng người dùng, độ nhạy của workflow, trải nghiệm ở phía client, mức tác động business và khả năng cung cấp dịch vụ. Ví dụ việc tạo báo cáo lớn có thể có SLO khác API đọc tương tác.
+**Do not choose an SLO merely by copying the current p99.** You need to consult user expectations, workflow sensitivity, client-side experience, business impact, and service capacity. For example, generating a large report may have a different SLO than an interactive read API.
 
-### Ngưỡng percentile không phải max
+### Percentile Thresholds Are Not Max
 
-Giả sử p99 request = 60 ms, vẫn có thể tồn tại request mất 500 ms; chúng nằm ở phần 1% chậm nhất hoặc ở giá trị `max`. Bởi vậy nên quan sát **p50/p95/p99**, max, request count, lỗi, timeout và tần suất các outlier; không chỉ một con số percentile.
+Suppose request p99 = 60 ms; there can still be requests taking 500 ms—they fall into the slowest 1% or at `max`. Therefore, you should observe **p50/p95/p99**, max, request count, errors, timeouts, and outlier frequency, not just a single percentile number.
 
-**Cỡ mẫu quan trọng:** p99.9 trên 50 request rất thiếu độ phân giải. Mỗi dashboard phải thể hiện số mẫu và time window. Một p99 tính từ vài request trong một phút không đáng được đối xử như một chỉ số tail có ý nghĩa thống kê cao.
+**Sample size matters:** p99.9 over 50 requests lacks resolution. Every dashboard must display the sample count and time window. A p99 computed from a handful of requests in one minute does not deserve to be treated as a statistically meaningful tail metric.
 
-## 4. Xây request mix đại diện từ thông tin production
+## 4. Build a Representative Request Mix from Production Data
 
-Trước khi đo, thu dữ liệu đã được phép từ metrics/logs/traces:
+Before measuring, collect authorized data from metrics/logs/traces:
 
-| Thuộc tính | Cách lấy hoặc mô phỏng có cơ sở | Rủi ro nếu bỏ qua |
+| Attribute | How to obtain or model soundly | Risk if omitted |
 | --- | --- | --- |
-| **Request types** | Tỷ lệ read/write/search/export/heavy | Benchmark toàn fast path |
-| **Payload size** | Phân phối p50/p95/p99 của input/output bytes | Không đo trường hợp payload lớn |
-| **Arrival rate** | RPS trung bình/đỉnh, giờ cao điểm, burst | Không thấy hàng đợi và saturation |
-| **Concurrency** | Active requests, worker count, connection pools | Nhầm tải thấp với tải thật |
-| **Cache hit ratio** | Cache hit/miss và kích thước dữ liệu | Ảo tưởng về CPU/DB latency |
-| **Downstream** | DB/RPC latency, retry/timeout, connection pool | Đổ lỗi sai cho GC |
-| **Allocation rate** | Bytes/request, bytes/second, object churn | GC hoạt động không giống production |
-| **Live set / object age** | Heap occupancy, cache/session retention | Không phát hiện áp lực old generation |
-| **CPU/memory limits** | CPU quota, heap size, container RSS, cores | Collector có trade-off khác trên host khác |
-| **Failures** | Error rate, timeout, cancel, reject | Tail đẹp giả khi request lỗi bị bỏ |
-| **User populations** | Tier/endpoint/tenant group có số lượng đủ | Gộp che những route quan trọng |
+| **Request types** | Read/write/search/export/heavy ratio | Benchmarking only the fast path |
+| **Payload size** | p50/p95/p99 distribution of input/output bytes | Missing large-payload cases |
+| **Arrival rate** | Average/peak RPS, peak hours, bursts | Missing queueing and saturation |
+| **Concurrency** | Active requests, worker count, connection pools | Confusing low load with real load |
+| **Cache hit ratio** | Cache hit/miss and data size | Illusion about CPU/DB latency |
+| **Downstream** | DB/RPC latency, retry/timeout, connection pool | Blaming GC wrongly |
+| **Allocation rate** | Bytes/request, bytes/second, object churn | GC behaves differently from production |
+| **Live set / object age** | Heap occupancy, cache/session retention | Missing old-generation pressure |
+| **CPU/memory limits** | CPU quota, heap size, container RSS, cores | Collector trade-offs differ on other hosts |
+| **Failures** | Error rate, timeout, cancel, reject | Artificially clean tail when errors are dropped |
+| **User populations** | Tier/endpoint/tenant groups with sufficient counts | Aggregation hides critical routes |
 
-**Ví dụ request mix để học** (không phải tỷ lệ từ một ứng dụng có thật): 80% read, 15% write, 4% heavy, 0,9% slow dependency và 0,1% outlier. Mix phải được thay bằng dữ liệu thực tế trước khi dùng làm kết luận production.
+**Example request mix for learning** (not ratios from a real application): 80% read, 15% write, 4% heavy, 0.9% slow dependency, and 0.1% outlier. The mix must be replaced with real data before drawing production conclusions.
 
-Không nên chỉ chạy `new byte[1024]` liên tục rồi gọi đó là bài test representative: tỷ lệ object sống lâu, tham chiếu, allocation rate và hoạt động ngoại vi có thể hoàn toàn khác ứng dụng.
+You should not just run `new byte[1024]` continuously and call it a representative test: the long-lived object ratio, reference graph, allocation rate, and external activity can be completely different from the application.
 
-### Phải có nhiều phân bố, không chỉ giá trị trung bình
+### Include Full Distributions, Not Just Averages
 
-Nếu 99% payload dài 1 KiB, 1% dài 5 MiB, benchmark chỉ dùng “payload trung bình” có thể **không kích hoạt đường xử lý những payload lớn**. Tương tự với DB latency, allocation rate và batch size.
+If 99% of payloads are 1 KiB and 1% are 5 MiB, a benchmark using only the "average payload" may **never trigger the code path for large payloads**. The same applies to DB latency, allocation rate, and batch size.
 
-Nên giữ đủ **đường đi hiếm nhưng có tác động**, ví dụ endpoint thanh toán, export hoặc request có cache miss. Tuy nhiên, đừng cho workload dồn quá nhiều vào các tình huống cực hiếm nếu production không có tỷ lệ đó; điều ấy khiến kết quả không đại diện.
+You should preserve enough **rare but impactful paths**, such as checkout endpoints, exports, or cache-miss requests. However, do not skew the workload toward extreme edge cases if production does not exhibit that ratio; doing so makes the results unrepresentative.
 
-## 5. Các phase kiểm thử cần có
+## 5. Required Test Phases
 
-Một benchmark có ý nghĩa thường tách:
+A meaningful benchmark typically separates:
 
-1. **Startup/warm-up:** JVM class loading, JIT compilation, cache/connection pools, live set bắt đầu hình thành.
-2. **Steady-state:** tốc độ đến và request mix bình thường; quan sát GC cycle, allocation rate và latency khi các chỉ số ổn định.
-3. **Expected peak:** lưu lượng cao dự kiến theo traffic profile.
-4. **Burst/spike:** tải tăng nhanh, dùng để kiểm tra queue backlog, backpressure và p99.
-5. **Soak:** chạy đủ lâu để phát hiện live-set growth, memory leak, promotion, fragmentation và GC pressure.
-6. **Recovery:** sau spike giảm tải, quan sát queue, GC CPU, latency và error rate có trở lại bình thường không.
-7. **Dependency degradation** (trong môi trường được phép): mô phỏng DB/RPC chậm hoặc timeout để xem failure mode có làm queue tăng không.
+1. **Startup/warm-up:** JVM class loading, JIT compilation, cache/connection pools, and live set beginning to form.
+2. **Steady-state:** normal arrival rate and request mix; observe GC cycles, allocation rate, and latency once metrics stabilize.
+3. **Expected peak:** expected high traffic according to the traffic profile.
+4. **Burst/spike:** rapid load increase used to inspect queue backlog, backpressure, and p99.
+5. **Soak:** run long enough to detect live-set growth, memory leaks, promotion, fragmentation, and GC pressure.
+6. **Recovery:** after the spike subsides, observe whether queues, GC CPU, latency, and error rates return to normal.
+7. **Dependency degradation** (in an authorized environment): simulate slow DB/RPC or timeouts to see whether failure modes cause queue growth.
 
-**Không có thời gian warm-up/soak cố định cho mọi ứng dụng.** Phải xác nhận metric đã ổn định, GC thật sự xảy ra đủ số lần, caches đã gần mức sử dụng dự kiến và thời lượng đã đủ để thu mẫu p99 đáng tin.
+**There is no fixed warm-up/soak duration for every application.** You must verify that metrics have stabilized, enough GC events have actually occurred, caches are near expected utilization, and the duration is sufficient to collect reliable p99 samples.
 
-Nếu SLO bao gồm request cold-start, đo startup **riêng** thay vì che đi bằng cách loại warm-up vô điều kiện; nếu SLO là steady-state, có thể tách dữ liệu warm-up khỏi giai đoạn đánh giá chính, nhưng vẫn phải báo nó.
+If the SLO includes cold-start requests, measure startup **separately** rather than hiding it by unconditionally discarding warm-up; if the SLO is steady-state, you can separate warm-up data from the main evaluation phase, but you must still report it.
 
-## 6. Open-loop, closed-loop và hiện tượng coordinated omission
+## 6. Open-Loop, Closed-Loop, and Coordinated Omission
 
-### Closed-loop
+### Closed-Loop
 
 ~~~text
-gửi request A → đợi A xong → gửi request B → đợi B xong → ...
+send request A → wait for A to finish → send request B → wait for B to finish → ...
 ~~~
 
-Khi server chậm, generator cũng gửi ít request hơn. Vì thế nó có thể **che đi thời gian những request đáng lẽ đến lúc server đang nghẽn**. Đây là một hình thức thường gặp của **coordinated omission**.
+When the server slows down, the generator also sends fewer requests. As a result, it can **hide the delay of requests that would have arrived while the server was stalled**. This is a common form of **coordinated omission**.
 
-### Open-loop
+### Open-Loop
 
 ~~~text
-arrival schedule độc lập với thời gian hoàn tất
+arrival schedule independent of completion time
   t0      t1      t2      t3      t4
   request request request request request
-  (một request chưa xong không tự trì hoãn arrival tiếp theo)
+  (an unfinished request does not delay the next arrival)
 ~~~
 
-Open-loop thường thích hợp để đo hệ thống có nhiều nguồn gửi request độc lập, nhưng phải kiểm soát **max in-flight requests**, queue và rejected work để không phá hủy môi trường thử. Không phải mọi ứng dụng đều bắt buộc dùng fixed interval; có thể dùng arrival distribution thực tế/Poisson/burst đã thu.
+Open-loop is generally appropriate for measuring systems with many independent request sources, but you must control **max in-flight requests**, queues, and rejected work so you do not overwhelm the test environment. Not every application requires a fixed interval; you can use a real/Poisson/burst arrival distribution collected from production.
 
-**Phải báo đủ:**
+**You must report all of the following:**
 
-- `offered RPS`: số request được định đưa vào service mỗi giây.
-- `completed RPS`: số request hoàn tất mỗi giây.
-- `in-flight / queue depth` và thời gian chờ.
+- `offered RPS`: number of requests intended to be sent to the service per second.
+- `completed RPS`: number of requests completed per second.
+- `in-flight / queue depth` and wait time.
 - `rejected / dropped / timeout / cancelled`.
-- `scheduled arrival vs actual submission` để phát hiện chính generator bị chậm.
+- `scheduled arrival vs actual submission` to detect if the generator itself is lagging.
 
-Nếu offered RPS tăng nhưng completed RPS giữ nguyên, queue tăng và p99 xấu, đừng chỉ nhìn throughput hoàn tất rồi nói server ổn. Tài nguyên giới hạn hoặc một pause ngắn đúng lúc gần bão hòa có thể tạo hậu quả queue kéo dài.
+If offered RPS rises while completed RPS stays flat, queues grow, and p99 degrades, do not look only at completed throughput and say the server is fine. Resource limits or a brief pause near saturation can cause prolonged queue consequences.
 
-Một ý tưởng scheduler (pseudocode, **không phải load generator hoàn chỉnh**):
+A scheduler idea (pseudocode, **not a complete load generator**):
 
 ~~~text
 nextArrival = monotonicNow()
-for mỗi yêu cầu dự kiến:
+for each planned request:
     nextArrival += plannedInterArrival
-    đợi đến nextArrival nếu chưa tới
-    nếu đạt giới hạn in-flight: ghi nhận rejection rõ ràng
-    ngược lại: submit không đợi request trước hoàn thành
+    wait until nextArrival if not reached yet
+    if in-flight limit reached: record rejection explicitly
+    else: submit without waiting for previous request to complete
     record scheduledTime, sendTime, completionTime, status
 ~~~
 
-Nguyên tắc là **không âm thầm bỏ các arrival bị trễ**, và không cho bộ sinh tải trở thành bottleneck. Không nên mặc định kết quả của closed-loop phản ánh latency dưới một arrival rate cố định.
+The principle is **never silently drop delayed arrivals**, and do not let the load generator become the bottleneck. Do not assume closed-loop results reflect latency under a fixed arrival rate.
 
-## 7. SLO phải được phân nhóm theo đường đi nghiệp vụ
+## 7. Group SLOs by Business Path
 
-Nếu API đọc cache trả 10 ms nhưng export báo cáo hợp lệ cần vài giây, histogram chung có thể vô nghĩa đối với cả hai nhóm.
+If a cached read API returns in 10 ms while a valid report export takes several seconds, a combined histogram can be meaningless for both groups.
 
-Nên nhóm các operation với kỳ vọng tương đồng:
+You should group operations with similar expectations:
 
 - Interactive read/search.
-- Writes hoặc giao dịch có yêu cầu durability.
-- Streaming/batch/export với SLO riêng.
-- Những endpoint có kích thước payload hoặc dependency khác biệt đáng kể.
-- Customer tier hoặc khu vực nếu cần và đủ số mẫu.
+- Writes or transactions with durability requirements.
+- Streaming/batch/export with separate SLOs.
+- Endpoints with significantly different payload sizes or dependencies.
+- Customer tier or region if needed and sample size is sufficient.
 
-**Không đặt label raw user ID, request ID, session ID hay URL đầy đủ** trên histogram, vì cardinality cao và có thể làm lộ thông tin. Dùng route template/operation class và label set có kiểm soát.
+**Do not put raw user ID, request ID, session ID, or full URL labels** on histograms, as this creates high cardinality and can leak sensitive information. Use route templates/operation classes and a controlled label set.
 
-Ví dụ SLO:
+Example SLO:
 
 ~~~text
 SLI: service ingress → response completion
@@ -188,51 +188,51 @@ Population: interactive API requests
 SLO window: rolling 28 days
 Objective A: ≥95% requests ≤50 ms
 Objective B: ≥99% requests ≤100 ms
-Failures/timeouts: được tính theo quy ước SLI, không tự loại
-Other route classes: có SLO riêng nếu nhu cầu khác
+Failures/timeouts: counted per SLI convention, not auto-excluded
+Other route classes: separate SLOs if requirements differ
 ~~~
 
-Thời gian rolling 28 ngày cũng chỉ là ví dụ. Dashboard 5 phút giúp điều tra spike, **không đồng nghĩa** một bucket p99 5 phút luôn quyết định kết quả SLO 28 ngày.
+The rolling 28-day window is also only an example. A 5-minute dashboard helps investigate spikes, which **does not mean** a single 5-minute p99 bucket determines the 28-day SLO result.
 
-## 8. Phân biệt p95/p99 request với p95/p99 GC pause
+## 8. Distinguish Request p95/p99 from GC Pause p95/p99
 
-| Phân phối | Mỗi mẫu là gì? | Cách thu |
+| Distribution | What is each sample? | How it is collected |
 | --- | --- | --- |
-| `request_latency_ms` | Một request, theo boundary SLO | Application/edge histogram/tracing |
-| `gc_stw_pause_ms` | Một GC stop-the-world pause event | JVM GC log / JFR `jdk.GCPhasePause` |
-| `gc_cycle_duration_ms` | Một toàn chu kỳ GC (có thể concurrent) | GC logs/JFR |
-| `queue_wait_ms` | Một request chờ queue | Worker/executor/ingress instrumentation |
+| `request_latency_ms` | One request, per SLO boundary | Application/edge histogram/tracing |
+| `gc_stw_pause_ms` | One GC stop-the-world pause event | JVM GC log / JFR `jdk.GCPhasePause` |
+| `gc_cycle_duration_ms` | One full GC cycle (may be concurrent) | GC logs/JFR |
+| `queue_wait_ms` | One request waiting in queue | Worker/executor/ingress instrumentation |
 
-Giả sử GC có 100 pauses với 90 event dài 2 ms, 9 event dài 6 ms và 1 event dài 12 ms. Khi đó **GC pause p95 = 6 ms, p99 = 6 ms, max = 12 ms** theo nearest-rank.
+Suppose GC has 100 pauses with 90 events of 2 ms, 9 events of 6 ms, and 1 event of 12 ms. Then **GC pause p95 = 6 ms, p99 = 6 ms, max = 12 ms** by nearest-rank.
 
-Điều này **không nói** request p95 hoặc p99 bằng những giá trị đó. Một request có thể mất 140 ms do DB ngay cả khi JVM chỉ pause 6 ms. Nếu JVM đang bão hòa, một pause ngắn có thể góp phần tạo backlog kéo dài **hơn pause**.
+This **does not say** request p95 or p99 equals those numbers. A request can take 140 ms due to the DB even when the JVM only pauses for 6 ms. If the JVM is saturated, a short pause can contribute to a backlog that lasts **longer than the pause**.
 
-**Không suy quan hệ nhân quả chỉ từ việc hai đồ thị tăng cùng lúc.** Cần timeline GC, request traces, queue depth, CPU, allocation stalls, cùng instance/pod và cửa sổ tương ứng.
+**Do not infer causation merely because two graphs rise at the same time.** You need GC timelines, request traces, queue depth, CPU, and allocation stalls from the same instance/pod and matching window.
 
-### `-XX:MaxGCPauseMillis` không phải request SLO
+### `-XX:MaxGCPauseMillis` Is Not a Request SLO
 
-Với G1:
+With G1:
 
 ~~~bash
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=100 -jar app.jar
 ~~~
 
-`MaxGCPauseMillis` là **mục tiêu mềm của GC ergonomics**, không phải bảo đảm cứng mọi pause ≤100 ms, cũng không phải ngưỡng cho `request p99`. Những con số chính phải được **đo** từ ứng dụng và JVM.
+`MaxGCPauseMillis` is a **soft GC ergonomics goal**, not a hard guarantee that every pause is ≤100 ms, nor is it a threshold for `request p99`. The actual numbers must be **measured** from the application and JVM.
 
-## 9. Chuẩn bị môi trường so sánh collector
+## 9. Prepare the Environment to Compare Collectors
 
-Trước khi kết luận G1, ZGC hoặc Shenandoah tốt hơn:
+Before concluding that G1, ZGC, or Shenandoah is better:
 
-1. Ghi `java -version`, vendor/build, OS, CPU architecture và container/cgroup.
-2. Cố định request mix, payloads, offered load, cache state và downstream behavior.
-3. Giữ tương đương heap `-Xms/-Xmx`, CPU quota và memory limit nếu chỉ thay collector.
-4. Thu số liệu GC STW pauses, GC CPU/cycles, allocation rate, live set, stalls và OOM.
-5. Có warm-up đủ, nhiều lần chạy/forks khi phù hợp, và thống kê độ biến thiên.
-6. Kiểm tra offered/completed RPS, queue, error/timeout để tránh cải thiện latency nhờ **drop request**.
-7. Không đổi cùng lúc JDK + collector + heap + thread pool + SQL index rồi khẳng định collector là nguyên nhân.
-8. So các trường hợp steady, peak, burst, soak; không chỉ thử một tải nhẹ.
+1. Record `java -version`, vendor/build, OS, CPU architecture, and container/cgroup.
+2. Fix request mix, payloads, offered load, cache state, and downstream behavior.
+3. Keep heap `-Xms/-Xmx`, CPU quota, and memory limits equivalent when changing only the collector.
+4. Collect GC STW pauses, GC CPU/cycles, allocation rate, live set, stalls, and OOMs.
+5. Ensure sufficient warm-up, multiple runs/forks where appropriate, and report variance.
+6. Check offered/completed RPS, queues, and errors/timeouts to avoid latency improvements caused by **dropping requests**.
+7. Do not change JDK + collector + heap + thread pool + SQL index at the same time and claim the collector caused the difference.
+8. Compare across steady, peak, burst, and soak scenarios; do not test only a light load.
 
-Các lệnh chọn collector minh họa (chỉ dùng **một** cấu hình cho mỗi lần chạy, thay `app.jar` bằng ứng dụng thật):
+Illustrative collector selection commands (use only **one** configuration per run; replace `app.jar` with the real application):
 
 ~~~bash
 java -XX:+UseG1GC -Xms2g -Xmx2g -jar app.jar
@@ -240,60 +240,60 @@ java -XX:+UseZGC -Xms2g -Xmx2g -jar app.jar
 java -XX:+UseShenandoahGC -Xms2g -Xmx2g -jar app.jar
 ~~~
 
-**2 GiB chỉ là giả định mẫu**, không phải heap size phù hợp mọi ứng dụng. Shenandoah có sẵn tùy build/vendor. Với JDK 24+, chế độ non-generational ZGC đã bị loại bỏ (JEP 490); tránh sao chép các cờ `ZGenerational` lỗi thời. Cần kiểm tra tài liệu runtime trước khi dùng collector/mode hiện đại.
+**2 GiB is only an example assumption**, not a heap size suitable for every application. Shenandoah availability depends on the build/vendor. On JDK 24+, non-generational ZGC mode has been removed (JEP 490); avoid copying obsolete `ZGenerational` flags. Check runtime documentation before using modern collectors/modes.
 
-**Đánh đổi:** collector ít STW có thể dùng thêm CPU hoặc headroom và ảnh hưởng throughput. Đánh giá hiệu quả bằng **request SLO + errors + throughput + tài nguyên**, không chỉ max pause.
+**Trade-off:** a low-STW collector may use extra CPU or headroom and affect throughput. Evaluate effectiveness using **request SLO + errors + throughput + resources**, not just max pause.
 
-## 10. Thu GC pause bằng Unified JVM Logging
+## 10. Collect GC Pauses Using Unified JVM Logging
 
-Đối với JDK hiện hành, dùng Unified Logging:
+For current JDKs, use Unified Logging:
 
 ~~~bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Trong đó `gc*` ghi nhóm log GC, `safepoint` giúp tách một số dừng do safepoint, `time` và `uptime` cho mốc thời gian phục vụ correlation.
+Here `gc*` logs the GC tag group, `safepoint` helps isolate safepoint-induced pauses, and `time` and `uptime` provide timestamps for correlation.
 
-**Đọc log đúng cách:**
+**Reading the logs properly:**
 
-- Các dòng GC dạng **`Pause ... ms`** mô tả dừng STW theo collector.
-- Các dòng **`Concurrent ...`** không có nghĩa JVM dừng ứng dụng trong toàn bộ giai đoạn.
-- `GC cycle duration`, tổng pause time và max pause time là những đại lượng khác nhau.
-- Allocation failure, heap pressure, GC concurrent CPU và safepoints có thể giúp giải thích tail.
-- Cần gắn log với đúng **service instance/pod/PID**; không so GC log một JVM với request p99 của cả cluster rồi quy nguyên nhân.
+- GC lines formatted as **`Pause ... ms`** describe collector STW pauses.
+- **`Concurrent ...`** lines do not mean the JVM paused the application for the entire phase.
+- `GC cycle duration`, total pause time, and max pause time are different quantities.
+- Allocation failures, heap pressure, concurrent GC CPU, and safepoints can help explain tail latency.
+- Correlate logs to the exact **service instance/pod/PID**; do not compare one JVM's GC log against cluster-wide request p99 and attribute causation.
 
-Đừng đề xuất các flag GC logging kiểu cũ `-Xloggc` hoặc `-XX:+PrintGCDetails` cho JDK hiện đại; cơ chế hiện hành là `-Xlog`. Ở production phải chọn log level, file rotation và retention phù hợp; `gc*` có thể tạo nhiều dữ liệu.
+Do not recommend legacy GC logging flags such as `-Xloggc` or `-XX:+PrintGCDetails` for modern JDKs; the current mechanism is `-Xlog`. In production, choose appropriate log levels, file rotation, and retention; `gc*` can produce large volumes of data.
 
-**Không gọi `System.gc()` trong load test chính để “bắt buộc có GC”.** Explicit GC là một request với JVM, hành vi thay đổi theo collector và flags; nó có thể tạo pattern phi thực tế. Muốn GC xảy ra đại diện, dùng **allocation rate, object lifetime, live set và duration** giống workload thực.
+**Do not call `System.gc()` in main load tests to "force GC".** Explicit GC is a request to the JVM whose behavior varies by collector and flags; it can create unrealistic patterns. To trigger representative GC, use **allocation rate, object lifetime, live set, and duration** matching the real workload.
 
-## 11. Java Flight Recorder (JFR) và đối chiếu thời điểm
+## 11. Java Flight Recorder (JFR) and Timestamp Correlation
 
-Ví dụ ghi JFR:
+Example JFR recording:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=load-test.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Sau khi file tồn tại:
+Once the file exists:
 
 ~~~bash
 jfr print --events jdk.GCPhasePause load-test.jfr
 ~~~
 
-Các `jdk.GCPhasePause` events cung cấp thông tin như `startTime`, `duration`, `gcId` và tên phase khi được ghi. Theo tài liệu Oracle, phải xem đúng **pause duration/tổng pause time**, không đồng nhất với toàn bộ GC cycle concurrent.
+`jdk.GCPhasePause` events provide information such as `startTime`, `duration`, `gcId`, and phase name when recorded. Per Oracle documentation, inspect **pause duration / sum of pauses** properly, without equating them to the entire concurrent GC cycle.
 
-JFR còn có thể hỗ trợ xem CPU, threads, allocation và những sự kiện runtime khác tùy cấu hình. **Nó không tự biết request nghiệp vụ nào bị chậm** nếu hệ thống không instrument request/trace; cần kết hợp tracing với GC timeline.
+JFR can also help inspect CPU, threads, allocations, and other runtime events depending on configuration. **It does not automatically know which business request was slow** unless the system instruments requests/traces; you must combine tracing with the GC timeline.
 
-Lưu ý:
+Notes:
 
-- Không thấy event trong recording ngắn có thể do không có pause trong cửa sổ, event chưa bật hoặc recording không bao phủ incident.
-- `settings=profile` có overhead; chọn mức recording và thời gian phù hợp.
-- So các event theo đúng **JVM instance**, cùng timestamps/time zone và sai số đồng hồ.
-- `GarbageCollectorMXBean.getCollectionCount()/getCollectionTime()` hữu ích ở mức tổng, nhưng **không trả p99 của từng pause event** với timestamp. Không dùng average collection time/count rồi gọi “p99 GC”.
+- Seeing no events in a short recording may mean there were no pauses in the window, the event was not enabled, or the recording did not cover the incident.
+- `settings=profile` has overhead; choose an appropriate recording level and duration.
+- Compare events from the exact same **JVM instance**, using aligned timestamps/time zones and accounting for clock skew.
+- `GarbageCollectorMXBean.getCollectionCount()/getCollectionTime()` are useful at an aggregate level, but **do not return p99 of individual pause events** with timestamps. Do not divide collection time by count and call it "GC p99".
 
-## 12. Dùng request histogram để đo SLO đúng cách
+## 12. Use Request Histograms to Measure SLOs Properly
 
-Các hệ thống như Prometheus có histogram **classic** hoặc **native**. Ví dụ bên dưới giả sử service có classic metric:
+Systems like Prometheus offer **classic** or **native** histograms. The example below assumes the service exposes a classic metric:
 
 ~~~text
 http_server_request_duration_seconds_bucket{route="/checkout",le="0.05"}
@@ -302,9 +302,9 @@ http_server_request_duration_seconds_bucket{route="/checkout",le="0.10"}
 http_server_request_duration_seconds_count{route="/checkout"}
 ~~~
 
-Tên metric và label là **giả định để minh họa**, không phải metric mặc định luôn có ở mọi framework. Đơn vị ở đây là **giây**: 50 ms tương đương 0.05 s; 100 ms tương đương 0.10 s.
+Metric names and labels are **hypothetical for illustration**, not default metrics present in every framework. The unit here is **seconds**: 50 ms equals 0.05 s; 100 ms equals 0.10 s.
 
-### Ước lượng p95 trong 5 phút
+### Estimating 5-Minute p95
 
 ~~~promql
 histogram_quantile(
@@ -315,7 +315,7 @@ histogram_quantile(
 )
 ~~~
 
-### Ước lượng p99 trong 5 phút
+### Estimating 5-Minute p99
 
 ~~~promql
 histogram_quantile(
@@ -326,11 +326,11 @@ histogram_quantile(
 )
 ~~~
 
-Đây là PromQL trên **classic histogram**. `histogram_quantile` nội suy theo bucket nên chỉ cho **ước lượng**, không phải nearest-rank chính xác của raw request durations. Cần chọn bucket dày hơn quanh các SLO thresholds. Với **native histogram**, cú pháp và cách gộp khác; tham khảo tài liệu Prometheus cho loại histogram được dùng.
+This is PromQL over a **classic histogram**. `histogram_quantile` interpolates across buckets, so it only provides an **estimate**, not the exact nearest-rank of raw request durations. Choose denser buckets around SLO thresholds. For **native histograms**, syntax and aggregation differ; consult Prometheus documentation for the histogram type in use.
 
-### Kiểm trực tiếp tỷ lệ request ≤50 ms
+### Directly Checking the Ratio of Requests ≤50 ms
 
-Nếu đúng bucket `le="0.05"`:
+If the exact `le="0.05"` bucket exists:
 
 ~~~promql
 sum(rate(http_server_request_duration_seconds_bucket{route="/checkout",le="0.05"}[5m]))
@@ -338,19 +338,19 @@ sum(rate(http_server_request_duration_seconds_bucket{route="/checkout",le="0.05"
 sum(rate(http_server_request_duration_seconds_count{route="/checkout"}[5m]))
 ~~~
 
-Đây là tỷ lệ những quan sát rơi trong bucket ≤50 ms, nếu metric và filters có cùng population. Dạng **good-event ratio** thường rõ khi theo dõi SLO dạng “95% request ≤50 ms”. Với SLO dài hạn, cần tính theo **toàn window** đã định nghĩa chứ không chỉ một bucket 5 phút.
+This is the ratio of observations falling into the ≤50 ms bucket, provided the metrics and filters cover the same population. This **good-event ratio** form is often clearer when tracking SLOs like "95% of requests ≤50 ms". For long-term SLOs, compute over the **entire defined window**, not just a single 5-minute bucket.
 
-**Không trung bình p99 từng pod để ra p99 toàn service.** Percentile không cộng gộp như mean. Với classic histogram, gộp các bucket tương thích bằng `sum by (le)` rồi mới tính quantile. Nếu có route/tier khác nhau, giữ những label phân nhóm được yêu cầu.
+**Do not average per-pod p99 values to get a service-wide p99.** Percentiles are not additive like means. With classic histograms, aggregate compatible buckets with `sum by (le)` first, then compute the quantile. If there are distinct routes/tiers, preserve the required grouping labels.
 
-**Đừng bỏ request lỗi/timeout khỏi denominator chỉ để dashboard đẹp**. Quy tắc ghi nhận lỗi, cancellation, request drop và deadline là một phần của SLI contract.
+**Do not drop failed/timed-out requests from the denominator just to make dashboards look good.** Rules for recording errors, cancellations, dropped requests, and deadlines are part of the SLI contract.
 
-## 13. Ví dụ Java đầy đủ: request mix, hai tải và p95/p99
+## 13. Complete Java Example: Request Mix, Two Loads, and p95/p99
 
-Chương trình dưới đây dùng **mẫu tổng hợp có thể tái lập** để minh họa cách tạo request mix và quyết định “đạt/không đạt SLO”. **Nó không phát HTTP traffic, không ngủ để giả lập request và không đo GC thực.** Nhờ vậy stdout **ổn định** giữa các máy; khi đánh giá GC thật cần load generator và JVM telemetry đã mô tả ở trên.
+The program below uses **reproducible synthetic samples** to illustrate how to build a request mix and determine "SLO met / not met". **It does not generate HTTP traffic, sleep to simulate requests, or measure real GC.** As a result, stdout is **deterministic** across machines; when evaluating real GC, you need the load generator and JVM telemetry described above.
 
-### Mô hình 1.000 request
+### 1,000-Request Model
 
-| Loại | Số mẫu | Queue + CPU + Dependency + Network | Latency cơ sở |
+| Type | Samples | Queue + CPU + Dependency + Network | Baseline latency |
 | --- | ---: | --- | ---: |
 | Read | 800 | 1 + 3 + 5 + 5 ms | 14 ms |
 | Write | 150 | 3 + 8 + 18 + 6 ms | 35 ms |
@@ -358,13 +358,13 @@ Chương trình dưới đây dùng **mẫu tổng hợp có thể tái lập** 
 | Slow dependency | 9 | 10 + 10 + 100 + 20 ms | 140 ms |
 | Queue outlier | 1 | 300 + 40 + 140 + 20 ms | 500 ms |
 
-**Baseline:** các độ trễ cơ sở. **Burst:** thêm **80 ms thời gian queue giả lập** cho 100 request cuối, minh họa tác động lên tail. Đây không phải mô hình vật lý bắt buộc theo RPS; trong benchmark thật, queue phải được đo từ timestamp thực.
+**Baseline:** baseline latencies. **Burst:** adds **80 ms of simulated queue time** to the last 100 requests to illustrate tail impact. This is not a mandatory physical RPS model; in a real benchmark, queue time must be measured from real timestamps.
 
-Tập **100 GC pause events giả lập** độc lập: 90 event 2 ms, 9 event 6 ms, 1 event 12 ms. **Không có liên kết timestamp với request**; mục tiêu chỉ là phân biệt hai phân phối.
+An independent set of **100 simulated GC pause events**: 90 events at 2 ms, 9 events at 6 ms, and 1 event at 12 ms. **There is no timestamp link to requests**; the goal is simply to distinguish the two distributions.
 
-### Mã `RepresentativeWorkloadSloDemo.java`
+### `RepresentativeWorkloadSloDemo.java` Code
 
-Lưu bằng UTF-8:
+Save as UTF-8:
 
 ~~~java
 import java.util.ArrayList;
@@ -496,14 +496,14 @@ public class RepresentativeWorkloadSloDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RepresentativeWorkloadSloDemo.java
 java RepresentativeWorkloadSloDemo
 ~~~
 
-Mã dùng API đã có từ Java 15. Đã biên dịch thành công với **`javac --release 15` và `javac --release 17`**, chạy trên **JDK 24**. Stdout thực tế:
+The code uses APIs available since Java 15. Compiled successfully with **`javac --release 15` and `javac --release 17`**, run on **JDK 24**. Actual stdout:
 
 ~~~text
 requests=1000
@@ -535,25 +535,25 @@ gcPause.maxMs=12
 checks=true
 ~~~
 
-### Ý nghĩa kết quả
+### Interpreting the Results
 
-- **`baseline.p95Ms=35`, `baseline.p99Ms=60`:** đều đạt mục tiêu SLO mẫu (50/100 ms).
-- **`baseline.countAtMost50Ms=950`, `baseline.countAtMost100Ms=990`:** đúng 95% và 99% request nằm trong hai ngưỡng.
-- **`baseline.maxMs=500`:** p99 đạt mục tiêu **không có nghĩa** mọi request đều nhanh.
-- **`burst.p50Ms=14`:** median không thay đổi vì phần nhanh nhất vẫn chiếm đa số.
-- **`burst.p95Ms=115`, `burst.p99Ms=140`:** queue wait bổ sung khiến cả hai mục tiêu bị vi phạm.
-- **`burst.countAtMost50Ms=900`, `burst.countAtMost100Ms=900`:** còn 90% request đạt hai ngưỡng.
-- **`gcPause.p99Ms=6`, `gcPause.maxMs=12`:** hai số chỉ mô tả **100 GC events mẫu**, không tự giải thích request latency.
-- **`checks=true`:** xác nhận toàn bộ phép tính và kết quả mong đợi của demo.
+- **`baseline.p95Ms=35`, `baseline.p99Ms=60`:** both meet the sample SLO targets (50/100 ms).
+- **`baseline.countAtMost50Ms=950`, `baseline.countAtMost100Ms=990`:** exactly 95% and 99% of requests fall within the two thresholds.
+- **`baseline.maxMs=500`:** meeting the p99 goal **does not mean** every request is fast.
+- **`burst.p50Ms=14`:** the median stays unchanged because the fastest half still dominates.
+- **`burst.p95Ms=115`, `burst.p99Ms=140`:** additional queue wait causes both targets to be violated.
+- **`burst.countAtMost50Ms=900`, `burst.countAtMost100Ms=900`:** only 90% of requests meet the two thresholds.
+- **`gcPause.p99Ms=6`, `gcPause.maxMs=12`:** these two numbers describe only **100 sample GC events**, and do not by themselves explain request latency.
+- **`checks=true`:** verifies all calculations and expected results of the demo.
 
-**Giới hạn quan trọng:** không được sử dụng những số liệu tổng hợp này để kết luận GC của máy chạy nhanh/chậm. Không có request HTTP thật, không có phép đo CPU hoặc GC thật, không có arrival scheduling. Demo nhằm làm rõ **thiết kế tải và đọc p95/p99**, trước khi tổ chức benchmark thực sự.
+**Important limitation:** do not use these synthetic numbers to conclude whether GC on a machine is fast or slow. There are no real HTTP requests, no real CPU or GC measurements, and no arrival scheduling. The demo aims to clarify **workload design and reading p95/p99** before organizing an actual benchmark.
 
-## 14. Chuyển mô hình thành kiểm thử tải thật
+## 14. Turning the Model into a Real Load Test
 
-### 14.1. Một workload specification có thể review
+### 14.1. A Reviewable Workload Specification
 
 ~~~yaml
-# Ví dụ mô tả kế hoạch, KHÔNG phải format chạy trực tiếp của k6/JMeter/Gatling.
+# Example plan description, NOT a directly runnable format for k6/JMeter/Gatling.
 test_name: representative-java-gc-load
 population: interactive-api
 request_mix:
@@ -584,140 +584,140 @@ illustrative_objectives:
   min_percent_within_100ms: 99
 ~~~
 
-Khi triển khai thật, thay tỷ lệ trên bằng dữ liệu production, chọn các biến thiên payload và cache hit/miss, và chuyển cấu hình sang **đúng cú pháp của công cụ load testing**. Không giả định YAML khái niệm trên là chạy được.
+In actual implementation, replace the percentages above with production data, include payload and cache hit/miss variations, and translate the configuration into the **exact syntax of your load-testing tool**. Do not assume the conceptual YAML above is runnable.
 
-### 14.2. Instrument một request Java đúng thời điểm
+### 14.2. Instrumenting a Java Request at the Right Time
 
-Đo một xử lý đồng bộ bằng `System.nanoTime()`:
+Measuring a synchronous handler with `System.nanoTime()`:
 
 ~~~java
 long startNs = System.nanoTime();
 try {
-    // Tác vụ đồng bộ của ứng dụng.
+    // Synchronous application work.
     processRequest();
 } finally {
     long elapsedNs = System.nanoTime() - startNs;
-    // Ghi vào histogram có đơn vị rõ ràng, không chỉ print ra console.
+    // Record into a histogram with explicit units, not just print to console.
 }
 ~~~
 
-Đây là **đoạn minh họa chưa độc lập**: `processRequest()` và reporter phải được ứng dụng định nghĩa. Với async/reactive request, đừng record ở lúc gửi task vào queue rồi gọi là end-to-end; record **lúc response completion** theo SLI.
+This is a **non-standalone illustration**: `processRequest()` and the reporter must be defined by the application. For async/reactive requests, do not record when submitting the task to a queue and call it end-to-end; record **at response completion** per the SLI.
 
-`System.nanoTime()` phù hợp tính elapsed duration trong cùng JVM, nhưng **không** dùng giá trị tuyệt đối của nó để nối timestamps giữa nhiều JVM. Khi tương quan GC và request, dùng wall timestamps đã đồng bộ và trace/instance metadata.
+`System.nanoTime()` is suitable for computing elapsed duration within the same JVM, but **do not** use its absolute value to align timestamps across multiple JVMs. When correlating GC and requests, use synchronized wall timestamps and trace/instance metadata.
 
-### 14.3. Đưa allocation rate và live set vào phép thử
+### 14.3. Bringing Allocation Rate and Live Set into the Test
 
-Đo GC cần nhiều hơn RPS:
+Measuring GC requires more than RPS:
 
-- Bytes allocated/request và allocated bytes/second.
-- Tỷ lệ object sống qua GC, live-set occupancy, cache/session size.
-- Nhiều object ngắn hạn so với object sống lâu; tham chiếu qua các thế hệ.
-- CPU quota và memory limit của container.
-- GC cycles, STW pauses, allocation stalls, concurrent GC CPU và OOM.
-- Thời lượng soak đủ để quan sát cache growth và heap behavior.
+- Bytes allocated/request and allocated bytes/second.
+- Object survival ratio across GC, live-set occupancy, cache/session size.
+- Ratio of short-lived objects to long-lived objects; cross-generation references.
+- Container CPU quota and memory limit.
+- GC cycles, STW pauses, allocation stalls, concurrent GC CPU, and OOMs.
+- Soak duration long enough to observe cache growth and heap behavior.
 
-Một workload chỉ có một vòng lặp cấp phát object rồi hủy ngay có thể gây nhiều young GC nhưng **không đại diện** cho ứng dụng có cache sống lâu hoặc traffic phụ thuộc DB. Ngược lại, workload hầu như không tạo allocation có thể không kích hoạt GC đủ để so collector.
+A workload consisting only of a loop allocating and immediately discarding objects may trigger many young GCs, yet **not be representative** of an application with long-lived caches or DB-bound traffic. Conversely, a workload that allocates almost nothing may not trigger enough GC to compare collectors.
 
-### 14.4. Bảo đảm phép thử có thể lặp lại
+### 14.4. Ensuring Test Reproducibility
 
-Ghi rõ JDK build, GC flags, heap, cgroup CPU/memory, database version, dataset, traffic seed, generator version, time window và số trial. Nếu dùng traffic replay, cần xử lý an toàn thông tin nhạy cảm và sự cho phép của chủ hệ thống.
+Record the JDK build, GC flags, heap, cgroup CPU/memory, database version, dataset, traffic seed, generator version, time window, and trial count. If using traffic replay, handle sensitive data safely and obtain authorization from the system owner.
 
-Nếu generator bị CPU bottleneck, những request thực tế phát ra không theo planned arrival; phải xem scheduling drift và offered/completed RPS trước khi tin p99.
+If the generator becomes CPU-bottlenecked, actual emitted requests will not follow planned arrivals; inspect scheduling drift and offered/completed RPS before trusting p99.
 
-## 15. Đánh giá A/B không chỉ qua một con số
+## 15. A/B Evaluation Beyond a Single Number
 
-Để so một thay đổi heap/GC/JDK, nên xuất báo cáo:
+When comparing a heap/GC/JDK change, publish a report covering:
 
-| Nhóm | Chỉ số cần có |
+| Category | Required metrics |
 | --- | --- |
 | **Workload** | Mix, payload, arrivals, offered/completed RPS, active requests |
-| **Latency** | p50, p95, p99, p99.9 khi đủ mẫu, max và histogram |
+| **Latency** | p50, p95, p99, p99.9 when sample size suffices, max, and histogram |
 | **Reliability** | Success/error/timeout/reject/cancel, retry rate |
 | **GC** | Pause event p95/p99/max, pause frequency, GC cycles, stalls |
 | **Heap** | Live set, allocation rate, committed/used heap, OOM |
 | **Resources** | CPU utilization, throttling, RSS, memory headroom |
-| **Correlations** | Request trace/queue depth và GC timestamps cùng JVM |
-| **Conditions** | JDK/OS/container, GC mode, heap, build và test phase |
+| **Correlations** | Request trace/queue depth and GC timestamps on the same JVM |
+| **Conditions** | JDK/OS/container, GC mode, heap, build, and test phase |
 
-Cần kết luận theo đúng giả thuyết. Nếu ZGC giảm STW max nhưng tăng GC CPU, làm queue wait và request p99 xấu hơn trong môi trường CPU-limited, chưa thể gọi là cải thiện SLO. Nếu G1 có pause hơi dài nhưng request p99/throughput/errors tốt hơn theo nhu cầu thì vẫn có thể là lựa chọn phù hợp. **Không có collector tối ưu cho mọi workload.**
+Draw conclusions strictly aligned with the hypothesis. If ZGC reduces max STW pause but increases GC CPU, worsening queue wait and request p99 in a CPU-limited environment, it cannot be called an SLO improvement. If G1 has slightly longer pauses yet delivers better request p99/throughput/errors for your requirements, it can still be the appropriate choice. **No single collector is optimal for every workload.**
 
-Không dùng một lần đo ngắn làm bằng chứng tuyệt đối: warm-up, JIT, cache, OS scheduler và downstream variance có thể gây nhiễu lớn. Lặp trial và mô tả độ biến thiên thay vì chọn một run đẹp nhất.
+Do not use a single short measurement as absolute proof: warm-up, JIT, caches, OS scheduler, and downstream variance can introduce major noise. Repeat trials and report variability instead of picking the best-looking single run.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “GC pause p99 bằng request p99” | Khác mẫu và ranh giới đo |
-| “GC max 6 ms thì API phải hoàn tất ≤6 ms” | Request còn queue, CPU, DB, network, retries |
-| “p99=60 ms nghĩa là request nào cũng ≤60 ms” | 1% request chậm nhất có thể rất lớn |
-| “Chỉ cần tải trung bình là representative” | Phải có burst, peak, live set và payload mix |
-| “Closed-loop tự động đo tail dưới RPS cố định” | Có nguy cơ coordinated omission |
-| “SLO p95 và p99 có thể cộng ngân sách lỗi” | Những request chậm có thể vi phạm cả hai ngưỡng |
-| “p99 của nhiều pod lấy trung bình thành p99 cluster” | Cần gộp histogram/distribution tương thích |
-| “`MaxGCPauseMillis=50` bảo đảm p99 request 50 ms” | Là pause-time **goal**, không phải response SLO |
-| “GC cycle 300 ms nghĩa JVM STW 300 ms” | Có các pha concurrent |
-| “GC log có ít event nghĩa collector luôn nhanh” | Cỡ mẫu có thể không đủ |
-| “Đo raw p99 trên 10 request là đáng tin” | Không đủ độ phân giải tail |
-| “Bỏ request timeout khỏi histogram sẽ không sao” | Che trải nghiệm tệ và làm denominator sai |
-| “Gọi `System.gc()` tạo workload GC thật” | Explicit GC có thể làm méo workload |
-| “Chỉ p99 giảm là tốt” | Có thể đồng thời tăng errors, drops hoặc giảm throughput |
-| “Dùng flag `ZGenerational` cũ ở JDK 24+” | Chế độ non-generational đã bị loại bỏ |
-| “Chậm đồng thời với GC nghĩa chắc do GC” | Tương quan chưa đủ; cần trace/timeline/queue |
+| "GC pause p99 equals request p99" | Different sample sets and measurement boundaries |
+| "GC max 6 ms means the API must finish ≤6 ms" | Requests also incur queue, CPU, DB, network, and retries |
+| "p99=60 ms means every request is ≤60 ms" | The slowest 1% of requests can be much larger |
+| "Average load alone is representative" | Must include bursts, peaks, live set, and payload mix |
+| "Closed-loop automatically measures tail under fixed RPS" | Risks coordinated omission |
+| "p95 and p99 SLO error budgets can be added" | Slow requests can violate both thresholds |
+| "Averaging p99 across pods yields cluster p99" | Must aggregate compatible histograms/distributions |
+| "`MaxGCPauseMillis=50` guarantees 50 ms request p99" | It is a pause-time **goal**, not a response SLO |
+| "A 300 ms GC cycle means 300 ms JVM STW" | Cycles include concurrent phases |
+| "Few events in GC log means the collector is always fast" | Sample size may be insufficient |
+| "Raw p99 over 10 requests is reliable" | Insufficient tail resolution |
+| "Dropping timed-out requests from histograms is fine" | Hides bad experience and skews the denominator |
+| "Calling `System.gc()` creates a real GC workload" | Explicit GC can distort the workload |
+| "Lower p99 alone means better" | Errors or drops may rise, or throughput may fall |
+| "Using legacy `ZGenerational` flag on JDK 24+" | Non-generational mode has been removed |
+| "Slowness coinciding with GC proves GC caused it" | Correlation is insufficient; check traces/timelines/queues |
 
-## 17. Checklist triển khai benchmark và SLO
+## 17. Benchmark and SLO Implementation Checklist
 
-- [ ] Định nghĩa chính xác request population, boundary, window và cách tính lỗi/timeout.
-- [ ] Chọn SLO p95/p99 từ nhu cầu người dùng, không sao chép giá trị mặc định của JVM.
-- [ ] Có request mix, payload, downstream và cache hit/miss đại diện.
-- [ ] Có allocation rate, live set và object lifetime gần thực tế.
-- [ ] Ghi offered RPS, completed RPS, queue depth, concurrency và arrival model.
-- [ ] Có warm-up, steady, peak, burst, recovery, soak theo nhu cầu.
-- [ ] Kiểm tra generator không nghẽn và không bỏ arrival vì coordinated omission.
-- [ ] Có request histogram p95/p99 và đủ cỡ mẫu; giữ error/timeout/rejections.
-- [ ] Thu GC `-Xlog:gc*,safepoint` hoặc JFR `jdk.GCPhasePause`.
-- [ ] Phân biệt STW pauses với concurrent GC cycle và allocation stalls.
-- [ ] Đối chiếu request outliers với GC/CPU/queue/downstream theo cùng instance/time.
-- [ ] So sánh các run dưới JDK/GC/heap/quota/workload được kiểm soát.
-- [ ] Không dựa duy nhất vào `-XX:MaxGCPauseMillis` để tuyên bố đạt SLO.
-- [ ] Không benchmark bằng `System.gc()` làm workload chính.
-- [ ] Công bố throughput, CPU/RAM, error, sampling/window và kết luận có giới hạn.
+- [ ] Precisely define request population, boundaries, window, and error/timeout counting rules.
+- [ ] Derive p95/p99 SLOs from user needs, not by copying JVM defaults.
+- [ ] Include representative request mix, payloads, downstream behavior, and cache hit/miss ratios.
+- [ ] Match realistic allocation rate, live set, and object lifetimes.
+- [ ] Record offered RPS, completed RPS, queue depth, concurrency, and arrival model.
+- [ ] Include warm-up, steady, peak, burst, recovery, and soak phases as needed.
+- [ ] Verify the generator is not bottlenecked and does not drop arrivals via coordinated omission.
+- [ ] Collect request p95/p99 histograms with sufficient sample sizes; retain errors/timeouts/rejections.
+- [ ] Collect GC `-Xlog:gc*,safepoint` or JFR `jdk.GCPhasePause`.
+- [ ] Distinguish STW pauses from concurrent GC cycles and allocation stalls.
+- [ ] Correlate request outliers with GC/CPU/queue/downstream data on the same instance and time window.
+- [ ] Compare runs under controlled JDK/GC/heap/quota/workload conditions.
+- [ ] Do not rely solely on `-XX:MaxGCPauseMillis` to claim SLO compliance.
+- [ ] Do not benchmark using `System.gc()` as the main workload.
+- [ ] Publish throughput, CPU/RAM, errors, sampling/window details, and bounded conclusions.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** GC p99 pause là 5 ms, request p99 là 130 ms. Có mâu thuẫn không?  
-**Không.** Hai chỉ số đo những sự kiện khác nhau, request còn chịu queue, downstream, CPU và các yếu tố khác.
+**Question 1.** GC p99 pause is 5 ms, while request p99 is 130 ms. Is this a contradiction?  
+**No.** The two metrics measure different events; requests are also affected by queueing, downstream dependencies, CPU, and other factors.
 
-**Câu 2.** Trong 1.000 request, mục tiêu “95% ≤50 ms” cho phép tối đa bao nhiêu request >50 ms?  
-**50** nếu population và quy ước `≤` đúng như đã định nghĩa.
+**Question 2.** Out of 1,000 requests, how many requests >50 ms at most are allowed by the goal "95% ≤50 ms"?  
+**50**, provided the population and `≤` convention match the definition.
 
-**Câu 3.** Có được cộng ngân sách 50 request >50 ms và 10 request >100 ms thành 60 không?  
-**Không**, vì request >100 ms cũng nằm trong tập >50 ms.
+**Question 3.** Can you add the budgets of 50 requests >50 ms and 10 requests >100 ms to get 60?  
+**No**, because requests >100 ms are also part of the >50 ms set.
 
-**Câu 4.** Vì sao p50 giữ 14 ms nhưng p95 tăng từ 35 lên 115 ms trong demo?  
-Vì thời gian queue tăng chỉ ở một phần request; median đại diện nửa nhanh nhất chưa bị ảnh hưởng.
+**Question 4.** Why did p50 remain at 14 ms while p95 rose from 35 to 115 ms in the demo?  
+Because queue time increased only for a subset of requests; the median representing the faster half was not yet affected.
 
-**Câu 5.** Bốn GC pauses có đủ để ước lượng p99 GC ổn định không?  
-**Không.** Cần đủ số sự kiện và thời gian quan sát; báo count/window để người đọc đánh giá.
+**Question 5.** Are four GC pauses enough to estimate a stable GC p99?  
+**No.** You need enough events and observation duration; report the count/window so readers can evaluate it.
 
-**Câu 6.** Vì sao load generator closed-loop có thể làm p99 trông đẹp?  
-Nó tự giảm arrivals khi server chậm, bỏ bớt request đáng lẽ đến lúc nghẽn (coordinated omission).
+**Question 6.** Why can a closed-loop load generator make p99 look good?  
+It automatically reduces arrivals when the server slows down, omitting requests that would have arrived during congestion (coordinated omission).
 
-**Câu 7.** Nếu p99 request giảm nhưng error/timeout tăng, có thể kết luận tối ưu thành công không?  
-**Không**; phải xét cùng reliability/throughput và denominator của latency SLI.
+**Question 7.** If request p99 drops while errors/timeouts increase, can you conclude optimization succeeded?  
+**No**; you must evaluate reliability/throughput alongside the latency SLI denominator.
 
-**Câu 8.** Vì sao không lấy trung bình p99 của mọi pod thành p99 cluster?  
-Percentile không tổng hợp được bằng trung bình; cần gộp histogram/distribution.
+**Question 8.** Why should you not average per-pod p99 values to obtain cluster p99?  
+Percentiles cannot be aggregated by averaging; you must merge histograms/distributions.
 
-**Câu 9.** Khi p99 cao, bước chẩn đoán đầu tiên có nhất thiết đổi collector không?  
-**Không.** Kiểm tra scope/window, queue, downstream, CPU, request traces và GC timestamps trước khi chọn thay đổi.
+**Question 9.** When p99 is high, is changing the collector necessarily the first diagnostic step?  
+**No.** Check scope/window, queues, downstream dependencies, CPU, request traces, and GC timestamps before choosing a change.
 
-## 19. Tài liệu tham khảo hiện hành
+## 19. Current References
 
-- Oracle Java SE 26 — **Troubleshoot Performance Issues Using Flight Recorder**: `jdk.GCPhasePause`, duration, sum of pauses và nguyên tắc đọc event GC. https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html
-- Oracle Java SE 25 — **The java Command**, `-Xlog` và `StartFlightRecording`. https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- Oracle Java SE 26 — **Troubleshoot Performance Issues Using Flight Recorder**: `jdk.GCPhasePause`, duration, sum of pauses, and principles for reading GC events. https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html
+- Oracle Java SE 25 — **The java Command**, `-Xlog` and `StartFlightRecording`. https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
 - Oracle Java SE 25 — **G1 GC Tuning**, pause-time goal, heap/throughput trade-offs. https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html
-- OpenJDK JEP 377 (ZGC Production) và JEP 379 (Shenandoah Production), Java 15. https://openjdk.org/jeps/377 ; https://openjdk.org/jeps/379
+- OpenJDK JEP 377 (ZGC Production) and JEP 379 (Shenandoah Production), Java 15. https://openjdk.org/jeps/377 ; https://openjdk.org/jeps/379
 - OpenJDK JEP 490 — **Remove the Non-Generational ZGC Mode**, JDK 24. https://openjdk.org/jeps/490
-- Google SRE Workbook — **Implementing SLOs**: latency good events, thresholds, windows và SLO phân nhóm. https://sre.google/workbook/implementing-slos/
-- Prometheus — **Histograms and Summaries**: quy tắc dùng histogram và gộp phân phối. https://prometheus.io/docs/practices/histograms/
-- Prometheus — **histogram_quantile**: cú pháp classic/native histogram và cách ước lượng quantiles. https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile
+- Google SRE Workbook — **Implementing SLOs**: latency good events, thresholds, windows, and grouped SLOs. https://sre.google/workbook/implementing-slos/
+- Prometheus — **Histograms and Summaries**: rules for using histograms and aggregating distributions. https://prometheus.io/docs/practices/histograms/
+- Prometheus — **histogram_quantile**: classic/native histogram syntax and quantile estimation. https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile

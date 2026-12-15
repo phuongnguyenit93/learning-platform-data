@@ -1,23 +1,23 @@
-# Biểu thức điều kiện `?:` và kiểu chung được suy luận với `var` (Java 10+)
+# Conditional Operator `?:` and the Common Type Inferred with `var` (Java 10+)
 
-## 1. Vấn đề: hai nhánh khác kiểu, `var` nhận kiểu nào?
+## 1. Problem: Two Branches of Different Types—Which Type Does `var` Receive?
 
-Trong Java 10 trở lên, `var` cho phép khai báo biến cục bộ mà không lặp lại tên kiểu khi **biểu thức khởi tạo** đã cung cấp đủ thông tin. Với toán tử điều kiện `?:`, điều này đặt ra câu hỏi quan trọng: **kiểu của biến được suy luận từ toàn bộ biểu thức, không chỉ từ nhánh thực sự chạy**.
+In Java 10 and later, `var` lets you declare a local variable without repeating the type name when the **initializer expression** supplies sufficient information. With the conditional operator `?:`, this raises a key question: **the variable's type is inferred from the entire expression, not just from the branch that actually executes**.
 
-Cú pháp:
+Syntax:
 
 ```java
 var result = condition ? expressionWhenTrue : expressionWhenFalse;
 ```
 
-Trong đó:
+Where:
 
-- `condition` phải có kiểu `boolean` hoặc `Boolean`.
-- Toán tử kiểm tra điều kiện trước, sau đó chỉ đánh giá **một trong hai** biểu thức ở nhánh kết quả.
-- **Kiểu ở thời điểm biên dịch** được tính từ quy tắc của cả hai nhánh, bất kể nhánh nào chạy lúc runtime.
-- `var` không phải kiểu động: khi compiler đã suy luận kiểu, biến chịu những kiểm tra kiểu thông thường của Java.
+- `condition` must have type `boolean` or `Boolean`.
+- The operator checks the condition first, then evaluates **only one of the two** result-branch expressions.
+- **The compile-time type** is computed from rules covering both branches, regardless of which branch runs at runtime.
+- `var` is not a dynamic type: once the compiler infers the type, the variable is subject to Java's normal type checks.
 
-Ví dụ:
+Example:
 
 ```java
 boolean isDiscounted = true;
@@ -25,11 +25,11 @@ var price = isDiscounted ? 10 : 12.5;
 System.out.println(price); // 10.0
 ```
 
-Dù điều kiện là `true` và nhánh thực thi tạo số nguyên `10`, kiểu của biểu thức là `double` do hai nhánh `int` và `double` được áp dụng **numeric promotion**. Giá trị in ra là `10.0`. Khi chọn `var`, ta phải hiểu cả cách tính **giá trị** lẫn cách xác định **kiểu**.
+Even though the condition is `true` and the executed branch produces the integer `10`, the expression's type is `double` because the `int` and `double` branches undergo **numeric promotion**. The printed value is `10.0`. When choosing `var`, you must understand both how the **value** is computed and how the **type** is determined.
 
-## 2. Cơ chế thực thi của toán tử ba ngôi
+## 2. Execution Mechanism of the Ternary Operator
 
-Hình thức `condition ? a : b` có thể hiểu như một phép chọn một giá trị:
+The form `condition ? a : b` can be thought of as selecting one value:
 
 ```java
 String state;
@@ -40,15 +40,15 @@ if (isReady) {
 }
 ```
 
-Khi dùng biểu thức điều kiện:
+When using a conditional expression:
 
 ```java
 String state = isReady ? "ready" : "waiting";
 ```
 
-Cả hai cách trên đều chọn giá trị theo điều kiện. Tuy nhiên, toán tử `?:` là **biểu thức có một kiểu riêng**, được compiler xác định theo Java Language Specification (JLS); điều này đặc biệt quan trọng nếu thay `String` ở vế trái bằng `var`.
+Both approaches pick a value based on a condition. However, the `?:` operator is **an expression with its own single type**, determined by the compiler per the Java Language Specification (JLS); this is especially important if `String` on the left is replaced with `var`.
 
-Chỉ nhánh được chọn mới thực thi:
+Only the selected branch executes:
 
 ```java
 boolean enabled = true;
@@ -56,13 +56,13 @@ var value = enabled ? 100 : 10 / 0;
 System.out.println(value); // 100
 ```
 
-Nhánh `10 / 0` không được đánh giá ở ví dụ này, vì thế không ném `ArithmeticException`. Compiler **vẫn phân tích cả hai nhánh về mặt kiểu và cú pháp**; một nhánh có lỗi biên dịch không trở nên hợp lệ chỉ vì điều kiện thường chọn nhánh kia.
+The `10 / 0` branch is not evaluated in this example, so it does not throw `ArithmeticException`. The compiler **still analyzes both branches for types and syntax**; a branch with a compile error does not become valid simply because the condition normally chooses the other branch.
 
-Khi điều kiện có kiểu `Boolean` và giá trị là `null`, quá trình unboxing điều kiện để kiểm tra `true/false` có thể ném `NullPointerException` trước khi chọn nhánh.
+When the condition has type `Boolean` and its value is `null`, unboxing the condition to test `true/false` can throw `NullPointerException` before selecting a branch.
 
-## 3. `var` dùng kiểu của biểu thức, không tự suy luận theo giá trị runtime
+## 3. `var` Uses the Expression's Type, Not Runtime Value Inference
 
-Trong khai báo cục bộ:
+In local declarations:
 
 ```java
 boolean premium = false;
@@ -71,29 +71,29 @@ var amount = premium ? 1 : 2L;                  // long
 var percent = premium ? 0.2 : 0.05;              // double
 ```
 
-- `category` là `String` vì cả hai nhánh đều là `String`.
-- `amount` là `long` vì hai nhánh số nguyên `int` và `long` dẫn đến kiểu `long`.
-- `percent` là `double` vì literal thập phân ở đây mặc định là `double`.
+- `category` is `String` because both branches are `String`.
+- `amount` is `long` because the `int` and `long` integer branches resolve to `long`.
+- `percent` is `double` because decimal literals default to `double`.
 
-Không phải compiler đợi chương trình chạy rồi mới biết kiểu. Trường hợp:
+The compiler does not wait for the program to run to learn the type. Case in point:
 
 ```java
 var count = premium ? 1 : 2;
-count = 3;         // Hợp lệ: int
-// count = "three"; // Lỗi biên dịch: String không gán cho int
+count = 3;         // Valid: int
+// count = "three"; // Compile error: String cannot be assigned to int
 ```
 
-`count` luôn có kiểu `int` trong phạm vi biến. Muốn kiểu khác, cần thiết kế biểu thức hoặc khai báo kiểu cụ thể ngay từ đầu.
+`count` always has type `int` within its scope. If another type is desired, design the expression accordingly or declare a concrete type from the start.
 
-Đặc biệt, biểu thức khởi tạo của `var` được xử lý **như một biểu thức độc lập, không có kiểu đích từ bên trái** (*standalone expression*). Đây là điểm mấu chốt khi hai nhánh mang kiểu tham chiếu/generic khác nhau; mục 6 sẽ giải thích sự khác biệt với khai báo `List<String>` tường minh.
+In particular, `var`'s initializer expression is processed **as a standalone expression, without a target type from the left-hand side**. This is the crucial point when two branches carry different reference/generic types; Section 6 explains the difference compared to an explicit `List<String>` declaration.
 
-## 4. Ba nhóm quy tắc xác định kiểu của `?:`
+## 4. Three Categories of Type Rules for `?:`
 
-Theo JLS ```15.25, toán tử điều kiện được phân loại thành **boolean conditional**, **numeric conditional** hoặc **reference conditional**. Không có một công thức đơn giản kiểu “luôn lấy `Object`” hoặc “luôn lấy nhánh bên trái” áp dụng cho mọi biểu thức.
+According to JLS §15.25, a conditional expression is classified as a **boolean conditional**, **numeric conditional**, or **reference conditional**. There is no simplistic rule like "always pick `Object`" or "always pick the left branch" that applies to every expression.
 
-### 4.1. Boolean conditional: `boolean` và `Boolean`
+### 4.1. Boolean Conditional: `boolean` and `Boolean`
 
-Khi cả hai nhánh là biểu thức boolean:
+When both branches are boolean expressions:
 
 ```java
 boolean flag = true;
@@ -102,66 +102,66 @@ var second = flag ? Boolean.TRUE : Boolean.FALSE; // Boolean
 var third = flag ? true : Boolean.FALSE;         // boolean
 ```
 
-Quy tắc cơ bản: nếu cả hai toán hạng nhánh có kiểu `Boolean` thì kết quả có kiểu `Boolean`; ngoài trường hợp đó, kết quả là kiểu nguyên thủy `boolean`. Trong các trường hợp cần chuyển `Boolean` thành `boolean`, compiler có thể thêm **unboxing**. Giá trị `Boolean null` ở nhánh cần unbox sẽ gây `NullPointerException`.
+Basic rule: if both branch operands have type `Boolean`, the result has type `Boolean`; otherwise, the result is the primitive type `boolean`. Where `Boolean` must be converted to `boolean`, the compiler may insert **unboxing**. A `Boolean null` value in a branch needing unboxing will cause `NullPointerException`.
 
-Đừng nhầm việc kết quả được suy luận là `boolean` với bảo đảm rằng mọi toán hạng đóng hộp đều khác `null`.
+Do not confuse a result inferred as `boolean` with a guarantee that all boxed operands are non-`null`.
 
-### 4.2. Numeric conditional: kiểu số và các quy tắc nâng kiểu
+### 4.2. Numeric Conditional: Numeric Types and Promotion Rules
 
-Khi cả hai nhánh là biểu thức số, JLS áp dụng các trường hợp riêng cho kiểu bằng nhau, primitive và wrapper tương ứng, hằng `int` nằm trong miền `byte/short/char`, và **binary numeric promotion** khi cần.
+When both branches are numeric expressions, the JLS applies specific rules for matching types, a primitive and its corresponding wrapper, `int` constants within `byte/short/char` range, and **binary numeric promotion** when needed.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Biểu thức | Kiểu suy luận | Giải thích |
+| Expression | Inferred type | Explanation |
 | --- | --- | --- |
-| `flag ? 1 : 2` | `int` | Cả hai nhánh là `int`. |
-| `flag ? 1 : 2L` | `long` | Nâng kiểu số từ `int` sang `long`. |
-| `flag ? 1 : 2.5` | `double` | Nâng kiểu số sang `double`. |
-| `flag ? (byte) 1 : 2` | `byte` | Hằng `int` giá trị 2 nằm trong miền `byte` (quy tắc riêng). |
-| `flag ? 1 : Integer.valueOf(2)` | `int` | Nhánh primitive `int` và wrapper `Integer` tương ứng. |
+| `flag ? 1 : 2` | `int` | Both branches are `int`. |
+| `flag ? 1 : 2L` | `long` | Numeric promotion from `int` to `long`. |
+| `flag ? 1 : 2.5` | `double` | Numeric promotion to `double`. |
+| `flag ? (byte) 1 : 2` | `byte` | `int` constant value 2 fits in `byte` range (special rule). |
+| `flag ? 1 : Integer.valueOf(2)` | `int` | Primitive `int` branch and corresponding wrapper `Integer`. |
 
-Bảng minh họa các trường hợp phổ biến và một ngoại lệ; **không** nên thay toàn bộ quy tắc JLS bằng nhận xét “toán tử `?:` luôn chọn kiểu số rộng nhất”. Ví dụ `byte` với hằng `int` phù hợp có thể giữ kiểu `byte`.
+The table illustrates common cases and one special case; do **not** replace the entire JLS rule set with "the `?:` operator always picks the widest numeric type". For example, `byte` paired with a fitting `int` constant can preserve type `byte`.
 
-Hai nhánh có thể bị chuyển đổi kiểu trước khi kết quả được gán cho `var`. Vì vậy không được suy luận kiểu chỉ từ dạng chữ của nhánh mà điều kiện đang chọn.
+Either branch may undergo type conversion before the result is assigned to `var`. Therefore, never deduce the type solely from the textual form of the branch the condition currently picks.
 
-### 4.3. Reference conditional: kiểu tham chiếu chung
+### 4.3. Reference Conditional: Common Reference Type
 
-Khi biểu thức không thuộc hai nhóm trên, nó được xử lý như **reference conditional**.
+When an expression does not fall into the two categories above, it is processed as a **reference conditional**.
 
-Trường hợp đơn giản:
+Simple cases:
 
 ```java
 var title = flag ? "Intro" : "Advanced";   // String
 var defaultName = flag ? null : "Guest";    // String
 ```
 
-Ở `defaultName`, một nhánh là literal `null` và nhánh còn lại là `String`, nên kiểu tĩnh có thể suy luận là `String`. **Giá trị runtime vẫn có thể là `null`** nếu `flag` là `true`; việc suy luận được kiểu không tự thêm kiểm tra non-null.
+In `defaultName`, one branch is the `null` literal and the other is `String`, so the static type can be inferred as `String`. **The runtime value can still be `null`** if `flag` is `true`; being able to infer the type does not automatically add a non-null check.
 
-Nếu hai nhánh có kiểu tham chiếu khác nhau, compiler có thể tìm **least upper bound (LUB)** – kiểu cha chung thích hợp theo quy tắc ngôn ngữ, có thể kết hợp interface, generic wildcard và trong một số trường hợp là intersection type. Không thể khẳng định kết quả luôn là `Object` hoặc luôn là một lớp cha đơn giản.
+If the two branches have different reference types, the compiler may compute the **least upper bound (LUB)**—an appropriate common supertype under language rules, which may combine interfaces, generic wildcards, and in some cases an intersection type. You cannot assume the result is always `Object` or always a simple single superclass.
 
 ```java
 Number value = flag ? Integer.valueOf(1) : Double.valueOf(2.5);
 ```
 
-Dòng này có khai báo **kiểu đích tường minh** `Number` nên phép gán được kiểm tra với kiểu đó. Tuy nhiên, trong ngữ cảnh toán tử `?:`, hai nhánh đều mang kiểu wrapper của số, vì vậy **đây là numeric conditional**, có thể xảy ra unboxing và nâng kiểu trước khi boxing để gán vào `Number`. Không lấy dòng này làm ví dụ về LUB tham chiếu.
+This line declares an **explicit target type** `Number`, so the assignment is checked against that type. However, in the context of the `?:` operator itself, both branches carry numeric wrapper types, so **this is a numeric conditional**, where unboxing and numeric promotion may occur before boxing for assignment to `Number`. Do not use this line as an example of reference LUB.
 
-Ví dụ reference conditional rõ ràng hơn:
+A clearer reference conditional example:
 
 ```java
 var text = flag ? new StringBuilder("A") : new StringBuffer("B");
 ```
 
-Cả hai nhánh là đối tượng khác loại; `text` có kiểu tĩnh được xác định theo quy tắc kiểu tham chiếu chung. Không giả định nó là `StringBuilder` hoặc `StringBuffer` chỉ vì điều kiện thường chọn một nhánh. Nếu muốn API chỉ phơi bày chuỗi ký tự, có thể chỉ rõ:
+Both branches are distinct object types; `text` gets a static type determined by common reference type rules. Do not assume it is `StringBuilder` or `StringBuffer` just because the condition usually picks one branch. If the API only needs to expose a character sequence, specify explicitly:
 
 ```java
 CharSequence text = flag ? new StringBuilder("A") : new StringBuffer("B");
 ```
 
-Biến `text` lúc này có hợp đồng rõ là `CharSequence`, mặc dù object runtime của mỗi nhánh vẫn là kiểu cụ thể của nó.
+`text` now has a clear `CharSequence` contract, even though each branch's runtime object retains its concrete type.
 
-## 5. Phân biệt “kiểu chung” với kiểu đối tượng thực tế
+## 5. Distinguishing the "Common Type" from the Actual Object Type
 
-Giả sử hai nhánh khởi tạo các implementation khác nhau của cùng interface:
+Suppose two branches instantiate different implementations of the same interface:
 
 ```java
 boolean chooseArray = true;
@@ -170,13 +170,13 @@ java.util.List<String> result = chooseArray
         : new java.util.LinkedList<String>();
 ```
 
-Ở dòng này:
+On this line:
 
-- **Kiểu tĩnh của biến `result`:** `List<String>`, vì khai báo bên trái quy định như vậy.
-- **Kiểu object runtime:** `ArrayList` hoặc `LinkedList` tùy điều kiện.
-- **Quyền gọi phương thức:** được compiler kiểm tra theo `List<String>`, chứ không tự chuyển đổi thành kiểu object runtime sau mỗi lần chạy.
+- **Static type of `result`:** `List<String>`, because the left-hand declaration specifies it.
+- **Runtime object type:** `ArrayList` or `LinkedList` depending on the condition.
+- **Callable methods:** checked by the compiler against `List<String>`, rather than switching to the runtime object's type on each run.
 
-Nếu viết:
+If written as:
 
 ```java
 var result = chooseArray
@@ -184,24 +184,24 @@ var result = chooseArray
         : new java.util.LinkedList<String>();
 ```
 
-Kiểu suy luận dựa trên reference conditional độc lập, có thể là kiểu chung phức tạp hơn một tên interface cụ thể. Trong thực tế thường vẫn gọi được các thao tác chung như `add(String)`, nhưng **không nên dựa vào một tên kiểu suy luận cụ thể khi nó khó đọc hoặc khi thay đổi kiểu của một nhánh có thể ảnh hưởng hợp đồng sau đó**.
+Type inference relies on a standalone reference conditional, which may produce a common type more complex than a single concrete interface name. In practice, common operations like `add(String)` usually remain callable, yet **you should not rely on a specific inferred type name when it is hard to read or when changing one branch's type could affect downstream contracts**.
 
-Lưu ý: cả hai phiên bản đều **chỉ tạo một object ở nhánh được chọn**, không tạo đồng thời hai collection.
+Note: both versions **create only one object on the chosen branch**, never two collections simultaneously.
 
-## 6. `var` có thể làm khác kết quả suy luận generic vì thiếu kiểu đích
+## 6. `var` Can Alter Generic Inference Results Due to Missing Target Type
 
-Đây là khác biệt quan trọng giữa hai kiểu khai báo sau:
+Here is an important difference between the two declarations below:
 
 ```java
 boolean chooseArray = false;
 
-// Có target type: compiler biết cần List<String>.
+// Has target type: compiler knows List<String> is required.
 java.util.List<String> names = chooseArray
         ? new java.util.ArrayList<>()
         : new java.util.LinkedList<>();
 names.add("JDK");
 
-// Không có target type từ vế trái.
+// No target type from the left-hand side.
 var inferred = chooseArray
         ? new java.util.ArrayList<>()
         : new java.util.LinkedList<>();
@@ -209,45 +209,45 @@ inferred.add(10);
 inferred.add("mixed");
 ```
 
-Trong biến `names`, kiểu đích `List<String>` giúp các phép tạo collection dùng `<>` suy luận phần tử `String`. Do đó `names.add(10)` sẽ bị từ chối ở thời điểm biên dịch.
+In `names`, the target type `List<String>` enables the `<>` collection creations to infer element type `String`. Hence `names.add(10)` will be rejected at compile time.
 
-Trong biến `inferred`, `var` không cung cấp `List<String>` làm kiểu đích; những phép tạo collection `new ArrayList<>()`/`new LinkedList<>()` trong các nhánh có thể suy luận tham số kiểu `Object`. Kết quả là `inferred.add(10)` và `inferred.add("mixed")` đều có thể biên dịch. Đây là **mất ràng buộc kiểu phần tử mà người viết có thể không mong muốn**.
+In `inferred`, `var` does not supply `List<String>` as a target type; `new ArrayList<>()`/`new LinkedList<>()` in the branches may infer type argument `Object`. As a result, both `inferred.add(10)` and `inferred.add("mixed")` can compile. This is an **unintended loss of element-type constraints**.
 
-Cách xử lý:
+How to handle it:
 
 ```java
 var inferredNames = chooseArray
         ? new java.util.ArrayList<String>()
         : new java.util.LinkedList<String>();
 inferredNames.add("JDK");
-// inferredNames.add(10); // Lỗi kiểu: Integer không phải String.
+// inferredNames.add(10); // Type error: Integer is not String.
 ```
 
-Hoặc chọn khai báo `List<String>` tường minh khi hợp đồng dữ liệu quan trọng hơn việc tiết kiệm tên kiểu.
+Or choose an explicit `List<String>` declaration when the data contract matters more than saving type names.
 
-Về thuật ngữ JLS:
+In JLS terminology:
 
-- Reference conditional là **poly expression** khi ở **assignment context** hoặc **invocation context**, nơi nó nhận được target type.
-- Nếu không ở hai ngữ cảnh đó, nó là **standalone expression** và kiểu được xác định từ các nhánh.
-- Với `var variable = initializer;`, compiler xem initializer như **không có assignment context để cung cấp target type cho chính initializer**. Vì vậy không thể suy luận rằng nó hoàn toàn giống `List<String> variable = initializer;`.
+- A reference conditional is a **poly expression** when in an **assignment context** or **invocation context**, where it receives a target type.
+- Outside those two contexts, it is a **standalone expression** and its type is determined from the branches.
+- In `var variable = initializer;`, the compiler treats the initializer as **having no assignment context to supply a target type to the initializer itself**. Therefore, one cannot assume it behaves identically to `List<String> variable = initializer;`.
 
-Hai cách viết trông gần nhau có thể dẫn đến **các kiểu generic khác nhau**. Đây là lý do không nên thay hàng loạt khai báo tường minh bằng `var` mà không xem initializer.
+Two similar-looking declarations can yield **different generic types**. That is why you should not bulk-replace explicit declarations with `var` without inspecting the initializer.
 
-### Không nhầm với kiểu trả về của generic method
+### Do Not Confuse with Generic Method Return Types
 
 ```java
 var first = java.util.List.of("a", "b"); // List<String>
 ```
 
-Dù `var` không đưa kiểu đích từ bên trái, các lời gọi generic vẫn có thể suy luận kiểu từ **đối số truyền vào**, nên ví dụ trên nhận `List<String>`. Vấn đề rõ nhất xuất hiện khi thông tin kiểu **không có trong constructor/lời gọi** như `new ArrayList<>()`, hoặc khi hai nhánh có các kiểu tham chiếu khó dung hòa.
+Even though `var` supplies no target type from the left, generic invocations can still infer types from **arguments passed in**, so the example above receives `List<String>`. Problems surface most clearly when type information **is absent from the constructor/call** like `new ArrayList<>()`, or when two branches have hard-to-reconcile reference types.
 
-Không có quy tắc “`var` luôn suy luận `Object`”. Kiểu thực tế phụ thuộc biểu thức và các quy tắc Java.
+There is no rule that "`var` always infers `Object`". The actual type depends on the expression and Java's rules.
 
-## 7. `null`: suy luận được kiểu chưa chắc an toàn runtime
+## 7. `null`: Being Able to Infer a Type Does Not Mean Runtime Safety
 
-Cần phân biệt ba tình huống.
+Distinguish three cases.
 
-**Tình huống A: một nhánh `null` và một nhánh tham chiếu**
+**Case A: one `null` branch and one reference branch**
 
 ```java
 boolean useNull = false;
@@ -255,38 +255,38 @@ var message = useNull ? null : "fallback"; // String
 System.out.println(message);               // fallback
 ```
 
-Compiler suy luận kiểu `String`, nhưng khi `useNull == true` thì giá trị là `null`. Nếu gọi `message.length()` lúc đó, chương trình sẽ ném `NullPointerException`.
+The compiler infers `String`, yet when `useNull == true`, the value is `null`. Calling `message.length()` then will throw `NullPointerException`.
 
-**Tình huống B: cả hai nhánh đều là `null`**
+**Case B: both branches are `null`**
 
 ```java
 boolean flag = true;
-// var notAllowed = flag ? null : null; // Lỗi: không thể suy luận kiểu từ null type.
+// var notAllowed = flag ? null : null; // Error: cannot infer type from null type.
 ```
 
-`var` không nhận initializer có kiểu `null`. Nếu thật sự cần giá trị nullable, khai báo kiểu phù hợp:
+`var` does not accept an initializer of type `null`. If a nullable value is genuinely required, declare an appropriate type:
 
 ```java
 String allowed = flag ? null : null;
 ```
 
-**Tình huống C: một nhánh primitive và một nhánh wrapper có giá trị `null`**
+**Case C: one primitive branch and one wrapper branch holding `null`**
 
 ```java
 boolean choosePrimitive = false;
 Integer boxed = null;
-// var total = choosePrimitive ? 1 : boxed; // Có thể NPE khi chọn boxed.
+// var total = choosePrimitive ? 1 : boxed; // May throw NPE when boxed is chosen.
 ```
 
-Vì nhánh `int` và nhánh `Integer` tạo numeric conditional có kiểu `int`, compiler có thể **unbox** `boxed`. Nếu chọn nhánh chứa `Integer null` thì xảy ra `NullPointerException`. Khai báo `var` không tự bảo vệ null:
+Because the `int` and `Integer` branches form a numeric conditional of type `int`, the compiler can **unbox** `boxed`. Selecting the branch containing `Integer null` triggers `NullPointerException`. Declaring with `var` offers no null protection:
 
-- Nếu null là dữ liệu hợp lệ, chọn chiến lược kiểu/giao diện thể hiện rõ chính sách null.
-- Nếu null không hợp lệ, kiểm tra hoặc chuẩn hóa dữ liệu trước.
-- Tránh trộn primitive với wrapper nullable trong một `?:` nếu chưa hiểu chuyển đổi kiểu.
+- If null is valid data, choose a type/interface strategy that states the null policy clearly.
+- If null is invalid, check or normalize the data beforehand.
+- Avoid mixing primitives with nullable wrappers in a single `?:` unless you understand the type conversions.
 
-## 8. Ví dụ Java 10+ chạy đầy đủ: kiểu số, reference, generic và null
+## 8. Complete Runnable Java 10+ Example: Numeric, Reference, Generic, and Null
 
-Tạo tệp `ConditionalInferenceDemo.java` với nội dung:
+Create `ConditionalInferenceDemo.java` with the following content:
 
 ```java
 import java.util.ArrayList;
@@ -332,14 +332,14 @@ public class ConditionalInferenceDemo {
 }
 ```
 
-Biên dịch theo đúng cú pháp/ngôn ngữ Java 10, sau đó chạy bằng JDK 10+:
+Compile using Java 10 syntax/language level, then run with JDK 10+:
 
 ```bash
 javac --release 10 ConditionalInferenceDemo.java
 java ConditionalInferenceDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 score=2.5
@@ -351,38 +351,38 @@ fallback=default
 nullable branch caused unboxing
 ```
 
-Phân tích từng dòng:
+Line-by-line analysis:
 
-1. `score` là `double` vì nhánh `5` (`int`) và `2.5` (`double`) được nâng kiểu số; khi `useFirst` là `false`, giá trị `2.5` được in ra.
-2. `tags` được tạo từ một trong hai lời gọi `List.of(...)`. Dữ liệu cả hai bên đều là chuỗi, và chương trình chọn danh sách `["api"]`.
-3. `names` có kiểu `List<String>` tường minh; các diamond constructor nhận ngữ cảnh kiểu ấy.
-4. `inferred` xuất phát từ hai constructor diamond **không có kiểu đích**; thêm cả số nguyên và chuỗi được compiler chấp nhận, cho ra `[10, mixed]`.
-5. `chooseLabel(false)` tạo `"inactive"` rồi viết hoa thành `"INACTIVE"`; `label` có kiểu `String` suy luận từ hai nhánh.
-6. `fallback` có kiểu `String` dù một nhánh là `null`; chương trình chọn `"default"`.
-7. `unsafe` có kiểu `int` theo quy tắc primitive/wrapper; nhánh `boxed == null` buộc unboxing nên đi vào `catch`. Phần này được cố ý bắt lỗi để chương trình demo chạy tiếp, **không** phải khuyến nghị dùng ngoại lệ để xử lý null hằng ngày.
+1. `score` is `double` because branches `5` (`int`) and `2.5` (`double`) undergo numeric promotion; when `useFirst` is `false`, `2.5` is printed.
+2. `tags` comes from one of two `List.of(...)` calls. Data on both sides are strings, and the program selects `["api"]`.
+3. `names` has explicit type `List<String>`; the diamond constructors receive that type context.
+4. `inferred` comes from two diamond constructors **without a target type**; adding both an integer and a string is accepted by the compiler, producing `[10, mixed]`.
+5. `chooseLabel(false)` yields `"inactive"` and uppercases it to `"INACTIVE"`; `label` has type `String` inferred from both branches.
+6. `fallback` has type `String` despite one branch being `null`; the program selects `"default"`.
+7. `unsafe` has type `int` per primitive/wrapper rules; the `boxed == null` branch forces unboxing and enters `catch`. This exception is caught intentionally so the demo program continues—it is **not** a recommendation to use exceptions for routine null handling.
 
-Khi chạy bằng một JDK hiện đại, tùy cách cài đặt môi trường cần có `javac`/`java` trên `PATH`. Lệnh `--release 10` giúp kiểm tra rằng cú pháp và API chương trình nằm trong giới hạn Java 10; nếu dự án dùng Java 17 hoặc 21 thì ví dụ vẫn hợp lệ.
+When running on a modern JDK, depending on environment setup, `javac`/`java` must be on `PATH`. The `--release 10` flag verifies that syntax and APIs stay within Java 10 bounds; if your project uses Java 17 or 21, the example remains valid.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-### 9.1. Nghĩ compiler chọn kiểu theo nhánh sẽ chạy
+### 9.1. Thinking the Compiler Picks the Type of the Executed Branch
 
 ```java
 boolean flag = true;
-var result = flag ? 1 : 2.0; // double, không phải int
+var result = flag ? 1 : 2.0; // double, not int
 ```
 
-Compiler không thay đổi kiểu của biến theo điều kiện ở runtime. Điều kiện `true` chỉ quyết định **giá trị**, không làm biến thành `int`.
+The compiler does not change a variable's type according to runtime conditions. The condition `true` only decides the **value**, not making the variable an `int`.
 
-### 9.2. Cho rằng mọi kiểu tham chiếu khác nhau đều trả `Object`
+### 9.2. Assuming All Differing Reference Types Yield `Object`
 
-`var value = flag ? objectA : objectB;` có thể nhận một kiểu cha hoặc tập hợp interface chung từ phép tính LUB. Khi kiểu này phức tạp, phương thức dùng được trên `value` có thể không như người viết nghĩ. Nếu API kỳ vọng một interface cụ thể, hãy dùng khai báo kiểu đó hoặc một phương thức factory trả về interface được định nghĩa rõ.
+`var value = flag ? objectA : objectB;` may receive a common parent type or set of interfaces from LUB computation. When that type is complex, methods callable on `value` may differ from what the author expects. If an API expects a specific interface, use that type declaration or a factory method returning a clearly defined interface.
 
-### 9.3. Cho rằng kiểu chung của số là “kiểu của biến có kích thước lớn hơn”
+### 9.3. Assuming the Common Numeric Type Is "The Larger Variable's Type"
 
-Quy tắc số có các trường hợp hằng `int` với `byte/short/char`, primitive-wrapper và phép nâng kiểu số. Thay vì đoán, kiểm tra JLS ```15.25.2 hoặc biên dịch một ví dụ nhỏ. Với code nghiệp vụ, ép kiểu hoặc khai báo kiểu rõ ràng khi thực sự cần kiểm soát chính xác.
+Numeric rules cover `int` constants with `byte/short/char`, primitive-wrapper pairs, and numeric promotion. Instead of guessing, check JLS §15.25.2 or compile a small test. In business code, cast or declare types explicitly when exact control is needed.
 
-### 9.4. Dùng `var` với hai nhánh generic có diamond thiếu ngữ cảnh
+### 9.4. Using `var` with Two Generic Branches Having Contextless Diamonds
 
 ```java
 var result = flag
@@ -390,13 +390,13 @@ var result = flag
         : new java.util.LinkedList<>();
 ```
 
-Đoạn này có thể suy luận kiểu phần tử là `Object`. Nếu hai nhánh cần quản lý `String`, hãy viết `new ArrayList<String>()`/`new LinkedList<String>()` hoặc khai báo `List<String> result`.
+This may infer the element type as `Object`. If both branches need to manage `String`, write `new ArrayList<String>()`/`new LinkedList<String>()` or declare `List<String> result`.
 
-### 9.5. Nhầm suy luận kiểu với kiểm tra `null`
+### 9.5. Confusing Type Inference with `null` Checking
 
-`var text = flag ? null : "ok";` hợp lệ về mặt kiểu nhưng `text` vẫn có thể là `null`. Ngược lại, `var number = flag ? 1 : nullableInteger;` có nguy cơ NPE do unboxing. Hãy giải quyết khả năng null của từng nhánh như một vấn đề dữ liệu riêng.
+`var text = flag ? null : "ok";` is well-typed yet `text` can still be `null`. Conversely, `var number = flag ? 1 : nullableInteger;` risks an NPE from unboxing. Address each branch's nullability as a separate data concern.
 
-### 9.6. Lồng `?:` quá sâu
+### 9.6. Nesting `?:` Too Deeply
 
 ```java
 var level = score >= 90 ? "excellent"
@@ -405,17 +405,17 @@ var level = score >= 90 ? "excellent"
         : "retry";
 ```
 
-Toán tử điều kiện có tính **kết hợp từ phải sang trái**, nhưng nhiều lớp lồng sẽ khó đọc. Khi có nhiều quy tắc phân loại, logging, exception hoặc side effect, một chuỗi `if/else` hoặc phương thức có tên thể hiện nghiệp vụ thường rõ hơn.
+The conditional operator is **right-associative**, yet deep nesting hurts readability. When there are multiple classification rules, logging, exceptions, or side effects, an `if/else` chain or a meaningfully named business method is usually clearer.
 
-### 9.7. Dùng biểu thức không tạo được giá trị
+### 9.7. Using Expressions That Produce No Value
 
-Hai nhánh của `?:` phải phù hợp với quy tắc một biểu thức điều kiện; không thể sử dụng lời gọi trả về `void` làm nhánh giá trị. Ví dụ sau **cố ý không biên dịch**:
+Both branches of `?:` must conform to conditional expression rules; you cannot use a `void`-returning call as a value branch. The following example **intentionally does not compile**:
 
 ```java
 // var x = flag ? System.out.println("A") : System.out.println("B");
 ```
 
-Nếu mục tiêu chỉ là thao tác theo điều kiện, dùng `if/else`:
+If the goal is simply conditional execution, use `if/else`:
 
 ```java
 if (flag) {
@@ -425,48 +425,48 @@ if (flag) {
 }
 ```
 
-## 10. Chọn `var` hay khai báo kiểu tường minh?
+## 10. Choose `var` or Explicit Type Declarations?
 
-| Tình huống | Cách viết nên cân nhắc | Vì sao |
+| Situation | Approach to consider | Why |
 | --- | --- | --- |
-| Hai nhánh là chuỗi, cùng ý nghĩa | `var label = flag ? "on" : "off";` | Kiểu `String` rõ từ biểu thức. |
-| Hai nhánh là số khác kiểu | `var value = flag ? 1 : 2.5;`, sau khi kiểm tra `double` có đúng ý | Tránh bất ngờ về numeric promotion. |
-| Hai implementation cùng một API | `List<String> list = flag ? new ArrayList<>() : new LinkedList<>();` | Khóa rõ contract về interface và generic. |
-| Một nhánh `null` | Khai báo kiểu tham chiếu rõ hoặc dùng cách biểu diễn null có chủ đích | Dễ thấy chính sách null tại điểm dùng. |
-| Hai nhánh là object thuộc các loại xa nhau | Cân nhắc một interface/DTO chung hoặc tách logic | Giúp API dễ hiểu hơn một kiểu LUB phức tạp. |
-| Chỉ muốn chạy một trong hai hành động `void` | `if/else` | `?:` phải sản sinh giá trị phù hợp. |
+| Both branches are strings with the same meaning | `var label = flag ? "on" : "off";` | Type `String` is obvious from the expression. |
+| Two branches are numbers of different types | `var value = flag ? 1 : 2.5;`, after checking if `double` is intended | Avoid surprises from numeric promotion. |
+| Two implementations of the same API | `List<String> list = flag ? new ArrayList<>() : new LinkedList<>();` | Explicitly locks in the interface and generic contract. |
+| One `null` branch | Declare an explicit reference type or handle null intentionally | Makes null policy visible at the usage site. |
+| Two branches are distantly related object types | Consider a common interface/DTO or refactor logic | Keeps the API clearer than a complex LUB type. |
+| Only want to run one of two `void` actions | `if/else` | `?:` must produce an appropriate value. |
 
-Quy tắc thực dụng: **dùng `var` khi cả hai nhánh và kiểu kết quả dễ thấy; giữ kiểu tường minh khi kiểu chung, generic hoặc chuyển đổi số là thông tin quan trọng với người đọc.** Không cần loại bỏ `var` khỏi mã Java hiện đại; điều cần làm là hiểu đúng kiểu được suy luận từ biểu thức.
+Practical rule: **use `var` when both branches and the result type are obvious; keep explicit types when the common type, generics, or numeric conversion is important information for the reader.** There is no need to banish `var` from modern Java code; what matters is accurately understanding the type inferred from the expression.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1.** `var x = flag ? 3 : 4L;` có kiểu gì nếu `flag == true`?
+**1.** What is the type of `var x = flag ? 3 : 4L;` if `flag == true`?
 
-**Đáp án:** `long`. Kiểu được xác định từ cả hai nhánh và phép nâng kiểu số, không dựa vào nhánh chạy.
+**Answer:** `long`. The type is determined from both branches and numeric promotion, not based on the executed branch.
 
-**2.** `var name = flag ? null : "Guest";` có lỗi biên dịch không? Có luôn khác `null` không?
+**2.** Does `var name = flag ? null : "Guest";` cause a compile error? Is it always non-`null`?
 
-**Đáp án:** Không lỗi; kiểu suy luận là `String`. Tuy nhiên khi `flag == true`, kết quả là `null`.
+**Answer:** No error; inferred type is `String`. However, when `flag == true`, the result is `null`.
 
-**3.** Vì sao `List<String> chosen = flag ? new ArrayList<>() : new LinkedList<>();` an toàn hơn `var chosen = flag ? new ArrayList<>() : new LinkedList<>();` nếu danh sách chỉ nhận chuỗi?
+**3.** Why is `List<String> chosen = flag ? new ArrayList<>() : new LinkedList<>();` safer than `var chosen = flag ? new ArrayList<>() : new LinkedList<>();` if the list only accepts strings?
 
-**Đáp án:** Kiểu khai báo `List<String>` cung cấp ngữ cảnh suy luận cho diamond constructor và bảo đảm kiểu phần tử. Với `var`, biểu thức khởi tạo không có target type từ bên trái và có thể suy luận kiểu phần tử là `Object`.
+**Answer:** Declaring `List<String>` supplies inference context for the diamond constructors and guarantees the element type. With `var`, the initializer lacks a left-hand target type and may infer element type `Object`.
 
-**4.** Với `Integer boxed = null; var x = flag ? 1 : boxed;`, tại sao có thể xảy ra NPE?
+**4.** With `Integer boxed = null; var x = flag ? 1 : boxed;`, why can an NPE occur?
 
-**Đáp án:** Kết quả numeric conditional có kiểu `int`; nếu chọn nhánh `boxed`, giá trị `Integer null` phải được unbox.
+**Answer:** The numeric conditional result has type `int`; if the `boxed` branch is chosen, the `Integer null` value must be unboxed.
 
-**5.** Có thể dùng `var x = flag ? null : null;` để tạo biến nullable chưa chọn kiểu không?
+**5.** Can `var x = flag ? null : null;` be used to create a nullable variable without choosing a type yet?
 
-**Đáp án:** Không. Hai nhánh đều thuộc `null type` và không cung cấp kiểu hữu ích cho `var`; cần một kiểu tham chiếu tường minh.
+**Answer:** No. Both branches belong to the `null type` and provide no usable type for `var`; an explicit reference type is needed.
 
-**6.** Khi điều kiện là `true`, Java có bỏ qua lỗi kiểu ở nhánh còn lại vì nhánh đó không thực thi không?
+**6.** When the condition is `true`, does Java ignore type errors in the other branch because that branch does not execute?
 
-**Đáp án:** Không. Nhánh không chọn không được đánh giá ở runtime, nhưng compiler vẫn kiểm tra cú pháp và quy tắc kiểu của cả hai nhánh.
+**Answer:** No. The unchosen branch is not evaluated at runtime, yet the compiler still checks syntax and type rules for both branches.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Official References Still Applicable
 
-- [Java Language Specification, ```15.25 — Conditional Operator `?:`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): phân loại boolean/numeric/reference conditional, kiểu kết quả, poly expression và standalone expression.
-- [Java Language Specification, ```14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): cách xác định kiểu của biến khai báo bằng `var`.
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): thiết kế tính năng `var` được đưa vào Java 10.
-- [OpenJDK Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): hướng dẫn dùng `var` dễ đọc, tránh làm mờ thông tin kiểu.
+- [Java Language Specification, §15.25 — Conditional Operator `?:`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): boolean/numeric/reference conditional classification, result types, poly expressions, and standalone expressions.
+- [Java Language Specification, §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): how the type of a variable declared with `var` is determined.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): design of the `var` feature introduced in Java 10.
+- [OpenJDK Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): guidelines for readable `var` usage without obscuring type information.

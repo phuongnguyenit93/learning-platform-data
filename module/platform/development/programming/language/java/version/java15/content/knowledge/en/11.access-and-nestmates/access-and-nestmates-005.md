@@ -1,23 +1,23 @@
-# Package, module, protection domain và class loader khi định nghĩa hidden class (Java 15+)
+# Package, Module, Protection Domain, and Class Loader When Defining Hidden Classes (Java 15+)
 
-## 1. Học gì ở bài này?
+## 1. What will you learn in this lesson?
 
-Từ Java 15, `MethodHandles.Lookup.defineHiddenClass(...)` cho phép định nghĩa một **hidden class** từ mảng byte `.class` hợp lệ, mà không tạo ra một lớp mang binary name có thể được tìm lại bằng `Class.forName` hoặc `ClassLoader.loadClass`. Khác biệt này hữu ích cho framework, bộ sinh bytecode và runtime ngôn ngữ, nhưng **không** có nghĩa lớp mới được tự do lựa chọn package, module, quyền truy cập hay class loader.
+Starting in Java 15, `MethodHandles.Lookup.defineHiddenClass(...)` allows defining a **hidden class** from a valid `.class` byte array without creating a class with a binary name discoverable by `Class.forName` or `ClassLoader.loadClass`. This difference is useful for frameworks, bytecode generators, and language runtimes, yet **does not** mean the new class can freely choose its package, module, access permissions, or class loader.
 
-Một hidden class được định nghĩa trong **ngữ cảnh của lookup class**. JVM coi nó có cùng:
+A hidden class is defined in **the context of the lookup class**. The JVM treats it as having the same:
 
-1. **Runtime package** với lookup class.
-2. **Module** với lookup class.
-3. **Protection domain** với lookup class.
-4. **Defining class loader** với lookup class (dù không được class loader đăng ký và tìm theo tên như một lớp thông thường).
+1. **Runtime package** as the lookup class.
+2. **Module** as the lookup class.
+3. **Protection domain** as the lookup class.
+4. **Defining class loader** as the lookup class (even though it is not registered by the class loader or looked up by name like an ordinary class).
 
-Bài học giải thích bốn mối quan hệ trên, cách chúng ảnh hưởng đến **package-private access**, quyền theo Java Platform Module System (JPMS) và **nest-based private access**, cùng ví dụ chạy được có kiểm tra từng thuộc tính bằng Java SE.
+This lesson explains these four relationships, how they affect **package-private access**, permissions under the Java Platform Module System (JPMS), and **nest-based private access**, along with a runnable Java SE example that verifies each property.
 
-Kiến thức này **vẫn áp dụng trong Java hiện đại**. Hidden classes là tính năng chính thức trong Java 15 (JEP 371), không phải preview và không dùng cơ chế nội bộ lỗi thời như `Unsafe.defineAnonymousClass`. Với dự án mới, sử dụng JDK còn được hỗ trợ; tùy chọn `--release 15` ở ví dụ chỉ nhằm bảo đảm tính tương thích cú pháp/API với Java 15.
+This knowledge **still applies in modern Java**. Hidden classes are an official feature in Java 15 (JEP 371), not a preview feature, and do not use obsolete internal mechanisms such as `Unsafe.defineAnonymousClass`. For new projects, use a supported JDK; `--release 15` in the examples simply ensures syntax/API compatibility with Java 15.
 
-## 2. Trước hết: hidden class được tạo ở đâu?
+## 2. First: where is a hidden class created?
 
-API cốt lõi:
+Core API:
 
 ```java
 MethodHandles.Lookup original = MethodHandles.lookup();
@@ -26,154 +26,154 @@ MethodHandles.Lookup hiddenLookup = original.defineHiddenClass(
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ```
 
-Đây là **đoạn minh họa**, cần đặt trong một phương thức và có `classBytes` hợp lệ. `original` là một `Lookup` có quyền của class gọi `MethodHandles.lookup()`. Phương thức nhận:
+This is an **illustrative snippet** that must be placed inside a method with a valid `classBytes` array. `original` is a `Lookup` holding the privileges of the class calling `MethodHandles.lookup()`. The method takes:
 
-- `classBytes`: **toàn bộ byte của một JVM `ClassFile`**, không phải văn bản Java hay chuỗi hex. Thông thường tạo bằng `javac` rồi đọc bằng `InputStream.readAllBytes()` hoặc `Files.readAllBytes()`.
-- `initialize`: `true` yêu cầu JVM khởi tạo hidden class ngay trong lời gọi; `false` chưa khởi tạo chỉ vì đang định nghĩa lớp. Việc kích hoạt khởi tạo về sau vẫn theo quy tắc JVM.
-- `ClassOption...`: tùy chọn `NESTMATE` để tham gia nest của lookup class và `STRONG` để ràng buộc vòng đời với defining loader như lớp thường. Có thể không truyền tùy chọn nào.
+- `classBytes`: **all bytes of a JVM `ClassFile`**, not Java source text or a hex string. Typically compiled with `javac` and then read via `InputStream.readAllBytes()` or `Files.readAllBytes()`.
+- `initialize`: `true` asks the JVM to initialize the hidden class immediately during the call; `false` avoids initializing it solely because the class is being defined. Later initialization triggers still follow JVM rules.
+- `ClassOption...`: `NESTMATE` to join the lookup class's nest and `STRONG` to bind its lifecycle to the defining loader like a normal class. You may pass no options at all.
 
-Giá trị trả về là **Lookup mới trên chính hidden class**, không phải trực tiếp một `Class<?>`. Từ đó mới lấy `hiddenLookup.lookupClass()` hoặc tạo method handle để gọi phương thức.
+The return value is **a new Lookup on the hidden class itself**, not directly a `Class<?>`. From there you obtain `hiddenLookup.lookupClass()` or create method handles to invoke methods.
 
-### Hidden class có tên không?
+### Does a hidden class have a name?
 
-`Class.getName()` của hidden class có dạng gần giống `demo.HiddenContextDemo$Template/0x...`. Dấu `/` và phần suffix do JVM tạo là đặc trưng của **tên không phải binary name**; không nên so sánh toàn bộ suffix hay lưu làm định danh ổn định. `Class.isHidden()` mới là cách kiểm tra trực tiếp trạng thái hidden.
+`Class.getName()` of a hidden class looks roughly like `demo.HiddenContextDemo$Template/0x...`. The `/` and JVM-generated suffix characterize a **non-binary name**; do not compare the entire suffix or persist it as a stable identifier. `Class.isHidden()` is the direct way to check hidden status.
 
-Vì không có binary name thông thường, bạn không thể viết source `new demo.HiddenContextDemo$Template/0x...()`, không thể nạp lại hidden class bằng `Class.forName(hiddenClass.getName())`, và lớp khác không thể tham chiếu nó qua symbolic reference thông thường trong constant pool. Nhưng có thể giữ `Class<?>`, `Lookup`, `MethodHandle` hoặc instance để tiếp tục dùng.
+Because it lacks a normal binary name, you cannot write source code such as `new demo.HiddenContextDemo$Template/0x...()`, you cannot reload the hidden class with `Class.forName(hiddenClass.getName())`, and other classes cannot reference it through ordinary symbolic references in a constant pool. However, you can keep the `Class<?>`, `Lookup`, `MethodHandle`, or an instance to continue using it.
 
-## 3. Package: tên giống nhau **chưa đủ** để có quyền truy cập
+## 3. Package: matching names alone are **not enough** for access
 
-### 3.1. Package trong source và runtime package
+### 3.1. Source package vs. runtime package
 
-Trong source Java, dòng `package demo;` biểu thị tên package. **Runtime package** trong JVM phụ thuộc **cả package name và defining class loader**. Hai class có cùng chuỗi tên package `demo` nhưng do **hai defining loaders khác nhau** định nghĩa thì không đương nhiên thuộc cùng runtime package, nên không được dùng quyền package-private của nhau chỉ vì cùng tên văn bản.
+In Java source, `package demo;` denotes a package name. A **runtime package** in the JVM depends on **both the package name and the defining class loader**. Two classes sharing the package name string `demo` but defined by **two different defining loaders** do not automatically belong to the same runtime package, and thus do not gain each other's package-private access merely from having the same text name.
 
-Với `defineHiddenClass`, class file phải khai báo **internal class name** thuộc **cùng package** với lookup class. JVM sau đó đánh dấu hidden class có **cùng runtime package** với lookup class. Đây là điều kiện thiết yếu vì bytecode được tạo ra có thể truy cập các thành viên package-private thuộc package ấy.
+With `defineHiddenClass`, the class file must declare an **internal class name** in **the same package** as the lookup class. The JVM then marks the hidden class as having **the same runtime package** as the lookup class. This condition is essential because generated bytecode may access package-private members of that package.
 
-Ví dụ:
+Examples:
 
-| Lookup class | Internal name của bytes | Kết quả |
+| Lookup class | Internal name in bytes | Result |
 | --- | --- | --- |
-| `demo.Host` | `demo/Generated` | Cùng package, có thể thỏa điều kiện package |
-| `demo.Host` | `demo/Host$Template` | Cùng package, hợp lệ về tên package |
-| `demo.Host` | `other/Generated` | Khác package, bị từ chối (`IllegalArgumentException`) |
-| `a.b.Host` | `a/b/Generated` | Cùng package `a.b` |
-| `a.b.Host` | `a/Generated` | Khác package, không hợp lệ |
+| `demo.Host` | `demo/Generated` | Same package; can satisfy the package condition |
+| `demo.Host` | `demo/Host$Template` | Same package; valid package name |
+| `demo.Host` | `other/Generated` | Different package; rejected (`IllegalArgumentException`) |
+| `a.b.Host` | `a/b/Generated` | Same package `a.b` |
+| `a.b.Host` | `a/Generated` | Different package; invalid |
 
-**Cùng package không đủ để bảo đảm lời gọi thành công:** bytes còn phải đúng định dạng `ClassFile`, version được JVM hỗ trợ, lookup phải đủ quyền, và các class/supertype/dependency phải liên kết được.
+**Being in the same package is not enough to guarantee the call succeeds:** the bytes must also have valid `ClassFile` format, a version supported by the JVM, a sufficiently privileged lookup, and linkable classes/supertypes/dependencies.
 
-### 3.2. Package-private khác private của nest
+### 3.2. Package-private differs from nest private
 
-- **Package-private** (không có `public`/`protected`/`private`) được kiểm soát bởi **runtime package**. Hidden class cùng runtime package có thể dùng quyền package-private mà các quy tắc JVM cho phép.
-- **Private** được bảo vệ bởi quy tắc **nest-based access control**. Chỉ cùng runtime package **không** cho phép truy cập tùy ý `private` của class khác.
-- Để hidden class là **nestmate** của lookup class, dùng `ClassOption.NESTMATE`. Nếu không truyền, hidden class mặc định là **nest riêng của chính nó**, kể cả khi bytes xuất phát từ một nested class do `javac` biên dịch.
+- **Package-private** (no `public`/`protected`/`private` modifier) is governed by the **runtime package**. A hidden class in the same runtime package can use package-private access as permitted by JVM rules.
+- **Private** is protected by **nest-based access control**. Sharing only the runtime package does **not** permit arbitrary access to another class's `private` members.
+- To make the hidden class a **nestmate** of the lookup class, pass `ClassOption.NESTMATE`. If omitted, the hidden class defaults to **its own nest**, even when the bytes originate from a nested class compiled by `javac`.
 
-Do đó, câu “hidden class cùng package với host” **không thể thay thế** yêu cầu `NESTMATE` khi generated bytecode cần gọi trực tiếp private method của một nest khác.
+Therefore, "the hidden class is in the same package as the host" **cannot substitute** for `NESTMATE` when generated bytecode needs to call a private method of another nest directly.
 
-### 3.3. Không bỏ qua kiểm tra quyền qua `Lookup`
+### 3.3. Do not bypass permission checks through `Lookup`
 
-`MethodHandles.lookup()` tạo một lookup có **full privilege access** đối với class đang gọi nó. `defineHiddenClass` yêu cầu lookup có full privilege access (bao gồm quyền `PRIVATE` và `MODULE`).
+`MethodHandles.lookup()` creates a lookup with **full privilege access** for the class calling it. `defineHiddenClass` requires a lookup with full privilege access (including `PRIVATE` and `MODULE` privileges).
 
-`MethodHandles.publicLookup()` chỉ có khả năng giới hạn cho thành viên public của các class phù hợp; nó **không đủ quyền** để `defineHiddenClass` và có thể dẫn đến `IllegalAccessException`. Tương tự, `lookup.in(targetClass)` có thể **giảm quyền** khi dịch sang class/package/nest/module khác; không thể tự nâng lại các quyền đã mất.
+`MethodHandles.publicLookup()` has capabilities restricted to public members of accessible classes; it **lacks sufficient privileges** for `defineHiddenClass` and can lead to `IllegalAccessException`. Similarly, `lookup.in(targetClass)` can **reduce privileges** when moving to another class/package/nest/module; lost privileges cannot be restored on their own.
 
-Hãy sử dụng lookup do **mã đáng tin cậy trong module/package phù hợp** cung cấp. Không phát tán một lookup có toàn quyền cho mã không tin cậy: nó là **capability** có thể cho phép truy cập các thành viên không public của phạm vi tương ứng.
+Use a lookup provided by **trusted code in the appropriate module/package**. Do not hand out a full-privilege lookup to untrusted code: it is a **capability** that can allow access to non-public members in the corresponding scope.
 
-## 4. Module: hidden class thuộc module của lookup class
+## 4. Module: the hidden class belongs to the lookup class's module
 
-JPMS (Java Platform Module System) quản lý khả năng đọc module, `exports`, `opens` và quyền truy cập ở ranh giới module. Với `defineHiddenClass`, JVM coi hidden class thuộc **chính module** của lookup class, thay vì lấy module từ tên file hay tự tạo một module mới.
+JPMS (Java Platform Module System) manages module readability, `exports`, `opens`, and access across module boundaries. With `defineHiddenClass`, the JVM treats the hidden class as belonging to **the exact module** of the lookup class, rather than taking a module from a filename or creating a new module.
 
-| Tình huống của lookup class | Module của hidden class |
+| Lookup class situation | Module of the hidden class |
 | --- | --- |
-| Host chạy trên classpath, thuộc **unnamed module** của loader | Cùng unnamed module với host |
-| Host trong một named module, ví dụ `hidden.demo` | Cùng named module `hidden.demo` |
-| Bytecode có tên class cùng package nhưng lookup từ module khác | Không dùng tên package để “chọn” module khác; phải có lookup có đủ quyền ở module đích |
+| Host runs on the classpath, belonging to the loader's **unnamed module** | Same unnamed module as the host |
+| Host is in a named module, e.g., `hidden.demo` | Same named module `hidden.demo` |
+| Bytecode has a class name in the same package, but the lookup comes from another module | You cannot use the package name to "pick" another module; you must have a lookup with sufficient privileges in the target module |
 
-**Một class loader có thể định nghĩa class thuộc nhiều module khác nhau.** Cùng class loader **không đồng nghĩa cùng module**; trong `defineHiddenClass` cả hai cùng nhau phù hợp vì JVM sử dụng ngữ cảnh lookup class.
+**One class loader can define classes belonging to multiple different modules.** Sharing a class loader **does not mean sharing a module**; in `defineHiddenClass`, both align because the JVM uses the lookup class's context.
 
-### 4.1. `exports` và `opens` không giống nhau
+### 4.1. `exports` and `opens` are not the same
 
-- `exports demo.api;` trong `module-info.java` cho phép các module đọc module này truy cập **public types và public members** trong package được export, theo quy tắc JPMS.
-- `opens demo.internal;` (hoặc `opens ... to target.module;`) chủ yếu phục vụ **deep reflection** từ module khác trong phạm vi được mở.
-- Không có khai báo nào tự trao `full privilege access` cho code bên ngoài. `opens` không cho phép bạn dùng một `publicLookup()` để tự định nghĩa hidden class trong package của module kia.
+- `exports demo.api;` in `module-info.java` lets modules that read this module access **public types and public members** in the exported package under JPMS rules.
+- `opens demo.internal;` (or `opens ... to target.module;`) primarily serves **deep reflection** from another module within the opened scope.
+- Neither declaration automatically grants `full privilege access` to external code. `opens` does not let you use a `publicLookup()` to define hidden classes in a package of that module.
 
-`MethodHandles.privateLookupIn` có thể tạo lookup với quyền private vào target class **khi thỏa điều kiện module và quyền**. Tuy nhiên, **đổi lookup qua ranh giới module làm mất `MODULE` mode**, và vì `defineHiddenClass` đòi **full privilege access**, không thể giả định một lookup chuyển từ module khác bằng `privateLookupIn` sẽ gọi `defineHiddenClass` được. Giải pháp đúng khi framework cần định nghĩa hidden class trong module đích là **hợp tác với một điểm vào đáng tin cậy trong chính module ấy** để cung cấp hoặc thực hiện thao tác thích hợp, thay vì cố vượt JPMS.
+`MethodHandles.privateLookupIn` can create a lookup with private access to a target class **when module and privilege conditions are met**. However, **moving a lookup across a module boundary drops the `MODULE` mode**, and because `defineHiddenClass` requires **full privilege access**, you cannot assume a lookup obtained from another module via `privateLookupIn` will be able to call `defineHiddenClass`. The proper design when a framework needs to define hidden classes in a target module is to **cooperate with a trusted entry point inside that module itself** to supply or perform the appropriate operation, rather than trying to circumvent JPMS.
 
-Đối với ứng dụng chỉ chạy trên classpath, mã nguồn vẫn có thể dùng `MethodHandles.lookup()` trong host và kiểm tra `getModule()` bằng API chuẩn. Việc chưa dùng `module-info.java` không biến hidden class thành một phần của module `java.base`.
+For applications running only on the classpath, code can still call `MethodHandles.lookup()` in the host and inspect `getModule()` using standard APIs. Not having `module-info.java` does not turn a hidden class into part of the `java.base` module.
 
-## 5. Protection domain: cùng ngữ cảnh nguồn gốc, **không phải sandbox**
+## 5. Protection domain: same origin context, **not a sandbox**
 
-`java.security.ProtectionDomain` mô tả miền bảo vệ gắn với class, bao gồm thông tin như code source và các metadata/chính sách quyền lịch sử của Java. Khi JVM định nghĩa hidden class qua `Lookup.defineHiddenClass`, nó đánh dấu class đó có **cùng protection domain** với lookup class.
+`java.security.ProtectionDomain` describes the protection domain associated with a class, including information such as the code source and Java's historical permission metadata/policies. When the JVM defines a hidden class via `Lookup.defineHiddenClass`, it assigns that class **the same protection domain** as the lookup class.
 
-Có thể quan sát:
+This can be observed with:
 
 ```java
 boolean sameDomain = hiddenClass.getProtectionDomain()
         == hostClass.getProtectionDomain();
 ```
 
-Đây là **đoạn minh họa**; cần có `hiddenClass` và `hostClass`. Với hidden class được tạo từ đúng lookup class, phép so sánh identity minh họa tương quan domain do API quy định.
+This is an **illustrative snippet**; `hiddenClass` and `hostClass` must be in scope. For a hidden class created from that lookup class, the identity comparison illustrates the domain relationship specified by the API.
 
-Điều **không nên** suy luận:
+What you **should not** infer:
 
-- Hidden class không tự có **sandbox riêng** để chạy bytecode tùy ý.
-- “Cùng protection domain” **không** có nghĩa bytes mới an toàn, không có side effects hoặc không thể đọc file, mở kết nối, thực thi logic nguy hiểm.
-- Không nên xây cơ chế an toàn mới dựa trên việc bật Security Manager cũ; cách dùng Security Manager này đã bị vô hiệu hóa trong các JDK hiện đại. ProtectionDomain vẫn là khái niệm/metadata của Java và là một phần ngữ nghĩa của API, nhưng không phải tường bảo mật cho untrusted code.
-- Không nên chuyển bytecode từ nguồn không tin cậy cho `defineHiddenClass` chỉ vì bạn dự đoán protection domain giống host. **Định nghĩa bytecode là cho phép JVM chạy mã** trong ngữ cảnh runtime.
+- A hidden class does not automatically get **its own sandbox** to run arbitrary bytecode.
+- "Same protection domain" does **not** mean the new bytes are safe, free of side effects, or unable to read files, open connections, or run dangerous logic.
+- Do not build new security mechanisms around enabling the legacy Security Manager; this Security Manager usage has been disabled in modern JDKs. `ProtectionDomain` remains a Java concept/metadata and part of the API semantics, not a security wall for untrusted code.
+- Do not pass bytecode from untrusted sources to `defineHiddenClass` merely because you expect the protection domain to match the host. **Defining bytecode allows the JVM to execute code** in the runtime context.
 
-Nếu cần xử lý plugin hoặc bytecode chưa tin cậy, áp dụng mô hình nguồn gốc và cách ly thực tế (chẳng hạn tiến trình riêng, kiểm soát tài nguyên, xác minh artifact); không coi hidden class như một cơ chế cách ly.
+If you need to handle untrusted plugins or bytecode, apply genuine provenance and isolation models (such as separate processes, resource controls, and artifact verification); do not treat hidden classes as an isolation mechanism.
 
-## 6. Class loader: “defining loader” không đồng nghĩa có thể tìm theo tên
+## 6. Class loader: "defining loader" does not mean lookup by name
 
-### 6.1. JVM gán defining loader của lookup class
+### 6.1. The JVM assigns the lookup class's defining loader
 
-Khi gọi `defineHiddenClass`, JVM **không** yêu cầu `ClassLoader.defineClass` để tạo class có tên. Thay vào đó, JVM trực tiếp tạo hidden class và **đánh dấu defining loader** là defining loader của lookup class. Vì vậy:
+When calling `defineHiddenClass`, the JVM does **not** ask `ClassLoader.defineClass` to create a named class. Instead, the JVM creates the hidden class directly and **records its defining loader** as the defining loader of the lookup class. Therefore:
 
 ```java
 boolean sameLoader = hiddenClass.getClassLoader()
         == hostClass.getClassLoader();
 ```
 
-Kết quả là `true` nếu `hostClass` chính là lookup class dùng để định nghĩa hidden class.
+The result is `true` if `hostClass` is the lookup class used to define the hidden class.
 
-Sự tương đồng này **không** biến hidden class thành một lớp có tên công khai trong bảng tìm kiếm của loader:
+This identity does **not** make the hidden class a publicly named class in the loader's lookup table:
 
-- `Class.forName(hiddenClass.getName())` không tìm lại hidden class.
-- `ClassLoader.loadClass(hiddenClass.getName())` không tìm lại hidden class.
-- JVM **không ghi initiating loader** cho hidden class theo cơ chế nạp có tên thông thường.
-- Hidden class có thể dùng class loader đã đánh dấu để phân giải **các lớp phụ thuộc có tên bình thường** khi cần liên kết.
+- `Class.forName(hiddenClass.getName())` does not find the hidden class.
+- `ClassLoader.loadClass(hiddenClass.getName())` does not find the hidden class.
+- The JVM **does not record an initiating loader** for a hidden class under normal named class loading.
+- The hidden class can use the assigned class loader to resolve **normally named dependent classes** when linking is needed.
 
-Một hệ thống tạo class động phải **giữ `Class<?>`/`Lookup`/`MethodHandle`** nếu còn cần sử dụng hidden class. Không dựa vào suffix `/0x...`, không lưu tên hidden vào database rồi chờ loader khôi phục nó.
+A dynamic class-generation system must **retain the `Class<?>` / `Lookup` / `MethodHandle`** if it still needs to use the hidden class. Do not rely on the `/0x...` suffix, and do not store the hidden name in a database expecting a loader to restore it.
 
-### 6.2. Vòng đời: mặc định yếu và tùy chọn `STRONG`
+### 6.2. Lifecycle: weak by default vs. the `STRONG` option
 
-| Định nghĩa | Quan hệ với defining loader | Tác động |
+| Definition | Relationship to defining loader | Impact |
 | --- | --- | --- |
-| Không truyền `STRONG` (mặc định) | Hidden class có thể được dỡ tải **độc lập** ngay cả khi loader vẫn reachable | Phù hợp nhiều lớp triển khai tạm thời do runtime sinh ra |
-| Truyền `Lookup.ClassOption.STRONG` | Hidden class có quan hệ mạnh với defining loader như class thường | Hidden class có thể tồn tại đến khi loader có thể được GC dỡ |
-| Giữ `Class<?>`, `MethodHandle`, instance hoặc reference liên quan | Vẫn có các tham chiếu cần thiết đến hidden class | Không được giả định lớp sẽ dỡ tải trong khi còn dùng |
+| Without `STRONG` (default) | The hidden class can be unloaded **independently** even while the loader remains reachable | Suits many temporary runtime-generated implementation classes |
+| With `Lookup.ClassOption.STRONG` | The hidden class has a strong relationship with the defining loader like a normal class | The hidden class can remain alive until the loader itself can be GC-unloaded |
+| Retaining `Class<?>`, `MethodHandle`, instance, or related reference | Live references to the hidden class still exist | Do not assume the class will unload while still in use |
 
-**Không có lời hứa về thời điểm GC/unload.** Không thể “ép” một hidden class dỡ ngay chỉ bằng cách đặt biến local bằng `null`. Trong framework sinh hàng nghìn lớp, hãy kiểm soát cache, reference và memory pressure; chỉ dùng `STRONG` khi vòng đời thực sự cần gắn với defining loader.
+**There is no guarantee about when GC/unloading occurs.** You cannot "force" a hidden class to unload immediately simply by setting a local variable to `null`. In frameworks generating thousands of classes, manage caches, references, and memory pressure carefully; use `STRONG` only when the lifecycle genuinely needs to be tied to the defining loader.
 
-### 6.3. Runtime package và class loader là một cặp
+### 6.3. Runtime package and class loader form a pair
 
-Nếu `demo.Host` được loader A định nghĩa, còn `demo.Other` được loader B định nghĩa, hai class **cùng tên package** chưa chắc có quyền package-private của nhau. Với hidden class do `demo.Host` tạo qua lookup của nó, JVM cho class mới cùng runtime package/defining loader với `demo.Host`. Không thể dùng `Lookup` của Host A để cấp quyền cho class loader B hoặc module khác một cách tùy ý.
+If `demo.Host` is defined by loader A and `demo.Other` is defined by loader B, the two classes—despite having **the same package name**—do not necessarily have package-private access to each other. For a hidden class created by `demo.Host` via its lookup, the JVM gives the new class the same runtime package and defining loader as `demo.Host`. You cannot use Host A's `Lookup` to grant permissions to class loader B or another module arbitrarily.
 
-## 7. Nest: quan hệ riêng biệt với package, module và loader
+## 7. Nest: a relationship distinct from package, module, and loader
 
-Một **nest** chứa một nest host và các nestmates, cho phép các class trong cùng nest truy cập **private members** của nhau theo quy tắc JVM. Với class Java lồng thông thường, compiler có thể phát sinh metadata `NestHost`/`NestMembers`.
+A **nest** contains a nest host and nestmates, allowing classes in the same nest to access each other's **private members** under JVM rules. For ordinary nested Java classes, the compiler can emit `NestHost`/`NestMembers` metadata.
 
-Khi class file được biến thành hidden class:
+When a class file is turned into a hidden class:
 
-- Nếu **không** truyền `ClassOption.NESTMATE`, hidden class có **nest của riêng nó**.
-- Nếu truyền `NESTMATE`, JVM thêm hidden class vào **nest của lookup class**. Nest host của hidden class có thể là outer nest host của lookup class nếu lookup class là nested class.
-- `NESTMATE` không cho phép vượt module/package, không tự bỏ qua bytecode verification, không sửa lỗi class file khác package và không giúp truy cập `private` của *mọi* class tùy ý.
-- `NESTMATE` và `STRONG` là các ý nghĩa **độc lập**: một cái liên quan **private access**, một cái liên quan **lifecycle/class loader reachability**.
+- If `ClassOption.NESTMATE` is **not** passed, the hidden class has **its own nest**.
+- If `NESTMATE` is passed, the JVM adds the hidden class to **the lookup class's nest**. The hidden class's nest host can be the lookup class's outer nest host if the lookup class is a nested class.
+- `NESTMATE` does not allow bypassing module/package rules, does not skip bytecode verification, does not fix class-file package mismatches, and does not grant access to `private` members of *arbitrary* classes.
+- `NESTMATE` and `STRONG` have **independent** meanings: one concerns **private access**, the other concerns **lifecycle/class loader reachability**.
 
-**Điểm quan trọng:** nếu class file mẫu được biên dịch từ một nested class, đừng cho rằng các NestHost attributes trong bytes sẽ tự động biến hidden class thành nestmate. Hãy truyền `NESTMATE` một cách rõ ràng khi mã sinh ra cần truy cập private của host.
+**Key point:** if the template class file was compiled from a nested class, do not assume the `NestHost` attributes in the bytes will automatically make the hidden class a nestmate. Pass `NESTMATE` explicitly when generated code needs to access the host's private members.
 
-## 8. Ví dụ đầy đủ: kiểm chứng package, module, protection domain, loader và nest
+## 8. Complete example: verifying package, module, protection domain, loader, and nest
 
-Ví dụ sau sử dụng **chỉ Java SE**. `Template` là class lồng tĩnh để `javac` tạo ra một file `.class` hợp lệ và có bytecode gọi tới phương thức `private` của outer class. Chương trình đọc **bytes** của file ấy, định nghĩa **hai hidden classes độc lập** từ cùng bytes (một lớp không có NESTMATE, một lớp có NESTMATE), so sánh các thuộc tính và gọi phương thức private thông qua hidden nestmate.
+The following example uses **Java SE only**. `Template` is a static nested class so `javac` generates a valid `.class` file with bytecode calling the outer class's `private` method. The program reads the **bytes** of that file, defines **two independent hidden classes** from the same bytes (one without NESTMATE, one with NESTMATE), compares their properties, and calls the private method through the hidden nestmate.
 
-### 8.1. Cấu trúc dự án
+### 8.1. Project structure
 
 ```text
 project/
@@ -182,7 +182,7 @@ project/
         └── HiddenContextDemo.java
 ```
 
-Tạo file **`src/demo/HiddenContextDemo.java`**:
+Create the file **`src/demo/HiddenContextDemo.java`**:
 
 ```java
 package demo;
@@ -248,20 +248,20 @@ public class HiddenContextDemo {
 }
 ```
 
-`Template` được compiler tạo thành file `HiddenContextDemo$Template.class` cùng package `demo`. Ở đây chữ `$` trong tên file resource là một phần tên class lồng được biên dịch, không phải “nơi viết” hidden class trong source. `getResourceAsStream(...)` chỉ đọc dữ liệu từ resource, **không** gọi `Class.forName` với hidden name.
+`Template` is compiled into `HiddenContextDemo$Template.class` in package `demo`. Here `$` in the resource filename is part of the compiled nested class's name, not "where the hidden class is written" in source. `getResourceAsStream(...)` only reads bytes from the resource; it does **not** call `Class.forName` with a hidden name.
 
-Khi biên dịch, JVM class file chứa mã `readSecret()` có quyền nestmate của outer class theo cấu trúc source bình thường. Nhưng khi bytes đó được định nghĩa thành hidden class, tùy chọn `NESTMATE` mới quyết định liệu hidden class có thực sự cùng nest với `HiddenContextDemo` hay không.
+When compiled, the JVM class file contains `readSecret()` code with nestmate access to the outer class under normal source rules. However, when those bytes are defined as a hidden class, the `NESTMATE` option determines whether the hidden class actually shares a nest with `HiddenContextDemo`.
 
-### 8.2. Lệnh biên dịch và chạy trên classpath
+### 8.2. Compile and run commands on the classpath
 
-Đứng tại thư mục `project`, sử dụng JDK hiện đại có `javac` hỗ trợ target Java 15 (ví dụ JDK 21):
+From the `project` directory, using a modern JDK whose `javac` supports target Java 15 (e.g., JDK 21):
 
 ```bash
 javac --release 15 -encoding UTF-8 -d out src/demo/HiddenContextDemo.java
 java -cp out demo.HiddenContextDemo
 ```
 
-**Stdout chính xác, không phụ thuộc suffix JVM của tên hidden class:**
+**Exact stdout, independent of the hidden class name's JVM suffix:**
 
 ```text
 fullPrivilege=true
@@ -277,26 +277,26 @@ hiddenNameHasSlash=true
 privateAccess=secret-ok
 ```
 
-**Giải thích kết quả:**
+**Explanation of the output:**
 
-1. `fullPrivilege=true`: lookup trực tiếp trong method của class đang thực thi có quyền đủ để định nghĩa hidden class.
-2. `plainHidden=true`, `plainSelfNest=true`: hidden class tạo **không dùng `NESTMATE`** mang nest riêng, dù bytes đến từ nested class.
-3. `hidden=true`: lớp tạo qua API thực sự là hidden class.
-4. `samePackage=true`: runtime package trùng với lookup class; kiểm tra tên package cùng với sự bảo đảm cùng defining loader.
-5. `sameModule=true`: cùng đối tượng `Module`. Chạy trên classpath thì cả hai thuộc unnamed module tương ứng.
-6. `sameLoader=true`: cùng class loader được đánh dấu defining loader, **không** có nghĩa có thể gọi `loadClass` để tìm hidden class.
-7. `sameProtectionDomain=true`: cùng đối tượng `ProtectionDomain` theo quy tắc API.
-8. `nestHostIsDemo=true`: khi truyền `NESTMATE`, hidden class có cùng nest host với `HiddenContextDemo`.
-9. `hiddenNameHasSlash=true`: tên của hidden class không có dạng binary name thông thường. Đừng ghi rõ suffix vì mỗi lần định nghĩa có thể khác.
-10. `privateAccess=secret-ok`: bytecode `readSecret()` có thể gọi `private static String secret()` của host vì hidden class đã được cấp nestmate membership.
+1. `fullPrivilege=true`: a lookup taken directly inside a method of the executing class has sufficient privileges to define a hidden class.
+2. `plainHidden=true`, `plainSelfNest=true`: a hidden class created **without `NESTMATE`** gets its own nest, even though the bytes come from a nested class.
+3. `hidden=true`: the class created through the API is indeed a hidden class.
+4. `samePackage=true`: the runtime package matches the lookup class; checks the package name along with the guarantee of the same defining loader.
+5. `sameModule=true`: the same `Module` object. When run on the classpath, both belong to the corresponding unnamed module.
+6. `sameLoader=true`: the same class loader is recorded as the defining loader, which does **not** mean `loadClass` can look up the hidden class.
+7. `sameProtectionDomain=true`: the same `ProtectionDomain` object per API rules.
+8. `nestHostIsDemo=true`: when `NESTMATE` is passed, the hidden class shares the same nest host as `HiddenContextDemo`.
+9. `hiddenNameHasSlash=true`: the hidden class's name does not have a regular binary-name form. Do not hard-code the suffix because it can differ on each definition.
+10. `privateAccess=secret-ok`: `readSecret()`'s bytecode can call the host's `private static String secret()` because the hidden class was granted nestmate membership.
 
-**Vì sao không gọi `readSecret()` trên `plain`?** Lớp `plain` không có `NESTMATE` và không được cấp private access tới host như lớp `hidden`; nếu cố chạy cùng bytecode gọi private của outer class, nó có thể lỗi access khi JVM liên kết/giải quyết lời gọi. Ví dụ cố tình **không** dùng hành vi lỗi như bước thành công để output ổn định.
+**Why not call `readSecret()` on `plain`?** `plain` does not have `NESTMATE` and is not granted private access to the host as `hidden` is; attempting to run the same bytecode calling the outer class's private method would fail access checking when the JVM links/resolves the call. The example intentionally **omits** an erroring step as a success path so the output stays clean and deterministic.
 
-**Vì sao có hai hidden class dù bytes chỉ có một file?** Mỗi lời gọi `defineHiddenClass` tạo một `Class<?>` riêng với identity và suffix mới. Không nên giả định cùng bytes là cùng một class runtime. `initialize=false` ở ví dụ không có vấn đề vì `Template` không có static initializer cần quan sát; việc gọi method của hidden class có thể kích hoạt initialization khi cần.
+**Why are there two hidden classes from one file's bytes?** Every call to `defineHiddenClass` creates a distinct `Class<?>` with a new identity and suffix. Do not assume identical bytes mean the same runtime class. `initialize=false` poses no issue here because `Template` has no observable static initializer; calling a method on the hidden class triggers initialization when needed.
 
-### 8.3. Tùy chọn: chạy trong named module
+### 8.3. Optional: running in a named module
 
-Nếu muốn kiểm tra cả trường hợp **named module** trên Java 15+, chuyển cùng nội dung `HiddenContextDemo.java` sang cấu trúc:
+If you also want to test the **named module** case on Java 15+, move the same `HiddenContextDemo.java` contents into this layout:
 
 ```text
 project/
@@ -307,84 +307,84 @@ project/
             └── HiddenContextDemo.java
 ```
 
-Nội dung **`module-src/hidden.demo/module-info.java`**:
+Contents of **`module-src/hidden.demo/module-info.java`**:
 
 ```java
 module hidden.demo {
 }
 ```
 
-Sau đó đứng ở `project` và chạy:
+Then from `project`, run:
 
 ```bash
 javac --release 15 -encoding UTF-8 -d mods --module-source-path module-src -m hidden.demo
 java --module-path mods -m hidden.demo/demo.HiddenContextDemo
 ```
 
-**Stdout vẫn chính xác như mục 8.2.** Khác biệt là `HiddenContextDemo.class.getModule().isNamed()` sẽ là `true`; cả host và hidden class thuộc cùng named module `hidden.demo`. Không cần `exports demo;` chỉ để host và hidden class cùng module thực thi; `exports` là cơ chế để các module khác truy cập public API.
+**The stdout remains identical to Section 8.2.** The difference is that `HiddenContextDemo.class.getModule().isNamed()` will be `true`; both host and hidden class belong to the same named module `hidden.demo`. `exports demo;` is not needed just for the host and hidden class in the same module to execute; `exports` is the mechanism for other modules to access public APIs.
 
-## 9. Khi nào dùng `NESTMATE`, khi nào dùng `STRONG`?
+## 9. When to use `NESTMATE`, when to use `STRONG`?
 
-| Nhu cầu | Lựa chọn | Lý do |
+| Requirement | Choice | Reason |
 | --- | --- | --- |
-| Generated bytecode chỉ cần quyền public/package-private tương ứng | Không bắt buộc `NESTMATE` | Cùng runtime package đã được JVM quy định |
-| Generated bytecode cần trực tiếp dùng `private` trong nest của host | `NESTMATE` | Tham gia access-control nest |
-| Generated class tồn tại tạm thời, nên có thể dỡ độc lập với loader | Không truyền `STRONG` | Tránh ghim lifecycle vào loader một cách không cần thiết |
-| Generated class có lifecycle bắt buộc cùng loader | Cân nhắc `STRONG` | Mạnh như quan hệ của class thường với defining loader |
-| Muốn chọn package/module/loader khác qua class bytes | **Không dùng `defineHiddenClass` để vượt ranh giới** | API sử dụng context của lookup class |
-| Nhận dữ liệu class file không tin cậy từ mạng | Không gọi trực tiếp trong tiến trình ứng dụng | Hidden class không phải sandbox |
+| Generated bytecode only needs public/package-private access | `NESTMATE` not required | Same runtime package is already set by the JVM |
+| Generated bytecode needs to directly use `private` members in the host's nest | `NESTMATE` | Joins the access-control nest |
+| Generated class is temporary and should be unloadable independently of the loader | Do not pass `STRONG` | Avoids unnecessarily pinning lifecycle to the loader |
+| Generated class must share the loader's lifecycle | Consider `STRONG` | As strong as a normal class's relationship to its defining loader |
+| Wanting to choose a different package/module/loader via class bytes | **Do not use `defineHiddenClass` to cross boundaries** | The API uses the lookup class's context |
+| Receiving untrusted class file data over the network | Do not invoke directly in the application process | Hidden classes are not a sandbox |
 
-Tùy chọn `NESTMATE` không nói gì về dỡ lớp; `STRONG` không tạo private access. Chúng độc lập và có thể được dùng cùng nhau nếu thiết kế runtime thật sự cần cả hai.
+`NESTMATE` says nothing about unloading; `STRONG` grants no private access. They are independent and can be used together if a runtime design genuinely needs both.
 
-## 10. Các lỗi thường gặp và cách chẩn đoán
+## 10. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `IllegalAccessException` từ `defineHiddenClass` | Lookup thiếu **full privilege access**, ví dụ `publicLookup()` hoặc lookup đã mất mode | Tạo/nhận lookup có quyền từ trusted host trong module tương ứng; kiểm tra `hasFullPrivilegeAccess()` |
-| `IllegalArgumentException` do package | Internal name trong class bytes không cùng package với lookup class | Kiểm tra `package` và internal name trong class file; dùng bytes của class cùng package |
-| `ClassFormatError` | Bytes không phải `ClassFile` hợp lệ hoặc sai cấu trúc | Đọc binary `.class`, không dùng bytes của source `.java` |
-| `UnsupportedClassVersionError` | Class file version cao hơn JVM đang dùng | Kiểm tra `javap -verbose` và `java -version`; tạo bytecode tương thích |
-| `VerifyError` | Class bytecode vi phạm verifier | Kiểm tra generator, bytecode instructions, stack maps và types |
-| `LinkageError` khác | Không thể liên kết supertype, dependency hoặc symbolic references | Kiểm tra classpath/module path, phiên bản phụ thuộc và accessibility |
-| `IllegalAccessError` khi gọi private host | Hidden class không thuộc nest cần thiết hoặc bytecode cố truy cập sai phạm vi | Thêm `NESTMATE` khi hợp lệ, kiểm tra nest host và target method |
-| `NoSuchMethodException` từ `findStatic` | Tên method hoặc `MethodType` không khớp | Kiểm tra class bytes đã biên dịch và chữ ký method |
-| `WrongMethodTypeException` tại `invokeExact` | Kiểu tham số/kết quả Java tại call site không khớp chính xác method handle | Dùng đúng cast và `MethodType`; chỉ dùng `invoke` khi hiểu chuyển đổi |
-| `ExceptionInInitializerError` | Static initializer của lớp mới ném lỗi | Kiểm tra code trong `static { ... }` và thời điểm `initialize` |
-| `ClassNotFoundException` khi thử nạp hidden name | Hidden class không có binary name tra cứu được | Giữ `Class<?>` / `Lookup` / `MethodHandle` từ lúc định nghĩa |
-| Bị giữ bộ nhớ lâu khi tạo nhiều class | Cache còn giữ method handle/class, hoặc truyền `STRONG` không cần thiết | Thiết kế lifecycle, quản lý reference và đo class metadata/metaspace |
-| Kết quả khác giữa classpath và module path | Lớp thuộc unnamed vs named module, hoặc `exports`/`opens` khác | Kiểm tra `Class.getModule()`, lookup modes và chính sách module |
+| `IllegalAccessException` from `defineHiddenClass` | Lookup lacks **full privilege access**, e.g., `publicLookup()` or a lookup with dropped modes | Obtain/receive a privileged lookup from a trusted host in the corresponding module; check `hasFullPrivilegeAccess()` |
+| `IllegalArgumentException` due to package | Internal name in class bytes is not in the same package as the lookup class | Check `package` and internal name in the class file; use bytes of a class in the same package |
+| `ClassFormatError` | Bytes are not a valid `ClassFile` or have malformed structure | Read binary `.class` bytes, not `.java` source bytes |
+| `UnsupportedClassVersionError` | Class file version is higher than the running JVM supports | Check `javap -verbose` and `java -version`; emit compatible bytecode |
+| `VerifyError` | Class bytecode violates the verifier | Check generator, bytecode instructions, stack maps, and types |
+| Other `LinkageError` | Unable to link supertype, dependency, or symbolic references | Check classpath/module path, dependency versions, and accessibility |
+| `IllegalAccessError` when calling host's private member | Hidden class is not in the required nest or bytecode attempts an out-of-scope access | Add `NESTMATE` when appropriate; verify nest host and target method |
+| `NoSuchMethodException` from `findStatic` | Method name or `MethodType` mismatch | Check compiled class bytes and method signature |
+| `WrongMethodTypeException` at `invokeExact` | Java parameter/return types at the call site do not exactly match the method handle | Use exact casts and `MethodType`; use `invoke` only when conversions are intended |
+| `ExceptionInInitializerError` | Static initializer of the new class throws an exception | Inspect code in `static { ... }` and timing of `initialize` |
+| `ClassNotFoundException` when trying to load hidden name | Hidden class has no discoverable binary name | Retain `Class<?>` / `Lookup` / `MethodHandle` from definition time |
+| Memory retained for too long when generating many classes | Caches still holding method handles/classes, or unnecessary `STRONG` | Design lifecycle, manage references, and measure class metadata/metaspace |
+| Different behavior between classpath vs. module path | Classes belong to unnamed vs. named module, or `exports`/`opens` differ | Check `Class.getModule()`, lookup modes, and module policies |
 
-**Về class file version:** Java 15 dùng **major version 59**. Khi biên dịch ví dụ với `javac --release 15`, có thể xác minh bằng:
+**About class file version:** Java 15 uses **major version 59**. When compiling the example with `javac --release 15`, you can verify with:
 
 ```bash
 javap -verbose -classpath out demo.HiddenContextDemo
 ```
 
-Trong thông tin bytecode, xem dòng `major version: 59`. Không nhầm class file version với phiên bản JVM đang dùng để **chạy** chương trình.
+In the bytecode output, look at the line `major version: 59`. Do not confuse the class file version with the JVM version used to **run** the program.
 
-**Về an toàn:** không coi “cùng protection domain” hoặc “cùng loader” là phép bảo đảm code an toàn. JVM có thể thực thi static initializer và các method của class file, nên chỉ nhận bytes từ nguồn có tin cậy/kiểm soát và có mô hình cách ly thật nếu cần chạy mã bên ngoài.
+**About safety:** do not treat "same protection domain" or "same loader" as a guarantee that code is safe. The JVM can execute static initializers and methods of the class file, so only accept bytes from trusted/controlled sources and use real isolation models if external code must be run.
 
-## 11. Checklist thực hành
+## 11. Practice checklist
 
-1. **Class bytes:** đã đọc đúng file `.class` ở dạng binary, không phải `.java` hay byte array của chuỗi?
-2. **Package:** internal name của class file cùng package với lookup class? Cùng tên package nhưng loader khác có làm sai assumption về runtime package ở các class khác không?
-3. **Lookup:** `hasFullPrivilegeAccess()` có `true`? Lookup có xuất phát từ trusted class/module đúng vị trí hay đã bị giảm modes?
-4. **Module:** hidden class sẽ thuộc module của lookup class; có đang nhầm `exports`/`opens` với quyền định nghĩa code mới?
-5. **Protection domain:** xác nhận đúng metadata domain được kế thừa, nhưng không coi đây là sandbox cho bytecode không tin cậy.
-6. **Class loader:** hidden class dùng defining loader của lookup class nhưng không tra lại bằng tên; đã giữ reference khi còn cần chưa?
-7. **Nest:** code có cần gọi private host không? Nếu cần, chọn `NESTMATE` và kiểm tra `getNestHost()`.
-8. **Lifespan:** đã cân nhắc `STRONG` và cache/reference để tránh giữ lớp quá lâu?
-9. **Initialization:** `initialize=true/false` có phù hợp side effects của static initializer?
-10. **Validation:** đã chạy trên JVM hỗ trợ class file version và đối chiếu package/module/loader/domain/nest bằng API, không dựa vào suffix `getName()`?
+1. **Class bytes:** did you read the binary `.class` file rather than `.java` or a string's byte array?
+2. **Package:** is the class file's internal name in the same package as the lookup class? Could matching package names across different loaders invalidate runtime-package assumptions in other classes?
+3. **Lookup:** is `hasFullPrivilegeAccess()` `true`? Does the Lookup originate from a trusted class/module in the right place, or were modes dropped?
+4. **Module:** the hidden class will belong to the lookup class's module; are you confusing `exports`/`opens` with permission to define new code?
+5. **Protection domain:** have you confirmed the inherited domain metadata while avoiding treating it as a sandbox for untrusted bytecode?
+6. **Class loader:** the hidden class uses the lookup class's defining loader yet cannot be looked up by name; have you retained a reference while still needed?
+7. **Nest:** does the code need to call private host members? If so, choose `NESTMATE` and verify `getNestHost()`.
+8. **Lifespan:** have you considered `STRONG` and caches/references to avoid keeping classes alive too long?
+9. **Initialization:** does `initialize=true/false` match the static initializer's side effects?
+10. **Validation:** did you run on a JVM supporting the class file version and verify package/module/loader/domain/nest via APIs rather than relying on the `getName()` suffix?
 
-## 12. Tài liệu chính thức
+## 12. Official documentation
 
-- **Java SE 15 — `MethodHandles.Lookup.defineHiddenClass`, đặc tả cùng runtime package, module, protection domain và loader:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Java SE 15 — `MethodHandles`, `lookup()`, `publicLookup()` và `privateLookupIn()`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.html
-- **Java SE 15 — `Lookup.ClassOption.NESTMATE` và `STRONG`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html
+- **Java SE 15 — `MethodHandles.Lookup.defineHiddenClass`, specification for same runtime package, module, protection domain, and loader:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Java SE 15 — `MethodHandles`, `lookup()`, `publicLookup()`, and `privateLookupIn()`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.html
+- **Java SE 15 — `Lookup.ClassOption.NESTMATE` and `STRONG`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html
 - **OpenJDK JEP 371 — Hidden Classes:** https://openjdk.org/jeps/371
-- **JVM Specification — định nghĩa class, runtime package, class loader và `ClassFile`:** https://docs.oracle.com/javase/specs/jvms/se15/html/index.html
-- **Java SE hiện đại — `MethodHandles.Lookup` (API còn được hỗ trợ):** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Java SE hiện đại — `Class` (`getPackageName`, `getModule`, `getClassLoader`, `getProtectionDomain`, `isHidden` và `getNestHost`):** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html
+- **JVM Specification — class definition, runtime package, class loader, and `ClassFile`:** https://docs.oracle.com/javase/specs/jvms/se15/html/index.html
+- **Modern Java SE — `MethodHandles.Lookup` (still-supported API):** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Modern Java SE — `Class` (`getPackageName`, `getModule`, `getClassLoader`, `getProtectionDomain`, `isHidden`, and `getNestHost`):** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html
 
-Bài học chỉ sử dụng cơ chế Java SE **chính thức và còn áp dụng trong JDK hiện đại**. Phân biệt rõ quyền package/module, quan hệ nest và lifecycle class loader sẽ giúp tránh việc tin rằng hidden class có thể tự vượt các ranh giới truy cập của JVM.
+This lesson uses only **official Java SE mechanisms that remain applicable in modern JDKs**. Clearly distinguishing package/module permissions, nest relationships, and class loader lifecycles prevents mistakenly assuming a hidden class can bypass JVM access boundaries on its own.

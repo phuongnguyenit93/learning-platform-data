@@ -1,57 +1,57 @@
-# Chuẩn hóa văn bản tiếng Việt và kiểm thử Locale Service Provider trong Java
+# Vietnamese Text Normalization and Testing a Locale Service Provider in Java
 
-Một chuỗi nhìn giống hệt nhau trên màn hình **không nhất thiết giống nhau ở mức Unicode**. Ví dụ chữ tiếng Việt **ấ** có thể được mã hóa bằng **một ký tự dựng sẵn** hoặc bằng chữ **a** cộng hai dấu kết hợp. Điều này ảnh hưởng tới tìm kiếm chính xác, deduplication, kiểm thử dữ liệu, indexes và giao tiếp giữa hệ thống. Bên cạnh chuẩn hóa Unicode, Java còn có cơ chế **locale-sensitive data providers** cho số, ngày, tên địa phương và collation. Hai vấn đề này **liên quan nhưng không thay thế nhau**.
+Two strings that look identical on screen **are not necessarily identical at the Unicode level**. For example, the Vietnamese character **ấ** can be encoded as a **single precomposed character** or as the letter **a** followed by two combining diacritical marks. This impacts exact search, deduplication, data testing, indexes, and cross-system communication. Alongside Unicode normalization, Java also provides **locale-sensitive data providers** for numbers, dates, localized names, and collation. These two mechanisms are **related, yet do not replace each other**.
 
-Bài thuộc nhóm **Thực hành** với đề bài **“Chuẩn hóa văn bản tiếng Việt và kiểm thử locale provider”**. Mục tiêu là vừa làm sạch và đối chiếu chuỗi tiếng Việt **đúng theo chuẩn Unicode**, vừa đóng gói một **Locale Service Provider (SPI) có thật**, thử nó bằng **hai JVM riêng** với thứ tự ưu tiên `SPI,CLDR` và `CLDR,SPI`. Chỉ sử dụng API **còn áp dụng trong Java 17+ và Java SE 26**; không dựa vào `COMPAT/JRE` locale providers đã bị loại bỏ khỏi JDK hiện hành.
+This lesson belongs to the **Hands-on Practice** category with the topic **"Vietnamese text normalization and testing a locale provider"**. The goal is both to clean and compare Vietnamese strings **in accordance with the Unicode standard**, and to package a **real Locale Service Provider (SPI)**, testing it across **two separate JVMs** with provider precedence `SPI,CLDR` and `CLDR,SPI`. It uses only APIs **still valid in Java 17+ and Java SE 26**, avoiding `COMPAT/JRE` locale providers that have been removed from modern JDKs.
 
-**Chương trình đã được kiểm chứng trên JDK trong môi trường làm việc:** hai source Java, một SPI JAR chứa `META-INF/services`, biên dịch bằng `javac --release 17 -encoding UTF-8`; chạy hai JVM riêng theo hai thứ tự provider; **mỗi JVM 33/33 assertions PASS**. Lab kiểm tra `Normalizer`, `Collator`, `BreakIterator`, tìm kiếm bỏ dấu có ý thức, `DecimalFormatSymbolsProvider`, service discovery, cấu hình và fallback. Ký hiệu đặc biệt `!` và `^` trong provider là **sentinels kiểm thử**, **không phải chuẩn ký hiệu định dạng số Việt Nam**.
+**Verified on the workspace JDK:** two Java source files, one SPI JAR containing `META-INF/services`, compiled with `javac --release 17 -encoding UTF-8`; run in two separate JVMs under both provider orders; **each JVM passed 33/33 assertions**. The lab exercises `Normalizer`, `Collator`, `BreakIterator`, intentional diacritic-folding search keys, `DecimalFormatSymbolsProvider`, service discovery, configuration, and fallback. The special characters `!` and `^` in the provider are **test sentinels**, **not Vietnamese number formatting conventions**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Unicode **code point**, Java UTF-16 `char`, code point sequence và chuỗi nhìn thấy trên màn hình.
-2. Giải thích tại sao `"ấ"` và `"a\u0302\u0301"` có thể **canonical equivalent** nhưng `String.equals` trả false trước khi chuẩn hóa.
-3. Dùng `java.text.Normalizer` với `Form.NFC`, `NFD`, `NFKC` và `NFKD`.
-4. Dùng `Normalizer.isNormalized` và kiểm tra idempotence của bước chuẩn hóa.
-5. Biết tại sao **NFKC/NFKD có thể làm mất khác biệt về mặt ký hiệu/ý nghĩa sản phẩm**.
-6. Hiểu **bỏ dấu** để tạo search key khác với **chuẩn hóa Unicode** để lưu/display.
-7. Xử lý riêng **đ/Đ**, vì Unicode NFD không biến chúng thành d/D.
-8. Dùng `Locale.forLanguageTag("vi-VN")`, tránh phụ thuộc vào default locale của máy.
-9. Dùng `Collator` với `CANONICAL_DECOMPOSITION` cho so sánh locale-sensitive, không dùng so code point thay thế quy tắc sắp xếp ngôn ngữ.
-10. Dùng `BreakIterator` như một công cụ phân tách text, đồng thời biết phạm vi hỗ trợ và hạn chế.
-11. Phân biệt **CLDR**, **SPI**, **HOST** providers trong Java SE 26 và biết nguồn CLDR mặc định.
-12. Tạo `DecimalFormatSymbolsProvider` theo hợp đồng `LocaleServiceProvider` và đăng ký ở `META-INF/services`.
-13. Dùng `ServiceLoader` để chứng minh provider có mặt trên application classpath.
-14. Chạy JVM với `-Djava.locale.providers=SPI,CLDR` và `-Djava.locale.providers=CLDR,SPI` để kiểm tra thứ tự ưu tiên.
-15. Hiểu vì sao nên truyền system property lúc **JVM khởi động** thay vì thay đổi giữa lúc chương trình chạy.
-16. Phân biệt **có thể tìm thấy provider qua ServiceLoader** với **provider có thực sự được chọn bởi locale adapter**.
-17. Dùng `DecimalFormatSymbols` và `DecimalFormat` để xác minh thay đổi ký tự và round-trip parse/format.
-18. Tổ chức negative controls, test dữ liệu đúng/sai, bảo vệ dữ liệu Unicode gốc khỏi biến đổi mất thông tin.
-19. Đọc kết quả 33 PASS checks ở từng JVM và áp dụng cho regression tests khi nâng JDK/CLDR.
+1. Distinguish a Unicode **code point**, a Java UTF-16 `char`, a code-point sequence, and visually rendered text.
+2. Explain why `"ấ"` and `"a\u0302\u0301"` are **canonically equivalent** yet `String.equals` returns `false` before normalization.
+3. Use `java.text.Normalizer` with `Form.NFC`, `NFD`, `NFKC`, and `NFKD`.
+4. Use `Normalizer.isNormalized` and verify idempotence of the normalization step.
+5. Understand why **NFKC/NFKD can collapse meaningful product or symbol distinctions**.
+6. Understand that **diacritic stripping** for a search key differs from **Unicode normalization** for storage/display.
+7. Handle **đ/Đ** explicitly, because Unicode NFD does not decompose them into `d/D`.
+8. Use `Locale.forLanguageTag("vi-VN")` to avoid relying on the host's default locale.
+9. Use `Collator` with `CANONICAL_DECOMPOSITION` for locale-sensitive comparisons instead of comparing raw code points in place of linguistic sorting rules.
+10. Use `BreakIterator` as a text segmentation tool while understanding its scope and limitations.
+11. Distinguish **CLDR**, **SPI**, and **HOST** providers in Java SE 26 and recognize CLDR as the default source.
+12. Implement `DecimalFormatSymbolsProvider` per the `LocaleServiceProvider` contract and register it in `META-INF/services`.
+13. Use `ServiceLoader` to prove the provider is present on the application classpath.
+14. Launch JVMs with `-Djava.locale.providers=SPI,CLDR` and `-Djava.locale.providers=CLDR,SPI` to verify precedence order.
+15. Understand why the system property must be passed at **JVM startup** rather than mutated mid-run.
+16. Distinguish **discovering a provider via `ServiceLoader`** from **whether the locale adapter actually selects that provider**.
+17. Use `DecimalFormatSymbols` and `DecimalFormat` to verify symbol overrides and parse/format roundtrips.
+18. Structure negative controls, valid/invalid data tests, and protect original Unicode data from lossy transformations.
+19. Interpret the 33 PASS checks per JVM and apply them to regression tests when upgrading JDK/CLDR.
 
-## 2. Vì sao văn bản tiếng Việt dễ có nhiều biểu diễn Unicode?
+## 2. Why Does Vietnamese Text Frequently Have Multiple Unicode Representations?
 
-Tiếng Việt dùng nhiều dấu: sắc, huyền, hỏi, ngã, nặng, mũ, móc, dấu breve, cùng các chữ **đ/Đ**. Các ký tự có dấu có thể được mã hóa theo nhiều cách *canonically equivalent*.
+Vietnamese uses numerous tone and vowel marks: acute, grave, hook above, tilde, dot below, circumflex, horn, and breve, along with **đ/Đ**. Accented characters can be encoded in multiple *canonically equivalent* ways.
 
-Ví dụ chữ **ấ**:
+Example with **ấ**:
 
 ```text
-Biểu diễn dựng sẵn (precomposed):
+Precomposed representation:
   U+1EA5 LATIN SMALL LETTER A WITH CIRCUMFLEX AND ACUTE
   "ấ"
 
-Biểu diễn phân rã (decomposed):
+Decomposed representation:
   U+0061 LATIN SMALL LETTER A
   U+0302 COMBINING CIRCUMFLEX ACCENT
   U+0301 COMBINING ACUTE ACCENT
   "a" + ◌̂ + ◌́
 
-Nhìn như cùng một chữ tiếng Việt.
-Nhưng hai chuỗi ký tự khác nhau trước normalize.
+Looks like the exact same Vietnamese character.
+Yet the two char sequences differ prior to normalization.
 ```
 
-Trong Java:
+In Java:
 
 ```java
 String composed = "\u1EA5";
@@ -60,44 +60,44 @@ String decomposed = "a\u0302\u0301";
 System.out.println(composed.equals(decomposed)); // false
 ```
 
-Đây là **mảnh code**. `String.equals` so các `char` theo thứ tự, **không tự normalize Unicode**. Nếu dùng chúng làm key trong `HashMap`/`HashSet`, hai chuỗi này ban đầu có thể là hai keys khác nhau.
+This is a **code snippet**. `String.equals` compares `char` units sequentially and **does not normalize Unicode automatically**. If used as keys in `HashMap`/`HashSet`, these two strings initially act as two distinct keys.
 
-### 2.1. Java String dùng UTF-16
+### 2.1. Java `String` Uses UTF-16
 
-`String.length()` đếm **UTF-16 code units**, không phải số chữ người đọc nhìn thấy. Trong ví dụ:
+`String.length()` counts **UTF-16 code units**, not the number of visible characters a reader sees. In our example:
 
-- `composed` thường có một code point, một `char` vì U+1EA5 thuộc BMP.
-- `decomposed` có ba code points và ba `char`.
-- Một emoji ngoài BMP thường cần hai `char` cho một Unicode code point.
-- Một cụm chữ hiển thị (*grapheme cluster*) có thể gồm nhiều code points, đặc biệt khi có combining marks.
+- `composed` has one code point and one `char` because `U+1EA5` is in the BMP.
+- `decomposed` has three code points and three `char`s.
+- An emoji outside the BMP typically takes two `char`s for a single Unicode code point.
+- A visible character cluster (*grapheme cluster*) can consist of multiple code points, especially with combining marks.
 
-Đếm code points bằng `codePointCount` khi cần đơn vị Unicode; khi cần **grapheme clusters cho giao diện**, phải dùng công cụ phân đoạn phù hợp như `BreakIterator`, đồng thời kiểm tra khả năng xử lý của phiên bản JDK/thư viện đối với các loại cụm phức tạp.
+Count code points with `codePointCount` when Unicode scalar counts are needed; when you need **grapheme clusters for a UI**, use an appropriate segmentation tool like `BreakIterator` while verifying how your JDK/library version handles complex clusters.
 
-### 2.2. “UTF-8” không phải một dạng Normalizer.Form
+### 2.2. "UTF-8" Is Not a `Normalizer.Form`
 
-UTF-8, UTF-16 là **cách mã hóa code points thành bytes/code units**; NFC/NFD là **quy tắc chuẩn hóa chuỗi code points**. Một file UTF-8 có thể chứa chuỗi NFC hoặc NFD. Mở file bằng UTF-8 **không tự chuyển dữ liệu sang NFC**.
+UTF-8 and UTF-16 are **encodings of code points into bytes/code units**; NFC and NFD are **normalization rules over code-point sequences**. A UTF-8 file can contain either NFC or NFD strings. Decoding a file as UTF-8 **does not automatically convert text to NFC**.
 
-Cũng không nên nhầm:
+Also do not confuse:
 
-- `new String(bytes, StandardCharsets.UTF_8)`: giải mã bytes thành Unicode text.
-- `Normalizer.normalize(text, Normalizer.Form.NFC)`: chuẩn hóa biểu diễn Unicode của text.
-- `text.toLowerCase(Locale.ROOT)`: ánh xạ chữ hoa/thường theo rules, không phải normalization.
-- `Collator.compare(a,b)`: so sánh locale-sensitive, không phải biến đổi hai chuỗi thành cùng dữ liệu.
+- `new String(bytes, StandardCharsets.UTF_8)`: decodes bytes into Unicode text.
+- `Normalizer.normalize(text, Normalizer.Form.NFC)`: normalizes the Unicode representation of text.
+- `text.toLowerCase(Locale.ROOT)`: maps uppercase/lowercase by casing rules, not normalization.
+- `Collator.compare(a,b)`: performs locale-sensitive comparison, without rewriting two strings into identical data.
 
-## 3. Bốn dạng Unicode Normalization trong Java
+## 3. Four Unicode Normalization Forms in Java
 
-`java.text.Normalizer.Form` định nghĩa:
+`java.text.Normalizer.Form` defines:
 
-| Form | Ý nghĩa | Khi nên dùng |
+| Form | Meaning | When to Use |
 | --- | --- | --- |
-| `NFC` | Canonical decomposition rồi canonical composition. | Chuẩn chung cho text lưu trữ/trao đổi, giảm những khác biệt biểu diễn dấu. |
-| `NFD` | Canonical decomposition. | Phân tích base character + combining marks, chuẩn bị search-fold có chủ đích. |
-| `NFKC` | Compatibility decomposition rồi composition. | Một số search/filter chuyên biệt có chấp nhận mất phân biệt compatibility. |
-| `NFKD` | Compatibility decomposition. | Phân tích tương đương compatibility trong pipeline được kiểm soát. |
+| `NFC` | Canonical decomposition followed by canonical composition. | General standard for storing/exchanging text, eliminating accent representation differences. |
+| `NFD` | Canonical decomposition. | Separating base characters and combining marks, or preparing intentional search folding. |
+| `NFKC` | Compatibility decomposition followed by composition. | Specialized search/filtering where losing compatibility distinctions is acceptable. |
+| `NFKD` | Compatibility decomposition. | Analyzing compatibility equivalence inside controlled pipelines. |
 
-`NFKC` và `NFKD` **không tương đương với NFC/NFD** về lượng thông tin giữ lại. Ví dụ ký hiệu số **①** (U+2460) qua `NFKC` thành **1**, nhưng qua `NFC` vẫn là **①**. Tương tự, một số ký tự ligature, fullwidth forms và presentation forms có compatibility mappings.
+`NFKC` and `NFKD` **are not equivalent to NFC/NFD** in information preservation. For example, circled digit **①** (`U+2460`) becomes **1** under `NFKC`, while staying **①** under `NFC`. Ligatures, fullwidth forms, and presentation forms similarly have compatibility mappings.
 
-### 3.1. Ví dụ NFC/NFD
+### 3.1. NFC/NFD Example
 
 ```java
 String a = "\u1EA5";
@@ -108,11 +108,11 @@ String normB = Normalizer.normalize(b, Normalizer.Form.NFC);
 boolean same = normA.equals(normB); // true
 ```
 
-NFC và NFD bảo toàn **canonical equivalence**, không bảo đảm mọi chuỗi “nhìn giống” nhau có cùng normalized bytes. Các biến thể chữ, dấu câu, chữ số và homoglyphs không nhất thiết được giải quyết bởi Unicode normalization.
+NFC and NFD preserve **canonical equivalence**, not guaranteeing that every pair of "similar-looking" strings yields identical bytes. Typographic variants, punctuation, digits, and homoglyphs are not necessarily unified by Unicode normalization.
 
-### 3.2. Kiểm tra và tính idempotent
+### 3.2. Checking and Idempotence
 
-Một pipeline chuẩn hóa tốt cần idempotent:
+A sound normalization pipeline should be idempotent:
 
 ```java
 String once = Normalizer.normalize(input, Normalizer.Form.NFC);
@@ -120,34 +120,34 @@ String twice = Normalizer.normalize(once, Normalizer.Form.NFC);
 boolean stable = once.equals(twice); // true
 ```
 
-Với chuỗi đầu vào đã ở đúng form, `Normalizer.isNormalized(input, NFC)` cho true; với chuỗi phân rã `"a\u0302\u0301"`, kết quả `isNormalized(...,NFC)` là false.
+If an input string is already in the target form, `Normalizer.isNormalized(input, NFC)` returns `true`; for the decomposed `"a\u0302\u0301"`, `isNormalized(...,NFC)` returns `false`.
 
-Đừng normalize theo cảm tính nhiều lần bằng cách vừa NFC vừa NFD rồi quên đặc tả output. Xác định một **canonical storage form**, phổ biến là NFC, và ghi rõ version/policy của application.
+Do not normalize haphazardly back and forth between NFC and NFD without specifying the output format. Establish a single **canonical storage form** (commonly NFC) and document the application's version/policy.
 
-### 3.3. Vì sao NFC là default hợp lý cho text gốc?
+### 3.3. Why Is NFC a Sensible Default for Original Text?
 
-NFC có xu hướng giữ khác biệt **semantic canonical** trong khi hợp nhất các chuỗi có cùng Unicode canonical content. Dữ liệu tên người, địa chỉ và nội dung tìm kiếm thường cần giữ **dấu tiếng Việt thật**; NFC giúp so canonical form mà không cố ý xóa dấu.
+NFC preserves **semantic canonical** distinctions while unifying sequences that share canonical Unicode content. Personal names, addresses, and searchable content normally need to retain **real Vietnamese diacritics**; NFC aligns canonical forms without stripping accents.
 
-Nhưng NFC **không tự chữa**:
-- Tên viết sai chính tả.
-- Input khác spacing hoặc punctuation.
-- `Đ` khác `D`.
-- Ký tự tương tự nhau thuộc script khác.
-- Các định dạng số/ngày khác locale.
-- Các lỗi nhập liệu hoặc diacritic placement không tương đương Unicode.
+However, NFC **does not automatically fix**:
+- Misspelled names.
+- Inputs differing in spacing or punctuation.
+- `Đ` vs `D`.
+- Visually similar characters from different scripts.
+- Locale-specific number/date formats.
+- Typos or misplaced diacritics that are not canonically equivalent in Unicode.
 
-## 4. Bỏ dấu để tìm kiếm khác với chuẩn hóa để lưu trữ
+## 4. Stripping Diacritics for Search Differs from Normalizing for Storage
 
-Một chức năng tìm kiếm “không phân biệt dấu” có thể cần biến `Đặng Văn Nam` thành search key `dang van nam`. Đó là **business-specific lossy transformation**, không phải `Normalizer.Form.NFC` tự làm.
+An "accent-insensitive" search feature may need to transform `Đặng Văn Nam` into the search key `dang van nam`. That is a **business-specific lossy transformation**, not something `Normalizer.Form.NFC` performs.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
-1. Chuẩn hóa khoảng trắng Unicode theo policy ứng dụng.
-2. Chuyển chuỗi về **NFD**.
-3. Loại **combining marks** theo Unicode category `\p{M}`.
-4. Ánh xạ riêng `Đ → D`, `đ → d` nếu business muốn chúng tương đương trong search.
-5. Chuyển thành lowercase với `Locale.ROOT` để có key nhất quán không phụ thuộc default locale.
-6. Lưu key vào **field/index riêng**; luôn giữ văn bản hiển thị gốc hoặc NFC.
+1. Normalize Unicode whitespace per application policy.
+2. Convert the string to **NFD**.
+3. Remove **combining marks** matching Unicode category `\p{M}`.
+4. Explicitly map `Đ → D` and `đ → d` if business rules equate them in search.
+5. Lowercase with `Locale.ROOT` for a deterministic key independent of default locale.
+6. Store the key in a **separate field/index**; always retain the original or NFC text for display.
 
 ```java
 private static final Pattern MARKS = Pattern.compile("\\p{M}+");
@@ -166,52 +166,52 @@ static String searchKey(String input) {
 }
 ```
 
-Đây là **mảnh code** cần imports `Pattern`, `Normalizer`, `Locale` và kiểm tra null từ caller; chương trình hoàn chỉnh ở mục 12 dùng chính xác logic này.
+This is a **code snippet** requiring imports `Pattern`, `Normalizer`, `Locale`, and null-checks by the caller; the complete program in Section 12 uses this exact logic.
 
-### 4.1. Đặc biệt: đ/Đ không mất nét gạch khi NFD
+### 4.1. Special Case: `đ/Đ` Does Not Lose Its Stroke Under NFD
 
-Với `Đặng`:
+For `Đặng`:
 
 ```text
 NFD("Đặng") => Đ + a + combining breve + combining dot-below + n + g
-Xóa \p{M} => "Đang"
-Ánh xạ Đ -> D => "Dang"
+Strip \p{M} => "Đang"
+Map Đ -> D  => "Dang"
 lowercase Locale.ROOT => "dang"
 ```
 
-**Không giả định `NFD` + remove marks đã biến `đ` thành `d`**: `đ` không phân rã canonically thành `d` và dấu gạch. Cần quy tắc riêng nếu hệ thống cố ý hỗ trợ tìm không dấu kiểu đó.
+**Never assume `NFD` + removing marks turns `đ` into `d`**: `đ` does not canonically decompose into `d` plus a stroke. An explicit rule is required if your search intentionally folds it.
 
-### 4.2. Search key là mất thông tin — không dùng để xác định danh tính
+### 4.2. Search Keys Are Lossy — Never Use Them for Identity
 
-`searchKey("má")` và `searchKey("ma")` có thể cùng cho `ma`. Hai chuỗi nguồn khác nhau, có thể có nghĩa khác nhau. Tương tự:
+`searchKey("má")` and `searchKey("ma")` both produce `ma`. The source strings differ and carry different meanings. Likewise:
 
-- `Đặng` và `Dang` có thể cùng key sau mapping.
-- Các dấu phân biệt từ tiếng Việt có thể bị xóa.
-- Search keys có thể collision dù hai tên pháp lý khác nhau.
+- `Đặng` and `Dang` collide after mapping.
+- Vietnamese tone distinctions are erased.
+- Search keys can collide across distinct legal names.
 
-Vì vậy:
-- **Không lưu đè** tên người/tên đường có dấu bằng search key.
-- Không coi search key là unique identifier, password normalization, chữ ký số hoặc bằng chứng pháp lý.
-- Dùng primary key độc lập, lưu full original/NFC text để hiển thị.
-- Với search nhiều ngôn ngữ, cần chính sách per-language chứ không áp Việt hóa `đ` cho mọi script.
-- Cân nhắc full-text search engine/tokenizer/locale-specific collation nếu cần tìm kiếm nâng cao.
-- Khi đổi normalization/search policy, cần **rebuild index** và kiểm tra collisions.
+Therefore:
+- **Never overwrite** accented personal/street names with search keys.
+- Never treat a search key as a unique identifier, password normalization, digital signature, or legal evidence.
+- Use an independent primary key and retain original/NFC text for display.
+- For multilingual search, apply per-language policies rather than applying Vietnamese `đ` mapping globally to every script.
+- Consider full-text search engines, tokenizers, and locale-specific collation for advanced search.
+- When changing normalization or search policies, **rebuild indexes** and check for collisions.
 
-### 4.3. Khoảng trắng Unicode
+### 4.3. Unicode Whitespace
 
-`String.trim()` chỉ xử lý một tập ký tự nhỏ, không bao phủ mọi whitespace Unicode. `String.strip()` dùng `Character.isWhitespace`, nhưng một số không-ngắt-dòng (NBSP) không được xử lý như bạn mong muốn. Lab dùng:
+`String.trim()` only strips a small ASCII-range subset and misses many Unicode whitespace characters. `String.strip()` uses `Character.isWhitespace`, yet non-breaking spaces (NBSP) are not stripped as some expect. The lab uses:
 
 ```java
 Pattern.compile("[\\p{Z}\\s]+")
 ```
 
-để gom Unicode separator categories và whitespace mẫu thành một ASCII space, rồi `strip()`. Nó xử lý các ví dụ `U+00A0` (NBSP), `U+2003` (EM SPACE) và `U+202F` (NARROW NBSP). **Đó là chính sách search index**, không phải bước phải làm cho mọi văn bản: khi hiển thị/biên tập tài liệu, NBSP có thể có chức năng định dạng cần giữ.
+to collapse Unicode separator categories and whitespace characters into a single ASCII space before `strip()`. This handles `U+00A0` (NBSP), `U+2003` (EM SPACE), and `U+202F` (NARROW NBSP). **This is a search-index policy**, not something to force on every string: in document display/editing, NBSP may carry formatting intent that should be preserved.
 
-Các ký tự đặc biệt như zero-width joiner hoặc bidi controls không nhất thiết thuộc `\p{Z}`; nếu ứng dụng cần phòng chống confusable/invisible text attacks, cần chính sách bảo mật Unicode riêng.
+Special characters like zero-width joiners or bidi controls do not necessarily fall under `\p{Z}`; if defending against confusable/invisible text attacks, implement a dedicated Unicode security policy.
 
-## 5. Collator: sắp xếp/so sánh không đồng nghĩa normalize
+## 5. `Collator`: Locale Sorting/Comparison Is Not Normalization
 
-`Collator` thuộc `java.text` hỗ trợ so sánh các chuỗi theo locale, không chỉ theo code-unit order.
+`Collator` in `java.text` compares strings by locale rules rather than raw code-unit order.
 
 ```java
 Locale vi = Locale.forLanguageTag("vi-VN");
@@ -222,78 +222,78 @@ boolean equivalent =
         collator.compare("\u1EA5", "a\u0302\u0301") == 0;
 ```
 
-Đây là **mảnh code**, không độc lập. Lab đã kiểm chứng so sánh bằng nhau cho cặp chữ `ấ` dạng dựng sẵn/phân rã trên runtime JDK đã thử.
+This is a **non-standalone snippet**. The lab verified equality for the precomposed/decomposed `ấ` pair on the tested JDK runtime.
 
-### 5.1. Các mức strength của Collator
+### 5.1. `Collator` Strength Levels
 
-| Strength | Ý nghĩa tổng quát |
+| Strength | General Meaning |
 | --- | --- |
-| `Collator.PRIMARY` | Khác biệt cơ bản; thường bỏ qua một số dấu/case theo collation rules. |
-| `Collator.SECONDARY` | Xét các khác biệt thứ cấp, thường gồm dấu. |
-| `Collator.TERTIARY` | Xét thêm các khác biệt thứ ba, thường gồm case/variants. |
-| `Collator.IDENTICAL` | Mức chi tiết nhất, xét nhiều khác biệt Unicode hơn. |
+| `Collator.PRIMARY` | Base differences; often ignores certain accents/case per collation rules. |
+| `Collator.SECONDARY` | Secondary differences, typically including accents/diacritics. |
+| `Collator.TERTIARY` | Tertiary differences, typically including case/variants. |
+| `Collator.IDENTICAL` | Finest level, distinguishing further Unicode differences. |
 
-**Không khẳng định** ở `PRIMARY` toàn bộ cặp chữ tiếng Việt chỉ khác dấu luôn bằng nhau. Quy tắc collation tùy ngôn ngữ, provider và version. Với tìm kiếm không dấu theo business policy, dùng search key riêng hoặc search engine có analyzer phù hợp; với **sắp xếp hiển thị theo locale**, dùng Collator và test trên JDK/locale provider thực.
+**Never claim** that at `PRIMARY` strength all Vietnamese pairs differing only by diacritics always compare equal. Collation rules vary by language, provider, and version. For accent-insensitive search per business policy, use a dedicated search key or analyzer-backed search engine; for **locale-aware display sorting**, use `Collator` and test on your actual JDK/locale provider.
 
-### 5.2. Decomposition của Collator
+### 5.2. `Collator` Decomposition
 
-- `NO_DECOMPOSITION`: không tự thực hiện canonical decomposition cho collation.
-- `CANONICAL_DECOMPOSITION`: dùng canonical decomposition khi so sánh.
-- `FULL_DECOMPOSITION`: xét compatibility decomposition theo contract.
+- `NO_DECOMPOSITION`: does not perform canonical decomposition during collation.
+- `CANONICAL_DECOMPOSITION`: applies canonical decomposition when comparing.
+- `FULL_DECOMPOSITION`: applies compatibility decomposition per contract.
 
-Đó là **cấu hình so sánh**, không thay đổi bản thân chuỗi đầu vào. `Collator` không sửa Unicode text của application.
+These are **comparison settings** and do not mutate input strings. `Collator` never modifies application Unicode text.
 
-### 5.3. Không hardcode toàn bộ thứ tự sắp xếp theo CLDR
+### 5.3. Do Not Hardcode Full Collation Sort Orders Assuming CLDR
 
-Oracle JDK 26 dùng CLDR mặc định cho nhiều dịch vụ locale, nhưng tài liệu supported locales nêu **Collator/BreakIterator data không dùng CLDR data** theo cách giống các dịch vụ số/ngày. Hành vi collation cũng có thể thay đổi theo JDK/provider và locale extensions. Bài chỉ assert **canonical equivalence** sau khi bật `CANONICAL_DECOMPOSITION`, **không hardcode một danh sách dài chữ Việt theo “chuẩn từ điển”** khi chưa xác minh môi trường mục tiêu.
+Oracle JDK 26 uses CLDR by default for many locale services, yet the supported locales documentation notes that **`Collator`/`BreakIterator` data do not use CLDR data** in the same manner as number/date services. Collation behavior can also change across JDKs, providers, and locale extensions. This lesson asserts **canonical equivalence** after enabling `CANONICAL_DECOMPOSITION`, **without hardcoding a long Vietnamese dictionary sort order** unverified against the target environment.
 
-Khi cần thứ tự tiếng Việt chuẩn cho product:
-1. Xác định locale `vi-VN`.
-2. Chọn strength/decomposition rõ ràng.
-3. Test tập từ có `a, ă, â, d, đ, e, ê` và dấu thanh.
-4. So các JDK versions/providers/cơ sở dữ liệu liên quan.
-5. Không trộn một comparator version với dữ liệu persisted sort keys được sinh bởi version khác mà không kiểm tra compatibility.
+When standard Vietnamese ordering is critical for a product:
+1. Explicitly select locale `vi-VN`.
+2. Explicitly pick strength and decomposition mode.
+3. Test words containing `a, ă, â, d, đ, e, ê` and tone marks.
+4. Compare across target JDK versions, providers, and databases.
+5. Never mix persisted sort keys generated by one comparator version with another without verifying compatibility.
 
-### 5.4. Collator không làm String.equals thay đổi
+### 5.4. `Collator` Does Not Change `String.equals`
 
-Dù `collator.compare(a,b)==0`, `a.equals(b)` vẫn có thể false. Một `TreeSet` dùng Collator làm comparator có thể xem những strings khác `equals` là trùng. Điều đó cần được thiết kế có chủ ý, đặc biệt trong unique indexes và dữ liệu tên người.
+Even if `collator.compare(a,b)==0`, `a.equals(b)` can still be `false`. A `TreeSet` backed by a `Collator` comparator treats strings that differ by `equals` as duplicates. Account for this intentionally, especially in unique indexes and personal-name datasets.
 
-## 6. BreakIterator và cụm ký tự hiển thị
+## 6. `BreakIterator` and User-Perceived Character Clusters
 
-`BreakIterator.getCharacterInstance(locale)` cung cấp ranh giới ký tự theo locale/runtime, giúp xử lý những cụm có combining marks tốt hơn cách đếm thô `String.length()`.
+`BreakIterator.getCharacterInstance(locale)` finds character boundaries per locale/runtime rules, handling combining-mark clusters far better than raw `String.length()`.
 
-Ví dụ với chữ `ấ`:
+For `ấ`:
 
-- Precomposed: một code point.
-- Decomposed `a + ◌̂ + ◌́`: ba code points.
-- Trong lab JDK đã thử, `BreakIterator.getCharacterInstance(vi-VN)` xem cả hai biểu diễn là **một cụm ký tự**.
+- Precomposed: one code point.
+- Decomposed `a + ◌̂ + ◌́`: three code points.
+- On the tested lab JDK, `BreakIterator.getCharacterInstance(vi-VN)` treats both representations as **one character cluster**.
 
-Không suy rộng thành “BreakIterator luôn đếm đúng mọi emoji family/ZWJ grapheme” trên mọi JDK; thuật toán segmentation và dữ liệu Unicode evolve. Khi UI cần đi theo Unicode Extended Grapheme Cluster mới nhất, phải test đúng JDK/ICU/library áp dụng cho deployment.
+Do not generalize this into "`BreakIterator` always counts every emoji family/ZWJ grapheme accurately" on every JDK; segmentation algorithms and Unicode data evolve. When UI requires strict latest Unicode Extended Grapheme Cluster boundaries, test against the exact JDK/ICU/library used in deployment.
 
-**Phân biệt**:
+**Distinctions**:
 - Unicode normalization: canonical/compatibility representation.
 - Case mapping: uppercase/lowercase.
-- Collation: thứ tự so sánh.
-- Segmentation: ranh giới grapheme/word/sentence.
+- Collation: comparison order.
+- Segmentation: grapheme/word/sentence boundaries.
 - Encoding: bytes/code units.
-- Locale data provider: nguồn dữ liệu cho các dịch vụ nhạy cảm locale.
+- Locale data provider: data source for locale-sensitive services.
 
-## 7. Locale vi-VN theo BCP 47
+## 7. BCP 47 Locale `vi-VN`
 
-Cách tạo locale hiện hành:
+Modern way to construct a `Locale`:
 
 ```java
 Locale vi = Locale.forLanguageTag("vi-VN");
 System.out.println(vi.toLanguageTag()); // vi-VN
 ```
 
-`vi` là language, `VN` là region. `Locale` là **mô tả quy tắc/ngữ cảnh**, không đảm bảo mọi dịch vụ đều có chính xác dữ liệu native trong mọi JVM.
+`vi` is the language, `VN` is the region. `Locale` is a **rule/context identifier** and does not guarantee every service holds native data on every JVM.
 
-### 7.1. Default locale và explicit locale
+### 7.1. Default Locale vs Explicit Locale
 
-Các factory methods có overload không truyền `Locale` sẽ dùng default locale thích hợp, thường là `Locale.Category.FORMAT` cho số/ngày. Nếu CI chạy ở US và developer laptop chạy ở Việt Nam, kết quả có thể khác.
+Factory overloads omitting `Locale` use the appropriate default locale, typically `Locale.Category.FORMAT` for numbers/dates. If CI runs in the US and a developer laptop runs in Vietnam, results can diverge.
 
-Để test deterministic:
+For deterministic tests:
 
 ```java
 DecimalFormatSymbols symbols =
@@ -301,107 +301,107 @@ DecimalFormatSymbols symbols =
                 Locale.forLanguageTag("vi-VN"));
 ```
 
-Không đổi `Locale.setDefault(...)` cho toàn JVM khi chỉ cần định dạng một thao tác. Thay default locale ảnh hưởng các thread/parts của ứng dụng, dễ gây state leakage trong tests.
+Never call `Locale.setDefault(...)` JVM-wide just to format a single operation. Mutating the default locale affects other threads/components and causes state leakage in tests.
 
-### 7.2. Locale extension không luôn được provider hiểu
+### 7.2. Locale Extensions Are Not Always Understood by Providers
 
-BCP 47 có Unicode locale extensions như `u-nu-latn` cho numbering system. Theo `LocaleServiceProvider`, implementation mặc định của `isSupportedLocale` **bỏ qua extensions** khi so với `getAvailableLocales`. Provider cần override nếu thực sự có nhu cầu phân biệt numbering systems/extensions.
+BCP 47 supports Unicode locale extensions such as `u-nu-latn` for numbering systems. Per `LocaleServiceProvider`, the default `isSupportedLocale` implementation **ignores extensions** when matching against `getAvailableLocales`. A provider must override it if it genuinely distinguishes numbering systems or extensions.
 
-Lab chỉ nhận `vi-VN` cơ bản; không hứa hỗ trợ mọi `vi-VN-u-...` trong provider. Khi phát triển production provider, đánh giá `getUnicodeLocaleType`, `isSupportedLocale` và factory method contract theo từng service.
+The lab accepts basic `vi-VN` only; it does not promise support for arbitrary `vi-VN-u-...` tags in the provider. When building a production provider, review `getUnicodeLocaleType`, `isSupportedLocale`, and factory contracts for each service.
 
-## 8. Java locale providers hiện hành: CLDR, SPI, HOST
+## 8. Current Java Locale Providers: CLDR, SPI, HOST
 
-Trong Java SE 26, nguồn dữ liệu locale của JDK reference implementation gồm:
+In Java SE 26, JDK reference implementation locale data sources consist of:
 
-| Keyword | Nguồn | Điểm quan trọng |
+| Keyword | Source | Key Note |
 | --- | --- | --- |
-| `CLDR` | Unicode Common Locale Data Repository qua JDK. | **Mặc định** trong JDK hiện hành; dữ liệu/patterns có thể đổi giữa versions. |
-| `SPI` | `LocaleServiceProvider` implementations từ application classpath/module path. | Cần khai báo `SPI` trong `java.locale.providers` nếu muốn dùng provider tự viết. |
-| `HOST` | Cài đặt locale của hệ điều hành nếu runtime hỗ trợ. | Không có trên mọi OS/JVM; tùy default locale và khả năng host. |
+| `CLDR` | Unicode Common Locale Data Repository bundled in JDK. | **Default** in current JDKs; data/patterns can change across versions. |
+| `SPI` | `LocaleServiceProvider` implementations on application classpath/module path. | Must list `SPI` in `java.locale.providers` for custom providers to be consulted. |
+| `HOST` | Operating system locale settings where supported. | Unavailable on some OS/JVMs; varies by host defaults and capabilities. |
 
-**Không dùng `COMPAT` hoặc `JRE` làm giải pháp cho JDK 26**: Oracle JDK 26 Supported Locales nêu legacy `COMPAT/JRE` providers đã bị loại bỏ. Trong bài này, ta chỉ kiểm thử thứ tự **`SPI,CLDR`** và **`CLDR,SPI`**, không phụ thuộc vào host custom settings.
+**Do not use `COMPAT` or `JRE` for JDK 26**: Oracle JDK 26 Supported Locales states that legacy `COMPAT/JRE` providers have been removed. This lesson tests only **`SPI,CLDR`** and **`CLDR,SPI`**, without relying on host OS custom settings.
 
-### 8.1. Thứ tự providers quyết định ai được dùng
+### 8.1. Provider Order Determines Which Provider Wins
 
 ```bash
 java -Djava.locale.providers=SPI,CLDR ...
 java -Djava.locale.providers=CLDR,SPI ...
 ```
 
-Ở JVM đầu, Java tìm **SPI trước** cho dịch vụ/locale được yêu cầu; nếu không có, tìm CLDR.
+In the first JVM, Java checks **SPI first** for the requested service/locale; if none matches, it falls back to CLDR.
 
-Ở JVM sau, Java tìm **CLDR trước**; với locale vi-VN do JDK hỗ trợ, CLDR có thể thắng, dù SPI JAR đã được cài và `ServiceLoader` vẫn tìm thấy provider.
+In the second JVM, Java checks **CLDR first**; for `vi-VN` supported by the JDK, CLDR wins even though the SPI JAR is installed and `ServiceLoader` still finds the provider.
 
-**Không phải mọi locale service dùng cùng một implementation bên dưới**; precedence là cơ chế tìm kiếm theo **service type và requested locale**, không phải một công tắc “đổi toàn bộ runtime thành plugin”.
+**Not every locale service shares the same underlying implementation**; precedence governs lookup **per service type and requested locale**, not a single global switch flipping the entire runtime to a plugin.
 
-### 8.2. Cài JVM property trước lúc khởi tạo services
+### 8.2. Set the JVM Property Before Services Initialize
 
-Javadoc `LocaleServiceProvider` nói `java.locale.providers` được đọc và cache khi class/provider mechanism được khởi tạo. Vì vậy **đặt bằng launcher flag** ngay từ đầu:
+The `LocaleServiceProvider` Javadoc states that `java.locale.providers` is read and cached when the class/provider mechanism initializes. Therefore **pass it as a launcher flag** at startup:
 
 ```bash
 java -Djava.locale.providers=SPI,CLDR ...
 ```
 
-Không dùng:
+Never do:
 
 ```java
 System.setProperty("java.locale.providers", "SPI,CLDR");
 ```
 
-sau khi các locale services đã được dùng rồi mong tất cả provider caches tự cập nhật. **Hai lần chạy phải là hai JVM riêng** để tránh state/cache leak.
+after locale services have already been used and expect provider caches to refresh automatically. **The two runs must be two separate JVMs** to avoid state/cache leakage.
 
-### 8.3. CLDR version không ổn định mãi
+### 8.3. CLDR Versions Evolve Over Time
 
-Javadoc Java SE 26 ghi JDK 26 dùng **CLDR 48**, còn Java 17 dùng phiên bản CLDR cũ hơn. Khi nâng JDK, number separators, date patterns, currency names và locale names có thể đổi. Tránh viết tests buộc literal output của CLDR khi business requirement chỉ là đúng format/parse logic; nếu hệ thống phải có output chính xác từng ký tự, quản lý pattern/locale/provider/JDK version rõ ràng.
+Java SE 26 Javadoc notes JDK 26 ships **CLDR 48**, while Java 17 shipped an older CLDR version. Upgrading JDKs can alter number separators, date patterns, currency symbols, and locale display names. Avoid brittle tests pinning literal CLDR strings when business logic only needs valid formatting/parsing; when exact character-for-character output is required, pin patterns, locales, providers, and JDK versions explicitly.
 
-## 9. LocaleServiceProvider SPI: hợp đồng đóng gói
+## 9. `LocaleServiceProvider` SPI: Packaging Contract
 
-`java.util.spi.LocaleServiceProvider` là base class cho các provider cụ thể, như:
+`java.util.spi.LocaleServiceProvider` is the base class for concrete SPIs such as:
 
 - `java.text.spi.DecimalFormatSymbolsProvider`.
 - `java.text.spi.NumberFormatProvider`.
 - `java.text.spi.DateFormatProvider`.
 - `java.text.spi.CollatorProvider`.
 - `java.text.spi.BreakIteratorProvider`.
-- Các `java.util.spi.*Provider` cho localized names/calendars/time zones.
+- `java.util.spi.*Provider` for localized names/calendars/time zones.
 
-Mỗi loại service có method factories riêng. Lab này chọn **`DecimalFormatSymbolsProvider`** vì có thể kiểm tra lựa chọn provider bằng **hai ký tự sentinel** rất rõ và hoàn toàn không cần kế toán dữ liệu số thực tế.
+Each service defines its own factory methods. This lab chooses **`DecimalFormatSymbolsProvider`** because provider selection can be verified cleanly via **two sentinel characters** without needing real accounting datasets.
 
-### 9.1. Phải implements đúng abstract methods
+### 9.1. Implementing Abstract Methods Correctly
 
-`DecimalFormatSymbolsProvider` yêu cầu:
+`DecimalFormatSymbolsProvider` requires:
 
-- `Locale[] getAvailableLocales()`: những locales provider có thể hỗ trợ.
-- `DecimalFormatSymbols getInstance(Locale locale)`: một instance cho locale được yêu cầu.
-- `isSupportedLocale(Locale)` kế thừa từ base class; implementation mặc định so với `getAvailableLocales()` sau khi strip extensions.
+- `Locale[] getAvailableLocales()`: locales this provider supports.
+- `DecimalFormatSymbols getInstance(Locale locale)`: an instance for the requested locale.
+- `isSupportedLocale(Locale)` inherited from the base class; default checks `getAvailableLocales()` after stripping extensions.
 
-Trong lab, provider công bố đúng **`vi-VN`**, không nhận `Locale.US`. `getInstance(Locale.US)` ném `IllegalArgumentException` vì không hỗ trợ; `getInstance(null)` ném `NullPointerException` theo contract. **Không sửa `Locale.getDefault()`** và không lén override toàn bộ locale services.
+In the lab, the provider advertises only **`vi-VN`**, rejecting `Locale.US`. `getInstance(Locale.US)` throws `IllegalArgumentException` as unsupported; `getInstance(null)` throws `NullPointerException` per contract. **Never mutate `Locale.getDefault()`** and never hijack unrelated locales.
 
-### 9.2. META-INF/services descriptor
+### 9.2. `META-INF/services` Descriptor
 
-Một provider trên application **classpath** phải có resource:
+A provider on the application **classpath** needs the resource:
 
 ```text
 META-INF/services/java.text.spi.DecimalFormatSymbolsProvider
 ```
 
-với nội dung một dòng UTF-8:
+with one UTF-8 line:
 
 ```text
 demo.vn.spi.VietnameseSymbolsProvider
 ```
 
-Đây là **tên đầy đủ của provider class**, không phải tên service file chứa .class. File service descriptor phải có đúng path/name và được đưa vào JAR. Nếu jar có class provider nhưng không có descriptor, `ServiceLoader` không tìm thấy và locale adapter SPI cũng không thể chọn provider theo cách này.
+This is the **fully qualified name of the provider class**, not a `.class` path. The descriptor must have the exact path/name inside the JAR. If the JAR has the `.class` file without the descriptor, `ServiceLoader` cannot find it and the JDK locale SPI adapter cannot select it this way.
 
-Với **named module**, cách chuẩn là `provides java.text.spi.DecimalFormatSymbolsProvider with ...;` trong `module-info.java`. Bài dùng classpath JAR để dễ biên dịch với `--release 17`; không pha cả hai packaging modes trong một lab.
+For **named modules**, the standard mechanism is `provides java.text.spi.DecimalFormatSymbolsProvider with ...;` in `module-info.java`. This lesson uses a classpath JAR for straightforward `--release 17` compilation; do not mix both packaging modes in one lab.
 
-### 9.3. SPI phải được visible với system class loader
+### 9.3. SPI Must Be Visible to the System Class Loader
 
-Javadoc yêu cầu locale-sensitive provider phải nhìn thấy từ **system class loader**. Đặt JAR trong application classpath hoặc module path hợp lệ. Việc provider class tồn tại trong một plugin classloader cô lập không bảo đảm JDK locale factory sẽ dùng được. Khi debug, kiểm tra JAR/resource discovery và loader của provider.
+Javadoc requires locale-sensitive providers to be visible from the **system class loader**. Place the JAR on the application classpath or a valid module path. A provider class sitting inside an isolated plugin class loader is not guaranteed to be picked up by JDK locale factories. When debugging, verify JAR/resource discovery and the defining class loader.
 
-## 10. Cấu trúc dự án lab
+## 10. Lab Project Structure
 
-Tạo một thư mục mới dành cho thử nghiệm:
+Create a new directory for the experiment:
 
 ```text
 vi-normalization-spi/
@@ -417,19 +417,19 @@ vi-normalization-spi/
   vi-locale-spi.jar             (provider class + service descriptor)
 ```
 
-Các tệp nguồn Java **độc lập**, không sửa thư viện JDK hoặc cấu hình global. Provider JAR chỉ có một class thuộc namespace `demo.vn.spi` và descriptor.
+The Java source files are **standalone** and modify no JDK libraries or global configuration. The provider JAR contains only one class under `demo.vn.spi` and the descriptor.
 
-Chọn cặp sentinel:
+Choose the sentinel pair:
 
-- **`!`** là decimal separator do SPI trả khi được chọn.
-- **`^`** là grouping separator do SPI trả khi được chọn.
-- Trên CLDR-first, ứng dụng kiểm tra hai separator **không phải sentinel**.
+- **`!`** as the decimal separator returned by the SPI when selected.
+- **`^`** as the grouping separator returned by the SPI when selected.
+- In CLDR-first mode, the app verifies both separators are **not the sentinels**.
 
-**Quan trọng:** các sentinel không phải quy ước số tiếng Việt; ví dụ này chỉ chứng minh **provider lookup order**. Không dùng các ký tự đó cho tiền tệ, bảng giá hoặc báo cáo thật.
+**Important:** these sentinels are not Vietnamese numeric conventions; this example purely proves **provider lookup order**. Never use such characters in real currencies, pricing tables, or reports.
 
-## 11. File 1: VietnameseSymbolsProvider.java
+## 11. File 1: `VietnameseSymbolsProvider.java`
 
-**Đường dẫn:** `src/provider/demo/vn/spi/VietnameseSymbolsProvider.java`
+**Path:** `src/provider/demo/vn/spi/VietnameseSymbolsProvider.java`
 
 ```java
 package demo.vn.spi;
@@ -464,25 +464,25 @@ public final class VietnameseSymbolsProvider
 }
 ```
 
-### 11.1. Giải thích
+### 11.1. Explanation
 
-- `DecimalFormatSymbolsProvider` là type **SPI cụ thể**, không cần tự viết `ServiceLoader`.
-- `getAvailableLocales()` liệt kê `vi-VN` đúng như lab muốn.
-- `getInstance` tự kiểm tra locale, tạo symbol set từ `Locale.ROOT` rồi đổi hai ký tự để **nhận diện provider**.
-- Vì provider này chỉ hỗ trợ `vi-VN`, gọi `DecimalFormatSymbols.getInstance(Locale.ROOT)` trong nó không tự quay lại provider vi-VN; lab đã kiểm chứng runtime không có recursion.
-- Một provider production phải cung cấp locale data chuẩn, không dùng sentinels.
-- `getInstance` trả một đối tượng `DecimalFormatSymbols` mới; không chia sẻ một mutable singleton giữa threads/callers.
-- `isSupportedLocale` mặc định bỏ qua locale extensions, nên nếu cần tính chính xác extensions của numbering system, hãy override theo policy.
+- `DecimalFormatSymbolsProvider` is the **specific SPI type**; no custom `ServiceLoader` call is needed inside it.
+- `getAvailableLocales()` advertises `vi-VN` exactly as intended.
+- `getInstance` validates the locale, initializes symbols from `Locale.ROOT`, and sets the two sentinel characters to **identify the provider**.
+- Because this provider supports only `vi-VN`, calling `DecimalFormatSymbols.getInstance(Locale.ROOT)` inside it does not recurse back into the `vi-VN` provider; verified at runtime with zero recursion.
+- A production provider should supply authentic locale data, not sentinels.
+- `getInstance` returns a fresh `DecimalFormatSymbols` instance; never share a single mutable instance across threads/callers.
+- Default `isSupportedLocale` strips locale extensions, so override it per policy if numbering-system extensions matter.
 
-### 11.2. Một cảnh báo về dịch vụ
+### 11.2. A Scope Caveat
 
-`DecimalFormatSymbolsProvider` phục vụ **DecimalFormatSymbols factory**. Nó không đồng nghĩa tự override **mọi** `NumberFormat.getNumberInstance` hoặc `DateTimeFormatter`. Những dịch vụ đó có factory/provider API và pipeline riêng. Lab gọi trực tiếp `DecimalFormatSymbols.getInstance(VI)`, rồi tự tạo `new DecimalFormat("#,##0.00", symbols)` để kiểm chứng tác động của symbols một cách có chủ đích.
+`DecimalFormatSymbolsProvider` backs the **`DecimalFormatSymbols` factory**. It does not automatically override **every** `NumberFormat.getNumberInstance` or `DateTimeFormatter`. Those services have their own factories/provider APIs and pipelines. The lab calls `DecimalFormatSymbols.getInstance(VI)` directly and explicitly builds `new DecimalFormat("#,##0.00", symbols)` to verify the symbols' effect deterministically.
 
-## 12. File 2: VietnameseLocaleLab.java — chương trình đầy đủ
+## 12. File 2: `VietnameseLocaleLab.java` — Complete Program
 
-**Đường dẫn:** `src/app/VietnameseLocaleLab.java`
+**Path:** `src/app/VietnameseLocaleLab.java`
 
-Mỗi JVM chạy cùng class, nhưng tham số cuối là `SPI` hoặc `CLDR` để xác minh mode được yêu cầu. Chương trình kiểm tra cả normalization và provider discovery/selection. `check(...)` ném `AssertionError` khi bất kỳ điều kiện nào không đúng; khi toàn bộ 33 điều kiện thành công, nó in `checks=33/33`.
+Both JVMs run the same class, passing `SPI` or `CLDR` as the final argument to verify the active mode. The program checks both normalization and provider discovery/selection. `check(...)` throws `AssertionError` if any condition fails; when all 33 checks pass, it prints `checks=33/33`.
 
 ```java
 import java.text.BreakIterator;
@@ -644,33 +644,33 @@ public final class VietnameseLocaleLab {
 }
 ```
 
-### 12.1. Vì sao dùng ServiceLoader riêng để kiểm tra?
+### 12.1. Why Also Check with `ServiceLoader` Directly?
 
-`ServiceLoader.load(DecimalFormatSymbolsProvider.class)` chỉ xác nhận **service descriptor và class provider được phát hiện**, không chứng minh Java locale factory đã chọn nó. Mã tiếp tục gọi `DecimalFormatSymbols.getInstance(VI)` và kiểm tra sentinel characters theo thứ tự providers.
+`ServiceLoader.load(DecimalFormatSymbolsProvider.class)` only verifies that the **service descriptor and provider class are discovered**, not that the Java locale factory selected it. The code then calls `DecimalFormatSymbols.getInstance(VI)` and checks the sentinel characters according to provider order.
 
-Như vậy có ba tầng kiểm thử:
+This yields three verification layers:
 
-1. **Provider JAR discovery**: `providerDiscovered` và `providerViVNAdvertised`.
-2. **Provider trực tiếp**: `providerDirectInstance` xác nhận nội dung nó trả.
-3. **Locale factory integration**: `spiChosenOnlyWhenFirst` và `spiGroupingOnlyWhenFirst` xác minh actual selection qua JDK.
+1. **Provider JAR discovery**: `providerDiscovered` and `providerViVNAdvertised`.
+2. **Direct provider call**: `providerDirectInstance` verifies what it returns.
+3. **Locale factory integration**: `spiChosenOnlyWhenFirst` and `spiGroupingOnlyWhenFirst` verify actual selection by the JDK.
 
-Nếu tầng 1 PASS nhưng tầng 3 FAIL, nguyên nhân có thể là `java.locale.providers` chưa bao gồm `SPI`, thứ tự bị đảo, locale không được công bố, hoặc provider JAR không visible đúng loader.
+If layer 1 passes while layer 3 fails, the cause may be that `java.locale.providers` omits `SPI`, the order is reversed, the locale is unadvertised, or the provider JAR is invisible to the right loader.
 
-### 12.2. Vì sao DecimalFormat lại được tạo với symbols rõ ràng?
+### 12.2. Why Construct `DecimalFormat` with Explicit Symbols?
 
-Lab dùng:
+The lab writes:
 
 ```java
 DecimalFormat fmt = new DecimalFormat("#,##0.00", symbols);
 ```
 
-để xác nhận ngay cả khi ký hiệu provider là `!`/`^`, Java vẫn có thể format và parse nhất quán theo pattern. `DecimalFormatSymbolsProvider` **không phải** `NumberFormatProvider`; không suy rằng `NumberFormat.getNumberInstance(VI)` chắc chắn bị thay đổi bởi SPI này trong mọi implementation.
+to verify that even with `!`/`^` symbols from the provider, Java formats and parses consistently with the pattern. `DecimalFormatSymbolsProvider` is **not** `NumberFormatProvider`; do not assume `NumberFormat.getNumberInstance(VI)` is necessarily altered by this SPI in every implementation.
 
-`NumberFormat`/`DecimalFormat` cũng **không nên được chia sẻ mutable instance giữa threads** nếu không có đồng bộ. Tạo instance phù hợp từng request/thread hoặc dùng formatter immutable khác theo API tương ứng.
+`NumberFormat`/`DecimalFormat` instances are **mutable and should not be shared across threads** without synchronization. Create per-request/per-thread instances or use immutable formatters from newer APIs.
 
-## 13. Biên dịch, đóng gói và chạy trên Windows PowerShell
+## 13. Compiling, Packaging, and Running on Windows PowerShell
 
-Từ thư mục `vi-normalization-spi` chứa `src`:
+From the `vi-normalization-spi` directory containing `src`:
 
 ```powershell
 New-Item -ItemType Directory -Force out/provider,out/app | Out-Null
@@ -685,11 +685,11 @@ java '-Djava.locale.providers=SPI,CLDR' -cp 'out/app;vi-locale-spi.jar' Vietname
 java '-Djava.locale.providers=CLDR,SPI' -cp 'out/app;vi-locale-spi.jar' VietnameseLocaleLab CLDR
 ```
 
-**Tạo tệp descriptor** tại `src/provider/META-INF/services/java.text.spi.DecimalFormatSymbolsProvider` với một dòng tên provider class. Đảm bảo file UTF-8. Lệnh `jar --create` đưa cả `out/provider` và `META-INF/services` vào JAR.
+**Create the descriptor file** at `src/provider/META-INF/services/java.text.spi.DecimalFormatSymbolsProvider` with one line naming the provider class. Ensure UTF-8 encoding. `jar --create` packages both `out/provider` and `META-INF/services` into the JAR.
 
-**Điểm quan trọng:** dấu `;` trong `-cp` là separator của Windows classpath. Phải chạy từ đúng thư mục lab để `out/app` và `vi-locale-spi.jar` được tìm thấy. Hai lần `java` ở đây là **hai JVM processes khác nhau**, tránh provider cache trong cùng JVM.
+**Key point:** `;` in `-cp` is the Windows classpath separator. Run from the lab root directory so `out/app` and `vi-locale-spi.jar` resolve properly. The two `java` invocations are **two separate JVM processes**, avoiding provider caching within one JVM.
 
-### 13.1. Lệnh tương đương trên Bash (Linux/macOS)
+### 13.1. Equivalent Bash Commands (Linux/macOS)
 
 ```bash
 mkdir -p out/provider out/app
@@ -710,30 +710,30 @@ java '-Djava.locale.providers=CLDR,SPI' \
   -cp 'out/app:vi-locale-spi.jar' VietnameseLocaleLab CLDR
 ```
 
-Dấu `:` ở đây là separator classpath trên Linux/macOS. **Lệnh Bash là hướng dẫn tương ứng**, còn kết quả kiểm chứng 33/33 từ môi trường làm việc đã thực sự chạy trên Windows PowerShell/JDK với classpath `;`.
+Here `:` is the Linux/macOS classpath separator. **The Bash commands are equivalent instructions**, while the 33/33 verification results from the workspace ran on Windows PowerShell/JDK with `;`.
 
-### 13.2. Kiểm tra nội dung JAR
+### 13.2. Inspecting JAR Contents
 
 ```bash
 jar --list --file vi-locale-spi.jar
 ```
 
-Xác minh có **cả**:
+Verify **both** entries appear:
 
 ```text
 demo/vn/spi/VietnameseSymbolsProvider.class
 META-INF/services/java.text.spi.DecimalFormatSymbolsProvider
 ```
 
-Nếu descriptor không có trong JAR, hãy sửa packaging, không tự suy từ sự tồn tại của `VietnameseSymbolsProvider.class` mà service discovery đã hoạt động.
+If the descriptor is absent from the JAR, fix packaging rather than assuming `VietnameseSymbolsProvider.class` alone enables service discovery.
 
-### 13.3. Không dùng các cờ locale đã lỗi thời
+### 13.3. Do Not Use Obsolete Locale Flags
 
-Trên JDK hiện hành, **không** dùng `-Djava.locale.providers=COMPAT,SPI` hoặc `JRE` như mẹo fallback; legacy providers đó đã bị gỡ. Hãy thử với `SPI,CLDR` và `CLDR,SPI` hoặc thêm `HOST` khi JDK/OS có hỗ trợ và có yêu cầu riêng.
+On modern JDKs, **never** use `-Djava.locale.providers=COMPAT,SPI` or `JRE` as a fallback trick; those legacy providers have been removed. Test with `SPI,CLDR` and `CLDR,SPI`, or add `HOST` if supported by your JDK/OS and explicitly required.
 
-## 14. Stdout đã kiểm chứng ở cả hai chế độ
+## 14. Verified Stdout in Both Modes
 
-**Một lần chạy `VietnameseLocaleLab SPI` và một lần chạy `VietnameseLocaleLab CLDR` đều in chính xác các dòng Java stdout sau trên JDK đã kiểm thử:**
+**Both a run of `VietnameseLocaleLab SPI` and a run of `VietnameseLocaleLab CLDR` printed these exact Java stdout lines on the tested JDK:**
 
 ```text
 validMode=PASS
@@ -772,141 +772,141 @@ explicitCaseMappingLocale=PASS
 checks=33/33
 ```
 
-Có **33 dòng PASS + 1 dòng tổng kết mỗi JVM**; **hai lần riêng đều đạt 33/33**, tổng cộng **66 assertions** được thực thi qua hai cấu hình. Không phải 33 assertions “chỉ chạy một lần rồi đoán kết quả JVM thứ hai”.
+There are **33 PASS lines + 1 summary line per JVM**; **both separate runs passed 33/33**, totaling **66 executed assertions** across the two configurations. This is not 33 assertions "run once with the second JVM guessed."
 
-### 14.1. Bản chất của phép kiểm tra SPI/CLDR
+### 14.1. What the SPI/CLDR Check Proves
 
-Trong nhánh `SPI`:
-- `-Djava.locale.providers=SPI,CLDR` được đọc từ system property.
-- `DecimalFormatSymbols.getInstance(vi-VN)` trả decimal separator `!` và grouping separator `^` từ provider tự viết.
-- `new DecimalFormat("#,##0.00", symbols).format(12345.67)` trả `12^345!67` trong môi trường thử.
-- `parse` round-trip trả giá trị tương ứng.
-- `Locale.US` không bị provider vi-VN can thiệp.
+In the `SPI` run:
+- `-Djava.locale.providers=SPI,CLDR` is read from the system property.
+- `DecimalFormatSymbols.getInstance(vi-VN)` returns decimal separator `!` and grouping separator `^` from our custom provider.
+- `new DecimalFormat("#,##0.00", symbols).format(12345.67)` produces `12^345!67` in the test environment.
+- `parse` roundtrips back to the numeric value.
+- `Locale.US` is unaffected by the `vi-VN` provider.
 
-Trong nhánh `CLDR`:
-- `-Djava.locale.providers=CLDR,SPI` được đọc từ system property.
-- `DecimalFormatSymbols.getInstance(vi-VN)` **không** trả sentinel `!`/`^`, vì CLDR được ưu tiên.
-- `ServiceLoader` **vẫn tìm thấy** `VietnameseSymbolsProvider`; điều này chứng minh **discovered ≠ selected**.
-- `DecimalFormat` parse/format round-trip vẫn hoạt động với symbols CLDR.
-- Các assertions Unicode/Collator/BreakIterator vẫn PASS; normalization không phụ thuộc vào ưu tiên decimal-symbol provider.
+In the `CLDR` run:
+- `-Djava.locale.providers=CLDR,SPI` is read from the system property.
+- `DecimalFormatSymbols.getInstance(vi-VN)` **does not** return sentinels `!`/`^`, because CLDR takes precedence.
+- `ServiceLoader` **still discovers** `VietnameseSymbolsProvider`, proving **discovered ≠ selected**.
+- `DecimalFormat` parse/format roundtrip still succeeds using CLDR symbols.
+- Unicode/Collator/BreakIterator assertions still PASS; normalization does not depend on decimal-symbol provider precedence.
 
-**Không assert một dấu phân cách số Việt Nam mặc định cố định qua mọi CLDR version.** Lab chỉ cần sentinel trong SPI-first và **absence of sentinel** trong CLDR-first, đủ chứng minh provider ordering mà không khóa cứng các chi tiết CLDR có thể thay đổi.
+**Do not assert hardcoded default Vietnamese number separators across all CLDR versions.** The lab checks for sentinels in SPI-first and **absence of sentinels** in CLDR-first, proving provider ordering without locking onto changeable CLDR data.
 
-## 15. Giải thích 33 kiểm tra theo nhóm
+## 15. Explaining the 33 Checks by Group
 
-### 15.1. Locale và Normalizer (16 checks)
+### 15.1. Locale and Normalizer (16 checks)
 
-- `validMode`: chương trình nhận đúng mode `SPI`/`CLDR`.
-- `localeBCP47`: `vi-VN` được parse và xuất đúng tag.
-- `rawStringsDiffer`: hai biểu diễn Unicode khác nhau trước normalize.
-- `nfcCanonicalEquality`/`nfdCanonicalEquality`: canonical variants trở về cùng form.
-- `nfcOneCodePoint`/`nfdThreeCodePoints`: số code points thay đổi theo form.
-- `nfcIdempotent`/`isNormalized`: normalize ổn định, phát hiện đúng chuỗi chưa NFC.
-- `nfcNotCompatibilityFold`/`nfkcCompatibilityFold`: chữ số khoanh tròn **①** không bị NFC đổi thành **1**, nhưng NFKC đổi thành **1**.
-- `markRemovalLeavesStrokeD`: xóa combining marks không biến `Đ` thành `D`.
-- `searchKeyVietnamese`: `Đặng Văn Nam` có NBSP và Unicode spaces sinh search key `dang van nam` theo policy.
-- `searchKeyCanonicalInvariant`: search key giống nhau dù nguồn là composed/decomposed.
-- `searchKeyLosesMeaning`: `má` và `ma` bị nhập làm một search key.
-- `unicodeWhitespaceCollapsed`: gom Unicode separators theo policy.
+- `validMode`: program received `SPI` or `CLDR`.
+- `localeBCP47`: `vi-VN` parses and formats back to `vi-VN`.
+- `rawStringsDiffer`: precomposed and decomposed Unicode strings differ before normalization.
+- `nfcCanonicalEquality`/`nfdCanonicalEquality`: canonical variants converge to identical forms.
+- `nfcOneCodePoint`/`nfdThreeCodePoints`: code-point counts change per form.
+- `nfcIdempotent`/`isNormalized`: normalization is idempotent and detects unnormalized strings.
+- `nfcNotCompatibilityFold`/`nfkcCompatibilityFold`: circled **①** stays **①** under NFC, but folds to **1** under NFKC.
+- `markRemovalLeavesStrokeD`: stripping combining marks does not turn `Đ` into `D`.
+- `searchKeyVietnamese`: `Đặng Văn Nam` with NBSP and Unicode spaces yields `dang van nam` per policy.
+- `searchKeyCanonicalInvariant`: search key matches whether input is composed or decomposed.
+- `searchKeyLosesMeaning`: `má` and `ma` collapse to the same search key.
+- `unicodeWhitespaceCollapsed`: collapses Unicode separators per policy.
 
-### 15.2. Collator và BreakIterator (4 checks)
+### 15.2. Collator and BreakIterator (4 checks)
 
-- `collatorCanonicalEquality`: hai biểu diễn chữ `ấ` so như tương đương sau bật canonical decomposition.
-- `collatorUsesCanonicalDecomposition`: đọc lại đúng mode đã set.
-- `collatorSelfEquality`: comparator phản xạ với chính chuỗi `Đặng`.
-- `breakIteratorVietnameseCharacter`: một chữ `ấ` composed hoặc decomposed có một character boundary group trong lab.
+- `collatorCanonicalEquality`: composed and decomposed `ấ` compare equal once canonical decomposition is enabled.
+- `collatorUsesCanonicalDecomposition`: confirms the configured decomposition mode.
+- `collatorSelfEquality`: comparator is reflexive on `Đặng`.
+- `breakIteratorVietnameseCharacter`: one composed or decomposed `ấ` counts as one character boundary cluster in the lab.
 
-### 15.3. SPI discovery, hợp đồng provider (5 checks)
+### 15.3. SPI Discovery and Provider Contract (5 checks)
 
-- `providerDiscovered`: `ServiceLoader` tìm đúng class đã đóng gói.
-- `providerViVNAdvertised`: `getAvailableLocales`/`isSupportedLocale` công bố vi-VN.
-- `providerNotForUS`: provider không đòi xử lý Locale.US.
-- `providerDirectInstance`: method của provider tạo đúng hai sentinels.
-- `providerDirectRejectsUS`: direct call với locale không hỗ trợ ném đúng exception.
+- `providerDiscovered`: `ServiceLoader` locates the packaged class.
+- `providerViVNAdvertised`: `getAvailableLocales`/`isSupportedLocale` advertise `vi-VN`.
+- `providerNotForUS`: provider declines `Locale.US`.
+- `providerDirectInstance`: provider factory produces the two sentinels.
+- `providerDirectRejectsUS`: direct call with unsupported locale throws `IllegalArgumentException`.
 
-### 15.4. Thứ tự provider và fallback (8 checks)
+### 15.4. Provider Order and Fallback (8 checks)
 
-- `providerOrderCLI`: JVM có đúng property tương ứng mode.
-- `spiChosenOnlyWhenFirst`: decimal symbol `!` xuất hiện **chỉ trong SPI-first**.
-- `spiGroupingOnlyWhenFirst`: grouping symbol `^` xuất hiện **chỉ trong SPI-first**.
-- `explicitSymbolFormatting`: format với symbols đã lấy; SPI-first tạo text sentinel.
-- `parseRoundTrip`: parse đủ cả formatted input và giữ numerical value.
-- `fallbackUS`: Locale.US vẫn có symbols chuẩn và provider vi-VN không làm thay đổi.
-- `normalizationProviderIndependent`: NFC Unicode không phụ thuộc provider ưu tiên.
-- `explicitCaseMappingLocale`: gọi toLowerCase với Locale.ROOT rõ ràng, không dựa vào default locale.
+- `providerOrderCLI`: JVM carries the property matching its mode.
+- `spiChosenOnlyWhenFirst`: decimal symbol `!` appears **only in SPI-first**.
+- `spiGroupingOnlyWhenFirst`: grouping symbol `^` appears **only in SPI-first**.
+- `explicitSymbolFormatting`: formats with resolved symbols; SPI-first produces sentinel text.
+- `parseRoundTrip`: parses the entire formatted string back to the numeric value.
+- `fallbackUS`: `Locale.US` keeps standard symbols untouched by the `vi-VN` provider.
+- `normalizationProviderIndependent`: NFC Unicode behavior does not depend on provider order.
+- `explicitCaseMappingLocale`: calls `toLowerCase(Locale.ROOT)` explicitly without relying on default locale.
 
-## 16. Kiểm thử âm và các trường hợp biên nên bổ sung
+## 16. Negative Tests and Edge Cases to Add
 
-| Case | Thực hiện | Kỳ vọng |
+| Case | Action | Expected |
 | --- | --- | --- |
-| Thiếu `META-INF/services` | Build JAR chỉ có provider.class. | ServiceLoader không phát hiện provider qua descriptor. |
-| Descriptor sai tên interface | Đặt file khác `java.text.spi.DecimalFormatSymbolsProvider`. | Không có provider theo service type đúng. |
-| Descriptor sai class name | Class không tồn tại/không loadable. | `ServiceConfigurationError` hoặc lỗi service lookup. |
-| Không có `SPI` trong property | Chạy `-Djava.locale.providers=CLDR`. | Không chọn SPI trong locale factory, dù JAR vẫn có. |
-| Đổi provider order | Chạy hai JVM độc lập. | Sentinels chỉ chọn ở SPI-first. |
-| Chỉ chạy trong cùng một JVM | Đổi System.setProperty sau factory call. | Không bảo đảm provider caches được cập nhật. |
-| Provider chỉ hỗ trợ vi-VN | Gọi provider direct với Locale.US. | `IllegalArgumentException`. |
-| Null locale | `getInstance(null)` trên provider direct. | `NullPointerException`. |
-| Unicode composed/decomposed | `ấ` dựng sẵn và phân rã. | NFC/NFD canonically equal. |
-| NFKC vs NFC | `①` vs `1`. | Chỉ compatibility normalization nhập làm một. |
-| Đ/đ | `Đặng` qua NFD+remove marks. | Vẫn còn Đ; mapping riêng nếu muốn d. |
-| Whitespace Unicode | NBSP, EM SPACE, NARROW NBSP. | Search policy gom spaces, không ảnh hưởng raw display field. |
-| Search collision | `ma` và `má`. | Search key có thể trùng; ID vẫn độc lập. |
-| Dấu thứ tự khác nhau | Combining marks reordered. | Normalize về canonical order nếu canonically equivalent. |
-| Unicode extension | `vi-VN-u-nu-latn`. | Provider phải xác định có nhận extension không, không giả định. |
-| JDK/CLDR upgrade | Chạy lại formatting tests. | Đánh giá thay đổi output theo version, tránh false regression. |
-| Multi-thread formatter | Chia sẻ một DecimalFormat instance. | Cần thread-safety strategy riêng; không coi object mutable là safe. |
-| Homoglyph/invisible text | Unicode confusables/zero-width. | Cần security normalization và validation policy riêng. |
+| Missing `META-INF/services` | Build JAR with only `provider.class`. | `ServiceLoader` does not discover provider via descriptor. |
+| Wrong interface name in descriptor | Name file other than `java.text.spi.DecimalFormatSymbolsProvider`. | No provider found for the target service type. |
+| Wrong class name in descriptor | Nonexistent/unloadable class. | `ServiceConfigurationError` or service lookup failure. |
+| `SPI` omitted from property | Run `-Djava.locale.providers=CLDR`. | Locale factory skips SPI even though JAR is present. |
+| Changing provider order | Run two independent JVMs. | Sentinels chosen only in SPI-first. |
+| Single-JVM run | Call `System.setProperty` after factory call. | Not guaranteed to update cached providers. |
+| Provider supports only `vi-VN` | Call provider directly with `Locale.US`. | `IllegalArgumentException`. |
+| Null locale | Call `getInstance(null)` directly on provider. | `NullPointerException`. |
+| Composed/decomposed Unicode | Precomposed vs decomposed `ấ`. | Canonically equal under NFC/NFD. |
+| NFKC vs NFC | `①` vs `1`. | Merged only by compatibility normalization. |
+| Đ/đ | `Đặng` via NFD + mark removal. | Keeps `Đ`; map separately if `d` is desired. |
+| Unicode whitespace | NBSP, EM SPACE, NARROW NBSP. | Search policy collapses spaces without altering raw display fields. |
+| Search collision | `ma` and `má`. | Search keys collide; IDs stay distinct. |
+| Reordered combining marks | Marks in non-canonical order. | Normalized to canonical order if canonically equivalent. |
+| Unicode extension | `vi-VN-u-nu-latn`. | Provider must decide extension handling explicitly, never guess. |
+| JDK/CLDR upgrade | Re-run formatting tests. | Evaluate output diffs per version; avoid false regressions. |
+| Multi-threaded formatter | Share one `DecimalFormat`. | Needs separate thread-safety strategy; never treat mutable instance as safe. |
+| Homoglyphs/invisible text | Unicode confusables/zero-width chars. | Needs separate security normalization/validation policy. |
 
-Để có test CI ổn định, hãy **đặt môi trường locale rõ ràng**, dùng hai child JVM (hoặc hai job/processes) và assert đúng các semantics thay vì dựa vào output hiện tại của một bản CLDR.
+For stable CI tests, **pin locale settings explicitly**, launch two child JVMs (or separate jobs/processes), and assert semantic contracts rather than brittle literal CLDR outputs.
 
-## 17. Tránh các cách hiểu sai về locale provider
+## 17. Avoiding Common Locale Provider Misconceptions
 
-### 17.1. Provider “được tìm thấy” chưa chắc “được chọn”
+### 17.1. "Discovered" Does Not Mean "Selected"
 
-`ServiceLoader.load(...).findFirst()` có thể tìm được provider từ classpath trong cả hai JVM, nhưng khi `java.locale.providers=CLDR,SPI` và CLDR hỗ trợ locale đó, locale factory có thể không dùng provider tự viết. Thứ tự lookup ưu tiên **được cấu hình khi khởi động JVM**.
+`ServiceLoader.load(...).findFirst()` can locate the provider on the classpath in both JVMs, yet under `java.locale.providers=CLDR,SPI` when CLDR supports the locale, the locale factory does not use your custom provider. Precedence order is **configured at JVM startup**.
 
-### 17.2. Locale vi-VN không phải “tự động xóa dấu”
+### 17.2. Locale `vi-VN` Does Not Mean "Auto-Strip Accents"
 
-`Locale.forLanguageTag("vi-VN")` không biến `Đà Nẵng` thành `da nang`. Nó giúp factory chọn dữ liệu locale, còn bỏ dấu là một thuật toán search-fold do ứng dụng quyết định.
+`Locale.forLanguageTag("vi-VN")` does not turn `Đà Nẵng` into `da nang`. It guides factories to Vietnamese locale data; stripping diacritics is an application-level search-folding algorithm.
 
-### 17.3. NFC không làm tiếng Việt thành ASCII
+### 17.3. NFC Does Not Turn Vietnamese into ASCII
 
-NFC chủ yếu chuẩn hóa dạng Unicode tương đương, không xóa dấu. Nếu yêu cầu là hiển thị đúng tên Việt, **giữ NFC text**, không gọi regex remove marks.
+NFC normalizes canonically equivalent Unicode forms; it never removes accents. When displaying Vietnamese names accurately, **keep NFC text** and do not run mark-stripping regexes.
 
-### 17.4. Collator không làm data normalization trong DB
+### 17.4. `Collator` Does Not Normalize Stored DB Data
 
-Sắp xếp bằng `Collator` hoặc DB collation không làm các chuỗi lưu trong database trở thành canonical equivalents. Dù `compare(a,b)==0`, primary key/index/HashMap có thể còn coi `a` và `b` khác nếu không có normalization contract riêng.
+Sorting with `Collator` or a database collation does not rewrite stored strings into canonical equivalents. Even if `compare(a,b)==0`, primary keys, indexes, and `HashMap`s may still treat `a` and `b` as distinct without an explicit normalization contract.
 
-### 17.5. NFKC có thể xóa khác biệt mong muốn
+### 17.5. NFKC Can Erase Desired Distinctions
 
-NFKC phù hợp một số chính sách search/identifier compatibility, nhưng có thể biến các ký tự trình bày và compatibility symbols thành dạng khác. Không áp nó lên mọi free-form text, code, password hoặc pháp lý khi chưa có yêu cầu nghiệp vụ và threat model rõ.
+NFKC suits certain search/identifier compatibility policies, yet transforms presentation characters and compatibility symbols. Do not apply it blindly to free-form text, code, passwords, or legal names without clear business requirements and threat modeling.
 
-### 17.6. “COMPAT/JRE provider” không còn là hướng dẫn cho JDK hiện hành
+### 17.6. "`COMPAT/JRE` Provider" Is No Longer Valid Guidance for Current JDKs
 
-Các tài liệu Java 8–13 cũ có thể nhắc `JRE` hoặc `COMPAT`. JDK 26 Supported Locales công bố chúng đã bị loại bỏ. Trong bài này chỉ dùng `CLDR`, `SPI` và mô tả `HOST` khi có.
+Older Java 8–13 guides mention `JRE` or `COMPAT`. JDK 26 Supported Locales announces their removal. Use only `CLDR`, `SPI`, and `HOST` (where applicable).
 
-### 17.7. HOST provider không đồng nghĩa CLDR hay SPI
+### 17.7. `HOST` Provider Is Neither `CLDR` Nor `SPI`
 
-`HOST` có thể phản ánh lựa chọn định dạng của hệ điều hành, nhưng availability khác nhau theo OS/vendor. Nếu test muốn reproducible, không dựa vào việc Windows/macOS người dùng đã đổi regional settings.
+`HOST` reflects OS formatting preferences, whose availability varies across OSes and vendors. For reproducible tests, do not depend on a user's Windows/macOS regional settings.
 
-## 18. Thiết kế pipeline dữ liệu tiếng Việt cho ứng dụng thật
+## 18. Designing a Real-World Vietnamese Text Data Pipeline
 
-Một mô hình thực tế cho tên hoặc địa chỉ:
+A practical model for names or addresses:
 
 ```text
 Received raw Unicode
       |
-      +-- validate UTF input / length / control characters theo policy
+      +-- validate UTF input / length / control characters per policy
       |
-      +-- normalize NFC -> display/storage field (giữ dấu)
+      +-- normalize NFC -> display/storage field (preserves diacritics)
       |
       +-- derive searchKey:
       |       Unicode whitespace policy
       |       NFD + optional remove combining marks
       |       Đ/đ mapping
-      |       case mapping Locale.ROOT
-      |       -> normalized search index (mất thông tin)
+      |       Locale.ROOT case mapping
+      |       -> normalized search index (lossy)
       |
       +-- optional locale-aware sorting/display:
       |       Collator configured for vi-VN
@@ -916,197 +916,197 @@ Received raw Unicode
               DateTimeFormatter with explicit Locale
 ```
 
-### 18.1. Cần quyết định chỗ đặt normalization
+### 18.1. Deciding Where Normalization Happens
 
-- Input API: normalize NFC trước khi viết store nếu API contract cho phép.
-- Ingestion batch: chuẩn hóa các file UTF-8 từ nhiều nguồn trước khi so với kho dữ liệu.
-- Search index: build search keys một cách **versioned/reproducible**.
-- Database: kiểm tra collation/normalization riêng; Java client normalization và DB collation không mặc nhiên đồng nhất.
-- Output: giữ dấu và chữ viết hoa đúng như input/canonical policy; không dùng search key để hiển thị.
+- Input API: normalize to NFC before persisting if API contracts allow.
+- Batch ingestion: normalize multi-source UTF-8 files before comparing against stored records.
+- Search index: compute search keys in a **versioned, reproducible** manner.
+- Database: verify DB collation/normalization separately; Java client normalization and DB collation do not automatically agree.
+- Output: preserve diacritics and capitalization per input/canonical policy; never display the lossy search key.
 
-### 18.2. Không normalize một cách phá hoại
+### 18.2. Never Normalize Destructively
 
-Nếu lưu duy nhất `dang van nam` thay `Đặng Văn Nam`, hệ thống mất thông tin chữ viết. Cần giữ raw/NFC field để hoàn nguyên. Tối thiểu có:
+Storing only `dang van nam` instead of `Đặng Văn Nam` loses spelling information permanently. Keep the raw/NFC field so original text is preserved. At minimum store:
 
-- `id`: định danh business/technical độc lập.
-- `displayNameNfc`: văn bản Unicode hiển thị.
-- `searchKeyV1`: field/tập khóa phục vụ tìm kiếm, có version.
-- `policyVersion` hoặc metadata tương đương nếu pipeline có khả năng đổi.
+- `id`: independent business/technical identifier.
+- `displayNameNfc`: Unicode display text.
+- `searchKeyV1`: versioned search-index field/key set.
+- `policyVersion` or equivalent metadata if rules may evolve.
 
-Một thay đổi về Unicode library version/locale policy có thể làm key trùng khác đi, cần kế hoạch migrate/reindex và test dataset thực tế.
+Updates to Unicode libraries or locale policies can change key collisions, so plan migration/reindexing and test against real datasets.
 
-### 18.3. Sắp xếp khác tra cứu
+### 18.3. Sorting Differs from Lookup
 
-Search không dấu có thể dùng `searchKey`/full-text analyzer. Sắp xếp tiếng Việt nên dùng Collator/collation phù hợp, **không sort search keys rồi nghĩ đó là thứ tự từ điển tiếng Việt**. Dữ liệu số và ngày cần formatter riêng; `Normalizer` không liên quan dấu phân cách hàng nghìn.
+Accent-insensitive lookup can use `searchKey` or a full-text analyzer. Vietnamese sorting should use `Collator` or proper collation — **never sort lossy search keys and call it Vietnamese dictionary order**. Numbers and dates require dedicated formatters; `Normalizer` has nothing to do with thousands separators.
 
-### 18.4. Không hardcode dấu phân cách số thành data contract
+### 18.4. Never Hardcode Localized Number Separators as Data Protocols
 
-Một bộ test có output “1.234,56” trên máy này có thể thay đổi trên máy khác hoặc JDK khác nếu locale provider khác. Với machine-to-machine protocol, định nghĩa **định dạng trung lập** như JSON numbers/ISO date-time theo spec thay vì lấy localized display text làm storage format. Với UI, dùng locale có chủ đích.
+Tests checking `"1.234,56"` on one machine can break on another machine or JDK with a different locale provider. For machine-to-machine protocols, choose **locale-neutral formats** (JSON numbers, ISO date-times) rather than localized display strings as storage formats. Use explicit locales intentionally for UI presentation.
 
-## 19. Hướng dẫn xử lý sự cố và debug
+## 19. Troubleshooting and Debugging Guide
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách sửa |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Hai chữ nhìn như một nhưng `equals` false. | Composed vs decomposed Unicode. | NFC hai phía trước khi so theo canonical policy. |
-| Search không dấu bỏ sót `Đ/đ`. | NFD không phân rã chữ gạch ngang. | Mapping riêng nếu business yêu cầu. |
-| Search mất khác biệt `ma`/`má`. | Xóa combining marks là lossy. | Không dùng search key làm unique ID. |
-| NFKC đổi ký hiệu `①` thành `1`. | Compatibility folding. | Dùng NFC cho display/storage khi cần giữ khác biệt. |
-| `String.length` khác số chữ hiển thị. | UTF-16 code units/combining marks. | codePointCount/BreakIterator theo nhu cầu. |
-| Collator sort khác thứ tự Unicode. | Locale-sensitive rules khác code-unit. | Kiểm tra strength/decomposition/provider. |
-| Provider.class có trong JAR nhưng không chạy. | Thiếu `META-INF/services` hoặc module `provides`. | Kiểm tra JAR entries và descriptor. |
-| ServiceLoader tìm thấy nhưng factory không dùng. | `CLDR` được ưu tiên hoặc `SPI` vắng trong property. | Kiểm tra launcher `-Djava.locale.providers`. |
-| Test đổi System.setProperty nhưng không có hiệu lực. | Provider order đã được cached lúc khởi tạo. | Chạy một JVM mới với đúng CLI property. |
-| `ServiceConfigurationError` khi load provider. | Descriptor sai class name, class không public/không loadable, lỗi khởi tạo. | Sửa packaging và constructor/provider class. |
-| `IllegalArgumentException` khi provider direct Locale.US. | Locale không thuộc getAvailableLocales. | Validate input/only claim supported locales. |
-| Symbols giống CLDR dù code mong sentinel. | Provider lookup order hoặc jar không visible. | Test 3 tầng discovery/direct/factory. |
-| Date/number output thay đổi sau JDK upgrade. | CLDR version/locale data đổi. | Regression snapshots theo JDK target, version policy. |
-| Định dạng số đúng ở app nhưng sai ở backend. | Default FORMAT locale khác, service provider khác. | Truyền explicit locale, cấu hình thống nhất. |
-| Ký hiệu tiền tệ/số bất thường. | Sentinel provider test bị đưa vào production. | Không triển khai lab provider vào production. |
-| DecimalFormat cho kết quả sai khi nhiều threads dùng chung. | Mutable formatter không được bảo vệ. | Tạo instance riêng hoặc đồng bộ. |
-| Search/index có duplicate names. | Canonical variants hoặc lossy search key collisions. | Normalize NFC, business ID riêng, reindex có kiểm soát. |
+| Two visually identical strings fail `equals`. | Composed vs decomposed Unicode. | NFC-normalize both sides per canonical policy. |
+| Accent-insensitive search misses `Đ/đ`. | NFD does not decompose stroked letters. | Add explicit mapping if business requires. |
+| Search conflates `ma`/`má`. | Stripping combining marks is lossy. | Never use search keys as unique IDs. |
+| NFKC turns `①` into `1`. | Compatibility folding. | Use NFC for display/storage when distinctions matter. |
+| `String.length` differs from visible characters. | UTF-16 code units / combining marks. | Use `codePointCount` or `BreakIterator` as needed. |
+| `Collator` sorts differently from Unicode code points. | Locale-sensitive rules differ from code-unit order. | Check strength, decomposition, and provider. |
+| `Provider.class` is in JAR but never runs. | Missing `META-INF/services` or module `provides`. | Inspect JAR entries and descriptor. |
+| `ServiceLoader` finds it, factory ignores it. | `CLDR` has precedence or `SPI` missing from property. | Check `-Djava.locale.providers` launcher flag. |
+| `System.setProperty` inside test has no effect. | Provider order cached at initialization. | Launch a fresh JVM with CLI property. |
+| `ServiceConfigurationError` loading provider. | Wrong class name in descriptor, non-public/unloadable class, init error. | Fix packaging, constructor, and provider class. |
+| `IllegalArgumentException` calling provider with `Locale.US`. | Locale not in `getAvailableLocales`. | Validate input and claim only supported locales. |
+| Symbols match CLDR instead of sentinels. | Lookup order or JAR visibility issue. | Test all 3 layers: discovery, direct call, factory. |
+| Date/number formatting changes after JDK upgrade. | CLDR version/data updated. | Update regression snapshots per target JDK and version policy. |
+| Formatting works locally, differs on backend. | Different default `FORMAT` locale or provider. | Pass explicit `Locale` and unify configuration. |
+| Strange currency/number punctuation in prod. | Test sentinel provider deployed to prod. | Never ship lab sentinel providers to production. |
+| `DecimalFormat` produces corrupted output across threads. | Unprotected mutable formatter shared. | Use per-thread/per-request instances or synchronize. |
+| Search/index reports duplicate names. | Canonical variants or lossy search collisions. | Normalize NFC, separate business IDs, reindex cleanly. |
 
-## 20. Checklist kiểm thử end-to-end
+## 20. End-to-End Testing Checklist
 
-- [ ] Source files lưu UTF-8, không phụ thuộc codepage của terminal?
-- [ ] File test dùng Unicode escapes cho các ký tự cần xác định chính xác code point?
-- [ ] Có kiểm tra `String.equals` trước normalize khác nhau?
-- [ ] Có kiểm tra NFC và NFD canonical equivalence?
-- [ ] Có kiểm tra `Normalizer.isNormalized`/idempotence?
-- [ ] Có negative test NFKC compatibility mapping?
-- [ ] Có test chữ Đ/đ và sự khác biệt so với remove marks?
-- [ ] Có test mất thông tin của searchKey(`má`) vs searchKey(`ma`)?
-- [ ] Có test Unicode whitespace (NBSP, EM SPACE, NARROW NBSP)?
-- [ ] Có explicit `Locale.forLanguageTag("vi-VN")`?
-- [ ] Có `Collator.CANONICAL_DECOMPOSITION` khi so composed/decomposed?
-- [ ] Có xem BreakIterator theo version/runtime đúng phạm vi?
-- [ ] Có service descriptor UTF-8 đúng path/name?
-- [ ] Có public provider class và no-arg constructor?
-- [ ] `getAvailableLocales` có vi-VN và không claim Locale.US?
-- [ ] Có direct `getInstance(VI)` và negative `getInstance(Locale.US)`?
-- [ ] Có `ServiceLoader` discovery test?
-- [ ] Có integration test qua `DecimalFormatSymbols.getInstance(VI)`?
-- [ ] Có **hai JVM độc lập** cho `SPI,CLDR` và `CLDR,SPI`?
-- [ ] Provider order đặt ở launcher, không sửa sau initialization?
-- [ ] Có xác nhận sentinels `!` và `^` chỉ ở SPI-first?
-- [ ] Có fallback Locale.US không bị ảnh hưởng?
-- [ ] Có test format/parse round-trip với symbols được chọn?
-- [ ] Có đếm đúng **33/33** trong từng process?
-- [ ] Có phân biệt text gốc NFC và search key mất dấu trong design?
-- [ ] Có khóa version JDK/CLDR khi so output nhạy cảm?
-- [ ] Có loại bỏ provider thử nghiệm khỏi production artifacts?
-- [ ] Có lên kế hoạch reindex/migration khi thay policy Unicode/locale?
+- [ ] Source files saved as UTF-8, independent of terminal codepages?
+- [ ] Test files use Unicode escapes where exact code points must be unambiguous?
+- [ ] Tested `String.equals` returning `false` prior to normalization?
+- [ ] Tested NFC and NFD canonical equivalence?
+- [ ] Tested `Normalizer.isNormalized` and idempotence?
+- [ ] Included negative test for NFKC compatibility folding?
+- [ ] Tested `Đ/đ` and its behavior under mark stripping?
+- [ ] Tested lossy collision of `searchKey("má")` vs `searchKey("ma")`?
+- [ ] Tested Unicode whitespace (`NBSP`, `EM SPACE`, `NARROW NBSP`)?
+- [ ] Used explicit `Locale.forLanguageTag("vi-VN")`?
+- [ ] Enabled `Collator.CANONICAL_DECOMPOSITION` when comparing composed/decomposed text?
+- [ ] Evaluated `BreakIterator` within target runtime/version scope?
+- [ ] Verified UTF-8 service descriptor path and filename?
+- [ ] Verified public provider class and no-arg constructor?
+- [ ] `getAvailableLocales` includes `vi-VN` and excludes `Locale.US`?
+- [ ] Tested direct `getInstance(VI)` and negative `getInstance(Locale.US)`?
+- [ ] Included `ServiceLoader` discovery test?
+- [ ] Included integration test through `DecimalFormatSymbols.getInstance(VI)`?
+- [ ] Tested **two separate JVMs** for `SPI,CLDR` and `CLDR,SPI`?
+- [ ] Set provider order at launch, never mutating after initialization?
+- [ ] Verified sentinels `!` and `^` appear only in SPI-first?
+- [ ] Verified `Locale.US` fallback remains unaffected?
+- [ ] Tested format/parse roundtrip with selected symbols?
+- [ ] Observed **33/33** checks passing in each process?
+- [ ] Separated NFC storage/display text from lossy search keys in design?
+- [ ] Pinned JDK/CLDR versions for literal formatting assertions?
+- [ ] Excluded test sentinel providers from production artifacts?
+- [ ] Planned reindexing/migration when Unicode/locale policies change?
 
-## 21. Bài tập mở rộng
+## 21. Extension Exercises
 
-**A — Composed và decomposed.** Tạo `ấ` hai cách bằng Unicode escape, in `length/codePointCount/equals` trước và sau NFC.
+**A — Composed and decomposed.** Build `ấ` both ways using Unicode escapes; print `length`, `codePointCount`, and `equals` before and after NFC.
 
-**B — NFD nhiều dấu.** Dùng `Đặng`, `ẵ` và `ộ`; liệt kê Unicode code points sau NFD và so với NFC.
+**B — Multi-mark NFD.** Test `Đặng`, `ẵ`, and `ộ`; list Unicode code points under NFD vs NFC.
 
-**C — Canonical idempotence.** Viết property-based test `NFC(NFC(s)) == NFC(s)` trên một tập chuỗi tiếng Việt và combining marks.
+**C — Canonical idempotence.** Write a property-based test checking `NFC(NFC(s)) == NFC(s)` over Vietnamese strings and combining marks.
 
-**D — Compatibility differences.** So `NFC/NFKC` với ký hiệu ①, fullwidth latin characters, ligatures; phân tích thông tin bị mất.
+**D — Compatibility differences.** Compare `NFC`/`NFKC` on circled `①`, fullwidth Latin letters, and ligatures; analyze lost distinctions.
 
-**E — Đ và d.** Thử bỏ combining marks trên `đ/Đ`, xác minh không thành d/D; thêm mapping đúng phạm vi của search.
+**E — Đ and d.** Strip combining marks from `đ/Đ`, confirm they do not become `d/D`, and add search-scoped mapping.
 
-**F — Whitespace.** Thử NBSP, thin space, EM SPACE và zero-width space; xác định ranh giới policy.
+**F — Whitespace.** Test NBSP, thin space, EM SPACE, and zero-width space; define policy boundaries.
 
-**G — Collation.** Sắp tập `An, Ân, Ăn, Đăng, Dang, Dâng` với Collator vi-VN theo nhiều strengths; kiểm tra trên JDK deployment, không giả định giống Unicode code-point order.
+**G — Collation.** Sort `An, Ân, Ăn, Đăng, Dang, Dâng` with a `vi-VN` `Collator` across strengths; test on target JDKs without assuming Unicode code-point order.
 
-**H — BreakIterator.** Dùng character/word iterators cho câu tiếng Việt, kiểm tra word boundaries và grapheme clusters; đừng khẳng định word tokenizer hoàn chỉnh cho mọi ngữ cảnh.
+**H — BreakIterator.** Run character/word iterators on Vietnamese sentences to inspect grapheme clusters and word boundaries without claiming full NLP word tokenization.
 
-**I — Descriptor bị thiếu.** Xây vi-locale-spi.jar không có service file; xem ServiceLoader có còn tìm được provider không.
+**I — Missing descriptor.** Package `vi-locale-spi.jar` without the service file; check whether `ServiceLoader` finds the provider.
 
-**J — Descriptor sai.** Viết sai class name trong META-INF/services; ghi nhận lỗi ServiceConfigurationError.
+**J — Broken descriptor.** Misspell the class name in `META-INF/services`; observe `ServiceConfigurationError`.
 
-**K — Đảo thứ tự.** Chạy JVM mới với `CLDR,SPI`; giải thích vì sao ServiceLoader thấy provider nhưng locale factory không chọn sentinel.
+**K — Reversed order.** Launch a fresh JVM with `CLDR,SPI`; explain why `ServiceLoader` finds the provider yet the locale factory does not select sentinels.
 
-**L — Không khai báo SPI.** Chạy `-Djava.locale.providers=CLDR`; xác nhận provider test không được dùng cho vi-VN.
+**L — Omitting SPI.** Run `-Djava.locale.providers=CLDR`; confirm the test provider is unused for `vi-VN`.
 
-**M — Fallback.** Provider chỉ công bố vi-VN; thử Locale.US và một locale chưa có provider, phân tích lookup/fallback.
+**M — Fallback.** With the provider advertising only `vi-VN`, test `Locale.US` and another unadvertised locale; trace lookup/fallback.
 
-**N — Extension-aware provider.** Thử `vi-VN-u-nu-latn` và `vi-VN-u-nu-arab`. Thiết kế override `isSupportedLocale` nếu production service cần phân biệt numbering system.
+**N — Extension-aware provider.** Test `vi-VN-u-nu-latn` and `vi-VN-u-nu-arab`. Design an `isSupportedLocale` override if numbering systems must be distinguished.
 
-**O — Number formatting.** Tạo DecimalFormat từ symbols rõ ràng, thử format/parse và kiểm tra ParsePosition tiêu thụ hết chuỗi.
+**O — Number formatting.** Construct `DecimalFormat` from resolved symbols, format/parse, and check `ParsePosition` consumes the whole string.
 
-**P — JDK upgrade.** Chạy test trong 2 JDK versions, ghi lại provider selection và định dạng số, không coi mọi ký tự CLDR khác nhau là bug.
+**P — JDK upgrade.** Run across 2 JDK versions, record provider selection and number formats without treating every CLDR data difference as a bug.
 
-**Q — Unique index.** Tìm các cặp tên khác nhau cùng search key; thiết kế cách giữ IDs và original NFC names.
+**Q — Unique indexes.** Find pairs of distinct names sharing the same search key; design storage keeping separate IDs and original NFC names.
 
-**R — Security.** Thêm test Unicode confusables/bidi/invisible controls; phân biệt sanitization, normalization và authentication.
+**R — Security.** Add tests for Unicode confusables, bidi, and invisible controls; distinguish sanitization, normalization, and authentication.
 
-**S — Concurrency.** Tạo nhiều tasks định dạng số; dùng formatter riêng từng task và đối chiếu với chia sẻ một mutable formatter.
+**S — Concurrency.** Run parallel number-formatting tasks using per-task formatters vs a shared mutable formatter.
 
-**T — Production acceptance.** Viết checklist rollout SPI provider: artifacts, package namespace, supported locales, fallback, tests, rollback và no sentinel leaks.
+**T — Production acceptance.** Write an SPI provider rollout checklist covering artifacts, package namespaces, supported locales, fallbacks, tests, rollback, and preventing sentinel leaks.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. NFC và UTF-8 là một không?** — Không. UTF-8 mã hóa bytes, NFC chuẩn hóa code points.
+**1. Are NFC and UTF-8 the same thing?** — No. UTF-8 encodes bytes; NFC normalizes code points.
 
-**2. Vì sao `String.equals` có thể khác trên hai chữ “ấ” nhìn giống nhau?** — Một chuỗi là U+1EA5, một chuỗi là a + combining marks; chưa normalize.
+**2. Why can `String.equals` differ on two identical-looking "ấ" strings?** — One is `U+1EA5` while the other is `a` + combining marks; they are unnormalized.
 
-**3. Dùng API nào để chuẩn hóa?** — `Normalizer.normalize(text, Normalizer.Form.NFC)`.
+**3. Which API normalizes text?** — `Normalizer.normalize(text, Normalizer.Form.NFC)`.
 
-**4. NFC có xóa dấu tiếng Việt không?** — Không, canonical normalization giữ ý nghĩa dấu.
+**4. Does NFC strip Vietnamese accents?** — No, canonical normalization preserves diacritics.
 
-**5. NFD làm gì?** — Canonical decomposition, cho thấy base character và combining marks.
+**5. What does NFD do?** — Canonical decomposition, separating base characters and combining marks.
 
-**6. NFKC khác NFC ở đâu?** — Có compatibility mappings, có thể nhập các ký hiệu khác nhau thành cùng dạng.
+**6. How does NFKC differ from NFC?** — Applies compatibility mappings, collapsing distinct compatibility symbols into one form.
 
-**7. Vì sao không dùng search key bỏ dấu làm unique ID?** — Nhiều chuỗi khác nhau trùng key (ma/má), mất thông tin.
+**7. Why not use an accent-stripped search key as a unique ID?** — Distinct strings collide on the same key (`ma`/`má`), losing information.
 
-**8. NFD + remove marks có tự biến đ thành d không?** — Không; cần mapping riêng nếu muốn.
+**8. Does NFD + stripping marks automatically turn `đ` into `d`?** — No; explicit mapping is required if desired.
 
-**9. Khi nào dùng Locale.ROOT?** — Một lựa chọn cho case mapping không phụ thuộc default locale trong pipeline kỹ thuật, không thay thế collation linguistics.
+**9. When should `Locale.ROOT` be used?** — For locale-independent technical case mapping in pipelines, not as a substitute for linguistic collation.
 
-**10. Collator có sửa String gốc không?** — Không, nó thực hiện so sánh locale-sensitive.
+**10. Does `Collator` modify the original `String`?** — No, it performs locale-sensitive comparison only.
 
-**11. CANONICAL_DECOMPOSITION của Collator làm gì?** — Xem canonical variants đúng theo canonical decomposition khi so.
+**11. What does `Collator.CANONICAL_DECOMPOSITION` do?** — Treats canonically equivalent variants as equal during comparison.
 
-**12. BreakIterator có phải Unicode Normalizer không?** — Không; nó xác định ranh giới text.
+**12. Is `BreakIterator` a Unicode normalizer?** — No; it locates text boundaries.
 
-**13. Java SE 26 locale provider mặc định là gì?** — CLDR.
+**13. What is the default locale provider in Java SE 26?** — `CLDR`.
 
-**14. SPI nghĩa là gì ở đây?** — Locale-sensitive Service Provider Interface, như DecimalFormatSymbolsProvider.
+**14. What does SPI mean here?** — Locale-sensitive Service Provider Interface, such as `DecimalFormatSymbolsProvider`.
 
-**15. Descriptor của DecimalFormatSymbolsProvider nằm ở đâu?** — `META-INF/services/java.text.spi.DecimalFormatSymbolsProvider`.
+**15. Where does the `DecimalFormatSymbolsProvider` descriptor live?** — `META-INF/services/java.text.spi.DecimalFormatSymbolsProvider`.
 
-**16. Có provider.class trong JAR đủ chưa?** — Chưa, classpath SPI còn cần descriptor đúng.
+**16. Is having `provider.class` in the JAR enough?** — No, classpath SPI also requires the descriptor.
 
-**17. Provider thử nghiệm công bố locale nào?** — vi-VN.
+**17. Which locale does the test provider advertise?** — `vi-VN`.
 
-**18. Vì sao test trực tiếp provider và qua factory riêng?** — Discovery/direct return khác với locale-adapter selection.
+**18. Why test the provider both directly and via the factory?** — Discovery/direct calls differ from locale-adapter selection.
 
-**19. Đặt thứ tự provider thế nào?** — `-Djava.locale.providers=SPI,CLDR` hoặc `CLDR,SPI` lúc khởi động JVM.
+**19. How is provider precedence configured?** — `-Djava.locale.providers=SPI,CLDR` or `CLDR,SPI` at JVM startup.
 
-**20. Vì sao phải hai JVM?** — Property provider order được cache khi cơ chế locale khởi tạo; đổi giữa runtime không đáng tin.
+**20. Why use two separate JVMs?** — Provider order is cached when locale services initialize; mutating at runtime is unreliable.
 
-**21. `ServiceLoader` thấy SPI provider có bảo đảm nó được chọn không?** — Không; CLDR có thể được ưu tiên trước.
+**21. Does `ServiceLoader` finding an SPI provider guarantee it will be selected?** — No; `CLDR` may take precedence first.
 
-**22. Sentinels ! và ^ có phải định dạng số Việt Nam không?** — Không, chỉ kiểm tra provider selection.
+**22. Are sentinels `!` and `^` real Vietnamese number formatting?** — No, they only test provider selection.
 
-**23. `DecimalFormatSymbolsProvider` có tự override mọi NumberFormat không?** — Không; các locale services khác có hợp đồng provider riêng.
+**23. Does `DecimalFormatSymbolsProvider` automatically override every `NumberFormat`?** — No; other locale services have separate provider contracts.
 
-**24. CLDR data có thể đổi khi nâng JDK không?** — Có; cần test lại phù hợp version.
+**24. Can CLDR data change when upgrading JDKs?** — Yes; re-test per version.
 
-**25. Có nên dùng COMPAT/JRE trên JDK 26 không?** — Không, legacy sources đó đã bị loại bỏ.
+**25. Should `COMPAT/JRE` be used on JDK 26?** — No, those legacy providers have been removed.
 
-**26. Bài lab đạt bao nhiêu checks?** — **33/33 PASS trên mỗi trong hai JVM**, tổng 66 checks thực thi.
+**26. How many checks did the lab pass?** — **33/33 PASS in each of the two JVMs**, totaling 66 executed checks.
 
-## 23. Tài liệu chính thức còn áp dụng
+## 23. Current Official Documentation
 
-- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD, canonical vs compatibility, isNormalized.
-- [Oracle Java SE 26 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): getAvailableLocales, isSupportedLocale, classpath/module packaging, SPI/CLDR/HOST order, startup caching và JDK CLDR version.
-- [Oracle Java SE 26 — DecimalFormatSymbolsProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/DecimalFormatSymbolsProvider.html): getInstance(Locale), supported locales và exception contract.
+- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD, canonical vs compatibility, `isNormalized`.
+- [Oracle Java SE 26 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): `getAvailableLocales`, `isSupportedLocale`, classpath/module packaging, `SPI/CLDR/HOST` order, startup caching, and JDK CLDR version.
+- [Oracle Java SE 26 — DecimalFormatSymbolsProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/DecimalFormatSymbolsProvider.html): `getInstance(Locale)`, supported locales, and exception contract.
 - [Oracle Java SE 26 — DecimalFormatSymbols](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormatSymbols.html): locale factory, decimal/grouping symbols, installed provider visibility.
-- [Oracle Java SE 26 — DecimalFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): formatting/parsing, pattern, symbol overrides, concurrency.
-- [Oracle Java SE 26 — Collator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html): canonical decomposition và strength/locale rules.
+- [Oracle Java SE 26 — DecimalFormat](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): formatting/parsing, patterns, symbol overrides, concurrency.
+- [Oracle Java SE 26 — Collator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html): canonical decomposition and strength/locale rules.
 - [Oracle Java SE 26 — BreakIterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html): character/word/sentence boundaries.
-- [Oracle Java SE 26 — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47, extensions, default FORMAT/DISPLAY locales.
-- [Oracle Java SE 26 — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): discovery qua META-INF/services hoặc module provides.
-- [Oracle Java SE 26 — Internationalization Overview](https://docs.oracle.com/en/java/javase/26/intl/internationalization-overview.html): CLDR default, SPI/HOST và java.locale.providers.
-- [Oracle — JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): các nguồn locale data hiện hành, COMPAT/JRE removed và Collator/BreakIterator data caveat.
-- [Oracle Java SE 17 — Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): kiểm chứng API nguồn tương thích Java17.
-- [Oracle Java SE 17 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): service provider contract trên Java17.
-- [Unicode Standard Annex #15](https://unicode.org/reports/tr15/): Unicode Normalization Forms và canonical equivalence.
+- [Oracle Java SE 26 — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47, extensions, default `FORMAT`/`DISPLAY` locales.
+- [Oracle Java SE 26 — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): discovery via `META-INF/services` or module `provides`.
+- [Oracle Java SE 26 — Internationalization Overview](https://docs.oracle.com/en/java/javase/26/intl/internationalization-overview.html): CLDR default, `SPI/HOST`, and `java.locale.providers`.
+- [Oracle — JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): current locale data sources, `COMPAT/JRE` removal, and `Collator`/`BreakIterator` data caveat.
+- [Oracle Java SE 17 — Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Java 17 API compatibility verification.
+- [Oracle Java SE 17 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): `LocaleServiceProvider` contract on Java 17.
+- [Unicode Standard Annex #15](https://unicode.org/reports/tr15/): Unicode Normalization Forms and canonical equivalence.
 
-**Ghi nhớ:** **NFC** giải quyết các biến thể mã hóa Unicode **tương đương canonical** của tiếng Việt; **bỏ dấu, mapping đ/Đ và làm lowercase** là một chính sách **tạo search key có mất thông tin**, phải tách khỏi dữ liệu gốc. `Collator`/`BreakIterator` giải quyết collation/segmentation, **không thay Normalizer**. Locale Provider SPI là cơ chế chọn nguồn dữ liệu cho một **locale service cụ thể**: triển khai service descriptor đúng, kiểm thử **discovered / direct call / factory selected** riêng, và dùng **hai JVM mới** cho `SPI,CLDR` so với `CLDR,SPI`. Bản lab Java17+ đã thực thi **33/33 PASS mỗi JVM** mà không dùng API lỗi thời.
+**Key Takeaway:** **NFC** unifies **canonically equivalent** Unicode encoding variants of Vietnamese text; **stripping diacritics, mapping `đ/Đ`, and lowercasing** is a **lossy search-key policy** that must stay separate from source data. `Collator`/`BreakIterator` handle collation and segmentation, **not normalization**. Locale Provider SPI controls data sources for a **specific locale service**: package the service descriptor properly, test **discovered / direct call / factory selected** separately, and use **two fresh JVMs** for `SPI,CLDR` vs `CLDR,SPI`. The Java 17+ lab executed **33/33 PASS per JVM** without obsolete APIs.

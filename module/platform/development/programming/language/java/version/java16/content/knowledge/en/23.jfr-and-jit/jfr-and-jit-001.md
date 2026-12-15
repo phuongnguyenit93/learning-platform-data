@@ -1,219 +1,219 @@
-# Sự kiện jdk.ObjectAllocationSample được bổ sung trong Java 16
+# The jdk.ObjectAllocationSample Event Added in Java 16
 
-JDK 16 bổ sung sự kiện **jdk.ObjectAllocationSample** cho Java Flight Recorder (JFR), giúp theo dõi hoạt động cấp phát object với overhead thấp. Sự kiện này ghi lại mẫu object được cấp phát, lớp của object, stack trace và trọng số mẫu (**weight**). Khi tổng hợp trọng số của nhiều mẫu theo class, thread hoặc stack trace, lập trình viên có thể ước lượng khu vực nào đang tạo ra nhiều áp lực cấp phát bộ nhớ.
+JDK 16 added the **jdk.ObjectAllocationSample** event to Java Flight Recorder (JFR), helping monitor object allocation activity with low overhead. This event records a sample of allocated objects, the object's class, stack trace, and sample weight (**weight**). By aggregating the weights of multiple samples by class, thread, or stack trace, developers can estimate which areas are generating significant memory allocation pressure.
 
-Sự kiện này vẫn hữu ích trong Java hiện đại. Nó được bật trong các cấu hình JFR tiêu chuẩn, bao gồm **default** và **profile**. Bài học tập trung vào cách ghi recording, đọc dữ liệu và dùng kết quả để tìm nguồn cấp phát object nhiều trong ứng dụng.
+This event remains useful in modern Java. It is enabled in standard JFR configurations, including **default** and **profile**. This lesson focuses on how to capture recordings, read the data, and use the results to locate high object allocation sources in an application.
 
-## 1. Vì sao JDK 16 bổ sung ObjectAllocationSample?
+## 1. Why Did JDK 16 Add ObjectAllocationSample?
 
-Ứng dụng Java liên tục tạo object trong quá trình xử lý request, chuyển đổi dữ liệu, xây dựng chuỗi, tạo collection và thực thi các tác vụ nghiệp vụ. Nhiều object tồn tại rất ngắn rồi được garbage collector thu hồi. Mỗi lần cấp phát có thể rẻ, nhưng nếu tốc độ cấp phát quá cao, ứng dụng có thể tạo thêm áp lực cho garbage collector, tăng số lần thu gom vùng trẻ và ảnh hưởng độ trễ.
+Java applications continuously create objects during request processing, data transformation, string building, collection creation, and business task execution. Many objects are short-lived and reclaimed by the garbage collector. Each allocation may be inexpensive, but if the allocation rate is too high, the application can create extra pressure on the garbage collector, increase young-generation collection frequency, and impact latency.
 
-Trước JDK 16, JFR có các event như **jdk.ObjectAllocationInNewTLAB** và **jdk.ObjectAllocationOutsideTLAB** để mô tả một số hoạt động cấp phát liên quan đến Thread Local Allocation Buffer (TLAB). Các event này cung cấp chi tiết allocation nhưng có overhead cao hơn.
+Before JDK 16, JFR had events such as **jdk.ObjectAllocationInNewTLAB** and **jdk.ObjectAllocationOutsideTLAB** to describe certain allocation activities related to Thread Local Allocation Buffers (TLAB). These events provide allocation details but incur higher overhead.
 
-JDK 16 bổ sung **jdk.ObjectAllocationSample** để hỗ trợ profiling cấp phát theo mẫu với overhead thấp hơn. Theo JDK 16 Release Notes:
+JDK 16 added **jdk.ObjectAllocationSample** to support sampled allocation profiling with lower overhead. According to the JDK 16 Release Notes:
 
-- Event được bật trong cấu hình **default** và **profile**.
-- Tại thời điểm giới thiệu, giới hạn tối đa là 150 event mỗi giây trong **default** và 300 event mỗi giây trong **profile**.
-- Các event TLAB cũ có overhead cao hơn và được tắt trong cả hai cấu hình tiêu chuẩn để giảm overhead.
+- The event is enabled in the **default** and **profile** configurations.
+- At the time of introduction, the maximum limit was 150 events per second in **default** and 300 events per second in **profile**.
+- The older TLAB events have higher overhead and were disabled in both standard configurations to reduce overhead.
 
-Các cấu hình JFR hiện hành vẫn duy trì cách tiếp cận này: **default.jfc** dùng cho recording liên tục với mức chi tiết thấp và **profile.jfc** thu thập nhiều dữ liệu hơn trong khoảng thời gian ngắn. Vì vậy, khi cần điều tra allocation, hãy bắt đầu với event lấy mẫu này và chọn cấu hình phù hợp với mục tiêu recording.
+Current JFR configurations maintain this approach: **default.jfc** is used for continuous recording with a low level of detail, and **profile.jfc** collects more data over a short period. Therefore, when investigating allocations, start with this sampling event and choose the configuration suited to your recording goal.
 
-## 2. ObjectAllocationSample ghi lại thông tin gì?
+## 2. What Information Does ObjectAllocationSample Record?
 
-**jdk.ObjectAllocationSample** thuộc nhóm **Java Application**. Event có các thông tin quan trọng:
+**jdk.ObjectAllocationSample** belongs to the **Java Application** category. The event contains the following key information:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **objectClass** | Class của object được chọn làm mẫu |
-| **weight** | Trọng số của mẫu, biểu diễn bằng byte |
-| **thread** | Thread thực hiện hoạt động cấp phát |
-| **stackTrace** | Call stack tại vị trí cấp phát được ghi nhận |
+| **objectClass** | Class of the sampled object |
+| **weight** | Weight of the sample, expressed in bytes |
+| **thread** | Thread performing the allocation |
+| **stackTrace** | Call stack at the point where the allocation was recorded |
 
-Trường **weight** là điểm cần hiểu đúng. Nó không đơn giản là kích thước chính xác của object được chọn mẫu và cũng không phải số byte của riêng một lần gọi **new**. Đây là trọng số tương đối của mẫu. Khi cộng trọng số của nhiều mẫu theo một class, thread hoặc stack trace, kết quả tạo ra một ước lượng có ý nghĩa thống kê về áp lực cấp phát.
+The **weight** field is important to interpret correctly. It is not simply the exact size of the sampled object, nor is it the number of bytes of a single **new** call. It is the relative weight of the sample. When summing the weights of multiple samples by a class, thread, or stack trace, the result produces a statistically meaningful estimate of allocation pressure.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Mẫu | Class | Weight |
+| Sample | Class | Weight |
 | --- | --- | ---: |
 | 1 | **byte[]** | 320 KB |
 | 2 | **String** | 480 KB |
 | 3 | **byte[]** | 400 KB |
 | 4 | **OrderDto** | 160 KB |
 
-Khi tổng hợp, **byte[]** có tổng weight 720 KB, còn **String** có 480 KB. Điều này gợi ý rằng cấp phát mảng byte đang chiếm tỷ trọng đáng chú ý trong khoảng recording được quan sát. Các con số trên chỉ là ví dụ để minh họa cách đọc; không phải số liệu từ một recording thực tế.
+When aggregated, **byte[]** has a total weight of 720 KB, while **String** has 480 KB. This suggests that byte array allocation accounts for a notable share during the observed recording period. The numbers above are illustrative examples to demonstrate how to read the data; they are not figures from an actual recording.
 
-Không diễn giải một event có weight 320 KB thành một object **byte[]** duy nhất có kích thước 320 KB. Một mẫu có thể đại diện cho lượng cấp phát lớn hơn object được chọn làm mẫu. Hãy xem weight theo nhóm mẫu và thời gian quan sát.
+Do not interpret an event with a weight of 320 KB as a single **byte[]** object of size 320 KB. A single sample may represent a larger amount of allocation than the sampled object itself. View weight across groups of samples and over the observation period.
 
-## 3. Phân biệt allocation sampling với ghi nhận mọi object
+## 3. Distinguishing Allocation Sampling from Recording Every Object
 
-**ObjectAllocationSample** là event lấy mẫu. Nó không ghi một event cho mỗi object được cấp phát. JFR giới hạn tần suất event để giữ overhead thấp; do đó, recording có thể chứa ít event hơn rất nhiều so với số object ứng dụng thực sự tạo ra.
+**ObjectAllocationSample** is a sampling event. It does not record an event for every allocated object. JFR limits event frequency to keep overhead low; consequently, a recording may contain far fewer events than the number of objects the application actually creates.
 
-Có thể phân biệt:
+They can be distinguished as follows:
 
-| Đặc điểm | ObjectAllocationSample | Event allocation chi tiết kiểu TLAB |
+| Characteristic | ObjectAllocationSample | Detailed TLAB-style allocation events |
 | --- | --- | --- |
-| Mục đích | Ước lượng áp lực cấp phát bằng sampling | Ghi chi tiết một số hoạt động cấp phát |
-| Số event | Một phần mẫu, có giới hạn tần suất | Có thể phát sinh nhiều event hơn |
-| Thông tin chính | Class, weight, thread, stack trace | Class, kích thước cấp phát và thông tin TLAB tùy event |
-| Overhead | Thấp hơn, phù hợp profiling thường xuyên | Cao hơn, cần cân nhắc khi bật |
-| Cách sử dụng | Tìm class và call site có áp lực cấp phát cao | Điều tra chi tiết khi có lý do cụ thể |
+| Purpose | Estimate allocation pressure via sampling | Record details of specific allocation activities |
+| Event count | A subset of samples, rate-limited | Can generate many more events |
+| Key information | Class, weight, thread, stack trace | Class, allocation size, and TLAB info depending on the event |
+| Overhead | Lower, suitable for routine profiling | Higher, requires consideration before enabling |
+| Usage | Find classes and call sites with high allocation pressure | Detailed investigation when there is a specific reason |
 
-Sampling không cho biết chính xác tổng số object đã được tạo. Nó giúp xác định xu hướng và vị trí đáng điều tra. Các mẫu ít hoặc recording quá ngắn có thể chưa đại diện cho workload; hãy ghi trong khoảng thời gian đủ dài và chạy workload gần với thực tế.
+Sampling does not tell you the exact total number of objects created. It helps identify trends and locations worth investigating. Sparse samples or overly short recordings may not represent the workload; record over a sufficiently long period and run a workload close to production.
 
-Cũng cần phân biệt **allocation pressure** với **memory leak**:
+It is also necessary to distinguish **allocation pressure** from a **memory leak**:
 
-- Allocation pressure cao có nghĩa ứng dụng tạo object với tốc độ hoặc khối lượng lớn.
-- Memory leak là tình trạng object không còn cần thiết vẫn được giữ tham chiếu, khiến bộ nhớ không được giải phóng như mong muốn.
+- High allocation pressure means the application creates objects at a high rate or volume.
+- A memory leak is a condition where objects that are no longer needed remain referenced, preventing memory from being reclaimed as intended.
 
-Một ứng dụng có thể tạo nhiều object tạm thời nhưng không bị leak. Ngược lại, một số ít object bị giữ lại lâu dài cũng có thể gây leak. **ObjectAllocationSample** chủ yếu giúp tìm nơi tạo object; khi nghi ngờ leak, cần xem thêm dữ liệu về object tồn tại lâu, GC root hoặc heap dump.
+An application can create many temporary objects without leaking. Conversely, a small number of objects retained long-term can also cause a leak. **ObjectAllocationSample** primarily helps locate where objects are created; when a leak is suspected, you also need to inspect data on long-lived objects, GC roots, or heap dumps.
 
-## 4. Ghi JFR recording để theo dõi allocation
+## 4. Capturing a JFR Recording to Monitor Allocations
 
-JFR được tích hợp trong JVM. Có thể bắt đầu recording khi khởi chạy ứng dụng hoặc kết nối vào một JVM đang chạy.
+JFR is built into the JVM. You can start a recording when launching the application or attach to a running JVM.
 
-### Ghi recording khi khởi động ứng dụng
+### Capturing a recording at application startup
 
-Dùng tùy chọn **-XX:StartFlightRecording**:
+Use the **-XX:StartFlightRecording** option:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=allocation.jfr,settings=profile,duration=2m -jar app.jar
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **filename=allocation.jfr** đặt tên file recording.
-- **settings=profile** dùng cấu hình thu thập nhiều dữ liệu hơn để profiling.
-- **duration=2m** giới hạn recording trong hai phút.
+- **filename=allocation.jfr** sets the recording file name.
+- **settings=profile** uses the configuration that collects more data for profiling.
+- **duration=2m** limits the recording to two minutes.
 
-Khi recording kết thúc, JFR ghi dữ liệu ra file **allocation.jfr**. Cấu hình **profile** phù hợp cho một phiên điều tra ngắn; nó có thể có overhead cao hơn cấu hình **default**.
+When the recording finishes, JFR writes the data to **allocation.jfr**. The **profile** configuration is suitable for a short investigation session; it can incur higher overhead than the **default** configuration.
 
-Nếu cần ghi liên tục trong môi trường production, hãy cân nhắc **settings=default**. Cấu hình này được thiết kế cho recording liên tục với overhead thấp. Không nên mặc định dùng cấu hình profile trong thời gian dài nếu chưa đánh giá tác động tới ứng dụng.
+If you need continuous recording in a production environment, consider **settings=default**. This configuration is designed for continuous recording with low overhead. Do not use the profile configuration for extended periods by default without evaluating its impact on the application.
 
-### Ghi recording trên JVM đang chạy
+### Capturing a recording on a running JVM
 
-Có thể dùng **jcmd** để bắt đầu recording mà không cần khởi động lại ứng dụng:
+You can use **jcmd** to start a recording without restarting the application:
 
 ~~~bash
 jcmd <pid> JFR.start name=AllocationProfile settings=profile duration=2m filename=allocation.jfr
 ~~~
 
-Thay **<pid>** bằng process ID của JVM cần kiểm tra. Có thể xem recording đang chạy:
+Replace **<pid>** with the process ID of the JVM to inspect. You can view running recordings:
 
 ~~~bash
 jcmd <pid> JFR.check
 ~~~
 
-Nếu cần kiểm soát recording bằng các lệnh riêng, JFR cung cấp **JFR.start**, **JFR.check**, **JFR.dump** và **JFR.stop**. Hãy xem trợ giúp của đúng JDK đang chạy bằng **jcmd <pid> help JFR.start** hoặc **jcmd <pid> help JFR.dump**, vì tùy chọn và cú pháp chi tiết có thể khác theo phiên bản.
+If you need to control recordings using separate commands, JFR provides **JFR.start**, **JFR.check**, **JFR.dump**, and **JFR.stop**. Check the help for the exact JDK being run using **jcmd <pid> help JFR.start** or **jcmd <pid> help JFR.dump**, because detailed options and syntax may vary by version.
 
-Việc điều khiển recording bằng **jcmd** cần quyền truy cập phù hợp tới tiến trình JVM. Trong môi trường container hoặc production, cũng cần bảo đảm công cụ chẩn đoán có thể nhìn thấy đúng process và có quyền attach.
+Controlling recordings with **jcmd** requires appropriate access permissions to the JVM process. In container or production environments, also ensure the diagnostic tool can see the target process and has permission to attach.
 
-## 5. Đọc recording bằng công cụ jfr
+## 5. Reading a Recording with the jfr Tool
 
-Sau khi có file **allocation.jfr**, dùng lệnh **jfr** đi kèm JDK để xem thông tin.
+Once you have **allocation.jfr**, use the **jfr** command included with the JDK to inspect the information.
 
-### Xem tổng quan recording
+### Viewing a recording overview
 
 ~~~bash
 jfr summary allocation.jfr
 ~~~
 
-Lệnh này hiển thị số lượng event, thời gian recording và thống kê tổng quan. Trước khi phân tích sâu, hãy kiểm tra file có dữ liệu và thời lượng recording có đủ để đại diện cho workload hay không.
+This command displays event counts, recording duration, and overview statistics. Before analyzing deeply, check whether the file contains data and whether the recording duration is sufficient to represent the workload.
 
-### Chỉ in ObjectAllocationSample
+### Printing only ObjectAllocationSample
 
 ~~~bash
 jfr print --events jdk.ObjectAllocationSample --stack-depth 20 allocation.jfr
 ~~~
 
-Trong đó:
+Where:
 
-- **--events jdk.ObjectAllocationSample** lọc đúng event cần xem.
-- **--stack-depth 20** yêu cầu hiển thị tối đa 20 frame của stack trace.
+- **--events jdk.ObjectAllocationSample** filters to the exact event you want to inspect.
+- **--stack-depth 20** requests displaying up to 20 stack trace frames.
 
-Kết quả giúp xem class được chọn mẫu, weight, thread và vị trí trong call stack. Stack trace mặc định của lệnh **jfr print** có thể bị giới hạn độ sâu; tăng độ sâu khi cần tìm caller phía trên, nhưng cũng làm output dài hơn.
+The output lets you inspect the sampled class, weight, thread, and call stack location. The default stack trace depth of **jfr print** may be limited; increase the depth when you need to find upper callers, though this also makes the output longer.
 
-### Kiểm tra metadata của event
+### Inspecting event metadata
 
 ~~~bash
 jfr metadata --events jdk.ObjectAllocationSample allocation.jfr
 ~~~
 
-Lệnh này cho biết event có những field nào trong recording. Đây là cách hữu ích khi phân tích file được tạo từ JDK khác hoặc khi metadata event thay đổi giữa các phiên bản.
+This command shows which fields the event has in the recording. This is useful when analyzing files generated by a different JDK or when event metadata changes between versions.
 
-### Phân tích bằng JDK Mission Control
+### Analyzing with JDK Mission Control
 
-JDK Mission Control (JMC) mở file **.jfr** và trình bày dữ liệu qua các bảng, biểu đồ và nhóm phân tích. Khi điều tra allocation, hãy mở các khu vực liên quan tới Memory hoặc allocation sites, sau đó xem:
+JDK Mission Control (JMC) opens **.jfr** files and presents data through tables, charts, and analysis groups. When investigating allocations, open the sections related to Memory or allocation sites, then examine:
 
-- Class nào có tổng weight lớn.
-- Stack trace nào lặp lại nhiều và có trọng số cao.
-- Thread nào tạo ra nhiều allocation.
-- Allocation tăng ở thời điểm nào trong recording.
-- Các call site có tương quan với hoạt động GC hoặc độ trễ ứng dụng hay không.
+- Which classes have a large total weight.
+- Which stack traces repeat frequently and have high weight.
+- Which threads generate the most allocations.
+- At what points in the recording allocations spike.
+- Whether the call sites correlate with GC activity or application latency.
 
-JMC giúp lọc và nhóm dữ liệu thuận tiện hơn so với đọc toàn bộ event dạng văn bản. Hãy dùng phiên bản JMC hỗ trợ event **jdk.ObjectAllocationSample** và tương thích với JDK recording đang phân tích.
+JMC makes filtering and grouping data more convenient than reading all events in text form. Use a JMC version that supports the **jdk.ObjectAllocationSample** event and is compatible with the JDK recording being analyzed.
 
-## 6. Quy trình tìm nguồn cấp phát object nhiều
+## 6. Workflow for Finding High Object Allocation Sources
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-1. **Tạo workload đại diện:** chọn luồng xử lý, endpoint hoặc tác vụ đang có dấu hiệu tạo nhiều object.
-2. **Ghi recording:** bắt đầu JFR với **profile** trong khoảng thời gian ngắn, đủ bao phủ workload.
-3. **Xác nhận dữ liệu:** chạy **jfr summary** để kiểm tra recording và lọc event bằng **jfr print**.
-4. **Xếp hạng class:** tổng hợp weight theo **objectClass** để xác định nhóm object có áp lực cấp phát lớn.
-5. **Tìm call site:** xem stack trace của các mẫu có weight cao và lặp lại để xác định phương thức tạo object.
-6. **Đối chiếu thread và thời gian:** xác định allocation đến từ worker, request handler, scheduler hay tác vụ nền.
-7. **Kiểm tra code:** xem có chuyển đổi dữ liệu lặp lại, tạo chuỗi tạm, boxing không cần thiết, sao chép collection hoặc cấp phát buffer trong vòng lặp hay không.
-8. **Thay đổi có mục tiêu:** chỉ tối ưu vị trí có bằng chứng từ recording; tránh thêm object pool hoặc cache khi chưa có lý do.
-9. **Ghi recording lại:** chạy cùng workload và so sánh weight theo class/call site, tốc độ GC và độ trễ trước, sau thay đổi.
+1. **Generate a representative workload:** select the processing flow, endpoint, or task showing signs of heavy object creation.
+2. **Capture a recording:** start JFR with **profile** for a short period sufficient to cover the workload.
+3. **Verify the data:** run **jfr summary** to inspect the recording and filter events with **jfr print**.
+4. **Rank classes:** sum weight by **objectClass** to identify object groups with high allocation pressure.
+5. **Find call sites:** inspect stack traces of high-weight, recurring samples to identify the methods creating objects.
+6. **Correlate thread and time:** determine whether allocations come from workers, request handlers, schedulers, or background tasks.
+7. **Inspect the code:** check for repeated data conversions, temporary string creation, unnecessary boxing, collection copying, or buffer allocations inside loops.
+8. **Make targeted changes:** optimize only locations with evidence from the recording; avoid adding object pools or caches without justification.
+9. **Record again:** run the same workload and compare weight by class/call site, GC rate, and latency before and after the change.
 
-Ví dụ, recording cho thấy **byte[]** có weight cao và stack trace thường đi qua một hàm đọc file. Hãy kiểm tra hàm đó có đang tạo buffer mới cho từng lần đọc hay chuyển đổi dữ liệu nhiều lần không. Nếu **String** xuất hiện với weight cao trong stack trace của một formatter, hãy kiểm tra việc ghép chuỗi hoặc chuẩn hóa chuỗi có bị lặp trong vòng lặp không.
+For example, if the recording shows **byte[]** has high weight and stack traces frequently pass through a file-reading method, check whether that method allocates a new buffer on every read or converts data multiple times. If **String** appears with high weight in a formatter's stack trace, check whether string concatenation or normalization is repeated inside a loop.
 
-Đừng tối ưu chỉ vì một class xuất hiện nhiều mẫu. Một class có thể được cấp phát nhiều nhưng vẫn cần thiết và không phải nút thắt. Hãy đối chiếu với throughput, latency, GC và mục tiêu nghiệp vụ.
+Do not optimize solely because a class appears in many samples. A class may be allocated heavily yet still be necessary and not a bottleneck. Cross-check against throughput, latency, GC, and business goals.
 
-## 7. Điều chỉnh cấu hình allocation sampling
+## 7. Adjusting Allocation Sampling Configuration
 
-JFR cung cấp hai cấu hình có sẵn:
+JFR provides two built-in configurations:
 
-| Cấu hình | Mục tiêu | AllocationSample trong cấu hình JDK hiện hành |
+| Configuration | Goal | AllocationSample in current JDK configs |
 | --- | --- | --- |
-| **default.jfc** | Recording liên tục, overhead thấp | Bật, giới hạn khoảng 150 event/giây |
-| **profile.jfc** | Profiling ngắn, nhiều dữ liệu hơn | Bật, giới hạn khoảng 300 event/giây |
+| **default.jfc** | Continuous recording, low overhead | Enabled, capped at around 150 events/second |
+| **profile.jfc** | Short profiling, more data | Enabled, capped at around 300 events/second |
 
-Các mức 150 và 300 event/giây là giới hạn tần suất trong cấu hình tiêu chuẩn, không phải số object được tạo ra mỗi giây và cũng không phải tần suất cố định mà ứng dụng bắt buộc phải đạt.
+The rates of 150 and 300 events/second are rate limits in the standard configurations, not the number of objects created per second, nor a fixed rate that the application is guaranteed to reach.
 
-Nếu cần tùy chỉnh event, JDK hiện đại cung cấp lệnh **jfr configure** để tạo file cấu hình mới. Ví dụ:
+If you need to customize events, modern JDKs provide the **jfr configure** command to create a new configuration file. For example:
 
 ~~~bash
 jfr configure --input profile.jfc --output allocation.jfc jdk.ObjectAllocationSample#enabled=true jdk.ObjectAllocationSample#stackTrace=true
 ~~~
 
-Sau đó dùng file **allocation.jfc** khi khởi động recording:
+Then use **allocation.jfc** when starting the recording:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=allocation.jfr,settings=allocation.jfc,duration=2m -jar app.jar
 ~~~
 
-Nên tạo cấu hình riêng từ template có sẵn thay vì chỉnh sửa trực tiếp **default.jfc** hoặc **profile.jfc** trong thư mục JDK. Khi thay đổi throttle hoặc bật thêm event allocation chi tiết, cần đo overhead trên workload đại diện và chỉ tăng mức thu thập khi thông tin bổ sung thực sự cần thiết.
+Create a custom configuration from an existing template rather than editing **default.jfc** or **profile.jfc** directly inside the JDK directory. When changing throttling or enabling additional detailed allocation events, measure overhead on a representative workload and only increase collection levels when the extra information is genuinely needed.
 
-## 8. Những giới hạn cần nhớ khi đọc kết quả
+## 8. Limitations to Keep in Mind When Reading Results
 
-- **Weight là trọng số thống kê:** không phải kích thước chính xác của object được lấy mẫu hoặc số byte chính xác của từng lần cấp phát.
-- **Event không ghi mọi allocation:** không dùng số event để đếm tổng số object.
-- **Recording ngắn có thể thiếu đại diện:** các call site hiếm hoặc workload không xuất hiện trong khoảng ghi sẽ không được thể hiện đầy đủ.
-- **Stack trace cần được bật:** nếu không thu thập stack trace, khả năng truy ngược call site sẽ bị hạn chế.
-- **Sampling có overhead:** JFR được thiết kế để overhead thấp, nhưng không có nghĩa là bằng không. Cấu hình profile và việc bật thêm event có thể tăng chi phí.
-- **Allocation không đồng nghĩa leak:** event này cho biết nguồn tạo object; cần công cụ và dữ liệu khác để xác định object có bị giữ lại quá lâu hay không.
-- **So sánh phải cùng điều kiện:** dùng workload, thời lượng, cấu hình JFR và môi trường tương đương khi đánh giá trước và sau tối ưu.
+- **Weight is a statistical weight:** it is not the exact size of the sampled object or the exact byte count of each individual allocation.
+- **The event does not record every allocation:** do not use the event count to count total objects.
+- **Short recordings may lack representativeness:** rare call sites or workloads absent during the recording window will not be fully represented.
+- **Stack traces must be enabled:** if stack traces are not collected, tracing back to call sites will be limited.
+- **Sampling has overhead:** JFR is designed for low overhead, which does not mean zero. The profile configuration and enabling extra events can increase cost.
+- **Allocation does not equal a leak:** this event shows where objects are created; other tools and data are needed to determine whether objects are retained too long.
+- **Comparisons require identical conditions:** use equivalent workload, duration, JFR configuration, and environment when evaluating before and after optimization.
 
-Kết quả JFR là dữ liệu quan sát runtime. Hãy kết hợp nó với số liệu GC, heap usage, latency và throughput để hiểu tác động thực tế thay vì chỉ nhìn một event riêng lẻ.
+JFR results are runtime observational data. Combine them with GC metrics, heap usage, latency, and throughput to understand actual impact rather than looking at a single event in isolation.
 
-## 9. Kết luận
+## 9. Conclusion
 
-**jdk.ObjectAllocationSample** được bổ sung trong Java 16 để hỗ trợ allocation profiling với overhead thấp. Event ghi lại class của object được lấy mẫu, trọng số **weight**, thread và stack trace. Tổng hợp weight theo class hoặc call site giúp xác định khu vực tạo nhiều object và gây áp lực cấp phát.
+**jdk.ObjectAllocationSample** was added in Java 16 to support allocation profiling with low overhead. The event records the class of the sampled object, the **weight**, thread, and stack trace. Aggregating weight by class or call site helps identify areas creating many objects and causing allocation pressure.
 
-Trong Java hiện đại, hãy dùng **default.jfc** cho recording liên tục và **profile.jfc** cho phiên profiling ngắn. Dùng **jcmd** hoặc **-XX:StartFlightRecording** để ghi dữ liệu, sau đó phân tích bằng **jfr** hoặc JDK Mission Control. Đọc weight như một ước lượng thống kê, tìm call site có ảnh hưởng lớn và đo lại dưới workload tương đương sau khi tối ưu.
+In modern Java, use **default.jfc** for continuous recordings and **profile.jfc** for short profiling sessions. Use **jcmd** or **-XX:StartFlightRecording** to capture data, then analyze with **jfr** or JDK Mission Control. Read weight as a statistical estimate, find high-impact call sites, and re-measure under an equivalent workload after optimizing.
 
-## Tài liệu tham khảo
+## References
 
 - [JDK 16 Release Notes — New jdk.ObjectAllocationSample Event Enabled by Default](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
 - [JDK 27 Diagnostic Tools — Flight Recorder](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)
@@ -221,4 +221,3 @@ Trong Java hiện đại, hãy dùng **default.jfc** cho recording liên tục v
 - [The jfr Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jfr.html)
 - [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
 - [OpenJDK JFR Event Metadata — ObjectAllocationSample](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
-

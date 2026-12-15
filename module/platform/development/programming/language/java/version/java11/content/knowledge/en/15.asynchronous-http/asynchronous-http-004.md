@@ -1,21 +1,21 @@
-# Executor của HttpClient và ngữ cảnh chạy các bước tiếp theo trong Java 11+
+# HttpClient Executor and Execution Context for Subsequent Steps in Java 11+
 
-## 1. Bài toán: request bất đồng bộ và đoạn xử lý sau response chạy ở đâu?
+## 1. Problem: Where Do Asynchronous Requests and Post-Response Processing Run?
 
-Từ **Java 11**, `java.net.http.HttpClient` có thể gửi HTTP request bất đồng bộ bằng `sendAsync(...)`. Phương thức trả ngay một `CompletableFuture<HttpResponse<T>>`, nhờ đó ta có thể khai báo các bước tiếp theo như phân tích JSON, chuyển đổi dữ liệu, cập nhật trạng thái hoặc ghi log.
+Since **Java 11**, `java.net.http.HttpClient` can send HTTP requests asynchronously using `sendAsync(...)`. The method returns a `CompletableFuture<HttpResponse<T>>` immediately, allowing you to declare subsequent steps such as parsing JSON, transforming data, updating state, or logging.
 
-Hai câu hỏi phải tách biệt:
+Two questions must be kept separate:
 
-1. **Ai thực hiện các tác vụ bất đồng bộ phục vụ HTTP client?** Có thể cấu hình `Executor` cho `HttpClient` qua `HttpClient.newBuilder().executor(executor)`.
-2. **Bước xử lý ứng dụng sau khi future hoàn thành chạy trên thread nào?** Điều này phụ thuộc cách gắn các `CompletableFuture`/`CompletionStage` stage: `thenApply(...)`, `thenApplyAsync(...)`, `thenApplyAsync(..., executor)`, v.v.
+1. **Who executes the asynchronous tasks serving the HTTP client?** You can configure an `Executor` for `HttpClient` via `HttpClient.newBuilder().executor(executor)`.
+2. **Which thread executes application processing after the future completes?** This depends on how `CompletableFuture`/`CompletionStage` stages are attached: `thenApply(...)`, `thenApplyAsync(...)`, `thenApplyAsync(..., executor)`, etc.
 
-**Quy tắc quan trọng:** đặt `executor(...)` khi xây `HttpClient` **không có nghĩa** mọi lambda `thenApply`, `thenAccept` hay callback sau đó được bảo đảm chạy trên executor ấy. Khi cần kiểm soát nơi thực thi bước nghiệp vụ, hãy dùng các phương thức `*Async(..., executor)` với một executor ứng dụng được chỉ định rõ.
+**Crucial rule:** setting `executor(...)` when building `HttpClient` **does not mean** every downstream `thenApply`, `thenAccept`, or callback lambda is guaranteed to run on that executor. When you need control over where business logic executes, use `*Async(..., executor)` methods with an explicitly specified application executor.
 
-Các quy tắc này vẫn có giá trị với những JDK hiện đại. Bài học sử dụng API tương thích **Java 11 trở lên**, không dựa vào framework hay hành vi thread mang tính ngẫu nhiên.
+These rules remain valid on modern JDKs. This lesson uses APIs compatible with **Java 11 and later**, without relying on frameworks or accidental thread behavior.
 
-## 2. `HttpClient.Builder.executor(...)` thực sự cấu hình điều gì?
+## 2. What Does `HttpClient.Builder.executor(...)` Actually Configure?
 
-API cốt lõi:
+Core API:
 
 ```java
 ExecutorService httpExecutor = Executors.newFixedThreadPool(4);
@@ -25,58 +25,58 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **đoạn minh họa** trong một phạm vi có import `HttpClient`, `ExecutorService` và `Executors`; sau khi dùng xong, ứng dụng phải quản lý vòng đời `httpExecutor`.
+This is an **illustrative snippet** in a scope importing `HttpClient`, `ExecutorService`, and `Executors`; once finished, the application must manage `httpExecutor`'s lifecycle.
 
-Theo hợp đồng `HttpClient.Builder.executor(Executor)`, executor này được dùng cho **các tác vụ bất đồng bộ và phụ thuộc** của HTTP client. Nó có thể phục vụ các công việc nội bộ, phản hồi hoặc các tác vụ liên quan đến giao tiếp HTTP. Tuy nhiên, không được suy ra rằng **toàn bộ** I/O hay mọi callback của ứng dụng nhất định chạy trên những thread của executor này: một số tác vụ có thể chạy trên thread gọi API, thread nội bộ khác hoặc tuân theo chính sách riêng của `CompletableFuture`.
+Per the `HttpClient.Builder.executor(Executor)` contract, this executor is used for **asynchronous and dependent tasks** of the HTTP client. It may serve internal operations, responses, or tasks related to HTTP communication. However, do not deduce that **all** I/O or all application callbacks necessarily run on this executor's threads: some tasks may run on the calling thread, other internal threads, or follow `CompletableFuture`'s own policy.
 
-Nếu không gọi `builder.executor(...)`, client vẫn có **executor mặc định do implementation quản lý**. Không phải tự cấu hình executor thì `sendAsync()` mới hoạt động.
+If `builder.executor(...)` is not called, the client still has a **default implementation-managed executor**. You do not have to configure an executor manually for `sendAsync()` to work.
 
-Có thể kiểm tra cấu hình đã cấp qua:
+You can inspect the supplied configuration via:
 
 ```java
 Optional<Executor> configured = client.executor();
 ```
 
-- Nếu đã truyền executor vào builder, `client.executor()` chứa executor đã cấu hình.
-- Nếu không cấu hình thủ công, `client.executor()` trả `Optional.empty()`, **không có nghĩa client không có executor thực tế**; implementation vẫn có thể dùng executor mặc định không được trả ra qua API.
-- `HttpClient` là đối tượng **immutable sau `build()`** và thường được tái sử dụng cho nhiều request.
+- If an executor was passed to the builder, `client.executor()` contains the configured executor.
+- If not configured manually, `client.executor()` returns `Optional.empty()`, which **does not mean the client lacks an actual executor**; the implementation may still use a default executor not exposed through the API.
+- `HttpClient` is **immutable after `build()`** and is normally reused across multiple requests.
 
-Tuy `HttpClient.Builder.executor` có chữ “dependent tasks” trong Javadoc, tài liệu package `java.net.http` làm rõ rằng **dependent stages do lập trình viên gắn vào future mà không chỉ định executor tường minh** tuân theo quy tắc thực thi của `CompletableFuture` hoặc của thread đang đăng ký stage khi future đã hoàn thành. Vì vậy không nên lấy cấu hình client làm cam kết về thread thực thi business logic.
+Although `HttpClient.Builder.executor` mentions "dependent tasks" in its Javadoc, the `java.net.http` package documentation clarifies that **dependent stages attached by the developer to the future without specifying an explicit executor** follow the execution rules of `CompletableFuture` or the thread registering the stage when the future has already completed. Therefore, do not treat client configuration as a promise about which thread executes business logic.
 
-## 3. Bảng so sánh các bước tiếp theo của `CompletableFuture`
+## 3. Comparison Table of `CompletableFuture` Continuation Steps
 
-Giả sử:
+Suppose:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
         client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đây là đoạn minh họa, cần `client` và `request` được tạo trước. Có các lựa chọn:
+This is an illustrative snippet requiring `client` and `request` to be created beforehand. Available options:
 
-| Cách viết | Thread/executor chạy bước phụ thuộc | Điều cần lưu ý |
+| Pattern | Thread/executor running dependent step | Things to note |
 | --- | --- | --- |
-| `future.thenApply(response -> ...)` | Có thể chạy trên thread hoàn thành future hoặc thread gắn stage nếu future đã hoàn thành | **Không bảo đảm** thread HTTP, main hay một pool cụ thể. |
-| `future.thenAccept(response -> ...)` | Quy tắc tương tự stage không có hậu tố `Async` | Không nên chạy tác vụ blocking hoặc CPU nặng mà không hiểu tác động tới thread kích hoạt. |
-| `future.thenApplyAsync(response -> ...)` | Executor mặc định của `CompletableFuture`; thường `ForkJoinPool.commonPool()` | **Không phải** chỉ thị dùng client executor. Các chi tiết có thể khác theo default executor/subclass hoặc môi trường. |
-| `future.thenApplyAsync(response -> ..., appExecutor)` | **`appExecutor` được truyền trực tiếp** | Lựa chọn rõ ràng khi muốn điều phối bước xử lý nghiệp vụ tới một pool cụ thể. |
-| `future.thenComposeAsync(response -> otherFuture, appExecutor)` | Bước gọi lambda được lên lịch bằng `appExecutor`, rồi nối với future khác | Phù hợp bước sau **cũng bất đồng bộ**; không đợi đồng bộ bằng `join()` bên trong lambda. |
-| `future.whenCompleteAsync((value, error) -> ..., appExecutor)` | Callback quan sát hoàn tất được lên lịch bằng `appExecutor` | Thường dùng logging/cleanup; exception của chuỗi vẫn cần được xử lý. |
-| `future.handleAsync((value, error) -> ..., appExecutor)` | Bước kết hợp giá trị/lỗi được lên lịch bằng `appExecutor` | Có thể biến đổi lỗi thành kết quả dự phòng nếu logic ứng dụng chủ động chọn. |
+| `future.thenApply(response -> ...)` | May run on the thread completing the future or the thread attaching the stage if already complete | **No guarantee** of HTTP thread, main thread, or a specific pool. |
+| `future.thenAccept(response -> ...)` | Same rules as non-`Async` stages | Avoid running blocking or CPU-heavy work without understanding impact on the triggering thread. |
+| `future.thenApplyAsync(response -> ...)` | Default executor of `CompletableFuture`; typically `ForkJoinPool.commonPool()` | **Not** an instruction to use the client executor. Details may vary by default executor/subclass or environment. |
+| `future.thenApplyAsync(response -> ..., appExecutor)` | **`appExecutor` passed directly** | Clear choice when dispatching business processing to a specific pool. |
+| `future.thenComposeAsync(response -> otherFuture, appExecutor)` | Lambda invocation is scheduled on `appExecutor`, then chained with another future | Suitable when the next step is **also asynchronous**; do not wait synchronously with `join()` inside the lambda. |
+| `future.whenCompleteAsync((value, error) -> ..., appExecutor)` | Completion-observing callback scheduled on `appExecutor` | Usually used for logging/cleanup; chain exceptions still need handling. |
+| `future.handleAsync((value, error) -> ..., appExecutor)` | Step combining value/error scheduled on `appExecutor` | Can convert an error into a fallback result if application logic explicitly chooses to. |
 
-**`thenApply`** là đồng bộ *theo cách kích hoạt callback*, không phải “chặn thread gọi cho tới khi HTTP xong”. Nó đăng ký một hành động phụ thuộc và thường trả về ngay một future khác. Khi future nguồn được hoàn thành, callback có thể chạy trực tiếp trên thread làm nó hoàn thành. Ngược lại, khi future nguồn **đã** hoàn thành trước lúc đăng ký, callback không-`Async` có thể chạy ngay trên thread đang gọi `thenApply`.
+**`thenApply`** is synchronous *in how the callback is triggered*, not "blocking the calling thread until HTTP finishes". It registers a dependent action and usually returns another future immediately. When the source future completes, the callback may run directly on the completing thread. Conversely, when the source future has **already** completed prior to registration, a non-`Async` callback may run immediately on the thread calling `thenApply`.
 
-**`thenApplyAsync` không truyền executor** thường dùng common pool (theo chính sách của `CompletableFuture`). Nếu chương trình cần một thread pool xác định, **luôn dùng overload có tham số `Executor`**, không kiểm tra tên thread ở thời điểm thử nghiệm rồi giả định đó là hợp đồng API.
+**`thenApplyAsync` without an executor argument** typically uses the common pool (per `CompletableFuture` policy). If the program needs a deterministic thread pool, **always use the overload taking an `Executor` parameter**, rather than inspecting thread names during a test run and assuming that is an API contract.
 
-## 4. Ví dụ Java hoàn chỉnh: executor HTTP riêng, bước nghiệp vụ riêng
+## 4. Complete Java Example: Separate HTTP Executor, Separate Business Step
 
-Ví dụ sau tạo HTTP server cục bộ bằng module `jdk.httpserver`, nên **không cần Internet** hay API bên ngoài. Nó cấu hình:
+The following example creates a local HTTP server using the `jdk.httpserver` module, so it **requires no Internet** or external APIs. It configures:
 
-- `httpPool`: executor được gắn vào `HttpClient`. Đây là pool phục vụ các tác vụ do HTTP client triển khai. Chương trình không phụ thuộc việc callback cụ thể nào chạy trên pool này.
-- `appPool`: executor **một thread có tên cố định `app-stage`**, chỉ định rõ cho `thenApplyAsync(..., appPool)`. Vì thế tên thread của bước nghiệp vụ trong output được kiểm soát.
-- `TRACE_ID`: một `ThreadLocal<String>` minh họa “ngữ cảnh request” (trace ID). Chương trình **chụp giá trị** trên thread khởi tạo request rồi **cài đặt và dọn dẹp** giá trị ấy trong lambda chạy bất đồng bộ.
+- `httpPool`: executor attached to `HttpClient`. This pool serves tasks deployed by the HTTP client. The program does not rely on any specific callback running on this pool.
+- `appPool`: a **single-thread executor named `app-stage`**, explicitly specified for `thenApplyAsync(..., appPool)`. Thus, the thread name of the business step in the output is controlled.
+- `TRACE_ID`: a `ThreadLocal<String>` illustrating a "request context" (trace ID). The program **captures the value** on the request-initiating thread and then **sets and cleans up** that value inside the asynchronously executed lambda.
 
-Lưu tệp **`HttpExecutorContextDemo.java`**:
+Save as **`HttpExecutorContextDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -168,55 +168,55 @@ public class HttpExecutorContextDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+** (mã tương thích Java 11), trong môi trường cho phép dùng cổng loopback:
+Compile and run with **JDK 17+** (Java 11-compatible code), in an environment permitting loopback ports:
 
 ```bash
 javac --add-modules jdk.httpserver HttpExecutorContextDemo.java
 java --add-modules jdk.httpserver HttpExecutorContextDemo
 ```
 
-**Stdout chính xác khi HTTP loopback hoạt động bình thường:**
+**Exact stdout when loopback HTTP operates normally:**
 
 ```text
 clientExecutorConfigured=true
 status=200,body=pong,stageThread=app-stage,context=trace-42
 ```
 
-Giải thích theo trình tự:
+Step-by-step explanation:
 
-1. Server trả `200` và body `pong`. Cổng `0` để hệ điều hành chọn một cổng trống; ứng dụng không in cổng đó nên output ổn định.
-2. `HttpClient.Builder.executor(httpPool)` cấu hình executor của client. `client.executor().isPresent()` là `true` vì executor đã được đặt tường minh.
-3. `sendAsync(...)` lập lịch quá trình gửi và trả `CompletableFuture<HttpResponse<String>>`; `BodyHandlers.ofString` tạo kết quả body kiểu `String` khi đủ dữ liệu.
-4. `thenApplyAsync(..., appPool)` bảo đảm **lambda ứng dụng** được đưa tới `appPool`. `newSingleThreadExecutor` tạo thread đặt tên `app-stage`, nên `stageThread=app-stage`.
-5. `TRACE_ID` được đặt là `trace-42` trên thread tạo request, rồi copy sang biến `capturedTrace`. Lambda bất đồng bộ tự `set` giá trị vào `ThreadLocal` của thread nó đang chạy, sử dụng nó và `remove` trong `finally` để không làm rò ngữ cảnh sang công việc kế tiếp của pool.
-6. `result.join()` **chặn thread gọi `join`** cho đến khi cả HTTP request lẫn bước `thenApplyAsync` hoàn thành hoặc thất bại. `sendAsync` không tự chặn; chính `join` trong ví dụ console phục vụ mục đích đợi kết quả để in đúng thứ tự.
-7. Sau khi kết quả xong, `finally` shutdown hai executor do ứng dụng tạo và dừng HTTP server minh họa.
+1. The server returns `200` and body `pong`. Port `0` lets the OS pick an available port; the application does not print that port so output stays deterministic.
+2. `HttpClient.Builder.executor(httpPool)` configures the client's executor. `client.executor().isPresent()` is `true` because the executor was explicitly set.
+3. `sendAsync(...)` schedules sending and returns `CompletableFuture<HttpResponse<String>>`; `BodyHandlers.ofString` produces the `String` body once all data arrives.
+4. `thenApplyAsync(..., appPool)` ensures the **application lambda** is dispatched to `appPool`. `newSingleThreadExecutor` creates a thread named `app-stage`, hence `stageThread=app-stage`.
+5. `TRACE_ID` is set to `trace-42` on the request-creating thread, then copied into `capturedTrace`. The async lambda sets the value on the `ThreadLocal` of whichever thread runs it, uses it, and calls `remove` in `finally` to prevent leaking context into the pool's next task.
+6. `result.join()` **blocks the thread calling `join`** until both the HTTP request and the `thenApplyAsync` step complete or fail. `sendAsync` itself does not block; `join` in this console example is used to wait for results and print in order.
+7. After the result finishes, `finally` shuts down the two application-created executors and stops the illustrative HTTP server.
 
-Module `jdk.httpserver` chỉ phục vụ HTTP server kiểm thử; ứng dụng HTTP client bình thường không cần module đó. Nếu môi trường cấm mở socket loopback, chương trình có thể thất bại vì chính sách môi trường; khi đó không thể kỳ vọng stdout như trường hợp thành công.
+The `jdk.httpserver` module is only for the test HTTP server; ordinary HTTP client applications do not need that module. If an environment forbids opening loopback sockets, the program may fail due to environment policy; in that case the success stdout cannot be expected.
 
-**Lưu ý:** Việc ví dụ dùng `ThreadLocal` **không** có nghĩa HTTP client sẽ tự truyền context từ thread gọi `sendAsync` sang thread xử lý. Việc truyền ở đây là **do mã ứng dụng thực hiện chủ động** thông qua biến `capturedTrace` và `TRACE_ID.set(...)` trong `thenApplyAsync`.
+**Note:** Using `ThreadLocal` in the example does **not** mean the HTTP client automatically propagates context from the thread calling `sendAsync` to the processing thread. Propagation here is **explicitly performed by application code** via `capturedTrace` and `TRACE_ID.set(...)` inside `thenApplyAsync`.
 
-## 5. “Ngữ cảnh xử lý bước tiếp theo” gồm những gì?
+## 5. What Does "Continuation Context" Include?
 
-Tùy hệ thống, “context” có thể là:
+Depending on the system, "context" may be:
 
-- **Trace ID / correlation ID** để liên kết log request HTTP với các bước parse, validate, lưu dữ liệu.
-- **MDC logging context** được logger lưu theo thread.
-- **Locale hoặc thông tin cấu hình theo request**.
-- **Thông tin xác thực đã được kiểm tra hợp lệ và giới hạn tối thiểu** cần cho nghiệp vụ; tránh lưu secrets trong thread-local lâu hơn cần thiết.
-- **Transactional context** hoặc resource context do framework quản lý, cần chuyển tiếp theo cơ chế chính thức của framework; không tự giả định một transaction từ thread A có thể mang nguyên sang thread B.
+- **Trace ID / correlation ID** to link HTTP request logs with parsing, validation, and storage steps.
+- **MDC logging context** stored per thread by a logger.
+- **Locale or per-request configuration information**.
+- **Validated and minimally scoped authentication info** needed for business logic; avoid keeping secrets in thread-locals longer than necessary.
+- **Transactional context** or framework-managed resource context, which must be propagated using the framework's official mechanism; never assume a transaction from thread A can simply be carried over as-is to thread B.
 
-Một `ThreadLocal` bình thường gắn giá trị với **thread cụ thể**, không phải với `CompletableFuture`. Khi một bước chuyển sang executor khác, giá trị `ThreadLocal` từ thread trước **không tự động xuất hiện**. Tương tự, callback có thể chạy trên một thread pool tái sử dụng, nơi còn giá trị **cũ** do một tác vụ khác quên dọn dẹp. Đó là lý do không được dựa vào “thử thấy ThreadLocal vẫn có” để kết luận cơ chế propagation an toàn.
+A normal `ThreadLocal` binds values to a **specific thread**, not to a `CompletableFuture`. When a step switches to another executor, `ThreadLocal` values from the previous thread **do not appear automatically**. Similarly, callbacks can execute on a reused pool thread holding **stale** values left behind by a previous task that forgot to clean up. That is why you must never rely on "seeing `ThreadLocal` still present in a test" to conclude propagation is safe.
 
-Mẫu xử lý khuyến nghị:
+Recommended handling pattern:
 
-1. **Chụp context bất biến** khi bắt đầu chuỗi bất đồng bộ (ví dụ `String traceId = ...`, hoặc một object immutable chỉ chứa dữ liệu cần thiết).
-2. **Chỉ định executor cho stage** khi thread affinity hoặc chính sách tài nguyên là yêu cầu.
-3. **Cài đặt context trong stage**, gọi logic nghiệp vụ, rồi **khôi phục hoặc xóa** context trong `finally`.
-4. Nếu thread có thể đang chứa context khác và cần lồng ghép callback, lưu giá trị cũ trước khi set rồi khôi phục nó sau cùng, thay vì luôn `remove()`.
-5. Với framework logging/tracing, dùng API propagation chính thức của framework nếu có; đừng tự bọc chỉ một stage mà quên các nhánh lỗi và những stage kế tiếp.
+1. **Capture immutable context** when starting an async chain (e.g., `String traceId = ...`, or an immutable object holding only required data).
+2. **Specify the executor for the stage** when thread affinity or resource policy is required.
+3. **Install context inside the stage**, invoke business logic, and **restore or clear** the context inside `finally`.
+4. If the thread might already hold another context and nested callbacks are possible, save the old value before setting and restore it afterward instead of always calling `remove()`.
+5. For logging/tracing frameworks, use the framework's official propagation API if available; do not wrap only a single stage while forgetting error branches and subsequent stages.
 
-Với ứng dụng nhỏ, **truyền context như một tham số rõ ràng** thường còn dễ kiểm thử hơn dùng `ThreadLocal`:
+For small applications, **passing context as an explicit parameter** is often easier to test than `ThreadLocal`:
 
 ```java
 String traceId = "trace-42";
@@ -224,15 +224,15 @@ future.thenApplyAsync(response ->
         parseResponse(response, traceId), appPool);
 ```
 
-`parseResponse(...)` là phương thức ứng dụng tự định nghĩa, không có sẵn trong JDK; đây là **đoạn minh họa**, không phải chương trình chạy độc lập. Cách truyền tham số tránh dựa vào thread mà code chạy.
+`parseResponse(...)` is an application-defined method, not built into the JDK; this is an **illustrative snippet**, not a standalone runnable program. Passing parameters explicitly avoids depending on which thread executes the code.
 
-**Không dùng `InheritableThreadLocal` như giải pháp mặc định** để “sửa” context cho thread pool. Pool có thể đã tạo thread trước, tái sử dụng thread cho request khác và không tạo thread con cho từng tác vụ. Context cần được capture và apply theo từng công việc, hoặc dùng cơ chế framework phù hợp.
+**Do not use `InheritableThreadLocal` as a default fix** for propagating context into thread pools. Pools may have already created threads beforehand, reuse threads across requests, and do not spawn a new child thread per task. Context must be captured and applied per task, or handled via an appropriate framework mechanism.
 
-## 6. Ví dụ xử lý lỗi mà không mất kiểm soát executor
+## 6. Example of Handling Errors Without Losing Executor Control
 
-`sendAsync` hoàn thành **exceptionally** khi có lỗi như kết nối thất bại, timeout, hủy hoặc lỗi xảy ra trong xử lý response. Các stage phụ thuộc thành công như `thenApply` không chạy bình thường nếu stage trước thất bại.
+`sendAsync` completes **exceptionally** on errors such as connection failure, timeout, cancellation, or errors occurring during response processing. Success-dependent stages such as `thenApply` do not run normally if the previous stage failed.
 
-Mẫu dùng executor riêng để quan sát cả giá trị lẫn lỗi:
+Pattern using a dedicated executor to observe both values and errors:
 
 ```java
 CompletableFuture<Void> tracked =
@@ -240,16 +240,16 @@ CompletableFuture<Void> tracked =
                 HttpResponse.BodyHandlers.ofString())
               .whenCompleteAsync((response, error) -> {
                   if (error != null) {
-                      logFailure(error); // Hàm ứng dụng tự viết.
+                      logFailure(error); // Application-defined method.
                       return;
                   }
                   logSuccess(response.statusCode());
               }, appPool);
 ```
 
-Đây là đoạn minh họa trong ngữ cảnh có `client`, `request`, `appPool` và hai hàm logging tự định nghĩa; không phải chương trình độc lập. `whenCompleteAsync` là một **callback quan sát kết quả/lỗi** và không tự chuyển lỗi thành thành công. Nếu muốn áp dụng giá trị dự phòng, cân nhắc `handleAsync(...)` hoặc `exceptionally(...)` với logic rõ ràng.
+This is an illustrative snippet assuming `client`, `request`, `appPool`, and two custom logging methods; not a standalone program. `whenCompleteAsync` is a **result/error observation callback** and does not turn an error into a success. To apply a fallback value, consider `handleAsync(...)` or `exceptionally(...)` with explicit logic.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> result =
@@ -259,15 +259,15 @@ CompletableFuture<String> result =
               .exceptionally(error -> "fallback");
 ```
 
-Đoạn này chỉ minh họa cơ chế. `exceptionally` không có tham số `Executor` ở overload trên; không nên giả định đoạn xử lý fallback chạy trên `appPool`. Nếu thật sự cần thực thi xử lý lỗi trên một executor riêng, có thể chọn `handleAsync(..., appPool)` hoặc stage `*Async` phù hợp. Không tùy tiện “nuốt” mọi lỗi mạng thành dữ liệu giả trong nghiệp vụ quan trọng.
+This snippet only illustrates the mechanism. `exceptionally` has no `Executor` parameter in the overload above; do not assume the fallback handler runs on `appPool`. If error handling truly needs to run on a dedicated executor, choose `handleAsync(..., appPool)` or an appropriate `*Async` stage. Do not arbitrarily swallow all network errors into fake data in critical business logic.
 
-**`join()` và `get()`:** `join()` chờ rồi ném `CompletionException` nếu future thất bại; `get()` dùng `ExecutionException` và có thể `InterruptedException`. Chúng hữu ích ở biên đồng bộ của CLI/test, nhưng gọi `join()` trong một stage chạy trên pool nhỏ có thể chặn thread cần thiết để một future khác hoàn thành, dẫn tới nghẽn/starvation. Với chuỗi bất đồng bộ, ưu tiên `thenCompose` / `thenComposeAsync` hơn là đợi future bằng `join()` bên trong callback.
+**`join()` and `get()`:** `join()` waits and throws `CompletionException` if the future fails; `get()` uses `ExecutionException` and possibly `InterruptedException`. They are useful at synchronous boundaries of CLIs/tests, but calling `join()` inside a stage running on a small pool can block the thread needed for another future to complete, leading to starvation/deadlock. For async chains, prefer `thenCompose` / `thenComposeAsync` over waiting on a future with `join()` inside a callback.
 
-## 7. Cấu hình executor và quản lý tài nguyên trong thực tế
+## 7. Configuring Executors and Managing Resources in Practice
 
-### 7.1. Tách công việc I/O và nghiệp vụ khi cần
+### 7.1. Separating I/O and Business Work When Needed
 
-Một ví dụ ứng dụng có thể tạo hai pool:
+An application example may create two pools:
 
 ```java
 ExecutorService httpPool = Executors.newFixedThreadPool(4);
@@ -282,29 +282,29 @@ client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 businessPool);
 ```
 
-Đây là đoạn minh họa cần khai báo `request` và phương thức `transform`. Việc tách pool **không phải yêu cầu bắt buộc** cho mọi dự án; nó giúp kiểm soát tải khi các stage ứng dụng tiêu tốn CPU hoặc có thao tác blocking.
+This is an illustrative snippet requiring `request` and method `transform` to be declared. Separating pools is **not mandatory** for every project; it helps manage load when application stages are CPU-intensive or perform blocking operations.
 
-Không nên đặt một HTTP client lên pool quá nhỏ rồi dùng chính pool ấy cho các callback chặn lâu, đặc biệt khi phải gửi nhiều request đồng thời. Điều này có thể gây trễ, starvation hoặc deadlock nếu task giữ thread trong lúc chờ công việc được lên lịch vào cùng pool. Quyết định số thread, giới hạn queue và policy từ chối task dựa trên phép đo thực tế; không có kích thước cố định tối ưu cho mọi tải.
+Do not place an HTTP client on a too-small pool and then use that same pool for long-blocking callbacks, especially when sending many concurrent requests. Doing so can cause delays, starvation, or deadlock if tasks hold threads while waiting for work scheduled onto the same pool. Decide thread counts, queue bounds, and rejection policies based on actual measurements; there is no single fixed size optimal for all workloads.
 
-### 7.2. Ai sở hữu `ExecutorService`?
+### 7.2. Who Owns the `ExecutorService`?
 
-Khi ứng dụng tự tạo executor và truyền cho `HttpClient.Builder.executor(...)`, **ứng dụng quản lý vòng đời của executor đó**. Không gọi `shutdown()` ngay sau `sendAsync(...)` vì công việc HTTP và các stage có thể chưa hoàn tất. Dùng một điểm kết thúc rõ ràng khi không còn request cần chạy, đợi các future cần thiết, rồi shutdown theo chính sách ứng dụng.
+When an application creates an executor and passes it to `HttpClient.Builder.executor(...)`, **the application manages that executor's lifecycle**. Do not call `shutdown()` right after `sendAsync(...)` because HTTP work and stages may not have finished. Use a clear shutdown point once no more requests need to run, wait for necessary futures, and then shut down per application policy.
 
-Trên **Java 11**, `HttpClient` chưa có phương thức quản lý vòng đời kiểu `close()` dành cho `try-with-resources`; thiết kế thường tạo một client dùng lại. Trên các JDK mới hơn đã có API quản lý vòng đời HTTP client, nhưng **đóng client và đóng executor tự cấp là hai trách nhiệm riêng**; không lấy việc đóng một trong hai làm bảo đảm ngầm cho mọi tài nguyên của cái còn lại.
+On **Java 11**, `HttpClient` has no lifecycle method like `close()` for `try-with-resources`; designs typically create one reusable client. Newer JDKs added HTTP client lifecycle APIs, yet **closing the client and closing a self-supplied executor are two separate responsibilities**; do not rely on closing one as an implicit guarantee that all resources of the other are cleaned up.
 
-Nếu executor được chia sẻ với module khác thì không tự shutdown tùy tiện sau một HTTP call; bên **sở hữu executor** quyết định thời điểm đóng. Nếu application server/framework cung cấp managed executor, dùng cơ chế quản lý của framework thay vì tạo/shutdown thread pool ngẫu hứng.
+If an executor is shared with other modules, do not shut it down arbitrarily after a single HTTP call; **the owner of the executor** decides when to close it. If an application server/framework supplies a managed executor, use the framework's management mechanism rather than creating/shutting down thread pools ad hoc.
 
-### 7.3. Executor mặc định là một cơ chế hoạt động, không phải “không có executor”
+### 7.3. The Default Executor Is a Runtime Mechanism, Not "No Executor"
 
-`HttpClient.newHttpClient().executor()` có thể trả `Optional.empty()`. Điều này chỉ phản ánh **không có executor cấu hình tường minh**; default implementation vẫn có thể dùng các thread phục vụ HTTP. Không lấy `isEmpty()` để kết luận `sendAsync` chạy trên main thread.
+`HttpClient.newHttpClient().executor()` can return `Optional.empty()`. This only indicates **no executor was explicitly configured**; the default implementation may still use threads serving HTTP. Do not interpret `isEmpty()` as meaning `sendAsync` runs on the main thread.
 
-`HttpClient.Builder.executor(null)` không phải cách hợp lệ để quay lại mặc định: một tham số `null` là không hợp lệ. Để sử dụng executor mặc định, **không gọi phương thức `executor(...)`**.
+`HttpClient.Builder.executor(null)` is not a valid way to revert to default: a `null` argument is invalid. To use the default executor, **simply do not call `executor(...)`**.
 
-### 7.4. `sendAsync()` không làm mọi thao tác đằng sau tự động non-blocking
+### 7.4. `sendAsync()` Does Not Automatically Make Everything Downstream Non-Blocking
 
-`sendAsync(...)` trả về future mà không đợi HTTP response theo cách của `send(...)`. Nhưng nếu ứng dụng tự đưa vào `BodyPublisher`, `BodySubscriber` hoặc callback có thao tác I/O blocking thì những đoạn code đó vẫn có thể chặn thread thực thi. Việc chọn `Executor` không biến một hàm blocking thành non-blocking.
+`sendAsync(...)` returns a future without waiting for the HTTP response the way `send(...)` does. But if the application supplies a `BodyPublisher`, `BodySubscriber`, or callback containing blocking I/O, that code can still block the executing thread. Choosing an `Executor` does not turn a blocking function into a non-blocking one.
 
-Khi cần tiếp tục một quy trình I/O bất đồng bộ khác, ưu tiên compose future:
+When you need to continue into another asynchronous I/O workflow, prefer composing futures:
 
 ```java
 CompletableFuture<Result> result =
@@ -313,49 +313,49 @@ CompletableFuture<Result> result =
                       saveAsync(response.body()), appPool);
 ```
 
-Đây là **mã minh họa** với `Result` là kiểu dữ liệu ứng dụng và `saveAsync` là hàm tự định nghĩa trả `CompletionStage<Result>`. Không phải chương trình đầy đủ. `thenComposeAsync` tránh tạo `CompletableFuture<CompletableFuture<Result>>` và không cần gọi `join()` trong lambda.
+This is **illustrative code** with `Result` as an application type and `saveAsync` as a custom method returning `CompletionStage<Result>`. It is not a full program. `thenComposeAsync` avoids creating `CompletableFuture<CompletableFuture<Result>>` and avoids calling `join()` inside the lambda.
 
-## 8. Các tình huống sai phổ biến
+## 8. Common Mistakes
 
-| Hiểu lầm / lỗi | Vì sao sai | Cách sửa |
+| Misconception / error | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Đặt `HttpClient.Builder.executor(pool)` rồi cho rằng `thenApply(...)` luôn chạy ở `pool` | Callback không-`Async` chạy theo cơ chế hoàn thành của `CompletableFuture`. | Nếu cần thread affinity, dùng `thenApplyAsync(..., pool)`. |
-| Dùng `thenApplyAsync(fn)` rồi cho rằng chắc chắn sử dụng executor của HTTP client | Không truyền executor nên dùng default executor theo chính sách của future, thường common pool. | Dùng `thenApplyAsync(fn, appExecutor)`. |
-| Truyền `ThreadLocal` qua các callback bằng cách chỉ `set` trên thread gốc | ThreadLocal gắn với thread, không đi theo future. | Capture rồi restore trong callback hoặc truyền context như tham số. |
-| Quên `remove` context trong pool | Task sau có thể đọc nhầm trace ID của request trước. | Dọn/khôi phục ngữ cảnh trong `finally`. |
-| Sử dụng `InheritableThreadLocal` để “truyền” context vào mọi thread pool | Thread trong pool thường tái sử dụng, không phải thread con mới mỗi lần. | Dùng context propagation theo từng task. |
-| Nghĩ `client.executor().isEmpty()` là `sendAsync` không có thread | Client vẫn có thể có default executor nội bộ. | Không nhầm cấu hình nhìn thấy với implementation. |
-| `shutdown()` pool ngay sau khi gọi `sendAsync` | Công việc chưa hoàn tất, có thể bị từ chối hoặc gián đoạn. | Đợi mọi request/stage cần thiết kết thúc rồi mới shutdown. |
-| Chạy parsing nặng/DB blocking trong `thenApply` trực tiếp | Có thể chặn thread hoàn thành hoặc thread gắn stage. | Dùng executor thích hợp, hoặc API asynchronous cho bước I/O tiếp theo. |
-| Gọi `join()` trong callback của pool chỉ có một thread | Có nguy cơ nghẽn nếu future được chờ cũng cần pool ấy. | Compose futures, không đợi đồng bộ bên trong. |
-| Chỉ gắn `thenAccept` nhưng bỏ quên future được trả về | Lỗi trong bước xử lý phụ thuộc có thể không được quan sát. | Giữ future cuối chuỗi và xử lý hoàn tất/lỗi. |
+| Setting `HttpClient.Builder.executor(pool)` and assuming `thenApply(...)` always runs on `pool` | Non-`Async` callbacks run per `CompletableFuture` completion rules. | If thread affinity is needed, use `thenApplyAsync(..., pool)`. |
+| Using `thenApplyAsync(fn)` and assuming it definitely uses the HTTP client's executor | No executor passed means default future executor, typically common pool. | Use `thenApplyAsync(fn, appExecutor)`. |
+| Passing `ThreadLocal` across callbacks by only calling `set` on the origin thread | `ThreadLocal` binds to threads, not futures. | Capture and restore inside the callback or pass context as a parameter. |
+| Forgetting to `remove` context in a pool | Subsequent tasks may read the previous request's trace ID by mistake. | Clean up/restore context inside `finally`. |
+| Using `InheritableThreadLocal` to "propagate" context into any thread pool | Pool threads are usually reused, not newly spawned child threads each time. | Propagate context explicitly per task. |
+| Thinking `client.executor().isEmpty()` means `sendAsync` has no threads | Client can still have an internal default executor. | Do not confuse visible configuration with implementation. |
+| Calling `shutdown()` on the pool right after `sendAsync` | Work is not finished and may be rejected or interrupted. | Wait for all required requests/stages to finish before shutting down. |
+| Running heavy parsing/blocking DB directly in `thenApply` | Can block the completing thread or stage-attaching thread. | Use an appropriate executor, or asynchronous APIs for the next I/O step. |
+| Calling `join()` inside a callback on a single-thread pool | Risks deadlock if the awaited future also needs that pool. | Compose futures; do not wait synchronously inside. |
+| Attaching only `thenAccept` and discarding the returned future | Errors in the dependent step may go unobserved. | Keep the final future of the chain and handle completion/errors. |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1:** Cấu hình `client = HttpClient.newBuilder().executor(httpPool).build()` có bảo đảm `client.sendAsync(...).thenApply(fn)` chạy `fn` trên `httpPool` không?
+**Q1:** Does `client = HttpClient.newBuilder().executor(httpPool).build()` guarantee `client.sendAsync(...).thenApply(fn)` runs `fn` on `httpPool`?
 
-**Đáp án:** **Không.** Stage không-`Async` theo chính sách hoàn thành `CompletableFuture`; có thể chạy trên thread hoàn thành hoặc thread gắn stage nếu future đã xong. Muốn ấn định executor, dùng `thenApplyAsync(fn, appPool)`.
+**Answer:** **No.** Non-`Async` stages follow `CompletableFuture` completion policy; they may run on the completing thread or the stage-attaching thread if the future is already complete. To specify an executor, use `thenApplyAsync(fn, appPool)`.
 
-**Câu 2:** `thenApplyAsync(fn)` không truyền executor khác gì `thenApplyAsync(fn, appPool)`?
+**Q2:** How does `thenApplyAsync(fn)` without an executor differ from `thenApplyAsync(fn, appPool)`?
 
-**Đáp án:** Dạng thứ nhất dùng default executor của `CompletableFuture` (thông thường common pool); dạng thứ hai lên lịch `fn` qua `appPool` được chỉ định rõ.
+**Answer:** The first uses `CompletableFuture`'s default executor (typically the common pool); the second schedules `fn` on the explicitly specified `appPool`.
 
-**Câu 3:** Vì sao `client.executor().isEmpty()` không có nghĩa client thiếu khả năng chạy bất đồng bộ?
+**Q3:** Why does `client.executor().isEmpty()` not mean the client lacks asynchronous capability?
 
-**Đáp án:** Nó chỉ nghĩa là **không có executor được set tường minh** trong builder; HTTP client có thể dùng default executor nội bộ.
+**Answer:** It only means **no executor was explicitly set** on the builder; the HTTP client can still use an internal default executor.
 
-**Câu 4:** `ThreadLocal` được set ở thread tạo request có tự có trong thread của `thenApplyAsync` không?
+**Q4:** Is a `ThreadLocal` set on the request-creating thread automatically available inside the `thenApplyAsync` thread?
 
-**Đáp án:** Không. Cần capture dữ liệu, áp dụng trong callback, dọn/khôi phục trong `finally`; hoặc truyền dữ liệu context qua tham số rõ ràng.
+**Answer:** No. You must capture the data, apply it inside the callback, and clean/restore it in `finally`; or pass context data via explicit parameters.
 
-**Câu 5:** Có nên gọi `httpPool.shutdown()` ngay sau khi `sendAsync` trả future không?
+**Q5:** Should `httpPool.shutdown()` be called immediately after `sendAsync` returns a future?
 
-**Đáp án:** Không. Khi future chưa hoàn tất, tác vụ HTTP còn có thể cần pool. Chỉ đóng khi không còn công việc liên quan và đã phối hợp vòng đời đúng.
+**Answer:** No. While the future is incomplete, HTTP tasks may still need the pool. Shut it down only when no related work remains and lifecycle coordination is complete.
 
-**Câu 6:** Nếu bước sau trả về một future khác, dùng `thenApply` và `join` hay `thenComposeAsync`?
+**Q6:** If the next step returns another future, should you use `thenApply` plus `join`, or `thenComposeAsync`?
 
-**Đáp án:** Thường dùng `thenComposeAsync(..., executor)` để nối hai giai đoạn bất đồng bộ mà không chặn thread, và điều khiển nơi thực thi lambda khi cần.
+**Answer:** Usually use `thenComposeAsync(..., executor)` to chain two asynchronous stages without blocking threads, while controlling where the lambda runs when needed.
 
-**Ghi nhớ:** `HttpClient.Builder.executor(...)` cấu hình executor cho các công việc async/dependent của **HTTP client**, nhưng không phải lời hứa rằng mọi `CompletableFuture` callback ứng dụng chạy trên cùng pool. `thenApply` có thể chạy ở thread hoàn thành/gắn stage; `thenApplyAsync` không truyền executor dùng mặc định của future; `thenApplyAsync(..., appExecutor)` mới điều khiển rõ **ngữ cảnh thực thi bước tiếp theo**. Context dạng `ThreadLocal` phải được truyền và dọn chủ động; executor do ứng dụng sở hữu chỉ shutdown sau khi công việc đã hoàn tất.
+**Remember:** `HttpClient.Builder.executor(...)` configures an executor for the **HTTP client's** async/dependent tasks, not a promise that all application `CompletableFuture` callbacks run on that same pool. `thenApply` may run on the completing/attaching thread; `thenApplyAsync` without an executor uses the future's default; only `thenApplyAsync(..., appExecutor)` explicitly controls the **execution context of the next step**. `ThreadLocal`-style context must be actively propagated and cleaned up; application-owned executors must be shut down only after work completes.
 
-**Tài liệu API chính thức:** [Java SE 11 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [package java.net.http](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/package-summary.html); [CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [Java SE 25 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+**Official API references:** [Java SE 11 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html); [HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [package java.net.http](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/package-summary.html); [CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [Java SE 25 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).

@@ -1,42 +1,42 @@
-# Đo thay đổi về dung lượng heap, cấp phát, GC và hiệu năng ứng dụng
+# Measuring Changes in Heap Footprint, Allocation, GC, and Application Performance
 
-**Compact Object Headers** là thay đổi ở cách HotSpot lưu metadata trong header của object. Trên JVM 64-bit, layout thông thường có header 96 bit (12 byte) khi dùng compressed class pointers; một số cấu hình có thể dùng 128 bit (16 byte). Layout gọn đưa header về 64 bit (8 byte). Phần tiết kiệm thường thấy là khoảng 4 byte trên mỗi object trong cấu hình phổ biến, nhưng dung lượng object thực tế còn phụ thuộc field và quy tắc căn chỉnh bộ nhớ.
+**Compact Object Headers** is a change in how HotSpot stores metadata inside an object's header. On 64-bit JVMs, the standard layout has a 96-bit (12-byte) header when using compressed class pointers; some configurations may use 128 bits (16 bytes). The compact layout brings the header down to 64 bits (8 bytes). Typical observed savings are around 4 bytes per object in common configurations, though actual object size also depends on fields and memory alignment rules.
 
-Java 25 đưa tính năng này thành **product feature** qua **JEP 519**. Trong JDK 25, tính năng vẫn **tắt mặc định** và được bật bằng `-XX:+UseCompactObjectHeaders`; không cần `-XX:+UnlockExperimentalVMOptions`. Bài này thuộc chương **Header đối tượng gọn** của module `JAVA_VERSION_JAVA25`, tập trung đo tác động lên heap, allocation, garbage collection và hiệu năng của ứng dụng.
+Java 25 promotes this feature to a **product feature** via **JEP 519**. In JDK 25, the feature remains **disabled by default** and is enabled with `-XX:+UseCompactObjectHeaders`; `-XX:+UnlockExperimentalVMOptions` is unnecessary. This lesson belongs to the **Compact Object Headers** chapter of the `JAVA_VERSION_JAVA25` module and focuses on measuring impact on heap, allocation, garbage collection, and application performance.
 
-Một khác biệt theo phiên bản cần ghi rõ khi đọc tài liệu hiện tại: JDK 27 đã bật Compact Object Headers mặc định theo JEP 534. Vì vậy, khi benchmark hoặc chuyển runtime, hãy đặt rõ cả chế độ bật và tắt để phép so sánh không phụ thuộc mặc định của runtime.
+One version difference to state clearly when reading current docs: JDK 27 already enables Compact Object Headers by default under JEP 534. Therefore, when benchmarking or switching runtimes, explicitly set both enabled and disabled modes so comparisons never depend on runtime defaults.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích header của object chứa metadata gì và Compact Object Headers thay đổi phần nào.
-2. Phân biệt header gọn với Compressed OOPs, nén class pointer và payload của object.
-3. Ước lượng giới hạn lý thuyết về số byte tiết kiệm theo số lượng object.
-4. Xác định workload nào có khả năng hưởng lợi lớn và workload nào ít thay đổi.
-5. Bật/tắt tính năng trên JDK 25 bằng product flag.
-6. Thiết kế phép đo A/B có cùng JDK, heap, collector, workload và môi trường.
-7. Dùng JMH, JFR, GC log, heap histogram và công cụ layout để thu thập bằng chứng.
-8. Đọc đúng các chỉ số live set, allocation rate, GC count, pause, throughput và latency.
-9. Phát hiện giới hạn class count, cấu hình JVM và các tương tác có thể làm kết quả khác dự kiến.
-10. Lập kế hoạch rollout và rollback dựa trên số liệu của ứng dụng thực tế.
+1. Explain what metadata an object header stores and what Compact Object Headers alter.
+2. Distinguish compact headers from Compressed OOPs, class pointer compression, and object payloads.
+3. Estimate theoretical upper bounds for bytes saved based on object count.
+4. Identify workloads likely to benefit strongly versus workloads that change little.
+5. Enable/disable the feature on JDK 25 using the product flag.
+6. Design an A/B measurement sharing the same JDK, heap, collector, workload, and environment.
+7. Use JMH, JFR, GC logs, heap histograms, and layout tools to collect evidence.
+8. Correctly interpret live set, allocation rate, GC count, pauses, throughput, and latency metrics.
+9. Detect class-count limits, JVM configurations, and interactions that can skew expected results.
+10. Plan rollout and rollback based on real application measurements.
 
-## 2. Header của object lưu những gì?
+## 2. What Does an Object Header Store?
 
-Mỗi object trên Java heap có phần header do JVM quản lý. Header chứa thông tin phục vụ runtime như:
+Every object on the Java heap has a JVM-managed header. The header contains runtime metadata such as:
 
-- **Class metadata reference:** xác định object thuộc class nào.
-- **Mark word:** chứa trạng thái khóa, identity hash code khi đã được tạo, tuổi của object phục vụ GC và các bit trạng thái nội bộ.
-- **Thông tin liên quan đến array:** object dạng array còn cần lưu độ dài mảng theo layout JVM.
+- **Class metadata reference:** identifies which class the object belongs to.
+- **Mark word:** holds lock state, identity hash code once generated, object age for GC, and internal status bits.
+- **Array-related information:** array objects must also store array length per JVM layout.
 
-Sau header là phần instance fields hoặc phần tử của array, tiếp theo là padding nếu cần để đáp ứng object alignment. Đây là layout nội bộ của HotSpot; Java Language Specification không quy định số byte header cụ thể và ứng dụng không nên phụ thuộc vào offset nội bộ này.
+Following the header are instance fields or array elements, followed by padding if required to satisfy object alignment. This is HotSpot's internal layout; the Java Language Specification prescribes no specific header byte count, and applications must not depend on these internal offsets.
 
-### 2.1. Layout thông thường và layout gọn
+### 2.1. Standard Layout vs. Compact Layout
 
-Với cấu hình HotSpot 64-bit phổ biến có compressed class pointers:
+In common 64-bit HotSpot configurations with compressed class pointers:
 
 ```text
-Layout thông thường:
+Standard layout:
 +-------------------------------+
 | Mark word                 8 B |
 +-------------------------------+
@@ -44,7 +44,7 @@ Layout thông thường:
 +-------------------------------+
 | Instance fields / array data  |
 +-------------------------------+
-Header thường gặp: 12 bytes (96 bits)
+Common header: 12 bytes (96 bits)
 
 Compact Object Headers:
 +-------------------------------+
@@ -56,24 +56,24 @@ Compact Object Headers:
 Header: 8 bytes (64 bits)
 ```
 
-Compact Object Headers mã hóa thông tin class vào cùng một word 64-bit với metadata khác. Vì thế, JVM có thể giảm header từ 96 hoặc 128 bit xuống 64 bit theo cấu hình. Trong trường hợp thường gặp 12 byte xuống 8 byte, mức giảm raw header là 4 byte mỗi object.
+Compact Object Headers encode class information inside the same 64-bit word as other metadata. Consequently, the JVM can shrink headers from 96 or 128 bits down to 64 bits depending on configuration. In the common 12-byte-to-8-byte case, the raw header reduction is 4 bytes per object.
 
-### 2.2. Những thứ không thay đổi
+### 2.2. Things That Do Not Change
 
-Compact Object Headers không:
+Compact Object Headers do not:
 
-- Xóa field của class hoặc giảm số phần tử trong array.
-- Thay đổi kiểu dữ liệu Java hoặc kích thước payload do ứng dụng định nghĩa.
-- Tự động giảm số object được tạo.
-- Thay thế Compressed OOPs, vốn nén các reference trỏ đến object.
-- Thay đổi cấu trúc serialization hay định dạng dữ liệu trên mạng.
-- Thay đổi thuật toán GC hoặc thay thế collector.
+- Remove class fields or reduce element counts in arrays.
+- Alter Java data types or application-defined payload sizes.
+- Automatically reduce the number of objects allocated.
+- Replace Compressed OOPs, which compress references pointing to objects.
+- Change serialization formats or wire protocols.
+- Change GC algorithms or replace the collector.
 
-Tính năng thay đổi **cách HotSpot biểu diễn metadata của object trong heap**. Lợi ích xuất hiện khi chi phí header chiếm tỷ lệ đáng kể trong tổng dung lượng object.
+The feature changes **how HotSpot represents object metadata on the heap**. Benefits appear when header overhead represents a substantial share of total object size.
 
-## 3. Ước lượng mức tiết kiệm bộ nhớ
+## 3. Estimating Memory Savings
 
-Nếu một workload giữ sống N object và mức giảm header thực tế trung bình là 4 byte/object, ước lượng raw saving là:
+If a workload keeps $N$ objects alive and the actual average header reduction is 4 bytes/object, the raw savings estimate is:
 
 ```text
 raw saving = N × 4 bytes
@@ -82,122 +82,122 @@ raw saving = N × 4 bytes
             ≈ 381.5 MiB
 ```
 
-Đây là phép ước lượng lý thuyết, không phải cam kết rằng heap usage hoặc RSS sẽ giảm đúng 381.5 MiB. Kích thước object được làm tròn theo alignment; có object giảm được cả một đơn vị alignment, có object sau khi làm tròn vẫn chiếm cùng kích thước. Array, object có nhiều field và cách bố trí field cũng ảnh hưởng kết quả.
+This is a theoretical estimate, not a promise that heap usage or RSS will drop by exactly 381.5 MiB. Object sizes are rounded to alignment boundaries; some objects shrink by a full alignment unit, while others occupy the same size after rounding. Arrays, multi-field objects, and field layout also influence outcomes.
 
-| Workload | Số object còn sống | Mức giảm raw giả định | Cách diễn giải |
+| Workload | Live Objects | Assumed Raw Reduction | Interpretation |
 |---|---:|---:|---|
-| Cache chứa 10 triệu node nhỏ | 10 triệu | 40 MB | Có thể thấy khác biệt nếu node nhỏ và sống lâu |
-| Graph chứa 100 triệu node | 100 triệu | 400 MB | Header có thể chiếm phần đáng kể của live set |
-| Một số ít object lớn | 100 nghìn | 0.4 MB | Lợi ích thường nhỏ so với payload |
-| Ứng dụng chủ yếu dùng byte array lớn | Phụ thuộc số array | Không thể suy ra từ tổng byte payload | Phải đo layout và tỷ trọng header của từng array |
+| Cache with 10 million small nodes | 10 million | 40 MB | Noticeable difference likely if nodes are small and long-lived |
+| Graph with 100 million nodes | 100 million | 400 MB | Headers likely form a sizable share of the live set |
+| A few large objects | 100 thousand | 0.4 MB | Benefit usually small relative to payloads |
+| Apps mostly using large byte arrays | Depends on array count | Cannot be inferred from total payload bytes | Must measure layout and header ratio per array |
 
-Không dùng số lượng object tổng thể để dự đoán trực tiếp dung lượng giảm. Hãy xem object size histogram và phân bố class để biết ứng dụng có nhiều object nhỏ hay không.
+Do not use total object count alone to predict exact memory reductions. Inspect object size histograms and class distributions to see whether the application holds many small objects.
 
-## 4. Workload nào có khả năng hưởng lợi?
+## 4. Which Workloads Are Likely to Benefit?
 
-Compact headers thường đáng thử với workload có nhiều object nhỏ, ví dụ:
+Compact headers are typically worth testing on workloads with many small objects, such as:
 
-- Map, Set và cấu trúc collection có nhiều entry/node.
-- Object graph của JSON/XML, DTO và dữ liệu đã deserialize.
-- AST, compiler model, biểu thức và cấu trúc cây.
-- Cache trong bộ nhớ chứa nhiều record/domain object.
-- ORM entity graph hoặc mô hình dữ liệu quan hệ có nhiều object.
-- Message processing, event pipeline và ứng dụng tạo nhiều object ngắn hạn.
-- Dịch vụ có live set lớn gồm nhiều object nhỏ.
+- Maps, Sets, and collection structures with many entries/nodes.
+- Deserialized JSON/XML object graphs, DTOs, and data models.
+- ASTs, compiler models, expressions, and tree structures.
+- In-memory caches storing many records/domain objects.
+- ORM entity graphs or object-dense relational data models.
+- Message processing, event pipelines, and workloads creating many short-lived objects.
+- Services with large live sets made up of many small objects.
 
-Workload ít có khả năng thay đổi đáng kể nếu phần lớn bộ nhớ nằm trong:
+Workloads are less likely to change noticeably if most memory sits in:
 
-- Một vài primitive array rất lớn.
-- Direct buffer hoặc native/off-heap memory.
-- Byte buffer chứa payload lớn.
-- Một số ít object lớn có nhiều field/payload.
-- Bộ nhớ native của thư viện, metaspace hoặc thread stack.
+- A few very large primitive arrays.
+- Direct buffers or native/off-heap memory.
+- Byte buffers containing large payloads.
+- A small number of large objects with heavy fields/payloads.
+- Native library memory, metaspace, or thread stacks.
 
-| Dấu hiệu đo được | Mức ưu tiên thử Compact Object Headers |
+| Observable Signal | Priority for Testing Compact Object Headers |
 |---|---|
-| Rất nhiều instance nhỏ và live set lớn | Cao |
-| Allocation rate theo byte cao do tạo nhiều object nhỏ | Cao |
-| Heap histogram có nhiều class node/entry/record nhỏ | Cao |
-| Phần lớn heap là byte[]/char[] lớn | Cần benchmark, lợi ích có thể thấp |
-| RSS chủ yếu do direct memory/native library | Thấp |
-| Ứng dụng đã dư RAM và startup/latency không nhạy | Đánh giá lợi ích chi phí trước khi rollout |
+| Very many small instances and large live set | High |
+| High byte allocation rate from creating many small objects | High |
+| Heap histogram shows many small node/entry/record classes | High |
+| Majority of heap is large `byte[]`/`char[]` | Benchmark needed; benefit may be low |
+| RSS dominated by direct memory/native libraries | Low |
+| Application already has ample RAM and is not latency/startup sensitive | Weigh cost vs. benefit before rollout |
 
-## 5. Trạng thái và cách bật trong Java 25
+## 5. Status and Enabling in Java 25
 
-JEP 519 chuyển Compact Object Headers từ experimental feature của JDK 24 thành product feature trong JDK 25. Flag có thể dùng trực tiếp:
+JEP 519 promotes Compact Object Headers from a JDK 24 experimental feature to a product feature in JDK 25. The flag can be used directly:
 
 ```bash
 java -XX:+UseCompactObjectHeaders -jar app.jar
 ```
 
-Trong Java 25, flag mặc định là tắt. Có thể ép chế độ tắt rõ ràng cho baseline:
+In Java 25, the flag is disabled by default. You can force the disabled mode explicitly for baselines:
 
 ```bash
 java -XX:-UseCompactObjectHeaders -jar app.jar
 ```
 
-Không cần thêm `-XX:+UnlockExperimentalVMOptions` khi chạy Java 25. Cờ mở khóa đó thuộc giai đoạn experimental trước đây; bài thực hành Java 25 dùng product flag hiện hành.
+There is no need to add `-XX:+UnlockExperimentalVMOptions` when running Java 25. That unlock flag belonged to the earlier experimental phase; Java 25 exercises use the current product flag.
 
-### 5.1. Xác nhận trạng thái flag
+### 5.1. Confirming Flag State
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep UseCompactObjectHeaders
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -XX:+PrintFlagsFinal -version 2>&1 | findstr UseCompactObjectHeaders
 ```
 
-Có thể kiểm tra cờ của tiến trình đang chạy bằng:
+You can inspect flags of a running process via:
 
 ```bash
 jcmd <pid> VM.flags -all
 ```
 
-Thay `<pid>` bằng process ID của JVM cần kiểm tra. Xác minh đúng executable/JDK mà tiến trình sử dụng; `java --version` trong một terminal khác không đảm bảo service production đang chạy cùng JDK.
+Replace `<pid>` with the target JVM process ID. Verify the exact executable/JDK used by the process; running `java --version` in another terminal does not guarantee the production service runs the same JDK.
 
-### 5.2. Trạng thái ở các phiên bản
+### 5.2. Status Across Versions
 
-| JDK | Trạng thái |
+| JDK | Status |
 |---|---|
-| JDK 24 | Experimental feature; không dùng quy trình này cho triển khai hiện hành |
-| JDK 25 | Product feature, mặc định tắt; bật bằng `-XX:+UseCompactObjectHeaders` |
-| JDK 26 | Vẫn cần kiểm tra và đặt flag tường minh theo runtime |
-| JDK 27 | Bật mặc định theo JEP 534; có thể tắt bằng `-XX:-UseCompactObjectHeaders` |
+| JDK 24 | Experimental feature; do not use this procedure for current deployments |
+| JDK 25 | Product feature, disabled by default; enable with `-XX:+UseCompactObjectHeaders` |
+| JDK 26 | Still verify and set flag explicitly per runtime |
+| JDK 27 | Enabled by default under JEP 534; can disable with `-XX:-UseCompactObjectHeaders` |
 
-Vì module này học Java 25, các lệnh benchmark chính bên dưới đặt rõ `-XX:-UseCompactObjectHeaders` và `-XX:+UseCompactObjectHeaders`. Cách này cũng phù hợp khi so sánh trên JDK 27, nơi mặc định đã thay đổi.
+Because this module teaches Java 25, the primary benchmark commands below explicitly pass `-XX:-UseCompactObjectHeaders` and `-XX:+UseCompactObjectHeaders`. This practice also works cleanly when comparing on JDK 27, where the default has changed.
 
-## 6. Nguyên tắc thiết kế benchmark A/B
+## 6. Principles of Designing an A/B Benchmark
 
-Phép đo có ý nghĩa khi hai lần chạy chỉ khác trạng thái Compact Object Headers. Giữ các yếu tố sau giống nhau:
+A measurement is valid when two runs differ only in Compact Object Headers state. Keep these factors identical:
 
-- Cùng vendor, JDK update/build và kiến trúc CPU.
-- Cùng binary ứng dụng, dependency, cấu hình và dữ liệu.
-- Cùng `-Xms`, `-Xmx`, GC collector và các GC flags.
-- Cùng CPU quota, memory limit, container image và host class.
-- Cùng workload, concurrency, thời gian warm-up và thời gian đo.
-- Cùng JFR settings hoặc cùng trạng thái không bật JFR.
-- Cùng CDS setting và cách khởi chạy.
-- Cùng cách thu thập RSS, heap, GC và latency.
+- Same vendor, JDK update/build, and CPU architecture.
+- Same application binary, dependencies, config, and dataset.
+- Same `-Xms`, `-Xmx`, GC collector, and GC flags.
+- Same CPU quota, memory limit, container image, and host class.
+- Same workload, concurrency, warm-up duration, and measurement window.
+- Same JFR settings or both runs without JFR.
+- Same CDS settings and launch method.
+- Same collection method for RSS, heap, GC, and latency.
 
-Không thay đồng thời Compact Object Headers, collector, heap size và JDK update. Nếu thay nhiều biến, bạn sẽ không biết biến nào tạo ra khác biệt.
+Do not change Compact Object Headers, collector, heap size, and JDK update at the same time. If multiple variables change together, you cannot tell which variable caused the difference.
 
-### 6.1. Hai cấu hình cần so sánh
+### 6.1. Two Configurations to Compare
 
-| Run | Cấu hình object header | Mục tiêu |
+| Run | Object Header Setting | Goal |
 |---|---|---|
-| Baseline | `-XX:-UseCompactObjectHeaders` | Đo layout thông thường |
-| Treatment | `-XX:+UseCompactObjectHeaders` | Đo layout gọn |
+| Baseline | `-XX:-UseCompactObjectHeaders` | Measure standard layout |
+| Treatment | `-XX:+UseCompactObjectHeaders` | Measure compact layout |
 
-Chạy nhiều lần theo thứ tự xen kẽ, ví dụ baseline → compact → compact → baseline. Cách này giảm ảnh hưởng do tải máy, nhiệt độ CPU hoặc các tiến trình nền thay đổi theo thời gian.
+Run multiple iterations in alternating order, e.g., baseline → compact → compact → baseline. This reduces bias from machine load, CPU thermals, or background processes changing over time.
 
-### 6.2. Không thay heap limit giữa hai lần chạy
+### 6.2. Keep Heap Limits Identical Across Runs
 
-Ví dụ cả hai cấu hình cùng dùng heap 4 GiB:
+For example, both runs share a 4 GiB heap:
 
 ```bash
 java -Xms4g -Xmx4g \
@@ -211,33 +211,33 @@ java -Xms4g -Xmx4g \
      -jar app.jar
 ```
 
-Trong benchmark này, G1 được chọn để cố định collector; không có ý nghĩa rằng G1 luôn là lựa chọn tốt nhất cho mọi ứng dụng. Nếu production dùng collector khác, hãy chạy thêm một bộ A/B với đúng collector production và kiểm tra khả năng tương thích của runtime cụ thể.
+In this benchmark, G1 is chosen to hold the collector constant; that does not mean G1 is always the best choice for every application. If production uses another collector, run an A/B pair with that exact production collector and verify compatibility for the specific runtime.
 
-## 7. Đo object layout và heap live set
+## 7. Measuring Object Layout and Heap Live Set
 
-Để biết ứng dụng có nhiều object nhỏ hay không, cần quan sát **số lượng instance, shallow size, retained/live data và phân bố class**. Không chỉ nhìn heap committed hoặc RSS.
+To determine whether an application has many small objects, inspect **instance counts, shallow sizes, retained/live data, and class distributions**. Do not inspect only committed heap or RSS.
 
-### 7.1. Heap histogram
+### 7.1. Heap Histogram
 
-Dùng `jcmd` trên tiến trình staging:
+Use `jcmd` on a staging process:
 
 ```bash
 jcmd <pid> GC.class_histogram
 ```
 
-Histogram hiển thị số instance và tổng shallow bytes theo class. Đây là dữ liệu hữu ích để tìm class có số lượng instance rất lớn. Lưu ý lệnh có thể gây ảnh hưởng lớn đến tiến trình và có thể yêu cầu GC; chỉ chạy trong môi trường đo có kiểm soát, không gọi lặp lại trên production nhạy latency.
+The histogram lists instance counts and total shallow bytes per class. This helps identify classes with very high instance counts. Note that the command can impose significant overhead on the process and trigger GC; run it only in controlled measurement environments, never repeatedly on latency-sensitive production instances.
 
-Để xem thông tin heap hiện tại:
+To check current heap info:
 
 ```bash
 jcmd <pid> GC.heap_info
 ```
 
-Histogram không cho biết chính xác retained size của toàn bộ object graph. Nếu cần tìm object giữ lại nhiều bộ nhớ, dùng heap dump và công cụ phân tích heap phù hợp.
+Histograms do not report exact retained size of an entire object graph. To find which objects retain the most memory, capture a heap dump and use an appropriate heap analyzer.
 
-### 7.2. Object layout với JOL
+### 7.2. Object Layout with JOL
 
-Java Object Layout (JOL) là công cụ ngoài JDK có thể giúp kiểm tra layout của class trong một JVM cụ thể. Ví dụ:
+Java Object Layout (JOL) is an external tool outside the JDK for inspecting class layouts in a specific JVM. Example:
 
 ```java
 import org.openjdk.jol.info.ClassLayout;
@@ -258,25 +258,25 @@ public class LayoutInspection {
 }
 ```
 
-Chạy cùng chương trình hai lần với flag tắt/bật và cùng JDK 25. Chọn phiên bản JOL có hỗ trợ layout của JDK đang dùng; công cụ layout cũ có thể không hiểu compact header và đưa ra diễn giải sai. JOL là bằng chứng hỗ trợ ở cấp class, còn benchmark heap/application vẫn cần đo độc lập.
+Run the same program twice with the flag off/on on the same JDK 25. Choose a JOL version supporting the target JDK's layout; older layout tools may misread compact headers and print inaccurate interpretations. JOL provides supporting evidence at the class level, while heap/application benchmarks still must be measured independently.
 
-### 7.3. Đọc đúng các đại lượng bộ nhớ
+### 7.3. Interpreting Memory Quantities Correctly
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 |---|---|
-| Shallow size | Dung lượng trực tiếp của một object, không gồm object được tham chiếu |
-| Retained size | Dung lượng có thể được giải phóng nếu object/nhánh đó không còn reachable |
-| Live set | Dữ liệu còn sống sau khi GC thu hồi các object không còn reachable |
-| Heap used | Phần heap đang được sử dụng tại thời điểm quan sát |
-| Heap committed | Bộ nhớ heap JVM đã commit từ hệ điều hành |
-| Heap max | Giới hạn heap tối đa theo cấu hình/runtime |
-| RSS | Bộ nhớ resident của process, bao gồm heap resident và nhiều vùng native khác |
+| Shallow size | Direct byte size of one object, excluding referenced objects |
+| Retained size | Memory freed if the object/subgraph becomes unreachable |
+| Live set | Data remaining alive after GC reclaims unreachable objects |
+| Heap used | Portion of heap currently occupied at observation time |
+| Heap committed | Heap memory committed by the JVM from the OS |
+| Heap max | Maximum configured/runtime heap limit |
+| RSS | Process resident memory, including resident heap and many native regions |
 
-Với `-Xms` cố định, heap committed có thể gần như không đổi dù object nhỏ hơn. Hãy so sánh live set và heap used sau cùng một giai đoạn workload; RSS là chỉ số tổng hợp và có thể bị ảnh hưởng bởi metaspace, code cache, thread stack, direct memory và native library.
+With fixed `-Xms`, committed heap can stay nearly constant even when objects are smaller. Compare live set and used heap after equivalent workload phases; RSS is an aggregate metric influenced by metaspace, code cache, thread stacks, direct memory, and native libraries.
 
-## 8. Đo allocation bằng JMH
+## 8. Measuring Allocation with JMH
 
-JMH phù hợp để so sánh chi phí cấp phát của một cấu trúc object nhỏ. Ví dụ dưới đây tạo một graph gồm ba node; trả về root để object thoát khỏi method và được benchmark harness tiêu thụ.
+JMH is well-suited for comparing allocation costs of small object structures. The example below builds a three-node graph and returns the root so objects escape the method and are consumed by the benchmark harness.
 
 ```java
 import org.openjdk.jmh.annotations.Benchmark;
@@ -302,9 +302,9 @@ public class CompactHeaderBench {
 }
 ```
 
-Đây là ví dụ microbenchmark. Trong dự án thật, cần đóng gói bằng JMH theo build đã chọn và thêm benchmark cho object shape đại diện của ứng dụng, chẳng hạn map entry, DTO graph hoặc AST node.
+This is a microbenchmark example. In real projects, package it with your chosen JMH build and add benchmarks for representative application object shapes such as map entries, DTO graphs, or AST nodes.
 
-### 8.1. Chạy baseline
+### 8.1. Running the Baseline
 
 ```bash
 java -jar target/benchmarks.jar CompactHeaderBench.createSmallGraph \
@@ -312,7 +312,7 @@ java -jar target/benchmarks.jar CompactHeaderBench.createSmallGraph \
      -jvmArgsAppend "-Xms2g -Xmx2g -XX:+UseG1GC -XX:-UseCompactObjectHeaders"
 ```
 
-### 8.2. Chạy Compact Object Headers
+### 8.2. Running with Compact Object Headers
 
 ```bash
 java -jar target/benchmarks.jar CompactHeaderBench.createSmallGraph \
@@ -320,33 +320,33 @@ java -jar target/benchmarks.jar CompactHeaderBench.createSmallGraph \
      -jvmArgsAppend "-Xms2g -Xmx2g -XX:+UseG1GC -XX:+UseCompactObjectHeaders"
 ```
 
-Giữ nguyên số warm-up iterations, measurement iterations, forks, heap và collector. JMH profiler `gc` có thể cung cấp các số liệu như:
+Keep warm-up iterations, measurement iterations, forks, heap, and collector identical. JMH's `gc` profiler reports metrics such as:
 
-- `gc.alloc.rate`: tốc độ cấp phát theo byte/giây.
-- `gc.alloc.rate.norm`: số byte cấp phát trung bình trên mỗi operation.
-- `gc.count`: số lần GC trong phép đo.
-- `gc.time`: tổng thời gian GC được ghi nhận.
+- `gc.alloc.rate`: allocation rate in bytes/second.
+- `gc.alloc.rate.norm`: average bytes allocated per operation.
+- `gc.count`: GC count during measurement.
+- `gc.time`: total recorded GC time.
 
-`gc.alloc.rate.norm` hữu ích để xem object graph tương tự có tốn ít byte hơn không. Số object được tạo mỗi operation không tự giảm; thay đổi chủ yếu nằm ở số byte chiếm dụng trên mỗi object và tác động gián tiếp lên locality/GC.
+`gc.alloc.rate.norm` is useful for seeing whether an identical object graph consumes fewer bytes. The number of objects allocated per operation does not drop on its own; the change comes primarily from bytes occupied per object and indirect effects on locality and GC.
 
-### 8.3. Tránh kết luận từ microbenchmark duy nhất
+### 8.3. Avoid Concluding from a Single Microbenchmark
 
-Một class `Node` không đại diện cho mọi object trong ứng dụng. Tạo thêm benchmark cho:
+One `Node` class does not represent all objects in an application. Add benchmarks for:
 
-- Object không có field hoặc chỉ có primitive field.
-- Object chứa reference tới object khác.
-- Graph có nhiều node nhỏ.
-- Array object và array chứa primitive.
-- Collection có nhiều entry.
-- Workload có `synchronized` hoặc gọi `System.identityHashCode` nếu ứng dụng thực sự sử dụng các thao tác đó.
+- Objects with no fields or only primitive fields.
+- Objects holding references to other objects.
+- Graphs with many small nodes.
+- Object arrays and primitive arrays.
+- Collections with many entries.
+- Workloads calling `synchronized` or `System.identityHashCode` if the real app uses them.
 
-Microbenchmark giúp giải thích cơ chế, nhưng quyết định rollout cần dựa trên benchmark ứng dụng hoặc replay traffic gần production.
+Microbenchmarks explain mechanics, whereas rollout decisions should rest on application benchmarks or production-like traffic replays.
 
-## 9. Đo GC và allocation trong ứng dụng thực
+## 9. Measuring GC and Allocation in Real Applications
 
-Để kiểm tra tác động khi chạy ứng dụng, dùng cùng một workload trong hai tiến trình JVM riêng.
+To test application impact, run the identical workload in two separate JVM processes.
 
-### 9.1. Baseline: header thông thường
+### 9.1. Baseline: Standard Header
 
 ```bash
 java -Xms4g -Xmx4g \
@@ -357,7 +357,7 @@ java -Xms4g -Xmx4g \
      -jar app.jar
 ```
 
-### 9.2. Treatment: compact headers
+### 9.2. Treatment: Compact Headers
 
 ```bash
 java -Xms4g -Xmx4g \
@@ -368,301 +368,301 @@ java -Xms4g -Xmx4g \
      -jar app.jar
 ```
 
-Hai lần chạy cần nhận cùng dữ liệu đầu vào và cùng số request/job. Nếu ứng dụng là server, dùng load generator có tốc độ, concurrency và thời gian warm-up cố định; không so một lần chạy tải thấp với một lần chạy tải cao.
+Both runs must receive identical input data and the same number of requests/jobs. For servers, use a load generator with fixed rate, concurrency, and warm-up duration; never compare a low-load run against a high-load run.
 
-### 9.3. Phân tích GC log
+### 9.3. Analyzing GC Logs
 
-GC log giúp xem:
+GC logs reveal:
 
-- Số lần young/mixed/full GC.
-- Dung lượng heap trước và sau GC.
-- Pause duration và tổng thời gian GC.
-- Heap occupancy theo thời gian.
-- Có xảy ra allocation stall hoặc GC overhead bất thường không.
+- Counts of young/mixed/full GCs.
+- Heap size before and after GC.
+- Pause durations and total GC time.
+- Heap occupancy over time.
+- Any abnormal allocation stalls or GC overhead.
 
-Đọc hai file bằng cùng công cụ phân tích hoặc cùng quy tắc lọc. Nếu số GC giảm, cần kiểm tra workload có cùng lượng công việc và cùng thời gian chạy hay không; số lần GC ít hơn không tự chứng minh latency tốt hơn.
+Inspect both files using the same analysis tool or filtering rules. If GC count drops, verify both runs completed the same amount of work over the same duration; fewer GC cycles alone do not prove better latency.
 
-## 10. Dùng JFR quan sát allocation và GC
+## 10. Using JFR to Observe Allocation and GC
 
-JFR có thể thu thập allocation sample, heap summary và GC events. Recording profile giúp quan sát các điểm cấp phát và sự kiện GC, nhưng allocation sample là dữ liệu lấy mẫu, không phải bộ đếm chính xác mọi object.
+JFR can collect allocation samples, heap summaries, and GC events. Profile recordings help observe allocation sites and GC events, though allocation samples are sampled data rather than an exact counter of every object.
 
-Xem tổng quan recording:
+View recording summaries:
 
 ```bash
 jfr summary baseline.jfr
 jfr summary compact.jfr
 ```
 
-Xem allocation samples:
+View allocation samples:
 
 ```bash
 jfr view allocation-by-site baseline.jfr
 jfr view allocation-by-site compact.jfr
 ```
 
-Nếu JDK build không có view tương ứng, kiểm tra lệnh hỗ trợ:
+If your JDK build lacks that view, check supported commands:
 
 ```bash
 jfr view --help
 ```
 
-Hoặc in các event cần phân tích:
+Or print specific events for analysis:
 
 ```bash
 jfr print --events jdk.ObjectAllocationSample baseline.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary baseline.jfr
 ```
 
-So sánh allocation sites, tỷ lệ sample, GC events và heap summary. Không dùng riêng số `ObjectAllocationSample` để tính tổng byte cấp phát tuyệt đối; kết hợp JMH `gc.alloc.rate.norm`, GC log hoặc công cụ đo allocation phù hợp.
+Compare allocation sites, sample proportions, GC events, and heap summaries. Never use `ObjectAllocationSample` counts alone to compute absolute total bytes allocated; pair with JMH `gc.alloc.rate.norm`, GC logs, or dedicated allocation metrics.
 
-## 11. Đo hiệu năng ứng dụng
+## 11. Measuring Application Performance
 
-Mục tiêu không chỉ là giảm heap. Cần xác minh thay đổi có cải thiện hành vi mà người dùng và hệ thống quan tâm không.
+The goal is not solely shrinking the heap. Verify whether the change improves behavior that users and systems care about.
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to Measure | Meaning |
 |---|---|---|
-| Throughput | Request/operation mỗi giây | Khả năng xử lý công việc |
-| Latency p50 | Phân vị trung vị | Trải nghiệm điển hình |
-| Latency p95/p99 | Tail latency | Các request chậm ở phần đuôi |
-| CPU time / CPU utilization | Process/container metrics | Chi phí tính toán |
-| Allocation bytes/op | JMH `gc.alloc.rate.norm` | Byte cấp phát cho mỗi operation |
-| Allocation rate | JFR/JMH/GC metrics | Áp lực cấp phát theo thời gian |
-| GC count/time | GC log/JFR | Tần suất và chi phí thu gom |
-| Live set sau GC | Heap metrics/heap analysis | Dữ liệu còn sống |
-| RSS/container memory | OS/container metrics | Bộ nhớ thực tế của process |
+| Throughput | Requests/operations per second | Work processing capacity |
+| p50 latency | Median percentile | Typical user experience |
+| p95/p99 latency | Tail latency | Slowest tail requests |
+| CPU time / CPU utilization | Process/container metrics | Computational cost |
+| Allocation bytes/op | JMH `gc.alloc.rate.norm` | Bytes allocated per operation |
+| Allocation rate | JFR/JMH/GC metrics | Allocation pressure over time |
+| GC count/time | GC logs/JFR | Collection frequency and cost |
+| Post-GC live set | Heap metrics/heap analysis | Live retained data |
+| RSS / container memory | OS/container metrics | Actual process memory footprint |
 
-### 11.1. Vì sao throughput có thể tăng?
+### 11.1. Why Can Throughput Increase?
 
-Khi nhiều object nhỏ chiếm ít byte hơn:
+When many small objects occupy fewer bytes:
 
-- Nhiều object có thể nằm trong cùng vùng cache line hơn.
-- GC có ít byte heap cần scan/copy hơn trong các tình huống phù hợp.
-- Cùng heap limit có thể chứa được live set lớn hơn.
-- Ít áp lực cấp phát theo byte có thể làm giảm tần suất một số GC.
+- More objects can fit within the same cache line.
+- GC has fewer heap bytes to scan/copy in suitable scenarios.
+- The same heap limit can hold a larger live set.
+- Lower byte allocation pressure can reduce frequency of some GCs.
 
-Các lợi ích này phụ thuộc cấu trúc dữ liệu, collector, CPU, object alignment và workload. Không bảo đảm mọi ứng dụng đều tăng throughput.
+These gains depend on data structures, collector, CPU, object alignment, and workload. Throughput increases are not guaranteed for every application.
 
-### 11.2. Vì sao một số workload có thể không cải thiện?
+### 11.2. Why Might Some Workloads Not Improve?
 
-- Ứng dụng chủ yếu xử lý primitive arrays hoặc off-heap buffer.
-- Thời gian chủ yếu nằm ở network, database hoặc external service.
-- Object ít và phần payload lớn.
-- Chi phí locking, identity hash hoặc các đường code nhạy layout làm kết quả khác dự đoán.
-- Workload không tạo áp lực heap/GC đáng kể.
+- The application primarily processes primitive arrays or off-heap buffers.
+- Time is dominated by network, database, or external services.
+- Few objects exist and payloads are large.
+- Locking, identity hash, or layout-sensitive paths skew results.
+- The workload does not create meaningful heap/GC pressure.
 
-Nếu heap giảm nhưng p99 không đổi, có thể ứng dụng bị giới hạn bởi I/O hoặc một thành phần khác. Nếu heap giảm nhưng CPU tăng, hãy phân tích profile và lock-heavy paths trước khi rollout.
+If heap shrinks yet p99 stays flat, the application may be bottlenecked by I/O or another component. If heap shrinks yet CPU rises, analyze profiles and lock-heavy paths before rolling out.
 
-## 12. Diễn giải kết quả: allocation, GC và heap có liên hệ thế nào?
+## 12. Interpreting Results: How Are Allocation, GC, and Heap Related?
 
-Compact headers không làm chương trình tạo ít object hơn. Nó giảm phần metadata của từng object; do đó số byte được cấp phát có thể giảm trong workload object-dense.
+Compact headers do not make a program allocate fewer objects. They reduce per-object metadata; therefore, allocated bytes can decrease in object-dense workloads.
 
-Ví dụ cùng một operation tạo 1.000 object:
+Example for an operation creating 1,000 objects:
 
-| Đại lượng | Baseline | Compact headers |
+| Quantity | Baseline | Compact Headers |
 |---|---:|---:|
-| Số object logic được tạo | 1.000 | 1.000 |
-| Payload và field | Theo class | Không đổi |
-| Header raw mỗi object | Lớn hơn | Nhỏ hơn |
-| Tổng byte cấp phát | Phụ thuộc layout/alignment | Có thể thấp hơn |
-| Số GC | Phụ thuộc heap pressure | Có thể giảm |
-| Thời gian GC | Phụ thuộc collector/workload | Có thể giảm |
-| Throughput | Kết quả baseline | Phải đo |
+| Logical objects created | 1,000 | 1,000 |
+| Payload and fields | Per class | Unchanged |
+| Raw header per object | Larger | Smaller |
+| Total bytes allocated | Depends on layout/alignment | Potentially lower |
+| GC count | Depends on heap pressure | Potentially lower |
+| GC time | Depends on collector/workload | Potentially lower |
+| Throughput | Baseline result | Must be measured |
 
-Đừng nhầm **object allocation count** với **allocation bytes**. Nếu số lượng object mỗi request giữ nguyên nhưng `gc.alloc.rate.norm` giảm, điều đó phù hợp với kỳ vọng của compact headers.
+Do not confuse **object allocation count** with **allocation bytes**. If objects per request remain unchanged while `gc.alloc.rate.norm` drops, that matches expectations for compact headers.
 
-### 12.1. Heap committed không nhất thiết giảm ngay
+### 12.1. Committed Heap Does Not Necessarily Drop Immediately
 
-Nếu cả hai JVM đều chạy với `-Xms4g -Xmx4g`, JVM có thể commit cùng dung lượng heap ngay từ đầu. Tính năng làm giảm dung lượng object đang dùng, không yêu cầu JVM tự trả ngay phần heap đã commit về hệ điều hành.
+If both JVMs run with `-Xms4g -Xmx4g`, the JVM may commit the exact same heap capacity upfront. The feature reduces the space occupied by live objects rather than forcing the JVM to immediately return committed heap to the OS.
 
-Vì vậy, khi đánh giá cần tách:
+Therefore, when evaluating, separate:
 
-- Heap used và live set.
-- Heap committed và heap max.
-- RSS của process/container.
-- Native memory và metaspace.
+- Heap used and live set.
+- Heap committed and heap max.
+- Process/container RSS.
+- Native memory and metaspace.
 
-### 12.2. GC count không phải chỉ số duy nhất
+### 12.2. GC Count Is Not the Only Metric
 
-GC count có thể giảm khi cùng một heap chứa được nhiều object hơn hoặc allocation bytes thấp hơn. Tuy nhiên, pause time, concurrent CPU, promotion rate và p99 latency vẫn cần theo dõi. Một collector có thể đổi tần suất hoặc cấu trúc pause khi heap occupancy thay đổi.
+GC count can fall when the same heap accommodates more objects or allocation bytes drop. However, pause times, concurrent CPU, promotion rates, and p99 latency still require monitoring. A collector may change collection frequency or pause structure as heap occupancy shifts.
 
-## 13. Benchmark workload thật và replay traffic
+## 13. Real-Workload Benchmarks and Traffic Replay
 
-Một bài benchmark tốt nên có ít nhất hai lớp:
+A sound benchmark setup should include at least two layers:
 
-**Microbenchmark:** dùng JMH để cô lập object allocation và đo byte/op.
+**Microbenchmark:** use JMH to isolate object allocation and measure bytes/op.
 
-**Macrobenchmark:** chạy toàn ứng dụng hoặc replay traffic để đo heap, GC, CPU, throughput và latency end-to-end.
+**Macrobenchmark:** run the full application or replay traffic to measure heap, GC, CPU, throughput, and end-to-end latency.
 
-### 13.1. Chuẩn hóa workload
+### 13.1. Standardizing the Workload
 
-- Dùng cùng dataset, kích thước payload và phân bố request.
-- Dùng cùng concurrency và thời gian chạy.
-- Đưa ứng dụng qua warm-up trước khi lấy số liệu.
-- Chạy nhiều lần, ghi median và percentile thay vì chỉ lấy một lần chạy.
-- Đổi thứ tự baseline/treatment giữa các lượt.
-- Tách thời gian khởi động khỏi thời gian đo steady-state.
-- Ghi lại CPU quota, RAM limit, GC và JDK build.
+- Use the same dataset, payload sizes, and request distribution.
+- Use the same concurrency and run duration.
+- Warm up the application before recording metrics.
+- Run multiple times; report median and percentiles instead of a single run.
+- Alternate baseline/treatment order across runs.
+- Separate startup phase from steady-state measurement window.
+- Record CPU quota, RAM limit, GC, and JDK build.
 
-### 13.2. Test cả đường nóng và đường hiếm
+### 13.2. Test Both Hot Paths and Rare Paths
 
-Nếu chỉ chạy happy path, bạn có thể bỏ sót:
+Testing only happy paths can miss:
 
-- Đường xử lý lỗi tạo nhiều exception/stack object.
-- Batch lớn tạo graph object phức tạp.
-- Cache eviction hoặc refresh.
-- Lock contention ở cache dùng chung.
-- Các thao tác gọi identity hash.
-- Các job chạy định kỳ tạo lượng object khác request thường.
+- Error-handling paths creating many exception/stack objects.
+- Large batches building complex object graphs.
+- Cache evictions or refreshes.
+- Lock contention on shared caches.
+- Operations invoking identity hash codes.
+- Scheduled jobs creating object profiles different from normal requests.
 
-Tập workload phải phản ánh tỷ trọng thực tế và các đường có chi phí bộ nhớ đáng kể.
+The workload suite must reflect realistic weights and memory-intensive paths.
 
-### 13.3. Kết quả tham khảo không phải mục tiêu bắt buộc
+### 13.3. Reference Results Are Not Mandatory Targets
 
-JEP 519 công bố các kết quả benchmark trong những cấu hình cụ thể: một cấu hình SPECjbb2015 giảm khoảng 22% heap usage và 8% CPU time; cấu hình khác giảm khoảng 15% số lần GC với G1 và Parallel; benchmark JSON parser song song cao chạy nhanh hơn khoảng 10%. Những con số này chỉ mô tả các workload được đo, không phải cam kết cho ứng dụng của bạn.
+JEP 519 published benchmark results for specific configurations: one SPECjbb2015 configuration saw roughly 22% less heap usage and 8% less CPU time; another saw roughly 15% fewer GCs with G1 and Parallel; a highly parallel JSON parser benchmark ran roughly 10% faster. These figures describe only those measured workloads, not guarantees for your application.
 
-## 14. Giới hạn và điều kiện tương thích
+## 14. Limits and Compatibility Conditions
 
-Oracle Java SE 25 GC tuning guide ghi nhận một số điều kiện cần lưu ý:
+The Oracle Java SE 25 GC Tuning Guide documents several conditions to note:
 
-- Compact headers giảm header xuống 64 bit.
-- Khi bật, số lượng class khác nhau đã load bị giới hạn ở khoảng **4 triệu**.
-- Compressed class pointers là điều kiện của layout compact; không tắt chúng khi dùng tính năng này.
-- Đây là layout riêng của HotSpot; các JVM khác có thể có cách bố trí object khác.
+- Compact headers shrink headers to 64 bits.
+- When enabled, distinct loaded classes are limited to roughly **4 million**.
+- Compressed class pointers are a prerequisite for the compact layout; do not disable them when using this feature.
+- This is a HotSpot-specific layout; other JVMs may lay out objects differently.
 
-Nếu ứng dụng tạo class động với số lượng rất lớn, chẳng hạn framework sinh proxy/class liên tục, hãy kiểm tra class count và khả năng chạm giới hạn trước khi bật.
+If an application creates dynamic classes at massive scale—such as frameworks continuously generating proxies/classes—check class counts and proximity to the limit before enabling.
 
-### 14.1. Kiểm tra class loading
+### 14.1. Checking Class Loading
 
-Dùng công cụ theo dõi class loading và histogram trong môi trường staging. Có thể xem class metadata và số class đang load qua JMX/management tooling hoặc công cụ vận hành hiện có. Đặc biệt chú ý hệ thống plugin, code generation và classloader sống lâu.
+Use class-loading monitoring and histograms in staging. Class metadata and loaded class counts can be inspected via JMX/management tooling or existing observability tools. Pay special attention to plugin systems, code generation, and long-lived classloaders.
 
-### 14.2. Tương tác với công cụ thấp tầng
+### 14.2. Interaction with Low-Level Tools
 
-Các thư viện, agent hoặc profiler đọc trực tiếp object header bằng `Unsafe`, JVMTI hoặc cơ chế nội bộ có thể giả định layout cũ. Đây không phải API Java được bảo đảm ổn định. Kiểm tra phiên bản agent, profiler, APM và native integration trước khi bật cho toàn bộ fleet.
+Libraries, agents, or profilers reading object headers directly via `Unsafe`, JVMTI, or internal mechanisms may assume the old layout. These are not guaranteed stable Java APIs. Verify agent, profiler, APM, and native integration versions before rolling out across a fleet.
 
-Không viết ứng dụng phụ thuộc vào byte offset của mark word hoặc class pointer. Dùng API Java được hỗ trợ cho synchronization, identity hash và reflection.
+Do not write application code that depends on byte offsets of the mark word or class pointer. Use supported Java APIs for synchronization, identity hashing, and reflection.
 
-### 14.3. Kiểm tra cấu hình khóa và runtime
+### 14.3. Checking Lock and Runtime Configurations
 
-Compact headers thay đổi cách HotSpot lưu metadata khóa trong object header. Với ứng dụng nhạy với synchronization hoặc identity hash, benchmark các đường đó bằng đúng JDK build và workload. Không suy luận từ một benchmark chỉ cấp phát object rằng mọi đường locking đều có cùng kết quả.
+Compact headers change how HotSpot stores lock metadata in object headers. For applications sensitive to synchronization or identity hashing, benchmark those exact paths using the target JDK build and workload. Never deduce from an allocation-only benchmark that locking paths behave identically.
 
-Nếu runtime không thể dùng layout compact do điều kiện tương thích, hãy đọc startup log và trạng thái flag để biết JVM có thực sự bật tính năng hay đã tắt theo ergonomics.
+If the runtime cannot use the compact layout due to compatibility conditions, check startup logs and flag status to see whether the JVM actually enabled the feature or disabled it ergonomically.
 
-## 15. CDS và custom runtime image
+## 15. CDS and Custom Runtime Images
 
-JDK 25 cung cấp các CDS archive phù hợp với cấu hình Compact Object Headers để hỗ trợ startup. Nếu tạo custom runtime bằng `jlink`, cần tạo CDS archive tương ứng sau khi tạo image.
+JDK 25 ships CDS archives suited to Compact Object Headers configurations to preserve startup speed. If building a custom runtime with `jlink`, generate the matching CDS archive after building the image.
 
-Ví dụ:
+Example:
 
 ```bash
 <image>/bin/java -XX:+UseCompactObjectHeaders -Xshare:dump
 ```
 
-Lệnh này tạo archive `classes_coh.jsa` cho image với compact headers. Nếu tự đóng gói custom runtime, đưa bước tạo archive vào pipeline build và xác minh đúng image/flag khi chạy. Không lấy CDS archive từ cấu hình khác rồi giả định chúng luôn tương thích.
+This creates `classes_coh.jsa` for the image with compact headers. If packaging custom runtimes, include archive generation in the build pipeline and verify the exact image/flags at runtime. Never reuse a CDS archive from a different configuration assuming universal compatibility.
 
-Với benchmark heap/GC, giữ CDS setting nhất quán giữa baseline và treatment. Nếu thay đổi CDS cùng lúc với object header, kết quả startup có thể bị nhiễu bởi hai biến.
+For heap/GC benchmarks, keep CDS settings identical between baseline and treatment. Changing CDS alongside object headers mixes two variables into startup measurements.
 
-## 16. Các lỗi thường gặp khi đo
+## 16. Common Measurement Mistakes
 
-| Sai lầm | Vì sao kết quả sai | Cách khắc phục |
+| Mistake | Why Results Are Skewed | Fix |
 |---|---|---|
-| So sánh hai lần chạy với `-Xmx` khác nhau | Heap capacity làm thay đổi GC và live set | Giữ cùng `-Xms`/`-Xmx` |
-| Chỉ xem RSS | RSS gồm heap, native, metaspace, stacks và code cache | Đo thêm heap used/live set và native memory |
-| Chỉ xem số GC | GC count không cho biết pause/CPU/latency | So GC count, GC time, pause và p99 |
-| Chỉ chạy một lần | JIT, OS cache và tải máy gây nhiễu | Nhiều forks/lượt chạy và xen kẽ A/B |
-| Dùng workload không đại diện | Không phản ánh object distribution production | Replay traffic hoặc dùng dataset thực tế đã ẩn dữ liệu |
-| Đo khi JFR bật ở một phía | Instrumentation làm thay đổi chi phí | Cùng recording settings hoặc tách lượt benchmark không JFR |
-| Dùng histogram trong lúc tải cao | Lệnh có thể gây pause/GC và làm lệch số đo | Chạy ở staging hoặc cửa sổ đo có kiểm soát |
-| Coi JFR allocation sample là số đếm tuyệt đối | Allocation sample là lấy mẫu | Dùng JMH allocation profiler/metrics phù hợp để đo bytes/op |
-| Cho rằng object count giảm | Header gọn không loại bỏ object | Phân biệt object count và allocation bytes |
-| Dùng kết quả SPECjbb làm SLA | Benchmark khác workload và phần cứng | Tự đo ứng dụng của mình |
-| Bật flag mà không kiểm tra runtime thực | Service có thể chạy bằng JDK khác | Kiểm tra `java --version`, command line và VM flags |
-| Thêm cờ experimental unlock trên Java 25 | Không còn cần thiết cho product option | Chỉ dùng `-XX:+UseCompactObjectHeaders` |
+| Comparing two runs with different `-Xmx` | Heap capacity alters GC and live set | Keep `-Xms`/`-Xmx` identical |
+| Looking only at RSS | RSS includes heap, native, metaspace, stacks, and code cache | Also measure heap used/live set and native memory |
+| Looking only at GC count | GC count omits pause duration/CPU/latency | Compare GC count, GC time, pauses, and p99 |
+| Running only once | JIT, OS caches, and machine load add noise | Multiple forks/runs and alternating A/B order |
+| Using non-representative workload | Fails to match production object distribution | Replay traffic or use anonymized realistic datasets |
+| Enabling JFR on only one side | Instrumentation changes overhead | Use identical recording settings or separate non-JFR benchmark runs |
+| Taking histograms under peak load | Command can cause pauses/GC and skew measurements | Run in staging or controlled measurement windows |
+| Treating JFR allocation samples as exact counts | Allocation samples are sampled | Use JMH allocation profiler/appropriate metrics for bytes/op |
+| Assuming object count drops | Compact headers do not eliminate objects | Distinguish object count from allocation bytes |
+| Treating SPECjbb numbers as an SLA | Different workload and hardware | Measure your own application |
+| Setting flag without checking actual runtime | Service may run a different JDK | Check `java --version`, command line, and VM flags |
+| Adding experimental unlock flag on Java 25 | Unnecessary for a product option | Use only `-XX:+UseCompactObjectHeaders` |
 
-## 17. Ma trận nghiệm thu
+## 17. Acceptance Matrix
 
-| Mã | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| COH-01 | Xác nhận JDK runtime là Java 25 | Đúng JDK vendor/build được chọn |
-| COH-02 | Kiểm tra trạng thái flag mặc định trên JDK 25 | `UseCompactObjectHeaders` mặc định tắt |
-| COH-03 | Khởi chạy với `-XX:+UseCompactObjectHeaders` | JVM bật layout gọn |
-| COH-04 | Khởi chạy với `-XX:-UseCompactObjectHeaders` | JVM dùng layout thông thường |
-| COH-05 | Xác nhận không cần experimental unlock | Product flag hoạt động trực tiếp trên JDK 25 |
-| COH-06 | So header layout bằng JOL tương thích | Header compact nhỏ hơn theo layout HotSpot |
-| COH-07 | So histogram cùng workload | Số instance theo class tương đương |
-| COH-08 | Chạy JMH với `-prof gc` | Có allocation bytes/op và GC metrics |
-| COH-09 | Chạy cùng workload A/B | Chỉ khác flag Compact Object Headers |
-| COH-10 | So heap live set sau cùng giai đoạn | Có số liệu live set có thể so sánh |
-| COH-11 | So allocation rate | Phân biệt bytes/s với object count/s |
-| COH-12 | So GC count và GC time | Có dữ liệu tần suất và chi phí GC |
-| COH-13 | So p50/p95/p99 và throughput | Xác định tác động ở cấp ứng dụng |
-| COH-14 | Kiểm tra lock/identity hash path | Không có regression không giải thích được |
-| COH-15 | Kiểm tra class count | Không tiến gần giới hạn 4 triệu class |
-| COH-16 | Kiểm tra agent/profiler/native library | Tất cả thành phần quan sát tương thích |
-| COH-17 | Kiểm tra custom `jlink` image nếu có | CDS archive đúng cấu hình được tạo |
-| COH-18 | Chạy lại nhiều lần và đổi thứ tự A/B | Kết quả ổn định, không phụ thuộc thứ tự |
-| COH-19 | Kiểm tra JDK 27 nếu migration | Hiểu mặc định đã bật và ép flag khi benchmark |
-| COH-20 | Tổng hợp báo cáo rollout | Có lợi ích, rủi ro, phạm vi và rollback rõ |
+| COH-01 | Verify Java runtime is Java 25 | Exact JDK vendor/build selected |
+| COH-02 | Check default flag state on JDK 25 | `UseCompactObjectHeaders` is disabled by default |
+| COH-03 | Launch with `-XX:+UseCompactObjectHeaders` | JVM enables compact layout |
+| COH-04 | Launch with `-XX:-UseCompactObjectHeaders` | JVM uses standard layout |
+| COH-05 | Confirm experimental unlock not needed | Product flag works directly on JDK 25 |
+| COH-06 | Compare header layout using compatible JOL | Compact header is smaller per HotSpot layout |
+| COH-07 | Compare histogram under same workload | Instance counts per class are comparable |
+| COH-08 | Run JMH with `-prof gc` | Collects allocation bytes/op and GC metrics |
+| COH-09 | Run identical workload A/B | Differs only in Compact Object Headers flag |
+| COH-10 | Compare heap live set after same phase | Comparable live set measurements obtained |
+| COH-11 | Compare allocation rate | Distinguishes bytes/s from object count/s |
+| COH-12 | Compare GC count and GC time | Data on GC frequency and cost collected |
+| COH-13 | Compare p50/p95/p99 and throughput | Application-level impact determined |
+| COH-14 | Test lock/identity hash paths | No unexplained regressions |
+| COH-15 | Check class count | Safely below the 4-million-class limit |
+| COH-16 | Test agents/profilers/native libraries | All observability components compatible |
+| COH-17 | Check custom `jlink` image if used | Properly configured CDS archive generated |
+| COH-18 | Repeat multiple times and alternate A/B order | Results stable and independent of run order |
+| COH-19 | Verify JDK 27 if migrating | Understand default-on behavior and set explicit flags during benchmarks |
+| COH-20 | Compile rollout report | Clear benefits, risks, scope, and rollback plan |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercises
 
-### Bài A — Kiểm tra layout của một class nhỏ
+### Exercise A — Inspect a Small Class's Layout
 
-Tạo class `Node` có một primitive field và một reference field. Dùng JOL tương thích với JDK 25 để in layout khi flag tắt và bật. Ghi lại header, field offset, object size và alignment. Giải thích vì sao raw header saving không phải lúc nào cũng bằng mức giảm object size đã làm tròn.
+Create a `Node` class with one primitive field and one reference field. Use a JDK 25–compatible JOL version to print layouts with the flag off and on. Record header, field offsets, object size, and alignment. Explain why raw header savings do not always equal the rounded object size reduction.
 
-### Bài B — Đo allocation bytes/op
+### Exercise B — Measure Allocation Bytes/Op
 
-Dùng JMH tạo graph gồm nhiều node nhỏ. Chạy baseline và treatment với cùng heap, collector, warm-up, measurement và số fork. Ghi `gc.alloc.rate.norm`, `gc.alloc.rate`, throughput và GC count/time. Giải thích vì sao số node mỗi operation có thể không đổi nhưng bytes/op giảm.
+Use JMH to create a graph of many small nodes. Run baseline and treatment with identical heap, collector, warm-up, measurement, and fork counts. Record `gc.alloc.rate.norm`, `gc.alloc.rate`, throughput, and GC count/time. Explain why node count per operation stays constant while bytes/op drops.
 
-### Bài C — Đo service thực tế
+### Exercise C — Measure a Real Service
 
-Chạy cùng phiên bản ứng dụng với hai cờ `-XX:-UseCompactObjectHeaders` và `-XX:+UseCompactObjectHeaders`. Replay cùng traffic trong staging. Ghi heap live set, allocation rate, GC pause, CPU, RSS, throughput và p95/p99. Lặp lại ít nhất ba lần theo thứ tự xen kẽ.
+Run the same application version with `-XX:-UseCompactObjectHeaders` and `-XX:+UseCompactObjectHeaders`. Replay identical traffic in staging. Record heap live set, allocation rate, GC pauses, CPU, RSS, throughput, and p95/p99. Repeat at least three times in alternating order.
 
-### Bài D — Phân tích workload ít hưởng lợi
+### Exercise D — Analyze a Low-Benefit Workload
 
-Tạo workload xử lý payload lớn trong `byte[]` hoặc direct buffer. So sánh với workload có nhiều node/DTO nhỏ. Giải thích vì sao tỷ trọng header trong tổng footprint khác nhau.
+Create a workload processing large payloads in `byte[]` or direct buffers. Compare it against a workload with many small nodes/DTOs. Explain why header share of total footprint differs.
 
-### Bài E — Kiểm tra giới hạn tương thích
+### Exercise E — Check Compatibility Limits
 
-Chạy test với các agent/profiler và framework đang dùng. Xác nhận không có thành phần nào phụ thuộc layout nội bộ. Kiểm tra class count nếu ứng dụng dùng proxy hoặc code generation động.
+Run tests with your active agents/profilers and frameworks. Confirm no component depends on internal layout. Check class count if the application uses proxies or dynamic code generation.
 
-### Bài F — Viết quyết định rollout
+### Exercise F — Write a Rollout Decision
 
-Từ dữ liệu đo, đề xuất bật hay giữ tắt trên JDK 25. Báo cáo phải có:
+From measured data, recommend enabling or keeping disabled on JDK 25. The report must include:
 
-- Mức thay đổi live set và allocation bytes/op.
-- Mức thay đổi GC count, pause và CPU.
-- Throughput, p95/p99 và error rate.
-- Tác động tới RSS/container memory.
-- Các framework, agent và collector đã kiểm thử.
-- Phạm vi rollout, điều kiện theo dõi và cách rollback bằng cờ tắt.
+- Changes in live set and allocation bytes/op.
+- Changes in GC count, pauses, and CPU.
+- Throughput, p95/p99, and error rate.
+- Impact on RSS/container memory.
+- Tested frameworks, agents, and collectors.
+- Rollout scope, monitoring thresholds, and rollback via the disable flag.
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-1. Header của object HotSpot chứa những loại metadata nào?
-2. Compact Object Headers giảm header từ bao nhiêu bit xuống bao nhiêu bit?
-3. Vì sao mức tiết kiệm raw header không luôn bằng mức giảm object size thực tế?
-4. Compact Object Headers khác Compressed OOPs ở điểm nào?
-5. Vì sao workload có nhiều object nhỏ thường hưởng lợi hơn workload có vài array lớn?
-6. Vì sao số object tạo ra không tự giảm khi bật compact headers?
-7. JDK 25 bật tính năng bằng flag nào và trạng thái mặc định là gì?
-8. Vì sao benchmark cần đặt rõ cả flag bật và tắt?
-9. `gc.alloc.rate.norm` cho biết gì và khác allocation count ra sao?
-10. Vì sao RSS có thể không giảm dù heap live set giảm?
-11. Cần đo những chỉ số GC nào ngoài GC count?
-12. Vì sao JFR allocation sample không phải bộ đếm tuyệt đối?
-13. Vì sao JMH microbenchmark chưa đủ để quyết định rollout?
-14. Giới hạn số class đã load khi dùng compact headers là bao nhiêu?
-15. Vì sao cần kiểm tra profiler, agent và native library?
-16. JDK 27 thay đổi mặc định Compact Object Headers như thế nào?
-17. Vì sao cần kiểm tra lock-heavy path và identity hash?
-18. Khi nào custom `jlink` image cần tạo CDS archive riêng?
+1. What metadata types does HotSpot's object header store?
+2. From how many bits to how many bits do Compact Object Headers shrink the header?
+3. Why does raw header savings not always equal actual object size reduction?
+4. How do Compact Object Headers differ from Compressed OOPs?
+5. Why do workloads with many small objects typically benefit more than workloads with a few large arrays?
+6. Why does the number of allocated objects not drop automatically when compact headers are enabled?
+7. Which flag enables the feature in JDK 25, and what is its default state?
+8. Why should benchmarks explicitly specify both enable and disable flags?
+9. What does `gc.alloc.rate.norm` tell you, and how does it differ from allocation count?
+10. Why might RSS not shrink even when the heap live set shrinks?
+11. Which GC metrics besides GC count should be measured?
+12. Why are JFR allocation samples not an exact counter?
+13. Why is a JMH microbenchmark insufficient by itself for a rollout decision?
+14. What is the loaded class limit when using compact headers?
+15. Why must profilers, agents, and native libraries be verified?
+16. How does JDK 27 change the default for Compact Object Headers?
+17. Why should lock-heavy paths and identity hashing be tested?
+18. When does a custom `jlink` image need its own CDS archive?
 
-**Tiêu chí hoàn thành:** Bạn có thể bật/tắt Compact Object Headers trên Java 25, thiết kế phép đo A/B có thể lặp lại, giải thích được thay đổi về object layout, heap live set, allocation bytes và GC, đồng thời đưa ra quyết định dựa trên throughput, latency và tài nguyên của ứng dụng thật.
+**Completion Criteria:** you can enable/disable Compact Object Headers on Java 25, design reproducible A/B measurements, explain changes across object layout, heap live set, allocation bytes, and GC, and make decisions grounded in throughput, latency, and resource usage of real applications.
 
-## 20. Nguồn tham khảo chính thức
+## 20. Official References
 
 - [OpenJDK JEP 519 — Compact Object Headers](https://openjdk.org/jeps/519)
-- [OpenJDK JEP 450 — Compact Object Headers (Experimental, lịch sử JDK 24)](https://openjdk.org/jeps/450)
+- [OpenJDK JEP 450 — Compact Object Headers (Experimental, JDK 24 history)](https://openjdk.org/jeps/450)
 - [Oracle Java SE 25 — Garbage Collection Tuning Guide: Other Considerations / Compact Object Headers](https://docs.oracle.com/en/java/javase/25/gctuning/other-considerations.html)
 - [Oracle Java SE 25 — Consolidated Release Notes: UseCompactObjectHeaders Is a Product Option](https://www.oracle.com/java/technologies/javase/25all-relnotes.html)
 - [Inside.java — Performance Improvements in JDK 25](https://inside.java/2025/10/20/jdk-25-performance-improvements/)
@@ -671,4 +671,4 @@ Từ dữ liệu đo, đề xuất bật hay giữ tắt trên JDK 25. Báo cáo
 - [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/)
 - [JOL — Java Object Layout](https://openjdk.org/projects/code-tools/jol/)
 
-**Điểm cần nhớ:** Compact Object Headers giảm metadata trên mỗi object, không giảm số object hay payload của chúng. Muốn chứng minh lợi ích, hãy đo đồng thời object layout, live set, allocation bytes/op, GC và hiệu năng end-to-end. Trên Java 25 hãy bật bằng product flag và luôn so sánh với baseline có flag tắt rõ ràng; kết quả tốt cần được xác nhận trên workload và runtime thực tế.
+**Key Point:** Compact Object Headers shrink per-object metadata, not object counts or payloads. To prove value, measure object layout, live set, allocation bytes/op, GC, and end-to-end performance together. On Java 25, enable with the product flag and always compare against a baseline with the flag explicitly disabled; positive results must be confirmed on real workloads and runtimes.

@@ -1,48 +1,48 @@
-# Authenticator và quản lý danh tính theo nhu cầu với HTTP server gọn trong Java 17+
+# Authenticator and On-Demand Identity Management with Lightweight HTTP Server in Java 17+
 
-## 1. Vấn đề: endpoint nào cần xác thực, ai được làm gì?
+## 1. Problem: Which Endpoint Needs Authentication, and Who Can Do What?
 
-Một ứng dụng Java nhỏ có thể dùng `com.sun.net.httpserver.HttpServer` để phục vụ endpoint kiểm tra sức khỏe, chạy công cụ nội bộ, nhận callbacks hoặc cung cấp API cho một nhóm dịch vụ. Không phải mọi endpoint có cùng chính sách truy cập:
+A small Java application can use `com.sun.net.httpserver.HttpServer` to serve health-check endpoints, run internal tools, receive callbacks, or expose an API for a group of services. Not every endpoint has the same access policy:
 
-- `/public` có thể công khai: không yêu cầu đăng nhập.
-- `/me` cần biết người dùng đã xác thực: yêu cầu credentials hoặc token hợp lệ.
-- `/admin` chỉ dành cho một nhóm người dùng có vai trò quản trị.
-- `/token` có thể yêu cầu Bearer token thay vì HTTP Basic.
-- Một tài khoản có thể bị khóa, bị thu hồi vai trò hoặc bị thu hồi token **sau khi server đã chạy**.
+- `/public` may be public: requires no login.
+- `/me` needs to know the authenticated user: requires valid credentials or a token.
+- `/admin` is restricted to users with an administrator role.
+- `/token` may require a Bearer token instead of HTTP Basic.
+- An account may be disabled, have a role revoked, or have its token revoked **after the server has already started**.
 
-Java SE cung cấp API **`Authenticator`** và **`BasicAuthenticator`** trong module **`jdk.httpserver`**, package **`com.sun.net.httpserver`**. Đây là API công khai và vẫn được hỗ trợ trong JDK 17+ và Java SE 25, mặc dù tên package bắt đầu bằng `com.sun`. Nó **không phải** `java.net.Authenticator` dùng cho các kết nối HTTP **phía client**. Hai loại Authenticator có trách nhiệm khác nhau và không thay thế nhau.
+Java SE provides the **`Authenticator`** and **`BasicAuthenticator`** APIs in the **`jdk.httpserver` module**, package **`com.sun.net.httpserver`**. This is a public API still supported in JDK 17+ and Java SE 25, even though the package name starts with `com.sun`. It is **not** `java.net.Authenticator` used for **client-side** HTTP connections. The two `Authenticator` classes have different responsibilities and are not interchangeable.
 
-**Chủ đề chính** của bài là **“Authenticator và quản lý danh tính theo nhu cầu”**: gắn bộ xác thực theo `HttpContext`, tạo `HttpPrincipal` đáng tin sau xác thực, giữ thông tin người dùng/vai trò ở một nguồn riêng, và áp dụng chính sách theo từng request.
+The **main topic** of this lesson is **"Authenticator and On-Demand Identity Management"**: attaching an authenticator per `HttpContext`, producing a trusted `HttpPrincipal` after authentication, keeping user/role data in a separate store, and enforcing policies per request.
 
-Ba khái niệm cần tách rời:
+Three concepts to keep separate:
 
-1. **Authentication (xác thực):** thông tin đăng nhập/token có thuộc về một danh tính đã biết và đang hoạt động không?
-2. **Identity (danh tính):** principal ổn định đại diện tài khoản nào? Tài khoản có bị vô hiệu hóa, xoay khóa, đổi tenant hay không?
-3. **Authorization (phân quyền):** principal ấy được phép thực hiện hành động cụ thể trên tài nguyên này không?
+1. **Authentication:** do the credentials/token belong to a known and active identity?
+2. **Identity:** which stable principal represents the account? Has the account been disabled, had keys rotated, or changed tenants?
+3. **Authorization:** is that principal allowed to perform this specific action on this resource?
 
-Một server trả `200` chỉ vì username/password đúng là **chưa đủ** nếu endpoint yêu cầu role `admin`. Trái lại, tự đọc header `X-User: admin` từ client rồi tin rằng đó là danh tính đã xác thực là một lỗi nghiêm trọng: HTTP request header thông thường do client kiểm soát.
+A server returning `200` just because username/password matched is **not enough** if the endpoint requires the `admin` role. Conversely, reading a client-sent `X-User: admin` header and trusting it as an authenticated identity is a severe flaw: ordinary HTTP request headers are controlled by the client.
 
-## 2. Vị trí API trong Java hiện đại
+## 2. API Placement in Modern Java
 
-| API | Thuộc module | Vai trò |
+| API | Module | Role |
 | --- | --- | --- |
-| `HttpServer` | `jdk.httpserver` | Khởi tạo, bind địa chỉ/port, lắng nghe HTTP |
-| `HttpsServer` / `HttpsConfigurator` | `jdk.httpserver` | Phục vụ HTTPS nếu cấu hình TLS/SSLContext phù hợp |
-| `HttpContext` | `jdk.httpserver` | Mapping đường dẫn tới handler, filters và authenticator |
-| `HttpHandler` | `jdk.httpserver` | Xử lý request đã được context định tuyến |
+| `HttpServer` | `jdk.httpserver` | Create, bind address/port, listen for HTTP |
+| `HttpsServer` / `HttpsConfigurator` | `jdk.httpserver` | Serve HTTPS when properly configured with TLS/`SSLContext` |
+| `HttpContext` | `jdk.httpserver` | Map paths to handlers, filters, and authenticators |
+| `HttpHandler` | `jdk.httpserver` | Process requests routed by context |
 | `HttpExchange` | `jdk.httpserver` | Request/response headers, body, method, URI, `getPrincipal()` |
-| `Authenticator` | `jdk.httpserver` | Base class để kiểm tra thông tin xác thực của incoming requests |
+| `Authenticator` | `jdk.httpserver` | Base class to verify credentials on incoming requests |
 | `BasicAuthenticator` | `jdk.httpserver` | HTTP Basic; override `checkCredentials` |
-| `Authenticator.Success` | `jdk.httpserver` | Xác thực thành công kèm `HttpPrincipal` |
-| `Authenticator.Retry` | `jdk.httpserver` | Cần client gửi credentials/challenge ở một request mới |
-| `Authenticator.Failure` | `jdk.httpserver` | Thử xác thực đã thất bại |
-| `HttpPrincipal` | `jdk.httpserver` | Danh tính dạng username và realm do Authenticator cấp |
-| `HttpClient` | `java.net.http` | HTTP client chuẩn của Java để kiểm thử server |
-| `SecretKeyFactory` | `java.base` | Ví dụ tạo password verifier PBKDF2 để không lưu plaintext |
+| `Authenticator.Success` | `jdk.httpserver` | Authentication succeeded with an `HttpPrincipal` |
+| `Authenticator.Retry` | `jdk.httpserver` | Client needs to resend credentials/challenge in a new request |
+| `Authenticator.Failure` | `jdk.httpserver` | Authentication attempt failed |
+| `HttpPrincipal` | `jdk.httpserver` | Identity holding username and realm granted by the Authenticator |
+| `HttpClient` | `java.net.http` | Standard Java HTTP client for testing the server |
+| `SecretKeyFactory` | `java.base` | Example PBKDF2 password verifier generation to avoid storing plaintext |
 
-`jdk.httpserver` là **JDK-specific module**, phù hợp server nhúng quy mô gọn, automation cục bộ và môi trường phát triển. Tài liệu Java SE 25 mô tả implementation mặc định là HTTP server **đơn giản**, không hướng tới full-featured/high-performance internet-facing platform. Không nên dùng một ví dụ auth 200 dòng như bộ thay thế mặc định cho identity provider, API gateway và application security của hệ thống lớn.
+`jdk.httpserver` is a **JDK-specific module**, suited for compact embedded servers, local automation, and development environments. Java SE 25 documentation describes the default implementation as a **simple** HTTP server, not aimed at a full-featured/high-performance Internet-facing platform. Never treat a 200-line auth example as a default replacement for an identity provider, API gateway, and full application security in large systems.
 
-Nếu dùng JPMS module descriptor cho application riêng:
+If using a JPMS module descriptor for your own application:
 
 ~~~java
 module example.smallhttp {
@@ -51,21 +51,21 @@ module example.smallhttp {
 }
 ~~~
 
-Đoạn `module-info.java` này chỉ minh họa dependencies của một **named module** có cả server và HTTP client. Chương trình hoàn chỉnh phía dưới chạy ở **classpath**, không cần module-info; lệnh `--add-modules jdk.httpserver` được ghi tường minh để làm rõ phụ thuộc server module.
+This `module-info.java` snippet merely illustrates dependencies of a **named module** having both a server and an HTTP client. The complete program below runs on the **classpath** without `module-info`; `--add-modules jdk.httpserver` is specified explicitly to make the server module dependency clear.
 
-### Không nhầm ba cơ chế auth
+### Do Not Confuse Three Auth Mechanisms
 
-| Cơ chế | Dữ liệu nhận từ client | Ai kiểm tra? | Khi nên chọn |
+| Mechanism | Data Received from Client | Who Verifies? | When to Choose |
 | --- | --- | --- | --- |
-| HTTP Basic | `Authorization: Basic ...` (Base64 username:password) | `BasicAuthenticator.checkCredentials` | Nội bộ/test hoặc một môi trường có TLS + policy quản lý mật khẩu |
-| Opaque Bearer token | `Authorization: Bearer ...` | Custom `Authenticator` + trusted token store/introspection | API nhỏ, token ngẫu nhiên, có expiry/revocation |
-| OAuth 2.0 / OIDC access token | Bearer token từ IdP, thường JWT hoặc opaque | Verified issuer/audience/signature/scopes/expiry từ gateway/SDK/IdP | Hệ thống nhiều dịch vụ, user federation/SSO, production |
+| HTTP Basic | `Authorization: Basic ...` (Base64 username:password) | `BasicAuthenticator.checkCredentials` | Internal/test or an environment with TLS + password management policy |
+| Opaque Bearer token | `Authorization: Bearer ...` | Custom `Authenticator` + trusted token store/introspection | Small APIs, random tokens, with expiry/revocation |
+| OAuth 2.0 / OIDC access token | Bearer token from IdP, often JWT or opaque | Verified issuer/audience/signature/scopes/expiry via gateway/SDK/IdP | Multi-service systems, user federation/SSO, production |
 
-**Không coi Base64 là mã hóa.** HTTP Basic gửi lại password ở mỗi request và phải chạy qua **HTTPS/TLS** khi truy cập bên ngoài một môi trường kiểm thử loopback được kiểm soát. Bearer token cũng là một bí mật: ai giữ token thường có thể sử dụng nó cho tới khi hết hạn/bị thu hồi; HTTPS, lưu trữ an toàn và scope giới hạn vẫn cần thiết.
+**Do not treat Base64 as encryption.** HTTP Basic resends the password on every request and must run over **HTTPS/TLS** when accessed outside a controlled loopback test environment. A Bearer token is also a secret: anyone holding the token can generally use it until expiry or revocation; HTTPS, secure storage, and scoped permissions remain mandatory.
 
-## 3. `HttpContext.setAuthenticator`: bật auth theo tuyến
+## 3. `HttpContext.setAuthenticator`: Enabling Auth Per Route
 
-Một `HttpServer` có thể có nhiều contexts:
+An `HttpServer` can have multiple contexts:
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -83,15 +83,15 @@ HttpContext token = server.createContext("/token", tokenHandler);
 token.setAuthenticator(bearerAuthenticator);
 ~~~
 
-Đây là đoạn **minh họa trong method**, cần handlers, authenticators, imports và `server.start()`/`stop()`; không phải file Java chạy độc lập. **`setAuthenticator` áp dụng cho một context**, không phải bật yêu cầu đăng nhập toàn server. Nếu một context không gắn authenticator, server không tự yêu cầu xác thực cho nó.
+This is an **illustrative snippet inside a method** requiring handlers, authenticators, imports, and `server.start()`/`stop()`; it is not a standalone runnable Java file. **`setAuthenticator` applies to one context**, rather than enabling login globally across the server. If a context has no authenticator attached, the server does not enforce authentication for it.
 
-`HttpContext.setAuthenticator(auth)` trả về authenticator cũ. Đặt `null` sẽ bỏ cơ chế xác thực khỏi context — điều này có thể vô tình khiến endpoint thành **public**, nên cần kiểm tra khi sửa routing hoặc hot-reload cấu hình. Trên hệ thống thật, cấu hình endpoint/permission nên là **deny-by-default** và được audit/code-review.
+`HttpContext.setAuthenticator(auth)` returns the previous authenticator. Passing `null` removes authentication from the context—which can accidentally make an endpoint **public**, so check carefully when modifying routing or hot-reloading configuration. In real systems, endpoint/permission configuration should be **deny-by-default** and audited/code-reviewed.
 
-### Prefix matching không phải exact route matching
+### Prefix Matching Is Not Exact Route Matching
 
-`HttpServer` tìm context theo **longest matching prefix** của request URI path, không phải một router REST tự động chỉ match đường dẫn đầy đủ. Vì thế context `/admin` có thể nhận request `/admin-extra`.
+`HttpServer` matches contexts by **longest matching prefix** of the request URI path, not a REST router that automatically matches full paths only. Thus context `/admin` can receive a request for `/admin-extra`.
 
-Nếu handler chỉ dựa vào việc đã được chọn bởi context, application có thể xử lý sai route. Trong demo, handler xác nhận thêm:
+If the handler relies solely on having been selected by the context, the application might handle the wrong route. In the demo, the handler also verifies:
 
 ~~~java
 if (!"/admin".equals(exchange.getRequestURI().getPath())) {
@@ -100,48 +100,48 @@ if (!"/admin".equals(exchange.getRequestURI().getPath())) {
 }
 ~~~
 
-Đây là snippet trong handler, cần `respond` có sẵn. Nếu có route con `/admin/users`, hãy xây router có policy rõ cho các route con; đừng áp exact-match này một cách máy móc rồi chặn hết chức năng hợp lệ. Cần xét percent-encoding, path normalization, trailing slash và URL rewriting ở reverse proxy để tránh bypass, đặc biệt khi giao thức có path tương đương nhưng biểu diễn khác.
+This is a snippet inside a handler requiring an existing `respond` helper. If you have sub-routes like `/admin/users`, build a router with explicit policies for sub-routes rather than applying this exact match blindly and blocking legitimate endpoints. Also consider percent-encoding, path normalization, trailing slashes, and reverse-proxy URL rewriting to prevent bypasses, especially when protocols allow differently encoded equivalent paths.
 
-**Khi auth gắn vào context**, việc xác thực thường diễn ra trước khi handler của context được gọi. Vì vậy handler có thể đọc `HttpExchange.getPrincipal()` và áp authorization, nhưng không được bỏ kiểm tra nếu principal `null` hoặc tài khoản đã bị vô hiệu hóa.
+**When auth is attached to a context**, authentication normally runs before the context's handler is invoked. Thus the handler can read `HttpExchange.getPrincipal()` and enforce authorization, while still never skipping checks if the principal is `null` or the account was disabled.
 
-## 4. Hợp đồng `Authenticator.authenticate(HttpExchange)`
+## 4. The `Authenticator.authenticate(HttpExchange)` Contract
 
-Một custom Authenticator override:
+A custom `Authenticator` overrides:
 
 ~~~java
 @Override
 public Authenticator.Result authenticate(HttpExchange exchange) {
-    // Kiểm tra thông tin xác thực; trả đúng loại Result.
+    // Check credentials; return the appropriate Result subtype.
 }
 ~~~
 
-Ba loại kết quả chính:
+Three primary result types:
 
-| Result | Diễn giải | Ví dụ |
+| Result | Interpretation | Example |
 | --- | --- | --- |
-| `new Authenticator.Success(principal)` | Đã xác thực; đưa `HttpPrincipal` vào exchange cho handler | Token/credentials hợp lệ |
-| `new Authenticator.Retry(401)` | Client cần gửi thông tin để thử lại; cần đặt response challenge headers thích hợp | Không có Authorization, trả `WWW-Authenticate` |
-| `new Authenticator.Failure(401)` | Credentials được đưa ra nhưng không đạt kiểm tra | Token sai, password sai, account invalid |
+| `new Authenticator.Success(principal)` | Authenticated; attaches `HttpPrincipal` to exchange for the handler | Valid token/credentials |
+| `new Authenticator.Retry(401)` | Client needs to supply credentials and retry; set appropriate challenge response headers | Missing `Authorization`, return `WWW-Authenticate` |
+| `new Authenticator.Failure(401)` | Credentials were presented but failed verification | Wrong token, wrong password, invalid account |
 
-Javadoc `Authenticator` phân biệt `Retry` với `Failure`. `Retry` không phải logic “server tự lặp request”: nó báo client cần một **HTTP exchange khác**, với status/header phù hợp đã được authenticator đặt vào `HttpExchange`. `Failure` thể hiện quá trình xác thực đã thất bại. Không trả `Success` cho anonymous user rồi kỳ vọng handler tự phân quyền đúng nếu security model không thiết kế anonymous identity tường minh.
+The `Authenticator` Javadoc distinguishes `Retry` from `Failure`. `Retry` does not mean "the server retries the request itself": it tells the client to make a **new HTTP exchange** using the status/headers that the authenticator placed on `HttpExchange`. `Failure` indicates the authentication attempt failed. Never return `Success` for an anonymous user expecting the handler to authorize properly unless your security model explicitly defines an anonymous identity.
 
-### Phân biệt HTTP 401 và 403
+### Distinguishing HTTP 401 and 403
 
-| HTTP status | Ý nghĩa | Ví dụ |
+| HTTP status | Meaning | Example |
 | --- | --- | --- |
-| **200 OK** | Authn và authz thành công, handler xử lý | User `linh` xem `/me` |
-| **401 Unauthorized** | Chưa xác thực hoặc credential không hợp lệ, thường kèm `WWW-Authenticate` | Thiếu Basic, password sai, token bị thu hồi |
-| **403 Forbidden** | Đã xác thực nhưng không có quyền thực hiện thao tác | User `minh` có role reader nhưng vào `/admin` |
-| **404 Not Found** | Không có resource/route hợp lệ trong policy hiện tại | `/admin-extra` không phải endpoint được hỗ trợ |
-| **405 Method Not Allowed** | Endpoint có nhưng HTTP method không hỗ trợ | POST đến endpoint chỉ nhận GET |
-| **429 Too Many Requests** | Vượt giới hạn tốc độ hoặc số lần thử | Rate limit login/token validation theo policy |
-| **503 Service Unavailable** | Nguồn xác thực/IdP bị lỗi hoặc không sẵn sàng | Fail closed, không cấp quyền theo fallback insecure |
+| **200 OK** | Authn and authz succeeded; handler processes request | User `linh` views `/me` |
+| **401 Unauthorized** | Unauthenticated or invalid credentials; usually includes `WWW-Authenticate` | Missing Basic, wrong password, revoked token |
+| **403 Forbidden** | Authenticated, but lacks permission for the operation | User `minh` with role `reader` accesses `/admin` |
+| **404 Not Found** | No valid resource/route under current policy | `/admin-extra` is not a supported endpoint |
+| **405 Method Not Allowed** | Endpoint exists but HTTP method is unsupported | POST to a GET-only endpoint |
+| **429 Too Many Requests** | Rate limit or attempt threshold exceeded | Login/token validation rate limit per policy |
+| **503 Service Unavailable** | Auth source/IdP failed or unavailable | Fail closed; do not grant access via insecure fallback |
 
-HTTP `401 Unauthorized` có tên hơi dễ gây hiểu nhầm: trong mô hình bảo mật web nó liên quan **authentication challenge**, còn `403` liên quan **authorization denial**. Đừng gửi `403` cho mọi password sai và `401` cho một tài khoản đã đăng nhập nhưng không được phép admin khi không có lý do giao thức cụ thể.
+HTTP `401 Unauthorized` has a slightly misleading name: in web security models it represents an **authentication challenge**, whereas `403` represents **authorization denial**. Do not return `403` for every wrong password or `401` for a logged-in account lacking admin rights unless a specific protocol dictates otherwise.
 
-### `HttpPrincipal` là dữ liệu đã được authenticator cấp
+### `HttpPrincipal` Holds Identity Granted by the Authenticator
 
-Sau thành công:
+After success:
 
 ~~~java
 HttpPrincipal principal = exchange.getPrincipal();
@@ -153,21 +153,21 @@ String username = principal.getUsername();
 String realm = principal.getRealm();
 ~~~
 
-Đây là snippet trong handler. `HttpPrincipal` chứa **username và realm**, không phải đối tượng chứa sẵn roles/scopes/tenant/user profile. `getPrincipal()` có thể trả `null` nếu context không có authenticator; do đó **không tự cho rằng mọi request đều được xác thực**.
+This is a snippet inside a handler. `HttpPrincipal` holds **username and realm**, not built-in roles, scopes, tenant IDs, or user profiles. `getPrincipal()` can return `null` if the context has no authenticator; therefore **never assume every request is authenticated**.
 
-**Không làm:**
+**Do not do this:**
 
 ~~~java
-// Sai: client tự đặt được header này.
+// Wrong: the client can set this header arbitrarily.
 String user = exchange.getRequestHeaders().getFirst("X-User");
-// Sai: dùng ngay user làm danh tính đã xác thực.
+// Wrong: immediately trusting user as an authenticated identity.
 ~~~
 
-Nếu dùng một reverse proxy cung cấp header danh tính đã được kiểm chứng, cần **trusted proxy boundary** rất chặt: strip header từ client, giới hạn kết nối từ proxy, xác thực proxy→backend, và map claims an toàn. Không lấy ví dụ proxy tin cậy làm lý do chấp nhận bất kỳ `X-User` nào từ internet.
+If using a reverse proxy that supplies verified identity headers, enforce a strict **trusted proxy boundary**: strip client-supplied headers, restrict connections to the proxy, authenticate proxy→backend, and map claims safely. Never cite trusted-proxy setups as an excuse to accept arbitrary `X-User` headers from the Internet.
 
-## 5. `BasicAuthenticator`: trường hợp đơn giản và các giới hạn
+## 5. `BasicAuthenticator`: Simple Case and Limitations
 
-`BasicAuthenticator` là class abstract đã biết cú pháp HTTP Basic và challenge. Bạn chỉ cần override:
+`BasicAuthenticator` is an abstract class that already handles HTTP Basic syntax and challenges. You simply override:
 
 ~~~java
 BasicAuthenticator auth = new BasicAuthenticator(
@@ -179,9 +179,9 @@ BasicAuthenticator auth = new BasicAuthenticator(
 };
 ~~~
 
-Đây là snippet trong method, `identities` phải là một **credential verifier** thực sự và có imports. `BasicAuthenticator` được cung cấp từ Java 6; overload chọn `Charset` (như UTF-8) được hỗ trợ từ Java 14, phù hợp Java 17+. Javadoc hiện hành **khuyến nghị UTF-8** và có cơ chế thông báo charset cho client; tránh dùng platform-default charset để diễn giải username/password Unicode khi có thể chọn tường minh.
+This is a snippet inside a method; `identities` must be a real **credential verifier** with proper imports. `BasicAuthenticator` has existed since Java 6; the overload taking a `Charset` (such as UTF-8) has been supported since Java 14, fitting Java 17+. Current Javadoc **recommends UTF-8** and notifies the client of the charset; avoid relying on the platform-default charset for Unicode usernames/passwords when you can specify it explicitly.
 
-Client gửi:
+The client sends:
 
 ~~~http
 GET /me HTTP/1.1
@@ -189,38 +189,38 @@ Host: example.invalid
 Authorization: Basic <base64(username:password)>
 ~~~
 
-Đây chỉ là **sơ đồ HTTP request** để đọc cấu trúc; dấu `<base64(username:password)>` là placeholder biểu diễn giá trị chứ không phải credentials thật. Header Basic là bí mật; **đừng ghi raw Authorization vào log/tracing** hoặc đưa nó vào URL/query params.
+This is solely an **HTTP request diagram** showing structure; `<base64(username:password)>` is a placeholder rather than real credentials. The Basic header is a secret; **never log/trace raw `Authorization` headers** or put them in URLs/query parameters.
 
-### Realm dùng để làm gì?
+### What Is the Realm For?
 
-`BasicAuthenticator("internal-tools", UTF_8)` dùng realm để hiển thị phạm vi bảo vệ và challenge, ví dụ:
+`BasicAuthenticator("internal-tools", UTF_8)` uses the realm to describe the protection scope and challenge, e.g.:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="internal-tools", charset="UTF-8"
 ~~~
 
-Đây là dạng response minh họa theo Basic challenge; header cụ thể do server/provider tạo, không phải stdout của chương trình bên dưới. **Realm không phải một role** và không tự chứng minh tài khoản thuộc tenant hoặc được phép admin. Realm được trả về trong `HttpPrincipal.getRealm()`, nên không sử dụng thông tin realm do client tự tạo thay cho trust policy.
+This is an illustrative Basic challenge response format; exact headers are generated by the server/provider, not stdout of the program below. **A realm is not a role** and does not prove an account belongs to a tenant or has admin privileges. The realm is returned in `HttpPrincipal.getRealm()`, so never treat client-supplied realm values as a trust policy.
 
-### Password validation không nên chỉ so plaintext
+### Password Validation Must Not Just Compare Plaintext
 
-Đoạn:
+This code:
 
 ~~~java
 return "secret123".equals(password);
 ~~~
 
-là **anti-pattern**, không phải cách lưu password production. Hệ thống cần lưu **password verifier có salt riêng theo user**, không lưu plaintext. Trong chương trình self-contained, ta dùng `PBKDF2WithHmacSHA256` của Java chuẩn, `SecureRandom` tạo salt và `MessageDigest.isEqual` so digest. **210.000 iterations trong demo chỉ để có thử nghiệm đủ rõ**, không phải con số chuẩn bảo mật hay cấu hình tối ưu hiện tại. Production cần áp work-factor được cập nhật theo threat model/OWASP và chi phí server, có thể ưu tiên **Argon2id** với thư viện được đánh giá nếu môi trường cho phép.
+is an **anti-pattern**, not how production passwords are stored. Systems must store **per-user salted password verifiers**, never plaintext. In the self-contained program, we use standard Java `PBKDF2WithHmacSHA256`, `SecureRandom` for salts, and `MessageDigest.isEqual` to compare digests. **The 210,000 iterations in the demo are simply for a clear test**, not a permanent security benchmark or current optimal setting. Production systems must apply up-to-date work factors per threat model/OWASP and server cost, preferring **Argon2id** via a vetted library when the environment permits.
 
-`checkCredentials(String, String)` nhận password đã là Java `String` do API xác định, nên **không thể xóa hoàn toàn bản gốc trong memory**; code chuyển sang `char[]` cho bước derivation rồi xóa bản tạm. Không được tuyên bố đây là cơ chế xóa sạch mọi bản sao secret. Cần TLS, rate limiting, credential rotation và bảo vệ bộ nhớ/logs ở mức hệ thống.
+`checkCredentials(String, String)` receives the password as a Java `String` per the API signature, so **the original cannot be completely wiped from memory**; the code copies it to a `char[]` for key derivation and wipes the temporary array. Do not claim this erases every copy of the secret. System-level TLS, rate limiting, credential rotation, and memory/log protections are still required.
 
-### Credentials được xác minh theo từng incoming request
+### Credentials Are Verified Per Incoming Request
 
-`BasicAuthenticator` gọi `checkCredentials` cho request cần xác thực. Nó không tự biến HTTP Basic thành session lifecycle hoặc identity cache. Nếu muốn caching credential verification, ứng dụng phải tự thiết kế cache với lifetime/revocation và rủi ro bảo mật; thông thường không nên cache password plaintext, không giữ thông tin auth lâu hơn mức cần thiết. Password hashing đắt nhưng với traffic lớn cần chuyển sang **sessions hoặc scoped access tokens** do identity provider quản lý, thay vì PBKDF2 cho mọi API request.
+`BasicAuthenticator` calls `checkCredentials` on every request needing authentication. It does not automatically turn HTTP Basic into a session lifecycle or identity cache. If you cache credential verifications, you must design cache lifetimes, revocation, and security risks yourself; generally never cache plaintext passwords or retain auth secrets longer than necessary. Password hashing is intentionally expensive, so high-traffic services should transition to **sessions or scoped access tokens** issued by an identity provider instead of running PBKDF2 on every API request.
 
-## 6. Quản lý danh tính theo nhu cầu: user store, roles, disable và revoke
+## 6. On-Demand Identity Management: User Store, Roles, Disabling, and Revocation
 
-**IdentityStore** trong demo là một cấu trúc bất biến theo mỗi `Account` và dùng `ConcurrentHashMap` cho các cập nhật diễn ra khi server đang chạy:
+**IdentityStore** in the demo holds an immutable structure per `Account` inside a `ConcurrentHashMap` for updates while the server is running:
 
 ~~~text
 users["linh"] -> Account(
@@ -236,18 +236,18 @@ users["minh"] -> Account(
 )
 ~~~
 
-Tên và mật khẩu trong demo chỉ là test fixtures, **không phải một hệ thống account production**. Những thao tác quan trọng:
+Names and passwords in the demo are test fixtures only, **not a production account system**. Key operations:
 
-- `register`: tạo tài khoản test và password verifier.
-- `checkPassword`: kiểm tra Basic credential + trạng thái enabled.
-- `active`: kiểm tra tài khoản vẫn tồn tại/hoạt động.
-- `hasRole`: kiểm tra role **tại thời điểm request**.
-- `revokeRole`: cập nhật role set; request tiếp theo phải thấy quyền mới.
-- `disable`: đánh dấu tài khoản disabled; Basic password dù đúng cũng không còn được chấp nhận.
+- `register`: creates a test account and password verifier.
+- `checkPassword`: verifies the Basic credential plus enabled status.
+- `active`: checks whether the account still exists and is active.
+- `hasRole`: checks role membership **at request time**.
+- `revokeRole`: updates the role set; subsequent requests immediately see the new permissions.
+- `disable`: marks the account disabled; even a valid Basic password is no longer accepted.
 
-Trong production, username hiển thị khác **account ID ổn định**; nên tránh collisions do Unicode normalization, case folding và đổi tên tài khoản. Với đa tenant, identity key thường là **(tenantId, subjectId)** hoặc một global opaque ID thay vì tên hiển thị `linh`. Nên kiểm tra vai trò theo **resource/tenant/action**, không phải chỉ một role toàn cục.
+In production, display usernames differ from **stable account IDs**; prevent collisions from Unicode normalization, case folding, and account renames. In multi-tenant apps, the identity key is typically **(tenantId, subjectId)** or a global opaque ID rather than a display name like `linh`. Check roles per **resource/tenant/action**, not just a single global role.
 
-### Authentication khác Authorization trong handler
+### Authentication vs. Authorization in the Handler
 
 ~~~java
 HttpPrincipal p = exchange.getPrincipal();
@@ -262,17 +262,17 @@ if (!identities.hasRole(p.getUsername(), "admin")) {
 respond(exchange, 200, "Allowed");
 ~~~
 
-Đoạn này **nằm trong handler**, cần các helpers. Trong đường bình thường, disabled Basic user bị chặn **ở Authenticator** bằng `401`; kiểm tra `active` trong handler là defense in depth với **race** khi tài khoản bị disable ngay sau khi authn thành công nhưng trước khi handler chạy.
+This snippet **lives inside a handler** and assumes helper methods. Normally, disabled Basic users are blocked **in the Authenticator** with `401`; checking `active` inside the handler provides defense-in-depth against a **race** where an account is disabled right after authentication succeeds and before the handler runs.
 
-**Không** lấy role/permissions từ một custom header do client tự gửi. Nếu token chứa roles/scopes, phải verify chữ ký, issuer, audience, expiry và các điều kiện trust **trước** khi dùng claims. Nếu role bị thu hồi mà token còn hạn, ứng dụng cần trade-off rõ giữa claims snapshot và real-time authorization lookup.
+**Never** read roles or permissions from a custom header sent by the client. If tokens carry roles/scopes, verify the signature, issuer, audience, expiry, and trust conditions **before** trusting claims. If a role is revoked while a token remains valid, explicitly weigh the trade-off between snapshot claims and real-time authorization lookups.
 
-### Vì sao `ConcurrentHashMap.computeIfPresent` phù hợp?
+### Why `ConcurrentHashMap.computeIfPresent` Fits Here
 
-Trong demo, ta không sửa trực tiếp một `HashSet` roles được dùng đồng thời bởi nhiều handler threads. Thay vào đó tạo `Set.copyOf` mới và thay `Account` immutable bằng `computeIfPresent`. Điều này giúp không xuất hiện trạng thái danh sách role chỉ cập nhật một phần. **Không có nghĩa mọi yêu cầu đang xử lý bị hủy tức thời**: một request vừa pass authorization ngay trước khi role bị thu hồi vẫn có thể hoàn tất. Nếu quyền admin có độ nhạy cao, cần transaction/race-control hoặc policy tại thời điểm commit.
+In the demo, we do not mutate a `HashSet` of roles shared concurrently across handler threads. Instead, we create a new `Set.copyOf` and swap an immutable `Account` via `computeIfPresent`. This prevents partially updated role sets from being observed. **It does not mean in-flight requests are aborted immediately**: a request that passed authorization right before a role was revoked can still complete. For sensitive admin actions, enforce authorization checks **close to commit time** or add transaction/race controls.
 
-## 7. Custom `Authenticator` cho token ngẫu nhiên (opaque Bearer)
+## 7. Custom `Authenticator` for Random Tokens (Opaque Bearer)
 
-`Authenticator` là extension point. Nếu API dùng `Authorization: Bearer TOKEN`, ta có thể triển khai:
+`Authenticator` is an extension point. If an API uses `Authorization: Bearer TOKEN`, you can implement:
 
 ~~~java
 @Override
@@ -283,53 +283,53 @@ public Authenticator.Result authenticate(HttpExchange exchange) {
                 "WWW-Authenticate", "Bearer realm=\"my-api\"");
         return new Authenticator.Retry(401);
     }
-    // Xác thực token theo token store / IdP / JWT validation policy.
-    // Khi hợp lệ, trả Success(new HttpPrincipal(subject, realm)).
+    // Verify token against token store / IdP / JWT validation policy.
+    // When valid, return Success(new HttpPrincipal(subject, realm)).
     return new Authenticator.Failure(401);
 }
 ~~~
 
-Đây là **skeleton minh họa, cố ý không xác thực token**, không được dùng trực tiếp ở production. Dòng `Failure(401)` chỉ thể hiện nhánh từ chối mặc định; chương trình chạy tiếp theo có implementation thật ở mức **token ngẫu nhiên nội bộ phục vụ test**.
+This is an **illustrative skeleton that intentionally does not validate tokens** and must never be used directly in production. The `Failure(401)` line simply shows the default rejection branch; the runnable program below includes a real implementation at the level of an **internal random test token**.
 
-Khi viết custom Authenticator, phân biệt:
-- **`Retry(401)`:** thiếu Authorization, trả challenge.
-- **`Failure(401)`:** token malformed/sai/hết hạn/thu hồi.
-- **`Success(new HttpPrincipal(...))`:** chỉ sau khi token được kiểm chứng qua một **nguồn tin cậy**, có thể lấy danh tính.
-- **`WWW-Authenticate`:** gửi khi cần challenge; không gửi nguyên token hoặc thông tin nhạy cảm trong header chẩn đoán.
-- **Token expiry/revocation:** người phát hành/quản lý token phải kiểm soát, Authenticator không tự triển khai.
-- **Scopes/audience:** chỉ được cấp access token phù hợp endpoint; principal không thay permission checks.
+When writing a custom `Authenticator`, distinguish:
+- **`Retry(401)`:** missing `Authorization`; return challenge.
+- **`Failure(401)`:** malformed/wrong/expired/revoked token.
+- **`Success(new HttpPrincipal(...))`:** only after the token is verified against a **trusted source** that yields an identity.
+- **`WWW-Authenticate`:** send when challenging; never include the raw token or sensitive details in diagnostic headers.
+- **Token expiry/revocation:** the token issuer/store must enforce these; `Authenticator` does not provide them automatically.
+- **Scopes/audience:** access tokens must be scoped to the endpoint; a principal does not replace permission checks.
 
-Demo tạo token bằng `SecureRandom` 32 bytes, Base64URL để vận chuyển, chỉ lưu **SHA-256 digest** phía server và so bằng `MessageDigest.isEqual`. Token raw không được in ra và có thể bị thu hồi bằng cách xóa token verifier. **Cách này vẫn chỉ là mô hình một token một user không có expiry/rotation/persistence**, không phải giải pháp identity production.
+The demo generates a 32-byte `SecureRandom` token, Base64URL-encodes it for transport, stores only its **SHA-256 digest** on the server, and compares with `MessageDigest.isEqual`. Raw tokens are never printed and can be revoked by clearing the token verifier. **This remains a single-token, single-user model without expiry, rotation, or persistence**, not a production identity solution.
 
-### Opaque token khác JWT
+### Opaque Tokens vs. JWTs
 
-| Thuộc tính | Opaque token | JWT access token |
+| Property | Opaque token | JWT access token |
 | --- | --- | --- |
-| Dữ liệu token | Giá trị ngẫu nhiên khó đoán | Claims có cấu trúc và signature |
-| Kiểm tra | Trusted token store/introspection; hashed token có thể so | Verify signature, issuer, audience, expiry, nbf, algorithm, key ID/JWKS |
-| Thu hồi | Xóa/đánh dấu revoked server-side | Phụ thuộc expiry, denylist/introspection/token lifecycle |
-| Vai trò quyền | Server-side lookup hoặc introspection claims | Claims có thể stale cho đến hết hạn |
-| Rủi ro | Lộ token, token store compromise | Lộ token, accepting wrong issuer/audience/alg/key |
-| Code demo | Token ngẫu nhiên với digest + revoke | **Không triển khai JWT validator** |
+| Token contents | Hard-to-guess random value | Structured claims and signature |
+| Verification | Trusted token store/introspection; hashed token comparison | Verify signature, issuer, audience, expiry, `nbf`, algorithm, key ID/JWKS |
+| Revocation | Delete/mark revoked server-side | Depends on expiry, denylist/introspection/token lifecycle |
+| Role permissions | Server-side lookup or introspection claims | Claims can be stale until expiration |
+| Risks | Token leakage, token store compromise | Token leakage, accepting wrong issuer/audience/alg/key |
+| Demo code | Random token with digest + revocation | **Does not implement a JWT validator** |
 
-Nếu production cần OAuth 2.0/OIDC, dùng IdP/gateway và thư viện JWT/OIDC được kiểm định, tránh tự xây signature verification/JWK fetching từ đầu chỉ dựa vào parsing chuỗi JWT. Không trộn **ID token** với **access token**: một ID token đúng cho client đăng nhập **không tự là token được phép gọi một resource server khác**.
+If production requires OAuth 2.0/OIDC, use an IdP/gateway and vetted JWT/OIDC libraries rather than writing signature verification or JWK fetching from scratch with ad-hoc string parsing. Never confuse an **ID token** with an **access token**: an ID token valid for logging into a client **is not automatically authorized to call another resource server**.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: endpoint công khai, Basic, Bearer, vai trò động
+## 8. Complete Java 17+ Program: Public Endpoint, Basic, Bearer, Dynamic Roles
 
-Ví dụ **`HttpIdentityDemo.java`** dùng **JDK chuẩn** với các module `jdk.httpserver` và `java.net.http`, không cần Maven, database, TLS certificate, Redis hay internet. Nó mở HTTP server **chỉ trên `127.0.0.1`**, chọn port khả dụng bằng `port=0`, dùng HttpClient cùng tiến trình để gửi requests.
+The example **`HttpIdentityDemo.java`** uses the **standard JDK** modules `jdk.httpserver` and `java.net.http` with no Maven, database, TLS certificate, Redis, or Internet needed. It starts an HTTP server **only on `127.0.0.1`**, lets `port=0` choose an available port, and sends requests from `HttpClient` in the same process.
 
-**Phạm vi và cảnh báo:** Đây là test trên loopback, có hai mật khẩu test-only ghi trong source và HTTP plaintext loopback. **Không** bind `0.0.0.0` rồi đưa ví dụ này lên internet, không dùng credential literals thật và không dùng HTTP Basic không mã hóa qua mạng. Hệ thống thật cần TLS tại server hoặc reverse proxy trusted, quản lý secret/hardening và IdP/token service phù hợp.
+**Scope and warning:** this is a loopback test with two test-only passwords embedded in source and plaintext loopback HTTP. **Never** bind `0.0.0.0` to expose this example to the Internet, never use real credential literals, and never send unencrypted HTTP Basic over a network. Real systems require TLS at the server or a trusted reverse proxy, secret management/hardening, and an appropriate IdP/token service.
 
-Chương trình thực hiện:
-1. Tạo hai account `linh` và `minh` với verifier PBKDF2 có salt.
-2. Gắn cùng `BasicAuthenticator` vào contexts `/me` và `/admin`.
-3. Tạo custom `BearerAuthenticator` cho `/token`, dùng token ngẫu nhiên hashed và có thể revoke.
-4. Để `/public` không có authenticator.
-5. Trong handlers, lấy `exchange.getPrincipal()` và tra role/state trong `IdentityStore`.
-6. Gửi request test thiếu/sai Basic, role denied, role revoked, token thiếu/hợp lệ/đã thu hồi, tài khoản disabled và path không khớp.
-7. Dừng server/executor trong `finally` để không giữ thread và socket sau test.
+What the program does:
+1. Creates two accounts `linh` and `minh` with salted PBKDF2 verifiers.
+2. Attaches the same `BasicAuthenticator` to `/me` and `/admin` contexts.
+3. Creates a custom `BearerAuthenticator` for `/token` using a hashed random revocable token.
+4. Leaves `/public` without an authenticator.
+5. In handlers, reads `exchange.getPrincipal()` and queries roles/state from `IdentityStore`.
+6. Sends test requests for missing/wrong Basic, denied role, revoked role, missing/valid/revoked token, disabled account, and mismatched path.
+7. Stops the server and executor in `finally` so no threads or sockets linger after the test.
 
-Tạo file **`HttpIdentityDemo.java`**:
+Create **`HttpIdentityDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.Authenticator;
@@ -650,14 +650,14 @@ public final class HttpIdentityDemo {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa `HttpIdentityDemo.java`, với JDK 17 trở lên:
+Compile and run from the directory containing `HttpIdentityDemo.java`, with JDK 17 or later:
 
 ~~~bash
 javac --release 17 --add-modules jdk.httpserver HttpIdentityDemo.java
 java --add-modules jdk.httpserver HttpIdentityDemo
 ~~~
 
-**Stdout kỳ vọng**, không phụ thuộc port ngẫu nhiên hay token vì chương trình chỉ in mã HTTP:
+**Expected stdout**, independent of random ports or tokens because the program prints HTTP status codes only:
 
 ~~~text
 public: 200
@@ -674,28 +674,28 @@ disabled account: 401
 exact-path enforcement: 404
 ~~~
 
-### Cách đọc các kết quả
+### How to Read the Results
 
-- `public: 200`: `/public` không gắn authenticator, có thể truy cập không có Authorization header.
-- `missing Basic: 401`: `BasicAuthenticator` yêu cầu thông tin Basic; server trả challenge.
-- `wrong password: 401`: tên user `linh` tồn tại nhưng verifier không khớp.
-- `valid Basic: 200`: authenticator cấp `HttpPrincipal("linh", "local-demo")`, handler xác nhận account active.
-- `role denied: 403`: `minh` có credentials đúng nhưng thiếu admin role. Request còn cố tình gửi `X-User: linh`; handler **bỏ qua header giả mạo** và tin `HttpPrincipal` do Authenticator cấp.
-- `admin allowed: 200`: `linh` ban đầu có role admin.
-- `admin role revoked: 403`: sau khi `revokeRole("linh", "admin")`, Basic authentication vẫn đúng nhưng authorization ở request tiếp theo không còn cho phép admin.
-- `missing Bearer: 401`: custom authenticator yêu cầu token với `WWW-Authenticate: Bearer...`.
-- `valid Bearer: 200`: token ngẫu nhiên có digest khớp, principal được tạo.
-- `revoked Bearer: 401`: token verifier bị hủy; cùng token không được xác thực nữa.
-- `disabled account: 401`: `minh` bị disable trong IdentityStore, password dù đúng không tạo principal.
-- `exact-path enforcement: 404`: `/admin-extra` có thể được context `/admin` nhận do prefix matching; handler từ chối vì không phải route chính xác.
+- `public: 200`: `/public` has no authenticator attached and is accessible without an `Authorization` header.
+- `missing Basic: 401`: `BasicAuthenticator` requires Basic credentials; the server returns a challenge.
+- `wrong password: 401`: user `linh` exists, but the verifier does not match.
+- `valid Basic: 200`: the authenticator grants `HttpPrincipal("linh", "local-demo")`, and the handler confirms the account is active.
+- `role denied: 403`: `minh` has valid credentials but lacks the `admin` role. The request also deliberately sends `X-User: linh`; the handler **ignores the spoofed header** and trusts `HttpPrincipal` granted by the Authenticator.
+- `admin allowed: 200`: `linh` initially holds the `admin` role.
+- `admin role revoked: 403`: after `revokeRole("linh", "admin")`, Basic authentication still succeeds, but authorization on the next request denies admin access.
+- `missing Bearer: 401`: the custom authenticator demands a token with `WWW-Authenticate: Bearer...`.
+- `valid Bearer: 200`: the random token's digest matches, creating the principal.
+- `revoked Bearer: 401`: the token verifier was cleared; the same token no longer authenticates.
+- `disabled account: 401`: `minh` was disabled in `IdentityStore`, so even the right password does not yield a principal.
+- `exact-path enforcement: 404`: `/admin-extra` may be routed to context `/admin` via prefix matching; the handler rejects it because it is not the exact route.
 
-**Tất cả giá trị 401/403/200 nêu ở đây là logic của bộ test**, không có lời hứa rằng một ứng dụng khác với framework/session/cookie/OAuth sẽ trả đúng cùng trạng thái trong mọi giao thức. Khi triển khai, hãy tuân thủ RFC 9110, RFC 7617 và RFC 6750 theo scheme đang dùng.
+**All 401/403/200 values shown here reflect this test suite's logic**, not a promise that another application with frameworks, sessions, cookies, or OAuth will return identical statuses under every protocol. When implementing, follow RFC 9110, RFC 7617, and RFC 6750 for your chosen scheme.
 
-## 9. Chi tiết thiết kế trong chương trình
+## 9. Design Details in the Program
 
-### 9.1. PBKDF2 có salt: chỉ là ví dụ verifier nội bộ
+### 9.1. Salted PBKDF2: Internal Verifier Example Only
 
-`register` tạo 16 bytes random salt cho mỗi user, tính verifier:
+`register` generates a 16-byte random salt per user and derives the verifier:
 
 ~~~java
 PBEKeySpec spec = new PBEKeySpec(password, salt, 210_000, 256);
@@ -705,75 +705,75 @@ byte[] derived = SecretKeyFactory
 spec.clearPassword();
 ~~~
 
-Đoạn này minh họa cách tạo verifier bằng Java SE; trong chương trình đầy đủ dùng `try/finally` để đảm bảo cleanup. Trong production hãy dùng password-hashing service/library phù hợp, config riêng cho cost/rotation, có defense against credential stuffing và constant-time checks. **Không** lưu mật khẩu gốc, không log username/password pairs, không đưa secrets qua URL query. Khi tài khoản không tồn tại, nên có chiến lược tránh account enumeration/timing information leakage và response text đồng nhất khi cần.
+This illustrates creating a verifier with standard Java SE; the full program uses `try/finally` to guarantee cleanup. In production, use an appropriate password-hashing service/library with dedicated cost/rotation configuration, credential-stuffing defenses, and constant-time checks. **Never** store raw passwords, log username/password pairs, or put secrets in URL queries. When an account does not exist, implement strategies to prevent account enumeration and timing leaks with uniform responses as needed.
 
-### 9.2. `HttpPrincipal` không chứa roles
+### 9.2. `HttpPrincipal` Does Not Carry Roles
 
-`BasicAuthenticator` tạo principal từ username đã xác minh. Custom Bearer authenticator cũng tạo principal sau khi token match. Role `admin` chỉ được đọc ở **handler**, từ `IdentityStore` hiện hành, không copy từ request header. Đây là cách tách verification và authorization.
+`BasicAuthenticator` creates a principal from the verified username. The custom Bearer authenticator likewise creates a principal once the token matches. The `admin` role is read solely in the **handler** from the current `IdentityStore`, never copied from a request header. This separates verification from authorization.
 
-Tuy nhiên, `HttpPrincipal("linh", "local-demo")` không chứa một global immutable subject ID. Ứng dụng nhiều tenant nên có tầng identity mapping phù hợp với subject id, tenant id, issuer và assurance level. Không dùng username hiển thị làm khóa cross-tenant nếu các tenants có thể trùng user names.
+However, `HttpPrincipal("linh", "local-demo")` does not carry a global immutable subject ID. Multi-tenant applications need an identity-mapping layer with subject ID, tenant ID, issuer, and assurance level. Never use a display username as a cross-tenant key if tenants can share usernames.
 
-### 9.3. Token ngẫu nhiên và revocation
+### 9.3. Random Tokens and Revocation
 
-`SecureRandom` sinh 32 bytes, `Base64.getUrlEncoder().withoutPadding()` tạo chuỗi dùng trong `Authorization: Bearer`. Server chỉ giữ `SHA-256` digest và dùng `MessageDigest.isEqual` để so. Token hash khác password hash: token có entropy cao ngẫu nhiên, nên SHA-256 digest có thể dùng làm verifier cho opaque token trong mô hình này; **password của con người** entropy thấp cần password hashing chậm có salt như PBKDF2/Argon2id.
+`SecureRandom` produces 32 bytes, and `Base64.getUrlEncoder().withoutPadding()` creates the string used in `Authorization: Bearer`. The server stores only the `SHA-256` digest and compares with `MessageDigest.isEqual`. Token hashing differs from password hashing: random high-entropy tokens can use a SHA-256 digest as a verifier in this model, whereas **human passwords** with low entropy require slow salted password hashing such as PBKDF2 or Argon2id.
 
-Đừng coi việc gọi `BearerAuthenticator.revoke()` là cách chuẩn cho token store đa người dùng. Demo có **một token duy nhất**, không có database, token ID, tenant, expiry, rotation hoặc introspection API. Production phải có token store/key management, expiry/revocation, scopes, owner binding, audit và các tác vụ kiểm tra token phù hợp.
+Do not mistake `BearerAuthenticator.revoke()` for a multi-user token store design. The demo has **one single token**, no database, token IDs, tenants, expiry, rotation, or introspection API. Production needs a token store/key management, expiry/revocation, scopes, owner binding, auditing, and proper token-checking workflows.
 
-### 9.4. Một request đang chạy có thể kết thúc sau khi role bị thu hồi
+### 9.4. An In-Flight Request Can Finish After Role Revocation
 
-Với concurrency, có thể xảy ra:
-1. Authenticator xác nhận người dùng.
-2. Handler kiểm tra `hasRole("linh", "admin")`: true.
-3. Admin role bị thu hồi bởi request khác.
-4. Handler vẫn hoàn thành tác vụ dựa trên kết quả trước đó.
+Under concurrency, this sequence can happen:
+1. The Authenticator verifies the user.
+2. The handler checks `hasRole("linh", "admin")`: true.
+3. The `admin` role is revoked by another request.
+4. The handler still finishes its task based on the earlier check.
 
-Một role revocation mới có tác dụng với **các lần kiểm tra sau**, không có nghĩa tự động rollback mọi công việc đang thực thi. Với nghiệp vụ quan trọng (chuyển tiền, sửa quyền hệ thống), cần kiểm quyền **gần lúc commit** hoặc có transaction/authorization version checks. Đừng hứa revoke là tức thời toàn hệ thống chỉ vì dùng `ConcurrentHashMap`.
+A role revocation affects **subsequent checks** and does not automatically roll back already-executing work. For critical operations (money transfers, system permission changes), re-check permissions **near commit time** or enforce transaction/authorization version checks. Never promise system-wide instantaneous revocation just because `ConcurrentHashMap` is used.
 
-### 9.5. HTTP response và đóng resource
+### 9.5. HTTP Responses and Closing Resources
 
-`respond(...)` mã hóa `String` thành UTF-8 bytes, đặt `Content-Type: text/plain; charset=UTF-8` và `Cache-Control: no-store`, gọi `sendResponseHeaders` với độ dài bytes rồi ghi `getResponseBody()`. Dùng try-with-resources để đóng stream response và `exchange.close()` để dọn exchange.
+`respond(...)` encodes `String` to UTF-8 bytes, sets `Content-Type: text/plain; charset=UTF-8` and `Cache-Control: no-store`, calls `sendResponseHeaders` with the byte length, and writes `getResponseBody()`. It uses try-with-resources to close the response stream and `exchange.close()` to clean up the exchange.
 
-Chương trình dừng `HttpServer` và `ExecutorService` trong `finally`. Ở server production, shutdown cần cơ chế graceful drain, request deadlines và lifecycle management; `server.stop(0)` của demo là ngừng ngay cho test, không phải chiến lược draining cho hàng nghìn requests.
+The program stops `HttpServer` and `ExecutorService` in `finally`. In production servers, shutdown needs graceful draining, request deadlines, and lifecycle management; `server.stop(0)` in the demo stops immediately for tests, not as a draining strategy for thousands of requests.
 
-## 10. Lựa chọn mô hình xác thực theo yêu cầu
+## 10. Choosing an Authentication Model Based on Requirements
 
-Không phải ứng dụng nào cũng cần tự quản lý user/password:
+Not every application should manage users and passwords itself:
 
-| Bối cảnh | Cách tiếp cận | Trade-off |
+| Context | Approach | Trade-off |
 | --- | --- | --- |
-| Chương trình developer trên localhost | Loopback-only HTTP, Basic/test token cho test | Không để lộ ra mạng, không dùng credential thật |
-| Tool nội bộ chỉ có một vài người dùng | Basic **chỉ qua TLS** hoặc bảo vệ ở reverse proxy trusted | Quản lý password, rotation, rate limit |
-| Internal service-to-service | mTLS hoặc OAuth2 client-credentials access token | Trust chain, rotation và identity giữa các services |
-| Web app có người dùng | OIDC login qua IdP + cookie session bảo vệ | Cần CSRF/Cookie flags/session lifecycle |
-| Public API | OAuth2 access token hoặc API key/token quản lý qua gateway | Audience, scope, expiry, quota, revocation |
-| Hệ thống có nhiều roles/tenants | IdP + authorization policy engine/RBAC/ABAC | Phải tránh cross-tenant access |
-| Nhu cầu audit/compliance cao | Gateway/IdP trung tâm với policy, logs, key rotation | Phức tạp triển khai tăng nhưng an toàn/nhất quán hơn |
+| Developer program on localhost | Loopback-only HTTP, Basic/test token for tests | Never expose to network; never use real credentials |
+| Internal tool with a few users | Basic **over TLS only** or protected at a trusted reverse proxy | Password management, rotation, rate limits |
+| Internal service-to-service | mTLS or OAuth2 client-credentials access token | Trust chains, rotation, and inter-service identity |
+| Web app with end users | OIDC login via IdP + protected cookie session | Needs CSRF/cookie flags/session lifecycle |
+| Public API | OAuth2 access token or API key/token managed via gateway | Audience, scopes, expiry, quotas, revocation |
+| Multi-role / multi-tenant system | IdP + authorization policy engine / RBAC / ABAC | Must prevent cross-tenant access |
+| High audit/compliance needs | Central gateway/IdP with policies, logs, key rotation | Higher setup complexity, stronger consistency/security |
 
-**Authenticator ở HTTP server gọn là điểm gắn kết cơ chế kiểm tra credentials, không tự cung cấp IAM.** Tùy quy mô, tổ chức nên dùng IdP/SSO, dedicated auth service, policy engine, API gateway và application-framework security thay vì tự quản lý mọi khía cạnh trong một method `authenticate()`.
+**The Authenticator in the lightweight HTTP server is just the hook for credential verification, not an IAM system.** Depending on scale, organizations should use an IdP/SSO, dedicated auth service, policy engine, API gateway, and application-framework security rather than stuffing every concern into one `authenticate()` method.
 
-### Basic và Bearer trong thực tế
+### Basic and Bearer in Practice
 
-Basic có thể đủ cho thử nghiệm cục bộ, nhưng password đi cùng gần như mọi request và browsers có thể cache credentials. Muốn đăng xuất/thu hồi, cần đổi password, khóa account hoặc thay chính sách server; không coi HTTP Basic là session logout an toàn như cơ chế session management chuyên dụng.
+Basic can suffice for local testing, though passwords travel on almost every request and browsers may cache credentials. To log out or revoke access, you must change the password, lock the account, or change server policy; do not treat HTTP Basic as safe session logout like dedicated session management.
 
-Bearer thuận lợi cho API nhưng bất kỳ token bị lộ cũng có thể bị replay trước khi hết hạn. Token cần entropy mạnh, expiry, audience/scope, transport TLS, rotation/revocation và lưu trữ an toàn. Với JWT, không dùng `Base64.getDecoder` rồi tin claims mà **chưa** verify cryptographic signature và issuer/audience/alg/exp/nbf. Với OAuth2/OIDC, dùng provider/SDK theo tiêu chuẩn cập nhật, không dùng thông điệp JWT ngẫu nhiên tự chế thay token chuẩn.
+Bearer tokens are convenient for APIs, yet any leaked token can be replayed before expiry. Tokens require high entropy, expiry, audience/scopes, TLS transport, rotation/revocation, and secure storage. For JWTs, never use `Base64.getDecoder` and trust claims **before** verifying the cryptographic signature and issuer/audience/alg/exp/nbf. For OAuth2/OIDC, use up-to-date providers/SDKs rather than rolling custom JWT-like strings.
 
-### Tích hợp TLS
+### TLS Integration
 
-`HttpsServer` là subclass của `HttpServer`; cần `SSLContext`, certificate và cipher/protocol configuration đúng. Hoặc đặt HTTP service phía sau reverse proxy có TLS **với backend network isolation/authentication**. Chỉ ghi “đã có HTTPS ở reverse proxy” không đủ nếu client ngoài vẫn có thể kết nối trực tiếp tới HTTP backend qua một public port.
+`HttpsServer` is a subclass of `HttpServer`; it requires a proper `SSLContext`, certificate, and cipher/protocol configuration. Alternatively, place the HTTP service behind a TLS-terminating reverse proxy **with backend network isolation and authentication**. Simply saying "the reverse proxy has HTTPS" is insufficient if external clients can still connect directly to the HTTP backend over an exposed port.
 
-**Ví dụ phần 8 cố ý chỉ bind `127.0.0.1`**. Nếu sửa thành `0.0.0.0` mà giữ Basic trên HTTP plaintext, password sẽ dễ bị thu thập trên mạng. Hãy coi đó là thay đổi security boundary lớn cần đánh giá, không phải thay đổi cấu hình nhỏ.
+**The example in section 8 deliberately binds `127.0.0.1` only**. Changing it to `0.0.0.0` while keeping Basic over plaintext HTTP exposes passwords on the network. Treat that as a major security boundary change requiring review, not a minor config tweak.
 
-## 11. Permission model: RBAC, ABAC và object-level authorization
+## 11. Permission Models: RBAC, ABAC, and Object-Level Authorization
 
-Ví dụ `role="admin"` thể hiện **Role-Based Access Control (RBAC)**, nhưng ở một ứng dụng thật:
+The `role="admin"` example shows **Role-Based Access Control (RBAC)**, whereas real applications require:
 
-- `viewer` có thể đọc tài nguyên của chính tenant.
-- `editor` có thể sửa resource khi cùng team và còn active.
-- `admin` có thể quản lý users **trong tenant được cấp quyền**, không phải tự động mọi tenant.
-- Chủ sở hữu resource có thể khác người có role cao.
-- Một admin bị revoke không được dùng token cũ để sửa role của chính mình.
+- `viewer` can read resources belonging to their own tenant.
+- `editor` can modify resources when in the same team and still active.
+- `admin` can manage users **within authorized tenants**, not automatically across every tenant.
+- Resource ownership may differ from holding a high-level role.
+- A revoked admin must not use an old token to restore their own roles.
 
-Vì vậy hệ thống thường cần **ABAC (Attribute-Based Access Control)** hoặc object-level checks:
+Consequently, systems typically need **ABAC (Attribute-Based Access Control)** or object-level checks:
 
 ~~~text
 authorize(
@@ -785,198 +785,198 @@ authorize(
     -> ALLOW / DENY
 ~~~
 
-Đây là **pseudocode**, không phải API JDK. Kết quả authorization nên đi cùng audit trail và policy version, nhất là khi nghiệp vụ có compliance. Không chỉ kiểm role trong bước routing mà bỏ qua dữ liệu nghiệp vụ object; nếu user đoán được `/invoices/{id}` của tenant khác, một role `reader` không được trở thành quyền đọc tài liệu bất kỳ.
+This is **pseudocode**, not a JDK API. Authorization decisions should be accompanied by audit trails and policy versions, especially under compliance regimes. Do not check roles only during routing while skipping object ownership checks; if a user guesses another tenant's `/invoices/{id}`, a `reader` role must never grant arbitrary access.
 
-**Default deny:** mọi endpoint mới phải có chính sách authentication/authorization rõ ràng. Dùng `server.createContext` không gắn authenticator cho endpoint admin có thể vô tình cho public access; ở hệ thống lớn, dùng routing/security policy có kiểm thử tự động thay vì gắn thủ công rải rác.
+**Default deny:** every new endpoint must have an explicit authentication/authorization policy. Calling `server.createContext` without an authenticator on an admin endpoint accidentally exposes it publicly; in larger systems, enforce routing/security policies via automated tests rather than scattered manual wiring.
 
-### Authorization theo thời gian
+### Authorization Over Time
 
-- Account **disabled**: Basic/password và token validation phải nhìn thấy trạng thái disabled.
-- Role **revoked**: permission check ở handler/policy engine cần đọc roles hiện hành hoặc token version.
-- Password **rotated**: old password phải bị loại; session/token có cần revoke không là một policy riêng.
-- Account **deleted**: danh tính cũ có thể cần retained audit record; không reuse ID gây confusion.
-- Key **rotated**: client credentials/certificates cần cơ chế overlap và cutoff có kiểm soát.
-- Tenant **suspended**: ngay cả user password đúng cũng không nên thao tác trên tenant inactive.
+- Account **disabled**: Basic/password and token validation must observe the disabled state.
+- Role **revoked**: permission checks in handlers/policy engines must read current roles or token versions.
+- Password **rotated**: old passwords must stop working; whether active sessions/tokens revoke is an explicit policy.
+- Account **deleted**: old identities may require retained audit records; avoid reusing IDs to prevent confusion.
+- Key **rotated**: client credentials/certificates need controlled overlap and cutoff windows.
+- Tenant **suspended**: even users with valid passwords must be blocked from acting on an inactive tenant.
 
-Sự thay đổi phải có cơ chế nhất quán giữa các worker instances. `ConcurrentHashMap` của demo chỉ nằm trong một process: không phải identity repository dùng chung nhiều replicas.
+State updates must propagate consistently across worker instances. The demo's `ConcurrentHashMap` lives in one process only; it is not a shared identity repository across multiple replicas.
 
-## 12. Vòng đời authenticator và quản lý trạng thái
+## 12. Authenticator Lifecycle and State Management
 
-### Mỗi request phải được đánh giá như một request độc lập
+### Each Request Must Be Evaluated Independently
 
-`Authenticator` được gọi cho request đi qua context bảo vệ. Nó có thể phục vụ nhiều kết nối đồng thời; không lưu `currentUsername` trong field mutable dùng chung:
+`Authenticator` is invoked for every request entering a protected context. It can serve many concurrent connections; never store `currentUsername` in a shared mutable field:
 
 ~~~java
-// Sai: mutable shared field trên authenticator singleton.
+// Wrong: mutable shared field on a singleton authenticator.
 String currentUsername;
 
 @Override
 public Result authenticate(HttpExchange exchange) {
-    // currentUsername = ...; // request khác có thể ghi đè
+    // currentUsername = ...; // another request can overwrite this
     return new Failure(401);
 }
 ~~~
 
-Đây là anti-pattern; không phải implementation usable. Mọi thông tin per-request nên nằm trong biến cục bộ, `HttpExchange` hoặc `HttpPrincipal`; những maps shared cần thread-safety. Nếu dùng cache token introspection, đặt TTL/revocation/maximum entries và tránh cache data chứa secrets vô thời hạn.
+This is an anti-pattern, not usable code. All per-request state must stay in local variables, `HttpExchange`, or `HttpPrincipal`; shared maps must be thread-safe. If caching token introspection results, enforce TTLs, revocation, and max entries, and avoid caching secret material indefinitely.
 
-### Việc xác thực có thể đắt
+### Authentication Can Be Expensive
 
-PBKDF2/scrypt/Argon2id cố ý tốn CPU/RAM để chống brute-force. Khi dùng HTTP Basic cho nhiều requests, việc gọi hash cho mỗi request có thể tạo overhead đáng kể. Đừng đáp lại bằng cách hạ work factor xuống mức dễ bị brute force. Thay vào đó cân nhắc:
-- dùng session hoặc short-lived access token sau login;
-- rate limit theo account/IP/tenant, exponential backoff có giới hạn;
-- giảm exposure của Basic trên các endpoints traffic cao;
-- dùng connection pooling/timeout có kiểm soát tới identity service;
-- đo PBKDF2 latency, executor saturation và requests/second.
+PBKDF2/scrypt/Argon2id are intentionally CPU/RAM intensive to resist brute-force attacks. Using HTTP Basic across many requests can incur heavy hashing overhead. Do not respond by lowering the work factor to brute-forceable levels. Instead consider:
+- issuing sessions or short-lived access tokens after login;
+- rate limiting by account/IP/tenant with bounded exponential backoff;
+- reducing Basic exposure on high-traffic endpoints;
+- using connection pooling and bounded timeouts to the identity service;
+- measuring PBKDF2 latency, executor saturation, and requests/second.
 
-### Tài nguyên thread và DoS
+### Thread Resources and DoS
 
-`HttpServer.setExecutor(Executor)` cho phép chọn executor. Demo dùng fixed thread pool 4 vì request nhỏ và yêu cầu test đơn giản. Trong production cần:
-- giới hạn concurrency/queues, request body sizes, header sizes, timeouts, keep-alive;
-- deadline cho password/IdP/token checks;
-- bảo vệ khỏi credential stuffing và malformed Authorization headers;
-- không chạy blocking external IdP call vô thời hạn trong request thread;
-- có circuit breaker/fail-closed strategy nếu AuthN backend outage;
-- tách metrics `401` (auth fail) và `403` (authorization deny);
-- giới hạn CPU/memory để các request bất thường không làm mọi request khác không được xử lý.
+`HttpServer.setExecutor(Executor)` lets you choose the executor. The demo uses a 4-thread fixed pool because requests are small and tests are simple. Production needs:
+- bounded concurrency/queues, request body sizes, header sizes, timeouts, and keep-alive limits;
+- deadlines on password/IdP/token checks;
+- protection against credential stuffing and malformed `Authorization` headers;
+- never blocking request threads indefinitely on external IdP calls;
+- circuit breakers / fail-closed strategies during AuthN backend outages;
+- separating `401` (auth fail) and `403` (authorization deny) metrics;
+- CPU/memory bounds so abnormal requests cannot starve other traffic.
 
-JDK `jdk.httpserver` có một số system properties về timeouts và tối đa connections trong implementation, nhưng default không phải một gói security policy production đầy đủ. Xem JDK version/provider thực tế; không coi số liệu của demo là capacity benchmark.
+JDK `jdk.httpserver` provides several system properties for timeouts and max connections in the default implementation, yet defaults do not constitute a complete production security policy. Inspect your exact JDK version/provider, and never treat demo numbers as capacity benchmarks.
 
-## 13. Những lỗi phổ biến dễ gặp
+## 13. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Nhầm `java.net.Authenticator` với `com.sun.net.httpserver.Authenticator` | Cấu hình nhầm auth phía client | Dùng đúng `jdk.httpserver` cho inbound server |
-| Tạo context admin không gắn authenticator | Endpoint trở thành public | Gắn auth explicit và test security routes |
-| `setAuthenticator(null)` khi update config | Vô tình xóa yêu cầu xác thực | Chỉ thay auth trong quy trình được kiểm soát |
-| Tin `X-User` do client tự gửi | Impersonation | Dùng `exchange.getPrincipal()` từ trusted authenticator |
-| Xem `HttpPrincipal` đã có roles | Bỏ qua nguồn quyền mới nhất | Tra IdentityStore/policy engine |
-| Password đúng là được phép admin | AuthN ≠ AuthZ | Kiểm role, tenant, action, resource |
-| Trả `200` cho account disabled | Dùng credentials cũ | Recheck account state/expiry/revocation |
-| Dùng `403` cho mọi password sai | Không có challenge theo scheme | Dùng `401`/`WWW-Authenticate` phù hợp |
-| Trả `Success` khi token chỉ parse được | Chấp nhận unverified/expired token | Verify issuer/alg/audience/expiry/revocation |
-| Tin payload JWT chỉ sau Base64 decode | Có thể giả claims | Verify signature + trust policy trước |
-| Basic chạy qua HTTP công khai | Lộ username/password | Bắt buộc HTTPS/TLS |
-| Nghĩ Base64 là encryption | Credentials lộ nếu bị chặn | TLS và secret hygiene |
-| Hardcode password trong code production | Secret exposure | Vault/IdP, hash salted, rotation |
-| So plaintext password bằng `String.equals` | Lưu plaintext, side-channel | Password verifier với salt/cost và compare |
-| Coi 210.000 PBKDF2 iterations là tiêu chuẩn cố định | Không cập nhật security cost | Tuning và khuyến nghị hiện hành |
-| Token đơn giản nhưng không có expiry/revoke | Token bị lộ tồn tại mãi | Token lifecycle/rotation/expiry |
-| Một `AtomicReference` token dùng cho nhiều users | Trộn danh tính | Token store gắn subject/tenant/audience |
-| Chỉ kiểm role toàn cục, không check tenant | Cross-tenant data breach | Object-level authorization |
-| Context path `/admin` mặc định exact | Request `/admin-extra` có thể map nhầm | Exact handler path/router canonicalization |
-| Revoke role nhưng không recheck | User giữ quyền sau cập nhật | Server-side authorization per request |
-| Tin upstream header mà không có proxy trust boundary | Header spoofing | Strip headers, proxy mTLS/ACL, trusted forwarding |
-| Log Authorization hoặc token trong tracing | Lộ credentials | Redact secrets, sanitization |
-| Cache Basic password plaintext | Leak/khó revoke | Token/session hoặc bounded verified cache |
-| Dùng HTTP server gọn như full IdP | Thiếu bảo mật, audit, PKI, scaling | IdP/gateway/framework chuyên dụng |
-| Quên đóng HttpExchange/response body | Giữ socket/tài nguyên | try-with-resources + finally |
-| Không giới hạn login attempts | Brute-force/credential stuffing | Rate limit, lockout policy, monitoring |
-| Coi user ID hiển thị là globally unique | Collision/rename/tenant confusion | Opaque subject ID + tenant/issuer |
-| Test chỉ có request thành công | Không phát hiện bypass | Negative auth/authz tests |
+| Confusing `java.net.Authenticator` with `com.sun.net.httpserver.Authenticator` | Configures client auth instead of server | Use `jdk.httpserver` for inbound server auth |
+| Creating an admin context without setting an authenticator | Endpoint becomes public | Attach auth explicitly and test security routes |
+| Calling `setAuthenticator(null)` during config updates | Accidentally disables authentication | Modify auth only via controlled processes |
+| Trusting client-sent `X-User` | Impersonation | Read `exchange.getPrincipal()` from a trusted authenticator |
+| Assuming `HttpPrincipal` already holds roles | Misses current permissions | Query `IdentityStore`/policy engine |
+| Valid password grants admin access | AuthN ≠ AuthZ | Check role, tenant, action, resource |
+| Returning `200` for disabled accounts | Old credentials remain usable | Recheck account state/expiry/revocation |
+| Returning `403` for every wrong password | Lacks scheme challenge | Return `401`/`WWW-Authenticate` properly |
+| Returning `Success` merely when a token parses | Accepts unverified/expired tokens | Verify issuer/alg/audience/expiry/revocation |
+| Trusting JWT payloads right after Base64 decoding | Claims can be forged | Verify signature + trust policy first |
+| Running Basic over public plaintext HTTP | Exposes username/password | Require HTTPS/TLS |
+| Thinking Base64 is encryption | Credentials exposed if intercepted | TLS and secret hygiene |
+| Hardcoding passwords in production code | Secret exposure | Vault/IdP, salted hashes, rotation |
+| Comparing plaintext passwords with `String.equals` | Stores plaintext, side channels | Salted/costed password verifier and safe compare |
+| Treating 210,000 PBKDF2 iterations as a permanent standard | Fails to adapt security cost | Tune per current guidelines |
+| Simple tokens with no expiry/revocation | Leaked tokens live forever | Token lifecycle/rotation/expiry |
+| One `AtomicReference` token shared for multiple users | Mixes identities | Token store bound to subject/tenant/audience |
+| Checking only global role without checking tenant | Cross-tenant data breach | Object-level authorization |
+| Assuming `/admin` context matches exact path | `/admin-extra` gets routed there | Exact handler path / router canonicalization |
+| Revoking a role without re-checking | User retains old privileges | Per-request server-side authorization |
+| Trusting upstream headers without proxy boundary | Header spoofing | Strip headers, proxy mTLS/ACLs, trusted forwarding |
+| Logging `Authorization` or tokens in traces | Credential leak | Redact secrets, sanitize logs |
+| Caching plaintext Basic passwords | Leak / hard revocation | Tokens/sessions or bounded verified cache |
+| Using lightweight HTTP server as a full IdP | Missing security, audit, PKI, scaling | Dedicated IdP/gateway/framework |
+| Forgetting to close `HttpExchange`/response body | Leaks sockets/resources | try-with-resources + `finally` |
+| Unlimited login attempts | Brute-force / credential stuffing | Rate limiting, lockout policy, monitoring |
+| Assuming display usernames are globally unique | Collisions/renames/tenant confusion | Opaque subject ID + tenant/issuer |
+| Testing only happy-path requests | Misses bypass bugs | Negative auth/authz tests |
 
-## 14. Bộ kiểm thử nên có trước khi bật Authenticator
+## 14. Test Suite to Run Before Enabling Authenticator
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Public context không có Authorization | `200` nếu đúng route |
-| Protected Basic thiếu header | `401`, Basic challenge |
-| Basic password sai | `401` |
-| Basic username không tồn tại | `401`, không tiết lộ chi tiết account |
-| Basic Unicode username/password | Đúng theo charset policy, chỉ dùng TLS |
-| Basic hợp lệ đến `/me` | `200` và principal đúng user |
-| User role reader đến `/admin` | `403` |
-| User role admin đến `/admin` | `200` |
-| User reader giả `X-User: admin` | Vẫn `403`, không spoof |
-| Admin role revoked sau request thành công | Request sau `403` |
-| Account disabled sau khi đã dùng Basic | Request sau `401` |
-| Bearer thiếu token | `401`, Bearer challenge |
-| Bearer token malformed/unknown | `401`, không exception 500 |
-| Bearer token hợp lệ | `200` với đúng principal |
-| Bearer token revoked/expired | `401` |
-| Bearer token subject bị disabled | `401` hoặc theo scheme/profile đã định |
-| Bearer role không đủ | `403` |
-| `/admin-extra` không phải route | `404`, không xử lý như admin |
-| POST đến GET-only route sau auth | `405` + `Allow: GET` |
-| Quá nhiều lần sai mật khẩu | `429`/throttling theo policy |
-| IdP/credential backend lỗi | Fail closed, `503`/appropriate error không cấp quyền |
-| JWT sai issuer/audience/alg/expiry | Reject, không tin claims |
-| Các users có cùng username ở hai tenants | Không lẫn danh tính |
-| Reverse proxy forwarded user header giả | Bị strip hoặc reject |
-| Truy cập resource tenant khác | `403`/404 theo policy không lộ existence |
-| Burst concurrent credentials | Không trộn principals và không phá memory quotas |
-| Shutdown server khi requests đang chạy | Không leak threads/sockets, graceful policy |
+| Public context without `Authorization` | `200` on valid route |
+| Protected Basic missing header | `401`, Basic challenge |
+| Basic wrong password | `401` |
+| Basic nonexistent username | `401`, no account existence leak |
+| Basic Unicode username/password | Matches charset policy, over TLS only |
+| Valid Basic to `/me` | `200` with matching principal |
+| User with `reader` role accessing `/admin` | `403` |
+| User with `admin` role accessing `/admin` | `200` |
+| `reader` user spoofing `X-User: admin` | Still `403`, no spoofing |
+| `admin` role revoked after a successful request | Subsequent request returns `403` |
+| Account disabled after prior Basic success | Subsequent request returns `401` |
+| Bearer missing token | `401`, Bearer challenge |
+| Malformed/unknown Bearer token | `401`, no 500 exception |
+| Valid Bearer token | `200` with right principal |
+| Revoked/expired Bearer token | `401` |
+| Bearer token whose subject is disabled | `401` or per defined scheme/profile |
+| Insufficient Bearer role | `403` |
+| `/admin-extra` invalid route | `404`, not treated as admin |
+| POST to GET-only route after auth | `405` + `Allow: GET` |
+| Excessive wrong password attempts | `429`/throttling per policy |
+| IdP/credential backend failure | Fail closed, `503`/safe error without granting access |
+| JWT wrong issuer/audience/alg/expiry | Reject; never trust claims |
+| Users sharing a username in two tenants | Identities do not collide |
+| Forged reverse-proxy forwarded user header | Stripped or rejected |
+| Accessing another tenant's resource | `403`/404 per policy without leaking existence |
+| Burst of concurrent credentials | No principal mixing or memory quota breach |
+| Server shutdown with in-flight requests | No thread/socket leaks; graceful policy |
 
-**Hãy kiểm tra status code và cả business effect**. Một endpoint trả `403` nhưng đã ghi dữ liệu vào database trước bước kiểm quyền vẫn là lỗ hổng. Authorization phải xảy ra trước side effect không thể rollback, hoặc được bảo vệ bằng transaction/policy ở gần thời điểm commit.
+**Verify both status codes and business side effects.** An endpoint returning `403` after writing to a database prior to checking permissions is still a vulnerability. Authorization must execute before irreversible side effects, or be guarded by transactions/checks near commit time.
 
-### Ví dụ kiểm tra thủ công bằng curl trên HTTPS thật
+### Manual Inspection Example Using curl Against Real HTTPS
 
 ~~~bash
-# Chỉ dùng endpoint HTTPS đã được cấu hình bằng certificate tin cậy.
+# Use only against an HTTPS endpoint configured with a trusted certificate.
 curl -i https://service.example.invalid/me
 curl -i -u 'user:password' https://service.example.invalid/me
 curl -i -H "Authorization: Bearer <access-token>" \
   https://service.example.invalid/token
 ~~~
 
-Các lệnh này chỉ là **minh họa**, hostname `example.invalid` không phải server đang chạy và `<access-token>` là placeholder. **Không** đặt mật khẩu thật trong terminal history hoặc CI logs, không dùng `curl -k` bỏ kiểm TLS certificate. Với Basic, `curl -u` có thể làm lộ secret qua process arguments và shell history; dùng phương án nhập secret an toàn của môi trường đang triển khai.
+These commands are **illustrative only**; `example.invalid` is not a running server and `<access-token>` is a placeholder. **Never** put real passwords in terminal history or CI logs, and never pass `curl -k` to skip TLS certificate validation. With Basic, `curl -u` can expose secrets in process arguments and shell history; use your environment's secure secret-input mechanism.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Authenticator của HTTP server JDK nằm ở đâu?** `com.sun.net.httpserver.Authenticator` trong `jdk.httpserver`.
-2. **Có phải `java.net.Authenticator` không?** Không, lớp `java.net` là cơ chế khác cho client-side auth.
-3. **Làm sao bật auth chỉ cho `/admin`?** Tạo `HttpContext` cho route, gọi `setAuthenticator` trên context ấy.
-4. **Có cần auth toàn bộ HttpServer khi chỉ một context riêng cần không?** Không, cấu hình từng context; kiểm tra policy mặc định.
-5. **`BasicAuthenticator` cần override gì?** `checkCredentials(String,String)`.
-6. **Tại sao dùng `BasicAuthenticator(realm, UTF_8)`?** Charset explicit phù hợp Unicode, hỗ trợ từ Java 14.
-7. **Base64 trong HTTP Basic có mã hóa bí mật không?** Không, cần TLS.
-8. **`Retry(401)` thường biểu thị điều gì?** Client chưa cung cấp auth hoặc cần challenge và request khác.
-9. **`Failure(401)` khác Retry thế nào?** Đã thử kiểm credentials nhưng thất bại.
-10. **`Success` mang đối tượng gì?** `HttpPrincipal` của danh tính đã xác thực.
-11. **Handler lấy principal bằng API nào?** `exchange.getPrincipal()`.
-12. **`HttpPrincipal` tự chứa role admin không?** Không, chỉ username/realm.
-13. **Một user đúng password nhưng thiếu role trả gì?** Thông thường `403`.
-14. **Thiếu hoặc sai password trả gì?** `401` kèm Basic challenge phù hợp.
-15. **Tại sao không tin `X-User` do request tự mang?** Client giả được thông tin danh tính.
-16. **Tại sao kiểm tra exact path với `/admin`?** HttpServer dùng longest-prefix matching, có thể chọn context cho `/admin-extra`.
-17. **Tại sao hash password với salt riêng?** Không lưu plaintext và tăng chi phí tấn công offline.
-18. **PBKDF2 work factor trong demo có phải cấu hình production chuẩn không?** Không.
-19. **Bearer token có phải bí mật không?** Có, phải dùng TLS, expiry, revocation và scope.
-20. **Làm sao thu hồi opaque token đơn giản trong demo?** `activeTokenHash.set(null)`.
-21. **Thu hồi role có tự hủy mọi request đã pass authz không?** Không, request in-flight có race.
-22. **Khác biệt role và identity?** Identity là subject; role là một đầu vào cho authorization.
-23. **Dùng JWT có thể chỉ Base64-decode claims rồi tin không?** Không, phải verify chữ ký/trust/claims.
-24. **Một endpoint admin thiếu setAuthenticator có an toàn không?** Không nếu không có lớp bảo vệ khác.
-25. **Có nên bind demo Basic server lên `0.0.0.0` không?** Không, code chỉ intended loopback.
-26. **Dùng Basic trên internet cần gì?** HTTPS/TLS, credential lifecycle, rate limit, audit và policy.
-27. **Nếu IdP không trả lời, có nên mặc định Success không?** Không, fail closed.
-28. **Tại sao dùng `ConcurrentHashMap` và immutable role sets?** Hạn chế race và trạng thái thay đổi giữa các handler threads.
-29. **Tại sao trong demo `minh` gửi `X-User: linh` vẫn 403?** User thực được lấy từ HttpPrincipal chứ không lấy spoofed header.
-30. **Nếu nhiều tenants có username “linh” giống nhau, dùng tên làm global ID có được không?** Không; dùng stable subject ID và tenant/issuer.
-31. **Endpoint thêm mới nên có auth mặc định gì?** Deny by default cho route protected, explicit policy từng endpoint.
-32. **JDK HTTP server gọn có tự thay OAuth2/OIDC provider không?** Không, chỉ cung cấp primitive nhận và xử lý requests.
-33. **Vì sao 403 khác 401 dù cả hai ngăn request?** 401 liên quan xác thực, 403 là quyền sau xác thực.
-34. **Làm sao tránh leak token/password trong log?** Redact Authorization, không log query secrets, kiểm soát tracing.
-35. **Một custom Authenticator có nên lưu currentUsername trong field shared không?** Không; dùng local request state và principal.
-36. **Sau khi authn/authz pass có thể bỏ qua kiểm object tenant không?** Không, cần resource-level authorization.
+1. **Where does the JDK HTTP server's `Authenticator` live?** `com.sun.net.httpserver.Authenticator` in `jdk.httpserver`.
+2. **Is it `java.net.Authenticator`?** No, the `java.net` class is a separate mechanism for client-side auth.
+3. **How do you enable auth only for `/admin`?** Create an `HttpContext` for that route and call `setAuthenticator` on it.
+4. **Must the entire `HttpServer` use auth when only one context needs it?** No, configure per context; review default policies.
+5. **What does `BasicAuthenticator` require overriding?** `checkCredentials(String, String)`.
+6. **Why use `BasicAuthenticator(realm, UTF_8)`?** Explicit charset handles Unicode cleanly and is supported since Java 14.
+7. **Does Base64 in HTTP Basic encrypt secrets?** No, TLS is required.
+8. **What does `Retry(401)` typically indicate?** The client has not provided auth or needs a challenge and another request.
+9. **How does `Failure(401)` differ from `Retry`?** Credential verification was attempted and failed.
+10. **What object does `Success` carry?** The `HttpPrincipal` of the authenticated identity.
+11. **Which API lets the handler retrieve the principal?** `exchange.getPrincipal()`.
+12. **Does `HttpPrincipal` automatically contain the `admin` role?** No, only username and realm.
+13. **What does a user with a valid password but missing role receive?** Typically `403`.
+14. **What do missing or wrong passwords return?** `401` with the appropriate Basic challenge.
+15. **Why not trust `X-User` sent by the request?** Clients can spoof identity headers.
+16. **Why check exact path for `/admin`?** `HttpServer` uses longest-prefix matching and may route `/admin-extra` to that context.
+17. **Why hash passwords with a per-user salt?** Avoids storing plaintext and raises the cost of offline attacks.
+18. **Is the demo's PBKDF2 work factor a standard production configuration?** No.
+19. **Is a Bearer token a secret?** Yes; it requires TLS, expiry, revocation, and scoping.
+20. **How does the demo revoke its simple opaque token?** `activeTokenHash.set(null)`.
+21. **Does revoking a role abort in-flight requests that already passed authz?** No, in-flight requests can race.
+22. **What distinguishes a role from an identity?** Identity is the subject; role is an input to authorization.
+23. **With JWTs, can you simply Base64-decode claims and trust them?** No, signature/trust/claims must all be verified.
+24. **Is an admin endpoint missing `setAuthenticator` safe?** No, unless another protective layer guards it.
+25. **Should the demo Basic server bind `0.0.0.0`?** No, the code is intended for loopback only.
+26. **What is needed to use Basic over the Internet?** HTTPS/TLS, credential lifecycle, rate limits, auditing, and policies.
+27. **If the IdP does not respond, should it default to `Success`?** No, fail closed.
+28. **Why use `ConcurrentHashMap` and immutable role sets?** Reduces races and partial mutations across handler threads.
+29. **Why does `minh` sending `X-User: linh` still get 403 in the demo?** The real user is read from `HttpPrincipal`, ignoring the spoofed header.
+30. **If multiple tenants share username "linh", can display name serve as global ID?** No; use stable subject IDs plus tenant/issuer.
+31. **What should default auth be for newly added endpoints?** Deny-by-default for protected routes, with explicit policy per endpoint.
+32. **Does the lightweight JDK HTTP server replace an OAuth2/OIDC provider?** No, it only provides primitives for receiving and handling requests.
+33. **Why does 403 differ from 401 even though both reject requests?** 401 relates to authentication; 403 relates to permissions after authentication.
+34. **How do you avoid leaking tokens/passwords in logs?** Redact `Authorization`, do not log query secrets, and sanitize traces.
+35. **Should a custom `Authenticator` store `currentUsername` in a shared field?** No; use local per-request state and the principal.
+36. **After authn/authz pass, can you skip checking the object's tenant?** No, resource-level authorization is still required.
 
-## 16. Tài liệu chính thức đang áp dụng
+## 16. Current Official Documentation
 
-- [Java SE 25 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/module-summary.html): HTTP server API gọn, limitations và module.
-- [Java SE 25 — HttpServer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): khởi tạo context, longest-prefix path routing, executor, lifecycle.
-- [Java SE 25 — HttpContext](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): `setAuthenticator`, handler, filters và context attributes.
-- [Java SE 25 — Authenticator](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/Authenticator.html): `authenticate` và ba kết quả `Success/Retry/Failure`.
-- [Java SE 25 — BasicAuthenticator](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/BasicAuthenticator.html): HTTP Basic, `checkCredentials`, realm và overload charset UTF-8.
+- [Java SE 25 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/module-summary.html): lightweight HTTP server API, limitations, and module.
+- [Java SE 25 — HttpServer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): creating contexts, longest-prefix path routing, executor, lifecycle.
+- [Java SE 25 — HttpContext](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): `setAuthenticator`, handler, filters, and context attributes.
+- [Java SE 25 — Authenticator](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/Authenticator.html): `authenticate` and `Success`/`Retry`/`Failure` results.
+- [Java SE 25 — BasicAuthenticator](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/BasicAuthenticator.html): HTTP Basic, `checkCredentials`, realm, and UTF-8 charset overload.
 - [Java SE 25 — HttpPrincipal](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpPrincipal.html): username, realm.
 - [Java SE 25 — HttpExchange](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): `getPrincipal`, request/response headers, status/stream lifecycle.
-- [Java SE 25 — HttpsServer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): embedded HTTPS khi có SSLContext/TLS config.
-- [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): kiểm thử HTTP client trong JDK.
-- [Java SE 25 — PBEKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html): password-derived key parameters và clearPassword.
-- [Java SE 25 — MessageDigest](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html): `isEqual` khi so verifier/token digest.
-- [RFC 7617 — The Basic HTTP Authentication Scheme](https://www.rfc-editor.org/rfc/rfc7617): HTTP Basic và Base64 credential handling.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer Authorization, WWW-Authenticate và bảo mật bearer tokens.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status 401, 403, 404, 405 và challenge semantics.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, password policies, account lifecycle và defensive design.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): modern password hashing, salt và cost tuning.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): default deny, least privilege và object-level authorization.
+- [Java SE 25 — HttpsServer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): embedded HTTPS with `SSLContext`/TLS config.
+- [Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): JDK HTTP testing client.
+- [Java SE 25 — PBEKeySpec](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html): password-derived key parameters and `clearPassword`.
+- [Java SE 25 — MessageDigest](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html): `isEqual` for comparing verifiers/token digests.
+- [RFC 7617 — The Basic HTTP Authentication Scheme](https://www.rfc-editor.org/rfc/rfc7617): HTTP Basic and Base64 credential handling.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer `Authorization`, `WWW-Authenticate`, and bearer token security.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP 401, 403, 404, 405 statuses and challenge semantics.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, password policies, account lifecycle, and defensive design.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): modern password hashing, salts, and cost tuning.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): default deny, least privilege, and object-level authorization.
 
-**Kết luận:** `HttpContext.setAuthenticator` cho phép HTTP server gọn yêu cầu **xác thực theo endpoint**, `BasicAuthenticator` phù hợp khi chọn Basic qua transport an toàn, còn custom `Authenticator` có thể kiểm tra Bearer token theo trusted issuer/store. Sau khi `Success` tạo `HttpPrincipal`, ứng dụng vẫn phải kiểm tra **role, account state, tenant, resource và action** ở authorization layer. **401 và 403 là hai loại thất bại khác nhau**. Khi yêu cầu tăng lên (nhiều users, OIDC/SSO, lifecycle tokens, audit, cross-service trust), hãy để IdP/gateway/security framework quản lý danh tính, thay vì biến primitive `jdk.httpserver` thành một hệ thống IAM tự chế.
+**Conclusion:** `HttpContext.setAuthenticator` enables a lightweight HTTP server to enforce **per-endpoint authentication**; `BasicAuthenticator` works when Basic is appropriate over a secure transport, while a custom `Authenticator` can verify Bearer tokens against a trusted issuer/store. Once `Success` attaches an `HttpPrincipal`, the application must still verify **roles, account state, tenant, resource, and action** in the authorization layer. **401 and 403 represent two distinct failure types.** As requirements grow (many users, OIDC/SSO, token lifecycles, audits, cross-service trust), delegate identity management to an IdP/gateway/security framework instead of turning `jdk.httpserver` primitives into a homegrown IAM system.

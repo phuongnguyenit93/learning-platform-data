@@ -1,32 +1,32 @@
-# Chọn map, filter, flatMap hoặc mapMulti theo hình dạng đầu ra
+# Choosing map, filter, flatMap, or mapMulti Based on Output Shape
 
-Khi xây dựng Stream pipeline, hãy bắt đầu bằng câu hỏi: **mỗi phần tử đầu vào có thể tạo ra bao nhiêu phần tử đầu ra?** Câu trả lời thường cho biết nên dùng `map`, `filter`, `flatMap` hay `mapMulti`.
+When building a Stream pipeline, start with the question: **how many output elements can each input element produce?** The answer usually tells you whether to use `map`, `filter`, `flatMap`, or `mapMulti`.
 
-- Dùng `map` khi mỗi phần tử tạo đúng một giá trị tương ứng.
-- Dùng `filter` khi chỉ cần giữ hoặc loại chính phần tử đó.
-- Dùng `flatMap` khi mỗi phần tử được chuyển thành một Stream và các Stream con cần được làm phẳng.
-- Dùng `mapMulti` khi cần phát trực tiếp không, một hoặc nhiều giá trị bằng Consumer, thường qua vòng lặp hoặc nhiều nhánh điều kiện.
+- Use `map` when each element produces exactly one corresponding value.
+- Use `filter` when you only need to keep or discard the element itself.
+- Use `flatMap` when each element is converted into a Stream and those nested Streams need to be flattened.
+- Use `mapMulti` when you need to emit zero, one, or many values directly using a Consumer, typically through loops or multiple conditional branches.
 
-Các phương thức này đều thuộc Stream API hiện hành. `mapMulti` được bổ sung từ Java 16 và vẫn hữu ích trong Java hiện đại khi mô hình phát kết quả phù hợp.
+All of these methods belong to the current Stream API. `mapMulti` was added in Java 16 and remains useful in modern Java when the emission model fits.
 
-## 1. Xác định hình dạng đầu ra
+## 1. Identify the Output Shape
 
-Hãy nhìn vào quan hệ giữa một phần tử nguồn và kết quả mà nó đóng góp:
+Look at the relationship between a source element and the results it contributes:
 
-| Hình dạng đầu ra | Thao tác phù hợp | Ví dụ |
+| Output shape | Suitable operation | Example |
 |---|---|---|
-| Một đầu vào thành đúng một đầu ra | `map` | Chuyển tên thành chữ hoa |
-| Một đầu vào thành không hoặc một đầu ra, giữ nguyên kiểu phần tử | `filter` | Chỉ giữ đơn hàng hợp lệ |
-| Một đầu vào thành một Stream con, sau đó làm phẳng | `flatMap` | Mỗi khách hàng có một Stream đơn hàng |
-| Một đầu vào phát không, một hoặc nhiều đầu ra qua Consumer | `mapMulti` | Duyệt các dòng hàng và phát SKU hợp lệ |
+| One input to exactly one output | `map` | Convert names to uppercase |
+| One input to zero or one output, preserving element type | `filter` | Keep only valid orders |
+| One input to a nested Stream, then flattened | `flatMap` | Each customer has a Stream of orders |
+| One input emitting zero, one, or many outputs via Consumer | `mapMulti` | Iterate over line items and emit valid SKUs |
 
-Sự khác biệt quan trọng là `map` và `filter` thể hiện các phép biến đổi đơn giản. `flatMap` và `mapMulti` xử lý trường hợp một phần tử nguồn có thể đóng góp nhiều phần tử vào Stream kết quả.
+The key distinction is that `map` and `filter` represent single-element transformations. `flatMap` and `mapMulti` handle cases where one source element can contribute multiple elements to the resulting Stream.
 
-## 2. Dùng map cho quan hệ một-một
+## 2. Use map for a One-to-One Relationship
 
-Chọn `map` khi mỗi phần tử nguồn luôn tạo ra đúng một giá trị đầu ra. Mapper trả về giá trị mới cho phần tử hiện tại.
+Choose `map` when each source element always produces exactly one output value. The mapper returns the new value for the current element.
 
-Ví dụ chuyển tên người dùng thành chữ hoa:
+Example converting user names to uppercase:
 
 ```java
 import java.util.List;
@@ -38,21 +38,21 @@ List<String> normalizedNames = names.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [AN, BINH, CHI]
 ```
 
-Mỗi tên đóng góp chính xác một tên đã chuẩn hóa. Nếu mapper trả về `null`, Stream vẫn có một phần tử đầu ra có giá trị null; `map` không tự loại phần tử đó.
+Each name contributes exactly one normalized name. If the mapper returns `null`, the Stream still has an output element with a null value; `map` does not automatically drop that element.
 
-Dùng `map` khi có thể diễn đạt rõ phép chuyển đổi một giá trị thành một giá trị. Không cần dùng `mapMulti` chỉ để gọi Consumer đúng một lần cho mỗi phần tử.
+Use `map` when you can clearly express a one-value-to-one-value transformation. There is no need to use `mapMulti` just to call the Consumer exactly once per element.
 
-## 3. Dùng filter khi chỉ giữ hoặc loại phần tử
+## 3. Use filter When Only Keeping or Dropping Elements
 
-Chọn `filter` khi phần tử nào thỏa điều kiện thì được giữ nguyên, phần tử không thỏa bị loại. Predicate trả về `true` hoặc `false`.
+Choose `filter` when elements satisfying a condition are kept as-is and those that do not are dropped. The predicate returns `true` or `false`.
 
-Ví dụ lấy các đơn hàng đã thanh toán:
+Example getting paid orders:
 
 ```java
 import java.util.List;
@@ -70,9 +70,9 @@ List<Order> paidOrders = orders.stream()
     .toList();
 ```
 
-Kết quả là hai đơn hàng `O-100` và `O-102`. Mỗi phần tử nguồn được giữ lại hoặc bị loại; `filter` không tạo một giá trị thay thế.
+The result is the two orders `O-100` and `O-102`. Each source element is either kept or discarded; `filter` does not create a replacement value.
 
-Nếu muốn vừa lọc vừa chuyển đổi kiểu hoặc nội dung, hãy kết hợp `filter` với `map`:
+If you want to both filter and change the type or content, combine `filter` with `map`:
 
 ```java
 List<String> paidOrderIds = orders.stream()
@@ -81,13 +81,13 @@ List<String> paidOrderIds = orders.stream()
     .toList();
 ```
 
-Pipeline này giữ các đơn đã thanh toán, sau đó chuyển mỗi đơn còn lại thành một mã đơn hàng. Cách tách này thường dễ đọc hơn việc dùng một mapper phát kết quả cho trường hợp chỉ có một kết quả.
+This pipeline keeps paid orders, then transforms each remaining order into an order ID. Splitting it this way is usually easier to read than using a result-emitting mapper when there is at most one result.
 
-## 4. Dùng flatMap khi mỗi phần tử tạo một Stream con
+## 4. Use flatMap When Each Element Produces a Nested Stream
 
-Chọn `flatMap` khi phép biến đổi tự nhiên trả về một Stream cho mỗi phần tử nguồn. `flatMap` lấy các phần tử từ từng Stream con và nối chúng thành một Stream kết quả.
+Choose `flatMap` when the transformation naturally returns a Stream for each source element. `flatMap` takes the elements from each nested Stream and concatenates them into a single resulting Stream.
 
-Ví dụ, mỗi phòng ban có danh sách nhân viên. Ta muốn tạo một Stream chứa tất cả nhân viên:
+For example, each department has a list of employees. We want to create a Stream containing all employees:
 
 ```java
 import java.util.List;
@@ -110,9 +110,9 @@ List<Employee> allEmployees = departments.stream()
     .toList();
 ```
 
-Mỗi phòng ban tạo ra một Stream nhân viên. `flatMap` làm phẳng các Stream con đó thành một Stream nhân viên duy nhất. Phòng ban có danh sách rỗng đóng góp không nhân viên; phòng ban có một hoặc nhiều nhân viên đóng góp tương ứng số phần tử đó.
+Each department produces a Stream of employees. `flatMap` flattens those nested Streams into a single Stream of employees. A department with an empty list contributes zero employees; a department with one or more employees contributes that number of elements.
 
-Có thể lọc dữ liệu con ngay trong Stream con:
+Nested data can be filtered right inside the nested Stream or downstream:
 
 ```java
 List<String> employeeNames = departments.stream()
@@ -122,13 +122,13 @@ List<String> employeeNames = departments.stream()
     .toList();
 ```
 
-Dùng `flatMap` khi Stream con là cách biểu diễn tự nhiên của phép biến đổi, hoặc khi muốn tiếp tục sử dụng các thao tác Stream trên dữ liệu con.
+Use `flatMap` when a nested Stream is the natural representation of the transformation, or when you want to continue applying Stream operations to the child data.
 
-## 5. Dùng mapMulti khi muốn phát trực tiếp kết quả
+## 5. Use mapMulti When You Want to Emit Results Directly
 
-Chọn `mapMulti` khi mỗi phần tử nguồn có thể tạo ra không, một hoặc nhiều giá trị và logic phát kết quả phù hợp với vòng lặp hoặc các nhánh điều kiện.
+Choose `mapMulti` when each source element can produce zero, one, or many values and the emission logic fits a loop or conditional branches.
 
-Ví dụ, mỗi đơn hàng có nhiều dòng hàng. Ta chỉ muốn phát SKU của các dòng có số lượng dương:
+For example, each order has multiple line items. We only want to emit SKUs for items with a positive quantity:
 
 ```java
 import java.util.List;
@@ -159,17 +159,17 @@ List<String> purchasedSkus = ordersWithItems.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [BOOK-01, BAG-03, NOTE-04]
 ```
 
-Mapper duyệt các dòng hàng và gọi `consumer.accept` cho từng SKU hợp lệ. Dòng hàng có số lượng bằng không không phát kết quả; đơn hàng rỗng cũng không phát kết quả. Không cần tạo một Stream con riêng cho từng đơn hàng.
+The mapper iterates over the line items and calls `consumer.accept` for each valid SKU. A line item with zero quantity emits no result; an empty order also emits no result. There is no need to create a separate nested Stream for each order.
 
-## 6. So sánh flatMap và mapMulti trên cùng dữ liệu
+## 6. Comparing flatMap and mapMulti on the Same Data
 
-Cả `flatMap` và `mapMulti` đều có thể làm phẳng dữ liệu con. Với ví dụ đơn hàng ở trên, có thể dùng `flatMap` như sau:
+Both `flatMap` and `mapMulti` can flatten nested data. With the order example above, `flatMap` can be used as follows:
 
 ```java
 List<String> purchasedSkus = ordersWithItems.stream()
@@ -179,7 +179,7 @@ List<String> purchasedSkus = ordersWithItems.stream()
     .toList();
 ```
 
-Hoặc dùng `mapMulti`:
+Or using `mapMulti`:
 
 ```java
 List<String> purchasedSkus = ordersWithItems.stream()
@@ -193,18 +193,18 @@ List<String> purchasedSkus = ordersWithItems.stream()
     .toList();
 ```
 
-Hai cách diễn đạt cùng quy tắc và cho kết quả giống nhau. Chọn theo cấu trúc logic:
+Both express the same rule and produce identical results. Choose based on the structure of the logic:
 
-- `flatMap` phù hợp khi mỗi phần tử dễ dàng được chuyển thành một Stream con và các phép lọc, chuyển đổi bên trong Stream con giúp mã rõ ràng.
-- `mapMulti` phù hợp khi muốn duyệt dữ liệu con trực tiếp, có nhiều nhánh phát kết quả hoặc không cần xây dựng biểu thức Stream con.
+- `flatMap` fits well when each element is easily turned into a nested Stream and filtering or mapping inside the nested Stream keeps the code clear.
+- `mapMulti` fits well when you want to iterate over child data directly, have multiple emission branches, or do not need to construct a nested Stream expression.
 
-Không nên kết luận rằng `mapMulti` luôn nhanh hơn `flatMap`. Chi phí thực tế phụ thuộc vào dữ liệu, số lượng kết quả, cách viết mapper và phiên bản JDK. Hãy chọn cách rõ ràng trước; chỉ tối ưu theo số đo khi hiệu năng thực sự là yêu cầu.
+Do not conclude that `mapMulti` is always faster than `flatMap`. Actual cost depends on the data, number of results, how the mapper is written, and the JDK version. Choose the clearer approach first; optimize based on measurements only when performance is genuinely required.
 
-## 7. Dùng mapMulti cho trường hợp không hoặc một kết quả
+## 7. Using mapMulti for Zero or One Result
 
-`mapMulti` có thể phát không hoặc một giá trị, nhưng điều đó không có nghĩa nó luôn là lựa chọn tốt nhất.
+`mapMulti` can emit zero or one value, but that does not mean it is always the best choice.
 
-Ví dụ chỉ phát tên người dùng nếu có dữ liệu:
+For example, emitting a user's display name only if present:
 
 ```java
 import java.util.List;
@@ -228,7 +228,7 @@ List<String> displayNames = profiles.stream()
     .toList();
 ```
 
-Trường hợp này cũng có thể được diễn đạt bằng `map` kết hợp `filter`:
+This case can also be expressed using `map` combined with `filter`:
 
 ```java
 List<String> displayNames = profiles.stream()
@@ -238,22 +238,22 @@ List<String> displayNames = profiles.stream()
     .toList();
 ```
 
-Nếu logic chỉ là chuyển một giá trị tùy chọn thành không hoặc một kết quả, cách dùng `map` và `filter` thường dễ hiểu hơn. Chọn `mapMulti` khi việc phát kết quả nằm trong một quy tắc xử lý lớn hơn hoặc có thể mở rộng thành nhiều kết quả.
+If the logic is simply turning an optional value into zero or one result, `map` and `filter` are usually easier to understand. Choose `mapMulti` when emitting results is part of a larger processing rule or can expand into multiple results.
 
-## 8. Khi nào mapMulti không phải lựa chọn phù hợp?
+## 8. When Is mapMulti Not the Right Choice?
 
-Hãy tránh dùng `mapMulti` trong các tình huống sau nếu một thao tác Stream đơn giản hơn đã thể hiện chính xác ý định:
+Avoid using `mapMulti` in the following situations if a simpler Stream operation already expresses your intent accurately:
 
-- Mỗi đầu vào luôn tạo đúng một đầu ra: dùng `map`.
-- Chỉ cần giữ hoặc loại phần tử hiện tại: dùng `filter`.
-- Mapper vốn trả về một Stream và các thao tác Stream con dễ đọc: dùng `flatMap`.
-- Logic phát kết quả quá dài và làm pipeline khó hiểu: tách quy tắc nghiệp vụ thành phương thức riêng hoặc dùng một Stream con có cấu trúc rõ ràng.
+- Each input always produces exactly one output: use `map`.
+- You only need to keep or discard the current element: use `filter`.
+- The mapper naturally returns a Stream and nested Stream operations are easy to read: use `flatMap`.
+- Emission logic is too long and makes the pipeline hard to understand: extract the business rule into a separate method or use a clearly structured nested Stream.
 
-`mapMulti` cũng không phải nơi để cập nhật collection dùng chung. Hãy phát dữ liệu bằng Consumer và dùng terminal operation hoặc collector để thu thập kết quả. Điều này đặc biệt quan trọng với parallel Stream, nơi mapper của nhiều phần tử nguồn có thể chạy đồng thời.
+`mapMulti` is also not the place to update a shared collection. Emit data via the Consumer and use a terminal operation or collector to gather the results. This is especially important for parallel Streams, where mappers for multiple source elements may run concurrently.
 
-## 9. Chú ý kiểu dữ liệu đầu ra
+## 9. Paying Attention to Output Data Types
 
-Kiểu phần tử của Stream kết quả được xác định bởi kiểu `R` của `map`, `flatMap` hoặc `mapMulti`. Khi dùng `mapMulti`, nếu trình biên dịch không suy luận được kiểu đầu ra từ ngữ cảnh, có thể chỉ định kiểu tường minh:
+The element type of the resulting Stream is determined by type `R` of `map`, `flatMap`, or `mapMulti`. When using `mapMulti`, if the compiler cannot infer the output type from context, you can specify the type explicitly:
 
 ```java
 import java.util.List;
@@ -274,42 +274,41 @@ List<String> labels = source.stream()
     .toList();
 ```
 
-Với dữ liệu số nguyên thủy, Stream API có các biến thể `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble`. Chúng phát giá trị qua `IntConsumer`, `LongConsumer` hoặc `DoubleConsumer` và trả về Stream chuyên biệt tương ứng. Hãy dùng các biến thể này khi kiểu kết quả phù hợp và các phép toán số học tiếp theo cần làm việc trực tiếp trên kiểu nguyên thủy.
+For primitive numeric data, the Stream API provides the `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` variants. They emit values via `IntConsumer`, `LongConsumer`, or `DoubleConsumer` and return the corresponding specialized Stream. Use these variants when the result type matches and subsequent arithmetic operations need to work directly on primitive types.
 
-## 10. Cây quyết định chọn thao tác
+## 10. Decision Tree for Choosing an Operation
 
-Có thể áp dụng thứ tự câu hỏi sau khi thiết kế pipeline:
+You can follow this sequence of questions when designing a pipeline:
 
 ```text
-Mỗi phần tử nguồn cần tạo ra kết quả như thế nào?
+How should each source element produce results?
              |
-             +-- Luôn đúng một giá trị
+             +-- Always exactly one value
              |       |
              |       +-- map
              |
-             +-- Giữ hoặc loại chính phần tử đó
+             +-- Keep or discard the element itself
              |       |
              |       +-- filter
              |
-             +-- Chuyển thành một Stream con
+             +-- Convert into a nested Stream
              |       |
              |       +-- flatMap
              |
-             +-- Phát trực tiếp 0, 1 hoặc nhiều giá trị
+             +-- Directly emit 0, 1, or many values
                      |
                      +-- mapMulti
 ```
 
-Đây là hướng dẫn lựa chọn thực tế, không phải quy tắc cứng. Một số trường hợp có thể viết bằng nhiều thao tác khác nhau. Hãy chọn cách biểu đạt đúng cấu trúc dữ liệu và dễ hiểu nhất đối với người bảo trì pipeline.
+This is a practical selection guide, not a rigid rule. Some cases can be written with several different operations. Choose the approach that accurately represents the data structure and is easiest to understand for whoever maintains the pipeline.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `map`: một phần tử nguồn tạo đúng một giá trị đầu ra.
-- `filter`: giữ hoặc loại phần tử nguồn theo điều kiện.
-- `flatMap`: chuyển mỗi phần tử thành Stream con rồi làm phẳng.
-- `mapMulti`: phát không, một hoặc nhiều giá trị bằng Consumer.
-- Dùng `mapMulti` khi vòng lặp hoặc các nhánh điều kiện mô tả logic phát kết quả tự nhiên.
-- Không giả định `mapMulti` luôn nhanh hơn `flatMap`; đo hiệu năng nếu cần tối ưu.
+- `map`: one source element produces exactly one output value.
+- `filter`: keeps or discards source elements based on a condition.
+- `flatMap`: converts each element into a nested Stream and then flattens.
+- `mapMulti`: emits zero, one, or many values using a Consumer.
+- Use `mapMulti` when loops or conditional branches describe the emission logic naturally.
+- Do not assume `mapMulti` is always faster than `flatMap`; measure performance if optimization is needed.
 
-Khi bắt đầu từ hình dạng đầu ra, ta thường chọn được đúng thao tác Stream ngay từ đầu. Pipeline nhờ đó ngắn gọn, dễ đọc và thể hiện rõ ý định xử lý dữ liệu.
-
+When you start from the output shape, you usually pick the right Stream operation right away. As a result, the pipeline becomes concise, readable, and clearly expresses the data processing intent.

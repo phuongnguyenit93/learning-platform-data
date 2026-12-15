@@ -1,31 +1,31 @@
-# TemporalQuery, TemporalQueries và truy vấn riêng trong Java
+# TemporalQuery, TemporalQueries, and Custom Queries in Java
 
-> **Module:** Java 8 — Temporal và Clock. Chủ đề chính: cách **hỏi một đối tượng thời gian để lấy thông tin** bằng `TemporalAccessor.query(TemporalQuery<R>)`, các bộ truy vấn có sẵn `TemporalQueries` và cách tự xây `TemporalQuery` theo quy tắc nghiệp vụ. Toàn bộ API cốt lõi của bài có từ Java 8 và vẫn được dùng trong JDK hiện đại.
+> **Module:** Java 8 — Temporal and Clock. Main topic: how to **query a temporal object to extract information** using `TemporalAccessor.query(TemporalQuery<R>)`, the built-in queries in `TemporalQueries`, and how to write custom `TemporalQuery` implementations for business rules. All core APIs in this lesson date back to Java 8 and remain in use in modern JDKs.
 
-## 1. TemporalQuery giải quyết bài toán gì?
+## 1. What Problem Does TemporalQuery Solve?
 
-Trong `java.time`, mỗi loại dữ liệu thời gian chứa thông tin khác nhau:
+In `java.time`, each date-time type holds different information:
 
-- `LocalDate` biết **năm, tháng, ngày**, nhưng không biết giờ hoặc múi giờ.
-- `LocalTime` biết **giờ, phút, giây**, nhưng không có ngày.
-- `LocalDateTime` có ngày và giờ địa phương, nhưng **không có offset/zone**.
-- `OffsetDateTime` có ngày/giờ với một **UTC offset** như `+07:00`.
-- `ZonedDateTime` có ngày/giờ gắn `ZoneId` với quy tắc múi giờ vùng.
-- `Instant` có vị trí trên timeline, nhưng bản thân nó không chứa một **ngày địa phương** hoặc **múi giờ**.
+- `LocalDate` knows **year, month, day**, but has no time or time zone.
+- `LocalTime` knows **hour, minute, second**, but has no date.
+- `LocalDateTime` has local date and time, yet **has no offset/zone**.
+- `OffsetDateTime` has date/time with a **UTC offset** such as `+07:00`.
+- `ZonedDateTime` has date/time attached to a `ZoneId` with regional time-zone rules.
+- `Instant` has a point on the timeline, yet itself holds neither a **local date** nor a **time zone**.
 
-Vậy khi viết một hàm nhận một giá trị thời gian tổng quát, làm sao để hỏi:
+So when writing a function that accepts a general temporal value, how do you ask:
 
-- Giá trị này có ngày địa phương không?
-- Có giờ địa phương không?
-- Có `ZoneId` thực sự hay chỉ có `ZoneOffset`?
-- Lịch của giá trị này là lịch nào?
-- Đơn vị nhỏ nhất mà loại dữ liệu hỗ trợ là gì?
-- Theo quy tắc của ứng dụng, đây có phải là ngày cuối tuần không?
-- Ngày thứ Hai tiếp theo là ngày nào?
+- Does this value have a local date?
+- Does it have a local time?
+- Does it have a real `ZoneId` or only a `ZoneOffset`?
+- Which calendar system does this value use?
+- What is the smallest unit supported by this data type?
+- According to application rules, is this a weekend date?
+- What date is the next Monday?
 
-Đó là vai trò của **`TemporalQuery<R>`**: đóng gói logic **truy xuất hoặc suy ra một thông tin** từ một `TemporalAccessor`, rồi trả kết quả kiểu `R`.
+That is the role of **`TemporalQuery<R>`**: encapsulating logic to **extract or derive a piece of information** from a `TemporalAccessor` and return a result of type `R`.
 
-Ví dụ đầu tiên:
+First example:
 
 ~~~java
 LocalDateTime value = LocalDateTime.of(2025, 7, 5, 9, 30);
@@ -37,15 +37,15 @@ System.out.println(date); // 2025-07-05
 System.out.println(time); // 09:30
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.time.LocalDate`, `java.time.LocalDateTime`, `java.time.LocalTime` và `java.time.temporal.TemporalQueries`.
+This is an **illustrative snippet**; it requires importing `java.time.LocalDate`, `java.time.LocalDateTime`, `java.time.LocalTime`, and `java.time.temporal.TemporalQueries`.
 
-Một query có thể trả **một object phức tạp, enum, chuỗi, boolean hoặc dữ liệu nghiệp vụ**, chứ không giới hạn ở số nguyên như một `TemporalField`. Nó là **Strategy Pattern** cho việc hỏi thông tin, giúp tái sử dụng cùng một quy tắc trên nhiều kiểu temporal khác nhau **nếu kiểu đó cung cấp dữ liệu cần thiết**.
+A query can return **a complex object, enum, string, boolean, or domain data**, rather than being limited to integers like a `TemporalField`. It is the **Strategy Pattern** for querying information, allowing the same rule to be reused across multiple temporal types **whenever the type supplies the required data**.
 
-## 2. Cây khái niệm: TemporalAccessor, Temporal, TemporalQuery và TemporalAdjuster
+## 2. Concept Tree: TemporalAccessor, Temporal, TemporalQuery, and TemporalAdjuster
 
-### 2.1. TemporalAccessor: giao diện đọc các trường thời gian
+### 2.1. TemporalAccessor: Interface for Reading Temporal Fields
 
-`java.time.temporal.TemporalAccessor` biểu diễn một đối tượng có thể **đọc** một số trường thời gian. Các phương thức quan trọng:
+`java.time.temporal.TemporalAccessor` represents an object from which temporal fields can be **read**. Key methods:
 
 ~~~java
 boolean isSupported(TemporalField field);
@@ -54,9 +54,9 @@ int get(TemporalField field);
 <R> R query(TemporalQuery<R> query);
 ~~~
 
-`TemporalAccessor` **không hứa** mọi field đều được hỗ trợ. Chẳng hạn `LocalDate` có thể hỗ trợ `ChronoField.DAY_OF_MONTH`, nhưng không thể cung cấp `ChronoField.HOUR_OF_DAY`.
+`TemporalAccessor` **does not promise** every field is supported. For example, `LocalDate` supports `ChronoField.DAY_OF_MONTH`, but cannot provide `ChronoField.HOUR_OF_DAY`.
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ~~~java
 TemporalAccessor temporal = LocalDate.of(2025, 7, 5);
@@ -67,17 +67,17 @@ boolean hasHour = temporal.isSupported(ChronoField.HOUR_OF_DAY);
 // hasDay == true, hasHour == false.
 ~~~
 
-Nếu muốn lấy trường số học mà có thể không được hỗ trợ, hãy kiểm tra trước bằng `isSupported` hoặc định nghĩa hành vi lỗi theo hợp đồng ứng dụng. `getLong`/`get` có thể ném `UnsupportedTemporalTypeException` hay `DateTimeException` khi thiếu trường hoặc giá trị không hợp lệ.
+If you want to retrieve a numeric field that might not be supported, check `isSupported` first or define error behavior according to your application contract. `getLong`/`get` can throw `UnsupportedTemporalTypeException` or `DateTimeException` when a field is missing or a value is invalid.
 
-### 2.2. Temporal: đọc và điều chỉnh được
+### 2.2. Temporal: Readable and Adjustable
 
-`Temporal` mở rộng `TemporalAccessor`, bổ sung khả năng tạo giá trị đã điều chỉnh bằng các thao tác như `with`, `plus` và `minus`. Hầu hết các lớp ngày giờ chính là immutable: việc điều chỉnh trả **giá trị mới**, không sửa giá trị cũ.
+`Temporal` extends `TemporalAccessor`, adding the ability to produce adjusted values via operations like `with`, `plus`, and `minus`. Most core date-time classes are immutable: adjusting returns a **new value**, leaving the old value unchanged.
 
-**`TemporalQuery` không dùng để sửa temporal.** Nếu mục tiêu là tìm thông tin, dùng query. Nếu mục tiêu là điều chỉnh ngày giờ, tìm `TemporalAdjuster`, `TemporalAmount` hoặc các method cụ thể như `plusDays`.
+**`TemporalQuery` is not for modifying temporals.** If the goal is to retrieve information, use a query. If the goal is to adjust a date-time, look to `TemporalAdjuster`, `TemporalAmount`, or specific methods like `plusDays`.
 
-### 2.3. TemporalField: truy cập giá trị số
+### 2.3. TemporalField: Accessing Numeric Values
 
-Một `TemporalField` như `ChronoField.MONTH_OF_YEAR` mô tả một trường số trong đối tượng ngày giờ.
+A `TemporalField` such as `ChronoField.MONTH_OF_YEAR` describes a numeric field in a date-time object.
 
 ~~~java
 LocalDate date = LocalDate.of(2025, 7, 5);
@@ -85,17 +85,17 @@ int month = date.get(ChronoField.MONTH_OF_YEAR);
 // 7
 ~~~
 
-`TemporalField` đặc biệt phù hợp khi cần trường số theo một bộ quy ước đã xác định. Nhưng nếu cần lấy `ZoneId`, `LocalDate`, một object domain hoặc câu trả lời phức tạp, `TemporalQuery<R>` là công cụ phù hợp hơn.
+`TemporalField` is especially suitable when you need a numeric field according to a defined convention. However, if you need a `ZoneId`, `LocalDate`, domain object, or complex answer, `TemporalQuery<R>` is the better tool.
 
-### 2.4. TemporalQuery<R>: giao diện hàm truy vấn
+### 2.4. TemporalQuery<R>: Functional Query Interface
 
-Trong Java 8, `TemporalQuery<R>` là functional interface chỉ có một phương thức trừu tượng:
+In Java 8, `TemporalQuery<R>` is a functional interface with a single abstract method:
 
 ~~~java
 R queryFrom(TemporalAccessor temporal);
 ~~~
 
-Kiểu `R` là kiểu **kết quả**, ví dụ:
+Type `R` is the **result** type, for example:
 
 ~~~java
 TemporalQuery<LocalDate> dateQuery = TemporalQueries.localDate();
@@ -104,53 +104,53 @@ TemporalQuery<Boolean> flagQuery = t -> true;
 TemporalQuery<String> labelQuery = t -> "example";
 ~~~
 
-Đây là **các đoạn minh họa**, không phải một file Java độc lập. `flagQuery` và `labelQuery` chỉ biểu diễn tính tổng quát của kiểu `R`; truy vấn thật cần logic dựa trên `TemporalAccessor`.
+These are **illustrative snippets**, not a standalone Java file. `flagQuery` and `labelQuery` merely show the generality of type `R`; real queries need logic based on `TemporalAccessor`.
 
-Hai cách gọi hợp lệ:
+Two valid ways to invoke:
 
 ~~~java
 LocalDate result1 = TemporalQueries.localDate().queryFrom(temporal);
 LocalDate result2 = temporal.query(TemporalQueries.localDate());
 ~~~
 
-Đoạn này giả định `temporal` là một `TemporalAccessor` có ngày, và hai kết quả đều là ngày đó. **Ưu tiên dạng `temporal.query(query)`** vì dễ đọc và cho phép implementation của `TemporalAccessor` tham gia xử lý.
+This snippet assumes `temporal` is a `TemporalAccessor` with a date, and both results equal that date. **Prefer `temporal.query(query)`** because it is more readable and lets the `TemporalAccessor` implementation participate in handling the query.
 
-## 3. TemporalQueries: bảy factory chuẩn của JDK
+## 3. TemporalQueries: Seven Standard JDK Factories
 
-Lớp `java.time.temporal.TemporalQueries` cung cấp các static factory trả về `TemporalQuery`:
+The `java.time.temporal.TemporalQueries` class provides static factories returning `TemporalQuery` instances:
 
-| Factory | Kết quả `R` | Ý nghĩa |
+| Factory | Result `R` | Meaning |
 | --- | --- | --- |
-| `TemporalQueries.zoneId()` | `ZoneId` | Truy vấn **strict** region/zone được lưu trong temporal; **không** tự xem offset đơn thuần là zone |
-| `TemporalQueries.zone()` | `ZoneId` | Truy vấn **lenient**: ưu tiên zone ID, nếu không có thì dùng offset |
-| `TemporalQueries.offset()` | `ZoneOffset` | Lấy UTC offset nếu temporal cung cấp |
-| `TemporalQueries.chronology()` | `Chronology` | Lấy hệ lịch, chẳng hạn ISO |
-| `TemporalQueries.localDate()` | `LocalDate` | Lấy phần ngày theo ISO nếu có dữ liệu ngày đầy đủ |
-| `TemporalQueries.localTime()` | `LocalTime` | Lấy phần giờ nếu có dữ liệu giờ đầy đủ |
-| `TemporalQueries.precision()` | `TemporalUnit` | Lấy **đơn vị nhỏ nhất loại temporal hỗ trợ** |
+| `TemporalQueries.zoneId()` | `ZoneId` | **Strict** query for region/zone stored in the temporal; **does not** treat a plain offset as a zone |
+| `TemporalQueries.zone()` | `ZoneId` | **Lenient** query: prefers zone ID, falls back to offset if absent |
+| `TemporalQueries.offset()` | `ZoneOffset` | Retrieves UTC offset if the temporal provides one |
+| `TemporalQueries.chronology()` | `Chronology` | Retrieves calendar system, such as ISO |
+| `TemporalQueries.localDate()` | `LocalDate` | Extracts ISO date part if full date data is present |
+| `TemporalQueries.localTime()` | `LocalTime` | Extracts time part if full time-of-day data is present |
+| `TemporalQueries.precision()` | `TemporalUnit` | Retrieves the **smallest unit supported by the temporal type** |
 
-Mỗi method này trả một **đối tượng query**, không phải kết quả được hỏi ngay. Ví dụ:
+Each of these methods returns a **query object**, not the queried answer right away. For example:
 
 ~~~java
 TemporalQuery<ZoneId> q = TemporalQueries.zone();
 ZoneId result = someTemporal.query(q);
 ~~~
 
-Đây là **đoạn minh họa** với `someTemporal` là `TemporalAccessor`. Đối tượng query có thể được truyền qua method, gán field hoặc tái sử dụng.
+This is an **illustrative snippet** with `someTemporal` as a `TemporalAccessor`. Query objects can be passed to methods, assigned to fields, or reused.
 
-### 3.1. Tại sao có cả zoneId và zone?
+### 3.1. Why Are There Both zoneId and zone?
 
-Bởi vì **vùng** như `Europe/Paris` khác một **offset cố định** như `+01:00`. Một `OffsetDateTime` chỉ giữ offset; một `ZonedDateTime` giữ ZoneId. Khi viết một hàm dùng chung cho hai kiểu, ứng dụng phải quyết định:
+Because a **region** like `Europe/Paris` differs from a **fixed offset** like `+01:00`. An `OffsetDateTime` only retains an offset; a `ZonedDateTime` retains a `ZoneId`. When writing a function shared between both types, the application must decide:
 
-- Chỉ chấp nhận zone ID thực sự? Dùng `zoneId()`.
-- Chấp nhận một `ZoneOffset` nếu không có zone ID? Dùng `zone()`.
-- Chỉ cần số giây lệch UTC? Dùng `offset()`.
+- Accept only a true region zone ID? Use `zoneId()`.
+- Accept a `ZoneOffset` if no zone ID is present? Use `zone()`.
+- Need only the UTC offset amount? Use `offset()`.
 
-**Không đồng nhất offset với quy tắc múi giờ vùng có DST.** Với lịch tương lai, một offset cố định không đủ để suy ra quy tắc chuyển giờ của vùng theo thời gian.
+**Do not equate an offset with regional time-zone rules that have DST.** For future schedules, a fixed offset is insufficient to derive how a region's time shifts over time.
 
-### 3.2. Kết quả được phép là null
+### 3.2. Results Are Allowed to Be Null
 
-Nhiều query chuẩn cố ý trả `null` nếu dữ liệu không có:
+Many standard queries intentionally return `null` when data is unavailable:
 
 ~~~java
 LocalDate date = LocalTime.NOON.query(
@@ -162,13 +162,13 @@ ZoneId zone = LocalDateTime.now().query(
 // null
 ~~~
 
-Đây là **đoạn minh họa**; kết quả `zone == null` không phụ thuộc thời gian thực, vì `LocalDateTime` không có thông tin zone. Tuy nhiên, tránh dùng `now()` trong bài test cần expected value cố định; các phần runnable sau dùng giá trị tạo sẵn.
+This is an **illustrative snippet**; `zone == null` does not depend on wall-clock time because `LocalDateTime` holds no zone information. Still, avoid using `now()` in tests needing fixed expected values; the runnable sections later use preconstructed values.
 
-**Null có nghĩa "không truy xuất được theo hợp đồng query", không nhất thiết giá trị đầu vào bị null.** Một `TemporalAccessor` hợp lệ có thể thiếu một thành phần mà caller đang hỏi.
+**Null means "could not be retrieved per the query contract", not necessarily that the input value itself was null.** A valid `TemporalAccessor` can simply lack a component the caller asked for.
 
-## 4. ZoneId strict, zone lenient và offset: so sánh bằng ví dụ
+## 4. Strict ZoneId, Lenient Zone, and Offset: Comparison by Example
 
-Xét ba object có cùng mặt đồng hồ `09:30` nhưng khác thông tin múi giờ:
+Consider three objects showing the same clock time `09:30` with different time-zone information:
 
 ~~~java
 LocalDateTime local =
@@ -183,7 +183,7 @@ ZonedDateTime zoned = ZonedDateTime.of(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Đây là **đoạn minh họa**. Sau khi có ba biến trên:
+This is an **illustrative snippet**. Given the three variables above:
 
 | Query | `local` | `offset` | `zoned` |
 | --- | --- | --- | --- |
@@ -191,7 +191,7 @@ ZonedDateTime zoned = ZonedDateTime.of(
 | `zone()` | `null` | `+07:00` | `Asia/Ho_Chi_Minh` |
 | `offset()` | `null` | `+07:00` | `+07:00` |
 
-### 4.1. zoneId() strict không lấy offset từ OffsetDateTime
+### 4.1. Strict zoneId() Does Not Pull Offset from OffsetDateTime
 
 ~~~java
 ZoneId strict = offset.query(TemporalQueries.zoneId());
@@ -201,20 +201,20 @@ ZoneId lenient = offset.query(TemporalQueries.zone());
 // lenient.equals(ZoneOffset.ofHours(7)) == true
 ~~~
 
-Lý do: `OffsetDateTime` biểu diễn một offset, không lưu một region zone. `zone()` được thiết kế có thể **fallback** sang offset. Tên kiểu trả về `ZoneId` không nói giá trị cụ thể luôn là vùng có bộ quy tắc riêng; `ZoneOffset` cũng là một kiểu `ZoneId`.
+Reason: `OffsetDateTime` represents an offset and does not store a region zone. `zone()` is designed to **fall back** to the offset. The return type name `ZoneId` does not guarantee the concrete value is always a region with its own rules; `ZoneOffset` is also a subclass of `ZoneId`.
 
-### 4.2. ZonedDateTime có cả zone và offset hiện hành
+### 4.2. ZonedDateTime Has Both Zone and Current Offset
 
 ~~~java
 ZoneId region = zoned.query(TemporalQueries.zoneId());
 ZoneOffset currentOffset = zoned.query(TemporalQueries.offset());
 ~~~
 
-Khi biết vùng và ngày giờ cụ thể, đối tượng có thể cung cấp offset đang áp dụng. Với ví dụ `Asia/Ho_Chi_Minh` ngày 05/07/2025, offset là `+07:00`.
+When a specific region and date-time are known, the object can provide the active offset. For the `Asia/Ho_Chi_Minh` example on 2025-07-05, the offset is `+07:00`.
 
-Một `ZoneId` như `Asia/Ho_Chi_Minh` vẫn khác string `+07:00` về ý nghĩa: bộ quy tắc múi giờ vùng có thể thay đổi theo lịch sử hoặc cập nhật cơ sở dữ liệu timezone. Đừng xây logic lịch dài hạn chỉ trên một offset lấy ra ở **một thời điểm**.
+A `ZoneId` like `Asia/Ho_Chi_Minh` still differs in meaning from the string `+07:00`: regional time-zone rules can change historically or through time-zone database updates. Do not build long-term scheduling logic solely on an offset extracted at **a single point in time**.
 
-### 4.3. Instant không tự có ZoneId
+### 4.3. Instant Does Not Inherently Have a ZoneId
 
 ~~~java
 Instant instant = Instant.parse("2025-07-05T02:30:00Z");
@@ -223,7 +223,7 @@ ZoneId zone = instant.query(TemporalQueries.zone());
 // null
 ~~~
 
-`Instant` biết một mốc UTC, **không mang vùng hiển thị địa phương**. Nếu cần hỏi ngày ở Việt Nam:
+`Instant` knows a UTC point in time, **not a local display region**. If you need to ask the date in Vietnam:
 
 ~~~java
 LocalDate dateInVietnam =
@@ -232,13 +232,13 @@ LocalDate dateInVietnam =
 // 2025-07-05
 ~~~
 
-Đây là đoạn minh họa. **Phải chọn zone trước**; việc query một ngày local trực tiếp từ `Instant` không tự suy ra múi giờ.
+This is an illustrative snippet. **You must pick a zone first**; querying a local date directly from `Instant` will not guess a time zone.
 
-## 5. localDate() và localTime(): trích xuất mềm khi có đủ trường
+## 5. localDate() and localTime(): Soft Extraction When Sufficient Fields Exist
 
 ### 5.1. localDate()
 
-`TemporalQueries.localDate()` tìm thông tin ngày tương ứng với `ChronoField.EPOCH_DAY` và dựng một `LocalDate` nếu temporal cung cấp trường thích hợp.
+`TemporalQueries.localDate()` checks for date information corresponding to `ChronoField.EPOCH_DAY` and builds a `LocalDate` if the temporal provides the appropriate field.
 
 ~~~java
 LocalDateTime dateTime =
@@ -248,7 +248,7 @@ LocalDate date = dateTime.query(TemporalQueries.localDate());
 // 2025-07-05
 ~~~
 
-`YearMonth.of(2025,7)` không có ngày cụ thể, nên query `localDate()` không thể tự bịa một ngày đầu/tháng cuối mặc định. Nếu muốn **ngày cuối của tháng**, đó là **quy tắc nghiệp vụ cần viết rõ**, không phải chức năng của `localDate()`.
+`YearMonth.of(2025,7)` has no specific day, so querying `localDate()` will not fabricate a default first/last day of the month. If you want **the last day of the month**, that is an **explicit business rule you must write**, not a feature of `localDate()`.
 
 ~~~java
 YearMonth ym = YearMonth.of(2025, 7);
@@ -260,11 +260,11 @@ LocalDate lastDay = ym.atEndOfMonth();
 // 2025-07-31
 ~~~
 
-Đây là **đoạn minh họa**, dùng `java.time.YearMonth`. Gọi `atEndOfMonth` là quyết định ứng dụng, không phải do query mặc định.
+This is an **illustrative snippet**, using `java.time.YearMonth`. Calling `atEndOfMonth` is an application decision, not default query behavior.
 
 ### 5.2. localTime()
 
-`TemporalQueries.localTime()` dựa trên dữ liệu `ChronoField.NANO_OF_DAY` khi có đủ giờ trong ngày:
+`TemporalQueries.localTime()` relies on `ChronoField.NANO_OF_DAY` when complete time-of-day data exists:
 
 ~~~java
 OffsetDateTime timestamp =
@@ -274,42 +274,42 @@ LocalTime time = timestamp.query(TemporalQueries.localTime());
 // 09:30
 ~~~
 
-Cần phân biệt: `09:30` ở đây là **giờ local gắn với offset đã có**, không nhất thiết là giờ UTC. Nếu muốn thời gian hiển thị ở một vùng khác, chuyển `OffsetDateTime` theo **cùng instant** sang zone mong muốn trước khi lấy localTime.
+Distinguish carefully: `09:30` here is the **local time associated with the existing offset**, not necessarily UTC time. If you want the wall-clock time in another region, convert the `OffsetDateTime` at the **same instant** to the desired zone before extracting localTime.
 
-### 5.3. Query chuẩn và conversion bằng from khác nhau ở failure mode
+### 5.3. Standard Queries vs. `from` Conversions Differ in Failure Mode
 
-Một số method reference như `LocalDate::from` và `LocalTime::from` cũng là `TemporalQuery` phù hợp:
+Method references like `LocalDate::from` and `LocalTime::from` are also valid `TemporalQuery` instances:
 
 ~~~java
 LocalDate dateA = dateTime.query(TemporalQueries.localDate());
 LocalDate dateB = dateTime.query(LocalDate::from);
 ~~~
 
-Khi temporal chứa đủ ngày, kết quả tương đương.
+When the temporal contains full date information, the results are equivalent.
 
-Nhưng nếu không có ngày:
+However, if there is no date:
 
 ~~~java
 LocalDate soft =
         LocalTime.NOON.query(TemporalQueries.localDate());
 // soft == null
 
-// Lời gọi sau ném DateTimeException:
+// The following call throws DateTimeException:
 // LocalTime.NOON.query(LocalDate::from);
 ~~~
 
-Chọn theo hợp đồng:
+Choose according to your contract:
 
-- **Có thể không có dữ liệu**, muốn biểu diễn missing bằng `null` hoặc `Optional`: dùng query mềm thích hợp.
-- **Bắt buộc có dữ liệu ngày**, muốn dữ liệu thiếu là lỗi: dùng `LocalDate::from` hoặc kiểm tra và ném exception rõ ràng.
+- **Data may be absent** and missingness should be represented by `null` or `Optional`: use the corresponding soft query.
+- **Date data is mandatory** and missing data must be an error: use `LocalDate::from` or check and throw an explicit exception.
 
-Không coi mọi lỗi `DateTimeException` là bằng chứng người dùng nhập ngày sai; có thể đơn giản caller yêu cầu một thành phần **không tồn tại** trong loại temporal.
+Do not treat every `DateTimeException` as proof that the user entered a malformed date; the caller may simply have requested a component that **does not exist** in that temporal type.
 
-## 6. chronology() và precision(): nghĩa thật của hai truy vấn
+## 6. chronology() and precision(): True Meaning of Both Queries
 
-### 6.1. chronology() — hệ lịch của giá trị
+### 6.1. chronology() — The Value's Calendar System
 
-`TemporalQueries.chronology()` trả `Chronology` nếu đối tượng có khái niệm hệ lịch. Các ví dụ:
+`TemporalQueries.chronology()` returns a `Chronology` if the object has a calendar system concept. Examples:
 
 ~~~java
 Chronology iso = LocalDate.of(2025, 7, 5)
@@ -322,11 +322,11 @@ Chronology none = LocalTime.NOON
 // none == null
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.time.chrono.Chronology` và `java.time.chrono.IsoChronology`.
+This is an **illustrative snippet**; it requires importing `java.time.chrono.Chronology` and `java.time.chrono.IsoChronology`.
 
-Không phải tất cả `TemporalAccessor` đều thuộc lịch ISO. `ChronoLocalDate` hoặc các lớp thuộc chronology khác có thể có ngày theo hệ lịch khác. Nếu custom query dựa vào `LocalDate` theo ISO, cần **tài liệu hóa phạm vi hỗ trợ** hoặc chuyển đổi rõ ràng theo epoch day.
+Not all `TemporalAccessor` instances belong to the ISO calendar. `ChronoLocalDate` or classes from other chronologies can represent dates in different calendar systems. If a custom query relies on ISO `LocalDate`, **document the supported scope** or explicitly convert via epoch day.
 
-### 6.2. precision() — đơn vị nhỏ nhất loại dữ liệu hỗ trợ
+### 6.2. precision() — Smallest Unit Supported by the Data Type
 
 ~~~java
 TemporalUnit datePrecision = LocalDate.of(2025, 7, 5)
@@ -339,11 +339,11 @@ TemporalUnit timePrecision = LocalTime.NOON
 // timePrecision == ChronoUnit.NANOS
 ~~~
 
-Đây là **đoạn minh họa**, cần import `TemporalUnit` và `ChronoUnit`.
+This is an **illustrative snippet**; it requires importing `TemporalUnit` and `ChronoUnit`.
 
-Một số kết quả chuẩn:
+Standard results:
 
-| Kiểu | `TemporalQueries.precision()` |
+| Type | `TemporalQueries.precision()` |
 | --- | --- |
 | `LocalDate` | `ChronoUnit.DAYS` |
 | `LocalTime` | `ChronoUnit.NANOS` |
@@ -353,21 +353,21 @@ Một số kết quả chuẩn:
 | `Instant` | `ChronoUnit.NANOS` |
 | `YearMonth` | `ChronoUnit.MONTHS` |
 
-**Cảnh báo quan trọng:** `precision()==NANOS` có nghĩa là **kiểu dữ liệu hỗ trợ độ phân giải nano giây**, không chứng minh đồng hồ hệ thống thực tế đo được với độ đúng 1 ns. Nó cũng không chứng minh JSON serializer/JDBC/SQL column của ứng dụng đang giữ đủ chín chữ số phần giây.
+**Important warning:** `precision()==NANOS` means **the data type supports nanosecond resolution**; it does not prove the actual system clock measures with 1 ns accuracy. Nor does it prove your application's JSON serializer, JDBC driver, or SQL column preserves all nine fractional second digits.
 
-### 6.3. chronology null không nhất thiết là lỗi
+### 6.3. A Null Chronology Is Not Necessarily an Error
 
-`LocalTime` không có ngày/lịch, nên `chronology()` là `null`; `Instant` là mốc timeline, cũng không mang chronology địa phương. Hãy mô hình hóa đúng khái niệm trước khi suy luận “temporal này không hợp lệ”.
+`LocalTime` has no date/calendar, so `chronology()` is `null`; `Instant` is a timeline point, so it also has no local chronology. Model the concepts accurately before concluding "this temporal is invalid".
 
-### 6.4. Custom query có thể kiểm tra chronology
+### 6.4. Custom Queries Can Inspect Chronology
 
-Nếu một nghiệp vụ áp dụng **chỉ** cho lịch ISO, có thể yêu cầu `temporal.query(TemporalQueries.chronology())` tương ứng `IsoChronology.INSTANCE` hoặc chuyển sang `LocalDate` theo quy tắc được phép. Không âm thầm áp `ChronoField.YEAR` trên các hệ lịch mà không hiểu chronology, vì con số năm có thể mang ý nghĩa khác.
+If a business rule applies **only** to the ISO calendar, you can require `temporal.query(TemporalQueries.chronology())` to equal `IsoChronology.INSTANCE` or convert to `LocalDate` per permitted rules. Do not blindly apply `ChronoField.YEAR` across calendar systems without understanding the chronology, because year numbers can mean different things.
 
-## 7. Viết TemporalQuery riêng bằng lambda
+## 7. Writing Custom TemporalQueries with Lambdas
 
-### 7.1. Ví dụ: phân loại cuối tuần
+### 7.1. Example: Classifying Weekends
 
-Một query có thể trả `String` mô tả ngày là cuối tuần/ngày làm việc. Dùng `TemporalQueries.localDate()` để trích xuất ngày khi có, rồi xử lý:
+A query can return a `String` describing whether a date is a weekend or weekday. Use `TemporalQueries.localDate()` to extract the date when present, then evaluate:
 
 ~~~java
 TemporalQuery<String> dayKind = temporal -> {
@@ -380,7 +380,7 @@ TemporalQuery<String> dayKind = temporal -> {
 };
 ~~~
 
-Đây là **đoạn minh họa**, cần `TemporalQuery`, `TemporalQueries` và `LocalDate`.
+This is an **illustrative snippet** requiring `TemporalQuery`, `TemporalQueries`, and `LocalDate`.
 
 ~~~java
 String weekend = LocalDate.of(2025, 7, 5).query(dayKind);
@@ -390,23 +390,23 @@ String unknown = LocalTime.NOON.query(dayKind);
 // NO_DATE
 ~~~
 
-Ở đây thứ Bảy/Chủ nhật theo ISO được xem là weekend. **Đó là một quy tắc minh họa**, không phải định nghĩa ngày làm việc của tất cả quốc gia, công ty hoặc lịch nghỉ lễ. Ứng dụng thực có thể cần Holiday Calendar hoặc cấu hình workweek.
+Here Saturday/Sunday in ISO is treated as weekend. **That is an illustrative rule**, not the working-day definition for every country, company, or holiday calendar. Real applications may require a Holiday Calendar or workweek configuration.
 
-### 7.2. Vì sao chọn query trả String thay vì Boolean?
+### 7.2. Why Choose a Query Returning String Instead of Boolean?
 
-Một kiểu `Boolean` đơn giản có thể dùng nếu chỉ cần true/false và không có dữ liệu được coi là false. Nhưng một `TemporalAccessor` không có ngày **không nhất thiết tương đương “không phải cuối tuần”**.
+A simple `Boolean` type works if you only need true/false and missing data is treated as false. However, a `TemporalAccessor` without a date **is not equivalent to "not a weekend"**.
 
-Có thể chọn ba trạng thái:
+You can represent three states:
 
 - `"WEEKEND"`.
 - `"WEEKDAY"`.
 - `"NO_DATE"`.
 
-Đây là một chính sách dễ biểu diễn bằng `String`, tuy trong hệ thống lớn **enum** hoặc result type chuyên biệt có thể an toàn kiểu hơn. Bài học là kiểu `R` của `TemporalQuery<R>` được quyết định bởi kết quả cần truyền đạt.
+This is an easy policy to express with `String`, though in larger systems an **enum** or dedicated result type can provide stronger type safety. The lesson is that type `R` of `TemporalQuery<R>` is determined by the information you need to communicate.
 
-### 7.3. Đưa query vào field static final
+### 7.3. Storing Stateless Queries in static final Fields
 
-Khi query không có state thay đổi, có thể dùng lại:
+When a query holds no mutable state, it can be reused:
 
 ~~~java
 private static final TemporalQuery<String> DAY_KIND = temporal -> {
@@ -417,11 +417,11 @@ private static final TemporalQuery<String> DAY_KIND = temporal -> {
 };
 ~~~
 
-Đây là **khai báo minh họa bên trong class**, không phải source file độc lập. Java 8 hỗ trợ lambda và interface này nên không cần một class chỉ để triển khai một phương thức đơn giản.
+This is an **illustrative declaration inside a class**, not a standalone source file. Java 8 supports lambdas for this interface, avoiding a dedicated class just to implement a simple method.
 
-### 7.4. Query tùy biến có thể trả đối tượng khác String
+### 7.4. Custom Queries Can Return Types Other Than String
 
-Ví dụ xác định ngày thứ Hai **sau** ngày được hỏi:
+For example, finding the Monday **after** the queried date:
 
 ~~~java
 TemporalQuery<LocalDate> nextMonday = temporal -> {
@@ -433,7 +433,7 @@ TemporalQuery<LocalDate> nextMonday = temporal -> {
 };
 ~~~
 
-Đoạn minh họa, cần `TemporalAdjusters` và `DayOfWeek`. Nó trả một `LocalDate`:
+Illustrative snippet requiring `TemporalAdjusters` and `DayOfWeek`. It returns a `LocalDate`:
 
 ~~~java
 LocalDate saturday = LocalDate.of(2025, 7, 5);
@@ -441,11 +441,11 @@ LocalDate next = saturday.query(nextMonday);
 // 2025-07-07
 ~~~
 
-**`TemporalAdjusters.next(MONDAY)` luôn là thứ Hai tiếp theo**, nên nếu ngày đầu đã là thứ Hai, kết quả là **thứ Hai tuần sau**. Nếu muốn thứ Hai hiện tại hoặc tiếp theo, chọn `TemporalAdjusters.nextOrSame(MONDAY)`. Đây là khác biệt ngữ nghĩa quan trọng trong lịch làm việc.
+**`TemporalAdjusters.next(MONDAY)` is always strictly the following Monday**, so if the input is already Monday, the result is **Monday of next week**. If you want today-or-next Monday, pick `TemporalAdjusters.nextOrSame(MONDAY)`. That semantic distinction is critical in work calendars.
 
-## 8. Truy vấn bằng class riêng thay vì lambda
+## 8. Querying with a Dedicated Class Instead of a Lambda
 
-Lambda phù hợp cho logic ngắn, thuần và dễ hiểu. Khi query có nhiều chính sách, cần tài liệu hóa hoặc tái sử dụng qua module, một class triển khai `TemporalQuery<R>` là lựa chọn rõ ràng.
+Lambdas work well for short, pure, straightforward logic. When a query involves multiple policies, needs documentation, or is reused across modules, a class implementing `TemporalQuery<R>` is a clear choice.
 
 ~~~java
 public final class WorkingDayQuery
@@ -466,29 +466,29 @@ public final class WorkingDayQuery
 }
 ~~~
 
-Đây là **lớp minh họa riêng** (cần import `java.time.LocalDate`, `java.time.temporal.TemporalAccessor`, `TemporalQuery`, `TemporalQueries`). Nó minh họa policy Monday–Friday, chưa bao gồm ngày lễ. Kiểu trả về `Boolean` wrapper cho phép `null` nếu thiếu ngày.
+This is an **illustrative standalone class** (requires importing `java.time.LocalDate`, `java.time.temporal.TemporalAccessor`, `TemporalQuery`, `TemporalQueries`). It demonstrates a Monday–Friday policy, not yet including public holidays. The wrapper return type `Boolean` permits `null` when the date is missing.
 
-Nếu không muốn có `null` trong domain, định nghĩa enum hoặc dùng `Optional<Boolean>`; không dùng `boolean` primitive nếu business cần trạng thái “không xác định”.
+If you do not want `null` in your domain, define an enum or use `Optional<Boolean>`; do not use primitive `boolean` if business logic requires an "unknown" state.
 
-### 8.1. Hợp đồng queryFrom
+### 8.1. Contract of queryFrom
 
-Một implementation nên:
+An implementation should:
 
-1. **Không sửa** `TemporalAccessor` đầu vào.
-2. Thực hiện logic **read-only**.
-3. Hoạt động **thread-safe** nếu cùng query được dùng bởi nhiều thread; ưu tiên immutable/stateless.
-4. Nói rõ kết quả có thể `null` hay không.
-5. Nói rõ hỗ trợ kiểu temporal nào và khi nào ném `DateTimeException`.
-6. Không giả định mọi temporal đều chứa ISO date, local time hoặc zone.
+1. **Not mutate** the input `TemporalAccessor`.
+2. Perform **read-only** logic.
+3. Be **thread-safe** if the same query instance is used across multiple threads; prefer immutable/stateless design.
+4. Document clearly whether the result can be `null`.
+5. Document which temporal types are supported and when `DateTimeException` is thrown.
+6. Not assume every temporal contains an ISO date, local time, or zone.
 
-Nếu logic của query cần truy cập I/O, trạng thái mutable hoặc hệ thống bên ngoài, hãy cân nhắc tách phần dịch vụ khỏi `TemporalQuery`. Query thường có giá trị nhất khi nhỏ, ổn định, dễ kiểm thử và có thể tái sử dụng.
+If the query's logic needs I/O, mutable state, or external systems, consider separating the service layer from `TemporalQuery`. Queries are most valuable when small, stable, easy to test, and reusable.
 
-### 8.2. Không tái gọi chính query từ queryFrom
+### 8.2. Do Not Recursively Call the Query Itself from queryFrom
 
-Đây là **phản ví dụ** gây đệ quy:
+This is a **counterexample** causing recursion:
 
 ~~~java
-// SAI: cùng query gọi lại chính nó.
+// WRONG: the same query calls itself again.
 TemporalQuery<String> recursive = new TemporalQuery<String>() {
     @Override
     public String queryFrom(TemporalAccessor temporal) {
@@ -497,19 +497,19 @@ TemporalQuery<String> recursive = new TemporalQuery<String>() {
 };
 ~~~
 
-Từ `temporal.query(recursive)`, implementation sẽ quay về `recursive.queryFrom(temporal)`, không lấy được thông tin mới và có thể làm tràn stack. Truy vấn tùy biến nên gọi những **query thành phần khác** như `TemporalQueries.localDate()` hoặc đọc trường có thật, không tự gọi lại chính mình.
+From `temporal.query(recursive)`, the implementation delegates back to `recursive.queryFrom(temporal)`, retrieving no new information and risking stack overflow. Custom queries should invoke **other component queries** such as `TemporalQueries.localDate()` or read actual fields, never themselves.
 
-### 8.3. Không ghi đè TemporalAccessor.query sai hợp đồng
+### 8.3. Do Not Override TemporalAccessor.query Incorrectly
 
-Một lớp temporal tùy biến có thể cần cung cấp thông tin riêng về `chronology`, `zoneId`, `precision`. `TemporalAccessor` có default implementation đặc biệt cho những query này; một implementation tùy biến cần xem kỹ Javadoc và thường gọi `TemporalAccessor.super.query(query)` cho những trường hợp còn lại.
+A custom temporal class may need to supply its own `chronology`, `zoneId`, or `precision`. `TemporalAccessor` has special default behavior for these built-in queries; a custom implementation must follow the Javadoc carefully and usually delegate remaining queries to `TemporalAccessor.super.query(query)`.
 
-Bài này **không yêu cầu tự viết TemporalAccessor** để học custom query. Khi chỉ cần quy tắc truy xuất mới, viết `TemporalQuery` là đủ và ít rủi ro hơn.
+This lesson **does not require implementing a custom `TemporalAccessor`** to learn custom queries. When you only need a new retrieval rule, writing a `TemporalQuery` is sufficient and much safer.
 
-## 9. Trả null, Optional hay ném lỗi khi không đủ dữ liệu?
+## 9. Return null, Optional, or Throw an Error When Data Is Insufficient?
 
-Không có một chính sách chung đúng cho mọi query, nhưng cần nhất quán theo hợp đồng.
+No single policy fits every query, yet consistency with the contract is essential.
 
-### 9.1. Null là cách query chuẩn biểu thị thiếu dữ liệu
+### 9.1. Null Is How Standard Queries Represent Missing Data
 
 ~~~java
 LocalDate date = LocalTime.NOON.query(
@@ -517,11 +517,11 @@ LocalDate date = LocalTime.NOON.query(
 // null
 ~~~
 
-Một số query built-in chấp nhận missing và trả null; ở bước dùng tiếp theo, đừng gọi `date.getDayOfWeek()` mà không kiểm tra null.
+Some built-in queries accept missing data and return `null`; in downstream steps, do not call `date.getDayOfWeek()` without a null check.
 
-### 9.2. Optional trong query riêng
+### 9.2. Optional in Custom Queries
 
-Bạn có thể thiết kế query trả `Optional<LocalDate>` thay vì null:
+You can design a query to return `Optional<LocalDate>` instead of `null`:
 
 ~~~java
 TemporalQuery<Optional<LocalDate>> optionalDate =
@@ -529,13 +529,13 @@ TemporalQuery<Optional<LocalDate>> optionalDate =
                 temporal.query(TemporalQueries.localDate()));
 ~~~
 
-Đây là **đoạn minh họa**, cần `java.util.Optional`. Kết quả là một `Optional` có mặt hoặc rỗng, thuận tiện khi caller muốn dùng `map`/`orElse`.
+This is an **illustrative snippet** requiring `java.util.Optional`. The result is a present or empty `Optional`, convenient when callers want `map`/`orElse`.
 
-Không bọc `Optional` nhiều tầng một cách không cần thiết. Ví dụ `Optional<Optional<LocalDate>>` thường là dấu hiệu API chưa rõ.
+Do not wrap `Optional` multiple layers unnecessarily. For instance, `Optional<Optional<LocalDate>>` usually signals an unclear API.
 
-### 9.3. Trường bắt buộc: lỗi minh bạch
+### 9.3. Required Field: Transparent Error
 
-Nếu query nghiệp vụ chỉ hợp lệ trên các temporal chứa ngày, có thể ném `DateTimeException` khi không có ngày:
+If a business query is only valid on temporals containing a date, it can throw `DateTimeException` when no date is present:
 
 ~~~java
 TemporalQuery<LocalDate> requiredDate = temporal -> {
@@ -548,29 +548,29 @@ TemporalQuery<LocalDate> requiredDate = temporal -> {
 };
 ~~~
 
-Đây là **đoạn minh họa**, cần import `DateTimeException`. Policy này tránh âm thầm coi ngày không tồn tại là một ngày giả. Đừng biến `null` thành ngày hiện tại (`LocalDate.now()`) nếu nghiệp vụ không yêu cầu; điều đó có thể tạo dữ liệu thay đổi theo lúc chạy và timezone.
+This is an **illustrative snippet** requiring `DateTimeException`. This policy prevents silently treating a nonexistent date as a dummy date. Never turn `null` into today's date (`LocalDate.now()`) unless business rules demand it; doing so produces values that vary with run time and time zone.
 
-### 9.4. Quyết định cho caller
+### 9.4. Decision Guide for Callers
 
-| Chính sách | Thiết kế | Khi nào phù hợp |
+| Policy | Design | When appropriate |
 | --- | --- | --- |
-| Missing trả null | `TemporalQuery<LocalDate>` | Query thấp tầng, caller có quy tắc null |
-| Missing trả Optional.empty | `TemporalQuery<Optional<LocalDate>>` | Domain muốn biểu diễn "có hoặc không" tường minh |
-| Missing ném lỗi | `TemporalQuery<LocalDate>` + `DateTimeException` | Bắt buộc temporal phải chứa ngày |
-| Missing gán label | `TemporalQuery<String>` | Kết quả phân loại dùng trong báo cáo |
-| Missing dùng ngày fallback | Query riêng có chính sách rõ | Chỉ khi yêu cầu nghiệp vụ quy định một fallback hợp lệ |
+| Missing returns `null` | `TemporalQuery<LocalDate>` | Low-level queries where callers enforce null rules |
+| Missing returns `Optional.empty` | `TemporalQuery<Optional<LocalDate>>` | Domain wants explicit presence/absence representation |
+| Missing throws error | `TemporalQuery<LocalDate>` + `DateTimeException` | Temporal is required to contain a date |
+| Missing assigns label | `TemporalQuery<String>` | Classification result used in reporting |
+| Missing uses fallback date | Custom query with explicit policy | Only when business requirements specify a valid fallback |
 
-**Không ngầm coi `null` của query là null của `TemporalAccessor`:** chính object đầu vào thường vẫn tồn tại, nhưng thiếu một khả năng được hỏi.
+**Do not assume a `null` query result means the `TemporalAccessor` itself was `null`:** the input object typically exists, yet lacks the queried capability.
 
-## 10. Cách kết hợp TemporalQuery với DateTimeFormatter
+## 10. Combining TemporalQuery with DateTimeFormatter
 
-`DateTimeFormatter` không chỉ dùng để chuyển text thành một temporal rồi tự tách field. Java 8 hỗ trợ:
+`DateTimeFormatter` does more than turn text into a temporal for manual field extraction. Java 8 supports:
 
 ~~~java
 <T> T parse(CharSequence text, TemporalQuery<T> query);
 ~~~
 
-Đây là **chữ ký khái niệm** của overload trên `DateTimeFormatter`. Ví dụ parse chuỗi ngày ISO và lấy `LocalDate` ngay:
+This is a **conceptual signature** of the overload on `DateTimeFormatter`. For example, parse an ISO date string and obtain a `LocalDate` directly:
 
 ~~~java
 LocalDate date = DateTimeFormatter.ISO_LOCAL_DATE.parse(
@@ -579,9 +579,9 @@ LocalDate date = DateTimeFormatter.ISO_LOCAL_DATE.parse(
 // 2025-07-05
 ~~~
 
-Dạng method reference `LocalDate::from` là query strict; chuỗi không chứa đủ thông tin ngày hoặc sai định dạng sẽ bị từ chối theo exception tương ứng.
+The method reference `LocalDate::from` is a strict query; strings lacking full date information or having bad formatting are rejected with the corresponding exception.
 
-### 10.1. Trả kết quả nghiệp vụ ngay trong parse
+### 10.1. Returning a Business Result Directly During Parse
 
 ~~~java
 TemporalQuery<String> weekendKind = temporal -> {
@@ -597,39 +597,39 @@ String kind = DateTimeFormatter.ISO_LOCAL_DATE.parse(
 // WEEKEND
 ~~~
 
-Đây là **đoạn minh họa**. Formatter parse chuỗi ra cấu trúc temporal, sau đó áp query; không cần tự cắt chuỗi lấy thứ từ ngày-tháng-năm.
+This is an **illustrative snippet**. The formatter parses the string into a temporal structure and immediately applies the query; no manual string slicing to compute the weekday from year-month-day is needed.
 
-### 10.2. Query không sửa nội dung text hoặc timezone
+### 10.2. Queries Do Not Alter Text Content or Time Zones
 
-Query chỉ đọc kết quả parse. Nếu chuỗi đầu vào có offset mà cần đổi sang một vùng khác, việc chuyển đổi offset/zone là **một thao tác nghiệp vụ riêng**. Đừng kỳ vọng `TemporalQueries.localDate()` tự đổi ngày sang timezone máy đang chạy.
+A query only reads the parsed result. If the input string contains an offset and needs conversion to another region, offset/zone conversion is a **separate business operation**. Do not expect `TemporalQueries.localDate()` to automatically shift the date to the machine's running time zone.
 
-### 10.3. Parse một timestamp không offset không tạo ra Instant
+### 10.3. Parsing an Offset-less Timestamp Does Not Produce an Instant
 
 ~~~java
 LocalDateTime local = LocalDateTime.parse(
         "2025-07-05T09:30:00");
 ~~~
 
-Đây là **đoạn minh họa**. Giá trị local không đủ xác định một mốc UTC. Query `zone()` trả null vì dữ liệu đầu vào không cung cấp zone. Nếu cần Instant, phải kết hợp với zone/offset theo hợp đồng ứng dụng; không gắn `UTC` tùy tiện.
+This is an **illustrative snippet**. A local value is insufficient to pinpoint a UTC instant. Querying `zone()` returns `null` because the input provided no zone. If an `Instant` is needed, combine with a zone/offset per application contract; never attach `UTC` arbitrarily.
 
-## 11. Phân biệt Query, Adjuster, Clock và TemporalAmount
+## 11. Distinguishing Query, Adjuster, Clock, and TemporalAmount
 
-Một API dễ dùng đúng khi tên phương thức phản ánh ý định:
+An API is easy to use properly when method names reflect intent:
 
-| Công cụ | Nhận gì? | Trả gì? | Mục tiêu |
+| Tool | Takes what? | Returns what? | Purpose |
 | --- | --- | --- | --- |
-| `TemporalQuery<R>` | `TemporalAccessor` | `R` | Đọc, trích xuất, phân loại |
-| `TemporalQueries` | Không tham số hoặc static factory | Query có sẵn | Zone/date/time/precision/chronology |
-| `TemporalAdjuster` | `Temporal` | `Temporal` đã điều chỉnh | Đổi ngày/giờ theo quy tắc |
-| `TemporalAdjusters` | Tham số quy tắc như thứ trong tuần | Adjuster | Ví dụ chuyển sang thứ Hai tiếp theo |
-| `TemporalAmount` | Thời lượng như Period/Duration | Lượng để cộng/trừ | Lịch hoặc elapsed time |
-| `Clock` | Clock instance | Instant và zone từ nguồn thời gian | Đọc "hiện tại" có thể kiểm thử |
+| `TemporalQuery<R>` | `TemporalAccessor` | `R` | Read, extract, classify |
+| `TemporalQueries` | No arguments or static factories | Built-in queries | Zone/date/time/precision/chronology |
+| `TemporalAdjuster` | `Temporal` | Adjusted `Temporal` | Change date/time according to a rule |
+| `TemporalAdjusters` | Rule arguments such as weekday | Adjuster | E.g., move to next Monday |
+| `TemporalAmount` | Amounts such as `Period`/`Duration` | Amount to add/subtract | Calendar or elapsed time |
+| `Clock` | `Clock` instance | `Instant` and zone from time source | Testable reading of "now" |
 
-### 11.1. Query có thể dùng Adjuster *bên trong* nhưng không phải Adjuster
+### 11.1. A Query Can Use an Adjuster *Internally* Without Being an Adjuster
 
-Custom query `nextMonday` ở mục 7 dùng `date.with(TemporalAdjusters.next(...))` để **tính** một ngày kết quả. Nó vẫn trả `LocalDate` chứ không ghi đè ngày ban đầu.
+The custom query `nextMonday` in Section 7 uses `date.with(TemporalAdjusters.next(...))` to **compute** a resulting date. It still returns a `LocalDate` rather than mutating the original date.
 
-Nếu mục tiêu của caller là điều chỉnh một `LocalDate` đã biết, cú pháp trực tiếp thường rõ hơn:
+If the caller's goal is to adjust a known `LocalDate`, direct syntax is usually clearer:
 
 ~~~java
 LocalDate date = LocalDate.of(2025, 7, 5);
@@ -637,13 +637,13 @@ LocalDate nextMonday =
         date.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
 ~~~
 
-Nếu mục tiêu là **truy vấn trên nhiều loại TemporalAccessor** có hoặc không có ngày, `TemporalQuery<LocalDate>` là lớp trừu tượng hữu ích.
+If the goal is **querying across multiple `TemporalAccessor` types** that may or may not hold a date, `TemporalQuery<LocalDate>` is a useful abstraction.
 
-### 11.2. Clock không phải TemporalAccessor
+### 11.2. Clock Is Not a TemporalAccessor
 
-`Clock` là một nguồn để hỏi thời gian hiện tại và zone, nhưng **không phải** một đối tượng ngày giờ `TemporalAccessor` trên đó gọi `query(TemporalQueries...)`.
+`Clock` is a source for asking the current time and zone, **not** a `TemporalAccessor` date-time object on which to call `query(TemporalQueries...)`.
 
-Cách đúng:
+Proper usage:
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -655,15 +655,15 @@ LocalDate date = local.query(TemporalQueries.localDate());
 // 2025-07-05
 ~~~
 
-Đây là đoạn minh họa. Với logic phụ thuộc hiện tại, inject `Clock` vào service để test dùng fixed clock và tránh phụ thuộc timezone mặc định của máy.
+This is an illustrative snippet. For logic depending on "now", inject `Clock` into services so tests can use a fixed clock and avoid depending on the machine's default time zone.
 
-### 11.3. Precision query không phải độ đúng của Clock
+### 11.3. The Precision Query Is Not the Accuracy of Clock
 
-`LocalDateTime.now(clock).query(TemporalQueries.precision())` có thể trả `ChronoUnit.NANOS` bởi **kiểu LocalDateTime** hỗ trợ nanosecond. Điều đó **không chứng minh** clock đã đo chính xác tới một nano giây, cũng không nói gì về độ chính xác DB/JSON của ứng dụng.
+`LocalDateTime.now(clock).query(TemporalQueries.precision())` may return `ChronoUnit.NANOS` because the **`LocalDateTime` type** supports nanoseconds. That **does not prove** the clock measured accurately to one nanosecond, nor does it say anything about the precision of the application's database or JSON layer.
 
-## 12. Chương trình hoàn chỉnh Java 8: built-in queries và custom queries
+## 12. Complete Java 8 Program: Built-in Queries and Custom Queries
 
-Lưu nội dung sau thành file **TemporalQueryDemo.java**. Mã đã được kiểm tra với `javac --release 8` và chạy trên JDK hiện hành. Chương trình chỉ dùng giá trị cố định, không phụ thuộc đồng hồ hệ thống hoặc locale, nên kết quả đầu ra có thể kiểm chứng.
+Save the following as **TemporalQueryDemo.java**. The code has been verified with `javac --release 8` and runs on current JDKs. The program uses fixed values only, independent of the system clock or locale, so its output is deterministic.
 
 ~~~java
 import java.time.*;
@@ -764,14 +764,14 @@ public class TemporalQueryDemo {
 }
 ~~~
 
-Biên dịch bằng JDK có hỗ trợ tùy chọn `--release 8` và chạy:
+Compile with a JDK supporting `--release 8` and run:
 
 ~~~bash
 javac --release 8 TemporalQueryDemo.java
 java TemporalQueryDemo
 ~~~
 
-**Stdout đã được kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 local date = 2025-07-05
@@ -801,228 +801,228 @@ Strict date conversion = DateTimeException
 Original Saturday = 2025-07-05
 ~~~
 
-### 12.1. Đối chiếu kết quả: ngày/giờ và zone
+### 12.1. Cross-Checking Output: Date/Time and Zone
 
-1. `LocalDateTime` có ngày `2025-07-05` và giờ `09:30`, nhưng zone null.
-2. `OffsetDateTime` có offset `+07:00`, vì thế `zone()` và `offset()` trả offset, còn strict `zoneId()` trả null.
-3. `ZonedDateTime` có region `Asia/Ho_Chi_Minh` và offset đang áp dụng `+07:00`. Đây là hai loại thông tin khác nhau.
+1. `LocalDateTime` has date `2025-07-05` and time `09:30`, yet zone is `null`.
+2. `OffsetDateTime` has offset `+07:00`, so `zone()` and `offset()` return the offset, whereas strict `zoneId()` returns `null`.
+3. `ZonedDateTime` has region `Asia/Ho_Chi_Minh` and active offset `+07:00`. These are two different kinds of information.
 
-### 12.2. Đối chiếu kết quả: chronology/precision
+### 12.2. Cross-Checking Output: Chronology/Precision
 
-4. `LocalDate` hỗ trợ độ phân giải tới `DAYS`; `LocalDateTime` hỗ trợ tới `NANOS`. Hai biểu thức kiểm tra enum identity trả true.
-5. `LocalDate` thuộc `IsoChronology`; `LocalTime` không có lịch nên `chronology()` trả null.
-6. `Instant` không chứa ngày local: query trực tiếp trả null. Sau khi gắn `ZoneId`, ngày local trở thành `2025-07-05`.
+4. `LocalDate` supports resolution down to `DAYS`; `LocalDateTime` supports down to `NANOS`. Both enum identity checks return `true`.
+5. `LocalDate` belongs to `IsoChronology`; `LocalTime` has no calendar so `chronology()` returns `null`.
+6. `Instant` contains no local date: direct querying returns `null`. After attaching a `ZoneId`, the local date becomes `2025-07-05`.
 
-### 12.3. Đối chiếu kết quả: custom queries
+### 12.3. Cross-Checking Output: Custom Queries
 
-7. Ngày 05/07/2025 là thứ Bảy nên `DAY_KIND` trả `WEEKEND`; ngày 07/07/2025 là thứ Hai nên trả `WEEKDAY`.
-8. `LocalTime` không có ngày, nên `DAY_KIND` trả `NO_DATE`, không giả định nó thuộc một ngày làm việc bất kỳ.
-9. `LocalDateTime` lúc 09:30 được phân loại `MORNING`; `LocalDate` thiếu giờ nên `TIME_PART` trả `NO_TIME`.
-10. `TemporalAdjusters.next(MONDAY)` cho thứ Hai kế tiếp: sau thứ Bảy 05/07 là 07/07, nhưng sau một thứ Hai 07/07 là 14/07.
-11. `DateTimeFormatter.parse(text, DAY_KIND)` áp dụng chính query trên dữ liệu vừa parse, cho `WEEKEND`.
-12. Truy vấn bằng `DAY_KIND.queryFrom(saturday)` và `saturday.query(DAY_KIND)` đều tạo cùng nhãn.
-13. `LocalDate::from` yêu cầu đủ thông tin ngày; gọi trên `LocalTime` ném `DateTimeException` nên chương trình bắt và in tên lỗi.
-14. Bản gốc `saturday` không đổi sau các truy vấn — query chỉ trích xuất/tính kết quả.
+7. 2025-07-05 is Saturday, so `DAY_KIND` returns `WEEKEND`; 2025-07-07 is Monday, returning `WEEKDAY`.
+8. `LocalTime` has no date, so `DAY_KIND` returns `NO_DATE` rather than assuming it belongs to any working day.
+9. `LocalDateTime` at 09:30 is classified as `MORNING`; `LocalDate` lacks time so `TIME_PART` returns `NO_TIME`.
+10. `TemporalAdjusters.next(MONDAY)` gives the next Monday: after Saturday Jul 05 it is Jul 07, whereas after Monday Jul 07 it is Jul 14.
+11. `DateTimeFormatter.parse(text, DAY_KIND)` applies the query directly to the parsed data, producing `WEEKEND`.
+12. Querying via `DAY_KIND.queryFrom(saturday)` and `saturday.query(DAY_KIND)` yields the same label.
+13. `LocalDate::from` requires complete date information; calling it on `LocalTime` throws `DateTimeException`, so the program catches and prints the exception name.
+14. The original `saturday` remains unchanged after all queries — queries only extract/compute results.
 
-## 13. Lỗi phổ biến khi dùng TemporalQuery
+## 13. Common Mistakes When Using TemporalQuery
 
-### Lỗi 1 — Nhầm query với việc sửa đối tượng
+### Mistake 1 — Confusing Querying with Modifying the Object
 
-`temporal.query(...)` trả thông tin; không thay đổi ngày giờ. Nếu cần chuyển sang ngày thứ Hai hoặc cộng ngày, dùng adjuster/`plusDays`/`with` theo ý định.
+`temporal.query(...)` returns information; it does not modify the date-time. If you need to advance to Monday or add days, use an adjuster/`plusDays`/`with` matching your intent.
 
-### Lỗi 2 — Giả định mọi TemporalAccessor đều chứa ngày
+### Mistake 2 — Assuming Every TemporalAccessor Contains a Date
 
-`LocalTime` và `Instant` có thể không cung cấp ngày local; `TemporalQueries.localDate()` có thể trả null. Muốn ngày của Instant, chọn zone trước rồi trích xuất.
+`LocalTime` and `Instant` may not provide a local date; `TemporalQueries.localDate()` can return `null`. To get the date of an `Instant`, pick a zone first and then extract.
 
-### Lỗi 3 — Nhầm zoneId() với zone()
+### Mistake 3 — Confusing zoneId() with zone()
 
-`zoneId()` strict, không tự fallback offset. Với `OffsetDateTime` có `+07:00`: strict trả null, lenient `zone()` trả `+07:00`.
+`zoneId()` is strict and does not fall back to an offset. For an `OffsetDateTime` with `+07:00`: strict returns `null`, while lenient `zone()` returns `+07:00`.
 
-### Lỗi 4 — Nghĩ ZoneOffset luôn là region ZoneId
+### Mistake 4 — Thinking a ZoneOffset Is Always a Region ZoneId
 
-Một offset `+07:00` không cho biết quy tắc vùng như `Asia/Ho_Chi_Minh`, càng không thể suy ra region có DST hay không. Cần lưu `ZoneId` thật nếu nghiệp vụ cần vùng.
+An offset `+07:00` tells you nothing about regional rules like `Asia/Ho_Chi_Minh`, nor can it tell whether a region observes DST. Store a real `ZoneId` if the business needs a region.
 
-### Lỗi 5 — Không kiểm tra null
+### Mistake 5 — Missing Null Checks
 
-Nhiều built-in query trả null khi thiếu dữ liệu. Gọi `date.getYear()` ngay sau một query có thể thiếu dữ liệu dẫn đến NPE. Xác định policy ở boundary.
+Many built-in queries return `null` when data is absent. Calling `date.getYear()` immediately after a query that may lack data causes a NullPointerException. Define the policy at the boundary.
 
-### Lỗi 6 — Dùng LocalDate::from và nghĩ nó luôn trả null nếu thiếu ngày
+### Mistake 6 — Using LocalDate::from Thinking It Returns Null on Missing Dates
 
-`LocalDate::from` là lựa chọn strict; có thể ném `DateTimeException`. Dùng `TemporalQueries.localDate()` nếu cần kết quả thiếu dữ liệu là null.
+`LocalDate::from` is the strict option; it can throw `DateTimeException`. Use `TemporalQueries.localDate()` if missing data should return `null`.
 
-### Lỗi 7 — Nhầm precision() với độ chính xác vật lý
+### Mistake 7 — Confusing precision() with Physical Accuracy
 
-`ChronoUnit.NANOS` nói về khả năng biểu diễn của kiểu, không chứng minh clock thực tế chính xác một nano giây hoặc DB giữ đủ chín chữ số.
+`ChronoUnit.NANOS` describes the representational capability of the type; it does not prove the physical clock is accurate to one nanosecond or that the database stores all nine fractional digits.
 
-### Lỗi 8 — Nhầm chronology() null là object thời gian không hợp lệ
+### Mistake 8 — Thinking a Null chronology() Means an Invalid Temporal Object
 
-`LocalTime` không có hệ lịch. Null ở chronology có thể là hoàn toàn bình thường.
+`LocalTime` has no calendar system. A `null` chronology can be completely normal.
 
-### Lỗi 9 — Truy vấn đệ quy chính nó
+### Mistake 9 — Query Recursively Calling Itself
 
-Trong `queryFrom`, gọi `temporal.query(this)` làm cùng query tiếp tục chạy lặp, có thể stack overflow. Gọi các query thành phần **khác** hoặc đọc field an toàn.
+Inside `queryFrom`, calling `temporal.query(this)` causes the same query to invoke itself repeatedly, risking a stack overflow. Invoke **other** component queries or read supported fields directly.
 
-### Lỗi 10 — Đọc ChronoField không hỗ trợ mà không kiểm tra
+### Mistake 10 — Reading Unsupported ChronoFields Without Checking
 
-Không phải mọi temporal cung cấp `EPOCH_DAY`, `NANO_OF_DAY`, `OFFSET_SECONDS`. Dùng `isSupported`/`TemporalQueries` hoặc fail fast với lỗi minh bạch.
+Not every temporal provides `EPOCH_DAY`, `NANO_OF_DAY`, or `OFFSET_SECONDS`. Use `isSupported`/`TemporalQueries` or fail fast with a transparent error.
 
-### Lỗi 11 — Dùng query có state mutable trong nhiều thread
+### Mistake 11 — Using a Query with Mutable State Across Multiple Threads
 
-Hợp đồng `TemporalQuery.queryFrom` yêu cầu thread-safe; tránh lưu cache thay đổi không đồng bộ hoặc chia sẻ buffer mutable. Query stateless/immutable thường phù hợp nhất.
+The `TemporalQuery.queryFrom` contract requires thread safety; avoid storing unsynchronized mutable caches or sharing mutable buffers. Stateless/immutable queries are usually best.
 
-### Lỗi 12 — Dùng LocalDate.now() làm fallback tự động
+### Mistake 12 — Using LocalDate.now() as an Automatic Fallback
 
-Nếu temporal không có ngày, lấy “hôm nay” ngầm định làm thay đổi kết quả theo clock và timezone. Chỉ chọn fallback theo hợp đồng rõ, inject Clock nếu cần.
+If a temporal lacks a date, implicitly pulling "today" makes results vary by clock and time zone. Only use a fallback under an explicit contract, injecting `Clock` if needed.
 
-### Lỗi 13 — Xem query weekend là định nghĩa ngày làm việc toàn cầu
+### Mistake 13 — Treating a Weekend Query as a Global Working-Day Definition
 
-Thứ Bảy/Chủ nhật không nhất thiết là ngày nghỉ ở mọi nơi và còn ngày lễ/ca làm việc. Query minh họa `DAY_KIND` cố định theo ISO weekend, không phải một business calendar hoàn chỉnh.
+Saturday/Sunday are not non-working days everywhere, and there are public holidays and shift schedules. The illustrative `DAY_KIND` query follows ISO weekends, not a complete business calendar.
 
-### Lỗi 14 — Nhầm TemporalQuery với TemporalAdjuster
+### Mistake 14 — Confusing TemporalQuery with TemporalAdjuster
 
-Query trả kết quả tổng quát, adjuster tạo ngày/giờ mới từ temporal. Tách trách nhiệm giúp API dễ hiểu.
+Queries return general results; adjusters produce new dates/times from temporals. Keeping responsibilities separate makes APIs easier to understand.
 
-### Lỗi 15 — Bỏ qua hệ lịch
+### Mistake 15 — Ignoring the Calendar System
 
-Các TemporalAccessor không ISO có thể dùng chronology khác. Nếu custom query chỉ áp cho ISO, xác nhận hoặc mô tả rõ điều kiện. Đừng áp lịch ISO theo trực giác lên một hệ lịch khác.
+Non-ISO `TemporalAccessor` values may use another chronology. If a custom query only applies to ISO, verify or clearly document that requirement. Do not blindly apply ISO intuition to a different calendar system.
 
-### Lỗi 16 — Viết query trả Object chung chung
+### Mistake 16 — Writing Queries Returning Generic Object
 
-`TemporalQuery<Object>` làm caller phải ép kiểu không an toàn. Dùng `TemporalQuery<LocalDate>`, `TemporalQuery<String>` hoặc kiểu domain cụ thể để compiler hỗ trợ.
+`TemporalQuery<Object>` forces callers into unsafe casts. Use `TemporalQuery<LocalDate>`, `TemporalQuery<String>`, or a specific domain type so the compiler can help.
 
-### Lỗi 17 — Nhầm parse(text,query) với parse mặc định
+### Mistake 17 — Confusing parse(text,query) with Default Parsing
 
-`DateTimeFormatter.parse(text,query)` áp query lên dữ liệu sau parse. Nếu text không có thành phần bắt buộc hoặc sai format, vẫn có thể ném `DateTimeParseException`, không tự hoàn thiện bằng zone máy.
+`DateTimeFormatter.parse(text,query)` applies the query to the parsed data. If the text lacks required components or violates the format, it can still throw `DateTimeParseException` without filling gaps using the machine's zone.
 
-### Lỗi 18 — Dùng query riêng khi đã có getter ngắn, rõ ràng
+### Mistake 18 — Writing a Custom Query When a Short, Clear Getter Already Exists
 
-Với một `LocalDate` đã biết, `date.getDayOfWeek()` thường đơn giản hơn tạo custom query. Query có giá trị khi cần tái sử dụng policy, làm việc với nhiều loại temporal, hoặc tích hợp với `DateTimeFormatter`.
+With a known `LocalDate`, `date.getDayOfWeek()` is usually simpler than writing a custom query. Custom queries shine when encapsulating reusable policies, working across multiple temporal types, or integrating with `DateTimeFormatter`.
 
-## 14. Checklist để thiết kế một custom TemporalQuery tốt
+## 14. Checklist for Designing a Good Custom TemporalQuery
 
-1. **Đầu vào:** query chấp nhận mọi `TemporalAccessor` hay chỉ vài kiểu?
-2. **Dữ liệu cần:** ngày, giờ, offset, zone, chronology, field nào?
-3. **Truy vấn thiếu dữ liệu:** trả null, Optional, enum NO_DATA, hay ném lỗi?
-4. **Semantics timezone:** nếu lấy ngày của Instant, zone được truyền từ đâu?
-5. **Chronology:** chỉ ISO hay hỗ trợ nhiều hệ lịch?
-6. **Độ phân giải:** có phụ thuộc phút/giây hay chỉ theo ngày?
-7. **Không đệ quy:** query có vô tình gọi chính nó không?
-8. **Read-only:** không sửa temporal đầu vào hay state ngoài?
-9. **Thread-safe:** có chia sẻ mutation giữa các thread?
-10. **Functional interface:** có cần lambda hoặc class riêng?
-11. **Tính dễ đọc:** có getter/built-in query nào đơn giản hơn không?
-12. **Kết quả typed:** dùng `TemporalQuery<R>` với `R` cụ thể?
-13. **Bảo toàn ngữ nghĩa:** có nhầm zoneId, offset, instant và local?
-14. **Test missing:** kiểm tra `LocalTime` hoặc `Instant` khi query cần ngày?
-15. **Test date-only/time-only:** kiểm tra đầy đủ các kiểu input?
-16. **Test zone:** phân biệt `OffsetDateTime` và `ZonedDateTime`?
-17. **Test formatter:** parse với query trên chuỗi hợp lệ và không hợp lệ?
-18. **Tài liệu hóa policy:** đặc biệt với weekend, ngày nghỉ và lịch nghiệp vụ?
+1. **Input:** does the query accept any `TemporalAccessor` or only certain types?
+2. **Required data:** date, time, offset, zone, chronology, which fields?
+3. **Missing-data behavior:** return `null`, `Optional`, an enum `NO_DATA`, or throw an error?
+4. **Time-zone semantics:** if extracting a date from an `Instant`, where does the zone come from?
+5. **Chronology:** ISO-only or supporting multiple calendar systems?
+6. **Resolution:** does it depend on minutes/seconds or only on the date?
+7. **No recursion:** could the query accidentally invoke itself?
+8. **Read-only:** does not mutate the input temporal or external state?
+9. **Thread-safe:** any shared mutation across threads?
+10. **Functional interface:** is a lambda or a dedicated class better?
+11. **Readability:** is there a simpler getter or built-in query?
+12. **Typed result:** using `TemporalQuery<R>` with a concrete `R`?
+13. **Preserved semantics:** any confusion between `zoneId`, `offset`, `instant`, and `local`?
+14. **Test missing data:** verify `LocalTime` or `Instant` when the query needs a date?
+15. **Test date-only/time-only:** cover all expected input types?
+16. **Test zones:** distinguish `OffsetDateTime` and `ZonedDateTime`?
+17. **Test formatter:** `parse` with the query on both valid and invalid strings?
+18. **Document policies:** especially weekends, holidays, and business calendars?
 
-### 14.1. Bộ test tối thiểu
+### 14.1. Minimum Test Suite
 
-| Input | Query | Kỳ vọng |
+| Input | Query | Expected |
 | --- | --- | --- |
 | `LocalDate.of(2025,7,5)` | `localDate()` | `2025-07-05` |
 | `LocalTime.NOON` | `localDate()` | `null` |
 | `LocalTime.NOON` | `LocalDate::from` | `DateTimeException` |
 | `LocalDateTime` | `zone()` | `null` |
 | `OffsetDateTime` | `zoneId()` | `null` |
-| `OffsetDateTime` | `zone()` | Offset tương ứng |
-| `ZonedDateTime` | `zoneId()` | Region hoặc zone được lưu |
+| `OffsetDateTime` | `zone()` | Corresponding offset |
+| `ZonedDateTime` | `zoneId()` | Stored region or zone |
 | `Instant` | `localDate()` | `null` |
-| `Instant.atZone(zone)` | `localDate()` | Ngày địa phương ở vùng đó |
+| `Instant.atZone(zone)` | `localDate()` | Local date in that region |
 | `LocalDate` | `precision()` | `DAYS` |
 | `LocalDateTime` | `precision()` | `NANOS` |
 | `LocalTime` | `chronology()` | `null` |
-| Thứ Bảy `2025-07-05` | `DAY_KIND` | `WEEKEND` |
-| Thứ Hai `2025-07-07` | `DAY_KIND` | `WEEKDAY` |
-| Thứ Hai `2025-07-07` | `NEXT_MONDAY` | `2025-07-14` |
-| Chuỗi ISO date | `DateTimeFormatter.parse(text,DAY_KIND)` | Nhãn theo ngày |
-| Temporal không có ngày | Query nghiệp vụ strict | Lỗi rõ ràng |
-| Query chia sẻ giữa thread | Truy vấn nhiều lần | Không có side effect hoặc data race |
+| Saturday `2025-07-05` | `DAY_KIND` | `WEEKEND` |
+| Monday `2025-07-07` | `DAY_KIND` | `WEEKDAY` |
+| Monday `2025-07-07` | `NEXT_MONDAY` | `2025-07-14` |
+| ISO date string | `DateTimeFormatter.parse(text,DAY_KIND)` | Label matching the date |
+| Temporal without a date | Strict business query | Clear error |
+| Query shared across threads | Repeated invocations | No side effects or data races |
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-Check Exercises and Answers
 
-**Câu 1.** `TemporalQuery<R>` khác `TemporalField` ở đâu?
+**Q1.** How does `TemporalQuery<R>` differ from `TemporalField`?
 
-**Đáp án:** `TemporalField` mô tả một trường số được đọc bằng `get`/`getLong`; `TemporalQuery<R>` đóng gói logic hỏi từ TemporalAccessor và có thể trả **bất kỳ kiểu `R` phù hợp**.
+**Answer:** `TemporalField` describes a numeric field read via `get`/`getLong`; `TemporalQuery<R>` encapsulates query logic on a `TemporalAccessor` and can return **any appropriate type `R`**.
 
-**Câu 2.** Vì sao `LocalDateTime.query(TemporalQueries.zone())` trả null?
+**Q2.** Why does `LocalDateTime.query(TemporalQueries.zone())` return `null`?
 
-**Đáp án:** Vì `LocalDateTime` không chứa zone hay offset. Tên "Local" không nghĩa nó lưu zone mặc định của máy.
+**Answer:** Because `LocalDateTime` contains neither a zone nor an offset. The word "Local" does not mean it stores the machine's default time zone.
 
-**Câu 3.** `OffsetDateTime` có offset nhưng `zoneId()` vẫn null — đúng hay sai?
+**Q3.** `OffsetDateTime` has an offset, yet `zoneId()` is still `null` — true or false?
 
-**Đáp án:** Đúng. `zoneId()` strict, còn `zone()` fallback sang offset.
+**Answer:** True. `zoneId()` is strict, whereas `zone()` falls back to the offset.
 
-**Câu 4.** Khi cần một `LocalDate` từ temporal có thể thiếu ngày, dùng gì?
+**Q4.** When needing a `LocalDate` from a temporal that may lack a date, what should you use?
 
-**Đáp án:** `temporal.query(TemporalQueries.localDate())` trả null nếu không có; nếu thiếu ngày phải là lỗi, dùng `LocalDate::from` hoặc query strict tự viết.
+**Answer:** `temporal.query(TemporalQueries.localDate())` returns `null` if absent; if a missing date must be an error, use `LocalDate::from` or a custom strict query.
 
-**Câu 5.** `TemporalQueries.precision()` trả NANOS trên `Instant` có nghĩa đồng hồ đang dùng đo chính xác đến 1 ns không?
+**Q5.** Does `TemporalQueries.precision()` returning `NANOS` on `Instant` mean the running clock measures accurately to 1 ns?
 
-**Đáp án:** Không. Nó nói kiểu `Instant` hỗ trợ đơn vị nhỏ nhất là nanosecond, không nói gì về độ chính xác của clock vật lý.
+**Answer:** No. It states that the `Instant` type supports nanosecond granularity as its smallest unit, saying nothing about the physical clock's accuracy.
 
-**Câu 6.** Có nên dùng `temporal.query(this)` ngay trong `queryFrom` của chính query không?
+**Q6.** Should you call `temporal.query(this)` inside a query's own `queryFrom`?
 
-**Đáp án:** Không. Nó có thể dẫn đến đệ quy không kết thúc. Gọi query thành phần khác hoặc đọc field đã được temporal cung cấp.
+**Answer:** No. It can cause infinite recursion. Call other component queries or read fields provided by the temporal.
 
-**Câu 7.** Query cuối tuần nên trả false nếu temporal chỉ có giờ?
+**Q7.** Should a weekend query return `false` if the temporal only has a time?
 
-**Đáp án:** Không mặc định. Vì **không có ngày** khác với "ngày không phải cuối tuần"; có thể trả `NO_DATE` hoặc giá trị không xác định theo hợp đồng.
+**Answer:** Not by default. **Having no date** differs from "a date that is not a weekend"; return `NO_DATE` or an unknown state per the contract.
 
-**Câu 8.** `DateTimeFormatter.ISO_LOCAL_DATE.parse("2025-07-05", DAY_KIND)` làm gì?
+**Q8.** What does `DateTimeFormatter.ISO_LOCAL_DATE.parse("2025-07-05", DAY_KIND)` do?
 
-**Đáp án:** Parse chuỗi ngày ISO rồi áp query để trả `WEEKEND`, không cần caller tự parse ngày và gọi query trong hai bước.
+**Answer:** Parses the ISO date string and immediately applies the query to return `WEEKEND`, without the caller parsing and querying in two separate steps.
 
-**Câu 9.** `TemporalAdjusters.next(MONDAY)` với đầu vào đã là thứ Hai trả hôm nay hay tuần sau?
+**Q9.** For an input that is already Monday, does `TemporalAdjusters.next(MONDAY)` return today or next week?
 
-**Đáp án:** Tuần sau. Muốn hôm nay hoặc thứ Hai tiếp theo thì dùng `nextOrSame(MONDAY)`.
+**Answer:** Next week. To get today or the next Monday, use `nextOrSame(MONDAY)`.
 
-**Câu 10.** `Instant.query(TemporalQueries.localDate())` có tự dùng timezone hệ thống để lấy ngày không?
+**Q10.** Does `Instant.query(TemporalQueries.localDate())` automatically use the system time zone to obtain the date?
 
-**Đáp án:** Không. Phải chọn zone để tạo `ZonedDateTime` hoặc biểu diễn local phù hợp rồi mới lấy ngày.
+**Answer:** No. You must pick a zone to construct a `ZonedDateTime` or suitable local representation before extracting the date.
 
-**Câu 11.** `TemporalQueries.chronology()` trên LocalTime trả gì?
+**Q11.** What does `TemporalQueries.chronology()` return on `LocalTime`?
 
-**Đáp án:** `null`, vì LocalTime chỉ có giờ, không xác định hệ lịch của ngày.
+**Answer:** `null`, because `LocalTime` has only time-of-day and specifies no calendar system.
 
-**Câu 12.** Query riêng có nên chứa state thay đổi dùng chung giữa thread không?
+**Q12.** Should a custom query hold mutable state shared across threads?
 
-**Đáp án:** Không nếu chưa có đồng bộ và hợp đồng đúng. Nên làm query stateless, thuần, read-only và thread-safe.
+**Answer:** No, unless properly synchronized with a clear contract. Keep queries stateless, pure, read-only, and thread-safe.
 
-**Câu 13.** Khi nào nên dùng `TemporalQuery<Optional<LocalDate>>`?
+**Q13.** When should you use `TemporalQuery<Optional<LocalDate>>`?
 
-**Đáp án:** Khi API muốn buộc caller xét trường hợp thiếu ngày một cách tường minh thay vì truyền `null`. Không bắt buộc mọi custom query dùng Optional.
+**Answer:** When an API wants to force callers to handle missing dates explicitly rather than passing around `null`. Not every custom query needs to use `Optional`.
 
-**Câu 14.** `TemporalQueries.zone()` có thể trả một `ZoneOffset` không?
+**Q14.** Can `TemporalQueries.zone()` return a `ZoneOffset`?
 
-**Đáp án:** Có. Khi temporal không có zone ID nhưng có offset, zone() fallback sang `ZoneOffset`, một lớp con của `ZoneId`.
+**Answer:** Yes. When a temporal lacks a zone ID yet has an offset, `zone()` falls back to `ZoneOffset`, which is a subclass of `ZoneId`.
 
-**Câu 15.** Custom query có thể dùng trên output của formatter không?
+**Q15.** Can custom queries be used on formatter output?
 
-**Đáp án:** Có. `DateTimeFormatter.parse(text,query)` áp query sau parse. Kết quả phụ thuộc dữ liệu mà formatter đã giải quyết và hợp đồng query.
+**Answer:** Yes. `DateTimeFormatter.parse(text,query)` applies the query after parsing. The result depends on the data resolved by the formatter and the query's contract.
 
-**Câu 16.** Khi cần lấy thứ trong tuần từ một `LocalDate` cụ thể, luôn phải tạo custom query?
+**Q16.** When needing the day of week from a concrete `LocalDate`, must you always create a custom query?
 
-**Đáp án:** Không. `date.getDayOfWeek()` đơn giản, trực tiếp hơn. Query riêng hữu ích khi đóng gói chính sách tái sử dụng hoặc làm việc trên `TemporalAccessor` tổng quát.
+**Answer:** No. `date.getDayOfWeek()` is simpler and more direct. Custom queries are useful when encapsulating reusable policies or working with generic `TemporalAccessor` values.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **`TemporalQuery<R>`** là một chiến lược **read-only** lấy hoặc suy ra kết quả kiểu `R` từ một `TemporalAccessor`.
-- Ưu tiên viết **`temporal.query(query)`**; `queryFrom(temporal)` là phương thức functional interface cơ sở.
-- **`TemporalQueries` cung cấp bảy factory:** `zoneId`, `zone`, `offset`, `chronology`, `localDate`, `localTime`, `precision`.
-- **`zoneId()` strict khác `zone()` lenient**: `OffsetDateTime` có thể cho `zoneId()==null` nhưng `zone()==offset`.
-- **`localDate()`/`localTime()` có thể trả null** khi thiếu dữ liệu, khác với các conversion strict như `LocalDate::from`.
-- **`precision()==NANOS` không khẳng định clock đo được 1 ns**; chỉ nói về đơn vị nhỏ nhất mà kiểu temporal hỗ trợ.
-- **Custom query** có thể trả String, enum, Boolean, LocalDate hoặc Optional; phải định nghĩa rõ trường hợp thiếu dữ liệu.
-- **Không gọi lại chính query từ queryFrom**, không thay đổi temporal đầu vào; query stateless/immutable giúp bảo đảm thread-safety.
-- **`DateTimeFormatter.parse(text,query)`** tích hợp query trực tiếp với việc parse chuỗi ngày/giờ.
-- **`TemporalAdjuster` điều chỉnh**, **`TemporalQuery` truy vấn**, còn **`Clock` là nguồn giờ hiện tại** — ba vai trò khác nhau.
-- Các API trên là một phần của `java.time` từ Java 8 và **vẫn còn áp dụng hiện nay**.
+- **`TemporalQuery<R>`** is a **read-only** strategy for extracting or deriving a result of type `R` from a `TemporalAccessor`.
+- Prefer writing **`temporal.query(query)`**; `queryFrom(temporal)` is the underlying functional interface method.
+- **`TemporalQueries` provides seven factories:** `zoneId`, `zone`, `offset`, `chronology`, `localDate`, `localTime`, and `precision`.
+- **Strict `zoneId()` differs from lenient `zone()`**: `OffsetDateTime` can yield `zoneId()==null` while `zone()==offset`.
+- **`localDate()`/`localTime()` can return `null`** when data is missing, unlike strict conversions such as `LocalDate::from`.
+- **`precision()==NANOS` does not guarantee a clock accurate to 1 ns**; it describes only the smallest unit supported by the temporal type.
+- **Custom queries** can return `String`, enum, `Boolean`, `LocalDate`, or `Optional`; define missing-data behavior clearly.
+- **Never call the same query recursively from `queryFrom`**, and never mutate the input temporal; stateless/immutable queries ensure thread safety.
+- **`DateTimeFormatter.parse(text,query)`** integrates queries directly with parsing date/time strings.
+- **`TemporalAdjuster` adjusts**, **`TemporalQuery` queries**, and **`Clock` is the current-time source** — three distinct roles.
+- These APIs have been part of `java.time` since Java 8 and **remain current today**.
 
-### Tài liệu tham khảo chính thức
+### Official Reference Documentation
 
 - [Oracle Java SE 8 — TemporalQuery](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalQuery.html)
 - [Oracle Java SE 8 — TemporalQueries: zoneId, zone, offset, chronology, localDate, localTime, precision](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalQueries.html)
@@ -1030,5 +1030,5 @@ Với một `LocalDate` đã biết, `date.getDayOfWeek()` thường đơn giả
 - [Oracle Java SE 8 — DateTimeFormatter](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatter.html)
 - [Oracle Java SE 8 — TemporalAdjusters](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalAdjusters.html)
 - [Oracle Java SE 8 — Clock](https://docs.oracle.com/javase/8/docs/api/java/time/Clock.html)
-- [Oracle Java SE 25 — TemporalQueries (API hiện hành)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalQueries.html)
-- [Oracle Java SE 25 — TemporalQuery (API hiện hành)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalQuery.html)
+- [Oracle Java SE 25 — TemporalQueries (Current API)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalQueries.html)
+- [Oracle Java SE 25 — TemporalQuery (Current API)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalQuery.html)

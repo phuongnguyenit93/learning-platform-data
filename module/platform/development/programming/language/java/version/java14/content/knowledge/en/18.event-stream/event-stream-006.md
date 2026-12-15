@@ -1,26 +1,26 @@
-# Thời điểm dữ liệu được flush và độ trễ quan sát trong JFR EventStream
+# Flush Timing and Observation Latency in JFR EventStream
 
-> **Phạm vi:** Bài Knowledge thuộc **Java 14 → EventStream**. API `jdk.jfr.consumer.EventStream` và `RecordingStream` xuất hiện trong JDK 14 (JEP 349) và tiếp tục được hỗ trợ trong các JDK hiện hành. Bài sử dụng **Java 17+** với API chính thức; không dùng preview, cơ chế legacy hoặc một giao thức streaming tự chế. Trọng tâm là phân biệt **thời điểm phát sinh event**, **thời điểm JVM flush dữ liệu** và **thời điểm callback nhận event**.
+> **Scope:** Knowledge article under **Java 14 → EventStream**. The `jdk.jfr.consumer.EventStream` and `RecordingStream` APIs were introduced in JDK 14 (JEP 349) and continue to be supported in current JDKs. This lesson uses **Java 17+** with official APIs; no preview features, legacy mechanisms, or custom streaming protocols are used. The focus is distinguishing **event emission time**, **JVM data flush time**, and **callback reception time**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các giai đoạn từ `Event.commit()` đến `EventStream.onEvent(...)`, tại sao hai thời điểm không trùng nhau.
-2. Hiểu **batch/flush** trong JFR, ý nghĩa chính xác của callback `onFlush(Runnable)` và giới hạn thứ tự sự kiện.
-3. Biết `EventStream.openRepository()` mặc định bắt đầu đọc từ **sự kiện được flush tiếp theo**, chứ không tự phát lại toàn bộ lịch sử.
-4. Phân biệt `start()` và `startAsync()`, callback đến trễ do flush hay do thread/CPU/logic callback.
-5. Đo **độ trễ quan sát (observation latency)** một cách có ý thức bằng `System.nanoTime()` hoặc timestamp của `RecordedEvent`, tránh khẳng định SLA mà API không cam kết.
-6. Tách **không có event vì chưa được ghi** khỏi **event đã commit nhưng chưa được stream chuyển đến**, hoặc **consumer đã bỏ lỡ cửa sổ lưu trữ**.
-7. Hiểu ảnh hưởng của `enable`, `threshold`, event `period`, retention `maxAge/maxSize`, backlog và xử lý callback nặng.
-8. Sử dụng ví dụ Java 17+ chạy được để đo độ trễ thực tế, nghe `onFlush` và so sánh với đường **Recording → stop/dump → đọc file**.
-9. Chọn chiến lược test và giám sát phù hợp với đặc tính **gần thời gian thực nhưng không phải hard real-time** của JFR.
+1. Explain the stages from `Event.commit()` to `EventStream.onEvent(...)` and why those two timestamps do not coincide.
+2. Understand **batch/flush** in JFR, the exact meaning of `onFlush(Runnable)`, and event ordering limits.
+3. Know that `EventStream.openRepository()` starts reading by default from the **next flushed event**, rather than automatically replaying full history.
+4. Distinguish `start()` from `startAsync()`, and whether a delayed callback is caused by flushing or by thread/CPU/callback logic.
+5. Intentionally measure **observation latency** using `System.nanoTime()` or `RecordedEvent` timestamps, without claiming SLAs the API does not promise.
+6. Separate **no event because it was never recorded** from **event committed but not yet delivered by the stream**, or **consumer missed the retention window**.
+7. Understand the effects of `enable`, `threshold`, event `period`, retention `maxAge/maxSize`, backlogs, and heavy callback work.
+8. Use a runnable Java 17+ example to measure real latency, listen to `onFlush`, and compare with the **Recording → stop/dump → read file** path.
+9. Choose testing and monitoring strategies suited to JFR's **near-real-time, non-hard-real-time** characteristics.
 
-**Thông điệp quan trọng:** `commit()` chỉ là thao tác của producer; callback `onEvent` chạy khi dữ liệu phù hợp đã được **JFR ghi, flush, đọc và phân phối**. **Không có quan hệ 1 commit = 1 callback ngay lập tức.**
+**Key message:** `commit()` is only a producer operation; the `onEvent` callback runs once the relevant data has been **recorded, flushed, read, and dispatched by JFR**. **There is no 1 commit = 1 immediate callback relationship.**
 
-## 2. Ba thời điểm thường bị nhầm lẫn
+## 2. Three Commonly Confused Moments
 
-Giả sử ứng dụng phát sinh một custom event:
+Suppose an application emits a custom event:
 
 ```java
 ProbeEvent event = new ProbeEvent();
@@ -28,59 +28,59 @@ event.sequence = 42;
 event.commit();
 ```
 
-Đây là đoạn minh họa, giả định `ProbeEvent extends jdk.jfr.Event` đã được khai báo. Trong một recording đã enable sự kiện này, ta có ba thời điểm khác nhau:
+This is an illustrative snippet assuming `ProbeEvent extends jdk.jfr.Event` is declared. In a recording that enables this event, there are three distinct moments:
 
-- **`t_commit`:** producer gọi `commit()`, JFR kiểm tra điều kiện ghi và thu thập event.
-- **`t_flush`:** JFR đưa dữ liệu khả dụng qua cơ chế flush/batch để consumer đọc được.
-- **`t_callback`:** thread của EventStream xử lý và gọi `onEvent(...)` cho event tương ứng.
+- **`t_commit`:** the producer calls `commit()`, and JFR checks recording conditions and captures the event.
+- **`t_flush`:** JFR makes data available via its flush/batch mechanism for the consumer to read.
+- **`t_callback`:** the EventStream thread processes and invokes `onEvent(...)` for that event.
 
 ```text
-Ứng dụng / producer         JFR runtime, buffers/repository       EventStream consumer
+Application / producer      JFR runtime, buffers/repository       EventStream consumer
         |                                 |                             |
         | commit()                        |                             |
-        +-------------------------------->| điều kiện enable/threshold  |
-        |                                 | ghi/đệm dữ liệu event       |
-        | tiếp tục xử lý                  |                             |
-        |                                 | flush batch                |
+        +-------------------------------->| enable/threshold checks     |
+        |                                 | record/buffer event data    |
+        | continues execution             |                             |
+        |                                 | flush batch                 |
         |                                 +---------------------------->|
         |                                 |                             | onEvent(...)
-        |                                 |                             | xử lý callback
-        |                                 |                             | onFlush(...) sau batch
+        |                                 |                             | run callback
+        |                                 |                             | onFlush(...) after batch
         v                                 v                             v
       t_commit                          t_flush                       t_callback
 ```
 
-Mô hình này **mang tính khái niệm**: JFR có thể xử lý sự kiện từ nhiều thread và batch/chunks; không bắt buộc có một lệnh flush tường minh cho từng event. Thứ tự `t_commit → t_flush → t_callback` diễn giải **đường đi dữ liệu** khi callback thực sự nhận được event.
+This model is **conceptual**: JFR can handle events from multiple threads and batches/chunks; there does not have to be an explicit flush command per event. The `t_commit → t_flush → t_callback` sequence illustrates the **data path** when a callback actually receives an event.
 
-Một event có thể **không đến callback** vì chưa enable, không vượt threshold, consumer chưa bắt đầu đúng lúc, dữ liệu đã bị xóa do retention, lỗi đọc, stream đóng sớm hoặc các nguyên nhân vận hành khác. Do đó bảng thời điểm chỉ áp dụng cho event **thực sự được ghi và nhận**.
+An event may **never reach the callback** if it was not enabled, fell below threshold, the consumer did not start in time, data was evicted by retention, a read error occurred, the stream closed early, or due to other operational reasons. Therefore, the timeline applies only to events that are **actually recorded and received**.
 
-### 2.1. Độ trễ quan sát bao gồm những gì?
+### 2.1. What Does Observation Latency Include?
 
-Một phép đo đơn giản:
+A simple measurement:
 
 ```text
 observation latency ≈ t_callback - t_emit
                     = producer/commit overhead
-                    + thời gian buffer/flush
-                    + thời gian consumer nhận/đọc
-                    + thời gian chờ scheduling/queue
+                    + buffer/flush time
+                    + consumer read/receive time
+                    + scheduling/queue wait time
 ```
 
-Trong code thực tế, còn có chi phí đo thời gian. **Không coi tất cả chênh lệch thời gian là «flush latency»**, vì quan sát tại callback chỉ cho ta **độ trễ đầu-cuối (end-to-end)**. Không thể lấy một số đo `onEvent` để quy hoàn toàn cho JVM flush.
+In real code, there is also measurement overhead. **Do not label the entire time difference as “flush latency,”** because observing inside the callback yields only **end-to-end latency**. You cannot attribute a single `onEvent` measurement solely to JVM flushing.
 
-## 3. Sự kiện phải được ghi trước khi nói tới flush
+## 3. Events Must Be Recorded Before Discussing Flush
 
-Có sự khác biệt giữa **đã gọi `commit()`** và **đã có một event được ghi**:
+There is a difference between **having called `commit()`** and **having an event recorded**:
 
-| Điều kiện | Hệ quả |
+| Condition | Consequence |
 | --- | --- |
-| Event type chưa được recording bật | Có thể không có event để flush/stream. |
-| Duration của event không đạt `threshold` | Có thể bị bỏ theo setting. |
-| Producer tính payload rồi gọi `commit()` | Không có bảo đảm callback đã chạy. |
-| Recording đã enable đúng type, event thỏa điều kiện | Event có thể được thu thập và sau đó xuất hiện trong batch khi flush. |
-| Consumer chỉ gọi `onEvent` nhưng không có recording nào ghi | Đăng ký callback không tự sinh dữ liệu. |
+| Event type not enabled on the recording | There may be no event to flush or stream. |
+| Event duration fails to meet `threshold` | May be discarded per settings. |
+| Producer populates payload and calls `commit()` | No guarantee the callback has run. |
+| Recording enabled the right type and event meets conditions | Event may be collected and appear later in a flushed batch. |
+| Consumer only calls `onEvent` with no recording writing | Registering callbacks does not synthesize data. |
 
-Ví dụ producer với JFR:
+Producer example with JFR:
 
 ```java
 import jdk.jfr.Event;
@@ -92,7 +92,7 @@ class FlushProbe extends Event {
 }
 ```
 
-Trong phạm vi một phương thức:
+Inside a method scope:
 
 ```java
 FlushProbe event = new FlushProbe();
@@ -100,17 +100,17 @@ event.sequence = 1;
 event.commit();
 ```
 
-Hai đoạn là **mã minh họa**, chưa phải một file có `main`. Khi tạo `RecordingStream`, cần cấu hình:
+Both snippets are **illustrative code**, not a file with `main`. When creating a `RecordingStream`, configure:
 
 ```java
 stream.enable(FlushProbe.class).withoutThreshold();
 ```
 
-`withoutThreshold()` loại bỏ ngưỡng thời lượng đối với loại event đó trong recording của stream. Nó **không yêu cầu JVM flush ngay** sau mỗi `commit()` và không đặt deadline cho callback. Tương tự, `withThreshold(...)` chỉ quyết định loại sự kiện nào đủ điều kiện ghi; nó không phải knob điều chỉnh khoảng thời gian batch.
+`withoutThreshold()` removes the duration threshold for that event type in the stream's recording. It **does not ask the JVM to flush immediately** after every `commit()` and sets no deadline for callbacks. Similarly, `withThreshold(...)` only decides which events qualify to be recorded; it is not a knob to adjust batch intervals.
 
-### 3.1. `isEnabled()` và `shouldCommit()`
+### 3.1. `isEnabled()` and `shouldCommit()`
 
-Với payload tốn kém, có thể viết:
+For expensive payloads, you can write:
 
 ```java
 FlushProbe event = new FlushProbe();
@@ -120,18 +120,18 @@ if (event.shouldCommit()) {
 }
 ```
 
-`calculateSequence()` trong mẫu này là method giả định của ứng dụng. `shouldCommit()` giúp tránh phần việc đắt đỏ nếu event không cần ghi. Nó **không xác nhận** consumer đã nhận hoặc sẽ nhận sự kiện. Mọi kiểm chứng về observer phải nằm ở phía consumer/test, không dựa vào kết quả của producer method.
+`calculateSequence()` in this sample is a hypothetical application method. `shouldCommit()` helps avoid expensive work when an event does not need to be recorded. It **does not confirm** that a consumer has received or will receive the event. Any verification of observers must live on the consumer/test side, not rely on producer method results.
 
-## 4. EventStream phân phối dữ liệu theo batch
+## 4. EventStream Delivers Data in Batches
 
-Theo Javadoc chính thức của `jdk.jfr.consumer.EventStream`:
+According to the official `jdk.jfr.consumer.EventStream` Javadoc:
 
-- **Events are delivered in batches**: các event được consumer nhận thành **đợt**.
-- Callback `onEvent(String, Consumer<RecordedEvent>)` chạy cho những sự kiện phù hợp được phân phối.
-- Callback `onFlush(Runnable)` được gọi **sau khi stream được flush**, tương ứng với ranh giới một đợt phân phối; đây là chỗ có thể tổng hợp dữ liệu trước khi chuẩn bị batch tiếp theo.
-- Events **trong cùng một batch** được sắp theo thời điểm kết thúc event, nếu ordering mặc định được giữ.
-- Tính **well-ordering** chỉ được bảo đảm với các events sẵn có tại thời điểm flush. Event của batch sau có thể có thời gian kết thúc **sớm hơn** event ở batch trước.
-- Có thể `setOrdered(false)` nếu không cần sắp thứ tự trong batch để giảm chi phí sorting; **không** làm biến mất bước flush hoặc tạo SLA mới.
+- **Events are delivered in batches**: consumers receive events in **batches**.
+- The `onEvent(String, Consumer<RecordedEvent>)` callback runs for matching delivered events.
+- The `onFlush(Runnable)` callback is invoked **after the stream has been flushed**, marking the boundary of a delivery batch; this is the right place to aggregate statistics before preparing for the next batch.
+- Events **within the same batch** are ordered by event end time if default ordering is kept.
+- **Well-ordering** is guaranteed only among events available at flush time. An event in a later batch may have an end time **earlier than** an event in a previous batch.
+- You can call `setOrdered(false)` when intra-batch sorting is not needed to reduce sorting overhead; this **does not** eliminate the flush step or create a new SLA.
 
 ```text
 JFR flush batch 1:
@@ -144,22 +144,22 @@ JFR flush batch 2:
     event D (endTime 12:00:01.250)
     └── onFlush(batch 2)
 
-Consumer có thể thấy: A, B, C, D
-Trong batch: có sắp thứ tự.
-Giữa batch: C có endTime sớm hơn B nhưng được giao sau B.
+Consumer may see: A, B, C, D
+Within batch: ordered.
+Across batches: C has an earlier endTime than B yet is delivered after B.
 ```
 
-Sơ đồ là **dữ liệu ví dụ** minh họa giới hạn ordering, **không phải** stdout từ một lần chạy thật và không mô tả một chu kỳ flush cố định của JDK.
+This diagram shows **example data** illustrating ordering limits, **not** stdout from a real run, nor a fixed JDK flush cadence.
 
-### 4.1. `onFlush` không phải «cưỡng bức flush»
+### 4.1. `onFlush` Is Not “Force Flush”
 
-`onFlush(() -> ...)` **đăng ký hành động được gọi sau flush**. Nó không yêu cầu JVM flush ngay tại vị trí gọi đăng ký; cũng không cung cấp API `stream.flush()` để bạn dùng làm lệnh «flush một event vừa commit».
+`onFlush(() -> ...)` **registers an action to be called after a flush**. It does not ask the JVM to flush immediately at registration time; nor does it provide a `stream.flush()` API to “flush an event that was just committed.”
 
-Ví dụ:
+Example:
 
 ```java
-// Các câu lệnh minh họa bên trong một phương thức,
-// giả định stream là EventStream / RecordingStream chưa start.
+// Illustrative statements inside a method,
+// assuming stream is an EventStream / RecordingStream not yet started.
 stream.onEvent("demo.FlushProbe", e -> {
     System.out.println("event=" + e.getInt("sequence"));
 });
@@ -169,11 +169,11 @@ stream.onFlush(() -> {
 });
 ```
 
-Số lần callback `onFlush` **không phải số lượng event**. Một batch có thể chứa nhiều events, và các lần flush có thể diễn ra trong điều kiện không giống nhau. Đừng dùng số lần `onFlush` làm công thức suy ra «có N event» hoặc «sau đúng một giây» nếu JDK không đưa ra cam kết đó.
+The number of `onFlush` callbacks **is not the number of events**. A single batch can contain many events, and flushes can occur under varying conditions. Do not use `onFlush` counts as a formula to infer “N events occurred” or “every exact second” when the JDK makes no such guarantee.
 
-### 4.2. Khi nào nên dùng `onFlush`?
+### 4.2. When Should You Use `onFlush`?
 
-Ranh giới batch hữu ích để **đẩy số liệu tổng hợp ra ngoài**:
+Batch boundaries are useful for **emitting aggregated metrics outward**:
 
 ```java
 java.util.concurrent.atomic.AtomicInteger batchCount =
@@ -191,13 +191,13 @@ stream.onFlush(() -> {
 });
 ```
 
-Đây là đoạn **minh họa đặt trong phương thức**; `stream` phải tồn tại trước khi code đăng ký callback. Output biến thiên theo số event được flush. `AtomicInteger` làm ví dụ dễ mở rộng khi đọc state từ thread khác. Trong một EventStream bắt đầu bằng `startAsync()`, các registered actions được xử lý ở một thread riêng theo Javadoc.
+This is an **illustrative snippet inside a method**; `stream` must exist before registering callbacks. Output varies with the number of flushed events. `AtomicInteger` serves as an example that scales safely when reading state from another thread. In an `EventStream` started via `startAsync()`, registered actions are dispatched on a separate thread per Javadoc.
 
-**Không nhầm:** Callback này chỉ tổng hợp các event **đã được consumer phân phối**. Nó không xác nhận toàn bộ event producer đã commit đều có mặt trong batch. Để đối chiếu thất lạc, cần nguồn số lượng độc lập và chiến lược đối chiếu phù hợp.
+**Do not confuse:** This callback aggregates only events **already delivered to the consumer**. It does not confirm that every event committed by the producer appeared in the batch. To detect drops, you need an independent count source and an appropriate reconciliation strategy.
 
-## 5. `EventStream.openRepository()`: mặc định từ lần flush kế tiếp
+## 5. `EventStream.openRepository()`: Defaulting to the Next Flush
 
-Với:
+With:
 
 ```java
 try (jdk.jfr.consumer.EventStream stream =
@@ -209,23 +209,23 @@ try (jdk.jfr.consumer.EventStream stream =
 }
 ```
 
-đây là **mẫu code minh họa** trong phương thức `throws Exception`. `openRepository()` dùng **disk repository của JVM hiện tại**. Theo Javadoc hiện hành, mặc định stream **bắt đầu từ event tiếp theo được Flight Recorder flush**, không đọc từ đầu mọi dữ liệu cũ của repository.
+this is an **illustrative code pattern** inside a method declaring `throws Exception`. `openRepository()` uses the **disk repository of the current JVM**. Per current Javadoc, by default the stream **starts with the next event flushed by Flight Recorder**, rather than reading all historical repository data from the start.
 
-Ba hệ quả:
+Three consequences:
 
-1. Nếu event đã xảy ra nhưng **được flush trước thời điểm bắt đầu stream mặc định**, consumer không tự động phát lại nó.
-2. Nếu event đã commit nhưng **chưa được flush**, consumer có thể nhận nó sau khi bắt đầu, nếu dữ liệu phù hợp còn được giữ và đi qua batch mà stream đọc.
-3. Nếu không có một recording nào đang ghi loại event bạn subscribe, gọi `onEvent` không đủ để tạo dữ liệu.
+1. If an event occurred and **was flushed before the stream's default start point**, the consumer will not automatically replay it.
+2. If an event was committed but **not yet flushed**, the consumer may receive it after starting, provided the data is retained and arrives in a batch read by the stream.
+3. If no recording is writing the event type you subscribed to, calling `onEvent` alone will not produce data.
 
-### 5.1. Muốn đọc một khoảng thời gian lịch sử
+### 5.1. Wanting to Read a Historical Time Range
 
-`EventStream` có `setStartTime(Instant)`, phải thiết lập **trước `start()` hoặc `startAsync()`**:
+`EventStream` provides `setStartTime(Instant)`, which must be set **before `start()` or `startAsync()`**:
 
 ```java
 import java.time.Instant;
 import jdk.jfr.consumer.EventStream;
 
-// Đoạn minh họa trong phương thức throws Exception:
+// Illustrative snippet inside a method declaring throws Exception:
 try (EventStream stream = EventStream.openRepository()) {
     stream.setStartTime(Instant.now().minusSeconds(30));
     stream.onEvent("jdk.CPULoad", event -> {
@@ -233,61 +233,61 @@ try (EventStream stream = EventStream.openRepository()) {
     });
     stream.startAsync();
 
-    // Công việc của ứng dụng diễn ra ở đây.
+    // Application work happens here.
     Thread.sleep(2_000);
 }
 ```
 
-Đây **không phải phép bảo đảm sẽ nhận 30 giây dữ liệu quá khứ**. Khoảng lịch sử chỉ đọc được nếu recording trước đó đã ghi và **repository vẫn giữ** dữ liệu. Retention, kích thước chunks, quyền truy cập và lúc bật event đều có thể làm dữ liệu vắng mặt. Dòng `Thread.sleep` không đảm bảo callback đã chạy; nó chỉ minh họa vòng đời consumer hữu hạn.
+This is **not a guarantee of receiving 30 seconds of historical data**. Past intervals can be read only if an earlier recording wrote them and **the repository still retains** the data. Retention, chunk sizes, permissions, and when events were enabled can all cause data to be absent. `Thread.sleep` does not guarantee callbacks ran; it merely illustrates a bounded consumer lifecycle.
 
-### 5.2. So với `EventStream.openFile()`
+### 5.2. Comparison with `EventStream.openFile()`
 
-| Cách mở stream | Nguồn | Mặc định bắt đầu ở đâu? | Đang live? |
+| Stream Opening Method | Source | Where Does It Start by Default? | Is It Live? |
 | --- | --- | --- | --- |
-| `EventStream.openRepository()` | Disk repository của JVM hiện tại | **Event được flush tiếp theo** | Có thể theo dõi liên tục nếu có nguồn dữ liệu mới |
-| `EventStream.openRepository(Path)` | Repository theo đường dẫn | **Event được flush tiếp theo** | Có thể theo dõi liên tục nếu repository tiếp tục nhận dữ liệu |
-| `EventStream.openFile(Path)` | File `.jfr` đã lưu | **Event đầu tiên trong file** | Không tự tạo live producer |
-| `RecordingStream` | Recording do stream quản lý trong JVM hiện tại | Theo recording đang được stream bật | Ghi và tiêu thụ liên tục |
+| `EventStream.openRepository()` | Disk repository of the current JVM | **Next flushed event** | Can monitor continuously if new data arrives |
+| `EventStream.openRepository(Path)` | Repository at a path | **Next flushed event** | Can monitor continuously if the repository keeps receiving data |
+| `EventStream.openFile(Path)` | Saved `.jfr` file | **First event in the file** | Does not create a live producer |
+| `RecordingStream` | Recording managed by the stream in the current JVM | Per the recording enabled by the stream | Records and consumes continuously |
 
-Chữ `Stream` trong `openFile` **không** có nghĩa callback được phát vào đúng thời điểm event lịch sử đã xảy ra. Event trong file có thể được phát lại rất nhanh hoặc nhanh/chậm tùy tốc độ đọc; khoảng cách **callback-time − event-time** lúc này là khoảng tuổi của dữ liệu lưu, không phải latency JFR live.
+The word `Stream` in `openFile` **does not** mean callbacks fire at the historical wall-clock time the events occurred. Events in a file can be replayed very quickly or faster/slower depending on read speed; the difference **callback-time − event-time** here is the age of stored data, not live JFR latency.
 
-## 6. Đo độ trễ quan sát: nên đo những mốc nào?
+## 6. Measuring Observation Latency: Which Timestamps Should You Measure?
 
-Có ít nhất ba cách đo, với ngữ nghĩa khác nhau:
+There are at least three ways to measure, with different semantics:
 
-| Phép đo | Công thức gợi ý | Đo được gì? | Hạn chế |
+| Measurement | Suggested Formula | What Does It Measure? | Limitations |
 | --- | --- | --- | --- |
-| **Producer → callback trong cùng JVM** | `System.nanoTime()` ở callback trừ nanoTime ở producer | Độ trễ đầu-cuối, gồm commit/flush/dispatch/scheduling | Phải chuyển giá trị timestamp từ producer sang consumer; chỉ so được trong cùng một JVM với clock monotonic. |
-| **Thời điểm event ghi trong JFR → callback** | `Duration.between(recorded.getEndTime(), Instant.now())` | Khoảng thời gian tường quan theo wall-clock từ event end đến lúc xử lý | Bị ảnh hưởng bởi thay đổi đồng hồ hệ thống, overhead, nguồn event, event duration. |
-| **Từ lúc bắt đầu chờ → callback đầu tiên** | `System.nanoTime()` quanh `CountDownLatch.await()` | Thời gian chờ đến khi một callback bất kỳ xảy ra | Không trừ được producer start-up, chưa biết event nào được nhận hoặc liệu nó thuộc batch nào. |
+| **Producer → callback in the same JVM** | `System.nanoTime()` in callback minus producer nanoTime | End-to-end latency, including commit/flush/dispatch/scheduling | Must pass timestamp from producer to consumer; only comparable within the same JVM using a monotonic clock. |
+| **JFR event timestamp → callback** | `Duration.between(recorded.getEndTime(), Instant.now())` | Wall-clock time from event end until handling | Affected by system clock changes, overhead, event source, and event duration. |
+| **Start waiting → first callback** | `System.nanoTime()` around `CountDownLatch.await()` | Wait time until any callback fires | Does not subtract producer startup; does not tell which event arrived or which batch it belonged to. |
 
-**Định nghĩa đo rõ ràng trước khi báo số.** Nếu dùng `System.nanoTime()` ở producer ngay trước `commit()` và ở consumer khi nhận, kết quả bao gồm:
+**Define measurements clearly before reporting numbers.** If using `System.nanoTime()` on the producer right before `commit()` and on the consumer when received, the result includes:
 
-- Thời gian trong `commit()` và pipeline producer;
-- Chờ dữ liệu khả dụng và flush;
-- Đọc/parse/dispatch ở EventStream;
-- Lịch CPU và tải callback;
-- Phần overhead của chính việc đo.
+- Time inside `commit()` and the producer pipeline;
+- Waiting for data availability and flushing;
+- Reading/parsing/dispatching in EventStream;
+- CPU scheduling and callback load;
+- Overhead of the measurement itself.
 
-Không nên đặt tên metric là `jfr_flush_latency_ms` rồi coi đó là «thời gian flush thuần», khi công thức thực sự là **end-to-end observation latency**.
+Do not name a metric `jfr_flush_latency_ms` and treat it as “pure flush time” when the actual formula is **end-to-end observation latency**.
 
-### 6.1. Vì sao `System.nanoTime()` phù hợp trong cùng JVM?
+### 6.1. Why Is `System.nanoTime()` Suitable Within the Same JVM?
 
-`System.nanoTime()` trả thời gian monotonic tương đối, hữu ích khi trừ hai giá trị được lấy **trong cùng một JVM**. Nó không phải timestamp epoch và **không được so trực tiếp** với `Instant`/`RecordedEvent.getEndTime()` hoặc giá trị từ JVM khác.
+`System.nanoTime()` returns relative monotonic time, useful when subtracting two readings taken **within the same JVM**. It is not an epoch timestamp and **must not be compared directly** with `Instant`/`RecordedEvent.getEndTime()` or values from another JVM.
 
-Ví dụ:
+Example:
 ```java
 long emittedNanoTime = System.nanoTime();
-// ... commit event ghi field emittedNanoTime ...
+// ... commit event recording emittedNanoTime field ...
 long observedNanoTime = System.nanoTime();
 long elapsedNanos = observedNanoTime - emittedNanoTime;
 ```
 
-Đây là ví dụ **mô tả phép đo**, không phải một chương trình độc lập. Trên máy đang tải nặng, chênh lệch có thể biến động lớn. Độ phân giải timer cũng có giới hạn; không khẳng định mọi event được callback sau chính xác một số mili-giây.
+This is an example **illustrating the measurement**, not a standalone program. Under heavy load, the delta can fluctuate widely. Timer resolution also has limits; do not claim every event reaches the callback after an exact number of milliseconds.
 
-### 6.2. Dùng `RecordedEvent.getEndTime()`
+### 6.2. Using `RecordedEvent.getEndTime()`
 
-`RecordedEvent` có `getStartTime()`, `getEndTime()` và `getDuration()`. Trong callback:
+`RecordedEvent` provides `getStartTime()`, `getEndTime()`, and `getDuration()`. Inside a callback:
 
 ```java
 stream.onEvent("demo.FlushProbe", e -> {
@@ -297,15 +297,15 @@ stream.onEvent("demo.FlushProbe", e -> {
 });
 ```
 
-Đây là mẫu trong phương thức có biến `stream`. Kết quả phụ thuộc đồng hồ wall-clock và độ trễ đọc. Nếu event đo một khoảng dài, `getStartTime()` và `getEndTime()` mang ý nghĩa khác nhau; để phân tích «đã kết thúc bao lâu trước khi callback xử lý», dùng **end time** là hợp lý hơn.
+This is a pattern inside a method with a `stream` variable. The result depends on the wall-clock and read delay. If an event measures a long interval, `getStartTime()` and `getEndTime()` have different meanings; to analyze “how long after finishing did the callback process it,” **end time** is more appropriate.
 
-**Không dùng timestamp wall-clock từ hai máy không đồng bộ** để suy ra độ trễ mạng/JFR với độ chính xác tuyệt đối. Với luồng từ xa, cần quản lý NTP/PTP, độ trễ transport và chiến lược đo ngoài JFR thích hợp.
+**Do not use wall-clock timestamps from two unsynchronized machines** to infer network/JFR latency with absolute precision. For remote streams, manage NTP/PTP, transport delay, and appropriate external measurement strategies.
 
-## 7. Ví dụ hoàn chỉnh: đo latency thực tế của `RecordingStream`
+## 7. Complete Example: Measuring Real Latency of `RecordingStream`
 
-Ví dụ này tạo custom event rồi đo **thời gian từ trước `commit()` đến callback `onEvent`**. Nó cũng đếm số lần stream gọi `onFlush` để cho thấy số event và số flush là hai đại lượng khác nhau.
+This example creates a custom event and measures **the time from before `commit()` to the `onEvent` callback**. It also counts how many times the stream invokes `onFlush` to show that event count and flush count are two distinct quantities.
 
-Lưu file **`JfrFlushLatencyDemo.java`**:
+Save the file **`JfrFlushLatencyDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -355,8 +355,8 @@ public class JfrFlushLatencyDemo {
             stream.onError(Throwable::printStackTrace);
             stream.startAsync();
 
-            // Phát nhiều events trong cửa sổ chờ hữu hạn.
-            // Không giả định commit sẽ tạo callback ngay lập tức.
+            // Emit multiple events within a bounded wait window.
+            // Do not assume commit triggers an immediate callback.
             for (int i = 1; i <= 60 && firstEvent.getCount() > 0; i++) {
                 Probe probe = new Probe();
                 probe.sequence = i;
@@ -380,14 +380,14 @@ public class JfrFlushLatencyDemo {
 }
 ```
 
-Biên dịch bằng JDK **17 trở lên** có hỗ trợ target 17 và module `jdk.jfr`:
+Compile with JDK **17 or newer** supporting target 17 and the `jdk.jfr` module:
 
 ```bash
 javac --release 17 JfrFlushLatencyDemo.java
 java JfrFlushLatencyDemo
 ```
 
-**Ví dụ một lần chạy có event được nhận:** (các con số sau chỉ là **minh họa**, không phải stdout cố định)
+**Example of a run where an event is received:** (the following numbers are **illustrative**, not fixed stdout)
 
 ```text
 event-observed=true
@@ -396,7 +396,7 @@ received-so-far=1
 flush-callbacks-so-far=0
 ```
 
-Ở một lần chạy khác, có thể thấy:
+On another run, you might see:
 
 ```text
 event-observed=true
@@ -405,7 +405,7 @@ received-so-far=7
 flush-callbacks-so-far=1
 ```
 
-Hoặc nếu hết thời gian chờ trước khi có callback:
+Or if the wait times out before any callback arrives:
 
 ```text
 event-observed=false
@@ -413,39 +413,39 @@ received-so-far=0
 flush-callbacks-so-far=0
 ```
 
-**Không gán một trong ba đoạn trên là «kết quả bắt buộc».** Hành vi streaming phụ thuộc tải CPU, flush, startup và điều kiện môi trường. Thậm chí `flush-callbacks-so-far` có thể vẫn bằng `0` ngay sau khi `firstEvent` đã được đếm, vì `onFlush` của batch đó thường được gọi **sau** callback `onEvent` và main thread có thể in trước.
+**Do not treat any of the three outputs above as a “required result.”** Streaming behavior depends on CPU load, flushing, startup, and environmental conditions. In fact, `flush-callbacks-so-far` can still be `0` right after `firstEvent` is counted, because `onFlush` for that batch usually runs **after** the `onEvent` callbacks and the main thread may print beforehand.
 
-### 7.1. Giải thích từng phần
+### 7.1. Step-by-Step Explanation
 
-1. `@Name("demo.FlushLatency")` đặt một tên event thống nhất với `onEvent(...)`.
-2. `stream.enable(Probe.class).withoutThreshold()` bật loại custom event. `Probe` dùng hai field primitive (`int`, `long`) phù hợp JFR.
-3. `setMaxAge`/`setMaxSize` giới hạn dữ liệu giữ trong repository của recording stream. **Chúng không điều khiển tần suất flush.**
-4. `stream.onEvent(...)` đọc `emittedNanoTime` từ `RecordedEvent`, lấy `System.nanoTime()` ở callback và tính delta.
-5. `AtomicLong.compareAndSet(-1, latencyNs)` lưu phép đo đầu tiên mà callback nhận; `AtomicInteger` giúp main thread đọc số lượng an toàn.
-6. `CountDownLatch` cho main thread biết khi ít nhất một callback đã chạy; đây là công cụ đồng bộ, không phải API JFR.
-7. `stream.onFlush(...)` chỉ tăng bộ đếm ranh giới flush mà consumer quan sát, không gọi hàm ép flush.
-8. `startAsync()` chạy consumer ở thread khác; main thread có thể tiếp tục phát sinh events.
-9. Vòng lặp có **timeout tổng hữu hạn khoảng 6 giây**, không chờ vô hạn và không hứa một event phải xuất hiện.
-10. Try-with-resources gọi `close()`. Theo Javadoc, `close()` có thể dừng ngay hoặc sau flush tiếp theo và **không bảo đảm tất cả actions đã hoàn tất trước khi trả về**.
+1. `@Name("demo.FlushLatency")` sets an event name matching `onEvent(...)`.
+2. `stream.enable(Probe.class).withoutThreshold()` enables the custom event type. `Probe` uses two primitive fields (`int`, `long`) suitable for JFR.
+3. `setMaxAge`/`setMaxSize` bound data retained in the recording stream's repository. **They do not control flush frequency.**
+4. `stream.onEvent(...)` reads `emittedNanoTime` from `RecordedEvent`, captures `System.nanoTime()` in the callback, and computes the delta.
+5. `AtomicLong.compareAndSet(-1, latencyNs)` stores the first measurement received by the callback; `AtomicInteger` lets the main thread safely read counts.
+6. `CountDownLatch` notifies the main thread once at least one callback has run; this is a synchronization utility, not a JFR API.
+7. `stream.onFlush(...)` simply increments a counter for flush boundaries observed by the consumer; it does not force a flush.
+8. `startAsync()` runs the consumer on another thread so the main thread can keep emitting events.
+9. The loop has a **bounded total timeout of roughly 6 seconds**, avoiding infinite waits and making no promise that an event must appear.
+10. Try-with-resources calls `close()`. Per Javadoc, `close()` may stop immediately or after the next flush and **does not guarantee all actions have completed before returning**.
 
-### 7.2. Hạn chế của phép đo
+### 7.2. Limitations of This Measurement
 
-- Đây là **độ trễ đầu-cuối từ trước commit đến callback**, không phân tách riêng thời gian flush.
-- Chỉ đo **các sự kiện đã nhận**; nếu event không được ghi hoặc mất khỏi cửa sổ quan sát, không có mẫu latency cho event đó.
-- Trong ví dụ, producer có thể emit nhiều events trước khi callback đầu tiên được nhận. `firstLatencyNs` phản ánh **event đầu tiên được consumer xử lý**, không bảo đảm là event có `sequence == 1` nếu nhiều batch/ordering thay đổi.
-- Thời gian do `System.nanoTime()` trả không được dùng so sánh trực tiếp giữa các JVM.
-- `flushCallbacks` là số callback flush đã xảy ra **đến lúc in**, không phải số batch của tất cả events đã emit.
-- Không nên tăng tần suất emit lên rất cao chỉ để «ép» một latency nhỏ; điều đó có thể tạo nhiều overhead, nhiễu benchmark và tăng tải JFR.
+- This is **end-to-end latency from before commit to callback**, not isolated flush time.
+- It measures only **received events**; if an event is not recorded or misses the observation window, there is no latency sample for it.
+- In the example, the producer may emit multiple events before the first callback arrives. `firstLatencyNs` reflects the **first event processed by the consumer**, not guaranteed to be `sequence == 1` if batching or ordering shifts.
+- Times returned by `System.nanoTime()` must not be compared directly across different JVMs.
+- `flushCallbacks` is the number of flush callbacks observed **up to the moment of printing**, not the batch count of all emitted events.
+- Avoid cranking up emission frequency just to “force” a lower latency; doing so adds overhead, skews benchmarks, and increases JFR load.
 
-## 8. `onFlush` và độ trễ callback
+## 8. `onFlush` and Callback Latency
 
-Một câu hỏi thường gặp: «Nếu `onFlush` đã chạy thì chắc chắn mọi event từ producer đã được nhận?»
+A common question: “If `onFlush` has run, are all events from the producer guaranteed to have been received?”
 
-**Không.** `onFlush` chỉ báo **stream đã hoàn thành một batch/flush** theo hợp đồng của consumer. Nó không biết producer sẽ tiếp tục commit bao nhiêu event, event có qua threshold không, và không đồng nghĩa toàn bộ dữ liệu trong mọi buffer/runtime đã được chuyển giao hết.
+**No.** `onFlush` only indicates that **the stream finished a batch/flush** per the consumer contract. It does not know how many more events the producer will commit, whether events passed thresholds, and does not mean all data across every buffer/runtime has been completely handed off.
 
-### 8.1. Ranh giới batch hữu ích cho aggregator
+### 8.1. Batch Boundaries Useful for Aggregators
 
-Ví dụ cần tính số event một đợt:
+Example counting events per batch:
 
 ```java
 AtomicInteger inBatch = new AtomicInteger();
@@ -462,94 +462,94 @@ stream.onFlush(() -> {
 });
 ```
 
-Đây là snippet **trong một phương thức**, với `reportBatchCount(int)` là hàm ứng dụng tự triển khai. Nó không phải chương trình Java độc lập.
+This is a snippet **inside a method**, where `reportBatchCount(int)` is an application-implemented function. It is not a standalone Java program.
 
-Nếu callback `onEvent` lọc một loại sự kiện, `count` chỉ là số sự kiện **phù hợp** trong batch đó, không phải toàn bộ JFR events. Nếu bạn cũng đăng ký nhiều callback `onEvent` cho các loại khác, cần xác định chính sách gộp rõ.
+If the `onEvent` callback filters one event type, `count` is only the number of **matching** events in that batch, not all JFR events. If you also register multiple `onEvent` callbacks for other types, establish a clear aggregation policy.
 
-### 8.2. Tại sao không nên thêm `Thread.sleep(100)` rồi tin đã flush?
+### 8.2. Why You Should Not Add `Thread.sleep(100)` and Assume Flushing Happened
 
-`Thread.sleep` chỉ tạm nhường thread theo khoảng thời gian tối thiểu tương ứng; nó **không ra lệnh JFR flush**. Một người viết test có thể thấy máy mình thường nhận callback sau vài trăm mili-giây rồi vô tình biến con số đó thành giả định.
+`Thread.sleep` only pauses the thread for approximately the given minimum duration; it **does not command JFR to flush**. A test author might observe callbacks arriving in a few hundred milliseconds on their machine and accidentally turn that number into an assumption.
 
-Thực tế, sự sẵn sàng dữ liệu còn phụ thuộc:
+In reality, data readiness also depends on:
 
-- Tải CPU và scheduling của JVM/process;
-- Loại event, threshold và tần suất tạo event;
-- JFR buffering/chunks, thời điểm flush và repository;
-- Chi phí parse/ordering và callback;
-- Retention và việc consumer có theo kịp tốc độ ghi hay không;
-- Các điều kiện I/O, disk và quyền truy cập;
-- Việc stream có thực sự được start và giữ sống đủ lâu.
+- CPU load and JVM/process scheduling;
+- Event types, thresholds, and emission rates;
+- JFR buffering/chunks, flush timing, and repositories;
+- Parsing/ordering cost and callback work;
+- Retention and whether the consumer keeps up with write throughput;
+- I/O, disk, and access permission conditions;
+- Whether the stream was actually started and kept alive long enough.
 
-**Hãy dùng tín hiệu đồng bộ** như `CountDownLatch`/`CompletableFuture` và deadline hợp lý trong test, nhưng vẫn nhận biết timeout là một **thất bại của điều kiện quan sát theo thời hạn**, không nhất thiết là bằng chứng event không được ghi.
+**Use synchronization signals** such as `CountDownLatch`/`CompletableFuture` and reasonable deadlines in tests, while still recognizing that a timeout is a **failure of the bounded observation condition**, not necessarily proof an event was never recorded.
 
-## 9. Phân biệt «period của sự kiện» và «flush interval»
+## 9. Distinguishing “Event Period” from “Flush Interval”
 
-Trong JFR, một số loại sự kiện hệ thống có setting `period`, ví dụ `jdk.CPULoad`. API cấu hình:
+In JFR, some system event types have a `period` setting, such as `jdk.CPULoad`. Configuration API:
 
 ```java
 import java.time.Duration;
 
-// Đoạn code minh họa với biến RecordingStream stream:
+// Illustrative code snippet with RecordingStream stream variable:
 stream.enable("jdk.CPULoad").withPeriod(Duration.ofSeconds(1));
 ```
 
-Điều này yêu cầu **tần suất phát sinh loại event định kỳ** theo setting, **không tạo cam kết** rằng mọi event `jdk.CPULoad` sẽ tới `onEvent` đúng mỗi 1.000 ms. Lịch phát sinh + flush + callback tạo nhiều nguồn chênh lệch.
+This configures **how often the periodic event type is emitted** per the setting; it **does not guarantee** that every `jdk.CPULoad` event reaches `onEvent` exactly every 1,000 ms. Emission schedule + flush + callback introduce multiple sources of variance.
 
-Tương tự:
+Similarly:
 
-- `withThreshold(Duration.ofMillis(10))` áp dụng ngưỡng **thời lượng sự kiện**.
-- `withoutStackTrace()` bỏ dữ liệu stack trace, có thể thay đổi chi phí event.
-- `setOrdered(false)` bỏ sorting trong consumer, có thể giảm chi phí ở nơi ordering không quan trọng.
-- `setMaxAge`/`setMaxSize` điều khiển thời gian/dung lượng **retention**, không phải flush cadence.
+- `withThreshold(Duration.ofMillis(10))` applies an **event duration** threshold.
+- `withoutStackTrace()` omits stack trace data, changing event overhead.
+- `setOrdered(false)` disables consumer sorting, reducing overhead where ordering does not matter.
+- `setMaxAge`/`setMaxSize` control **retention** duration/size, not flush cadence.
 
-**Không tự phát minh `RecordingStream.setFlushInterval(...)` cho Java 17**: API `RecordingStream` Java 17 không công bố method này. Nếu dự án dùng một JDK/thư viện khác có tùy chọn flush mới, phải đọc **Javadoc/đặc tả đúng phiên bản**. Trên API EventStream chuẩn đang xét, `onFlush` là callback thông báo, không phải lệnh điều khiển flush.
+**Do not invent `RecordingStream.setFlushInterval(...)` for Java 17**: the Java 17 `RecordingStream` API publishes no such method. If a project uses another JDK/library with new flush options, read the **version-specific Javadoc/specification**. On the standard EventStream API covered here, `onFlush` is a notification callback, not a flush-control command.
 
-## 10. Vì sao một số event «đến trễ» dù producer đã chạy xong?
+## 10. Why Do Some Events “Arrive Late” Even After the Producer Finished?
 
-Có bốn nhóm nguyên nhân cần xét:
+There are four groups of causes to examine:
 
-### Nhóm A — Chưa có event hợp lệ để ghi
+### Group A — No Valid Event Was Recorded
 
-- Event type chưa enable trên recording.
-- Event duration dưới threshold.
-- Tên event trong `onEvent("...")` không trùng tên custom event thực tế.
-- Callback đăng ký sai type hoặc không start stream.
-- JVM cấu hình runtime không có JFR hoặc không tạo được repository.
+- Event type was not enabled on the recording.
+- Event duration fell below the threshold.
+- The event name in `onEvent("...")` did not match the actual custom event name.
+- The callback was registered on the wrong type or the stream was not started.
+- The JVM runtime configuration lacks JFR or cannot create a repository.
 
-**Kiểm tra:** Dùng recording ngắn với `enable(EventClass.class).withoutThreshold()`, thực thi producer và dump/đọc file. Nếu file không chứa event mong muốn, khoanh vùng producer/settings trước khi đổ lỗi cho stream.
+**Check:** Use a short recording with `enable(EventClass.class).withoutThreshold()`, run the producer, and dump/read the file. If the file lacks the expected event, isolate producer/settings before blaming the stream.
 
-### Nhóm B — Event đã ghi, nhưng chưa đi qua flush có thể quan sát
+### Group B — Event Recorded, But Not Yet Through an Observable Flush
 
-- Producer commit không đồng bộ với việc đưa dữ liệu tới consumer.
-- JVM có buffering; data được chuyển theo batch.
-- Stream vừa start nhưng chưa đến đợt flush có event phù hợp.
-- Consumer mở repository sau một flush đã xảy ra; mặc định nó bắt đầu từ flush tiếp theo.
+- Producer `commit()` is asynchronous with consumer delivery.
+- The JVM uses buffering; data moves in batches.
+- The stream just started and has not hit a flush cycle containing the event.
+- The consumer opened the repository after a flush already occurred; by default it starts from the next flush.
 
-**Kiểm tra:** Đặt callback `onEvent` và `onFlush`, quan sát trong một khoảng chờ hữu hạn; so sánh kết quả với file dump khi cần kiểm chứng dữ liệu đã được ghi.
+**Check:** Register `onEvent` and `onFlush` callbacks and observe over a bounded wait window; compare against a dumped file when verifying whether data was recorded.
 
-### Nhóm C — Consumer chậm hoặc có vấn đề xử lý
+### Group C — Slow Consumer or Processing Issue
 
-- `onEvent` làm việc nặng (gọi mạng, disk, database, log đồng bộ).
-- Consumer parsing/ordering và thread scheduling bị chậm.
-- Callback ném exception, nhưng lỗi không được ghi nhận.
-- Ứng dụng đóng stream ngay sau `startAsync()`.
+- `onEvent` performs heavy work (network, disk, database, synchronous logging).
+- Consumer parsing/ordering and thread scheduling are delayed.
+- The callback throws an exception that goes unreported.
+- The application closes the stream immediately after `startAsync()`.
 
-**Kiểm tra:** Giảm chi phí callback, dùng `onError(...)`, sao chép field cần thiết và chuyển sang queue có giới hạn nếu cần phân tích nặng. Dùng latch/atomic cho đồng bộ test.
+**Check:** Reduce callback cost, use `onError(...)`, copy needed fields, and offload heavy analysis to a bounded queue. Use latches/atomics for test synchronization.
 
-### Nhóm D — Dữ liệu lịch sử không còn khả dụng
+### Group D — Historical Data Is No Longer Available
 
-- Repository đã xoay vòng chunks theo retention.
-- `setMaxAge`/`setMaxSize` quá nhỏ so với tốc độ dữ liệu.
-- Stream đọc không kịp hoặc yêu cầu `setStartTime` trước khoảng dữ liệu còn lưu.
-- Event chỉ nằm trong file recording khác chứ không nằm ở repository mà consumer mở.
+- The repository rotated chunks due to retention.
+- `setMaxAge`/`setMaxSize` were too small relative to data rate.
+- The stream could not keep up or requested `setStartTime` earlier than retained data.
+- Events reside in a different recording file rather than the repository opened by the consumer.
 
-**Kiểm tra:** Kiểm soát chính sách giữ dữ liệu và xác định chính xác nguồn `openRepository()`/`openRepository(Path)`/`openFile(Path)`. Đừng gọi `setStartTime` như phép «phục hồi» dữ liệu chưa từng ghi hoặc đã bị xóa.
+**Check:** Manage retention policies and verify the exact source (`openRepository()`/`openRepository(Path)`/`openFile(Path)`). Do not treat `setStartTime` as a magic “recover” button for unrecorded or evicted data.
 
-## 11. So sánh với ghi file rồi đọc offline
+## 11. Comparing with Writing a File and Reading Offline
 
-Để phân biệt độ trễ delivery với việc event có được thu thập hay không, hãy xem chế độ **Recording → stop → dump → RecordingFile**. Khi đoạn ghi kết thúc và file dump thành công, consumer offline có thể duyệt tập dữ liệu đã được giữ trong recording.
+To separate delivery latency from whether events were collected at all, look at the **Recording → stop → dump → RecordingFile** pattern. Once recording stops and the dump succeeds, an offline consumer can inspect the dataset preserved in the recording.
 
-Lưu file độc lập **`JfrOfflineVerificationDemo.java`**:
+Save standalone file **`JfrOfflineVerificationDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -611,37 +611,37 @@ javac --release 17 JfrOfflineVerificationDemo.java
 java JfrOfflineVerificationDemo
 ```
 
-**Stdout kỳ vọng trên JDK có JFR hoạt động và đủ quyền file:**
+**Expected stdout on a JDK with working JFR and file permissions:**
 
 ```text
 saved-values=[7, 8, 9]
 saved-count=3
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Recording chọn event `Verification` và bỏ duration threshold.
-2. Producer emit ba event khi recording đang chạy.
-3. `stop()` kết thúc khoảng ghi; `dump(path)` lưu file dữ liệu.
-4. `RecordingFile.readAllEvents(path)` đọc **offline**; filter loại event phù hợp, rồi sort `number` cho stdout ổn định.
-5. `finally` xóa file để tránh để lại dữ liệu chẩn đoán trên máy.
+1. The recording selects the `Verification` event and disables the duration threshold.
+2. The producer emits three events while the recording is active.
+3. `stop()` ends the recording period; `dump(path)` saves the data file.
+4. `RecordingFile.readAllEvents(path)` reads **offline**, filters for the matching event type, and sorts `number` for stable stdout.
+5. `finally` deletes the file to avoid leaving diagnostic data on disk.
 
-Đây không phải phép đo latency của streaming callback: `RecordingFile` đọc sau khi file đã được tạo. Một event tồn tại trong file nhưng không được callback nhận đúng thời hạn cho thấy cần điều tra **cửa sổ stream, flush, scheduling, retention hoặc cấu hình consumer**, thay vì kết luận producer không commit. Ngược lại, nếu file không có event, cần kiểm tra producer, enable/threshold và khoảng recording trước.
+This is not a latency measurement of streaming callbacks: `RecordingFile` reads after the file has been written. An event present in the file yet missed by a callback within a deadline points toward investigating **stream windows, flushing, scheduling, retention, or consumer configuration**, rather than concluding the producer never committed. Conversely, if the file lacks the event, inspect the producer, enable/threshold settings, and recording window first.
 
-**Thực hành với file rất lớn:** `readAllEvents` tải tất cả events vào bộ nhớ; dùng `RecordingFile.hasMoreEvents()/readEvent()` để duyệt từng event nếu dataset lớn.
+**Handling very large files:** `readAllEvents` loads all events into memory; use `RecordingFile.hasMoreEvents()/readEvent()` to iterate event-by-event on large datasets.
 
-## 12. `start()`, `startAsync()`, `close()` và rủi ro khi dừng
+## 12. `start()`, `startAsync()`, `close()`, and Stopping Risks
 
-| Method | Hành vi | Ảnh hưởng tới latency/quan sát |
+| Method | Behavior | Impact on Latency/Observation |
 | --- | --- | --- |
-| `start()` | Xử lý callback trên thread hiện tại, thường block cho tới khi stream kết thúc | Nếu gọi ở main thread, đoạn code phía sau **chưa chạy** cho tới khi stream dừng. |
-| `startAsync()` | Xử lý callback ở thread riêng | Main thread vẫn tiếp tục; phải quản lý vòng đời/đồng bộ. |
-| `awaitTermination(Duration)` | Chờ stream kết thúc hoặc timeout/interruption | **Không** phải thao tác ép flush hay chờ một event cụ thể. |
-| `close()` | Giải phóng tài nguyên, có thể dừng tức thời hoặc sau flush tiếp theo | **Không đảm bảo** mọi registered actions hoàn tất trước khi trả về. |
-| `onClose(Runnable)` | Thông báo khi stream đóng | Không phải tín hiệu «mọi producer event đã được xử lý». |
-| `onError(Consumer<Throwable>)` | Nhận lỗi bất thường của callback | Cần giám sát để không nhầm lỗi callback là chậm flush. |
+| `start()` | Processes callbacks on the current thread, typically blocking until the stream ends | If called on the main thread, subsequent code **does not run** until the stream stops. |
+| `startAsync()` | Processes callbacks on a separate thread | Main thread continues; lifecycle and synchronization must be managed. |
+| `awaitTermination(Duration)` | Waits for stream completion or timeout/interruption | **Not** a force-flush operation or a wait for a specific event. |
+| `close()` | Releases resources; may stop immediately or after the next flush | **Does not guarantee** all registered actions finish before returning. |
+| `onClose(Runnable)` | Notifies when the stream closes | Not a signal that “all producer events have been processed.” |
+| `onError(Consumer<Throwable>)` | Receives unexpected callback errors | Must be monitored so callback errors are not mistaken for slow flushing. |
 
-**Ví dụ nguy hiểm:**
+**Dangerous example:**
 
 ```java
 try (var stream = new jdk.jfr.consumer.RecordingStream()) {
@@ -649,33 +649,33 @@ try (var stream = new jdk.jfr.consumer.RecordingStream()) {
     stream.onEvent("jdk.CPULoad", System.out::println);
     stream.startAsync();
 }
-// Ra khỏi try block ngay -> stream bị close rất sớm.
+// Exits try block immediately -> stream closes very early.
 ```
 
-Đoạn này là **mẫu minh họa**; callback chưa chắc có cơ hội chạy trước `close()`. Không nên dùng như một test JFR thành công/thất bại.
+This is an **illustrative snippet**; callbacks are unlikely to have a chance to run before `close()`. Do not use this pattern as a JFR pass/fail test.
 
-Khi dùng event không thường xuyên hoặc event có period dài, phải cho stream tồn tại theo khoảng quan sát đã thiết kế. Với ứng dụng chạy lâu dài, quản lý stream như một tài nguyên của service, không tạo rồi đóng ở từng request mà không có mục đích cụ thể.
+When consuming infrequent events or events with long periods, keep the stream alive for the designed observation window. In long-running applications, manage the stream as a service-level resource rather than creating and closing it per request without good reason.
 
-## 13. Đừng nhầm loại event định kỳ với độ trễ streaming
+## 13. Do Not Confuse Periodic Event Intervals with Streaming Latency
 
-Nếu dùng `jdk.CPULoad` với `withPeriod(Duration.ofSeconds(1))`, có hai khoảng thời gian khác nhau:
+If you use `jdk.CPULoad` with `withPeriod(Duration.ofSeconds(1))`, there are two distinct intervals:
 
 ```text
-Tần suất nguồn phát sự kiện:
-event 1  ---------- khoảng period ---------- event 2 ...
+Source event emission cadence:
+event 1  ---------- period interval ---------- event 2 ...
 
-Độ trễ nhận của mỗi event:
+Reception latency of each event:
 event 1 --buffer/flush/dispatch--> callback 1
 event 2 --buffer/flush/dispatch--> callback 2
 ```
 
-Khoảng period là thiết lập **khi nào JVM phát event định kỳ**; khoảng latency là **bao lâu sau khi event được phát thì consumer nhìn thấy nó**. Một event loại GC hoặc FileRead không nhất thiết có period như `CPULoad`; chúng được phát theo tình huống tương ứng.
+The period interval configures **when the JVM emits periodic events**; latency is **how long after emission the consumer sees the event**. Events like GC or FileRead do not necessarily have a period like `CPULoad`; they are emitted when the corresponding activity occurs.
 
-Nếu người dùng hỏi «Tại sao mỗi giây mới thấy một dòng CPU?», đầu tiên kiểm tra setting period của `jdk.CPULoad`, rồi mới điều tra flush/latency. Đừng tự điều chỉnh `threshold` để mong rút ngắn period.
+If someone asks “Why do I only see one CPU line per second?”, check `jdk.CPULoad`'s period setting first, before investigating flushing/latency. Do not tweak `threshold` expecting it to shorten `period`.
 
-## 14. Thứ tự sự kiện và batch có thể làm số liệu sai như thế nào?
+## 14. How Can Event Ordering and Batches Skew Metrics?
 
-Giả sử dashboard tính khoảng cách giữa hai lần callback:
+Suppose a dashboard computes the delta between two consecutive callbacks:
 
 ```text
 callback A: event timestamp 12:00:01.100
@@ -683,149 +683,149 @@ callback B: event timestamp 12:00:01.300
 callback C: event timestamp 12:00:01.200
 ```
 
-Event C có timestamp sớm hơn B nhưng được nhận sau do batch khác nhau. Nếu code tính `lastTimestamp = current.getEndTime()` và giả định thời gian phải luôn tăng, nó có thể:
+Event C has an earlier timestamp than B yet arrives afterward due to separate batches. If code sets `lastTimestamp = current.getEndTime()` and assumes timestamps always increase, it may:
 
-- Đánh dấu nhầm event là «lỗi clock».
-- Tính ra khoảng âm khi so timestamp liên batch.
-- Bỏ những mẫu đến trễ nhưng vẫn hợp lệ.
-- Chọn sai cửa sổ aggregate.
+- Falsely flag events as “clock errors.”
+- Compute negative durations when comparing timestamps across batches.
+- Drop valid late-arriving samples.
+- Assign events to the wrong aggregation bucket.
 
-**Cách thiết kế:** Có chính sách xử lý out-of-order data phù hợp, ví dụ gom nhóm theo event time và một khoảng chờ trễ hợp lý, hoặc chủ động chấp nhận arrival order nếu chỉ cần telemetry gần thời gian thực. Không coi ordering giữa batch là bảo đảm toàn cục của JFR.
+**Design approach:** adopt an appropriate out-of-order data policy, such as grouping by event time with a reasonable lateness tolerance, or explicitly accepting arrival order if only near-real-time telemetry is needed. Do not treat cross-batch ordering as a global JFR guarantee.
 
-`setOrdered(false)` thay đổi sorting trong stream; nó không làm mất `endTime` của event và không sửa thứ tự phát sinh từ producer. Chỉ dùng khi đã chứng minh downstream không phụ thuộc ordering.
+`setOrdered(false)` changes sorting within the stream; it does not erase event `endTime`s or alter producer emission order. Use it only once downstream is proven not to depend on ordering.
 
-## 15. Cách xác định nguồn latency khi vận hành
+## 15. How to Isolate Latency Sources in Production
 
-Một quy trình chẩn đoán hợp lý:
+A reasonable diagnostic workflow:
 
-1. **Kiểm tra JVM/JFR sẵn sàng:** Module `jdk.jfr` có trong runtime? Repository có thể được tạo/đọc? JFR được phép truy cập?
-2. **Kiểm tra event type:** Tên event chính xác? Có `@Name` tùy chỉnh, có đang enable không?
-3. **Kiểm tra setting nguồn:** Threshold có loại sự kiện quá ngắn không? Event có period hay chỉ sinh khi workload xảy ra?
-4. **Kiểm tra producer:** Có thật sự gọi `commit()` trong khoảng recording đang chạy không?
-5. **Kiểm tra consumer:** `onEvent(...)` đăng ký trước `start()`? Stream có mở đúng repository? Đã bắt đầu/đóng đúng lúc chưa?
-6. **Kiểm tra batch/flush:** `onFlush` có chạy? Có sự kiện loại khác được phân phối? Có dữ liệu sau một khoảng quan sát hợp lý không?
-7. **Đối chiếu offline:** Nếu nghi event có ghi nhưng không stream, dùng recording ngắn rồi stop/dump để xem dữ liệu trong `.jfr`.
-8. **Kiểm tra áp lực:** Callback có bị nghẽn bởi logging, I/O hay lock? CPU/disk có đang bận? Có cần queue có giới hạn không?
-9. **Kiểm tra retention:** Repository còn dữ liệu thời điểm cần đọc? `maxAge/maxSize` có quá nhỏ không?
-10. **Định nghĩa metric thật:** Ghi rõ latency đang đo producer→callback hay event end→callback. Phân tích distribution thay vì một giá trị trung bình.
-11. **Kiểm thử rủi ro mất/thiếu dữ liệu:** Có nguồn count khác để đối chiếu? Streaming chỉ phản ánh events **đã quan sát**, không có counter tự động cho tất cả những events chưa ghi.
-12. **Không biến quan sát thành nghiệp vụ:** Khi cần cam kết xử lý và durability, dùng hệ thống có transaction log/queue phù hợp.
+1. **Verify JVM/JFR readiness:** is `jdk.jfr` present in the runtime? Can the repository be created/read? Is JFR access permitted?
+2. **Verify event type:** exact event name? Custom `@Name`, and is it currently enabled?
+3. **Verify source settings:** is a threshold filtering out short events? Is the event periodic or workload-driven?
+4. **Verify producer:** is `commit()` actually being called while the recording is active?
+5. **Verify consumer:** was `onEvent(...)` registered before `start()`? Is the stream reading the right repository? Was it started/closed properly?
+6. **Verify batch/flush:** is `onFlush` running? Are other event types being delivered? Does data appear after a reasonable observation window?
+7. **Cross-check offline:** if you suspect events are recorded but not streaming, use a short recording and stop/dump to inspect the `.jfr` file.
+8. **Check backpressure:** are callbacks blocked by logging, I/O, or locks? Is CPU/disk busy? Is a bounded queue needed?
+9. **Check retention:** does the repository still retain data for the target timeframe? Are `maxAge/maxSize` too small?
+10. **Define real metrics:** clarify whether latency measures producer→callback or event end→callback. Analyze distributions rather than a single average.
+11. **Test for missing/dropped data risks:** do you have an independent count source to reconcile against? Streaming reflects only **observed** events and maintains no automatic counter for unrecorded events.
+12. **Do not turn observation into business logic:** when delivery guarantees and durability are needed, use a proper transaction log or message queue.
 
-### 15.1. Khi latency bất thường tăng đột ngột
+### 15.1. When Latency Spikes Suddenly
 
-Nếu latency trên stream tăng từ khoảng dưới một giây lên hàng giây, hãy kiểm tra **toàn đường đi** chứ không chỉ JVM flush:
+If stream latency jumps from sub-second to multiple seconds, inspect the **entire pipeline**, not just JVM flushing:
 
-- Workload tăng tần suất event có thể làm consumer phải decode nhiều hơn.
-- Callback in từng event ra console có thể bị I/O chậm, đặc biệt khi stdout được thu qua container/logging pipeline.
-- Bật nhiều event có stack traces và payload lớn có thể tăng chi phí ghi và đọc.
-- GC hoặc CPU saturation có thể làm thread xử lý stream bị trì hoãn.
-- Disk repository chịu tải hoặc thiếu dung lượng có thể ảnh hưởng khả năng đọc dữ liệu.
-- Một event xảy ra lâu trước khi stream khởi động có thể bị đọc lại do `setStartTime`; khi đó «age lớn» là **historical age**, không phải live delivery latency.
+- Workload increases in event rate can require the consumer to decode far more data.
+- Callbacks printing every event to console can hit slow I/O, especially when stdout flows through container/logging pipelines.
+- Enabling many events with stack traces and large payloads increases both write and read cost.
+- GC pauses or CPU saturation can delay the stream-processing thread.
+- A heavily loaded or space-constrained disk repository can affect data reading.
+- An event from long before stream startup may be replayed due to `setStartTime`; in that case, a “large age” is **historical age**, not live delivery latency.
 
-**Cải thiện:** Giảm lượng event, lọc theo tên với `onEvent(name, ...)`, làm callback thật nhẹ, tránh parse dữ liệu không cần thiết, giới hạn retention và theo dõi số sự kiện/số batch/độ trễ theo từng khoảng. Đo lại dưới tải đại diện; không hứa một cấu hình đơn lẻ luôn làm độ trễ giảm theo tỷ lệ cố định.
+**Improvements:** reduce event volume, filter by name with `onEvent(name, ...)`, keep callbacks lightweight, avoid unnecessary parsing, bound retention, and monitor event counts, batch counts, and latency per interval. Re-measure under representative load; never promise that a single configuration change reduces latency by a fixed ratio.
 
-## 16. Đặt metric thế nào để không đánh lừa người đọc?
+## 16. How to Name Metrics Without Misleading Readers
 
-Các tên minh họa:
+Illustrative names:
 
-| Metric | Mô tả chính xác | Điều không chứng minh được |
+| Metric | Accurate Description | What It Does Not Prove |
 | --- | --- | --- |
-| `jfr_events_observed_total` | Số event consumer đã nhận | Không phải tổng số producer đã gọi commit. |
-| `jfr_stream_batches_observed_total` | Số lần callback `onFlush` đã chạy | Không phải số sự kiện hay số flush toàn JVM. |
-| `jfr_observation_latency_ms` | Producer timestamp → thời điểm callback với cùng JVM | Không phải «thời gian flush thuần». |
-| `jfr_event_age_at_callback_ms` | Event end timestamp → thời điểm callback wall-clock | Không phù hợp so với JVM/máy không đồng bộ. |
-| `jfr_stream_callback_errors_total` | Lỗi callback quan sát được qua `onError` | Không phải toàn bộ lỗi bên producer. |
-| `jfr_events_per_batch` | Count của events matching filter trong một batch | Không phải tất cả types trong repository. |
+| `jfr_events_observed_total` | Number of events received by the consumer | Not the total `commit()` calls by the producer. |
+| `jfr_stream_batches_observed_total` | Number of times the `onFlush` callback ran | Not the event count or JVM-wide flush count. |
+| `jfr_observation_latency_ms` | Producer timestamp → callback time in the same JVM | Not “pure flush time.” |
+| `jfr_event_age_at_callback_ms` | Event end timestamp → callback wall-clock time | Not suitable for comparison across unsynchronized JVMs/machines. |
+| `jfr_stream_callback_errors_total` | Callback errors observed via `onError` | Not all errors on the producer side. |
+| `jfr_events_per_batch` | Count of filter-matching events in a batch | Not all event types in the repository. |
 
-Một dashboard đáng tin phải **mô tả cơ chế đo**, đồng thời nêu rõ **mẫu dữ liệu chỉ gồm event nhận được**. Ví dụ, tính p95 latency trên các event được callback không phát hiện được một nhóm sự kiện đã mất trước khi được ghi; cần thêm nguồn count hoặc kiểm thử khác.
+A trustworthy dashboard must **document the measurement method** and make clear that **samples cover only received events**. For instance, computing p95 latency over callback-received events will not detect events dropped before recording; you need another count source or test.
 
-Với event time và processing time, hãy giữ cả hai trong dữ liệu tổng hợp khi có nhu cầu phân tích out-of-order hoặc correlation. Không chỉ lưu arrival timestamp rồi gọi đó là «thời điểm event xảy ra».
+When tracking both event time and processing time, retain both in aggregated data if out-of-order or correlation analysis is needed. Do not store only arrival timestamps and label them “when the event happened.”
 
-## 17. Các câu hỏi và lỗi thường gặp
+## 17. Frequently Asked Questions and Common Mistakes
 
-| Hiểu nhầm | Sự thật | Cách xử lý |
+| Misconception | Reality | How to Handle |
 | --- | --- | --- |
-| «`commit()` xong thì `onEvent` phải chạy ngay». | Commit và callback qua buffer/flush/stream. | Dùng latch/timeout; không dựa vào synchronous delivery. |
-| «`onFlush` là nút ép flush». | Nó đăng ký callback sau batch. | Không viết giả API `stream.flush()` trên EventStream. |
-| «Mỗi `onFlush` tương ứng một event». | Batch có thể chứa nhiều events. | Đếm trong `onEvent`; tổng hợp ở `onFlush`. |
-| «Repository stream đọc mọi event từ đầu». | Mặc định đọc từ **next flushed event**. | Dùng `setStartTime` khi cần và khi dữ liệu còn lưu. |
-| «`openFile` cho thấy latency live». | Đọc file lịch sử; callback phụ thuộc tốc độ đọc. | Không trừ event-time ra để báo live latency. |
-| «Không callback nghĩa là event chưa commit». | Có thể chưa flush, mismatch filter, closed stream hoặc retention. | Kiểm tra producer và offline recording. |
-| «`withPeriod(1 s)` ép flush mỗi giây». | Period là thiết lập phát event định kỳ. | Phân biệt producer frequency với delivery latency. |
-| «`setMaxSize` thấp giúp flush nhanh hơn». | `maxSize` giới hạn disk retention. | Cấu hình theo dung lượng, không dùng như flush controller. |
-| «`startAsync` làm consumer đã sẵn sàng đồng bộ». | Consumer chạy ở thread riêng, có scheduling/race. | Đăng ký trước start, dùng timeout và dữ liệu thử lặp. |
-| «`close()` đồng nghĩa mọi callback đã xong». | Javadoc phủ nhận bảo đảm đó. | Thiết kế vòng đời/đồng bộ, không mất dữ liệu quan trọng. |
-| «Events được sắp theo endTime toàn stream». | Ordering bảo đảm **trong batch**. | Xử lý out-of-order giữa batch nếu cần. |
-| «Một số latency đo được là pure flush delay». | End-to-end có nhiều thành phần. | Đặt đúng tên metric, đo riêng khi có công cụ phù hợp. |
-| «JFR bảo đảm exactly-once delivery». | Không phải hàng đợi giao dịch. | Dùng broker/database/transaction log cho nghiệp vụ. |
+| “Once `commit()` finishes, `onEvent` must run immediately.” | Commit and callback go through buffers/flush/stream. | Use latches/timeouts; do not rely on synchronous delivery. |
+| “`onFlush` is a force-flush button.” | It registers a post-batch callback. | Do not invent a fake `stream.flush()` API on EventStream. |
+| “Each `onFlush` corresponds to one event.” | A batch may hold many events. | Count in `onEvent`; aggregate in `onFlush`. |
+| “Repository streams read all events from the start.” | Defaults to the **next flushed event**. | Use `setStartTime` when needed and data is still retained. |
+| “`openFile` shows live latency.” | Reads historical files; callbacks depend on read speed. | Do not subtract event-time to report live latency. |
+| “No callback means the event wasn't committed.” | Could be unflushed, filter mismatch, closed stream, or retention. | Check the producer and offline recordings. |
+| “`withPeriod(1 s)` forces a flush every second.” | Period configures periodic event emission. | Separate producer frequency from delivery latency. |
+| “A low `setMaxSize` makes flushing faster.” | `maxSize` bounds disk retention. | Configure for storage capacity, not as a flush controller. |
+| “`startAsync` makes the consumer synchronously ready.” | Consumer runs on a separate thread with scheduling/races. | Register before start, use timeouts and repeated test emissions. |
+| “`close()` means all callbacks have finished.” | Javadoc explicitly denies that guarantee. | Design lifecycle/synchronization so critical data is not lost. |
+| “Events are sorted by endTime across the whole stream.” | Ordering is guaranteed **within a batch**. | Handle cross-batch out-of-order events if needed. |
+| “Measured latency is pure flush delay.” | End-to-end includes many components. | Name metrics accurately and use proper tools for isolated measurement. |
+| “JFR guarantees exactly-once delivery.” | It is not a transactional queue. | Use a broker, database, or transaction log for business workflows. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1 — Thứ tự thời điểm
+### Exercise 1 — Order of Timestamps
 
-Một custom event được emit lúc `t0`, JVM flush ở `t1`, callback xử lý ở `t2`. Có thể coi `t2 == t0` theo hợp đồng không?
+A custom event is emitted at `t0`, the JVM flushes at `t1`, and the callback handles it at `t2`. Can `t2 == t0` be assumed by contract?
 
-**Đáp án:** Không. JFR phân phối theo batches; callback chạy khi consumer đọc được dữ liệu. Độ trễ đầu-cuối được đo từ `t0` đến `t2`, không suy ra trực tiếp `t1 − t0`.
+**Answer:** No. JFR delivers in batches; callbacks run when the consumer reads the data. End-to-end latency is measured from `t0` to `t2`, and you cannot directly deduce `t1 − t0`.
 
-### Bài 2 — Nếu `onFlush` chạy hai lần
+### Exercise 2 — If `onFlush` Runs Twice
 
-Có chắc đúng hai events đã đến consumer không?
+Does that guarantee exactly two events reached the consumer?
 
-**Đáp án:** Không. `onFlush` thông báo ranh giới flush, không phải một callback cho mỗi event. Một batch có thể có nhiều events; muốn đếm event phù hợp, tăng counter trong `onEvent`.
+**Answer:** No. `onFlush` signals flush boundaries, not one callback per event. A batch can contain many events; to count matching events, increment a counter inside `onEvent`.
 
-### Bài 3 — Repository stream khởi động muộn
+### Exercise 3 — Repository Stream Started Late
 
-Một event đã flush trước khi `EventStream.openRepository()` được start ở cấu hình mặc định. Nó có được phát lại không?
+An event was flushed before `EventStream.openRepository()` started with default settings. Will it be replayed?
 
-**Đáp án:** Không tự động. Theo Javadoc, mặc định stream bắt đầu từ **event flush tiếp theo**. Có thể dùng `setStartTime(Instant)` trước start để yêu cầu dữ liệu lịch sử, nhưng dữ liệu phải còn trong repository.
+**Answer:** Not automatically. Per Javadoc, the stream starts by default from the **next flushed event**. You can use `setStartTime(Instant)` before starting to request historical data, provided the data is still in the repository.
 
-### Bài 4 — Đo latency bằng hai API
+### Exercise 4 — Measuring Latency with Two APIs
 
-`Duration.between(e.getEndTime(), Instant.now())` có cùng ngữ nghĩa với `System.nanoTime() − emittedNanoTime` không?
+Does `Duration.between(e.getEndTime(), Instant.now())` have the same semantics as `System.nanoTime() − emittedNanoTime`?
 
-**Đáp án:** Không hoàn toàn. Phép đầu dùng wall-clock từ end time của event; phép sau đo thời gian monotonic từ mốc do producer chụp tới callback trong cùng JVM. Cả hai đều không tự tách được thời gian flush thuần.
+**Answer:** Not quite. The first uses wall-clock time from the event's end time; the second measures monotonic time from a producer-captured mark to the callback in the same JVM. Neither isolates pure flush time.
 
-### Bài 5 — Tại sao không thể hứa output ms cố định?
+### Exercise 5 — Why Can't a Fixed Millisecond Output Be Promised?
 
-**Đáp án:** Flush/buffering, thread scheduling, CPU/GC/disk load, số event và callback processing thay đổi. Tài liệu EventStream không có SLA «callback trong N ms» cho từng commit.
+**Answer:** Flushing/buffering, thread scheduling, CPU/GC/disk load, event volume, and callback processing vary. The `EventStream` documentation offers no “callback within N ms” SLA per commit.
 
-### Bài 6 — Dùng `setOrdered(false)` có xử lý event ngay khi commit không?
+### Exercise 6 — Does `setOrdered(false)` Process Events Immediately on Commit?
 
-**Đáp án:** Không. Nó điều khiển sorting của consumer; không thay thế flush/batch và không loại bỏ latency của nguồn.
+**Answer:** No. It controls consumer sorting; it does not bypass flushing/batching and does not eliminate source latency.
 
-### Bài 7 — `withPeriod(Duration.ofSeconds(1))` có ý nghĩa gì?
+### Exercise 7 — What Does `withPeriod(Duration.ofSeconds(1))` Mean?
 
-**Đáp án:** Setting period dành cho **nguồn event định kỳ** (nếu loại event hỗ trợ); không phải khoảng thời gian flush. Callback vẫn đến khi dữ liệu sẵn có và được phân phối.
+**Answer:** A period setting for **periodic event sources** (when supported by the event type); not a flush interval. Callbacks still arrive when data becomes available and is dispatched.
 
-### Bài 8 — Đóng stream sau một `commit()`
+### Exercise 8 — Closing the Stream After One `commit()`
 
-Nếu gọi `startAsync()`, commit một event rồi ra khỏi `try` ngay, có bảo đảm callback nhận event chưa?
+If you call `startAsync()`, commit an event, and immediately exit the `try` block, is the callback guaranteed to have received the event?
 
-**Đáp án:** Không. `close()` có thể dừng trước/sau flush theo API, và không bảo đảm tất cả registered actions đã hoàn tất trước khi trả về. Phải quản lý vòng đời và timeout.
+**Answer:** No. `close()` may stop before or after a flush per the API, and does not guarantee all registered actions finish before returning. Manage lifecycle and timeouts properly.
 
-### Bài 9 — Một sự kiện có trong file nhưng không thấy ở stream
+### Exercise 9 — An Event Is in the File But Missing from the Stream
 
-Đây có phải lỗi producer?
+Is this a producer bug?
 
-**Đáp án:** Không nhất thiết. File chứng minh event đã được ghi trong khoảng recording; hãy kiểm tra stream mở muộn, next-flush default, retention, filter, thread schedule và thời điểm đóng.
+**Answer:** Not necessarily. The file proves the event was recorded during the recording window; check late stream startup, the next-flush default, retention, filters, thread scheduling, and close timing.
 
-### Bài 10 — Đếm latency khi dữ liệu lịch sử được đọc
+### Exercise 10 — Measuring Latency When Reading Historical Data
 
-`EventStream.openFile("old.jfr")` phát một event của hôm trước. `Instant.now() − getEndTime()` lớn. Có nên gọi đây là «JFR flush latency của hôm nay»?
+`EventStream.openFile("old.jfr")` replays an event from the previous day. `Instant.now() − getEndTime()` is large. Should this be called “today's JFR flush latency”?
 
-**Đáp án:** Không. Đây chủ yếu là **tuổi của event lịch sử tại thời điểm đọc**. Phải phân biệt live observation latency với replay offline.
+**Answer:** No. This is primarily the **age of the historical event at read time**. Distinguish live observation latency from offline replay.
 
-## 19. Nguồn tham khảo chính thức còn áp dụng
+## 19. Applicable Official References
 
-1. [Javadoc Java SE 25 — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): batch delivery, `onFlush`, `setOrdered`, `openRepository` default next flushed event, `start/startAsync` và `close`.
-2. [Javadoc Java SE 17 — `EventStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): API hỗ trợ trong Java 17, nền tảng biên dịch của ví dụ.
-3. [Javadoc Java SE 25 — `RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): tạo recording cùng với live stream, `enable`, callback và giới hạn dữ liệu.
-4. [Javadoc Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): các method `setMaxAge/setMaxSize/startAsync/onFlush` ở phiên bản mục tiêu.
-5. [Javadoc Java SE 25 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): recording, flush tới repository, `setToDisk`, `stop`, `dump` và retention.
-6. [Javadoc Java SE 25 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc dữ liệu `.jfr` sau khi ghi.
-7. [Javadoc Java SE 25 — `jdk.jfr.consumer.RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEndTime`, `getStartTime`, `getDuration` và đọc field.
-8. [Javadoc Java SE 25 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): `commit`, `isEnabled`, `shouldCommit` và event lifecycle.
-9. [Javadoc Java SE 25 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withPeriod`, `withThreshold` và `withoutThreshold` là settings của event, không phải lệnh flush stream.
-10. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): bối cảnh đưa streaming vào Java 14; với ứng dụng mới, theo các API JDK hiện hành nêu trên.
+1. [Java SE 25 Javadoc — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): batch delivery, `onFlush`, `setOrdered`, `openRepository` default next flushed event, `start/startAsync`, and `close`.
+2. [Java SE 17 Javadoc — `EventStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): API supported in Java 17, compilation baseline for the examples.
+3. [Java SE 25 Javadoc — `RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): creating a recording alongside a live stream, `enable`, callbacks, and data limits.
+4. [Java SE 17 Javadoc — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `setMaxAge/setMaxSize/startAsync/onFlush` methods on the target version.
+5. [Java SE 25 Javadoc — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): recordings, flushing to repository, `setToDisk`, `stop`, `dump`, and retention.
+6. [Java SE 25 Javadoc — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading `.jfr` data after recording.
+7. [Java SE 25 Javadoc — `jdk.jfr.consumer.RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEndTime`, `getStartTime`, `getDuration`, and field access.
+8. [Java SE 25 Javadoc — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): `commit`, `isEnabled`, `shouldCommit`, and event lifecycle.
+9. [Java SE 25 Javadoc — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withPeriod`, `withThreshold`, and `withoutThreshold` as event settings, not stream flush commands.
+10. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): background introducing streaming in Java 14; for new applications, follow the current JDK APIs listed above.
 
-**Ghi nhớ:** Producer gọi `Event.commit()`, nhưng EventStream **không dispatch đồng bộ ngay tại chỗ**. Dữ liệu đi qua cơ chế ghi/đệm và được cung cấp **theo batch khi flush**, rồi `onEvent` mới chạy; `onFlush` thông báo **ranh giới batch**, không cưỡng bức flush. `openRepository()` mặc định xem từ **next flushed event**, không phải toàn bộ lịch sử. Khi báo độ trễ, hãy đặt tên đúng **producer→callback** hoặc **event end→callback**, nêu rõ biến động thực tế và **không biến EventStream thành một hệ thống có SLA exactly-once hoặc hard real-time**.
+**Key takeaway:** Producers call `Event.commit()`, but EventStream **does not dispatch synchronously on the spot**. Data passes through recording/buffering and is delivered **in batches upon flush**, after which `onEvent` runs; `onFlush` signals **batch boundaries**, without forcing a flush. `openRepository()` reads by default from the **next flushed event**, not the entire history. When reporting latency, label it accurately as **producer→callback** or **event end→callback**, state real-world variance, and **do not treat EventStream as a system with an exactly-once or hard real-time SLA**.

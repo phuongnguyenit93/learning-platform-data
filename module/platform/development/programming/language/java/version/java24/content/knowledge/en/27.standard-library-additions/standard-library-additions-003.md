@@ -1,69 +1,69 @@
-# Unicode 16.0 trong Character, chuẩn hóa văn bản và biểu thức chính quy
+# Unicode 16.0 in `Character`, Text Normalization, and Regular Expressions
 
-> **Phạm vi cập nhật — 29/11/2026.** **JDK 24** nâng dữ liệu Unicode của `java.lang.Character` lên **Unicode 16.0**. **JDK 25 LTS** vẫn dùng **16.0**, nhưng **JDK 26 và JDK 27** đã nâng lên **Unicode 17.0**. Vì vậy không được nói “Unicode 16.0 là phiên bản Unicode mới nhất của Java hiện nay”. Các API `Character`, `String.codePoints()`, `java.text.Normalizer` và `java.util.regex.Pattern` tiếp tục được hỗ trợ trên JDK hiện hành; **chỉ dữ liệu ký tự, thuộc tính và quy tắc Unicode có thể đổi theo bản JDK**. Đây là tính năng **chính thức**, không phải preview, không cần `--enable-preview`. Nội dung tập trung vào các kiến thức còn áp dụng khi viết Java 24–27 và nâng cấp ứng dụng đa ngôn ngữ.
+> **Update Scope — 2026-11-29.** **JDK 24** upgrades `java.lang.Character` Unicode data to **Unicode 16.0**. **JDK 25 LTS** still uses **16.0**, whereas **JDK 26 and JDK 27** have upgraded to **Unicode 17.0**. Therefore, you must not state "Unicode 16.0 is the latest Unicode version in Java today." The APIs `Character`, `String.codePoints()`, `java.text.Normalizer`, and `java.util.regex.Pattern` continue to be supported on current JDKs; **only the character data, properties, and Unicode rules may change across JDK releases**. This is an **official** feature, not preview, requiring no `--enable-preview`. The content focuses on knowledge that remains applicable when writing Java 24–27 and upgrading multilingual applications.
 
-## 1. Unicode 16.0 đã thay đổi gì ở Java 24?
+## 1. What Did Unicode 16.0 Change in Java 24?
 
-Unicode là tiêu chuẩn mô tả **code point**, tên và thuộc tính ký tự, cách biểu diễn văn bản và những quy tắc như **normalization**, **bidirectional text** và **grapheme segmentation**. Cùng một chuỗi ký tự Unicode, những phiên bản Java khác nhau có thể biết **khác nhau** về một code point được gán mới, thuộc loại chữ cái/số/ký hiệu nào, thuộc hệ chữ nào và được biểu thức chính quy nhận diện ra sao.
+Unicode is a standard describing **code points**, character names and properties, text representation, and rules such as **normalization**, **bidirectional text**, and **grapheme segmentation**. Given the exact same Unicode string, different Java versions can have **different** knowledge about newly assigned code points, what letter/digit/symbol category they belong to, which script they belong to, and how regular expressions match them.
 
-Theo [Oracle JDK 24 Release Notes — Support for Unicode 16.0](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) và [Unicode Consortium — Unicode 16.0](https://www.unicode.org/versions/Unicode16.0.0/):
+According to [Oracle JDK 24 Release Notes — Support for Unicode 16.0](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) and [Unicode Consortium — Unicode 16.0](https://www.unicode.org/versions/Unicode16.0.0/):
 
-- **Unicode 16.0 bổ sung 5.185 ký tự**, nâng tổng số ký tự được gán tại thời điểm phát hành lên **154.998**.
-- Bổ sung **7 hệ chữ mới**: **Garay, Gurung Khema, Kirat Rai, Ol Onal, Sunuwar, Todhri** và **Tulu-Tigalari**.
-- Cập nhật **Unicode Character Database** (UCD): ảnh hưởng `Character.isDefined`, `isLetter`, `getType`, `getName`, `UnicodeScript` và nhiều hàm truy vấn thuộc tính.
-- Cập nhật dữ liệu cho **`java.text.Normalizer`** (Unicode Standard Annex #15), **`java.text.Bidi`** (#9) và **`java.util.regex`** (đặc biệt extended grapheme clusters theo #29).
-- Việc đổi dữ liệu Unicode có thể khiến **cùng một phiên bản application code** cho kết quả khác giữa JVM cũ và mới, ngay cả khi không chỉnh sửa source hay regex.
+- **Unicode 16.0 adds 5,185 characters**, bringing the total assigned characters at release to **154,998**.
+- Adds **7 new scripts**: **Garay, Gurung Khema, Kirat Rai, Ol Onal, Sunuwar, Todhri**, and **Tulu-Tigalari**.
+- Updates the **Unicode Character Database** (UCD): affecting `Character.isDefined`, `isLetter`, `getType`, `getName`, `UnicodeScript`, and many property lookup methods.
+- Updates data for **`java.text.Normalizer`** (Unicode Standard Annex #15), **`java.text.Bidi`** (#9), and **`java.util.regex`** (especially extended grapheme clusters per #29).
+- Changing Unicode data can cause **the exact same version of application code** to produce different results between older and newer JVMs, even without modifying source code or regexes.
 
-### Mốc phiên bản nên nhớ
+### Version Milestones to Remember
 
-| Java/JDK | Unicode version được `Character` hỗ trợ | Trạng thái/ý nghĩa |
+| Java/JDK | Unicode version supported by `Character` | Status/Significance |
 |---|---|---|
-| **JDK 21 LTS** | **15.0** | Mốc đối chiếu khi nâng một ứng dụng LTS cũ; thiếu một số ký tự được gán sau đó. |
-| **JDK 22–23** | **15.1** | Mốc trung gian, không phải baseline khuyến nghị cho ứng dụng mới. |
-| **JDK 24** | **16.0** | Bản Java đầu tiên hỗ trợ Unicode 16.0. |
-| **JDK 25 LTS** | **16.0** | Baseline LTS thích hợp để kiểm thử các ví dụ Unicode 16.0. |
-| **JDK 26** | **17.0** | Nâng dữ liệu Unicode lần nữa, bổ sung các hệ chữ/ký tự mới. |
-| **JDK 27** | **17.0** | Unicode 17.0 vẫn là dữ liệu `Character` của Java 27. |
+| **JDK 21 LTS** | **15.0** | Reference baseline when upgrading an older LTS app; lacks characters assigned afterward. |
+| **JDK 22–23** | **15.1** | Intermediate releases, not a recommended baseline for new apps. |
+| **JDK 24** | **16.0** | First Java release supporting Unicode 16.0. |
+| **JDK 25 LTS** | **16.0** | Suitable LTS baseline to test Unicode 16.0 examples. |
+| **JDK 26** | **17.0** | Upgrades Unicode data again, adding new scripts/characters. |
+| **JDK 27** | **17.0** | Unicode 17.0 remains the `Character` data of Java 27. |
 
-**Đừng nhầm:** `javac --release 25` giới hạn **API và class-file target** lúc biên dịch, **không khóa phiên bản dữ liệu Unicode tại runtime**. Một class biên dịch với `--release 25`, chạy trên JDK 27, vẫn dùng **Unicode 17.0** của JVM JDK 27 cho `Character`, `Pattern` và `Normalizer`. Muốn kết quả nhất quán giữa các node, cần thử trên **runtime thực tế** và chuẩn hóa quy ước dữ liệu.
+**Do not confuse:** `javac --release 25` restricts **the API and class-file target** at compile time, **it does not lock the Unicode data version at runtime**. A class compiled with `--release 25`, running on JDK 27, still uses **Unicode 17.0** from the JDK 27 JVM for `Character`, `Pattern`, and `Normalizer`. For consistent results across nodes, test on the **actual runtime** and standardize data conventions.
 
-### Tác động tới sản phẩm
+### Production Impact
 
-- **Tìm kiếm/tên người dùng:** nhận dạng thêm chữ cái và script có thể thay đổi kết quả validation, search tokenization, sort/index.
-- **Biểu thức chính quy:** `\p{L}`, `\p{IsGaray}`, `\w` trong Unicode mode hoặc `\X` có thể nhận diện tập ký tự/ranh giới khác theo phiên bản.
-- **Văn bản tiếng Việt:** cùng chữ có dấu có thể ở dạng **ký tự ghép sẵn** hoặc **chuỗi ký tự cơ sở + combining marks**; cần normalization nhất quán.
-- **Giao diện đa ngôn ngữ:** không được đếm/slice văn bản dựa trên giả định “một `char` là một ký tự người dùng nhìn thấy”.
-- **Bảo mật đầu vào:** việc xuất hiện thêm ký tự/hệ chữ không có nghĩa tất cả đều được phép trong username, đường dẫn, domain hay mã định danh; cần policy rõ và kiểm thử spoofing.
+- **Search/usernames:** recognizing additional letters and scripts can change validation results, search tokenization, and sorting/indexing.
+- **Regular expressions:** `\p{L}`, `\p{IsGaray}`, `\w` in Unicode mode, or `\X` can match different character sets/boundaries depending on the version.
+- **Vietnamese text:** the same accented letter can appear as a **precomposed character** or as **base character + combining marks**; consistent normalization is required.
+- **Multilingual UIs:** never count or slice text based on the assumption "one `char` equals one user-perceived character."
+- **Input security:** the addition of new characters/scripts does not mean all of them should be allowed in usernames, paths, domains, or identifiers; clear policies and spoofing tests are needed.
 
-## 2. Ba đơn vị khác nhau: `char`, Unicode code point, grapheme cluster
+## 2. Three Different Units: `char`, Unicode Code Point, Grapheme Cluster
 
-Java lưu `String` theo **UTF-16 code units**. Chỉ cần một ký tự nằm ngoài **Basic Multilingual Plane (BMP)**, việc đếm qua `String.length()` đã khác với số Unicode code points. Với chữ có dấu, emoji và sequence phức tạp, **code point count cũng chưa chắc bằng số ký tự người dùng nhìn thấy**.
+Java stores `String` as **UTF-16 code units**. With just one character outside the **Basic Multilingual Plane (BMP)**, counting via `String.length()` already differs from the number of Unicode code points. With accented letters, emoji, and complex sequences, **the code point count may also differ from the number of user-perceived characters**.
 
-| Đơn vị | Cách nhìn | API Java còn áp dụng | Ví dụ |
+| Unit | Perspective | Applicable Java API | Example |
 |---|---|---|---|
-| **UTF-16 code unit** | Đơn vị 16 bit của `char`. | `String.length()`, `charAt(i)`. | Một ký tự ngoài BMP = **hai** `char` (surrogate pair). |
-| **Unicode code point** | Giá trị `U+0000...U+10FFFF` (với **Unicode scalar value** loại trừ surrogate). | `codePointAt`, `codePoints()`, `codePointCount`, `Character.isLetter(int)`. | Garay `U+10D50` = **một** code point nhưng hai `char`. |
-| **Extended grapheme cluster** | Đơn vị văn bản thường được người dùng nhìn như một ký tự. | `Pattern.compile("\\X")` trong **Java source**; regex thực là `\X`. | `a` + dấu sắc kết hợp = **hai** code points nhưng **một** grapheme cluster. |
+| **UTF-16 code unit** | 16-bit `char` unit. | `String.length()`, `charAt(i)`. | A character outside the BMP = **two** `char`s (surrogate pair). |
+| **Unicode code point** | Value `U+0000...U+10FFFF` (with **Unicode scalar values** excluding surrogates). | `codePointAt`, `codePoints()`, `codePointCount`, `Character.isLetter(int)`. | Garay `U+10D50` = **one** code point, but two `char`s. |
+| **Extended grapheme cluster** | Text unit typically perceived by users as a single character. | `Pattern.compile("\\X")` in **Java source**; actual regex is `\X`. | `a` + combining acute accent = **two** code points, but **one** grapheme cluster. |
 
-### Hai ví dụ cụ thể
+### Two Concrete Examples
 
 ```text
-Chuỗi A: ký tự Garay U+10D50
+String A: Garay character U+10D50
     UTF-16 char units : 2
     Unicode codepoints: 1
     Grapheme clusters : 1
 
-Chuỗi B: "a" + U+0301 COMBINING ACUTE ACCENT
+String B: "a" + U+0301 COMBINING ACUTE ACCENT
     UTF-16 char units : 2
     Unicode codepoints: 2
     Grapheme clusters : 1
 ```
 
-**Quy tắc:** dùng `char` cho xử lý UTF-16 ở mức thấp, dùng **`int codePoint`** cho thuộc tính Unicode, và dùng **grapheme segmentation** cho thao tác xóa/chọn/cắt ký tự người dùng nhìn thấy. Grapheme **không đồng nghĩa độ rộng hiển thị**: có grapheme chiếm một hoặc nhiều cột trong terminal, phụ thuộc font và renderer.
+**Rule of thumb:** use `char` for low-level UTF-16 processing, use **`int codePoint`** for Unicode properties, and use **grapheme segmentation** for deleting/selecting/slicing user-perceived characters. A grapheme **does not equal display width**: a grapheme may occupy one or more terminal columns depending on the font and renderer.
 
-### Cẩn trọng với surrogate không hợp lệ
+### Watch Out for Invalid Surrogates
 
-Java `String` có thể chứa **unpaired surrogate** (một `char` U+D800...U+DFFF đứng lẻ). `String.codePoints()` sẽ trả giá trị surrogate lẻ thay vì tự sửa dữ liệu. `Character.isValidCodePoint(cp)` chỉ kiểm tra khoảng **0..0x10FFFF**, **không** loại trừ surrogate code points; kiểm tra một Unicode scalar value hợp lệ phải loại chúng riêng:
+A Java `String` can contain an **unpaired surrogate** (a lone `char` in `U+D800...U+DFFF`). `String.codePoints()` yields that lone surrogate value rather than silently fixing the data. `Character.isValidCodePoint(cp)` only checks the range **0..0x10FFFF**, **it does not** exclude surrogate code points; checking for a valid Unicode scalar value requires excluding them explicitly:
 
 ```java
 static boolean isUnicodeScalar(int cp) {
@@ -73,15 +73,15 @@ static boolean isUnicodeScalar(int cp) {
 }
 ```
 
-Điều này hữu ích ở ranh giới dữ liệu nhận qua API hoặc parser, nhất là khi đầu vào chưa được giải mã/validate đúng. **UTF-8 decoding và Unicode normalization là hai bước khác nhau**: normalization không tự sửa byte sequence UTF-8 lỗi.
+This is useful at API or parser boundaries, especially when input has not been properly decoded/validated. **UTF-8 decoding and Unicode normalization are two separate steps**: normalization does not fix invalid UTF-8 byte sequences.
 
-## 3. Dùng `Character` nhận diện ký tự mới từ Unicode 16.0
+## 3. Using `Character` to Recognize New Characters from Unicode 16.0
 
-Một code point cụ thể được bổ sung trong Unicode 16.0 là **U+10D50 — GARAY CAPITAL LETTER A**, thuộc script `GARAY`. Vì nó lớn hơn `U+FFFF` nên không thể lưu trọn trong một `char`.
+A specific code point added in Unicode 16.0 is **U+10D50 — GARAY CAPITAL LETTER A**, belonging to the `GARAY` script. Because it is greater than `U+FFFF`, it cannot fit in a single `char`.
 
-### 3.1. Ví dụ Java hoàn chỉnh
+### 3.1. Complete Java Example
 
-Tạo tệp **`UnicodeCharacterDemo.java`**:
+Create the file **`UnicodeCharacterDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -104,7 +104,7 @@ public final class UnicodeCharacterDemo {
         System.out.println("Code points: "
                 + garay.codePointCount(0, garay.length()));
 
-        // Mỗi phần tử trong stream là int code point, không phải char.
+        // Each element in the stream is an int code point, not a char.
         garay.codePoints().forEach(cp ->
                 System.out.printf(Locale.ROOT,
                         "Codepoint=U+%05X%n", cp));
@@ -117,7 +117,7 @@ public final class UnicodeCharacterDemo {
 }
 ```
 
-**Bash (Linux/macOS) hoặc PowerShell (Windows):**
+**Bash (Linux/macOS) or PowerShell (Windows):**
 
 ```bash
 java -version
@@ -125,7 +125,7 @@ javac --release 25 UnicodeCharacterDemo.java
 java UnicodeCharacterDemo
 ```
 
-Đầu ra mong đợi trên **JDK 25–27**:
+Expected output on **JDK 25–27**:
 
 ```text
 U+10D50, name=GARAY CAPITAL LETTER A
@@ -138,57 +138,57 @@ Code points: 1
 Codepoint=U+10D50
 ```
 
-**Không lấy việc console có hiển thị đúng glyph làm kết quả thử:** font/terminal có thể không hỗ trợ Garay dù `Character` nhận dạng đúng. Trên JDK 21 (Unicode 15.0), Unicode 16.0 chưa được tích hợp nên cùng code point có thể được xem là unassigned/unknown; hơn nữa **hằng `UnicodeScript.GARAY` chưa có ở baseline đó**, vì thế ví dụ được biên dịch với `--release 25`.
+**Do not judge test success by whether the console renders the glyph:** your font/terminal might not support Garay even when `Character` recognizes it properly. On JDK 21 (Unicode 15.0), Unicode 16.0 is not yet integrated so the same code point can be seen as unassigned/unknown; furthermore, **the constant `UnicodeScript.GARAY` does not exist on that baseline**, which is why the example is compiled with `--release 25`.
 
-### 3.2. Chọn đúng overload `char` và `int`
+### 3.2. Choosing Between `char` and `int` Overloads
 
-| Thao tác | Nên dùng | Vì sao |
+| Operation | Should use | Why |
 |---|---|---|
-| Kiểm tra một code point bất kỳ | `Character.isLetter(int cp)` | Hỗ trợ ký tự ngoài BMP. |
-| Lấy Unicode script | `Character.UnicodeScript.of(int cp)` | Dựa trên dữ liệu UCD của runtime. |
-| Lấy Unicode category | `Character.getType(int cp)` | Trả `UPPERCASE_LETTER`, `NON_SPACING_MARK`, `DECIMAL_DIGIT_NUMBER`, v.v. |
-| Lấy tên Unicode | `Character.getName(int cp)` | Hữu ích cho diagnostic, không phải cơ chế xác thực danh tính. |
-| Tạo chuỗi từ code point | `new String(Character.toChars(cp))` | Đúng cả BMP và supplementary characters. |
-| Đếm code points trong `String` | `s.codePointCount(0, s.length())` | Khác `length()` khi có surrogate pair. |
-| Duyệt thuộc tính chuỗi | `s.codePoints().allMatch(Character::isLetter)` | Không bị cắt đôi supplementary characters; nhớ rằng combining marks **không phải letters**. |
+| Check any code point | `Character.isLetter(int cp)` | Supports characters outside the BMP. |
+| Get Unicode script | `Character.UnicodeScript.of(int cp)` | Based on runtime UCD data. |
+| Get Unicode category | `Character.getType(int cp)` | Returns `UPPERCASE_LETTER`, `NON_SPACING_MARK`, `DECIMAL_DIGIT_NUMBER`, etc. |
+| Get Unicode name | `Character.getName(int cp)` | Useful for diagnostics, not an identity verification mechanism. |
+| Create a string from a code point | `new String(Character.toChars(cp))` | Works for both BMP and supplementary characters. |
+| Count code points in a `String` | `s.codePointCount(0, s.length())` | Differs from `length()` when surrogate pairs are present. |
+| Iterate string properties | `s.codePoints().allMatch(Character::isLetter)` | Avoids splitting supplementary characters; remember combining marks are **not letters**. |
 
-**Không dùng `Character.isLetter(s.charAt(i))` để validate mọi ngôn ngữ**: bạn có thể đọc từng surrogate riêng lẻ và kết luận sai. Cũng không được xem `Character.isDefined` như quy tắc “được phép dùng trong username”: nó chỉ phản ánh dữ liệu Unicode, không đánh giá sự an toàn/đúng nghiệp vụ của mã định danh.
+**Do not use `Character.isLetter(s.charAt(i))` to validate all languages**: you may inspect half of a surrogate pair and draw the wrong conclusion. Also do not treat `Character.isDefined` as a rule meaning "allowed in usernames": it only reflects Unicode data, not the security or business validity of an identifier.
 
-## 4. Chuẩn hóa văn bản là gì, và vì sao quan trọng với tiếng Việt?
+## 4. What Is Text Normalization, and Why Does It Matter for Vietnamese?
 
-Một ký tự trông giống nhau có thể được Unicode biểu diễn bằng nhiều chuỗi code points **tương đương về chuẩn**. Với tiếng Việt, điều này rất thường gặp ở chữ có dấu:
+A visually identical character can be represented in Unicode by multiple **canonically equivalent** code point sequences. In Vietnamese, this happens frequently with accented letters:
 
 ```text
-Chuỗi 1: "má"
+Sequence 1: "má"
   U+006D LATIN SMALL LETTER M
   U+00E1 LATIN SMALL LETTER A WITH ACUTE
 
-Chuỗi 2: "má" (m + a + dấu sắc kết hợp)
+Sequence 2: "má" (m + a + combining acute)
   U+006D LATIN SMALL LETTER M
   U+0061 LATIN SMALL LETTER A
   U+0301 COMBINING ACUTE ACCENT
 
-Hiển thị: thường giống nhau
-String.equals(): khác nhau khi chưa chuẩn hóa
-Normalize về NFC: giống nhau
+Visual display: usually identical
+String.equals(): different before normalization
+Normalized to NFC: identical
 ```
 
-**`String.equals` so sánh nội dung UTF-16**, không tự áp dụng Unicode canonical equivalence. Điều này tạo bug ở đăng nhập, tra cứu, cache key, deduplication, text search hoặc API đối chiếu tên khi một hệ thống nhập dạng NFC, hệ thống khác tạo dạng NFD.
+**`String.equals` compares raw UTF-16 contents** and does not automatically apply Unicode canonical equivalence. This creates bugs in logins, lookups, cache keys, deduplication, text search, or name-matching APIs when one system sends NFC input and another generates NFD.
 
-Java cung cấp **`java.text.Normalizer`** cùng bốn dạng quy định bởi [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/). API này đã tồn tại từ lâu và **vẫn là API chuẩn hiện hành** trên JDK 25/27. Java 24 chỉ **cập nhật dữ liệu/quy tắc Unicode** mà nó dùng — không phải mới thêm lớp `Normalizer`.
+Java provides **`java.text.Normalizer`** along with the four forms defined by [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/). This API has existed for a long time and **remains the current standard API** on JDK 25/27. Java 24 only **updated the Unicode data/rules** it uses — it did not add a new `Normalizer` class.
 
-### 4.1. Bốn dạng normalization
+### 4.1. The Four Normalization Forms
 
-| Dạng | Tên đầy đủ | Mục đích | Lưu ý |
+| Form | Full Name | Purpose | Notes |
 |---|---|---|---|
-| **NFC** | Canonical Decomposition rồi Composition | Chuỗi tương đương canonical được đưa về dạng ghép thích hợp. | Thường phù hợp làm **dạng trao đổi/lưu văn bản** khi hệ thống chưa có chính sách riêng. |
-| **NFD** | Canonical Decomposition | Tách các ký tự đã ghép thành chuỗi cơ sở + combining marks khi có mapping. | Hữu ích khi phân tích dấu, nhưng phải bảo toàn marks nếu cần giữ nội dung gốc. |
-| **NFKC** | Compatibility Decomposition rồi Composition | Ngoài canonical, còn gộp nhiều compatibility characters. | **Có thể làm đổi phân biệt về kiểu chữ/hình thức**; chỉ dùng nếu nghiệp vụ yêu cầu. |
-| **NFKD** | Compatibility Decomposition | Phân tách cả canonical lẫn compatibility mappings. | Phù hợp một số quy trình xử lý chuyên biệt, **không phải chế độ mặc định cho mọi dữ liệu**. |
+| **NFC** | Canonical Decomposition followed by Composition | Canonically equivalent sequences are brought to an appropriately composed form. | Usually suitable as the **text interchange/storage form** when a system has no special policy. |
+| **NFD** | Canonical Decomposition | Decomposes precomposed characters into base character + combining marks where mappings exist. | Useful for analyzing diacritics, though marks must be preserved if keeping original content. |
+| **NFKC** | Compatibility Decomposition followed by Composition | Beyond canonical, also merges many compatibility characters. | **Can erase stylistic/typographic distinctions**; use only if business rules require it. |
+| **NFKD** | Compatibility Decomposition | Decomposes both canonical and compatibility mappings. | Suitable for specialized processing pipelines, **not a default for arbitrary data**. |
 
-Ví dụ, ký tự **LATIN SMALL LIGATURE FI** `U+FB01` có compatibility decomposition thành hai ký tự `"fi"`: **NFKC/NFKD** có thể chuyển đổi, còn **NFC/NFD** không đồng nhất chúng. Đừng xem chuyển từ NFC sang NFKC là thao tác “không ảnh hưởng dữ liệu”.
+For example, **LATIN SMALL LIGATURE FI** `U+FB01` has a compatibility decomposition into two characters `"fi"`: **NFKC/NFKD** converts it, while **NFC/NFD** keeps them distinct. Do not treat converting from NFC to NFKC as a "lossless operation."
 
-### 4.2. API Java nên dùng
+### 4.2. Java APIs to Use
 
 ```java
 import java.text.Normalizer;
@@ -200,19 +200,19 @@ boolean alreadyNfc = Normalizer.isNormalized(
         original, Normalizer.Form.NFC);
 ```
 
-`Normalizer.normalize(CharSequence, Form)` trả về `String`; `isNormalized` kiểm tra dạng đã chọn mà không cần so sánh thủ công với bản normalize. **Cả hai phương thức đều không sửa nguồn dữ liệu tại chỗ**.
+`Normalizer.normalize(CharSequence, Form)` returns a `String`; `isNormalized` checks the selected form without manually comparing against a normalized copy. **Neither method mutates the source data in place.**
 
-### 4.3. Quy tắc thực tiễn cho sản phẩm
+### 4.3. Practical Rules for Production
 
-1. **Chọn một normalization form theo loại dữ liệu**: ví dụ dùng NFC cho tên hiển thị/nội dung văn bản thông thường khi hệ thống cần so sánh canonical.
-2. **Áp dụng tại boundary phù hợp**: nơi nhận input, trước khi so sánh hoặc sinh searchable index; bảo đảm các service dùng cùng quy tắc.
-3. **Duy trì bản hiển thị riêng nếu nghiệp vụ cần**: search key/canonical key không nhất thiết là chính bản gốc mà người dùng muốn thấy.
-4. **Không thay đổi mật khẩu/khóa ký tự tùy ý khi di trú**: password authentication, cryptographic signatures và protocol-specific strings phải tuân thủ định dạng chuẩn của chính hệ thống; đổi normalization đột ngột có thể làm thay đổi dữ liệu được băm/ký.
-5. **Đừng xóa combining marks để “chuẩn hóa”**: NFD và việc xóa `\p{M}` là hai thao tác khác nhau; xóa dấu có thể làm mất ý nghĩa của nhiều ngôn ngữ.
+1. **Choose a normalization form by data type**: e.g., use NFC for display names/general text when canonical comparison is needed.
+2. **Apply at the appropriate boundary**: at input ingestion, before comparison, or before generating a search index; ensure services share the same rule.
+3. **Retain a separate display copy if business requires it**: the search/canonical key need not be the exact original string the user expects to see.
+4. **Do not arbitrarily alter passwords/character keys during migration**: password authentication, cryptographic signatures, and protocol-specific strings must follow their own canonical format; suddenly changing normalization can alter hashed/signed bytes.
+5. **Do not strip combining marks to "normalize"**: NFD and removing `\p{M}` are two different operations; stripping diacritics can change the meaning of words in many languages.
 
-## 5. Ví dụ hoàn chỉnh: NFC, NFD, NFKC và dữ liệu tiếng Việt
+## 5. Complete Example: NFC, NFD, NFKC, and Vietnamese Data
 
-Tạo file **`UnicodeNormalizationDemo.java`**:
+Create the file **`UnicodeNormalizationDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -238,7 +238,7 @@ public final class UnicodeNormalizationDemo {
         System.out.println("Input already NFC: "
                 + Normalizer.isNormalized(decomposed, Form.NFC));
 
-        // Compatibility mapping không đồng nghĩa canonical mapping.
+        // Compatibility mapping is not canonical mapping.
         String ligature = "\uFB01";  // LATIN SMALL LIGATURE FI
         String nfcLigature = Normalizer.normalize(ligature, Form.NFC);
         String nfkcLigature = Normalizer.normalize(ligature, Form.NFKC);
@@ -256,14 +256,14 @@ public final class UnicodeNormalizationDemo {
 }
 ```
 
-Chạy **cùng source** trên JDK 25/27:
+Run **the same source** on JDK 25/27:
 
 ```bash
 javac --release 25 UnicodeNormalizationDemo.java
 java UnicodeNormalizationDemo
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 Raw equals: false
@@ -275,48 +275,48 @@ NFC ligature equals fi: false
 NFKC ligature equals fi: true
 ```
 
-**Vì sao `NFC codepoints = 2` nhưng `NFD codepoints = 3`?** Chữ `"má"` gồm `m` và `á` ở dạng composed; khi phân rã canonical, `á` thành `a + ◌́`. Hai dạng biểu diễn cùng nội dung canonical nhưng có số code points khác nhau.
+**Why is `NFC codepoints = 2` while `NFD codepoints = 3`?** `"má"` consists of `m` and precomposed `á`; under canonical decomposition, `á` becomes `a + ◌́`. Both forms represent the same canonical content, yet have different code point counts.
 
-### 5.1. Những điều Normalizer không giải quyết
+### 5.1. What `Normalizer` Does Not Solve
 
-`Normalizer` **không**:
+`Normalizer` does **not**:
 
-- Xác định hai tên người dùng **bằng nhau theo ngôn ngữ** trong mọi trường hợp: `Locale`, case folding, collation và quy tắc nghiệp vụ là vấn đề khác.
-- Loại bỏ mọi ký tự dễ gây nhầm lẫn (*confusable*), zero-width characters hay bidi controls.
-- Chuyển mọi accent/case thành dạng “không dấu/không phân biệt hoa thường”.
-- Bảo đảm text sau normalization có độ dài ký tự hiển thị cố định.
-- Sửa lỗi UTF-8, unpaired surrogates hoặc giá trị code point ngoài hợp đồng của ứng dụng.
-- Thay thế kiểm tra username/filename/URL/host theo đúng chuẩn riêng của các định danh đó.
+- Determine whether two usernames are **linguistically equal** in every case: `Locale`, case folding, collation, and business rules are separate issues.
+- Strip all lookalike (*confusable*) characters, zero-width characters, or bidi controls.
+- Convert accented/cased text to "accent-free/case-insensitive" form.
+- Guarantee text after normalization has a fixed display length.
+- Fix UTF-8 errors, unpaired surrogates, or code points outside the application's contract.
+- Replace validating usernames/filenames/URLs/hosts against their dedicated specifications.
 
-Đối với **password authentication**, hãy làm theo chính sách chuẩn hóa/encoding của giao thức và password hashing scheme đã chọn; thay `String` bằng NFC trong bước đăng nhập mà chưa di trú password verifier có thể làm người dùng **mất khả năng đăng nhập**.
+For **password authentication**, follow the normalization/encoding policy of the chosen protocol and password hashing scheme; switching a `String` to NFC at login without migrating existing password verifiers can **lock users out**.
 
-## 6. Chuẩn hóa trước khi so sánh, lưu index và tìm kiếm
+## 6. Normalizing Before Comparison, Indexing, and Searching
 
-Giả sử một hệ thống lưu tên tài liệu tiếng Việt từ nhiều thiết bị. Hai bản có cách dùng combining marks khác nhau nên search raw string có thể bỏ sót.
+Suppose a system stores Vietnamese document names from multiple devices. Two versions use combining marks differently, so raw string search misses matches.
 
-### Gợi ý pipeline để so sánh canonical
+### Suggested Pipeline for Canonical Comparison
 
 ```text
 Input UTF-8 / database text
         |
         v
-Giải mã hợp lệ (UTF-8 decoder / API boundary)
+Valid decoding (UTF-8 decoder / API boundary)
         |
         v
-Validate loại dữ liệu (length, codepoints, control chars, policy)
+Validate data rules (length, codepoints, control chars, policy)
         |
         v
 Normalizer.normalize(text, NFC)
         |
-        +------> Lưu original/display text nếu sản phẩm cần
+        +------> Store original/display text if product requires it
         |
         +------> Canonical/search representation
                         |
                         v
-             So sánh/index/query cùng quy tắc
+             Compare/index/query with same rules
 ```
 
-Ví dụ ứng dụng:
+Application example:
 
 ```java
 import java.text.Normalizer;
@@ -331,41 +331,41 @@ static String canonicalSearchKey(String input) {
 }
 ```
 
-Đây là **đoạn trích** cho **search key** khi sản phẩm chủ động chọn cách so sánh đơn giản, không phải giải pháp Unicode **full case folding** hay quy tắc identity toàn cầu. `Locale.ROOT` tránh phụ thuộc **default locale của máy chủ**, nhưng vẫn có thể không giống cách so sánh của database hoặc người dùng theo ngôn ngữ cụ thể.
+This is a **snippet** for a **search key** when a product intentionally chooses simple comparison, not a Unicode **full case folding** solution or global identity rule. `Locale.ROOT` avoids depending on the **server's default locale**, yet it may still differ from a database collation or language-specific user expectation.
 
-**Thứ tự transform cũng là một phần của hợp đồng dữ liệu**: nếu nhiều service dùng `NFC → lowercase`, hãy thống nhất quy trình (và cân nhắc NFC lại sau các bước transform khi thiết kế yêu cầu), xây test vectors lưu kèm schema/version. Không tự cho rằng `equalsIgnoreCase` hoặc `toLowerCase(Locale.ROOT)` là phép biến đổi case folding cho mọi ngôn ngữ. Khi cần sắp xếp có ý nghĩa theo locale, xem `java.text.Collator` và cấu hình locale/strength cụ thể, không chỉ so sánh Unicode code point.
+**Transform order is also part of the data contract**: if multiple services use `NFC → lowercase`, standardize the pipeline (and consider re-normalizing to NFC after transforms when required by the design), and maintain test vectors alongside schema/version. Never assume `equalsIgnoreCase` or `toLowerCase(Locale.ROOT)` performs full case folding for every language. When meaningful locale-aware sorting is needed, consult `java.text.Collator` with explicit locale and strength configuration, not raw code point comparison.
 
-### Khi nào cần NFKC?
+### When Is NFKC Appropriate?
 
-**NFKC** có thể giúp các bài toán tìm kiếm muốn gộp compatibility characters, nhưng **không nên áp dụng âm thầm cho dữ liệu gốc**. Ví dụ, ligature `ﬁ` và `fi` có thể được gộp sau NFKC, làm thay đổi text ban đầu; có trường hợp ký hiệu toán học hoặc kiểu chữ khác nhau cũng bị gộp. Đối với **identifier an toàn** cần một *profile* được thiết kế riêng, tham chiếu Unicode UAX #31/#39 hoặc tiêu chuẩn ứng dụng, không xem NFKC là “chống giả mạo” đủ dùng.
+**NFKC** can help search problems that want compatibility characters folded together, but **should not be silently applied to original stored data**. For instance, ligature `ﬁ` and `fi` merge under NFKC, altering the original text; mathematical symbols or typographic variants can also collapse together. For **secure identifiers**, you need a dedicated *profile* referencing Unicode UAX #31/#39 or an application standard; do not treat NFKC as sufficient anti-spoofing.
 
-Để cập nhật database đã tồn tại, kiểm tra **unique collisions** khi hai chuỗi khác nhau trước đây có cùng canonical form sau migration. Không nên đặt unique constraint mới lên normalized key nếu chưa xử lý dữ liệu trùng và chiến lược rollback.
+To update an existing database, check for **unique collisions** where two previously distinct strings share the same canonical form after migration. Do not place a new unique constraint on a normalized key before resolving duplicates and planning rollback.
 
-## 7. Biểu thức chính quy Unicode trong `java.util.regex.Pattern`
+## 7. Unicode Regular Expressions in `java.util.regex.Pattern`
 
-`Pattern` là API regex tiêu chuẩn của Java, **không phải API mới của JDK 24**. Tuy nhiên, nó dùng **thuộc tính Unicode** theo dữ liệu `Character` ở runtime; khi Java 24 hỗ trợ Unicode 16.0, những ký tự và scripts mới cũng có thể được phân loại/match bởi các pattern Unicode.
+`Pattern` is Java's standard regex API, **not a new JDK 24 API**. However, it relies on **Unicode properties** from `Character` data at runtime; since Java 24 supports Unicode 16.0, newly added characters and scripts can also be classified and matched by Unicode patterns.
 
-### 7.1. Các loại lớp ký tự
+### 7.1. Character Class Types
 
-| Java regex | Ý nghĩa | Lưu ý |
+| Java regex | Meaning | Notes |
 |---|---|---|
-| `\p{L}` | Chữ cái (Unicode General Category = Letter). | Không bao gồm mọi **combining mark**; NFD có thể làm `\p{L}+` không match chuỗi vốn đọc thành một từ. |
-| `\p{M}` | Combining marks: Mn, Mc, Me. | Không nên cho phép mọi chuỗi marks tùy ý nếu đây là username/security identifier. |
-| `\p{Nd}` | Decimal digit characters, không chỉ `0-9`. | Parsing số và business rule phải xem có hỗ trợ tất cả chữ số Unicode không. |
-| `\p{IsAlphabetic}` | Thuộc tính nhị phân Alphabetic của Unicode. | Không nhất thiết giống hoàn toàn với `\p{L}` hoặc `Character.isLetter`. |
-| `\p{IsGaray}` / `\p{sc=Garay}` | **Unicode script Garay**, được JDK 24+ nhận diện. | Script property có thể khác một Unicode block về tập ký tự. |
-| `\p{InGaray}` | Unicode **block** Garay. | Block là **khoảng mã**, không bảo đảm mọi code point trong khoảng đã được gán/thuộc script. |
-| `\p{Lu}` / `\p{Ll}` | Uppercase / lowercase letters theo General Category. | Chưa phải Unicode case folding đầy đủ. |
-| `\p{IsEmoji}` / `\p{IsExtended_Pictographic}` | Một số thuộc tính Unicode liên quan emoji. | Thuộc tính trên **code points**, không chứng minh cả **emoji sequence** hợp lệ. |
-| `\N{GARAY CAPITAL LETTER A}` | Character name escape được tra từ Unicode data. | Tên chỉ có trên JDK hỗ trợ code point đó. |
-| `\X` | Một **extended grapheme cluster** theo Unicode Annex #29. | Dùng khi muốn tiến theo đơn vị văn bản người dùng nhìn thấy, không phải một `char`. |
-| `\b{g}` | Một **extended grapheme cluster boundary**. | Khác `\b` — word boundary. |
+| `\p{L}` | Letters (Unicode General Category = Letter). | Excludes **combining marks**; NFD can cause `\p{L}+` not to match what reads as a single word. |
+| `\p{M}` | Combining marks: Mn, Mc, Me. | Do not allow arbitrary sequences of marks in usernames/security identifiers. |
+| `\p{Nd}` | Decimal digit characters, not just `0-9`. | Number parsing and business rules must decide whether all Unicode digits are supported. |
+| `\p{IsAlphabetic}` | Unicode binary Alphabetic property. | Not necessarily identical to `\p{L}` or `Character.isLetter`. |
+| `\p{IsGaray}` / `\p{sc=Garay}` | **Garay Unicode script**, recognized in JDK 24+. | Script property can differ in character membership from a Unicode block. |
+| `\p{InGaray}` | Garay Unicode **block**. | A block is a **code range**, not guaranteed that every code point inside is assigned/belongs to the script. |
+| `\p{Lu}` / `\p{Ll}` | Uppercase / lowercase letters per General Category. | Not full Unicode case folding. |
+| `\p{IsEmoji}` / `\p{IsExtended_Pictographic}` | Unicode emoji-related properties. | Properties apply to **code points**, not proving an entire **emoji sequence** is valid. |
+| `\N{GARAY CAPITAL LETTER A}` | Character name escape looked up from Unicode data. | Name only exists on JDKs supporting that code point. |
+| `\X` | An **extended grapheme cluster** per Unicode Annex #29. | Use when advancing by user-perceived text units rather than a single `char`. |
+| `\b{g}` | An **extended grapheme cluster boundary**. | Different from `\b` — word boundary. |
 
-**Phân biệt Script và Block:** `\p{IsGaray}` hỏi **Unicode Script property**; `\p{InGaray}` hỏi mã có nằm trong **Unicode block** hay không. Một block có thể chứa code point chưa gán, còn script có thể bao gồm code points ở nhiều blocks; đừng xem hai biểu thức luôn tương đương.
+**Distinguish Script and Block:** `\p{IsGaray}` queries the **Unicode Script property**; `\p{InGaray}` checks whether a code point lies in the **Unicode block**. A block may contain unassigned code points, while a script can span multiple blocks; do not assume the two expressions are always equivalent.
 
-### 7.2. Mặc định `\w`, `\d`, `\s` có xu hướng ASCII
+### 7.2. `\w`, `\d`, `\s` Default to ASCII Semantics
 
-Trong Java `Pattern`, khi **không** bật Unicode character class mode:
+In Java `Pattern`, when Unicode character class mode is **not** enabled:
 
 ```regex
 \w   = [A-Za-z_0-9]
@@ -373,29 +373,29 @@ Trong Java `Pattern`, khi **không** bật Unicode character class mode:
 \s   = [ \t\n\x0B\f\r]
 ```
 
-Đó là mặc định phù hợp nhiều protocol **chỉ cho ASCII**, nhưng không phải mô tả toàn bộ văn bản tiếng Việt hoặc các script Unicode 16.0. Muốn các predefined character classes dùng Unicode semantics:
+That default suits many **ASCII-only** protocols, but does not cover Vietnamese text or Unicode 16.0 scripts. To make predefined character classes use Unicode semantics:
 
 ```java
 Pattern unicodeWord = Pattern.compile(
         "^\\w+$", Pattern.UNICODE_CHARACTER_CLASS);
 
-// Biểu thức inline tương đương với flag UNICODE_CHARACTER_CLASS:
+// Inline flag equivalent to UNICODE_CHARACTER_CLASS:
 Pattern inlineUnicodeWord = Pattern.compile("(?U)^\\w+$");
 ```
 
-Trong Java source, **`"\\w"` là một Java String chứa regex `\w`**: phải escape ký tự backslash. Trong Markdown bảng, chúng tôi hiển thị trực tiếp regex; khi nhập vào source Java phải viết **hai backslashes**.
+In Java source, **`"\\w"` is a Java String containing the regex `\w`**: the backslash must be escaped. In Markdown tables above, we display the regex directly; when typing into Java source you must write **two backslashes**.
 
-`UNICODE_CHARACTER_CLASS` không đơn giản là “cho phép mọi code point”: `\w` trong Unicode mode có định nghĩa cụ thể gồm các thuộc tính chữ/số, combining marks, connector punctuation và join control. Nó vẫn **không** tự tạo một **identifier policy bảo mật**. Nếu protocol đòi ASCII-only identifier, hãy giữ grammar ASCII tường minh, không bật Unicode mode theo cảm tính.
+`UNICODE_CHARACTER_CLASS` does not simply mean "allow every code point": `\w` in Unicode mode has a specific definition covering letters/digits, combining marks, connector punctuation, and join controls. It still does **not** automatically produce a **secure identifier policy**. If a protocol demands ASCII-only identifiers, keep the ASCII grammar explicit rather than turning on Unicode mode casually.
 
-### 7.3. `CASE_INSENSITIVE` khác `UNICODE_CASE`
+### 7.3. `CASE_INSENSITIVE` Differs from `UNICODE_CASE`
 
-Với Java regex:
+For Java regex:
 
-- `Pattern.CASE_INSENSITIVE` / `(?i)`: bật so khớp không phân biệt hoa–thường; **mặc định chỉ tính case folding ASCII**.
-- `Pattern.UNICODE_CASE` / `(?u)`: làm case folding **aware Unicode**, nhưng **cần có CASE_INSENSITIVE** để thực sự bật phép so khớp không phân biệt hoa–thường.
-- `Pattern.UNICODE_CHARACTER_CLASS` / `(?U)`: cho các predefined classes và POSIX classes dùng Unicode properties; **đồng thời ngầm bật UNICODE_CASE**. Để không phân biệt hoa–thường, vẫn cần `CASE_INSENSITIVE`/`(?i)`.
+- `Pattern.CASE_INSENSITIVE` / `(?i)`: enables case-insensitive matching; **defaults to ASCII-only case folding**.
+- `Pattern.UNICODE_CASE` / `(?u)`: makes case folding **Unicode-aware**, though **`CASE_INSENSITIVE` is still required** to actually turn on case-insensitive matching.
+- `Pattern.UNICODE_CHARACTER_CLASS` / `(?U)`: makes predefined and POSIX classes use Unicode properties; **also implicitly enables `UNICODE_CASE`**. For case-insensitive matching, you still need `CASE_INSENSITIVE`/`(?i)`.
 
-Ví dụ:
+Example:
 
 ```java
 Pattern insensitive = Pattern.compile(
@@ -404,11 +404,11 @@ Pattern insensitive = Pattern.compile(
 boolean match = insensitive.matcher("VIỆT").matches(); // true
 ```
 
-**Không** dùng `toLowerCase()` không có `Locale` khi tạo key so sánh: nó dùng **default locale** của server và có thể cho kết quả khác (ví dụ trong hệ chữ Latin liên quan chữ I). Với user-facing search theo một ngôn ngữ cụ thể, còn phải cân nhắc **locale-aware collation**; regex Unicode-case không thay thế toàn bộ quy tắc biến đổi chữ của từng ngôn ngữ.
+**Do not** call `toLowerCase()` without a `Locale` when creating comparison keys: it uses the server's **default locale** and can produce different results (for example, Latin scripts involving the letter I). For user-facing search in a specific language, also consider **locale-aware collation**; Unicode-case regex does not replace every language's casing rules.
 
-## 8. Regex và chuẩn hóa: tại sao không mặc định bật `CANON_EQ`?
+## 8. Regex and Normalization: Why Not Enable `CANON_EQ` by Default?
 
-`Pattern.CANON_EQ` cho phép match những chuỗi **canonically equivalent** nhau dù khác biểu diễn combining marks.
+`Pattern.CANON_EQ` allows matching **canonically equivalent** strings despite differing representations of combining marks.
 
 ```java
 String decomposed = "ma\u0301"; // m + a + combining acute
@@ -422,9 +422,9 @@ boolean canonical = Pattern.compile(
         .matcher(decomposed).matches(); // true
 ```
 
-**Nhưng không nên dùng `CANON_EQ` làm mặc định cho search/validation từ input không đáng tin**: Javadoc `Pattern` cảnh báo nó có thể làm giảm hiệu năng và gây **rủi ro dùng nhiều bộ nhớ**, thậm chí `OutOfMemoryError` với số lượng combining marks đủ lớn. Regex phức tạp còn có nguy cơ catastrophic backtracking độc lập với normalization.
+**However, do not use `CANON_EQ` by default for search/validation on untrusted input**: the `Pattern` Javadoc warns it can degrade performance and pose **high memory usage risks**, even `OutOfMemoryError` given enough combining marks. Complex regexes also risk catastrophic backtracking independently of normalization.
 
-**Mẫu sử dụng bền vững hơn trong đa số dịch vụ:**
+**More resilient pattern in most services:**
 
 ```java
 import java.text.Normalizer;
@@ -439,15 +439,15 @@ boolean equivalent = Pattern.compile(
         Pattern.quote(expected)).matcher(input).matches(); // true
 ```
 
-`Pattern.quote` hữu ích khi **giá trị literal đến từ dữ liệu**: nó ngăn các ký tự `.`, `*`, `(`, `[` trong user input bị hiểu thành cú pháp regex. Đây là một bước riêng, không phải normalization hay kiểm tra danh tính. Nếu bạn đã chỉ cần so sánh **hai chuỗi literal**, `expected.equals(input)` sau normalization còn **đơn giản hơn** và thường không cần regex.
+`Pattern.quote` is helpful when **a literal value comes from data**: it prevents `.`, `*`, `(`, `[` in user input from being interpreted as regex syntax. This is a separate step, not normalization or identity validation. If you only need to compare **two literal strings**, `expected.equals(input)` after normalization is even **simpler** and usually needs no regex.
 
-### Dữ liệu đã normalize có cần `CANON_EQ` không?
+### Does Normalized Data Need `CANON_EQ`?
 
-Thông thường **không**: nếu cả hai phía đều normalize về **cùng một dạng** trước khi so sánh, `Pattern.CANON_EQ` thường không thêm giá trị. Tuy nhiên, phải bảo đảm các bước **đầu vào, index và truy vấn** dùng cùng chuẩn/phiên bản, và việc kiểm soát resource consumption vẫn được thực hiện.
+Normally **no**: if both sides are normalized to **the same form** before comparison, `Pattern.CANON_EQ` usually adds no value. Ensure, however, that **ingestion, indexing, and querying** use the same form/version, and that resource limits remain enforced.
 
-## 9. `\X`: xử lý grapheme thay vì cắt text theo `char`
+## 9. `\X`: Handling Graphemes Instead of Slicing Text by `char`
 
-Khi người dùng ấn Backspace, “xóa ký tự cuối” thường phải xóa **cả base letter và combining marks**, hoặc toàn bộ một emoji sequence, thay vì cắt một `char` và để lại glyph bị lỗi.
+When a user presses Backspace, "delete the last character" usually should delete **both the base letter and its combining marks**, or an entire emoji sequence, rather than chopping off one `char` and leaving a broken glyph.
 
 ```java
 String combining = "a\u0301";
@@ -457,22 +457,22 @@ var matcher = Pattern.compile("\\X").matcher(combining);
 long clusters = matcher.results().count(); // 1 extended grapheme cluster
 ```
 
-`\X` đã được Java `Pattern` hỗ trợ trước JDK 24; dữ liệu **Unicode Annex #29** được cập nhật theo release. JDK 24/25 dùng phiên bản Unicode 16.0; JDK 26/27 dùng 17.0, vì thế các chuỗi emoji hoặc marks mới có thể được phân đoạn khác ở một số trường hợp.
+`\X` was supported by Java `Pattern` prior to JDK 24; **Unicode Annex #29** data is updated per release. JDK 24/25 uses Unicode 16.0; JDK 26/27 uses 17.0, so new emoji sequences or marks may segment differently in certain cases.
 
-### `\X` có giải quyết mọi khái niệm “ký tự” không?
+### Does `\X` Solve Every Concept of "Character"?
 
-Không. Một extended grapheme cluster là **đơn vị segmentation mặc định của Unicode**, nhưng việc đặt caret, highlight, line-breaking, display width hoặc tách token theo ngôn ngữ vẫn có thêm những quy tắc riêng. Ví dụ:
+No. An extended grapheme cluster is **Unicode's default segmentation unit**, but caret placement, highlighting, line-breaking, display width, or language-specific tokenization still have additional rules. For instance:
 
-- Emoji dùng **ZWJ**, skin-tone modifiers hoặc regional indicators thường gồm **nhiều code points** nhưng biểu diễn thành một grapheme.
-- Một grapheme **không bắt buộc chiếm một ô** trong terminal hoặc luôn tương ứng một glyph duy nhất của font.
-- `\X` không phải một “word matcher”: cần tokenizer, `BreakIterator` hoặc quy tắc ngôn ngữ riêng nếu mục tiêu là **tách từ**.
-- `String.length()` là số UTF-16 units; `s.codePointCount(...)` là số code points; `\X` đếm **grapheme clusters**.
+- Emoji using **ZWJ**, skin-tone modifiers, or regional indicators often comprise **multiple code points** yet render as one grapheme.
+- A grapheme is **not guaranteed to occupy a single terminal cell** or correspond to a single font glyph.
+- `\X` is not a "word matcher": use a tokenizer, `BreakIterator`, or language rules when **word segmentation** is the goal.
+- `String.length()` counts UTF-16 units; `s.codePointCount(...)` counts code points; `\X` counts **grapheme clusters**.
 
-**Không cắt string bằng `substring(0, s.length() - 1)`** nếu yêu cầu của giao diện là xóa một ký tự người dùng nhìn thấy: cách đó có thể tạo **unpaired surrogate** hoặc để lại combining mark. Hãy dùng segmentation và điểm bắt đầu/kết thúc từng `Matcher.find()` để tính ranh giới.
+**Do not slice strings with `substring(0, s.length() - 1)`** when the UI requirement is deleting one user-perceived character: that can leave an **unpaired surrogate** or an orphaned combining mark. Use segmentation and the `start()`/`end()` bounds of each `Matcher.find()` to compute boundaries.
 
-## 10. Ví dụ Java hoàn chỉnh: regex, script Garay, chữ tiếng Việt và grapheme
+## 10. Complete Java Example: Regex, Garay Script, Vietnamese Text, and Graphemes
 
-Tạo **`UnicodeRegexDemo.java`**:
+Create **`UnicodeRegexDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -547,14 +547,14 @@ public final class UnicodeRegexDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 25 UnicodeRegexDemo.java
 java UnicodeRegexDemo
 ```
 
-Kết quả kỳ vọng (các dòng grapheme phụ thuộc thứ tự vòng lặp, ở ví dụ này có hai match):
+Expected output (grapheme lines reflect loop order; here there are two matches):
 
 ```text
 Grapheme 1: UTF-16 start=0 end=2
@@ -571,28 +571,28 @@ Combined graphemes: 2
 Combined UTF-16 units: 4
 ```
 
-**Tại sao Garay dùng hai UTF-16 units?** Vì `U+10D50` là supplementary code point. **Tại sao `a + combining acute` chỉ là một grapheme?** Vì quy tắc UAX #29 gộp dấu kết hợp vào cùng cluster. **Tại sao `\p{L}+` không match dạng phân rã?** Vì dấu kết hợp U+0301 thuộc category Mark (`Mn`), không phải Letter (`L`).
+**Why does Garay use two UTF-16 units?** Because `U+10D50` is a supplementary code point. **Why is `a + combining acute` only one grapheme?** Because UAX #29 rules group combining marks into the same cluster. **Why does `\p{L}+` fail to match the decomposed form?** Because combining mark `U+0301` has category Mark (`Mn`), not Letter (`L`).
 
-### Điều không nên suy từ ví dụ
+### What Not to Infer from the Example
 
-- `\p{IsGaray}` match một **Unicode script**, không phải xác thực một tên thật hay một ký tự có thể hiển thị trên mọi hệ thống.
-- `\w` trong Unicode mode match nhiều ký tự ngoài ASCII, **không** có nghĩa nó là regular expression tốt nhất cho mọi username.
-- `Pattern` tự có thể dùng ở nhiều thread vì immutable, nhưng **`Matcher` có trạng thái và không thread-safe**. Tạo matcher riêng cho từng input/request.
-- `\X` có thể dùng để đếm/split grapheme của ví dụ, nhưng **không dùng luôn làm giới hạn độ dài lưu trữ theo bytes** hoặc làm thuật toán chuẩn hóa.
+- `\p{IsGaray}` matches a **Unicode script**, not validation of a real person's name or whether a character is displayable on every system.
+- `\w` in Unicode mode matches many non-ASCII characters; that does **not** mean it is the best regex for every username.
+- `Pattern` itself is immutable and can be used across threads, but **`Matcher` is stateful and not thread-safe**. Create a separate matcher per input/request.
+- `\X` works for counting/splitting graphemes in the example, yet **should not double as a byte storage length limit** or normalization algorithm.
 
-## 11. Thiết kế một input policy Unicode rõ ràng
+## 11. Designing a Clear Unicode Input Policy
 
-Ứng dụng thường cần ít nhất **ba biểu diễn** có mục đích khác nhau:
+Applications typically need at least **three representations** serving different purposes:
 
-| Biểu diễn | Mục đích | Quy tắc ví dụ |
+| Representation | Purpose | Example Rule |
 |---|---|---|
-| **Display text** | Giữ nội dung nhập để hiển thị đúng ngữ cảnh. | Chuẩn hóa NFC theo hợp đồng dữ liệu, có thể giữ thêm input gốc nếu cần audit. |
-| **Canonical/search key** | So sánh/tìm kiếm theo chính sách sản phẩm. | NFC → case mapping cố định nếu phù hợp → NFC lại; lưu rõ version và locale rule. |
-| **Protocol identifier** | URL path, account ID, domain, file name hoặc ID bảo mật. | Dùng **grammar/profile riêng**; không tự lấy search key làm ID đã kiểm soát. |
+| **Display text** | Preserve input for accurate display in context. | Normalize to NFC per data contract; optionally retain raw input for auditing. |
+| **Canonical/search key** | Compare/search per product policy. | NFC → fixed case mapping if appropriate → NFC again; document version and locale rule. |
+| **Protocol identifier** | URL path, account ID, domain, file name, or security ID. | Use a **dedicated grammar/profile**; do not blindly reuse the search key as a validated ID. |
 
-### Ví dụ policy đơn giản cho nhãn hiển thị
+### Example Simple Policy for Display Labels
 
-**`DisplayLabelPolicy.java`** minh họa một policy cho **label nghiệp vụ**. Đây không phải chuẩn cho email address, Unicode username quốc tế, filesystem path hay domain name.
+**`DisplayLabelPolicy.java`** illustrates a policy for a **business label**. This is not a standard for email addresses, internationalized Unicode usernames, filesystem paths, or domain names.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -601,8 +601,8 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class DisplayLabelPolicy {
-    // Bắt đầu bằng chữ cái; tiếp theo có thể có chữ, marks,
-    // chữ số Unicode, underscore, space hoặc hyphen.
+    // Starts with a letter; followed by letters, marks,
+    // Unicode digits, underscore, space, or hyphen.
     private static final Pattern LABEL = Pattern.compile(
             "\\p{L}[\\p{L}\\p{M}\\p{Nd}_ -]*");
 
@@ -612,14 +612,14 @@ public final class DisplayLabelPolicy {
         if (raw == null) {
             throw new IllegalArgumentException("Missing label");
         }
-        // Giới hạn sớm chi phí trước khi normalize và chạy regex.
+        // Cap cost early before normalizing and running regex.
         if (raw.length() > 1024) {
             throw new IllegalArgumentException("Input too long");
         }
         String display = Normalizer.normalize(
                 raw, Normalizer.Form.NFC);
 
-        // codePoints() có thể giữ unpaired surrogate như một int.
+        // codePoints() can retain an unpaired surrogate as an int.
         boolean invalidScalar = display.codePoints()
                 .anyMatch(cp -> cp >= 0xD800 && cp <= 0xDFFF);
         if (invalidScalar) {
@@ -658,14 +658,14 @@ public final class DisplayLabelPolicy {
 }
 ```
 
-Chạy trên **JDK 25+**:
+Run on **JDK 25+**:
 
 ```bash
 javac --release 25 DisplayLabelPolicy.java
 java DisplayLabelPolicy
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Equivalent display: true
@@ -673,30 +673,30 @@ Equivalent key: true
 Invalid label rejected: true
 ```
 
-### Các giới hạn của policy mẫu
+### Limitations of the Sample Policy
 
-1. Nó **không kiểm tra confusables/mixed-script spoofing**. Hai code points khác nhau nhưng nhìn gần giống nhau có thể vẫn qua validation và tạo hai ID khác nhau.
-2. Nó chỉ cấm các ký tự ngoài một **grammar cụ thể**, không hoàn thành mọi yêu cầu bảo mật cho tên file, SQL, HTML, URL hoặc domain.
-3. `Locale.ROOT` xử lý case theo Unicode mappings **không phải full case folding** cho mọi ngôn ngữ hay sự thay thế cho `Collator`.
-4. Ràng buộc **code points** và **UTF-8 bytes** không đồng nghĩa giới hạn **graphemes**. Với UI cần “tối đa 30 ký tự người dùng nhìn thấy”, phải quy định thêm và kiểm thử segmentation.
-5. `LABEL` là một *positive allowlist policy* minh họa; có thể loại bỏ một số chuỗi hợp lệ của ngôn ngữ khác. Đó là **lựa chọn nghiệp vụ**, không phải lỗi Unicode.
-6. **Định dạng ở các endpoint khác** cần policy riêng. Không lấy một regex chung làm validation cho cả username, email, domain, file path và HTML text.
+1. It **does not check confusables/mixed-script spoofing**. Two distinct code points that look nearly identical can still pass validation and yield two separate IDs.
+2. It only rejects characters outside a **specific grammar**, not satisfying all security requirements for filenames, SQL, HTML, URLs, or domains.
+3. `Locale.ROOT` handles case according to Unicode mappings, which is **not full case folding** for every language or a substitute for `Collator`.
+4. Constraining **code points** and **UTF-8 bytes** is not the same as bounding **graphemes**. For a UI requirement of "at most 30 user-perceived characters," specify and test segmentation explicitly.
+5. `LABEL` is an illustrative *positive allowlist policy*; it may reject valid strings in other scripts. That is a **business choice**, not a Unicode defect.
+6. **Formats at other endpoints** need their own policies. Never reuse one generic regex to validate usernames, emails, domains, file paths, and HTML text.
 
-Khi nâng runtime từ Unicode 16.0 lên 17.0, một code point từng **chưa được gán** có thể trở thành **Letter** và lọt qua `\p{L}`. Vì vậy, bài test migration phải chứa cả **case được cho phép** và **case phải từ chối**, không chỉ test Unicode normalization với vài chữ Latin đã phổ biến từ lâu.
+When upgrading the runtime from Unicode 16.0 to 17.0, a previously **unassigned** code point can become a **Letter** and pass `\p{L}`. Therefore, migration tests must include both **allowed cases** and **must-reject cases**, not only Unicode normalization checks on common Latin characters.
 
-## 12. Di trú từ Unicode 16.0 (JDK 24/25) sang 17.0 (JDK 26/27)
+## 12. Migrating from Unicode 16.0 (JDK 24/25) to 17.0 (JDK 26/27)
 
-Unicode 17.0 bổ sung **4.803 ký tự** và bốn script mới, gồm **Sidetic, Tolong Siki, Beria Erfe, Tai Yo**, theo [Oracle JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html). Điều này có thể làm tăng số code points được coi là `Letter` hoặc `Assigned`; Java regex sử dụng UCD sẽ phản ánh những thay đổi đó.
+Unicode 17.0 adds **4,803 characters** and four new scripts — **Sidetic, Tolong Siki, Beria Erfe, Tai Yo** — per [Oracle JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html). This can expand the set of code points considered `Letter` or `Assigned`; Java regexes using the UCD will reflect those changes.
 
-**Ví dụ rất cụ thể:** **U+11DB0 — TOLONG SIKI LETTER I** mới xuất hiện trong **Unicode 17.0**.
+**A very concrete example:** **U+11DB0 — TOLONG SIKI LETTER I** newly appeared in **Unicode 17.0**.
 
-- Trên **JDK 25/Unicode 16.0**, `Character.isDefined(0x11DB0)` là `false` và `\p{L}` không match code point này.
-- Trên **JDK 26/27/Unicode 17.0**, `Character.isDefined(0x11DB0)` là `true` và `\p{L}` match code point này.
-- `U+10D50` (GARAY CAPITAL LETTER A) đã có từ **Unicode 16.0**, nên được nhận diện bởi **cả JDK 25 và 27**.
+- On **JDK 25/Unicode 16.0**, `Character.isDefined(0x11DB0)` is `false` and `\p{L}` does not match this code point.
+- On **JDK 26/27/Unicode 17.0**, `Character.isDefined(0x11DB0)` is `true` and `\p{L}` matches this code point.
+- `U+10D50` (GARAY CAPITAL LETTER A) existed since **Unicode 16.0**, so it is recognized by **both JDK 25 and 27**.
 
-### Test theo runtime mà không dùng hằng được bổ sung sau JDK 25
+### Runtime Test Without Using Constants Added After JDK 25
 
-Tạo **`UnicodeVersionDifference.java`**:
+Create **`UnicodeVersionDifference.java`**:
 
 ```java
 import java.util.regex.Pattern;
@@ -721,27 +721,27 @@ public final class UnicodeVersionDifference {
 }
 ```
 
-Biên dịch một lần bằng JDK 25+:
+Compile once with JDK 25+:
 
 ```bash
 javac --release 25 UnicodeVersionDifference.java
 ```
 
-**Lượt A:** chạy bằng `java` từ JDK 25, sau đó **lượt B** chạy bằng `java` của JDK 27 trên **cùng tệp class**. Với lệnh cụ thể, thay `/path/to/jdk25`, `/path/to/jdk27` bằng đường dẫn JDK thực tế:
+**Run A:** execute with `java` from JDK 25, then **Run B** execute with `java` from JDK 27 on the **same class file**. For concrete commands, replace `/path/to/jdk25`, `/path/to/jdk27` with your actual JDK paths:
 
 ```bash
 /path/to/jdk25/bin/java UnicodeVersionDifference
 /path/to/jdk27/bin/java UnicodeVersionDifference
 ```
 
-PowerShell trên Windows:
+PowerShell on Windows:
 
 ```powershell
 & "C:\path\to\jdk25\bin\java.exe" UnicodeVersionDifference
 & "C:\path\to\jdk27\bin\java.exe" UnicodeVersionDifference
 ```
 
-Các đường dẫn là **placeholder hướng dẫn**, không phải đường dẫn thực có sẵn trên máy. Kết quả quan trọng:
+The paths above are **instructional placeholders**, not real paths pre-existing on your machine. Key results:
 
 | Metric | JDK 25 | JDK 27 |
 |---|---|---|
@@ -750,76 +750,76 @@ Các đường dẫn là **placeholder hướng dẫn**, không phải đường
 | Tolong Siki isLetter | `false` | `true` |
 | Tolong Siki regex Letter | `false` | `true` |
 
-**Đây là phép thử về Unicode data của JVM**, không phải thay đổi source logic. Lưu ý một bản cập nhật Unicode sẽ **không làm đảo lộn normalization của tất cả chuỗi cũ**: Unicode có [Normalization Stability Policy](https://www.unicode.org/policies/stability_policy.html) bảo đảm chuỗi đã normalize gồm những ký tự được gán trong phiên bản trước tiếp tục có kết quả chuẩn hóa ổn định ở phiên bản tương lai. Thay đổi rõ nhất là **những ký tự mới được gán**, một số property/segmentation cập nhật và code ứng dụng phụ thuộc vào các property đó.
+**This is a test of the JVM's Unicode data**, not a change in source logic. Note that a Unicode update will **not scramble normalization of all existing strings**: Unicode has a [Normalization Stability Policy](https://www.unicode.org/policies/stability_policy.html) guaranteeing that normalized strings consisting of characters assigned in prior versions continue to produce stable normalization results in future versions. The clearest changes are **newly assigned characters**, some updated properties/segmentation, and application code relying on those properties.
 
-### Khác biệt nào có thể làm hỏng dữ liệu?
+### Which Differences Can Break Data?
 
-1. **Validation trở nên rộng hơn:** `\p{L}` chấp nhận các ký tự mới; điều này đúng nếu sản phẩm hỗ trợ mọi chữ cái Unicode, nhưng có thể ngoài policy cũ nếu định danh cần tập ký tự giới hạn.
-2. **Search/tokenization đổi:** `\w` trong Unicode mode, `\p{Is...}`, grapheme boundary hoặc tokenizer có thể phân loại dữ liệu mới khác.
-3. **Tên/case mapping/sort order khác:** các hệ chữ vừa được hỗ trợ có thể thay đổi kết quả của các hàm `Character` và sort/collation có dữ liệu locale; cần kiểm thử trên dataset thực tế.
-4. **Dữ liệu cũ không nhất thiết đổi:** không nên tự động normalize lại toàn bộ database **chỉ vì** Unicode 16 lên 17, trừ khi có mục tiêu, test, kiểm tra collision và migration plan rõ.
-5. **Nhiều process dùng JDK khác nhau:** Java service, search index worker và database ICU collation có thể dùng Unicode version khác; phải định nghĩa rõ ai sở hữu canonicalization/index format.
+1. **Validation becomes broader:** `\p{L}` accepts new characters; this is expected if the product supports all Unicode letters, but may violate an older policy if identifiers require a restricted character set.
+2. **Search/tokenization changes:** `\w` in Unicode mode, `\p{Is...}`, grapheme boundaries, or tokenizers may classify new data differently.
+3. **Names/case mappings/sort orders differ:** newly supported scripts can change `Character` outputs and locale-based sorting/collation; test on realistic datasets.
+4. **Old data does not necessarily change:** do not automatically re-normalize an entire database **just because** Unicode moves from 16 to 17, unless there is a clear goal, testing, collision checks, and migration plan.
+5. **Multiple processes running different JDKs:** a Java service, search index worker, and database ICU collation may use different Unicode versions; clearly define who owns canonicalization/index formats.
 
-## 13. An toàn khi validate chuỗi Unicode không đáng tin
+## 13. Safety When Validating Untrusted Unicode Strings
 
-### 13.1. Canonical equivalence không giải quyết confusables
+### 13.1. Canonical Equivalence Does Not Solve Confusables
 
-NFC có thể gộp **`"á"`** và **`"a + ◌́"`**, nhưng **không tự gộp** chữ **Latin a U+0061** với chữ **Cyrillic а U+0430**: chúng là hai code points khác nhau nhưng có thể trông gần giống. Điều này tạo nguy cơ *homograph/mixed-script spoofing* ở username, package name, domain hoặc nhãn hiển thị.
+NFC folds **`"á"`** and **`"a + ◌́"`**, but **does not fold** **Latin `a` U+0061** with **Cyrillic `а` U+0430**: they are two distinct code points that can look nearly identical. This creates *homograph/mixed-script spoofing* risks in usernames, package names, domains, or display labels.
 
-`Character.UnicodeScript.of(cp)` có thể giúp **phân tích script**, nhưng không thể cứ phát hiện **hai scripts** là chặn tất cả: nhiều văn bản hợp lệ trộn Latin, CJK, số, dấu kết hợp và ký hiệu thuộc script `COMMON`/`INHERITED`. Một bộ lọc đáng tin cần tham chiếu [Unicode UTS #39 — Security Mechanisms](https://www.unicode.org/reports/tr39/) và profile phù hợp sản phẩm; Java SE `Normalizer` **không phải** thư viện confusable-skeleton đầy đủ.
+`Character.UnicodeScript.of(cp)` helps **analyze scripts**, yet you cannot simply reject everything containing **two scripts**: many valid texts mix Latin, CJK, digits, combining marks, and symbols belonging to `COMMON`/`INHERITED`. A reliable filter must reference [Unicode UTS #39 — Security Mechanisms](https://www.unicode.org/reports/tr39/) and a product-appropriate profile; Java SE `Normalizer` is **not** a full confusable-skeleton library.
 
-### 13.2. Các rủi ro cần kiểm tra
+### 13.2. Risks to Check
 
-| Rủi ro | Cơ chế | Chiến lược hiện hành |
+| Risk | Mechanism | Current Strategy |
 |---|---|---|
-| **Canonical duplicates** | Chuỗi có dấu ở dạng NFC/NFD khác bytes nhưng trông giống. | Normalize theo hợp đồng trước khi tạo canonical key, test unique collision. |
-| **Confusable identifiers** | Latin/Cyrillic/Greek lookalikes, zero-width characters, các dấu dễ gây nhầm. | Dùng policy identifier/mixed-script được đánh giá, audit các trường nhạy cảm. |
-| **Bidi controls** | Ký tự điều khiển hướng văn bản có thể đổi thứ tự hiển thị. | Xác định có cho phép trong từng trường hay không; escape/hiển thị kiểm soát, không chỉ regex `\p{L}`. |
-| **Unpaired surrogate** | `String` chứa UTF-16 không hợp lệ; codepoint API có thể nhận surrogate riêng. | Validate Unicode scalar, xử lý decoding với chiến lược malformed-input rõ. |
-| **Overlong combining sequences** | Dài/đắt khi normalize hoặc regex, có thể ảnh hưởng CPU/RAM. | Giới hạn kích thước **trước normalization**, cap bytes/codepoints/graphemes khi phù hợp, theo dõi thời gian xử lý. |
-| **Regex ReDoS** | Backtracking trên pattern xấu với input dài. | Tránh nested ambiguous quantifiers, precompile/benchmark, giới hạn input/time budget theo kiến trúc. |
-| **`Pattern.CANON_EQ` resource use** | Canonical equivalence mở rộng nhiều khả năng với marks. | Ưu tiên normalize input/pattern về cùng dạng; không bật CANON_EQ trên untrusted patterns. |
-| **Mất dấu do xóa `\p{M}`** | Chuỗi NFD có dấu bị loại bỏ, có thể đổi nghĩa/tên. | Không strip marks mặc định; nếu accent-insensitive search là tính năng, giữ display value và policy riêng. |
-| **Encoding mismatch** | Bytes UTF-8 bị đọc bằng encoding khác, ký tự thay thế không thể “normalize” lại. | Thống nhất `UTF-8` từ bytes đến text và định nghĩa error handling cho malformed input. |
+| **Canonical duplicates** | Accented strings in NFC/NFD have different bytes yet look identical. | Normalize per contract before creating canonical keys; test unique collisions. |
+| **Confusable identifiers** | Latin/Cyrillic/Greek lookalikes, zero-width characters, misleading diacritics. | Apply a reviewed identifier/mixed-script policy; audit sensitive fields. |
+| **Bidi controls** | Directional control characters can reorder displayed text. | Decide whether permitted per field; escape/control display, not just `\p{L}` regex. |
+| **Unpaired surrogates** | `String` contains invalid UTF-16; code point APIs yield lone surrogates. | Validate Unicode scalars; configure decoder with clear malformed-input handling. |
+| **Overlong combining sequences** | Long/expensive to normalize or regex-match, impacting CPU/RAM. | Limit size **before normalization**, cap bytes/codepoints/graphemes as needed, monitor processing time. |
+| **Regex ReDoS** | Backtracking on bad patterns with long inputs. | Avoid nested ambiguous quantifiers, precompile/benchmark, enforce input/time budgets architecturally. |
+| **`Pattern.CANON_EQ` resource use** | Canonical equivalence expands many permutations across marks. | Prefer normalizing input/pattern to a common form; avoid `CANON_EQ` on untrusted patterns. |
+| **Lost accents from deleting `\p{M}`** | Accented NFD strings lose marks, potentially changing names/meanings. | Do not strip marks by default; if accent-insensitive search is a feature, keep the display value and a separate policy. |
+| **Encoding mismatch** | UTF-8 bytes decoded with another charset produce replacement chars that cannot be "normalized" back. | Standardize on `UTF-8` from bytes to text and define error handling for malformed input. |
 
-### 13.3. Giới hạn sớm trước khi normalize và regex
+### 13.3. Limit Early Before Normalizing and Running Regex
 
-Đối với dữ liệu đến từ network hoặc upload, phải có **max bytes ở tầng transport/parser** và giới hạn hợp lý trước khi chạy regex phức tạp. `Normalizer.normalize` và matcher cần thời gian/bộ nhớ phụ thuộc input; chỉ kiểm tra max length **sau** khi normalize chưa đủ chống việc gửi một chuỗi đầu vào cực lớn.
+For data arriving over the network or uploads, enforce **max bytes at the transport/parser layer** and reasonable bounds before executing complex regexes. `Normalizer.normalize` and matchers take time and memory proportional to input; checking max length only **after** normalization is not enough to stop an oversized input payload.
 
-Ví dụ cập nhật cho `DisplayLabelPolicy.accept`:
+Updated snippet for `DisplayLabelPolicy.accept`:
 
 ```java
-if (raw.length() > 1024) { // chặn sớm theo UTF-16 units
+if (raw.length() > 1024) { // early cap by UTF-16 units
     throw new IllegalArgumentException("Input too long");
 }
-// Sau kiểm tra thô: normalize NFC, validate scalar, codepoints, bytes,
-// regex và business policy như trong DisplayLabelPolicy.
+// After raw check: normalize NFC, validate scalars, codepoints, bytes,
+// regex, and business policy as in DisplayLabelPolicy.
 ```
 
-Đây là **giới hạn minh họa** cho nhãn ngắn, không phải giới hạn chuẩn Unicode. Với nội dung văn bản dài, giải pháp có thể dùng **streaming parser và giới hạn theo loại tài nguyên**, không áp cứng 1024 UTF-16 units cho mọi file. Đặc biệt, **regex pattern do người dùng cung cấp** cần được xử lý như dữ liệu có rủi ro riêng, không ghép trực tiếp vào biểu thức của hệ thống.
+This is an **illustrative limit** for short labels, not a universal Unicode threshold. For long text content, solutions can use a **streaming parser and per-resource limits**, rather than hardcoding 1024 UTF-16 units for every file. In particular, **user-supplied regex patterns** must be treated as data with their own risks, never interpolated directly into system expressions.
 
-## 14. Chẩn đoán những lỗi Unicode thường gặp
+## 14. Diagnosing Common Unicode Issues
 
-| Triệu chứng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical Cause | Resolution |
 |---|---|---|
-| Hai chuỗi tiếng Việt trông giống nhau nhưng `equals` là `false` | Một chuỗi NFC, một chuỗi NFD; khác chuỗi code points. | Kiểm tra code points và dùng `Normalizer.normalize(..., NFC)` ở đúng boundary. |
-| `String.length()` lớn hơn số “ký tự” trên UI | UTF-16 surrogate pairs hoặc combining sequences. | Chọn `codePointCount` hoặc `\X` đúng mục đích; không coi `length` là grapheme count. |
-| `charAt(i)` chỉ thấy một nửa ký tự ngoài BMP | `char` là một UTF-16 code unit. | Dùng `codePointAt`, `codePoints` hoặc `Character.toChars`. |
-| Regex `\w+` không match tên `Nguyễn` | `\w` mặc định thiên về ASCII trong Java `Pattern`. | Dùng `UNICODE_CHARACTER_CLASS` / `(?U)` hoặc grammar Unicode rõ ràng. |
-| Regex `\p{L}+` không match dạng NFD | Combining acute accent có category `Mn`, không phải `L`. | Normalize NFC trước, hoặc thiết kế grammar chấp nhận marks theo vị trí hợp lệ. |
-| `\p{IsGaray}` bị từ chối / không match trên JVM cũ | Unicode 16 chưa được hỗ trợ; script/character còn mới. | Kiểm tra version/runtime, dùng JDK 24+ với Unicode 16, JDK 25 LTS hoặc mới hơn. |
-| Regex validator đổi kết quả khi chuyển JDK 25 → 27 | Unicode 16 → 17 cập nhật dữ liệu UCD. | So sánh fixed test corpus và kiểm tra những code points mới được gán. |
-| Regex `CANON_EQ` tăng CPU/RAM mạnh | Canonical-equivalence matching rất tốn tài nguyên với input/marks bất thường. | Ưu tiên normalize input và pattern từ trước; giới hạn input/regex complexity. |
-| `equalsIgnoreCase` hoặc `toLowerCase` không nhất quán với DB collation | Case mappings, locale và database collation không đồng nhất. | Định nghĩa canonical-key pipeline, locale, collation, test liên thông. |
-| Chuỗi sau NFC vẫn giống một identifier khác | Confusable characters từ các scripts khác nhau. | Dùng identifier security profile/mixed-script policy, không chỉ normalize. |
-| Dấu/emoji bị lỗi sau khi cắt chuỗi | Cắt surrogate pair hoặc combining/ZWJ sequence ở sai boundary. | Dùng code point/grapheme boundaries theo yêu cầu UI. |
-| Console không hiển thị được Garay/Tolong Siki | Font hoặc terminal không có glyph dù JVM đã nhận code point. | Kiểm tra `Character.getName`, code point/category, rồi xem font rendering riêng. |
-| Dữ liệu đến từ byte[] bị ký tự thay thế `�` | UTF-8 malformed input hoặc sai charset lúc decode. | Kiểm tra encoding/decoder và lỗi dữ liệu đầu vào, không kỳ vọng NFC sửa encoding. |
-| Search index trùng sau khi bật NFKC | Compatibility mappings đã gộp một số chuỗi trước đây khác nhau. | Kiểm tra collision, giữ display string và migrate dữ liệu có kế hoạch. |
+| Two Vietnamese strings look alike yet `equals` is `false` | One is NFC, one is NFD; different code point sequences. | Inspect code points and apply `Normalizer.normalize(..., NFC)` at the right boundary. |
+| `String.length()` is larger than UI "character" count | UTF-16 surrogate pairs or combining sequences. | Pick `codePointCount` or `\X` as appropriate; do not treat `length` as grapheme count. |
+| `charAt(i)` sees only half a non-BMP character | `char` is a single UTF-16 code unit. | Use `codePointAt`, `codePoints`, or `Character.toChars`. |
+| Regex `\w+` fails to match the name `Nguyễn` | `\w` defaults to ASCII in Java `Pattern`. | Use `UNICODE_CHARACTER_CLASS` / `(?U)` or an explicit Unicode grammar. |
+| Regex `\p{L}+` fails to match NFD text | Combining acute accent has category `Mn`, not `L`. | Normalize to NFC first, or design a grammar accepting marks in valid positions. |
+| `\p{IsGaray}` is rejected / fails to match on older JVMs | Unicode 16 is not yet supported; script/character is too new. | Check version/runtime; use JDK 24+ for Unicode 16, JDK 25 LTS or newer. |
+| Regex validator changes outcome from JDK 25 → 27 | Unicode 16 → 17 updated UCD data. | Compare against a fixed test corpus and inspect newly assigned code points. |
+| `CANON_EQ` regex spikes CPU/RAM | Canonical-equivalence matching is expensive on unusual inputs/marks. | Prefer normalizing input and pattern beforehand; bound input/regex complexity. |
+| `equalsIgnoreCase` or `toLowerCase` disagrees with DB collation | Case mappings, locale, and DB collation are out of sync. | Define canonical-key pipeline, locale, collation, and end-to-end tests. |
+| Strings after NFC still look identical to another identifier | Confusable characters from different scripts. | Use an identifier security profile/mixed-script policy, not normalization alone. |
+| Accents/emoji break after string slicing | Sliced across a surrogate pair or combining/ZWJ sequence boundary. | Use code point/grapheme boundaries per UI requirements. |
+| Console cannot display Garay/Tolong Siki | Font or terminal lacks glyphs even though JVM recognizes the code point. | Verify `Character.getName`, code point/category, then check font rendering separately. |
+| Data from `byte[]` shows replacement character `�` | Malformed UTF-8 input or wrong charset during decoding. | Check encoding/decoder and input error handling; do not expect NFC to fix encoding. |
+| Search index duplicates after enabling NFKC | Compatibility mappings merged previously distinct strings. | Check collisions, preserve display strings, and plan data migration. |
 
-### Cách xem code points thay vì nhìn glyph
+### Inspecting Code Points Instead of Looking at Glyphs
 
-Khi debugging hai chuỗi trông giống nhau, có thể in code points của **dữ liệu test công khai**:
+When debugging two strings that look alike, print code points of **public test data**:
 
 ```java
 String text = "ma\u0301";
@@ -835,95 +835,95 @@ U+0061 LATIN SMALL LETTER A
 U+0301 COMBINING ACUTE ACCENT
 ```
 
-**Không log toàn bộ tên, nội dung chat, identifier nhạy cảm hoặc token từ production** chỉ để điều tra Unicode. Nếu cần telemetry, chỉ thu metric tổng hợp và mẫu đã được phê duyệt theo chính sách bảo mật.
+**Do not log full names, chat contents, sensitive identifiers, or production tokens** solely to investigate Unicode issues. If telemetry is needed, collect only aggregated metrics and samples approved by security policy.
 
-## 15. Quy trình kiểm thử và nâng JDK
+## 15. Testing and JDK Upgrade Procedure
 
-### 15.1. Bộ test Unicode tối thiểu
+### 15.1. Minimum Unicode Test Suite
 
-| Test | Đầu vào | Điều kiện/tiêu chí |
+| Test | Input | Condition/Criteria |
 |---|---|---|
-| **Unicode 16.0 newly assigned** | `U+10D50` Garay | `isDefined`, `getName`, `UnicodeScript` và `\p{IsGaray}` đúng trên JDK 24+. |
-| **Unicode 17.0 difference** | `U+11DB0` Tolong Siki | JDK 25 chưa được gán; JDK 26/27 được nhận diện là Letter. |
+| **Unicode 16.0 newly assigned** | `U+10D50` Garay | `isDefined`, `getName`, `UnicodeScript`, and `\p{IsGaray}` work on JDK 24+. |
+| **Unicode 17.0 difference** | `U+11DB0` Tolong Siki | Unassigned on JDK 25; recognized as Letter on JDK 26/27. |
 | **Supplementary code point** | Garay `U+10D50` | `String.length() == 2`, `codePointCount == 1`. |
-| **NFC vs NFD** | `"má"` và `"ma + U+0301"` | Raw khác nhau; `Normalizer.normalize(NFC)` cho giá trị bằng nhau. |
-| **NFKC compatibility** | `U+FB01` ligature | `NFKC` thành `"fi"`, `NFC` không. |
-| **Regex ASCII vs Unicode** | `"Nguyễn_2026"` | `\w+` mặc định không match; `UNICODE_CHARACTER_CLASS` match. |
-| **Regex script/name** | Garay `U+10D50` | `\p{IsGaray}` và `\N{...}` match trên JDK 25+. |
-| **Regex + marks** | `"a + U+0301"` | `\p{L}+` không match NFD; sau NFC match. |
-| **Extended grapheme** | `"a + U+0301"` | `codePointCount == 2` nhưng `\X` match **1 cluster**. |
-| **Input malformed UTF-16** | Unpaired surrogate | Bị policy của ứng dụng từ chối ở boundary, không silent accept. |
-| **Input quá dài** | Hàng nghìn combining marks | Bị giới hạn kích thước trước normalize và regex, không gây resource exhaustion. |
-| **Security confusable** | Latin `a` vs Cyrillic `а` | Không được coi là một chỉ vì NFC; quy tắc định danh riêng hoạt động. |
-| **Index uniqueness** | Hai input khác bytes nhưng cùng canonical key | Có quy tắc xử lý collision rõ; không lặng lẽ ghi đè bản ghi. |
+| **NFC vs NFD** | `"má"` and `"ma + U+0301"` | Raw values differ; `Normalizer.normalize(NFC)` produces equal strings. |
+| **NFKC compatibility** | `U+FB01` ligature | `NFKC` yields `"fi"`, `NFC` does not. |
+| **Regex ASCII vs Unicode** | `"Nguyễn_2026"` | Default `\w+` fails; `UNICODE_CHARACTER_CLASS` matches. |
+| **Regex script/name** | Garay `U+10D50` | `\p{IsGaray}` and `\N{...}` match on JDK 25+. |
+| **Regex + marks** | `"a + U+0301"` | `\p{L}+` does not match NFD; matches after NFC. |
+| **Extended grapheme** | `"a + U+0301"` | `codePointCount == 2` yet `\X` matches **1 cluster**. |
+| **Malformed UTF-16 input** | Unpaired surrogate | Rejected at boundary by application policy, never silently accepted. |
+| **Oversized input** | Thousands of combining marks | Capped before normalization and regex, preventing resource exhaustion. |
+| **Security confusable** | Latin `a` vs Cyrillic `а` | Not treated as equal merely due to NFC; dedicated identifier rules trigger. |
+| **Index uniqueness** | Two distinct byte inputs with the same canonical key | Explicit collision handling; never silently overwrite records. |
 
-### 15.2. A/B JDK 25 LTS và JDK 27
+### 15.2. A/B Testing JDK 25 LTS and JDK 27
 
-Quy trình kiểm tra khi nâng runtime:
+Testing workflow when upgrading the runtime:
 
-1. **Ghi chính xác JDK vendor/build và Unicode version tương ứng** từ tài liệu `Character` của release; không suy Unicode version chỉ từ `--release` của compiler.
-2. **Biên dịch một artifact tương thích JDK 25** và chạy **chính artifact đó** trên cả JDK 25 và 27.
-3. **Lưu bộ test corpus** có tiếng Việt NFC/NFD, emoji sequence, các scripts Unicode 16.0, các code points mới Unicode 17.0, case mappings và input phải từ chối.
-4. **Ghi kết quả phân loại**: `Character.getType`, `isDefined`, `UnicodeScript.of`, `Pattern.matcher.matches`, grapheme count, canonical key và index collision.
-5. **Tách thay đổi kỳ vọng khỏi regression**: việc `U+11DB0` được JDK 27 nhận là Letter là **thay đổi đúng theo Unicode 17**, không phải lỗi JVM.
-6. **Kiểm tra tầng lưu trữ/DB**: unique indexes, collation, search engine và normalizer khác có thể dùng bản Unicode khác với JVM.
-7. **Thử hiệu năng với input khó**: regex nhiều lựa chọn/backtracking, combining marks dài, text có emoji/ZWJ và dữ liệu lớn; không so hiệu năng chỉ từ một chuỗi ngắn.
-8. **Rollout có rollback**: giữ policy canonicalization có version, tránh thay đổi cùng lúc runtime + search analyzer + database collation nếu không có kế hoạch migrate.
+1. **Record the exact JDK vendor/build and corresponding Unicode version** from the release's `Character` documentation; do not infer Unicode version from the compiler's `--release` flag alone.
+2. **Compile a JDK 25–compatible artifact** and run **that exact artifact** on both JDK 25 and JDK 27.
+3. **Maintain a test corpus** covering NFC/NFD Vietnamese text, emoji sequences, Unicode 16.0 scripts, Unicode 17.0 new code points, case mappings, and inputs that must be rejected.
+4. **Log classification outputs**: `Character.getType`, `isDefined`, `UnicodeScript.of`, `Pattern.matcher.matches`, grapheme count, canonical key, and index collisions.
+5. **Separate expected changes from regressions**: `U+11DB0` being recognized as a Letter in JDK 27 is **expected per Unicode 17**, not a JVM bug.
+6. **Check storage/DB layers**: unique indexes, collations, search engines, and external normalizers may use a different Unicode version than the JVM.
+7. **Test performance on hard inputs**: high-branching/backtracking regexes, long combining-mark runs, emoji/ZWJ text, and large payloads; do not compare performance from a single short string.
+8. **Roll out with rollback**: version your canonicalization policy, and avoid changing runtime + search analyzer + database collation simultaneously without a migration plan.
 
-**Phân biệt ngữ nghĩa và an toàn:** không nên đóng băng Unicode 16 vĩnh viễn chỉ để giữ cho regex pass. Cập nhật dữ liệu Unicode giúp ứng dụng hỗ trợ ngôn ngữ mới; nhưng **validation và định danh nhạy cảm phải dùng policy rõ** thay vì phụ thuộc ngầm vào việc một code point tình cờ chưa được gán ở JVM cũ.
+**Distinguish semantics from safety:** do not freeze Unicode 16 forever just to keep a regex passing. Updating Unicode data helps applications support new languages; however, **validation and sensitive identifiers must rely on explicit policies** rather than implicitly depending on a code point happening to be unassigned in an older JVM.
 
-### 15.3. Câu hỏi ôn tập
+### 15.3. Review Questions
 
-1. JDK 24 và JDK 25 dùng Unicode nào? JDK 26 và 27 dùng Unicode nào? Khi dùng `javac --release 25` chạy trên JDK 27, dữ liệu `Character` thuộc phiên bản Unicode nào?
-2. Vì sao ký tự Garay `U+10D50` có `String.length() == 2` nhưng `codePointCount == 1`?
-3. Phân biệt UTF-16 code unit, Unicode code point và extended grapheme cluster. Với `"a + U+0301"`, mỗi số đếm bằng bao nhiêu?
-4. NFC khác NFD thế nào? NFKC có thể làm thay đổi điều gì mà NFC không thay đổi?
-5. Vì sao `Normalizer.normalize` không thay cho kiểm tra mixed-script confusables?
-6. Regex `\w` mặc định nhận tập ký tự nào? Cách bật Unicode character class mode bằng flag/inline syntax?
-7. `CASE_INSENSITIVE` có tự làm Unicode-aware case folding không? `UNICODE_CASE` có tự bật ignore case không?
-8. `\p{L}` có match combining mark U+0301 không? Vì sao `\p{L}+` không match chuỗi ở dạng NFD nhưng match sau NFC?
-9. `\p{IsGaray}`, `\p{InGaray}` và `\p{sc=Garay}` khác nhau ở đâu?
-10. `Pattern.CANON_EQ` có rủi ro gì với input không tin cậy? Cách so sánh canonical equivalence thường hiệu quả và dễ kiểm soát hơn là gì?
-11. Một ứng dụng dùng `\p{L}+` làm allowlist username. Sau nâng JDK 25 → 27, U+11DB0 trở thành Letter. Cần kiểm tra chính sách bảo mật nào?
-12. Khi xóa một ký tự trong UI, vì sao không nên dùng `substring(0, s.length()-1)` và nên tham khảo `\X`?
-13. Vì sao việc normalize password trước hash **không thể** tự ý thay đổi trong một hệ thống đang chạy?
-14. Vì sao Unicode normalization không sửa lỗi UTF-8 decoder và không bảo đảm console có font cho script mới?
-15. Nếu hai chuỗi trở thành cùng canonical key sau NFKC, cần làm gì với unique index và dữ liệu cũ trước khi triển khai?
+1. Which Unicode version do Java 24 and Java 25 use? Which do Java 26 and 27 use? When compiling with `javac --release 25` and running on JDK 27, which Unicode version does `Character` use?
+2. Why does Garay character `U+10D50` have `String.length() == 2` yet `codePointCount == 1`?
+3. Distinguish UTF-16 code unit, Unicode code point, and extended grapheme cluster. For `"a + U+0301"`, what is each count?
+4. How does NFC differ from NFD? What can NFKC change that NFC does not?
+5. Why does `Normalizer.normalize` not replace checking for mixed-script confusables?
+6. Which characters does regex `\w` match by default? How do you enable Unicode character class mode via flag and inline syntax?
+7. Does `CASE_INSENSITIVE` automatically enable Unicode-aware case folding? Does `UNICODE_CASE` automatically enable case-insensitive matching?
+8. Does `\p{L}` match combining mark `U+0301`? Why does `\p{L}+` fail on an NFD string yet succeed after NFC?
+9. How do `\p{IsGaray}`, `\p{InGaray}`, and `\p{sc=Garay}` differ?
+10. What risks does `Pattern.CANON_EQ` pose on untrusted input? What comparison approach for canonical equivalence is usually more efficient and controllable?
+11. An app uses `\p{L}+` as a username allowlist. After upgrading JDK 25 → 27, `U+11DB0` becomes a Letter. Which security policies need review?
+12. When deleting a character in a UI, why should you avoid `substring(0, s.length()-1)` and consider `\X` instead?
+13. Why **cannot** password normalization before hashing be changed arbitrarily in a live system?
+14. Why does Unicode normalization neither fix UTF-8 decoder errors nor guarantee console font support for new scripts?
+15. If two strings map to the same canonical key after NFKC, what must be done with unique indexes and existing data before deployment?
 
-## 16. Tài liệu chính thức và quy tắc ghi nhớ
+## 16. Official Documentation and Key Takeaways
 
-### Tài liệu Oracle Java SE
+### Oracle Java SE Documentation
 
-- [Oracle — JDK 24 Release Notes: Support for Unicode 16.0](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): **5.185 ký tự mới**, bảy scripts và nâng dữ liệu `Character`, `Normalizer`, `Bidi`, regex grapheme segmentation.
-- [Oracle — `java.lang.Character`, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Character.html): xác nhận **Unicode 16.0** là UCD của Java 24.
-- [Oracle — `java.lang.Character`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html): cách dùng `char`, Unicode code points, `isDefined`, `getType`, `UnicodeScript`; **JDK 25 vẫn Unicode 16.0**.
-- [Oracle — `java.lang.Character`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): bảng đối chiếu **JDK 24/25 = Unicode 16.0** và **JDK 26/27 = Unicode 17.0**.
-- [Oracle — JDK 26 Release Notes: Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): mốc **Unicode 17.0** tiếp theo trong Java SE, cập nhật Character/Normalizer/Bidi/Pattern.
-- [Oracle — `String`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `codePoints`, `codePointAt`, `codePointCount`, `length` và biểu diễn UTF-16.
-- [Oracle — `java.text.Normalizer`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): bốn dạng `NFC`/`NFD`/`NFKC`/`NFKD` và hành vi `normalize`/`isNormalized`.
-- [Oracle — `java.util.regex.Pattern`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html): Unicode classes, `\p`, `\X`, `\b{g}`, `(?U)`, `UNICODE_CASE` và rủi ro `CANON_EQ`.
-- [Oracle — `java.util.regex.Pattern`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): kiểm tra cú pháp Unicode regex vẫn được hỗ trợ ở JDK hiện hành.
-- [Oracle — `java.text.Collator`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Collator.html): so sánh/sắp xếp **theo locale**, khác canonical normalization và Unicode case mapping.
-- [Oracle — `java.text.Bidi`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Bidi.html): Unicode bidirectional text processing; liên quan UAX #9 nhưng không phải input authorization hoặc confusable detection.
+- [Oracle — JDK 24 Release Notes: Support for Unicode 16.0](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): **5,185 new characters**, seven scripts, and updates to `Character`, `Normalizer`, `Bidi`, and regex grapheme segmentation.
+- [Oracle — `java.lang.Character`, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Character.html): confirms **Unicode 16.0** as Java 24's UCD.
+- [Oracle — `java.lang.Character`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html): using `char`, Unicode code points, `isDefined`, `getType`, `UnicodeScript`; **JDK 25 remains Unicode 16.0**.
+- [Oracle — `java.lang.Character`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): comparison table **JDK 24/25 = Unicode 16.0** and **JDK 26/27 = Unicode 17.0**.
+- [Oracle — JDK 26 Release Notes: Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): next **Unicode 17.0** milestone in Java SE, updating `Character`/`Normalizer`/`Bidi`/`Pattern`.
+- [Oracle — `String`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `codePoints`, `codePointAt`, `codePointCount`, `length`, and UTF-16 representation.
+- [Oracle — `java.text.Normalizer`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): the four forms `NFC`/`NFD`/`NFKC`/`NFKD` and `normalize`/`isNormalized` behavior.
+- [Oracle — `java.util.regex.Pattern`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html): Unicode classes, `\p`, `\X`, `\b{g}`, `(?U)`, `UNICODE_CASE`, and `CANON_EQ` risks.
+- [Oracle — `java.util.regex.Pattern`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): verify Unicode regex syntax remains supported in current JDKs.
+- [Oracle — `java.text.Collator`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Collator.html): **locale-sensitive** comparison/sorting, distinct from canonical normalization and Unicode case mapping.
+- [Oracle — `java.text.Bidi`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Bidi.html): Unicode bidirectional text processing; relates to UAX #9 but is not input authorization or confusable detection.
 
-### Tiêu chuẩn Unicode
+### Unicode Standards
 
-- [Unicode Consortium — Unicode 16.0.0 Release](https://www.unicode.org/versions/Unicode16.0.0/): danh sách scripts/blocks/ký tự được bổ sung và các thay đổi UCD.
-- [Unicode Consortium — Unicode 17.0.0 Release](https://www.unicode.org/versions/Unicode17.0.0/): các ký tự/hệ chữ mới ở JDK 26–27, gồm **Tolong Siki**.
-- [Unicode — Garay Unicode names list](https://www.unicode.org/charts/nameslist/n_10D40.html): xác nhận **U+10D50 GARAY CAPITAL LETTER A**.
-- [Unicode — Tolong Siki Unicode names list](https://www.unicode.org/charts/nameslist/n_11DB0.html): xác nhận **U+11DB0 TOLONG SIKI LETTER I**.
-- [Unicode UAX #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): canonical/compatibility normalization, stability, quy tắc NFC/NFD/NFKC/NFKD.
-- [Unicode UAX #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): extended grapheme cluster boundaries phục vụ `\X`/`\b{g}`.
-- [Unicode UTS #18 — Unicode Regular Expressions](https://www.unicode.org/reports/tr18/): Unicode classes/properties, grapheme matching và mức độ tuân thủ regex.
-- [Unicode UAX #31 — Unicode Identifiers and Syntax](https://www.unicode.org/reports/tr31/): thiết kế tập ký tự identifier theo profile.
-- [Unicode UTS #39 — Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusables, mixed-script và những cân nhắc bảo mật cho mã định danh.
-- [Unicode — Character Encoding Stability Policy](https://www.unicode.org/policies/stability_policy.html): **normalization stability**, phân biệt thay đổi UCD khi bổ sung code point với việc giữ chuẩn hóa chuỗi cũ ổn định.
+- [Unicode Consortium — Unicode 16.0.0 Release](https://www.unicode.org/versions/Unicode16.0.0/): added scripts/blocks/characters and UCD changes.
+- [Unicode Consortium — Unicode 17.0.0 Release](https://www.unicode.org/versions/Unicode17.0.0/): new characters/scripts in JDK 26–27, including **Tolong Siki**.
+- [Unicode — Garay Unicode names list](https://www.unicode.org/charts/nameslist/n_10D40.html): verifies **U+10D50 GARAY CAPITAL LETTER A**.
+- [Unicode — Tolong Siki Unicode names list](https://www.unicode.org/charts/nameslist/n_11DB0.html): verifies **U+11DB0 TOLONG SIKI LETTER I**.
+- [Unicode UAX #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): canonical/compatibility normalization, stability, `NFC`/`NFD`/`NFKC`/`NFKD` rules.
+- [Unicode UAX #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): extended grapheme cluster boundaries for `\X`/`\b{g}`.
+- [Unicode UTS #18 — Unicode Regular Expressions](https://www.unicode.org/reports/tr18/): Unicode classes/properties, grapheme matching, and regex conformance levels.
+- [Unicode UAX #31 — Unicode Identifiers and Syntax](https://www.unicode.org/reports/tr31/): designing profile-based identifier character sets.
+- [Unicode UTS #39 — Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusables, mixed-script handling, and identifier security considerations.
+- [Unicode — Character Encoding Stability Policy](https://www.unicode.org/policies/stability_policy.html): **normalization stability**, distinguishing UCD updates when adding code points from keeping normalization of existing strings stable.
 
-### Những điều cần nhớ nhất
+### Most Important Takeaways
 
-1. **Java 24 đã nâng Unicode lên 16.0**, nhưng **Java 26/27 hiện dùng Unicode 17.0**; ghi rõ phiên bản runtime khi kiểm thử tính năng văn bản.
-2. **`char` không phải Unicode code point và càng không phải grapheme cluster**. Với dữ liệu đa ngôn ngữ, dùng `Character` overload nhận `int`, `String.codePoints()` và `Pattern "\\X"` đúng trường hợp.
-3. **NFC/NFD giải quyết canonical equivalence**, còn NFKC/NFKD có thể gộp compatibility characters. Normalization **không** giải quyết case folding, collation, mixed-script spoofing hay encoding errors.
-4. **Regex Java cần bật Unicode mode có chủ đích:** `\w`, `\d`, `\s` mặc định thiên về ASCII; `UNICODE_CHARACTER_CLASS` / `(?U)` dùng Unicode properties. `CASE_INSENSITIVE` và `UNICODE_CASE` có tác dụng riêng.
-5. **Không mặc định dùng `CANON_EQ` trên input không đáng tin**. Thường nên normalize về cùng dạng, validate theo grammar rõ ràng và giới hạn kích thước trước khi regex.
-6. **Khi nâng JDK**, test cả text tiếng Việt NFC/NFD, Unicode 16 Garay, Unicode 17 Tolong Siki, grapheme/emoji, case mapping, canonical-key collisions và input mà policy **phải từ chối**.
+1. **Java 24 upgraded Unicode to 16.0**, while **Java 26/27 now use Unicode 17.0**; record the exact runtime version when testing text features.
+2. **A `char` is neither a Unicode code point nor a grapheme cluster**. For multilingual data, use `int` overloads on `Character`, `String.codePoints()`, and `Pattern "\\X"` as appropriate.
+3. **NFC/NFD handle canonical equivalence**, while NFKC/NFKD can fold compatibility characters. Normalization does **not** solve case folding, collation, mixed-script spoofing, or encoding errors.
+4. **Java regex requires deliberate Unicode mode:** `\w`, `\d`, `\s` default to ASCII; `UNICODE_CHARACTER_CLASS` / `(?U)` uses Unicode properties. `CASE_INSENSITIVE` and `UNICODE_CASE` have separate effects.
+5. **Do not use `CANON_EQ` by default on untrusted input**. Typically normalize to a single form, validate with an explicit grammar, and limit input size before running regex.
+6. **When upgrading JDKs**, test NFC/NFD Vietnamese text, Unicode 16 Garay, Unicode 17 Tolong Siki, graphemes/emoji, case mappings, canonical-key collisions, and inputs that policy **must reject**.

@@ -1,42 +1,42 @@
-# Chọn cách làm dễ hiểu trước khi tăng mức xử lý song song
+# Choosing Simple, Clear Approaches Before Increasing Parallelism
 
-Thuộc nhóm **Kiểm thử và tối ưu**: nội dung này tập trung vào cách xác định bottleneck, chọn mức concurrency/parallelism phù hợp và kiểm chứng hiệu năng trước khi tăng độ phức tạp. Bài ưu tiên API còn được hỗ trợ trong **Java SE hiện hành**; chương trình mẫu tương thích Java 8, còn virtual threads được giới thiệu riêng cho Java 21+.
+Part of **Testing and Optimization**: this content focuses on identifying bottlenecks, choosing appropriate concurrency/parallelism levels, and verifying performance before adding complexity. The article prioritizes APIs actively supported in **current Java SE**; sample programs are Java 8-compatible, while virtual threads are introduced separately for Java 21+.
 
-## 1. Nguyên tắc: làm đúng và rõ trước, tăng concurrency sau khi có bằng chứng
+## 1. Principle: get it right and clear first, increase concurrency with evidence
 
-Khi một đoạn Java chạy chậm, phản xạ đầu tiên thường là tạo thêm thread, dùng parallelStream hoặc chia công việc thành nhiều task. Nhưng **nhiều luồng không tự động làm chương trình nhanh hơn**. Chúng cũng tạo chi phí lập lịch, chuyển ngữ cảnh, phối hợp kết quả, đồng bộ, cấp phát bộ nhớ và xử lý lỗi.
+When a piece of Java code runs slow, the first reflex is often spawning more threads, calling `parallelStream`, or splitting work into many tasks. However, **more threads do not automatically make a program faster**. They also add scheduling overhead, context switching, result coordination, synchronization, memory allocation, and error handling.
 
-Một cách làm dễ hiểu thường có những ưu điểm rất thực tế:
+A simple, clear approach has very practical advantages:
 
-- Dễ đọc, review và sửa khi yêu cầu thay đổi.
-- Dễ kiểm thử vì ít trạng thái dùng chung và ít thứ tự thực thi bất định.
-- Dễ tìm lỗi và đo thời gian của từng bước.
-- Có ít chi phí điều phối hơn với workload nhỏ.
-- Làm baseline để so sánh khi thử cách song song.
+- Easy to read, review, and modify when requirements change.
+- Easy to test due to minimal shared state and fewer nondeterministic execution orders.
+- Easy to debug and time individual steps.
+- Lower coordination overhead for small workloads.
+- Serves as a baseline for comparison when testing parallel alternatives.
 
-**Nguyên tắc thực hành:** bắt đầu bằng phiên bản tuần tự đúng và đơn giản; đo trong điều kiện gần thực tế; xác định bottleneck; chỉ song song hóa phần công việc độc lập có khả năng đem lại lợi ích; đo lại cả hiệu năng lẫn độ phức tạp vận hành.
+**Practical rule:** start with a correct, simple sequential version; measure under realistic conditions; locate the bottleneck; parallelize only independent work likely to benefit; and re-measure both performance and operational complexity.
 
-Ví dụ, một vòng lặp xử lý 100 phần tử với vài phép tính nhẹ thường không cần tạo 100 task. Việc tạo, gửi, lập lịch và gom 100 kết quả có thể tốn nhiều hơn phần tính toán.
+For example, a loop over 100 elements doing light math rarely needs 100 tasks. Creating, submitting, scheduling, and gathering 100 results can cost more than the computation itself.
 
-**Mục tiêu không phải loại bỏ concurrency.** Mục tiêu là dùng mức xử lý phù hợp với loại công việc, giới hạn tài nguyên và yêu cầu của ứng dụng.
+**The goal is not to eliminate concurrency.** The goal is using a processing level suited to the workload type, resource limits, and application requirements.
 
-## 2. Phân biệt concurrency, parallelism và asynchronous
+## 2. Distinguishing concurrency, parallelism, and asynchronous execution
 
-Ba thuật ngữ có liên quan nhưng không đồng nghĩa:
+These three terms are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Concurrency** | Nhiều công việc cùng tiến triển trong một khoảng thời gian; có thể luân phiên trên một CPU | Một server tiếp nhận nhiều request và chuyển sang request khác khi một request đang chờ I/O |
-| **Parallelism** | Nhiều công việc thực sự chạy đồng thời trên các đơn vị xử lý khác nhau | Chia phép tính CPU thành các phần chạy trên nhiều core |
-| **Asynchronous** | Người gọi không phải chờ đồng bộ ngay tại điểm bắt đầu; kết quả/lỗi được nhận sau | Gửi tác vụ bằng CompletableFuture và xử lý khi hoàn tất |
+| **Concurrency** | Multiple tasks make progress over an overlapping time span; may interleave on one CPU | A server accepts many requests and switches to another while one waits on I/O |
+| **Parallelism** | Multiple tasks genuinely execute simultaneously on separate processing units | Splitting CPU calculations into parts running across multiple cores |
+| **Asynchronous** | The caller does not block synchronously at the call site; results/errors arrive later | Submitting a task with `CompletableFuture` and handling completion later |
 
-Một chương trình asynchronous có thể chỉ dùng một thread. Một chương trình concurrent có thể chạy trên một core bằng cách luân phiên. Parallelism đòi hỏi tài nguyên thực thi đồng thời.
+An asynchronous program can use a single thread. A concurrent program can run on one core via interleaving. Parallelism requires hardware resources capable of simultaneous execution.
 
-**Đừng dùng số lượng thread làm thước đo hiệu năng.** Cần biết ứng dụng đang tiêu tốn CPU, chờ mạng, chờ database, chờ lock hay chờ hàng đợi.
+**Never use thread count as a performance metric.** You need to know whether the application is spending CPU, waiting on network, waiting on database, waiting on locks, or waiting in queues.
 
-## 3. Xây baseline tuần tự có thể kiểm chứng
+## 3. Build a verifiable sequential baseline
 
-Trước khi tối ưu, viết một phiên bản có kết quả xác định:
+Before optimizing, write a version with deterministic results:
 
 ~~~java
 long total = 0L;
@@ -45,125 +45,125 @@ for (int value : values) {
 }
 ~~~
 
-Baseline nên làm rõ:
+The baseline should clarify:
 
-- Input nào được chấp nhận và output nào được mong đợi.
-- Có thứ tự xử lý nào cần giữ không?
-- Có side effect nào không (ghi database, gửi message, cập nhật file)?
-- Trường hợp lỗi, null, timeout và input rỗng được xử lý ra sao?
-- Phần nào là logic nghiệp vụ, phần nào là I/O hoặc điều phối?
+- Which inputs are accepted and which outputs are expected.
+- Whether any processing order must be preserved.
+- Whether there are side effects (database writes, message sends, file updates).
+- How errors, nulls, timeouts, and empty inputs are handled.
+- Which parts are business logic versus I/O or orchestration.
 
-**Tách hàm tính toán khỏi side effect** nếu có thể. Ví dụ, biến một bản ghi thành kết quả thuần trước, sau đó mới ghi kết quả vào storage. Một hàm thuần dễ chạy tuần tự, dễ test và cũng dễ phân chia cho nhiều worker.
+**Separate computation from side effects** whenever possible. For example, transform a record into a pure result first, then persist results to storage. Pure functions are easy to run sequentially, easy to test, and easy to distribute across workers.
 
-Giữ baseline trong test suite để kiểm tra mọi biến thể song song cho ra cùng kết quả và vẫn giữ các invariant nghiệp vụ.
+Keep the baseline in the test suite to verify that every parallel variant produces identical results and upholds business invariants.
 
-## 4. Đo trước khi kết luận chương trình chậm ở đâu
+## 4. Measure before concluding where the program is slow
 
-Đừng chỉ đo thời gian toàn bộ một lần chạy rồi suy ra method nào là bottleneck. Hãy xác định các chỉ số phù hợp với hệ thống:
+Do not time a single full run and guess which method is the bottleneck. Identify metrics suited to the system:
 
-- **Latency:** thời gian một request hoặc một tác vụ hoàn tất.
-- **Throughput:** số request/tác vụ hoàn tất trong một đơn vị thời gian.
-- **Tail latency:** p95, p99 hoặc p99.9, giúp phát hiện các request chậm bất thường.
-- **CPU utilization:** CPU có thực sự bận tính toán không?
-- **Allocation và GC:** tạo quá nhiều object hoặc garbage collection có đang chiếm thời gian?
-- **Lock contention:** thread có chờ monitor/lock không?
-- **Queue depth và rejection:** tác vụ đang xếp hàng lâu hoặc bị từ chối?
-- **I/O wait:** thời gian chờ database, network, filesystem hay dịch vụ ngoài?
+- **Latency:** time for one request or task to finish.
+- **Throughput:** requests/tasks completed per unit of time.
+- **Tail latency:** p95, p99, or p99.9, revealing abnormally slow requests.
+- **CPU utilization:** is the CPU actually busy computing?
+- **Allocation and GC:** are excessive object allocations or garbage collection taking significant time?
+- **Lock contention:** are threads waiting on monitors/locks?
+- **Queue depth and rejections:** are tasks waiting long in queues or being rejected?
+- **I/O wait:** time spent waiting on databases, network, filesystems, or external services?
 
-**Tối ưu đúng chỉ số của mục tiêu.** Nếu yêu cầu là p99 của API, một benchmark chỉ báo average time của một method không đủ. Nếu yêu cầu là tổng throughput batch, chỉ nhìn latency của một item cũng chưa đủ.
+**Optimize the metric tied to your goal.** If the requirement is API p99 latency, a benchmark reporting only a method's average time is insufficient. If the requirement is batch total throughput, single-item latency alone is also insufficient.
 
-So sánh trước/sau với cùng input, cùng cấu hình JVM, cùng dữ liệu và điều kiện tải. Ghi rõ phiên bản JDK, phần cứng, giới hạn container, heap và số worker để kết quả có thể lặp lại.
+Compare before and after using identical inputs, JVM settings, data, and load conditions. Record the JDK version, hardware, container limits, heap, and worker count so results are reproducible.
 
-## 5. Tìm bottleneck trước khi thay đổi kiến trúc
+## 5. Locate the bottleneck before changing architecture
 
-Một ứng dụng chậm có thể gặp nhiều nguyên nhân khác nhau:
+A slow application can suffer from very different root causes:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| Một hoặc vài core bận liên tục | Tính toán CPU, thuật toán hoặc vòng lặp tốn kém | Profile hot methods, kiểm tra thuật toán và allocation |
-| CPU thấp nhưng request vẫn chậm | Chờ I/O, lock, queue hoặc dịch vụ ngoài | Theo dõi latency theo dependency, thread state và I/O |
-| Queue tăng liên tục | Tốc độ nhận việc cao hơn tốc độ xử lý | Backpressure, giới hạn admission, tăng capacity có kiểm chứng |
-| GC thường xuyên hoặc pause dài | Allocation quá nhiều, object sống lâu hoặc heap pressure | JFR, allocation profile, heap analysis |
-| Nhiều thread ở trạng thái blocked/waiting | Contention hoặc dependency đồng bộ | Lock profile, thread dump, giảm vùng critical section |
-| Một task lớn chạy lâu hơn hẳn các task khác | Chia việc mất cân bằng | Điều chỉnh partition, kích thước task và thuật toán |
+| One or a few cores constantly busy | Heavy CPU math, algorithms, or expensive loops | Profile hot methods, inspect algorithms and allocations |
+| Low CPU yet slow requests | Waiting on I/O, locks, queues, or external services | Track per-dependency latency, thread states, and I/O |
+| Queues growing continuously | Arrival rate exceeds processing rate | Backpressure, admission limits, verified capacity scaling |
+| Frequent GC or long pauses | High allocation, long-lived objects, or heap pressure | JFR, allocation profiling, heap analysis |
+| Many threads blocked/waiting | Contention or synchronous dependencies | Lock profiling, thread dumps, shrink critical sections |
+| One huge task runs far longer than others | Unbalanced work division | Adjust partitioning, task sizes, and algorithms |
 
-Tăng thread count không sửa được thuật toán có độ phức tạp quá cao, query database thiếu index, network timeout, lock contention hay queue không giới hạn.
+Increasing thread counts will not fix an algorithm with excessive complexity, a missing database index, network timeouts, lock contention, or an unbounded queue.
 
-**Tìm phần chiếm nhiều thời gian nhất trước.** Nếu một bước chỉ chiếm 2% tổng thời gian, tăng tốc bước đó gấp đôi chỉ cải thiện tổng thời gian rất ít.
+**Find the largest time sink first.** If a step accounts for only 2% of total time, doubling its speed barely improves overall runtime.
 
-## 6. Quy luật Amdahl: phần tuần tự giới hạn mức tăng tốc
+## 6. Amdahl's Law: the sequential fraction limits speedup
 
-Giả sử một tỷ lệ **s** của chương trình bắt buộc chạy tuần tự, phần còn lại có thể chia đều trên **p** bộ xử lý. Mức tăng tốc lý tưởng được giới hạn bởi:
+Suppose a fraction **s** of a program must run sequentially, while the rest can be split evenly across **p** processors. Ideal speedup is bounded by:
 
 \[
 Speedup(p) = \frac{1}{s + \frac{1-s}{p}}
 \]
 
-Ví dụ, nếu 20% thời gian không thể song song hóa, kể cả có vô hạn bộ xử lý thì mức tăng tốc tối đa cũng chỉ là 5 lần theo mô hình lý tưởng.
+For instance, if 20% of execution time cannot be parallelized, even infinite processors yield at most a 5x speedup under the ideal model.
 
-Trong chương trình thật còn có chi phí:
+Real programs incur additional costs:
 
-- Chia input và tạo task.
-- Chờ task hoàn tất.
-- Kết hợp kết quả.
-- Đồng bộ và tranh chấp tài nguyên.
-- Chuyển ngữ cảnh và cache miss.
-- Garbage collection do nhiều object trung gian.
+- Splitting inputs and creating tasks.
+- Waiting for tasks to complete.
+- Combining results.
+- Synchronization and resource contention.
+- Context switches and cache misses.
+- Garbage collection from intermediate objects.
 
-Vì vậy, kết quả thực tế thường thấp hơn giới hạn lý tưởng. Nếu workload quá nhỏ, overhead có thể làm bản song song chậm hơn bản tuần tự.
+Hence real speedups are typically lower than the ideal bound. If a workload is too small, overhead can make the parallel version slower than the sequential one.
 
-**Tách phần song song được và phần phải tuần tự.** Ví dụ, nhiều ảnh có thể xử lý độc lập nhưng bước ghi vào một file tổng hợp có thể phải tuần tự hóa hoặc dùng một writer riêng.
+**Separate parallelizable parts from sequential parts.** For instance, many images can be processed independently while writing them into a single summary file may have to be serialized or routed through a dedicated writer.
 
-## 7. Chọn cách theo loại workload
+## 7. Choose the approach by workload type
 
 ### CPU-bound
 
-Công việc chủ yếu tính toán, ít chờ I/O: mã hóa ảnh, nén, tính toán số, parse dữ liệu trong RAM hoặc xử lý từng phần dữ liệu độc lập.
+Work that primarily computes with minimal I/O wait: image encoding, compression, numeric calculations, in-memory parsing, or processing independent data chunks.
 
-Hướng phù hợp:
+Suitable approach:
 
-- Bắt đầu bằng vòng lặp hoặc Stream tuần tự.
-- Nếu workload đủ lớn, thử parallel stream hoặc một executor có parallelism được kiểm soát.
-- Chia công việc thành các phần đủ lớn để giảm overhead.
-- Tránh tạo quá nhiều task nhỏ.
-- Theo dõi CPU, allocation, lock và thời gian gom kết quả.
+- Start with a loop or sequential Stream.
+- If the workload is large enough, try a parallel stream or an executor with controlled parallelism.
+- Split work into sufficiently large chunks to reduce overhead.
+- Avoid spawning too many tiny tasks.
+- Monitor CPU, allocation, locks, and result-merging time.
 
-Với CPU-bound, số worker khởi điểm thường dựa trên số CPU có thể sử dụng, nhưng phải đo dưới giới hạn thực của máy/container và tải của các ứng dụng khác.
+For CPU-bound work, starting worker counts usually align with usable CPUs, but must be measured under real machine/container limits and alongside other applications' load.
 
 ### I/O-bound
 
-Công việc thường chờ database, HTTP, file hoặc dịch vụ khác:
+Work that waits on databases, HTTP, files, or other services:
 
-- Nhiều request có thể cùng chờ I/O, nên concurrency có thể tăng throughput.
-- Cần giới hạn số request đồng thời theo connection pool, quota, rate limit và khả năng chịu tải của dependency.
-- Dùng executor có worker/queue bounds phù hợp hoặc virtual threads trên Java 21+ khi ứng dụng dùng blocking I/O.
-- Đo thời gian chờ và timeout, không chỉ CPU.
+- Many requests can wait on I/O simultaneously, so concurrency can raise throughput.
+- Bound concurrent requests according to connection pools, quotas, rate limits, and dependency capacity.
+- Use an executor with suitable worker/queue bounds, or virtual threads on Java 21+ for blocking I/O.
+- Measure wait times and timeouts, not just CPU.
 
-**Thêm thread không làm database có thêm connection hay API ngoài tăng quota.** Nếu downstream đã bão hòa, tăng concurrency chỉ tạo thêm queue, timeout và retry.
+**Adding threads does not give a database more connections or raise an external API's quota.** If a downstream dependency is already saturated, raising concurrency only creates more queueing, timeouts, and retries.
 
 ### Mixed workload
 
-Nếu task vừa tính toán vừa chờ I/O, xác định hai pha và giới hạn riêng từng tài nguyên. Không dùng một con số thread chung cho mọi loại công việc mà không có dữ liệu.
+If a task both computes and waits on I/O, identify both phases and bound each resource independently. Never pick a single thread count for every workload type without data.
 
-## 8. Khi nào vòng lặp tuần tự là lựa chọn tốt?
+## 8. When is a sequential loop a good choice?
 
-Giữ cách tuần tự khi:
+Keep a sequential approach when:
 
-- Dữ liệu ít hoặc mỗi phần tử xử lý rất nhanh.
-- Các bước phụ thuộc kết quả trước đó.
-- Cần thứ tự side effect rõ ràng.
-- Logic có nhiều state dùng chung.
-- Dependency bên ngoài đã có giới hạn concurrency thấp.
-- Hiệu năng đã đáp ứng SLA và chi phí thay đổi không đáng.
-- Độ phức tạp điều phối làm tăng rủi ro nhiều hơn lợi ích.
+- Data is small or each element processes very fast.
+- Steps depend on previous results.
+- Explicit side-effect ordering is required.
+- Logic involves substantial shared state.
+- External dependencies already have low concurrency limits.
+- Performance already meets the SLA and the cost of change is unjustified.
+- Coordination complexity adds more risk than benefit.
 
-Một vòng lặp rõ ràng cũng thường dễ debug hơn một pipeline có nhiều callback lồng nhau. Khi có bottleneck, có thể tối ưu thuật toán, giảm cấp phát, batch I/O hoặc cache trước khi thêm parallelism.
+A clear loop is also usually easier to debug than deeply nested async callbacks. When bottlenecks arise, consider optimizing the algorithm, reducing allocations, batching I/O, or caching before adding parallelism.
 
-**Đừng tối ưu chỉ vì có thể.** Một implementation dễ hiểu và đủ nhanh thường là nền tảng tốt hơn cho thay đổi sau này.
+**Do not optimize merely because you can.** An understandable implementation that is fast enough is usually a better foundation for future changes.
 
-## 9. Stream tuần tự: cách biểu đạt khai báo, chưa cần nhiều thread
+## 9. Sequential Streams: declarative expression without extra threads yet
 
-Java Stream giúp mô tả pipeline xử lý dữ liệu:
+Java Streams help describe data-processing pipelines:
 
 ~~~java
 long total = values.stream()
@@ -172,15 +172,15 @@ long total = values.stream()
         .sum();
 ~~~
 
-Stream mặc định là **sequential**. Các bước filter, map và sum được kết hợp thành pipeline; terminal operation như sum kích hoạt việc xử lý.
+Streams are **sequential** by default. `filter`, `map`, and `sum` form a pipeline; a terminal operation like `sum` triggers processing.
 
-Dùng Stream khi nó làm rõ phép biến đổi dữ liệu. Dùng vòng lặp khi có nhiều nhánh, trạng thái, break/continue hoặc side effect khiến pipeline khó đọc.
+Use Streams when they clarify data transformations. Use loops when heavy branching, state, `break`/`continue`, or side effects make a pipeline hard to read.
 
-**Không phải Stream lúc nào cũng nhanh hơn for-loop.** Mục tiêu chính của Stream là biểu đạt aggregate operations rõ ràng; hiệu năng phụ thuộc source, pipeline, JIT, allocation và workload.
+**Streams are not always faster than for-loops.** A Stream's main strength is expressing aggregate operations clearly; performance depends on source, pipeline, JIT, allocation, and workload.
 
-## 10. Parallel stream: dùng khi phép xử lý độc lập và đủ lớn
+## 10. Parallel streams: use when operations are independent and large enough
 
-Có thể thử thay:
+You can experiment with replacing:
 
 ~~~java
 long total = values.stream()
@@ -188,7 +188,7 @@ long total = values.stream()
         .sum();
 ~~~
 
-bằng:
+with:
 
 ~~~java
 long total = values.parallelStream()
@@ -196,7 +196,7 @@ long total = values.parallelStream()
         .sum();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 long total = values.stream()
@@ -205,15 +205,15 @@ long total = values.stream()
         .sum();
 ~~~
 
-Các thao tác map/filter/reduce phải được thiết kế để cho kết quả đúng khi chạy ở nhiều thread. Hàm xử lý nên **stateless** và **non-interfering**: không thay đổi source đang được pipeline đọc và không phụ thuộc vào state có thể thay đổi giữa các lần gọi.
+Map/filter/reduce operations must be designed to produce valid results across multiple threads. Processing functions should be **stateless** and **non-interfering**: neither modifying the source while the pipeline reads it nor depending on state that mutates between calls.
 
-**parallelStream không phải nút tăng tốc chung cho mọi collection.** Cần cân nhắc kích thước input, chi phí mỗi phần tử, chất lượng Spliterator khi chia source, tính độc lập, chi phí combine/reduce, yêu cầu encounter order và các task khác đang sử dụng common pool.
+**`parallelStream` is not a universal speed-up button for every collection.** Consider input size, per-element cost, `Spliterator` splitting quality, independence, combine/reduce cost, encounter-order requirements, and other tasks sharing the common pool.
 
-Một list nhỏ với công việc nhẹ có thể chạy chậm hơn khi dùng parallelStream.
+A small list with light work can run slower under `parallelStream`.
 
-## 11. Tránh side effect và mutable shared state trong parallel stream
+## 11. Avoid side effects and shared mutable state in parallel streams
 
-Đoạn sau có thể sai khi chạy song song:
+The snippet below can break when run in parallel:
 
 ~~~java
 List<Integer> results = new ArrayList<Integer>();
@@ -222,9 +222,9 @@ values.parallelStream()
         .forEach(value -> results.add(value));
 ~~~
 
-**ArrayList không an toàn cho nhiều thread cùng ghi.** Việc bọc list bằng synchronized collection có thể tránh một số race condition, nhưng lock chung lại gây contention và làm mất lợi ích song song.
+**`ArrayList` is not safe for concurrent writes from multiple threads.** Wrapping the list in a synchronized collection can prevent some race conditions, yet the shared lock introduces contention and cancels parallel gains.
 
-Ưu tiên reduction/collect:
+Prefer reduction/`collect`:
 
 ~~~java
 List<Integer> results = values.parallelStream()
@@ -232,7 +232,7 @@ List<Integer> results = values.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Với phép cộng, dùng reduction:
+For addition, use reduction:
 
 ~~~java
 long total = values.parallelStream()
@@ -240,63 +240,63 @@ long total = values.parallelStream()
         .sum();
 ~~~
 
-Không cập nhật counter dùng chung trong map/filter bằng biến mutable. Tránh stateful predicate như "nếu đã thấy phần tử này thì đổi kết quả" khi thứ tự xử lý không được kiểm soát.
+Do not update shared counters inside `map`/`filter` via mutable variables. Avoid stateful predicates like "if this element has already been seen, change the result" when processing order is uncontrolled.
 
-**Side effect trong behavioral parameter còn có thể bị bỏ qua** nếu Stream implementation chứng minh stage đó không ảnh hưởng kết quả terminal operation. Không dùng map/peek như nơi bắt buộc phải ghi log hoặc ghi database.
+**Side effects in behavioral parameters can also be skipped** if the Stream implementation proves a stage cannot affect the terminal operation's result. Never rely on `map`/`peek` as a mandatory place to write logs or update a database.
 
-## 12. Associativity và tính đúng của reduction
+## 12. Associativity and reduction correctness
 
-Parallel reduction chia input thành các phần, tính kết quả từng phần rồi kết hợp. Phép combine cần có tính chất phù hợp, đặc biệt là **associative** trong miền giá trị được xét.
+Parallel reduction splits input into parts, computes partial results, and combines them. The combine operation needs suitable properties—especially **associativity** over the value domain.
 
-Phép cộng số nguyên trong giới hạn không tràn có tính kết hợp:
+Integer addition without overflow is associative:
 
 \[
 (a+b)+c = a+(b+c)
 \]
 
-Nhưng phép trừ không có tính kết hợp:
+Subtraction, however, is not associative:
 
 \[
 (a-b)-c \ne a-(b-c)
 \]
 
-Vì thế, không thay một vòng lặp phụ thuộc thứ tự bằng parallel reduce với phép combine tùy ý.
+Thus, never replace an order-dependent loop with a parallel `reduce` using an arbitrary combine operator.
 
-**Overflow cũng có thể phá kỳ vọng toán học.** Phép cộng long trong Java có thể wrap khi vượt giới hạn; nếu nghiệp vụ cần tổng chính xác, hãy dùng kiểm tra tràn, BigInteger hoặc giới hạn input phù hợp trước khi parallelize.
+**Overflow can also break mathematical expectations.** `long` addition in Java wraps around on overflow; if business logic requires an exact sum, check for overflow, use `BigInteger`, or bound inputs before parallelizing.
 
-Với mutable reduction, dùng Collector đúng contract. Không tự viết collector concurrent chỉ vì muốn bỏ bước merge; hãy xác định rõ container có thread-safe, unordered và combiner có semantics đúng hay không.
+For mutable reduction, use a `Collector` obeying its contract. Do not write a concurrent collector merely to skip merging; verify whether the container is thread-safe, unordered, and has a semantically valid combiner.
 
-## 13. Encounter order và thứ tự side effect
+## 13. Encounter order and side-effect ordering
 
-Nguồn như List thường có encounter order. Kết quả của các phép biến đổi vẫn có thể giữ thứ tự này ngay cả khi xử lý song song, nhưng **thứ tự thực thi lambda trên từng phần tử không được bảo đảm**.
+Sources like `List` have an encounter order. Transformation outputs can still preserve that order even under parallel execution, yet **lambda execution order across individual elements is not guaranteed**.
 
-- **forEach** không hứa thứ tự theo encounter order.
-- **forEachOrdered** giữ thứ tự quan sát của terminal action, nhưng có thể làm giảm lợi ích song song.
-- **findAny** cho phép lấy một phần tử bất kỳ; **findFirst** phải tôn trọng encounter order khi source có thứ tự.
-- **unordered()** có thể giúp một số operation chạy hiệu quả hơn nếu nghiệp vụ không cần thứ tự.
+- **`forEach`** makes no promise of encounter order.
+- **`forEachOrdered`** preserves observed order of the terminal action, though it can diminish parallel speedups.
+- **`findAny`** may return any element; **`findFirst`** must respect encounter order when the source is ordered.
+- **`unordered()`** can let certain operations run more efficiently if business logic does not require ordering.
 
-Không gửi email, ghi log nghiệp vụ theo thứ tự, cập nhật một transaction phụ thuộc thứ tự hoặc thay đổi state tuần tự từ lambda của parallel stream.
+Never send emails, write ordered business logs, update sequence-dependent transactions, or mutate sequential state from a parallel stream lambda.
 
-Nếu thứ tự side effect là yêu cầu, tách tính toán song song thành kết quả thuần, sau đó xử lý/commit kết quả theo thứ tự đã định.
+If side-effect order is required, compute pure results in parallel first, then process/commit results in the required order.
 
-## 14. Common ForkJoinPool và giới hạn của parallel stream
+## 14. Common ForkJoinPool and parallel stream limits
 
-Các thao tác parallel stream trong JDK thường sử dụng **ForkJoinPool.commonPool**. Đây là pool dùng chung cho các công việc fork/join trong JVM; các API async của CompletableFuture không chỉ định Executor cũng thường dùng pool này.
+Parallel stream operations in the JDK typically use **`ForkJoinPool.commonPool`**. This is a shared pool for fork/join tasks in the JVM; `CompletableFuture` async APIs without an explicit `Executor` often use it too.
 
-Hệ quả:
+Consequences:
 
-- Nhiều phần không liên quan có thể tranh chấp cùng tài nguyên.
-- Blocking I/O trong worker có thể làm giảm khả năng xử lý các task khác.
-- Tải từ một library có thể ảnh hưởng pipeline của code khác.
-- Khó kiểm soát riêng queue, admission và lifecycle theo từng workload.
+- Unrelated parts of the app can contend for the same resources.
+- Blocking I/O in workers can reduce capacity for other tasks.
+- Load from one library can degrade pipelines in unrelated code.
+- Hard to configure per-workload queues, admission, and lifecycles.
 
-**parallelStream không có tham số Executor trong API Stream chuẩn.** Nếu cần kiểm soát pool, queue, rejection hoặc ưu tiên của workload, cân nhắc submit các task qua ExecutorService hoặc một cấu trúc điều phối riêng đã được đo kiểm.
+**`parallelStream` has no `Executor` parameter in the standard Stream API.** If you need control over pools, queues, rejection, or workload priority, consider submitting tasks to an `ExecutorService` or a dedicated measured orchestration mechanism.
 
-Không tùy tiện thay đổi system property của common pool để "sửa" một service. Đó là cấu hình toàn JVM và có thể ảnh hưởng những thành phần khác.
+Do not arbitrarily modify common pool system properties to "fix" one service. That is a JVM-wide setting that can affect other components.
 
-## 15. ExecutorService: tách mô tả task khỏi cách chạy task
+## 15. ExecutorService: separating task description from execution
 
-ExecutorService cho phép submit Runnable hoặc Callable và nhận Future:
+`ExecutorService` lets you submit a `Runnable` or `Callable` and receive a `Future`:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -308,21 +308,21 @@ try {
 }
 ~~~
 
-Đây là snippet cần import java.util.concurrent.* và method calculateBatch có sẵn. **Future.get() chờ kết quả**; nếu task thất bại, get ném ExecutionException và cause chứa lỗi gốc.
+This snippet requires importing `java.util.concurrent.*` and a defined `calculateBatch` method. **`Future.get()` waits for the result**; if the task fails, `get` throws `ExecutionException` whose cause holds the original error.
 
-ExecutorService hữu ích khi cần số worker có thể kiểm soát, gom nhiều task độc lập, chờ kết quả bằng Future, quản lý shutdown/cancellation và chọn queue/thread factory/rejection policy ở mức ThreadPoolExecutor.
+`ExecutorService` is useful when you need controllable worker counts, grouping multiple independent tasks, awaiting results via `Future`, managing shutdown/cancellation, and choosing queues, thread factories, and rejection policies at the `ThreadPoolExecutor` level.
 
-**Đừng tạo một pool mới cho từng phần tử.** Tạo executor theo lifecycle của component/service, tái sử dụng đúng phạm vi và shutdown khi component kết thúc.
+**Never create a new pool per element.** Create executors aligned with component/service lifecycles, reuse them within their proper scope, and shut them down when the component stops.
 
-## 16. Chọn pool size và queue theo tài nguyên
+## 16. Choosing pool sizes and queues by resource
 
-Với CPU-bound, bắt đầu thử số worker gần số CPU có thể sử dụng. Với I/O-bound, có thể có nhiều task chờ hơn, nhưng cần tính giới hạn connection, file descriptor, remote quota và memory.
+For CPU-bound work, begin testing worker counts near usable CPUs. For I/O-bound work, more tasks can wait concurrently, but account for connection limits, file descriptors, remote quotas, and memory.
 
-Không có một công thức thread count đúng cho mọi ứng dụng. Đo CPU được cấp cho process/container, số worker active/idle, queue depth, thời gian nằm trong queue, throughput, p95/p99 latency, rejection và timeout.
+There is no single thread-count formula for all applications. Measure CPU allocated to the process/container, active/idle workers, queue depth, queue wait time, throughput, p95/p99 latency, rejections, and timeouts.
 
-**Executors.newFixedThreadPool(n)** giới hạn số worker nhưng sử dụng một shared queue không giới hạn dung lượng. Nếu producer gửi task nhanh hơn tốc độ xử lý, queue có thể tăng liên tục và giữ nhiều object/request trong heap.
+**`Executors.newFixedThreadPool(n)`** bounds worker count yet uses a shared unbounded queue. If producers submit faster than workers process, the queue can grow indefinitely and retain large object/request graphs in heap.
 
-Khi cần giới hạn backlog, dùng **ThreadPoolExecutor** với bounded queue và rejection policy rõ ràng. Ví dụ:
+When backlog limits are needed, use **`ThreadPoolExecutor`** with a bounded queue and explicit rejection policy. Example:
 
 ~~~java
 ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -334,13 +334,13 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-Khi pool và queue đều đầy, AbortPolicy ném RejectedExecutionException để caller biết hệ thống đang bão hòa. Caller có thể trả lỗi quá tải, retry có backoff hoặc áp dụng admission control theo hợp đồng ứng dụng.
+When both pool and queue are full, `AbortPolicy` throws `RejectedExecutionException` so callers know the system is saturated. Callers can return an overload error, retry with backoff, or enforce admission control per application contract.
 
-**CallerRunsPolicy** là một lựa chọn tạo backpressure vì thread submit sẽ tự chạy task khi pool bão hòa; nó cũng có thể làm chậm request thread gọi submit. Chỉ dùng khi hành vi đó phù hợp. Tránh DiscardPolicy nếu caller cần bảo đảm task được xử lý.
+**`CallerRunsPolicy`** is a backpressure option because the submitting thread runs the task when the pool is saturated; it can also slow down request threads calling `submit`. Use it only when that behavior fits. Avoid `DiscardPolicy` if callers require confirmation that tasks were processed.
 
-## 17. CompletableFuture: ghép các bước bất đồng bộ
+## 17. CompletableFuture: composing asynchronous steps
 
-CompletableFuture biểu diễn một kết quả có thể hoàn tất trong tương lai và cho phép nối các bước:
+`CompletableFuture` represents a result that can complete in the future and lets you chain steps:
 
 ~~~java
 CompletableFuture<String> result =
@@ -348,44 +348,44 @@ CompletableFuture<String> result =
                 .thenApply(this::formatUser);
 ~~~
 
-Đây là snippet có ioExecutor và các method đã được định nghĩa.
+This snippet assumes `ioExecutor` and the referenced methods are defined.
 
-Một số operation thường dùng:
+Common operations:
 
-| Method | Vai trò |
+| Method | Role |
 | --- | --- |
-| **supplyAsync** | Chạy Supplier và tạo kết quả |
-| **runAsync** | Chạy Runnable không trả kết quả |
-| **thenApply** | Biến đổi kết quả khi stage trước hoàn tất |
-| **thenCompose** | Nối một stage khác, tránh Future lồng nhau |
-| **thenCombine** | Kết hợp hai kết quả độc lập |
-| **allOf** | Chờ tất cả CompletableFuture hoàn tất |
-| **exceptionally / handle** | Xử lý kết quả hoặc lỗi |
+| **`supplyAsync`** | Runs a `Supplier` and produces a result |
+| **`runAsync`** | Runs a `Runnable` without a result |
+| **`thenApply`** | Transforms the result when the previous stage completes |
+| **`thenCompose`** | Chains another stage, avoiding nested futures |
+| **`thenCombine`** | Combines two independent results |
+| **`allOf`** | Waits for all `CompletableFuture`s to complete |
+| **`exceptionally` / `handle`** | Handles results or errors |
 
-**Không cần dùng CompletableFuture chỉ để làm một vòng lặp đơn giản.** Nó phù hợp hơn khi có nhiều bước async hoặc nhiều dependency có thể chạy độc lập.
+**Do not use `CompletableFuture` just to replace a simple loop.** It fits better when there are multiple async steps or independent dependencies that can run concurrently.
 
-Các continuation không có hậu tố Async như thenApply có thể chạy trên thread hoàn tất stage trước hoặc thread gọi completion. Các phương thức Async không truyền Executor thường sử dụng common pool. Khi workload cần pool riêng, truyền Executor rõ ràng cho supplyAsync/thenApplyAsync.
+Continuations without the `Async` suffix such as `thenApply` may run on the thread completing the prior stage or the thread calling completion. Async methods without an `Executor` typically use the common pool. When a workload needs its own pool, pass an explicit `Executor` to `supplyAsync`/`thenApplyAsync`.
 
-## 18. Lỗi, cancellation và timeout phải có policy
+## 18. Errors, cancellation, and timeouts need policies
 
-Bất đồng bộ làm luồng lỗi ít hiển nhiên hơn:
+Asynchrony makes error paths less obvious:
 
-- **Future.get()** có thể ném InterruptedException hoặc ExecutionException.
-- **CompletableFuture.join()** thường bọc lỗi trong CompletionException.
-- **cancel(true)** trên Future yêu cầu interrupt task đang chạy, nhưng task phải hợp tác bằng cách kiểm tra interrupt hoặc gọi API interruptible.
-- CompletableFuture.cancel không phải cơ chế dừng thread nền một cách bảo đảm; nó hoàn tất future theo trạng thái cancellation.
-- Một timeout ở caller không đồng nghĩa công việc phía database/HTTP đã dừng.
-- Khi nhiều stage phụ thuộc nhau, xác định lỗi nào khiến cả pipeline thất bại và lỗi nào được phép fallback.
+- **`Future.get()`** can throw `InterruptedException` or `ExecutionException`.
+- **`CompletableFuture.join()`** typically wraps errors in `CompletionException`.
+- **`cancel(true)`** on a `Future` requests interrupting a running task, though the task must cooperate by checking interrupts or calling interruptible APIs.
+- `CompletableFuture.cancel` is not a guaranteed mechanism to stop background threads; it completes the future in a cancelled state.
+- A caller-side timeout does not mean underlying database/HTTP work has stopped.
+- When multiple stages depend on each other, define which errors fail the entire pipeline and which allow fallbacks.
 
-Java 8 có các overload **Future.get(timeout, unit)** để giới hạn thời gian chờ. Các API như **CompletableFuture.orTimeout** được thêm sau Java 8; chỉ dùng khi runtime target hỗ trợ.
+Java 8 provides **`Future.get(timeout, unit)`** overloads to bound waiting time. APIs such as **`CompletableFuture.orTimeout`** were added after Java 8; use them only when the target runtime supports them.
 
-**Không retry vô hạn và không retry ngay lập tức** khi dependency đang quá tải. Retry cần giới hạn số lần, backoff, jitter, idempotency và ngân sách thời gian tổng.
+**Never retry infinitely or immediately** when a dependency is overloaded. Retries need attempt limits, backoff, jitter, idempotency, and an overall time budget.
 
-## 19. Blocking I/O trong worker và virtual threads trên Java 21+
+## 19. Blocking I/O in workers and virtual threads on Java 21+
 
-Với Java 8, blocking I/O thường được quản lý bằng một executor có worker và queue giới hạn, kết hợp timeout/connection pool/admission control.
+In Java 8, blocking I/O is typically managed using an executor with bounded workers and queues, paired with timeouts, connection pools, and admission control.
 
-Từ **Java 21**, virtual threads là lựa chọn hiện hành cho nhiều tác vụ blocking I/O. Ví dụ:
+Starting in **Java 21**, virtual threads are a modern option for many blocking I/O workloads. Example:
 
 ~~~java
 try (ExecutorService executor =
@@ -398,34 +398,34 @@ try (ExecutorService executor =
 }
 ~~~
 
-Đây là snippet Java 21+, cần các method callServiceA/callServiceB và kiểu Response có sẵn. Executor tạo virtual thread cho từng task; try-with-resources đóng executor và chờ các task đã submit hoàn tất.
+This is a Java 21+ snippet requiring `callServiceA`/`callServiceB` and `Response`. The executor spawns a virtual thread per task; try-with-resources closes the executor and awaits completion of submitted tasks.
 
-**Virtual threads không làm CPU tính toán nhanh hơn** và không nên được pool như platform threads. Chúng giúp xử lý nhiều task đang chờ blocking I/O với chi phí thread thấp hơn, nhưng không làm database tăng số connection hoặc bỏ giới hạn remote service.
+**Virtual threads do not make CPU computation faster** and should not be pooled like platform threads. They help run many tasks blocked on I/O at lower thread cost, yet they do not increase database connection counts or lift remote service limits.
 
-Ngay cả với virtual threads, vẫn phải giới hạn tài nguyên thực như connection pool, request quota, memory, số file đang mở và công việc CPU-intensive. Java 8 không có virtual threads; dùng ExecutorService tương thích runtime mục tiêu.
+Even with virtual threads, you must still bound real resources such as connection pools, request quotas, memory, open file handles, and CPU-intensive work. Java 8 lacks virtual threads; use an `ExecutorService` compatible with your target runtime.
 
-## 20. Chia task: đủ lớn, độc lập và cân bằng
+## 20. Splitting tasks: large enough, independent, and balanced
 
-Khi tự chia workload:
+When partitioning workloads manually:
 
-- Mỗi task cần đủ việc để chi phí submit/scheduling không chiếm phần lớn runtime.
-- Các phần nên có chi phí tương đối cân bằng.
-- Input được chia cần tránh bị sửa trong lúc worker đọc.
-- Kết quả cần có cách combine đúng và không phụ thuộc thứ tự hoàn tất.
-- Số task không cần bằng số phần tử; thường chỉ cần số chunk hợp lý.
-- Không tạo task con rồi block chờ task con trong cùng pool nhỏ nếu có nguy cơ worker starvation/deadlock.
+- Each task must contain enough work so submit/scheduling overhead does not dominate runtime.
+- Parts should have roughly balanced cost.
+- Split inputs must avoid mutation while workers read them.
+- Results need a valid combine strategy independent of completion order.
+- Task count does not have to equal element count; a sensible chunk count usually suffices.
+- Never spawn subtasks and block waiting on them inside the same small pool if worker starvation/deadlock can occur.
 
-Nếu một chunk lớn gấp nhiều lần chunk khác, một worker có thể trở thành tail task giữ cả pipeline chờ. Có thể thử partition theo số phần tử, kích thước dữ liệu hoặc ước lượng chi phí; sau đó đo độ lệch thời gian giữa các chunk.
+If one chunk takes many times longer than others, a single worker can become a straggler tail task holding up the whole pipeline. Try partitioning by element count, data size, or estimated cost, then measure timing skew across chunks.
 
-**Task granularity là một trade-off:** quá nhỏ thì overhead lớn; quá lớn thì mất cân bằng tải và khả năng điều phối/cancel.
+**Task granularity is a trade-off:** too small incurs high overhead; too large hurts load balance and responsiveness/cancellation.
 
-## 21. Ví dụ hoàn chỉnh: cùng một kết quả theo bốn cách
+## 21. Complete example: identical results four ways
 
-Chương trình sau chạy được trên Java 8 trở lên. Nó so sánh cách tính tổng tuần tự, parallel stream, ExecutorService với bốn chunk và CompletableFuture dùng cùng executor.
+The following program runs on Java 8 and later. It compares sequential summation, parallel stream, an `ExecutorService` with four chunks, and `CompletableFuture` using the same executor.
 
-Hàm work là deterministic và không sửa state dùng chung. Chương trình **không in thời gian chạy**, vì thời gian phụ thuộc máy, JVM, tải nền và môi trường. Mục tiêu của ví dụ là kiểm chứng tính đúng và cách quản lý lifecycle.
+The `work` function is deterministic and modifies no shared state. The program **does not print timings**, because runtime depends on hardware, JVM, background load, and environment. The goal of this example is verifying correctness and lifecycle management.
 
-Lưu file **SimpleBeforeParallelDemo.java**:
+Save **`SimpleBeforeParallelDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -538,23 +538,23 @@ public class SimpleBeforeParallelDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac --release 17 SimpleBeforeParallelDemo.java
 java SimpleBeforeParallelDemo
 ~~~
 
-Có thể kiểm tra cùng source ở target Java 8 bằng JDK mới:
+You can verify the same source targeting Java 8 on a newer JDK:
 
 ~~~bash
 javac -Xlint:-options --release 8 SimpleBeforeParallelDemo.java
 java -cp . SimpleBeforeParallelDemo
 ~~~
 
-Hoặc dùng javac/java trực tiếp trên JDK 8.
+Or use `javac`/`java` directly on JDK 8.
 
-**Stdout đã kiểm chứng ở cả target Java 17 và Java 8:**
+**Stdout verified on both Java 17 and Java 8 targets:**
 
 ~~~text
 items: 10000
@@ -567,15 +567,15 @@ async stages: 4
 executor terminated: true
 ~~~
 
-**Điều ví dụ chứng minh:** ba cách điều phối cho cùng kết quả với input và hàm tính thuần. Nó **không chứng minh parallel nhanh hơn**. Chỉ benchmark trong môi trường phù hợp mới cho biết chi phí/thời gian; một bài test correctness không phải benchmark.
+**What the example proves:** all orchestration modes yield the exact same result for pure inputs and functions. It **does not prove parallel is faster**. Only benchmarking in an appropriate environment reveals cost/timing; a correctness check is not a benchmark.
 
-## 22. Benchmark micro và JMH
+## 22. Microbenchmarks and JMH
 
-Đồng hồ bấm giờ trong một vòng lặp Java thường cho kết quả sai lệch vì JVM warmup/JIT compilation, dead-code elimination, inlining, escape analysis, allocation, GC và tiến trình nền.
+Timing a single Java loop with a stopwatch usually misleads due to JVM warmup/JIT compilation, dead-code elimination, inlining, escape analysis, allocation, GC, and background processes.
 
-**JMH (Java Microbenchmark Harness)** là công cụ của OpenJDK dành cho benchmark code chạy trên JVM. Dự án JMH khuyến nghị tạo project độc lập bằng Maven archetype, build executable benchmark JAR và chạy từ command line; thêm mỗi jmh-core vào ứng dụng hoặc chạy tùy tiện trong IDE chưa đủ để tạo benchmark đáng tin.
+**JMH (Java Microbenchmark Harness)** is OpenJDK's tool for benchmarking JVM code. The JMH project recommends creating a standalone project via the Maven archetype, building an executable benchmark JAR, and running from the command line; merely adding `jmh-core` to an application or running casually inside an IDE is not enough for reliable benchmarks.
 
-Tạo project theo hướng dẫn của JMH:
+Create the project per JMH instructions:
 
 ~~~bash
 mvn archetype:generate -DinteractiveMode=false -DarchetypeGroupId=org.openjdk.jmh -DarchetypeArtifactId=jmh-java-benchmark-archetype -DgroupId=org.sample -DartifactId=bench -Dversion=1.0
@@ -584,7 +584,7 @@ mvn clean verify
 java -jar target/benchmarks.jar
 ~~~
 
-Ví dụ benchmark cần các import từ **org.openjdk.jmh.annotations** và **java.util.concurrent.TimeUnit**:
+The example benchmark requires imports from **`org.openjdk.jmh.annotations`** and **`java.util.concurrent.TimeUnit`**:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -639,190 +639,190 @@ public class SumBenchmark {
 }
 ~~~
 
-Đây là **benchmark class** cần JMH project/annotation processor, không phải file Java độc lập để chạy bằng javac thường. Mỗi method trả về kết quả để harness có thể quan sát; dữ liệu được chuẩn bị ở setup ngoài vùng đo.
+This is a **benchmark class** requiring a JMH project/annotation processor, not a standalone Java file compiled with plain `javac`. Each method returns its result so the harness observes it; data is prepared in setup outside the timed region.
 
-**Đọc kết quả có trách nhiệm:**
+**Read results responsibly:**
 
-- Warmup để JVM đạt trạng thái ổn định trước đo.
-- Measurement có nhiều iteration để quan sát biến thiên.
-- Fork chạy trong JVM process riêng nhằm giảm ảnh hưởng trạng thái JVM giữa các benchmark.
-- Dùng nhiều kích thước input; một phương pháp có thể tốt ở dữ liệu lớn nhưng thua ở dữ liệu nhỏ.
-- Giữ nguyên workload, môi trường, JDK và cấu hình khi so sánh.
-- Không lấy một score đơn lẻ làm SLA production.
+- Warmup brings the JVM to a stable state before measuring.
+- Measurement runs multiple iterations to observe variation.
+- Forking runs in separate JVM processes to reduce JVM state carryover between benchmarks.
+- Test multiple input sizes; one method may excel on large data yet lose on small data.
+- Hold workload, environment, JDK, and settings constant when comparing.
+- Never treat a single score as a production SLA.
 
-JMH phù hợp đo method/algorithm. Đo throughput và latency của toàn service dưới tải đồng thời cần **load test** với request mix, dữ liệu và dependency thực tế.
+JMH fits isolated method/algorithm measurement. Measuring full-service throughput and latency under concurrent load requires **load testing** with realistic request mixes, data, and dependencies.
 
-## 23. Profiling với Java Flight Recorder và JDK Mission Control
+## 23. Profiling with Java Flight Recorder and JDK Mission Control
 
-Khi biết service chậm nhưng chưa rõ method/lock/GC nào gây ra, dùng profiling để quan sát runtime.
+When you know a service is slow without knowing which method, lock, or GC causes it, profile to inspect runtime behavior.
 
-**Java Flight Recorder (JFR)** thu thập các event về JVM và ứng dụng. **JDK Mission Control (JMC)** giúp phân tích recording, gồm code/hot methods, threads, locks, I/O, memory và garbage collection.
+**Java Flight Recorder (JFR)** collects JVM and application events. **JDK Mission Control (JMC)** analyzes recordings, including hot methods, threads, locks, I/O, memory, and garbage collection.
 
-Trên JDK hiện đại có JFR và công cụ jcmd/jfr, có thể bắt đầu recording trong một khoảng ngắn:
+On modern JDKs with JFR and `jcmd`/`jfr`, you can start a short recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=profile settings=profile duration=60s filename=profile.jfr
 jfr summary profile.jfr
 ~~~
 
-Mở file profile.jfr trong JMC để phân tích. Lệnh là mẫu cho process đang chạy và cần quyền attach phù hợp; thay **<pid>** bằng process ID thực. Tùy JDK/distribution và môi trường container, quyền attach hoặc vị trí tool có thể khác.
+Open `profile.jfr` in JMC for analysis. The command targets a running process and requires appropriate attach permissions; replace **`<pid>`** with the real process ID. Depending on JDK distribution and container setup, attach permissions or tool paths may vary.
 
-Khi xem recording, tập trung vào:
+When inspecting recordings, focus on:
 
-- **Hot methods:** method nào chiếm nhiều CPU samples?
-- **Thread states:** thread chạy, blocked, waiting hay chờ I/O?
-- **Locks:** có monitor contention hoặc lock hold time dài?
-- **Allocation/GC:** object nào được tạo nhiều, GC pause/heap growth ra sao?
-- **I/O:** thời gian chờ network/file/database có nổi bật?
-- **CPU load:** JVM có bận hay máy đang bị process khác chiếm CPU?
+- **Hot methods:** which methods accumulate the most CPU samples?
+- **Thread states:** are threads runnable, blocked, waiting, or waiting on I/O?
+- **Locks:** is there monitor contention or long lock hold times?
+- **Allocation/GC:** which objects allocate heavily, and what are GC pauses/heap growth like?
+- **I/O:** are network/file/database wait times prominent?
+- **CPU load:** is the JVM busy, or are other host processes starving CPU?
 
-JFR có overhead, dù các cấu hình phù hợp có thể dùng để chẩn đoán hệ thống đang chạy. Chọn template và thời lượng recording phù hợp; không bật profiling nặng vô thời hạn chỉ để thu thập dữ liệu.
+JFR carries overhead, though appropriate profiles are usable for diagnosing live systems. Choose templates and recording durations carefully; do not run heavy profiling indefinitely just to collect data.
 
-## 24. Đánh giá hiệu năng bằng tải gần production
+## 24. Evaluating performance under production-like load
 
-Microbenchmark trả lời câu hỏi hẹp về một đoạn code. Nó không mô phỏng đầy đủ nhiều client cùng gửi request, queue/timeout/retry, database connection pool, HTTP connection limits, serialization/logging, heap/GC khi chạy lâu hoặc burst traffic.
+Microbenchmarks answer narrow questions about code snippets. They do not fully model many concurrent clients, queues/timeouts/retries, database connection pools, HTTP connection limits, serialization/logging, long-running heap/GC behavior, or burst traffic.
 
-Một load test tốt cần xác định:
+A good load test specifies:
 
-1. Workload mix và tốc độ request đầu vào.
-2. Thời lượng warm-up, thời gian đo và thời gian nghỉ.
-3. Số client/concurrent request.
-4. Input/data size và trạng thái cache.
-5. Mục tiêu throughput, p95/p99, error rate và resource limits.
-6. Kịch bản tăng tải, giữ tải, giảm tải và burst.
-7. Ngưỡng bão hòa: queue bắt đầu tăng, rejection/timeout xuất hiện ở đâu?
+1. Workload mix and incoming request rate.
+2. Warm-up, measurement, and cool-down durations.
+3. Client/concurrent request counts.
+4. Input/data sizes and cache state.
+5. Throughput, p95/p99, error-rate targets, and resource limits.
+6. Ramp-up, steady load, ramp-down, and burst scenarios.
+7. Saturation point: where do queues grow and rejections/timeouts begin?
 
-**Không chỉ tăng client cho đến khi hệ thống sập.** Ghi nhận vùng hoạt động ổn định, giới hạn tài nguyên và cách ứng dụng phản ứng khi quá tải.
+**Do not just crank up clients until the system crashes.** Record the stable operating region, resource ceilings, and overload behavior.
 
-So sánh baseline tuần tự và bản song song bằng cùng workload; kiểm tra kết quả nghiệp vụ, không chỉ score. Nếu throughput tăng nhưng p99, error rate hoặc chi phí CPU/memory xấu đi, thay đổi đó có thể không đáp ứng mục tiêu.
+Compare the sequential baseline and parallel version under identical workloads; verify business outputs, not just scores. If throughput rises while p99 latency, error rate, or CPU/memory cost worsens, the change may miss the real goal.
 
-## 25. Các sai lầm phổ biến khi tăng xử lý song song
+## 25. Common mistakes when increasing parallelism
 
-1. **Song song hóa trước khi đo.** Có thể tối ưu nhầm phần không phải bottleneck.
-2. **Cho rằng nhiều thread luôn nhanh hơn.** Scheduling, context switch và contention cũng tốn tài nguyên.
-3. **Dùng parallelStream cho list nhỏ.** Overhead chia/ghép có thể lớn hơn phần tính toán.
-4. **Dùng parallel stream cho blocking I/O không kiểm soát.** Worker pool dùng chung có thể bị ảnh hưởng.
-5. **Sửa ArrayList/HashMap dùng chung từ lambda.** Có thể data race hoặc mất tính đúng.
-6. **Dùng synchronized collection làm giải pháp cho mọi shared state.** Lock chung có thể triệt tiêu parallelism.
-7. **Dùng side effect trong map/filter/peek.** Hành vi có thể khó dự đoán hoặc bị tối ưu bỏ.
-8. **Dùng reduction không associative.** Kết quả có thể khác khi combine theo nhóm khác.
-9. **Giả định forEach luôn giữ thứ tự.** Parallel stream không bảo đảm thứ tự side effect.
-10. **Dùng forEachOrdered ở mọi nơi.** Có thể thêm chi phí đồng bộ/thứ tự không cần thiết.
-11. **Tạo một task cho mỗi phần tử nhỏ.** Overhead task lớn và queue phình to.
-12. **Không quản lý executor lifecycle.** Thread tồn tại sau khi component đã kết thúc.
-13. **Dùng fixed thread pool rồi quên queue không giới hạn.** Backlog có thể tiêu thụ heap.
-14. **Dùng cached thread pool cho tải không giới hạn.** Thread count có thể tăng mạnh.
-15. **Không định nghĩa rejection/backpressure.** Hệ thống nhận nhiều việc hơn khả năng xử lý.
-16. **Dùng common pool cho mọi workload.** Các tác vụ không liên quan có thể tranh chấp.
-17. **Gọi join/get bên trong cùng pool theo dependency lồng nhau.** Có thể gây starvation hoặc deadlock.
-18. **Nuốt exception của Future/CompletableFuture.** Lỗi tác vụ biến thành kết quả thiếu hoặc sai.
-19. **Coi timeout ở caller là task đã dừng.** I/O hoặc tác vụ bên dưới có thể vẫn tiếp tục.
-20. **Retry ngay và vô hạn.** Khi dependency quá tải, retry làm tải tăng thêm.
-21. **Dùng virtual threads để tăng tốc CPU-bound.** Virtual threads chủ yếu giúp concurrency cho blocking tasks.
-22. **Benchmark bằng một lần System.nanoTime.** Warmup/JIT/GC và dead-code elimination làm sai kết luận.
-23. **So sánh hai phiên bản với input hoặc môi trường khác nhau.**
-24. **Tối ưu throughput nhưng bỏ qua p99 và error rate.**
-25. **Đổi nhiều yếu tố cùng lúc.** Khó xác định thay đổi nào tạo lợi ích hoặc regression.
-26. **Không giữ baseline và test correctness.** Có thể nhanh hơn nhưng trả kết quả sai.
-27. **Chỉ đo ở máy developer.** CPU quota, container, JDK và tải production có thể khác đáng kể.
+1. **Parallelizing before measuring.** Risks optimizing something that is not the bottleneck.
+2. **Assuming more threads are always faster.** Scheduling, context switches, and contention also cost resources.
+3. **Using `parallelStream` on small lists.** Splitting/combining overhead can exceed the computation.
+4. **Using parallel streams for uncontrolled blocking I/O.** Shared worker pools can degrade.
+5. **Mutating shared `ArrayList`/`HashMap` from lambdas.** Causes data races or incorrect results.
+6. **Using synchronized collections as a cure-all for shared state.** Shared locks can wipe out parallelism.
+7. **Using side effects in `map`/`filter`/`peek`.** Behavior may be unpredictable or optimized away.
+8. **Using non-associative reductions.** Results can vary under different combine groupings.
+9. **Assuming `forEach` preserves order.** Parallel streams do not guarantee side-effect order.
+10. **Using `forEachOrdered` everywhere.** Can add unnecessary synchronization/ordering cost.
+11. **Spawning one task per tiny element.** High task overhead and bloated queues.
+12. **Not managing executor lifecycles.** Threads outlive the component.
+13. **Using fixed thread pools while forgetting unbounded queues.** Backlogs can consume heap.
+14. **Using cached thread pools for unbounded load.** Thread counts can explode.
+15. **Failing to define rejection/backpressure.** System accepts more work than it can process.
+16. **Using the common pool for all workloads.** Unrelated tasks contend with each other.
+17. **Calling `join`/`get` in nested dependencies on the same pool.** Can cause starvation or deadlock.
+18. **Swallowing `Future`/`CompletableFuture` exceptions.** Task failures turn into missing or wrong results.
+19. **Assuming caller timeout stops the underlying task.** Underlying I/O or work may keep running.
+20. **Retrying immediately and infinitely.** Overloads struggling dependencies even further.
+21. **Using virtual threads to speed up CPU-bound work.** Virtual threads primarily improve concurrency for blocking tasks.
+22. **Benchmarking with a single `System.nanoTime`.** Warmup/JIT/GC and dead-code elimination skew conclusions.
+23. **Comparing two versions under different inputs or environments.**
+24. **Optimizing throughput while ignoring p99 and error rate.**
+25. **Changing multiple factors simultaneously.** Hard to tell which change helped or regressed.
+26. **Not keeping a baseline and correctness tests.** Code may get faster by returning wrong answers.
+27. **Measuring only on a developer machine.** CPU quotas, containers, JDKs, and production loads can differ drastically.
 
-## 26. Quy trình ra quyết định có thể lặp lại
+## 26. Repeatable decision workflow
 
-Áp dụng theo trình tự:
+Follow this sequence:
 
-1. **Viết bản tuần tự dễ hiểu.** Định nghĩa input, output, invariant và lỗi.
-2. **Chạy test correctness.** Bao gồm input rỗng, biên, lỗi và dữ liệu đại diện.
-3. **Đo baseline.** Ghi latency, throughput, p95/p99, CPU, memory, GC và I/O.
-4. **Profile bottleneck.** Dùng JFR/JMC hoặc profiler phù hợp để tìm hot method, lock, allocation và I/O wait.
-5. **Thử tối ưu tuần tự trước.** Giảm độ phức tạp thuật toán, query, allocation, serialization hoặc số lần gọi dependency.
-6. **Phân loại workload.** CPU-bound, I/O-bound hay mixed.
-7. **Chọn primitive phù hợp.** Sequential Stream/loop, parallel stream, ExecutorService, CompletableFuture hoặc virtual threads theo runtime và workload.
-8. **Giới hạn tài nguyên.** Worker, queue, connection, timeout, retry, admission và rejection.
-9. **Test correctness song song.** Xác minh thứ tự, race, cancellation, exception và state.
-10. **Benchmark/load test lại.** Dùng JMH cho code path, load test cho service.
-11. **So sánh toàn diện.** Kiểm tra throughput, tail latency, error rate, CPU/memory và vận hành.
-12. **Giữ thay đổi nếu lợi ích đo được đáng với độ phức tạp.** Ghi lại cấu hình, điều kiện test và giới hạn áp dụng.
+1. **Write a clear sequential version.** Define inputs, outputs, invariants, and error handling.
+2. **Run correctness tests.** Cover empty, boundary, error, and representative data.
+3. **Measure the baseline.** Record latency, throughput, p95/p99, CPU, memory, GC, and I/O.
+4. **Profile the bottleneck.** Use JFR/JMC or an appropriate profiler to find hot methods, locks, allocations, and I/O waits.
+5. **Optimize sequentially first.** Reduce algorithmic complexity, queries, allocations, serialization, or dependency calls.
+6. **Classify the workload.** CPU-bound, I/O-bound, or mixed.
+7. **Pick the right primitive.** Sequential Stream/loop, parallel stream, `ExecutorService`, `CompletableFuture`, or virtual threads based on runtime and workload.
+8. **Bound resources.** Workers, queues, connections, timeouts, retries, admission, and rejection.
+9. **Test parallel correctness.** Verify ordering, races, cancellation, exceptions, and state.
+10. **Re-benchmark/load test.** Use JMH for code paths, load tests for services.
+11. **Compare holistically.** Inspect throughput, tail latency, error rate, CPU/memory, and operations.
+12. **Keep the change only if measured gains justify the complexity.** Document configuration, test conditions, and applicability limits.
 
-## 27. Checklist trước khi đưa code song song vào production
+## 27. Pre-production checklist for parallel code
 
-**Tính đúng:** mỗi task độc lập hay có dependency? Dữ liệu nguồn có bị sửa khi xử lý? Reduction có đúng? Kết quả có giữ thứ tự cần thiết?
+**Correctness:** are tasks independent or dependent? Is source data modified during processing? Is the reduction valid? Are results ordered as required?
 
-**An toàn thread:** có shared mutable state, lock hoặc side effect không? Có object nào không thread-safe bị dùng chung?
+**Thread safety:** is there shared mutable state, locking, or side effects? Are any non-thread-safe objects shared?
 
-**Tài nguyên:** worker count, queue capacity, DB/HTTP connections, memory và downstream quota đã được giới hạn?
+**Resources:** are worker counts, queue capacity, DB/HTTP connections, memory, and downstream quotas bounded?
 
-**Điều phối:** executor có owner/lifecycle rõ? Có rejection policy, cancellation, timeout và shutdown?
+**Orchestration:** does the executor have a clear owner/lifecycle? Are rejection policy, cancellation, timeouts, and shutdown defined?
 
-**Lỗi:** exception từ task có được truyền tới caller? Retry có giới hạn và idempotent? Timeout có dừng hoặc cô lập tài nguyên bên dưới?
+**Errors:** are task exceptions propagated to callers? Are retries bounded and idempotent? Do timeouts stop or isolate underlying resources?
 
-**Quan sát:** có queue depth, active workers, completed/rejected tasks, latency và error metrics? Có thể profile JFR khi cần?
+**Observability:** are queue depth, active workers, completed/rejected tasks, latency, and error metrics available? Can JFR profile it when needed?
 
-**Hiệu năng:** có baseline, benchmark/load test lặp lại? Đã đo p95/p99 và error rate, không chỉ average?
+**Performance:** do you have a baseline and repeatable benchmarks/load tests? Were p95/p99 and error rates measured, not just averages?
 
-**Bảo trì:** người khác có thể hiểu vì sao phần này cần chạy song song, cách chia task và cách combine không?
+**Maintainability:** can others understand why this runs in parallel, how tasks split, and how results combine?
 
-Nếu không giải thích được lợi ích và giới hạn của việc song song hóa bằng dữ liệu, hãy giữ bản đơn giản và tiếp tục điều tra bottleneck.
+If you cannot justify the benefits and limits of parallelizing with data, keep the simple version and continue investigating the bottleneck.
 
-## 28. Bài tập và đáp án
+## 28. Exercises and answers
 
-**1.** Concurrency và parallelism khác nhau thế nào?  
-**Đáp án:** Concurrency là nhiều việc cùng tiến triển; parallelism là thực thi thực sự đồng thời trên nhiều đơn vị xử lý.
+**1.** How do concurrency and parallelism differ?  
+**Answer:** Concurrency is multiple tasks making progress concurrently; parallelism is truly simultaneous execution on multiple processing units.
 
-**2.** Một vòng lặp nhỏ có cần parallelStream không?  
-**Đáp án:** Không mặc định; chi phí chia/ghép và điều phối có thể lớn hơn lợi ích.
+**2.** Does a small loop need `parallelStream`?  
+**Answer:** Not by default; splitting/combining and coordination overhead can exceed the benefit.
 
-**3.** Stream mặc định chạy tuần tự hay song song?  
-**Đáp án:** Tuần tự, trừ khi gọi parallel/parallelStream.
+**3.** Do Streams run sequentially or in parallel by default?  
+**Answer:** Sequentially, unless `parallel` or `parallelStream` is called.
 
-**4.** Lambda của parallel stream nên có đặc tính gì?  
-**Đáp án:** Thường cần stateless và non-interfering; tránh mutable shared state và side effect không được kiểm soát.
+**4.** What properties should parallel stream lambdas have?  
+**Answer:** Generally stateless and non-interfering; avoid shared mutable state and uncontrolled side effects.
 
-**5.** Vì sao không cộng vào một ArrayList từ parallel forEach?  
-**Đáp án:** ArrayList không hỗ trợ nhiều thread cùng ghi; dùng collect/reduction phù hợp.
+**5.** Why not add to an `ArrayList` from parallel `forEach`?  
+**Answer:** `ArrayList` does not support concurrent writes from multiple threads; use `collect`/appropriate reduction.
 
-**6.** Khi nào parallel reduction có thể giữ kết quả ổn định?  
-**Đáp án:** Khi accumulator/combiner thỏa contract, phép combine có tính kết hợp trong miền dữ liệu và không có side effect sai.
+**6.** When can parallel reduction maintain stable results?  
+**Answer:** When accumulator/combiner obey the contract, combine is associative over the data domain, and there are no invalid side effects.
 
-**7.** parallelStream có tham số Executor chuẩn không?  
-**Đáp án:** Không; nếu cần kiểm soát executor, dùng mô hình submit task rõ ràng.
+**7.** Does `parallelStream` have a standard `Executor` parameter?  
+**Answer:** No; when executor control is needed, use an explicit task-submission model.
 
-**8.** newFixedThreadPool(4) có queue giới hạn không?  
-**Đáp án:** Không, factory này dùng shared unbounded queue; cần ThreadPoolExecutor với bounded queue khi phải giới hạn backlog.
+**8.** Does `newFixedThreadPool(4)` have a bounded queue?  
+**Answer:** No, that factory uses a shared unbounded queue; use `ThreadPoolExecutor` with a bounded queue when backlogs must be capped.
 
-**9.** CompletableFuture.supplyAsync không truyền executor thường dùng gì?  
-**Đáp án:** ForkJoinPool.commonPool.
+**9.** What does `CompletableFuture.supplyAsync` without an executor usually use?  
+**Answer:** `ForkJoinPool.commonPool`.
 
-**10.** thenApply và thenApplyAsync khác nhau thế nào?  
-**Đáp án:** thenApply có thể chạy trên thread hoàn tất stage trước; thenApplyAsync điều phối async, mặc định common pool nếu không truyền Executor.
+**10.** How do `thenApply` and `thenApplyAsync` differ?  
+**Answer:** `thenApply` may run on the thread completing the prior stage; `thenApplyAsync` dispatches asynchronously, defaulting to the common pool if no `Executor` is passed.
 
-**11.** Future.get thất bại thì đọc lỗi gốc ở đâu?  
-**Đáp án:** ExecutionException.getCause().
+**11.** When `Future.get` fails, where is the underlying error?  
+**Answer:** `ExecutionException.getCause()`.
 
-**12.** Virtual threads có phải giải pháp tăng tốc CPU-bound không?  
-**Đáp án:** Không; chúng phù hợp nhiều tác vụ blocking I/O.
+**12.** Are virtual threads a solution to speed up CPU-bound work?  
+**Answer:** No; they fit high-concurrency blocking I/O workloads.
 
-**13.** Vì sao JMH có warmup và fork?  
-**Đáp án:** Giảm sai lệch do JIT/warmup và trạng thái JVM giữa các phép đo.
+**13.** Why does JMH have warmup and forks?  
+**Answer:** To reduce skew from JIT/warmup and JVM state across measurements.
 
-**14.** JMH thay thế load test không?  
-**Đáp án:** Không; JMH đo code/benchmark cô lập, load test đo service dưới tải đồng thời.
+**14.** Does JMH replace load testing?  
+**Answer:** No; JMH measures isolated code/benchmarks, whereas load tests measure services under concurrent traffic.
 
-**15.** Khi nào nên giữ bản tuần tự?  
-**Đáp án:** Khi hiệu năng đáp ứng yêu cầu, dữ liệu nhỏ, logic phụ thuộc thứ tự hoặc lợi ích song song chưa được chứng minh.
+**15.** When should you keep the sequential version?  
+**Answer:** When performance already meets requirements, data is small, logic is order-dependent, or parallel benefits have not been proven.
 
-## 29. Tài liệu Java hiện hành
+## 29. Current Java documentation
 
-- **Java Stream package (Java SE 26):** sequential/parallel mode, stateless behavior, non-interference, side effects, ordering và reduction: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
-- **ExecutorService (Java SE 26):** submit, Future, shutdown, lifecycle và quản lý task: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
-- **Executors (Java SE 26):** fixed/single/work-stealing/virtual-thread executors và hành vi các factory: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html
-- **ThreadPoolExecutor (Java SE 26):** core/max pool, work queue, bounded queue và rejection policy: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
-- **CompletableFuture (Java SE 26):** completion stages, executor mặc định, supplyAsync/runAsync và error handling: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html
-- **ForkJoinPool (Java SE 26):** work stealing, common pool và parallelism: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
-- **Virtual Threads (Java SE 26):** mô hình blocking I/O, giới hạn CPU-bound và cách sử dụng virtual-thread executor: https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html
-- **OpenJDK JMH project:** hướng dẫn tạo benchmark Maven độc lập, annotation processor, build và chạy benchmark: https://github.com/openjdk/jmh
-- **Java SE 26 troubleshooting guide:** chẩn đoán hiệu năng bằng Flight Recorder, CPU, GC, synchronization, I/O và code execution: https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html
-- **JDK Mission Control User Guide:** phân tích flight recording, method profiling, threads, locks, memory và I/O: https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html
+- **Java Stream package (Java SE 26):** sequential/parallel mode, stateless behavior, non-interference, side effects, ordering, and reduction: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
+- **ExecutorService (Java SE 26):** `submit`, `Future`, `shutdown`, lifecycle, and task management: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- **Executors (Java SE 26):** fixed/single/work-stealing/virtual-thread executors and factory behaviors: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html
+- **ThreadPoolExecutor (Java SE 26):** core/max pool, work queues, bounded queues, and rejection policies: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
+- **CompletableFuture (Java SE 26):** completion stages, default executor, `supplyAsync`/`runAsync`, and error handling: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html
+- **ForkJoinPool (Java SE 26):** work stealing, common pool, and parallelism: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
+- **Virtual Threads (Java SE 26):** blocking I/O model, CPU-bound limits, and using virtual-thread executors: https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html
+- **OpenJDK JMH project:** guide to creating standalone Maven benchmarks, annotation processor, building, and running benchmarks: https://github.com/openjdk/jmh
+- **Java SE 26 troubleshooting guide:** diagnosing performance with Flight Recorder, CPU, GC, synchronization, I/O, and code execution: https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html
+- **JDK Mission Control User Guide:** analyzing flight recordings, method profiling, threads, locks, memory, and I/O: https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html
 
-**Phiên bản:** Vòng lặp, Stream, ExecutorService, ForkJoinPool và CompletableFuture trong chương trình mẫu tương thích Java 8. Virtual threads là lựa chọn bổ sung từ Java 21+, không được dùng trong ví dụ Java 8. JMH là dependency benchmark riêng, không phải API tích hợp sẵn trong JDK. JFR/JMC được giới thiệu như công cụ chẩn đoán trên JDK hiện đại; cần kiểm tra command, quyền attach và cấu hình của runtime đang triển khai.
+**Versions:** Loops, Streams, `ExecutorService`, `ForkJoinPool`, and `CompletableFuture` in the sample programs are Java 8-compatible. Virtual threads are an optional choice starting in Java 21+, not used in Java 8 examples. JMH is a separate benchmark dependency, not a built-in JDK API. JFR/JMC are introduced as diagnostic tools on modern JDKs; verify commands, attach permissions, and configuration for your deployment runtime.
 
-**Kết luận:** bắt đầu bằng cách làm tuần tự dễ hiểu, đo đúng bottleneck và giữ baseline. Khi có bằng chứng rằng phần việc độc lập đủ lớn, chọn primitive phù hợp, giới hạn tài nguyên và kiểm chứng cả tính đúng lẫn hiệu năng. Song song hóa là một quyết định kiến trúc có chi phí, không phải bước mặc định sau khi viết xong vòng lặp.
+**Conclusion:** start with a clear sequential implementation, measure the true bottleneck, and retain a baseline. When evidence shows independent work is large enough, choose the right primitive, bound resources, and verify both correctness and performance. Parallelization is an architectural decision with costs, not the default step after writing a loop.

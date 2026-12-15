@@ -1,20 +1,20 @@
-# Kiểm thử trường hợp khớp kiểu, khác kiểu và null
+# Testing matching type, different type, and null cases
 
-## 1. Mục tiêu kiểm thử type pattern
+## 1. Goals of testing type patterns
 
-Pattern matching for instanceof được chuẩn hóa trong Java 16. Khi kiểm thử mã dùng type pattern, cần xác nhận cả hai phần: phép kiểm tra kiểu trả về kết quả đúng và pattern variable chỉ được dùng trên những đường đi mà pattern đã khớp.
+Pattern matching for instanceof was standardized in Java 16. When testing code that uses type patterns, both aspects must be verified: the type check returns the right result and the pattern variable is used only on paths where the pattern matched.
 
-Một bộ kiểm thử nên bao gồm ít nhất ba nhóm đầu vào:
+A test suite should include at least three input groups:
 
-- **Khớp kiểu:** đối tượng thuộc kiểu pattern hoặc một subtype phù hợp; nhánh đúng phải chạy và biến pattern đọc được dữ liệu mong đợi.
-- **Khác kiểu:** biểu thức nguồn có kiểu tĩnh đủ tổng quát để phép kiểm tra hợp lệ, nhưng đối tượng thực tế không thuộc kiểu pattern; nhánh đúng không được chạy.
-- **null:** phép kiểm tra trả về false, không ném NullPointerException, và chương trình đi theo nhánh mặc định hoặc nhánh xử lý null đã thiết kế.
+- **Matching type:** the object belongs to the pattern type or a suitable subtype; the true branch must execute and the pattern variable must read the expected data.
+- **Different type:** the source expression has a static type general enough for the check to be valid, yet the actual object does not belong to the pattern type; the true branch must not execute.
+- **null:** the check returns false, does not throw NullPointerException, and the program follows the default branch or the designed null-handling branch.
 
-Ví dụ, biến có kiểu tĩnh Object có thể chứa một chuỗi, một số, một đối tượng StringBuilder hoặc null. Đây là ranh giới phù hợp để kiểm tra các kết quả khác nhau của type pattern.
+For example, a variable with static type Object can hold a string, a number, a StringBuilder object, or null. This is an appropriate boundary for testing the different outcomes of a type pattern.
 
-## 2. Phân biệt không khớp lúc chạy với lỗi biên dịch
+## 2. Distinguishing runtime non-matching from compile-time errors
 
-Một trường hợp khác kiểu vẫn có thể là ca kiểm thử runtime hợp lệ:
+A different-type case can still be a valid runtime test case:
 
 ~~~java
 Object value = Integer.valueOf(16);
@@ -22,47 +22,47 @@ Object value = Integer.valueOf(16);
 if (value instanceof String text) {
     System.out.println(text.length());
 } else {
-    System.out.println("Không phải chuỗi");
+    System.out.println("Not a string");
 }
 ~~~
 
-Đoạn mã biên dịch được vì kiểu tĩnh của value là Object. Khi chạy, đối tượng là Integer, nên pattern không khớp và nhánh else được thực thi.
+This snippet compiles because the static type of value is Object. At runtime, the object is an Integer, so the pattern does not match and the else branch executes.
 
-Trường hợp nguồn đã có kiểu tĩnh không thể chuyển kiểu tham chiếu sang kiểu pattern là lỗi biên dịch, không phải ca kiểm thử runtime:
+Cases where the source already has a static type that cannot undergo reference casting conversion to the pattern type are compile-time errors, not runtime test cases:
 
 ~~~java
 Integer value = 16;
 
-// Không biên dịch: Integer không thể khớp String.
+// Does not compile: Integer cannot match String.
 // if (value instanceof String text) {
 //     ...
 // }
 ~~~
 
-Tương tự, pattern luôn đúng theo kiểu tĩnh nguồn cũng bị từ chối:
+Similarly, patterns that are always true given the static source type are also rejected:
 
 ~~~java
 String value = "Java";
 
-// Không biên dịch: String đã là subtype của CharSequence.
+// Does not compile: String is already a subtype of CharSequence.
 // if (value instanceof CharSequence chars) {
 //     ...
 // }
 ~~~
 
-Hãy phân biệt hai loại kiểm tra:
+Distinguish the two types of verification:
 
-| Loại tình huống | Cách xác minh |
+| Situation type | How to verify |
 | --- | --- |
-| Pattern hợp lệ nhưng đối tượng runtime khác kiểu | Chạy test với nguồn có kiểu tĩnh tổng quát như Object |
-| Nguồn là null | Chạy test và xác nhận pattern trả về false |
-| Không có casting conversion hoặc pattern luôn đúng | Kiểm tra biên dịch bằng một fixture riêng dự kiến thất bại |
+| Valid pattern but runtime object has a different type | Run a test with a source having a general static type such as Object |
+| Source is null | Run a test and verify the pattern returns false |
+| No casting conversion or always-true pattern | Check compilation using a separate fixture expected to fail |
 
-Không đưa đoạn mã cố ý lỗi biên dịch vào cùng file với bộ test chạy được. Nếu muốn kiểm tra quy tắc compiler, đặt ví dụ đó trong file riêng và xác nhận lệnh biên dịch thất bại; không phụ thuộc vào nội dung thông báo lỗi cụ thể vì thông báo có thể khác giữa các phiên bản JDK.
+Do not put intentionally failing compilation snippets in the same file as the runnable test suite. If you want to test compiler rules, place that example in a separate file and verify the compile command fails; do not depend on exact error message text because messages can vary across JDK versions.
 
-## 3. Viết hàm nhỏ để kiểm tra kết quả khớp, khác kiểu và null
+## 3. Writing a small function to verify matching, different-type, and null results
 
-Ví dụ dưới đây phân loại một giá trị. Các nhánh được sắp theo thứ tự cụ thể: String, Number, rồi CharSequence. Một chuỗi khớp cả String và CharSequence, vì vậy phải được nhận ở nhánh String trước.
+The example below classifies a value. The branches are ordered specifically: String, Number, then CharSequence. A string matches both String and CharSequence, so it must be caught in the String branch first.
 
 ~~~java
 class ValueClassifier {
@@ -82,21 +82,21 @@ class ValueClassifier {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Đầu vào | Pattern được chọn | Kết quả |
+| Input | Selected pattern | Result |
 | --- | --- | --- |
 | "Java" | String text | text:Java |
 | Integer.valueOf(16) | Number number | number:16 |
 | new StringBuilder("Code") | CharSequence sequence | sequence:4 |
-| Boolean.TRUE | Không pattern nào khớp | other:Boolean |
-| null | Không pattern nào khớp | null |
+| Boolean.TRUE | No pattern matches | other:Boolean |
+| null | No pattern matches | null |
 
-Ca StringBuilder giúp xác nhận nhánh interface hoạt động. Ca chuỗi giúp phát hiện lỗi đảo thứ tự: nếu CharSequence đứng trước String, kết quả sẽ thay đổi thành sequence:4 đối với chuỗi.
+The StringBuilder case confirms the interface branch works. The string case catches ordering bugs: if CharSequence appeared before String, the result for the string would change to sequence:4.
 
-## 4. Bộ kiểm thử Java 16 không cần thư viện ngoài
+## 4. A Java 16 test suite with no external libraries
 
-Có thể tạo một chương trình kiểm thử nhỏ chạy trực tiếp bằng JDK. Cách này phù hợp cho ví dụ học tập hoặc kiểm tra nhanh một hàm trước khi đưa vào dự án có JUnit.
+You can create a small test program that runs directly with the JDK. This approach works well for learning examples or quickly testing a function before putting it into a project with JUnit.
 
 ~~~java
 import java.util.List;
@@ -251,11 +251,11 @@ public class InstanceofPatternTests {
 
     public static void main(String[] args) {
         Object[][] classifierCases = {
-                {"String khớp", "Java", "text:Java"},
-                {"Integer khớp Number", Integer.valueOf(16), "number:16"},
-                {"StringBuilder khớp interface", new StringBuilder("Code"), "sequence:4"},
-                {"Boolean khác kiểu", Boolean.TRUE, "other:Boolean"},
-                {"null không khớp", null, "null"}
+                {"String matches", "Java", "text:Java"},
+                {"Integer matches Number", Integer.valueOf(16), "number:16"},
+                {"StringBuilder matches interface", new StringBuilder("Code"), "sequence:4"},
+                {"Boolean is different type", Boolean.TRUE, "other:Boolean"},
+                {"null does not match", null, "null"}
         };
 
         for (Object[] testCase : classifierCases) {
@@ -263,19 +263,19 @@ public class InstanceofPatternTests {
                     classify(testCase[1]));
         }
 
-        checkEquals("Invoice được ưu tiên trước Document",
+        checkEquals("Invoice prioritized before Document",
                 "invoice:INV-16", describeDocument(new Invoice()));
-        checkEquals("Document khớp kiểu cha",
+        checkEquals("Document matches supertype",
                 "document:document", describeDocument(new Document()));
         checkEquals("Document null",
                 "null", describeDocument(null));
 
         Report report = new Report();
-        checkEquals("else-if chỉ chọn nhánh đầu",
+        checkEquals("else-if selects only first branch",
                 "printed", dispatch(report));
-        checkEquals("Không khớp interface",
+        checkEquals("Does not match interface",
                 "unsupported", dispatch("plain text"));
-        checkEquals("null không khớp interface",
+        checkEquals("null does not match interface",
                 "unsupported", dispatch(null));
 
         checkEquals("String array",
@@ -320,71 +320,71 @@ public class InstanceofPatternTests {
 }
 ~~~
 
-Lớp test dùng checkEquals và expectIllegalArgument để luôn phát hiện lỗi khi chạy, không phụ thuộc tùy chọn bật/tắt Java assert. Các ca kiểm thử bao gồm:
+The test class uses checkEquals and expectIllegalArgument to always catch failures at runtime without depending on Java assert being enabled or disabled. The test cases cover:
 
-- Khớp chính xác với String và khớp qua lớp cha Number.
-- Khớp qua interface CharSequence.
-- Đối tượng sai kiểu và nguồn null.
-- Subtype Invoice phải được kiểm tra trước kiểu cha Document.
-- Một đối tượng triển khai hai interface nhưng chuỗi else-if chỉ chạy nhánh đầu.
-- Mảng tham chiếu, mảng nguyên thủy và mảng Object.
-- List<?> với phần tử chuỗi, số, danh sách rỗng và giá trị không phải danh sách.
-- Guard clause và điều kiện && khi đầu vào hợp lệ, sai kiểu, chuỗi trắng hoặc null.
-- Số lần đánh giá biểu thức nguồn khi lời gọi phương thức xuất hiện trong nhiều nhánh.
+- Exact match with String and match through superclass Number.
+- Match through interface CharSequence.
+- Wrong-type objects and null sources.
+- Subtype Invoice must be checked before supertype Document.
+- An object implementing two interfaces where the else-if chain runs only the first branch.
+- Reference arrays, primitive arrays, and Object arrays.
+- List<?> with string elements, numbers, an empty list, and a non-list value.
+- Guard clauses and && conditions with valid, wrong-type, blank-string, or null inputs.
+- Evaluation count of the source expression when a method call appears in multiple branches.
 
-## 5. Biên dịch và chạy bộ kiểm thử
+## 5. Compiling and running the test suite
 
-Lưu ví dụ thành file InstanceofPatternTests.java, sau đó dùng JDK 16 hoặc mới hơn:
+Save the example as InstanceofPatternTests.java, then use JDK 16 or newer:
 
 ~~~bash
 javac --release 16 InstanceofPatternTests.java
 java InstanceofPatternTests
 ~~~
 
-Kết quả khi tất cả ca kiểm thử đạt:
+Output when all test cases pass:
 
 ~~~text
 17
 All instanceof pattern checks passed.
 ~~~
 
-Lệnh javac với --release 16 yêu cầu trình biên dịch kiểm tra cú pháp và API theo nền tảng Java 16. Có thể chạy bytecode được tạo bằng JDK 16 hoặc JDK mới hơn.
+The javac command with --release 16 instructs the compiler to check syntax and APIs against the Java 16 platform. The generated bytecode can be run with JDK 16 or a newer JDK.
 
-Trong dự án thực tế, nên chuyển các ca kiểm thử này sang framework đang dùng, chẳng hạn JUnit 5, để tích hợp với build và báo cáo test. Giữ nguyên các nhóm dữ liệu đầu vào và kết quả mong đợi; chỉ thay phần harness tự viết bằng assertion và test case của framework.
+In a real project, migrate these test cases to the framework in use, such as JUnit 5, to integrate with builds and test reports. Keep the input groups and expected results intact; replace only the hand-written harness with the framework's assertions and test cases.
 
-## 6. Thiết kế test table cho nhiều đầu vào
+## 6. Designing a test table for multiple inputs
 
-Khi một hàm nhận Object, bảng ca kiểm thử giúp không bỏ sót những nhóm giá trị khác nhau:
+When a function accepts Object, a test-case table helps ensure no different value groups are missed:
 
-| Nhóm | Ví dụ | Điều cần xác nhận |
+| Group | Example | What to verify |
 | --- | --- | --- |
-| Khớp trực tiếp | String | Pattern variable có kiểu đúng và accessor/phương thức chạy được |
-| Khớp subtype | Integer với pattern Number | Nhánh lớp cha nhận được lớp con |
-| Khớp interface | StringBuilder với CharSequence | Pattern interface hoạt động với lớp triển khai |
-| Nhiều kiểu cùng khớp | Invoice cũng là Document | Nhánh cụ thể được kiểm tra trước |
-| Khác kiểu | Boolean với các pattern chuỗi/số | Không đi vào nhánh sai |
-| Null | null | Pattern trả về false, không phát sinh NPE từ phép kiểm tra |
-| Generic | List<?> | Danh sách được nhận diện; từng phần tử được kiểm tra riêng |
-| Mảng | String[], int[], Object[] | Phân biệt mảng tham chiếu và mảng nguyên thủy |
+| Direct match | String | Pattern variable has the right type and accessors/methods work |
+| Subtype match | Integer with Number pattern | Superclass branch receives the subclass |
+| Interface match | StringBuilder with CharSequence | Interface pattern works with implementing class |
+| Multiple matching types | Invoice which is also Document | Specific branch is checked first |
+| Different type | Boolean with string/number patterns | Does not enter the wrong branch |
+| Null | null | Pattern returns false, no NPE arises from the check |
+| Generic | List<?> | List is recognized; each element is checked individually |
+| Array | String[], int[], Object[] | Distinguish reference arrays and primitive arrays |
 
-Với mỗi hàm phân loại, xác định kết quả mong đợi trước khi viết test. Nếu một đối tượng có thể khớp nhiều pattern, test phải xác nhận chính xác nhánh được chọn, không chỉ xác nhận kết quả khác null.
+For each classification function, define expected results before writing tests. If an object can match multiple patterns, the test must verify the exact branch chosen, not merely that the result is non-null.
 
-## 7. Kiểm thử tác dụng phụ và thứ tự đánh giá
+## 7. Testing side effects and evaluation order
 
-Nếu các nhánh gọi phương thức có tác dụng phụ, kiểm tra cả số lần gọi và thứ tự gọi. Ví dụ, khi biểu thức nguồn là một lời gọi phương thức, một chuỗi else-if có thể gọi lại phương thức ở nhánh sau nếu nhánh trước không khớp.
+If branches call methods with side effects, verify both call counts and call order. For instance, when the source expression is a method call, an else-if chain can call the method again in a later branch if the earlier branch did not match.
 
-Trong bộ test ở trên, CountingSource trả về một Integer ở lần gọi đầu và một Integer khác ở lần gọi thứ hai. Nhánh String không khớp ở lần đầu, vì vậy nhánh Number gọi next() lần nữa và in ra giá trị 17. Test xác nhận bộ đếm bằng hai.
+In the test suite above, CountingSource returns one Integer on the first call and a different Integer on the second call. The String branch does not match on the first call, so the Number branch calls next() again and prints 17. The test verifies that the call counter equals two.
 
-Nếu thiết kế được thay đổi để lưu kết quả vào một biến Object và kiểm tra cùng một đối tượng, hãy cập nhật kỳ vọng có chủ đích thành một lần gọi. Đừng để số lần đánh giá thay đổi âm thầm trong lúc chỉ định thay cast bằng type pattern.
+If the design is changed to store the result in an Object variable and test the same object, deliberately update the expectation to one call. Do not let evaluation counts change silently while merely replacing casts with type patterns.
 
-## 8. Những lỗi thường gặp khi viết test
+## 8. Common mistakes when writing tests
 
-- **Chỉ kiểm tra ca khớp:** bỏ sót đối tượng sai kiểu và null, khiến nhánh mặc định hoặc guard clause chưa được xác minh.
-- **Chỉ kiểm tra kết quả boolean:** không xác nhận nhánh nào được chọn khi đối tượng khớp nhiều kiểu.
-- **Dùng kiểu nguồn quá cụ thể:** viết test với biến String rồi thử pattern String hoặc CharSequence sẽ gặp lỗi biên dịch unconditional; hãy dùng Object nếu mục tiêu là kiểm tra pattern ở runtime.
-- **Nhầm lỗi compile-time với runtime:** một pattern không có casting conversion không thể được kiểm tra bằng cách chờ nó trả về false.
-- **Bỏ qua null bên trong collection:** List<?> có thể chứa phần tử null nếu implementation cho phép; kiểm tra phần tử bằng instanceof sẽ trả về false với phần tử đó.
-- **Dựa vào Java assert mà không bật assertion:** chương trình có thể chạy mà không thực hiện các phép kiểm tra. Bộ harness trên dùng AssertionError tường minh để tránh vấn đề này.
-- **Không kiểm tra thứ tự:** test một Invoice phải chứng minh nhánh Invoice được chọn trước Document, không chỉ chứng minh hàm trả về một chuỗi nào đó.
+- **Testing only matching cases:** omitting wrong-type objects and null leaves the default branch or guard clauses unverified.
+- **Checking only a boolean result:** fails to confirm which branch was selected when an object matches multiple types.
+- **Using an overly specific source type:** writing a test with a String variable and then trying a String or CharSequence pattern hits an unconditional compile error; use Object if the goal is to test patterns at runtime.
+- **Confusing compile-time errors with runtime behavior:** a pattern without a casting conversion cannot be tested by expecting it to return false.
+- **Ignoring null inside collections:** List<?> can contain null elements if the implementation allows it; checking elements with instanceof will return false for those elements.
+- **Relying on Java assert without enabling assertions:** the program can run without executing the checks. The harness above uses an explicit AssertionError to avoid this issue.
+- **Not testing ordering:** testing an Invoice must prove the Invoice branch is chosen before Document, not merely that the function returns some string.
 
-**Ghi nhớ:** Bộ test tốt cho instanceof type pattern cần có ca khớp, sai kiểu và null; thêm ca subtype, interface chồng lấp, generic, mảng và flow scope khi hàm sử dụng các cấu trúc đó. Kiểm tra runtime với đầu vào có kiểu tĩnh tổng quát, còn các quy tắc không thể biên dịch phải được xác minh riêng ở bước compiler.
+**Remember:** A good test suite for instanceof type patterns needs matching, wrong-type, and null cases; add subtype, overlapping-interface, generic, array, and flow-scope cases when the function uses those constructs. Test runtime behavior with inputs of a general static type, while uncompilable rules must be verified separately at the compiler step.

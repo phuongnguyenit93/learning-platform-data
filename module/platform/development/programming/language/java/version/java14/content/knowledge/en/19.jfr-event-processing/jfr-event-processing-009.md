@@ -1,26 +1,26 @@
-# Tổng hợp số liệu theo khoảng thời gian và loại sự kiện trong JFR
+# Aggregating Metrics by Time Window and Event Type in JFR
 
-> **Ngữ cảnh:** **Java 14 → Xử lý sự kiện JFR**. Bài tập trung vào việc biến các `jdk.jfr.consumer.RecordedEvent` thành bảng thống kê **theo cửa sổ thời gian (time window)** và **tên loại sự kiện (event type)**. Những API JFR trong bài vẫn được dùng trong Java hiện hành; ví dụ chạy với **Java 17+**, không sử dụng tính năng preview hay quy trình legacy. Cần phân biệt **thời điểm event xảy ra**, **thời điểm event được nhận** và **thời điểm hoàn tất một cửa sổ thống kê**.
+> **Context:** **Java 14 → JFR Event Processing**. This lesson focuses on transforming `jdk.jfr.consumer.RecordedEvent` instances into summary tables **by time window** and **event type name**. The JFR APIs used here remain current in Java; examples run on **Java 17+**, without preview features or legacy workflows. You must distinguish **when an event occurred**, **when an event was received**, and **when a statistics window is finalized**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc `RecordedEvent.getEventType().getName()`, `getStartTime()`, `getEndTime()` và `getDuration()`, rồi xác định trường phù hợp để phân nhóm.
-2. Tạo khóa tổng hợp **(windowStart, eventType)**, đếm số lượng, tính tổng, trung bình, giá trị lớn nhất hoặc các số đo bổ sung theo từng loại event.
-3. Giải thích cửa sổ cố định **tumbling window** với khoảng nửa mở `[start, end)` và phân biệt với **sliding window**.
-4. Chọn **event time** thay vì nhầm với **processing time** khi thống kê lịch sử.
-5. Tạo bucket theo UTC bằng `Instant.truncatedTo(ChronoUnit.MINUTES)` cho cửa sổ 1 phút và bằng `Math.floorDiv` cho cửa sổ có kích thước tùy chọn.
-6. Xử lý sự kiện tới trễ hoặc **out of order** giữa các batch JFR; hiểu vì sao `onFlush` **không tự động đóng** một cửa sổ tính theo đồng hồ.
-7. Dùng `RecordingFile` để tổng hợp offline từ `.jfr`, hoặc `EventStream` / `RecordingStream` để cập nhật số liệu khi JVM đang chạy.
-8. Tránh những sai lầm về `threshold`, retention, event duration, số liệu p95/p99, thiếu event, concurrency và phát hành kết quả trùng lặp.
-9. Chạy các chương trình Java 17+ và phân biệt ví dụ có stdout xác định với ví dụ có timestamp phụ thuộc môi trường.
+1. Read `RecordedEvent.getEventType().getName()`, `getStartTime()`, `getEndTime()`, and `getDuration()`, and choose the appropriate field for grouping.
+2. Build a composite key **(windowStart, eventType)** to count occurrences, compute sums, averages, maximums, or additional measurements per event type.
+3. Explain fixed **tumbling windows** using half-open intervals `[start, end)` and distinguish them from **sliding windows**.
+4. Choose **event time** instead of confusing it with **processing time** in historical aggregations.
+5. Compute UTC buckets using `Instant.truncatedTo(ChronoUnit.MINUTES)` for 1-minute windows and `Math.floorDiv` for arbitrary window widths.
+6. Handle late or **out-of-order** events across JFR batches; understand why `onFlush` **does not automatically close** a wall-clock window.
+7. Use `RecordingFile` for offline aggregation from `.jfr` files, or `EventStream` / `RecordingStream` for live metric updates while the JVM runs.
+8. Avoid common pitfalls around `threshold`, retention, event duration, p95/p99 metrics, missing events, concurrency, and duplicate result publishing.
+9. Run Java 17+ programs and distinguish deterministic-stdout examples from environment-dependent timestamp examples.
 
-**Ý chính:** Mỗi event được chuyển thành **một đóng góp có timestamp + loại sự kiện + metric**. Bộ tổng hợp gán đóng góp ấy vào **cửa sổ thời gian** và **nhóm loại sự kiện**, sau đó cập nhật số liệu. JFR đưa dữ liệu tới consumer theo batch, nhưng **batch của JFR không phải cửa sổ một phút của bạn**.
+**Main idea:** Each event is turned into **a contribution with a timestamp + event type + metric**. The aggregator maps that contribution to a **time window** and an **event type group**, then updates the statistics. JFR delivers data to consumers in batches, yet **a JFR batch is not your one-minute window**.
 
-## 2. Nguồn dữ liệu: từ `Event` tới `RecordedEvent`
+## 2. Data Source: From `Event` to `RecordedEvent`
 
-Một event được phát sinh trong JVM, nếu đã enable và thỏa điều kiện recording, sẽ được JFR ghi lại. Code ứng dụng có thể khai báo:
+When an event is emitted in the JVM, if enabled and meeting recording conditions, JFR records it. Application code can declare:
 
 ```java
 import jdk.jfr.Event;
@@ -32,52 +32,52 @@ class RequestFinished extends Event {
 }
 ```
 
-Producer có thể tạo, đo thời gian và commit:
+The producer can instantiate, time, and commit:
 
 ```java
 RequestFinished e = new RequestFinished();
 e.statusCode = 200;
 e.begin();
 
-// Công việc thực tế của ứng dụng diễn ra tại đây.
+// Actual application work happens here.
 
 e.end();
 e.commit();
 ```
 
-Hai khối trên là **mã minh họa**, không phải một file có `main`. Phía consumer nhận đối tượng **`RecordedEvent`**, không phải cùng instance `RequestFinished`:
+Both blocks above are **illustrative snippets**, not a file with `main`. On the consumer side, code receives **`RecordedEvent`**, not the original `RequestFinished` instance:
 
 ```java
-// Trong callback onEvent hoặc vòng đọc RecordingFile:
+// Inside an onEvent callback or a RecordingFile read loop:
 String type = recorded.getEventType().getName();
 java.time.Instant end = recorded.getEndTime();
 java.time.Duration duration = recorded.getDuration();
 ```
 
-Các giá trị trong `RecordedEvent`:
+Values on `RecordedEvent`:
 
-| API | Trả về | Nên dùng khi |
+| API | Returns | Use when |
 | --- | --- | --- |
-| `getEventType().getName()` | Tên loại JFR event, ví dụ `jdk.GarbageCollection` hoặc `demo.RequestFinished` | Nhóm theo **loại sự kiện**. |
-| `getStartTime()` | `Instant` | Cần biết sự kiện bắt đầu lúc nào. |
-| `getEndTime()` | `Instant` | Muốn gán event vào cửa sổ theo **thời điểm kết thúc**. |
-| `getDuration()` | `Duration` | Đo thời lượng event, trung bình thời lượng, max duration. |
-| `getInt("statusCode")` hoặc getter tương ứng | Trường cụ thể của event type | Phân nhóm thêm theo status, số byte, định danh kỹ thuật... nếu schema có. |
-| `getEventType().getName()` so với prefix | String | Lọc đúng namespace event, tránh trộn events hệ thống khác. |
+| `getEventType().getName()` | JFR event type name, e.g., `jdk.GarbageCollection` or `demo.RequestFinished` | Grouping by **event type**. |
+| `getStartTime()` | `Instant` | Needing to know when the event started. |
+| `getEndTime()` | `Instant` | Assigning the event to a window by **end time**. |
+| `getDuration()` | `Duration` | Measuring event duration, average duration, max duration. |
+| `getInt("statusCode")` or matching getter | Specific field of the event type | Sub-grouping by status, byte count, technical identifier, etc., if present in schema. |
+| `getEventType().getName()` vs. prefix | String | Filtering the right event namespace, avoiding mixing in unrelated system events. |
 
-**Chú ý:** Không phải mọi event đo một khoảng thời gian có ý nghĩa. Với **instant events**, `getStartTime()` và `getEndTime()` bằng nhau, thời lượng bằng zero theo hợp đồng của `RecordedEvent`. Vì thế, việc tính trung bình `getDuration()` chỉ có ích cho những loại event thực sự biểu diễn duration. Đừng gom `jdk.CPULoad` và `jdk.FileRead` vào cùng một phép tính «thời lượng trung bình» mà chưa hiểu schema.
+**Note:** Not every event measures a meaningful time span. For **instant events**, `getStartTime()` equals `getEndTime()`, and duration is zero under `RecordedEvent`'s contract. Consequently, averaging `getDuration()` is useful only for event types that genuinely represent durations. Do not lump `jdk.CPULoad` and `jdk.FileRead` into the same "average duration" calculation without understanding their schemas.
 
-### 2.1. Chọn trường thời gian và điều kiện lọc
+### 2.1. Choosing the time field and filter criteria
 
-Với bài toán «số request hoàn tất trong mỗi phút», chọn **`getEndTime()`** là phù hợp. Với bài toán «số request bắt đầu trong mỗi phút», chọn **`getStartTime()`**. Với bài toán «thời gian GC tạm dừng chồng lên mỗi phút», cần xử lý **đoạn thời gian [start, end)** và phân bổ phần giao của nó với từng cửa sổ, thay vì đơn giản đếm một lần theo `endTime`.
+For "number of requests completed per minute," choosing **`getEndTime()`** is appropriate. For "number of requests started per minute," choose **`getStartTime()`**. For "GC pause time overlapping each minute," process the **interval `[start, end)`** and apportion its overlap across each window rather than counting it once by `endTime`.
 
-Nếu một event kéo dài từ 10:00:58 tới 10:01:03, cách nhóm theo **end time** chỉ đặt event vào cửa sổ 10:01. Điều này đúng cho **đếm số sự kiện kết thúc**, nhưng không đủ để khẳng định toàn bộ 5 giây xử lý diễn ra trong phút 10:01.
+If an event spans from 10:00:58 to 10:01:03, grouping by **end time** places the entire event into the 10:01 window. That is valid for **counting completed events**, yet insufficient to claim all 5 seconds of execution occurred during minute 10:01.
 
-## 3. Định nghĩa chính xác «cửa sổ thời gian»
+## 3. Defining "Time Window" Precisely
 
-### 3.1. Tumbling window: những khoảng cố định không chồng lấp
+### 3.1. Tumbling windows: fixed non-overlapping intervals
 
-Ví dụ chia mỗi phút theo UTC:
+Example dividing each minute in UTC:
 
 ```text
 [10:00:00, 10:01:00)
@@ -85,18 +85,18 @@ Ví dụ chia mỗi phút theo UTC:
 [10:02:00, 10:03:00)
 ```
 
-Ký hiệu `[start, end)` nghĩa là **bao gồm thời điểm start, không bao gồm thời điểm end**. Vì thế:
+The notation `[start, end)` means **inclusive of start, exclusive of end**. Therefore:
 
-| Timestamp event | Thuộc cửa sổ 1 phút |
+| Event timestamp | Belongs to 1-minute window |
 | --- | --- |
 | `10:00:00.000Z` | 10:00 |
 | `10:00:59.999Z` | 10:00 |
 | `10:01:00.000Z` | **10:01** |
 | `10:01:59.999Z` | 10:01 |
 
-Một timestamp chỉ thuộc **một** tumbling window với cùng time zone, time origin và độ rộng.
+A timestamp belongs to **exactly one** tumbling window for a given time zone, origin, and width.
 
-Dùng `Instant` trong Java:
+Using `Instant` in Java:
 
 ```java
 import java.time.Instant;
@@ -107,13 +107,13 @@ Instant start = eventEnd.truncatedTo(ChronoUnit.MINUTES);
 // start = 2026-11-07T10:00:00Z
 ```
 
-Đây là đoạn lệnh minh họa trong một phương thức, không phải chương trình độc lập.
+This is an illustrative snippet inside a method, not a standalone program.
 
-**Vì sao dùng UTC?** `Instant` là thời điểm tuyệt đối. Bucket một phút tính theo `Instant` không bị ảnh hưởng bởi timezone của máy, múi giờ người xem hoặc thay đổi giờ mùa hè. Khi hiển thị báo cáo theo thời gian địa phương, hãy chuyển **nhãn của cửa sổ** sau khi đã xác định rõ quy tắc nhóm dữ liệu; nếu nghiệp vụ đòi các ranh giới theo lịch địa phương, phải định nghĩa riêng theo `ZoneId`, không giả định bucket UTC luôn phù hợp.
+**Why use UTC?** `Instant` is an absolute point on the timeline. One-minute buckets computed from `Instant` are unaffected by machine timezone, viewer timezone, or daylight saving time transitions. When displaying reports in local time, convert the **window label** after grouping rules are settled; if business logic requires calendar boundaries in local time, define them explicitly with `ZoneId` rather than assuming UTC buckets always fit.
 
-### 3.2. Khóa nhóm là cặp (windowStart, eventType)
+### 3.2. Grouping key is the pair `(windowStart, eventType)`
 
-Giả sử có các event:
+Suppose the events are:
 
 ```text
 10:00:02Z  demo.DB        12 ms
@@ -124,7 +124,7 @@ Giả sử có các event:
 10:01:40Z  demo.HTTP      80 ms
 ```
 
-Ta cần **bốn nhóm**:
+We need **four groups**:
 
 | Window (UTC) | Event type | Count | Total duration | Average | Max |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -133,13 +133,13 @@ Ta cần **bốn nhóm**:
 | 10:01 | `demo.DB` | 1 | 8 ms | 8 ms | 8 ms |
 | 10:01 | `demo.HTTP` | 2 | 140 ms | 70 ms | 80 ms |
 
-Không gộp `demo.DB` với `demo.HTTP` chỉ vì chúng có cùng phút; mỗi loại có ý nghĩa riêng. Tương tự, không gộp mọi event `demo.HTTP` vào một tổng toàn cục khi bạn cần xu hướng theo thời gian.
+Do not merge `demo.DB` with `demo.HTTP` merely because they fall in the same minute; each type carries distinct semantics. Likewise, do not collapse all `demo.HTTP` events into a single global total when you need trends over time.
 
-Đối với một khoảng `W` giây, **rate** có thể tính bằng `count / W`, ví dụ 120 event trong 60 giây → 2 events/s trung bình cửa sổ. Đây là **rate trung bình**, không chứng minh event xuất hiện đều trong mọi giây của phút đó.
+For a window of width `W` seconds, **rate** can be computed as `count / W`, e.g., 120 events in 60 seconds → 2 events/s window average. This is an **average rate**, not proof that events occurred uniformly in every second of that minute.
 
-### 3.3. Sliding window: các khoảng chồng lấp
+### 3.3. Sliding windows: overlapping intervals
 
-Một **sliding window** có chiều dài 60 giây và bước nhảy 10 giây:
+A **sliding window** with length 60 seconds and slide step 10 seconds:
 
 ```text
 [10:00:00, 10:01:00)
@@ -148,13 +148,13 @@ Một **sliding window** có chiều dài 60 giây và bước nhảy 10 giây:
 ...
 ```
 
-Một event có thể đóng góp vào **nhiều** sliding windows. Đây là một lựa chọn hợp lý khi dashboard cần đường xu hướng mượt hoặc cảnh báo «60 giây gần nhất», nhưng **không** dùng thuật toán bucket một lần của tumbling window rồi gọi là sliding window.
+A single event can contribute to **multiple** sliding windows. This is a good choice when dashboards need smooth trend lines or "last 60 seconds" alerts, yet **do not** run a single-bucket tumbling algorithm and call it a sliding window.
 
-**Chọn tumbling windows** khi cần các hàng báo cáo không chồng lấp, dễ cộng tổng theo ngày. **Chọn sliding windows** khi cần đánh giá cửa sổ trượt với bước cập nhật dày hơn. Nếu thêm sliding windows, phải nêu rõ kích thước cửa sổ, bước nhảy và cách xử lý event trễ.
+**Choose tumbling windows** when you need non-overlapping report rows that sum cleanly over a day. **Choose sliding windows** when you need rolling window evaluation with finer update steps. If adding sliding windows, state window width, slide step, and late-event handling explicitly.
 
-## 4. Thuật toán tổng hợp căn bản
+## 4. Fundamental Aggregation Algorithm
 
-Với mỗi `RecordedEvent` hợp lệ, thao tác khái niệm:
+For each valid `RecordedEvent`, the conceptual steps are:
 
 ```text
 1. type      = event.getEventType().getName()
@@ -167,37 +167,37 @@ Với mỗi `RecordedEvent` hợp lệ, thao tác khái niệm:
 8. stats.maxDuration = max(stats.maxDuration, event.getDuration())
 ```
 
-**Bộ nhớ tỉ lệ với số nhóm đang giữ**, không nhất thiết tỉ lệ với số event: `O(number_of_active_windows × number_of_types)`. Nhưng nếu không xóa các cửa sổ đã chốt, map vẫn tăng vô hạn theo thời gian. Streaming cần chính sách **eviction/retention** cho các nhóm cũ.
+**Memory scales with the number of active groups**, not necessarily the number of events: `O(number_of_active_windows × number_of_types)`. Still, if finalized windows are never removed, the map grows unboundedly over time. Streaming requires an **eviction/retention** policy for old groups.
 
-### 4.1. Nên lưu gì trong `Stats`?
+### 4.1. What should be stored in `Stats`?
 
-Một `Stats` tối thiểu:
+A minimal `Stats`:
 
-- `count`: số event đã được consumer nhận và tính vào nhóm.
-- `totalDuration`: tổng thời lượng (nếu metric có ý nghĩa).
-- `maxDuration`: duration lớn nhất.
-- `minDuration` hoặc tổng giá trị trường số nếu có nhu cầu.
-- Bộ đếm lỗi/thành công cho một event type có trường trạng thái rõ ràng.
-- Histogram hoặc cấu trúc quantile nếu cần p95/p99; **không thể suy p95 chỉ từ count + sum + max**.
+- `count`: number of events received and counted into the group by the consumer.
+- `totalDuration`: sum of durations (when the metric is meaningful).
+- `maxDuration`: largest duration.
+- `minDuration` or sums of numeric fields if needed.
+- Error/success counters for an event type with a clear status field.
+- A histogram or quantile estimator if p95/p99 is needed; **p95 cannot be derived from count + sum + max alone**.
 
-**Cẩn thận khi tính trung bình:** `avg = sum / count`. Khi `count == 0`, không chia; với tổng thời lượng tính bằng `Duration`, hãy chọn đơn vị/độ chính xác rõ ràng. `Duration.toMillis()` **làm tròn xuống đến mili-giây** (với thời lượng không âm), có thể làm mất thông tin của event microsecond. Với đo thời gian rất ngắn, dùng `toNanos()` hoặc đơn vị nhỏ hơn phù hợp, đồng thời xử lý khả năng tràn số khi tổng quá lớn.
+**Watch out when computing averages:** `avg = sum / count`. Do not divide when `count == 0`; when summing durations, choose explicit units and precision. `Duration.toMillis()` **truncates down to milliseconds** (for non-negative durations), which can lose microsecond-level data. For very short measurements, sum in `toNanos()` or an appropriate smaller unit, while guarding against overflow for very large sums.
 
-### 4.2. Những dimension nào được phép nhóm thêm?
+### 4.2. Which additional dimensions are safe to group by?
 
-Ngoài event type, có thể nhóm theo:
+Beyond event type, you can group by:
 
-- `statusCode` của một custom request event;
-- Tên thao tác **được chuẩn hóa**, ví dụ `"GET /orders/:id"` thay vì URL chứa ID thật;
-- Tên stage như `"deserialize"`/`"db-query"`;
-- Thông tin về thread nếu cần phân tích có kiểm soát.
+- `statusCode` on a custom request event;
+- **Normalized** operation names, such as `"GET /orders/:id"` instead of URLs containing actual IDs;
+- Stage names such as `"deserialize"`/`"db-query"`;
+- Thread information if controlled analysis is needed.
 
-**Không đưa ID duy nhất của từng request vào key** nếu mục tiêu là aggregate: cardinality sẽ bùng nổ, mỗi nhóm gần như chỉ có một event. Cũng không để lọt token, email hoặc nội dung người dùng vào metric labels. Chọn dimension hữu hạn và không chứa dữ liệu nhạy cảm.
+**Do not put unique per-request IDs into the key** when the goal is aggregation: cardinality explodes, leaving almost every group with a single event. Also never leak tokens, emails, or user content into metric labels. Pick bounded dimensions free of sensitive data.
 
-## 5. Ví dụ Java 17+ có output xác định: tổng hợp dữ liệu mẫu
+## 5. Java 17+ Example with Deterministic Output: Aggregating Sample Data
 
-Chương trình đầu tiên dùng dữ liệu mẫu **có timestamp cố định**, nhờ đó có thể kiểm tra thuật toán và stdout **mà không phụ thuộc thời gian JVM thật**. Dù chưa đọc file `.jfr`, cùng mô hình `Sample` bên dưới sẽ được dùng khi chuyển `RecordedEvent` sang dữ liệu tổng hợp.
+The first program uses sample data with **fixed timestamps**, allowing us to verify the algorithm and stdout **without depending on actual JVM clock times**. Although it does not read a `.jfr` file yet, the same `Sample` model below applies when mapping `RecordedEvent` to aggregated records.
 
-Lưu file **`WindowAggregationDemo.java`**:
+Save file **`WindowAggregationDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -280,14 +280,14 @@ public class WindowAggregationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 WindowAggregationDemo.java
 java WindowAggregationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 2026-11-07T10:00:00Z demo.DB count=1 totalMs=12 maxMs=12
@@ -298,27 +298,27 @@ groups=4
 events=6
 ```
 
-**Giải thích code:**
+**Code explanation:**
 
-1. `Sample` đại diện ba trường cần thống kê: thời gian kết thúc, loại event, thời lượng.
-2. `Key` là Java record nên `equals/hashCode` được compiler sinh theo các component, phù hợp làm khóa `HashMap` vì `Instant` và `String` bất biến.
-3. `truncatedTo(ChronoUnit.MINUTES)` đặt sự kiện vào phút UTC tương ứng. Timestamp `10:00:59.999` vẫn thuộc 10:00; `10:01:00.000` thuộc 10:01.
-4. `computeIfAbsent` tạo một `Stats` riêng cho mỗi cặp (phút, loại), rồi cập nhật các trường thống kê.
-5. `Map` không bảo đảm thứ tự duyệt, vì vậy ta sắp xếp `rows` theo `windowStart` và `eventType` trước khi in.
-6. Mã dùng `Duration.toMillis()` vì dữ liệu demo đều có số mili-giây nguyên; trong hệ thống thực, cân nhắc giữ nanosecond hoặc phân phối histogram phù hợp.
-7. `groups=4` khác `events=6` vì hai HTTP events trong cùng phút được gộp thành một hàng.
+1. `Sample` represents the three fields to summarize: end time, event type, and duration.
+2. `Key` is a Java record, so `equals/hashCode` are compiler-generated from its components, making it suitable as a `HashMap` key since `Instant` and `String` are immutable.
+3. `truncatedTo(ChronoUnit.MINUTES)` places the event into its UTC minute. `10:00:59.999` still belongs to 10:00; `10:01:00.000` belongs to 10:01.
+4. `computeIfAbsent` creates a dedicated `Stats` per `(minute, type)` pair, then updates summary fields.
+5. `Map` does not guarantee iteration order, so `rows` is sorted by `windowStart` and `eventType` before printing.
+6. The code uses `Duration.toMillis()` because demo inputs are whole milliseconds; in real systems, consider preserving nanoseconds or using an appropriate histogram distribution.
+7. `groups=4` differs from `events=6` because the two HTTP events in the same minute are merged into one row.
 
-**QA quan trọng:** Ví dụ **không lấy đồng hồ hiện tại**, không dùng random và không gọi JFR streaming bất đồng bộ, nên stdout nêu trên là kết quả cố định khi biên dịch đúng và chạy trên Java 17+.
+**Important QA note:** This example **does not read the current clock**, uses no randomness, and makes no asynchronous JFR streaming calls, so the stdout above is deterministic when compiled properly and run on Java 17+.
 
-## 6. Đọc JFR thật và tổng hợp theo cửa sổ
+## 6. Reading Real JFR and Aggregating by Window
 
-Giờ áp dụng ý tưởng cho các `RecordedEvent` lấy từ file `.jfr`. Những API cần sử dụng:
+Now apply the idea to `RecordedEvent` instances read from a `.jfr` file. Required APIs:
 
 ```java
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 
-// Đoạn lệnh minh họa trong phương thức throws Exception:
+// Illustrative snippet inside a method that throws Exception:
 try (RecordingFile file = new RecordingFile(path)) {
     while (file.hasMoreEvents()) {
         RecordedEvent event = file.readEvent();
@@ -326,18 +326,18 @@ try (RecordingFile file = new RecordingFile(path)) {
         java.time.Instant time = event.getEndTime();
         java.time.Duration duration = event.getDuration();
 
-        // Dùng time/type/duration để cập nhật các nhóm.
+        // Use time/type/duration to update groups.
     }
 }
 ```
 
-**Ưu điểm:** Duyệt file lần lượt, không cần tải mọi event vào một `List` khổng lồ. `RecordingFile.readAllEvents(path)` vẫn hữu ích cho file nhỏ và test, nhưng Javadoc không khuyến nghị dùng cho file rất lớn.
+**Advantage:** Iterates through the file sequentially without loading all events into a huge `List`. `RecordingFile.readAllEvents(path)` remains useful for small files and tests, yet the Javadoc advises against using it on very large files.
 
-### 6.1. Chương trình hoàn chỉnh tự ghi file và tổng hợp
+### 6.1. Complete program recording a file and aggregating
 
-Chương trình sau tự tạo hai loại custom JFR events, ghi một recording ngắn, dump ra file, đọc từng event rồi tổng hợp bằng khóa **(phút, type)**. Vì thời gian phát sinh event thật phụ thuộc lúc chạy, **số nhóm theo phút không cố định** (các event có thể nằm hai bên ranh giới phút). Tuy nhiên **tổng số event từng loại** được tạo trong recording mẫu là xác định khi môi trường JFR hoạt động đúng.
+The following program creates two custom JFR event types, records a brief recording, dumps it to a file, reads each event, and aggregates by the key **(minute, type)**. Because actual event emission times depend on runtime, **the number of minute-based groups is not fixed** (events may straddle a minute boundary). However, the **total event count per type** created in the sample recording is deterministic when JFR works properly.
 
-Lưu file **`JfrWindowFileDemo.java`**:
+Save file **`JfrWindowFileDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -439,14 +439,14 @@ public class JfrWindowFileDemo {
 }
 ```
 
-Biên dịch và chạy khi JDK 17+ có module `jdk.jfr` và quyền tạo file:
+Compile and run when JDK 17+ has the `jdk.jfr` module and file-creation permissions:
 
 ```bash
 javac --release 17 JfrWindowFileDemo.java
 java JfrWindowFileDemo
 ```
 
-**Stdout kỳ vọng khi JFR ghi được đủ các custom events:**
+**Expected stdout when JFR records all custom events:**
 
 ```text
 request-count=3
@@ -455,26 +455,26 @@ grouped-total=5
 at-least-two-groups=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Hai lớp `Request`/`Job` có `@Name` độc lập, giúp consumer lọc đúng tên loại event.
-2. `Recording.enable(...).withoutThreshold()` bật cả hai loại và không loại event nhanh theo duration threshold.
-3. `Recording.start()` mở khoảng ghi; năm lời gọi `commit()` được thực hiện trong khoảng đó.
-4. `stop()` kết thúc ghi; `dump(path)` xuất file; `RecordingFile` đọc file offline.
-5. Filter chỉ giữ hai tên `demo.AggregateRequest` và `demo.AggregateJob`, bỏ các loại JFR event khác.
-6. `groups.merge(...)` tăng bộ đếm theo **phút kết thúc và loại event**.
-7. `grouped-total=5` kiểm tra rằng tổng count của mọi nhóm đúng bằng số events đã lọc.
-8. `at-least-two-groups` phải true nếu có cả hai loại event, dù tất cả năm events ở cùng một phút hay trải qua nhiều phút.
+1. Both `Request` and `Job` classes have independent `@Name` annotations, letting the consumer filter by exact event type name.
+2. `Recording.enable(...).withoutThreshold()` enables both types without filtering out fast events via duration thresholds.
+3. `Recording.start()` opens the recording interval; five `commit()` calls execute within that interval.
+4. `stop()` ends recording; `dump(path)` exports the file; `RecordingFile` reads the file offline.
+5. The filter retains only `demo.AggregateRequest` and `demo.AggregateJob`, ignoring other JFR event types.
+6. `groups.merge(...)` increments counts by **end minute and event type**.
+7. `grouped-total=5` verifies that the sum of counts across all groups equals the filtered event count.
+8. `at-least-two-groups` must be true when both event types exist, whether all five events fall in the same minute or span multiple minutes.
 
-**Không khẳng định `groups.size() == 2`:** Nếu chương trình chạy đúng lúc ranh giới một phút, một loại event có thể xuất hiện trong hai cửa sổ và số nhóm lớn hơn 2. Đây chính là lý do output chỉ kiểm tra **tổng theo type và tổng toàn nhóm**, không in timestamp tùy máy như một kết quả cố định.
+**Do not assert `groups.size() == 2`:** If the program runs right across a minute boundary, one event type may appear in two windows and yield more than 2 groups. That is why the output checks **per-type totals and overall grouped total** instead of printing machine-dependent timestamps as fixed values.
 
-Với event duration thực tế, có thể thay `Map<Key, Long>` bằng `Map<Key, Stats>` như phần 5 và cập nhật `Stats.add(e.getDuration())`. Nếu muốn đếm byte hoặc lỗi, đọc field được định nghĩa trên event type sau khi đã kiểm tra đúng tên và sự tồn tại của field.
+For actual duration events, you can replace `Map<Key, Long>` with `Map<Key, Stats>` as in section 5 and call `Stats.add(e.getDuration())`. To count bytes or errors, read fields defined on the event type after verifying the type name and field existence.
 
-## 7. Chia cửa sổ không phải lúc nào cũng theo phút
+## 7. Window Partitioning Is Not Always Per Minute
 
-### 7.1. Cửa sổ 5 phút bằng `Math.floorDiv`
+### 7.1. 5-minute windows using `Math.floorDiv`
 
-Với tumbling window có độ rộng **5 phút** tính từ epoch, không nên chỉ thay `ChronoUnit.MINUTES` thành `ChronoUnit.FIVE_MINUTES` vì Java không có hằng đó. Tính toán ví dụ:
+For tumbling windows of width **5 minutes** aligned to the epoch, you cannot simply change `ChronoUnit.MINUTES` to `ChronoUnit.FIVE_MINUTES` because Java has no such constant. Example calculation:
 
 ```java
 import java.time.Duration;
@@ -488,32 +488,32 @@ static Instant bucketFiveMinutes(Instant end) {
 }
 ```
 
-Đây là phương thức minh họa để đặt trong class. Dùng `Math.floorDiv` thay vì phép chia nguyên trực tiếp vì nó xử lý **timestamp trước epoch** theo phép làm tròn xuống; chia `/` của Java làm tròn về zero, có thể cho bucket sai trước năm 1970.
+This is an illustrative method to place inside a class. Use `Math.floorDiv` rather than plain integer division because it floors **pre-epoch timestamps** toward negative infinity; Java's `/` operator truncates toward zero, which can produce wrong buckets prior to 1970.
 
-**Giới hạn:** Cách dùng `toEpochMilli()` chỉ chính xác đến milli-second. Với bucket tính theo vài phút, điều này thường đủ; nếu cần cửa sổ nanosecond hoặc timestamp cực lớn ngoài phạm vi `long` epoch millis, phải dùng biểu diễn và kiểm tra overflow phù hợp.
+**Limitation:** using `toEpochMilli()` has millisecond resolution. For multi-minute buckets this is usually sufficient; if nanosecond windows or extreme timestamps outside `long` epoch millis are required, use an appropriate representation and overflow checks.
 
-### 7.2. Cửa sổ theo lịch địa phương
+### 7.2. Calendar-based local-time windows
 
-Nếu bài toán đòi «mỗi giờ theo giờ Việt Nam» hoặc «mỗi ngày theo múi giờ người dùng», không nên lấy `Instant.truncatedTo(DAYS)` rồi nói đây là ngày địa phương. Hãy xác định `ZoneId`:
+If requirements call for "hourly in Vietnam time" or "daily in the user's timezone," do not call `Instant.truncatedTo(DAYS)` and call it a local day. Specify `ZoneId`:
 
 ```java
 java.time.ZoneId zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
 java.time.LocalDate day = eventEnd.atZone(zone).toLocalDate();
 ```
 
-Cách nhóm theo `LocalDate` có ý nghĩa **ngày địa phương**, khác với tumbling window 24 giờ bắt đầu ở nửa đêm UTC. Với vùng có DST, một «ngày lịch» có thể không đúng 24 giờ và giờ lặp/thiếu có thể xảy ra. Chọn kiểu bucket phù hợp với yêu cầu, không đổi ngầm giữa hai định nghĩa.
+Grouping by `LocalDate` represents **local calendar days**, distinct from 24-hour tumbling windows starting at UTC midnight. In regions with DST, a "calendar day" may not be exactly 24 hours, and repeated or skipped hours can occur. Pick the bucketing approach matching requirements instead of silently switching between definitions.
 
-## 8. Streaming bằng `EventStream` và `RecordingStream`
+## 8. Streaming with `EventStream` and `RecordingStream`
 
-`RecordingFile` đọc file sau khi ghi. Trong ứng dụng đang chạy, hai API khác phục vụ consumer liên tục:
+`RecordingFile` reads a file after recording. In a running application, two other APIs serve continuous consumers:
 
-- `EventStream.openRepository()` đọc repository của JVM hiện tại, **không tự tạo recording**. Mặc định bắt đầu từ sự kiện được JFR **flush tiếp theo**, không tự replay toàn bộ lịch sử.
-- `RecordingStream` tạo recording cùng với stream trong JVM hiện tại; có thể `enable(type)` và đăng ký `onEvent` trên cùng đối tượng.
-- `EventStream.openFile(path)` cũng hỗ trợ callback, nhưng nguồn là **file hữu hạn**, không phải live producer.
+- `EventStream.openRepository()` reads the current JVM's repository **without creating a recording itself**. By default it starts from the **next flushed event**, rather than automatically replaying all past history.
+- `RecordingStream` creates a recording together with a stream in the current JVM; you can call `enable(type)` and register `onEvent` on the same object.
+- `EventStream.openFile(path)` also supports callbacks, though its source is a **finite file**, not a live producer.
 
-### 8.1. Đăng ký callback theo loại sự kiện
+### 8.1. Registering callbacks by event type
 
-Đoạn code minh họa nằm trong phương thức có quyền truy cập stream:
+Illustrative snippet inside a method with access to `stream`:
 
 ```java
 stream.onEvent("jdk.GarbageCollection", e -> {
@@ -521,20 +521,20 @@ stream.onEvent("jdk.GarbageCollection", e -> {
     java.time.Instant minute = e.getEndTime()
             .truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
 
-    // Cập nhật bucket (minute, type) tại đây.
+    // Update bucket (minute, type) here.
 });
 ```
 
-Có thể đăng ký `stream.onEvent(callback)` để nhận mọi loại event hoặc `stream.onEvent("name", callback)` để lọc. Nếu một event type đang ghi ở tần suất rất lớn, **lọc sớm** và giảm công việc trong callback là quan trọng.
+You can register `stream.onEvent(callback)` to receive all event types or `stream.onEvent("name", callback)` to filter. If an event type fires at high rates, **early filtering** and minimizing work inside callbacks are essential.
 
-**Tuy nhiên:** Đăng ký callback không tự bật event producer. Với `RecordingStream`, dùng `enable("jdk.GarbageCollection")` hoặc loại tùy biến tương ứng nếu muốn recording do stream quản lý ghi loại event đó. Với `EventStream.openRepository()`, phải có một recording phù hợp đã ghi dữ liệu.
+**However:** registering a callback does not enable the event producer automatically. With `RecordingStream`, call `enable("jdk.GarbageCollection")` or the custom type if you want the stream-managed recording to collect that type. With `EventStream.openRepository()`, another recording must already be collecting the data.
 
-### 8.2. `onFlush` để xuất bản snapshot, không phải đóng cửa sổ thời gian
+### 8.2. `onFlush` is for publishing snapshots, not closing time windows
 
-Theo Javadoc `EventStream`, events được giao theo **batches**. `onFlush(Runnable)` thông báo khi một batch kết thúc, là điểm thuận tiện để gửi **snapshot các nhóm đang có** sang metrics backend.
+Per the `EventStream` Javadoc, events are delivered in **batches**. `onFlush(Runnable)` notifies when a batch completes, making it convenient for pushing **snapshots of current groups** to a metrics backend.
 
 ```java
-// Code minh họa trong phương thức, với stream chưa start.
+// Illustrative code inside a method, before stream starts.
 java.util.concurrent.ConcurrentHashMap<String,
         java.util.concurrent.atomic.LongAdder> counts =
         new java.util.concurrent.ConcurrentHashMap<>();
@@ -554,326 +554,326 @@ stream.onFlush(() -> {
 });
 ```
 
-Đây là ví dụ **snapshot tổng theo loại event** để minh họa cách `onFlush` được sử dụng; muốn thêm chiều thời gian, thay khóa `String` bằng cặp `(windowStart, type)` như ở phần 5. Không có stdout cố định: số GC event, số flush và thời gian callback do JVM quyết định.
+This example shows a **total-by-event-type snapshot** to illustrate `onFlush` usage; to add the time dimension, replace the `String` key with `(windowStart, type)` as in section 5. There is no fixed stdout: GC counts, flush counts, and callback timing depend on the JVM.
 
-**Quan trọng:** Một batch **không phải** cửa sổ 1 phút. Một batch có thể chứa event thuộc **nhiều phút**; một phút có thể trải qua **nhiều batch**. `onFlush` không chứng minh rằng một cửa sổ phút đã đủ dữ liệu để chốt vĩnh viễn.
+**Important:** A batch is **not** a 1-minute window. One batch can contain events from **multiple minutes**, and one minute can span **multiple batches**. `onFlush` does not prove a minute window has received all its events and can be permanently finalized.
 
-### 8.3. `start()` và `startAsync()`
+### 8.3. `start()` and `startAsync()`
 
-- `start()` xử lý callback trên thread gọi và có thể chặn cho tới khi stream dừng.
-- `startAsync()` xử lý callback trên thread riêng; thread còn lại có thể tiếp tục phục vụ ứng dụng.
-- `close()` đóng stream; Javadoc không bảo đảm mọi action đã hoàn tất ngay khi phương thức trả về.
-- `onError(...)` giúp bắt lỗi callback và tránh nhầm lỗi xử lý với việc event chưa được ghi.
-- Khi đọc/ghi bảng tổng hợp từ nhiều thread, dùng cơ chế synchronization hoặc concurrent collections phù hợp.
+- `start()` runs callbacks on the calling thread and can block until the stream stops.
+- `startAsync()` runs callbacks on a dedicated thread; other threads continue serving the application.
+- `close()` closes the stream; the Javadoc does not guarantee all actions have completed immediately upon return.
+- `onError(...)` captures callback errors and prevents confusing processing failures with missing event recording.
+- When reading/writing summary tables across multiple threads, use synchronization or appropriate concurrent collections.
 
-Ví dụ một bộ `HashMap` chỉ được xử lý trong callback thread không nên bị thread khác duyệt mà thiếu bảo vệ. Một `ConcurrentHashMap<Key, LongAdder>` hỗ trợ cập nhật count đồng thời, nhưng **không biến snapshot gồm nhiều key thành một transaction nhất quán tuyệt đối**. Nếu yêu cầu snapshot chính xác, cần thiết kế lock, single-threaded aggregator hoặc trao đổi dữ liệu theo batch bất biến.
+For example, a `HashMap` updated only on the callback thread must not be iterated from another thread without protection. A `ConcurrentHashMap<Key, LongAdder>` supports concurrent count updates, yet **does not make a multi-key snapshot globally atomic**. When consistent snapshots are required, use locks, a single-threaded aggregator, or immutable batch exchanges.
 
-## 9. Sự kiện tới trễ và không đúng thứ tự
+## 9. Late and Out-of-Order Events
 
-Theo Javadoc `EventStream`:
+Per the `EventStream` Javadoc:
 
-- Events **trong cùng batch** được sắp theo thời điểm kết thúc, trừ khi bạn tắt sorting.
-- **Giữa các batch**, một event đến sau có thể mang timestamp **sớm hơn** event ở batch trước.
-- `onFlush` không cam kết «từ đây không còn event nào của phút trước».
-- `setOrdered(false)` có thể giảm chi phí sorting khi thứ tự không cần thiết, nhưng không thay đổi định nghĩa event time.
+- Events **within the same batch** are sorted by end time, unless you disable sorting.
+- **Across batches**, a later event can carry a timestamp **earlier** than an event in an earlier batch.
+- `onFlush` does not promise "no more events from the previous minute will arrive after this point."
+- `setOrdered(false)` can reduce sorting overhead when order is unnecessary, without changing event-time semantics.
 
-Ví dụ:
+Example:
 
 ```text
-Batch 1 đã giao:
+Batch 1 delivered:
   10:01:05  demo.HTTP
   10:01:08  demo.DB
 
-Batch 2 giao sau:
-  10:00:59  demo.HTTP  (event đến trễ so với batch 1)
+Batch 2 delivered later:
+  10:00:59  demo.HTTP  (late event relative to batch 1)
   10:01:09  demo.HTTP
 ```
 
-Nếu code chốt bucket 10:00 ngay khi nhận event 10:01 ở batch 1, thì event `10:00:59` ở batch 2 bị thiếu khỏi số liệu đã phát hành. Đây là lỗi **thiết kế chính sách đóng cửa sổ**, không phải lỗi toán cộng.
+If code finalizes the 10:00 bucket immediately upon seeing a 10:01 event in batch 1, the `10:00:59` event in batch 2 is omitted from published metrics. This is a **window-closing policy design error**, not an arithmetic mistake.
 
-### 9.1. Chính sách cửa sổ cho streaming
+### 9.1. Window policies for streaming
 
-Một thiết kế thường sử dụng:
+A common design:
 
-1. **Giữ các bucket đang mở** trong map, theo key `(windowStart, eventType)`.
-2. **Định nghĩa một khoảng chờ trễ (allowed lateness)** theo mục tiêu vận hành, ví dụ cửa sổ 60 giây và cho phép cập nhật thêm 10 giây sau ranh giới.
-3. **Phát hành kết quả tạm thời (provisional snapshot)** qua `onFlush` hoặc theo timer nếu dashboard cần cập nhật nhanh.
-4. Khi đã vượt ranh giới đóng cửa sổ theo chính sách, **xuất kết quả cuối** và xóa state của bucket để giới hạn bộ nhớ.
-5. Nếu event đến **muộn hơn chính sách**, chọn một trong các cách: sửa kết quả (upsert/revision), ghi vào late-events counter, hoặc bỏ với lý do rõ ràng.
-6. Nếu consumer restart hoặc đọc lại file, phải có chính sách **đếm lại, dedup hoặc replace snapshot** để không double-count dữ liệu đã xử lý.
+1. **Keep open buckets** in a map keyed by `(windowStart, eventType)`.
+2. **Define an allowed lateness period** matching operational goals, e.g., 60-second windows allowing updates for 10 seconds past the boundary.
+3. **Publish provisional snapshots** on `onFlush` or a timer if dashboards need fast updates.
+4. Once past the window's closing boundary per policy, **emit final results** and evict bucket state to bound memory.
+5. If an event arrives **later than the policy**, choose one option: revise the result (upsert/revision), increment a late-events counter, or drop it for a documented reason.
+6. If the consumer restarts or replays a file, implement **recounting, deduplication, or snapshot replacement** to avoid double-counting already-processed data.
 
-**Lưu ý:** Việc chọn grace period 10 giây **là quyết định của ứng dụng**, không phải bảo đảm của JFR rằng mọi event sẽ tới trong 10 giây. Khi cần tính toàn vẹn offline, có thể tạo recording hữu hạn, stop/dump và xử lý toàn bộ file thay vì chốt cửa sổ trực tiếp từ một stream đang chạy.
+**Note:** Choosing a 10-second grace period **is an application decision**, not a JFR guarantee that all events arrive within 10 seconds. When offline completeness is required, create a finite recording, stop/dump it, and process the whole file instead of finalizing windows directly from a live stream.
 
-### 9.2. Event time so với processing time
+### 9.2. Event time vs. processing time
 
-| Cách nhóm | Khóa thời gian | Khi phù hợp | Rủi ro |
+| Grouping method | Time key | When appropriate | Risks |
 | --- | --- | --- | --- |
-| **Event time** | `RecordedEvent.getEndTime()` | Báo cáo «event thực sự kết thúc phút nào» | Cần late-event policy khi streaming |
-| **Processing time** | `Instant.now()` trong `onEvent` | Báo cáo tải quan sát hiện tại của consumer | Event đến trễ bị đặt vào phút nhận, làm lệch phân bố lịch sử |
-| **Start time** | `getStartTime()` | Báo cáo thời điểm bắt đầu thao tác | Không phản ánh phút hoàn tất |
-| **Overlap time** | Giao của `[start,end)` với mỗi bucket | Tổng thời lượng trải qua nhiều bucket | Phải xử lý interval overlap và metric semantics |
+| **Event time** | `RecordedEvent.getEndTime()` | Reporting "which minute the event actually finished in" | Needs a late-event policy in streaming |
+| **Processing time** | `Instant.now()` inside `onEvent` | Reporting current consumer arrival load | Delayed events shift into receipt minute, skewing historical distribution |
+| **Start time** | `getStartTime()` | Reporting when operations began | Does not reflect completion minute |
+| **Overlap time** | Intersection of `[start,end)` with each bucket | Total time spent across multiple buckets | Must handle interval overlap and metric semantics |
 
-Phần lớn báo cáo performance theo JFR nên có **time semantics rõ ràng**, không dùng chung một nhãn «per minute» cho cả bốn cách.
+Most JFR performance reports should specify **explicit time semantics**, never using a generic "per minute" label interchangeably for all four methods.
 
-## 10. Tính thống kê thời lượng đúng cách
+## 10. Computing Duration Statistics Properly
 
-### 10.1. Sum/average/max cho mỗi nhóm
+### 10.1. Sum/average/max per group
 
-Giả sử bucket chứa durations `12 ms`, `20 ms`, `40 ms`:
+Suppose a bucket contains durations `12 ms`, `20 ms`, `40 ms`:
 
 - `count = 3`;
 - `sum = 72 ms`;
 - `avg = 24 ms`;
 - `max = 40 ms`.
 
-**Đơn vị:** Phải công bố rõ là ms, ns, byte hay count. Với `Duration`, `toMillis()` có thể cắt bớt phần dưới 1 ms. Nếu thu thập event microsecond, nên cộng ở ns hoặc dùng histogram có bucket đủ nhỏ. Các tổng cộng long cần kiểm tra overflow nếu thời gian/khối lượng dữ liệu rất lớn hoặc chạy lâu dài.
+**Units:** Explicitly state ms, ns, bytes, or count. With `Duration`, `toMillis()` truncates sub-millisecond fractions. When collecting microsecond events, sum in ns or use a histogram with fine-grained buckets. Long totals must check for overflow if durations or volumes are huge over long runs.
 
-**Chỉ lấy trung bình từ những mẫu thực sự được ghi**. Nếu JFR event có `threshold=10 ms`, các event ngắn hơn không có trong tập đã ghi; trung bình của các event còn lại **không phải** trung bình của tất cả thao tác thực tế.
+**Compute averages only over actually recorded samples.** If a JFR event uses `threshold=10 ms`, shorter events are absent from the recorded set; the average of remaining events is **not** the average of all actual operations.
 
-### 10.2. P95/P99 cần dữ liệu phân phối, không chỉ aggregate đơn giản
+### 10.2. P95/P99 require distribution data, not just simple aggregates
 
-Nếu chỉ lưu `count`, `sum` và `max`, không thể suy ra p95, p99 hoặc median chính xác. Muốn percentiles:
+Keeping only `count`, `sum`, and `max` cannot yield accurate p95, p99, or medians. To compute percentiles:
 
-- Dùng histogram với các ngưỡng đã định nghĩa;
-- Hoặc dùng cấu trúc quantile estimator cho data stream;
-- Hoặc giữ mẫu nếu số lượng hữu hạn và được phép về bộ nhớ.
+- Use a histogram with defined bucket boundaries;
+- Or use a streaming quantile estimator;
+- Or retain samples if counts are bounded and memory permits.
 
-Với tần suất lớn, giữ toàn bộ mỗi `RecordedEvent` để tính p95 có thể làm heap tăng nhanh. Chọn histogram/ước lượng phù hợp và ghi rõ độ chính xác. Không gọi trung bình là p95.
+At high rates, retaining every `RecordedEvent` just to compute p95 can grow heap rapidly. Pick an appropriate histogram/estimator and state accuracy bounds. Never label an average as p95.
 
-### 10.3. Tổng thời lượng không luôn là «thời gian tường»
+### 10.3. Total duration is not always "wall-clock time"
 
-Nếu ba request chạy **song song** và mỗi request 100 ms, tổng duration là 300 ms nhưng elapsed wall-clock của toàn nhóm có thể gần 100 ms. Với GC events cũng cần hiểu ý nghĩa loại event trước khi diễn giải tổng duration là «tổng downtime» hoặc «CPU time»; các khoảng thời gian có thể chồng lấp hoặc đo các đại lượng không đồng nhất.
+If three **concurrent** requests each take 100 ms, total duration is 300 ms while wall-clock elapsed time for the group may be close to 100 ms. For GC events as well, understand each event type's semantics before interpreting total duration as "total downtime" or "CPU time"; intervals can overlap or measure non-homogeneous quantities.
 
-Khi cần biết **thời gian hệ thống bận trong một cửa sổ**, cần định nghĩa metric chính xác, có thể là union of intervals, throughput, CPU load hoặc phần overlap của event span; không dùng cộng duration một cách máy móc.
+When needing **system busy time within a window**, define the exact metric—such as union of intervals, throughput, CPU load, or event-span overlap—rather than summing durations mechanically.
 
-### 10.4. Phân bổ một event qua hai cửa sổ
+### 10.4. Apportioning a single event across two windows
 
-Ví dụ một thao tác kéo dài từ `10:00:58` đến `10:01:03`, tổng duration 5 giây:
+Suppose an operation runs from `10:00:58` to `10:01:03`, total duration 5 seconds:
 
-- Bucket `[10:00:00,10:01:00)` giao với event: 2 giây;
-- Bucket `[10:01:00,10:02:00)` giao với event: 3 giây.
+- Bucket `[10:00:00,10:01:00)` overlaps the event by: 2 seconds;
+- Bucket `[10:01:00,10:02:00)` overlaps the event by: 3 seconds.
 
-Nếu yêu cầu **phân bổ duration theo thời gian**, cần tính:
+If required to **apportion duration across time**, compute:
 
 ```text
 overlap = max(0,
     min(eventEnd, windowEnd) - max(eventStart, windowStart))
 ```
 
-Đây là một **công thức khái niệm**. Nếu yêu cầu chỉ là **đếm số thao tác hoàn tất**, hãy nhóm event **một lần** vào bucket chứa `endTime`, không chia count ra nhiều bucket. Tách hai bài toán này để tránh double-count.
+This is a **conceptual formula**. If the requirement is only **counting completed operations**, place the event **once** in the bucket containing `endTime` without splitting counts across buckets. Keep these two problems separate to avoid double-counting.
 
-## 11. Số liệu và sự thiếu vắng event
+## 11. Metrics and Missing Events
 
-Một kết quả `count = 0` có thể mang nhiều nghĩa:
+A result of `count = 0` can have several meanings:
 
-- **Không có** tác vụ tương ứng trong cửa sổ;
-- Event type **chưa được enable**;
-- Threshold/period/sampling của loại event làm dữ liệu chưa được ghi;
-- Stream chưa start hoặc đã close trước khi event được flush;
-- Consumer mở repository sau thời điểm flush và mặc định chỉ đọc từ flush tiếp theo;
-- Dữ liệu lịch sử đã vượt `maxAge/maxSize`, mất khỏi repository;
-- Callback lọc sai event name hoặc ném exception;
-- Mã tổng hợp đã chốt/evict bucket trước khi late event tới.
+- **No** matching activity occurred in that window;
+- The event type **was not enabled**;
+- Threshold/period/sampling prevented recording the data;
+- The stream had not started or closed before events flushed;
+- The consumer opened the repository after a flush and by default reads only from the next flush;
+- Historical data exceeded `maxAge/maxSize` and aged out of the repository;
+- The callback filtered the wrong event name or threw an exception;
+- Aggregation code finalized/evicted the bucket before late events arrived.
 
-Vì vậy một hệ thống dashboard cần **health/coverage metrics** bên cạnh event counts. Đừng trình bày «0 events = không có vấn đề gì» nếu bạn chưa kiểm chứng rằng recording và consumer đang hoạt động.
+Therefore, dashboards need **health/coverage metrics** alongside event counts. Never present "0 events = no issues" unless you have verified the recording and consumer are active.
 
-### 11.1. Đối chiếu với ghi file offline
+### 11.1. Cross-checking with offline file recording
 
-Khi cần QA số lượng:
+When QA-checking counts:
 
-1. Bật recording cho đúng loại custom event.
-2. Phát sinh một số event kiểm thử với ID/loại xác định.
-3. `stop()` và `dump()` recording, rồi đọc file bằng `RecordingFile`.
-4. Cộng counts theo type, đối chiếu tổng các bucket với tổng số event đã lọc.
-5. So sánh với số event consumer stream đã quan sát trong cùng khoảng, lưu ý sự khác nhau về time window và retention.
+1. Enable the recording for the exact custom event type.
+2. Emit a deterministic number of test events with known IDs/types.
+3. `stop()` and `dump()` the recording, then read the file with `RecordingFile`.
+4. Sum counts by type and reconcile bucket totals against total filtered events.
+5. Compare against counts observed by the streaming consumer over the same span, accounting for time windows and retention.
 
-Một `RecordingFile` đọc dữ liệu đã ghi là cách thuận tiện để kiểm tra **producer/recording** có hoạt động; nó không tự chứng minh mọi live stream đã nhận toàn bộ events đúng deadline.
+A `RecordingFile` reading recorded data conveniently checks whether the **producer/recording** works; it does not prove every live stream received all events before a deadline.
 
-## 12. Tối ưu hiệu năng và bộ nhớ
+## 12. Performance and Memory Optimization
 
-### 12.1. Không tạo nhóm với cardinality vô hạn
+### 12.1. Do not create groups with unbounded cardinality
 
-Nếu nhóm theo `(minute, eventType, requestId)` và `requestId` là unique, mỗi request tạo một bucket riêng. Trên hệ thống có nhiều request, map sẽ tăng gần bằng số event, mất lợi ích aggregate.
+If grouping by `(minute, eventType, requestId)` where `requestId` is unique, every request gets its own bucket. Under high request volume, the map grows nearly linearly with event count, defeating aggregation.
 
-Ưu tiên dimension đã chuẩn hóa và hữu hạn:
+Prefer normalized, bounded dimensions:
 
 ```text
-Tốt:  (minute, "demo.HttpRequest", statusClass=2xx)
-Tốt:  (minute, "demo.HttpRequest", route="/items/:id")
-Rủi ro: (minute, "demo.HttpRequest", rawURL="/items/781239?token=...")
+Good:  (minute, "demo.HttpRequest", statusClass=2xx)
+Good:  (minute, "demo.HttpRequest", route="/items/:id")
+Risky: (minute, "demo.HttpRequest", rawURL="/items/781239?token=...")
 ```
 
-Ví dụ này mô tả **metric labels**, không phải thông tin người dùng thật. Raw URL có thể chứa dữ liệu nhạy cảm; cần redaction và giới hạn cardinality.
+This example depicts **metric labels**, not real user info. Raw URLs can carry sensitive data; apply redaction and cardinality limits.
 
-### 12.2. Kích thước state
+### 12.2. State size
 
-Với 10 event types và 15 cửa sổ đang mở, tối thiểu có thể có 150 nhóm, ngoài histogram/dimensions phụ. Với thêm 20 status/route labels, số nhóm có thể tăng nhanh. Cần đo:
+With 10 event types and 15 open windows, there are at least 150 groups before counting histograms or extra dimensions. Adding 20 status/route labels makes group count grow fast. Measure:
 
-- Số nhóm hoạt động;
-- Thời hạn retention state sau khi chốt;
-- Số late events;
-- Thời gian xử lý mỗi `onEvent`;
-- Thời gian phát hành snapshot;
-- Bộ nhớ histogram và backlog.
+- Number of active groups;
+- State retention duration after finalization;
+- Late event count;
+- Time spent per `onEvent`;
+- Snapshot publishing time;
+- Histogram and backlog memory.
 
-**Đừng giữ toàn bộ `RecordedEvent` để «lúc nào cần thì tính lại»** nếu chỉ cần count/sum/max. Đọc field cần thiết và cập nhật stats ngay trong callback. Theo Javadoc `EventStream`, có chế độ tái sử dụng `RecordedEvent` objects; nếu cần giữ object qua callback, phải kiểm tra `setReuse(false)` hoặc sao chép dữ liệu cần thiết.
+**Do not retain entire `RecordedEvent` instances "to recompute later if needed"** when only count/sum/max are required. Read needed fields and update stats immediately in the callback. Per the `EventStream` Javadoc, `RecordedEvent` object reuse exists; if keeping objects past callbacks, verify `setReuse(false)` or copy required data.
 
-### 12.3. Callback phải nhẹ
+### 12.3. Keep callbacks lightweight
 
-Trong `onEvent`:
+Inside `onEvent`:
 
-- Lọc event name/schema sớm;
-- Xác định bucket bằng phép toán thời gian nhỏ;
-- Cập nhật counter/summary;
-- Tránh synchronous network I/O, ghi file nặng và sleep;
-- Nếu cần xuất dữ liệu, làm theo batch/timer qua một thành phần riêng có giới hạn queue.
+- Filter event name/schema early;
+- Compute the bucket with cheap time arithmetic;
+- Update counters/summaries;
+- Avoid synchronous network I/O, heavy file writes, and sleeps;
+- If exporting data, batch or schedule via a separate component with a bounded queue.
 
-Nếu collector không theo kịp, độ trễ tăng; khi có retention giới hạn, có thể không quan sát được toàn bộ lịch sử. **JFR không phải message broker bảo đảm exactly-once**, nên không dùng event aggregation như hệ thống ghi nhận giao dịch bắt buộc chính xác.
+If the collector falls behind, lag grows; with bounded retention, full history may not be observed. **JFR is not a message broker guaranteeing exactly-once delivery**, so never use event aggregation as a strict transactional accounting system.
 
-## 13. Thread safety và snapshot consistency
+## 13. Thread Safety and Snapshot Consistency
 
-Một thiết kế offline đơn luồng có thể dùng `HashMap<Key, Stats>` đơn giản. Nhưng với `startAsync()`, callback chạy trên thread riêng. Nếu thread dashboard cũng đang duyệt map, phải dùng synchronization thích hợp.
+A single-threaded offline design can use a plain `HashMap<Key, Stats>`. However, with `startAsync()`, callbacks run on a dedicated thread. If a dashboard thread iterates the map concurrently, proper synchronization is required.
 
-| Cách xử lý | Ưu điểm | Giới hạn |
+| Approach | Pros | Limitations |
 | --- | --- | --- |
-| Một thread duy nhất cập nhật và xuất snapshot | Dễ đảm bảo nhất quán, ít locking | Chậm nếu thực hiện việc nặng trên callback thread |
-| `ConcurrentHashMap<Key, LongAdder>` cho counts | Hỗ trợ increment đồng thời | Snapshot nhiều key không tự atomic |
-| `synchronized` hoặc `ReadWriteLock` quanh map/stats | Có thể lấy snapshot nhất quán | Cẩn thận lock contention và callback latency |
-| Immutable snapshot giao sang thread khác | Consumer không cần giữ lock khi render | Phải copy state ở đúng ranh giới và giới hạn tần suất copy |
+| Single thread updates and emits snapshots | Easy consistency, minimal locking | Slows down if heavy work runs on the callback thread |
+| `ConcurrentHashMap<Key, LongAdder>` for counts | Supports concurrent increments | Multi-key snapshots are not automatically atomic |
+| `synchronized` or `ReadWriteLock` around map/stats | Can capture consistent snapshots | Watch out for lock contention and callback latency |
+| Immutable snapshot handed to another thread | Consumers need no locks when rendering | Must copy state at clear boundaries and bound copy frequency |
 
-Nếu `onFlush` và `onEvent` cùng truy cập map, hãy xác định **threading model của API và cách chia sẻ state ngoài stream**. Một callback đang in ra stdout có thể chậm; tránh để nó trở thành phần chính của latency.
+If `onFlush` and `onEvent` both access the map, clarify the **API threading model and external state-sharing rules**. A callback printing to stdout can be slow; avoid letting it dominate latency.
 
-### 13.1. Snapshot chưa phải kết quả cuối
+### 13.1. Snapshots are not always final results
 
-Các hàng aggregate trong stream thường có trạng thái:
+Streaming aggregate rows often have states:
 
-- **OPEN:** cửa sổ vẫn nhận updates;
-- **PROVISIONAL:** đã công bố bản tạm để dashboard thấy số liệu;
-- **FINAL:** ứng dụng quyết định đóng cửa sổ theo chính sách allowed lateness và nguồn dữ liệu.
+- **OPEN:** window still accepts updates;
+- **PROVISIONAL:** temporary snapshot published so dashboards see live numbers;
+- **FINAL:** application decides to close the window per its allowed-lateness policy and data source.
 
-Đây là **trạng thái do ứng dụng thiết kế**, không phải loại object của JFR. `onFlush` giúp có thời điểm phát hành tạm thời, nhưng không tự suy ra watermarks hay finalization của cửa sổ.
+These are **application-designed states**, not JFR object types. `onFlush` provides a convenient trigger for provisional publishing, but does not by itself imply watermarks or window finalization.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Hiểu nhầm | Hậu quả | Cách đúng |
+| Misconception | Consequence | Right approach |
 | --- | --- | --- |
-| «Mỗi flush là một cửa sổ một phút». | Batch có thể chứa nhiều phút và một phút có nhiều batch. | Tự tạo bucket bằng event timestamp; dùng flush chỉ để cập nhật snapshot. |
-| Dùng `Instant.now()` để báo thời điểm event xảy ra. | Dữ liệu tới trễ bị dịch sang phút callback. | Dùng `RecordedEvent.getEndTime()` khi muốn event-time analytics. |
-| Gộp mọi event name vào một nhóm. | Metric không còn phân biệt GC, I/O, custom event. | Key gồm `windowStart` và `eventType`. |
-| Dùng event type mà không hiểu schema. | Cộng duration sai ý nghĩa hoặc đọc field không tồn tại. | Đọc JFR event metadata, chỉ tính metric có ý nghĩa. |
-| Dùng phút đầu tiên nhìn thấy để chốt mọi window cũ. | Bỏ sót late events từ batch sau. | Có allowed-lateness/revision/drop policy. |
-| Gọi `onFlush` là tín hiệu «đủ mọi event». | Tổng thiếu nhưng được gắn nhãn FINAL. | Chỉ phát provisional snapshot hoặc chốt theo chính sách riêng. |
-| Tính p99 từ `sum/count`. | Nhầm average với percentile. | Dùng histogram/quantile estimator. |
-| Group theo raw request ID/URL. | Cardinality và dữ liệu nhạy cảm tăng vọt. | Chuẩn hóa dimension, giới hạn nhãn. |
-| Không xử lý retention map. | Mất bộ nhớ khi chạy dài hạn. | Evict buckets đã chốt; giới hạn history state. |
-| Không xử lý event threshold. | Count phản ánh subset đã ghi, không phải toàn bộ thao tác. | Cấu hình và ghi rõ coverage của recording. |
-| Đọc file lớn bằng `RecordingFile.readAllEvents`. | Có thể gây áp lực heap. | Duyệt `hasMoreEvents()/readEvent()`. |
-| In/log hoặc gọi mạng trong mỗi callback. | Làm chậm consumer, tăng lag. | Chỉ cập nhật stats; xuất batch với queue có giới hạn. |
-| Kết luận «0 event = 0 workload». | Có thể event chưa bật hoặc collector bỏ lỡ. | Có health check và đối chiếu producer/recording. |
-| Dùng local time không xác định timezone. | Ngày/giờ nhóm khác nhau giữa môi trường. | Chọn UTC hoặc `ZoneId` rõ ràng. |
-| Restart consumer rồi cộng lại snapshot cũ. | Có thể double-count dữ liệu replay. | Dùng idempotent replace/upsert hoặc dedup policy. |
+| "Each flush is a one-minute window." | A batch can span multiple minutes and a minute can span multiple batches. | Bucket by event timestamp; use flush only to emit snapshots. |
+| Using `Instant.now()` for event occurrence time. | Late data shifts into the callback minute. | Use `RecordedEvent.getEndTime()` for event-time analytics. |
+| Merging all event names into one group. | Metrics can no longer distinguish GC, I/O, and custom events. | Key by `windowStart` and `eventType`. |
+| Using an event type without knowing its schema. | Summing meaningless durations or reading absent fields. | Inspect JFR event metadata; compute only meaningful metrics. |
+| Closing all older windows on the first event of a new minute. | Misses late events from subsequent batches. | Define allowed-lateness / revision / drop policy. |
+| Treating `onFlush` as "all events received." | Incomplete totals get marked FINAL. | Emit provisional snapshots only, or finalize by an explicit policy. |
+| Computing p99 from `sum/count`. | Confuses average with percentile. | Use a histogram or quantile estimator. |
+| Grouping by raw request ID/URL. | Cardinality and sensitive data explode. | Normalize dimensions and bound labels. |
+| Never evicting map entries. | Memory leaks in long-running jobs. | Evict finalized buckets; bound retained history. |
+| Ignoring event thresholds. | Counts reflect recorded subset, not all operations. | Configure and document recording coverage. |
+| Reading large files with `RecordingFile.readAllEvents`. | Can cause heap pressure. | Iterate with `hasMoreEvents()/readEvent()`. |
+| Logging or calling network inside every callback. | Slows consumer, increases lag. | Update stats only; export in batches with bounded queues. |
+| Concluding "0 events = 0 workload." | Events may be disabled or dropped by collector. | Add health checks and cross-check producer/recording. |
+| Using local time without an explicit timezone. | Grouping hours/days differ across environments. | Choose UTC or an explicit `ZoneId`. |
+| Restarting consumer and adding to old snapshots. | May double-count replayed data. | Use idempotent replace/upsert or deduplication policy. |
 
-## 15. Quy trình triển khai vào hệ thống thật
+## 15. Production Implementation Workflow
 
-Một quy trình triển khai JFR aggregation có thể làm theo các bước:
+A workflow for deploying JFR aggregation can follow these steps:
 
-1. **Xác định metric:** Bạn cần số lượng, tần suất, duration hay histogram? Sự kiện nào thực sự có field phù hợp?
-2. **Chọn event types:** Ví dụ `jdk.GarbageCollection`, `jdk.FileRead` hoặc custom `demo.RequestFinished`; kiểm tra Javadoc/metadata và loại event đã enable.
-3. **Chọn time semantics:** Bắt đầu, kết thúc, callback time hay overlap duration? Viết rõ trong tài liệu.
-4. **Chọn window:** 1 phút tumbling UTC, 5 phút epoch-aligned, hay sliding 60 giây mỗi 10 giây.
-5. **Thiết kế key:** `(windowStart, eventType)` và dimension hữu hạn nếu cần.
-6. **Định nghĩa stats:** count, total/max duration, error count, histogram; nêu đơn vị và chính sách overflow.
-7. **Lập bộ tổng hợp offline trước:** Với dữ liệu mẫu có timestamp cố định, kiểm tra bucket boundaries và output chính xác như phần 5.
-8. **Nối JFR input:** Dùng `RecordingFile` với file test hoặc `RecordingStream` cho live events; đăng ký callback và enable đúng event.
-9. **Xử lý batching/late:** `onFlush` để snapshot, allowed lateness/watermark do ứng dụng quyết định, quy tắc final/revision.
-10. **Giới hạn state:** Evict windows cũ, giới hạn cardinality/histogram, theo dõi lag và callback time.
-11. **Định nghĩa output:** Nhãn UTC/zone, interval `[start,end)`, event type, count, units, coverage và trạng thái provisional/final.
-12. **Kiểm thử:** Synthetic boundary cases; offline recording; restart/replay; late events; không có event; threshold; sai schema; time zone và DST.
-13. **Triển khai an toàn:** Giới hạn quyền file/repository, không xuất dữ liệu nhạy cảm; benchmark overhead dưới tải thật.
-14. **Giám sát collector:** Event counts, số cửa sổ đang giữ, số lần flush đã nhận, độ trễ callback, số errors và late arrivals.
-15. **Đánh giá độ tin cậy:** Nếu số liệu phải là sổ cái chính xác, hãy dùng kênh lưu nghiệp vụ khác để đối chiếu vì JFR là hệ thống quan sát.
+1. **Define metrics:** Do you need counts, rates, durations, or histograms? Which events actually carry suitable fields?
+2. **Select event types:** e.g., `jdk.GarbageCollection`, `jdk.FileRead`, or custom `demo.RequestFinished`; verify Javadoc/metadata and enabled types.
+3. **Choose time semantics:** start, end, callback time, or overlap duration? Document it clearly.
+4. **Choose windows:** 1-minute UTC tumbling, 5-minute epoch-aligned, or 60-second sliding every 10 seconds.
+5. **Design keys:** `(windowStart, eventType)` plus bounded dimensions if needed.
+6. **Define stats:** count, total/max duration, error count, histogram; state units and overflow policies.
+7. **Build the offline aggregator first:** with fixed-timestamp sample data, verify bucket boundaries and exact output as in section 5.
+8. **Connect JFR input:** `RecordingFile` for test files or `RecordingStream` for live events; register callbacks and enable exact events.
+9. **Handle batching/lateness:** `onFlush` for snapshots, application-defined allowed lateness/watermarks, and final/revision rules.
+10. **Bound state:** evict old windows, bound cardinality/histograms, monitor lag and callback time.
+11. **Define output:** UTC/zone labels, `[start,end)` intervals, event type, counts, units, coverage, and provisional/final state.
+12. **Test:** synthetic boundary cases; offline recordings; restart/replay; late events; zero events; thresholds; schema mismatches; time zones and DST.
+13. **Deploy safely:** restrict file/repository permissions, avoid exporting sensitive data; benchmark overhead under realistic load.
+14. **Monitor collector health:** event counts, active window count, flush counts received, callback latency, errors, and late arrivals.
+15. **Assess reliability:** if figures must serve as an exact ledger, use a dedicated business storage channel to reconcile, because JFR is an observability system.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1 — Phân bucket tại ranh giới phút
+### Exercise 1 — Bucketing at a minute boundary
 
-Các event kết thúc vào `10:00:59.999Z` và `10:01:00.000Z`. Chúng cùng bucket không?
+Events end at `10:00:59.999Z` and `10:01:00.000Z`. Are they in the same bucket?
 
-**Đáp án:** Không. Với cửa sổ nửa mở 1 phút, event đầu thuộc `[10:00,10:01)`, event thứ hai thuộc `[10:01,10:02)`.
+**Answer:** No. With 1-minute half-open windows, the first event belongs to `[10:00,10:01)`, and the second belongs to `[10:01,10:02)`.
 
-### Bài 2 — Khóa nhóm gồm những gì?
+### Exercise 2 — What goes into the grouping key?
 
-Bạn có hai loại event `demo.HTTP` và `demo.DB` trong cùng một phút. Nếu key chỉ là timestamp phút, có vấn đề gì?
+You have two event types `demo.HTTP` and `demo.DB` in the same minute. If the key is only the minute timestamp, what goes wrong?
 
-**Đáp án:** Số liệu của hai loại sẽ bị gộp. Dùng key `(windowStart, eventType)` để mỗi loại có một hàng thống kê độc lập.
+**Answer:** Metrics for both types are merged together. Use key `(windowStart, eventType)` so each type gets an independent summary row.
 
-### Bài 3 — Số lần `onFlush` có bằng số cửa sổ không?
+### Exercise 3 — Does `onFlush` count equal window count?
 
-**Đáp án:** Không. `onFlush` báo ranh giới **batch JFR**, không phải ranh giới thời gian do ứng dụng chọn. Cửa sổ 1 phút có thể nhận dữ liệu từ nhiều batches và một batch có thể chứa nhiều cửa sổ.
+**Answer:** No. `onFlush` signals **JFR batch** boundaries, not application-chosen time boundaries. A 1-minute window can receive data from multiple batches and a batch can contain multiple windows.
 
-### Bài 4 — Event đến trễ
+### Exercise 4 — Late events
 
-Batch 1 đã chứa event 10:01:05, sau đó batch 2 chứa event 10:00:59. Nếu đã đóng bucket 10:00 ở batch 1 thì sao?
+Batch 1 already contained an event at 10:01:05, then batch 2 contains an event at 10:00:59. What happens if bucket 10:00 was closed during batch 1?
 
-**Đáp án:** Bỏ sót event 10:00:59. Thiết kế allowed lateness/revision policy, không dùng `onFlush` như watermark cuối cùng.
+**Answer:** The 10:00:59 event is missed. Design an allowed-lateness/revision policy rather than treating `onFlush` as a final watermark.
 
-### Bài 5 — Đọc duration từ instant event
+### Exercise 5 — Reading duration from instant events
 
-Bạn tính average `getDuration()` cho một loại instant event. Kết quả thường bằng bao nhiêu?
+You compute average `getDuration()` for an instant event type. What is the result typically?
 
-**Đáp án:** Bằng zero vì start/end của instant event bằng nhau. Nếu cần đo thời gian hoạt động, hãy định nghĩa duration event và đo bằng `begin()/end()/commit()` hoặc dùng event type có duration phù hợp.
+**Answer:** Zero, because start and end of an instant event are equal. If you need to measure operation time, define a duration event measured via `begin()/end()/commit()` or use an event type with meaningful durations.
 
-### Bài 6 — P95 từ count/sum/max
+### Exercise 6 — P95 from count/sum/max
 
-Một bucket có count=100, sum=1500 ms, max=80 ms. Có xác định p95 chính xác được không?
+A bucket has count=100, sum=1500 ms, max=80 ms. Can you determine p95 accurately?
 
-**Đáp án:** Không. Những đại lượng đó không mô tả đủ phân phối. Cần histogram, quantile estimator hoặc các samples thực tế.
+**Answer:** No. Those quantities do not describe the full distribution. You need a histogram, quantile estimator, or actual samples.
 
-### Bài 7 — Nên dùng `getEndTime()` hay `Instant.now()`?
+### Exercise 7 — Should you use `getEndTime()` or `Instant.now()`?
 
-Bạn muốn số lượng request **hoàn tất** trong từng phút theo UTC.
+You want the count of requests **completed** in each UTC minute.
 
-**Đáp án:** Dùng `getEndTime()` của `RecordedEvent`. `Instant.now()` trong callback là processing time và có thể khác nhiều nếu dữ liệu được flush/đọc trễ.
+**Answer:** Use `RecordedEvent.getEndTime()`. `Instant.now()` inside the callback is processing time and can differ greatly if data is flushed/read late.
 
-### Bài 8 — Khi nào `RecordingFile` tốt hơn live stream?
+### Exercise 8 — When is `RecordingFile` better than a live stream?
 
-Bạn đã có file `.jfr` của một đợt benchmark, cần tổng hợp đúng tập event đã được lưu.
+You already have a `.jfr` file from a benchmark run and need to aggregate the exact recorded set of events.
 
-**Đáp án:** Đọc file bằng `RecordingFile`, duyệt tăng dần và group theo event time/type. Không cần waiting/flush callbacks lúc runtime.
+**Answer:** Read the file with `RecordingFile`, iterate incrementally, and group by event time/type. No waiting on runtime flush callbacks is needed.
 
-### Bài 9 — Tần suất bị ảnh hưởng bởi threshold?
+### Exercise 9 — Are counts affected by thresholds?
 
-Bạn ghi các event chỉ khi duration vượt 10 ms, nhưng dashboard báo «số request mỗi phút». Có đúng không?
+You record events only when duration exceeds 10 ms, yet the dashboard displays "requests per minute." Is that accurate?
 
-**Đáp án:** Đây chỉ là **số request được JFR ghi sau threshold**, không phải toàn bộ request. Chọn setting phù hợp hoặc ghi rõ giới hạn dữ liệu; khi cần đếm chính xác mọi request, đừng suy ra từ mẫu JFR bị lọc.
+**Answer:** That is only **requests recorded by JFR after the threshold**, not all requests. Pick appropriate settings or clearly document data coverage; when exact counts of all requests are required, do not infer them from threshold-filtered JFR samples.
 
-### Bài 10 — Tổng duration và tính song song
+### Exercise 10 — Total duration and concurrency
 
-Ba request song song mỗi request 100 ms, cùng trong một cửa sổ. Sum durations=300 ms có nghĩa JVM đã dành 300 ms wall-clock bận liên tục không?
+Three concurrent requests each take 100 ms within the same window. Does sum of durations = 300 ms mean the JVM spent 300 ms of continuous busy wall-clock time?
 
-**Đáp án:** Không. Các khoảng có thể chồng lấp, nên tổng duration khác elapsed wall-clock hay CPU time. Xác định metric trước khi diễn giải.
+**Answer:** No. Intervals can overlap, so total duration differs from elapsed wall-clock or CPU time. Define the metric before interpreting it.
 
-### Bài 11 — Xử lý dữ liệu lịch sử khi stream restart
+### Exercise 11 — Handling historical data on stream restart
 
-Consumer `openRepository()` khởi động lại. Có chắc mọi bucket trước đó sẽ được gửi lại từ đầu không?
+An `openRepository()` consumer restarts. Are all earlier buckets guaranteed to be resent from the beginning?
 
-**Đáp án:** Không. Mặc định bắt đầu từ **event flush tiếp theo**. Khi dùng `setStartTime` để đọc dữ liệu còn giữ, cần thiết kế chống double-count hoặc replace snapshot theo window key.
+**Answer:** No. By default it starts from the **next flushed event**. When using `setStartTime` to read retained data, design against double-counting or replace snapshots by window key.
 
-### Bài 12 — Tại sao cần UTC hoặc time zone cố định?
+### Exercise 12 — Why use UTC or a fixed time zone?
 
-**Đáp án:** Để hai máy không tạo nhãn bucket khác nhau cho cùng thời điểm; khi báo theo ngày/giờ địa phương, cần `ZoneId` và xử lý DST theo quy tắc lịch thay vì dùng múi giờ hệ thống một cách ngầm định.
+**Answer:** So two machines do not generate different bucket labels for the same instant; when reporting by local day/hour, specify a `ZoneId` and handle DST per calendar rules rather than relying implicitly on the system timezone.
 
-## 17. Nguồn chính thức và kiến thức còn áp dụng
+## 17. Official Sources and Still-Applicable Knowledge
 
-1. [Javadoc Java SE 25 — `jdk.jfr.consumer.RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getStartTime`, `getEndTime`, `getDuration` và đặc tính instant event.
-2. [Javadoc Java SE 25 — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `onEvent`, `onFlush`, batch delivery, ordering giới hạn trong batch, `openRepository` và `setStartTime`.
-3. [Javadoc Java SE 25 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc file `.jfr` tăng dần và giới hạn của `readAllEvents`.
-4. [Javadoc Java SE 25 — `jdk.jfr.consumer.RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): recording + stream trong JVM hiện tại.
-5. [Javadoc Java SE 25 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump` và quản lý recording.
-6. [Javadoc Java SE 25 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events, `begin`, `end`, `commit`, `shouldCommit`.
-7. [Javadoc Java SE 17 — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đối chiếu API với release biên dịch `--release 17`.
-8. [Javadoc Java SE 17 — `java.time.Instant`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Instant.html): `truncatedTo`, `atZone` và epoch timestamps.
-9. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): nguồn gốc API streaming từ Java 14; sử dụng Javadoc hiện hành để triển khai.
-10. [Dev.java — công cụ `jfr` để đọc và phân tích file Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/monitoring/jfr/): công cụ chính thức giúp kiểm tra các loại event/file `.jfr`.
+1. [Java SE 25 Javadoc — `jdk.jfr.consumer.RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getStartTime`, `getEndTime`, `getDuration`, and instant event behavior.
+2. [Java SE 25 Javadoc — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `onEvent`, `onFlush`, batch delivery, within-batch ordering, `openRepository`, and `setStartTime`.
+3. [Java SE 25 Javadoc — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): incremental `.jfr` reading and limits of `readAllEvents`.
+4. [Java SE 25 Javadoc — `jdk.jfr.consumer.RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): recording + stream in the current JVM.
+5. [Java SE 25 Javadoc — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump`, and recording management.
+6. [Java SE 25 Javadoc — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events, `begin`, `end`, `commit`, `shouldCommit`.
+7. [Java SE 17 Javadoc — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): cross-checking API with `--release 17` compilation.
+8. [Java SE 17 Javadoc — `java.time.Instant`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Instant.html): `truncatedTo`, `atZone`, and epoch timestamps.
+9. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): origin of the streaming API in Java 14; use current Javadocs for implementation.
+10. [Dev.java — The `jfr` tool for reading and analyzing Flight Recorder files](https://dev.java/learn/jvm/monitoring-troubleshooting/monitoring/jfr/): official tool for inspecting `.jfr` event types and files.
 
-**Ghi nhớ:** Dùng `RecordedEvent.getEndTime()` hoặc một time semantic được định nghĩa rõ, tạo khóa **(windowStart, eventType)**, cập nhật count/duration/metrics cho từng khóa. **Tumbling window** và **sliding window** có ý nghĩa khác nhau. `onFlush` là ranh giới batch của JFR, **không** phải lời xác nhận một time window đã đóng. Với stream, cần chính sách late events, bounded state, concurrency và snapshot; với dữ liệu offline, `RecordingFile` giúp phân tích tập sự kiện đã lưu.
+**Key takeaway:** Use `RecordedEvent.getEndTime()` or clearly defined time semantics, construct key **(windowStart, eventType)**, and update count/duration/metrics per key. **Tumbling windows** and **sliding windows** have distinct meanings. `onFlush` marks JFR batch boundaries, **not** confirmation that a time window has closed. For streams, build late-event policies, bounded state, concurrency safety, and snapshots; for offline data, `RecordingFile` analyzes saved event sets.

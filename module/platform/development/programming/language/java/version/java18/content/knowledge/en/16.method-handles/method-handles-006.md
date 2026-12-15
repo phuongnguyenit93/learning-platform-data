@@ -1,13 +1,13 @@
-# findConstructor(): kiểu void trong yêu cầu tra cứu và kiểu đối tượng trong handle được trả về
+# findConstructor(): void Type in the Lookup Request and Object Type in the Returned Handle
 
-## 1. Mục tiêu và tình huống dễ nhầm
+## 1. Purpose and Common Point of Confusion
 
-`MethodHandles.Lookup.findConstructor(...)` thuộc API `java.lang.invoke`, cho phép tìm constructor và nhận một `MethodHandle` để tạo đối tượng khi gọi. Một điểm quan trọng của hợp đồng API này là **hai kiểu phương thức khác nhau** xuất hiện trong cùng một thao tác:
+`MethodHandles.Lookup.findConstructor(...)` belongs to the `java.lang.invoke` API and lets you look up a constructor and obtain a `MethodHandle` that creates an object when invoked. An important part of this API contract is that **two different method types** appear in the same operation:
 
-- **Kiểu truyền vào để tra cứu** (`MethodType`): phải có **return type là `void`**, mô tả chữ ký của constructor cần tìm.
-- **Kiểu của handle được trả về** (`handle.type()`): có **return type là lớp được tạo**, vì lời gọi handle vừa tạo một đối tượng vừa trả lại tham chiếu tới đối tượng ấy.
+- **The type passed for lookup** (`MethodType`): must have **return type `void`**, describing the signature of the constructor to locate.
+- **The type of the returned handle** (`handle.type()`): has **return type equal to the constructed class**, because invoking the handle both creates an object and returns a reference to that object.
 
-Ví dụ, nếu lớp `User` có constructor `User(String, int)`, lời gọi đúng là:
+For example, if class `User` has constructor `User(String, int)`, the right call is:
 
 ```java
 MethodType requested = MethodType.methodType(
@@ -17,33 +17,33 @@ MethodHandle constructor = MethodHandles.lookup()
         .findConstructor(User.class, requested);
 ```
 
-Nhưng kiểu thực tế của `constructor` sẽ là:
+However, the actual type of `constructor` will be:
 
 ```text
-Yêu cầu tìm constructor:  (String, int)void
-Handle được trả về:       (String, int)User
+Constructor lookup request:  (String, int)void
+Returned handle:             (String, int)User
 ```
 
-**Không** dùng `MethodType.methodType(User.class, String.class, int.class)` làm đối số `type` của `findConstructor()`. Kiểu trả về là `User` chỉ xuất hiện **sau khi** tra cứu thành công, trên handle được trả về.
+Do **not** pass `MethodType.methodType(User.class, String.class, int.class)` as the `type` argument of `findConstructor()`. The `User` return type appears **only after** a successful lookup, on the returned handle.
 
-Bài thuộc chương **MethodHandle** của module `JAVA_VERSION_JAVA18`. Module học những thay đổi từ Java 18 còn hữu ích trên JDK hiện đại, bao gồm kiểm chứng hợp đồng Reflection và MethodHandle. Nội dung này dùng API chuẩn vẫn được hỗ trợ; nó không dựa vào cơ chế triển khai nội bộ cũ hay các API đã lỗi thời.
+This lesson belongs to the **MethodHandle** chapter of the `JAVA_VERSION_JAVA18` module. The module studies changes since Java 18 that remain useful on modern JDKs, including verifying Reflection and MethodHandle contracts. This content uses standard supported APIs; it does not rely on old internal implementation details or deprecated APIs.
 
-## 2. Vì sao constructor có hai kiểu liên quan?
+## 2. Why Does a Constructor Involve Two Related Types?
 
-Về mặt ngôn ngữ Java, biểu thức:
+At the Java language level, the expression:
 
 ```java
 User user = new User("Lan", 21);
 ```
 
-tạo một đối tượng và trả tham chiếu tới đối tượng kiểu `User`. Tuy nhiên, constructor ở mức khai báo JVM là phương thức khởi tạo đặc biệt `<init>`, có descriptor kết thúc bằng `V` (kiểu `void`); nó khởi tạo đối tượng đã được cấp phát và **không trực tiếp khai báo giá trị trả về `User` như một phương thức thông thường**.
+creates an object and returns a reference of type `User`. At the JVM declaration level, however, a constructor is a special initialization method `<init>` whose descriptor ends with `V` (`void`); it initializes an already-allocated object and **does not directly declare a `User` return value like a normal method**.
 
-`findConstructor` kết hợp việc cấp phát đối tượng với việc gọi constructor. Vì vậy API dùng:
+`findConstructor` combines object allocation with invoking the constructor. Therefore the API uses:
 
-1. **`(String, int)void` để xác định constructor** trong lớp `User`.
-2. **`(String, int)User` để biểu diễn lời gọi tạo đối tượng** trên `MethodHandle` trả về.
+1. **`(String, int)void` to identify the constructor** in class `User`.
+2. **`(String, int)User` to represent the object-creation invocation** on the returned `MethodHandle`.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Lookup.findConstructor(
@@ -51,33 +51,33 @@ Lookup.findConstructor(
     MethodType.methodType(void.class, String.class, int.class)
 )
                    │
-                   │ Tìm constructor User(String, int)
+                   │ Find constructor User(String, int)
                    ▼
           MethodHandle constructor
           type = (String, int)User
                    │
                    │ constructor.invokeExact("Lan", 21)
                    ▼
-          Đối tượng mới: User
+           New object: User
 ```
 
-Lưu ý `MethodType` vốn mô tả một kiểu lời gọi, không chứa tên phương thức. Thông tin **lớp cần tạo** được truyền qua đối số `refc` (ở ví dụ là `User.class`); danh sách **kiểu tham số** và `void` nằm trong `type`.
+Note that `MethodType` describes an invocation signature and contains no method name. The **class to instantiate** is supplied via the `refc` argument (`User.class` in the example); the **parameter type list** and `void` reside in `type`.
 
-### Hợp đồng theo từng thành phần
+### Component-by-Component Contract
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| `refc` | `User.class` | Lớp mà constructor được tra cứu |
-| `type` truyền vào | `(String,int)void` | Chữ ký tham số của constructor; return type **bắt buộc là `void`** |
-| `MethodHandle` trả về | `(String,int)User` | Lời gọi nhận hai đối số, tạo và trả đối tượng `User` |
-| `handle.type().returnType()` | `User.class` | Kiểu kết quả thực tế của handle |
-| `handle.type().parameterArray()` | `String.class`, `int.class` | Kiểu hai tham số, tương ứng constructor được tìm |
+| `refc` | `User.class` | Class whose constructor is looked up |
+| Input `type` | `(String,int)void` | Parameter signature of the constructor; return type **must be `void`** |
+| Returned `MethodHandle` | `(String,int)User` | Invocation taking two arguments, constructing and returning a `User` |
+| `handle.type().returnType()` | `User.class` | Actual result type of the handle |
+| `handle.type().parameterArray()` | `String.class`, `int.class` | Parameter types matching the resolved constructor |
 
-Không có tham số `this` hay một đối tượng `User` có sẵn phải truyền vào constructor handle. Khác với nhiều handle trỏ đến **instance method**, constructor handle tự tạo receiver mới để khởi tạo.
+There is no `this` parameter or existing `User` object to pass to a constructor handle. Unlike handles pointing to **instance methods**, a constructor handle allocates a fresh receiver itself to initialize.
 
-## 3. Ví dụ Java đầy đủ, tự chạy được
+## 3. Complete, Self-Contained Java Example
 
-Lưu tệp `ConstructorHandleDemo.java` và chạy bằng JDK hiện đại. Ví dụ chỉ dùng API có sẵn trong JDK, không cần dependency ngoài.
+Save the file `ConstructorHandleDemo.java` and run it on a modern JDK. The example uses only built-in JDK APIs and needs no external dependencies.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -106,23 +106,23 @@ public final class ConstructorHandleDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Kiểu dùng để TÌM constructor: return type là void.
+        // Type used to LOOK UP the constructor: return type is void.
         MethodType request = MethodType.methodType(
                 void.class, String.class, int.class);
 
         MethodHandle ctor = lookup.findConstructor(User.class, request);
 
-        // Kiểu của HANDLE: return type trở thành User.
+        // Type of the HANDLE: return type becomes User.
         MethodType actual = ctor.type();
         System.out.println(request);                    // (String,int)void
         System.out.println(actual);                     // (String,int)User
         System.out.println(actual.returnType() == User.class);
 
-        // invokeExact: tham số và kiểu kết quả tại điểm gọi phải khớp.
+        // invokeExact: call-site arguments and result type must match.
         User first = (User) ctor.invokeExact("Lan", 21);
         System.out.println(first.summary());
 
-        // Có thể tái sử dụng handle để tạo nhiều đối tượng mới.
+        // The handle can be reused to instantiate multiple new objects.
         User second = (User) ctor.invokeExact("Minh", 24);
         System.out.println(second.summary());
         System.out.println(first == second);
@@ -130,7 +130,7 @@ public final class ConstructorHandleDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 (String,int)void
@@ -141,17 +141,17 @@ Minh (24)
 false
 ```
 
-Trong câu lệnh:
+In the statement:
 
 ```java
 User first = (User) ctor.invokeExact("Lan", 21);
 ```
 
-kiểu `(User)` nằm ngay tại lời gọi `invokeExact(...)` là quan trọng: nó khiến kiểu trả về tại điểm gọi là `User`. Số nguyên `21` có kiểu `int`, nên kiểu lời gọi tương ứng là `(String,int)User` và khớp với `ctor.type()`.
+the `(User)` cast directly on the `invokeExact(...)` call is critical: it sets the call-site return type to `User`. The literal `21` has type `int`, so the call-site signature is `(String,int)User` and matches `ctor.type()`.
 
-Đoạn mã cũng chứng minh handle trả về **một đối tượng mới mỗi khi được gọi**: `first == second` là `false`. `findConstructor(...)` chỉ tìm và chuẩn bị handle; nó **không** tạo đối tượng `User` ngay ở bước tra cứu.
+The code also shows that the handle returns **a new object on every invocation**: `first == second` is `false`. `findConstructor(...)` only locates and prepares the handle; it does **not** instantiate a `User` during lookup.
 
-### Kiểm tra hợp đồng bằng các phép so sánh kiểu
+### Checking the Contract with Type Comparisons
 
 ```java
 MethodType lookupType = MethodType.methodType(
@@ -168,100 +168,100 @@ System.out.println(ctor.type().equals(expectedHandleType)); // true
 System.out.println(ctor.type().equals(lookupType));         // false
 ```
 
-`MethodType` là đối tượng biểu diễn kiểu phương thức bất biến. Phép `equals(...)` so sánh cấu trúc kiểu, nên phù hợp để kiểm tra hợp đồng.
+`MethodType` is an immutable representation of a method signature. Calling `equals(...)` compares type structure, making it suitable for verifying contracts.
 
-## 4. Vì sao truyền `User.class` làm return type khi tìm sẽ sai?
+## 4. Why Passing `User.class` as Return Type During Lookup Fails
 
-Với constructor có tham số `(String,int)`, có hai tình huống khác nhau:
+For a constructor taking `(String,int)`, there are two distinct situations:
 
 ```java
-// ĐÚNG: return type của type truyền vào findConstructor là void.
+// CORRECT: return type of the type passed to findConstructor is void.
 lookup.findConstructor(
         User.class,
         MethodType.methodType(void.class, String.class, int.class));
 ```
 
 ```java
-// SAI HỢP ĐỒNG: return type của request lại là User.
+// CONTRACT VIOLATION: request return type is User.
 lookup.findConstructor(
         User.class,
         MethodType.methodType(User.class, String.class, int.class));
 ```
 
-Trường hợp thứ hai vi phạm điều kiện về return type của `findConstructor(...)` và gây `IllegalArgumentException`. Không nên diễn giải lỗi đó là “thiếu constructor trả về User”: constructor vốn không khai báo kiểu trả về giống phương thức thông thường.
+The second case violates `findConstructor(...)`'s return-type precondition and throws `IllegalArgumentException`. Do not interpret that error as "no constructor returning User exists": constructors do not declare a return type like ordinary methods.
 
-Một lỗi khác là tìm constructor bằng **danh sách kiểu tham số không tồn tại**:
+Another error is looking up a constructor with a **nonexistent parameter type list**:
 
 ```java
-// User chỉ có User(String, int), không có User(String, long).
+// User only has User(String, int), not User(String, long).
 lookup.findConstructor(
         User.class,
         MethodType.methodType(void.class, String.class, long.class));
 ```
 
-Trong trường hợp `User(String,long)` không được khai báo, phép tìm thất bại với `NoSuchMethodException`. `findConstructor` tìm một chữ ký **theo kiểu tham số chính xác**; nó không tự đổi `long.class` thành `int.class` khi tra cứu.
+Since `User(String,long)` is not declared, lookup fails with `NoSuchMethodException`. `findConstructor` searches for an **exact parameter signature**; it does not implicitly convert `long.class` to `int.class` during lookup.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-| Trường hợp | Nguyên nhân | Kết quả tiêu biểu |
+| Case | Cause | Typical Outcome |
 |---|---|---|
-| Request có return type `User.class` | Vi phạm hợp đồng return type phải `void` | `IllegalArgumentException` |
-| Request đúng `void` nhưng sai danh sách kiểu tham số | Không có constructor khớp | `NoSuchMethodException` |
-| Constructor tồn tại nhưng caller không đủ quyền | Kiểm tra access của `Lookup` không đạt | `IllegalAccessException` |
-| Lookup thành công nhưng gọi bằng kiểu không khớp `invokeExact` | Chữ ký tại điểm gọi khác `handle.type()` | `WrongMethodTypeException` |
-| Constructor chạy và tự ném ngoại lệ | Lỗi phát sinh trong chính mã đích | Ngoại lệ từ constructor được truyền tới caller |
+| Request has return type `User.class` | Violates contract requiring `void` return type | `IllegalArgumentException` |
+| Request uses `void` properly but wrong parameter types | No matching constructor exists | `NoSuchMethodException` |
+| Constructor exists but caller lacks permission | `Lookup` access check fails | `IllegalAccessException` |
+| Lookup succeeds but `invokeExact` uses mismatched type | Call-site signature differs from `handle.type()` | `WrongMethodTypeException` |
+| Constructor runs and throws an exception | Error raised inside target code itself | Constructor's exception propagates to caller |
 
-Điểm cuối có ý nghĩa khi so sánh với `java.lang.reflect.Constructor.newInstance(...)`: API reflection thường bọc ngoại lệ do constructor đích ném trong `InvocationTargetException`, còn method handle thông thường truyền ngoại lệ của mã đích trực tiếp.
+The last point matters when comparing with `java.lang.reflect.Constructor.newInstance(...)`: the reflection API wraps exceptions thrown by the target constructor in `InvocationTargetException`, whereas a method handle normally propagates target exceptions directly.
 
-## 5. `invokeExact()` phải khớp kiểu của handle **trả về**, không phải kiểu request
+## 5. `invokeExact()` Must Match the **Returned** Handle's Type, Not the Request Type
 
-Sai lầm phổ biến là thấy `void.class` trong request rồi gọi handle như một hàm không có giá trị trả về:
+A common mistake is seeing `void.class` in the lookup request and invoking the handle as a void-returning function:
 
 ```java
 MethodHandle ctor = lookup.findConstructor(
         User.class,
         MethodType.methodType(void.class, String.class, int.class));
 
-// Lời gọi này đòi kiểu (String,int)void ở điểm gọi,
-// nhưng ctor thực tế có kiểu (String,int)User.
+// This call requests (String,int)void at the call site,
+// whereas ctor actually has type (String,int)User.
 ctor.invokeExact("Lan", 21);
 ```
 
-Vì `invokeExact` là phương thức có chữ ký đặc biệt (*signature-polymorphic*), kiểu tại điểm gọi được xác định theo cách biểu thức được biên dịch. Khi sử dụng như một statement không nhận kết quả, điểm gọi trên yêu cầu kiểu trả về `void`, khác với return type `User` của handle. Khi chạy, điều đó dẫn tới `WrongMethodTypeException`.
+Because `invokeExact` is *signature-polymorphic*, the call-site type is determined by how the expression is compiled. When used as a standalone statement discarding the result, the call above requests return type `void`, which differs from the handle's `User` return type. At runtime, that triggers `WrongMethodTypeException`.
 
-Tương tự, phép gán trực tiếp kết quả vào `Object` bằng cast `(Object)` **không** làm `invokeExact` tự nới return type:
+Similarly, assigning the result to `Object` with an `(Object)` cast does **not** make `invokeExact` widen the return type automatically:
 
 ```java
-// Yêu cầu return type Object ở điểm gọi, nên không khớp.
+// Requests return type Object at the call site, so it mismatches.
 Object wrong = (Object) ctor.invokeExact("Lan", 21);
 ```
 
-Nếu muốn giữ `invokeExact` mà nhận vào biến kiểu `Object`, phải dùng chữ ký kết quả `User` ngay tại lời gọi, sau đó mới upcast:
+To keep `invokeExact` and store into an `Object` variable, use the `User` result signature at the call site and upcast afterward:
 
 ```java
 Object correct = (Object) (User) ctor.invokeExact("Lan", 21);
 ```
 
-Một cách khác là thay đổi kiểu handle bằng adapter `asType(...)`, hoặc dùng `invoke(...)` với những chuyển đổi được phép. Đây là hai cơ chế riêng, không làm thay đổi hợp đồng `findConstructor()`.
+Another option is changing the handle type via an `asType(...)` adapter, or calling `invoke(...)` for permitted conversions. These are separate mechanisms that do not alter the contract of `findConstructor()`.
 
-### Khi dùng `invoke()`
+### When Using `invoke()`
 
-`invoke(...)` cũng là phương thức signature-polymorphic nhưng có thể áp dụng các phép chuyển kiểu theo quy tắc `asType(...)`, thay vì yêu cầu trùng khớp tuyệt đối như `invokeExact(...)`.
+`invoke(...)` is also signature-polymorphic, but it can apply conversions per `asType(...)` rules instead of requiring an exact match like `invokeExact(...)`.
 
 ```java
 MethodHandle ctor = lookup.findConstructor(
         User.class,
         MethodType.methodType(void.class, String.class, int.class));
 
-// Integer được unbox thành int; User được chuyển lên Object.
-Object result = ctor.invoke("Hà", Integer.valueOf(27));
+// Integer is unboxed to int; User is widened to Object.
+Object result = ctor.invoke("Ha", Integer.valueOf(27));
 
 System.out.println(result instanceof User); // true
 ```
 
-Không phải mọi chuyển đổi đều được chấp nhận. Nếu đối số không thể chuyển thành kiểu handle yêu cầu, lời gọi vẫn có thể thất bại (chẳng hạn `WrongMethodTypeException` hoặc `ClassCastException` tùy tình huống).
+Not all conversions are accepted. If an argument cannot convert to the type required by the handle, invocation can still fail (for example with `WrongMethodTypeException` or `ClassCastException` depending on the situation).
 
-### Khi muốn tạo adapter có kiểu rõ ràng
+### When You Want an Adapter with an Explicit Type
 
 ```java
 MethodType genericType = MethodType.methodType(
@@ -269,21 +269,21 @@ MethodType genericType = MethodType.methodType(
 
 MethodHandle adapted = ctor.asType(genericType);
 
-// Sau khi adapt, kiểu chính xác là (String,Integer)Object.
+// After adaptation, the exact type is (String,Integer)Object.
 Object value = (Object) adapted.invokeExact(
-        "Hà", Integer.valueOf(27));
+        "Ha", Integer.valueOf(27));
 
 System.out.println(adapted.type());      // (String,Integer)Object
 System.out.println(value instanceof User); // true
 ```
 
-`adapted` là một handle có kiểu nhìn từ phía caller khác với `ctor`, nhưng vẫn tạo `User` khi gọi. Adapter chịu trách nhiệm chuyển `Integer` sang `int` và trả tham chiếu kết quả dưới dạng `Object`. Nếu cần hiệu năng cao, hãy tạo và tái sử dụng adapter thay vì tạo lại trong từng lần xử lý; hiệu quả cụ thể cần đo trên JDK đang chạy.
+`adapted` is a handle whose caller-facing type differs from `ctor`, yet still constructs a `User` when invoked. The adapter handles unboxing `Integer` to `int` and returning the resulting reference as `Object`. If high performance is required, build and reuse the adapter instead of recreating it on every call; measure concrete effectiveness on the target JDK.
 
-## 6. Khác biệt giữa constructor handle và instance method handle
+## 6. Differences Between Constructor Handles and Instance Method Handles
 
-Phương thức instance thông thường cần một **receiver**; constructor handle không cần truyền receiver đã tồn tại.
+An ordinary instance method requires a **receiver**; a constructor handle does not take a pre-existing receiver.
 
-Giả sử `User` có phương thức `summary()`, ta có thể tìm hai handle:
+Assuming `User` has a `summary()` method, we can look up both handles:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -303,22 +303,22 @@ String text = (String) summary.invokeExact(user);
 System.out.println(text);            // Lan (21)
 ```
 
-Ở handle của `summary`, tham số đầu `User` chính là receiver. Ở handle constructor, `User` xuất hiện ở **kiểu trả về** vì handle khởi tạo một đối tượng mới.
+In `summary`'s handle, the first parameter `User` is the receiver. In the constructor handle, `User` appears as the **return type** because the handle creates a new instance.
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
-Constructor handle: (String, int) --> User mới
+Constructor handle: (String, int) --> new User
 Instance method:    (User)        --> String
                        ^
-                    receiver đã có
+                 existing receiver
 ```
 
-Sự khác biệt này giúp tránh thêm nhầm `User.class` vào danh sách tham số của `findConstructor`. Đối số `refc` đã chỉ định lớp được tạo, còn `type.parameterArray()` chỉ chứa **các tham số constructor khai báo**.
+This distinction prevents mistakenly adding `User.class` to `findConstructor`'s parameter list. The `refc` argument already identifies the class to instantiate, while `type.parameterArray()` holds only the **declared constructor parameters**.
 
-## 7. Constructor overload và cách xác định chữ ký
+## 7. Overloaded Constructors and Resolving Signatures
 
-Giả sử có hai constructor cùng tên lớp nhưng khác tham số:
+Suppose a class has two constructors with different parameter lists:
 
 ```java
 public static final class Service {
@@ -340,7 +340,7 @@ public static final class Service {
 }
 ```
 
-Hai lookup là hai hợp đồng khác nhau:
+The two lookups represent two distinct contracts:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -360,44 +360,44 @@ System.out.println(a.description()); // https://example.test:1000
 System.out.println(b.description()); // https://example.test:3000
 ```
 
-Việc phân giải overload diễn ra ở bước **tìm handle**, theo danh sách kiểu tham số đã khai báo. Khi gọi `withOneArg`, việc truyền thêm một `int` không làm JVM tự chọn lại constructor hai tham số. Mỗi handle có chữ ký cố định; muốn gọi constructor khác thì tìm handle khác hoặc dùng adapter hợp lệ cho handle mong muốn.
+Overload resolution occurs at **handle lookup** time based on the declared parameter type list. When calling `withOneArg`, passing an extra `int` will not make the JVM switch to the two-argument constructor. Each handle has a fixed signature; to call a different constructor, look up a different handle or use a valid adapter on the desired handle.
 
-Khi soạn `MethodType`, dùng kiểu nguyên thủy đúng như khai báo (`int.class` thay vì `Integer.class`); `Integer` và `int` là hai kiểu tham số khác nhau tại bước tra cứu. Các chuyển đổi boxing/unboxing (nếu được phép) chỉ diễn ra khi **gọi hoặc adapt** handle, không khiến lookup tự đổi constructor được chọn.
+When building `MethodType`, use exact declared primitives (`int.class` rather than `Integer.class`); `Integer` and `int` are distinct parameter types during lookup. Boxing/unboxing conversions (when permitted) occur only when **invoking or adapting** a handle, never causing lookup to choose a different constructor.
 
-## 8. Quyền truy cập và ranh giới module
+## 8. Access Privileges and Module Boundaries
 
-`findConstructor(...)` phải kiểm tra quyền truy cập theo **đối tượng `MethodHandles.Lookup` đang dùng**. Một constructor tồn tại không có nghĩa caller nào cũng được quyền lấy handle để gọi.
+`findConstructor(...)` enforces access control according to the **`MethodHandles.Lookup` object in use**. The mere existence of a constructor does not mean every caller can obtain a handle to invoke it.
 
-- `MethodHandles.lookup()` tạo lookup với khả năng truy cập phù hợp **ngữ cảnh lớp caller**. Nó không cấp toàn quyền trên mọi kiểu trong JVM.
-- `MethodHandles.publicLookup()` thích hợp khi chỉ cần tìm thành viên công khai có thể truy cập; các ranh giới Java Platform Module System vẫn có hiệu lực.
-- `MethodHandles.privateLookupIn(targetClass, lookup)` hỗ trợ tạo lookup cho truy cập sâu khi caller có quyền tương ứng. Việc có thể tìm private constructor phụ thuộc điều kiện truy cập của lookup gốc và package/module của lớp đích, đặc biệt quy tắc `opens` đối với named modules.
+- `MethodHandles.lookup()` creates a lookup with access privileges appropriate to the **caller class's context**. It does not grant blanket access to every type in the JVM.
+- `MethodHandles.publicLookup()` is suitable when looking up publicly accessible members; Java Platform Module System boundaries still apply.
+- `MethodHandles.privateLookupIn(targetClass, lookup)` supports obtaining a deep-access lookup when the caller holds appropriate privileges. Whether a private constructor can be found depends on the source lookup's access and the target class's package/module, particularly `opens` rules for named modules.
 
-Ví dụ, từ một module khác, constructor `public` của một lớp `public` trong package được **export** phù hợp có thể được tìm bằng lookup có quyền truy cập thích hợp. Ngược lại, constructor `private` không tự truy cập được chỉ bằng cách đổi `publicLookup()` thành `lookup()`.
+For instance, from another module, a `public` constructor of a `public` class in an appropriately **exported** package can be found with a lookup having adequate access. Conversely, a `private` constructor does not become accessible simply by switching from `publicLookup()` to `lookup()`.
 
-Không dựa vào cờ JVM mở sâu module hoặc API nội bộ để “ép” lookup thành công. Nếu hệ thống cần tạo đối tượng qua constructor không công khai, hãy thiết kế quyền truy cập có chủ đích hoặc sử dụng public factory.
+Do not rely on JVM flags that broadly open modules or internal APIs to "force" lookups to succeed. If a system needs to instantiate objects via non-public constructors, design explicit access privileges or provide a public factory.
 
-### So sánh với Reflection API
+### Comparison with the Reflection API
 
-| Tác vụ | Reflection API | MethodHandle API |
+| Task | Reflection API | MethodHandle API |
 |---|---|---|
-| Tìm constructor | `Class.getConstructor(...)` / `getDeclaredConstructor(...)` | `Lookup.findConstructor(refc, type)` |
-| Biểu diễn chữ ký | `Constructor<?>` mang thông tin constructor, không có return type như `MethodType` | Request dùng `(... )void`; handle có kiểu `(... )refc` |
-| Tạo đối tượng | `Constructor.newInstance(args...)` | `handle.invokeExact(...)` / `handle.invoke(...)` |
-| Quyền truy cập | Kiểm tra qua `Constructor.newInstance` và khả năng `trySetAccessible()` | Kiểm tra theo khả năng của `Lookup` khi tìm handle |
-| Ngoại lệ từ constructor đích | Thường nằm trong `InvocationTargetException` | Thông thường truyền trực tiếp tới caller |
-| Kiểm soát kiểu tại điểm gọi | Đối số dạng `Object...` | `MethodType` và chữ ký `invokeExact`/`invoke` |
+| Find constructor | `Class.getConstructor(...)` / `getDeclaredConstructor(...)` | `Lookup.findConstructor(refc, type)` |
+| Represent signature | `Constructor<?>` holds constructor metadata, no return type like `MethodType` | Request uses `(... )void`; handle has type `(... )refc` |
+| Instantiate object | `Constructor.newInstance(args...)` | `handle.invokeExact(...)` / `handle.invoke(...)` |
+| Access privileges | Checked via `Constructor.newInstance` and `trySetAccessible()` | Checked according to `Lookup` privileges when finding handle |
+| Exception from target constructor | Usually wrapped in `InvocationTargetException` | Normally propagated directly to caller |
+| Call-site type checking | `Object...` arguments | `MethodType` and `invokeExact`/`invoke` signatures |
 
-Một `Constructor<?>` được tìm bằng `getDeclaredConstructor(...)` có thể mô tả constructor `private` mà caller chưa được phép gọi. Tương tự, `findConstructor(...)` phải thực hiện kiểm tra quyền trước khi trả về handle; hai API giải quyết nhu cầu khác nhau và không nên xem thay đổi API là cách bỏ qua quyền truy cập.
+A `Constructor<?>` returned by `getDeclaredConstructor(...)` may represent a `private` constructor the caller is not yet permitted to invoke. Likewise, `findConstructor(...)` performs access checks before returning a handle; the two APIs serve different needs and switching APIs should not be viewed as a way to bypass access controls.
 
-## 9. Xử lý lỗi chính xác
+## 9. Accurate Error Handling
 
-Khi xử lý thực tế, có thể tách lỗi thành ba nhóm:
+In practice, failures fall into three categories:
 
-1. **Lỗi yêu cầu tra cứu**: return type của request không là `void`; danh sách tham số không trùng constructor nào.
-2. **Lỗi quyền truy cập**: constructor có thật nhưng lookup hiện tại không được phép truy cập, bao gồm các quy tắc named module.
-3. **Lỗi lúc gọi**: chữ ký `invokeExact` không khớp, đối số không chuyển đổi được, hoặc logic constructor phát sinh ngoại lệ.
+1. **Lookup request errors**: request return type is not `void`; parameter list matches no constructor.
+2. **Access privilege errors**: constructor exists, yet the current lookup is not allowed to access it, including named-module rules.
+3. **Invocation-time errors**: `invokeExact` signature mismatch, unconvertible argument, or exception raised by constructor logic.
 
-Ví dụ minh họa cách phân loại:
+Example illustrating this categorization:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -406,18 +406,18 @@ try {
     lookup.findConstructor(User.class,
             MethodType.methodType(User.class, String.class, int.class));
 } catch (IllegalArgumentException invalidRequest) {
-    System.out.println("Request phải có return type void");
+    System.out.println("Request must have void return type");
 }
 
 try {
     lookup.findConstructor(User.class,
             MethodType.methodType(void.class, String.class, long.class));
 } catch (NoSuchMethodException noMatchingConstructor) {
-    System.out.println("Không có User(String, long)");
+    System.out.println("No User(String, long) constructor");
 }
 ```
 
-Trong ví dụ ở phần 3, constructor `User` tự kiểm tra `age` và ném `IllegalArgumentException` khi âm. Một lời gọi có chữ ký chính xác vẫn có thể thất bại do **nghiệp vụ bên trong constructor**:
+In the Section 3 example, `User`'s constructor validates `age` and throws `IllegalArgumentException` when negative. A call with a valid signature can still fail due to **business logic inside the constructor**:
 
 ```java
 MethodHandle ctor = lookup.findConstructor(
@@ -432,36 +432,36 @@ try {
 }
 ```
 
-`findConstructor` trả về handle có thể gọi được không có nghĩa mọi đối số đều thỏa điều kiện nghiệp vụ. Khi chẩn đoán, trước hết xem lỗi xảy ra ở **lookup** hay **invocation**, sau đó mới quyết định sửa chữ ký, cấu hình quyền hoặc dữ liệu đầu vào.
+Having `findConstructor` return a valid handle does not mean all argument values satisfy business constraints. When diagnosing issues, first determine whether the failure happened at **lookup** or **invocation**, then decide whether to fix the signature, access setup, or input data.
 
-## 10. Cache handle và hiệu năng trên JDK hiện đại
+## 10. Caching Handles and Performance on Modern JDKs
 
-Nếu một framework tạo hàng triệu đối tượng cùng lớp, việc tìm lại metadata và tạo handle trên mọi request sẽ gộp chi phí **tra cứu/chuẩn bị** vào đường xử lý lặp lại. Thường nên:
+If a framework instantiates millions of objects of the same class, re-querying metadata and creating handles on every request adds **lookup/preparation** cost to the hot path. Typically you should:
 
-1. Dùng `findConstructor` trong pha khởi tạo component hoặc xây mapping.
-2. Lưu `MethodHandle` có kiểu đã kiểm tra trong cấu trúc dùng chung có quản lý vòng đời.
-3. Tại hot path, gọi handle với đúng kiểu, tránh tự tạo lại `MethodType`/adapter nếu không cần.
-4. Kiểm thử tính đúng đắn của các lần gọi và đo trên JDK thực tế trước khi quyết định giữa Reflection, constructor handle hay public factory.
+1. Call `findConstructor` during component initialization or mapping setup.
+2. Store the type-checked `MethodHandle` in a lifecycle-managed shared structure.
+3. On the hot path, invoke the handle with the exact type, avoiding recreating `MethodType` or adapters unnecessarily.
+4. Test call correctness and benchmark on the actual JDK before choosing among Reflection, constructor handles, or a public factory.
 
-JEP 416 ở Java 18 thay đổi cách triển khai nội bộ Core Reflection dựa trên method handles, nhưng không hứa `MethodHandle` **luôn** nhanh hơn `Constructor.newInstance(...)` trong mọi trường hợp. Hiệu năng còn phụ thuộc khả năng JIT nhìn thấy handle, cách giữ tham chiếu, cách truyền tham số, boxing, adapter, warmup và thời gian chạy chính constructor. Không suy diễn tốc độ hiện tại từ số liệu ở JDK cũ.
+JEP 416 in Java 18 changed Core Reflection's internal implementation to rely on method handles, yet it does not promise `MethodHandle` is **always** faster than `Constructor.newInstance(...)` in every scenario. Performance also depends on whether the JIT can inline/fold the handle, reference storage, argument passing, boxing, adapters, warmup, and the constructor's own execution time. Do not extrapolate current speeds from old JDK measurements.
 
-## 11. Kiểm chứng hợp đồng bằng các ca thử
+## 11. Verifying the Contract with Test Cases
 
-Các phép thử dưới đây tách riêng **kiểu request** và **kiểu handle**, tránh chỉ thử đối tượng trả về:
+The test cases below separate the **request type** from the **handle type**, avoiding testing only the returned object:
 
-| Kiểm tra | Hành động | Kỳ vọng |
+| Check | Action | Expectation |
 |---|---|---|
-| Return type của request | `request.returnType()` | `void.class` |
-| Return type của handle | `ctor.type().returnType()` | `User.class` |
-| Danh sách tham số giữ nguyên | So sánh `request.parameterArray()` và `ctor.type().parameterArray()` | Cùng `String.class`, `int.class` |
-| Gọi đúng `invokeExact` | `(User) ctor.invokeExact("Lan", 21)` | Trả đối tượng `User` mới |
-| Gọi constructor lần hai | Lấy hai kết quả, so sánh tham chiếu | Hai tham chiếu khác nhau |
-| Request sai return type | Yêu cầu `(String,int)User` | `IllegalArgumentException` |
-| Request sai tham số | Yêu cầu `(String,long)void` | `NoSuchMethodException` |
-| Gọi `invokeExact` với return type khác | Nhận trực tiếp kiểu `Object` thay `User` | `WrongMethodTypeException` |
-| Constructor kiểm tra tuổi âm | Gọi `(User) ctor.invokeExact("Lan", -1)` | `IllegalArgumentException` do constructor ném |
+| Request return type | `request.returnType()` | `void.class` |
+| Handle return type | `ctor.type().returnType()` | `User.class` |
+| Parameter list preserved | Compare `request.parameterArray()` and `ctor.type().parameterArray()` | Both `String.class`, `int.class` |
+| Exact `invokeExact` call | `(User) ctor.invokeExact("Lan", 21)` | Returns a new `User` object |
+| Second constructor call | Obtain two results, compare references | Two distinct references |
+| Request with wrong return type | Request `(String,int)User` | `IllegalArgumentException` |
+| Request with wrong parameters | Request `(String,long)void` | `NoSuchMethodException` |
+| `invokeExact` with different return type | Directly receive `Object` instead of `User` | `WrongMethodTypeException` |
+| Constructor rejects negative age | Call `(User) ctor.invokeExact("Lan", -1)` | `IllegalArgumentException` thrown by constructor |
 
-Ví dụ các assertion đơn giản; đặt trong một phương thức có xử lý ngoại lệ thích hợp:
+Simple assertion examples; place inside a method with appropriate exception handling:
 
 ```java
 MethodType request = MethodType.methodType(
@@ -470,26 +470,26 @@ MethodHandle ctor = MethodHandles.lookup()
         .findConstructor(User.class, request);
 
 if (request.returnType() != void.class) {
-    throw new AssertionError("Request phải là void");
+    throw new AssertionError("Request must be void");
 }
 if (ctor.type().returnType() != User.class) {
-    throw new AssertionError("Handle phải trả User");
+    throw new AssertionError("Handle must return User");
 }
 if (!ctor.type().equals(
         MethodType.methodType(User.class, String.class, int.class))) {
-    throw new AssertionError("Kiểu handle không đúng");
+    throw new AssertionError("Incorrect handle type");
 }
 ```
 
-Cần chạy thử trên phiên bản JDK đang sử dụng, đặc biệt trong hệ thống có named modules, vì quyền lookup phụ thuộc ngữ cảnh đóng gói và caller. Hợp đồng `void` ở request và kiểu đối tượng ở handle là yếu tố ổn định cần bảo vệ khi nâng JDK.
+Test on your target JDK version, especially in systems using named modules, because lookup privileges depend on encapsulation and caller context. The contract of `void` in the request and the constructed type in the handle is a stable invariant to safeguard across JDK upgrades.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `findConstructor(User.class, MethodType.methodType(User.class, String.class))` là một yêu cầu sai dù constructor có thể tạo `User`?
-2. Nếu request hợp lệ có kiểu `(String,int)void`, tại sao handle nhận được có kiểu `(String,int)User`?
-3. Khi gọi `invokeExact`, phải dùng kiểu trả về nào ở điểm gọi? Điều gì xảy ra nếu dùng trực tiếp `Object` thay `User`?
-4. `findConstructor(...)` có tạo một đối tượng ngay khi lookup thành công hay không? Bước nào tạo đối tượng?
-5. Constructor handle khác gì với handle lấy bằng `findVirtual(...)` về vị trí receiver và kiểu trả về?
-6. Sai chữ ký constructor, thiếu quyền truy cập và exception do constructor tự ném khác nhau ra sao?
+1. Why is `findConstructor(User.class, MethodType.methodType(User.class, String.class))` an invalid request even though the constructor creates a `User`?
+2. Given a valid request of type `(String,int)void`, why does the returned handle have type `(String,int)User`?
+3. When calling `invokeExact`, what return type must be used at the call site? What happens if `Object` is used directly instead of `User`?
+4. Does `findConstructor(...)` instantiate an object as soon as lookup succeeds? Which step creates the object?
+5. How does a constructor handle differ from a handle obtained via `findVirtual(...)` in receiver position and return type?
+6. How do a mismatched constructor signature, insufficient access privileges, and an exception thrown by the constructor itself differ?
 
-**Ghi nhớ:** `findConstructor()` yêu cầu `MethodType` có **return type `void`** để tìm đúng constructor; `MethodHandle` trả về có **return type là lớp cần khởi tạo** để gọi và nhận đối tượng mới. Khi dùng `invokeExact()`, phải khớp kiểu của **handle thực tế**, không dùng kiểu `void` của request để suy ra kiểu lời gọi.
+**Takeaway:** `findConstructor()` requires a `MethodType` with **return type `void`** to locate the right constructor; the returned `MethodHandle` has **return type equal to the class being instantiated** so invoking it creates and returns a new object. When calling `invokeExact()`, match the **actual handle's** type—never use the `void` request type to infer the invocation signature.

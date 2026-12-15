@@ -1,75 +1,75 @@
-# Đưa biên dịch ví dụ, chạy kiểm thử và tạo Javadoc vào quy trình CI
+# Integrating Example Compilation, Test Execution, and Javadoc Generation into CI
 
-## 1. Vì sao tài liệu API cần được kiểm tra trong CI?
+## 1. Why Should API Documentation Be Verified in CI?
 
-Một thay đổi nhỏ trong API có thể làm ví dụ trong Javadoc không còn biên dịch được, tên tham số trong @param không khớp chữ ký phương thức, liên kết {@link} bị hỏng hoặc trang HTML không được tạo. Nếu chỉ kiểm tra ứng dụng chạy được, các lỗi này có thể đi vào nhánh chính và xuất hiện trong tài liệu mà người dùng đọc.
+A small API change can silently break Javadoc examples so they no longer compile, cause parameter names in `@param` to mismatch method signatures, break `{@link}` references, or prevent HTML pages from building. If CI only verifies that the application runs, these errors can land on the main branch and reach readers.
 
-Quy trình CI cho thư viện Java nên xác minh đồng thời ba điều:
+A Java library CI pipeline should verify three things simultaneously:
 
-1. **Mã nguồn và ví dụ biên dịch được** bằng JDK/toolchain đã chọn.
-2. **Kiểm thử chạy thành công** và xác nhận hành vi API được mô tả.
-3. **Javadoc được tạo thành công** với DocLint, encoding và các liên kết đã cấu hình.
+1. **Sources and examples compile** with the chosen JDK/toolchain.
+2. **Tests pass** and confirm the documented API behavior.
+3. **Javadoc builds cleanly** with configured DocLint, encoding, and links.
 
-Ba bước bổ sung cho nhau. Javadoc có thể trích được một snippet nhưng không biên dịch hoặc chạy mã trong snippet đó. Ngược lại, bài test có thể đạt trong khi comment đã lỗi hoặc trang tài liệu không được tạo. Vì thế, cần có bước riêng cho compile, test, chạy ví dụ và Javadoc.
+These three checks reinforce one another. Javadoc can extract a snippet without compiling or running the code inside it. Conversely, tests can pass while comments are broken or documentation pages fail to build. Dedicated steps are needed for compile, test, example execution, and Javadoc.
 
-Bài này thuộc phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18**. Ta sẽ xây dựng một ví dụ có thể chạy, kiểm thử nó bằng JUnit, tạo tài liệu với công cụ Javadoc, rồi tích hợp vào Maven, Gradle và GitHub Actions. Các công cụ và tùy chọn đều được hỗ trợ trên JDK hiện đại. Ví dụ dùng JDK 25 làm JDK chạy build và --release 18 để minh họa trường hợp dự án vẫn cần phát hành bytecode/API tương thích Java 18.
+This lesson belongs to the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module. We will build a runnable example, test it with JUnit, generate documentation with Javadoc, and integrate everything into Maven, Gradle, and GitHub Actions. All tools and flags remain supported on modern JDKs. Examples use JDK 25 to run the build with `--release 18` to illustrate projects that still ship Java 18-compatible bytecode and APIs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế các bước compile, test, smoke test ví dụ và Javadoc trong một pipeline.
-- Phân biệt JDK dùng để chạy build với Java release mà sản phẩm hỗ trợ.
-- Đặt Javadoc/DocLint thành quality gate có mã thoát đáng tin cậy.
-- Tích hợp quy trình bằng Maven Wrapper hoặc Gradle Wrapper.
-- Lưu test report và HTML Javadoc làm artifact để xem lại.
-- Thiết kế CI cho pull request, tránh vô tình bỏ qua test hoặc cảnh báo tài liệu.
-- Chẩn đoán lỗi do toolchain, encoding, snippet, dependency và cấu hình build.
+- Design compile, test, example smoke test, and Javadoc steps inside one pipeline.
+- Distinguish the JDK running the build from the Java release the product targets.
+- Configure Javadoc/DocLint as a quality gate with reliable exit codes.
+- Integrate the workflow using the Maven Wrapper or Gradle Wrapper.
+- Archive test reports and Javadoc HTML as artifacts for review.
+- Design pull-request CI checks without accidentally skipping tests or doc warnings.
+- Diagnose errors caused by toolchains, encoding, snippets, dependencies, and build configs.
 
-## 2. Pipeline cần kiểm chứng những gì?
+## 2. What Should the Pipeline Verify?
 
-Một pipeline cơ bản có thể đi theo thứ tự:
+A baseline pipeline can execute in this order:
 
 ```mermaid
 flowchart TD
-    A["Checkout source"] --> B["Chọn JDK và build tool"]
-    B --> C["Biên dịch source chính"]
-    C --> D{"Compile đạt?"}
-    D -- "Không" --> X["Fail job"]
-    D -- "Có" --> E["Biên dịch test và ví dụ"]
-    E --> F["Chạy unit/integration tests"]
-    F --> G{"Tests đạt?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Chạy ví dụ độc lập / smoke test"]
-    H --> I{"Ví dụ đạt?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Tạo Javadoc + DocLint"]
+    A["Checkout source"] --> B["Select JDK and build tool"]
+    B --> C["Compile main sources"]
+    C --> D{"Compile passed?"}
+    D -- "No" --> X["Fail job"]
+    D -- "Yes" --> E["Compile tests and examples"]
+    E --> F["Run unit/integration tests"]
+    F --> G{"Tests passed?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Run standalone example / smoke test"]
+    H --> I{"Example passed?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Generate Javadoc + DocLint"]
     J --> K{"Javadoc exit code = 0?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Kiểm tra HTML và lưu artifacts"]
-    L --> M["Cho phép merge / phát hành"]
+    K -- "No" --> X
+    K -- "Yes" --> L["Inspect HTML and upload artifacts"]
+    L --> M["Allow merge / release"]
 ```
 
-| Bước | Điều cần chứng minh | Dấu hiệu đạt |
+| Step | What it proves | Pass signal |
 | --- | --- | --- |
-| Chọn JDK | Mọi môi trường dùng toolchain đã thống nhất. | java -version, javac -version, javadoc --version đúng kỳ vọng. |
-| Compile | Source và ví dụ Java hợp lệ với release mục tiêu. | Compiler trả exit code 0. |
-| Test | Hành vi API khớp với hợp đồng và kỳ vọng. | Test runner không có test thất bại hoặc bị bỏ qua ngoài ý muốn. |
-| Smoke test ví dụ | Ví dụ được quảng bá là chạy được thực sự chạy được. | Exit code 0 và output đúng. |
-| Javadoc | Comment, tham chiếu, snippet và encoding xử lý thành công. | Javadoc trả exit code 0, không có warning bị chính sách build từ chối. |
-| Kiểm tra đầu ra | HTML được tạo đúng nơi và có thể lưu lại. | Trang API tồn tại, liên kết/snippet quan trọng có mặt. |
+| Select JDK | Every environment uses the agreed toolchain. | `java -version`, `javac -version`, `javadoc --version` match expectations. |
+| Compile | Sources and Java examples are valid for the target release. | Compiler returns exit code 0. |
+| Test | API behavior matches contracts and expectations. | Test runner has no failing or unexpectedly skipped tests. |
+| Example smoke test | Examples advertised as runnable actually run. | Exit code 0 and expected output. |
+| Javadoc | Comments, references, snippets, and encoding process cleanly. | Javadoc returns exit code 0 with no policy-rejected warnings. |
+| Output check | HTML is generated in the right spot and preserved. | API pages exist with expected links and snippets. |
 
-Không nên xem việc thư mục HTML được tạo là bằng chứng duy nhất. Javadoc có thể đã ghi một số file trước khi phát hiện lỗi; CI phải dựa vào mã thoát của tiến trình.
+Do not treat the mere creation of an HTML folder as proof of success. Javadoc may write partial files before hitting an error; CI must rely on process exit codes.
 
-## 3. Tạo một ví dụ có thể biên dịch, chạy và kiểm thử
+## 3. Creating a Compilable, Runnable, and Testable Example
 
-Ta dùng API tạo lời chào. Mục tiêu là cùng một hành vi được minh họa trong snippet, kiểm tra bằng unit test và chạy độc lập trong CI.
+We use a greeting API. The goal is for the exact same behavior to be shown in a snippet, verified by unit tests, and run standalone in CI.
 
-### 3.1. Cấu trúc dự án
+### 3.1. Project Layout
 
 ```text
 demo/
-├── pom.xml hoặc build.gradle.kts
+├── pom.xml or build.gradle.kts
 ├── src/
 │   ├── main/
 │   │   └── java/
@@ -86,7 +86,7 @@ demo/
         └── java-ci.yml
 ```
 
-File GreetingService.java:
+`GreetingService.java`:
 
 ```java
 package com.example.greeting;
@@ -94,9 +94,9 @@ package com.example.greeting;
 import java.util.Objects;
 
 /**
- * Cung cấp lời chào cho người dùng.
+ * Provides greetings for users.
  *
- * <p>Ví dụ sử dụng:</p>
+ * <p>Usage example:</p>
  * {@snippet class=GreetingExample region=basic}
  */
 public final class GreetingService {
@@ -104,12 +104,12 @@ public final class GreetingService {
     }
 
     /**
-     * Tạo lời chào sau khi loại bỏ khoảng trắng ở hai đầu tên.
+     * Creates a greeting after stripping leading and trailing whitespace from the name.
      *
-     * @param name tên người nhận, không được null hoặc rỗng
-     * @return lời chào tiếng Việt
-     * @throws NullPointerException nếu name là null
-     * @throws IllegalArgumentException nếu name chỉ chứa khoảng trắng
+     * @param name recipient name, must not be null or blank
+     * @return Vietnamese greeting
+     * @throws NullPointerException if name is null
+     * @throws IllegalArgumentException if name contains only whitespace
      */
     public static String greet(String name) {
         String normalized = Objects.requireNonNull(name, "name").strip();
@@ -121,7 +121,7 @@ public final class GreetingService {
 }
 ```
 
-File external snippet src/main/java/com/example/greeting/snippet-files/GreetingExample.java:
+External snippet file `src/main/java/com/example/greeting/snippet-files/GreetingExample.java`:
 
 ```java
 package com.example.greeting;
@@ -139,9 +139,9 @@ public final class GreetingExample {
 }
 ```
 
-Snippet được Javadoc trích bằng {@snippet class=GreetingExample region=basic}. File ví dụ có package và là mã Java hoàn chỉnh nên build tool có thể biên dịch cùng source chính. Standard Doclet chỉ trích nội dung; việc biên dịch và chạy file được thực hiện bởi compiler và Java runtime trong pipeline.
+Javadoc extracts the snippet via `{@snippet class=GreetingExample region=basic}`. The example file declares a package and is complete Java code, so build tools can compile it alongside main sources. The Standard Doclet only extracts content; compiling and executing the file are handled by the compiler and Java runtime in the pipeline.
 
-File test src/test/java/com/example/greeting/GreetingServiceTest.java dùng JUnit Jupiter:
+Test file `src/test/java/com/example/greeting/GreetingServiceTest.java` using JUnit Jupiter:
 
 ```java
 package com.example.greeting;
@@ -175,16 +175,16 @@ class GreetingServiceTest {
 }
 ```
 
-Các test xác nhận hợp đồng mà Javadoc mô tả: tên được trim, tên rỗng bị từ chối và null gây NullPointerException.
+These tests confirm the contract described in Javadoc: names are trimmed, blank names are rejected, and null throws `NullPointerException`.
 
-## 4. Hiểu đúng JDK toolchain và --release
+## 4. Understanding JDK Toolchains vs. `--release`
 
-CI cần phân biệt hai phiên bản:
+CI must distinguish two versions:
 
-- **JDK chạy build:** phiên bản của javac, java và javadoc được dùng trong job.
-- **Java release mục tiêu:** phiên bản ngôn ngữ, bytecode và API mà source được phép sử dụng.
+- **Build JDK:** the version of `javac`, `java`, and `javadoc` running in the job.
+- **Target Java release:** the language, bytecode, and API level the source is permitted to use.
 
-Ví dụ, một job chạy bằng JDK 25 có thể biên dịch với --release 18 nếu sản phẩm vẫn cam kết tương thích Java 18:
+For instance, a job running JDK 25 can compile with `--release 18` if the product promises Java 18 compatibility:
 
 ```bash
 javac --release 18 -encoding UTF-8 -d build/classes \
@@ -192,19 +192,19 @@ javac --release 18 -encoding UTF-8 -d build/classes \
   src/main/java/com/example/greeting/snippet-files/GreetingExample.java
 ```
 
---release 18 kiểm tra source và API theo Java 18, đồng thời tạo bytecode phù hợp với release đó. Nó **không** thay đổi JDK đang chạy lệnh và không chứng minh hành vi runtime trên mọi JDK. Muốn kiểm tra hành vi trên một runtime cụ thể, cần chạy test trên runtime đó.
+`--release 18` checks sources and APIs against Java 18 and emits compatible bytecode. It **does not** alter which JDK runs the command and does not prove runtime behavior on every JDK. To verify behavior on a specific runtime, run tests on that runtime.
 
-Java 18 là feature release đã hết vòng hỗ trợ. Với dự án mới, nên chọn các JDK LTS còn được nhà cung cấp hỗ trợ làm runtime kiểm thử. Chỉ giữ --release 18 nếu hợp đồng tương thích của sản phẩm vẫn yêu cầu phát hành cho Java 18; nếu không, thay bằng release tối thiểu mà dự án thực sự hỗ trợ.
+Java 18 was a feature release whose support lifecycle has ended. For new projects, choose vendor-supported LTS JDKs as test runtimes. Keep `--release 18` only if your product's compatibility contract still requires shipping for Java 18; otherwise use the minimum release your project actually supports.
 
-Không chỉ đặt JAVA_HOME rồi giả định mọi tool đều dùng cùng JDK. Hãy xác nhận phiên bản trong log CI và dùng Java toolchain của build tool để compiler, test runner và Javadoc dùng đúng bộ công cụ đã chọn.
+Do not merely set `JAVA_HOME` and assume every tool picks the same JDK. Print versions in CI logs and configure build-tool Java toolchains so the compiler, test runner, and Javadoc all use the selected toolkit.
 
-## 5. Pipeline tối thiểu chỉ dùng JDK
+## 5. Minimal JDK-Only Pipeline
 
-Với một dự án nhỏ chưa dùng Maven hoặc Gradle, có thể tách các bước thủ công để hiểu rõ từng công cụ.
+For small projects without Maven or Gradle, break down commands manually to understand each tool.
 
-### 5.1. Biên dịch API và ví dụ
+### 5.1. Compiling API and Example
 
-Chạy từ project root demo/ trên Bash:
+Run from project root `demo/` on Bash:
 
 ```bash
 set -eu
@@ -216,21 +216,21 @@ javac --release 18 -encoding UTF-8 -d build/classes \
   src/main/java/com/example/greeting/snippet-files/GreetingExample.java
 ```
 
-javac nhận cả source API và external snippet. Nếu file snippet không được đưa vào tập source của build, bước này sẽ không kiểm tra được mã ví dụ.
+`javac` receives both the API source and external snippet. If the snippet file is left out of the build's source set, this step will not check the example code.
 
-### 5.2. Chạy ví dụ độc lập
+### 5.2. Running the Example Standalone
 
 ```bash
 java -cp build/classes com.example.greeting.GreetingExample
 ```
 
-Output mong đợi:
+Expected output:
 
 ```text
 Xin chào, Java
 ```
 
-Trong CI, nếu output là một phần hợp đồng của ví dụ, hãy so sánh output với giá trị kỳ vọng thay vì chỉ dựa vào exit code. Có thể dùng script kiểm tra:
+In CI, when output is part of the example's contract, compare output against the expected value rather than relying solely on exit code:
 
 ```bash
 actual="$(java -cp build/classes com.example.greeting.GreetingExample)"
@@ -238,7 +238,7 @@ expected="Xin chào, Java"
 test "$actual" = "$expected"
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $actual = java -cp build\classes com.example.greeting.GreetingExample
@@ -250,7 +250,7 @@ if ($actual -ne "Xin chào, Java") {
 }
 ```
 
-### 5.3. Tạo Javadoc có DocLint
+### 5.3. Generating Javadoc with DocLint
 
 ```bash
 javadoc --release 18 \
@@ -262,27 +262,27 @@ javadoc --release 18 \
   com.example.greeting
 ```
 
-Lệnh này:
+This command:
 
-- Đọc source và comment theo UTF-8.
-- Ghi HTML theo UTF-8.
-- Bật đủ nhóm DocLint.
-- Nâng warning thành lỗi bằng -Werror.
-- Sinh trang API trong build/docs.
+- Reads sources and comments as UTF-8.
+- Writes HTML as UTF-8.
+- Enables all DocLint groups.
+- Promotes warnings to errors via `-Werror`.
+- Generates API pages into `build/docs`.
 
-Không thêm -charset cùng -docencoding trong một lệnh Javadoc. Đây là hai lựa chọn encoding đầu ra; chọn một trong hai. Khi chỉ định -docencoding UTF-8, HTML đầu ra được ghi UTF-8; nếu cần khai báo metadata charset tường minh thay vì dùng -docencoding, chọn -charset UTF-8.
+Do not pass both `-charset` and `-docencoding` in the same Javadoc command. They are two output encoding options; pick one. Passing `-docencoding UTF-8` writes UTF-8 HTML; if you want explicit charset metadata via `-charset` instead of `-docencoding`, pick `-charset UTF-8`.
 
-### 5.4. Test tự động cần test runner
+### 5.4. Automated Tests Need a Test Runner
 
-JDK không tự tìm và chạy JUnit test. Với dự án đã dùng JUnit, hãy để Maven Surefire hoặc Gradle Test task quản lý test classpath, discovery và báo cáo. Nếu tự gọi javac/java, cần cung cấp JUnit API và test engine đúng phiên bản trên classpath; tránh một lệnh java đơn giản rồi giả định test đã chạy.
+The JDK does not automatically discover and execute JUnit tests. For projects using JUnit, let Maven Surefire or Gradle's Test task manage test classpath, discovery, and reporting. If calling `javac`/`java` manually, supply the matching JUnit API and test engine on the classpath; avoid running a plain `java` command and assuming tests ran.
 
-## 6. Tích hợp với Maven
+## 6. Integrating with Maven
 
-Maven Lifecycle đã có các phase compile, test-compile, test, package, integration-test và verify. Compiler Plugin biên dịch source chính ở phase compile và test source ở test-compile; Surefire chạy unit test ở phase test. Javadoc Plugin tạo tài liệu API bằng Standard Doclet.
+Maven's lifecycle includes `compile`, `test-compile`, `test`, `package`, `integration-test`, and `verify`. The Compiler Plugin compiles main sources in `compile` and test sources in `test-compile`; Surefire runs unit tests in `test`. The Javadoc Plugin generates API docs using the Standard Doclet.
 
-### 6.1. Cấu hình release và encoding
+### 6.1. Configuring Release and Encoding
 
-Trong pom.xml, khai báo các property:
+In `pom.xml`, declare properties:
 
 ```xml
 <properties>
@@ -293,11 +293,11 @@ Trong pom.xml, khai báo các property:
 </properties>
 ```
 
-maven.compiler.release giữ compiler và test compiler ở cùng mức Java. project.build.sourceEncoding giúp các plugin xử lý source/resource theo encoding thống nhất. Thay VERSION_MANAGED_BY_PROJECT bằng phiên bản JUnit Jupiter được dự án quản lý tập trung hoặc khai báo qua dependency management.
+`maven.compiler.release` keeps main and test compilers on the same Java level. `project.build.sourceEncoding` aligns source/resource encoding across plugins. Replace `VERSION_MANAGED_BY_PROJECT` with the JUnit Jupiter version managed centrally by your project or via dependency management.
 
-### 6.2. Cấu hình các plugin
+### 6.2. Configuring Plugins
 
-Ví dụ phần build:
+Example `build` section:
 
 ```xml
 <build>
@@ -339,7 +339,7 @@ Ví dụ phần build:
 </build>
 ```
 
-Trong phần dependencies, thêm JUnit Jupiter ở scope test:
+Under `dependencies`, add JUnit Jupiter with `test` scope:
 
 ```xml
 <dependency>
@@ -350,52 +350,52 @@ Trong phần dependencies, thêm JUnit Jupiter ở scope test:
 </dependency>
 ```
 
-Các phiên bản plugin ở đây là ví dụ đã đối chiếu với tài liệu Apache tại thời điểm viết bài. Dự án nên pin phiên bản trong parent POM hoặc pluginManagement, cập nhật có kiểm soát và không dựa vào phiên bản ngầm từ Maven Super POM.
+Plugin versions shown here are examples checked against Apache docs at writing time. Projects should pin versions in a parent POM or `pluginManagement`, update intentionally, and avoid implicit versions from the Maven Super POM.
 
-failIfNoTests được đặt true để job không xanh khi test discovery không tìm thấy test nào. Nếu một module cố ý không có test, hãy cấu hình ngoại lệ riêng cho module đó thay vì tắt kiểm tra toàn repository.
+`failIfNoTests` is set to `true` so jobs do not turn green when test discovery finds zero tests. If a module intentionally has no tests, configure an exception specifically on that module rather than disabling checks repository-wide.
 
-### 6.3. Lệnh CI cho Maven
+### 6.3. CI Command for Maven
 
-Với Maven Wrapper đã được commit vào repository:
+With the Maven Wrapper committed to the repository:
 
 ```bash
 ./mvnw -B -ntp verify javadoc:javadoc
 ```
 
-Lệnh trên:
+This command:
 
-1. Chạy lifecycle tới verify, bao gồm compile, test-compile, unit test và các integration test đã được cấu hình bằng Failsafe.
-2. Sau đó gọi tường minh goal javadoc:javadoc để tạo báo cáo Javadoc.
-3. Làm job thất bại nếu Javadoc có error hoặc warning theo cấu hình failOnError và failOnWarnings.
+1. Runs the lifecycle up to `verify`, including `compile`, `test-compile`, unit tests, and any integration tests configured with Failsafe.
+2. Explicitly invokes the `javadoc:javadoc` goal afterward to build Javadoc output.
+3. Fails the job if Javadoc produces errors or warnings per `failOnError` and `failOnWarnings`.
 
-**Điểm cần nhớ:** mvn verify không tự động bảo đảm goal báo cáo javadoc:javadoc đã chạy. Nếu muốn Javadoc là quality gate, hãy cấu hình goal vào report/lifecycle phù hợp hoặc gọi tường minh trong pipeline như ví dụ trên.
+**Important point:** `mvn verify` does not automatically guarantee the `javadoc:javadoc` report goal runs. To make Javadoc a quality gate, bind the goal to a suitable phase or invoke it explicitly in the pipeline as shown above.
 
-Nếu cần chạy ví dụ độc lập sau khi Maven compile:
+To run the standalone example after Maven compiles:
 
 ```bash
 java -cp target/classes com.example.greeting.GreetingExample
 ```
 
-Hãy kiểm tra output và exit code. Với Maven multi-module, chạy Wrapper từ root reactor để các module có dependency được build theo đúng thứ tự.
+Verify both output and exit code. For multi-module Maven builds, invoke the Wrapper from the reactor root so dependent modules build in order.
 
-### 6.4. Báo cáo Maven cần lưu
+### 6.4. Maven Reports to Archive
 
-| Nội dung | Vị trí thường dùng |
+| Content | Common location |
 | --- | --- |
-| Unit test report từ Surefire | target/surefire-reports/ |
-| Integration test report từ Failsafe | target/failsafe-reports/ khi plugin được cấu hình |
-| Javadoc HTML | target/apidocs/ theo outputDirectory trong ví dụ |
-| JAR đã đóng gói | target/*.jar |
+| Unit test reports from Surefire | `target/surefire-reports/` |
+| Integration test reports from Failsafe | `target/failsafe-reports/` when configured |
+| Javadoc HTML | `target/apidocs/` per `outputDirectory` in the example |
+| Packaged JARs | `target/*.jar` |
 
-Giữ các report này thành CI artifact để người review có thể xem lỗi test hoặc HTML được tạo. Không dùng việc file report tồn tại để thay cho mã thoát thành công.
+Save these reports as CI artifacts so reviewers can inspect test failures or generated HTML. Never use the mere presence of report files as a substitute for a clean exit code.
 
-## 7. Tích hợp với Gradle
+## 7. Integrating with Gradle
 
-Gradle Java Plugin cung cấp task compile, test và Javadoc. compileJava biên dịch source chính; compileTestJava biên dịch test source; test chạy JUnit hoặc TestNG; javadoc tạo tài liệu API.
+The Gradle Java Plugin provides `compileJava`, `compileTestJava`, `test`, and `javadoc` tasks. `compileJava` compiles main sources; `compileTestJava` compiles test sources; `test` runs JUnit or TestNG; `javadoc` generates API documentation.
 
-### 7.1. Khai báo toolchain và release
+### 7.1. Declaring Toolchain and Release
 
-Trong build.gradle.kts:
+In `build.gradle.kts`:
 
 ```kotlin
 import org.gradle.external.javadoc.StandardJavadocDocletOptions
@@ -416,9 +416,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain xác định bộ JDK dùng cho compiler, test runner và Javadoc. options.release kiểm soát API/bytecode mục tiêu của compiler; nó không thay thế toolchain.
+The toolchain chooses the JDK used by the compiler, test runner, and Javadoc. `options.release` restricts target API/bytecode in the compiler; it does not replace the toolchain.
 
-### 7.2. Cấu hình test và Javadoc
+### 7.2. Configuring Tests and Javadoc
 
 ```kotlin
 dependencies {
@@ -439,38 +439,38 @@ tasks.withType<Javadoc>().configureEach {
 }
 ```
 
-libs.junit.jupiter là alias trong version catalog của dự án; khai báo phiên bản JUnit ở gradle/libs.versions.toml hoặc hệ thống dependency management đang dùng. addBooleanOption truyền tùy chọn Javadoc không có đối số như -Xdoclint:all và -Werror.
+`libs.junit.jupiter` is an alias in the project's version catalog; declare the JUnit version in `gradle/libs.versions.toml` or your dependency management system. `addBooleanOption` passes argumentless Javadoc options such as `-Xdoclint:all` and `-Werror`.
 
-### 7.3. Lệnh CI cho Gradle
+### 7.3. CI Command for Gradle
 
 ```bash
 ./gradlew check javadoc --no-daemon
 ```
 
-check chạy các task kiểm chứng đã gắn vào lifecycle, trong đó có test. javadoc được gọi tường minh để tạo tài liệu. Không giả định check hoặc build luôn chạy task Javadoc; nếu muốn tài liệu là quality gate, gọi task javadoc hoặc gắn nó vào lifecycle theo quy ước dự án.
+`check` runs verification tasks wired into the lifecycle, including `test`. `javadoc` is invoked explicitly to build documentation. Do not assume `check` or `build` always runs `javadoc`; to enforce documentation as a quality gate, call `javadoc` explicitly or bind it to the lifecycle per project conventions.
 
-Nếu cần chạy ví dụ độc lập sau khi compile:
+To run the standalone example after compiling:
 
 ```bash
 java -cp build/classes/java/main com.example.greeting.GreetingExample
 ```
 
-Với cấu hình source set mặc định của Java Plugin, class được biên dịch vào build/classes/java/main. Nếu dự án đổi source set hoặc package, cập nhật classpath theo output thực tế.
+With the Java Plugin's default source sets, classes compile into `build/classes/java/main`. If your project customizes source sets or packages, adjust the classpath to the actual output directory.
 
-### 7.4. Báo cáo Gradle cần lưu
+### 7.4. Gradle Reports to Archive
 
-| Nội dung | Vị trí mặc định |
+| Content | Default location |
 | --- | --- |
-| Unit test HTML report | build/reports/tests/test/ |
-| Unit test XML result | build/test-results/test/ |
-| Javadoc HTML | build/docs/javadoc/ |
-| Main class output | build/classes/java/main/ |
+| Unit test HTML report | `build/reports/tests/test/` |
+| Unit test XML results | `build/test-results/test/` |
+| Javadoc HTML | `build/docs/javadoc/` |
+| Main class output | `build/classes/java/main/` |
 
-Gradle task có thể chạy incremental hoặc lấy output từ build cache. Trong CI, hãy giữ Gradle Wrapper và cấu hình toolchain trong repository để các job dùng cùng phiên bản Gradle/JDK.
+Gradle tasks may run incrementally or pull outputs from the build cache. In CI, commit the Gradle Wrapper and toolchain settings in the repository so every job uses the exact same Gradle and JDK versions.
 
-## 8. Ví dụ workflow GitHub Actions
+## 8. Example GitHub Actions Workflow
 
-Workflow sau chạy trên pull request và khi push vào main. Ví dụ dùng JDK 25, Maven Wrapper, cache Maven dependency và chạy toàn bộ quality gate:
+The following workflow runs on pull requests and pushes to `main`. It uses JDK 25, the Maven Wrapper, Maven dependency caching, and runs all quality gates:
 
 ```yaml
 name: Java verification
@@ -513,128 +513,128 @@ jobs:
           test "$output" = "Xin chào, Java"
 ```
 
-Trong workflow này:
+In this workflow:
 
-- setup-java cài đúng JDK và cache dependency Maven.
-- Maven Wrapper khóa phiên bản Maven được dự án khai báo.
-- verify chạy compile và test; goal Javadoc được gọi rõ ràng sau đó.
-- Ví dụ trong tài liệu được chạy như một smoke test riêng.
-- Mọi lệnh mặc định phải trả exit code 0; không dùng continue-on-error cho các bước quality gate.
+- `setup-java` installs the pinned JDK and caches Maven dependencies.
+- The Maven Wrapper locks the declared Maven version.
+- `verify` runs compilation and tests; the Javadoc goal is called explicitly right after.
+- The documented example runs as a dedicated smoke test.
+- Every command must exit 0; never set `continue-on-error` on quality gate steps.
 
-Nếu dùng Gradle, thay cache: maven bằng cache: gradle và lệnh build bằng ./gradlew check javadoc --no-daemon. Có thể thêm bước upload artifact của nền tảng CI để lưu target/surefire-reports/, target/apidocs/ hoặc build/reports/tests/test/, build/docs/javadoc/. Nên cấu hình lưu report với điều kiện chạy cả khi job thất bại để người review có dữ liệu chẩn đoán.
+For Gradle, switch `cache: maven` to `cache: gradle` and the build command to `./gradlew check javadoc --no-daemon`. You can add a CI artifact upload step to retain `target/surefire-reports/`, `target/apidocs/` or `build/reports/tests/test/`, `build/docs/javadoc/`. Configure report uploads to run even when jobs fail so reviewers have diagnostic data.
 
-actions/setup-java hiện hỗ trợ cache dependency và Wrapper cho Maven/Gradle. Cache chỉ giúp giảm thời gian tải; nó không thay thế việc chạy lại compile, test và Javadoc trên source của commit hiện tại.
+`actions/setup-java` supports dependency and Wrapper caching for Maven and Gradle. Caching only speeds up downloads; it does not replace rerunning compilation, tests, and Javadoc on the current commit's sources.
 
-## 9. Ma trận JDK và chiến lược kiểm thử
+## 9. JDK Matrix and Testing Strategy
 
-Một dự án có thể cần kiểm tra trên nhiều runtime:
+A project may need verification across multiple runtimes:
 
-| Mục tiêu | Cách cấu hình |
+| Goal | Configuration |
 | --- | --- |
-| Giữ API/bytecode ở Java 18 | Dùng --release 18 cho compiler và --release 18 cho Javadoc. |
-| Build bằng JDK LTS hiện hành | Khai báo toolchain JDK 25 hoặc phiên bản LTS còn được hỗ trợ mà dự án chọn. |
-| Kiểm tra tương thích runtime | Chạy test trên từng runtime mà sản phẩm cam kết hỗ trợ. |
-| Kiểm tra thay đổi khi nâng JDK | Thêm một job dùng JDK mới hơn trong ma trận, nhưng vẫn giữ job trên runtime được hỗ trợ. |
+| Keep API/bytecode on Java 18 | Pass `--release 18` to both compiler and Javadoc. |
+| Build with a current LTS JDK | Declare JDK 25 toolchain or a vendor-supported LTS version chosen by the project. |
+| Verify runtime compatibility | Run tests on every runtime the product commits to support. |
+| Catch regressions before JDK upgrades | Add a matrix job on a newer JDK while keeping jobs on supported runtimes. |
 
---release xác minh giới hạn compile-time, không chứng minh mọi hành vi runtime trên release đó. Nếu sản phẩm hỗ trợ nhiều runtime, hãy chạy test trên từng runtime có trong support matrix.
+`--release` enforces compile-time boundaries, not all runtime behaviors on that release. If your product supports multiple runtimes, execute tests on every runtime in your support matrix.
 
-Với Java 18, nên phân biệt mục tiêu học API của release này với chính sách hỗ trợ runtime. Java 18 không còn là runtime LTS được hỗ trợ; pipeline hiện đại nên kiểm thử trên các runtime LTS hiện được dự án và nhà cung cấp hỗ trợ. Chỉ giữ release target 18 khi sản phẩm vẫn cần phát hành bytecode tương thích Java 18.
+For Java 18, distinguish learning that release's APIs from runtime support policy. Java 18 is no longer a supported LTS runtime; modern pipelines should test on currently supported LTS runtimes. Keep target release 18 only when the product still ships bytecode compatible with Java 18.
 
-### Kiểm thử theo tầng
+### Testing Layers
 
-- **Unit test:** kiểm tra hợp đồng từng phương thức, trường hợp biên và exception.
-- **Example smoke test:** chạy chương trình ví dụ được trích trong Javadoc để phát hiện ví dụ sai hoặc output thay đổi.
-- **Integration test:** kiểm tra API với dependency, file, mạng hoặc dịch vụ mà ứng dụng cần; trong Maven có thể dùng Failsafe, Gradle có thể tạo task/source set riêng.
-- **Javadoc validation:** chạy DocLint với warning policy phù hợp.
-- **HTML/link validation:** nếu tài liệu được xuất bản, kiểm tra trang HTML, anchor và liên kết ngoài sau khi Javadoc hoàn tất.
+- **Unit tests:** verify each method's contract, edge cases, and exceptions.
+- **Example smoke tests:** execute sample programs extracted into Javadoc to catch broken examples or changed output.
+- **Integration tests:** test APIs with real dependencies, files, network, or services; in Maven use Failsafe, and in Gradle configure a dedicated task/source set.
+- **Javadoc validation:** run DocLint under an explicit warning policy.
+- **HTML/link validation:** when docs are published, validate generated HTML pages, anchors, and external links after Javadoc completes.
 
-Không phải dự án nào cũng cần tất cả tầng trên trong mỗi pull request. Nhưng API công khai cần ít nhất compile, unit test và Javadoc validation; ví dụ được quảng bá là chạy được nên có smoke test.
+Not every project needs every layer on every pull request. Yet public APIs need at least compilation, unit tests, and Javadoc validation; examples advertised as runnable need smoke tests.
 
-## 10. Giữ CI nhanh và tái lập
+## 10. Keeping CI Fast and Reproducible
 
-### 10.1. Dùng Wrapper và khóa phiên bản
+### 10.1. Use Wrappers and Pin Versions
 
-- Commit Maven Wrapper hoặc Gradle Wrapper cùng cấu hình distribution.
-- Pin JDK distribution và version trong workflow.
-- Pin phiên bản plugin, test framework và dependency.
-- Dùng dependency lock hoặc dependency management khi phù hợp.
-- Ghi java -version, javac -version, javadoc --version và build tool version vào log.
+- Commit the Maven Wrapper or Gradle Wrapper along with distribution config.
+- Pin the JDK distribution and version in workflows.
+- Pin plugin, test framework, and dependency versions.
+- Use dependency locks or dependency management where appropriate.
+- Log `java -version`, `javac -version`, `javadoc --version`, and build-tool versions.
 
-Wrapper giúp developer và CI dùng cùng phiên bản build tool. Toolchain giúp build tool chọn đúng compiler, launcher và Javadoc executable.
+Wrappers ensure developers and CI run the exact same build tool version. Toolchains ensure build tools pick the right compiler, launcher, and Javadoc executable.
 
-### 10.2. Cache dependency, không thay thế kiểm tra
+### 10.2. Cache Dependencies, Never Skip Verification
 
-Cache thư viện Maven/Gradle giúp giảm thời gian tải dependency. Cache key cần gắn với file khai báo dependency và Wrapper; khi các file này thay đổi, cache cần được làm mới theo key mới.
+Maven/Gradle dependency caching cuts download times. Tie cache keys to dependency declarations and Wrapper files so cache refreshes when those files change.
 
-Không lấy một thư mục target/ hoặc build/ cũ làm bằng chứng rằng commit hiện tại đã build thành công. Output có thể thuộc source khác hoặc bị stale. Hãy để build tool quyết định incremental task/cache dựa trên input đã khai báo, và chạy quality gate trên checkout hiện tại.
+Never treat a stale `target/` or `build/` folder as evidence that the current commit built cleanly. Outputs may belong to other sources or be stale. Let the build tool evaluate incremental tasks/cache from declared inputs, and run quality gates on the current checkout.
 
-### 10.3. Phân chia job hợp lý
+### 10.3. Splitting Jobs Reasonably
 
-Một repository lớn có thể tách:
+Large repositories can split into:
 
-1. compile-and-test: compile, unit test và integration test.
-2. javadoc: tạo Javadoc với DocLint, phụ thuộc vào compile nếu cần.
-3. publish-preview: chỉ tạo preview/artifact sau khi các quality gate đạt.
+1. `compile-and-test`: compile, unit tests, and integration tests.
+2. `javadoc`: build Javadoc with DocLint, depending on compilation if needed.
+3. `publish-preview`: build previews/artifacts only after quality gates pass.
 
-Khi tách job, bảo đảm mỗi job dùng cùng commit, cùng JDK/toolchain và cùng dependency lock. Job Javadoc không được lấy source hoặc class output từ một build khác commit.
+When splitting jobs, ensure every job runs against the same commit, same JDK/toolchain, and same dependency lock. The Javadoc job must never pull sources or class outputs from a build on another commit.
 
-### 10.4. Không vô tình bỏ qua test
+### 10.4. Never Accidentally Skip Tests
 
-Các cờ như -DskipTests, -Dmaven.test.skip=true hoặc cấu hình Gradle bỏ task test có thể khiến job chạy nhanh nhưng không còn kiểm tra hành vi. Không dùng chúng trong job bắt buộc bảo vệ pull request. Nếu cần một job chỉ tạo Javadoc để preview, đặt tên rõ ràng và không xem job đó là quality gate hoàn chỉnh.
+Flags like `-DskipTests`, `-Dmaven.test.skip=true`, or Gradle exclusions skipping `test` speed up runs at the cost of skipping behavioral verification. Never use them in required pull-request checks. If you create a preview-only Javadoc job, name it clearly and never treat it as a full quality gate.
 
-Với Maven, failIfNoTests mặc định của Surefire là false; nếu module bắt buộc phải có test, cấu hình true như ví dụ để phát hiện test discovery bị hỏng.
+In Maven, Surefire's `failIfNoTests` defaults to `false`; if a module must contain tests, set it to `true` as shown above so broken test discovery fails the build.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Local compile được, CI báo lỗi API | JDK hoặc release target khác nhau. | Pin toolchain, đặt --release và ghi phiên bản JDK vào log. |
-| Unit test không chạy nhưng build vẫn xanh | Không tìm thấy test, test bị skip hoặc provider chưa cấu hình. | Bật fail-if-no-tests, kiểm tra dependency JUnit và bỏ cờ skip trong quality gate. |
-| Ví dụ trong snippet sai nhưng Javadoc vẫn thành công | Javadoc chỉ trích snippet, không biên dịch/chạy mã. | Đưa external snippet vào source được compile hoặc tạo test/smoke test riêng. |
-| Javadoc không chạy trong pipeline | Maven report goal chưa được gọi hoặc Gradle task chưa được thêm vào lệnh CI. | Gọi javadoc:javadoc hoặc javadoc tường minh. |
-| Javadoc có warning nhưng job vẫn xanh | Chính sách fail-on-warning chưa bật. | Dùng -Werror, Maven failOnWarnings hoặc cấu hình tương ứng trong build tool. |
-| Javadoc báo không tìm thấy snippet | Sai package snippet-files, --snippet-path hoặc source root. | Kiểm tra cấu trúc package và đường dẫn snippet; xem lại bài về external snippet. |
-| Tiếng Việt hiển thị sai trong HTML | Encoding source và output không thống nhất. | Lưu UTF-8, cấu hình Javadoc encoding và output encoding UTF-8. |
-| Build local đạt nhưng CI báo thiếu test/dependency | Khác cache, Wrapper hoặc file lock. | Dùng Wrapper, commit lock/configuration và không dựa vào thư viện cài cục bộ. |
-| Javadoc HTML tồn tại dù job lỗi | Javadoc đã ghi một phần output trước khi gặp error. | Tin mã thoát; không publish artifact khi job thất bại. |
-| CI chạy lâu sau mỗi thay đổi nhỏ | Tải dependency lặp lại hoặc job chạy thừa. | Cache dependency theo lock/POM/Gradle files; tách job theo nhu cầu mà vẫn giữ cùng commit. |
+| Compiles locally, fails API check in CI | Different JDK or release target. | Pin toolchain, set `--release`, and log JDK versions. |
+| Unit tests do not run yet build stays green | No tests discovered, tests skipped, or provider misconfigured. | Enable fail-if-no-tests, check JUnit dependencies, remove skip flags from quality gates. |
+| Snippet example is broken yet Javadoc succeeds | Javadoc extracts snippets without compiling/running code. | Move external snippets into compiled sources or add dedicated tests/smoke tests. |
+| Javadoc does not run in pipeline | Maven report goal uninvoked or Gradle `javadoc` task missing from CI command. | Call `javadoc:javadoc` or `javadoc` explicitly. |
+| Javadoc logs warnings yet job passes | Fail-on-warnings policy disabled. | Enable `-Werror`, Maven `failOnWarnings`, or equivalent build settings. |
+| Javadoc reports missing snippet | Wrong `snippet-files` package, `--snippet-path`, or source root. | Check package structure and snippet paths; review the external snippet lesson. |
+| Vietnamese text renders wrongly in HTML | Mismatched source and output encoding. | Save UTF-8; set Javadoc input and output encoding to UTF-8. |
+| Local build passes, CI reports missing tests/dependencies | Different caches, Wrapper, or lockfiles. | Use Wrappers, commit lock/config files, avoid locally installed libraries. |
+| Javadoc HTML exists despite job failing | Javadoc wrote partial files before hitting an error. | Trust exit codes; never publish artifacts when a job fails. |
+| CI runs slowly on tiny edits | Repeated dependency downloads or redundant jobs. | Cache dependencies by lock/POM/Gradle files; split jobs while keeping the same commit. |
 
-## 12. Checklist trước khi bật quality gate bắt buộc
+## 12. Checklist Before Enforcing Mandatory Quality Gates
 
-- [ ] JDK và build tool version được pin.
-- [ ] Compiler dùng --release phù hợp với support policy.
-- [ ] Source và Javadoc dùng UTF-8 nhất quán.
-- [ ] Test framework và test engine đã được cấu hình.
-- [ ] Build thất bại khi test được yêu cầu nhưng không có test nào chạy.
-- [ ] Ví dụ được trích trong tài liệu có compile/smoke test nếu được mô tả là runnable.
-- [ ] Javadoc được gọi tường minh trong pipeline.
-- [ ] DocLint được bật và warning policy được quyết định rõ.
-- [ ] CI kiểm tra exit code thay vì chỉ kiểm tra file output.
-- [ ] Test report và Javadoc HTML được lưu làm artifact để review.
-- [ ] Không có cờ skip/continue-on-error làm suy yếu quality gate.
-- [ ] Các job trong ma trận chạy cùng commit và cấu hình dependency.
+- [ ] JDK and build-tool versions are pinned.
+- [ ] Compiler sets `--release` matching support policy.
+- [ ] Sources and Javadoc consistently use UTF-8.
+- [ ] Test framework and test engine are properly configured.
+- [ ] Build fails when required tests are missing or zero tests run.
+- [ ] Runnable examples cited in docs have compile/smoke tests.
+- [ ] Javadoc is invoked explicitly in the pipeline.
+- [ ] DocLint is enabled with an explicit warning policy.
+- [ ] CI inspects exit codes rather than just checking output files.
+- [ ] Test reports and Javadoc HTML are archived as artifacts for review.
+- [ ] No skip or `continue-on-error` flags weaken quality gates.
+- [ ] Matrix jobs execute against the exact same commit and dependency config.
 
-### Bài tự luyện
+### Practice Exercises
 
-1. Cố ý đổi tên tham số trong GreetingService nhưng giữ nguyên @param. Quan sát Javadoc/DocLint thất bại như thế nào.
-2. Xóa test class nhưng giữ cấu hình failIfNoTests=true. Xác nhận pipeline không còn xanh.
-3. Thay nội dung snippet bằng một lời gọi API không tồn tại. Vì sao chỉ chạy Javadoc chưa đủ để phát hiện lỗi compile?
-4. Bỏ lệnh javadoc:javadoc khỏi Maven workflow. Xác nhận verify vẫn chạy test nhưng không tạo report Javadoc theo cấu hình ví dụ.
-5. Bỏ task javadoc khỏi lệnh Gradle. Kiểm tra sự khác nhau giữa check và javadoc.
-6. Chạy build bằng JDK 25 với --release 18, sau đó thử dùng một API chỉ có từ release mới hơn. Giải thích vì sao compiler từ chối.
-7. Tạo warning DocLint và bật failOnWarnings. Xác nhận job thất bại dù HTML có thể đã được ghi.
-8. Lưu test report và Javadoc HTML làm artifact. Thử mở chúng từ một lần CI thất bại để xác định bước lỗi.
+1. Intentionally rename a parameter in `GreetingService` while leaving `@param` unchanged. Observe how Javadoc/DocLint fails.
+2. Delete the test class while keeping `failIfNoTests=true`. Verify the pipeline no longer stays green.
+3. Replace snippet content with a call to a non-existent API. Why is running Javadoc alone insufficient to catch the compile error?
+4. Remove `javadoc:javadoc` from the Maven workflow. Confirm `verify` still runs tests without generating Javadoc reports per the example config.
+5. Remove the `javadoc` task from the Gradle command. Contrast `check` with `javadoc`.
+6. Build with JDK 25 using `--release 18`, then try calling an API added in a newer release. Explain why the compiler rejects it.
+7. Introduce a DocLint warning and enable `failOnWarnings`. Confirm the job fails even though partial HTML may have been written.
+8. Upload test reports and Javadoc HTML as artifacts. Open them from a failed CI run to pinpoint the failing step.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): --release, encoding và hành vi compiler.
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): --release, -Xdoclint, -Werror, encoding và mã thoát của Javadoc.
-- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): compile source/test source và cấu hình release.
-- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): chạy unit test, report và hành vi khi không tìm thấy test.
-- [Apache Maven Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/javadoc-mojo.html): goal javadoc:javadoc, release, doclint, failOnError, failOnWarnings và encoding.
-- [Gradle Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): chọn JDK cho compile, test và Javadoc; phân biệt toolchain với --release.
-- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): task compileJava, compileTestJava, test, javadoc, check và build.
-- [Gradle StandardJavadocDocletOptions](https://docs.gradle.org/current/javadoc/org/gradle/external/javadoc/StandardJavadocDocletOptions.html): cấu hình encoding và tùy chọn Standard Doclet.
-- [GitHub actions/setup-java](https://github.com/actions/setup-java): chọn JDK và cache dependency Maven/Gradle trong GitHub Actions.
+- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, encoding, and compiler behavior.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `--release`, `-Xdoclint`, `-Werror`, encoding, and Javadoc exit codes.
+- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): compiling main/test sources and release configuration.
+- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): running unit tests, reporting, and zero-test behavior.
+- [Apache Maven Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/javadoc-mojo.html): `javadoc:javadoc` goal, release, doclint, `failOnError`, `failOnWarnings`, and encoding.
+- [Gradle Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): selecting JDKs for compile, test, and Javadoc; distinguishing toolchains from `--release`.
+- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `compileTestJava`, `test`, `javadoc`, `check`, and `build` tasks.
+- [Gradle StandardJavadocDocletOptions](https://docs.gradle.org/current/javadoc/org/gradle/external/javadoc/StandardJavadocDocletOptions.html): configuring encoding and Standard Doclet options.
+- [GitHub actions/setup-java](https://github.com/actions/setup-java): selecting JDKs and caching Maven/Gradle dependencies in GitHub Actions.
 
-**Ghi nhớ:** Một pipeline tài liệu đáng tin cậy phải compile source và ví dụ, chạy test, smoke test ví dụ có thể thực thi, rồi tạo Javadoc với DocLint. Maven cần gọi goal Javadoc rõ ràng; Gradle cần gọi task javadoc rõ ràng. Hãy pin toolchain, kiểm tra mã thoát và lưu report/HTML để mỗi thay đổi API đều có bằng chứng kiểm chứng trước khi merge.
+**Key Takeaway:** A reliable documentation pipeline must compile sources and examples, run tests, smoke-test runnable examples, and build Javadoc with DocLint. Maven requires calling the Javadoc goal explicitly; Gradle requires calling the `javadoc` task explicitly. Pin toolchains, inspect exit codes, and retain reports/HTML so every API change has verification evidence before merge.

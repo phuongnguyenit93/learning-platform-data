@@ -1,59 +1,59 @@
-# Tạo virtual thread bằng builder và executor theo tác vụ trong Java 27
+# Creating Virtual Threads with Builders and Per-Task Executors in Java 27
 
-**Virtual thread** là một loại `Thread` được Java runtime quản lý, có chi phí tài nguyên thấp hơn nhiều trong những trường hợp điển hình so với việc tạo một platform thread riêng cho mỗi yêu cầu. Đây là nền tảng để tiếp tục viết code Java theo phong cách **một luồng thực thi tuần tự cho một tác vụ**, trong khi ứng dụng vẫn xử lý được rất nhiều tác vụ đang chờ I/O.
+A **virtual thread** is a kind of `Thread` managed by the Java runtime that has much lower resource overhead in typical cases than creating a dedicated platform thread for every request. It serves as the foundation for continuing to write Java code in the style of **one sequential execution flow per task**, while enabling an application to handle a great many tasks waiting on I/O.
 
-Trong **Java 27**, có hai cách tạo virtual thread rất đáng học:
+In **Java 27**, there are two key ways to create virtual threads worth learning:
 
-1. **`Thread.ofVirtual()` và `Thread.Builder.OfVirtual`** — trực tiếp tạo một virtual thread, đặt tên, cấu hình và chủ động `start()`/`join()`.
-2. **`Executors.newVirtualThreadPerTaskExecutor()`** — nhận các tác vụ và tạo **virtual thread mới cho mỗi tác vụ**, tích hợp `Future`, `submit`, `invokeAll` và vòng đời `ExecutorService`.
+1. **`Thread.ofVirtual()` and `Thread.Builder.OfVirtual`** — directly create a virtual thread, name it, configure it, and explicitly call `start()`/`join()`.
+2. **`Executors.newVirtualThreadPerTaskExecutor()`** — accept tasks and create **a new virtual thread for each task**, integrating `Future`, `submit`, `invokeAll`, and the `ExecutorService` lifecycle.
 
-Bài học thuộc chương **Virtual threads và ngữ cảnh tác vụ** của module **Java 27 và các kiến thức liên quan**. Mọi ví dụ chính sử dụng API chuẩn đã ổn định, không cần `--enable-preview`. Trọng tâm là tạo, quản lý và chọn cách thực thi, không chỉ đơn giản gọi được phương thức.
+This lesson belongs to the chapter **Virtual Threads and Task Context** of the module **Java 27 and Related Topics**. All main examples use stable standard APIs, requiring no `--enable-preview`. The focus is on creating, managing, and choosing execution strategies, rather than simply calling a method.
 
-## 1. Virtual thread giải quyết bài toán nào?
+## 1. What problem do virtual threads solve?
 
-Với mô hình **platform thread**, phần lớn triển khai Java ánh xạ luồng Java tới luồng hệ điều hành. Số platform thread có thể tạo và duy trì bị giới hạn bởi bộ nhớ, stack, lịch trình của OS và tài nguyên máy.
+Under the **platform thread** model, most Java implementations map a Java thread to an operating system thread. The number of platform threads that can be created and maintained is bounded by memory, stack space, OS scheduling, and machine resources.
 
-Trong các ứng dụng **I/O-bound** như HTTP service, truy vấn database, gọi dịch vụ từ xa hoặc xử lý nhiều kết nối có thời gian chờ, mỗi tác vụ có thể tốn rất ít CPU nhưng bị chặn trong thời gian dài. Virtual thread cho phép Java runtime **tạm dừng một tác vụ đang chờ** và dành platform thread bên dưới cho tác vụ khác khi thao tác chặn hỗ trợ cơ chế này.
+In **I/O-bound** applications such as HTTP services, database queries, remote service calls, or handling many connections with wait times, each task may consume very little CPU while being blocked for long periods. Virtual threads allow the Java runtime to **suspend a waiting task** and yield the underlying platform thread to another task when the blocking operation supports this mechanism.
 
 ```text
-Nhiều virtual threads (các tác vụ):
-    VT-A ── chờ HTTP ────────────► chạy tiếp
-    VT-B ── chờ database ──► chạy tiếp
-    VT-C ── thực thi ──► chờ I/O ──► chạy tiếp
+Many virtual threads (tasks):
+    VT-A ── waiting on HTTP ───────────► continues
+    VT-B ── waiting on database ──► continues
+    VT-C ── executing ──► waiting on I/O ──► continues
 
-Một số ít platform threads (carriers):
-    carrier-1: chạy A → chạy C → chạy B → ...
-    carrier-2: chạy B → chạy A → ...
+A few platform threads (carriers):
+    carrier-1: runs A → runs C → runs B → ...
+    carrier-2: runs B → runs A → ...
 ```
 
-Sơ đồ chỉ minh họa. Runtime lựa chọn thời điểm gắn (*mount*) virtual thread lên carrier và tạm tháo (*unmount*) theo cơ chế scheduling; **không có bảo đảm một virtual thread luôn dùng cùng một carrier**.
+The diagram is illustrative only. The runtime chooses when to attach (*mount*) a virtual thread onto a carrier and detach (*unmount*) it according to its scheduling mechanism; **there is no guarantee that a virtual thread always uses the same carrier**.
 
-Virtual threads rất hữu ích khi có **nhiều tác vụ phần lớn thời gian đang chờ**. Chúng **không làm CPU nhanh hơn**, không biến mã đồng bộ thành mã không chặn theo nghĩa của hệ điều hành, và không thay thế việc quản lý transaction, giới hạn kết nối, timeout hoặc đồng bộ dữ liệu.
+Virtual threads are very useful when there are **many tasks spending most of their time waiting**. They **do not make the CPU faster**, do not turn synchronous code into non-blocking code in the OS sense, and do not replace transaction management, connection limits, timeouts, or data synchronization.
 
-### 1.1. Sự khác biệt quan trọng
+### 1.1. Key differences
 
-| Đặc điểm | Platform thread | Virtual thread |
+| Characteristic | Platform thread | Virtual thread |
 | --- | --- | --- |
-| Đơn vị thực thi Java | `Thread` | `Thread` |
-| Ai chủ yếu scheduling? | Hệ điều hành | Java runtime, chạy nhờ carrier platform threads |
-| Chi phí cho số lượng lớn tác vụ chờ I/O | Thường cao hơn | Thường thấp hơn đáng kể |
-| Thích hợp | CPU-bound và đa dạng tác vụ | Nhiều tác vụ độc lập, chủ yếu chờ I/O |
-| Tương tác `Thread.currentThread()` | Trả platform thread hiện tại | Trả **virtual thread** hiện tại |
-| Cơ chế chờ hoàn thành | `join()`, executor/Future | Cũng là `join()`, executor/Future |
-| Có thread-local variables? | Có | Có, nhưng cần cân nhắc chi phí/ngữ cảnh |
-| Có phải tài nguyên vô hạn? | Không | **Không**: mỗi task, stack, context và I/O vẫn tốn tài nguyên |
+| Java execution unit | `Thread` | `Thread` |
+| Who primarily schedules? | Operating system | Java runtime, running via carrier platform threads |
+| Cost for large numbers of I/O-waiting tasks | Typically higher | Typically significantly lower |
+| Suited for | CPU-bound and diverse workloads | Many independent tasks, mostly waiting on I/O |
+| `Thread.currentThread()` behavior | Returns current platform thread | Returns current **virtual thread** |
+| Completion waiting mechanism | `join()`, executor/Future | Also `join()`, executor/Future |
+| Thread-local variables? | Yes | Yes, though cost/context must be considered |
+| Infinite resource? | No | **No**: each task, stack, context, and I/O still consumes resources |
 
-Đừng hình dung “virtual thread = platform thread bị chia nhỏ thành các slot cố định”. Virtual thread là đối tượng Thread với vòng đời riêng; carrier chỉ là tài nguyên runtime dùng để thực thi chúng.
+Do not picture "virtual thread = platform thread sliced into fixed slots." A virtual thread is a Thread object with its own lifecycle; a carrier is simply a runtime resource used to execute them.
 
-## 2. Tạo nhanh một virtual thread bằng `Thread.ofVirtual().start(...)`
+## 2. Quickly creating a virtual thread with `Thread.ofVirtual().start(...)`
 
-Dạng đơn giản nhất:
+The simplest form:
 
 ```java
 public class FirstVirtualThread {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = Thread.ofVirtual().start(() -> {
-            System.out.println("Là virtual? "
+            System.out.println("Is virtual? "
                     + Thread.currentThread().isVirtual());
         });
 
@@ -62,25 +62,25 @@ public class FirstVirtualThread {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Là virtual? true
+Is virtual? true
 ```
 
-Diễn giải:
+Explanation:
 
-1. `Thread.ofVirtual()` trả về một `Thread.Builder.OfVirtual`.
-2. `start(Runnable task)` **tạo và bắt đầu** một virtual thread thực thi `task`.
-3. `Thread.currentThread()` trong lambda trả về virtual thread đang thực thi, **không phải carrier thread**.
-4. `isVirtual()` kiểm tra loại thread.
-5. `worker.join()` làm thread gọi chờ tới khi `worker` kết thúc.
+1. `Thread.ofVirtual()` returns a `Thread.Builder.OfVirtual`.
+2. `start(Runnable task)` **creates and starts** a virtual thread executing `task`.
+3. `Thread.currentThread()` inside the lambda returns the executing virtual thread, **not the carrier thread**.
+4. `isVirtual()` checks the thread type.
+5. `worker.join()` makes the calling thread wait until `worker` terminates.
 
-**Không bỏ `join()` trong ví dụ ngắn chỉ vì “thread nhẹ và chạy nhanh”.** Virtual threads là daemon threads; riêng chúng không giữ JVM còn chạy. Nếu `main` kết thúc và không có non-daemon threads khác, chương trình có thể thoát trước khi tác vụ virtual hoàn tất.
+**Do not omit `join()` in short examples just because "the thread is lightweight and fast."** Virtual threads are daemon threads; on their own they do not keep the JVM alive. If `main` finishes and no other non-daemon threads remain, the program can exit before the virtual task completes.
 
-### 2.1. `Thread.startVirtualThread(...)`: cú pháp rút gọn
+### 2.1. `Thread.startVirtualThread(...)`: shorthand syntax
 
-Java có factory tiện lợi:
+Java provides a convenience factory:
 
 ```java
 Thread task = Thread.startVirtualThread(() -> {
@@ -90,16 +90,16 @@ Thread task = Thread.startVirtualThread(() -> {
 task.join();
 ```
 
-Dạng này phù hợp khi chỉ cần **khởi chạy ngay một tác vụ**, không cần cấu hình builder. Nó cũng trả về `Thread` để có thể `join` hoặc `interrupt`.
+This form is suitable when you simply need to **launch a task immediately** without configuring the builder. It also returns a `Thread` so you can `join` or `interrupt` it.
 
-Không có “hồ chứa virtual thread” trong hai lệnh trên; mỗi lần gọi tạo một virtual thread mới cho tác vụ được cung cấp.
+There is no "virtual thread pool" behind these two calls; each invocation creates a new virtual thread for the supplied task.
 
-## 3. `unstarted(...)`: tạo trước, bắt đầu sau
+## 3. `unstarted(...)`: create first, start later
 
-Nếu muốn tạo đối tượng Thread trước khi lên lịch chạy:
+If you want to create the Thread object before scheduling it to run:
 
 ```java
-Runnable job = () -> System.out.println("Đang xử lý");
+Runnable job = () -> System.out.println("Processing");
 
 Thread worker = Thread.ofVirtual()
         .name("import-customer")
@@ -112,22 +112,22 @@ worker.start();
 worker.join();
 ```
 
-Phân biệt:
+Distinctions:
 
-| API | Khi trả về | Bước tiếp theo |
+| API | On return | Next step |
 | --- | --- | --- |
-| `Thread.ofVirtual().start(task)` | Virtual thread **đã được start** | Có thể `join()`, `interrupt()` |
-| `Thread.ofVirtual().unstarted(task)` | Virtual thread ở trạng thái `NEW` | Phải gọi `start()` khi muốn chạy |
-| `Thread.startVirtualThread(task)` | Virtual thread **đã được start** | Có thể `join()` |
-| `ThreadFactory.newThread(task)` | Một thread **chưa start** | Cần gọi `start()` hoặc giao cho cơ chế quản lý thích hợp |
+| `Thread.ofVirtual().start(task)` | Virtual thread **already started** | Can `join()`, `interrupt()` |
+| `Thread.ofVirtual().unstarted(task)` | Virtual thread in `NEW` state | Must call `start()` when ready to run |
+| `Thread.startVirtualThread(task)` | Virtual thread **already started** | Can `join()` |
+| `ThreadFactory.newThread(task)` | An **unstarted** thread | Must call `start()` or pass to an appropriate management mechanism |
 
-`Thread.start()` chỉ được gọi **một lần** cho một Thread. Nếu cố gọi lại sau khi thread đã được start, JVM ném `IllegalThreadStateException`, kể cả khi tác vụ đó đã kết thúc. Muốn chạy lại hành vi, hãy tạo **Thread mới**.
+`Thread.start()` can only be called **once** per Thread. Attempting to call it again after the thread has been started causes the JVM to throw `IllegalThreadStateException`, even if that task has already finished. To run the behavior again, create a **new Thread**.
 
-`unstarted` hữu ích khi code cần gắn metadata hoặc đăng ký đối tượng Thread trước khi bắt đầu. Với ứng dụng xử lý hàng loạt, thường nên giao lifecycle cho executor thay vì tự quản lý hàng nghìn đối tượng Thread.
+`unstarted` is useful when code needs to attach metadata or register the Thread object before starting. For batch-processing applications, it is usually better to hand lifecycle management to an executor rather than manually managing thousands of Thread objects.
 
-## 4. Builder cho tên, factory và xử lý ngoại lệ
+## 4. Builders for naming, factories, and exception handling
 
-`Thread.ofVirtual()` tạo builder với các thao tác cấu hình hiện hành:
+`Thread.ofVirtual()` creates a builder with the current configuration operations:
 
 ```java
 Thread.Builder.OfVirtual builder = Thread.ofVirtual()
@@ -137,21 +137,21 @@ Thread.Builder.OfVirtual builder = Thread.ofVirtual()
                 System.err.println(thread.getName() + ": " + error));
 ```
 
-Các API chính:
+Key APIs:
 
-| Builder method | Công dụng | Ghi chú |
+| Builder method | Purpose | Notes |
 | --- | --- | --- |
-| `name("worker-a")` | Đặt tên cố định | Phù hợp một thread |
-| `name("worker-", 0)` | Đặt tiền tố + bộ đếm | Những thread được builder/factory tạo có tên phân biệt |
-| `inheritInheritableThreadLocals(false)` | Không kế thừa các giá trị `InheritableThreadLocal` ban đầu | Quan trọng khi không muốn mang context từ thread tạo |
-| `uncaughtExceptionHandler(handler)` | Xử lý exception không được bắt từ `Runnable` | Độc lập với cơ chế báo lỗi qua `Future` |
-| `start(task)` | Tạo và khởi chạy ngay | Trả `Thread` |
-| `unstarted(task)` | Tạo nhưng chưa chạy | Trả `Thread` |
-| `factory()` | Tạo `ThreadFactory` với cấu hình builder | Phù hợp cho executor tùy chỉnh |
+| `name("worker-a")` | Sets a fixed name | Suitable for a single thread |
+| `name("worker-", 0)` | Sets a prefix + counter | Threads created by the builder/factory get distinct names |
+| `inheritInheritableThreadLocals(false)` | Does not inherit initial `InheritableThreadLocal` values | Important when you do not want to carry context from the creating thread |
+| `uncaughtExceptionHandler(handler)` | Handles uncaught exceptions from a `Runnable` | Independent of error reporting via `Future` |
+| `start(task)` | Creates and starts immediately | Returns `Thread` |
+| `unstarted(task)` | Creates without starting | Returns `Thread` |
+| `factory()` | Creates a `ThreadFactory` with the builder's configuration | Suitable for custom executors |
 
-### 4.1. Đặt tên để quan sát tác vụ
+### 4.1. Naming for task observability
 
-Virtual thread **không có tên mặc định**; `getName()` có thể trả chuỗi rỗng. Khi dùng log, stack trace hoặc công cụ chẩn đoán, tên có ý nghĩa sẽ giúp nhận diện tác vụ.
+Virtual threads **do not have a default name**; `getName()` may return an empty string. When inspecting logs, stack traces, or diagnostic tools, meaningful names help identify tasks.
 
 ```java
 Thread job = Thread.ofVirtual()
@@ -161,13 +161,13 @@ Thread job = Thread.ofVirtual()
 job.join();
 ```
 
-Kết quả:
+Output:
 
 ```text
 report-generator
 ```
 
-Khi có nhiều tác vụ, dùng tiền tố và bộ đếm thay vì đặt cùng một tên cho tất cả:
+When there are multiple tasks, use a prefix and counter instead of giving all of them the same name:
 
 ```java
 ThreadFactory factory = Thread.ofVirtual()
@@ -186,36 +186,36 @@ first.join();
 second.join();
 ```
 
-Hai thread có tên tương ứng `request-1` và `request-2`, nhưng **thứ tự in ra màn hình không được bảo đảm**. Factory được tạo từ builder là an toàn cho việc tạo thread từ nhiều luồng đồng thời; không cần tự đồng bộ chỉ để cấp tên theo bộ đếm của factory.
+The two threads are named `request-1` and `request-2` respectively, though **the order printed to the console is not guaranteed**. A factory created from a builder is safe for creating threads from multiple concurrent threads; you do not need to synchronize manually just to assign counter-based names from the factory.
 
-### 4.2. Uncaught exception handler không thay `Future.get()`
+### 4.2. Uncaught exception handlers do not replace `Future.get()`
 
-Khi trực tiếp khởi chạy `Runnable` và ngoại lệ không được bắt trong thân tác vụ, handler của thread có thể nhận ngoại lệ:
+When starting a `Runnable` directly and an exception goes uncaught in the task body, the thread's handler can receive the exception:
 
 ```java
 Thread failed = Thread.ofVirtual()
         .name("failing-task")
         .uncaughtExceptionHandler((thread, error) ->
-                System.out.println("Lỗi ở " + thread.getName()
+                System.out.println("Error in " + thread.getName()
                         + ": " + error.getMessage()))
         .start(() -> {
-            throw new IllegalStateException("Không xử lý được");
+            throw new IllegalStateException("Unable to process");
         });
 
 failed.join();
 ```
 
-Kết quả:
+Output:
 
 ```text
-Lỗi ở failing-task: Không xử lý được
+Error in failing-task: Unable to process
 ```
 
-**Lưu ý:** `Thread.join()` chỉ chờ thread kết thúc, **không tự ném lại ngoại lệ** của thân tác vụ. Ngược lại, khi gửi `Callable` bằng `ExecutorService.submit(...)`, ngoại lệ thường được giữ trong `Future` và nhận qua `Future.get()` dưới dạng `ExecutionException`. Đừng giả định handler builder sẽ nhận mọi lỗi bên trong tác vụ do executor quản lý.
+**Note:** `Thread.join()` only waits for the thread to terminate; it **does not rethrow exceptions** from the task body. Conversely, when submitting a `Callable` via `ExecutorService.submit(...)`, exceptions are normally captured in the `Future` and retrieved via `Future.get()` as an `ExecutionException`. Do not assume a builder's handler will receive every error inside tasks managed by an executor.
 
-## 5. `ThreadFactory`: cầu nối giữa builder và framework
+## 5. `ThreadFactory`: bridging builders and frameworks
 
-`ThreadFactory` là interface tạo thread theo cấu hình đã chọn. Factory không phải executor; bản thân nó **không nhận hàng đợi, không quản lý tác vụ và không tự khởi chạy thread**:
+`ThreadFactory` is an interface that creates threads with a chosen configuration. A factory is not an executor; by itself it **does not accept queues, manage tasks, or start threads automatically**:
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -225,20 +225,20 @@ ThreadFactory factory = Thread.ofVirtual()
         .factory();
 
 Thread worker = factory.newThread(() -> {
-    System.out.println("Đọc dữ liệu");
+    System.out.println("Reading data");
 });
 
 worker.start();
 worker.join();
 ```
 
-Giá trị của factory là tách **cách tạo thread** khỏi **thành phần sử dụng thread**. Nó đặc biệt hữu ích khi framework hoặc executor có phương thức nhận `ThreadFactory`.
+The value of a factory is separating **how threads are created** from **the component that uses threads**. It is especially useful when a framework or executor exposes a method accepting a `ThreadFactory`.
 
-Khi cần một executor đặt tên virtual threads theo ý muốn, có thể truyền factory này vào `Executors.newThreadPerTaskExecutor(factory)`, thay vì tự quản lý nhiều `Thread`.
+When you need an executor that names virtual threads as desired, you can pass this factory into `Executors.newThreadPerTaskExecutor(factory)` instead of managing many `Thread` objects yourself.
 
-## 6. Executor theo tác vụ: `Executors.newVirtualThreadPerTaskExecutor()`
+## 6. Per-task executor: `Executors.newVirtualThreadPerTaskExecutor()`
 
-Đây là API quan trọng khi cần xử lý **nhiều tác vụ độc lập**:
+This is the essential API when you need to handle **many independent tasks**:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -247,45 +247,45 @@ import java.util.concurrent.Executors;
 try (ExecutorService executor =
              Executors.newVirtualThreadPerTaskExecutor()) {
 
-    executor.execute(() -> System.out.println("Task A"));
-    executor.execute(() -> System.out.println("Task B"));
+    executor.submit(() -> System.out.println("Task A"));
+    executor.submit(() -> System.out.println("Task B"));
 }
 ```
 
-Mỗi tác vụ được executor chấp nhận sẽ được chạy bằng **một virtual thread mới**. Khi đóng executor bằng `try-with-resources`, chương trình tiến hành shutdown có trật tự và chờ các tác vụ đã gửi hoàn tất.
+Each task accepted by the executor runs in **a new virtual thread**. When closing the executor with `try-with-resources`, the program performs an orderly shutdown and waits for submitted tasks to complete.
 
-Hai điểm cần tránh nhầm:
+Two misconceptions to avoid:
 
-- **Đây không phải pool** một số virtual threads cố định để tái sử dụng. Mỗi task có virtual thread riêng; executor không phải bộ đếm cố định worker threads.
-- **Không có giới hạn số virtual threads do chính API này áp đặt.** Nếu gửi hàng triệu tác vụ đồng thời, ứng dụng vẫn có thể cạn RAM, connection pool, file descriptors hoặc giới hạn API bên ngoài.
+- **This is not a pool** of a fixed number of virtual threads for reuse. Each task gets its own virtual thread; the executor is not a fixed counter of worker threads.
+- **There is no limit on the number of virtual threads imposed by this API itself.** If millions of concurrent tasks are submitted, the application can still exhaust RAM, connection pools, file descriptors, or external API limits.
 
-### 6.1. So sánh với fixed thread pool
+### 6.1. Comparison with a fixed thread pool
 
 ```java
 ExecutorService platformPool = Executors.newFixedThreadPool(8);
 ExecutorService virtualPerTask = Executors.newVirtualThreadPerTaskExecutor();
 ```
 
-| Tiêu chí | `newFixedThreadPool(8)` | `newVirtualThreadPerTaskExecutor()` |
+| Criterion | `newFixedThreadPool(8)` | `newVirtualThreadPerTaskExecutor()` |
 | --- | --- | --- |
-| Mô hình chính | Tái sử dụng khoảng 8 worker platform threads | Virtual thread mới cho **từng** task |
-| Số task đang chờ CPU/I/O trong executor | Task có thể xếp hàng đợi | Có thể tạo rất nhiều virtual threads cùng tồn tại |
-| Giới hạn đồng thời mặc định | Số worker threads (8) | **Không bị giới hạn bởi một pool size** |
-| Phù hợp điển hình | Công việc cần giới hạn số worker/CPU | Nhiều tác vụ độc lập chờ I/O |
-| Vấn đề vẫn phải giải quyết | Queue, capacity, shutdown, lỗi | Tài nguyên đích, backpressure, timeout, shutdown, lỗi |
+| Primary model | Reuses around 8 worker platform threads | New virtual thread for **each** task |
+| Tasks waiting for CPU/I/O in executor | Tasks may sit in a queue | Can create very many coexisting virtual threads |
+| Default concurrency limit | Number of worker threads (8) | **Not bounded by a pool size** |
+| Typical fit | Work requiring bounded worker/CPU count | Many independent tasks waiting on I/O |
+| Issues still to solve | Queueing, capacity, shutdown, errors | Downstream resources, backpressure, timeouts, shutdown, errors |
 
-Không dùng `newFixedThreadPool(n, Thread.ofVirtual().factory())` như một “virtual thread pool” mặc định. Virtual threads được thiết kế để **không cần pool và tái sử dụng theo cách này**. Nếu cần giới hạn tác vụ, hãy đặt giới hạn ở **tài nguyên hoặc số công việc được nhận**, không tái tạo mô hình pool cố định chỉ vì đó là cách cũ.
+Do not use `newFixedThreadPool(n, Thread.ofVirtual().factory())` as a default "virtual thread pool." Virtual threads are designed so they **do not need pooling and reuse in this manner**. If you need to limit tasks, place the limit on **the resource or the number of admitted jobs**, rather than recreating a fixed-pool pattern simply out of habit.
 
-## 7. `execute` và `submit`: theo dõi kết quả khác nhau
+## 7. `execute` and `submit`: different result tracking
 
-Với `ExecutorService`:
+With `ExecutorService`:
 
-- `execute(Runnable)` gửi tác vụ `Runnable`, **không trả `Future`**.
-- `submit(Runnable)` trả `Future<?>` để theo dõi hoàn tất/hủy; `get()` trả `null` khi tác vụ hoàn thành bình thường.
-- `submit(Callable<T>)` trả `Future<T>`; `get()` trả kết quả hoặc báo lỗi.
-- `invokeAll(...)` gửi một nhóm `Callable` và chờ toàn bộ nhóm hoàn tất (hoặc đến timeout ở overload tương ứng).
+- `execute(Runnable)` submits a `Runnable` task and **does not return a `Future`**.
+- `submit(Runnable)` returns a `Future<?>` to track completion/cancellation; `get()` returns `null` when the task completes normally.
+- `submit(Callable<T>)` returns a `Future<T>`; `get()` returns the result or reports errors.
+- `invokeAll(...)` submits a collection of `Callable`s and waits for the whole batch to complete (or until the timeout in the corresponding overload).
 
-Ví dụ dùng `Callable`:
+Example using `Callable`:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -304,11 +304,11 @@ try (ExecutorService executor =
 }
 ```
 
-Một `Callable<T>` được phép trả giá trị và khai báo checked exception. Phần thân có thể dùng các API blocking thông thường, nhưng phải tuân theo timeout, cancellation và những giới hạn tài nguyên thực tế.
+A `Callable<T>` is allowed to return a value and declare checked exceptions. Its body can use standard blocking APIs, but must obey timeouts, cancellation, and real resource limits.
 
-### 7.1. `Future.get()` xử lý lỗi thế nào?
+### 7.1. How does `Future.get()` handle errors?
 
-Nếu task ném exception, `Future.get()` ném `ExecutionException`, có thể lấy nguyên nhân qua `getCause()`:
+If the task throws an exception, `Future.get()` throws `ExecutionException`, whose cause can be retrieved via `getCause()`:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -317,7 +317,7 @@ try (var executor = java.util.concurrent.Executors
         .newVirtualThreadPerTaskExecutor()) {
 
     var result = executor.submit(() -> {
-        throw new IllegalStateException("Dữ liệu không hợp lệ");
+        throw new IllegalStateException("Invalid data");
     });
 
     try {
@@ -328,19 +328,19 @@ try (var executor = java.util.concurrent.Executors
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Dữ liệu không hợp lệ
+Invalid data
 ```
 
-Nếu tác vụ bị hủy, `get()` có thể ném `CancellationException`. Nếu thread đang chờ `get()` bị interrupt, nó có thể ném `InterruptedException`. Phải xử lý đúng các nhánh này theo hợp đồng của tầng ứng dụng.
+If the task was cancelled, `get()` can throw `CancellationException`. If the thread waiting on `get()` is interrupted, it can throw `InterruptedException`. Handle each of these branches properly according to the application layer's contract.
 
-**Đừng gửi hàng loạt task bằng `submit` rồi bỏ luôn mọi `Future` khi việc biết task thất bại là quan trọng.** Exception có thể bị giữ trong kết quả nhưng không được quan sát.
+**Do not submit batches of tasks with `submit` and discard all `Future`s when knowing whether tasks failed matters.** Exceptions can remain trapped in the results unobserved.
 
-## 8. Tạo executor theo tác vụ với builder tùy chỉnh
+## 8. Creating a per-task executor with a custom builder
 
-`newVirtualThreadPerTaskExecutor()` đủ cho đa số trường hợp. Khi muốn đặt tên hoặc cấu hình cách tạo virtual threads, dùng:
+`newVirtualThreadPerTaskExecutor()` suffices for most cases. When you want to name or configure how virtual threads are created, use:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -362,14 +362,14 @@ try (ExecutorService executor =
 }
 ```
 
-Hai API hiện hành:
+Two current APIs:
 
-- `Executors.newVirtualThreadPerTaskExecutor()`: cấu hình sẵn factory tạo virtual thread.
-- `Executors.newThreadPerTaskExecutor(ThreadFactory)`: nhận factory do người dùng cung cấp; factory tạo virtual thread thì **mỗi tác vụ vẫn dùng một virtual thread mới**.
+- `Executors.newVirtualThreadPerTaskExecutor()`: preconfigured with a virtual thread factory.
+- `Executors.newThreadPerTaskExecutor(ThreadFactory)`: accepts a user-supplied factory; when the factory creates virtual threads, **each task still uses a new virtual thread**.
 
-Cả hai đều là **thread-per-task executor**, không phải pool tái sử dụng threads. Không có overload chính thức `newVirtualThreadPerTaskExecutor(factory)` — nếu cần custom factory, dùng `newThreadPerTaskExecutor(factory)`.
+Both are **thread-per-task executors**, not pools that reuse threads. There is no official `newVirtualThreadPerTaskExecutor(factory)` overload — if you need a custom factory, use `newThreadPerTaskExecutor(factory)`.
 
-### 8.1. Dùng cùng executor trong một phạm vi công việc
+### 8.1. Using one executor across a unit of work
 
 ```java
 static java.util.List<String> fetchLabels(java.util.List<String> ids)
@@ -395,49 +395,49 @@ static java.util.List<String> fetchLabels(java.util.List<String> ids)
 }
 ```
 
-Đây là cách tổ chức dễ đọc khi có một nhóm task được sinh ra trong cùng phạm vi: khởi tạo executor, gửi task, lấy kết quả, tự động đóng executor.
+This is a readable way to organize a group of tasks spawned within the same scope: create the executor, submit tasks, retrieve results, and automatically close the executor.
 
-Thứ tự **hoàn thành** task không được bảo đảm; ví dụ trên cố ý lấy `Future` theo thứ tự trong danh sách nên thứ tự **kết quả trả về** theo `ids`.
+The **completion** order of tasks is not guaranteed; the example intentionally reads `Future`s in list order so the **returned result order** matches `ids`.
 
-## 9. Đóng executor và kết thúc tác vụ
+## 9. Closing an executor and terminating tasks
 
-`ExecutorService` triển khai `AutoCloseable`, vì vậy API `close()` tương thích với `try-with-resources`:
+`ExecutorService` implements `AutoCloseable`, so `close()` works with `try-with-resources`:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
     executor.submit(() -> performWork());
-} // Gọi close(); shutdown có trật tự và chờ kết thúc.
+} // Calls close(); orderly shutdown and waits for completion.
 ```
 
-Trong Java 27, `ExecutorService.close()` bắt đầu shutdown có trật tự và **chờ các task đã gửi hoàn tất**. Nó không có nghĩa “ngay lập tức giết các thread” hoặc “mọi task tự động bị hủy khi rời scope”.
+In Java 27, `ExecutorService.close()` initiates an orderly shutdown and **waits for submitted tasks to finish**. It does not mean "immediately kill threads" or "all tasks are automatically cancelled upon leaving the scope."
 
-Các thao tác liên quan:
+Related operations:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `shutdown()` | Ngừng nhận task mới; các task trước đó được phép hoàn tất |
-| `shutdownNow()` | Cố gắng dừng task đang chạy (thường bằng interrupt), xử lý task chưa bắt đầu theo hợp đồng |
-| `awaitTermination(timeout, unit)` | Chờ executor kết thúc tối đa khoảng thời gian đã cho |
-| `close()` | Shutdown có trật tự và chờ hoàn tất |
-| `isShutdown()` | Đã yêu cầu shutdown? |
-| `isTerminated()` | Đã kết thúc sau shutdown? |
+| `shutdown()` | Stops accepting new tasks; previously submitted tasks are allowed to finish |
+| `shutdownNow()` | Attempts to stop running tasks (usually via interrupt), handles unstarted tasks per contract |
+| `awaitTermination(timeout, unit)` | Waits for the executor to terminate up to the specified duration |
+| `close()` | Orderly shutdown and waits for completion |
+| `isShutdown()` | Has shutdown been requested? |
+| `isTerminated()` | Has it terminated after shutdown? |
 
-Lưu ý: nếu task không bao giờ hoàn tất hoặc không phản hồi interruption, `close()` có thể **chờ rất lâu**. Không dùng try-with-resources như một cơ chế timeout. Phải thiết kế timeout của I/O và cancellation của task riêng.
+Note: if a task never finishes or does not respond to interruption, `close()` can **wait for a very long time**. Do not use try-with-resources as a timeout mechanism. I/O timeouts and task cancellation must be designed separately.
 
-### 9.1. Hai giai đoạn shutdown khi executor sống lâu
+### 9.1. Two-phase shutdown for long-lived executors
 
-Với service quản lý executor qua nhiều request, có thể dùng chiến lược:
+For a service managing an executor across many requests, you can use this strategy:
 
-1. Gọi `shutdown()` để ngừng nhận thêm task.
-2. Chờ một khoảng hữu hạn bằng `awaitTermination`.
-3. Nếu vượt hạn, gọi `shutdownNow()` và xử lý task còn lại.
-4. Nếu thread đang chờ bị interrupt, khôi phục interrupt status sau khi thực hiện cleanup thích hợp.
+1. Call `shutdown()` to stop accepting new tasks.
+2. Wait a finite duration with `awaitTermination`.
+3. If the timeout expires, call `shutdownNow()` and handle remaining tasks.
+4. If the waiting thread is interrupted, restore the interrupt status after performing appropriate cleanup.
 
-Không nên tạo một executor **mới cho mỗi tác vụ đơn lẻ** khi bản thân service đã có phạm vi lifecycle hợp lý; có thể tái sử dụng **executor**, nhưng **không tái sử dụng virtual threads** của executor. Điểm khác nhau này giúp vừa quản lý vòng đời rõ ràng, vừa giữ semantics mỗi task một thread.
+Do not create a **new executor for every individual task** when the service itself already has a sensible lifecycle scope; you can reuse the **executor**, while **not reusing virtual threads** inside the executor. This distinction keeps lifecycle management clear while preserving one-thread-per-task semantics.
 
-## 10. Cancellation và interruption là cơ chế hợp tác
+## 10. Cancellation and interruption are cooperative mechanisms
 
-Một virtual thread vẫn hỗ trợ `interrupt()`. Interruption là **yêu cầu hủy hoặc dừng công việc**, không phải lệnh cưỡng bức bảo đảm task kết thúc tức thì.
+A virtual thread still supports `interrupt()`. Interruption is a **request to cancel or stop work**, not a coercive command guaranteeing immediate task termination.
 
 ```java
 Thread worker = Thread.ofVirtual().start(() -> {
@@ -445,7 +445,7 @@ Thread worker = Thread.ofVirtual().start(() -> {
         Thread.sleep(10_000);
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        System.out.println("Task được yêu cầu hủy");
+        System.out.println("Task was requested to cancel");
     }
 });
 
@@ -453,9 +453,9 @@ worker.interrupt();
 worker.join();
 ```
 
-Khi `Thread.sleep` đang chờ hoặc kiểm tra interruption, nó có thể ném `InterruptedException`. Code khôi phục interrupt status nếu tầng trên cần biết thread đã bị yêu cầu interrupt; ở đây task kết thúc bình thường sau khối `catch`.
+When `Thread.sleep` is waiting or checks interruption, it can throw `InterruptedException`. The code restores the interrupt status in case an upper layer needs to know the thread was interrupted; here the task exits normally after the `catch` block.
 
-Với `Future`:
+With `Future`:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -470,29 +470,29 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
     try {
         System.out.println(future.get(100, TimeUnit.MILLISECONDS));
     } catch (TimeoutException timeout) {
-        future.cancel(true); // Yêu cầu interrupt task.
-        System.out.println("Đã quá hạn, yêu cầu hủy task");
+        future.cancel(true); // Request task interruption.
+        System.out.println("Timed out, requested task cancellation");
     }
 }
 ```
 
-`get(timeout, unit)` chỉ giới hạn **thời gian thread gọi chờ kết quả**. Nó **không tự hủy task** khi hết hạn; chính ứng dụng phải quyết định có gọi `cancel(true)` và thu dọn tài nguyên hay không.
+`get(timeout, unit)` only bounds **how long the calling thread waits for the result**. It **does not automatically cancel the task** on expiration; the application itself must decide whether to call `cancel(true)` and clean up resources.
 
-Nếu task đang thực hiện một thao tác không hỗ trợ interruption hoặc cố ý bỏ qua tín hiệu hủy, `cancel(true)` không bảo đảm tác vụ dừng ngay. Với HTTP/SQL/network calls, cần cấu hình **timeout tại API I/O tương ứng**, bên cạnh `Future.get(timeout, ...)`.
+If the task is executing an operation that does not support interruption or intentionally ignores cancellation signals, `cancel(true)` does not guarantee immediate termination. For HTTP/SQL/network calls, configure **timeouts on the respective I/O API** alongside `Future.get(timeout, ...)`.
 
-## 11. Virtual threads không thay thế giới hạn tài nguyên và backpressure
+## 11. Virtual threads do not replace resource limits and backpressure
 
-Ví dụ một dịch vụ có thể nhận 100.000 yêu cầu, nhưng connection pool chỉ cho phép 40 kết nối database. Nếu tạo 100.000 virtual threads cùng tranh chấp 40 kết nối, runtime có thể chịu được **nhiều tác vụ đang chờ**, nhưng database không thể phục vụ đồng thời 100.000 truy vấn.
+For example, a service might receive 100,000 requests, while the database connection pool allows only 40 connections. If 100,000 virtual threads are created and contend for 40 connections, the runtime can tolerate **many waiting tasks**, but the database cannot serve 100,000 concurrent queries.
 
-**Virtual thread rẻ hơn platform thread không có nghĩa request hoặc I/O rẻ.** Những tài nguyên vẫn giới hạn:
+**Virtual threads being cheaper than platform threads does not mean requests or I/O are cheap.** Resources that remain bounded:
 
-- Database connections và số transaction đồng thời.
-- API rate limits / số kết nối tới downstream service.
-- Bộ nhớ ứng dụng và dữ liệu giữ trong mỗi tác vụ.
-- File descriptors, sockets, heap, cache, thread-local objects.
-- CPU thực tế và giới hạn queue của dịch vụ.
+- Database connections and concurrent transactions.
+- API rate limits / concurrent connections to downstream services.
+- Application memory and data retained per task.
+- File descriptors, sockets, heap, caches, thread-local objects.
+- Actual CPU and service queue limits.
 
-Có thể dùng `Semaphore` để giới hạn truy cập tài nguyên:
+A `Semaphore` can be used to limit resource access:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -509,15 +509,15 @@ String queryDatabase(String key) throws InterruptedException {
 }
 ```
 
-Đây là **đoạn minh họa** bên trong lớp có các thành phần tương ứng; `runDatabaseQuery` đại diện hàm thật và cần được cài đặt. Nếu `acquire()` bị interrupt trước khi lấy permit, code chưa vào `try` nên không giải phóng một permit không sở hữu. Khi đã lấy permit, `finally` bảo đảm trả permit.
+This is an **illustrative snippet** inside a class with the corresponding members; `runDatabaseQuery` represents a real method and must be implemented. If `acquire()` is interrupted before obtaining a permit, execution has not entered `try`, so an unowned permit is not released. Once a permit is acquired, `finally` guarantees releasing the permit.
 
-Semaphore đặt **bên trong task** chỉ giới hạn số task thực sự vào database; nó **không giới hạn số virtual threads được tạo và đang chờ permit**. Khi luồng yêu cầu có thể tăng không kiểm soát, cần thêm **admission control/backpressure ở ranh giới nhận công việc**, queue có giới hạn, hoặc từ chối yêu cầu phù hợp với tải hệ thống.
+A Semaphore placed **inside the task** only limits the number of tasks actually entering the database; it **does not limit the number of virtual threads created and waiting for a permit**. When incoming request rates can grow unchecked, you also need **admission control/backpressure at the work-intake boundary**, bounded queues, or load-appropriate request rejection.
 
-Không pool virtual threads để giải quyết giới hạn database. Hãy pool và giới hạn đúng tài nguyên **database connections** hoặc số request được nhận.
+Do not pool virtual threads to solve database limits. Pool and limit the actual resource—**database connections** or admitted requests.
 
-## 12. Virtual thread phù hợp với blocking I/O, không phải phép tăng tốc CPU
+## 12. Virtual threads suit blocking I/O, not CPU speedup
 
-Ví dụ điển hình:
+Typical example:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -528,49 +528,49 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Đây là **pseudocode theo ngữ cảnh phương thức**: các hàm `loadAccountFromDatabase`, `fetchSettingsOverHttp` và `combine` cần được cài đặt. Nếu hai việc chờ I/O độc lập, chạy đồng thời có thể giảm thời gian chờ tổng thể; code vẫn viết theo kiểu blocking dễ hiểu.
+This is **method-context pseudocode**: `loadAccountFromDatabase`, `fetchSettingsOverHttp`, and `combine` must be implemented. If the two I/O waits are independent, running them concurrently can reduce total wait time while keeping code written in an easy-to-follow blocking style.
 
-Ngược lại, tác vụ **CPU-bound** kéo dài, ví dụ mã hóa video, tính toán ma trận, nén số liệu quy mô lớn, thường cần giới hạn parallelism theo CPU. Tạo vô số virtual threads không làm tăng số core và có thể thêm chi phí scheduling. Một executor có parallelism kiểm soát, thuật toán chia việc hoặc công cụ xử lý song song phù hợp có thể hiệu quả hơn.
+Conversely, long-running **CPU-bound** tasks—such as video encoding, matrix math, or large-scale data compression—usually require limiting parallelism to CPU capacity. Creating countless virtual threads does not add cores and can add scheduling overhead. An executor with controlled parallelism, work-splitting algorithms, or suitable parallel processing tools can be more effective.
 
-Về thiết kế:
+In design terms:
 
-- **Thread-per-request** với virtual threads có thể đơn giản hóa ứng dụng chủ yếu đợi I/O.
-- Giữ **timeouts, cancellation, resource caps và backpressure**.
-- Đánh giá thực tế bằng latency, throughput, CPU, memory và số kết nối thay vì kết luận “virtual luôn nhanh hơn”.
-- Các thư viện I/O cũ có thể không tận dụng tối đa khả năng unmount; cần thử trên workload và JDK thực tế.
+- **Thread-per-request** with virtual threads can simplify applications that mostly wait on I/O.
+- Keep **timeouts, cancellation, resource caps, and backpressure**.
+- Evaluate realistically via latency, throughput, CPU, memory, and connection counts instead of concluding "virtual is always faster."
+- Legacy I/O libraries might not take full advantage of unmounting; test on real workloads and the target JDK.
 
-## 13. Vấn đề carrier pinning trong Java 27
+## 13. Carrier pinning in Java 27
 
-Một virtual thread được **mounted** trên carrier khi chạy code. Trong nhiều blocking operations được hỗ trợ, runtime có thể **unmount** nó để giải phóng carrier. Nhưng có các tình huống virtual thread bị **pinned**, không thể được unmount khi đang chờ; điều này có thể làm giảm khả năng mở rộng.
+A virtual thread is **mounted** on a carrier while executing code. During many supported blocking operations, the runtime can **unmount** it to free the carrier. However, there are situations where a virtual thread is **pinned** and cannot unmount while waiting; this can reduce scalability.
 
-**Kiến thức cần cập nhật:** Từ JDK 24, thay đổi theo JEP 491 cho phép virtual thread block trong các vùng `synchronized` thông thường mà **không còn pin carrier chỉ vì đang ở synchronized**. Vì vậy, khuyến nghị cũ “phải thay mọi `synchronized` bằng `ReentrantLock` để dùng virtual thread” **không còn đúng** với Java 27.
+**Updated knowledge:** Starting in JDK 24, changes under JEP 491 allow virtual threads to block inside ordinary `synchronized` blocks **without pinning the carrier merely for being in synchronized**. Therefore, the old recommendation "you must replace every `synchronized` with `ReentrantLock` to use virtual threads" **is no longer true** for Java 27.
 
-Pinning vẫn có thể xảy ra trong một số thao tác liên quan:
+Pinning can still occur in certain operations involving:
 
-- Native methods hoặc foreign function calls.
-- Một số thao tác VM/native hoặc những tình huống đặc thù được JDK ghi nhận.
-- Những đoạn blocking không thể giải phóng carrier trong khi giữ trạng thái không unmount được.
+- Native methods or foreign function calls.
+- Certain VM/native operations or specific situations documented by the JDK.
+- Blocking sections that cannot release the carrier while holding non-unmountable state.
 
-Pinning **không nhất thiết là lỗi chức năng**; rủi ro chính là hiệu năng và khả năng mở rộng khi nhiều carrier bị giữ trong thời gian dài.
+Pinning is **not necessarily a functional bug**; the main risk is performance and scalability when many carriers are held for long periods.
 
-Cách làm phù hợp:
+Recommended practices:
 
-1. Ưu tiên API Java SE hiện hành, ít phụ thuộc native blocking.
-2. Xem xét JFR event `jdk.VirtualThreadPinned` khi có dấu hiệu throughput giảm hoặc các yêu cầu bị treo.
-3. Xác định stack trace và operation cụ thể trước khi sửa.
-4. Không tự động thay toàn bộ synchronized, cũng không giả định mọi blocking operation đều unmount.
+1. Prefer current Java SE APIs with minimal reliance on native blocking.
+2. Inspect the JFR event `jdk.VirtualThreadPinned` when there are signs of throughput drops or hanging requests.
+3. Identify the specific stack trace and operation before fixing.
+4. Neither replace every `synchronized` automatically nor assume every blocking operation unmounts.
 
-Những mô tả pinning từ các tài liệu **trước JDK 24** cần được đối chiếu với Java 27 trước khi áp dụng.
+Pinning descriptions from documentation **prior to JDK 24** should be checked against Java 27 before applying them.
 
-## 14. Ngữ cảnh tác vụ: ThreadLocal và InheritableThreadLocal
+## 14. Task context: ThreadLocal and InheritableThreadLocal
 
-Virtual thread vẫn có khả năng dùng `ThreadLocal`:
+Virtual threads still support `ThreadLocal`:
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
 ```
 
-Nếu một tác vụ gán giá trị:
+If a task assigns a value:
 
 ```java
 Thread worker = Thread.ofVirtual().start(() -> {
@@ -584,11 +584,11 @@ Thread worker = Thread.ofVirtual().start(() -> {
 worker.join();
 ```
 
-Mỗi thread có giá trị local riêng. Việc `REQUEST_ID.set(...)` trong thread A **không tự lan** đến thread B. `ThreadLocal` không phải global map chung và không phải cơ chế tự động truyền mọi request context qua executor.
+Each thread has its own local value. Calling `REQUEST_ID.set(...)` in thread A **does not automatically propagate** to thread B. `ThreadLocal` is not a shared global map and is not a mechanism that automatically propagates all request context across executors.
 
-### 14.1. InheritableThreadLocal được kế thừa lúc tạo thread theo cấu hình
+### 14.1. InheritableThreadLocal is inherited at thread creation according to configuration
 
-`InheritableThreadLocal` có thể sao chép/khởi tạo giá trị của parent thread **tại thời điểm tạo child thread** theo quy tắc API. Builder mặc định cho phép kế thừa; có thể tắt nếu không muốn mang theo context:
+`InheritableThreadLocal` can copy/initialize values from the parent thread **at the time the child thread is created** per the API rules. Builders allow inheritance by default; you can disable it if you do not want to carry context over:
 
 ```java
 Thread worker = Thread.ofVirtual()
@@ -596,19 +596,19 @@ Thread worker = Thread.ofVirtual()
         .start(() -> handleRequest());
 ```
 
-Trong ứng dụng có nhiều tác vụ, **không mặc định suy ra mọi context** như security principal, transaction, trace span, locale đều tự xuất hiện đúng ở từng task. Việc truyền ngữ cảnh phụ thuộc loại context và cơ chế của framework; cần xác định rõ ai thiết lập, ai khôi phục và khi nào kết thúc.
+In applications with many tasks, **do not assume by default that all context** such as security principals, transactions, trace spans, and locales will automatically appear accurately in every task. Context propagation depends on the context type and framework mechanisms; clearly define who sets it, who restores it, and when it ends.
 
-### 14.2. Cân nhắc Scoped Values và truyền tham số tường minh
+### 14.2. Consider Scoped Values and explicit parameter passing
 
-Với **ngữ cảnh chỉ đọc, có phạm vi động**, Java hiện đại có `ScopedValue` là API phù hợp trong những tình huống được thiết kế đúng. Phạm vi binding và quy tắc lan truyền sang các task con **không đồng nghĩa tự động với mọi `ExecutorService.submit`**. Nếu cần context cho một task, có thể truyền tham số tường minh hoặc tạo binding trong chính tác vụ theo quy tắc `ScopedValue`.
+For **read-only, dynamically scoped context**, modern Java provides `ScopedValue`, which is the right API in properly designed scenarios. Binding scopes and propagation rules to child tasks **do not automatically apply to every `ExecutorService.submit`**. If a task needs context, you can pass parameters explicitly or establish a binding inside the task itself per `ScopedValue` rules.
 
-Ví dụ cách đơn giản, dễ kiểm soát nhất:
+Example of the simplest, most controllable approach:
 
 ```java
 record RequestContext(String requestId, String userId) {}
 
 static String process(RequestContext context) {
-    return "Đang xử lý " + context.requestId();
+    return "Processing " + context.requestId();
 }
 
 static void dispatch(ExecutorService executor, RequestContext context) {
@@ -616,33 +616,33 @@ static void dispatch(ExecutorService executor, RequestContext context) {
 }
 ```
 
-Dữ liệu context được đưa vào task qua đối số và capture; không phụ thuộc carrier thread hay thread-local của nơi gọi. `RequestContext` là một record, còn thread chạy task có thể là virtual thread.
+Context data is passed into the task via argument and lambda capture; it does not depend on the carrier thread or the caller's thread-local. `RequestContext` is a record, and the thread running the task can be a virtual thread.
 
-**Lưu ý bộ nhớ:** Mỗi virtual thread có thể mang các đối tượng `ThreadLocal` và context riêng. Nếu tạo hàng trăm nghìn tác vụ, giữ một object nặng trong từng thread-local có thể làm mất lợi ích tiết kiệm tài nguyên. Tránh cache đối tượng lớn trong per-thread state một cách thiếu kiểm soát.
+**Memory note:** Each virtual thread can carry its own `ThreadLocal` objects and context. If creating hundreds of thousands of tasks, holding a heavy object in every thread-local can negate resource savings. Avoid uncontrolled caching of large objects in per-thread state.
 
-## 15. Quan sát và gỡ lỗi virtual threads
+## 15. Observing and debugging virtual threads
 
-Thông tin hữu ích khi chẩn đoán:
+Useful diagnostic information:
 
-- `Thread.currentThread().getName()` — tên thread khi đã cấu hình.
-- `Thread.currentThread().isVirtual()` — xác định task chạy trên virtual thread.
-- `Future.get()` — lấy kết quả/ngoại lệ task đã gửi.
-- JDK Flight Recorder (JFR) — quan sát sự kiện runtime, pinning và các hoạt động liên quan.
-- Thread dump/diagnostic tools phù hợp cho lượng lớn virtual threads.
+- `Thread.currentThread().getName()` — the thread name when configured.
+- `Thread.currentThread().isVirtual()` — confirms the task is running on a virtual thread.
+- `Future.get()` — retrieves the result/exception of a submitted task.
+- JDK Flight Recorder (JFR) — observes runtime events, pinning, and related activity.
+- Thread dumps/diagnostic tools suited for large numbers of virtual threads.
 
-Oracle Java 27 mô tả JFR events như:
+Oracle Java 27 describes JFR events such as:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Thời điểm bắt đầu/kết thúc (không mặc định bật trong mọi cấu hình) |
-| `jdk.VirtualThreadPinned` | Virtual thread bị pinned và giữ carrier vượt ngưỡng sự kiện |
-| `jdk.VirtualThreadSubmitFailed` | Runtime không thể schedule/unpark virtual thread, có thể liên quan tài nguyên |
+| `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Start/end timestamps (not enabled by default in all configurations) |
+| `jdk.VirtualThreadPinned` | Virtual thread was pinned and held a carrier beyond the event threshold |
+| `jdk.VirtualThreadSubmitFailed` | Runtime could not schedule/unpark a virtual thread, potentially resource-related |
 
-Không nên bật log cho **mỗi** virtual thread ở hệ thống throughput cao mà không đánh giá chi phí. Khi trace request, ưu tiên correlation ID và thông tin nghiệp vụ hơn việc coi tên Thread là định danh bền vững của người dùng.
+Do not enable logging for **every** virtual thread in high-throughput systems without evaluating the cost. When tracing requests, prefer correlation IDs and business identifiers rather than treating the Thread name as a durable user identifier.
 
-## 16. Ví dụ Java 27 hoàn chỉnh: builder và executor per task
+## 16. Complete Java 27 example: builder and per-task executor
 
-Tạo file `VirtualThreadCreationDemo.java`:
+Create file `VirtualThreadCreationDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -655,7 +655,7 @@ import java.util.concurrent.ThreadFactory;
 public class VirtualThreadCreationDemo {
 
     static String simulateIo(int id) throws InterruptedException {
-        // Mô phỏng tác vụ bị chặn trong lúc chờ I/O.
+        // Simulate a task blocked while waiting on I/O.
         Thread.sleep(30);
 
         Thread current = Thread.currentThread();
@@ -664,7 +664,7 @@ public class VirtualThreadCreationDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // 1. Builder: tạo một virtual thread và khởi chạy ngay.
+        // 1. Builder: create a virtual thread and start immediately.
         Thread direct = Thread.ofVirtual()
                 .name("direct")
                 .start(() -> System.out.println(
@@ -672,7 +672,7 @@ public class VirtualThreadCreationDemo {
                 ));
         direct.join();
 
-        // 2. Builder: tạo trước, bắt đầu sau.
+        // 2. Builder: create first, start later.
         Thread delayed = Thread.ofVirtual()
                 .name("delayed")
                 .unstarted(() -> System.out.println(
@@ -681,7 +681,7 @@ public class VirtualThreadCreationDemo {
         delayed.start();
         delayed.join();
 
-        // 3. Executor mặc định: một virtual thread mới cho mỗi task.
+        // 3. Default executor: one new virtual thread per task.
         try (ExecutorService executor =
                      Executors.newVirtualThreadPerTaskExecutor()) {
             Future<Boolean> result = executor.submit(
@@ -690,7 +690,7 @@ public class VirtualThreadCreationDemo {
             System.out.println("Executor -> " + result.get());
         }
 
-        // 4. Executor tùy chỉnh dùng ThreadFactory của builder.
+        // 4. Custom executor using a ThreadFactory from the builder.
         ThreadFactory factory = Thread.ofVirtual()
                 .name("io-worker-", 0)
                 .inheritInheritableThreadLocals(false)
@@ -706,7 +706,7 @@ public class VirtualThreadCreationDemo {
                 futures.add(executor.submit(() -> simulateIo(taskId)));
             }
 
-            // Lấy Future theo thứ tự gửi, dù thứ tự chạy không bảo đảm.
+            // Retrieve Futures in submission order, though execution order is not guaranteed.
             for (Future<String> future : futures) {
                 System.out.println(future.get());
             }
@@ -715,14 +715,14 @@ public class VirtualThreadCreationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27 (không cần preview):
+Compile and run with JDK 27 (no preview needed):
 
 ```bash
 javac -encoding UTF-8 VirtualThreadCreationDemo.java
 java VirtualThreadCreationDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Builder -> true
@@ -733,80 +733,80 @@ task-2 -> io-worker-1, virtual=true
 task-3 -> io-worker-2, virtual=true
 ```
 
-Vì sao đầu ra trên ổn định theo **thứ tự các dòng được in**?
+Why is the output above stable in the **order of printed lines**?
 
-1. `direct.join()` làm thread main chờ tác vụ builder đầu tiên in xong trước khi đi tiếp.
-2. `delayed.join()` chờ virtual thread tên `delayed` hoàn tất.
-3. `Future.get()` chờ task executor mặc định hoàn tất và trả `Boolean.TRUE`.
-4. Executor tùy chỉnh dùng `ThreadFactory` cấp tên theo thứ tự tạo thread.
-5. Danh sách `Future` được duyệt **theo thứ tự submit**, vì vậy kết quả được in theo thứ tự task ID dù thời điểm từng task hoàn thành có thể khác nhau.
+1. `direct.join()` makes the main thread wait for the first builder task to finish printing before continuing.
+2. `delayed.join()` waits for the virtual thread named `delayed` to complete.
+3. `Future.get()` waits for the default executor task to complete and returns `Boolean.TRUE`.
+4. The custom executor uses a `ThreadFactory` that assigns names in thread-creation order.
+5. The list of `Future`s is iterated **in submission order**, so results are printed in task ID order even though each task's completion time may differ.
 
-Chương trình không chứng minh task chạy trên carrier nào, và cũng không chứng minh ba task **luôn** thực thi đồng thời. Nó minh họa API và lifetime đúng mà không phụ thuộc vào timing scheduler.
+The program does not prove which carrier a task ran on, nor does it prove the three tasks **always** executed concurrently. It demonstrates correct API usage and lifetime management without relying on scheduler timing.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Sai lầm | Vấn đề | Cách phù hợp |
+| Mistake | Problem | Proper approach |
 | --- | --- | --- |
-| Tạo virtual thread rồi bỏ `join()` trong chương trình main ngắn | JVM có thể thoát khi chỉ còn daemon virtual threads | Dùng `join()` hoặc phạm vi executor có chờ hoàn tất |
-| Gọi `start()` hai lần cùng một Thread | Ném `IllegalThreadStateException` | Tạo Thread mới cho lần chạy mới |
-| Nghĩ `newVirtualThreadPerTaskExecutor()` là pool cố định | Không có reuse/giới hạn số worker theo task | Hiểu mỗi task một virtual thread |
-| Pool virtual threads để hạn chế kết nối database | Giới hạn sai tài nguyên | Dùng connection pool, semaphore hoặc admission control |
-| Dùng virtual threads cho phép tính CPU-bound khổng lồ | Không làm tăng core CPU | Giới hạn parallelism CPU phù hợp |
-| Gọi `executor.submit(...)` nhưng bỏ mọi `Future` | Có thể không quan sát được exception trong task | Theo dõi Future/log hoặc cơ chế báo lỗi |
-| Nghĩ `close()` sẽ hủy ngay các task | `close()` chờ shutdown có trật tự | Thiết kế timeout/cancellation riêng |
-| Nghĩ `Future.get(timeout)` tự dừng task | Chỉ giới hạn thời gian chờ kết quả | Cân nhắc `cancel(true)` và I/O timeout |
-| Giả định `cancel(true)` luôn dừng ngay | Interruption hợp tác | Code xử lý interrupt và giải phóng tài nguyên |
-| Dùng `ThreadLocal` lớn cho mỗi request trong hàng trăm nghìn virtual threads | Tăng memory footprint | Chuyển context gọn/tường minh, hạn chế per-thread caches |
-| Dựa vào carrier thread để nhận diện request | Một virtual thread có thể đổi carrier | Sử dụng request ID hoặc context của chính task |
-| Tin rằng `synchronized` luôn pin virtual thread | Kết luận trước JDK 24 đã lỗi thời | Xem pinning hiện hành của JDK 27; phân tích JFR |
-| Gửi vô hạn task vì virtual threads rẻ | Dễ cạn tài nguyên downstream và heap | Giới hạn công việc đầu vào, backpressure |
-| Dùng tên thread làm định danh nghiệp vụ | Tên chỉ giúp debug, không phải ID bền vững | Dùng domain ID/request ID |
-| Không xác định vòng đời của executor trong service | Task có thể tồn tại lâu, resource không được thu dọn | Quản lý lifecycle cùng application/service |
+| Creating a virtual thread and omitting `join()` in a short main program | JVM may exit when only daemon virtual threads remain | Use `join()` or an executor scope that waits for completion |
+| Calling `start()` twice on the same Thread | Throws `IllegalThreadStateException` | Create a new Thread for a new run |
+| Thinking `newVirtualThreadPerTaskExecutor()` is a fixed pool | No thread reuse or fixed worker limit per task | Understand one virtual thread per task |
+| Pooling virtual threads to restrict database connections | Limits the wrong resource | Use a connection pool, semaphore, or admission control |
+| Using virtual threads for massive CPU-bound computations | Does not add CPU cores | Bound CPU parallelism appropriately |
+| Calling `executor.submit(...)` and discarding all `Future`s | Task exceptions may go unobserved | Track Future/logs or error-reporting mechanisms |
+| Thinking `close()` cancels tasks immediately | `close()` waits for orderly shutdown | Design timeouts/cancellation separately |
+| Thinking `Future.get(timeout)` stops the task itself | Only bounds waiting for the result | Consider `cancel(true)` and I/O timeouts |
+| Assuming `cancel(true)` always stops immediately | Interruption is cooperative | Write code that handles interrupts and frees resources |
+| Using large `ThreadLocal`s per request across hundreds of thousands of virtual threads | Increases memory footprint | Pass compact/explicit context and limit per-thread caches |
+| Relying on the carrier thread to identify a request | A virtual thread can switch carriers | Use a request ID or the task's own context |
+| Believing `synchronized` always pins virtual threads | Pre-JDK 24 conclusion is outdated | Review current JDK 27 pinning behavior; analyze with JFR |
+| Submitting unbounded tasks because virtual threads are cheap | Easy to exhaust downstream resources and heap | Limit incoming work, apply backpressure |
+| Using thread names as business identifiers | Names are for debugging only, not durable IDs | Use domain ID/request ID |
+| Failing to define executor lifecycle in a service | Tasks may outlive expectations, resources not cleaned up | Manage lifecycle alongside application/service |
 
-## 18. Chọn builder hay executor?
+## 18. Choose builder or executor?
 
-| Tình huống | Ưu tiên | Lý do |
+| Scenario | Preference | Reason |
 | --- | --- | --- |
-| Chạy một việc nhỏ rồi chờ hoàn thành | `Thread.ofVirtual().start(...)` + `join()` | Rõ ràng, ít tầng trừu tượng |
-| Muốn tạo Thread trước, start sau | `unstarted(...)` | Chủ động trạng thái NEW và thời điểm start |
-| Cần tên, handler, chính sách kế thừa inheritable locals | `Thread.ofVirtual()` builder | Cấu hình thread |
-| Framework cần factory tạo thread | `Thread.ofVirtual().factory()` | Giao cách tạo thread cho framework |
-| Có nhiều task độc lập, cần Future và xử lý lỗi | `Executors.newVirtualThreadPerTaskExecutor()` | Một virtual thread/task, quản lý kết quả |
-| Cần nhiều task có tên theo prefix | `newThreadPerTaskExecutor(Thread.ofVirtual().name(...).factory())` | Executor cùng factory tùy chỉnh |
-| Cần kết thúc khi nhóm việc xong | `try (ExecutorService e = ...)` | Vòng đời có shutdown và chờ |
-| Cần giới hạn tải tới database/API bên ngoài | Semaphore/backpressure/resource pool phù hợp | Virtual thread không tự giới hạn I/O |
-| Muốn giới hạn CPU parallelism | Executor/thiết kế song song giới hạn CPU | Nhiều virtual threads không tạo thêm core |
+| Run one small job and wait for completion | `Thread.ofVirtual().start(...)` + `join()` | Clear, minimal abstraction layers |
+| Want to create Thread first, start later | `unstarted(...)` | Explicit control over `NEW` state and start time |
+| Need naming, handler, inheritable locals policy | `Thread.ofVirtual()` builder | Thread configuration |
+| Framework requires a thread factory | `Thread.ofVirtual().factory()` | Delegate thread creation to the framework |
+| Many independent tasks needing Futures and error handling | `Executors.newVirtualThreadPerTaskExecutor()` | One virtual thread/task, result management |
+| Many tasks with prefix-based names | `newThreadPerTaskExecutor(Thread.ofVirtual().name(...).factory())` | Executor with custom factory |
+| Need to finish when a batch of work completes | `try (ExecutorService e = ...)` | Lifecycle with shutdown and waiting |
+| Need to cap load to database/external API | Appropriate Semaphore/backpressure/resource pool | Virtual threads do not automatically limit I/O |
+| Want to limit CPU parallelism | CPU-bounded executor/parallel design | More virtual threads do not create more cores |
 
-Một quy tắc đơn giản: **builder trả về Thread để bạn trực tiếp quản lý; executor nhận task và trả Future để bạn quản lý kết quả**. Cả hai tạo virtual threads nhưng có mức trừu tượng khác nhau.
+A simple rule of thumb: **a builder returns a Thread for you to manage directly; an executor accepts tasks and returns Futures for you to manage results**. Both create virtual threads, at different levels of abstraction.
 
-## 19. Checklist trước khi triển khai production
+## 19. Production readiness checklist
 
-1. **Tác vụ chủ yếu chờ I/O hay đốt CPU?** Dùng virtual threads trước hết cho nhiều tác vụ chờ.
-2. **Mỗi tác vụ cần độc lập hay chia sẻ trạng thái?** Ưu tiên thông tin bất biến và tránh race conditions.
-3. **Ai chịu trách nhiệm chờ hoàn tất?** Dùng `join`, `Future.get` hoặc cơ chế quản lý scope/executor.
-4. **Ai đóng executor?** Xác định lifetime cùng service/request và shutdown khi không dùng.
-5. **Task có thể thất bại?** Đọc `Future`/log và xác định chính sách retry, không nuốt lỗi.
-6. **Task có thể treo?** Đặt timeout I/O, timeout chờ, cancellation và cleanup.
-7. **Có giới hạn downstream?** Áp dụng semaphore/connection pool/rate limit và backpressure.
-8. **Có phát sinh khối lượng task cực lớn?** Giám sát heap, sockets, queue/admission và memory per task.
-9. **Có cần task context?** Truyền explicit context hoặc dùng cơ chế phù hợp; không dựa vào carrier.
-10. **Có dùng InheritableThreadLocal?** Chỉ kế thừa khi thực sự mong muốn, cân nhắc `inheritInheritableThreadLocals(false)`.
-11. **Có native/FFM blocking?** Theo dõi pinning bằng JFR khi có vấn đề throughput.
-12. **Có đang áp dụng mẹo từ JDK cũ?** Kiểm tra lại: `synchronized` thông thường không còn là nguyên nhân pinning như trước JDK 24.
-13. **Có cần tracing?** Đặt tên thread có ích nhưng dùng request ID cho tương quan log.
-14. **Đã kiểm thử shutdown/hủy với task chậm?** Kiểm tra luồng lỗi và cleanup, không chỉ đường thành công.
+1. **Are tasks mostly waiting on I/O or burning CPU?** Use virtual threads primarily for many waiting tasks.
+2. **Should each task be independent or share state?** Prefer immutable data and avoid race conditions.
+3. **Who is responsible for awaiting completion?** Use `join`, `Future.get`, or scope/executor management.
+4. **Who closes the executor?** Tie its lifetime to the service/request and shut it down when no longer needed.
+5. **Can tasks fail?** Read `Future`/logs and define retry policies; do not swallow errors.
+6. **Can tasks hang?** Set I/O timeouts, wait timeouts, cancellation, and cleanup.
+7. **Are downstream services bounded?** Apply semaphores/connection pools/rate limits and backpressure.
+8. **Could huge task volumes occur?** Monitor heap, sockets, queues/admission, and memory per task.
+9. **Is task context needed?** Pass explicit context or use an appropriate mechanism; do not rely on carriers.
+10. **Using InheritableThreadLocal?** Only inherit when truly desired; consider `inheritInheritableThreadLocals(false)`.
+11. **Is there native/FFM blocking?** Monitor pinning with JFR if throughput issues arise.
+12. **Applying workarounds from older JDKs?** Re-verify: ordinary `synchronized` is no longer a pinning cause as it was prior to JDK 24.
+13. **Need tracing?** Naming threads helps, but use request IDs for log correlation.
+14. **Tested shutdown/cancellation with slow tasks?** Verify error paths and cleanup, not just the happy path.
 
-**Ghi nhớ:** Trong Java 27, `Thread.ofVirtual()` là cách **tạo và cấu hình virtual thread trực tiếp**, còn `Executors.newVirtualThreadPerTaskExecutor()` là cách **chạy nhiều tác vụ, mỗi tác vụ một virtual thread**. Virtual thread làm cho việc chờ I/O có khả năng mở rộng tốt hơn; trách nhiệm quản lý tài nguyên, lỗi và vòng đời vẫn thuộc về ứng dụng.
+**Takeaway:** In Java 27, `Thread.ofVirtual()` is the way to **create and configure virtual threads directly**, while `Executors.newVirtualThreadPerTaskExecutor()` is the way to **run many tasks, one virtual thread per task**. Virtual threads make waiting on I/O more scalable; managing resources, errors, and lifecycles remains the application's responsibility.
 
-## 20. Tài liệu chính thức Java SE 27
+## 20. Official Java SE 27 documentation
 
-- [`java.lang.Thread` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): virtual/platform threads, `ofVirtual`, `startVirtualThread`, `isVirtual`, interruption và daemon lifecycle.
-- [`java.lang.Thread.Builder` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.Builder.html): `start`, `unstarted`, `factory`, tên và InheritableThreadLocal.
-- [`java.lang.Thread.Builder.OfVirtual` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.Builder.OfVirtual.html): các thao tác cấu hình virtual threads.
-- [`java.util.concurrent.Executors` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor`, `newThreadPerTaskExecutor` và `ThreadFactory`.
+- [`java.lang.Thread` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): virtual/platform threads, `ofVirtual`, `startVirtualThread`, `isVirtual`, interruption, and daemon lifecycle.
+- [`java.lang.Thread.Builder` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.Builder.html): `start`, `unstarted`, `factory`, names, and InheritableThreadLocal.
+- [`java.lang.Thread.Builder.OfVirtual` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.Builder.OfVirtual.html): virtual thread configuration operations.
+- [`java.util.concurrent.Executors` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor`, `newThreadPerTaskExecutor`, and `ThreadFactory`.
 - [`java.util.concurrent.ExecutorService` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): `submit`, `close`, `shutdown`, `awaitTermination`.
-- [`java.util.concurrent.Future` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): nhận kết quả, timeout và `cancel(true)`.
-- [`java.util.concurrent.Semaphore` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html): giới hạn mức truy cập tài nguyên.
-- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): hướng dẫn dùng virtual threads, scheduling, pinning và JFR.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): nền tảng thiết kế và mục tiêu thread-per-request với virtual threads.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): thay đổi quan trọng từ JDK 24 về pinning và `synchronized`.
+- [`java.util.concurrent.Future` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): retrieving results, timeouts, and `cancel(true)`.
+- [`java.util.concurrent.Semaphore` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html): limiting resource access concurrency.
+- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): guide to using virtual threads, scheduling, pinning, and JFR.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): design background and thread-per-request goals with virtual threads.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): key change since JDK 24 regarding pinning and `synchronized`.

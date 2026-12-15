@@ -1,24 +1,24 @@
-# Gửi status, header và body đúng thứ tự với HTTP server gọn trong Java 17+
+# Sending Status, Headers, and Body in the Right Order with Java 17+ Lightweight HTTP Server
 
-## 1. Vấn đề cốt lõi: phản hồi HTTP có trình tự, không phải ba lời gọi tùy ý
+## 1. Core Problem: An HTTP Response Has a Strict Order, Not Three Arbitrary Calls
 
-Với HTTP server tích hợp trong JDK, API `com.sun.net.httpserver.HttpServer` và `HttpExchange` giúp tạo một dịch vụ HTTP nhỏ mà không cần thư viện web ngoài. Điểm dễ sai nhất khi bắt đầu là **gửi status, response headers và response body không đúng thứ tự**, hoặc nhầm độ dài ký tự Java với số byte được gửi.
+With the JDK's built-in HTTP server, `com.sun.net.httpserver.HttpServer` and `HttpExchange` let you build a small HTTP service without external web libraries. The easiest mistake when starting out is **sending the status, response headers, and response body in the wrong order**, or confusing Java character length with the number of bytes sent.
 
-**Quy tắc chính:**
-1. Đọc/kiểm tra request method, path và request headers; nếu có request body thì đọc, validate và giới hạn nó.
-2. **Xác định status và chuẩn bị toàn bộ response headers** bằng `exchange.getResponseHeaders()`.
-3. Gọi **`exchange.sendResponseHeaders(statusCode, responseLength)` đúng một lần**. Đây là mốc bắt đầu gửi status/headers đến client.
-4. **Sau đó** mới lấy `exchange.getResponseBody()` và ghi **đúng số byte** (nếu có body).
-5. Đóng response output stream và kết thúc exchange; nếu có input body, bảo đảm nó được xử lý/đóng đúng vòng đời.
+**Key rules:**
+1. Read/validate the request method, path, and request headers; if there is a request body, read, validate, and bound it.
+2. **Determine the status and prepare all response headers** using `exchange.getResponseHeaders()`.
+3. Call **`exchange.sendResponseHeaders(statusCode, responseLength)` exactly once**. This is the point where status/headers start being sent to the client.
+4. **Only after that**, obtain `exchange.getResponseBody()` and write the **exact number of bytes** (if there is a body).
+5. Close the response output stream and finish the exchange; if there is an input body, ensure it is handled/closed properly for its lifecycle.
 
 ```text
 HTTP request
      |
 getRequestMethod / getRequestHeaders
      |
-read/validate request body nếu có
+read/validate request body if present
      |
-quyết định status + MIME type + representation
+decide status + MIME type + representation
      |
 getResponseHeaders().set(...)
      |
@@ -26,28 +26,28 @@ sendResponseHeaders(status, responseLength)     <-- COMMIT
      |
 getResponseBody()
      |
-write bytes / finish streaming nếu có
+write bytes / finish streaming if present
      |
 close output stream + close exchange
      |
-HTTP client nhận status, headers, body
+HTTP client receives status, headers, body
 ```
 
-**Không** có phương thức `setStatus(200)` riêng trong `HttpExchange`. Status và cách đóng khung body được quyết định ở `sendResponseHeaders(int,long)`. Các headers được đặt trước khi gọi phương thức này. Sau khi bắt đầu gửi phản hồi, bạn không thể tin rằng sửa `Headers` sẽ thay đổi những bytes header đã truyền qua mạng.
+There is **no** separate `setStatus(200)` method in `HttpExchange`. Status and body framing are decided in `sendResponseHeaders(int,long)`. Headers are set before calling this method. Once sending the response has begun, you cannot rely on modifying `Headers` to alter header bytes already transmitted over the wire.
 
-Theo tài liệu `HttpExchange` trên Java 17/25, **`sendResponseHeaders` phải được gọi trước `getResponseBody()`**. Nếu response body có độ dài cố định khác 0, **số byte ghi phải khớp hoàn toàn**; ghi quá/thiếu có thể tạo `IOException` và làm hủy exchange. Đây là một **contract I/O**, không chỉ một lời khuyên định dạng.
+According to `HttpExchange` documentation on Java 17/25, **`sendResponseHeaders` must be called before `getResponseBody()`**. If the response body has a non-zero fixed length, **the number of bytes written must match exactly**; writing too many or too few can raise `IOException` and abort the exchange. This is an **I/O contract**, not merely formatting advice.
 
-Bài này thuộc nhóm **HTTP server gọn**, tập trung cách gửi status/headers/body, xử lý fixed/chunked/no-body, UTF-8, các HTTP status thường gặp, HEAD, resource cleanup, lỗi trước/sau commit, security và kiểm thử client. Chỉ sử dụng API vẫn còn hỗ trợ trên Java 17 trở lên, đúng yêu cầu Special Note.
+This lesson belongs to the **Lightweight HTTP Server** group, focusing on how to send status/headers/body, handle fixed/chunked/no-body modes, UTF-8, common HTTP statuses, HEAD, resource cleanup, pre-/post-commit errors, security, and client testing. Only APIs still supported on Java 17 and later are used, per the Special Note requirement.
 
-## 2. HTTP server gọn trong JDK 17+ gồm những gì?
+## 2. What Does the Lightweight HTTP Server in JDK 17+ Include?
 
-Java cung cấp module **`jdk.httpserver`**, package **`com.sun.net.httpserver`**, với:
-- `HttpServer`: tạo listener, bind địa chỉ/port, đăng ký đường dẫn, start/stop.
-- `HttpHandler`: callback xử lý từng request; method `handle(HttpExchange)`.
-- `HttpExchange`: một cặp request/response, cung cấp method, URI, request/response headers, input/output streams.
-- `Headers`: map header names (không phân biệt hoa/thường), hỗ trợ `set`/`add`/`getFirst`.
-- `HttpContext`: ánh xạ đường dẫn sang handler.
-- `HttpsServer`: biến thể server có TLS khi được cấu hình HTTPS đúng cách.
+Java provides the **`jdk.httpserver` module**, package **`com.sun.net.httpserver`**, containing:
+- `HttpServer`: creates a listener, binds address/port, registers paths, starts/stops.
+- `HttpHandler`: callback processing each request; method `handle(HttpExchange)`.
+- `HttpExchange`: one request/response pair providing method, URI, request/response headers, and input/output streams.
+- `Headers`: map of header names (case-insensitive), supporting `set`/`add`/`getFirst`.
+- `HttpContext`: maps a path to a handler.
+- `HttpsServer`: TLS-enabled server variant when properly configured for HTTPS.
 
 ```java
 HttpServer server = HttpServer.create(
@@ -67,20 +67,20 @@ server.createContext("/hello", exchange -> {
 server.start();
 ```
 
-Đây là **snippet minh họa**, không phải file độc lập; cần imports `HttpServer`, `InetSocketAddress`, `StandardCharsets`, `OutputStream` và mã quản lý shutdown của server. Chỉ nên bind localhost trong môi trường học tập. Chương trình hoàn chỉnh có stop, executor và integration client ở mục 10.
+This is an **illustrative snippet**, not a standalone file; it requires imports `HttpServer`, `InetSocketAddress`, `StandardCharsets`, `OutputStream`, and server shutdown management code. Only bind localhost in learning environments. The complete program with stop, executor, and integration client is in section 10.
 
-`HttpServer` là API HTTP server đơn giản vẫn được hỗ trợ trong JDK hiện hành, **không bị coi là legacy chỉ vì package có `com.sun`**. Tuy nhiên, nó không tự là một giải pháp production gateway đầy đủ: TLS, authentication, rate limits, request size/timeouts, metrics, routing phức tạp và các HTTP edge cases cần thiết kế/cấu hình riêng. Với hệ thống public-facing, đánh giá framework/gateway đã được vận hành và bảo vệ thích hợp.
+`HttpServer` is a simple HTTP server API still supported in current JDKs, **not considered legacy merely because its package starts with `com.sun`**. However, it is not a complete production gateway solution on its own: TLS, authentication, rate limits, request sizes/timeouts, metrics, complex routing, and HTTP edge cases require separate design/configuration. For public-facing systems, evaluate an appropriately operated and hardened framework or gateway.
 
-### 2.1. Module và classpath
+### 2.1. Module and Classpath
 
-Ở JDK tiêu chuẩn, các class trên nằm trong module `jdk.httpserver`. Với chương trình classpath đơn giản, ví dụ Java 17 ở mục 10 đã biên dịch bằng:
+In a standard JDK, these classes reside in module `jdk.httpserver`. For a simple classpath program, the Java 17 example in section 10 compiles with:
 
 ```bash
 javac --release 17 -encoding UTF-8 HttpResponseOrderDemo.java
 java HttpResponseOrderDemo
 ```
 
-Không cần `--enable-preview` hoặc JAR ngoài JDK. Với dự án dùng `module-info.java`, khai báo:
+No `--enable-preview` or external JARs beyond the JDK are required. For projects using `module-info.java`, declare:
 
 ```java
 module example.http {
@@ -88,28 +88,28 @@ module example.http {
 }
 ```
 
-Đây là snippet của `module-info.java`. Nó không đồng nghĩa Java `HttpClient` nằm trong cùng module: client chuẩn thuộc **`java.net.http`**, nên khi dùng module-info cho chương trình có cả server và client, bổ sung `requires java.net.http;`. Nếu dựng runtime image qua `jlink`, phải bao gồm các module cần thiết.
+This is a `module-info.java` snippet. It does not mean Java `HttpClient` lives in the same module: the standard client belongs to **`java.net.http`**, so when using `module-info` for a program with both server and client, add `requires java.net.http;`. When building a runtime image with `jlink`, include all required modules.
 
-### 2.2. Một exchange là một request-response
+### 2.2. One Exchange Is One Request-Response
 
-Mỗi lần handler được gọi, `HttpExchange` đại diện **một lần trao đổi**. Nó không phải stream dùng chung giữa các requests; không lưu `HttpExchange` vào singleton/global map và cho nhiều threads cùng ghi. Mỗi handler phải kết thúc exchange và giải phóng resources trên mọi đường xử lý, kể cả 4xx/5xx.
+Each time the handler is invoked, `HttpExchange` represents **a single exchange**. It is not a stream shared across requests; do not store `HttpExchange` in a singleton/global map and have multiple threads write to it. Every handler must end the exchange and release resources on every code path, including 4xx/5xx.
 
-`HttpExchange` **implements `AutoCloseable` trên Java 17**, nên `try (exchange) { ... }` là hợp lệ và giúp dọn request/response streams. Có thể đồng thời dùng `try (OutputStream out = exchange.getResponseBody())` để đóng stream đầu ra sớm/rõ ràng khi ghi xong. Tránh vô tình đóng stream trước khi đã gửi đủ số byte fixed-length.
+`HttpExchange` **implements `AutoCloseable` on Java 17**, so `try (exchange) { ... }` is valid and cleans up request/response streams. You can simultaneously use `try (OutputStream out = exchange.getResponseBody())` to close the output stream promptly and explicitly upon finishing writes. Avoid accidentally closing the stream before all fixed-length bytes have been sent.
 
-## 3. Thứ tự đúng của status, headers và body
+## 3. Proper Order of Status, Headers, and Body
 
-### 3.1. Chuẩn bị trước khi gửi
+### 3.1. Prepare Before Sending
 
-Trước khi `sendResponseHeaders`, quyết định:
-- **Status**: `200 OK`, `201 Created`, `204 No Content`, `400 Bad Request`, `404 Not Found`, `405 Method Not Allowed`, `500 Internal Server Error`…
-- **Content-Type**: loại body thực tế, thường kèm charset nếu là text.
-- **Location**: khi tạo resource mới, redirect hoặc tình huống HTTP cần vị trí.
-- **Allow**: khi từ chối HTTP method bằng 405.
-- **Cache-Control`/`ETag`**: nếu có chính sách cache.
-- **Content-Encoding** nếu thực sự nén body (không được khai “gzip” cho plain bytes).
-- **Security headers** phù hợp nội dung/site, nhưng không tự thêm headers không đúng ngữ nghĩa.
+Before `sendResponseHeaders`, decide:
+- **Status**: `200 OK`, `201 Created`, `204 No Content`, `400 Bad Request`, `404 Not Found`, `405 Method Not Allowed`, `500 Internal Server Error`...
+- **Content-Type**: the actual body type, usually with charset if text.
+- **Location**: when creating a new resource, redirecting, or in HTTP situations requiring a location.
+- **Allow**: when rejecting an HTTP method with 405.
+- **Cache-Control`/`ETag`**: if there is a caching policy.
+- **Content-Encoding** if actually compressing the body (do not declare "gzip" for plain bytes).
+- **Security headers** suitable for the content/site, without adding semantically incorrect headers.
 
-Ví dụ:
+Example:
 
 ```java
 Headers headers = exchange.getResponseHeaders();
@@ -125,47 +125,47 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-Đây là **snippet** trong một handler, với `HttpExchange exchange` đã tồn tại; cần import `Headers`, `StandardCharsets`, `OutputStream`. Nó thể hiện **headers → sendResponseHeaders → response stream**. Phải đóng exchange trong scope bao ngoài.
+This is a **snippet** inside a handler with an existing `HttpExchange exchange`; requires imports `Headers`, `StandardCharsets`, `OutputStream`. It demonstrates **headers → sendResponseHeaders → response stream**. The exchange must be closed in an enclosing scope.
 
-### 3.2. Vì sao không gọi getResponseBody() trước?
+### 3.2. Why Not Call getResponseBody() First?
 
-`getResponseBody()` có precondition trong Javadoc: `sendResponseHeaders(int,long)` phải được gọi trước. Trình tự sai có thể gây lỗi từ server implementation hoặc dẫn tới response chưa được khởi tạo đúng; không thử workaround bằng cách gọi `getResponseBody()` rồi “để server tự thêm status”.
+`getResponseBody()` has a precondition in the Javadoc: `sendResponseHeaders(int,long)` must be called first. Calling them in the wrong order can cause errors from the server implementation or leave the response improperly initialized; do not try to work around it by calling `getResponseBody()` and "letting the server add the status later".
 
 ```java
-// SAI: gọi lấy body trước khi gửi status/headers.
+// WRONG: getting the body stream before sending status/headers.
 OutputStream out = exchange.getResponseBody();
 exchange.sendResponseHeaders(200, 100);
 out.write(data);
 ```
 
-Đây là snippet **sai có chủ ý**, các biến `exchange` và `data` không được định nghĩa trong đây. Không dùng trong production.
+This is an **intentionally wrong** snippet; variables `exchange` and `data` are undefined here. Never use in production.
 
-### 3.3. Headers sau commit sẽ không tự cập nhật trên dây
+### 3.3. Headers Modified After Commit Do Not Update on the Wire
 
-`sendResponseHeaders` gửi status line và response headers đang có. Vì vậy:
-- Đặt `Content-Type`, `Location`, `Allow` trước.
-- Không gửi body trước khi xác định status/headers.
-- Không coi `getResponseHeaders().set("X-...", "...")` sau `sendResponseHeaders` là một header client sẽ nhận được.
-- Không gọi lại `sendResponseHeaders` để “đổi 200 thành 500”; gọi lần thứ hai sẽ vi phạm contract và có thể ném `IOException`.
-- Nếu cần biết đã đặt response code hay chưa, `getResponseCode()` có thể trả `-1` trước khi code được đặt, nhưng **đó không phải một cơ chế khôi phục chắc chắn** nếu I/O đã thất bại giữa chừng.
+`sendResponseHeaders` sends the status line and currently configured response headers. Therefore:
+- Set `Content-Type`, `Location`, `Allow` beforehand.
+- Do not send a body before deciding status/headers.
+- Do not expect `getResponseHeaders().set("X-...", "...")` after `sendResponseHeaders` to be received by the client.
+- Do not call `sendResponseHeaders` a second time to "change 200 to 500"; a second call violates the contract and can throw `IOException`.
+- If you need to check whether a response code has been set, `getResponseCode()` returns `-1` before a code is set, though **that is not a guaranteed recovery mechanism** if I/O has already failed mid-stream.
 
-**Điểm commit:** sau khi status/headers đã bắt đầu đi ra network, lỗi của code tạo body không thể biến thành một response HTTP mới với status khác. Phải log/cancel/close và để client biết response bị lỗi hoặc thiếu dữ liệu; chuẩn bị trước body khi kích thước nhỏ, hoặc thiết kế streaming/error protocol rõ ràng.
+**Commit point:** once status/headers have started going onto the network, an error in body-generation code cannot turn into a new HTTP response with a different status. You must log/cancel/close and let the client observe an incomplete or failed response; pre-build small bodies beforehand, or design explicit streaming/error protocols.
 
-## 4. Hiểu đúng responseLength của sendResponseHeaders
+## 4. Understanding responseLength in sendResponseHeaders
 
-`sendResponseHeaders(int rCode, long responseLength)` có **ba chế độ** cực kỳ quan trọng, khác với ý nghĩa của `Content-Length` trong HTTP:
+`sendResponseHeaders(int rCode, long responseLength)` has **three critically important modes** that differ from the meaning of `Content-Length` in HTTP:
 
-| `responseLength` | Ý nghĩa trong `HttpExchange` | Khi sử dụng |
+| `responseLength` | Meaning in `HttpExchange` | When to Use |
 | --- | --- | --- |
-| **`> 0`** | Body có **độ dài cố định đúng bằng N bytes**; ghi đúng N bytes. | Payload đã biết, ví dụ JSON/text đã encode thành byte[]. |
-| **`0`** | Dùng **chunked transfer encoding** cho HTTP/1.1, body có độ dài tùy ý, kết thúc bằng đóng OutputStream. | Streaming khi chưa biết body length trước. |
-| **`-1`** (hoặc ≤ -1 theo API) | **Không gửi response body**. | `204`, `304`, `HEAD`, hoặc response không có body. |
+| **`> 0`** | **Fixed-length body of exactly N bytes**; write exact N bytes. | Known payload, e.g., JSON/text already encoded to `byte[]`. |
+| **`0`** | Uses **chunked transfer encoding** for HTTP/1.1, arbitrary length, ended by closing `OutputStream`. | Streaming when body length is unknown upfront. |
+| **`-1`** (or ≤ -1 per API) | **Send no response body**. | `204`, `304`, `HEAD`, or responses with no body. |
 
-**Bẫy số 0:** trong `HttpExchange`, **`sendResponseHeaders(200, 0)` không có nghĩa “Content-Length: 0”**. Nó chọn chế độ chunked (với HTTP/1.1). Nếu bạn muốn **không gửi body**, dùng `-1` thay vì `0`.
+**Zero trap:** in `HttpExchange`, **`sendResponseHeaders(200, 0)` does NOT mean "Content-Length: 0"**. It selects chunked mode (under HTTP/1.1). If you want to **send no body**, use `-1` instead of `0`.
 
-**Bẫy fixed length:** `sendResponseHeaders(200, 100)` cần đúng **100 bytes**, không phải 100 Java `char`, 100 Unicode codepoints hay “khoảng 100”. Viết 101 bytes có thể làm `write` ném `IOException`; viết chỉ 99 bytes có thể khiến `OutputStream.close()` ném `IOException`, abort exchange và đóng TCP connection. Đây là hành vi được nêu rõ trong Javadoc Java 17/25.
+**Fixed-length trap:** `sendResponseHeaders(200, 100)` requires **exactly 100 bytes**, not 100 Java `char`s, 100 Unicode code points, or "about 100". Writing 101 bytes can make `write` throw `IOException`; writing only 99 bytes can cause `OutputStream.close()` to throw `IOException`, aborting the exchange and closing the TCP connection. This behavior is explicitly stated in the Java 17/25 Javadoc.
 
-### 4.1. Body cố định: encode trước, đo bytes, ghi đúng
+### 4.1. Fixed Body: Encode First, Measure Bytes, Write Exact Count
 
 ```java
 String text = "Xin chào 🌏";
@@ -180,11 +180,11 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-Đây là snippet. `String.length()` cho một chuỗi Unicode là số **UTF-16 code units**, còn `payload.length` là số **UTF-8 bytes**. Trên chuỗi `"Xin chào 🌏"`, ví dụ đã kiểm chứng **`payload.length == 14`**; không dùng `text.length()` làm `responseLength`.
+This is a snippet. `String.length()` for a Unicode string is the number of **UTF-16 code units**, while `payload.length` is the number of **UTF-8 bytes**. On the string `"Xin chào 🌏"`, the example verified **`payload.length == 14`**; never pass `text.length()` as `responseLength`.
 
-**Đừng tự đặt `Content-Length` thủ công** khi trả fixed-length body bình thường bằng `sendResponseHeaders`. API đã biết byte count và quản lý header phù hợp. Việc tự đặt một header Content-Length mâu thuẫn với số bytes thực tế có thể làm client gặp lỗi/framing mismatch. Ngoại lệ cần cân nhắc riêng: `HEAD` có thể gửi Content-Length mô tả **GET representation** nhưng tuyệt đối không gửi body.
+**Do not set `Content-Length` manually** when returning a normal fixed-length body via `sendResponseHeaders`. The API already knows the byte count and manages the header appropriately. Manually setting a `Content-Length` header that conflicts with the actual byte count can cause client errors or framing mismatches. A notable exception to consider carefully: `HEAD` may send a `Content-Length` describing the **GET representation** while sending absolutely no body.
 
-### 4.2. Streaming/chunked: chưa biết trước tổng số bytes
+### 4.2. Streaming/Chunked: Total Bytes Unknown Upfront
 
 ```java
 exchange.getResponseHeaders().set(
@@ -197,46 +197,46 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-Đây là snippet được thể hiện trong chương trình đầy đủ mục 10. Nó gửi status/headers **trước**, sau đó từng đoạn body. Đóng `OutputStream` báo hết body. Trên HTTP/1.1, client nhận một stream được framed bằng chunked transfer encoding.
+This snippet appears in the complete program in section 10. It sends status/headers **first**, then body segments. Closing `OutputStream` signals end-of-body. Over HTTP/1.1, the client receives a stream framed with chunked transfer encoding.
 
-**Chunked không đồng nghĩa mỗi `write()` là một HTTP chunk.** Chunk boundaries là chi tiết transport/implementation; app và client không được dựa vào “1 lần write = 1 chunk”. Một `BodyHandler` thường lắp ráp lại body cho client. Muốn xác định ranh giới bản ghi business trong stream, dùng giao thức payload có framing riêng (ví dụ newline-delimited JSON) chứ không dựa vào HTTP chunks.
+**Chunked does not mean each `write()` is one HTTP chunk.** Chunk boundaries are transport/implementation details; apps and clients must never rely on "1 write = 1 chunk". A client `BodyHandler` typically reassembles the body. To delimit business records in a stream, use a payload-level framing format (such as newline-delimited JSON) rather than HTTP chunks.
 
-**Đừng hứa chunked trên mọi HTTP version.** Java `HttpServer` triển khai HTTP/1.1 trong test; khi dùng HTTP/2 ở gateway, cách đóng khung body khác. Mục tiêu ở đây là hiểu contract của `HttpExchange`, không thiết kế một HTTP/2 framing protocol.
+**Do not promise chunked across every HTTP version.** Java `HttpServer` implements HTTP/1.1 in these tests; when HTTP/2 is used at a gateway, body framing differs. The goal here is understanding the `HttpExchange` contract, not designing an HTTP/2 framing protocol.
 
-### 4.3. Không có response body: -1
+### 4.3. No Response Body: -1
 
 ```java
 exchange.sendResponseHeaders(204, -1);
 ```
 
-Đây là snippet trong handler với exchange được đóng trong scope phù hợp. `204 No Content` không gửi representation body. **Không gọi `out.write(...)` sau đó**. Trả status/headers đúng và close exchange.
+This is a snippet inside a handler with the exchange closed in an appropriate scope. `204 No Content` sends no representation body. **Do not call `out.write(...)` afterward**. Return the right status/headers and close the exchange.
 
-Một số status/method cấm gửi content:
-- `1xx`: thông tin trung gian, không phải representation response thông thường.
-- `204 No Content`: không có body.
-- `205 Reset Content`: theo HTTP semantics không phát sinh content; áp dụng contract/no-body phù hợp.
-- `304 Not Modified`: không gửi representation body.
-- `HEAD`: client nhận status/headers mô tả response GET tương ứng nhưng **không** có body.
+Certain statuses/methods forbid sending content:
+- `1xx`: interim informational status, not a normal representation response.
+- `204 No Content`: no body.
+- `205 Reset Content`: per HTTP semantics generates no content; apply the appropriate no-body contract.
+- `304 Not Modified`: sends no representation body.
+- `HEAD`: client receives status/headers describing the corresponding GET response, with **no** body.
 
-Với `HttpExchange`, dùng `-1` cho những trường hợp no-body, và chỉ đặt headers được HTTP semantics cho phép.
+With `HttpExchange`, use `-1` for these no-body cases, and only set headers permitted by HTTP semantics.
 
-### 4.4. 200 rỗng và -1 so với 0
+### 4.4. Empty 200: -1 vs 0
 
-Nếu handler cần trả `200` nhưng thực sự không có body:
-- `sendResponseHeaders(200, -1)` biểu diễn không gửi body.
-- `sendResponseHeaders(200, 0)` chọn response stream chunked; đóng stream ngay sẽ kết thúc một body rỗng theo framing chunked.
+If a handler needs to return `200` with truly no body:
+- `sendResponseHeaders(200, -1)` indicates sending no body.
+- `sendResponseHeaders(200, 0)` selects a chunked response stream; closing the stream immediately terminates an empty body using chunked framing.
 
-Cả hai có thể khiến client đọc chuỗi rỗng, **nhưng wire framing/headers khác nhau**. Không tự viết code khẳng định `0` tạo Content-Length 0.
+Both may cause the client to read an empty string, **but wire framing and headers differ**. Do not write code claiming `0` produces `Content-Length: 0`.
 
-### 4.5. Content-Length và Transfer-Encoding không được trộn tùy ý
+### 4.5. Do Not Arbitrarily Mix Content-Length and Transfer-Encoding
 
-Với cố định `N>0`, để `HttpExchange` tạo framing/Content-Length. Với `0`, để implementation chọn chunked framing. Đừng tự đặt `Transfer-Encoding: chunked` trong `Headers` khi bạn cũng truyền fixed byte count; đừng tự phát bytes của các chunk vào `getResponseBody()` vì framework đang xử lý framing.
+For fixed `N > 0`, let `HttpExchange` produce the framing/`Content-Length`. For `0`, let the implementation select chunked framing. Never manually set `Transfer-Encoding: chunked` in `Headers` while also passing a fixed byte count; never manually write chunk framing bytes into `getResponseBody()`, because the framework handles framing.
 
-**HTTP response splitting:** không đưa untrusted CR/LF hoặc tên header tùy ý từ input vào `Headers`. Validate values, giới hạn length/size và dùng các header names/values được định nghĩa rõ. Không phản chiếu raw query parameters vào response headers nếu chưa kiểm soát.
+**HTTP response splitting:** never put untrusted CR/LF or arbitrary header names from user input into `Headers`. Validate values, bound lengths/sizes, and use well-defined header names and values. Never reflect raw query parameters into response headers without sanitization.
 
-## 5. Dùng Headers.set, Headers.add và getFirst
+## 5. Using Headers.set, Headers.add, and getFirst
 
-`getResponseHeaders()` trả `Headers` mutable; `getRequestHeaders()` trả headers của request để đọc. Names của headers **case-insensitive**. Các thao tác phổ biến:
+`getResponseHeaders()` returns mutable `Headers`; `getRequestHeaders()` returns request headers for reading. Header names are **case-insensitive**. Common operations:
 
 ```java
 Headers h = exchange.getResponseHeaders();
@@ -246,70 +246,70 @@ h.add("Vary", "Accept-Encoding");
 h.add("Vary", "Accept-Language");
 ```
 
-Đây là snippet; `exchange` đã có. Theo Javadoc:
-- `set(name,value)` thay thế tập giá trị của header đó bằng **một** value.
-- `add(name,value)` thêm **một** value nữa, tạo trường lặp nếu thích hợp.
-- `getFirst(name)` trả value đầu tiên (hoặc null) nếu có.
-- Với header single-valued như `Content-Type`, thường dùng `set`.
-- Với header đa giá trị, cần hiểu semantic cụ thể trước khi dùng `add`; không phải header nào cũng an toàn để phát thành nhiều dòng độc lập.
-- Với `Set-Cookie` (nếu có), các dòng riêng thường quan trọng; cần chú ý nhiều cookies, SameSite/Secure/HttpOnly và framework/session policy.
+This is a snippet; `exchange` already exists. Per Javadoc:
+- `set(name, value)` replaces all values for that header with **one** value.
+- `add(name, value)` appends **another** value, creating repeated fields where appropriate.
+- `getFirst(name)` returns the first value (or null) if present.
+- For single-valued headers like `Content-Type`, usually use `set`.
+- For multi-valued headers, understand the header's specific semantics before using `add`; not every header is safe to emit as multiple separate lines.
+- For `Set-Cookie` (when used), separate lines often matter; watch multiple cookies, `SameSite`/`Secure`/`HttpOnly`, and framework/session policies.
 
-**Không nhầm request và response headers:** 
-- `exchange.getRequestHeaders()` là metadata mà client đã gửi; không sửa nó để cố “thêm header response”.
-- `exchange.getResponseHeaders()` là bộ header do server tạo, phải chỉnh **trước** `sendResponseHeaders`.
+**Do not confuse request and response headers:**
+- `exchange.getRequestHeaders()` is metadata sent by the client; do not mutate it trying to "add a response header".
+- `exchange.getResponseHeaders()` is the server's outgoing header set, which must be modified **before** `sendResponseHeaders`.
 
-### 5.1. Content-Type và charset
+### 5.1. Content-Type and Charset
 
-Các ví dụ hợp lệ:
+Valid examples:
 - Plain text: `text/plain; charset=utf-8`.
-- HTML UTF-8: `text/html; charset=utf-8`.
-- JSON: `application/json` (UTF-8 mặc định theo các JSON interoperability rules hiện hành; có thể dùng `application/json; charset=utf-8` nếu đối tác yêu cầu, như demo).
-- Binary: MIME type tương ứng như `application/octet-stream` hoặc media type chính xác.
+- UTF-8 HTML: `text/html; charset=utf-8`.
+- JSON: `application/json` (UTF-8 is default per current JSON interoperability rules; `application/json; charset=utf-8` may be used if peers expect it, as in the demo).
+- Binary: an appropriate MIME type such as `application/octet-stream` or the exact media type.
 
-`Content-Type` phải **khớp với bytes thực sự gửi**. Không khai UTF-8 nhưng lại tạo bytes bằng platform-default encoding. Dùng `StandardCharsets.UTF_8` ở boundary.
+`Content-Type` must **match the bytes actually sent**. Never declare UTF-8 while encoding bytes with the platform-default charset. Use `StandardCharsets.UTF_8` at the boundary.
 
-**Không tính Content-Length từ `String.length()`.** Với non-ASCII tiếng Việt và emoji, ký tự/UTF-16 units không bằng bytes, và fixed-length stream có thể bị abort vì ghi thừa so với khai báo.
+**Do not calculate Content-Length from `String.length()`.** With non-ASCII Vietnamese and emoji, characters/UTF-16 units do not equal bytes, and fixed-length streams can abort for writing more bytes than declared.
 
-### 5.2. Location, Allow, caching và security
+### 5.2. Location, Allow, Caching, and Security
 
-- `201 Created` có thể kèm `Location` trỏ đến resource vừa tạo nếu operation tạo ra resource.
-- `405 Method Not Allowed` cần `Allow` liệt kê methods có thể dùng cho target resource; demo dùng `GET, HEAD`.
-- `304 Not Modified` dùng metadata/cache validators (`ETag` hoặc `Last-Modified`) phù hợp conditional request; không gửi body.
-- `Cache-Control: no-store` với responses chứa thông tin nhạy cảm, khi phù hợp nghiệp vụ.
-- `X-Content-Type-Options: nosniff` và `Content-Security-Policy` cho các bối cảnh web phù hợp; không chèn chính sách ngẫu nhiên mà chưa hiểu target.
-- CORS headers không tự động làm endpoint được authenticate; chỉ định origin/method/headers theo chính sách.
-- Không cho phép client quyết định arbitrary `Location` để tránh open redirect.
+- `201 Created` can include `Location` pointing to the newly created resource when the operation creates one.
+- `405 Method Not Allowed` needs `Allow` listing usable methods for the target resource; the demo uses `GET, HEAD`.
+- `304 Not Modified` uses metadata/cache validators (`ETag` or `Last-Modified`) matching conditional requests; sends no body.
+- `Cache-Control: no-store` on responses containing sensitive info, where appropriate for business requirements.
+- `X-Content-Type-Options: nosniff` and `Content-Security-Policy` in appropriate web contexts; do not inject arbitrary policies without understanding the target.
+- CORS headers do not automatically authenticate an endpoint; specify origins/methods/headers according to policy.
+- Do not let clients dictate an arbitrary `Location` to avoid open redirects.
 
-## 6. Chọn status code theo kết quả thực, trước commit
+## 6. Choosing Status Codes from Actual Outcomes, Before Commit
 
-| Status | Ý nghĩa thường dùng | Body | Headers cần cân nhắc |
+| Status | Typical Meaning | Body | Headers to Consider |
 | --- | --- | --- | --- |
-| `200 OK` | Truy vấn thành công. | Có thể có body; nếu body fixed N>0, truyền N. | `Content-Type`, cache policy. |
-| `201 Created` | Tạo resource thành công. | Có thể có JSON xác nhận. | `Location` khi có URI mới. |
-| `202 Accepted` | Yêu cầu được nhận để xử lý sau. | Có thể có trạng thái/job ID. | Retry/polling contract theo ứng dụng. |
-| `204 No Content` | Thành công nhưng không có representation body. | **Không có body**, dùng -1. | ETag nếu phù hợp, không Content-Length của body. |
-| `301/302/303/307/308` | Redirect theo semantics từng mã. | Có thể có hoặc không. | `Location`. |
-| `304 Not Modified` | Conditional request trùng cache validator. | **Không có body**, dùng -1. | ETag, Cache-Control/Last-Modified phù hợp. |
-| `400 Bad Request` | Request không hợp lệ. | Thường trả error JSON/text nhỏ. | `Content-Type`, bảo vệ dữ liệu nhạy cảm. |
-| `401 Unauthorized` | Cần authentication hợp lệ. | Có thể trả error body. | `WWW-Authenticate` khi cần theo HTTP semantics. |
-| `403 Forbidden` | Không được phép. | Có thể trả error body. | Không lộ phân quyền nội bộ. |
-| `404 Not Found` | Không tìm thấy route/resource. | Có thể trả error body. | `Content-Type`. |
-| `405 Method Not Allowed` | Method không được hỗ trợ cho target. | Có thể trả error body. | **`Allow`**. |
-| `413 Content Too Large` | Payload vượt size policy. | Có thể trả error body. | Connection/stream cleanup. |
-| `415 Unsupported Media Type` | Body media type không hỗ trợ. | Có thể trả error body. | Media type trong message. |
-| `429 Too Many Requests` | Quota/rate limit. | Có thể trả error body. | `Retry-After` nếu có giá trị phù hợp. |
-| `500 Internal Server Error` | Lỗi xử lý server **trước khi commit**. | Error body chung, không stack trace nội bộ. | `Content-Type`, no-store theo policy. |
-| `503 Service Unavailable` | Service không sẵn sàng. | Có thể trả error body. | `Retry-After` nếu biết khoảng thời gian. |
+| `200 OK` | Request succeeded. | May have body; if fixed `N > 0`, pass `N`. | `Content-Type`, cache policy. |
+| `201 Created` | Resource created successfully. | May include confirmation JSON. | `Location` when a new URI exists. |
+| `202 Accepted` | Request accepted for later processing. | May include status/job ID. | Retry/polling contract per application. |
+| `204 No Content` | Succeeded with no representation body. | **No body**, use `-1`. | `ETag` if appropriate, no body `Content-Length`. |
+| `301/302/303/307/308` | Redirect per each code's semantics. | May or may not have body. | `Location`. |
+| `304 Not Modified` | Conditional request matched cache validator. | **No body**, use `-1`. | Appropriate `ETag`, `Cache-Control`/`Last-Modified`. |
+| `400 Bad Request` | Invalid request. | Usually small error JSON/text. | `Content-Type`, protect sensitive data. |
+| `401 Unauthorized` | Valid authentication required. | May return error body. | `WWW-Authenticate` as required by HTTP semantics. |
+| `403 Forbidden` | Not permitted. | May return error body. | Do not leak internal authorization details. |
+| `404 Not Found` | Route/resource not found. | May return error body. | `Content-Type`. |
+| `405 Method Not Allowed` | Method unsupported for target. | May return error body. | **`Allow`**. |
+| `413 Content Too Large` | Payload exceeds size policy. | May return error body. | Connection/stream cleanup. |
+| `415 Unsupported Media Type` | Unsupported body media type. | May return error body. | Supported media type in message. |
+| `429 Too Many Requests` | Quota/rate limit exceeded. | May return error body. | `Retry-After` if a meaningful value is known. |
+| `500 Internal Server Error` | Server processing failure **before commit**. | Generic error body, no internal stack trace. | `Content-Type`, `no-store` per policy. |
+| `503 Service Unavailable` | Service unavailable. | May return error body. | `Retry-After` if outage duration is known. |
 
-**Phân biệt HTTP status và Java exception:** Không có quy tắc “mọi `IOException` sẽ tự trả 500”. Nếu response đã commit 200 rồi output stream lỗi, Java không thể thu hồi status đã gửi trên wire. Log/metrics, đóng connection, và để client nhận biết incomplete response.
+**Distinguish HTTP status from Java exceptions:** There is no rule that "any `IOException` automatically returns 500". If a response already committed 200 and then the output stream fails, Java cannot retract the status sent on the wire. Log/record metrics, close the connection, and let the client detect an incomplete response.
 
-**Không trả 200 rồi nhét `{"error":...}` vào body cho một request đã thất bại**, trừ khi đó là contract application-specific có chủ đích. HTTP status phải phản ánh outcome theo API semantics. Cố gắng xác định lỗi có thể biết trước khi gọi `sendResponseHeaders`.
+**Do not return 200 and stuff `{"error":...}` into the body for a failed request**, unless that is an intentional application-specific contract. HTTP statuses should reflect outcomes per API semantics. Try to detect predictable errors before calling `sendResponseHeaders`.
 
-## 7. Xử lý HEAD, 204, 304, 205 đúng cách
+## 7. Handling HEAD, 204, 304, and 205 Properly
 
-### 7.1. HEAD: metadata giống GET, không ghi body
+### 7.1. HEAD: Same Metadata as GET, Write No Body
 
-Theo HTTP semantics, HEAD cho phép client lấy metadata của representation mà không tải nội dung. Java demo ở mục 10 có nhánh:
+Per HTTP semantics, HEAD lets a client retrieve metadata for a representation without downloading the content. The Java demo in section 10 includes this branch:
 
 ```java
 if ("HEAD".equals(exchange.getRequestMethod())) {
@@ -321,13 +321,13 @@ if ("HEAD".equals(exchange.getRequestMethod())) {
                 "Xin chào 🌏".getBytes(StandardCharsets.UTF_8).length));
 
     exchange.sendResponseHeaders(200, -1);
-    // Không ghi body cho HEAD.
+    // Do not write a body for HEAD.
 }
 ```
 
-Đây là snippet; trong handler hoàn chỉnh có `try (exchange)`. `Content-Length=14` là **metadata về body GET tương ứng**, không phải dữ liệu HEAD thực sự được gửi. Đây là một trường hợp HTTP cho phép đặt Content-Length thủ công **trước** `sendResponseHeaders(200,-1)`; JDK demo đã kiểm chứng client nhận `headContentLength=14` và body rỗng.
+This is a snippet; in the full handler it sits inside `try (exchange)`. `Content-Length=14` is **metadata about the corresponding GET body**, not data actually sent for HEAD. This is one HTTP case where manually setting `Content-Length` **before** `sendResponseHeaders(200,-1)` is permitted; the JDK demo verified the client receives `headContentLength=14` and an empty body.
 
-**Không gọi `sendResponseHeaders(200, bytes.length)` rồi không ghi bytes cho HEAD** — fixed-length contract có thể gây warning/stream mismatch. Sử dụng -1 để diễn đạt no-body. Khi body GET được tạo động, hãy thận trọng trước khi gắn Content-Length cho HEAD nếu không biết chắc GET representation length.
+**Do not call `sendResponseHeaders(200, bytes.length)` and then write zero bytes for HEAD**—the fixed-length contract can trigger warnings or stream mismatches. Use `-1` to express no-body. When a GET body is dynamically generated, be careful before attaching `Content-Length` to HEAD if the GET representation length is not known with certainty.
 
 ### 7.2. 204 No Content
 
@@ -335,38 +335,38 @@ if ("HEAD".equals(exchange.getRequestMethod())) {
 exchange.sendResponseHeaders(204, -1);
 ```
 
-Không có body. HTTP `204` không được chứa response content; không đặt Content-Type/Content-Length không cần thiết. Trong demo, client nhận `204` và body là chuỗi rỗng.
+No body. HTTP `204` must not contain response content; do not set unnecessary `Content-Type`/`Content-Length`. In the demo, the client receives `204` and an empty string body.
 
 ### 7.3. 304 Not Modified
 
-Khi conditional request dùng cache validator và phía server xác định client đã có phiên bản phù hợp:
+When a conditional request uses a cache validator and the server determines the client already holds the valid version:
 
 ```java
 exchange.getResponseHeaders().set("ETag", "\"revision-7\"");
 exchange.sendResponseHeaders(304, -1);
-// Không gửi representation body.
+// Do not send a representation body.
 ```
 
-Đây là snippet với `exchange` đã có, không phải chương trình độc lập. `304` phải tuân semantics HTTP cache, không trả như một 200 response với body rỗng mặc dù cả hai có thể khiến client thấy không có bytes. Việc so khớp `If-None-Match`/`If-Modified-Since` và phát các headers cache cần đúng chuẩn/ứng dụng; snippet chỉ thể hiện **thứ tự gửi**.
+This is a snippet using an existing `exchange`, not a standalone program. `304` must follow HTTP cache semantics rather than returning 200 with an empty body, even though both leave the client with zero body bytes. Matching `If-None-Match`/`If-Modified-Since` and emitting cache headers must conform to the specification/application; the snippet shows only the **sending order**.
 
-### 7.4. 205 Reset Content và các 1xx
+### 7.4. 205 Reset Content and 1xx
 
-`205 Reset Content` yêu cầu server không gửi content. Trong `HttpExchange`, no-body mode `-1` là cách đơn giản để tránh ghi payload; các response framing constraints của HTTP semantics vẫn phải được tôn trọng. Với `1xx`, không dùng đoạn handler đơn giản làm cơ chế trao đổi nhiều informational responses; `HttpServer` là server gọn, không tự biến việc gọi nhiều lần `sendResponseHeaders` thành chuỗi 100 Continue + 200 như một HTTP stack đầy đủ.
+`205 Reset Content` requires the server not to send content. In `HttpExchange`, no-body mode `-1` is the simple way to avoid writing a payload; HTTP response framing constraints must still be respected. For `1xx`, do not use a simple handler as a mechanism for multiple informational responses; `HttpServer` is a minimal server and does not turn multiple `sendResponseHeaders` calls into a `100 Continue` + `200` sequence like a full HTTP stack.
 
-**Ghi nhớ:** có những status không được gửi body theo HTTP specification, **không phải vì body.length==0**, mà do semantics của status/method.
+**Remember:** certain statuses forbid sending a body per the HTTP specification, **not because `body.length == 0`**, but because of the status/method semantics.
 
-## 8. Lỗi xảy ra trước và sau khi gửi response headers
+## 8. Errors Before and After Sending Response Headers
 
-### 8.1. Trước commit: còn có thể chọn status phù hợp
+### 8.1. Before Commit: Still Possible to Pick an Appropriate Status
 
-Một pattern đúng:
-1. Parse và validate input có **size limit**.
-2. Kiểm tra authentication/authorization.
-3. Thực hiện hoặc chuẩn bị kết quả nghiệp vụ.
-4. Xác định success/error status, content type, payload.
-5. Sau cùng mới `sendResponseHeaders` + write.
+A sound pattern:
+1. Parse and validate input with a **size limit**.
+2. Check authentication/authorization.
+3. Execute or prepare business results.
+4. Determine success/error status, content type, and payload.
+5. Finally call `sendResponseHeaders` + write.
 
-Nếu code có thể gây lỗi trước commit, bắt lỗi dự kiến và tạo error response có kiểm soát. Ví dụ:
+If code may fail before commit, catch anticipated exceptions and produce a controlled error response. Example:
 
 ```java
 try {
@@ -380,111 +380,111 @@ try {
         out.write(bytes);
     }
 } catch (BadInputException ex) {
-    // Chỉ có thể gửi 400 nếu response chưa bắt đầu commit.
-    // Viết hàm chuẩn hóa lỗi khi biết chắc headers chưa gửi.
+    // Can send 400 only if response has not started committing.
+    // Write an error helper when certain headers have not been sent.
 }
 ```
 
-Đây là **pseudocode**; `Result`, `BadInputException` và `performBusinessAction()` không được định nghĩa, không phải chương trình Java runnable. Nó nhấn mạnh **phân tách chuẩn bị response khỏi commit**. Trong implementation thật, tránh catch `IOException` sau khi đã commit rồi cố gửi thêm một 500 response; lúc này chỉ có thể đóng/abort exchange và ghi nhận lỗi.
+This is **pseudocode**; `Result`, `BadInputException`, and `performBusinessAction()` are undefined and this is not a runnable Java program. It emphasizes **separating response preparation from commit**. In real implementations, avoid catching `IOException` after commit and trying to send another 500 response; at that point you can only close/abort the exchange and record the error.
 
-### 8.2. Sau commit: không thể đổi 200 thành 500
+### 8.2. After Commit: Cannot Change 200 to 500
 
-Ví dụ sai có chủ ý:
+Intentionally wrong example:
 
 ```java
 exchange.sendResponseHeaders(200, 0);
 try (OutputStream out = exchange.getResponseBody()) {
     streamPotentiallyFailingData(out);
 } catch (IOException problem) {
-    // SAI: status 200 đã gửi, không gửi lại headers:
+    // WRONG: status 200 was already sent; cannot re-send headers:
     exchange.sendResponseHeaders(500, -1);
 }
 ```
 
-Đây là **pseudocode anti-pattern**, method `streamPotentiallyFailingData` chưa được định nghĩa. Gọi `sendResponseHeaders` lần hai sẽ vi phạm contract. Nếu stream lỗi sau khi 200 đã bắt đầu, log metric theo correlation ID và đóng exchange; với giao thức streaming, có thể có cơ chế báo lỗi ở **payload protocol** nếu nó được thiết kế từ đầu, nhưng không thể đổi HTTP status đã truyền.
+This is an **anti-pattern pseudocode**, with `streamPotentiallyFailingData` undefined. Calling `sendResponseHeaders` a second time violates the contract. If streaming fails after 200 has begun, log metrics under a correlation ID and close the exchange; for streaming protocols, you can report errors within the **payload protocol** if designed upfront, but you cannot change an already-transmitted HTTP status.
 
-### 8.3. Fixed length mismatch
+### 8.3. Fixed Length Mismatch
 
-Giả sử `byte[] payload` có 14 bytes nhưng:
-- `sendResponseHeaders(200, 10)` → `write(payload)` cố ghi thừa bytes, có thể ném `IOException`.
-- `sendResponseHeaders(200, 20)` → chỉ ghi 14 bytes rồi đóng, `close()` có thể ném `IOException` vì chưa gửi đủ N.
-- `sendResponseHeaders(200, payload.length)` → đúng 14 bytes, body đầy đủ.
-- `sendResponseHeaders(200, 0)` → chuyển sang chunked mode, không phải một cách “sửa số 14” nếu thực ra bạn đã biết độ dài chính xác.
+Suppose `byte[] payload` has 14 bytes, yet:
+- `sendResponseHeaders(200, 10)` → `write(payload)` tries to write excess bytes, which can throw `IOException`.
+- `sendResponseHeaders(200, 20)` → writes only 14 bytes and closes; `close()` can throw `IOException` because fewer than N bytes were sent.
+- `sendResponseHeaders(200, payload.length)` → exact 14 bytes, complete body.
+- `sendResponseHeaders(200, 0)` → switches to chunked mode, not a way to "fix the number 14" when you already know the exact length.
 
-Không ghi test chủ động phá kết nối vào production để thử mismatched lengths. Unit/integration test trên loopback có thể kiểm tra success cases, còn failure behavior dựa trên Javadoc và fault-injection test có kiểm soát.
+Do not run tests that deliberately break connections in production to probe mismatched lengths. Unit/integration tests on loopback can verify success cases, while failure behavior relies on Javadoc and controlled fault-injection tests.
 
-### 8.4. Ưu tiên tính nhất quán hơn việc bắt mọi lỗi
+### 8.4. Prefer Consistency Over Catching Everything
 
-Một error handler gom `catch (Exception e)` rồi luôn gửi `500` không đúng nếu:
-- Client gửi data sai → có thể là `400`.
-- Request method bị cấm → `405` và `Allow`.
-- Không tìm thấy resource → `404`.
-- Đã gửi headers → không thể tạo một HTTP response mới.
-- Connection bị đóng trước khi hoàn tất → có thể chỉ là client disconnect.
-- Source đã đọc một phần hoặc downstream đã commit DB transaction → cần rollback/idempotency.
+A catch-all `catch (Exception e)` handler that always sends `500` is wrong when:
+- Client sent bad data → should be `400`.
+- Request method is disallowed → `405` and `Allow`.
+- Resource not found → `404`.
+- Headers already sent → cannot emit a new HTTP response.
+- Connection closed before completion → might simply be a client disconnect.
+- Source was partially read or downstream committed a DB transaction → needs rollback/idempotency.
 
-Xử lý lỗi dựa trên **giai đoạn của exchange** và semantics nghiệp vụ. Không log raw tokens, passwords hoặc PII trong request/body để debug.
+Handle errors based on the **stage of the exchange** and business semantics. Never log raw tokens, passwords, or PII from requests/bodies for debugging.
 
-## 9. Kết thúc exchange, đọc request body và quản lý executor
+## 9. Ending the Exchange, Reading Request Bodies, and Managing the Executor
 
-### 9.1. Close response body là phần của protocol
+### 9.1. Closing the Response Body Is Part of the Protocol
 
-Theo Javadoc `HttpExchange`, exchange kết thúc khi request `InputStream` và response `OutputStream` đều được đóng. `OutputStream.close()` gián tiếp đóng request input nếu chưa đóng; `HttpExchange.close()` cũng đóng cả hai theo thứ tự. Không dừng ở `out.flush()` rồi quên `close()`, đặc biệt với chunked body, vì client có thể đợi dấu kết thúc stream.
+Per `HttpExchange` Javadoc, an exchange completes when both the request `InputStream` and response `OutputStream` are closed. `OutputStream.close()` implicitly closes the request input if not yet closed; `HttpExchange.close()` also closes both in order. Do not stop at `out.flush()` and forget `close()`, especially with chunked bodies, because the client may wait for the stream terminator.
 
-Ví dụ:
+Example:
 ```java
 try (exchange) {
     exchange.sendResponseHeaders(204, -1);
 }
 ```
 
-Đây là snippet; `HttpExchange` implements AutoCloseable ở Java17. Với response có body, dùng try-with-resources cho `OutputStream` như mã đầy đủ. Nếu request có body, đọc và validate có giới hạn rồi đóng trước khi trả response khi phù hợp.
+This is a snippet; `HttpExchange` implements `AutoCloseable` in Java 17. For responses with a body, use try-with-resources for `OutputStream` as in the full code. If a request has a body, read and validate it with bounds, then close it before responding when appropriate.
 
-### 9.2. Không đọc request body vô hạn
+### 9.2. Do Not Read Request Bodies Unboundedly
 
-Một handler xử lý POST:
-- Giới hạn bytes trước và trong khi đọc body, không dựa duy nhất vào `Content-Length`.
-- Đặt request timeout và authentication/authorization.
-- Kiểm tra method/content type, CSRF/CORS theo kiến trúc web.
-- Không gọi `exchange.getRequestBody().readAllBytes()` với nguồn không tin cậy mà không có budget.
-- Nếu body không được tiêu thụ hết trước khi đóng, keep-alive/TCP reuse có thể bị ảnh hưởng; cân nhắc drain có giới hạn hoặc đóng kết nối theo policy.
-- Không phản chiếu raw request headers/body vào response error.
+A POST handler:
+- Bounds bytes before and while reading the body, without relying solely on `Content-Length`.
+- Enforces request timeouts and authentication/authorization.
+- Checks method/content type, CSRF/CORS per web architecture.
+- Never calls `exchange.getRequestBody().readAllBytes()` on untrusted sources without a budget.
+- If the body is not fully consumed before closing, keep-alive/TCP reuse may be affected; consider bounded draining or closing the connection per policy.
+- Never reflects raw request headers/bodies into error responses.
 
-Demo sử dụng `HttpRequest.BodyPublishers.noBody()` cho POST tạo resource giả định, nên không cần parse request body và không hướng dẫn đọc vô hạn.
+The demo uses `HttpRequest.BodyPublishers.noBody()` for the simulated resource-creation POST, so it does not parse a request body and does not demonstrate unbounded reads.
 
-### 9.3. Executor, stop và shutdown
+### 9.3. Executor, Stop, and Shutdown
 
-`HttpServer.setExecutor(Executor)` cho phép điều khiển threads xử lý requests. Với `ExecutorService` tự tạo, chương trình phải quản lý vòng đời:
-1. Tạo server và executor.
-2. Đăng ký contexts trước khi `start()`.
-3. Start server, nhận requests.
-4. Khi hoàn tất, `server.stop(delaySeconds)` theo ngữ nghĩa API.
-5. `executor.shutdown()` hoặc `shutdownNow()` theo policy và xử lý tasks đang chạy.
+`HttpServer.setExecutor(Executor)` controls the threads handling requests. With a self-created `ExecutorService`, the program must manage its lifecycle:
+1. Create the server and executor.
+2. Register contexts before `start()`.
+3. Start the server and handle requests.
+4. When finished, call `server.stop(delaySeconds)` per the API semantics.
+5. Call `executor.shutdown()` or `shutdownNow()` per policy and handle in-flight tasks.
 
-Demo dùng fixed thread pool 2 threads và `shutdownNow()` khi kết thúc kiểm thử, phù hợp môi trường local. Trong production, shutdown cần graceful draining/in-flight semantics và thời hạn hợp lý; không dùng `shutdownNow()` như mặc định cho yêu cầu đang xử lý tài chính.
+The demo uses a 2-thread fixed thread pool and `shutdownNow()` at the end of the test, suitable for local environments. In production, shutdown requires graceful draining/in-flight semantics and reasonable deadlines; never use `shutdownNow()` as the default for active financial requests.
 
-### 9.4. Route matching là prefix matching
+### 9.4. Route Matching Is Prefix Matching
 
-Một `HttpContext` đăng ký `"/fixed"` có thể match cả path bắt đầu bằng `"/fixed"`, chẳng hạn `"/fixed-extra"`, vì `HttpServer` chọn context theo cơ chế longest matching prefix (có phân biệt chữ hoa/thường theo đường dẫn). Không giả định `createContext("/users", ...)` tự triển khai exact route pattern `/users/{id}` an toàn.
+An `HttpContext` registered for `"/fixed"` can also match paths starting with `"/fixed"`, such as `"/fixed-extra"`, because `HttpServer` picks contexts via longest matching prefix (case-sensitively by path). Do not assume `createContext("/users", ...)` implements an exact or safe `/users/{id}` route pattern.
 
-Nếu các tuyến có yêu cầu authorization khác nhau, kiểm tra `exchange.getRequestURI().getPath()` và route semantics rõ ràng trước khi thao tác. Đừng coi một đường dẫn bị match ngoài dự kiến là được phép. Tài liệu `HttpServer` JDK17 nêu ví dụ `/foo` có thể match `/foobar`.
+If routes have distinct authorization requirements, check `exchange.getRequestURI().getPath()` and explicit route semantics before acting. Do not treat an unexpectedly matched path as permitted. The JDK 17 `HttpServer` docs note that `/foo` can match `/foobar`.
 
-## 10. Chương trình Java 17+ đầy đủ và kiểm thử HTTP client tại chỗ
+## 10. Complete Java 17+ Program and In-Process HTTP Client Tests
 
-Chương trình **`HttpResponseOrderDemo.java`** tạo HTTP server trên **127.0.0.1 với cổng ngẫu nhiên**. Nó gửi các responses với status/headers/body đúng thứ tự, rồi dùng `java.net.http.HttpClient` (đang được hỗ trợ trên Java17+) để kiểm tra thực tế.
+The program **`HttpResponseOrderDemo.java`** starts an HTTP server on **127.0.0.1 with an ephemeral port**. It sends responses with status/headers/body in proper order, then uses `java.net.http.HttpClient` (supported on Java 17+) to verify them.
 
-Các endpoints:
-- `GET /fixed`: status `200`, `Content-Type` UTF-8, custom header và body tiếng Việt/emoji fixed-length.
-- `GET /stream`: status `200`, `responseLength=0`, chunked body gồm hai đoạn.
-- `POST /created`: status `201`, `Location` và JSON body nhỏ. **Demo tạo phản hồi tĩnh**, không thực sự ghi database.
-- `GET /empty`: status `204`, không body.
-- `HEAD /fixed`: status `200`, Content-Length metadata `14`, không body.
+Endpoints:
+- `GET /fixed`: status `200`, UTF-8 `Content-Type`, custom header, and fixed-length Vietnamese/emoji body.
+- `GET /stream`: status `200`, `responseLength=0`, two-part chunked body.
+- `POST /created`: status `201`, `Location`, and small JSON body. **The demo creates a static response**, without writing to a real database.
+- `GET /empty`: status `204`, no body.
+- `HEAD /fixed`: status `200`, `Content-Length` metadata `14`, no body.
 - `PUT /fixed`: status `405`, `Allow: GET, HEAD`.
-- `GET /missing`: status `404`, text tiếng Việt.
+- `GET /missing`: status `404`, Vietnamese text.
 
-Mọi response được xác thực bằng `expect/require` theo status, headers và body; nếu sai, chương trình ném `AssertionError` thay vì in kết quả success giả.
+Every response is verified with `expect/require` for status, headers, and body; if anything mismatches, the program throws `AssertionError` instead of printing fake success.
 
-### 10.1. Toàn bộ file HttpResponseOrderDemo.java
+### 10.1. Full File HttpResponseOrderDemo.java
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -691,30 +691,30 @@ public final class HttpResponseOrderDemo {
 }
 ```
 
-**Giải thích thiết kế:**
-- `sendText()` chuẩn bị bytes và Content-Type trước khi gửi `sendResponseHeaders`; helper chỉ được gọi trong demo với **body không rỗng**. Nếu bạn mở rộng để body có thể rỗng, hãy chọn `-1` hoặc chunked `0` theo chủ đích thay vì xem `bytes.length=0` là fixed zero.
-- `fixed()` phân biệt HEAD/GET/other; HEAD có metadata Content-Length nhưng không body; method không được phép trả 405 cùng Allow.
-- `stream()` chọn chunked bằng `responseLength=0`, đóng output để kết thúc.
-- `created()` trả 201 + Location trước body, nhưng không lưu entity thật; chỉ minh họa response protocol.
-- `empty()` gửi 204 + -1, không có payload.
-- `notFound()` trả 404 với text UTF-8.
-- `try (ex)` hợp lệ Java 17 vì `HttpExchange` implements `AutoCloseable`.
-- `HttpClient` trong Java 17 **không dùng trực tiếp trong try-with-resources** vì phiên bản API đó chưa implements `AutoCloseable`; code giữ client trong scope `try/finally` phục vụ test loopback. API mới hơn có lifecycle methods khác, nhưng ví dụ giữ compatibility từ Java17.
-- `HttpClient.Version.HTTP_1_1` được chọn rõ ràng để kiểm tra `Transfer-Encoding: chunked` trong môi trường loopback. Client ẩn đi framing khi trả body; `streamBody=A|B|` chỉ là format hiển thị các dấu xuống dòng.
-- `server.stop(0)` và `pool.shutdownNow()` ở finally bảo đảm test không giữ listening port và threads mãi sau khi xong.
+**Design explanation:**
+- `sendText()` prepares bytes and `Content-Type` before calling `sendResponseHeaders`; the helper is only invoked in the demo with **non-empty bodies**. If you extend it so bodies can be empty, explicitly pick `-1` or chunked `0` rather than treating `bytes.length == 0` as fixed zero.
+- `fixed()` distinguishes HEAD/GET/other; HEAD sets `Content-Length` metadata without a body; disallowed methods return 405 with `Allow`.
+- `stream()` selects chunked mode via `responseLength=0`, closing output to finish.
+- `created()` returns 201 + `Location` before the body, without storing a real entity; it illustrates the response protocol only.
+- `empty()` sends 204 + `-1` with no payload.
+- `notFound()` returns 404 with UTF-8 text.
+- `try (ex)` is valid in Java 17 because `HttpExchange` implements `AutoCloseable`.
+- `HttpClient` in Java 17 **is not used directly in try-with-resources** because that API version does not yet implement `AutoCloseable`; the code keeps the client within the `try/finally` scope for loopback testing. Newer APIs have different lifecycle methods, while the example maintains Java 17 compatibility.
+- `HttpClient.Version.HTTP_1_1` is chosen explicitly to inspect `Transfer-Encoding: chunked` over loopback. The client strips framing when returning the body; `streamBody=A|B|` simply formats newlines for display.
+- `server.stop(0)` and `pool.shutdownNow()` in `finally` ensure the test does not leave listening ports and threads open after finishing.
 
-### 10.2. Lệnh biên dịch và chạy
+### 10.2. Compile and Run Commands
 
-Yêu cầu JDK **17 trở lên**; trên môi trường thử nghiệm đã biên dịch bằng `--release 17`:
+Requires JDK **17 or later**; tested with `--release 17`:
 
 ```bash
 javac --release 17 -encoding UTF-8 HttpResponseOrderDemo.java
 java HttpResponseOrderDemo
 ```
 
-Không cần Maven, Gradle, Spring hoặc thư viện bên thứ ba; chỉ dùng `jdk.httpserver` và `java.net.http`. Chương trình tự mở cổng ngẫu nhiên trên loopback, chạy client tests và dừng server; không yêu cầu mở port public.
+No Maven, Gradle, Spring, or third-party libraries needed; uses only `jdk.httpserver` and `java.net.http`. The program opens an ephemeral port on loopback, runs client tests, and stops the server; no public port opening is needed.
 
-### 10.3. Stdout chính xác đã kiểm chứng
+### 10.3. Exact Verified Stdout
 
 ```text
 fixedStatus=200
@@ -737,23 +737,23 @@ missingStatus=404
 missingBody=Không tìm thấy
 ```
 
-**Đã biên dịch bằng `javac --release 17` và chạy kiểm chứng trên OpenJDK 24.** Stdout là 18 dòng như trên. Thời gian, cổng TCP ngẫu nhiên và HTTP header tự động như `Date` không được in nên kết quả không phụ thuộc chúng.
+**Compiled with `javac --release 17` and verified on OpenJDK 24.** Stdout is the exact 18 lines above. Timing, random TCP ports, and automatic HTTP headers like `Date` are not printed so the output does not depend on them.
 
-**Ý nghĩa các assertions:**
-1. `fixedStatus=200` và `fixedBody=...` chứng minh status, content type và body UTF-8 được đọc đúng.
-2. `fixedByteLength=14` chứng minh cần lấy byte[] length, không đếm Java char.
-3. `streamChunked=true` xác nhận HTTP/1.1 server trả chunked khi dùng `sendResponseHeaders(200,0)`.
-4. `createdStatus=201`, `createdLocation=/created/7`, `createdBody={"id":7}` chứng minh server gửi metadata của resource mới trước JSON bytes.
-5. `emptyStatus=204` và `emptyBodyEmpty=true` xác minh no-body response.
-6. `headStatus=200`, `headContentLength=14`, `headBodyEmpty=true` xác minh HEAD giữ metadata về GET nhưng không gửi content.
-7. `methodStatus=405`, `methodAllow=GET, HEAD` xác minh method failure có Allow.
-8. `missingStatus=404` và `missingBody=Không tìm thấy` xác minh negative response chứa UTF-8 text hợp lệ.
+**Meaning of the assertions:**
+1. `fixedStatus=200` and `fixedBody=...` prove status, content type, and UTF-8 body were read accurately.
+2. `fixedByteLength=14` proves `byte[]` length must be used rather than counting Java `char`s.
+3. `streamChunked=true` confirms the HTTP/1.1 server returns chunked encoding when calling `sendResponseHeaders(200, 0)`.
+4. `createdStatus=201`, `createdLocation=/created/7`, `createdBody={"id":7}` prove the server sends metadata for the new resource before the JSON bytes.
+5. `emptyStatus=204` and `emptyBodyEmpty=true` verify the no-body response.
+6. `headStatus=200`, `headContentLength=14`, `headBodyEmpty=true` verify HEAD preserves GET metadata without sending content.
+7. `methodStatus=405`, `methodAllow=GET, HEAD` verify method failures include `Allow`.
+8. `missingStatus=404` and `missingBody=Không tìm thấy` verify negative responses contain valid UTF-8 text.
 
-**Giới hạn của demo:** đây là HTTP server cho học tập, không có user authentication, TLS, request-body quota, session management, logging/metrics production hoặc persistence. Nó xử lý requests không có body và tạo resource giả định. Để expose trên mạng, cần cơ chế vận hành/gateway đầy đủ, request limits và xác thực phù hợp.
+**Demo limitations:** this is an educational HTTP server without user authentication, TLS, request-body quotas, session management, production logging/metrics, or persistence. It handles bodyless requests and creates a simulated resource. Exposing it on a network requires full operational/gateway controls, request limits, and proper authentication.
 
-## 11. Kiểm thử qua curl và công cụ HTTP
+## 11. Testing with curl and HTTP Tools
 
-Chương trình ở mục 10 tự mở port ngẫu nhiên rồi đóng, vì vậy **không thể chạy curl thủ công vào port đó sau khi chương trình đã kết thúc**. Nếu muốn xem response trên curl, tạo server riêng chạy lâu hơn/giữ process và bind localhost tại port cố định được cấp. Các lệnh dưới đây là **mẫu** khi một server tương ứng đang chạy tại `http://127.0.0.1:8080`, không phải output đã thực thi của demo:
+The program in section 10 opens a random port and immediately shuts down, so **you cannot manually run curl against that port after the program exits**. To inspect responses with curl, start a longer-lived server bound to localhost on a designated fixed port. The commands below are **samples** against a server running at `http://127.0.0.1:8080`, not executed output of the demo:
 
 ```bash
 curl -i http://127.0.0.1:8080/fixed
@@ -765,226 +765,226 @@ curl -i -X PUT http://127.0.0.1:8080/fixed
 curl -i http://127.0.0.1:8080/missing
 ```
 
-`curl -i` hiển thị response headers cùng body, còn `curl -I` gửi HEAD và chỉ yêu cầu headers. `-X POST` đặt method POST; với API thực tế có body, dùng `--data` và Content-Type phù hợp. Để xem framing mà không decode, dùng công cụ packet capture trên môi trường test đã được phép, không dựa vào output của `HttpClient.BodyHandlers.ofString` vì nó đã xử lý transfer encoding.
+`curl -i` displays response headers alongside the body, while `curl -I` sends HEAD and requests headers only. `-X POST` specifies POST; for real APIs with bodies, pass `--data` and an appropriate `Content-Type`. To inspect raw framing without decoding, use packet capture in an authorized test environment rather than relying on `HttpClient.BodyHandlers.ofString`, which handles transfer encoding transparently.
 
-### 11.1. Test matrix tối thiểu
+### 11.1. Minimum Test Matrix
 
-| Trường hợp | Assert quan trọng |
+| Case | Key Assertions |
 | --- | --- |
-| GET fixed UTF-8 | Status 200, Content-Type đúng, body Unicode đúng, fixed byte length. |
-| GET chunked | Status 200, Transfer-Encoding chunked ở HTTP/1.1, body hoàn chỉnh khi close. |
-| POST Created | Status 201, Location đúng, Content-Type JSON, body đúng. |
-| GET No Content | Status 204 và body rỗng. |
-| HEAD | Status/headers phù hợp GET, không body, Content-Length metadata nếu biết. |
-| Unsupported method | Status 405, Allow liệt kê methods hợp lệ. |
-| Unknown route | Status 404 và error representation nhất quán. |
-| Fixed-length body thiếu bytes | Exchange báo lỗi/abort, không treo indefinitely; kiểm tra trong fault-injection test. |
-| Fixed-length body thừa bytes | Write gây lỗi và connection bị abort theo contract. |
-| sendResponseHeaders hai lần | IOException/vi phạm contract; handler không cố gửi 500 mới sau 200. |
-| Header sửa sau commit | Client không nhận headers được thêm trễ. |
-| Empty body 200 | Kiểm tra lựa chọn -1 vs 0 có framing/headers đúng như thiết kế. |
-| Request body quá dài | 413 và dọn nguồn, không dùng readAllBytes vô hạn. |
-| Client disconnect | IOException được dọn/log, không leak threads. |
-| Input malformed | 400 trước commit, không 200 với error JSON trá hình. |
-| Multiple requests | Exchange của mỗi request đóng, executor ổn định, keep-alive hoạt động nếu hợp lệ. |
-| Concurrent requests | Không chia sẻ HttpExchange, tránh race condition response state. |
-| Retry/idempotency | POST không tự double-create chỉ vì client retry; cần idempotency keys nếu nghiệp vụ đòi hỏi. |
+| GET fixed UTF-8 | Status 200, correct `Content-Type`, accurate Unicode body, fixed byte length. |
+| GET chunked | Status 200, `Transfer-Encoding: chunked` on HTTP/1.1, complete body upon close. |
+| POST Created | Status 201, accurate `Location`, JSON `Content-Type`, valid body. |
+| GET No Content | Status 204 and empty body. |
+| HEAD | Status/headers matching GET, no body, `Content-Length` metadata if known. |
+| Unsupported method | Status 405, `Allow` lists valid methods. |
+| Unknown route | Status 404 and consistent error representation. |
+| Fixed-length body too few bytes | Exchange fails/aborts rather than hanging indefinitely; verify in fault-injection tests. |
+| Fixed-length body too many bytes | Write throws error and connection aborts per contract. |
+| `sendResponseHeaders` twice | `IOException`/contract violation; handler does not attempt a fresh 500 after 200. |
+| Header modified after commit | Client does not receive late-added headers. |
+| Empty 200 body | Verify `-1` vs `0` choice yields intended framing/headers. |
+| Oversized request body | 413 and resource cleanup, no unbounded `readAllBytes`. |
+| Client disconnect | `IOException` cleaned up/logged, no thread leak. |
+| Malformed input | 400 before commit, not 200 disguised with error JSON. |
+| Multiple requests | Each request exchange closes, executor remains stable, keep-alive works when valid. |
+| Concurrent requests | Never share `HttpExchange`; avoid response-state race conditions. |
+| Retry/idempotency | POST does not double-create simply from client retries; use idempotency keys if business logic requires. |
 
-Đây là **test plan**, không nói đã thực thi tất cả failure injections. Những trường hợp fixed/chunked/201/204/HEAD/405/404 được chương trình kiểm thử tự động trong mục 10.
+This is a **test plan**, not a claim that all failure injections were run. The fixed/chunked/201/204/HEAD/405/404 cases are executed by the automated test program in section 10.
 
-## 12. Những sai lầm phổ biến
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Gọi `getResponseBody()` trước `sendResponseHeaders`. | Vi phạm thứ tự HttpExchange. | Gửi status/headers trước, rồi mới lấy stream. |
-| Chỉnh `Content-Type` sau `sendResponseHeaders`. | Header client thấy có thể không đổi. | Đặt toàn bộ headers trước commit. |
-| Gọi `sendResponseHeaders` hai lần. | IOException, không thể đổi status đã gửi. | Một exchange chỉ commit phản hồi một lần. |
-| Truyền `text.length()` làm fixed byte length. | Sai khi UTF-8 có tiếng Việt/emoji, có thể abort connection. | Dùng `text.getBytes(UTF_8).length`. |
-| Gửi `sendResponseHeaders(200,0)` và tưởng body rỗng. | JDK chọn chunked mode. | Không body dùng -1; 0 chỉ khi muốn chunked. |
-| Gửi N bytes khai báo nhưng thực tế ghi N-1. | Close stream IOException, response bị abort. | Precompute bytes hoặc streaming 0. |
-| Tự đặt Content-Length mâu thuẫn với responseLength. | Mismatch/framing lỗi. | Với fixed body thường để API quyết định header. |
-| Quên `OutputStream.close()`. | Client có thể chờ chunk kết thúc, leak resource. | Try-with-resources cho output và close exchange. |
-| Gửi body cho 204/304/HEAD. | Sai HTTP semantics. | Sử dụng -1 và không write. |
-| HEAD truyền fixed length >0 mà không ghi body. | Không đúng contract, warning/abort tùy implementation. | Đặt Content-Length metadata và send -1. |
-| Return 405 mà quên Allow. | Phản hồi thiếu thông tin method hỗ trợ. | `headers.set("Allow", "...")` trước 405. |
-| Gửi 201 Location sau khi đã gửi body. | Client không nhận Location. | Set Location trước sendResponseHeaders. |
-| Chỉ log stack trace sau khi 200 đã commit. | Không thu hồi được partial success signal. | Protocol streaming có error semantics, close/log và giám sát. |
-| Dùng `HttpServer.createContext("/api")` như exact-match router. | `/apiSomething` có thể match sai. | Xác thực path/URI, dùng routing rõ. |
-| Đọc request input bằng `readAllBytes()` không giới hạn. | DoS, heap exhaustion. | Bounded reading, timeout và quotas. |
-| Dùng `HttpClient` trong try-with-resources khi compile Java 17. | Compile fail vì HttpClient chưa AutoCloseable ở API Java17. | Dùng compatible lifecycle, kiểm tra API theo target JDK. |
-| Chạy bind `0.0.0.0` cho demo. | Mở endpoint trên mạng ngoài ý muốn. | Bind `127.0.0.1` trong test. |
-| Quên stop server/shutdown executor. | Process/threads giữ lại. | Shutdown trong finally/managed lifecycle. |
-| Tin “server trong JDK” tự bảo vệ public traffic. | Thiếu TLS, authentication, quotas và metrics. | Dùng gateway/framework phù hợp deployment. |
+| Calling `getResponseBody()` before `sendResponseHeaders`. | Violates `HttpExchange` order. | Send status/headers first, then obtain stream. |
+| Modifying `Content-Type` after `sendResponseHeaders`. | Headers seen by client may not reflect the change. | Set all headers before commit. |
+| Calling `sendResponseHeaders` twice. | `IOException`; cannot change sent status. | An exchange commits its response only once. |
+| Passing `text.length()` as fixed byte length. | Wrong for UTF-8 with Vietnamese/emoji; may abort connection. | Use `text.getBytes(UTF_8).length`. |
+| Calling `sendResponseHeaders(200,0)` expecting an empty body. | JDK selects chunked mode. | Use `-1` for no body; `0` only when chunked is desired. |
+| Declaring N bytes but writing only N-1. | `close()` throws `IOException`; response aborted. | Precompute bytes or use chunked `0`. |
+| Setting a `Content-Length` conflicting with `responseLength`. | Mismatch/framing error. | For fixed bodies, generally let the API manage the header. |
+| Forgetting `OutputStream.close()`. | Client may wait for chunk terminator; resource leak. | Try-with-resources on output and close exchange. |
+| Sending a body for 204/304/HEAD. | Violates HTTP semantics. | Use `-1` and do not write. |
+| Passing fixed length >0 for HEAD without writing bytes. | Violates contract; warning/abort depending on implementation. | Set metadata `Content-Length` and send `-1`. |
+| Returning 405 without `Allow`. | Response lacks supported methods info. | `headers.set("Allow", "...")` before 405. |
+| Setting 201 `Location` after writing body. | Client does not receive `Location`. | Set `Location` before `sendResponseHeaders`. |
+| Only logging stack trace after 200 committed. | Cannot retract partial success signal. | Streaming protocols need error semantics; close/log/monitor. |
+| Treating `HttpServer.createContext("/api")` as exact-match router. | `/apiSomething` may falsely match. | Validate path/URI; use explicit routing. |
+| Reading request input with unbounded `readAllBytes()`. | DoS, heap exhaustion. | Bounded reading, timeouts, and quotas. |
+| Putting `HttpClient` in try-with-resources when compiling Java 17. | Compile failure because `HttpClient` is not `AutoCloseable` in Java 17 API. | Use compatible lifecycle; check target JDK API. |
+| Binding `0.0.0.0` in demos. | Exposes endpoint on network unintentionally. | Bind `127.0.0.1` in tests. |
+| Forgetting to stop server / shut down executor. | Process/threads linger. | Shut down in `finally`/managed lifecycle. |
+| Assuming "the JDK server" protects public traffic by itself. | Missing TLS, authentication, quotas, and metrics. | Use an appropriate gateway/framework for deployment. |
 
-## 13. Trường hợp nâng cao
+## 13. Advanced Cases
 
-### 13.1. Streaming file lớn
+### 13.1. Streaming Large Files
 
-Nếu body là một file lớn đã biết kích thước `N`:
-- Kiểm tra file hiện tại, quyền truy cập và kích thước.
-- Nếu dùng fixed-length `N>0`, phải bảo đảm ghi **đúng N bytes**; nếu file đổi trong lúc truyền, dễ vi phạm contract.
-- Nếu không chắc độ dài hoặc tạo dữ liệu theo luồng, cân nhắc `sendResponseHeaders(200,0)` và ghi chunks có bounded memory.
-- Với file zero bytes, chọn no-body semantics hoặc content framing đúng policy.
-- Kiểm soát path traversal, MIME type, download filename và header value injection.
-- Đóng file input/output trên mọi đường lỗi và xử lý client disconnect.
+If the body is a large file of known size `N`:
+- Verify the file exists, permissions, and size.
+- If using fixed-length `N > 0`, ensure **exactly N bytes** are written; if the file changes mid-transfer, the contract easily breaks.
+- If length is uncertain or generated as a stream, consider `sendResponseHeaders(200, 0)` and write chunks with bounded memory.
+- For zero-byte files, choose no-body semantics or content framing matching policy.
+- Guard against path traversal, validate MIME types, download filenames, and header value injection.
+- Close file input/output on all error paths and handle client disconnects.
 
-**Không giải quyết file streaming bằng cách đọc toàn file vào RAM chỉ để tính `Content-Length`** nếu file rất lớn. Dùng file size từ nguồn đáng tin/stable hoặc chunked transfer, đồng thời quản lý file lifetime.
+**Do not solve file streaming by reading the entire file into RAM just to compute `Content-Length`** if the file is very large. Obtain file size from a trusted/stable source or use chunked transfer while managing file lifetime.
 
 ### 13.2. Streaming JSON/NDJSON
 
-Với một danh sách records rất lớn:
-- Chuẩn bị `Content-Type` phù hợp (`application/x-ndjson` nếu hợp đồng dùng NDJSON).
-- Gọi `sendResponseHeaders(200,0)`.
-- Ghi từng record dạng JSON hoàn chỉnh và ký tự newline.
-- Không giữ toàn bộ records trong List.
-- Đảm bảo mỗi line JSON encode UTF-8 đúng, không tự nối raw input không escape.
-- Nếu lỗi giữa stream, client có thể đã thấy một số records; cần contract về **partial result**, transaction/idempotency và cách client phân biệt stream hoàn tất (ví dụ end sentinel ứng dụng) nếu yêu cầu.
-- Không đòi đổi status giữa chừng sau khi gửi record đầu tiên.
+For a very large list of records:
+- Prepare an appropriate `Content-Type` (`application/x-ndjson` if the contract uses NDJSON).
+- Call `sendResponseHeaders(200, 0)`.
+- Write each record as a complete JSON object followed by a newline.
+- Do not hold all records in a `List`.
+- Ensure each JSON line encodes UTF-8 cleanly; never concatenate unescaped raw input.
+- If an error happens mid-stream, the client may already have received some records; establish a contract for **partial results**, transaction/idempotency, and how clients distinguish complete streams (e.g., an application end sentinel) if required.
+- Do not expect to change status mid-stream after sending the first record.
 
-**Chunked transfer encoding là cơ chế HTTP framing**, còn newline của NDJSON là application framing; hai lớp hoàn toàn khác nhau.
+**Chunked transfer encoding is an HTTP framing mechanism**, whereas NDJSON newlines are application framing; they are completely separate layers.
 
-### 13.3. Compression và Content-Encoding
+### 13.3. Compression and Content-Encoding
 
-Nếu body được nén:
-- `Content-Encoding: gzip` chỉ đúng khi **bytes thực sự đã gzip**.
-- `Content-Length` (nếu dùng fixed) phải đo **bytes sau nén**.
-- Nếu gzip được tạo on-the-fly và chưa biết tổng bytes, có thể dùng chunked mode cho HTTP/1.1, đóng `GZIPOutputStream` để ghi trailer trước khi kết thúc body.
-- `Vary: Accept-Encoding` cần phù hợp nếu server chọn nội dung nén theo request headers.
-- Không double-compress hoặc gửi `Content-Length` của plaintext cho compressed bytes.
+If the body is compressed:
+- `Content-Encoding: gzip` is valid only when **the bytes are actually gzipped**.
+- `Content-Length` (if fixed) must measure **compressed bytes**.
+- If gzipping on-the-fly with unknown total bytes, use chunked mode for HTTP/1.1 and close `GZIPOutputStream` to emit its trailer before ending the body.
+- `Vary: Accept-Encoding` is appropriate when the server selects compressed content based on request headers.
+- Do not double-compress or send plaintext `Content-Length` for compressed bytes.
 
-Đây là thiết kế mở rộng; chương trình runnable không nén body để giữ trọng tâm thứ tự response.
+This is an extension design; the runnable program does not compress bodies in order to keep the focus on response ordering.
 
 ### 13.4. Conditional GET / ETag
 
-Trước commit:
-1. Kiểm tra `If-None-Match`/`If-Modified-Since` và cache policy.
-2. Nếu representation chưa đổi, trả `304` với validators phù hợp và **không body**.
-3. Nếu dữ liệu đã đổi, gửi `200` kèm `ETag`/`Content-Type` và body.
-4. Đảm bảo `ETag` được tính trên representation theo contract của application (nếu nội dung phụ thuộc compression, language và parameters, cần xử lý Vary đúng).
-5. Không coi `304` là 200 với JSON `null`.
+Before commit:
+1. Check `If-None-Match`/`If-Modified-Since` and cache policy.
+2. If the representation is unchanged, return `304` with appropriate validators and **no body**.
+3. If data changed, send `200` with `ETag`/`Content-Type` and body.
+4. Ensure `ETag` is computed over the representation per application contract (if content varies by compression, language, or parameters, handle `Vary` properly).
+5. Do not treat `304` as 200 with JSON `null`.
 
-### 13.5. Custom headers, Content-Disposition và redirects
+### 13.5. Custom Headers, Content-Disposition, and Redirects
 
-Khi người dùng cung cấp filename/redirect target:
-- Không đưa trực tiếp CR/LF vào headers.
-- Với `Content-Disposition`, encode/escape filename theo HTTP header syntax (đặc biệt UTF-8/non-ASCII) và có allowlist.
-- Với `Location`, tránh arbitrary open redirect hoặc URLs chứa credentials.
-- Nếu nhiều headers có cùng tên, dùng `Headers.add` chỉ khi header semantics cho phép.
-- Đặt security/cache headers trước commit, không chỉnh late.
+When users supply filenames or redirect targets:
+- Never place raw CR/LF into headers.
+- For `Content-Disposition`, encode/escape filenames per HTTP header syntax (especially UTF-8/non-ASCII) and apply an allowlist.
+- For `Location`, prevent arbitrary open redirects or URLs containing credentials.
+- When multiple headers share a name, use `Headers.add` only if header semantics permit.
+- Set security/cache headers before commit; never edit late.
 
-### 13.6. HTTP client bên ngoài và reverse proxy
+### 13.6. External HTTP Clients and Reverse Proxies
 
-Server có thể nằm sau reverse proxy:
-- Proxy có thể buffer/chunk/recompress body hoặc chuyển HTTP/1.1 ↔ HTTP/2.
-- Client có thể nhận Transfer-Encoding khác nội bộ dù application stream đúng.
-- Không dùng chunk boundaries làm business records.
-- Response code/headers có thể bị gateway áp policy; integration test phải chạy cả đường proxy thật.
-- Nếu proxy xử lý TLS, xác thực forwarded headers đúng trust boundary; đừng tin `X-Forwarded-*` từ client bất kỳ.
+The server may sit behind a reverse proxy:
+- The proxy may buffer, chunk, or recompress bodies, or translate HTTP/1.1 ↔ HTTP/2.
+- Clients may observe a different `Transfer-Encoding` than internal traffic even though the application streams correctly.
+- Never use chunk boundaries as business records.
+- Gateways may apply policies to status codes and headers; integration tests should run through the real proxy path.
+- If the proxy terminates TLS, validate forwarded headers across an explicit trust boundary; never trust arbitrary client `X-Forwarded-*`.
 
-## 14. Hỏi đáp ôn tập
+## 14. Review Q&A
 
-**Câu 1. Thứ tự ba bước cốt lõi của HttpExchange là gì?**
+**Question 1. What are the three core ordered steps of `HttpExchange`?**
 
-**Đáp án:** `getResponseHeaders().set(...)` → `sendResponseHeaders(status,length)` → `getResponseBody()` và `write(...)`; sau đó đóng output/exchange.
+**Answer:** `getResponseHeaders().set(...)` → `sendResponseHeaders(status, length)` → `getResponseBody()` and `write(...)`; then close output/exchange.
 
-**Câu 2. Có thể gửi body rồi mới quyết định status không?**
+**Question 2. Can you write the body first and decide the status afterward?**
 
-**Đáp án:** Không. `getResponseBody()` yêu cầu đã gọi `sendResponseHeaders`. Status/headers phải được quyết định trước khi ghi body.
+**Answer:** No. `getResponseBody()` requires `sendResponseHeaders` to have been called. Status/headers must be determined before writing the body.
 
-**Câu 3. `sendResponseHeaders(200,0)` có nghĩa Content-Length 0 không?**
+**Question 3. Does `sendResponseHeaders(200,0)` mean `Content-Length: 0`?**
 
-**Đáp án:** Không. Với `HttpExchange` nó chọn chunked transfer encoding cho HTTP/1.1. Không body thì dùng `-1`.
+**Answer:** No. With `HttpExchange`, it selects chunked transfer encoding for HTTP/1.1. For no body, use `-1`.
 
-**Câu 4. Nếu body UTF-8 chứa emoji thì dùng String.length() cho responseLength được không?**
+**Question 4. If a UTF-8 body contains emoji, can `String.length()` be passed as `responseLength`?**
 
-**Đáp án:** Không. `responseLength` là số bytes. Dùng `byte[] payload = text.getBytes(StandardCharsets.UTF_8)` rồi `payload.length`. Ví dụ `"Xin chào 🌏"` có 14 UTF-8 bytes.
+**Answer:** No. `responseLength` is in bytes. Use `byte[] payload = text.getBytes(StandardCharsets.UTF_8)` and then `payload.length`. For example, `"Xin chào 🌏"` is 14 UTF-8 bytes.
 
-**Câu 5. Điều gì xảy ra nếu khai body 20 bytes nhưng chỉ ghi 14 bytes?**
+**Question 5. What happens if you declare a 20-byte body but only write 14 bytes?**
 
-**Đáp án:** Theo Javadoc fixed-length output, khi đóng stream có thể ném `IOException`, exchange bị abort và TCP connection đóng.
+**Answer:** Per the fixed-length output Javadoc, closing the stream can throw `IOException`, abort the exchange, and close the TCP connection.
 
-**Câu 6. Có thể đổi Content-Type sau khi sendResponseHeaders không?**
+**Question 6. Can you change `Content-Type` after calling `sendResponseHeaders`?**
 
-**Đáp án:** Không thể tin nó sẽ được gửi; headers đã commit. Đặt Content-Type trước khi gửi.
+**Answer:** You cannot rely on it being sent; headers are already committed. Set `Content-Type` before sending.
 
-**Câu 7. HEAD nên gửi body không?**
+**Question 7. Should `HEAD` send a body?**
 
-**Đáp án:** Không. Có thể gửi Content-Length metadata tương ứng representation của GET, nhưng dùng `sendResponseHeaders(200,-1)` và không ghi body.
+**Answer:** No. It may include `Content-Length` metadata matching the GET representation, but must use `sendResponseHeaders(200, -1)` and write no body.
 
-**Câu 8. 204 và 304 có gửi body không?**
+**Question 8. Do `204` and `304` send a body?**
 
-**Đáp án:** Không. Dùng no-body mode; 304 dùng cùng cache validators phù hợp conditional request.
+**Answer:** No. Use no-body mode; `304` uses cache validators appropriate for conditional requests.
 
-**Câu 9. Gửi 405 có cần header gì?**
+**Question 9. What header should accompany `405`?**
 
-**Đáp án:** `Allow` liệt kê methods được hỗ trợ cho target resource, đặt trước `sendResponseHeaders(405, ...)`.
+**Answer:** `Allow` listing the methods supported by the target resource, set before `sendResponseHeaders(405, ...)`.
 
-**Câu 10. Vì sao cần đóng OutputStream sau chunked?**
+**Question 10. Why must `OutputStream` be closed after chunked streaming?**
 
-**Đáp án:** Đóng stream kết thúc response body, nếu không client có thể chờ data tiếp và resources chưa được giải phóng.
+**Answer:** Closing the stream terminates the response body; otherwise the client may wait indefinitely for more data and resources remain unreleased.
 
-**Câu 11. Một Java HttpServer handler có cần tự tạo TCP protocol headers thô không?**
+**Question 11. Does a Java `HttpServer` handler need to construct raw TCP protocol headers manually?**
 
-**Đáp án:** Không. API quản lý status line, HTTP headers, Content-Length/chunk framing. App cung cấp status/headers/bytes qua đúng methods, không ghi raw `HTTP/1.1 200 OK` vào body.
+**Answer:** No. The API manages the status line, HTTP headers, and `Content-Length`/chunk framing. The app supplies status/headers/bytes through the proper methods rather than writing raw `HTTP/1.1 200 OK` into the body.
 
-**Câu 12. `Headers.set` và `Headers.add` khác gì?**
+**Question 12. How do `Headers.set` and `Headers.add` differ?**
 
-**Đáp án:** `set` thay tất cả values cùng tên bằng một value, `add` thêm một value. Header semantics quyết định cách dùng.
+**Answer:** `set` replaces all values for a header name with one value; `add` appends a value. Header semantics dictate which to use.
 
-**Câu 13. Khi stream đã commit 200 và backend phát sinh IOException, có thể gửi lại 500 không?**
+**Question 13. When a stream has committed 200 and the backend throws an `IOException`, can you send 500 instead?**
 
-**Đáp án:** Không. Không thể thu hồi status/headers đã gửi. Cần close/abort, log/monitor và định nghĩa streaming error contract nếu cần.
+**Answer:** No. Already-sent status/headers cannot be retracted. Close/abort, log/monitor, and define a streaming error contract if needed.
 
-**Câu 14. `HttpExchange.close()` có hợp lệ trong try-with-resources trên Java 17 không?**
+**Question 14. Is `HttpExchange.close()` valid in try-with-resources on Java 17?**
 
-**Đáp án:** Có. `HttpExchange` implements AutoCloseable từ API JDK17. Đóng exchange sẽ đóng request input và response output.
+**Answer:** Yes. `HttpExchange` implements `AutoCloseable` in the JDK 17 API. Closing the exchange closes both request input and response output.
 
-**Câu 15. `HttpClient` Java17 có thể dùng try-with-resources giống HttpExchange không?**
+**Question 15. Can Java 17 `HttpClient` be used in try-with-resources like `HttpExchange`?**
 
-**Đáp án:** Không ở API Java17: `HttpClient` chưa implements AutoCloseable theo target đó; tránh viết `try (HttpClient client = ...)` khi compile `--release 17`. Trên các JDK mới hơn có lifecycle API riêng.
+**Answer:** Not in the Java 17 API: `HttpClient` did not yet implement `AutoCloseable` for that target; avoid writing `try (HttpClient client = ...)` when compiling `--release 17`. Newer JDKs add lifecycle methods.
 
-**Câu 16. `createContext("/foo",handler)` chỉ match đúng `/foo` không?**
+**Question 16. Does `createContext("/foo", handler)` match only `/foo`?**
 
-**Đáp án:** Không chắc. `HttpServer` dùng prefix matching, `/foobar` có thể được match. Xác nhận/giới hạn path trong handler.
+**Answer:** Not necessarily. `HttpServer` uses prefix matching, so `/foobar` can match. Verify/restrict the path inside the handler.
 
-**Câu 17. Cần test gì để tin response 201 đúng?**
+**Question 17. What must be tested to trust a `201` response?**
 
-**Đáp án:** Status 201, `Location` chính xác theo resource thật, Content-Type và body nếu có, đồng thời side effect nghiệp vụ tương ứng; demo chỉ dùng 201 tĩnh.
+**Answer:** Status 201, `Location` matching the actual resource, `Content-Type` and body if any, plus the corresponding business side effect; the demo only uses a static 201.
 
-**Câu 18. Tại sao server học tập không nên bind `0.0.0.0`?**
+**Question 18. Why should a learning server not bind `0.0.0.0`?**
 
-**Đáp án:** Nó có thể lắng nghe từ interfaces bên ngoài, mở endpoint không có authentication/TLS/limits. Loopback 127.0.0.1 phù hợp test tại máy.
+**Answer:** It can listen on external interfaces, exposing an endpoint without authentication/TLS/limits. Loopback `127.0.0.1` is appropriate for local testing.
 
-## 15. Checklist triển khai đúng thứ tự
+## 15. Ordered Implementation Checklist
 
-1. Kiểm tra HTTP method/URI, request headers và body có giới hạn, validate/authenticate trước commit.
-2. Quyết định status code từ kết quả nghiệp vụ trước khi gửi.
-3. Chuẩn bị `Content-Type`, cache/redirect/Allow và security headers thích hợp trong `getResponseHeaders()`.
-4. Nếu body cố định, chuyển text sang bytes với charset xác định, dùng `byte[].length`.
-5. Gọi **một lần** `sendResponseHeaders(status,length)` trước `getResponseBody()`.
-6. Dùng `length>0` cho fixed N bytes; `length=0` cho chunked streaming; `length=-1` khi không gửi body.
-7. Không tự đặt Content-Length mâu thuẫn với API; chỉ dùng metadata Content-Length ở những trường hợp được HTTP semantics cho phép như HEAD.
-8. Không gửi body cho HEAD, 204, 304, 205 và các trường hợp status/method no-body khác.
-9. Ghi đúng N bytes fixed-length hoặc đóng output để kết thúc chunked.
-10. Đóng `OutputStream` và `HttpExchange` trong finally/try-with-resources; xử lý request input đúng vòng đời.
-11. Nếu lỗi trước commit, chọn error status/payload phù hợp; nếu lỗi sau commit, không gửi status/headers lần hai.
-12. Không log secrets/raw request body và không phản chiếu untrusted header values.
-13. Hạn chế body bytes, thời gian, concurrency và queue; không dùng readAllBytes vô hạn cho input từ client.
-14. Kiểm tra `HttpContext` prefix routing, tránh tạo đường dẫn nhạy cảm match ngoài ý muốn.
-15. Với public traffic, cấu hình TLS, authn/authz, rate limiting, metrics, graceful shutdown và gateway protection.
-16. Test GET fixed/chunked, 201, 204, HEAD, 405, 404, UTF-8 byte length và error cases.
-17. Với proxy hoặc HTTP/2, test framing/headers ở end-to-end path thật; không coi chunk boundaries là records.
-18. Dùng Java 17+ `jdk.httpserver` và `java.net.http` APIs hiện hành, không sử dụng HTTP parser/response-writing legacy.
+1. Validate HTTP method/URI, request headers, and bounded body, and authenticate/authorize before commit.
+2. Determine the status code from business outcomes before sending.
+3. Prepare `Content-Type`, cache/redirect/`Allow`, and appropriate security headers in `getResponseHeaders()`.
+4. If fixed-length, encode text to bytes with an explicit charset and use `byte[].length`.
+5. Call `sendResponseHeaders(status, length)` **once** before `getResponseBody()`.
+6. Use `length > 0` for fixed N bytes; `length = 0` for chunked streaming; `length = -1` when sending no body.
+7. Do not manually set a `Content-Length` that conflicts with the API; use metadata `Content-Length` only where HTTP semantics allow, such as `HEAD`.
+8. Never send a body for `HEAD`, `204`, `304`, `205`, and other no-body status/method cases.
+9. Write the exact N fixed-length bytes or close output to end chunked streaming.
+10. Close `OutputStream` and `HttpExchange` in `finally`/try-with-resources; manage request input lifecycle properly.
+11. If an error occurs before commit, select an appropriate error status/payload; if after commit, never send status/headers a second time.
+12. Never log secrets/raw request bodies and never reflect untrusted header values.
+13. Bound body bytes, duration, concurrency, and queues; never use unbounded `readAllBytes` on client input.
+14. Check `HttpContext` prefix routing to avoid sensitive paths matching unintentionally.
+15. For public traffic, configure TLS, authn/authz, rate limiting, metrics, graceful shutdown, and gateway protection.
+16. Test fixed/chunked GET, 201, 204, HEAD, 405, 404, UTF-8 byte lengths, and error cases.
+17. Behind a proxy or HTTP/2, test framing/headers end-to-end; never treat chunk boundaries as records.
+18. Use current Java 17+ `jdk.httpserver` and `java.net.http` APIs; do not use legacy HTTP parsers or raw response writing.
 
-## 16. Nguồn chính thức và chuẩn
+## 16. Official Sources and Standards
 
-- [Java SE 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): thứ tự request/response, `sendResponseHeaders`, fixed/chunked/no-body, đóng exchange, lỗi byte count.
-- [Java SE 25 — HttpExchange](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): xác nhận contract phản hồi còn áp dụng trên JDK mới.
-- [Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo server, contexts/prefix match, executor, start/stop.
-- [Java SE 17 — HttpHandler](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): xử lý một HttpExchange.
-- [Java SE 17 — Headers](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): `set`, `add`, `getFirst` và tên header case-insensitive.
-- [Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): client integration tests trên Java 17.
-- [Java SE 17 — HttpResponse](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpResponse.html): đọc status, response headers, body.
-- [Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): `UTF_8` để xác định bytes.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): phương thức HEAD, status 201/204/304/405, Allow/Location/Content-Length semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, Content-Length và chunked transfer encoding.
+- [Java SE 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response ordering, `sendResponseHeaders`, fixed/chunked/no-body, closing exchange, byte count errors.
+- [Java SE 25 — HttpExchange](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): confirms the response contract still applies on modern JDKs.
+- [Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server creation, contexts/prefix matching, executor, start/stop.
+- [Java SE 17 — HttpHandler](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): handling an `HttpExchange`.
+- [Java SE 17 — Headers](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): `set`, `add`, `getFirst`, and case-insensitive header names.
+- [Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): client integration tests on Java 17.
+- [Java SE 17 — HttpResponse](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpResponse.html): reading status, response headers, and body.
+- [Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): `UTF_8` for determining bytes.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `HEAD` method, 201/204/304/405 statuses, `Allow`/`Location`/`Content-Length` semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Content-Length`, and chunked transfer encoding.

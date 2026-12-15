@@ -1,13 +1,13 @@
-# Tham số kiểu ở nơi khai báo và nơi tạo đối tượng: Diamond `<>` trong Java
+# Type Parameters at Declaration vs. Object Creation: Diamond `<>` in Java
 
-**Ngữ cảnh:** Java 7 — Diamond (`<>`)  
-**Trọng tâm:** Phân biệt tham số kiểu được **khai báo** trong một lớp/interface/phương thức generic, đối số kiểu được **chỉ định** tại vị trí sử dụng và kiểu được **suy luận** khi tạo đối tượng. Những khái niệm này vẫn là nền tảng khi dùng Java 17, 21 hoặc JDK mới hơn.
+**Context:** Java 7 — Diamond (`<>`)  
+**Focus:** Distinguish type parameters **declared** in a generic class/interface/method, type arguments **specified** at the use site, and types **inferred** when creating an object. These concepts remain foundational when using Java 17, 21, or newer JDKs.
 
-Khi viết `List<String> names = new ArrayList<>();`, dấu `<>` ở vế phải được gọi là **diamond operator**. Nó giúp tránh lặp lại `String` mà vẫn giữ kiểm tra kiểu trong lúc biên dịch. Dấu `<>` **không** biến danh sách thành “không có kiểu”; trình biên dịch suy ra kiểu phù hợp từ ngữ cảnh.
+When you write `List<String> names = new ArrayList<>();`, the `<>` on the right-hand side is called the **diamond operator**. It avoids repeating `String` while preserving compile-time type checking. The `<>` operator does **not** make the list "typeless"; the compiler infers the appropriate type from context.
 
-## 1. Bức tranh tổng thể: ba vị trí cần phân biệt
+## 1. The Big Picture: Three Places to Distinguish
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 final class Box<T> {
@@ -23,42 +23,42 @@ final class Box<T> {
 }
 ```
 
-Và cách sử dụng:
+And its usage:
 
 ```java
 Box<String> title = new Box<>("Java");
 ```
 
-| Vị trí | Cú pháp | Ý nghĩa |
+| Location | Syntax | Meaning |
 | --- | --- | --- |
-| **Nơi định nghĩa lớp** | `class Box<T>` | `T` là **type parameter** (tham số kiểu hình thức): một ký hiệu đại diện kiểu dữ liệu mà người dùng lớp sẽ chọn. |
-| **Nơi khai báo biến** | `Box<String> title` | `String` là **type argument** (đối số kiểu thực tế), xác định `T` của biến `title` là `String` trong kiểm tra kiểu. |
-| **Nơi gọi constructor** | `new Box<>("Java")` | `<>` yêu cầu trình biên dịch **suy luận** đối số kiểu phù hợp, thay vì viết lặp `new Box<String>("Java")`. |
-| **Nơi đọc giá trị** | `String text = title.get()` | `get()` có kiểu trả về `String` theo hợp đồng generic, không cần cast. |
+| **At class definition** | `class Box<T>` | `T` is a **type parameter** (formal type parameter): a placeholder symbol representing a data type that the caller of the class will choose. |
+| **At variable declaration** | `Box<String> title` | `String` is a **type argument** (actual type argument), specifying that `T` for the variable `title` is `String` during type checking. |
+| **At constructor call** | `new Box<>("Java")` | `<>` asks the compiler to **infer** the appropriate type argument instead of repeating `new Box<String>("Java")`. |
+| **At value retrieval** | `String text = title.get()` | `get()` has return type `String` according to the generic contract, requiring no cast. |
 
-Hình dung luồng thông tin về kiểu:
+Visualizing the flow of type information:
 
 ```text
-Định nghĩa kiểu:    Box<T>            T là chỗ dành cho một kiểu
+Type definition:    Box<T>            T is a placeholder for a type
                           |
-Sử dụng kiểu:       Box<String>       T được ràng buộc với String
+Type usage:         Box<String>       T is bound to String
                           |
-Tạo đối tượng:      new Box<>("Java") Trình biên dịch suy ra String
+Object creation:    new Box<>("Java") The compiler infers String
                           |
-Đọc kết quả:        title.get()       Được kiểm tra như String
+Reading result:     title.get()       Checked as String
 ```
 
-**Cốt lõi:** `<T>` ở phần định nghĩa **khai báo tên tham số kiểu**; `<String>` ở phần sử dụng **cung cấp đối số kiểu cụ thể**; `<>` khi khởi tạo **nhờ trình biên dịch tìm đối số kiểu** từ ngữ cảnh. Ba dạng viết trông gần giống nhau nhưng không thể thay thế tùy tiện.
+**Core idea:** `<T>` at the definition **declares a type parameter name**; `<String>` at the use site **provides a concrete type argument**; `<>` at instantiation **lets the compiler find the type argument** from context. The three forms look similar, but they cannot be swapped arbitrarily.
 
-## 2. Khai báo tham số kiểu: `<T>`, `<E>`, `<K, V>`
+## 2. Declaring Type Parameters: `<T>`, `<E>`, `<K, V>`
 
-### 2.1. Định nghĩa một lớp generic
+### 2.1. Defining a generic class
 
-`class Box<T>` định nghĩa một lớp có tham số kiểu `T`. Ở bên trong lớp, `T` có thể làm kiểu trường, tham số phương thức và kiểu trả về. Khi viết `Box<String>`, trình biên dịch kiểm tra việc truyền `String` vào và nhận `String` ra theo hợp đồng.
+`class Box<T>` defines a class with a type parameter `T`. Inside the class, `T` can be used as a field type, method parameter type, and return type. When you write `Box<String>`, the compiler checks that `String` is passed in and `String` is returned according to the contract.
 
-Tên `T` chỉ là **tên ký hiệu**, không phải từ khóa bắt buộc. Các quy ước dễ đọc gồm `T` (Type), `E` (Element), `K` (Key), `V` (Value), `R` (Result). Đối với miền nghiệp vụ phức tạp, có thể dùng tên có ý nghĩa hơn, như `<Request, Response>`.
+The name `T` is just a **symbolic name**, not a mandatory keyword. Readable conventions include `T` (Type), `E` (Element), `K` (Key), `V` (Value), and `R` (Result). For complex business domains, you can use more meaningful names, such as `<Request, Response>`.
 
-Một lớp có thể có nhiều tham số kiểu:
+A class can have multiple type parameters:
 
 ```java
 final class Pair<K, V> {
@@ -75,13 +75,13 @@ final class Pair<K, V> {
 }
 ```
 
-Khi dùng `Pair<String, Integer> pair = new Pair<>("retry", 3);`, trình biên dịch suy ra **cả hai** đối số kiểu: `K = String`, `V = Integer`.
+When using `Pair<String, Integer> pair = new Pair<>("retry", 3);`, the compiler infers **both** type arguments: `K = String`, `V = Integer`.
 
-### 2.2. Generic interface và generic method
+### 2.2. Generic interfaces and generic methods
 
-Một **interface** cũng có thể khai báo tham số kiểu, chẳng hạn `interface Repository<ID, Entity>`. Lớp triển khai có thể giữ generic (`class MemoryRepo<ID, Entity> implements Repository<ID, Entity>`) hoặc cố định một số đối số kiểu (`class UserRepo implements Repository<Long, User>`). Quyết định này ảnh hưởng đến hợp đồng của toàn bộ API, độc lập với việc dùng diamond ở constructor.
+An **interface** can also declare type parameters, such as `interface Repository<ID, Entity>`. An implementing class can stay generic (`class MemoryRepo<ID, Entity> implements Repository<ID, Entity>`) or fix certain type arguments (`class UserRepo implements Repository<Long, User>`). This decision affects the contract of the entire API, independently of using the diamond operator at the constructor.
 
-Phương thức generic có danh sách tham số kiểu riêng:
+A generic method has its own type parameter list:
 
 ```java
 static <T> T first(java.util.List<T> values) {
@@ -92,33 +92,33 @@ static <T> T first(java.util.List<T> values) {
 }
 ```
 
-Đây là **đoạn minh họa** đặt trong một lớp, chưa phải chương trình `main` độc lập. Dấu `<T>` **trước kiểu trả về** khai báo tham số kiểu của phương thức. Khi gọi `String firstName = first(List.of("Lan", "Minh"));`, trình biên dịch suy luận `T` cho lời gọi phương thức. Đây là **generic method type inference**, khác với dấu diamond của biểu thức `new`, dù cùng dựa trên suy luận kiểu.
+This is an **illustrative snippet** placed inside a class, not a standalone `main` program. The `<T>` **before the return type** declares the method's type parameter. When calling `String firstName = first(List.of("Lan", "Minh"));`, the compiler infers `T` for the method call. This is **generic method type inference**, which is different from the diamond operator of a `new` expression, even though both rely on type inference.
 
-### 2.3. Giới hạn kiểu `extends`
+### 2.3. Type bounds with `extends`
 
-Nếu một API chỉ xử lý số, có thể khai báo `class Measure<T extends Number>`. Khi đó `T` phải là `Number` hoặc kiểu con phù hợp. Diamond **không bỏ qua giới hạn này**:
+If an API only processes numbers, you can declare `class Measure<T extends Number>`. Then `T` must be `Number` or an appropriate subtype. The diamond operator does **not** bypass this bound:
 
 ```java
 Measure<Integer> ok = new Measure<>(6);
-// Measure<String> wrong = new Measure<>("six"); // Không hợp lệ.
+// Measure<String> wrong = new Measure<>("six"); // Invalid.
 ```
 
-Hai dòng trên là **minh họa** khi lớp `Measure<T extends Number>` tồn tại; ví dụ chạy hoàn chỉnh ở phần 4. Ràng buộc có thể dùng cả interface, như `<T extends Comparable<T>>`. Từ khóa `extends` ở giới hạn kiểu generic biểu diễn quan hệ thỏa ràng buộc, bao gồm cả interface.
+The two lines above are **illustrative**, assuming class `Measure<T extends Number>` exists; a complete runnable example is in Section 4. Bounds can also use interfaces, such as `<T extends Comparable<T>>`. The `extends` keyword in a generic type bound expresses the constraint satisfaction relationship, including interfaces.
 
-## 3. Diamond `<>` ở nơi tạo đối tượng
+## 3. Diamond `<>` at Object Creation
 
-### 3.1. So sánh khai báo đầy đủ và cách viết ngắn
+### 3.1. Comparing full declaration and shorthand syntax
 
-Cả hai phép khởi tạo sau có cùng ý nghĩa kiểm tra kiểu:
+Both initializations below have the same type-checking semantics:
 
 ```java
 java.util.List<String> a = new java.util.ArrayList<String>();
 java.util.List<String> b = new java.util.ArrayList<>();
 ```
 
-Trong cách thứ hai, trình biên dịch đã biết vế trái là `List<String>`, vì vậy nó suy ra đối số kiểu của `ArrayList` là `String`. Diamond được giới thiệu từ **Java 7** và vẫn là cách viết chuẩn, phổ biến khi đối số kiểu ở vế phải đã rõ từ ngữ cảnh.
+In the second form, the compiler already knows the left-hand side is `List<String>`, so it infers the type argument of `ArrayList` as `String`. The diamond operator was introduced in **Java 7** and remains the standard, idiomatic style when the type argument on the right-hand side is clear from context.
 
-Ví dụ khác:
+Other examples:
 
 ```java
 java.util.Map<String, Integer> counts = new java.util.HashMap<>();
@@ -126,39 +126,39 @@ java.util.Set<Long> ids = new java.util.HashSet<>();
 Pair<String, Integer> item = new Pair<>("retry", 3);
 ```
 
-Đây là **các khai báo minh họa** trong phạm vi lớp có định nghĩa `Pair` ở trên. Với `HashMap<K, V>`, trình biên dịch suy luận đồng thời `K = String` và `V = Integer`. Với `Pair<>`, lập luận tương tự áp dụng cho lớp generic tự viết.
+These are **illustrative declarations** within the scope of a class where `Pair` is defined as above. With `HashMap<K, V>`, the compiler infers `K = String` and `V = Integer` simultaneously. With `Pair<>`, the same reasoning applies to custom generic classes.
 
-**Diamond chỉ là cách viết gọn tại lời gọi constructor** của kiểu generic. Nó không thay việc thiết kế type parameter ở lớp/interface, không tự khai báo các type parameter mới và không có nghĩa là tắt kiểm tra kiểu.
+**The diamond operator is only shorthand at a constructor call** of a generic type. It does not replace designing type parameters on the class/interface, does not declare new type parameters on its own, and does not mean disabling type checking.
 
-### 3.2. Vì sao diamond khác raw type?
+### 3.2. Why is the diamond operator different from a raw type?
 
-So sánh:
+Comparison:
 
-| Cú pháp | Có kiểm tra kiểu generic? | Đánh giá |
+| Syntax | Generic type checking? | Assessment |
 | --- | --- | --- |
-| `List<String> a = new ArrayList<String>();` | Có | Hợp lệ, nhưng lặp đối số kiểu. |
-| `List<String> a = new ArrayList<>();` | Có | **Ưu tiên** khi target type đã rõ. |
-| `List<String> a = new ArrayList();` | Gọi constructor bằng **raw type**, có thể phát sinh unchecked conversion warning | Tránh viết mã mới theo cách này. |
-| `List a = new ArrayList();` | Biến và constructor đều raw | Mất nhiều bảo vệ kiểu; thường chỉ gặp ở mã cũ cần sửa. |
+| `List<String> a = new ArrayList<String>();` | Yes | Valid, though the type argument is repeated. |
+| `List<String> a = new ArrayList<>();` | Yes | **Preferred** when the target type is clear. |
+| `List<String> a = new ArrayList();` | Calls the constructor as a **raw type**; may produce an unchecked conversion warning | Avoid writing new code this way. |
+| `List a = new ArrayList();` | Both variable and constructor are raw | Loses much type safety; usually found only in legacy code that needs fixing. |
 
-**`new ArrayList<>()` và `new ArrayList()` không tương đương.** Với diamond, biên dịch giữ hợp đồng generic. Với raw type, trình biên dịch không thể kiểm tra đầy đủ và có thể chấp nhận thao tác khiến dữ liệu sai kiểu đi vào collection rồi thất bại ở chỗ đọc.
+**`new ArrayList<>()` and `new ArrayList()` are not equivalent.** With diamond, compilation preserves the generic contract. With a raw type, the compiler cannot perform full checks and may allow operations that insert wrongly typed data into the collection, only to fail later when reading.
 
-Việc một chương trình raw type vẫn biên dịch **không** chứng minh nó an toàn. Khi gặp cảnh báo `unchecked`, nên tìm nguồn dữ liệu và thay raw type bằng kiểu generic chính xác, không che cảnh báo bằng cast hoặc `@SuppressWarnings` nếu chưa chứng minh được điều kiện an toàn.
+The fact that a program using raw types still compiles does **not** prove it is safe. When encountering an `unchecked` warning, you should trace the data source and replace the raw type with the exact generic type rather than hiding the warning with a cast or `@SuppressWarnings` unless the safety condition has been proven.
 
-### 3.3. Suy luận dựa trên ngữ cảnh
+### 3.3. Context-based inference
 
-JDK hiện đại có thể dùng **target type** từ nhiều vị trí để kiểm tra và suy luận kiểu trong biểu thức:
+Modern JDKs can use a **target type** from multiple positions to check and infer types in an expression:
 
 ```java
-// A. Từ kiểu của biến:
+// A. From the variable type:
 java.util.List<String> words = new java.util.ArrayList<>();
 
-// B. Từ kiểu trả về của phương thức:
+// B. From the method return type:
 static java.util.List<String> emptyWords() {
     return new java.util.ArrayList<>();
 }
 
-// C. Từ kiểu tham số của phương thức:
+// C. From the method parameter type:
 static void acceptWords(java.util.List<String> values) {
     System.out.println(values.size());
 }
@@ -167,13 +167,13 @@ static void call() {
 }
 ```
 
-Các đoạn này **minh họa thành viên phương thức trong một lớp**, không chạy độc lập. Trong trường hợp A, kiểu đích ở vế trái là `List<String>`. Trong B, kiểu trả về phương thức là `List<String>`. Trong C, vị trí truyền đối số yêu cầu `List<String>`. Khả năng suy luận cụ thể còn phụ thuộc các quy tắc của phiên bản Java đang dùng; khi viết code mới trên **JDK 17+**, đây đều là tình huống sử dụng bình thường.
+These snippets **illustrate method members inside a class**, not standalone runnable code. In case A, the target type on the left-hand side is `List<String>`. In B, the method return type is `List<String>`. In C, the argument position requires `List<String>`. Specific inference capabilities also depend on the rules of the Java version in use; when writing new code on **JDK 17+**, all of these are normal use cases.
 
-Trình biên dịch kết hợp ràng buộc từ target type, các đối số constructor và khai báo generic. Nếu không thể chọn kiểu đáp ứng tất cả ràng buộc, **biên dịch thất bại**; diamond không cố ép kiểu sai thành đúng.
+The compiler combines constraints from the target type, constructor arguments, and generic declarations. If no type can satisfy all constraints, **compilation fails**; the diamond operator does not force an invalid type to become valid.
 
-## 4. Ví dụ hoàn chỉnh: lớp generic, diamond và nhiều đối số kiểu
+## 4. Complete Example: Generic Class, Diamond, and Multiple Type Arguments
 
-Lưu tệp `DiamondBasicsDemo.java`:
+Save as `DiamondBasicsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -213,14 +213,14 @@ public class DiamondBasicsDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 DiamondBasicsDemo.java
 java DiamondBasicsDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 [Lan, Minh]
@@ -228,17 +228,17 @@ Kết quả chính xác:
 {Lan=3, Minh=4}
 ```
 
-Giải thích dòng quan trọng:
+Key line explanations:
 
-- `List<String> names`: đối số kiểu tại **nơi khai báo biến** là `String`. `new ArrayList<>()` suy ra cùng kiểu mà không lặp lại `String`.
-- `Box<Integer> score = new Box<>(42)`: lớp định nghĩa `<T>`, còn biến này ràng buộc `T = Integer`. Số nguyên `42` được boxing thành đối tượng `Integer` theo hợp đồng generic.
-- `Map<String, Integer> lengths = new LinkedHashMap<>()`: suy ra hai đối số kiểu. Chọn `LinkedHashMap` để kết quả duyệt theo thứ tự thêm vào có thể dự đoán được; việc dùng diamond không liên quan đến thứ tự collection.
+- `List<String> names`: the type argument at the **variable declaration** is `String`. `new ArrayList<>()` infers the same type without repeating `String`.
+- `Box<Integer> score = new Box<>(42)`: the class defines `<T>`, and this variable binds `T = Integer`. The integer `42` is boxed into an `Integer` object according to the generic contract.
+- `Map<String, Integer> lengths = new LinkedHashMap<>()`: infers two type arguments. `LinkedHashMap` is chosen so that iteration order matches insertion order and is predictable; using diamond has nothing to do with collection ordering.
 
-Nếu thử viết `names.add(123);`, trình biên dịch báo lỗi kiểu. Hệ thống xác định lỗi này **trước khi chương trình chạy**. Tương tự, `String text = score.get();` không hợp lệ vì `get()` ở đây trả về `Integer`.
+If you try to write `names.add(123);`, the compiler reports a type error. The system catches this error **before the program runs**. Similarly, `String text = score.get();` is invalid because `get()` here returns `Integer`.
 
-## 5. Ví dụ hoàn chỉnh: suy luận kiểu trong generic method và nested generics
+## 5. Complete Example: Type Inference in Generic Methods and Nested Generics
 
-Lưu tệp `InferenceDemo.java`:
+Save as `InferenceDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -290,25 +290,25 @@ java InferenceDemo
 [[nested]]
 ```
 
-Ở `one`, `<T>` **khai báo generic method**, còn `List<T> result = new ArrayList<>()` là **diamond inference** của constructor. Ở `List<List<String>> groups`, type argument của danh sách ngoài là `List<String>`. Khi gọi `groups.add(new ArrayList<>())`, Java dùng ngữ cảnh để tạo phần tử đúng kiểu `List<String>`.
+In `one`, `<T>` **declares a generic method**, while `List<T> result = new ArrayList<>()` is **constructor diamond inference**. In `List<List<String>> groups`, the outer list's type argument is `List<String>`. When calling `groups.add(new ArrayList<>())`, Java uses context to create an element of the right type `List<String>`.
 
-Sự kết hợp này hữu ích khi xây dựng collection lồng nhau. Cần phân biệt đúng cấp: `List<List<String>>` là danh sách của **các danh sách chuỗi**, không phải một `List<String>` đơn lẻ. Có thể truyền `new ArrayList<>()` vào phương thức nhận `List<String>` nếu cú pháp và khả năng suy luận của phiên bản Java đang dùng cho phép.
+This combination is useful when building nested collections. Be careful to distinguish the levels: `List<List<String>>` is a list of **lists of strings**, not a single `List<String>`. You can pass `new ArrayList<>()` to a method expecting `List<String>` when the syntax and inference rules of your Java version permit it.
 
-## 6. `var` và diamond: đừng làm mất thông tin kiểu
+## 6. `var` and Diamond: Do Not Lose Type Information
 
-Từ **Java 10**, từ khóa `var` cho phép trình biên dịch suy luận kiểu của **biến cục bộ** từ biểu thức khởi tạo. Đây là cơ chế suy luận **kiểu của biến**, còn diamond là suy luận **đối số kiểu tại constructor**. Kết hợp chúng mà không có thêm thông tin kiểu có thể dẫn đến kết quả khác dự định.
+Since **Java 10**, the `var` keyword lets the compiler infer the type of a **local variable** from its initializer expression. This is **variable type** inference, whereas diamond is **constructor type argument** inference. Combining them without additional type information can produce an unintended result.
 
-So sánh:
+Compare:
 
 ```java
-List<String> a = new ArrayList<>();  // String từ vế trái
-var b = new ArrayList<String>();     // ArrayList<String> từ vế phải
-var c = new ArrayList<>();           // ArrayList<Object> khi thiếu ràng buộc cụ thể
+List<String> a = new ArrayList<>();  // String from left-hand side
+var b = new ArrayList<String>();     // ArrayList<String> from right-hand side
+var c = new ArrayList<>();           // ArrayList<Object> when specific constraints are missing
 ```
 
-Đây là **ví dụ cú pháp**, giả sử đã import `List` và `ArrayList`. Trường hợp `c`, trình biên dịch không có `List<String>` ở bên trái để dựa vào, nên suy ra `Object` cho đối số kiểu trong ngữ cảnh này. Gọi `c.add("text")` rồi `c.add(42)` đều hợp lệ, dù người viết có thể tưởng collection chỉ chứa chuỗi.
+This is a **syntax example**, assuming `List` and `ArrayList` are imported. In case `c`, the compiler has no `List<String>` on the left to rely on, so it infers `Object` for the type argument in this context. Calling `c.add("text")` and then `c.add(42)` are both valid, even though the author might have thought the collection only held strings.
 
-Lưu `VarDiamondDemo.java`:
+Save `VarDiamondDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -338,20 +338,20 @@ java VarDiamondDemo
 [text, 42]
 ```
 
-**Khuyến nghị cho mã mới:**
+**Recommendations for new code:**
 
-- Khi muốn thể hiện hợp đồng qua interface và kiểu phần tử: `List<String> names = new ArrayList<>();`.
-- Khi dùng `var` hợp lý và muốn giữ đúng phần tử: `var names = new ArrayList<String>();`.
-- Tránh `var names = new ArrayList<>();` khi thực sự cần `String`; kiểu được suy luận không tự thay đổi khi thêm phần tử về sau.
-- `var` không phải kiểu động và không tắt generic type checking: kiểu biến được xác định **ở compile time**.
+- When you want to express the contract via an interface and element type: `List<String> names = new ArrayList<>();`.
+- When using `var` appropriately and wanting to preserve the exact element type: `var names = new ArrayList<String>();`.
+- Avoid `var names = new ArrayList<>();` when you actually need `String`; the inferred type does not retroactively change when elements are added later.
+- `var` is not a dynamic type and does not disable generic type checking: the variable's type is determined **at compile time**.
 
-Sự rõ ràng thường quan trọng hơn việc giảm thêm vài ký tự. Chọn cách viết cho người đọc biết collection thực sự chứa gì ngay tại nơi tạo.
+Clarity is usually more important than saving a few characters. Choose the style that immediately tells the reader what the collection actually contains at the creation site.
 
-## 7. Ràng buộc kiểu và diamond không làm “rộng” hợp đồng
+## 7. Type Bounds and Why Diamond Does Not "Widen" Contracts
 
-### 7.1. Generic bounded type
+### 7.1. Bounded generic types
 
-Lưu `BoundedDiamondDemo.java`:
+Save `BoundedDiamondDemo.java`:
 
 ```java
 public class BoundedDiamondDemo {
@@ -405,18 +405,18 @@ java BoundedDiamondDemo
 tasks:3
 ```
 
-`Measure<T extends Number>` chỉ chấp nhận đối số kiểu thỏa giới hạn `Number`; `new Measure<>(6)` suy ra kiểu tương thích với `Measure<Integer>`. `Pair<K,V>` có hai type parameter, nên diamond có thể suy luận đồng thời cả hai. Các lệnh sai kiểu vẫn là lỗi biên dịch, dù phần tạo đối tượng không ghi đối số kiểu một cách tường minh.
+`Measure<T extends Number>` only accepts type arguments that satisfy the `Number` bound; `new Measure<>(6)` infers a type compatible with `Measure<Integer>`. `Pair<K,V>` has two type parameters, so diamond can infer both simultaneously. Mistyped statements remain compile errors, even though the object creation omits explicit type arguments.
 
 ### 7.2. Generic invariance
 
-`Integer` là subtype của `Number`, nhưng **`List<Integer>` không phải subtype của `List<Number>`**:
+`Integer` is a subtype of `Number`, but **`List<Integer>` is not a subtype of `List<Number>`**:
 
 ```java
 java.util.List<Integer> ints = new java.util.ArrayList<>();
-// java.util.List<Number> nums = ints; // Không hợp lệ.
+// java.util.List<Number> nums = ints; // Invalid.
 ```
 
-Diamond không làm thay đổi quy tắc bất biến này. Hai khai báo sau lại hợp lệ vì cùng một đối số kiểu `Number` được dùng theo hợp đồng:
+Diamond does not change this invariance rule. The following declarations are valid because the same `Number` type argument is used consistently in the contract:
 
 ```java
 java.util.List<Number> nums = new java.util.ArrayList<>();
@@ -424,92 +424,92 @@ nums.add(10);
 nums.add(2.5);
 ```
 
-Nếu một phương thức chỉ đọc số mà không thêm phần tử, có thể dùng `List<? extends Number>`; nếu phương thức cần đưa `Integer` vào danh sách do caller cung cấp, cân nhắc `List<? super Integer>`. Đó là quy tắc thiết kế **wildcard**, độc lập với diamond; không dùng `<>` như một cách để lách những ràng buộc này.
+If a method only reads numbers without adding elements, it can use `List<? extends Number>`; if the method needs to insert `Integer` values into a caller-provided list, consider `List<? super Integer>`. Those are **wildcard** design rules, independent of diamond; do not use `<>` as a way to bypass these constraints.
 
-### 7.3. `int` không phải type argument
+### 7.3. `int` is not a type argument
 
-Type argument của generics là **reference type**. Vì vậy `List<int>` không hợp lệ; sử dụng `List<Integer>`, `List<Long>`... theo nhu cầu. Auto-boxing/unboxing giúp chuyển đổi với số nguyên thủy trong nhiều biểu thức, nhưng collection lưu đối tượng wrapper và có chi phí bộ nhớ/boxing tương ứng.
+Generic type arguments must be **reference types**. Therefore `List<int>` is invalid; use `List<Integer>`, `List<Long>`, etc., as needed. Auto-boxing/unboxing converts with primitive numbers in many expressions, but collections store wrapper objects and incur the corresponding memory/boxing cost.
 
-## 8. Những giới hạn cần hiểu trên Java hiện đại
+## 8. Limitations to Understand in Modern Java
 
-Generics của Java chủ yếu dựa trên **type erasure**. Đối số kiểu được kiểm tra trong quá trình biên dịch, nhưng không tự tạo ra một class runtime riêng cho từng kiểu. Ví dụ `new ArrayList<String>()` và `new ArrayList<Integer>()` dùng cùng lớp runtime `ArrayList`.
+Java generics are primarily based on **type erasure**. Type arguments are checked during compilation, but they do not automatically generate a separate runtime class per type. For example, `new ArrayList<String>()` and `new ArrayList<Integer>()` use the same runtime class `ArrayList`.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Không thể kiểm tra `value instanceof List<String>` như một phép kiểm tra type argument tại runtime; có thể kiểm tra `value instanceof List<?>` và kiểm chứng phần tử theo hợp đồng dữ liệu.
-- Không thể viết `new T()` trực tiếp chỉ dựa vào type parameter `T`; khi cần tạo đối tượng, truyền factory/constructor hoặc công cụ biểu diễn kiểu thích hợp.
-- Không tạo trực tiếp mảng `new List<String>[10]`; với tập phần tử động, thường dùng `List<List<String>>` hoặc cấu trúc có kiểm tra thích hợp.
-- Diamond không tự kiểm chứng JSON, dữ liệu reflection hoặc giá trị thô đi qua ranh giới hệ thống. Nếu đầu vào chưa đáng tin, phải validate cấu trúc và kiểu khi giải mã.
-- Kiểu ở vế trái nên đủ thông tin để người đọc thấy API muốn gì; thông thường ưu tiên khai báo theo interface, chẳng hạn `Map<String, Integer> map = new HashMap<>();`, nếu không cần đặc tính riêng của lớp thực thi.
+- You cannot check `value instanceof List<String>` as a runtime check on the type argument; you can check `value instanceof List<?>` and validate elements according to your data contract.
+- You cannot write `new T()` directly from just a type parameter `T`; when you need to instantiate objects, pass a factory/constructor or an appropriate type representation.
+- You cannot directly create arrays like `new List<String>[10]`; for a dynamic collection of collections, you typically use `List<List<String>>` or another properly checked structure.
+- Diamond does not automatically validate JSON, reflection data, or raw values crossing system boundaries. If input is untrusted, you must validate structure and types when decoding.
+- The type on the left-hand side should convey enough information for readers to see what the API intends; usually prefer interface declarations, such as `Map<String, Integer> map = new HashMap<>();`, when no implementation-specific features are needed.
 
-Có một số giới hạn cú pháp cần nhớ:
+There are several syntax limitations to keep in mind:
 
-| Viết sai hoặc dễ nhầm | Lý do |
+| Incorrect or easily confused syntax | Reason |
 | --- | --- |
-| `class Box<> { ... }` | `<>` không khai báo tham số kiểu của lớp. Phải đặt tên, ví dụ `class Box<T>`. |
-| `List<> names = new ArrayList<>();` | Phía khai báo kiểu phải xác định type argument hoặc dùng cú pháp hợp lệ khác; không đặt diamond ở đó. |
-| `new ArrayList<String><>()` | Không thể vừa ghi đối số kiểu cụ thể vừa đặt diamond cho cùng constructor. |
-| `List<String> words = new ArrayList<Integer>();` | Type argument hai phía mâu thuẫn, compile error. |
-| `Box<String> title = new Box<>(123);` | Giá trị constructor không thỏa kiểu được yêu cầu nếu `Box(T value)`. |
-| `new T()` | Type parameter không phải một class constructor có thể gọi trực tiếp. |
+| `class Box<> { ... }` | `<>` does not declare a class type parameter. You must name it, e.g., `class Box<T>`. |
+| `List<> names = new ArrayList<>();` | The type declaration side must specify the type argument or use another valid syntax; do not put diamond there. |
+| `new ArrayList<String><>()` | You cannot write both an explicit type argument and diamond for the same constructor. |
+| `List<String> words = new ArrayList<Integer>();` | Conflicting type arguments on both sides; compile error. |
+| `Box<String> title = new Box<>(123);` | The constructor argument does not satisfy the required type when `Box(T value)`. |
+| `new T()` | A type parameter is not a class constructor that can be invoked directly. |
 
-**Dùng diamond với anonymous class:** hỗ trợ đã được mở rộng trong các phiên bản Java sau Java 7 (từ Java 9, có điều kiện về kiểu suy luận). Với mã viết mới trên JDK 17+, không cần tạo anonymous class chỉ để dùng diamond; ưu tiên cú pháp đơn giản, lambda khi hợp với functional interface, hoặc lớp/record rõ ràng khi cần. Việc nhắc đến khả năng này không làm thay đổi hợp đồng phổ biến `new ArrayList<>()`.
+**Using diamond with anonymous classes:** support was expanded in Java versions after Java 7 (starting in Java 9, subject to type inference conditions). For new code on JDK 17+, there is no need to create an anonymous class just to use diamond; prefer simpler syntax, lambdas when appropriate for functional interfaces, or explicit classes/records when needed. Mentioning this capability does not change the common `new ArrayList<>()` contract.
 
-## 9. Lựa chọn cú pháp khi viết API và gọi constructor
+## 9. Choosing Syntax When Writing APIs and Calling Constructors
 
-| Mục tiêu | Cú pháp khuyến nghị | Lý do |
+| Goal | Recommended syntax | Reason |
 | --- | --- | --- |
-| Một collection chuỗi thông thường | `List<String> names = new ArrayList<>();` | Hợp đồng rõ ở vế trái, constructor gọn. |
-| Map có khóa `String`, giá trị `Integer` | `Map<String, Integer> counts = new HashMap<>();` | Suy luận cả `K` và `V`. |
-| Một lớp bao dữ liệu generic | `Box<Integer> score = new Box<>(42);` | Type argument rõ, constructor không lặp. |
-| Biến cục bộ suy luận bằng `var` | `var names = new ArrayList<String>();` | Không vô tình suy ra `Object` khi cần `String`. |
-| Danh sách rỗng bất biến | `List<String> empty = List.of();` | API factory hiện đại khi không cần thêm phần tử; đây là suy luận generic của **phương thức**, không phải diamond. |
-| Một tập giá trị bất biến | `Set<String> modes = Set.of("read", "write");` | Không cần `new HashSet<>()` nếu thực sự không cần thay đổi tập. |
+| A standard collection of strings | `List<String> names = new ArrayList<>();` | Clear contract on the left, concise constructor. |
+| Map with `String` keys and `Integer` values | `Map<String, Integer> counts = new HashMap<>();` | Infers both `K` and `V`. |
+| A generic wrapper class | `Box<Integer> score = new Box<>(42);` | Clear type argument, non-repetitive constructor. |
+| Local variable inferred with `var` | `var names = new ArrayList<String>();` | Avoids accidentally inferring `Object` when `String` is needed. |
+| Immutable empty list | `List<String> empty = List.of();` | Modern factory API when no additions are needed; this is **method** generic inference, not diamond. |
+| An immutable set of values | `Set<String> modes = Set.of("read", "write");` | No need for `new HashSet<>()` if mutating the set is truly unnecessary. |
 
-**Đừng dùng diamond chỉ vì có thể:** nếu cần dữ liệu bất biến, `List.of(...)`/`Set.of(...)` thường diễn đạt ý định tốt hơn và tránh mutable state. Nếu cần collection thay đổi được, `new ArrayList<>()`, `new HashMap<>()` và các cấu trúc tương ứng vẫn là cách viết phù hợp.
+**Do not use diamond just because you can:** if you need immutable data, `List.of(...)`/`Set.of(...)` often express intent better and avoid mutable state. If you need a mutable collection, `new ArrayList<>()`, `new HashMap<>()`, and their counterparts remain the appropriate syntax.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-### “Tôi viết `<>` nhưng compiler không biết kiểu”
+### "I wrote `<>` but the compiler doesn't know the type"
 
-Kiểm tra xem tại nơi gọi constructor có **target type** hoặc **constructor arguments** đủ rõ không. Ví dụ `var items = new ArrayList<>();` không cung cấp kiểu phần tử cụ thể, nên suy ra `Object`; chỉnh thành `List<String> items = new ArrayList<>();` hoặc `var items = new ArrayList<String>();`.
+Check whether there is a sufficiently clear **target type** or **constructor arguments** at the constructor call site. For example, `var items = new ArrayList<>();` provides no concrete element type, so `Object` is inferred; change it to `List<String> items = new ArrayList<>();` or `var items = new ArrayList<String>();`.
 
-### “Tôi muốn `List<Number>` nhưng đang có `List<Integer>`”
+### "I want `List<Number>` but I have `List<Integer>`"
 
-Vấn đề là **invariance**, không phải thiếu diamond. Chọn đúng hợp đồng: nếu phải lưu `Number` hỗn hợp, khởi tạo `List<Number>`; nếu chỉ đọc các loại số, nhận `List<? extends Number>`; nếu cần sao chép giá trị, có thể chuyển từng phần tử sang collection mới có kiểu đích.
+The issue is **invariance**, not a missing diamond. Choose the right contract: if you need to store mixed `Number` instances, instantiate `List<Number>`; if you only read numeric values, accept `List<? extends Number>`; if you need to copy values, transfer elements into a new collection with the target type.
 
-### “Dùng diamond rồi vẫn bị `ClassCastException`”
+### "I already used diamond, so why did I still get `ClassCastException`?"
 
-Hãy kiểm tra nơi dữ liệu đi vào có dùng **raw type**, unchecked cast, reflection hoặc dữ liệu bên ngoài được chuyển đổi không an toàn không. Generics không thể thay runtime validation ở ranh giới. Diamond giúp suy luận kiểu khi **biên dịch** chứ không giám sát mọi phần tử tại runtime.
+Check whether the data entry path uses **raw types**, unchecked casts, reflection, or unsafe external data conversion. Generics cannot replace runtime validation at boundaries. Diamond helps infer types at **compile time** rather than monitoring every element at runtime.
 
-### “Tôi phải viết generic thế nào trong một lớp có method static?”
+### "How should I write generics in a class that has a static method?"
 
-Type parameter ở `class Box<T>` thuộc **instance/class API**, không tự dùng được từ ngữ cảnh static như một `T` chưa xác định. Một static generic method tự khai báo `<T>`, chẳng hạn `static <T> Box<T> of(T value)`. Khi viết `Box.of("hello")`, compiler suy luận type argument của **method**, còn `new Box<>(value)` bên trong dùng diamond cho constructor.
+The type parameter on `class Box<T>` belongs to the **instance/class API** and cannot be used directly from a static context as an unspecified `T`. A static generic method declares its own `<T>`, such as `static <T> Box<T> of(T value)`. When you write `Box.of("hello")`, the compiler infers the **method's** type argument, while `new Box<>(value)` inside uses diamond for the constructor.
 
-### “Có nên để raw type cho ngắn hơn diamond?”
+### "Should I use raw types because they are shorter than diamond?"
 
-Không. Cú pháp `new ArrayList()` có thể dẫn đến unchecked warnings và giảm kiểm tra kiểu. Diamond `new ArrayList<>()` đã ngắn mà vẫn có generic type inference; hãy dùng kiểu đầy đủ khi target type cần rõ hoặc khi inference không cho kết quả đúng.
+No. `new ArrayList()` can trigger unchecked warnings and weakens type checking. Diamond `new ArrayList<>()` is already concise while retaining generic type inference; use explicit types when the target type needs clarity or when inference does not yield the right result.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-**Bài 1 — Đọc cú pháp theo ba vị trí.** Cho `class Result<T>` và `Result<String> r = new Result<>("OK");`. Chỉ ra `T` là type parameter, `String` là type argument, và `<>` là yêu cầu suy luận tại constructor. Viết lại lời gọi constructor bằng đối số kiểu tường minh rồi kiểm tra tính tương đương.
+**Exercise 1 — Reading syntax by the three positions.** Given `class Result<T>` and `Result<String> r = new Result<>("OK");`. Identify `T` as the type parameter, `String` as the type argument, and `<>` as the constructor inference request. Rewrite the constructor call with explicit type arguments and verify equivalence.
 
-**Bài 2 — Tạo class hai tham số kiểu.** Viết `Pair<K, V>` với field, constructor và getter, sau đó tạo `Pair<String, Long>` bằng diamond. Chứng minh trình biên dịch ngăn truyền giá trị `String` cho nơi cần `Long`.
+**Exercise 2 — Creating a two-type-parameter class.** Write `Pair<K, V>` with fields, constructor, and getters, then create `Pair<String, Long>` using diamond. Demonstrate that the compiler prevents passing a `String` value where a `Long` is expected.
 
-**Bài 3 — Dùng interface ở nơi khai báo.** Tạo `List<String>`, `Set<Integer>`, `Map<String, Integer>` bằng diamond. Thử thêm phần tử đúng/sai kiểu, ghi lại thao tác nào được compiler chấp nhận.
+**Exercise 3 — Using interfaces at declaration.** Create `List<String>`, `Set<Integer>`, and `Map<String, Integer>` using diamond. Try adding rightly/wrongly typed elements and note which operations the compiler accepts.
 
-**Bài 4 — So sánh với `var`.** Chạy `VarDiamondDemo`, rồi đổi thành `var broad = new ArrayList<String>();`. Thử thêm số `42` và giải thích vì sao lúc này có compile error.
+**Exercise 4 — Comparing with `var`.** Run `VarDiamondDemo`, then change it to `var broad = new ArrayList<String>();`. Try adding the number `42` and explain why a compile error now occurs.
 
-**Bài 5 — Generic method và constructor.** Viết `static <T> List<T> singleton(T value)`, dùng `List<T> list = new ArrayList<>();` trong thân hàm. Gọi với `String` và `Integer`; xác định phép suy luận ở lời gọi phương thức và phép suy luận trong constructor.
+**Exercise 5 — Generic method and constructor.** Write `static <T> List<T> singleton(T value)` using `List<T> list = new ArrayList<>();` in the method body. Call it with `String` and `Integer`; identify the inference at the method call and the inference at the constructor.
 
-**Bài 6 — Ranh giới kiểu.** Thiết kế hàm nhận `List<? extends Number>` để tính tổng `doubleValue()`. Giải thích tại sao có thể truyền `List<Integer>` và `List<Double>`, nhưng không thể gán một `List<Integer>` trực tiếp vào `List<Number>`.
+**Exercise 6 — Type boundaries.** Design a method accepting `List<? extends Number>` to compute the sum of `doubleValue()`. Explain why you can pass `List<Integer>` and `List<Double>`, yet cannot assign a `List<Integer>` directly to `List<Number>`.
 
-## 12. Checklist ghi nhớ
+## 12. Key Takeaways Checklist
 
-- **Ở nơi định nghĩa:** `class Box<T>`, `interface Repo<K, V>` và `static <T> ...` khai báo **type parameter**.
-- **Ở nơi sử dụng:** `Box<String>`, `Map<String, Integer>` cung cấp **type argument**; đây là hợp đồng kiểu cần rõ.
-- **Ở nơi tạo đối tượng:** `new Box<>()`, `new HashMap<>()` dùng **diamond** để compiler suy ra đối số kiểu theo ngữ cảnh.
-- **Diamond khác raw type:** `new ArrayList<>()` giữ kiểm tra generic; `new ArrayList()` dùng raw constructor và có nguy cơ unchecked warning.
-- **Đừng kết hợp `var` + diamond mù mờ:** `var xs = new ArrayList<>()` thường suy ra `ArrayList<Object>`; hãy chỉ rõ kiểu phần tử khi cần.
-- **Ràng buộc vẫn có hiệu lực:** `extends`, invariance, tham số kiểu có giới hạn và type erasure không biến mất vì diamond.
-- **Ưu tiên API hiện hành:** với collection cần sửa, dùng generic + diamond; với dữ liệu bất biến, cân nhắc factory `List.of`/`Set.of`.
+- **At the definition:** `class Box<T>`, `interface Repo<K, V>`, and `static <T> ...` declare **type parameters**.
+- **At the use site:** `Box<String>` and `Map<String, Integer>` supply **type arguments**; this is the type contract that must be clear.
+- **At object creation:** `new Box<>()` and `new HashMap<>()` use **diamond** so the compiler infers type arguments from context.
+- **Diamond is not a raw type:** `new ArrayList<>()` preserves generic checks; `new ArrayList()` invokes a raw constructor and risks unchecked warnings.
+- **Do not combine `var` + diamond blindly:** `var xs = new ArrayList<>()` often infers `ArrayList<Object>`; specify the element type when needed.
+- **Constraints still apply:** `extends`, invariance, bounded type parameters, and type erasure do not disappear because of diamond.
+- **Prefer current APIs:** for mutable collections, use generics + diamond; for immutable data, consider factory methods like `List.of`/`Set.of`.

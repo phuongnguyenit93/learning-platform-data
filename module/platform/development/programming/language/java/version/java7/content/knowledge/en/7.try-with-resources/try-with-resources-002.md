@@ -1,39 +1,39 @@
-# Khai báo tài nguyên trong phần mở đầu `try` — Java 7 và Java hiện hành
+# Declaring Resources in the `try` Header — Java 7 and Modern Java
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-`try-with-resources` là cú pháp quản lý vòng đời tài nguyên có từ Java 7 và **vẫn là cách làm được khuyến nghị** khi làm việc với file, luồng I/O, kết nối JDBC, socket và các đối tượng cần đóng. Thay vì nhớ gọi `close()` ở nhiều nhánh thành công/lỗi, chương trình khai báo tài nguyên trong phần mở đầu `try (...)`; Java sẽ đóng chúng khi kết thúc câu lệnh `try-with-resources` theo ngữ nghĩa được đặc tả.
+`try-with-resources` is the resource lifecycle management syntax introduced in Java 7 and **remains the recommended approach** when working with files, I/O streams, JDBC connections, sockets, and closeable objects. Instead of remembering to call `close()` across multiple success and error branches, the program declares resources in the `try (...)` header; Java closes them when the `try-with-resources` statement finishes according to specified semantics.
 
-Bài này tập trung vào **cách khai báo tài nguyên trong phần mở đầu `try`**. Sau khi học, bạn có thể:
+This lesson focuses on **how to declare resources in the `try` header**. After studying it, you will be able to:
 
-- Viết đúng dạng `try (ResourceType name = initializer) { ... }` và khai báo nhiều resource bằng dấu chấm phẩy.
-- Xác định loại đối tượng hợp lệ: phải triển khai `AutoCloseable`; phân biệt nó với biến, dữ liệu hoặc đường dẫn không cần đóng.
-- Giải thích **initializer bắt buộc**, biến resource `final` ngầm, phạm vi biến và lý do không được gán lại.
-- Phân biệt cách **khai báo mới trong header** (Java 7+) với cách **tham chiếu biến đã có** nhưng `final`/effectively final (Java 9+), và cách dùng `var` (Java 10+).
-- Dự đoán thứ tự **khởi tạo trái → phải**, **đóng phải → trái**, kể cả khi một initializer lỗi; hiểu cách exception phát sinh khi đóng.
-- Viết và chạy ví dụ Java 17+ độc lập, phân biệt với những đoạn mã **cố ý sai cú pháp/không thể biên dịch**.
+- Correctly write `try (ResourceType name = initializer) { ... }` and declare multiple resources separated by semicolons.
+- Identify valid object types: they must implement `AutoCloseable`; distinguish them from variables, data, or paths that do not need closing.
+- Explain **mandatory initializers**, implicitly `final` resource variables, variable scope, and why reassignment is disallowed.
+- Distinguish **new declarations in the header** (Java 7+) from **referencing existing** `final`/effectively final variables (Java 9+), and using `var` (Java 10+).
+- Predict **left → right initialization** and **right → left closing** order, even when an initializer fails; understand how exceptions arise during closing.
+- Write and run standalone Java 17+ examples, distinguishing them from snippets that are **intentionally syntactically invalid / uncompilable**.
 
-**Phạm vi hiện hành:** Java 7 được dùng làm mốc ra đời của tính năng. Hợp đồng thực tế đối chiếu với [Java Language Specification (JLS) Java SE 26 §14.20.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20.3). Không áp dụng máy móc các giới hạn cú pháp cũ cho mã đang chạy Java 17/21/25/26.
+**Current scope:** Java 7 serves as the feature's introduction milestone. The actual contract is cross-referenced against [Java Language Specification (JLS) Java SE 26 §14.20.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20.3). Do not mechanically apply old syntax limitations to code running on Java 17/21/25/26.
 
-## 2. Cấu trúc phần mở đầu `try`
+## 2. Structure of the `try` Header
 
-Mẫu một tài nguyên:
+Single-resource pattern:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-    // Sử dụng reader tại đây.
+    // Use reader here.
 }
 ~~~
 
-Đây là **đoạn minh họa bên trong phương thức**, với `path` đã được khai báo và các lớp được import. Dòng trong dấu ngoặc tròn gồm:
+This is an **illustrative snippet inside a method**, with `path` already declared and classes imported. The line inside the parentheses consists of:
 
-1. **Kiểu tài nguyên** `BufferedReader`: class này thực thi `Closeable`, mà `Closeable` mở rộng `AutoCloseable`.
-2. **Tên biến** `reader`: có thể truy cập trong phần còn lại của header và thân `try`.
-3. Dấu `=` và **biểu thức khởi tạo**: `Files.newBufferedReader(...)` tạo/mở resource trước khi phần thân `try` chạy.
-4. **Dấu ngoặc tròn** sau `try`: chỉ phần quản lý resource; nó khác `try { ... } catch (...)` thông thường.
-5. **Thân `{ ... }`**: nơi dùng resource. Khi thoát thân này bằng đường bình thường, `return` hay exception, Java vẫn chạy bước đóng resource.
+1. **Resource type** `BufferedReader`: this class implements `Closeable`, and `Closeable` extends `AutoCloseable`.
+2. **Variable name** `reader`: accessible in the remainder of the header and inside the `try` body.
+3. The `=` sign and **initialization expression**: `Files.newBufferedReader(...)` creates/opens the resource before the `try` body runs.
+4. **Parentheses** after `try`: denote the resource-management section; this differs from a regular `try { ... } catch (...)`.
+5. **Body `{ ... }`**: where the resource is used. When exiting this body normally, via `return`, or via an exception, Java still runs the resource-closing step.
 
-Cách trình bày nhiều resource:
+How to write multiple resources:
 
 ~~~java
 try (InputStream in = Files.newInputStream(source);
@@ -42,7 +42,7 @@ try (InputStream in = Files.newInputStream(source);
 }
 ~~~
 
-Đây là đoạn mã **trong một phương thức** với `source`/`target` kiểu `Path`, có import `java.io.*` và `java.nio.file.*`, dùng Java 17+. Hai tài nguyên được phân tách bằng **dấu `;`**, mỗi tài nguyên có **kiểu, tên và initializer riêng**. Dấu `;` cuối cùng trước `)` là tùy chọn:
+This is code **inside a method** with `source`/`target` of type `Path`, `java.io.*` and `java.nio.file.*` imported, using Java 17+. The two resources are separated by a **`;`**, each having its own **type, name, and initializer**. A trailing `;` before `)` is optional:
 
 ~~~java
 try (InputStream in = Files.newInputStream(source);
@@ -51,30 +51,30 @@ try (InputStream in = Files.newInputStream(source);
 }
 ~~~
 
-Hai mẫu trên tương đương về khai báo tài nguyên. Không thay dấu `;` bằng dấu phẩy giữa hai declarator. `transferTo` là phương thức của `InputStream` có từ Java 9, được dùng ở đây vì code mẫu nhắm Java 17+, **không phải cú pháp Java 7**.
+The two forms above are equivalent in resource declaration. Do not replace `;` with a comma between two declarators. `transferTo` is a method on `InputStream` available since Java 9, used here because the sample code targets Java 17+, **not Java 7 syntax**.
 
-Một `try-with-resources` cần **ít nhất một resource** trong header. Với dạng cơ bản, có thể không cần `catch` hoặc `finally`; phải xử lý/khai báo các checked exception còn khả năng phát sinh theo quy tắc thông thường của Java.
+A `try-with-resources` statement requires **at least one resource** in the header. In its basic form, `catch` or `finally` may be omitted; any remaining checked exceptions that may still be thrown must be handled/declared according to standard Java rules.
 
-## 3. Điều kiện để một khai báo resource hợp lệ
+## 3. Conditions for a Valid Resource Declaration
 
-JLS hiện hành §14.20.3 quy định một khai báo resource phải thỏa các điểm chính sau:
+The current JLS §14.20.3 specifies the following key requirements for a resource declaration:
 
-| Điều kiện | Hợp lệ | Không hợp lệ và lý do |
+| Condition | Valid | Invalid and Reason |
 | --- | --- | --- |
-| Kiểu resource là subtype của `AutoCloseable` | `BufferedReader`, `InputStream`, `Connection`, class tự viết có `implements AutoCloseable` | `String`, `Path`, `List<String>`: bản thân những kiểu này không triển khai `AutoCloseable` |
-| Một khai báo resource có initializer | `BufferedReader r = Files.newBufferedReader(path)` | `BufferedReader r`: thiếu initializer trong khai báo header |
-| Một resource là một declarator riêng | `Reader a = ...; Reader b = ...` | `Reader a = ..., b = ...`: không hợp lệ với quy tắc một declarator trong mỗi khai báo resource |
-| Biến được khai báo là `final` ngầm | `try (Reader r = ...) { r.read(); }` | `r = anotherReader;` trong thân `try`: không được gán lại |
-| Tên trong các khai báo không xung đột | `Reader first = ...; Reader second = ...` | Khai báo hai resource trùng tên trong cùng header |
-| Có nguồn để quản lý vòng đời | Luồng file/reader/connection cần đóng | Dùng `try-with-resources` chỉ để bọc chuỗi hoặc giá trị thuần không cần đóng |
+| Resource type is a subtype of `AutoCloseable` | `BufferedReader`, `InputStream`, `Connection`, custom class with `implements AutoCloseable` | `String`, `Path`, `List<String>`: these types themselves do not implement `AutoCloseable` |
+| A resource declaration has an initializer | `BufferedReader r = Files.newBufferedReader(path)` | `BufferedReader r`: missing initializer in the header declaration |
+| One resource per declarator | `Reader a = ...; Reader b = ...` | `Reader a = ..., b = ...`: violates the single-declarator-per-resource-declaration rule |
+| Declared variable is implicitly `final` | `try (Reader r = ...) { r.read(); }` | `r = anotherReader;` in the `try` body: reassignment is disallowed |
+| Names in declarations do not conflict | `Reader first = ...; Reader second = ...` | Declaring two resources with the same name in the same header |
+| There is a resource whose lifecycle needs management | File stream/reader/connection needing closing | Using `try-with-resources` just to wrap strings or pure values that need no closing |
 
-**Vì sao cần `AutoCloseable`?** Bởi Java cần gọi phương thức `close()` theo một hợp đồng chung. Một class có phương thức tên `close()` nhưng **không implement `AutoCloseable`** vẫn không đủ điều kiện: yêu cầu được kiểm tra theo kiểu tĩnh của biến. `Closeable` là một giao diện con của `AutoCloseable`, thường gặp trong I/O; nó không phải là yêu cầu bắt buộc riêng của câu lệnh `try`.
+**Why is `AutoCloseable` required?** Because Java needs to invoke the `close()` method under a common contract. A class having a method named `close()` that **does not implement `AutoCloseable`** is still ineligible: the requirement is checked against the variable's static type. `Closeable` is a subinterface of `AutoCloseable`, commonly seen in I/O; it is not a separate requirement of the `try` statement itself.
 
-Nếu một initializer trả về `null`, resource có thể được gán `null`, nhưng Java **bỏ qua lời gọi `close()`** với giá trị này. Điều đó không làm `null` trở thành resource hữu ích; việc mở resource thành công và kiểm tra giá trị vẫn là trách nhiệm API/ứng dụng.
+If an initializer returns `null`, the resource can be assigned `null`, and Java **skips calling `close()`** on that value. That does not make `null` a useful resource; opening the resource successfully and checking values remain the responsibility of the API/application.
 
-### 3.1. Biến resource là `final` ngầm
+### 3.1. Resource Variables Are Implicitly `final`
 
-Các khai báo sau có cùng quy tắc không gán lại biến:
+The following declarations share the same no-reassignment rule:
 
 ~~~java
 try (BufferedReader r = Files.newBufferedReader(path)) {
@@ -88,35 +88,35 @@ try (final BufferedReader r = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Đây là **hai đoạn minh họa độc lập** bên trong phương thức có thể ném `IOException`, với `path` kiểu `Path`. Viết `final` tường minh là tùy chọn, bởi compiler đã coi resource khai báo trong header là `final`.
+These are **two independent illustrative snippets** inside a method that can throw `IOException`, with `path` of type `Path`. Writing `final` explicitly is optional, because the compiler already treats a resource declared in the header as `final`.
 
-Mẫu sai:
+Invalid pattern:
 
 ~~~java
 try (BufferedReader r = Files.newBufferedReader(path)) {
-    r = Files.newBufferedReader(otherPath); // LỖI COMPILE
+    r = Files.newBufferedReader(otherPath); // COMPILE ERROR
 }
 ~~~
 
-Dòng gán lại bị từ chối. Nếu muốn sử dụng hai resource, **khai báo hai biến** với tên khác nhau, hoặc mở một `try-with-resources` mới cho tài nguyên mới. Không coi `final` là “đối tượng bất biến”: bản thân reader vẫn có trạng thái đọc; `final` chỉ ngăn biến tham chiếu sang đối tượng khác.
+The reassignment line is rejected. If you want to use two resources, **declare two variables** with different names, or open a new `try-with-resources` block for the new resource. Do not mistake `final` for “immutable object”: the reader itself still has mutable read state; `final` only prevents the variable from referencing a different object.
 
-### 3.2. Phạm vi biến trong header và thân `try`
+### 3.2. Variable Scope in the Header and `try` Body
 
-Một resource được **khai báo** trong header có phạm vi từ khai báo của nó, qua các khai báo phía sau trong header, đến hết **thân `try`**. Nó không là biến có phạm vi trực tiếp trong `catch`/`finally` cùng cấp, và cũng không truy cập được sau toàn bộ câu lệnh này.
+A resource **declared** in the header is in scope from its declaration, through subsequent declarations in the header, to the end of the **`try` body**. It is not directly in scope inside the `catch`/`finally` blocks at the same level, nor is it accessible after the entire statement.
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path)) {
-    System.out.println(reader.readLine()); // Hợp lệ
+    System.out.println(reader.readLine()); // Valid
 } catch (IOException ex) {
-    System.out.println(ex.getMessage());   // Hợp lệ
-    // reader.readLine();                   // LỖI: reader ngoài phạm vi
+    System.out.println(ex.getMessage());   // Valid
+    // reader.readLine();                   // ERROR: reader out of scope
 }
-// reader.readLine();                       // LỖI: ngoài phạm vi
+// reader.readLine();                       // ERROR: out of scope
 ~~~
 
-Đây là đoạn minh họa với `path` và imports đã có. Nếu cần metadata của lỗi trong `catch`, hãy truyền dữ liệu phù hợp ra ngoài hoặc sử dụng ngoại lệ; **không cố lấy lại resource đã đóng**.
+This is an illustrative snippet with `path` and imports already in place. If you need error metadata in `catch`, pass the relevant data out or use the exception; **do not try to reuse an already-closed resource**.
 
-Resource khai báo ở đầu header có thể được dùng khi khởi tạo resource ở bên phải, với điều kiện API cho phép. Ví dụ ý tưởng (đây là đoạn trong phương thức):
+A resource declared earlier in the header can be used when initializing a resource to its right, provided the API allows it. Conceptual example (this is a snippet inside a method):
 
 ~~~java
 try (InputStream source = Files.newInputStream(path);
@@ -125,7 +125,7 @@ try (InputStream source = Files.newInputStream(path);
 }
 ~~~
 
-Ở đây `source` có thể tham chiếu từ initializer của `buffer`. Khi đóng, Java đóng `buffer` trước rồi đóng `source`; có thể xảy ra lời gọi đóng lặp ở tầng wrapper, do `BufferedInputStream.close()` thường đã đóng stream nền. Trong thực tế, khi **wrapper sở hữu stream nền**, thường chỉ cần khai báo wrapper là resource quản lý chính để giảm số lần đóng không cần thiết:
+Here `source` can be referenced from `buffer`'s initializer. When closing, Java closes `buffer` first and then `source`; duplicate closing calls at the wrapper layer may occur, since `BufferedInputStream.close()` normally already closes the underlying stream. In practice, when **the wrapper owns the underlying stream**, it is usually sufficient to declare only the wrapper as the primary managed resource to avoid unnecessary redundant closes:
 
 ~~~java
 try (BufferedInputStream buffer =
@@ -134,11 +134,11 @@ try (BufferedInputStream buffer =
 }
 ~~~
 
-Việc sở hữu và đóng stream nền vẫn cần được xác nhận theo hợp đồng của wrapper cụ thể. Không mặc định mọi wrapper hay thư viện tùy biến đều sở hữu resource được truyền vào.
+Ownership and closing of the underlying stream still need to be confirmed according to the specific wrapper's contract. Do not assume every wrapper or custom library takes ownership of the passed-in resource.
 
-## 4. Ví dụ Java 17+: thứ tự khởi tạo và đóng nhiều resource
+## 4. Java 17+ Example: Initialization Order and Closing Multiple Resources
 
-Tạo file `ResourceHeaderDemo.java`:
+Create the file `ResourceHeaderDemo.java`:
 
 ~~~java
 public class ResourceHeaderDemo {
@@ -171,7 +171,7 @@ public class ResourceHeaderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 ResourceHeaderDemo.java
@@ -190,21 +190,21 @@ close:A
 after
 ~~~
 
-Giải thích chính xác:
+Exact explanation:
 
-- Hai initializer được đánh giá **từ trái sang phải**: `left` mở trước `right`.
-- Thân `try` chỉ bắt đầu khi cả hai đã khởi tạo thành công; nó sử dụng `left` rồi `right` theo thứ tự code viết.
-- Java đóng các resource được quản lý **theo thứ tự ngược lại**: `right.close()` trước, `left.close()` sau.
-- Dòng `after` chỉ được thực thi **sau khi các thao tác đóng hoàn tất**. Việc dùng dấu `;` cuối header không ảnh hưởng thứ tự.
-- `Trace implements AutoCloseable` có `close()` không khai báo checked exception, nên ví dụ không phải bắt hoặc khai báo `Exception`.
+- The two initializers are evaluated **from left to right**: `left` opens before `right`.
+- The `try` body begins only after both have initialized successfully; it uses `left` then `right` in the order written in code.
+- Java closes the managed resources **in reverse order**: `right.close()` first, `left.close()` second.
+- The `after` line executes only **after the closing operations finish**. The trailing `;` at the end of the header does not affect the order.
+- `Trace implements AutoCloseable` has a `close()` method that does not declare any checked exception, so the example does not need to catch or declare `Exception`.
 
-Quy tắc đóng ngược thứ tự rất hữu ích khi resource thứ hai **phụ thuộc** tài nguyên thứ nhất: đối tượng phụ thuộc được đóng trước khi đối tượng nền được đóng.
+The reverse-closing rule is very useful when the second resource **depends on** the first resource: the dependent object is closed before the underlying object is closed.
 
-## 5. Nếu initializer giữa chừng thất bại
+## 5. If a Mid-Header Initializer Fails
 
-Khởi tạo resource thứ hai có thể ném ngoại lệ. Lúc đó **thân `try` không chạy**, nhưng Java vẫn đóng các resource đã được khởi tạo thành công ở phía trước. Resource chưa khởi tạo thành công không được đóng bằng một tham chiếu mà nó chưa nhận được.
+Initializing the second resource may throw an exception. In that case **the `try` body does not run**, yet Java still closes the resources that were successfully initialized earlier. A resource that failed to initialize is not closed via a reference it never received.
 
-Tạo file `InitFailureDemo.java`:
+Create the file `InitFailureDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -256,16 +256,16 @@ close:one
 caught:init failed:two
 ~~~
 
-- `first` đã được khởi tạo trước.
-- `open("two", true)` ném `IOException`, nên lệnh `System.out.println("body")` không chạy.
-- Trước khi chuyển tới `catch`, Java tự gọi `first.close()`. Không có resource thứ hai để đóng vì initializer thứ hai chưa trả về đối tượng.
-- `catch (IOException)` nhận lỗi từ **initializer**, cho thấy ngoại lệ ở phần mở đầu `try` thuộc phạm vi xử lý của các `catch` đi kèm.
+- `first` was initialized first.
+- `open("two", true)` throws `IOException`, so `System.out.println("body")` does not run.
+- Before transferring to `catch`, Java automatically calls `first.close()`. There is no second resource to close because the second initializer never returned an object.
+- `catch (IOException)` receives the error from the **initializer**, showing that exceptions in the `try` header are within the handling scope of the attached `catch` blocks.
 
-Nếu bước mở resource có thể **mở một tài nguyên rồi ném lỗi trước khi trả về tham chiếu**, chính hàm mở cần có chính sách dọn dẹp phần mở dở. `try-with-resources` chỉ tự đóng các resource đã khởi tạo thành công và được đăng ký theo ngữ nghĩa header, không sửa được mọi lỗi quản lý tài nguyên **bên trong initializer tùy biến**.
+If a resource-opening step can **open an internal resource and then throw before returning a reference**, the opening function itself must have a cleanup policy for the partial opening. `try-with-resources` only auto-closes resources that have successfully initialized and been registered under header semantics; it cannot fix resource-management bugs **inside a custom initializer**.
 
-## 6. Tài nguyên khai báo trước `try`: mở rộng từ Java 9
+## 6. Resources Declared Before `try`: Java 9 Extension
 
-Cú pháp **ban đầu ở Java 7** yêu cầu *khai báo biến resource ngay trong header*:
+The **original syntax in Java 7** required *declaring the resource variable directly inside the header*:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path)) {
@@ -273,7 +273,7 @@ try (BufferedReader reader = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Từ **Java 9**, một biến đã có bên ngoài cũng có thể xuất hiện trực tiếp trong header nếu biến đó đã được gán trước và là **`final` hoặc effectively final**:
+Since **Java 9**, an already-existing outside variable can also appear directly in the header if it has already been assigned and is **`final` or effectively final**:
 
 ~~~java
 BufferedReader reader = Files.newBufferedReader(path);
@@ -282,17 +282,17 @@ try (reader) {
 }
 ~~~
 
-Đây đều là **đoạn mã trong một phương thức**, không phải các class tự chạy độc lập. Dạng thứ hai vẫn phù hợp với Java 17+; cần nhớ:
+Both are **code snippets inside a method**, not standalone runnable classes. The second form remains valid in Java 17+; remember:
 
-- `reader` trong `try (reader)` phải là một biến được phép tham chiếu theo quy tắc hiện hành, có kiểu con của `AutoCloseable` và **definitely assigned** trước khi vào `try`.
-- *Effectively final* nghĩa là biến không được gán lại sau khi khởi tạo, dù không viết từ khóa `final`.
-- Biến tồn tại ở phạm vi bên ngoài, nên vẫn **có tên** sau câu lệnh `try`, nhưng đối tượng đã bị đóng. **Không sử dụng lại một reader/stream đã đóng** chỉ vì biến còn trong scope.
-- Nếu biến có thể bị gán lại, compiler từ chối dùng biến đó bằng cú pháp `try (reader)`. Nếu muốn mỗi lần dùng một resource mới, hãy khai báo trong header hoặc tổ chức lại vòng đời.
-- `try (reader)` không gọi lại initializer; nó sử dụng **tham chiếu đã có** để quản lý đóng.
+- `reader` in `try (reader)` must be a variable permitted to be referenced under current rules, with a subtype of `AutoCloseable`, and **definitely assigned** before entering `try`.
+- *Effectively final* means the variable is never reassigned after initialization, even without writing the `final` keyword.
+- The variable exists in the outer scope, so it still **has a name in scope** after the `try` statement, yet the object has been closed. **Do not reuse an already-closed reader/stream** just because the variable is still in scope.
+- If the variable can be reassigned, the compiler rejects using it with the `try (reader)` syntax. If you want a fresh resource each time, declare it in the header or restructure the lifecycle.
+- `try (reader)` does not re-invoke any initializer; it uses the **existing reference** to manage closing.
 
-### Ví dụ Java 17+ với biến effectively final
+### Java 17+ Example with an Effectively Final Variable
 
-Lưu file `ExistingResourceDemo.java`:
+Save the file `ExistingResourceDemo.java`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -325,11 +325,11 @@ Stdout:
 hello
 ~~~
 
-Dòng `return reader.readLine()` không bỏ qua bước đóng: Java tự đóng resource **trước khi phương thức trả kết quả** cho caller. Biến `reader` không bị gán lại nên hợp lệ khi tham chiếu trực tiếp trong header.
+The line `return reader.readLine()` does not skip the closing step: Java automatically closes the resource **before the method returns the result** to the caller. The `reader` variable is not reassigned, so it is valid to reference directly in the header.
 
-### `var` trong header chỉ có từ Java 10
+### `var` in the Header Is Only Available Since Java 10
 
-Từ Java 10, compiler có thể suy luận kiểu **biến resource khai báo mới** bằng `var`:
+Since Java 10, the compiler can infer the type of a **newly declared resource variable** using `var`:
 
 ~~~java
 try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -337,13 +337,13 @@ try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Đây là đoạn minh họa **Java 10+** trong phương thức có `path`. Nó vẫn tạo một **biến resource mới**, khác với `try (reader)` tham chiếu biến có sẵn. `var` chỉ rút gọn cách viết kiểu, không miễn các điều kiện `AutoCloseable`, initializer và `final` ngầm.
+This is a **Java 10+** illustrative snippet inside a method that has `path`. It still creates a **new resource variable**, unlike `try (reader)` which references an existing variable. `var` only shortens type notation; it does not waive the `AutoCloseable`, initializer, and implicit `final` requirements.
 
-Khi phải hỗ trợ mã nguồn ở mức Java 7/8, không viết `try (reader)` và không dùng `var`. Với Java 17+, cả ba dạng **khai báo có kiểu**, **tham chiếu biến effectively final** và **khai báo bằng `var`** đều hợp lệ; chọn một dạng rõ quyền sở hữu tài nguyên nhất cho người đọc.
+When supporting source code at the Java 7/8 level, do not write `try (reader)` and do not use `var`. On Java 17+, all three forms—**typed declaration**, **referencing an effectively final variable**, and **declaring with `var`**—are valid; pick the form that communicates resource ownership most clearly to the reader.
 
-## 7. Ví dụ gần thực tế: đọc file bằng resource khai báo trong header
+## 7. Near-Real-World Example: Reading a File with a Header-Declared Resource
 
-Tạo file `FileReadDemo.java`:
+Create the file `FileReadDemo.java`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -374,34 +374,34 @@ javac --release 17 FileReadDemo.java
 java FileReadDemo
 ~~~
 
-Stdout trong môi trường có quyền truy cập thư mục tạm:
+Stdout in an environment with temporary directory access:
 
 ~~~text
 first:alpha
 second:beta
 ~~~
 
-**Giải thích ranh giới tài nguyên:**
+**Resource boundary explanation:**
 
-- `Files.createTempFile` trả về một **`Path`**, không phải đối tượng `AutoCloseable`. Vì thế `file` nằm ở biến thông thường, **không khai báo là resource trong header**.
-- `Files.writeString` tự mở, ghi và đóng tài nguyên nội bộ theo hợp đồng API; đây là một API có từ Java 11, dùng trong ví dụ Java 17+.
-- `Files.newBufferedReader` trả về `BufferedReader` cần đóng; vì vậy khai báo nó ở header `try (...)` là phù hợp.
-- `reader` chỉ được dùng trong thân `try-with-resources`; Java tự đóng reader sau hai lần đọc. Khối `finally` bên ngoài xóa **file tạm**, là trách nhiệm khác với việc đóng reader.
-- Việc dùng `UTF_8` tường minh giúp mã có hợp đồng giải mã cụ thể; không giả định một encoding mặc định tùy môi trường.
-- Nếu thao tác mở/đọc file ném `IOException`, resource đã mở thành công vẫn được đóng theo quy tắc; `main` ở đây khai báo `throws IOException` để giữ chương trình mẫu ngắn.
+- `Files.createTempFile` returns a **`Path`**, not an `AutoCloseable` object. Therefore `file` is stored in a regular variable and **not declared as a resource in the header**.
+- `Files.writeString` opens, writes, and closes its internal resource per its API contract; this is an API available since Java 11, used in a Java 17+ example.
+- `Files.newBufferedReader` returns a `BufferedReader` that must be closed; therefore declaring it in the `try (...)` header is appropriate.
+- `reader` is only used inside the `try-with-resources` body; Java closes the reader automatically after the two reads. The outer `finally` block deletes the **temporary file**, which is a separate responsibility from closing the reader.
+- Using `UTF_8` explicitly gives the code a concrete decoding contract; do not assume an environment-dependent default encoding.
+- If opening or reading the file throws `IOException`, any successfully opened resource is still closed per the rules; `main` here declares `throws IOException` to keep the sample program concise.
 
-Với file lớn, reader cho phép đọc theo luồng, không bắt buộc gom toàn bộ file vào bộ nhớ. Vẫn cần giới hạn kích thước dòng, thiết kế xử lý lỗi I/O và phân quyền file tùy ứng dụng.
+For large files, a reader enables streaming reads without forcing the entire file into memory. You still need to design line-length limits, I/O error handling, and file permissions depending on the application.
 
-## 8. Lỗi khi đóng và suppressed exception
+## 8. Closing Errors and Suppressed Exceptions
 
-`try-with-resources` bảo đảm **nỗ lực gọi `close()`** đúng quy tắc. Nó không bảo đảm bản thân `close()` luôn thành công.
+`try-with-resources` guarantees an **attempt to call `close()`** according to the rules. It does not guarantee that `close()` itself will always succeed.
 
-- Nếu thân `try` chạy bình thường nhưng `close()` ném exception, exception đóng có thể truyền ra `catch`/caller.
-- Nếu thân `try` **đã ném exception** và `close()` lại ném exception, exception từ thân `try` thường giữ vai trò **primary**, lỗi đóng trở thành **suppressed exception** để không mất thông tin. Có thể đọc qua `getSuppressed()`.
-- Với nhiều resource, lỗi đóng resource bên phải **không ngăn** Java cố đóng những resource còn lại bên trái.
-- `catch` và `finally` đi kèm được thực thi theo ngữ nghĩa đã bao gồm bước khởi tạo và đóng resource; khi vào `finally`, Java đã hoàn tất các nỗ lực đóng theo đặc tả.
+- If the `try` body runs normally but `close()` throws an exception, the close exception can propagate to `catch`/the caller.
+- If the `try` body **already threw an exception** and `close()` also throws an exception, the exception from the `try` body typically remains **primary**, while the close error becomes a **suppressed exception** so no information is lost. It can be read via `getSuppressed()`.
+- With multiple resources, an error closing a resource on the right **does not stop** Java from attempting to close the remaining resources to the left.
+- Associated `catch` and `finally` blocks execute according to semantics that already include resource initialization and closing; upon entering `finally`, Java has completed its closing attempts as specified.
 
-Chương trình `SuppressionDemo.java`:
+Program `SuppressionDemo.java`:
 
 ~~~java
 public class SuppressionDemo {
@@ -435,11 +435,11 @@ primary:body-failed
 suppressed:close-failed
 ~~~
 
-Hàm `close()` ném lỗi **có chủ đích để minh họa**, không phải cách hiện thực resource trong ứng dụng. Hãy ghi log hoặc truyền lỗi theo chính sách nghiệp vụ, giữ nguyên suppressed exceptions khi phân tích sự cố. Không dùng cách gọi `close()` thủ công trong `finally` thay cho cú pháp này nếu resource đã tuân thủ `AutoCloseable`.
+The `close()` method throws an error **intentionally for demonstration**, not as a pattern for implementing real resources in an application. Log or propagate errors according to business policy, preserving suppressed exceptions for incident analysis. Do not manually call `close()` in `finally` instead of using this syntax if the resource already conforms to `AutoCloseable`.
 
-### Lưu ý về chữ ký `close()` và checked exception
+### Note on `close()` Signatures and Checked Exceptions
 
-`AutoCloseable.close()` được khai báo có thể ném `Exception`. Một subtype như `BufferedReader` có thể khai báo phạm vi checked exception **hẹp hơn**. Vì vậy cách khai báo kiểu resource trong header còn ảnh hưởng đến kiểm tra checked exception:
+`AutoCloseable.close()` is declared to potentially throw `Exception`. A subtype like `BufferedReader` can declare a **narrower** checked exception scope. Therefore, how you declare the resource type in the header also affects checked-exception checking:
 
 ~~~java
 try (AutoCloseable item = obtainResource()) {
@@ -447,13 +447,13 @@ try (AutoCloseable item = obtainResource()) {
 }
 ~~~
 
-Đây là đoạn minh họa có hàm `obtainResource()`/`use(...)` tự định nghĩa. Nếu không bắt, phương thức chứa `try` có thể phải khai báo `throws Exception` do **kiểu tĩnh `AutoCloseable`** có `close() throws Exception`, ngay cả khi implementation cụ thể thường không ném. Ưu tiên kiểu cụ thể có hợp đồng phù hợp hoặc xử lý exception có chủ đích, không bắt rộng chỉ để làm mất cảnh báo.
+This is an illustrative snippet with custom-defined `obtainResource()`/`use(...)` methods. If uncaught, the enclosing method may have to declare `throws Exception` because of the **static type `AutoCloseable`** having `close() throws Exception`, even if the concrete implementation rarely throws. Prefer a concrete type with an appropriate contract or handle exceptions deliberately, rather than catching broadly just to silence warnings.
 
-## 9. Các lỗi biên dịch thường gặp trong phần mở đầu
+## 9. Common Compile Errors in the Header
 
-### 9.1. Loại không triển khai `AutoCloseable`
+### 9.1. Type Does Not Implement `AutoCloseable`
 
-File `NonClosableResource.java` — **cố ý không biên dịch**:
+File `NonClosableResource.java` — **intentionally does not compile**:
 
 ~~~java
 public class NonClosableResource {
@@ -469,11 +469,11 @@ public class NonClosableResource {
 javac --release 17 NonClosableResource.java
 ~~~
 
-Compiler từ chối vì `String` không thể dùng làm `AutoCloseable`. **Cách sửa:** chỉ đưa đối tượng thực sự cần đóng (reader/stream/connection) vào header. Dữ liệu `String` là kết quả dùng trong thân `try`, không phải resource.
+The compiler rejects this because `String` cannot be used as an `AutoCloseable`. **Fix:** only put objects that truly need closing (reader/stream/connection) into the header. `String` data is a result used inside the `try` body, not a resource.
 
-### 9.2. Ngăn cách các resource bằng dấu phẩy
+### 9.2. Separating Resources with Commas
 
-File `CommaResources.java` — **cố ý không biên dịch**:
+File `CommaResources.java` — **intentionally does not compile**:
 
 ~~~java
 import java.io.StringReader;
@@ -492,11 +492,11 @@ public class CommaResources {
 javac --release 17 CommaResources.java
 ~~~
 
-Compiler báo lỗi cú pháp; trong header, **phải viết một khai báo tài nguyên cho mỗi mục và phân cách bằng `;`**. Dù khai báo local thông thường có thể viết `int a = 1, b = 2;`, không mang quy tắc dấu phẩy đó vào resource specification.
+The compiler reports a syntax error; in the header, **you must write a separate resource declaration for each item and separate them with `;`**. Although ordinary local declarations allow `int a = 1, b = 2;`, do not carry that comma rule into a resource specification.
 
-### 9.3. Gán lại biến resource
+### 9.3. Reassigning a Resource Variable
 
-File `ReassignResource.java` — **cố ý không biên dịch**:
+File `ReassignResource.java` — **intentionally does not compile**:
 
 ~~~java
 import java.io.StringReader;
@@ -514,19 +514,19 @@ public class ReassignResource {
 javac --release 17 ReassignResource.java
 ~~~
 
-Biến `reader` trong header là `final` ngầm. **Cách sửa:** quản lý thêm resource bằng một khai báo khác hoặc một khối `try-with-resources` riêng; không gán lại biến.
+The `reader` variable in the header is implicitly `final`. **Fix:** manage an additional resource with another declaration or a separate `try-with-resources` block; do not reassign the variable.
 
-### 9.4. Thiếu initializer, thiếu điều kiện effectively final
+### 9.4. Missing Initializer, Failing the Effectively Final Condition
 
-Những dòng dưới đây **chỉ minh họa lỗi**, không phải chương trình độc lập:
+The lines below **only illustrate errors**, not standalone programs:
 
 ~~~java
-// Sai: khai báo trong header thiếu initializer.
+// Invalid: header declaration missing an initializer.
 try (BufferedReader reader) {
     // ...
 }
 
-// Sai từ Java 9+: reader là biến có thể đã bị gán lại.
+// Invalid from Java 9+: reader is a variable that may have been reassigned.
 BufferedReader reader = Files.newBufferedReader(firstPath);
 reader = Files.newBufferedReader(secondPath);
 try (reader) {
@@ -534,59 +534,59 @@ try (reader) {
 }
 ~~~
 
-Trong ví dụ thứ hai, cần quản lý vòng đời của reader cũ để tránh rò rỉ ngay từ lúc gán lại, thay vì chỉ sửa cú pháp. Nếu đã có biến effectively final hợp lệ, `try (reader)` dùng được; nếu mở resource mới, đặt ngay biểu thức khởi tạo ở header.
+In the second example, you need to manage the lifecycle of the old reader to avoid leaking it right at reassignment, rather than just fixing the syntax. If you already have a valid effectively final variable, `try (reader)` works; if opening a new resource, place the initialization expression directly in the header.
 
-## 10. Checklist chọn cách khai báo resource khi review code
+## 10. Code Review Checklist for Choosing Resource Declarations
 
-1. **Đúng đối tượng?** Resource có thực sự cần đóng và có implement `AutoCloseable` không? Một `Path` hoặc `String` không cần được đưa vào header.
-2. **Đúng vòng đời?** Tạo càng gần nơi sử dụng càng tốt; đối tượng mà header quản lý sẽ bị đóng khi thoát khỏi câu lệnh. Không dùng lại reference sau khi đóng.
-3. **Đúng initializer?** Mỗi khai báo header phải khởi tạo đúng một resource, với tên riêng và biểu thức hợp lệ. Dùng `;` phân cách, có thể kết thúc bằng `;`.
-4. **Đúng kiểu ngoại lệ?** Xem `close()` theo **kiểu tĩnh** của resource và các exception từ constructor/initializer/body, rồi bắt hoặc khai báo phù hợp.
-5. **Đúng quyền sở hữu?** Nếu object wrapper tự quản lý object nền, tránh đóng trùng không cần thiết; kiểm tra hợp đồng từng thư viện.
-6. **Đúng thứ tự?** Nếu các resource phụ thuộc nhau, khai báo resource nền trước, resource phụ thuộc sau, để đóng theo thứ tự ngược.
-7. **Đúng phiên bản?** Java 7+ dùng khai báo trong header; Java 9+ có thể tham chiếu biến `final`/effectively final đã tồn tại; Java 10+ cho phép `var`. Biên dịch theo release dự án thực sự hỗ trợ.
-8. **Đúng tình huống lỗi?** Hãy nhớ initializer thứ hai lỗi vẫn đóng resource đầu; `close()` lỗi có thể truyền ra hoặc được suppressed; không bỏ sót thông tin điều tra.
-9. **Đúng scope?** Biến khai báo trong header chỉ dùng trong phần còn lại của header và thân `try`; `catch`/`finally` không dùng tên biến đó trực tiếp.
-10. **Đúng hành vi của thư viện?** `AutoCloseable` bảo đảm có phương thức `close()`, nhưng việc đóng thực sự giải phóng điều gì, có thể gọi lại hay không, và ngoại lệ nào có thể ném phụ thuộc hợp đồng class cụ thể.
+1. **Right object?** Does the resource actually need closing and implement `AutoCloseable`? A `Path` or `String` does not belong in the header.
+2. **Right lifecycle?** Create as close to the point of use as possible; objects managed by the header will be closed upon exiting the statement. Do not reuse references after closing.
+3. **Right initializer?** Each header declaration must initialize exactly one resource, with its own name and a valid expression. Use `;` as separator, optionally ending with `;`.
+4. **Right exception types?** Check `close()` based on the resource's **static type** along with exceptions from constructors/initializers/body, and catch or declare appropriately.
+5. **Right ownership?** If a wrapper object already manages the underlying object, avoid unnecessary duplicate closing; verify each library's contract.
+6. **Right order?** If resources depend on each other, declare the underlying resource first and dependent resources afterward so they close in reverse order.
+7. **Right version?** Java 7+ uses header declarations; Java 9+ can reference existing `final`/effectively final variables; Java 10+ allows `var`. Compile targeting the release the project actually supports.
+8. **Right failure cases?** Remember a failing second initializer still closes the first resource; `close()` errors can propagate or be suppressed; do not lose diagnostic details.
+9. **Right scope?** Variables declared in the header are only usable in the rest of the header and the `try` body; `catch`/`finally` cannot reference those variable names directly.
+10. **Right library behavior?** `AutoCloseable` guarantees a `close()` method exists, but what closing actually releases, whether it can be called again, and which exceptions can be thrown depend on the concrete class contract.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Có thể viết `try (String name = "a")` nếu chỉ muốn giới hạn phạm vi biến không?  
-**Đáp án:** Không. `String` không implement `AutoCloseable`. Dùng biến trong block thông thường.
+**Question 1.** Can you write `try (String name = "a")` if you only want to limit variable scope?  
+**Answer:** No. `String` does not implement `AutoCloseable`. Use variables inside an ordinary block instead.
 
-**Câu 2.** `try (Reader a = createA(), b = createB())` có hợp lệ vì cả hai cùng kiểu không?  
-**Đáp án:** Không. Mỗi khai báo resource chỉ có **một declarator**. Viết `try (Reader a = createA(); Reader b = createB())`.
+**Question 2.** Is `try (Reader a = createA(), b = createB())` valid since both have the same type?  
+**Answer:** No. Each resource declaration allows only **one declarator**. Write `try (Reader a = createA(); Reader b = createB())`.
 
-**Câu 3.** Resource trong header được khởi tạo và đóng theo thứ tự nào?  
-**Đáp án:** Khởi tạo **trái sang phải**, đóng **phải sang trái**.
+**Question 3.** In what order are resources in the header initialized and closed?  
+**Answer:** Initialized **left to right**, closed **right to left**.
 
-**Câu 4.** Nếu initializer thứ hai ném ngoại lệ, resource thứ nhất có được đóng không?  
-**Đáp án:** Có, nếu resource thứ nhất đã khởi tạo thành công. Thân `try` không chạy.
+**Question 4.** If the second initializer throws an exception, is the first resource closed?  
+**Answer:** Yes, if the first resource initialized successfully. The `try` body does not run.
 
-**Câu 5.** Có được gán lại `reader` trong `try (BufferedReader reader = ...)` không?  
-**Đáp án:** Không. Biến khai báo resource là `final` ngầm.
+**Question 5.** Can you reassign `reader` inside `try (BufferedReader reader = ...)`?  
+**Answer:** No. Resource declaration variables are implicitly `final`.
 
-**Câu 6.** `BufferedReader reader = ...; try (reader)` là cú pháp từ Java 7?  
-**Đáp án:** Không. Đây là dạng tham chiếu biến có sẵn được bổ sung từ **Java 9**; biến phải `final`/effectively final và đã được gán.
+**Question 6.** Was `BufferedReader reader = ...; try (reader)` valid syntax in Java 7?  
+**Answer:** No. Referencing an existing variable was added in **Java 9**; the variable must be `final`/effectively final and already assigned.
 
-**Câu 7.** Sau `try (reader) { ... }`, tên `reader` có thể vẫn trong scope; vậy reader có còn mở không?  
-**Đáp án:** Không. Tên biến còn trong scope không có nghĩa tài nguyên còn mở; `close()` đã được gọi theo ngữ nghĩa `try-with-resources`.
+**Question 7.** After `try (reader) { ... }`, the name `reader` may still be in scope; does that mean the reader is still open?  
+**Answer:** No. The variable name staying in scope does not mean the resource is still open; `close()` has already been called under `try-with-resources` semantics.
 
-**Câu 8.** Vì sao khối `try-with-resources` có thể cần `catch` dù thân `try` không ném checked exception?  
-**Đáp án:** Initializer và `close()` của resource cũng có thể ném checked exception; compiler xét toàn bộ cấu trúc.
+**Question 8.** Why might a `try-with-resources` block require a `catch` even when the `try` body throws no checked exceptions?  
+**Answer:** Resource initializers and `close()` can also throw checked exceptions; the compiler analyzes the entire construct.
 
-**Câu 9.** `try (var reader = ...)` đã có từ Java 7?  
-**Đáp án:** Không. `var` được đưa vào Java 10. Với minimum Java 17+, cú pháp vẫn hợp lệ.
+**Question 9.** Was `try (var reader = ...)` available in Java 7?  
+**Answer:** No. `var` was introduced in Java 10. With a minimum of Java 17+, the syntax is valid.
 
-## Nguồn chính thức
+## Official Sources
 
-- [JLS Java SE 26 — §14.20.3, try-with-resources](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20.3): cú pháp resource specification, khai báo một declarator có initializer, `AutoCloseable`, `final`, biến có sẵn, thứ tự init/close và suppressed exceptions.
-- [JLS Java SE 26 — §6.3, Scope of a Declaration](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-6.html#jls-6.3): phạm vi resource khai báo trong header.
-- [JLS Java SE 7 — §14.20.3](https://docs.oracle.com/javase/specs/jls/se7/html/jls-14.html#jls-14.20.3): bằng chứng lịch sử về dạng khai báo resource có initializer ngay trong header khi Java 7 phát hành.
-- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): hướng dẫn hiện hành về `AutoCloseable` và quản lý ngoại lệ.
-- [Java SE 26 API — AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng method `close()` và các lưu ý khi triển khai resource.
-- [Java SE 26 API — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): các phương thức mở reader, stream; đọc hợp đồng riêng của mỗi API trước khi sử dụng.
-- [JEP 213 — Milling Project Coin](https://openjdk.org/jeps/213): ghi nhận cải tiến dùng biến `final`/effectively final có sẵn trong `try-with-resources` từ Java 9.
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): nguồn về `var` từ Java 10, có thể dùng với khai báo resource hiện đại.
+- [JLS Java SE 26 — §14.20.3, try-with-resources](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20.3): resource specification syntax, single-declarator declaration with initializer, `AutoCloseable`, `final`, existing variables, init/close order, and suppressed exceptions.
+- [JLS Java SE 26 — §6.3, Scope of a Declaration](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-6.html#jls-6.3): scope of resources declared in the header.
+- [JLS Java SE 7 — §14.20.3](https://docs.oracle.com/javase/specs/jls/se7/html/jls-14.html#jls-14.20.3): historical evidence of resource declarations requiring an initializer directly in the header when Java 7 was released.
+- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): current guide on `AutoCloseable` and exception management.
+- [Java SE 26 API — AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): `close()` method contract and notes for resource implementers.
+- [Java SE 26 API — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): methods for opening readers and streams; read each API's specific contract before use.
+- [JEP 213 — Milling Project Coin](https://openjdk.org/jeps/213): documents the enhancement allowing existing `final`/effectively final variables in `try-with-resources` since Java 9.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): source for `var` since Java 10, usable in modern resource declarations.
 
-**Ghi nhớ:** Phần mở đầu `try (...)` mô tả **tài nguyên nào thuộc vòng đời của `try`**. Khai báo mới phải có **kiểu đóng được + tên + initializer**, nhiều resource cách nhau bằng `;` và tự đóng theo thứ tự ngược. Dùng đúng cú pháp cho phiên bản Java mục tiêu giúp code an toàn và dễ kiểm tra, kể cả khi thân `try` lỗi hoặc kết thúc sớm.
+**Remember:** The `try (...)` header describes **which resources belong to the `try`'s lifecycle**. A new declaration must have **a closeable type + name + initializer**, with multiple resources separated by `;` and closed automatically in reverse order. Using the right syntax for your target Java version keeps code safe and easy to verify, even when the `try` body fails or exits early.

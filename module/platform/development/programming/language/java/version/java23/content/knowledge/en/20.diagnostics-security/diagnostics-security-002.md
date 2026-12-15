@@ -1,85 +1,85 @@
-# Theo dõi CPU, cấp phát, GC và các tác vụ chờ
+# Tracking CPU, Allocations, GC, and Queued Tasks
 
-Khi một ứng dụng Java chậm, nguyên nhân có thể nằm ở code đang tiêu thụ CPU, cấp phát object quá nhanh, garbage collector (GC) làm ứng dụng tạm dừng, tranh chấp monitor, I/O chậm hoặc tác vụ bị xếp hàng chờ worker. Các triệu chứng này thường xuất hiện cùng lúc. Ví dụ, allocation rate tăng có thể làm GC hoạt động thường xuyên hơn; một pool bão hòa có thể khiến request chờ dù CPU vẫn thấp; monitor contention có thể làm nhiều thread ở trạng thái chờ trong khi chỉ một thread thực sự chạy.
+When a Java application is slow, the root cause may lie in CPU-consuming code, excessive object allocation rate, garbage collector (GC) pauses, monitor contention, slow I/O, or tasks queued waiting for workers. These symptoms often appear together. For example, a rising allocation rate can trigger more frequent GC; a saturated pool can make requests wait even while CPU remains low; monitor contention can leave many threads waiting while only one thread actually makes progress.
 
-Trong JDK 27, cách điều tra hiệu quả là kết hợp **Java Flight Recorder (JFR)**, **jcmd**, **thread dump**, **Unified GC Logging** và metric của executor. Mỗi công cụ quan sát một phần khác nhau của hệ thống. JFR ghi sự kiện có timestamp và stack trace; GC log cho biết chu kỳ thu gom và safepoint; thread dump cho thấy trạng thái cùng call stack tại một thời điểm; metric của executor cho biết số task đang chạy, số task chờ và thời gian từ lúc submit đến lúc bắt đầu chạy.
+In JDK 27, an effective investigation combines **Java Flight Recorder (JFR)**, **jcmd**, **thread dumps**, **Unified GC Logging**, and executor metrics. Each tool observes a different part of the system. JFR records timestamped events and stack traces; GC logs reveal collection cycles and safepoints; thread dumps show thread states and call stacks at a point in time; executor metrics expose active task counts, queued tasks, and the time from submission to execution start.
 
-## 1. Bắt đầu bằng việc xác định loại thời gian bị mất
+## 1. Start by Identifying the Type of Time Lost
 
-Trước khi thay đổi GC, tăng số thread hoặc tăng kích thước pool, hãy xác định ứng dụng đang mất thời gian ở đâu. Một số mẫu thường gặp:
+Before tuning GC, adding threads, or resizing pools, determine where the application is spending time. Common patterns include:
 
-| Dấu hiệu | Khả năng cần kiểm tra | Nguồn dữ liệu phù hợp |
+| Symptom | Possibilities to Check | Appropriate Data Sources |
 |---|---|---|
-| CPU của JVM cao, nhiều stack sample tập trung ở một số method | Vòng lặp tốn CPU, thuật toán đắt, serialization, regex, xử lý dữ liệu | JFR **jdk.CPULoad**, **jdk.ThreadCPULoad**, **jdk.ExecutionSample** |
-| CPU thấp nhưng response time cao | I/O, monitor, semaphore, future hoặc executor queue đang chờ | JFR **jdk.SocketRead**, **jdk.FileRead**, **jdk.JavaMonitorEnter**, **jdk.ThreadPark**; thread dump |
-| Allocation rate tăng cùng tần suất GC | Tạo nhiều object tạm, boxing, copy collection, chuỗi trung gian | JFR allocation events, **jdk.ThreadAllocationStatistics**, GC log |
-| Tổng thời gian pause tăng hoặc xuất hiện pause dài | GC pause, Full GC, safepoint hoặc heap pressure | JFR **jdk.GCPhasePause**, GC log, **jdk.SafepointBegin** và **jdk.SafepointEnd** |
-| Thread BLOCKED tăng và cùng chờ một monitor | Critical section quá dài hoặc lock dùng chung | JFR **jdk.JavaMonitorEnter**, thread dump với lock information |
-| Worker pool luôn bận, queue tăng và task bắt đầu muộn | Throughput của worker thấp hơn tốc độ submit, pool hoặc downstream đã bão hòa | **ThreadPoolExecutor** metrics, **ForkJoinPool** metrics, queue-wait metric |
-| Nhiều thread WAITING hoặc TIMED_WAITING | Worker đang idle, đợi I/O, đợi Future, semaphore hoặc condition | JFR **jdk.ThreadPark**, **jdk.ThreadSleep**, thread dump và metric ứng dụng |
+| High JVM CPU, many stack samples concentrated in a few methods | CPU-bound loops, expensive algorithms, serialization, regex, data processing | JFR **jdk.CPULoad**, **jdk.ThreadCPULoad**, **jdk.ExecutionSample** |
+| Low CPU but high response time | Waiting on I/O, monitors, semaphores, futures, or executor queues | JFR **jdk.SocketRead**, **jdk.FileRead**, **jdk.JavaMonitorEnter**, **jdk.ThreadPark**; thread dumps |
+| Rising allocation rate alongside higher GC frequency | Temporary object churn, boxing, collection copying, intermediate strings | JFR allocation events, **jdk.ThreadAllocationStatistics**, GC log |
+| Increasing total pause time or long individual pauses | GC pauses, Full GC, safepoints, or heap pressure | JFR **jdk.GCPhasePause**, GC log, **jdk.SafepointBegin** and **jdk.SafepointEnd** |
+| Growing BLOCKED threads waiting on the same monitor | Overly long critical sections or shared locks | JFR **jdk.JavaMonitorEnter**, thread dumps with lock information |
+| Worker pool constantly busy, queue growing, tasks starting late | Worker throughput below submission rate; pool or downstream saturated | **ThreadPoolExecutor** metrics, **ForkJoinPool** metrics, queue-wait metrics |
+| Many WAITING or TIMED_WAITING threads | Idle workers, waiting on I/O, Future, semaphore, or condition | JFR **jdk.ThreadPark**, **jdk.ThreadSleep**, thread dumps, and application metrics |
 
-Không kết luận chỉ từ một snapshot. Một thread có trạng thái RUNNABLE không nhất thiết đang tiêu thụ CPU liên tục; nó cũng có thể đang ở native code hoặc chờ một hoạt động của hệ điều hành. Một thread WAITING trong pool có thể chỉ đang đợi task mới, hoàn toàn bình thường. Hãy đối chiếu dữ liệu theo cùng một khoảng thời gian và so sánh lúc bình thường với lúc có sự cố.
+Do not draw conclusions from a single snapshot. A `RUNNABLE` thread is not necessarily consuming CPU continuously; it might be executing native code or waiting on an OS operation. A `WAITING` thread in a pool might simply be idle waiting for a new task, which is completely normal. Correlate data across the same time window and compare normal operation against the incident period.
 
-## 2. JFR: ghi lại hoạt động của JVM và ứng dụng
+## 2. JFR: Recording JVM and Application Activity
 
-JFR là hệ thống ghi sự kiện tích hợp trong HotSpot JVM. Mỗi event có thể chứa timestamp, duration, thread, stack trace và các trường dữ liệu như loại object, kích thước cấp phát hoặc monitor đang tranh chấp. JFR phù hợp với điều tra hiệu năng vì có thể thu thập dữ liệu trong production với overhead thấp.
+JFR is the event recording system built into the HotSpot JVM. Each event can include a timestamp, duration, thread, stack trace, and payload fields such as object type, allocation size, or contended monitor. JFR fits performance investigations because it collects production data with low overhead.
 
-JDK 27 cung cấp hai cấu hình có sẵn trong thư mục **JAVA_HOME/lib/jfr**:
+JDK 27 ships two built-in configurations in **JAVA_HOME/lib/jfr**:
 
-| Cấu hình | Mục đích | Cách dùng |
+| Configuration | Purpose | Usage |
 |---|---|---|
-| **default.jfc** | Recording liên tục trong thời gian dài, cân bằng giữa dữ liệu và overhead | Mặc định được dùng khi bắt đầu recording nếu không chỉ định settings; overhead thường dưới 1% |
-| **profile.jfc** | Thu thập nhiều event hơn để profiling trong một khoảng thời gian giới hạn | Dùng khi cần xem CPU stack, allocation và các event chi tiết; overhead thường dưới 2% với cấu hình profiling chuẩn |
+| **default.jfc** | Long-running continuous recording balancing detail and overhead | Used by default when starting a recording without specifying settings; overhead is typically under 1% |
+| **profile.jfc** | Collects more events for profiling over a bounded window | Used when CPU stacks, allocations, and detailed events are needed; overhead is typically under 2% with standard profiling settings |
 
-Các con số overhead là mức thường gặp, không phải cam kết cho mọi ứng dụng. Event có stack trace, ngưỡng duration thấp hoặc tần suất cao có thể làm tăng chi phí ghi. Khi đo latency nhạy cảm, hãy thử trên workload tương đương và theo dõi overhead của chính recording.
+These overhead figures are typical, not guaranteed for every application. Events with stack traces, low duration thresholds, or high frequency can increase recording cost. When measuring latency-sensitive workloads, test on a comparable workload and monitor the overhead of the recording itself.
 
-### Bắt đầu recording khi ứng dụng đang chạy
+### Starting a Recording on a Running Application
 
-Trước tiên, tìm PID của JVM:
+First, find the JVM PID:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Sau đó tạo recording profiling trong 5 phút:
+Then start a 5-minute profiling recording:
 
 ~~~bash
 jcmd 12345 JFR.start name=IncidentProfile settings=profile duration=5m filename=incident-profile.jfr
 ~~~
 
-Thay 12345 bằng PID thực tế. Có thể kiểm tra recording:
+Replace `12345` with the actual PID. You can check active recordings:
 
 ~~~bash
 jcmd 12345 JFR.check
 ~~~
 
-Nếu cần lưu dữ liệu hiện có trước khi recording kết thúc:
+To save buffered data before the recording ends:
 
 ~~~bash
 jcmd 12345 JFR.dump name=IncidentProfile filename=incident-partial.jfr
 ~~~
 
-Khi không cần recording nữa:
+When the recording is no longer needed:
 
 ~~~bash
 jcmd 12345 JFR.stop name=IncidentProfile
 ~~~
 
-**jcmd** phải chạy trên cùng máy với JVM đích và dưới cùng effective user/group đã khởi chạy JVM. Các diagnostic command và option có thể khác nhau giữa các VM; dùng **jcmd <pid> help** hoặc **jcmd <pid> help JFR.start** để kiểm tra cú pháp mà tiến trình đó hỗ trợ.
+**jcmd** must run on the same machine as the target JVM and under the same effective user/group that launched the JVM. Diagnostic commands and options can differ across VMs; run **jcmd <pid> help** or **jcmd <pid> help JFR.start** to check the syntax supported by that process.
 
-Có thể bật recording từ lúc khởi chạy ứng dụng:
+You can also start a recording at application launch:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=application.jfr,settings=default,dumponexit=true -jar application.jar
 ~~~
 
-**default** phù hợp cho recording liên tục; dùng **profile** cho một phiên profiling có thời hạn. Không cần bật **-XX:+FlightRecorder** trên JDK hiện đại. Tùy chọn này đã lỗi thời vì JFR được tích hợp sẵn.
+**default** suits continuous recording; use **profile** for a time-bounded profiling session. There is no need to pass **-XX:+FlightRecorder** on modern JDKs. That flag is obsolete because JFR is built in.
 
-### Đọc recording bằng JMC và jfr
+### Reading Recordings with JMC and jfr
 
-JDK Mission Control (JMC) hiển thị recording theo các nhóm Code, Memory, Garbage Collections, Threads, Locks và I/O. Trang Automated Analysis Results có các rule giúp phát hiện dấu hiệu phổ biến. JMC là công cụ phân tích riêng, không phải một phần bắt buộc trong JDK.
+JDK Mission Control (JMC) organizes recordings into Code, Memory, Garbage Collections, Threads, Locks, and I/O views. The Automated Analysis Results page runs rules to highlight common symptoms. JMC is a separate analysis tool, not a mandatory part of the JDK.
 
-Các lệnh CLI hữu ích:
+Useful CLI commands:
 
 ~~~bash
 jfr summary incident-profile.jfr
@@ -89,126 +89,126 @@ jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark incident-profile.jfr
 jfr print --events jdk.GCPhasePause,jdk.GCHeapSummary incident-profile.jfr
 ~~~
 
-**jfr summary** cho biết số lượng event và dung lượng recording. **jfr view** tổng hợp event thành bảng; dùng **jfr view types** để xem loại view có sẵn trong recording và **jfr view all-events** để liệt kê event. **jfr print** cho phép lọc event cụ thể và tăng độ sâu stack bằng **--stack-depth**.
+**jfr summary** shows event counts and recording size. **jfr view** aggregates events into tables; use **jfr view types** to list available views in the recording and **jfr view all-events** to list all events. **jfr print** filters specific events and can increase stack depth via **--stack-depth**.
 
-Một số Java Application events mặc định chỉ ghi khi duration vượt ngưỡng, thường là 20 ms. Vì vậy, không thấy **JavaMonitorEnter**, **ThreadPark** hoặc I/O event không có nghĩa ứng dụng không có thời gian chờ; các lần chờ ngắn hơn ngưỡng có thể không được ghi. Có thể tạo cấu hình JFR riêng với threshold thấp hơn, nhưng nên bắt đầu bằng recording ngắn và theo dõi overhead.
+Several Java Application events default to recording only when duration exceeds a threshold, typically 20 ms. Consequently, the absence of **JavaMonitorEnter**, **ThreadPark**, or I/O events does not mean there is no waiting; waits shorter than the threshold may simply not be recorded. You can create a custom JFR configuration with lower thresholds, but start with a short recording and watch overhead.
 
-Lưu ý khi phân tích memory: tính năng Heap Statistics bị tắt mặc định vì có thể gây một old GC ở đầu và cuối phiên ghi. Điều đó làm thay đổi pause và latency mà bạn đang muốn đo. Chỉ bật Heap Statistics khi điều tra live set hoặc memory leak và chấp nhận tác động của hai lần GC bổ sung.
+Note on memory analysis: Heap Statistics are disabled by default because they can trigger an old GC at the start and end of a recording. That alters the pauses and latency you are trying to measure. Enable Heap Statistics only when investigating live set or memory leaks and when two extra GCs are acceptable.
 
-## 3. Theo dõi CPU và tìm method tiêu thụ thời gian
+## 3. Tracking CPU and Finding Time-Consuming Methods
 
-Các event quan trọng:
+Key events:
 
-| Event | Thông tin | Cách diễn giải |
+| Event | Information | Interpretation |
 |---|---|---|
-| **jdk.CPULoad** | CPU load của JVM và toàn bộ máy theo thời gian | JVM thấp nhưng máy cao có thể là tiến trình khác đang tranh CPU |
-| **jdk.ThreadCPULoad** | CPU load theo thread | Xác định thread tiêu thụ CPU nhiều |
-| **jdk.ExecutionSample** | Stack sample của thread đang thực thi Java code | Tìm method và call path xuất hiện nhiều trong mẫu |
+| **jdk.CPULoad** | JVM and machine-wide CPU load over time | Low JVM load with high machine load suggests other processes are contending for CPU |
+| **jdk.ThreadCPULoad** | Per-thread CPU load | Identifies threads consuming significant CPU |
+| **jdk.ExecutionSample** | Stack samples of threads executing Java code | Finds methods and call paths appearing frequently in samples |
 
-**ThreadCPULoad** và execution sampling là dữ liệu lấy mẫu, không phải phép đo chính xác từng nanosecond của mỗi method. Mẫu càng ít thì sai số càng lớn. Các thread đang chờ I/O, sleep hoặc lock không được lấy mẫu như thread đang chạy code; vì thế, một thread có nhiều execution sample thường là thread đang tiêu thụ CPU.
+**ThreadCPULoad** and execution sampling are sampled data, not exact nanosecond timings of every method. Fewer samples mean higher variance. Threads waiting on I/O, sleeping, or blocked on locks are not sampled as running code; therefore, a thread with many execution samples is typically actively consuming CPU.
 
-Quy trình:
+Workflow:
 
-1. Mở JFR recording và xem CPU load theo thời gian.
-2. Nếu CPU JVM cao, chuyển sang **ThreadCPULoad** để xác định thread.
-3. Xem Hot Methods và Call Tree trong JMC để tìm method có nhiều sample.
-4. Đi từ method nóng đến caller để xác định đoạn code tạo tải.
-5. So sánh stack sample với allocation và lock events để tránh tối ưu nhầm method chỉ là nơi chờ hoặc nơi gọi một dependency chậm.
+1. Open the JFR recording and examine CPU load over time.
+2. If JVM CPU is high, inspect **ThreadCPULoad** to pinpoint the threads.
+3. Review Hot Methods and Call Tree in JMC to locate methods with many samples.
+4. Walk up from hot methods to callers to identify the code generating load.
+5. Cross-check stack samples with allocation and lock events to avoid optimizing a method that is merely waiting or calling a slow dependency.
 
-Ví dụ: CPU tổng thể của máy gần 100%, nhưng CPU JVM chỉ 25%. Khi đó, tăng số worker Java có thể làm tình hình tệ hơn. Hãy kiểm tra process khác, container CPU throttling hoặc giới hạn CPU của máy. Nếu CPU JVM cao và **ThreadCPULoad** cho thấy vài worker gần như luôn bận, xem call tree của những worker đó để tìm vòng lặp hoặc phép tính đắt.
+Example: overall machine CPU is near 100%, yet JVM CPU is only 25%. Adding Java workers in that situation can make things worse. Check other processes, container CPU throttling, or host CPU limits. If JVM CPU is high and **ThreadCPULoad** shows a few workers nearly saturated, inspect those workers' call trees for loops or costly computations.
 
-Không dùng số lượng thread RUNNABLE thay cho CPU metric. Thread dump chỉ là snapshot; JFR CPU sampling giúp biết thread nào thực sự chạy nhiều trong cả khoảng quan sát.
+Do not substitute `RUNNABLE` thread counts for CPU metrics. A thread dump is only a snapshot; JFR CPU sampling reveals which threads actually ran heavily throughout the observation window.
 
-## 4. Theo dõi allocation rate và áp lực bộ nhớ
+## 4. Tracking Allocation Rate and Memory Pressure
 
-Một ứng dụng có heap còn trống vẫn có thể gặp GC thường xuyên nếu tạo object với tốc độ cao. Điều cần phân biệt là:
+An application with plenty of free heap can still experience frequent GC if it allocates objects at a high rate. Distinguish carefully between:
 
-- **Allocation rate:** số byte object được tạo trong một đơn vị thời gian.
-- **Live set:** lượng object còn sống sau khi GC hoàn tất.
-- **Retained heap:** lượng bộ nhớ sẽ được giải phóng nếu một object hoặc nhóm object không còn reachable.
+- **Allocation rate:** bytes of objects allocated per unit of time.
+- **Live set:** volume of objects remaining alive after GC completes.
+- **Retained heap:** memory that would be freed if an object or group of objects became unreachable.
 
-Allocation rate cao không tự động có nghĩa memory leak. Nếu object chỉ sống ngắn và được thu hồi nhanh, live set có thể ổn định dù allocation rất lớn. Memory leak thường biểu hiện ở live set hoặc retained heap tăng dần qua nhiều chu kỳ GC.
+A high allocation rate does not automatically indicate a memory leak. If objects are short-lived and reclaimed quickly, the live set may remain flat despite massive allocation. Memory leaks typically manifest as a growing live set or retained heap across multiple GC cycles.
 
-Các event cần quan sát:
+Events to watch:
 
-| Event | Mục đích |
+| Event | Purpose |
 |---|---|
-| **jdk.ObjectAllocationSample** | Lấy mẫu allocation để tìm class, thread và stack trace tạo áp lực cấp phát |
-| **jdk.ObjectAllocationInNewTLAB** | Ghi allocation liên quan đến việc cấp TLAB mới |
-| **jdk.ObjectAllocationOutsideTLAB** | Ghi allocation ngoài TLAB |
-| **jdk.ThreadAllocationStatistics** | Thống kê lượng byte được cấp phát theo thread |
-| **jdk.OldObjectSample** | Hỗ trợ truy tìm object cũ có khả năng liên quan đến memory leak khi event được bật và cấu hình phù hợp |
+| **jdk.ObjectAllocationSample** | Samples allocations to identify classes, threads, and stack traces driving allocation pressure |
+| **jdk.ObjectAllocationInNewTLAB** | Records allocations associated with allocating a new TLAB |
+| **jdk.ObjectAllocationOutsideTLAB** | Records allocations made outside a TLAB |
+| **jdk.ThreadAllocationStatistics** | Statistics on bytes allocated per thread |
+| **jdk.OldObjectSample** | Aids tracing old objects potentially involved in memory leaks when enabled and configured appropriately |
 
-**ObjectAllocationSample** là event lấy mẫu. Trọng số mẫu giúp ước lượng áp lực allocation theo class hoặc stack trace; không coi mỗi sample là một object duy nhất hoặc tổng số byte chính xác. Các event allocation chi tiết hơn có thể tạo nhiều dữ liệu và overhead cao hơn, nên chỉ bật khi cần phân tích sâu.
+**ObjectAllocationSample** is a sampled event. Sample weights estimate allocation pressure by class or stack trace; do not treat each sample as a single unique object or an exact byte total. More detailed allocation events can produce large data volumes and higher overhead, so enable them only when deep analysis is required.
 
-Trong JMC, mở Memory hoặc TLAB Allocations để xem class, thread và allocation site chiếm phần lớn dung lượng. Hãy tìm stack trace tạo object lặp đi lặp lại, chẳng hạn:
+In JMC, open Memory or TLAB Allocations to see which classes, threads, and allocation sites account for most bytes. Look for stack traces allocating repeatedly, such as:
 
-- Tạo collection hoặc buffer mới trong từng vòng lặp.
-- Chuyển đổi qua lại giữa String, byte array và JSON object.
-- Boxing primitive hoặc tạo wrapper trong hot path.
-- Copy list/map thay vì tái sử dụng hoặc duyệt view.
-- Tạo object tạm trong logging hoặc format chuỗi.
+- Creating new collections or buffers inside every loop iteration.
+- Repeatedly converting between Strings, byte arrays, and JSON objects.
+- Boxing primitives or creating wrappers on hot paths.
+- Copying lists/maps instead of reusing them or iterating over views.
+- Creating temporary objects during logging or string formatting.
 
-Đo allocation theo từng thread giúp phát hiện worker hoặc request handler tạo nhiều object hơn phần còn lại. Sau khi thay đổi code, ghi lại JFR trong cùng workload và so sánh byte/giây, số GC, tổng pause và response time. Chỉ giảm số object chưa chắc cải thiện hiệu năng nếu code mới tiêu tốn nhiều CPU hơn hoặc giữ object sống lâu hơn.
+Measuring allocations per thread helps spot workers or request handlers allocating far more than peers. After code changes, record JFR again under the same workload and compare bytes/second, GC counts, total pause time, and response time. Reducing object count alone may not improve performance if the new code burns more CPU or keeps objects alive longer.
 
-## 5. Đọc GC event và đo thời gian ứng dụng thực sự bị dừng
+## 5. Reading GC Events and Measuring Actual Application Pause Time
 
-JFR có các event thường dùng:
+Common JFR GC events:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| **jdk.GarbageCollection** | Một chu kỳ GC và loại collector/cause |
-| **jdk.GCPhasePause** | Một pha GC tạm dừng ứng dụng |
-| **jdk.GCHeapSummary** | Tóm tắt heap tại các mốc GC |
-| **jdk.SafepointBegin**, **jdk.SafepointEnd** | Khoảng thời gian JVM đưa thread đến safepoint và kết thúc thao tác |
-| **jdk.SystemGC** | Lời gọi System.gc hoặc yêu cầu GC tường minh liên quan |
+| **jdk.GarbageCollection** | A GC cycle along with collector type and cause |
+| **jdk.GCPhasePause** | A GC phase that pauses the application |
+| **jdk.GCHeapSummary** | Heap summary at GC boundaries |
+| **jdk.SafepointBegin**, **jdk.SafepointEnd** | Intervals where the JVM brings threads to a safepoint and completes the operation |
+| **jdk.SystemGC** | Calls to `System.gc()` or related explicit GC requests |
 
-Không đồng nhất thời lượng của một chu kỳ GC với thời gian ứng dụng bị dừng. Nhiều collector thực hiện phần lớn công việc đồng thời với ứng dụng. Để đánh giá tác động latency, hãy xem **tổng thời gian pause** (sum of pauses) trong khoảng đo, pause lớn nhất và phân bố pause. Một chu kỳ GC kéo dài nhiều giây nhưng chỉ có các pause ngắn có thể ảnh hưởng ít hơn một chu kỳ có pause dài.
+Do not equate the duration of a GC cycle with the time the application is paused. Many collectors perform most of their work concurrently with the application. To assess latency impact, inspect the **sum of pauses** within the measurement window, maximum pause, and pause distribution. A multi-second GC cycle composed of short pauses may impact latency less than a cycle with a long pause.
 
-Các dấu hiệu cần chú ý:
+Warning signs to watch for:
 
-- Full GC xuất hiện trong lúc tải bình thường.
-- Pause lớn trùng với request latency spike.
-- Tổng pause tăng theo thời gian hoặc vượt ngân sách latency.
-- Allocation rate tăng trước khi GC chạy dày hơn.
-- Heap sau GC tăng dần qua các chu kỳ, có thể do live set tăng.
-- Safepoint duration tăng dù GC pause không tăng tương ứng; khi đó cần kiểm tra safepoint operation hoặc thời gian đưa thread vào safepoint.
+- Full GCs occurring under normal traffic.
+- Large pauses coinciding with request latency spikes.
+- Total pause time climbing over time or exceeding the latency budget.
+- Allocation rate climbing just before GC runs more frequently.
+- Post-GC heap rising across cycles, possibly indicating a growing live set.
+- Safepoint duration increasing without a matching rise in GC pauses; check safepoint operations or time-to-safepoint.
 
-### GC logging bằng Unified Logging
+### GC Logging via Unified Logging
 
-Trong JDK 27, dùng Unified Logging với **-Xlog**, ví dụ:
+In JDK 27, use Unified Logging with **-Xlog**, for example:
 
 ~~~bash
 java -Xlog:gc*,safepoint=info:file=gc-%p.log:time,uptimemillis,level,tags:filecount=5,filesize=20M -jar application.jar
 ~~~
 
-Lệnh này ghi các log có tag GC và safepoint, kèm thời gian thực, uptime, level và tag; file log được xoay vòng theo kích thước và số file cấu hình. Có thể dùng **-Xlog:gc** để bắt đầu với mức thông tin cơ bản, rồi tăng chi tiết khi cần.
+This logs messages tagged with `gc` and `safepoint`, along with wall-clock time, uptime, level, and tags; log files rotate according to the configured size and file count. You can start with **-Xlog:gc** for basic information and increase detail as needed.
 
-Nếu ứng dụng đã chạy và cần thay đổi logging, dùng **jcmd <pid> VM.log** để kiểm tra cú pháp và cấu hình Unified Logging tại runtime. Không cần khởi động lại chỉ để xem log nếu JVM và cấu hình cho phép bật tag tương ứng.
+If an application is already running and logging needs adjustment, use **jcmd <pid> VM.log** to check syntax and configure Unified Logging at runtime. You do not need to restart solely to inspect logs if the JVM and configuration allow enabling the tags dynamically.
 
-Các tùy chọn cũ như **-Xloggc**, **-verbose:gc**, **PrintGCDetails**, **PrintGCDateStamps** thuộc cách cấu hình cũ hoặc đã deprecated/obsolete tùy tùy chọn. Dùng **-Xlog** và kiểm tra **java -Xlog:help** để biết tag và level của chính JDK đang chạy.
+Legacy flags such as **-Xloggc**, **-verbose:gc**, **PrintGCDetails**, and **PrintGCDateStamps** belong to the old logging system or are deprecated/obsolete depending on the flag. Use **-Xlog** and check **java -Xlog:help** for tags and levels supported by your running JDK.
 
-Không bật **System.gc()** để “kiểm tra GC” trong lúc đo hiệu năng. Một full collection bị ép có thể tạo pause nhân tạo và làm sai kết quả. Cũng không suy luận cần tăng heap chỉ từ số lần GC; hãy xem live set, allocation rate, heap occupancy sau GC và giới hạn bộ nhớ của process/container.
+Do not trigger **System.gc()** to "test GC" during performance measurements. A forced full collection introduces artificial pauses and skews results. Likewise, do not conclude you need a larger heap solely from GC count; inspect live set, allocation rate, post-GC heap occupancy, and process/container memory limits.
 
-## 6. Theo dõi monitor contention, sleep và park
+## 6. Tracking Monitor Contention, Sleep, and Park
 
-Ba event dễ bị nhầm:
+Three events that are easily confused:
 
-| Event | Điều xảy ra | Câu hỏi cần trả lời |
+| Event | What Happens | Questions to Answer |
 |---|---|---|
-| **jdk.JavaMonitorEnter** | Thread phải chờ để vào một monitor đang được thread khác giữ | Thread nào đang giữ lock? Critical section kéo dài ở đâu? |
-| **jdk.JavaMonitorWait** | Thread gọi **Object.wait()** và chờ được notify/notifyAll hoặc timeout | Điều kiện nào cần được báo hiệu? Có thread nào quên notify? |
-| **jdk.ThreadPark** | Thread bị park qua **LockSupport.park()** hoặc cơ chế dựa trên nó | Thread đang chờ Future, semaphore, queue, synchronizer hay executor? |
+| **jdk.JavaMonitorEnter** | Thread waits to enter a monitor currently held by another thread | Which thread holds the lock? Where is the long critical section? |
+| **jdk.JavaMonitorWait** | Thread calls **Object.wait()** and waits for notify/notifyAll or timeout | Which condition needs signaling? Did a thread miss a notify? |
+| **jdk.ThreadPark** | Thread parks via **LockSupport.park()** or a mechanism built on it | Is the thread waiting on a Future, semaphore, queue, synchronizer, or executor? |
 
-**JavaMonitorEnter** là tín hiệu chính cho contention khi vào synchronized block/method. **JavaMonitorWait** thể hiện thao tác chờ trên monitor qua **Object.wait**; nó khác với việc bị chặn khi cố vào monitor. **ThreadPark** thường xuất hiện trong các thành phần java.util.concurrent, ví dụ worker đợi task, thread đợi Future hoặc semaphore.
+**JavaMonitorEnter** is the primary signal for contention when entering a `synchronized` block or method. **JavaMonitorWait** represents waiting on a monitor via **Object.wait**; it differs from being blocked trying to acquire the monitor. **ThreadPark** commonly appears in `java.util.concurrent` components, such as workers waiting for tasks or threads waiting on a Future or semaphore.
 
-Trong JFR, xem duration, event thread, monitor class, previous owner và stack trace. Nếu cùng một monitor xuất hiện nhiều lần với thời gian chờ lớn, xác định code giữ monitor và giảm công việc trong critical section. Không gọi network, database, file I/O hoặc xử lý nặng trong khi đang giữ lock nếu có thể tránh.
+In JFR, examine duration, event thread, monitor class, previous owner, and stack trace. If the same monitor recurs with long wait durations, locate the code holding the monitor and shrink the work inside the critical section. Avoid network, database, file I/O, or heavy computation while holding a lock whenever possible.
 
-Một số event Java Application mặc định chỉ ghi khi duration lớn hơn khoảng 20 ms. Nếu nghi contention ngắn nhưng lặp lại rất thường xuyên, hãy dùng recording ngắn với threshold thấp hơn và so sánh overhead. Một lượng lớn lần chờ 1–2 ms có thể cộng thành latency đáng kể dù không xuất hiện trong recording mặc định.
+Several Java Application events default to recording only when duration exceeds roughly 20 ms. If you suspect short but highly frequent contention, run a short recording with a lower threshold and compare overhead. A high volume of 1–2 ms waits can add up to substantial latency while remaining invisible under default thresholds.
 
-## 7. Dùng thread dump để xem trạng thái worker
+## 7. Using Thread Dumps to Inspect Worker State
 
-Thread dump cho biết trạng thái và stack trace tại thời điểm chụp. Với JDK 27, ưu tiên **jcmd**:
+Thread dumps reveal thread states and stack traces at capture time. On JDK 27, prefer **jcmd**:
 
 ~~~bash
 jcmd -l
@@ -216,61 +216,61 @@ jcmd 12345 Thread.print
 jcmd 12345 Thread.print -l -e
 ~~~
 
-**-l** yêu cầu in thêm thông tin về các lock của java.util.concurrent; **-e** yêu cầu extended thread information. Mức tác động của **Thread.print** phụ thuộc số lượng thread. Chụp nhiều dump cách nhau vài giây giúp phân biệt thread đang chạy liên tục với thread chỉ tạm thời bận.
+**-l** prints additional information about `java.util.concurrent` locks; **-e** prints extended thread information. The impact of **Thread.print** depends on thread count. Capturing several dumps spaced a few seconds apart helps distinguish threads running continuously from those only briefly busy.
 
-Các trạng thái thường gặp:
+Common thread states:
 
-| Trạng thái | Ý nghĩa | Cách đọc trong thực tế |
+| State | Meaning | Practical Reading |
 |---|---|---|
-| **RUNNABLE** | Thread có thể đang thực thi trong JVM hoặc native code | So sánh nhiều dump và JFR CPU sample để xác định thread có thực sự tiêu thụ CPU |
-| **BLOCKED** | Đang chờ monitor lock | Tìm monitor đang chờ và thread giữ lock |
-| **WAITING** | Chờ một hành động khác mà không có timeout | Kiểm tra Object.wait, Future.get, LockSupport.park, queue hoặc condition |
-| **TIMED_WAITING** | Chờ có timeout | Kiểm tra sleep, timed wait, poll hoặc timeout của synchronizer |
-| **NEW / TERMINATED** | Chưa chạy / đã kết thúc | Thường không phải worker đang xử lý request |
+| **RUNNABLE** | Thread may be executing in the JVM or native code | Compare multiple dumps and JFR CPU samples to verify if the thread is actually burning CPU |
+| **BLOCKED** | Waiting for a monitor lock | Identify the contended monitor and the lock holder thread |
+| **WAITING** | Waiting for another action without a timeout | Check `Object.wait`, `Future.get`, `LockSupport.park`, queues, or conditions |
+| **TIMED_WAITING** | Waiting with a timeout | Check sleep, timed wait, poll, or synchronizer timeouts |
+| **NEW / TERMINATED** | Not yet started / already finished | Typically not active request-processing workers |
 
-Đừng coi tất cả WAITING là lỗi. Worker pool thường có nhiều thread chờ queue khi không có việc. Cần xem stack trace và metric queue cùng thời điểm.
+Do not assume every `WAITING` thread is a bug. Worker pools routinely keep idle threads waiting on a queue when there is no work. Examine stack traces and queue metrics at the same time.
 
-### Virtual threads
+### Virtual Threads
 
-Thread dump HotSpot từ **Thread.print** chứa platform threads và các virtual thread đang mounted. Để xem tất cả platform và virtual threads, dùng:
+HotSpot thread dumps from **Thread.print** include platform threads and mounted virtual threads. To view all platform and virtual threads, use:
 
 ~~~bash
 jcmd 12345 Thread.dump_to_file -format=text threads.txt
 jcmd 12345 Thread.dump_to_file -format=json threads.json
 ~~~
 
-JSON phù hợp cho công cụ tự động phân tích. Thread dump dạng file có timestamp và lock information nhưng không phải snapshot nhất quán kiểu stop-the-world và không tự chạy deadlock detection. Vì vậy, dùng nó để xem tập virtual thread lớn, còn dùng **Thread.print** khi cần HotSpot thread dump cùng stack trace của các thread đang mounted.
+JSON suits automated analysis tools. File-based thread dumps include timestamps and lock information, though they are not stop-the-world consistent snapshots and do not run automatic deadlock detection. Use them to inspect large numbers of virtual threads, while using **Thread.print** when you need a HotSpot thread dump with mounted thread stack traces.
 
-JDK 27 có các lệnh chẩn đoán virtual thread:
+JDK 27 includes virtual-thread diagnostic commands:
 
 ~~~bash
 jcmd 12345 Thread.vthread_pollers
 jcmd 12345 Thread.vthread_scheduler
 ~~~
 
-**Thread.vthread_pollers** cung cấp thông tin về virtual thread đang bị chặn trong socket/network I/O. **Thread.vthread_scheduler** cung cấp thông tin về scheduler và tình trạng hoạt động/queue của virtual thread.
+**Thread.vthread_pollers** provides details on virtual threads blocked in socket/network I/O. **Thread.vthread_scheduler** reports scheduler details and virtual thread activity/queue status.
 
-JFR event **jdk.VirtualThreadPinned** báo virtual thread bị pin vào carrier lâu hơn threshold. JDK 27 bật event này mặc định với threshold 20 ms. Pinning có thể làm giảm khả năng mở rộng khi virtual thread thực hiện native/foreign call hoặc gặp một số tình huống monitor. Các event **jdk.VirtualThreadStart** và **jdk.VirtualThreadEnd** có thể cần bật riêng trong recording. Virtual threads thích hợp cho nhiều tác vụ I/O có blocking; chúng không làm code CPU-intensive chạy nhanh hơn.
+The JFR event **jdk.VirtualThreadPinned** reports when a virtual thread is pinned to its carrier longer than the threshold. JDK 27 enables this event by default with a 20 ms threshold. Pinning can limit scalability when virtual threads execute native/foreign calls or hit certain monitor scenarios. Events **jdk.VirtualThreadStart** and **jdk.VirtualThreadEnd** may need to be enabled explicitly in a recording. Virtual threads suit large volumes of blocking I/O tasks; they do not make CPU-intensive code execute faster.
 
-## 8. Theo dõi executor queue và thời gian chờ trước khi chạy
+## 8. Tracking Executor Queues and Pre-Execution Wait Times
 
-JFR ghi được CPU, lock, park và I/O events, nhưng không có một event chuẩn chung cho độ sâu queue của mọi executor. Queue depth, active worker và số task đã hoàn thành cần được lấy từ executor hoặc metric của ứng dụng. Đây là phần bắt buộc nếu muốn phân biệt worker đang bận với task đang chờ được nhận.
+JFR captures CPU, lock, park, and I/O events, yet there is no single generic event for queue depth across all executors. Queue depth, active workers, and completed task counts must come from the executor or application metrics. This is essential if you want to distinguish busy workers from tasks waiting to be picked up.
 
 ### ThreadPoolExecutor
 
-Với **ThreadPoolExecutor**, có thể quan sát:
+For **ThreadPoolExecutor**, you can observe:
 
-| Metric | API | Ý nghĩa |
+| Metric | API | Meaning |
 |---|---|---|
-| Số worker hiện tại | **getPoolSize()** | Số thread đang tồn tại trong pool |
-| Worker đang thực thi | **getActiveCount()** | Số worker ước lượng đang chạy task |
-| Task đang chờ | **getQueue().size()** | Số task hiện có trong work queue |
-| Dung lượng queue còn lại | **getQueue().remainingCapacity()** | Mức headroom trước khi queue đầy với queue có giới hạn |
-| Task đã submit | **getTaskCount()** | Tổng số task ước lượng đã được lên lịch |
-| Task hoàn tất | **getCompletedTaskCount()** | Tổng số task ước lượng đã hoàn tất |
-| Pool lớn nhất từng đạt | **getLargestPoolSize()** | Mức worker cao nhất đã đạt |
+| Current workers | **getPoolSize()** | Number of threads currently in the pool |
+| Active workers | **getActiveCount()** | Approximate number of threads actively executing tasks |
+| Queued tasks | **getQueue().size()** | Current number of tasks in the work queue |
+| Remaining queue capacity | **getQueue().remainingCapacity()** | Headroom before a bounded queue fills |
+| Submitted tasks | **getTaskCount()** | Approximate total number of tasks scheduled |
+| Completed tasks | **getCompletedTaskCount()** | Approximate total number of tasks completed |
+| Peak pool size | **getLargestPoolSize()** | Highest number of concurrent workers reached |
 
-Ví dụ ghi snapshot metric:
+Example logging a metric snapshot:
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -288,32 +288,32 @@ static void logPool(ThreadPoolExecutor pool) {
 }
 ~~~
 
-Các giá trị trên là số liệu ước lượng trong lúc pool thay đổi liên tục. Hãy lấy theo chu kỳ và xem xu hướng thay vì xem một giá trị đơn lẻ. Queue tăng liên tục trong khi active count chạm giới hạn thường cho thấy tốc độ submit vượt tốc độ xử lý.
+These values are approximations taken while the pool changes concurrently. Sample them periodically and watch trends rather than relying on a single reading. A continuously growing queue while active count hits its cap usually indicates submission rate exceeds processing rate.
 
-Lưu ý về queue policy:
+Queue policy notes:
 
-- Với corePoolSize chưa đạt, **ThreadPoolExecutor** ưu tiên tạo worker thay vì queue task.
-- Khi số worker đạt corePoolSize, executor ưu tiên queue task.
-- Nếu queue không nhận thêm task, executor có thể tạo worker đến maximumPoolSize; nếu vẫn không thể nhận, task bị từ chối qua RejectedExecutionHandler.
-- Queue không giới hạn có thể tăng vô hạn khi tốc độ submit luôn lớn hơn tốc độ xử lý; trong cấu hình đó, maximumPoolSize thường không có tác dụng mở rộng sau core pool.
-- Queue có giới hạn giúp kiểm soát bộ nhớ và tạo backpressure, nhưng cần chọn capacity và rejection policy phù hợp.
+- Below `corePoolSize`, **ThreadPoolExecutor** prefers creating a worker over queueing a task.
+- Once workers reach `corePoolSize`, the executor prefers queueing tasks.
+- If the queue cannot accept more tasks, the executor can grow workers up to `maximumPoolSize`; if still unable to accept, the task is rejected via `RejectedExecutionHandler`.
+- Unbounded queues can grow indefinitely whenever submission rate persistently outpaces completion; under that setup, `maximumPoolSize` typically never scales beyond core pool size.
+- Bounded queues bound memory usage and provide backpressure, provided capacity and rejection policy are chosen appropriately.
 
-Theo dõi cả số lần **RejectedExecutionException**, task bị loại bỏ và task chạy trong submitter thread nếu dùng **CallerRunsPolicy**. Nếu queue đầy nhưng không ghi nhận rejection, có thể chính sách đang chạy task trên caller và đẩy latency sang request thread.
+Also track counts of **RejectedExecutionException**, discarded tasks, and tasks executed on the submitter thread when using **CallerRunsPolicy**. If a queue fills without recorded rejections, the policy may be running tasks on callers and shifting latency onto request threads.
 
 ### ForkJoinPool
 
-Với **ForkJoinPool**, các metric hữu ích gồm:
+For **ForkJoinPool**, useful metrics include:
 
-- **getPoolSize()** và **getRunningThreadCount()**.
-- **getQueuedSubmissionCount()** — số task submit vào pool nhưng chưa bắt đầu chạy.
-- **getQueuedTaskCount()** — số task ước lượng nằm trong queue của worker.
-- **getStealCount()** — số task worker đã lấy từ queue của worker khác.
+- **getPoolSize()** and **getRunningThreadCount()**.
+- **getQueuedSubmissionCount()** — tasks submitted to the pool that have not yet begun execution.
+- **getQueuedTaskCount()** — approximate tasks held in worker queues.
+- **getStealCount()** — tasks stolen by workers from other workers' queues.
 
-Hai loại queue count có ý nghĩa khác nhau. Không cộng chúng một cách máy móc thành một con số queue chung nếu không hiểu mô hình work-stealing của pool.
+The two queue counts represent different things. Do not blindly sum them into one combined queue figure without understanding the pool's work-stealing model.
 
-### Đo queue wait time
+### Measuring Queue Wait Time
 
-Queue depth cho biết backlog nhưng không trực tiếp cho biết một task đã chờ bao lâu. Có thể đo thời gian từ lúc submit đến lúc bắt đầu thực thi bằng đồng hồ monotonic:
+Queue depth shows backlog, not directly how long an individual task waited. You can measure the interval from submission to execution start with a monotonic clock:
 
 ~~~java
 import java.util.concurrent.atomic.LongAdder;
@@ -341,90 +341,90 @@ final class TaskTiming {
 }
 ~~~
 
-Ví dụ submit:
+Submission example:
 
 ~~~java
 pool.execute(TaskTiming.measureQueueWait(() -> processOrder(order)));
 ~~~
 
-Tổng queue wait chia cho số task bắt đầu cho ra mean queue wait trong khoảng đo. Trong production, nên dùng histogram để lấy p50, p95 và p99, đồng thời gắn request ID hoặc task type để tìm nhóm task chờ lâu. Nếu bọc Runnable/FutureTask trong executor chung, hãy giữ đúng ngữ nghĩa cancellation, remove và purge của ứng dụng; wrapper đơn giản trên chỉ minh họa phép đo cho execute.
+Dividing total queue wait by started tasks yields mean queue wait over the interval. In production, use a histogram for p50, p95, and p99, and attach a request ID or task type to isolate slow-waiting task groups. If wrapping `Runnable`/`FutureTask` on shared executors, preserve cancellation, `remove`, and `purge` semantics expected by the application; the simple wrapper above illustrates measurement for `execute`.
 
-### Virtual-thread executor
+### Virtual-Thread Executor
 
-**Executors.newVirtualThreadPerTaskExecutor()** tạo một virtual thread cho mỗi task; đây không phải thread pool có work queue giống **ThreadPoolExecutor**. Không dùng **getQueue().size()** để quan sát nó. Khi dùng virtual threads, hãy theo dõi số task đang được submit, số task đang chờ tài nguyên bên ngoài như connection pool/semaphore, queue của downstream client và các metric scheduler qua **VirtualThreadSchedulerMXBean**.
+**Executors.newVirtualThreadPerTaskExecutor()** creates one virtual thread per task; it is not a thread pool with a work queue like **ThreadPoolExecutor**. Do not call **getQueue().size()** to monitor it. With virtual threads, track submitted task counts, tasks waiting on external resources such as connection pools or semaphores, downstream client queues, and scheduler metrics via **VirtualThreadSchedulerMXBean**.
 
-JDK 27 cung cấp **getQueuedVirtualThreadCount()** và **getMountedVirtualThreadCount()** trên **VirtualThreadSchedulerMXBean**. Đây là số liệu ước lượng; chúng hữu ích để phát hiện scheduler backlog hoặc thiếu platform carrier. Chúng không thay thế metric của database connection pool, HTTP client hoặc giới hạn concurrency của nghiệp vụ.
+JDK 27 provides **getQueuedVirtualThreadCount()** and **getMountedVirtualThreadCount()** on **VirtualThreadSchedulerMXBean**. These are approximate metrics useful for detecting scheduler backlog or carrier starvation. They do not replace metrics for database connection pools, HTTP clients, or business concurrency limits.
 
-## 9. Kết hợp JFR, GC log, thread dump và executor metrics
+## 9. Combining JFR, GC Logs, Thread Dumps, and Executor Metrics
 
-Điều tra một incident sẽ hiệu quả hơn khi mọi dữ liệu cùng khoảng thời gian:
+Incident investigation is far more effective when all telemetry shares the same time window:
 
-1. Ghi lại timestamp bắt đầu/kết thúc sự cố, latency, throughput, error rate và tải đầu vào.
-2. Bắt đầu JFR recording đủ dài để chứa giai đoạn bình thường và giai đoạn chậm. Dùng **default** cho continuous recording hoặc **profile** cho phiên điều tra ngắn.
-3. Lấy GC log từ cùng JVM và cùng thời điểm; kiểm tra pause, GC cause, heap sau GC và safepoint.
-4. Khi latency tăng, chụp một vài thread dump cách nhau vài giây. Với virtual thread, bổ sung **Thread.dump_to_file**.
-5. Lấy metric executor, queue, connection pool, semaphore và downstream client theo cùng chu kỳ.
-6. Đặt các dữ liệu lên cùng timeline và tìm sự kiện bắt đầu trước khi latency tăng, không chỉ tìm sự kiện xảy ra cùng lúc.
+1. Record incident start/end timestamps, latency, throughput, error rate, and incoming load.
+2. Start a JFR recording long enough to cover both normal and degraded periods. Use **default** for continuous recording or **profile** for a short investigation.
+3. Collect GC logs from the same JVM and window; inspect pauses, GC cause, post-GC heap, and safepoints.
+4. During latency spikes, capture several thread dumps a few seconds apart. For virtual threads, include **Thread.dump_to_file**.
+5. Collect executor, queue, connection pool, semaphore, and downstream client metrics on the same cadence.
+6. Align all data on a single timeline and look for events that began before latency spiked, not merely events happening concurrently.
 
-### Ví dụ A: CPU cao và allocation cao
+### Case A: High CPU and High Allocation
 
-- **jdk.CPULoad** và **jdk.ThreadCPULoad** cùng tăng.
-- **ExecutionSample** tập trung ở một method tạo object hoặc serialize dữ liệu.
-- **ObjectAllocationSample** cho thấy cùng stack trace tạo nhiều object.
-- Sau đó GC frequency hoặc tổng pause tăng.
+- **jdk.CPULoad** and **jdk.ThreadCPULoad** rise together.
+- **ExecutionSample** clusters in a method constructing objects or serializing data.
+- **ObjectAllocationSample** shows the same stack trace allocating heavily.
+- Subsequently, GC frequency or total pause time rises.
 
-Giả thuyết có thể là hot path vừa tiêu tốn CPU vừa tạo allocation. Tối ưu thuật toán hoặc giảm object tạm, rồi đo lại cùng workload. Không vội tăng heap nếu live set ổn định và vấn đề chính là allocation churn.
+A plausible hypothesis is a hot path consuming both CPU and allocations. Optimize the algorithm or reduce temporary objects, then re-measure under the same workload. Do not rush to increase heap if the live set is stable and the core issue is allocation churn.
 
-### Ví dụ B: CPU thấp, request chậm, queue tăng
+### Case B: Low CPU, Slow Requests, Growing Queue
 
-- CPU JVM thấp.
-- Worker của **ThreadPoolExecutor** gần như đều active.
-- Queue depth và queue-wait p95 tăng.
-- JFR có nhiều **SocketRead**, **ThreadPark** hoặc event chờ downstream.
+- JVM CPU is low.
+- **ThreadPoolExecutor** workers are nearly all active.
+- Queue depth and queue-wait p95 increase.
+- JFR shows heavy **SocketRead**, **ThreadPark**, or downstream waiting events.
 
-Khả năng cao worker bị giữ bởi I/O hoặc tài nguyên bên ngoài. Tăng số worker có thể tăng số kết nối và làm downstream quá tải. Hãy xem thời gian chờ socket/database, giới hạn connection pool, timeout và backpressure.
+Workers are likely held by I/O or external resources. Increasing worker count could open more connections and overload downstream services. Inspect socket/database wait times, connection pool limits, timeouts, and backpressure.
 
-### Ví dụ C: monitor contention
+### Case C: Monitor Contention
 
-- **jdk.JavaMonitorEnter** có duration cao và lặp lại trên cùng monitor class.
-- Nhiều thread trong dump ở BLOCKED và chờ cùng một lock.
-- Stack trace của previous owner cho thấy một critical section dài.
+- **jdk.JavaMonitorEnter** exhibits long durations repeatedly on the same monitor class.
+- Many threads in dumps sit in `BLOCKED` waiting on the same lock.
+- Previous owner stack traces reveal a lengthy critical section.
 
-Rút ngắn vùng giữ lock, tránh I/O khi đang giữ lock hoặc thay đổi cấu trúc đồng bộ nếu phù hợp. Sau thay đổi, so sánh tổng thời gian monitor contention và p95/p99 latency.
+Shorten the locked region, move I/O out of lock scopes, or change synchronization structure where appropriate. Afterward, compare total monitor contention time and p95/p99 latency.
 
-### Ví dụ D: GC pause trùng latency spike
+### Case D: GC Pauses Coinciding with Latency Spikes
 
-- GC log và JFR **GCPhasePause** ghi nhận pause đúng thời điểm request latency tăng.
-- **GCHeapSummary** cho thấy heap trước/sau GC.
-- Allocation events cho biết thread hoặc class đang tạo nhiều object.
-- Tổng pause hoặc pause lớn nhất tăng theo tải.
+- GC logs and JFR **GCPhasePause** record pauses exactly when request latency spikes.
+- **GCHeapSummary** reveals heap sizes before and after GC.
+- Allocation events pinpoint threads or classes allocating heavily.
+- Total pause or max pause grows with load.
 
-Xác định pause đến từ collector phase nào, heap pressure hay allocation burst. Nếu GC cycle kéo dài nhưng pause ngắn, latency có thể do yếu tố khác. Luôn dùng sum of pauses và đối chiếu request timeline.
+Identify which collector phase causes the pauses—heap pressure or allocation bursts. If a GC cycle is long overall yet pauses are brief, latency may stem from something else. Always rely on sum of pauses and align with the request timeline.
 
-## 10. Một bộ lệnh điều tra thực tế
+## 10. A Practical Investigation Command Set
 
-Các lệnh sau là điểm bắt đầu cho một JVM HotSpot trên JDK 27. Thay PID và đường dẫn bằng giá trị của môi trường thực tế:
+The following commands provide a starting point for a HotSpot JVM on JDK 27. Replace PIDs and paths with your environment's values:
 
 ~~~bash
-# Liệt kê JVM có thể attach.
+# List attachable JVMs.
 jcmd -l
 
-# Kiểm tra lệnh chẩn đoán có sẵn cho JVM.
+# Inspect diagnostic commands available on the JVM.
 jcmd 12345 help
 
-# Ghi profiling trong 5 phút.
+# Record 5 minutes of profiling.
 jcmd 12345 JFR.start name=Incident settings=profile duration=5m filename=incident.jfr
 
-# Kiểm tra recording đang chạy.
+# Check running recordings.
 jcmd 12345 JFR.check
 
-# Chụp thread dump có lock và extended information.
+# Capture a thread dump with lock and extended information.
 jcmd 12345 Thread.print -l -e
 
-# Tạo thread dump bao gồm virtual threads.
+# Generate a thread dump including virtual threads.
 jcmd 12345 Thread.dump_to_file -format=json threads.json
 
-# Sau khi có file JFR.
+# Once the JFR file is available.
 jfr summary incident.jfr
 jfr print --events jdk.CPULoad,jdk.ThreadCPULoad,jdk.ExecutionSample incident.jfr
 jfr print --events jdk.ObjectAllocationSample,jdk.ThreadAllocationStatistics incident.jfr
@@ -432,47 +432,47 @@ jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary inci
 jfr print --events jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.ThreadPark incident.jfr
 ~~~
 
-Để bật GC log cho lần khởi động tiếp theo:
+To enable GC logging on the next startup:
 
 ~~~bash
 java -Xlog:gc*,safepoint=info:file=gc-%p.log:time,uptimemillis,level,tags:filecount=5,filesize=20M -jar application.jar
 ~~~
 
-**jcmd** có thể chạy lệnh có tác động đáng kể như heap dump hoặc class histogram. Chỉ dùng khi có câu hỏi chẩn đoán cụ thể và chấp nhận tác động. Tránh **GC.run** trong khi đo hiệu năng vì nó gọi **System.gc()** và làm sai timeline GC tự nhiên.
+**jcmd** can run high-impact commands such as heap dumps or class histograms. Invoke them only for specific diagnostic questions when the impact is acceptable. Avoid **GC.run** during performance measurements since it invokes **System.gc()** and distorts natural GC timelines.
 
-## 11. Phân biệt công cụ hiện hành với cách làm cũ
+## 11. Current Tools vs. Legacy Practices
 
-| Nhu cầu | Cách dùng trên JDK 27 | Cần tránh |
+| Need | JDK 27 Practice | What to Avoid |
 |---|---|---|
-| Ghi profiling | JFR **default.jfc** hoặc **profile.jfc**; điều khiển bằng **jcmd JFR.*** | Bật cờ Flight Recorder cũ không còn cần thiết |
-| Đọc recording | **jfr summary**, **jfr view**, **jfr print**, JMC | Dựa vào công cụ parser không còn được duy trì |
-| Thread dump | **jcmd Thread.print**, **Thread.dump_to_file** | Dùng **jstack** làm lựa chọn mặc định khi JDK hướng dẫn ưu tiên **jcmd** |
-| GC log | Unified Logging **-Xlog:gc*** và **safepoint** | **-Xloggc**, **-verbose:gc** và các GC logging flags cũ đã được thay thế/deprecated |
-| Theo dõi queue | Metric trực tiếp từ **ThreadPoolExecutor**, **ForkJoinPool**, scheduler và application metrics | Giả định JFR có một event queue-depth chung cho mọi executor |
-| Đo CPU | JFR CPU load và execution sampling kết hợp OS process metrics | Chỉ suy ra CPU từ số thread RUNNABLE |
+| Profiling capture | JFR **default.jfc** or **profile.jfc**; controlled via **jcmd JFR.*** | Enabling obsolete Flight Recorder flags that are no longer needed |
+| Reading recordings | **jfr summary**, **jfr view**, **jfr print**, JMC | Relying on unmaintained parser tools |
+| Thread dumps | **jcmd Thread.print**, **Thread.dump_to_file** | Defaulting to **jstack** when JDK guidance recommends **jcmd** |
+| GC logs | Unified Logging **-Xlog:gc*** and **safepoint** | **-Xloggc**, **-verbose:gc**, and legacy replaced/deprecated GC logging flags |
+| Queue monitoring | Direct metrics from **ThreadPoolExecutor**, **ForkJoinPool**, scheduler, and application metrics | Assuming JFR provides one universal queue-depth event for every executor |
+| CPU measurement | JFR CPU load and execution sampling paired with OS process metrics | Inferring CPU load solely from `RUNNABLE` thread counts |
 
-JDK 27 vẫn có thể cung cấp một số công cụ cũ vì lý do tương thích, nhưng tài liệu Oracle khuyến nghị ưu tiên **jcmd** cho diagnostic command. Dùng **jcmd <pid> help <command>** để kiểm tra khả năng cụ thể của VM thay vì sao chép tùy chọn từ một phiên bản Java cũ.
+JDK 27 may still ship certain legacy tools for compatibility, yet Oracle documentation recommends preferring **jcmd** for diagnostic commands. Use **jcmd <pid> help <command>** to check the exact capabilities of your VM rather than copying flags from older Java versions.
 
-## 12. Checklist khi điều tra sự cố hiệu năng
+## 12. Performance Incident Investigation Checklist
 
-- Ghi lại thời điểm và triệu chứng: latency, throughput, error rate, CPU, heap và số task đang chờ.
-- Dùng JFR continuous recording với **default.jfc**; chuyển sang **profile.jfc** cho phiên profiling có giới hạn.
-- Xem **CPULoad**, **ThreadCPULoad** và execution sample trước khi tối ưu code.
-- Phân biệt allocation rate với live set; dùng allocation sample để tìm hot allocation site.
-- So sánh GC cycle duration, từng pause, tổng pause và safepoint duration.
-- Dùng **JavaMonitorEnter** cho lock contention, **JavaMonitorWait** cho **Object.wait**, **ThreadPark** cho park/synchronizer.
-- Chụp nhiều thread dump để thấy thread nào tiếp tục chạy, tiếp tục blocked hoặc chờ cùng một tài nguyên.
-- Theo dõi queue depth, active workers, rejected tasks và queue-wait p95/p99 ở executor.
-- Với virtual threads, xem scheduler queue/mounted count, pinning và downstream resource pool.
-- Đặt JFR, GC log, thread dump và application metrics trên cùng timeline.
-- Chỉ bật event threshold thấp hoặc heap statistics khi thật sự cần và đã cân nhắc overhead.
-- Sau khi thay đổi, chạy lại cùng workload và so sánh bằng cùng bộ metric.
+- Record timestamps and symptoms: latency, throughput, error rate, CPU, heap, and queued task counts.
+- Use continuous JFR recording with **default.jfc**; switch to **profile.jfc** for bounded profiling windows.
+- Inspect **CPULoad**, **ThreadCPULoad**, and execution samples before optimizing code.
+- Distinguish allocation rate from live set; use allocation samples to pinpoint hot allocation sites.
+- Compare GC cycle duration, individual pauses, sum of pauses, and safepoint durations.
+- Use **JavaMonitorEnter** for lock contention, **JavaMonitorWait** for **Object.wait**, and **ThreadPark** for parks/synchronizers.
+- Capture multiple thread dumps to see which threads stay running, stay blocked, or wait on the same resource.
+- Monitor queue depth, active workers, rejected tasks, and queue-wait p95/p99 on executors.
+- For virtual threads, inspect scheduler queued/mounted counts, pinning, and downstream resource pools.
+- Align JFR, GC logs, thread dumps, and application metrics on the same timeline.
+- Enable lower event thresholds or heap statistics only when genuinely required and after assessing overhead.
+- After changes, re-run the same workload and compare using the same metric suite.
 
-## Kết luận
+## Conclusion
 
-Không có một công cụ đơn lẻ giải thích đầy đủ vì sao ứng dụng Java chậm. JFR cho biết CPU sample, allocation, GC phase, monitor contention và các khoảng chờ; GC log cho thấy pause cùng safepoint; thread dump cho biết trạng thái và stack của worker; executor metrics cho biết task đang xếp hàng và chờ bao lâu trước khi chạy. Khi các nguồn dữ liệu được đồng bộ trên cùng timeline, có thể phân biệt CPU bottleneck, allocation churn, GC pause, lock contention, I/O wait và executor saturation. Trên JDK 27, ưu tiên JFR, **jcmd**, Unified Logging và metric từ concurrency API hiện hành; tránh dựa vào GC flags hoặc công cụ chẩn đoán cũ đã được thay thế.
+No single tool fully explains why a Java application is slow. JFR exposes CPU samples, allocations, GC phases, monitor contention, and wait intervals; GC logs reveal pauses and safepoints; thread dumps show worker states and stacks; executor metrics show queued tasks and pre-execution wait times. When these sources are synchronized on a common timeline, you can distinguish CPU bottlenecks, allocation churn, GC pauses, lock contention, I/O waits, and executor saturation. On JDK 27, prefer JFR, **jcmd**, Unified Logging, and metrics from current concurrency APIs; avoid relying on superseded GC flags or legacy diagnostic tools.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 27 Troubleshooting Guide — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
 - [Oracle Java SE 27 Troubleshooting Guide — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html)

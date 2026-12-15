@@ -1,140 +1,140 @@
-# Skip list ở mức khái niệm và chi phí thao tác
+# Conceptual skip list and operation costs
 
-## 1. Vấn đề: dữ liệu có thứ tự nhưng vẫn cần thêm và xóa
+## 1. The problem: ordered data that still needs insertions and deletions
 
-Giả sử ứng dụng lưu các khóa tăng dần và thường xuyên hỏi:
+Suppose an application stores ascending keys and frequently asks:
 
-- Có khóa 65 không?
-- Khóa gần nhất ở phía dưới hoặc phía trên 65 là gì?
-- Những khóa trong một khoảng nằm ở đâu?
-- Thêm một khóa mới mà vẫn giữ thứ tự như thế nào?
+- Does key 65 exist?
+- What is the closest key below or above 65?
+- Where are the keys within a range?
+- How do we insert a new key while maintaining order?
 
-Danh sách liên kết đã sắp xếp giữ được thứ tự, nhưng khi tìm một khóa ở xa, có thể phải đi qua nhiều nút. Cây tìm kiếm cân bằng là một hướng giải quyết. **Skip list**, thường gọi là danh sách nhảy, giải quyết bằng cách bổ sung nhiều tầng đường đi để bỏ qua các đoạn trung gian.
+A sorted linked list preserves order, but when searching for a distant key, it may have to traverse many nodes. A balanced search tree is one approach. A **skip list** solves this by adding multiple layers of paths to skip intermediate segments.
 
-Trong Java hiện đại, `ConcurrentSkipListMap` và `ConcurrentSkipListSet` là các cấu trúc có thứ tự hỗ trợ truy cập đồng thời. Để hiểu chi phí của chúng, trước hết cần hiểu mô hình skip list, sau đó phân biệt mô hình lý thuyết với hợp đồng của lớp Java cụ thể.
+In modern Java, `ConcurrentSkipListMap` and `ConcurrentSkipListSet` are ordered structures that support concurrent access. To understand their costs, we first need to understand the skip list model, and then distinguish the theoretical model from the contract of specific Java classes.
 
-## 2. Một danh sách đầy đủ, thêm các tầng chỉ dẫn thưa hơn
+## 2. One complete list, plus sparser index layers
 
-Ở tầng đáy, tất cả khóa xuất hiện theo thứ tự. Các tầng phía trên chỉ có một phần số khóa, tạo những liên kết đi xa hơn.
+At the bottom layer, all keys appear in order. Higher layers contain only a subset of keys, creating links that jump farther ahead.
 
-Ví dụ tự dựng để giải thích:
+Constructed example for explanation:
 
 ```text
-Tầng 2: HEAD -----------------> 40 -----------------> 80 -> END
-Tầng 1: HEAD ------> 20 ------> 40 ------> 60 ------> 80 -> END
-Tầng 0: HEAD -> 10 -> 20 -> 30 -> 40 -> 50 -> 60 -> 70 -> 80 -> 90 -> END
+Layer 2: HEAD -----------------> 40 -----------------> 80 -> END
+Layer 1: HEAD ------> 20 ------> 40 ------> 60 ------> 80 -> END
+Layer 0: HEAD -> 10 -> 20 -> 30 -> 40 -> 50 -> 60 -> 70 -> 80 -> 90 -> END
 ```
 
-Mỗi tầng đều giữ cùng quan hệ thứ tự. Tầng cao không chứa thêm khóa nghiệp vụ mới; nó hỗ trợ tìm đường đến vị trí ở tầng thấp.
+Every layer maintains the same ordering relation. Higher layers do not contain new business keys; they assist in finding paths to positions in lower layers.
 
-Có thể hình dung tầng đáy là đường đi qua mọi nhà, còn tầng cao là những chặng đi qua ít điểm hơn. Khi một chặng đi xa sẽ vượt đích, ta hạ xuống tầng chi tiết hơn.
+You can think of the bottom layer as a road passing every house, and higher layers as express segments passing fewer stops. When a long jump would overshoot the target, we drop down to a more detailed layer.
 
-Đây là hình minh họa hợp lệ về ý tưởng, không phải hình dạng cố định mà mọi skip list hoặc mọi lần khởi tạo JDK phải tạo ra. Nghiên cứu gốc của William Pugh trình bày skip list như cấu trúc danh sách có các liên kết vượt qua nút trung gian: [Skip Lists: A Probabilistic Alternative to Balanced Trees](https://epaperpress.com/sortsearch/download/skiplist.pdf).
+This is a valid conceptual illustration, not a fixed shape that every skip list or every JDK instance must produce. William Pugh's original paper presents the skip list as a list structure with links skipping over intermediate nodes: [Skip Lists: A Probabilistic Alternative to Balanced Trees](https://epaperpress.com/sortsearch/download/skiplist.pdf).
 
-## 3. Tìm khóa bằng cách đi ngang rồi đi xuống
+## 3. Finding a key by moving forward then dropping down
 
-Tìm vị trí của 65 trên hình:
+Finding the position of 65 in the diagram:
 
-1. Bắt đầu tại HEAD ở tầng cao nhất.
-2. Đi đến 40. Đi tiếp đến 80 sẽ vượt 65 nên dừng đi ngang.
-3. Hạ xuống tầng 1 từ vị trí 40, đi đến 60. Liên kết tiếp theo đến 80 vẫn vượt đích.
-4. Hạ xuống tầng 0 từ 60. Khóa kế tiếp là 70, nên không có khóa đúng 65.
-5. Hai lân cận là 60 ở phía dưới và 70 ở phía trên.
+1. Start at HEAD on the highest layer.
+2. Move to 40. Moving next to 80 would overshoot 65, so stop moving forward.
+3. Drop down to layer 1 from position 40, move to 60. The next link to 80 still overshoots the target.
+4. Drop down to layer 0 from 60. The next key is 70, so there is no exact key 65.
+5. The two neighbors are 60 below and 70 above.
 
-Không cần quay về HEAD sau mỗi lần xuống tầng. Vị trí đã đạt được ở tầng trên cung cấp điểm bắt đầu gần đích cho tầng dưới.
+There is no need to return to HEAD after each drop down a layer. The position reached in the upper layer provides a starting point close to the target for the lower layer.
 
-Điểm cốt lõi của phép tìm là giữ một bất biến: không đi qua phía sau vị trí cần tìm theo thứ tự đang dùng. Khi xuống đến tầng đáy, vị trí dừng và nút kế tiếp giúp xác định có đúng khóa hay chỉ có các khóa lân cận.
+The core of the search is maintaining an invariant: never move past the target position under the current ordering. Upon reaching the bottom layer, the stopping position and the next node determine whether the exact key exists or only neighboring keys do.
 
-Với khóa không phải số nguyên, các bước “trước/sau” dựa trên phép so sánh. Skip list không tự có khái niệm khoảng cách số học giữa các đối tượng.
+For non-integer keys, "before/after" steps are based on comparison. Skip lists do not inherently have a notion of arithmetic distance between objects.
 
-## 4. Tại sao có ngẫu nhiên trong cấu trúc?
+## 4. Why is there randomness in the structure?
 
-Trong mô hình skip list xác suất phổ biến, một nút luôn có mặt ở tầng đáy. Việc nút có được đưa lên tầng tiếp theo hay không được chọn ngẫu nhiên với một xác suất cố định.
+In the standard probabilistic skip list model, a node is always present at the bottom layer. Whether the node is promoted to the next layer is chosen randomly with a fixed probability.
 
-Ví dụ giải thích với xác suất đưa lên mỗi tầng là 1/2:
+Illustrative example with a promotion probability of 1/2 per layer:
 
 ```text
-Số nút kỳ vọng có mặt:
-Tầng 0: n
-Tầng 1: n/2
-Tầng 2: n/4
-Tầng 3: n/8
+Expected number of nodes present:
+Layer 0: n
+Layer 1: n/2
+Layer 2: n/4
+Layer 3: n/8
 ...
 ```
 
-Đây là số lượng kỳ vọng, không phải quy định “cứ nút chẵn phải lên tầng”. Dữ liệu của mỗi lần xây dựng có thể tạo hình dạng khác nhau nhưng vẫn giữ thứ tự và trả kết quả truy vấn đúng.
+This is an expected count, not a rule that "every even node must move up a layer". The data of each construction may take different shapes while still preserving order and returning accurate query results.
 
-Từ mô hình trên, có thể tự suy ra hai ý:
+From the model above, two ideas can be deduced:
 
-- Mật độ giảm theo cấp số nhân, nên số tầng hữu ích tăng theo logarit của n.
-- Tổng số lần xuất hiện kỳ vọng của các nút qua các tầng là `n + n/2 + n/4 + ...`, có bậc O(n).
+- Density decreases exponentially, so the number of useful layers grows logarithmically with n.
+- The expected total number of node appearances across all layers is `n + n/2 + n/4 + ...`, which is on the order of O(n).
 
-Trong cách biểu diễn cơ bản bằng các liên kết tiến của mỗi nút, số liên kết kỳ vọng trên một nút với xác suất 1/2 là `1 + 1/2 + 1/4 + ... = 2`. Đây là phép tính của mô hình minh họa, không phải cam kết một đối tượng Java thực tế chỉ chiếm đúng hai tham chiếu.
+In the basic representation using forward links per node, the expected number of links per node with probability 1/2 is `1 + 1/2 + 1/4 + ... = 2`. This is a calculation for the illustrative model, not a guarantee that an actual Java object occupies only two references.
 
-Các cách cài đặt có thể dùng xác suất, giới hạn tầng và cách tổ chức nút khác nhau. Không lấy hằng số của ví dụ để dự đoán chính xác số byte của một map trong JVM.
+Implementations may use different probabilities, layer limits, and node organizations. Do not use the constants of the example to predict the exact byte count of a map in the JVM.
 
-## 5. Thêm và xóa ở mức ý tưởng
+## 5. Insertion and deletion at the conceptual level
 
-### Thêm khóa mới
+### Inserting a new key
 
-Để thêm 65:
+To insert 65:
 
-1. Tìm vị trí chèn theo thứ tự, đồng thời ghi nhận những nút đứng trước vị trí đó ở các tầng cần thiết.
-2. Chọn độ cao của nút mới theo quy tắc của cấu trúc.
-3. Nối nút mới vào tầng đáy giữa 60 và 70.
-4. Nếu nút xuất hiện ở tầng cao hơn, cập nhật các liên kết tương ứng ở những tầng đó.
+1. Search for the insertion position in order, while recording the predecessor nodes at the necessary layers.
+2. Choose the height of the new node according to the structure's rule.
+3. Link the new node into the bottom layer between 60 and 70.
+4. If the node appears in higher layers, update the corresponding links in those layers.
 
-### Xóa khóa
+### Deleting a key
 
-Tìm khóa và những liên kết dẫn tới nó, rồi nối các liên kết qua nút kế tiếp để loại nó khỏi cấu trúc đang hoạt động.
+Locate the key and the links pointing to it, then relink past it to the next node to remove it from the active structure.
 
-Phép tìm vị trí là một phần quan trọng của chi phí. Không nên nói “thêm vào danh sách liên kết là O(1), vậy put của skip list cũng O(1)” khi vị trí cần chèn chưa được biết.
+Finding the position is a major part of the cost. One should not say "inserting into a linked list is O(1), so skip list put is also O(1)" when the insertion position is not yet known.
 
-Skip list dùng cân bằng xác suất thay cho duy trì hình dạng bằng các phép xoay như một số cây cân bằng. Các phân tích và mở rộng của mô hình được trình bày trong [A Skip List Cookbook](https://drum.lib.umd.edu/items/56c44671-3973-46b6-9e52-f71dc95af178).
+Skip lists use probabilistic balancing instead of maintaining shape through rotations like some balanced trees. Analyses and extensions of the model are presented in [A Skip List Cookbook](https://drum.lib.umd.edu/items/56c44671-3973-46b6-9e52-f71dc95af178).
 
-Khi có nhiều luồng, mô tả nối liên kết này chưa đủ để làm một thuật toán đúng. Cần cơ chế phối hợp cập nhật và xử lý tình huống một luồng khác vừa sửa vị trí đã tìm; đó là trách nhiệm của cách cài đặt đồng thời.
+When multiple threads are involved, this link-splicing description is not enough to form a correct algorithm. Mechanisms are needed to coordinate updates and handle cases where another thread just modified the found position; that is the responsibility of the concurrent implementation.
 
-## 6. Đọc chi phí thao tác cho đúng
+## 6. Reading operation costs accurately
 
-Với n phần tử, dưới mô hình skip list xác suất thông thường và cách chọn tầng phù hợp:
+With n elements, under the usual probabilistic skip list model and an appropriate layer-selection strategy:
 
-| Thao tác ở mức cấu trúc | Chi phí thường dùng khi phân tích |
+| Structural-level operation | Cost commonly used in analysis |
 | --- | --- |
-| Tìm một khóa | O(log n) kỳ vọng |
-| Thêm khóa, gồm tìm vị trí | O(log n) kỳ vọng |
-| Xóa khóa, gồm tìm vị trí | O(log n) kỳ vọng |
-| Duyệt hết tầng đáy | O(n) |
-| Tìm đầu một khoảng rồi đọc k kết quả liên tiếp | O(log n + k) kỳ vọng trong mô hình tuần tự |
-| Dung lượng cấu trúc | O(n) kỳ vọng |
+| Search for a key | O(log n) expected |
+| Insert a key, including locating position | O(log n) expected |
+| Delete a key, including locating position | O(log n) expected |
+| Traverse the entire bottom layer | O(n) |
+| Find start of a range then read k consecutive results | O(log n + k) expected in sequential model |
+| Structural space | O(n) expected |
 
-“Kỳ vọng” nói về phân bố các lựa chọn ngẫu nhiên trong cấu trúc. Nó không có nghĩa cứ mỗi thao tác sẽ mất đúng `log2(n)` bước hoặc một số mili giây cố định.
+"Expected" refers to the distribution of random choices in the structure. It does not mean every operation takes exactly `log2(n)` steps or a fixed number of milliseconds.
 
-Một skip list có thể nhận phân bố tầng không thuận lợi. Trong trường hợp xấu, đường tìm có thể gần với việc đi qua danh sách và có chi phí tuyến tính. Vì thế bảo đảm kỳ vọng không giống bảo đảm trường hợp xấu của một cây cân bằng được duy trì chặt chẽ.
+A skip list can receive an unfavorable layer distribution. In the worst case, the search path can approach traversing a list and incur linear cost. Thus an expected guarantee is not the same as the worst-case guarantee of a strictly maintained balanced tree.
 
-Nếu n tăng từ khoảng một nghìn lên khoảng một triệu, số tầng hữu ích chỉ tăng theo logarit. Nhưng đây không phải phép đo tốc độ: số lần so sánh, vị trí bộ nhớ, độ dài khóa và mức tranh chấp vẫn ảnh hưởng đến thời gian thật.
+If n grows from around one thousand to around one million, the number of useful layers only increases logarithmically. But this is not a speed measurement: number of comparisons, memory locality, key size, and contention levels still affect real-world time.
 
-Công thức `O(log n + k)` còn nhắc rằng lấy rất nhiều kết quả phải trả chi phí xử lý từng kết quả. Chỉ có cấu trúc tìm nhanh không làm việc xuất một triệu bản ghi trở thành thao tác hằng số.
+The formula `O(log n + k)` also reminds us that retrieving many results must pay the cost of processing each result. Simply having a fast lookup structure does not turn exporting one million records into a constant-time operation.
 
-## 7. Hợp đồng chi phí của lớp Java cụ thể
+## 7. Cost contract of concrete Java classes
 
-Tài liệu [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) mô tả chi phí trung bình kỳ vọng log(n) cho `containsKey`, `get`, `put`, `remove` và các biến thể. Các thao tác chèn, xóa, cập nhật và truy cập hỗ trợ nhiều luồng thực hiện đồng thời.
+The [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) documentation specifies expected average log(n) cost for `containsKey`, `get`, `put`, `remove`, and their variants. Insertion, deletion, update, and access operations support multiple threads executing concurrently.
 
-Điều đó không biến mọi phương thức thành O(log n):
+That does not turn every method into O(log n):
 
-- Tìm giá trị V theo `containsValue` không có cùng lợi thế chỉ mục khóa như `containsKey`.
-- Duyệt để xử lý toàn bộ map vẫn phải xử lý các ánh xạ được thấy.
-- Các thao tác hàng loạt phải thực hiện công việc trên nhiều phần tử.
-- Comparator tốn kém làm mỗi lần so sánh khóa đắt hơn.
+- Searching for value V via `containsValue` does not have the same key-index advantage as `containsKey`.
+- Traversing to process the entire map still has to process the observed mappings.
+- Bulk operations must perform work across many elements.
+- An expensive comparator makes each key comparison costlier.
 
-Với [ConcurrentSkipListSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html), `contains`, `add`, `remove` có chi phí trung bình kỳ vọng log(n). Tài liệu còn lưu ý `size()` không phải thao tác hằng số, cần duyệt phần tử và có thể không phản ánh một trạng thái nhất quán nếu tập hợp đang được sửa đồng thời.
+For [ConcurrentSkipListSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html), `contains`, `add`, and `remove` have expected average log(n) cost. The documentation also notes that `size()` is not a constant-time operation, requires traversing elements, and may not reflect a consistent state if the set is being modified concurrently.
 
-Không suy luận chi phí của một phương thức chỉ từ tên lớp có chữ “SkipList”. Cần xem hợp đồng phương thức và phiên bản JDK dùng thực tế.
+Do not infer the cost of a method solely from the class name containing "SkipList". Check the method contract and the JDK version actually used.
 
-## 8. Ví dụ Java: dữ liệu có thứ tự dù cấu trúc tầng không được lộ ra
+## 8. Java example: ordered data even though the layer structure is hidden
 
-Chương trình tạo các khóa cách nhau 10 đơn vị để quan sát tìm chính xác, tìm lân cận và lấy khoảng. Không cần biết khóa nào nằm ở tầng nội bộ nào.
+The program creates keys spaced 10 units apart to observe exact lookup, neighbor lookup, and range retrieval. There is no need to know which internal layer any key resides in.
 
-Lưu tệp `SkipListConceptDemo.java`:
+Save file `SkipListConceptDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentNavigableMap;
@@ -164,7 +164,7 @@ public class SkipListConceptDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 SkipListConceptDemo.java
@@ -185,47 +185,47 @@ remove.5050=v505
 get.after.remove=null
 ```
 
-Các kết quả phụ thuộc vào dữ liệu và hợp đồng thứ tự, không phụ thuộc hình dạng ngẫu nhiên của các tầng. Hai lần chạy có thể tổ chức chỉ mục bên trong khác nhau mà vẫn cho cùng stdout.
+The results depend on the data and the ordering contract, not on the random shape of the layers. Two runs may organize the internal index differently and still produce the same stdout.
 
-Trong ví dụ không có luồng khác sửa dữ liệu nên kết quả được xác định như trên. Chương trình giúp quan sát API, chưa phải phép đo hiệu năng hoặc kiểm chứng mọi tình huống đồng thời.
+In the example, no other thread modifies the data, so the output is deterministic as shown above. The program helps observe the API, and is not yet a performance measurement or a verification of all concurrency scenarios.
 
-## 9. Chi phí dưới tranh chấp và khi duyệt
+## 9. Cost under contention and during traversal
 
-Một cài đặt đồng thời phải xử lý việc vị trí vừa tìm có thể thay đổi trước khi cập nhật. Các bước xác minh hoặc thử lại có thể làm độ trễ thực tế khác nhau khi nhiều luồng cùng thao tác trên vùng khóa gần nhau.
+A concurrent implementation must handle the fact that a newly found position may change before the update occurs. Verification steps or retries can make actual latency vary when multiple threads operate on nearby key regions.
 
-Vì vậy không dùng ký hiệu O(log n) để hứa rằng:
+Therefore, do not use O(log n) notation to promise that:
 
-- Mọi luồng luôn hoàn thành trong cùng thời gian.
-- Tăng số luồng sẽ tăng tốc tuyến tính.
-- Một chuỗi nhiều thao tác tự trở thành một giao dịch nguyên tử.
-- Duyệt luôn nhận được toàn bộ dữ liệu tại đúng một thời điểm.
+- All threads always complete in the same amount of time.
+- Increasing the number of threads gives linear speedup.
+- A sequence of multiple operations automatically becomes an atomic transaction.
+- Traversal always receives all data at an exact single point in time.
 
-Iterator của các lớp skip list đồng thời trong Java có tính nhất quán yếu (`weakly consistent`): không nên hiểu nó là ảnh chụp bất biến của toàn bộ map. Thao tác hàng loạt của `ConcurrentSkipListMap` cũng không được bảo đảm nguyên tử như một khối. Tài liệu lớp còn phân biệt hiệu năng duyệt tăng dần và giảm dần; không mặc định hai hướng có cùng chi phí.
+Iterators of concurrent skip list classes in Java are weakly consistent (`weakly consistent`): they should not be interpreted as an immutable snapshot of the entire map. Bulk operations of `ConcurrentSkipListMap` are also not guaranteed to be atomic as a unit. The class documentation also distinguishes ascending and descending traversal performance; do not assume both directions have the same cost.
 
-Các chi tiết này thuộc hợp đồng sử dụng. Không cần tự can thiệp vào các tầng liên kết để tối ưu ứng dụng.
+These details belong to the usage contract. There is no need to manually intervene in the link layers to optimize the application.
 
-## 10. Chọn cấu trúc theo yêu cầu, không theo tên thuật toán
+## 10. Choosing a structure by requirements, not algorithm name
 
-| Yêu cầu | Hướng cân nhắc |
+| Requirement | Direction to consider |
 | --- | --- |
-| Có thứ tự, truy vấn lân cận, dùng một luồng hoặc đã có cơ chế bảo vệ phù hợp | `TreeMap` / `TreeSet` |
-| Có thứ tự và nhiều luồng cùng truy cập/cập nhật | `ConcurrentSkipListMap` / `ConcurrentSkipListSet` |
-| Tra cứu theo khóa, không cần thứ tự hay khoảng | Xem xét cấu trúc băm phù hợp với yêu cầu đồng thời |
-| Chủ yếu đọc một bộ dữ liệu đã cố định | Xem xét dữ liệu sắp xếp sẵn và cách tìm kiếm thích hợp |
+| Ordered, neighbor queries, single-threaded or already protected by an appropriate mechanism | `TreeMap` / `TreeSet` |
+| Ordered and multiple threads concurrently accessing/updating | `ConcurrentSkipListMap` / `ConcurrentSkipListSet` |
+| Key-based lookup, no ordering or ranges needed | Consider a hash structure suited to concurrency requirements |
+| Mostly reading a fixed dataset | Consider pre-sorted data and an appropriate search method |
 
-`TreeMap` cung cấp bảo đảm log(n) cho các thao tác cơ bản dựa trên cây đỏ đen, nhưng không tự đồng bộ. Xem [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+`TreeMap` provides log(n) guarantees for basic operations based on a red-black tree, but is not self-synchronizing. See [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Không thể kết luận một cấu trúc luôn nhanh hơn cấu trúc khác chỉ từ cùng bậc O(log n). Khi cần chọn vì hiệu năng, đo đúng tỉ lệ đọc/ghi, phân bố khóa, số luồng và lượng dữ liệu, đồng thời giữ điều kiện đúng đắn tương đương.
+You cannot conclude one structure is always faster than another solely from having the same O(log n) order. When choosing for performance, measure the actual read/write ratio, key distribution, thread count, and data volume, while maintaining equivalent correctness conditions.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. Vì sao tìm trong danh sách liên kết có thứ tự vẫn có thể cần O(n)?
-2. Khi một bước nhảy ở tầng cao sẽ vượt mốc, thuật toán làm gì?
-3. Tại sao con số n/2 ở tầng 1 là kỳ vọng chứ không phải quy định chính xác?
-4. Thêm nút có phải O(1) nếu chưa biết vị trí cần chèn không?
-5. Vì sao đọc k kết quả trong khoảng vẫn phải có chi phí theo k?
-6. Một luồng duyệt trong khi luồng khác ghi có được mặc định là ảnh chụp toàn bộ cấu trúc không?
+1. Why can searching in an ordered linked list still require O(n)?
+2. When a jump at a higher layer would overshoot the target, what does the algorithm do?
+3. Why is the number n/2 at layer 1 an expectation rather than an exact rule?
+4. Is inserting a node O(1) if the insertion position is not yet known?
+5. Why does reading k results in a range still incur cost proportional to k?
+6. Can one thread traversing while another thread writes be assumed to be a snapshot of the entire structure?
 
-Định hướng: (1) vẫn phải đi theo nhiều liên kết để tới vị trí; (2) hạ xuống tầng chi tiết hơn; (3) mức của nút được chọn theo quy tắc xác suất; (4) không, còn chi phí tìm vị trí; (5) phải xử lý từng kết quả; (6) không, phải theo hợp đồng iterator của lớp cụ thể.
+Guidance: (1) it still has to follow many links to reach the position; (2) drop down to a more detailed layer; (3) the node's level is chosen by a probabilistic rule; (4) no, there is still the cost of finding the position; (5) each result must be processed; (6) no, it must follow the iterator contract of the specific class.
 
-Hiểu skip list là hiểu cách thêm các đường đi thưa để tìm vị trí nhanh theo kỳ vọng, rồi đọc riêng các bảo đảm về chi phí và đồng thời của lớp đang dùng.
+Understanding skip lists means understanding how adding sparse paths enables fast expected position lookup, and then separately reading the cost and concurrency guarantees of the class being used.

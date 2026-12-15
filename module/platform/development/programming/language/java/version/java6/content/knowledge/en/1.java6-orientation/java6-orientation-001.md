@@ -1,232 +1,232 @@
-# Những năng lực của Java 6 vẫn dùng trong lập trình Java hiện đại
+# Java 6 Capabilities Still Used in Modern Java Programming
 
-## 1. Học năng lực còn hữu ích, không đóng băng ứng dụng ở JDK 6
+## 1. Learn Useful Capabilities, Do Not Freeze Applications at JDK 6
 
-Java 6 bổ sung và chuẩn hóa nhiều công cụ cho việc xây dựng ứng dụng, thư viện và công cụ phát triển: gọi trình biên dịch qua API, xử lý annotation khi biên dịch, tìm nhà cung cấp dịch vụ, tích hợp script, mở rộng truy cập dữ liệu và cấu trúc dữ liệu.
+Java 6 added and standardized many tools for building applications, libraries, and developer tooling: invoking the compiler via an API, processing annotations at compile time, discovering service providers, integrating scripting, and expanding data access and data structures.
 
-Những năng lực này vẫn có mặt trong Java hiện đại, nhưng cần sử dụng theo hợp đồng và cách đóng gói của JDK đang triển khai.
+These capabilities are still present in modern Java, but they must be used according to the contracts and packaging of the deployed JDK.
 
-Ba điều cần tách biệt:
+Three things must be separated:
 
-- **Năng lực:** giải quyết được loại bài toán nào?
-- **API:** giao diện Java dùng để yêu cầu năng lực đó.
-- **Triển khai và môi trường:** provider, driver, module hoặc hệ điều hành có thật sự cung cấp nó không?
+- **Capability:** what kind of problem does it solve?
+- **API:** the Java interface used to request that capability.
+- **Implementation and environment:** does a provider, driver, module, or operating system actually supply it?
 
-Ví dụ, có API chạy script không đồng nghĩa một bộ máy JavaScript đã được cài. Có API trình biên dịch không đồng nghĩa một runtime tối giản có trình biên dịch Java. Có API desktop không đồng nghĩa container có màn hình và ứng dụng mặc định.
+For example, having a scripting API does not mean a JavaScript engine is installed. Having a compiler API does not mean a minimal runtime includes a Java compiler. Having a desktop API does not mean a container has a display and default applications.
 
-Bài định hướng chỉ tập trung vào các hợp đồng còn áp dụng. Các ví dụ chạy trên JDK 17+, kết hợp cú pháp hiện đại khi hữu ích; tên Java 6 mô tả nguồn gốc nhóm năng lực, không phải yêu cầu biên dịch bằng JDK 6.
+This orientation lesson focuses only on contracts that still apply. The examples run on JDK 17+, combining modern syntax when useful; the Java 6 name describes the origin of the capability group, not a requirement to compile with JDK 6.
 
-## 2. Bản đồ năng lực theo vị trí trong ứng dụng
+## 2. Capability Map by Place in the Application
 
 ```text
-Khi xây dựng ứng dụng
+When building the application
     -> Compiler API, annotation processing
 
-Khi nạp thành phần mở rộng
-    -> ServiceLoader và SPI
+When loading extension components
+    -> ServiceLoader and SPI
 
-Khi xử lý dữ liệu
-    -> JDBC, StAX, cấu trúc dữ liệu có thứ tự, chuẩn hóa Unicode
+When processing data
+    -> JDBC, StAX, ordered data structures, Unicode normalization
 
-Khi tích hợp môi trường
-    -> Scripting API, Console, desktop/Swing theo ngữ cảnh
+When integrating with the environment
+    -> Scripting API, Console, desktop/Swing depending on context
 ```
 
-Không phải ứng dụng nào cũng cần mọi nhánh. Một dịch vụ web thuần server có thể cần JDBC và ServiceLoader nhưng không có lý do gọi Desktop. Một thư viện tạo mã có thể cần annotation processing mà không cần biên dịch mã trong lúc phục vụ yêu cầu.
+Not every application needs every branch. A server-only web service might need JDBC and ServiceLoader but have no reason to call Desktop. A code-generation library might need annotation processing without needing to compile code while serving requests.
 
-Mục tiêu đầu tiên là biết đặt mỗi công cụ vào đúng giai đoạn và đúng ranh giới.
+The first goal is knowing how to place each tool at the right stage and within the right boundary.
 
-## 3. Java Compiler API: gọi trình biên dịch từ chương trình Java
+## 3. Java Compiler API: Invoking the Compiler from a Java Program
 
-### Khả năng
+### Capabilities
 
-`javax.tools.JavaCompiler` cung cấp giao diện chuẩn để yêu cầu biên dịch, nhận chẩn đoán và quản lý đầu vào/đầu ra của trình biên dịch.
+`javax.tools.JavaCompiler` provides a standard interface to request compilation, receive diagnostics, and manage compiler inputs/outputs.
 
-Nó hữu ích cho công cụ phát triển, kiểm tra mã sinh, môi trường học tập có kiểm soát hoặc hệ thống cần biên dịch theo một quy trình đã thiết kế. Không cần phụ thuộc trực tiếp vào các lớp compiler nội bộ để có một API biên dịch cơ bản.
+It is useful for developer tools, checking generated code, controlled learning environments, or systems that need to compile according to a designed pipeline. There is no need to depend directly on internal compiler classes for a basic compilation API.
 
-Các thành phần cần nhận diện:
+Components to recognize:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ToolProvider` | Tìm công cụ compiler của runtime hiện tại |
-| `JavaCompiler` | Tạo yêu cầu biên dịch |
-| `DiagnosticCollector` | Thu thông báo lỗi/cảnh báo có cấu trúc |
-| `StandardJavaFileManager` | Quản lý tệp theo triển khai compiler |
-| `JavaFileObject` | Biểu diễn một đơn vị dữ liệu cho công cụ |
+| `ToolProvider` | Locates the compiler tool in the current runtime |
+| `JavaCompiler` | Creates a compilation task |
+| `DiagnosticCollector` | Collects structured error/warning messages |
+| `StandardJavaFileManager` | Manages files according to the compiler implementation |
+| `JavaFileObject` | Represents a unit of data for the tool |
 
-Hợp đồng được mô tả trong [JavaCompiler API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html).
+The contract is described in the [JavaCompiler API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html).
 
-### Điều kiện hiện đại cần kiểm tra
+### Modern Conditions to Check
 
-`ToolProvider.getSystemJavaCompiler()` có thể trả null khi không có compiler phù hợp. Kiểm tra kết quả thay vì giả định mọi tiến trình Java đều là một bản JDK đầy đủ.
+`ToolProvider.getSystemJavaCompiler()` can return null when no suitable compiler is present. Check the result instead of assuming every Java process is a full JDK.
 
-Phải xác định classpath/module path, phiên bản đích, nơi ghi kết quả, thời hạn và vòng đời file manager. Biên dịch thành công cũng không có nghĩa mã được biên dịch an toàn để chạy.
+You must specify the classpath/module path, target version, output destination, timeouts, and file manager lifecycle. Successful compilation also does not mean the compiled code is safe to run.
 
-Nếu xử lý mã không đáng tin, một class loader riêng không tự tạo môi trường cách ly đầy đủ. Việc cấp tài nguyên, giới hạn thời gian và cô lập thực thi là bài toán riêng của hệ thống.
+If handling untrusted code, a separate class loader does not by itself create a complete isolation environment. Resource allocation, time limits, and execution isolation are separate system concerns.
 
-## 4. Annotation processing: chuyển kiểm tra và sinh mã về giai đoạn build
+## 4. Annotation Processing: Moving Checks and Code Generation to Build Time
 
-### Khác với đọc annotation bằng reflection
+### Different from Reading Annotations via Reflection
 
-Một annotation có thể được xử lý khi biên dịch để kiểm tra hợp đồng hoặc sinh thêm mã/tài nguyên. Việc này khác với một thư viện đọc annotation khi ứng dụng đang chạy.
+An annotation can be processed at compile time to verify contracts or generate additional code/resources. This differs from a library reading annotations while the application is running.
 
-Các API `javax.annotation.processing` và `javax.lang.model` cho phép processor làm việc trên mô hình chương trình, thay vì phải nạp mọi lớp ứng dụng để phản chiếu.
+The `javax.annotation.processing` and `javax.lang.model` APIs allow processors to work on the program model instead of having to load every application class for reflection.
 
-Ví dụ nhu cầu:
+Example use cases:
 
-- Phát hiện một cách khai báo không hợp lệ và báo lỗi tại vị trí nguồn.
-- Sinh mã ánh xạ hoặc lớp triển khai theo hợp đồng.
-- Tạo metadata cho một công cụ khác ở giai đoạn build.
+- Detect an invalid declaration style and report an error at the source location.
+- Generate mapping code or implementation classes according to a contract.
+- Produce metadata for another tool at build time.
 
-Các vai trò như `Processor`, `ProcessingEnvironment`, `Messager` và `Filer` nằm trong [Annotation Processing API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/package-summary.html).
+Roles such as `Processor`, `ProcessingEnvironment`, `Messager`, and `Filer` are in the [Annotation Processing API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/package-summary.html).
 
-### Áp dụng vào build hiện hành
+### Applying to Modern Builds
 
-Processor là mã được thực thi trong quá trình build. Cần chọn dependency và cấu hình processor có chủ đích, không coi mọi JAR trên classpath đều nên được phép tham gia sinh mã.
+A processor is code executed during the build. You must choose dependencies and configure processors intentionally, not treat every JAR on the classpath as something that should be allowed to participate in code generation.
 
-Trên javac hiện hành, việc xử lý annotation được yêu cầu thông qua cấu hình như processor, processor path/module path hoặc tùy chọn processing phù hợp. Không mặc định một hướng dẫn cũ về tự tìm processor sẽ có cùng hành vi trên mọi JDK. Xem [javac: Annotation Processing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#annotation-processing).
+On modern javac, annotation processing is requested through appropriate configuration such as processor, processor path/module path, or processing options. Do not assume an old guide about automatic processor discovery will behave identically across all JDKs. See [javac: Annotation Processing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#annotation-processing).
 
-Mã sinh cần xác định rõ thư mục đầu ra, khả năng tái tạo và cách tham gia build. Không để processor âm thầm sửa nguồn do người dùng sở hữu nếu hợp đồng công cụ chỉ là sinh đầu ra.
+Generated code needs a clearly defined output directory, reproducibility, and build participation. Do not let a processor silently modify user-owned source files if the tool contract is output generation only.
 
-## 5. ServiceLoader: tách giao diện dịch vụ khỏi provider
+## 5. ServiceLoader: Separating Service Interfaces from Providers
 
-### Mô hình
+### Model
 
 ```text
-Ứng dụng biết interface dịch vụ
+Application knows the service interface
                |
          ServiceLoader
                |
-  Các provider được triển khai trong môi trường
+  Providers implemented in the environment
 ```
 
-Ứng dụng tham chiếu tới hợp đồng, còn các thư viện cung cấp triển khai có thể được đóng gói độc lập. Đây là một nền tảng để xây điểm mở rộng mà không hard-code mọi lớp triển khai trong mã gọi.
+The application references the contract, while libraries supplying implementations can be packaged independently. This is a foundation for building extension points without hard-coding every implementation class in the calling code.
 
-Ở classpath, provider có thể đăng ký qua tài nguyên `META-INF/services`. Trong hệ thống module hiện đại, còn có hợp đồng `uses` và `provides ... with ...`.
+On the classpath, providers can register via `META-INF/services` resources. In the modern module system, there is also the `uses` and `provides ... with ...` contract.
 
-Điểm cần nhớ:
+Points to remember:
 
-- Có thể không tìm thấy provider nào.
-- Có thể có nhiều provider; phải có chính sách chọn.
-- Nạp provider có thể xảy ra theo nhu cầu.
-- Cấu hình/provider sai có thể gây lỗi khi duyệt, không chỉ lúc tạo ServiceLoader.
+- No providers might be found.
+- Multiple providers might exist; a selection policy is required.
+- Provider loading can happen on demand.
+- Misconfiguration/broken providers can fail during iteration, not only when creating the ServiceLoader.
 
-Hợp đồng hiện hành nằm trong [ServiceLoader API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).
+The current contract is in the [ServiceLoader API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).
 
-Không dựa vào “provider đầu tiên” làm ưu tiên nghiệp vụ nếu thứ tự không được ứng dụng quy định. Cũng không coi cơ chế tìm provider là sandbox: provider là mã có thể được nạp và thực thi.
+Do not rely on the "first provider" as a business priority if ordering is not defined by the application. Nor treat provider discovery as a sandbox: a provider is code that can be loaded and executed.
 
-## 6. JDBC 4: nền tảng truy cập dữ liệu vẫn dùng mỗi ngày
+## 6. JDBC 4: Data Access Foundation Still Used Daily
 
-JDBC có trước Java 6; Java 6 mang đến JDBC 4 với các khả năng như tích hợp phát hiện driver theo cơ chế provider và mở rộng các hợp đồng liên quan kết nối/dữ liệu.
+JDBC predates Java 6; Java 6 brought JDBC 4 with capabilities such as provider-based driver discovery and expanded connection/data contracts.
 
-Trong ứng dụng hiện đại:
+In modern applications:
 
-- Vẫn cần JDBC driver phù hợp với cơ sở dữ liệu và JDK.
-- Driver được đăng ký đúng có thể được phát hiện mà không bắt buộc hard-code việc nạp lớp ở mọi nơi.
-- Class loader, classpath hoặc module path vẫn quyết định driver có nhìn thấy được hay không.
-- `DataSource` là điểm kết nối phù hợp cho nhiều thiết kế ứng dụng; connection pool là thành phần/cấu hình cụ thể, không phải hệ quả tự có của việc gọi JDBC.
+- A JDBC driver matching the database and JDK is still required.
+- Properly registered drivers can be discovered without requiring hard-coded class loading everywhere.
+- The class loader, classpath, or module path still determines whether a driver is visible.
+- `DataSource` is the appropriate connection entry point for many application designs; connection pooling is a specific component/configuration, not an automatic consequence of calling JDBC.
 
-Cách DriverManager tìm driver và vai trò DataSource được mô tả trong [DriverManager API](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html).
+How DriverManager locates drivers and the role of DataSource are described in the [DriverManager API](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html).
 
-Học khả năng của JDBC 4 không thay các trách nhiệm hiện tại: câu lệnh có tham số, giao dịch, thời hạn, đóng tài nguyên, xử lý lỗi và quản lý thông tin xác thực. Có driver trong JAR chưa chứng minh kết nối, quyền hay schema đã đúng.
+Learning JDBC 4 capabilities does not replace current responsibilities: parameterized statements, transactions, timeouts, resource closing, error handling, and credential management. Having a driver JAR does not prove the connection, permissions, or schema are right.
 
-Không nhầm “driver tự phát hiện” với “mọi thứ tự cấu hình”.
+Do not confuse "automatic driver discovery" with "everything configures itself."
 
-## 7. Cấu trúc dữ liệu có thứ tự và hàng đợi hai đầu
+## 7. Ordered Data Structures and Double-Ended Queues
 
-### NavigableMap và NavigableSet
+### NavigableMap and NavigableSet
 
-Khi cần phần tử gần một ngưỡng, thay vì duyệt toàn bộ collection, có thể dùng các phép tìm theo thứ tự:
+When you need an element near a threshold, instead of scanning the entire collection, you can use ordered lookup operations:
 
-| Phép tìm | Ý nghĩa |
+| Lookup | Meaning |
 | --- | --- |
-| `lower...` | Nhỏ hơn ngưỡng |
-| `floor...` | Nhỏ hơn hoặc bằng ngưỡng |
-| `ceiling...` | Lớn hơn hoặc bằng ngưỡng |
-| `higher...` | Lớn hơn ngưỡng |
+| `lower...` | Strictly less than threshold |
+| `floor...` | Less than or equal to threshold |
+| `ceiling...` | Greater than or equal to threshold |
+| `higher...` | Strictly greater than threshold |
 
-Ví dụ: tìm bậc giá có ngưỡng thấp nhất áp dụng cho một giá trị; tìm mốc thời gian gần trước/sau; lấy một khoảng khóa có quy tắc bao gồm/loại trừ biên.
+Examples: finding the pricing tier with the lowest applicable threshold for a value; finding the nearest timestamp before/after; taking a key range with inclusive/exclusive bound rules.
 
-`NavigableMap` quy định các hợp đồng này trong [API hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+`NavigableMap` specifies these contracts in the [current API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Phải hiểu comparator và tính nhất quán của khóa. `TreeMap` không tự an toàn cho cập nhật đồng thời. Khi cần cấu trúc có thứ tự phục vụ nhiều luồng, xem xét triển khai concurrent phù hợp và hợp đồng thao tác kết hợp.
+You must understand comparators and key consistency. `TreeMap` is not automatically safe for concurrent updates. When an ordered structure is needed across multiple threads, consider an appropriate concurrent implementation and compound operation contracts.
 
-### Deque và ArrayDeque
+### Deque and ArrayDeque
 
-Deque biểu diễn hàng đợi hai đầu, hỗ trợ cách thêm/lấy ở đầu hoặc cuối rõ ràng. ArrayDeque phù hợp cho nhiều stack/queue trong một luồng, không chấp nhận null và không tự đồng bộ.
+Deque represents a double-ended queue, supporting explicit insertion/removal at the head or tail. ArrayDeque fits many single-threaded stack/queue uses, does not accept null, and is not synchronized.
 
-Nếu cần chờ khi rỗng/đầy hoặc trao đổi giữa các luồng, không chỉ thay tên biến thành “queue”; cần dùng cấu trúc có hợp đồng đồng thời/chặn phù hợp. Dữ liệu có thứ tự và cơ chế đồng bộ là hai khía cạnh khác nhau.
+If waiting when empty/full or exchanging items across threads is needed, do not just rename a variable to "queue"; use a structure with an appropriate concurrent/blocking contract. Ordered data and synchronization mechanisms are two different concerns.
 
-## 8. StAX: đọc XML theo dòng sự kiện
+## 8. StAX: Reading XML as an Event Stream
 
-Streaming API for XML cho phép ứng dụng chủ động tiến qua dữ liệu XML. Có API con trỏ và API sự kiện, thay vì bắt buộc dựng toàn bộ cây trong bộ nhớ.
+Streaming API for XML lets the application actively pull through XML data. It offers a cursor API and an event API instead of requiring the entire tree to be built in memory.
 
-Nó có ích khi xử lý dữ liệu XML lớn hoặc chỉ cần đọc một phần tuần tự. StAX không có nghĩa tổng bộ nhớ luôn nhỏ: nếu ứng dụng vẫn gom mọi phần tử vào một danh sách lớn, chính mã ứng dụng lại giữ toàn bộ dữ liệu.
+It is useful when processing large XML data or when only a sequential partial read is needed. StAX does not mean total memory is always small: if the application still collects every element into a large list, application code itself retains all the data.
 
-Hai câu hỏi cần đặt:
+Two questions to ask:
 
-1. Mô hình đọc theo dòng có phù hợp cách truy cập dữ liệu không?
-2. Parser và ứng dụng có giới hạn dữ liệu, xử lý lỗi và chính sách truy cập tài nguyên ngoài phù hợp không?
+1. Does the streaming read model fit the data access pattern?
+2. Do the parser and application have appropriate data limits, error handling, and external resource access policies?
 
-Không để tài liệu đầu vào tự điều khiển việc truy cập tài nguyên bên ngoài khi chưa có chính sách cho phép. Khả năng streaming không thay thế cấu hình an toàn của XML.
+Do not let input documents control external resource access without an explicit allow policy. Streaming capability does not replace secure XML configuration.
 
-Các nhóm reader/writer/factory được mô tả trong [StAX API](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html).
+The reader/writer/factory groups are described in the [StAX API](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html).
 
-## 9. Scripting API còn tồn tại, nhưng engine là một dependency riêng
+## 9. Scripting API Still Exists, but the Engine Is a Separate Dependency
 
-`javax.script` chuẩn hóa việc tìm và sử dụng script engine, truyền đối tượng qua Bindings và gọi một số khả năng tùy chọn.
+`javax.script` standardizes finding and using script engines, passing objects via Bindings, and invoking optional capabilities.
 
-Cần phân biệt:
+Distinguish between:
 
-| Thành phần | Điều nó cung cấp |
+| Component | What it provides |
 | --- | --- |
-| Scripting API | Giao diện tích hợp trong ứng dụng Java |
-| Script engine | Triển khai ngôn ngữ và thực thi script |
-| Script | Chương trình được engine xử lý |
-| Chính sách thực thi | Quyền, tài nguyên, thời hạn và phạm vi dữ liệu được cấp |
+| Scripting API | Integration interface in the Java application |
+| Script engine | Language implementation and script execution |
+| Script | Program processed by the engine |
+| Execution policy | Granted permissions, resources, timeouts, and data scope |
 
-`ScriptEngineManager` có thể không tìm thấy engine nào. `getEngineByName(...)` có thể trả null. Các khả năng `Compilable` hoặc `Invocable` không bắt buộc có ở mọi engine; cần kiểm tra khả năng thật.
+`ScriptEngineManager` may find no engines. `getEngineByName(...)` may return null. `Compilable` or `Invocable` capabilities are not required on every engine; actual capabilities must be checked.
 
-Hợp đồng tìm engine và các phần mở rộng nằm trong [javax.script API](https://docs.oracle.com/en/java/javase/25/docs/api/java.scripting/javax/script/package-summary.html).
+Engine discovery and extension contracts are in the [javax.script API](https://docs.oracle.com/en/java/javase/25/docs/api/java.scripting/javax/script/package-summary.html).
 
-Không viết ví dụ phụ thuộc một engine ngầm có sẵn trong JDK rồi coi đó là tính chất của API. Cũng không coi eval script là cách an toàn để chạy mọi nội dung người dùng gửi. Môi trường thực thi cần được thiết kế và kiểm soát riêng.
+Do not write examples relying on an implicit engine bundled in the JDK and treat that as a property of the API. Nor treat script eval as a safe way to run arbitrary user-submitted content. The execution environment must be designed and controlled separately.
 
-## 10. Tiện ích văn bản và tương tác môi trường
+## 10. Text Utilities and Environment Interaction
 
 ### Normalizer
 
-Hai cách biểu diễn Unicode có thể nhìn giống nhau nhưng có dãy code point khác nhau. Normalizer giúp chuyển về dạng chuẩn như NFC khi hợp đồng dữ liệu cần điều đó.
+Two Unicode representations can look identical yet have different code point sequences. Normalizer helps convert to a canonical form such as NFC when the data contract requires it.
 
-Chuẩn hóa không đồng nghĩa bỏ dấu, đổi chữ hoa/thường hoặc làm mọi định danh trở nên an toàn. Phải xác định dữ liệu nào được chuẩn hóa và thời điểm nào, nhất là nếu dữ liệu liên quan chữ ký hoặc cần giữ nguyên biểu diễn.
+Normalization does not mean stripping diacritics, changing case, or making every identifier safe. You must decide which data is normalized and when, especially if data involves signatures or requires preserving exact representation.
 
-Xem [Normalizer API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html).
+See the [Normalizer API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html).
 
 ### Console
 
-Console cung cấp tương tác với thiết bị console nếu môi trường có. `System.console()` có thể trả null trong IDE, tác vụ nền hoặc CI.
+Console provides interaction with the console device if the environment has one. `System.console()` can return null in IDEs, background jobs, or CI.
 
-Đọc mật khẩu bằng API phù hợp không thay trách nhiệm quản lý vòng đời mảng ký tự và không ghi bí mật vào log. Không tự giả định một dịch vụ nền có người chờ nhập dữ liệu.
+Reading passwords with the appropriate API does not replace the responsibility of managing the character array lifecycle and not logging secrets. Do not assume a background service has a user waiting to enter input.
 
-Điều kiện môi trường được mô tả trong [Console API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html).
+Environment conditions are described in the [Console API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html).
 
-### Desktop và SwingWorker
+### Desktop and SwingWorker
 
-Trong ứng dụng desktop, Desktop tích hợp với khả năng hệ điều hành như mở tệp hoặc URI bằng ứng dụng đã đăng ký. Phải kiểm tra khả năng nền tảng và hành động trước khi dùng; không áp dụng như một tiện ích server luôn có sẵn. Xem [Desktop API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html).
+In desktop applications, Desktop integrates with OS capabilities such as opening files or URIs with registered applications. You must check platform and action support before use; do not treat it as an always-available server utility. See the [Desktop API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html).
 
-SwingWorker hỗ trợ việc nền và cập nhật GUI theo mô hình luồng Swing. Tác vụ lâu không nên chạy trên Event Dispatch Thread; cập nhật thành phần Swing phải theo quy tắc EDT. Đây là mô hình cho giao diện Swing, không phải lý do thay mọi executor của dịch vụ bằng SwingWorker. Xem [SwingWorker API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingWorker.html).
+SwingWorker supports background work and GUI updates following the Swing threading model. Long tasks should not run on the Event Dispatch Thread; Swing component updates must follow EDT rules. This is a model for Swing UIs, not a reason to replace every service executor with SwingWorker. See the [SwingWorker API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingWorker.html).
 
-## 11. Ví dụ Java 17+: quan sát năng lực và dùng API theo hợp đồng
+## 11. Java 17+ Example: Observing Capabilities and Using APIs by Contract
 
-Chương trình sau:
+The following program:
 
-- Tìm một bậc theo ngưỡng bằng NavigableMap.
-- Xử lý hai đầu công việc bằng Deque.
-- Kiểm tra một phép chuẩn hóa Unicode.
-- Hỏi runtime có compiler và bao nhiêu script engine được tìm thấy.
+- Looks up a tier by threshold using NavigableMap.
+- Processes both ends of a task list with Deque.
+- Verifies a Unicode normalization operation.
+- Queries whether the runtime has a compiler and how many script engines are found.
 
-Nó không biên dịch/chạy mã bên ngoài, không kết nối cơ sở dữ liệu và không mở ứng dụng desktop.
+It does not compile/run external code, connect to a database, or launch desktop applications.
 
-Lưu thành `Java6CapabilitiesDemo.java`:
+Save as `Java6CapabilitiesDemo.java`:
 
 ```java
 import java.text.Normalizer;
@@ -270,14 +270,14 @@ public class Java6CapabilitiesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -Xlint:all -Werror Java6CapabilitiesDemo.java
 java Java6CapabilitiesDemo
 ```
 
-Stdout trên một JDK 17 đầy đủ không cài script engine bổ sung:
+Stdout on a full JDK 17 with no extra script engine installed:
 
 ```text
 band=STANDARD
@@ -289,54 +289,54 @@ compilerAvailable=true
 scriptFactoryCount=0
 ```
 
-Năm dòng đầu kiểm chứng dữ liệu được tạo trong chương trình. Hai dòng cuối là kết quả khám phá môi trường; chúng có thể thay đổi khi runtime thiếu compiler hoặc có thêm provider engine.
+The first five lines verify data created within the program. The last two lines are environment discovery results; they can change when the runtime lacks a compiler or has additional engine providers.
 
-`scriptFactoryCount=0` không có nghĩa Scripting API bị lỗi. Nó có nghĩa manager không tìm thấy factory trong phạm vi khám phá hiện tại. Tương tự, `compilerAvailable=false` yêu cầu xem lại thành phần runtime, không phải tự gọi một API nội bộ để né kiểm tra.
+`scriptFactoryCount=0` does not mean the Scripting API is broken. It means the manager found no factories in the current discovery scope. Similarly, `compilerAvailable=false` calls for reviewing runtime components, not calling an internal API to bypass the check.
 
-## 12. Đóng gói hiện đại: có API chưa đủ
+## 12. Modern Packaging: Having the API Is Not Enough
 
-Hệ thống module xuất hiện sau Java 6. Khi triển khai trên JDK hiện đại, có thể gặp các module như:
+The module system arrived after Java 6. When deploying on a modern JDK, you may encounter modules such as:
 
-| Nhóm API | Module hiện đại liên quan |
+| API Group | Related Modern Module |
 | --- | --- |
 | Collections, ServiceLoader, Console, Normalizer | `java.base` |
-| Compiler API và annotation processing | `java.compiler` |
-| Triển khai javac của JDK | `jdk.compiler` |
+| Compiler API and annotation processing | `java.compiler` |
+| JDK javac implementation | `jdk.compiler` |
 | JDBC | `java.sql` |
 | StAX | `java.xml` |
 | Scripting API | `java.scripting` |
 | AWT/Swing/Desktop | `java.desktop` |
 
-Module chứa API và module chứa một triển khai cụ thể có thể khác nhau. Driver/provider bên ngoài vẫn cần được đóng gói đúng.
+The module containing the API and the module containing a specific implementation can differ. External drivers/providers still need to be packaged properly.
 
-Không suy ra một API đã bị xóa chỉ vì runtime tối giản không có module của nó. Cũng không suy ra mọi công nghệ từng được một bản JDK đóng gói chung đều còn được JDK hiện tại cung cấp. Hãy đối chiếu tài liệu của chính API và artifact đang dùng.
+Do not conclude an API has been removed just because a minimal runtime omits its module. Nor assume every technology once bundled with an older JDK release is still shipped by the current JDK. Always check the documentation of the specific API and artifacts in use.
 
-## 13. Chọn điểm bắt đầu theo nhu cầu thật
+## 13. Choosing a Starting Point by Real Need
 
-| Nhu cầu | Năng lực nên tìm hiểu trước |
+| Need | Capability to Explore First |
 | --- | --- |
-| Tạo công cụ kiểm tra hoặc biên dịch mã | JavaCompiler và diagnostics |
-| Kiểm tra/sinh mã khi build | Annotation processing |
-| Nạp nhiều triển khai theo hợp đồng | ServiceLoader |
-| Truy cập cơ sở dữ liệu | JDBC/driver/DataSource |
-| Tìm phần tử sát ngưỡng hoặc trong khoảng | NavigableMap/NavigableSet |
-| Đọc XML tuần tự | StAX |
-| Nhúng ngôn ngữ script có chủ đích | Scripting API cùng engine được chọn |
-| So sánh văn bản theo dạng chuẩn | Normalizer theo chính sách dữ liệu |
-| Ứng dụng dòng lệnh tương tác | Console và xử lý khi không có console |
-| Ứng dụng Swing/desktop | EDT, SwingWorker, khả năng Desktop |
+| Build tools that inspect or compile code | JavaCompiler and diagnostics |
+| Compile-time checking/code generation | Annotation processing |
+| Load multiple implementations by contract | ServiceLoader |
+| Database access | JDBC/driver/DataSource |
+| Find elements near a threshold or in a range | NavigableMap/NavigableSet |
+| Read XML sequentially | StAX |
+| Intentionally embed a scripting language | Scripting API with a chosen engine |
+| Compare text in canonical form | Normalizer per data policy |
+| Interactive CLI applications | Console and handling missing console |
+| Swing/desktop applications | EDT, SwingWorker, Desktop capabilities |
 
-Đây là định hướng lựa chọn, không phải yêu cầu mọi ứng dụng phải dùng toàn bộ danh sách.
+This is a selection guide, not a requirement that every application use the entire list.
 
-Với mỗi công cụ, người học nên trả lời được: đầu vào là gì, điều kiện môi trường nào cần có, lỗi nào phải xử lý, ai sở hữu tài nguyên và bằng chứng nào cho thấy hành vi đúng.
+For each tool, learners should be able to answer: what are the inputs, what environmental conditions are required, what errors must be handled, who owns the resources, and what evidence demonstrates correct behavior.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao học API xuất hiện từ Java 6 vẫn có giá trị? **Nhiều hợp đồng nền tảng vẫn được dùng, nhưng cần áp dụng theo môi trường hiện hành.**
-2. Có Scripting API có bảo đảm có một engine ngôn ngữ cụ thể không? **Không.**
-3. Annotation processing có giống đọc annotation khi ứng dụng chạy không? **Không; giai đoạn và hợp đồng xử lý khác nhau.**
-4. ServiceLoader có luôn tìm được đúng một provider không? **Không; cần xử lý không có/nhiều provider.**
-5. Driver tự phát hiện có thay quản lý giao dịch và tài nguyên không? **Không.**
-6. Streaming XML có tự bảo đảm bộ nhớ thấp và đầu vào an toàn không? **Không; còn mã giữ dữ liệu và cấu hình parser.**
-7. API Desktop có luôn hoạt động trong container không? **Không; phụ thuộc module, nền tảng và khả năng môi trường.**
-8. Có thể lấy việc một ví dụ chạy được làm bằng chứng đủ cho triển khai thật không? **Không; còn phải kiểm tra provider, lỗi, tài nguyên và chính sách của hệ thống.**
+1. Why is learning APIs introduced in Java 6 still valuable? **Many foundational contracts are still used, but they must be applied according to the current environment.**
+2. Does having the Scripting API guarantee a specific language engine is present? **No.**
+3. Is annotation processing the same as reading annotations at application runtime? **No; the phase and processing contract differ.**
+4. Does ServiceLoader always find exactly one provider? **No; missing and multiple providers must be handled.**
+5. Does automatic driver discovery replace transaction and resource management? **No.**
+6. Does streaming XML automatically guarantee low memory and safe input? **No; application data retention and parser configuration still matter.**
+7. Does the Desktop API always work inside a container? **No; it depends on modules, platform, and environment capabilities.**
+8. Is getting a sample to run sufficient evidence for production deployment? **No; providers, errors, resources, and system policies must still be verified.**

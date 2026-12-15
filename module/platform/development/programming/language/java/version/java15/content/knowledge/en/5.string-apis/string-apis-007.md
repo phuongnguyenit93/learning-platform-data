@@ -1,47 +1,47 @@
-# Java 15 — Dòng rỗng, lề chung và newline trong `String.stripIndent()`
+# Java 15 — Blank Lines, Common Indentation, and Newlines in `String.stripIndent()`
 
-## 1. Mục tiêu của bài
+## 1. Lesson Goal
 
-`String.stripIndent()` là phương thức của `java.lang.String` có từ **Java 15** và vẫn được hỗ trợ trong Java hiện đại. Nó xử lý **một chuỗi đã tồn tại trong runtime**: loại khoảng trắng thụt đầu dòng chung (*incidental indentation*), xóa khoảng trắng cuối mỗi dòng có nội dung và chuẩn hóa ký tự xuống dòng. Cơ chế này liên quan trực tiếp đến cách trình biên dịch Java xử lý **text blocks** (`"""..."""`), nhưng có một khác biệt quan trọng giữa **chuỗi runtime đã kết thúc bằng newline** và **phần văn bản của text block trước khi đóng dấu nháy**.
+`String.stripIndent()` is a method on `java.lang.String` introduced in **Java 15** and still supported in modern Java. It processes **an existing string at runtime**: stripping common leading whitespace (*incidental indentation*), removing trailing whitespace on each line with content, and normalizing line-break characters. This mechanism is directly related to how the Java compiler processes **text blocks** (`"""..."""`), but there is an important difference between **a runtime string ending with a newline** and **the text content of a text block before its closing delimiter**.
 
-Bài tập trung vào ba câu hỏi thực tế:
+This lesson focuses on three practical questions:
 
-1. Dòng rỗng nằm giữa hoặc ở cuối chuỗi có ảnh hưởng như thế nào tới lề chung?
-2. Vì sao `"    A\n    B"` và `"    A\n    B\n"` lại cho kết quả khác nhau khi gọi `stripIndent()`?
-3. Khi nào phương thức giữ nguyên ký tự xuống dòng, chuẩn hóa CR/CRLF thành LF, hoặc làm mất khoảng trắng mà dữ liệu thực sự cần?
+1. How do blank lines in the middle or at the end of a string affect the common indentation?
+2. Why do `"    A\n    B"` and `"    A\n    B\n"` produce different results when calling `stripIndent()`?
+3. When does the method preserve newline characters, normalize CR/CRLF to LF, or strip whitespace that the data actually needs?
 
-**Đích học tập:** đọc và dự đoán chính xác `String` kết quả; sử dụng Java 17+ để kiểm chứng bằng code; tránh dùng `stripIndent()` khi định dạng byte/khoảng trắng phải được giữ tuyệt đối. Không cần bật preview để sử dụng API này.
+**Learning target:** read and accurately predict the resulting `String`; use Java 17+ to verify with code; avoid using `stripIndent()` when byte/whitespace formatting must be strictly preserved. No preview flags are required to use this API.
 
-## 2. Thuật toán chính xác của `stripIndent()`
+## 2. Exact Algorithm of `stripIndent()`
 
-Theo hợp đồng API của `String.stripIndent()`, có thể hiểu quá trình xử lý theo bốn bước:
+According to the `String.stripIndent()` API contract, processing can be understood in four steps:
 
-1. **Tách chuỗi thành các dòng logic.** Các dấu ngắt dòng được nhận biết là `\n` (LF), `\r` (CR) và `\r\n` (CRLF). Bản thân dấu ngắt dòng không thuộc phần nội dung dòng. Nếu chuỗi kết thúc bằng một dấu ngắt dòng thì **dòng cuối cùng trong phép tính của `stripIndent()` là dòng rỗng** sau dấu ngắt đó; nếu không có dấu ngắt, toàn bộ chuỗi là một dòng. Với chuỗi rỗng, kết quả là chuỗi rỗng.
-2. **Tìm lề chung `min`.** Đếm số ký tự khoảng trắng đầu dòng của **từng dòng không rỗng theo nghĩa `isBlank() == false`**; đồng thời **luôn xét cả dòng cuối, kể cả nếu nó chỉ chứa khoảng trắng hoặc rỗng**. `min` là giá trị đếm nhỏ nhất. Các dòng rỗng nằm giữa không tham gia tìm `min`.
-3. **Chỉnh nội dung dòng.** Với mỗi dòng không blank, bỏ `min` ký tự khoảng trắng ở đầu và **toàn bộ khoảng trắng cuối dòng**. Các dòng blank được thay bằng chuỗi rỗng `""`; chúng **không bị loại khỏi danh sách dòng**, nên vẫn giữ vị trí dòng rỗng.
-4. **Nối lại bằng LF.** Dùng `\n` để ngăn cách các dòng. Số lượng **dấu ngắt dòng logic** được giữ nguyên; nếu đầu vào kết thúc bằng một dấu ngắt dòng, kết quả vẫn kết thúc bằng `\n`. CR và CRLF được chuẩn hóa thành LF.
+1. **Split the string into logical lines.** Recognized line terminators are `\n` (LF), `\r` (CR), and `\r\n` (CRLF). Line terminators themselves are not part of line content. If the string ends with a line terminator, **the last line in `stripIndent()`'s calculation is an empty line** after that terminator; if there is no terminator, the whole string is one line. For an empty string, the result is an empty string.
+2. **Find the common indentation `min`.** Count leading whitespace characters on **each non-empty line in the sense of `isBlank() == false`**; at the same time, **always include the last line, even if it contains only whitespace or is empty**. `min` is the smallest count. Blank lines in the middle do not participate in finding `min`.
+3. **Adjust line contents.** For each non-blank line, remove `min` leading whitespace characters and **all trailing whitespace**. Blank lines are replaced with the empty string `""`; they are **not removed from the line list**, so blank line positions are preserved.
+4. **Join back with LF.** Use `\n` to separate lines. The number of **logical line terminators** is preserved; if the input ended with a line terminator, the result still ends with `\n`. CR and CRLF are normalized to LF.
 
-Khoảng trắng ở đây theo quy tắc `Character.isWhitespace`. Mỗi ký tự khoảng trắng đầu dòng được tính là **một đơn vị**; **một tab (`\t`) không được mở rộng thành 4 hay 8 space** như cách editor thường hiển thị. Vì thế không nên dự đoán kết quả cắt lề chỉ bằng việc nhìn các cột thẳng hàng trong IDE.
+Whitespace here follows `Character.isWhitespace`. Each leading whitespace character counts as **one unit**; **a tab (`\t`) is not expanded to 4 or 8 spaces** as editors typically display it. Therefore, do not predict indentation stripping merely by visually inspecting aligned columns in an IDE.
 
-### 2.1. Lề chung chỉ tính các dòng có nội dung và dòng cuối
+### 2.1. Common Indentation Only Counts Content Lines and the Last Line
 
-Ví dụ đầu vào được tạo bằng Java string literal:
+Example input created via a Java string literal:
 
 ~~~java
 String source = "    red\n   \n      green\n    blue";
 String result = source.stripIndent();
 ~~~
 
-Đây là **đoạn mã đặt bên trong một phương thức**, không phải chương trình chạy độc lập. Cách tính:
+This is a **code snippet placed inside a method**, not a standalone runnable program. Calculation:
 
-| Dòng | Nội dung ban đầu | Có đóng góp vào `min`? | Lý do |
+| Line | Initial Content | Contributes to `min`? | Reason |
 | --- | --- | --- | --- |
-| 1 | 4 space + `red` | Có: 4 | Dòng không blank |
-| 2 | 3 space | Không | Dòng blank nằm giữa |
-| 3 | 6 space + `green` | Có: 6 | Dòng không blank |
-| 4 | 4 space + `blue` | Có: 4 | Dòng cuối, đồng thời không blank |
+| 1 | 4 spaces + `red` | Yes: 4 | Non-blank line |
+| 2 | 3 spaces | No | Blank line in the middle |
+| 3 | 6 spaces + `green` | Yes: 6 | Non-blank line |
+| 4 | 4 spaces + `blue` | Yes: 4 | Last line, also non-blank |
 
-Vậy `min = 4`. Kết quả chính xác:
+So `min = 4`. Exact output:
 
 ~~~text
 red
@@ -50,27 +50,27 @@ red
 blue
 ~~~
 
-Dòng trống ở giữa **vẫn còn** sau `stripIndent()`; 3 space của dòng ấy biến mất vì mọi dòng blank được thay bằng `""`. Dòng `green` còn 2 space có chủ đích để thể hiện mức thụt tương đối. `stripIndent()` không phải `filter` loại bỏ các dòng trắng.
+The middle blank line **remains** after `stripIndent()`; its 3 spaces disappear because every blank line is replaced with `""`. Line `green` retains 2 intentional spaces representing relative indentation. `stripIndent()` is not a `filter` that removes blank lines.
 
-### 2.2. Dòng cuối blank là ngoại lệ dễ bỏ sót
+### 2.2. A Blank Last Line Is an Easy-to-Miss Exception
 
-Xét ba chuỗi có các dòng nội dung giống nhau nhưng kết thúc khác nhau:
+Consider three strings with identical content lines but different endings:
 
-| `String` đầu vào (ký pháp Java) | Lề chung tính được | Kết quả dễ nhìn |
+| Input `String` (Java notation) | Computed Common Indent | Readable Output |
 | --- | ---: | --- |
 | `"    Alpha\n      Beta"` | 4 | `Alpha\n  Beta` |
 | `"    Alpha\n      Beta\n"` | **0** | `    Alpha\n      Beta\n` |
 | `"    Alpha\n      Beta\n  "` | **2** | `  Alpha\n    Beta\n` |
 
-Ở trường hợp thứ hai, dấu `\n` cuối tạo ra **một dòng cuối rỗng có lề 0**. Do dòng cuối luôn được tham gia xác định `min`, lề chung bằng 0; hai dòng nội dung **không bị xóa indent đầu dòng**. Các khoảng trắng **cuối** của từng dòng vẫn có thể bị xóa.
+In the second case, the trailing `\n` creates **an empty last line with indentation 0**. Because the last line is always included when determining `min`, the common indentation is 0; the two content lines **do not have their leading indent stripped**. Trailing whitespace on each line may still be removed.
 
-Ở trường hợp thứ ba, chuỗi **không kết thúc bằng newline** mà kết thúc bằng hai space. Dòng cuối blank này có 2 ký tự khoảng trắng, nên kéo `min` xuống 2. Sau khi dòng cuối bị biến thành `""`, ký tự `\n` ngăn cách phía trước nó vẫn tồn tại. Do đó **kết quả lại kết thúc bằng `\n`**, dù chuỗi đầu vào kết thúc bằng space chứ không trực tiếp bằng newline.
+In the third case, the string **does not end with a newline**, but ends with two spaces. This blank last line has 2 whitespace characters, pulling `min` down to 2. After the last line is turned into `""`, the preceding `\n` separator still exists. Hence **the result ends with `\n`**, even though the input string ended with spaces rather than directly with a newline.
 
-**Ghi nhớ:** “có dấu xuống dòng ở cuối” khác với “có một dòng cuối chứa dấu cách”; cả hai đều tác động tới `min`. Khi chẩn đoán lỗi indent, kiểm tra chính xác ký tự cuối của chuỗi.
+**Remember:** "ending with a newline" differs from "having a last line containing spaces"; both affect `min`. When diagnosing indent issues, inspect the exact final characters of the string.
 
-## 3. Chương trình thực hành: quan sát toàn bộ trường hợp
+## 3. Hands-On Program: Observing All Cases
 
-Lưu mã sau vào tệp **`StripIndentDemo.java`**. Đây là chương trình độc lập, dùng API chuẩn và chạy từ **Java 17 trở lên**. Phương thức `show(...)` thay space bằng dấu chấm, tab bằng `<TAB>` và ký tự xuống dòng bằng `<LF>`/`<CR>`, để output không che giấu khác biệt khoảng trắng.
+Save the code below into **`StripIndentDemo.java`**. This is a standalone program using standard APIs and running on **Java 17 or later**. The `show(...)` method replaces spaces with dots, tabs with `<TAB>`, and line breaks with `<LF>`/`<CR>`, so stdout does not hide whitespace differences.
 
 ~~~java
 public class StripIndentDemo {
@@ -123,14 +123,14 @@ public class StripIndentDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục có tệp nguồn:
+Compile and run in the directory containing the source file:
 
 ~~~bash
 javac --release 17 -Xlint:all StripIndentDemo.java
 java StripIndentDemo
 ~~~
 
-**Kết quả stdout đã được kiểm tra bằng JDK:**
+**JDK-verified stdout output:**
 
 ~~~text
 internal=[Alpha<LF>..Beta<LF><LF>Gamma]
@@ -148,46 +148,46 @@ withLF.length=21
 withoutLF.length=12
 ~~~
 
-### 3.1. Diễn giải `internal`: dòng trống và chuẩn hóa newline
+### 3.1. Explaining `internal`: Blank Lines and Newline Normalization
 
-Đầu vào `internal` là:
+Input `internal` is:
 
 ~~~java
 "    Alpha  \r\n      Beta\t\r\n\r\n    Gamma "
 ~~~
 
-- `Alpha` có 4 space ở đầu và 2 space ở cuối; `Beta` có 6 space đầu và một tab ở cuối; `Gamma` có 4 space đầu và một space cuối.
-- Giữa `Beta` và `Gamma` có dòng rỗng (hai dấu `\r\n` liên tiếp). Nó **được giữ lại** thành hai dấu `<LF>` liên tiếp trong biểu diễn output.
-- Dòng cuối `Gamma` không phải blank và có 4 space đầu, nên `min = 4`; `Beta` còn 2 space.
-- Khoảng trắng cuối `Alpha`, tab cuối `Beta` và space cuối `Gamma` đều bị xóa.
-- Tất cả CRLF được chuyển thành LF; chuỗi kết quả không còn ký tự CR.
+- `Alpha` has 4 leading spaces and 2 trailing spaces; `Beta` has 6 leading spaces and a trailing tab; `Gamma` has 4 leading spaces and a trailing space.
+- Between `Beta` and `Gamma` there is a blank line (two consecutive `\r\n` sequences). It **is preserved** as two consecutive `<LF>` markers in the output representation.
+- The last line `Gamma` is non-blank and has 4 leading spaces, so `min = 4`; `Beta` keeps 2 spaces.
+- Trailing whitespace after `Alpha`, the trailing tab after `Beta`, and the trailing space after `Gamma` are all removed.
+- All CRLF sequences are converted to LF; the resulting string has no CR characters.
 
-Kết quả `Alpha<LF>..Beta<LF><LF>Gamma` thể hiện đúng cả **vị trí dòng rỗng**, **mức indent tương đối** và **newline chuẩn hóa**.
+The result `Alpha<LF>..Beta<LF><LF>Gamma` accurately shows **blank line position**, **relative indent level**, and **normalized newlines**.
 
-### 3.2. Diễn giải `withLF` và `withoutLF`: một ký tự đổi cả lề chung
+### 3.2. Explaining `withLF` and `withoutLF`: One Character Changes the Entire Common Indent
 
-`withLF` có newline cuối, vì vậy `min = 0`; `withoutLF` không có newline cuối, nên `min = 4`. Hai chuỗi có cùng nội dung hiển thị nhưng số space còn lại khác hẳn. Độ dài cũng chứng minh điều này:
+`withLF` has a trailing newline, so `min = 0`; `withoutLF` has no trailing newline, so `min = 4`. The two strings have identical visible text, yet the remaining space counts differ completely. Their lengths confirm this:
 
-- `withLF.stripIndent().length() == 21`: còn 4 space trước `Alpha`, 6 space trước `Beta` và một LF cuối.
-- `withoutLF.stripIndent().length() == 12`: không còn space trước `Alpha`, chỉ còn 2 space trước `Beta` và không có LF cuối.
+- `withLF.stripIndent().length() == 21`: 4 spaces remain before `Alpha`, 6 before `Beta`, and one trailing LF.
+- `withoutLF.stripIndent().length() == 12`: no spaces remain before `Alpha`, only 2 spaces before `Beta`, and no trailing LF.
 
-Nếu dùng `System.out.println(result)` thông thường, khác biệt này rất khó quan sát. Khi viết test, dùng `equals(...)`, `length()`, `endsWith("\n")` hoặc biểu diễn khoảng trắng như `show(...)`.
+With ordinary `System.out.println(result)`, this difference is very hard to spot. When writing tests, use `equals(...)`, `length()`, `endsWith("\n")`, or a whitespace visualizer like `show(...)`.
 
-### 3.3. Diễn giải `lastBlank` và `allBlank`
+### 3.3. Explaining `lastBlank` and `allBlank`
 
-`lastBlank` kết thúc bằng hai space sau `\n`. Hai space này làm `min = 2`, dẫn tới `..Alpha<LF>....Beta<LF>`. Không có nội dung của dòng cuối được giữ lại, nhưng dấu ngắt dòng trước nó vẫn còn.
+`lastBlank` ends with two spaces after `\n`. Those two spaces make `min = 2`, producing `..Alpha<LF>....Beta<LF>`. None of the last line's content is kept, but the line break preceding it remains.
 
-`allBlank` gồm hai dòng chứa toàn khoảng trắng và kết thúc bằng CRLF. Sau xử lý, phần khoảng trắng biến mất, song hai dấu ngắt dòng được giữ lại dưới dạng LF. Kết quả là `<LF><LF>`, **không phải chuỗi rỗng**. Trường hợp chuỗi đầu vào thật sự rỗng `""` thì `stripIndent()` trả `""`.
+`allBlank` consists of two lines containing only whitespace and ending with CRLF. After processing, the whitespace disappears, while both line breaks are preserved as LF. The result is `<LF><LF>`, **not an empty string**. When the input string is truly empty `""`, `stripIndent()` returns `""`.
 
-### 3.4. Diễn giải `mixed`: tab không bằng nhiều space
+### 3.4. Explaining `mixed`: A Tab Does Not Equal Multiple Spaces
 
-`mixed` có bốn space trước `A` và `C`, nhưng chỉ một tab trước `B`. Lề chung tính theo ký tự bằng 1. Vì vậy `A` và `C` còn ba space sau cắt lề. Một tab không được tự chuyển thành 4 space, dù editor làm nó trông rộng bằng bốn cột.
+`mixed` has four spaces before `A` and `C`, but only one tab before `B`. The common indent counted by characters is 1. Thus `A` and `C` retain three spaces after stripping. A tab is not automatically converted to 4 spaces, even if an editor renders it four columns wide.
 
-## 4. `stripIndent()` và text block: cùng quy tắc, khác đầu vào
+## 4. `stripIndent()` vs. Text Blocks: Same Rules, Different Input
 
-Text block là cú pháp ngôn ngữ chính thức từ Java 15; **trình biên dịch** chuẩn hóa line endings, loại incidental whitespace rồi xử lý escape sequences để tạo `String`. Phương thức `stripIndent()` thì hoạt động trên **giá trị `String` hiện đã có tại runtime**. Vì thế không thể lấy nguyên chuỗi có newline cuối rồi mặc định kết quả xử lý sẽ giống text block chứa nội dung trông tương tự.
+Text blocks are a standardized language syntax since Java 15; **the compiler** normalizes line endings, strips incidental whitespace, and then processes escape sequences to produce a `String`. The `stripIndent()` method operates on **a `String` value already existing at runtime**. Therefore, you cannot take a raw string ending with a newline and assume stripping it will match a text block containing visually similar text.
 
-Xét text block trong chương trình phần 3:
+Consider the text block in the Section 3 program:
 
 ~~~java
 String textBlock = """
@@ -196,22 +196,22 @@ String textBlock = """
     """;
 ~~~
 
-Dấu đóng nằm trên một dòng riêng và lề của dấu đóng được tính trong quá trình compiler phân tích phần nội dung nguồn. Compiler loại 4 space thụt chung và tạo ra chuỗi có giá trị `"Alpha\n  Beta\n"`. Khi gọi `textBlock.stripIndent()` sau đó, chuỗi runtime **đã kết thúc bằng `\n`**, nên `min = 0`; giá trị không bị cắt lề thêm.
+The closing delimiter sits on its own line, and the closing delimiter's indentation is counted when the compiler analyzes the source content. The compiler strips 4 common spaces and produces a string with value `"Alpha\n  Beta\n"`. Calling `textBlock.stripIndent()` afterward sees a runtime string **already ending with `\n`**, so `min = 0`; no further indentation is stripped.
 
-Ngược lại, chuỗi runtime viết trực tiếp:
+Conversely, a runtime string written directly:
 
 ~~~java
 String manual = "    Alpha\n      Beta\n";
 String result = manual.stripIndent();
 ~~~
 
-có giá trị **còn nguyên** 4 và 6 space trước các dòng. Vì nó kết thúc bằng `\n`, `min = 0` và hai mức indent đó vẫn còn. Đây không phải lỗi của API: **compiler đã xử lý nguồn text block trước khi sinh `String`, còn runtime method đang xử lý một giá trị khác**.
+retains **all** 4 and 6 spaces before its lines. Because it ends with `\n`, `min = 0` and both indents stay intact. This is not an API bug: **the compiler already processed the text block source before generating the `String`, whereas the runtime method is processing a different value**.
 
-Nếu bạn chỉ muốn tạo text block để gán biến trong mã Java, thường **không cần gọi `stripIndent()` lần thứ hai**; hãy kiểm tra vị trí dấu đóng để kiểm soát mức indent và newline. `stripIndent()` phát huy tác dụng khi cần chuẩn hóa một chuỗi multiline **đọc từ file, request, template engine hoặc nguồn runtime khác**, miễn là chính sách dữ liệu cho phép thay đổi whitespace.
+If you only want a text block assigned to a variable in Java code, you usually **do not need to call `stripIndent()` a second time**; check the closing delimiter's position to control indentation and trailing newline. `stripIndent()` shines when normalizing a multiline string **read from a file, request, template engine, or other runtime source**, provided the data policy permits modifying whitespace.
 
-### 4.1. Vị trí dấu đóng text block ảnh hưởng LF cuối
+### 4.1. Text Block Closing Delimiter Position Affects Trailing LF
 
-Đoạn sau minh họa một text block có newline cuối:
+The snippet below illustrates a text block with a trailing newline:
 
 ~~~java
 String withFinalLF = """
@@ -220,7 +220,7 @@ String withFinalLF = """
     """;
 ~~~
 
-Chuỗi có giá trị `"A\nB\n"`. Nếu đặt dấu đóng ngay sau `B`:
+The string has value `"A\nB\n"`. Placing the closing delimiter immediately after `B`:
 
 ~~~java
 String withoutFinalLF = """
@@ -228,11 +228,11 @@ String withoutFinalLF = """
     B""";
 ~~~
 
-thì giá trị là `"A\nB"`. Hai đoạn chỉ minh họa **giá trị compiler tạo**, không phải chương trình độc lập. Sự khác biệt có thể quan trọng nếu chuỗi được gửi đi qua giao thức yêu cầu payload chính xác.
+gives `"A\nB"`. Both snippets only illustrate **the value generated by the compiler**, not standalone programs. The distinction can matter if the string is sent over a protocol requiring an exact payload.
 
-### 4.2. Escape `\s` có thể bị xóa khi gọi `stripIndent()` thêm lần nữa
+### 4.2. The `\s` Escape Can Be Stripped If `stripIndent()` Is Called Again
 
-Trong text block, `\s` cho phép giữ một space cuối dòng vì escape được giải nghĩa **sau khi** compiler xử lý incidental whitespace:
+Inside a text block, `\s` preserves a trailing space because escapes are interpreted **after** the compiler strips incidental whitespace:
 
 ~~~java
 String withSpace = """
@@ -240,101 +240,101 @@ String withSpace = """
     """;
 ~~~
 
-Giá trị compiler tạo ra là `"tail \n"` (một space trước LF). Nhưng `withSpace.stripIndent()` là lời gọi **runtime mới**; theo hợp đồng của method, khoảng trắng cuối dòng có nội dung sẽ bị loại, nên kết quả là `"tail\n"`. Chương trình ở phần 3 đã kiểm tra hai output:
+The compiler-generated value is `"tail \n"` (one space before LF). However, `withSpace.stripIndent()` is a **new runtime call**; per the method's contract, trailing whitespace on non-blank lines is stripped, yielding `"tail\n"`. The Section 3 program verified both outputs:
 
 ~~~text
 textBlockSpace=[tail.<LF>]
 textBlockSpaceStripped=[tail<LF>]
 ~~~
 
-**Hệ quả:** đừng thêm `.stripIndent()` vào một text block vốn chứa trailing space có ý nghĩa nghiệp vụ rồi mong `\s` vẫn được bảo toàn. Cần quyết định rõ **định dạng chuỗi mong muốn** trước khi chuẩn hóa.
+**Consequence:** do not tack `.stripIndent()` onto a text block that intentionally contains meaningful trailing spaces and expect `\s` to be preserved. Decide on **the exact desired string format** before normalizing.
 
-## 5. Phân biệt với những phương thức `String` khác
+## 5. Distinguishing from Other `String` Methods
 
-| API | Quy tắc cốt lõi | Ảnh hưởng đến dòng và newline |
+| API | Core Rule | Effect on Lines and Newlines |
 | --- | --- | --- |
-| `stripIndent()` (Java 15+) | Tính lề chung theo các dòng không blank và dòng cuối; bỏ indent chung, trim cuối từng dòng | **Giữ số dấu ngắt dòng logic**, chuẩn hóa CR/CRLF thành LF; dòng blank còn vị trí |
-| `indent(int n)` (Java 12+) | Thêm `n` space nếu `n > 0`; nếu `n < 0`, bỏ tối đa `-n` ký tự whitespace đầu **mỗi dòng** | Chuẩn hóa line endings; **mỗi dòng đầu ra được kết thúc bằng LF**, kể cả đầu vào ban đầu không có LF cuối |
-| `strip()` (Java 11+) | Bỏ whitespace ở **hai đầu toàn bộ chuỗi**, không tính lề chung từng dòng | Có thể mất newline/blank lines ở **đầu và cuối chuỗi**; không tự xử lý indent nội bộ |
-| `stripLeading()` / `stripTrailing()` | Chỉ bỏ whitespace ở một đầu **toàn bộ chuỗi** | Không dùng để loại lề chung của một khối nhiều dòng |
-| `lines()` (Java 11+) | Trả luồng các dòng, không gồm ký tự ngắt dòng | **Không tạo phần tử dòng rỗng sau dấu terminator cuối**; không tự bảo toàn newline khi ghép lại |
+| `stripIndent()` (Java 15+) | Computes common indent from non-blank lines and last line; strips common indent, trims end of each line | **Preserves number of logical line breaks**, normalizes CR/CRLF to LF; blank lines keep their positions |
+| `indent(int n)` (Java 12+) | Adds `n` spaces if `n > 0`; if `n < 0`, strips up to `-n` leading whitespace chars from **each line** | Normalizes line endings; **every output line ends with LF**, even if input originally had no trailing LF |
+| `strip()` (Java 11+) | Strips whitespace at **both ends of the entire string**, does not compute common line indent | May drop newlines/blank lines at **start and end of string**; does not strip internal indentation |
+| `stripLeading()` / `stripTrailing()` | Only strips whitespace at one end of **the entire string** | Not for removing common indentation of a multi-line block |
+| `lines()` (Java 11+) | Returns stream of lines without line terminators | **Does not emit a trailing empty element after a final terminator**; does not preserve newlines when rejoined |
 
-Ví dụ `withLF.indent(-4)` trong phần 3 tạo kết quả `Alpha<LF>..Beta<LF>`, dù `withLF.stripIndent()` giữ nguyên 4 và 6 space. Hai phương thức có mục tiêu khác nhau: `indent(-4)` được yêu cầu bỏ tối đa bốn ký tự đầu **từng dòng**, còn `stripIndent()` phải **tự tính `min`** và chịu ảnh hưởng của dòng cuối rỗng.
+The `withLF.indent(-4)` example in Section 3 produced `Alpha<LF>..Beta<LF>`, even though `withLF.stripIndent()` kept the 4 and 6 spaces. The two methods have different goals: `indent(-4)` is instructed to drop up to four leading characters from **each line**, whereas `stripIndent()` must **compute `min` itself** and is affected by the empty last line.
 
-Khi biết chính xác số space cần bỏ và muốn xử lý cả chuỗi kết thúc bằng newline, `indent(-4)` có thể thích hợp hơn, nhưng cần nhớ nó **cũng có thể thêm newline cuối** đối với chuỗi vốn không có newline. Khi muốn duy trì đúng byte payload, không thay thế hai hàm cho nhau mà không có test.
+When you know the exact number of spaces to remove and want to handle strings ending in a newline, `indent(-4)` can be more suitable, though remember it **can also add a trailing newline** to a string that originally had none. When preserving exact payload bytes, do not swap the two methods without testing.
 
-Một lưu ý tinh tế: `String.lines()` thường không tạo phần tử rỗng cuối nếu chuỗi kết thúc bằng `\n`; trong khi quy tắc `stripIndent()` vẫn xét dòng cuối rỗng để tính `min`. Vì vậy tự viết `stream = source.lines()...` rồi loại indent dựa trên các phần tử này có thể cho kết quả **khác** `source.stripIndent()`. Nếu tự triển khai, phải mô tả và kiểm thử rõ chính sách newline cuối.
+One subtle point: `String.lines()` normally does not yield a final empty element when a string ends with `\n`, whereas `stripIndent()`'s rules still consider the empty last line when computing `min`. Therefore, writing `stream = source.lines()...` and stripping indentation from those elements can produce a **different** result from `source.stripIndent()`. If implementing it manually, document and test the trailing-newline policy explicitly.
 
-## 6. Các tình huống ứng dụng thực tế
+## 6. Practical Usage Scenarios
 
-### 6.1. Chuẩn hóa văn bản đa dòng trước khi hiển thị
+### 6.1. Normalizing Multi-Line Text Before Display
 
-Một ứng dụng nhận phần mô tả nhiều dòng từ file hoặc hệ thống khác. Nếu nghiệp vụ cho phép **bỏ khoảng trắng thụt chung và space cuối dòng**, `stripIndent()` giúp giữ lại cấu trúc lồng nhau tương đối và các dòng rỗng. Nên chạy test cho các mẫu có/không có LF cuối, CRLF, dòng blank ở giữa, dòng cuối chỉ chứa space.
+An application receives a multi-line description from a file or external system. If business rules allow **dropping common leading indentation and trailing line spaces**, `stripIndent()` preserves relative nesting and blank lines. Test samples with/without trailing LF, CRLF, middle blank lines, and whitespace-only last lines.
 
-**Lưu ý:** Nếu đầu vào luôn kết thúc bằng LF và bạn muốn loại indent, `stripIndent()` có thể **không** thực hiện điều bạn kỳ vọng vì `min = 0`. Hãy quyết định chính sách newline trước; không tự động gọi thêm `strip()` một cách mù quáng vì `strip()` có thể làm mất cả newline/blank line có ý nghĩa.
+**Note:** If input always ends with LF and you want to strip indentation, `stripIndent()` may **not** do what you expect because `min = 0`. Decide the newline policy first; do not blindly chain `strip()`, because `strip()` can remove meaningful newlines/blank lines.
 
-### 6.2. Xử lý JSON, YAML, SQL hoặc template
+### 6.2. Handling JSON, YAML, SQL, or Templates
 
-Dòng rỗng và số space có thể mang ý nghĩa:
+Blank lines and space counts can carry meaning:
 
-- **YAML hoặc code block:** mức indent tương đối có thể thay đổi cách diễn giải; cần test chuỗi sau xử lý với parser thích hợp.
-- **SQL nhiều dòng:** `stripIndent()` chỉ định dạng chuỗi, **không ngăn SQL injection**; giá trị động vẫn cần tham số hóa qua `PreparedStatement`.
-- **JSON:** nên dùng serializer/parser đúng chuẩn cho dữ liệu động, thay vì coi xử lý indent là bước xác thực hoặc escape dữ liệu.
-- **Markdown, email, mẫu văn bản:** newline cuối và các dòng blank có thể ảnh hưởng tới hiển thị; không bỏ chúng nếu sản phẩm cần giữ.
+- **YAML or code blocks:** relative indent levels can alter interpretation; test the processed string with the appropriate parser.
+- **Multi-line SQL:** `stripIndent()` only formats strings; it **does not prevent SQL injection**; dynamic values still require parameterization via `PreparedStatement`.
+- **JSON:** use a proper standard serializer/parser for dynamic data rather than treating indent stripping as validation or escaping.
+- **Markdown, email, text templates:** trailing newlines and blank lines can affect rendering; do not strip them if the product needs them preserved.
 
-### 6.3. Dữ liệu cần giữ nguyên tuyệt đối
+### 6.3. Data Requiring Strict Integrity
 
-Khi dữ liệu đang được ký số, băm, so sánh checksum, truyền qua giao thức có yêu cầu CRLF, hoặc chứa khoảng trắng cuối dòng có ý nghĩa, **không nên âm thầm gọi `stripIndent()`**. Phương thức có thể chuyển `\r\n` thành `\n`, loại trailing whitespace và thay đổi byte được mã hóa. Nếu hệ thống cần canonicalization, các bên phải thống nhất thuật toán, encoding và thời điểm áp dụng, rồi kiểm tra byte cuối cùng trước ký/xác minh.
+When data is being digitally signed, hashed, checksummed, sent over a protocol requiring CRLF, or contains meaningful trailing whitespace, **do not silently call `stripIndent()`**. The method can convert `\r\n` to `\n`, drop trailing whitespace, and alter encoded bytes. If a system requires canonicalization, all parties must agree on the algorithm, encoding, and timing, then verify the final bytes before signing/verifying.
 
-## 7. Lỗi phổ biến và cách chẩn đoán
+## 7. Common Mistakes and Diagnostics
 
-**Sai lầm 1 — “`stripIndent()` luôn đưa dòng ít thụt nhất về cột 0.”**  
-Sai với chuỗi kết thúc bằng newline: dòng cuối rỗng khiến `min = 0`. Kiểm tra `endsWith("\n")`, `endsWith("\r")` hoặc `endsWith("\r\n")`; quan sát chiều dài và ký tự cuối.
+**Mistake 1 — "`stripIndent()` always brings the least-indented line to column 0."**  
+False for strings ending with a newline: the empty last line makes `min = 0`. Check `endsWith("\n")`, `endsWith("\r")`, or `endsWith("\r\n")`; inspect length and trailing characters.
 
-**Sai lầm 2 — “Một dòng trống giữa block làm lề chung thành 0.”**  
-Không đúng. Dòng blank **nằm giữa** không tham gia tính `min`; **dòng cuối** mới được xét cả khi blank. Dù vậy, các dòng blank vẫn còn dưới dạng dòng rỗng trong kết quả.
+**Mistake 2 — "A blank line in the middle of a block makes common indent 0."**  
+Incorrect. Blank lines **in the middle** do not participate in computing `min`; only **the last line** is considered even when blank. Even so, blank lines remain as empty lines in the output.
 
-**Sai lầm 3 — “`stripIndent()` xóa luôn các dòng trống.”**  
-Không. Nó biến nội dung dòng blank thành `""`, nhưng vẫn duy trì số terminator logic. Với `" \t\r\n  \r\n"`, kết quả là `"\n\n"`.
+**Mistake 3 — "`stripIndent()` deletes blank lines completely."**  
+No. It turns blank line contents into `""`, while preserving the number of logical terminators. For `" \t\r\n  \r\n"`, the result is `"\n\n"`.
 
-**Sai lầm 4 — “Kết quả giữ nguyên CRLF gốc.”**  
-Không. Phương thức chuẩn hóa các line terminator `\n`, `\r` và `\r\n` thành LF. Nếu protocol yêu cầu CRLF, hãy xử lý định dạng đó tại tầng giao thức và kiểm thử byte thực tế.
+**Mistake 4 — "The output preserves the original CRLF."**  
+No. The method normalizes `\n`, `\r`, and `\r\n` line terminators to LF. If a protocol requires CRLF, format it at the protocol layer and test actual bytes.
 
-**Sai lầm 5 — “Tab hiển thị bằng 4 space nên tính indent bằng 4.”**  
-Không. Khi tính lề, tab là **một ký tự whitespace**. Bật tính năng hiện dấu cách/tab trong IDE và dùng test nếu có nguồn trộn tab/space.
+**Mistake 5 — "A tab renders as 4 spaces, so indent counts as 4."**  
+No. When computing indentation, a tab is **one whitespace character**. Enable visible whitespace in your IDE and write tests if sources mix tabs and spaces.
 
-**Sai lầm 6 — “`\s` trong text block luôn được giữ dù gọi `stripIndent()`.”**  
-Không. `\s` giúp bảo toàn dấu cách trong **bước compiler xử lý text block**, nhưng lời gọi `stripIndent()` **sau đó** sẽ loại trailing space trên dòng có nội dung.
+**Mistake 6 — "`\s` in a text block is always kept even if `stripIndent()` is called."**  
+No. `\s` preserves a space during **the compiler's text block step**, but a **subsequent** runtime `stripIndent()` call strips trailing spaces on non-blank lines.
 
-**Sai lầm 7 — “`stripIndent()` cũng như `strip()` hoặc `indent(-n)`.”**  
-Sai về cả việc tính lề và hành vi newline. Chọn đúng API theo yêu cầu, đặc biệt khi đầu vào kết thúc bằng line terminator.
+**Mistake 7 — "`stripIndent()` is the same as `strip()` or `indent(-n)`."**  
+Wrong in both indent calculation and newline behavior. Choose the right API for the requirement, especially when input ends with a line terminator.
 
-**Sai lầm 8 — “Chỉ cần nhìn kết quả của `println` là biết chính xác whitespace.”**  
-Khoảng trắng thường vô hình trong terminal. Hãy dùng `equals(...)`, `length()`, `codePoints()`, hoặc một hàm hiển thị ký tự như `show(...)`; với file/giao thức nhạy cảm, so sánh byte theo encoding xác định.
+**Mistake 8 — "Just looking at `println` output shows exact whitespace."**  
+Whitespace is usually invisible in a terminal. Use `equals(...)`, `length()`, `codePoints()`, or a character-rendering helper like `show(...)`; for sensitive files/protocols, compare bytes under an explicit encoding.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-**Câu 1.** `"   A\n     B".stripIndent()` có lề chung bằng bao nhiêu, và tạo ra gì?  
-**Đáp án:** `min = 3`; kết quả `"A\n  B"`, không có newline cuối.
+**Question 1.** What is the common indent of `"   A\n     B".stripIndent()`, and what does it produce?  
+**Answer:** `min = 3`; result `"A\n  B"`, with no trailing newline.
 
-**Câu 2.** Nếu thêm `\n` vào cuối chuỗi ở câu 1 thì sao?  
-**Đáp án:** Dòng cuối rỗng làm `min = 0`; kết quả giữ indent `"   A\n     B\n"`.
+**Question 2.** What happens if `\n` is appended to the end of the string in Question 1?  
+**Answer:** The empty last line makes `min = 0`; the result preserves indentation: `"   A\n     B\n"`.
 
-**Câu 3.** Trong `"   A\n \n     B"`, dòng giữa gồm một space có kéo `min` xuống 1 không?  
-**Đáp án:** Không, vì đó là dòng blank **ở giữa**. `min = 3`, kết quả `"A\n\n  B"`.
+**Question 3.** In `"   A\n \n     B"`, does the middle line consisting of one space pull `min` down to 1?  
+**Answer:** No, because it is a blank line **in the middle**. `min = 3`, result `"A\n\n  B"`.
 
-**Câu 4.** `" \r\n \r\n".stripIndent()` trả về gì?  
-**Đáp án:** `"\n\n"`, vì hai terminator được giữ nhưng blank lines trở thành chuỗi rỗng.
+**Question 4.** What does `" \r\n \r\n".stripIndent()` return?  
+**Answer:** `"\n\n"`, because the two terminators are preserved while blank lines become empty strings.
 
-**Câu 5.** Tại sao `"   A\n     B\n".indent(-3)` có thể cho kết quả khác `stripIndent()`?  
-**Đáp án:** `indent(-3)` bỏ tối đa ba ký tự đầu trên từng dòng theo yêu cầu; `stripIndent()` tự tính lề chung và tính cả dòng cuối rỗng, nên không bỏ indent ở ví dụ này.
+**Question 5.** Why can `"   A\n     B\n".indent(-3)` produce a different result from `stripIndent()`?  
+**Answer:** `indent(-3)` removes up to three leading characters on each line as requested; `stripIndent()` computes common indent automatically and includes the empty last line, so it strips no indentation in this example.
 
-**Câu 6.** Khi cần ký dữ liệu gốc có CRLF, có nên gọi `stripIndent()` trước khi tính chữ ký mà không có thỏa thuận từ hai phía?  
-**Đáp án:** Không. Phương thức chuẩn hóa line endings và có thể thay đổi nội dung; chữ ký/checksum phải dùng cùng biểu diễn byte đã thống nhất.
+**Question 6.** When needing to sign raw data containing CRLF, should you call `stripIndent()` before computing the signature without agreement from both parties?  
+**Answer:** No. The method normalizes line endings and can alter content; signatures/checksums must use the same agreed byte representation.
 
-## 9. Tài liệu chính thức
+## 9. Official Documentation
 
-- [Java SE 26 — `String.stripIndent()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#stripIndent()) — hợp đồng về dòng blank, xác định `min`, chuẩn hóa LF, newline cuối và `Since: 15`.
-- [Java SE 26 — `String.indent(int)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#indent(int)) — để phân biệt quy tắc indent tường minh và newline cuối.
-- [Java SE 25 — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) — cách compiler xử lý incidental whitespace, vị trí dấu đóng và newline.
-- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378) — mô tả thiết kế khi text blocks trở thành tính năng chuẩn trong Java 15.
+- [Java SE 26 — `String.stripIndent()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#stripIndent()) — contract on blank lines, determining `min`, LF normalization, trailing newline, and `Since: 15`.
+- [Java SE 26 — `String.indent(int)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#indent(int)) — to distinguish explicit indentation rules and trailing newline behavior.
+- [Java SE 25 — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) — how the compiler processes incidental whitespace, closing delimiter position, and newlines.
+- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378) — design description when text blocks became a standard feature in Java 15.

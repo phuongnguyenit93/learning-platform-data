@@ -1,93 +1,93 @@
-# Chuỗi escape không hợp lệ và `IllegalArgumentException` khi giải mã dữ liệu biểu mẫu
+# Invalid Escape Sequences and `IllegalArgumentException` When Decoding Form Data
 
-*Ngữ cảnh Java 10 — Mã hóa dữ liệu biểu mẫu. Bài học dùng `java.net.URLDecoder` và `URLEncoder` với overload nhận `Charset` được bổ sung từ Java 10; đối chiếu hành vi với tài liệu Java hiện hành và ví dụ Java 17+ chạy được. Trọng tâm: **khi nào chuỗi `%HH` sai cú pháp**, khi nào xảy ra `IllegalArgumentException`, và tại sao byte UTF-8 lỗi là một trường hợp khác.*
+*Context: Java 10 — Form Data Encoding. This lesson uses `java.net.URLDecoder` and `URLEncoder` with the `Charset`-accepting overloads added in Java 10; behavior is cross-checked against current Java documentation and runnable Java 17+ examples. Focus: **when a `%HH` sequence is syntactically invalid**, when `IllegalArgumentException` occurs, and why invalid UTF-8 bytes are a different case.*
 
-## 1. Kết luận nhanh
+## 1. Quick summary
 
-Dữ liệu HTML form kiểu `application/x-www-form-urlencoded` sử dụng một quy tắc escape đặc biệt:
+HTML form data in `application/x-www-form-urlencoded` format uses a specific escape rule:
 
-- Dấu `+` biểu diễn **dấu cách** U+0020.
-- Chuỗi `%HH` biểu diễn **một byte**, trong đó `H` là **một chữ số hexadecimal ASCII** thuộc `0–9`, `A–F` hoặc `a–f`.
-- Một hoặc nhiều byte được percent-encode liền nhau có thể tạo thành ký tự Unicode theo charset được chỉ định, thông thường là **UTF-8**.
-- Dấu phần trăm muốn xuất hiện như dữ liệu thường phải được encode thành `%25`.
-- Dấu cộng thật muốn xuất hiện trong giá trị phải được encode thành `%2B`.
+- `+` represents **space** U+0020.
+- `%HH` represents **one byte**, where `H` is an **ASCII hexadecimal digit** from `0–9`, `A–F`, or `a–f`.
+- One or more consecutive percent-encoded bytes can form a Unicode character according to the specified charset, typically **UTF-8**.
+- A literal percent sign appearing as normal data must be encoded as `%25`.
+- A literal plus sign appearing inside a value must be encoded as `%2B`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String value = URLDecoder.decode("name=Lan+Anh%26Co", StandardCharsets.UTF_8);
-// Kết quả: "name=Lan Anh&Co"
+// Result: "name=Lan Anh&Co"
 ~~~
 
-Trên các triển khai OpenJDK hiện hành, những escape sai cú pháp như `"%"`, `"%A"`, `"%GG"` thường khiến `URLDecoder.decode(...)` ném **`IllegalArgumentException`**. Javadoc chung vẫn lưu ý cách xử lý chuỗi escape bất hợp lệ có thể tùy implementation: một implementation có thể để nguyên chuỗi bất hợp lệ hoặc ném ngoại lệ. Vì vậy, **đừng tuyên bố mọi implementation Java chắc chắn ném cùng một lỗi cho từng chuỗi bất hợp lệ**.
+On current OpenJDK implementations, syntactically invalid escapes like `"%"`, `"%A"`, `"%GG"` typically cause `URLDecoder.decode(...)` to throw **`IllegalArgumentException`**. The general Javadoc still notes that handling of illegal escape strings may be implementation-dependent: an implementation might leave an illegal string unchanged or throw an exception. Therefore, **do not claim every Java implementation is guaranteed to throw the exact same error for every invalid string**.
 
-Một phân biệt rất quan trọng:
+A very important distinction:
 
-- `"%GG"`: **sai cú pháp percent-escape**, vì `G` không phải chữ số hex → trên OpenJDK thông dụng ném `IllegalArgumentException`.
-- `"%C3%28"`: **đúng cú pháp percent-escape** vì `C3` và `28` đều là hex hợp lệ, nhưng các byte ấy **không tạo thành chuỗi UTF-8 hợp lệ** → `URLDecoder.decode(..., UTF_8)` có thể trả về ký tự thay thế `U+FFFD`, **không nhất thiết ném `IllegalArgumentException`**.
+- `"%GG"`: **percent-escape syntax error**, because `G` is not a hex digit → on standard OpenJDK throws `IllegalArgumentException`.
+- `"%C3%28"`: **valid percent-escape syntax** because `C3` and `28` are both valid hex, yet those bytes **do not form a valid UTF-8 sequence** → `URLDecoder.decode(..., UTF_8)` can return the replacement character `U+FFFD`, **not necessarily throwing `IllegalArgumentException`**.
 
-Điều đó ảnh hưởng trực tiếp tới validation, bảo mật, xử lý lỗi HTTP 400 và kiểm thử.
+This directly affects validation, security, HTTP 400 error handling, and testing.
 
-## 2. Đúng bối cảnh: form encoding chứ không phải mọi loại URL
+## 2. Right context: form encoding, not every kind of URL
 
-`URLDecoder` là bộ giải mã **HTML form**; nó không phải một bộ giải mã chung cho tất cả các thành phần URI. Tên đầy đủ trong Java:
+`URLDecoder` is an **HTML form** decoder; it is not a general decoder for all URI components. Full names in Java:
 
 ~~~java
 java.net.URLDecoder
 java.net.URLEncoder
 ~~~
 
-Các API này hỗ trợ `application/x-www-form-urlencoded`, thường gặp ở thân form POST hoặc query string được xử lý theo quy ước form. Ngữ nghĩa của ký tự `+` là điểm khác biệt đáng nhớ:
+These APIs support `application/x-www-form-urlencoded`, commonly seen in POST form bodies or query strings handled under form conventions. The semantics of the `+` character is a memorable difference:
 
 ~~~java
 URLDecoder.decode("a+b", StandardCharsets.UTF_8);   // "a b"
 URLDecoder.decode("a%2Bb", StandardCharsets.UTF_8); // "a+b"
 ~~~
 
-Trong một đường dẫn URL thông thường, `+` không tự mặc định tương đương dấu cách theo quy tắc của `URLDecoder`. Đưa nguyên đường dẫn, fragment hoặc URL đầy đủ vào `URLDecoder` có thể làm **thay đổi dữ liệu không mong muốn**. Hãy dùng API URI/framework tương ứng với thành phần URI cần xử lý; chỉ dùng form decoder cho **giá trị thực sự được form-encode**.
+In an ordinary URL path, `+` does not default to meaning a space according to `URLDecoder`'s rules. Passing a whole path, fragment, or full URL into `URLDecoder` can cause **unintended data changes**. Use the URI/framework API matching the URI component being processed; use the form decoder only for **values actually form-encoded**.
 
-**Đặc biệt:** URL query string là một cấu trúc gồm **tên tham số và giá trị**, thường có dấu `&` và `=` làm delimiters. `URLDecoder` chỉ giải mã **một chuỗi theo quy tắc form**, không tự xác định đâu là tên tham số, đâu là giá trị hay đâu là dấu phân cách thực sự.
+**Specifically:** a URL query string is a structure consisting of **parameter names and values**, usually with `&` and `=` as delimiters. `URLDecoder` only decodes **a string per form rules**, and does not automatically determine what is a parameter name, a value, or an actual separator.
 
-## 3. Quy tắc `%HH`: ký tự `%` không phải dữ liệu thường
+## 3. `%HH` rules: `%` is not ordinary data
 
-Dạng hợp lệ:
-
-~~~text
-%20  -> byte 0x20  -> dấu cách trong UTF-8
-%2B  -> byte 0x2B  -> dấu cộng +
-%25  -> byte 0x25  -> dấu %
-%26  -> byte 0x26  -> dấu &
-%3D  -> byte 0x3D  -> dấu =
-%C3%A9 -> bytes C3 A9 -> ký tự é trong UTF-8
-~~~
-
-Hai vị trí sau `%` **phải tồn tại** và phải là chữ số hex hợp lệ. Do đó:
+Valid forms:
 
 ~~~text
-%          Thiếu cả hai chữ số hex
-%2         Thiếu chữ số hex thứ hai
-%A         Thiếu chữ số hex thứ hai
-%GG        G không phải chữ số hex
-%2Z        Z không phải chữ số hex
-%Z2        Z không phải chữ số hex
-%u0041     Không phải cú pháp %HH; %u không hợp lệ trong form encoding
+%20  -> byte 0x20  -> space in UTF-8
+%2B  -> byte 0x2B  -> plus sign +
+%25  -> byte 0x25  -> percent sign %
+%26  -> byte 0x26  -> ampersand &
+%3D  -> byte 0x3D  -> equals sign =
+%C3%A9 -> bytes C3 A9 -> letter é in UTF-8
 ~~~
 
-**Không có escape `%uXXXX` trong quy tắc HTML form encoding.** Đây là điểm dễ nhầm với một số dạng escape của ngôn ngữ lập trình hoặc cú pháp lịch sử không thuộc chuẩn xử lý biểu mẫu. Để encode Unicode, cần mã hóa ký tự thành **byte theo charset**, sau đó percent-encode từng byte cần escape.
+Both positions after `%` **must exist** and must be valid hex digits. Hence:
 
-Ví dụ chữ `é` trong UTF-8:
+~~~text
+%          Missing both hex digits
+%2         Missing the second hex digit
+%A         Missing the second hex digit
+%GG        G is not a hex digit
+%2Z        Z is not a hex digit
+%Z2        Z is not a hex digit
+%u0041     Not %HH syntax; %u is invalid in form encoding
+~~~
+
+**There is no `%uXXXX` escape in HTML form encoding rules.** This is easy to confuse with escapes in some programming languages or historical non-standard form handling syntaxes. To encode Unicode, convert characters into **bytes per charset**, then percent-encode each byte requiring escaping.
+
+Example for `é` in UTF-8:
 
 ~~~text
 é  -> UTF-8: C3 A9  -> %C3%A9
 ~~~
 
-Không encode thành `%u00E9` rồi yêu cầu `URLDecoder` hiểu như JavaScript Unicode escape.
+Do not encode as `%u00E9` and expect `URLDecoder` to understand it like a JavaScript Unicode escape.
 
-### 3.1. Hex chữ hoa và chữ thường
+### 3.1. Uppercase and lowercase hex
 
-Cả `%2B` và `%2b` đều hợp lệ: chữ hex `A–F` và `a–f` biểu diễn cùng giá trị nibble. Trong một hệ thống muốn canonical encoding, có thể chuẩn hóa cách viết, nhưng **việc viết hoa chữ hex không phải điều kiện để decode hợp lệ**.
+Both `%2B` and `%2b` are valid: hex digits `A–F` and `a–f` represent the same nibble value. In a system wanting canonical encoding, formatting can be standardized, yet **uppercase hex is not a requirement for valid decoding**.
 
-### 3.2. Dấu phần trăm trong dữ liệu phải được encode
+### 3.2. Percent signs in data must be encoded
 
 ~~~java
 var raw = "discount=20%";
@@ -95,114 +95,114 @@ var encoded = URLEncoder.encode(raw, StandardCharsets.UTF_8);
 // "discount%3D20%25"
 ~~~
 
-Nếu gửi trực tiếp `"discount=20%"` như một thành phần form-encoded cần giải mã, ký tự `%` ở cuối có thể bị xem là mở đầu một escape thiếu dữ liệu. Đừng dùng thao tác thay chuỗi `" " -> "+"` như một bộ encoder: nó không xử lý được dấu phần trăm, dấu cộng và các ký tự khác.
+If you send `"discount=20%"` directly as a form-encoded component to decode, the trailing `%` can be seen as introducing an incomplete escape. Do not use `" " -> "+"` string replacement as an encoder: it fails to handle percent signs, plus signs, and other characters.
 
-## 4. `URLDecoder.decode(String, Charset)` — overload Java 10 còn áp dụng
+## 4. `URLDecoder.decode(String, Charset)` — the still-applicable Java 10 overload
 
-Với Java 10 trở lên, có thể chỉ rõ charset bằng một object kiểu `Charset`:
+With Java 10 or later, you can specify the charset explicitly with a `Charset` object:
 
 ~~~java
 String decoded = URLDecoder.decode(encoded, StandardCharsets.UTF_8);
 ~~~
 
-Chữ ký:
+Signature:
 
 ~~~java
 public static String decode(String s, Charset charset)
 ~~~
 
-Nó nằm trong `java.net.URLDecoder` và **không khai báo checked exception**. Khi chuỗi escape sai cú pháp và implementation quyết định từ chối, caller có thể nhận `IllegalArgumentException`.
+It is in `java.net.URLDecoder` and **declares no checked exceptions**. When an escape string is syntactically invalid and the implementation chooses to reject it, the caller can receive `IllegalArgumentException`.
 
-Các trường hợp khác:
+Other cases:
 
 - `s == null` → `NullPointerException`.
 - `charset == null` → `NullPointerException`.
-- `s` hợp lệ về cú pháp nhưng chứa byte không giải mã hợp lệ theo charset → **chính sách thay thế ký tự lỗi** của phương thức; không đồng nhất với lỗi percent-escape.
-- `s` rỗng → kết quả là chuỗi rỗng.
-- Một dấu `+` không có percent-escape vẫn được đổi thành dấu cách khi decode form.
+- `s` is syntactically valid yet contains bytes that do not decode validly under the charset → the method's **invalid-character replacement policy**; not identical to a percent-escape error.
+- `s` is empty → result is an empty string.
+- An unescaped `+` sign is still converted to a space during form decoding.
 
-So với overload cũ:
+Compared to the older overload:
 
 ~~~java
 URLDecoder.decode(encoded, "UTF-8");
 ~~~
 
-Dạng nhận `String enc` vẫn tồn tại và có thể ném checked `UnsupportedEncodingException` khi tên encoding không được hỗ trợ. Dạng nhận `Charset` có ưu điểm dùng hằng được compiler nhận biết, ví dụ `StandardCharsets.UTF_8`, và tránh lookup tên charset bằng chuỗi.
+The form accepting `String enc` still exists and can throw checked `UnsupportedEncodingException` when the encoding name is unsupported. The `Charset` form has the advantage of using compiler-recognized constants, such as `StandardCharsets.UTF_8`, and avoids looking up charset names by string.
 
-Overload không chỉ định charset:
+The overload without a charset:
 
 ~~~java
 URLDecoder.decode(encoded);
 ~~~
 
-đã bị **deprecated**, vì kết quả có thể phụ thuộc charset mặc định. Bài học hiện hành nên ưu tiên overload nhận `Charset`, nhất là đối với giao thức có encoding xác định. Không nên nhầm `IllegalArgumentException` do percent sai với `UnsupportedEncodingException` của overload nhận tên charset.
+is **deprecated**, because results can depend on the default charset. Modern lessons should prefer the `Charset` overload, especially for protocols with a defined encoding. Do not confuse `IllegalArgumentException` from invalid percent escapes with `UnsupportedEncodingException` from the charset-name overload.
 
-## 5. Phân biệt ba loại vấn đề thường bị gộp nhầm
+## 5. Distinguishing three issues commonly lumped together
 
-| Tình huống | Ví dụ | Ý nghĩa | Xử lý |
+| Scenario | Example | Meaning | Handling |
 | --- | --- | --- | --- |
-| **Escape sai cú pháp** | `"%GG"` | Không thể đọc thành một byte hex | Trên OpenJDK ném `IllegalArgumentException`; kiểm tra grammar nếu cần quy tắc độc lập implementation |
-| **Escape thiếu chữ số** | `"abc%"`, `"abc%4"` | Một `%` không đi kèm đủ hai nibble | Trên OpenJDK ném `IllegalArgumentException` |
-| **Escape hợp lệ, byte charset sai** | `"%C3%28"` dùng UTF-8 | Hai triplet đều hợp lệ, nhưng byte sequence không phải UTF-8 hợp lệ | `URLDecoder` có thể thay bằng `U+FFFD`; dùng strict `CharsetDecoder` nếu yêu cầu từ chối |
-| **Escape hợp lệ, byte điều khiển** | `"%00"` | Byte NUL là giá trị percent hợp lệ | Decode có thể tạo ký tự điều khiển; validation nghiệp vụ phải tự quyết định chấp nhận |
-| **Dữ liệu được decode hai lần** | `"%252B"` | Lần 1 ra `"%2B"`, lần 2 ra `"+"` | Decode đúng một lần ở ranh giới form; tránh double decoding |
-| **Dùng sai bối cảnh** | `"a+b"` là một path literal | `URLDecoder` đổi `+` thành space | Không dùng form decoder cho URL path nói chung |
-| **Charset khác với nguồn** | `"%E9"` nhưng dùng UTF-8 thay vì ISO-8859-1 | Byte hợp lệ về percent nhưng không phù hợp encoding được cho | Xác định charset theo hợp đồng, không đoán ngẫu nhiên |
+| **Syntactically invalid escape** | `"%GG"` | Cannot be parsed into a hex byte | On OpenJDK throws `IllegalArgumentException`; validate grammar if implementation-independent rules are needed |
+| **Escape missing digits** | `"abc%"`, `"abc%4"` | A `%` is not followed by two nibbles | On OpenJDK throws `IllegalArgumentException` |
+| **Valid escape, invalid charset bytes** | `"%C3%28"` using UTF-8 | Both triplets are valid, yet the byte sequence is not valid UTF-8 | `URLDecoder` may replace with `U+FFFD`; use a strict `CharsetDecoder` if rejection is required |
+| **Valid escape, control byte** | `"%00"` | NUL byte is a valid percent value | Decoding can produce a control character; business validation must decide acceptance |
+| **Data decoded twice** | `"%252B"` | 1st pass yields `"%2B"`, 2nd pass yields `"+"` | Decode exactly once at the form boundary; avoid double decoding |
+| **Used in wrong context** | `"a+b"` as a path literal | `URLDecoder` turns `+` into a space | Do not use the form decoder for general URL paths |
+| **Charset differs from source** | `"%E9"` yet using UTF-8 instead of ISO-8859-1 | Valid percent byte yet inappropriate for the given encoding | Determine charset by contract, do not guess randomly |
 
-Từ bảng trên, `IllegalArgumentException` không phải một công cụ phát hiện **tất cả** văn bản lỗi và cũng không phải một sanitizer. Nó xử lý một nhóm lỗi cú pháp theo implementation. Với dữ liệu đầu vào quan trọng, cần validation theo lớp.
+From the table above, `IllegalArgumentException` is not a tool for detecting **all** malformed text, nor is it a sanitizer. It handles a subset of syntax errors depending on implementation. For important input data, layered validation is required.
 
-### 5.1. Không coi `%00` là một malformed escape
+### 5.1. Do not treat `%00` as a malformed escape
 
 ~~~java
 String value = URLDecoder.decode("%00", StandardCharsets.UTF_8);
-// value chứa U+0000, không phải chuỗi rỗng.
+// value contains U+0000, not an empty string.
 ~~~
 
-Byte `00` là hexadecimal hợp lệ. Nếu ứng dụng không cho control characters trong tên file, token, mã sản phẩm hoặc dữ liệu đăng nhập, phải **kiểm tra sau decode**, không dựa vào ngoại lệ của URLDecoder. Điều tương tự áp dụng cho một số ký tự phân cách/điều khiển khác được percent-encode hợp lệ.
+Byte `00` is valid hexadecimal. If the application forbids control characters in filenames, tokens, product codes, or login data, it must **check after decoding**, not rely on a URLDecoder exception. The same applies to several other separator/control characters that are validly percent-encoded.
 
-### 5.2. Không dựa vào nội dung thông báo của ngoại lệ
+### 5.2. Do not rely on exception message contents
 
-`IllegalArgumentException` là loại exception hữu ích để phát hiện lỗi, nhưng **thông báo lỗi** có thể khác giữa phiên bản JDK/implementation. Không nên:
+`IllegalArgumentException` is a useful exception type for detecting errors, yet the **error message** can differ across JDK versions/implementations. Do not write:
 
 ~~~java
 if (e.getMessage().contains("hex")) {
-    // Quyết định nghiệp vụ quan trọng dựa trên thông báo.
+    // Critical business decision based on the message.
 }
 ~~~
 
-Thay vào đó, bắt đúng loại ngoại lệ, ghi nhận mã lỗi nội bộ theo chính sách và trả thông báo an toàn cho người gửi. Khi cần phân loại chi tiết “thiếu hai chữ số” với “không phải hex”, sử dụng **validator riêng** với mã lỗi ổn định.
+Instead, catch the appropriate exception type, record an internal error code per policy, and return a safe message to the sender. When needing to distinguish "missing two digits" from "non-hex", use a **dedicated validator** with stable error codes.
 
-## 6. Vì sao `%C3%28` không giống `%GG`?
+## 6. Why isn't `%C3%28` the same as `%GG`?
 
-Xét hai đầu vào:
+Consider two inputs:
 
 ~~~text
 %GG
 %C3%28
 ~~~
 
-Với `%GG`, không thể đổi `GG` thành byte — đây là lỗi ở bước **phân tích percent-escape**.
+With `%GG`, `GG` cannot be converted into a byte — this is an error at the **percent-escape parsing** step.
 
-Với `%C3%28`:
+With `%C3%28`:
 
 - `%C3` → byte `C3`.
-- `%28` → byte `28` (ký tự `(` ở bảng ASCII).
-- Hai byte này không phải một chuỗi UTF-8 hợp lệ vì byte `C3` cần một byte tiếp diễn phù hợp, nhưng `28` không phải continuation byte.
+- `%28` → byte `28` (character `(` in ASCII).
+- These two bytes are not a valid UTF-8 sequence because byte `C3` requires a valid continuation byte, yet `28` is not a continuation byte.
 
-Tài liệu Java hiện hành của `URLDecoder.decode(String,Charset)` ghi rằng **byte lỗi được thay bằng giá trị thay thế của Charset**. Ví dụ:
+Current Java documentation for `URLDecoder.decode(String,Charset)` states that **erroneous bytes are replaced with the Charset's replacement value**. Example:
 
 ~~~java
 var decoded = URLDecoder.decode("%C3%28", StandardCharsets.UTF_8);
-System.out.println(decoded.equals("\uFFFD(")); // true trên JDK được kiểm thử
+System.out.println(decoded.equals("\uFFFD(")); // true on the tested JDK
 ~~~
 
-Ký tự `\uFFFD` là **Unicode Replacement Character**. Sự hiện diện của ký tự này không phải lúc nào cũng chứng minh byte đầu vào lỗi: một client có thể gửi **chính ký tự U+FFFD hợp lệ** dưới dạng `%EF%BF%BD`. Vì vậy, không nên xây một bộ phân tích UTF-8 strict chỉ bằng cách kiểm tra `result.contains("\uFFFD")`; cách ấy có thể từ chối dữ liệu hợp lệ.
+The character `\uFFFD` is the **Unicode Replacement Character**. The presence of this character does not always prove the input bytes were invalid: a client could send the **valid character U+FFFD itself** as `%EF%BF%BD`. Therefore, do not build a strict UTF-8 parser merely by checking `result.contains("\uFFFD")`; that approach can reject valid data.
 
-Muốn phân biệt một chuỗi byte UTF-8 bị hỏng với một chuỗi Unicode U+FFFD được gửi hợp lệ, phải kiểm tra **chính bytes** bằng `CharsetDecoder` với hành động `CodingErrorAction.REPORT`, thay vì chỉ nhìn kết quả String đã qua cơ chế replacement.
+To distinguish a corrupted UTF-8 byte sequence from a validly sent Unicode U+FFFD sequence, check the **bytes themselves** with a `CharsetDecoder` using `CodingErrorAction.REPORT`, rather than only inspecting the String result after the replacement mechanism.
 
-## 7. Xử lý ngoại lệ bằng `try/catch` và trả lỗi đầu vào hợp lý
+## 7. Handling exceptions with `try/catch` and returning sensible input errors
 
-Một ví dụ rất thường gặp ở tầng nhận request:
+A very common example at the request-receiving layer:
 
 ~~~java
 static String decodeFormField(String encoded) {
@@ -214,28 +214,28 @@ static String decodeFormField(String encoded) {
 }
 ~~~
 
-Đây là **pseudocode tích hợp**: `BadRequestException` phải là exception do framework/ứng dụng định nghĩa để trả HTTP 400; nó **không phải class có sẵn trong Java SE**. Ví dụ đầy đủ chạy độc lập bên dưới dùng `IllegalArgumentException` để tránh phụ thuộc framework.
+This is **integration pseudocode**: `BadRequestException` must be an exception defined by the framework/application to return HTTP 400; it is **not a built-in class in Java SE**. The complete standalone example below uses `IllegalArgumentException` to avoid framework dependencies.
 
-Chính sách xử lý nên gồm:
+The handling policy should include:
 
-1. **Chỉ decode một trường có đúng bối cảnh form-encoding.**
-2. **Chỉ rõ Charset**, thông thường UTF-8.
-3. **Bắt `IllegalArgumentException` cho escape sai** nếu implementation ném; không bắt chung mọi `RuntimeException` rồi che lỗi lập trình không liên quan.
-4. **Xác thực giới hạn độ dài và format nghiệp vụ**: null/blank, phạm vi ký tự, dấu phân cách, mã sản phẩm, email, v.v.
-5. **Quyết định chính sách malformed UTF-8**: chấp nhận replacement hay từ chối. Nếu phải từ chối, dùng decoder strict phù hợp.
-6. **Đảm bảo không decode lần thứ hai** sau khi middleware/framework đã decode cho bạn.
-7. **Không lộ thông tin nhạy cảm trong logs**; một input form có thể chứa token, mật khẩu hoặc dữ liệu cá nhân. Log mã lỗi, vị trí không nhạy cảm hoặc thông tin đã được che theo chính sách.
+1. **Decode only a field that properly belongs to a form-encoding context.**
+2. **Specify the Charset explicitly**, usually UTF-8.
+3. **Catch `IllegalArgumentException` for invalid escapes** if the implementation throws it; do not catch broad `RuntimeException` and mask unrelated programming bugs.
+4. **Validate length limits and business format**: null/blank, character range, separators, product codes, emails, etc.
+5. **Decide the malformed UTF-8 policy**: accept replacement or reject. If rejection is required, use an appropriate strict decoder.
+6. **Ensure no second decode** occurs after middleware/framework already decoded for you.
+7. **Do not expose sensitive information in logs**; a form input may contain tokens, passwords, or personal data. Log error codes, non-sensitive locations, or masked information per policy.
 
-Với API web, phản hồi thích hợp thường là lỗi client input như **400 Bad Request**. Tuy nhiên, ứng dụng/framework có thể đã tự parse form và trả lỗi trước khi code của bạn chạy; không nhất thiết phải tự gọi URLDecoder trong controller.
+For web APIs, the appropriate response is usually a client input error such as **400 Bad Request**. However, the application/framework may already parse forms and return errors before your code runs; you do not necessarily have to call URLDecoder manually in a controller.
 
-## 8. Viết bộ kiểm tra nghiêm ngặt cho percent-escape và UTF-8
+## 8. Writing a strict validator for percent-escapes and UTF-8
 
-Khi nghiệp vụ yêu cầu **từ chối** cả percent sai và byte UTF-8 sai (thay vì cho ký tự thay thế), có thể triển khai hai kiểm tra:
+When business requirements demand **rejecting** both invalid percent escapes and invalid UTF-8 bytes (instead of allowing replacement characters), two checks can be implemented:
 
-- **Grammar percent-escape**: một `%` phải được theo sau bởi chính xác hai chữ số **hex ASCII**.
-- **Decode bytes strict**: dùng `CharsetDecoder` với `onMalformedInput(REPORT)` và `onUnmappableCharacter(REPORT)`.
+- **Percent-escape grammar**: a `%` must be followed by exactly two **ASCII hex** digits.
+- **Strict byte decoding**: use `CharsetDecoder` with `onMalformedInput(REPORT)` and `onUnmappableCharacter(REPORT)`.
 
-Mẫu dưới đây minh họa một **bộ giải mã cho một giá trị form đã được tách khỏi cấu trúc query**, không thay thế toàn bộ parser HTTP hay framework, không tự xử lý charset không phải UTF-8. Nó giữ `+` thành space và dùng các cụm `%HH` liên tiếp như một dãy byte UTF-8:
+The sample below illustrates a **decoder for a single form value already separated from query structure**, not replacing an entire HTTP parser or framework, and not handling charsets other than UTF-8. It preserves `+` as space and treats consecutive `%HH` groups as a UTF-8 byte sequence:
 
 ~~~java
 static int asciiHex(char c) {
@@ -290,33 +290,33 @@ static String decodeStrictUtf8Form(String formValue) {
 }
 ~~~
 
-Đây là **hai phương thức trong một lớp**, cần import `ByteArrayOutputStream`, `ByteBuffer`, `StandardCharsets`, `CodingErrorAction`, `CharacterCodingException`. Chương trình runnable ở mục 9 sử dụng chính cách viết này.
+These are **two methods inside a class**, requiring imports for `ByteArrayOutputStream`, `ByteBuffer`, `StandardCharsets`, `CodingErrorAction`, `CharacterCodingException`. The runnable program in section 9 uses this exact implementation.
 
-**Vì sao dùng `asciiHex` mà không dùng bừa `Character.digit(c,16)`?** Một số phương thức nhận biết chữ số Unicode ngoài ASCII, trong khi cú pháp percent-escape của form phải dùng chữ số hex **ASCII**. `asciiHex` tránh vô tình chấp nhận ký tự giống hex nhưng không thuộc grammar percent.
+**Why use `asciiHex` instead of casually using `Character.digit(c,16)`?** Some methods recognize non-ASCII Unicode digits, whereas form percent-escape syntax must use **ASCII** hex digits. `asciiHex` avoids accidentally accepting hex-like characters outside percent grammar.
 
-**Giới hạn của ví dụ:** Phương thức này nhận **một String đã có** và minh họa kiểm tra các chuỗi escape, không tự parse delimiters của `a=b&c=d` và không thực thi tất cả giới hạn ứng dụng (độ dài, ký tự điều khiển, canonical encoding, v.v.). Nó giữ nguyên ký tự không bị percent-encode trong String nguồn; khi thiết kế parser nhận raw HTTP bytes, còn phải xác định đúng quy tắc chuyển raw bytes thành text. Nếu framework đã cung cấp giá trị form được decode sẵn, **không decode lần nữa**.
+**Limitations of the example:** This method takes **an existing String** and demonstrates checking escape sequences; it does not parse `a=b&c=d` delimiters and does not enforce all application limits (length, control characters, canonical encoding, etc.). It preserves unescaped characters in the source String; when designing a parser receiving raw HTTP bytes, you must also properly define rules for converting raw bytes to text. If the framework already supplies pre-decoded form values, **do not decode again**.
 
-### 8.1. Vì sao bộ giải mã xử lý các escape liên tiếp thành một cụm?
+### 8.1. Why does the decoder process consecutive escapes as one group?
 
-Một ký tự Unicode có thể được biểu diễn bằng nhiều byte UTF-8. Ví dụ:
+One Unicode character can be represented by multiple UTF-8 bytes. Example:
 
 ~~~text
 %C3%A9 -> bytes C3 A9 -> é
-%E2%82%AC -> bytes E2 82 AC -> ký tự €
-%F0%9F%98%80 -> bytes F0 9F 98 80 -> một emoji Unicode
+%E2%82%AC -> bytes E2 82 AC -> € character
+%F0%9F%98%80 -> bytes F0 9F 98 80 -> a Unicode emoji
 ~~~
 
-Nếu decode từng `%HH` riêng lẻ thành một String UTF-8 rồi nối lại, các byte dẫn và byte tiếp diễn sẽ bị tách rời — dẫn tới lỗi. Vì vậy cần gom các escape liên tiếp thành một `byte[]` và decode **một lần cho cả cụm**.
+If you decode each `%HH` individually into a UTF-8 String and concatenate, leading bytes and continuation bytes will be split apart — causing errors. Therefore, consecutive escapes must be collected into one `byte[]` and decoded **once for the whole sequence**.
 
-Trong parser chuyên nghiệp, một cách hiện thực khác là nhận thẳng byte gốc theo quy tắc form của framework/protocol và decode toàn bộ theo charset được chỉ định; ví dụ này chỉ phục vụ minh họa nguyên tắc ở Java SE.
+In production parsers, another implementation approach is receiving raw bytes directly per framework/protocol form rules and decoding the whole thing with the specified charset; this example only illustrates the principle in Java SE.
 
-### 8.2. Có cần tự viết decoder ở mọi ứng dụng không?
+### 8.2. Do you need to write a custom decoder in every application?
 
-**Không.** Với web framework hiện hành, ưu tiên dùng parser form chuẩn của framework thay vì tự ghép các quy tắc percent. Chỉ viết/customize một decoder strict khi yêu cầu thực sự bắt buộc, và phải kiểm thử đầy đủ (đầu vào malformed, null, UTF-8 lỗi, Unicode hợp lệ, độ dài, các dấu phân cách, normalization). Tránh tạo parser riêng trùng lặp với parser chuẩn.
+**No.** With modern web frameworks, prefer the framework's standard form parser rather than assembling percent rules manually. Only write/customize a strict decoder when genuinely required, and test thoroughly (malformed input, null, invalid UTF-8, valid Unicode, length, delimiters, normalization). Avoid duplicating standard parsers with custom ones.
 
-## 9. Chương trình Java 17+ hoàn chỉnh và đã kiểm thử
+## 9. Complete, tested Java 17+ program
 
-Đoạn sau dùng cả `URLEncoder` và `URLDecoder`, minh họa escape hợp lệ/sai, khác biệt giữa malformed percent và malformed UTF-8, một decoder strict, double decoding, ranh giới phân tách query và đầu vào null.
+The following uses both `URLEncoder` and `URLDecoder`, illustrating valid/invalid escapes, the difference between malformed percent and malformed UTF-8, a strict decoder, double decoding, query splitting boundaries, and null inputs.
 
 ~~~java
 // File: InvalidFormEscapeDemo.java
@@ -447,14 +447,14 @@ public class InvalidFormEscapeDemo {
 }
 ~~~
 
-Lưu tên tệp `InvalidFormEscapeDemo.java` và biên dịch bằng JDK 17+:
+Save as `InvalidFormEscapeDemo.java` and compile with JDK 17+:
 
 ~~~bash
 javac --release 17 InvalidFormEscapeDemo.java
 java InvalidFormEscapeDemo
 ~~~
 
-**Stdout đã xác nhận khi chạy trên OpenJDK/JDK 24 (target Java 17):**
+**Stdout verified when run on OpenJDK/JDK 24 (Java 17 target):**
 
 ~~~text
 encoded = a%2Bb+c%26x%3D%25
@@ -478,41 +478,41 @@ decoded entire query = tag=Java&Kotlin&x=1
 null input rejected = true
 ~~~
 
-### 9.1. Phân tích kết quả
+### 9.1. Output analysis
 
-1. `URLEncoder.encode` chuyển dấu cộng thật thành `%2B`, dấu cách thành `+`, dấu `&` thành `%26`, dấu `=` thành `%3D` và dấu `%` thành `%25`. Giải mã bằng cùng UTF-8 trả đúng chuỗi ban đầu.
-2. `"a+b"` trong form là `"a b"`; còn `"a%2Bb"` trả dấu `+` thật.
-3. Năm chuỗi `%`, `%2`, `%GG`, `%2Z` và `a%u0041` đều bị OpenJDK ném `IllegalArgumentException` do percent-escape không đúng grammar.
-4. `%C3%28` có hai escape hợp lệ nhưng byte UTF-8 sai. JDK giải mã thành `U+FFFD` rồi `(`, vì vậy biến `malformed UTF8 replaced` là `true`.
-5. `%EF%BF%BD` mã hóa hợp lệ chính ký tự `U+FFFD`. Vì vậy không thể đánh giá dữ liệu malformed chỉ bằng việc nhìn thấy `U+FFFD` sau decode.
-6. `decodeStrictUtf8Form` dùng `CodingErrorAction.REPORT` nên từ chối dãy byte UTF-8 sai. Chuỗi hợp lệ `name=Lan+Anh%26Co` vẫn decode đúng.
-7. Dữ liệu `%253Ctag%253E` được decode một lần thành `%3Ctag%3E`, decode lần hai thành `<tag>`. Đây là minh họa vì sao **double decoding làm thay đổi nghĩa dữ liệu**, không phải một thao tác an toàn mặc định.
-8. Decode **toàn bộ** `tag=Java%26Kotlin&x=1` làm `%26` thành ký tự `&` mới, có thể khiến một bộ parser thô phía sau hiểu sai cấu trúc tham số.
-9. Truyền `null` làm đầu vào của overload nhận `Charset` ném `NullPointerException`, không phải `IllegalArgumentException`.
+1. `URLEncoder.encode` converts literal plus to `%2B`, space to `+`, `&` to `%26`, `=` to `%3D`, and `%` to `%25`. Decoding with the same UTF-8 returns the exact original string.
+2. `"a+b"` in a form is `"a b"`; `"a%2Bb"` returns a literal `+` sign.
+3. All five strings `%`, `%2`, `%GG`, `%2Z`, and `a%u0041` cause OpenJDK to throw `IllegalArgumentException` due to percent-escapes violating grammar.
+4. `%C3%28` has two valid escapes yet invalid UTF-8 bytes. The JDK decodes it to `U+FFFD` followed by `(`, so `malformed UTF8 replaced` is `true`.
+5. `%EF%BF%BD` validly encodes the character `U+FFFD` itself. Thus you cannot judge malformed data merely by seeing `U+FFFD` after decoding.
+6. `decodeStrictUtf8Form` uses `CodingErrorAction.REPORT` so it rejects the invalid UTF-8 byte sequence. The valid string `name=Lan+Anh%26Co` still decodes accurately.
+7. Data `%253Ctag%253E` decoded once becomes `%3Ctag%3E`, decoded twice becomes `<tag>`. This illustrates why **double decoding changes data meaning**, rather than being a safe default operation.
+8. Decoding **the entire** `tag=Java%26Kotlin&x=1` turns `%26` into a new `&` character, which can cause a naive downstream parser to misread parameter structure.
+9. Passing `null` as input to the `Charset` overload throws `NullPointerException`, not `IllegalArgumentException`.
 
-Phần in “accepted” trong `checkMalformedPercent` tồn tại để minh họa việc Javadoc để ngỏ cách ứng xử của implementation. Trên JDK đã kiểm thử, tất cả ví dụ malformed trong mảng đều in `IllegalArgumentException`; không suy rộng sang một bảo đảm tuyệt đối cho mọi triển khai.
+The `"accepted"` print branch in `checkMalformedPercent` exists to illustrate that the Javadoc leaves implementation behavior open. On the tested JDK, all malformed examples in the array print `IllegalArgumentException`; do not generalize this into an absolute guarantee for every implementation.
 
-## 10. Nguyên tắc parse query: phân tách cấu trúc trước, decode từng thành phần
+## 10. Query parsing principle: split structure first, decode each component
 
-Xét query thô:
+Consider raw query:
 
 ~~~text
 tag=Java%26Kotlin&x=1
 ~~~
 
-Một parser đúng cần hiểu đó là:
+A correct parser must understand it as:
 
 ~~~text
-Tên tham số: tag
-Giá trị encoded: Java%26Kotlin
-Giá trị decoded: Java&Kotlin
+Parameter name: tag
+Encoded value: Java%26Kotlin
+Decoded value: Java&Kotlin
 
-Tên tham số: x
-Giá trị encoded: 1
-Giá trị decoded: 1
+Parameter name: x
+Encoded value: 1
+Decoded value: 1
 ~~~
 
-Nếu decode toàn bộ query trước:
+If you decode the whole query first:
 
 ~~~java
 String wrong = URLDecoder.decode(
@@ -522,21 +522,21 @@ String wrong = URLDecoder.decode(
 // "tag=Java&Kotlin&x=1"
 ~~~
 
-Sau đó chia `wrong` theo `&` thì ký tự `&` vốn thuộc **giá trị** sẽ bị hiểu nhầm là delimiter. Đây là lỗi parsing có thể làm sai số lượng và nội dung tham số.
+Then splitting `wrong` on `&` will mistake the `&` belonging to the **value** for a delimiter. This is a parsing bug that can corrupt parameter count and contents.
 
-Khi bắt buộc tự parse một query đơn giản, nguyên tắc là:
+When forced to parse a simple query manually, the principles are:
 
-1. Dùng **chuỗi raw query chưa decode**.
-2. Xác định các ranh giới `&` theo quy tắc của giao thức; một ký tự `%26` được xem là phần của giá trị encoded, **không phải** dấu phân tách thô.
-3. Trong mỗi cặp tham số, tách theo dấu `=` phân cách **đầu tiên**; dấu `=` còn lại trong giá trị cần được xử lý theo hợp đồng.
-4. Decode **tên và giá trị** riêng bằng UTF-8, mỗi phần **một lần**.
-5. Quy định cách xử lý tham số trùng tên, giá trị rỗng, không có dấu `=`, độ dài và giới hạn số lượng tham số.
+1. Use the **undecoded raw query string**.
+2. Identify `&` boundaries per protocol rules; `%26` is treated as part of the encoded value, **not** a raw separator.
+3. Within each parameter pair, split at the **first** separating `=` sign; remaining `=` signs inside values must be handled per contract.
+4. Decode **name and value** separately in UTF-8, each **once**.
+5. Define policies for duplicate parameter names, empty values, missing `=`, length, and parameter count limits.
 
-**Không dùng ví dụ này để xây HTTP parser production từ đầu.** Khi có framework Web, hãy để parser đã được kiểm chứng của framework xử lý `application/x-www-form-urlencoded` rồi nhận các tham số đã giải mã. Những framework khác nhau có thể áp dụng chính sách riêng về giá trị lỗi; cần xác định rõ boundary và không decode lặp lại.
+**Do not use this example to build a production HTTP parser from scratch.** When a Web framework is available, let the framework's proven parser handle `application/x-www-form-urlencoded` and receive the decoded parameters. Different frameworks may apply different policies for malformed values; clarify the boundary and do not decode repeatedly.
 
-## 11. Double decoding: input hợp lệ nhưng nhiều lần giải mã sẽ đổi nghĩa
+## 11. Double decoding: valid input decoded multiple times changes meaning
 
-`URLDecoder.decode` không phải một hàm idempotent. **Idempotent** nghĩa là áp dụng nhiều lần vẫn cùng kết quả; form decoder không có tính chất ấy.
+`URLDecoder.decode` is not an idempotent function. **Idempotent** means applying it multiple times still yields the same result; the form decoder lacks that property.
 
 ~~~java
 var once = URLDecoder.decode("%253Ctag%253E", StandardCharsets.UTF_8);
@@ -546,26 +546,26 @@ var twice = URLDecoder.decode(once, StandardCharsets.UTF_8);
 // "<tag>"
 ~~~
 
-`%25` trong dữ liệu đầu vào chính là dấu phần trăm được mã hóa. Sau lần decode đầu, nó trở thành ký tự `%` trong giá trị **thật**, không có nghĩa ta phải diễn giải giá trị thật ấy như một encoded string mới.
+`%25` in the input data is an encoded percent sign itself. After the first decode, it becomes `%` in the **actual** value, which does not mean we should interpret that actual value as a new encoded string.
 
-### 11.1. Tại sao đây là vấn đề về bảo mật?
+### 11.1. Why is this a security issue?
 
-Một hệ thống có thể validate input ở một tầng, rồi lại decode nó ở tầng sau, làm input được kiểm tra ban đầu khác input được sử dụng cuối cùng. Một số ký tự đặc biệt như `<`, `>`, `/`, `&`, `=` hoặc ký tự điều khiển có thể thay đổi cách parser phía sau hiểu dữ liệu.
+A system might validate input at one layer and then decode it again at a later layer, causing the initially checked input to differ from the finally used input. Special characters like `<`, `>`, `/`, `&`, `=`, or control characters can change how downstream parsers interpret the data.
 
-Biện pháp:
+Mitigations:
 
-- Xác định **đúng một ranh giới decode**.
-- Validate dựa trên **giá trị đã decode đúng một lần**.
-- Tránh chuyển lại một String đã decode cho một hàm mong đợi encoded input.
-- Khi xuất dữ liệu sang HTML, SQL, shell hoặc đường dẫn tệp, áp dụng **biện pháp escaping/parameterization theo ngữ cảnh đích**, chứ không trông chờ URL decoding làm dữ liệu “an toàn”.
+- Define **exactly one decoding boundary**.
+- Validate based on **the value decoded exactly once**.
+- Avoid passing an already decoded String to a function expecting encoded input.
+- When outputting data into HTML, SQL, shell, or file paths, apply **target-context escaping/parameterization**, rather than expecting URL decoding to make data "safe".
 
-`IllegalArgumentException` cho chuỗi malformed không ngăn được double decoding vì `%253C...` hoàn toàn hợp lệ về grammar. Hai lỗi này thuộc hai tầng khác nhau.
+`IllegalArgumentException` for malformed strings does not prevent double decoding because `%253C...` is completely grammatically valid. These two bugs belong to two different layers.
 
-## 12. Tính đúng của charset và dữ liệu Unicode
+## 12. Charset correctness and Unicode data
 
-Một percent-escaped byte chỉ có thể được hiểu là ký tự khi biết encoding. Đối với form hiện đại, UTF-8 thường là lựa chọn nên dùng; tuy nhiên, phải tuân theo hợp đồng cụ thể của hệ thống giao tiếp.
+A percent-escaped byte can only be interpreted as a character when the encoding is known. For modern forms, UTF-8 is typically the right choice; however, you must follow the specific contract of the communicating system.
 
-Ví dụ:
+Example:
 
 ~~~text
 %C3%A9 -> bytes C3 A9 -> é (UTF-8)
@@ -573,51 +573,51 @@ Ví dụ:
 %F0%9F%98%80 -> bytes F0 9F 98 80 -> emoji (UTF-8)
 ~~~
 
-Trong UTF-8, một ký tự Unicode có thể cần nhiều byte. Vì thế không phải cứ có escape `%HH` hợp lệ về hex là kết quả giải mã thành Unicode hợp lệ. Nếu byte bị cắt mất hoặc bị trộn sai thứ tự, bộ giải mã strict có thể báo lỗi.
+In UTF-8, one Unicode character may need multiple bytes. Thus, having hex-valid `%HH` escapes does not guarantee the decoded result is valid Unicode. If bytes are truncated or scrambled out of order, a strict decoder can report an error.
 
-### 12.1. Không tự ý đổi charset để “hết lỗi”
+### 12.1. Do not arbitrarily switch charsets to "make errors disappear"
 
-Nếu byte nguồn được định nghĩa là UTF-8 nhưng có byte không hợp lệ, một ứng dụng không nên thử hết các charset cho đến khi nhận được chữ nhìn có vẻ hợp lý rồi chấp nhận. Điều này có thể tạo khác biệt diễn giải giữa các service và làm sai dữ liệu.
+If source bytes are defined as UTF-8 yet contain invalid bytes, an application should not try every charset until it gets readable-looking text and accept it. Doing so creates interpretation discrepancies between services and corrupts data.
 
-Đúng hơn:
+Rather:
 
-- Xác định và tài liệu hóa charset ở giao diện nhận dữ liệu.
-- Yêu cầu bên gửi tuân thủ.
-- Với malformed byte sequences, quyết định **từ chối** hoặc **thay thế** có chủ đích; phải thống nhất ở các tầng.
-- Nếu cần liên thông một nguồn legacy có charset khác, thiết kế bước chuyển đổi riêng và có test.
+- Define and document the charset at the data-receiving interface.
+- Require senders to comply.
+- For malformed byte sequences, deliberately choose **reject** or **replace**; stay consistent across layers.
+- If interoperating with a legacy source using a different charset, design an explicit conversion step with tests.
 
-### 12.2. `null` là một loại lỗi khác
+### 12.2. `null` is a different kind of error
 
 ~~~java
 URLDecoder.decode(null, StandardCharsets.UTF_8); // NullPointerException
 URLDecoder.decode("%20", null);                   // NullPointerException
 ~~~
 
-Đừng bắt mọi `NullPointerException` rồi nói “percent escape lỗi”: điều đó có thể che mất lỗi lập trình truyền tham số null. Trên API nhận request, cần kiểm tra trường bắt buộc có tồn tại, rỗng, null hay không; chỉ sau đó giải mã/validate nội dung.
+Do not catch every `NullPointerException` and say "invalid percent escape": that can mask programming bugs passing null arguments. In request-receiving APIs, check whether required fields are present, empty, or null; only then decode/validate content.
 
-## 13. `URLEncoder` giúp tránh tạo escape sai ngay từ đầu
+## 13. `URLEncoder` helps avoid creating bad escapes in the first place
 
-Để chuyển một **giá trị thô** sang dạng form-encoded, nên dùng:
+To convert a **raw value** into form-encoded form, use:
 
 ~~~java
 String encoded = URLEncoder.encode(rawValue, StandardCharsets.UTF_8);
 ~~~
 
-Không nên tự xây encoder bằng chuỗi thay thế:
+Do not build an encoder manually using string replacement:
 
 ~~~java
-// Cách xử lý sai, chỉ minh họa ngộ nhận:
+// Wrong approach, illustrating a misconception only:
 String encoded = rawValue.replace(" ", "+");
 ~~~
 
-Cách sai ở trên bỏ sót ít nhất:
+The wrong approach misses at least:
 
-- Dấu cộng thật `+` sẽ bị `URLDecoder` hiểu thành space.
-- Dấu phần trăm thật `%` có thể tạo escape thiếu chữ số.
-- Dấu `&`/`=` có thể làm parser nhầm tên và giá trị.
-- Ký tự Unicode phải được mã hóa thành byte theo charset rồi percent-encode phù hợp.
+- Literal plus signs `+` will be interpreted by `URLDecoder` as spaces.
+- Literal percent signs `%` can create incomplete escapes.
+- `&`/`=` signs can make the parser confuse names and values.
+- Unicode characters must be encoded into bytes per charset and percent-encoded properly.
 
-Ví dụ đúng:
+Right example:
 
 ~~~java
 String rawValue = "a+b c&x=%";
@@ -628,219 +628,219 @@ String decoded = URLDecoder.decode(encoded, StandardCharsets.UTF_8);
 // "a+b c&x=%"
 ~~~
 
-**Không encode toàn bộ query string `a=1&b=2` như một giá trị duy nhất** khi bạn muốn giữ `&` và `=` là các dấu phân tách tham số. Encode riêng tên và giá trị, rồi ghép cặp theo quy tắc của format, hoặc dùng URI/form builder của framework.
+**Do not encode the entire query string `a=1&b=2` as a single value** when you want to preserve `&` and `=` as parameter separators. Encode names and values separately, then join pairs per format rules, or use the framework's URI/form builder.
 
-## 14. Trả HTTP 400, lỗi hệ thống và logging
+## 14. Returning HTTP 400, system errors, and logging
 
-Khi một application server nhận form-encoded data không hợp lệ, có ba loại lỗi cần phân biệt:
+When an application server receives invalid form-encoded data, three error categories must be distinguished:
 
-| Phân loại | Ví dụ | Hành động phù hợp |
+| Classification | Example | Appropriate action |
 | --- | --- | --- |
-| Client gửi escape malformed | `"user=%GG"` | Từ chối request hoặc trường đó, thường mã lỗi client như HTTP 400 |
-| Client gửi byte theo encoding sai | `"%C3%28"` với hợp đồng UTF-8 strict | Từ chối khi chính sách yêu cầu UTF-8 hợp lệ, thay vì âm thầm sửa dữ liệu |
-| Lỗi lập trình/config server | Truyền charset `null` hoặc decode lặp vô ý | Sửa code/config, không tự quy mọi lỗi thành dữ liệu client sai |
+| Client sends malformed escape | `"user=%GG"` | Reject request or field, usually with a client error code like HTTP 400 |
+| Client sends bytes in wrong encoding | `"%C3%28"` under strict UTF-8 contract | Reject when policy requires valid UTF-8, instead of silently altering data |
+| Server programming/config bug | Passing `null` charset or accidental double decoding | Fix code/config; do not blame every error on bad client data |
 
-Không gửi stack trace của Java ra ngoài API cho client. Có thể trả thông báo trung tính:
+Do not send Java stack traces out over the API to clients. Return a neutral message:
 
 ~~~text
 Invalid form encoding
 ~~~
 
-Ở phía server, log theo tiêu chí điều tra được mà không để lộ dữ liệu bí mật. Ví dụ nên tránh log nguyên một chuỗi chứa access token hoặc mật khẩu chỉ để biết percent escape sai ở đâu. Khi cần chi tiết, log lỗi grammar đã được phân loại, request ID và thông tin không nhạy cảm.
+On the server side, log so issues can be investigated without exposing secret data. For example, avoid logging an entire string containing an access token or password just to see where the percent escape failed. When details are needed, log the categorized grammar error, request ID, and non-sensitive context.
 
-### 14.1. Chính sách “replace” có thể che giấu lỗi dữ liệu
+### 14.1. "Replace" policy can hide data errors
 
-Nếu URLDecoder thay malformed UTF-8 bằng `U+FFFD`, request có thể không bị từ chối dù giá trị đã bị biến dạng. Điều này có thể chấp nhận trong một số UI văn bản tự do, nhưng không phù hợp với nhiều định danh, khóa phân quyền hoặc dữ liệu phải so khớp chính xác.
+If URLDecoder replaces malformed UTF-8 with `U+FFFD`, the request might not be rejected even though the value has been corrupted. This may be acceptable in some free-text UIs, yet unsuitable for many identifiers, authorization keys, or data requiring exact matching.
 
-Với những trường cần chính xác, nên:
+For fields requiring exactness, you should:
 
-1. Parse percent syntax rõ ràng.
-2. Decode UTF-8 strict ở ranh giới byte.
-3. Validate dữ liệu đã decode.
-4. So khớp/ghi dữ liệu theo chính sách thống nhất.
+1. Parse percent syntax explicitly.
+2. Perform strict UTF-8 decoding at the byte boundary.
+3. Validate decoded data.
+4. Match/store data according to a unified policy.
 
-### 14.2. Giới hạn kích thước dữ liệu trước khi xử lý
+### 14.2. Limit data size before processing
 
-Các chuỗi encoded dài có thể gây tốn CPU/bộ nhớ dù cú pháp hợp lệ. Cần đặt giới hạn ở tầng server/framework: độ dài request, số trường, độ dài mỗi tên/giá trị, số lượng tham số trùng. Đây là **resource safety**, không được giải quyết bởi `IllegalArgumentException`.
+Long encoded strings can consume excessive CPU/memory even when syntactically valid. Enforce limits at the server/framework layer: request length, field count, length of each name/value, and duplicate parameter count. This is **resource safety**, which is not solved by `IllegalArgumentException`.
 
-## 15. Lỗi thường gặp và cách sửa
+## 15. Common mistakes and fixes
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Mọi chuỗi có `%` đều hợp lệ.” | `%` trong form là mở đầu `%HH`; phải có hai chữ số hex. |
-| “`%u0041` là escape Unicode của URLDecoder.” | Không; form encoding dùng byte `%HH`. |
-| “`%GG` là lỗi charset.” | Không; đó là lỗi cú pháp trước khi decode charset. |
-| “`%C3%28` luôn ném IllegalArgumentException.” | Không; percent đúng cú pháp nhưng byte UTF-8 sai có thể được thay bằng U+FFFD. |
-| “Chỉ cần thấy U+FFFD là chắc chắn input byte sai.” | Không; U+FFFD có thể là ký tự Unicode được encode hợp lệ. |
-| “`decode(String, Charset)` ném UnsupportedEncodingException.” | Không; đây là overload nhận Charset, không khai báo checked exception đó. |
-| “Dấu `+` trong mọi URL đều là dấu cách.” | Không; đó là quy tắc form decoding, không phải quy tắc chung cho URI path. |
-| “`URLDecoder` tự biết query có bao nhiêu tham số.” | Không; nó giải mã String theo quy tắc form. |
-| “Decode toàn bộ query trước khi split theo & là an toàn.” | Có thể làm `%26` trong giá trị biến thành delimiter giả. |
-| “Decode hai lần luôn cho cùng kết quả.” | Sai; `%253C` thành `%3C` rồi thành `<`. |
-| “Bắt IllegalArgumentException là đủ để bảo vệ mọi dữ liệu.” | Không; còn validation sau decode, byte charset lỗi, ký tự điều khiển và chính sách nghiệp vụ. |
-| “`%00` là escape malformed.” | Không; đó là byte hex hợp lệ, có thể decode thành NUL. |
-| “Các implementation Java buộc phải phát cùng message cho escape lỗi.” | Không có cam kết như vậy; thậm chí xử lý chuỗi bất hợp lệ có phạm vi implementation-specific. |
-| “Có thể tự encode bằng cách thay space thành +.” | Không; còn `%`, `+`, `&`, `=` và Unicode. |
-| “Có framework parse rồi vẫn nên gọi URLDecoder lần nữa.” | Không; dễ tạo double decoding. |
-| “Charset mặc định luôn ổn định ở mọi JDK.” | Nên chỉ định charset tường minh theo giao thức; overload không charset đã deprecated. |
-| “Không ném exception thì chuỗi chắc chắn an toàn cho SQL/HTML.” | Sai; sử dụng escaping/parameterization theo ngữ cảnh đích, độc lập với URLDecoder. |
+| "Any string with `%` is valid." | `%` in forms introduces `%HH`; it must have two hex digits. |
+| "`%u0041` is a Unicode escape for URLDecoder." | No; form encoding uses `%HH` bytes. |
+| "`%GG` is a charset error." | No; it is a syntax error before charset decoding. |
+| "`%C3%28` always throws IllegalArgumentException." | No; valid percent syntax with invalid UTF-8 bytes can be replaced with U+FFFD. |
+| "Seeing U+FFFD proves the input bytes were invalid." | No; U+FFFD itself can be a validly encoded Unicode character. |
+| "`decode(String, Charset)` throws UnsupportedEncodingException." | No; this is the Charset overload and does not declare that checked exception. |
+| "`+` in every URL is a space." | No; that is a form-decoding rule, not a general rule for URI paths. |
+| "`URLDecoder` knows how many parameters a query has." | No; it decodes a String per form rules. |
+| "Decoding the entire query before splitting on & is safe." | Can turn `%26` inside a value into a fake delimiter. |
+| "Decoding twice always gives the same result." | Wrong; `%253C` becomes `%3C` and then `<`. |
+| "Catching IllegalArgumentException is enough to protect all data." | No; post-decode validation, invalid charset bytes, control characters, and business rules still remain. |
+| "`%00` is a malformed escape." | No; it is a valid hex byte that decodes to NUL. |
+| "Java implementations must emit the exact same message for bad escapes." | No such guarantee; even handling of illegal strings has implementation-specific scope. |
+| "You can encode yourself by replacing spaces with +." | No; `%`, `+`, `&`, `=`, and Unicode remain unhandled. |
+| "Even when a framework parses it, you should call URLDecoder again." | No; easily causes double decoding. |
+| "The default charset is always consistent across all JDKs." | Specify the charset explicitly per protocol; the no-charset overload is deprecated. |
+| "Throwing no exception means the string is safe for SQL/HTML." | Wrong; use target-context escaping/parameterization, independent of URLDecoder. |
 
-## 16. Câu hỏi thực hành và đáp án
+## 16. Practice questions and answers
 
-### Bài 1 — Dấu phần trăm trơ
+### Exercise 1 — Standalone percent sign
 
 ~~~java
 URLDecoder.decode("a%", StandardCharsets.UTF_8);
 ~~~
 
-**Hỏi:** Trên OpenJDK hiện hành, chuyện gì xảy ra?
+**Question:** On current OpenJDK, what happens?
 
-**Đáp án:** Ném `IllegalArgumentException` vì `%` thiếu hai chữ số hex. Javadoc chung vẫn dành phần xử lý malformed escape cho implementation; đừng dựa vào nội dung message cụ thể.
+**Answer:** Throws `IllegalArgumentException` because `%` lacks two hex digits. The general Javadoc leaves handling of malformed escapes to the implementation; do not depend on specific message text.
 
-### Bài 2 — Hex thiếu ký tự
+### Exercise 2 — Incomplete hex
 
 ~~~java
 URLDecoder.decode("%2", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `IllegalArgumentException` trên OpenJDK thông dụng do thiếu chữ số hex thứ hai.
+**Answer:** `IllegalArgumentException` on standard OpenJDK due to missing the second hex digit.
 
-### Bài 3 — Hex không hợp lệ
+### Exercise 3 — Invalid hex
 
 ~~~java
 URLDecoder.decode("x=%GG", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** Lỗi percent syntax do `G` không phải hex. Trên OpenJDK thông dụng ném `IllegalArgumentException`, không phải `UnsupportedEncodingException`.
+**Answer:** Percent syntax error because `G` is not hex. On standard OpenJDK throws `IllegalArgumentException`, not `UnsupportedEncodingException`.
 
-### Bài 4 — Dấu cộng trong form
+### Exercise 4 — Plus sign in forms
 
 ~~~java
 URLDecoder.decode("first+last", StandardCharsets.UTF_8);
 URLDecoder.decode("first%2Blast", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** Lần lượt `"first last"` và `"first+last"`. Dấu cộng literal phải được escape nếu dùng form encoding.
+**Answer:** `"first last"` and `"first+last"`, respectively. A literal plus sign must be escaped when using form encoding.
 
-### Bài 5 — Dấu phần trăm thật
+### Exercise 5 — Literal percent sign
 
 ~~~java
 URLDecoder.decode("rate%25", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `"rate%"`. `%25` là byte `0x25` tương ứng dấu `%`.
+**Answer:** `"rate%"`. `%25` is byte `0x25` corresponding to `%`.
 
-### Bài 6 — Byte lỗi nhưng percent đúng
+### Exercise 6 — Bad bytes yet valid percent syntax
 
 ~~~java
 URLDecoder.decode("%C3%28", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** Hai escape `%C3` và `%28` đều đúng grammar, nhưng byte không tạo thành UTF-8 hợp lệ. Phương thức có thể thay bằng ký tự thay thế. Nếu buộc phải reject, cần strict CharsetDecoder xử lý bytes; chỉ bắt `IllegalArgumentException` từ URLDecoder không đủ.
+**Answer:** Both escapes `%C3` and `%28` follow valid grammar, yet the bytes do not form valid UTF-8. The method may replace them with a replacement character. If rejection is mandatory, a strict `CharsetDecoder` is needed to process the bytes; merely catching `IllegalArgumentException` from URLDecoder is insufficient.
 
-### Bài 7 — Encode chuỗi thô
+### Exercise 7 — Encoding a raw string
 
 ~~~java
 String raw = "a+b c&x=%";
 String encoded = URLEncoder.encode(raw, StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `"a%2Bb+c%26x%3D%25"`; decode một lần với UTF-8 trả về chuỗi thô ban đầu.
+**Answer:** `"a%2Bb+c%26x%3D%25"`; decoding once with UTF-8 returns the original raw string.
 
-### Bài 8 — Decode lần thứ hai
+### Exercise 8 — Decoding a second time
 
 ~~~java
 var once = URLDecoder.decode("%252B", StandardCharsets.UTF_8);
 var twice = URLDecoder.decode(once, StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `once` là `"%2B"`; `twice` là `"+"`. Hai lần giải mã có thể thay đổi giá trị, nên không làm khi input đã được framework decode.
+**Answer:** `once` is `"%2B"`; `twice` is `"+"`. Two decode passes can alter the value, so do not do this when input has already been decoded by the framework.
 
-### Bài 9 — Dấu phân cách bị escape
+### Exercise 9 — Escaped separator
 
-Query raw là:
+Raw query is:
 
 ~~~text
 k=a%26b&c=d
 ~~~
 
-**Đáp án:** Đây là hai cặp: `k` có giá trị `a&b`, `c` có giá trị `d`. Nếu decode toàn chuỗi trước khi phân tách, `%26` có thể bị nhầm là delimiter thật.
+**Answer:** This has two pairs: `k` has value `a&b`, `c` has value `d`. If you decode the whole string before splitting, `%26` can be mistaken for a real delimiter.
 
-### Bài 10 — Null so với malformed escape
+### Exercise 10 — Null vs. malformed escape
 
 ~~~java
 URLDecoder.decode(null, StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `NullPointerException`, không phải `IllegalArgumentException`. Chỉ bắt `IllegalArgumentException` để xử lý malformed percent không đồng nghĩa đã kiểm tra tham số null.
+**Answer:** `NullPointerException`, not `IllegalArgumentException`. Catching only `IllegalArgumentException` to handle malformed percent escapes does not mean null parameters are checked.
 
-### Bài 11 — Escape có byte điều khiển
+### Exercise 11 — Escape with control byte
 
 ~~~java
 var value = URLDecoder.decode("%00", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `%00` đúng percent syntax và có thể decode thành một ký tự NUL. Nếu trường dữ liệu không được chứa ký tự điều khiển, phải có validation sau decode.
+**Answer:** `%00` has valid percent syntax and can decode into a NUL character. If the data field must not contain control characters, validation after decoding is required.
 
-### Bài 12 — Ràng buộc implementation
+### Exercise 12 — Implementation constraints
 
-**Hỏi:** Có nên viết test portability yêu cầu **mọi Java implementation** đều ném `IllegalArgumentException` cho `"%GG"` không?
+**Question:** Should you write a portability test requiring **every Java implementation** to throw `IllegalArgumentException` for `"%GG"`?
 
-**Đáp án:** Không. Javadoc cho phép có khác biệt trong việc xử lý chuỗi bất hợp lệ; nếu cần cùng một chính sách reject ở mọi môi trường, viết validator percent grammar riêng hoặc sử dụng parser đã có hợp đồng strict rõ ràng.
+**Answer:** No. The Javadoc allows differences in handling illegal strings; if you need the exact same rejection policy across all environments, write a dedicated percent grammar validator or use a parser with an explicit strict contract.
 
-### Bài 13 — Ký tự thay thế hợp lệ
+### Exercise 13 — Valid replacement character
 
 ~~~java
 URLDecoder.decode("%EF%BF%BD", StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** Nó decode thành `U+FFFD` từ một byte sequence UTF-8 **hợp lệ**. Không thể coi mọi String có ký tự thay thế là bằng chứng chắc chắn input sai.
+**Answer:** It decodes to `U+FFFD` from a **valid** UTF-8 byte sequence. You cannot treat every String containing the replacement character as definitive proof of invalid input.
 
-### Bài 14 — Sai bối cảnh
+### Exercise 14 — Wrong context
 
-Một path thực sự chứa dấu cộng `/docs/C++`. Có nên gọi URLDecoder lên toàn path không?
+A path actually contains a plus sign `/docs/C++`. Should you call URLDecoder on the whole path?
 
-**Đáp án:** Không. Dấu cộng là ký tự literal trong path theo các quy tắc URI phù hợp; `URLDecoder` thuộc form encoding và đổi `+` thành space. Dùng URI/path parser hoặc framework API xử lý đúng thành phần.
+**Answer:** No. Plus is a literal character in paths under appropriate URI rules; `URLDecoder` belongs to form encoding and converts `+` to a space. Use a URI/path parser or framework API handling the proper component.
 
-### Bài 15 — Charset
+### Exercise 15 — Charset
 
-Một hệ thống định nghĩa toàn bộ form được encode bằng UTF-8, nhưng client gửi dãy byte không hợp lệ. Có nên thử ISO-8859-1 và chấp nhận nếu trông giống chữ không?
+A system specifies all forms are UTF-8 encoded, yet a client sends an invalid byte sequence. Should you try ISO-8859-1 and accept it if it looks like letters?
 
-**Đáp án:** Không nên. Hãy tuân thủ charset đã thỏa thuận và chính sách strict/replacement được xác định. Tự đoán charset gây khác biệt giải nghĩa và có thể làm sai các định danh.
+**Answer:** No. Adhere to the agreed charset and defined strict/replacement policy. Guessing charsets causes interpretation discrepancies and can corrupt identifiers.
 
-## 17. Checklist để review code form decoding
+## 17. Checklist for reviewing form decoding code
 
-- [ ] Đầu vào có **thực sự** dùng `application/x-www-form-urlencoded` không?
-- [ ] Đã xác định điểm nào của framework/transport **đã decode** chưa để tránh double decoding?
-- [ ] Đã dùng overload `decode(String, Charset)` và charset được chỉ định rõ chưa?
-- [ ] Đã phân biệt `%HH` malformed với byte charset malformed chưa?
-- [ ] Có validation percent syntax đủ hai chữ số **hex ASCII** khi nghiệp vụ cần reject portable không?
-- [ ] Nếu đầu vào bắt buộc UTF-8 hợp lệ, có dùng giải mã strict thay vì mặc định replacement không?
-- [ ] Dấu `+`, `%2B`, `%20` và `%25` đã được test đúng chưa?
-- [ ] Có test các ca `%`, `%2`, `%GG`, `%2Z`, `%u0041` chưa?
-- [ ] Có test Unicode nhiều byte như `%C3%A9`, `%E2%82%AC`, `%F0%9F%98%80` chưa?
-- [ ] Có test `U+FFFD` được encode hợp lệ, không nhầm với malformed UTF-8 không?
-- [ ] Có xử lý `null`, chuỗi rỗng và yêu cầu độ dài của field chưa?
-- [ ] Có phân tách tên và giá trị query đúng cách **trước khi decode từng thành phần** không?
-- [ ] Có quy định tham số trùng tên, giá trị trống hoặc thiếu dấu `=` không?
-- [ ] Có từ chối control characters hay phân cách không hợp lệ theo nghiệp vụ sau decode không?
-- [ ] Có trả lỗi client phù hợp thay vì biến mọi input sai thành lỗi hệ thống 500 không?
-- [ ] Có tránh log dữ liệu nhạy cảm của form không?
-- [ ] Có dùng URL/HTML/SQL/path escaping đúng **ngữ cảnh đích** sau parse không?
-- [ ] Có giới hạn request length, số tham số và tài nguyên dùng để decode không?
-- [ ] Có tránh phụ thuộc message `IllegalArgumentException` hoặc thứ tự lỗi nội bộ cụ thể không?
-- [ ] Có xác định biên giới giữa **URI path**, **raw query** và **form body** chưa?
+- [ ] Does the input **actually** use `application/x-www-form-urlencoded`?
+- [ ] Have you identified which point in the framework/transport **already decoded** to avoid double decoding?
+- [ ] Is the `decode(String, Charset)` overload used and the charset explicitly specified?
+- [ ] Are malformed `%HH` distinguished from malformed charset bytes?
+- [ ] Is there percent syntax validation requiring two **ASCII hex** digits when business rules need portable rejection?
+- [ ] If input must be valid UTF-8, is strict decoding used instead of default replacement?
+- [ ] Are `+`, `%2B`, `%20`, and `%25` tested properly?
+- [ ] Are cases `%`, `%2`, `%GG`, `%2Z`, `%u0041` tested?
+- [ ] Is multi-byte Unicode like `%C3%A9`, `%E2%82%AC`, `%F0%9F%98%80` tested?
+- [ ] Is validly encoded `U+FFFD` tested, without confusing it with malformed UTF-8?
+- [ ] Are `null`, empty strings, and field length requirements handled?
+- [ ] Are query names and values split properly **before decoding each component**?
+- [ ] Are duplicate parameter names, empty values, or missing `=` defined?
+- [ ] Are control characters or invalid business separators rejected after decoding?
+- [ ] Are appropriate client errors returned instead of turning every bad input into a 500 system error?
+- [ ] Is logging sensitive form data avoided?
+- [ ] Is URL/HTML/SQL/path escaping used per **target context** after parsing?
+- [ ] Are request length, parameter count, and resources used for decoding bounded?
+- [ ] Is depending on `IllegalArgumentException` messages or specific internal error orderings avoided?
+- [ ] Are boundaries between **URI path**, **raw query**, and **form body** established?
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Applicable official documentation
 
-- [Java SE API — `URLDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLDecoder.html): quy tắc `+`, `%HH`, overload `decode(String, Charset)` (Since: 10), `IllegalArgumentException` cho escape malformed khi implementation phát hiện và chính sách thay thế byte lỗi.
-- [Java SE API — `URLEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html): `encode(String, Charset)` (Since: 10), cách chuyển dữ liệu thô thành `application/x-www-form-urlencoded`.
-- [Java SE 10 API — `URLDecoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html): xác nhận API nhận Charset xuất hiện trong Java 10.
-- [Java SE API — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): giải mã byte strict và các chính sách xử lý malformed input/unmappable character.
-- [Java SE API — `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE` và `IGNORE`.
-- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): hằng charset `UTF_8` và các lựa chọn chuẩn.
-- [Java SE API — `URI`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URI.html): phân biệt các thành phần của URI và thao tác với raw/decoded components; không đồng nhất với form decoder.
-- [Java SE API — `IllegalArgumentException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IllegalArgumentException.html): loại unchecked exception dùng để báo tham số không hợp lệ, khác `NullPointerException`.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): bối cảnh charset mặc định hiện đại; dù vậy vẫn chỉ định charset tường minh ở ranh giới form/protocol.
+- [Java SE API — `URLDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLDecoder.html): `+` and `%HH` rules, `decode(String, Charset)` overload (Since: 10), `IllegalArgumentException` for malformed escapes when detected by the implementation, and invalid-byte replacement policy.
+- [Java SE API — `URLEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html): `encode(String, Charset)` (Since: 10), how to convert raw data to `application/x-www-form-urlencoded`.
+- [Java SE 10 API — `URLDecoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html): confirms the Charset-accepting API appeared in Java 10.
+- [Java SE API — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): strict byte decoding and policies for handling malformed input/unmappable characters.
+- [Java SE API — `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE`, and `IGNORE`.
+- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): `UTF_8` charset constant and standard options.
+- [Java SE API — `URI`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URI.html): distinguishing URI components and working with raw/decoded components; not identical to a form decoder.
+- [Java SE API — `IllegalArgumentException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IllegalArgumentException.html): unchecked exception type used to report invalid arguments, distinct from `NullPointerException`.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): modern default charset context; nevertheless still specify charset explicitly at form/protocol boundaries.
 
-**Ghi nhớ cuối cùng:** Trong dữ liệu biểu mẫu, `%` chỉ mở đầu một escape `%HH` có hai chữ số hex; escape thiếu hoặc sai chữ số có thể làm `URLDecoder` ném `IllegalArgumentException` trên OpenJDK. Nhưng byte percent-encoded **hợp lệ về grammar** vẫn có thể tạo UTF-8 không hợp lệ và được thay bằng `U+FFFD`. Hãy decode đúng một lần, tại đúng ranh giới form, bằng charset tường minh; nếu ứng dụng cần chính sách nghiêm ngặt, xác thực **cả grammar percent và byte charset** rồi kiểm tra dữ liệu nghiệp vụ sau decode.
+**Final takeaway:** In form data, `%` only introduces a `%HH` escape with two hex digits; escapes missing or having invalid digits can cause `URLDecoder` to throw `IllegalArgumentException` on OpenJDK. However, **grammatically valid** percent-encoded bytes can still form invalid UTF-8 and get replaced with `U+FFFD`. Decode exactly once, at the proper form boundary, with an explicit charset; if the application needs a strict policy, validate **both percent grammar and charset bytes** and then validate business data after decoding.

@@ -1,108 +1,108 @@
-# Chọn phiên bản đích trong tập được compiler hỗ trợ bằng javac --release
+# Selecting a Target Version Within the Compiler-Supported Set Using javac --release
 
-Khi biên dịch ứng dụng Java bằng một JDK mới, dự án vẫn có thể cần chạy trên một phiên bản Java cũ hơn. Ví dụ, nhóm phát triển dùng JDK 24 để build nhưng sản phẩm cần tương thích với Java 9. Chỉ đặt mức cú pháp hoặc phiên bản bytecode là chưa đủ: mã nguồn cũng phải tránh gọi API chỉ xuất hiện ở các phiên bản Java mới hơn.
+When compiling a Java application with a newer JDK, a project may still need to run on an older Java version. For instance, a team uses JDK 24 to build, yet the product must remain compatible with Java 9. Setting only the syntax level or bytecode version is not enough: source code must also avoid calling APIs introduced only in newer Java versions.
 
-Từ Java 9, javac cung cấp tùy chọn **--release N** để chọn một phiên bản Java SE đích trong tập phiên bản mà compiler hiện tại hỗ trợ. Tùy chọn này đồng bộ ba yếu tố:
+Since Java 9, javac provides the **--release N** option to select a target Java SE version from the set supported by the current compiler. This option aligns three elements:
 
-- Cú pháp và tính năng ngôn ngữ được phép dùng.
-- Phiên bản class file được sinh ra.
-- Tập API Java SE mà mã nguồn được phép tham chiếu.
+- Permitted language syntax and features.
+- Generated class-file version.
+- Java SE API surface that source code may reference.
 
-Ví dụ, **javac --release 9** biên dịch theo Java 9, sinh class file tương thích với Java 9 và chỉ cho phép dùng các API Java SE có trong release 9. Phiên bản đích phải nằm trong danh sách compiler hỗ trợ; không thể chọn tùy ý một phiên bản cũ hoặc tương lai.
+For example, **javac --release 9** compiles according to Java 9, generates Java 9-compatible class files, and allows only Java SE APIs present in release 9. The target version must be in the compiler's supported list; you cannot arbitrarily choose an unsupported older or future version.
 
-## 1. Xem tập phiên bản mà compiler hỗ trợ
+## 1. Viewing the Versions Supported by the Compiler
 
-Tập release hợp lệ phụ thuộc vào phiên bản javac đang chạy. Hãy xem trợ giúp của chính compiler được dùng trong build:
+The valid set of releases depends on the running javac version. Check the help output of the exact compiler used in the build:
 
 ~~~bash
 javac --version
 javac --help
 ~~~
 
-Trong phần trợ giúp, javac hiển thị danh sách **Supported releases** cho các tùy chọn --release, --source và --target. Chọn một giá trị nằm trong danh sách đó.
+In the help output, javac displays the **Supported releases** list for the `--release`, `--source`, and `--target` options. Pick a value from that list.
 
-Trên môi trường kiểm thử OpenJDK 24.0.2, danh sách được công bố là:
+In the OpenJDK 24.0.2 test environment, the published list is:
 
 ~~~text
 Supported releases:
     8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
 ~~~
 
-Danh sách này là kết quả của compiler JDK 24, không phải danh sách cố định cho mọi JDK. Một JDK khác có thể hỗ trợ tập release khác. Khi nâng hoặc hạ JDK trong CI, hãy kiểm tra lại trợ giúp thay vì giả định compiler luôn hỗ trợ cùng các phiên bản.
+This list reflects the JDK 24 compiler, not a fixed list across all JDKs. A different JDK may support a different set of releases. When upgrading or downgrading the JDK in CI, recheck `--help` rather than assuming the compiler always supports the same versions.
 
-Ví dụ chọn Java 9:
+Example targeting Java 9:
 
 ~~~bash
 javac --release 9 -d out src/com/acme/Main.java
 ~~~
 
-Ví dụ chọn Java 17:
+Example targeting Java 17:
 
 ~~~bash
 javac --release 17 -d out src/com/acme/Main.java
 ~~~
 
-Nếu chọn một release không có trong danh sách, javac dừng và báo lỗi như:
+If a release outside the list is selected, javac stops and reports an error such as:
 
 ~~~text
 error: release version 25 not supported
 ~~~
 
-Thông báo này cho biết compiler hiện tại không thể biên dịch cho release 25. Muốn nhắm đến một phiên bản mới hơn, cần dùng JDK có compiler hỗ trợ phiên bản đó.
+This message indicates that the current compiler cannot compile for release 25. To target a newer version, use a JDK whose compiler supports that version.
 
-## 2. --release kết hợp ba yêu cầu tương thích
+## 2. --release Combines Three Compatibility Requirements
 
-Có thể hiểu tùy chọn --release như việc chọn một hợp đồng tương thích cho đầu ra build.
+You can think of `--release` as choosing a compatibility contract for the build output.
 
-| Thành phần | Điều được chọn | Mục đích |
+| Component | What Is Selected | Purpose |
 |---|---|---|
-| Source compatibility | Ngôn ngữ của release đích | Ngăn dùng cú pháp hoặc tính năng ra đời sau |
-| Target class-file version | Định dạng bytecode của release đích | Để JVM tương ứng có thể đọc class file |
-| Java SE API surface | API công khai của release đích | Ngăn gọi phương thức hoặc kiểu chỉ có ở JDK mới hơn |
+| Source compatibility | Language of the target release | Prevents using syntax or features introduced later |
+| Target class-file version | Bytecode format of the target release | Ensures the corresponding JVM can read the class file |
+| Java SE API surface | Public APIs of the target release | Prevents calling methods or types only available in newer JDKs |
 
-Ví dụ, khi chọn release 9:
+For example, when selecting release 9:
 
-- Có thể dùng các tính năng ngôn ngữ được Java 9 hỗ trợ.
-- Compiler tạo class file có major version 53.
-- Các API được thêm từ Java 10 trở đi không xuất hiện trong API view của compiler cho release 9.
+- Language features supported by Java 9 can be used.
+- The compiler generates class files with major version 53.
+- APIs added from Java 10 onward do not appear in the compiler's API view for release 9.
 
-Điều này quan trọng vì một class file có phiên bản cũ vẫn có thể chứa lời gọi đến API mới. Nếu chỉ hạ phiên bản bytecode, ứng dụng có thể biên dịch thành công nhưng lỗi khi chạy trên JVM cũ do không tìm thấy phương thức hoặc lớp. --release giúp phát hiện nhiều lỗi API như vậy ngay ở bước biên dịch.
+This matters because a class file with an older version can still contain calls to newer APIs. If only the bytecode version is lowered, the application may compile cleanly yet fail when running on an older JVM because a method or class cannot be found. `--release` catches many of these API errors at compile time.
 
-## 3. Phân biệt --release với -source và -target
+## 3. Distinguishing --release from -source and -target
 
-Ba tùy chọn này giải quyết các phần khác nhau của bài toán:
+These three options address different parts of the problem:
 
-| Tùy chọn | Kiểm soát cú pháp | Kiểm soát class file | Giới hạn API theo release |
+| Option | Controls Syntax | Controls Class File | Restricts API by Release |
 |---|---:|---:|---:|
-| -source N | Có | Không | Không |
-| -target N | Không | Có | Không |
-| --release N | Có | Có | Có |
+| -source N | Yes | No | No |
+| -target N | No | Yes | No |
+| --release N | Yes | Yes | Yes |
 
-**-source N** yêu cầu compiler chấp nhận cú pháp và tính năng ngôn ngữ của release N. Nó không tự giới hạn API nền tảng mà compiler nhìn thấy.
+**-source N** instructs the compiler to accept the syntax and language features of release N. It does not automatically restrict the platform APIs visible to the compiler.
 
-**-target N** yêu cầu compiler sinh class file cho release N. Nó không tự ngăn mã nguồn gọi API chỉ có ở JDK đang dùng để biên dịch.
+**-target N** instructs the compiler to generate class files for release N. It does not automatically prevent source code from calling APIs only present in the JDK running the compiler.
 
-**--release N** đồng bộ source, target và API Java SE của release N. Đây thường là lựa chọn trực tiếp nhất khi dự án cần cam kết tương thích với một phiên bản Java cụ thể.
+**--release N** aligns source, target, and Java SE APIs to release N. It is usually the most direct option when a project must commit to compatibility with a specific Java version.
 
-Ví dụ, khi dùng JDK mới để biên dịch:
+For example, when compiling with a newer JDK:
 
 ~~~bash
 javac -source 9 -target 9 -d out src/com/acme/Main.java
 ~~~
 
-Lệnh trên đặt cú pháp và định dạng bytecode theo Java 9, nhưng API có thể vẫn được tra cứu từ JDK đang cài. Mã nguồn vì vậy có nguy cơ tham chiếu API không tồn tại trên Java 9.
+This command sets syntax and bytecode format to Java 9, but APIs may still be looked up against the installed JDK. Source code therefore risks referencing APIs that do not exist on Java 9.
 
-Cách đặt đầy đủ hơn:
+A more complete setting:
 
 ~~~bash
 javac --release 9 -d out src/com/acme/Main.java
 ~~~
 
-Không ghép --release với -source hoặc -target trong cùng một lần biên dịch. --release đã thiết lập cả hai giá trị này và compiler không cho phép dùng chúng như các lựa chọn độc lập song song.
+Do not combine `--release` with `-source` or `-target` in the same compilation. `--release` already sets both values, and the compiler does not allow using them as parallel independent options.
 
-## 4. Ví dụ module Java 9 với --release 9
+## 4. Java 9 Module Example with --release 9
 
-Giả sử dự án có module tên com.acme.compat:
+Suppose a project contains a module named `com.acme.compat`:
 
 ~~~text
 src/
@@ -122,7 +122,7 @@ module com.acme.compat {
 }
 ~~~
 
-**Class sử dụng API Java 9 — src/com.acme.compat/com/acme/compat/Main.java:**
+**Class using Java 9 APIs — src/com.acme.compat/com/acme/compat/Main.java:**
 
 ~~~java
 package com.acme.compat;
@@ -137,7 +137,7 @@ public class Main {
 }
 ~~~
 
-Phương thức **List.of(...)** được bổ sung trong Java 9. Biên dịch module bằng compiler JDK 9 trở lên, chọn release 9:
+The **List.of(...)** method was added in Java 9. Compile the module with a JDK 9+ compiler targeting release 9:
 
 **PowerShell:**
 
@@ -153,35 +153,35 @@ mkdir -p out
 javac --release 9 --module-source-path src -d out -m com.acme.compat
 ~~~
 
-Chạy module bằng Java 9 hoặc JDK mới hơn:
+Run the module on Java 9 or a newer JDK:
 
 ~~~bash
 java --module-path out -m com.acme.compat/com.acme.compat.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Java 9
 ~~~
 
-Ví dụ này đã được biên dịch bằng OpenJDK 24 với --release 9. Cả Main.class và module-info.class đều có major version 53, đúng định dạng class file của Java 9.
+This example was compiled with OpenJDK 24 using `--release 9`. Both `Main.class` and `module-info.class` have major version 53, matching the Java 9 class-file format.
 
-## 5. Kiểm tra phiên bản class file được sinh ra
+## 5. Checking the Generated Class-File Version
 
-Có thể kiểm tra bytecode sau khi biên dịch bằng javap:
+You can inspect bytecode after compilation using `javap`:
 
 ~~~bash
 javap -verbose -classpath out/com.acme.compat com.acme.compat.Main
 ~~~
 
-Trong kết quả, tìm dòng:
+In the output, locate the line:
 
 ~~~text
 major version: 53
 ~~~
 
-Một số major version thường gặp:
+Common major version numbers:
 
 | Java release | Class-file major version |
 |---|---:|
@@ -193,21 +193,21 @@ Một số major version thường gặp:
 | Java 21 | 65 |
 | Java 24 | 68 |
 
-Bảng này giúp kiểm tra định dạng bytecode mà compiler tạo ra. Tuy nhiên, chỉ nhìn major version chưa đủ để chứng minh ứng dụng tương thích: class file có thể vẫn tham chiếu API mới hoặc phụ thuộc vào thư viện bên ngoài có yêu cầu runtime cao hơn.
+This table helps verify the bytecode format produced by the compiler. However, checking the major version alone is insufficient to prove application compatibility: class files may still reference newer APIs or depend on external libraries with higher runtime requirements.
 
-Với module, có thể kiểm tra cả module descriptor:
+For modules, you can also inspect the module descriptor:
 
 ~~~bash
 javap -verbose out/com.acme.compat/module-info.class
 ~~~
 
-Nếu biên dịch bằng --release 9, module-info.class cũng được tạo theo định dạng Java 9.
+When compiled with `--release 9`, `module-info.class` is also generated in the Java 9 format.
 
-## 6. --release giới hạn API theo phiên bản đích
+## 6. --release Restricts APIs to the Target Version
 
-Đây là khác biệt quan trọng giữa --release và việc chỉ đặt source/target.
+This is the key difference between `--release` and setting only source/target.
 
-**List.of** có từ Java 9. Đoạn mã sau biên dịch được với release 9:
+**List.of** has existed since Java 9. The following snippet compiles with release 9:
 
 ~~~java
 import java.util.List;
@@ -219,15 +219,15 @@ public class Main {
 }
 ~~~
 
-Nếu đổi sang release 8:
+If changed to release 8:
 
 ~~~bash
 javac --release 8 -d out8 src/Main.java
 ~~~
 
-Compiler báo không tìm thấy phương thức of trên interface List, bởi API Java 8 chưa có phương thức này.
+The compiler reports that the `of` method cannot be found on the `List` interface, because the Java 8 API did not include this method.
 
-Ngược lại, API **String.join(...)** đã có từ Java 8:
+Conversely, the **String.join(...)** API has existed since Java 8:
 
 ~~~java
 public class LegacyApi {
@@ -237,74 +237,74 @@ public class LegacyApi {
 }
 ~~~
 
-Đoạn mã này biên dịch thành công với:
+This snippet compiles successfully with:
 
 ~~~bash
 javac --release 8 -d out8 src/LegacyApi.java
 ~~~
 
-Ví dụ trên OpenJDK 24 xác nhận:
+Tests on OpenJDK 24 confirm:
 
-- List.of biên dịch được với --release 9.
-- Cùng lời gọi List.of bị từ chối với --release 8.
-- String.join biên dịch được với --release 8.
-- --release 25 bị từ chối vì nằm ngoài tập release JDK 24 hỗ trợ.
+- `List.of` compiles with `--release 9`.
+- The same `List.of` call is rejected with `--release 8`.
+- `String.join` compiles with `--release 8`.
+- `--release 25` is rejected because it falls outside the releases supported by JDK 24.
 
-Khi compiler phát hiện API không thuộc release đích, hãy thay bằng API có từ release đó hoặc nâng phiên bản đích nếu yêu cầu sản phẩm cho phép.
+When the compiler detects an API not belonging to the target release, replace it with an API available in that release or raise the target version if product requirements allow.
 
-## 7. Chọn release cho dự án có module-info.java
+## 7. Choosing a Release for Projects with module-info.java
 
-Module system được giới thiệu trong Java 9. Do đó:
+The module system was introduced in Java 9. Therefore:
 
-- Module descriptor module-info.java chỉ phù hợp khi release đích từ Java 9 trở lên.
-- Dự án cần chạy trên Java 8 phải cung cấp đầu ra không phụ thuộc vào module system Java 9; không thể đưa module-info.class vào một chương trình Java 8 như một module Java chuẩn.
-- Nếu dự án hỗ trợ cả Java 8 và Java 9+, cần thiết kế cách đóng gói riêng cho hai mức tương thích, ví dụ artifact hoặc cấu trúc build phù hợp.
+- A `module-info.java` descriptor is only applicable when the target release is Java 9 or later.
+- Projects that must run on Java 8 must provide output that does not depend on the Java 9 module system; `module-info.class` cannot be loaded into a Java 8 program as a standard Java module.
+- If a project supports both Java 8 and Java 9+, design separate packaging for the two compatibility levels, such as appropriate artifacts or build structures.
 
-Biên dịch module nhắm Java 9:
+Compile a module targeting Java 9:
 
 ~~~bash
 javac --release 9 --module-source-path src -d out -m com.acme.compat
 ~~~
 
-Biên dịch code không dùng module system nhắm Java 8:
+Compile non-modular code targeting Java 8:
 
 ~~~bash
 javac --release 8 -d out8 src/com/acme/compat/LegacyMain.java
 ~~~
 
-Không chọn release 8 cho một lần biên dịch module có module-info.java rồi kỳ vọng compiler tự bỏ descriptor. Hãy tách đúng source set hoặc module phù hợp với từng mục tiêu.
+Do not select release 8 when compiling a module that contains `module-info.java` and expect the compiler to drop the descriptor automatically. Separate source sets or modules appropriately for each target.
 
-## 8. Các giới hạn cần biết khi chọn phiên bản đích
+## 8. Limitations to Know When Selecting a Target Version
 
---release giúp compiler kiểm tra tính tương thích của source với Java SE release được chọn, nhưng không giải quyết mọi vấn đề triển khai.
+`--release` helps the compiler check source compatibility against the chosen Java SE release, but it does not solve every deployment concern.
 
-**Thư viện bên ngoài**
+**External libraries**
 
-Compiler kiểm tra API Java SE theo release đích. Nó không đảm bảo mọi thư viện bên thứ ba trên classpath hoặc module path đều tương thích với runtime đích. Một dependency có thể được biên dịch cho Java 17 dù ứng dụng chính được biên dịch với --release 9.
+The compiler checks Java SE APIs according to the target release. It does not guarantee that all third-party libraries on the classpath or module path are compatible with the target runtime. A dependency may be compiled for Java 17 even if the main application is compiled with `--release 9`.
 
-Hãy kiểm tra yêu cầu Java tối thiểu của dependency và bytecode của các artifact được phân phối cùng ứng dụng.
+Verify the minimum Java requirements of dependencies and the bytecode of artifacts distributed with the application.
 
-**Runtime thực tế**
+**Actual runtime**
 
-Biên dịch với --release 9 không cài đặt Java 9 và không tạo runtime image. Nó chỉ tạo đầu ra tương thích với release đích ở phạm vi compiler kiểm soát. Hãy kiểm thử ứng dụng trên JVM tối thiểu mà sản phẩm cam kết hỗ trợ.
+Compiling with `--release 9` does not install Java 9 and does not create a runtime image. It only produces output compatible with the target release within the scope controlled by the compiler. Test the application on the minimum JVM the product commits to support.
 
-**API nội bộ của JDK**
+**JDK internal APIs**
 
-Không xây dựng tương thích dựa trên các package nội bộ như jdk.internal.* hoặc sun.*. Những API này không thuộc hợp đồng Java SE ổn định và có thể thay đổi hoặc bị đóng quyền truy cập giữa các JDK.
+Do not build compatibility on top of internal packages such as `jdk.internal.*` or `sun.*`. These APIs are not part of the stable Java SE contract and may change or have access restricted across JDKs.
 
-**Tính năng preview**
+**Preview features**
 
-Tính năng preview gắn với phiên bản JDK cụ thể. --enable-preview không phải cách để đưa một tính năng preview của JDK mới vào chương trình chạy trên một release cũ. Nếu dùng preview, phải tuân thủ yêu cầu compiler/runtime của đúng phiên bản phát hành tính năng đó.
+Preview features are bound to a specific JDK version. `--enable-preview` is not a mechanism to bring a preview feature from a newer JDK into a program running on an older release. If using a preview feature, adhere to the compiler/runtime requirements of the exact release that introduced it.
 
-**Tùy chọn compiler khác**
+**Other compiler options**
 
---release thiết lập source, target và API view. Không dùng đồng thời --source hoặc --target; cũng cần xem trợ giúp của javac khi phối hợp với tùy chọn thay thế system modules hoặc các tùy chọn can thiệp vào module graph.
+`--release` configures source, target, and API view. Do not pass `--source` or `--target` alongside it; also consult `javac` help when combining with options that replace system modules or alter the module graph.
 
-## 9. Cấu hình build tool theo cùng một release
+## 9. Configuring Build Tools to Use the Same Release
 
-Nếu dự án dùng build tool, hãy bảo đảm cấu hình của build tool thực sự truyền release mục tiêu đến compiler.
+If the project uses a build tool, ensure its configuration actually passes the target release to the compiler.
 
-Với Maven Compiler Plugin hiện đại, có thể đặt property:
+With modern Maven Compiler Plugin, you can set the property:
 
 ~~~xml
 <properties>
@@ -312,7 +312,7 @@ Với Maven Compiler Plugin hiện đại, có thể đặt property:
 </properties>
 ~~~
 
-Với Gradle, cấu hình JavaCompile task:
+With Gradle, configure the `JavaCompile` task:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -320,74 +320,74 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Cú pháp và khả năng hỗ trợ phụ thuộc phiên bản plugin hoặc Gradle đang dùng. Kiểm tra log compiler để chắc chắn build thật sự gọi javac với --release mong muốn.
+Exact syntax and support depend on the plugin or Gradle version in use. Inspect compiler logs to confirm the build actually invokes `javac` with the desired `--release`.
 
-Không chỉ đặt sourceCompatibility và targetCompatibility rồi mặc định rằng API surface cũng được giới hạn. Với Gradle, options.release là thiết lập tương ứng trực tiếp với javac --release.
+Do not set only `sourceCompatibility` and `targetCompatibility` and assume the API surface is restricted as well. In Gradle, `options.release` is the setting corresponding directly to `javac --release`.
 
-## 10. Quy trình chọn phiên bản đích
+## 10. Process for Selecting a Target Version
 
-Trước khi quyết định release, xác định runtime thấp nhất mà sản phẩm phải hỗ trợ. Sau đó kiểm tra compiler và dependency:
+Before choosing a release, determine the lowest runtime the product must support. Then check the compiler and dependencies:
 
-1. Xác định phiên bản Java tối thiểu mà môi trường triển khai sẽ chạy.
-2. Chọn đúng release tương ứng, ví dụ 9 nếu sản phẩm cần chạy từ Java 9.
-3. Chạy javac --help để xác nhận compiler hiện tại hỗ trợ release đó.
-4. Dùng --release N để biên dịch source, bytecode và API theo cùng một mốc.
-5. Kiểm tra major version bằng javap -verbose nếu cần xác minh bytecode.
-6. Kiểm tra thư viện ngoài và plugin có yêu cầu Java tối thiểu phù hợp.
-7. Chạy test trên JVM thấp nhất đã cam kết hỗ trợ, không chỉ trên JDK dùng để build.
-8. Nếu release không được hỗ trợ, dùng compiler JDK phù hợp hoặc điều chỉnh mục tiêu tương thích theo yêu cầu sản phẩm.
+1. Identify the minimum Java version the deployment environment will run.
+2. Select the matching release, such as 9 if the product must run from Java 9 onward.
+3. Run `javac --help` to confirm the current compiler supports that release.
+4. Use `--release N` to compile source, bytecode, and APIs against the same baseline.
+5. Check major versions with `javap -verbose` when bytecode verification is needed.
+6. Verify external libraries and plugins have compatible minimum Java requirements.
+7. Run tests on the lowest committed JVM, not just on the build JDK.
+8. If the release is unsupported, use an appropriate JDK compiler or adjust compatibility targets per product requirements.
 
-Một ví dụ lựa chọn:
+An example selection:
 
 ~~~text
-Runtime tối thiểu cần hỗ trợ: Java 9
-Compiler hiện tại: JDK 24
-javac --help: release 9 nằm trong danh sách hỗ trợ
-Lệnh build: javac --release 9 ...
-Kiểm tra bytecode: major version 53
-Kiểm thử: chạy trên Java 9 và các runtime mới hơn
+Minimum supported runtime: Java 9
+Current compiler: JDK 24
+javac --help: release 9 is in the supported list
+Build command: javac --release 9 ...
+Bytecode check: major version 53
+Testing: run on Java 9 and newer runtimes
 ~~~
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Resolve Them
 
 **release version ... not supported**
 
-Giá trị được chọn không có trong tập compiler hỗ trợ. Xem javac --help; nếu cần target release mới hơn, nâng JDK compiler.
+The selected value is not in the compiler's supported set. Check `javac --help`; if targeting a newer release, upgrade the compiler JDK.
 
-**Mã nguồn dùng cú pháp mới hơn release đích**
+**Source code uses syntax newer than the target release**
 
-Ví dụ dùng cú pháp var khi chọn release 9. Hãy thay bằng cú pháp được release đích hỗ trợ hoặc nâng release nếu sản phẩm cho phép.
+For example, using `var` syntax while targeting release 9. Replace it with syntax supported by the target release or upgrade the release if the product allows.
 
-**Không tìm thấy phương thức dù JDK đang cài có phương thức đó**
+**Method not found even though the installed JDK has it**
 
-Compiler đang kiểm tra API của release đích. Nếu phương thức được thêm sau release đó, lỗi là đúng. Chọn API cũ hơn hoặc nâng release.
+The compiler is checking against the target release's APIs. If the method was added after that release, the error is expected. Choose an older API or upgrade the release.
 
-**Class file có major version phù hợp nhưng ứng dụng vẫn lỗi runtime**
+**Class file has the expected major version, yet runtime fails**
 
-Kiểm tra lời gọi API, dependency, reflection, service provider và module descriptor. Class-file version chỉ xác nhận định dạng bytecode.
+Check API calls, dependencies, reflection, service providers, and module descriptors. The class-file version only verifies bytecode format.
 
-**Dùng --release 8 cho source có module-info.java**
+**Using --release 8 for sources containing module-info.java**
 
-Module system cần Java 9 trở lên. Tách source set hoặc artifact cho Java 8 và Java 9+.
+The module system requires Java 9 or later. Separate source sets or artifacts for Java 8 and Java 9+.
 
-**Kết hợp --release với -source hoặc -target**
+**Combining --release with -source or -target**
 
-Bỏ hai tùy chọn riêng lẻ. --release đã đồng bộ source và target cho release đã chọn.
+Remove the two separate options. `--release` already aligns source and target for the chosen release.
 
-**Máy build và máy chạy khác nhau**
+**Build machine and runtime machine differ**
 
-Đặt release theo runtime tối thiểu mà sản phẩm hỗ trợ, sau đó kiểm thử trên chính runtime đó. Không lấy phiên bản JDK cài trên máy build làm mặc định cho phiên bản đích.
+Set the release according to the minimum runtime supported by the product, then test on that runtime. Do not treat the JDK installed on the build machine as the default target version.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-- [ ] Đã xác định phiên bản Java tối thiểu cần hỗ trợ.
-- [ ] Đã kiểm tra javac --help và xác nhận release đích nằm trong danh sách supported releases.
-- [ ] Đang dùng --release N thay vì chỉ kết hợp -source và -target.
-- [ ] Source không dùng cú pháp hoặc API mới hơn release đích.
-- [ ] Nếu release dưới 9, source set không chứa module-info.java.
-- [ ] Đã kiểm tra major version của class file khi cần.
-- [ ] Tất cả dependency và plugin có runtime requirement tương thích.
-- [ ] Đã chạy test trên JVM tối thiểu được hỗ trợ.
-- [ ] Build tool và CI dùng cùng release mục tiêu.
+- [ ] Minimum Java version to support has been determined.
+- [ ] Checked `javac --help` and confirmed the target release is in the supported releases list.
+- [ ] Using `--release N` instead of combining `-source` and `-target` alone.
+- [ ] Source uses no syntax or APIs newer than the target release.
+- [ ] If release is below 9, source set does not contain `module-info.java`.
+- [ ] Class-file major version verified where needed.
+- [ ] All dependencies and plugins have compatible runtime requirements.
+- [ ] Tests executed on the minimum supported JVM.
+- [ ] Build tool and CI use the same target release.
 
-Chọn phiên bản đích đúng nghĩa là giữ cho cú pháp, bytecode và API cùng nằm trong giới hạn của một Java release. Dùng --release với giá trị được compiler hỗ trợ giúp phát hiện lỗi tương thích ngay trong build và tạo ra cam kết rõ ràng hơn cho runtime mà ứng dụng cần phục vụ.
+Choosing a target version means keeping syntax, bytecode, and APIs within the bounds of a single Java release. Using `--release` with a compiler-supported value helps catch compatibility errors during the build and establishes a clearer commitment for the runtime the application serves.

@@ -1,34 +1,34 @@
-# Pattern dominance và các nhánh không thể tới
+# Pattern dominance and unreachable branches
 
-Trong pattern matching for `switch` của Java 21, thứ tự các nhãn `case` ảnh hưởng trực tiếp đến nhánh được chọn. Nếu một nhãn đứng trước đã bao phủ toàn bộ giá trị mà nhãn phía sau có thể khớp, nhãn phía sau bị **dominated** (bị chi phối). Đây là lỗi biên dịch, giúp phát hiện những nhánh không thể được chọn theo quy tắc kiểu của Java.
+In Java 21 pattern matching for `switch`, the order of `case` labels directly affects which branch is selected. If an earlier label already covers every value that a later label can match, the later label is **dominated**. This is a compile-time error that helps catch branches that can never be selected under Java's type rules.
 
-Hiểu pattern dominance giúp sắp xếp các nhánh từ trường hợp cụ thể đến trường hợp tổng quát, kết hợp guard `when` đúng cách, và tránh những lỗi thường gặp khi dùng type patterns, record patterns hoặc sealed hierarchy. Nội dung dưới đây sử dụng cú pháp pattern switch đã trở thành chính thức trong Java 21.
+Understanding pattern dominance helps order branches from specific cases to general cases, combine `when` guards properly, and avoid common pitfalls when using type patterns, record patterns, or sealed hierarchies. The material below uses the pattern switch syntax finalized in Java 21.
 
-## 1. Pattern dominance là gì?
+## 1. What is pattern dominance?
 
-Một nhãn `case` bị dominated khi mọi giá trị có thể khớp với nhãn đó đều đã được một nhãn đứng trước xử lý. Vì switch xét các nhãn theo thứ tự, nhãn phía sau sẽ không có cơ hội được chọn.
+A `case` label is dominated when every value that could match that label has already been handled by a preceding label. Because `switch` evaluates labels in order, the later label will never have a chance to be selected.
 
-Ví dụ:
+Example:
 
 ```java
 static void describe(Object value) {
     switch (value) {
         case Object object -> System.out.println("An object");
-        case String text -> System.out.println("A string"); // Lỗi biên dịch
+        case String text -> System.out.println("A string"); // Compile error
     }
 }
 ```
 
-`String` là kiểu con của `Object`. Mọi giá trị khớp với `String text` cũng khớp với `Object object`, nên nhánh `String` bị nhãn đầu tiên chi phối. Trình biên dịch báo lỗi thay vì cho phép giữ một nhánh không thể được chọn.
+`String` is a subtype of `Object`. Every value matching `String text` also matches `Object object`, so the `String` branch is dominated by the first label. The compiler reports an error rather than allowing an unreachable branch to remain.
 
-Có thể hình dung quan hệ này như sau:
+You can visualize this relationship as:
 
 ```text
 Object
   └── String
 ```
 
-Khi `Object` được kiểm tra trước, nhánh dành riêng cho `String` không còn giá trị phân loại. Nếu muốn xử lý riêng chuỗi, hãy đặt kiểu hẹp hơn trước:
+When `Object` is checked first, the dedicated branch for `String` loses all classification value. To handle strings specifically, place the narrower type first:
 
 ```java
 static void describe(Object value) {
@@ -39,11 +39,11 @@ static void describe(Object value) {
 }
 ```
 
-`String` không chi phối `Object`, vì còn nhiều đối tượng khác không phải chuỗi. Hai nhánh trên có thể cùng tồn tại.
+`String` does not dominate `Object`, because many other objects are not strings. The two branches above can coexist.
 
-## 2. Quy tắc giữa các type patterns
+## 2. Rules between type patterns
 
-Với type patterns, pattern có kiểu tổng quát hơn có thể chi phối pattern có kiểu cụ thể hơn. Ví dụ:
+For type patterns, a more general type pattern can dominate a more specific type pattern. Example:
 
 ```java
 static void inspect(CharSequence value) {
@@ -54,7 +54,7 @@ static void inspect(CharSequence value) {
 }
 ```
 
-`String` triển khai `CharSequence`, vì vậy mọi chuỗi đều khớp với nhánh `CharSequence`. Nhánh `String` phải đứng trước:
+`String` implements `CharSequence`, so every string matches the `CharSequence` branch. The `String` branch must come first:
 
 ```java
 static void inspect(CharSequence value) {
@@ -65,15 +65,15 @@ static void inspect(CharSequence value) {
 }
 ```
 
-Một quy tắc hữu ích là đặt kiểu con trước kiểu cha khi cả hai cần cách xử lý riêng. Nhánh tổng quát hơn được đặt sau để nhận các giá trị còn lại.
+A useful rule of thumb is to place subtypes before supertypes when both require separate handling. The more general branch is placed afterward to catch the remaining values.
 
-Không phải hai kiểu có quan hệ kế thừa ở đâu đó cũng luôn gây dominance. Điều cần xét là pattern đứng trước có bao phủ mọi giá trị mà pattern phía sau có thể khớp hay không, dựa trên kiểu selector và quy tắc chuyển đổi kiểu của Java.
+Not every pair of types with an inheritance relationship somewhere always causes dominance. What matters is whether the preceding pattern covers every value the subsequent pattern could match, based on the selector type and Java's type conversion rules.
 
-## 3. Record patterns cũng có thể chi phối nhau
+## 3. Record patterns can also dominate each other
 
-Record Pattern không chỉ kiểm tra kiểu record bên ngoài mà còn kiểm tra từng thành phần. Vì vậy, dominance có thể xảy ra ở cấp thành phần và được áp dụng đệ quy với record lồng nhau.
+A record pattern checks not only the outer record type but also each component. Therefore, dominance can occur at the component level and applies recursively to nested records.
 
-Ví dụ:
+Example:
 
 ```java
 record Box(Object value) {
@@ -87,9 +87,9 @@ static String describe(Box box) {
 }
 ```
 
-Hai pattern cùng mô tả record `Box`. Trong pattern đầu tiên, thành phần `Object value` bao phủ mọi giá trị có thể khớp với thành phần kiểu `String` ở pattern thứ hai. Do đó, pattern thứ hai bị chi phối.
+Both patterns describe the `Box` record. In the first pattern, the `Object value` component covers every value that could match the `String`-typed component in the second pattern. Consequently, the second pattern is dominated.
 
-Đổi thứ tự sẽ giữ được cả hai trường hợp:
+Reversing the order preserves both cases:
 
 ```java
 static String describe(Box box) {
@@ -100,15 +100,15 @@ static String describe(Box box) {
 }
 ```
 
-Quy tắc này áp dụng cả với record lồng nhau. Ví dụ, nếu một record `Response` chứa `Box`, pattern rộng ở thành phần `Box` có thể chi phối pattern hẹp hơn ở cùng vị trí lồng đó. Khi đọc một pattern dài, hãy so sánh cấu trúc record từ ngoài vào trong và kiểm tra từng cặp component pattern tương ứng.
+This rule also applies to nested records. For example, if a `Response` record contains a `Box`, a broad pattern on the `Box` component can dominate a narrower pattern at the same nested position. When reading a long pattern, compare the record structure from outside in and check each pair of corresponding component patterns.
 
-Lưu ý: một record pattern không được xem là unconditional cho toàn bộ kiểu record, vì giá trị `null` không khớp với record pattern. Tuy nhiên, hai record patterns có cùng record class vẫn có thể được so sánh dominance dựa trên các component patterns tương ứng.
+Note: a record pattern is not considered unconditional for the entire record type, because `null` does not match a record pattern. However, two record patterns of the same record class can still be compared for dominance based on their corresponding component patterns.
 
-## 4. Guard `when` thay đổi cách xác định dominance
+## 4. `when` guards change how dominance is determined
 
-Guard `when` bổ sung điều kiện sau khi giá trị đã khớp với pattern. Guard được đánh giá tại runtime, nên trình biên dịch thường không thể chứng minh điều kiện đó đúng hay sai cho mọi giá trị.
+A `when` guard adds a condition after a value has matched the pattern. Because guards are evaluated at runtime, the compiler generally cannot prove whether that condition is true or false for all values.
 
-Ví dụ sau hợp lệ:
+The following example is valid:
 
 ```java
 static String classify(String text) {
@@ -119,9 +119,9 @@ static String classify(String text) {
 }
 ```
 
-Pattern đầu tiên chỉ xử lý chuỗi có độ dài bằng hai. Nếu pattern khớp nhưng guard trả về `false`, switch tiếp tục xét nhãn sau. Vì vậy, guarded pattern thông thường không chi phối một unguarded pattern giống nó.
+The first pattern handles only two-character strings. If the pattern matches but the guard returns `false`, the `switch` continues checking subsequent labels. Therefore, an ordinary guarded pattern does not dominate an identical unguarded pattern.
 
-Chiều ngược lại gây lỗi:
+The reverse order causes an error:
 
 ```java
 static String classify(String text) {
@@ -132,9 +132,9 @@ static String classify(String text) {
 }
 ```
 
-Pattern `String value` không có guard đã nhận mọi chuỗi trước đó. Nhánh có guard phía sau không thể được chọn.
+The unguarded `String value` pattern already accepts every string beforehand. The guarded branch after it can never be selected.
 
-Có một ngoại lệ quan trọng: guard là constant expression có giá trị `true` được xem như pattern không guard khi xét dominance:
+There is one important exception: a guard that is a constant expression with value `true` is treated like an unguarded pattern when checking dominance:
 
 ```java
 static String classify(String text) {
@@ -145,13 +145,13 @@ static String classify(String text) {
 }
 ```
 
-Nhánh đầu tiên tương đương một pattern không guard về mặt bao phủ, nên nhánh sau bị chi phối. Trong Java 21, guard là constant expression có giá trị `false` cũng là lỗi biên dịch; không dùng `when false` để tạo một nhánh bị vô hiệu hóa.
+The first branch is equivalent to an unguarded pattern in terms of coverage, so the following branch is dominated. In Java 21, a guard that is a constant expression with value `false` is also a compile error; do not use `when false` to create a disabled branch.
 
-## 5. Compiler không chứng minh toàn bộ logic của guard
+## 5. The compiler does not prove full guard logic
 
-Dominance là phép kiểm tra tĩnh theo quy tắc của ngôn ngữ, không phải công cụ chứng minh mọi biểu thức điều kiện trong chương trình. Với guard không phải constant expression `true`, compiler không phân tích đầy đủ nội dung logic để kết luận guard luôn đúng hoặc luôn sai.
+Dominance is a static check under language rules, not a prover for arbitrary conditional expressions in a program. For guards that are not the constant expression `true`, the compiler does not fully analyze the logical content to conclude whether a guard is always true or always false.
 
-Ví dụ:
+Example:
 
 ```java
 static String classify(Integer number) {
@@ -163,22 +163,22 @@ static String classify(Integer number) {
 }
 ```
 
-Đây là thứ tự nhãn được Java chấp nhận theo quy tắc dominance: guarded pattern không chi phối nhãn hằng `1`. Tuy nhiên, trong thực tế, khi `number` bằng `1`, guard `value > 0` đã đúng và nhánh `case 1` không được chọn. Compiler không suy luận điều đó từ biểu thức guard.
+This label order is accepted by Java under dominance rules: a guarded pattern does not dominate the constant label `1`. In practice, however, when `number` equals `1`, the guard `value > 0` is already true and the `case 1` branch will never be selected. The compiler does not infer that from the guard expression.
 
-Vì thế, để mã dễ đọc và tránh nhánh bị che khuất về mặt logic, nên sắp xếp theo thứ tự:
+Therefore, to keep code readable and avoid logically shadowed branches, arrange labels in this order:
 
-1. Các hằng số cụ thể.
-2. Các pattern có guard, từ điều kiện cụ thể đến tổng quát.
-3. Các pattern không guard, từ kiểu cụ thể đến kiểu tổng quát.
-4. `default` nếu thực sự cần.
+1. Specific constants.
+2. Guarded patterns, from specific conditions to general ones.
+3. Unguarded patterns, from specific types to general types.
+4. `default` if truly needed.
 
-Thứ tự này là quy ước tổ chức mã dễ hiểu; quy tắc biên dịch chính xác vẫn được xác định bởi JLS.
+This ordering is a readable code organization convention; the exact compilation rules remain defined by the JLS.
 
-## 6. Pattern có thể chi phối nhãn hằng số
+## 6. Patterns can dominate constant labels
 
-Dominance không chỉ áp dụng giữa hai pattern. Một unguarded pattern có thể chi phối nhãn `case` chứa hằng số nếu pattern đó là unconditional cho kiểu của hằng số.
+Dominance does not apply only between two patterns. An unguarded pattern can dominate a `case` label containing a constant if that pattern is unconditional for the constant's type.
 
-Ví dụ với `Integer`:
+Example with `Integer`:
 
 ```java
 static void inspect(Integer number) {
@@ -189,9 +189,9 @@ static void inspect(Integer number) {
 }
 ```
 
-`Integer value` bao phủ mọi giá trị `Integer` không null, bao gồm cả `42`. Do đó, `case 42` bị chi phối.
+`Integer value` covers every non-null `Integer` value, including `42`. Hence, `case 42` is dominated.
 
-Tương tự với `String`:
+Similarly with `String`:
 
 ```java
 static void inspect(String text) {
@@ -202,7 +202,7 @@ static void inspect(String text) {
 }
 ```
 
-Và với enum:
+And with enums:
 
 ```java
 enum Status { NEW, RUNNING, DONE }
@@ -215,7 +215,7 @@ static void inspect(Status status) {
 }
 ```
 
-Nếu cần xử lý riêng một hằng số, hãy đặt nhãn hằng trước pattern tổng quát:
+If you need to handle a specific constant separately, place the constant label before the general pattern:
 
 ```java
 static void inspect(Integer number) {
@@ -226,13 +226,13 @@ static void inspect(Integer number) {
 }
 ```
 
-Một guarded pattern không chi phối nhãn hằng số theo quy tắc dominance. Dù vậy, guard có thể khiến nhãn hằng không được chọn trong một số trường hợp thực tế, như ví dụ ở phần trước.
+A guarded pattern does not dominate a constant label under dominance rules. Even so, a guard can prevent the constant label from being selected in practice, as shown in the previous section.
 
-## 7. Quan hệ giữa pattern dominance và `default`
+## 7. Relationship between pattern dominance and `default`
 
-`default` là nhánh dự phòng cho các giá trị không khớp với nhãn `case` trước đó. Nếu một unguarded pattern đứng trước là unconditional cho kiểu selector, nó đã bao phủ mọi giá trị không null của kiểu đó và có thể chi phối `default`.
+`default` is the fallback branch for values that did not match preceding `case` labels. If a preceding unguarded pattern is unconditional for the selector type, it already covers every non-null value of that type and can dominate `default`.
 
-Ví dụ:
+Example:
 
 ```java
 static void inspect(Object value) {
@@ -243,11 +243,11 @@ static void inspect(Object value) {
 }
 ```
 
-`Object object` bao phủ mọi đối tượng khác null có kiểu selector là `Object`, nên `default` không còn giá trị xử lý bổ sung. Lưu ý type pattern này không khớp `null`; nếu selector là null, switch vẫn ném `NullPointerException` khi không có nhãn xử lý null.
+`Object object` covers every non-null object when the selector type is `Object`, leaving `default` with no remaining cases to handle. Note that this type pattern does not match `null`; if the selector is `null`, the `switch` still throws `NullPointerException` when there is no null-handling label.
 
-Một `default` đặt trước nhãn pattern hoặc `case null` cũng là lỗi biên dịch. Vì vậy, nếu dùng `default`, hãy đặt nó cuối switch. Java cho phép một số dạng `default` đứng trước các nhãn hằng số thuần túy vì lý do tương thích, nhưng không nên dựa vào cách sắp xếp đó trong mã mới.
+Placing `default` before a pattern label or `case null` is also a compile error. Therefore, if you use `default`, place it at the end of the `switch`. Java allows certain forms of `default` before pure constant labels for compatibility reasons, but you should not rely on that ordering in new code.
 
-Nếu muốn một nhãn xử lý cả null lẫn mọi giá trị khác, Java 21 hỗ trợ `case null, default`:
+If you want one label to handle both `null` and all other values, Java 21 supports `case null, default`:
 
 ```java
 static String describe(Object value) {
@@ -258,20 +258,20 @@ static String describe(Object value) {
 }
 ```
 
-Nhãn kết hợp `case null, default` phải đứng cuối switch. Nó bị chi phối nếu trước đó đã có một unguarded pattern unconditional cho kiểu selector.
+The combined label `case null, default` must appear at the end of the `switch`. It is dominated if an earlier unguarded pattern is unconditional for the selector type.
 
-## 8. Phân biệt dominance với exhaustiveness
+## 8. Distinguishing dominance from exhaustiveness
 
-Hai khái niệm này liên quan nhưng giải quyết hai câu hỏi khác nhau:
+These two concepts are related but answer different questions:
 
-| Khái niệm | Câu hỏi | Hệ quả |
+| Concept | Question | Consequence |
 |---|---|---|
-| Dominance | Nhãn hiện tại có bị nhãn trước bao phủ hoàn toàn không? | Nếu có, lỗi biên dịch |
-| Exhaustiveness | Tập nhãn có bao phủ mọi trường hợp cần xử lý của selector không? | Nếu không exhaustive ở switch expression hoặc enhanced switch statement, lỗi biên dịch |
+| Dominance | Is the current label completely covered by an earlier label? | If yes, compile error |
+| Exhaustiveness | Does the set of labels cover every case required for the selector? | If not exhaustive in a switch expression or enhanced switch statement, compile error |
 
-Một switch có thể có đầy đủ các nhánh nhưng vẫn lỗi vì một nhánh bị dominated. Ngược lại, các nhánh không chi phối nhau nhưng vẫn có thể chưa exhaustive.
+A `switch` can have all cases covered yet still fail because one branch is dominated. Conversely, branches may not dominate each other yet still fail to be exhaustive.
 
-Ví dụ với sealed hierarchy:
+Example with a sealed hierarchy:
 
 ```java
 sealed interface Shape permits Circle, Rectangle {
@@ -291,45 +291,45 @@ static double area(Shape shape) {
 }
 ```
 
-Hai pattern xử lý hai kiểu con được phép nên switch expression exhaustive. Không cần `default`.
+The two patterns handle the two permitted subtypes, so the switch expression is exhaustive. No `default` is needed.
 
-Nếu thêm `case Shape value` lên đầu, các nhánh `Circle` và `Rectangle` phía sau sẽ bị dominated, dù switch có vẻ đã bao phủ mọi trường hợp. Nếu chỉ viết `case Circle circle` mà bỏ `Rectangle`, switch không exhaustive. Như vậy, dominance kiểm tra thứ tự và phần giao nhau giữa các nhãn; exhaustiveness kiểm tra độ bao phủ của toàn bộ switch.
+If you add `case Shape value` at the top, the `Circle` and `Rectangle` branches below it become dominated, even though the `switch` appears to cover every case. If you write only `case Circle circle` and omit `Rectangle`, the `switch` is not exhaustive. Thus, dominance checks ordering and overlap between labels; exhaustiveness checks coverage of the entire `switch`.
 
-## 9. Các lỗi liên quan nhưng không phải dominance
+## 9. Related errors that are not dominance
 
-Không phải mọi lỗi nhãn `case` đều là dominance:
+Not every `case` label error is dominance:
 
-- **Trùng hằng số:** cùng một giá trị constant xuất hiện nhiều lần trong một switch block là lỗi biên dịch.
-- **Nhiều nhãn null:** một switch block không được có nhiều hơn một nhãn `null`.
-- **Nhiều nhãn default:** một switch block không được có nhiều hơn một nhãn `default`.
-- **Guard không hợp lệ:** guard phải có kiểu `boolean` hoặc `Boolean`; biến bên ngoài được dùng trong guard phải là `final` hoặc effectively final.
-- **Guard constant false:** Java 21 không chấp nhận guard là constant expression có giá trị `false`.
+- **Duplicate constants:** having the same constant value appear multiple times in a switch block is a compile error.
+- **Multiple null labels:** a switch block cannot have more than one `null` label.
+- **Multiple default labels:** a switch block cannot have more than one `default` label.
+- **Invalid guard:** a guard must have type `boolean` or `Boolean`; external variables referenced in a guard must be `final` or effectively final.
+- **Constant false guard:** Java 21 does not accept a guard that is a constant expression with value `false`.
 
-Khi đọc thông báo lỗi, hãy xác định lỗi xuất phát từ quan hệ bao phủ giữa các pattern, từ nhãn bị trùng, hay từ điều kiện guard. Sửa đúng nguyên nhân sẽ tránh thay đổi thứ tự case một cách tùy tiện.
+When reading error messages, identify whether the error comes from coverage overlap between patterns, duplicate labels, or guard conditions. Fixing the true cause avoids arbitrarily shuffling `case` order.
 
-## 10. Quy trình rà soát một pattern switch
+## 10. Process for reviewing a pattern switch
 
-Khi thêm hoặc sửa nhánh `case`, có thể rà soát theo trình tự sau:
+When adding or modifying `case` branches, review in the following order:
 
-1. Xác định kiểu selector và các kiểu con có thể xuất hiện.
-2. Liệt kê các nhánh hằng số cần ưu tiên xử lý riêng.
-3. Đặt các type patterns cụ thể trước pattern tổng quát hơn.
-4. Với record patterns, so sánh cả kiểu record và từng component pattern tương ứng, kể cả các thành phần lồng nhau.
-5. Đặt guarded patterns trước unguarded pattern cùng cấu trúc; nhớ rằng guard không constant `true` không được compiler dùng để chứng minh dominance.
-6. Kiểm tra `case null` nếu hợp đồng đầu vào cho phép null.
-7. Xác nhận switch exhaustive; chỉ thêm `default` khi cần chính sách dự phòng hoặc khi tập kiểu mở không thể liệt kê đầy đủ.
-8. Biên dịch lại sau khi thay đổi sealed hierarchy hoặc thêm biến thể mới để phát hiện nhánh thiếu hoặc bị chi phối.
+1. Identify the selector type and the subtypes that can appear.
+2. List constant branches that should take priority for separate handling.
+3. Place specific type patterns before more general patterns.
+4. For record patterns, compare both the record type and each corresponding component pattern, including nested components.
+5. Place guarded patterns before unguarded patterns of the same structure; remember that a guard other than constant `true` is not used by the compiler to prove dominance.
+6. Check `case null` if the input contract allows `null`.
+7. Verify that the `switch` is exhaustive; add `default` only when a fallback policy is needed or when an open type set cannot be fully enumerated.
+8. Recompile after modifying a sealed hierarchy or adding new variants to catch missing or dominated branches.
 
-## 11. Tổng kết
+## 11. Summary
 
-Pattern dominance là quy tắc kiểm tra tĩnh của Java: nếu một nhãn `case` phía trước đã bao phủ mọi giá trị mà nhãn sau có thể khớp, nhãn sau bị dominated và chương trình không biên dịch. Quy tắc áp dụng cho type patterns, record patterns, nhãn hằng số và `default` theo các điều kiện cụ thể của JLS.
+Pattern dominance is Java's static checking rule: if an earlier `case` label already covers every value a later label can match, the later label is dominated and the program does not compile. The rule applies to type patterns, record patterns, constant labels, and `default` under specific JLS conditions.
 
-Guard `when` thông thường không được dùng để chứng minh dominance vì điều kiện được đánh giá tại runtime; guard constant `true` được xem như unguarded. Khi viết switch, nên đặt trường hợp cụ thể trước trường hợp tổng quát, kiểm tra cấu trúc record pattern lồng nhau và phân biệt rõ dominance với exhaustiveness. Những nguyên tắc này giúp switch trong Java 21 rõ ràng, dễ bảo trì và được compiler kiểm tra chặt chẽ.
+Ordinary `when` guards are not used to prove dominance because conditions are evaluated at runtime; a constant `true` guard is treated as unguarded. When writing a `switch`, place specific cases before general ones, inspect nested record pattern structures, and clearly distinguish dominance from exhaustiveness. These principles keep Java 21 switches clear, maintainable, and strictly checked by the compiler.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 21 — Switch Blocks, §14.11.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1) — quy tắc dominance của nhãn `case`, guard và `default`.
-- [Java Language Specification, Java SE 21 — Properties of Patterns, §14.30.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.3) — pattern applicability, unconditional patterns và quan hệ dominance giữa các pattern.
-- [Oracle Java 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch-expressions-and-statements.html) — giải thích thứ tự pattern labels và các ví dụ pattern label dominance.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for switch được hoàn thiện trong Java 21.
-- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns được hoàn thiện trong Java 21.
+- [Java Language Specification, Java SE 21 — Switch Blocks, §14.11.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1) — dominance rules for `case` labels, guards, and `default`.
+- [Java Language Specification, Java SE 21 — Properties of Patterns, §14.30.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.3) — pattern applicability, unconditional patterns, and dominance relationships between patterns.
+- [Oracle Java 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch-expressions-and-statements.html) — explanation of pattern label ordering and examples of pattern label dominance.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for `switch` finalized in Java 21.
+- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns finalized in Java 21.

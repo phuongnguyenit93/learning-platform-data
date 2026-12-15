@@ -1,38 +1,38 @@
-# Giữ ví dụ đồng bộ với API khi đổi tên method, chữ ký hoặc hành vi ngoại lệ
+# Keeping Examples Synchronized When Renaming Methods, Signatures, or Exception Behavior
 
-## 1. Ví dụ trong tài liệu cũng là một phần của hợp đồng API
+## 1. Documentation Examples Are Part of the API Contract
 
-Khi một thư viện Java đổi tên method, thêm tham số, thay kiểu trả về hoặc thay đổi ngoại lệ có thể phát sinh, mọi ví dụ và lời giải thích liên quan đều cần được rà soát. Một trang Javadoc vẫn có thể được sinh thành công dù đoạn code ví dụ đã gọi method cũ, mô tả sai tham số hoặc hứa một loại ngoại lệ mà implementation không còn ném.
+When a Java library renames a method, adds parameters, changes a return type, or changes which exceptions may be thrown, every related example and explanation must be reviewed. A Javadoc page can still build cleanly even when sample code calls an old method, describes parameters inaccurately, or promises an exception the implementation no longer throws.
 
-Để tránh tình trạng đó, hãy xem các phần sau là một nhóm cần thay đổi cùng nhau:
+To prevent this, treat the following items as a unit that changes together:
 
-1. **Khai báo API:** tên method, tham số, kiểu trả về, throws và hành vi thực tế.
-2. **Documentation comment:** mô tả, @param, @return, @throws, @deprecated, @since và các liên kết {@link}.
-3. **Ví dụ:** snippet inline, external snippet, README hoặc ví dụ trong test.
-4. **Kiểm thử:** test xác nhận hành vi bình thường, đầu vào biên và loại ngoại lệ.
-5. **Hướng dẫn chuyển đổi:** API cũ còn dùng được bao lâu, API thay thế và khác biệt ngữ nghĩa.
+1. **API declaration:** method name, parameters, return type, `throws` clause, and actual behavior.
+2. **Documentation comments:** description, `@param`, `@return`, `@throws`, `@deprecated`, `@since`, and `{@link}` references.
+3. **Examples:** inline snippets, external snippets, READMEs, or examples inside tests.
+4. **Tests:** tests confirming normal behavior, boundary inputs, and exception types.
+5. **Migration guide:** how long the old API remains supported, the replacement API, and semantic differences.
 
-DocLint có thể phát hiện nhiều tham chiếu và tag không khớp với khai báo. Compiler phát hiện ví dụ gọi method hoặc truyền tham số sai kiểu. Test phát hiện hành vi và ngoại lệ thực tế khác với mô tả. Mỗi công cụ kiểm tra một phần; cần kết hợp chúng để giữ tài liệu đúng sau khi API thay đổi.
+DocLint catches many references and tags out of sync with declarations. The compiler catches examples calling removed methods or passing mismatched argument types. Tests catch runtime behavior and exceptions differing from documentation. Each tool checks one piece; combine all of them to keep documentation accurate after API changes.
 
-Bài này thuộc phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18**. Các ví dụ dùng cú pháp Java hiện đại và Javadoc vẫn được hỗ trợ trên JDK hiện hành. Trọng tâm là quy trình tiến hóa API, duy trì tương thích và đồng bộ code sample khi method hoặc hợp đồng ngoại lệ thay đổi.
+This lesson belongs to the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module. The examples use modern Java syntax and Javadoc features still supported in current JDKs. The focus is on API evolution, preserving compatibility, and keeping code samples aligned when methods or exception contracts change.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện ảnh hưởng của việc đổi tên method, thay kiểu tham số và kiểu trả về.
-- Phân biệt source compatibility, binary compatibility và tương thích hành vi.
-- Duy trì method cũ bằng adapter được đánh dấu deprecated khi cần lộ trình chuyển đổi.
-- Cập nhật @param, @return, @throws, @deprecated và {@link} theo API mới.
-- Viết test cho ngoại lệ checked và unchecked, kể cả thay đổi về điều kiện phát sinh.
-- Biên dịch external snippet cùng API và kiểm tra Javadoc trong CI.
-- Dùng công cụ kiểm tra API compatibility để phát hiện thay đổi có thể phá vỡ client.
+- Identify the impact of renaming methods, changing parameter types, and changing return types.
+- Distinguish source compatibility, binary compatibility, and behavioral compatibility.
+- Preserve legacy methods using deprecated adapters when a migration path is needed.
+- Update `@param`, `@return`, `@throws`, `@deprecated`, and `{@link}` for the new API.
+- Write tests for checked and unchecked exceptions, including changed throw conditions.
+- Compile external snippets with the API and validate Javadoc in CI.
+- Use API compatibility checkers to detect changes that could break clients.
 
-## 2. Một ví dụ API trước khi thay đổi
+## 2. An Example API Before Changes
 
-Giả sử thư viện hóa đơn cung cấp ReceiptService. Ở phiên bản 1, người gọi tạo biên nhận bằng create(customerId, amount). API mặc định sử dụng USD.
+Suppose a billing library provides `ReceiptService`. In version 1, callers create receipts via `create(customerId, amount)`. The API defaults to USD.
 
-Receipt.java:
+`Receipt.java`:
 
 ```java
 package com.example.billing;
@@ -48,7 +48,7 @@ public record Receipt(
 }
 ```
 
-ReceiptService.java phiên bản 1:
+`ReceiptService.java` version 1:
 
 ```java
 package com.example.billing;
@@ -64,13 +64,13 @@ public final class ReceiptService {
     }
 
     /**
-     * Tạo biên nhận bằng USD cho khách hàng.
+     * Creates a receipt in USD for a customer.
      *
-     * @param customerId mã khách hàng, không được null hoặc rỗng
-     * @param amount số tiền phải lớn hơn 0
-     * @return biên nhận được tạo
-     * @throws NullPointerException nếu customerId hoặc amount là null
-     * @throws IllegalArgumentException nếu customerId rỗng hoặc amount không dương
+     * @param customerId customer ID, must not be null or blank
+     * @param amount amount must be greater than 0
+     * @return the created receipt
+     * @throws NullPointerException if customerId or amount is null
+     * @throws IllegalArgumentException if customerId is blank or amount is non-positive
      */
     public static Receipt create(String customerId, BigDecimal amount) {
         Objects.requireNonNull(customerId, "customerId");
@@ -86,7 +86,7 @@ public final class ReceiptService {
 }
 ```
 
-External snippet được đặt cạnh package source trong snippet-files:
+The external snippet sits beside the package source in `snippet-files`:
 
 ```text
 src/main/java/com/example/billing/
@@ -96,7 +96,7 @@ src/main/java/com/example/billing/
     └── ReceiptExample.java
 ```
 
-ReceiptExample.java:
+`ReceiptExample.java`:
 
 ```java
 package com.example.billing;
@@ -119,47 +119,47 @@ public final class ReceiptExample {
 }
 ```
 
-Trong ReceiptService.java, Javadoc tham chiếu ví dụ:
+In `ReceiptService.java`, Javadoc references the example:
 
 ```java
 /**
- * Dịch vụ tạo biên nhận.
+ * Service for creating receipts.
  *
- * <p>Ví dụ:</p>
+ * <p>Example:</p>
  * {@snippet class=ReceiptExample region=create}
  */
 ```
 
-Hợp đồng phiên bản 1 có thể tóm tắt như sau:
+The version 1 contract can be summarized as:
 
-| Thành phần | Hợp đồng |
+| Element | Contract |
 | --- | --- |
-| Method | create(String, BigDecimal) |
-| Kết quả | Receipt có currency là USD |
-| customerId | Không được null hoặc blank; giữ nguyên khoảng trắng đầu/cuối nếu không blank |
-| amount | Không được null và phải lớn hơn 0 |
-| Ngoại lệ | NullPointerException cho null; IllegalArgumentException cho giá trị không hợp lệ |
+| Method | `create(String, BigDecimal)` |
+| Result | `Receipt` with currency USD |
+| `customerId` | Must not be null or blank; preserves leading/trailing whitespace if non-blank |
+| `amount` | Must not be null and must be greater than 0 |
+| Exceptions | `NullPointerException` for null; `IllegalArgumentException` for invalid values |
 
-Hãy lưu ý chi tiết khoảng trắng. Phiên bản 1 giữ nguyên chuỗi " ACME "; đây là hành vi quan sát được của API. Khi phiên bản sau bắt đầu chuẩn hóa bằng strip(), thay đổi đó có thể ảnh hưởng client dù chữ ký method không đổi.
+Note the whitespace detail. Version 1 preserves `" ACME "` verbatim; that is an observable behavior of the API. When a later version begins normalizing with `strip()`, that change can affect clients even if the method signature stays unchanged.
 
-## 3. Phiên bản mới: đổi tên method và bổ sung tham số
+## 3. New Version: Renaming the Method and Adding a Parameter
 
-Giả sử phiên bản 2 muốn dùng tên issue và cho phép người gọi chọn currency. Đồng thời, API mới chuẩn hóa customerId bằng strip().
+Suppose version 2 wants the name `issue` and lets callers select the currency. At the same time, the new API normalizes `customerId` via `strip()`.
 
-Khai báo mới:
+New declaration:
 
 ```java
 /**
- * Tạo biên nhận theo currency được chỉ định.
+ * Creates a receipt in the specified currency.
  *
- * <p>Mã khách hàng được loại bỏ khoảng trắng ở hai đầu trước khi lưu.</p>
+ * <p>Leading and trailing whitespace is stripped from the customer ID before saving.</p>
  *
- * @param customerId mã khách hàng, không được null hoặc blank
- * @param amount số tiền phải lớn hơn 0
- * @param currency đơn vị tiền tệ, không được null
- * @return biên nhận đã chuẩn hóa mã khách hàng
- * @throws NullPointerException nếu một trong các tham số là null
- * @throws IllegalArgumentException nếu customerId rỗng sau khi chuẩn hóa hoặc amount không dương
+ * @param customerId customer ID, must not be null or blank
+ * @param amount amount must be greater than 0
+ * @param currency currency unit, must not be null
+ * @return receipt with normalized customer ID
+ * @throws NullPointerException if any parameter is null
+ * @throws IllegalArgumentException if customerId is blank after stripping or amount is non-positive
  * @since 2.0
  */
 public static Receipt issue(
@@ -171,13 +171,13 @@ public static Receipt issue(
 }
 ```
 
-Để giữ tương thích cho client cũ, có thể giữ method create như một adapter. Adapter tiếp tục dùng USD và giữ nguyên cách xử lý khoảng trắng của phiên bản 1:
+To preserve compatibility for older clients, keep `create` as an adapter. The adapter continues using USD and preserving version 1's whitespace behavior:
 
 ```java
 /**
- * @deprecated Từ phiên bản 2.0, dùng
- * {@link #issue(String, BigDecimal, Currency)} để chọn currency rõ ràng.
- * Method này tiếp tục dùng USD và giữ nguyên mã khách hàng như trước.
+ * @deprecated Since 2.0, use
+ * {@link #issue(String, BigDecimal, Currency)} to specify currency explicitly.
+ * This method continues using USD and preserving customerId as before.
  */
 @Deprecated(since = "2.0", forRemoval = false)
 public static Receipt create(String customerId, BigDecimal amount) {
@@ -213,64 +213,64 @@ private static Receipt createInternal(
 }
 ```
 
-Trong ví dụ này, adapter cũ vẫn có cùng tên, tham số và hành vi cũ. Method mới cung cấp chức năng mới và chuẩn hóa mã khách hàng. Việc giữ lại adapter giúp client có thời gian chuyển đổi; nó cũng cần được kiểm thử vì một adapter sai có thể âm thầm đổi hành vi của người dùng cũ.
+Here, the legacy adapter keeps the old name, parameters, and old behavior. The new method delivers the new feature and normalizes customer IDs. Retaining the adapter gives clients a migration window; it also requires testing because a buggy adapter can silently alter behavior for legacy callers.
 
-### 3.1. Khi nào nên giữ adapter?
+### 3.1. When Should You Keep an Adapter?
 
-Giữ method cũ nếu thư viện có client bên ngoài và chính sách tương thích yêu cầu một giai đoạn chuyển đổi. Adapter nên:
+Keep the old method if the library has external clients and compatibility policy requires a transition period. An adapter should:
 
-- Gọi logic dùng chung để tránh hai implementation dần lệch nhau.
-- Giữ hành vi cũ nếu cam kết tương thích yêu cầu như vậy.
-- Có @Deprecated annotation và Javadoc @deprecated giải thích API thay thế.
-- Liên kết trực tiếp tới method mới bằng {@link}.
-- Có test xác nhận adapter vẫn hoạt động như hợp đồng cũ.
+- Call shared core logic so two implementations do not gradually diverge.
+- Preserve legacy behavior when compatibility guarantees require it.
+- Carry a `@Deprecated` annotation and Javadoc `@deprecated` tag explaining the replacement API.
+- Link directly to the new method via `{@link}`.
+- Have tests proving the adapter still behaves per the legacy contract.
 
-Nếu method cũ không thể duy trì an toàn hoặc giữ lại gây nhầm lẫn nghiêm trọng, hãy coi việc xóa nó là thay đổi breaking, nêu rõ trong release notes và tăng major version theo chính sách versioning của dự án.
+If the old method cannot be maintained safely or keeping it causes severe confusion, treat its removal as a breaking change, document it clearly in release notes, and bump the major version according to project versioning policy.
 
-### 3.2. Dùng @Deprecated đúng cách
+### 3.2. Using `@Deprecated` Properly
 
-@Deprecated(since = "2.0", forRemoval = false) đánh dấu API không còn được khuyến nghị. forRemoval = false nói rằng hiện chưa có ý định xóa API. Khi đã có kế hoạch loại bỏ trong một phiên bản tương lai, có thể đặt forRemoval = true và nêu thời điểm/lộ trình trong tài liệu.
+`@Deprecated(since = "2.0", forRemoval = false)` marks an API as no longer recommended. `forRemoval = false` indicates there is currently no intent to remove it. Once removal in a future release is planned, set `forRemoval = true` and state the timeline/roadmap in documentation.
 
-Javadoc @deprecated phải giải thích lý do, phiên bản bắt đầu deprecated và method thay thế. Nên có {@link} tới API mới. Annotation và tag cần đi cùng nhau để compiler, IDE và trang API hiển thị cùng một thông tin.
+Javadoc `@deprecated` should explain why, the version deprecation started, and the replacement method. Include a `{@link}` to the new API. Annotation and tag belong together so the compiler, IDE, and API docs display consistent information.
 
-## 4. Đổi tên method hoặc thay chữ ký ảnh hưởng thế nào?
+## 4. How Do Method Renames and Signature Changes Impact Callers?
 
-Đổi tên method, đổi kiểu tham số, thêm hoặc xóa tham số thường tạo ra một method signature mới. Client biên dịch từ source cũ sẽ không còn tìm được khai báo cũ nếu method đó bị xóa. Binary đã biên dịch trước đó cũng có thể không liên kết được với thư viện mới.
+Renaming a method, changing parameter types, or adding/removing parameters normally produces a new method signature. Clients compiled from older source will fail to find the old declaration if removed. Previously compiled binaries may also fail to link against the new library.
 
-| Thay đổi | Source client | Binary client đã biên dịch | Việc cần làm |
+| Change | Source client | Pre-compiled binary client | Required action |
 | --- | --- | --- | --- |
-| Đổi tên create thành issue rồi xóa create | Không biên dịch nếu còn gọi create | Có thể gặp NoSuchMethodError khi liên kết method cũ | Giữ adapter hoặc phát hành breaking change có lộ trình |
-| Thêm tham số vào create | Lời gọi cũ không khớp chữ ký | Method cũ không còn descriptor tương ứng | Giữ overload cũ nếu cần tương thích |
-| Đổi kiểu tham số BigDecimal thành long | Cần sửa lời gọi và dữ liệu | Chữ ký cũ không còn | Thêm overload/adapter nếu chuyển đổi được |
-| Đổi kiểu trả về | Có thể làm assignment hoặc lời gọi không còn hợp lệ | Thay đổi method descriptor; binary cũ có thể không liên kết | Thêm method mới với tên khác hoặc thiết kế migration |
-| Chỉ đổi tên tham số customerId thành accountId | Lời gọi theo vị trí vẫn biên dịch | Không ảnh hưởng binary cũ | Cập nhật @param và ví dụ; kiểm tra nếu dùng reflection parameter names |
-| Chỉ thêm overload | Thường vẫn biên dịch, nhưng có thể gây mơ hồ cho một số lời gọi khi recompile | Binary cũ tiếp tục gọi overload đã được chọn lúc compile | Kiểm tra các lời gọi có null/lambda/method reference |
+| Rename `create` to `issue` and delete `create` | Fails to compile if still calling `create` | May throw `NoSuchMethodError` linking old method | Keep adapter or ship documented breaking change |
+| Add a parameter to `create` | Old call fails signature check | Old method lacks matching descriptor | Keep old overload if compatibility is needed |
+| Change parameter type `BigDecimal` to `long` | Must update call sites and data | Old descriptor no longer exists | Add overload/adapter if convertible |
+| Change return type | May break assignments or call sites | Changes method descriptor; old binaries may fail to link | Introduce a new method name or plan migration |
+| Rename parameter only (`customerId` to `accountId`) | Positional calls still compile | No impact on old binaries | Update `@param` and examples; check reflection parameter names if used |
+| Only add an overload | Usually compiles, yet can make some calls ambiguous on recompile | Old binary keeps calling the overload resolved at compile time | Check calls passing `null`, lambdas, or method references |
 
-Java không cho phép overload chỉ khác kiểu trả về. Khi thay kiểu trả về, không thể giữ hai method cùng tên và cùng tham số chỉ để phục vụ client cũ và mới.
+Java does not allow overloading based solely on return type. When changing a return type, you cannot keep two methods with the same name and parameter list just to serve old and new clients.
 
-### 4.1. Source compatibility và binary compatibility
+### 4.1. Source Compatibility vs. Binary Compatibility
 
-Hai khái niệm này khác nhau:
+These two concepts are distinct:
 
-- **Source compatibility:** source client có thể được biên dịch lại với phiên bản thư viện mới mà không cần sửa hay không.
-- **Binary compatibility:** file .class client đã biên dịch có thể tiếp tục liên kết và chạy với phiên bản thư viện mới hay không.
+- **Source compatibility:** whether existing client source code can recompile against the new library version without edits.
+- **Binary compatibility:** whether already-compiled client `.class` files can still link and run against the new library version.
 
-Ví dụ, thêm một overload thường không phá binary cũ vì lời gọi method đã được phân giải khi compile. Tuy nhiên, khi compile lại source, overload mới có thể làm một lời gọi trở nên mơ hồ. Ngược lại, xóa method public cũ có thể khiến binary cũ lỗi khi JVM tìm method mà nó tham chiếu.
+For example, adding an overload usually preserves binary compatibility because method calls were already resolved at compile time. Yet when recompiling source, the new overload can introduce ambiguity at a call site. Conversely, removing an old public method can break pre-compiled binaries when the JVM attempts to link the referenced method.
 
-JLS mô tả các quy tắc tiến hóa binary ở Chương 13. Với thư viện được phân phối cho nhiều client, hãy kiểm tra cả hai dạng tương thích thay vì chỉ chạy test trong repository của thư viện.
+The JLS specifies binary evolution rules in Chapter 13. For libraries distributed to external clients, check both forms of compatibility rather than running only tests within the library repository.
 
-### 4.2. Cập nhật @param và @return
+### 4.2. Updating `@param` and `@return`
 
-Khi chữ ký đổi, rà lại tất cả tag:
+When a signature changes, review every tag:
 
 ```java
 /**
- * Tạo biên nhận theo currency được chỉ định.
+ * Creates a receipt in the specified currency.
  *
- * @param customerId mã khách hàng sau khi loại bỏ khoảng trắng ở hai đầu
- * @param amount số tiền phải lớn hơn 0
- * @param currency currency dùng cho biên nhận
- * @return biên nhận chứa mã khách hàng đã chuẩn hóa, số tiền và currency
+ * @param customerId customer ID after stripping leading and trailing whitespace
+ * @param amount amount must be greater than 0
+ * @param currency currency used for the receipt
+ * @return receipt containing normalized customer ID, amount, and currency
  */
 public static Receipt issue(
         String customerId,
@@ -281,33 +281,33 @@ public static Receipt issue(
 }
 ```
 
-Nếu đổi tên tham số trong source, tên trong @param phải đổi theo. Nếu thêm tham số, cần thêm @param tương ứng. Nếu kiểu trả về chuyển từ void sang một giá trị, bổ sung @return; nếu method chuyển thành void, xóa mô tả @return cũ.
+If you rename a parameter in source, update the name in `@param`. If you add a parameter, add its matching `@param`. If the return type changes from `void` to a value, add `@return`; if a method becomes `void`, remove the stale `@return` tag.
 
-DocLint có thể phát hiện tag @param không khớp tên tham số, thiếu @param hoặc @return trong các trường hợp thuộc phạm vi kiểm tra. Nhưng nó không thể quyết định mô tả tham số có còn đúng nghĩa nghiệp vụ hay không; người sửa API phải rà nội dung.
+DocLint catches mismatched parameter names and missing `@param` or `@return` tags within its check scope. However, it cannot judge whether a parameter description still reflects business semantics; the API author must review the prose.
 
-## 5. Đồng bộ hợp đồng ngoại lệ
+## 5. Synchronizing Exception Contracts
 
-Ngoại lệ là một phần quan trọng trong cách client sử dụng API. Khi implementation thay đổi điều kiện ném exception, cần cập nhật đồng thời:
+Exceptions are a central part of how clients interact with an API. When implementation changes exception conditions, update all of the following together:
 
-- throws clause nếu là checked exception.
-- Javadoc @throws để giải thích điều kiện phát sinh.
-- Test xác nhận loại exception và điều kiện kích hoạt.
-- Ví dụ hoặc hướng dẫn xử lý lỗi nếu client cần thay đổi.
+- `throws` clause if it is a checked exception.
+- Javadoc `@throws` explaining the trigger conditions.
+- Tests asserting exception types and trigger conditions.
+- Examples or error-handling guidance if clients must adapt.
 
-### 5.1. Checked exception và unchecked exception
+### 5.1. Checked Exceptions vs. Unchecked Exceptions
 
-**Checked exception** được compiler kiểm tra. Nếu lời gọi có thể ném một checked exception, caller phải bắt nó hoặc khai báo tiếp trong throws. **Unchecked exception** như IllegalArgumentException và NullPointerException không cần khai báo để compiler chấp nhận lời gọi.
+**Checked exceptions** are enforced by the compiler. If a call can throw a checked exception, callers must catch it or declare it in their own `throws` clause. **Unchecked exceptions** like `IllegalArgumentException` and `NullPointerException` do not need declaration for the compiler to accept a call.
 
-Điều này dẫn đến hai lưu ý:
+This leads to two observations:
 
-1. Thêm checked exception vào throws có thể làm source client không biên dịch lại được vì caller chưa bắt hoặc khai báo exception mới.
-2. Thay đổi throws clause không làm binary cũ mất liên kết; JLS quy định các thay đổi trong throws clause không phá binary compatibility vì chúng được kiểm tra ở compile time. Tuy vậy, hành vi runtime vẫn có thể thay đổi nếu implementation bắt đầu ném một exception mới.
+1. Adding a checked exception to `throws` can break source compatibility because callers do not yet catch or declare the new exception.
+2. Changing a `throws` clause does not break binary linkage; the JLS states that changes to `throws` clauses do not break binary compatibility because checking occurs at compile time. Still, runtime behavior changes if the implementation begins throwing a new exception.
 
-Unchecked exception không được compiler kiểm tra, nhưng nếu nó là một phần hợp đồng của API thì vẫn nên mô tả bằng @throws và kiểm thử. Đừng dựa vào DocLint để tự phát hiện mọi thay đổi về unchecked exception; công cụ không thể suy ra đầy đủ hành vi runtime từ thân method.
+Unchecked exceptions are not compiler-checked, yet when part of the API contract they should still be documented with `@throws` and tested. Do not rely on DocLint to catch changes in unchecked exceptions; the tool cannot infer full runtime behavior from a method body.
 
-### 5.2. Ví dụ thêm checked exception
+### 5.2. Example: Adding a Checked Exception
 
-Giả sử phiên bản mới thêm thao tác ghi biên nhận ra file:
+Suppose the new version adds writing a receipt to a file:
 
 ```java
 import java.io.IOException;
@@ -317,12 +317,12 @@ import java.nio.file.Path;
 import java.util.Objects;
 
 /**
- * Ghi biên nhận vào file đích.
+ * Writes a receipt to the target file.
  *
- * @param receipt biên nhận cần ghi
- * @param destination đường dẫn file đích
- * @throws NullPointerException nếu receipt hoặc destination là null
- * @throws IOException nếu không thể ghi dữ liệu
+ * @param receipt receipt to write
+ * @param destination target file path
+ * @throws NullPointerException if receipt or destination is null
+ * @throws IOException if writing fails
  */
 public static void write(
         Receipt receipt,
@@ -334,7 +334,7 @@ public static void write(
 }
 ```
 
-Caller phải xử lý IOException:
+Callers must handle `IOException`:
 
 ```java
 import java.io.IOException;
@@ -344,16 +344,16 @@ import java.nio.file.Path;
 try {
     ReceiptService.write(receipt, Path.of("receipt.txt"));
 } catch (IOException e) {
-    // Báo lỗi lưu trữ hoặc thử lại theo chính sách của ứng dụng.
+    // Report storage failure or retry according to application policy.
     throw new UncheckedIOException(e);
 }
 ```
 
-Khi thêm IOException, hãy cập nhật mô tả @throws, ví dụ gọi method và test đường dẫn không thể ghi. Nếu API trước đó không có checked exception này, việc thêm nó là thay đổi source contract cần thông báo cho client.
+When adding `IOException`, update `@throws` documentation, call-site examples, and tests for unwritable paths. If the API previously lacked this checked exception, adding it is a source contract change that clients must be informed about.
 
-### 5.3. Kiểm thử loại và điều kiện ngoại lệ
+### 5.3. Testing Exception Types and Conditions
 
-Với JUnit Jupiter, dùng assertThrows để xác nhận đúng exception:
+With JUnit Jupiter, use `assertThrows` to verify the exact exception:
 
 ```java
 package com.example.billing;
@@ -403,11 +403,11 @@ void issueRejectsNonPositiveAmount() {
 }
 ```
 
-Nếu message của exception là một phần hợp đồng được công bố, có thể kiểm tra message riêng. Nếu message chỉ phục vụ chẩn đoán nội bộ, tránh khóa test vào nguyên văn message vì điều đó làm thay đổi wording trở thành breaking change không cần thiết.
+If an exception message is part of a published contract, test the message explicitly. If the message is purely for internal diagnostics, avoid locking tests to exact wording, which turns wording edits into unnecessary breaking changes.
 
-### 5.4. Kiểm thử hành vi khi giữ method cũ
+### 5.4. Testing Behavior When Retaining a Legacy Method
 
-Adapter cũ phải có test riêng để chứng minh nó vẫn giữ hành vi trước migration:
+A legacy adapter needs dedicated tests proving it preserves pre-migration behavior:
 
 ```java
 @SuppressWarnings("deprecation")
@@ -434,37 +434,37 @@ void issueNormalizesCustomerId() {
 }
 ```
 
-Hai test này làm rõ khác biệt có chủ ý giữa API cũ và API mới. Nếu adapter cũ vô tình gọi logic chuẩn hóa mới, test sẽ phát hiện hành vi cũ đã thay đổi.
+These two tests highlight the intentional behavioral difference between the old and new APIs. If the legacy adapter accidentally invokes the new normalization logic, tests catch the regression immediately.
 
-## 6. Cập nhật Javadoc, liên kết và ví dụ sau khi đổi API
+## 6. Updating Javadoc, Links, and Examples After API Changes
 
-Khi method thay đổi, tìm tất cả vị trí phụ thuộc vào chữ ký cũ:
+When a method changes, search for every site referencing the old signature:
 
-- {@link #create(String, BigDecimal)} và @see.
-- External snippet dùng ReceiptService.create(...).
-- Snippet inline hoặc hybrid snippet.
-- @param, @return, @throws.
-- README, package documentation, hướng dẫn migration và test fixture.
+- `{@link #create(String, BigDecimal)}` and `@see`.
+- External snippets calling `ReceiptService.create(...)`.
+- Inline or hybrid snippets.
+- `@param`, `@return`, `@throws`.
+- READMEs, package docs, migration guides, and test fixtures.
 
-Ví dụ Javadoc mới có thể liên kết cả API thay thế và adapter:
+New Javadoc can link to both the replacement API and the adapter:
 
 ```java
 /**
- * Dịch vụ tạo biên nhận.
+ * Service for creating receipts.
  *
- * <p>Để chọn đơn vị tiền tệ, dùng
+ * <p>To choose a currency, use
  * {@link #issue(String, BigDecimal, Currency)}.
- * API cũ {@link #create(String, BigDecimal)} vẫn được giữ để hỗ trợ
- * client đang chuyển đổi.</p>
+ * Legacy API {@link #create(String, BigDecimal)} is retained to support
+ * migrating clients.</p>
  */
 public final class ReceiptService {
     // ...
 }
 ```
 
-### 6.1. Cập nhật external snippet
+### 6.1. Updating the External Snippet
 
-Sau khi đổi ví dụ từ create sang issue, file snippet phải được sửa cùng lúc:
+After switching the example from `create` to `issue`, update the snippet file at the same time:
 
 ```java
 package com.example.billing;
@@ -489,11 +489,11 @@ public final class ReceiptExample {
 }
 ```
 
-Nếu Javadoc vẫn tham chiếu region=create trong khi file chỉ còn region=issue, Javadoc sẽ báo không tìm thấy region. Nếu file vẫn có region cũ nhưng bên trong gọi method đã xóa, Javadoc có thể trích nội dung mà không phát hiện lỗi compile. Đưa file snippet vào bước biên dịch là cách bắt lỗi thứ hai.
+If Javadoc still references `region=create` while the file only has `region=issue`, Javadoc reports a missing region. If the file still has the old region calling a removed method, Javadoc can extract it without catching the compile error. Including the snippet file in compilation catches the second mistake.
 
-### 6.2. Biên dịch API và external snippet cùng nhau
+### 6.2. Compiling the API and External Snippet Together
 
-Với cấu trúc package ở phần 2, lệnh sau biên dịch source API và ví dụ:
+With Section 2's package layout, the following commands compile the API source and example:
 
 ```bash
 mkdir -p build/example-classes
@@ -506,9 +506,9 @@ javac --release 18 -encoding UTF-8 -d build/example-classes \
 java -cp build/example-classes com.example.billing.ReceiptExample
 ```
 
-Khi API đổi chữ ký, compiler sẽ báo nếu ví dụ vẫn gọi method cũ hoặc truyền thiếu tham số. Đây là phép kiểm tra source thực tế; chỉ sinh Javadoc không thay thế được nó.
+When the API changes signature, the compiler reports if the example still calls the old method or passes too few arguments. This is an actual source check; generating Javadoc alone cannot replace it.
 
-### 6.3. Chạy Javadoc và DocLint
+### 6.3. Running Javadoc and DocLint
 
 ```bash
 javadoc --release 18 \
@@ -520,93 +520,93 @@ javadoc --release 18 \
   com.example.billing
 ```
 
-DocLint giúp bắt các vấn đề như:
+DocLint catches problems such as:
 
-- @param không còn khớp tên tham số.
-- Thiếu @param hoặc @return trong comment cần được kiểm tra.
-- {@link} trỏ tới method hoặc kiểu không tồn tại.
-- @throws mô tả type không hợp lệ hoặc tài liệu khai báo chưa hoàn chỉnh theo quy tắc DocLint.
+- `@param` no longer matching parameter names.
+- Missing `@param` or `@return` in checked comments.
+- `{@link}` pointing to a removed method or type.
+- `@throws` naming an invalid type or incomplete declaration docs per DocLint rules.
 
-DocLint không chứng minh mô tả về ngoại lệ khớp với implementation. Chỉ test thực thi mới xác nhận điều kiện và loại exception mà method thực sự ném.
+DocLint does not prove exception descriptions match the implementation. Only runtime tests verify the actual conditions and exception types thrown by a method.
 
-## 7. Tổ chức kiểm thử để ví dụ không lệch khỏi API
+## 7. Structuring Checks So Examples Never Drift from the API
 
-Một chiến lược thực tế nên có các lớp kiểm tra riêng:
+A practical strategy should maintain distinct verification layers:
 
-| Lớp kiểm tra | Mục đích | Công cụ |
+| Verification layer | Purpose | Tooling |
 | --- | --- | --- |
-| Compile API | Source API hợp lệ và không có lỗi kiểu. | javac, Maven Compiler hoặc Gradle Java Plugin |
-| Compile snippet | Mọi external snippet được quảng bá là Java có thể biên dịch. | javac hoặc source set riêng trong build tool |
-| Unit test | Hành vi bình thường, biên và exception khớp hợp đồng. | JUnit Jupiter |
-| Smoke test ví dụ | Ví dụ được mô tả là chạy được thực sự chạy được. | java hoặc task chạy ví dụ |
-| Javadoc/DocLint | Tag, link, snippet region và markup hợp lệ. | javadoc -Xdoclint:all -Werror |
-| API compatibility | Phát hiện thay đổi public API ảnh hưởng client cũ. | Revapi hoặc công cụ tương đương |
+| Compile API | API source is valid and free of type errors. | `javac`, Maven Compiler, or Gradle Java Plugin |
+| Compile snippets | Every external snippet advertised as Java compiles. | `javac` or a dedicated build source set |
+| Unit tests | Normal, boundary, and exception behavior matches contract. | JUnit Jupiter |
+| Example smoke tests | Runnable examples actually execute properly. | `java` or an example execution task |
+| Javadoc/DocLint | Tags, links, snippet regions, and markup are valid. | `javadoc -Xdoclint:all -Werror` |
+| API compatibility | Detect public API changes impacting old clients. | Revapi or equivalent tool |
 
-External snippet trong snippet-files không mặc nhiên là một source set được Maven hoặc Gradle biên dịch. Hãy cấu hình build để đưa chúng vào bước compile/test, hoặc dùng một test source riêng có cùng lời gọi API. Nếu không có bước đó, snippet có thể lỗi dù Javadoc vẫn sinh HTML.
+External snippets in `snippet-files` are not automatically part of a source set compiled by Maven or Gradle. Configure the build to include them in compile/test steps, or mirror the exact calls in dedicated test sources. Without that step, snippets can break while Javadoc still produces HTML.
 
-### 7.1. API compatibility checker
+### 7.1. API Compatibility Checker
 
-Với thư viện public, có thể thêm công cụ so sánh API hiện tại với artifact đã phát hành. Revapi Maven Plugin hỗ trợ kiểm tra thay đổi API trong build và cho phép cấu hình mức tương thích cần chấp nhận. Một lệnh kiểm tra có thể được gọi trong pipeline:
+For public libraries, add a tool comparing the current API against a released artifact. The Revapi Maven Plugin checks API changes during the build and lets you configure acceptable compatibility policies. A verification command can be invoked in the pipeline:
 
 ```bash
 ./mvnw -B -ntp verify revapi:check
 ```
 
-Hãy cấu hình baseline artifact và chính sách severity của Revapi theo quy tắc versioning của dự án. Một thay đổi API có thể được cho phép nếu đây là major release; điều quan trọng là CI phải làm rõ thay đổi nào đang được chấp nhận và vì sao.
+Configure the baseline artifact and Revapi severity policy according to your project's versioning rules. An API change may be permitted in a major release; the key is making CI explicit about which changes are accepted and why.
 
-API compatibility checker không thay thế compile client, test hành vi, Javadoc hoặc migration guide. Nó tập trung vào khác biệt cấu trúc API và các quy tắc tương thích mà công cụ hỗ trợ.
+An API compatibility checker does not replace client compilation, behavioral tests, Javadoc, or migration guides. It focuses on structural API diffs and tool-supported compatibility rules.
 
-## 8. Quy trình xử lý một thay đổi API trong pull request
+## 8. Pull Request Workflow for Handling an API Change
 
-Khi đổi method, tham số hoặc ngoại lệ, làm theo thứ tự:
+When changing a method, parameters, or exceptions, follow this order:
 
-1. **Xác định hợp đồng cũ.** Ghi lại chữ ký, kiểu trả về, ngoại lệ, giá trị biên và hành vi quan sát được.
-2. **Đánh giá mức tương thích.** Kiểm tra source, binary và hành vi; quyết định có cần overload hoặc deprecated adapter.
-3. **Sửa API.** Đặt tên method, tham số, kiểu trả về và validation mới.
-4. **Sửa Javadoc.** Đồng bộ mô tả, @param, @return, @throws, @deprecated, @since và link.
-5. **Sửa ví dụ.** Cập nhật snippet inline/external và các lời gọi API ở README hoặc hướng dẫn.
-6. **Cập nhật test.** Test API mới, adapter cũ, exception và mọi thay đổi hành vi.
-7. **Biên dịch ví dụ.** Đưa external snippet vào compile/test để phát hiện lời gọi cũ hoặc kiểu dữ liệu sai.
-8. **Sinh Javadoc.** Bật DocLint và coi warning theo chính sách dự án.
-9. **Kiểm tra API diff.** Chạy Revapi hoặc công cụ tương đương nếu thư viện có client bên ngoài.
-10. **Viết migration note.** Nêu API cũ, API mới, khác biệt ngữ nghĩa và lộ trình deprecated/removal.
+1. **Record the old contract.** Note the signature, return type, exceptions, boundary values, and observable behavior.
+2. **Assess compatibility impact.** Evaluate source, binary, and behavioral compatibility; decide whether overloads or deprecated adapters are needed.
+3. **Update the API.** Define the new method name, parameters, return type, and validation.
+4. **Update Javadoc.** Synchronize descriptions, `@param`, `@return`, `@throws`, `@deprecated`, `@since`, and links.
+5. **Update examples.** Update inline/external snippets and API calls in READMEs or guides.
+6. **Update tests.** Test the new API, legacy adapters, exceptions, and behavioral changes.
+7. **Compile examples.** Include external snippets in compile/test steps to catch stale calls or wrong types.
+8. **Generate Javadoc.** Enable DocLint and enforce project warning policy.
+9. **Check API diff.** Run Revapi or an equivalent tool if the library has external clients.
+10. **Write migration notes.** State the old API, new API, semantic differences, and deprecation/removal timeline.
 
-### Checklist review
+### Review Checklist
 
-- [ ] Tất cả call site trong source và test dùng đúng chữ ký mới.
-- [ ] Không còn {@link} hoặc @see trỏ tới method đã xóa.
-- [ ] Tên trong @param khớp tên tham số.
-- [ ] Mô tả @return phản ánh đúng kiểu và ý nghĩa kết quả.
-- [ ] @throws mô tả các exception quan trọng cùng điều kiện phát sinh.
-- [ ] Checked exception mới đã được xử lý ở caller và trong ví dụ.
-- [ ] Unchecked exception có ý nghĩa hợp đồng đã được ghi và có test.
-- [ ] External snippet đã được biên dịch, không chỉ được Javadoc trích.
-- [ ] Adapter deprecated có test xác nhận hành vi cũ.
-- [ ] Khác biệt source/binary compatibility đã được đánh giá.
-- [ ] Release note/migration guide nêu rõ thay đổi hành vi.
-- [ ] Javadoc/DocLint và API compatibility check đạt.
+- [ ] All call sites in sources and tests use the new signature.
+- [ ] No `{@link}` or `@see` points to a removed method.
+- [ ] `@param` names match parameter names.
+- [ ] `@return` description matches the result type and semantics.
+- [ ] `@throws` documents key exceptions and their trigger conditions.
+- [ ] New checked exceptions are handled at callers and in examples.
+- [ ] Contractually significant unchecked exceptions are documented and tested.
+- [ ] External snippets were compiled, not merely extracted by Javadoc.
+- [ ] Deprecated adapters have tests verifying legacy behavior.
+- [ ] Source/binary compatibility impact has been evaluated.
+- [ ] Release notes / migration guide document behavioral changes.
+- [ ] Javadoc/DocLint and API compatibility checks pass.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Chỉ đổi method trong implementation | Snippet và link vẫn gọi method cũ | Tìm tất cả call site, link và tài liệu tham chiếu |
-| Chỉ chạy Javadoc | External snippet có thể được trích dù gọi method không còn tồn tại | Biên dịch snippet trong CI |
-| Chỉ cập nhật @param | Mô tả nghiệp vụ, @return hoặc exception có thể đã sai | Rà toàn bộ hợp đồng method |
-| Xóa method cũ ngay khi đổi tên | Source client lỗi compile; binary cũ có thể lỗi liên kết | Giữ adapter deprecated nếu cần migration |
-| Adapter gọi method mới nhưng đổi hành vi cũ ngoài ý muốn | Client cũ vẫn compile nhưng kết quả thay đổi | Test riêng hành vi adapter |
-| Nghĩ throws là một phần của binary descriptor | Đánh giá sai loại tương thích | Phân biệt compile-time checking với binary compatibility |
-| Không ghi unchecked exception vì compiler không bắt buộc | Người dùng không biết điều kiện lỗi quan trọng | Ghi @throws và kiểm thử |
-| Coi DocLint là kiểm tra ngữ nghĩa | Tài liệu có thể hợp lệ về cú pháp nhưng sai hành vi | Đối chiếu Javadoc với test và implementation |
-| Thêm overload mà không kiểm tra source call site | Một số lời gọi có thể trở nên mơ hồ khi biên dịch lại | Compile client mẫu và kiểm tra null/lambda/method reference |
+| Changing only the method implementation | Snippets and links still call the old method | Search all call sites, links, and reference docs |
+| Running only Javadoc | External snippets can still be extracted even when calling removed methods | Compile snippets in CI |
+| Updating only `@param` | Prose descriptions, `@return`, or exceptions may now be wrong | Audit the entire method contract |
+| Deleting the old method immediately on rename | Client sources fail to compile; old binaries may fail linkage | Retain a deprecated adapter when migration is needed |
+| Adapter calls new method yet accidentally alters old behavior | Old clients still compile while outputs change | Write dedicated tests for adapter behavior |
+| Assuming `throws` is part of the binary descriptor | Misjudging compatibility type | Distinguish compile-time checking from binary compatibility |
+| Omitting unchecked exceptions because the compiler does not enforce them | Callers miss critical failure conditions | Document `@throws` and test them |
+| Treating DocLint as semantic verification | Docs may be syntactically valid yet behaviorally wrong | Cross-check Javadoc against tests and implementation |
+| Adding an overload without checking source call sites | Calls can become ambiguous on recompile | Compile sample clients and check `null`/lambda/method references |
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Java Language Specification, Chapter 13 — Binary Compatibility (JDK 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html): tác động của đổi tên method, đổi kiểu tham số, kiểu trả về, overload và throws clause đối với binary cũ.
-- [Java Language Specification, Chapter 11 — Exceptions (JDK 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html): checked exception, unchecked exception và kiểm tra exception ở compile time.
-- [Javadoc Documentation Comment Specification for the Standard Doclet (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): quy tắc @param, @return, @throws, @deprecated, {@link} và documentation comment.
-- [Deprecated (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Deprecated.html): ý nghĩa since và forRemoval, khuyến nghị liên kết tới API thay thế.
-- [Revapi Maven Plugin](https://revapi.org/revapi-maven-plugin/index.html): kiểm tra thay đổi API trong Maven build.
-- [How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): hướng dẫn viết mô tả method, @throws và migration text cho API deprecated.
+- [Java Language Specification, Chapter 13 — Binary Compatibility (JDK 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html): impact of method renames, parameter type changes, return types, overloads, and `throws` clauses on existing binaries.
+- [Java Language Specification, Chapter 11 — Exceptions (JDK 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html): checked exceptions, unchecked exceptions, and compile-time exception checking.
+- [Javadoc Documentation Comment Specification for the Standard Doclet (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): rules for `@param`, `@return`, `@throws`, `@deprecated`, `{@link}`, and documentation comments.
+- [Deprecated (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Deprecated.html): meaning of `since` and `forRemoval`, and recommendation to link to the replacement API.
+- [Revapi Maven Plugin](https://revapi.org/revapi-maven-plugin/index.html): checking API changes in Maven builds.
+- [How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): guidance on writing method descriptions, `@throws`, and migration text for deprecated APIs.
 
-**Ghi nhớ:** Khi API đổi, hãy cập nhật cùng lúc khai báo, Javadoc, ví dụ, test và hướng dẫn migration. Compiler xác nhận chữ ký; test xác nhận hành vi và ngoại lệ; Javadoc/DocLint xác nhận liên kết và tag; API compatibility checker giúp đánh giá ảnh hưởng tới client đã phát hành. Giữ adapter deprecated khi cần lộ trình tương thích và kiểm thử riêng để bảo đảm adapter không làm thay đổi hợp đồng cũ ngoài dự kiến.
+**Key Takeaway:** When an API changes, update declarations, Javadoc, examples, tests, and migration guides together. The compiler verifies signatures; tests verify behavior and exceptions; Javadoc/DocLint verify links and tags; API compatibility checkers assess impact on released clients. Retain deprecated adapters when a compatibility path is needed and test them separately to ensure they do not unintentionally alter the legacy contract.

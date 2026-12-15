@@ -1,58 +1,58 @@
-# Nhập, xuất cơ bản bằng java.lang.IO của Java 25
+# Basic Input and Output With Java 25 `java.lang.IO`
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Bài này thuộc chương **Chương trình gọn** trong module `JAVA_VERSION_JAVA23`. Mặc dù các ý tưởng về *implicitly declared classes* và *instance main methods* đã được thử nghiệm quanh Java 23, trọng tâm trực tiếp của bài là **nhập/xuất cơ bản qua `java.lang.IO` đã chuẩn hóa ở Java 25**, tức cơ chế vẫn có giá trị trên JDK hiện đại.
+This lesson belongs to the **Compact Source Programs** chapter in the `JAVA_VERSION_JAVA23` module. Although the ideas behind *implicitly declared classes* and *instance main methods* were prototyped around Java 23, the direct focus of this lesson is **basic input/output via `java.lang.IO` standardized in Java 25**, a mechanism that remains valuable on modern JDKs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Dùng đúng `IO.print(Object)`, `IO.println(Object)`, `IO.println()`, `IO.readln()` và `IO.readln(String prompt)`.
-2. Phân biệt **in không xuống dòng**, **in kết thúc dòng**, **prompt** và **đọc một dòng từ standard input**.
-3. Viết compact source file có `void main()` và chương trình Java dạng class truyền thống dùng cùng API.
-4. Hiểu vì sao `IO` được dùng không cần import package trong mọi source Java 25+, nhưng các static methods của nó **không được import ngầm**.
-5. Phân biệt dòng trống `""` với **EOF trả về `null`**, đọc số và xử lý lỗi nhập hợp lý.
-6. Chạy bằng terminal, IDE, pipe/redirect; nhận diện vấn đề charset, buffering và việc trộn các API đọc `System.in`.
-7. Quyết định khi nào nên dùng `IO`, `Console`, `Scanner`, `BufferedReader` hoặc API tệp/nhị phân chuyên dụng.
-8. Chuyển mã Java 23–24 preview cũ sang `java.lang.IO` chuẩn trên Java 25+ mà không mang theo cú pháp lỗi thời.
+1. Properly use `IO.print(Object)`, `IO.println(Object)`, `IO.println()`, `IO.readln()`, and `IO.readln(String prompt)`.
+2. Distinguish **printing without a newline**, **printing with line termination**, **prompting**, and **reading a line from standard input**.
+3. Write compact source files with `void main()` and traditional class-based Java programs using the same API.
+4. Understand why `IO` can be used without a package import in any Java 25+ source, yet its static methods **are not implicitly imported**.
+5. Distinguish a blank line `""` from **EOF returning `null`**, parse numbers, and handle input errors appropriately.
+6. Run via terminal, IDE, pipe/redirect; identify issues with charsets, buffering, and mixing `System.in` reading APIs.
+7. Decide when to use `IO`, `Console`, `Scanner`, `BufferedReader`, or specialized file/binary APIs.
+8. Migrate legacy Java 23–24 preview code to standard `java.lang.IO` on Java 25+ without carrying outdated syntax.
 
-> **Trạng thái hiện hành đến 29/11/2026:** **JEP 512 — Compact Source Files and Instance Main Methods** đã thành **final/standard trong Java 25**. Class `java.lang.IO` tồn tại từ Java 25 và còn áp dụng trên JDK mới; không cần `--enable-preview` cho `IO` hoặc compact source files. Java 23 là bản **non-LTS** đã hết vòng cập nhật thông thường: hãy dùng JDK còn được vendor hỗ trợ để chạy mã mới, và không nhầm preview API cũ với API hiện hành.
+> **Current Status as of 29/11/2026:** **JEP 512 — Compact Source Files and Instance Main Methods** became **final/standard in Java 25**. The `java.lang.IO` class exists starting in Java 25 and remains applicable on newer JDKs; `--enable-preview` is not needed for `IO` or compact source files. Java 23 was a **non-LTS** release that has passed its regular update cycle: use a vendor-supported JDK for new code, and do not confuse old preview APIs with the current API.
 
-**Phạm vi:** `IO` là API nhỏ cho **line-oriented standard I/O** trong các bài học, chương trình ngắn và command-line tools đơn giản; nó **không** là thư viện đọc file, networking, password-safe input hay logging có cấu trúc.
+**Scope:** `IO` is a small API for **line-oriented standard I/O** in lessons, short programs, and simple command-line tools; it is **not** a library for file reading, networking, password-safe input, or structured logging.
 
-## 2. Phân biệt Java 23 preview và Java 25 final
+## 2. Distinguishing Java 23 Preview and Java 25 Final
 
-| JDK | Cột mốc | Vị trí lớp IO | Trạng thái và cách viết |
+| JDK | Milestone | Location of `IO` Class | Status and Usage |
 |---|---|---|---|
-| Java 23 | **JEP 477**, Implicitly Declared Classes and Instance Main Methods (Third Preview) | `java.io.IO` trong preview | Compact source từng ngầm static-import các phương thức I/O |
-| Java 24 | **JEP 495**, Simple Source Files and Instance Main Methods (Fourth Preview) | `java.io.IO` preview | API/semantics chưa ổn định |
-| **Java 25** | **JEP 512**, Compact Source Files and Instance Main Methods | **`java.lang.IO`** | **Final**: viết `IO.println(...)` hoặc static import tường minh |
-| Java 26–27 | Sử dụng API đã được chuẩn hóa từ 25 | `java.lang.IO` | Không cần preview chỉ vì `IO` hay compact source |
+| Java 23 | **JEP 477**, Implicitly Declared Classes and Instance Main Methods (Third Preview) | `java.io.IO` in preview | Compact source previously static-imported I/O methods implicitly |
+| Java 24 | **JEP 495**, Simple Source Files and Instance Main Methods (Fourth Preview) | Preview `java.io.IO` | API/semantics not yet finalized |
+| **Java 25** | **JEP 512**, Compact Source Files and Instance Main Methods | **`java.lang.IO`** | **Final**: write `IO.println(...)` or explicit static import |
+| Java 26–27 | Uses the API standardized in 25 | `java.lang.IO` | No preview needed solely for `IO` or compact source |
 
-**Ba thay đổi cần ghi nhớ:**
+**Three changes to remember:**
 
-1. Java 25 chuyển lớp I/O tiện ích từ **`java.io.IO` preview** sang **`java.lang.IO` chuẩn**.
-2. Static methods của `IO` **không còn được import ngầm** vào compact source files; `println("Hi")` không tự hợp lệ, phải viết `IO.println("Hi")` hoặc thêm `import static java.lang.IO.println;`.
-3. Implementation Java 25 đọc/ghi từ **`System.in`/`System.out`**, không dựa vào việc terminal có thiết bị console tương tác.
+1. Java 25 moved the utility I/O class from **preview `java.io.IO`** to **standard `java.lang.IO`**.
+2. Static methods of `IO` **are no longer implicitly imported** into compact source files; `println("Hi")` is not automatically valid—you must write `IO.println("Hi")` or add `import static java.lang.IO.println;`.
+3. The Java 25 implementation reads/writes via **`System.in`/`System.out`**, without requiring the terminal to have an interactive console device.
 
-Đây là lý do bài học nằm trong module tìm hiểu **hướng tiến hóa từ Java 23**, nhưng hướng dẫn lập trình cụ thể dựa trên **Java 25+**, không tiếp tục sử dụng code preview không ổn định. Một chương trình Java 23 dùng `java.io.IO` **không thể** được nâng bằng cách giữ nguyên source/binary và chỉ bỏ cờ preview.
+This is why the lesson sits in the module examining the **evolution from Java 23**, yet concrete programming instructions rely on **Java 25+** rather than continuing to use unstable preview code. A Java 23 program using `java.io.IO` **cannot** be upgraded merely by keeping the source/binary unchanged and dropping the preview flag.
 
-## 3. API thực tế của `java.lang.IO`
+## 3. Actual API of `java.lang.IO`
 
-Theo Javadoc chuẩn của Java 25, `java.lang.IO` là một `final class` có các static methods:
+Per the standard Java 25 Javadoc, `java.lang.IO` is a `final class` with these static methods:
 
-| Phương thức | Kiểu trả về | Tác dụng | Lưu ý |
+| Method | Return Type | Effect | Notes |
 |---|---|---|---|
-| `IO.print(Object obj)` | `void` | Viết dạng chuỗi lên `System.out` | **Không** tự xuống dòng |
-| `IO.println(Object obj)` | `void` | Viết đối tượng và xuống dòng | Tương đương `System.out.println(obj)` |
-| `IO.println()` | `void` | Viết một dòng trống | Dùng line separator |
-| `IO.readln()` | `String` / `null` | Đọc một dòng từ `System.in` | Không giữ newline; EOF ngay đầu dòng trả `null` |
-| `IO.readln(String prompt)` | `String` / `null` | In prompt như `IO.print`, sau đó đọc một dòng | Prompt **không** tự có newline |
+| `IO.print(Object obj)` | `void` | Writes string form to `System.out` | **Does not** append newline |
+| `IO.println(Object obj)` | `void` | Writes object and newline | Equivalent to `System.out.println(obj)` |
+| `IO.println()` | `void` | Writes an empty line | Uses line separator |
+| `IO.readln()` | `String` / `null` | Reads one line from `System.in` | Does not retain newline; EOF at start of line returns `null` |
+| `IO.readln(String prompt)` | `String` / `null` | Prints prompt like `IO.print`, then reads a line | Prompt **does not** automatically append newline |
 
-`IO.readln()` trả dữ liệu **dưới dạng chuỗi**. Không có `IO.readInt()`, `IO.readDouble()`, `IO.printf()`, `IO.readPassword()` hay `IO.readFile()`. Cần tự parse số, dùng `String.format`/`System.out.printf` nếu cần format nâng cao, hoặc dùng thư viện I/O chuyên dụng.
+`IO.readln()` returns data **as a string**. There is no `IO.readInt()`, `IO.readDouble()`, `IO.printf()`, `IO.readPassword()`, or `IO.readFile()`. Parse numbers yourself, use `String.format`/`System.out.printf` for advanced formatting, or use dedicated I/O libraries.
 
-### 3.1. In ra màn hình
+### 3.1. Printing to Screen
 
-Tạo chương trình compact **`Print25.java`**:
+Create compact program **`Print25.java`**:
 
 ```java
 void main() {
@@ -64,7 +64,7 @@ void main() {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Tổng = 7
@@ -73,9 +73,9 @@ true
 null
 ```
 
-`IO.print` **không tự kết thúc dòng**, nên `println(3 + 4)` tiếp nối cùng dòng. `IO.println()` không đối số tạo một dòng trống. Đối với `null`, phương thức nhận `Object` in ra biểu diễn chuỗi `null`.
+`IO.print` **does not automatically end the line**, so `println(3 + 4)` continues on the same line. `IO.println()` with no arguments emits a blank line. For `null`, the method accepting `Object` prints the string representation `null`.
 
-**Cẩn thận với mảng và các overloads:** `IO.println(new int[] {1, 2})` không in đẹp mảng số; `IO.println` chỉ có overload `Object`, khác bộ overload phong phú của `PrintStream`. Dùng `Arrays.toString(...)` (hoặc `List`) khi muốn thấy các phần tử, ví dụ:
+**Watch out for arrays and overloads:** `IO.println(new int[] {1, 2})` does not pretty-print numeric arrays; `IO.println` has only an `Object` overload, unlike the rich overload set of `PrintStream`. Use `Arrays.toString(...)` (or `List`) when wanting to display elements, for example:
 
 ```java
 void main() {
@@ -84,45 +84,45 @@ void main() {
 }
 ```
 
-Compact source file Java 25 tự nhập các **types** public của `java.base`, trong đó có `java.util.Arrays`. Một source trong class thông thường cần `import java.util.Arrays;` nếu sử dụng simple name đó.
+Java 25 compact source files auto-import public **types** from `java.base`, including `java.util.Arrays`. Source inside an ordinary class requires `import java.util.Arrays;` to use that simple name.
 
-### 3.2. Đọc một dòng
+### 3.2. Reading a Line
 
-`IO.readln()` đọc các ký tự cho đến dấu kết thúc dòng (ví dụ Enter) hoặc EOF; dấu kết thúc dòng **không nằm trong kết quả**. Nó **không tự trim** khoảng trắng. Bảng phân biệt:
+`IO.readln()` reads characters up to a line terminator (e.g. Enter) or EOF; the line terminator **is not included in the result**. It **does not auto-trim** whitespace. Distinction table:
 
-| Đầu vào | Kết quả `readln` | Xử lý phù hợp |
+| Input | `readln` Result | Proper Handling |
 |---|---|---|
-| `Lan` rồi Enter | `"Lan"` | Có thể dùng trực tiếp |
-| `  Lan  ` rồi Enter | `"  Lan  "` | `strip()` nếu ứng dụng muốn bỏ whitespace ngoài |
-| Chỉ Enter | `""` | Dòng rỗng, **không** phải EOF |
-| EOF trước bất kỳ ký tự của dòng | `null` | Kết thúc xử lý hoặc thông báo EOF |
-| `42` rồi Enter | `"42"` | Muốn số thì parse `Integer.parseInt` |
-| Input read failure | Ném `java.io.IOError` | Phân biệt lỗi I/O với dữ liệu sai định dạng |
+| `Lan` then Enter | `"Lan"` | Usable directly |
+| `  Lan  ` then Enter | `"  Lan  "` | `strip()` if the app wants outer whitespace removed |
+| Enter only | `""` | Empty line, **not** EOF |
+| EOF before any character of the line | `null` | End processing or report EOF |
+| `42` then Enter | `"42"` | If needing a number, parse via `Integer.parseInt` |
+| Input read failure | Throws `java.io.IOError` | Distinguish I/O errors from malformed data |
 
-Một dòng `"  "` có hai dấu cách là **không rỗng** theo `isEmpty()` nhưng **là blank** theo `isBlank()`. Khi làm sạch input, chọn phương pháp theo nghiệp vụ; không gộp `null` và `""` vào cùng thông báo một cách vô thức.
+A line `"  "` with two spaces is **not empty** per `isEmpty()`, yet **is blank** per `isBlank()`. When sanitizing input, pick the method matching business logic; do not blindly lump `null` and `""` into the same message.
 
-### 3.3. Lời nhắc nhập
+### 3.3. Input Prompts
 
-`IO.readln("Tên: ")` làm hai bước: **in `"Tên: "` không tự xuống dòng**, sau đó đọc. Tương tự:
+`IO.readln("Tên: ")` does two steps: **prints `"Tên: "` without trailing newline**, then reads. Equivalent to:
 
 ```java
 IO.print("Tên: ");
 String name = IO.readln();
 ```
 
-Không đưa ký tự `\n` vào prompt trừ khi thật sự muốn lời nhắc nằm trên một dòng riêng. Khi **pipe** dữ liệu từ file, bàn phím không echo ký tự đã gõ; vì thế prompt và output tiếp theo có thể nối cùng dòng. Đây là khác biệt presentation, **không phải đọc sai input**.
+Do not put `\n` inside the prompt unless genuinely wanting the prompt on its own line. When **piping** data from a file, the keyboard does not echo typed characters; thus the prompt and subsequent output may appear on the same line. This is a presentation difference, **not misreading input**.
 
-### 3.4. Một số hành vi không nên đoán
+### 3.4. Behaviors You Should Not Guess
 
-- `IO.println` viết dòng theo `System.out.println`; `IO.print` viết mà không thêm line separator.
-- `IO.readln` có thể **blocking** trong khi đợi một dòng hoặc EOF; nó không tự đặt timeout.
-- `IO.readln` **không validate dữ liệu**: parse, range checks, masking, error handling là nhiệm vụ ứng dụng.
-- `readln` không yêu cầu `System.console() != null`; nó đọc từ `System.in` và có thể hoạt động với pipe/redirect.
-- `IO` không quản lý mật khẩu được che echo, không có các phương thức lấy token theo whitespace như `Scanner`.
+- `IO.println` writes lines per `System.out.println`; `IO.print` writes without adding a line separator.
+- `IO.readln` can **block** while waiting for a line or EOF; it sets no automatic timeout.
+- `IO.readln` **does not validate data**: parsing, range checks, masking, and error handling are the application's job.
+- `readln` does not require `System.console() != null`; it reads from `System.in` and works with pipes/redirects.
+- `IO` does not manage echo-masked passwords, nor does it offer whitespace token-splitting methods like `Scanner`.
 
-## 4. Ví dụ Hello World trong compact source file
+## 4. Hello World Example in a Compact Source File
 
-Tạo **`Hello25.java`**:
+Create **`Hello25.java`**:
 
 ```java
 void main() {
@@ -130,7 +130,7 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --version
@@ -138,34 +138,34 @@ javac --version
 java Hello25.java
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Xin chào từ Java 25!
 ```
 
-**Tại sao mã hợp lệ?**
+**Why is the code valid?**
 
-- Compact source file có phương thức `void main()` đứng ở cấp file, không có declaration `class` bao ngoài. Compiler tạo **implicitly declared class** ở unnamed package.
-- `main()` có thể là **instance main** và không cần `public static`/`String[] args` trong ví dụ này.
-- `IO` có sẵn bằng **simple class name** vì thuộc `java.lang`, một package được implicit import trong mọi Java source.
-- **Không** có static import ngầm cho `println`; viết `IO.println(...)` mới đúng nếu không có `import static`.
-- `java Hello25.java` thực hiện source-file launch (biên dịch rồi chạy), không cần `javac` riêng.
+- The compact source file has a `void main()` method at file level, with no enclosing `class` declaration. The compiler generates an **implicitly declared class** in the unnamed package.
+- `main()` can be an **instance main** and needs neither `public static` nor `String[] args` in this example.
+- `IO` is available by **simple class name** because it belongs to `java.lang`, a package implicitly imported in every Java source.
+- There is **no** implicit static import for `println`; writing `IO.println(...)` is required unless using `import static`.
+- `java Hello25.java` performs a source-file launch (compile then run), needing no separate `javac` step.
 
-Có thể compile rồi run:
+You can also compile and then run:
 
 ```bash
 javac --release 25 Hello25.java
 java Hello25
 ```
 
-`--release 25` dùng API/ngữ pháp Java 25 và tạo class-file thường major **69**. Khi target JVM chỉ là Java 23 (major **67**), **không** chạy được class Java 25. Lệnh `javac --release 23 Hello25.java` trên compiler mới **không** backport `java.lang.IO`; cũng không hợp lệ nếu dùng cú pháp compact source của Java 25 chưa được chuẩn hóa trên target 23.
+`--release 25` uses Java 25 APIs/syntax and emits a class-file typically with major **69**. When the target JVM is only Java 23 (major **67**), Java 25 classes **cannot** run on it. `javac --release 23 Hello25.java` on a newer compiler **does not** backport `java.lang.IO`; nor is it valid when using Java 25 compact source syntax not finalized in target 23.
 
-> **Không cần `--enable-preview` khi chỉ dùng compact source files và `java.lang.IO` trên Java 25+.** Bật flag ấy trên JDK mới chỉ vì đọc một tutorial preview cũ là nhầm trạng thái feature.
+> **No `--enable-preview` is needed when using only compact source files and `java.lang.IO` on Java 25+.** Enabling that flag on newer JDKs merely from reading an old preview tutorial misidentifies the feature's status.
 
-## 5. Dùng `IO` với class thông thường và static import
+## 5. Using `IO` With Ordinary Classes and Static Imports
 
-`java.lang.IO` **không bị giới hạn cho compact source files**. Tạo **`NamedHello25.java`**:
+`java.lang.IO` **is not restricted to compact source files**. Create **`NamedHello25.java`**:
 
 ```java
 public final class NamedHello25 {
@@ -176,7 +176,7 @@ public final class NamedHello25 {
 }
 ```
 
-Biên dịch/chạy trên JDK 25+:
+Compile/run on JDK 25+:
 
 ```bash
 javac --release 25 NamedHello25.java
@@ -184,18 +184,18 @@ java NamedHello25
 java NamedHello25 Lan
 ```
 
-Output tương ứng:
+Corresponding output:
 
 ```text
 Xin chào, khách
 Xin chào, Lan
 ```
 
-Đây là **hai lần chạy**, mỗi lần xuất một dòng. `IO` dùng được không cần `import java.lang.IO;` vì Java luôn implicit-import các types public trong `java.lang`; không cần viết chương trình gọn để có quyền dùng API này.
+These are **two separate runs**, each printing one line. `IO` works without `import java.lang.IO;` because Java always implicitly imports public types in `java.lang`; you do not need to write a compact program to access this API.
 
-### 5.1. Static methods không được nhập ngầm
+### 5.1. Static Methods Are Not Implicitly Imported
 
-Nếu viết trong **`Wrong25.java`**:
+If you write in **`Wrong25.java`**:
 
 ```java
 void main() {
@@ -203,9 +203,9 @@ void main() {
 }
 ```
 
-compiler Java 25 có thể báo `cannot find symbol: method println(String)`. Sửa bằng **`IO.println("Hello")`** — cách rõ ràng nhất.
+the Java 25 compiler may report `cannot find symbol: method println(String)`. Fix with **`IO.println("Hello")`** — the clearest approach.
 
-Hoặc import tường minh method. File **`StaticHello25.java`**:
+Or explicitly import the method. File **`StaticHello25.java`**:
 
 ```java
 import static java.lang.IO.println;
@@ -217,11 +217,11 @@ public final class StaticHello25 {
 }
 ```
 
-`import static java.lang.IO.*;` cũng được Java cho phép, nhưng dùng nhiều static imports có thể tạo trùng tên và khó xác định nguồn. **Không** giả định compact source file tự import toàn bộ methods từ `java.lang.IO` chỉ vì Java 23 preview từng làm vậy với `java.io.IO`.
+`import static java.lang.IO.*;` is also allowed by Java, though heavy use of wildcard static imports can cause name collisions and obscure origin. **Do not** assume compact source files automatically import all methods from `java.lang.IO` just because Java 23 preview used to do so with `java.io.IO`.
 
-### 5.2. Compact source file có import types rộng hơn
+### 5.2. Compact Source Files Import Types More Broadly
 
-Java 25 compact source file được coi như đã có một **module import on-demand của `java.base`**. Vì vậy ngoài `String` và `IO`, ví dụ sau dùng `List` mà không cần `import java.util.List;`:
+A Java 25 compact source file is treated as having an **on-demand module import of `java.base`**. Therefore, besides `String` and `IO`, the following uses `List` without `import java.util.List;`:
 
 ```java
 void main() {
@@ -230,7 +230,7 @@ void main() {
 }
 ```
 
-Mẫu **trong class thông thường** thì cần `import java.util.List;` hoặc import hợp lệ tương đương:
+The version **inside an ordinary class** needs `import java.util.List;` or an equivalent valid import:
 
 ```java
 import java.util.List;
@@ -243,11 +243,11 @@ public final class NamedList25 {
 }
 ```
 
-**Điều cần phân biệt:** compact source tự nhập **tên kiểu public** từ các packages xuất bởi `java.base`; **không** đồng nghĩa tự static-import methods từ `IO`. Nếu có hai type names xung đột, vẫn cần imports tường minh hoặc tên đầy đủ.
+**Distinction to keep clear:** compact source auto-imports **public type names** from packages exported by `java.base`; that **does not** mean auto static-importing methods from `IO`. If two type names collide, explicit imports or fully qualified names are still required.
 
-## 6. Đọc tên: prompt, input trống và EOF
+## 6. Reading a Name: Prompts, Blank Input, and EOF
 
-Tạo file **`Greet25.java`**:
+Create **`Greet25.java`**:
 
 ```java
 void main() {
@@ -269,24 +269,24 @@ void main() {
 }
 ```
 
-Chạy tương tác:
+Run interactively:
 
 ```bash
 java Greet25.java
 ```
 
-Ví dụ người dùng gõ `Lan` và nhấn Enter:
+Example where the user types `Lan` and presses Enter:
 
 ```text
 Tên của bạn: Lan
 Xin chào, Lan!
 ```
 
-**Đây là hiển thị của một terminal tương tác:** đoạn `Lan` trên dòng đầu là ký tự người dùng nhập và được terminal echo, **không phải `IO.readln` tự in lại dữ liệu**.
+**This shows interactive terminal rendering:** the `Lan` on the first line was typed by the user and echoed by the terminal, **not `IO.readln` printing the input back**.
 
-### 6.1. Dùng pipe để test mà không cần gõ
+### 6.1. Using Pipes to Test Without Typing
 
-Linux/macOS hoặc terminal POSIX:
+Linux/macOS or POSIX terminal:
 
 ```bash
 printf 'Lan\n' | java Greet25.java
@@ -294,37 +294,37 @@ printf '\n' | java Greet25.java
 printf '' | java Greet25.java
 ```
 
-Với đầu vào `Lan` qua pipe, output có thể là:
+With piped input `Lan`, output may look like:
 
 ```text
 Tên của bạn: Xin chào, Lan!
 ```
 
-Do pipe **không echo lại ký tự `Lan` và Enter**; prompt không tự xuống dòng. Đây là khác biệt về hiển thị, **không** phải hành vi sai. Với dòng trống, kết quả là `Bạn chưa nhập tên.`; với EOF, chương trình vào nhánh `name == null`.
+Because pipes **do not echo `Lan` and Enter**; the prompt has no automatic newline. This is a display difference, **not** incorrect behavior. With a blank line, output is `Bạn chưa nhập tên.`; with EOF, execution enters the `name == null` branch.
 
-Trong Windows PowerShell có thể dùng:
+In Windows PowerShell, you can use:
 
 ```powershell
 "Lan" | java Greet25.java
 "" | java Greet25.java
 ```
 
-Để kiểm tra EOF thật, dùng một file rỗng làm standard input qua command runner phù hợp, hoặc gõ tín hiệu EOF theo terminal đang dùng. Khác với POSIX, lệnh PowerShell pipeline có các quy tắc encoding/line endings riêng: với dữ liệu Unicode tiếng Việt, cần xác minh encoding của terminal, không lấy sự khác nhau về hiển thị làm bằng chứng ứng dụng xử lý sai.
+To test true EOF, pass an empty file as standard input via an appropriate command runner, or enter your terminal's EOF signal. Unlike POSIX, PowerShell pipeline commands have their own encoding/line-ending rules: for Vietnamese Unicode data, verify terminal encoding rather than treating display differences as bugs in the application's logic.
 
-### 6.2. Giải thích ba trạng thái
+### 6.2. Explaining the Three States
 
-| Trạng thái | `name == null` | `name.isEmpty()` | `name.isBlank()` |
+| State | `name == null` | `name.isEmpty()` | `name.isBlank()` |
 |---|---:|---:|---:|
-| EOF trước khi đọc ký tự | **true** | Không được gọi (NullPointerException) | Không được gọi |
-| Người dùng chỉ Enter, `""` | false | **true** | **true** |
-| Nhập ba spaces, `"   "` | false | false | **true** |
-| Nhập `" Lan "` | false | false | false |
+| EOF before reading characters | **true** | Must not call (NullPointerException) | Must not call |
+| User pressed Enter only, `""` | false | **true** | **true** |
+| Entered three spaces, `"   "` | false | false | **true** |
+| Entered `" Lan "` | false | false | false |
 
-**Luôn kiểm `null` trước khi gọi `strip()`/`isBlank()`/`length()`**. `String.strip()` tạo chuỗi mới, có thể loại whitespace đầu/cuối theo Unicode; việc chuẩn hóa như vậy phải căn cứ nghiệp vụ (tên có thể cần giữ spaces nội bộ).
+**Always check `null` before calling `strip()`/`isBlank()`/`length()`**. `String.strip()` creates a new string, stripping leading/trailing Unicode whitespace; such normalization should match business rules (names may need internal spaces preserved).
 
-## 7. Đọc số và vòng lặp xác thực đơn giản
+## 7. Reading Numbers and a Simple Validation Loop
 
-`IO.readln` **không parse số**. Viết chương trình **`Number25.java`**:
+`IO.readln` **does not parse numbers**. Write **`Number25.java`**:
 
 ```java
 void main() {
@@ -362,19 +362,19 @@ void main() {
 }
 ```
 
-Chạy tương tác với:
+Run interactively with:
 
 ```bash
 java Number25.java
 ```
 
-Kiểm bằng pipe trên POSIX:
+Verify via pipe on POSIX:
 
 ```bash
 printf 'abc\n200\n42\nq\n' | java Number25.java
 ```
 
-Các phản hồi nghiệp vụ (không tính prompt dính nhau khi pipe) phải chứa:
+Business responses (ignoring adjacent prompts when piped) must contain:
 
 ```text
 Không phải số nguyên 32-bit hợp lệ.
@@ -383,26 +383,26 @@ Giá trị hợp lệ: 42
 Đã thoát.
 ```
 
-**Tránh vòng lặp vô hạn:** khi dùng pipe đã hết dữ liệu, `IO.readln` trả `null` và chương trình **return**. Không đặt logic `if (line == null) continue;`, vì khi EOF đã xuất hiện, lặp có thể không bao giờ kết thúc.
+**Avoid infinite loops:** when a pipe runs out of data, `IO.readln` returns `null` and the program **returns**. Do not write `if (line == null) continue;`, because once EOF occurs, the loop would never terminate.
 
-### 7.1. Vì sao phải `strip()` trước `parseInt`?
+### 7.1. Why `strip()` Before `parseInt`?
 
-`Integer.parseInt(" 42 ")` sẽ ném `NumberFormatException`. Nếu yêu cầu chấp nhận spaces quanh số, dùng `Integer.parseInt(line.strip())`. Chương trình vẫn phải xử lý:
+`Integer.parseInt(" 42 ")` throws `NumberFormatException`. If requirements accept surrounding spaces around numbers, use `Integer.parseInt(line.strip())`. The program must still handle:
 
-- Chuỗi rỗng/whitespace-only.
-- Chữ cái, dấu thập phân hay ký tự không hợp lệ.
-- Giá trị vượt phạm vi `int` (số rất dài).
-- Giá trị hợp cú pháp nhưng ngoài giới hạn nghiệp vụ 0..120.
+- Empty or whitespace-only strings.
+- Letters, decimal points, or invalid characters.
+- Values exceeding `int` range (very large numbers).
+- Syntactically valid integers outside the 0..120 business range.
 
-**Không bắt `NumberFormatException` rồi in lại nguyên input chứa dữ liệu nhạy cảm.** Thông báo chung và event log có kiểm soát tốt hơn.
+**Do not catch `NumberFormatException` and echo raw input containing sensitive data.** Generic messages and controlled event logging are safer.
 
-### 7.2. Đừng cho phép nhập liệu dài vô hạn trong dịch vụ công khai
+### 7.2. Do Not Allow Unbounded Input Length in Public Services
 
-`IO.readln` là tiện ích cho standard input, không cung cấp sẵn cơ chế giới hạn số ký tự mỗi dòng, deadline/timeout hoặc parsing schema. Với dữ liệu không đáng tin (đặc biệt server/protocol), chọn reader/parser có **giới hạn input**, xử lý quotas, cancellation và security. Việc mã ngắn không thay thế threat model.
+`IO.readln` is a convenience for standard input; it does not provide built-in per-line character limits, deadlines/timeouts, or schema parsing. For untrusted data (especially servers/protocols), choose a reader/parser with **input bounds**, quotas, cancellation, and security controls. Short code is no substitute for a threat model.
 
-## 8. Một chương trình gọn có nhiều bước nhập/xuất
+## 8. A Compact Program With Multi-Step Input/Output
 
-Tạo file **`Sum25.java`**:
+Create **`Sum25.java`**:
 
 ```java
 void main() {
@@ -435,13 +435,13 @@ void main() {
 }
 ```
 
-Chạy trực tiếp:
+Run directly:
 
 ```bash
 java Sum25.java
 ```
 
-Ví dụ người dùng nhập 2 và 3:
+Example where user enters 2 and 3:
 
 ```text
 Số A: 2
@@ -449,96 +449,96 @@ Số B: 3
 Tổng = 5
 ```
 
-Chạy pipe:
+Run via pipe:
 
 ```bash
 printf '2\n3\n' | java Sum25.java
 ```
 
-Output thường là:
+Typical output:
 
 ```text
 Số A: Số B: Tổng = 5
 ```
 
-Vì các prompt không thêm newline và pipe không echo input. Nếu muốn output có line breaks ổn định trong scripts, ứng dụng có thể tự gọi `IO.println()` sau khi đọc (chấp nhận thêm blank lines khi chạy tương tác), hoặc **tách mode interactive vs batch**, không ép một định dạng presentation cho mọi kênh.
+Because prompts append no newline and pipes do not echo input. If needing stable line breaks in scripts, the app can call `IO.println()` after reading (accepting extra blank lines interactively), or **separate interactive vs. batch modes** rather than forcing one presentation format onto all channels.
 
-**Vì sao dùng `Math.addExact`?** Phép cộng `int` thông thường có thể overflow im lặng. Khi bài tập được nâng lên CLI công cụ tính toán thật, kiểm tra dữ liệu và overflow làm kết quả đáng tin hơn, dù không phải tính năng riêng của `IO`.
+**Why use `Math.addExact`?** Ordinary `int` addition can overflow silently. As an exercise grows into a real calculation CLI, input and overflow validation make results trustworthy, even though it is not an `IO`-specific feature.
 
-## 9. Encoding, buffering và `System.in`: các ràng buộc quan trọng
+## 9. Encoding, Buffering, and `System.in`: Critical Constraints
 
-### 9.1. Mã hóa đầu vào được chọn như thế nào?
+### 9.1. How Is the Input Encoding Selected?
 
-Theo đặc tả `java.lang.IO` từ Java 25:
+Per the `java.lang.IO` specification in Java 25:
 
-- `IO.readln()` và `IO.readln(prompt)` **đọc byte từ `System.in` rồi decode thành ký tự**.
-- Charset để decode lấy từ property **`stdin.encoding`** nếu property hợp lệ và có charset tương ứng.
-- Nếu property **không tồn tại** hoặc giá trị không tải được, `IO` dùng **UTF-8** làm mặc định.
-- Byte sequences bị lỗi mã hóa hoặc không ánh xạ được được thay bằng **replacement string** của charset; không phải cứ đầu vào byte sai là ném `MalformedInputException`.
-- Decoder được thiết lập ở **lần đầu tiên gọi một trong hai `readln` methods**.
+- `IO.readln()` and `IO.readln(prompt)` **read bytes from `System.in` and decode them into characters**.
+- The decoding charset comes from the **`stdin.encoding`** property if valid and supported.
+- If the property **does not exist** or cannot be loaded, `IO` defaults to **UTF-8**.
+- Malformed or unmappable byte sequences are replaced by the charset's **replacement string**; bad byte input does not always throw `MalformedInputException`.
+- The decoder is initialized on the **first call to either `readln` method**.
 
-**Không đánh đồng `stdin.encoding` với `file.encoding` hoặc `stdout.encoding`**. Trong môi trường CLI, đầu vào và đầu ra có thể bị encode/decode theo các thiết lập khác nhau. Đối với bài lab tiếng Việt:
+**Do not equate `stdin.encoding` with `file.encoding` or `stdout.encoding`**. In CLI environments, input and output may be encoded/decoded under different settings. For Vietnamese labs:
 
-1. Lưu file Java source dạng UTF-8.
-2. Dùng terminal/pipe gửi văn bản với encoding tương thích cấu hình đầu vào.
-3. Ghi `java --version`, OS, shell và các thuộc tính relevant khi có lỗi hiển thị dấu tiếng Việt.
-4. Kiểm input trong ứng dụng bằng logic nghiệp vụ; đừng tự giả định mọi ký tự xuất ra sai là do `java.lang.IO` bị lỗi.
+1. Save Java source files as UTF-8.
+2. Use a terminal/pipe sending text with an encoding matching input settings.
+3. Record `java --version`, OS, shell, and relevant properties when Vietnamese diacritics display incorrectly.
+4. Validate input in the application via business logic; do not assume every garbled character is a bug in `java.lang.IO`.
 
-Ví dụ quan sát properties:
+Example inspecting properties:
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Lệnh này có thể in ra nhiều properties; nếu chia sẻ logs, chỉ giữ thông tin liên quan charset/JDK, không xuất nguyên environment có tokens/đường dẫn nhạy cảm. Đối với batch processing cần encoding cố định theo giao thức, có thể dùng `InputStreamReader(System.in, StandardCharsets.UTF_8)` trong chương trình được thiết kế riêng **thay vì** `IO.readln`, và test byte streams thật.
+This command can print many properties; when sharing logs, keep only charset/JDK-related entries and avoid exposing environments with tokens/sensitive paths. For batch processing requiring a fixed protocol charset, use `InputStreamReader(System.in, StandardCharsets.UTF_8)` in a dedicated program **instead of** `IO.readln`, and test real byte streams.
 
-### 9.2. Không trộn `IO.readln` với cách đọc `System.in` khác
+### 9.2. Do Not Mix `IO.readln` With Other Ways of Reading `System.in`
 
-**Ràng buộc API chính thức:** `IO.readln` có thể **đọc đệm thêm bytes vượt quá một dòng**. Sau **lần gọi `readln` đầu tiên**, nếu chương trình tiếp tục truy cập `System.in` bằng cách khác, **hành vi là unspecified**. Do đó, tránh:
+**Official API constraint:** `IO.readln` may **buffer extra bytes beyond a single line**. After the **first `readln` call**, if the program accesses `System.in` by other means, **behavior is unspecified**. Therefore, avoid:
 
 ```java
-// VÍ DỤ SAI VỀ CHIẾN LƯỢC ĐỌC, KHÔNG DÙNG TRONG APP:
+// BAD READING STRATEGY EXAMPLE, DO NOT USE IN AN APP:
 String name = IO.readln("Tên: ");
 Scanner scanner = new Scanner(System.in);
 String age = scanner.nextLine();
 ```
 
-Lỗi không phải vì `Scanner` nói chung không tốt, mà do **hai reader khác nhau cùng cạnh tranh một nguồn byte đã bị buffer**. Lựa chọn một chủ sở hữu input:
+The bug is not that `Scanner` is inherently bad, but that **two different readers compete over the same already-buffered byte source**. Pick a single input owner:
 
-| Kịch bản | Chọn reader | Cách tiếp cận |
+| Scenario | Chosen Reader | Approach |
 |---|---|---|
-| Học Java, script đơn giản, toàn bộ input theo dòng | `IO.readln` | Chỉ dùng `IO.readln` cho mọi dòng |
-| Cần token parsing/regex/typed numbers | `Scanner` | Dùng **một** Scanner trên `System.in`; đừng trộn với IO.readln |
-| Cần reader cấu hình charset, buffering, test dependency injection | `BufferedReader` | Tự tạo reader và truyền vào hàm xử lý |
-| Đọc password terminal mà không echo | `Console.readPassword` | Phải có console phù hợp; xử lý trường hợp không có console |
-| Đọc file text/csv/JSON | `Files` hoặc parser chuyên dụng | Chọn charset/schema, giới hạn kích thước và lỗi |
-| Dữ liệu nhị phân/protocol | InputStream/binary decoder | Không dùng `readln` vì line-oriented |
+| Learning Java, simple scripts, all input line-based | `IO.readln` | Use only `IO.readln` for all lines |
+| Need token parsing/regex/typed numbers | `Scanner` | Use **one** `Scanner` over `System.in`; do not mix with `IO.readln` |
+| Need configurable charset, buffering, test DI | `BufferedReader` | Construct reader yourself and pass into handlers |
+| Reading terminal password without echo | `Console.readPassword` | Must have an appropriate console; handle null console |
+| Reading text/CSV/JSON files | `Files` or dedicated parser | Specify charset/schema, size limits, and errors |
+| Binary/protocol data | InputStream / binary decoder | Do not use `readln` as it is line-oriented |
 
-**Trong unit tests:** các thư viện có thể thay `System.in` và `System.out` để mock I/O, nhưng `IO` có thể đã giữ state reader. Để test end-to-end, **khởi động một tiến trình Java riêng** với stdin được cấp từ test và kiểm stdout/exit status; hoặc tách logic xử lý thành hàm nhận `String`/`Reader` và cho `IO` chỉ đảm nhiệm adapter CLI.
+**In unit tests:** libraries may swap `System.in` and `System.out` to mock I/O, yet `IO` may have already cached its reader state. To test end-to-end, **launch a separate Java process** with stdin supplied by the test and check stdout/exit status; or extract logic into functions accepting `String`/`Reader` so `IO` acts solely as the CLI adapter.
 
-### 9.3. Output khác input
+### 9.3. Output Differs From Input
 
-Các lệnh `IO.print`/`IO.println` ghi vào **`System.out`** theo semantics của `System.out.print/println`; chúng không đọc `System.in`. Chương trình vẫn có thể dùng các API output khác nếu có lý do, nhưng nên thống nhất format và logging:
+`IO.print`/`IO.println` write to **`System.out`** with the semantics of `System.out.print/println`; they do not read `System.in`. Programs can still use other output APIs when warranted, while keeping formatting and logging consistent:
 
-- **Thông báo người dùng:** `IO.println(...)` trong CLI nhỏ.
-- **Thông báo lỗi cho shell scripts:** dùng `System.err.println(...)` để tách stderr và stdout nếu cần.
-- **Máy đọc dữ liệu đầu ra:** dùng định dạng ổn định (CSV/JSON/protocol), loại bỏ prompt tương tác và ghi lỗi sang stderr.
-- **Ứng dụng server/service:** dùng logging có cấu trúc, correlation IDs và policy, không thay logger bằng `IO.println`.
+- **User messages:** `IO.println(...)` in small CLIs.
+- **Error messages for shell scripts:** use `System.err.println(...)` to separate stderr from stdout where needed.
+- **Machine-readable output:** use a stable format (CSV/JSON/protocol), omit interactive prompts, and send errors to stderr.
+- **Server/service apps:** use structured logging, correlation IDs, and policies; do not replace a logger with `IO.println`.
 
-`IO` không có API tạo một `PrintStream` riêng, không quản lý output file và không cung cấp structured logging. Đó là chủ đích giữ API nhỏ.
+`IO` has no API to create a separate `PrintStream`, manage output files, or provide structured logging. Keeping the API small is intentional.
 
-## 10. Giới hạn về bảo mật và trải nghiệm sử dụng
+## 10. Security and Usability Limitations
 
-### 10.1. Không dùng `IO.readln` để nhập mật khẩu nhạy cảm
+### 10.1. Do Not Use `IO.readln` to Input Sensitive Passwords
 
-`IO.readln` đọc từ standard input theo dòng; khi gõ trong terminal bình thường, **các ký tự có thể được echo trên màn hình**. Không dùng:
+`IO.readln` reads line-by-line from standard input; when typed in a normal terminal, **characters may be echoed on screen**. Do not use:
 
 ```java
-// KHÔNG PHẢI API NHẬP PASSWORD AN TOÀN:
+// NOT A SAFE PASSWORD INPUT API:
 String password = IO.readln("Password: ");
 ```
 
-Đối với chương trình terminal cần nhập passphrase, `java.io.Console.readPassword()` có chế độ không echo khi console khả dụng:
+For terminal programs needing passphrase input, `java.io.Console.readPassword()` disables echo when a console is available:
 
 ```java
 import java.io.Console;
@@ -560,8 +560,8 @@ public final class PasswordExample25 {
         }
 
         try {
-            // Truyền char[] vào thành phần xác thực chuyên dụng.
-            // Không in, lưu log hoặc chuyển bừa thành String.
+            // Pass char[] to a dedicated authentication component.
+            // Do not print, log, or carelessly convert to String.
             System.out.println("Đã nhận thông tin nhập.");
         } finally {
             Arrays.fill(password, '\0');
@@ -570,42 +570,42 @@ public final class PasswordExample25 {
 }
 ```
 
-**Đây là minh họa khả năng của Console, không phải triển khai hệ thống xác thực.** Đừng lưu mật khẩu hoặc kiểm tra bằng so sánh plaintext trong code sample; xóa `char[]` sau dùng để giảm thời gian lưu dữ liệu ở bộ nhớ thông thường, nhưng không phải bảo đảm xóa sạch mọi bản sao trong hệ thống.
+**This illustrates Console's capability, not a full authentication implementation.** Never store passwords or compare plaintext in real code; clearing `char[]` after use reduces retention in ordinary heap memory, though it does not guarantee erasing every copy in the system.
 
-### 10.2. Khi `System.console() == null`
+### 10.2. When `System.console() == null`
 
-Khi JVM chạy trong container, IDE, CI hoặc nhận pipe, `System.console()` có thể trả `null`. Đây **không chứng minh standard input không có dữ liệu**: `IO.readln` vẫn có thể đọc từ `System.in` (nếu stream được cấp hợp lệ).
+When the JVM runs in a container, IDE, CI, or behind a pipe, `System.console()` can return `null`. This **does not prove standard input has no data**: `IO.readln` can still read from `System.in` (when a valid stream is provided).
 
-**Không** dùng `System.console().readLine()` mà bỏ qua null check để thay `IO.readln`. Với ứng dụng yêu cầu console an toàn, fail rõ ràng khi không có console tốt hơn fallback âm thầm sang `IO.readln` cho secrets.
+**Do not** replace `IO.readln` with `System.console().readLine()` without checking for `null`. For applications requiring a secure console, failing explicitly when no console exists is safer than silently falling back to `IO.readln` for secrets.
 
-### 10.3. Không dùng `IO` cho dữ liệu không đáng tin không giới hạn
+### 10.3. Do Not Use `IO` for Unbounded Untrusted Data
 
-CLI nhập số đơn giản có thể dùng `IO.readln`, nhưng một môi trường địch ý có thể gửi dòng rất dài, dữ liệu Unicode bất thường hoặc ngắt kết nối giữa chừng. Trong hệ thống có yêu cầu an ninh:
+A simple number-reading CLI can use `IO.readln`, whereas a hostile environment may send huge lines, anomalous Unicode, or drop connections mid-stream. In security-sensitive systems:
 
-- Giới hạn kích thước dòng/tổng dữ liệu ở tầng transport/reader.
-- Đặt timeout/cancellation nếu protocol yêu cầu.
-- Parse và validate type/range trước khi sử dụng.
-- Ghi log lỗi theo policy, không echo secrets hay dữ liệu nhạy cảm.
-- Dùng try-with-resources, buffering/backpressure cho các API chuyên dụng khi cần.
+- Bound line length and total data size at the transport/reader layer.
+- Set timeouts/cancellation if the protocol requires them.
+- Parse and validate types/ranges before use.
+- Log errors per policy, never echoing secrets or sensitive data.
+- Use try-with-resources and dedicated APIs with buffering/backpressure where needed.
 
-**Tính năng chuẩn không đồng nghĩa phù hợp mọi use case**. `java.lang.IO` tối ưu cho *programming-in-the-small* và trải nghiệm học tập chứ không thay một lớp I/O có quản trị tài nguyên.
+**Being a standard feature does not mean it fits every use case**. `java.lang.IO` is optimized for *programming-in-the-small* and learning experiences rather than replacing resource-managed I/O layers.
 
-## 11. So sánh `IO` với các API nhập/xuất khác
+## 11. Comparing `IO` With Other Input/Output APIs
 
-| API | Ưu điểm | Khi nào chọn | Điều dễ sai |
+| API | Strengths | When to Choose | Common Pitfalls |
 |---|---|---|---|
-| **`java.lang.IO` (Java 25+)** | Ngắn gọn, prompt + một dòng | Bài học, CLI nhanh, toàn bộ input line-oriented | EOF `null`, mixed `System.in` unspecified |
-| **`System.out.print/println`** | Chuẩn lâu đời, chạy được JDK cũ, nhiều overloads | Output ứng dụng/CLI trên nhiều Java versions | Không có readln đi kèm, logging chưa cấu trúc |
-| **`BufferedReader`** | Chủ động Reader/charset/buffering, dễ inject | CLI phức tạp, testable code, đọc text có kiểm soát | Tự xử lý IOException/EOF và lifecycle |
-| **`Scanner`** | Parse token/số, delimiter, locale | Input có cấu trúc đơn giản theo token | `nextInt()`/`nextLine()` dễ gặp newline còn lại; đóng Scanner đóng stream |
-| **`Console`** | Gắn với terminal tương tác, hỗ trợ `readPassword` | Prompt an toàn, nhập tại terminal | `System.console()` có thể null trong IDE/pipe |
-| **`Files.readString`/`newBufferedReader`** | Đọc/ghi tệp theo path và charset | File data, configs, documents | Không tự đọc keyboard/terminal |
-| **`InputStream` / binary protocols** | Xử lý bytes trực tiếp | Network, file binary, protocol | Không được decode tùy tiện bằng `readln` |
-| **Logging libraries** | Structured logs, levels, routing, privacy controls | Service, production monitoring | Không dùng logger thay prompt có yêu cầu tương tác |
+| **`java.lang.IO` (Java 25+)** | Concise, prompt + one line | Lessons, quick CLIs, all input line-oriented | EOF `null`, mixed `System.in` unspecified |
+| **`System.out.print/println`** | Longstanding standard, runs on old JDKs, many overloads | App/CLI output across many Java versions | No paired `readln`, unstructured logging |
+| **`BufferedReader`** | Full control of Reader/charset/buffering, easy to inject | Complex CLIs, testable code, controlled text reading | Must handle `IOException`/EOF and lifecycle yourself |
+| **`Scanner`** | Token/number parsing, delimiters, locale | Simple token-structured input | `nextInt()`/`nextLine()` leftover newline trap; closing Scanner closes stream |
+| **`Console`** | Tied to interactive terminal, supports `readPassword` | Secure prompts, terminal input | `System.console()` may be null in IDE/pipes |
+| **`Files.readString`/`newBufferedReader`** | Reads/writes files by path and charset | File data, configs, documents | Does not read keyboard/terminal |
+| **`InputStream` / binary protocols** | Processes raw bytes directly | Network, binary files, protocols | Must not decode arbitrarily with `readln` |
+| **Logging libraries** | Structured logs, levels, routing, privacy controls | Services, production monitoring | Do not use a logger instead of interactive prompts |
 
-### 11.1. Tách core logic khỏi I/O
+### 11.1. Separating Core Logic From I/O
 
-Khi chương trình phát triển, hãy chuyển từ *đọc ngay trong main, tính ngay, in ngay* sang:
+As a program grows, evolve from *read in main, compute in main, print in main* to:
 
 ```java
 public final class SumLogic25 {
@@ -633,24 +633,24 @@ public final class SumLogic25 {
 }
 ```
 
-Hàm `calculate` là hàm xác định, dễ unit test bằng cách truyền strings trực tiếp; còn `main` chỉ là adapter đọc/ghi. Khi chuyển sang HTTP handler, test harness hoặc message consumer, có thể **tái sử dụng core logic** mà không giả lập standard input.
+`calculate` is deterministic and easy to unit test by passing strings directly, while `main` serves only as the read/write adapter. When migrating to an HTTP handler, test harness, or message consumer, **core logic is reusable** without mocking standard input.
 
-### 11.2. Phân biệt thư viện `java.base` và phụ thuộc dự án
+### 11.2. Distinguishing `java.base` Standard Library From Project Dependencies
 
-`java.lang.IO` nằm trong **`java.base`**, luôn là thành phần nền tảng của Java SE 25+; không cần thêm Maven dependency riêng. Nếu build tool không tìm thấy `IO`, thường là:
+`java.lang.IO` lives in **`java.base`**, always a core part of Java SE 25+; no separate Maven dependency is needed. If a build tool cannot find `IO`, usually:
 
-- Compiler/toolchain đang chạy JDK quá cũ.
-- `--release` đặt dưới 25 và API bị ẩn đúng mục đích.
-- IDE dùng Project SDK hoặc language level khác CLI.
-- Source tự định nghĩa class tên `IO` dẫn đến name resolution nhầm.
+- The compiler/toolchain is running an older JDK.
+- `--release` is set below 25, intentionally hiding newer APIs.
+- The IDE uses a different Project SDK or language level than the CLI.
+- Source defines its own class named `IO`, causing name resolution shadowing.
 
-**Không thêm một JAR ngoài internet với tên `java.lang.IO`** để sửa vấn đề JDK. Thay compiler/runtime toolchain đúng hoặc dùng API tương thích target cũ.
+**Never add an external JAR from the Internet named `java.lang.IO`** to fix a JDK mismatch. Switch to the proper compiler/runtime toolchain or use APIs compatible with your older target.
 
-## 12. Build và kiểm thử trên JDK thực tế
+## 12. Building and Testing on a Real JDK
 
-### 12.1. Kiểm tra phiên bản và class-file
+### 12.1. Checking Versions and Class-Files
 
-Các lệnh tiêu biểu (POSIX shell, Windows PowerShell cũng có thể chạy từng lệnh):
+Typical commands (POSIX shell; Windows PowerShell can run each command as well):
 
 ```bash
 java --version
@@ -661,18 +661,18 @@ java -cp out Greet25
 javap -verbose -classpath out Greet25
 ```
 
-Đối với class-file Java 25 thông thường, kết quả `javap -verbose` có:
+For a standard Java 25 class-file, `javap -verbose` includes:
 
 ```text
 minor version: 0
 major version: 69
 ```
 
-Không suy compiler JDK 25 chỉ từ major 69: compiler mới hơn vẫn có thể tạo class major 69 với `--release 25`. Kiểm `javac --version`, toolchain config và IDE/CI logs để xác định **compiler thật**.
+Do not infer the compiler is JDK 25 solely from major 69: a newer compiler can still emit major 69 with `--release 25`. Check `javac --version`, toolchain configs, and IDE/CI logs to confirm the **actual compiler**.
 
-### 12.2. Maven/Gradle — cấu hình language/API target
+### 12.2. Maven/Gradle — Configuring Language/API Target
 
-**Maven**: đoạn trong `pom.xml` của project thực:
+**Maven**: snippet inside a real project's `pom.xml`:
 
 ```xml
 <properties>
@@ -680,7 +680,7 @@ Không suy compiler JDK 25 chỉ từ major 69: compiler mới hơn vẫn có th
 </properties>
 ```
 
-**Gradle Kotlin DSL**: đoạn trong `build.gradle.kts` của project đã dùng Java plugin:
+**Gradle Kotlin DSL**: snippet inside `build.gradle.kts` with the Java plugin applied:
 
 ```kotlin
 java {
@@ -694,67 +694,67 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-**Lưu ý:** Maven/Gradle có thể chạy trên một JVM riêng, khác compiler toolchain và JVM chạy tests; version wrappers/plugins cần tương thích JDK đang chọn. Đoạn cấu hình ở trên chỉ mô tả `release` và toolchain, **không tự làm project hoàn chỉnh**, cũng không tự chuyển một runtime Java 21 thành Java 25.
+**Note:** Maven/Gradle can run on their own JVM distinct from the compiler toolchain and test JVM; wrapper/plugin versions must support the chosen JDK. The snippets above configure only `release` and toolchain—they **do not constitute a complete project**, nor turn a Java 21 runtime into Java 25.
 
-### 12.3. Kiểm output, EOF và error bằng các lần chạy riêng
+### 12.3. Testing Output, EOF, and Errors With Separate Runs
 
-Để chứng minh chương trình đủ mạnh, tạo bộ test gồm:
+To prove a program is robust, construct a test suite covering:
 
-| Tình huống | Input | Kết quả cần xác nhận |
+| Scenario | Input | Result to Confirm |
 |---|---|---|
-| Input hợp lệ | `Lan\n` | Chào Lan |
-| Chỉ Enter | `\n` | Thông báo tên rỗng |
-| Chỉ spaces | `   \n` | `strip()` rút thành rỗng |
-| EOF ngay | 0 byte | Không ném NullPointerException, kết thúc |
-| Số hợp lệ | `42\nq\n` | Báo giá trị 42 rồi thoát |
-| Số chữ | `abc\nq\n` | Báo sai định dạng rồi thoát |
-| Số vượt range | `999\nq\n` | Báo sai range |
-| Số overflow `int` | `999999999999999999\nq\n` | Báo sai định dạng 32-bit |
-| Dòng có Unicode | `Hòa\n` với encoding phù hợp | Trả text chính xác |
-| Đầu vào qua pipe | Ký tự truyền nhưng không terminal echo | Prompt không tự xuống dòng, xử lý vẫn đúng |
+| Valid input | `Lan\n` | Greets Lan |
+| Enter only | `\n` | Reports empty name |
+| Spaces only | `   \n` | `strip()` reduces to empty |
+| Immediate EOF | 0 bytes | Does not throw NullPointerException, exits cleanly |
+| Valid number | `42\nq\n` | Reports valid value 42 and exits |
+| Alphabetic input | `abc\nq\n` | Reports invalid format and exits |
+| Out-of-range number | `999\nq\n` | Reports out-of-range error |
+| `int` overflow | `999999999999999999\nq\n` | Reports invalid 32-bit integer format |
+| Unicode line | `Hòa\n` with matching encoding | Returns exact text |
+| Piped input | Characters sent without terminal echo | Prompt has no newline, processing still succeeds |
 
-**Không chỉ so stdout byte-for-byte ở những đường chạy interactive và piped** nếu chưa chuẩn hóa đầu ra theo yêu cầu test. Để kiểm chức năng, bạn có thể so output chứa các phản hồi nghiệp vụ dự kiến; nếu viết golden tests, xác định rõ mode và newline/charset.
+**Do not only compare stdout byte-for-byte across interactive and piped runs** without normalizing output per test requirements. For functional checks, verify stdout contains expected business responses; if writing golden tests, fix the execution mode and newline/charset.
 
-### 12.4. IDE, CI và custom runtime
+### 12.4. IDEs, CI, and Custom Runtimes
 
-- IntelliJ/Eclipse/VS Code có thể dùng **JDK chạy IDE khác Project SDK/compiler/Run JRE**.
-- `java Source.java` dùng JDK của **launcher `java`**, không mặc nhiên dùng compiler `javac` trên PATH.
-- JUnit/test runner có thể chạy JDK khác với compiler. In `Runtime.version().feature()` trong test nếu cần xác minh.
-- Container hoặc custom `jlink` image cần có Java 25+ API đúng target. `java.base` chứa `IO`, nhưng image dựa trên Java 23 **không** tự có API này.
-- Ghi vendor, full build, OS/architecture và image digest khi tạo tài liệu triển khai. Java25 được dùng ở đây vì feature đã chuẩn; production phải nhận các bản vá vendor còn hỗ trợ.
+- IntelliJ/Eclipse/VS Code may use a **different JDK to run the IDE than the Project SDK/compiler/Run JRE**.
+- `java Source.java` uses the JDK of the **`java` launcher**, not necessarily `javac` on PATH.
+- JUnit/test runners may run on a different JVM than the compiler. Print `Runtime.version().feature()` in tests if verification is needed.
+- Containers or custom `jlink` images must include Java 25+ APIs matching the target. `java.base` contains `IO`, yet an image based on Java 23 **will not** have this API.
+- Record vendor, full build, OS/architecture, and image digest in deployment docs. Java 25 is used here because the feature is standard; production must still receive vendor-supported patches.
 
-## 13. Bảng lỗi thường gặp và cách sửa đúng
+## 13. Common Errors and Proper Fixes
 
-| Lỗi/hiện tượng | Nguyên nhân thường gặp | Hành động phù hợp |
+| Error / Symptom | Common Cause | Appropriate Action |
 |---|---|---|
-| `cannot find symbol: class IO` | Dùng JDK < 25, hoặc `--release` đặt dưới 25 | Kiểm compiler/toolchain, chọn JDK25+ hoặc API phù hợp target cũ |
-| `package java.io.IO does not exist` | Copy source **preview Java23/24** dùng vị trí lớp cũ | Đổi sang `java.lang.IO`, cập nhật calls và rebuild trên JDK25+ |
-| `cannot find symbol: method println(...)` | Viết `println(...)` không có `IO.` trong compact source Java25 | Dùng `IO.println(...)` hoặc static import tường minh |
-| `--enable-preview` vẫn không thấy `IO` | Preview flag không mang API mới về JDK cũ | Dùng JDK đúng API release, không “chữa” bằng cờ |
-| `UnsupportedClassVersionError: ... 69 ...` | Chạy class major 69 bằng JVM cũ | Nâng runtime tương thích hoặc build lại target cũ **không dùng IO25** |
-| `String.strip()` gây NullPointerException | `IO.readln` trả `null` vì EOF | Kiểm `line == null` trước mọi thao tác chuỗi |
-| Dòng rỗng bị hiểu là EOF | Gộp `""` với `null` | Phân biệt empty/blank/EOF bằng điều kiện riêng |
-| `NumberFormatException` | Input gồm chữ, spaces chưa xử lý, số vượt int range | `strip`, validate và `try/catch` phù hợp |
-| Vòng lặp nhập chạy mãi trên pipe rỗng | Nhánh EOF dùng `continue` | Trả về/thoát loop khi `readln` trả `null` |
-| Prompt và kết quả nối chung một dòng trong pipe | `readln(prompt)` in prompt **không newline**, pipe không echo input | Đây là expected; tách mode interactive và batch khi cần |
-| Các ký tự tiếng Việt bị sai | Charset input/output/terminal không nhất quán | Kiểm `stdin.encoding`, UTF-8 và môi trường thực |
-| Đọc mất một số dòng sau `IO.readln` | Trộn IO.readln với `Scanner`/`System.in` | Dùng duy nhất một reader strategy trong process |
-| Thấy `[I@...` thay vì danh sách số | `IO.println(Object)` gọi string representation của array | Dùng `Arrays.toString(values)` |
-| `System.console() == null` khi chạy IDE/CI | Không có console device tương tác | IO.readln vẫn dùng được với `System.in` khi stream hợp lệ |
-| Password hiển thị trên màn hình | Dùng `IO.readln` để nhập secret | Dùng `Console.readPassword` khi terminal an toàn khả dụng |
-| Source-file launcher hoạt động, build project lỗi | Maven/Gradle compiler/toolchain/release khác launcher | So `java --version`, `javac --version`, toolchains, build logs |
-| `IO` biên dịch được nhưng final artifact không chạy | Container/runtime image vẫn Java 23/21 | Kiểm JDK thật trong deployment image, major version và CI |
-| Unit test I/O phụ thuộc thứ tự test | Reuse input stream đã bị reader cache, global state | Test core logic riêng; end-to-end dùng process isolation |
-| Muốn `IO.printf` | API `java.lang.IO` không cung cấp | Dùng `String.formatted(...)` hoặc `System.out.printf(...)` |
-| Nhầm source compact với API class public | Compact file có implicitly declared class không tham chiếu bằng tên source | Tạo explicit class có package/API rõ khi dự án cần |
+| `cannot find symbol: class IO` | Using JDK < 25, or `--release` set below 25 | Check compiler/toolchain, choose JDK 25+ or target-compatible APIs |
+| `package java.io.IO does not exist` | Copied **Java 23/24 preview** source using old class location | Switch to `java.lang.IO`, update calls, and rebuild on JDK 25+ |
+| `cannot find symbol: method println(...)` | Wrote `println(...)` without `IO.` in Java 25 compact source | Use `IO.println(...)` or explicit static import |
+| `--enable-preview` still cannot find `IO` | Preview flag does not backport new APIs to older JDKs | Use JDK matching the API release, do not “patch” with flags |
+| `UnsupportedClassVersionError: ... 69 ...` | Running major 69 class on an older JVM | Upgrade to compatible runtime or rebuild for older target **without IO25** |
+| `String.strip()` throws NullPointerException | `IO.readln` returned `null` on EOF | Check `line == null` before any string operations |
+| Empty line treated as EOF | Conflated `""` with `null` | Distinguish empty/blank/EOF with separate checks |
+| `NumberFormatException` | Input has letters, unstripped spaces, or exceeds `int` range | `strip`, validate, and `try/catch` appropriately |
+| Input loop hangs/loops forever on empty pipe | EOF branch used `continue` | Return/break loop when `readln` returns `null` |
+| Prompt and result appear on same line in pipe | `readln(prompt)` prints prompt **without newline**; pipe doesn't echo input | Expected behavior; separate interactive and batch modes if needed |
+| Garbled Vietnamese characters | Input/output/terminal charsets misaligned | Check `stdin.encoding`, UTF-8, and real environment |
+| Missing lines after `IO.readln` | Mixed `IO.readln` with `Scanner`/`System.in` | Use a single reader strategy per process |
+| Seeing `[I@...` instead of number list | `IO.println(Object)` invokes array's Object string representation | Use `Arrays.toString(values)` |
+| `System.console() == null` in IDE/CI | No interactive console device | `IO.readln` still works with `System.in` when stream is valid |
+| Password echoed on screen | Used `IO.readln` to read a secret | Use `Console.readPassword` when a secure terminal is available |
+| Source-file launcher works, project build fails | Maven/Gradle compiler/toolchain/release differs from launcher | Compare `java --version`, `javac --version`, toolchains, build logs |
+| `IO` compiles yet final artifact fails to run | Container/runtime image is still Java 23/21 | Check actual JDK in deployment image, major version, and CI |
+| I/O unit tests depend on test order | Reused input stream cached by reader, global state | Test core logic separately; use process isolation for end-to-end |
+| Wanting `IO.printf` | `java.lang.IO` API does not provide it | Use `String.formatted(...)` or `System.out.printf(...)` |
+| Confusing compact source with public API class | Compact file has implicitly declared class not referenceable by source name | Create an explicit class with clear package/API when project requires it |
 
-**Quy trình debug thực tế:** xác minh JDK compiler và runtime → xác minh API `java.lang.IO` từ JDK 25 → xác minh cờ `--release`/build tools → kiểm input EOF/encoding → kiểm stdout/stderr/pipe → chạy lại tests. **Không** sao chép ví dụ preview Java 23/24 từ diễn đàn rồi tự cho rằng Java 25 chỉ cần bỏ `--enable-preview`.
+**Practical debugging workflow:** verify compiler and runtime JDK → verify `java.lang.IO` API from JDK 25 → verify `--release`/build tool flags → check input EOF/encoding → check stdout/stderr/pipes → re-run tests. **Do not** copy Java 23/24 preview examples from forums assuming Java 25 only requires dropping `--enable-preview`.
 
-## 14. Bài tập tự đánh giá có đáp án
+## 14. Self-Assessment Exercises With Answers
 
-### Bài 1 — Phân biệt `print` và `println`
+### Exercise 1 — Distinguishing `print` and `println`
 
-Dự đoán output:
+Predict output:
 
 ```java
 void main() {
@@ -766,7 +766,7 @@ void main() {
 }
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```text
 ABC
@@ -774,11 +774,11 @@ ABC
 D
 ```
 
-Hai `print` không xuống dòng; `println("C")` kết thúc dòng; `println()` tạo dòng trống.
+Both `print` calls append no newline; `println("C")` ends the line; `println()` outputs an empty line.
 
-### Bài 2 — Gọi tắt `println`
+### Exercise 2 — Shorthand `println`
 
-Tại sao source sau sai trên Java25?
+Why is the following source invalid on Java 25?
 
 ```java
 void main() {
@@ -786,11 +786,11 @@ void main() {
 }
 ```
 
-**Đáp án:** Java 25 không còn tự static-import methods từ `IO` vào compact source file. Dùng `IO.println("Hello");`, hoặc `import static java.lang.IO.println;`.
+**Answer:** Java 25 no longer automatically static-imports methods from `IO` into compact source files. Use `IO.println("Hello");`, or `import static java.lang.IO.println;`.
 
-### Bài 3 — `readln(prompt)` có thêm newline không?
+### Exercise 3 — Does `readln(prompt)` Append a Newline?
 
-Cho:
+Given:
 
 ```java
 void main() {
@@ -799,23 +799,23 @@ void main() {
 }
 ```
 
-**Đáp án:** prompt được in như `IO.print` **không** có newline. Nếu keyboard echo, người dùng thấy ký tự mình gõ; nếu pipe vào thì input không được echo nên prompt có thể nằm ngay trước `Got:...` trên cùng dòng.
+**Answer:** prompt is printed like `IO.print` **without** a newline. With keyboard echo, the user sees their typed characters; when piped in, input is not echoed so the prompt may sit directly before `Got:...` on the same line.
 
-### Bài 4 — EOF và dòng trống
+### Exercise 4 — EOF and Blank Lines
 
-`IO.readln()` trả giá trị gì khi:
+What does `IO.readln()` return when:
 
-1. Người dùng chỉ nhấn Enter?
-2. Standard input đã EOF trước khi có ký tự?
-3. Người dùng nhập ba spaces rồi Enter?
+1. The user presses Enter only?
+2. Standard input hits EOF before any characters?
+3. The user types three spaces and presses Enter?
 
-**Đáp án:** (1) `""`; (2) `null`; (3) `"   "`. Kiểm null trước khi gọi `isBlank`/`strip`.
+**Answer:** (1) `""`; (2) `null`; (3) `"   "`. Check for null before calling `isBlank`/`strip`.
 
-### Bài 5 — Nhập số
+### Exercise 5 — Numeric Input
 
-Viết chương trình hỏi số nguyên từ 1 đến 10, chấp nhận input `"  7  "` và xử lý input `"seven"` không crash.
+Write a program asking for an integer from 1 to 10, accepting input `"  7  "` and handling input `"seven"` without crashing.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```java
 void main() {
@@ -838,15 +838,15 @@ void main() {
 }
 ```
 
-### Bài 6 — API có dùng được trên Java23 không?
+### Exercise 6 — Can the API Be Used on Java 23?
 
-Một project chạy JDK23 và đặt `--release 23` muốn biên dịch `IO.readln()` từ tutorial Java25. Chỉ thêm `--enable-preview` có đủ không?
+A project running JDK 23 with `--release 23` wants to compile `IO.readln()` from a Java 25 tutorial. Is merely adding `--enable-preview` enough?
 
-**Đáp án:** **Không**. Java 23 preview từng có một `java.io.IO` khác, trong khi `java.lang.IO` final thuộc Java 25+. Không backport bằng flags. Nâng compiler/runtime sang JDK25+ được hỗ trợ hoặc dùng I/O phù hợp Java23 và không dựa API preview cũ.
+**Answer:** **No**. Java 23 preview had a different `java.io.IO`, whereas final `java.lang.IO` belongs to Java 25+. Flags cannot backport it. Upgrade compiler/runtime to a supported JDK 25+ or use Java 23-compatible I/O without relying on old preview APIs.
 
-### Bài 7 — In mảng
+### Exercise 7 — Printing Arrays
 
-Dự đoán khác biệt giữa:
+Predict the difference between:
 
 ```java
 void main() {
@@ -856,82 +856,82 @@ void main() {
 }
 ```
 
-**Đáp án:** dòng đầu có thể là biểu diễn Object của mảng kiểu `[I@...`, dòng thứ hai là **`[1, 2, 3]`**. `IO.println(Object)` không cung cấp overload in mảng đẹp.
+**Answer:** the first line prints the array's Object representation such as `[I@...`, while the second prints **`[1, 2, 3]`**. `IO.println(Object)` provides no special overload to pretty-print arrays.
 
-### Bài 8 — Nhập nhiều dòng có thể trộn reader không?
+### Exercise 8 — Can Multi-Line Input Mix Readers?
 
-Một method đã gọi `IO.readln`, sau đó khởi tạo `Scanner(System.in)`. Tại sao hai lời gọi có thể nhận các dòng không như kỳ vọng?
+A method called `IO.readln`, and then instantiated `Scanner(System.in)`. Why might both calls receive unexpected lines?
 
-**Đáp án:** `IO.readln` có thể buffer thêm bytes; API spec nêu việc dùng `System.in` sau lần readln đầu tiên có **unspecified behavior**. Chọn một I/O strategy hoặc chạy các scenarios ở hai process riêng.
+**Answer:** `IO.readln` can buffer extra bytes; the API spec states using `System.in` after the first `readln` call has **unspecified behavior**. Pick a single I/O strategy or run scenarios in separate processes.
 
-### Bài 9 — Password
+### Exercise 9 — Passwords
 
-Vì sao `IO.readln("Password: ")` không thay `Console.readPassword(...)`?
+Why does `IO.readln("Password: ")` not replace `Console.readPassword(...)`?
 
-**Đáp án:** `IO.readln` không cam kết tắt terminal echo/che input. Với secrets, dùng API/password flow chuyên biệt và xử lý `System.console() == null` an toàn; không fallback âm thầm sang echo-visible input.
+**Answer:** `IO.readln` makes no guarantee to disable terminal echo or mask input. For secrets, use a dedicated password flow/API and handle `System.console() == null` safely without silently falling back to echo-visible input.
 
-### Bài 10 — Tách logic khỏi I/O
+### Exercise 10 — Separating Logic From I/O
 
-Đổi chương trình `Sum25.java` thành hàm tính toán có thể kiểm thử độc lập với stdin. Vì sao cách đó tốt hơn tạo một `Scanner`/`IO` mock dùng global streams trong mọi unit test?
+Convert `Sum25.java` into a calculation function testable independently of stdin. Why is that better than creating a `Scanner`/`IO` mock using global streams in every unit test?
 
-**Đáp án:** tạo hàm như `SumLogic25.calculate(String, String)` trả kết quả hoặc ném lỗi rõ ràng; unit tests gọi hàm trực tiếp không phụ thuộc terminal/global reader cache, còn integration test chạy chương trình qua process với pipe để xác minh adapter I/O.
+**Answer:** create a function like `SumLogic25.calculate(String, String)` returning a result or throwing clear errors; unit tests invoke it directly without depending on terminals or global reader caches, while integration tests run the program in a separate process with pipes to verify the I/O adapter.
 
-### Bài 11 — Kiểm thử input bằng pipe
+### Exercise 11 — Testing Input With Pipes
 
-Trên POSIX, chạy:
+On POSIX, run:
 
 ```bash
 printf 'abc\n150\n42\nq\n' | java Number25.java
 ```
 
-**Đáp án:** chương trình ghi lần lượt phản hồi sai format → ngoài range → giá trị hợp lệ 42 → thoát. Prompt có thể nối với các phản hồi vì không có keyboard echo. Test nên kiểm **logic và chính sách formatting** đã xác định, không suy stdout phải giống màn hình lúc gõ.
+**Answer:** the program outputs in sequence: invalid format → out of range → valid value 42 → exited. Prompts may join onto responses since there is no keyboard echo. Tests should verify **logic and deterministic formatting policies**, not expect piped stdout to look identical to interactive typing.
 
-### Bài 12 — Chọn kỹ thuật cho project thực
+### Exercise 12 — Choosing Techniques for Real Projects
 
-Một tool nhỏ đọc tên và in lời chào nên dùng gì? Một service nhận 10 MB JSON với giới hạn request nên dùng gì?
+What should a small tool reading a name and printing a greeting use? What should a service accepting 10 MB JSON payloads with request limits use?
 
-**Đáp án:** CLI nhỏ có thể dùng `java.lang.IO` nếu chỉ cần đọc theo dòng. Service cần parser streaming/JSON có quota, kích thước, timeout và logging phù hợp; không dùng `IO.readln` thay một protocol parser.
+**Answer:** a small CLI can use `java.lang.IO` if only line-oriented reading is needed. A service needs a streaming/JSON parser with quotas, size limits, timeouts, and proper logging; never use `IO.readln` in place of a protocol parser.
 
-## 15. Checklist hoàn thành bài học
+## 15. Lesson Completion Checklist
 
-- [ ] Biết `java.lang.IO` là API **chuẩn từ Java 25**, không phải `java.io.IO` preview của Java23/24.
-- [ ] Biết JEP512 đã final trên Java25; không bật `--enable-preview` khi chỉ dùng compact source/IO.
-- [ ] Biết `IO.print(Object)` **không xuống dòng**, `IO.println(Object)`/`IO.println()` có newline.
-- [ ] Biết `IO.readln()` đọc một dòng, `IO.readln(prompt)` in prompt **không tự xuống dòng**.
-- [ ] Kiểm `null` khi EOF; phân biệt null, empty, blank, value invalid.
-- [ ] Biết parse số từ String và xử lý `NumberFormatException` cùng phạm vi nghiệp vụ.
-- [ ] Biết `IO` ở `java.lang` nên dùng được cả trong **class truyền thống** và **compact source files**.
-- [ ] Biết static methods không implicit-import: `println(...)` cần static import tường minh hoặc `IO.println(...)`.
-- [ ] Biết compact source files tự on-demand import **types từ `java.base`**, không đồng nghĩa static import methods của IO.
-- [ ] Biết `java Hello25.java` là source-file launcher và `javac --release 25` phát sinh class-file major 69.
-- [ ] Biết Unicode input theo `stdin.encoding`, mặc định UTF-8 nếu không có charset hợp lệ.
-- [ ] Không trộn `IO.readln` với `Scanner`/`System.in` khác sau khi bắt đầu đọc.
-- [ ] Biết input qua pipe không được echo từ terminal, nên prompt/output có thể dính cùng dòng.
-- [ ] Biết `IO.readln` không che mật khẩu; dùng `Console.readPassword` khi phù hợp.
-- [ ] Biết phân biệt `IOError`, EOF và `NumberFormatException`.
-- [ ] Biết `IO` không có `readInt`/`printf`/`readFile` và không là công cụ logging production.
-- [ ] Biết chuyển core logic khỏi I/O để unit test, dùng process test riêng cho stdin/stdout.
-- [ ] Biết khi nào dùng `BufferedReader`, `Scanner`, `Files`, binary streams hoặc logging libraries.
-- [ ] Kiểm Maven/Gradle toolchain, compiler, runtime deployment đúng Java25+.
-- [ ] Đã thử case bình thường, blank, EOF, invalid, overflow, pipe và Unicode (nếu có môi trường thực).
-- [ ] Có lộ trình nâng JDK còn được vendor bảo trì; không giữ API preview cũ làm chuẩn mới.
+- [ ] Know `java.lang.IO` is the **standard API starting in Java 25**, not Java 23/24 preview `java.io.IO`.
+- [ ] Know JEP 512 is final in Java 25; do not enable `--enable-preview` when only using compact source/IO.
+- [ ] Know `IO.print(Object)` **does not append a newline**, while `IO.println(Object)`/`IO.println()` append a newline.
+- [ ] Know `IO.readln()` reads a line, and `IO.readln(prompt)` prints the prompt **without an automatic newline**.
+- [ ] Check `null` on EOF; distinguish null, empty, blank, and invalid values.
+- [ ] Know how to parse numbers from `String` and handle `NumberFormatException` plus business bounds.
+- [ ] Know `IO` lives in `java.lang` and thus works in both **traditional classes** and **compact source files**.
+- [ ] Know static methods are not implicitly imported: `println(...)` needs an explicit static import or `IO.println(...)`.
+- [ ] Know compact source files auto-import on demand **types from `java.base`**, which does not static-import `IO` methods.
+- [ ] Know `java Hello25.java` is the source-file launcher and `javac --release 25` produces class-file major 69.
+- [ ] Know Unicode input follows `stdin.encoding`, defaulting to UTF-8 if no valid charset is set.
+- [ ] Do not mix `IO.readln` with `Scanner`/other `System.in` readers once reading starts.
+- [ ] Know piped input is not echoed by the terminal, so prompts/output may appear on the same line.
+- [ ] Know `IO.readln` does not mask passwords; use `Console.readPassword` when appropriate.
+- [ ] Know how to distinguish `IOError`, EOF, and `NumberFormatException`.
+- [ ] Know `IO` has no `readInt`/`printf`/`readFile` and is not a production logging tool.
+- [ ] Know how to extract core logic from I/O for unit tests, using separate process tests for stdin/stdout.
+- [ ] Know when to use `BufferedReader`, `Scanner`, `Files`, binary streams, or logging libraries.
+- [ ] Verify Maven/Gradle toolchain, compiler, and deployment runtime are Java 25+.
+- [ ] Tested normal, blank, EOF, invalid, overflow, piped, and Unicode cases (where environment permits).
+- [ ] Have an upgrade path to vendor-maintained JDKs; do not keep old preview APIs as the new standard.
 
-## 16. Tài liệu chính thức và còn hiệu lực
+## 16. Official and Authoritative Documentation
 
-1. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — final ở Java25, chuyển `IO` sang `java.lang` và bỏ implicit static import cũ.
-2. [Oracle — `java.lang.IO` API, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html) — **nguồn chuẩn xác nhất** cho signatures, `System.in/out`, `stdin.encoding`, EOF, buffered read và `IOError`.
-3. [Oracle — Compact Source Files and Instance Main Methods, Java25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — `void main()`, compact sources, `java.base` imports và IO.
-4. [Oracle — Java Language Changes by Release, Java25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — JEP512 final, thay đổi với Java23/24 preview.
-5. [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — mốc Java23; dùng để hiểu lịch sử, không copy API cũ.
-6. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — mốc Java24 trước final.
-7. [Oracle — Implicitly Declared Classes and Instance Main Methods, Java23](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — cách preview từng tự static-import `java.io.IO`.
-8. [Oracle — `java.io.Console`, Java25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html) — `System.console()` và `readPassword`, khác I/O tiện ích.
-9. [Oracle — `java.io.BufferedReader`, Java25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html) — semantics `readLine` và EOF.
-10. [Oracle — `java.util.Scanner`, Java25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Scanner.html) — parsing token và typed input khi muốn điều khiển input riêng.
-11. [Oracle — `java.lang.System`, Java25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html) — standard input/output streams và JVM properties.
-12. [Oracle — `javac` Command, Java25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release 25`/toolchain.
-13. [Oracle — `java` Command, Java25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — source-file launcher và runtime options.
-14. [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — API final cho module-import của types từ `java.base` (khác static IO methods).
-15. [Oracle — Java Language Changes by Release, Java27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — xác nhận lịch sử chuẩn hóa và cách tránh mang preview semantics lỗi thời lên JDK mới.
+1. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — final in Java 25, moving `IO` to `java.lang` and removing old implicit static imports.
+2. [Oracle — `java.lang.IO` API, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html) — **authoritative source** for signatures, `System.in/out`, `stdin.encoding`, EOF, buffered reads, and `IOError`.
+3. [Oracle — Compact Source Files and Instance Main Methods, Java 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — `void main()`, compact sources, `java.base` imports, and `IO`.
+4. [Oracle — Java Language Changes by Release, Java 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — JEP 512 final, differences from Java 23/24 previews.
+5. [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — Java 23 milestone; for historical understanding only, do not copy old APIs.
+6. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — Java 24 milestone prior to final.
+7. [Oracle — Implicitly Declared Classes and Instance Main Methods, Java 23](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — how preview used to auto static-import `java.io.IO`.
+8. [Oracle — `java.io.Console`, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html) — `System.console()` and `readPassword`, distinct from utility I/O.
+9. [Oracle — `java.io.BufferedReader`, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html) — `readLine` and EOF semantics.
+10. [Oracle — `java.util.Scanner`, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Scanner.html) — token parsing and typed input when separate input control is needed.
+11. [Oracle — `java.lang.System`, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html) — standard input/output streams and JVM properties.
+12. [Oracle — `javac` Command, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release 25` / toolchain.
+13. [Oracle — `java` Command, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — source-file launcher and runtime options.
+14. [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — final API for module-import of `java.base` types (distinct from static `IO` methods).
+15. [Oracle — Java Language Changes by Release, Java 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — confirms standardization history and how to avoid carrying outdated preview semantics to newer JDKs.
 
-**Kết luận:** Với Java 25+, hãy dùng `IO.println(...)` để in kết thúc dòng, `IO.print(...)` cho prompt không xuống dòng, và `IO.readln(...)` để đọc **một dòng String**, luôn kiểm `null` khi EOF. Giữ một chiến lược đọc `System.in` nhất quán; sử dụng `Console`/`Reader`/`Scanner`/`Files` khi yêu cầu phức tạp hơn. **Không đưa `java.io.IO` preview Java23–24 hoặc cú pháp `println(...)` nhập ngầm cũ vào mã Java hiện đại.**
+**Conclusion:** With Java 25+, use `IO.println(...)` for line-terminated printing, `IO.print(...)` for prompts without a newline, and `IO.readln(...)` to read **one `String` line**, always checking `null` on EOF. Maintain a consistent `System.in` reading strategy; switch to `Console`/`Reader`/`Scanner`/`Files` when requirements are more complex. **Do not carry Java 23–24 preview `java.io.IO` or old implicitly imported `println(...)` syntax into modern Java code.**

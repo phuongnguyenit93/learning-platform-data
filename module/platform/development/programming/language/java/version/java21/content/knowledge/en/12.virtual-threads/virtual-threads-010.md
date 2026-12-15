@@ -1,154 +1,154 @@
-# Phân biệt concurrency, parallelism, throughput và latency
+# Distinguishing concurrency, parallelism, throughput, and latency
 
-Khi thiết kế ứng dụng Java 21, đặc biệt là ứng dụng dùng virtual threads, cần phân biệt bốn khái niệm thường bị nhầm lẫn: **concurrency**, **parallelism**, **throughput** và **latency**. Chúng mô tả những khía cạnh khác nhau của hệ thống: cách nhiều công việc tiến triển, số công việc thực sự chạy cùng lúc, tốc độ hoàn thành công việc và thời gian một công việc cần để hoàn tất.
+When designing Java 21 applications, especially applications using virtual threads, it is important to distinguish four frequently confused concepts: **concurrency**, **parallelism**, **throughput**, and **latency**. They describe different aspects of a system: how multiple tasks make progress, how many tasks actually execute at the same instant, the rate at which tasks complete, and the time a single task takes to complete.
 
-Virtual threads giúp ứng dụng xử lý nhiều tác vụ có thời gian chờ, đặc biệt là I/O blocking, với chi phí quản lý thread thấp hơn. Chúng không tự làm CPU chạy nhanh hơn và không tự tăng số lõi xử lý. Muốn đánh giá lợi ích thực tế, cần đo throughput và latency trong điều kiện tải phù hợp, đồng thời xác định concurrency và parallelism của workload.
+Virtual threads help applications handle many tasks that involve waiting, particularly blocking I/O, with lower thread management overhead. They do not inherently make the CPU run faster and do not increase the number of processing cores. To evaluate real benefits, you must measure throughput and latency under suitable load conditions while identifying the concurrency and parallelism of the workload.
 
-## 1. Concurrency là gì?
+## 1. What is concurrency?
 
-**Concurrency (đồng thời)** là khả năng tổ chức nhiều công việc sao cho tiến trình của chúng có thể chồng lấp về thời gian. Một công việc có thể chạy một đoạn, tạm dừng để chờ I/O, rồi tiếp tục sau đó; trong thời gian chờ, công việc khác có thể tiến triển.
+**Concurrency** is the ability to structure multiple tasks so that their progress can overlap in time. One task may run for a bit, pause to wait for I/O, and resume later; during the wait, another task can make progress.
 
-Concurrency nói về cách hệ thống quản lý nhiều công việc đang diễn ra, không yêu cầu chúng phải thực thi đúng cùng một thời điểm trên nhiều CPU core.
+Concurrency describes how a system manages multiple tasks in progress; it does not require them to execute at the exact same instant across multiple CPU cores.
 
-Ví dụ một máy chủ nhận ba yêu cầu:
+For example, a server receives three requests:
 
-1. Yêu cầu A đọc dữ liệu từ cơ sở dữ liệu.
-2. Yêu cầu B gọi một dịch vụ HTTP bên ngoài.
-3. Yêu cầu C xử lý một tác vụ khác.
+1. Request A reads data from a database.
+2. Request B calls an external HTTP service.
+3. Request C processes another task.
 
-Trong khi A chờ cơ sở dữ liệu trả lời, B hoặc C có thể được tiếp tục xử lý. Các công việc có thời gian sống chồng lấp, nên hệ thống đang xử lý chúng concurrently.
+While A waits for the database to reply, B or C can continue being processed. The tasks have overlapping lifetimes, so the system is handling them concurrently.
 
-Concurrency thường được quan sát qua số lượng tác vụ đang tồn tại hoặc đang chờ hoàn tất tại cùng một khoảng thời gian. Trong hệ thống phục vụ request, đại lượng này thường được gọi là *in-flight requests* hoặc số request đang đồng thời được xử lý.
+Concurrency is commonly observed through the number of tasks existing or awaiting completion during the same time window. In request-serving systems, this quantity is often called *in-flight requests* or the number of requests currently being processed.
 
-## 2. Parallelism là gì?
+## 2. What is parallelism?
 
-**Parallelism (song song)** là việc nhiều công việc thực sự được thực thi cùng một thời điểm, thường trên các CPU core khác nhau.
+**Parallelism** is the actual simultaneous execution of multiple tasks at the same point in time, typically on different CPU cores.
 
-Nếu máy có nhiều core và runtime có thể lập lịch các tác vụ phù hợp, nhiều đoạn mã có thể chạy đồng thời về mặt vật lý. Với một core đơn, hệ điều hành có thể luân phiên thời gian CPU giữa nhiều thread; điều đó tạo concurrency nhưng không tạo parallel execution thực sự.
+If a machine has multiple cores and the runtime can schedule tasks appropriately, multiple pieces of code can run physically at the same time. With a single core, the operating system can time-slice CPU time across multiple threads; that creates concurrency, not true parallel execution.
 
-Ví dụ:
+For example:
 
 ```text
-Concurrency trên một core:
-Thời gian  --->
+Concurrency on a single core:
+Time       --->
 Core 1:    [ A ] [ B ] [ A ] [ C ] [ B ]
 
-Parallelism trên nhiều core:
-Thời gian  --->
+Parallelism on multiple cores:
+Time       --->
 Core 1:    [       A       ]
 Core 2:    [       B       ]
 Core 3:    [       C       ]
 ```
 
-Sơ đồ chỉ minh họa ý tưởng: concurrency cho phép các công việc tiến triển xen kẽ; parallelism có nhiều công việc thực sự chạy cùng thời điểm.
+The diagram illustrates the idea only: concurrency allows tasks to make interleaved progress; parallelism has multiple tasks actually running at the same instant.
 
-Concurrency và parallelism có liên quan nhưng không đồng nghĩa. Một ứng dụng có thể có hàng nghìn tác vụ concurrent nhưng tại một thời điểm chỉ một số nhỏ tác vụ được CPU thực thi song song, tùy số core và scheduler.
+Concurrency and parallelism are related but not synonymous. An application can have thousands of concurrent tasks, yet at a single moment only a small number of tasks execute in parallel on the CPU, depending on core count and scheduler.
 
-## 3. Throughput là gì?
+## 3. What is throughput?
 
-**Throughput (thông lượng)** là lượng công việc hệ thống hoàn thành trong một đơn vị thời gian. Với ứng dụng web, thường đo bằng số request hoàn tất mỗi giây (requests/second hoặc RPS). Với hệ thống xử lý dữ liệu, có thể đo số bản ghi, message hoặc job hoàn thành mỗi giây.
+**Throughput** is the amount of work a system completes in a unit of time. For web applications, it is commonly measured in requests completed per second (requests/second or RPS). For data processing systems, it may be measured in records, messages, or jobs completed per second.
 
-Ví dụ, nếu một dịch vụ hoàn tất 900 request trong 10 giây thì throughput trung bình trong khoảng đo là:
+For example, if a service completes 900 requests in 10 seconds, the average throughput over the measurement window is:
 
 \[
 \text{Throughput} = \frac{900\ \text{requests}}{10\ \text{seconds}} = 90\ \text{requests/second}
 \]
 
-Khi đo throughput, cần xác định rõ đang đếm công việc được gửi đến, được tiếp nhận hay thực sự hoàn thành thành công. Với dịch vụ production, nên theo dõi riêng request thành công, request lỗi và request bị timeout; chỉ đếm số request đến có thể làm throughput trông cao dù hệ thống không hoàn thành được công việc.
+When measuring throughput, clearly specify whether you are counting submitted, accepted, or actually successfully completed work. For production services, track successful requests, failed requests, and timed-out requests separately; counting only incoming requests can make throughput look high even when the system fails to complete work.
 
-Throughput là đặc tính của hệ thống trong một mức tải và điều kiện cụ thể, không phải một con số cố định độc lập với workload. Kích thước request, độ trễ database, cache hit rate, giới hạn kết nối, CPU và cấu hình tải đều có thể làm thay đổi kết quả.
+Throughput is a property of the system under a specific load and condition, not a fixed number independent of workload. Request size, database latency, cache hit rate, connection limits, CPU, and load configuration can all change the result.
 
-## 4. Latency là gì?
+## 4. What is latency?
 
-**Latency (độ trễ)** là thời gian một công việc hoặc request cần để đi từ mốc bắt đầu đã xác định đến khi có kết quả. Với request/response, latency thường được đo từ lúc request được gửi hoặc được dịch vụ tiếp nhận đến khi response hoàn tất.
+**Latency** is the time a task or request takes to go from a defined start point to obtaining a result. For request/response flows, latency is typically measured from when the request is sent or received by the service until the response is complete.
 
-Ví dụ, client gửi request lúc 10:00:00.000 và nhận response lúc 10:00:00.180. Latency end-to-end của request đó là 180 ms.
+For example, a client sends a request at 10:00:00.000 and receives the response at 10:00:00.180. The end-to-end latency of that request is 180 ms.
 
-Latency có thể gồm nhiều thành phần:
+Latency can include several components:
 
-- Thời gian chờ trong queue trước khi được xử lý.
-- Thời gian xử lý CPU.
-- Thời gian chờ database, file system hoặc dịch vụ bên ngoài.
-- Thời gian truyền dữ liệu qua mạng và tạo response.
+- Time spent waiting in a queue before being processed.
+- CPU processing time.
+- Time waiting on a database, file system, or external service.
+- Time transmitting data over the network and building the response.
 
-Vì vậy, cần nói rõ đang đo latency ở đâu. *Service time* có thể chỉ đo thời gian dịch vụ thực hiện xử lý; *end-to-end latency* bao gồm cả thời gian chờ và truyền tải trên đường đi của request. Hai số đo này không thể thay thế cho nhau.
+Therefore, clarify where latency is being measured. *Service time* may measure only the time the service spends processing; *end-to-end latency* includes waiting and transport time along the request path. These two metrics are not interchangeable.
 
-Latency thấp thường giúp hệ thống phản hồi nhanh hơn. Tuy nhiên, tối ưu latency của một request không nhất thiết làm throughput tăng, và throughput cao không bảo đảm mọi request đều có latency thấp.
+Lower latency generally makes a system feel more responsive. However, optimizing a single request's latency does not necessarily increase throughput, and high throughput does not guarantee every request has low latency.
 
-## 5. So sánh bốn khái niệm
+## 5. Comparing the four concepts
 
-| Khái niệm | Câu hỏi trả lời | Đơn vị/biểu hiện thường gặp |
+| Concept | Question it answers | Common units/expressions |
 |---|---|---|
-| Concurrency | Có bao nhiêu công việc đang cùng tồn tại và tiến triển? | Số tác vụ hoặc request in-flight |
-| Parallelism | Có bao nhiêu công việc thực sự chạy cùng lúc? | Số luồng thực thi đồng thời trên CPU core |
-| Throughput | Hệ thống hoàn thành bao nhiêu công việc trong một khoảng thời gian? | Request/second, jobs/second, records/second |
-| Latency | Một công việc mất bao lâu để hoàn tất? | Millisecond, second; thường theo percentile |
+| Concurrency | How many tasks coexist and are making progress? | Number of tasks or in-flight requests |
+| Parallelism | How many tasks are actually executing at the exact same time? | Number of threads executing simultaneously on CPU cores |
+| Throughput | How much work does the system complete in a time interval? | Requests/second, jobs/second, records/second |
+| Latency | How long does a single task take to complete? | Milliseconds, seconds; often reported by percentiles |
 
-Ví dụ một dịch vụ có 500 request đang in-flight, 8 core có thể thực thi CPU song song, hoàn tất 1.000 request mỗi giây và có p95 latency là 120 ms. Bốn con số này mô tả bốn khía cạnh khác nhau; không thể suy ra trực tiếp con số này chỉ từ con số kia nếu chưa biết workload và giới hạn hệ thống.
+For instance, a service has 500 in-flight requests, 8 cores able to execute CPU work in parallel, completes 1,000 requests per second, and has a p95 latency of 120 ms. These four numbers describe four distinct aspects; you cannot directly deduce one solely from another without knowing the workload and system limits.
 
-## 6. Quan hệ giữa concurrency, throughput và latency
+## 6. Relationship between concurrency, throughput, and latency
 
-Trong một hệ thống ổn định, có thể dùng **Little's Law** để liên hệ số công việc trung bình trong hệ thống, throughput và thời gian trung bình một công việc ở trong hệ thống:
+In a stable system, **Little's Law** can relate the average number of items in the system, throughput, and the average time an item spends in the system:
 
 \[
 N = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(N\): số công việc trung bình đang ở trong hệ thống (ví dụ request in-flight).
-- \(\lambda\): throughput trung bình, tính bằng công việc hoàn thành trên một đơn vị thời gian.
-- \(W\): thời gian trung bình một công việc ở trong hệ thống, tức latency trung bình theo cùng ranh giới đo.
+- \(N\): average number of tasks in the system (e.g., in-flight requests).
+- \(\lambda\): average throughput, in tasks completed per unit time.
+- \(W\): average time a task spends in the system, i.e., average latency over the same measurement boundary.
 
-Ví dụ, nếu dịch vụ hoàn tất trung bình 200 request/giây và mỗi request mất trung bình 0,25 giây trong hệ thống thì số request trung bình đang in-flight là:
+For example, if a service completes an average of 200 requests/second and each request spends an average of 0.25 seconds in the system, the average number of in-flight requests is:
 
 \[
 N = 200 \times 0.25 = 50\ \text{requests}
 \]
 
-Kết quả 50 là số trung bình trong điều kiện ổn định, không phải giới hạn concurrency, số thread cần tạo hoặc số request tối đa được phép nhận. Little's Law cũng không nói rằng tăng concurrency tùy ý sẽ làm throughput tăng mãi.
+The result 50 is an average under steady-state conditions, not a concurrency limit, the number of threads to create, or the maximum requests permitted. Little's Law also does not state that arbitrarily increasing concurrency will increase throughput indefinitely.
 
-Khi tải tăng, throughput thường tăng theo cho đến khi một tài nguyên trở thành nút thắt. Sau điểm bão hòa, throughput có thể gần như không tăng thêm trong khi queue dài hơn và latency tăng mạnh.
+As load rises, throughput typically rises until a resource becomes a bottleneck. Past saturation, throughput may barely increase while queues grow longer and latency climbs sharply.
 
 ```text
-Tải đưa vào tăng
+Incoming load increases
       |
       v
-Throughput tăng -------> gần mức bão hòa
+Throughput rises -------> nears saturation
                               |
-                              +-- thêm tải: throughput ít tăng
-                                  nhưng queue và latency tăng
+                              +-- more load: throughput barely grows
+                                  while queues and latency rise
 ```
 
-Đây là lý do không nên chỉ tối ưu số lượng request đồng thời. Cần biết tài nguyên nào đang giới hạn hệ thống và theo dõi cả tốc độ hoàn thành lẫn thời gian phản hồi.
+This is why you should not optimize solely for concurrent request count. You need to know which resource constrains the system and monitor both completion rate and response time.
 
-## 7. Latency trung bình và các percentile
+## 7. Average latency and percentiles
 
-Chỉ xem latency trung bình có thể che khuất những request rất chậm. Một dịch vụ có thể có average latency tốt nhưng một tỷ lệ nhỏ người dùng vẫn phải chờ lâu.
+Looking only at average latency can hide very slow requests. A service can have a good average latency while a small percentage of users still wait a long time.
 
-Các percentile thường dùng:
+Commonly used percentiles:
 
-- **p50**: 50% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này; thường gọi là median.
-- **p95**: 95% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này.
-- **p99**: 99% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này.
+- **p50**: 50% of requests complete in this time or less; often called the median.
+- **p95**: 95% of requests complete in this time or less.
+- **p99**: 99% of requests complete in this time or less.
 
-Ví dụ:
+Example:
 
-| Chỉ số | Latency |
+| Metric | Latency |
 |---|---:|
 | p50 | 35 ms |
 | p95 | 120 ms |
 | p99 | 420 ms |
 
-Phần lớn request phản hồi nhanh, nhưng 1% request chậm nhất mất ít nhất khoảng 420 ms theo phân phối đo. Khi đánh giá chất lượng dịch vụ, nên xem p95/p99 cùng average, throughput, error rate và timeout rate.
+Most requests respond quickly, but the slowest 1% of requests take at least roughly 420 ms per the measured distribution. When assessing service quality, inspect p95/p99 alongside average, throughput, error rate, and timeout rate.
 
-Percentile phải được tính trên tập mẫu và khoảng thời gian có ý nghĩa. Một lượng request quá nhỏ, một workload không đại diện hoặc trộn các endpoint có đặc tính khác nhau có thể khiến percentile khó diễn giải. Nên phân tách metric theo endpoint hoặc nhóm workload khi cần tìm nguyên nhân.
+Percentiles must be computed over a meaningful sample set and time window. Too few requests, an unrepresentative workload, or mixing endpoints with different characteristics can make percentiles hard to interpret. Separate metrics by endpoint or workload group when diagnosing causes.
 
-## 8. Virtual threads ảnh hưởng thế nào đến concurrency và parallelism?
+## 8. How do virtual threads affect concurrency and parallelism?
 
-Virtual threads là thread nhẹ do JVM quản lý, được chính thức hỗ trợ từ Java 21. Chúng giúp mô hình lập trình thread-per-task có thể mở rộng đến số lượng lớn tác vụ, đặc biệt khi tác vụ thường chờ I/O.
+Virtual threads are lightweight threads managed by the JVM, officially supported starting in Java 21. They help the thread-per-task programming model scale to large numbers of tasks, especially when tasks frequently wait on I/O.
 
-Ví dụ tạo một virtual thread cho mỗi tác vụ:
+Example creating one virtual thread per task:
 
 ```java
 import java.util.concurrent.Executors;
@@ -160,7 +160,7 @@ public class VirtualThreadConcurrencyDemo {
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var futures = IntStream.range(0, 100)
                     .mapToObj(id -> executor.submit(() -> {
-                        // Mô phỏng một thao tác chờ I/O.
+                        // Simulates an I/O wait operation.
                         Thread.sleep(100);
                         return "Completed task " + id;
                     }))
@@ -174,27 +174,27 @@ public class VirtualThreadConcurrencyDemo {
 }
 ```
 
-Các tác vụ có thể cùng tồn tại dưới dạng virtual threads. Khi một tác vụ thực hiện thao tác blocking được JVM hỗ trợ, virtual thread có thể bị unmount khỏi carrier thread trong lúc chờ, để carrier thực hiện công việc khác. Điều này giúp tăng khả năng xử lý nhiều tác vụ I/O-bound mà không cần tạo một platform thread cho mỗi tác vụ.
+Tasks can coexist as virtual threads. When a task performs a blocking operation supported by the JVM, the virtual thread can be unmounted from its carrier thread while waiting, allowing the carrier to perform other work. This increases the ability to handle many I/O-bound tasks without creating a platform thread per task.
 
-`Thread.sleep(100)` trong ví dụ chỉ minh họa thời gian chờ, không phải phép đo hiệu năng hay mô phỏng đầy đủ một lời gọi I/O thực tế. Số tác vụ được chọn để minh họa concurrency, không phải khuyến nghị đặt giới hạn tải production ở con số đó.
+`Thread.sleep(100)` in the example only illustrates wait time, not a performance benchmark or full simulation of a real I/O call. The task count was chosen to illustrate concurrency, not as a recommendation to set production load limits to that figure.
 
-Virtual threads **không tự làm tăng parallelism của CPU**. Tại một thời điểm, số tác vụ thực thi CPU song song vẫn bị giới hạn bởi số core khả dụng và scheduler. Nếu mỗi tác vụ chủ yếu thực hiện phép tính CPU-bound, chuyển từ platform thread sang virtual thread thường không làm phép tính hoàn thành nhanh hơn; tạo quá nhiều tác vụ còn có thể làm tăng chi phí lập lịch và tranh chấp tài nguyên.
+Virtual threads **do not automatically increase CPU parallelism**. At any instant, the number of tasks executing CPU work in parallel remains bounded by available cores and the scheduler. If each task mainly performs CPU-bound calculations, switching from platform threads to virtual threads usually does not make calculations complete faster; creating too many tasks can even increase scheduling overhead and resource contention.
 
-Vì vậy:
+Therefore:
 
-- Với workload I/O-bound có nhiều thời gian chờ, virtual threads có thể hỗ trợ concurrency cao và cải thiện throughput tổng thể nếu thread management trước đó là nút thắt.
-- Với workload CPU-bound, cần tập trung vào hiệu quả thuật toán, số core, phân chia công việc và mức parallelism hợp lý.
-- Với mọi workload, throughput cuối cùng vẫn phụ thuộc vào database, connection pool, dịch vụ bên ngoài, CPU, mạng và giới hạn tài nguyên khác.
+- For I/O-bound workloads with significant wait time, virtual threads can support high concurrency and improve overall throughput if thread management was previously the bottleneck.
+- For CPU-bound workloads, focus on algorithm efficiency, core count, work partitioning, and sensible parallelism levels.
+- For all workloads, final throughput still depends on databases, connection pools, external services, CPU, network, and other resource limits.
 
-## 9. Nhiều virtual threads không có nghĩa là tài nguyên vô hạn
+## 9. Many virtual threads do not mean unlimited resources
 
-Virtual threads làm giảm chi phí tạo và chờ thread, nhưng không làm tăng dung lượng của database connection pool, giới hạn API bên ngoài, bộ nhớ hoặc số kết nối mạng mà hệ thống có thể duy trì.
+Virtual threads reduce the cost of creating and waiting on threads, but they do not increase database connection pool capacity, external API limits, memory, or the number of network connections the system can sustain.
 
-Ví dụ, một dịch vụ có thể tạo nhiều virtual threads để xử lý request, nhưng database chỉ cho phép 40 kết nối đồng thời. Nếu hàng trăm tác vụ cùng cần database, phần còn lại vẫn phải chờ lấy connection. Queue ở connection pool có thể trở thành nguyên nhân làm latency tăng.
+For example, a service might create many virtual threads to handle requests, while the database allows only 40 concurrent connections. If hundreds of tasks need the database simultaneously, the rest must still wait for a connection. Queuing at the connection pool can become the reason latency increases.
 
-Hãy giới hạn tài nguyên khan hiếm tại đúng ranh giới, ví dụ dùng connection pool có kích thước phù hợp hoặc `Semaphore` để giới hạn số lời gọi đồng thời tới một dịch vụ. Không dùng pool platform thread như cách mặc định để quản lý virtual threads; mô hình thông dụng là tạo một virtual thread cho mỗi task và giới hạn riêng tài nguyên thực sự khan hiếm.
+Limit scarce resources right at the appropriate boundary—for example, using an appropriately sized connection pool or a `Semaphore` to cap concurrent calls to a service. Do not use a platform thread pool as the default way to manage virtual threads; the standard pattern is creating one virtual thread per task and separately bounding truly scarce resources.
 
-Ví dụ giới hạn số thao tác gọi dịch vụ ngoài cùng lúc:
+Example limiting concurrent calls to an external service:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -212,63 +212,63 @@ class RemoteServiceClient {
     }
 
     private String performBlockingRequest() {
-        // Thực hiện lời gọi I/O blocking tới dịch vụ bên ngoài.
+        // Perform a blocking I/O call to the external service.
         return "response";
     }
 }
 ```
 
-Semaphore trong ví dụ giới hạn tối đa 30 lời gọi đang giữ permit. Con số 30 chỉ là minh họa; giới hạn thực tế cần dựa trên quota, connection pool, latency và khả năng của dịch vụ đích. Khi bị giới hạn, virtual threads có thể chờ permit mà không cần giữ một platform thread trong suốt thời gian chờ thông thường.
+The semaphore in the example caps active permit-holding calls at 30. The number 30 is illustrative only; real limits should be based on quotas, connection pools, latency, and target service capacity. When throttled, virtual threads can wait for a permit without holding a platform thread during normal waiting.
 
-## 10. Đo throughput và latency đúng cách
+## 10. Measuring throughput and latency properly
 
-Để so sánh platform threads và virtual threads, hoặc so sánh hai cách triển khai, hãy đo cùng một workload và cùng điều kiện môi trường.
+To compare platform threads and virtual threads, or compare two implementations, measure the same workload under the same environmental conditions.
 
-Một quy trình đo có thể gồm:
+A measurement workflow can include:
 
-1. **Xác định workload:** số request, kích thước dữ liệu, tỷ lệ đọc/ghi, thời gian chờ I/O và tỷ lệ lỗi.
-2. **Tạo tải thực tế:** thử nhiều mức concurrency, tăng dần đến khi tìm được điểm bão hòa.
-3. **Warm up:** cho JVM và ứng dụng có thời gian khởi động, nạp lớp và tối ưu JIT trước khi lấy số liệu chính.
-4. **Đo đủ lâu:** tránh kết luận từ một vài request hoặc một khoảng thời gian quá ngắn.
-5. **Thu thập nhiều metric:** throughput thành công, p50/p95/p99 latency, error rate, timeout, CPU, heap, GC, số request in-flight và thời gian chờ ở pool.
-6. **Lặp lại:** chạy nhiều lần với cùng cấu hình và so sánh kết quả trong điều kiện tương đương.
+1. **Define the workload:** request count, data size, read/write ratio, I/O wait times, and error rates.
+2. **Generate realistic load:** test multiple concurrency levels, ramping up until the saturation point is found.
+3. **Warm up:** give the JVM and application time to start up, load classes, and JIT-optimize before collecting main figures.
+4. **Measure long enough:** avoid drawing conclusions from a few requests or too short a window.
+5. **Collect multiple metrics:** successful throughput, p50/p95/p99 latency, error rate, timeouts, CPU, heap, GC, in-flight requests, and pool wait times.
+6. **Repeat:** run multiple times with the same configuration and compare results under equivalent conditions.
 
-Không nên đặt `System.out.println()` trong đường xử lý đang đo vì console I/O có thể làm sai lệch kết quả. `System.nanoTime()` phù hợp để đo khoảng thời gian trong một tiến trình, nhưng một vòng lặp tự viết đơn giản không thay thế được benchmark có kiểm soát. Với microbenchmark CPU, dùng công cụ như JMH; với dịch vụ end-to-end, dùng load test và metrics của hệ thống.
+Do not place `System.out.println()` in the measured execution path because console I/O can skew results. `System.nanoTime()` is suitable for measuring elapsed intervals within a process, but a simple hand-written loop cannot replace controlled benchmarking. For CPU microbenchmarks, use tools like JMH; for end-to-end services, use load testing and system metrics.
 
-### Cách diễn giải kết quả
+### Interpreting results
 
-| Quan sát | Có thể cho thấy | Cần kiểm tra thêm |
+| Observation | May indicate | What to check further |
 |---|---|---|
-| Throughput tăng, p95/p99 ổn định | Hệ thống hoàn thành nhiều việc hơn mà chất lượng phản hồi vẫn giữ được | Error rate, tài nguyên và tính đại diện của tải |
-| Throughput gần như không tăng, latency tăng nhanh | Hệ thống có thể đã chạm nút thắt hoặc queue đang tăng | CPU, DB pool, downstream latency, queue depth và timeout |
-| CPU cao, throughput không tăng | CPU có thể là nút thắt hoặc công việc đang tranh chấp CPU | Profile CPU, thuật toán, GC và mức parallelism |
-| CPU thấp, nhiều request chờ | Có thể đang chờ I/O, connection hoặc giới hạn downstream | Thời gian chờ database/network/pool và số request in-flight |
-| Average tốt nhưng p99 cao | Một phần nhỏ request chịu tail latency lớn | Outlier, retry, GC pause, queue và endpoint cụ thể |
+| Throughput rises, p95/p99 stable | System completes more work while response quality holds | Error rates, resources, and load representativeness |
+| Throughput barely grows, latency rises fast | System may have hit a bottleneck or queues are growing | CPU, DB pool, downstream latency, queue depth, and timeouts |
+| High CPU, throughput flat | CPU may be the bottleneck or work is contending for CPU | CPU profile, algorithms, GC, and parallelism levels |
+| Low CPU, many waiting requests | Likely waiting on I/O, connections, or downstream limits | Database/network/pool wait times and in-flight request counts |
+| Good average but high p99 | A small fraction of requests experiences high tail latency | Outliers, retries, GC pauses, queues, and specific endpoints |
 
-Không kết luận virtual threads tốt hơn chỉ vì có thể tạo nhiều thread hơn. Kết luận phải dựa trên throughput, latency, lỗi và mức tiêu thụ tài nguyên dưới cùng điều kiện tải.
+Do not conclude virtual threads are better simply because more threads can be created. Conclusions must be based on throughput, latency, errors, and resource consumption under equivalent load conditions.
 
-## 11. Các lỗi hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Concurrency và parallelism là một | Concurrency là nhiều công việc cùng tiến triển; parallelism là thực thi thực sự cùng thời điểm |
-| Nhiều thread hơn luôn làm throughput tăng | Tăng concurrency có thể giúp che thời gian chờ, nhưng cũng có thể làm queue và tranh chấp tăng |
-| Virtual threads làm CPU có thêm core | Virtual threads không tăng số core và không tự tăng CPU parallelism |
-| Throughput cao nghĩa là latency thấp | Hệ thống có thể hoàn thành nhiều request mỗi giây nhưng một số request vẫn phải chờ rất lâu |
-| Average latency đại diện cho mọi request | Cần xem percentile như p95/p99 để nhận diện tail latency |
-| Tăng số virtual threads giải quyết được giới hạn database | Database pool và quota downstream vẫn là giới hạn riêng cần quản lý |
-| `Thread.sleep()` là phép đo I/O | Sleep chỉ mô phỏng chờ; benchmark cần workload và môi trường thực tế |
+| Concurrency and parallelism are the same | Concurrency is multiple tasks making progress together; parallelism is true simultaneous execution |
+| More threads always increase throughput | Increasing concurrency can hide wait times, but can also increase queuing and contention |
+| Virtual threads give the CPU more cores | Virtual threads do not increase core count and do not increase CPU parallelism by themselves |
+| High throughput means low latency | A system can complete many requests per second while some requests still wait very long |
+| Average latency represents all requests | Inspect percentiles such as p95/p99 to identify tail latency |
+| Increasing virtual thread count solves database limits | Database pools and downstream quotas remain separate limits to manage |
+| `Thread.sleep()` is an I/O measurement | Sleep only simulates waiting; benchmarks require realistic workloads and environments |
 
-## 12. Checklist khi thiết kế ứng dụng dùng virtual threads
+## 12. Checklist when designing applications using virtual threads
 
-- Phân loại workload là I/O-bound, CPU-bound hay kết hợp.
-- Xác định concurrency cần phục vụ và parallelism CPU thực tế có thể đạt.
-- Đo throughput bằng số tác vụ hoàn tất thành công trong một khoảng thời gian rõ ràng.
-- Đo end-to-end latency và theo dõi p50, p95, p99 thay vì chỉ xem trung bình.
-- Theo dõi số request in-flight, queue, error rate và timeout.
-- Kiểm tra các tài nguyên giới hạn như database connection pool, HTTP connection, quota và bộ nhớ.
-- Dùng virtual threads để tổ chức nhiều tác vụ blocking phù hợp; không kỳ vọng chúng tăng tốc phép tính CPU-bound.
-- Giới hạn tài nguyên khan hiếm tại đúng nơi cần giới hạn thay vì giới hạn số virtual threads một cách tùy tiện.
-- So sánh hiệu năng bằng workload, thời gian warm-up và điều kiện môi trường tương đương.
+- Classify the workload as I/O-bound, CPU-bound, or mixed.
+- Determine the concurrency to serve and the actual CPU parallelism achievable.
+- Measure throughput as successfully completed tasks within a clearly defined time interval.
+- Measure end-to-end latency and track p50, p95, p99 instead of looking only at averages.
+- Monitor in-flight requests, queues, error rates, and timeouts.
+- Check finite resources such as database connection pools, HTTP connections, quotas, and memory.
+- Use virtual threads to organize many suitable blocking tasks; do not expect them to speed up CPU-bound calculations.
+- Limit scarce resources at the right place instead of arbitrarily limiting virtual thread counts.
+- Compare performance using equivalent workloads, warm-up times, and environmental conditions.
 
-Concurrency, parallelism, throughput và latency là bốn góc nhìn bổ sung cho nhau khi đánh giá ứng dụng. Virtual threads trong Java 21 chủ yếu giúp tổ chức concurrency hiệu quả cho các tác vụ thường chờ I/O; còn throughput và latency vẫn phụ thuộc vào toàn bộ đường xử lý và các tài nguyên phía sau. Đo đúng các chỉ số này sẽ giúp quyết định khi nào virtual threads đem lại lợi ích và đâu là nút thắt thực sự của hệ thống.
+Concurrency, parallelism, throughput, and latency are four complementary lenses when evaluating an application. Virtual threads in Java 21 primarily help organize concurrency effectively for tasks that frequently wait on I/O; throughput and latency still depend on the entire processing path and backing resources. Measuring these metrics accurately helps decide when virtual threads bring benefits and where the system's real bottleneck lies.

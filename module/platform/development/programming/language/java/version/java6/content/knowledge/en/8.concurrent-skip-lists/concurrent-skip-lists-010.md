@@ -1,37 +1,37 @@
-# Kiểm thử tính đúng đắn và khả năng mở rộng theo số luồng
+# Testing correctness and scalability by thread count
 
-## 1. Hai câu hỏi cần bằng chứng khác nhau
+## 1. Two questions requiring different evidence
 
-Với skip list đồng thời, cần trả lời riêng:
+For concurrent skip lists, answer separately:
 
-- **Đúng đắn:** thao tác có giữ được dữ liệu và các bất biến của ứng dụng khi nhiều luồng đan xen không?
-- **Khả năng mở rộng:** khi tăng số luồng, thông lượng và độ trễ thay đổi như thế nào với cùng một khối lượng công việc được định nghĩa rõ?
+- **Correctness:** do operations preserve data and application invariants when multiple threads interleave?
+- **Scalability:** as thread count increases, how do throughput and latency change for the same clearly defined workload?
 
-Một chương trình chạy nhanh nhưng làm mất cập nhật không phải kết quả tốt. Một kiểm thử đúng đắn chạy qua với tám luồng cũng chưa chứng minh cấu trúc nhanh hơn khi tăng từ bốn lên tám luồng.
+A fast program that loses updates is not a good result. A correctness test passing with eight threads also does not prove the structure gets faster when increasing from four to eight threads.
 
-Bài dùng `ConcurrentSkipListMap` để minh họa. Các API hiện còn áp dụng trong Java hiện đại; chương trình kiểm tra độc lập dùng Java 17 trở lên. Phần đo hiệu năng dùng JMH trong một dự án benchmark riêng.
+This lesson uses `ConcurrentSkipListMap` for illustration. The APIs still apply in modern Java; the standalone test program uses Java 17 or later. Performance measurement uses JMH in a separate benchmark project.
 
-## 2. Định nghĩa bất biến trước khi tạo luồng
+## 2. Define invariants before creating threads
 
-Giả sử T luồng cùng cố đăng ký 1.000 khóa, mỗi luồng thử đủ các khóa từ 0 đến 999. Không có thao tác xóa trong kịch bản này.
+Suppose T threads simultaneously attempt to register 1,000 keys, with each thread trying all keys from 0 to 999. There are no remove operations in this scenario.
 
-Các điều kiện có thể kiểm tra sau khi mọi luồng hoàn tất:
+Conditions verifiable after all threads finish:
 
-1. Map chứa đúng 1.000 khóa, không bị thiếu hoặc có khóa ngoài miền.
-2. Mỗi khóa có đúng một lần `putIfAbsent` thành công khi khóa còn vắng.
-3. Tổng số lần đăng ký thành công trên tất cả luồng bằng 1.000.
-4. Giá trị của mỗi khóa là một mã luồng hợp lệ, nhưng không cố định luồng nào phải thắng.
-5. Thứ tự khóa sau khi kết thúc là 0, 1, 2, ..., 999.
+1. The map contains exactly 1,000 keys, with none missing or out of range.
+2. Each key has exactly one successful `putIfAbsent` when the key is still absent.
+3. The total number of successful registrations across all threads equals 1,000.
+4. Each key's value is a valid thread ID, without pinning which thread must win.
+5. Key ordering after completion is 0, 1, 2, ..., 999.
 
-Để kiểm tra cập nhật có tranh chấp, thêm một map bộ đếm gồm 16 nhóm. Mỗi lần xử lý khóa k, luồng tăng nhóm `k % 16` bằng `merge`. Tổng số tăng phải bằng `T × 1.000`, và từng nhóm có giá trị kỳ vọng xác định.
+To test contended updates, add a counter map of 16 buckets. Each time key k is processed, the thread increments bucket `k % 16` via `merge`. Total increments must equal `T × 1,000`, and each bucket has a deterministic expected value.
 
-`ConcurrentSkipListMap` hỗ trợ các thao tác cập nhật đồng thời, nhưng hàm tính lại của `merge` không được bảo đảm chỉ gọi một lần. Dùng hàm không gây tác động phụ như `Integer::sum`; không đặt việc gửi thông báo hoặc tăng một bộ đếm bên ngoài trong hàm đó. Xem [ConcurrentSkipListMap.merge](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html#merge(K,V,java.util.function.BiFunction)).
+`ConcurrentSkipListMap` supports concurrent update operations, yet the recomputation function of `merge` is not guaranteed to be called only once. Use a side-effect-free function like `Integer::sum`; do not place notification sending or incrementing an external counter inside that function. See [ConcurrentSkipListMap.merge](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html#merge(K,V,java.util.function.BiFunction)).
 
-## 3. Chương trình kiểm thử đúng đắn với 1, 2, 4 và 8 luồng
+## 3. Correctness test program with 1, 2, 4, and 8 threads
 
-Ví dụ dùng một cổng bắt đầu chung, chờ toàn bộ future và kiểm tra dữ liệu sau khi các tác vụ hoàn tất. Timeout giúp phát hiện công việc không tiến triển; nó không phải tiêu chuẩn so tốc độ giữa các cấu hình.
+The example uses a shared start gate, waits for all futures, and checks data after tasks finish. Timeouts help detect stalled work; they are not speed-comparison benchmarks across configurations.
 
-Lưu tệp `SkipListCorrectnessDemo.java`:
+Save file `SkipListCorrectnessDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -135,14 +135,14 @@ public class SkipListCorrectnessDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 SkipListCorrectnessDemo.java
 java SkipListCorrectnessDemo
 ```
 
-Stdout khi các kiểm tra đều thành công:
+Stdout when all checks pass:
 
 ```text
 threads=1 keys=1000 successful.inserts=1000 updates=1000 PASS
@@ -152,55 +152,55 @@ threads=8 keys=1000 successful.inserts=1000 updates=8000 PASS
 ALL PASS
 ```
 
-Luồng nào thắng ở từng khóa có thể khác nhau giữa các lần chạy. Chương trình kiểm tra các giá trị chủ sở hữu nằm trong miền hợp lệ, không ép một lịch chạy cố định.
+Which thread wins each key can vary across runs. The program checks that owner values lie within the valid range, without forcing a fixed schedule.
 
-`Future.get` đưa lỗi từ tác vụ về luồng chính. Việc kiểm tra kích thước, thứ tự và tổng bộ đếm diễn ra sau khi tất cả tác vụ kết thúc, nên không áp đặt yêu cầu ảnh chụp lên iterator đang chịu cập nhật.
+`Future.get` propagates task exceptions to the main thread. Checking size, ordering, and counter totals happens after all tasks complete, so it does not impose snapshot requirements on an iterator undergoing updates.
 
-## 4. Giới hạn của kiểm thử đúng đắn này
+## 4. Limitations of this correctness test
 
-Chương trình kiểm tra những bất biến cụ thể trong một khối lượng công việc hữu hạn. Nó chưa kiểm tra mọi thao tác, mọi comparator hay mọi cách đan xen.
+The program verifies specific invariants under a finite workload. It does not test every operation, every comparator, or every interleaving.
 
-Nên thêm các kịch bản theo ứng dụng:
+Application-specific scenarios should be added:
 
-- Thêm và xóa trên các miền khóa tách rời, để trạng thái cuối có đáp án đơn giản.
-- Tranh chấp trên một số ít khóa nóng.
-- `replace(key, oldValue, newValue)` và `remove(key, value)` với kiểm tra giá trị trả về.
-- Truy vấn khoảng khi writer hoạt động, kiểm tra biên và thứ tự theo hợp đồng nhất quán yếu.
-- Khóa ghép, khóa biên và comparator tùy chỉnh.
+- Adding and removing over disjoint key ranges, so the final state has a simple answer.
+- Contention on a small set of hot keys.
+- `replace(key, oldValue, newValue)` and `remove(key, value)` with return-value verification.
+- Range queries while writers are active, verifying bounds and ordering under the weakly consistent contract.
+- Composite keys, boundary keys, and custom comparators.
 
-Nếu thử đọc giá trị rồi tăng bằng `get` và `put` riêng rẽ, có thể mất cập nhật. Một lần chạy không gặp lỗi không làm chuỗi đó trở thành nguyên tử.
+If you try reading a value and incrementing with separate `get` and `put`, updates can be lost. An error-free run does not make that sequence atomic.
 
-Đối với lịch sử thao tác ngắn cần phân loại những kết quả được phép/cấm, có thể dùng [jcstress của OpenJDK](https://github.com/openjdk/jcstress), công cụ phục vụ nghiên cứu tính đúng đắn của hỗ trợ đồng thời trong JVM, thư viện và phần cứng. Một bài stress test không thay thế việc phát biểu hợp đồng đúng đắn của ứng dụng.
+For short operation histories needing classification of allowed/forbidden outcomes, you can use [OpenJDK's jcstress](https://github.com/openjdk/jcstress), a tool for researching concurrency support correctness in the JVM, libraries, and hardware. A stress test is no substitute for stating the application's correctness contract.
 
-## 5. Xác định phép đo khả năng mở rộng
+## 5. Defining the scalability measurement
 
-Trước khi đo, ghi rõ một thao tác trong phép đo là gì và các biến được giữ cố định:
+Before measuring, state explicitly what an operation in the measurement is and which variables are held fixed:
 
-| Biến | Vì sao cần kiểm soát |
+| Variable | Why it must be controlled |
 | --- | --- |
-| Số luồng T | Biến chính đang khảo sát |
-| Số khóa đang lưu | Ảnh hưởng kích thước cấu trúc và đường tìm |
-| Tỉ lệ đọc/ghi | Làm thay đổi tranh chấp và công việc cập nhật |
-| Phân bố khóa | Phân tán rộng khác với tập trung vào khóa nóng |
-| Loại thao tác | get, cập nhật khóa có sẵn, chèn mới, xóa và quét khoảng có chi phí khác nhau |
-| Kích thước khoảng đọc | Một lần quét 1.000 phần tử khác một lần get |
-| JDK/JVM và phần cứng | Ảnh hưởng tối ưu hóa, bộ nhớ và tài nguyên xử lý |
+| Thread count T | Primary independent variable under study |
+| Number of stored keys | Affects structure size and search path |
+| Read/write ratio | Alters contention and update work |
+| Key distribution | Widely spread differs from concentrating on hot keys |
+| Operation type | get, updating existing keys, new inserts, deletions, and range scans have different costs |
+| Read range size | Scanning 1,000 elements differs from a single get |
+| JDK/JVM and hardware | Affects optimizations, memory, and processing resources |
 
-Cần để các luồng thực sự dùng chung một map nếu mục tiêu là đo tranh chấp trên cấu trúc dùng chung. Một map riêng cho mỗi luồng trả lời câu hỏi khác.
+Threads must actually share one map if the goal is measuring contention on a shared structure. A separate map per thread answers a different question.
 
-Không để số khóa tăng mãi trong một phép đo cập nhật ổn định mà vẫn gọi đó là “cùng khối lượng công việc”. Nếu đo chèn mới và tăng kích thước, hãy khai báo đó là kịch bản riêng.
+Do not let the key count grow indefinitely in a steady-state update measurement and still call it "the same workload". If measuring new inserts and growing size, declare that as a separate scenario.
 
-## 6. Ví dụ JMH có map dùng chung và kích thước ổn định
+## 6. JMH example with a shared map and stable size
 
-[JMH của OpenJDK](https://github.com/openjdk/jmh) cung cấp hạ tầng benchmark trên JVM. Dùng dự án được cấu hình annotation processor, giai đoạn làm nóng, nhiều vòng đo và nhiều tiến trình JVM độc lập.
+[OpenJDK's JMH](https://github.com/openjdk/jmh) provides JVM benchmarking infrastructure. Use a project configured with annotation processing, warmup phases, multiple measurement iterations, and multiple independent JVM processes.
 
-Tạo dự án riêng bằng Maven trong một thư mục làm việc dành cho thí nghiệm. Ví dụ chốt phiên bản JMH 1.37 để tái lập cấu hình, không ngụ ý đây là phiên bản mới nhất:
+Create a separate project using Maven in an experimental working directory. The example pins JMH version 1.37 for configuration reproducibility, without implying it is the latest version:
 
 ```shell
 mvn archetype:generate "-DinteractiveMode=false" "-DarchetypeGroupId=org.openjdk.jmh" "-DarchetypeArtifactId=jmh-java-benchmark-archetype" "-DarchetypeVersion=1.37" "-DgroupId=demo" "-DartifactId=skiplist-bench" "-Dversion=1.0"
 ```
 
-Tạo tệp `skiplist-bench/src/main/java/demo/SkipListBench.java` với nội dung sau. Đây là mã benchmark phụ thuộc JMH và build Maven đã tạo, không phải chương trình chỉ chạy bằng `javac`:
+Create file `skiplist-bench/src/main/java/demo/SkipListBench.java` with the following content. This benchmark code depends on JMH and the generated Maven build, not a standalone program run only with `javac`:
 
 ```java
 package demo;
@@ -270,28 +270,28 @@ public class SkipListBench {
 }
 ```
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- `Scope.Benchmark`: một trạng thái map được chia sẻ giữa các luồng đo trong cùng lần chạy.
-- `Scope.Thread`: mỗi luồng có bộ sinh khóa và bộ đếm giá trị riêng, không vô tình tạo một điểm tranh chấp ở bộ sinh số dùng chung.
-- Map được nạp 65.536 khóa ngoài phần đo; mọi lần put chỉ cập nhật khóa đã có, nên kích thước không tăng.
-- `keySpace=65536` truy cập phân tán trên toàn miền; `keySpace=64` tập trung trên một vùng nhỏ của cùng map.
-- `writePercent` là xác suất chọn put cho mỗi lần gọi; tỉ lệ thực tế dao động quanh cấu hình.
-- Trả kết quả của thao tác cho JMH giúp kết quả được sử dụng bởi hạ tầng đo.
+- `Scope.Benchmark`: a single map state shared among measurement threads within the same run.
+- `Scope.Thread`: each thread has its own key generator and value counter, avoiding accidentally creating a contention point on a shared RNG.
+- The map is preloaded with 65,536 keys outside measurement; all put calls only update existing keys, so size does not grow.
+- `keySpace=65536` spreads accesses across the whole domain; `keySpace=64` concentrates on a small region of the same map.
+- `writePercent` is the probability of choosing put per invocation; the actual ratio fluctuates around the configured value.
+- Returning the operation result to JMH ensures the result is consumed by the measurement harness.
 
-Phép đo có cả chi phí sinh khóa, rẽ nhánh và đóng hộp số nguyên (boxing) của ví dụ. Nếu cần tách chi phí này, thiết kế thêm phép đo nền hoặc cách cấp khóa khác; không mặc định mọi thời gian thu được chỉ đến từ skip list.
+The measurement includes the example's key generation, branching, and integer boxing costs. If those costs need to be isolated, design a baseline measurement or different key supply; do not assume all measured time comes solely from the skip list.
 
-Cách dựng và chạy dự án theo Maven archetype được mô tả trong [hướng dẫn JMH chính thức](https://github.com/openjdk/jmh#preferred-usage-command-line).
+Building and running the Maven archetype project is described in the [official JMH guide](https://github.com/openjdk/jmh#preferred-usage-command-line).
 
-## 7. Chạy cùng một cấu hình với số luồng khác nhau
+## 7. Running the same configuration with different thread counts
 
-Trong thư mục `skiplist-bench`, build bằng:
+Inside `skiplist-bench`, build with:
 
 ```shell
 mvn clean verify
 ```
 
-Sau đó chạy cùng miền khóa và tỉ lệ ghi, chỉ thay số luồng:
+Then run the same key space and write percentage, changing only the thread count:
 
 ```shell
 java -jar target/benchmarks.jar demo.SkipListBench.access -t 1 -p writePercent=10 -p keySpace=65536 -rf json -rff t1.json
@@ -300,68 +300,68 @@ java -jar target/benchmarks.jar demo.SkipListBench.access -t 4 -p writePercent=1
 java -jar target/benchmarks.jar demo.SkipListBench.access -t 8 -p writePercent=10 -p keySpace=65536 -rf json -rff t8.json
 ```
 
-Từ thư mục cha có thể chuyển bằng `cd skiplist-bench`. JDK và Maven cần sẵn sàng; lần tạo/build đầu cần tải phụ thuộc.
+From the parent directory you can switch with `cd skiplist-bench`. JDK and Maven must be available; the initial generation/build needs to download dependencies.
 
-Các lệnh tạo kết quả hiệu năng phụ thuộc máy và JVM. Không có một bảng số ops/s cố định để coi là stdout đúng cho mọi môi trường.
+These commands produce performance results dependent on the machine and JVM. There is no fixed ops/s table to treat as expected stdout across all environments.
 
-Sau bộ đo trên, lặp lại với `keySpace=64` để khảo sát tranh chấp khóa nóng, hoặc đổi `writePercent` theo kịch bản đã định. So sánh từng nhóm có cùng tham số thay vì trộn kết quả của các khối lượng công việc khác nhau.
+After the suite above, repeat with `keySpace=64` to examine hot-key contention, or change `writePercent` per your defined scenario. Compare each group sharing identical parameters rather than mixing results from different workloads.
 
-Nếu cần đo truy vấn khoảng, tạo benchmark riêng với một số khóa kết quả được kiểm soát và sử dụng kết quả đọc được. Không đặt một get và một lượt quét dài ngang nhau rồi so số lần gọi mỗi giây mà quên khác biệt lượng công việc.
+If range queries need to be measured, create a dedicated benchmark with a controlled number of result keys and consume the read results. Do not put a single get and a long scan side by side and compare calls per second while forgetting the difference in amount of work.
 
-## 8. Đọc thông lượng và độ trễ cho đúng
+## 8. Reading throughput and latency properly
 
-Gọi Q(T) là tổng thông lượng đo được với T luồng trên cùng cấu hình:
+Let Q(T) be the total throughput measured with T threads on the same configuration:
 
 ```text
-Hệ số tăng tốc: S(T) = Q(T) / Q(1)
-Hiệu suất theo số luồng: E(T) = Q(T) / (T * Q(1))
+Speedup factor: S(T) = Q(T) / Q(1)
+Scaling efficiency by thread count: E(T) = Q(T) / (T * Q(1))
 ```
 
-Nếu tăng số luồng mà Q(T) gần như không tăng, có thể đã gặp giới hạn tài nguyên, tranh chấp hoặc chi phí phối hợp. Cần dữ liệu thêm để xác định nguyên nhân; đường thông lượng phẳng không tự chứng minh một chi tiết nội bộ cụ thể.
+If increasing threads yields almost no increase in Q(T), you may have hit resource limits, contention, or coordination overhead. Additional data is needed to identify the cause; a flat throughput curve does not by itself prove a specific internal detail.
 
-Thông lượng cao cũng không tự bảo đảm độ trễ tốt. Muốn khảo sát phân bố độ trễ, dùng chế độ đo thích hợp như `SampleTime` và ghi rõ đơn vị, cấu hình, cách diễn giải mẫu. Độ trễ của benchmark cũng chưa tự đại diện cho độ trễ toàn bộ dịch vụ.
+High throughput also does not automatically guarantee good latency. To examine latency distributions, use an appropriate measurement mode such as `SampleTime` and record units, configuration, and sample interpretation. Benchmark latency also does not automatically represent end-to-end service latency.
 
-Khi báo cáo kết quả, giữ lại:
+When reporting results, retain:
 
-- JDK, JVM flags, hệ điều hành, CPU và giới hạn CPU thực tế.
-- Kích thước map, miền khóa, tỉ lệ thao tác và hướng duyệt nếu có.
-- Số luồng, số tiến trình đo, số vòng làm nóng/đo.
-- Kết quả thô, độ dao động và thông tin về cấp phát và thu gom rác (GC) khi cần.
-- Mọi thay đổi cấu hình giữa hai lượt so sánh.
+- JDK, JVM flags, OS, CPU, and actual CPU limits.
+- Map size, key domain, operation ratios, and traversal direction if applicable.
+- Thread count, forked process count, warmup/measurement iterations.
+- Raw results, variance, and allocation/garbage collection (GC) information when needed.
+- Any configuration changes between two compared runs.
 
-Không loại bỏ các lần chạy bất lợi chỉ vì không khớp kỳ vọng. Nếu phải loại kết quả do nhiễu môi trường đã xác định, ghi rõ lý do và chạy lại theo cùng quy trình.
+Do not discard unfavorable runs merely because they miss expectations. If a result must be excluded due to an identified environmental interference, document the reason and re-run under the same procedure.
 
-## 9. Những lỗi khiến kết luận sai
+## 9. Mistakes that lead to wrong conclusions
 
-### Đo cả tạo luồng rồi gọi đó là tốc độ của map
+### Measuring thread creation and calling it map speed
 
-Thời gian khởi tạo executor, nạp dữ liệu và in log có thể lấn át thao tác cần đo. Chương trình kiểm thử ở đầu bài cố ý không đưa ra kết luận tốc độ từ thời gian chạy của nó.
+Executor initialization, data loading, and log printing time can overshadow the operation being measured. The test program at the start of the lesson intentionally draws no speed conclusions from its runtime.
 
-### Chia map theo từng luồng khi định đo dữ liệu dùng chung
+### Splitting the map per thread when intending to measure shared data
 
-Kết quả khi đó thiếu tranh chấp cần khảo sát. Trong JMH phải xem phạm vi `@State`, không chỉ xem `-t`.
+Results then lack the contention being studied. In JMH, inspect `@State` scope, not just `-t`.
 
-### So cấu trúc không cùng bảo đảm đúng đắn
+### Comparing structures without the same correctness guarantees
 
-Một `TreeMap` bị nhiều luồng sửa không đồng bộ không phải đối chứng hợp lệ cho map đồng thời. Nếu so với phiên bản có khóa ngoài, phải mô tả cơ chế bảo vệ đó và áp dụng đúng cho mọi đường truy cập.
+An unsynchronized `TreeMap` mutated by multiple threads is not a valid baseline for a concurrent map. If comparing against an externally locked version, describe that protection mechanism and apply it properly to all access paths.
 
-### Đếm tác động phụ trong hàm tính lại
+### Counting side effects inside a recomputation function
 
-Nếu hàm merge có thể được áp dụng lại, số lần gọi hàm không tương đương số cập nhật đã được chấp nhận. Ví dụ dùng phép cộng thuần để kiểm tra giá trị cuối thay vì đếm số lần callback chạy.
+If a merge function can be retried, the number of function invocations does not equal the number of accepted updates. The example uses pure addition to verify the final value rather than counting callback invocations.
 
-### Dùng một lần chạy để kết luận mọi lịch đều đúng
+### Using a single run to conclude all schedules are correct
 
-Cần kết hợp phát biểu bất biến, kiểm thử có kiểm soát và các thí nghiệm stress phù hợp. Nhiều lần PASS tăng bằng chứng cho kịch bản đã thử, không biến một số lần chạy hữu hạn thành chứng minh toàn bộ hành vi.
+Combine invariant statements, controlled tests, and suitable stress experiments. Many PASS runs increase evidence for the tested scenario, without turning a finite number of runs into a proof of all behavior.
 
-## 10. Thực hành
+## 10. Practice
 
-1. Tại sao chương trình kiểm thử không yêu cầu luồng 0 phải thắng ở mọi khóa?
-2. Vì sao tổng successful.inserts là 1.000 với mọi T trong khi tổng updates tăng theo T?
-3. Nếu thay merge bằng get rồi put, cần thận trọng với kết luận nào khi một lần thử vẫn PASS?
-4. Trong benchmark, vì sao map thuộc Scope.Benchmark nhưng bộ sinh khóa thuộc Scope.Thread?
-5. Khi so 4 và 8 luồng, những tham số nào phải được giữ nguyên?
-6. Nếu keySpace giảm từ 65.536 xuống 64, câu hỏi thí nghiệm đã thay đổi thế nào?
+1. Why does the test program not require thread 0 to win every key?
+2. Why is total successful.inserts 1,000 for every T while total updates increases with T?
+3. If merge is replaced with get then put, what caution is needed regarding conclusions when a test run still PASSes?
+4. In the benchmark, why does map have Scope.Benchmark while the key generator has Scope.Thread?
+5. When comparing 4 and 8 threads, which parameters must be held constant?
+6. If keySpace drops from 65,536 to 64, how has the experimental question changed?
 
-Định hướng: (1) lịch tranh chấp không cố định; (2) mỗi khóa chỉ được đăng ký lần đầu một lần, còn mỗi luồng đều tăng bộ đếm; (3) chưa chứng minh chuỗi cập nhật đã nguyên tử; (4) cần dữ liệu dùng chung nhưng tránh tranh chấp ngoài ý muốn ở bộ sinh khóa; (5) cùng cấu trúc, lượng dữ liệu, phân bố khóa, tỉ lệ thao tác và môi trường; (6) đang tăng mức tập trung truy cập vào vùng khóa nóng.
+Guidance: (1) the contention schedule is not fixed; (2) each key is registered for the first time once, whereas every thread increments the counter; (3) it has not proven the update sequence is atomic; (4) shared data is needed while avoiding unintended contention on the RNG; (5) same structure, data volume, key distribution, operation ratio, and environment; (6) increasing access concentration on a hot key region.
 
-Một kết luận có giá trị cần nêu rõ điều đã được kiểm tra đúng và khối lượng công việc đã được đo. Số luồng chỉ là một tham số trong hai quá trình đó.
+A valuable conclusion clearly states what was verified for correctness and what workload was measured. Thread count is only one parameter in those two processes.

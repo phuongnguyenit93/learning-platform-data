@@ -1,10 +1,10 @@
-# Primitive narrowing, đối số sai số lượng hoặc sai kiểu và IllegalArgumentException
+# Primitive Narrowing, Wrong Argument Count or Type, and IllegalArgumentException
 
-## 1. Vấn đề: lời gọi reflection chỉ được kiểm tra đầy đủ lúc chạy
+## 1. Problem: reflective calls are only fully checked at runtime
 
-Trong Java, lời gọi phương thức thông thường được trình biên dịch kiểm tra theo chữ ký phương thức. Khi dùng Core Reflection, bạn có thể lấy một `java.lang.reflect.Method` hoặc `Constructor`, sau đó truyền đối số dưới dạng `Object...` vào thời điểm chạy.
+In Java, regular method invocations are checked by the compiler against the method signature. When using Core Reflection, you can retrieve a `java.lang.reflect.Method` or `Constructor`, then pass arguments as `Object...` at runtime.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Method;
@@ -20,42 +20,42 @@ public class ReflectionIntro {
         );
 
         Object result = method.invoke(null, Integer.valueOf(7));
-        System.out.println(result); // 14, kiểu kết quả là Long
+        System.out.println(result); // 14, result type is Long
     }
 }
 ```
 
-Tham số được khai báo là `long`, nhưng đối số thực tế là `Integer`. Phép gọi vẫn hợp lệ: reflection unbox `Integer` thành `int`, rồi **primitive widening** từ `int` sang `long`.
+The declared parameter is `long`, while the actual argument is `Integer`. The call still succeeds: reflection unboxes `Integer` to `int`, then performs **primitive widening** from `int` to `long`.
 
-Ngược lại, reflection **không tự thực hiện primitive narrowing** từ `int` sang `byte`, ngay cả khi giá trị số là `7` và nằm trong phạm vi của `byte`.
+Conversely, reflection **does not automatically perform primitive narrowing** from `int` to `byte`, even when the numeric value is `7` and fits within `byte`'s range.
 
-Nếu sai số lượng đối số, sai kiểu không thể chuyển đổi hoặc yêu cầu narrowing, `Method.invoke` và `Constructor.newInstance` có thể ném `IllegalArgumentException` ngay ở bước kiểm tra đối số.
+If the argument count is wrong, a type cannot convert, or narrowing is required, `Method.invoke` and `Constructor.newInstance` can throw `IllegalArgumentException` right at the argument-checking step.
 
-Đây là hợp đồng công khai của Java Reflection, còn áp dụng trên JDK hiện đại, bao gồm JDK 27. Java 18 thay đổi cách triển khai Core Reflection bên trong qua JEP 416, nhưng không làm mất đi quy tắc chuyển đổi đối số này.
+This is the public contract of Java Reflection, still applicable on modern JDKs including JDK 27. Java 18 changed Core Reflection's internal implementation via JEP 416, without removing these argument conversion rules.
 
-## 2. Các API liên quan và điểm phát sinh lỗi
+## 2. Related APIs and error points
 
-| API | Chức năng | Trường hợp liên quan đến IllegalArgumentException |
+| API | Function | Cases related to IllegalArgumentException |
 | --- | --- | --- |
-| `Method.invoke(receiver, args...)` | Gọi method qua reflection. | Sai số lượng đối số, sai kiểu, unboxing thất bại, cần primitive narrowing, receiver sai kiểu. |
-| `Constructor.newInstance(args...)` | Tạo object qua constructor đã chọn. | Sai số lượng/kiểu đối số, unboxing thất bại hoặc cần primitive narrowing. |
-| `Field.set(receiver, value)` | Ghi giá trị field. | Giá trị không chuyển được sang kiểu field bằng identity hoặc widening; receiver sai kiểu. |
-| `Array.set(array, index, value)` | Ghi phần tử mảng qua reflection. | Mảng/giá trị sai kiểu hoặc không thể chuyển đổi phù hợp. |
-| `Field.getInt`, `Array.getInt` và các biến thể typed | Đọc dữ liệu primitive theo kiểu đích được chỉ định. | Chuyển đổi cần narrowing hoặc kiểu nguồn không phù hợp. |
+| `Method.invoke(receiver, args...)` | Invoke a method via reflection. | Wrong argument count, wrong type, unboxing failure, requires primitive narrowing, wrong receiver type. |
+| `Constructor.newInstance(args...)` | Create an object via the chosen constructor. | Wrong argument count/type, unboxing failure, or requires primitive narrowing. |
+| `Field.set(receiver, value)` | Write a field value. | Value cannot convert to field type via identity or widening; wrong receiver type. |
+| `Array.set(array, index, value)` | Write an array element via reflection. | Wrong array/value type or incompatible conversion. |
+| `Field.getInt`, `Array.getInt`, and typed variants | Read primitive data as the specified target type. | Conversion requires narrowing or source type is incompatible. |
 
-Bài tập trung trước hết vào `Method.invoke` và `Constructor.newInstance`, sau đó đối chiếu với `Field` và `Array` để thấy quy tắc nhất quán.
+This lesson focuses first on `Method.invoke` and `Constructor.newInstance`, then compares with `Field` and `Array` to show consistent rules.
 
-> `IllegalArgumentException` là unchecked exception. Vì vậy, nó không cần được liệt kê trong mệnh đề `throws` của chữ ký `Method.invoke`, dù Javadoc ghi rõ trường hợp này trong phần Throws.
+> `IllegalArgumentException` is an unchecked exception. Thus it need not appear in the `throws` clause of `Method.invoke`'s signature, even though Javadoc explicitly documents this case under Throws.
 
-## 3. Primitive widening và primitive narrowing
+## 3. Primitive widening and primitive narrowing
 
-### 3.1. Primitive widening được phép
+### 3.1. Allowed primitive widening
 
-Widening primitive conversion là chuyển từ kiểu primitive nguồn sang kiểu đích rộng hơn theo quy tắc của Java Language Specification.
+Widening primitive conversion converts from a source primitive type to a wider target type under the Java Language Specification.
 
-Các hướng widening thông thường:
+Standard widening directions:
 
-| Kiểu nguồn | Kiểu đích widening được phép |
+| Source type | Allowed widening target types |
 | --- | --- |
 | `byte` | `short`, `int`, `long`, `float`, `double` |
 | `short` | `int`, `long`, `float`, `double` |
@@ -63,10 +63,10 @@ Các hướng widening thông thường:
 | `int` | `long`, `float`, `double` |
 | `long` | `float`, `double` |
 | `float` | `double` |
-| `double` | Không có primitive numeric widening sang kiểu khác. |
-| `boolean` | Chỉ có identity conversion với `boolean`; không chuyển sang kiểu số. |
+| `double` | No primitive numeric widening to another type. |
+| `boolean` | Identity conversion with `boolean` only; does not convert to numeric types. |
 
-Ví dụ một method nhận `long`:
+Example of a method taking `long`:
 
 ```java
 public static long acceptLong(long value) {
@@ -74,7 +74,7 @@ public static long acceptLong(long value) {
 }
 ```
 
-Các giá trị `Byte`, `Short`, `Character`, `Integer` hoặc `Long` có thể được unbox rồi widening nếu cần để khớp tham số `long`.
+`Byte`, `Short`, `Character`, `Integer`, or `Long` values can be unboxed and widened if needed to match a `long` parameter.
 
 ```java
 Method method = Example.class.getMethod("acceptLong", long.class);
@@ -85,21 +85,21 @@ method.invoke(null, Integer.valueOf(5));         // OK
 method.invoke(null, Long.valueOf(5L));           // OK
 ```
 
-Các ví dụ giả định `Example` là lớp public có method `acceptLong` public static như trên.
+The examples assume `Example` is a public class with the public static `acceptLong` method shown above.
 
-Widening là quy tắc theo **kiểu**, không phải lời hứa mọi giá trị số đều giữ nguyên độ chính xác. Ví dụ `long` sang `float` là widening hợp lệ trong Java, nhưng vẫn có thể mất precision đối với những số nguyên lớn.
+Widening is a **type-based** rule, not a promise that every numeric value keeps full precision. For instance, `long` to `float` is valid widening in Java, yet can still lose precision for large integers.
 
-### 3.2. Primitive narrowing bị từ chối
+### 3.2. Rejected primitive narrowing
 
-Narrowing là chuyển đổi theo hướng có khả năng mất miền giá trị hoặc độ chính xác, ví dụ:
+Narrowing is conversion in a direction that can lose value range or precision, for example:
 
-- `int` sang `short` hoặc `byte`.
-- `long` sang `int`.
-- `double` sang `float`.
-- `float` sang `long`.
-- `short` sang `char` hoặc chiều ngược lại.
+- `int` to `short` or `byte`.
+- `long` to `int`.
+- `double` to `float`.
+- `float` to `long`.
+- `short` to `char` or vice versa.
 
-Giả sử method nhận `byte`:
+Suppose a method takes `byte`:
 
 ```java
 public static byte acceptByte(byte value) {
@@ -107,28 +107,28 @@ public static byte acceptByte(byte value) {
 }
 ```
 
-Phép gọi sau bị từ chối:
+The following call is rejected:
 
 ```java
 Method method = Example.class.getMethod("acceptByte", byte.class);
 
 method.invoke(null, Integer.valueOf(7));
-// IllegalArgumentException: cần narrowing từ int sang byte
+// IllegalArgumentException: requires narrowing from int to byte
 ```
 
-Giá trị `7` vừa miền `byte`, nhưng reflection không kiểm tra giá trị rồi tự giảm kiểu. Nó kiểm tra khả năng chuyển đổi hợp lệ từ kiểu primitive nguồn sau unboxing (`int`) tới kiểu tham số đích (`byte`).
+The value `7` fits inside `byte`'s range, yet reflection does not inspect the value to shrink the type. It checks whether a valid conversion exists from the unboxed source primitive type (`int`) to the target parameter type (`byte`).
 
-Đây là điểm rất dễ nhầm với cú pháp gán một hằng số lúc biên dịch:
+This is very easy to confuse with compile-time constant assignment syntax:
 
 ```java
-byte valid = 7; // Hợp lệ: constant narrowing trong assignment context.
+byte valid = 7; // Valid: constant narrowing in an assignment context.
 ```
 
-Lời gọi reflection không vận dụng quy tắc đặc biệt của assignment context đó. Theo JLS, method invocation context không có implicit narrowing của integer constant expression.
+Reflective calls do not apply that special assignment-context rule. Under the JLS, a method invocation context has no implicit narrowing of integer constant expressions.
 
-### 3.3. Ép kiểu tường minh trước khi gọi
+### 3.3. Explicit cast before invoking
 
-Nếu bạn thực sự muốn truyền một giá trị `int` vào method nhận `byte`, hãy quyết định chuyển đổi ở phía caller:
+If you genuinely want to pass an `int` value to a method taking `byte`, decide the conversion on the caller side:
 
 ```java
 int value = 7;
@@ -137,7 +137,7 @@ byte converted = (byte) value;
 method.invoke(null, Byte.valueOf(converted)); // OK
 ```
 
-Với dữ liệu có thể vượt miền, cần kiểm tra trước để tránh kết quả bị cắt hoặc đổi dấu:
+For data that might exceed the range, check first to avoid truncation or sign flipping:
 
 ```java
 static byte toByteExact(int value) {
@@ -150,38 +150,38 @@ static byte toByteExact(int value) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 byte converted = toByteExact(127);
 method.invoke(null, Byte.valueOf(converted));
 ```
 
-Lúc này, narrowing diễn ra một cách **tường minh và có kiểm soát trong code của caller**. Reflection chỉ nhận đối số kiểu `Byte` tương ứng với tham số `byte`.
+At that point, narrowing happens **explicitly and under control in the caller's code**. Reflection simply receives a `Byte` argument matching the `byte` parameter.
 
-Đối với `long` sang `int`, có thể dùng `Math.toIntExact(long)` để phát hiện overflow thay vì cast trực tiếp.
+For `long` to `int`, you can use `Math.toIntExact(long)` to detect overflow instead of casting directly.
 
-## 4. Boxing, unboxing và reference conversion
+## 4. Boxing, unboxing, and reference conversion
 
-`Method.invoke` có chữ ký:
+`Method.invoke` has the signature:
 
 ```java
 Object invoke(Object obj, Object... args)
 ```
 
-Phần tử trong `args` là các tham chiếu object. Vì vậy, khi truyền primitive từ Java source code vào `invoke`, trình biên dịch thường boxing thành wrapper trước.
+Elements in `args` are object references. Consequently, when passing a primitive from Java source into `invoke`, the compiler typically boxes it into a wrapper first.
 
-Ví dụ:
+Example:
 
 ```java
 method.invoke(null, 5);
 ```
 
-Giá trị `5` có kiểu primitive `int` ở biểu thức nguồn; ở điểm gọi `invoke` nó được boxing thành `Integer`. Reflection sau đó unbox sang `int` và có thể widening để khớp tham số đích.
+The value `5` has primitive type `int` in the source expression; at the `invoke` call site it is boxed into `Integer`. Reflection then unboxes it to `int` and can widen it to match the target parameter.
 
-### 4.1. Tham số primitive và wrapper khác nhau
+### 4.1. Primitive and wrapper parameters differ
 
-Xét hai phương thức:
+Consider two methods:
 
 ```java
 public static void takesLong(long value) {
@@ -191,61 +191,61 @@ public static void takesLongObject(Long value) {
 }
 ```
 
-Hai chữ ký không giống nhau:
+The two signatures are not the same:
 
-| Kiểu tham số đích | Đối số `Integer.valueOf(5)` | Kết quả |
+| Target parameter type | Argument `Integer.valueOf(5)` | Outcome |
 | --- | --- | --- |
-| `long` | Unbox `Integer` thành `int`, widen thành `long`. | Hợp lệ. |
-| `Long` | `Integer` không là instance của `Long`. | `IllegalArgumentException`. |
-| `Number` | `Integer` là subclass của `Number`. | Hợp lệ qua widening reference. |
-| `Object` | `Integer` là object. | Hợp lệ. |
+| `long` | Unboxes `Integer` to `int`, widens to `long`. | Valid. |
+| `Long` | `Integer` is not an instance of `Long`. | `IllegalArgumentException`. |
+| `Number` | `Integer` is a subclass of `Number`. | Valid via widening reference. |
+| `Object` | `Integer` is an object. | Valid. |
 
-Điều quan trọng: reflection không tự tạo một wrapper `Long` mới từ một wrapper `Integer` chỉ vì hai kiểu đó chứa số.
+Crucially, reflection does not create a new `Long` wrapper from an `Integer` wrapper just because both hold numbers.
 
-### 4.2. Null cho reference và primitive
+### 4.2. Null for references and primitives
 
-Nếu method nhận tham số tham chiếu như `String`, `null` là đối số hợp lệ:
+If a method takes a reference parameter like `String`, `null` is a valid argument:
 
 ```java
 Method text = Example.class.getMethod("echo", String.class);
-text.invoke(null, (Object) null); // Gửi đúng một đối số null.
+text.invoke(null, (Object) null); // Sends exactly one null argument.
 ```
 
-Nếu method nhận primitive như `int` hoặc `long`, không thể unbox `null` thành primitive:
+If a method takes a primitive such as `int` or `long`, `null` cannot be unboxed to a primitive:
 
 ```java
 Method number = Example.class.getMethod("acceptLong", long.class);
 number.invoke(null, (Object) null);
-// IllegalArgumentException: unboxing conversion thất bại.
+// IllegalArgumentException: unboxing conversion fails.
 ```
 
-Cast `(Object) null` ở đây có mục đích rõ ràng: biểu thị một phần tử `null` trong danh sách đối số của method phản chiếu.
+The `(Object) null` cast here has a clear purpose: it represents a single `null` element in the target method's argument list.
 
-Không nhầm nó với `(Object[]) null` – trường hợp này truyền mảng đối số `null`, được diễn giải là không có đối số khi underlying method không có tham số.
+Do not confuse it with `(Object[]) null` — that passes a `null` argument array, interpreted as zero arguments when the underlying method has no parameters.
 
-### 4.3. Không tự parse String thành number
+### 4.3. No automatic parsing of `String` into numbers
 
-Method có tham số `int` không chấp nhận chuỗi `"42"` chỉ vì có thể đọc nó thành số:
+A method with an `int` parameter does not accept the string `"42"` just because it could be read as a number:
 
 ```java
 Method number = Example.class.getMethod("acceptLong", long.class);
 number.invoke(null, "42"); // IllegalArgumentException
 ```
 
-Phải parse và kiểm tra dữ liệu trước:
+Parse and validate the data beforehand:
 
 ```java
 long value = Long.parseLong("42");
 number.invoke(null, Long.valueOf(value)); // OK
 ```
 
-Nếu chuỗi không hợp lệ, `Long.parseLong` ném `NumberFormatException`. Đây là lỗi do bước parse của caller, không phải chuyển đổi được thực hiện bên trong `Method.invoke`.
+If the string is invalid, `Long.parseLong` throws `NumberFormatException`. That is an error from the caller's parsing step, not a conversion performed inside `Method.invoke`.
 
-## 5. Đối số sai số lượng: wrong number of arguments
+## 5. Wrong number of arguments
 
-Một `Method` đã được lấy theo chữ ký cụ thể. Khi gọi `invoke`, số phần tử trong mảng đối số phải phù hợp số tham số formal của method đó.
+A `Method` has been retrieved for a specific signature. When calling `invoke`, the number of elements in the argument array must match the number of formal parameters of that method.
 
-Ví dụ:
+Example:
 
 ```java
 public static int add(int left, int right) {
@@ -253,7 +253,7 @@ public static int add(int left, int right) {
 }
 ```
 
-Lấy method:
+Retrieve the method:
 
 ```java
 Method add = Example.class.getMethod(
@@ -261,16 +261,16 @@ Method add = Example.class.getMethod(
 );
 ```
 
-Các trường hợp:
+Cases:
 
 ```java
-add.invoke(null, 1, 2);      // OK: 2 đối số.
-add.invoke(null, 1);         // IllegalArgumentException: thiếu 1.
-add.invoke(null, 1, 2, 3);   // IllegalArgumentException: thừa 1.
-add.invoke(null);            // IllegalArgumentException: thiếu 2.
+add.invoke(null, 1, 2);      // OK: 2 arguments.
+add.invoke(null, 1);         // IllegalArgumentException: missing 1.
+add.invoke(null, 1, 2, 3);   // IllegalArgumentException: 1 extra.
+add.invoke(null);            // IllegalArgumentException: missing 2.
 ```
 
-Có thể kiểm tra số lượng và thứ tự kiểu tham số trước khi gọi:
+You can check the count and order of parameter types before calling:
 
 ```java
 System.out.println(add.getParameterCount()); // 2
@@ -280,13 +280,13 @@ System.out.println(
 // [int, int]
 ```
 
-`getParameterCount()` và `getParameterTypes()` là cách chẩn đoán chắc chắn hơn việc đoán theo tên method.
+`getParameterCount()` and `getParameterTypes()` are much more reliable diagnostics than guessing from the method name.
 
-### 5.1. Receiver không nằm trong args
+### 5.1. The receiver is not part of `args`
 
-Tham số thứ nhất của `Method.invoke`, tức `obj`, là receiver dùng cho instance method. Nó không được tính vào số tham số formal của method đích.
+The first parameter of `Method.invoke`, `obj`, is the receiver used for instance methods. It does not count toward the formal parameter count of the target method.
 
-Ví dụ:
+Example:
 
 ```java
 public int addOne(int value) {
@@ -294,20 +294,20 @@ public int addOne(int value) {
 }
 ```
 
-Lời gọi đúng:
+Correct call:
 
 ```java
 Example receiver = new Example();
 Method m = Example.class.getMethod("addOne", int.class);
 
-m.invoke(receiver, 10); // OK: receiver + một đối số int.
+m.invoke(receiver, 10); // OK: receiver + one int argument.
 ```
 
-`m.getParameterCount()` trả `1`, không phải `2`.
+`m.getParameterCount()` returns `1`, not `2`.
 
-### 5.2. Constructor cũng kiểm tra arity
+### 5.2. Constructors also check arity
 
-Constructor có hợp đồng tương tự:
+Constructors have a similar contract:
 
 ```java
 public class Invoice {
@@ -323,7 +323,7 @@ public class Invoice {
 }
 ```
 
-Lấy constructor và gọi:
+Retrieve constructor and invoke:
 
 ```java
 Constructor<Invoice> ctor =
@@ -333,19 +333,19 @@ Invoice invoice = ctor.newInstance(Integer.valueOf(20));
 // OK: Integer -> int -> long.
 
 ctor.newInstance();
-// IllegalArgumentException: thiếu một đối số.
+// IllegalArgumentException: missing one argument.
 
 ctor.newInstance(20L, "extra");
-// IllegalArgumentException: thừa một đối số.
+// IllegalArgumentException: one extra argument.
 ```
 
-Một số constructor có tham số ẩn do ngôn ngữ sinh ra, chẳng hạn constructor của non-static inner class cần enclosing instance. Nếu số lượng không như dự tính, kiểm tra `getParameterCount()` và `getParameterTypes()` của `Constructor` thay vì dựa vào chữ ký nhìn thấy trong mã nguồn.
+Some constructors have hidden language-generated parameters, such as a non-static inner class constructor needing an enclosing instance. If the count differs from expectations, inspect `Constructor`'s `getParameterCount()` and `getParameterTypes()` instead of relying on the signature visible in source code.
 
-## 6. Phân biệt tìm method với gọi method
+## 6. Distinguishing method lookup from method invocation
 
-`Class.getMethod` hoặc `getDeclaredMethod` cần tên và kiểu tham số formal **chính xác** để tìm đúng method.
+`Class.getMethod` or `getDeclaredMethod` needs the **exact** name and formal parameter types to locate the right method.
 
-Giả sử lớp có:
+Suppose a class has:
 
 ```java
 public static long acceptLong(long value) {
@@ -353,38 +353,38 @@ public static long acceptLong(long value) {
 }
 ```
 
-Tìm theo chữ ký chính xác:
+Lookup by exact signature:
 
 ```java
 Method method = Example.class.getMethod("acceptLong", long.class);
 ```
 
-Tìm bằng `int.class`:
+Lookup with `int.class`:
 
 ```java
 Example.class.getMethod("acceptLong", int.class);
-// NoSuchMethodException: không có overload tham số int.
+// NoSuchMethodException: no int parameter overload.
 ```
 
-Điều này không mâu thuẫn với việc một `Integer` có thể được truyền khi gọi `method.invoke` đối với method `acceptLong(long)`.
+This does not contradict the fact that an `Integer` can be passed when invoking `method.invoke` on `acceptLong(long)`.
 
-Hai giai đoạn khác nhau:
+Two distinct stages:
 
-| Giai đoạn | Đầu vào | Hành vi |
+| Stage | Input | Behavior |
 | --- | --- | --- |
-| Lookup | Tên method và mảng `Class` của kiểu tham số formal. | Tìm chữ ký đã khai báo; không tự chọn overload qua widening. |
-| Invocation | Method đã chọn, receiver và các giá trị thực tế. | Kiểm tra arity/kiểu, thực hiện các conversion được cho phép rồi mới gọi method. |
+| Lookup | Method name and `Class` array of formal parameter types. | Searches declared signature; does not pick overloads via widening. |
+| Invocation | Selected `Method`, receiver, and actual values. | Checks arity/types, applies allowed conversions, and only then calls the method. |
 
-Không có overload resolution động chỉ vì bạn dùng reflection. Nếu class có cả `process(int)` và `process(long)`, bạn phải chọn đúng `Method` trước rồi mới gọi.
+There is no dynamic overload resolution just because you are using reflection. If a class has both `process(int)` and `process(long)`, you must pick the right `Method` first and then invoke.
 
-## 7. Varargs: method có dấu ... vẫn có một tham số mảng
+## 7. Varargs: a method with `...` still has one array parameter
 
-Hai cấp varargs dễ bị nhầm:
+Two varargs levels are easily confused:
 
-1. `Method.invoke(Object obj, Object... args)` tự nó là varargs ở phía caller.
-2. Underlying method bạn đang gọi cũng có thể khai báo `String...` hoặc `int...`.
+1. `Method.invoke(Object obj, Object... args)` is itself varargs on the caller side.
+2. The underlying method you invoke may also declare `String...` or `int...`.
 
-Ví dụ:
+Example:
 
 ```java
 public static int countNames(String... names) {
@@ -392,7 +392,7 @@ public static int countNames(String... names) {
 }
 ```
 
-Ở JVM, chữ ký của phương thức này có một tham số `String[]`:
+In the JVM, this method's signature has one `String[]` parameter:
 
 ```java
 Method m = Example.class.getMethod(
@@ -403,88 +403,88 @@ System.out.println(m.isVarArgs());        // true
 System.out.println(m.getParameterCount()); // 1
 ```
 
-Gọi đúng: truyền một mảng `String[]` như **một phần tử** trong danh sách `Object...` của `Method.invoke`:
+Correct invocation: pass a `String[]` array as **one element** in `Method.invoke`'s `Object...` list:
 
 ```java
-String[] names = {"An", "Bình"};
+String[] names = {"An", "Binh"};
 Object result = m.invoke(null, (Object) names);
 System.out.println(result); // 2
 ```
 
-Hoặc đóng gói đối số tường minh:
+Or wrap arguments explicitly:
 
 ```java
 m.invoke(null, new Object[] {names}); // OK.
 ```
 
-Còn câu lệnh:
+Whereas:
 
 ```java
-m.invoke(null, "An", "Bình");
-// IllegalArgumentException: underlying method chỉ có một tham số String[].
+m.invoke(null, "An", "Binh");
+// IllegalArgumentException: underlying method only has one String[] parameter.
 ```
 
-Reflection không tự động gom hai đối số riêng thành một mảng `String[]` theo varargs của method đích.
+Reflection does not automatically pack two separate arguments into a `String[]` array for the target method's varargs.
 
-### 7.1. Vì sao cần cast (Object) cho array?
+### 7.1. Why is an `(Object)` cast needed for the array?
 
-Lời gọi không có cast như sau có thể bị trình biên dịch hiểu là truyền mảng `String[]` để tạo danh sách `Object...` của chính `Method.invoke`:
+An uncast call like the following can be interpreted by the compiler as passing the `String[]` array to serve as `Method.invoke`'s own `Object...` list:
 
 ```java
 m.invoke(null, names);
 ```
 
-Vì `String[]` cũng là `Object[]`, compiler có thể xem từng phần tử chuỗi như các đối số riêng của `invoke`. Điều này dễ tạo lỗi sai số lượng hoặc sai kiểu.
+Because `String[]` is also an `Object[]`, the compiler can treat each string element as an individual argument to `invoke`. That easily leads to wrong count or wrong type errors.
 
-Cast `(Object) names` nói rõ với compiler rằng bạn đang truyền **một đối số**, và đối số đó là một object có kiểu runtime `String[]`.
+Casting `(Object) names` tells the compiler explicitly that you are passing **one argument**, and that argument is an object whose runtime type is `String[]`.
 
-Tương tự, khi method đích khai báo `main(String[] args)`, cách gọi reflection quen thuộc là:
+Similarly, when the target method is `main(String[] args)`, the familiar reflection call is:
 
 ```java
 mainMethod.invoke(null, (Object) new String[]{"alpha", "beta"});
 ```
 
-### 7.2. Mảng null và một đối số null
+### 7.2. Null array vs. one null argument
 
-Đối với method đích không có tham số:
+For a zero-parameter target method:
 
 ```java
 Method noArgs = Example.class.getMethod("ping");
 
 noArgs.invoke(null);                     // OK.
 noArgs.invoke(null, new Object[0]);       // OK.
-noArgs.invoke(null, (Object[]) null);    // OK: coi như không có đối số.
+noArgs.invoke(null, (Object[]) null);    // OK: treated as zero arguments.
 ```
 
-Đối với method đích cần một đối số tham chiếu:
+For a target method requiring one reference argument:
 
 ```java
 Method echo = Example.class.getMethod("echo", String.class);
 
-echo.invoke(null, (Object) null);        // OK: đúng một đối số null.
-echo.invoke(null, (Object[]) null);      // IllegalArgumentException: 0 đối số.
+echo.invoke(null, (Object) null);        // OK: exactly one null argument.
+echo.invoke(null, (Object[]) null);      // IllegalArgumentException: 0 arguments.
 ```
 
-Sự khác biệt này là về **cách đóng gói mảng đối số của Method.invoke**, chưa liên quan đến nội dung method đích.
+This difference concerns **how `Method.invoke` packages its argument array**, before the target method's body is involved.
 
-## 8. Wrong receiver: instance method khác static method
+## 8. Wrong receiver: instance method vs. static method
 
-Nếu underlying method là instance method, tham số `obj` của `invoke` phải là instance tương thích với class/interface khai báo method.
+If the underlying method is an instance method, `invoke`'s `obj` parameter must be an instance compatible with the class/interface declaring the method.
 
-Ví dụ:
+Example:
 
 ```java
 Method instance = Example.class.getMethod("addOne", int.class);
 
 instance.invoke(new Example(), 5); // OK.
 instance.invoke("wrong receiver", 5);
-// IllegalArgumentException: receiver sai kiểu.
+// IllegalArgumentException: wrong receiver type.
 
 instance.invoke(null, 5);
-// NullPointerException: receiver null cho instance method.
+// NullPointerException: null receiver for instance method.
 ```
 
-Nếu underlying method là static, `obj` không được dùng và có thể là `null`:
+If the underlying method is static, `obj` is unused and may be `null`:
 
 ```java
 Method staticMethod = Example.class.getMethod(
@@ -494,18 +494,18 @@ Method staticMethod = Example.class.getMethod(
 staticMethod.invoke(null, 5); // OK.
 ```
 
-Phân biệt:
+Distinguish:
 
-- Receiver sai kiểu cho instance method → `IllegalArgumentException`.
-- Receiver `null` cho instance method → `NullPointerException`.
-- Đối số không hợp lệ cho tham số primitive → thường `IllegalArgumentException`.
-- Việc tìm method theo tên/chữ ký không tồn tại → `NoSuchMethodException` ở bước lookup.
+- Wrong receiver type for an instance method → `IllegalArgumentException`.
+- `null` receiver for an instance method → `NullPointerException`.
+- Invalid argument for a primitive parameter → typically `IllegalArgumentException`.
+- Looking up a nonexistent method name/signature → `NoSuchMethodException` at lookup time.
 
-## 9. Phân biệt lỗi trước khi gọi và lỗi bên trong method đích
+## 9. Separating pre-call errors from errors inside the target method
 
-Đây là một trong những chỗ quan trọng nhất khi xử lý exception.
+This is one of the most important points in exception handling.
 
-Giả sử method đích tự ném `IllegalArgumentException`:
+Suppose the target method itself throws `IllegalArgumentException`:
 
 ```java
 public static int validatePositive(int value) {
@@ -516,7 +516,7 @@ public static int validatePositive(int value) {
 }
 ```
 
-Khi reflection nhận số lượng và kiểu đối số hợp lệ, method đích chạy rồi ném lỗi:
+When reflection accepts a valid argument count and type, the target method runs and throws:
 
 ```java
 Method m = Example.class.getMethod(
@@ -526,28 +526,28 @@ Method m = Example.class.getMethod(
 m.invoke(null, 0);
 ```
 
-Ngoại lệ thoát ra từ `Method.invoke` ở tình huống này là **`InvocationTargetException`**. Nguyên nhân gốc nằm trong `getCause()` (hoặc `getTargetException()`) và là `IllegalArgumentException("value must be positive")` của method đích.
+The exception emerging from `Method.invoke` in this situation is **`InvocationTargetException`**. The root cause lies in `getCause()` (or `getTargetException()`) and is the target method's `IllegalArgumentException("value must be positive")`.
 
-Ngược lại:
+Conversely:
 
 ```java
 m.invoke(null, "not a number");
 ```
 
-sai kiểu đối số nên chính lớp reflection ném `IllegalArgumentException` trước khi method đích được gọi. Không có `InvocationTargetException` trong trường hợp này.
+has the wrong argument type, so the reflection layer itself throws `IllegalArgumentException` before the target method is called. There is no `InvocationTargetException` in this case.
 
-| Tình huống | Ngoại lệ bên ngoài | Có chạy method đích? |
+| Situation | Outer exception | Did target method run? |
 | --- | --- | --- |
-| Thiếu/thừa đối số. | `IllegalArgumentException`. | Không. |
-| Cần primitive narrowing. | `IllegalArgumentException`. | Không. |
-| Đối số tham chiếu sai kiểu. | `IllegalArgumentException`. | Không. |
-| Method đích chủ động ném `IllegalArgumentException`. | `InvocationTargetException`, cause là `IllegalArgumentException`. | Có. |
-| Method đích ném `IOException` hoặc một exception khác. | `InvocationTargetException`, cause là exception đích. | Có. |
-| Method không đủ quyền truy cập. | `IllegalAccessException` hoặc lỗi access tương ứng. | Không. |
+| Missing/extra arguments. | `IllegalArgumentException`. | No. |
+| Requires primitive narrowing. | `IllegalArgumentException`. | No. |
+| Reference argument of wrong type. | `IllegalArgumentException`. | No. |
+| Target method actively throws `IllegalArgumentException`. | `InvocationTargetException`, cause is `IllegalArgumentException`. | Yes. |
+| Target method throws `IOException` or another exception. | `InvocationTargetException`, cause is target exception. | Yes. |
+| Method lacks access permission. | `IllegalAccessException` or corresponding access error. | No. |
 
-Nếu bạn chỉ `catch (IllegalArgumentException)` quanh `invoke`, bạn **không bắt được trực tiếp** lỗi nghiệp vụ nằm bên trong `InvocationTargetException`.
+If you only `catch (IllegalArgumentException)` around `invoke`, you **do not directly catch** business errors wrapped inside `InvocationTargetException`.
 
-Ví dụ xử lý rõ ràng:
+Explicit handling example:
 
 ```java
 try {
@@ -569,11 +569,11 @@ try {
 }
 ```
 
-Không dựa vào chuỗi thông báo exception để xác định hợp đồng. Thông báo và stack trace có thể khác giữa các JDK hoặc cách triển khai.
+Do not rely on exception message strings to determine contracts. Messages and stack traces can differ across JDKs or implementations.
 
-## 10. Chương trình thực hành hoàn chỉnh: Method.invoke
+## 10. Complete lab program: `Method.invoke`
 
-Lưu mã sau thành `ReflectionArgumentContractDemo.java`:
+Save the following code as `ReflectionArgumentContractDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -695,16 +695,16 @@ public class ReflectionArgumentContractDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK hiện đại:
+Compile and run on a modern JDK:
 
 ```sh
 javac ReflectionArgumentContractDemo.java
 java ReflectionArgumentContractDemo
 ```
 
-Kết quả dự kiến theo tên tình huống:
+Expected result by case label:
 
-| Tình huống | Kết quả |
+| Case | Outcome |
 | --- | --- |
 | `int -> long` | `8`. |
 | `double -> long` | `IllegalArgumentException`. |
@@ -718,15 +718,15 @@ Kết quả dự kiến theo tên tình huống:
 | `varargs packed` | `2`. |
 | `wrong receiver` | `IllegalArgumentException`. |
 | `null receiver` | `NullPointerException`. |
-| `exception from body` | `InvocationTargetException`, cause là `IllegalArgumentException`. |
+| `exception from body` | `InvocationTargetException`, cause is `IllegalArgumentException`. |
 
-Chương trình cố ý dùng method public và nested class public để không phải sửa access bằng `setAccessible(true)`. Điều này giữ bài thực hành tập trung vào hợp đồng đối số.
+The program intentionally uses public methods and a public nested class so it does not have to alter access via `setAccessible(true)`. This keeps the lab focused on argument contracts.
 
-## 11. Constructor.newInstance: cùng luật chuyển đổi, khác API
+## 11. `Constructor.newInstance`: same conversion rules, different API
 
-`Constructor.newInstance(Object... initargs)` cũng unbox wrapper và cho phép method invocation conversions tương ứng.
+`Constructor.newInstance(Object... initargs)` also unboxes wrappers and allows the corresponding method invocation conversions.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -758,7 +758,7 @@ public class ReflectionConstructorDemo {
         }
 
         try {
-            ctor.newInstance(); // Không truyền đối số.
+            ctor.newInstance(); // Passing no arguments.
         } catch (IllegalArgumentException ex) {
             System.out.println("Wrong argument count");
         }
@@ -766,17 +766,17 @@ public class ReflectionConstructorDemo {
 }
 ```
 
-Constructor yêu cầu một `long`, nên `Integer -> int -> long` hợp lệ, còn `Double -> double -> long` là narrowing và bị từ chối.
+The constructor requires a `long`, so `Integer -> int -> long` is valid, while `Double -> double -> long` is narrowing and rejected.
 
-Nếu **code trong constructor** ném exception, lời gọi reflective `Constructor.newInstance` bọc exception đó vào `InvocationTargetException`, tương tự `Method.invoke`.
+If **code inside the constructor** throws an exception, the reflective `Constructor.newInstance` call wraps that exception in `InvocationTargetException`, just like `Method.invoke`.
 
-Nếu constructor được lấy bằng `getConstructor` với chữ ký không tồn tại, lỗi là `NoSuchMethodException` ở bước lookup. Trường hợp constructor của enum không được gọi để tự tạo instance theo cách này, vì `newInstance` có quy tắc từ chối riêng đối với enum.
+If the constructor is looked up with `getConstructor` for a nonexistent signature, the error is `NoSuchMethodException` at lookup time. Enum constructors cannot be invoked to instantiate enum constants this way, because `newInstance` has a specific rule rejecting enums.
 
-## 12. Field.set và Array.set: quy tắc widening/narrowing tương ứng
+## 12. `Field.set` and `Array.set`: matching widening/narrowing rules
 
-Hợp đồng này không chỉ xuất hiện khi gọi method hoặc constructor. Core Reflection còn cho phép đọc/ghi field và array element.
+This contract does not appear only when invoking methods or constructors. Core Reflection also allows reading/writing fields and array elements.
 
-### 12.1. Field.set
+### 12.1. `Field.set`
 
 ```java
 import java.lang.reflect.Field;
@@ -807,13 +807,13 @@ public class ReflectionFieldDemo {
 }
 ```
 
-`Field.set` unbox đối số nếu field có kiểu primitive rồi cho phép identity hoặc widening conversion. Không có primitive narrowing tự động.
+`Field.set` unboxes the argument if the field has a primitive type and then permits identity or widening conversions. There is no automatic primitive narrowing.
 
-Nếu field là instance field nhưng receiver sai kiểu, `Field.set` có thể ném `IllegalArgumentException`. Nếu receiver `null` cho instance field, lỗi là `NullPointerException`.
+If the field is an instance field and the receiver has the wrong type, `Field.set` can throw `IllegalArgumentException`. If the receiver is `null` for an instance field, the error is `NullPointerException`.
 
-Field `final` hoặc không accessible còn chịu các quy định quyền ghi riêng. Không nên sửa modifier hoặc vượt giới hạn module chỉ để ép một thao tác `set` thành công.
+`final` or inaccessible fields are also governed by their own write-permission rules. Do not modify modifiers or cross module boundaries just to force a `set` operation to succeed.
 
-### 12.2. Array.set
+### 12.2. `Array.set`
 
 ```java
 import java.lang.reflect.Array;
@@ -837,13 +837,13 @@ public class ReflectionArrayDemo {
 }
 ```
 
-Khi array có kiểu phần tử primitive, `Array.set` unbox wrapper rồi chỉ chấp nhận conversion thích hợp. Kiểu `long` không thể được narrowing tự động sang `int`.
+When an array has a primitive element type, `Array.set` unboxes the wrapper and accepts only appropriate conversions. A `long` cannot be automatically narrowed to `int`.
 
-Các biến thể như `Array.setLong` hoặc `Array.getInt` cũng tuân theo quy tắc primitive widening được nêu trong API. Lỗi index ngoài phạm vi là `ArrayIndexOutOfBoundsException`; mảng `null` dẫn đến `NullPointerException`. Đó là các lỗi khác với `IllegalArgumentException` vì sai conversion.
+Variants like `Array.setLong` or `Array.getInt` also follow the primitive widening rules documented in the API. Out-of-bounds indices cause `ArrayIndexOutOfBoundsException`; a `null` array causes `NullPointerException`. Those are distinct from `IllegalArgumentException` caused by invalid conversions.
 
-## 13. Generic type không được kiểm tra như kiểu cụ thể tại Method.invoke
+## 13. Generic types are not checked as concrete types at `Method.invoke`
 
-Đối với tham số generic như `List<String>`, chữ ký runtime dùng kiểu đã erasure, thường là `List`.
+For a generic parameter like `List<String>`, the runtime signature uses the erased type, usually `List`.
 
 ```java
 public static void consume(java.util.List<String> names) {
@@ -853,57 +853,57 @@ public static void consume(java.util.List<String> names) {
 }
 ```
 
-Ở bước reflection, `getParameterTypes()` thấy kiểu runtime `List.class`. Nếu caller truyền một `List<Integer>`, phần kiểm tra reference type có thể chấp nhận vì đối tượng vẫn là `List` tại runtime. Khi body cố dùng phần tử như `String`, exception có thể phát sinh **trong method đích**.
+At the reflection step, `getParameterTypes()` sees runtime type `List.class`. If the caller passes a `List<Integer>`, the reference type check may accept it because the object is still a `List` at runtime. When the body tries to use an element as a `String`, an exception can arise **inside the target method**.
 
-Vì thế, `IllegalArgumentException` ở bước kiểm tra reflection không thay thế việc validation nội dung collection và hợp đồng generic của ứng dụng. Với dữ liệu từ JSON hoặc nguồn bên ngoài, hãy validate đầy đủ trước khi gọi.
+Therefore, `IllegalArgumentException` at the reflection check step does not replace validating collection contents and the application's generic contracts. For data from JSON or external sources, validate thoroughly before invoking.
 
-## 14. Chẩn đoán dựa trên loại lỗi, không dựa vào thông báo
+## 14. Diagnosing by error kind, not by message text
 
-Khi gặp lỗi, hãy tách theo giai đoạn:
+When encountering an error, separate by stage:
 
 ```text
-Tìm Method / Constructor
+Lookup Method / Constructor
           |
-          +-- Không tìm thấy chữ ký --> NoSuchMethodException
-          |
-          v
-Kiểm tra receiver / access
-          |
-          +-- Receiver null của instance --> NullPointerException
-          +-- Receiver sai kiểu --> IllegalArgumentException
-          +-- Không đủ quyền --> IllegalAccessException / access error
+          +-- Signature not found --> NoSuchMethodException
           |
           v
-Kiểm tra số lượng và kiểu đối số
+Check receiver / access
           |
-          +-- Sai arity --> IllegalArgumentException
-          +-- Unboxing thất bại --> IllegalArgumentException
-          +-- Narrowing / kiểu không tương thích --> IllegalArgumentException
-          |
-          v
-Chạy body của method / constructor
-          |
-          +-- Body ném exception --> InvocationTargetException (cause là lỗi gốc)
+          +-- Null receiver for instance --> NullPointerException
+          +-- Wrong receiver type --> IllegalArgumentException
+          +-- Insufficient permission --> IllegalAccessException / access error
           |
           v
-Trả kết quả
+Check argument count and types
+          |
+          +-- Wrong arity --> IllegalArgumentException
+          +-- Unboxing failed --> IllegalArgumentException
+          +-- Narrowing / incompatible type --> IllegalArgumentException
+          |
+          v
+Run method / constructor body
+          |
+          +-- Body throws exception --> InvocationTargetException (cause is root error)
+          |
+          v
+Return result
 ```
 
-Lưu ý một số quá trình như khởi tạo lớp có thể phát sinh `ExceptionInInitializerError` theo hợp đồng API. Sơ đồ tập trung vào những lỗi thường gặp liên quan đến đối số và lời gọi.
+Note that processes such as class initialization can throw `ExceptionInInitializerError` under the API contract. The diagram focuses on common errors related to arguments and invocation.
 
-### 14.1. Tập thông tin nên ghi khi debug
+### 14.1. Diagnostic information to record when debugging
 
-Ghi nhận:
+Record:
 
-- Tên lớp, method hoặc constructor đã chọn.
-- `getParameterCount()` và `getParameterTypes()`.
-- `isVarArgs()` và kiểu tham số mảng cuối.
-- Số lượng phần tử thực sự trong `Object[]` đưa vào invocation.
-- Kiểu runtime của từng argument, ví dụ `Integer`, `Long`, `String[]`, hoặc `null`.
-- Receiver là `null` hay instance của lớp nào.
-- Ngoại lệ ngoài cùng và `getCause()` nếu là `InvocationTargetException`.
+- Selected class, method, or constructor name.
+- `getParameterCount()` and `getParameterTypes()`.
+- `isVarArgs()` and the final array parameter type.
+- Actual element count in `Object[]` passed to invocation.
+- Runtime type of each argument, e.g., `Integer`, `Long`, `String[]`, or `null`.
+- Whether the receiver is `null` or an instance of which class.
+- Outermost exception and `getCause()` if it is `InvocationTargetException`.
 
-Ví dụ một helper chẩn đoán đối số:
+Example argument diagnostic helper:
 
 ```java
 static void printArguments(java.lang.reflect.Method method, Object[] args) {
@@ -922,68 +922,68 @@ static void printArguments(java.lang.reflect.Method method, Object[] args) {
 }
 ```
 
-Helper này không tự quyết định mọi trường hợp conversion; nó giúp bạn quan sát đúng chữ ký và dữ liệu mà reflection sẽ kiểm tra. Với hệ thống thực tế, không ghi giá trị bí mật hoặc dữ liệu cá nhân vào log chỉ để chẩn đoán.
+This helper does not resolve every conversion case by itself; it helps you observe the exact signature and data that reflection will check. In production systems, do not write secrets or personal data to logs merely for diagnostics.
 
-## 15. Các lỗi thực tế thường gặp
+## 15. Common real-world mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Method nhận `byte` nhưng truyền `Integer(7)` bị IAE. | `int -> byte` là narrowing, dù giá trị vừa miền. | Kiểm tra miền, cast tường minh và truyền `Byte`. |
-| Method nhận `long` nhưng truyền `Double(7.0)` bị IAE. | `double -> long` là narrowing. | Chọn quy tắc làm tròn/kiểm tra miền riêng trước khi chuyển. |
-| Method nhận `Long` nhưng truyền `Integer` bị IAE. | Hai wrapper là hai reference type khác nhau. | Dùng `Long.valueOf(...)` nếu phù hợp hợp đồng. |
-| Method nhận primitive nhưng truyền `null`. | Không unbox được `null` thành primitive. | Cấp giá trị primitive hợp lệ hoặc đổi API sang kiểu tham chiếu nếu cho phép null. |
-| Method nhận hai tham số nhưng chỉ truyền một. | Sai arity. | Xem `getParameterCount()`. |
-| Truyền mảng `String[]` nhưng bị sai arity. | Varargs của `Method.invoke` có thể làm phẳng mảng. | Dùng `(Object) names` hoặc `new Object[]{names}`. |
-| Method có tham số `String...` nhưng truyền từng chuỗi. | Target thực tế có một tham số `String[]`. | Đóng gói chuỗi thành mảng đúng kiểu. |
-| Lookup bằng `int.class` cho method nhận `long` thất bại. | Lookup cần chữ ký formal chính xác. | Dùng `long.class`; widening diễn ra lúc invoke. |
-| Instance method được gọi với receiver `null`. | Không có object để dispatch. | Truyền receiver hợp lệ. |
-| Receiver sai kiểu. | Receiver không là instance của lớp/interface khai báo method. | Kiểm tra `method.getDeclaringClass()`. |
-| Method đích ném `IllegalArgumentException` nhưng catch IAE không bắt. | Lỗi body được bọc trong `InvocationTargetException`. | Catch wrapper và kiểm tra `getCause()`. |
-| Reflection call thành công rồi cast kết quả sai kiểu. | Kết quả primitive được boxing, ví dụ `long` thành `Long`. | Kiểm tra `getReturnType()` và cast đúng kiểu. |
+| Method taking `byte` rejects `Integer(7)` with IAE. | `int -> byte` is narrowing, even though value is in range. | Range-check, cast explicitly, and pass `Byte`. |
+| Method taking `long` rejects `Double(7.0)` with IAE. | `double -> long` is narrowing. | Choose explicit rounding/range-checking rules before converting. |
+| Method taking `Long` rejects `Integer` with IAE. | Two wrappers are distinct reference types. | Use `Long.valueOf(...)` if appropriate to contract. |
+| Method taking primitive rejects `null`. | Cannot unbox `null` to primitive. | Supply a valid primitive value or change API to reference type if null is allowed. |
+| Method taking two parameters receives only one. | Wrong arity. | Check `getParameterCount()`. |
+| Passing `String[]` array hits wrong arity. | `Method.invoke`'s varargs may flatten the array. | Use `(Object) names` or `new Object[]{names}`. |
+| Method has `String...` parameter yet individual strings are passed. | Target actually has one `String[]` parameter. | Pack strings into an array of the right type. |
+| Lookup with `int.class` for method taking `long` fails. | Lookup requires exact formal signature. | Use `long.class`; widening happens at invoke time. |
+| Instance method called with `null` receiver. | No object to dispatch on. | Pass a valid receiver. |
+| Wrong receiver type. | Receiver is not an instance of the declaring class/interface. | Check `method.getDeclaringClass()`. |
+| Target method throws `IllegalArgumentException` but catching IAE misses it. | Body error is wrapped in `InvocationTargetException`. | Catch the wrapper and inspect `getCause()`. |
+| Reflection call succeeds, then casting result fails. | Primitive result is boxed, e.g., `long` becomes `Long`. | Check `getReturnType()` and cast to the right type. |
 
-## 16. Quy tắc thiết kế an toàn cho reflection caller
+## 16. Safe design rules for reflection callers
 
-Khi dữ liệu đầu vào đến từ configuration, JSON, CLI hoặc plugin:
+When input data comes from configuration, JSON, CLI, or plugins:
 
-1. **Chọn Method/Constructor theo chữ ký chính xác.** Không dùng reflection để đoán overload qua giá trị runtime.
-2. **So sánh arity trước khi gọi.** Dùng `getParameterCount()` và dữ liệu trong `Object[]`.
-3. **Đóng gói varargs đúng kiểu mảng.** Chú ý `Method.invoke` cũng là varargs.
-4. **Chuẩn hóa numeric input tường minh.** Parse string, kiểm tra phạm vi, quyết định cast hoặc làm tròn nếu cần.
-5. **Không mong reflection tự narrowing.** Giá trị số vừa miền cũng không thay đổi luật conversion theo kiểu.
-6. **Đối chiếu null với primitive/reference.** Primitive không nhận null; reference có thể nhận null.
-7. **Phân biệt lỗi reflection và lỗi nghiệp vụ.** Bắt `InvocationTargetException` riêng và xem cause.
-8. **Giữ access theo hợp đồng module.** Dùng member public hoặc một cơ chế truy cập hợp lệ; không cố sửa nội bộ JDK.
-9. **Không phụ thuộc message của exception.** Phân loại bằng kiểu lỗi và trạng thái input.
-10. **Kiểm thử bảng ca hợp lệ và không hợp lệ.** Bao gồm widening, narrowing, wrong arity, wrong type, null, varargs và target exception.
+1. **Select Method/Constructor by exact signature.** Do not use reflection to guess overloads from runtime values.
+2. **Compare arity before invoking.** Use `getParameterCount()` and the contents of `Object[]`.
+3. **Package varargs with the exact array type.** Remember `Method.invoke` is also varargs.
+4. **Normalize numeric input explicitly.** Parse strings, range-check, and decide casts or rounding if needed.
+5. **Do not expect reflection to auto-narrow.** In-range numeric values do not alter type-based conversion rules.
+6. **Match null against primitive/reference.** Primitives do not accept null; references can accept null.
+7. **Distinguish reflection errors from business errors.** Catch `InvocationTargetException` separately and inspect cause.
+8. **Respect module access contracts.** Use public members or a valid access mechanism; do not try to modify JDK internals.
+9. **Do not depend on exception messages.** Classify by exception type and input state.
+10. **Test a matrix of valid and invalid cases.** Include widening, narrowing, wrong arity, wrong type, null, varargs, and target exceptions.
 
-Không nên dùng `MethodHandle` hay cơ chế ép kiểu khác chỉ để né hợp đồng `Method.invoke`. Các API `java.lang.invoke` có luật adaptation và ngoại lệ riêng; nếu chuyển sang chúng, phải đọc hợp đồng tương ứng thay vì áp dụng máy móc quy tắc của Core Reflection.
+Do not use `MethodHandle` or other casting mechanisms merely to dodge the `Method.invoke` contract. `java.lang.invoke` APIs have their own adaptation rules and exceptions; if switching to them, read their contract instead of mechanically applying Core Reflection rules.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-1. Viết method `acceptLong(long)` rồi thử truyền `Byte`, `Integer`, `Long` và `Double` qua `Method.invoke`. Giải thích kết quả từng trường hợp.
-2. Viết method `acceptByte(byte)` rồi truyền `Integer.valueOf(7)`. Vì sao lỗi xảy ra dù `7` thuộc miền byte?
-3. Chuyển `int` sang `byte` với kiểm tra khoảng giá trị trước khi invoke.
-4. Viết method có hai tham số. Thử thiếu một và thừa một argument; quan sát exception.
-5. Dùng `getParameterCount()` và `getParameterTypes()` in chữ ký runtime của method.
-6. Viết method nhận `String` và method nhận `int`. Thử truyền `null` với cast `(Object) null`; so sánh hai kết quả.
-7. Viết method nhận `String...`. So sánh `m.invoke(null, "A", "B")` với `m.invoke(null, (Object) new String[]{"A","B"})`.
-8. Dùng `getMethod` tra cứu `int.class` cho method chỉ có tham số `long.class`. Xác định exception ở lookup.
-9. Gọi instance method với receiver đúng, sai kiểu và `null`. Phân biệt `IllegalArgumentException` với `NullPointerException`.
-10. Để method đích tự ném `IllegalArgumentException`. Bắt `InvocationTargetException` và đọc nguyên nhân gốc.
-11. Tạo constructor nhận `long` và thử một đối số `Integer`, `Double`, và không truyền đối số.
-12. Thử `Field.set` cho `long` và `byte` field với `Integer`; giải thích trường hợp chấp nhận/từ chối.
-13. Thử `Array.set` với `Short` và `Long` vào mảng `int[]`; ghi nhận kết quả.
-14. Lập một bảng test đảm bảo kết quả không thay đổi khi nâng JDK trong dự án của bạn.
+1. Write method `acceptLong(long)` and try passing `Byte`, `Integer`, `Long`, and `Double` via `Method.invoke`. Explain each case's result.
+2. Write method `acceptByte(byte)` and pass `Integer.valueOf(7)`. Why does an error occur even though `7` is within byte range?
+3. Convert `int` to `byte` with a range check before invoking.
+4. Write a two-parameter method. Test one fewer and one extra argument; observe the exceptions.
+5. Use `getParameterCount()` and `getParameterTypes()` to print the method's runtime signature.
+6. Write one method taking `String` and one taking `int`. Try passing `null` with `(Object) null` cast; compare the two outcomes.
+7. Write a method taking `String...`. Compare `m.invoke(null, "A", "B")` with `m.invoke(null, (Object) new String[]{"A","B"})`.
+8. Use `getMethod` to look up `int.class` on a method whose only parameter is `long.class`. Identify the exception at lookup.
+9. Call an instance method with a valid receiver, wrong-type receiver, and `null`. Distinguish `IllegalArgumentException` from `NullPointerException`.
+10. Have the target method itself throw `IllegalArgumentException`. Catch `InvocationTargetException` and read the root cause.
+11. Create a constructor taking `long` and test passing `Integer`, `Double`, and zero arguments.
+12. Test `Field.set` on `long` and `byte` fields with `Integer`; explain why one is accepted and the other rejected.
+13. Test `Array.set` with `Short` and `Long` on an `int[]` array; record the outcomes.
+14. Build a test matrix ensuring results do not change when upgrading the JDK in your project.
 
-**Tiêu chí hoàn thành:** bạn phân biệt được primitive widening với narrowing, giải thích vì sao narrowing không tự động trong Core Reflection, dự đoán được `IllegalArgumentException` khi sai arity/kiểu đối số, đóng gói đúng varargs, và phân loại được ngoại lệ reflection với `InvocationTargetException` từ method/constructor đích.
+**Completion criteria:** you can distinguish primitive widening from narrowing, explain why narrowing is not automatic in Core Reflection, predict `IllegalArgumentException` for wrong arity/argument types, pack varargs properly, and separate reflection exceptions from `InvocationTargetException` coming from the target method/constructor.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Oracle Java SE 27 — Method API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): hợp đồng của `Method.invoke`, narrowing/widening, receiver, unboxing, sai số lượng/kiểu và `InvocationTargetException`.
-- [Oracle Java SE 27 — Constructor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): hợp đồng của `Constructor.newInstance`, arity, unboxing, widening/narrowing và exception của constructor đích.
-- [Oracle Java SE 27 — Field API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): `Field.set`, identity/widening conversion, receiver và access checks.
-- [Oracle Java SE 27 — Array API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Array.html): `Array.set` và các typed accessors, widening/narrowing của primitive array.
-- [Oracle Java SE 27 — Java Language Specification, Chapter 5](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html): các kiểu conversion, method invocation context và sự khác nhau với assignment context.
-- [Oracle Java SE 27 — Executable API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Executable.html): `getParameterCount()`, `getParameterTypes()` và `isVarArgs()`.
-- [Oracle Java Tutorials — Invoking Methods](https://docs.oracle.com/javase/tutorial/reflect/member/methodInvocation.html): ví dụ thực tế về đóng gói array trong `Method.invoke`.
-- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh thay đổi implementation từ Java 18; hợp đồng API Core Reflection vẫn là điểm cần kiểm chứng.
+- [Oracle Java SE 27 — Method API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): contract of `Method.invoke`, narrowing/widening, receiver, unboxing, wrong count/type, and `InvocationTargetException`.
+- [Oracle Java SE 27 — Constructor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): contract of `Constructor.newInstance`, arity, unboxing, widening/narrowing, and target constructor exceptions.
+- [Oracle Java SE 27 — Field API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): `Field.set`, identity/widening conversion, receiver, and access checks.
+- [Oracle Java SE 27 — Array API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Array.html): `Array.set` and typed accessors, widening/narrowing of primitive arrays.
+- [Oracle Java SE 27 — Java Language Specification, Chapter 5](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html): conversion kinds, method invocation context, and differences from assignment context.
+- [Oracle Java SE 27 — Executable API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Executable.html): `getParameterCount()`, `getParameterTypes()`, and `isVarArgs()`.
+- [Oracle Java Tutorials — Invoking Methods](https://docs.oracle.com/javase/tutorial/reflect/member/methodInvocation.html): practical examples of array packing in `Method.invoke`.
+- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): context of the Java 18 implementation change; Core Reflection API contracts remain the standard to verify.

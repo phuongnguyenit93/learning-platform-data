@@ -1,32 +1,32 @@
-# Áp dụng các cải tiến cho luồng kiểu nguyên thủy trong Java
+# Applying Primitive Stream Improvements in Java
 
-## Mục tiêu
+## Objective
 
-Java cung cấp ba loại primitive stream chuyên biệt: **IntStream**, **LongStream** và **DoubleStream**. Chúng xử lý trực tiếp giá trị nguyên thủy, hỗ trợ các phép toán số học và tránh việc boxing/unboxing không cần thiết khi làm việc với số lượng lớn dữ liệu.
+Java provides three specialized primitive stream types: **IntStream**, **LongStream**, and **DoubleStream**. They process primitive values directly, support arithmetic operations, and avoid unnecessary boxing/unboxing when working with large amounts of data.
 
-Từ Java 9, các primitive stream được bổ sung những thao tác hữu ích để xử lý dữ liệu theo thứ tự và tạo luồng có điều kiện dừng:
+Since Java 9, primitive streams have gained useful operations for processing ordered data and creating streams with a stopping condition:
 
-- **takeWhile(predicate)**: lấy phần đầu của luồng khi các phần tử liên tiếp còn thỏa điều kiện.
-- **dropWhile(predicate)**: bỏ phần đầu của luồng khi các phần tử liên tiếp còn thỏa điều kiện.
-- **iterate(seed, hasNext, next)**: tạo luồng từ giá trị đầu, tiếp tục sinh phần tử khi điều kiện còn đúng.
+- **takeWhile(predicate)**: takes the beginning of the stream while consecutive elements satisfy the condition.
+- **dropWhile(predicate)**: discards the beginning of the stream while consecutive elements satisfy the condition.
+- **iterate(seed, hasNext, next)**: creates a stream from a starting value, continuing to generate elements while the condition remains true.
 
-Các phương thức này có trên cả **IntStream**, **LongStream** và **DoubleStream**. Chúng vẫn là API hiện hành trong Java 17+.
+These methods are available on all three: **IntStream**, **LongStream**, and **DoubleStream**. They remain current APIs in Java 17+.
 
-## 1. Primitive stream là gì?
+## 1. What Is a Primitive Stream?
 
-Primitive stream là một pipeline Stream được chuyên biệt hóa cho một kiểu số nguyên thủy:
+A primitive stream is a Stream pipeline specialized for a primitive numeric type:
 
-| Interface | Kiểu dữ liệu | Ví dụ |
+| Interface | Data type | Examples |
 |---|---|---|
-| **IntStream** | **int** | số lượng, tuổi, chỉ số, số đếm |
-| **LongStream** | **long** | ID số, timestamp, tổng lớn |
-| **DoubleStream** | **double** | giá trị đo, điểm số, trung bình |
+| **IntStream** | **int** | quantities, ages, indices, counts |
+| **LongStream** | **long** | numeric IDs, timestamps, large sums |
+| **DoubleStream** | **double** | measurements, scores, averages |
 
-Các interface này thuộc Java Stream API và mở rộng cơ chế của **BaseStream**. Chúng có các thao tác trung gian như **filter**, **map**, **peek**, **limit**, **skip**, **takeWhile**, **dropWhile** và các thao tác kết thúc như **forEach**, **sum**, **average**, **min**, **max**, **count**, **reduce** và **summaryStatistics**.
+These interfaces belong to the Java Stream API and extend the mechanics of **BaseStream**. They provide intermediate operations such as **filter**, **map**, **peek**, **limit**, **skip**, **takeWhile**, **dropWhile**, and terminal operations such as **forEach**, **sum**, **average**, **min**, **max**, **count**, **reduce**, and **summaryStatistics**.
 
-Primitive stream đặc biệt hữu ích khi phần lớn dữ liệu là số. Ví dụ, **IntStream.map(IntUnaryOperator)** nhận và trả về **int**; pipeline không cần chuyển từng giá trị thành **Integer** chỉ để áp dụng phép biến đổi số.
+Primitive streams are especially useful when most of the data is numeric. For example, **IntStream.map(IntUnaryOperator)** accepts and returns **int**; the pipeline does not need to wrap each value into an **Integer** merely to apply a numeric transformation.
 
-### So sánh với Stream<Integer>
+### Comparison with Stream<Integer>
 
 ```java
 Stream<Integer> boxed = Stream.of(1, 2, 3, 4);
@@ -36,13 +36,13 @@ IntStream primitive = IntStream.of(1, 2, 3, 4);
 int primitiveTotal = primitive.sum();
 ```
 
-Cả hai cách đều có thể tính tổng. Với **IntStream**, kiểu dữ liệu trong pipeline là **int**, nên không cần boxing mỗi giá trị thành **Integer** rồi unboxing để tính toán.
+Both approaches can compute the sum. With **IntStream**, the data type in the pipeline is **int**, so there is no need to box each value into **Integer** and then unbox it for calculation.
 
-Boxing vẫn có thể cần khi tích hợp với API nhận object, lưu vào collection hoặc trả kết quả dưới dạng object. Mục tiêu là dùng primitive stream ở phần xử lý số khi phù hợp, sau đó chỉ chuyển kiểu tại ranh giới cần thiết.
+Boxing may still be necessary when integrating with APIs expecting objects, storing into collections, or returning results as objects. The goal is to use primitive streams for the numeric processing phase where appropriate, and convert types only at the necessary boundary.
 
-## 2. Tạo primitive stream và các phép toán số học
+## 2. Creating Primitive Streams and Numeric Operations
 
-Có nhiều cách tạo primitive stream:
+There are several ways to create primitive streams:
 
 ```java
 IntStream fromValues = IntStream.of(2, 4, 6);
@@ -53,24 +53,24 @@ LongStream longValues = LongStream.of(10L, 20L, 30L);
 DoubleStream decimalValues = DoubleStream.of(1.5, 2.5, 3.5);
 ```
 
-Khác biệt giữa **range** và **rangeClosed**:
+Difference between **range** and **rangeClosed**:
 
-- **range(start, end)** lấy từ **start** đến trước **end**.
-- **rangeClosed(start, end)** lấy cả **start** và **end**.
+- **range(start, end)** goes from **start** up to before **end**.
+- **rangeClosed(start, end)** includes both **start** and **end**.
 
-Ví dụ **IntStream.range(1, 5)** tạo các giá trị 1, 2, 3, 4; còn **IntStream.rangeClosed(1, 5)** tạo 1, 2, 3, 4, 5.
+For example, **IntStream.range(1, 5)** produces values 1, 2, 3, 4; while **IntStream.rangeClosed(1, 5)** produces 1, 2, 3, 4, 5.
 
-Các thao tác kết thúc hữu ích:
+Useful terminal operations:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| **sum()** | Tổng các phần tử |
-| **average()** | **OptionalDouble** chứa trung bình nếu luồng có phần tử |
-| **min()**, **max()** | **OptionalInt**, **OptionalLong** hoặc **OptionalDouble** tùy loại stream |
-| **count()** | Số phần tử dưới dạng **long** |
-| **summaryStatistics()** | Đối tượng thống kê như số lượng, tổng, min, max và trung bình |
+| **sum()** | Sum of the elements |
+| **average()** | **OptionalDouble** containing the average if the stream is non-empty |
+| **min()**, **max()** | **OptionalInt**, **OptionalLong**, or **OptionalDouble** depending on the stream type |
+| **count()** | Number of elements as **long** |
+| **summaryStatistics()** | Statistics object with count, sum, min, max, and average |
 
-Ví dụ:
+Example:
 
 ```java
 IntSummaryStatistics stats = IntStream.rangeClosed(1, 5)
@@ -83,19 +83,19 @@ System.out.println(stats.getMax());
 System.out.println(stats.getAverage());
 ```
 
-Các giá trị thống kê tương ứng là 5, 15, 1, 5 và 3.0. Khi cần trung bình hoặc min/max, hãy xử lý trường hợp luồng rỗng vì các phương thức này trả về kiểu Optional phù hợp.
+The respective statistic values are 5, 15, 1, 5, and 3.0. When computing average or min/max, handle the empty-stream case because these methods return the corresponding Optional type.
 
-## 3. Cải tiến Java 9: takeWhile
+## 3. Java 9 Improvement: takeWhile
 
-**takeWhile(predicate)** là thao tác trung gian lấy các phần tử từ đầu luồng cho đến khi gặp phần tử đầu tiên không thỏa điều kiện.
+**takeWhile(predicate)** is an intermediate operation that takes elements from the beginning of the stream until the first element that does not satisfy the condition is encountered.
 
-Trên primitive stream, predicate dùng đúng kiểu nguyên thủy:
+On primitive streams, the predicate uses the matching primitive type:
 
 - **IntStream.takeWhile(IntPredicate)**
 - **LongStream.takeWhile(LongPredicate)**
 - **DoubleStream.takeWhile(DoublePredicate)**
 
-Ví dụ:
+Example:
 
 ```java
 IntStream.of(1, 2, 3, 4, 5, 1, 2)
@@ -103,7 +103,7 @@ IntStream.of(1, 2, 3, 4, 5, 1, 2)
         .forEach(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 1
@@ -111,30 +111,30 @@ Kết quả:
 3
 ```
 
-Khi gặp giá trị 4, điều kiện **n < 4** sai nên **takeWhile** dừng lấy phần tử. Các giá trị 5, 1, 2 phía sau không được xét để đưa vào kết quả, kể cả khi 1 và 2 thỏa điều kiện.
+When value 4 is encountered, **n < 4** is false, so **takeWhile** stops taking elements. The trailing values 5, 1, 2 are not considered for inclusion in the result, even though 1 and 2 satisfy the condition.
 
-### takeWhile khác filter như thế nào?
+### How Does takeWhile Differ from filter?
 
-**filter(predicate)** kiểm tra toàn bộ phần tử và giữ lại tất cả phần tử thỏa điều kiện. **takeWhile(predicate)** chỉ lấy đoạn liên tiếp ở đầu luồng còn thỏa điều kiện.
+**filter(predicate)** checks every element and keeps all elements that satisfy the condition. **takeWhile(predicate)** takes only the contiguous leading segment that satisfies the condition.
 
-Với dữ liệu **1, 2, 3, 4, 5, 1, 2** và điều kiện **n < 4**:
+With data **1, 2, 3, 4, 5, 1, 2** and condition **n < 4**:
 
-- **takeWhile** trả về **1, 2, 3**.
-- **filter** trả về **1, 2, 3, 1, 2**.
+- **takeWhile** returns **1, 2, 3**.
+- **filter** returns **1, 2, 3, 1, 2**.
 
-Dùng **takeWhile** khi điều kiện đánh dấu ranh giới kết thúc của một đoạn dữ liệu đã có thứ tự, chẳng hạn đọc các giá trị còn nằm trong một ngưỡng trước khi gặp mốc kết thúc.
+Use **takeWhile** when the condition marks the end boundary of an ordered segment of data, such as reading values within a threshold before hitting a stop marker.
 
-## 4. Cải tiến Java 9: dropWhile
+## 4. Java 9 Improvement: dropWhile
 
-**dropWhile(predicate)** bỏ các phần tử liên tiếp ở đầu luồng khi chúng còn thỏa điều kiện. Khi gặp phần tử đầu tiên không thỏa, phần tử đó và toàn bộ phần còn lại được giữ lại.
+**dropWhile(predicate)** discards consecutive elements at the start of the stream while they satisfy the condition. Once the first non-matching element is encountered, that element and all remaining elements are kept.
 
-Các chữ ký trên primitive stream:
+Signatures on primitive streams:
 
 - **IntStream.dropWhile(IntPredicate)**
 - **LongStream.dropWhile(LongPredicate)**
 - **DoubleStream.dropWhile(DoublePredicate)**
 
-Ví dụ:
+Example:
 
 ```java
 IntStream.of(1, 2, 3, 4, 5, 1, 2)
@@ -142,7 +142,7 @@ IntStream.of(1, 2, 3, 4, 5, 1, 2)
         .forEach(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 4
@@ -151,49 +151,49 @@ Kết quả:
 2
 ```
 
-Phần tử 4 là phần tử đầu tiên không thỏa **n < 4**. Vì vậy, Java bỏ 1, 2, 3 và giữ 4 cùng tất cả phần tử phía sau, kể cả các giá trị 1 và 2 cuối luồng.
+Element 4 is the first element failing **n < 4**. Therefore, Java discards 1, 2, 3 and keeps 4 along with all subsequent elements, including the trailing 1 and 2 at the end of the stream.
 
-### dropWhile khác filter như thế nào?
+### How Does dropWhile Differ from filter?
 
-Với cùng dữ liệu và điều kiện:
+With the same data and condition:
 
-- **dropWhile(n -> n < 4)** bỏ tiền tố 1, 2, 3 và trả về **4, 5, 1, 2**.
-- **filter(n -> n >= 4)** kiểm tra toàn bộ dữ liệu và trả về **4, 5**.
+- **dropWhile(n -> n < 4)** discards the prefix 1, 2, 3 and returns **4, 5, 1, 2**.
+- **filter(n -> n >= 4)** checks all data and returns **4, 5**.
 
-Dùng **dropWhile** khi muốn bỏ phần mở đầu không cần thiết, ví dụ bỏ các bản ghi trước mốc bắt đầu rồi xử lý phần còn lại theo thứ tự.
+Use **dropWhile** when you want to skip an unneeded opening segment, such as discarding records before a start marker and then processing the rest in order.
 
-### Trường hợp biên
+### Edge Cases
 
-- Nếu phần tử đầu tiên không thỏa điều kiện, **dropWhile** giữ nguyên toàn bộ luồng.
-- Nếu tất cả phần tử đều thỏa điều kiện, **dropWhile** trả về luồng rỗng.
-- Với **takeWhile**, nếu phần tử đầu tiên không thỏa điều kiện thì kết quả rỗng; nếu tất cả đều thỏa thì lấy toàn bộ luồng.
+- If the first element fails the condition, **dropWhile** keeps the entire stream unchanged.
+- If all elements satisfy the condition, **dropWhile** returns an empty stream.
+- With **takeWhile**, if the first element fails the condition the result is empty; if all elements match, the entire stream is taken.
 
-## 5. Cải tiến Java 9: iterate có điều kiện dừng
+## 5. Java 9 Improvement: iterate with a Stopping Condition
 
-Trước Java 9, dạng **iterate(seed, next)** sinh một luồng vô hạn bằng cách liên tục áp dụng hàm **next**. Muốn giới hạn số phần tử, thường phải kết hợp với **limit**.
+Before Java 9, **iterate(seed, next)** generated an infinite stream by repeatedly applying **next**. To cap the element count, it typically had to be combined with **limit**.
 
-Java 9 bổ sung overload có ba tham số cho cả primitive stream:
+Java 9 added a three-parameter overload for all primitive streams:
 
 - **IntStream.iterate(int seed, IntPredicate hasNext, IntUnaryOperator next)**
 - **LongStream.iterate(long seed, LongPredicate hasNext, LongUnaryOperator next)**
 - **DoubleStream.iterate(double seed, DoublePredicate hasNext, DoubleUnaryOperator next)**
 
-Tham số:
+Parameters:
 
-1. **seed**: giá trị đầu tiên của luồng.
-2. **hasNext**: điều kiện kiểm tra một giá trị có được đưa vào luồng hay không.
-3. **next**: hàm tạo giá trị kế tiếp.
+1. **seed**: the first value of the stream.
+2. **hasNext**: condition checking whether a value should be admitted into the stream.
+3. **next**: function generating the next value.
 
-Điều kiện **hasNext** được kiểm tra trước khi phần tử được đưa vào luồng. Nó cũng được kiểm tra với **seed**. Nếu điều kiện sai ngay từ đầu, luồng rỗng. Khi điều kiện sai ở một giá trị, giá trị đó không được đưa vào và việc sinh phần tử dừng lại.
+The **hasNext** condition is checked before an element is placed into the stream. It is also checked for **seed**. If the condition is false right from the start, the stream is empty. When the condition becomes false for a value, that value is not included and element generation stops.
 
-Ví dụ với **LongStream**:
+Example with **LongStream**:
 
 ```java
 LongStream.iterate(1L, n -> n <= 16, n -> n * 2)
         .forEach(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 1
@@ -203,11 +203,11 @@ Kết quả:
 16
 ```
 
-Sau khi phát ra 16, hàm **next** tạo giá trị tiếp theo là 32. Predicate kiểm tra **32 <= 16** trả về false, vì vậy 32 không xuất hiện trong luồng và quá trình sinh kết thúc.
+After emitting 16, **next** produces the next value 32. The predicate check **32 <= 16** returns false, so 32 does not appear in the stream and generation terminates.
 
-### So sánh iterate có điều kiện và iterate kết hợp limit
+### Comparing Conditional iterate and iterate with limit
 
-Với dãy số nhân đôi:
+With a doubling sequence:
 
 ```java
 LongStream.iterate(1L, n -> n * 2)
@@ -215,30 +215,30 @@ LongStream.iterate(1L, n -> n * 2)
         .forEach(System.out::println);
 ```
 
-Cách trên lấy đúng 5 phần tử. Còn overload ba tham số dừng theo giá trị:
+The code above takes exactly 5 elements. Meanwhile, the three-parameter overload stops based on value:
 
 ```java
 LongStream.iterate(1L, n -> n <= 16, n -> n * 2)
         .forEach(System.out::println);
 ```
 
-Dùng **limit** khi biết trước số lượng phần tử cần lấy. Dùng **iterate(seed, hasNext, next)** khi điều kiện kết thúc phụ thuộc vào giá trị được sinh ra, ví dụ sinh lũy thừa đến một ngưỡng, tạo dãy ngày đến một ngày kết thúc hoặc sinh số cho đến khi vượt giới hạn.
+Use **limit** when the number of elements to take is known upfront. Use **iterate(seed, hasNext, next)** when the stopping condition depends on the generated value, such as generating powers up to a threshold, building a date sequence until an end date, or generating numbers until a limit is exceeded.
 
-Overload ba tham số trả về một luồng tuần tự có thứ tự. Hàm **next** nên tạo giá trị mới từ đối số và không sửa đổi đối số của nó.
+The three-parameter overload returns a sequential ordered stream. The **next** function should create a new value from its argument and not mutate its argument.
 
-## 6. Áp dụng tương ứng cho IntStream, LongStream và DoubleStream
+## 6. Corresponding Usage Across IntStream, LongStream, and DoubleStream
 
-Ba primitive stream có các thao tác tương ứng; khác biệt chính là kiểu nguyên thủy và functional interface mà chúng nhận:
+The three primitive streams share corresponding operations; the main difference is the primitive type and functional interfaces they accept:
 
-| Thao tác | IntStream | LongStream | DoubleStream |
+| Operation | IntStream | LongStream | DoubleStream |
 |---|---|---|---|
 | Predicate | **IntPredicate** | **LongPredicate** | **DoublePredicate** |
-| Hàm sinh phần tử kế tiếp | **IntUnaryOperator** | **LongUnaryOperator** | **DoubleUnaryOperator** |
+| Next-element generator | **IntUnaryOperator** | **LongUnaryOperator** | **DoubleUnaryOperator** |
 | takeWhile | **takeWhile(IntPredicate)** | **takeWhile(LongPredicate)** | **takeWhile(DoublePredicate)** |
 | dropWhile | **dropWhile(IntPredicate)** | **dropWhile(LongPredicate)** | **dropWhile(DoublePredicate)** |
-| iterate có điều kiện | **iterate(int, IntPredicate, IntUnaryOperator)** | **iterate(long, LongPredicate, LongUnaryOperator)** | **iterate(double, DoublePredicate, DoubleUnaryOperator)** |
+| Conditional iterate | **iterate(int, IntPredicate, IntUnaryOperator)** | **iterate(long, LongPredicate, LongUnaryOperator)** | **iterate(double, DoublePredicate, DoubleUnaryOperator)** |
 
-Ví dụ với **IntStream**:
+Example with **IntStream**:
 
 ```java
 IntStream.iterate(1, n -> n <= 5, n -> n + 1)
@@ -246,9 +246,9 @@ IntStream.iterate(1, n -> n <= 5, n -> n + 1)
         .forEach(System.out::println);
 ```
 
-Kết quả là 1, 4, 9, 16, 25. **iterate** tạo các số từ 1 đến 5; **map** bình phương từng giá trị.
+The output is 1, 4, 9, 16, 25. **iterate** generates numbers from 1 to 5; **map** squares each value.
 
-Ví dụ với **DoubleStream**:
+Example with **DoubleStream**:
 
 ```java
 DoubleStream.of(1.5, 2.0, 2.5, 0.5, 3.0)
@@ -256,20 +256,20 @@ DoubleStream.of(1.5, 2.0, 2.5, 0.5, 3.0)
         .forEach(System.out::println);
 ```
 
-Kết quả gồm 1.5, 2.0, 2.5 và 0.5. Phần tử 0.5 vẫn được lấy vì **takeWhile** làm việc theo thứ tự encounter, không sắp xếp dữ liệu. Khi gặp 3.0, điều kiện sai và luồng dừng lấy phần tử.
+The output includes 1.5, 2.0, 2.5, and 0.5. The element 0.5 is still taken because **takeWhile** operates on encounter order, without sorting the data. Upon reaching 3.0, the condition is false and the stream stops taking elements.
 
-## 7. Chuyển đổi giữa object stream và primitive stream
+## 7. Converting Between Object Streams and Primitive Streams
 
-Trong ứng dụng thực tế, dữ liệu thường bắt đầu từ object hoặc collection. Các phương thức chuyển đổi giúp chuyển sang primitive stream để tính toán:
+In real-world applications, data often starts from objects or collections. Conversion methods help move into primitive streams for computation:
 
-- **mapToInt(ToIntFunction)** tạo **IntStream**.
-- **mapToLong(ToLongFunction)** tạo **LongStream**.
-- **mapToDouble(ToDoubleFunction)** tạo **DoubleStream**.
-- **boxed()** chuyển primitive stream thành **Stream<Integer>**, **Stream<Long>** hoặc **Stream<Double>**.
-- **mapToObj(...)** chuyển giá trị nguyên thủy thành object.
-- **asLongStream()** và **asDoubleStream()** hỗ trợ chuyển đổi từ **IntStream** sang primitive stream tương ứng.
+- **mapToInt(ToIntFunction)** creates an **IntStream**.
+- **mapToLong(ToLongFunction)** creates a **LongStream**.
+- **mapToDouble(ToDoubleFunction)** creates a **DoubleStream**.
+- **boxed()** converts a primitive stream to **Stream<Integer>**, **Stream<Long>**, or **Stream<Double>**.
+- **mapToObj(...)** converts primitive values into objects.
+- **asLongStream()** and **asDoubleStream()** support converting from **IntStream** to the corresponding primitive streams.
 
-Ví dụ đọc chuỗi số:
+Example reading numeric strings:
 
 ```java
 int total = Stream.of("12", "7", "5")
@@ -279,15 +279,15 @@ int total = Stream.of("12", "7", "5")
 System.out.println(total);
 ```
 
-Kết quả:
+Output:
 
 ```text
 24
 ```
 
-**mapToInt** chuyển mỗi chuỗi thành **int**. Sau đó **sum** tính tổng trực tiếp trên primitive stream.
+**mapToInt** converts each string into an **int**. Then **sum** computes the total directly on the primitive stream.
 
-Nếu API tiếp theo yêu cầu collection, có thể dùng **boxed()**:
+If a downstream API requires a collection, **boxed()** can be used:
 
 ```java
 List<Integer> values = IntStream.rangeClosed(1, 5)
@@ -295,34 +295,34 @@ List<Integer> values = IntStream.rangeClosed(1, 5)
         .toList();
 ```
 
-**Stream.toList()** có từ Java 16, nên ví dụ này chạy trên Java 17+. Nếu cần hỗ trợ phiên bản cũ hơn, có thể dùng collector phù hợp với phiên bản mục tiêu.
+**Stream.toList()** was added in Java 16, so this example runs on Java 17+. If older versions must be supported, use a collector appropriate for the target version.
 
-## 8. Thứ tự, parallel stream và hiệu năng
+## 8. Ordering, Parallel Streams, and Performance
 
-**takeWhile** và **dropWhile** có ý nghĩa dựa trên thứ tự encounter của luồng:
+**takeWhile** and **dropWhile** have semantics grounded in the stream's encounter order:
 
-- Với ordered stream, chúng xử lý tiền tố dài nhất thỏa predicate.
-- Với unordered stream, không có tiền tố xác định. Kết quả có thể là một tập con bất kỳ của các phần tử thỏa predicate, kể cả tập rỗng.
+- On an ordered stream, they process the longest prefix satisfying the predicate.
+- On an unordered stream, there is no defined prefix. The result may be any subset of elements matching the predicate, including the empty set.
 
-Vì vậy, chỉ gọi **unordered()** khi ứng dụng không cần giữ thứ tự và chấp nhận ngữ nghĩa này. Không thêm **unordered()** chỉ để tăng tốc nếu kết quả đúng phụ thuộc vào tiền tố ban đầu.
+Therefore, only call **unordered()** when the application does not need to preserve order and accepts these semantics. Do not add **unordered()** purely for speedup if correctness depends on the initial prefix.
 
-Trên ordered parallel stream, **takeWhile** và **dropWhile** có thể tốn chi phí vì implementation phải xác định ranh giới của tiền tố theo encounter order. Nếu dữ liệu không quá lớn hoặc thứ tự quan trọng, pipeline tuần tự thường dễ dự đoán hơn. Nếu thứ tự không quan trọng, có thể cân nhắc unordered stream sau khi xác nhận kết quả vẫn đúng.
+On an ordered parallel stream, **takeWhile** and **dropWhile** can be costly because the implementation must identify the prefix boundary according to encounter order. When data is not huge or order matters, a sequential pipeline is often more predictable. When order does not matter, you may consider an unordered stream after verifying the result remains valid.
 
-Các thao tác stream là lazy: intermediate operation như **filter**, **map**, **takeWhile**, **dropWhile** chưa thực hiện toàn bộ phép tính cho đến khi có terminal operation. Một stream cũng chỉ được tiêu thụ một lần; không tái sử dụng cùng stream sau **sum**, **forEach** hoặc một terminal operation khác.
+Stream operations are lazy: intermediate operations such as **filter**, **map**, **takeWhile**, and **dropWhile** do not perform full computation until a terminal operation runs. A stream can also be consumed only once; do not reuse the same stream after **sum**, **forEach**, or another terminal operation.
 
-### Chọn đúng primitive stream
+### Choosing the Right Primitive Stream
 
-- Dùng **IntStream** cho phép tính trong phạm vi **int**.
-- Dùng **LongStream** khi tổng, bộ đếm hoặc giá trị có thể vượt phạm vi **int**.
-- Dùng **DoubleStream** cho phép tính dấu phẩy động.
-- Chú ý tràn số nguyên: **IntStream.sum()** có thể tràn phạm vi **int**; hãy chuyển sang **LongStream** nếu tổng có thể lớn.
-- Phép tính **double** có sai số biểu diễn nhị phân; không nên dùng so sánh bằng tuyệt đối cho các phép tính dấu phẩy động khi yêu cầu độ chính xác cao.
+- Use **IntStream** for computations within the **int** range.
+- Use **LongStream** when sums, counters, or values may exceed the **int** range.
+- Use **DoubleStream** for floating-point calculations.
+- Watch out for integer overflow: **IntStream.sum()** can overflow the **int** range; switch to **LongStream** if sums may grow large.
+- **double** arithmetic has binary representation rounding error; avoid exact equality comparisons for floating-point computations when high precision is required.
 
-## 9. Ví dụ Java hoàn chỉnh
+## 9. Complete Java Example
 
-Ví dụ sau kết hợp các thao tác Java 9 trên cả ba primitive stream và phép chuyển đổi từ object stream. Mã sử dụng **Stream.toList()**, vì vậy cần Java 17+.
+The following example combines Java 9 operations across all three primitive streams and conversion from an object stream. The code uses **Stream.toList()**, so it requires Java 17+.
 
-Tạo tệp **PrimitiveStreamImprovements.java**:
+Create file **PrimitiveStreamImprovements.java**:
 
 ```java
 import java.util.List;
@@ -369,14 +369,14 @@ public class PrimitiveStreamImprovements {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac PrimitiveStreamImprovements.java
 java PrimitiveStreamImprovements
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 takeWhile: [1, 2, 3]
@@ -387,21 +387,21 @@ double average: 1.625
 parsed sum: 24
 ```
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Nhầm takeWhile với filter**: **takeWhile** dừng tại phần tử đầu tiên không thỏa; **filter** tiếp tục kiểm tra phần còn lại.
-2. **Nhầm dropWhile với filter ngược điều kiện**: **dropWhile** chỉ bỏ tiền tố thỏa điều kiện, sau đó giữ mọi phần tử còn lại.
-3. **Giả định dữ liệu đã được sắp xếp**: stream không tự sắp xếp. Các thao tác while dựa trên encounter order, không dựa trên giá trị lớn nhỏ.
-4. **Quên điều kiện áp dụng cho seed trong iterate**: nếu **hasNext(seed)** là false, stream rỗng.
-5. **Dùng iterate hai tham số mà quên giới hạn**: overload **iterate(seed, next)** vẫn tạo luồng vô hạn; hãy dùng **limit** hoặc overload ba tham số có điều kiện dừng.
-6. **Dùng predicate sai kiểu**: **IntStream** nhận **IntPredicate**, **LongStream** nhận **LongPredicate**, **DoubleStream** nhận **DoublePredicate**.
-7. **Boxing không cần thiết**: chuyển sang **boxed()** quá sớm làm mất lợi ích xử lý primitive. Hãy giữ pipeline primitive cho đến khi thật sự cần object.
-8. **Không xử lý luồng rỗng**: **average()**, **min()** và **max()** trả Optional; cần xử lý trường hợp không có kết quả.
-9. **Quên tràn số**: dùng **IntStream.sum()** khi tổng có thể vượt giới hạn **int** dẫn đến kết quả tràn. Hãy dùng **LongStream** khi miền giá trị yêu cầu.
-10. **Giả định unordered vẫn giữ tiền tố**: trên unordered stream, kết quả của **takeWhile** và **dropWhile** không đảm bảo tiền tố như ordered stream.
+1. **Confusing takeWhile with filter**: **takeWhile** stops at the first non-matching element; **filter** continues checking the rest.
+2. **Confusing dropWhile with an inverted filter**: **dropWhile** only discards the matching prefix, then keeps every remaining element.
+3. **Assuming data is already sorted**: streams do not sort automatically. The while operations rely on encounter order, not numeric magnitude.
+4. **Forgetting the condition applies to the seed in iterate**: if **hasNext(seed)** is false, the stream is empty.
+5. **Using two-parameter iterate and forgetting a bound**: **iterate(seed, next)** still creates an infinite stream; use **limit** or the three-parameter overload with a stopping condition.
+6. **Using the wrong predicate type**: **IntStream** takes **IntPredicate**, **LongStream** takes **LongPredicate**, **DoubleStream** takes **DoublePredicate**.
+7. **Unnecessary boxing**: converting to **boxed()** too early loses the benefit of primitive processing. Keep the pipeline primitive until objects are genuinely needed.
+8. **Not handling empty streams**: **average()**, **min()**, and **max()** return Optional; handle the absent-result case.
+9. **Forgetting overflow**: using **IntStream.sum()** when the sum may exceed **int** bounds causes overflow. Use **LongStream** when the value range demands it.
+10. **Assuming unordered still preserves prefixes**: on an unordered stream, **takeWhile** and **dropWhile** results do not guarantee a prefix like an ordered stream.
 
-## Kết luận
+## Conclusion
 
-Primitive stream giúp xử lý dữ liệu số trực tiếp bằng **int**, **long** và **double**, giảm boxing và cung cấp các phép toán số học chuyên biệt. Từ Java 9, **takeWhile**, **dropWhile** và overload **iterate(seed, hasNext, next)** giúp diễn đạt rõ việc lấy/bỏ tiền tố và sinh dữ liệu có điều kiện dừng.
+Primitive streams let you process numeric data directly with **int**, **long**, and **double**, reducing boxing and offering specialized arithmetic operations. Since Java 9, **takeWhile**, **dropWhile**, and the **iterate(seed, hasNext, next)** overload clearly express taking/dropping prefixes and generating data with a stopping condition.
 
-Khi áp dụng, hãy chọn đúng primitive stream, hiểu sự khác nhau giữa while và filter, kiểm soát thứ tự encounter, xử lý Optional và phạm vi số học. Giữ pipeline ở dạng primitive trong phần tính toán và chỉ chuyển sang object khi API hoặc cấu trúc dữ liệu tiếp theo thực sự cần.
+When applying them, choose the appropriate primitive stream, understand the difference between while operations and filter, manage encounter order, handle Optionals, and respect numeric ranges. Keep the pipeline primitive during computation and convert to objects only when downstream APIs or data structures truly require it.

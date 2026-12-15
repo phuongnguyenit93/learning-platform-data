@@ -1,24 +1,24 @@
-# Ranh giới bảo mật giữa chữ ký hợp lệ và danh tính đáng tin (EdDSA, Java 15+)
+# The Security Boundary Between a Valid Signature and a Trusted Identity (EdDSA, Java 15+)
 
-> **Chủ đề cha: EdDSA.** Java 15 bổ sung hỗ trợ EdDSA theo JEP 339, gồm Ed25519 và Ed448. Khi `Signature.verify(...)` trả `true`, kết luận mật mã học chỉ là: **chữ ký khớp chính xác với thông điệp và public key đang dùng để kiểm tra** (theo thuật toán và nhà cung cấp đã chọn). Nó **không tự trả lời** public key ấy thuộc về ai, người ký có quyền gì, thông điệp có đúng ngữ cảnh hay còn hiệu lực không. Ranh giới giữa hai việc này là một trong những điểm quan trọng nhất khi thiết kế hệ thống chữ ký số.
+> **Parent topic: EdDSA.** Java 15 added EdDSA support under JEP 339, including Ed25519 and Ed448. When `Signature.verify(...)` returns `true`, the cryptographic conclusion is strictly: **the signature matches the exact message and the public key used for verification** (under the selected algorithm and provider). It **does not by itself answer** whom that public key belongs to, what permissions the signer has, whether the message fits the intended context, or whether it is still valid. The boundary between these two concerns is one of the most critical points in designing digital signature systems.
 
-Bài học tập trung vào những API và nguyên tắc còn được áp dụng trong Java hiện đại. Các chương trình độc lập phía dưới biên dịch được với `javac --release 17`, sử dụng JCA/JDK tiêu chuẩn, không cần thư viện thứ ba.
+This lesson focuses on APIs and principles still applicable in modern Java. The standalone programs below compile with `javac --release 17` using standard JCA/JDK APIs with no third-party libraries.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cryptographic validity**, **trusted public-key binding**, **authenticated identity** và **authorization**.
-2. Mô tả tại sao một thông điệp ghi `issuer=admin` có chữ ký Ed25519 đúng vẫn có thể do **kẻ tấn công tự ký** bằng private key của họ.
-3. Dùng `KeyPairGenerator` và `Signature` để ký/kiểm tra dữ liệu với Ed25519/Ed448, đồng thời không nhầm public key do bên gửi cung cấp với một trusted key.
-4. Hiểu cơ chế pin public key, key registry được cấp phát qua kênh đáng tin cậy hoặc kiểm tra chuỗi chứng thư PKIX/X.509; tránh “tự chứng nhận” danh tính.
-5. Ràng buộc mục đích, phiên bản protocol, issuer, audience, action, expiry và nonce vào **các byte đã ký**.
-6. Chống key substitution, nhầm thuật toán, replay, context confusion, quyền vượt mức và canonicalization ambiguity.
-7. Xây kiểm thử phân biệt **chữ ký đúng nhưng không đáng tin**, **chữ ký đúng và người ký đáng tin nhưng không đủ quyền**, **chữ ký hợp lệ nhưng đã hết hạn/bị phát lại**.
+1. Distinguish **cryptographic validity**, **trusted public-key binding**, **authenticated identity**, and **authorization**.
+2. Explain why a message stating `issuer=admin` with a mathematically valid Ed25519 signature could still have been **self-signed by an attacker** using their own private key.
+3. Use `KeyPairGenerator` and `Signature` to sign and verify data with Ed25519/Ed448 without mistaking a sender-supplied public key for a trusted key.
+4. Understand public key pinning, out-of-band key registries provisioned via trusted channels, or PKIX/X.509 certificate chain validation, avoiding "self-asserted" identity.
+5. Bind purpose, protocol version, issuer, audience, action, expiry, and nonce into the **signed bytes**.
+6. Defend against key substitution, algorithm confusion, replay, context confusion, over-privileged signers, and canonicalization ambiguity.
+7. Build tests distinguishing **a valid signature from an untrusted key**, **a valid signature from a trusted signer lacking permission**, and **a valid signature that is expired or replayed**.
 
-## 1. Bốn tầng không được đánh đồng
+## 1. Four Layers That Must Not Be Equated
 
-Hãy xét một dịch vụ deployment nhận yêu cầu:
+Consider a deployment service receiving a request:
 
 ~~~text
 issuer=release-service
@@ -27,65 +27,65 @@ action=publish
 artifact=build-42
 ~~~
 
-Người gửi kèm một public key, chữ ký và tuyên bố “Tôi là release-service”. Nếu server làm:
+The sender attaches a public key, a signature, and claims "I am release-service." If the server executes:
 
 ~~~java
-// Đoạn minh họa logic thiếu tin cậy, không phải chương trình độc lập.
+// Illustrative snippet showing untrusted logic; not a standalone program.
 Signature verifier = Signature.getInstance("Ed25519");
 verifier.initVerify(publicKeyFromRequest);
 verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureFromRequest);
 ~~~
 
-thì `valid == true` có thể chỉ chứng minh **người gửi sở hữu private key tương ứng với chính public key họ vừa cung cấp**. Kẻ tấn công cũng có thể tự tạo key pair, tự ký thông điệp và tự gửi public key.
+then `valid == true` may only prove **the sender holds the private key matching the very public key they just supplied**. An attacker can equally generate a key pair, sign the message, and send their own public key.
 
-Cần phân tách:
+Separate the concerns:
 
-| Tầng | Câu hỏi phải trả lời | Có được bảo đảm bởi riêng `Signature.verify`? |
+| Layer | Question to answer | Guaranteed by `Signature.verify` alone? |
 | --- | --- | --- |
-| **1. Tính toàn vẹn/chữ ký mật mã** | Đúng message bytes và signature này có khớp public key này không? | **Có**, với thuật toán đúng và phép kiểm tra hoàn tất |
-| **2. Nguồn gốc khóa đáng tin** | Public key lấy từ trust store/pin/chuỗi chứng thư đã được xác thực, hay do attacker gửi tùy ý? | **Không** |
-| **3. Danh tính gắn với khóa** | Khóa ấy được tổ chức tin cậy ràng buộc với service/user/tenant/hostname nào? | **Không** |
-| **4. Chính sách ứng dụng** | Danh tính đó có quyền thực hiện action này, cho audience này, ở thời điểm này, và nonce chưa dùng? | **Không** |
+| **1. Integrity / cryptographic signature** | Do these exact message bytes and signature match this public key? | **Yes**, given the right algorithm and completed verification |
+| **2. Trusted key provenance** | Did the public key come from a trust store, pin, or validated certificate chain, or arbitrarily from the attacker? | **No** |
+| **3. Identity bound to the key** | Which service, user, tenant, or hostname did a trusted authority bind this key to? | **No** |
+| **4. Application policy** | Is that identity authorized to perform this action, for this audience, at this time, with an unused nonce? | **No** |
 
-**Công thức tư duy:**
+**Mental model:**
 
 ~~~text
-Chữ ký đúng với public key K
+Valid signature under public key K
               ≠
-K được ứng dụng tin cậy
+K is trusted by the application
               ≠
-K được gắn với danh tính X
+K is bound to identity X
               ≠
-X có quyền thực hiện hành động A
+X is authorized to perform action A
 
-Quyết định chấp nhận =
-  chữ ký đúng với khóa đã được tin cậy
-  + khóa gắn với danh tính phù hợp
-  + ngữ cảnh/nội dung đã ký hợp lệ
-  + chính sách, thời hạn, chống replay thỏa mãn
+Acceptance decision =
+  valid signature under a trusted key
+  + key bound to the appropriate identity
+  + valid signed context/content
+  + policy, expiration, and anti-replay satisfied
 ~~~
 
-Chữ ký EdDSA không tự mã hóa dữ liệu: một chữ ký hợp lệ **không bảo đảm confidentiality**. Nó cũng không tự chứng minh một con người cụ thể đã nhìn thấy và đồng ý với nội dung: nếu private key bị đánh cắp, dùng chung hoặc hệ thống ký tự động, thông điệp vẫn có thể có chữ ký hợp lệ.
+EdDSA signatures do not encrypt data: a valid signature **does not guarantee confidentiality**. Nor does it automatically prove a specific human saw and approved the content: if a private key is stolen, shared, or used by an automated signer, messages can still carry valid signatures.
 
-## 2. API EdDSA hiện hành trong Java
+## 2. Current EdDSA APIs in Java
 
-Java cung cấp các thuật toán JCA chuẩn:
+Java provides standard JCA algorithms:
 
-| Mục đích | API | Tên thuật toán dùng trong bài |
+| Purpose | API | Algorithm names used in this lesson |
 | --- | --- | --- |
-| Sinh key pair | `KeyPairGenerator.getInstance(...)` | `"Ed25519"` hoặc `"Ed448"` |
-| Tạo và kiểm tra chữ ký | `Signature.getInstance(...)` | `"Ed25519"` hoặc `"Ed448"` |
-| Đọc public key từ SubjectPublicKeyInfo bytes | `KeyFactory.getInstance(...)` | `"Ed25519"` / `"Ed448"` |
-| Mô tả public key trong ứng dụng | `PublicKey`, `X509EncodedKeySpec` | `getEncoded()` chứa SPKI encoded bytes |
-| Tên họ thuật toán | `"EdDSA"` | Không dùng để tự cho bên gửi lựa chọn tùy tiện |
+| Generate key pairs | `KeyPairGenerator.getInstance(...)` | `"Ed25519"` or `"Ed448"` |
+| Sign and verify signatures | `Signature.getInstance(...)` | `"Ed25519"` or `"Ed448"` |
+| Parse public keys from SubjectPublicKeyInfo bytes | `KeyFactory.getInstance(...)` | `"Ed25519"` / `"Ed448"` |
+| Represent public keys in code | `PublicKey`, `X509EncodedKeySpec` | `getEncoded()` holds SPKI-encoded bytes |
+| Algorithm family name | `"EdDSA"` | Do not let the sender choose arbitrarily |
 
-**Ed25519 và Ed448 là các thuật toán ký khác nhau**, không phải tên thay thế cho nhau; chữ ký và key tương ứng phải được dùng với biến thể phù hợp. Chỉ nhận thuật toán đã cấu hình trong **chính sách tin cậy** của ứng dụng.
+**Ed25519 and Ed448 are distinct signature algorithms**, not interchangeable aliases; keys and signatures must use the matching variant. Accept only algorithms configured in the application's **trust policy**.
 
-### 2.1. Quy trình ký và xác minh
+### 2.1. Signing and Verification Flow
 
 ~~~text
-Bên ký (được cấp khóa theo chính sách):
+Signer (provisioned with a key per policy):
   (private key, message bytes)
           |
   Signature("Ed25519").initSign(privateKey)
@@ -94,8 +94,8 @@ Bên ký (được cấp khóa theo chính sách):
           |
        signature
 
-Bên xác minh:
-  authoritative key registry/trusted certificate
+Verifier:
+  authoritative key registry / trusted certificate
           |
        trusted public key K
           |
@@ -105,34 +105,34 @@ Bên xác minh:
           |
        true / false
           |
-  Chỉ khi true và kiểm tra trust/identity/policy đều PASS:
-       chấp nhận request
+  Only if true AND trust/identity/policy checks ALL PASS:
+       accept request
 ~~~
 
-`Signature.verify()` có thể trả về `false` với chữ ký không khớp hoặc ném ngoại lệ khi dữ liệu khóa/chữ ký/engine không hợp lệ. **Fail closed**: đừng biến exception thành `true`, đừng bỏ qua lỗi để thử tiếp thuật toán do request chỉ định.
+`Signature.verify()` may return `false` for a mismatched signature or throw an exception on invalid keys, malformed signatures, or engine failures. **Fail closed**: never turn an exception into `true`, and never ignore errors to retry another algorithm specified by the request.
 
-### 2.2. Đừng thay đổi dữ liệu trước/sau khi xác minh
+### 2.2. Do Not Alter Data Before or After Verification
 
-Chữ ký trên **dãy byte** chứ không trên ý nghĩa trừu tượng của JSON, XML hay một object. Những phép biến đổi như đổi encoding, thay newline, sắp xếp lại trường JSON, normalize Unicode hoặc bỏ khoảng trắng có thể thay byte và khiến xác minh thất bại.
+Signatures are computed over a **byte sequence**, not the abstract meaning of JSON, XML, or an object. Transformations such as changing encoding, replacing newlines, reordering JSON fields, normalizing Unicode, or stripping whitespace can alter bytes and break verification.
 
-Nếu protocol muốn ký nội dung có cấu trúc, phải xác định rõ:
-- Encoding, thường là UTF-8.
-- Representation/canonical serialization (hoặc ký raw payload bytes).
-- Độ dài, thứ tự, kiểu trường và giới hạn kích thước.
-- Có trường nào nằm ngoài chữ ký không? Đặc biệt chú ý `issuer`, `kid`, `audience`, `action`, `expires`, `nonce`.
-- Version và purpose/domain của loại thông điệp.
+If a protocol signs structured content, it must define explicitly:
+- Encoding, typically UTF-8.
+- Representation/canonical serialization (or signing raw payload bytes).
+- Lengths, field ordering, field types, and size limits.
+- Whether any fields fall outside the signature. Pay special attention to `issuer`, `kid`, `audience`, `action`, `expires`, and `nonce`.
+- Message version and purpose/domain.
 
-Không dùng `Map.toString()`, thứ tự một `HashMap` hoặc cách nối giá trị không có escape/length prefix làm canonical serialization.
+Never use `Map.toString()`, `HashMap` iteration order, or unescaped/unlength-prefixed concatenation as canonical serialization.
 
-## 3. Ví dụ 1: chữ ký thật nhưng danh tính giả
+## 3. Example 1: Valid Signature, Forged Identity
 
-Chúng ta tạo **hai cặp khóa Ed25519**:
-- `trusted`: private/public key của dịch vụ `release-service`, giả định public key đã được provision từ **nguồn tin cậy ngoài request**.
-- `attacker`: key pair hoàn toàn khác mà kẻ tấn công tự sinh.
+We generate **two Ed25519 key pairs**:
+- `trusted`: the private/public keys of `release-service`, assuming its public key was provisioned from a **trusted out-of-band source**.
+- `attacker`: an entirely separate key pair generated by an attacker.
 
-Cả hai đều có thể ký cùng một message ghi `issuer=release-service`. Phép xác minh dưới key của attacker vẫn đúng về mật mã, nhưng không tạo ra quyền sử dụng danh tính `release-service`.
+Both can sign the same message claiming `issuer=release-service`. Verification under the attacker's key succeeds cryptographically, yet grants no right to claim the `release-service` identity.
 
-### 3.1. Mã chạy độc lập — `Ed25519IdentityBoundaryDemo.java`
+### 3.1. Standalone Code — `Ed25519IdentityBoundaryDemo.java`
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -200,14 +200,14 @@ public class Ed25519IdentityBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 Ed25519IdentityBoundaryDemo.java
 java Ed25519IdentityBoundaryDemo
 ~~~
 
-**Stdout chính xác** (đã kiểm tra bằng JDK 24):
+**Exact stdout** (verified on JDK 24):
 
 ~~~text
 attackerKeyVerifies=true
@@ -218,27 +218,27 @@ decodedUntrustedKeyStillVerifies=true
 decodedKeyEqualsPinned=false
 ~~~
 
-### 3.2. Đọc kết quả cho đúng
+### 3.2. Interpreting the Results Correctly
 
-**`attackerKeyVerifies=true`:** Attacker biết private key của mình và tạo chữ ký hợp lệ. Điều này không có gì đáng ngạc nhiên: bất kỳ ai cũng có thể tự sinh Ed25519 key pair và ký dữ liệu họ muốn.
+**`attackerKeyVerifies=true`:** The attacker knows their own private key and created a valid signature. Nothing is surprising here: anyone can generate an Ed25519 key pair and sign whatever they want.
 
-**`trustedKeyRejectsAttackerSignature=true`:** Khi cùng message và chữ ký của attacker được xác minh bằng **public key đã pin của release-service**, phép kiểm tra không chấp nhận. Đây chính là ranh giới trust.
+**`trustedKeyRejectsAttackerSignature=true`:** When the same message and attacker signature are checked against the **pinned public key of `release-service`**, verification fails. That is the trust boundary.
 
-**`trustedSignatureVerifies=true`:** Chữ ký do private key tương ứng với public key đã pin tạo ra xác minh đúng. Nhưng bước **authorization** vẫn cần kiểm tra riêng; chưa nên cấp quyền chỉ nhờ dòng `true` này.
+**`trustedSignatureVerifies=true`:** The signature created by the private key paired with the pinned public key verifies cleanly. Still, **authorization** must be checked separately; never grant privileges solely from this `true`.
 
-**`changedBytesRejected=true`:** Thay một byte của payload khiến chữ ký cũ không hợp lệ. Chữ ký bảo vệ **byte representation được ký**; nếu nội dung business được parse/biến đổi, ứng dụng phải có quy tắc đồng nhất.
+**`changedBytesRejected=true`:** Altering a single payload byte invalidates the signature. A signature protects the **signed byte representation**; if business logic parses or transforms content, the application must enforce consistent rules.
 
-**`decodedUntrustedKeyStillVerifies=true`:** Một public key attacker gửi dưới dạng SubjectPublicKeyInfo bytes có thể được `KeyFactory` parse thành `PublicKey` và vẫn xác minh chữ ký attacker. **Parse/deserialize key không biến nó thành trusted key.**
+**`decodedUntrustedKeyStillVerifies=true`:** An attacker-supplied public key in SubjectPublicKeyInfo bytes can be parsed by `KeyFactory` into a `PublicKey` and still verify the attacker's signature. **Parsing or deserializing a key does not make it a trusted key.**
 
-**`decodedKeyEqualsPinned=false`:** SPKI bytes của attacker khác khóa đã được pin. Trong demo, `Arrays.equals` đủ để minh họa khác biệt của hai key; trong ứng dụng bảo mật, cần so key material/identifier qua bản tin cậy, và nếu so secret thì dùng so sánh phù hợp chống timing leakage. Chống key substitution chủ yếu là **nguồn cấp khóa đáng tin**, không phải bản thân hàm so sánh.
+**`decodedKeyEqualsPinned=false`:** The attacker's SPKI bytes do not match the pinned key. In the demo, `Arrays.equals` suffices to show the two public keys differ; in security-critical code, compare key material/identifiers against trusted records, and when comparing secrets use constant-time comparisons against timing leakage. Preventing key substitution relies primarily on a **trusted key source**, not the comparison function itself.
 
-> Trong demo, `trusted` và `attacker` được sinh mới mỗi lần chạy chỉ để minh họa. Trong hệ thống thật, khóa tin cậy của release-service phải được **cấp phát và phân phối qua quy trình tin cậy**, không thể tự tạo một key “trusted” mới cho mỗi request.
+> In the demo, `trusted` and `attacker` are generated fresh on each run purely for illustration. In a real system, `release-service`'s trusted key must be **provisioned and distributed through a trusted process**, never minted on the fly per request.
 
-## 4. Vì sao việc kèm public key hoặc chứng thư chưa đủ chứng minh danh tính?
+## 4. Why Attaching a Public Key or Certificate Does Not Prove Identity
 
-### 4.1. Public key do request tự đưa vào: chỉ là input không tin cậy
+### 4.1. Request-Supplied Public Keys Are Untrusted Input
 
-Đây là thiết kế dễ bị key substitution:
+This design is vulnerable to key substitution:
 
 ~~~text
 Request:
@@ -249,19 +249,19 @@ Request:
 
 Server:
   Verify(public_key FROM REQUEST, payload, signature) == true
-  => (SAI) authenticated_issuer = "release-service"
+  => (WRONG) authenticated_issuer = "release-service"
 ~~~
 
-Server chỉ chứng minh attacker có private key của public key attacker đã gửi. **Không có mối liên hệ đáng tin giữa public key đó và release-service.**
+The server merely proved the attacker holds the private key matching the public key the attacker sent. **There is no trusted link between that public key and `release-service`.**
 
-**Thiết kế đúng:** Server lấy public key từ **trusted registry**, được provision ngoài request hoặc được ràng buộc với một chuỗi chứng thư đã validate tới trust anchor tin cậy. Payload có thể chứa `kid` làm **gợi ý chọn key** trong registry nhưng `kid` không tự làm key đáng tin.
+**Correct design:** The server retrieves the public key from a **trusted registry** provisioned out-of-band, or bound to a certificate chain validated up to a trusted trust anchor. A payload may carry `kid` as a **lookup hint** inside that registry, but `kid` alone does not confer trust.
 
-### 4.2. Key pinning / registry theo service hoặc tenant
+### 4.2. Key Pinning / Registry per Service or Tenant
 
-Một hệ thống nội bộ có thể lưu:
+An internal system might store:
 
 ~~~text
-trusted signer registry (được cấu hình/provision an toàn):
+trusted signer registry (securely configured/provisioned):
   kid: "prod-key-1"
   algorithm: Ed25519
   principal: "release-service"
@@ -272,12 +272,12 @@ trusted signer registry (được cấu hình/provision an toàn):
   rotation_policy: <managed out-of-band>
 ~~~
 
-Đường tin cậy:
+Trust flow:
 
 ~~~text
-Untrusted request --kid--> tra trong trusted registry
+Untrusted request --kid--> look up in trusted registry
                                |
-                   không thấy: REJECT
+                   not found: REJECT
                                |
                           trusted public key
                                |
@@ -290,72 +290,72 @@ Untrusted request --kid--> tra trong trusted registry
                        ALLOW or REJECT
 ~~~
 
-**Không được** lấy `kid` rồi tự tạo mục trust mới từ `public_key` của request. Nếu `kid` dùng để gọi URL/đọc file, cần giới hạn lookup theo danh sách/namespace được phép, không nối tùy ý vào đường dẫn hay truy cập mạng.
+**Never** take `kid` and automatically register a new trust entry from the request's `public_key`. If `kid` is used to query a URL or read a file, constrain lookups to an allowed list or namespace—never concatenate it blindly into file paths or network requests.
 
-Các mục registry cần được cấp quyền cập nhật; key rotation, thu hồi/disable và tenant isolation phải được thực hiện qua một control plane đáng tin. Việc ai **có quyền ghi registry** quan trọng không kém thuật toán chữ ký.
+Registry updates must be strictly authorized; key rotation, revocation/disabling, and tenant isolation must occur through a trusted control plane. Who **has write access to the registry** matters just as much as the signature algorithm itself.
 
-### 4.3. X.509/PKIX: xác minh chuỗi và mục đích, không chỉ parse certificate
+### 4.3. X.509/PKIX: Validate the Chain and Purpose, Not Just Parsing
 
-Trong mô hình PKI:
-1. Bên gửi có thể kèm **end-entity certificate** và các intermediate certificates.
-2. Verifier xây/kiểm tra đường chứng thư với `CertPathValidator.getInstance("PKIX")`, trust anchors **do verifier tự tin cậy**.
-3. Kiểm tra tính hợp lệ theo thời gian, các ràng buộc CA/path, key usage/extended key usage theo ứng dụng, revocation policy theo yêu cầu, và **định danh được chứng nhận** (DNS name, URI, service identity hoặc subject claim theo profile).
-4. Chỉ sau đó mới gắn public key trong end-entity cert với một principal cụ thể, và kiểm tra chữ ký EdDSA trên payload với khóa ấy.
-5. Cuối cùng áp dụng **authorization** và các kiểm tra ngữ cảnh.
+In a PKI model:
+1. The sender may include an **end-entity certificate** and intermediate certificates.
+2. The verifier builds and validates the certificate path using `CertPathValidator.getInstance("PKIX")` against trust anchors **trusted by the verifier itself**.
+3. Check validity periods, CA/path constraints, application-specific key usage / extended key usage, revocation policies as required, and the **certified identity** (DNS name, URI, service identity, or subject claim per profile).
+4. Only then bind the public key in the end-entity certificate to a specific principal, and verify the EdDSA signature on the payload using that key.
+5. Finally, apply **authorization** and context checks.
 
-Một certificate **được parse thành công** bằng `CertificateFactory` không có nghĩa đã validate. Một certificate **tự ký** có chữ ký đúng dưới public key của chính nó cũng không tự trở thành tin cậy; trust anchor phải được chỉ định độc lập. Ngay cả một path PKIX hợp lệ cũng **không đủ** nếu certificate chứng nhận danh tính/usage **khác** danh tính/usage ứng dụng đang cần.
+A certificate **successfully parsed** by `CertificateFactory` has not been validated. A **self-signed** certificate whose signature verifies under its own public key does not become trusted either; trust anchors must be established independently. Even a valid PKIX path is **insufficient** if the certificate attests an identity or key usage **different** from what the application requires.
 
-**Cần phân biệt hai “X.509” thường thấy:**
+**Distinguish two common uses of "X.509":**
 
-- `X509EncodedKeySpec` đọc public key từ **SubjectPublicKeyInfo** encoded bytes; đây **không phải** X.509 certificate và không bao gồm một PKIX path đáng tin cậy.
-- `X509Certificate` là một chứng thư có issuer/subject/validity/extensions/signature. Nó vẫn cần trust path và identity policy.
+- `X509EncodedKeySpec` reads a public key from **SubjectPublicKeyInfo** encoded bytes; this is **not** an X.509 certificate and carries no trusted PKIX chain.
+- `X509Certificate` is a certificate with issuer, subject, validity, extensions, and signature. It still requires trust path and identity policy validation.
 
-Đừng nhầm `certificate.verify(certificate.getPublicKey())` với “đã được CA đáng tin xác nhận”: với certificate tự ký, lệnh đó chỉ chứng minh chữ ký tự ký khớp public key bên trong certificate.
+Never mistake `certificate.verify(certificate.getPublicKey())` for "verified by a trusted CA": for a self-signed certificate, that call only proves the self-signature matches the key inside the certificate itself.
 
-## 5. Ràng buộc dữ liệu đã ký với đúng mục đích và ngữ cảnh
+## 5. Binding Signed Data to Its Exact Purpose and Context
 
-Một chữ ký Ed25519 không tự hiểu từ `"publish"` là “lệnh triển khai trong hệ thống A”, hay từ `"admin"` là một principal đáng tin. Hãy đưa đầy đủ **security-relevant fields** vào phần bytes được ký.
+An Ed25519 signature does not inherently know that `"publish"` means "a deployment command in system A," or that `"admin"` is a trusted principal. Include all **security-relevant fields** inside the signed bytes.
 
-| Trường | Tại sao nên nằm trong signed bytes? | Kiểm tra thêm ngoài crypto |
+| Field | Why include it in signed bytes? | Additional non-crypto checks |
 | --- | --- | --- |
-| Protocol/domain/version | Chống một chữ ký bị tái sử dụng sang protocol khác | Chỉ chấp nhận version/purpose đã cấu hình |
-| `kid` | Chống thay thế key routing metadata mà không thay chữ ký | Chỉ chọn key từ trusted allowlist |
-| `issuer` / tenant | Gắn claim với ngữ cảnh signer | So claim với identity ánh xạ từ trusted key |
-| `audience` / recipient | Chặn mang token từ dịch vụ A sang B | So với audience hiện tại, không tin claim tùy ý |
-| `action` / scope | Ngăn đổi hành động trên đường truyền | Kiểm tra quyền của principal từ policy |
-| `resource` | Ngăn dùng chữ ký cho tài nguyên khác | Kiểm tra quyền trên đúng tài nguyên |
-| `expiresAt` và, nếu cần, `notBefore` | Giới hạn thời gian hiệu lực | Dùng clock và chính sách lệch giờ có kiểm soát |
-| `nonce` / request ID / sequence | Giảm nguy cơ phát lại | Lưu trạng thái đã dùng, check atomically |
-| Payload/body/hash theo chuẩn | Bảo vệ đúng dữ liệu được phê duyệt | Validate schema, size, semantics |
+| Protocol / domain / version | Prevents reusing a signature across different protocols | Accept only configured versions/purposes |
+| `kid` | Prevents altering key routing metadata without invalidating the signature | Select keys only from a trusted allowlist |
+| `issuer` / tenant | Binds claims to the signer's context | Match claim against the identity mapped from the trusted key |
+| `audience` / recipient | Blocks replaying a token from service A against service B | Compare against the local audience; never trust arbitrary claims |
+| `action` / scope | Prevents tampering with the action in transit | Enforce principal permissions from policy |
+| `resource` | Prevents applying the signature to another resource | Check authorization on that exact resource |
+| `expiresAt` and, if needed, `notBefore` | Bounds validity lifetime | Use a trusted clock and controlled skew policy |
+| `nonce` / request ID / sequence | Reduces replay risk | Persist used state and check atomically |
+| Canonical payload / body / hash | Protects the exact approved data | Validate schema, size, and semantics |
 
-**Chỉ ký những trường này chưa phải đủ.** Nếu signer đã được cấp key nhưng không có quyền `delete`, nó vẫn có thể **ký một message chứa `action=delete`** với chữ ký đúng. Server phải kiểm tra allowed actions từ policy do verifier tin cậy, không tự tin vào role/scope được bên ký tự khai báo.
+**Signing these fields alone is not enough.** If a signer was issued a key without `delete` permission, it can still **sign a message containing `action=delete`** with a valid signature. The server must enforce allowed actions from a verifier-trusted policy rather than trusting roles or scopes declared by the signer.
 
-### 5.1. Domain separation ở tầng ứng dụng
+### 5.1. Application-Layer Domain Separation
 
-`Signature.getInstance("Ed25519")` ký trên những bytes mà ứng dụng truyền cho `update(...)`. Trong ví dụ, chúng ta thêm chuỗi `release-approval/protocol-v1` vào dữ liệu đã ký, tránh dùng chữ ký của một thông điệp ở ngữ cảnh khác như một lệnh deployment.
+`Signature.getInstance("Ed25519")` signs whatever bytes the application passes to `update(...)`. In the example, we prepend `release-approval/protocol-v1` to the signed data, preventing a signature meant for another context from being accepted as a deployment command.
 
-Không nhầm application-level domain separation này với chế độ Ed25519ctx/Ed25519ph của RFC 8032. Các biến thể đó có semantics riêng; **ký một SHA-256 digest bằng Ed25519 thường không tự biến thành Ed25519ph**. Nếu tích hợp một protocol cụ thể, triển khai đúng thuật toán/parameter của protocol đã tiêu chuẩn hóa.
+Do not confuse this application-layer domain separation with RFC 8032's Ed25519ctx/Ed25519ph modes. Those variants have distinct semantics; **signing a SHA-256 digest with standard Ed25519 does not turn it into Ed25519ph**. When integrating with an established protocol, implement the exact standardized algorithm and parameters of that protocol.
 
-### 5.2. Canonical encoding và ambiguity
+### 5.2. Canonical Encoding and Ambiguity
 
-Nếu ghép không rõ ràng:
+With ambiguous concatenation:
 
 ~~~text
 tenant = "ab"  action = "c"  -> "abc"
 tenant = "a"   action = "bc" -> "abc"
 ~~~
 
-thì hai bộ field khác nhau có thể cho cùng bytes. Dùng representation **không mơ hồ**: length prefix/typed encoding hoặc một canonical serialization được quy định bởi protocol. Phải đồng ý về UTF-8, thứ tự field, endian của integer, null/empty, normalization, thời gian, cách mã hóa số, và cách xử lý field lạ.
+two distinct sets of fields produce identical bytes. Use an **unambiguous** representation: length prefixes, typed framing, or a protocol-defined canonical serialization. Both sides must agree on UTF-8, field ordering, integer endianness, null/empty handling, Unicode normalization, timestamps, number encoding, and unknown fields.
 
-Nếu ký JSON, có hai hướng phổ biến:
-- Ký **raw bytes chính xác** của một payload được coi là opaque và không tự serialize lại giữa ký–verify; nhưng phải bảo đảm consumer đọc đúng các bytes đó và không có semantic ambiguity.
-- Ký **canonical JSON/CBOR** theo định dạng/protocol được các bên thống nhất; không tự phát minh cách sắp xếp và strip whitespace chỉ vì “trông giống nhau”.
+When signing JSON, two common approaches exist:
+- Sign the **exact raw bytes** of an opaque payload without re-serializing between signing and verification, while ensuring consumers read those exact bytes without semantic ambiguity.
+- Sign **canonical JSON/CBOR** per an agreed standard/protocol; do not invent ad-hoc key sorting and whitespace stripping simply because outputs "look alike."
 
-Đừng để signer kiểm tra một dạng còn phần authorization parse một dạng khác (parser differential), vì khi đó chữ ký có thể hợp lệ cho bytes nhưng policy diễn giải không giống điều được phê duyệt.
+Never let the signature verifier inspect one form while authorization parses another (a parser differential), because the signature could verify over bytes whose parsed policy interpretation differs from what was approved.
 
-## 6. Ví dụ 2: chữ ký hợp lệ phải đi qua trust, authorization và replay checks
+## 6. Example 2: A Valid Signature Must Still Pass Trust, Authorization, and Replay Checks
 
-Chương trình tạo một registry **do verifier giữ**: `prod-key-1` là public key của `release-service`, chỉ được `publish` cho `deploy-api`. Yêu cầu mang các field được ký bằng Ed25519. Để tránh phụ thuộc canonical JSON trong một bài về identity trust, demo dùng format nhị phân **có trường độ dài rõ ràng** qua `DataOutputStream`:
+This program builds a **verifier-held** registry: `prod-key-1` is `release-service`'s public key, permitted only to `publish` to `deploy-api`. Requests carry fields signed with Ed25519. To avoid relying on canonical JSON in a lesson focused on identity trust, the demo uses a **length-prefixed binary format** via `DataOutputStream`:
 
 ~~~text
 field(domain = "release-approval/protocol-v1")
@@ -369,9 +369,9 @@ field(nonce)
 field(s) = int32(byteLengthOfUtf8(s)) || UTF8(s)
 ~~~
 
-Tất cả các field quan trọng đều nằm trong chữ ký. Phần mã là **mô hình học tập**, không phải giao thức mạng tiêu chuẩn. Ứng dụng thật cần schema versioning, giới hạn tổng kích thước, parser có kiểm tra độ dài và chính sách exception/fail closed.
+Every critical field is covered by the signature. This code is a **learning model**, not a standard wire protocol. Production systems need schema versioning, total size limits, length-checking parsers, and fail-closed exception handling.
 
-### 6.1. Mã chạy độc lập — `TrustedEd25519EnvelopeDemo.java`
+### 6.1. Standalone Code — `TrustedEd25519EnvelopeDemo.java`
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -516,14 +516,14 @@ public class TrustedEd25519EnvelopeDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TrustedEd25519EnvelopeDemo.java
 java TrustedEd25519EnvelopeDemo
 ~~~
 
-**Stdout chính xác** (đã đối chiếu trên JDK 24):
+**Exact stdout** (verified on JDK 24):
 
 ~~~text
 acceptedFirst=true
@@ -538,38 +538,38 @@ untrustedKidRejected=true
 editedPayloadFailsCrypto=true
 ~~~
 
-### 6.2. Điều gì được chứng minh?
+### 6.2. What Does This Prove?
 
-- `acceptedFirst=true`: đúng key trong registry, đúng principal, đúng audience, đúng action, chưa hết hạn và nonce chưa từng chấp nhận.
-- `replayRejected=true`: cùng một message + chữ ký đã **vẫn verify cryptographically**, nhưng không được chấp nhận lần thứ hai.
-- `wrongAudienceRejected=true`: dù service thật đã ký, request dành cho `other-api` không được dùng tại `deploy-api`.
-- `validButUnauthorizedSignature=true` cùng `unauthorizedRejected=true`: signer **đáng tin** vẫn có thể ký một lệnh `delete` mà chính sách không cho phép. Đây là ranh giới **authentication → authorization**.
-- `issuerMismatchRejected=true`: key pin cho `release-service` không được biến thành `finance-admin` chỉ vì trường `issuer` có nội dung ấy.
-- `expiredRejected=true`: chữ ký không tự có hạn; expiry là một ràng buộc **do protocol và verifier cùng thi hành**.
-- `forgedSignatureIsValidUnderAttackerKey=true` nhưng `untrustedKidRejected=true`: attacker có thể ký bằng key riêng; registry **không có key ấy**, nên không chấp nhận.
-- `editedPayloadFailsCrypto=true`: thay action sau khi ký khiến cùng chữ ký xác minh thất bại với message bytes mới.
+- `acceptedFirst=true`: key exists in registry, principal matches, audience matches, action is permitted, not expired, and nonce was not previously seen.
+- `replayRejected=true`: the exact same message and signature **still verify cryptographically**, yet are rejected the second time.
+- `wrongAudienceRejected=true`: even though the legitimate service signed it, a request meant for `other-api` is rejected by `deploy-api`.
+- `validButUnauthorizedSignature=true` alongside `unauthorizedRejected=true`: a **trusted** signer can still sign a `delete` command disallowed by policy. This is the **authentication → authorization** boundary.
+- `issuerMismatchRejected=true`: a key pinned to `release-service` cannot impersonate `finance-admin` merely because the `issuer` field says so.
+- `expiredRejected=true`: signatures do not expire on their own; expiration is a constraint **enforced by the protocol and verifier**.
+- `forgedSignatureIsValidUnderAttackerKey=true` yet `untrustedKidRejected=true`: an attacker can sign with their own key; the registry **lacks that key**, so the request is rejected.
+- `editedPayloadFailsCrypto=true`: changing `action` after signing causes verification with the same signature to fail on the new message bytes.
 
-**Không có “giải mã” để nhận danh tính từ signature bytes.** Danh tính tin cậy chỉ đến từ ánh xạ `trustedKey → principal` mà verifier kiểm soát.
+**There is no "decryption" step that extracts identity from signature bytes.** Trusted identity comes solely from the `trustedKey → principal` mapping controlled by the verifier.
 
-### 6.3. Giới hạn của ví dụ để không dùng sai trong production
+### 6.3. Demo Limitations to Avoid Misuse in Production
 
-- `Map.of(...)` giả lập trusted registry, được khởi tạo ở chương trình để test. Hệ thống thật phải **provision khóa từ nguồn đáng tin** (ví dụ cấu hình ký số/hệ thống cấp khóa/certificate policy), có rotation và thu hồi.
-- `now = 1_800_000_000L` là clock **cố định chỉ phục vụ test**. Ở production dùng clock tin cậy của verifier như `Instant.now()`/`Clock`, có quy tắc thời gian rõ ràng. Không để client quyết định “bây giờ là mấy giờ”.
-- `now + 300` diễn tả thời hạn tối đa đơn giản. Mã production phải xử lý overflow, clock skew, giới hạn `notBefore`/`issuedAt` và chính sách expiresAt phù hợp.
-- `HashSet` trong demo chạy một luồng. Với nhiều request, `nonce`/request ID phải được **check-and-insert atomically**, có TTL phù hợp và trạng thái chia sẻ giữa các node nếu ứng dụng phân tán; không dùng `contains` rồi `add` tách rời trong môi trường cạnh tranh.
-- Key `kid` + nonce là khóa replay cache minh họa. Trong hệ thống thật, chọn scope (principal, tenant, audience, key rotation) cho phù hợp; bảo đảm nonce không thể dùng lại sau khi chính sách hết hạn/khởi động lại khi vẫn còn hiệu lực.
-- Bản encoding có một field-length cap nhưng không phải complete parser, không có transport schema/hardening đầy đủ. Production nên dùng một protocol/serialization có đặc tả rõ ràng và giới hạn message size.
-- Các hàm demo dùng `throws Exception` để nhìn rõ API. Dịch vụ thật phải phân loại malformed input, unsupported algorithms, invalid keys, exception, key revocation rồi **reject**, không bỏ qua.
-- Việc `accept(...)` check một số policy trước khi verify chỉ là **nhánh từ chối không có side effect cấp quyền**. Bất kỳ hành động cấp quyền/chấp nhận request đều phải xảy ra **sau** khi toàn bộ chữ ký, trust và policy thành công.
-- `Signature` có trạng thái qua `initSign/initVerify/update/sign/verify`; trong code minh họa tạo engine mới mỗi lần. Đừng chia sẻ một instance `Signature` giữa các threads mà không có thiết kế đồng bộ phù hợp.
+- `Map.of(...)` simulates a trusted registry initialized in code for testing. Real systems must **provision keys from a trusted source** (such as signed configuration, key distribution, or certificate policies) with rotation and revocation.
+- `now = 1_800_000_000L` is a **fixed test clock**. In production, use the verifier's trusted clock (`Instant.now()`/`Clock`) with clear time rules. Never let the client dictate "what time it is now."
+- `now + 300` illustrates a simple max lifetime. Production code must handle overflow, clock skew, `notBefore`/`issuedAt` bounds, and proper `expiresAt` policies.
+- `HashSet` in the demo is single-threaded. Under concurrent requests, `nonce`/request ID must be **checked and inserted atomically**, with an appropriate TTL and shared state across nodes in distributed apps; never separate `contains` and `add` under concurrency.
+- `kid` + `nonce` is an illustrative replay-cache key. In real systems, choose an appropriate scope (principal, tenant, audience, key rotation) and ensure nonces cannot be reused after cache expiration or restarts while still within validity.
+- The encoding includes a field-length cap, yet is not a complete parser and lacks full transport schema hardening. Production should use a well-specified protocol/serialization with strict message size limits.
+- Demo methods use `throws Exception` for API clarity. Real services must classify malformed inputs, unsupported algorithms, invalid keys, exceptions, and key revocation, then **reject** without ignoring errors.
+- Checking some policies in `accept(...)` before `verify` is merely a **non-privileged rejection shortcut**. Any privilege-granting or request-acceptance action must happen **only after** all signature, trust, and policy checks succeed.
+- `Signature` holds state across `initSign/initVerify/update/sign/verify`; the demo creates a fresh engine each time. Never share a single `Signature` instance across threads without proper synchronization.
 
-## 7. Ed448 cũng chịu đúng ranh giới trust
+## 7. Ed448 Shares the Same Trust Boundaries
 
-Ed448 là biến thể EdDSA khác, hỗ trợ qua `KeyPairGenerator.getInstance("Ed448")` và `Signature.getInstance("Ed448")` khi JCA provider của JDK có thuật toán đó. Cơ chế xác minh chữ ký **không tự xác định danh tính** với Ed448 cũng y như Ed25519.
+Ed448 is another EdDSA variant supported via `KeyPairGenerator.getInstance("Ed448")` and `Signature.getInstance("Ed448")` when available in the JDK's JCA provider. Signature verification **does not self-authenticate identity** in Ed448 any more than in Ed25519.
 
-### 7.1. Chương trình Ed448 độc lập
+### 7.1. Standalone Ed448 Program
 
-**Tệp `Ed448SmokeTest.java`:**
+**File `Ed448SmokeTest.java`:**
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -603,14 +603,14 @@ public class Ed448SmokeTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 Ed448SmokeTest.java
 java Ed448SmokeTest
 ~~~
 
-Kết quả trong môi trường JDK 24:
+Output on JDK 24:
 
 ~~~text
 ed448Valid=true
@@ -618,155 +618,155 @@ signatureBytes=114
 changedMessageRejected=true
 ~~~
 
-Ed448 trong RFC 8032 có chữ ký **114 bytes**; Ed25519 có chữ ký **64 bytes**. Kích thước chữ ký là thuộc tính định dạng, **không phải bằng chứng một key thuộc về danh tính nào**. Cũng không thay thế việc kiểm tra provenance của key, certificate chain, issuer, audience hay quyền.
+In RFC 8032, Ed448 produces **114-byte** signatures; Ed25519 produces **64-byte** signatures. Signature size is a format property, **not proof that a key belongs to any identity**. Nor does it replace checking key provenance, certificate chains, issuers, audiences, or permissions.
 
-## 8. Các tình huống tấn công và phản ứng đúng
+## 8. Attack Scenarios and Correct Responses
 
-### 8.1. Key substitution
+### 8.1. Key Substitution
 
-**Tấn công:** API cho phép request kèm `public_key` rồi dùng ngay để verify, sau đó gán danh tính từ trường `issuer`.
+**Attack:** An API accepts an inline `public_key` in the request, uses it directly to verify, and trusts the identity claimed in `issuer`.
 
-**Kết quả:** Attacker tạo key, tự ký, tự nhận danh tính khác; `verify==true`.
+**Result:** An attacker generates a key, self-signs, and impersonates another identity; `verify==true`.
 
-**Phòng chống:** Lấy public key từ trusted mapping hoặc PKIX path/identity validation đúng chính sách; không tin public key do request tự phát làm anchor.
+**Defense:** Retrieve the public key from a trusted mapping or policy-compliant PKIX path/identity validation; never treat a request-supplied public key as a trust anchor.
 
-### 8.2. Self-signed certificate masquerading
+### 8.2. Self-Signed Certificate Masquerading
 
-**Tấn công:** Request kèm certificate tự ký, code chỉ kiểm tra chữ ký của certificate bằng chính public key trong certificate và tin subject name.
+**Attack:** A request attaches a self-signed certificate; code only verifies the certificate's signature using the certificate's own public key and trusts its subject name.
 
-**Kết quả:** Attacker tự tạo certificate có `CN=release-service` và tự ký; việc ký certificate tự nó không làm CA trở thành trusted.
+**Result:** An attacker creates a certificate with `CN=release-service` and self-signs it; signing the certificate does not make it a trusted CA.
 
-**Phòng chống:** Chỉ tin trust anchors provision ngoài request; validate PKIX path và identity/usage; không tự động “trust on first use” nếu protocol không thiết kế và chấp nhận rõ ràng chính sách TOFU đó.
+**Defense:** Trust only out-of-band provisioned trust anchors; validate the PKIX path and identity/usage; never enable "trust on first use" unless the protocol explicitly specifies and accepts a TOFU policy.
 
-### 8.3. Algorithm confusion / untrusted `alg`
+### 8.3. Algorithm Confusion / Untrusted `alg`
 
-**Tấn công:** Payload đưa `alg=none` hoặc tên thuật toán khác, ứng dụng tự chọn verifier theo giá trị do attacker điều khiển mà không có policy chặt.
+**Attack:** A payload specifies `alg=none` or another algorithm name, and the application picks a verifier from the attacker-controlled value without strict policy enforcement.
 
-**Phòng chống:** Ràng buộc thuật toán với key đã provision và protocol allowlist; không chấp nhận thuật toán yếu/không được phép, không tự fallback khi verify sai. `kid` chỉ chọn **một trusted record**, không áp đặt trust.
+**Defense:** Bind the algorithm to the provisioned key record and a protocol allowlist; reject weak or disallowed algorithms, and never silently fall back on verification failure. `kid` selects only an **existing trusted record**, never conferring trust on its own.
 
-### 8.4. Cross-protocol / cross-service replay
+### 8.4. Cross-Protocol / Cross-Service Replay
 
-**Tấn công:** Một chữ ký hợp lệ cho `service-A` được chuyển sang `service-B`; hai nơi tình cờ parse cùng bytes và dùng cùng key.
+**Attack:** A valid signature intended for `service-A` is forwarded to `service-B`; both happen to parse the same bytes and share the same key.
 
-**Phòng chống:** Đưa domain/purpose/version và audience của từng protocol vào phần đã ký; mỗi verifier so với giá trị **cục bộ đang mong đợi**.
+**Defense:** Include each protocol's domain/purpose/version and audience in the signed bytes; each verifier checks against its **locally expected** values.
 
-### 8.5. Valid signer, unauthorized action
+### 8.5. Valid Signer, Unauthorized Action
 
-**Tấn công:** Một service có Ed25519 key hợp lệ nhưng chỉ được phép `publish` ký payload `action=delete`. Nếu server tin trường action đã ký nghĩa là được cấp quyền, nó có thể nâng quyền ngoài ý muốn.
+**Attack:** A service holding a valid Ed25519 key authorized only for `publish` signs a payload containing `action=delete`. If the server treats the signed action field as authorization, unintended privilege escalation occurs.
 
-**Phòng chống:** `Signature.verify` xác nhận key đã ký **đúng những bytes đó**, không xác nhận quyền. Kiểm tra ACL/RBAC/ABAC/tenant/resource policy độc lập từ trusted principal.
+**Defense:** `Signature.verify` confirms the key signed **those exact bytes**, not authorization. Enforce ACL/RBAC/ABAC/tenant/resource policies independently based on the trusted principal.
 
-### 8.6. Replay dù chữ ký vẫn đúng
+### 8.6. Replay Despite a Valid Signature
 
-**Tấn công:** Attacker copy một request đã ký hợp lệ rồi gửi lại nhiều lần.
+**Attack:** An attacker copies a validly signed request and resends it multiple times.
 
-**Phòng chống:** Nonce/idempotency key/monotonic sequence được ký, thời hạn sống ngắn, replay cache/check-and-insert atomically. `Signature.verify` sẽ tiếp tục đúng với cùng signature và cùng bytes — đây là đặc tính của chữ ký, không phải bug.
+**Defense:** Sign a nonce, idempotency key, or monotonic sequence number, enforce short lifetimes, and use a replay cache with atomic check-and-insert. `Signature.verify` will continue returning `true` for the same signature and bytes—that is how signatures work, not a bug.
 
-### 8.7. Key compromise và trạng thái thu hồi
+### 8.7. Key Compromise and Revocation Status
 
-**Tình huống:** Private key thật bị lộ. Attacker ký đúng bằng key từng được hệ thống pin.
+**Scenario:** A legitimate private key leaks. An attacker signs messages using the key pinned by the system.
 
-**Kết quả:** Crypto vẫn `true`, key mapping vẫn nói `release-service` nếu registry chưa được cập nhật. Chữ ký không tự phát hiện khóa bị lộ.
+**Result:** Cryptography still returns `true`, and the key mapping still identifies `release-service` until the registry is updated. Signatures cannot detect compromised keys by themselves.
 
-**Phòng chống:** Bảo vệ private keys bằng quản lý khóa/HSM/KMS theo khả năng, kiểm soát quyền ký, giám sát, quy trình revoke/rotate, cập nhật trust registry và xử lý chứng thư revoked theo chính sách. Định nghĩa cách xử lý các chữ ký lịch sử, timestamp và effective time rõ ràng.
+**Defense:** Protect private keys using key management / HSM / KMS where feasible, restrict signing access, monitor usage, maintain revocation/rotation workflows, update trust registries, and check certificate revocation per policy. Explicitly define how historical signatures, timestamps, and effective times are handled.
 
-### 8.8. Canonicalization và parser disagreement
+### 8.8. Canonicalization and Parser Disagreement
 
-**Tình huống:** Một hệ thống verify chữ ký trên raw JSON, hệ thống sau đó parse JSON với quy tắc khác (duplicate keys, number representation, Unicode). Nếu các thành phần diễn giải khác nhau, quyết định authorization có thể sai dù chữ ký đúng với bytes.
+**Scenario:** One component verifies the signature over raw JSON, while a downstream component parses JSON with different rules (duplicate keys, number representations, Unicode). If components interpret data differently, authorization decisions can be wrong even though the signature matched the bytes.
 
-**Phòng chống:** Kiểm tra canonical encoding/duplicate keys/schema nhất quán; chỉ một cấu trúc được diễn giải theo một policy; dùng serialization/protocol được tiêu chuẩn hóa khi cần tính tương tác.
+**Defense:** Enforce consistent canonical encoding, duplicate-key rejection, and schema validation; ensure a single interpretation across components; use standardized serializations/protocols for interoperability.
 
-## 9. Triển khai trong hệ thống thực tế
+## 9. Deployment in Real Systems
 
-### 9.1. Một checklist xác minh cho server
+### 9.1. Server Verification Checklist
 
-- [ ] **Trust source:** Public key được provision an toàn hoặc lấy qua PKIX path đã validate tới trust anchor tin cậy.
-- [ ] **Principal binding:** Key được map tới issuer/tenant/service/subject identity theo chính sách, không suy ra từ claim tự xưng.
-- [ ] **Algorithm binding:** Ed25519/Ed448 được ấn định bởi trusted key record/protocol; reject key/algorithm mismatch, không downgrade.
-- [ ] **Exact signed bytes:** Kiểm tra signature trên chính bytes mà business logic sử dụng, có canonicalization không mơ hồ.
-- [ ] **Context binding:** Domain/purpose/version, key ID, issuer, audience, action/resource, expiry/nonce nằm trong phần có chữ ký khi áp dụng.
-- [ ] **Validation:** Field types, max size, allowed values, protocol version và dữ liệu đầu vào được kiểm tra; malformed input bị reject.
-- [ ] **Authorization:** Trusted principal có quyền hành động trên tài nguyên/tenant này; chữ ký không thay kiểm tra quyền.
-- [ ] **Freshness:** Kiểm tra clock, expiry, nonce/replay cache/sequence; xử lý đua tranh khi có nhiều node.
-- [ ] **Key lifecycle:** Rotate/disable/revoke, không sử dụng key đã bị thu hồi; cấu hình đồng bộ đến mọi verifier.
-- [ ] **Errors and observability:** Lỗi signature/trust/policy không làm request được chấp nhận; log nguyên nhân vừa đủ, không log private key hoặc bí mật.
-- [ ] **Negative tests:** Thử attacker key, sửa bytes, đổi audience/issuer, replay, hết hạn, key chưa provision và valid signer thiếu quyền.
+- [ ] **Trust source:** Public keys are securely provisioned or obtained through a PKIX path validated to a trusted anchor.
+- [ ] **Principal binding:** Keys map to issuer/tenant/service/subject identities via policy, not inferred from self-asserted claims.
+- [ ] **Algorithm binding:** Ed25519/Ed448 is mandated by the trusted key record/protocol; reject key/algorithm mismatches without downgrades.
+- [ ] **Exact signed bytes:** Verify the signature over the exact bytes consumed by business logic, using unambiguous canonicalization.
+- [ ] **Context binding:** Domain/purpose/version, key ID, issuer, audience, action/resource, expiry, and nonce are included in signed bytes where applicable.
+- [ ] **Validation:** Field types, max sizes, allowed values, protocol versions, and input data are validated; malformed inputs are rejected.
+- [ ] **Authorization:** The trusted principal is authorized for the action on this resource/tenant; signatures do not replace permission checks.
+- [ ] **Freshness:** Check clocks, expiration, and nonce/replay cache/sequence numbers; handle races across multi-node deployments.
+- [ ] **Key lifecycle:** Rotate, disable, and revoke keys; never accept revoked keys; synchronize updates across all verifiers.
+- [ ] **Errors and observability:** Signature/trust/policy failures never allow requests through; log sufficient diagnostic details without logging private keys or secrets.
+- [ ] **Negative tests:** Test valid attacker keys, modified bytes, swapped audience/issuer, replay, expired tokens, unprovisioned keys, and valid signers lacking permission.
 
-### 9.2. Những kiểm thử tự động nên có
+### 9.2. Automated Tests to Include
 
-| Test case | Crypto verify | Trusted identity/policy | Kết quả cuối |
+| Test case | Crypto verify | Trusted identity / policy | Final outcome |
 | --- | --- | --- | --- |
-| Key service đã pin, đúng message và policy | `true` | Hợp lệ | **ALLOW** |
-| Attacker tự ký, gửi public key của attacker | `true` **nếu dùng key attacker** | Key không nằm trong trust registry | **REJECT** |
-| Attacker ký, verifier dùng key service đã pin | `false` | Không xét cấp quyền | **REJECT** |
-| Service thật ký `action=delete` nhưng chỉ có quyền `publish` | `true` | Không đủ quyền | **REJECT** |
-| Service thật ký cho audience khác | `true` | Audience mismatch | **REJECT** |
-| Một request hợp lệ gửi lần thứ hai | `true` | Replay nonce/sequence | **REJECT** |
-| Request đúng chữ ký nhưng hết hạn | `true` | Freshness fail | **REJECT** |
-| Message đổi một byte sau ký | `false` | Không xét cấp quyền | **REJECT** |
-| `kid` không tồn tại/đã revoke | Có thể không chạy crypto | Không trusted key | **REJECT** |
-| Certificate tự ký chưa được trust | Có thể chứng minh self-signature | Không có trusted path | **REJECT** |
+| Pinned service key, valid message and policy | `true` | Valid | **ALLOW** |
+| Attacker self-signs, supplies attacker's public key | `true` **if using attacker key** | Key absent from trust registry | **REJECT** |
+| Attacker signs, verifier uses pinned service key | `false` | Authorization not reached | **REJECT** |
+| Legitimate service signs `action=delete` with only `publish` permission | `true` | Unauthorized | **REJECT** |
+| Legitimate service signs for a different audience | `true` | Audience mismatch | **REJECT** |
+| Valid request sent a second time | `true` | Replayed nonce/sequence | **REJECT** |
+| Valid signature but expired | `true` | Freshness failure | **REJECT** |
+| Message modified by one byte after signing | `false` | Authorization not reached | **REJECT** |
+| Non-existent or revoked `kid` | Crypto may be skipped | Untrusted key | **REJECT** |
+| Untrusted self-signed certificate | May pass self-signature | No trusted path | **REJECT** |
 
-### 9.3. Quy tắc kiểm tra certificate/path khi dùng PKIX
+### 9.3. Rules for Checking Certificates/Paths with PKIX
 
-Bài này không tự dựng CA/certificate chain giả để tránh đưa ra một quy trình PKI thiếu bước. Trong ứng dụng có X.509, tham khảo Java PKI Programmer's Guide và API:
-- `CertificateFactory.getInstance("X.509")` để parse chứng thư/đường chứng thư.
-- `CertPathBuilder.getInstance("PKIX")` nếu cần dựng path.
-- `CertPathValidator.getInstance("PKIX")` để validate path theo `PKIXParameters`/`TrustAnchor` được cung cấp từ **trust store độc lập**.
-- Kiểm tra identity/subjectAltName/ExtendedKeyUsage/KeyUsage theo loại chứng thư và protocol đang dùng, validity, revocation policy phù hợp và các ràng buộc riêng.
-- `endEntityCert.getPublicKey()` chỉ là một public key để dùng cho xác minh **sau khi** trust/identity được thiết lập; nó không mang trust đến chỉ vì phương thức này trả về không null.
+This lesson avoids constructing a synthetic CA/certificate chain so as not to present an incomplete PKI workflow. In applications using X.509, consult the Java PKI Programmer's Guide and APIs:
+- `CertificateFactory.getInstance("X.509")` to parse certificates/chains.
+- `CertPathBuilder.getInstance("PKIX")` if path building is required.
+- `CertPathValidator.getInstance("PKIX")` to validate paths against `PKIXParameters`/`TrustAnchor` supplied from an **independent trust store**.
+- Check identity/`subjectAltName`/`ExtendedKeyUsage`/`KeyUsage` per certificate type and protocol, along with validity, appropriate revocation policies, and custom constraints.
+- `endEntityCert.getPublicKey()` is merely a public key to verify with **after** trust and identity are established; returning non-null does not confer trust.
 
-Không lấy public key trong chứng thư do attacker gửi rồi dùng chính nó làm `TrustAnchor`. Làm như vậy xóa bỏ ranh giới trust.
+Never take a public key from a sender-supplied certificate and use it directly as a `TrustAnchor`. Doing so erases the trust boundary.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Attacker sinh một Ed25519 key pair, ký message `issuer=admin`, rồi server verify bằng public key attacker gửi. `verify==true` chứng minh điều gì?
+**Q1.** An attacker generates an Ed25519 key pair, signs `issuer=admin`, and the server verifies it using the attacker-supplied public key. What does `verify==true` prove?
 
-**Đáp án:** Chứng minh chữ ký khớp message và public key attacker đưa vào, không chứng minh attacker là `admin` hoặc có quyền admin.
+**Answer:** It proves the signature matches the message and the attacker-supplied public key; it does not prove the attacker is `admin` or holds admin privileges.
 
-**Câu 2.** Một Ed25519 key nằm trong trust registry của `report-service`, nhưng message được ký ghi `issuer=payment-service`. Có nên chấp nhận?
+**Q2.** An Ed25519 key is registered in the trust registry for `report-service`, yet the signed message states `issuer=payment-service`. Should it be accepted?
 
-**Đáp án:** Không. Cần đối chiếu issuer được ký với principal được registry ràng buộc theo key đã được tin cậy; chữ ký đúng không làm thay đổi danh tính.
+**Answer:** No. Cross-check the signed issuer against the principal bound to that trusted key in the registry; a valid signature does not override identity bindings.
 
-**Câu 3.** Một service có khóa hợp lệ chỉ được `publish`, nhưng nó ký yêu cầu `delete` và verify thành công. Có được thi hành `delete`?
+**Q3.** A service with a valid key is authorized only for `publish`, yet it signs a `delete` request and verification succeeds. Should `delete` be executed?
 
-**Đáp án:** Không. Authentication/chữ ký đúng không thay thế authorization trên action/resource.
+**Answer:** No. Authentication / a valid signature does not replace authorization checks on actions and resources.
 
-**Câu 4.** Chữ ký của một request đã được chấp nhận lần thứ nhất có thể verify đúng lần thứ hai không?
+**Q4.** Can the signature of a previously accepted request still verify as `true` on a second submission?
 
-**Đáp án:** Có. Đó là lý do cần cơ chế replay protection độc lập như nonce/sequence và expiry được ký.
+**Answer:** Yes. That is why independent replay protection—such as signed nonces/sequences and expiration—is required.
 
-**Câu 5.** `new X509EncodedKeySpec(bytes)` và `KeyFactory.generatePublic(...)` thành công có chứng minh key belongs to `release-service`?
+**Q5.** Does succeeding with `new X509EncodedKeySpec(bytes)` and `KeyFactory.generatePublic(...)` prove the key belongs to `release-service`?
 
-**Đáp án:** Không. Đó là decode public key ở định dạng SPKI; không phải xác minh chứng thư/chuỗi trust hoặc ràng buộc danh tính.
+**Answer:** No. That merely decodes an SPKI-formatted public key; it performs no certificate/chain validation or identity binding.
 
-**Câu 6.** Một certificate tự ký có `CN=release-service` và `cert.verify(cert.getPublicKey())` đúng. Có được dùng làm trust anchor mặc định không?
+**Q6.** A self-signed certificate has `CN=release-service` and `cert.verify(cert.getPublicKey())` succeeds. Can it be used as a trust anchor by default?
 
-**Đáp án:** Không. Certificate có thể do bất kỳ ai tự ký. Trust anchor phải đến từ nguồn được verifier cấu hình tin cậy độc lập; sau đó cần kiểm tra path/identity/usage.
+**Answer:** No. Anyone can self-sign a certificate. Trust anchors must come from a source independently trusted by the verifier, followed by path, identity, and usage validation.
 
-**Câu 7.** Nếu sign trên JSON rồi bên nhận tự sắp xếp trường khác thứ tự, chuyện gì xảy ra?
+**Q7.** If you sign JSON and the recipient reorders the fields, what happens?
 
-**Đáp án:** Byte representation có thể khác và chữ ký sẽ không verify, hoặc các parser có thể hiểu khác nhau. Cần quy ước ký raw bytes hoặc canonical serialization thống nhất và kiểm tra schema.
+**Answer:** Byte representations can differ and verification will fail, or parsers could interpret the data differently. Establish a contract to sign raw bytes or a consistent canonical serialization with schema validation.
 
-**Câu 8.** Đưa `purpose=release-approval/v1` vào signed bytes giúp gì?
+**Q8.** How does including `purpose=release-approval/v1` in the signed bytes help?
 
-**Đáp án:** Ràng buộc chữ ký với mục đích và version cụ thể, hạn chế lấy chữ ký hợp lệ của một protocol khác dùng sai ngữ cảnh. Verifier vẫn phải so purpose với protocol đang mong đợi.
+**Answer:** It binds the signature to a specific purpose and version, reducing the risk of a valid signature from another protocol being accepted out of context. The verifier must still check `purpose` against what the protocol expects.
 
-**Câu 9.** Nếu private key đã bị lộ, `verify==true` có bảo đảm người chủ khóa ban đầu ký không?
+**Q9.** If a private key has been compromised, does `verify==true` guarantee the original key owner signed the message?
 
-**Đáp án:** Không. Chữ ký chỉ chứng minh người tạo có khả năng dùng private key tương ứng. Cần key security, revocation/rotation, chính sách sự cố và giám sát.
+**Answer:** No. A signature only proves the creator had access to the corresponding private key. Key protection, revocation/rotation, incident response, and monitoring are required.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`Signature.verify()==true` không bằng “danh tính đáng tin”.** Nó chỉ chứng minh sự phù hợp mật mã giữa signature, message bytes và public key.
-- **Public key phải có provenance đáng tin:** pin/registry hoặc chứng thư có PKIX path và identity validation. Public key do request tự đính kèm không tạo trust.
-- **Danh tính không đồng nghĩa quyền:** key được cấp cho một principal không tự cho principal ấy thực thi mọi action.
-- **Cần ràng buộc context và freshness:** domain/version, issuer, audience, action, resource, expiry, nonce được ký rồi kiểm tra bằng policy của verifier.
-- **Chống replay và key compromise là lớp bảo vệ riêng:** chữ ký hợp lệ có thể bị phát lại hoặc được tạo từ khóa bị lộ.
-- **Dùng JCA Ed25519/Ed448 theo đúng protocol:** tạo `Signature` với thuật toán đáng tin cậy được cấu hình, verify đúng bytes, reject khi sai và không cho phép attacker tự chọn trust anchor.
-- **Luôn có negative tests:** attacker key hợp lệ, trusted signer thiếu quyền, wrong audience, replay, expired, modified payload, unknown/revoked kid, chứng thư chưa trusted.
+- **`Signature.verify()==true` does not equal "trusted identity."** It only proves cryptographic consistency among the signature, message bytes, and public key.
+- **Public keys require trusted provenance:** pinning/registries or certificates with validated PKIX paths and identities. Public keys attached to requests do not establish trust.
+- **Identity does not equal authorization:** a key issued to a principal does not grant that principal permission for every action.
+- **Bind context and freshness:** include domain/version, issuer, audience, action, resource, expiry, and nonce in signed data, and enforce them in verifier policy.
+- **Replay protection and key compromise require separate defenses:** valid signatures can be replayed or forged using leaked keys.
+- **Use JCA Ed25519/Ed448 per protocol:** instantiate `Signature` with a trusted configured algorithm, verify exact bytes, reject on failure, and never let attackers supply trust anchors.
+- **Always write negative tests:** valid attacker keys, under-privileged trusted signers, wrong audiences, replays, expired requests, modified payloads, unknown/revoked kids, and untrusted certificates.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
 - [OpenJDK — JEP 339: Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339)
 - [Oracle Java SE 25 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html)

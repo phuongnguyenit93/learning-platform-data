@@ -1,46 +1,46 @@
-# Kiểm thử IPv4, IPv6 và cấu hình dual stack trong Java 15+
+# Testing IPv4, IPv6, and Dual-Stack Configuration in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một dịch vụ Java có thể chạy trên máy chỉ có IPv4, chỉ có IPv6 hoặc **dual stack** (có cả hai họ địa chỉ). Tuy nhiên, việc hệ điều hành có IPv6 không tự đảm bảo một socket Java đã mở sẽ chấp nhận cả client IPv4 lẫn IPv6. **Protocol family** của socket, địa chỉ được `bind`, cấu hình JVM, thiết lập hệ điều hành, namespace/container và firewall đều có thể tác động đến kết quả.
+A Java service may run on an IPv4-only machine, an IPv6-only machine, or a **dual-stack** machine (having both address families). However, the operating system having IPv6 does not automatically guarantee an open Java socket will accept both IPv4 and IPv6 clients. The socket's **protocol family**, the `bind` address, JVM configuration, OS settings, namespaces/containers, and firewalls can all affect the outcome.
 
-Bài học này đi từ API chuẩn `java.net.StandardProtocolFamily` đến cách kiểm thử thực tế:
+This lesson progresses from the standard `java.net.StandardProtocolFamily` API to practical testing:
 
-1. Phân biệt `INET` (IPv4) và `INET6` (IPv6) khi tạo network channel.
-2. Phân biệt **địa chỉ IP, protocol family của socket, địa chỉ bind và chính sách dual stack**.
-3. Dùng `Inet4Address`, `Inet6Address`, `DatagramChannel`, `Selector` để thử UDP loopback của từng họ.
-4. Kiểm chứng một IPv6 channel bind **wildcard `::`** có nhận datagram **IPv4** đến `127.0.0.1` hay không.
-5. Thử các thuộc tính JVM `java.net.preferIPv4Stack`, `java.net.preferIPv6Addresses` ở **thời điểm khởi động**.
-6. Thiết kế test matrix cho TCP, UDP, IPv4-only, IPv6-only, dual-stack, container/CI và điều kiện không có IPv6.
-7. Không biến một kết quả loopback thành kết luận về mọi OS hoặc khả năng kết nối mạng công cộng.
+1. Distinguish `INET` (IPv4) and `INET6` (IPv6) when creating network channels.
+2. Distinguish **IP address, socket protocol family, bind address, and dual-stack policy**.
+3. Use `Inet4Address`, `Inet6Address`, `DatagramChannel`, and `Selector` to test UDP loopback for each family.
+4. Verify whether an IPv6 channel bound to the **wildcard `::`** receives **IPv4** datagrams sent to `127.0.0.1`.
+5. Test the JVM properties `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses` at **startup time**.
+6. Design a test matrix covering TCP, UDP, IPv4-only, IPv6-only, dual-stack, containers/CI, and environments without IPv6.
+7. Avoid turning a single loopback result into a conclusion about every OS or public network connectivity.
 
-Đây là kiến thức mạng Java **vẫn áp dụng với Java 15 và các JDK hiện hành**. Mã hoàn chỉnh được biên dịch bằng `javac --release 17` để chạy ổn định trên Java 17 trở lên, không dùng API preview hoặc các hằng mới chỉ xuất hiện sau Java 17.
+This Java networking knowledge **still applies to Java 15 and current JDKs**. The complete code compiles with `javac --release 17` to run reliably on Java 17 and above, without preview APIs or constants introduced only after Java 17.
 
-## 2. Các thuật ngữ không nên đánh đồng
+## 2. Terms Not to Conflate
 
-| Khái niệm | Ý nghĩa | Ví dụ và bẫy |
+| Concept | Meaning | Examples and pitfalls |
 |---|---|---|
-| **IPv4 address** | Địa chỉ giao thức Internet 32 bit | `127.0.0.1` là IPv4 loopback |
-| **IPv6 address** | Địa chỉ Internet 128 bit | `::1` là IPv6 loopback, không cùng một địa chỉ với `127.0.0.1` |
-| **`InetAddress`** | Abstraction Java đại diện một địa chỉ IP | Có hai subclass `Inet4Address` và `Inet6Address` |
-| **`ProtocolFamily`** | Họ giao thức yêu cầu cho socket/channel | `StandardProtocolFamily.INET` hoặc `INET6` |
-| **Bind** | Gắn một socket với local address/port | Bind `127.0.0.1` khác bind `::1` và khác wildcard |
-| **Wildcard address** | Lắng nghe trên các local address phù hợp của họ mạng | `0.0.0.0` là wildcard IPv4; `::` là wildcard IPv6 |
-| **Dual stack host** | Máy chạy được cả IPv4 và IPv6 | Không có nghĩa mọi socket `INET6` tự động nhận IPv4 |
-| **Dual stack socket** | Socket IPv6 có thể giao tiếp với cả peer IPv6 và IPv4 nếu stack hỗ trợ | Có thể dùng địa chỉ IPv4-mapped nội bộ; phụ thuộc cấu hình OS/JVM |
-| **Dual listener** | Hai socket/listener tách biệt cho IPv4 và IPv6 | Thường dễ kiểm soát quyền bind và policy trên nhiều OS |
-| **DNS A/AAAA** | A trỏ tới IPv4; AAAA trỏ tới IPv6 | Thứ tự resolution không chứng minh dịch vụ lắng nghe cả hai |
-| **Loopback test** | Client/server chạy cùng máy hoặc cùng network namespace | Không chứng minh đường đi giữa các máy, firewall, LB hay NAT |
+| **IPv4 address** | 32-bit Internet Protocol address | `127.0.0.1` is IPv4 loopback |
+| **IPv6 address** | 128-bit Internet address | `::1` is IPv6 loopback, not the same address as `127.0.0.1` |
+| **`InetAddress`** | Java abstraction representing an IP address | Has two subclasses: `Inet4Address` and `Inet6Address` |
+| **`ProtocolFamily`** | Protocol family requested for a socket/channel | `StandardProtocolFamily.INET` or `INET6` |
+| **Bind** | Associates a socket with a local address/port | Binding `127.0.0.1` differs from binding `::1` and from binding wildcard |
+| **Wildcard address** | Listens on eligible local addresses of the network family | `0.0.0.0` is IPv4 wildcard; `::` is IPv6 wildcard |
+| **Dual stack host** | A machine running both IPv4 and IPv6 | Does not mean every `INET6` socket automatically accepts IPv4 |
+| **Dual stack socket** | An IPv6 socket that can communicate with both IPv6 and IPv4 peers if the stack supports it | May use internal IPv4-mapped addresses; depends on OS/JVM config |
+| **Dual listener** | Two separate sockets/listeners for IPv4 and IPv6 | Often easier to control bind permissions and policies across OSes |
+| **DNS A/AAAA** | A points to IPv4; AAAA points to IPv6 | Resolution order does not prove a service listens on both |
+| **Loopback test** | Client/server run on the same machine or network namespace | Does not prove cross-host paths, firewalls, LBs, or NAT |
 
-**Ba mệnh đề độc lập:**
+**Three independent statements:**
 
-- `new InetSocketAddress(InetAddress.getByName("::1"), port)` có thể tạo một đối tượng địa chỉ IPv6 ngay cả khi network stack của tiến trình **không hỗ trợ IPv6**.
-- `DatagramChannel.open(StandardProtocolFamily.INET6)` yêu cầu một channel họ IPv6 nhưng **chưa chọn local bind address** và chưa chứng minh sẽ chấp nhận IPv4.
-- Một socket đã bind `::` có thể **dual stack** hoặc **IPv6-only** tùy hệ thống; phải thử kết nối/nhận datagram từ IPv4 thật.
+- `new InetSocketAddress(InetAddress.getByName("::1"), port)` can create an IPv6 address object even if the process's network stack **does not support IPv6**.
+- `DatagramChannel.open(StandardProtocolFamily.INET6)` requests an IPv6-family channel, but **has not chosen a local bind address yet** and does not prove it will accept IPv4.
+- A socket bound to `::` can be **dual-stack** or **IPv6-only** depending on the system; you must test actual IPv4 connections/datagram reception.
 
-## 3. `StandardProtocolFamily.INET` và `INET6`
+## 3. `StandardProtocolFamily.INET` and `INET6`
 
-Enum `java.net.StandardProtocolFamily` được hỗ trợ từ Java 7, trước Java 15, và vẫn được dùng trong các JDK hiện hành:
+The `java.net.StandardProtocolFamily` enum has been supported since Java 7, before Java 15, and remains in use on current JDKs:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -48,33 +48,33 @@ import java.nio.channels.DatagramChannel;
 
 try (DatagramChannel udp4 = DatagramChannel.open(StandardProtocolFamily.INET);
      DatagramChannel udp6 = DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // udp4 yêu cầu IPv4; udp6 yêu cầu IPv6.
+    // udp4 requests IPv4; udp6 requests IPv6.
 }
 ```
 
-Đoạn trên là một **đoạn code minh họa**; nó có thể ném lỗi nếu IPv6 không được hỗ trợ, không có bước bind/send/receive và không phải chương trình kiểm thử đầy đủ.
+The snippet above is an **illustrative code fragment**; it can throw if IPv6 is unsupported, has no bind/send/receive steps, and is not a complete test program.
 
-- **`INET`** yêu cầu socket Internet Protocol Version 4. Một `DatagramChannel` được mở với `INET` **không thể dùng để gửi tới một `Inet6Address` thực**. Ở OpenJDK thử nghiệm, gửi tới `::1` qua `INET` ném `UnsupportedAddressTypeException`.
-- **`INET6`** yêu cầu socket Internet Protocol Version 6. Khi OS hỗ trợ dual stack, một socket IPv6 có thể xử lý thêm datagram/connection IPv4 theo cơ chế IPv4-mapped ở tầng native. **Không mặc định** IPv6 socket luôn IPv6-only.
-- **`DatagramChannel.open()`** không truyền family là lựa chọn mặc định của JDK; hiệu quả có thể phụ thuộc JVM flags và khả năng nền tảng. Muốn kiểm thử có chủ đích, hãy ghi rõ `INET` hoặc `INET6`.
-- Tương tự, với TCP có `ServerSocketChannel.open(StandardProtocolFamily.INET)`, `ServerSocketChannel.open(StandardProtocolFamily.INET6)` và `SocketChannel.open(family)`.
+- **`INET`** requests an Internet Protocol Version 4 socket. A `DatagramChannel` opened with `INET` **cannot send to a real `Inet6Address`**. In tested OpenJDK builds, sending to `::1` via `INET` throws `UnsupportedAddressTypeException`.
+- **`INET6`** requests an Internet Protocol Version 6 socket. When the OS supports dual-stack, an IPv6 socket may also handle IPv4 datagrams/connections via native IPv4-mapped mechanisms. **Do not assume** an IPv6 socket is always IPv6-only.
+- **`DatagramChannel.open()`** without a family argument uses the JDK's default selection; the effect can depend on JVM flags and platform capabilities. To test intentionally, explicitly specify `INET` or `INET6`.
+- Similarly, TCP has `ServerSocketChannel.open(StandardProtocolFamily.INET)`, `ServerSocketChannel.open(StandardProtocolFamily.INET6)`, and `SocketChannel.open(family)`.
 
-Không nhầm **`INET6`** là tên **một chế độ dual stack chắc chắn**, cũng không nhầm `INET` với một tùy chọn bật IPv6. Nếu ứng dụng thật cần bảo đảm chỉ chấp nhận IPv6, việc dùng `INET6` **chưa đủ** khi IPv4-mapped connections có thể được nhận.
+Do not mistake **`INET6`** for the name of **a guaranteed dual-stack mode**, nor mistake `INET` for a flag that enables IPv6. If a real application must guarantee accepting only IPv6, using `INET6` **is not sufficient** when IPv4-mapped connections can still be accepted.
 
-### Kiểm tra option `IPV6_V6ONLY`
+### Checking the `IPV6_V6ONLY` Option
 
-Hệ điều hành có thể có socket option native **`IPV6_V6ONLY`** để quyết định một IPv6 socket có nhận IPv4-mapped traffic hay không. Tuy nhiên, ở **Java SE 26**, `java.net.StandardSocketOptions` **không có hằng `IPV6_V6ONLY` chuẩn, portable**. Không viết:
+Operating systems may provide a native **`IPV6_V6ONLY`** socket option controlling whether an IPv6 socket accepts IPv4-mapped traffic. However, in **Java SE 26**, `java.net.StandardSocketOptions` **does not have a standard, portable `IPV6_V6ONLY` constant**. Do not write:
 
 ```java
-// KHÔNG COMPILE với StandardSocketOptions của Java SE chuẩn:
+// DOES NOT COMPILE with standard Java SE StandardSocketOptions:
 channel.setOption(StandardSocketOptions.IPV6_V6ONLY, true);
 ```
 
-Đây là **anti-example**. Nếu một framework hoặc JNI/native extension cho phép thiết lập option riêng của OS, đó là API khác với tính di động khác. Để không phụ thuộc tính năng native, có thể vận hành **hai listener riêng** (IPv4/IPv6) và quản lý collision/port rõ ràng, hoặc triển khai một probe xác nhận tính dual stack thực tế ở môi trường đích.
+This is an **anti-example**. If a framework or JNI/native extension lets you set an OS-specific option, that is a different API with different portability. To avoid relying on native-specific features, you can run **two separate listeners** (IPv4/IPv6) with explicitly managed ports/collisions, or deploy a probe verifying actual dual-stack behavior in the target environment.
 
-## 4. Chọn địa chỉ kiểm thử: literal thay vì `localhost`
+## 4. Choosing Test Addresses: Literals Instead of `localhost`
 
-Với loopback, dùng hai địa chỉ chính xác:
+For loopback, use the two exact addresses:
 
 ```text
 IPv4 loopback: 127.0.0.1
@@ -83,38 +83,38 @@ IPv4 wildcard: 0.0.0.0
 IPv6 wildcard: ::
 ```
 
-**`127.0.0.1` và `::1` không hoán đổi cho nhau.** Chúng đều là loopback nhưng thuộc hai không gian địa chỉ khác nhau; một socket bind chỉ `::1` không đương nhiên nhận datagram gửi tới `127.0.0.1`.
+**`127.0.0.1` and `::1` are not interchangeable.** Both are loopback addresses, yet they belong to two different address spaces; a socket bound only to `::1` does not automatically receive datagrams sent to `127.0.0.1`.
 
-Để tạo **đúng object Java** mà không phụ thuộc DNS hay cấu hình hosts file:
+To construct **the exact Java objects** without depending on DNS or hosts file configuration:
 
 ```java
-// Đoạn minh họa trong method có throws UnknownHostException.
+// Illustrative snippet in a method declaring throws UnknownHostException.
 InetAddress ipv4 = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
 byte[] rawIpv6 = new byte[16];
 rawIpv6[15] = 1;   // ::1
 InetAddress ipv6 = InetAddress.getByAddress(rawIpv6);
 ```
 
-Những thao tác trên tạo `Inet4Address` và `Inet6Address` tương ứng, nhưng **không phải phép đo khả năng mạng**. Một JVM chạy với `-Djava.net.preferIPv4Stack=true` vẫn có thể parse/tạo IPv6 address object, trong khi mở hoặc bind một socket `INET6` không khả dụng.
+These operations construct `Inet4Address` and `Inet6Address` instances respectively, yet **are not a measure of network capability**. A JVM launched with `-Djava.net.preferIPv4Stack=true` can still parse/create IPv6 address objects while opening or binding an `INET6` socket is unavailable.
 
-Các biểu thức `InetAddress.getByName("127.0.0.1")` và `InetAddress.getByName("::1")` cũng là IP literals, không phải DNS hostname cần lookup; tuy nhiên dùng `getByAddress` giúp ví dụ không phụ thuộc trình phân giải địa chỉ nào.
+The expressions `InetAddress.getByName("127.0.0.1")` and `InetAddress.getByName("::1")` are also IP literals rather than DNS hostnames requiring lookup; however, using `getByAddress` keeps the example independent of any address resolver.
 
-**Đừng dùng `InetAddress.getLoopbackAddress()` để quyết định phép thử IPv6.** API này trả một loopback address phù hợp theo cấu hình runtime; nó không được hứa sẽ luôn là `::1`. Khi kiểm thử hai protocol family, hãy chọn từng địa chỉ thật rõ ràng.
+**Do not use `InetAddress.getLoopbackAddress()` to decide an IPv6 test.** That API returns a loopback address suitable per runtime configuration; it is not guaranteed to always be `::1`. When testing both protocol families, pick each actual address explicitly.
 
-## 5. Bind: địa chỉ cụ thể và wildcard có ý nghĩa khác nhau
+## 5. Bind: Specific Addresses and Wildcards Have Different Meanings
 
-### 5.1. Bind theo địa chỉ cụ thể
+### 5.1. Binding to a Specific Address
 
-Ví dụ:
+Example:
 
 ```java
 DatagramChannel channel = DatagramChannel.open(StandardProtocolFamily.INET6);
 channel.bind(new InetSocketAddress(InetAddress.getByName("::1"), 0));
 ```
 
-Đây chỉ là đoạn minh họa, phải đóng channel với `try-with-resources` trong thực tế. `0` yêu cầu OS chọn một local port còn trống. Bind `::1` chỉ nhận traffic gửi tới IPv6 loopback. Không đánh đồng thao tác này với lắng nghe trên tất cả interface IPv6 của máy.
+This is only an illustrative snippet; in real code, close the channel with `try-with-resources`. `0` asks the OS to pick an available local port. Binding `::1` only accepts traffic sent to the IPv6 loopback. Do not equate this with listening on all IPv6 interfaces of the machine.
 
-### 5.2. Bind wildcard
+### 5.2. Binding to a Wildcard
 
 ```java
 byte[] allZeroes = new byte[16]; // ::
@@ -123,42 +123,42 @@ DatagramChannel channel = DatagramChannel.open(StandardProtocolFamily.INET6);
 channel.bind(new InetSocketAddress(ipv6Any, 0));
 ```
 
-Đoạn này minh họa **IPv6 wildcard**; sau khi bind cần nhận gói và đóng channel đúng vòng đời. Trên OS có dual-stack socket, đây là trường hợp có thể nhận thêm gói IPv4 qua một IPv6 socket. Trên hệ thống IPv6-only socket, gói IPv4 sẽ không tới được channel này.
+This snippet illustrates the **IPv6 wildcard**; after binding, receive packets and close the channel per its lifecycle. On an OS with dual-stack sockets, this is the case that can also receive IPv4 packets via an IPv6 socket. On an IPv6-only socket system, IPv4 packets will not reach this channel.
 
-**Vấn đề bảo mật:** `::` và `0.0.0.0` là wildcard, có thể expose dịch vụ qua nhiều network interface hơn mong đợi. Dùng wildcard chỉ khi policy thực sự muốn nghe mọi interface phù hợp, kiểm tra firewall/ACL và bind trong container namespace đích. Để thử tính dual stack mà không lộ dữ liệu ra mạng, dùng payload giả trên **loopback và port OS cấp tự động**, không dùng dịch vụ production.
+**Security concern:** `::` and `0.0.0.0` are wildcards that can expose a service across more network interfaces than expected. Use wildcards only when policy genuinely wants to listen on all eligible interfaces, verify firewall/ACL rules, and bind within the target container namespace. To test dual-stack behavior without exposing data externally, use dummy payloads on **loopback and OS-assigned ports**, never production services.
 
-### 5.3. Dual stack host không bảo đảm dual stack listener
+### 5.3. A Dual-Stack Host Does Not Guarantee a Dual-Stack Listener
 
-Một host có IPv4 và IPv6 có thể:
+A host with both IPv4 and IPv6 can:
 
-- Cho phép IPv4/IPv6 trên **hai socket riêng**.
-- Cho phép `INET6` socket bind wildcard nhận **cả IPv4 lẫn IPv6**.
-- Cấu hình socket IPv6 **v6-only** nên không nhận được IPv4, dù IPv4 socket riêng vẫn hoạt động.
-- Vô hiệu hóa IPv6 cho JVM bằng `java.net.preferIPv4Stack=true`, dù OS có IPv6.
-- Có network policy/firewall/container isolation chặn một họ mạng mà địa chỉ vẫn tồn tại.
+- Permit IPv4/IPv6 on **two separate sockets**.
+- Permit an `INET6` socket bound to the wildcard to receive **both IPv4 and IPv6**.
+- Configure IPv6 sockets as **v6-only**, so IPv4 is not received even though a separate IPv4 socket still works.
+- Disable IPv6 for the JVM via `java.net.preferIPv4Stack=true`, even if the OS has IPv6.
+- Have network policy/firewall/container isolation blocking one family even though addresses exist.
 
-Chỉ khi **thử được cả hai đường kết nối thực** mới khẳng định deployment đáp ứng yêu cầu dual stack của chính mình.
+Only by **testing both actual communication paths** can you confirm a deployment meets its own dual-stack requirements.
 
-## 6. Thuộc tính JVM điều khiển IPv4/IPv6
+## 6. JVM Properties Controlling IPv4/IPv6
 
-Java có hai system properties hiện hành, được tài liệu Java SE 26 mô tả. Chúng **được xét tại lúc JVM khởi động**, vì vậy nên truyền bằng `-D` trước tên main class.
+Java has two current system properties described in the Java SE 26 documentation. They are **evaluated at JVM startup**, so pass them with `-D` before the main class name.
 
-| Thuộc tính | Giá trị điển hình | Tác dụng thực tế |
+| Property | Typical values | Practical effect |
 |---|---|---|
-| `java.net.preferIPv4Stack` | `false` (mặc định) | Khi IPv6 hỗ trợ, cho phép Java dùng native IPv6 sockets có khả năng dual stack theo nền tảng |
-| `java.net.preferIPv4Stack=true` | `true` | Yêu cầu dùng socket IPv4-only; ứng dụng không giao tiếp được với IPv6-only hosts |
-| `java.net.preferIPv6Addresses` | `false` (mặc định) | Khi hostname có cả A/AAAA, mặc định **ưu tiên địa chỉ IPv4** để tương thích |
-| `java.net.preferIPv6Addresses=true` | `true` | Khi có cả IPv4/IPv6, ưu tiên **địa chỉ IPv6** khi giải quyết hostname |
-| `java.net.preferIPv6Addresses=system` | `system` | Tôn trọng thứ tự địa chỉ do resolver/nền tảng trả về |
+| `java.net.preferIPv4Stack` | `false` (default) | When IPv6 is supported, allows Java to use native IPv6 sockets capable of dual-stack per platform |
+| `java.net.preferIPv4Stack=true` | `true` | Requests IPv4-only sockets; the application cannot communicate with IPv6-only hosts |
+| `java.net.preferIPv6Addresses` | `false` (default) | When a hostname has both A/AAAA records, defaults to **preferring IPv4 addresses** for compatibility |
+| `java.net.preferIPv6Addresses=true` | `true` | When both IPv4/IPv6 exist, prefers **IPv6 addresses** when resolving hostnames |
+| `java.net.preferIPv6Addresses=system` | `system` | Honors the address order returned by the platform/resolver |
 
-**Hai properties không cùng trách nhiệm:**
+**The two properties have different responsibilities:**
 
-- `preferIPv4Stack` là **lựa chọn stack/socket**, có thể khiến `INET6` không được hỗ trợ.
-- `preferIPv6Addresses` là **lựa chọn thứ tự địa chỉ khi resolve hostname**; không tự bật IPv6 trên OS, không cấu hình `IPV6_V6ONLY`, không biến một listener bind `127.0.0.1` thành IPv6 listener.
-- `preferIPv6Addresses=system` chỉ liên quan resolver order, **không bảo đảm** kết nối thành công với mọi địa chỉ.
-- `System.setProperty(...)` sau khi các lớp mạng đã được khởi tạo **không phải** cách đáng tin để đổi hành vi của hai thuộc tính này; chạy **JVM mới** cho mỗi cấu hình cần test.
+- `preferIPv4Stack` is a **stack/socket choice** and can make `INET6` unsupported.
+- `preferIPv6Addresses` is an **address-ordering choice during hostname resolution**; it does not enable IPv6 on the OS, configure `IPV6_V6ONLY`, or turn a listener bound to `127.0.0.1` into an IPv6 listener.
+- `preferIPv6Addresses=system` only concerns resolver order and **does not guarantee** connecting successfully to every address.
+- `System.setProperty(...)` after networking classes have initialized is **not** a reliable way to change these two properties' behavior; launch a **new JVM** for each configuration under test.
 
-Ví dụ trên Bash:
+Examples on Bash:
 
 ```bash
 java -Djava.net.preferIPv4Stack=true -cp . ProtocolFamilyProbe
@@ -166,7 +166,7 @@ java -Djava.net.preferIPv6Addresses=true -cp . ProtocolFamilyProbe
 java -Djava.net.preferIPv6Addresses=system -cp . ProtocolFamilyProbe
 ```
 
-Trên **Windows PowerShell**, nên quote toàn bộ argument `-D...` để tránh parser xử lý sai dấu chấm và dấu bằng:
+On **Windows PowerShell**, quote the entire `-D...` argument to prevent the parser from misinterpreting dots and equals signs:
 
 ```powershell
 java '-Djava.net.preferIPv4Stack=true' -cp . ProtocolFamilyProbe
@@ -174,66 +174,66 @@ java '-Djava.net.preferIPv6Addresses=true' -cp . ProtocolFamilyProbe
 java '-Djava.net.preferIPv6Addresses=system' -cp . ProtocolFamilyProbe
 ```
 
-Các command chỉ hoạt động sau khi đã biên dịch `ProtocolFamilyProbe.java` ở phần 9; đây là các lần chạy **cùng một chương trình dưới các JVM riêng biệt**. Nếu bạn dùng launcher/systemd/container/orchestration, truyền properties **vào tiến trình Java thực sự** chứ không sửa một process khác.
+These commands only work after compiling `ProtocolFamilyProbe.java` in section 9; they represent runs of **the same program under separate JVMs**. If you use a launcher/systemd/container/orchestration tool, pass the properties **to the actual Java process** rather than modifying another process.
 
-## 7. Lập test matrix có giá trị hơn một thử nghiệm đơn lẻ
+## 7. Building a Test Matrix Is More Valuable Than a Single Test
 
-Nên phân chia kiểm thử thành ít nhất bốn phép thử độc lập:
+Split testing into at least four independent checks:
 
-| Test ID | Server/listener | Client/sender | Điều cần chứng minh | Diễn giải đúng |
+| Test ID | Server/listener | Client/sender | What to prove | Correct interpretation |
 |---|---|---|---|---|
-| **T1 / IPv4** | `INET` bind `127.0.0.1:0` | `INET` gửi tới đúng IPv4 port | Datagram IPv4 đi-về trên loopback | Kiểm tra đường IPv4 local hoạt động |
-| **T2 / IPv6** | `INET6` bind `[::1]:0` | `INET6` gửi tới IPv6 loopback | Datagram IPv6 đi-về | Kiểm tra đường IPv6 loopback thực sự hoạt động |
-| **T3 / family mismatch** | `INET` channel | Cố gửi tới `[::1]` | IPv4-only channel không gửi được tới IPv6 peer | Không dựa vào giả thuyết “family tự chuyển” |
-| **T4 / dual stack** | `INET6` bind `[::]:0` | `INET` gửi tới `127.0.0.1:port` | IPv6 wildcard socket nhận gói IPv4 hay không | Kết quả phụ thuộc OS/JVM, không suy đoán trước |
+| **T1 / IPv4** | `INET` bind `127.0.0.1:0` | `INET` sends to that IPv4 port | IPv4 datagram round-trip on loopback | Verifies the local IPv4 path works |
+| **T2 / IPv6** | `INET6` bind `[::1]:0` | `INET6` sends to IPv6 loopback | IPv6 datagram round-trip | Verifies the IPv6 loopback path actually works |
+| **T3 / family mismatch** | `INET` channel | Attempts to send to `[::1]` | An IPv4-only channel cannot send to an IPv6 peer | Avoids assuming “family converts automatically” |
+| **T4 / dual stack** | `INET6` bind `[::]:0` | `INET` sends to `127.0.0.1:port` | Whether an IPv6 wildcard socket receives IPv4 packets | Result depends on OS/JVM; do not guess beforehand |
 
-**Hai kiểu kết quả khác nhau cần giữ riêng:**
+**Keep two outcome types distinct:**
 
-- **PASS**: payload thực sự đến, nội dung và address được kiểm tra.
-- **NO_PACKET / UNAVAILABLE_OR_ERROR**: không chứng minh một cấu hình duy nhất. Có thể do OS IPv6-only, IPv6 tắt, firewall, provider, container, timeout, hoặc môi trường test chặn sockets.
+- **PASS**: the payload actually arrived, and its content and origin were verified.
+- **NO_PACKET / UNAVAILABLE_OR_ERROR**: does not prove one single configuration. Could be IPv6-only OS, IPv6 disabled, firewall, provider, container, timeout, or test environment blocking sockets.
 
-Vì UDP không thiết lập kết nối và không có ACK transport, **gửi thành công không đồng nghĩa bên nhận đã nhận**. Probe phải đợi I/O readiness rồi đọc, so byte payload, không chỉ gọi `sender.send()` rồi in PASS.
+Because UDP is connectionless and has no transport ACK, **a successful send does not mean the receiver received anything**. The probe must wait for I/O readiness, read, and compare payload bytes — not merely call `sender.send()` and print PASS.
 
-## 8. Cách kiểm thử bằng NIO mà không gây treo thread
+## 8. How to Test Using NIO Without Hanging Threads
 
-`DatagramChannel` hỗ trợ `configureBlocking(false)` và đăng ký `SelectionKey.OP_READ` với `Selector`. Để một smoke test không kẹt mãi khi IPv6 bị chặn hoặc gói không đến, dùng `selector.select(timeoutMillis)` có hạn.
+`DatagramChannel` supports `configureBlocking(false)` and registering `SelectionKey.OP_READ` with a `Selector`. To keep a smoke test from hanging forever if IPv6 is blocked or packets do not arrive, use a bounded `selector.select(timeoutMillis)`.
 
-Sơ đồ thí nghiệm:
+Experiment diagram:
 
 ```text
-DatagramChannel receiver (INET hoặc INET6)
+DatagramChannel receiver (INET or INET6)
     |
-    +-- bind(loopbackAddress, port=0) -> OS chọn cổng
+    +-- bind(loopbackAddress, port=0) -> OS selects port
     +-- configureBlocking(false)
     +-- register(selector, OP_READ)
     |
-DatagramChannel sender cùng family
+DatagramChannel sender of same family
     +-- send(PAYLOAD, receiverLocalAddress)
     |
 selector.select(1200)
     |
-    +-- 0 key ready     -> NO_PACKET (không suy luận nguyên nhân)
-    +-- có read ready  -> receiver.receive(ByteBuffer)
-                            |
-                            +-- so bytes đầy đủ -> PASS
-                            +-- khác bytes      -> WRONG_PAYLOAD
+    +-- 0 keys ready     -> NO_PACKET (do not infer cause)
+    +-- read ready       -> receiver.receive(ByteBuffer)
+                             |
+                             +-- exact full bytes match -> PASS
+                             +-- different bytes        -> WRONG_PAYLOAD
 ```
 
-**Giới hạn của smoke test:** không thể bảo đảm các datagram UDP ngoài ý muốn tuyệt đối không đến một ephemeral loopback port, nhưng rủi ro trong một thư mục thử nghiệm cục bộ là thấp; chương trình dùng payload và cổng tự chọn, không dựa vào host mạng công cộng. Khi cần test CI nghiêm ngặt, hãy cô lập network namespace và kiểm soát tiến trình phát datagram.
+**Limitation of a smoke test:** you cannot guarantee with absolute certainty that stray UDP datagrams will never hit an ephemeral loopback port, though the risk in a local test run is low; the program checks payload bytes and uses an OS-chosen port without relying on public network hosts. When strict CI isolation is needed, isolate the network namespace and control packet-sending processes.
 
-### Tại sao `SelectionKey.OP_READ` không phải việc nhận dữ liệu?
+### Why Is `SelectionKey.OP_READ` Not Receiving the Data Itself?
 
-`Selector` báo **khả năng đọc**, nhưng app vẫn phải gọi `DatagramChannel.receive(ByteBuffer)` và so payload thực. `receive()` trên non-blocking channel có thể trả `null` nếu chưa có datagram ở thời điểm gọi; không được diễn giải `null` là EOF như TCP stream. Test chỉ đánh dấu PASS nếu `origin != null` **và** toàn bộ payload khớp.
+`Selector` reports **readability**, yet the app still must call `DatagramChannel.receive(ByteBuffer)` and compare the actual payload. `receive()` on a non-blocking channel can return `null` if no datagram is present at call time; do not interpret `null` as EOF like a TCP stream. The test marks PASS only if `origin != null` **and** the entire payload matches.
 
-### Chọn `port=0` và scope
+### Choosing `port=0` and Scope
 
-Bind port 0 làm OS chọn cổng tự do. Không dùng port cứng như 8080 cho phép thử này; port cứng dễ xung đột với service khác và không chứng minh thêm điều gì về protocol family. Test `::` wildcard vẫn cần cân nhắc bề mặt bind, nhưng dữ liệu gửi đi chỉ tới `127.0.0.1`.
+Binding port 0 lets the OS pick a free port. Do not use a hardcoded port like 8080 for this probe; hardcoded ports easily collide with other services and prove nothing more about protocol families. Testing the `::` wildcard still requires considering the bind surface, though data sent goes only to `127.0.0.1`.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: IPv4, IPv6 và dual UDP
+## 9. Complete Java 17+ Program: IPv4, IPv6, and Dual UDP
 
-Ví dụ sau **không phụ thuộc dịch vụ ngoài hoặc DNS** và dùng NIO `DatagramChannel`. Code có thể chạy trên IPv4-only runtime: khi `INET6` không được hỗ trợ, nó ghi **UNAVAILABLE_OR_ERROR_...** thay vì mặc định coi IPv6 đã hoạt động.
+The following example **has no external service or DNS dependencies** and uses NIO `DatagramChannel`. The code runs on an IPv4-only runtime: when `INET6` is unsupported, it reports **UNAVAILABLE_OR_ERROR_...** instead of assuming IPv6 works.
 
-Tạo tệp **`ProtocolFamilyProbe.java`** (UTF-8):
+Create the file **`ProtocolFamilyProbe.java`** (UTF-8):
 
 ```java
 import java.io.IOException;
@@ -359,24 +359,24 @@ public final class ProtocolFamilyProbe {
 }
 ```
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 ProtocolFamilyProbe.java
 java -cp . ProtocolFamilyProbe
 ```
 
-Chạy một JVM khác chỉ dùng IPv4 stack:
+Run a separate JVM using only the IPv4 stack:
 
 ```bash
 java -Djava.net.preferIPv4Stack=true -cp . ProtocolFamilyProbe
 ```
 
-Trên Windows PowerShell, dùng dấu nháy cho argument `'-Djava.net.preferIPv4Stack=true'` như phần 6.
+On Windows PowerShell, quote the argument `'-Djava.net.preferIPv4Stack=true'` as in section 6.
 
-### 9.2. Stdout **đã quan sát** trên Windows / OpenJDK Zulu 24.0.2
+### 9.2. Stdout **Observed** on Windows / OpenJDK Zulu 24.0.2
 
-Đây là **đầu ra chính xác của một lần chạy kiểm chứng trên môi trường dual-stack đã thử**, không phải stdout được đảm bảo bất biến trên mọi JDK/OS:
+This is the **exact output of a verification run on a tested dual-stack environment**, not stdout guaranteed invariant across all JDKs/OSes:
 
 ```text
 literal4=true
@@ -389,29 +389,29 @@ preferIPv4Stack=<unset>
 preferIPv6Addresses=<unset>
 ```
 
-**Không hard-code các kỳ vọng `udp6=PASS` hoặc `dualUdp=ACCEPTS_IPV4` trong CI chạy trên hệ thống chưa xác định**. Nếu IPv6 tắt, `udp6` có thể báo lỗi/không khả dụng. Nếu IPv6 socket có chính sách `IPV6_V6ONLY`, `dualUdp` có thể báo `NO_PACKET`. Nếu firewall/namespace chặn gói, kết quả cũng có thể khác. Ký tự `<unset>` chỉ nói rằng **JVM không được truyền property tương ứng**, không nói JVM đang chạy không có chính sách mặc định.
+**Do not hardcode expectations `udp6=PASS` or `dualUdp=ACCEPTS_IPV4` in CI running on unverified systems**. If IPv6 is disabled, `udp6` may report unavailable/error. If IPv6 sockets enforce an `IPV6_V6ONLY` policy, `dualUdp` may report `NO_PACKET`. If a firewall/namespace blocks packets, results can also differ. The string `<unset>` only means **the corresponding property was not passed to the JVM**, not that the running JVM lacks default policies.
 
-### 9.3. Đọc từng kết quả mà không kết luận quá mức
+### 9.3. Reading Each Result Without Over-Concluding
 
-- **`literal4=true`, `literal6=true`**: mã đã tạo được object đúng lớp `Inet4Address` và `Inet6Address` từ literal raw bytes. Nó không chứng minh khả năng bind hay giao tiếp mạng.
-- **`udp4=PASS`**: cặp IPv4 `INET` trên loopback gửi/nhận và so bytes đúng.
-- **`udp6=PASS`**: cặp IPv6 `INET6` trên `::1` gửi/nhận đúng trong môi trường thử.
-- **`inetToIpv6=REJECTED_UnsupportedAddressTypeException`**: `INET` IPv4-only channel không thể gửi tới IPv6 peer trong JDK thử nghiệm.
-- **`dualUdp=ACCEPTS_IPV4`**: channel `INET6` bind wildcard nhận được datagram do một channel `INET` gửi đến `127.0.0.1`. Đây là bằng chứng **dual stack loopback UDP trong môi trường đang chạy**.
-- **`preferIPv4Stack=<unset>`**: property không được truyền tường minh; trên JDK đang thử, IPv6 vẫn dùng được.
-- **`preferIPv6Addresses=<unset>`**: không thay đổi chính sách resolver từ default; đây không phải bằng chứng về một hostname có A/AAAA nào.
+- **`literal4=true`, `literal6=true`**: the code constructed objects of classes `Inet4Address` and `Inet6Address` from raw literal bytes. It does not prove bind capability or network connectivity.
+- **`udp4=PASS`**: the IPv4 `INET` loopback pair sent, received, and matched bytes accurately.
+- **`udp6=PASS`**: the IPv6 `INET6` pair on `::1` sent and received properly in the test environment.
+- **`inetToIpv6=REJECTED_UnsupportedAddressTypeException`**: an IPv4-only `INET` channel cannot send to an IPv6 peer in the tested JDK.
+- **`dualUdp=ACCEPTS_IPV4`**: the wildcard-bound `INET6` channel received a datagram sent by an `INET` channel to `127.0.0.1`. This is evidence of **dual-stack loopback UDP in the running environment**.
+- **`preferIPv4Stack=<unset>`**: the property was not explicitly passed; on the tested JDK, IPv6 remained usable.
+- **`preferIPv6Addresses=<unset>`**: resolver preference was left at its default; this is not evidence about any hostname having A/AAAA records.
 
-Đặc biệt, chữ `ACCEPTS_IPV4` **không chứng minh** listener nhận được IPv4 từ host ngoài máy, đi qua load balancer, NAT hoặc firewall; test chỉ gửi vào **loopback**. Cũng không chứng minh TCP listener của cùng ứng dụng đang dual stack, vì TCP/UDP có socket/options/port riêng.
+Specifically, `ACCEPTS_IPV4` **does not prove** the listener accepts IPv4 from external hosts through a load balancer, NAT, or firewall; the test only sent to **loopback**. Nor does it prove a TCP listener in the same application is dual-stack, because TCP and UDP have separate sockets, options, and ports.
 
-### 9.4. Kết quả tham khảo khi bật IPv4-only stack
+### 9.4. Reference Output When Enabling IPv4-Only Stack
 
-Trong một JVM riêng với:
+In a separate JVM with:
 
 ```text
 -Djava.net.preferIPv4Stack=true
 ```
 
-`Inet6Address` từ literal có thể vẫn được tạo, nhưng việc mở `DatagramChannel.open(INET6)` có thể ném `UnsupportedOperationException`. Một phép thử ngắn trên Windows/OpenJDK 24 xác nhận `v6Literal=true` trong khi `INET6` channel **không khả dụng**. Khi chạy chương trình chính, các dòng `udp6`/`dualUdp` có thể là:
+an `Inet6Address` from a literal can still be created, yet opening `DatagramChannel.open(INET6)` may throw `UnsupportedOperationException`. A brief test on Windows/OpenJDK 24 confirmed `v6Literal=true` while `INET6` channels were **unavailable**. When running the main program, the `udp6`/`dualUdp` lines may look like:
 
 ```text
 udp6=UNAVAILABLE_OR_ERROR_UnsupportedOperationException
@@ -419,225 +419,225 @@ dualUdp=UNAVAILABLE_OR_ERROR_UnsupportedOperationException
 preferIPv4Stack=true
 ```
 
-Đó là **mẫu đầu ra có điều kiện**, không phải một transcript đầy đủ được hứa hẹn cho mọi OS/JDK. Điều quan trọng cần test là **IPv4-only stack thực sự ngăn truy cập IPv6**, không phải chỉ kiểm tra giá trị `System.getProperty`.
+That is a **conditional sample output**, not a full transcript promised for every OS/JDK. The important thing to test is that **the IPv4-only stack actually prevents IPv6 access**, rather than merely checking `System.getProperty` values.
 
-## 10. Vì sao IPv4-mapped IPv6 không nên dùng làm chứng cứ trực tiếp?
+## 10. Why Should IPv4-Mapped IPv6 Not Be Used as Direct Evidence?
 
-Ở hệ điều hành hỗ trợ dual stack, IPv6 socket có thể biểu diễn một IPv4 peer nội bộ như **IPv4-mapped IPv6** `::ffff:127.0.0.1`. Tuy nhiên Java `InetAddress`/`Inet6Address` **không trả một đối tượng mapped như một `Inet6Address` riêng theo cách đó**: Javadoc Java SE 26 cho biết mapped literal được chuyển thành IPv4 `Inet4Address` khi đi vào API.
+On OSes supporting dual-stack, an IPv6 socket may internally represent an IPv4 peer as an **IPv4-mapped IPv6** address `::ffff:127.0.0.1`. However, Java's `InetAddress`/`Inet6Address` **does not return a separate mapped `Inet6Address` object that way**: the Java SE 26 Javadoc states that mapped literals are converted into IPv4 `Inet4Address` when entering the API.
 
-Ví dụ:
+Example:
 
 ```java
 InetAddress mappedInput = InetAddress.getByName("::ffff:127.0.0.1");
-// Java có thể trả Inet4Address do chuẩn hóa mapped literal.
+// Java may return Inet4Address due to normalization of mapped literals.
 ```
 
-Không lấy `mappedInput instanceof Inet6Address` làm test rằng OS có dual stack hay không. Java API chuẩn hóa biểu diễn của một địa chỉ, còn **socket binding policy** là một vấn đề khác.
+Do not use `mappedInput instanceof Inet6Address` as a test of whether the OS has dual-stack. The Java API normalizes address representations, whereas **socket binding policy** is a separate matter.
 
-**Test đúng:** mở `INET6`, bind `::`, cho sender `INET` thực sự gửi vào địa chỉ IPv4 cùng port, rồi nhận/so gói như phần 9. Nếu chỉ parse string `::ffff:...`, chưa có network packet nào được chuyển và chưa có gì chứng minh đường truyền dual stack.
+**Proper test:** open `INET6`, bind `::`, have an `INET` sender actually send to the IPv4 address on the same port, then receive and compare packets as in section 9. Simply parsing the string `::ffff:...` transmits no network packets and proves nothing about a dual-stack data path.
 
-## 11. TCP cần test riêng với `ServerSocketChannel`
+## 11. TCP Must Be Tested Separately with `ServerSocketChannel`
 
-Mặc dù ví dụ hoàn chỉnh dùng **UDP** để kiểm tra protocol family, một server **TCP** cũng có vấn đề tương tự:
+Although the complete example uses **UDP** to probe protocol families, a **TCP** server faces similar concerns:
 
 ```java
-// Minh họa trong method có imports java.net.* / java.nio.channels.*:
+// Illustrative snippet in a method with java.net.* / java.nio.channels.* imports:
 try (ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.INET6)) {
     server.bind(new InetSocketAddress(InetAddress.getByName("::"), 0));
-    // Muốn chứng minh TCP dual stack phải thử connect từ cả
+    // To prove TCP dual-stack, test connecting from both
     // SocketChannel.open(INET) -> 127.0.0.1:serverPort
     // SocketChannel.open(INET6) -> [::1]:serverPort
-    // rồi kiểm tra accept() có nhận cả hai.
+    // and check whether accept() receives both.
 }
 ```
 
-Đoạn này **không phải chương trình hoàn chỉnh**: chưa có accept loop, client, timeout và dọn selected keys. Tránh `accept()` blocking vô hạn trong test; dùng **non-blocking `ServerSocketChannel` + `Selector.OP_ACCEPT`**, hoặc đặt giới hạn ở phía client/thread để có kết quả rõ ràng.
+This snippet **is not a complete program**: it lacks an accept loop, clients, timeouts, and selected-key cleanup. Avoid unbounded blocking `accept()` in tests; use **non-blocking `ServerSocketChannel` + `Selector.OP_ACCEPT`**, or bound client/thread execution for deterministic results.
 
-**Một TCP dual-stack smoke test tối thiểu** cần kiểm tra:
+**A minimal TCP dual-stack smoke test** should verify:
 
-1. Server `INET6` bind wildcard `::` trên **port tự chọn**.
-2. Client **IPv6** thử kết nối tới `::1:port`; server phải accept được.
-3. Client **IPv4** độc lập thử kết nối tới `127.0.0.1:port`; server phải accept được.
-4. Khi server không nhận IPv4, phân loại lỗi **refused / timeout / unavailable**, không khẳng định ngay là do chỉ có `IPV6_V6ONLY`.
-5. Với ứng dụng thật, test cả ingress qua load balancer/proxy, SSL/TLS nếu có và địa chỉ mạng ngoài loopback.
+1. An `INET6` server bound to wildcard `::` on an **ephemeral port**.
+2. An **IPv6** client attempting to connect to `::1:port`; the server must accept it.
+3. An independent **IPv4** client attempting to connect to `127.0.0.1:port`; the server must accept it.
+4. When the server does not accept IPv4, classify the error (**refused / timeout / unavailable**) rather than immediately blaming `IPV6_V6ONLY` alone.
+5. For real applications, also test ingress via load balancer/proxy, SSL/TLS if applicable, and non-loopback network addresses.
 
-Nếu muốn kết quả hoàn toàn portable và policy chặt chẽ, có thể khởi động **hai listener riêng** cho IPv4/IPv6 với cổng/bind được quản lý. Cần lưu ý OS có thể coi một IPv6 wildcard listener dual-stack là chiếm luôn IPv4 port tương ứng; điều đó có thể khiến listener IPv4 thứ hai **bind thất bại**. Đừng chỉ bật `SO_REUSEADDR` và cho rằng vấn đề được giải quyết an toàn, nhất là khi có nhiều process có thể bắt cùng port.
+If you want completely portable results and strict policy enforcement, you can start **two separate listeners** for IPv4 and IPv6 with managed ports/binds. Note that an OS may treat a dual-stack IPv6 wildcard listener as occupying the corresponding IPv4 port as well; this can cause the second IPv4 listener's **bind to fail**. Do not simply enable `SO_REUSEADDR` and assume the issue is safely resolved, especially when multiple processes could claim the same port.
 
-## 12. DNS, `localhost` và quy tắc resolver
+## 12. DNS, `localhost`, and Resolver Rules
 
-Một hostname có thể có cả DNS record **A** và **AAAA**:
+A hostname can have both **A** and **AAAA** DNS records:
 
 ```text
 example.internal. A     192.0.2.10
 example.internal. AAAA  2001:db8::10
 ```
 
-Đây là **địa chỉ ví dụ dùng trong tài liệu**, không phải endpoint đang chạy. Trên môi trường thật, `InetAddress.getAllByName(hostname)` trả những địa chỉ mà resolver thấy theo cấu hình OS và JVM. Nếu bạn chỉ gọi `InetAddress.getByName(hostname)` rồi kết nối với kết quả đầu tiên, ứng dụng có thể **bỏ qua một họ còn hoạt động** do resolver order.
+These are **documentation example addresses**, not live running endpoints. In real environments, `InetAddress.getAllByName(hostname)` returns the addresses seen by the resolver per OS and JVM configuration. If you only call `InetAddress.getByName(hostname)` and connect to the first result, the application may **skip a working family** due to resolver order.
 
-Một phép thử hữu ích:
+A useful check:
 
 ```java
-// Minh họa khi hostname là String đã được cấu hình.
+// Illustrative when hostname is an already configured String.
 for (InetAddress address : InetAddress.getAllByName(hostname)) {
     System.out.println(address.getClass().getSimpleName()
             + " " + address.getHostAddress());
 }
 ```
 
-Lệnh trên cho biết **thứ tự resolution quan sát được**, nhưng vẫn phải thực sự thử TCP connect/UDP receive để chứng minh đường mạng. Đừng cố định snapshot `getAllByName("localhost")` thành expected output trên mọi OS vì hosts file, DNS config, JVM flags và policy resolver có thể khác nhau.
+This prints the **observed resolution order**, yet you still must actually attempt TCP connect or UDP receive to prove network reachability. Do not snapshot `getAllByName("localhost")` as fixed expected output across all OSes because hosts files, DNS configs, JVM flags, and resolver policies differ.
 
-### Dual stack cho client không phải tự nhiên “fallback” trong mọi API
+### Client Dual-Stack Is Not Automatic “Fallback” in Every API
 
-Nếu client nhận nhiều địa chỉ A/AAAA, cần một chính sách **thử địa chỉ tiếp theo khi lỗi**, quản lý deadline chung và tránh replay/side effect ngoài ý muốn. Một số thư viện client có chiến lược kết nối riêng; đừng mặc định mọi `SocketChannel.connect` hay `DatagramChannel.send` tự thử tất cả A/AAAA. Ở tầng TCP, các triển khai hiện đại có thể dùng chiến lược kiểu **Happy Eyeballs** theo thư viện/giao thức, nhưng phải kiểm tra chính thư viện đang sử dụng.
+If a client receives multiple A/AAAA addresses, you need a policy to **try the next address on failure**, manage an overall deadline, and avoid unintended replays/side effects. Some client libraries implement their own connection strategies; do not assume every `SocketChannel.connect` or `DatagramChannel.send` automatically tries all A/AAAA records. At the TCP layer, modern implementations may use **Happy Eyeballs**-style strategies depending on the library/protocol, which you must verify for the specific library in use.
 
-Với UDP, gửi thành công còn **không hứa peer tồn tại hoặc đã nhận gói**, nên fallback giữa địa chỉ cũng cần deadline và logic ứng dụng (ACK/application response nếu giao thức yêu cầu).
+For UDP, a successful send **does not promise the peer exists or received the packet**, so falling back across addresses also requires deadlines and application logic (ACK/application response if required by the protocol).
 
-## 13. IPv6 scope, URL và firewall: những lỗi cấu hình hay bỏ qua
+## 13. IPv6 Scope, URLs, and Firewalls: Often-Overlooked Configuration Bugs
 
-### 13.1. IPv6 link-local cần scope
+### 13.1. IPv6 Link-Local Needs a Scope
 
-Một địa chỉ IPv6 link-local thường có dạng `fe80::...` và chỉ hợp lệ trong một phạm vi interface. Nhiều môi trường cần **scope ID hoặc network interface** (ví dụ `%eth0`) để xác định đúng link. Một địa chỉ link-local không scope có thể không route được hoặc bind/connect đến interface ngoài mong đợi.
+An IPv6 link-local address typically looks like `fe80::...` and is valid only within one interface scope. Many environments need a **scope ID or network interface** (e.g., `%eth0`) to identify the right link. An unscoped link-local address may be unroutable or bind/connect to an unintended interface.
 
-Java có các API `Inet6Address` lưu scope ID/interface; nên lấy network interface từ cấu hình đúng, không chèn tên interface của máy phát triển vào production. Trong phần test loopback `::1`, **không cần scope**.
+Java provides `Inet6Address` APIs that store scope IDs/interfaces; obtain the network interface from proper configuration rather than embedding a developer machine's interface name in production. In the `::1` loopback tests above, **no scope is needed**.
 
-### 13.2. IPv6 literal trong URI cần dấu ngoặc vuông
+### 13.2. IPv6 Literals in URIs Need Square Brackets
 
-Khi dùng URL/URI:
+When using URLs/URIs:
 
 ```text
 http://127.0.0.1:8080/
 http://[::1]:8080/
 ```
 
-Dấu `[` và `]` cần thiết vì IPv6 address chứa dấu `:`, cùng ký tự phân tách cổng trong URI. Trong Java `new InetSocketAddress(InetAddress, port)`, bạn không cần tự thêm ngoặc vì address và port là hai đối số riêng.
+The `[` and `]` brackets are necessary because IPv6 addresses contain `:`, the same character used to separate ports in URIs. In Java's `new InetSocketAddress(InetAddress, port)`, you do not add brackets manually because address and port are two separate arguments.
 
-### 13.3. Đường mạng ngoài loopback
+### 13.3. Network Paths Beyond Loopback
 
-Cần test thêm theo deployment:
+Also test according to your deployment:
 
-- Firewall host, security groups, Kubernetes NetworkPolicy, load balancer listener và inbound rules cho **từng họ**.
-- Container/network namespace có IPv6 thực sự hay không; chỉ thấy máy chủ host có IPv6 không đủ.
-- IPv4 NAT và IPv6 routing/neighbor discovery; cấu hình egress/ingress có thể khác.
-- Proxy/LB có listener dual stack nhưng backend chỉ IPv4 (hoặc ngược lại).
-- TLS/certificate hostname nếu dùng TCP/TLS; kết nối tới IP literal có thể khác xác minh danh tính theo hostname.
-- Địa chỉ public, private hoặc link-local; test loopback không chứng minh route giữa các subnet.
+- Host firewalls, security groups, Kubernetes NetworkPolicy, load balancer listeners, and inbound rules for **each family**.
+- Whether the container/network namespace actually has IPv6; seeing IPv6 on the host machine alone is not enough.
+- IPv4 NAT and IPv6 routing/neighbor discovery; egress and ingress configurations may differ.
+- Proxies/LBs with dual-stack listeners whose backends are IPv4-only (or vice versa).
+- TLS/certificate hostnames when using TCP/TLS; connecting to an IP literal may behave differently from hostname identity verification.
+- Public, private, or link-local addresses; loopback tests do not prove routing across subnets.
 
-**Không thử nghiệm bind `::` trong production mà chưa kiểm tra ACL**: nó có thể mở cổng trên interface IPv6 trước đây không được phục vụ.
+**Do not test binding `::` in production without checking ACLs first**: it can open ports on IPv6 interfaces that were previously unexposed.
 
-## 14. Cấu hình JVM và hệ điều hành: cách chạy một test matrix
+## 14. JVM and OS Configuration: Running a Test Matrix
 
-Thực hiện phép thử trên **cùng một host hoặc môi trường container đích**, thay đổi **một yếu tố mỗi lần**.
+Run tests on the **same host or target container environment**, changing **one factor at a time**.
 
-| Kịch bản | Cấu hình | Điều mong đợi cần kiểm tra |
+| Scenario | Configuration | Expected behavior to check |
 |---|---|---|
-| **Baseline** | Không set hai `java.net.prefer...` properties | `INET` hoạt động, `INET6` nếu OS hỗ trợ; dual tùy nền tảng |
-| **IPv4-only Java stack** | `-Djava.net.preferIPv4Stack=true` | `INET` vẫn dùng được, IPv6 channel/connection không được phép theo runtime |
-| **Ưu tiên resolver IPv6** | `-Djava.net.preferIPv6Addresses=true` | Thứ tự A/AAAA được ưu tiên IPv6 nếu có; không kết luận socket tự dual |
-| **Resolver theo hệ thống** | `-Djava.net.preferIPv6Addresses=system` | Tôn trọng thứ tự resolver OS; test thực tế và không hard-code output |
-| **IPv6-only socket policy** | Cấu hình OS có tác dụng `IPV6_V6ONLY` | Bind `::` nhận IPv6, không nhận IPv4 trên chính socket đó |
-| **Dual socket policy** | OS/JVM cho phép IPv4-mapped trên IPv6 socket | Bind `::` và thử `INET` sender: test `dualUdp=ACCEPTS_IPV4` |
-| **Container thiếu IPv6** | Network namespace không có IPv6 | `INET6` có thể thất bại dù host chính có IPv6 |
-| **Public ingress** | Firewall/LB/proxy được cấu hình A/AAAA/IPv4/IPv6 | Chứng minh từ client ở từng họ, không chỉ từ chính server |
+| **Baseline** | Neither `java.net.prefer...` property set | `INET` works; `INET6` if OS supports it; dual-stack is platform-dependent |
+| **IPv4-only Java stack** | `-Djava.net.preferIPv4Stack=true` | `INET` still works; IPv6 channels/connections disallowed by runtime |
+| **Prefer IPv6 resolver** | `-Djava.net.preferIPv6Addresses=true` | A/AAAA order prefers IPv6 if present; does not mean sockets are dual-stack |
+| **System resolver order** | `-Djava.net.preferIPv6Addresses=system` | Honors OS resolver order; test empirically without hardcoding output |
+| **IPv6-only socket policy** | OS config enforcing `IPV6_V6ONLY` | Binding `::` accepts IPv6, rejects IPv4 on that same socket |
+| **Dual socket policy** | OS/JVM permits IPv4-mapped on IPv6 socket | Bind `::` and test an `INET` sender: test `dualUdp=ACCEPTS_IPV4` |
+| **Container lacking IPv6** | Network namespace without IPv6 | `INET6` may fail even though the host OS has IPv6 |
+| **Public ingress** | Firewall/LB/proxy configured for A/AAAA/IPv4/IPv6 | Verify from real clients on each family, not only from the server itself |
 
-**Không chỉnh system-wide IPv6 configuration trên máy dùng chung chỉ để chạy một unit test.** Nếu cần thử IPv6-only vs dual-stack policy, dùng môi trường test cô lập được quản lý bởi nhóm vận hành và ghi lại OS/kernel flags. `StandardSocketOptions.IPV6_V6ONLY` **không tồn tại như hằng portable** để bạn toggle ngay trong Java JCA/NIO chuẩn.
+**Do not modify system-wide IPv6 configuration on a shared machine just to run a unit test.** When testing IPv6-only vs. dual-stack policies, use an isolated test environment managed by operations and record OS/kernel flags. `StandardSocketOptions.IPV6_V6ONLY` **does not exist as a portable constant** to toggle directly in standard Java JCA/NIO.
 
-### Đọc thông tin network trên OS
+### Inspecting Network Info on the OS
 
-- Trên Linux, có thể dùng `ip -4 addr` và `ip -6 addr` để xem địa chỉ; `ss -lnt` / `ss -lnu` để xem socket TCP/UDP đang lắng nghe. Cần quyền/phạm vi namespace phù hợp.
-- Trên Windows, dùng `Get-NetIPAddress -AddressFamily IPv4` và `Get-NetIPAddress -AddressFamily IPv6`; kiểm tra listening TCP bằng `Get-NetTCPConnection`, còn UDP có `Get-NetUDPEndpoint`.
-- Trên macOS, dùng `ifconfig` và các công cụ quản trị socket/network tương ứng.
+- On Linux, use `ip -4 addr` and `ip -6 addr` to view addresses; `ss -lnt` / `ss -lnu` to view listening TCP/UDP sockets. Appropriate permissions/namespace scope are required.
+- On Windows, use `Get-NetIPAddress -AddressFamily IPv4` and `Get-NetIPAddress -AddressFamily IPv6`; inspect listening TCP via `Get-NetTCPConnection`, and UDP via `Get-NetUDPEndpoint`.
+- On macOS, use `ifconfig` and corresponding socket/network inspection tools.
 
-Các công cụ này **chỉ cung cấp quan sát cấu hình và socket state**, không thay thế kiểm thử gửi/nhận gói. Khi thử dịch vụ qua mạng, lấy kết quả từ **client IPv4 thật và client IPv6 thật**; luôn giới hạn lưu lượng và quyền thử nghiệm.
+These tools **only observe configuration and socket state**; they do not replace packet send/receive testing. When testing a service over the network, capture results from **real IPv4 clients and real IPv6 clients**, keeping test traffic and permissions scoped appropriately.
 
-## 15. Các lỗi thường gặp và hướng chẩn đoán
+## 15. Common Errors and Diagnostic Guidance
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| `Inet6Address` tạo được nhưng `INET6` mở thất bại | IPv6 không được hỗ trợ hoặc `preferIPv4Stack=true` | Kiểm tra JVM flags lúc startup và OS, không lấy object parse làm connectivity test |
-| `UnsupportedOperationException` khi `DatagramChannel.open(INET6)` | Provider/nền tảng không hỗ trợ family đã yêu cầu | Báo rõ khả năng môi trường; không fallback âm thầm sang IPv4 khi policy yêu cầu IPv6 |
-| `UnsupportedAddressTypeException` khi `INET` gửi tới IPv6 | Channel IPv4 không nhận IPv6 address | Dùng `INET6`/địa chỉ tương ứng hoặc listener/client tách biệt |
-| `BindException: Address already in use` | Port bị dùng, listener IPv6 dual có thể đã chiếm IPv4 port | Dùng port 0 khi test, thiết kế bind policy và stop listener cũ |
-| `BindException` khi bind IPv6 cụ thể | Địa chỉ không thuộc interface/namespace hiện tại hoặc policy chặn | Kiểm tra `ip -6 addr`, IPv6 scope và quyền bind |
-| `udp4=PASS`, `udp6=UNAVAILABLE` | IPv6 tắt/chưa cấu hình trong JVM hoặc OS | Xem startup properties, capability và trạng thái network |
-| `udp6=PASS` nhưng `dualUdp=NO_PACKET` | Có thể IPv6 socket v6-only hoặc IPv4 bị chặn | Thử IPv4 sender/IPv6 wildcard trên cùng namespace, kiểm tra OS firewall/policy |
-| `dualUdp=ACCEPTS_IPV4` nhưng client bên ngoài không kết nối | Loopback không chứng minh ingress ngoài mạng | Kiểm tra LB, firewall, địa chỉ bind, security group và route thực |
-| `localhost` lúc chọn IPv4 lúc chọn IPv6 | Hosts/DNS/resolver order và JVM props khác nhau | Dùng IP literals để test từng family, xem `getAllByName` |
-| Đổi `System.setProperty("java.net.preferIPv6Addresses", ...)` giữa test không tác dụng | Property được xét ở JVM startup | Khởi động process riêng với `-D`; đừng dựa vào mutation runtime |
-| IPv6 URL lỗi parse | Thiếu `[::1]` khi trộn IPv6 literal và port | Dùng `http://[::1]:port/` |
-| Gửi UDP thành công nhưng không thấy bên nhận | UDP không hứa datagram đến; timeout/firewall/port mismatch | Dùng receive + payload match, kiểm tra sender/receiver/timeout |
-| Test `selector.select(1200)` đôi lúc không nhận dữ liệu | Test chạy trên OS/CI quá tải hoặc bị chặn socket | Kiểm tra môi trường, thử timeout phù hợp, không suy diễn family thiếu |
-| IPv6 link-local không đi được | Thiếu scope ID/interface phù hợp | Dùng `Inet6Address` với scope chính xác theo network interface |
-| IPv4-mapped literal xuất ra `Inet4Address` | Java chuẩn hóa `::ffff:...` thành IPv4 | Đừng dùng `instanceof Inet6Address` trên mapped literal để kết luận OS mode |
-| `SO_REUSEADDR` bật nhưng không bind được hai listeners | Socket port ownership và dual stack phụ thuộc OS | Thiết kế bind/port rõ, kiểm tra startup order và tránh tranh chấp cổng |
+| `Inet6Address` created yet `INET6` fails to open | IPv6 unsupported or `preferIPv4Stack=true` | Check JVM startup flags and OS; do not treat address object parsing as connectivity testing |
+| `UnsupportedOperationException` on `DatagramChannel.open(INET6)` | Provider/platform does not support the requested family | Report environment capability clearly; do not silently fall back to IPv4 when policy requires IPv6 |
+| `UnsupportedAddressTypeException` when `INET` sends to IPv6 | IPv4 channel does not accept IPv6 addresses | Use `INET6`/matching address or separate listeners/clients |
+| `BindException: Address already in use` | Port in use, or a dual-stack IPv6 listener claimed the IPv4 port | Use port 0 in tests, design bind policy, and stop stale listeners |
+| `BindException` binding a specific IPv6 address | Address does not belong to current interface/namespace or blocked by policy | Check `ip -6 addr`, IPv6 scope, and bind permissions |
+| `udp4=PASS`, `udp6=UNAVAILABLE` | IPv6 disabled/unconfigured in JVM or OS | Inspect startup properties, capability, and network state |
+| `udp6=PASS` yet `dualUdp=NO_PACKET` | IPv6 socket may be v6-only or IPv4 is blocked | Test IPv4 sender / IPv6 wildcard in same namespace; inspect OS firewall/policy |
+| `dualUdp=ACCEPTS_IPV4` yet external clients cannot connect | Loopback does not prove external network ingress | Check LB, firewall, bind address, security groups, and real routing |
+| `localhost` picks IPv4 sometimes and IPv6 other times | Hosts/DNS/resolver order and JVM props differ | Use IP literals to test each family; inspect `getAllByName` |
+| Calling `System.setProperty("java.net.preferIPv6Addresses", ...)` mid-test has no effect | Property is read at JVM startup | Launch separate processes with `-D`; do not rely on runtime mutation |
+| IPv6 URL parse error | Missing `[::1]` brackets when combining IPv6 literal and port | Use `http://[::1]:port/` |
+| UDP send succeeds yet receiver sees nothing | UDP does not promise delivery; timeout/firewall/port mismatch | Use receive + payload match; verify sender/receiver/timeout |
+| `selector.select(1200)` test occasionally misses data | Test running on overloaded OS/CI or blocked sockets | Check environment, adjust timeout reasonably; do not infer missing family |
+| IPv6 link-local fails to route | Missing appropriate scope ID/interface | Use `Inet6Address` with exact scope matching the network interface |
+| IPv4-mapped literal yields `Inet4Address` | Java normalizes `::ffff:...` to IPv4 | Do not use `instanceof Inet6Address` on mapped literals to determine OS mode |
+| `SO_REUSEADDR` enabled yet two listeners fail to bind | Socket port ownership and dual-stack depend on OS | Design bind/ports explicitly, check startup order, and avoid port contention |
 
-Cùng một ngoại lệ có thể có nhiều nguyên nhân; không kết luận “IPv6 hoàn toàn không tồn tại” chỉ vì một phép `bind` thất bại hoặc một test UDP không nhận gói.
+A single exception can have multiple causes; do not conclude “IPv6 does not exist at all” just because one `bind` failed or one UDP test received no packet.
 
-## 16. Thiết kế service hỗ trợ dual stack bền vững
+## 16. Designing Resilient Dual-Stack Services
 
-### 16.1. Chọn một trong hai kiến trúc
+### 16.1. Choose One of Two Architectures
 
-**Một IPv6 wildcard listener có khả năng dual stack:**
+**Single dual-stack-capable IPv6 wildcard listener:**
 
-- Đơn giản về số lượng socket/port.
-- Có thể nhận cả IPv4 và IPv6 nếu OS/JVM cho phép.
-- Khó kiểm soát chính xác IPv6-only vs IPv4-mapped bằng **standard Java socket options**.
-- Phải kiểm chứng bằng test thực tế trên đúng môi trường deploy và theo dõi regression khi đổi OS/container/JDK.
+- Simpler in socket/port count.
+- Can accept both IPv4 and IPv6 if OS/JVM permits.
+- Difficult to enforce IPv6-only vs. IPv4-mapped precisely using **standard Java socket options**.
+- Must be verified empirically on the exact deployment environment and monitored for regressions when changing OS/container/JDK.
 
-**Hai listeners tách biệt (`INET` và `INET6`):**
+**Two separate listeners (`INET` and `INET6`):**
 
-- Tách bạch chính sách địa chỉ, ACL, logging và đo đạc theo từng family.
-- Không phụ thuộc assumption rằng IPv6 wildcard nhận IPv4.
-- Có thể cần cổng riêng hoặc cấu hình IPv6-only ở hệ điều hành để tránh tranh chấp bind cùng port.
-- Cần đồng bộ lifecycle, routing, health checks và metrics của hai listeners.
+- Cleanly separates address policies, ACLs, logging, and metrics per family.
+- Does not rely on assuming IPv6 wildcards accept IPv4.
+- May require separate ports or OS-level IPv6-only configuration to avoid port-binding conflicts on the same port.
+- Requires coordinating lifecycle, routing, health checks, and metrics across both listeners.
 
-Không có lựa chọn duy nhất cho mọi ứng dụng. Nếu yêu cầu chính sách chính xác và tính di động cao, hãy chọn cách quản lý **hai path** hoặc dùng framework có cam kết rõ và kiểm thử trên các nền tảng mục tiêu.
+There is no single choice for every application. When strict policy and high portability are required, choose **two explicitly managed paths** or use a framework with clear guarantees and test across all target platforms.
 
-### 16.2. Đừng rơi vào “IPv6 capable” nhưng IPv4-only ở ứng dụng
+### 16.2. Avoid Being “IPv6 Capable” on the Host While IPv4-Only in the App
 
-Một host có IPv6 interface không bảo đảm app đã:
+A host having an IPv6 interface does not guarantee the app:
 
-- Resolve AAAA record đúng.
-- Mở socket `INET6` thay vì `INET`.
-- Bind địa chỉ `::` hoặc địa chỉ IPv6 cần thiết.
-- Chấp nhận client IPv6 qua firewall/LB.
-- Xử lý IPv6 URL literal có ngoặc vuông.
-- Không hard-code IPv4 address parsing hoặc regex IPv4-only.
-- Có cấu hình metrics, logs và ACL hoạt động với IPv6 (bao gồm scoped addresses).
+- Resolves AAAA records properly.
+- Opens `INET6` sockets instead of `INET`.
+- Binds `::` or the required IPv6 address.
+- Accepts IPv6 clients through firewalls/LBs.
+- Handles bracketed IPv6 URL literals.
+- Avoids hardcoded IPv4 address parsing or IPv4-only regexes.
+- Configures metrics, logs, and ACLs that work with IPv6 (including scoped addresses).
 
-Cần test **end-to-end** từ client thực, không chỉ chạy `InetAddress.getByName("::1")` một lần.
+Test **end-to-end** from real clients, not just running `InetAddress.getByName("::1")` once.
 
-### 16.3. Dùng dữ liệu và ID an toàn trong log
+### 16.3. Use Safe Data and IDs in Logs
 
-Ghi kết quả probe (`ipv4_pass`, `ipv6_pass`, `dual_udp_accepts_ipv4`, loại lỗi), JDK version, network namespace và cấu hình JVM đã cho phép. Không cần log payload thật, token, private key hay request body. Nếu môi trường test nhiều tenant, tránh in thông tin interface/địa chỉ công khai ngoài phạm vi quyền truy cập cần thiết.
+Log probe outcomes (`ipv4_pass`, `ipv6_pass`, `dual_udp_accepts_ipv4`, error type), JDK version, network namespace, and permitted JVM configuration. Do not log real payloads, tokens, private keys, or request bodies. In multi-tenant test environments, avoid printing interface details or public addresses beyond what is authorized.
 
-## 17. Checklist kiểm thử trước khi phát hành
+## 17. Pre-Release Testing Checklist
 
-- [ ] Kiểm tra IPv4 loopback `INET`: gửi/nhận gói thật và so byte chính xác.
-- [ ] Kiểm tra IPv6 loopback `INET6`: không chỉ parse `::1`, phải bind/send/receive hoặc connect.
-- [ ] Kiểm tra `INET` không thể dùng IPv6 address như IPv4.
-- [ ] Kiểm tra IPv6 wildcard `::` và IPv4 sender trên cùng port để xác nhận dual stack socket nếu ứng dụng cần.
-- [ ] Nếu production dùng TCP, thử riêng TCP IPv4/IPv6 connect + accept; UDP probe không thay thế.
-- [ ] Truyền `java.net.preferIPv4Stack` và `java.net.preferIPv6Addresses` **tại JVM startup**, không đặt runtime giữa test.
-- [ ] Kiểm tra A và AAAA records, resolver order và client fallback strategy nếu dùng hostname.
-- [ ] Test từ client **trên mạng bên ngoài**, không chỉ loopback, qua LB/firewall/container.
-- [ ] Kiểm tra IPv6-only OS policy và xung đột port khi dùng một hoặc hai listeners.
-- [ ] Đảm bảo mọi bind wildcard tuân ACL và không vô tình expose dịch vụ ra ngoài.
-- [ ] Test gracefully skipped/unavailable IPv6 trong CI không hỗ trợ; không che giấu lỗi trên môi trường có yêu cầu IPv6 bắt buộc.
-- [ ] Dùng socket timeout/selector timeout trong test, port 0, đóng tất cả resources bằng `try-with-resources`.
-- [ ] Không suy luận OS dual-stack từ `instanceof Inet6Address` hoặc từ giá trị của một system property đơn lẻ.
-- [ ] Ghi lại JDK version, OS/network namespace và cấu hình thay đổi giữa các lần thử khi điều tra regression.
+- [ ] Test IPv4 loopback `INET`: actually send/receive packets and verify exact bytes.
+- [ ] Test IPv6 loopback `INET6`: do not only parse `::1`; bind/send/receive or connect.
+- [ ] Verify `INET` cannot use an IPv6 address as IPv4.
+- [ ] Test IPv6 wildcard `::` with an IPv4 sender on the same port to confirm dual-stack socket behavior if needed.
+- [ ] If production uses TCP, test TCP IPv4/IPv6 connect + accept separately; UDP probes are not a substitute.
+- [ ] Pass `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses` **at JVM startup**, not set at runtime mid-test.
+- [ ] Test A and AAAA records, resolver order, and client fallback strategy if using hostnames.
+- [ ] Test from clients **on external networks**, not only loopback, through LB/firewall/container.
+- [ ] Check IPv6-only OS policies and port conflicts when running one or two listeners.
+- [ ] Ensure every wildcard bind complies with ACLs and does not accidentally expose services externally.
+- [ ] Gracefully mark IPv6 skipped/unavailable in unsupported CI; do not mask errors in environments where IPv6 is mandatory.
+- [ ] Use socket/selector timeouts in tests, port 0, and close all resources via `try-with-resources`.
+- [ ] Do not infer OS dual-stack from `instanceof Inet6Address` or from a single system property value.
+- [ ] Record JDK version, OS/network namespace, and configuration changes between runs when investigating regressions.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Protocol family là lựa chọn ở lúc tạo socket/channel, không phải chứng chỉ rằng dịch vụ đã đạt dual stack.** `StandardProtocolFamily.INET` dành cho IPv4; `INET6` dành cho IPv6 và trên một số hệ thống cho phép giao tiếp với IPv4 qua native dual-stack socket. **Bind `::1`, bind `::` và bind `127.0.0.1` có ý nghĩa khác nhau**, và việc OS hỗ trợ IPv6 không có nghĩa một listener dùng được cả hai họ.
+**Protocol family is a choice made when creating a socket/channel, not a certificate that the service is dual-stack.** `StandardProtocolFamily.INET` is for IPv4; `INET6` is for IPv6 and on some systems permits communicating with IPv4 via a native dual-stack socket. **Binding `::1`, binding `::`, and binding `127.0.0.1` have different meanings**, and OS IPv6 support does not mean one listener handles both families.
 
-Thực hành chắc chắn là **kiểm thử bốn tình huống** (IPv4, IPv6, mismatch, dual IPv6 wildcard + IPv4 sender), đổi `-Djava.net.preferIPv4Stack` và `-Djava.net.preferIPv6Addresses` trong **các JVM riêng**, quan sát kết quả thực từ socket và xác minh từ client ngoài môi trường loopback khi triển khai. Không suy diễn quá mức từ DNS order, raw address object hoặc một lần `send()` UDP.
+A reliable practice is to **test four scenarios** (IPv4, IPv6, mismatch, and dual IPv6 wildcard + IPv4 sender), vary `-Djava.net.preferIPv4Stack` and `-Djava.net.preferIPv6Addresses` in **separate JVMs**, observe real socket outcomes, and verify from external clients beyond loopback during deployment. Do not over-extrapolate from DNS order, raw address objects, or a single UDP `send()`.
 
-### Tài liệu chính thức vẫn áp dụng
+### Official Documentation Still Applicable
 
-- [Oracle Java SE 26 — `StandardProtocolFamily`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` và `INET6`.
+- [Oracle Java SE 26 — `StandardProtocolFamily`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` and `INET6`.
 - [Oracle Java SE 26 — `DatagramChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html), [`ServerSocketChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html), [`Selector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html).
-- [Oracle Java SE 26 — Networking Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv4Stack`, `java.net.preferIPv6Addresses` và hành vi JVM startup.
-- [Oracle Java SE 26 — `InetAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html), [`Inet6Address`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Inet6Address.html): IPv6 literal/scope, IPv4-mapped normalization.
-- [Oracle Java SE 26 — `StandardSocketOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): các socket options chuẩn; không có `IPV6_V6ONLY` portable.
+- [Oracle Java SE 26 — Networking Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv4Stack`, `java.net.preferIPv6Addresses`, and JVM startup behavior.
+- [Oracle Java SE 26 — `InetAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html), [`Inet6Address`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Inet6Address.html): IPv6 literals/scopes, IPv4-mapped normalization.
+- [Oracle Java SE 26 — `StandardSocketOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): standard socket options; no portable `IPV6_V6ONLY`.

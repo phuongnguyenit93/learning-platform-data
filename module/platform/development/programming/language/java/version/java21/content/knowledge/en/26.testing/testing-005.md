@@ -1,36 +1,36 @@
-# Kiểm thử collection rỗng, bất biến và thao tác không được hỗ trợ
+# Testing Empty, Unmodifiable Collections, and Unsupported Operations
 
-Khi kiểm thử collection trong Java 21, cần tách biệt ba đặc tính: collection có rỗng hay không, có cho phép thay đổi cấu trúc/phần tử hay không, và thao tác cụ thể có được implementation hỗ trợ hay không. Một collection rỗng vẫn có thể mutable; một collection không rỗng vẫn có thể unmodifiable; một list có thể cho phép thay phần tử nhưng không cho phép tăng hoặc giảm kích thước.
+When testing collections in Java 21, separate three characteristics: whether the collection is empty, whether it allows structural or element modifications, and whether a specific operation is supported by the implementation. An empty collection can still be mutable; a non-empty collection can still be unmodifiable; a list may allow replacing elements while prohibiting growing or shrinking.
 
-Các test nên xác minh hợp đồng công khai của `List`, `Set`, `Map` và các factory/wrapper tương ứng. Không nên phụ thuộc tên class triển khai, thứ tự duyệt không được bảo đảm hoặc nội dung thông báo exception. Các ví dụ kiểm thử dùng JUnit Jupiter (JUnit 5), một lựa chọn hiện hành cho Java 21.
+Tests should verify the public contracts of `List`, `Set`, `Map`, and their corresponding factories/wrappers. Avoid depending on concrete implementation class names, unguaranteed iteration orders, or exception message text. The test examples use JUnit Jupiter (JUnit 5), a standard choice for Java 21.
 
-## 1. Phân biệt empty, mutable, unmodifiable và fixed-size
+## 1. Distinguishing Empty, Mutable, Unmodifiable, and Fixed-Size
 
-Các khái niệm này không đồng nghĩa:
+These concepts are not synonymous:
 
-| Loại collection | Có thể rỗng? | Thay đổi phần tử? | Thay đổi kích thước? | Ví dụ |
+| Collection type | Can be empty? | Replace elements? | Resize? | Examples |
 | --- | --- | --- | --- | --- |
-| Empty mutable | Có | Có thể, tùy thao tác | Có | `new ArrayList<>()`, `new HashSet<>()`, `new HashMap<>()`. |
-| Empty unmodifiable | Có | Không | Không | `List.of()`, `Set.of()`, `Map.of()`, `Collections.emptyList()`. |
-| Unmodifiable view | Có hoặc không | Không qua view | Không qua view | `Collections.unmodifiableList(backing)`. |
-| Fixed-size list | Có hoặc không | Có thể dùng `set()` | Không hỗ trợ add/remove | `Arrays.asList(array)`. |
-| Mutable collection | Có hoặc không | Có | Có, nếu implementation hỗ trợ | `ArrayList`, `LinkedHashSet`, `HashMap`. |
+| Empty mutable | Yes | Possibly, depending on operation | Yes | `new ArrayList<>()`, `new HashSet<>()`, `new HashMap<>()`. |
+| Empty unmodifiable | Yes | No | No | `List.of()`, `Set.of()`, `Map.of()`, `Collections.emptyList()`. |
+| Unmodifiable view | Yes or no | Not through view | Not through view | `Collections.unmodifiableList(backing)`. |
+| Fixed-size list | Yes or no | Yes via `set()` | Does not support add/remove | `Arrays.asList(array)`. |
+| Mutable collection | Yes or no | Yes | Yes, if supported by implementation | `ArrayList`, `LinkedHashSet`, `HashMap`. |
 
-Ví dụ, hai list dưới đây đều rỗng nhưng có hợp đồng khác nhau:
+For example, the two lists below are both empty but have different contracts:
 
 ```java
 List<String> mutableEmpty = new ArrayList<>();
 List<String> unmodifiableEmpty = List.of();
 
-mutableEmpty.add("Java"); // Thành công
+mutableEmpty.add("Java"); // Succeeds
 unmodifiableEmpty.add("Java"); // UnsupportedOperationException
 ```
 
-Test chỉ kiểm tra `isEmpty()` không đủ để kết luận collection có hỗ trợ thay đổi hay không. Cần test riêng các thao tác thuộc hợp đồng mà ứng dụng dựa vào.
+A test checking only `isEmpty()` cannot determine whether a collection supports mutations. You must test the specific operations on which the application relies.
 
-## 2. Kiểm thử hợp đồng đọc của collection rỗng
+## 2. Testing the Read Contract of Empty Collections
 
-Các hành vi đọc cơ bản của collection rỗng thường có thể kiểm tra ổn định qua interface:
+Basic read behaviors of empty collections can typically be tested reliably through their interfaces:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -87,13 +87,13 @@ class EmptyCollectionTest {
 }
 ```
 
-`List.get(0)` kiểm tra index nên ném `IndexOutOfBoundsException`. `getFirst()` và `getLast()` là các phương thức của sequenced collection có trong Java 21; với list rỗng, chúng ném `NoSuchElementException`. Đây là hai hợp đồng khác nhau, vì vậy test nên xác nhận đúng loại exception cho đúng API.
+`List.get(0)` validates an index and therefore throws `IndexOutOfBoundsException`. `getFirst()` and `getLast()` are sequenced collection methods present in Java 21; on an empty list, they throw `NoSuchElementException`. These are distinct contracts, so tests should assert the proper exception type for each API.
 
-Với map rỗng, có thể kiểm tra `isEmpty()`, `size()`, `containsKey()` và `entrySet().isEmpty()`. `Map.get(key)` trả về `null` nếu không có mapping; nếu map cho phép giá trị null, riêng `get()` không phân biệt được khóa vắng mặt với khóa được ánh xạ tới null. Các factory `Map.of()` không cho phép null key/value nên trường hợp đó có hợp đồng rõ hơn.
+For an empty map, you can verify `isEmpty()`, `size()`, `containsKey()`, and `entrySet().isEmpty()`. `Map.get(key)` returns `null` if no mapping exists; if a map permits null values, `get()` alone cannot distinguish an absent key from a key mapped to null. The `Map.of()` factories disallow null keys and values, providing a clearer contract in that case.
 
-## 3. Phân biệt collection rỗng mutable và unmodifiable
+## 3. Distinguishing Mutable and Unmodifiable Empty Collections
 
-Một test nên xác nhận collection rỗng mutable có thể nhận phần tử, còn collection rỗng unmodifiable từ factory không hỗ trợ mutation:
+Tests should verify that a mutable empty collection accepts elements, whereas an unmodifiable empty collection from a factory rejects mutations:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -125,11 +125,11 @@ class EmptyMutabilityTest {
 }
 ```
 
-Sau khi một thao tác ném exception, kiểm tra lại trạng thái giúp xác nhận collection không bị thay đổi một phần ngoài mong đợi. Không kiểm tra thông điệp exception vì thông điệp không phải hợp đồng portable.
+After an operation throws an exception, re-checking state helps confirm the collection was not unexpectedly partially modified. Do not assert exception message text, as messages are not a portable contract.
 
-## 4. Kiểm thử `List.of`, `Set.of` và `Map.of`
+## 4. Testing `List.of`, `Set.of`, and `Map.of`
 
-Các factory `of()` tạo collection unmodifiable. Chúng không chấp nhận phần tử null; `Set.of()` không chấp nhận phần tử trùng; `Map.of()` không chấp nhận khóa trùng hoặc key/value null.
+The `of()` factories create unmodifiable collections. They do not accept null elements; `Set.of()` rejects duplicate elements; `Map.of()` rejects duplicate keys as well as null keys or values.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -189,13 +189,13 @@ class CollectionFactoryTest {
 }
 ```
 
-Các lời gọi `Map.<String, Integer>of("A", null)` và `Map.<String, Integer>of(null, 1)` hợp lệ về cú pháp; factory ném `NullPointerException` lúc chạy vì key hoặc value là null.
+Calls such as `Map.<String, Integer>of("A", null)` and `Map.<String, Integer>of(null, 1)` are syntactically valid; the factory throws `NullPointerException` at runtime because the key or value is null.
 
-Không kiểm tra thứ tự iteration của `Set.of()` hoặc `Map.of()`: API không cam kết thứ tự duyệt. Hãy dùng `assertEquals()` với một Set/Map kỳ vọng hoặc kiểm tra membership/mapping thay vì so sánh chuỗi `toString()` hay danh sách được tạo từ iterator.
+Do not test the iteration order of `Set.of()` or `Map.of()`: the API makes no iteration order guarantee. Use `assertEquals()` against an expected Set/Map or check membership/mappings instead of comparing `toString()` output or lists built from an iterator.
 
-## 5. Kiểm thử `copyOf()` và phân biệt bản sao với view
+## 5. Testing `copyOf()` and Distinguishing Copies from Views
 
-`List.copyOf()`, `Set.copyOf()` và `Map.copyOf()` tạo collection unmodifiable từ dữ liệu nguồn. `List.copyOf()` giữ thứ tự phần tử của list nguồn. `Set.copyOf()` và `Map.copyOf()` không cam kết iteration order. Các phương thức này không tạo deep copy của object nằm bên trong.
+`List.copyOf()`, `Set.copyOf()`, and `Map.copyOf()` create unmodifiable collections from source data. `List.copyOf()` preserves the element order of the source list. `Set.copyOf()` and `Map.copyOf()` do not guarantee iteration order. These methods do not perform deep copies of the objects inside.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -228,7 +228,7 @@ class CopyOfTest {
 }
 ```
 
-Không kiểm tra `copy == source` hoặc `copy != source`. Implementation được phép tái sử dụng một collection đã unmodifiable phù hợp; identity không phải hợp đồng mà ứng dụng nên dựa vào. Với nguồn mutable như `ArrayList` trong test, hãy kiểm tra rằng thay đổi nguồn sau lời gọi không làm thay đổi kết quả. Nếu đầu vào là unmodifiable view đang backing bởi một collection mutable khác, đừng giả định `copyOf()` luôn tách view khỏi backing; khi cần snapshot độc lập chắc chắn, trước tiên sao chép view sang một collection mutable mới rồi tạo bản unmodifiable từ bản sao đó.
+Do not assert `copy == source` or `copy != source`. Implementations are permitted to reuse an already suitable unmodifiable collection; object identity is not a contract applications should rely on. With a mutable source like `ArrayList` in the test, verify that mutating the source after the call does not alter the result. If the input is an unmodifiable view backed by another mutable collection, do not assume `copyOf()` always detaches the view from its backing collection; when a guaranteed independent snapshot is needed, copy the view into a new mutable collection first and then create an unmodifiable copy from it.
 
 ```java
 List<String> backing = new ArrayList<>(List.of("A", "B"));
@@ -239,11 +239,11 @@ backing.add("C");
 assertEquals(List.of("A", "B"), detached);
 ```
 
-Một điểm khác biệt: `Set.copyOf(collection)` xử lý các phần tử trùng trong nguồn bằng cách giữ một phần tử đại diện; `Set.of(...)` nhận các phần tử trực tiếp và ném `IllegalArgumentException` nếu có phần tử trùng. Đừng viết test yêu cầu `Set.copyOf()` ném exception chỉ vì nguồn có duplicate.
+Another difference: `Set.copyOf(collection)` handles duplicate elements in the source by keeping one representative element; `Set.of(...)` takes elements directly and throws `IllegalArgumentException` if duplicates are present. Do not write tests requiring `Set.copyOf()` to throw an exception simply because the source contains duplicates.
 
-## 6. Kiểm thử unmodifiable wrapper là live view
+## 6. Testing Unmodifiable Wrappers as Live Views
 
-`Collections.unmodifiableList(backing)` và `Collections.unmodifiableMap(backing)` tạo wrapper chặn thao tác thay đổi qua wrapper. Chúng vẫn nhìn thấy thay đổi được thực hiện trực tiếp trên collection/map backing:
+`Collections.unmodifiableList(backing)` and `Collections.unmodifiableMap(backing)` create wrappers that block mutation operations through the wrapper. They still reflect changes made directly to the backing collection or map:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -268,13 +268,13 @@ class UnmodifiableViewTest {
 }
 ```
 
-Test này giúp phân biệt wrapper với bản sao unmodifiable do `List.copyOf()` tạo từ một nguồn mutable. Wrapper bảo vệ đường truy cập được cung cấp cho caller; nó không làm cho backing collection trở nên immutable nếu nơi khác vẫn giữ tham chiếu mutable.
+This test distinguishes a wrapper from an unmodifiable copy created by `List.copyOf()` from a mutable source. A wrapper protects the access path given to the caller; it does not make the backing collection immutable if another reference to the mutable collection still exists.
 
-Nếu mục tiêu là không cho code gọi thay đổi dữ liệu qua bất kỳ tham chiếu nào, cần không để lộ backing reference hoặc tạo snapshot phù hợp. Chỉ trả về unmodifiable wrapper không đủ nếu một phần khác của chương trình vẫn sửa backing collection.
+If the goal is to prevent callers from changing data through any reference, avoid exposing the backing reference or create an appropriate snapshot. Returning an unmodifiable wrapper alone is insufficient if another part of the program continues mutating the backing collection.
 
-## 7. Phân biệt `Arrays.asList()` với list unmodifiable
+## 7. Distinguishing `Arrays.asList()` from Unmodifiable Lists
 
-`Arrays.asList(array)` trả về list có kích thước cố định, được backing bởi mảng. `set()` được hỗ trợ và thay đổi cả list lẫn mảng; `add()` và `remove()` không được hỗ trợ vì kích thước mảng không đổi.
+`Arrays.asList(array)` returns a fixed-size list backed by the array. `set()` is supported and updates both the list and the array; `add()` and `remove()` are unsupported because the array size cannot change.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -300,11 +300,11 @@ class ArraysAsListTest {
 }
 ```
 
-Đây là trường hợp quan trọng khi kiểm thử thao tác không được hỗ trợ: không nên gắn nhãn mọi list không hỗ trợ `add()` là immutable. `Arrays.asList()` vẫn cho phép thay thế phần tử tại index hợp lệ.
+This is an important case when testing unsupported operations: do not label every list that rejects `add()` as immutable. `Arrays.asList()` still allows replacing elements at valid indices.
 
-## 8. Kiểm thử `UnsupportedOperationException` đúng cách
+## 8. Properly Testing `UnsupportedOperationException`
 
-Khi API không hỗ trợ thao tác mutation, loại exception thường là `UnsupportedOperationException` (UOE). Test nên kích hoạt thao tác thực sự cần thay đổi trạng thái và xác minh trạng thái sau đó:
+When an API does not support mutation, the typical exception type is `UnsupportedOperationException` (UOE). Tests should trigger an operation that actually requires modifying state and verify state afterward:
 
 ```java
 List<String> values = List.of("A", "B");
@@ -318,9 +318,9 @@ assertThrows(UnsupportedOperationException.class,
 assertEquals(List.of("A", "B"), values);
 ```
 
-Một số thao tác như `removeIf(predicate)` có thể không cần thay đổi collection nếu predicate không khớp phần tử nào. Với implementation dùng cách duyệt mặc định, iterator chỉ bị yêu cầu xóa khi predicate trả về `true`; nếu không có phần tử khớp, thao tác có thể trả về `false` mà không cần gọi một mutation bị cấm. Theo hợp đồng chung, không nên viết test portable yêu cầu mọi implementation đều ném UOE khi thao tác không làm thay đổi gì. Nếu cần test unsupported mutation, hãy chọn input chắc chắn kích hoạt thay đổi, ví dụ predicate khớp phần tử đang có.
+Some operations such as `removeIf(predicate)` may not need to modify the collection if the predicate matches no elements. For implementations using default traversal, the iterator is only asked to remove an element when the predicate returns `true`; if no element matches, the operation can return `false` without invoking a forbidden mutation. Under the general contract, you should not write portable tests requiring every implementation to throw UOE when an operation makes no changes. To test an unsupported mutation, choose an input guaranteed to trigger a change, such as a predicate matching an existing element.
 
-Ví dụ với fixed-size list: predicate không khớp thì không có thao tác xóa nào được gọi; predicate khớp phần tử thì thao tác xóa không được hỗ trợ:
+Example with a fixed-size list: a non-matching predicate invokes no removal; a predicate matching an element attempts an unsupported removal:
 
 ```java
 import java.util.Arrays;
@@ -332,27 +332,27 @@ assertThrows(UnsupportedOperationException.class,
         () -> values.removeIf("A"::equals));
 ```
 
-Predicate luôn trả `false`, nên không có phần tử nào cần xóa. `Arrays.asList()` là fixed-size list; với triển khai mặc định của `removeIf`, không có lần gọi `Iterator.remove()` nào xảy ra nên kết quả là `false`. Không suy rộng kết quả này cho mọi unmodifiable implementation.
+Because the predicate always returns `false`, no elements need to be removed. `Arrays.asList()` is a fixed-size list; with the default implementation of `removeIf`, no call to `Iterator.remove()` occurs, so the result is `false`. Do not generalize this result to every unmodifiable implementation.
 
-## 9. Phân biệt các exception theo nguyên nhân
+## 9. Distinguishing Exceptions by Cause
 
-Không phải mọi lỗi khi thao tác collection rỗng hoặc unmodifiable đều là UOE:
+Not every failure when operating on an empty or unmodifiable collection is a UOE:
 
-| Tình huống | Exception mong đợi | Ý nghĩa |
+| Situation | Expected exception | Meaning |
 | --- | --- | --- |
-| Thêm/xóa/thay phần tử trên collection unmodifiable | `UnsupportedOperationException` | Collection không hỗ trợ mutation đó. |
-| Gọi `List.get(0)` khi list rỗng | `IndexOutOfBoundsException` | Index không hợp lệ. |
-| Gọi `List.getFirst()` hoặc `getLast()` khi list rỗng | `NoSuchElementException` | Không có phần tử ở đầu/cuối. |
-| Gọi `Iterator.next()` khi iterator đã hết | `NoSuchElementException` | Không còn phần tử để trả về. |
-| Truyền null vào `List.of`, `Set.of`, `Map.of` | `NullPointerException` | Factory không cho phép null. |
-| Trùng phần tử trong `Set.of` hoặc trùng key trong `Map.of` | `IllegalArgumentException` | Đầu vào vi phạm tính duy nhất. |
-| Truyền null vào `List.copyOf`, `Set.copyOf`, `Map.copyOf` | `NullPointerException` | Factory copy không chấp nhận null. |
+| Adding/removing/replacing elements on an unmodifiable collection | `UnsupportedOperationException` | The collection does not support that mutation. |
+| Calling `List.get(0)` when the list is empty | `IndexOutOfBoundsException` | Invalid index. |
+| Calling `List.getFirst()` or `getLast()` when the list is empty | `NoSuchElementException` | No element at the start/end. |
+| Calling `Iterator.next()` when the iterator is exhausted | `NoSuchElementException` | No remaining elements to return. |
+| Passing null to `List.of`, `Set.of`, `Map.of` | `NullPointerException` | The factory disallows null. |
+| Duplicate elements in `Set.of` or duplicate keys in `Map.of` | `IllegalArgumentException` | Input violates uniqueness. |
+| Passing null to `List.copyOf`, `Set.copyOf`, `Map.copyOf` | `NullPointerException` | The copy factory rejects null. |
 
-Test chính xác exception giúp tài liệu hóa hợp đồng và làm rõ nguyên nhân lỗi. Tránh bắt `RuntimeException` chung vì có thể che giấu một lỗi khác ngoài dự kiến.
+Testing the exact exception documents the contract and clarifies the cause of failure. Avoid catching generic `RuntimeException` because it can mask an unexpected error.
 
-## 10. Dùng parameterized test để kiểm tra nhiều implementation
+## 10. Using Parameterized Tests to Verify Multiple Implementations
 
-Nếu nhiều loại list đều phải tuân thủ cùng một hợp đồng unmodifiable, dùng JUnit Jupiter `@ParameterizedTest` để tránh lặp code:
+If multiple list types must obey the same unmodifiable contract, use JUnit Jupiter `@ParameterizedTest` to avoid code duplication:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -395,13 +395,13 @@ class UnmodifiableListContractTest {
 }
 ```
 
-Trong dự án thực tế, có thể tách test cho list rỗng và list có phần tử để mỗi assertion có cùng tiền điều kiện. Parameterized test hữu ích khi cùng một contract cần được xác minh cho nhiều factory hoặc wrapper.
+In real projects, you can separate tests for empty lists and non-empty lists so every assertion shares the same precondition. Parameterized tests are useful when the same contract must be verified across multiple factories or wrappers.
 
-Đừng đưa `Arrays.asList()` vào tập test unmodifiable ở trên nếu contract cần kiểm tra `set()` bị từ chối, vì fixed-size list vẫn cho phép thay phần tử. Hãy có test riêng cho fixed-size behavior.
+Do not include `Arrays.asList()` in the unmodifiable test set above if the contract checks that `set()` is rejected, because a fixed-size list still allows replacing elements. Keep a separate test for fixed-size behavior.
 
-## 11. Kiểm thử map và set mà không phụ thuộc iteration order
+## 11. Testing Maps and Sets Without Depending on Iteration Order
 
-`Set.of()` và `Map.of()` không cam kết iteration order. Test nên kiểm tra nội dung theo ngữ nghĩa của Set/Map:
+`Set.of()` and `Map.of()` do not guarantee iteration order. Tests should assert content according to Set/Map semantics:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -432,11 +432,11 @@ class SetMapContractTest {
 }
 ```
 
-Không chuyển set/map thành list rồi so sánh theo một thứ tự cụ thể, trừ khi đang kiểm thử một implementation có hợp đồng thứ tự như `LinkedHashSet`, `LinkedHashMap` hoặc một `SequencedSet`/`SequencedMap` cụ thể.
+Do not convert a set/map to a list and compare in a specific order unless you are testing an implementation with an ordering contract such as `LinkedHashSet`, `LinkedHashMap`, or a specific `SequencedSet`/`SequencedMap`.
 
-## 12. Kiểm thử tính bất biến chỉ ở cấu trúc collection
+## 12. Testing Immutability Only at the Collection Structure Level
 
-Unmodifiable collection bảo vệ cấu trúc và các thao tác cập nhật qua collection; nó không tự làm cho object phần tử trở thành immutable. Ví dụ list unmodifiable có thể chứa một `StringBuilder` mutable:
+An unmodifiable collection protects its structure and update operations performed through the collection; it does not automatically make element objects immutable. For example, an unmodifiable list can hold a mutable `StringBuilder`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -459,38 +459,38 @@ class ShallowUnmodifiableTest {
 }
 ```
 
-Test này phân biệt unmodifiable structure với deep immutability. Nếu ứng dụng yêu cầu dữ liệu bất biến sâu, cần dùng phần tử immutable hoặc tạo defensive copy phù hợp; `List.copyOf()` chỉ sao chép cấu trúc và tham chiếu phần tử.
+This test distinguishes an unmodifiable structure from deep immutability. If the application requires deeply immutable data, use immutable elements or create appropriate defensive copies; `List.copyOf()` only copies the structure and element references.
 
-## 13. Những điều không nên assert
+## 13. Things You Should Not Assert
 
-- Không assert tên class cụ thể của `List.of()`, `Set.of()`, `Map.of()` hoặc wrapper. Implementation class là chi tiết nội bộ.
-- Không assert object identity của kết quả `copyOf()`.
-- Không assert iteration order của `Set.of()` và `Map.of()`.
-- Không assert nội dung message của `UnsupportedOperationException`, `NullPointerException` hoặc `IllegalArgumentException`.
-- Không giả định mọi mutation method đều ném UOE khi thao tác không làm thay đổi dữ liệu.
-- Không coi `Arrays.asList()` là unmodifiable; đây là list fixed-size, vẫn cho phép `set()`.
-- Không coi unmodifiable wrapper là snapshot hoặc deep immutable.
-- Không gộp mọi exception thành `RuntimeException` trong assertion.
+- Do not assert the concrete class name of `List.of()`, `Set.of()`, `Map.of()`, or wrappers. Implementation classes are internal details.
+- Do not assert object identity of `copyOf()` results.
+- Do not assert the iteration order of `Set.of()` or `Map.of()`.
+- Do not assert the message text of `UnsupportedOperationException`, `NullPointerException`, or `IllegalArgumentException`.
+- Do not assume every mutation method throws UOE when the operation changes no data.
+- Do not treat `Arrays.asList()` as unmodifiable; it is a fixed-size list that still allows `set()`.
+- Do not treat an unmodifiable wrapper as a snapshot or deeply immutable.
+- Do not lump all exceptions together as `RuntimeException` in assertions.
 
-## 14. Checklist thiết kế test
+## 14. Test Design Checklist
 
-1. Xác định test đang kiểm tra emptiness, mutability, unmodifiable behavior hay fixed-size behavior.
-2. Chọn collection phù hợp với contract: `ArrayList`, `List.of`, `Collections.unmodifiableList`, `Arrays.asList` hoặc `copyOf`.
-3. Test các thao tác đọc của collection rỗng và đúng exception cho index/iterator/first/last.
-4. Với mutation, dùng dữ liệu chắc chắn làm thay đổi trạng thái; kiểm tra cả exception và trạng thái sau đó.
-5. Test riêng quy tắc null và duplicate của factory methods.
-6. Phân biệt live unmodifiable view với bản sao độc lập được tạo từ nguồn mutable bằng `copyOf()`; không giả định `copyOf()` luôn tách một unmodifiable view khỏi backing collection.
-7. Với Set/Map không có encounter-order contract, chỉ assert membership và mapping.
-8. Test phần tử mutable riêng nếu nghiệp vụ có yêu cầu deep immutability.
-9. Dùng JUnit Jupiter parameterized tests khi nhiều implementation phải tuân thủ cùng một contract.
-10. Không phụ thuộc implementation class, exception message hoặc hành vi không được API bảo đảm.
+1. Identify whether the test checks emptiness, mutability, unmodifiable behavior, or fixed-size behavior.
+2. Select a collection matching the contract: `ArrayList`, `List.of`, `Collections.unmodifiableList`, `Arrays.asList`, or `copyOf`.
+3. Test read operations on empty collections and verify the exact exceptions for index/iterator/first/last access.
+4. For mutations, use data guaranteed to modify state; check both the exception and the post-operation state.
+5. Test null and duplicate rules of factory methods separately.
+6. Distinguish a live unmodifiable view from an independent copy created from a mutable source via `copyOf()`; do not assume `copyOf()` always detaches an unmodifiable view from its backing collection.
+7. For Sets/Maps without an encounter-order contract, assert only membership and mappings.
+8. Test mutable elements separately if business rules require deep immutability.
+9. Use JUnit Jupiter parameterized tests when multiple implementations must satisfy the same contract.
+10. Avoid relying on implementation classes, exception messages, or behaviors not guaranteed by the API.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): list factory, `copyOf`, index access và sequenced operations.
-- [Java SE 21 API — `Set`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html): uniqueness, `of`, `copyOf` và iteration-order contract.
-- [Java SE 21 API — `Map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): `of`, `copyOf`, null/duplicate rules và map views.
-- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): empty collections và unmodifiable wrappers.
-- [Java SE 21 API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list được backing bởi array.
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `getFirst`, `getLast` và thao tác hai đầu.
-- [JUnit 5 User Guide — Jupiter](https://junit.org/junit5/docs/current/user-guide/): `@Test`, assertions và parameterized tests.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): list factories, `copyOf`, index access, and sequenced operations.
+- [Java SE 21 API — `Set`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html): uniqueness, `of`, `copyOf`, and iteration-order contract.
+- [Java SE 21 API — `Map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): `of`, `copyOf`, null/duplicate rules, and map views.
+- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): empty collections and unmodifiable wrappers.
+- [Java SE 21 API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by an array.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `getFirst`, `getLast`, and operations at both ends.
+- [JUnit 5 User Guide — Jupiter](https://junit.org/junit5/docs/current/user-guide/): `@Test`, assertions, and parameterized tests.

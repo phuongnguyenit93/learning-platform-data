@@ -1,77 +1,77 @@
-# Thiết kế gatherer có thể chạy song song và ghép trạng thái đúng thứ tự
+# Designing Parallelizable Gatherers and Combining State in Order
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò của `initializer`, `integrator`, `combiner` và `finisher` trong một `Gatherer`.
-- Xác định khi nào một gatherer có thể chạy trên parallel stream.
-- Thiết kế hàm `combiner` để ghép các trạng thái riêng của từng phân vùng mà vẫn giữ encounter order.
-- Nhận biết khi nào chi phí ghép trạng thái khiến xử lý song song không còn có lợi.
+- Describe the roles of `initializer`, `integrator`, `combiner`, and `finisher` in a `Gatherer`.
+- Determine when a gatherer can run on a parallel stream.
+- Design a `combiner` function to merge per-partition states while preserving encounter order.
+- Recognize when state-merging overhead makes parallel processing no longer beneficial.
 
-## Phiên bản API cần sử dụng
+## API Version to Use
 
-Stream Gatherers được giới thiệu dưới dạng preview trong Java 22 và được chuẩn hóa thành API chính thức từ JDK 24 theo JEP 485. Vì vậy, các ví dụ trong bài dùng `Gatherer`, `Stream.gather()` và `Gatherers` theo API ổn định của JDK 24 trở lên; không cần bật preview bằng `--enable-preview`.
+Stream Gatherers were introduced as a preview feature in Java 22 and standardized as an official API starting in JDK 24 under JEP 485. Therefore, the examples in this article use `Gatherer`, `Stream.gather()`, and `Gatherers` from the stable API of JDK 24 and later; enabling preview with `--enable-preview` is not required.
 
-Một `Gatherer<T, A, R>` là một intermediate operation biến các phần tử đầu vào kiểu `T` thành không, một hoặc nhiều phần tử đầu ra kiểu `R`. Kiểu `A` là trạng thái trung gian mà gatherer sử dụng để ghi nhớ dữ liệu giữa các lần xử lý phần tử. Gatherer có thể xử lý trạng thái ngay khi đọc phần tử hoặc giữ dữ liệu để phát kết quả ở cuối luồng.
+A `Gatherer<T, A, R>` is an intermediate operation that transforms input elements of type `T` into zero, one, or multiple output elements of type `R`. Type `A` is the intermediate state that the gatherer uses to remember data between element processing steps. A gatherer can process state immediately as elements are read or hold data to emit results at the end of the stream.
 
-Khả năng chạy song song phụ thuộc vào cách gatherer kết hợp trạng thái. Gọi `parallel()` trên stream không tự làm cho một gatherer tuần tự trở thành gatherer song song.
+Parallel execution capability depends on how the gatherer combines state. Calling `parallel()` on a stream does not automatically turn a sequential gatherer into a parallel gatherer.
 
-## Bốn thành phần của Gatherer
+## Four Components of a Gatherer
 
-| Thành phần | Vai trò | Câu hỏi cần trả lời khi thiết kế |
+| Component | Role | Question to answer during design |
 |---|---|---|
-| `initializer()` | Tạo trạng thái ban đầu kiểu `A`. | Mỗi lần xử lý một phân vùng cần trạng thái riêng nào? |
-| `integrator()` | Nhận một phần tử `T`, cập nhật trạng thái và có thể đẩy kết quả `R` xuống downstream. | Cần ghi nhận hoặc phát ra điều gì cho từng phần tử? |
-| `combiner()` | Ghép hai trạng thái được tạo khi xử lý các phân vùng khác nhau. | Làm thế nào để kết quả sau khi ghép tương đương xử lý toàn bộ đoạn dữ liệu theo đúng thứ tự? |
-| `finisher()` | Thực hiện bước cuối sau khi đã xử lý hết đầu vào; có thể phát thêm kết quả. | Có dữ liệu còn lại cần phát ra hoặc hoàn tất không? |
+| `initializer()` | Creates the initial state of type `A`. | What dedicated state does each partition evaluation need? |
+| `integrator()` | Receives a `T` element, updates state, and may push `R` results downstream. | What needs to be recorded or emitted for each element? |
+| `combiner()` | Merges two states created while processing different partitions. | How can the merged result be equivalent to processing the entire data segment in the exact order? |
+| `finisher()` | Performs the final step after all input has been processed; may emit additional results. | Is there remaining data to emit or finalize? |
 
-Trong một gatherer có trạng thái, bốn thành phần phối hợp như sau:
+In a stateful gatherer, the four components coordinate as follows:
 
-1. `initializer()` tạo trạng thái mới.
-2. `integrator()` xử lý lần lượt các phần tử trong phạm vi dữ liệu được giao và cập nhật trạng thái đó.
-3. Khi chạy song song, `combiner()` ghép trạng thái của các phân vùng sau khi chúng đã được xử lý.
-4. `finisher()` nhận trạng thái cuối cùng và phát các kết quả còn lại xuống downstream.
+1. `initializer()` creates a new state.
+2. `integrator()` processes elements in the assigned data range one by one and updates that state.
+3. During parallel execution, `combiner()` merges the states of partitions after they have been processed.
+4. `finisher()` receives the final state and emits any remaining results downstream.
 
-`Gatherer.of(initializer, integrator, combiner, finisher)` tạo gatherer có khả năng được thực thi song song. Nếu không có phép ghép trạng thái đúng, dùng `Gatherer.ofSequential(...)` để xác định rõ gatherer chỉ chạy tuần tự.
+`Gatherer.of(initializer, integrator, combiner, finisher)` creates a gatherer capable of parallel execution. If there is no valid state-merging operation, use `Gatherer.ofSequential(...)` to explicitly specify that the gatherer runs only sequentially.
 
-## Vì sao phải thiết kế combiner cẩn thận?
+## Why must the combiner be designed carefully?
 
-Một parallel stream có thể chia nguồn dữ liệu thành nhiều phân vùng. Mỗi phân vùng được xử lý với trạng thái riêng, sau đó các trạng thái được ghép lại. Cách làm này tránh việc nhiều luồng cùng sửa một đối tượng trạng thái dùng chung.
+A parallel stream can split a data source into multiple partitions. Each partition is processed with its own state, and then the states are merged. This approach avoids multiple threads concurrently modifying a single shared state object.
 
-Ví dụ, một nguồn có encounter order gồm:
+For example, a source with encounter order contains:
 
 ```text
 [10, 20, 30, 40, 50, 60]
 ```
 
-Framework có thể chia nguồn thành các đoạn liên tiếp như sau:
+The framework can split the source into contiguous segments as follows:
 
 ```text
-Phân vùng trái:  [10, 20, 30]
-Phân vùng phải:  [40, 50, 60]
+Left partition:  [10, 20, 30]
+Right partition: [40, 50, 60]
 ```
 
-Mỗi phân vùng có trạng thái riêng. `combiner()` phải ghép trạng thái đại diện cho đoạn đứng trước với trạng thái đại diện cho đoạn đứng sau. Nếu đảo hai phía, kết quả có thể sai thứ tự dù từng phân vùng đã được xử lý đúng.
+Each partition has its own state. `combiner()` must merge the state representing the earlier segment with the state representing the later segment. Swapping the two sides can cause out-of-order results even if each partition was processed correctly.
 
-Một phép ghép phù hợp với parallel stream cần đáp ứng hai yêu cầu:
+A merge operation suitable for a parallel stream must meet two requirements:
 
-- **Kết quả nhất quán khi thay đổi cách chia phân vùng:** framework có thể ghép các kết quả từng cặp theo nhiều cấu trúc khác nhau. Vì vậy, phép ghép cần có tính kết hợp (*associative*): `(a ghép b) ghép c` phải tương đương `a ghép (b ghép c)`.
-- **Bảo toàn encounter order khi thứ tự có ý nghĩa:** với nguồn có thứ tự, dữ liệu của đoạn trước phải đứng trước dữ liệu của đoạn sau. Phép ghép không nhất thiết phải có tính giao hoán (*commutative*); nối danh sách trái rồi phải là ví dụ về phép ghép có tính kết hợp nhưng không giao hoán.
+- **Consistent results when partitioning changes:** the framework may merge pairwise results in various tree shapes. Therefore, the merge must be *associative*: `(a merge b) merge c` must be equivalent to `a merge (b merge c)`.
+- **Preserve encounter order when order matters:** for an ordered source, data from the earlier segment must precede data from the later segment. The merge does not have to be *commutative*; appending the right list after the left list is an example of an associative but non-commutative merge.
 
-Nếu nguồn không có encounter order hoặc pipeline gọi `unordered()`, ứng dụng không thể dựa vào một thứ tự toàn cục cố định. Khi kết quả phụ thuộc thứ tự, hãy giữ nguồn có thứ tự và không loại bỏ ràng buộc encounter order.
+If the source has no encounter order or the pipeline calls `unordered()`, the application cannot rely on a fixed global order. When results depend on order, keep the source ordered and do not strip the encounter order constraint.
 
-## Ví dụ: tạo các cặp phần tử liền kề
+## Example: creating adjacent element pairs
 
-Ta xây dựng một gatherer nhận các số và phát ra từng cặp phần tử liền kề. Với đầu vào `[10, 20, 30, 40, 50]`, kết quả mong muốn là:
+We will build a gatherer that receives numbers and emits each pair of adjacent elements. With input `[10, 20, 30, 40, 50]`, the desired output is:
 
 ```text
 [[10, 20], [20, 30], [30, 40], [40, 50]]
 ```
 
-Điểm quan trọng nằm ở cặp `[20, 30]`: nếu hai phần tử thuộc hai phân vùng khác nhau, gatherer vẫn phải tạo được cặp nằm qua ranh giới phân vùng.
+The key point lies in the pair `[20, 30]`: if the two elements belong to two different partitions, the gatherer must still be able to construct the pair spanning the partition boundary.
 
-### Cài đặt gatherer
+### Implementing the gatherer
 
 ```java
 import java.util.ArrayList;
@@ -82,22 +82,22 @@ public class OrderedPairs {
 
     static <T> Gatherer<T, ArrayList<T>, List<T>> adjacentPairs() {
         return Gatherer.<T, ArrayList<T>, List<T>>of(
-            // Mỗi phân vùng nhận một ArrayList độc lập.
+            // Each partition receives an independent ArrayList.
             ArrayList::new,
 
-            // Tích lũy phần tử vào trạng thái của phân vùng.
+            // Accumulate elements into the partition's state.
             (state, element, downstream) -> {
                 state.add(element);
                 return true;
             },
 
-            // Ghép đoạn bên phải vào sau đoạn bên trái.
+            // Append the right segment after the left segment.
             (left, right) -> {
                 left.addAll(right);
                 return left;
             },
 
-            // Chỉ tạo các cặp sau khi đã có trạng thái hoàn chỉnh.
+            // Create pairs only after the complete state is assembled.
             (state, downstream) -> {
                 for (int i = 0; i + 1 < state.size(); i++) {
                     List<T> pair = List.of(state.get(i), state.get(i + 1));
@@ -120,63 +120,63 @@ public class OrderedPairs {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[10, 20], [20, 30], [30, 40], [40, 50]]
 ```
 
-### Phân tích từng thành phần
+### Component-by-component breakdown
 
-**`initializer()`** dùng `ArrayList::new` để tạo vùng lưu trữ riêng. Khi framework chia nguồn thành nhiều phân vùng, mỗi phân vùng được khởi tạo với một danh sách riêng. Không có danh sách tĩnh hoặc danh sách dùng chung giữa các luồng.
+**`initializer()`** uses `ArrayList::new` to create dedicated storage. When the framework splits the source into multiple partitions, each partition is initialized with its own list. There is no static list or list shared across threads.
 
-**`integrator()`** thêm phần tử vào danh sách của phân vùng rồi trả về `true` để tiếp tục nhận đầu vào. Integrator không phát cặp ngay vì phần tử cuối của một phân vùng có thể cần ghép với phần tử đầu của phân vùng tiếp theo.
+**`integrator()`** adds each element to the partition's list and returns `true` to continue receiving input. The integrator does not emit pairs immediately because the last element of one partition may need to pair with the first element of the next partition.
 
-**`combiner()`** thực hiện `left.addAll(right)` và trả về `left`. Trạng thái của đoạn bên phải được nối sau trạng thái của đoạn bên trái. Phép nối danh sách có tính kết hợp, do đó kết quả vẫn đúng khi framework ghép nhiều phân vùng theo các nhóm khác nhau.
+**`combiner()`** executes `left.addAll(right)` and returns `left`. The state of the right segment is appended after the state of the left segment. List concatenation is associative, so the result stays correct when the framework merges multiple partitions in different groupings.
 
-**`finisher()`** chạy sau khi trạng thái đã được ghép. Nó duyệt danh sách hoàn chỉnh và tạo các cặp ở mọi vị trí liền kề. Vì danh sách đã chứa phần tử qua ranh giới các phân vùng, những cặp như `[20, 30]` cũng được tạo ra. `downstream.push()` trả về `false` khi downstream không muốn nhận thêm kết quả; finisher dừng phát phần tử trong trường hợp đó.
+**`finisher()`** runs after the states have been merged. It iterates through the complete list and creates pairs at every adjacent position. Because the list contains elements across partition boundaries, pairs like `[20, 30]` are also created. `downstream.push()` returns `false` when downstream wants no more results; the finisher stops emitting elements in that case.
 
-Ví dụ này cố ý giữ toàn bộ đầu vào trong bộ nhớ để làm rõ cách ghép trạng thái và xử lý ranh giới phân vùng. Chi phí bộ nhớ là O(n), và kết quả chỉ được phát ở cuối luồng. Đây là ví dụ học cách thiết kế combiner, không phải mẫu tối ưu cho mọi bài toán.
+This example intentionally holds the entire input in memory to make state merging and partition boundary handling clear. The memory cost is O(n), and results are emitted only at the end of the stream. This is an educational example for designing a combiner, not an optimal template for every problem.
 
-## Quy tắc bảo toàn thứ tự và tính độc lập của trạng thái
+## Rules for preserving order and state independence
 
-Khi thiết kế một gatherer song song, hãy kiểm tra các điểm sau:
+When designing a parallel gatherer, check the following points:
 
-1. **Khởi tạo trạng thái riêng:** `initializer()` phải tạo đối tượng mới cho mỗi lần được gọi. Không trả về cùng một `ArrayList` tĩnh hoặc dùng chung một biến mutable bên ngoài.
-2. **Không dựa vào thứ tự chạy của thread:** các integrator của những phân vùng khác nhau có thể chạy đồng thời. Không dùng thời điểm hoàn tất hoặc tên thread để suy ra vị trí phần tử trong nguồn.
-3. **Ghép đúng hướng:** với phép biến đổi phụ thuộc encounter order, ghép trạng thái của đoạn trước rồi đến đoạn sau. Không đảo hai trạng thái chỉ vì muốn tái sử dụng một đối tượng cụ thể.
-4. **Bảo đảm tính kết hợp:** kết quả không được phụ thuộc vào việc framework ghép `(A + B) + C` hay `A + (B + C)`.
-5. **Xử lý dữ liệu qua ranh giới phân vùng:** nếu một kết quả cần phần tử ở cả hai phía ranh giới, trạng thái phải giữ đủ thông tin để tạo kết quả đó sau khi ghép, hoặc combiner phải tự xử lý phần giao nhau.
-6. **Không giữ tham chiếu downstream hoặc trạng thái ngoài thời gian gọi:** không lưu các tham chiếu này vào field dùng về sau hoặc chuyển chúng cho thread khác.
+1. **Initialize separate state:** `initializer()` must create a new object every time it is called. Do not return the same static `ArrayList` or share an external mutable variable.
+2. **Do not rely on thread execution order:** integrators for different partitions may run concurrently. Do not use completion timing or thread names to infer element positions in the source.
+3. **Merge in the right direction:** for transformations that depend on encounter order, merge the earlier segment's state followed by the later segment's state. Do not swap the two states just to reuse a particular object.
+4. **Ensure associativity:** the result must not depend on whether the framework merges `(A + B) + C` or `A + (B + C)`.
+5. **Handle data across partition boundaries:** if a result requires elements on both sides of a boundary, the state must retain enough information to construct that result after merging, or the combiner must handle the overlap itself.
+6. **Do not retain references to downstream or state beyond the call duration:** do not store these references in fields for later use or pass them to another thread.
 
-Một gatherer không cần phải có combiner giao hoán nếu stream có encounter order. Điều cần thiết là phép ghép phải bảo toàn thứ tự và cho kết quả nhất quán với mọi cách nhóm phép ghép hợp lệ.
+A gatherer does not need a commutative combiner if the stream has an encounter order. What is required is that the merge preserves order and yields consistent results under any valid grouping of merge operations.
 
-## Khi nào gatherer thực sự chạy song song?
+## When does a gatherer actually run in parallel?
 
-| Cách tạo gatherer | Khả năng thực thi |
+| How the gatherer is created | Execution capability |
 |---|---|
-| `Gatherer.of(initializer, integrator, combiner, finisher)` | Có thể chạy song song vì đã cung cấp combiner. |
-| `Gatherer.of(integrator)` | Gatherer không trạng thái và có thể chạy song song. |
-| `Gatherer.ofSequential(initializer, integrator, finisher)` | Chỉ chạy tuần tự. |
-| Gatherer dùng `Gatherer.defaultCombiner()` | Chỉ chạy tuần tự, kể cả khi stream nguồn là parallel. |
+| `Gatherer.of(initializer, integrator, combiner, finisher)` | Can run in parallel because a combiner is provided. |
+| `Gatherer.of(integrator)` | Stateless gatherer and can run in parallel. |
+| `Gatherer.ofSequential(initializer, integrator, finisher)` | Runs only sequentially. |
+| Gatherer using `Gatherer.defaultCombiner()` | Runs only sequentially, even when the source stream is parallel. |
 
-Có combiner chỉ làm cho gatherer **có khả năng** chạy song song. Framework vẫn quyết định cách thực thi phù hợp; parallel stream không bảo đảm nhanh hơn. Nếu combiner phải sao chép một lượng dữ liệu lớn, chi phí ghép có thể lớn hơn lợi ích của việc xử lý đồng thời.
+Having a combiner only makes a gatherer **capable** of running in parallel. The framework still decides the appropriate execution strategy; a parallel stream does not guarantee faster execution. If the combiner has to copy a large amount of data, merging overhead can outweigh the benefit of concurrent processing.
 
-Nếu phép biến đổi phụ thuộc chặt chẽ vào trạng thái tích lũy trước đó và không thể tạo một combiner đúng, hãy dùng `Gatherer.ofSequential(...)`. API `Gatherers.fold(...)` cũng phù hợp với phép gộp có thứ tự mà không thể xây dựng combiner.
+If the transformation depends tightly on previously accumulated state and a valid combiner cannot be created, use `Gatherer.ofSequential(...)`. The `Gatherers.fold(...)` API is also suitable for ordered reductions where a combiner cannot be built.
 
-## Chọn gatherer có sẵn khi bài toán đã được hỗ trợ
+## Choose a built-in gatherer when the problem is already supported
 
-Trước khi tự viết gatherer, hãy kiểm tra lớp `java.util.stream.Gatherers`:
+Before writing your own gatherer, check the `java.util.stream.Gatherers` class:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `Gatherers.windowFixed(size)` | Gom phần tử thành các cửa sổ có kích thước cố định; cửa sổ cuối có thể ngắn hơn. |
-| `Gatherers.windowSliding(size)` | Tạo các cửa sổ trượt, mỗi cửa sổ kế tiếp giữ các phần tử cũ trừ phần tử đầu và thêm phần tử tiếp theo. |
-| `Gatherers.scan(initial, scanner)` | Phát từng kết quả tích lũy theo tiền tố của luồng. |
-| `Gatherers.fold(initial, folder)` | Thực hiện phép gộp có thứ tự và chỉ phát kết quả cuối. |
-| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Ánh xạ các phần tử đồng thời với giới hạn số tác vụ đang chạy và giữ encounter order của kết quả. |
+| `Gatherers.windowFixed(size)` | Groups elements into fixed-size windows; the final window may be shorter. |
+| `Gatherers.windowSliding(size)` | Creates sliding windows, each subsequent window keeping prior elements except the first and adding the next element. |
+| `Gatherers.scan(initial, scanner)` | Emits each accumulated result as a prefix scan of the stream. |
+| `Gatherers.fold(initial, folder)` | Performs an ordered reduction and emits only the final result. |
+| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Maps elements concurrently with a limit on active tasks while preserving encounter order of results. |
 
-Ví dụ, nếu mục tiêu chỉ là tạo cặp phần tử liền kề, có thể dùng gatherer dựng sẵn:
+For example, if the goal is solely to create pairs of adjacent elements, you can use the built-in gatherer:
 
 ```java
 import java.util.List;
@@ -187,26 +187,26 @@ List<List<Integer>> pairs = List.of(10, 20, 30, 40, 50).stream()
     .toList();
 ```
 
-Tự viết gatherer khi cần quy tắc chuyển đổi riêng mà các intermediate operation hoặc gatherer dựng sẵn chưa đáp ứng. Điều này giúp giảm mã trạng thái tùy biến và tránh phải tự chịu trách nhiệm cho các trường hợp biên đã được API chuẩn xử lý.
+Write a custom gatherer when you need custom transformation rules not yet addressed by existing intermediate operations or built-in gatherers. This reduces custom state-management code and avoids taking on edge cases already handled by the standard API.
 
-## Các lỗi thiết kế thường gặp
+## Common design mistakes
 
-- **Bỏ qua combiner rồi gọi `parallel()`:** gatherer vẫn chỉ được đánh giá tuần tự nếu dùng combiner mặc định.
-- **Dùng một trạng thái mutable chung:** nhiều phân vùng có thể sửa cùng đối tượng, gây race condition và kết quả không xác định.
-- **Ghép ngược hai trạng thái:** kết quả có thể đảo thứ tự hoặc làm sai các phần tử nằm qua ranh giới phân vùng.
-- **Viết combiner không có tính kết hợp:** kết quả thay đổi theo cách framework nhóm các phân vùng.
-- **Phát kết quả quá sớm:** nếu kết quả phụ thuộc phần tử ở phân vùng kế tiếp, phát trong integrator có thể làm mất thông tin cần thiết để xử lý ranh giới.
-- **Giả định parallel luôn nhanh hơn:** việc tạo trạng thái, đồng bộ luồng và ghép dữ liệu đều có chi phí; cần đo với dữ liệu thực tế.
+- **Omitting the combiner and calling `parallel()`:** the gatherer is still evaluated sequentially if it uses the default combiner.
+- **Using a single shared mutable state:** multiple partitions may modify the same object, causing race conditions and non-deterministic results.
+- **Merging two states in reverse:** results can end up out of order or corrupt elements across partition boundaries.
+- **Writing a non-associative combiner:** results vary depending on how the framework groups partitions.
+- **Emitting results too early:** if a result depends on elements in the next partition, emitting inside the integrator can lose information needed to handle the boundary.
+- **Assuming parallel is always faster:** creating state, synchronizing threads, and merging data all have costs; measure with real data.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao một gatherer có `defaultCombiner()` vẫn chạy tuần tự dù stream đã gọi `parallel()`?
-2. Trong ví dụ `adjacentPairs()`, vì sao `combiner()` phải nối `right` vào sau `left`?
-3. Tính kết hợp của phép ghép giúp kết quả ổn định như thế nào khi framework chia dữ liệu thành nhiều phân vùng?
-4. Vì sao ví dụ `adjacentPairs()` cần giữ toàn bộ đầu vào đến `finisher()` để tạo cặp nằm qua ranh giới phân vùng?
-5. Khi nào nên chọn `Gatherer.ofSequential()` hoặc một gatherer dựng sẵn thay vì tự cài đặt combiner?
+1. Why does a gatherer with `defaultCombiner()` still run sequentially even if the stream called `parallel()`?
+2. In the `adjacentPairs()` example, why must `combiner()` append `right` after `left`?
+3. How does associativity of the merge keep results consistent when the framework splits data into multiple partitions?
+4. Why does the `adjacentPairs()` example need to keep all input until `finisher()` to construct pairs across partition boundaries?
+5. When should you choose `Gatherer.ofSequential()` or a built-in gatherer instead of implementing a combiner yourself?
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485)
 - [Gatherer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html)

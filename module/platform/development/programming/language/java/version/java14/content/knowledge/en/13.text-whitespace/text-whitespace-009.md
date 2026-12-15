@@ -1,61 +1,61 @@
-# Phân biệt chuẩn hóa văn bản với chọn bảng mã khi ghi tệp trong Java
+# Distinguishing Text Normalization from Charset Selection When Writing Files in Java
 
-## 1. Hai câu hỏi khác nhau: String có nội dung gì và tệp chứa byte gì?
+## 1. Two Distinct Questions: What Content Is in the String, and What Bytes Are in the File?
 
-Khi tạo một tệp văn bản trong Java, có ít nhất **hai quyết định độc lập**:
+When creating a text file in Java, there are at least **two independent decisions**:
 
-1. **Chuẩn hóa văn bản (text normalization)**: Các ký tự trong `String` phải như thế nào? Có cần bỏ khoảng trắng thụt lề, thống nhất `\r\n` thành `\n`, giữ hay bỏ dòng mới cuối chuỗi, chuẩn hóa Unicode NFC/NFD hay không?
-2. **Chọn bảng mã (charset/character encoding)**: Khi ghi `String` đó xuống tệp, dùng quy tắc chuyển **ký tự → byte** nào, ví dụ `StandardCharsets.UTF_8` hay `UTF_16LE`?
+1. **Text normalization**: What should the characters in the `String` be? Do you need to strip indentation white space, unify `\r\n` to `\n`, keep or remove a trailing newline, or apply Unicode NFC/NFD normalization?
+2. **Charset selection (character encoding)**: When writing that `String` to a file, which **character → byte** rule should be used—for example, `StandardCharsets.UTF_8` or `UTF_16LE`?
 
-Một cách diễn đạt ngắn:
+A concise diagram:
 
 ~~~text
-Nguồn dữ liệu / text block / dữ liệu từ mạng
+Data source / text block / network input
              |
              v
-     String trong Java
+      String in Java
              |
-    (chuẩn hóa nội dung theo chính sách)
+    (normalize content per policy)
              v
-      String mong muốn
+      Desired String
              |
-     (mã hóa bằng Charset)
+     (encode with Charset)
              v
-        Dãy byte
+        Byte sequence
              |
-       ghi xuống tệp
+       write to file
 ~~~
 
-**Chuẩn hóa không tự chọn charset; chọn charset không tự chuẩn hóa whitespace.** Đây là điểm cần nắm khi làm việc với text blocks và dữ liệu tiếng Việt.
+**Normalization does not choose the charset; choosing a charset does not normalize white space.** This is an essential distinction when working with text blocks and Vietnamese data.
 
-Ví dụ hai chuỗi:
+Consider two strings:
 
 ~~~java
 String a = "Hello\n";
 String b = "Hello\r\n";
 ~~~
 
-`a` và `b` khác nhau về **ký tự**: một bên có LF (U+000A), bên kia có CR (U+000D) rồi LF. Dù cùng ghi bằng UTF-8, chúng vẫn tạo **các dãy byte khác nhau**. Chuyển từ UTF-8 sang UTF-16LE cũng không tự làm `a.equals(b)` thành true.
+`a` and `b` differ in **characters**: one has LF (U+000A), while the other has CR (U+000D) followed by LF. Even when both are written using UTF-8, they still produce **different byte sequences**. Switching from UTF-8 to UTF-16LE does not make `a.equals(b)` true either.
 
-Ngược lại, **cùng một String** được ghi bằng UTF-8 và UTF-16LE thường tạo **byte khác nhau** nhưng khi đọc lại **bằng đúng charset tương ứng** vẫn tái tạo cùng String.
+Conversely, **the same String** written with UTF-8 and UTF-16LE usually produces **different bytes**, yet reading them back **with their respective charsets** reconstructs the exact same String.
 
-## 2. Ba lớp cần tách trong tư duy
+## 2. Three Layers to Keep Separate in Your Mental Model
 
-| Lớp | Dữ liệu đang xử lý | Công cụ Java điển hình | Điều công cụ làm |
+| Layer | Data being handled | Typical Java tools | What the tool does |
 | --- | --- | --- | --- |
-| Nội dung ký tự | `String` gồm ký tự, khoảng trắng, dấu xuống dòng | `stripIndent()`, `strip()`, `replace()`, `Normalizer.normalize()` | Có thể thay đổi dãy ký tự của String |
-| Mã hóa/giải mã | Quan hệ giữa ký tự và byte | `Charset`, `StandardCharsets.UTF_8`, `Files.writeString/readString` | Chuyển String thành byte hoặc byte thành String |
-| Lưu trữ | Dãy byte thực tế trong tệp | `Path`, `Files.write`, `Files.readAllBytes` | Đọc/ghi byte; đường dẫn hoặc đuôi `.txt` không tự xác định charset |
+| Character content | `String` consisting of characters, spaces, line breaks | `stripIndent()`, `strip()`, `replace()`, `Normalizer.normalize()` | Can alter the String's character sequence |
+| Encoding/decoding | Relationship between characters and bytes | `Charset`, `StandardCharsets.UTF_8`, `Files.writeString/readString` | Converts String to bytes or bytes to String |
+| Storage | Actual byte sequence in a file | `Path`, `Files.write`, `Files.readAllBytes` | Reads/writes bytes; file paths or `.txt` extensions do not determine charset |
 
-**Ví dụ:** Nếu `text` chứa `"A\nB\n"`, UTF-8 mã hóa các ký tự ASCII này thành byte `41 0A 42 0A` (hệ thập lục phân). UTF-16LE mã hóa cùng String thành `41 00 0A 00 42 00 0A 00`. Cả hai đều giữ ý nghĩa xuống dòng LF; chỉ khác cách biểu diễn dưới dạng byte.
+**Example:** If `text` holds `"A\nB\n"`, UTF-8 encodes these ASCII characters into bytes `41 0A 42 0A` (hexadecimal). UTF-16LE encodes the same String as `41 00 0A 00 42 00 0A 00`. Both preserve the LF line-break meaning; they differ only in byte representation.
 
-Không nên nói “chuẩn hóa sang UTF-8” để chỉ việc xóa khoảng trắng hoặc đổi CRLF thành LF. UTF-8 là **charset**, còn xóa khoảng trắng/đổi CRLF là **chính sách biến đổi nội dung**.
+Do not say "normalize to UTF-8" when you mean stripping spaces or converting CRLF to LF. UTF-8 is a **charset**, whereas stripping white space or converting CRLF is a **content-transformation policy**.
 
-## 3. Chuẩn hóa whitespace: các thao tác thực sự đổi ký tự
+## 3. White-Space Normalization: Operations That Actually Change Characters
 
-### 3.1. Thụt lề vô tình trong text block
+### 3.1. Incidental indentation in text blocks
 
-Với text block Java:
+With a Java text block:
 
 ~~~java
 String html = """
@@ -64,27 +64,27 @@ String html = """
     """;
 ~~~
 
-Giá trị String có dạng:
+The String value takes the form:
 
 ~~~java
 String html = "<p>Hello</p>\n  <p>World</p>\n";
 ~~~
 
-Trình biên dịch đã loại bỏ **incidental indentation** theo quy tắc text block, nhưng vẫn giữ hai dấu cách có chủ đích trước dòng thứ hai và giữ LF cuối vì dấu đóng `"""` ở dòng riêng.
+The compiler stripped **incidental indentation** according to text block rules, while preserving the two intentional spaces before the second line and keeping the trailing LF because the closing `"""` is on its own line.
 
-Text block là tính năng ngôn ngữ chính thức từ **Java 15**, nên các ví dụ trong bài dùng **Java 17+**. Trong mã nguồn, line terminators của text block được chuẩn hóa thành LF, rồi loại bỏ incidental whitespace, rồi giải mã escape sequences. Những bước này diễn ra khi tạo **giá trị String**, trước khi chương trình chọn charset để ghi tệp.
+Text blocks have been a standard language feature since **Java 15**, so examples in this lesson use **Java 17+**. In source code, a text block's line terminators are normalized to LF, then incidental white space is stripped, and then escape sequences are decoded. These steps happen when creating the **String value**, before the program selects a charset to write to a file.
 
-Vì vậy **text block không tự “lưu dưới dạng UTF-8”**. Nó tạo ra String; bước xuất ra byte nằm ở API I/O.
+Therefore **a text block does not automatically "save as UTF-8"**. It creates a String; outputting bytes happens in the I/O API.
 
-### 3.2. Chuẩn hóa các dạng line ending
+### 3.2. Normalizing line-ending forms
 
-Các ký tự kết thúc dòng thường gặp:
+Common line-ending characters:
 
-- `\n` (LF, U+000A): thường dùng trong giao thức và tệp trên Unix/Linux, cũng là kết quả chuẩn hóa line terminator trong text block.
-- `\r\n` (CRLF, U+000D U+000A): thường xuất hiện trong văn bản từ Windows hoặc một số định dạng/giao thức.
-- `\r` (CR): một dạng line ending cũ, vẫn có thể gặp trong dữ liệu.
+- `\n` (LF, U+000A): common in protocols and files on Unix/Linux, and also the result of line-terminator normalization in text blocks.
+- `\r\n` (CRLF, U+000D U+000A): common in text from Windows or certain formats/protocols.
+- `\r` (CR): a legacy line-ending form, still occasionally encountered in data.
 
-Nếu hợp đồng dữ liệu yêu cầu **mọi line ending là LF**, có thể dùng:
+If the data contract requires **every line ending to be LF**, you can use:
 
 ~~~java
 static String toLf(String text) {
@@ -92,33 +92,33 @@ static String toLf(String text) {
 }
 ~~~
 
-Phải thay `\r\n` **trước** `\r` để không biến một CRLF thành hai LF. Hàm chỉ thực hiện quy tắc đã định nghĩa; không tự xóa dòng trống hay khoảng trắng khác.
+You must replace `\r\n` **before** `\r` so you do not turn one CRLF into two LFs. The method performs only the defined rule; it does not remove blank lines or other white space.
 
-Đổi nội dung String bằng `toLf` là công việc **khác** với `Files.writeString(..., StandardCharsets.UTF_8)`. API ghi tệp sẽ mã hóa **những line endings đã có trong String**, không tự đổi `\r\n` thành `\n` chỉ vì charset được chọn là UTF-8.
+Changing String content with `toLf` is **different** from calling `Files.writeString(..., StandardCharsets.UTF_8)`. The file-writing API encodes **whatever line endings are already in the String**, and does not automatically convert `\r\n` to `\n` just because UTF-8 was selected.
 
-**Cảnh báo:** đừng chuyển tất cả `\r` một cách máy móc nếu ký tự CR riêng có ý nghĩa đặc thù trong dữ liệu đầu vào. Trước khi chuẩn hóa, xác nhận định dạng và hợp đồng của tệp.
+**Warning:** do not convert every `\r` mechanically if standalone CR characters have special meaning in the input data. Before normalizing, confirm the file's format and contract.
 
-### 3.3. Bỏ thụt lề và khoảng trắng
+### 3.3. Stripping indentation and white space
 
-Các API dễ bị nhầm:
+APIs that are easily confused:
 
-| API | Mục đích chính | Hệ quả cần chú ý |
+| API | Primary purpose | Consequences to watch |
 | --- | --- | --- |
-| `stripIndent()` (Java 15+) | Bỏ incidental indentation ở nhiều dòng, giữ thụt lề tương đối | Có thể loại trailing whitespace của từng dòng và chuẩn hóa line endings thành LF |
-| `indent(int)` (Java 12+) | Thêm hoặc bỏ thụt lề từng dòng | Chuẩn hóa line endings; có thể tác động tới dấu xuống dòng cuối |
-| `strip()` (Java 11+) | Bỏ Unicode whitespace ở **đầu và cuối toàn bộ String** | Có thể xóa LF cuối, dòng trống có chủ đích |
-| `stripLeading()`, `stripTrailing()` | Bỏ whitespace ở đầu hoặc cuối toàn bộ String | Không tương đương việc bỏ lề **từng dòng** |
-| `trim()` | Bỏ các ký tự ở hai đầu theo ngưỡng lịch sử của phương thức | Khác với tiêu chí Unicode whitespace của `strip()`; không phải cách chuẩn hóa Unicode tổng quát |
-| `replace("\r\n", "\n")` | Đổi một loại line ending sang loại khác | Không tự bỏ indentation hoặc chọn encoding |
-| `String.lines()` | Tách thành stream dòng **không gồm line terminators** | Nếu nối lại, phải xác định delimiter và trailing newline theo chính sách |
+| `stripIndent()` (Java 15+) | Strips incidental indentation across multiple lines, preserving relative indentation | Can strip trailing white space from each line and normalize line endings to LF |
+| `indent(int)` (Java 12+) | Adds or removes indentation per line | Normalizes line endings; can affect the trailing newline |
+| `strip()` (Java 11+) | Removes Unicode white space at the **beginning and end of the entire String** | Can delete a trailing LF or intentional blank lines |
+| `stripLeading()`, `stripTrailing()` | Removes white space at the start or end of the entire String | Not equivalent to stripping margins **per line** |
+| `trim()` | Removes characters at both ends using the method's historical threshold | Differs from `strip()`'s Unicode white-space criteria; not a general Unicode normalization |
+| `replace("\r\n", "\n")` | Converts one line-ending form to another | Does not strip indentation or choose encoding |
+| `String.lines()` | Splits into a stream of lines **without line terminators** | When rejoining, delimiter and trailing newline must follow a defined policy |
 
-**Không lạm dụng `strip()` để “làm sạch” mọi payload:** với SQL, Markdown, JSON có chữ ký số, cấu trúc định dạng cố định hoặc snapshot test, khoảng trắng đầu/cuối có thể là dữ liệu hợp lệ. Nếu cần giữ đúng một LF cuối, hãy xử lý theo quy tắc rõ ràng, không trông đợi `strip()` tự làm điều đó.
+**Do not overuse `strip()` to "clean" every payload:** in SQL, Markdown, digitally signed JSON, fixed-layout structures, or snapshot tests, leading/trailing white space can be valid data. If you need to keep exactly one trailing LF, handle it with an explicit rule instead of expecting `strip()` to do so.
 
-`stripIndent()` có cách tính thụt lề riêng (kể cả ảnh hưởng của dòng cuối nếu trống), nên không phải lúc nào cũng có cùng kết quả với trình biên dịch khi tạo text block có closing delimiter trên dòng riêng. Hãy **kiểm tra kết quả thực tế** với dữ liệu nguồn, không khẳng định hai cơ chế luôn tương đương với mọi bố cục.
+`stripIndent()` has its own indentation-calculation rules (including the effect of a blank final line), so it does not always match what the compiler produces for a text block with a closing delimiter on its own line. **Verify the actual result** against source data instead of claiming the two mechanisms are always identical for every layout.
 
-## 4. Chọn charset: String được mã hóa thành byte như thế nào?
+## 4. Choosing a Charset: How Is a String Encoded into Bytes?
 
-Java `String` biểu diễn nội dung ký tự; API `Charset` quyết định cách biểu diễn các ký tự ấy bằng byte khi xuất ra tệp:
+Java's `String` represents character content; the `Charset` API decides how those characters are represented as bytes when written to a file:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -131,22 +131,22 @@ String content = "Xin chào\n";
 Files.writeString(path, content, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn trên là ví dụ **tích hợp**, không phải class hoàn chỉnh. Nó ghi String với UTF-8. Nếu tệp đã tồn tại, mặc định `Files.writeString` tạo/truncate rồi ghi (theo tùy chọn mở tệp mặc định); cần lưu ý khi thao tác với dữ liệu thật.
+The snippet above is an **integration** example, not a complete class. It writes the String as UTF-8. If the file already exists, by default `Files.writeString` creates/truncates and writes (per default open options); keep this in mind when working with real data.
 
-**UTF-8 là lựa chọn nên dùng trong phần lớn hệ thống mới**, trừ khi hợp đồng bên nhận yêu cầu encoding khác. `StandardCharsets.UTF_8` có sẵn trong Java và không phụ thuộc máy cài thêm charset.
+**UTF-8 is the preferred choice in most new systems**, unless the receiving contract requires another encoding. `StandardCharsets.UTF_8` is built into Java and does not depend on extra machine charset installations.
 
-Một vài charset chuẩn khác:
+Several other standard charsets:
 
-- `StandardCharsets.UTF_16LE`: mã hóa UTF-16 little-endian; thường cần khi định dạng/giao thức quy định rõ, không phải lựa chọn mặc định của tệp text hiện đại.
+- `StandardCharsets.UTF_16LE`: UTF-16 little-endian encoding; typically needed when explicitly specified by a format/protocol, not the default for modern text files.
 - `StandardCharsets.UTF_16BE`: UTF-16 big-endian.
-- `StandardCharsets.UTF_16`: UTF-16 với quy tắc xử lý byte-order mark; khi cần byte chính xác và không muốn BOM, chọn dạng LE/BE theo hợp đồng.
-- `StandardCharsets.ISO_8859_1`, `US_ASCII`: chỉ dùng khi định dạng yêu cầu; **không** thể biểu diễn đầy đủ mọi ký tự tiếng Việt.
+- `StandardCharsets.UTF_16`: UTF-16 with byte-order mark handling rules; when exact bytes are required without a BOM, choose LE/BE per contract.
+- `StandardCharsets.ISO_8859_1`, `US_ASCII`: use only when required by a format; **cannot** represent all Vietnamese characters.
 
-Đổi charset **không** giải quyết việc String chứa LF không mong muốn, indentation thừa hoặc tổ hợp Unicode chưa thống nhất. Và ngược lại, chuẩn hóa whitespace **không** giúp một charset hạn chế có thể biểu diễn những ký tự nằm ngoài tập mã của nó.
+Changing the charset **does not** fix a String containing unwanted LFs, extra indentation, or un-normalized Unicode combining marks. Conversely, normalizing white space **does not** enable a restricted charset to represent characters outside its repertoire.
 
-## 5. Files.writeString mặc định đã dùng UTF-8 từ Java 11
+## 5. Files.writeString Has Defaulted to UTF-8 Since Java 11
 
-Hai lệnh sau tương đương về charset khi không có cấu hình mở tệp đặc biệt:
+The following two statements are equivalent in charset when no special open options are used:
 
 ~~~java
 Files.writeString(path, content);
@@ -154,34 +154,34 @@ Files.writeString(path, content);
 Files.writeString(path, content, StandardCharsets.UTF_8);
 ~~~
 
-`Files.writeString(Path, CharSequence, OpenOption...)` **quy định UTF-8 mặc định trong chính API này** từ khi ra đời ở Java 11. Điều này đúng cả khi chạy trên **Java 17** mà charset mặc định chung của hệ điều hành có thể là một code page khác.
+`Files.writeString(Path, CharSequence, OpenOption...)` **mandates UTF-8 by default in the API itself** since its introduction in Java 11. This holds even when running on **Java 17** where the operating system's overall default charset may be a different code page.
 
-Tuy nhiên, không nên suy ra rằng **mọi API Java 17 đều mặc định UTF-8**.
+However, do not infer that **every Java 17 API defaults to UTF-8**.
 
-### Khác biệt lịch sử cần hiểu chính xác
+### Historical distinction to understand accurately
 
-- Trước **Java 18**, các API **dựa vào charset mặc định của runtime** có thể khác nhau theo hệ điều hành, locale hoặc cấu hình. Ví dụ một số constructor của `FileWriter`, `InputStreamReader` hoặc `String.getBytes()` không tham số.
-- Từ **Java 18**, **JEP 400** quy định UTF-8 làm charset mặc định cho các API Java SE phụ thuộc default charset, trừ khi môi trường cấu hình chế độ tương thích/ngoại lệ được tài liệu cho phép.
-- **`Files.writeString` là trường hợp cần phân biệt:** đã sử dụng UTF-8 trước Java 18, độc lập với thay đổi JEP 400.
+- Before **Java 18**, APIs **relying on the runtime's default charset** could vary by OS, locale, or configuration—for example, certain constructors of `FileWriter`, `InputStreamReader`, or the no-argument `String.getBytes()`.
+- Starting in **Java 18**, **JEP 400** specifies UTF-8 as the default charset for Java SE APIs that depend on the default charset, unless the environment configures a documented compatibility mode/exception.
+- **`Files.writeString` is an important distinction:** it already used UTF-8 prior to Java 18, independently of JEP 400.
 
-Dù chạy JDK 17, 21 hay mới hơn, với dữ liệu trao đổi nên viết **charset tường minh** để người đọc code và hệ thống kiểm thử hiểu chính xác hợp đồng:
+Whether running JDK 17, 21, or newer, write **explicit charsets** for interchange data so readers and test suites clearly see the contract:
 
 ~~~java
 Files.writeString(path, content, StandardCharsets.UTF_8);
 String readBack = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-**Đừng phụ thuộc vào `Charset.defaultCharset()`** cho tệp có yêu cầu cố định, ngay cả khi máy hiện tại đang trả UTF-8.
+**Do not depend on `Charset.defaultCharset()`** for files with fixed requirements, even if the current machine reports UTF-8.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: cùng nội dung, khác encoding
+## 6. Complete Java 17+ Program: Same Content, Different Encodings
 
-Ví dụ dưới đây kiểm tra **ba ý tưởng độc lập**:
+The example below tests **three independent ideas**:
 
-1. Một text block và một chuỗi bên ngoài sau chuẩn hóa có nội dung bằng nhau.
-2. Cùng String được ghi bằng UTF-8 và UTF-16LE cho byte-size khác nhau, nhưng đọc đúng charset vẫn khôi phục cùng nội dung.
-3. Chuẩn hóa Unicode NFC là **một phép biến đổi ký tự khác nữa**, không tự xảy ra khi ghi UTF-8.
+1. A text block and an external string have equal content after normalization.
+2. Writing the same String with UTF-8 and UTF-16LE produces different byte sizes, yet reading with the matching charset restores identical content.
+3. Unicode NFC normalization is **yet another character transformation**, which does not happen automatically when writing UTF-8.
 
-Lưu tệp **`TextNormalizationVsCharsetDemo.java`**, mã hóa nguồn UTF-8:
+Save as **`TextNormalizationVsCharsetDemo.java`**, with UTF-8 source encoding:
 
 ~~~java
 import java.io.IOException;
@@ -204,15 +204,15 @@ public class TextNormalizationVsCharsetDemo {
                   Beta
                 """;
 
-        // Dữ liệu đầu vào có CRLF và bốn dấu cách thụt lề.
+        // Input data contains CRLF and four spaces of indentation.
         String external = "    Alpha\r\n      Beta";
 
-        // Quy tắc của ví dụ:
-        // CRLF/CR -> LF; bỏ lề chung; thêm đúng một LF cuối.
+        // Example's policy:
+        // CRLF/CR -> LF; strip common margin; append one trailing LF.
         String normalized = normalizeLf(external)
                 .stripIndent() + "\n";
 
-        // Chuỗi có chữ có dấu để minh họa kích thước UTF-8.
+        // String containing an accented letter to illustrate UTF-8 size.
         String payload = normalized + "Caf\u00E9\n";
 
         System.out.println(
@@ -285,14 +285,14 @@ public class TextNormalizationVsCharsetDemo {
 }
 ~~~
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 TextNormalizationVsCharsetDemo.java
 java TextNormalizationVsCharsetDemo
 ~~~
 
-**Kết quả chuẩn, không phụ thuộc đường dẫn tạm do hệ điều hành tạo:**
+**Standard output, independent of temporary paths created by the OS:**
 
 ~~~text
 same-text=true
@@ -310,20 +310,20 @@ unicode-utf8-bytes-equal=false
 unicode-nfc-equal=true
 ~~~
 
-**Giải thích quan trọng:**
+**Key explanations:**
 
-- `fromTextBlock` là `"Alpha\n  Beta\n"`, sau khi xử lý indentation của text block và giữ LF cuối. `external` chứa `"    Alpha\r\n      Beta"` (không có LF cuối). Hàm `normalizeLf`, `stripIndent()` và việc thêm một LF cuối theo **chính sách của ví dụ** tạo ra đúng String giống text block.
-- `payload` là `"Alpha\n  Beta\nCafé\n"`. Nó có **18 code units UTF-16**: 13 cho `"Alpha\n  Beta\n"`, thêm 5 cho `"Café\n"`. Không có ký tự bổ sung nào nằm ngoài Basic Multilingual Plane trong payload này.
-- UTF-8 cần **19 byte**: các ký tự ASCII và LF mỗi ký tự một byte; `é` (U+00E9) cần hai byte. UTF-16LE cần **36 byte** cho 18 code units, hai byte mỗi code unit. `UTF_16LE` không tự thêm BOM.
-- Hai tệp **khác byte** nhưng đọc lại bằng charset **đúng với tệp** sẽ cho cùng String. Điều đó chứng minh encoder/decoder không làm nhiệm vụ chuẩn hóa whitespace.
-- `"\u00E9"` và `"e\u0301"` thường hiển thị cùng chữ `é` nhưng là hai dãy ký tự Unicode khác nhau. Ghi cả hai bằng UTF-8 **không** tự làm chúng giống nhau. `Normalizer.normalize(..., NFC)` mới là bước chuẩn hóa Unicode có chủ đích.
-- Hai tệp được tạo trong thư mục tạm để minh họa và được xóa trong `finally`. Không nên dùng ví dụ này để viết đè tệp người dùng ngoài môi trường thực hành.
+- `fromTextBlock` is `"Alpha\n  Beta\n"` after text block indentation processing and keeping the trailing LF. `external` holds `"    Alpha\r\n      Beta"` (with no trailing LF). `normalizeLf`, `stripIndent()`, and appending one trailing LF according to the **example's policy** produce the exact same String as the text block.
+- `payload` is `"Alpha\n  Beta\nCafé\n"`. It has **18 UTF-16 code units**: 13 for `"Alpha\n  Beta\n"`, plus 5 for `"Café\n"`. There are no supplementary characters outside the Basic Multilingual Plane in this payload.
+- UTF-8 requires **19 bytes**: ASCII characters and LFs take one byte each; `é` (U+00E9) requires two bytes. UTF-16LE requires **36 bytes** for 18 code units, two bytes per code unit. `UTF_16LE` does not automatically prepend a BOM.
+- The two files have **different bytes**, yet reading back with the **file's matching charset** returns the same String. This proves the encoder/decoder does not perform white-space normalization.
+- `"\u00E9"` and `"e\u0301"` normally display the same `é` glyph yet are two different Unicode character sequences. Writing both in UTF-8 **does not** make them equal. `Normalizer.normalize(..., NFC)` is the explicit Unicode normalization step.
+- Both files are created in the temporary directory for demonstration and deleted in `finally`. Do not adapt this example to overwrite user files outside a practice environment.
 
-**Ghi chú riêng về `javac -encoding UTF-8`:** tham số này chỉ yêu cầu trình biên dịch **đọc tệp mã nguồn `.java` bằng UTF-8**. Nó **không** chọn charset của các tệp `.txt` do chương trình tạo ra; thao tác đó nằm ở `Files.writeString(..., Charset)`.
+**Note on `javac -encoding UTF-8`:** this flag only tells the compiler to **read `.java` source files as UTF-8**. It **does not** choose the charset of `.txt` files created by the program; that happens in `Files.writeString(..., Charset)`.
 
-## 7. Ba quyết định không nên trộn trong một biến
+## 7. Three Decisions Not to Mix into One Variable
 
-Một thiết kế rõ ràng tách các bước:
+A clean design separates the steps:
 
 ~~~java
 String original = loadIncomingText();
@@ -337,33 +337,33 @@ Files.writeString(
 );
 ~~~
 
-Đây là **mảnh mã minh họa**, cần có định nghĩa `loadIncomingText()` và biến `targetPath` trong chương trình thực.
+This is an **illustrative snippet**, requiring definitions for `loadIncomingText()` and `targetPath` in a real program.
 
-Hãy đọc đoạn code theo thứ tự:
+Read the code in order:
 
-1. **Nhận dữ liệu:** String đầu vào có thể còn CRLF, khoảng trắng và Unicode ở dạng kết hợp khác nhau.
-2. **Áp dụng chính sách chuẩn hóa:** trong ví dụ chỉ thống nhất line endings sang LF; các phép biến đổi khác phải có yêu cầu cụ thể.
-3. **Chọn charset ghi tệp:** chọn UTF-8 để chuyển **String đã chốt** thành byte.
-4. **Ghi tệp:** lựa chọn hành vi tạo/truncate/append tệp là vấn đề I/O riêng, không phải nội dung String hoặc charset.
+1. **Receive data:** the incoming String may contain CRLF, white space, and differently composed Unicode forms.
+2. **Apply normalization policy:** in this example, only line endings are unified to LF; any other transformation must have an explicit requirement.
+3. **Choose file-writing charset:** pick UTF-8 to encode the **finalized String** into bytes.
+4. **Write the file:** choosing create/truncate/append behavior is a separate I/O concern, not String content or charset.
 
-Nếu cần **bảo toàn tuyệt đối** nội dung đầu vào, không chuẩn hóa chỉ để “cho sạch”. Dùng chính String đầu vào và charset chính xác theo hợp đồng; nếu dữ liệu đầu vào vốn là **byte**, có thể cần giữ nguyên byte mà không đi qua String để tránh thay đổi ngoài ý muốn.
+If you need **strict preservation** of input content, do not normalize just "to make it clean." Use the original input String and exact contract charset; if input arrives as **bytes**, you may need to preserve the raw bytes without passing through String to avoid unintended changes.
 
-## 8. Phân biệt các API ghi tệp
+## 8. Distinguishing File-Writing APIs
 
-| API | Charset/line ending | Trường hợp phù hợp |
+| API | Charset / line ending | Best suited for |
 | --- | --- | --- |
-| `Files.writeString(path, text)` | UTF-8 theo đặc tả API; giữ line separators trong text, không thêm ký tự | Ghi toàn bộ String ngắn/vừa, chính xác nội dung |
-| `Files.writeString(path, text, UTF_8)` | UTF-8 tường minh; giữ ký tự trong String | Nên ưu tiên cho hợp đồng rõ ràng |
-| `Files.writeString(path, text, UTF_16LE)` | UTF-16LE, không tự đổi CRLF/LF | Hệ thống bên nhận yêu cầu UTF-16LE |
-| `Files.newBufferedWriter(path, UTF_8)` + `writer.write(text)` | UTF-8, ghi đúng các ký tự bạn yêu cầu | Ghi theo dòng/stream, dữ liệu lớn hơn |
-| `writer.newLine()` | Thêm **line separator phụ thuộc hệ thống** | Chỉ dùng nếu hợp đồng thật sự yêu cầu separator của host |
-| `Files.write(path, lines, UTF_8)` | Ghi các dòng và thêm line separator theo cơ chế của API | Không phải lựa chọn đầu tiên khi cần bảo toàn chính xác line terminators ban đầu |
-| `Files.write(path, bytes)` | Ghi byte đã chuẩn bị; không chọn charset | Khi đã tự mã hóa hoặc muốn giữ byte nguyên trạng |
-| `new FileWriter(path)` trên JDK 17 | Có thể dùng charset mặc định hệ thống | Tránh nếu hợp đồng cần charset cố định; dùng overload có `Charset` hoặc API NIO |
+| `Files.writeString(path, text)` | UTF-8 per API spec; preserves line separators in text, appends nothing | Writing whole short/medium Strings with exact content |
+| `Files.writeString(path, text, UTF_8)` | Explicit UTF-8; preserves characters in String | Preferred for clear contracts |
+| `Files.writeString(path, text, UTF_16LE)` | UTF-16LE, does not convert CRLF/LF | Receiving system requires UTF-16LE |
+| `Files.newBufferedWriter(path, UTF_8)` + `writer.write(text)` | UTF-8, writes exact characters requested | Line/stream writing for larger data |
+| `writer.newLine()` | Appends **platform-dependent line separator** | Use only if the contract explicitly requires the host separator |
+| `Files.write(path, lines, UTF_8)` | Writes lines and adds line separators per the API's mechanism | Not the first choice when original line terminators must be preserved exactly |
+| `Files.write(path, bytes)` | Writes pre-encoded bytes; no charset selection | When already encoded or when raw bytes must remain unchanged |
+| `new FileWriter(path)` on JDK 17 | Can use the system default charset | Avoid if contract mandates a fixed charset; use overloads taking `Charset` or NIO APIs |
 
-Lưu ý: `Files.writeString` **không thêm newline cuối**. Nếu muốn LF cuối, nó phải có trong String. Nếu muốn CRLF cuối, String phải chứa `\r\n` hoặc bạn phải chuẩn hóa theo quy tắc thích hợp trước khi ghi.
+Note: `Files.writeString` **does not append a trailing newline**. If a trailing LF is wanted, it must be in the String. If a trailing CRLF is wanted, the String must contain `\r\n` or be normalized according to the appropriate rule before writing.
 
-Ví dụ buffer với LF cố định:
+Buffered example with fixed LF:
 
 ~~~java
 try (var writer = Files.newBufferedWriter(
@@ -375,51 +375,51 @@ try (var writer = Files.newBufferedWriter(
 }
 ~~~
 
-Đây là mảnh mã nằm trong phương thức có xử lý/khai báo `IOException`; nó **không** phụ thuộc `System.lineSeparator()`. Nếu dùng `writer.newLine()`, line separator có thể thay đổi theo môi trường chạy.
+This snippet sits inside a method handling or declaring `IOException`; it **does not** depend on `System.lineSeparator()`. Using `writer.newLine()` could cause the line separator to vary by runtime environment.
 
-## 9. UTF-8 không sửa được vấn đề mất dấu khi giải mã sai
+## 9. UTF-8 Cannot Fix Corrupted Characters Caused by Wrong Decoding
 
-Một tệp gồm các byte **đã được mã hóa bằng UTF-8** cần được đọc bằng UTF-8:
+A file containing bytes **encoded as UTF-8** must be read as UTF-8:
 
 ~~~java
 String text = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Nếu hệ thống khác ghi tệp bằng charset khác nhưng bạn cố đọc như UTF-8, có thể xảy ra lỗi giải mã hoặc ký tự hiển thị không đúng. Đổi `strip()`, `stripIndent()` hay `Normalizer.normalize()` trên một chuỗi **đã giải mã sai** thường không thể khôi phục dữ liệu gốc.
+If another system wrote a file using a different charset and you attempt to read it as UTF-8, decoding errors or garbled characters can occur. Calling `strip()`, `stripIndent()`, or `Normalizer.normalize()` on an **already mis-decoded** string usually cannot recover the original data.
 
-**Lỗi encoding cần xử lý ở ranh giới byte → ký tự**, tức là chọn đúng decoder/charset khi đọc tệp. **Lỗi whitespace cần xử lý ở ranh giới ký tự → ký tự**, sau khi đã có String hợp lệ.
+**Encoding bugs must be fixed at the byte → character boundary**, i.e., choosing the right decoder/charset when reading the file. **White-space bugs must be fixed at the character → character boundary**, once you already have a valid String.
 
-Ví dụ tư duy:
+Mental model:
 
 ~~~text
-UTF-8 bytes -> decode với UTF-8 -> String đúng -> (tùy chọn) normalize -> write UTF-8
-UTF-8 bytes -> decode sai       -> String hỏng -> stripIndent() không sửa encoding
+UTF-8 bytes -> decode with UTF-8 -> valid String -> (optional) normalize -> write UTF-8
+UTF-8 bytes -> decode wrongly    -> broken String -> stripIndent() does not fix encoding
 ~~~
 
-Nói cách khác, trước khi “sửa lỗi tiếng Việt”, hãy kiểm tra **charset của tệp nguồn** và cách đọc. Không mặc định mọi tệp cũ đều là UTF-8, đặc biệt ở hệ thống tích hợp với phần mềm lâu đời.
+In other words, before "fixing Vietnamese text," check **the source file's charset** and how it is read. Never assume every legacy file is UTF-8, especially when integrating with older software.
 
-### Charset không biểu diễn đủ ký tự
+### When a charset cannot represent all characters
 
-Một số charset như US-ASCII không thể biểu diễn đầy đủ Unicode. Đổi từ Unicode sang charset không hỗ trợ có thể thất bại hoặc dùng ký tự thay thế, tùy API và chính sách encoder. Với `Files.writeString(path, text, charset)`, việc ký tự không được biểu diễn hợp lệ có thể dẫn đến `IOException`. Không nên coi việc ghi “thành công không exception” qua mọi API là bằng chứng dữ liệu đã được bảo toàn; nếu quan trọng, **đọc lại bằng đúng charset và so sánh String**.
+Some charsets such as US-ASCII cannot represent all of Unicode. Converting from Unicode to an unsupported charset can fail or substitute replacement characters depending on the API and encoder policy. With `Files.writeString(path, text, charset)`, unrepresentable characters can result in an `IOException`. Do not treat "writing succeeded with no exception" across arbitrary APIs as proof that data was preserved; when it matters, **read it back with the exact charset and compare the String**.
 
-Nếu cần chủ động điều khiển lỗi mã hóa, dùng `CharsetEncoder` với `CodingErrorAction.REPORT` thay vì tùy tiện thay các ký tự không hỗ trợ bằng dấu hỏi.
+If you need explicit control over encoding errors, use `CharsetEncoder` with `CodingErrorAction.REPORT` instead of silently replacing unsupported characters with question marks.
 
-## 10. Unicode normalization khác cả whitespace lẫn charset
+## 10. Unicode Normalization Differs from Both White Space and Charset
 
-Có **ba thao tác** rất dễ bị gộp nhầm dưới chữ “chuẩn hóa”:
+There are **three operations** easily lumped together under the word "normalization":
 
-1. **Whitespace normalization:** đổi `\r\n` thành `\n`, bỏ lề thụt, quyết định LF cuối.
-2. **Unicode normalization:** thống nhất những cách biểu diễn Unicode tương đương như ký tự ghép sẵn và ký tự cơ sở + dấu kết hợp, thường theo NFC hoặc NFD.
-3. **Encoding:** biến các code point/code units trong String thành byte theo UTF-8, UTF-16LE…
+1. **White-space normalization:** converting `\r\n` to `\n`, stripping indentation margins, deciding on the trailing LF.
+2. **Unicode normalization:** unifying equivalent Unicode representations such as precomposed characters versus base character + combining mark, typically via NFC or NFD.
+3. **Encoding:** turning code points/code units in a String into bytes via UTF-8, UTF-16LE, etc.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.text.Normalizer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-String precomposed = "\u00E9";       // é, một code point.
+String precomposed = "\u00E9";       // é, one code point.
 String decomposed = "e\u0301";       // e + combining acute.
 
 System.out.println(precomposed.equals(decomposed)); // false
@@ -436,107 +436,107 @@ System.out.println(
 ); // false
 ~~~
 
-Đây là ví dụ trong thân phương thức; chương trình đầy đủ ở mục 6 đã triển khai và in kết quả tương đương.
+This is a snippet inside a method body; the complete program in Section 6 implements and prints equivalent results.
 
-**Ghi UTF-8 không tự chuẩn hóa Unicode NFC.** Cả hai chuỗi đều hợp lệ trong UTF-8, nhưng byte sẽ khác nhau. Nếu hệ thống yêu cầu so khớp tên, chuẩn hóa khóa hoặc tạo định danh theo một dạng Unicode, phải chọn **chính sách riêng**, đồng thời cân nhắc bảo mật, ngôn ngữ và khả năng tương thích dữ liệu cũ.
+**Writing UTF-8 does not automatically apply Unicode NFC normalization.** Both strings are valid UTF-8, yet their bytes differ. If a system requires matching names, normalizing keys, or generating identifiers in a single Unicode form, choose an **explicit policy**, considering security, language rules, and legacy data compatibility.
 
-Đặc biệt với **chữ ký số, hash hoặc so sánh tệp byte-for-byte**, phải xác định rõ có chuẩn hóa Unicode/whitespace trước khi ký hay không; mỗi bên phải áp dụng cùng chính sách. Không nên sửa chuỗi sau khi đã tính hash rồi mong kết quả không thay đổi.
+Specifically for **digital signatures, hashes, or byte-for-byte file comparisons**, define clearly whether Unicode or white-space normalization occurs before signing; every party must apply the exact same policy. Never modify a string after computing a hash and expect the digest to stay unchanged.
 
-## 11. BOM, đuôi tệp và ký tự cuối dòng
+## 11. BOM, File Extensions, and Line-Ending Characters
 
-### 11.1. BOM không phải là whitespace normalization
+### 11.1. BOM is not white-space normalization
 
-Một số định dạng UTF-16 sử dụng BOM để biểu thị thứ tự byte, trong khi UTF-8 thường không cần BOM. `StandardCharsets.UTF_8` được dùng với `Files.writeString` không cần tự thêm BOM để tệp hợp lệ. `UTF_16LE` là charset chỉ rõ little-endian và không tự thêm BOM; với `UTF_16`, hành vi BOM thuộc quy tắc charset đó.
+Some UTF-16 layouts use a BOM to indicate byte order, whereas UTF-8 usually does not need a BOM. `StandardCharsets.UTF_8` used with `Files.writeString` does not need a manually added BOM for a valid file. `UTF_16LE` is a charset explicitly specifying little-endian and does not automatically add a BOM; with `UTF_16`, BOM behavior follows that charset's rules.
 
-**Đừng thêm hoặc xóa BOM như một bước “trim whitespace”**. BOM là vấn đề định dạng byte/encoding và tương thích bên nhận, không phải dấu cách đầu dòng.
+**Never add or strip a BOM as a "trim white space" step.** A BOM is a byte/encoding format and receiver-compatibility concern, not leading white space.
 
-### 11.2. Tên file không chọn charset
+### 11.2. Filenames do not choose charsets
 
-Tệp tên `report.txt`, `output.csv` hoặc `config.json` không tự mang thông tin bắt buộc mọi trình đọc phải sử dụng UTF-8. Format, giao thức, metadata hoặc hợp đồng giữa các hệ thống mới quyết định điều đó. Một tệp mang đuôi `.txt` có thể chứa UTF-8 hoặc UTF-16LE.
+A file named `report.txt`, `output.csv`, or `config.json` carries no intrinsic guarantee forcing every reader to use UTF-8. Format, protocol, metadata, or inter-system contracts determine that. A file ending in `.txt` may contain UTF-8 or UTF-16LE.
 
-### 11.3. Dấu xuống dòng vẫn là ký tự trong String
+### 11.3. Line breaks remain characters inside the String
 
-`Files.writeString(path, "A\n", UTF_8)` ghi một byte `41` và một byte `0A`. Nếu thay bằng `"A\r\n"`, nội dung UTF-8 là `41 0D 0A`. Bảng mã không chuyển `0D 0A` thành `0A`.
+`Files.writeString(path, "A\n", UTF_8)` writes byte `41` and byte `0A`. Replacing it with `"A\r\n"` yields UTF-8 bytes `41 0D 0A`. The charset does not turn `0D 0A` into `0A`.
 
-Việc xuất file theo quy định CRLF nên là bước **chuẩn hóa line ending có chủ đích** trước khi gọi encoder. Ví dụ, nếu String đã dùng LF thống nhất:
+Exporting a file that mandates CRLF should be an **intentional line-ending normalization** step before calling the encoder. For example, if a String is already consistently LF:
 
 ~~~java
 String withCrLf = normalized.replace("\n", "\r\n");
 Files.writeString(path, withCrLf, StandardCharsets.UTF_8);
 ~~~
 
-Đây là mảnh mã; `normalized` phải **thật sự chỉ có LF** để không vô tình sinh `\r\r\n` khi dữ liệu ban đầu đã chứa CRLF. Có thể cần xử lý chính sách đặc thù cho các hệ thống yêu cầu line endings cố định.
+This is a snippet; `normalized` must **truly contain only LF** so you do not accidentally generate `\r\r\n` if the input already contained CRLF. Specialized policies may be needed for systems requiring fixed line endings.
 
-## 12. Ghi tệp an toàn: các điểm ngoài charset và whitespace
+## 12. Safe File Writing: Concerns Beyond Charset and White Space
 
-- **Không ghi đè vô ý:** `Files.writeString` không có options sẽ tạo/truncate tệp như quy tắc API. Khi cần từ chối ghi đè, chọn option phù hợp như `StandardOpenOption.CREATE_NEW`. Đây là quyết định về **I/O**, không phải encoding.
-- **Không giả định thao tác ghi là atomic:** nếu ghi vào tệp quan trọng, cân nhắc tạo tệp tạm, ghi hoàn tất, rồi đổi tên/move theo khả năng của file system và quy tắc ứng dụng; không suy rằng `Files.writeString` tự đảm bảo transaction.
-- **Dữ liệu lớn:** với nội dung lớn, dùng `BufferedWriter` hoặc xử lý stream thay vì giữ toàn bộ tệp trong RAM; charset vẫn phải xác định rõ.
-- **Ghi rồi đọc lại:** so sánh String bằng đúng charset (kiểm tra **ký tự**) và/hoặc so sánh byte/hash (kiểm tra **byte**). Hai phép thử phục vụ hai mục đích khác nhau.
-- **Thông báo lỗi:** `IOException` có thể phát sinh vì không có quyền truy cập, hết dung lượng, đường dẫn sai hoặc lỗi encoding; không nên quy tất cả thành lỗi “Unicode”.
-- **Console không phải tệp:** encoding của `System.out`/terminal có chính sách riêng. Nếu console hiển thị tiếng Việt sai, điều đó chưa đủ chứng minh tệp UTF-8 tạo ra có byte sai; hãy kiểm tra byte hoặc đọc lại tệp bằng charset đúng.
-- **Nguồn mã Java không phải tệp đầu ra:** `javac -encoding UTF-8` điều khiển cách compiler đọc source; nó không thay thế `StandardCharsets.UTF_8` ở API ghi tệp.
+- **Prevent accidental overwrites:** `Files.writeString` without options creates/truncates the file per API rules. When refusing overwrites is needed, pass an option like `StandardOpenOption.CREATE_NEW`. This is an **I/O** decision, not encoding.
+- **Do not assume writes are atomic:** when writing critical files, consider writing to a temporary file first and then renaming/moving according to filesystem capabilities and application rules; do not assume `Files.writeString` provides transactional safety.
+- **Large data:** for large contents, use `BufferedWriter` or streaming instead of holding the whole file in RAM; the charset must still be specified explicitly.
+- **Write then read back:** compare Strings with the right charset (checking **characters**) and/or compare bytes/hashes (checking **bytes**). The two checks serve different purposes.
+- **Error reporting:** `IOException` can arise from missing permissions, disk full, invalid paths, or encoding errors; do not label all of them as "Unicode errors."
+- **The console is not a file:** `System.out`/terminal encoding has its own policy. If the console renders Vietnamese incorrectly, that does not prove the generated UTF-8 file has wrong bytes; inspect the bytes or read the file back with the right charset.
+- **Java source code is not the output file:** `javac -encoding UTF-8` governs how the compiler reads source; it does not replace `StandardCharsets.UTF_8` in file-writing APIs.
 
-## 13. Quy trình quyết định nên chuẩn hóa gì trước khi ghi tệp
+## 13. Decision Workflow Before Writing a File
 
-**Bước 1 — Xác định hợp đồng đầu ra.** Bên nhận yêu cầu UTF-8 hay encoding nào? LF, CRLF hay giữ nguyên? Có cần LF cuối, số dấu cách cố định, NFC hay bảo toàn byte gốc không?
+**Step 1 — Define the output contract.** Does the receiver expect UTF-8 or another encoding? LF, CRLF, or preserved verbatim? Is a trailing LF, fixed space count, NFC, or original-byte preservation required?
 
-**Bước 2 — Kiểm tra nguồn dữ liệu.** Nếu nhận từ byte/tệp khác, phải **giải mã bằng đúng charset nguồn** trước. Nếu nhận từ Java text block, cần biết compiler đã chuẩn hóa line terminators và incidental indentation.
+**Step 2 — Inspect the data source.** If incoming from bytes or another file, **decode with the right source charset** first. If originating from a Java text block, remember the compiler already normalized line terminators and stripped incidental indentation.
 
-**Bước 3 — Chỉ thực hiện những biến đổi ký tự cần thiết.** Ví dụ:
-- Quy định LF: `replace("\r\n","\n").replace('\r','\n')`.
-- Quy định indentation: `stripIndent()` hoặc thuật toán domain-specific đã được kiểm thử.
-- Quy định NFC: `Normalizer.normalize(text, Normalizer.Form.NFC)`.
-- Quy định trailing newline: kiểm tra `endsWith("\n")` và áp dụng chính sách chính xác, không `strip()` vô điều kiện.
+**Step 3 — Perform only required character transformations.** For example:
+- LF policy: `replace("\r\n","\n").replace('\r','\n')`.
+- Indentation policy: `stripIndent()` or a tested domain-specific algorithm.
+- NFC policy: `Normalizer.normalize(text, Normalizer.Form.NFC)`.
+- Trailing newline policy: check `endsWith("\n")` and apply the exact rule rather than calling `strip()` unconditionally.
 
-**Bước 4 — Chọn charset bằng API I/O.** Ưu tiên `Files.writeString(path, text, StandardCharsets.UTF_8)` cho tệp text hiện đại; chỉ dùng encoding khác khi có yêu cầu rõ.
+**Step 4 — Select the charset via I/O APIs.** Prefer `Files.writeString(path, text, StandardCharsets.UTF_8)` for modern text files; use another encoding only when explicitly required.
 
-**Bước 5 — Kiểm thử cả hai cấp:** giá trị String sau chuẩn hóa có đúng không? Sau khi ghi và đọc bằng charset đã chọn, String có trở lại đúng không? Nếu tệp phải byte-for-byte tương thích, bytes có đúng theo golden fixture không?
+**Step 5 — Test at both levels:** does the String have the expected value after normalization? After writing and reading back with the chosen charset, does the String match? If the file must be byte-for-byte compatible, do the bytes match the golden fixture?
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Ghi UTF-8 sẽ tự đổi CRLF thành LF.” | Không. Đó là biến đổi nội dung String riêng. |
-| “Đã stripIndent thì tệp chắc chắn UTF-8.” | Không. `stripIndent` chỉ xử lý ký tự, không chọn charset. |
-| “Text block lưu trực tiếp UTF-8 xuống tệp.” | Không. Text block tạo String; API I/O mới mã hóa và ghi. |
-| “Mọi API ở Java 17 đều mặc định UTF-8.” | Không. `Files.writeString` mặc định UTF-8 từ Java 11; các API phụ thuộc charset hệ thống ở Java 17 có thể khác. |
-| “Từ Java 18 mọi vấn đề encoding đã hết.” | Không. Dữ liệu ngoài có thể dùng charset khác; default charset có ngoại lệ cấu hình và giao thức cần hợp đồng rõ. |
-| “Có thể dùng strip để xóa khoảng trắng mà không mất dữ liệu.” | `strip` có thể xóa newline hợp lệ ở đầu/cuối. |
-| “Chỉ cần FileWriter(path) sẽ luôn portable.” | Trên JDK 17 có thể phụ thuộc default charset; dùng API/overload khai báo Charset. |
-| “Một glyph giống nhau chắc chắn là cùng String.” | Unicode có thể dùng nhiều chuỗi code point tương đương; muốn so sánh theo NFC phải normalize riêng. |
-| “Tên .txt hoặc .csv quyết định encoding.” | Không. Cần hợp đồng/metadata và charset tương ứng. |
-| “Ký tự bị sai chỉ cần đổi encoding lúc ghi.” | Nếu đã decode sai khi đọc, dữ liệu String có thể đã hỏng; phải sửa ở ranh giới đọc byte. |
-| “Files.writeString tự thêm newline cuối.” | API ghi đúng các ký tự cung cấp, không tự thêm newline. |
-| “BOM là dấu cách đầu tệp và nên trim.” | BOM là quy ước encoding/byte order; không xử lý bằng strip tùy tiện. |
-| “Hiển thị ở console đúng nghĩa là bytes trong file đúng.” | Console và tệp có thể dùng quy tắc charset khác; hãy kiểm tra chính tệp. |
+| "Writing UTF-8 automatically converts CRLF to LF." | No. That is a separate String content transformation. |
+| "Once `stripIndent` is called, the file is definitely UTF-8." | No. `stripIndent` only processes characters; it does not choose a charset. |
+| "Text blocks save UTF-8 directly to disk." | No. Text blocks produce a String; I/O APIs perform encoding and writing. |
+| "Every API in Java 17 defaults to UTF-8." | No. `Files.writeString` has defaulted to UTF-8 since Java 11; APIs relying on the system charset in Java 17 can differ. |
+| "Since Java 18, all encoding issues are gone." | No. External data can use other charsets; the default charset has configurable exceptions, and protocols still require explicit contracts. |
+| "You can use `strip` to remove white space without losing data." | `strip` can delete valid leading/trailing newlines. |
+| "Simply using `FileWriter(path)` is always portable." | On JDK 17 it can depend on the default charset; use overloads declaring `Charset` or NIO APIs. |
+| "Identical-looking glyphs are always the same String." | Unicode can have multiple equivalent code point sequences; to compare by NFC, normalize explicitly. |
+| "`.txt` or `.csv` filenames determine the encoding." | No. Contracts/metadata and matching charsets are required. |
+| "Garbled characters only need a different encoding when writing." | If decoded wrongly on read, the String data may already be corrupted; fix it at the byte-reading boundary. |
+| "`Files.writeString` automatically appends a trailing newline." | The API writes the exact characters supplied, without adding a newline. |
+| "A BOM is leading file white space and should be trimmed." | A BOM is an encoding/byte-order convention; do not handle it with arbitrary `strip` calls. |
+| "Looking right in the console means the file bytes are right." | Console and files can use different charset rules; inspect the file itself. |
 
-## 15. Checklist khi review mã Java xử lý văn bản
+## 15. Checklist When Reviewing Java Text-Processing Code
 
-1. `String` đã có **nội dung** đúng chưa, bao gồm dấu cách, tab, dòng trống, CR/LF và dòng mới cuối?
-2. Nếu dùng text block, bạn đã hiểu ba bước **normalize line terminators → strip indentation → translate escapes** chưa?
-3. Có đang gọi `strip()` hoặc `stripIndent()` với dữ liệu mà khoảng trắng mang ý nghĩa không?
-4. Nếu dữ liệu đi vào từ byte, bước đọc có khai báo đúng charset nguồn không?
-5. Khi ghi, bạn đã chọn `StandardCharsets.UTF_8` hoặc charset mà bên nhận thực sự yêu cầu chưa?
-6. Có nhầm `Files.writeString` (UTF-8 mặc định từ Java 11) với các API default charset trước Java 18 không?
-7. Có cần kiểm soát `LF/CRLF`, `BOM` và Unicode normalization NFC riêng không?
-8. Tệp có thể bị truncate/ghi đè vô ý không? Có cần `CREATE_NEW` hay phương án ghi an toàn?
-9. Kiểm thử có phân biệt **character equality** và **byte equality** không?
-10. Khi có tiếng Việt, test có thực sự chứa ký tự có dấu và xác thực readback bằng charset đúng không?
+1. Does the `String` have the right **content**, including spaces, tabs, blank lines, CR/LF, and trailing newline?
+2. If using text blocks, do you account for the three steps **normalize line terminators → strip indentation → translate escapes**?
+3. Are you calling `strip()` or `stripIndent()` on data where white space carries meaning?
+4. If data enters from bytes, does the read step declare the right source charset?
+5. When writing, did you select `StandardCharsets.UTF_8` or the exact charset the receiver requires?
+6. Are you confusing `Files.writeString` (UTF-8 by default since Java 11) with pre-Java-18 default-charset APIs?
+7. Do `LF/CRLF`, `BOM`, and Unicode NFC normalization need separate handling?
+8. Could the file be truncated or overwritten accidentally? Is `CREATE_NEW` or a safe write strategy needed?
+9. Do tests distinguish **character equality** from **byte equality**?
+10. When Vietnamese text is involved, do tests actually include accented characters and verify readback using the right charset?
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Đổi nội dung, không đổi charset.** Cho `String text = "A\r\nB\r\n";`. Chuẩn hóa về `"A\nB\n"` rồi ghi cả bản gốc và bản chuẩn hóa bằng UTF-8. Dự đoán: hai tệp **khác byte** dù charset giống nhau. Đếm byte của `"A\r\nB\r\n"` là **6** và `"A\nB\n"` là **4**.
+**Exercise 1 — Change content, keep charset.** Given `String text = "A\r\nB\r\n";`, normalize it to `"A\nB\n"`, then write both the original and normalized versions with UTF-8. Prediction: the two files have **different bytes** despite sharing the same charset. The byte count of `"A\r\nB\r\n"` is **6**, and `"A\nB\n"` is **4**.
 
-**Bài 2 — Đổi charset, giữ nguyên String.** Ghi `"A\n"` vào hai tệp bằng `UTF_8` và `UTF_16LE`. Đáp án: UTF-8 có **2 byte** (`41 0A`), UTF-16LE có **4 byte** (`41 00 0A 00`). Đọc lại bằng đúng charset đều cho `"A\n"`.
+**Exercise 2 — Change charset, keep String.** Write `"A\n"` to two files using `UTF_8` and `UTF_16LE`. Answer: UTF-8 has **2 bytes** (`41 0A`), UTF-16LE has **4 bytes** (`41 00 0A 00`). Reading back with the respective charset yields `"A\n"` in both cases.
 
-**Bài 3 — Text block và dấu đóng.** Viết hai text blocks cùng nội dung `"one"`: bản có closing delimiter dòng riêng và bản có delimiter ngay sau `one`. Dùng `endsWith("\n")` để kiểm tra. Kỳ vọng: bản đóng riêng thường có LF cuối; bản inline không có LF cuối, nếu không dùng escape khác.
+**Exercise 3 — Text blocks and closing delimiters.** Write two text blocks with the same `"one"` content: one with the closing delimiter on its own line and one with the delimiter right after `one`. Use `endsWith("\n")` to verify. Expected: the own-line version usually has a trailing LF; the inline version has no trailing LF unless another escape is used.
 
-**Bài 4 — Unicode normalization.** So sánh `"\u00E9"` với `"e\u0301"` bằng `equals` và bytes UTF-8. Sau đó chuyển cả hai về NFC bằng `Normalizer` và thử lại. Giải thích vì sao **chỉ chọn UTF-8** không làm các String bằng nhau.
+**Exercise 4 — Unicode normalization.** Compare `"\u00E9"` against `"e\u0301"` with `equals` and UTF-8 bytes. Then convert both to NFC with `Normalizer` and check again. Explain why **merely choosing UTF-8** does not make the Strings equal.
 
-**Bài 5 — Xác định nguồn lỗi.** Một tệp tiếng Việt được viết bằng `Files.writeString(path, text, UTF_8)` nhưng ứng dụng bên nhận đọc bằng một charset cũ. Người dùng thấy ký tự không đúng. Cần sửa **decoder ở phía đọc** hoặc đổi hợp đồng charset giữa hai hệ thống, không phải tùy ý gọi `stripIndent`.
+**Exercise 5 — Pinpoint the source of the bug.** A Vietnamese file is written with `Files.writeString(path, text, UTF_8)` while the receiving application reads it using a legacy charset. Users see garbled characters. Fix the **decoder on the reading side** or align the charset contract between both systems, rather than calling `stripIndent` arbitrarily.
 
-**Bài 6 — Ghi tệp không có LF cuối.** Cho `String s = "A\nB\n";` và hợp đồng yêu cầu đúng `"A\nB"`. Hãy bỏ **đúng một LF cuối** khi hiện diện, thay vì dùng `strip()` (có thể bỏ nhiều whitespace hợp lệ khác). Ví dụ:
+**Exercise 6 — Write a file without a trailing LF.** Given `String s = "A\nB\n";` and a contract requiring exact `"A\nB"`, remove **only one trailing LF** if present, instead of calling `strip()` (which could remove other valid white space). Example:
 
 ~~~java
 String result = s.endsWith("\n")
@@ -544,14 +544,14 @@ String result = s.endsWith("\n")
         : s;
 ~~~
 
-Đáp án: `"A\nB"`. Nếu dữ liệu có CRLF cuối hoặc nhiều LF, phải làm rõ chính sách trước khi triển khai.
+Answer: `"A\nB"`. If the data ends with CRLF or multiple LFs, clarify the policy before implementing.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
-- [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): thứ tự chuẩn hóa line terminators, bỏ incidental whitespace, escape và dòng mới cuối.
+- [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): order of normalizing line terminators, stripping incidental white space, escapes, and final newlines.
 - [Oracle — String API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `stripIndent()`, `strip()`, `indent()`, `lines()`.
-- [Oracle — Files API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `writeString/readString`, charset UTF-8 mặc định của API và việc giữ nguyên line separators trong String.
-- [Oracle — StandardCharsets (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn, đặc biệt UTF-8 và UTF-16LE.
-- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text block là tính năng chính thức từ Java 15.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi charset mặc định của các Java SE API phụ thuộc mặc định từ Java 18, phân biệt với `Files.writeString`.
-- [Oracle — Normalizer API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): chuẩn hóa Unicode NFC/NFD.
+- [Oracle — Files API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `writeString/readString`, the API's default UTF-8 charset, and preserving line separators in Strings.
+- [Oracle — StandardCharsets (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets, especially UTF-8 and UTF-16LE.
+- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks as a standard feature since Java 15.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change for default-dependent Java SE APIs since Java 18, distinct from `Files.writeString`.
+- [Oracle — Normalizer API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): Unicode NFC/NFD normalization.

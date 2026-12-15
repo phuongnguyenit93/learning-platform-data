@@ -1,24 +1,24 @@
-# Một JAR với lớp nền và các phần triển khai theo phiên bản
+# One JAR with Base Classes and Version-Specific Implementations
 
-## Mục tiêu
+## Objective
 
-Một thư viện có thể cần chạy trên nhiều bản Java nhưng vẫn muốn tận dụng API hoặc tối ưu riêng của các JDK mới hơn. Java hỗ trợ cách đóng gói này bằng **Multi-Release JAR (MR-JAR)**: một file JAR chứa lớp nền và các bản thay thế được đặt trong thư mục theo phiên bản runtime.
+A library may need to run on multiple Java releases while still taking advantage of APIs or optimizations specific to newer JDKs. Java supports this packaging model with **Multi-Release JAR (MR-JAR)**: a single JAR file containing base classes along with alternative versions placed in directories organized by runtime version.
 
-Khi chạy, Java chọn lớp trong thư mục phiên bản cao nhất không vượt quá phiên bản runtime hiện tại. Nếu không có bản thay thế phù hợp, runtime dùng lớp nền ở gốc JAR. Nhờ vậy, nhà phát triển có thể phát hành một artifact duy nhất với nhiều phần triển khai.
+At runtime, Java selects the class from the highest version directory that does not exceed the current runtime version. If no matching alternative exists, the runtime uses the base class at the JAR root. This allows developers to distribute a single artifact with multiple implementations.
 
-Bài này trình bày:
+This guide covers:
 
-- Cấu trúc của một Multi-Release JAR.
-- Vai trò của thuộc tính manifest Multi-Release.
-- Cách biên dịch lớp nền và lớp theo phiên bản bằng javac --release.
-- Cách đóng gói các lớp bằng jar --release.
-- Cách runtime chọn lớp phù hợp.
-- Cách đặt module descriptor theo phiên bản trong modular MR-JAR.
-- Cách kiểm tra tính nhất quán API và kiểm thử consumer.
+- The structure of a Multi-Release JAR.
+- The role of the Multi-Release manifest attribute.
+- How to compile base and version-specific classes with `javac --release`.
+- How to package classes with `jar --release`.
+- How the runtime selects the appropriate class.
+- How to place a versioned module descriptor in a modular MR-JAR.
+- How to validate API consistency and test consumers.
 
-## 1. Multi-Release JAR giải quyết vấn đề gì?
+## 1. What Problem Does a Multi-Release JAR Solve?
 
-Giả sử thư viện có API:
+Suppose a library provides an API:
 
 ~~~java
 package com.acme.greeting.api;
@@ -30,9 +30,9 @@ public final class Greeting {
 }
 ~~~
 
-Phần lớn runtime có thể dùng một cách triển khai chung. Tuy nhiên, trên JDK mới, thư viện có thể muốn dùng API mới hoặc một implementation được tối ưu cho phiên bản đó.
+Most runtimes can use a shared implementation. However, on newer JDKs, the library might want to use a newer API or an implementation optimized for that version.
 
-Nếu phát hành riêng từng file JAR, người dùng phải chọn đúng artifact theo phiên bản Java. MR-JAR cho phép đặt nhiều bản triển khai vào cùng một file:
+If separate JAR files were published, users would have to pick the right artifact for their Java version. MR-JAR allows placing multiple implementations inside the same file:
 
 ~~~text
 com.acme.greeting.jar
@@ -50,103 +50,103 @@ com.acme.greeting.jar
                 └── Greeting.class
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Lớp ở gốc là bản nền, biên dịch cho phiên bản Java tối thiểu mà thư viện hỗ trợ.
-- module-info.class nằm trong thư mục phiên bản 17, vì đây là bản descriptor dành cho runtime từ Java 17 trở lên.
-- Lớp Greeting trong versions/21 thay thế lớp nền trên Java 21 trở lên.
+- The class at the root is the base version, compiled for the minimum Java version supported by the library.
+- `module-info.class` resides in the version 17 directory because it is the descriptor for Java 17 and later runtimes.
+- The `Greeting` class in `versions/21` overrides the base class on Java 21 and later.
 
-Một JAR có thể có nhiều thư mục phiên bản, chẳng hạn 17, 21 và 25. Không cần tạo một file JAR riêng cho mỗi phiên bản.
+One JAR can have multiple version directories, such as 17, 21, and 25. There is no need to create a separate JAR file for each version.
 
-## 2. Manifest bắt buộc: Multi-Release: true
+## 2. Required Manifest Attribute: Multi-Release: true
 
-Một JAR chỉ được runtime xử lý theo quy tắc multi-release khi manifest có thuộc tính:
-
-~~~text
-Manifest-Version: 1.0
-Multi-Release: true
-~~~
-
-Giá trị phải là true. Nếu thiếu thuộc tính này hoặc giá trị không đúng, các file nằm trong META-INF/versions sẽ không được xem là bản thay thế theo phiên bản runtime.
-
-Manifest được đặt tại META-INF/MANIFEST.MF và nằm ở gốc JAR. Ví dụ tạo file MANIFEST.MF bằng UTF-8 hoặc ASCII:
+A JAR is only processed by the runtime according to multi-release rules when its manifest contains the attribute:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Dùng tùy chọn --manifest của jar để đưa manifest vào archive. Không đặt một manifest khác trong thư mục versions để bật chế độ multi-release; cờ này thuộc manifest gốc của JAR.
+The value must be `true`. If this attribute is missing or has an incorrect value, files under `META-INF/versions` are not treated as runtime-versioned alternatives.
 
-## 3. Runtime chọn lớp như thế nào?
+The manifest is located at `META-INF/MANIFEST.MF` at the JAR root. For example, create `MANIFEST.MF` using UTF-8 or ASCII:
 
-Với một lớp có tên đầy đủ tương ứng với đường dẫn:
+~~~text
+Manifest-Version: 1.0
+Multi-Release: true
+~~~
+
+Use the `--manifest` option of `jar` to include the manifest in the archive. Do not place another manifest inside a `versions` directory to enable multi-release mode; this flag belongs to the root JAR manifest.
+
+## 3. How Does the Runtime Select a Class?
+
+For a class whose fully qualified name corresponds to the path:
 
 ~~~text
 com/acme/greeting/api/Greeting.class
 ~~~
 
-runtime thực hiện việc chọn phiên bản theo nguyên tắc:
+the runtime performs version selection as follows:
 
-1. Xác định phiên bản runtime Java hiện tại.
-2. Tìm thư mục META-INF/versions có số phiên bản không vượt quá runtime.
-3. Chọn bản có số phiên bản lớn nhất trong các bản phù hợp.
-4. Nếu không tìm thấy bản thay thế phù hợp, dùng entry ở gốc JAR.
+1. Determine the current Java runtime version.
+2. Look for `META-INF/versions` directories whose version number does not exceed the runtime version.
+3. Select the entry from the highest matching version number.
+4. If no matching alternative is found, use the entry at the JAR root.
 
-Ví dụ:
+For example:
 
-| Runtime | Bản được chọn |
+| Runtime | Selected version |
 |---|---|
-| Java 17 | Lớp nền ở gốc JAR |
-| Java 20 | Lớp trong versions/17 nếu có |
-| Java 21 | Lớp trong versions/21 |
-| Java 24 | Lớp trong versions/21 nếu không có versions/24 hoặc cao hơn phù hợp |
+| Java 17 | Base class at the JAR root |
+| Java 20 | Class in `versions/17` if present |
+| Java 21 | Class in `versions/21` |
+| Java 24 | Class in `versions/21` if `versions/24` or a higher matching directory does not exist |
 
-Runtime không chọn bản có số phiên bản lớn hơn runtime. Một JDK 17 không thể nạp class file được biên dịch cho Java 21 chỉ vì file đó nằm trong cùng JAR.
+The runtime never selects a version with a number higher than the runtime itself. A JDK 17 runtime cannot load a class file compiled for Java 21 simply because it sits in the same JAR.
 
-Các thư mục phiên bản hợp lệ bắt đầu từ 9. Mỗi thư mục dùng số phiên bản Java tương ứng, ví dụ META-INF/versions/17/ hoặc META-INF/versions/21/.
+Valid version directories start at `9`. Each directory uses the corresponding Java version number, such as `META-INF/versions/17/` or `META-INF/versions/21/`.
 
-## 4. Giữ API nhất quán giữa các phiên bản
+## 4. Keeping the API Consistent Across Versions
 
-Lớp thay thế thường có thể thay đổi cách triển khai, nhưng phải giữ hợp đồng API mà consumer sử dụng.
+An alternative class can typically change its implementation, but it must preserve the API contract that consumers rely on.
 
-Ví dụ hợp lệ:
+Valid example:
 
-- Bản nền và bản Java 21 đều có public static String message().
-- Phần thân method khác nhau để tận dụng API hoặc tối ưu riêng của runtime.
-- Consumer vẫn biên dịch với cùng tên lớp, method và kiểu dữ liệu.
+- Both the base version and the Java 21 version expose `public static String message()`.
+- The method bodies differ to leverage runtime-specific APIs or optimizations.
+- Consumers still compile against the same class name, method, and data types.
 
-Ví dụ không nên làm:
+Examples to avoid:
 
-- Bản Java 21 thêm public method mà bản nền không có.
-- Bản Java 21 đổi kiểu trả về hoặc xóa constructor public.
-- Một phiên bản thay đổi chữ ký public khiến consumer chỉ chạy trên một số JDK.
+- The Java 21 version adds a public method that does not exist in the base version.
+- The Java 21 version changes the return type or removes a public constructor.
+- One version alters public signatures so that consumers only work on certain JDKs.
 
-Consumer được biên dịch dựa trên một phiên bản API. Nếu runtime nạp bản thay thế có API khác, chương trình có thể gặp lỗi linkage như NoSuchMethodError hoặc lỗi tương thích khác.
+Consumers are compiled against a single API version. If the runtime loads an alternative with a different API, the program may encounter linkage errors such as `NoSuchMethodError` or other compatibility failures.
 
-Dùng lệnh sau để kiểm tra JAR:
+Use the following command to validate the JAR:
 
 ~~~bash
 jar --validate --file com.acme.greeting.jar
 ~~~
 
-jar --validate kiểm tra cấu trúc multi-release và tính nhất quán API giữa các phiên bản. Nếu một lớp trong thư mục phiên bản có API khác bản trước đó, công cụ JAR có thể báo entry không nhất quán và từ chối archive.
+`jar --validate` checks the multi-release structure and API consistency across versions. If a class in a version directory has an API that differs from an earlier version, the JAR tool may report an inconsistent entry and reject the archive.
 
-Hãy giữ API ổn định và thay đổi implementation bên trong. Nếu thật sự cần một API khác, nên phát hành một phiên bản thư viện hoặc module contract mới thay vì làm cùng một MR-JAR có chữ ký public phụ thuộc runtime.
+Keep the API stable and change only the internal implementation. If you genuinely need a different API, release a new library version or module contract instead of creating a single MR-JAR whose public signatures depend on the runtime.
 
-## 5. Biên dịch lớp nền và lớp thay thế
+## 5. Compiling Base and Alternative Classes
 
-Mỗi phần cần được biên dịch với release phù hợp.
+Each part must be compiled with the appropriate release.
 
-- Lớp nền dùng javac --release cho phiên bản tối thiểu được hỗ trợ.
-- Lớp thay thế dùng javac --release cho phiên bản mà thư mục đó đại diện.
-- Không biên dịch lớp phiên bản mới bằng target cũ rồi gọi API mới qua reflection không cần thiết.
+- Base classes use `javac --release` for the minimum supported version.
+- Alternative classes use `javac --release` for the version represented by that directory.
+- Do not compile a newer-version class with an older target and call new APIs via unnecessary reflection.
 
-Ví dụ bài này chọn Java 17 làm baseline và cung cấp implementation khác từ Java 21.
+This guide uses Java 17 as the baseline and provides a different implementation starting from Java 21.
 
-### Lớp nền
+### Base class
 
-Tệp base-src/com/acme/greeting/api/Greeting.java:
+File `base-src/com/acme/greeting/api/Greeting.java`:
 
 ~~~java
 package com.acme.greeting.api;
@@ -158,17 +158,17 @@ public final class Greeting {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 17 -d base-out base-src/com/acme/greeting/api/Greeting.java
 ~~~
 
-Các class file trong base-out tương thích với runtime Java 17 trở lên.
+The class files in `base-out` are compatible with Java 17 and later runtimes.
 
-### Lớp dành cho Java 21 trở lên
+### Class for Java 21 and later
 
-Tệp v21-src/com/acme/greeting/api/Greeting.java:
+File `v21-src/com/acme/greeting/api/Greeting.java`:
 
 ~~~java
 package com.acme.greeting.api;
@@ -180,25 +180,25 @@ public final class Greeting {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 21 -d v21-out v21-src/com/acme/greeting/api/Greeting.java
 ~~~
 
-Lớp này có cùng package, tên lớp và chữ ký method public với lớp nền. Runtime Java 21 trở lên có thể chọn bản này.
+This class has the same package, class name, and public method signature as the base class. Java 21 and later runtimes can select this version.
 
-Có thể dùng implementation riêng để tận dụng API mới, vectorization, I/O hoặc một thuật toán phù hợp runtime mới. Mã nền vẫn phải hoạt động độc lập trên phiên bản tối thiểu được hỗ trợ.
+You can use a separate implementation to leverage new APIs, vectorization, I/O, or an algorithm suited for newer runtimes. The base code must still work independently on the minimum supported version.
 
-## 6. Đóng gói bằng jar --release
+## 6. Packaging with `jar --release`
 
-Công cụ jar hỗ trợ tùy chọn --release khi tạo hoặc cập nhật MR-JAR. Tùy chọn này đặt các file theo sau vào:
+The `jar` tool supports the `--release` option when creating or updating an MR-JAR. This option places the following files under:
 
 ~~~text
 META-INF/versions/<VERSION>/
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 jar --create --file com.acme.greeting.jar \
@@ -207,19 +207,19 @@ jar --create --file com.acme.greeting.jar \
     --release 21 -C v21-out .
 ~~~
 
-Kết quả:
+Result:
 
-- Nội dung của base-out nằm ở gốc JAR.
-- Nội dung của v21-out nằm dưới META-INF/versions/21.
-- Manifest ở gốc xác định JAR là multi-release.
+- The contents of `base-out` are placed at the JAR root.
+- The contents of `v21-out` are placed under `META-INF/versions/21`.
+- The root manifest marks the JAR as multi-release.
 
-Có thể kiểm tra:
+You can inspect it:
 
 ~~~bash
 jar --list --file com.acme.greeting.jar
 ~~~
 
-Các entry quan trọng sẽ tương tự:
+The key entries will look similar to:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -227,7 +227,7 @@ com/acme/greeting/api/Greeting.class
 META-INF/versions/21/com/acme/greeting/api/Greeting.class
 ~~~
 
-Nếu JAR có nhiều bản thay thế, lặp lại --release cho từng phiên bản:
+If the JAR has multiple alternatives, repeat `--release` for each version:
 
 ~~~bash
 jar --create --file com.acme.greeting.jar \
@@ -238,13 +238,13 @@ jar --create --file com.acme.greeting.jar \
     --release 25 -C v25-out .
 ~~~
 
-Trong lệnh trên, mỗi -C chỉ định thư mục nguồn cho nhóm file tiếp theo. --release chuyển các file sau nó vào thư mục phiên bản tương ứng. Hãy kiểm tra danh sách entry sau khi đóng gói để bảo đảm file không bị đặt nhầm vị trí.
+In the command above, each `-C` specifies the source directory for the next group of files. `--release` directs the files following it into the corresponding version directory. Check the entry listing after packaging to ensure no files were placed in the wrong location.
 
-## 7. Multi-Release JAR có module descriptor
+## 7. Multi-Release JAR with a Module Descriptor
 
-Một modular MR-JAR có thể đặt module descriptor trong thư mục phiên bản. Cách này hữu ích khi JAR cần giữ cấu trúc tương thích với một runtime cũ hơn không hiểu module descriptor.
+A modular MR-JAR can place its module descriptor inside a version directory. This is useful when the JAR needs to keep a structure compatible with older runtimes that do not understand module descriptors.
 
-Ví dụ nếu descriptor áp dụng từ Java 17:
+For example, if the descriptor applies starting from Java 17:
 
 ~~~text
 META-INF/
@@ -254,13 +254,13 @@ META-INF/
         └── module-info.class
 ~~~
 
-Không cần đặt module-info.class ở gốc JAR trong trường hợp descriptor được cung cấp theo phiên bản. Runtime Java 17 trở lên sẽ đọc descriptor trong thư mục phiên bản phù hợp khi manifest đánh dấu JAR là multi-release.
+You do not need to place `module-info.class` at the JAR root when the descriptor is provided per version. Java 17 and later runtimes read the descriptor in the appropriate version directory when the manifest marks the JAR as multi-release.
 
-Nếu descriptor cần có hiệu lực từ Java 9, đặt nó trong META-INF/versions/9/ và biên dịch descriptor cho release 9. Nếu thư viện chỉ hỗ trợ runtime Java 17 trở lên, có thể đặt descriptor ở versions/17 như ví dụ dưới đây.
+If the descriptor needs to take effect starting from Java 9, place it in `META-INF/versions/9/` and compile the descriptor for release 9. If the library only supports Java 17 and later runtimes, you can place the descriptor in `versions/17` as shown below.
 
 ### Module descriptor
 
-Tệp module-info.java:
+File `module-info.java`:
 
 ~~~java
 module com.acme.greeting {
@@ -268,7 +268,7 @@ module com.acme.greeting {
 }
 ~~~
 
-Biên dịch descriptor cho Java 17. Vì các package API đã được biên dịch vào base-out, dùng --patch-module để javac biết nội dung mô-đun khi kiểm tra exports:
+Compile the descriptor for Java 17. Because the API packages are already compiled into `base-out`, use `--patch-module` so `javac` knows the module contents when checking `exports`:
 
 ~~~bash
 javac --release 17 \
@@ -276,7 +276,7 @@ javac --release 17 \
     -d v17-out module-info.java
 ~~~
 
-Sau bước này, v17-out chứa module-info.class. Đóng gói descriptor cùng lớp nền và implementation Java 21:
+After this step, `v17-out` contains `module-info.class`. Package the descriptor together with the base class and Java 21 implementation:
 
 ~~~bash
 jar --create --file com.acme.greeting.jar \
@@ -286,7 +286,7 @@ jar --create --file com.acme.greeting.jar \
     --release 21 -C v21-out com/acme/greeting/api/Greeting.class
 ~~~
 
-Cấu trúc JAR có dạng:
+The JAR structure looks like this:
 
 ~~~text
 com.acme.greeting.jar
@@ -297,25 +297,25 @@ com.acme.greeting.jar
     └── 21/com/acme/greeting/api/Greeting.class
 ~~~
 
-Từ Java 17, JAR được nhận diện bằng tên mô-đun com.acme.greeting. Runtime Java 17 dùng lớp nền; Java 21 trở lên dùng lớp thay thế trong versions/21.
+From Java 17 onward, the JAR is recognized by the module name `com.acme.greeting`. A Java 17 runtime uses the base class; Java 21 and later use the alternative class in `versions/21`.
 
-Nếu cần cùng một tên mô-đun ở các runtime trước khi descriptor phiên bản được nhận diện, hãy công bố tên automatic module ổn định bằng Automatic-Module-Name trong manifest và giữ tên đó trùng với tên trong module-info.java. Chỉ dùng chiến lược này khi thư viện thực sự hỗ trợ các runtime đó.
+If you need the same module name on runtimes before the versioned descriptor is recognized, declare a stable automatic module name using `Automatic-Module-Name` in the manifest and keep that name identical to the name in `module-info.java`. Use this strategy only when the library genuinely supports those runtimes.
 
-### Kiểm tra descriptor theo phiên bản
+### Inspecting the versioned descriptor
 
-Vì module descriptor không nằm ở gốc JAR, hãy chỉ rõ phiên bản khi kiểm tra:
+Because the module descriptor is not at the JAR root, specify the version when inspecting it:
 
 ~~~bash
 jar --describe-module --file com.acme.greeting.jar --release 17
 ~~~
 
-Kết quả cần cho biết tên com.acme.greeting, package được exports và dependency java.base. Nếu không truyền --release, jar tool có thể báo không có root module descriptor và yêu cầu chỉ rõ release.
+The output should show the name `com.acme.greeting`, the exported package, and the `java.base` dependency. If you omit `--release`, the `jar` tool may report that there is no root module descriptor and ask you to specify a release.
 
-## 8. Consumer dùng cùng một API trên module path
+## 8. Consumers Using the Same API on the Module Path
 
-Ứng dụng tiêu thụ chỉ cần biết module name và API công khai.
+A consuming application only needs to know the module name and public API.
 
-Tệp app-src/com.acme.app/module-info.java:
+File `app-src/com.acme.app/module-info.java`:
 
 ~~~java
 module com.acme.app {
@@ -323,7 +323,7 @@ module com.acme.app {
 }
 ~~~
 
-Tệp app-src/com.acme.app/com/acme/app/Main.java:
+File `app-src/com.acme.app/com/acme/app/Main.java`:
 
 ~~~java
 package com.acme.app;
@@ -337,7 +337,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch consumer bằng Java 17:
+Compile the consumer using Java 17:
 
 ~~~bash
 javac --release 17 \
@@ -347,7 +347,7 @@ javac --release 17 \
     -m com.acme.app
 ~~~
 
-Chạy bằng JDK 24:
+Run using JDK 24:
 
 ~~~bash
 java --module-path "com.acme.greeting.jar;app-out" \
@@ -360,19 +360,19 @@ Stdout:
 Java 21+ implementation
 ~~~
 
-JDK 24 chọn lớp trong versions/21. Mã nguồn consumer vẫn gọi cùng method Greeting.message() mà không cần biết JAR có nhiều implementation.
+JDK 24 selects the class in `versions/21`. The consumer source code still calls the same `Greeting.message()` method without needing to know that the JAR contains multiple implementations.
 
-Nếu chạy trên JDK 17, runtime sẽ dùng lớp nền ở gốc JAR và stdout sẽ là:
+If run on JDK 17, the runtime uses the base class at the JAR root and stdout will be:
 
 ~~~text
 Base implementation
 ~~~
 
-## 9. Kiểm tra runtime version selection
+## 9. Verifying Runtime Version Selection
 
-Có thể dùng JarFile API để xem entry nào được chọn cho một phiên bản Java cụ thể. Constructor nhận Runtime.Version cho phép kiểm tra cách JarFile nhìn archive theo runtime version đó.
+You can use the `JarFile` API to see which entry is selected for a specific Java version. The constructor taking `Runtime.Version` lets you inspect how `JarFile` views the archive for that runtime version.
 
-Ví dụ InspectJar.java:
+Example `InspectJar.java`:
 
 ~~~java
 import java.io.File;
@@ -399,13 +399,13 @@ public class InspectJar {
 }
 ~~~
 
-Biên dịch helper:
+Compile the helper:
 
 ~~~bash
 javac --release 17 InspectJar.java
 ~~~
 
-Kiểm tra cách nhìn JAR cho Java 17:
+Check the JAR view for Java 17:
 
 ~~~bash
 java InspectJar com.acme.greeting.jar 17
@@ -417,7 +417,7 @@ Output:
 com/acme/greeting/api/Greeting.class
 ~~~
 
-Kiểm tra cho Java 24:
+Check for Java 24:
 
 ~~~bash
 java InspectJar com.acme.greeting.jar 24
@@ -429,77 +429,77 @@ Output:
 META-INF/versions/21/com/acme/greeting/api/Greeting.class
 ~~~
 
-Kết quả cho thấy Java 17 dùng lớp nền, còn Java 24 chọn bản thay thế Java 21. Đây là cách kiểm tra entry selection mà không cần cài nhiều JDK để chạy cùng một bài thử.
+The output shows that Java 17 uses the base class, while Java 24 selects the Java 21 alternative. This is a way to verify entry selection without needing to install multiple JDKs to run the same test.
 
-## 10. Kiểm tra JAR trước khi phát hành
+## 10. Checking the JAR Before Release
 
-Nên kiểm tra ít nhất bốn khía cạnh.
+You should check at least four aspects.
 
-### Kiểm tra manifest
+### Checking the manifest
 
 ~~~bash
 jar --extract --file com.acme.greeting.jar META-INF/MANIFEST.MF
 ~~~
 
-Mở manifest và xác nhận có:
+Open the manifest and confirm it contains:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-### Kiểm tra cấu trúc entry
+### Checking the entry structure
 
 ~~~bash
 jar --list --file com.acme.greeting.jar
 ~~~
 
-Xác nhận lớp nền nằm ở gốc và lớp thay thế nằm trong đúng thư mục phiên bản.
+Confirm that base classes are at the root and alternative classes are in the correct version directories.
 
-### Kiểm tra API giữa các phiên bản
+### Checking API consistency across versions
 
 ~~~bash
 jar --validate --file com.acme.greeting.jar
 ~~~
 
-Đảm bảo public API của các lớp thay thế nhất quán. Chạy kiểm tra này trong pipeline trước khi phát hành artifact.
+Ensure the public API of alternative classes is consistent. Run this check in your pipeline before releasing the artifact.
 
-### Kiểm tra module descriptor
+### Checking the module descriptor
 
 ~~~bash
 jar --describe-module --file com.acme.greeting.jar --release 17
 ~~~
 
-Xác nhận đúng tên mô-đun, exports và requires. Sau đó biên dịch và chạy một consumer modular với chính JAR đã đóng gói, không chỉ với thư mục class file trong quá trình build.
+Confirm the correct module name, `exports`, and `requires`. Then compile and run a modular consumer against the packaged JAR itself, not just against the class file directories produced during the build.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Runtime luôn dùng lớp nền | Manifest thiếu Multi-Release: true hoặc entry nằm sai đường dẫn | Kiểm tra manifest và jar --list |
-| Runtime báo UnsupportedClassVersionError | Lớp phiên bản mới bị nạp trên runtime quá cũ hoặc đặt nhầm ở gốc JAR | Đặt lớp trong đúng META-INF/versions/N |
-| Java 21 không chọn bản Java 21 | Thư mục không tên versions/21 hoặc JAR không được đánh dấu multi-release | Kiểm tra cấu trúc và manifest |
-| Consumer gặp NoSuchMethodError | API của lớp thay thế khác lớp nền | Giữ chữ ký public nhất quán và chạy jar --validate |
-| JAR không được nhận diện là modular | module-info.class đặt sai vị trí hoặc release descriptor không được chọn | Kiểm tra manifest và dùng jar --describe-module --release N |
-| Module name không như mong đợi | Tên trong module-info hoặc Automatic-Module-Name không nhất quán | Giữ tên mô-đun ổn định và xác minh descriptor |
-| Tính năng mới không hoạt động trên runtime cũ | Code mới vô tình nằm trong lớp nền hoặc dependency không tương thích | Đưa implementation mới vào đúng version directory và giữ base implementation tương thích |
+| Runtime always uses the base class | Manifest lacks `Multi-Release: true` or the entry is at the wrong path | Check the manifest and `jar --list` |
+| Runtime throws `UnsupportedClassVersionError` | A newer-version class is loaded on an older runtime or placed at the JAR root by mistake | Place the class in the proper `META-INF/versions/N` directory |
+| Java 21 does not pick the Java 21 version | Directory is not named `versions/21` or the JAR is not marked multi-release | Check the structure and manifest |
+| Consumer encounters `NoSuchMethodError` | Alternative class API differs from the base class | Keep public signatures consistent and run `jar --validate` |
+| JAR is not recognized as modular | `module-info.class` is misplaced or the release descriptor is not selected | Check the manifest and use `jar --describe-module --release N` |
+| Unexpected module name | Name in `module-info` or `Automatic-Module-Name` is inconsistent | Keep the module name stable and verify the descriptor |
+| New feature fails on older runtimes | New code accidentally ended up in the base class or a dependency is incompatible | Move the new implementation into the proper version directory and keep the base implementation compatible |
 
-Một lỗi nguy hiểm là chỉ kiểm thử JAR trên JDK mới nhất. Điều đó có thể bỏ sót lỗi trong lớp nền. Hãy kiểm thử tối thiểu runtime baseline và runtime mới nhất mà thư viện tuyên bố hỗ trợ.
+A dangerous mistake is testing the JAR only on the latest JDK. Doing so can miss bugs in the base class. Test at minimum the baseline runtime and the latest runtime that the library claims to support.
 
-## 12. Nguyên tắc thiết kế và phát hành
+## 12. Design and Release Principles
 
-- Chọn rõ phiên bản Java tối thiểu mà thư viện hỗ trợ.
-- Biên dịch lớp nền bằng javac --release tương ứng với baseline.
-- Biên dịch từng implementation thay thế bằng release mà thư mục đại diện.
-- Luôn có Multi-Release: true trong manifest gốc.
-- Giữ package, tên lớp và API công khai tương thích giữa các phiên bản.
-- Đặt module-info.class vào version directory phù hợp với runtime cần nhận descriptor.
-- Dùng jar --validate và jar --describe-module trong pipeline.
-- Kiểm thử consumer trên baseline và trên runtime có implementation mới.
-- Không để lớp biên dịch cho JDK mới xuất hiện ở gốc JAR nếu runtime baseline không hỗ trợ class file đó.
-- Ghi lại các phiên bản Java mà artifact đã được kiểm thử.
+- Clearly choose the minimum Java version your library supports.
+- Compile base classes with `javac --release` matching the baseline.
+- Compile each alternative implementation with the release represented by its directory.
+- Always include `Multi-Release: true` in the root manifest.
+- Keep packages, class names, and public APIs compatible across versions.
+- Place `module-info.class` in the version directory appropriate for the runtime that should recognize the descriptor.
+- Use `jar --validate` and `jar --describe-module` in your pipeline.
+- Test consumers on the baseline and on runtimes with newer implementations.
+- Do not let classes compiled for a newer JDK appear at the JAR root if the baseline runtime does not support that class file version.
+- Document the Java versions on which the artifact has been tested.
 
-## Kết luận
+## Conclusion
 
-Multi-Release JAR cho phép một file JAR chứa lớp nền và các implementation dành riêng cho phiên bản Java mới hơn. Manifest Multi-Release: true bật cơ chế lựa chọn; META-INF/versions/N chứa các bản thay thế; runtime chọn bản cao nhất không vượt quá phiên bản đang chạy.
+A Multi-Release JAR allows a single JAR file to contain base classes alongside implementations dedicated to newer Java versions. The manifest attribute `Multi-Release: true` enables the selection mechanism; `META-INF/versions/N` holds the alternatives; the runtime selects the highest version that does not exceed the running Java version.
 
-Với modular MR-JAR, module descriptor cũng có thể được đặt trong thư mục phiên bản để runtime phù hợp nhận diện mô-đun. Hãy giữ API nhất quán, biên dịch từng phần bằng --release, kiểm tra bằng jar --validate, rồi chạy consumer trên các runtime mục tiêu. Cách này giúp một artifact duy trì hợp đồng API chung trong khi vẫn tận dụng được implementation phù hợp với từng thế hệ Java.
+For modular MR-JARs, the module descriptor can also be placed in a version directory so compatible runtimes recognize the module. Keep the API consistent, compile each part with `--release`, validate with `jar --validate`, and run consumers on target runtimes. This enables a single artifact to maintain a shared API contract while leveraging implementations tailored to each Java generation.

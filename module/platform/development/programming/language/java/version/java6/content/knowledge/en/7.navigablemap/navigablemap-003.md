@@ -1,8 +1,8 @@
-# Các biến thể truy vấn trả về key trong NavigableMap
+# Key-Returning Query Variants in NavigableMap
 
-## 1. Khi chỉ cần biết khóa nào phù hợp
+## 1. When You Only Need to Know Which Key Matches
 
-`NavigableMap<K, V>` lưu ánh xạ khóa–giá trị theo một thứ tự của **khóa**. Ngoài việc tìm một mục gồm cả khóa và giá trị, nó cung cấp các phương thức chỉ trả về khóa phù hợp với mốc truy vấn:
+`NavigableMap<K, V>` stores key–value mappings according to an ordering of **keys**. In addition to finding an entry containing both key and value, it provides methods that return only the key matching a query target:
 
 ```java
 K lowerKey(K key);
@@ -11,58 +11,58 @@ K ceilingKey(K key);
 K higherKey(K key);
 ```
 
-Đây là chữ ký minh họa API. Kiểu trả về là `K`, không phải `V`, cũng không phải `Map.Entry<K, V>`.
+These are illustrative API signatures. The return type is `K`, not `V`, and not `Map.Entry<K, V>`.
 
-Ví dụ một bảng phân hạng có khóa là điểm tối thiểu, giá trị là tên hạng. Nếu chỉ cần biết mức điểm nào đã đạt để đánh dấu trên giao diện, `floorKey(score)` cho kết quả trực tiếp. Nếu cần cả tên hạng, có thể chọn truy vấn trả về entry để thể hiện đúng nhu cầu.
+For example, consider a tier table where keys are minimum scores and values are tier names. If you only need to know which score threshold has been reached to highlight it in the UI, `floorKey(score)` gives the result directly. If the tier name is also needed, you can choose an entry-returning query to express that requirement properly.
 
-Các biến thể trả khóa vẫn thuộc API hiện hành; xem [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+The key-returning variants remain part of the current API; see [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-## 2. Bốn quan hệ cần phân biệt
+## 2. Four Relations to Distinguish
 
-Với thứ tự tự nhiên của khóa số nguyên:
+With the natural ordering of integer keys:
 
-| Phương thức | Tìm khóa k | Khi không có khóa phù hợp |
+| Method | Finds key k | When no key matches |
 | --- | --- | --- |
-| `lowerKey(x)` | Khóa lớn nhất thỏa `k < x` | `null` |
-| `floorKey(x)` | Khóa lớn nhất thỏa `k <= x` | `null` |
-| `ceilingKey(x)` | Khóa nhỏ nhất thỏa `k >= x` | `null` |
-| `higherKey(x)` | Khóa nhỏ nhất thỏa `k > x` | `null` |
+| `lowerKey(x)` | Greatest key satisfying `k < x` | `null` |
+| `floorKey(x)` | Greatest key satisfying `k <= x` | `null` |
+| `ceilingKey(x)` | Least key satisfying `k >= x` | `null` |
+| `higherKey(x)` | Least key satisfying `k > x` | `null` |
 
-`floor/ceiling` cho phép bằng mốc; `lower/higher` loại trường hợp bằng. Cả bốn đều quan sát dữ liệu, không lấy khóa ra khỏi map và không thay đổi ánh xạ. Hợp đồng từng phương thức nằm trong [NavigableMap: các truy vấn trả khóa](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+`floor/ceiling` allow equality with the target; `lower/higher` exclude equality. All four observe the data without removing keys from the map and without modifying mappings. Each method's contract is specified in [NavigableMap: key-returning queries](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-Giả sử các khóa là `[0, 50, 100, 200]`:
+Suppose the keys are `[0, 50, 100, 200]`:
 
-- Với mốc 135 chưa có trong map: `lowerKey` và `floorKey` đều là 100; `ceilingKey` và `higherKey` đều là 200.
-- Với mốc 100 đã có: `lowerKey` là 50, `floorKey` là 100, `ceilingKey` là 100 và `higherKey` là 200.
+- For target 135, which is not in the map: `lowerKey` and `floorKey` are both 100; `ceilingKey` and `higherKey` are both 200.
+- For target 100, which already exists: `lowerKey` is 50, `floorKey` is 100, `ceilingKey` is 100, and `higherKey` is 200.
 
-Mốc truy vấn không bắt buộc phải là một khóa hiện có. Nó chỉ cần hợp lệ đối với quy tắc so sánh của map.
+The query target does not have to be an existing key. It only needs to be valid with respect to the map's comparison rule.
 
-## 3. Chọn theo ý định của chương trình
+## 3. Choosing by Program Intent
 
-### Mức đã đạt: floorKey
+### Level Reached: floorKey
 
-Nếu mỗi khóa là **điểm tối thiểu để vào hạng**, `floorKey(score)` tìm ngưỡng cao nhất không vượt điểm hiện có.
+If each key is the **minimum score to enter a tier**, `floorKey(score)` finds the highest threshold not exceeding the current score.
 
-Với 135 điểm, ngưỡng là 100. `ceilingKey(135)` lại tìm 200, có thể là mục tiêu chưa đạt; dùng nhầm phương thức sẽ xếp hạng sai.
+With 135 points, the threshold is 100. `ceilingKey(135)` instead finds 200, which may be an unattained target; using the wrong method will assign the wrong tier.
 
-### Mốc tiếp theo: higherKey hoặc ceilingKey
+### Next Milestone: higherKey or ceilingKey
 
-Nếu “tiếp theo” phải khác và cao hơn mốc đang xét, dùng `higherKey`. Nếu “từ mốc này trở đi” cho phép chính mốc đó, dùng `ceilingKey`.
+If "next" must be distinct from and higher than the target under consideration, use `higherKey`. If "from this milestone onward" allows the milestone itself, use `ceilingKey`.
 
-Ví dụ tại khóa 100:
+For example, at key 100:
 
-- Mốc không thấp hơn 100: `ceilingKey(100)` là 100.
-- Mốc cao hơn 100: `higherKey(100)` là 200.
+- Milestone not lower than 100: `ceilingKey(100)` is 100.
+- Milestone higher than 100: `higherKey(100)` is 200.
 
-### Mốc trước đó: lowerKey hoặc floorKey
+### Previous Milestone: lowerKey or floorKey
 
-Tương tự, “trước mốc” là quan hệ nghiêm ngặt; “không sau mốc” cho phép bằng. Với thời gian hoặc phiên bản được sắp xếp, chọn sai dấu bằng là một lỗi biên có thể không lộ ra nếu chỉ kiểm thử mốc nằm giữa hai khóa.
+Similarly, "before the milestone" is a strict relation; "not after the milestone" allows equality. With ordered timestamps or versions, picking the wrong inequality sign is a boundary bug that may stay hidden if tests only use targets between two keys.
 
-`ceilingKey` không có nghĩa “khóa gần nhất theo khoảng cách”. Nó chỉ tìm về một phía. Nếu thật sự cần khoảng cách nhỏ nhất, phải xét cả hai phía cùng quy tắc khi bằng khoảng cách.
+`ceilingKey` does not mean "nearest key by distance". It searches only in one direction. If you truly need the smallest distance, you must examine both sides along with a rule for ties in distance.
 
-## 4. Ví dụ đầy đủ chạy trên Java 17+
+## 4. Complete Example Running on Java 17+
 
-Lưu tệp `NavigableMapKeyQueries.java`:
+Save the file as `NavigableMapKeyQueries.java`:
 
 ```java
 import java.util.NavigableMap;
@@ -139,14 +139,14 @@ public class NavigableMapKeyQueries {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 NavigableMapKeyQueries.java
 java NavigableMapKeyQueries
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 keys=[0, 50, 100, 200]
@@ -177,39 +177,39 @@ empty firstKey=NoSuchElementException
 empty lastKey=NoSuchElementException
 ```
 
-### Những điểm nên kiểm tra trong output
+### Things to Check in the Output
 
-Số lượng ánh xạ sau mọi truy vấn vẫn là 4. Các phương thức trả khóa không xóa dữ liệu.
+The number of mappings after all queries is still 4. Key-returning methods do not remove data.
 
-Khi mốc đúng 50 hoặc 200, hai phương thức cho phép bằng trả về chính mốc ấy. Khi mốc là 35 hoặc 135, cặp kết quả cùng phía trùng nhau vì không có khóa bằng mốc.
+When the target is exactly 50 or 200, the two inclusive methods return that target itself. When the target is 35 or 135, the pair of results on each side match because no key equals the target.
 
-Ở hai phía ngoài dữ liệu, chỉ phía còn tồn tại khóa mới có kết quả. Ví dụ mốc -5 không có khóa thấp hơn, nhưng có khóa không nhỏ hơn là 0.
+At the two ends outside the data, only the side where keys still exist has a result. For example, target -5 has no lower key, but has a key not less than it, which is 0.
 
-## 5. firstKey và lastKey: hai đầu không cần mốc truy vấn
+## 5. firstKey and lastKey: Two Endpoints Without a Query Target
 
-`NavigableMap` còn kế thừa `firstKey()` và `lastKey()` từ `SortedMap`:
+`NavigableMap` also inherits `firstKey()` and `lastKey()` from `SortedMap`:
 
-- `firstKey()`: khóa đầu tiên theo thứ tự map.
-- `lastKey()`: khóa cuối cùng theo thứ tự map.
-- Cả hai ném `NoSuchElementException` khi map rỗng.
+- `firstKey()`: the first key according to the map's order.
+- `lastKey()`: the last key according to the map's order.
+- Both throw `NoSuchElementException` when the map is empty.
 
-Chúng không nhận đối số. Đừng suy từ quy tắc của `floorKey` rằng mọi truy vấn trả khóa đều báo rỗng bằng `null`. Xem [SortedMap.firstKey/lastKey](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html).
+They take no arguments. Do not infer from `floorKey`'s rule that every key-returning query signals emptiness with `null`. See [SortedMap.firstKey/lastKey](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html).
 
-Trong ví dụ thứ tự tự nhiên, hai đầu là 0 và 200. Với thứ tự đảo, hai đầu đổi theo thứ tự map. Chúng cũng chỉ đọc dữ liệu.
+In the natural-order example, the two endpoints are 0 and 200. With reversed order, the two endpoints change according to the map's order. They also only read data.
 
-Nếu cần lấy và xóa ánh xạ đầu/cuối, API tương ứng trả entry là `pollFirstEntry()` hoặc `pollLastEntry()`. Không có phương thức `pollFirstKey()` trên giao diện `NavigableMap`.
+If you need to retrieve and remove the first/last mapping, the corresponding entry-returning APIs are `pollFirstEntry()` or `pollLastEntry()`. There is no `pollFirstKey()` method on the `NavigableMap` interface.
 
-## 6. Trả khóa khác với trả giá trị hoặc entry
+## 6. Returning a Key Differs from Returning a Value or Entry
 
-Xét ánh xạ:
+Consider the mapping:
 
 ```text
 100 -> silver
 ```
 
-`floorKey(135)` trả 100. Sau đó `get(100)` mới trả `"silver"`.
+`floorKey(135)` returns 100. Only then does `get(100)` return `"silver"`.
 
-Khi cần cả khóa và giá trị, một truy vấn entry có thể rõ ràng hơn. Ví dụ minh họa, giả sử `levels` là `NavigableMap<Integer, String>`:
+When both key and value are needed, an entry query can be clearer. Illustrative snippet, assuming `levels` is `NavigableMap<Integer, String>`:
 
 ```java
 java.util.Map.Entry<Integer, String> entry = levels.floorEntry(135);
@@ -220,17 +220,17 @@ if (entry != null) {
 }
 ```
 
-Entry trả về từ các truy vấn điều hướng mô tả ánh xạ tại thời điểm lời gọi; nó không phải cách tự động theo dõi mọi thay đổi về sau. Tài liệu `NavigableMap` mô tả các entry này là ảnh chụp ánh xạ và không hỗ trợ sửa map qua `setValue`. Xem [hợp đồng entry của NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+Entries returned from navigation queries describe the mapping at the time of the call; they are not a way to automatically track subsequent changes. The `NavigableMap` documentation describes these entries as snapshots of mappings and notes that they do not support modifying the map via `setValue`. See [NavigableMap entry contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-Không cần ép mọi truy vấn về entry nếu chỉ dùng khóa. Hãy chọn dạng trả về phù hợp với dữ liệu mà nơi gọi thực sự cần.
+There is no need to force every query to return an entry if only the key is used. Choose the return form matching the data the caller actually needs.
 
-## 7. Phân biệt hai kiểu null
+## 7. Distinguishing Two Kinds of Null
 
-### Không có khóa phù hợp
+### No Matching Key
 
-Với map không có khóa null, `floorKey(-5)` trả null nghĩa là không có khóa thỏa quan hệ tìm kiếm.
+In a map without null keys, `floorKey(-5)` returning null means no key satisfies the search relation.
 
-Cần kiểm tra trước khi tự động mở hộp:
+You must check before auto-unboxing:
 
 ```java
 // levels la NavigableMap<Integer, String>.
@@ -241,77 +241,77 @@ if (key != null) {
 }
 ```
 
-Viết `int key = levels.floorKey(-5);` có thể ném `NullPointerException` do mở hộp null.
+Writing `int key = levels.floorKey(-5);` can throw `NullPointerException` due to unboxing null.
 
-### Có khóa nhưng giá trị ánh xạ là null
+### Key Exists but Mapped Value Is Null
 
-Trong chương trình, map `nullableValues` chứa `10 -> null`. `floorKey(10)` vẫn trả 10 vì khóa có tồn tại; `get(10)` trả null vì đó là giá trị đã lưu.
+In the program, the `nullableValues` map contains `10 -> null`. `floorKey(10)` still returns 10 because the key exists; `get(10)` returns null because that is the stored value.
 
-Do đó, `get(key) == null` không luôn chứng minh khóa vắng mặt nếu map cho phép giá trị null. `containsKey` có thể phân biệt trong một trạng thái truy cập được kiểm soát. Xem [Map.get](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#get(java.lang.Object)).
+Therefore, `get(key) == null` does not always prove the key is absent if the map permits null values. `containsKey` can distinguish the two under controlled access state. See [Map.get](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#get(java.lang.Object)).
 
-Trong thiết kế cho phép khóa null qua một comparator thích hợp, kết quả trả khóa null còn có thể nhập nhằng với không tìm thấy. Để giữ ý nghĩa “null là không có kết quả” đơn giản, các ví dụ dùng khóa không null và `TreeMap` theo thứ tự tự nhiên.
+In a design that allows null keys via a suitable comparator, returning a null key can also be ambiguous with not finding a key. To keep the meaning "null means no result" simple, the examples use non-null keys and `TreeMap` with natural ordering.
 
-Không áp dụng khả năng chứa giá trị null của `TreeMap` cho mọi triển khai khác của `NavigableMap`; phải xét hợp đồng lớp cụ thể.
+Do not apply `TreeMap`'s support for null values to every other implementation of `NavigableMap`; you must check the specific class contract.
 
-## 8. Thứ tự đảo và phạm vi làm đổi kết quả
+## 8. Reversed Order and Ranges Change Results
 
-### Truy vấn trên descendingMap
+### Querying on descendingMap
 
-Khung nhìn ngược của ví dụ có thứ tự khóa:
+The reversed view of the example has the key order:
 
 ```text
 200, 100, 50, 0
 ```
 
-Với mốc 135:
+For target 135:
 
-- `floorKey(135)` trả 200.
-- `ceilingKey(135)` trả 100.
+- `floorKey(135)` returns 200.
+- `ceilingKey(135)` returns 100.
 
-Đây không phải lỗi: các quan hệ được xét theo comparator của map đang được gọi. Với mốc 100, `lowerKey(100)` là 200, còn `higherKey(100)` là 50.
+This is not a bug: the relations are evaluated according to the comparator of the map being called. For target 100, `lowerKey(100)` is 200, while `higherKey(100)` is 50.
 
-Nếu mã nghiệp vụ cần “ngưỡng số học cao nhất đã đạt”, hãy bảo đảm map dùng thứ tự phù hợp. Không chuyển sang khung nhìn đảo rồi giữ nguyên cách diễn giải số học của tên phương thức. Xem [NavigableMap.descendingMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+If business code needs "the highest arithmetic threshold reached", ensure the map uses an appropriate order. Do not switch to a reversed view and keep the arithmetic interpretation of the method names. See [NavigableMap.descendingMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-### Truy vấn trên subMap
+### Querying on subMap
 
-Trong chương trình:
+In the program:
 
 ```java
 NavigableMap<Integer, String> middle =
         levels.subMap(50, true, 200, false);
 ```
 
-Khung nhìn chỉ có khóa `[50, 100]`. Vì vậy:
+The view contains only keys `[50, 100]`. Therefore:
 
-- `middle.floorKey(40)` trả null; khóa 0 của map gốc nằm ngoài khung nhìn.
-- `middle.ceilingKey(150)` trả null; khóa 200 bị loại bởi biên trên.
+- `middle.floorKey(40)` returns null; key 0 of the backing map is outside the view.
+- `middle.ceilingKey(150)` returns null; key 200 is excluded by the upper bound.
 
-Truy vấn không tự vượt phạm vi để lấy khóa ở map gốc. Kết quả null ở một khung nhìn không chứng minh map gốc không có hàng xóm phù hợp.
+Queries do not automatically cross the range boundary to fetch keys from the backing map. A null result on a view does not prove the backing map has no matching neighbor.
 
-## 9. Lưu ý khi dùng trong mã thực tế
+## 9. Notes for Real-World Code
 
-### Khóa phải so sánh được
+### Keys Must Be Comparable
 
-`TreeMap` sắp theo thứ tự tự nhiên hoặc comparator đã cấu hình. Mốc truy vấn cần hợp lệ với quy tắc ấy; các kiểu không so sánh được hoặc null không được hỗ trợ có thể gây ngoại lệ. Comparator cũng phải được thiết kế nhất quán với `equals` để tuân thủ đầy đủ hợp đồng map. Xem [TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
+`TreeMap` sorts by natural ordering or a configured comparator. The query target must be valid for that rule; non-comparable types or unsupported nulls can cause exceptions. The comparator must also be designed consistently with `equals` to fully comply with the map contract. See [TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
 
-### Trả khóa không phải giữ chỗ hoặc khóa dữ liệu
+### Returning a Key Does Not Reserve or Lock Data
 
-Sau `K key = map.floorKey(x)`, map không cam kết khóa đó tiếp tục tồn tại mãi. Nếu có thay đổi xen giữa, lần `get(key)` về sau có thể đọc giá trị mới hoặc không còn ánh xạ.
+After `K key = map.floorKey(x)`, the map does not guarantee that key will continue to exist indefinitely. If an intervening change occurs, a later `get(key)` might read a new value or find the mapping gone.
 
-`TreeMap` không tự đồng bộ. Mã nhiều luồng cần một giao thức truy cập phù hợp; việc thay truy vấn khóa bằng truy vấn entry cũng không biến `TreeMap` thành cấu trúc an toàn luồng.
+`TreeMap` is not synchronized. Multi-threaded code needs an appropriate access protocol; replacing a key query with an entry query does not turn `TreeMap` into a thread-safe structure either.
 
-### Không dùng truy vấn hàng xóm thay mọi cách duyệt
+### Do Not Use Neighbor Queries to Replace Every Traversal
 
-Các phương thức điều hướng diễn đạt việc định vị một khóa quanh mốc. Khi muốn duyệt toàn bộ khóa, thường dùng vòng lặp trên `navigableKeySet()` hoặc một khung nhìn khoảng sẽ rõ hơn việc liên tục gọi `higherKey`.
+Navigation methods express locating a key around a target. When you want to traverse all keys, iterating over `navigableKeySet()` or a range view is usually clearer than repeatedly calling `higherKey`.
 
-Tương tự, tìm khóa đúng bằng đầu vào là nhu cầu của `containsKey` hoặc `get`; `floorKey` tìm được một khóa không có nghĩa đầu vào đã tồn tại trong map.
+Likewise, finding a key strictly equal to an input is a job for `containsKey` or `get`; `floorKey` finding a key does not mean the input itself existed in the map.
 
-## 10. Kiểm thử và thực hành
+## 10. Testing and Practice
 
-Bộ kiểm thử cần có mốc đúng bằng khóa, nằm giữa hai khóa, thấp hơn tất cả, cao hơn tất cả và map rỗng. Với thứ tự riêng hoặc khung nhìn bị giới hạn, phải có ca kiểm tra riêng cho chúng.
+A test suite should include targets equal to a key, lying between two keys, lower than all keys, higher than all keys, and an empty map. With custom orderings or bounded views, dedicated test cases must cover them.
 
-1. Với khóa `[10, 30, 60]`, tính bốn kết quả cho mốc 30 và 31 trước khi chạy.
-2. Tạo map có khóa 30 ánh xạ tới null. Giải thích vì sao `floorKey(31)` vẫn có kết quả dù `get` trả null.
-3. Lấy `subMap(10, false, 60, false)`, truy vấn `lowerKey(30)` và `higherKey(30)`. Đối chiếu với map gốc.
-4. Viết hàm chọn ngưỡng theo yêu cầu “đã đạt”, sau đó đổi yêu cầu thành “mục tiêu cao hơn kế tiếp”. Giữ ca kiểm thử đúng bằng mốc để phát hiện dùng sai dấu bằng.
-5. Với một `descendingMap`, viết ra thứ tự khóa trước rồi dự đoán kết quả. Giải thích bằng comparator, không chỉ bằng độ lớn số học.
+1. With keys `[10, 30, 60]`, compute the four results for targets 30 and 31 before running.
+2. Create a map where key 30 maps to null. Explain why `floorKey(31)` still produces a result even though `get` returns null.
+3. Obtain `subMap(10, false, 60, false)`, query `lowerKey(30)` and `higherKey(30)`. Compare with the backing map.
+4. Write a function selecting the threshold for "reached", then change the requirement to "next higher target". Keep a test case equal to the threshold to catch using the wrong equality condition.
+5. For a `descendingMap`, write out the key order first and then predict the results. Explain them using the comparator, not merely arithmetic magnitude.

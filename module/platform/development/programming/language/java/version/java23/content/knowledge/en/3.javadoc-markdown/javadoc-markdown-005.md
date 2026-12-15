@@ -1,44 +1,44 @@
-# Tiêu đề, đoạn văn, danh sách và bảng đơn giản trong Javadoc Markdown
+# Headings, Paragraphs, Lists, and Simple Tables in Javadoc Markdown
 
-## 1. Tại sao cần học Javadoc Markdown trên Java hiện đại?
+## 1. Why Learn Javadoc Markdown on Modern Java?
 
-**Javadoc Markdown** giúp viết chú thích tài liệu API ngay cạnh mã Java bằng cú pháp Markdown dễ đọc: `#` cho tiêu đề, dòng trống cho đoạn văn, `-` hoặc `1.` cho danh sách và `|` cho bảng. **JEP 467 — Markdown Documentation Comments** được đưa vào **Java 23 như tính năng chuẩn**, không phải preview. Khả năng này tiếp tục có giá trị khi viết thư viện, SDK và tài liệu API trên các JDK mới.
+**Javadoc Markdown** lets you write API documentation comments directly beside Java code using readable Markdown syntax: `#` for headings, blank lines for paragraphs, `-` or `1.` for lists, and `|` for tables. **JEP 467 — Markdown Documentation Comments** entered **Java 23 as a standard feature**, not preview. This capability remains valuable when writing libraries, SDKs, and API documentation on newer JDKs.
 
-Bài thuộc chương **Javadoc Markdown** của học phần **`JAVA_VERSION_JAVA23`**. Học phần khảo sát những cải tiến quanh Java 23 còn hữu ích với Java hiện đại, đặc biệt công cụ và tài liệu. Vì vậy bài tập trung vào **cú pháp đã ổn định**, không lấy cách xử lý Markdown của các công cụ legacy hoặc một extension không chuẩn làm giả định mặc định.
+This lesson belongs to the **Javadoc Markdown** chapter of module **`JAVA_VERSION_JAVA23`**. The module examines improvements around Java 23 that remain useful for modern Java, especially tooling and documentation. Therefore, the lesson focuses on **stable syntax**, without assuming legacy tool behavior or non-standard Markdown extensions by default.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `///` documentation comments với `//` và `/** ... */`.
-2. Viết **tiêu đề ATX** (`#`, `##`) và **setext** (`===`, `---`), hiểu quy tắc cấp tiêu đề trong trang Javadoc được sinh.
-3. Tạo **đoạn văn riêng**, dòng xuống trong cùng đoạn, nhấn mạnh và mã nội tuyến mà không ngắt nhầm comment.
-4. Tạo danh sách **không thứ tự**, **có thứ tự**, **lồng nhau**, biết khi nào dùng danh sách thay vì bảng.
-5. Viết **GFM pipe table đơn giản**; hiểu những giới hạn về caption và accessibility.
-6. Kết hợp Markdown với JavaDoc tags như `@param`, `@return`, `@since` và liên kết Java API.
-7. Sinh HTML bằng `javadoc`, tự kiểm tra kết quả và nhận diện lỗi phổ biến.
-8. Dùng kiến thức trên JDK hiện hành **không bật preview** và không nhầm Javadoc Markdown với file Markdown thông thường.
+1. Distinguish `///` documentation comments from `//` and `/** ... */`.
+2. Write **ATX headings** (`#`, `##`) and **setext headings** (`===`, `---`), understanding heading-level rules in generated Javadoc pages.
+3. Create **separate paragraphs**, breaks within the same paragraph, emphasis, and inline code without accidentally splitting comments.
+4. Create **unordered**, **ordered**, and **nested** lists, and know when to use lists instead of tables.
+5. Write **simple GFM pipe tables**; understand limitations around captions and accessibility.
+6. Combine Markdown with JavaDoc tags such as `@param`, `@return`, `@since`, and Java API links.
+7. Generate HTML using `javadoc`, inspect output yourself, and recognize common errors.
+8. Apply this knowledge on current JDKs **without enabling preview** and without confusing Javadoc Markdown with ordinary Markdown files.
 
-### 1.1. Mốc phiên bản: tính năng đã chuẩn
+### 1.1. Version Milestone: Standardized Feature
 
-| Công nghệ | Java 23 | Java 24–27 | Cách áp dụng nên dùng |
+| Technology | Java 23 | Java 24–27 | Recommended Practice |
 | --- | --- | --- | --- |
-| **Markdown documentation comments `///`** | **Chuẩn hóa trong JEP 467** | Tiếp tục được hỗ trợ | Sử dụng trực tiếp trong Java source |
-| **CommonMark headings, paragraphs, lists** | Được standard doclet hỗ trợ | Tiếp tục có giá trị | Dùng cú pháp Markdown thông dụng, xem output thật |
-| **Bảng GFM pipe đơn giản** | Được hỗ trợ | Tiếp tục được hỗ trợ | Dùng cho bảng nhỏ, không có caption/phức tạp |
-| **`@param`, `@return`, `{@link}`** | Hoạt động trong Markdown docs | Vẫn được hỗ trợ | Giữ hợp đồng API rõ ràng |
-| **HTML table có caption/scope** | Vẫn có thể nhúng khi cần | Vẫn là lựa chọn phù hợp | Dùng khi bảng cần accessibility nâng cao |
+| **Markdown documentation comments `///`** | **Standardized in JEP 467** | Continues to be supported | Use directly in Java source |
+| **CommonMark headings, paragraphs, lists** | Supported by standard doclet | Remains valid | Use standard Markdown syntax, inspect real output |
+| **Simple GFM pipe tables** | Supported | Continues to be supported | Use for small tables without captions/complexity |
+| **`@param`, `@return`, `{@link}`** | Work inside Markdown docs | Still supported | Keep API contracts clear |
+| **HTML tables with caption/scope** | Still embeddable when needed | Still the right choice | Use when tables need enhanced accessibility |
 
-**Không cần** `--enable-preview`, `--source 23` hay `--add-modules` chỉ để dùng `///` Javadoc Markdown trên **JDK 23 trở lên**. Dù một chương trình khác có preview feature, đó là quyết định **riêng** của chương trình ấy.
+**No need** for `--enable-preview`, `--source 23`, or `--add-modules` just to use `///` Javadoc Markdown on **JDK 23 and newer**. Even if another program uses a preview feature, that is a **separate** decision of that program.
 
-> **Nguyên tắc lâu dài:** chú thích API là một phần của hợp đồng dùng thư viện. Hãy ưu tiên nội dung đúng, tiêu đề dễ điều hướng, đoạn văn ngắn, danh sách rõ ràng và bảng có cấu trúc phù hợp. Markdown giúp viết dễ hơn nhưng **không tự chứng minh tài liệu đầy đủ, dễ truy cập hoặc chính xác**.
+> **Long-term principle:** API comments are part of a library's usage contract. Prioritize accurate content, navigable headings, short paragraphs, clear lists, and well-structured tables. Markdown makes writing easier, yet **does not automatically prove documentation is complete, accessible, or accurate**.
 
-## 2. Cấu trúc cơ bản của `///` documentation comments
+## 2. Basic Structure of `///` Documentation Comments
 
-### 2.1. Ba cách viết comment không tương đương
+### 2.1. Three Comment Styles Are Not Equivalent
 
 ```java
 /// Describes the class with **Markdown** Javadoc.
 public class CommentStyles {
-    // Chú thích nguồn Java thông thường, không tạo API docs.
+    // Ordinary Java source comment; does not produce API docs.
     private final int first = 1;
 
     /** Traditional Javadoc: a simple method description. */
@@ -53,11 +53,11 @@ public class CommentStyles {
 }
 ```
 
-Trong `/** ... */`, các dấu `#`, `-`, `|` **không tự chuyển thành Markdown theo quy tắc của `///`**. Ngược lại, từng dòng thuộc Markdown documentation comment phải bắt đầu bằng **`///`** và các dòng phải **liền nhau**.
+Inside `/** ... */`, `#`, `-`, and `|` **do not automatically turn into Markdown under `///` rules**. Conversely, every line belonging to a Markdown documentation comment must start with **`///`** and the lines must be **contiguous**.
 
-### 2.2. Dòng `///` trống khác dòng trống thật
+### 2.2. Empty `///` Lines Differ from True Blank Lines
 
-Đúng:
+Correct:
 
 ```java
 /// Returns a greeting to a user.
@@ -69,9 +69,9 @@ Trong `/** ... */`, các dấu `#`, `-`, `|` **không tự chuyển thành Markd
 public final class GreetingGuide { }
 ```
 
-**Dòng `///` ở giữa** biểu diễn **dòng trống bên trong cùng một documentation comment**. Nó giúp Javadoc/Markdown nhận ra ranh giới giữa hai đoạn và trước danh sách.
+**The `///` line in the middle** represents a **blank line inside the same documentation comment**. It helps Javadoc/Markdown recognize boundaries between two paragraphs and before a list.
 
-Sai:
+Incorrect:
 
 ```java
 /// This first part may become a dangling documentation comment.
@@ -80,9 +80,9 @@ Sai:
 class BrokenBlankLine { }
 ```
 
-Vì có một **dòng hoàn toàn trống không bắt đầu bằng `///`**, hai nhóm `///` bị tách rời; thường **chỉ nhóm gần declaration** được dùng để tạo docs, phần trước bị bỏ qua. Không coi việc mã Java vẫn biên dịch là bằng chứng đã giữ đủ Javadoc.
+Because of a **completely blank line not starting with `///`**, the two `///` groups are split; typically **only the group closer to the declaration** is used for docs, while the earlier part is ignored. Do not treat successful Java compilation as proof that full Javadoc was preserved.
 
-### 2.3. Doc comment phải đứng đúng vị trí
+### 2.3. Doc Comments Must Sit in the Right Position
 
 ```java
 /// Describes the API element immediately below.
@@ -94,24 +94,24 @@ public class LocatedComment {
 }
 ```
 
-Documentation comments gắn với **declaration** kế tiếp như module, package, type, method, constructor hoặc field; không đặt tùy ý giữa các statements rồi kỳ vọng `javadoc` tạo docs. Mỗi declaration chỉ có **một** documentation comment được nhận diện; nếu có nhiều comment đứng trước declaration thì chỉ comment hợp lệ gần declaration nhất được dùng.
+Documentation comments attach to the **following declaration** such as a module, package, type, method, constructor, or field; do not place them arbitrarily between statements expecting `javadoc` to generate docs. Each declaration has **one** recognized documentation comment; if multiple comments precede a declaration, only the valid comment closest to the declaration is used.
 
-### 2.4. CommonMark + mở rộng riêng của JavaDoc
+### 2.4. CommonMark + JavaDoc-Specific Extensions
 
-Standard doclet dùng **CommonMark** cho nội dung Markdown, bổ sung:
+The standard doclet uses **CommonMark** for Markdown content, adding:
 
-- JavaDoc **inline tags**, ví dụ `{@code value}`, `{@link java.util.List}`.
-- JavaDoc **block tags**, ví dụ `@param`, `@return`, `@throws`.
-- Liên kết nhận biết Java API, ví dụ `[String]` hoặc `[java.util.List]`.
-- **Bảng đơn giản theo cú pháp GitHub Flavored Markdown** (GFM), dù không có nghĩa **mọi extension GFM** đều được hỗ trợ như trong GitHub README.
+- JavaDoc **inline tags**, e.g., `{@code value}`, `{@link java.util.List}`.
+- JavaDoc **block tags**, e.g., `@param`, `@return`, `@throws`.
+- Java-API-aware links, e.g., `[String]` or `[java.util.List]`.
+- **Simple tables using GitHub Flavored Markdown syntax** (GFM), though this does not mean **every GFM extension** is supported as in a GitHub README.
 
-Do đó, bài này dùng **CommonMark cho phần lớn nội dung** và **GFM pipe tables** riêng cho bảng. Không tự thêm các extension chỉ có trong một trình render Markdown khác rồi kỳ vọng standard doclet Java hiểu giống hệt.
+Thus, this lesson uses **CommonMark for most content** and **GFM pipe tables** specifically for tables. Do not add extensions specific to another Markdown renderer expecting Java's standard doclet to behave identically.
 
-## 3. Tiêu đề: điều hướng thay vì trang trí
+## 3. Headings: Navigation Rather Than Decoration
 
-### 3.1. Tiêu đề ATX: từ `#` đến `######`
+### 3.1. ATX Headings: From `#` to `######`
 
-Trong Markdown Javadoc, cú pháp sau tạo heading:
+In Markdown Javadoc, the following syntax creates headings:
 
 ```java
 /// Provides utility operations for formatted reports.
@@ -130,21 +130,21 @@ Trong Markdown Javadoc, cú pháp sau tạo heading:
 public final class ReportGuide { }
 ```
 
-**Cách đọc:**
+**How to read:**
 
-| Markdown trong `///` | Ý nghĩa logic | Quy tắc sử dụng |
+| Markdown in `///` | Logical Meaning | Usage Rule |
 | --- | --- | --- |
-| `# Overview` | Heading **cấp 1** trong comment Markdown | Cấp đầu tiên của nội dung comment |
-| `## Inputs` | Heading **cấp 2** | Mục con của cấp 1 |
-| `### Details` | Heading **cấp 3** | Mục chi tiết dưới cấp 2 |
-| `#### Examples` | Heading cấp 4 | Chỉ dùng khi nội dung đủ sâu |
-| `###### Notes` | Heading cấp 6 | Thường nên tránh tài liệu quá lồng |
+| `# Overview` | **Level 1** heading in Markdown comment | First level of comment content |
+| `## Inputs` | **Level 2** heading | Subsection under level 1 |
+| `### Details` | **Level 3** heading | Detailed section under level 2 |
+| `#### Examples` | Level 4 heading | Use only when content is sufficiently deep |
+| `###### Notes` | Level 6 heading | Usually avoid overly nested docs |
 
-Trong **Markdown documentation comments**, heading nên **bắt đầu ở cấp 1** và tăng cấp theo cấu trúc nội dung comment. Khi sinh HTML, **standard doclet điều chỉnh mức heading** sao cho phù hợp với vị trí comment (class, method, package...) trong trang API; **đừng tự bắt đầu ở `##` hoặc `####` chỉ vì nghĩ Javadoc trang lớn đã có `h1`**. Đây là khác biệt quan trọng so với việc tự viết raw HTML headings.
+In **Markdown documentation comments**, headings should **start at level 1** and increase according to the comment's content structure. When generating HTML, **the standard doclet adjusts the heading level** to fit the comment's position (class, method, package, etc.) on the API page; **do not start at `##` or `####` yourself just because the outer Javadoc page already has an `h1`**. This is an important difference from writing raw HTML headings.
 
-Ví dụ mã `/// # Overview` trong một comment cho class không nhất thiết xuất ra `<h1>`: doclet tự ánh xạ sang cấp heading phù hợp trong trang class.
+For example, `/// # Overview` in a class comment does not necessarily emit `<h1>`: the doclet maps it to the appropriate heading level in the class page.
 
-### 3.2. Khoảng trắng sau dấu `#`
+### 3.2. Space After `#`
 
 ```java
 /// # Valid heading
@@ -155,11 +155,11 @@ Ví dụ mã `/// # Overview` trong một comment cho class không nhất thiế
 class HeadingSyntax { }
 ```
 
-Muốn tạo heading bằng `#`, **phải có khoảng trắng thích hợp sau dấu `#`**. Không nhầm `#tag` trong một đoạn văn với heading.
+To form an ATX heading with `#`, **there must be appropriate whitespace after `#`**. Do not confuse `#tag` inside a paragraph with a heading.
 
-### 3.3. Tiêu đề setext
+### 3.3. Setext Headings
 
-CommonMark còn cho phép đặt dấu bằng hoặc dấu gạch dưới dòng chữ:
+CommonMark also allows placing equals signs or hyphens beneath a line of text:
 
 ```java
 /// Operational notes
@@ -172,9 +172,9 @@ CommonMark còn cho phép đặt dấu bằng hoặc dấu gạch dưới dòng 
 class SetextGuide { }
 ```
 
-`===` tạo heading tương đương cấp 1, còn `---` dưới một dòng văn bản tạo heading tương đương cấp 2. **Đây không phải ký hiệu chia ngang đơn thuần** trong trường hợp line preceding đủ điều kiện làm heading. Khi review, hãy kiểm tra người viết có vô tình biến một đoạn text thành heading hay không.
+`===` creates a level-1 equivalent heading, while `---` under a line of text creates a level-2 equivalent heading. **This is not merely a horizontal rule** when the preceding line qualifies as heading text. During reviews, check whether someone accidentally turned prose into a heading.
 
-### 3.4. Heading nên đặt sau câu tóm tắt đầu tiên
+### 3.4. Headings Should Follow the Opening Summary Sentence
 
 ```java
 /// Formats a report summary for display.
@@ -184,11 +184,11 @@ class SetextGuide { }
 public final class DocumentedFormatter { }
 ```
 
-Javadoc dùng **summary sentence** đầu comment để tạo các trang tổng quan và danh sách API. Vì thế nên bắt đầu bằng **một câu mô tả ngắn, đủ nghĩa**, sau đó mới tới heading. Không mở comment bằng một heading đẹp mắt nhưng làm thiếu/nhầm câu tóm tắt API.
+Javadoc uses the first **summary sentence** of a comment to build overview pages and API listings. Therefore, start with **one short, meaningful descriptive sentence**, and then follow with headings. Do not open a comment with a decorative heading that omits or breaks the API summary sentence.
 
-### 3.5. Tránh cấu trúc heading lộn xộn
+### 3.5. Avoid Chaotic Heading Hierarchy
 
-Không nên:
+Avoid:
 
 ```java
 /// Describes a complicated operation.
@@ -200,11 +200,11 @@ Không nên:
 public final class JumpingLevels { }
 ```
 
-Nhảy từ cấp 1 lên cấp 4 khiến outline khó hiểu. Với tài liệu API thông thường, **một hoặc hai cấp heading là đủ**. Nếu một method cần quá nhiều mục, hãy cân nhắc đưa hướng dẫn dài sang `doc-files/*.md` và giữ Javadoc method tập trung vào hợp đồng.
+Jumping from level 1 to level 4 makes the outline confusing. For typical API documentation, **one or two heading levels are enough**. If a method requires too many sections, consider moving long guides to `doc-files/*.md` and keeping method Javadoc focused on the contract.
 
-## 4. Đoạn văn: tách ý và giữ comment liên tục
+## 4. Paragraphs: Separating Ideas While Keeping Comments Contiguous
 
-### 4.1. Dòng vật lý khác đoạn văn
+### 4.1. Physical Lines Differ from Paragraphs
 
 ```java
 /// A short summary of the operation.
@@ -215,11 +215,11 @@ Nhảy từ cấp 1 lên cấp 4 khiến outline khó hiểu. Với tài liệu 
 class ParagraphGuide { }
 ```
 
-Trong **CommonMark**, hai dòng nội dung liền nhau **thường thuộc cùng một paragraph**; trình render có thể chuyển line break nguồn thành **khoảng trắng**. Muốn có **đoạn văn mới**, thêm một dòng **`///` trống**. Không thêm thẻ `<p>` cho mọi paragraph nếu Markdown đã biểu diễn được ý đó.
+In **CommonMark**, two adjacent content lines **normally belong to the same paragraph**; the renderer may convert the source line break into a **space**. To start a **new paragraph**, add an **empty `///` line**. Do not add `<p>` tags to every paragraph when Markdown already expresses it.
 
-**Viết đúng nghĩa** quan trọng hơn việc xuống dòng đẹp trong editor. Một câu dài có thể được wrap nhiều dòng trong source mà vẫn là một paragraph HTML.
+**Writing clear meaning** matters more than wrapping lines prettily in an editor. A long sentence can wrap across multiple source lines and still form one HTML paragraph.
 
-### 4.2. Ví dụ viết hai đoạn về contract
+### 4.2. Example Writing Two Paragraphs About Contract
 
 ```java
 /// Normalizes a display label for a UI component.
@@ -232,9 +232,9 @@ Trong **CommonMark**, hai dòng nội dung liền nhau **thường thuộc cùng
 public final class LabelGuide { }
 ```
 
-Phân đoạn như vậy giúp tách **hành vi bình thường** với **giới hạn của API**; thay vì nhét mọi chi tiết vào câu mở đầu dài hoặc dùng nhiều `<p>` không cần thiết.
+Splitting paragraphs like this separates **normal behavior** from **API limitations**, instead of cramming every detail into a huge opening sentence or using unnecessary `<p>` tags.
 
-### 4.3. Nhấn mạnh và mã nội tuyến
+### 4.3. Emphasis and Inline Code
 
 ```java
 /// This operation is **deterministic** for the same input.
@@ -246,19 +246,19 @@ Phân đoạn như vậy giúp tách **hành vi bình thường** với **giới
 class InlineGuide { }
 ```
 
-Trong đoạn trên, `**bold**` dùng để nhấn mạnh quy tắc quan trọng, `_italic_` dùng cho thuật ngữ và dấu backtick đơn để biểu diễn **literal code**.
+Above, `**bold**` emphasizes important rules, `_italic_` highlights terms, and single backticks render **literal code**.
 
-Ở code sample thực tế, backtick trong `///` là ký tự Markdown, **không phải** syntax của ngôn ngữ Java. Khi copy đoạn code ra file Java, bảo đảm các backticks chỉ nằm **trong doc comments**, không ở code executable.
+In real code samples, backticks inside `///` are Markdown characters, **not** Java language syntax. When copying code out into a Java file, ensure backticks stay **inside doc comments**, not in executable code.
 
-### 4.4. Cách biểu diễn line break đặc biệt
+### 4.4. Representing Special Line Breaks
 
-Nếu thật sự cần line break trong **cùng một paragraph**, CommonMark có **hard line break** bằng hai khoảng trắng cuối dòng hoặc dấu gạch chéo ngược cuối dòng. Tuy nhiên trailing spaces dễ bị editor/formatter xóa nên **đừng phụ thuộc vào chúng để dàn trang API**.
+If a line break is truly needed inside the **same paragraph**, CommonMark provides **hard line breaks** via two trailing spaces or a trailing backslash. However, trailing spaces are easily stripped by editors/formatters, so **do not rely on them for API page layout**.
 
-Ưu tiên **hai đoạn văn riêng** hoặc **danh sách** nếu các ý cần tách. Chỉ dùng HTML `<br>` khi thật cần kiểm soát line break, và nhớ HTML được render trong tài liệu cần an toàn/dễ truy cập.
+Prefer **two separate paragraphs** or a **list** when points should be separated. Use HTML `<br>` only when line-break control is genuinely needed, keeping rendered HTML safe and accessible.
 
-## 5. Danh sách: khi nào dùng bullet và khi nào dùng số?
+## 5. Lists: When to Use Bullets vs. Numbers?
 
-### 5.1. Danh sách không thứ tự
+### 5.1. Unordered Lists
 
 ```java
 /// The formatter supports:
@@ -269,11 +269,11 @@ Nếu thật sự cần line break trong **cùng một paragraph**, CommonMark c
 public final class SupportedInputGuide { }
 ```
 
-Các dấu `-`, `*`, hoặc `+` đều là markers danh sách không thứ tự trong CommonMark, nhưng nên **thống nhất một kiểu** trong project để dễ review.
+`-`, `*`, and `+` are all unordered list markers in CommonMark, though you should **standardize on one style** across a project for easier review.
 
-**Trường hợp phù hợp:** liệt kê capabilities, điều kiện độc lập, hạn chế, lựa chọn tương đương hoặc nhóm tham số không cần trình tự thực thi.
+**Good fit:** listing capabilities, independent conditions, constraints, equivalent choices, or groups of items without execution order.
 
-### 5.2. Danh sách có thứ tự
+### 5.2. Ordered Lists
 
 ```java
 /// To create a normalized label:
@@ -285,9 +285,9 @@ Các dấu `-`, `*`, hoặc `+` đều là markers danh sách không thứ tự 
 public final class WorkflowGuide { }
 ```
 
-Dùng **`1.`, `2.`, `3.`** nếu thứ tự thực hiện mang ý nghĩa. Danh sách có thứ tự giúp tránh hiểu các bước có thể hoán đổi tùy ý.
+Use **`1.`, `2.`, `3.`** when execution order matters. Ordered lists prevent readers from assuming steps can be reordered arbitrarily.
 
-### 5.3. Danh sách lồng nhau
+### 5.3. Nested Lists
 
 ```java
 /// The component has two operating modes:
@@ -301,11 +301,11 @@ Dùng **`1.`, `2.`, `3.`** nếu thứ tự thực hiện mang ý nghĩa. Danh s
 public final class ModeGuide { }
 ```
 
-**Thụt lề phải đủ** để các items cấp con thuộc đúng item cấp cha. Standard doclet loại bỏ phần thụt lề chung của toàn bộ `///` comment, nhưng vẫn giữ các thụt lề **tương đối**, nên indentation trong từng danh sách có ý nghĩa.
+**Indentation must be sufficient** for child items to belong to the right parent item. The standard doclet strips common indentation across the entire `///` comment while keeping **relative** indentation, so indentation within each list matters.
 
-Tránh code formatter tự bỏ spaces hoặc thay indentation của riêng các dòng danh sách mà không preview output Javadoc. Nếu danh sách lồng quá ba cấp, cân nhắc tách thành các heading nhỏ.
+Avoid letting code formatters delete spaces or re-indent list lines on their own without previewing Javadoc output. If a list nests deeper than three levels, consider splitting into small headings.
 
-### 5.4. Một item dài có nhiều dòng
+### 5.4. A Long Multi-Line Item
 
 ```java
 /// Validation rules:
@@ -317,23 +317,23 @@ Tránh code formatter tự bỏ spaces hoặc thay indentation của riêng các
 class ListWrappingGuide { }
 ```
 
-Dòng giải thích tiếp theo được **thụt vào** để cho thấy nó vẫn thuộc item trước. Không đặt một câu ở cột đầu một cách tình cờ làm parser hiểu thành paragraph ngoài danh sách.
+The continuation line is **indented** to show it remains part of the preceding item. Do not place a sentence accidentally at column 0 where the parser treats it as a paragraph outside the list.
 
-### 5.5. Chọn danh sách hay bảng?
+### 5.5. Choosing a List or a Table?
 
-| Nội dung | Nên dùng | Vì sao |
+| Content | Prefer | Why |
 | --- | --- | --- |
-| Tập hợp các khả năng độc lập | Bullet list | Dễ đọc và không cần nhiều cột |
-| Các bước người dùng cần thực hiện | Numbered list | Thứ tự thao tác rõ ràng |
-| Một item có nhóm con | Nested list | Biểu diễn phân cấp |
-| So sánh cùng thuộc tính của nhiều lựa chọn | Bảng đơn giản | Dễ quét theo dòng/cột |
-| Dữ liệu cần caption, headers phức tạp hoặc cell spanning | HTML table được thiết kế accessible | GFM pipe table không biểu đạt đủ |
+| Set of independent capabilities | Bullet list | Easy to read without needing multiple columns |
+| Steps users must follow | Numbered list | Sequence of actions is clear |
+| An item with sub-groups | Nested list | Expresses hierarchy |
+| Comparing the same attributes across options | Simple table | Easy to scan by row/column |
+| Data requiring captions, complex headers, or cell spanning | Accessible HTML table | GFM pipe tables cannot express enough |
 
-## 6. Bảng đơn giản trong Javadoc Markdown
+## 6. Simple Tables in Javadoc Markdown
 
-### 6.1. JavaDoc hỗ trợ GFM pipe tables
+### 6.1. JavaDoc Supports GFM Pipe Tables
 
-**JavaDoc standard doclet từ Java 23** hỗ trợ **bảng đơn giản** theo cú pháp của **GitHub Flavored Markdown**. Trong `///` comment, mỗi dòng bảng vẫn cần `///`:
+**The JavaDoc standard doclet since Java 23** supports **simple tables** using **GitHub Flavored Markdown** syntax. Inside `///` comments, every table row still needs `///`:
 
 ```java
 /// Supported return codes:
@@ -346,13 +346,13 @@ Dòng giải thích tiếp theo được **thụt vào** để cho thấy nó v�
 public final class ReturnCodeGuide { }
 ```
 
-**Ba thành phần bắt buộc của dạng bảng đơn giản:**
+**Three required parts of a simple table:**
 
-1. **Header row**: tên các cột, ngăn bởi `|`.
-2. **Delimiter row**: tối thiểu các dấu `-` tương ứng từng cột, ngăn bởi `|`.
-3. **Body rows**: giá trị từng cột, theo đúng thứ tự headers.
+1. **Header row**: column names separated by `|`.
+2. **Delimiter row**: minimum `-` dashes for each column, separated by `|`.
+3. **Body rows**: values for each column, matching header order.
 
-Trong **Markdown của bài học** (không còn `///` tiền tố), bảng trên tương đương:
+In **the Markdown of this lesson** (without `///` prefixes), the table above corresponds to:
 
 | Code | Meaning |
 | --- | --- |
@@ -360,9 +360,9 @@ Trong **Markdown của bài học** (không còn `///` tiền tố), bảng trê
 | 1 | RETRY |
 | 2 | ERROR |
 
-**Đừng nhầm `|` với Java bitwise OR**. Trong đoạn `///`, các ký tự này thuộc **chú thích tài liệu**, không phải biểu thức Java.
+**Do not confuse `|` with Java bitwise OR.** Inside `///`, these characters belong to **documentation comments**, not Java expressions.
 
-### 6.2. Căn trái, giữa và phải bằng dấu hai chấm
+### 6.2. Left, Center, and Right Alignment with Colons
 
 ```java
 /// A quick view of documented values:
@@ -374,13 +374,13 @@ Trong **Markdown của bài học** (không còn `///` tiền tố), bảng trê
 public final class AlignmentGuide { }
 ```
 
-Trong **GFM**, dấu `:` ở trái delimiter để căn trái; ở **cả hai đầu** để căn giữa; ở **phải** để căn phải. Căn lề là cách trình bày; không biến các ô thành một kiểu dữ liệu số hay thay đổi contract Java.
+In **GFM**, `:` on the left of the delimiter aligns left; on **both ends** centers; on the **right** aligns right. Alignment is presentational; it does not turn cells into numeric types or alter the Java contract.
 
-Với bảng nhỏ, nên ưu tiên readability: tên cột ngắn, hàng ít, không lặp văn bản dài và không cố nhồi nhiều dòng logic vào một cell.
+For small tables, prioritize readability: short column headers, few rows, no repeated long prose, and avoid cramming multi-line logic into a single cell.
 
-### 6.3. Chứa ký tự `|` bên trong một ô
+### 6.3. Including a `|` Character Inside a Cell
 
-Một ký tự `|` chưa escape có thể bị parser hiểu là **vạch phân chia cột**:
+An unescaped `|` can be interpreted by the parser as a **column separator**:
 
 ```java
 /// Common expressions:
@@ -392,17 +392,17 @@ Một ký tự `|` chưa escape có thể bị parser hiểu là **vạch phân 
 class EscapedPipeGuide { }
 ```
 
-Trong ví dụ này, `\|` (backslash rồi pipe) minh họa cách **escape dấu pipe** trong Markdown table; khi viết JavaDoc thực tế, hãy xem HTML đã sinh để bảo đảm parser giữ nguyên số cột. Khi ô chứa code phức tạp, dấu xuống dòng, dấu pipe nhiều cấp hoặc HTML, **cân nhắc dùng danh sách hoặc HTML table** thay vì làm GFM table khó đọc.
+In this example, `\|` (backslash then pipe) demonstrates **escaping a pipe** in a Markdown table; when writing real JavaDoc, inspect the generated HTML to ensure the parser preserves column count. When cells contain complex code, line breaks, nested pipes, or HTML, **consider using a list or an HTML table** instead of making a GFM table unreadable.
 
-### 6.4. Giới hạn quan trọng: caption và accessibility
+### 6.4. Important Limitation: Captions and Accessibility
 
-**GFM pipe table đơn giản không hỗ trợ caption và những tính năng cấu trúc phức tạp cần cho accessibility** (theo tài liệu JavaDoc chính thức). Nó không phải công cụ thay thế đầy đủ cho **HTML table** với:
+**Simple GFM pipe tables do not support captions or complex structural features needed for accessibility** (per official JavaDoc documentation). They are not a full substitute for an **HTML table** with:
 
-- `<caption>` để mô tả mục đích bảng.
-- `<th scope="col">` hoặc `<th scope="row">` để liên kết đúng headers.
-- `colspan`/`rowspan` và các cấu trúc nhiều cấp nếu cần.
+- `<caption>` to describe the table's purpose.
+- `<th scope="col">` or `<th scope="row">` to associate headers properly.
+- `colspan`/`rowspan` and multi-level structures if required.
 
-Khi một bảng lớn thực sự cần caption và scope, **dùng HTML table** trong `///` comment:
+When a large table genuinely needs a caption and `scope`, **use an HTML table** inside the `///` comment:
 
 ```java
 /// <table>
@@ -418,21 +418,21 @@ Khi một bảng lớn thực sự cần caption và scope, **dùng HTML table**
 public final class AccessibleTableGuide { }
 ```
 
-**Đây không phải bước quay lại một cơ chế Javadoc legacy**: CommonMark có hỗ trợ raw HTML; JavaDoc standard doclet cho phép dùng **HTML phù hợp** khi Markdown không diễn đạt đủ cấu trúc. **Không chèn JavaScript hoặc markup không đáng tin cậy** vào nội dung HTML tài liệu.
+**This is not going back to a legacy Javadoc mechanism**: CommonMark supports raw HTML; the JavaDoc standard doclet allows using **appropriate HTML** when Markdown cannot express enough structure. **Do not insert JavaScript or untrusted markup** into documentation HTML content.
 
-### 6.5. Vì sao không dùng bảng cho mọi thứ?
+### 6.5. Why Not Use Tables for Everything?
 
-Một bảng trong Javadoc là một **cấu trúc dữ liệu trình bày**, không phải spreadsheet hay schema validator. Khi một ô chứa cả đoạn văn dài, các bước hành động hoặc danh sách nhiều cấp, khả năng đọc trên màn hình nhỏ và công cụ đọc màn hình có thể kém.
+A table in Javadoc is a **presentational data structure**, not a spreadsheet or schema validator. When a cell holds whole paragraphs, multi-step procedures, or multi-level lists, readability on narrow screens and screen readers suffers.
 
-**Quy tắc thực tế:** dùng bảng khi **các hàng có cùng nhóm thuộc tính và cùng ý nghĩa cột**. Nếu cần mô tả từng option bằng vài paragraphs, chọn **headings nhỏ + bullet lists** và thêm bảng tóm tắt thật ngắn nếu cần.
+**Practical rule:** use a table when **rows share the same set of attributes and column meanings**. When needing multiple paragraphs per option, pick **small headings + bullet lists**, adding a very brief summary table if helpful.
 
-## 7. Ví dụ tích hợp: tài liệu hóa một API trạng thái
+## 7. Integrated Example: Documenting a Status API
 
-Để nối bốn kỹ năng đã học, hãy viết một **class Java thực sự có thể biên dịch**. API minh họa nhận số nguyên trạng thái và trả nhãn hiển thị; không thực hiện network I/O hay cập nhật dữ liệu.
+To connect the four skills learned, write a **compilable Java class**. The illustrative API accepts an integer state code and returns a display label; it performs no network I/O or data mutation.
 
-### 7.1. Mã hoàn chỉnh `MarkdownStatusGuide.java`
+### 7.1. Complete Code `MarkdownStatusGuide.java`
 
-Trong thư mục thực hành do người học quản lý, tạo file **`MarkdownStatusGuide.java`**:
+In a learner-managed practice directory, create **`MarkdownStatusGuide.java`**:
 
 ```java
 /// Converts numeric operation states into short display labels.
@@ -508,23 +508,23 @@ public final class MarkdownStatusGuide {
 }
 ```
 
-**Điểm cần đọc trong source:**
+**Points to read in the source:**
 
-- `/// Converts...` là **câu tóm tắt** của class.
-- `# Supported states`, `# Usage` và `# Notes` là ba **heading cùng cấp**, doclet tự điều chỉnh cấp HTML.
-- Hai dòng `///` trống phân chia các **paragraphs** và các Markdown blocks.
-- Bảng có header, delimiter row và body; `:` định hướng canh lề từng cột.
-- `1.`, `2.`, `3.` là **danh sách có thứ tự**.
-- `-` biểu diễn **danh sách bullet** các lưu ý.
-- `[#label(int)]` là **liên kết tới Java member** do Javadoc xử lý, không phải URL trang web thông thường.
-- `@since 1.0`, `@param` và `@return` vẫn là JavaDoc tags; chúng nằm ở **cuối main description của chính comment**.
-- `switch` expression trong method `label` là **tính năng Java chuẩn đã có trước Java 23**, không cần bật preview chỉ vì syntax này.
+- `/// Converts...` is the **summary sentence** of the class.
+- `# Supported states`, `# Usage`, and `# Notes` are three **peer headings**, whose HTML levels the doclet adjusts automatically.
+- Empty `///` lines separate **paragraphs** and Markdown blocks.
+- Tables have a header, delimiter row, and body; `:` sets per-column alignment.
+- `1.`, `2.`, `3.` form an **ordered list**.
+- `-` represents a **bullet list** of notes.
+- `[#label(int)]` is a **Java member link** processed by Javadoc, not an ordinary web URL.
+- `@since 1.0`, `@param`, and `@return` remain JavaDoc tags; they sit at the **end of each comment's main description**.
+- The `switch` expression in `label` is a **standard Java feature from before Java 23**, requiring no preview flag.
 
-**`@since 1.0` là version của thư viện demo**, không có nghĩa class thuộc chuẩn Java SE từ Java 1.0.
+**`@since 1.0` is the demo library's version**, not a claim that the class is part of Java SE since Java 1.0.
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
-Trên **JDK 23 trở lên**:
+On **JDK 23 or newer**:
 
 ```bash
 java --version
@@ -533,7 +533,7 @@ javac --release 23 -encoding UTF-8 MarkdownStatusGuide.java
 java MarkdownStatusGuide
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 0 -> OK, retry=false
@@ -541,14 +541,14 @@ java MarkdownStatusGuide
 2 -> UNKNOWN, retry=false
 ```
 
-**Lưu ý version:** `javac --release 23` yêu cầu compiler hỗ trợ release 23. Trên **OpenJDK 25.0.1**, cú pháp ổn định trên đã được kiểm tra và không cần `--enable-preview`. Khi dùng JDK mới hơn trong tương lai, hãy xác minh `javac --help` còn chấp nhận target đó; không giả định compiler bất kỳ mãi giữ mọi `--release` cũ.
+**Version note:** `javac --release 23` requires a compiler supporting release 23. On **OpenJDK 25.0.1**, the stable syntax above was tested without `--enable-preview`. When using future JDKs, check `javac --help` to see if that target is still supported; do not assume every compiler keeps every old `--release` forever.
 
-### 7.3. Sinh Javadoc HTML
+### 7.3. Generate Javadoc HTML
 
-Trong thư mục thực hành mới, chạy:
+In the new practice directory, run:
 
 ```bash
-# Không cần --enable-preview cho JEP 467.
+# No --enable-preview needed for JEP 467.
 javadoc -d docs \
     -encoding UTF-8 \
     -docencoding UTF-8 \
@@ -557,56 +557,56 @@ javadoc -d docs \
     MarkdownStatusGuide.java
 ```
 
-PowerShell, đặt trên một dòng:
+PowerShell, placed on one line:
 
 ```powershell
 javadoc -d docs -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 -Xdoclint:all MarkdownStatusGuide.java
 ```
 
-Trong output chuẩn, tìm trang tương ứng với class (thường là **`docs/MarkdownStatusGuide.html`** cho class không có package). Nếu code đặt trong package, đường dẫn HTML sẽ theo **package path**. Mở HTML trong trình duyệt và xác nhận headings, paragraphs, lists, tables và parameter docs.
+In the standard output, find the class page (typically **`docs/MarkdownStatusGuide.html`** for a class in the default package). If the code sits inside a package, the HTML path follows the **package path**. Open the HTML in a browser and confirm headings, paragraphs, lists, tables, and parameter docs.
 
-**Các tùy chọn này có nhiệm vụ khác nhau:**
+**These options serve different roles:**
 
-| Option | Vai trò |
+| Option | Role |
 | --- | --- |
-| `-d docs` | Thư mục Javadoc HTML được sinh |
-| `-encoding UTF-8` | Encoding khi đọc source Java |
-| `-docencoding UTF-8` | Encoding HTML output |
-| `-charset UTF-8` | Charset được khai báo trong HTML |
-| `-Xdoclint:all` | Yêu cầu Javadoc kiểm tra nội dung theo các nhóm doclint |
+| `-d docs` | Output directory for generated Javadoc HTML |
+| `-encoding UTF-8` | Encoding when reading Java source |
+| `-docencoding UTF-8` | Encoding for HTML output |
+| `-charset UTF-8` | Charset declared in HTML |
+| `-Xdoclint:all` | Asks Javadoc to check content across doclint groups |
 
-**`javadoc` không phải `javac`**: nó sinh **HTML docs**, không phải cách đóng gói JAR để chạy ứng dụng. Việc Java source biên dịch được cũng không đảm bảo mọi nội dung Markdown được render như tác giả tưởng. Cần **mở trang HTML kiểm chứng**.
+**`javadoc` is not `javac`**: it generates **HTML docs**, not a JAR to run an application. Compilable Java source does not guarantee all Markdown renders as the author imagines. You must **open the HTML page to verify**.
 
-### 7.4. Những gì cần xem trong HTML
+### 7.4. What to Look For in HTML
 
-Sau khi mở trang được sinh, kiểm tra theo thứ tự:
+After opening the generated page, verify in order:
 
-1. Câu summary `Converts numeric operation states...` hiển thị gọn ở đầu class docs.
-2. Có ba heading **Supported states**, **Usage**, **Notes** với outline dễ theo dõi.
-3. Đoạn `The mapping is deterministic...` không bị dính vào heading hoặc bảng.
-4. Bảng **Code/Label/Retryable** có **đúng ba cột**, hai hàng dữ liệu.
-5. Danh sách **Usage** có ba bước theo thứ tự; **Notes** có ba bullet items.
-6. Link `label(int)` dẫn về method tương ứng.
-7. Method `label(int)` có bảng **Input/Result** và hai mục **Parameters/Returns** do JavaDoc tags tạo.
-8. Cả ba method public có mô tả rõ ràng; không thấy lỗi doclint, link vỡ, HTML không đóng hoặc bảng tràn màn hình không hợp lý.
+1. Summary sentence `Converts numeric operation states...` displays cleanly at the top of the class docs.
+2. All three headings **Supported states**, **Usage**, **Notes** appear with a clear outline.
+3. The paragraph `The mapping is deterministic...` does not merge into the heading or table.
+4. The **Code/Label/Retryable** table has **exactly three columns** and two data rows.
+5. The **Usage** list has three ordered steps; **Notes** has three bullet items.
+6. Link `label(int)` navigates to the corresponding method.
+7. Method `label(int)` has the **Input/Result** table and **Parameters/Returns** sections generated by JavaDoc tags.
+8. All three public methods have clear descriptions; no doclint errors, broken links, unclosed HTML, or unreasonably overflowing tables.
 
-Nếu muốn kiểm tra việc sinh HTML bằng công cụ tự động sau này, có thể tạo kiểm thử build/docs trong CI. Tuy nhiên **bài học không coi một câu lệnh grep trên HTML là thay thế cho kiểm tra accessibility hay thông tin API**.
+If automating HTML verification later, you can add docs build checks in CI. However, **this lesson does not treat a grep command over HTML as a substitute for checking accessibility or API accuracy**.
 
-### 7.5. Kiểm tra nhanh bằng source-file mode
+### 7.5. Quick Check with Source-File Mode
 
-Nếu chỉ muốn chạy chương trình mà chưa cần tệp `.class`:
+If you only want to run the program without generating `.class` files first:
 
 ```bash
 java MarkdownStatusGuide.java
 ```
 
-Từ Java 23, source-file mode vẫn hữu ích cho ví dụ nhỏ: launcher có thể biên dịch và thực thi source. Nhưng **nó không tạo HTML Javadoc**; muốn xem Markdown thực sự được render thành bảng/heading, vẫn phải chạy `javadoc`.
+Since Java 23, source-file mode remains handy for small examples: the launcher can compile and execute source. However, **it does not generate Javadoc HTML**; to see Markdown rendered into tables/headings, you still need `javadoc`.
 
-## 8. Kết hợp Markdown với JavaDoc tags đúng cách
+## 8. Combining Markdown with JavaDoc Tags Properly
 
-### 8.1. Main description trước, block tags sau
+### 8.1. Main Description First, Block Tags Last
 
-Trong Javadoc comment, **main description kết thúc khi gặp block tag đầu tiên**. Do đó:
+In a Javadoc comment, **the main description ends when the first block tag is encountered**. Hence:
 
 ```java
 /// Returns a normalized value.
@@ -621,11 +621,11 @@ public static String normalize(String input) {
 }
 ```
 
-Đặt `@param` và `@return` **sau** paragraphs, headings, lists và tables thuộc mô tả chung. Không viết tiếp một heading `# More details` sau `@return` rồi kỳ vọng nó quay trở lại main description; text ấy có thể trở thành **nội dung của block tag gần nhất**.
+Place `@param` and `@return` **after** paragraphs, headings, lists, and tables belonging to the general description. Do not write another `# More details` heading after `@return` expecting it to return to the main description; that text can become **content of the nearest block tag**.
 
-**Ví dụ `normalize` là một đoạn minh họa method cần đặt bên trong class khi tự chạy**, không phải toàn bộ source file đứng độc lập.
+**The `normalize` example is a method snippet that must sit inside a class when run yourself**, not a standalone source file.
 
-### 8.2. Markdown vẫn dùng được bên trong nội dung block tag
+### 8.2. Markdown Still Works Inside Block Tag Content
 
 ```java
 /// Returns a display label.
@@ -637,9 +637,9 @@ public static String statusName(int code) {
 }
 ```
 
-Theo đặc tả, phần text của `@param` và `@return` có thể chứa **Markdown markup** trong `///` documentation comments. Một số JavaDoc block tags có thể chứa nhiều dòng; nếu dùng danh sách trong mô tả param, nhớ giữ indentation và xác minh nó thuộc đúng tag.
+Per the specification, text inside `@param` and `@return` can contain **Markdown markup** inside `///` documentation comments. Some JavaDoc block tags can span multiple lines; when using lists inside a parameter description, maintain indentation and verify it stays inside the right tag.
 
-### 8.3. Dấu backtick không phải JavaDoc link
+### 8.3. Backticks Are Not JavaDoc Links
 
 ```java
 /// Invokes `List.of()` to create an immutable list.
@@ -648,35 +648,35 @@ Theo đặc tả, phần text của `@param` và `@return` có thể chứa **Ma
 class ReferenceGuide { }
 ```
 
-`List.of()` ở dạng backtick là **literal code**. `[java.util.List]` là **liên kết tới Java API** nhờ phần mở rộng của standard doclet. Tùy mục tiêu:
+`List.of()` in backticks is **literal code**. `[java.util.List]` is a **Java API link** enabled by the standard doclet extension. Depending on your goal:
 
-- Dùng **backtick** khi chỉ cần nhấn mạnh tên token/literal.
-- Dùng **JavaDoc link** khi người đọc cần điều hướng tới một type/method thực sự.
-- Dùng `{@link ...}` nếu có lý do tương thích/biểu diễn rõ hơn, nhưng không cần thay mọi Markdown links bằng HTML `<a>`.
+- Use **backticks** when only highlighting a token/literal name.
+- Use a **JavaDoc link** when readers need to navigate to an actual type/method.
+- Use `{@link ...}` if compatibility or explicitness favors it, without replacing every Markdown link with HTML `<a>`.
 
-### 8.4. Code span và fenced code không xử lý JavaDoc tags bên trong
+### 8.4. Code Spans and Fenced Code Do Not Process JavaDoc Tags Inside
 
-Trong CommonMark code span:
+In a CommonMark code span:
 
 ```java
 /// The literal expression `{@link String}` is shown as text, not a link.
 class CodeSpanGuide { }
 ```
 
-JavaDoc **không** thực thi/interpolate `{@link String}` khi nó nằm trong một Markdown **code span** hoặc **fenced code block**. Để tạo liên kết thực sự, đặt tag ra ngoài code span hoặc dùng JavaDoc link syntax:
+JavaDoc **does not** execute/interpolate `{@link String}` inside a Markdown **code span** or **fenced code block**. To create a real link, move the tag outside the code span or use JavaDoc link syntax:
 
 ```java
 /// See [String] for more information.
 class WorkingLinkGuide { }
 ```
 
-Một lỗi thường gặp khác là dùng dấu backtick để bọc `@param` ở đầu dòng trong comment rồi hy vọng Javadoc tự tạo mục Parameters. **Đó chỉ là chữ hiển thị**, không phải block tag.
+Another common mistake is wrapping `@param` at the start of a line in backticks expecting Javadoc to generate a Parameters section. **That is only displayed text**, not a block tag.
 
-## 9. Lỗi thường gặp: Markdown đúng cú pháp chưa chắc hiển thị đúng ý
+## 9. Common Mistakes: Syntactically Valid Markdown Is Not Guaranteed to Display as Intended
 
-### 9.1. Bỏ quên `///` ở dòng trống
+### 9.1. Forgetting `///` on an Empty Line
 
-**Sai:**
+**Incorrect:**
 
 ```java
 /// Describes the service.
@@ -686,7 +686,7 @@ Một lỗi thường gặp khác là dùng dấu backtick để bọc `@param` 
 class SplitDescription { }
 ```
 
-**Đúng:**
+**Correct:**
 
 ```java
 /// Describes the service.
@@ -696,30 +696,30 @@ class SplitDescription { }
 class ConnectedDescription { }
 ```
 
-Trường hợp sai tạo **hai documentation comment groups**. Đoạn đầu không tự động gộp lại chỉ vì giữa chúng có một dòng trống. Nếu IDE có cảnh báo **dangling doc comments**, đừng chỉ tắt warning; hãy sửa cấu trúc.
+The incorrect case creates **two documentation comment groups**. The first section does not merge automatically just because a blank line sits in between. If the IDE warns of **dangling doc comments**, do not merely silence the warning; fix the structure.
 
-Tùy compiler, có thể bật kiểm tra:
+Depending on the compiler, you can enable checking:
 
 ```bash
 javac -Xlint:dangling-doc-comments MarkdownStatusGuide.java
 ```
 
-Tùy chọn này có trên những bản JDK hỗ trợ, nhưng **không phát hiện mọi lỗi bố cục Markdown**. Kết hợp với bước xem HTML.
+This option exists on supporting JDKs, yet **does not detect all Markdown layout mistakes**. Pair it with HTML inspection.
 
-### 9.2. Thiếu khoảng trắng sau marker heading
+### 9.2. Missing Space After Heading Marker
 
-| Viết trong `///` | Parser thường hiểu | Cách sửa |
+| Written in `///` | Parser Interpretation | Fix |
 | --- | --- | --- |
-| `# Overview` | Heading cấp 1 | Giữ |
-| `## Examples` | Heading cấp 2 | Giữ |
-| `#Overview` | Chữ bình thường | Thêm khoảng trắng sau `#` |
-| `Overview` rồi `===` | Setext heading cấp 1 | Giữ khi thật sự muốn tiêu đề |
-| `Overview` rồi `---` | Setext heading cấp 2 | Đảm bảo không nhầm đường phân cách |
-| `#### Details` ngay sau `# Overview` | Cấp heading nhảy quá xa | Dùng `## Details` nếu là cấp con trực tiếp |
+| `# Overview` | Level-1 heading | Keep |
+| `## Examples` | Level-2 heading | Keep |
+| `#Overview` | Plain text | Add space after `#` |
+| `Overview` then `===` | Level-1 setext heading | Keep if actually intending a heading |
+| `Overview` then `---` | Level-2 setext heading | Ensure not mistaken for a divider |
+| `#### Details` right after `# Overview` | Heading level jumps too far | Use `## Details` if direct sub-level |
 
-**Phần lớn lỗi Markdown không khiến compiler báo error.** Standard doclet coi nhiều chuỗi không hợp lệ theo ý tác giả như **văn bản thông thường**. Vì thế việc chạy `javac`/`javadoc` thành công chưa đủ để chứng minh headings đã tạo đúng.
+**Most Markdown mistakes do not make the compiler emit an error.** The standard doclet treats many unintended sequences as **ordinary text**. Therefore, passing `javac`/`javadoc` alone does not prove headings were created properly.
 
-### 9.3. Nhầm newline vật lý với paragraph break
+### 9.3. Confusing Physical Newline with Paragraph Break
 
 ```java
 /// First idea.
@@ -727,7 +727,7 @@ Tùy chọn này có trên những bản JDK hỗ trợ, nhưng **không phát h
 class SameParagraph { }
 ```
 
-Ở CommonMark, hai dòng trên thường hiển thị trong **một paragraph**.
+In CommonMark, the two lines above usually display inside **one paragraph**.
 
 ```java
 /// First idea.
@@ -736,11 +736,11 @@ class SameParagraph { }
 class SeparateParagraphs { }
 ```
 
-Dòng `///` trống mới tạo ranh giới paragraph rõ ràng. Không thêm dấu cách cuối dòng để ép hai đoạn độc lập khi có thể biểu diễn bằng blank documentation line.
+An empty `///` line creates a clear paragraph boundary. Do not add trailing spaces to force separate paragraphs when a blank documentation line expresses it cleanly.
 
-### 9.4. Bảng bị vỡ cột hoặc không được nhận diện
+### 9.4. Broken Columns or Unrecognized Tables
 
-**Sai hoặc khó đoán:**
+**Incorrect or unpredictable:**
 
 ```java
 /// Code | Name
@@ -749,9 +749,9 @@ Dòng `///` trống mới tạo ranh giới paragraph rõ ràng. Không thêm d�
 class MissingDelimiterRow { }
 ```
 
-Ở đây **không có delimiter row** theo GFM, nên không tạo bảng hợp lệ chỉ nhờ các dấu `|`.
+Here **there is no delimiter row** per GFM, so `|` characters alone do not build a valid table.
 
-**Đúng:**
+**Correct:**
 
 ```java
 /// | Code | Name  |
@@ -761,18 +761,18 @@ class MissingDelimiterRow { }
 class ValidPipeTable { }
 ```
 
-**Lưu ý thêm:**
+**Additional notes:**
 
-- Mỗi row cần số cột tương ứng. GFM có thể điền/loại bớt cells theo quy tắc riêng, nhưng **đừng dựa vào hành vi sửa sai** trong tài liệu API.
-- Nếu cell chứa dấu `|`, escape phù hợp và **xem HTML output**.
-- Nếu cần bảng phức tạp, nhiều cấp heading hoặc caption, chuyển sang **HTML table có semantic markup**.
-- Không gõ một bảng kiểu spreadsheet với tabs rồi mong doclet tự hiểu là GFM pipe table.
+- Every row needs matching column counts. GFM may pad/drop cells under specific rules, yet **do not rely on error-recovery behavior** in API docs.
+- If a cell contains `|`, escape appropriately and **inspect HTML output**.
+- If needing complex tables, multi-level headers, or captions, switch to an **HTML table with semantic markup**.
+- Do not type a spreadsheet-style tab-delimited table expecting the doclet to recognize a GFM pipe table.
 
-### 9.5. Markdown trong HTML block không hoạt động như mong đợi
+### 9.5. Markdown Inside HTML Blocks Does Not Work as Expected
 
-CommonMark phân biệt **inline HTML** và **HTML block**. Trong một số HTML blocks, text bên trong **không được diễn giải lại bằng Markdown**.
+CommonMark distinguishes **inline HTML** from **HTML blocks**. Inside certain HTML blocks, inner text **is not re-parsed as Markdown**.
 
-Ví dụ:
+Example:
 
 ```java
 /// <table>
@@ -781,9 +781,9 @@ Ví dụ:
 class HtmlBlockExample { }
 ```
 
-Nếu đã chọn **HTML table**, viết **HTML hợp lệ** cho nội dung cells và scope, không trộn bừa `**bold**` theo kỳ vọng trình render GitHub. Có thể dùng `<strong>` khi thực sự cần nhấn mạnh văn bản trong HTML block.
+Once choosing an **HTML table**, write **valid HTML** for cell contents and `scope`, rather than mixing `**bold**` expecting GitHub-style rendering. Use `<strong>` when emphasis inside an HTML block is truly needed.
 
-### 9.6. Đặt `@param` trước bảng/heading thuộc mô tả chung
+### 9.6. Placing `@param` Before a Table/Heading Meant for the General Description
 
 ```java
 /// Returns a result.
@@ -798,9 +798,9 @@ public static String wrongPlacement(int code) {
 }
 ```
 
-Trong Javadoc, sau khi gặp **block tag `@param`**, nội dung tiếp theo có thể được hiểu **là phần giải thích của tag đó**, không còn thuộc main description.
+In Javadoc, once **block tag `@param`** appears, subsequent content may be parsed **as part of that tag's explanation**, no longer belonging to the main description.
 
-Đúng hơn:
+Better:
 
 ```java
 /// Returns a result.
@@ -818,13 +818,13 @@ public static String correctPlacement(int code) {
 }
 ```
 
-Hai method fragments này cần được đặt **bên trong class** khi thực hành. Ví dụ được trình bày để so sánh bố cục documentation, không phải file source độc lập.
+Both method fragments must be placed **inside a class** during practice. They are shown to compare documentation layout, not as standalone source files.
 
-### 9.7. Bảng không có caption: đúng cú pháp nhưng chưa đủ accessibility
+### 9.7. Table Without Caption: Valid Syntax, Insufficient Accessibility
 
-**Không coi GFM pipe table là lời giải cho mọi yêu cầu về truy cập.** Với bảng báo cáo nghiệp vụ quan trọng, nhiều header rows hoặc yêu cầu caption, hãy chọn HTML table với `<caption>` và `<th scope=...>`. Nếu Javadoc output được công khai, cần kiểm tra bằng trình duyệt và công cụ hỗ trợ đọc màn hình khi có yêu cầu.
+**Do not treat GFM pipe tables as the answer to every accessibility requirement.** For critical business-rule tables, multi-row headers, or caption needs, choose an HTML table with `<caption>` and `<th scope=...>`. If Javadoc output is public, inspect using a browser and assistive screen-reader checks when required.
 
-### 9.8. Markdown comment không gắn với declaration
+### 9.8. Markdown Comment Not Attached to a Declaration
 
 ```java
 /// This documentation is before an unrelated statement.
@@ -837,77 +837,77 @@ class ExamplePlacement {
 }
 ```
 
-Không phải mọi comment đều thuộc Javadoc API. Comment `///` phải là một **documentation comment hợp lệ trước một declaration** để xuất hiện trong trang tài liệu. Một comment trong method body dùng để giải thích internal logic thường nên viết `//`.
+Not every comment belongs to Javadoc API docs. A `///` comment must be a **valid documentation comment before a declaration** to appear in documentation pages. A comment inside a method body explaining internal logic should normally use `//`.
 
-## 10. Quy trình kiểm chứng phù hợp cho CI và code review
+## 10. Suitable Verification Workflow for CI and Code Review
 
-### 10.1. Ba lớp kiểm tra
+### 10.1. Three Verification Layers
 
-| Lớp | Công cụ/phương pháp | Phát hiện tốt | Không tự chứng minh |
+| Layer | Tool / Method | Catches Well | Does Not Prove Alone |
 | --- | --- | --- | --- |
-| **Java syntax** | `javac` của JDK 23+ | Mã Java hợp lệ, class chạy được | Heading/table render đúng |
-| **Doclet generation** | `javadoc -Xdoclint:all` | Một số lỗi tags, links, HTML và cấu trúc tài liệu | Mọi lỗi cú pháp Markdown và accessibility |
-| **Rendered documentation** | Mở HTML bằng browser + review accessibility | Bố cục, heading outline, tables, line wrapping và links | Mọi câu mô tả hành vi API là đúng |
+| **Java syntax** | `javac` on JDK 23+ | Valid Java code, runnable class | Accurate heading/table rendering |
+| **Doclet generation** | `javadoc -Xdoclint:all` | Certain tag, link, HTML, and doc structure mistakes | All Markdown syntax and accessibility issues |
+| **Rendered documentation** | Open HTML in browser + accessibility review | Layout, heading outline, tables, line wrapping, links | Accuracy of every API behavior claim |
 
-**Code review** vẫn phải kiểm xem hợp đồng API có khớp implementation, test và tài liệu phiên bản mục tiêu hay không. Markdown làm dễ viết hơn, không thay thế review.
+**Code review** still must verify that the API contract matches the implementation, tests, and target version documentation. Markdown simplifies writing, not reviewing.
 
-### 10.2. Checklist cho mỗi JavaDoc comment
+### 10.2. Checklist for Each JavaDoc Comment
 
 ```text
-[ ] Comment dùng ///, các dòng liên tục không bị chèn dòng trống thường
-[ ] Có câu summary ngắn, đầy đủ trước headings và block tags
-[ ] Heading đầu tiên dùng # và cấp tiếp theo hợp logic
-[ ] Giữa paragraphs có dòng /// trống, không dựa vào newline thường
-[ ] Danh sách có marker nhất quán và thụt lề tương đối đúng
-[ ] Ordered list được dùng cho quy trình có thứ tự
-[ ] Table có header row + delimiter row + đúng số cột dữ liệu
-[ ] Table không cần caption/scope phức tạp; nếu cần thì dùng HTML table
-[ ] Không dựa vào cú pháp extension ngoài CommonMark/GFM tables
-[ ] @param/@return/@throws đúng tên, đúng vị trí ở cuối main description
-[ ] Links tới Java types/members có đích đúng trong generated HTML
-[ ] Không làm lộ thông tin bí mật trong ví dụ/log/cấu hình minh họa
-[ ] javadoc thành công, xem HTML bằng trình duyệt
-[ ] Không cần --enable-preview chỉ vì JEP 467
-[ ] Dùng đúng JDK và standard doclet khi kiểm chứng Javadoc Markdown
+[ ] Comment uses ///, contiguous lines without ordinary blank lines inserted
+[ ] Short, complete summary sentence precedes headings and block tags
+[ ] First heading uses # and subsequent levels are logical
+[ ] Empty /// line separates paragraphs rather than relying on plain newlines
+[ ] Lists use consistent markers and proper relative indentation
+[ ] Ordered lists are used for sequential procedures
+[ ] Tables have header row + delimiter row + matching column count
+[ ] Tables do not need complex captions/scopes; otherwise use HTML table
+[ ] Does not rely on extensions beyond CommonMark/GFM simple tables
+[ ] @param/@return/@throws have right names and sit after main description
+[ ] Links to Java types/members resolve properly in generated HTML
+[ ] No secrets leaked in examples/logs/illustrative configs
+[ ] javadoc succeeds and HTML is inspected in a browser
+[ ] No --enable-preview needed just for JEP 467
+[ ] Correct JDK and standard doclet used when verifying Javadoc Markdown
 ```
 
-### 10.3. Test dương và test âm
+### 10.3. Positive and Negative Tests
 
-| ID | Bước thử | Kỳ vọng |
+| ID | Step | Expected |
 | --- | --- | --- |
-| **T01** | Biên dịch `MarkdownStatusGuide.java` trên JDK 23+ | Không cần preview, mã chạy |
-| **T02** | Chạy `MarkdownStatusGuide.main` | In 3 dòng trạng thái đúng |
-| **T03** | Sinh `javadoc` | Có trang HTML của class |
-| **T04** | Mở HTML class | Headings **Supported states**, **Usage**, **Notes** xuất hiện |
-| **T05** | Kiểm tra bảng ở class | Có 3 columns, 2 rows |
-| **T06** | Kiểm tra bảng ở `label(int)` | Có **Input**, **Result**, 3 rows |
-| **T07** | Kiểm tra danh sách | 3 ordered steps và 3 bullet notes |
-| **T08** | Kiểm tra `label(int)` | Có `@param code`, `@return` thành sections phù hợp |
-| **T09** | Thử bỏ `///` ở dòng trống | Đoạn trước bị tách thành comment khác, không xuất hiện như kỳ vọng |
-| **T10** | Thử xóa delimiter row của một bảng | Không còn bảng GFM hợp lệ |
-| **T11** | Đổi `# Usage` thành `#Usage` | Không còn heading đúng |
-| **T12** | Dùng HTML table có caption/scope | Bảng accessible hơn về mặt cấu trúc HTML |
+| **T01** | Compile `MarkdownStatusGuide.java` on JDK 23+ | No preview needed, code runs |
+| **T02** | Run `MarkdownStatusGuide.main` | Prints 3 accurate status lines |
+| **T03** | Generate `javadoc` | HTML page for class exists |
+| **T04** | Open class HTML | **Supported states**, **Usage**, **Notes** headings appear |
+| **T05** | Check class-level table | Has 3 columns, 2 rows |
+| **T06** | Check table in `label(int)` | Has **Input**, **Result**, 3 rows |
+| **T07** | Check lists | 3 ordered steps and 3 bullet notes |
+| **T08** | Check `label(int)` | Has `@param code`, `@return` in appropriate sections |
+| **T09** | Remove `///` on a blank line | Preceding section splits into another comment, missing from expected docs |
+| **T10** | Delete delimiter row of a table | No longer a valid GFM table |
+| **T11** | Change `# Usage` to `#Usage` | No longer a valid heading |
+| **T12** | Use HTML table with caption/scope | More accessible HTML table structure |
 
-Trong **negative tests T09–T11**, một số trường hợp **không gây lỗi compiler/doclet**, nhưng là **lỗi output đối với yêu cầu của bài**. CI có thể ghi nhận test pass khi *thấy đúng sự khác biệt cần phát hiện*, không chỉ khi lệnh trả exit code khác 0.
+In **negative tests T09–T11**, some cases **do not trigger compiler/doclet errors**, yet are **output defects relative to lesson requirements**. CI can record test passes when *detecting the expected difference*, not only when commands return non-zero exit codes.
 
-### 10.4. Giới hạn khi so sánh HTML giữa các bản JDK
+### 10.4. Limits When Comparing HTML Across JDK Releases
 
-Không nên viết test phụ thuộc chính xác vào số lượng spaces, thứ tự attributes HTML, CSS class hoặc cấp `hN` cụ thể của mọi heading. Standard doclet được phép điều chỉnh outline theo vị trí và phiên bản JDK.
+Avoid writing tests dependent on exact space counts, HTML attribute ordering, CSS classes, or specific `hN` levels for every heading. The standard doclet is allowed to adjust outlines based on position and JDK release.
 
-Ưu tiên xác minh:
+Prioritize verifying:
 
-- **Nội dung logic** (summary, heading text, số rows/columns, parameter semantics).
-- **Có thể truy cập và dùng được** (navigation, links, caption khi cần).
-- **Không bị mất nội dung** do comment bị chia cắt.
-- **Không sai cấu trúc** vì bảng hoặc danh sách không được nhận dạng.
+- **Logical content** (summary, heading text, row/column counts, parameter semantics).
+- **Accessibility and usability** (navigation, links, captions when needed).
+- **No lost content** from split comments.
+- **No broken structure** from unrecognized tables or lists.
 
-Khi cập nhật JDK hoặc đổi Javadoc theme/doclet, **chạy kiểm tra lại HTML thật**, không giả định byte-for-byte output giữ nguyên.
+When upgrading the JDK or changing Javadoc theme/doclet, **re-verify actual HTML**, without assuming byte-for-byte output stays identical.
 
-## 11. Khi nào chuyển nội dung dài sang `doc-files/*.md`?
+## 11. When to Move Long Content to `doc-files/*.md`?
 
-Một class API không nên có hàng chục headings và bảng dài chỉ để mô tả một quy trình vận hành. JavaDoc có thể xử lý **standalone Markdown files** trong thư mục **`doc-files`** để tạo tài liệu bổ sung gắn với package.
+An API class should not hold dozens of headings and huge tables just to explain an operational procedure. JavaDoc can process **standalone Markdown files** under a **`doc-files`** directory to create supplemental documentation attached to a package.
 
-Ví dụ cấu trúc project **do người học tự tạo**:
+Example **learner-created** project structure:
 
 ```text
 src/main/java/
@@ -918,7 +918,7 @@ src/main/java/
       status-codes.md
 ```
 
-Nội dung file `status-codes.md` có thể viết **Markdown trực tiếp**, không cần prefix `///` trên từng dòng:
+The `status-codes.md` file can be written in **direct Markdown**, without `///` prefixes on each line:
 
 ```markdown
 # Status code reference
@@ -939,38 +939,38 @@ The status codes describe **display labels**, not access rights.
 3. Log unexpected values without exposing secrets.
 ```
 
-Đây là cách tách **hướng dẫn dài** khỏi **API contract ngắn**. Theo tài liệu JDK 23, nội dung `doc-files/*.md` được xử lý bằng Markdown; tiêu đề trang thường được suy ra từ **heading đầu tiên**. **Không mặc định front matter dạng YAML/Pandoc sẽ được chuẩn doclet hỗ trợ** — Javadoc tài liệu chính thức nêu rõ những metadata này **không được hỗ trợ**.
+This separates **long guides** from **concise API contracts**. Per JDK 23 docs, `doc-files/*.md` content is processed as Markdown; the page title is normally derived from the **first heading**. **Do not assume YAML/Pandoc-style front matter is supported by the standard doclet**—official Javadoc documentation explicitly states such metadata is **not supported**.
 
-**Khác biệt cần giữ rõ:**
+**Keep distinctions clear:**
 
-| Nơi đặt nội dung | Cách viết | Mục đích |
+| Content Location | How Written | Purpose |
 | --- | --- | --- |
-| Comment cạnh declaration Java | Mỗi dòng bắt đầu `///` | Tài liệu API của class/method/field |
-| `package-info.java` | `///` trên comment trước declaration `package` | Tổng quan package |
-| `doc-files/topic.md` | Markdown bình thường | Hướng dẫn dài thuộc package |
-| Standalone `README.md` | Phụ thuộc hệ thống render README | Hướng dẫn repository, **không tự có nghĩa được xuất thành Javadoc** |
+| Comment beside Java declaration | Every line starts with `///` | API docs for class/method/field |
+| `package-info.java` | `///` on comment before `package` declaration | Package overview |
+| `doc-files/topic.md` | Normal Markdown | Long guide belonging to the package |
+| Standalone `README.md` | Depends on README renderer | Repository guide, **not automatically exported into Javadoc** |
 
-Để liên kết từ tài liệu API tới `doc-files`, dùng URL tương đối đúng cấu trúc publish; sau khi chạy `javadoc` phải mở link thật trong trình duyệt và kiểm tra đường dẫn. Không dùng một đường dẫn trên GitHub README làm bằng chứng đường dẫn tương ứng có trong Javadoc HTML.
+To link from API docs to `doc-files`, use a relative URL matching the published layout; after running `javadoc`, open the real link in a browser to verify the path. Do not treat a path working in a GitHub README as proof that the same path works in Javadoc HTML.
 
-### 11.1. Tiêu đề trong standalone Markdown
+### 11.1. Headings in Standalone Markdown
 
-Trong tài liệu `doc-files/*.md`, bắt đầu bằng `# Status code reference` là hợp lý để xác định tiêu đề trang. Trong `///` comment gắn type hoặc method, vẫn nên có **câu tóm tắt trước**, sau đó các headings `#` để doclet điều chỉnh cấp độ theo HTML page. Hai trường hợp có **mục đích khác nhau**, dù cùng dùng CommonMark.
+In `doc-files/*.md` documents, starting with `# Status code reference` is reasonable for setting the page title. In `///` comments attached to a type or method, still place a **summary sentence first**, then `#` headings so the doclet adjusts levels to the HTML page. Both cases serve **different purposes**, even though both use CommonMark.
 
-### 11.2. Tương thích JDK và công cụ biên tập
+### 11.2. JDK and Editor Compatibility
 
-Khi viết tài liệu mới:
+When writing new documentation:
 
-- Dùng **JDK 23 trở lên** với standard doclet hoặc doclet có hỗ trợ tương thích được xác minh.
-- Kiểm tra IDE và CI thực tế có xử lý `///` Markdown docs chứ không chỉ làm nổi bật comment như `//` thường.
-- Tránh ép preview flags chỉ để docs render — **JEP 467 là tính năng chuẩn**.
-- Với tài liệu quan trọng, thống nhất một build profile `javadoc` trong CI, cùng encoding/charset, và lưu kết quả review/preview.
-- Nếu codebase vẫn biên dịch cho **Java 17 hoặc 21**, đừng mặc định tool `javac` JDK 17/21 có thể xử lý `///` như Javadoc Markdown. Cần điều chỉnh toolchain và chính sách tài liệu theo runtime/compiler đích.
+- Use **JDK 23 or newer** with the standard doclet or a doclet with verified compatibility.
+- Check whether your IDE and CI actually process `///` Markdown docs rather than highlighting them like ordinary `//` comments.
+- Avoid forcing preview flags just to render docs—**JEP 467 is a standard feature**.
+- For important docs, standardize one `javadoc` build profile in CI with encoding/charset, and keep review/preview artifacts.
+- If the codebase still compiles for **Java 17 or 21**, do not assume JDK 17/21 `javac` tools understand `///` as Javadoc Markdown. Adjust toolchain and documentation policy according to target runtime/compiler.
 
-## 12. Bài tập và đáp án định hướng
+## 12. Exercises and Reference Answers
 
-### Bài 1 — Tạo hai đoạn văn
+### Exercise 1 — Create Two Paragraphs
 
-Chuyển đoạn mô tả sau thành **hai paragraphs** trong **một `///` documentation comment**:
+Turn the following description into **two paragraphs** inside **one `///` documentation comment**:
 
 ```text
 Builds a label for display.
@@ -978,7 +978,7 @@ The output uses uppercase characters.
 Do not use this method to authorize a user.
 ```
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```java
 /// Builds a label for display.
@@ -988,23 +988,23 @@ Do not use this method to authorize a user.
 class ParagraphExercise { }
 ```
 
-Hai dòng đầu là một paragraph, phần cảnh báo là paragraph riêng. Nếu muốn ba paragraphs, thêm một `///` trống giữa hai câu đầu.
+The first two lines form one paragraph, and the warning is a separate paragraph. To make three paragraphs, add an empty `///` between the first two sentences.
 
-### Bài 2 — Viết outline có ý nghĩa
+### Exercise 2 — Write a Meaningful Outline
 
-Tạo ba heading về **Input**, **Output** và **Errors** trong một comment, với **Output detail** là mục con của Output.
+Create three headings for **Input**, **Output**, and **Errors** in one comment, with **Output detail** as a subsection of Output.
 
-**Đáp án:** dùng `# Input`, `# Output`, `## Output detail`, `# Errors` sau câu summary; không nhảy trực tiếp sang cấp 4.
+**Answer:** use `# Input`, `# Output`, `## Output detail`, `# Errors` after the summary sentence; do not jump straight to level 4.
 
-### Bài 3 — Đổi danh sách bullet thành ordered
+### Exercise 3 — Switch Bullet List to Ordered
 
-Một API có quy trình:
+An API has a procedure:
 
 ```text
 validate, normalize, save
 ```
 
-**Đáp án:** dùng:
+**Answer:** use:
 
 ```java
 /// To process the input:
@@ -1015,15 +1015,15 @@ validate, normalize, save
 class OrderedExercise { }
 ```
 
-**Tại sao?** Đây là những bước **có thứ tự**, không phải ba đặc điểm ngang hàng.
+**Why?** These are **ordered steps**, not three unordered peer traits.
 
-### Bài 4 — Danh sách lồng nhau
+### Exercise 4 — Nested Lists
 
-Cho hai mode `FAST` và `SAFE`. Mỗi mode có hai đặc điểm. Viết bullet list **hai cấp**.
+Given modes `FAST` and `SAFE`, each with two characteristics, write a **two-level** bullet list.
 
-**Gợi ý:** mỗi item cấp cha bắt đầu `/// - FAST` / `/// - SAFE`; các ý con dùng `///   - ...` với indentation đủ để parser đặt dưới item tương ứng. Preview HTML để xác nhận.
+**Hint:** each parent item starts with `/// - FAST` / `/// - SAFE`; child points use `///   - ...` with enough indentation for the parser to nest them under the parent item. Preview HTML to confirm.
 
-### Bài 5 — Sửa bảng không có delimiter row
+### Exercise 5 — Fix a Table Missing Its Delimiter Row
 
 ```java
 /// | Name | Value |
@@ -1032,13 +1032,13 @@ Cho hai mode `FAST` và `SAFE`. Mỗi mode có hai đặc điểm. Viết bullet
 class MissingTableHeaderSeparator { }
 ```
 
-**Đáp án:** thêm `/// |------|-------|` giữa hàng header và hàng dữ liệu; có thể bổ sung dòng `///` trống trước bảng để tách paragraph.
+**Answer:** insert `/// |------|-------|` between the header row and data rows; optionally add an empty `///` line before the table to separate paragraphs.
 
-### Bài 6 — Căn lề số liệu
+### Exercise 6 — Align Numeric Data
 
-Viết bảng có hai cột **Mode** và **Timeout (ms)**, cột thứ hai **căn phải**.
+Write a table with two columns **Mode** and **Timeout (ms)**, with the second column **right-aligned**.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```java
 /// | Mode | Timeout (ms) |
@@ -1048,15 +1048,15 @@ Viết bảng có hai cột **Mode** và **Timeout (ms)**, cột thứ hai **că
 class NumericTableExercise { }
 ```
 
-Giải thích: `:` ở **phải** delimiter cho cột thứ hai.
+Explanation: `:` on the **right** of the delimiter for the second column.
 
-### Bài 7 — Bảng cần caption
+### Exercise 7 — Table Needing a Caption
 
-Một nhóm cần bảng gồm **Code**, **Meaning** cùng caption “Public operation statuses” để đáp ứng quy tắc accessibility. Có thể chỉ dùng GFM pipe table không?
+A team needs a table with **Code**, **Meaning** plus the caption “Public operation statuses” to meet accessibility rules. Can you use only a GFM pipe table?
 
-**Đáp án:** không nên. Bảng GFM đơn giản không có cú pháp caption đầy đủ theo Javadoc; dùng HTML `<table>`, `<caption>` và `<th scope="col">` trong `///` docs.
+**Answer:** you should not. Simple GFM tables lack full caption syntax per Javadoc; use HTML `<table>`, `<caption>`, and `<th scope="col">` inside `///` docs.
 
-### Bài 8 — Đoạn văn mất khi sinh docs
+### Exercise 8 — Paragraph Lost When Generating Docs
 
 ```java
 /// Describes an operation.
@@ -1066,50 +1066,50 @@ Một nhóm cần bảng gồm **Code**, **Meaning** cùng caption “Public ope
 class LostDocs { }
 ```
 
-**Đáp án:** thay dòng trống thật bằng **`///`** để toàn bộ nội dung trở thành **một** Markdown documentation comment. Mở output HTML để xác minh đoạn summary không bị mất.
+**Answer:** replace the real blank line with **`///`** so all content forms **one** Markdown documentation comment. Open output HTML to verify the summary did not vanish.
 
-### Bài 9 — Vị trí JavaDoc block tags
+### Exercise 9 — JavaDoc Block Tag Placement
 
-Một method có `@param` rồi mới đến `# Examples`. Tại sao heading có thể xuất hiện sai chỗ?
+A method has `@param` followed by `# Examples`. Why might the heading appear in the wrong place?
 
-**Đáp án:** block tag **kết thúc main description**; phần sau có thể nằm trong text của block tag gần nhất. Đưa heading/paragraph/list/table **lên trước** `@param` và `@return`.
+**Answer:** block tags **end the main description**; subsequent lines can fall inside the text of the nearest block tag. Move headings/paragraphs/lists/tables **before** `@param` and `@return`.
 
-### Bài 10 — Comment nào cần preview?
+### Exercise 10 — Which Comment Needs Preview?
 
-Chương trình Java 23 chỉ có `///` Markdown docs, `switch` expression chuẩn và `List.of`. Có cần bật `--enable-preview` không?
+A Java 23 program only uses `///` Markdown docs, standard `switch` expressions, and `List.of`. Do you need `--enable-preview`?
 
-**Đáp án:** **không**. JEP 467 là tính năng chuẩn từ Java 23; các API/cú pháp còn lại đã ổn định từ trước. Không dùng flags preview để giải quyết một vấn đề không liên quan.
+**Answer:** **no**. JEP 467 is a standard feature since Java 23; the remaining APIs/syntax were already stable earlier. Do not apply preview flags to solve an unrelated issue.
 
-### Bài 11 — Kiểm chứng trên JDK hiện hành
+### Exercise 11 — Verifying on a Current JDK
 
-Bạn sinh tài liệu bằng JDK 25 rồi thấy một heading xuất ra với tag HTML khác một project cũ dùng JDK 23. Điều này có nhất thiết là lỗi?
+You generate docs with JDK 25 and see a heading emitted with a different HTML tag than an older project on JDK 23. Is that necessarily a bug?
 
-**Đáp án:** không. Standard doclet **điều chỉnh heading level theo vị trí** và output HTML/CSS có thể tiến hóa. Nên kiểm tra **outline logic**, nội dung, links và accessibility thay vì cố định một thẻ `hN` cho mọi phiên bản.
+**Answer:** no. The standard doclet **adjusts heading levels by position** and HTML/CSS output can evolve. Check **logical outline**, content, links, and accessibility rather than pinning a specific `hN` tag across all releases.
 
-### Bài 12 — Tạo mini API documentation hoàn chỉnh
+### Exercise 12 — Build a Complete Mini API Documentation
 
-Tự viết `PriorityLabel.java` có method `label(int priority)`. Yêu cầu:
+Write `PriorityLabel.java` with method `label(int priority)`. Requirements:
 
-1. Câu summary rõ ràng.
-2. Hai headings `# Values` và `# Examples`.
-3. Một paragraph giải thích code ngoài miền.
-4. Một bảng GFM gồm **3 cột**, **ít nhất 3 rows**.
-5. Một numbered list gồm **3 bước**.
-6. `@param` và `@return` ở cuối comment của method.
-7. `javac` và `javadoc -Xdoclint:all` không cần preview; HTML render đúng.
+1. Clear summary sentence.
+2. Two headings `# Values` and `# Examples`.
+3. A paragraph explaining out-of-range codes.
+4. A GFM table with **3 columns** and **at least 3 rows**.
+5. A numbered list with **3 steps**.
+6. `@param` and `@return` at the end of the method comment.
+7. `javac` and `javadoc -Xdoclint:all` without preview; HTML renders properly.
 
-**Tiêu chí tự chấm:** nội dung API phải **đúng với implementation**, ngoài việc có đủ yếu tố Markdown. Dùng `///` trống để phân ranh paragraph/list/table, kiểm đúng số cột và mở tài liệu HTML đã sinh để xác nhận.
+**Self-grading criteria:** API content must **match the implementation**, in addition to containing all Markdown elements. Use empty `///` lines to separate paragraphs/lists/tables, check column counts, and open generated HTML to verify.
 
-## 13. Tài liệu chính thức để đối chiếu
+## 13. Official Documentation for Cross-Checking
 
-- [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): bản JEP chuẩn hóa Javadoc Markdown trong **Java 23**, mục tiêu và phạm vi.
-- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): cú pháp `///`, paragraph, headings, links, bảng GFM, tags và cách kiểm output.
-- [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): quy định comment placement, summary, JavaDoc tags, Markdown headings và tables.
-- [Oracle JDK 23 — `javadoc` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): CLI sinh API docs, encoding, doclint và cảnh báo dangling documentation comments.
-- [Oracle JDK 25 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/25/javadoc/using-markdown-documentation-comments.html): khẳng định hỗ trợ vẫn tiếp tục trên JDK mới hơn Java 23.
-- [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): đối chiếu cú pháp và quy tắc còn giá trị trong bộ JDK hiện hành.
-- [CommonMark Specification](https://spec.commonmark.org/0.31.2/): quy tắc heading, paragraph, lists, indentation và code spans.
-- [GitHub Flavored Markdown Specification — Tables extension](https://github.github.com/gfm/#tables-extension-): cú pháp bảng `|`, delimiter rows và alignment. JavaDoc chỉ cam kết hỗ trợ **simple tables** theo extension này, không phải mọi tính năng trong hệ sinh thái GitHub.
-- [Oracle JDK 25 — `javadoc` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): công cụ sinh tài liệu và những tùy chọn còn được hỗ trợ trên JDK mới.
+- [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): JEP standardizing Javadoc Markdown in **Java 23**, goals and scope.
+- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): `///` syntax, paragraphs, headings, links, GFM tables, tags, and output verification.
+- [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): rules for comment placement, summary, JavaDoc tags, Markdown headings, and tables.
+- [Oracle JDK 23 — `javadoc` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): CLI for generating API docs, encoding, doclint, and dangling documentation comment warnings.
+- [Oracle JDK 25 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/25/javadoc/using-markdown-documentation-comments.html): confirms continued support on JDKs newer than Java 23.
+- [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): cross-check syntax and rules remaining valid in current JDKs.
+- [CommonMark Specification](https://spec.commonmark.org/0.31.2/): heading, paragraph, list, indentation, and code span rules.
+- [GitHub Flavored Markdown Specification — Tables extension](https://github.github.com/gfm/#tables-extension-): pipe `|` table syntax, delimiter rows, and alignment. JavaDoc commits only to supporting **simple tables** from this extension, not every GitHub ecosystem feature.
+- [Oracle JDK 25 — `javadoc` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): documentation tool and options still supported on newer JDKs.
 
-**Tổng kết:** Từ **Java 23**, Javadoc hỗ trợ Markdown comment bắt đầu bằng **`///`** nhờ **JEP 467 đã chuẩn hóa**, nên **không cần `--enable-preview`**. Trong một comment hợp lệ, dùng **`#`/`##`** để tạo heading, **`///` trống** để tách paragraphs, **`-` và `1.`** để tạo lists, và **GFM `|` tables** để hiển thị dữ liệu đơn giản. Khi bảng cần **caption hoặc accessibility nâng cao**, dùng HTML table. Luôn đặt **mô tả chung trước `@param`/`@return`**, sinh HTML bằng `javadoc` và **xem kết quả thật**; compiler/build thành công không chứng minh Markdown hiển thị đúng ý.
+**Summary:** Since **Java 23**, Javadoc supports Markdown comments starting with **`///`** via **standardized JEP 467**, so **`--enable-preview` is not needed**. Inside a valid comment, use **`#`/`##`** for headings, **empty `///`** to separate paragraphs, **`-` and `1.`** for lists, and **GFM `|` tables** for simple data. When tables need **captions or enhanced accessibility**, use HTML tables. Always put **general descriptions before `@param`/`@return`**, generate HTML with `javadoc`, and **inspect real output**; compiler/build success does not prove Markdown renders as intended.

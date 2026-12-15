@@ -1,52 +1,52 @@
-# `ShutdownOnSuccess` và cách lấy kết quả thành công đầu tiên
+# `ShutdownOnSuccess` and Getting the First Successful Result
 
-> **Chương:** Structured Concurrency  
-> **Module:** `JAVA_VERSION_JAVA24` — khảo sát các khả năng Java 24 có giá trị khi phát triển trên JDK mới, phân biệt API chuẩn với preview, kiểm thử đúng đắn và lựa chọn hướng nâng cấp.  
-> **Mốc cập nhật:** 29/11/2026. `StructuredTaskScope.ShutdownOnSuccess` thuộc **Structured Concurrency (Fourth Preview) của JDK 24**, nhưng **không còn là API để viết mã mới** trên JDK 25–27. Kể từ JDK 25, Java chuyển sang mô hình `StructuredTaskScope.open(Joiner...)`. Trên **JDK 27**, chính sách tương ứng là **`Joiner.anySuccessfulOrThrow()`** thuộc **Seventh Preview, JEP 533**. Phần thực hành mới của bài ưu tiên API JDK 27 và có ghi rõ yêu cầu `--enable-preview`.
+> **Chapter:** Structured Concurrency  
+> **Module:** `JAVA_VERSION_JAVA24` — exploring Java 24 capabilities that remain valuable when developing on newer JDKs, distinguishing standard APIs from previews, proper testing, and choosing upgrade paths.  
+> **Updated:** 29/11/2026. `StructuredTaskScope.ShutdownOnSuccess` belongs to **JDK 24's Structured Concurrency (Fourth Preview)**, but **is no longer the API for writing new code** on JDK 25–27. Starting in JDK 25, Java moved to the `StructuredTaskScope.open(Joiner...)` model. On **JDK 27**, the corresponding policy is **`Joiner.anySuccessfulOrThrow()`** under **Seventh Preview, JEP 533**. The new hands-on section of this lesson prioritizes the JDK 27 API and explicitly notes the `--enable-preview` requirement.
 
-## 1. Tình huống: có nhiều nguồn, chỉ cần một kết quả hợp lệ
+## 1. Scenario: Multiple Sources, Only One Valid Result Needed
 
-Giả sử dịch vụ nhận truy vấn và có thể đọc dữ liệu từ nhiều bản sao độc lập. Mỗi bản sao có độ trễ và nguy cơ thất bại riêng. Nếu **bất kỳ bản sao nào cung cấp kết quả hợp lệ** thì có thể trả về ngay, không cần đợi tất cả:
+Suppose a service receives a query and can read data from multiple independent replicas. Each replica has its own latency and risk of failure. Once **any replica supplies a valid result**, it can return immediately without waiting for all of them:
 
-- Nguồn A phản hồi lỗi nhanh.
-- Nguồn B hoàn tất thành công sau đó.
-- Nguồn C vẫn đang thực hiện I/O; kết quả của C không còn cần thiết.
+- Source A quickly returns an error.
+- Source B completes successfully afterward.
+- Source C is still performing I/O; C's result is no longer needed.
 
-Chính sách **first successful result** có ba mục tiêu: tiếp tục chờ khi **một task thất bại**, chấp nhận **task đầu tiên hoàn tất thành công**, và yêu cầu hủy các task còn lại. Trong Java 24, `ShutdownOnSuccess` thể hiện chính sách này; trong các vòng preview mới, một `Joiner` phụ trách chính sách.
+The **first successful result** policy has three goals: continue waiting when **a task fails**, accept **the first task that completes successfully**, and request cancellation of the remaining tasks. In Java 24, `ShutdownOnSuccess` expresses this policy; in newer preview rounds, a `Joiner` handles the policy.
 
 ```mermaid
 flowchart TD
-    R["Request: tìm một kết quả khả dụng"] --> S["StructuredTaskScope (một scope)"]
-    S --> A["Subtask A: lỗi"]
-    S --> B["Subtask B: thành công"]
-    S --> C["Subtask C: còn xử lý"]
-    A --> W["Tiếp tục chờ kết quả thành công"]
-    B --> J["Joiner ghi nhận thành công"]
+    R["Request: find one available result"] --> S["StructuredTaskScope (one scope)"]
+    S --> A["Subtask A: error"]
+    S --> B["Subtask B: success"]
+    S --> C["Subtask C: still processing"]
+    A --> W["Continue waiting for a successful result"]
+    B --> J["Joiner records success"]
     J --> X["Cancel / interrupt C"]
-    X --> CL["close(): chờ task của scope kết thúc"]
-    CL --> OUT["Trả giá trị của B"]
+    X --> CL["close(): wait for scope tasks to finish"]
+    CL --> OUT["Return B's value"]
 ```
 
-**Điểm dễ nhầm:** “Thành công đầu tiên” không phải “hoàn tất đầu tiên”. Nếu A là task đầu tiên kết thúc **nhưng ném exception**, chính sách chưa được thỏa mãn và tiếp tục chờ B/C. “Thành công” ở đây có nghĩa **Callable hoàn tất bình thường**. Một phản hồi HTTP 500 được trả về dưới dạng đối tượng bình thường vẫn được coi là task thành công **nếu code không đánh dấu nó là thất bại**.
+**Common pitfall:** "First successful" does not mean "first completed". If A is the first task to finish **but throws an exception**, the policy is not yet satisfied and continues waiting for B/C. "Success" here means the **`Callable` completes normally**. An HTTP 500 response returned as a normal object is still treated as a successful task **if the code does not mark it as a failure**.
 
-## 2. Vòng đời API: Java 24, 25, 26 và 27 không dùng cùng một cú pháp
+## 2. API Lifecycle: Java 24, 25, 26, and 27 Do Not Share the Same Syntax
 
-Structured Concurrency vẫn là **preview API** đến Java 27, không có bảo đảm ổn định chữ ký giữa các vòng preview. Vì vậy, code đúng ở JDK 24 có thể không biên dịch trên JDK 25+, và code dùng API JDK 25/26 có thể cần sửa khi chuyển sang 27.
+Structured Concurrency remains a **preview API** through Java 27, with no signature stability guarantee across preview rounds. Therefore, code valid on JDK 24 may not compile on JDK 25+, and code using JDK 25/26 APIs may need changes when moving to 27.
 
-| JDK | JEP / trạng thái | Cách lấy kết quả thành công đầu tiên | Điều quan trọng |
+| JDK | JEP / Status | How to Get the First Successful Result | Important Notes |
 |---|---|---|---|
-| **24** | [JEP 499](https://openjdk.org/jeps/499) — **Fourth Preview** | `new StructuredTaskScope.ShutdownOnSuccess<T>()` → `fork(...)` → `join()` → `result()` | Scope là class có subclass chính sách; kết quả đọc bằng lời gọi **riêng** `result()`. |
-| **25** | [JEP 505](https://openjdk.org/jeps/505) — **Fifth Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulResultOrThrow())` → `fork(...)` → `join()` | API chuyển sang scope interface và Joiner; `join()` trả kết quả. Tên factory chứa **Result**. Khi thất bại có `StructuredTaskScope.FailedException`. |
-| **26** | [JEP 525](https://openjdk.org/jeps/525) — **Sixth Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulOrThrow())` → `join()` | Tên factory bỏ từ **Result**. `join()` thất bại thường bọc trong `StructuredTaskScope.FailedException`. |
-| **27** | [JEP 533](https://openjdk.org/jeps/533) — **Seventh Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulOrThrow())` → `join()` | Scope thêm tham số kiểu exception, `join()` có thể ném **`ExecutionException`**; hỗ trợ Joiner overload để chọn loại exception. Vẫn **preview**. |
+| **24** | [JEP 499](https://openjdk.org/jeps/499) — **Fourth Preview** | `new StructuredTaskScope.ShutdownOnSuccess<T>()` → `fork(...)` → `join()` → `result()` | Scope is a class with policy subclasses; result is read via a **separate** `result()` call. |
+| **25** | [JEP 505](https://openjdk.org/jeps/505) — **Fifth Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulResultOrThrow())` → `fork(...)` → `join()` | API shifted to scope interface and Joiner; `join()` returns the result. Factory name includes **Result**. On failure throws `StructuredTaskScope.FailedException`. |
+| **26** | [JEP 525](https://openjdk.org/jeps/525) — **Sixth Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulOrThrow())` → `join()` | Factory name dropped **Result**. Failed `join()` typically wraps in `StructuredTaskScope.FailedException`. |
+| **27** | [JEP 533](https://openjdk.org/jeps/533) — **Seventh Preview** | `StructuredTaskScope.open(Joiner.<T>anySuccessfulOrThrow())` → `join()` | Scope adds an exception type parameter; `join()` can throw **`ExecutionException`**; supports Joiner overload to choose exception type. Still **preview**. |
 
-**Không sao chép tên factory qua các phiên bản.** Đặc biệt, `ShutdownOnSuccess` là khái niệm lịch sử cần hiểu để nâng cấp Java 24, **không phải lớp nên dùng trên JDK 27**. Tương tự, câu lệnh `Joiner.anySuccessfulResultOrThrow()` của Java 25 không phải tên factory hiện hành của JDK 27.
+**Do not copy factory names across versions.** In particular, `ShutdownOnSuccess` is a historical concept to understand for upgrading Java 24, **not a class to use on JDK 27**. Likewise, Java 25's `Joiner.anySuccessfulResultOrThrow()` is not the current factory name in JDK 27.
 
-Các thay đổi trên thuộc **API thư viện preview**. Virtual threads (JDK 21+, JEP 444) đã chuẩn, nhưng việc chạy mỗi subtask trên virtual thread **không tự làm StructuredTaskScope thành API chuẩn**.
+These changes belong to the **preview library API**. Virtual threads (JDK 21+, JEP 444) are standard, but running each subtask on a virtual thread **does not make `StructuredTaskScope` a standard API**.
 
-## 3. Cách `ShutdownOnSuccess` hoạt động trong JDK 24
+## 3. How `ShutdownOnSuccess` Works in JDK 24
 
-Đây là **đoạn mã lịch sử chỉ dành cho đúng JDK 24**; nó được đưa vào để nhận diện/chuyển đổi hệ thống Java 24 cũ, không phải mẫu khuyến nghị cho sản phẩm mới.
+This is a **historical snippet solely for JDK 24**; it is included for recognizing and migrating legacy Java 24 systems, not as a recommended pattern for new products.
 
 File `LegacyShutdownOnSuccess24.java`:
 
@@ -57,10 +57,10 @@ import java.util.concurrent.StructuredTaskScope;
 public final class LegacyShutdownOnSuccess24 {
     static String fetch(String source) throws InterruptedException {
         if (source.equals("A")) {
-            throw new IllegalStateException("A không khả dụng");
+            throw new IllegalStateException("A unavailable");
         }
         Thread.sleep(100);
-        return "Kết quả từ " + source;
+        return "Result from " + source;
     }
 
     static String firstSuccess()
@@ -82,29 +82,29 @@ public final class LegacyShutdownOnSuccess24 {
 }
 ```
 
-Trong mô hình JDK 24:
+In the JDK 24 model:
 
-1. `ShutdownOnSuccess<String>` mở scope, mặc định tạo **virtual thread** cho từng subtask.
-2. `fork(...)` tạo những subtask cùng loại kết quả `String`.
-3. `join()` dừng chờ khi một subtask thành công **hoặc tất cả subtasks đã hoàn tất**; không phải chỉ khi mọi subtask thành công.
-4. `result()` trả kết quả thành công đã ghi nhận. Nếu tất cả subtasks **thất bại**, phương thức ném `ExecutionException` với nguyên nhân từ **một trong** các thất bại; không hứa chứa đủ mọi lỗi.
-5. Khi có thành công, scope được **shutdown**: các luồng chưa hoàn tất bị gửi tín hiệu ngắt, và owner thread có thể thoát khỏi `join()`. Tuy nhiên `close()` trong `try-with-resources` vẫn chờ các subtask thực sự kết thúc.
+1. `ShutdownOnSuccess<String>` opens a scope, creating a **virtual thread** for each subtask by default.
+2. `fork(...)` creates subtasks with the same `String` result type.
+3. `join()` stops waiting when one subtask succeeds **or all subtasks have finished**; not only when all subtasks succeed.
+4. `result()` returns the recorded successful result. If all subtasks **fail**, the method throws `ExecutionException` with a cause from **one of** the failures; it does not promise to include all errors.
+5. Upon success, the scope is **shut down**: incomplete threads are sent an interrupt signal, and the owner thread may exit `join()`. However, `close()` in `try-with-resources` still waits for subtasks to actually finish.
 
-Chạy bài thực hành này **bằng JDK 24**:
+Run this exercise **with JDK 24**:
 
 ```bash
-# Chỉ với javac và java thuộc JDK 24
+# Only with javac and java from JDK 24
 javac --enable-preview --release 24 LegacyShutdownOnSuccess24.java
 java --enable-preview LegacyShutdownOnSuccess24
 ```
 
-Vì B và C đều có thể thành công sau một thời gian ngắn, tên nguồn được chọn **không cố định**; kết quả là của subtask thành công được ghi nhận trước trong lần chạy đó. Không lấy log có thứ tự nhất định làm bằng chứng về thứ tự scheduling. Không dùng `--enable-preview --release 24` trên `javac` JDK 27 để kích hoạt “preview cũ”: cờ preview chỉ được hỗ trợ với **release của compiler đang chạy**.
+Since both B and C can succeed after a short time, the chosen source name is **not deterministic**; the result belongs to whichever successful subtask was recorded first on that run. Do not treat ordered logs as proof of scheduling order. Do not pass `--enable-preview --release 24` to JDK 27's `javac` to enable an "old preview": preview flags are only supported for the **release of the running compiler**.
 
-## 4. Mẫu hiện hành trên JDK 27: `Joiner.anySuccessfulOrThrow()`
+## 4. Current Pattern on JDK 27: `Joiner.anySuccessfulOrThrow()`
 
-Java 27 định nghĩa `StructuredTaskScope<T, R, R_X extends Throwable>` là interface preview. `Joiner.anySuccessfulOrThrow()` chọn kết quả từ **bất kỳ subtask thành công nào** và hủy scope ngay khi có một subtask thành công. `join()` trả trực tiếp `T` hoặc ném `ExecutionException` nếu tất cả thất bại.
+Java 27 defines `StructuredTaskScope<T, R, R_X extends Throwable>` as a preview interface. `Joiner.anySuccessfulOrThrow()` selects the result from **any successful subtask** and cancels the scope as soon as one subtask succeeds. `join()` returns `T` directly or throws `ExecutionException` if all fail.
 
-File `FirstSuccess27.java` — ví dụ hoàn chỉnh **dành cho JDK 27**:
+File `FirstSuccess27.java` — complete example **for JDK 27**:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -113,18 +113,18 @@ import java.util.concurrent.StructuredTaskScope.Joiner;
 
 public final class FirstSuccess27 {
     static String failedReplica() {
-        throw new IllegalStateException("Replica A lỗi");
+        throw new IllegalStateException("Replica A failed");
     }
 
     static String successfulReplica() throws InterruptedException {
         Thread.sleep(80);
-        return "Replica B: dữ liệu hợp lệ";
+        return "Replica B: valid data";
     }
 
     static String slowReplica() throws InterruptedException {
-        // Thread.sleep phản ứng với interrupt khi scope bị cancel.
+        // Thread.sleep responds to interrupt when the scope is cancelled.
         Thread.sleep(5_000);
-        return "Replica C: kết quả chậm";
+        return "Replica C: slow result";
     }
 
     static String firstSuccess()
@@ -136,7 +136,7 @@ public final class FirstSuccess27 {
             scope.fork(FirstSuccess27::slowReplica);
 
             return scope.join();
-        } // close() đợi các subtask còn chạy kết thúc.
+        } // close() waits for still-running subtasks to terminate.
     }
 
     public static void main(String[] args) throws Exception {
@@ -145,22 +145,22 @@ public final class FirstSuccess27 {
 }
 ```
 
-Kết quả kỳ vọng khi runtime hoạt động bình thường:
+Expected output when the runtime behaves normally:
 
 ```text
-Replica B: dữ liệu hợp lệ
+Replica B: valid data
 ```
 
-Ở ví dụ này chỉ B trả về thành công trước khi C hết thời gian sleep, nên giá trị chọn là của B. A ném exception trước nhưng **không** khiến scope dừng. Khi B thành công, Joiner yêu cầu cancel C; nếu C đang `sleep` thì nó nhận `InterruptedException` và kết thúc. Nếu C chưa được khởi chạy do scope bị cancel rất sớm, nó cũng không có kết quả cần chờ.
+In this example, only B returns successfully before C's sleep expires, so B's value is chosen. A throws an exception earlier, yet does **not** cause the scope to stop. When B succeeds, the Joiner requests cancellation of C; if C is currently in `sleep`, it receives `InterruptedException` and exits. If C has not started yet because the scope was cancelled very early, it has no result to wait for either.
 
-**Các bước chính:**
+**Key steps:**
 
-- `StructuredTaskScope.open(Joiner.<String>anySuccessfulOrThrow())` chọn chính sách **any-success**, không cần tạo subclass `ShutdownOnSuccess`.
-- `scope.fork(...)` tạo các subtask; mặc định dùng virtual threads. Các công việc có thể chạy đồng thời và không có thứ tự hoàn tất cố định.
-- `scope.join()` trả kết quả ngay khi có thành công, nếu không phải chờ **tất cả** các subtask thất bại mới ném `ExecutionException`.
-- `try-with-resources` đóng scope trên mọi đường đi, nhưng **đóng không có nghĩa chỉ gửi interrupt rồi bỏ mặc task**: nó chờ các luồng của scope kết thúc thật.
+- `StructuredTaskScope.open(Joiner.<String>anySuccessfulOrThrow())` selects the **any-success** policy without subclassing `ShutdownOnSuccess`.
+- `scope.fork(...)` creates subtasks using virtual threads by default. Tasks can run concurrently with no fixed completion order.
+- `scope.join()` returns a result immediately upon a success; otherwise it must wait for **all** subtasks to fail before throwing `ExecutionException`.
+- `try-with-resources` closes the scope on all paths, and **closing does not mean merely sending an interrupt and abandoning tasks**: it waits for the scope's threads to actually finish.
 
-### 4.1. Cách biên dịch và chạy trên JDK 27
+### 4.1. How to Compile and Run on JDK 27
 
 ```bash
 java --version
@@ -169,28 +169,28 @@ javac --enable-preview --release 27 -Xlint:preview FirstSuccess27.java
 java --enable-preview FirstSuccess27
 ```
 
-Điều kiện: cả `java` và `javac` thực tế phải thuộc **JDK 27**, không chỉ cài JDK 27 ở đâu đó trong máy. `-Xlint:preview` giúp hiển thị những chỗ dùng preview, **không thay thế** `--enable-preview`. Mã dùng API preview có thể cần biên dịch lại và điều chỉnh source khi nâng sang JDK mới; không dùng class file preview một release với JVM của release khác.
+Requirement: both `java` and `javac` must actually belong to **JDK 27**, not merely having JDK 27 installed somewhere on the machine. `-Xlint:preview` helps display preview usages, **not replace** `--enable-preview`. Code using preview APIs may need recompilation and source edits when upgrading to a newer JDK; do not use preview class files from one release with another release's JVM.
 
-## 5. Một thành công, một thất bại hoặc không task nào: bảng ngữ nghĩa
+## 5. One Success, One Failure, or No Tasks: Semantics Table
 
-| Tình huống | Kết quả trên JDK 24 với `ShutdownOnSuccess` | Kết quả trên JDK 27 với `Joiner.anySuccessfulOrThrow()` |
+| Situation | Outcome on JDK 24 with `ShutdownOnSuccess` | Outcome on JDK 27 with `Joiner.anySuccessfulOrThrow()` |
 |---|---|---|
-| A thành công, B còn chạy | `join()` dừng; `result()` trả A. Scope shutdown B. | `join()` trả A; Joiner cancel B. |
-| A thất bại, B tiếp tục và thành công | Vẫn đợi B; `result()` trả B. | Vẫn đợi B; `join()` trả B. |
-| A và B đều thất bại | `result()` ném `ExecutionException` sau `join()`. | `join()` ném `ExecutionException`. |
-| Không có subtask nào | `result()` báo trạng thái không có kết quả; không nên xây logic dựa vào trường hợp rỗng. | `join()` ném `ExecutionException` với `NoSuchElementException` là cause. |
-| Một subtask thành công với giá trị `null` | Callable hoàn tất bình thường vẫn được coi là thành công. | Tương tự, kết quả `null` vẫn có thể được coi là thành công; nếu nghiệp vụ yêu cầu khác `null`, phải validate trong subtask. |
-| Một subtask không đáp ứng `interrupt` | `close()` có thể đợi lâu dù `join()` đã có kết quả. | **Vẫn vậy**; cấu trúc scope không biến hủy task thành cưỡng bức dừng. |
-| Owner thread bị interrupt khi chờ | `join()` có thể ném `InterruptedException`; scope vẫn phải đóng. | `join()` có thể ném `InterruptedException`; `try-with-resources` tiếp tục đóng scope. |
+| A succeeds, B still running | `join()` stops; `result()` returns A. Scope shuts down B. | `join()` returns A; Joiner cancels B. |
+| A fails, B continues and succeeds | Still waits for B; `result()` returns B. | Still waits for B; `join()` returns B. |
+| Both A and B fail | `result()` throws `ExecutionException` after `join()`. | `join()` throws `ExecutionException`. |
+| No subtasks forked | `result()` reports no result state; do not build logic around the empty case. | `join()` throws `ExecutionException` with `NoSuchElementException` as cause. |
+| One subtask succeeds with `null` | A `Callable` completing normally is still considered a success. | Similarly, a `null` result can still count as success; if business logic requires non-`null`, validate inside the subtask. |
+| One subtask ignores `interrupt` | `close()` may wait a long time even though `join()` already has a result. | **Still the same**; scope structure does not turn task cancellation into forcible termination. |
+| Owner thread interrupted while waiting | `join()` can throw `InterruptedException`; scope must still close. | `join()` can throw `InterruptedException`; `try-with-resources` still closes the scope. |
 
-**Không được suy ra “first-success” là “first acceptable business response”.** Trong bài toán hai dịch vụ HTTP, muốn bỏ qua response rỗng, status 500, checksum sai hoặc quá hạn dữ liệu, cần **tạo failure** từ chúng ở *bên trong callable* thay vì trả một giá trị không hợp lệ như kết quả thành công.
+**Do not equate "first-success" with "first acceptable business response".** In a two-HTTP-service scenario, to ignore empty responses, HTTP 500 statuses, bad checksums, or stale data, you must **produce a failure** for them *inside the callable* rather than returning an invalid value as a successful outcome.
 
-## 6. Kiểm soát điều kiện thành công theo nghiệp vụ
+## 6. Controlling Business-Level Success Criteria
 
-Mặc định policy chỉ nhìn thấy kết quả **thành công/thất bại của task** chứ không hiểu mã trạng thái HTTP, độ tin cậy hay phiên bản dữ liệu. Cách làm đúng là định nghĩa một **hợp đồng hợp lệ** cho mỗi subtask:
+By default, the policy only sees **task success/failure** and does not understand HTTP status codes, reliability, or data versions. The right approach is to define a **validity contract** for each subtask:
 
 ```java
-// Các kiểu/method minh họa độc lập, không phải một ví dụ file hoàn chỉnh.
+// Standalone illustrative types/methods, not a complete file example.
 record Candidate(String source, String payload, boolean verified) {}
 
 static Candidate requireUsable(Candidate candidate) {
@@ -198,34 +198,34 @@ static Candidate requireUsable(Candidate candidate) {
             || !candidate.verified()
             || candidate.payload() == null
             || candidate.payload().isBlank()) {
-        throw new IllegalArgumentException("Kết quả không đạt yêu cầu");
+        throw new IllegalArgumentException("Result does not meet requirements");
     }
     return candidate;
 }
 ```
 
-Sau đó tạo subtask:
+Then fork the subtasks:
 
 ```java
 scope.fork(() -> requireUsable(fetchFrom("primary")));
 scope.fork(() -> requireUsable(fetchFrom("replica")));
 ```
 
-Hai dòng này minh họa việc **bọc** hàm lấy dữ liệu `fetchFrom` trong logic validation; chúng cần được đặt trong một scope đã khai báo kiểu `Candidate` và một hàm `fetchFrom` do ứng dụng cung cấp. Một bản sao trả dữ liệu sai sẽ ném exception và **không thể thắng** cuộc đua chỉ vì phản hồi nhanh.
+These two lines illustrate **wrapping** the data-fetching function `fetchFrom` in validation logic; they must be placed inside a scope with `Candidate` declared and an application-provided `fetchFrom` method. A replica returning bad data will throw an exception and **cannot win** the race merely by responding quickly.
 
-Phân biệt hai chính sách:
+Distinguish two policies:
 
-| Chính sách | Câu hỏi | Cách phù hợp |
+| Policy | Question | Appropriate Approach |
 |---|---|---|
-| **First completed** | Ai kết thúc sớm nhất, bất kể thành công hay lỗi? | Ví dụ `CompletableFuture.anyOf`; có thể hoàn tất **exceptionally** nếu future đầu tiên thất bại. |
-| **First successful** | Ai là người đầu tiên cung cấp **một kết quả được callable coi là thành công**? | `ShutdownOnSuccess` trong JDK 24 (lịch sử), `Joiner.anySuccessfulOrThrow()` trong JDK 26–27, hoặc `ExecutorService.invokeAny` nếu không muốn preview. |
-| **All successful** | Có cần kết quả của **mọi** subtask không? | Chọn chính sách all-successful/await-all tương ứng; không dùng any-success. |
+| **First completed** | Who finishes earliest, regardless of success or error? | E.g., `CompletableFuture.anyOf`; may complete **exceptionally** if the first future fails. |
+| **First successful** | Who is first to provide **a result considered successful by the callable**? | `ShutdownOnSuccess` in JDK 24 (historical), `Joiner.anySuccessfulOrThrow()` in JDK 26–27, or `ExecutorService.invokeAny` to avoid preview. |
+| **All successful** | Are results from **every** subtask required? | Choose the corresponding all-successful/await-all policy; do not use any-success. |
 
-Trong giao dịch tài chính, cập nhật nhiều kho hoặc bất kỳ thao tác nào có side effect không dễ đảo ngược, **không nên đua nhiều lệnh ghi** chỉ để lấy phản hồi nhanh. Cancel không hủy ngược những giao dịch đã commit.
+In financial transactions, multi-warehouse updates, or any operation with irreversible side effects, **do not race multiple write commands** just for a fast response. Cancellation does not roll back already-committed transactions.
 
-## 7. Khi mọi subtask đều thất bại: ném lỗi nào?
+## 7. When Every Subtask Fails: Which Error Is Thrown?
 
-Trên JDK 27, `Joiner.anySuccessfulOrThrow()` không bỏ cuộc sau **lỗi đầu tiên**. Nó chỉ ném `ExecutionException` khi **không có kết quả thành công** sau khi các task có thể chạy hoàn tất hoặc khi xảy ra tình huống khác như timeout.
+On JDK 27, `Joiner.anySuccessfulOrThrow()` does not give up after the **first failure**. It throws `ExecutionException` only when **there is no successful result** after tasks can finish or when another condition like timeout occurs.
 
 File `AllFailed27.java`:
 
@@ -239,34 +239,34 @@ public final class AllFailed27 {
         try (var scope = StructuredTaskScope.open(
                 Joiner.<String>anySuccessfulOrThrow())) {
             scope.fork(() -> {
-                throw new IllegalStateException("A mất kết nối");
+                throw new IllegalStateException("A disconnected");
             });
             scope.fork(() -> {
-                throw new IllegalArgumentException("B trả sai dữ liệu");
+                throw new IllegalArgumentException("B returned bad data");
             });
 
-            System.out.println(scope.join()); // Không chạy thành công.
+            System.out.println(scope.join()); // Will not succeed.
         } catch (ExecutionException failure) {
-            System.err.println("Không nguồn nào thành công");
-            System.err.println("Một nguyên nhân: " + failure.getCause());
+            System.err.println("No source succeeded");
+            System.err.println("One cause: " + failure.getCause());
         }
     }
 }
 ```
 
-Đây là ví dụ giải thích **cấu trúc exception**, không ấn định một cause cụ thể: nếu cả A và B thất bại, Joiner có thể chọn **một trong các lỗi** làm cause. Không dựa vào thứ tự thông báo lỗi để suy ra nguồn nào hỏng trước trong mọi lần chạy.
+This example explains the **exception structure**, not fixing a specific cause: if both A and B fail, the Joiner may pick **one of the errors** as the cause. Do not rely on error message ordering to deduce which source failed first across all runs.
 
-Lưu ý triển khai:
+Implementation notes:
 
-- Khi muốn lưu **tất cả** nguyên nhân thất bại, không đủ để chỉ đọc `ExecutionException.getCause()`; phải tự thiết kế cách thu thập có giới hạn, logging/telemetry hoặc một Joiner tùy chỉnh. Với Joiner tùy chỉnh trên JDK 27, đọc chính xác Javadoc về thread-safety và các callback `onComplete`.
-- Khi muốn chuyển thành exception miền nghiệp vụ, JDK 27 hỗ trợ `Joiner.<T, X>anySuccessfulOrThrow(Function<Throwable, X>)`; factory có tham số nhận nguyên nhân và sinh exception kiểu tùy chọn, chẳng hạn `CompletionException::new`. Không nuốt mất `cause` trong mapper.
-- Đối với request có danh sách candidate rỗng, nên **validate đầu vào trước khi tạo scope** và trả thông báo nghiệp vụ rõ ràng; JDK 27 mặc định ném `ExecutionException` chứa `NoSuchElementException` khi không có subtask nào.
+- To retain **all** failure causes, reading `ExecutionException.getCause()` alone is insufficient; design bounded error collection, logging/telemetry, or a custom Joiner. For custom Joiners on JDK 27, read the exact Javadoc on thread-safety and `onComplete` callbacks.
+- To convert into a domain exception, JDK 27 supports `Joiner.<T, X>anySuccessfulOrThrow(Function<Throwable, X>)`; the parameterized factory receives the cause and produces a custom exception type, such as `CompletionException::new`. Do not drop `cause` inside the mapper.
+- For requests with an empty candidate list, **validate input before creating a scope** and return a clear business message; JDK 27 defaults to throwing `ExecutionException` wrapping `NoSuchElementException` when no subtasks are forked.
 
-## 8. Timeout và hủy: điều kiện kết thúc phải được kiểm soát
+## 8. Timeout and Cancellation: Termination Conditions Must Be Controlled
 
-Chờ “cho đến khi có một thành công” có thể treo rất lâu nếu mọi nguồn chậm hoặc không kết thúc. **Đặt timeout là yêu cầu vận hành quan trọng**, không phải một tối ưu phụ.
+Waiting "until one succeeds" can hang for a very long time if every source is slow or never finishes. **Setting a timeout is a critical operational requirement**, not a secondary optimization.
 
-### 8.1. Ví dụ timeout trên JDK 27
+### 8.1. Timeout Example on JDK 27
 
 File `TimedFirstSuccess27.java`:
 
@@ -299,64 +299,64 @@ public final class TimedFirstSuccess27 {
         } catch (ExecutionException failure) {
             if (failure.getCause()
                     instanceof StructuredTaskScope.CancelledByTimeoutException) {
-                System.err.println("Hết thời gian chờ");
+                System.err.println("Timed out waiting");
             } else {
-                System.err.println("Không có thành công: " + failure.getCause());
+                System.err.println("No success: " + failure.getCause());
             }
         }
     }
 }
 ```
 
-**Trong JDK 27:** `withTimeout(Duration)` bắt đầu đếm từ khi **scope được mở**, không phải từ lúc gọi `join()`. Khi timeout hết trước khi có thành công, scope bị cancel và policy mặc định `anySuccessfulOrThrow()` làm `join()` ném `ExecutionException` với cause `CancelledByTimeoutException`. Hai task trên đang chờ bằng `Thread.sleep` nên phản ứng với interrupt và scope có thể đóng sớm.
+**In JDK 27:** `withTimeout(Duration)` starts counting from when **the scope is opened**, not when `join()` is called. When the timeout expires before any success, the scope is cancelled and the default `anySuccessfulOrThrow()` policy makes `join()` throw `ExecutionException` with cause `CancelledByTimeoutException`. The two tasks above wait via `Thread.sleep`, so they react to interruption and the scope can close promptly.
 
-Không dùng biến thể `joinUntil(Instant)` của JDK 24 như cú pháp chính trên JDK 27. Hãy dùng các overload `StructuredTaskScope.open(Joiner, configuration)` và `withTimeout` của **đúng bản API preview** đang chạy.
+Do not use JDK 24's `joinUntil(Instant)` variant as the primary syntax on JDK 27. Use the `StructuredTaskScope.open(Joiner, configuration)` and `withTimeout` overloads of the **exact preview API version** in use.
 
-### 8.2. Những gì cancellation **không** bảo đảm
+### 8.2. What Cancellation Does **Not** Guarantee
 
-| Điều được mong đợi | Điều API thực sự có thể bảo đảm |
+| Expected Behavior | What the API Actually Guarantees |
 |---|---|
-| Joiner cancel scope khi có thành công. | Gửi yêu cầu hủy/interrupt các subtask chưa hoàn tất, ngăn khởi chạy thêm task khi scope đã bị cancel. |
-| `join()` có thể trả kết quả trước khi tất cả task kết thúc. | Chính sách có thể short-circuit để owner có được outcome, nhưng **`close()` vẫn chờ tất cả luồng subtask kết thúc**. |
-| Một subtask bị cancel “chắc chắn không làm gì thêm”. | **Sai.** Interrupt là cơ chế hợp tác; task có thể không phản ứng hoặc đã thực hiện side effect trước đó. |
-| Timeout 250ms đồng nghĩa toàn bộ method kết thúc trong 250ms. | **Sai.** Deadline chọn lúc scope bị cancel; thời gian thực tế gồm setup, scheduling, cleanup và thời gian chờ `close()`. |
-| Lệnh HTTP đã gửi có thể được hoàn tác. | **Không tự động.** Network request, ghi DB, external APIs cần timeout/cancel/rollback hoặc idempotency riêng. |
+| Joiner cancels the scope on success. | Sends cancellation/interrupt requests to unfinished subtasks and prevents starting new tasks once cancelled. |
+| `join()` can return a result before all tasks finish. | The policy can short-circuit so the owner gets the outcome, yet **`close()` still waits for all subtask threads to finish**. |
+| A cancelled subtask "definitely stops doing anything further". | **False.** Interruption is cooperative; the task may not respond or may already have performed side effects earlier. |
+| A 250ms timeout means the entire method finishes in 250ms. | **False.** The deadline determines when the scope is cancelled; actual duration includes setup, scheduling, cleanup, and `close()` waiting time. |
+| An already-sent HTTP command can be undone. | **Not automatically.** Network requests, DB writes, and external APIs require their own timeouts/cancellations/rollbacks or idempotency. |
 
-Nếu một task bỏ qua interrupt và block vô hạn ở I/O không thể hủy, `close()` có thể chờ vô thời hạn dù `join()` đã chọn được một kết quả. Khi tích hợp HTTP client hoặc JDBC driver, phải kiểm tra khả năng ngắt/timeout của **chính thư viện I/O**, thay vì chỉ dựa vào cờ timeout của scope.
+If one task ignores interrupts and blocks indefinitely in uninterruptible I/O, `close()` can wait indefinitely even though `join()` already picked a result. When integrating HTTP clients or JDBC drivers, check the interruption/timeout capabilities of **the I/O library itself**, rather than relying solely on the scope timeout flag.
 
-## 9. Viết subtask thân thiện với interruption
+## 9. Writing Interruption-Friendly Subtasks
 
-Đoạn dưới minh họa một task hợp tác hủy khi chờ:
+The snippet below illustrates a task that cooperates with cancellation while waiting:
 
 ```java
 static String interruptibleWork() throws InterruptedException {
     try {
         while (true) {
-            // Mô phỏng I/O hoặc bước xử lý có điểm kiểm tra ngắt.
+            // Simulates I/O or processing step with an interrupt check point.
             Thread.sleep(200);
         }
     } finally {
-        // Đóng tài nguyên được sở hữu, ghi metric nếu cần.
-        // Không nuốt InterruptedException để tiếp tục chạy vô hạn.
+        // Close owned resources, record metrics if needed.
+        // Do not swallow InterruptedException and keep looping forever.
     }
 }
 ```
 
-Trong code thực tế:
+In real code:
 
-1. **Cho `InterruptedException` lan truyền** nếu callable cho phép; không dùng `catch (InterruptedException ignored) { }` để tiếp tục vòng lặp vô tận.
-2. Nếu buộc chuyển interruption thành ngoại lệ unchecked hoặc ghi log, gọi `Thread.currentThread().interrupt()` để khôi phục trạng thái interrupt theo chính sách của tầng trên.
-3. Dùng `try-with-resources` cho connection/stream/response; cleanup phải nhanh, hữu hạn và không tự tạo deadlock.
-4. Đặt timeout riêng cho DNS, connect, read, RPC và thao tác lưu trữ. Một scope timeout không thay thế các timeout thấp hơn.
-5. Giới hạn nguồn/subtask được fork để tránh tạo hàng nghìn request đồng thời. Virtual threads tiết kiệm chi phí chờ, **không loại bỏ giới hạn kết nối, rate limit hay memory**.
+1. **Let `InterruptedException` propagate** if the callable allows it; do not use `catch (InterruptedException ignored) { }` to keep an infinite loop running.
+2. If forced to translate interruption into an unchecked exception or log it, call `Thread.currentThread().interrupt()` to restore the interrupt status per upper-layer policy.
+3. Use `try-with-resources` for connections/streams/responses; cleanup must be fast, bounded, and never deadlock.
+4. Set dedicated timeouts for DNS, connect, read, RPC, and storage operations. A scope timeout does not replace lower-level timeouts.
+5. Bound the number of sources/forked subtasks to avoid firing thousands of concurrent requests. Virtual threads save waiting overhead; they **do not eliminate connection limits, rate limits, or memory limits**.
 
-**Thiết kế hedged request:** chỉ nên tạo nhiều bản sao truy vấn khi chúng là read-only hoặc idempotent, backend có quyền nhận tải bổ sung, và hệ thống đo được latency/failure của từng nhánh. Nếu một nguồn luôn thất bại do sai credential, việc đua thêm request chưa sửa được nguyên nhân.
+**Hedged request design:** only issue multiple query replicas when they are read-only or idempotent, the backend has capacity for extra load, and the system measures latency/failure per branch. If a source always fails due to bad credentials, racing extra requests will not fix the root cause.
 
-## 10. So sánh với lựa chọn chuẩn để tránh phụ thuộc preview
+## 10. Comparison with Standard Alternatives to Avoid Preview Dependencies
 
-Một số dịch vụ production cần hỗ trợ JDK 21 hoặc chỉ chấp nhận API đã chuẩn. Java 21 đã chuẩn hóa **virtual threads**, đồng thời `ExecutorService.invokeAny` là API lâu đời và vẫn sử dụng được. Chính sách của `invokeAny` cũng là trả về **một kết quả task hoàn tất thành công**, và cố gắng hủy các task còn lại.
+Some production services must support JDK 21 or accept only standardized APIs. Java 21 standardized **virtual threads**, and `ExecutorService.invokeAny` is a long-standing, still-supported API. `invokeAny`'s policy is also to return **one successfully completed task result** and attempt to cancel the remaining tasks.
 
-File `FirstSuccessStable21.java` (không cần preview):
+File `FirstSuccessStable21.java` (no preview needed):
 
 ```java
 import java.util.List;
@@ -367,10 +367,10 @@ import java.util.concurrent.Executors;
 public final class FirstSuccessStable21 {
     static String request(String endpoint) throws InterruptedException {
         if (endpoint.equals("A")) {
-            throw new IllegalStateException("A lỗi");
+            throw new IllegalStateException("A failed");
         }
         Thread.sleep(endpoint.equals("B") ? 100 : 900);
-        return "Kết quả từ " + endpoint;
+        return "Result from " + endpoint;
     }
 
     public static void main(String[] args)
@@ -388,111 +388,111 @@ public final class FirstSuccessStable21 {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 21 FirstSuccessStable21.java
 java FirstSuccessStable21
 ```
 
-`ExecutorService.invokeAny` cố gắng hủy những task không cần thiết sau khi chọn được một kết quả. `ExecutorService.close()` chờ các task còn sống kết thúc theo quy tắc executor; cancellation vẫn là hợp tác. Chương trình này minh họa một đường ổn định cho Java 21+, không cho phép dùng API preview trên runtime cũ.
+`ExecutorService.invokeAny` attempts to cancel unneeded tasks once a result is selected. `ExecutorService.close()` waits for live tasks to finish per executor rules; cancellation remains cooperative. This program demonstrates a stable path for Java 21+ without using preview APIs on older runtimes.
 
-| Tiêu chí | `ShutdownOnSuccess` Java 24 | `Joiner.anySuccessfulOrThrow` Java 27 | `ExecutorService.invokeAny` Java 21+ |
+| Criterion | Java 24 `ShutdownOnSuccess` | Java 27 `Joiner.anySuccessfulOrThrow` | Java 21+ `ExecutorService.invokeAny` |
 |---|---|---|---|
-| Tình trạng tính năng | **Preview lịch sử**, không nên dùng cho source mới. | **Preview hiện hành**, JEP 533. | **API chuẩn**, vẫn được hỗ trợ. |
-| Cách tổ chức | Scope có subclass chính sách; `result()` sau `join()`. | Scope có Joiner; `join()` trả trực tiếp kết quả. | Executor quản lý tasks; `invokeAny` trả kết quả. |
-| Kết quả cần thiết | Một task thành công. | Một task thành công. | Một task thành công. |
-| Chịu lỗi một task | Chờ các task còn lại. | Chờ các task còn lại. | Chờ các task còn lại. |
-| Cancel task không cần thiết | Có, yêu cầu interrupt/shutdown. | Có, yêu cầu cancel/interrupt. | Có, cố gắng hủy futures còn lại. |
-| Quan hệ vòng đời subtask–scope | Ràng buộc từ vựng với `try-with-resources`; owner chịu trách nhiệm `join/close`. | Tương tự, rõ ràng trong structured concurrency. | Executor cần được đóng/quản lý vòng đời; ít ràng buộc cấu trúc hơn. |
-| Timeout | `joinUntil(Instant)` của JDK 24. | `withTimeout(Duration)` khi mở scope. | `invokeAny(tasks, timeout, unit)`. |
-| Mức tương thích | Bản preview JDK 24, không áp dụng sang JDK mới. | Cần JDK 27 và preview flag. | Không cần preview, phù hợp với baseline Java 21+. |
+| Feature status | **Historical preview**, should not be used for new source code. | **Current preview**, JEP 533. | **Standard API**, still supported. |
+| Organization | Scope with policy subclass; `result()` after `join()`. | Scope with Joiner; `join()` returns result directly. | Executor manages tasks; `invokeAny` returns result. |
+| Required outcome | One successful task. | One successful task. | One successful task. |
+| Tolerates a task failure | Waits for remaining tasks. | Waits for remaining tasks. | Waits for remaining tasks. |
+| Cancels unneeded tasks | Yes, requests interrupt/shutdown. | Yes, requests cancel/interrupt. | Yes, attempts to cancel remaining futures. |
+| Subtask–scope lifecycle relationship | Lexically bound to `try-with-resources`; owner handles `join/close`. | Similar, explicit in structured concurrency. | Executor must be closed/lifecycle-managed; fewer structural constraints. |
+| Timeout | JDK 24's `joinUntil(Instant)`. | `withTimeout(Duration)` when opening scope. | `invokeAny(tasks, timeout, unit)`. |
+| Compatibility | JDK 24 preview, not applicable to newer JDKs. | Requires JDK 27 and preview flag. | No preview needed; fits Java 21+ baselines. |
 
-**Không nhầm với `CompletableFuture.anyOf`:** API đó hoàn tất theo future **đầu tiên hoàn tất**, có thể là kết quả thất bại. Nếu cần “ít nhất một thành công”, phải tự xây dựng chính sách bỏ qua lỗi; `invokeAny` hoặc Joiner any-success phản ánh bài toán này trực tiếp hơn.
+**Do not confuse with `CompletableFuture.anyOf`:** that API completes with the **first future to finish**, which may be a failure. If you need "at least one success", you must build error-ignoring logic manually; `invokeAny` or an any-success Joiner expresses this problem directly.
 
-## 11. Phạm vi dùng hợp lý trong ứng dụng
+## 11. Reasonable Scope of Use in Applications
 
-### 11.1. Trường hợp nên cân nhắc any-success
+### 11.1. When to Consider Any-Success
 
-- Đọc dữ liệu có thể thay thế từ nhiều replica có cùng hợp đồng dữ liệu.
-- Lấy từ nhiều dịch vụ tra cứu độc lập, chỉ cần một kết quả qua validation.
-- Thử nhiều phương án tính toán **không làm thay đổi dữ liệu bên ngoài**, chọn kết quả đầu tiên đạt điều kiện.
-- Kết hợp hedged reads với timeout thấp hơn từng request và deadline cấp tổng.
+- Reading interchangeable data from multiple replicas sharing the same data contract.
+- Querying multiple independent lookup services where only one result passing validation is needed.
+- Trying multiple computational approaches **without mutating external data**, choosing the first result meeting criteria.
+- Combining hedged reads with per-request lower timeouts and an overall deadline.
 
-### 11.2. Trường hợp nên tránh
+### 11.2. When to Avoid It
 
-- Giao dịch ghi dữ liệu tới nhiều backend mà không có idempotency/rollback.
-- Cần tổng hợp tất cả nguồn để đưa ra quyết định chính xác; hãy dùng chính sách all-success thay vì any-success.
-- Một nguồn nhanh nhưng chất lượng khác biệt; kết quả “đầu tiên” có thể không phải “tốt nhất”.
-- Phụ thuộc task không thể cancel hoặc thư viện thường block vô hạn; scope close có thể trì hoãn request tổng.
-- Triển khai trên Java 21 hoặc phiên bản không cho phép preview; chọn API chuẩn và test dưới baseline đó.
+- Write transactions to multiple backends without idempotency/rollback.
+- Needing to aggregate all sources to make a correct decision; use an all-success policy instead of any-success.
+- One source is fast but differs in quality; the "first" result may not be the "best".
+- Depending on uncancellable tasks or libraries that often block indefinitely; closing the scope may delay the whole request.
+- Deploying on Java 21 or environments disallowing previews; pick standard APIs and test under that baseline.
 
-### 11.3. Kiểm thử cần thực hiện
+### 11.3. Tests to Perform
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| **Một success, một failure** | Không thất bại chỉ vì lỗi đến sớm; trả kết quả của task thành công. |
-| **Hai successes** | Trả **một** kết quả thành công; không cứng hóa thứ tự vào test nếu scheduler không được kiểm soát. |
-| **Tất cả fail** | Ném exception cho owner; lưu được thông tin lỗi cần thiết; không đợi vĩnh viễn. |
-| **Input rỗng** | Được validate trước; JDK 27 default policy có `ExecutionException`/`NoSuchElementException` nếu để danh sách trống. |
-| **Success chứa giá trị nghiệp vụ không hợp lệ** | Callable coi đó là thất bại, cho phép nguồn khác được chọn. |
-| **Timeout** | Phân biệt timeout từ Joiner và lỗi nghiệp vụ; không tuyên bố method trả đúng tại deadline. |
-| **Interrupt** | Task phản ứng hợp tác, `close()` hoàn tất hữu hạn và tài nguyên được giải phóng. |
-| **Đua với nhiều task** | Rate limit, connection pool và memory vẫn trong giới hạn; không tăng tải không kiểm soát. |
-| **Nâng JDK** | Biên dịch lại với API/flag của JDK đích; test binary và lỗi compiler, nhất là 24→25→26→27. |
-| **Quan sát vận hành** | Có request ID/correlation, metrics cho winner/loser, lỗi và timeout; không phụ thuộc vào thứ tự log. |
+| **One success, one failure** | Does not fail merely because an error arrived early; returns the successful task's result. |
+| **Two successes** | Returns **one** successful result; do not hardcode order in tests unless the scheduler is controlled. |
+| **All fail** | Throws an exception to the owner; preserves needed error details; does not wait forever. |
+| **Empty input** | Validated beforehand; JDK 27 default policy yields `ExecutionException`/`NoSuchElementException` if left empty. |
+| **Success containing invalid business value** | Callable treats it as a failure, allowing another source to be chosen. |
+| **Timeout** | Distinguish Joiner timeouts from business errors; do not assert the method returns at the exact deadline. |
+| **Interrupt** | Tasks react cooperatively, `close()` finishes in bounded time, and resources are freed. |
+| **Racing many tasks** | Rate limits, connection pools, and memory stay bounded; no uncontrolled load spikes. |
+| **JDK upgrade** | Recompile with the target JDK's API/flags; test binaries and compiler errors, especially 24→25→26→27. |
+| **Operational observability** | Request IDs/correlation, metrics for winner/loser, errors, and timeouts; do not depend on log order. |
 
-Để giảm tính bất định của test concurrency, dùng `CountDownLatch`, `Phaser` hoặc mock transport kiểm soát luồng thực thi thay vì chỉ dùng `Thread.sleep(n)` rồi khẳng định chắc chắn task nào thắng. Các ví dụ sleep trong bài dùng để minh họa, không phải SLA hoặc bằng chứng scheduling.
+To reduce nondeterminism in concurrency tests, use `CountDownLatch`, `Phaser`, or mock transports that control execution flow rather than relying solely on `Thread.sleep(n)` and asserting which task wins. Sleep examples in this lesson are illustrative, not SLAs or scheduling guarantees.
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-**Bài 1 — Đọc đúng chính sách.** A thất bại sau 10 ms, B thành công sau 50 ms, C thành công sau 200 ms. Hỏi `ShutdownOnSuccess` JDK 24 và `Joiner.anySuccessfulOrThrow` JDK 27 có trả lỗi A ngay không? **Gợi ý:** Không; cả hai tiếp tục tìm một thành công, B có cơ hội thắng nếu hoàn tất thực sự trước C.
+**Exercise 1 — Reading the policy correctly.** A fails after 10 ms, B succeeds after 50 ms, C succeeds after 200 ms. Will JDK 24's `ShutdownOnSuccess` and JDK 27's `Joiner.anySuccessfulOrThrow` immediately return A's error? **Hint:** No; both keep looking for a success, and B has a chance to win if it actually completes before C.
 
-**Bài 2 — Sửa migration.** Cho đoạn Java 24 `new StructuredTaskScope.ShutdownOnSuccess<String>()` → `join()` → `result()`. Hãy viết phiên bản JDK 27 dùng `StructuredTaskScope.open(Joiner.<String>anySuccessfulOrThrow())` → `join()`, và sửa phần xử lý `ExecutionException` tương ứng. **Gợi ý:** Không giữ lời gọi `result()` trong source mới.
+**Exercise 2 — Fixing migration.** Given Java 24 code `new StructuredTaskScope.ShutdownOnSuccess<String>()` → `join()` → `result()`, write the JDK 27 version using `StructuredTaskScope.open(Joiner.<String>anySuccessfulOrThrow())` → `join()`, and update `ExecutionException` handling accordingly. **Hint:** Do not keep `result()` in the new source.
 
-**Bài 3 — Lỗi nghiệp vụ.** Một HTTP client nhận `Response(status=503, body="unavailable")` qua một callable hoàn tất bình thường. Vì sao policy vẫn có thể chọn response đó? **Gợi ý:** Nó chỉ thấy **kết quả callable**, không tự hiểu HTTP status. Đổi task để throw nếu status không thành công.
+**Exercise 3 — Business error.** An HTTP client receives `Response(status=503, body="unavailable")` from a callable that completes normally. Why might the policy still choose that response? **Hint:** It only sees **callable completion**, not HTTP semantics. Change the task to throw if the status is unsuccessful.
 
-**Bài 4 — Cancellation.** Một subtask bắt `InterruptedException` rồi tiếp tục vòng lặp vô hạn. Hỏi kết quả `join()` và thời gian `close()` có thể khác thế nào? **Gợi ý:** Có thể đã chọn được winner nhưng không thoát khỏi `try-with-resources` do loser không chịu dừng.
+**Exercise 4 — Cancellation.** A subtask catches `InterruptedException` and continues an infinite loop. How might `join()`'s return and `close()`'s duration differ? **Hint:** A winner may already be selected, yet execution cannot exit `try-with-resources` because the loser refuses to stop.
 
-**Bài 5 — Timeout.** Tạo scope JDK 27 có `withTimeout(Duration.ofMillis(100))` và hai task chờ 5 giây. Dự đoán cause của `ExecutionException`. **Gợi ý:** `StructuredTaskScope.CancelledByTimeoutException` nếu chưa có thành công khi hết thời gian; còn phải chờ task phản ứng interruption khi close.
+**Exercise 5 — Timeout.** Create a JDK 27 scope with `withTimeout(Duration.ofMillis(100))` and two tasks sleeping 5 seconds. Predict the cause of `ExecutionException`. **Hint:** `StructuredTaskScope.CancelledByTimeoutException` if no success occurred before expiration; `close` still waits for tasks to respond to interruption.
 
-**Bài 6 — API chuẩn.** Chuyển ví dụ any-success sang `Executors.newVirtualThreadPerTaskExecutor().invokeAny(tasks)` cho ứng dụng cần chạy JDK 21. **Gợi ý:** Giữ timeout, validation, interruption handling và tài nguyên; không cần `--enable-preview`.
+**Exercise 6 — Standard API.** Convert an any-success example to `Executors.newVirtualThreadPerTaskExecutor().invokeAny(tasks)` for an app that must run on JDK 21. **Hint:** Keep timeouts, validation, interruption handling, and resource cleanup; no `--enable-preview` needed.
 
-## 13. Các lỗi phổ biến và hướng chẩn đoán
+## 13. Common Errors and Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ShutdownOnSuccess cannot be resolved` trên JDK 27 | Đang dùng API preview JDK 24 đã thay đổi. | Đổi sang `StructuredTaskScope.open(Joiner.anySuccessfulOrThrow())`. |
-| `anySuccessfulResultOrThrow()` không tìm thấy trên JDK 27 | Sao chép tên factory Java 25. | Dùng `anySuccessfulOrThrow()` theo Javadoc JDK 27. |
-| `FailedException` không tồn tại trên JDK 27 | Exception type đã đổi so với preview JDK 25/26. | Xử lý `ExecutionException` của Joiner mặc định hoặc dùng factory có exception mapper. |
-| Compiler báo API là preview | Thiếu `--enable-preview` hoặc không dùng compiler đúng release. | Trên JDK 27: `javac --enable-preview --release 27`; chạy với `java --enable-preview`. |
-| Task A fail trước, kết quả vẫn đến từ B | **Đúng** theo first-success. | Chỉ coi scope thất bại khi không còn task nào có thể thành công. |
-| Trả về một response lỗi HTTP 500 | Callable hoàn tất bình thường, không đánh dấu response là thất bại. | Validate response **trong callable** và ném exception khi dữ liệu không đạt yêu cầu. |
-| Tất cả task fail nhưng không thấy đủ nguyên nhân | Joiner mặc định đưa một cause vào `ExecutionException`. | Lưu telemetry trên từng task hoặc dùng chính sách thu thập lỗi có kiểm soát. |
-| `join()` trả nhanh nhưng method trả chậm | `close()` đang đợi task không dừng sau interrupt. | Kiểm tra I/O interruption, timeout dưới scope, deadlocks và cleanup. |
-| Timeout nhưng không thoát khỏi scope | Một task không hợp tác hủy hoặc cleanup block. | Tránh thao tác vô hạn, đặt timeouts riêng, sửa code nuốt interrupt. |
-| Kết quả winner thay đổi giữa các lần chạy | Thứ tự hoàn tất phụ thuộc scheduling/latency. | Không viết test yêu cầu một winner cố định nếu không kiểm soát đầu vào. |
-| Future “đầu tiên” thất bại khi dùng `anyOf` | `CompletableFuture.anyOf` dùng first-completion. | Dùng `invokeAny` hoặc first-success Joiner; không đánh đồng hai chính sách. |
+| `ShutdownOnSuccess cannot be resolved` on JDK 27 | Using a changed JDK 24 preview API. | Switch to `StructuredTaskScope.open(Joiner.anySuccessfulOrThrow())`. |
+| `anySuccessfulResultOrThrow()` not found on JDK 27 | Copied Java 25 factory name. | Use `anySuccessfulOrThrow()` per JDK 27 Javadoc. |
+| `FailedException` does not exist on JDK 27 | Exception type changed from JDK 25/26 preview. | Handle default Joiner's `ExecutionException` or use a factory with an exception mapper. |
+| Compiler reports API is preview | Missing `--enable-preview` or wrong release compiler. | On JDK 27: `javac --enable-preview --release 27`; run with `java --enable-preview`. |
+| Task A fails first, result still comes from B | **Expected** under first-success. | Consider the scope failed only when no task can succeed. |
+| Returns an HTTP 500 error response | Callable completed normally without marking response as failed. | Validate response **inside the callable** and throw when data fails requirements. |
+| All tasks fail but not all causes are visible | Default Joiner puts one cause into `ExecutionException`. | Record telemetry per task or use a controlled error-collecting policy. |
+| `join()` returns fast but method returns slowly | `close()` is waiting on a task not stopping after interrupt. | Check I/O interruption, sub-scope timeouts, deadlocks, and cleanup. |
+| Times out yet fails to exit scope | A task is uncooperative with cancellation or cleanup blocks. | Avoid unbounded operations, set dedicated timeouts, fix interrupt-swallowing code. |
+| Winner result varies across runs | Completion order depends on scheduling/latency. | Do not write tests requiring a fixed winner without controlling inputs. |
+| "First" future fails when using `anyOf` | `CompletableFuture.anyOf` uses first-completion. | Use `invokeAny` or a first-success Joiner; do not conflate the two policies. |
 
-## 14. Kết luận áp dụng đến Java 27
+## 14. Practical Conclusions Through Java 27
 
-Trong **JDK 24**, `StructuredTaskScope.ShutdownOnSuccess<T>` là lời giải preview cho bài toán “nhiều task, chỉ cần **một kết quả thành công**”. Nó khác với race lấy task **đầu tiên hoàn tất**, vì những task thất bại trước không khiến cuộc đua kết thúc. Khi có một thành công, scope yêu cầu ngắt các task còn lại; nhưng đóng scope vẫn chờ chúng thực sự kết thúc.
+In **JDK 24**, `StructuredTaskScope.ShutdownOnSuccess<T>` was the preview solution for "multiple tasks, only **one successful result** needed". It differs from racing for the **first task to finish**, because earlier failures do not end the race. Once a success occurs, the scope requests remaining tasks to interrupt; closing the scope still waits for them to actually terminate.
 
-Trên **JDK 27**, chức năng tương đương đã chuyển sang **`Joiner.anySuccessfulOrThrow()`** với `StructuredTaskScope.open(...)`, và `join()` trả kết quả hoặc ném `ExecutionException`. Đây vẫn là **preview**, nên phải bật cờ cho đúng phiên bản và sẵn sàng điều chỉnh source khi JDK tiếp tục thay đổi API. Với phần mềm cần API chuẩn và hỗ trợ Java 21+, `ExecutorService.invokeAny` cùng virtual-thread executor là lựa chọn vẫn còn áp dụng. Trong cả hai hướng, tính đúng đắn nằm ở **định nghĩa thành công, xử lý timeout, hợp tác interruption, quản lý side effects và kiểm thử trên runtime đích**.
+On **JDK 27**, the equivalent capability moved to **`Joiner.anySuccessfulOrThrow()`** with `StructuredTaskScope.open(...)`, where `join()` returns the result or throws `ExecutionException`. This remains a **preview**, so enable flags for the exact version and be prepared to update source code as the JDK evolves the API. For software requiring standard APIs and Java 21+ support, `ExecutorService.invokeAny` with a virtual-thread executor remains an applicable option. In either direction, correctness lies in **defining success, handling timeouts, cooperating with interruption, managing side effects, and testing on the target runtime**.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-1. [Oracle JDK 24 — `StructuredTaskScope.ShutdownOnSuccess<T>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnSuccess.html) — chính sách first-success lịch sử, `join()`, `result()` và interrupt.
-2. [Oracle JDK 24 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — vòng đời, owner, shutdown, close, lỗi và timeout ở Fourth Preview.
-3. [OpenJDK — JEP 499: Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499) — trạng thái Java 24.
-4. [OpenJDK — JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505) — thay đổi API sang `Joiner` ở JDK 25.
-5. [Oracle JDK 25 — `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — factory `anySuccessfulResultOrThrow()` của JDK 25.
-6. [OpenJDK — JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525) và [Oracle JDK 26 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — `anySuccessfulOrThrow()`, `FailedException`.
-7. [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — trạng thái JDK 27.
-8. [Oracle JDK 27 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — `open`, `fork`, `join`, `close`, virtual threads và timeout.
-9. [Oracle JDK 27 — `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — `anySuccessfulOrThrow`, lỗi khi mọi task fail/không fork task, timeout và exception mapper.
-10. [Oracle JDK 27 — `ExecutorService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — `invokeAny` và quản lý vòng đời executor (lựa chọn API chuẩn).
-11. [Oracle JDK 27 — `Executors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html) — `newVirtualThreadPerTaskExecutor()` chuẩn.
-12. [Oracle JDK 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — cách kích hoạt preview đúng release.
+1. [Oracle JDK 24 — `StructuredTaskScope.ShutdownOnSuccess<T>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnSuccess.html) — historical first-success policy, `join()`, `result()`, and interruption.
+2. [Oracle JDK 24 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — lifecycle, owner, shutdown, close, errors, and timeouts in Fourth Preview.
+3. [OpenJDK — JEP 499: Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499) — Java 24 status.
+4. [OpenJDK — JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505) — API shift to `Joiner` in JDK 25.
+5. [Oracle JDK 25 — `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — JDK 25's `anySuccessfulResultOrThrow()` factory.
+6. [OpenJDK — JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525) and [Oracle JDK 26 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — `anySuccessfulOrThrow()`, `FailedException`.
+7. [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — JDK 27 status.
+8. [Oracle JDK 27 — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — `open`, `fork`, `join`, `close`, virtual threads, and timeout.
+9. [Oracle JDK 27 — `StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — `anySuccessfulOrThrow`, errors when all tasks fail/no tasks forked, timeout, and exception mapper.
+10. [Oracle JDK 27 — `ExecutorService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — `invokeAny` and executor lifecycle management (standard API alternative).
+11. [Oracle JDK 27 — `Executors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html) — standard `newVirtualThreadPerTaskExecutor()`.
+12. [Oracle JDK 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — how to enable preview features for the exact release.
 
-> **Giới hạn kiểm thử:** Mọi ví dụ StructuredTaskScope gắn nhãn JDK 24 hoặc JDK 27 cần chạy bằng chính JDK tương ứng; chúng không phải một source có thể dùng nguyên xi xuyên tất cả các bản preview. Các lệnh được giải thích để xây dựng bài học STEP 4, không thay thế vòng QA học thuật và kiểm thử tích hợp trên hệ thống thực tế.
+> **Testing limitations:** Every `StructuredTaskScope` example labeled JDK 24 or JDK 27 must be run with its corresponding JDK; they are not a single source valid across all preview versions verbatim. The commands are explained for STEP 4 lesson construction and do not replace academic QA cycles and integration testing on real systems.

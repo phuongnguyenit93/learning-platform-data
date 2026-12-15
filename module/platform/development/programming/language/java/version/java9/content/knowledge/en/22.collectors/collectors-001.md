@@ -1,38 +1,38 @@
-# `Collectors.filtering` trong phép thu theo nhóm
+# `Collectors.filtering` in Grouped Collection
 
-Từ Java 9, `Collectors.filtering` cho phép đặt một điều kiện lọc **bên trong một collector khác**. Nó là downstream collector: mỗi phần tử được chuyển đến collector bọc bên ngoài, được kiểm tra bằng `Predicate`, rồi chỉ phần tử thỏa mãn mới được chuyển tiếp cho collector downstream cuối cùng.
+Starting in Java 9, `Collectors.filtering` lets you place a filter condition **inside another collector**. It is a downstream collector: each element passed to the outer collector is tested by a `Predicate`, and only matching elements are forwarded to the final downstream collector.
 
-Điểm quan trọng nhất xuất hiện khi kết hợp với `Collectors.groupingBy`. Nếu lọc stream trước khi nhóm, một nhóm mà tất cả phần tử bị loại sẽ biến mất khỏi kết quả. Nếu đặt `Collectors.filtering` bên trong `groupingBy`, nhóm vẫn tồn tại khi nó có phần tử nguồn, nhưng tất cả phần tử của nhóm không thỏa điều kiện sẽ tạo ra kết quả thu rỗng, chẳng hạn danh sách rỗng hoặc số đếm bằng 0.
+The most important distinction appears when combining it with `Collectors.groupingBy`. If you filter the stream before grouping, a group whose elements are all rejected disappears from the result. If you place `Collectors.filtering` inside `groupingBy`, the group still exists when it has source elements, while all of its elements failing the condition produce an empty collection result, such as an empty list or a count of 0.
 
-## 1. Cú pháp và vai trò
+## 1. Syntax and Role
 
 ```java
 Collectors.filtering(predicate, downstream)
 ```
 
-- `predicate`: điều kiện quyết định phần tử có được chuyển tiếp hay không.
-- `downstream`: collector tiếp tục tích lũy các phần tử đã vượt qua điều kiện, ví dụ `toList()`, `toSet()`, `counting()`, `mapping(...)` hoặc một collector khác.
-- Kết quả: một `Collector` có thể lồng bên trong `groupingBy`, `partitioningBy` hoặc collector có hỗ trợ downstream khác.
+- `predicate`: the condition that decides whether an element is forwarded.
+- `downstream`: the collector that continues accumulating the elements passing the condition, such as `toList()`, `toSet()`, `counting()`, `mapping(...)`, or another collector.
+- Result: a `Collector` that can be nested inside `groupingBy`, `partitioningBy`, or another collector that supports a downstream collector.
 
-`Collectors.filtering` không phải terminal operation và không tự tạo một collection. Nó định nghĩa cách một collector bên ngoài chuyển từng phần tử đến collector downstream. Việc thực thi diễn ra khi pipeline được kết thúc bằng `collect(...)`.
+`Collectors.filtering` is not a terminal operation and does not create a collection on its own. It defines how an outer collector forwards each element to a downstream collector. Execution happens when the pipeline is terminated with `collect(...)`.
 
-## 2. Vì sao cần filtering ở downstream?
+## 2. Why Is Filtering Needed Downstream?
 
-Giả sử có danh sách nhân viên thuộc nhiều phòng ban. Ta muốn nhóm theo phòng ban và chỉ giữ nhân viên có lương từ 60.000 trở lên.
+Suppose you have a list of employees across multiple departments. You want to group by department and keep only employees with a salary of 60,000 or higher.
 
-Dữ liệu đầu vào:
+Input data:
 
-| Nhân viên | Phòng ban | Lương | Đạt điều kiện? |
+| Employee | Department | Salary | Meets condition? |
 | --- | --- | ---: | --- |
-| An | Engineering | 90.000 | Có |
-| Binh | Engineering | 50.000 | Không |
-| Chi | Sales | 55.000 | Không |
-| Dung | Sales | 48.000 | Không |
-| Ha | Support | 65.000 | Có |
+| An | Engineering | 90,000 | Yes |
+| Binh | Engineering | 50,000 | No |
+| Chi | Sales | 55,000 | No |
+| Dung | Sales | 48,000 | No |
+| Ha | Support | 65,000 | Yes |
 
-Phòng ban `Sales` có dữ liệu đầu vào, nhưng không có nhân viên nào đạt điều kiện. Có hai cách viết và chúng tạo ra kết quả khác nhau.
+The `Sales` department has input data, but no employee meets the condition. There are two ways to write this, and they produce different results.
 
-### Lọc stream trước khi nhóm
+### Filtering the Stream Before Grouping
 
 ```java
 Map<String, List<String>> result = employees.stream()
@@ -44,15 +44,15 @@ Map<String, List<String>> result = employees.stream()
     ));
 ```
 
-Ở đây `filter` loại Binh, Chi và Dung khỏi stream trước khi `groupingBy` nhìn thấy chúng. Vì không còn nhân viên Sales nào đi vào collector nhóm, key `Sales` không được tạo ra.
+Here `filter` removes Binh, Chi, and Dung from the stream before `groupingBy` sees them. Because no Sales employees enter the grouping collector, the `Sales` key is not created.
 
-Kết quả:
+Result:
 
 ```text
 {Engineering=[An], Support=[Ha]}
 ```
 
-### Đặt filtering bên trong groupingBy
+### Placing Filtering Inside groupingBy
 
 ```java
 Map<String, List<String>> result = employees.stream()
@@ -66,35 +66,35 @@ Map<String, List<String>> result = employees.stream()
     ));
 ```
 
-`groupingBy` phân loại từng nhân viên theo phòng ban trước. Sau khi một nhóm được tạo, downstream `filtering` chỉ chuyển nhân viên đạt điều kiện đến `mapping` và `toList`. Nhóm Sales vẫn được tạo vì stream ban đầu có nhân viên thuộc Sales; sau lọc, danh sách của nhóm đó rỗng.
+`groupingBy` classifies each employee by department first. After a group is created, the downstream `filtering` collector only forwards employees meeting the condition to `mapping` and `toList`. The Sales group is still created because the original stream had employees belonging to Sales; after filtering, that group's list is empty.
 
-Kết quả:
+Result:
 
 ```text
 {Engineering=[An], Sales=[], Support=[Ha]}
 ```
 
-Đây là khác biệt cốt lõi: downstream filtering giữ được thông tin rằng một nhóm đã xuất hiện trong dữ liệu nguồn, ngay cả khi không phần tử nào của nhóm được chấp nhận.
+This is the core difference: downstream filtering preserves the information that a group appeared in the source data, even when none of the group's elements are accepted.
 
-## 3. Phần tử nào tạo ra một nhóm?
+## 3. Which Elements Create a Group?
 
-Với `groupingBy(classifier, downstream)`, classifier được áp dụng lên các phần tử đầu vào để xác định nhóm. Downstream collector xử lý các phần tử của từng nhóm sau đó.
+With `groupingBy(classifier, downstream)`, the classifier is applied to the input elements to determine the group. The downstream collector processes the elements of each group afterward.
 
-Khi dùng `filtering` làm downstream:
+When using `filtering` as the downstream collector:
 
-1. Một phần tử nguồn được phân loại vào nhóm dựa trên classifier.
-2. Nhóm tương ứng được tạo hoặc tìm thấy.
-3. Predicate của `filtering` được kiểm tra cho phần tử đó.
-4. Nếu predicate trả về `true`, phần tử được chuyển cho downstream collector bên trong.
-5. Nếu predicate trả về `false`, phần tử không được tích lũy, nhưng nhóm đã được tạo vẫn được giữ.
+1. A source element is classified into a group based on the classifier.
+2. The corresponding group is created or looked up.
+3. The predicate of `filtering` is tested for that element.
+4. If the predicate returns `true`, the element is forwarded to the inner downstream collector.
+5. If the predicate returns `false`, the element is not accumulated, but the already created group is preserved.
 
-Điều này có một giới hạn quan trọng: `filtering` không tự tạo key cho một nhóm **hoàn toàn không có phần tử nào trong nguồn**. Ví dụ nếu danh sách không chứa nhân viên thuộc `Marketing`, `groupingBy` không thể tự suy ra rằng cần thêm key `Marketing`. Nếu cần đầy đủ danh mục kể cả nhóm không có dữ liệu nguồn, phải bổ sung danh mục đó từ một nguồn cấu hình riêng hoặc khởi tạo/ghép kết quả theo quy tắc nghiệp vụ.
+This comes with an important limitation: `filtering` does not create a key for a group that **has no elements at all in the source**. For example, if the list contains no employees belonging to `Marketing`, `groupingBy` cannot infer that a `Marketing` key needs to be added. If a complete category list is required including groups with no source data, those categories must be supplied from a separate configuration source or initialized/merged into the result according to business rules.
 
-## 4. Chọn downstream collector phù hợp
+## 4. Choosing the Right Downstream Collector
 
-`Collectors.filtering` có thể kết hợp với nhiều collector khác nhau. Predicate quyết định phần tử được chấp nhận; downstream quyết định cách tổng hợp các phần tử đã được chấp nhận.
+`Collectors.filtering` can be combined with many different collectors. The predicate decides which elements are accepted; the downstream collector decides how the accepted elements are aggregated.
 
-### Thu thập thành danh sách
+### Collecting into a List
 
 ```java
 Map<String, List<Employee>> eligibleByDepartment = employees.stream()
@@ -107,9 +107,9 @@ Map<String, List<Employee>> eligibleByDepartment = employees.stream()
     ));
 ```
 
-Mỗi key ánh xạ đến danh sách các nhân viên đạt điều kiện. Nhóm có dữ liệu nguồn nhưng không có nhân viên đạt điều kiện sẽ có danh sách rỗng.
+Each key maps to a list of eligible employees. A group with source data but no eligible employees will have an empty list.
 
-### Đếm số phần tử đạt điều kiện
+### Counting Matching Elements
 
 ```java
 Map<String, Long> eligibleCountByDepartment = employees.stream()
@@ -122,11 +122,11 @@ Map<String, Long> eligibleCountByDepartment = employees.stream()
     ));
 ```
 
-Với dữ liệu ví dụ, kết quả có số đếm Engineering là `1`, Sales là `0` và Support là `1`. Cách này hữu ích khi cần báo cáo số lượng theo nhóm mà vẫn giữ nhóm có số lượng đạt điều kiện bằng 0.
+With the sample data, the result has counts of `1` for Engineering, `0` for Sales, and `1` for Support. This approach is useful when you need to report counts per group while still keeping groups with a matching count of 0.
 
-### Chuyển đổi phần tử trước khi thu
+### Transforming Elements Before Collecting
 
-Có thể lồng `mapping` bên trong `filtering` để chỉ thu một thuộc tính của những phần tử đạt điều kiện:
+You can nest `mapping` inside `filtering` to collect only one attribute of the matching elements:
 
 ```java
 Collectors.filtering(
@@ -135,11 +135,11 @@ Collectors.filtering(
 )
 ```
 
-Collector này lọc nhân viên theo lương, chuyển nhân viên được chấp nhận thành tên, rồi thu tên vào một `Set`. Có thể thay `toSet()` bằng `toList()`, `joining(...)`, `summarizingInt(...)` hoặc collector downstream thích hợp khác.
+This collector filters employees by salary, maps accepted employees to their names, and collects the names into a `Set`. You can replace `toSet()` with `toList()`, `joining(...)`, `summarizingInt(...)`, or another appropriate downstream collector.
 
-### Kết hợp với partitioningBy
+### Combining with partitioningBy
 
-`filtering` cũng có thể được dùng làm downstream của `partitioningBy`:
+`filtering` can also be used as the downstream collector of `partitioningBy`:
 
 ```java
 Map<Boolean, List<Employee>> result = employees.stream()
@@ -152,11 +152,11 @@ Map<Boolean, List<Employee>> result = employees.stream()
     ));
 ```
 
-Ở ví dụ này, `partitioningBy` chia nguồn thành hai nhóm theo điều kiện phòng ban; downstream `filtering` tiếp tục lọc từng nhóm theo mức lương. Collector `partitioningBy` trả về cả hai key Boolean `true` và `false`, kể cả khi một phía không có phần tử đạt điều kiện downstream.
+In this example, `partitioningBy` splits the source into two groups by the department condition; the downstream `filtering` collector further filters each group by salary. The `partitioningBy` collector returns both `true` and `false` Boolean keys, even if one side has no elements passing the downstream condition.
 
-## 5. Ví dụ hoàn chỉnh chạy với Java 9 trở lên
+## 5. Complete Example Runnable on Java 9 or Later
 
-Ví dụ dưới đây dùng `TreeMap` để kết quả hiển thị theo thứ tự key ổn định, đồng thời so sánh lọc trước khi nhóm với lọc ở downstream.
+The example below uses `TreeMap` so the output displays in a deterministic key order, while comparing filtering before grouping with downstream filtering.
 
 ```java
 import java.util.Arrays;
@@ -224,14 +224,14 @@ public class Main {
 }
 ```
 
-Lưu vào `Main.java`, biên dịch và chạy bằng JDK 9 trở lên:
+Save to `Main.java`, compile, and run with JDK 9 or later:
 
 ```bash
 javac --release 9 Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 {Engineering=[An], Sales=[], Support=[Ha]}
@@ -239,35 +239,35 @@ Stdout chính xác:
 0
 ```
 
-Ví dụ cho thấy downstream filtering giữ key Sales và tạo danh sách rỗng, trong khi lọc stream trước khi nhóm làm key Sales biến mất. Dòng cuối xác nhận danh sách của Sales trong kết quả downstream có kích thước `0`.
+The example shows that downstream filtering preserves the Sales key and produces an empty list, whereas filtering the stream before grouping causes the Sales key to disappear. The last line confirms that the Sales list in the downstream result has size `0`.
 
-## 6. Những lưu ý khi sử dụng
+## 6. Usage Notes
 
-- `Collectors.filtering` có từ Java 9. Khi dùng `javac --release 8`, API này không có trong API nền tảng được chọn; mã cần target Java 9 trở lên.
-- Predicate chỉ lọc các phần tử được chuyển vào downstream. Nó không thay đổi nguồn stream và không tự tạo key nhóm.
-- Nếu muốn nhóm tồn tại khi tất cả phần tử nguồn của nhóm bị loại, đặt `filtering` bên trong collector nhóm. Nếu muốn nhóm biến mất khi không có phần tử đạt điều kiện, có thể lọc stream trước khi nhóm.
-- Nếu cần cả những nhóm không có bất kỳ phần tử nguồn nào, phải cung cấp danh mục nhóm đầy đủ và kết hợp với kết quả grouping; downstream filtering không thể tự tạo những key đó.
-- Chọn downstream theo kết quả cần có: `toList`/`toSet` để thu phần tử, `counting` để đếm, `mapping` để đổi kiểu dữ liệu trước khi thu, hoặc collector tổng hợp phù hợp.
-- Predicate nên không can thiệp vào nguồn và không dựa vào trạng thái thay đổi bên ngoài. Tránh sửa collection đang stream hoặc tạo side effect trong predicate.
-- Với parallel stream, dùng predicate stateless và downstream collector phù hợp; không tự cập nhật một `ArrayList` hoặc `HashMap` dùng chung từ predicate.
-- Không nhầm `Collectors.filtering` với `Stream.filter`: một cái là downstream collector, cái còn lại là intermediate operation trên stream.
+- `Collectors.filtering` has been available since Java 9. When compiling with `javac --release 8`, this API is not present in the selected platform API; code must target Java 9 or later.
+- The predicate only filters elements forwarded to the downstream collector. It does not modify the source stream and does not create group keys on its own.
+- If you want a group to exist when all of its source elements are rejected, place `filtering` inside the grouping collector. If you want a group to disappear when no elements match, you can filter the stream before grouping.
+- If you also need groups that have no source elements at all, you must provide the full group catalog and combine it with the grouping result; downstream filtering cannot create those keys on its own.
+- Choose the downstream collector according to the desired result: `toList`/`toSet` to collect elements, `counting` to count, `mapping` to transform data types before collecting, or an appropriate aggregate collector.
+- The predicate should be non-interfering with the source and should not rely on mutable external state. Avoid modifying the collection being streamed or causing side effects inside the predicate.
+- With parallel streams, use a stateless predicate and an appropriate downstream collector; do not manually update a shared `ArrayList` or `HashMap` from the predicate.
+- Do not confuse `Collectors.filtering` with `Stream.filter`: one is a downstream collector, while the other is an intermediate operation on a stream.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-1. **Đặt `filter` trước `groupingBy` nhưng vẫn mong nhóm rỗng xuất hiện.** Khi tất cả phần tử của nhóm bị lọc khỏi nguồn, `groupingBy` không nhận được phần tử nào để tạo key. Dùng downstream `Collectors.filtering` nếu cần giữ nhóm đó.
-2. **Nghĩ `filtering` tạo sẵn mọi nhóm có thể có.** Nó chỉ giữ nhóm đã có phần tử đi qua classifier. Danh mục nhóm không xuất hiện trong nguồn cần được bổ sung riêng.
-3. **Nhầm thứ tự tham số.** `filtering` nhận predicate trước, downstream collector sau.
-4. **Bỏ quên downstream collector.** `filtering` không tự quyết định kết quả là list, set hay số đếm; phải cung cấp collector bên trong.
-5. **Dùng sai kiểu dữ liệu khi gán kết quả.** Kiểu giá trị của map phụ thuộc vào downstream. `toList()` trả list, `counting()` trả `Long`, còn `mapping(..., toSet())` trả set.
-6. **Giả định nhóm rỗng luôn là null.** Với downstream `toList`, nhóm tồn tại nhưng không có phần tử sẽ có list rỗng; với `counting`, kết quả là `0L`.
-7. **Dùng predicate có side effect.** Collector có thể chạy song song; predicate có trạng thái thay đổi có thể cho kết quả không xác định hoặc gây race condition.
+1. **Placing `filter` before `groupingBy` while still expecting empty groups to appear.** When all elements of a group are filtered out of the source, `groupingBy` receives no elements to create the key. Use downstream `Collectors.filtering` if you need to keep that group.
+2. **Assuming `filtering` pre-creates every possible group.** It only preserves groups that had elements pass through the classifier. Group categories that do not appear in the source must be added separately.
+3. **Mixing up the parameter order.** `filtering` takes the predicate first and the downstream collector second.
+4. **Omitting the downstream collector.** `filtering` does not decide on its own whether the result is a list, set, or count; you must provide the inner collector.
+5. **Using the wrong data type when assigning the result.** The map's value type depends on the downstream collector. `toList()` returns a list, `counting()` returns a `Long`, and `mapping(..., toSet())` returns a set.
+6. **Assuming an empty group is always null.** With downstream `toList`, a group that exists with no matching elements will have an empty list; with `counting`, the result is `0L`.
+7. **Using a predicate with side effects.** A collector may execute in parallel; a predicate with mutable state can yield nondeterministic results or cause race conditions.
 
-## 8. Ghi nhớ
+## 8. Takeaways
 
-1. `Collectors.filtering` là downstream collector được bổ sung từ Java 9.
-2. Cú pháp là `Collectors.filtering(predicate, downstream)`.
-3. Khi lồng trong `groupingBy`, nhóm có dữ liệu nguồn vẫn được giữ dù mọi phần tử của nhóm bị predicate loại.
-4. Lọc bằng `Stream.filter` trước khi nhóm có thể làm biến mất nhóm không còn phần tử nào.
-5. `filtering` không tạo key cho nhóm hoàn toàn không xuất hiện trong nguồn.
-6. Downstream quyết định cách thu dữ liệu: list, set, count, mapping hoặc phép tổng hợp khác.
-7. Dùng predicate stateless, non-interfering và chọn cách lọc theo yêu cầu giữ hay loại nhóm rỗng.
+1. `Collectors.filtering` is a downstream collector introduced in Java 9.
+2. Its syntax is `Collectors.filtering(predicate, downstream)`.
+3. When nested inside `groupingBy`, groups with source data are preserved even if all of their elements are rejected by the predicate.
+4. Filtering with `Stream.filter` before grouping can cause groups with no remaining elements to disappear.
+5. `filtering` does not create keys for groups that do not appear in the source at all.
+6. The downstream collector determines how data is collected: list, set, count, mapping, or another aggregation.
+7. Use a stateless, non-interfering predicate and choose the filtering approach based on whether empty groups should be kept or dropped.

@@ -1,84 +1,84 @@
-# Xử lý tên kiểu trùng và ưu tiên single-type, on-demand, module import
+# Resolving Colliding Type Names and Precedence of Single-Type, On-Demand, and Module Imports
 
-## 1. Vì sao `import module` dễ gây trùng tên?
+## 1. Why Does `import module` Easily Cause Name Collisions?
 
-Trong Java 24, `import module M;` cho phép dùng **tên ngắn của các kiểu công khai** thuộc những package mà module `M` export và những module được đọc thông qua quan hệ `requires transitive` phù hợp. Ví dụ `import module java.base;` đưa vào tầm tra cứu các kiểu trong `java.util`, `java.util.stream`, `java.util.concurrent`, `java.lang.classfile` và nhiều package khác mà `java.base` export.
+In Java 24, `import module M;` enables using **short names for public types** in packages exported by module `M` and modules read through appropriate `requires transitive` relationships. For example, `import module java.base;` brings into lookup scope types in `java.util`, `java.util.stream`, `java.util.concurrent`, `java.lang.classfile`, and many other packages exported by `java.base`.
 
-Phạm vi rộng ấy hữu ích khi khám phá API JDK mới, nhưng cũng khiến các kiểu **cùng tên đơn giản** xuất hiện đồng thời. Java không tự đoán kiểu nào “hợp lý hơn” theo ngữ cảnh của constructor, generic hay giá trị gán: nếu nhiều khai báo có cùng mức ưu tiên và không bị che khuất, cách dùng tên ngắn có thể **không biên dịch được**.
+That broad scope is useful when exploring newer JDK APIs, yet it also causes types with the **same simple name** to appear together. Java does not guess which type "makes more sense" from constructor, generic, or assignment context: if multiple declarations have the same precedence and are not shadowed, using the short name may **fail to compile**.
 
-Ví dụ thực tế trong JDK 24:
+Real-world examples in JDK 24:
 
-| Tên ngắn | Kiểu thứ nhất | Kiểu thứ hai | Nguồn |
+| Short Name | First Type | Second Type | Source |
 | --- | --- | --- | --- |
-| `List` | `java.util.List` (interface cho collection) | `java.awt.List` (thành phần giao diện AWT) | `java.base` và `java.desktop` |
-| `Label` | `java.lang.classfile.Label` (interface trong **Class-File API chuẩn** từ JDK 24) | `java.awt.Label` (thành phần giao diện AWT) | `java.base` và `java.desktop` |
-| `Element` | `javax.swing.text.Element` | `javax.swing.text.html.parser.Element` | Hai package cùng được `java.desktop` export |
+| `List` | `java.util.List` (collection interface) | `java.awt.List` (AWT UI component) | `java.base` and `java.desktop` |
+| `Label` | `java.lang.classfile.Label` (interface in the **standard Class-File API** since JDK 24) | `java.awt.Label` (AWT UI component) | `java.base` and `java.desktop` |
+| `Element` | `javax.swing.text.Element` | `javax.swing.text.html.parser.Element` | Two packages both exported by `java.desktop` |
 
-Ngay cả **một** `import module java.desktop;` cũng có thể gây xung đột ở `Element`: không cần import hai module mới gặp lỗi.
+Even a **single** `import module java.desktop;` can cause a conflict on `Element`: you do not need to import two modules to encounter an error.
 
-### Tính năng còn áp dụng đến hiện tại
+### Feature Still Applicable Today
 
-Module import là **JEP 494 – Module Import Declarations (Second Preview)** trong **Java 24**, sau khi được thử nghiệm lần đầu ở Java 23 (JEP 476). Quy tắc **package on-demand che khuất module import** là thay đổi quan trọng được bổ sung trong Java 24. Từ **Java 25**, `import module` đã **trở thành tính năng chính thức (JEP 511)** mà không thay đổi đáng kể các quy tắc ưu tiên đang học.
+Module imports are **JEP 494 – Module Import Declarations (Second Preview)** in **Java 24**, following their initial preview in Java 23 (JEP 476). The rule that **package on-demand imports shadow module imports** was an important change added in Java 24. Starting in **Java 25**, `import module` **became an official feature (JEP 511)** without significantly changing the precedence rules taught here.
 
-Vì vậy, kiến thức về xử lý xung đột tên **vẫn có giá trị** với JDK 25 trở lên. Nếu **đúng dự án/đề bài biên dịch bằng JDK 24**, phải bật preview của Java 24; nếu phát triển mới trên JDK LTS hiện còn hỗ trợ như Java 25, dùng cú pháp chuẩn, không cần bật preview chỉ vì `import module`. Java 24 là bản non-LTS cũ, không nên mặc định dùng lâu dài cho hệ thống production.
+Therefore, knowledge of resolving name conflicts **remains valuable** on JDK 25 and later. If **a specific project/assignment compiles with JDK 24**, you must enable Java 24 previews; for new development on currently supported LTS JDKs such as Java 25, use the standard syntax without enabling preview just for `import module`. Java 24 is an older non-LTS release and should not be chosen by default for long-term production systems.
 
-## 2. Ba kiểu import và phạm vi ảnh hưởng
+## 2. Three Kinds of Imports and Their Scope of Impact
 
-| Loại | Cú pháp | Tên kiểu được đưa vào phạm vi tìm kiếm | Minh họa |
+| Kind | Syntax | Type Names Brought into Search Scope | Example |
 | --- | --- | --- | --- |
-| **Single-type import** | `import p.Type;` | Một kiểu cụ thể, có tên chuẩn đầy đủ | `import java.util.List;` |
-| **Type-import-on-demand** | `import p.*;` | Các kiểu có thể truy cập trực tiếp trong **một package** hoặc kiểu được nêu | `import java.awt.*;` |
-| **Single-module import** | `import module M;` | Các kiểu công khai trong những package được module export cho mã hiện tại và qua phụ thuộc bắc cầu thích hợp | `import module java.desktop;` |
+| **Single-type import** | `import p.Type;` | One specific type, with a fully qualified canonical name | `import java.util.List;` |
+| **Type-import-on-demand** | `import p.*;` | Accessible types directly within **one package** or named type | `import java.awt.*;` |
+| **Single-module import** | `import module M;` | Public types in packages exported by the module to current code and through appropriate transitive dependencies | `import module java.desktop;` |
 
-Phân biệt một số khái niệm dễ nhầm:
+Distinguish some commonly confused concepts:
 
-- `import java.util.*;` **không** tự import package con `java.util.concurrent` hay `java.util.stream`. Trong khi đó `import module java.base;` bao phủ các package được `java.base` export, bao gồm chúng.
-- `import module M;` là **khai báo import của tệp nguồn** để dùng tên kiểu ngắn, **không thay thế** `requires M;` trong `module-info.java`. Mã thuộc named module vẫn phải có khả năng *read* module `M`; package và kiểu còn phải đáp ứng quy tắc `exports`/khả năng truy cập.
-- Cả ba cách import đều có phạm vi trong **compilation unit (tệp nguồn)** đang chứa chúng; import của một tệp không tự được kế thừa bởi tệp Java khác.
-- `import module` không mang các phương thức/field static vào phạm vi như `import static ...`. Nếu muốn dùng `PI` thay cho `Math.PI`, vẫn cần import static phù hợp.
-- Việc import nhiều kiểu có tên giống nhau bằng **on-demand/module import** chưa nhất thiết gây lỗi; lỗi xảy ra khi tên ngắn không thể được phân giải rõ ràng tại chỗ sử dụng.
+- `import java.util.*;` does **not** automatically import subpackages `java.util.concurrent` or `java.util.stream`. By contrast, `import module java.base;` covers packages exported by `java.base`, including those.
+- `import module M;` is a **source-file import declaration** for using short type names; it **does not replace** `requires M;` in `module-info.java`. Code in a named module must still be able to *read* module `M`; packages and types must also satisfy `exports` and accessibility rules.
+- All three import forms are scoped to the **compilation unit (source file)** containing them; imports of one file are not automatically inherited by another Java file.
+- `import module` does not bring static methods/fields into scope like `import static ...`. If you want to write `PI` instead of `Math.PI`, an appropriate static import is still required.
+- Importing multiple types with the same name via **on-demand/module imports** does not necessarily cause an error; an error occurs when a short name cannot be unambiguously resolved at its point of use.
 
-## 3. Quy tắc ưu tiên khi tên kiểu trùng
+## 3. Precedence Rules When Type Names Collide
 
-Với các import thông thường thuộc phạm vi bài này, cách nhớ dễ nhất là:
+For the regular imports covered in this lesson, the easiest way to remember is:
 
 ```text
   single-type import:      import java.util.List;
-             ↓ ưu tiên hơn
+             ↓ higher precedence than
   type-import-on-demand:   import java.awt.*;
-             ↓ ưu tiên hơn
+             ↓ higher precedence than
   single-module import:    import module java.base;
 
-  Nhiều ứng viên cùng mức, không có khai báo che khuất:
-              → ambiguous name → compile-time error tại nơi sử dụng
+  Multiple candidates at the same level, with no shadowing declaration:
+              → ambiguous name → compile-time error at usage site
 ```
 
-Các quy tắc chính trong **JLS 24, `6.4.1 – Shadowing**:
+Key rules in **JLS 24, §6.4.1 – Shadowing**:
 
-1. **Single-type import che khuất type-on-demand và module import** cùng tên. Ví dụ `import java.util.List;` khiến `List` là `java.util.List` ngay cả khi có `import java.awt.*;` và `import module java.desktop;`.
-2. **Type-import-on-demand che khuất module import** cùng tên. Ví dụ `import java.awt.*;` khiến `List` là `java.awt.List` khi xung đột với `java.util.List` được đưa vào qua `import module java.base;`.
-3. **Hai type-import-on-demand khác package không tự che khuất nhau**: `import java.awt.*;` cộng `import java.util.*;` khiến `List` mơ hồ nếu không có lựa chọn mạnh hơn.
-4. **Hai module import cũng không tự phân xử**: `import module java.base;` cộng `import module java.desktop;` khiến `List` có hai ứng viên. Thứ tự hai dòng import không quyết định kết quả.
-5. **Kiểu nằm trong `java.lang` thường có ưu tiên hơn kiểu cùng tên chỉ được module import**: với ordinary compilation unit, ngôn ngữ luôn có `import java.lang.*;` ngầm, mà đây là một dạng type-import-on-demand.
+1. **Single-type imports shadow type-on-demand and module imports** of the same name. For example, `import java.util.List;` makes `List` mean `java.util.List` even when `import java.awt.*;` and `import module java.desktop;` are present.
+2. **Type-import-on-demand shadows module imports** of the same name. For example, `import java.awt.*;` makes `List` mean `java.awt.List` when conflicting with `java.util.List` brought in via `import module java.base;`.
+3. **Two type-import-on-demand declarations from different packages do not shadow each other**: `import java.awt.*;` plus `import java.util.*;` leaves `List` ambiguous unless a stronger selection exists.
+4. **Two module imports do not resolve each other either**: `import module java.base;` plus `import module java.desktop;` gives `List` two candidates. The order of the two import lines does not determine the outcome.
+5. **Types in `java.lang` generally take precedence over same-named types only imported via a module**: in an ordinary compilation unit, the language always implicitly includes `import java.lang.*;`, which is a form of type-import-on-demand.
 
-Đây là **quy tắc shadowing của tên kiểu**. Không áp dụng bảng ba mức một cách máy móc cho những trường hợp có **kiểu tự khai báo, kiểu lồng, tham số kiểu, single-static import** hoặc tên trường/biến; các quy tắc phạm vi khác của Java vẫn có hiệu lực.
+These are **type-name shadowing rules**. Do not apply the three-tier table mechanically to cases involving **locally declared types, nested types, type parameters, single-static imports**, or field/variable names; Java's other scoping rules still apply.
 
-| Tình huống trong cùng tệp | Kết quả đối với `List` |
+| Scenario in the same file | Resolution for `List` |
 | --- | --- |
-| Chỉ `import module java.base;` | `java.util.List` |
-| `import module java.base;` và `import module java.desktop;` | Mơ hồ giữa `java.util.List` và `java.awt.List` khi dùng tên `List` |
-| Hai module trên + `import java.util.List;` | `java.util.List`, do single-type import |
-| Hai module trên + `import java.awt.*;` | `java.awt.List`, do package on-demand ưu tiên hơn module |
-| Hai module trên + `import java.util.*;` | `java.util.List`, do package on-demand ưu tiên hơn module |
-| Hai module trên + **cả** `import java.awt.*;` và `import java.util.*;` | Vẫn mơ hồ khi dùng `List`: hai package on-demand cùng mức |
-| `import java.awt.*;` và `import java.util.List;` | `java.util.List`, do single-type ưu tiên hơn package on-demand |
-| Hai `import java.awt.List;` và `import java.util.List;` | **Lỗi ngay tại khai báo import**, vì hai single-type import khác nhau có cùng tên ngắn |
+| Only `import module java.base;` | `java.util.List` |
+| `import module java.base;` and `import module java.desktop;` | Ambiguous between `java.util.List` and `java.awt.List` when using the name `List` |
+| Above two modules + `import java.util.List;` | `java.util.List`, due to single-type import |
+| Above two modules + `import java.awt.*;` | `java.awt.List`, because package on-demand takes precedence over module |
+| Above two modules + `import java.util.*;` | `java.util.List`, because package on-demand takes precedence over module |
+| Above two modules + **both** `import java.awt.*;` and `import java.util.*;` | Still ambiguous when using `List`: two package on-demand imports at the same level |
+| `import java.awt.*;` and `import java.util.List;` | `java.util.List`, because single-type takes precedence over package on-demand |
+| Both `import java.awt.List;` and `import java.util.List;` | **Error directly at the import declaration**, because two distinct single-type imports have the same short name |
 
-**Không có ưu tiên dựa vào vị trí dòng import.** Đưa `import java.util.*;` lên trước `import java.awt.*;` hoặc ngược lại không làm mất xung đột.
+**There is no precedence based on import line position.** Moving `import java.util.*;` before `import java.awt.*;` or vice versa does not eliminate the conflict.
 
-## 4. Ví dụ 1 – Hai module dẫn đến lỗi trùng `List`
+## 4. Example 1 – Two Modules Causing a `List` Collision Error
 
-Tạo tệp **`ModuleConflict.java`**:
+Create **`ModuleConflict.java`**:
 
 ```java
 import module java.base;
@@ -86,42 +86,42 @@ import module java.desktop;
 
 public class ModuleConflict {
     public static void main(String[] args) {
-        List names = null; // LỖI: List không rõ là loại nào
+        List names = null; // ERROR: List is ambiguous
         System.out.println(names);
     }
 }
 ```
 
-Ở đây `java.base` export `java.util` và `java.desktop` export `java.awt`. Khi compiler gặp **`List`**, cả `java.util.List` lẫn `java.awt.List` đều phù hợp về *tên*.
+Here `java.base` exports `java.util` and `java.desktop` exports `java.awt`. When the compiler sees **`List`**, both `java.util.List` and `java.awt.List` match by *name*.
 
-Biên dịch bằng JDK 24:
+Compile with JDK 24:
 
 ```shell
 javac --enable-preview --release 24 ModuleConflict.java
 ```
 
-Chương trình **không biên dịch**; nội dung thông báo có thể khác tùy bản compiler, nhưng bản chất là *reference to List is ambiguous*. Đổi `List names = null` thành `List<String> names` **không phải** cách đáng tin để giải xung đột: Java không dùng dấu generic để tự chọn import.
+The program **does not compile**; exact message text may vary by compiler version, but the essence is *reference to List is ambiguous*. Changing `List names = null` to `List<String> names` **is not** a valid way to resolve the conflict: Java does not use generic arguments to pick imports automatically.
 
-Để sửa, chọn một trong ba cách có chủ đích:
+To fix it, deliberately choose one of three approaches:
 
-1. **Single-type import** cho `List` sẽ dùng thường xuyên.
-2. **Type-import-on-demand** cho package cần ưu tiên nếu có nhiều kiểu liên quan.
-3. **Tên đầy đủ (fully qualified name)** đúng tại vị trí cần cả hai kiểu.
+1. **Single-type import** for the `List` used most frequently.
+2. **Type-import-on-demand** for the preferred package when multiple related types are involved.
+3. **Fully qualified name** right at the site where both types are needed.
 
-## 5. Ví dụ 2 – Single-type import thắng cả on-demand lẫn module import
+## 5. Example 2 – Single-Type Import Beats Both On-Demand and Module Import
 
-Tệp **`SingleTypeWins.java`**:
+File **`SingleTypeWins.java`**:
 
 ```java
 import module java.base;
 import module java.desktop;
-import java.awt.*;         // on-demand: có java.awt.List
-import java.util.List;     // single-type: chọn rõ java.util.List
+import java.awt.*;         // on-demand: includes java.awt.List
+import java.util.List;     // single-type: explicitly picks java.util.List
 
 public class SingleTypeWins {
     public static void main(String[] args) {
         List<String> fruits = List.of("apple", "banana");
-        java.awt.List widget = null; // loại còn lại, ghi tên đầy đủ
+        java.awt.List widget = null; // the other type, written in full
 
         System.out.println(fruits);
         System.out.println("widget = " + widget);
@@ -129,25 +129,25 @@ public class SingleTypeWins {
 }
 ```
 
-Chạy bằng JDK 24:
+Run with JDK 24:
 
 ```shell
 javac --enable-preview --release 24 SingleTypeWins.java
 java --enable-preview SingleTypeWins
 ```
 
-Đầu ra:
+Output:
 
 ```text
 [apple, banana]
 widget = null
 ```
 
-Giải thích: tuy `import java.awt.*;` cũng đưa tên `List` vào phạm vi tìm kiếm và các module import có thể cung cấp cả hai kiểu, **`import java.util.List;` che khuất các ứng viên khác**. Ở nơi cần kiểu AWT, `java.awt.List` vẫn có thể viết bằng tên đầy đủ nếu module/package cho phép truy cập.
+Explanation: although `import java.awt.*;` also puts the name `List` into search scope and the module imports can supply both types, **`import java.util.List;` shadows the other candidates**. Where the AWT type is needed, `java.awt.List` can still be written with its fully qualified name if the module/package grants access.
 
-## 6. Ví dụ 3 – Package on-demand thắng module import
+## 6. Example 3 – Package On-Demand Beats Module Import
 
-Tệp **`PackageOnDemandWins.java`**:
+File **`PackageOnDemandWins.java`**:
 
 ```java
 import module java.base;
@@ -174,7 +174,7 @@ javac --enable-preview --release 24 PackageOnDemandWins.java
 java --enable-preview PackageOnDemandWins
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 java.awt.List
@@ -182,40 +182,40 @@ java.awt.Label
 [one, two]
 ```
 
-**Vì sao đây là ví dụ đặc trưng của Java 24?**
+**Why is this a signature Java 24 example?**
 
-- `java.awt.List` và `java.awt.Label` đến từ `import java.awt.*;`; cả hai che khuất `List` và `Label` vốn được module import cung cấp.
-- `java.util.List` đến từ `java.base`; `java.lang.classfile.Label` cũng đến từ `java.base` và là một phần **Class-File API chính thức trong Java 24**. Hai loại `Label` có mục đích hoàn toàn khác nhau.
-- Dòng `java.util.List.of(...)` dùng tên đầy đủ để chọn collection, trong khi `List.class` lúc này **là AWT List**.
-- Ví dụ chỉ tham chiếu kiểu AWT qua biến null và `.class`, nên không cần tạo cửa sổ đồ họa; có thể dùng để học trên máy không có màn hình.
+- `java.awt.List` and `java.awt.Label` come from `import java.awt.*;`; both shadow the `List` and `Label` provided by module imports.
+- `java.util.List` comes from `java.base`; `java.lang.classfile.Label` also comes from `java.base` and is part of the **official Class-File API in Java 24**. The two `Label` types serve completely different purposes.
+- The line `java.util.List.of(...)` uses a fully qualified name to pick the collection, whereas `List.class` here **is AWT List**.
+- The example only references AWT types via null variables and `.class`, so it does not create a GUI window; it can be run for learning on headless machines.
 
-Hãy chú ý tình huống dễ mắc: nếu sau `import java.awt.*;` mà viết `List<String> values = ...`, compiler sẽ xử lý `List` như **`java.awt.List` không phải generic**, rồi báo lỗi kiểu. Cách sửa là dùng `java.util.List` hoặc thêm `import java.util.List;`.
+Watch out for a common trap: if after `import java.awt.*;` you write `List<String> values = ...`, the compiler treats `List` as the **non-generic `java.awt.List`**, and reports a type error. Fix this by using `java.util.List` or adding `import java.util.List;`.
 
-### `java.lang` cũng được import theo cơ chế on-demand
+### `java.lang` Is Also Imported On Demand
 
-Với source file thông thường, Java tự xem như đã có `import java.lang.*;`. Vì thế các tên trong `java.lang`, ví dụ `String` và `System`, vẫn hoạt động và có **mức che khuất tương ứng package on-demand** so với kiểu trùng tên chỉ từ module import. Không cần tự thêm `import java.lang.*;`.
+For an ordinary source file, Java implicitly acts as if `import java.lang.*;` is present. Therefore, names in `java.lang`, such as `String` and `System`, continue to work and carry **package on-demand shadowing precedence** over colliding names imported solely via a module import. You do not need to add `import java.lang.*;` manually.
 
-## 7. Ví dụ 4 – Hai package on-demand vẫn mơ hồ
+## 7. Example 4 – Two Package On-Demand Imports Remain Ambiguous
 
-Tệp **`TwoPackagesConflict.java`**:
+File **`TwoPackagesConflict.java`**:
 
 ```java
 import java.awt.*;
 import java.util.*;
 
 class TwoPackagesConflict {
-    List items; // LỖI: java.awt.List hay java.util.List?
+    List items; // ERROR: java.awt.List or java.util.List?
 }
 ```
 
-Ở trường hợp này, **không cần import module** vẫn gặp xung đột. Hai package on-demand có cùng ưu tiên đối với `List`. Thêm `import module java.base;` **không** giải quyết lỗi vì module import nằm ở mức thấp hơn.
+In this case, **no module import is involved**, yet a conflict still occurs. Two package on-demand imports have equal precedence for `List`. Adding `import module java.base;` **does not** resolve the error because module imports sit at a lower precedence tier.
 
-Sửa tệp:
+Fixed file:
 
 ```java
 import java.awt.*;
 import java.util.*;
-import java.util.List; // lựa chọn rõ ràng
+import java.util.List; // explicit selection
 
 class TwoPackagesConflict {
     List<String> items = List.of("A", "B");
@@ -223,40 +223,40 @@ class TwoPackagesConflict {
 }
 ```
 
-**Trường hợp khác cần phân biệt:** nếu khai báo cùng lúc hai single-type import khác nhau như:
+**Another case to distinguish:** if you declare two different single-type imports simultaneously such as:
 
 ```java
 import java.util.List;
-import java.awt.List; // LỖI ngay cả khi không sử dụng List
+import java.awt.List; // ERROR even if List is never used
 ```
 
-compiler báo lỗi trực tiếp ở phần import. Đó là khác biệt quan trọng so với **nhiều module import/on-demand**, vốn chỉ trở thành lỗi ở chỗ tham chiếu tên ngắn mơ hồ.
+the compiler reports an error directly on the import lines. That is a key difference from **multiple module/on-demand imports**, which only become an error at the site of an ambiguous short-name reference.
 
-## 8. Trường hợp đặc biệt và giới hạn của quy tắc ưu tiên
+## 8. Special Cases and Limits of the Precedence Rules
 
-### 8.1. Kiểu được khai báo ngay trong source file
+### 8.1. Types Declared Directly in the Source File
 
-Nếu tệp có **khai báo top-level** mang tên `List` và đồng thời `import java.util.List;`, đó là **xung đột tại thời điểm khai báo**, không được sửa bằng quy tắc “kiểu local thắng”:
+If a file has a **top-level declaration** named `List` alongside `import java.util.List;`, that is a **declaration-time conflict**, not solved by a "local type wins" rule:
 
 ```java
 import java.util.List;
 
-class List { } // LỖI: single-type import và top-level type cùng tên
+class List { } // ERROR: single-type import and top-level type share the same name
 ```
 
-Ngược lại, nếu chỉ có `import module java.base;` hoặc `import java.util.*;`, một kiểu `List` do chính package/source khai báo có thể che khuất kiểu đưa vào bằng import on-demand ở phạm vi tương ứng.
+Conversely, if only `import module java.base;` or `import java.util.*;` is present, a `List` type declared by the package/source itself can shadow types brought in by on-demand imports within the corresponding scope.
 
-### 8.2. Kiểu lồng và import static
+### 8.2. Nested Types and Static Imports
 
-Kiểu thành viên/kiểu lồng được khai báo trong phạm vi gần hơn có thể che khuất tên kiểu import. `import static SomeType.NestedType;` có các quy tắc riêng về single-static import. Theo JLS 24, **`import static SomeType.*;` cũng có thể che khuất kiểu cùng tên đến từ module import**. Vì thế bảng ưu tiên ở mục 3 là bản tóm tắt **cho ba hình thức import chính** trong bài, không phải toàn bộ thuật toán phân giải tên của Java.
+Member/nested types declared in a closer enclosing scope can shadow imported type names. `import static SomeType.NestedType;` has its own rules for single-static imports. According to JLS 24, **`import static SomeType.*;` can also shadow same-named types coming from a module import**. Therefore, the precedence table in section 3 is a summary **for the three main import forms** in this lesson, not Java's entire name resolution algorithm.
 
-### 8.3. Một module tự có nhiều kiểu cùng tên
+### 8.3. A Single Module Can Contain Multiple Same-Named Types
 
-`import module java.desktop;` có thể đưa cả `javax.swing.text.Element` và `javax.swing.text.html.parser.Element` vào phạm vi tìm kiếm. Để chỉ định rõ, thêm:
+`import module java.desktop;` can bring both `javax.swing.text.Element` and `javax.swing.text.html.parser.Element` into search scope. To specify unambiguously, add:
 
 ```java
 import module java.desktop;
-import javax.swing.text.Element; // chọn interface cho văn bản Swing
+import javax.swing.text.Element; // pick the Swing text interface
 
 class ElementExample {
     Element element; // javax.swing.text.Element
@@ -264,80 +264,80 @@ class ElementExample {
 }
 ```
 
-Không nên coi `import module` là cách bảo đảm “mỗi tên chỉ có một kiểu”.
+Do not assume `import module` guarantees "one type per name."
 
-### 8.4. Quyền đọc module và các package được export
+### 8.4. Module Readability and Exported Packages
 
-`import module M;` **không** vượt qua các giới hạn đóng gói của Java Platform Module System:
+`import module M;` does **not** bypass the encapsulation boundaries of the Java Platform Module System:
 
-- Chỉ kiểu `public` có thể truy cập trong package được export phù hợp mới được import bằng tên ngắn.
-- Nếu mã thuộc **named module**, module được import phải nằm trong tập module mà module hiện tại **đọc được**; vẫn quản lý `requires` trong `module-info.java` theo thiết kế phụ thuộc.
-- Với mã thuộc **unnamed module** (không có `module-info.java`), JDK chuẩn thường có sẵn các module Java SE cần cho ví dụ; một số module tổng hợp như `java.se` cần đưa vào tập module được resolve một cách tường minh.
-- Import module **không thêm package trên classpath/module-path**, không thêm dependency build và không tự mở quyền truy cập vào package nội bộ.
+- Only accessible `public` types in suitably exported packages are imported by short name.
+- If the code is in a **named module**, the imported module must be in the set of modules **readable** by the current module; still manage `requires` in `module-info.java` according to dependency design.
+- For code in the **unnamed module** (no `module-info.java`), the standard JDK usually includes the Java SE modules needed for examples; certain aggregator modules such as `java.se` must be explicitly added to the resolved module set.
+- Module imports **do not add packages to the classpath/module-path**, do not add build dependencies, and do not automatically open access to internal packages.
 
-Ví dụ `import module java.se;` giúp tham chiếu API Java SE từ các module phụ thuộc bắc cầu, nhưng khi dùng trong **unnamed module**, thường cần `--add-modules java.se` vì `java.se` không thuộc tập root module mặc định:
+For example, `import module java.se;` enables referencing Java SE APIs from transitive dependency modules, but when used in the **unnamed module**, `--add-modules java.se` is normally needed because `java.se` is not in the default root module set:
 
 ```shell
 javac --enable-preview --release 24 --add-modules java.se App.java
 java --enable-preview --add-modules java.se App
 ```
 
-Mẫu trên áp dụng cho **JDK 24 và khi mã thực sự chứa `import module java.se;`**, với `App.java` là tên tệp/chương trình tương ứng. Trong dự án thực tế, ưu tiên khai báo phụ thuộc module tối thiểu và import cụ thể ở nơi dễ va chạm tên.
+The template above applies to **JDK 24 and when the code actually contains `import module java.se;`**, with `App.java` as the corresponding file/program name. In real projects, prefer minimal module dependency declarations and explicit imports where name collisions are likely.
 
-## 9. Quy trình sửa lỗi `reference to X is ambiguous`
+## 9. Workflow to Fix `reference to X is ambiguous`
 
-Khi compiler báo tên kiểu mơ hồ:
+When the compiler reports an ambiguous type name:
 
-1. **Đọc hai (hoặc nhiều) tên đầy đủ** trong thông báo lỗi. Ví dụ `java.awt.List` và `java.util.List`.
-2. **Xác định nguồn import** của từng ứng viên: single-type, `package.*`, `module`, `java.lang` mặc định, hoặc khai báo trong code của mình.
-3. **Áp dụng đúng quy tắc che khuất**: single-type ưu tiên hơn type-on-demand, type-on-demand ưu tiên hơn module; kiểm tra có nhiều ứng viên ngang mức không.
-4. **Chọn ý định nghiệp vụ**: với collection chọn `java.util.List`; với AWT widget chọn `java.awt.List`. Không chọn chỉ theo thứ tự import.
-5. **Sửa bằng import cụ thể hoặc tên đầy đủ** nếu cần hai kiểu cùng tồn tại trong một tệp. Sau đó biên dịch lại.
-6. **Giữ rõ phiên bản compiler**: nếu chạy trên Java 24 phải bật preview đúng phiên bản; nếu đã nâng lên Java 25+ hãy dùng tính năng chuẩn và kiểm thử lại mã.
+1. **Read the two (or more) qualified names** in the error message, e.g., `java.awt.List` and `java.util.List`.
+2. **Identify the import source** of each candidate: single-type, `package.*`, `module`, default `java.lang`, or a declaration in your own code.
+3. **Apply the shadowing rules properly**: single-type beats type-on-demand, type-on-demand beats module; check whether multiple candidates tie at the same level.
+4. **Choose by domain intent**: for collections pick `java.util.List`; for AWT widgets pick `java.awt.List`. Never rely on import ordering.
+5. **Fix with a specific import or fully qualified name** if both types must coexist in one file. Then recompile.
+6. **Be explicit about compiler version**: if running on Java 24, enable preview for that version; if upgraded to Java 25+, use the standard feature and retest the code.
 
-### Bảng xử lý nhanh
+### Quick Troubleshooting Table
 
-| Lỗi hoặc hiện tượng | Nguyên nhân thường gặp | Cách giải quyết |
+| Error or Symptom | Common Cause | Solution |
 | --- | --- | --- |
-| `reference to List is ambiguous` | `java.util.List` và `java.awt.List` xuất hiện từ hai module hoặc hai package on-demand | `import java.util.List;` hoặc `java.awt.List`/`java.util.List` dạng đầy đủ |
-| `reference to Label is ambiguous` | `java.awt.Label` và `java.lang.classfile.Label` trong hai module | Single-type import kiểu được chọn, hoặc ghi tên đầy đủ |
-| `type List does not take parameters` | `List` đang phân giải thành `java.awt.List` thay vì `java.util.List` | Chọn `java.util.List` bằng single-type import hoặc tên đầy đủ |
-| Lỗi duplicate/simple name conflict ngay tại `import` | Hai single-type import khác kiểu nhưng cùng tên ngắn | Xóa một import; sử dụng fully qualified name cho kiểu còn lại |
-| `module M is not read by the current module` | Module import không có quyền đọc module mục tiêu | Khai báo `requires M;` nếu là named module; kiểm tra module graph và cấu hình build |
-| `import module` bị báo preview disabled trên JDK 24 | Java 24 yêu cầu preview flag | `javac --enable-preview --release 24 ...`; kiểm tra cấu hình IDE |
-| IDE nhận `import module` nhưng Gradle/Maven báo lỗi | JDK/toolchain, language level hoặc compiler flags khác nhau | Đồng bộ compiler, release, preview, và runtime giữa IDE với build/CI |
+| `reference to List is ambiguous` | `java.util.List` and `java.awt.List` appear from two modules or two on-demand packages | `import java.util.List;` or fully qualified `java.awt.List`/`java.util.List` |
+| `reference to Label is ambiguous` | `java.awt.Label` and `java.lang.classfile.Label` across two modules | Single-type import the chosen type, or write the fully qualified name |
+| `type List does not take parameters` | `List` is resolving to `java.awt.List` instead of `java.util.List` | Select `java.util.List` via single-type import or qualified name |
+| Duplicate/simple name conflict right at `import` | Two single-type imports for different types with the same short name | Remove one import; use a fully qualified name for the other type |
+| `module M is not read by the current module` | Module import lacks read permission on the target module | Declare `requires M;` if in a named module; check module graph and build config |
+| `import module` fails with preview disabled on JDK 24 | Java 24 requires the preview flag | `javac --enable-preview --release 24 ...`; verify IDE configuration |
+| IDE recognizes `import module` but Gradle/Maven fails | Differing JDK/toolchain, language level, or compiler flags | Synchronize compiler, release, preview, and runtime across IDE and build/CI |
 
-## 10. Kiểm thử và nâng cấp đúng phiên bản
+## 10. Version-Appropriate Testing and Upgrading
 
-Chạy `SingleTypeWins.java` hoặc `PackageOnDemandWins.java` trong **JDK 24**:
+Run `SingleTypeWins.java` or `PackageOnDemandWins.java` in **JDK 24**:
 
 ```shell
 javac --enable-preview --release 24 SingleTypeWins.java
 java --enable-preview SingleTypeWins
 ```
 
-Từ **JDK 25 trở lên**, `import module` đã là cú pháp Java chuẩn; đối với ví dụ không dùng các tính năng preview khác:
+From **JDK 25 onward**, `import module` is standard Java syntax; for examples not using other preview features:
 
 ```shell
 javac SingleTypeWins.java
 java SingleTypeWins
 ```
 
-Trên cả hai phiên bản, **các quy tắc shadowing ở Java 24 được giữ lại**. Không cố dùng compiler JDK 25 với `--enable-preview --release 24` để “kích hoạt lại” preview của JDK 24: Java chỉ hỗ trợ bật preview của phiên bản compiler hiện hành. Để kiểm tra Java 24 một cách tái lập, sử dụng chính JDK 24 hoặc môi trường build được cố định đúng phiên bản.
+Across both versions, **the shadowing rules from Java 24 are retained**. Do not try using a JDK 25 compiler with `--enable-preview --release 24` to "re-enable" JDK 24 previews: Java only supports enabling previews of the active compiler's own version. For reproducible Java 24 testing, use JDK 24 itself or a build environment pinned to that exact version.
 
-Các câu tự đánh giá:
+Self-check questions:
 
-1. Khi có `import module java.base; import module java.desktop;`, `List` được chọn từ đâu? **Không xác định** cho đến khi thêm khai báo phân giải hoặc viết tên đầy đủ.
-2. Thêm `import java.awt.*;` vào hai module trên, `List` là kiểu gì? **`java.awt.List`**.
-3. Thêm tiếp `import java.util.List;`, `List` đổi thành kiểu gì? **`java.util.List`**, do single-type import.
-4. Dùng `import java.util.*; import java.awt.*;`, compiler tự ưu tiên dòng trước hay sau? **Không**; `List` vẫn mơ hồ khi dùng tên ngắn.
-5. Có thể dùng cả hai `List` trong một class không? **Có**, khi dùng single-type import cho một kiểu và tên đầy đủ cho kiểu còn lại, hoặc ghi đầy đủ cho cả hai.
+1. With `import module java.base; import module java.desktop;`, where is `List` resolved from? **Undetermined (ambiguous)** until a disambiguating declaration is added or a qualified name is written.
+2. Add `import java.awt.*;` to the two modules above—what type is `List`? **`java.awt.List`**.
+3. Next add `import java.util.List;`—what type does `List` become? **`java.util.List`**, due to the single-type import.
+4. With `import java.util.*; import java.awt.*;`, does the compiler pick the earlier or later line? **No**; `List` remains ambiguous when used by short name.
+5. Can both `List` types be used in a single class? **Yes**, by using a single-type import for one type and the fully qualified name for the other, or by qualifying both.
 
-## Tài liệu đối chiếu chính thức
+## Official Reference Documentation
 
-- [JEP 494 — Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): trạng thái preview và thay đổi trong JDK 24.
-- [Oracle JDK 24 — Module Import Declarations](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html): ví dụ thực tế `List`, `Label`, import ưu tiên và cách xử lý.
-- [Java 24 JLS preview — Module Import Declarations, mục 6.4.1 và 7.5.5](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html): cơ sở quy tắc shadowing và phạm vi module import.
-- [Java 24 JLS — mục 7.5.1 và 7.5.2](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.5): luật single-type, type-on-demand và lỗi trùng khai báo.
-- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511) và [Oracle Java 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): tính năng chính thức từ Java 25, không thay đổi đáng kể các quy tắc nêu trên.
-- [Oracle JDK 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): bật preview khi biên dịch và chạy đúng JDK.
+- [JEP 494 — Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): preview status and changes in JDK 24.
+- [Oracle JDK 24 — Module Import Declarations](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html): practical examples of `List`, `Label`, import precedence, and resolution techniques.
+- [Java 24 JLS preview — Module Import Declarations, sections 6.4.1 and 7.5.5](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html): basis for shadowing rules and module import scope.
+- [Java 24 JLS — sections 7.5.1 and 7.5.2](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.5): rules for single-type, type-on-demand, and duplicate declaration errors.
+- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511) and [Oracle Java 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): official feature from Java 25, without significant changes to the rules above.
+- [Oracle JDK 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): enabling preview at compile time and runtime on the matching JDK.

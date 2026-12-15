@@ -1,105 +1,105 @@
-# Tác động toàn tiến trình khi đổi SSLContext mặc định trong Java
+# Process-Wide Impact of Changing the Default SSLContext in Java
 
-## 1. Vấn đề cốt lõi: một thay đổi TLS có thể lan tới nhiều thành phần
+## 1. The Core Issue: One TLS Change Can Propagate to Many Components
 
-Trong Java, `javax.net.ssl.SSLContext` giữ cấu hình một cơ chế TLS/SSL: nơi lấy khóa và chứng thư của phía mình, cách kiểm tra chứng thư của bên kia, nguồn số ngẫu nhiên bảo mật và khả năng tạo TLS socket/engine. Ngoài các `SSLContext` được tạo riêng, Java có một **SSLContext mặc định của toàn JVM** thông qua:
+In Java, `javax.net.ssl.SSLContext` holds the configuration of a TLS/SSL mechanism: where local keys and certificates come from, how peer certificates are verified, the secure random source, and the ability to create TLS sockets/engines. Besides separately created `SSLContext` instances, Java has a **JVM-wide default `SSLContext`** via:
 
 ```java
 SSLContext.getDefault();
 SSLContext.setDefault(sslContext);
 ```
 
-Khi ứng dụng gọi `SSLContext.setDefault(...)`, nó **thay đổi một điểm cấu hình dùng chung trong tiến trình Java**. Điều này có thể gây tác động không mong muốn nếu một thư viện, HTTP client hoặc thành phần khác tạo đối tượng TLS **sau** thời điểm thay đổi và lấy mặc định mới.
+When an application calls `SSLContext.setDefault(...)`, it **mutates a shared configuration point inside the Java process**. This can cause unintended side effects if another library, HTTP client, or component creates TLS objects **after** the change and picks up the new default.
 
-Tuy nhiên, phải hiểu chính xác:
+However, we must be precise:
 
-> **`SSLContext.setDefault` không phải lệnh “đổi TLS của mọi kết nối hiện tại”.** Nó thay đối tượng mà các lần `SSLContext.getDefault()` tiếp theo nhận được. Những thư viện và client dùng mặc định ở thời điểm khởi tạo có thể lấy bản mới; những client đã tạo, TLS sessions đang chạy và các thành phần dùng `SSLContext`/`SSLSocketFactory` riêng không tự động chuyển sang bản mới.
+> **`SSLContext.setDefault` is not a command to "switch TLS for all existing connections".** It changes the object returned by subsequent `SSLContext.getDefault()` calls. Libraries and clients that read the default at initialization time may pick up the new one; already-created clients, active TLS sessions, and components using their own `SSLContext`/`SSLSocketFactory` do not automatically switch to it.
 
-Đó là bài toán của đề **“Tác động toàn tiến trình khi đổi SSLContext mặc định”**, thuộc chủ đề **Cấu hình TLS**.
+That is the problem of **"Process-Wide Impact of Changing the Default SSLContext"**, under the **TLS Configuration** topic.
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích khác biệt giữa `SSLContext.getInstance("TLS")`, `init(...)`, `getDefault()` và `setDefault(...)`.
-2. Hiểu tại sao thay đổi mặc định có phạm vi **JVM-wide**, không giới hạn một request hay một HTTP client.
-3. Phân biệt các đối tượng được tạo **trước/sau** khi đổi default.
-4. Hiểu hành vi của `java.net.http.HttpClient`: mặc định được lấy **khi xây client**; client cũ không bị cập nhật.
-5. Phân biệt default `SSLContext` với default **`HttpsURLConnection` socket factory**, là một global setting **riêng**.
-6. Chọn `HttpClient.Builder.sslContext(...)` hoặc `HttpsURLConnection.setSSLSocketFactory(...)` khi chỉ muốn ảnh hưởng một client/connection.
-7. Biết vai trò `KeyManagerFactory`, `TrustManagerFactory` và `KeyStore`.
-8. Không nhầm truststore tùy biến với việc tắt xác minh chứng thư hoặc hostname.
-9. Nhận diện nguy cơ trust leakage, tenant isolation, races và TLS connection reuse.
-10. Có chiến lược triển khai, kiểm thử, rollback, vận hành mà không cần sửa cấu hình toàn JVM khi không thật cần.
-11. Chạy một ví dụ **TLS thật trên localhost**, chứng minh các trường hợp bằng **40 assertions PASS** trên OpenJDK 24, source Java 17+.
+1. Explain the differences between `SSLContext.getInstance("TLS")`, `init(...)`, `getDefault()`, and `setDefault(...)`.
+2. Understand why changing the default is **JVM-wide** in scope, not confined to one request or one HTTP client.
+3. Distinguish objects created **before vs. after** the default change.
+4. Understand `java.net.http.HttpClient` behavior: the default is captured **at client construction**; old clients are not updated.
+5. Distinguish the default `SSLContext` from the default **`HttpsURLConnection` socket factory**, which is a **separate** global setting.
+6. Choose `HttpClient.Builder.sslContext(...)` or `HttpsURLConnection.setSSLSocketFactory(...)` when you only want to affect a single client/connection.
+7. Know the roles of `KeyManagerFactory`, `TrustManagerFactory`, and `KeyStore`.
+8. Avoid confusing a custom truststore with disabling certificate or hostname verification.
+9. Recognize risks of trust leakage, tenant isolation failures, races, and TLS connection reuse.
+10. Formulate deployment, testing, rollback, and operational strategies without modifying JVM-wide configuration when unnecessary.
+11. Run a **real TLS example on localhost**, verifying the scenarios with **40 PASS assertions** on OpenJDK 24, Java 17+ source.
 
-**Tính hiện hành:** Bài dựa trên Java SE 26 API/Javadoc và Oracle JSSE Security Developer's Guide hiện hành. Chương trình thực hành biên dịch với `javac --release 17` trên OpenJDK 24, dùng TLS thật và truststore riêng, không tắt xác minh certificate/hostname, không kết nối mạng ngoài.
+**Currency:** This lesson is based on current Java SE 26 API/Javadoc and the Oracle JSSE Security Developer's Guide. The practical program compiles with `javac --release 17` on OpenJDK 24, uses real TLS and a dedicated truststore, does not disable certificate/hostname verification, and makes no external network connections.
 
-## 2. SSLContext và các đối tượng liên quan
+## 2. SSLContext and Related Objects
 
-### 2.1. Vai trò của `SSLContext`
+### 2.1. Role of `SSLContext`
 
-`SSLContext` là factory/configuration context của một implementation TLS. Ví dụ:
+`SSLContext` is the factory/configuration context of a TLS implementation. For example:
 
 ```java
 SSLContext context = SSLContext.getInstance("TLS");
 context.init(keyManagers, trustManagers, secureRandom);
 ```
 
-Đây là **snippet** (cần các biến `keyManagers`, `trustManagers`, `secureRandom` và xử lý checked exceptions), không phải file độc lập. Sau khi khởi tạo, ứng dụng có thể tạo:
+This is a **snippet** (requiring `keyManagers`, `trustManagers`, `secureRandom` variables and checked exception handling), not a standalone file. Once initialized, an application can create:
 
-- `SSLSocketFactory` thông qua `context.getSocketFactory()`.
-- `SSLServerSocketFactory` thông qua `context.getServerSocketFactory()`.
-- `SSLEngine` thông qua `context.createSSLEngine(...)`.
-- `SSLSessionContext` cho client/server sessions.
-- `SSLParameters` mặc định/hỗ trợ của context.
+- `SSLSocketFactory` via `context.getSocketFactory()`.
+- `SSLServerSocketFactory` via `context.getServerSocketFactory()`.
+- `SSLEngine` via `context.createSSLEngine(...)`.
+- `SSLSessionContext` for client/server sessions.
+- Default/supported `SSLParameters` of the context.
 
-Một `SSLContext` không tự tạo kết nối ngay lúc khởi tạo. Một lần handshake TLS thực sự xảy ra khi socket/client/server được kết nối hoặc sử dụng, tùy API.
+An `SSLContext` does not open a connection immediately upon initialization. An actual TLS handshake occurs when a socket/client/server connects or is used, depending on the API.
 
-### 2.2. KeyManager và TrustManager khác nhau
+### 2.2. KeyManager and TrustManager Differ
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| `KeyManager` | Chọn private key/chứng thư **để phía mình trình bày** | HTTPS server phải đưa chứng thư và private key của server |
-| `TrustManager` | Quyết định **có tin chứng thư peer hay không** | HTTPS client kiểm tra chain của server |
-| `KeyManagerFactory` | Tạo key managers từ nguồn khóa | PKCS12 chứa private key của server |
-| `TrustManagerFactory` | Tạo trust managers từ nguồn trust | PKCS12 truststore chứa certificate đã phê duyệt |
-| `KeyStore` | Abstraction lưu khóa/chứng thư | PKCS12 hoặc provider-backed keystore |
-| `SecureRandom` | Nguồn số ngẫu nhiên bảo mật | Dùng khi gọi `SSLContext.init(...)` |
+| `KeyManager` | Selects private key/certificate **for our side to present** | An HTTPS server must present the server's certificate and private key |
+| `TrustManager` | Decides **whether to trust the peer's certificate** | An HTTPS client verifies the server's chain |
+| `KeyManagerFactory` | Creates key managers from key material | PKCS12 holding the server private key |
+| `TrustManagerFactory` | Creates trust managers from trust material | PKCS12 truststore holding approved certificates |
+| `KeyStore` | Abstraction storing keys/certificates | PKCS12 or provider-backed keystore |
+| `SecureRandom` | Secure random number source | Passed to `SSLContext.init(...)` |
 
-Với HTTPS client xác thực server theo TLS thông thường, **TrustManager** đặc biệt quan trọng. Một client có thể không có key managers nếu không tham gia mutual TLS. Với HTTPS server, KeyManager phải có khả năng trình bày certificate và private key phù hợp.
+For an HTTPS client authenticating a server under standard TLS, **`TrustManager`** is especially critical. A client may have no key managers if it does not participate in mutual TLS. For an HTTPS server, `KeyManager` must be able to present an appropriate certificate and private key.
 
-**Không nhầm “thêm trusted certificate” với “chấp nhận mọi certificate”.** Truststore chứa certificate/CA được kiểm soát là khác hoàn toàn việc triển khai một `X509TrustManager` có `checkServerTrusted` rỗng; cách thứ hai là lỗ hổng bảo mật nghiêm trọng.
+**Do not confuse "adding a trusted certificate" with "accepting all certificates".** A truststore holding controlled certificates/CAs is completely different from implementing an `X509TrustManager` with an empty `checkServerTrusted`; the latter is a severe security vulnerability.
 
-### 2.3. `SSLContext.getInstance("TLS")` không tự thay default
+### 2.3. `SSLContext.getInstance("TLS")` Does Not Change the Default
 
 ```java
 SSLContext isolated = SSLContext.getInstance("TLS");
 isolated.init(null, configuredTrustManagers, new SecureRandom());
 ```
 
-Đây là một context **riêng**. Chỉ tạo/khởi tạo nó **không thay đổi** `SSLContext.getDefault()`. Nó cũng không buộc `HttpClient` hoặc `HttpsURLConnection` khác dùng context này cho đến khi được cấu hình tường minh hoặc bạn cố tình thay default.
+This is an **isolated** context. Merely creating/initializing it **does not alter** `SSLContext.getDefault()`. Nor does it force other `HttpClient` or `HttpsURLConnection` instances to use it unless explicitly configured or unless you deliberately change the default.
 
-Điểm quan trọng: `getInstance("TLS")` và `getDefault()` là hai hoạt động khác nhau. Cái đầu tạo một context mới của provider đã chọn; cái sau trả reference tới default context dùng chung trong JVM.
+Key point: `getInstance("TLS")` and `getDefault()` are two separate operations. The former creates a new context from the selected provider; the latter returns a reference to the shared JVM default context.
 
-### 2.4. Vì sao dùng tên giao thức `"TLS"`?
+### 2.4. Why Use the Protocol Name `"TLS"`?
 
-`SSLContext.getInstance("TLS")` chọn implementation của nhóm giao thức TLS theo cấu hình provider và security policy. Trên Java SE 26, những protocol names chuẩn liên quan như `TLSv1.2` và `TLSv1.3` vẫn tồn tại. Không tự suy rằng tạo context với `"TLS"` đảm bảo kết nối sẽ luôn negotiate đúng một phiên bản TLS cụ thể; protocol enabled set, client/server support, security properties và cipher suites đều ảnh hưởng.
+`SSLContext.getInstance("TLS")` selects an implementation of the TLS protocol family per provider configuration and security policy. On Java SE 26, relevant standard protocol names such as `TLSv1.2` and `TLSv1.3` remain supported. Do not assume creating a context with `"TLS"` guarantees every connection negotiates one specific TLS version; the enabled protocol set, client/server support, security properties, and cipher suites all affect negotiation.
 
-Không dùng cấu hình nhằm bật lại SSLv3/TLS 1.0/1.1 như lựa chọn mới. Khi cần khóa phiên bản giao thức trong production, cấu hình `SSLParameters`/provider policy tương ứng và có test TLS handshake trên đúng JDK.
+Do not configure it to re-enable SSLv3/TLS 1.0/1.1 as a new option. When pinning protocol versions in production, configure `SSLParameters`/provider policies accordingly and test the TLS handshake on the exact target JDK.
 
-## 3. Quy tắc của `getDefault()` và `setDefault()`
+## 3. Rules of `getDefault()` and `setDefault()`
 
-### 3.1. `getDefault` khi chưa từng có setDefault
+### 3.1. `getDefault` Before Any `setDefault`
 
-Java SE 26 Javadoc quy định:
+Java SE 26 Javadoc specifies:
 
-- Nếu `SSLContext.setDefault(context)` đã được gọi, `getDefault()` trả **context đó**.
-- Nếu chưa có default được set tường minh, lần `getDefault()` đầu tiên sẽ gọi `SSLContext.getInstance("Default")`.
-- Nếu thành công, object đó được lưu làm default và được trả lại.
-- Default SSLContext ban đầu **đã sử dụng được**, không cần gọi `init(...)` thêm.
+- If `SSLContext.setDefault(context)` has been called, `getDefault()` returns **that context**.
+- If no default has been explicitly set, the first call to `getDefault()` calls `SSLContext.getInstance("Default")`.
+- If successful, that object is cached as the default and returned.
+- The initial default `SSLContext` is **already usable**, requiring no further `init(...)` call.
 
-Hãy nghĩ default context như một **đối tượng được khởi tạo/lưu lại**, không phải một hàm luôn đọc lại truststore từ filesystem trong mọi request.
+Think of the default context as an **initialized and cached object**, not a function that re-reads the truststore from the filesystem on every request.
 
-### 3.2. `setDefault` thay reference dùng chung
+### 3.2. `setDefault` Replaces the Shared Reference
 
 ```java
 SSLContext before = SSLContext.getDefault();
@@ -109,56 +109,56 @@ SSLContext.setDefault(approved);
 boolean changed = SSLContext.getDefault() == approved;
 ```
 
-Đây là **snippet**, `createConfiguredContext()` là method do application định nghĩa để tạo context đã init. `changed` sẽ là `true` nếu không có thread khác thay default giữa các lệnh.
+This is a **snippet**; `createConfiguredContext()` is an application-defined method returning an initialized context. `changed` will be `true` unless another thread changes the default between statements.
 
-Theo Javadoc:
-- `setDefault` **không chấp nhận null**; `SSLContext.setDefault(null)` ném `NullPointerException`.
-- Đối tượng truyền vào **phải sẵn sàng sử dụng** (đã khởi tạo nếu provider yêu cầu).
-- Nó sẽ được các lần `getDefault` sau đó trả về.
-- API không “reset về cấu hình JDK ban đầu” bằng cách truyền `null`.
-- Việc đổi đối tượng mặc định không chứng minh rằng các đối tượng đã được xây dựng từ default cũ được cập nhật.
+Per Javadoc:
+- `setDefault` **does not accept null**; `SSLContext.setDefault(null)` throws `NullPointerException`.
+- The passed object **must be ready to use** (initialized if required by the provider).
+- It will be returned by subsequent `getDefault` calls.
+- The API does not "reset to the original JDK configuration" by passing `null`.
+- Changing the default object does not imply that objects already built from the old default are updated.
 
-Trong ví dụ hoàn chỉnh, phép kiểm tra gọi `SSLContext.setDefault(null)` được xác nhận ném `NullPointerException`, không làm thay đổi context hợp lệ đang dùng.
+In the complete example, the test calling `SSLContext.setDefault(null)` verifies it throws `NullPointerException` without altering the valid active context.
 
-### 3.3. “Toàn tiến trình” nghĩa là gì?
+### 3.3. What Does "Process-Wide" Mean?
 
-`SSLContext.setDefault` là **trạng thái static của Java runtime trong cùng JVM**. Nhiều threads hoặc modules bên trong tiến trình có thể đọc cùng default context thông qua `SSLContext.getDefault()`.
+`SSLContext.setDefault` is **static state of the Java runtime within the same JVM**. Multiple threads or modules inside the process can read the same default context via `SSLContext.getDefault()`.
 
-Nó **không**:
-- Thay cấu hình TLS của một tiến trình Java **khác**.
-- Thay truststore của OS hoặc browser bên ngoài JVM.
-- Tự ghi lại file `cacerts` hay `jssecacerts`.
-- Cấu hình lại tất cả sockets TLS đã tạo.
-- Buộc các HTTP client có context riêng đổi theo.
-- Cập nhật mọi class-level cache của mọi thư viện.
+It **does not**:
+- Change TLS configuration of a **different** Java process.
+- Change the OS or browser truststore outside the JVM.
+- Rewrite the `cacerts` or `jssecacerts` files.
+- Reconfigure all previously created TLS sockets.
+- Force HTTP clients with their own explicit contexts to switch.
+- Update every class-level cache in every library.
 
-Nếu một server chạy nhiều tenants chung JVM, phạm vi toàn tiến trình có thể **vượt xa phạm vi tenant/request** mà bạn định thay. Đây là rủi ro quan trọng nhất khi không kiểm soát các thư viện xung quanh.
+If a server hosts multiple tenants in the same JVM, process-wide scope can **extend far beyond the tenant/request** you intended to modify. This is the primary risk when surrounding libraries are not under your control.
 
-## 4. Ai chịu ảnh hưởng, ai không?
+## 4. Who Is Affected and Who Is Not?
 
-| Thành phần/đường đi | Ảnh hưởng khi gọi `SSLContext.setDefault` | Giới hạn/điều kiện |
+| Component/Path | Effect When Calling `SSLContext.setDefault` | Limits/Conditions |
 | --- | --- | --- |
-| `SSLContext.getDefault()` gọi **sau** | **Có, nhận object mới** | Trừ khi thread khác lại đổi default |
-| Thread khác gọi `SSLContext.getDefault()` sau | **Có, cùng JVM** | Không coi đó là cơ chế đồng bộ lifecycle cho client |
-| `HttpClient` mới, không set `sslContext` tường minh | **Có, mặc định mới lúc xây client** | Java SE 26 Javadoc ghi nhận defaults tại construction |
-| `HttpClient` **đã build** trước khi đổi | **Không tự thay** | Object client immutable, có thể giữ connection pool |
-| `HttpClient` dùng `Builder.sslContext(context)` | **Không tự thay** | Dùng object tường minh |
-| `HttpsURLConnection` mới | **Không thể suy trực tiếp chỉ từ SSLContext.setDefault** | Có default SSLSocketFactory **static riêng** được thừa kế khi tạo connection |
-| `HttpsURLConnection` đã tạo | **Không tự đổi factory đã thừa kế** | Có thể set per-instance trước connect |
-| `SSLSocketFactory` đã được lấy và giữ reference | **Không tự thành factory của context mới** | Factory cũ vẫn hoạt động theo lifecycle riêng |
-| `SSLSocket`/`SSLEngine` đã tạo | **Không tự được tái cấu hình** | Cần quản lý lifecycle/session rõ |
-| `HttpsServer` dùng `HttpsConfigurator(explicitContext)` | **Không tự thay context riêng** | Server sử dụng context đã cung cấp |
-| Third-party HTTP/framework client | **Phụ thuộc cách thư viện lấy/cached TLS defaults** | Đọc docs và test đúng version |
+| `SSLContext.getDefault()` called **later** | **Yes, receives the new object** | Unless another thread changes the default again |
+| Another thread calling `SSLContext.getDefault()` later | **Yes, same JVM** | Do not treat this as a lifecycle synchronization mechanism for clients |
+| New `HttpClient`, no explicit `sslContext` set | **Yes, new default captured at client construction** | Java SE 26 Javadoc documents defaults captured at construction |
+| `HttpClient` **already built** before the change | **Does not automatically change** | Client object is immutable and may retain a connection pool |
+| `HttpClient` using `Builder.sslContext(context)` | **Does not automatically change** | Uses explicit object |
+| New `HttpsURLConnection` | **Cannot be inferred directly from `SSLContext.setDefault` alone** | Has a **separate static default `SSLSocketFactory`** inherited at connection creation |
+| Already-created `HttpsURLConnection` | **Does not automatically swap inherited factory** | Can set per-instance before connect |
+| `SSLSocketFactory` already retrieved and referenced | **Does not automatically become the new context's factory** | Old factory continues operating under its own lifecycle |
+| `SSLSocket`/`SSLEngine` already created | **Not automatically reconfigured** | Requires explicit lifecycle/session management |
+| `HttpsServer` using `HttpsConfigurator(explicitContext)` | **Does not change its explicit context** | Server uses the provided context |
+| Third-party HTTP/framework client | **Depends on how the library reads/caches TLS defaults** | Read docs and test the exact version |
 
-Chìa khóa để dự đoán là trả lời:
+The key to predicting behavior is answering:
 
-> **Consumer lấy giá trị mặc định lúc nào, có cache/copy không và có nhận context riêng không?**
+> **When does the consumer read the default, does it cache/copy it, and does it accept an explicit context?**
 
-Không được dùng câu “mọi HTTPS request sau khi setDefault đều dùng context mới” như một quy tắc chung. Đây là một dự đoán quá rộng và sai với nhiều API.
+Never treat "every HTTPS request after `setDefault` uses the new context" as a universal rule. That prediction is overly broad and wrong for many APIs.
 
-## 5. `java.net.http.HttpClient`: snapshot tại thời điểm xây client
+## 5. `java.net.http.HttpClient`: Snapshot at Client Construction Time
 
-### 5.1. Default client
+### 5.1. Default Client
 
 ```java
 HttpClient first = HttpClient.newHttpClient();
@@ -167,15 +167,15 @@ SSLContext.setDefault(newDefaultContext);
 HttpClient second = HttpClient.newHttpClient();
 ```
 
-Theo Java SE 26 `HttpClient` Javadoc, các system-wide defaults được lấy khi **`HttpClient` được tạo**. Thay đổi `SSLContext.setDefault` **sau** khi `first` đã được build không ảnh hưởng `first`.
+Per the Java SE 26 `HttpClient` Javadoc, system-wide defaults are captured when **`HttpClient` is created**. Changing `SSLContext.setDefault` **after** `first` has been built does not affect `first`.
 
-Nói ngắn gọn:
-- `first.sslContext()` vẫn trả context đã chọn lúc tạo `first`.
-- `second.sslContext()` có thể trả default mới tại thời điểm tạo `second`.
-- `first` có thể tiếp tục sử dụng các TLS sessions/connections trước đó.
-- Tạo một builder mới không phải “làm mới” một client đã có; phải build một **HttpClient mới**.
+In short:
+- `first.sslContext()` still returns the context chosen when `first` was created.
+- `second.sslContext()` returns the new default at the time `second` was created.
+- `first` can continue reusing its earlier TLS sessions/connections.
+- Creating a new builder does not "refresh" an existing client; you must build a **new `HttpClient`**.
 
-### 5.2. Explicit context là lựa chọn ổn định hơn
+### 5.2. Explicit Context Is the More Stable Choice
 
 ```java
 SSLContext partnerTls = createPartnerTlsContext();
@@ -186,29 +186,29 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **snippet**, cần method `createPartnerTlsContext()` do ứng dụng triển khai và imports `java.net.http.HttpClient`, `javax.net.ssl.SSLContext`, `java.time.Duration`.
+This is a **snippet**, requiring an application-implemented `createPartnerTlsContext()` method and imports `java.net.http.HttpClient`, `javax.net.ssl.SSLContext`, `java.time.Duration`.
 
-Khi dùng `Builder.sslContext(partnerTls)`:
-- Client này dùng cấu hình TLS do ứng dụng cung cấp.
-- Không cần gọi `SSLContext.setDefault`.
-- Không vô ý làm client của thư viện khác dùng truststore riêng của đối tác.
-- Có thể tạo nhiều clients với trust policies khác nhau.
+When using `Builder.sslContext(partnerTls)`:
+- This client uses the TLS configuration supplied by the application.
+- No call to `SSLContext.setDefault` is needed.
+- It does not inadvertently make another library's client use this partner's custom truststore.
+- Multiple clients with distinct trust policies can coexist.
 
-`HttpClient.sslContext()` cho phép xem reference context của client. Ví dụ thực hành so sánh identity bằng toán tử `==` để chứng minh liệu client cũ có nhận context mới hay không.
+`HttpClient.sslContext()` lets you inspect the client's context reference. The runnable example compares identity using `==` to prove whether an old client receives the new context.
 
-### 5.3. Connection reuse làm hiệu ứng thay đổi phức tạp hơn
+### 5.3. Connection Reuse Complicates Change Effects
 
-Một `HttpClient` thường quản lý connection pool. Nếu connection HTTPS còn mở, nó có thể được tái sử dụng mà **không bắt đầu một TLS handshake mới**.
+An `HttpClient` typically manages a connection pool. If an HTTPS connection remains open, it can be reused **without starting a new TLS handshake**.
 
-Vì vậy:
-- Thay global SSLContext không phá connection đã xác thực.
-- Cập nhật truststore/certificate pin không tự làm TLS session cũ mất hiệu lực ngay.
-- Client đã build vẫn giữ context cũ theo contract.
-- Nếu cần thay chính sách bảo mật, cân nhắc **client lifecycle mới**, drain/close old clients khi API/runtime hỗ trợ và kiểm soát sessions đang mở.
+Therefore:
+- Changing the global `SSLContext` does not tear down already-authenticated connections.
+- Updating a truststore/certificate pin does not immediately invalidate old TLS sessions.
+- Already-built clients keep their old context by contract.
+- If a security policy change is required, consider a **new client lifecycle**, draining/closing old clients where supported by the API/runtime, and managing open sessions.
 
-Trên **JDK 21+**, `HttpClient` hỗ trợ các phương thức quản lý lifecycle như `close()`/`shutdown()`. **Java 17 không có cùng API lifecycle mới này**, nên chương trình ví dụ target 17 **không** gọi `HttpClient.close()`. Khi mô tả migration giữa các JDK cần ghi rõ version thay vì dùng API mới trong source `--release 17`.
+On **JDK 21+**, `HttpClient` supports lifecycle management methods such as `close()`/`shutdown()`. **Java 17 lacks these newer lifecycle APIs**, so the example targeting 17 **does not** call `HttpClient.close()`. When describing migrations across JDKs, note versions explicitly rather than using newer APIs in `--release 17` source.
 
-### 5.4. Nhiều clients, nhiều truststore
+### 5.4. Multiple Clients, Multiple Truststores
 
 ```text
 One JVM
@@ -222,70 +222,70 @@ One JVM
 +-- Global SSLContext.setDefault(...)   <-- shared setting
 ```
 
-Một ứng dụng đa đối tác nên ưu tiên per-client contexts, thay vì `setDefault` khi chuyển giữa tenants. Nếu đổi global theo tenant A trong lúc tenant B đang tạo client, B có thể nhận nhầm trust policy của A. Không có cách bảo đảm an toàn chỉ bằng cách “set rồi revert trong finally” khi requests khác đang chạy đồng thời.
+A multi-partner application should prefer per-client contexts over calling `setDefault` when switching between tenants. If global state is changed to tenant A while tenant B is building a client, B can inadvertently receive A's trust policy. "Set then revert in `finally`" provides no safety guarantee when other requests execute concurrently.
 
-## 6. `HttpsURLConnection`: default SSLSocketFactory là cấu hình global riêng
+## 6. `HttpsURLConnection`: Default SSLSocketFactory Is a Separate Global Configuration
 
-`javax.net.ssl.HttpsURLConnection` vẫn là API hợp lệ trên Java SE 26. Nó có thể lấy `SSLSocketFactory` và `HostnameVerifier` từ **giá trị static mặc định riêng của class**.
+`javax.net.ssl.HttpsURLConnection` remains a valid API in Java SE 26. It obtains its `SSLSocketFactory` and `HostnameVerifier` from **the class's own static default values**.
 
-### 6.1. Các method phân biệt rõ ràng
+### 6.1. Clearly Distinguishing the Methods
 
-| API | Phạm vi | Vai trò |
+| API | Scope | Role |
 | --- | --- | --- |
-| `SSLContext.setDefault(ctx)` | JVM | Đổi `SSLContext.getDefault()` |
-| `HttpsURLConnection.setDefaultSSLSocketFactory(sf)` | Class-wide/JVM | Đổi default socket factory cho **các HttpsURLConnection mới** |
-| `HttpsURLConnection.setDefaultHostnameVerifier(hv)` | Class-wide/JVM | Đổi default hostname verifier cho **các HttpsURLConnection mới** |
-| `connection.setSSLSocketFactory(sf)` | Một connection | Thay factory của một instance trước connect |
-| `connection.setHostnameVerifier(hv)` | Một connection | Thay hostname verifier của instance trước connect |
+| `SSLContext.setDefault(ctx)` | JVM | Changes `SSLContext.getDefault()` |
+| `HttpsURLConnection.setDefaultSSLSocketFactory(sf)` | Class-wide/JVM | Changes default socket factory for **new `HttpsURLConnection`s** |
+| `HttpsURLConnection.setDefaultHostnameVerifier(hv)` | Class-wide/JVM | Changes default hostname verifier for **new `HttpsURLConnection`s** |
+| `connection.setSSLSocketFactory(sf)` | Single connection | Changes factory for one instance before connect |
+| `connection.setHostnameVerifier(hv)` | Single connection | Changes hostname verifier for one instance before connect |
 
-Theo Java SE 26 Javadoc, **các `HttpsURLConnection` mới được gán giá trị default static tại thời điểm tạo instance**. Đối tượng đã tạo không tự thay đổi khi class-level static default thay đổi.
+Per Java SE 26 Javadoc, **new `HttpsURLConnection` instances are assigned the static defaults at instance creation time**. Already-created objects do not automatically update when the class-level static default changes.
 
-**Một thay đổi `SSLContext.setDefault` không phải lời gọi tương đương với `HttpsURLConnection.setDefaultSSLSocketFactory`.** Hai globals phải được xem là hai trạng thái riêng trong vận hành và kiểm thử.
+**Changing `SSLContext.setDefault` is NOT equivalent to calling `HttpsURLConnection.setDefaultSSLSocketFactory`.** The two globals must be treated as two independent states in operations and testing.
 
-### 6.2. Ví dụ phản trực giác
+### 6.2. Counter-Intuitive Example
 
 ```java
 SSLContext.setDefault(trustedTls);
 
-// KHÔNG được suy rằng dòng này chắc chắn đã đổi default
-// static SSLSocketFactory của HttpsURLConnection.
+// DO NOT assume this line has definitely changed HttpsURLConnection's
+// static default SSLSocketFactory.
 SSLSocketFactory current =
         HttpsURLConnection.getDefaultSSLSocketFactory();
 ```
 
-`HttpsURLConnection` có thể đã khởi tạo/cached class-default factory trước đó. Trong bài test thực tế OpenJDK 24, factory static **không đổi** khi chỉ thay `SSLContext.setDefault`. Điều này phù hợp với mô hình Javadoc: HttpsURLConnection quản lý default socket factory riêng.
+`HttpsURLConnection` may already have initialized/cached its class-default factory earlier. In actual tests on OpenJDK 24, the static factory **did not change** when only `SSLContext.setDefault` changed. This matches the Javadoc model: `HttpsURLConnection` manages its own default socket factory.
 
-Nếu **thực sự cần** một connection dùng context mới, cách có phạm vi hẹp hơn:
+If you **truly need** one connection to use the new context, the narrower approach is:
 
 ```java
 HttpsURLConnection conn =
         (HttpsURLConnection) url.openConnection();
 conn.setSSLSocketFactory(trustedTls.getSocketFactory());
-// Giữ hostname verification chuẩn, không disable.
+// Keep standard hostname verification; do not disable it.
 ```
 
-Snippets cần `url` được cấp dưới dạng `URL` và SSLContext `trustedTls` đã khởi tạo. Phải set trước khi connect; hãy sử dụng `setConnectTimeout`/`setReadTimeout` và đóng stream/`disconnect()`.
+Snippets require `url` as a `URL` and an initialized `SSLContext trustedTls`. Must be set before connecting; set `setConnectTimeout`/`setReadTimeout` and close streams/`disconnect()`.
 
-### 6.3. Thay static default factory cũng là thay đổi toàn tiến trình
+### 6.3. Changing the Static Default Factory Is Also a Process-Wide Change
 
 ```java
 HttpsURLConnection.setDefaultSSLSocketFactory(
         trustedTls.getSocketFactory());
 ```
 
-Hậu quả:
-- Những `HttpsURLConnection` **tạo sau** sẽ được gán factory mới theo Javadoc.
-- Những `HttpsURLConnection` **đã tạo** không tự có factory mới.
-- Có thể ghi đè factory riêng của **một** instance bằng `setSSLSocketFactory`.
-- Đây vẫn là global mutation, không phải đề xuất mặc định cho service đa tenant.
+Consequences:
+- **Subsequently created** `HttpsURLConnection`s inherit the new factory per Javadoc.
+- **Already created** `HttpsURLConnection`s do not automatically get the new factory.
+- You can still override a **single** instance's factory via `setSSLSocketFactory`.
+- This remains a global mutation, not a recommended default for multi-tenant services.
 
-Test dùng certificate chỉ tin bởi trusted context, chứng minh một `HttpsURLConnection` mới với approved static factory kết nối được; một instance dùng factory khác vẫn từ chối.
+The test uses a certificate trusted only by the trusted context, proving a new `HttpsURLConnection` with the approved static factory connects while an instance using another factory still rejects.
 
-### 6.4. HostnameVerifier là chính sách khác TrustManager
+### 6.4. HostnameVerifier Is a Different Policy from TrustManager
 
-`SSLContext`/trust manager quyết định certificate chain có đáng tin hay không. Hostname verification kiểm tra certificate có hợp lệ cho hostname/IP mà ứng dụng định kết nối hay không.
+`SSLContext`/trust manager decides whether a certificate chain is trusted. Hostname verification checks whether the certificate is valid for the hostname/IP the application intends to connect to.
 
-Hai điều kiện đều cần thiết:
+Both conditions are required:
 
 ```text
 Certificate chain trusted?
@@ -295,94 +295,94 @@ Endpoint identity (hostname/IP) matches?
              +-- both true -> TLS peer identity may be accepted
 ```
 
-Đừng sửa:
+Do not "fix" with:
 ```java
 HttpsURLConnection.setDefaultHostnameVerifier(
         (hostname, session) -> true);
 ```
 
-Đây là **anti-pattern nguy hiểm, chỉ trình bày để cảnh báo — không dùng**. Nó vô hiệu hóa kiểm tra hostname và có thể ảnh hưởng các HttpsURLConnection tạo về sau trong JVM.
+This is a **dangerous anti-pattern, shown only as a warning — never use it**. It disables hostname checking and can affect all `HttpsURLConnection`s created subsequently in the JVM.
 
-Ví dụ thực hành tạo chứng thư có **Subject Alternative Name `IP:127.0.0.1` và `DNS:localhost`** bằng `keytool`, dùng HTTPS URI `https://127.0.0.1:port` và giữ hostname verifier mặc định. Do đó handshake thành công là nhờ certificate thực sự được trust và endpoint identity khớp, không phải nhờ disable verification.
+The practical example generates a certificate with **Subject Alternative Name `IP:127.0.0.1` and `DNS:localhost`** via `keytool`, uses the HTTPS URI `https://127.0.0.1:port`, and keeps the default hostname verifier. Thus the handshake succeeds because the certificate is genuinely trusted and the endpoint identity matches, not because verification was disabled.
 
-## 7. `SSLSocketFactory.getDefault()` và các provider khác
+## 7. `SSLSocketFactory.getDefault()` and Other Providers
 
-`SSLSocketFactory.getDefault()` là API JSSE riêng, có cơ chế provider/default factory, và Javadoc mô tả bước kiểm tra security property `ssl.SocketFactory.provider` khi method được gọi lần đầu. Một factory có thể được khởi tạo/cached theo implementation/provider.
+`SSLSocketFactory.getDefault()` is a separate JSSE API with its own provider/default factory mechanism, and its Javadoc describes checking the `ssl.SocketFactory.provider` security property on first invocation. A factory may be initialized/cached depending on the implementation/provider.
 
-**Không giả định** mọi lần gọi `SSLSocketFactory.getDefault()` phải trực tiếp đọc `SSLContext.getDefault()` mới nhất. Và đừng suy rằng:
-- Thay `SSLContext.setDefault` sẽ đổi mọi `SSLSocketFactory` đã tạo.
-- Thay factory của `HttpsURLConnection` sẽ thay default `SSLContext`.
-- Một provider third-party sẽ có caching giống SunJSSE/JDK reference implementation.
+**Do not assume** every call to `SSLSocketFactory.getDefault()` reads the latest `SSLContext.getDefault()` directly. And do not infer that:
+- Calling `SSLContext.setDefault` updates all previously created `SSLSocketFactory` instances.
+- Changing `HttpsURLConnection`'s factory changes the default `SSLContext`.
+- A third-party provider shares the exact caching behavior of SunJSSE/JDK reference implementation.
 
-Nếu framework của bạn lấy một factory trong startup rồi giữ nó, thì **thời điểm khởi tạo/cache** có thể quan trọng hơn thời điểm handshake.
+If your framework grabs a factory at startup and holds onto it, **initialization/caching timing** can matter more than handshake timing.
 
-Khi điều tra, kiểm tra:
-1. Provider và protocol của `SSLContext`.
-2. Context/factory được tạo/đọc ở đâu.
-3. Có class-level static cache không.
-4. Client object được xây khi nào.
-5. Có connection pool/TLS sessions tái sử dụng không.
-6. Có per-client/per-instance override không.
-7. Unit/integration tests trên **đúng JDK và library version**.
+When investigating, check:
+1. The provider and protocol of `SSLContext`.
+2. Where the context/factory is created or read.
+3. Whether there is a class-level static cache.
+4. When the client object is constructed.
+5. Whether connection pools/TLS sessions are reused.
+6. Whether per-client/per-instance overrides exist.
+7. Unit/integration tests on the **exact JDK and library version**.
 
-## 8. Truststore/keystore system properties có liên hệ gì?
+## 8. How Do Truststore/Keystore System Properties Relate?
 
-Oracle JSSE Security Developer's Guide mô tả mặc định của JDK reference implementation qua các properties như:
+The Oracle JSSE Security Developer's Guide describes the JDK reference implementation defaults through properties such as:
 
-| System property | Ý nghĩa |
+| System property | Meaning |
 | --- | --- |
-| `javax.net.ssl.trustStore` | File hoặc provider-backed truststore được dùng cho default trust managers |
-| `javax.net.ssl.trustStoreType` | Kiểu truststore, ví dụ PKCS12 |
-| `javax.net.ssl.trustStorePassword` | Password truststore nếu cần |
-| `javax.net.ssl.keyStore` | Keystore default để cung cấp private key/certificate của phía mình |
-| `javax.net.ssl.keyStoreType` | Kiểu keystore |
-| `javax.net.ssl.keyStorePassword` | Password mở keystore khi cần |
+| `javax.net.ssl.trustStore` | File or provider-backed truststore used for default trust managers |
+| `javax.net.ssl.trustStoreType` | Truststore type, e.g., `PKCS12` |
+| `javax.net.ssl.trustStorePassword` | Truststore password if needed |
+| `javax.net.ssl.keyStore` | Default keystore providing our own private key/certificate |
+| `javax.net.ssl.keyStoreType` | Keystore type |
+| `javax.net.ssl.keyStorePassword` | Password to open keystore when needed |
 
-Nếu không chỉ định truststore, JDK reference implementation tìm nguồn theo chính sách của nó (thường `jssecacerts` rồi `cacerts` trong java-home security directory). Nếu bạn trỏ tới một truststore **không tồn tại**, JDK documentation mô tả rằng có thể **không có truststore được sử dụng** trong default trust manager path — không có nghĩa tự tin mọi certificate.
+If no truststore is specified, the JDK reference implementation searches according to its policy (typically `jssecacerts` then `cacerts` in the java-home security directory). If you point to a **non-existent** truststore, the JDK documentation notes that **no truststore may be used** in the default trust manager path — which does not mean trusting every certificate.
 
-### 8.1. Thời điểm đọc system properties rất quan trọng
+### 8.1. When System Properties Are Read Matters Greatly
 
-`SSLContext.getDefault()` có thể được tạo lần đầu và giữ reference. Các factories/clients khác có thể cũng được tạo/cached. Vì vậy:
+`SSLContext.getDefault()` may be created on first access and hold its references. Other factories/clients may likewise be created/cached. Therefore:
 
 ```java
 System.setProperty("javax.net.ssl.trustStore", "/config/new-trust.p12");
 ```
 
-**Không phải** một cách hot-reload đáng tin cậy cho các TLS clients đã khởi tạo. Thay đổi system property sau khi default managers/context đã được tạo có thể không làm các đối tượng cũ tự đọc lại file mới.
+Is **not** a reliable hot-reload mechanism for already-initialized TLS clients. Changing a system property after default managers/contexts have been created may not cause old objects to re-read the new file.
 
-Nếu bạn cần truststore riêng:
-- Đọc truststore thành `KeyStore`.
-- Tạo `TrustManagerFactory` từ store đó.
-- Tạo `SSLContext.getInstance("TLS")` và `init(...)`.
-- Truyền context tường minh cho đúng `HttpClient`/factory/server.
-- Khi rotation, tạo **context/client mới**, quản lý lifecycle và connection draining theo policy.
+If you need a dedicated truststore:
+- Read the truststore into a `KeyStore`.
+- Create a `TrustManagerFactory` from that store.
+- Call `SSLContext.getInstance("TLS")` and `init(...)`.
+- Pass the context explicitly to the target `HttpClient`/factory/server.
+- When rotating, create a **new context/client**, managing lifecycle and connection draining per policy.
 
-### 8.2. Không hardcode secrets trong command line production
+### 8.2. Never Hardcode Secrets in Production Command Lines
 
-Chỉ trong fixture chạy tạm, các lệnh `keytool` dùng một mật khẩu **cố định và không phải production secret**. Trong môi trường thật, tránh truyền secrets trên CLI nếu có nguy cơ hiển thị qua process listing/shell history/CI logs; dùng secret manager, bảo vệ file, option files hoặc phương thức nhập tương ứng.
+Only in ephemeral fixtures do the `keytool` commands use a **fixed, non-production secret** password. In real environments, avoid passing secrets on the CLI where they risk exposure in process listings/shell history/CI logs; use a secret manager, file permissions, option files, or appropriate input mechanisms.
 
-**Không ghi production truststore/password vào source code hay Sheets**. Bài học này chỉ chứa fixtures giả để chứng minh behavior của JDK.
+**Do not put production truststores/passwords into source code or spreadsheets.** This lesson contains only dummy fixtures to demonstrate JDK behavior.
 
-### 8.3. Mỗi runtime/provider có thể khác nhau
+### 8.3. Each Runtime/Provider May Differ
 
-JSSE Security Developer's Guide lưu ý các system properties cụ thể là đặc điểm **JDK reference implementation**, không phải lời hứa mọi provider sẽ đọc tên và loại property giống nhau. Khi dùng một security provider khác, kiểm tra tài liệu của provider và tự chạy bài integration TLS tương ứng.
+The JSSE Security Developer's Guide notes that specific system properties are characteristics of the **JDK reference implementation**, not a guarantee that every provider reads the exact same property names and types. When using a different security provider, check that provider's documentation and run your own TLS integration tests.
 
-## 9. Tác động vận hành và bảo mật của global TLS mutation
+## 9. Operational and Security Impacts of Global TLS Mutation
 
-### 9.1. Trust leakage giữa các tenants
+### 9.1. Trust Leakage Between Tenants
 
-Giả sử một JVM gọi ba dịch vụ:
-- Partner A chỉ được tin CA/certificate A.
-- Partner B chỉ được tin CA/certificate B.
-- Internal admin service chỉ được tin CA nội bộ.
+Suppose one JVM calls three services:
+- Partner A must trust only CA/certificate A.
+- Partner B must trust only CA/certificate B.
+- Internal admin service must trust only the internal CA.
 
-Nếu code xử lý request A tạm gọi `SSLContext.setDefault(trustA)`, trong cùng thời gian một thread của B tạo HTTP client mặc định, client B có thể lấy nhầm trust policy A. Có thể dẫn đến handshake fail hoặc hành vi tin cậy vượt quá security boundary.
+If code handling request A temporarily calls `SSLContext.setDefault(trustA)`, and concurrently a thread for B builds a default HTTP client, client B can accidentally pick up trust policy A. This can cause handshake failures or trust behavior that crosses security boundaries.
 
-**Không dùng global default làm context-local setting** cho user, tenant, task, coroutine hoặc request.
+**Never use the global default as a context-local setting** for a user, tenant, task, coroutine, or request.
 
-### 9.2. Races giữa các threads
+### 9.2. Races Between Threads
 
-`setDefault` không phải giao thức để serialize toàn bộ các bước:
+`setDefault` is not a protocol for serializing all steps:
 
 ```text
 Thread A: setDefault(trust-A)
@@ -391,42 +391,42 @@ Thread A: setDefault(original)
 Thread B: send HTTPS under trust-A for life of that client
 ```
 
-Ngay cả khi thread A dùng `try/finally` để restore, thread B **đã capture context khác**. Một mutex ở code A không bảo vệ các thư viện không tham gia cùng mutex. Trên service đa luồng, thay global tại thời điểm request là anti-pattern.
+Even if thread A uses `try/finally` to restore, thread B **already captured the other context**. A mutex in code A does not protect libraries that do not participate in that mutex. In a multithreaded service, mutating the global at request time is an anti-pattern.
 
-### 9.3. Không thay đổi kết nối đã handshake
+### 9.3. Does Not Change Already-Handshaked Connections
 
-SSL/TLS connection đã thiết lập không “handshake lại” chỉ vì default context được thay. `HttpClient` có thể giữ connections, sessions và pool riêng.
+An established SSL/TLS connection does not "re-handshake" simply because the default context changed. `HttpClient` may maintain its own connections, sessions, and pools.
 
-Khi certificate/trust policy được revoke:
-- Thu hồi trust trong config mới là cần thiết.
-- Nhưng phải đánh giá **các connections đã thiết lập** và clients cũ.
-- Có thể cần đóng old pools/client instances, drain requests hoặc restart tiến trình theo security policy.
-- Không coi `SSLContext.setDefault(newTrusted)` là thao tác revoke mọi liên kết cũ.
+When a certificate/trust policy is revoked:
+- Revoking trust in the new config is necessary.
+- However, you must also evaluate **already-established connections** and old clients.
+- You may need to close old pools/client instances, drain requests, or restart the process per security policy.
+- Do not treat `SSLContext.setDefault(newTrusted)` as revoking old links.
 
-### 9.4. Không “trust all” để chữa handshake failure
+### 9.4. Never "Trust All" to Fix Handshake Failures
 
-Một cách sửa lỗi phổ biến nhưng nguy hiểm là tạo `X509TrustManager` không thực hiện kiểm tra certificate, rồi set làm default global. Khi đó một lỗi chứng thư vốn chỉ xảy ra với **một** endpoint có thể biến thành lỗ hổng cho **toàn bộ các client mới** trong JVM.
+A common yet dangerous workaround is creating an `X509TrustManager` that performs no certificate check and setting it as the global default. A certificate error affecting only **one** endpoint then becomes a vulnerability for **every new client** in the JVM.
 
-Cách đúng:
-1. Kiểm tra certificate chain, SAN và server hostname.
-2. Xác định vì sao handshake thất bại: expired, unknown CA, wrong host, revoked, unsupported TLS, client cert.
-3. Cấp certificate/CA hợp lệ trong truststore **được quản trị**.
-4. Gắn truststore/context vào đúng client có nhu cầu.
-5. Giữ hostname verification.
-6. Test success và expected failure với endpoint giả.
-7. Không bật trust-all trong production, kể cả “tạm để debug”.
+The right approach:
+1. Inspect the certificate chain, SAN, and server hostname.
+2. Identify why the handshake failed: expired, unknown CA, wrong host, revoked, unsupported TLS, client cert.
+3. Provision valid certificates/CAs in a **managed** truststore.
+4. Attach the truststore/context only to the client that needs it.
+5. Keep hostname verification enabled.
+6. Test both success and expected failure with a dummy endpoint.
+7. Never enable trust-all in production, not even "temporarily for debugging".
 
-## 10. Khuyến nghị thiết kế: truyền SSLContext qua dependency injection
+## 10. Design Recommendation: Pass SSLContext via Dependency Injection
 
-Thay vì:
+Instead of:
 
 ```java
-// Không nên dùng để đổi trust policy theo request:
+// Do not use this to switch trust policy per request:
 SSLContext.setDefault(partnerTls);
 HttpClient client = HttpClient.newHttpClient();
 ```
 
-Hãy viết:
+Write:
 
 ```java
 public final class PartnerGateway {
@@ -441,16 +441,16 @@ public final class PartnerGateway {
 }
 ```
 
-Đây là **snippet class minh họa**, cần imports `HttpClient`, `SSLContext` và `Duration`, và code nghiệp vụ sử dụng `client`. Design này:
-- TLS trust boundary được đưa vào constructor.
-- Không thay shared state trong JVM.
-- Tests có thể inject một test truststore rõ ràng.
-- Có thể tạo client mới khi rotation.
-- Không ảnh hưởng khách hàng khác chỉ vì đối tác này yêu cầu CA riêng.
+This is an **illustrative class snippet**, requiring imports `HttpClient`, `SSLContext`, and `Duration`, plus business code using `client`. This design:
+- Passes the TLS trust boundary into the constructor.
+- Mutates no shared state in the JVM.
+- Allows tests to inject an explicit test truststore.
+- Can create a new client upon rotation.
+- Does not impact other customers simply because this partner requires a private CA.
 
-### 10.1. Một client theo expected partner identity
+### 10.1. One Client per Expected Partner Identity
 
-Khi ứng dụng phục vụ nhiều tổ chức, có thể giữ map từ partnerID đã xác thực sang HttpClient cấu hình riêng. Key của map phải dựa trên **trusted routing/business identity**, không từ một URL không kiểm soát.
+When an application serves multiple organizations, you can maintain a map from verified `partnerID` to a separately configured `HttpClient`. The map key must come from **trusted routing/business identity**, not an unvalidated URL.
 
 ```java
 Map<String, HttpClient> partnerClients = Map.of(
@@ -461,9 +461,9 @@ Map<String, HttpClient> partnerClients = Map.of(
 );
 ```
 
-Đây là **snippet**, cần biến contexts và imports. Nó thể hiện per-partner TLS client isolation. Không tự tạo hàng nghìn client/pool vô hạn với mỗi request; dùng lifecycle/quotas có giới hạn.
+This is a **snippet**, requiring the context variables and imports. It demonstrates per-partner TLS client isolation. Do not spawn thousands of unbounded clients/pools per request; apply bounded lifecycles/quotas.
 
-### 10.2. HttpsURLConnection có per-instance override
+### 10.2. HttpsURLConnection Has Per-Instance Overrides
 
 ```java
 HttpsURLConnection c =
@@ -478,36 +478,36 @@ try (InputStream in = c.getInputStream()) {
 }
 ```
 
-Đây là snippet có imports `HttpsURLConnection` và `InputStream`; biến `targetUrl`/`partnerTls` cần được tạo trước. **Không gọi** `setDefaultSSLSocketFactory` chỉ để một connection sử dụng truststore riêng.
+This is a snippet with imports `HttpsURLConnection` and `InputStream`; `targetUrl`/`partnerTls` must be created beforehand. **Do not call** `setDefaultSSLSocketFactory` just so one connection uses a dedicated truststore.
 
-### 10.3. HTTPS server riêng
+### 10.3. Dedicated HTTPS Server
 
-Nếu dùng `com.sun.net.httpserver.HttpsServer`, cấu hình explicit context:
+When using `com.sun.net.httpserver.HttpsServer`, configure an explicit context:
 
 ```java
 HttpsServer server = HttpsServer.create(address, backlog);
 server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
 ```
 
-Đây là snippet cần `address`, `backlog` và `serverTls` được tạo từ keystore server. Nó tách TLS server identity khỏi JVM default client trust configuration. Code đầy đủ trong fixture sử dụng cách này.
+This is a snippet requiring `address`, `backlog`, and `serverTls` built from the server keystore. It isolates TLS server identity from the JVM default client trust configuration. The full code in the fixture uses this approach.
 
-## 11. Thử nghiệm TLS có chứng thư thật nhưng hoàn toàn cục bộ
+## 11. Testing TLS with Real Certificates Fully Locally
 
-### 11.1. Vì sao cần một integration test thật?
+### 11.1. Why Is a Real Integration Test Needed?
 
-Test chỉ so sánh references `SSLContext.getDefault()==context` chưa đủ chứng minh **client nào sẽ tin chứng thư**. Một test có giá trị hơn cần:
-- Một HTTPS server thực.
-- Certificate server không thuộc truststore của context bị từ chối.
-- Một context khác tin **chính certificate** đã chỉ định.
-- Hai clients được build trước/sau khi đổi default.
-- Một client gắn context explicit.
-- Một `HttpsURLConnection` dùng static/per-instance factory.
-- Xác minh cả success lẫn expected TLS handshake failure.
-- Dọn globals và server sau khi test.
+A test that only compares references `SSLContext.getDefault() == context` does not prove **which client will trust a certificate**. A more meaningful test needs:
+- A real HTTPS server.
+- Server certificates not in a context's truststore being rejected.
+- Another context trusting that **exact specified certificate**.
+- Two clients built before/after changing the default.
+- A client configured with an explicit context.
+- An `HttpsURLConnection` using static/per-instance factories.
+- Verification of both successes and expected TLS handshake failures.
+- Cleanup of globals and the server after testing.
 
-Fixture này dùng `keytool` của JDK tạo chứng thư **self-signed chỉ cho localhost** và import certificate vào một **truststore riêng**. Nó không tin mọi certificate: client “trusted” chỉ được thiết lập trust anchors từ store explicit. Client “untrusted” lấy trust managers từ keystore rỗng và phải từ chối server.
+This fixture uses JDK `keytool` to create a **self-signed certificate for `localhost` only** and imports it into a **separate truststore**. It does not trust all certificates: the "trusted" client obtains trust anchors exclusively from the explicit store. The "untrusted" client gets trust managers from an empty keystore and must reject the server.
 
-### 11.2. Mô hình test
+### 11.2. Test Model
 
 ```text
 Local PKCS12 server.p12 (private key + localhost cert)
@@ -530,21 +530,21 @@ Handshake SUCCEEDS                   Handshake REJECTED
        +-- HttpsURLConnection succeeds after its own factory update
 ```
 
-Trong Java source, `HttpsServer` nhận `serverTls` **riêng**, không đọc global client SSLContext. Vì vậy thay default client context không làm server đổi certificate.
+In the Java source, `HttpsServer` receives its **own `serverTls`**, without reading the global client `SSLContext`. Hence changing the default client context does not alter the server's certificate.
 
-### 11.3. Các tệp test
+### 11.3. Test Files
 
-Tạo một folder **tạm** không chứa secrets thật. Các tệp:
-- `server.p12`: PKCS12 chứa private key và certificate server.
-- `server.cer`: certificate công khai được export.
-- `trusted.p12`: PKCS12 truststore chứa certificate đã import.
-- `SSLContextGlobalImpactDemo.java`: source thực hành.
+Create a **temporary** folder containing no real secrets. The files:
+- `server.p12`: PKCS12 containing the server private key and certificate.
+- `server.cer`: exported public certificate.
+- `trusted.p12`: PKCS12 truststore holding the imported certificate.
+- `SSLContextGlobalImpactDemo.java`: runnable source.
 
-Chỉ dùng các tệp này trong local test. Chứng thư ngắn hạn và password mẫu **không dành cho production**. Không commit chúng lên Git hoặc copy private key vào nội dung bài Knowledge.
+Use these files only in local tests. Short-lived certificates and sample passwords **are not for production**. Do not commit them to Git or copy private keys into Knowledge content.
 
-### 11.4. Tạo chứng thư self-signed bằng `keytool`
+### 11.4. Creating the Self-Signed Certificate with `keytool`
 
-Chạy các lệnh sau trong thư mục test. Trên Windows PowerShell và shell Linux/macOS, có thể nhập **mỗi lệnh một dòng**, không cần backslash continuation:
+Run the following commands in the test directory. On Windows PowerShell and Linux/macOS shells, **enter each command on one line**, without backslash continuation:
 
 ```bash
 keytool -genkeypair -alias demo -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 2 -dname "CN=localhost,OU=Test,O=Demo,C=US" -ext "SAN=DNS:localhost,IP:127.0.0.1" -keystore server.p12 -storetype PKCS12 -storepass fixture-only-changeit123 -keypass fixture-only-changeit123 -noprompt
@@ -554,35 +554,35 @@ keytool -exportcert -alias demo -keystore server.p12 -storetype PKCS12 -storepas
 keytool -importcert -alias trusted-demo -file server.cer -keystore trusted.p12 -storetype PKCS12 -storepass fixture-only-changeit123 -noprompt
 ```
 
-- Chứng thư test được tạo với RSA 2048/SHA256withRSA.
-- `SAN=DNS:localhost,IP:127.0.0.1` cho phép hostname/IP endpoint verification hợp lệ đối với localhost/IP test.
-- Không có public CA; client chỉ thành công khi truststore explicit nhận certificate đã export.
-- `trusted.p12` chứa certificate được trust, không cần chứa private key server.
-- Đây là **local ephemeral development fixture**; private key/password phải được bảo vệ, xóa khi test xong.
-- Không dùng certificate tự ký này làm chứng thư public Internet thật.
+- Test certificate is created with RSA 2048/SHA256withRSA.
+- `SAN=DNS:localhost,IP:127.0.0.1` allows valid hostname/IP endpoint verification for localhost/test IP.
+- There is no public CA; the client succeeds only when the explicit truststore includes the exported certificate.
+- `trusted.p12` holds the trusted certificate and does not need the server private key.
+- This is a **local ephemeral development fixture**; the private key/password must be protected and deleted once testing completes.
+- Never use this self-signed certificate as a real public Internet certificate.
 
-**Lưu ý thực tế:** Dòng lệnh hiển thị password chỉ chấp nhận được cho fixture không có giá trị. Với production secrets hãy dùng secret injection bảo mật hơn theo chính sách tổ chức.
+**Practical note:** Command-line passwords are acceptable only for worthless test fixtures. For production secrets, use more secure secret injection per organizational policy.
 
-## 12. Chương trình Java 17+ hoàn chỉnh — `SSLContextGlobalImpactDemo.java`
+## 12. Complete Java 17+ Program — `SSLContextGlobalImpactDemo.java`
 
-Mã dưới đây:
-1. Đọc `server.p12` và `trusted.p12`.
-2. Tạo `SSLContext` server với `KeyManagerFactory`.
-3. Tạo hai context client: **trusted** từ certificate được import và **untrusted** từ truststore rỗng.
-4. Mở `HttpsServer` ở địa chỉ **127.0.0.1**, port động, dùng chứng thư test.
-5. Kiểm tra `HttpClient` cũ/new mặc định, context explicit và các TLS handshakes tương ứng.
-6. Chứng minh `SSLContext.setDefault` được thread khác trong cùng JVM nhìn thấy.
-7. Chứng minh class-default factory của `HttpsURLConnection` là một setting riêng, không tự đổi khi chỉ set default SSLContext trong test JDK24.
-8. Chứng minh new `HttpsURLConnection` thừa kế class default, old instance giữ factory trước đó.
-9. Chứng minh per-instance `setSSLSocketFactory` thay đổi được đúng một connection.
-10. Không thay `HostnameVerifier` mặc định; test TLS chỉ thành công khi certificate SAN khớp IP.
-11. Không dùng **trust-all**; các TLS handshakes thất bại là hành vi bảo mật được mong đợi.
-12. **Restore cả hai globals** trong `finally`, stop HTTPS server và shutdown worker executor.
-13. In 40 kết quả PASS khi chạy trên OpenJDK24.
+The code below:
+1. Reads `server.p12` and `trusted.p12`.
+2. Creates a server `SSLContext` using `KeyManagerFactory`.
+3. Creates two client contexts: **trusted** from the imported certificate and **untrusted** from an empty truststore.
+4. Starts `HttpsServer` on **127.0.0.1**, ephemeral port, using the test certificate.
+5. Verifies old/new default `HttpClient`s, explicit contexts, and corresponding TLS handshakes.
+6. Proves `SSLContext.setDefault` is visible to another thread in the same JVM.
+7. Proves `HttpsURLConnection`'s class-default factory is a separate setting that does not automatically change when only `SSLContext.setDefault` is called in JDK 24 tests.
+8. Proves a new `HttpsURLConnection` inherits the class default while old instances retain the earlier factory.
+9. Proves per-instance `setSSLSocketFactory` changes exactly one connection.
+10. Leaves the default `HostnameVerifier` intact; TLS tests succeed only because the certificate SAN matches the IP.
+11. Does **not** use **trust-all**; failed TLS handshakes are expected security behavior.
+12. **Restores both globals** in `finally`, stops the HTTPS server, and shuts down the worker executor.
+13. Prints 40 PASS results when executed on OpenJDK 24.
 
-**Chú ý:** Ví dụ **cố ý thay global state trong JVM của chính nó** để dạy cơ chế này. Chỉ chạy trong một **JVM test riêng**, không gọi chương trình hoặc những thay đổi tương đương trong JVM production đang xử lý traffic. Restore references trong `finally` không thể “undo” những client/connection đã xây dựng trong thời gian giá trị default bị thay.
+**Caution:** The example **intentionally mutates global state in its own JVM** to teach this mechanism. Run it only in a **separate test JVM**, and never call this program or equivalent mutations inside a production JVM serving traffic. Restoring references in `finally` cannot "undo" clients/connections constructed while the default was altered.
 
-### 12.1. Lưu file mã nguồn
+### 12.1. Saving the Source File
 
 
 ```java
@@ -903,16 +903,16 @@ public final class SSLContextGlobalImpactDemo {
 }
 ```
 
-### 12.2. Biên dịch và chạy
+### 12.2. Compilation and Execution
 
-Trong folder có `SSLContextGlobalImpactDemo.java`, `server.p12` và `trusted.p12`, dùng JDK 17+:
+In a folder containing `SSLContextGlobalImpactDemo.java`, `server.p12`, and `trusted.p12`, using JDK 17+:
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 SSLContextGlobalImpactDemo.java
 java --add-modules jdk.httpserver SSLContextGlobalImpactDemo server.p12 trusted.p12 fixture-only-changeit123
 ```
 
-`jdk.httpserver` phục vụ local `HttpsServer` để test; `java.net.http` dùng cho HTTP client; `javax.net.ssl` nằm trong `java.base`. Với một named module, có thể khai báo:
+`jdk.httpserver` provides the local `HttpsServer` for testing; `java.net.http` provides the HTTP client; `javax.net.ssl` resides in `java.base`. With a named module, you can declare:
 
 ```java
 module example.tls {
@@ -921,11 +921,11 @@ module example.tls {
 }
 ```
 
-Snippet `module-info.java` trên không thể chạy độc lập và source fixture chưa đặt trong named package; nếu chuyển sang JPMS, cần chỉnh package/build layout tương ứng. Chương trình hiện tại chạy qua classpath thuận tiện hơn để thử và không sử dụng thư viện bên ngoài JDK.
+The `module-info.java` snippet above cannot run standalone and the fixture source is not placed in a named package; if migrating to JPMS, adjust the package/build layout accordingly. The current program runs conveniently via classpath for testing and uses no libraries outside the JDK.
 
-**Điều kiện test:** Cần OS cho phép bind localhost TCP port. Nếu môi trường sandbox cấm socket loopback, test có thể không chạy; đó là hạn chế môi trường, không phải chứng cứ phương thức Java TLS không hoạt động.
+**Test prerequisite:** The OS must allow binding a localhost TCP port. If a sandbox environment blocks loopback sockets, the test cannot run; that is an environment restriction, not evidence that Java TLS methods do not work.
 
-### 12.3. Stdout đã kiểm tra với OpenJDK 24
+### 12.3. Stdout Verified with OpenJDK 24
 
 ```text
 PASS separate-sslcontexts-created
@@ -972,77 +972,77 @@ PASS global-hostname-verifier-unchanged
 totalPassed=40
 ```
 
-**Kết quả QA:** `javac --release 17 --add-modules jdk.httpserver` trên OpenJDK24 PASS. Chạy TLS thật với `HttpsServer` và clients trên loopback đạt **40/40 assertions PASS**. Các phép kiểm tra negative xác nhận client không có chứng thư trusted bị từ chối, thay vì gạt bỏ validation. Mọi giá trị global được khôi phục trong `finally` trước khi chương trình kết thúc.
+**QA result:** `javac --release 17 --add-modules jdk.httpserver` on OpenJDK 24 PASS. Running real TLS with `HttpsServer` and clients over loopback achieved **40/40 assertions PASS**. Negative checks confirmed clients lacking the trusted certificate were rejected rather than bypassing validation. All globals were restored in `finally` before the program exited.
 
-### 12.4. Diễn giải các nhóm kiểm thử
+### 12.4. Interpreting the Test Groups
 
-| Nhóm | Assertions tiêu biểu | Kết luận |
+| Group | Representative Assertions | Conclusion |
 | --- | --- | --- |
-| Cấu hình riêng | `separate-sslcontexts-created` | Trusted, untrusted và server contexts là các object riêng |
-| PKCS12 truststore | `truststore-has-imported-certificate` | Trust được provision tường minh, không trust-all |
-| HTTPS thật | `https-server-loopback-ephemeral` | Local TLS server với certificate hợp lệ cho IP localhost |
-| Global mặc định ban đầu | `global-default-is-now-untrusted` | `setDefault` thay reference của `getDefault` |
-| HttpClient cũ | `old-client-captures-initial-global-default` | Client nhận default tại construction |
-| HTTP client explicit | `explicit-trusted-client-uses-own-context` | Builder cho phép isolation |
-| Negative handshake | `old-client-rejects-self-signed-server` | Truststore rỗng từ chối certificate test |
-| Positive handshake | `explicit-trusted-client-connects-over-tls` | Truststore chứa certificate cho phép TLS handshake |
-| Cross-thread | `another-thread-sees-same-global` | Default SSLContext là JVM-wide |
-| Client mới | `new-client-captures-updated-global-default` | Mặc định mới ảnh hưởng new client |
-| Client cũ sau đổi | `old-client-still-rejects` | Không retroactive |
-| URLConnection static | `httpsurlconnection-static-factory-not-overwritten` | `SSLContext.setDefault` không tự set class default factory trên runtime đã test |
-| URLConnection snapshot | `existing-connection-still-has-old-factory` | Instance cũ giữ factory từ lúc tạo |
-| URLConnection new | `new-httpsurlconnection-inherits-approved-factory` | New instance thừa kế static factory đã set |
-| Per-instance override | `per-instance-ssl-factory-overrides-static-default` | Một connection có thể dùng factory riêng |
-| Hostname identity | `hostname-verifier-still-original` | Không vô hiệu hóa hostname check |
-| Revert global | `built-client-works-after-global-changes-again` | HttpClient đã build vẫn giữ context trước đó |
-| Cleanup | `global-sslcontext-restored`, `global-https-factory-restored` | Trả reference global về giá trị ban đầu |
+| Separate configs | `separate-sslcontexts-created` | Trusted, untrusted, and server contexts are distinct objects |
+| PKCS12 truststore | `truststore-has-imported-certificate` | Trust is explicitly provisioned, not trust-all |
+| Real HTTPS | `https-server-loopback-ephemeral` | Local TLS server with valid certificate for localhost IP |
+| Initial global default | `global-default-is-now-untrusted` | `setDefault` changes `getDefault` reference |
+| Old HttpClient | `old-client-captures-initial-global-default` | Client captures default at construction |
+| Explicit HTTP client | `explicit-trusted-client-uses-own-context` | Builder enables isolation |
+| Negative handshake | `old-client-rejects-self-signed-server` | Empty truststore rejects test certificate |
+| Positive handshake | `explicit-trusted-client-connects-over-tls` | Truststore containing certificate allows TLS handshake |
+| Cross-thread | `another-thread-sees-same-global` | Default `SSLContext` is JVM-wide |
+| New client | `new-client-captures-updated-global-default` | New default affects new client |
+| Old client after change | `old-client-still-rejects` | Not retroactive |
+| URLConnection static | `httpsurlconnection-static-factory-not-overwritten` | `SSLContext.setDefault` does not set class default factory on tested runtime |
+| URLConnection snapshot | `existing-connection-still-has-old-factory` | Old instance retains factory from creation time |
+| URLConnection new | `new-httpsurlconnection-inherits-approved-factory` | New instance inherits configured static factory |
+| Per-instance override | `per-instance-ssl-factory-overrides-static-default` | One connection can use its own factory |
+| Hostname identity | `hostname-verifier-still-original` | Hostname check is not disabled |
+| Revert global | `built-client-works-after-global-changes-again` | Already-built `HttpClient` retains its earlier context |
+| Cleanup | `global-sslcontext-restored`, `global-https-factory-restored` | Restores global references to initial values |
 
-**Giới hạn cần nói rõ:** Test chạy **OpenJDK24**. Nó xác nhận behavior cụ thể của built-in providers ở runtime này và các public contracts được Java SE26 công bố. Không khẳng định mọi third-party JSSE/HTTP library tự động chia sẻ cùng implementation-specific caching. 40/40 PASS cũng không chứng minh hệ thống production sẽ đạt mọi TLS policy/PKI compliance.
+**Limitations to state clearly:** The test ran on **OpenJDK 24**. It confirms the specific behavior of built-in providers on this runtime and the public contracts published in Java SE 26. It does not guarantee every third-party JSSE/HTTP library shares identical implementation-specific caching. Passing 40/40 also does not prove a production system meets every TLS policy/PKI compliance requirement.
 
-## 13. Thay SSLContext mặc định có làm thay đổi certificate validation ngay không?
+## 13. Does Changing the Default SSLContext Change Certificate Validation Immediately?
 
-Đặt câu hỏi cụ thể:
+Let us ask the specific question:
 
-### Trường hợp A: client đã build trước khi đổi
+### Case A: Client Built Before the Change
 
-- Client có `SSLContext` cũ.
-- SSLContext.setDefault mới không thay reference trong client.
-- Khi client mở TLS connection mới, nó tiếp tục dùng context của nó theo contract.
-- Test client cũ vẫn từ chối certificate selfsigned ngay cả sau khi global được đổi sang truststore chấp nhận certificate đó.
+- The client holds the old `SSLContext`.
+- A new `SSLContext.setDefault` does not swap the reference inside the client.
+- When the client opens a new TLS connection, it continues using its own context per contract.
+- Tests show the old client still rejects the self-signed certificate even after the global default changes to a truststore that accepts it.
 
-### Trường hợp B: client mới build sau khi đổi
+### Case B: Client Built After the Change
 
-- Không truyền explicit `SSLContext`.
-- Theo Java SE26 `HttpClient` docs, client lấy default tại construction.
-- Nếu global lúc đó là context tin certificate test, handshake có thể thành công.
-- Nếu global bị đổi lại trước lần build tiếp, client tiếp theo lấy default mới theo thời điểm nó được tạo.
+- No explicit `SSLContext` passed.
+- Per Java SE 26 `HttpClient` docs, the client reads the default at construction.
+- If the global at that instant is the context trusting the test cert, the handshake can succeed.
+- If the global is changed again before the next build, the subsequent client picks up the new default as of its construction time.
 
-### Trường hợp C: client có context explicit
+### Case C: Client with Explicit Context
 
-- Không phụ thuộc vào global default được đổi thế nào.
-- Trusted explicit client luôn thành công tới server test (miễn endpoint/server còn chạy).
-- Untrusted explicit client luôn từ chối certificate đó.
-- Đây là cách đảm bảo tenant/partner isolation.
+- Independent of how the global default changes.
+- Trusted explicit client always succeeds against the test server (as long as the endpoint/server is running).
+- Untrusted explicit client always rejects that certificate.
+- This is how tenant/partner isolation is guaranteed.
 
-### Trường hợp D: `HttpsURLConnection`
+### Case D: `HttpsURLConnection`
 
-- Nó dựa trên **default static `SSLSocketFactory` riêng**, được chụp tại instance creation, không đơn giản tương đương SSLContext.getDefault cho mỗi request.
-- Dùng `HttpsURLConnection.setDefaultSSLSocketFactory(...)` nếu chủ động thay mặc định class cho new instances; nhưng điều này vẫn là thay đổi global.
-- Dùng `connection.setSSLSocketFactory(...)` để chỉ ảnh hưởng một connection cụ thể.
-- Giữ hostname verifier chuẩn.
+- Relies on its **own static default `SSLSocketFactory`**, captured at instance creation, not simply equivalent to `SSLContext.getDefault` on every request.
+- Use `HttpsURLConnection.setDefaultSSLSocketFactory(...)` when intentionally changing the class default for new instances; however, this remains a global change.
+- Use `connection.setSSLSocketFactory(...)` to affect only a specific connection.
+- Keep the standard hostname verifier.
 
-### Trường hợp E: kết nối đã mở
+### Case E: Already-Open Connections
 
-- Không “thay peer certificate trust decision giữa một TLS session” chỉ vì global reference đổi.
-- Nếu application cần revoke trust ngay, đóng/drain sessions và lifecycle cũ theo security policy, không chỉ setDefault.
+- You cannot "change the peer certificate trust decision mid-TLS-session" merely because a global reference changed.
+- If an application must revoke trust immediately, close/drain old sessions and lifecycles per security policy rather than just calling `setDefault`.
 
-## 14. Những điều cần xác minh trước khi đổi default trong một dự án
+## 14. What to Verify Before Changing the Default in a Project
 
-### 14.1. Lập bản đồ consumers
+### 14.1. Map All Consumers
 
-Tìm trong **source do bạn sở hữu**:
+Search **source code you own** for:
 - `SSLContext.getDefault()` / `setDefault(...)`.
-- `SSLContext.getInstance(...)` và `init(...)`.
+- `SSLContext.getInstance(...)` and `init(...)`.
 - `HttpClient.newHttpClient()` / `HttpClient.newBuilder()`.
 - `Builder.sslContext(...)`.
 - `HttpsURLConnection.setDefaultSSLSocketFactory(...)`.
@@ -1051,293 +1051,293 @@ Tìm trong **source do bạn sở hữu**:
 - `HttpsURLConnection.setDefaultHostnameVerifier(...)`.
 - Framework-specific TLS factories/connection pools.
 
-Không tự search hoặc sửa dependency internals ngoài phạm vi thiết kế. Nếu dùng Spring, Apache HttpClient, Netty, gRPC hoặc SDK của đối tác, hãy kiểm tra **tài liệu và version cụ thể** về cách cấp SSLContext/trust manager. Không giả định tất cả đều nghe theo JVM default.
+Do not arbitrarily inspect or modify dependency internals outside your design boundary. When using Spring, Apache HttpClient, Netty, gRPC, or partner SDKs, check **documentation for your exact version** on how `SSLContext`/trust managers are supplied. Never assume all of them follow the JVM default.
 
-### 14.2. Kiểm tra thời điểm tạo client
+### 14.2. Check Client Creation Timing
 
-Câu hỏi vận hành:
-- Client là singleton tạo ở startup?
-- Được tạo lazily ở request đầu tiên?
-- Có sử dụng dependency injection?
-- Có connection pool hoặc cache TLS sessions?
-- Có key rotation hay truststore reload không?
-- Có nhiều tenants trong cùng JVM không?
-- Có thể close/drain old client đúng JDK/runtime không?
+Operational questions:
+- Is the client a singleton created at startup?
+- Is it created lazily on the first request?
+- Is dependency injection used?
+- Are connection pools or TLS session caches present?
+- Is there key rotation or truststore reloading?
+- Are multiple tenants hosted in the same JVM?
+- Can old clients be closed/drained on your JDK/runtime?
 
-Chỉ khi biết thời điểm mỗi consumer lấy cấu hình mới có thể đánh giá blast radius.
+Only when you know when each consumer captures configuration can you assess blast radius.
 
-### 14.3. Có nhiều nguồn TLS configuration
+### 14.3. Multiple Sources of TLS Configuration Exist
 
-Mỗi runtime có thể bị ảnh hưởng bởi:
-- JVM security properties và system properties.
+Every runtime can be influenced by:
+- JVM security properties and system properties.
 - Default `SSLContext`.
-- Default `SSLSocketFactory` của `HttpsURLConnection`.
+- `HttpsURLConnection`'s default `SSLSocketFactory`.
 - Per-instance/per-client context/factory.
 - `SSLParameters`.
-- Protocol/cipher allowlist và disabled algorithms.
+- Protocol/cipher allowlists and disabled algorithms.
 - Truststore/certificate lifecycle.
-- TLS session caches và reuse.
+- TLS session caches and reuse.
 - Server-specific `SSLContext`, key managers, mTLS config.
 - Framework-specific configuration.
 
-Một lệnh `setDefault` chỉ thay **một** trong những lớp cấu hình đó.
+One `setDefault` call modifies only **one** of those configuration layers.
 
-## 15. Triển khai thay truststore an toàn hơn global mutation
+## 15. Safer Truststore Rollout Than Global Mutation
 
-Một kế hoạch cho service có nhiều HTTPS clients:
+A plan for a service with multiple HTTPS clients:
 
-1. **Provision** chứng thư/CA được duyệt vào truststore riêng của service/partner.
-2. **Load** trusted material bằng `KeyStore` từ đường dẫn cấu hình do tổ chức kiểm soát.
-3. **Init** `TrustManagerFactory` và `SSLContext` mới.
-4. **Test** explicit client với endpoint staging/localhost hoặc môi trường tích hợp được phép.
-5. **Build** `HttpClient` mới bằng `Builder.sslContext(newContext)`.
-6. **Switch** dependency/reference của đúng service/partner tại một điểm an toàn.
-7. **Drain** old requests/connections và đóng client khi API/runtime hỗ trợ; dùng restart nếu cần.
-8. **Observe** handshake failures, certificate expiry, wrong hostname và response latency.
-9. **Rollback** theo configuration version, không bằng setDefault ngẫu nhiên trong request path.
-10. **Audit** ai đổi trust policy, file nào được đọc và phạm vi khách hàng bị ảnh hưởng.
+1. **Provision** approved certificates/CAs into the service/partner's dedicated truststore.
+2. **Load** trusted material with `KeyStore` from an organization-controlled configuration path.
+3. **Init** a new `TrustManagerFactory` and `SSLContext`.
+4. **Test** the explicit client against an authorized staging/localhost or integration environment.
+5. **Build** a new `HttpClient` via `Builder.sslContext(newContext)`.
+6. **Switch** the specific service/partner dependency/reference at a safe point.
+7. **Drain** old requests/connections and close the client where API/runtime supports; restart if needed.
+8. **Observe** handshake failures, certificate expiry, wrong hostname, and response latency.
+9. **Rollback** by configuration version, not by arbitrary `setDefault` in the request path.
+10. **Audit** who changed trust policy, which files were read, and the scope of affected customers.
 
-Nếu cả JVM thực sự chỉ có một TLS policy duy nhất và bạn kiểm soát toàn bộ consumers, cấu hình default tại **startup trước khi tạo clients** có thể có lý do sử dụng. Nhưng ngay cả trong trường hợp này, phải kiểm tra HttpsURLConnection static factory/lifecycle và third-party libraries riêng, tránh hiểu default là cơ chế magic đồng nhất mọi thư viện.
+If the entire JVM genuinely has a single TLS policy and you control all consumers, configuring the default at **startup before creating clients** may be justified. Even then, check `HttpsURLConnection` static factory/lifecycle and third-party libraries separately rather than treating the default as a magic mechanism that synchronizes every library.
 
-### 15.1. Khi nào cần restart?
+### 15.1. When Is a Restart Needed?
 
-Với thay đổi nhạy cảm về trust:
-- Nhiều clients cũ có thể giữ SSLContext cũ.
-- Static factories/class caches có thể giữ references.
-- TLS connections đã handshake có thể tiếp tục tồn tại.
-- Một framework không hỗ trợ reload an toàn.
+For sensitive trust changes:
+- Many old clients may retain the old `SSLContext`.
+- Static factories/class caches may hold references.
+- Already-handshaked TLS connections may remain alive.
+- A framework may not support safe reloading.
 
-Khi không có cách audit và đổi mọi consumers, **rolling restart** với cấu hình startup mới thường dễ chứng minh hơn một “hot swap” default toàn tiến trình. Đây là khuyến nghị kiến trúc, không phải yêu cầu của `SSLContext` API.
+When there is no way to audit and swap every consumer, a **rolling restart** with updated startup config is often easier to prove safe than a process-wide default "hot swap". This is an architectural recommendation, not a requirement of the `SSLContext` API.
 
-### 15.2. Khác nhau giữa rollback reference và rollback tất cả hiệu ứng
+### 15.2. Difference Between Rolling Back a Reference and Rolling Back All Effects
 
 ```java
 SSLContext original = SSLContext.getDefault();
 try {
     SSLContext.setDefault(testContext);
-    // Code thử nghiệm.
+    // Test code.
 } finally {
     SSLContext.setDefault(original);
 }
 ```
 
-Mẫu này chỉ khôi phục **current global reference**. Nó không:
-- Xóa clients đã được build với `testContext`.
-- Hủy TLS sessions đã mở trong lúc test.
-- Khôi phục state các thư viện đã cache giá trị mặc định mới.
-- Ngăn thread khác capture test context trước khi finally chạy.
-- Đảm bảo không có third-party code thay default xen vào giữa.
+This pattern restores only the **current global reference**. It does not:
+- Remove clients already built with `testContext`.
+- Close TLS sessions opened during the test.
+- Restore state in libraries that cached the new default.
+- Prevent another thread from capturing the test context before `finally` runs.
+- Guarantee no third-party code changed the default in between.
 
-Vì thế **chỉ dùng trong JVM test riêng**, không dùng thay tenant context trên server đang phục vụ traffic. Fixture cũng restore class static default factory của `HttpsURLConnection` riêng.
+Hence **use this only in an isolated test JVM**, never to switch tenant contexts on a server handling live traffic. The fixture also restores `HttpsURLConnection`'s class static default factory separately.
 
-## 16. Những lỗi phổ biến cần tránh
+## 16. Common Mistakes to Avoid
 
-**1. Gọi `SSLContext.setDefault(custom)` để một HTTP request dùng CA riêng.**  
-Đây là global mutation của JVM, không phải per-request configuration.
+**1. Calling `SSLContext.setDefault(custom)` so one HTTP request uses a private CA.**  
+This is a JVM-wide global mutation, not per-request configuration.
 
-**2. Nghĩ `setDefault` thay đổi mọi HTTPS client đã tạo.**  
-Sai. `HttpClient` lấy default tại construction và giữ context riêng.
+**2. Thinking `setDefault` updates every previously created HTTPS client.**  
+False. `HttpClient` captures the default at construction and keeps its own context.
 
-**3. Nghĩ đổi global xong sẽ lập tức làm tất cả TLS sessions handshake lại.**  
-Sai. Sessions/connections cũ không tự bị thay.
+**3. Thinking changing the global immediately forces all TLS sessions to re-handshake.**  
+False. Old sessions/connections do not automatically swap.
 
-**4. Nghĩ `SSLContext.getInstance("TLS")` tự đổi default.**  
-Không; phải init và truyền explicit hoặc cố ý setDefault.
+**4. Thinking `SSLContext.getInstance("TLS")` changes the default.**  
+No; you must initialize it and pass it explicitly or deliberately call `setDefault`.
 
-**5. Gọi `SSLContext.setDefault(null)` để reset.**  
-Ném `NullPointerException` theo Java SE26 API.
+**5. Calling `SSLContext.setDefault(null)` to reset.**  
+Throws `NullPointerException` per Java SE 26 API.
 
-**6. Truyền context chưa `init` cho default.**  
-Javadoc yêu cầu context được set phải ngay lập tức sử dụng được.
+**6. Passing an uninitialized context to `setDefault`.**  
+The Javadoc requires the context passed to be immediately usable.
 
-**7. Coi `HttpsURLConnection` luôn dùng `SSLContext.getDefault()` mới nhất.**  
-Nó có static default SSLSocketFactory riêng được thừa kế khi instance được tạo.
+**7. Assuming `HttpsURLConnection` always uses the latest `SSLContext.getDefault()`.**  
+It has its own static default `SSLSocketFactory` inherited at instance creation.
 
-**8. Nhầm `SSLContext.setDefault` với `HttpsURLConnection.setDefaultSSLSocketFactory`.**  
-Là hai globals khác nhau, không hoán đổi.
+**8. Confusing `SSLContext.setDefault` with `HttpsURLConnection.setDefaultSSLSocketFactory`.**  
+They are two distinct globals and are not interchangeable.
 
-**9. Thay `HttpsURLConnection.setDefaultSSLSocketFactory` rồi nghĩ connection đã tạo đổi theo.**  
-Không. Existing instance giữ factory đã lấy, trừ khi thay per-instance trước connect.
+**9. Changing `HttpsURLConnection.setDefaultSSLSocketFactory` and expecting existing connections to switch.**  
+No. Existing instances retain the factory they captured, unless overridden per-instance before connect.
 
-**10. Disable hostname verification bằng verifier luôn trả true.**  
-Đây là lỗ hổng bảo mật nghiêm trọng.
+**10. Disabling hostname verification with an always-true verifier.**  
+This is a severe security vulnerability.
 
-**11. Viết TrustManager có checkServerTrusted rỗng.**  
-Không còn xác minh certificate peer, đặc biệt nguy hiểm nếu set làm default toàn JVM.
+**11. Writing a `TrustManager` with an empty `checkServerTrusted`.**  
+Eliminates peer certificate verification, especially dangerous if set as the JVM-wide default.
 
-**12. Đặt truststore password production trực tiếp trên CLI/log.**  
-Có thể lộ qua process listing/shell history/CI logs.
+**12. Putting production truststore passwords directly on the CLI/in logs.**  
+Can leak via process listings/shell history/CI logs.
 
-**13. Chỉnh `javax.net.ssl.trustStore` bằng `System.setProperty` rồi kỳ vọng client cũ hot-reload.**  
-Không đảm bảo; cache/default managers có thể đã được tạo.
+**13. Setting `javax.net.ssl.trustStore` via `System.setProperty` and expecting old clients to hot-reload.**  
+Not guaranteed; caches/default managers may already have been created.
 
-**14. Tin một truststore path không tồn tại sẽ fallback an toàn theo ý bạn.**  
-JDK reference implementation có quy tắc riêng, có thể không dùng truststore được chỉ định; phải kiểm tra và fail closed.
+**14. Trusting a non-existent truststore path to fall back safely as you intend.**  
+The JDK reference implementation has its own rules and may end up using no truststore; verify and fail closed.
 
-**15. Dùng một global trust policy cho nhiều tenants có yêu cầu độc lập.**  
-Dễ trust leakage/tenant confusion.
+**15. Using one global trust policy for multiple tenants with independent requirements.**  
+Leads to trust leakage/tenant confusion.
 
-**16. SetDefault(trustA), tạo client A, rồi setDefault(trustB) trên requests khác nhau.**  
-Race với threads khác tạo clients trong cùng JVM.
+**16. `setDefault(trustA)`, creating client A, then `setDefault(trustB)` across different requests.**  
+Races with other threads creating clients in the same JVM.
 
-**17. Cho rằng `finally` restore default nghĩa không có side effects còn lại.**  
-Những clients, sockets và caches đã tạo vẫn còn.
+**17. Assuming `finally` restoring the default leaves zero side effects.**  
+Already-created clients, sockets, and caches persist.
 
-**18. Bỏ qua connection pooling khi cập nhật chính sách.**  
-Một client giữ kết nối cũ không cần handshake lại.
+**18. Ignoring connection pooling when updating policy.**  
+A client reuses open connections without handshaking again.
 
-**19. Không kiểm thử TLS handshake thật, chỉ so sánh objects.**  
-Cần thử cert trusted/untrusted và hostname validation.
+**19. Never testing a real TLS handshake, only comparing objects.**  
+Must test trusted/untrusted certs and hostname validation.
 
-**20. Tự ký cert rồi chấp nhận mọi self-signed cert trong production.**  
-Sai. Chỉ tin certificate/CA cụ thể từ trust source được kiểm soát.
+**20. Self-signing a cert and accepting all self-signed certs in production.**  
+Wrong. Trust only specific certificates/CAs from controlled trust sources.
 
-**21. Dùng certificate test có CN nhưng thiếu SAN cho IP đang kết nối.**  
-Có thể handshake fail do endpoint identity mismatch; fixture có SAN IP 127.0.0.1.
+**21. Using a test certificate with CN but missing a SAN for the connected IP.**  
+Handshake fails due to endpoint identity mismatch; the fixture includes SAN IP `127.0.0.1`.
 
-**22. Nhầm TrustManagerFactory với KeyManagerFactory.**  
-Một bên quyết định peer trust, bên kia chọn identity private key của phía mình.
+**22. Confusing `TrustManagerFactory` with `KeyManagerFactory`.**  
+One decides peer trust, the other chooses your own private-key identity.
 
-**23. Nghĩ `SSLContext.getDefault()` mỗi lần đều re-read cacerts.**  
-Không. Javadoc mô tả default object được tạo/lưu từ lần đầu.
+**23. Thinking `SSLContext.getDefault()` re-reads `cacerts` on every call.**  
+No. The Javadoc describes the default object as created/cached on first call.
 
-**24. Không biết các JSSE providers có thể khác nhau.**  
-Provider-specific initialization/caching cần được test trên deployment runtime.
+**24. Failing to realize JSSE providers can differ.**  
+Provider-specific initialization/caching must be tested on the deployment runtime.
 
-**25. Bật TLS protocol yếu để khắc phục một lỗi certificate.**  
-Sai layer và gây giảm bảo mật. Kiểm tra trust, SAN và TLS policy có chủ đích.
+**25. Enabling weak TLS protocols to work around a certificate error.**  
+Wrong layer and weakens security. Inspect trust, SAN, and TLS policy deliberately.
 
-**26. Không đặt timeout và giới hạn request khi thực hiện TLS integration test.**  
-Dễ tạo test treo. Fixture dùng connect/read/request timeouts ngắn.
+**26. Omitting timeouts and request limits in TLS integration tests.**  
+Easily produces hanging tests. The fixture uses short connect/read/request timeouts.
 
-**27. Dùng fixture sửa globals trong application server đang hoạt động.**  
-Chỉ nên chạy test trong JVM riêng, tách biệt traffic thật.
+**27. Running a global-mutating fixture inside a live application server.**  
+Run tests only in a separate JVM isolated from live traffic.
 
-**28. Giả định TLS server luôn bị ảnh hưởng bởi thay default client context.**  
-`HttpsServer` có thể được cấp `HttpsConfigurator(explicitContext)` riêng.
+**28. Assuming a TLS server is always affected by changing the default client context.**  
+`HttpsServer` can be given its own `HttpsConfigurator(explicitContext)`.
 
-**29. Không quản lý old clients khi rotation.**  
-Old client giữ trust context cũ và có thể reuse connections.
+**29. Failing to manage old clients during rotation.**  
+Old clients retain old trust contexts and can reuse connections.
 
-**30. Không ghi nhận version của Java và provider trong incident.**  
-Không thể giải thích caching/protocol differences đầy đủ nếu thiếu runtime metadata.
+**30. Failing to record Java and provider versions in incidents.**  
+Caching/protocol differences cannot be fully explained without runtime metadata.
 
-**31. Coi `SSLSocketFactory.getDefault()` và `SSLContext.getDefault()` là cùng một lời gọi.**  
-Factory có provider/default/caching behavior riêng, không giả định tự cập nhật sau global swap.
+**31. Treating `SSLSocketFactory.getDefault()` and `SSLContext.getDefault()` as the same call.**  
+The factory has its own provider/default/caching behavior; do not assume it updates after a global swap.
 
-**32. Dùng công thức “setDefault ở đầu request, restore cuối request” để cô lập tenant.**  
-Static global không có request scope; concurrency phá vỡ giả định.
+**32. Using the "setDefault at request start, restore at request end" recipe to isolate tenants.**  
+Static globals have no request scope; concurrency breaks the assumption.
 
-## 17. Checklist review code và vận hành
+## 17. Code Review and Operations Checklist
 
-- [ ] Định nghĩa rõ ai sở hữu truststore, certificate pins và TLS policy.
-- [ ] Xác định chính xác các thư viện HTTP/TLS lấy default khi nào.
-- [ ] Không đổi global default để phục vụ một request hoặc một tenant.
-- [ ] Ưu tiên `HttpClient.Builder.sslContext(context)` cho clients cần trust riêng.
-- [ ] Dùng `HttpsURLConnection.setSSLSocketFactory(factory)` per-instance nếu cần.
-- [ ] Giữ hostname verification chuẩn; không dùng trust-all.
-- [ ] Phân biệt `SSLContext.setDefault` với static `HttpsURLConnection` defaults.
-- [ ] Kiểm tra cả default SSLSocketFactory và default HostnameVerifier khi điều tra.
-- [ ] Test client xây trước và sau khi global thay đổi.
-- [ ] Test context explicit không bị ảnh hưởng bởi global.
-- [ ] Test TLS handshake với cert trusted và cert untrusted.
-- [ ] Test chứng thư có SAN khớp DNS/IP đích.
-- [ ] Kiểm soát connection pools/TLS session cache và old-client lifecycle.
-- [ ] Có rollover/revocation/expiry policy cho cert và trust anchors.
-- [ ] Không dùng `System.setProperty(...)` như cơ chế reload runtime toàn diện.
-- [ ] Không truyền password production trong command lines.
-- [ ] Có metrics handshake failures, TLS protocol/cipher allowlists và safe diagnostics.
-- [ ] Có rolling restart/rollback strategy nếu hot reload không chứng minh được.
-- [ ] Tránh globals cross-tenant, xác minh concurrency races.
-- [ ] Tạo/đóng test HTTPS server và executor đúng lifecycle.
-- [ ] Chạy thử trong JVM độc lập với production.
-- [ ] Kiểm tra Java SE26 docs và target runtime thực tế.
-- [ ] Không lưu fixture private key/certificate password thật trong git hoặc telemetry.
+- [ ] Clearly defined who owns truststores, certificate pins, and TLS policy.
+- [ ] Determined exactly when HTTP/TLS libraries read defaults.
+- [ ] Global default is never mutated to serve one request or one tenant.
+- [ ] Prefer `HttpClient.Builder.sslContext(context)` for clients needing custom trust.
+- [ ] Use `HttpsURLConnection.setSSLSocketFactory(factory)` per-instance when needed.
+- [ ] Standard hostname verification preserved; no trust-all used.
+- [ ] Distinguished `SSLContext.setDefault` from static `HttpsURLConnection` defaults.
+- [ ] Checked both default `SSLSocketFactory` and default `HostnameVerifier` when investigating.
+- [ ] Tested clients built before and after global changes.
+- [ ] Tested explicit contexts unaffected by global changes.
+- [ ] Tested TLS handshakes with trusted and untrusted certs.
+- [ ] Tested certificates with SAN matching target DNS/IP.
+- [ ] Controlled connection pools/TLS session caches and old-client lifecycles.
+- [ ] Rollover/revocation/expiry policies defined for certs and trust anchors.
+- [ ] `System.setProperty(...)` not relied upon as a comprehensive runtime reload mechanism.
+- [ ] Production passwords not passed on command lines.
+- [ ] Metrics for handshake failures, TLS protocol/cipher allowlists, and safe diagnostics in place.
+- [ ] Rolling restart/rollback strategy defined where hot reload cannot be proven.
+- [ ] Cross-tenant globals avoided; concurrency races verified.
+- [ ] Test HTTPS server and executor created/closed with proper lifecycle.
+- [ ] Tested in a JVM separate from production.
+- [ ] Verified against Java SE 26 docs and actual target runtime.
+- [ ] Fixture private keys/real certificate passwords never stored in git or telemetry.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**1. `SSLContext.setDefault(ctx)` ảnh hưởng ở phạm vi nào?**  
-Một JVM/process, đối với các consumers lấy default từ điểm đó về sau.
+**1. What is the scope of `SSLContext.setDefault(ctx)`?**  
+One JVM/process, for consumers reading the default from that point onward.
 
-**2. Nó có thay đổi mọi `HttpClient` đã tạo không?**  
-Không. Java SE26 `HttpClient` nhận system defaults tại construction.
+**2. Does it change every already-created `HttpClient`?**  
+No. Java SE 26 `HttpClient` captures system defaults at construction.
 
-**3. Client mới sau `setDefault` có tự nhận context mới không?**  
-Nếu không set explicit context, `HttpClient` mới dùng default tại thời điểm build.
+**3. Does a new client created after `setDefault` pick up the new context?**  
+If no explicit context is set, a new `HttpClient` uses the default as of build time.
 
-**4. Một client dùng `Builder.sslContext(custom)` có bị global swap tác động không?**  
-Không tự động; nó giữ context explicit.
+**4. Is a client using `Builder.sslContext(custom)` affected by a global swap?**  
+Not automatically; it keeps its explicit context.
 
-**5. Có phải `SSLContext.getInstance("TLS")` cũng đổi default?**  
-Không. Nó tạo context mới riêng.
+**5. Does `SSLContext.getInstance("TLS")` also change the default?**  
+No. It creates a separate new context.
 
-**6. `SSLContext.getDefault()` lần đầu làm gì khi chưa setDefault?**  
-Lấy `SSLContext.getInstance("Default")`, lưu và trả default context đã usable.
+**6. What does `SSLContext.getDefault()` do on first call when `setDefault` has not been called?**  
+Retrieves `SSLContext.getInstance("Default")`, caches it, and returns an already-usable default context.
 
-**7. Có thể gọi `SSLContext.setDefault(null)` để reset không?**  
-Không. Ném `NullPointerException`.
+**7. Can `SSLContext.setDefault(null)` be called to reset?**  
+No. Throws `NullPointerException`.
 
-**8. Default context mới phải có trạng thái gì?**  
-Phải sẵn sàng sử dụng, đã init nếu cần.
+**8. What state must a new default context be in?**  
+Ready for use, already initialized if needed.
 
-**9. `HttpsURLConnection` lấy socket factory khi nào?**  
-Thừa kế default static factory tại instance creation, có thể override trước connect.
+**9. When does `HttpsURLConnection` capture its socket factory?**  
+Inherits the static default factory at instance creation; can be overridden before connect.
 
-**10. `HttpsURLConnection.setDefaultSSLSocketFactory` và `SSLContext.setDefault` là một không?**  
-Không. Hai global settings độc lập.
+**10. Are `HttpsURLConnection.setDefaultSSLSocketFactory` and `SSLContext.setDefault` the same?**  
+No. Two independent global settings.
 
-**11. Đổi global SSLContext có buộc old HttpsURLConnection dùng factory mới không?**  
-Không.
+**11. Does changing the global `SSLContext` force an old `HttpsURLConnection` to use the new factory?**  
+No.
 
-**12. Làm thế nào chỉ đổi TLS của một HttpsURLConnection?**  
-Gọi `connection.setSSLSocketFactory(...)` trước connect.
+**12. How do you change TLS for only one `HttpsURLConnection`?**  
+Call `connection.setSSLSocketFactory(...)` before connecting.
 
-**13. Có nên tắt hostname verification khi selfsigned certificate?**  
-Không. Dùng cert có SAN hợp lệ và truststore phê duyệt.
+**13. Should hostname verification be disabled for self-signed certificates?**  
+No. Use a certificate with a valid SAN and an approved truststore.
 
-**14. TrustManager và KeyManager khác nhau ở đâu?**  
-TrustManager đánh giá peer; KeyManager cung cấp private key/certificate identity của phía mình.
+**14. Where do `TrustManager` and `KeyManager` differ?**  
+`TrustManager` evaluates the peer; `KeyManager` supplies our own private key/certificate identity.
 
-**15. Vì sao `javax.net.ssl.trustStore` không phải runtime hot-reload switch đáng tin?**  
-Default contexts/trust managers/clients có thể đã được tạo và cache.
+**15. Why is `javax.net.ssl.trustStore` not a reliable runtime hot-reload switch?**  
+Default contexts/trust managers/clients may already be created and cached.
 
-**16. Tại sao một client cũ còn hoạt động sau khi global bị đổi lại?**  
-Nó giữ SSLContext và có thể giữ TLS connections/sessions riêng.
+**16. Why can an old client still work after the global default changes back?**  
+It retains its `SSLContext` and may retain its own TLS connections/sessions.
 
-**17. Truyền trust-all manager vào global gây rủi ro gì?**  
-Có thể làm tất cả consumers mới dựa vào global chấp nhận certificate giả.
+**17. What risk comes from passing a trust-all manager to the global default?**  
+It can cause all new consumers relying on the global default to accept forged certificates.
 
-**18. Tại sao test trên localhost cần SAN cho `127.0.0.1`?**  
-Để endpoint identity check hợp lệ theo IP URI, không cần disable verifier.
+**18. Why does the localhost test need a SAN for `127.0.0.1`?**  
+So endpoint identity checking validates against the IP URI without disabling the verifier.
 
-**19. Demo có gọi host bên ngoài Internet không?**  
-Không. Chỉ mở HTTPS server trên 127.0.0.1 và tạo local truststore tạm.
+**19. Does the demo call external hosts on the Internet?**  
+No. It only starts an HTTPS server on `127.0.0.1` and creates a temporary local truststore.
 
-**20. Tại sao nên chạy test global default trong một JVM riêng?**  
-Vì global mutation và caches có thể ảnh hưởng threads/clients khác; restoring references không xóa mọi side effects.
+**20. Why should global-default tests run in a separate JVM?**  
+Because global mutations and caches can affect other threads/clients; restoring references does not erase all side effects.
 
-**21. Thay global default có thay server SSLContext explicit không?**  
-Không. `HttpsConfigurator(serverContext)` giữ config được cấp.
+**21. Does changing the global default change an explicit server `SSLContext`?**  
+No. `HttpsConfigurator(serverContext)` retains the supplied configuration.
 
-**22. Khi một trust anchor bị thu hồi, chỉ `setDefault` là đủ không?**  
-Không. Cần cập nhật clients, old sessions/connections và có thể rolling restart.
+**22. When a trust anchor is revoked, is calling `setDefault` enough?**  
+No. Clients, old sessions/connections, and possibly rolling restarts must be handled.
 
-**23. 40/40 PASS chứng minh mọi TLS library hành xử giống nhau không?**  
-Không. Nó xác nhận JDK APIs, runtime OpenJDK24 và các tests đã chạy, cần integration tests đúng runtime/provider/framework khác.
+**23. Does 40/40 PASS prove every TLS library behaves identically?**  
+No. It confirms JDK APIs, the OpenJDK 24 runtime, and the executed tests; integration tests are needed for other runtimes/providers/frameworks.
 
-## 19. Tài liệu chính thức Java SE 26
+## 19. Official Java SE 26 Documentation
 
-- [Java SE 26 — `SSLContext`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): `getDefault`/`setDefault`, initialization, socket factories và SSLParameters.
-- [Java SE 26 — `HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): client immutable, system defaults được chụp khi construction, old clients không đổi khi setDefault, lifecycle APIs từ JDK21.
-- [Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): per-client `sslContext` và `sslParameters`.
-- [Java SE 26 — `HttpsURLConnection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/HttpsURLConnection.html): class default `SSLSocketFactory`/`HostnameVerifier` và per-instance overrides.
-- [Java SE 26 — `SSLSocketFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocketFactory.html): factory `getDefault`, provider details và TLS socket creation.
-- [Java SE 26 — `TrustManagerFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): tạo trust managers từ một truststore.
-- [Java SE 26 — `KeyManagerFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): tạo key managers từ key entries.
-- [Java SE 26 — `KeyStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): lưu và truy cập keys/certificates.
-- [Java SE 26 — `HttpsServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): server HTTPS đơn giản của JDK.
-- [Java SE 26 — `HttpsConfigurator`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): explicit SSLContext cho HttpsServer.
+- [Java SE 26 — `SSLContext`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): `getDefault`/`setDefault`, initialization, socket factories, and `SSLParameters`.
+- [Java SE 26 — `HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): immutable client, system defaults captured at construction, old clients unchanged on `setDefault`, lifecycle APIs since JDK 21.
+- [Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): per-client `sslContext` and `sslParameters`.
+- [Java SE 26 — `HttpsURLConnection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/HttpsURLConnection.html): class default `SSLSocketFactory`/`HostnameVerifier` and per-instance overrides.
+- [Java SE 26 — `SSLSocketFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocketFactory.html): `getDefault` factory, provider details, and TLS socket creation.
+- [Java SE 26 — `TrustManagerFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): creating trust managers from a truststore.
+- [Java SE 26 — `KeyManagerFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): creating key managers from key entries.
+- [Java SE 26 — `KeyStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): storing and accessing keys/certificates.
+- [Java SE 26 — `HttpsServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): simple JDK HTTPS server.
+- [Java SE 26 — `HttpsConfigurator`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): explicit `SSLContext` for `HttpsServer`.
 - [Oracle Security Developer's Guide (2026) — Customizing JSSE](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf): default key/trust stores, security properties, provider-specific defaults.
 - [Java SE 26 — `SSLParameters`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): TLS protocol/cipher/endpoint-identification parameters.
 
-**Kết luận:** `SSLContext.setDefault` là một **thay đổi cấu hình chia sẻ trong JVM**. Nó có thể làm những clients **được tạo mới** nhận trust policy mới, nhưng không tự cập nhật clients/sockets đã tạo và không tự đổi các mặc định static riêng của `HttpsURLConnection`. Để bảo đảm isolation, security, testability và rotation, hãy tạo `SSLContext` đã khởi tạo đúng truststore rồi **truyền explicit vào HTTP client hoặc HTTPS server cụ thể**. Chỉ dùng global default có chủ đích ở startup sau khi đã lập bản đồ consumers; không dùng global mutation như cơ chế đổi TLS trong request path.
+**Conclusion:** `SSLContext.setDefault` is a **shared configuration change within the JVM**. It can cause **newly created** clients to inherit a new trust policy, but does not automatically update already-created clients/sockets and does not automatically change `HttpsURLConnection`'s separate static defaults. To guarantee isolation, security, testability, and rotation, create an `SSLContext` initialized with the right truststore and **pass it explicitly to the specific HTTP client or HTTPS server**. Use the global default only intentionally at startup after mapping all consumers; never use global mutation as a mechanism to switch TLS in the request path.

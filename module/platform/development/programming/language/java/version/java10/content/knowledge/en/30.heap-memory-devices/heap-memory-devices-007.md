@@ -1,8 +1,8 @@
-# Quan hệ giữa `-Xms`, `-Xmx` và bộ thu gom khi đặt Java heap trên thiết bị bộ nhớ thay thế (Java 10+)
+# Relationship Between `-Xms`, `-Xmx`, and the Collector When Placing the Java Heap on an Alternative Memory Device (Java 10+)
 
-## 1. Bài toán: di chuyển Java object heap sang bộ nhớ khác có làm mất giới hạn heap?
+## 1. Problem: does moving the Java object heap to another memory remove heap limits?
 
-Trong ứng dụng Java thông thường, JVM cấp phát **Java object heap** trên vùng bộ nhớ mà hệ điều hành cung cấp, thường liên hệ với DRAM. Một số máy chủ chuyên dụng có **thiết bị bộ nhớ thay thế** (ví dụ thiết bị bộ nhớ không mất dữ liệu dạng NV-DIMM được hệ điều hành phơi bày dưới dạng hệ thống tệp hỗ trợ ánh xạ trực tiếp). Với HotSpot, tùy chọn sau cho phép thử đặt **object heap** lên thiết bị như vậy:
+In a conventional Java application, the JVM allocates the **Java object heap** on memory provided by the operating system, typically associated with DRAM. Certain specialized servers have **alternative memory devices** (for example, non-volatile memory devices such as NV-DIMMs exposed by the operating system as a filesystem supporting direct mapping). With HotSpot, the following option allows attempting to place the **object heap** on such a device:
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -11,102 +11,102 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      -jar app.jar
 ```
 
-Lệnh này chỉ là **mẫu cấu hình để hiểu cơ chế**. Đường dẫn `/mnt/pmem/heap`, JAR, phần cứng, hệ thống tệp và quyền truy cập đều phải được thay bằng môi trường **thật sự hỗ trợ**. Không chạy lệnh trên một thư mục thường rồi tự kết luận đã sử dụng PMEM/NV-DIMM.
+This command is only a **configuration template to understand the mechanism**. The `/mnt/pmem/heap` path, JAR, hardware, filesystem, and permissions must all be replaced with an environment that **genuinely supports it**. Do not run the command on a regular directory and conclude PMEM/NV-DIMM is being used.
 
-**Câu hỏi chính:** khi thay vị trí cấp phát object heap bằng `-XX:AllocateHeapAt`, các giới hạn `-Xms`, `-Xmx` và việc chọn garbage collector có tiếp tục có ý nghĩa hay không?
+**Main question:** when changing the object heap's allocation location using `-XX:AllocateHeapAt`, do the `-Xms`, `-Xmx` limits and garbage collector selection continue to have meaning?
 
-**Trả lời:** Có. Tài liệu Oracle Java SE 25 và 27 hiện hành vẫn mô tả `-XX:AllocateHeapAt` và khẳng định các tùy chọn heap như `-Xmx`, `-Xms` cùng các tùy chọn liên quan **garbage collection** tiếp tục hoạt động như trước. Cờ đặt vị trí nhớ **không thay thế** cờ kích thước heap và **không tắt GC**.
+**Answer:** Yes. Current Oracle Java SE 25 and 27 documentation still describes `-XX:AllocateHeapAt` and confirms that heap options such as `-Xmx`, `-Xms`, and **garbage collection**-related options continue operating as before. The memory-placement flag **does not replace** heap sizing flags and **does not disable GC**.
 
-Ba nhóm trách nhiệm độc lập về khái niệm:
+Three conceptually independent groups of responsibilities:
 
-1. **`-XX:AllocateHeapAt`:** chỉ định **nơi** HotSpot cố bố trí Java object heap qua memory mapping.
-2. **`-Xms` và `-Xmx`:** quy định **mức heap ban đầu/tối thiểu** và **giới hạn heap tối đa**.
-3. **Bộ thu gom rác (GC):** quyết định **cách nhận biết, thu hồi và tổ chức các Java object** trong heap, với các đặc điểm throughput, latency và footprint khác nhau.
+1. **`-XX:AllocateHeapAt`:** specifies **where** HotSpot attempts to place the Java object heap via memory mapping.
+2. **`-Xms` and `-Xmx`:** specify the **initial/minimum heap** and the **maximum heap limit**.
+3. **Garbage collector (GC):** determines **how to identify, reclaim, and organize Java objects** in the heap, with differing throughput, latency, and footprint characteristics.
 
-**Không nhầm vị trí với dung lượng:** đặt heap trên thiết bị khác không làm giới hạn `-Xmx4g` tự tăng lên bằng dung lượng thiết bị, và có thiết bị 1 TiB không nghĩa JVM có thể dùng hết 1 TiB nếu cấu hình `-Xmx4g`.
+**Do not confuse placement with capacity:** placing the heap on another device does not automatically raise `-Xmx4g` to the device's capacity, and having a 1 TiB device does not mean the JVM can use all 1 TiB if `-Xmx4g` is configured.
 
-## 2. Nguồn gốc Java 10 và phạm vi kiến thức còn hiệu lực
+## 2. Java 10 origins and still-valid knowledge scope
 
-Tính năng **Heap Allocation on Alternative Memory Devices** được giới thiệu với **OpenJDK JEP 316** ở Java 10. Mục tiêu là tận dụng một loại thiết bị bộ nhớ có thể được ánh xạ vào không gian địa chỉ tiến trình như DRAM mà **không cần thay đổi mã Java ứng dụng**.
+The **Heap Allocation on Alternative Memory Devices** feature was introduced with **OpenJDK JEP 316** in Java 10. Its goal is to leverage a type of memory device that can be mapped into a process's address space like DRAM **without requiring changes to Java application code**.
 
-**Đây là khả năng của HotSpot VM**, không phải cú pháp ngôn ngữ Java 10 hay API `ByteBuffer` được ứng dụng gọi trực tiếp. Trên JDK hiện hành, Oracle vẫn tài liệu hóa `-XX:AllocateHeapAt` trong phần *Advanced Runtime Options*; vì vậy bài này chỉ trình bày những cách hiểu và tùy chọn vẫn còn áp dụng, không hướng dẫn sử dụng các bộ thu gom đã bị loại bỏ hay flag GC legacy.
+**This is a HotSpot VM capability**, not Java 10 language syntax or a `ByteBuffer` API called directly by applications. On current JDKs, Oracle still documents `-XX:AllocateHeapAt` under *Advanced Runtime Options*; therefore, this lesson presents only understandings and options that still apply, without instructing use of removed collectors or legacy GC flags.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish:
 
-- **Cờ vẫn được tài liệu hóa** không có nghĩa mọi JDK, OS, kiến trúc CPU và filesystem đều hỗ trợ mọi trường hợp triển khai.
-- **Thiết bị lưu trữ thông thường** như SSD, ổ cứng hay NFS không mặc nhiên là thiết bị bộ nhớ thay thế thỏa yêu cầu mapping.
-- Một tính năng có từ Java 10 không bắt buộc phải chạy trên **JDK 10 đã ngừng vòng cập nhật thông thường**. Nên dùng phiên bản JDK/HotSpot còn được hỗ trợ và xác nhận thực tế trên nền tảng chạy.
+- **The flag remains documented** does not mean every JDK, OS, CPU architecture, and filesystem supports every deployment case.
+- **Conventional storage devices** such as SSDs, hard disks, or NFS are not by default alternative memory devices meeting mapping requirements.
+- A feature originating in Java 10 does not have to run on **JDK 10 whose regular update cycle has ended**. Use a still-supported JDK/HotSpot version and verify on the actual runtime platform.
 
-Bài tập trung vào **quan hệ với kích thước heap và GC**, không đào sâu cấu hình phần cứng NVDIMM đặc thù của từng nhà sản xuất.
+This lesson focuses on the **relationship with heap sizing and GC**, rather than vendor-specific NVDIMM hardware configuration details.
 
-## 3. Object heap không phải toàn bộ bộ nhớ JVM
+## 3. The object heap is not all JVM memory
 
-Một tiến trình Java sử dụng nhiều vùng bộ nhớ:
+A Java process uses multiple memory areas:
 
 ```text
-Tiến trình HotSpot
+HotSpot Process
  |
- +-- Java object heap                   <-- có thể chọn vị trí qua AllocateHeapAt
+ +-- Java object heap                   <-- location selectable via AllocateHeapAt
  |    +-- Java objects / arrays
- |    +-- Các vùng hoặc thế hệ do GC quản lý
+ |    +-- Regions or generations managed by GC
  |
- +-- Metaspace / class metadata         <-- không tự chuyển theo object heap
- +-- Code cache / JIT-compiled code     <-- không tự chuyển theo object heap
- +-- Thread stacks                     <-- không tự chuyển theo object heap
- +-- GC/native bookkeeping             <-- có thể còn ở bộ nhớ khác
- +-- Direct buffers / JNI / libc       <-- không tự chuyển theo object heap
- +-- OS page tables và tài nguyên khác
+ +-- Metaspace / class metadata         <-- does not automatically move with object heap
+ +-- Code cache / JIT-compiled code     <-- does not automatically move with object heap
+ +-- Thread stacks                      <-- does not automatically move with object heap
+ +-- GC/native bookkeeping              <-- may remain in other memory
+ +-- Direct buffers / JNI / libc        <-- does not automatically move with object heap
+ +-- OS page tables and other resources
 ```
 
-Theo tài liệu Oracle, khi dùng `-XX:AllocateHeapAt`, **các cấu trúc bộ nhớ khác** như code heap, metaspace và thread stacks **vẫn ở DRAM**, thay vì tự dời đi cùng Java object heap.
+Per Oracle documentation, when using `-XX:AllocateHeapAt`, **other memory structures** such as code heap, metaspace, and thread stacks **remain in DRAM**, rather than automatically migrating alongside the Java object heap.
 
-Điều này dẫn đến ba lưu ý:
+This leads to three notes:
 
-- Dù heap được đặt trên một thiết bị dung lượng lớn, **DRAM vẫn cần thiết** cho các thành phần khác.
-- `-Xmx` **không** phải giới hạn tổng memory/RSS của tiến trình.
-- Cải thiện được dung lượng heap **không tự động** giải quyết thiếu native memory, số lượng thread quá nhiều hoặc OOMKill trong container.
+- Even if the heap is placed on a high-capacity device, **DRAM is still required** for other components.
+- `-Xmx` is **not** a limit on total process memory/RSS.
+- Increasing heap capacity **does not automatically** resolve native memory exhaustion, excessive thread counts, or OOMKills in containers.
 
-**Không tự suy rằng bộ nhớ không mất dữ liệu sẽ lưu bền object Java:** Java heap vẫn là vùng quản lý runtime với GC và vòng đời của tiến trình. `AllocateHeapAt` không biến object graph thành database hay kho dữ liệu có thể khôi phục sau restart.
+**Do not assume non-volatile memory persists Java objects:** the Java heap remains a runtime-managed region with GC and process lifetime semantics. `AllocateHeapAt` does not turn the object graph into a database or a store recoverable after restart.
 
-## 4. `-XX:AllocateHeapAt` thực sự làm gì?
+## 4. What does `-XX:AllocateHeapAt` actually do?
 
-Cú pháp HotSpot hiện hành:
+Current HotSpot syntax:
 
 ```text
 -XX:AllocateHeapAt=path
 ```
 
-Tùy chọn này chỉ định một **đường dẫn trên filesystem được hệ điều hành cung cấp cho thiết bị bộ nhớ**. JVM dùng **memory mapping** để bố trí vùng object heap trên thiết bị đó.
+This option specifies a **path on a filesystem exposed by the operating system for a memory device**. The JVM uses **memory mapping** to place the object heap region on that device.
 
-Oracle mô tả rằng các thiết bị thích hợp cần có **ngữ nghĩa tương tự DRAM**, gồm **các thao tác nguyên tử (atomic operations)**, để Java object heap có thể được đặt lên đó mà không yêu cầu sửa mã ứng dụng.
+Oracle states that suitable devices must have **DRAM-like semantics**, including **atomic operations**, so the Java object heap can reside there without requiring application code modifications.
 
-Một số filesystem hỗ trợ **direct access (DAX)** để memory-mapped memory được ánh xạ trực tiếp đến bộ nhớ thiết bị thay vì đi qua page cache thông thường. Đây là một thuộc tính của **nền tảng + thiết bị + filesystem + mount configuration**, không phải điều kiện tự động có chỉ vì đường dẫn tồn tại.
+Some filesystems support **direct access (DAX)** so memory-mapped memory maps directly to device memory rather than passing through the conventional page cache. This is a property of **platform + device + filesystem + mount configuration**, not something automatically present merely because a path exists.
 
-**Phân biệt chính xác:**
+**Accurate distinction:**
 
-| Công nghệ/đối tượng | Có đủ để suy rằng object heap chạy trên alternative memory? |
+| Technology/entity | Enough to conclude the object heap runs on alternative memory? |
 | --- | --- |
-| NV-DIMM / thiết bị có memory semantics thích hợp, OS expose mapping tương ứng | **Có thể**, sau khi cấu hình và kiểm chứng |
-| Filesystem DAX được mount và cho phép mapping phù hợp | **Có thể**, phụ thuộc JDK/OS/device |
-| Thư mục trong `/tmp` | **Không**; tên đường dẫn không chứng minh loại bộ nhớ |
-| SSD/HDD thông thường | **Không**; block storage không tự thành RAM có atomic semantics |
-| `java.nio.MappedByteBuffer` trong code ứng dụng | **Không**; đây là API map file riêng, không tự dời object heap |
-| `-Xmx` lớn hơn | **Không**; tăng giới hạn dung lượng không đổi vị trí heap |
-| DRAM host còn đủ | **Không**; đây là dung lượng, không phải yêu cầu placement |
+| NV-DIMM / device with appropriate memory semantics, OS exposing matching mapping | **Possibly**, after configuration and verification |
+| DAX filesystem mounted and permitting suitable mapping | **Possibly**, depending on JDK/OS/device |
+| A directory in `/tmp` | **No**; path names do not prove memory type |
+| Conventional SSD/HDD | **No**; block storage does not become RAM with atomic semantics |
+| `java.nio.MappedByteBuffer` in app code | **No**; separate file-mapping API, does not move the object heap |
+| Larger `-Xmx` | **No**; raising the size limit does not change heap placement |
+| Sufficient host DRAM | **No**; that is capacity, not a placement directive |
 
-**Đường dẫn trong ví dụ chỉ là ký hiệu**. Trước khi thử thật, đội vận hành cần xác nhận chuẩn filesystem/PMEM theo nhà cung cấp, kiểm tra quyền truy cập và hỗ trợ của JDK, không sử dụng một filesystem lưu dữ liệu quan trọng để chạy thí nghiệm ghi/mapping tùy tiện.
+**The path in the example is symbolic only**. Before real testing, operations should verify filesystem/PMEM standards per vendor, check access permissions and JDK support, and avoid running arbitrary write/mapping experiments on a filesystem holding important data.
 
-## 5. `-Xms`: giới hạn tối thiểu và kích thước khởi đầu của Java heap
+## 5. `-Xms`: minimum bound and initial size of the Java heap
 
-Tùy chọn:
+Option:
 
 ```bash
 java -Xms1g -jar app.jar
 ```
 
-`-Xms` đặt kích thước **initial/minimum Java heap** theo hợp đồng của launcher HotSpot. Nhiều ví dụ giải thích đơn giản rằng “heap bắt đầu 1 GiB”; đây là cách nói hữu ích nhưng cần phân biệt với việc **mọi trang vật lý đã được chạm và cấp phát thực sự**.
+`-Xms` sets the **initial/minimum Java heap** size under the HotSpot launcher contract. Many guides explain simply that "the heap starts at 1 GiB"; that is helpful shorthand, though it must be distinguished from **all physical pages having been touched and actually allocated**.
 
-Ví dụ khi chạy với heap trên thiết bị bộ nhớ thay thế:
+Example when running with a heap on an alternative memory device:
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -114,28 +114,28 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      -jar app.jar
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Object heap của JVM được yêu cầu đặt tại đường dẫn alternative-memory phù hợp.
-- `-Xms1g` đặt mức heap ban đầu/tối thiểu.
-- `-Xmx4g` đặt giới hạn heap tối đa.
-- Khi tải biến động, GC/HotSpot có thể **điều chỉnh phần heap được commit hoặc sử dụng** trong khoảng chính sách cho phép, tùy collector và các cờ khác.
+- The JVM's object heap is requested to be placed at a suitable alternative-memory path.
+- `-Xms1g` sets the initial/minimum heap level.
+- `-Xmx4g` sets the maximum heap limit.
+- As load fluctuates, GC/HotSpot may **adjust the committed or used portion of the heap** within allowed policy bounds, depending on collector and other flags.
 
-`-Xms` **không** có nghĩa ứng dụng đã tạo object Java chiếm 1 GiB. `MemoryUsage.getUsed()` có thể chỉ là vài MiB ngay sau khởi động.
+`-Xms` **does not** mean the application has already created Java objects occupying 1 GiB. `MemoryUsage.getUsed()` may be only a few MiB right after startup.
 
-Một điểm quan trọng về thiết bị: `-Xms` càng lớn thì nhu cầu commit/touch và thời gian khởi tạo có thể lớn hơn; **chi phí thực tế phụ thuộc cách HotSpot, OS và thiết bị map/commit**. Không có bảo đảm startup sẽ nhanh hơn chỉ vì tăng Xms.
+An important device consideration: a larger `-Xms` can increase commit/touch demand and initialization time; **actual cost depends on how HotSpot, the OS, and the device map/commit**. There is no guarantee startup will be faster simply by increasing Xms.
 
-## 6. `-Xmx`: trần heap, không phải dung lượng thực được dùng
+## 6. `-Xmx`: heap ceiling, not actual used capacity
 
-Tùy chọn:
+Option:
 
 ```bash
 java -Xmx4g -jar app.jar
 ```
 
-`-Xmx` (tương đương `-XX:MaxHeapSize`) đặt **maximum heap**. Nó giới hạn vùng Java object heap, bất kể vùng đó nằm trên DRAM hay một thiết bị bộ nhớ thay thế được hỗ trợ.
+`-Xmx` (equivalent to `-XX:MaxHeapSize`) sets the **maximum heap**. It caps the Java object heap regardless of whether that region sits on DRAM or a supported alternative memory device.
 
-Với:
+With:
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -143,64 +143,64 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      -jar app.jar
 ```
 
-những điều **không** xảy ra chỉ vì có `AllocateHeapAt`:
+things that **do not** happen merely because `AllocateHeapAt` is present:
 
-- `-Xmx` không tự tăng lên bằng toàn bộ dung lượng NV-DIMM.
-- Giới hạn cgroup/container memory (nếu có) không tự biến mất.
-- JVM không tự bỏ qua mọi điều kiện `OutOfMemoryError`.
-- Một GC không được phép cấp phát object Java vượt trần heap vì storage còn chỗ.
-- Metaspace, code cache và thread stacks không tự bị tính **bên trong** 4 GiB object heap.
+- `-Xmx` does not automatically expand to the entire NV-DIMM capacity.
+- Cgroup/container memory limits (if present) do not automatically vanish.
+- The JVM does not ignore `OutOfMemoryError` conditions.
+- A GC is not allowed to allocate Java objects past the heap ceiling just because storage still has room.
+- Metaspace, code cache, and thread stacks are not automatically counted **inside** the 4 GiB object heap.
 
-**Cảnh báo về số đo:** `-Xmx4g` là mức được cấu hình; khi quan sát qua `Runtime.maxMemory()` hoặc `MemoryMXBean`, số byte hiệu lực có thể chênh lệch một chút do collector, căn chỉnh, các vùng heap và cách API báo giá trị. Cấu hình trần không phải lời hứa một phép đo bằng đúng 4 GiB trong mọi bản HotSpot.
+**Measurement warning:** `-Xmx4g` is the configured level; when observed via `Runtime.maxMemory()` or `MemoryMXBean`, effective bytes may differ slightly due to the collector, alignment, heap regions, and how the API reports values. Configuring the ceiling is not a promise that an API measurement equals literally 4 GiB in every HotSpot build.
 
-Nếu thiết bị không đủ chỗ hoặc mapping/commit thất bại, JVM có thể không khởi động hoặc gặp lỗi cấp phát sau đó. Đặt `-Xmx` cao **không tạo ra capacity** cho thiết bị.
+If the device lacks space or mapping/commit fails, the JVM may fail to start or encounter allocation errors later. Setting a high `-Xmx` **does not create device capacity**.
 
-## 7. Quan hệ `-Xms` và `-Xmx` không thay đổi khi đổi nơi đặt heap
+## 7. The `-Xms` and `-Xmx` relationship does not change when changing heap placement
 
-Một bảng ra quyết định đơn giản:
+A simple decision table:
 
-| Cấu hình | Hợp đồng kích thước heap | Ý nghĩa khi dùng `AllocateHeapAt` |
+| Configuration | Heap sizing contract | Meaning when using `AllocateHeapAt` |
 | --- | --- | --- |
-| Không ghi `-Xms`/`-Xmx` | VM chọn giá trị dựa trên ergonomics, môi trường và GC | Vẫn phải tính heap và kiểm tra capacity của thiết bị |
-| `-Xms1g -Xmx4g` | Initial/minimum ~1 GiB, maximum ~4 GiB | Đặt vùng Java heap trong phạm vi đó ở vị trí được chỉ định |
-| `-Xms4g -Xmx4g` | Heap được cấu hình cùng mức initial và maximum | Giảm mức linh hoạt tự động co/giãn; không ép dữ liệu Java sử dụng đủ 4 GiB |
-| `-Xms5g -Xmx4g` | Mức initial lớn hơn maximum | **Cấu hình sai**, JVM không thể đáp ứng |
-| `-Xms1g` và không `-Xmx` | Minimum/initial tường minh, trần do VM chọn | Không suy rằng maximum = initial |
-| Chỉ `-Xmx4g` | Maximum tường minh; initial do VM chọn | Không suy rằng initial bằng 4 GiB |
+| Neither `-Xms` nor `-Xmx` given | VM picks values via ergonomics, environment, and GC | Still must calculate heap and check device capacity |
+| `-Xms1g -Xmx4g` | Initial/minimum ~1 GiB, maximum ~4 GiB | Places the Java heap within that range at the specified location |
+| `-Xms4g -Xmx4g` | Heap configured with equal initial and maximum | Reduces automatic shrink/expand flexibility; does not force Java data to consume all 4 GiB |
+| `-Xms5g -Xmx4g` | Initial exceeds maximum | **Invalid configuration**; JVM cannot satisfy it |
+| `-Xms1g` without `-Xmx` | Explicit minimum/initial, VM-chosen ceiling | Do not assume maximum = initial |
+| Only `-Xmx4g` | Explicit maximum; VM-chosen initial | Do not assume initial equals 4 GiB |
 
-Trong thực tế, heap cần có:
+In practice, the heap requires:
 
 ```text
 initial/minimum <= maximum
 ```
 
-Nếu đòi initial lớn hơn maximum, HotSpot thường **không khởi động**; không phải nó tự lấy dung lượng từ ổ PMEM rồi cho phép một heap vượt giới hạn.
+If initial exceeds maximum, HotSpot typically **fails to start**; it does not pull capacity from PMEM and permit a heap beyond the limit.
 
-### Vì sao đôi khi đặt `-Xms` bằng `-Xmx`?
+### Why sometimes set `-Xms` equal to `-Xmx`?
 
-Điều này có thể có ích trong một số workload muốn giữ heap ổn định, giảm biến động do growth/shrink. Tuy nhiên, nó có thể:
+This can help certain workloads keep heap size steady and reduce resize churn from growth/shrink. However, it can:
 
-- Tăng nhu cầu bộ nhớ/commit khi startup.
-- Kéo dài startup nếu chạm trước nhiều trang heap.
-- Gây lãng phí khả năng linh hoạt cho một ứng dụng hiếm khi cần heap lớn.
-- Làm việc mapping/khởi tạo trên thiết bị thay thế nhạy hơn với dung lượng và hiệu năng thiết bị.
+- Increase memory/commit requirements at startup.
+- Lengthen startup if many heap pages are pre-touched.
+- Waste elasticity for an application that rarely needs a large heap.
+- Make mapping/initialization on an alternative device more sensitive to device capacity and performance.
 
-**Không có quy tắc “bắt buộc `Xms=Xmx` khi dùng `AllocateHeapAt`”.** Tài liệu Oracle nói các tùy chọn heap tiếp tục hoạt động như trước; chọn bằng nhau hay không phải dựa vào workload, GC và điều kiện device.
+**There is no rule requiring "`Xms=Xmx` when using `AllocateHeapAt`".** Oracle docs state heap options continue operating as before; choosing equal or distinct values must be based on workload, GC, and device conditions.
 
-## 8. GC vẫn quản lý object heap như trước
+## 8. GC manages the object heap as before
 
-GC là thành phần quyết định **khi nào thu gom**, **đối tượng nào còn sống** và **cách reclaim/reorganize heap**. Tùy chọn `AllocateHeapAt` đổi chỗ bố trí **vùng object heap**, chứ không làm ứng dụng phải tự `free()` các object Java.
+GC is the component deciding **when to collect**, **which objects are alive**, and **how to reclaim/reorganize the heap**. The `AllocateHeapAt` option changes where the **object heap region** is placed, rather than forcing the application to manually `free()` Java objects.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] payload = new byte[1024 * 1024];
 payload[0] = 42;
 ```
 
-Đây là mã minh họa trong một phương thức. Khi `payload` và các reference khác đến mảng không còn được dùng, bộ thu gom sẽ xử lý theo chính sách GC; không phải application có một API `free(payload)` vì heap ở NV-DIMM.
+This is an illustrative snippet inside a method. When `payload` and all other references to the array are no longer used, the collector handles it according to GC policy; the application does not get a `free(payload)` API because the heap resides on NV-DIMM.
 
-Tài liệu Oracle Java SE 25/27 nêu rằng **các cờ liên quan GC vẫn hoạt động như trước** trong mô hình alternative heap. Điều đó có nghĩa lựa chọn collector và các mục tiêu GC vẫn có ý nghĩa, ví dụ:
+Oracle Java SE 25/27 documentation states that **GC-related flags continue working as before** in the alternative heap model. This means collector selection and GC goals remain meaningful, for example:
 
 ```bash
 java -Xms1g -Xmx4g \
@@ -209,84 +209,84 @@ java -Xms1g -Xmx4g \
      -jar app.jar
 ```
 
-Khi thêm `-XX:AllocateHeapAt=/mnt/pmem/heap` vào cùng một JVM hỗ trợ, ý nghĩa của **giới hạn heap** và **mục tiêu GC** không biến thành cơ chế lưu trữ bền vững hay quản lý storage file.
+When adding `-XX:AllocateHeapAt=/mnt/pmem/heap` on a supporting JVM, the meaning of **heap bounds** and **GC goals** does not turn into a persistent storage or file-management mechanism.
 
-**Nhưng không suy ra tất cả collector/VM/OS đều hỗ trợ mọi cấu hình alternative heap**. Nền tảng có thể có ràng buộc về page mapping, cấu trúc địa chỉ và các chế độ GC đặc thù; cần kiểm tra tương thích trên **đúng JDK build/GC + hardware**. Câu “GC flags continue to work” không có nghĩa latency hoặc throughput y hệt DRAM.
+**However, do not infer that every collector/VM/OS supports every alternative heap configuration.** Platforms may have constraints on page mapping, address structures, and specific GC modes; verify compatibility on the **exact JDK build/GC + hardware**. "GC flags continue to work" does not mean latency or throughput matches DRAM.
 
-## 9. Chọn collector theo mục tiêu ứng dụng, không theo tên thiết bị
+## 9. Choose a collector by application goals, not device name
 
-Một số GC hiện hành trong HotSpot:
+Current collectors in HotSpot:
 
-| Bộ thu gom | Tùy chọn điển hình | Hướng tối ưu chính | Lưu ý trong bài toán alternative heap |
+| Collector | Typical flag | Primary optimization target | Notes in the alternative heap context |
 | --- | --- | --- | --- |
-| **G1** | `-XX:+UseG1GC` | Cân bằng throughput và pause goal | Cần đo pause, region sizing, concurrent work khi truy cập device |
-| **Parallel GC** | `-XX:+UseParallelGC` | Throughput với stop-the-world parallel phases | Tốc độ quét/copy có thể nhạy với băng thông và độ trễ thiết bị |
-| **Serial GC** | `-XX:+UseSerialGC` | Đơn giản, footprint nhỏ ở workload phù hợp | Không mặc định phù hợp heap rất lớn |
-| **ZGC** | `-XX:+UseZGC` trên bản hỗ trợ | Độ trễ thấp, concurrent GC | Cần kiểm tra hỗ trợ và yêu cầu mapping của GC/bản JDK; **không mặc định** ghép với mọi memory device |
-| **Shenandoah** | `-XX:+UseShenandoahGC` trên bản hỗ trợ | Giảm pause bằng concurrent work | Không có ở mọi bản phân phối; phải xác nhận support |
+| **G1** | `-XX:+UseG1GC` | Balance throughput and pause goal | Measure pauses, region sizing, concurrent work when accessing the device |
+| **Parallel GC** | `-XX:+UseParallelGC` | Throughput with parallel stop-the-world phases | Scan/copy speed may be sensitive to device bandwidth and latency |
+| **Serial GC** | `-XX:+UseSerialGC` | Simplicity, low footprint for fitting workloads | Not suitable by default for very large heaps |
+| **ZGC** | `-XX:+UseZGC` on supported releases | Low latency, concurrent GC | Verify support and mapping requirements of GC/JDK version; **do not assume** compatibility with every memory device |
+| **Shenandoah** | `-XX:+UseShenandoahGC` on supported releases | Pause reduction via concurrent work | Not present in every distribution; verify support |
 
-**Cảnh báo:** đây là bảng **định hướng lựa chọn collector trong HotSpot hiện đại**, **không phải bảng đã chứng minh từng collector có thể dùng `AllocateHeapAt` trên mọi phần cứng**. Nếu một VM không nhận cờ của một collector hoặc một combination thất bại, cần dùng collector/VM/hardware combo được nhà cung cấp hỗ trợ.
+**Warning:** this table is a **guide to selecting collectors in modern HotSpot**, **not a proof that every collector can use `AllocateHeapAt` on all hardware**. If a VM rejects a collector flag or a combination fails, use a vendor-supported collector/VM/hardware combination.
 
-GC đã bị loại bỏ khỏi các JDK mới **không được đưa vào cấu hình khuyến nghị**. Cũng tránh chọn GC chỉ vì bài hướng dẫn Java 10 cũ từng dùng một bộ thu gom khác.
+GCs already removed from newer JDKs **must not be included in recommended configurations**. Also avoid picking a collector merely because an old Java 10 tutorial used a different collector.
 
-### “Bộ thu gom hoạt động như trước” nghĩa đến đâu?
+### How far does "the collector works as before" go?
 
-- Đối tượng Java vẫn do GC quản lý.
-- Cờ kích thước heap và cờ GC vẫn có vai trò thông thường.
-- Mã ứng dụng không phải thay đổi để free object.
-- GC vẫn cần thực hiện marking, evacuation, compaction… phù hợp thuật toán.
+- Java objects remain GC-managed.
+- Heap size flags and GC flags retain their normal roles.
+- Application code needs no modifications to free objects.
+- GC still performs marking, evacuation, compaction, etc., as suited to the algorithm.
 
-**Không bảo đảm:**
+**Not guaranteed:**
 
-- Pause time không đổi.
-- GC throughput không đổi.
-- Mọi đường cấp phát đều chỉ chạm bộ nhớ thay thế.
-- DRAM usage bằng 0.
-- Mọi collector có cùng support matrix và cùng minimum heap.
-- Không có lỗi capacity, mapping hoặc alignment do thiết bị.
+- Unchanged pause times.
+- Unchanged GC throughput.
+- Every allocation path touching only alternative memory.
+- Zero DRAM usage.
+- Every collector sharing the same support matrix and minimum heap.
+- Freedom from device capacity, mapping, or alignment failures.
 
-Đó là giới hạn quan trọng khi áp dụng trong production.
+These are vital boundaries when deploying to production.
 
-## 10. Memory bandwidth, latency và tác động đến GC
+## 10. Memory bandwidth, latency, and impact on GC
 
-Đặt heap trên loại bộ nhớ khác DRAM có thể mở rộng capacity, nhưng **độ trễ truy cập và băng thông thiết bị** có thể khác DRAM. GC cũng đọc/ghi object và metadata liên quan, vì vậy sự khác biệt phần cứng có thể ảnh hưởng:
+Placing the heap on non-DRAM memory can expand capacity, yet **access latency and device bandwidth** may differ from DRAM. GC also reads/writes objects and related metadata, so hardware differences can affect:
 
 - Allocation throughput.
-- Tốc độ copy/evacuate các object sống.
-- Thời gian mark/scan vùng object heap.
+- Speed of copying/evacuating live objects.
+- Time to mark/scan the object heap.
 - Concurrent GC CPU/bandwidth pressure.
-- Pause latency và tail latency của request.
-- Khả năng giữ các thread ứng dụng chạy khi GC concurrent đang hoạt động.
-- Nhu cầu native DRAM cho metaspace, JIT và dữ liệu VM khác.
+- Pause latency and request tail latency.
+- Ability to keep application threads running while concurrent GC operates.
+- Native DRAM demand for metaspace, JIT, and other VM data.
 
-**Không hứa “heap trên PMEM luôn nhanh hơn”**; ý tưởng ban đầu chủ yếu mở ra một lựa chọn về **capacity/cost/topology** cho những thiết bị có memory semantics thích hợp. Performance phải được kiểm chứng trên thiết bị và workload thực.
+**Do not promise "heap on PMEM is always faster"**; the original motivation mainly opens a **capacity/cost/topology** option for devices with suitable memory semantics. Performance must be verified on real hardware and workloads.
 
-Ví dụ một phép benchmark có thể đặt:
+Example benchmark design:
 
 ```text
-Cấu hình A: HotSpot + G1 + DRAM heap
-Cấu hình B: cùng HotSpot + G1 + AllocateHeapAt tới device hỗ trợ
+Config A: HotSpot + G1 + DRAM heap
+Config B: same HotSpot + G1 + AllocateHeapAt to supported device
 
-Giữ cùng:
-  - phiên bản Java và cờ GC
+Keep identical:
+  - Java version and GC flags
   - -Xms, -Xmx
-  - CPU, NUMA policy, giới hạn container
-  - workload, lượng dữ liệu sống, allocation rate
-  - điều kiện warmup, số lần lặp, chỉ số đo
+  - CPU, NUMA policy, container limits
+  - workload, live data volume, allocation rate
+  - warmup conditions, iteration counts, measured metrics
 
-So:
-  - throughput và p95/p99 latency
-  - GC pause/event count
-  - allocation rate và promoted bytes
-  - memory pressure/capacity của device
-  - DRAM và native memory footprint
+Compare:
+  - throughput and p95/p99 latency
+  - GC pause/event counts
+  - allocation rate and promoted bytes
+  - device memory pressure/capacity
+  - DRAM and native memory footprint
 ```
 
-Nếu đổi cả GC lẫn nơi đặt heap trong cùng một thử nghiệm, rất khó biết nguyên nhân của chênh lệch performance.
+If you change both the GC and heap placement in the same experiment, it is very hard to identify what caused any performance difference.
 
-## 11. Các vùng DRAM ngoài heap vẫn cần tính toán
+## 11. Off-heap DRAM areas still require budgeting
 
-Giả sử có thiết bị thay thế dung lượng 256 GiB và bạn đặt:
+Suppose an alternative device has 256 GiB capacity and you configure:
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -294,34 +294,34 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      -jar app.jar
 ```
 
-Không được suy rằng một JVM như vậy sẽ chỉ cần rất ít DRAM không đáng kể. Dù object heap có thể được bố trí trên device, **metaspace, code heap, thread stacks** vẫn nằm ở DRAM theo tài liệu, bên cạnh những tài nguyên VM và native khác.
+Do not infer that such a JVM needs only negligible DRAM. Even though the object heap may be placed on the device, **metaspace, code heap, and thread stacks** remain in DRAM per documentation, alongside other VM and native resources.
 
-Các nguy cơ có thể gồm:
+Potential risks include:
 
-- Hàng nghìn thread làm tăng tổng nhu cầu stack.
-- Nhiều classloader/dynamic proxy phát sinh class metadata.
-- Framework hoặc thư viện native dùng direct buffers/Unsafe/JNI ngoài heap.
-- Heap dump hoặc profiling tạo thêm pressure trên filesystem/memory.
-- OS page tables và file mappings tiêu tốn tài nguyên.
-- JVM cần native memory để tổ chức collector và vùng runtime.
+- Thousands of threads increasing total stack demand.
+- Numerous classloaders/dynamic proxies generating class metadata.
+- Frameworks or native libraries using direct buffers/Unsafe/JNI off-heap.
+- Heap dumps or profiling adding filesystem/memory pressure.
+- OS page tables and file mappings consuming resources.
+- The JVM needing native memory to organize the collector and runtime regions.
 
-**Giới hạn `-Xmx` không phải rào chắn tổng RSS.** Nếu container/pod áp memory limit, tổng memory được tính vào cgroup còn phụ thuộc cơ chế memory accounting của kernel và device mapping. Không mặc định “heap ở PMEM thì sẽ không bị cgroup memory limit tính đến”.
+**The `-Xmx` limit is not a fence around total RSS.** If a container/pod enforces a memory limit, total memory charged to the cgroup also depends on kernel memory accounting and device mapping mechanics. Do not assume "heap on PMEM will be excluded from cgroup memory limits".
 
-Mục tiêu capacity planning là xác định **cả memory device lẫn DRAM/native budget**, không chỉ mua/đặt một thiết bị lớn rồi tăng `-Xmx`.
+Capacity planning aims to determine **both memory device and DRAM/native budgets**, rather than simply acquiring/provisioning a large device and raising `-Xmx`.
 
-## 12. Sự khác nhau giữa reserved, committed, used và maximum heap
+## 12. Differences between reserved, committed, used, and maximum heap
 
-Một nguồn nhầm lẫn khi debug `-Xms/-Xmx` là gom mọi số memory thành một.
+A common source of confusion when debugging `-Xms/-Xmx` is lumping every memory figure into one.
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Reserved virtual address space** | Không gian địa chỉ được dành để có thể mở rộng mapping/heap |
-| **Committed heap** | Phần heap mà VM đã làm sẵn có cho việc cấp phát theo hợp đồng memory accounting |
-| **Used heap** | Phần heap thực chứa dữ liệu object theo số đo JVM |
-| **Maximum heap** | Trần heap do JVM/GC quyết định từ cờ và giới hạn khác |
-| **Physical/device memory used** | Trạng thái thật trên OS/thiết bị, có thể khác số byte committed hoặc mapped |
+| **Reserved virtual address space** | Address space set aside so mappings/heap can expand |
+| **Committed heap** | Portion of the heap made available by the VM for allocation per its memory accounting contract |
+| **Used heap** | Portion of the heap actually holding object data as measured by the JVM |
+| **Maximum heap** | Heap ceiling determined by the JVM/GC from flags and other limits |
+| **Physical/device memory used** | Actual state on the OS/device, which can differ from committed or mapped byte counts |
 
-Trong Java:
+In Java:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -336,15 +336,15 @@ long committedBytes = heap.getCommitted();
 long maximumBytes = heap.getMax();
 ```
 
-Đây là các câu lệnh minh họa **bên trong một phương thức**, không phải một file Java độc lập.
+These are illustrative statements **inside a method**, not a standalone Java file.
 
-**Lưu ý:** `getInit()` và `getMax()` có thể dùng `-1` nếu một trường không được định nghĩa theo hợp đồng `MemoryUsage`. Trên HotSpot thông thường chúng được báo có giá trị, nhưng code đo lường tổng quát phải xử lý tình huống “undefined” thay vì mặc định mọi JVM đều trả số dương.
+**Note:** `getInit()` and `getMax()` can return `-1` if a field is undefined per the `MemoryUsage` contract. On typical HotSpot they report valid values, yet general telemetry code must handle the "undefined" case rather than assuming every JVM returns positive numbers.
 
-**Điều các API này không nói:** số `getMax()` hoặc `getCommitted()` **không tự tiết lộ object heap đang nằm trên NV-DIMM/DAX hay DRAM**. Chúng mô tả kích thước/quản lý memory, không phải bằng chứng placement trên phần cứng.
+**What these APIs do NOT say:** `getMax()` or `getCommitted()` **does not reveal whether the object heap resides on NV-DIMM/DAX or DRAM**. They describe memory size/management, not hardware placement evidence.
 
-## 13. Vì sao `-Xmx128m` đôi khi không hiện đúng 128 MiB trong Java API?
+## 13. Why does `-Xmx128m` sometimes not show exactly 128 MiB in the Java API?
 
-Trên **Azul Zulu OpenJDK 24.0.2, HotSpot Windows x64**, đã thử ba collector **trên bộ nhớ thông thường** với cùng cờ:
+On **Azul Zulu OpenJDK 24.0.2, HotSpot Windows x64**, three collectors were tested **on regular memory** with the same flags:
 
 ```bash
 java -Xms32m -Xmx128m -XX:+UseG1GC -XshowSettings:vm -version
@@ -354,37 +354,37 @@ java -Xms32m -Xmx128m -XX:+UseParallelGC -XshowSettings:vm -version
 java -Xms32m -Xmx128m -XX:+UseSerialGC -XshowSettings:vm -version
 ```
 
-`-XshowSettings:vm` trong cả ba trường hợp **đều báo**:
+`-XshowSettings:vm` in all three cases **reported**:
 
 ```text
 Min. Heap Size: 32.00M
 Max. Heap Size: 128.00M
 ```
 
-Tuy nhiên, một lần kiểm tra bằng `MemoryMXBean.getHeapMemoryUsage()` với cùng bộ cờ cho:
+However, a check using `MemoryMXBean.getHeapMemoryUsage()` with the same flags yielded:
 
-| Collector | `getInit()` theo MiB | `getMax()` theo MiB (chia nguyên) |
+| Collector | `getInit()` in MiB | `getMax()` in MiB (integer division) |
 | --- | ---: | ---: |
 | G1 | 32 | 128 |
 | Parallel | 32 | 114 |
 | Serial | 32 | 123 |
 
-Điều này không phải chứng minh `-Xmx` đã bị bỏ qua. Những collector có cách tổ chức young/old generation, survivor spaces, vùng được báo qua `MemoryUsage` và rounding khác nhau. Giá trị **effective maximum được Java API báo** có thể không giống hệt số byte từ cờ command-line ở mọi collector.
+This does not mean `-Xmx` was ignored. Collectors differ in how they organize young/old generations, survivor spaces, regions reported through `MemoryUsage`, and rounding. The **effective maximum reported by the Java API** may not match the exact byte count of the command-line flag across every collector.
 
-**Bài học:** khi chẩn đoán:
+**Lesson:** when diagnosing:
 
-- Đọc **cờ JVM đã cấu hình** (`-Xms/-Xmx`).
-- Đọc **mức heap mà VM đã chọn** (`-XshowSettings:vm`, `-XX:+PrintFlagsFinal`).
-- Đọc **heap thực tế mà API báo** (`MemoryMXBean`, `Runtime.maxMemory()`).
-- Xác định **collector hiện đang dùng**, vì một số con số phản ánh cách chia vùng heap của collector.
+- Read the **configured JVM flags** (`-Xms/-Xmx`).
+- Read the **heap levels chosen by the VM** (`-XshowSettings:vm`, `-XX:+PrintFlagsFinal`).
+- Read the **actual heap reported by the API** (`MemoryMXBean`, `Runtime.maxMemory()`).
+- Identify the **active collector**, as some figures reflect how the collector partitions the heap.
 
-Không lấy một chênh lệch vài MiB giữa API và `-Xmx` làm bằng chứng rằng `AllocateHeapAt` không hoạt động. Những số trên được đo **không sử dụng alternative-memory device**, nên **chỉ kiểm chứng ngữ nghĩa và khả năng quan sát của cờ kích thước/GC**, không phải chứng minh placement.
+Do not take a discrepancy of a few MiB between the API and `-Xmx` as proof that `AllocateHeapAt` failed. The numbers above were measured **without an alternative-memory device**, so they **only verify the semantics and observability of sizing/GC flags**, not placement.
 
-## 14. Chương trình Java 17+ hoàn chỉnh: kiểm tra heap và collector
+## 14. Complete Java 17+ program: checking heap and collector
 
-Bài này cung cấp một chương trình Java chỉ dùng API quản trị chuẩn để **đo heap và GC đã được JVM chọn**. Nó **không đòi hỏi có NV-DIMM** để biên dịch/chạy, vì vị trí bố trí heap là cấu hình của HotSpot lúc khởi động.
+This lesson provides a Java program using only standard management APIs to **inspect the heap and GC selected by the JVM**. It **does not require an NV-DIMM** to compile/run, because heap placement is a HotSpot startup configuration.
 
-Tạo tệp `AlternativeHeapLimitsProbe.java`:
+Create the file `AlternativeHeapLimitsProbe.java`:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -443,13 +443,13 @@ public class AlternativeHeapLimitsProbe {
 }
 ```
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or newer:
 
 ```bash
 javac --release 17 AlternativeHeapLimitsProbe.java
 ```
 
-Chạy trên **bộ nhớ thường** trước:
+Run on **regular memory** first:
 
 ```bash
 java -Xms32m -Xmx128m \
@@ -457,7 +457,7 @@ java -Xms32m -Xmx128m \
      AlternativeHeapLimitsProbe
 ```
 
-Output đã kiểm chứng trên **Azul Zulu OpenJDK 24.0.2 / HotSpot Windows x64**:
+Verified output on **Azul Zulu OpenJDK 24.0.2 / HotSpot Windows x64**:
 
 ```text
 initialHeapMiB=32
@@ -469,23 +469,23 @@ collectors=[G1 Concurrent GC, G1 Old Generation, G1 Young Generation]
 tests=PASS
 ```
 
-**Cách đọc:**
+**How to read it:**
 
-1. `initialHeapMiB=32`: đúng mức initial heap được cấu hình ở trường hợp cụ thể.
-2. `maximumHeapMiB=128`: G1 báo max heap hiệu lực 128 MiB trong lần chạy này.
-3. `usedWithinCommitted=true`: lượng heap được dùng không vượt phần committed.
-4. `committedWithinMax=true`: phần heap committed không vượt maximum hiệu lực mà collector báo.
-5. `hasCollector=true`: JVM có bộ thu gom được báo qua management API.
-6. `collectors=[...]`: xác nhận những thành phần GC mà HotSpot này công bố; tên có thể khác ở các JDK khác.
-7. `tests=PASS` chỉ xuất hiện khi các điều kiện về heap state đều đúng.
+1. `initialHeapMiB=32`: matches the configured initial heap in this specific case.
+2. `maximumHeapMiB=128`: G1 reports an effective max heap of 128 MiB in this run.
+3. `usedWithinCommitted=true`: used heap does not exceed committed.
+4. `committedWithinMax=true`: committed heap does not exceed the effective maximum reported by the collector.
+5. `hasCollector=true`: the JVM has collectors reported via the management API.
+6. `collectors=[...]`: confirms the GC components announced by this HotSpot; names may differ on other JDKs.
+7. `tests=PASS` appears only when all heap state invariants hold.
 
-Với Parallel/Serial GC, chương trình có thể in tên collector và max heap khác; **đừng hardcode G1 output làm expected của mọi VM**. Đây là chương trình dùng API **Java 17** và không có thư viện ngoài.
+With Parallel/Serial GC, the program may print different collector names and max heap values; **do not hardcode G1 output as expected across all VMs**. This program uses **Java 17** APIs and has no external libraries.
 
-**Quan trọng:** `AlternativeHeapLimitsProbe` **không có cách nào từ các API này để xác nhận heap nằm trên alternative memory**. Cần quan sát bên ngoài từ HotSpot/OS và xác minh filesystem/device.
+**Important:** `AlternativeHeapLimitsProbe` **has no way from these APIs to confirm the heap resides on alternative memory**. External observation from HotSpot/OS and filesystem/device verification are required.
 
-## 15. Thử `-XX:AllocateHeapAt` trên nền tảng thật như thế nào?
+## 15. How to test `-XX:AllocateHeapAt` on a real platform?
 
-Sau khi đội vận hành xác nhận có **thiết bị + filesystem hỗ trợ mapping**, có quyền phù hợp và bản HotSpot hỗ trợ flag, lệnh thử là:
+Once operations confirms there is a **device + filesystem supporting mapping**, proper permissions, and a HotSpot build supporting the flag, the test command is:
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -495,24 +495,24 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      AlternativeHeapLimitsProbe
 ```
 
-Đây chỉ là **lệnh triển khai minh họa, không phải kết quả test thực nghiệm của bài**. Việc thành công còn phụ thuộc:
+This is only an **illustrative deployment command, not an experimental test result from this lesson**. Success also depends on:
 
-- Đường dẫn là vùng filesystem/device phù hợp, không chỉ một thư mục tùy ý.
-- Hệ điều hành có khả năng memory-map và thiết bị hỗ trợ atomic/memory semantics.
-- Đủ dung lượng, mapping space và quyền truy cập theo cấu hình.
-- Cờ được bản HotSpot/OS hỗ trợ.
-- Collector đã chọn và cách tổ chức heap tương thích với cơ chế mapping.
-- Một số flag khác (NUMA, large pages, JIT, module, GC) không mâu thuẫn.
+- The path being a suitable filesystem/device region, not an arbitrary directory.
+- The OS being able to memory-map and the device supporting atomic/memory semantics.
+- Sufficient space, mapping space, and access permissions per configuration.
+- The flag being supported by the HotSpot/OS build.
+- The chosen collector and heap organization being compatible with the mapping mechanism.
+- Other flags (NUMA, large pages, JIT, modules, GC) not conflicting.
 
-**Không mặc định JVM sẽ fallback sang DRAM nếu mapping thất bại.** Với một tùy chọn placement được yêu cầu tường minh, cần **kiểm tra exit code và log**; JVM có thể từ chối khởi động hoặc gặp lỗi cấp phát. Nếu ứng dụng cần cơ chế fallback theo nghiệp vụ, hãy xây dựng chiến lược launch/deploy có kiểm soát, không tự giả định behavior.
+**Do not assume the JVM will fall back to DRAM if mapping fails.** With an explicitly requested placement option, **check exit codes and logs**; the JVM may refuse to start or encounter allocation errors. If the application needs a business-level fallback mechanism, build a controlled launch/deployment strategy rather than assuming behavior.
 
-### Có nên dùng `-Xms4g -Xmx4g` ngay khi thử?
+### Should you use `-Xms4g -Xmx4g` immediately when testing?
 
-Chưa chắc. Nếu device/FS chưa được kiểm chứng capacity/commit, đặt initial lớn có thể làm một phép thử trở nên tốn tài nguyên hoặc không khởi động. Bắt đầu với mức sizing phù hợp quy định test, rồi tăng có kiểm soát. Không để một ví dụ copy-paste thay thế kế hoạch capacity của production.
+Not necessarily. If the device/FS has not been verified for capacity/commit, setting a large initial size can make a test resource-heavy or prevent startup. Start with sizing appropriate to test rules, then scale up with control. Do not let a copy-pasted example replace production capacity planning.
 
-## 16. Cách xem GC thực sự được chọn và log GC
+## 16. How to see the actually selected GC and GC logs
 
-Lệnh chẩn đoán cơ bản:
+Basic diagnostic command:
 
 ```bash
 java -Xms32m -Xmx128m \
@@ -521,7 +521,7 @@ java -Xms32m -Xmx128m \
      AlternativeHeapLimitsProbe
 ```
 
-Các dòng log GC có thể ghi những thông tin như:
+GC log lines may record information such as:
 
 ```text
 [info][gc] Using G1
@@ -529,9 +529,9 @@ Các dòng log GC có thể ghi những thông tin như:
 [info][gc,init] Heap Max Capacity: ...
 ```
 
-Đây là **ví dụ hình thái log**, không phải output cố định của mọi JDK; nội dung còn tùy collector và version. Khi JVM có khả năng in mức cụ thể, hãy phân tích theo tag/mức log, đừng so cứng từng câu tiếng Anh.
+This is an **example log shape**, not fixed output across every JDK; exact contents depend on collector and version. When the JVM prints specific levels, parse by tag/level rather than hardcoding exact English sentences.
 
-Các tùy chọn HotSpot còn hữu ích:
+Additional useful HotSpot options:
 
 ```bash
 java -Xms32m -Xmx128m \
@@ -539,7 +539,7 @@ java -Xms32m -Xmx128m \
      -version
 ```
 
-Tìm các cờ:
+Look for flags:
 
 ```text
 InitialHeapSize
@@ -551,21 +551,21 @@ UseParallelGC
 UseSerialGC
 ```
 
-Bài đã kiểm chứng trên JDK 24: `AllocateHeapAt` vẫn xuất hiện trong `-XX:+PrintFlagsFinal`. Điều đó **xác nhận cờ có mặt trong build HotSpot được kiểm tra**, **không chứng minh** một thiết bị NV-DIMM/DAX có sẵn.
+Verified on JDK 24: `AllocateHeapAt` still appears in `-XX:+PrintFlagsFinal`. That **confirms the flag is present in the tested HotSpot build**, **not** that an NV-DIMM/DAX device is available.
 
-Để chẩn đoán cụ thể vị trí mapping, phối hợp:
+To specifically diagnose mapping location, combine:
 
-- Thông báo lỗi/log startup của HotSpot khi dùng flag.
-- Mount/device information từ hệ điều hành.
-- Process memory mappings theo công cụ OS thích hợp.
-- Số liệu device/NUMA khi có.
-- Các marker thống kê/observability do platform team thiết lập.
+- HotSpot startup errors/logs when using the flag.
+- Mount/device information from the operating system.
+- Process memory mappings via suitable OS tools.
+- Device/NUMA metrics when available.
+- Observability markers established by the platform team.
 
-**Đừng dựa duy nhất vào `Runtime.maxMemory()` hoặc tên GC trong log** để kết luận nơi đặt heap.
+**Do not rely solely on `Runtime.maxMemory()` or the GC name in logs** to conclude where the heap resides.
 
-## 17. `-XX:+AlwaysPreTouch` có tương tác gì?
+## 17. How does `-XX:+AlwaysPreTouch` interact?
 
-`-XX:+AlwaysPreTouch` là tùy chọn HotSpot hiện hành yêu cầu JVM **chạm trước các trang heap** theo chính sách khởi tạo bộ nhớ để các trang trở nên sẵn sàng cho ứng dụng.
+`-XX:+AlwaysPreTouch` is a current HotSpot option instructing the JVM to **pre-touch heap pages** per memory initialization policy so pages become ready for the application.
 
 ```bash
 java -Xms1g -Xmx4g \
@@ -573,33 +573,33 @@ java -Xms1g -Xmx4g \
      -jar app.jar
 ```
 
-Khi cân nhắc dùng chung với alternative memory:
+When considering pairing it with alternative memory:
 
-- Chi phí startup có thể tăng do pre-touch nhiều trang heap.
-- Việc pre-touch có thể bộc lộ vấn đề capacity/latency của device sớm hơn.
-- Tác động khác nhau theo số trang, GC, page size, OS và device.
-- Không có nghĩa Java heap đã chứa 1 GiB dữ liệu object ứng dụng.
-- Không thay thế đo memory mappings hoặc kiểm tra GC behavior.
+- Startup cost may increase from pre-touching many heap pages.
+- Pre-touching can expose device capacity/latency issues earlier.
+- Impact varies by page count, GC, page size, OS, and device.
+- It does not mean the Java heap already holds 1 GiB of application object data.
+- It does not replace measuring memory mappings or checking GC behavior.
 
-**Không bật pre-touch mặc định chỉ để “làm cho AllocateHeapAt chạy nhanh hơn”.** Đây là một trade-off cần benchmark theo thời gian khởi động, footprint và request latency thực tế.
+**Do not enable pre-touch by default just to "make `AllocateHeapAt` run faster".** It is a trade-off that must be benchmarked against startup time, footprint, and real request latency.
 
-## 18. Heap nhỏ, heap lớn và GC khác nhau: đo trước khi quyết định
+## 18. Small heap, large heap, and different GCs: measure before deciding
 
-Chọn `-Xms/-Xmx` cần xét application live set, tỷ lệ cấp phát object và chiến lược GC.
+Choosing `-Xms/-Xmx` requires considering the application's live set, object allocation rate, and GC strategy.
 
-### Live set và allocation rate
+### Live set and allocation rate
 
-- **Live set**: tập dữ liệu object còn sống sau GC, không thể reclaim ngay.
-- **Allocation rate**: số object/byte mới được tạo trong một đơn vị thời gian.
-- **GC headroom**: phần dung lượng còn lại cần thiết để collector hoạt động hiệu quả, evacuation, allocation burst và các thuật toán riêng.
+- **Live set**: the set of objects still alive after GC that cannot be reclaimed immediately.
+- **Allocation rate**: new objects/bytes created per unit of time.
+- **GC headroom**: remaining capacity needed for the collector to work efficiently, handle evacuation, allocation bursts, and algorithm-specific overhead.
 
-Nếu `-Xmx` gần đúng bằng live set và không có headroom, GC có thể tốn rất nhiều công sức, thậm chí OOME, dù alternative-memory device còn hàng trăm GiB. **Nâng dung lượng thiết bị không thay đổi `-Xmx`**, nên vấn đề vẫn xảy ra.
+If `-Xmx` sits right next to the live set with no headroom, GC can spend tremendous effort or even hit OOME, even while the alternative-memory device still has hundreds of GiB free. **Upgrading device capacity does not change `-Xmx`**, so the problem still occurs.
 
-Ngược lại, đặt `-Xmx` cực lớn so với live set chỉ vì có thiết bị lớn có thể làm tăng footprint/mapping và thay đổi các quyết định GC. Không có một tỷ lệ tối ưu cho tất cả ứng dụng.
+Conversely, setting `-Xmx` enormously larger than the live set merely because a large device exists can inflate footprint/mappings and alter GC decisions. There is no single optimal ratio for all applications.
 
-### Ví dụ hai chính sách lựa chọn collector
+### Two collector selection policy examples
 
-**Mục tiêu throughput** (chỉ là lựa chọn cần benchmark):
+**Throughput target** (only an option to benchmark):
 
 ```bash
 java -Xms2g -Xmx8g \
@@ -607,7 +607,7 @@ java -Xms2g -Xmx8g \
      -jar app.jar
 ```
 
-**Mục tiêu pause/latency cân bằng** (chỉ là lựa chọn cần benchmark):
+**Balanced pause/latency target** (only an option to benchmark):
 
 ```bash
 java -Xms2g -Xmx8g \
@@ -616,50 +616,50 @@ java -Xms2g -Xmx8g \
      -jar app.jar
 ```
 
-Khi gắn `-XX:AllocateHeapAt=...` vào mỗi cấu hình, cần xác minh collector và device combo có thực sự được hỗ trợ trước khi suy diễn về kết quả. Không coi `MaxGCPauseMillis=200` là **cam kết tuyệt đối** pause dưới 200 ms; đó là mục tiêu hướng dẫn cho collector có hỗ trợ.
+When attaching `-XX:AllocateHeapAt=...` to each configuration, verify that the collector and device combo is actually supported before inferring outcomes. Do not treat `MaxGCPauseMillis=200` as an **absolute guarantee** of pauses under 200 ms; it is a guiding goal for supporting collectors.
 
-## 19. Những lỗi hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách làm đúng |
+| Misconception | Why it is wrong | Right approach |
 | --- | --- | --- |
-| “`AllocateHeapAt` tự tăng `-Xmx` tới kích thước thiết bị.” | Nó chọn nơi đặt heap, không đặt maximum | Cấu hình `-Xmx` riêng, đo capacity |
-| “Heap nằm trên PMEM thì không cần `-Xms`.” | Initial/minimum heap vẫn do JVM/cờ sizing quyết định | Chọn Xms theo startup/workload |
-| “Heap nằm trên PMEM thì GC tự động tắt.” | GC vẫn quản lý Java objects | Xác nhận GC và log theo JDK |
-| “Có NV-DIMM thì `-Xmx` không cần trần.” | Thiết bị có capacity và GC có headroom requirements | Capacity planning và giới hạn rõ |
-| “`-Xmx` chính là RSS process.” | RSS gồm nhiều vùng ngoài heap | Quan sát heap + native + OS memory |
-| “`-Xms4g` có nghĩa ứng dụng đang dùng 4 GiB objects.” | Initial/committed khác used | Dùng MemoryMXBean, GC logs |
-| “Các GC khác nhau sẽ báo đúng cùng byte max heap.” | Layout/survivor/rounding khác | Phân biệt flag và API value |
-| “Mọi GC đều dùng mọi filesystem alternative-memory.” | Support phụ thuộc JDK/OS/collector/device | Test combination thật |
-| “`MaxGCPauseMillis=200` là SLA tuyệt đối.” | Đây là GC target, không phải hard bound | Đo p95/p99 pauses |
-| “Chọn directory thường là đã có DAX/NV-DIMM.” | Đường dẫn không chứng minh memory semantics | Kiểm chứng device/mount |
-| “Mapped file nghĩa Java objects được lưu bền.” | GC/VM heap không phải persistent object database | Dùng lưu trữ bền vững đúng nghĩa |
-| “Chỉ cần in `Runtime.maxMemory` là biết heap ở PMEM.” | API chỉ nói mức heap, không phải placement | Phối hợp OS mappings/VM logs |
-| “Các vùng native/metaspace cũng chuyển hết sang PMEM.” | Oracle nói các vùng đó còn ở DRAM | Dự trù DRAM/native memory |
-| “Tăng Xmx là cách giải quyết mọi OOME.” | Có thể là leak, native OOM hoặc device mapping failure | Phân loại lỗi và profile |
-| “`-Xms` lớn luôn làm startup nhanh hơn.” | Pre-touch/commit và device có thể làm startup tốn hơn | Benchmark theo workload |
-| “Bài Java 10 phải chạy JDK 10 mới dùng được.” | Flag vẫn được tài liệu hóa ở JDK mới | Chọn JDK còn được bảo trì |
-| “GC flags tiếp tục hoạt động nghĩa performance y như DRAM.” | Memory latency/bandwidth có thể khác | So benchmark A/B cùng collector |
+| "`AllocateHeapAt` automatically raises `-Xmx` to the device size." | It selects where the heap is placed, not its maximum | Configure `-Xmx` separately, measure capacity |
+| "Heap on PMEM means `-Xms` is unnecessary." | Initial/minimum heap is still governed by JVM/sizing flags | Choose Xms for startup/workload |
+| "Heap on PMEM automatically disables GC." | GC still manages Java objects | Verify GC and logs per JDK |
+| "With NV-DIMM, `-Xmx` needs no ceiling." | Devices have capacity and GC has headroom requirements | Capacity planning and clear limits |
+| "`-Xmx` equals process RSS." | RSS includes many off-heap regions | Observe heap + native + OS memory |
+| "`-Xms4g` means the app uses 4 GiB of objects." | Initial/committed differs from used | Use MemoryMXBean, GC logs |
+| "Different GCs report the exact same max heap bytes." | Layouts/survivors/rounding differ | Distinguish flag from API value |
+| "Every GC works with every alternative-memory filesystem." | Support depends on JDK/OS/collector/device | Test the real combination |
+| "`MaxGCPauseMillis=200` is a hard SLA." | It is a GC target, not a hard bound | Measure p95/p99 pauses |
+| "Picking an ordinary directory gives DAX/NV-DIMM." | A path does not prove memory semantics | Verify device/mount |
+| "Mapped file means Java objects are persisted." | GC/VM heap is not a persistent object database | Use genuine durable storage |
+| "Just printing `Runtime.maxMemory` proves the heap is on PMEM." | The API only reports heap level, not placement | Pair OS mappings/VM logs |
+| "Native/metaspace regions all move to PMEM too." | Oracle states those regions remain in DRAM | Budget DRAM/native memory |
+| "Raising Xmx fixes every OOME." | May be a leak, native OOM, or device mapping failure | Classify the error and profile |
+| "Large `-Xms` always makes startup faster." | Pre-touch/commit and device can make startup costlier | Benchmark by workload |
+| "A Java 10 topic requires JDK 10 to use." | The flag remains documented on modern JDKs | Pick a maintained JDK |
+| "GC flags keep working means performance equals DRAM." | Memory latency/bandwidth can differ | Run A/B benchmarks with the same collector |
 
-## 20. Tình huống triển khai có kiểm soát
+## 20. Controlled deployment scenario
 
-Giả sử một dịch vụ analytics có live set lớn, muốn khảo sát thiết bị nhớ mới để tăng capacity. Quy trình không nên bắt đầu bằng lệnh launch với `-Xmx` tùy ý. Thay vào đó:
+Suppose an analytics service has a large live set and wants to evaluate a new memory device for extra capacity. The process should not start by launching with an arbitrary `-Xmx`. Instead:
 
-1. **Xác định mục tiêu:** thiếu DRAM capacity, GC pause, throughput hay chi phí phần cứng?
-2. **Chọn runtime còn được hỗ trợ**, xác nhận HotSpot có `AllocateHeapAt`.
-3. **Xác minh OS/FS/device** cung cấp memory mapping và atomic semantics thích hợp.
-4. **Chọn một collector** được dùng ổn định trong baseline và có khả năng tương thích với phương thức placement.
-5. **Đặt `-Xms/-Xmx` phù hợp** live set, allocation burst và GC headroom, không theo dung lượng device một cách máy móc.
-6. **Đo native DRAM budget**: metaspace, code heap, stacks, buffer và các chi phí VM khác.
-7. **Chạy baseline DRAM**, ghi GC logging/JFR và metrics latency/throughput.
-8. **Chạy alternative heap cùng flags** chỉ đổi placement; xác minh thực sự map đúng thiết bị.
-9. **Kiểm tra lỗi khởi động và tài nguyên**, capacity, permissions, mapping failure và deployment portability.
-10. **Đo lại khi nâng JDK/GC** vì behavior và support có thể thay đổi theo build.
+1. **Define the objective:** lack of DRAM capacity, GC pauses, throughput, or hardware cost?
+2. **Choose a still-supported runtime**, confirming HotSpot has `AllocateHeapAt`.
+3. **Verify OS/FS/device** provide suitable memory mapping and atomic semantics.
+4. **Pick a collector** already stable in the baseline and compatible with the placement method.
+5. **Set `-Xms/-Xmx` appropriately** for live set, allocation bursts, and GC headroom, not mechanically by device size.
+6. **Measure the native DRAM budget**: metaspace, code heap, stacks, buffers, and other VM overhead.
+7. **Run the DRAM baseline**, recording GC logging/JFR and latency/throughput metrics.
+8. **Run the alternative heap with identical flags** changing only placement; verify it actually maps to the right device.
+9. **Test startup and resource failures**, capacity, permissions, mapping failures, and deployment portability.
+10. **Re-measure when upgrading JDK/GC** since behavior and support can change across builds.
 
-Chỉ khi các phép đo chứng minh được lợi ích trên workload thật, mới cân nhắc vận hành dài hạn. **Không lấy công nghệ phần cứng đặc thù làm mặc định chung cho mọi Java service.**
+Only when measurements demonstrate real benefit on a real workload should long-term operation be considered. **Do not make specialized hardware technology the universal default for every Java service.**
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check exercises
 
-### Câu 1: giải thích ba flag
+### Question 1: explain three flags
 
 ```bash
 java -XX:AllocateHeapAt=/mnt/pmem/heap \
@@ -667,91 +667,91 @@ java -XX:AllocateHeapAt=/mnt/pmem/heap \
      -XX:+UseG1GC -jar app.jar
 ```
 
-**Hỏi:** flag nào chọn device, flag nào giới hạn heap, flag nào chọn collector?
+**Question:** which flag selects the device, which caps the heap, and which chooses the collector?
 
-**Đáp án:** `AllocateHeapAt` chọn vị trí của **Java object heap**. `-Xms2g` đặt initial/minimum heap, `-Xmx8g` đặt maximum heap. `-XX:+UseG1GC` yêu cầu collector G1 trên bản hỗ trợ. Ba nhóm nhiệm vụ riêng, không triệt tiêu nhau.
+**Answer:** `AllocateHeapAt` chooses the location of the **Java object heap**. `-Xms2g` sets initial/minimum heap, `-Xmx8g` sets maximum heap. `-XX:+UseG1GC` requests the G1 collector on supporting builds. Three separate groups of responsibilities that do not cancel each other out.
 
-### Câu 2: storage lớn, heap trần nhỏ
+### Question 2: large storage, small heap ceiling
 
-**Hỏi:** thiết bị phù hợp có dung lượng 512 GiB nhưng `-Xmx4g`. JVM có được tự dùng 512 GiB cho Java object heap không?
+**Question:** a suitable device has 512 GiB capacity, yet `-Xmx4g`. Can the JVM automatically use 512 GiB for the Java object heap?
 
-**Đáp án:** Không. `-Xmx4g` vẫn là giới hạn heap; device capacity không thay thế cấu hình đó. Hơn nữa capacity còn phải xét quyền, filesystem, mapping và vùng DRAM ngoài heap.
+**Answer:** No. `-Xmx4g` remains the heap limit; device capacity does not override that setting. Moreover, capacity must still consider permissions, filesystem, mapping, and off-heap DRAM regions.
 
-### Câu 3: bộ thu gom có tắt không?
+### Question 3: is the collector turned off?
 
-**Hỏi:** khi object heap nằm trên device khác DRAM, các object Java không còn được GC thu gom?
+**Question:** when the object heap sits on a non-DRAM device, are Java objects no longer collected by GC?
 
-**Đáp án:** Sai. Java objects vẫn được thu gom theo cơ chế GC đã chọn; cờ GC vẫn có vai trò thông thường. Chỉ có **vị trí memory mapping** của vùng heap được thay đổi. Không tự mặc định mọi GC được hỗ trợ trên mọi device.
+**Answer:** False. Java objects continue to be collected under the chosen GC mechanism; GC flags retain their normal roles. Only the **memory mapping location** of the heap region is changed. Do not assume every GC is supported on every device.
 
-### Câu 4: Xms và used
+### Question 4: Xms and used
 
-**Hỏi:** `-Xms1g`, sau startup `MemoryUsage.getUsed()` báo 12 MiB. Đây có là lỗi không?
+**Question:** `-Xms1g`, and after startup `MemoryUsage.getUsed()` reports 12 MiB. Is this a bug?
 
-**Đáp án:** Không. Initial/minimum heap và **used object bytes** khác nhau. Runtime có thể dành/commit không gian heap mà app chưa tạo dữ liệu sống tương ứng.
+**Answer:** No. Initial/minimum heap and **used object bytes** differ. The runtime can reserve/commit heap space before the app has allocated corresponding live data.
 
-### Câu 5: max heap API thấp hơn flag
+### Question 5: API max heap lower than flag
 
-**Hỏi:** `-Xmx128m` nhưng `MemoryMXBean.getHeapMemoryUsage().getMax()` là 114 MiB ở một collector. Có khẳng định flag bị JVM bỏ qua?
+**Question:** `-Xmx128m`, yet `MemoryMXBean.getHeapMemoryUsage().getMax()` is 114 MiB on one collector. Can you claim the JVM ignored the flag?
 
-**Đáp án:** Không. Cần phân biệt giá trị command-line với effective heap value theo collector, cấu trúc heap và rounding. Trong thí nghiệm JDK24, Parallel GC báo 114 MiB dù launcher vẫn hiển thị max heap được cấu hình 128 MiB.
+**Answer:** No. Distinguish the command-line value from the effective heap value reported by the collector, heap layout, and rounding. In the JDK 24 experiment, Parallel GC reported 114 MiB even while the launcher still displayed a configured max heap of 128 MiB.
 
-### Câu 6: heap ở device khác nhưng thiếu DRAM
+### Question 6: heap on another device yet short on DRAM
 
-**Hỏi:** tại sao ứng dụng còn cần RAM host khi object heap đã chuyển sang NV-DIMM?
+**Question:** why does the application still need host RAM when the object heap moved to NV-DIMM?
 
-**Đáp án:** Metaspace, code heap, thread stacks và nhiều vùng native khác **không tự chuyển theo** object heap. Cần có DRAM budget và giám sát phần ngoài heap.
+**Answer:** Metaspace, code heap, thread stacks, and many native areas **do not automatically move along** with the object heap. A DRAM budget and off-heap monitoring are still required.
 
-### Câu 7: chứng minh placement
+### Question 7: proving placement
 
-**Hỏi:** chương trình `AlternativeHeapLimitsProbe` in `maxHeapMiB=128` và `tests=PASS` có chứng minh heap nằm trên DAX filesystem không?
+**Question:** `AlternativeHeapLimitsProbe` prints `maxHeapMiB=128` and `tests=PASS`. Does that prove the heap resides on a DAX filesystem?
 
-**Đáp án:** Không. Nó xác nhận heap accounting/collector. Phải kiểm tra runtime flags cùng OS mappings, mount/device và log startup để xác nhận placement.
+**Answer:** No. It confirms heap accounting/collector state. You must inspect runtime flags alongside OS mappings, mounts/devices, and startup logs to confirm placement.
 
-### Câu 8: khi nào `Xms=Xmx` không phải lựa chọn tốt?
+### Question 8: when is `Xms=Xmx` not a good choice?
 
-**Hỏi:** ứng dụng có live set thấp, workload dao động lớn, startup rất nhạy và thiết bị nhớ chậm khi pre-touch. Có nên mặc định `-Xms8g -Xmx8g`?
+**Question:** an application has a low live set, highly variable workload, very startup-sensitive behavior, and a memory device that is slow during pre-touch. Should `-Xms8g -Xmx8g` be the default?
 
-**Đáp án:** Không có đủ căn cứ. Cấu hình đó có thể làm tăng chi phí startup/capacity. Thử `Xms` phù hợp mức tải đầu và để collector quyết định commitment trong ngưỡng `Xmx`, đo throughput/latency/memory theo workload.
+**Answer:** Insufficient justification. That configuration can raise startup/capacity overhead. Try an `Xms` matched to initial load and let the collector manage commitment within `Xmx`, measuring throughput/latency/memory by workload.
 
-## 22. Checklist nhanh trước khi dùng heap trên alternative memory
+## 22. Quick checklist before using a heap on alternative memory
 
-1. Xác nhận **JDK hiện hành** và HotSpot có cờ `-XX:AllocateHeapAt`.
-2. Xác định đúng **memory device + filesystem** cho phép ánh xạ với semantics cần thiết.
-3. Xác nhận **vị trí heap** bằng OS mapping/log; không chỉ nhìn `-Xmx`.
-4. Giữ **`-Xms` và `-Xmx`** trong ngân sách capacity có chủ đích.
-5. Không để `-Xms > -Xmx`.
-6. Không coi initial heap là used heap hoặc physical footprint.
-7. Nhớ rằng **metaspace/code heap/stacks vẫn cần DRAM**.
-8. Xem **collector được chọn**, logging và support matrix trên đúng JDK/OS.
-9. Không giả định G1, Parallel, ZGC, Shenandoah có cùng mapping/latency support.
-10. Đo **GC pause, throughput, allocation rate, live set** và native memory.
-11. Không coi `-Xmx` bằng giới hạn tổng RSS/cgroup.
-12. Kiểm tra filesystem capacity, permissions và hệ quả startup nếu mapping không khả dụng.
-13. Tránh lạm dụng `AlwaysPreTouch` nếu chưa đo chi phí startup.
-14. Đánh giá baseline trên DRAM và phiên bản alternative-memory với **cùng GC/heap flags**.
-15. Không dùng `AllocateHeapAt` để kỳ vọng persistence của Java objects.
-16. Test lại khi thay **JDK build, collector hoặc firmware/OS/device**.
-17. Dùng config deploy nhất quán và có kế hoạch rollback nếu device không được hỗ trợ.
-18. Ưu tiên lợi ích đo được, không lấy tên công nghệ làm tiêu chí duy nhất.
+1. Confirm a **current JDK** and that HotSpot has the `-XX:AllocateHeapAt` flag.
+2. Identify the exact **memory device + filesystem** permitting mapping with required semantics.
+3. Confirm **heap placement** via OS mappings/logs; do not look only at `-Xmx`.
+4. Keep **`-Xms` and `-Xmx`** within an intentional capacity budget.
+5. Never set `-Xms > -Xmx`.
+6. Do not equate initial heap with used heap or physical footprint.
+7. Remember that **metaspace/code heap/stacks still need DRAM**.
+8. Check the **selected collector**, logging, and support matrix on the exact JDK/OS.
+9. Do not assume G1, Parallel, ZGC, and Shenandoah share identical mapping/latency support.
+10. Measure **GC pauses, throughput, allocation rate, live set**, and native memory.
+11. Do not equate `-Xmx` with total RSS/cgroup limits.
+12. Check filesystem capacity, permissions, and startup consequences if mapping is unavailable.
+13. Avoid overusing `AlwaysPreTouch` without measuring startup costs.
+14. Evaluate the DRAM baseline and alternative-memory version with the **same GC/heap flags**.
+15. Do not use `AllocateHeapAt` expecting Java object persistence.
+16. Re-test when changing **JDK build, collector, or firmware/OS/device**.
+17. Use consistent deployment configuration and have a rollback plan if the device is unsupported.
+18. Prioritize measurable benefits rather than picking solely by technology name.
 
-## Kết luận
+## Conclusion
 
-Khi dùng `-XX:AllocateHeapAt` trên một nền tảng và **thiết bị bộ nhớ thay thế được hỗ trợ**, HotSpot có thể **chuyển vị trí bố trí Java object heap**, còn **ý nghĩa của `-Xms`, `-Xmx` và các tùy chọn GC vẫn giữ nguyên**:
+When using `-XX:AllocateHeapAt` on a supported platform and **alternative memory device**, HotSpot can **relocate the Java object heap**, while the **meaning of `-Xms`, `-Xmx`, and GC options remains unchanged**:
 
-- `-Xms` kiểm soát **initial/minimum heap**.
-- `-Xmx` kiểm soát **maximum heap**.
-- GC tiếp tục thu gom Java objects theo collector và các tham số được chọn.
-- Metaspace, code heap, thread stacks và vùng native khác vẫn cần DRAM; placement không tạo persistence hay gỡ bỏ mọi memory limit.
+- `-Xms` controls the **initial/minimum heap**.
+- `-Xmx` controls the **maximum heap**.
+- GC continues collecting Java objects according to the chosen collector and parameters.
+- Metaspace, code heap, thread stacks, and other native regions still need DRAM; placement neither creates persistence nor lifts all memory limits.
 
-Đừng nhầm **dung lượng thiết bị**, **giới hạn heap**, **heap đang dùng** và **vị trí mapping**. Đây là bốn thông tin khác nhau, cần được quan sát bằng đúng công cụ. Tài liệu Java SE 25/27 hiện hành vẫn ghi nhận tính năng này, nên có thể học và kiểm chứng trên JDK đang được bảo trì; riêng các kết luận về performance hoặc hỗ trợ cụ thể phải dựa trên **thử nghiệm thiết bị/collector thật**, không chỉ output của một chương trình Java.
+Do not confuse **device capacity**, **heap limits**, **used heap**, and **mapping location**. These are four distinct pieces of information that must be observed with the right tools. Current Java SE 25/27 documentation still covers this feature, so it can be studied and verified on actively maintained JDKs; specific conclusions about performance or support must rest on **real device/collector testing**, not merely the output of a Java program.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle Java SE 25 — `java` launcher, `-XX:AllocateHeapAt`, `-Xms`, `-Xmx` và GC options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): quan hệ giữa placement, heap bounds, GC, và các vùng DRAM ngoài heap.
-- [Oracle Java SE 27 — `java` launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): hợp đồng và danh sách flag HotSpot đang được tài liệu hóa.
-- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): nguồn gốc thiết kế từ Java 10, mục tiêu object heap mapping không sửa application code.
-- [Java SE 25 — `MemoryUsage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): init/used/committed/max và giá trị undefined.
+- [Oracle Java SE 25 — `java` launcher, `-XX:AllocateHeapAt`, `-Xms`, `-Xmx`, and GC options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): relationship between placement, heap bounds, GC, and DRAM areas outside the heap.
+- [Oracle Java SE 27 — `java` launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): contract and documented HotSpot flags.
+- [OpenJDK JEP 316 — Heap Allocation on Alternative Memory Devices](https://openjdk.org/jeps/316): Java 10 design origin, goal of object heap mapping without altering application code.
+- [Java SE 25 — `MemoryUsage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): init/used/committed/max and undefined values.
 - [Java SE 25 — `MemoryMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): Java heap management metrics.
-- [Java SE 25 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): quan sát collectors và GC metrics.
-- [Oracle Java SE 25 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): lựa chọn và tinh chỉnh GC theo workload.
-- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): quan sát native memory ngoài Java heap.
+- [Java SE 25 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): observing collectors and GC metrics.
+- [Oracle Java SE 25 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): selecting and tuning GC by workload.
+- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): observing native memory outside the Java heap.

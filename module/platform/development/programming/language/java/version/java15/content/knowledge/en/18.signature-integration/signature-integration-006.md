@@ -1,40 +1,40 @@
-# Kiểm chứng tương tác với thư viện hoặc hệ thống khác khi tích hợp chữ ký Java 15+
+# Verifying Cross-Library and Cross-System Interoperability When Integrating Java 15+ Signatures
 
-## 1. Mục tiêu: cùng dữ liệu, cùng khóa, cùng thuật toán phải cho kết quả tương thích
+## 1. Goal: Same Data, Same Key, Same Algorithm Must Interoperate
 
-Một dịch vụ Java có thể **ký dữ liệu**, rồi một dịch vụ Node.js, Python, Go, OpenSSL hoặc thư viện của đối tác **xác minh chữ ký**. Điều ngược lại cũng phải hoạt động khi giao thức yêu cầu: chữ ký do bên ngoài tạo được Java xác minh.
+A Java service may **sign data**, and then a Node.js, Python, Go, OpenSSL, or partner library **verifies the signature**. The reverse must also work when required by the protocol: signatures generated externally must be verified by Java.
 
-Kiểm thử chỉ gồm `Signature.sign()` và `Signature.verify()` trong cùng một chương trình Java **chưa đủ chứng minh tương tác liên nền tảng**: cả hai phía có thể cùng mắc lỗi mã hóa nhưng vẫn tự kiểm tra thành công. Một bộ kiểm thử tương tác tốt cần có **test vector độc lập**, định dạng khóa chuẩn và phép thử với **ít nhất một triển khai khác**.
+Testing only `Signature.sign()` and `Signature.verify()` within the same Java program **is not enough to prove cross-platform interoperability**: both sides could share the same encoding bug and still pass self-tests. A solid interoperability test suite requires **independent test vectors**, standard key formats, and cross-checks against **at least one independent implementation**.
 
-Bài này nằm trong nhóm **Tích hợp chữ ký** của Java 15. Từ **Java 15**, JEP 339 đưa **EdDSA/Ed25519** vào Java SE như một API chính thức; các lớp `java.security.Signature`, `KeyFactory`, `PKCS8EncodedKeySpec`, `X509EncodedKeySpec` và `java.util.Base64` vẫn áp dụng trên Java hiện đại. Chúng ta sử dụng **Ed25519** làm ví dụ kiểm thử; mã Java chạy với **JDK 17+** và ví dụ phía hệ thống khác dùng **Node.js `node:crypto`** hiện hành.
+This lesson belongs to the **Signature Integration** group for Java 15. Starting in **Java 15**, JEP 339 brought **EdDSA/Ed25519** into Java SE as an official API; `java.security.Signature`, `KeyFactory`, `PKCS8EncodedKeySpec`, `X509EncodedKeySpec`, and `java.util.Base64` remain valid in modern Java. We use **Ed25519** as the test example; the Java code runs on **JDK 17+**, and the external system example uses current **Node.js `node:crypto`**.
 
-**Tiêu chí thành công:**
+**Success criteria:**
 
-1. Java nhập đúng public/private key ở định dạng chuẩn.
-2. Java xác minh đúng chữ ký trong **RFC 8032** không do chương trình Java tự tạo.
-3. Java ký cùng dữ liệu và tạo **đúng byte[] chữ ký** theo test vector (Ed25519 chuẩn có kết quả xác định với cùng khóa và thông điệp).
-4. Node.js độc lập xác minh chữ ký và ký lại ra đúng những bytes ấy.
-5. Mọi biến đổi byte của thông điệp hoặc chữ ký đều bị **từ chối**; quá trình Base64 chỉ thay cách biểu diễn, không thay bytes.
+1. Java imports public/private keys cleanly in standard formats.
+2. Java verifies an **RFC 8032** signature not created by Java itself.
+3. Java signs the same data and produces **the exact signature `byte[]`** from the test vector (standard Ed25519 is deterministic for a given key and message).
+4. Node.js independently verifies the signature and re-signs to produce those exact same bytes.
+5. Any byte modification to the message or signature is **rejected**; Base64 encoding changes only the textual representation, never the underlying bytes.
 
-Đừng coi tên thuật toán trùng nhau hoặc chứng minh “hai bên cùng in `true`” là điều kiện đủ. Phải chứng minh **bytes, định dạng khóa, thuật toán/biến thể và trust model** đều nhất quán.
+Do not treat matching algorithm names or "both sides printing `true`" as sufficient proof. You must verify that **bytes, key formats, algorithm/variant, and trust model** all align.
 
-## 2. Hợp đồng tương tác cần thống nhất trước
+## 2. Interoperability Contract to Agree Upon Upfront
 
-| Thành phần | Quy ước trong bài | Sai lệch thường gặp |
+| Component | Convention in this lesson | Common mismatch |
 | --- | --- | --- |
-| **Thuật toán chữ ký** | `Ed25519` thuần theo RFC 8032 | Một phía dùng Ed25519ph/Ed448 hoặc ký hash trước, phía kia dùng Ed25519 trực tiếp. |
-| **Thông điệp** | Dãy **byte[] chính xác**; test vector dùng một byte `0x72` | Một bên ký chuỗi hai ký tự `"72"` (UTF-8: `0x37 0x32`) thay vì byte `0x72`. |
-| **Public key** | `SubjectPublicKeyInfo` (SPKI) mã hóa ASN.1 DER; Java `X509EncodedKeySpec`, Node `type: 'spki'` | Nhầm 32 raw public-key bytes với đối tượng SPKI DER. |
-| **Private key** | `PKCS#8` DER của Ed25519; Java `PKCS8EncodedKeySpec`, Node `type: 'pkcs8'` | Nhầm seed Ed25519 32 byte với nguyên file PKCS#8; đưa raw seed trực tiếp vào KeyFactory. |
-| **Chữ ký** | Ed25519 `byte[64]` theo RFC 8032 | Nhầm với chữ ký ASN.1 DER của ECDSA hoặc tự chuyển bytes chữ ký sang chuỗi UTF-8. |
-| **Mã hóa vận chuyển** | Base64 Basic hoặc Base64URL **đúng cặp encoder/decoder** | Dùng decoder Base64 Basic cho payload có `-`/`_` của Base64URL, hoặc đổi dấu đệm tùy tiện. |
-| **Nguồn tin cậy của public key** | Trust store/certificate/pinning hoặc nguồn được xác thực | Nhận public key tùy ý kèm chữ ký rồi cho rằng chữ ký chứng minh danh tính. |
+| **Signature algorithm** | Pure `Ed25519` per RFC 8032 | One side uses Ed25519ph/Ed448 or pre-hashes data while the other uses pure Ed25519 directly. |
+| **Message** | Exact **`byte[]`** sequence; test vector uses a single byte `0x72` | One side signs the two-character string `"72"` (UTF-8: `0x37 0x32`) instead of byte `0x72`. |
+| **Public key** | ASN.1 DER-encoded `SubjectPublicKeyInfo` (SPKI); Java `X509EncodedKeySpec`, Node `type: 'spki'` | Confusing 32 raw public-key bytes with an SPKI DER wrapper. |
+| **Private key** | Ed25519 `PKCS#8` DER; Java `PKCS8EncodedKeySpec`, Node `type: 'pkcs8'` | Confusing the 32-byte Ed25519 seed with a full PKCS#8 structure; passing raw seed directly to KeyFactory. |
+| **Signature** | Ed25519 `byte[64]` per RFC 8032 | Confusing with ECDSA's ASN.1 DER signature or converting signature bytes to a UTF-8 string. |
+| **Transport encoding** | Base64 Basic or Base64URL with **matched encoder/decoder pairs** | Using a Base64 Basic decoder on `-`/`_` Base64URL payloads, or altering padding inconsistently. |
+| **Public key trust provenance** | Trust store/certificate/pinning or authenticated source | Accepting an arbitrary public key bundled with a signature and assuming it proves identity. |
 
-**Đừng tự giả định “tích hợp Ed25519” đồng nghĩa định dạng khóa giống nhau.** Các thư viện có thể nhận **raw seed**, **raw public key**, **PKCS#8 DER**, **SPKI DER**, **PEM** hoặc cấu trúc JWK/COSE. API cần được kiểm tra bằng tài liệu của thư viện và **test vector** thực tế.
+**Never assume "Ed25519 integration" implies identical key formats.** Libraries may expect **raw seed**, **raw public key**, **PKCS#8 DER**, **SPKI DER**, **PEM**, or JWK/COSE structures. Always check library documentation and verify against **actual test vectors**.
 
-## 3. Quy tắc về byte[]: text giống mắt nhìn có thể khác bytes
+## 3. Rules About `byte[]`: Visually Identical Text Can Have Different Bytes
 
-Java ký và xác minh trên **bytes**:
+Java signs and verifies over **bytes**:
 
 ~~~java
 byte[] payload = "Đơn hàng 42".getBytes(StandardCharsets.UTF_8);
@@ -45,57 +45,57 @@ signer.update(payload);
 byte[] signatureBytes = signer.sign();
 ~~~
 
-Đây là **đoạn minh họa**, giả sử `privateKey` đã có. Đối tác phải sử dụng **đúng `payload`** khi xác minh.
+This is an **illustrative snippet**, assuming `privateKey` is already initialized. The partner must use the **exact same `payload`** when verifying.
 
-Các lỗi đặc biệt hay gặp khi tương tác:
+Common interoperability bugs include:
 
-- **Hex và text:** một chuỗi biểu diễn hex như `"72"` có hai ký tự ASCII; giải mã hex bằng `HexFormat.parseHex("72")` tạo **một byte**. Hai thông điệp hoàn toàn khác nhau.
-- **UTF-8:** Java `String` được lập chỉ mục theo UTF-16, nhưng payload truyền qua mạng có thể là UTF-8. Dùng `StandardCharsets.UTF_8` hoặc truyền byte[] nguyên trạng.
-- **Dấu tiếng Việt:** `"ắ"` dạng NFC có thể khác bytes với dạng NFD (`a` + dấu breve + dấu sắc). Java `String.equals` không tự chuẩn hóa; thư viện đối tác cũng không có nghĩa vụ tự chuẩn hóa.
-- **JSON:** khoảng trắng, thứ tự thuộc tính, cách escape Unicode và cách biểu diễn số có thể làm thay đổi bytes. Nếu hai hệ thống muốn ký cấu trúc JSON, cần **định nghĩa canonicalization** hoặc truyền payload gốc không serialize lại.
-- **Xuống dòng:** `LF` và `CRLF` tạo bytes khác nhau. Thêm newline cuối file chỉ ở một phía có thể làm xác minh sai.
-- **Hash trước:** `Ed25519` thuần ký trực tiếp **message bytes** trong cơ chế Ed25519. Không tự thực hiện `SHA-256(message)` rồi gọi `Ed25519.sign` nếu giao thức yêu cầu ký message; Ed25519ph là **biến thể khác** với quy tắc riêng, không phải Ed25519 + hash tùy chọn.
+- **Hex vs. text:** a hex string like `"72"` has two ASCII characters; decoding it with `HexFormat.parseHex("72")` yields **one byte**. The two messages are completely different.
+- **UTF-8:** Java `String` is UTF-16 indexed, whereas network payloads are commonly UTF-8. Specify `StandardCharsets.UTF_8` or pass raw `byte[]` unchanged.
+- **Vietnamese diacritics:** `"ắ"` in NFC form can differ in bytes from NFD (`a` + combining breve + combining acute). Java's `String.equals` does not normalize automatically; partner libraries are under no obligation to normalize either.
+- **JSON:** whitespace, property order, Unicode escapes, and number formatting can alter bytes. If two systems sign JSON structures, **define canonicalization** or pass the original payload without re-serializing.
+- **Line endings:** `LF` and `CRLF` produce different bytes. Adding a trailing newline on one side only breaks verification.
+- **Pre-hashing:** pure `Ed25519` signs **message bytes** directly inside the Ed25519 scheme. Never manually compute `SHA-256(message)` and call `Ed25519.sign` if the protocol expects message signing; `Ed25519ph` is a **distinct variant** with its own rules, not Ed25519 + optional hash.
 
-Mục tiêu của kiểm thử tương tác là **so sánh dữ liệu ở lớp byte**, không so chỉ đối tượng Java hay chuỗi đã được hiển thị.
+The goal of interoperability testing is **byte-level comparison**, not comparing Java objects or visually rendered strings.
 
-## 4. RFC 8032: test vector độc lập để tránh “tự kiểm tra chính mình”
+## 4. RFC 8032: Independent Test Vectors to Avoid "Self-Testing"
 
-RFC 8032 đưa ra các vector Ed25519 chuẩn. Dùng **test vector thứ hai** có thông điệp một byte:
+RFC 8032 publishes standard Ed25519 test vectors. Using the **second test vector**, which has a one-byte message:
 
-| Trường | Dữ liệu hex |
+| Field | Hex data |
 | --- | --- |
-| Seed private Ed25519 (32 byte) | `4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb` |
-| Raw public key (32 byte) | `3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c` |
-| Thông điệp (1 byte) | `72` |
-| Chữ ký Ed25519 (64 byte) | `92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00` |
+| Ed25519 private seed (32 bytes) | `4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb` |
+| Raw public key (32 bytes) | `3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c` |
+| Message (1 byte) | `72` |
+| Ed25519 signature (64 bytes) | `92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00` |
 
-Đây là **khóa thử nghiệm công khai**, tuyệt đối **không dùng seed này để ký dữ liệu sản xuất**, vì private seed đã được công bố trong RFC. Không nhầm seed 32 byte với `PrivateKey`/`PKCS8EncodedKeySpec` mà Java nhận.
+This is a **public test key**; **never use this seed to sign production data**, since the private seed is published in the RFC. Do not confuse the 32-byte seed with the `PrivateKey`/`PKCS8EncodedKeySpec` expected by Java.
 
-### 4.1. SPKI DER và PKCS#8 DER
+### 4.1. SPKI DER and PKCS#8 DER
 
-Java `KeyFactory.getInstance("Ed25519")` có thể nhập:
+Java's `KeyFactory.getInstance("Ed25519")` accepts:
 
-- `X509EncodedKeySpec`: public key chứa **SPKI DER**. Với Ed25519 test vector này, DER dạng tối giản có tiền tố hex `302a300506032b6570032100`, tiếp theo **32 raw public-key bytes**.
-- `PKCS8EncodedKeySpec`: private key chứa **PKCS#8 DER**. Với fixture Ed25519 tối giản này, tiền tố hex `302e020100300506032b657004220420`, tiếp theo **32 seed bytes**.
+- `X509EncodedKeySpec`: public key containing **SPKI DER**. For this Ed25519 test vector, the minimal DER form has the hex prefix `302a300506032b6570032100`, followed by the **32 raw public-key bytes**.
+- `PKCS8EncodedKeySpec`: private key containing **PKCS#8 DER**. For this minimal Ed25519 fixture, the hex prefix is `302e020100300506032b657004220420`, followed by the **32 seed bytes**.
 
-Các prefix này biểu diễn cấu trúc ASN.1 DER cụ thể theo quy tắc RFC 8410; **không phải công thức chung để nối tùy ý vào mọi khóa/tập tham số**. Trong ứng dụng thật, nên **import/export qua KeyFactory/KeyStore/công cụ thư viện đúng chuẩn**, không tự thao tác byte ASN.1 nếu chưa có yêu cầu kiểm thử riêng.
+These prefixes represent specific ASN.1 DER structures defined by RFC 8410; they are **not a generic formula to prepend arbitrarily to any key or parameter set**. In real applications, **import/export through KeyFactory/KeyStore/standard library tools** rather than manually slicing ASN.1 bytes unless required for specific test fixtures.
 
-SPKI là **cấu trúc chứa khóa công khai**, không tự là một chứng chỉ X.509 hoàn chỉnh. Chuỗi PEM `BEGIN PUBLIC KEY` có thể chứa chính **SPKI DER được Base64 và đặt giữa các dòng đánh dấu**; đây vẫn là cùng key material, chỉ thay vỏ biểu diễn.
+SPKI is a **public key container**, not a complete X.509 certificate. A `BEGIN PUBLIC KEY` PEM block contains this same **SPKI DER Base64-encoded between header/footer lines**; it is the exact same key material in a different wrapper.
 
-### 4.2. Vì sao fixture chuẩn mạnh hơn test tự tạo?
+### 4.2. Why standard fixtures beat self-generated tests
 
-Nếu một chương trình Java tự tạo khóa, tự ký rồi tự xác minh, cả hai phép có thể đồng nhất trong cùng provider nhưng chưa cho thấy khả năng nhập một cấu trúc khóa chuẩn từ bên ngoài. Test vector RFC giúp kiểm tra độc lập:
+When a Java program generates a key, signs, and verifies its own output, both steps can agree within the same provider without proving it can parse standard external key encodings. RFC test vectors independently verify:
 
-1. **Import khóa** từ bytes DER đã biết.
-2. **Verify** chữ ký đã được RFC công bố.
-3. **Sign** và đối chiếu **chính xác từng byte** với chữ ký tham chiếu.
-4. Đưa **cùng bytes** cho một thư viện khác và lặp lại.
+1. **Key import** from known DER bytes.
+2. **Verification** of an RFC-published signature.
+3. **Signing** and comparing **byte-for-byte** against the reference signature.
+4. Supplying the **exact same bytes** to another library and repeating.
 
-**Ed25519 thuần cho chữ ký xác định** từ cùng private key và message, nên so sánh byte-for-byte với test vector là hợp lệ. Không suy rộng quy tắc này cho mọi thuật toán chữ ký khác (chẳng hạn các thuật toán dùng randomness hoặc cách mã hóa khác nhau).
+**Pure Ed25519 produces deterministic signatures** for a given private key and message, making byte-for-byte vector comparison valid. Do not generalize this property to all signature algorithms (such as schemes using randomness or non-deterministic encodings).
 
-## 5. Chương trình Java 17+ độc lập
+## 5. Standalone Java 17+ Program
 
-Tạo file **`Ed25519InteropChecks.java`** (UTF-8). Ví dụ dùng `java.util.HexFormat`, được hỗ trợ từ Java 17, để tránh lỗi tự viết parser hex. Phần ký và xác minh dùng API `Signature` hiện hành, không cần dependency ngoài JDK.
+Create **`Ed25519InteropChecks.java`** (UTF-8). The example uses `java.util.HexFormat`, available since Java 17, to avoid writing a custom hex parser. Signing and verification use standard JCA `Signature` APIs with no external dependencies.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -189,14 +189,14 @@ public class Ed25519InteropChecks {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 Ed25519InteropChecks.java
 java Ed25519InteropChecks
 ~~~
 
-**Stdout chính xác**, đã được đối chiếu với JDK 24 khi biên dịch mức Java 17:
+**Exact stdout**, verified on JDK 24 compiled at target Java 17:
 
 ~~~text
 derPublicRoundTrip=PASS
@@ -213,24 +213,24 @@ textBytesCanDiffer=PASS
 TOTAL_PASS=11
 ~~~
 
-Ý nghĩa kiểm thử:
+Test meaning:
 
-- **`derPublicRoundTrip` / `derPrivateRoundTrip`:** `KeyFactory` đọc và xuất lại đúng fixture DER tối giản trên provider JDK được kiểm thử. Những provider khác có thể chuẩn hóa lại hình thức ASN.1 hợp lệ theo quy định của chúng; khi đó, điều quan trọng hơn là **khóa cùng giá trị và ký/xác minh được vector**.
-- **`rfcVectorVerify`:** Java xác minh thành công chữ ký **không do Java tự tạo**.
-- **`rfcVectorSign`:** chữ ký Java tạo trùng đúng **64 byte** của RFC 8032. Đây là kiểm chứng chéo quan trọng của Ed25519.
-- **`generatedVerify` / `signature64Bytes`:** bảo đảm chữ ký phát sinh hợp lệ và kích thước đúng.
-- **`base64Wire` / `base64UrlWire`:** hai kiểu mã hóa văn bản đều bảo toàn bytes khi dùng đúng decoder.
-- **`changedMessageRejected`:** thay một bit của message khiến xác minh thất bại.
-- **`changedSignatureRejected`:** sửa chữ ký phải bị từ chối. Hàm helper xử lý cả kết quả `false` lẫn `SignatureException` khi provider không giải mã được chữ ký hỏng.
-- **`textBytesCanDiffer`:** chứng minh chữ tiếng Việt dạng NFC và NFD có thể khác byte UTF-8 dù nhìn giống nhau.
+- **`derPublicRoundTrip` / `derPrivateRoundTrip`:** `KeyFactory` reads and re-exports the exact minimal DER fixtures on the tested JDK provider. Other providers may re-normalize valid ASN.1 forms per their conventions; in such cases, what matters more is **equivalent key values and passing vector sign/verify**.
+- **`rfcVectorVerify`:** Java successfully verifies a signature **not created by Java**.
+- **`rfcVectorSign`:** the signature Java produces matches all **64 bytes** of RFC 8032. This is a critical cross-check for Ed25519.
+- **`generatedVerify` / `signature64Bytes`:** confirms the generated signature verifies and has the expected size.
+- **`base64Wire` / `base64UrlWire`:** both text encodings preserve bytes round-trip when paired with matching decoders.
+- **`changedMessageRejected`:** flipping a single bit in the message causes verification to fail.
+- **`changedSignatureRejected`:** modifying a signature must be rejected. The helper handles both `false` and `SignatureException` when a provider fails to decode a corrupted signature.
+- **`textBytesCanDiffer`:** demonstrates that Vietnamese characters in NFC and NFD forms can differ in UTF-8 bytes despite looking alike.
 
-Trong ứng dụng thật, **không nên dùng một seed/private key cố định công khai**. Program này chỉ là fixture kiểm thử tương thích, không sinh hoặc quản lý khóa sản xuất.
+In real applications, **never use a fixed, publicly known seed/private key**. This program is solely an interoperability test fixture, not for generating or managing production keys.
 
-## 6. Đối chiếu bằng hệ thống khác: Node.js node:crypto
+## 6. Cross-Checking with Another System: Node.js `node:crypto`
 
-Để tránh phụ thuộc toàn bộ vào JDK, dùng **Node.js `node:crypto`** (API chuẩn) nhập **cùng SPKI/PKCS#8 DER**, xác minh cùng test vector và tạo chữ ký có bytes trùng với Java.
+To avoid relying solely on the JDK, use **Node.js `node:crypto`** (standard API) to import the **exact same SPKI/PKCS#8 DER**, verify the same test vector, and sign to produce bytes identical to Java.
 
-Tạo file **`interop-check.cjs`**:
+Create **`interop-check.cjs`**:
 
 ~~~javascript
 const { createPublicKey, createPrivateKey, sign, verify } = require('node:crypto');
@@ -265,13 +265,13 @@ for (const [key, value] of Object.entries(results)) {
 }
 ~~~
 
-Chạy trên **Node.js có hỗ trợ Ed25519**:
+Run on **Node.js with Ed25519 support**:
 
 ~~~bash
 node interop-check.cjs
 ~~~
 
-**Kết quả đã đối chiếu với Node.js 24.19.0:**
+**Verified output on Node.js 24.19.0:**
 
 ~~~text
 nodeVerifyVector=true
@@ -279,29 +279,29 @@ nodeSignMatchesJavaVector=true
 nodeRejectsTamper=true
 ~~~
 
-Điểm đáng chú ý: với Ed25519 trong `node:crypto`, đối số thuật toán của `sign(algorithm, ...)` và `verify(algorithm, ...)` phải là **`null`** trong cách dùng trên; thuật toán Ed25519 được xác định bởi loại khóa. **Không truyền `'sha256'` như khi ký RSA/ECDSA với hash**, và không tự hash message trước khi gọi hàm. `Buffer.from(..., 'hex')` ở Node tương ứng với `HexFormat.parseHex(...)` trong Java; cả hai đều nhận byte `0x72`, không phải chuỗi ký tự `"72"`.
+Important detail: for Ed25519 in `node:crypto`, the algorithm argument to `sign(algorithm, ...)` and `verify(algorithm, ...)` must be **`null`** in this usage; Ed25519 is determined by the key type. **Do not pass `'sha256'` as when signing RSA/ECDSA with a digest**, and do not pre-hash the message yourself before calling the function. `Buffer.from(..., 'hex')` in Node corresponds to `HexFormat.parseHex(...)` in Java; both receive the single byte `0x72`, not the character string `"72"`.
 
-Vì Java và Node.js đều xác minh chữ ký trong RFC, đồng thời ký ra **cùng bytes**, chúng đã vượt qua kiểm tra tương tác về **thuật toán Ed25519, định dạng khóa và dữ liệu byte** ở test vector này. Kết quả không tự chứng minh mọi cấu hình giao thức/encoding/triển khai ngoài đời đều tương thích; vẫn cần kiểm thử payload và key format của tích hợp thực tế.
+Because both Java and Node.js verify the RFC signature and sign to produce the **exact same bytes**, they pass interoperability testing for **Ed25519 algorithm, key formats, and byte data** on this test vector. That result does not automatically prove every real-world protocol/encoding/deployment configuration is compatible; still test your actual integration payloads and key formats.
 
-## 7. So sánh API Java và Node.js khi tích hợp
+## 7. Comparing Java and Node.js APIs for Integration
 
-| Nhiệm vụ | Java SE | Node.js `node:crypto` |
+| Task | Java SE | Node.js `node:crypto` |
 | --- | --- | --- |
-| Import public key SPKI DER | `KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(bytes))` | `createPublicKey({key: buffer, format: 'der', type: 'spki'})` |
-| Import private key PKCS#8 DER | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(bytes))` | `createPrivateKey({key: buffer, format: 'der', type: 'pkcs8'})` |
-| Ký Ed25519 | `Signature.getInstance("Ed25519")` → `initSign` → `update` → `sign()` | `sign(null, buffer, privateKey)` |
-| Xác minh Ed25519 | `initVerify` → `update` → `verify(signatureBytes)` | `verify(null, buffer, publicKey, signatureBuffer)` |
+| Import SPKI DER public key | `KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(bytes))` | `createPublicKey({key: buffer, format: 'der', type: 'spki'})` |
+| Import PKCS#8 DER private key | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(bytes))` | `createPrivateKey({key: buffer, format: 'der', type: 'pkcs8'})` |
+| Sign Ed25519 | `Signature.getInstance("Ed25519")` → `initSign` → `update` → `sign()` | `sign(null, buffer, privateKey)` |
+| Verify Ed25519 | `initVerify` → `update` → `verify(signatureBytes)` | `verify(null, buffer, publicKey, signatureBuffer)` |
 | Hex → bytes | `HexFormat.of().parseHex(hex)` (Java 17+) | `Buffer.from(hex, 'hex')` |
 | Base64 Basic → bytes | `Base64.getDecoder().decode(text)` | `Buffer.from(text, 'base64')` |
 | Bytes → Base64 Basic | `Base64.getEncoder().encodeToString(bytes)` | `buffer.toString('base64')` |
 
-**Không giả định hai runtime có cùng chính sách xử lý input sai.** Một thư viện có thể trả `false` đối với chữ ký không khớp; thư viện khác có thể ném ngoại lệ khi chữ ký có encoding không hợp lệ. Trong hệ thống, cả hai đều dẫn đến **từ chối**, đồng thời giữ nguyên nhân kỹ thuật để điều tra.
+**Never assume two runtimes share the same error-handling behavior on malformed input.** One library may return `false` for a mismatched signature, while another throws an exception for invalid signature encoding. In production, both must result in **rejection**, while recording the technical cause for investigation.
 
-Không dùng `new String(signatureBytes, UTF_8)` rồi chuyển lại sang `byte[]`: chữ ký nhị phân có thể không phải UTF-8 hợp lệ. Chuyển chữ ký qua **Base64 hoặc Base64URL**, decode chính xác ở receiver rồi mới gọi `verify`.
+Never do `new String(signatureBytes, UTF_8)` and convert back to `byte[]`: binary signatures are usually not valid UTF-8. Encode signatures with **Base64 or Base64URL**, decode them properly on the receiver, and then call `verify`.
 
-## 8. Hợp đồng truyền dữ liệu giữa Java và hệ thống đối tác
+## 8. Wire Contract Between Java and Partner Systems
 
-Một giao thức JSON có thể định nghĩa envelope dạng sau (đây là **sơ đồ cấu trúc**, không phải chữ ký hợp lệ cố định):
+A JSON protocol might define an envelope like this (this is a **structural schematic**, not a fixed valid signature):
 
 ~~~json
 {
@@ -313,73 +313,73 @@ Một giao thức JSON có thể định nghĩa envelope dạng sau (đây là *
 }
 ~~~
 
-Trong ví dụ này, `payload` là Base64URL không padding của một byte `0x72`: `"cg"`. Trường `signature` ở sơ đồ chỉ minh họa vị trí của **chữ ký thực** mà bên gửi phải tạo; **không đưa chữ ký biểu diễn dạng chữ này vào verifier**.
+In this example, `payload` is the unpadded Base64URL of a single byte `0x72`: `"cg"`. The `signature` field in this schematic merely marks where the **real signature** generated by the sender goes; **do not pass this placeholder text string into a verifier**.
 
-Một quy trình phía receiver nên làm theo thứ tự:
+A receiver workflow should proceed in this order:
 
-1. **Giới hạn kích thước** request, từng trường và số byte dự kiến sau giải mã, trước khi phân bổ bộ nhớ lớn.
-2. Đọc `alg` và `kid` nhưng **đối chiếu với thuật toán/khóa nằm trong allowlist đã cấu hình**. Các trường do bên gửi tự khai báo **không tự cấp quyền** chọn thuật toán hoặc public key tùy ý.
-3. Dùng `Base64.getUrlDecoder()` ở Java hoặc API Base64URL tương ứng để giải mã `payload` và `signature` về **bytes**. Không parse/serialize payload rồi mới verify nếu điều đó làm thay đổi bytes.
-4. Lấy public key đáng tin cậy tương ứng `kid` (ví dụ từ certificate/trust store, pinned key hoặc key registry đã xác thực).
-5. Khởi tạo `Signature("Ed25519")`, `initVerify(trustedKey)`, `update(payloadBytes)` rồi `verify(sigBytes)`; nếu `false` hoặc lỗi chữ ký không hợp lệ, **từ chối**.
-6. Sau khi xác minh, áp dụng chính sách nghiệp vụ: timestamp, nonce, audience, expiry, replay protection và quyền của danh tính người ký.
+1. **Enforce size limits** on the request, each field, and expected decoded byte length before allocating large buffers.
+2. Read `alg` and `kid`, **checking them against a configured allowlist of algorithms and keys**. Sender-supplied fields **never grant permission** to pick arbitrary algorithms or public keys.
+3. Use `Base64.getUrlDecoder()` in Java or the matching Base64URL API to decode `payload` and `signature` into **bytes**. Do not parse/re-serialize the payload before verifying if that alters bytes.
+4. Retrieve the trusted public key matching `kid` (e.g., from a certificate/trust store, pinned key, or authenticated key registry).
+5. Initialize `Signature("Ed25519")`, `initVerify(trustedKey)`, `update(payloadBytes)`, and `verify(sigBytes)`; if `false` or an invalid signature exception occurs, **reject**.
+6. After verification, enforce business policies: timestamp, nonce, audience, expiry, replay protection, and signer identity permissions.
 
-**Phạm vi chữ ký rất quan trọng:** nếu chỉ ký `payloadBytes`, các trường `alg`, `kid` và timestamp đặt ngoài payload **không tự được bảo vệ bằng chữ ký**. Nếu giao thức cần xác thực các metadata đó, chúng phải được đưa vào một biểu diễn byte **được ký** hoặc được bảo vệ bởi một giao thức có đặc tả ràng buộc phù hợp (ví dụ JWS có protected header theo chuẩn). Không tự thiết kế một envelope thiếu ràng buộc bảo mật rồi nghĩ rằng Base64 khiến thông tin được bảo vệ.
+**Signature scope is crucial:** if you sign only `payloadBytes`, external `alg`, `kid`, and timestamp fields **are not automatically protected by the signature**. If the protocol requires authenticating that metadata, include it in a **signed byte representation** or protect it via a protocol with proper bindings (such as JWS with a standard protected header). Never design an envelope lacking security bindings and assume Base64 protects the information.
 
-### Base64URL không giống Base64 Basic
+### Base64URL is not Base64 Basic
 
-- **Base64 Basic:** dùng `+`, `/` và thông thường có `=` ở cuối.
-- **Base64URL:** dùng `-`, `_`; có thể bỏ `=` theo hợp đồng.
-- Việc một chuỗi ngắn tình cờ được cả hai decoder xử lý **không chứng minh hai biến thể tương đương**. Cần nhất quán encoder/decoder theo giao thức.
-- Bỏ hoặc thêm padding không thay đổi giá trị bytes nếu vẫn tuân theo cú pháp được cho phép; nhưng một giao thức yêu cầu **định dạng văn bản chuẩn hóa** có thể cần quy định rõ padding.
-- Base64 **không phải mã hóa bí mật** và không thay thế TLS hay chữ ký số.
+- **Base64 Basic:** uses `+`, `/`, and typically trailing `=`.
+- **Base64URL:** uses `-`, `_`; `=` padding may be omitted per contract.
+- The fact that a short string happens to decode under both decoders **does not mean the two variants are interchangeable**. Encoder and decoder must consistently match the protocol.
+- Omitting or adding padding does not change the decoded bytes if permitted by syntax; however, a protocol requiring a **canonical text form** may need to specify padding rules explicitly.
+- Base64 **is not encryption** and does not replace TLS or digital signatures.
 
-## 9. Ma trận kiểm thử tương tác nên có trong CI
+## 9. Interoperability Test Matrix for CI
 
-| Nhóm kiểm thử | Điều kiện đầu vào | Kỳ vọng |
+| Test group | Input conditions | Expectation |
 | --- | --- | --- |
-| **RFC độc lập** | Bytes message, public key và signature từ RFC 8032 | Java và hệ thống đối tác đều xác minh thành công. |
-| **Ký chéo** | Cùng seed test và message bytes | Chữ ký Ed25519 sinh ra khớp test vector byte-for-byte. |
-| **Key format** | Import/export SPKI/PKCS#8 và PEM phù hợp | Đối tượng khóa được tạo đúng; raw key không bị nhầm với DER wrapper. |
-| **Base64** | Signature/payload qua Basic và Base64URL | Bytes giải mã phải bằng bytes gốc. |
-| **Message bị sửa** | Chỉ thay một byte message, giữ chữ ký | Hai bên đều từ chối xác minh. |
-| **Chữ ký bị sửa** | Thay một byte chữ ký, giữ message | Hai bên từ chối; bắt được lỗi parsing chữ ký nếu provider ném ngoại lệ. |
-| **Public key sai** | Public key không cùng cặp | `initVerify` có thể thành công nhưng `verify` phải thất bại. |
-| **Payload Unicode** | UTF-8 tiếng Việt, emoji, NFC/NFD | Các bên xác minh **cùng byte[]**, không tự chuẩn hóa khác nhau. |
-| **JSON/serialization** | Đổi thứ tự trường, xuống dòng, định dạng số | Xác minh chỉ thành công với đúng bytes hoặc cùng canonicalization chuẩn. |
-| **Ràng buộc giao thức** | Sai `alg`/`kid`, expiry, replay | Từ chối theo chính sách mà không bị downgrade/algorithm confusion. |
-| **Provider/runtime** | JDK khác phiên bản, Node.js hoặc thư viện khác | Chạy cùng vector và test sai dữ liệu; ghi nhận version/provider để truy vết. |
+| **Independent RFC** | Message bytes, public key, and signature from RFC 8032 | Both Java and partner system verify successfully. |
+| **Cross-signing** | Same test seed and message bytes | Generated Ed25519 signature matches test vector byte-for-byte. |
+| **Key formats** | Import/export SPKI/PKCS#8 and PEM as applicable | Key objects are constructed cleanly; raw keys are never confused with DER wrappers. |
+| **Base64** | Signature/payload via Basic and Base64URL | Decoded bytes must equal original bytes. |
+| **Tampered message** | Modify a single message byte, keep signature | Both sides reject verification. |
+| **Tampered signature** | Modify a single signature byte, keep message | Both sides reject; catch signature parsing exceptions if thrown by provider. |
+| **Wrong public key** | Mismatched public key | `initVerify` may succeed, but `verify` must fail. |
+| **Unicode payloads** | UTF-8 Vietnamese, emoji, NFC/NFD | Both sides verify the **exact same `byte[]`**, without differing implicit normalization. |
+| **JSON/serialization** | Altered property order, newlines, number formatting | Verification succeeds only on exact bytes or matching standard canonicalization. |
+| **Protocol constraints** | Wrong `alg`/`kid`, expiry, replay | Rejected by policy without downgrade/algorithm confusion. |
+| **Providers/runtimes** | Different JDK versions, Node.js, or other libraries | Run identical vectors and negative tests; record version/provider for traceability. |
 
-Khi có thể, nên tổ chức **fixture byte[] cố định** trong repository kiểm thử (không dùng private key sản xuất), để Java, Node.js và các triển khai khác đọc cùng đầu vào và ghi nhận cùng kết quả. Đừng chỉ viết test “Java tự ký thì Java tự verify”: test đó thiếu chứng cứ về định dạng liên hệ giữa hệ thống.
+Whenever possible, store **fixed `byte[]` fixtures** in the test repository (never production private keys) so Java, Node.js, and other implementations read identical inputs and assert identical outcomes. Never write only "Java signs and Java verifies" tests: those lack cross-system wire-format evidence.
 
-## 10. Các sai lầm chẩn đoán thường gặp
+## 10. Common Diagnostic Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| Cùng thuật toán `Ed25519` thì mọi mã khóa đều tương thích | Còn phải cùng **SPKI/PKCS#8/raw/PEM** theo hợp đồng, và khóa phải đúng cặp. |
-| Seed 32 byte là nội dung đưa thẳng vào `PKCS8EncodedKeySpec` | Không. `PKCS8EncodedKeySpec` cần **bytes DER PKCS#8**, không phải raw seed. |
-| SPKI DER là chứng chỉ X.509 | SPKI chứa public key, không phải chứng chỉ đầy đủ với chủ thể/chữ ký CA. |
-| Chuỗi `"72"` tương đương một byte `0x72` | UTF-8 `"72"` gồm hai byte `0x37 0x32`; test vector dùng một byte. |
-| Bên Java verify cùng chữ ký Java ký nên chắc chắn tương tác được với Node | Cần **test vector độc lập** và phép thử ở Node/đối tác. |
-| Chữ ký Ed25519 cần mã hóa DER như ECDSA | Theo RFC 8032, signature Ed25519 là **64 bytes** theo cấu trúc chuẩn, không phải ECDSA DER sequence. |
-| Ed25519 được gọi với SHA-256 ở mọi thư viện | Ed25519 thuần không nhận hash ngoài như một tùy chọn tự do; **Ed25519ph** là biến thể khác. |
-| Java String/JSON được hai bên đọc giống mắt nhìn thì bytes chắc giống nhau | Unicode normalization, charset, CRLF, JSON serialization có thể làm bytes khác. |
-| `Signature.verify` chỉ có thể trả `true`/`false` | Java còn có thể ném `SignatureException` nếu signature malformed. |
-| Base64 làm payload đáng tin hoặc bí mật | Base64 chỉ mã hóa biểu diễn. Trust phụ thuộc khóa công khai và quy trình xác minh. |
-| Chữ ký đúng chứng minh ngay người gửi là ai | Chỉ khi **public key được ràng buộc với danh tính đáng tin**. |
-| Có thể tự động fallback sang thuật toán yếu nếu Ed25519 không khả dụng | Không; cần sửa cấu hình/provider hoặc nâng cấp giao thức có kiểm soát. |
+| Same algorithm `Ed25519` means every key encoding is compatible | Must also match **SPKI/PKCS#8/raw/PEM** per contract, and keys must form a matching pair. |
+| The 32-byte seed goes straight into `PKCS8EncodedKeySpec` | No. `PKCS8EncodedKeySpec` requires **PKCS#8 DER bytes**, not the raw seed. |
+| SPKI DER is an X.509 certificate | SPKI holds a public key, not a full certificate with subject/CA signature. |
+| The string `"72"` equals the single byte `0x72` | UTF-8 `"72"` is two bytes `0x37 0x32`; the test vector uses one byte. |
+| Java verifying Java-signed output guarantees Node compatibility | Requires **independent test vectors** and cross-checks in Node/partner systems. |
+| Ed25519 signatures require DER encoding like ECDSA | Per RFC 8032, an Ed25519 signature is **64 bytes** in standard format, not an ECDSA DER sequence. |
+| Ed25519 takes SHA-256 across all libraries | Pure Ed25519 does not accept an arbitrary external hash; **Ed25519ph** is a separate variant. |
+| Java String/JSON that looks identical to both sides has identical bytes | Unicode normalization, charset, CRLF, and JSON serialization can produce different bytes. |
+| `Signature.verify` can only return `true`/`false` | Java can also throw `SignatureException` for malformed signatures. |
+| Base64 makes payloads trusted or confidential | Base64 is only an encoding. Trust relies on public keys and verification logic. |
+| A valid signature immediately proves who the sender is | Only when the **public key is bound to a trusted identity**. |
+| You can automatically fall back to a weak algorithm if Ed25519 is unavailable | No; fix configuration/provider or perform controlled protocol upgrades. |
 
-## 11. Nguồn chuẩn và API hiện hành
+## 11. Current Standards and API References
 
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032): quy tắc Ed25519 và **test vector thứ hai** dùng ở bài.
-- [RFC 8410 — Algorithm Identifiers for Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8410): cấu trúc và OID cho Ed25519 trong SPKI/PKCS#8.
-- [RFC 4648 — Base64 and Base64URL](https://www.rfc-editor.org/rfc/rfc4648): bảng ký tự, padding và biểu diễn chuẩn.
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): hỗ trợ EdDSA chính thức trong Java 15.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032): Ed25519 rules and the **second test vector** used in this lesson.
+- [RFC 8410 — Algorithm Identifiers for Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8410): SPKI/PKCS#8 structures and OIDs for Ed25519.
+- [RFC 4648 — Base64 and Base64URL](https://www.rfc-editor.org/rfc/rfc4648): alphabets, padding, and canonical encoding.
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): official EdDSA support in Java 15.
 - [Java SE 26 — java.security.Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `getInstance`, `initSign`, `initVerify`, `update`, `sign`, `verify`.
-- [Java SE 26 — KeyFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyFactory.html): nhập khóa từ `KeySpec`.
-- [Java SE 26 — X509EncodedKeySpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): public key SPKI.
-- [Java SE 26 — PKCS8EncodedKeySpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): private key PKCS#8.
-- [Java SE 26 — Base64](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html): encoder/decoder Basic, URL-safe.
-- [Node.js — Crypto API, sign and verify](https://nodejs.org/api/crypto.html): `node:crypto`, Ed25519 signatures và nhập khóa DER.
+- [Java SE 26 — KeyFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyFactory.html): importing keys from `KeySpec`.
+- [Java SE 26 — X509EncodedKeySpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): SPKI public keys.
+- [Java SE 26 — PKCS8EncodedKeySpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): PKCS#8 private keys.
+- [Java SE 26 — Base64](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html): Basic and URL-safe encoders/decoders.
+- [Node.js — Crypto API, sign and verify](https://nodejs.org/api/crypto.html): `node:crypto`, Ed25519 signatures, and DER key import.
 
-**Kết luận:** tích hợp chữ ký với thư viện hay hệ thống khác chỉ đáng tin khi **cùng byte[] thông điệp, thuật toán/biến thể, định dạng khóa và public key đã xác thực**. Dùng test vector RFC 8032 và kiểm thử Java ↔ Node.js là bằng chứng chéo quan trọng; sau đó kiểm tra riêng hợp đồng truyền tải, Unicode, Base64, metadata được ký và các trường hợp dữ liệu bị sửa.
+**Conclusion:** signature integration with external libraries or systems is trustworthy only when **message `byte[]`, algorithm/variant, key format, and authenticated public keys all match**. Using RFC 8032 test vectors and Java ↔ Node.js cross-tests provides strong interoperability evidence; then test wire contracts, Unicode, Base64, signed metadata, and tampered inputs separately.

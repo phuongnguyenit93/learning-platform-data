@@ -1,26 +1,26 @@
-# Pattern B của DateTimeFormatter được bổ sung từ Java 16
+# The B pattern in DateTimeFormatter introduced in Java 16
 
-> **Chương:** Định dạng day period  
-> **Phạm vi:** Tập trung vào cú pháp pattern `B` của `DateTimeFormatter`, các dạng văn bản ngắn/đầy đủ/hẹp, cách dựng formatter, cách parse và quy tắc resolve. Đây là API chính thức từ Java 16 và vẫn được hỗ trợ trong JDK hiện đại.
+> **Chapter:** Day period formatting  
+> **Scope:** Focuses on the `B` pattern syntax of `DateTimeFormatter`, short/full/narrow text forms, building formatters, parsing, and resolution rules. This is a standard API since Java 16 and remains supported in modern JDKs.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận biết `B` là pattern letter biểu diễn day period trong `DateTimeFormatter`.
-2. Chọn đúng độ rộng `B`, `BBBB` hoặc `BBBBB`.
-3. Tạo formatter bằng `DateTimeFormatter.ofPattern()` hoặc `DateTimeFormatterBuilder`.
-4. Kết hợp day period với giờ 12 tiếng hoặc 24 tiếng.
-5. Hiểu cách parser kết hợp giờ và day period, xử lý xung đột và midpoint.
-6. Tránh nhầm pattern của `DateTimeFormatter` với `SimpleDateFormat` hoặc định dạng dữ liệu trao đổi.
+1. Recognize `B` as the pattern letter representing the day period in `DateTimeFormatter`.
+2. Choose the right width among `B`, `BBBB`, or `BBBBB`.
+3. Create formatters using `DateTimeFormatter.ofPattern()` or `DateTimeFormatterBuilder`.
+4. Combine day periods with 12-hour or 24-hour clocks.
+5. Understand how the parser combines hours and day periods, handles conflicts, and resolves midpoints.
+6. Avoid confusing `DateTimeFormatter` patterns with `SimpleDateFormat` or data-exchange formats.
 
-## 1. Pattern B là gì?
+## 1. What is pattern B?
 
-Java 16 bổ sung pattern letter **`B`** cho `DateTimeFormatter`. Ký hiệu này đại diện cho *period-of-day*: tên khoảng trong ngày do dữ liệu locale xác định, chẳng hạn “in the morning”, “in the afternoon” hoặc một cách gọi tương ứng trong ngôn ngữ khác.
+Java 16 added the **`B`** pattern letter to `DateTimeFormatter`. This symbol represents *period-of-day*: the name of a period within the day defined by locale data, such as “in the morning”, “in the afternoon”, or an equivalent expression in another language.
 
-`B` là ký hiệu định dạng văn bản. Nó không phải một trường số giờ, không phải AM/PM và cũng không phải một quy tắc giờ cố định trong mã ứng dụng.
+`B` is a text formatting symbol. It is not a numeric hour field, not AM/PM, and not a fixed hour rule in application code.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalTime;
@@ -34,30 +34,30 @@ System.out.println(formatter.format(LocalTime.of(9, 0)));
 System.out.println(formatter.format(LocalTime.of(15, 30)));
 ```
 
-Với dữ liệu locale tiếng Anh Mỹ, kết quả có thể có dạng:
+With US English locale data, the output may look like:
 
 ```text
 9:00 in the morning
 3:30 in the afternoon
 ```
 
-Văn bản cụ thể phụ thuộc locale và dữ liệu CLDR đi kèm JDK. Không coi các ví dụ đầu ra là chuỗi cố định cho mọi nhà cung cấp hoặc mọi bản cập nhật JDK.
+The specific text depends on the locale and the CLDR data bundled with the JDK. Do not treat example outputs as fixed strings across all vendors or JDK updates.
 
-## 2. Phân biệt B với a, h và H
+## 2. Distinguishing B from a, h, and H
 
-Các ký hiệu thường xuất hiện cùng nhau nhưng mang ý nghĩa khác nhau:
+These symbols often appear together but carry different meanings:
 
-| Pattern | Ý nghĩa | Vai trò |
+| Pattern | Meaning | Role |
 | --- | --- | --- |
-| `a` | AM/PM | Chia ngày thành hai nửa |
-| `B` | Day period | Hiển thị khoảng trong ngày theo locale |
-| `h` | Giờ đồng hồ 12 tiếng, 1–12 | Số giờ trong nửa ngày |
-| `K` | Giờ trong AM/PM, 0–11 | Số giờ bắt đầu từ 0 |
-| `H` | Giờ trong ngày, 0–23 | Số giờ theo đồng hồ 24 tiếng |
-| `k` | Giờ đồng hồ trong ngày, 1–24 | Biểu diễn 24:00 ở cuối ngày |
-| `m` | Phút trong giờ | Thành phần phút |
+| `a` | AM/PM | Divides the day into two halves |
+| `B` | Day period | Displays the part of the day by locale |
+| `h` | Clock hour of 12-hour clock, 1–12 | Hour number within a half-day |
+| `K` | Hour of AM/PM, 0–11 | Hour number starting from 0 |
+| `H` | Hour of day, 0–23 | Hour number on a 24-hour clock |
+| `k` | Clock hour of day, 1–24 | Represents 24:00 at the end of the day |
+| `m` | Minute of hour | Minute component |
 
-So sánh:
+Comparison:
 
 ```java
 LocalTime time = LocalTime.of(15, 30);
@@ -71,19 +71,19 @@ System.out.println(amPm.format(time));
 System.out.println(dayPeriod.format(time));
 ```
 
-`a` chỉ cho biết thời điểm thuộc PM. `B` có thể diễn đạt một khoảng cụ thể hơn theo quy tắc locale. Không thể thay thế `B` bằng `a` nếu yêu cầu giao diện cần phân biệt buổi chiều, buổi tối hoặc ban đêm.
+`a` only indicates that the time is in PM. `B` can express a more specific period according to locale rules. `B` cannot be replaced with `a` if UI requirements need to distinguish afternoon, evening, or night.
 
-## 3. Độ rộng văn bản của B
+## 3. Text width of B
 
-Tài liệu `DateTimeFormatterBuilder` định nghĩa các dạng chuẩn:
+The `DateTimeFormatterBuilder` documentation defines the standard forms:
 
-| Pattern | `TextStyle` tương đương | Ý nghĩa |
+| Pattern | Equivalent `TextStyle` | Meaning |
 | --- | --- | --- |
-| `B` | `TextStyle.SHORT` | Dạng ngắn |
-| `BBBB` | `TextStyle.FULL` | Dạng đầy đủ |
-| `BBBBB` | `TextStyle.NARROW` | Dạng hẹp |
+| `B` | `TextStyle.SHORT` | Short form |
+| `BBBB` | `TextStyle.FULL` | Full form |
+| `BBBBB` | `TextStyle.NARROW` | Narrow form |
 
-Ví dụ:
+Example:
 
 ```java
 LocalTime time = LocalTime.of(15, 30);
@@ -100,17 +100,17 @@ System.out.println(fullFormatter.format(time));
 System.out.println(narrowFormatter.format(time));
 ```
 
-Các dạng này phục vụ bố cục giao diện:
+These forms serve UI layout needs:
 
-- Dạng ngắn phù hợp vùng hiển thị hẹp.
-- Dạng đầy đủ thường dễ hiểu hơn trong văn bản hoặc lịch.
-- Dạng hẹp có thể phù hợp nhãn nhỏ, nhưng không phải locale nào cũng cung cấp dạng rút gọn dễ phân biệt.
+- Short form suits tight display areas.
+- Full form is usually easier to read in prose or calendars.
+- Narrow form can fit small labels, though not every locale provides a clearly distinct abbreviated form.
 
-Đừng giả định `B`, `BBBB` và `BBBBB` luôn tạo ra ba chuỗi khác nhau. Một locale có thể dùng cùng văn bản cho nhiều kiểu trình bày.
+Do not assume `B`, `BBBB`, and `BBBBB` always produce three different strings. A locale may use the same text for multiple presentation styles.
 
-## 4. Tạo formatter bằng ofPattern
+## 4. Creating a formatter with ofPattern
 
-`DateTimeFormatter.ofPattern(pattern, locale)` là cách ngắn gọn khi pattern đã biết:
+`DateTimeFormatter.ofPattern(pattern, locale)` is concise when the pattern is already known:
 
 ```java
 import java.time.LocalTime;
@@ -137,9 +137,9 @@ public class DayPeriodPatternDemo {
 }
 ```
 
-Nên truyền `Locale` tường minh thay vì phụ thuộc locale mặc định của tiến trình. Nếu dùng `ofPattern(String)` không có tham số locale, formatter sử dụng default FORMAT locale tại thời điểm tạo formatter.
+You should pass `Locale` explicitly rather than relying on the process's default locale. If you use `ofPattern(String)` without a locale parameter, the formatter uses the default FORMAT locale at the time the formatter is created.
 
-Với giao diện đa ngôn ngữ, có thể tạo formatter theo locale của người dùng:
+For multilingual UIs, you can create a formatter for the user's locale:
 
 ```java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -147,26 +147,26 @@ DateTimeFormatter formatter =
         DateTimeFormatter.ofPattern("h:mm B", locale);
 ```
 
-Đoạn mã cho thấy cách chọn locale, không cam kết một chuỗi tiếng Việt cụ thể. Kết quả cần được kiểm tra trên JDK/vendor mà sản phẩm triển khai.
+This snippet demonstrates how to select a locale, without committing to a specific Vietnamese string. Output must be verified on the JDK/vendor where the product is deployed.
 
-### Kết hợp literal trong pattern
+### Combining literals in a pattern
 
-Ký tự chữ trong pattern có ý nghĩa định dạng. Nếu muốn in một từ cố định, đặt nó trong dấu nháy đơn:
+Letters in a pattern have formatting meaning. If you want to output a fixed word, enclose it in single quotes:
 
 ```java
 DateTimeFormatter formatter =
         DateTimeFormatter.ofPattern("'At' h:mm B", Locale.US);
 ```
 
-Để in chính ký tự `B`, dùng literal `'B'`. Nếu để `B` không có dấu nháy, formatter sẽ diễn giải nó như pattern day period.
+To output the literal character `B` itself, use `'B'`. If `B` is left unquoted, the formatter interprets it as the day-period pattern.
 
-Pattern của `DateTimeFormatter` tương tự một phần với `SimpleDateFormat`, nhưng không hoàn toàn giống nhau. Không sao chép pattern cũ giữa hai API mà không kiểm tra ý nghĩa từng ký hiệu.
+`DateTimeFormatter` patterns are partially similar to `SimpleDateFormat`, but not identical. Do not copy legacy patterns between the two APIs without checking the meaning of each symbol.
 
-## 5. Dựng formatter bằng DateTimeFormatterBuilder
+## 5. Building a formatter with DateTimeFormatterBuilder
 
-Khi pattern có nhiều phần hoặc cần chọn `TextStyle` bằng mã, dùng `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)`.
+When a pattern has multiple parts or you need to select `TextStyle` programmatically, use `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -180,29 +180,29 @@ DateTimeFormatter formatter = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-Phương thức `appendDayPeriodText` có từ Java 16. Các kiểu thường dùng là `TextStyle.SHORT`, `TextStyle.FULL` và `TextStyle.NARROW`, tương ứng với `B`, `BBBB` và `BBBBB`.
+The `appendDayPeriodText` method has been available since Java 16. Commonly used styles are `TextStyle.SHORT`, `TextStyle.FULL`, and `TextStyle.NARROW`, corresponding to `B`, `BBBB`, and `BBBBB`.
 
-Builder là đối tượng mutable và được thiết kế để sử dụng trong một thread khi đang dựng formatter. Sau khi gọi `toFormatter(locale)`, kết quả `DateTimeFormatter` là immutable và thread-safe, nên có thể chia sẻ formatter đã tạo giữa các luồng.
+The builder is a mutable object designed to be used on a single thread while constructing the formatter. After calling `toFormatter(locale)`, the resulting `DateTimeFormatter` is immutable and thread-safe, so the created formatter can be shared across threads.
 
-### Khi nào nên dùng cách nào?
+### Which approach should you use?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Pattern đơn giản, cố định | `DateTimeFormatter.ofPattern()` |
-| Chọn style bằng enum | `DateTimeFormatterBuilder.appendDayPeriodText()` |
-| Kết hợp phần bắt buộc và tùy chọn | `DateTimeFormatterBuilder` |
-| Tái sử dụng formatter giữa các luồng | Tạo một `DateTimeFormatter` hoàn chỉnh rồi chia sẻ |
+| Simple, fixed pattern | `DateTimeFormatter.ofPattern()` |
+| Selecting style via enum | `DateTimeFormatterBuilder.appendDayPeriodText()` |
+| Combining required and optional parts | `DateTimeFormatterBuilder` |
+| Reusing a formatter across threads | Build a complete `DateTimeFormatter` and share it |
 
-## 6. B được ánh xạ từ giờ như thế nào?
+## 6. How is B mapped from the time?
 
-Trong lúc định dạng, day period được lấy từ `HOUR_OF_DAY` và có thể sử dụng thêm `MINUTE_OF_HOUR` nếu trường này có sẵn. Sau đó, thời điểm được ánh xạ sang một day period type trong LDML, chẳng hạn `morning1`, rồi chuyển thành văn bản theo locale của formatter.
+During formatting, the day period is derived from `HOUR_OF_DAY` and may also use `MINUTE_OF_HOUR` if that field is available. The time is then mapped to an LDML day-period type, such as `morning1`, and converted into text using the formatter's locale.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Cùng một giờ có thể cho văn bản khác nhau ở các locale khác nhau.
-2. Phút có thể ảnh hưởng đến cách phân loại nếu dữ liệu locale đặt ranh giới ở giữa một giờ.
+1. The same hour can produce different text in different locales.
+2. Minutes can affect classification if locale data places a boundary mid-hour.
 
-Với `LocalTime`, cả giờ và phút đều có sẵn. Với `Instant`, cần có múi giờ để chuyển thời điểm thành giờ địa phương trước khi định dạng. Một formatter có thể được gắn vùng bằng `withZone(ZoneId)`:
+With `LocalTime`, both hour and minute are available. With `Instant`, a time zone is needed to convert the instant to local time before formatting. A formatter can be bound to a zone using `withZone(ZoneId)`:
 
 ```java
 import java.time.Instant;
@@ -217,13 +217,13 @@ DateTimeFormatter formatter =
 String text = formatter.format(Instant.parse("2026-11-27T08:30:00Z"));
 ```
 
-Day period là phần trình bày theo giờ địa phương. Không lấy trực tiếp một `Instant` rồi tự suy ra buổi sáng/chiều bằng giờ UTC.
+Day periods are a local-time presentation. Do not take an `Instant` directly and infer morning/afternoon from UTC time.
 
-## 7. Parse văn bản có B
+## 7. Parsing text containing B
 
-`B` hỗ trợ cả định dạng lẫn phân tích. Khi parse, văn bản được chuyển thành day period type trước; ở giai đoạn resolve, day period được kết hợp với các trường thời gian khác để tạo `LocalTime`.
+`B` supports both formatting and parsing. When parsing, the text is converted to a day-period type first; during resolution, the day period is combined with other time fields to create a `LocalTime`.
 
-Ví dụ có giờ 12 tiếng:
+Example with a 12-hour clock:
 
 ```java
 import java.time.LocalTime;
@@ -237,9 +237,9 @@ LocalTime parsed = LocalTime.parse("3:30 in the afternoon", formatter);
 System.out.println(parsed);
 ```
 
-Với `HOUR_OF_AMPM` có trong pattern `h`, parser kết hợp giờ đó với day period để xác định `HOUR_OF_DAY`, có xét đến phút nếu có.
+With `HOUR_OF_AMPM` present from pattern `h`, the parser combines that hour with the day period to determine `HOUR_OF_DAY`, taking minutes into account if present.
 
-Ví dụ có giờ 24 tiếng:
+Example with a 24-hour clock:
 
 ```java
 DateTimeFormatter formatter24 =
@@ -248,27 +248,27 @@ DateTimeFormatter formatter24 =
 LocalTime parsed = LocalTime.parse("15:30 in the afternoon", formatter24);
 ```
 
-Khi `HOUR_OF_DAY` có sẵn, parser kiểm tra giờ đó có phù hợp với day period đã parse hay không.
+When `HOUR_OF_DAY` is available, the parser checks whether that hour matches the parsed day period.
 
-### Không có giờ và phút
+### Without hours and minutes
 
-Nếu chuỗi chỉ chứa day period, không có `HOUR_OF_DAY`, `MINUTE_OF_HOUR`, `SECOND_OF_MINUTE` và `NANO_OF_SECOND`, quy tắc resolve trong chế độ `SMART` và `LENIENT` đặt thời gian ở **điểm giữa của khoảng day period**.
+If the string contains only the day period—without `HOUR_OF_DAY`, `MINUTE_OF_HOUR`, `SECOND_OF_MINUTE`, and `NANO_OF_SECOND`—the resolution rules in `SMART` and `LENIENT` modes set the time to **the midpoint of the day period**.
 
-Ví dụ theo tài liệu API: nếu locale định nghĩa `night1` từ 21:00 đến 06:00, điểm giữa là 01:30. Kết quả đó chỉ là giá trị đại diện được chọn để resolve, không phải thời điểm chính xác mà người dùng đã nói.
+For example, according to the API documentation: if a locale defines `night1` from 21:00 to 06:00, the midpoint is 01:30. That result is only a representative value chosen for resolution, not the exact time the user meant.
 
-Vì vậy, không dùng chuỗi chỉ có “buổi chiều” hoặc “ban đêm” để khôi phục giờ gốc của một sự kiện.
+Therefore, do not use a string containing only “in the afternoon” or “at night” to recover the original time of an event.
 
-## 8. ResolverStyle và xử lý xung đột
+## 8. ResolverStyle and conflict handling
 
-`DateTimeFormatter` mặc định dùng `ResolverStyle.SMART`. Khi parse day period, resolver kiểm tra sự phù hợp giữa giờ và khoảng thời gian đã đọc.
+`DateTimeFormatter` uses `ResolverStyle.SMART` by default. When parsing a day period, the resolver checks consistency between the hour and the parsed period.
 
-| ResolverStyle | Khi giờ không phù hợp với day period |
+| ResolverStyle | When the hour does not match the day period |
 | --- | --- |
-| `STRICT` | Ném `DateTimeException` |
-| `SMART` | Ném `DateTimeException` |
-| `LENIENT` | Không ném lỗi; day period đã parse bị bỏ qua |
+| `STRICT` | Throws `DateTimeException` |
+| `SMART` | Throws `DateTimeException` |
+| `LENIENT` | Does not throw an error; the parsed day period is ignored |
 
-Ví dụ dùng giờ 24 tiếng để thể hiện xung đột rõ ràng:
+Example using a 24-hour clock to demonstrate a clear conflict:
 
 ```java
 import java.time.LocalTime;
@@ -280,21 +280,21 @@ DateTimeFormatter strictFormatter =
         DateTimeFormatter.ofPattern("HH:mm B", Locale.US)
                 .withResolverStyle(ResolverStyle.STRICT);
 
-// 03:30 không thuộc khoảng "in the afternoon" trong locale này.
+// 03:30 does not belong to "in the afternoon" in this locale.
 LocalTime.parse("03:30 in the afternoon", strictFormatter);
 ```
 
-Lời gọi cuối sẽ thất bại khi giờ và day period mâu thuẫn theo dữ liệu locale. Trong ứng dụng cần xác thực đầu vào, `STRICT` thường là lựa chọn dễ hiểu vì yêu cầu dữ liệu phải nhất quán.
+The final call fails when the hour and day period conflict according to locale data. In applications that need input validation, `STRICT` is usually the clearest choice because it requires the data to be consistent.
 
-Không chọn `LENIENT` chỉ để tránh exception. Ở chế độ này, khi xung đột xảy ra, day period có thể bị bỏ qua và kết quả vẫn được resolve từ trường giờ. Điều đó có thể che giấu lỗi dữ liệu đầu vào.
+Do not choose `LENIENT` just to avoid exceptions. In this mode, when a conflict occurs, the day period may be ignored and the result resolved solely from the hour field. That can hide invalid input data.
 
-### Trường hợp midnight
+### The midnight case
 
-Day period type `midnight` cho phép cả `00:00` ở đầu ngày và `24:00` ở cuối ngày nếu phù hợp với trường giờ đã resolve. Đây là ngoại lệ có chủ đích trong quy tắc resolve; không tự áp dụng cách xử lý này cho mọi nhãn day period.
+The `midnight` day-period type allows both `00:00` at the start of the day and `24:00` at the end of the day if consistent with the resolved time fields. This is an intentional exception in the resolution rules; do not apply this handling to all day-period labels.
 
-## 9. Parse không phân biệt hoa/thường khi cần
+## 9. Case-insensitive parsing when needed
 
-Mặc định parser của `DateTimeFormatterBuilder` phân biệt chữ hoa và chữ thường. Nếu dữ liệu đầu vào do người dùng nhập và sản phẩm cho phép nhiều kiểu viết, có thể cấu hình `parseCaseInsensitive()`:
+By default, the `DateTimeFormatterBuilder` parser is case-sensitive. If the input is entered by users and the product allows multiple casing styles, you can configure `parseCaseInsensitive()`:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -307,55 +307,55 @@ DateTimeFormatter parser = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-Tùy chọn này ảnh hưởng cách parser so khớp văn bản sau vị trí được gọi trong builder. Chỉ bật khi yêu cầu sản phẩm cho phép; không tự động chuẩn hóa mọi văn bản nếu dữ liệu đầu vào cần giữ nguyên quy tắc chính tả của locale.
+This option affects how the parser matches text after the point where it is called in the builder. Enable it only when product requirements permit; do not automatically normalize all text if input needs to preserve locale spelling rules.
 
-## 10. Các lỗi thường gặp với pattern B
+## 10. Common errors with pattern B
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `IllegalArgumentException: Unknown pattern letter: B` | Chạy trên JDK trước Java 16 hoặc dùng API pattern không hỗ trợ `B` | Chạy trên JDK 16 trở lên; xác minh runtime thực tế |
-| Không có nhãn day period như mong đợi | Locale hoặc dữ liệu locale không cung cấp dạng văn bản như kỳ vọng | Kiểm tra locale/JDK mục tiêu và dữ liệu CLDR |
-| Parse thất bại dù chuỗi trông hợp lý | Giờ và day period không nhất quán, văn bản không khớp locale hoặc parser phân biệt hoa/thường | Kiểm tra resolver style, locale và nội dung đầu vào |
-| Parse chỉ có `B` cho ra giờ không như mong đợi | Resolver chọn midpoint của khoảng trong `SMART`/`LENIENT` | Cung cấp cả giờ/phút nếu cần thời điểm chính xác |
-| `UnsupportedTemporalTypeException` khi format | Đối tượng không cung cấp trường giờ cần thiết, ví dụ chỉ có `LocalDate` | Dùng kiểu có giờ như `LocalTime`/`LocalDateTime` hoặc cung cấp dữ liệu giờ |
-| Chuỗi hiển thị thay đổi sau khi nâng JDK | Dữ liệu locale/CLDR hoặc nhà cung cấp JDK đã thay đổi | Kiểm thử lại locale và quản lý snapshot theo môi trường |
-| Kết quả sai múi giờ | Format `Instant` mà không áp dụng `ZoneId` hiển thị phù hợp | Dùng `ZonedDateTime` hoặc `formatter.withZone(zone)` |
+| `IllegalArgumentException: Unknown pattern letter: B` | Running on a JDK prior to Java 16 or using a pattern API that does not support `B` | Run on JDK 16 or later; verify the actual runtime |
+| Expected day-period label is missing | Locale or locale data does not provide the expected text form | Check the target locale/JDK and CLDR data |
+| Parsing fails even though the string looks valid | Hour and day period are inconsistent, text does not match locale, or parser is case-sensitive | Check resolver style, locale, and input content |
+| Parsing only `B` yields an unexpected hour | Resolver picks the period midpoint in `SMART`/`LENIENT` | Provide both hour/minute if an exact time is needed |
+| `UnsupportedTemporalTypeException` when formatting | Object does not provide the required hour field, e.g. only `LocalDate` | Use a type with time such as `LocalTime`/`LocalDateTime` or supply hour data |
+| Displayed string changes after upgrading JDK | Locale/CLDR data or JDK vendor changed | Retest locales and manage snapshots per environment |
+| Wrong time zone in output | Formatting an `Instant` without applying an appropriate display `ZoneId` | Use `ZonedDateTime` or `formatter.withZone(zone)` |
 
-### Lưu ý khi dùng `--release`
+### Note on using `--release`
 
-`--release 16` kiểm tra sự tồn tại của API Java khi mã nguồn tham chiếu trực tiếp đến API đó. Nhưng pattern `B` thường nằm trong một chuỗi:
+`--release 16` checks for the existence of Java APIs when source code references those APIs directly. However, pattern `B` typically resides inside a string:
 
 ```java
 DateTimeFormatter.ofPattern("h:mm B", locale);
 ```
 
-Compiler không phân tích nội dung chuỗi pattern để xác nhận ký tự `B` có được runtime hỗ trợ hay không. Vì vậy, mã có thể biên dịch nhưng vẫn lỗi lúc chạy trên JDK trước Java 16. Hãy xác minh cả JDK compile lẫn runtime thực tế.
+The compiler does not inspect pattern string contents to verify whether `B` is supported by the runtime. Therefore, code may compile yet still fail at runtime on a JDK earlier than Java 16. Verify both the compile JDK and the actual runtime.
 
-## 11. Pattern B không phải định dạng dữ liệu trao đổi
+## 11. Pattern B is not a data-exchange format
 
-Day period là văn bản hiển thị cho con người. Nó phụ thuộc locale, có thể thay đổi theo dữ liệu CLDR và không biểu diễn một thời điểm duy nhất nếu chỉ có tên khoảng.
+Day periods are human-facing display text. They depend on locale, can change with CLDR data, and do not represent a unique point in time if only the period name is present.
 
-Không dùng chuỗi chứa `B` làm:
+Do not use strings containing `B` as:
 
-- Giá trị timestamp lưu trong database.
-- Định dạng chuẩn cho REST API hoặc message queue.
-- Khóa so sánh thời gian giữa các hệ thống.
-- Cơ sở để quyết định ca làm, giờ mở cửa hoặc quy tắc nghiệp vụ.
+- Timestamp values stored in a database.
+- A canonical format for REST APIs or message queues.
+- Keys for comparing times across systems.
+- The basis for deciding work shifts, opening hours, or business rules.
 
-Hãy lưu kiểu thời gian phù hợp:
+Store appropriate temporal types instead:
 
-- `Instant` cho thời điểm tuyệt đối.
-- `ZonedDateTime` khi cần giữ cả thời điểm và vùng thời gian.
-- `LocalDateTime` khi dữ liệu là giờ địa phương không gắn múi giờ.
-- `LocalTime` khi chỉ cần giờ trong ngày.
+- `Instant` for an absolute point in time.
+- `ZonedDateTime` when both the instant and the time zone must be preserved.
+- `LocalDateTime` when the data is a local date-time without a time zone.
+- `LocalTime` when only the time of day is needed.
 
-Khi hiển thị, chuyển dữ liệu sang múi giờ người dùng và định dạng bằng locale phù hợp. `B` chỉ là một cách trình bày của thời điểm đã xác định.
+When displaying, convert the data to the user's time zone and format it with the appropriate locale. `B` is only one presentation of an already determined point in time.
 
-## 12. Kiểm thử formatter có B
+## 12. Testing formatters with B
 
-Test nên tập trung vào hợp đồng cần giữ: format có kết quả, parse với cùng formatter cho lại giờ khi pattern có đủ thông tin, và xung đột bị phát hiện theo resolver style.
+Tests should focus on the contract to maintain: formatting produces output, parsing with the same formatter returns the time when the pattern has sufficient information, and conflicts are detected according to the resolver style.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -396,11 +396,11 @@ class DayPeriodPatternTest {
 }
 ```
 
-Không khóa cứng bản dịch nếu sản phẩm không cam kết chuỗi cụ thể. Nếu cần kiểm tra snapshot giao diện, cố định JDK vendor/version, locale provider và locale; khi nâng JDK, xem lại snapshot cùng dữ liệu locale.
+Do not lock down translations if the product does not commit to specific strings. If UI snapshot testing is needed, pin the JDK vendor/version, locale provider, and locale; when upgrading the JDK, review snapshots alongside locale data.
 
-### Kiểm tra nhiều locale
+### Testing multiple locales
 
-Có thể lặp qua các locale mà sản phẩm hỗ trợ:
+You can iterate over the locales your product supports:
 
 ```java
 import java.time.LocalTime;
@@ -425,51 +425,51 @@ for (Locale locale : locales) {
 }
 ```
 
-Mục tiêu của test này là xác nhận các locale được sản phẩm hỗ trợ đều tạo ra nội dung. Nếu bản dịch là yêu cầu bắt buộc, thêm kiểm tra chuỗi riêng cho từng locale với phiên bản dữ liệu được quản lý.
+The goal of this test is to verify that all product-supported locales produce output. If exact translations are a strict requirement, add per-locale string checks tied to a managed data version.
 
-## 13. Checklist áp dụng pattern B
+## 13. Checklist for applying pattern B
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Question to confirm |
 | --- | --- |
-| Phiên bản | Runtime thực tế có phải Java 16 trở lên không? |
-| Pattern | Đã dùng `B`, `BBBB` hoặc `BBBBB` theo mục tiêu trình bày chưa? |
-| Locale | Formatter có nhận locale tường minh không? |
-| Dữ liệu giờ | Đối tượng có cung cấp trường giờ cần thiết không? |
-| Múi giờ | Nếu dữ liệu là `Instant`, đã áp dụng `ZoneId` hiển thị chưa? |
-| Parse | Chuỗi có giờ/phút nếu cần khôi phục thời điểm cụ thể không? |
-| Resolve | Có cần `STRICT` để phát hiện xung đột không? |
-| Kiểm thử | Có test round-trip và trường hợp xung đột không? |
-| Tương thích | Đã kiểm tra runtime, không chỉ compile với `--release 16`, chưa? |
-| Lưu trữ | Dữ liệu hệ thống có giữ kiểu thời gian thay vì chuỗi day period không? |
+| Version | Is the actual runtime Java 16 or later? |
+| Pattern | Are `B`, `BBBB`, or `BBBBB` used according to the presentation goal? |
+| Locale | Does the formatter receive an explicit locale? |
+| Time data | Does the object provide the required hour field? |
+| Time zone | If the data is an `Instant`, has a display `ZoneId` been applied? |
+| Parsing | Does the string include hours/minutes if a specific time must be recovered? |
+| Resolution | Is `STRICT` needed to detect conflicts? |
+| Testing | Are there round-trip and conflict tests? |
+| Compatibility | Has the runtime been checked, not just compiled with `--release 16`? |
+| Storage | Does system data keep temporal types rather than day-period strings? |
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — Chọn độ rộng
+### Exercise 1 — Choose text width
 
-Tạo formatter với `B`, `BBBB` và `BBBBB` cho cùng một giờ và locale. So sánh kết quả, ghi nhận trường hợp các dạng trùng nhau và chọn kiểu phù hợp với giao diện.
+Create formatters with `B`, `BBBB`, and `BBBBB` for the same hour and locale. Compare the outputs, note cases where forms overlap, and choose the style suited for the UI.
 
-### Bài 2 — Kết hợp giờ 12 và 24 tiếng
+### Exercise 2 — Combine 12-hour and 24-hour clocks
 
-Tạo hai formatter `h:mm B` và `HH:mm B`. Định dạng cùng một `LocalTime`, sau đó parse lại từng chuỗi. Giải thích vai trò của `HOUR_OF_AMPM` và `HOUR_OF_DAY`.
+Create two formatters `h:mm B` and `HH:mm B`. Format the same `LocalTime`, then parse each string back. Explain the roles of `HOUR_OF_AMPM` and `HOUR_OF_DAY`.
 
-### Bài 3 — Kiểm tra xung đột
+### Exercise 3 — Test conflicts
 
-Dùng `HH:mm B` để parse một chuỗi mà giờ không thuộc day period. Thử `STRICT`, `SMART` và `LENIENT`, ghi lại hành vi và giải thích vì sao `LENIENT` có thể bỏ qua day period.
+Use `HH:mm B` to parse a string where the hour does not belong to the day period. Try `STRICT`, `SMART`, and `LENIENT`, record the behavior, and explain why `LENIENT` can ignore the day period.
 
-### Bài 4 — Parse chỉ có day period
+### Exercise 4 — Parse with day period only
 
-Dùng formatter chỉ chứa `B` để parse văn bản do formatter tạo ra từ một giờ cụ thể. Quan sát thời gian kết quả và giải thích quy tắc midpoint.
+Use a formatter containing only `B` to parse text generated by a formatter from a specific hour. Observe the resulting time and explain the midpoint rule.
 
-### Bài 5 — Kiểm tra runtime
+### Exercise 5 — Verify the runtime
 
-Biên dịch mã với JDK mới và `--release 16`. Chạy thử trên runtime Java 16 trở lên, sau đó giải thích vì sao compiler không phát hiện ký tự `B` trong chuỗi pattern khi runtime quá cũ.
+Compile code with a modern JDK and `--release 16`. Run it on a Java 16+ runtime, then explain why the compiler does not detect `B` inside a pattern string when the runtime is too old.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — bảng pattern letter, trong đó `B` là period-of-day.
-- [Java SE 16 — `DateTimeFormatterBuilder.appendDayPeriodText`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — ánh xạ giờ sang day period, parse và quy tắc resolve; phương thức có từ Java 16.
-- [Java SE 25 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — xác nhận pattern `B` tiếp tục được hỗ trợ.
-- [Java SE 25 — `DateTimeFormatterBuilder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — builder và `appendDayPeriodText`.
-- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — định nghĩa day period và dữ liệu locale.
+- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — pattern letter table, where `B` is period-of-day.
+- [Java SE 16 — `DateTimeFormatterBuilder.appendDayPeriodText`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — mapping hours to day periods, parsing, and resolution rules; method introduced in Java 16.
+- [Java SE 25 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html) — confirms pattern `B` continues to be supported.
+- [Java SE 25 — `DateTimeFormatterBuilder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — builder and `appendDayPeriodText`.
+- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — day period definitions and locale data.
 
-**Nguyên tắc áp dụng:** Dùng pattern `B` để trình bày day period theo locale; chọn `B`/`BBBB`/`BBBBB` theo không gian giao diện, truyền locale và múi giờ rõ ràng, hiểu quy tắc resolve khi parse, và giữ dữ liệu thời gian ở kiểu dữ liệu chuẩn thay vì chuỗi day period.
+**Guiding principle:** Use pattern `B` to present day periods by locale; choose `B`/`BBBB`/`BBBBB` based on UI space, pass locale and time zone explicitly, understand resolution rules when parsing, and keep time data in standard temporal types rather than day-period strings.

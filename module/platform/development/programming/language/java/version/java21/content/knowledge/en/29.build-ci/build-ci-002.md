@@ -1,100 +1,100 @@
-# Đồng bộ compile, test, integration test và đóng gói trên Java 21
+# Synchronizing Compile, Test, Integration Test, and Packaging on Java 21
 
-Một pipeline Java 21 đáng tin cậy cần dùng cùng một mục tiêu Java cho toàn bộ vòng đời: biên dịch mã nguồn, chạy unit test, chạy integration test và tạo artifact để triển khai. Chỉ đặt source hoặc target bằng 21 là chưa đủ; compiler có thể dùng API mới hơn, test có thể chạy trên JVM khác và bước đóng gói có thể lấy nhầm output được build bằng JDK khác.
+A reliable Java 21 pipeline needs to target the same Java level across the entire lifecycle: compiling source code, running unit tests, running integration tests, and building the deployable artifact. Setting source or target to 21 alone is not enough; the compiler might use newer APIs, tests might run on a different JVM, and the packaging step might accidentally pull output built by another JDK.
 
-Nên chuẩn hóa JDK 21 bằng toolchain hoặc môi trường CI được kiểm soát, đặt --release 21 cho compiler, chạy test trên Java 21, thực hiện integration test trong lifecycle bắt buộc và chỉ đóng gói artifact sau khi các bước kiểm tra thành công. Bài viết trình bày cách đồng bộ với Maven và Gradle, cùng các nguyên tắc áp dụng cho CI.
+You should standardize on JDK 21 using toolchains or a controlled CI environment, set `--release 21` for the compiler, run tests on Java 21, execute integration tests in a mandatory lifecycle phase, and only package/publish artifacts after all checks pass. This article shows how to synchronize Maven and Gradle setups along with principles applicable to CI.
 
-## 1. Phân biệt JDK dùng để build, compiler target và runtime
+## 1. Distinguishing Build JDK, Compiler Target, and Runtime
 
-Trong pipeline có ba khái niệm cần tách biệt:
+There are three concepts in a pipeline that must be kept separate:
 
-| Thành phần | Vai trò | Cần kiểm soát điều gì? |
+| Component | Role | What to control |
 |---|---|---|
-| JDK chạy build tool | JVM chạy Maven/Gradle, plugin và một phần build logic | Phiên bản JDK mà agent CI dùng để khởi chạy build |
-| Compiler/toolchain | JDK thực hiện biên dịch source và test source | Compiler phù hợp Java 21 và API/bytecode đích |
-| Test/deployment runtime | JVM chạy unit test, integration test và ứng dụng | Runtime thực tế hỗ trợ class file và API mà ứng dụng sử dụng |
+| JDK running the build tool | JVM executing Maven/Gradle, plugins, and part of the build logic | JDK version the CI agent uses to launch the build |
+| Compiler/toolchain | JDK compiling main and test sources | Java 21-compatible compiler and target API/bytecode |
+| Test/deployment runtime | JVM executing unit tests, integration tests, and the application | Actual runtime supporting the class files and APIs used by the application |
 
-Ba thành phần có thể dùng cùng JDK 21, đây là cấu hình đơn giản và dễ kiểm soát nhất khi nâng cấp lên Java 21. Một số build tool có thể chạy trên JDK mới hơn nhưng dùng toolchain JDK 21 để compile hoặc test; khi đó cần cấu hình tường minh và xác nhận plugin tương thích với JVM chạy build.
+All three components can use the same JDK 21, which is the simplest and easiest configuration to control when upgrading to Java 21. Some build tools can run on a newer JDK while using a JDK 21 toolchain to compile or test; in that case, configure it explicitly and confirm that plugins are compatible with the JVM running the build.
 
-Đặc biệt, --release 21 không tự chọn JVM chạy Maven/Gradle, không buộc test chạy trên Java 21 và không thay thế toolchain. Nó giới hạn API Java có thể tham chiếu và tạo bytecode theo release 21.
+In particular, `--release 21` does not select the JVM running Maven/Gradle, does not force tests to run on Java 21, and does not replace a toolchain. It restricts the Java APIs that can be referenced and emits bytecode targeting release 21.
 
-## 2. Vì sao nên dùng --release 21?
+## 2. Why Use `--release 21`?
 
-Khi compile, có ba tùy chọn thường được nhắc đến:
+During compilation, three options are commonly mentioned:
 
-- --source 21: giới hạn cú pháp ngôn ngữ được chấp nhận.
-- --target 21: tạo class file cho nền tảng Java 21.
-- --release 21: kết hợp source level, target class-file version và tập API Java SE được hỗ trợ trong release 21.
+- `--source 21`: restricts the accepted language syntax.
+- `--target 21`: generates class files for the Java 21 platform.
+- `--release 21`: combines the source level, target class-file version, and the set of Java SE APIs supported in release 21.
 
-Với ứng dụng phát hành cho Java 21, --release 21 thường là lựa chọn phù hợp nhất. Nếu chỉ đặt source và target khi compiler chạy trên JDK mới hơn, mã có thể vô tình tham chiếu API chỉ xuất hiện ở release mới hơn rồi không chạy được trên Java 21.
+For applications released for Java 21, `--release 21` is usually the most appropriate choice. If you only set source and target while the compiler runs on a newer JDK, code can accidentally reference APIs introduced only in a newer release and then fail to run on Java 21.
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --release 21 -d out src/com/example/App.java
 ~~~
 
-Class file được tạo có major version 65. Runtime Java 21 hiểu class file này; runtime cũ hơn Java 21 không được bảo đảm chạy được.
+The generated class file has major version 65. A Java 21 runtime understands this class file; runtimes older than Java 21 are not guaranteed to run it.
 
-Có thể kiểm tra class file:
+You can inspect the class file:
 
 ~~~bash
 javap -verbose out/com/example/App.class
 ~~~
 
-Trong output, tìm major version: 65.
+In the output, look for `major version: 65`.
 
-### --release không kiểm soát mọi dependency
+### `--release` does not control every dependency
 
---release 21 áp dụng cho mã được biên dịch bởi javac. Nó không bảo đảm:
+`--release 21` applies to code compiled by `javac`. It does not guarantee:
 
-- Dependency bên thứ ba có bytecode tương thích Java 21.
-- Annotation processor chạy được trên JDK của build.
-- Maven/Gradle plugin tương thích với JDK đang chạy build.
-- Test và integration test được thực thi trên Java 21.
-- Runtime production có đủ module, native library hoặc cấu hình mà ứng dụng cần.
+- Third-party dependencies have Java 21-compatible bytecode.
+- Annotation processors can run on the build JDK.
+- Maven/Gradle plugins are compatible with the JDK running the build.
+- Tests and integration tests are executed on Java 21.
+- The production runtime has all required modules, native libraries, or configurations the application needs.
 
-Vì vậy, vẫn phải kiểm tra dependency, plugin, processor và runtime riêng.
+Therefore, dependencies, plugins, processors, and runtimes must still be verified separately.
 
-## 3. Chuẩn hóa JDK trong môi trường CI
+## 3. Standardizing the JDK in CI Environments
 
-Mỗi job cần chọn JDK rõ ràng trước khi chạy build. Không dựa vào JDK mặc định cài trên runner hoặc biến môi trường được cấu hình ngầm.
+Each job must explicitly select the JDK before running the build. Do not rely on the default JDK installed on the runner or implicitly configured environment variables.
 
-Một bước xác nhận môi trường nên in ra:
+An environment verification step should print:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw --version
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Các output này giúp xác nhận JVM chạy build tool. Nếu dùng toolchain khác với JVM chạy build, cần kiểm tra thêm compiler/test launcher mà toolchain đã chọn.
+These outputs confirm the JVM running the build tool. If using a toolchain different from the JVM running the build, also inspect the compiler/test launcher selected by the toolchain.
 
-### Quy tắc cho runner
+### Runner rules
 
-1. Cài JDK 21 từ distribution được tổ chức chấp thuận.
-2. Đặt JAVA_HOME và PATH cho đúng JDK trước khi gọi wrapper.
-3. Dùng Maven Wrapper hoặc Gradle Wrapper được commit trong repository.
-4. Không tải một phiên bản build tool không cố định ở mỗi lần chạy.
-5. Ghi lại JDK vendor, phiên bản đầy đủ và build tool version trong log CI.
-6. Dùng cache dependency theo key có xét build tool, JDK và lock/config dependency; không cache output build cũ giữa các JDK hoặc commit không tương thích.
+1. Install JDK 21 from an organization-approved distribution.
+2. Set `JAVA_HOME` and `PATH` to the right JDK before invoking the wrapper.
+3. Use the Maven Wrapper or Gradle Wrapper committed to the repository.
+4. Do not download an unpinned build tool version on every run.
+5. Record the JDK vendor, full version, and build tool version in CI logs.
+6. Key dependency caches on the build tool, JDK, and dependency lock/config; do not cache old build outputs across incompatible JDKs or commits.
 
-Nếu dự án hỗ trợ nhiều JDK, hãy có job riêng cho từng runtime mục tiêu. Job chính tạo artifact Java 21 nên phải compile và kiểm thử theo Java 21; job kiểm tra tương thích với JDK mới hơn có thể chạy bổ sung nhưng không thay thế job Java 21.
+If the project supports multiple JDKs, have a dedicated job for each target runtime. The main job producing the Java 21 artifact should compile and test against Java 21; compatibility jobs against newer JDKs can run in addition but must not replace the Java 21 job.
 
-## 4. Cấu hình Maven cho Java 21
+## 4. Configuring Maven for Java 21
 
-Với Maven, đặt release level trong cấu hình chung và pin phiên bản plugin. Ví dụ dưới đây dùng Maven Compiler Plugin và Surefire/Failsafe phiên bản hỗ trợ Java 21; hãy cập nhật theo phiên bản ổn định được tổ chức phê duyệt và giữ version rõ ràng trong repository.
+With Maven, set the release level in shared configuration and pin plugin versions. The example below uses Maven Compiler Plugin and Surefire/Failsafe versions supporting Java 21; update to stable versions approved by your organization and keep versions explicit in the repository.
 
 ~~~xml
 <properties>
@@ -137,45 +137,45 @@ Với Maven, đặt release level trong cấu hình chung và pin phiên bản p
 </build>
 ~~~
 
-Các version trong ví dụ là mốc cấu hình cụ thể, không có nghĩa chúng luôn là bản mới nhất. Dự án nên quản lý plugin version tập trung, cập nhật bảo mật và xác nhận compatibility trước khi nâng version.
+The versions in the example are concrete reference points, not necessarily always the latest releases. Projects should manage plugin versions centrally, apply security updates, and verify compatibility before upgrading.
 
-### Compile và unit test
+### Compile and unit tests
 
-Maven Compiler Plugin biên dịch main source và test source theo cấu hình release. Surefire chạy unit test trong phase test. Test engine, ví dụ JUnit Jupiter, phải được khai báo trong dependency của dự án; chỉ cấu hình Surefire không tự thêm test framework.
+The Maven Compiler Plugin compiles main sources and test sources according to the release configuration. Surefire runs unit tests in the `test` phase. The test engine, such as JUnit Jupiter, must be declared in the project dependencies; configuring Surefire alone does not add a test framework.
 
-Chạy:
+Run:
 
 ~~~bash
 ./mvnw --batch-mode --no-transfer-progress clean test
 ~~~
 
-Lệnh này dọn output cũ, compile và chạy unit test. Nó chưa chạy các goal integration test của Failsafe vì lifecycle dừng ở phase test.
+This command cleans old output, compiles, and runs unit tests. It does not run Failsafe's integration test goals because the lifecycle stops at the `test` phase.
 
-### Integration test và verify
+### Integration tests and verify
 
-Failsafe chạy integration test trong phase integration-test và tổng hợp kết quả ở phase verify. Nên chạy lifecycle đến verify:
+Failsafe runs integration tests in the `integration-test` phase and aggregates results in the `verify` phase. Run the lifecycle through `verify`:
 
 ~~~bash
 ./mvnw --batch-mode --no-transfer-progress clean verify
 ~~~
 
-Không dùng riêng mvn integration-test làm lệnh CI thông thường nếu quy trình còn cần phase post-integration-test để dọn dịch vụ hoặc verify để Failsafe xác nhận kết quả. verify chạy qua các phase trước đó theo Maven lifecycle, bao gồm compile, test và package.
+Do not run `mvn integration-test` by itself as the standard CI command if the workflow also needs the `post-integration-test` phase to clean up services or `verify` for Failsafe to assert results. `verify` executes the preceding phases in the Maven lifecycle, including `compile`, `test`, and `package`.
 
-Lưu ý thứ tự lifecycle: Maven tạo JAR/WAR ở phase package, trước integration-test. Failsafe chạy integration test sau khi artifact đã được tạo và báo kết quả cuối ở verify. Vì vậy, artifact có thể tồn tại trong thư mục target dù integration test thất bại; CI chỉ được publish artifact khi toàn bộ lệnh verify kết thúc thành công.
+Note the lifecycle order: Maven creates the JAR/WAR in the `package` phase, before `integration-test`. Failsafe runs integration tests after the artifact has been created and reports final results at `verify`. Therefore, an artifact may exist in the `target` directory even if integration tests failed; CI must only publish the artifact when the entire `verify` command succeeds.
 
-Theo quy ước đặt tên, unit test thường dùng hậu tố Test, còn integration test có thể dùng IT, ITCase hoặc cấu hình include/exclude phù hợp trong Failsafe. Điều quan trọng là hai nhóm được phân tách rõ và CI thực sự chạy cả hai.
+By naming convention, unit tests typically use the `Test` suffix, while integration tests can use `IT`, `ITCase`, or appropriate include/exclude configuration in Failsafe. What matters is that both groups are clearly separated and CI actually runs both.
 
-### Toolchain Maven
+### Maven Toolchains
 
-Nếu build process chạy trên một JDK khác nhưng cần dùng compiler hoặc test JDK 21, cấu hình Maven Toolchains và khai báo JDK 21 trong file toolchain của môi trường build. Không commit đường dẫn JDK tuyệt đối của máy developer vào repository. CI cần cung cấp JDK đúng vị trí và xác nhận Maven đã chọn toolchain đó.
+If the build process runs on a different JDK but must use a JDK 21 compiler or test runner, configure Maven Toolchains and declare JDK 21 in the build environment's toolchain file. Do not commit absolute developer machine JDK paths into the repository. CI must provide the JDK at the expected location and confirm Maven selected that toolchain.
 
-Nếu không có yêu cầu chạy Maven trên JDK khác, cách đơn giản nhất là chạy chính Maven Wrapper bằng JDK 21 trong CI và xác nhận qua ./mvnw --version.
+If there is no requirement to run Maven on a different JDK, the simplest approach is to run the Maven Wrapper itself with JDK 21 in CI and confirm via `./mvnw --version`.
 
-## 5. Cấu hình Gradle Java toolchain
+## 5. Configuring the Gradle Java Toolchain
 
-Với Gradle, dùng Java toolchain để chọn JDK cho compile và test. Đồng thời đặt options.release để giới hạn API và bytecode về Java 21.
+With Gradle, use the Java toolchain to select the JDK for compilation and testing. At the same time, set `options.release` to constrain the API and bytecode to Java 21.
 
-Ví dụ Kotlin DSL trong build.gradle.kts:
+Kotlin DSL example in `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.language.base.plugins.LifecycleBasePlugin
@@ -200,13 +200,13 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Java toolchain giúp Gradle chọn JDK 21 cho compiler và test launcher. options.release.set(21) giữ API/bytecode mục tiêu rõ ràng ngay cả khi cấu hình build được thay đổi sau này.
+The Java toolchain lets Gradle choose JDK 21 for the compiler and test launcher. `options.release.set(21)` keeps the target API/bytecode explicit even if the build configuration changes later.
 
-Gradle Wrapper phải dùng phiên bản còn được hỗ trợ và tương thích với JDK chạy Gradle. Gradle 8.5 trở lên hỗ trợ chạy Gradle trên JDK 21; Java 21 toolchain được hỗ trợ từ Gradle 8.4. Đây là các mốc hỗ trợ tối thiểu, không phải khuyến nghị giữ build tool ở phiên bản cũ. Nên nâng wrapper lên release ổn định hiện hành đã được dự án kiểm thử.
+The Gradle Wrapper must use a supported version compatible with the JDK running Gradle. Gradle 8.5 and later support running Gradle on JDK 21; Java 21 toolchains are supported starting in Gradle 8.4. These are minimum support milestones, not a recommendation to keep the build tool on an old version. Upgrade the wrapper to a current stable release tested by the project.
 
-### Tách integration test bằng source set
+### Separating integration tests with a source set
 
-Nếu dự án cần source set riêng cho integration test, có thể tạo task và gắn vào lifecycle check:
+If the project needs a dedicated source set for integration tests, you can create a task and wire it into the `check` lifecycle:
 
 ~~~kotlin
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -234,129 +234,129 @@ tasks.named("check") {
 }
 ~~~
 
-Source set này tạo cấu hình compile/runtime riêng và kế thừa các dependency test cần dùng. Có thể bổ sung Testcontainers, driver hoặc fixture riêng cho integration test mà không đưa các dependency đó vào runtime production.
+This source set creates separate compile/runtime configurations and inherits the required test dependencies. You can add Testcontainers, drivers, or fixtures specific to integration tests without pulling those dependencies into the production runtime.
 
-Với Gradle, check chạy unit test và các verification task được gắn vào nó. build bao gồm check và assemble, nên thường là lifecycle phù hợp để CI vừa xác minh vừa đóng gói.
+With Gradle, `check` runs unit tests and verification tasks attached to it. `build` includes `check` and `assemble`, so it is usually the appropriate lifecycle for CI to both verify and package.
 
-## 6. Phân tách unit test và integration test
+## 6. Separating Unit Tests and Integration Tests
 
-Unit test và integration test có mục tiêu, chi phí và dependency khác nhau:
+Unit tests and integration tests have different goals, costs, and dependencies:
 
-| Tiêu chí | Unit test | Integration test |
+| Criterion | Unit test | Integration test |
 |---|---|---|
-| Phạm vi | Một class hoặc đơn vị nhỏ | Nhiều thành phần thực sự phối hợp |
-| Dependency ngoài | Thường dùng fake/mock | Có thể dùng database, broker, HTTP service hoặc filesystem thật |
-| Thời gian | Nhanh, chạy thường xuyên | Chậm hơn, cần khởi tạo và dọn môi trường |
-| Tính ổn định | Cần độc lập, deterministic | Cần kiểm soát readiness, timeout, port và dữ liệu |
-| Vị trí trong CI | Mỗi commit/PR | Mỗi PR hoặc pipeline theo chính sách dự án |
+| Scope | A single class or small unit | Multiple real components working together |
+| External dependencies | Usually uses fakes/mocks | May use real databases, brokers, HTTP services, or filesystems |
+| Duration | Fast, run frequently | Slower, requires environment startup and teardown |
+| Stability | Must be independent, deterministic | Requires controlling readiness, timeouts, ports, and data |
+| Place in CI | Every commit/PR | Every PR or pipeline per project policy |
 
-Unit test nên xác minh logic, edge case và lỗi mà không cần khởi động hạ tầng bên ngoài. Integration test xác minh giao tiếp thật giữa các thành phần, cấu hình runtime, schema và hành vi của dependency.
+Unit tests should verify logic, edge cases, and error handling without starting external infrastructure. Integration tests verify real communication between components, runtime configuration, schemas, and dependency behavior.
 
-### Cấu hình integration environment
+### Configuring the integration environment
 
-Khi integration test cần database hoặc message broker:
+When integration tests require a database or message broker:
 
-- Dùng instance tạm thời, container hoặc service riêng cho job.
-- Pin image/version của dependency để kết quả có thể tái lập.
-- Chờ health check/readiness trước khi chạy test.
-- Tạo database/schema hoặc topic riêng cho job; tránh dùng chung dữ liệu giữa các pipeline.
-- Đặt timeout cho kết nối và thao tác để test không treo vô hạn.
-- Dọn tài nguyên trong teardown/finally, kể cả khi test thất bại.
-- Không dùng credential production trong CI.
+- Use an ephemeral instance, container, or dedicated service for the job.
+- Pin dependency images/versions for reproducible results.
+- Wait for health checks/readiness before running tests.
+- Create a dedicated database/schema or topic per job; avoid sharing data across pipelines.
+- Set timeouts on connections and operations so tests do not hang indefinitely.
+- Clean up resources in teardown/finally, even when tests fail.
+- Never use production credentials in CI.
 
-Nếu dùng Testcontainers, xác nhận Docker/container runtime có sẵn trên runner và phiên bản Testcontainers tương thích JDK 21. Nếu runner không hỗ trợ container, dùng service container do CI cung cấp hoặc môi trường integration chuyên biệt.
+If using Testcontainers, confirm a Docker/container runtime is available on the runner and that the Testcontainers version is compatible with JDK 21. If the runner does not support containers, use CI-provided service containers or a dedicated integration environment.
 
-### Không để integration test phụ thuộc thứ tự
+### Avoid order-dependent integration tests
 
-Test nên tự tạo dữ liệu cần thiết và dọn dữ liệu sau khi chạy. Không để test B chỉ chạy đúng sau test A đã tạo record. Nếu chạy song song, dùng schema/database/namespace riêng hoặc khóa dữ liệu theo test để tránh race condition.
+Tests should create their own required data and clean up afterward. Do not let test B pass only after test A has created a record. When running in parallel, use separate schemas/databases/namespaces or key data per test to avoid race conditions.
 
-## 7. Đảm bảo integration test chạy trên đúng Java 21
+## 7. Ensuring Integration Tests Run on the Right Java 21
 
-Một lỗi phổ biến là compile bằng Java 21 nhưng test fork chạy bằng JDK khác. Điều này có thể khiến test không phát hiện lỗi runtime trên Java 21 hoặc khiến CI xanh trên JDK mới hơn trong khi production dùng Java 21.
+A common mistake is compiling with Java 21 while forked tests run on a different JDK. This can prevent tests from catching Java 21 runtime bugs or cause CI to pass on a newer JDK while production runs Java 21.
 
-Kiểm tra:
+Verify:
 
-1. JVM chạy Maven/Gradle.
-2. JDK được toolchain chọn cho compile.
-3. JVM launcher được Surefire/Failsafe hoặc Gradle Test dùng.
-4. JVM chạy ứng dụng trong integration test, nếu test khởi chạy tiến trình riêng/container.
-5. JVM thực tế của image hoặc môi trường deployment.
+1. The JVM running Maven/Gradle.
+2. The JDK selected by the toolchain for compilation.
+3. The JVM launcher used by Surefire/Failsafe or Gradle `Test`.
+4. The JVM running the application in integration tests, if tests launch a separate process/container.
+5. The actual JVM of the deployment image or environment.
 
-Với Maven, nếu CI đã chạy Maven Wrapper bằng JDK 21, Surefire và Failsafe thông thường sẽ dùng JVM đó trừ khi có toolchain hoặc cấu hình fork khác. Với Gradle, toolchain cấu hình trong Java plugin được dùng cho compile và test task.
+With Maven, if CI already launches the Maven Wrapper with JDK 21, Surefire and Failsafe normally use that JVM unless configured with a different toolchain or fork settings. With Gradle, the toolchain configured in the Java plugin is used for compile and test tasks.
 
-Nếu integration test khởi chạy ứng dụng qua Docker image, kiểm tra base image runtime và chạy smoke test trên chính image đó. Việc test trên JVM của runner không chứng minh image production cũng dùng đúng Java.
+If integration tests launch the application via a Docker image, inspect the runtime base image and run smoke tests on that exact image. Testing on the runner's JVM does not prove the production image also uses the right Java.
 
-## 8. Đóng gói artifact sau khi kiểm tra
+## 8. Packaging the Artifact After Verification
 
-Artifact Java thường là JAR hoặc WAR. Bước package phải sử dụng output của cùng build; tránh chạy một lệnh build riêng sau test bằng JDK hoặc dependency khác. Với Maven, package diễn ra trước integration-test trong lifecycle; với Gradle, assemble và verification có thể được lập lịch độc lập. Trong cả hai trường hợp, CI chỉ publish artifact khi mọi bước bắt buộc đều thành công.
+Java artifacts are typically JARs or WARs. The packaging step must use outputs from the same build; avoid running a separate build command after tests with a different JDK or different dependencies. With Maven, `package` happens before `integration-test` in the lifecycle; with Gradle, `assemble` and verification can be scheduled independently. In both cases, CI must only publish the artifact when every mandatory check succeeds.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw --batch-mode --no-transfer-progress clean verify
 ~~~
 
-JAR thường được tạo trong target/. Với Gradle:
+The JAR is typically created in `target/`. With Gradle:
 
 ~~~bash
 ./gradlew --no-daemon clean build
 ~~~
 
-JAR thường được tạo trong build/libs/.
+The JAR is typically created in `build/libs/`.
 
-### Kiểm tra artifact
+### Inspecting the artifact
 
-Sau khi package, kiểm tra:
+After packaging, verify:
 
-- Tên, version và loại artifact đúng với release.
-- Manifest có các thuộc tính cần thiết, ví dụ Main-Class nếu tạo executable JAR.
-- Class file mục tiêu có major version 65 nếu artifact được compile cho Java 21.
-- Dependency runtime được đóng gói hoặc được cung cấp theo đúng chiến lược triển khai.
-- Không có test report, file tạm, private key, password hoặc secret trong artifact.
-- Smoke test có thể khởi chạy artifact với Java 21 trong môi trường tương đương production.
+- The artifact name, version, and type match the release.
+- The manifest contains required attributes, such as `Main-Class` when building an executable JAR.
+- Target class files have major version 65 if the artifact is compiled for Java 21.
+- Runtime dependencies are packaged or supplied according to the deployment strategy.
+- No test reports, temporary files, private keys, passwords, or secrets are inside the artifact.
+- A smoke test can launch the artifact with Java 21 in a production-equivalent environment.
 
-Có thể xem nội dung JAR:
+You can inspect JAR contents:
 
 ~~~bash
 jar --list --file target/application.jar
 javap -verbose -classpath target/application.jar com.example.Application
 ~~~
 
-Đường dẫn và tên class cần thay theo artifact thực tế. Với ứng dụng Gradle, đổi đường dẫn sang file trong build/libs/.
+Replace the path and class name to match the actual artifact. For Gradle applications, change the path to the file in `build/libs/`.
 
-### Test classpath không nhất thiết là artifact đã đóng gói
+### Test classpath is not necessarily the packaged artifact
 
-Integration test mặc định có thể chạy trên test classpath gồm class output và dependency, không nhất thiết khởi chạy đúng file JAR/WAR cuối cùng. Nếu mục tiêu là xác nhận artifact có thể chạy, hãy thêm smoke test riêng: khởi chạy JAR/container đã đóng gói, chờ health endpoint hoặc kiểm tra hành vi chính, rồi dừng tiến trình.
+Default integration tests may run against the test classpath containing class outputs and dependencies, rather than launching the final JAR/WAR file itself. If your goal is to confirm the packaged artifact is runnable, add a dedicated smoke test: launch the packaged JAR/container, wait for the health endpoint or verify primary behavior, and then stop the process.
 
-## 9. Đồng bộ cấu hình đóng gói và runtime
+## 9. Synchronizing Packaging and Runtime Configuration
 
-Compile đúng Java 21 vẫn chưa đủ nếu runtime image thiếu thành phần cần thiết. Cần đồng bộ:
+Compiling properly for Java 21 is not enough if the runtime image is missing necessary components. Synchronize:
 
-- JDK/JRE runtime version và vendor theo chính sách.
-- Base image và OS libraries.
-- JVM flags, system properties và environment variables.
-- Module cần thiết nếu dùng custom runtime image.
-- Native library và kiến trúc CPU.
-- Timezone, locale, encoding và certificate trust store.
-- File cấu hình được mount khi deploy, không nhúng secret vào JAR.
+- JDK/JRE runtime version and vendor per policy.
+- Base image and OS libraries.
+- JVM flags, system properties, and environment variables.
+- Required modules if using a custom runtime image.
+- Native libraries and CPU architecture.
+- Timezone, locale, encoding, and certificate trust store.
+- Configuration files mounted at deploy time, without embedding secrets in the JAR.
 
-Nếu tạo custom runtime image bằng jlink, kiểm tra module closure và chạy integration/smoke test trên image đã tạo. jlink chỉ đóng gói module runtime; nó không tự bảo đảm mọi native dependency hoặc cấu hình hệ điều hành đã có.
+If building a custom runtime image with `jlink`, verify the module closure and run integration/smoke tests on the generated image. `jlink` only packages runtime modules; it does not automatically ensure every native dependency or OS configuration is present.
 
-Không giả định artifact chạy được trên mọi JDK chỉ vì class file version là 65. Ứng dụng còn có thể phụ thuộc API, module, provider, native code hoặc behavior cụ thể của runtime.
+Do not assume an artifact will run on every JDK just because the class file version is 65. The application may also depend on specific APIs, modules, providers, native code, or runtime behaviors.
 
-## 10. Reproducible build và quản lý dependency
+## 10. Reproducible Builds and Dependency Management
 
-Để hai lần build từ cùng source có kết quả gần như giống nhau:
+To ensure two builds from the same source produce nearly identical outputs:
 
-- Dùng wrapper và pin build tool version.
-- Khóa dependency version; tránh version động như latest hoặc range không kiểm soát.
-- Quản lý plugin version tường minh.
-- Dùng dependency lock hoặc dependency management phù hợp với build tool.
-- Đặt encoding và locale nhất quán.
-- Cấu hình archive timestamp/file order theo cơ chế reproducible của build tool.
-- Không đưa thời gian build, hostname, secret hoặc dữ liệu môi trường ngẫu nhiên vào artifact nếu không cần.
+- Use a wrapper and pin the build tool version.
+- Lock dependency versions; avoid dynamic versions like `latest` or uncontrolled ranges.
+- Manage plugin versions explicitly.
+- Use dependency locking or dependency management appropriate to your build tool.
+- Set encoding and locale consistently.
+- Configure archive timestamps/file ordering using your build tool's reproducible build support.
+- Avoid putting build time, hostnames, secrets, or random environment data into artifacts unless required.
 
-Maven hỗ trợ thuộc tính project.build.outputTimestamp để chuẩn hóa timestamp archive:
+Maven supports the `project.build.outputTimestamp` property to standardize archive timestamps:
 
 ~~~xml
 <properties>
@@ -364,13 +364,13 @@ Maven hỗ trợ thuộc tính project.build.outputTimestamp để chuẩn hóa 
 </properties>
 ~~~
 
-Giá trị cần được cố định theo chính sách build của dự án; không thay bằng thời điểm chạy build. Với Gradle, kiểm tra cấu hình archive tasks và dependency locking của phiên bản Gradle đang dùng.
+The value should be fixed according to the project's build policy; do not substitute the build execution time. With Gradle, check the archive task configuration and dependency locking for the Gradle version in use.
 
-Reproducible build giúp xác minh artifact, so sánh kết quả giữa CI và máy developer, và giảm khác biệt không cần thiết giữa các lần phát hành.
+Reproducible builds help verify artifacts, compare results between CI and developer machines, and reduce unnecessary differences across releases.
 
-## 11. Pipeline CI tham khảo
+## 11. Reference CI Pipeline
 
-Một pipeline Java 21 có thể tổ chức thành các bước:
+A Java 21 pipeline can be structured into the following steps:
 
 ~~~text
 Checkout source
@@ -406,79 +406,79 @@ Smoke test packaged artifact
 Publish reports + artifact only if all checks pass
 ~~~
 
-Với Maven, lệnh CI thông thường:
+With Maven, the typical CI command is:
 
 ~~~bash
 ./mvnw --batch-mode --no-transfer-progress clean verify
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew --no-daemon clean build
 ~~~
 
-Các lệnh này chỉ đảm bảo integration test được chạy nếu lifecycle/plugin/task đã được cấu hình đúng. CI cần lưu test report và fail job khi compile, unit test, integration test hoặc package/smoke test thất bại.
+These commands only guarantee integration tests run if the lifecycle/plugins/tasks are configured properly. CI must archive test reports and fail the job if compilation, unit tests, integration tests, or package/smoke tests fail.
 
-### Chạy artifact một lần, promote cùng artifact
+### Build the artifact once, promote the same artifact
 
-Sau khi pipeline tạo artifact đã kiểm thử, publish chính artifact đó vào kho lưu trữ và promote cùng digest qua staging/production. Không rebuild riêng ở từng môi trường, vì lần build mới có thể lấy dependency, timestamp, JDK hoặc cấu hình khác.
+Once the pipeline produces a tested artifact, publish that exact artifact to the repository and promote the same digest through staging/production. Do not rebuild separately per environment, as a new build may pick up different dependencies, timestamps, JDKs, or configurations.
 
-Nếu cấu hình runtime thay đổi theo môi trường, đưa cấu hình ra ngoài artifact và quản lý bằng deployment configuration/secret manager. Ghi checksum hoặc digest của artifact để truy vết chính xác binary đã được triển khai.
+If runtime configuration varies by environment, keep configuration external to the artifact and manage it via deployment configuration/secret manager. Record the artifact checksum or digest to trace the exact binary deployed.
 
-## 12. Preview features và Java 21
+## 12. Preview Features and Java 21
 
-Không bật preview features chỉ để build một dự án Java 21 thông thường. Các feature đã final trong Java 21 dùng trực tiếp với --release 21, không cần --enable-preview.
+Do not enable preview features just to build a standard Java 21 project. Finalized features in Java 21 work directly with `--release 21`, without `--enable-preview`.
 
-Nếu dự án chủ động dùng preview feature của Java 21, phải bật preview khi compile và khi chạy trên đúng release tương ứng. Preview class file của một release không được xem là artifact tương thích để chạy trên các release khác. Điều này làm tăng độ phức tạp của CI và deployment; chỉ sử dụng khi có quyết định kỹ thuật rõ ràng và chấp nhận giới hạn vòng đời của preview API.
+If the project intentionally uses a Java 21 preview feature, preview must be enabled both at compile time and at runtime on the exact matching release. Preview class files of one release are not considered compatible artifacts to run on other releases. This increases CI and deployment complexity; only use them when there is an explicit technical decision accepting the lifecycle limits of preview APIs.
 
-Đối với ứng dụng production cần khả năng nâng cấp ổn định, ưu tiên API đã final và không phụ thuộc preview.
+For production applications requiring stable upgrade paths, prefer finalized APIs with no preview dependencies.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-| Cấu hình hoặc thao tác | Vấn đề | Cách khắc phục |
+| Configuration or action | Problem | Fix |
 |---|---|---|
-| Chỉ đặt source=21 và target=21 | Có thể tham chiếu API mới hơn Java 21 nếu compiler chạy trên JDK mới | Dùng --release 21 |
-| Chỉ dùng --release 21 | Không buộc JVM chạy test hoặc build tool là Java 21 | Cấu hình JDK/toolchain và kiểm tra runtime |
-| CI dùng JDK mặc định của runner | Build thay đổi khi image runner cập nhật | Cài/chọn JDK 21 rõ ràng và log version |
-| Chạy mvn test rồi publish artifact | Integration test trong Failsafe có thể chưa chạy | Dùng lifecycle mvn verify |
-| Chạy mvn package và nghĩ đã verify | Lifecycle chưa chạy phase verify | Chạy mvn verify |
-| Gradle có task integrationTest nhưng không gắn vào check | build có thể bỏ qua integration test | Gắn task vào check hoặc lifecycle CI |
-| Compile trên Java 21 nhưng Docker base image cũ | Runtime không hiểu class file version 65 | Dùng runtime Java 21 trở lên và smoke test image |
-| Test chỉ chạy trên JDK mới hơn | Có thể bỏ sót vấn đề runtime Java 21 | Chạy test chính trên Java 21 |
-| Rebuild artifact khi deploy từng môi trường | Binary giữa staging và production không còn giống nhau | Promote cùng artifact/digest |
-| Đưa secret vào resource hoặc manifest | Secret bị lưu trong artifact và có thể bị lộ | Inject secret lúc runtime từ secret manager |
+| Setting only `source=21` and `target=21` | Code may reference APIs newer than Java 21 if compiler runs on newer JDK | Use `--release 21` |
+| Using only `--release 21` | Does not force test or build-tool JVM to be Java 21 | Configure JDK/toolchain and verify runtime |
+| CI uses the runner's default JDK | Builds change when the runner image updates | Install/select JDK 21 explicitly and log versions |
+| Running `mvn test` then publishing artifact | Failsafe integration tests may not have run | Use the `mvn verify` lifecycle |
+| Running `mvn package` and assuming it is verified | Lifecycle has not run the `verify` phase | Run `mvn verify` |
+| Gradle has `integrationTest` task not wired to `check` | `build` may skip integration tests | Wire task to `check` or the CI lifecycle |
+| Compiling on Java 21 with an older Docker base image | Runtime cannot load class file version 65 | Use Java 21+ runtime and smoke test the image |
+| Tests only run on a newer JDK | May miss Java 21 runtime issues | Run primary tests on Java 21 |
+| Rebuilding artifact per environment on deploy | Staging and production binaries are no longer identical | Promote the same artifact/digest |
+| Putting secrets in resources or manifest | Secrets are stored inside the artifact and may leak | Inject secrets at runtime from a secret manager |
 
-## 14. Checklist trước khi merge pipeline Java 21
+## 14. Pre-Merge Checklist for a Java 21 Pipeline
 
-- [ ] JDK chạy build tool đã được xác định và log trong CI.
-- [ ] Maven Wrapper/Gradle Wrapper được commit và pin phiên bản.
-- [ ] Compiler dùng --release 21.
-- [ ] Main source và test source đều compile thành công.
-- [ ] Unit test chạy trên Java 21.
-- [ ] Integration test được gắn vào lifecycle bắt buộc và chạy trên Java 21.
-- [ ] Dependency ngoài được khởi tạo, readiness-check và teardown có kiểm soát.
-- [ ] Plugin, annotation processor và dependency hỗ trợ JDK mục tiêu.
-- [ ] Package chỉ được publish sau khi verify/check và smoke test thành công.
-- [ ] Artifact có class file version phù hợp, không chứa secret hoặc file test.
-- [ ] Runtime image/deployment dùng Java 21 trở lên và được kiểm thử.
-- [ ] CI lưu test report, build log, checksum/digest và artifact.
-- [ ] Staging/production promote cùng artifact đã kiểm thử.
+- [ ] JDK running the build tool is defined and logged in CI.
+- [ ] Maven Wrapper/Gradle Wrapper is committed and version-pinned.
+- [ ] Compiler uses `--release 21`.
+- [ ] Both main and test sources compile successfully.
+- [ ] Unit tests run on Java 21.
+- [ ] Integration tests are wired into a mandatory lifecycle phase and run on Java 21.
+- [ ] External dependencies are started, readiness-checked, and torn down cleanly.
+- [ ] Plugins, annotation processors, and dependencies support the target JDK.
+- [ ] Package is published only after `verify`/`check` and smoke tests succeed.
+- [ ] Artifact has the right class file version and contains no secrets or test files.
+- [ ] Runtime image/deployment uses Java 21+ and is tested.
+- [ ] CI archives test reports, build logs, checksums/digests, and artifacts.
+- [ ] Staging/production promote the exact tested artifact.
 
-## 15. Tổng kết
+## 15. Summary
 
-Để đồng bộ build và CI trên Java 21, hãy kiểm soát riêng JDK chạy build tool, compiler/toolchain và JVM chạy test/deployment. Dùng --release 21 để giới hạn API và bytecode, cấu hình toolchain cho compiler/test, tách unit test khỏi integration test và bảo đảm integration test nằm trong lifecycle CI bắt buộc.
+To synchronize builds and CI on Java 21, separately control the JDK running the build tool, the compiler/toolchain, and the JVM running tests/deployment. Use `--release 21` to constrain APIs and bytecode, configure toolchains for compilation/testing, separate unit tests from integration tests, and ensure integration tests run in a mandatory CI lifecycle phase.
 
-Với Maven, dùng Surefire cho unit test, Failsafe cho integration test và chạy clean verify. Với Gradle, dùng Java toolchain, đặt options.release = 21, gắn integration test vào check và chạy clean build. Chỉ publish artifact sau khi kiểm tra thành công; smoke test file JAR hoặc image đã đóng gói và promote cùng artifact qua các môi trường.
+With Maven, use Surefire for unit tests, Failsafe for integration tests, and run `clean verify`. With Gradle, use the Java toolchain, set `options.release = 21`, attach integration tests to `check`, and run `clean build`. Only publish artifacts after checks succeed; smoke test the packaged JAR or image and promote the same artifact across environments.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 — javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) — --release, source, target và compiler options.
-- [Java SE 21 — java launcher](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) — lựa chọn runtime và JVM options.
-- [Maven Compiler Plugin — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — cấu hình release trong Maven.
-- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — chạy unit test trong Maven lifecycle.
-- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/) — chạy integration test và xác nhận kết quả ở verify phase.
-- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html) — chọn JDK toolchain độc lập với JVM chạy Maven.
-- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — chọn JDK cho compile và test.
-- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source sets, test task, check và build lifecycle.
-- [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — cố định phiên bản Gradle được dùng trong CI.
+- [Java SE 21 — javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) — `--release`, `source`, `target`, and compiler options.
+- [Java SE 21 — java launcher](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) — runtime selection and JVM options.
+- [Maven Compiler Plugin — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — configuring release in Maven.
+- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — running unit tests in the Maven lifecycle.
+- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/) — running integration tests and asserting results in the `verify` phase.
+- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html) — selecting a JDK toolchain independent of the JVM running Maven.
+- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — selecting the JDK for compile and test.
+- [Gradle Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source sets, test task, `check`, and build lifecycle.
+- [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — pinning the Gradle version used in CI.

@@ -1,74 +1,74 @@
-# Sử dụng `Set.copyOf` để tạo bản sao tập cho danh mục giá trị hoặc quyền hạn
+# Using `Set.copyOf` to Create Set Copies for Value Catalogs or Permissions
 
-*Chủ đề Java 10 — `Set.copyOf`. Bài học tập trung vào các API và quy tắc vẫn áp dụng trong Java 17+ và các JDK hiện đại. Mục tiêu là tạo một tập giá trị đã được kiểm tra, không cho người nhận sửa qua API của tập, và hiểu rõ giới hạn của “bản sao” khi dùng trong danh mục cấu hình hoặc phân quyền.*
+*Topic: Java 10 — `Set.copyOf`. This lesson focuses on APIs and rules that still apply in Java 17+ and modern JDKs. The goal is to produce a validated set of values that recipients cannot modify through the set's API, and to clearly understand the limits of a "copy" when used in configuration catalogs or authorization.*
 
-## 1. Ý tưởng chính và trường hợp sử dụng
+## 1. Main Idea and Use Cases
 
-`Set.copyOf(Collection<? extends E> source)` tạo một `Set<E>` **không thể sửa** (*unmodifiable set*) từ các phần tử của một collection nguồn. Đây là công cụ phù hợp khi ta cần **xuất bản một tập giá trị** được chuẩn bị từ nguồn có thể thay đổi, chẳng hạn:
+`Set.copyOf(Collection<? extends E> source)` creates an **unmodifiable** `Set<E>` from the elements of a source collection. It is a fitting tool when you need to **publish a set of values** prepared from a mutable source, such as:
 
-- Danh mục mã sản phẩm hoặc loại dịch vụ hợp lệ: `BASIC`, `PLUS`, `PRO`.
-- Tập các tính năng được bật cho một cấu hình.
-- Danh sách loại sự kiện mà một thành phần có thể xử lý.
-- Tập quyền hiệu lực của một người dùng hoặc một vai trò **tại một thời điểm xác định**.
+- A catalog of valid product codes or service tiers: `BASIC`, `PLUS`, `PRO`.
+- The set of enabled features for a configuration.
+- The list of event types a component can handle.
+- The effective set of permissions for a user or role **at a specific point in time**.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 var rawCodes = new ArrayList<>(List.of("BASIC", "PLUS"));
 Set<String> allowedCodes = Set.copyOf(rawCodes);
 
 rawCodes.add("INTERNAL");
-// allowedCodes vẫn chỉ chứa BASIC, PLUS.
+// allowedCodes still contains only BASIC, PLUS.
 
-// allowedCodes.add("ADMIN"); // Biên dịch được, ném UnsupportedOperationException.
+// allowedCodes.add("ADMIN"); // Compiles, throws UnsupportedOperationException.
 ~~~
 
-Ý nghĩa: sau khi nhận `allowedCodes`, mã tiêu thụ không thể thêm/xóa phần tử qua tham chiếu này. Nếu `rawCodes` được thay đổi **sau thời điểm tạo copy**, kết quả `allowedCodes` không tự cập nhật. Đây là điểm cần hiểu thật kỹ, đặc biệt khi bản sao đại diện cho **quyền truy cập**.
+Meaning: after receiving `allowedCodes`, consuming code cannot add or remove elements via this reference. If `rawCodes` is modified **after the copy is created**, `allowedCodes` does not automatically update. This is critical to understand thoroughly, especially when the copy represents **access permissions**.
 
-`Set.copyOf` có từ **Java 10**, vẫn được duy trì trong Java hiện hành. Có thể dùng `var published = Set.copyOf(rawCodes);` cho biến cục bộ, nhưng kiểu của biến vẫn là kiểu tĩnh `Set<String>`. `var` không thay đổi hành vi hay quyền sửa của collection.
+`Set.copyOf` has existed since **Java 10** and remains supported in current Java. You can use `var published = Set.copyOf(rawCodes);` for a local variable, while the variable's type remains static `Set<String>`. `var` does not alter collection behavior or modification rights.
 
-## 2. Hợp đồng API cần nhớ trước khi ứng dụng
+## 2. API Contract to Remember Before Applying
 
-`Set.copyOf` có các đặc điểm chủ yếu:
+`Set.copyOf` has these core characteristics:
 
-1. **Không thể sửa tập kết quả:** gọi `add`, `remove`, `clear` hoặc các đường sửa đổi khác trên kết quả sẽ không thực hiện được (các mutator không được hỗ trợ).
-2. **Từ chối `null`:** collection nguồn không được `null`, và không được chứa phần tử `null`; nếu vi phạm, phương thức ném `NullPointerException`.
-3. **Loại phần tử trùng theo ngữ nghĩa của set:** nếu nguồn là `List` có nhiều phần tử bằng nhau theo `equals`, kết quả chỉ có một phần tử cho mỗi nhóm giá trị bằng nhau.
-4. **Không bảo đảm thứ tự duyệt:** đừng dựa vào thứ tự được truyền vào hoặc thứ tự in từ `toString()`. Nếu cần hiển thị có thứ tự, hãy sắp xếp một bản trình bày riêng.
-5. **Không phản ánh các thao tác thêm, xóa hay thay thế phần tử về sau ở collection nguồn**. Đây là điểm khác biệt với một *read-only view* trên backing collection.
-6. **Không sao chép sâu đối tượng phần tử:** nếu phần tử tự nó có thể thay đổi, trạng thái bên trong phần tử có thể thay đổi dù tập không thể thêm/xóa phần tử.
-7. **Không cam kết luôn tạo một object mới:** khi nguồn đã là unmodifiable set phù hợp, implementation có thể tái sử dụng nguồn. Đừng dựa vào `==`, danh tính hay cách phân bổ bộ nhớ.
+1. **The resulting set is unmodifiable:** calling `add`, `remove`, `clear`, or other mutation paths on the result will fail (mutators are unsupported).
+2. **Rejects `null`:** the source collection must not be `null`, and must not contain `null` elements; if violated, the method throws `NullPointerException`.
+3. **Deduplicates under set semantics:** if the source is a `List` with multiple elements equal by `equals`, the result holds only one element per group of equal values.
+4. **No guaranteed iteration order:** do not rely on input order or `toString()` print order. If ordered display is needed, sort a separate presentation copy.
+5. **Does not reflect subsequent additions, removals, or element replacements on the source collection**. This distinguishes it from a *read-only view* over a backing collection.
+6. **Does not deep-copy element objects:** if elements themselves are mutable, internal element state can still change even though elements cannot be added to or removed from the set.
+7. **Does not guarantee allocating a new object every time:** when the source is already a suitable unmodifiable set, the implementation may reuse the source. Do not rely on `==`, identity, or memory allocation details.
 
-Ví dụ về trùng lặp:
+Example of duplicates:
 
 ~~~java
 var raw = List.of("BASIC", "BASIC", "PLUS");
 var codes = Set.copyOf(raw); // size() == 2
 ~~~
 
-Ở đây, `Set.copyOf` không báo lỗi vì danh sách nguồn có hai chuỗi giống nhau. Nhưng:
+Here, `Set.copyOf` does not raise an error because the source list has two identical strings. However:
 
 ~~~java
-// Dòng sau ném IllegalArgumentException lúc chạy:
+// The following line throws IllegalArgumentException at runtime:
 var codes = Set.of("BASIC", "BASIC");
 ~~~
 
-`Set.of` **khác** `Set.copyOf` ở trường hợp đối số trùng nhau: factory `Set.of` từ chối phần tử trùng, còn `Set.copyOf` nhận một collection và tạo tập không trùng. Nếu trùng lặp trong dữ liệu đầu vào là lỗi nghiệp vụ, phải **kiểm tra trùng trước khi copy**, không coi `Set.copyOf` là bộ phát hiện lỗi trùng.
+`Set.of` **differs** from `Set.copyOf` on duplicate arguments: the `Set.of` factory rejects duplicate elements, whereas `Set.copyOf` accepts a collection and produces a deduplicated set. If duplicates in input data are a business error, you must **check for duplicates before copying**, not treat `Set.copyOf` as a duplicate detector.
 
-Với những object khác nhau nhưng có `equals` bằng nhau, quy tắc API cho phép chọn một đại diện bất kỳ trong nhóm bằng nhau. Không viết mã dựa trên việc nhất định giữ “phần tử đầu tiên” khi các object có thông tin phụ khác nhau. Đối với mã định danh bất biến chuẩn hóa thành chuỗi, đây thường không phải vấn đề.
+With distinct objects whose `equals` returns `true`, the API rule permits picking an arbitrary representative from the equal group. Do not write code assuming the "first element" is always retained when objects carry differing secondary data. For normalized immutable string identifiers, this is normally not an issue.
 
-## 3. So sánh `Set.copyOf` với các cách tạo tập khác
+## 3. Comparing `Set.copyOf` with Other Set Creation Approaches
 
-| Cách tạo | Có thể sửa qua kết quả? | Có phản ánh thay đổi sau đó ở nguồn? | Tình huống thích hợp |
+| Creation Method | Can Modify via Result? | Reflects Later Changes to Source? | Suitable Scenario |
 | --- | --- | --- | --- |
-| `new HashSet<>(source)` | **Có** | Không, đối với cấu trúc tập mới | Tập làm việc mutable |
-| `Set.copyOf(source)` | **Không** | Không, đối với cấu trúc/thay phần tử của nguồn | Xuất bản tập giá trị ổn định |
-| `Set.of("A", "B")` | **Không** | Không có collection nguồn cần sao chép | Tập hằng nhỏ viết trực tiếp |
-| `Collections.unmodifiableSet(source)` | **Không qua wrapper** | **Có** nếu backing set đổi | Read-only **view** có chủ đích |
-| `EnumSet.of(Permission.READ, Permission.WRITE)` | **Có** | Không có nguồn ngoài | Tập enum mutable, hiệu quả cho xử lý |
-| `Set.copyOf(enumSet)` | **Không** | Không, đối với sửa đổi của `enumSet` | Xuất bản snapshot quyền enum |
+| `new HashSet<>(source)` | **Yes** | No, for the new set structure | Mutable working set |
+| `Set.copyOf(source)` | **No** | No, for source structure/membership changes | Publishing a stable set of values |
+| `Set.of("A", "B")` | **No** | No source collection to copy | Small constant set written inline |
+| `Collections.unmodifiableSet(source)` | **No through wrapper** | **Yes** if backing set changes | Intentional read-only **view** |
+| `EnumSet.of(Permission.READ, Permission.WRITE)` | **Yes** | No external source | Mutable enum set, efficient for processing |
+| `Set.copyOf(enumSet)` | **No** | No, for changes to `enumSet` | Publishing an enum permission snapshot |
 
-Với bộ mã cấu hình được tạo từ tập hợp đầu vào thay đổi, `Set.copyOf` thường làm rõ ý định hơn `Collections.unmodifiableSet(source)`. Wrapper chỉ **ngăn người nhận gọi mutator thông qua wrapper** nhưng vẫn có thể nhìn thấy thay đổi từ tham chiếu nguồn còn tồn tại.
+For configuration code sets built from a mutable input set, `Set.copyOf` usually expresses intent more clearly than `Collections.unmodifiableSet(source)`. The wrapper only **stops recipients from calling mutators through the wrapper**, while still seeing changes made through surviving source references.
 
 ~~~java
 var backing = new HashSet<>(Set.of("READ"));
@@ -80,24 +80,24 @@ backing.add("WRITE");
 // snapshot.contains("WRITE") == false
 ~~~
 
-Đoạn trên là ví dụ minh họa nằm trong một phương thức/lớp có import phù hợp. Thêm `"WRITE"` thông qua `backing` làm `view` đổi theo. Còn `snapshot` là tập đã xuất bản ở thời điểm trước.
+The snippet above is an illustrative example inside a method/class with appropriate imports. Adding `"WRITE"` through `backing` changes `view`. Meanwhile, `snapshot` is the set published at the earlier point in time.
 
-**Không nên dùng wrapper với mục tiêu “đóng băng cấu hình”** nếu các thành phần khác vẫn giữ tham chiếu mutable tới nguồn. Nếu thật sự cần một view cập nhật theo nguồn, hãy gọi đúng nó là “view” và quy định rõ quyền cập nhật, đồng bộ và vòng đời của dữ liệu.
+**Do not use a wrapper to "freeze configuration"** if other components still hold a mutable reference to the source. If you truly want a view that updates with the source, name it explicitly as a "view" and clearly specify update rights, synchronization, and data lifecycle.
 
-## 4. Dùng `Set.copyOf` cho danh mục giá trị hợp lệ
+## 4. Using `Set.copyOf` for a Catalog of Valid Values
 
-### 4.1. Đầu vào có thể đến từ nơi nào?
+### 4.1. Where Can Input Come From?
 
-Một danh mục mã hợp lệ có thể được đọc từ tệp cấu hình, database, response API hoặc dữ liệu khởi tạo. Trước khi chuyển thành tập cho mã khác sử dụng, nên tách các công đoạn:
+A catalog of valid codes might be read from a config file, database, API response, or initialization data. Before turning it into a set for other code to use, separate the stages:
 
-1. Nhận dữ liệu đầu vào.
-2. Kiểm tra `null`, giá trị rỗng và quy tắc định dạng.
-3. Chuẩn hóa mã nếu nghiệp vụ quy định không phân biệt chữ hoa/chữ thường, khoảng trắng đầu/cuối.
-4. Quyết định xử lý các mã lặp.
-5. Xuất bản bằng `Set.copyOf`.
-6. Sử dụng `contains` để kiểm tra tư cách thành viên.
+1. Receive input data.
+2. Validate `null`, empty values, and formatting rules.
+3. Normalize codes if business rules define case-insensitivity or leading/trailing whitespace trimming.
+4. Decide how to handle duplicate codes.
+5. Publish with `Set.copyOf`.
+6. Use `contains` for membership checks.
 
-Ví dụ, với mã danh mục ASCII được thiết kế không phân biệt hoa/thường:
+For example, for ASCII catalog codes designed to be case-insensitive:
 
 ~~~java
 static Set<String> publishCatalog(Collection<String> raw) {
@@ -115,30 +115,30 @@ static Set<String> publishCatalog(Collection<String> raw) {
 }
 ~~~
 
-Đây là một **phương thức để đặt trong một lớp**; cần import `Collection`, `Set`, `Objects`, `ArrayList` và `Locale`. Chương trình đầy đủ ở mục 7 có thể biên dịch/chạy trực tiếp.
+This is a **method to place inside a class**; requires importing `Collection`, `Set`, `Objects`, `ArrayList`, and `Locale`. The complete program in section 7 can be compiled and run directly.
 
-Hàm này chọn hợp đồng cụ thể:
+This function establishes an explicit contract:
 
-- Không cho phép collection nguồn `null`.
-- Không cho phép mã `null`.
-- Không cho phép mã chỉ gồm khoảng trắng.
-- Chuẩn hóa mã bằng `strip()` và `toUpperCase(Locale.ROOT)` để việc so sánh mã ổn định, không phụ thuộc locale máy chạy.
-- Cho phép các mã trùng sau chuẩn hóa và gom chúng thành một phần tử vì danh mục có ý nghĩa **tập hợp**, không phải danh sách các bản ghi có thứ tự.
-- Trả một tập không thể sửa.
+- Disallows a `null` source collection.
+- Disallows `null` codes.
+- Disallows whitespace-only codes.
+- Normalizes codes using `strip()` and `toUpperCase(Locale.ROOT)` so code comparison is stable regardless of machine default locale.
+- Allows duplicate codes after normalization and collapses them into a single element because the catalog has **set** semantics rather than an ordered list of records.
+- Returns an unmodifiable set.
 
-Chính sách **chuẩn hóa** và **xử lý trùng** phải đến từ nghiệp vụ. Với mã phân biệt chữ hoa/chữ thường, không được tự chuyển toàn bộ mã thành chữ hoa. Với dữ liệu mà trùng lặp là lỗi cấu hình, cần phát hiện trùng thay vì lặng lẽ gom bằng set.
+**Normalization** and **duplicate handling** policies must come from business requirements. For case-sensitive codes, do not automatically uppercase every code. For data where duplicates are configuration errors, detect duplicates instead of silently collapsing them with a set.
 
-### 4.2. Kiểm tra giá trị có trong danh mục
+### 4.2. Checking Whether a Value Is in the Catalog
 
 ~~~java
 var catalog = publishCatalog(List.of(" BASIC ", "PLUS", "basic"));
-// catalog có hai giá trị BASIC và PLUS.
+// catalog holds two values BASIC and PLUS.
 
 boolean basicAllowed = catalog.contains("BASIC"); // true
 boolean adminAllowed = catalog.contains("ADMIN"); // false
 ~~~
 
-Nếu chuỗi người dùng đưa vào chưa được chuẩn hóa thì phải dùng **cùng một quy tắc chuẩn hóa** ở điểm kiểm tra. Ví dụ, khi nghiệp vụ xác định mã là ASCII không phân biệt hoa/thường:
+If user-supplied strings are not yet normalized, apply the **exact same normalization rule** at the check site. For example, when business rules define codes as case-insensitive ASCII:
 
 ~~~java
 var requested = " basic ";
@@ -146,33 +146,33 @@ var normalizedRequest = requested.strip().toUpperCase(Locale.ROOT);
 var accepted = catalog.contains(normalizedRequest);
 ~~~
 
-Cần kiểm tra `requested != null` hoặc xử lý null theo hợp đồng trước khi gọi `strip()`. Đừng nhầm việc một tập **không chứa null** với việc phương thức `contains(null)` trên mọi triển khai đều phải trả `false`; một số unmodifiable set từ các factory có thể ném `NullPointerException` khi kiểm tra null. Hãy xác thực đầu vào trước.
+Check `requested != null` or handle `null` per contract before calling `strip()`. Do not confuse a set **not containing `null`** with `contains(null)` always returning `false` across all implementations; some unmodifiable sets from factory methods throw `NullPointerException` when queried with `null`. Validate inputs beforehand.
 
-### 4.3. Đừng dùng thứ tự duyệt của set làm thứ tự hiển thị
+### 4.3. Do Not Use Set Iteration Order as Display Order
 
 ~~~java
 var catalog = Set.copyOf(List.of("PLUS", "BASIC"));
-// Không dựa vào System.out.println(catalog) để có thứ tự cố định.
+// Do not rely on System.out.println(catalog) for a fixed order.
 var sortedForDisplay = new TreeSet<>(catalog);
 System.out.println(sortedForDisplay); // [BASIC, PLUS]
 ~~~
 
-`TreeSet` dùng thứ tự tự nhiên của chuỗi ở ví dụ này. Trong một giao diện thực tế có thứ tự ưu tiên nghiệp vụ, hãy lưu **danh sách thứ tự hiển thị riêng** hoặc sort bằng comparator của nghiệp vụ. Bản chất của `Set` là kiểm tra tính duy nhất/tư cách thành viên, **không phải quản lý thứ tự các hạng mục**.
+`TreeSet` uses natural string ordering in this example. In a real UI with a business priority order, store a **separate display-order list** or sort with a business comparator. A `Set`'s nature is checking uniqueness/membership, **not managing item ordering**.
 
-### 4.4. Danh mục rỗng có hợp lệ không?
+### 4.4. Is an Empty Catalog Valid?
 
 ~~~java
-var emptyCatalog = Set.<String>of();      // Set<String> rỗng
-var emptyCopy = Set.copyOf(List.<String>of()); // Set<String> rỗng
+var emptyCatalog = Set.<String>of();      // empty Set<String>
+var emptyCopy = Set.copyOf(List.<String>of()); // empty Set<String>
 ~~~
 
-Cả hai hợp lệ về Java. Nhưng “danh mục rỗng” có được phép trong ứng dụng hay không phụ thuộc nghiệp vụ. Ví dụ, tập tính năng bật có thể rỗng; danh mục loại sản phẩm bắt buộc có ít nhất một mã thì nên kiểm tra `isEmpty()` và từ chối cấu hình nếu rỗng.
+Both are valid Java. Whether an "empty catalog" is permitted in the application depends on business rules. For instance, an enabled-features set may be empty; a product-category catalog requiring at least one code should check `isEmpty()` and reject the configuration if empty.
 
-## 5. Dùng `Set.copyOf` cho tập quyền hạn
+## 5. Using `Set.copyOf` for Permission Sets
 
-### 5.1. Quyền là một tập giá trị, không phải danh sách có thứ tự
+### 5.1. Permissions Are a Value Set, Not an Ordered List
 
-Với các quyền được khai báo dưới dạng enum:
+With permissions declared as an enum:
 
 ~~~java
 enum Permission {
@@ -182,7 +182,7 @@ enum Permission {
 }
 ~~~
 
-Một tập quyền phù hợp để kiểm tra:
+A permission set suited for checking:
 
 ~~~java
 var mutableGrants = EnumSet.of(
@@ -193,19 +193,19 @@ Set<Permission> grantedSnapshot = Set.copyOf(mutableGrants);
 boolean canEdit = grantedSnapshot.contains(Permission.EDIT_REPORT);
 ~~~
 
-Lợi ích:
+Benefits:
 
-- `EnumSet` là một tập enum **có thể sửa** để xây dựng tập quyền trong logic nội bộ.
-- `Set.copyOf` tạo kết quả **không thể sửa** từ tập quyền đã chốt.
-- Kiểu `Permission` giúp tránh nhập nhằng với các chuỗi tự do như `"edit"`, `"EDIT"`.
-- `contains` nêu ý nghĩa kiểm tra quyền và không phụ thuộc thứ tự phần tử.
-- Mã nhận `Set<Permission>` không có quyền sửa tập snapshot qua API của nó.
+- `EnumSet` is a **mutable** enum set for assembling permissions in internal logic.
+- `Set.copyOf` produces an **unmodifiable** result from the finalized permission set.
+- The `Permission` type avoids ambiguity from free-form strings like `"edit"`, `"EDIT"`.
+- `contains` expresses permission checks clearly without depending on element order.
+- Code receiving `Set<Permission>` has no way to modify the snapshot via its API.
 
-Nhưng **không nên hiểu** rằng chỉ riêng `Set.copyOf` là một hệ thống phân quyền an toàn. Tập quyền phải được lấy từ nguồn tin cậy ở phía server và được kiểm tra tại điểm thực thi hành động. Bất kỳ tập quyền do client tự gửi lên đều phải được xác minh, không được tin tưởng chỉ vì nó đã được copy thành unmodifiable.
+However, **do not assume** `Set.copyOf` alone constitutes a secure authorization system. Permission sets must come from a trusted server-side source and be enforced at the point of action execution. Any permission set sent up by a client must be verified, never trusted merely because it was copied into an unmodifiable set.
 
-### 5.2. Lưu ý quan trọng về thu hồi quyền
+### 5.2. Important Note on Permission Revocation
 
-Nếu tập nguồn thay đổi sau khi tạo snapshot, snapshot **không tự thay đổi**:
+If the source set changes after the snapshot is created, the snapshot **does not change automatically**:
 
 ~~~java
 var currentGrants = EnumSet.of(
@@ -215,75 +215,75 @@ var currentGrants = EnumSet.of(
 Set<Permission> snapshot = Set.copyOf(currentGrants);
 currentGrants.remove(Permission.EDIT_REPORT);
 
-// snapshot.contains(Permission.EDIT_REPORT) vẫn là true.
+// snapshot.contains(Permission.EDIT_REPORT) is still true.
 var freshSnapshot = Set.copyOf(currentGrants);
-// freshSnapshot.contains(Permission.EDIT_REPORT) là false.
+// freshSnapshot.contains(Permission.EDIT_REPORT) is false.
 ~~~
 
-Đây không phải lỗi của `Set.copyOf` — đây là **đặc điểm snapshot**, rất hữu ích cho tính nhất quán của dữ liệu. Tuy nhiên, với bảo mật, snapshot cũ có thể trở nên **lạc hậu** khi quyền bị thu hồi.
+This is not a bug in `Set.copyOf` — it is its **snapshot characteristic**, very useful for data consistency. For security, however, an old snapshot can become **stale** when permissions are revoked.
 
-Thiết kế phân quyền phải xác định rõ:
+Authorization design must explicitly specify:
 
-- **Thời điểm** lấy quyền: đầu request, khi tạo session, khi kiểm tra mỗi thao tác hay theo chu kỳ.
-- **Nguồn sự thật**: database quyền, dịch vụ IAM, policy engine hoặc cấu hình server đáng tin cậy.
-- **Khi nào cần làm mới/invalidate** snapshot: đổi vai trò, thu hồi quyền, cập nhật policy.
-- **Độ trễ thu hồi quyền chấp nhận được** theo độ nhạy của hành động.
-- Có cần **kiểm tra lại quyền tại điểm thực thi** thay vì dựa vào tập quyền đã gắn trên giao diện từ trước hay không.
+- **When** permissions are fetched: start of request, session creation, per-operation check, or periodically.
+- **Source of truth**: permissions database, IAM service, policy engine, or trusted server config.
+- **When to refresh/invalidate** snapshots: role change, permission revocation, policy update.
+- **Acceptable revocation latency** based on action sensitivity.
+- Whether **re-checking permissions at execution time** is needed instead of relying on permissions attached earlier in the UI.
 
-Đối với thao tác nhạy cảm, không dùng một snapshot sống vô thời hạn nếu nghiệp vụ yêu cầu thu hồi quyền có hiệu lực ngay. Muốn cập nhật tập quyền, hãy **tạo một snapshot mới rồi thay tham chiếu được công bố**, hoặc đánh giá lại quyền từ nguồn tin cậy, thay vì cố gọi `add/remove` trên snapshot cũ.
+For sensitive operations, do not hold an indefinitely long-lived snapshot if business rules require revocations to take effect immediately. To update a permission set, **create a new snapshot and swap the published reference**, or re-evaluate permissions from the trusted source rather than trying to call `add`/`remove` on the old snapshot.
 
-### 5.3. Bản sao không thay cho việc kiểm tra nguồn cấp quyền
+### 5.3. A Copy Does Not Replace Checking the Grant Source
 
-Một ứng dụng có thể hiển thị nút “Duyệt” chỉ khi `permissions.contains(APPROVE_REPORT)`. Tuy nhiên, backend vẫn cần kiểm tra quyền khi nhận request duyệt. Ẩn một nút trên giao diện không phải biện pháp thực thi phân quyền.
+An application might show an "Approve" button only when `permissions.contains(APPROVE_REPORT)`. Still, the backend must verify the permission when receiving the approval request. Hiding a UI button is not authorization enforcement.
 
-Ví dụ mã minh họa bên server:
+Illustrative server-side code example:
 
 ~~~java
 static void approveReport(Set<Permission> currentPermissions) {
     if (!currentPermissions.contains(Permission.APPROVE_REPORT)) {
         throw new SecurityException("Approval permission required");
     }
-    // Thực hiện xử lý sau khi kiểm tra policy thích hợp.
+    // Perform processing after appropriate policy checks.
 }
 ~~~
 
-Đây là một phương thức minh họa cần đặt trong lớp chứa `Permission`, không phải tệp Java độc lập. Tham số `currentPermissions` chỉ nên được cung cấp bởi **bộ phận xác thực/phân quyền tin cậy**, không lấy trực tiếp từ body request hoặc tham số của client.
+This is an illustrative method meant to sit in the class declaring `Permission`, not a standalone Java file. The `currentPermissions` parameter must only be supplied by a **trusted authentication/authorization component**, never taken directly from a client's request body or parameters.
 
-### 5.4. `EnumSet.copyOf` và `Set.copyOf` không giống nhau
+### 5.4. `EnumSet.copyOf` and `Set.copyOf` Are Not the Same
 
 ~~~java
 var working = EnumSet.of(Permission.VIEW_REPORT);
-var anotherWorking = EnumSet.copyOf(working); // EnumSet mutable
+var anotherWorking = EnumSet.copyOf(working); // Mutable EnumSet
 var published = Set.copyOf(working);         // Unmodifiable Set
 ~~~
 
-`EnumSet.copyOf` phù hợp nếu cần bản sao **mutable** của tập enum để thao tác nội bộ. `Set.copyOf` phù hợp để **xuất bản bản sao unmodifiable**.
+`EnumSet.copyOf` fits when you need a **mutable** copy of an enum set for internal manipulation. `Set.copyOf` fits for **publishing an unmodifiable copy**.
 
-Cần lưu ý: `EnumSet.copyOf(Collection)` có các quy tắc riêng về việc suy ra enum type khi collection rỗng; với tập rỗng mới, có thể chủ động dùng `EnumSet.noneOf(Permission.class)`. `Set.copyOf` chấp nhận collection rỗng và trả set rỗng không thể sửa.
+Note: `EnumSet.copyOf(Collection)` has specific rules for inferring the enum type when the collection is empty; for a fresh empty set, you can explicitly use `EnumSet.noneOf(Permission.class)`. `Set.copyOf` accepts an empty collection and returns an empty unmodifiable set.
 
-## 6. Ranh giới null, trùng lặp và kiểu phần tử
+## 6. Boundaries for Null, Duplicates, and Element Types
 
-### 6.1. `null` phải được xử lý trước khi tạo snapshot
+### 6.1. `null` Must Be Handled Before Creating a Snapshot
 
 ~~~java
 var raw = Arrays.asList("BASIC", null);
 // Set.copyOf(raw); // NullPointerException
 ~~~
 
-`Set.copyOf(null)` cũng ném `NullPointerException` vì collection nguồn là null.
+`Set.copyOf(null)` also throws `NullPointerException` because the source collection is `null`.
 
-Với quyền enum, một phần tử `null` thường là dữ liệu không hợp lệ và cần bị từ chối. Không nên tự âm thầm loại null khi điều đó có thể che giấu lỗi ánh xạ quyền:
+With enum permissions, a `null` element is usually invalid data and must be rejected. Do not silently drop `null` when doing so could hide a permission-mapping bug:
 
 ~~~java
 static Set<Permission> publishGrants(Collection<Permission> trusted) {
     Objects.requireNonNull(trusted, "trusted grants");
-    return Set.copyOf(trusted); // Từ chối null permission.
+    return Set.copyOf(trusted); // Rejects null permissions.
 }
 ~~~
 
-Đây là phương thức minh họa với `Permission` là enum. Nó **không xác minh tính hợp lệ của nguồn cấp quyền**: nếu nguồn không đáng tin, cần kiểm tra xác thực/policy ở một tầng khác.
+This is an illustrative method with `Permission` as an enum. It **does not verify the trustworthiness of the grant source**: if the source is untrusted, authentication/policy checks are required in another layer.
 
-### 6.2. Trùng lặp trong catalog và tập quyền
+### 6.2. Duplicates in Catalogs and Permission Sets
 
 ~~~java
 var repeatedCodes = List.of("BASIC", "BASIC", "PLUS");
@@ -291,16 +291,16 @@ var catalog = Set.copyOf(repeatedCodes);
 System.out.println(catalog.size()); // 2
 ~~~
 
-Nếu trùng mã là bình thường, việc gom thành set là hợp lý. Nếu trùng trong cấu hình nghĩa là dữ liệu hỏng, hãy phát hiện trùng *trước* khi tạo set, hoặc đối chiếu kích thước sau khi copy với số phần tử đầu vào (với dữ liệu đã được chuẩn hóa và không chứa null). Mọi kiểm tra này cần được viết theo **quy tắc bằng nhau** của kiểu phần tử.
+If duplicate codes are normal, collapsing into a set makes sense. If duplicates in configuration mean corrupted data, detect duplicates *before* creating the set, or compare the post-copy size against the input count (for already normalized, null-free data). Any such check must align with the **equality rule** of the element type.
 
-### 6.3. Đừng dùng phần tử mutable làm khóa/tư cách thành viên nếu có thể tránh
+### 6.3. Avoid Mutable Elements for Keys/Membership Whenever Possible
 
-`HashSet` và nhiều kiểu set phụ thuộc `equals`/`hashCode` của phần tử. Nếu một phần tử mutable thay đổi dữ liệu dùng để tính hash sau khi đã nằm trong tập, những lần gọi `contains` có thể cho kết quả không mong muốn. `Set.copyOf` không biến phần tử mutable thành immutable.
+`HashSet` and many set types depend on elements' `equals`/`hashCode`. If a mutable element alters data used to compute its hash after already being placed in the set, `contains` calls can produce unexpected results. `Set.copyOf` does not turn mutable elements into immutable ones.
 
-Với danh mục, ưu tiên **String mã đã chuẩn hóa**, enum hoặc value object bất biến đúng nghĩa. Với tập quyền, **enum** thường phù hợp: giá trị có danh tính ổn định, không có dữ liệu mutable trong chính mỗi hằng quyền.
+For catalogs, prefer **normalized code `String`s**, enums, or properly designed immutable value objects. For permission sets, **enums** usually fit well: values have stable identity, with no mutable data inside each permission constant.
 
 ~~~java
-// Dữ liệu danh mục bất biến đơn giản:
+// Simple immutable catalog entry:
 record FeatureCode(String value) {
     FeatureCode {
         Objects.requireNonNull(value, "value");
@@ -308,15 +308,15 @@ record FeatureCode(String value) {
 }
 ~~~
 
-Ví dụ record trên chỉ bất biến nông; ở đây `String` là immutable nên thành phần `value` ổn định. Không biến record thành “bảo đảm bất biến sâu” nếu record có thành phần là `List` mutable hoặc object mutable khác.
+This record example is only shallowly immutable; here `String` is immutable, so the `value` component is stable. Do not treat a record as a "deep immutability guarantee" if the record holds a mutable `List` or other mutable object component.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ Program
 
-Ví dụ dưới đây kiểm tra trực tiếp hai ứng dụng của `Set.copyOf`:
+The example below directly exercises two applications of `Set.copyOf`:
 
-- Danh mục mã: chuẩn hóa, gộp bản ghi trùng, sắp xếp riêng để hiển thị, không thay đổi sau khi dữ liệu nguồn được thêm phần tử.
-- Tập quyền: snapshot ban đầu, thu hồi quyền trong tập nguồn, kiểm tra snapshot cũ và snapshot mới, ngăn sửa qua API.
-- So sánh với `Collections.unmodifiableSet`: một view có thể phản ánh thay đổi của backing collection.
+- Code catalog: normalize, collapse duplicate records, sort separately for display, unaffected after new items are added to source data.
+- Permission set: initial snapshot, revoking a permission in the source set, checking old and new snapshots, blocking modification through the API.
+- Comparison with `Collections.unmodifiableSet`: a view that reflects changes to the backing collection.
 
 ~~~java
 // File: SetCopyOfCatalogPermissionsDemo.java
@@ -394,14 +394,14 @@ public class SetCopyOfCatalogPermissionsDemo {
 }
 ~~~
 
-Lưu tệp dưới tên `SetCopyOfCatalogPermissionsDemo.java`, sau đó biên dịch/chạy với JDK 17 trở lên:
+Save the file as `SetCopyOfCatalogPermissionsDemo.java`, then compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 SetCopyOfCatalogPermissionsDemo.java
 java SetCopyOfCatalogPermissionsDemo
 ~~~
 
-Kết quả stdout đã kiểm thử:
+Tested stdout result:
 
 ~~~text
 catalog sorted = [BASIC, PLUS]
@@ -416,158 +416,158 @@ snapshot mutation blocked = true
 read-only view reflects WRITE = true
 ~~~
 
-Giải thích theo thứ tự:
+Explanation in order:
 
-1. `publishCatalog` chuẩn hóa `" basic "` và `"basic"` thành `"BASIC"`, nên danh mục có hai mã duy nhất. `TreeSet` chỉ được dùng để in ra thứ tự ổn định `[BASIC, PLUS]`.
-2. `catalog.contains("BASIC")` trả true. Sau khi `incoming.add("ADMIN")`, snapshot vẫn không chứa ADMIN.
-3. `Set.copyOf(List.of("A","A","B"))` có hai phần tử, không phát sinh lỗi trùng như `Set.of("A","A","B")`.
-4. `Arrays.asList("A", null)` tạo danh sách có phần tử null để thử chính sách của **`Set.copyOf`**; ngoại lệ `NullPointerException` được bắt có chủ đích.
-5. `grantedSnapshot` có quyền EDIT ở thời điểm xuất bản. Khi gọi `currentGrants.remove(EDIT_REPORT)`, snapshot cũ **vẫn** có quyền ấy. `updatedSnapshot` được tạo từ nguồn sau thu hồi thì không chứa EDIT.
-6. `grantedSnapshot.remove(EDIT_REPORT)` bị chặn bằng `UnsupportedOperationException`. Việc có tham chiếu đến một `Set<Permission>` không đồng nghĩa người nhận được sửa quyền hiệu lực đã xuất bản.
-7. `Collections.unmodifiableSet(backing)` là view: khi `backing` thêm `"WRITE"`, view thấy giá trị này. Đó là khác biệt quan trọng với `Set.copyOf`.
+1. `publishCatalog` normalizes `" basic "` and `"basic"` to `"BASIC"`, so the catalog has two unique codes. `TreeSet` is used solely to print the stable order `[BASIC, PLUS]`.
+2. `catalog.contains("BASIC")` returns `true`. After `incoming.add("ADMIN")`, the snapshot still does not contain `ADMIN`.
+3. `Set.copyOf(List.of("A","A","B"))` has two elements, without throwing a duplicate error like `Set.of("A","A","B")`.
+4. `Arrays.asList("A", null)` builds a list with a `null` element to test **`Set.copyOf`**'s policy; `NullPointerException` is intentionally caught.
+5. `grantedSnapshot` includes `EDIT` at publication time. When `currentGrants.remove(EDIT_REPORT)` is called, the old snapshot **still** has that permission. `updatedSnapshot` created from the post-revocation source does not contain `EDIT`.
+6. `grantedSnapshot.remove(EDIT_REPORT)` is blocked with `UnsupportedOperationException`. Holding a reference to a `Set<Permission>` does not allow the recipient to modify already-published effective permissions.
+7. `Collections.unmodifiableSet(backing)` is a view: when `backing` adds `"WRITE"`, the view sees that value. That is an important difference from `Set.copyOf`.
 
-Chương trình cố ý chỉ in kích thước, kết quả `contains` và danh sách **đã sắp xếp**. Nó không dựa vào thứ tự duyệt ngẫu nhiên của một unmodifiable set.
+The program intentionally prints only sizes, `contains` checks, and a **sorted** list. It does not rely on the random iteration order of an unmodifiable set.
 
-## 8. Thiết kế cập nhật và công bố tập quyền
+## 8. Designing Updates and Publishing Permission Sets
 
-### 8.1. Không cập nhật một snapshot bằng cách mutate
+### 8.1. Do Not Update a Snapshot by Mutating It
 
-Cách tư duy không phù hợp:
+Unsuitable mindset:
 
 ~~~java
 Set<Permission> currentPermissions = Set.copyOf(source);
-// currentPermissions.add(Permission.APPROVE_REPORT); // Không được hỗ trợ.
+// currentPermissions.add(Permission.APPROVE_REPORT); // Unsupported.
 ~~~
 
-Khi cần thay đổi quyền, tạo một tập làm việc rồi xuất bản snapshot mới:
+When permissions need to change, build a working set and publish a new snapshot:
 
 ~~~java
 var mutable = EnumSet.of(Permission.VIEW_REPORT);
 mutable.add(Permission.EDIT_REPORT);
 Set<Permission> published = Set.copyOf(mutable);
 
-// Khi policy có thay đổi:
+// When policy changes:
 mutable.remove(Permission.EDIT_REPORT);
 Set<Permission> newer = Set.copyOf(mutable);
 ~~~
 
-Tham chiếu `published` vẫn giữ tập cũ; `newer` là tập mới. Nếu nhiều thành phần đọc tập quyền trong một service, cần có cơ chế **công bố tham chiếu mới** phù hợp với mô hình đồng thời và quy tắc hiệu lực của quyền.
+The `published` reference still holds the old set; `newer` is the new set. If multiple components read the permission set in a service, a mechanism to **publish the new reference** fitting the concurrency model and permission-effectivity rules is needed.
 
-### 8.2. Công bố snapshot an toàn giữa các luồng
+### 8.2. Safe Cross-Thread Snapshot Publication
 
-Một cách tổng quát để công bố một tập đã được xây dựng là giữ tham chiếu trong `AtomicReference<Set<Permission>>`:
+A general way to publish an already constructed set is holding the reference in an `AtomicReference<Set<Permission>>`:
 
 ~~~java
-// Mã minh họa khi Permission đã được khai báo.
+// Illustrative code when Permission is already declared.
 var current = new java.util.concurrent.atomic.AtomicReference<Set<Permission>>(
         Set.of(Permission.VIEW_REPORT));
 
-// Khi tính được tập quyền từ nguồn tin cậy:
+// When computing permissions from a trusted source:
 var nextPermissions = Set.copyOf(
         EnumSet.of(Permission.VIEW_REPORT, Permission.EDIT_REPORT));
 current.set(nextPermissions);
 
-// Tại nơi đọc:
+// At read sites:
 var snapshot = current.get();
 var mayEdit = snapshot.contains(Permission.EDIT_REPORT);
 ~~~
 
-Thao tác `set/get` công bố/tham chiếu snapshot qua một biến tham chiếu an toàn với đồng thời; không cần mutate collection sau khi xuất bản. Tuy nhiên, **điều này không tự giải quyết tính mới của dữ liệu, xác thực người dùng, quyền của từng đối tượng hay bảo đảm thu hồi quyền ngay lập tức**. Việc tính lại policy, xác minh nguồn và kiểm soát thời điểm cập nhật vẫn là trách nhiệm riêng của hệ thống.
+`set`/`get` publish/read the snapshot through a concurrency-safe reference variable; no mutation of the collection is needed after publication. However, **this does not automatically solve data freshness, user authentication, per-object authorization, or instant permission revocation guarantees**. Re-evaluating policies, verifying sources, and controlling update timing remain separate system responsibilities.
 
-### 8.3. Đừng coi trạng thái quyền lưu lâu là nguồn chân lý
+### 8.3. Do Not Treat Long-Lived Permission State as the Source of Truth
 
-Với quyền có thể thu hồi trong runtime, một snapshot có thể hợp lệ **tại thời điểm T1** nhưng không còn hợp lệ **tại T2**. Nếu hệ thống kiểm tra quyền theo snapshot T1 ở T2 mà không có cơ chế làm mới, nguy cơ là **cấp quyền dựa trên dữ liệu cũ**. Hãy gắn snapshot với vòng đời phù hợp: request, session có cơ chế invalidation, phiên bản policy, hoặc kiểm tra trực tiếp từ nguồn xác thực theo yêu cầu bảo mật.
+For permissions that can be revoked at runtime, a snapshot valid **at time T1** may no longer be valid **at T2**. If the system checks permissions against the T1 snapshot at T2 without a refresh mechanism, the risk is **authorizing based on stale data**. Bind snapshots to an appropriate lifecycle: per-request, session with invalidation, policy version, or direct evaluation from the authoritative source per security requirements.
 
-Đối với ứng dụng web, việc ẩn/hiện nút dựa trên tập quyền trên client chỉ là **trải nghiệm giao diện**, không phải enforcement. Server cần kiểm tra ủy quyền trước khi thực hiện thao tác nhạy cảm, bằng dữ liệu và policy hiện hành phù hợp.
+For web applications, showing/hiding buttons on the client based on a permission set is solely **UI experience**, not enforcement. The server must check authorization before executing sensitive operations using current data and policy.
 
-## 9. Giá trị rỗng, thứ tự, phân biệt catalog với workflow
+## 9. Empty Values, Order, and Distinguishing Catalogs from Workflows
 
-### 9.1. Tập rỗng
+### 9.1. Empty Sets
 
-Tập rỗng có thể biểu thị “không có quyền” hoặc “không có giá trị nào được bật”:
+An empty set can represent "no permissions" or "no values enabled":
 
 ~~~java
 Set<Permission> none = Set.of();
 var noCodes = Set.<String>of();
 ~~~
 
-`Set.copyOf` trên collection rỗng cũng hợp lệ. Việc hợp lệ về Java không có nghĩa ứng dụng nên cho phép cấu hình không có bất kỳ danh mục nào; cần kiểm tra theo nghiệp vụ. Đối với phân quyền, mặc định không có quyền có thể hợp lý, nhưng phải dựa vào chính sách an toàn đã được xác định.
+`Set.copyOf` on an empty collection is also valid. Being valid in Java does not mean the application should permit a configuration with no catalog entries; validate according to business logic. For authorization, defaulting to no permissions can be reasonable, provided it follows an explicit security policy.
 
-### 9.2. Không dùng set để quản lý mức ưu tiên
+### 9.2. Do Not Use a Set to Manage Precedence Levels
 
-Giả sử danh mục có thứ tự hiển thị **BASIC → PLUS → PRO**. `Set.copyOf` phù hợp để kiểm tra mã có hợp lệ hay không nhưng không duy trì thứ tự hiển thị đó. Nếu cần thứ tự, nên lưu thêm `List<String>` theo thứ tự mong muốn hoặc sắp xếp với comparator rõ ràng.
+Suppose a catalog has a display order **BASIC → PLUS → PRO**. `Set.copyOf` is suitable for validating whether a code is valid, yet does not maintain that display order. If order is needed, additionally store a `List<String>` in the desired order or sort with an explicit comparator.
 
-Tương tự, nếu quy trình duyệt quyền phải thực hiện theo thứ tự, tập quyền không phải một workflow engine. `Set.copyOf` chỉ thể hiện **tư cách thành viên trong một tập giá trị**, không thể hiện trình tự thao tác hay ràng buộc “đã được phê duyệt bởi ai”.
+Similarly, if an approval workflow must proceed in sequence, a permission set is not a workflow engine. `Set.copyOf` only expresses **membership in a set of values**, not step sequencing or constraints like "who already approved".
 
-### 9.3. Khi thay đổi catalog
+### 9.3. When Changing a Catalog
 
-Nếu cấu hình catalog thay đổi, phải tạo tập mới:
+If catalog configuration changes, a new set must be created:
 
 ~~~java
 var oldCodes = Set.copyOf(List.of("BASIC", "PLUS"));
 var newCodes = Set.copyOf(List.of("BASIC", "PLUS", "PRO"));
 
-// oldCodes vẫn không có PRO.
+// oldCodes still lacks PRO.
 ~~~
 
-Cần xác định các thành phần tiêu thụ **đọc snapshot nào**, và tại thời điểm nào giá trị mới có hiệu lực. Với cấu hình được cập nhật nóng, cần quy trình thay tham chiếu hoặc làm mới theo vòng đời thay vì giả định bản sao cũ tự được cập nhật.
+Determine **which snapshot** consumers read, and at what moment new values take effect. With hot-reloaded configuration, a reference-swap or lifecycle-refresh workflow is needed rather than assuming old copies update automatically.
 
-## 10. Bảo đảm và giới hạn: không nhầm unmodifiable với immutable toàn hệ thống
+## 10. Guarantees and Limits: Do Not Confuse Unmodifiable with System-Wide Immutability
 
-### 10.1. Unmodifiable không phải deep immutable
+### 10.1. Unmodifiable Is Not Deeply Immutable
 
 ~~~java
 var mutableName = new StringBuilder("A");
 var snapshot = Set.copyOf(List.of(mutableName));
 mutableName.append("B");
-// Phần tử được giữ vẫn là cùng object StringBuilder đã thay đổi.
+// The retained element is still the same mutated StringBuilder object.
 ~~~
 
-Đây là ví dụ cho thấy phần tử mutable có thể đổi trạng thái, **không phải một khuyến nghị đặt `StringBuilder` vào set**. Nếu trạng thái phần tử tham gia `equals`/`hashCode`, thay đổi nó sau khi đưa vào set còn có thể làm các phép `contains`/tra cứu hoạt động không như kỳ vọng.
+This example shows that a mutable element can change state, **not a recommendation to put `StringBuilder` in a set**. If element state participates in `equals`/`hashCode`, mutating it after placing it in a set can cause `contains`/lookup calls to behave unexpectedly.
 
-Khi làm danh mục và tập quyền, hãy ưu tiên các phần tử bất biến như `String` đã chuẩn hóa, enum hoặc value object bất biến được thiết kế đúng cách.
+When building catalogs and permission sets, prefer immutable elements such as normalized `String`s, enums, or properly designed immutable value objects.
 
-### 10.2. `Set.copyOf` không tự xử lý race khi nguồn đang thay đổi
+### 10.2. `Set.copyOf` Does Not Automatically Handle Races While Source Mutates
 
-Lấy bản sao từ một collection đang bị luồng khác sửa đồng thời **không tự tạo giao dịch atomic**. Tùy collection/đường duyệt, có thể gặp kết quả không mong muốn hoặc ngoại lệ. Cần điều phối đọc/ghi nguồn, sử dụng snapshot ổn định hoặc cấu trúc dữ liệu thread-safe phù hợp.
+Copying from a collection being concurrently mutated by another thread **does not automatically form an atomic transaction**. Depending on the collection/traversal path, unexpected results or exceptions can occur. Coordinate reads/writes on the source, use a stable snapshot, or use an appropriate thread-safe data structure.
 
-Việc kết quả unmodifiable giúp giảm nhiều lỗi do sửa cấu trúc sau khi công bố, nhưng không thay thế cơ chế đồng bộ, không làm các phần tử mutable thread-safe và không thay thế authorization policy.
+Having an unmodifiable result reduces many bugs from structural mutation after publication, yet does not replace synchronization, make mutable elements thread-safe, or replace authorization policy.
 
-### 10.3. Không dựa vào danh tính của tập kết quả
+### 10.3. Do Not Rely on the Resulting Set's Identity
 
-Nếu nguồn đã là một unmodifiable set phù hợp, `Set.copyOf` có thể trả chính nguồn. Các unmodifiable sets từ factory có đặc tính *value-based*: không nên dùng `==` để kiểm tra xem một snapshot mới có được cấp phát hay không, cũng không nên khóa đồng bộ trên đối tượng set đó.
+If the source is already a suitable unmodifiable set, `Set.copyOf` may return the source itself. Unmodifiable sets from factories are *value-based*: do not use `==` to test whether a new snapshot was allocated, and do not synchronize on the set object itself.
 
-Kiểm thử bằng **giá trị và hành vi**:
+Test by **values and behavior**:
 
 ~~~java
 var a = Set.copyOf(List.of("BASIC", "PLUS"));
 var b = Set.of("PLUS", "BASIC");
 
-System.out.println(a.equals(b)); // true; Set equality không phụ thuộc thứ tự
+System.out.println(a.equals(b)); // true; Set equality is order-independent
 ~~~
 
-Những kiểm thử quan trọng khác: không nhận null, không cho sửa, không phản ánh sửa đổi collection nguồn, và xử lý đúng khi policy/catalog được cập nhật.
+Other important tests: rejects `null`, unmodifiable, does not reflect source collection edits, and handles policy/catalog updates correctly.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Ngộ nhận | Sự thật và cách khắc phục |
+| Misconception | Fact and Fix |
 | --- | --- |
-| “`Set.copyOf` chỉ bọc một view nên nguồn đổi thì copy đổi theo.” | Không. Kết quả không phản ánh các thao tác sửa nguồn sau khi copy; wrapper `Collections.unmodifiableSet` mới là read-only view. |
-| “`Set.copyOf` và `Set.of` xử lý đầu vào trùng giống nhau.” | `Set.copyOf` gom phần tử bằng nhau; `Set.of` từ chối đối số trùng. |
-| “`Set.copyOf` tự bỏ phần tử `null`.” | Sai. Phần tử `null` làm phát sinh `NullPointerException`. |
-| “Danh mục tạo từ `Set.copyOf` giữ thứ tự file cấu hình.” | Không được bảo đảm. Dùng danh sách thứ tự hoặc comparator khi hiển thị. |
-| “Tập quyền không thể sửa là tập quyền luôn mới.” | Sai. Snapshot có thể cũ nếu quyền nguồn đã bị thu hồi. |
-| “Dùng `var` làm phần tử thành `Object` hoặc làm set mutable.” | Sai. `var` chỉ suy luận kiểu tĩnh từ initializer, không thay đổi hợp đồng `Set.copyOf`. |
-| “`EnumSet.copyOf` và `Set.copyOf` đều unmodifiable.” | Sai. `EnumSet.copyOf` tạo bản sao enum set mutable, `Set.copyOf` trả unmodifiable set. |
-| “Unmodifiable set bảo đảm object phần tử không đổi.” | Sai. Không có deep copy mặc định. |
-| “Có thể tin quyền do client gửi vì đã biến thành `Set.copyOf`.” | Sai. Không thể dùng copy thay xác minh nguồn quyền hay kiểm tra ở server. |
-| “Khi quyền bị thu hồi, bản sao cũ cũng mất quyền đó.” | Sai. Phải làm mới/đổi snapshot hoặc đánh giá lại từ nguồn tin cậy. |
-| “Tập đã copy chắc chắn có object identity mới.” | Không được giả định; API có thể tái sử dụng nguồn phù hợp. |
-| “Set thích hợp để biểu diễn thứ tự duyệt danh mục.” | Sai nếu cần thứ tự xác định; set dùng cho tính duy nhất và kiểm tra thành viên. |
+| "`Set.copyOf` just wraps a view, so when the source changes the copy changes." | No. The result does not reflect source edits after copying; `Collections.unmodifiableSet` is the read-only view wrapper. |
+| "`Set.copyOf` and `Set.of` handle duplicate inputs the same way." | `Set.copyOf` merges equal elements; `Set.of` rejects duplicate arguments. |
+| "`Set.copyOf` automatically drops `null` elements." | False. A `null` element triggers `NullPointerException`. |
+| "A catalog built from `Set.copyOf` keeps config file order." | Not guaranteed. Use an ordered list or comparator for display. |
+| "An unmodifiable permission set is always up-to-date." | False. A snapshot can be stale if source permissions were revoked. |
+| "Using `var` turns elements into `Object` or makes the set mutable." | False. `var` only infers static type from the initializer; it does not change `Set.copyOf`'s contract. |
+| "`EnumSet.copyOf` and `Set.copyOf` are both unmodifiable." | False. `EnumSet.copyOf` creates a mutable enum set copy; `Set.copyOf` returns an unmodifiable set. |
+| "An unmodifiable set ensures element objects cannot change." | False. No deep copy by default. |
+| "Client-sent permissions can be trusted once wrapped in `Set.copyOf`." | False. Copying cannot substitute for verifying grant sources or server-side checks. |
+| "When a permission is revoked, old copies lose that permission too." | False. You must refresh/swap snapshots or re-evaluate from a trusted source. |
+| "A copied set definitely has a new object identity." | Do not assume; the API may reuse a suitable source. |
+| "A Set is suitable for representing catalog iteration order." | False if deterministic order is needed; sets are for uniqueness and membership checks. |
 
-## 12. Bài tập tự kiểm tra và đáp án
+## 12. Self-Check Exercises and Answers
 
-### Câu 1 — Sau khi thay đổi nguồn
+### Question 1 — After Modifying the Source
 
 ~~~java
 var source = new HashSet<>(Set.of("A", "B"));
@@ -575,32 +575,32 @@ var published = Set.copyOf(source);
 source.add("C");
 ~~~
 
-**Hỏi:** `published.contains("C")` bằng gì?
+**Question:** What is `published.contains("C")`?
 
-**Đáp án:** `false`. `Set.copyOf` là snapshot về các phần tử, không phải view của `source`.
+**Answer:** `false`. `Set.copyOf` is an element snapshot, not a view of `source`.
 
-### Câu 2 — Danh sách trùng
+### Question 2 — List with Duplicates
 
 ~~~java
 var codes = Set.copyOf(List.of("BASIC", "BASIC", "PRO"));
 ~~~
 
-**Hỏi:** `codes.size()` bằng mấy, có lỗi không?
+**Question:** What is `codes.size()`, and is there an error?
 
-**Đáp án:** `2`; không có lỗi trùng. Tuy nhiên, nếu trùng mã là lỗi nghiệp vụ, phải phát hiện nó bằng validation riêng.
+**Answer:** `2`; no duplicate error. However, if duplicate codes are a business error, detect them via separate validation.
 
-### Câu 3 — Chính sách null
+### Question 3 — Null Policy
 
 ~~~java
 var source = Arrays.asList("READ", null);
 var permissions = Set.copyOf(source);
 ~~~
 
-**Hỏi:** Kết quả gì?
+**Question:** What happens?
 
-**Đáp án:** Ném `NullPointerException`, không tạo tập có phần tử null và không tự loại phần tử null.
+**Answer:** Throws `NullPointerException`; it neither creates a set containing `null` nor drops `null` elements automatically.
 
-### Câu 4 — Quyền bị thu hồi
+### Question 4 — Revoked Permission
 
 ~~~java
 var mutable = EnumSet.of(Permission.VIEW_REPORT, Permission.EDIT_REPORT);
@@ -609,11 +609,11 @@ mutable.remove(Permission.EDIT_REPORT);
 var fresh = Set.copyOf(mutable);
 ~~~
 
-**Hỏi:** Kiểm tra `EDIT_REPORT` ở `old` và `fresh` khác nhau thế nào?
+**Question:** How do `EDIT_REPORT` checks differ between `old` and `fresh`?
 
-**Đáp án:** `old.contains(EDIT_REPORT)` vẫn `true`; `fresh.contains(EDIT_REPORT)` là `false`. Hệ thống phân quyền phải xác định thời điểm làm mới snapshot; không được dùng quyền cũ khi policy yêu cầu thu hồi ngay.
+**Answer:** `old.contains(EDIT_REPORT)` is still `true`; `fresh.contains(EDIT_REPORT)` is `false`. An authorization system must define when snapshots refresh; never keep using stale permissions when policy requires immediate revocation.
 
-### Câu 5 — View so với snapshot
+### Question 5 — View vs. Snapshot
 
 ~~~java
 var backing = new HashSet<>(Set.of("A"));
@@ -622,9 +622,9 @@ var copied = Set.copyOf(backing);
 backing.add("B");
 ~~~
 
-**Đáp án:** `view.contains("B")` là `true`, còn `copied.contains("B")` là `false`.
+**Answer:** `view.contains("B")` is `true`, whereas `copied.contains("B")` is `false`.
 
-### Câu 6 — Tập nào mutable?
+### Question 6 — Which Set Is Mutable?
 
 ~~~java
 var enumWorking = EnumSet.of(Permission.VIEW_REPORT);
@@ -632,47 +632,47 @@ var enumCopy = EnumSet.copyOf(enumWorking);
 var published = Set.copyOf(enumWorking);
 ~~~
 
-**Đáp án:** `enumWorking` và `enumCopy` mutable; `published` unmodifiable. `EnumSet.copyOf` hữu ích cho bản sao làm việc; `Set.copyOf` hữu ích khi xuất bản quyền.
+**Answer:** `enumWorking` and `enumCopy` are mutable; `published` is unmodifiable. `EnumSet.copyOf` is useful for working copies; `Set.copyOf` is useful for publishing permissions.
 
-### Câu 7 — Thứ tự hiển thị
+### Question 7 — Display Order
 
-Nguồn đầu vào là `["PRO", "BASIC", "PLUS"]`. Có nên mong `Set.copyOf` in ra đúng thứ tự này không?
+Input source is `["PRO", "BASIC", "PLUS"]`. Should you expect `Set.copyOf` to print in this exact order?
 
-**Đáp án:** Không. Nếu UI cần thứ tự cố định, lưu thứ tự riêng hoặc sắp xếp bằng comparator. Set không cam kết thứ tự duyệt.
+**Answer:** No. If the UI needs a fixed order, store order separately or sort with a comparator. Set does not guarantee iteration order.
 
-### Câu 8 — Quyền từ client
+### Question 8 — Permissions from Client
 
-Một request gửi `["APPROVE_REPORT"]` và service gọi `Set.copyOf(requestPermissions)` trước khi phê duyệt. Điều này đã đủ an toàn chưa?
+A request sends `["APPROVE_REPORT"]` and the service calls `Set.copyOf(requestPermissions)` before approving. Is this secure enough?
 
-**Đáp án:** Chưa. `Set.copyOf` chỉ tạo tập không thể sửa, **không xác thực người dùng hay chứng minh quyền được cấp**. Server phải đánh giá quyền từ nguồn chính sách tin cậy của người dùng đã được xác thực.
+**Answer:** No. `Set.copyOf` only creates an unmodifiable set; **it does not authenticate the user or prove grants were issued**. The server must evaluate permissions from a trusted policy source for the authenticated user.
 
-### Câu 9 — Bất biến sâu
+### Question 9 — Deep Immutability
 
-Một `Set.copyOf` chứa phần tử mutable mà `hashCode` có thể thay đổi. Có nên sửa phần tử sau khi tạo set không?
+A `Set.copyOf` holds a mutable element whose `hashCode` can change. Should you mutate the element after creating the set?
 
-**Đáp án:** Không. Việc đổi trường tham gia `equals`/`hashCode` có thể làm phép `contains`/tra cứu không đáng tin cậy. Dùng phần tử bất biến cho danh mục và quyền hạn.
+**Answer:** No. Changing fields participating in `equals`/`hashCode` can make `contains`/lookups unreliable. Use immutable elements for catalogs and permissions.
 
-## 13. Checklist khi đưa `Set.copyOf` vào sản phẩm
+## 13. Checklist for Putting `Set.copyOf` into Production
 
-- **Nguồn dữ liệu:** Quyền/danh mục lấy từ đâu; nguồn có đáng tin và đã được xác thực chưa?
-- **Validation:** Đã kiểm tra `null`, mã rỗng, format, case, khoảng trắng và mã trùng theo hợp đồng chưa?
-- **Cấu trúc:** Nghiệp vụ có thực sự là tập giá trị duy nhất không, hay cần thứ tự và số lần lặp?
-- **Phần tử:** Có dùng String/enum/value object bất biến để tránh lỗi hash và thay đổi ngầm không?
-- **Xuất bản:** Có chủ đích chọn snapshot `Set.copyOf` thay vì read-only view `Collections.unmodifiableSet` không?
-- **Cập nhật:** Khi catalog/role đổi, thành phần nào tạo và thay thế snapshot?
-- **Thu hồi quyền:** Snapshot cũ sống bao lâu, có cơ chế invalidation hoặc kiểm tra lại ở điểm thực thi không?
-- **Đồng thời:** Việc lấy snapshot từ nguồn mutable và công bố cho các luồng đọc có được phối hợp an toàn không?
-- **Bảo mật:** Mã kiểm tra authorization ở server đã dùng nguồn policy tin cậy chưa?
-- **Kiểm thử:** Có kiểm tra trùng, null, unmodifiable, source mutation, thứ tự hiển thị và stale permissions chưa?
+- **Data source:** Where do permissions/catalogs come from; is the source trusted and authenticated?
+- **Validation:** Are `null`, empty codes, format, case, whitespace, and duplicate codes validated per contract?
+- **Structure:** Is the business concept truly a set of unique values, or does it need ordering and repetition counts?
+- **Elements:** Are immutable `String`/enum/value objects used to avoid hash bugs and silent mutation?
+- **Publication:** Was snapshot `Set.copyOf` intentionally chosen over read-only view `Collections.unmodifiableSet`?
+- **Updates:** When catalogs/roles change, which component creates and swaps the snapshot?
+- **Permission revocation:** How long do old snapshots live, and is there invalidation or re-checking at execution points?
+- **Concurrency:** Is taking a snapshot from a mutable source and publishing it to reader threads safely coordinated?
+- **Security:** Does server-side authorization code use a trusted policy source?
+- **Testing:** Are duplicates, `null`, unmodifiability, source mutation, display ordering, and stale permissions tested?
 
-## 14. Tài liệu chuẩn hiện hành
+## 14. Current Authoritative Documentation
 
-- [Java SE API — `Set.copyOf` và Unmodifiable Sets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): đặc tính không thể sửa, null, trùng lặp, thứ tự và dữ liệu nguồn.
-- [Java SE API — `Set.of`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#of()): factory set unmodifiable, quy tắc đối số trùng.
-- [Java SE API — `Collections.unmodifiableSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): wrapper read-only view và backing set.
-- [Java SE API — `EnumSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html): tập enum mutable và các factory/copy phù hợp.
-- [Java SE API — `AtomicReference`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): cơ chế công bố/thay tham chiếu phù hợp với đồng thời.
-- [JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): nền tảng các factory unmodifiable hiện đại được tiếp tục hỗ trợ.
-- [Java Language Specification — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): quy tắc của `var` khi dùng trong ví dụ.
+- [Java SE API — `Set.copyOf` and Unmodifiable Sets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): unmodifiability, `null`, duplicates, order, and source data.
+- [Java SE API — `Set.of`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#of()): unmodifiable set factory, duplicate argument rules.
+- [Java SE API — `Collections.unmodifiableSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): read-only view wrapper and backing set.
+- [Java SE API — `EnumSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html): mutable enum sets and suitable factories/copies.
+- [Java SE API — `AtomicReference`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): mechanism for publishing/swapping references safely with concurrency.
+- [JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): foundation of modern unmodifiable factories that remain supported.
+- [Java Language Specification — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): rules for `var` used in the examples.
 
-**Ghi nhớ:** `Set.copyOf` rất phù hợp để **chốt một snapshot không thể sửa** của các mã danh mục hoặc quyền hạn. Kiểm tra dữ liệu trước khi copy; không dựa vào thứ tự duyệt hoặc object identity; ưu tiên phần tử bất biến. Với **quyền truy cập**, snapshot chỉ đúng cho một thời điểm: phải có quy trình làm mới khi policy đổi và thực thi kiểm tra ở phía server từ nguồn tin cậy.
+**Takeaway:** `Set.copyOf` is well suited to **freezing an unmodifiable snapshot** of catalog codes or permissions. Validate data before copying; do not rely on iteration order or object identity; prefer immutable elements. For **access permissions**, a snapshot is only accurate for a point in time: there must be a refresh process when policy changes and server-side enforcement from a trusted source.

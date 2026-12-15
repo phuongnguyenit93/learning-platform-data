@@ -1,31 +1,31 @@
-# Những năng lực Java 8 tiếp tục dùng trong Java hiện đại
+# Java 8 Capabilities Still Used in Modern Java
 
-Java 8 mang đến những nền tảng đã định hình cách viết Java hiện đại: lambda và functional interface, Stream, Optional, API thời gian `java.time`, `CompletableFuture`, phương thức mặc định trong interface và các thao tác hữu ích trên collection. Chúng vẫn được dùng trong những ứng dụng Java chạy trên JDK hiện đại. Bài này tập trung vào **năng lực còn giá trị, cách vận dụng và những lỗi cần tránh**. Ví dụ chạy với JDK 17 trở lên; các API minh họa chính đều có từ Java 8, trừ khi ghi rõ.
+Java 8 introduced the foundations that shaped how modern Java is written: lambdas and functional interfaces, Streams, `Optional`, the `java.time` API, `CompletableFuture`, `default` methods in interfaces, and useful collection operations. They are still used in Java applications running on modern JDKs. This guide focuses on **capabilities that remain valuable, how to apply them, and common pitfalls to avoid**. Examples run on JDK 17 or later; the main APIs demonstrated have been available since Java 8, unless noted otherwise.
 
-## 1. Bản đồ kiến thức cần nắm
+## 1. Knowledge Map
 
-| Năng lực | Vì sao còn quan trọng | Dùng ở đâu |
+| Capability | Why It Still Matters | Where to Use It |
 | --- | --- | --- |
-| Lambda, method reference, functional interface | Biểu diễn hành vi thành đối số, viết quy tắc lọc và biến đổi rõ ràng | `Comparator`, callback, `Predicate`, `Function` |
-| Stream API, collectors | Lọc, chuyển đổi, nhóm, tổng hợp dữ liệu theo pipeline | Dữ liệu bộ nhớ, báo cáo, kết quả truy vấn |
-| `Optional<T>` | Diễn đạt khả năng không có kết quả trong API | Hàm tra cứu, `findFirst`, `max` |
-| `java.time` | Phân biệt ngày lịch, thời điểm, múi giờ và khoảng thời gian | Lịch hẹn, thời hạn, log, API |
-| `CompletableFuture` | Ghép các bước bất đồng bộ và xử lý lỗi | Dịch vụ gọi API bất đồng bộ, tác vụ I/O |
-| Interface `default`/`static` | Phát triển hợp đồng thư viện với hành vi mặc định | Thiết kế interface, tương thích API |
-| `Map`/`Collection` methods | Thao tác tập dữ liệu đúng mục đích, ít mã thủ công | `computeIfAbsent`, `merge`, `removeIf` |
+| Lambdas, method references, functional interfaces | Express behavior as arguments; write clear filtering and transformation rules | `Comparator`, callbacks, `Predicate`, `Function` |
+| Stream API, collectors | Filter, transform, group, and aggregate data in pipelines | In-memory data, reports, query results |
+| `Optional<T>` | Express the potential absence of a result in an API | Lookup methods, `findFirst`, `max` |
+| `java.time` | Distinguish calendar dates, instants, time zones, and durations | Schedules, deadlines, logs, APIs |
+| `CompletableFuture` | Compose asynchronous steps and handle errors | Services calling async APIs, I/O tasks |
+| Interface `default`/`static` methods | Evolve library contracts with default behavior | Interface design, API compatibility |
+| `Map`/`Collection` methods | Manipulate data collections purposefully with less boilerplate | `computeIfAbsent`, `merge`, `removeIf` |
 
-Đây không phải danh sách cú pháp cần học thuộc. Hãy hiểu **hợp đồng hoạt động, điều kiện sử dụng, chi phí và cách xử lý trường hợp bất thường** của từng API. Một vòng lặp thông thường vẫn là lựa chọn tốt khi pipeline khiến logic khó đọc.
+This is not a syntax checklist to memorize. Understand the **behavioral contract, usage conditions, costs, and edge-case handling** of each API. A regular loop remains a good choice when a pipeline makes logic harder to read.
 
-## 2. Lambda, functional interface và method reference
+## 2. Lambdas, Functional Interfaces, and Method References
 
-*Functional interface* là interface có một phương thức trừu tượng; annotation `@FunctionalInterface` giúp trình biên dịch kiểm tra hợp đồng này. Lambda cung cấp phần triển khai của phương thức đó ngay tại chỗ. Biến cục bộ được lambda bắt giữ phải là `final` hoặc *effectively final*, tức không bị gán lại sau khi khởi tạo.
+A *functional interface* is an interface with a single abstract method; the `@FunctionalInterface` annotation lets the compiler enforce this contract. A lambda provides the inline implementation of that method. Local variables captured by a lambda must be `final` or *effectively final*, meaning they are not reassigned after initialization.
 
-Các kiểu quan trọng trong `java.util.function`:
+Key types in `java.util.function`:
 
-- `Predicate<T>` nhận `T` và trả `boolean`; dùng `and`, `or`, `negate` để ghép điều kiện.
-- `Function<T,R>` chuyển `T` thành `R`; dùng `andThen`/`compose` để kết hợp phép biến đổi.
-- `Consumer<T>` nhận dữ liệu và thực hiện thao tác không trả giá trị; `Supplier<T>` cung cấp giá trị.
-- `UnaryOperator<T>`, `BinaryOperator<T>` và các biến thể nguyên thủy (`IntPredicate`, `ToIntFunction`, ...) biểu đạt hợp đồng cụ thể, có thể tránh boxing không cần thiết.
+- `Predicate<T>` takes `T` and returns `boolean`; use `and`, `or`, and `negate` to combine conditions.
+- `Function<T,R>` transforms `T` into `R`; use `andThen`/`compose` to chain transformations.
+- `Consumer<T>` accepts input and performs an action without returning a value; `Supplier<T>` supplies a value.
+- `UnaryOperator<T>`, `BinaryOperator<T>`, and primitive specializations (`IntPredicate`, `ToIntFunction`, ...) express specific contracts and can avoid unnecessary boxing.
 
 ```java
 Predicate<String> present = s -> s != null && !s.isEmpty();
@@ -35,56 +35,56 @@ Comparator<String> order =
                   .thenComparing(Comparator.naturalOrder());
 ```
 
-Đây là **đoạn minh họa**, cần import `java.util.Comparator` và `java.util.function.*` trong chương trình. `String::trim` là *method reference*: truyền lời gọi phương thức có chữ ký phù hợp thay cho lambda `s -> s.trim()`. Method reference phù hợp khi nó làm ý định sáng rõ; lambda có thể tốt hơn nếu cần diễn đạt một biểu thức hoặc điều kiện.
+This is an **illustrative snippet**; a complete program requires importing `java.util.Comparator` and `java.util.function.*`. `String::trim` is a *method reference*: passing a method invocation with a matching signature instead of the lambda `s -> s.trim()`. A method reference fits when it makes the intent clear; a lambda may be better if you need to express a compound expression or condition.
 
-**Lỗi thường gặp:** cố gộp nhiều hành vi và tác dụng phụ vào một lambda; ghi vào biến hoặc collection dùng chung trong Stream; lạm dụng lambda nhiều dòng khiến người đọc khó theo dõi. Tách logic nghiệp vụ phức tạp thành phương thức có tên và dùng method reference khi phù hợp.
+**Common mistakes:** cramming multiple behaviors and side effects into a single lambda; mutating shared variables or collections inside a Stream; overusing multi-line lambdas that make code hard to follow. Extract complex business logic into named methods and use method references where appropriate.
 
-## 3. Stream API và Collectors
+## 3. Stream API and Collectors
 
-Một Stream là luồng phần tử để thực hiện các phép toán tổng hợp, không phải collection lưu trữ. Pipeline có **nguồn → thao tác trung gian → thao tác kết thúc**.
+A Stream is a sequence of elements for performing aggregate operations, not a storage collection. A pipeline has a **source → intermediate operations → terminal operation**.
 
-- Trung gian: `filter`, `map`, `flatMap`, `distinct`, `sorted`, `limit`. Phần lớn thao tác này *lazy*: chỉ hoạt động khi có terminal operation.
-- Kết thúc: `collect`, `reduce`, `count`, `findFirst`, `anyMatch`, `max`. Sau một thao tác kết thúc, **không dùng lại cùng Stream**.
-- `Collectors.groupingBy` nhóm theo khóa; `mapping` biến đổi phần tử trong nhóm; `counting`, `summingInt` tổng hợp; `joining` nối chuỗi.
-- `IntStream`, `LongStream`, `DoubleStream` dùng cho dữ liệu số để giảm boxing và cung cấp các phép tổng hợp như `sum`/`average`.
+- Intermediate: `filter`, `map`, `flatMap`, `distinct`, `sorted`, `limit`. Most of these operations are *lazy*: they execute only when a terminal operation runs.
+- Terminal: `collect`, `reduce`, `count`, `findFirst`, `anyMatch`, `max`. After a terminal operation, **never reuse the same Stream**.
+- `Collectors.groupingBy` groups by key; `mapping` transforms elements within each group; `counting` and `summingInt` aggregate; `joining` concatenates strings.
+- `IntStream`, `LongStream`, and `DoubleStream` handle numeric data to reduce boxing and provide aggregations like `sum`/`average`.
 
-Ví dụ ý tưởng: từ danh sách đơn hàng, dùng `filter` giữ những đơn thỏa mức tiền, sau đó `groupingBy` và `summingInt` tính tổng theo khách. Đọc từ trái sang phải là thấy mục đích xử lý dữ liệu.
+Conceptual example: from a list of orders, use `filter` to keep orders meeting a minimum amount, then `groupingBy` and `summingInt` to compute totals per customer. Reading from left to right reveals the data-processing intent.
 
-**Hợp đồng của kết quả:** `collect(Collectors.toList())` có trong Java 8 nhưng không cam kết kiểu danh sách hoặc quyền sửa đổi. Nếu bắt buộc có danh sách mutable, chọn `collect(Collectors.toCollection(ArrayList::new))`. `Stream.toList()` chỉ có từ Java 16 và trả về danh sách không thể sửa đổi: hữu ích trên JDK hiện đại nhưng không phải phương thức Java 8.
+**Result contract:** `collect(Collectors.toList())` has existed since Java 8 but does not guarantee the list implementation type or mutability. If a mutable list is required, choose `collect(Collectors.toCollection(ArrayList::new))`. `Stream.toList()` was added in Java 16 and returns an unmodifiable list: useful on modern JDKs, but not a Java 8 method.
 
-**Đừng tự động song song hóa.** `parallelStream()` có chi phí điều phối, đặc biệt bất lợi với dữ liệu nhỏ, pipeline chứa I/O hoặc thao tác trên trạng thái chia sẻ. Chỉ dùng khi chức năng an toàn, phép tổng hợp phù hợp và benchmark chứng minh có lợi. `forEach` không phải cách tốt để lắp ghép kết quả bằng cách sửa một container bên ngoài; ưu tiên collector/reduction hoặc một vòng lặp rõ ràng.
+**Do not parallelize blindly.** `parallelStream()` incurs coordination overhead and is especially counterproductive for small datasets, pipelines containing I/O, or operations on shared state. Use it only when operations are safe, the aggregation suits parallel execution, and benchmarks prove a benefit. `forEach` is not a good way to assemble results by mutating an external container; prefer a collector/reduction or a clear loop.
 
-## 4. Optional: biểu diễn khả năng thiếu kết quả
+## 4. Optional: Representing Potential Absence
 
-`Optional<T>` giúp API trả về một giá trị **có thể vắng mặt** mà người gọi phải cân nhắc. Đặc biệt thích hợp cho hàm tra cứu một phần tử, như kết quả `stream.findFirst()`, `min()` hoặc `max()`.
+`Optional<T>` lets an API return a value that **may be absent**, forcing the caller to account for it. It is especially suited for single-element lookups, such as the result of `stream.findFirst()`, `min()`, or `max()`.
 
-- `Optional.of(value)` yêu cầu giá trị khác `null`; `ofNullable(value)` biến `null` thành `Optional.empty()`.
-- `map` áp dụng phép biến đổi khi có giá trị; `flatMap` dùng cho hàm trả `Optional` để không sinh `Optional<Optional<T>>`.
-- `orElse(defaultValue)` đánh giá biểu thức mặc định ngay khi gọi; `orElseGet(supplier)` chỉ tính giá trị dự phòng khi Optional rỗng.
-- `orElseThrow(...)` phù hợp khi thiếu dữ liệu phải trở thành lỗi có thông điệp rõ. `ifPresent` dùng cho thao tác nhỏ nếu có kết quả.
+- `Optional.of(value)` requires a non-`null` value; `ofNullable(value)` turns `null` into `Optional.empty()`.
+- `map` applies a transformation when a value is present; `flatMap` is used for functions returning an `Optional` to avoid producing `Optional<Optional<T>>`.
+- `orElse(defaultValue)` evaluates the default expression eagerly when called; `orElseGet(supplier)` computes the fallback value only when the `Optional` is empty.
+- `orElseThrow(...)` fits when missing data must become an error with a clear message. `ifPresent` is used for a small action when a value exists.
 
 ```java
 Optional<String> name = Optional.ofNullable(null);
-String display = name.map(String::trim).orElseGet(() -> "Khách");
-System.out.println(display); // Khách
+String display = name.map(String::trim).orElseGet(() -> "Guest");
+System.out.println(display); // Guest
 ```
 
-Đây là **đoạn minh họa**, cần import `java.util.Optional`. Tránh gọi `get()` khi chưa xác nhận có giá trị, tránh dùng `Optional` cho mọi field hay tham số một cách máy móc. Nếu một phương thức trả nhiều kết quả, collection rỗng thường phù hợp hơn `Optional<List<T>>`. Không coi Optional là một cơ chế giải quyết mọi vấn đề `null`; hợp đồng API vẫn phải rõ ràng.
+This is an **illustrative snippet** and requires importing `java.util.Optional`. Avoid calling `get()` without verifying presence, and avoid mechanically using `Optional` for every field or parameter. When a method returns multiple results, an empty collection is usually preferable to `Optional<List<T>>`. Do not treat `Optional` as a silver bullet for every `null` issue; the API contract must still be explicit.
 
-## 5. java.time: đúng loại thời gian, đúng múi giờ
+## 5. java.time: Right Time Type, Right Time Zone
 
-Các kiểu ngày giờ cốt lõi của `java.time` bất biến và có ngữ nghĩa riêng:
+The core date-time types in `java.time` are immutable and carry distinct semantics:
 
-| Ý nghĩa | Kiểu |
+| Meaning | Type |
 | --- | --- |
-| Ngày lịch không có giờ hoặc múi giờ | `LocalDate` |
-| Giờ trong ngày không kèm ngày | `LocalTime` |
-| Ngày và giờ địa phương chưa gắn múi giờ | `LocalDateTime` |
-| Một thời điểm trên timeline (UTC) | `Instant` |
-| Ngày giờ trong vùng có quy tắc múi giờ | `ZonedDateTime` với `ZoneId` |
-| Khoảng thời gian theo giây/phút/giờ; hoặc theo ngày/tháng/năm | `Duration`; `Period` |
+| Calendar date without time or time zone | `LocalDate` |
+| Time of day without a date | `LocalTime` |
+| Local date and time without a time zone | `LocalDateTime` |
+| An instant on the timeline (UTC) | `Instant` |
+| Date and time in a region with time-zone rules | `ZonedDateTime` with `ZoneId` |
+| Duration in seconds/minutes/hours; or period in days/months/years | `Duration`; `Period` |
 
-`LocalDateTime` chưa đủ thông tin để chỉ ra một thời điểm toàn cầu: cần zone/offset và quy tắc chuyển đổi. `ZoneId.of("Asia/Ho_Chi_Minh")` biểu diễn một khu vực có quy tắc thời gian; một offset cố định `+07:00` chỉ cho biết độ lệch. Dùng `DateTimeFormatter` để định dạng/parse và xác định rõ múi giờ tại biên API hoặc khi lưu trữ.
+`LocalDateTime` lacks enough information to identify a global instant: zone/offset and transition rules are needed. `ZoneId.of("Asia/Ho_Chi_Minh")` represents a region with time-zone rules; a fixed offset like `+07:00` indicates only the offset. Use `DateTimeFormatter` for formatting/parsing and specify the time zone explicitly at API boundaries or storage layers.
 
 ```java
 Instant event = Instant.parse("2026-11-05T12:00:00Z");
@@ -93,19 +93,19 @@ System.out.println(local.format(DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm"))
 // 05/11/2026 19:00
 ```
 
-Đây là **đoạn minh họa**, cần `import java.time.*;` và `import java.time.format.DateTimeFormatter;`. Khi tính hạn theo ngày, dùng `LocalDate.plusDays` hoặc `Period` theo ngày lịch; khi đo khoảng thời gian tuyệt đối, dùng `Instant`/`Duration`. Tránh tự đổi thời điểm bằng cách cộng số giờ cố định khi hệ thống cần xử lý vùng có DST.
+This is an **illustrative snippet** requiring `import java.time.*;` and `import java.time.format.DateTimeFormatter;`. When calculating deadlines in days, use `LocalDate.plusDays` or `Period` for calendar days; when measuring elapsed physical time, use `Instant`/`Duration`. Avoid manually shifting timestamps by adding a fixed number of hours when the system must handle DST-observing regions.
 
-## 6. CompletableFuture và phối hợp bất đồng bộ
+## 6. CompletableFuture and Asynchronous Coordination
 
-`CompletableFuture<T>` đại diện cho kết quả có thể hoàn tất sau, hoặc thất bại. Nó giúp tổ chức các phép toán phụ thuộc nhau:
+`CompletableFuture<T>` represents a result that may complete later or fail. It helps organize dependent computations:
 
-- `supplyAsync` tạo kết quả từ tác vụ bất đồng bộ; `runAsync` thực hiện tác vụ không trả kết quả.
-- `thenApply` biến đổi một kết quả; `thenCompose` nối hàm trả `CompletionStage` để làm phẳng các bước bất đồng bộ.
-- `thenCombine` ghép hai kết quả độc lập; `allOf` báo khi một nhóm hoàn tất, còn việc lấy giá trị từng future là bước riêng.
-- `exceptionally` cung cấp fallback khi lỗi; `handle` xem xét cả thành công và lỗi. Không dùng fallback để che khuất lỗi nghiêm trọng.
-- `join()` chờ kết quả và có thể block luồng gọi; cần quản lý executor, timeout, tài nguyên, hủy tác vụ và chính sách xử lý lỗi ở ranh giới phù hợp.
+- `supplyAsync` produces a result from an async task; `runAsync` executes a task with no return value.
+- `thenApply` transforms a result; `thenCompose` chains a function returning a `CompletionStage` to flatten async steps.
+- `thenCombine` combines two independent results; `allOf` signals when a group completes, while retrieving each future's value is a separate step.
+- `exceptionally` provides a fallback on error; `handle` inspects both success and failure. Never use a fallback to mask serious errors.
+- `join()` waits for the result and can block the calling thread; you must manage executors, timeouts, resources, task cancellation, and error-handling policies at appropriate boundaries.
 
-Ví dụ chương trình độc lập:
+Standalone program example:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -128,17 +128,17 @@ public class AsyncExample {
 }
 ```
 
-Lưu thành `AsyncExample.java`; chạy `javac AsyncExample.java` rồi `java AsyncExample`. Kết quả:
+Save as `AsyncExample.java`; run `javac AsyncExample.java` then `java AsyncExample`. Output:
 
 ```text
 JAVA
 ```
 
-Trong hệ thống thật, kích thước executor và chiến lược timeout phải phù hợp tính chất tác vụ. `CompletableFuture` vẫn hữu ích khi cần **ghép luồng kết quả**, kể cả ở dự án có thêm virtual threads: mô hình lập trình blocking có thread riêng và mô hình composition bất đồng bộ có ưu nhược điểm khác nhau.
+In real systems, executor sizing and timeout strategies must fit the workload characteristics. `CompletableFuture` remains useful when you need to **compose result flows**, even in projects that also use virtual threads: blocking thread-per-task programming and asynchronous composition have different trade-offs.
 
-## 7. Phương thức default trong interface và thao tác collection
+## 7. Default Methods in Interfaces and Collection Operations
 
-`default` method cho phép interface có một triển khai mặc định; nó hỗ trợ tiến hóa API và tái sử dụng hành vi nhỏ, rõ nghĩa. `static` method trong interface là tiện ích gắn với hợp đồng đó. Nếu một lớp có hai phương thức `default` xung đột cùng chữ ký từ các interface, lớp phải tự override để giải quyết.
+A `default` method allows an interface to provide a default implementation; it supports API evolution and reuse of small, well-defined behavior. A `static` method in an interface is a utility tied to that contract. If a class inherits two conflicting `default` methods with the same signature from multiple interfaces, the class must override the method to resolve the conflict.
 
 ```java
 interface Named {
@@ -154,22 +154,22 @@ interface Named {
 }
 ```
 
-Đoạn trên là định nghĩa interface, không phải chương trình độc lập. Dùng `default` để mở rộng một hợp đồng có ý nghĩa; tránh đưa business logic lớn hay trạng thái mutable vào phương thức mặc định.
+The snippet above is an interface definition, not a standalone program. Use `default` to extend a meaningful contract; avoid placing heavy business logic or mutable state inside default methods.
 
-Các thao tác `Map`/`Collection` vẫn hữu ích hàng ngày:
+`Map`/`Collection` operations that remain useful every day:
 
-- `getOrDefault(key, fallback)` lấy dự phòng khi không có ánh xạ phù hợp.
-- `computeIfAbsent(key, mapper)` tính/đặt giá trị khi chưa có, thường dùng trong cache hay gom nhóm.
-- `merge(key, value, combiner)` kết hợp giá trị đã có, ví dụ đếm tần suất.
-- `removeIf(predicate)` xóa phần tử thỏa điều kiện; `List.replaceAll(operator)` biến đổi tại chỗ; `Map.forEach` duyệt cặp khóa–giá trị.
+- `getOrDefault(key, fallback)` retrieves a fallback when no mapping exists.
+- `computeIfAbsent(key, mapper)` computes and inserts a value when absent, commonly used for caching or grouping.
+- `merge(key, value, combiner)` combines an existing value, such as counting frequencies.
+- `removeIf(predicate)` removes elements matching a condition; `List.replaceAll(operator)` transforms elements in place; `Map.forEach` iterates over key–value pairs.
 
-Lưu ý mutability và đồng thời: không phải collection nào cũng cho sửa; `HashMap` không mặc nhiên an toàn cho nhiều luồng cùng ghi. Khi truy cập đồng thời, cân nhắc đồng bộ hóa hoặc `ConcurrentHashMap` và hiểu tính nguyên tử từng phương thức. Tránh để callback của `computeIfAbsent` tự sửa chính map mà nó đang thao tác.
+Notes on mutability and concurrency: not every collection is modifiable; `HashMap` is not thread-safe for concurrent writes by default. For concurrent access, consider synchronization or `ConcurrentHashMap` and understand the atomicity guarantees of each method. Avoid having a `computeIfAbsent` callback modify the same map it is operating on.
 
-## 8. Ví dụ tổng hợp: từ collection đến báo cáo
+## 8. Comprehensive Example: From Collection to Report
 
-Bài toán: lọc các đơn hàng từ 80 trở lên, tính tổng theo khách, tìm khách của đơn hàng lớn nhất và tính ngày hẹn sau bảy ngày. Ví dụ chỉ sử dụng các API có từ Java 8, chạy trực tiếp trên JDK 17+.
+Problem: filter orders of 80 or more, compute totals per customer, find the customer of the largest order, and calculate a date seven days later. This example uses only APIs available since Java 8 and runs directly on JDK 17+.
 
-Tạo tệp `Java8Foundations.java`:
+Create `Java8Foundations.java`:
 
 ```java
 import java.time.LocalDate;
@@ -214,20 +214,20 @@ public class Java8Foundations {
                 .max(Comparator.comparingInt(Order::getAmount));
 
         System.out.println(totals);
-        System.out.println(biggest.map(Order::getCustomer).orElse("Không có"));
+        System.out.println(biggest.map(Order::getCustomer).orElse("None"));
         System.out.println(LocalDate.of(2026, 11, 5).plusDays(7));
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac Java8Foundations.java
 java Java8Foundations
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 {An=200}
@@ -235,25 +235,25 @@ An
 2026-11-12
 ```
 
-Hai đơn của An có giá trị 120 và 80, nên tổng là 200; đơn của Binh bằng 50 không đạt bộ lọc. `TreeMap` bảo đảm thứ tự khóa khi in kết quả; `max` chọn đơn 120, `Optional.map` lấy tên khách; `LocalDate.plusDays(7)` tính theo ngày lịch. Mọi dữ liệu đầu vào cố định nên stdout không phụ thuộc giờ hệ thống.
+An's two orders have amounts 120 and 80, so the total is 200; Binh's order of 50 does not pass the filter. `TreeMap` guarantees key order when printing the result; `max` selects the 120 order, `Optional.map` extracts the customer name; `LocalDate.plusDays(7)` calculates by calendar days. All inputs are fixed, so stdout does not depend on the system clock.
 
-## 9. Checklist áp dụng vào Java hiện đại
+## 9. Checklist for Applying in Modern Java
 
-**Thứ tự ưu tiên học:** lambda và functional interface → Stream và collectors → Optional → `java.time` và múi giờ → `CompletableFuture` → default methods và các thao tác collection. Mỗi bước nên đi cùng bài tập nhỏ và đánh giá tính dễ đọc của code.
+**Recommended learning order:** lambdas and functional interfaces → Streams and collectors → `Optional` → `java.time` and time zones → `CompletableFuture` → default methods and collection operations. Pair each step with small exercises and evaluate code readability.
 
-Khi viết hoặc review, tự hỏi:
+When writing or reviewing code, ask yourself:
 
-1. Lambda đang biểu đạt một hành vi rõ ràng hay giấu tác dụng phụ và trạng thái dùng chung?
-2. Stream đã có terminal operation đúng, không được sử dụng hai lần, và kết quả có đúng tính mutable cần thiết?
-3. Có tránh `parallelStream` theo cảm tính, chỉ dùng sau khi đánh giá tính đúng và benchmark không?
-4. Optional có nằm ở nơi kết quả thực sự có thể thiếu, được xử lý an toàn và không ép gọi `get()` không?
-5. Dữ liệu ngày giờ đã phân biệt rõ `LocalDate`, `LocalDateTime`, `Instant` và `ZoneId` chưa?
-6. Future có executor, xử lý lỗi, timeout và điểm chờ rõ ràng không?
-7. Các thao tác `Map`/`Collection` có an toàn đối với concurrency và tính mutable của dữ liệu không?
+1. Does the lambda express a clear behavior, or does it hide side effects and shared state?
+2. Does the Stream have the right terminal operation, avoid being consumed twice, and produce a result with the required mutability?
+3. Did you avoid using `parallelStream` on intuition, reserving it only for cases backed by correctness checks and benchmarks?
+4. Is `Optional` used where a result can genuinely be absent, handled safely, and never unwrapped with an unchecked `get()`?
+5. Does date-time handling clearly distinguish `LocalDate`, `LocalDateTime`, `Instant`, and `ZoneId`?
+6. Does the `CompletableFuture` have an explicit executor, error handling, timeout, and waiting point?
+7. Are `Map`/`Collection` operations safe with respect to concurrency and data mutability?
 
-Các tính năng Java mới bổ sung thêm cách giải quyết vấn đề, nhưng nền tảng Java 8 kể trên vẫn giúp đọc hiểu và thiết kế mã ứng dụng hiện đại. Hãy ưu tiên API đúng ngữ nghĩa, khả năng bảo trì và kiểm chứng bằng thử nghiệm thực tế.
+Newer Java features add more ways to solve problems, but these Java 8 foundations remain essential for reading and designing modern application code. Prioritize semantically accurate APIs, maintainability, and verification through real tests.
 
-### Tài liệu API chính thức
+### Official API Documentation
 
 - [Stream, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
 - [Optional, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html)

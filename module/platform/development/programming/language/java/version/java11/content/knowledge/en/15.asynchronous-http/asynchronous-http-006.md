@@ -1,8 +1,8 @@
-# IOException và lỗi hoàn tất bất thường trong HTTP bất đồng bộ (Java 11+)
+# IOException and Exceptional Completion in Asynchronous HTTP (Java 11+)
 
-## 1. Vấn đề cốt lõi: lỗi HTTP khác lỗi hoàn tất future
+## 1. Core Problem: HTTP Errors Differ from Future Completion Failures
 
-Từ **Java 11**, module `java.net.http` cung cấp HTTP Client chuẩn, hỗ trợ yêu cầu đồng bộ bằng `HttpClient.send(...)` và bất đồng bộ bằng `HttpClient.sendAsync(...)`. Khi gửi bất đồng bộ, kết quả không được trả thẳng tại điểm gọi mà được biểu diễn bằng một `CompletableFuture<HttpResponse<T>>`:
+Since **Java 11**, the `java.net.http` module provides the standard HTTP Client, supporting synchronous requests via `HttpClient.send(...)` and asynchronous requests via `HttpClient.sendAsync(...)`. When sending asynchronously, the result is not returned directly at the call site, but represented by a `CompletableFuture<HttpResponse<T>>`:
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -10,49 +10,49 @@ CompletableFuture<HttpResponse<String>> future = client.sendAsync(
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh mã minh họa** trong một phương thức đã khai báo `client`/`request`, với import các kiểu `java.net.http`, `StandardCharsets` và `CompletableFuture`.
+This is an **illustrative code snippet** inside a method where `client`/`request` are declared, importing types from `java.net.http`, `StandardCharsets`, and `CompletableFuture`.
 
-Có **hai tình huống khác nhau**:
+There are **two distinct situations**:
 
-1. **Server thực sự trả HTTP response:** dù status là 200, 404, 429 hoặc 503, nếu response hợp lệ và body handler xử lý thành công thì future thường **hoàn thành bình thường**. Ứng dụng đọc `response.statusCode()` để xác định thành công/thất bại nghiệp vụ.
-2. **Giao dịch HTTP không hoàn thành đúng:** mất kết nối, body bị cắt trước độ dài công bố, DNS/TLS lỗi, request timeout, hoặc lỗi xảy ra trong callback xử lý. Future có thể **hoàn thành bất thường (*exceptionally*)**. Khi đó caller thường thấy `CompletionException` hoặc `ExecutionException` bọc nguyên nhân thực, thay vì nhận một `HttpResponse` thành công.
+1. **The server actually returns an HTTP response:** whether the status is 200, 404, 429, or 503, if the response is valid and the body handler succeeds, the future usually **completes normally**. The application reads `response.statusCode()` to determine business success or failure.
+2. **The HTTP exchange fails to complete properly:** connection drop, body truncated before declared length, DNS/TLS error, request timeout, or an error thrown inside a processing callback. The future can **complete abnormally (*exceptionally*)**. The caller then typically observes `CompletionException` or `ExecutionException` wrapping the real cause, rather than receiving a successful `HttpResponse`.
 
-Điều đầu tiên phải nhớ:
+The first rule to remember:
 
-**HTTP 500 là một mã trạng thái do server trả về. `IOException` là một loại lỗi khi thực hiện I/O. Hai khái niệm không tương đương.**
+**HTTP 500 is a status code returned by the server. `IOException` is an error class during I/O execution. The two concepts are not equivalent.**
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu `IOException`, `HttpTimeoutException` và các lỗi bất thường của HTTP bất đồng bộ.
-- Phân biệt response 4xx/5xx với lỗi của future.
-- Dùng `join()`, `get()` và truy vết `cause` đúng cách.
-- Chọn `thenApply`, `exceptionally`, `handle`, `whenComplete` theo tình huống.
-- Quản lý timeout, cancellation, retry và vòng đời body streaming.
-- Chạy một chương trình Java 11 tự tạo server cục bộ để kiểm tra phản hồi 200/503, body cắt cụt, timeout và cách exception được bọc.
+- Understand `IOException`, `HttpTimeoutException`, and exceptional failures in asynchronous HTTP.
+- Distinguish 4xx/5xx responses from future failures.
+- Use `join()`, `get()`, and unwrap `cause` properly.
+- Choose `thenApply`, `exceptionally`, `handle`, and `whenComplete` by scenario.
+- Manage timeouts, cancellation, retries, and streaming body lifecycles.
+- Run a self-contained Java 11 program with a local server to test 200/503 responses, truncated bodies, timeouts, and exception wrapping.
 
-Các API trình bày vẫn áp dụng trong Java hiện đại; chương trình đầy đủ được biên dịch với `--release 11`.
+The APIs presented remain applicable in modern Java; the full program compiles with `--release 11`.
 
-## 2. Hợp đồng của sendAsync và trạng thái CompletableFuture
+## 2. The `sendAsync` Contract and `CompletableFuture` States
 
-`HttpClient.sendAsync(request, handler)` trả:
+`HttpClient.sendAsync(request, handler)` returns:
 
 ```java
 CompletableFuture<HttpResponse<T>>
 ```
 
-`T` được quyết định bởi `HttpResponse.BodyHandler<T>`:
+`T` is determined by `HttpResponse.BodyHandler<T>`:
 
-| BodyHandler | Kiểu body của response | Khi nào hoàn tất? |
+| BodyHandler | Response body type | When does it complete? |
 | --- | --- | --- |
-| `BodyHandlers.ofString(UTF_8)` | `String` | Khi body đã được xử lý thành chuỗi theo hợp đồng. |
-| `BodyHandlers.ofByteArray()` | `byte[]` | Khi body đã được nhận vào mảng byte. |
-| `BodyHandlers.ofFile(path)` | `Path` | Khi xử lý body ra file hoàn tất theo handler. |
-| `BodyHandlers.ofInputStream()` | `InputStream` | Có thể trả response khi stream sẵn sàng, **trước khi đọc hết body**. |
-| `BodyHandlers.ofLines()` | `Stream<String>` | Có thể trả response khi stream dòng sẵn sàng, **trước khi duyệt hết dòng**. |
+| `BodyHandlers.ofString(UTF_8)` | `String` | When the body has been processed into a string per contract. |
+| `BodyHandlers.ofByteArray()` | `byte[]` | When the body has been accumulated into a byte array. |
+| `BodyHandlers.ofFile(path)` | `Path` | When writing the body to the file finishes per handler. |
+| `BodyHandlers.ofInputStream()` | `InputStream` | Can return a response once the stream is ready, **before the full body is read**. |
+| `BodyHandlers.ofLines()` | `Stream<String>` | Can return a response once the line stream is ready, **before all lines are consumed**. |
 
-`sendAsync` không buộc caller chờ đến khi mạng hoàn tất; `CompletableFuture` có thể được ghép các tác vụ tiếp theo. Tuy nhiên, thời điểm một future hoàn tất **phụ thuộc body handler và stage**: một future nhận `HttpResponse<InputStream>` có thể bình thường nhưng lúc đọc stream sau đó vẫn gặp lỗi mạng.
+`sendAsync` does not force the caller to wait for the network to finish; `CompletableFuture` can be chained with follow-up tasks. However, when a future completes **depends on the body handler and stage**: a future returning `HttpResponse<InputStream>` may complete normally while reading the stream afterward still hits a network error.
 
-Sơ đồ:
+Diagram:
 
 ```text
 HttpClient.sendAsync(...)
@@ -63,68 +63,68 @@ CompletableFuture<HttpResponse<T>>
       +-----+------------------+
       |                        |
       v                        v
-Hoàn thành bình thường      Hoàn thành bất thường
+Normal completion      Exceptional completion
       |                        |
       v                        v
 HttpResponse<T>            Throwable / cause
 status 200/404/503          IOException, timeout,
-headers, body ...           TLS, lỗi callback, cancel
+headers, body ...           TLS, callback error, cancel
       |                        |
       v                        v
-Kiểm tra status riêng      handle / exceptionally /
-                            khi join/get xem cause
+Check status separately    handle / exceptionally /
+                            inspect cause on join/get
 ```
 
-Các phương thức theo dõi:
+Inspection methods:
 
-- `future.isDone()`: `true` nếu hoàn tất **bất kỳ kiểu nào** — success, exception hoặc cancellation.
-- `future.isCompletedExceptionally()`: `true` khi hoàn tất bất thường, kể cả hủy.
-- `future.isCancelled()`: `true` khi bị hủy thành công.
-- `future.join()`: chờ/lấy kết quả, hoặc ném unchecked exception khi thất bại.
-- `future.get()`: chờ/lấy kết quả theo `Future`, có thể ném checked `InterruptedException`/`ExecutionException`.
+- `future.isDone()`: `true` if completed **in any way** — success, exception, or cancellation.
+- `future.isCompletedExceptionally()`: `true` when completed abnormally, including cancellation.
+- `future.isCancelled()`: `true` when successfully cancelled.
+- `future.join()`: waits/retrieves the result, or throws an unchecked exception on failure.
+- `future.get()`: waits/retrieves the result per `Future`, potentially throwing checked `InterruptedException`/`ExecutionException`.
 
-**`isDone()==true` không đồng nghĩa “request thành công”**. Tương tự, `statusCode()==503` không buộc `isCompletedExceptionally()` thành true.
+**`isDone() == true` does not mean "the request succeeded"**. Similarly, `statusCode() == 503` does not make `isCompletedExceptionally()` true.
 
-## 3. Những nguyên nhân gây IOException trong HTTP bất đồng bộ
+## 3. Common Causes of `IOException` in Asynchronous HTTP
 
-Trong HTTP đồng bộ, `client.send(request, handler)` có thể ném `IOException` trực tiếp. Với `sendAsync`, lỗi I/O khi gửi/nhận được báo qua **exceptional completion** của future.
+In synchronous HTTP, `client.send(request, handler)` can throw `IOException` directly. With `sendAsync`, I/O failures while sending/receiving are reported through **exceptional completion** of the future.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Sự cố | Exception thường gặp | Ghi nhớ |
+| Issue | Common exception | Note |
 | --- | --- | --- |
-| Server từ chối kết nối | `java.net.ConnectException` hoặc lỗi I/O liên quan. | Dịch vụ có thể chưa mở cổng. |
-| Không phân giải được tên miền | `UnknownHostException` hoặc lỗi I/O khi kết nối. | Kiểu exception cụ thể có thể phụ thuộc môi trường. |
-| Kết nối mới hết thời gian thiết lập | `HttpConnectTimeoutException`. | Là subclass của `HttpTimeoutException`. |
-| Request hết thời gian chờ phản hồi | `HttpTimeoutException`. | Thường nằm trong cause của lỗi completion. |
-| TLS hoặc xác minh chứng chỉ thất bại | `SSLException`, có thể là `SSLHandshakeException`. | Không tắt kiểm tra TLS chỉ để bỏ lỗi. |
-| Body bị cắt cụt hoặc lỗi khi đọc | `IOException` hoặc subclass. | Có thể lỗi muộn, tùy cách body handler xử lý. |
-| Parser/logic trong `thenApply` ném lỗi | Exception do callback tạo ra. | Không mặc định là lỗi network. |
-| Future bị hủy | `CancellationException` hoặc exception có liên quan. | Không suy ra server chưa xử lý request. |
+| Server refuses connection | `java.net.ConnectException` or related I/O error. | The service may not be listening on that port. |
+| Hostname resolution fails | `UnknownHostException` or I/O error on connect. | Exact exception subtype may depend on environment. |
+| New connection setup times out | `HttpConnectTimeoutException`. | Subclass of `HttpTimeoutException`. |
+| Request times out waiting for response | `HttpTimeoutException`. | Typically inside the completion failure cause. |
+| TLS or certificate verification fails | `SSLException`, possibly `SSLHandshakeException`. | Never disable TLS verification just to silence errors. |
+| Body truncated or read failure | `IOException` or subclass. | May fail late depending on body handler behavior. |
+| Parser/logic in `thenApply` throws | Exception created by callback. | Do not assume it is a network error. |
+| Future cancelled | `CancellationException` or related exception. | Do not infer the server never processed the request. |
 
-**Đừng viết test kiểm tra chính xác thông điệp lỗi** như `"Connection reset"`, `"fixed content-length"` hoặc `"timeout"`. Các chuỗi và subtype cụ thể có thể khác ở JDK, nền tảng và HTTP protocol.
+**Do not write tests asserting exact error messages** like `"Connection reset"`, `"fixed content-length"`, or `"timeout"`. Exact strings and subtypes can vary across JDKs, platforms, and HTTP protocols.
 
-### 3.1. Không phải lỗi nào cũng đi qua future
+### 3.1. Not Every Error Goes Through the Future
 
-Một số sai sót về tham số hoặc việc tạo request có thể bị từ chối **ngay khi xây dựng request hoặc gọi `sendAsync`**, chẳng hạn `IllegalArgumentException` theo hợp đồng API. Điều này khác với một lỗi mạng đến sau khi request đã được chấp nhận để gửi.
+Some argument errors or request-construction failures can be rejected **immediately when building the request or calling `sendAsync`**, such as `IllegalArgumentException` per API contract. This differs from a network failure arriving after the request was accepted for sending.
 
-Các lỗi bảo mật do môi trường áp dụng chính sách truy cập cũng có thể làm future kết thúc bất thường. Không dùng một catch tổng quát rồi mặc định mọi nguyên nhân là `IOException`.
+Security errors enforced by environment access policies can also cause abnormal completion. Do not use a broad catch and assume every cause is `IOException`.
 
-### 3.2. Lỗi trước và sau khi nhận response
+### 3.2. Errors Before and After Receiving a Response
 
-Với `BodyHandlers.ofString()` hoặc `ofByteArray()`, client phải nhận và xử lý nội dung để tạo body thành công. Một phản hồi bị cắt cụt có thể khiến future của `sendAsync` bất thường ngay trong giai đoạn nhận body.
+With `BodyHandlers.ofString()` or `ofByteArray()`, the client must receive and decode the content to construct the body before succeeding. A truncated response can cause the `sendAsync` future to fail immediately while receiving the body.
 
-Với `BodyHandlers.ofInputStream()` và `ofLines()`, future có thể đã trả response hợp lệ trong khi phần body tiếp tục được đọc bên ngoài. Lỗi muộn có thể phát sinh ở:
+With `BodyHandlers.ofInputStream()` and `ofLines()`, the future may already return a valid response while the body continues being read externally. Late errors can arise in:
 
 - `InputStream.read(...)` (checked `IOException`).
-- Terminal operation của `Stream<String>` (có thể là `UncheckedIOException`).
-- Parser nghiệp vụ xử lý từng dòng/byte.
+- Terminal operations of `Stream<String>` (possibly `UncheckedIOException`).
+- Business parsers processing lines/bytes.
 
-Vì vậy cần xem xét **vòng đời response body**, không chỉ future gốc.
+Therefore, inspect the **response body lifecycle**, not only the initial future.
 
-## 4. Vì sao HTTP 503 không tự làm future bất thường?
+## 4. Why HTTP 503 Does Not Automatically Make the Future Exceptional
 
-Server có thể gửi phản hồi hoàn chỉnh:
+A server can send a complete response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -133,7 +133,7 @@ Content-Type: text/plain; charset=utf-8
 please retry later
 ```
 
-Nếu client đọc được response này, `CompletableFuture<HttpResponse<String>>` có thể hoàn tất bình thường:
+If the client reads this response, `CompletableFuture<HttpResponse<String>>` can complete normally:
 
 ```java
 HttpResponse<String> response = future.join();
@@ -141,7 +141,7 @@ System.out.println(response.statusCode());       // 503
 System.out.println(future.isCompletedExceptionally()); // false
 ```
 
-Đây là **mã minh họa** nếu future thực sự nhận response 503. Khi đó `future.exceptionally(...)` **không tự chạy**. Phải chủ động xử lý status:
+This is **illustrative code** when the future actually receives a 503 response. In that case, `future.exceptionally(...)` **does not run**. You must handle status explicitly:
 
 ```java
 CompletableFuture<String> result =
@@ -155,28 +155,28 @@ CompletableFuture<String> result =
               });
 ```
 
-Mã cần đặt trong phương thức có `client`/`request`. Tùy hợp đồng API, status 202, 204 hoặc 206 có ý nghĩa khác nhau; đoạn này chỉ minh họa phân nhóm.
+This snippet must sit in a method with `client`/`request`. Depending on API contracts, statuses 202, 204, or 206 have specific meanings; this snippet only illustrates grouping.
 
-Đối chiếu:
+Comparison:
 
-| Tình huống | Có response thành công trong future không? | Hướng xử lý |
+| Scenario | Is there a successful response in the future? | Approach |
 | --- | --- | --- |
-| HTTP 200, body hợp lệ | Có. | Kiểm tra nội dung nghiệp vụ. |
-| HTTP 404, body hợp lệ | Có. | Đọc `statusCode()` và xử lý không tìm thấy. |
-| HTTP 503, body hợp lệ | Có. | Phân loại tạm thời, cân nhắc retry có điều kiện. |
-| Body bị cắt khi dùng `ofString` | Có thể không. | Kiểm tra exceptional completion và cause. |
-| Timeout kết nối/request | Thường không. | Phân loại `HttpTimeoutException` hoặc subtype. |
-| Lỗi parser trong callback | Future gốc có thể bình thường nhưng stage tiếp theo bất thường. | Báo lỗi dữ liệu/logic riêng, không gán thành lỗi mạng. |
+| HTTP 200, valid body | Yes. | Inspect business payload. |
+| HTTP 404, valid body | Yes. | Read `statusCode()` and handle not-found. |
+| HTTP 503, valid body | Yes. | Classify as transient; consider conditional retry. |
+| Truncated body with `ofString` | Usually no. | Inspect exceptional completion and cause. |
+| Connect/request timeout | Usually no. | Classify `HttpTimeoutException` or subtype. |
+| Parser error in callback | Root future may be normal while next stage is exceptional. | Report data/logic error separately; do not mislabel as network error. |
 
-**Không tự tạo status 500 thay cho lỗi network** khi server chưa hề trả một HTTP 500.
+**Do not fabricate a status 500 for a network error** when the server never returned an HTTP 500.
 
-## 5. CompletionException và ExecutionException: đọc nguyên nhân thật
+## 5. `CompletionException` and `ExecutionException`: Reading the Real Cause
 
-`CompletableFuture` có hai cách chờ quan trọng:
+`CompletableFuture` has two important waiting mechanisms:
 
-### 5.1. join()
+### 5.1. `join()`
 
-`join()` không khai báo checked exception. Nếu stage thất bại, nó thường ném **`CompletionException`** bọc nguyên nhân. Với cancellation, có thể gặp `CancellationException`.
+`join()` declares no checked exceptions. If the stage fails, it typically throws **`CompletionException`** wrapping the cause. On cancellation, `CancellationException` may occur.
 
 ```java
 try {
@@ -188,15 +188,15 @@ try {
 }
 ```
 
-Đây là đoạn minh họa cần import `java.util.concurrent.CompletionException`. Không log nguyên token, cookie, body hoặc stack trace ra giao diện công khai.
+This is an illustrative snippet requiring `import java.util.concurrent.CompletionException`. Never log raw tokens, cookies, bodies, or stack traces to public interfaces.
 
-### 5.2. get()
+### 5.2. `get()`
 
-`get()` theo giao diện `Future` có thể ném:
+`get()` from the `Future` interface can throw:
 
-- `ExecutionException` nếu future hoàn tất bất thường.
-- `InterruptedException` nếu thread chờ bị ngắt.
-- `CancellationException` nếu future bị hủy.
+- `ExecutionException` if the future completed abnormally.
+- `InterruptedException` if the waiting thread was interrupted.
+- `CancellationException` if the future was cancelled.
 
 ```java
 try {
@@ -210,13 +210,13 @@ try {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức khai báo `throws InterruptedException` và import `ExecutionException`.
+This is an illustrative snippet inside a method declaring `throws InterruptedException` and importing `ExecutionException`.
 
-**Điểm khác biệt:** `join()` thường báo lỗi bằng exception runtime, còn `get()` dùng checked `ExecutionException`/`InterruptedException`. Dù caller chọn cách nào, **nguyên nhân I/O có thể giống nhau**.
+**Key difference:** `join()` typically reports failures via a runtime exception, whereas `get()` uses checked `ExecutionException`/`InterruptedException`. Whichever the caller chooses, **the underlying I/O cause can be the same**.
 
-### 5.3. Bóc wrapper đúng cách
+### 5.3. Unwrapping Wrappers Properly
 
-Hàm sau chỉ bỏ hai loại wrapper phổ biến:
+The following helper unwraps only the two common wrappers:
 
 ```java
 static Throwable unwrap(Throwable throwable) {
@@ -229,32 +229,32 @@ static Throwable unwrap(Throwable throwable) {
 }
 ```
 
-Đây là **phương thức trong một lớp**, cần import `CompletionException` và `ExecutionException`.
+This is a **method inside a class**, requiring imports for `CompletionException` and `ExecutionException`.
 
-Phân loại theo thứ tự từ chuyên biệt đến tổng quát:
+Classify from most specific to most general:
 
 ```java
 Throwable cause = unwrap(error);
 if (cause instanceof HttpTimeoutException) {
-    // Timeout khi xử lý HTTP.
+    // Timeout during HTTP handling.
 } else if (cause instanceof IOException) {
-    // Lỗi I/O khác.
+    // Other I/O error.
 } else if (cause instanceof CancellationException) {
-    // Tác vụ đã bị hủy.
+    // Task was cancelled.
 } else {
-    // Lỗi khác: callback, parser hoặc logic nghiệp vụ...
+    // Other error: callback, parser, or business logic...
 }
 ```
 
-Ở mảnh mã này, biến `error` được cung cấp từ callback hoặc bắt exception; cần import các kiểu tương ứng. `HttpTimeoutException` là subclass của `IOException`, do đó **phải kiểm tra timeout trước IOException** nếu muốn có nhánh riêng.
+In this snippet, `error` comes from a callback or catch block; import the corresponding types. `HttpTimeoutException` is a subclass of `IOException`, so **you must check timeout before `IOException`** to have a distinct branch.
 
-Không tự bỏ qua mọi tầng `cause` không phân biệt vì có thể mất ngữ cảnh lỗi nghiệp vụ quan trọng.
+Do not blindly strip every `cause` layer indiscriminately, as that can discard important business error context.
 
-## 6. thenApply, exceptionally, handle và whenComplete
+## 6. `thenApply`, `exceptionally`, `handle`, and `whenComplete`
 
-### 6.1. thenApply: chỉ xử lý normal completion
+### 6.1. `thenApply`: Normal Completion Only
 
-`thenApply(response -> ...)` chạy khi stage trước hoàn thành **bình thường**. HTTP 503 cũng có thể đi vào callback này:
+`thenApply(response -> ...)` runs when the prior stage completes **normally**. HTTP 503 also enters this callback:
 
 ```java
 CompletableFuture<String> summary = client.sendAsync(
@@ -265,11 +265,11 @@ CompletableFuture<String> summary = client.sendAsync(
                     : response.body());
 ```
 
-Nếu logic `thenApply` tự ném `IllegalArgumentException` do parser/validation, **stage tiếp theo** hoàn thành bất thường. Đó không nhất thiết là lỗi network.
+If logic inside `thenApply` throws `IllegalArgumentException` due to parsing/validation, the **subsequent stage** completes abnormally. That is not necessarily a network error.
 
-### 6.2. exceptionally: phục hồi lỗi bằng giá trị cùng kiểu
+### 6.2. `exceptionally`: Recovering with a Value of the Same Type
 
-`exceptionally(fn)` chạy khi stage trước bất thường, rồi cung cấp kết quả thay thế:
+`exceptionally(fn)` runs when the prior stage completes abnormally, supplying a replacement result:
 
 ```java
 CompletableFuture<String> summary = client.sendAsync(
@@ -280,11 +280,11 @@ CompletableFuture<String> summary = client.sendAsync(
                     unwrap(error).getClass().getSimpleName());
 ```
 
-`exceptionally` **không chạy vì HTTP 503** nếu `thenApply` đã tạo `"status=503"` bình thường. Đồng thời, dùng fallback kiểu `""` hoặc `null` có thể **che dấu thất bại**; chỉ phục hồi nếu nghiệp vụ cho phép.
+`exceptionally` **does not run for HTTP 503** if `thenApply` already produced `"status=503"` normally. Moreover, using fallbacks like `""` or `null` can **mask failures**; recover only when business rules allow it.
 
-### 6.3. handle: xử lý cả bình thường lẫn bất thường
+### 6.3. `handle`: Handling Both Normal and Abnormal Outcomes
 
-`handle((response, error) -> ...)` chạy ở cả hai nhánh và **tạo giá trị mới**:
+`handle((response, error) -> ...)` runs in both branches and **produces a new value**:
 
 ```java
 CompletableFuture<String> outcome = client.sendAsync(
@@ -298,11 +298,11 @@ CompletableFuture<String> outcome = client.sendAsync(
     });
 ```
 
-Nếu callback `handle` tự trả bình thường, future mới có thể bình thường kể cả future nguồn đã lỗi. Nên phân biệt **future gốc** với **future sau xử lý**.
+If the `handle` callback returns normally, the new future completes normally even though the source future failed. Distinguish between the **original future** and the **handled future**.
 
-### 6.4. whenComplete: quan sát, không chủ yếu phục hồi
+### 6.4. `whenComplete`: Observing, Not Primarily Recovering
 
-`whenComplete((response, error) -> ...)` thường dùng để ghi metrics, tracing hoặc cleanup:
+`whenComplete((response, error) -> ...)` is typically used for metrics, tracing, or cleanup:
 
 ```java
 CompletableFuture<HttpResponse<String>> observed = client.sendAsync(
@@ -317,29 +317,29 @@ CompletableFuture<HttpResponse<String>> observed = client.sendAsync(
     });
 ```
 
-Nếu callback chạy bình thường, `whenComplete` **giữ nguyên kết quả/lỗi gốc** trong stage mới. Nó khác `handle`, vốn chủ động tạo kết quả. Nếu callback quan sát lại tự ném lỗi, stage kết quả có thể bị ảnh hưởng.
+If the callback completes normally, `whenComplete` **preserves the original result/error** in the new stage. It differs from `handle`, which actively constructs a new result. If the observing callback itself throws an exception, the resulting stage can be affected.
 
-| Phương thức | Khi nào callback chạy? | Tác dụng chính |
+| Method | When does the callback run? | Primary effect |
 | --- | --- | --- |
-| `thenApply` | Khi source bình thường. | Chuyển giá trị thành kết quả mới. |
-| `exceptionally` | Khi source bất thường. | Tạo fallback cùng kiểu. |
-| `handle` | Cả success và failure. | Phân loại hai nhánh và chuyển kết quả. |
-| `whenComplete` | Cả success và failure. | Quan sát kết quả/lỗi, thường không đổi chúng. |
+| `thenApply` | When source is normal. | Transforms value into a new result. |
+| `exceptionally` | When source is exceptional. | Supplies a fallback of the same type. |
+| `handle` | Both success and failure. | Handles both branches and transforms the result. |
+| `whenComplete` | Both success and failure. | Observes result/error, normally without changing them. |
 
-Những đoạn trên là **mảnh mã minh họa** trong phương thức có `client`, `request` và `unwrap`, không phải các tệp Java độc lập.
+The snippets above are **illustrative snippets** inside a method with `client`, `request`, and `unwrap`, not standalone Java files.
 
-## 7. Chương trình Java 11+ hoàn chỉnh, không cần Internet
+## 7. Complete Java 11+ Program Without Internet Access
 
-Chương trình tạo server **loopback `127.0.0.1`** với bốn endpoint:
+The program creates a **loopback `127.0.0.1`** server with four endpoints:
 
 - `/ok`: HTTP 200, body `OK`.
-- `/error`: HTTP 503, body hoàn chỉnh — future bình thường.
-- `/broken`: khai báo `Content-Length` 50 byte, nhưng chỉ gửi `"short"` 5 byte rồi đóng — mô phỏng lỗi I/O khi nhận body.
-- `/slow`: chờ 500 ms mới trả lời, trong khi request chỉ có timeout 100 ms — mô phỏng request timeout.
+- `/error`: HTTP 503, complete body — normal future.
+- `/broken`: declares `Content-Length` of 50 bytes, but sends only 5 bytes `"short"` and closes — simulates an I/O error while receiving the body.
+- `/slow`: sleeps 500 ms before replying, while the request has a 100 ms timeout — simulates request timeout.
 
-Server fixture là `com.sun.net.httpserver.HttpServer` thuộc module `jdk.httpserver` của JDK. **HTTP client thật sự trong bài vẫn là `java.net.http.HttpClient`**. Ví dụ chạy trên classpath, không cần thư viện ngoài.
+The fixture server is `com.sun.net.httpserver.HttpServer` from the JDK's `jdk.httpserver` module. **The real HTTP client in this lesson remains `java.net.http.HttpClient`**. The example runs on the classpath with no external libraries.
 
-Lưu vào **`AsyncHttpErrorsDemo.java`**:
+Save as **`AsyncHttpErrorsDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -406,7 +406,7 @@ public class AsyncHttpErrorsDemo {
                     out.write("short".getBytes(StandardCharsets.UTF_8));
                 }
             } catch (IOException ignored) {
-                // Fixture: cố ý cắt body trước độ dài đã công bố.
+                // Fixture: intentionally truncate body before declared length.
             } finally {
                 exchange.close();
             }
@@ -509,14 +509,14 @@ public class AsyncHttpErrorsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK hỗ trợ mức Java 11:
+Compile and run with a JDK supporting Java 11 level:
 
 ```bash
 javac -encoding UTF-8 --release 11 AsyncHttpErrorsDemo.java
 java AsyncHttpErrorsDemo
 ```
 
-**Đầu ra thực tế đã kiểm chứng trên JDK 24 khi biên dịch bằng `--release 11`:**
+**Actual output verified on JDK 24 when compiling with `--release 11`:**
 
 ```text
 ok=200:OK
@@ -530,21 +530,21 @@ getCauseIsIOException=true
 handledStatus=service-unavailable
 ```
 
-### 7.1. Giải thích từng kết quả
+### 7.1. Explaining Each Result
 
-- `ok=200:OK`: `sendAsync` hoàn thành bình thường với response status 200 và body `OK`.
-- `status=503`/`statusExceptional=false`: 503 là **HTTP response thật**, không khiến future bất thường.
-- `broken=io-failure`/`brokenExceptional=true`: server khai báo gửi 50 byte nhưng chỉ gửi 5. Với `ofString`, kết thúc thiếu dữ liệu dẫn đến lỗi I/O được phản ánh trong future.
-- `timeout=request-timeout`: timeout request 100 ms trong khi server chờ 500 ms; cause là `HttpTimeoutException`.
-- `joinCauseIsIOException=true`: `join` bọc lỗi I/O trong `CompletionException` và có thể unwrap.
-- `getCauseIsIOException=true`: `get` bọc lỗi bất thường trong `ExecutionException`.
-- `handledStatus=service-unavailable`: `thenApply` kiểm tra 503 rồi tạo kết quả nghiệp vụ; `exceptionally` **không chạy** vì stage trước không bị lỗi.
+- `ok=200:OK`: `sendAsync` completes normally with response status 200 and body `OK`.
+- `status=503`/`statusExceptional=false`: 503 is a **real HTTP response**, not making the future exceptional.
+- `broken=io-failure`/`brokenExceptional=true`: the server declared 50 bytes but sent only 5. With `ofString`, ending prematurely causes an I/O error reflected in the future.
+- `timeout=request-timeout`: request timeout is 100 ms while the server waits 500 ms; the cause is `HttpTimeoutException`.
+- `joinCauseIsIOException=true`: `join` wraps the I/O error in `CompletionException` and can be unwrapped.
+- `getCauseIsIOException=true`: `get` wraps the abnormal failure in `ExecutionException`.
+- `handledStatus=service-unavailable`: `thenApply` checks 503 and returns a business result; `exceptionally` **does not run** because the upstream stage did not fail.
 
-Lỗi network cụ thể và thông báo có thể thay đổi theo JDK, hệ điều hành hoặc HTTP version. Đây là output đã chạy thành công trong môi trường kiểm tra; khi đưa test vào CI, nên assert **loại hành vi/nhóm lỗi**, tránh ràng buộc message của JDK hoặc timeout có biên độ quá sát.
+Specific network errors and messages can vary by JDK, OS, or HTTP version. This is output from a successful run in the test environment; in CI tests, assert **behavior categories/error groups**, avoiding coupling to JDK messages or overly tight timeout margins.
 
-## 8. Timeout: cần phân biệt ba tầng
+## 8. Timeouts: Distinguishing Three Layers
 
-### 8.1. Connect timeout
+### 8.1. Connect Timeout
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -552,9 +552,9 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Cấu hình này áp dụng cho việc **thiết lập kết nối mới**, không phải giới hạn thời gian toàn bộ body và không phải deadline riêng của mỗi request. Một kết nối đã mở và được tái sử dụng có thể không cần bước connect mới. `HttpConnectTimeoutException` là subclass của `HttpTimeoutException`.
+This configuration applies to **establishing a new connection**, not the full-body duration limit or a per-request deadline. An already open, reused connection may skip the connect phase altogether. `HttpConnectTimeoutException` is a subclass of `HttpTimeoutException`.
 
-### 8.2. Request timeout
+### 8.2. Request Timeout
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -563,67 +563,67 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là timeout của **request** theo hợp đồng HTTP Client. Khi request hết thời gian chờ phản hồi, future có thể hoàn thành bất thường với `HttpTimeoutException`. Với body handler streaming, thời điểm response future hoàn tất có thể sớm hơn việc đọc xong toàn body, nên cần thêm chính sách giới hạn/cancellation cho giai đoạn tiêu thụ stream nếu cần.
+This is the **request** timeout per the HTTP Client contract. When a request times out waiting for a response, the future can complete abnormally with `HttpTimeoutException`. With streaming body handlers, the response future may complete earlier than reading the entire body, so add separate limit/cancellation policies for the stream-consumption phase when needed.
 
-### 8.3. Timeout khi chờ một future
+### 8.3. Timeout Waiting on a Future
 
 ```java
 HttpResponse<String> response = future.get(2, TimeUnit.SECONDS);
 ```
 
-`get(timeout, unit)` giới hạn **thời gian thread gọi chờ future**, có thể ném `TimeoutException` nếu chưa có kết quả. Nó **không tự chứng minh HTTP request đã bị hủy**. Lệnh trên là mảnh mã cần khai báo/xử lý checked exceptions của `get`.
+`get(timeout, unit)` limits **how long the calling thread waits on the future**, potentially throwing `TimeoutException` if no result is ready. It **does not prove the HTTP request was cancelled**. The statement above is a snippet requiring declaring/handling checked exceptions from `get`.
 
-`CompletableFuture.orTimeout(...)`, có sẵn từ Java 9, có thể hoàn thành future bất thường bằng `TimeoutException` sau thời hạn; `completeOnTimeout(...)` có thể trả giá trị thay thế. Đây là cơ chế trên `CompletableFuture`, **không** là bằng chứng server chưa nhận request hoặc mọi tài nguyên mạng đã được giải phóng.
+`CompletableFuture.orTimeout(...)`, available since Java 9, can complete a future abnormally with `TimeoutException` after a deadline; `completeOnTimeout(...)` can supply a replacement value. These are `CompletableFuture` mechanisms, **not** proof that the server never received the request or that all network resources were freed.
 
-| Thời hạn | Lỗi/hiệu ứng | Điều không được suy ra |
+| Deadline | Error/effect | What must not be inferred |
 | --- | --- | --- |
-| `connectTimeout` | Có thể `HttpConnectTimeoutException`. | Không bảo đảm request/body hoàn thành trong mức đó. |
-| `HttpRequest.timeout` | Có thể `HttpTimeoutException`. | Không thay thế mọi giới hạn cho stream dài. |
-| `future.get(timeout)` | `TimeoutException` của caller đang chờ. | Không tự động hủy network. |
-| `future.orTimeout(...)` | Future có thể exceptional với `TimeoutException`. | Không phải rollback thao tác server. |
+| `connectTimeout` | Possibly `HttpConnectTimeoutException`. | Does not guarantee the request/body finishes within that duration. |
+| `HttpRequest.timeout` | Possibly `HttpTimeoutException`. | Does not replace all bounds for long streams. |
+| `future.get(timeout)` | `TimeoutException` for the waiting caller. | Does not automatically cancel network activity. |
+| `future.orTimeout(...)` | Future can become exceptional with `TimeoutException`. | Not a server-side operation rollback. |
 
-## 9. Cancellation và InterruptedException
+## 9. Cancellation and `InterruptedException`
 
-### 9.1. Hủy future
+### 9.1. Cancelling a Future
 
-`CompletableFuture.cancel(true)` có thể chuyển future chưa hoàn tất sang trạng thái hủy; `isCancelled()` và `isCompletedExceptionally()` có thể cùng trả `true`. Lúc đọc kết quả, `join()/get()` có thể ném `CancellationException`.
+`CompletableFuture.cancel(true)` can transition an incomplete future to cancelled; `isCancelled()` and `isCompletedExceptionally()` can both return `true`. Reading the result via `join()/get()` can throw `CancellationException`.
 
-Với future do `HttpClient.sendAsync` trả về, hủy có thể cố gắng chấm dứt HTTP exchange nhưng **không bảo đảm request chưa đến server**. Request POST tạo đơn hàng hoặc thanh toán có thể đã được server xử lý trước khi client gọi cancel. Không tự động gửi lại hoặc coi cancel là rollback.
+For futures returned by `HttpClient.sendAsync`, cancellation may attempt to terminate the HTTP exchange, **but does not guarantee the request never reached the server**. A POST request creating an order or payment may already have been processed by the server before the client calls cancel. Do not automatically resend or treat cancel as rollback.
 
-### 9.2. Thread bị ngắt khi chờ get
+### 9.2. Thread Interrupted While Waiting on `get`
 
 ```java
 try {
     HttpResponse<String> response = future.get();
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Dừng hoặc đẩy lỗi lên tầng điều phối.
+    // Stop or propagate error to the coordinating layer.
 }
 ```
 
-Mảnh mã này cần xử lý cả `ExecutionException` nếu dùng trong chương trình thật. Khi bắt `InterruptedException`, nên **khôi phục cờ interrupt** thay vì nuốt lỗi. `join()` không khai báo checked `InterruptedException`; `HttpClient.send(...)` đồng bộ thì có thể ném `InterruptedException` trực tiếp.
+This snippet also needs to handle `ExecutionException` in a real program. When catching `InterruptedException`, **restore the interrupt flag** instead of swallowing the error. `join()` does not declare checked `InterruptedException`; synchronous `HttpClient.send(...)` can throw `InterruptedException` directly.
 
-## 10. Retry: không cứ IOException là thử lại
+## 10. Retries: Do Not Retry Every `IOException`
 
-Một timeout hoặc socket bị đóng **không chứng minh server chưa xử lý request**. Retry chỉ an toàn khi kết hợp loại thao tác, khả năng phát lại body và hợp đồng server:
+A timeout or closed socket **does not prove the server has not processed the request**. Retrying is only safe when combining operation type, body replayability, and server contract:
 
-| Tình huống | Gợi ý |
+| Scenario | Guidance |
 | --- | --- |
-| GET đọc tài nguyên, lỗi mạng tạm thời | Có thể thử lại với max attempts và exponential backoff/jitter. |
-| Status 429 | Xem `Retry-After`, giới hạn tốc độ và quota. |
-| Status 503 | Có thể cân nhắc retry theo hợp đồng endpoint. |
-| Status 400/401/403 | Không retry y nguyên nếu chưa sửa input/quyền/xác thực. |
-| TLS certificate/hostname không hợp lệ | Không tắt xác minh TLS để cho qua; sửa vấn đề tin cậy. |
-| POST có tác dụng phụ và lỗi sau khi gửi | Chỉ retry khi có cơ chế idempotency/anti-duplicate được thiết kế. |
-| Caller cố ý cancel | Thường tôn trọng yêu cầu hủy, không tự retry. |
+| GET reading a resource, transient network error | Can retry with max attempts and exponential backoff/jitter. |
+| Status 429 | Respect `Retry-After`, rate limits, and quotas. |
+| Status 503 | Can consider retrying per endpoint contract. |
+| Status 400/401/403 | Do not retry verbatim without fixing input/permissions/authentication. |
+| Invalid TLS certificate/hostname | Never disable TLS verification to bypass; fix trust configuration. |
+| POST with side effects failing after send | Retry only when an idempotency/anti-duplicate mechanism is designed. |
+| Caller intentionally cancelled | Usually respect cancellation; do not auto-retry. |
 
-Đừng mặc định mọi `BodyPublisher` đều có thể đọc/phát lại body sau lỗi. Đặc biệt với nguồn `ofInputStream(supplier)`, supplier phải đáp ứng hợp đồng có thể tạo nguồn phù hợp nếu yêu cầu bị gửi lại.
+Do not assume every `BodyPublisher` can reread/replay a body after failure. Especially with `ofInputStream(supplier)`, the supplier must fulfill the contract of creating a fresh source if the request is resent.
 
-Cần giới hạn **số lần thử, thời gian toàn tác vụ, concurrency và backoff** để tránh tạo retry storm. Nếu mất kết nối xảy ra sau khi server đã xử lý request, retry không có idempotency có thể sinh dữ liệu trùng lặp.
+Bound **attempt count, total duration, concurrency, and backoff** to prevent retry storms. If a connection drops after the server processed the request, retrying without idempotency can create duplicate data.
 
-## 11. Lỗi muộn khi nhận body streaming
+## 11. Late Errors When Receiving a Streaming Body
 
-Xem ví dụ:
+See example:
 
 ```java
 CompletableFuture<HttpResponse<java.io.InputStream>> future =
@@ -631,7 +631,7 @@ CompletableFuture<HttpResponse<java.io.InputStream>> future =
                 HttpResponse.BodyHandlers.ofInputStream());
 ```
 
-Future có thể hoàn thành bình thường khi response headers và stream sẵn sàng, **trước khi body đọc hết**. Khi tiêu thụ body:
+The future can complete normally once response headers and stream are ready, **before the entire body is read**. When consuming the body:
 
 ```java
 CompletableFuture<Long> processed = client.sendAsync(
@@ -654,126 +654,126 @@ CompletableFuture<Long> processed = client.sendAsync(
 });
 ```
 
-Đây là **đoạn mã minh họa** có `client`/`request` trong phạm vi. `thenApply` ở đây có thể chờ dữ liệu qua mạng trong lúc đọc stream. Trong ứng dụng có nhiều request, cân nhắc `thenApplyAsync(..., executor)` với giới hạn concurrency khi phù hợp.
+This is an **illustrative snippet** with `client`/`request` in scope. `thenApply` here may wait on network data while reading the stream. In applications with many requests, consider `thenApplyAsync(..., executor)` with bounded concurrency where appropriate.
 
-**Điểm chính:**
-- Đóng stream bằng `try-with-resources` dù đọc thành công, lỗi I/O hay vượt ngưỡng.
-- Stage `processed` có thể exceptional do `UncheckedIOException` phát sinh khi tiêu thụ body, dù **future response ban đầu** đã trả về bình thường.
-- `statusCode()==200` không chứng minh mọi byte/đối tượng nghiệp vụ đã tải đầy đủ.
-- Giới hạn 1 MB trong đoạn này chỉ là ví dụ. Với nội dung lớn/không tin cậy, cần đặt chính sách kích thước, thời gian và nguồn dữ liệu phù hợp.
-- Nếu dùng `BodyHandlers.ofLines()`, phải đóng `Stream<String>` và có thể nhận `UncheckedIOException` trong terminal operation.
+**Key points:**
+- Close the stream via `try-with-resources` whether reading succeeds, hits an I/O error, or exceeds limits.
+- The `processed` stage can become exceptional due to `UncheckedIOException` thrown while consuming the body, even though the **initial response future** returned normally.
+- `statusCode() == 200` does not prove all bytes/business objects were downloaded completely.
+- The 1 MB limit in this snippet is only an example. For large/untrusted content, enforce size, duration, and source policies.
+- If using `BodyHandlers.ofLines()`, you must close `Stream<String>` and may receive `UncheckedIOException` during terminal operations.
 
-## 12. Logging, quan sát và phân loại lỗi an toàn
+## 12. Safe Logging, Observability, and Error Classification
 
-Khi ghi nhận một lời gọi HTTP lỗi, thông tin hữu ích gồm method, hostname/endpoint đã lọc, thời gian xử lý, số lần thử, **giai đoạn lỗi**, nhóm exception, và status/header khi **thực sự có response**.
+When recording a failed HTTP call, useful fields include method, sanitized hostname/endpoint, duration, attempt count, **failure phase**, exception category, and status/headers when an **actual response exists**.
 
-Tránh:
-- Gán status `500` tùy ý cho một lỗi I/O mà không có HTTP response.
-- Log nguyên `Authorization`, bearer token, cookie, URL query nhạy cảm hoặc request/response body có dữ liệu riêng tư.
-- Dựa vào nguyên văn thông báo lỗi hệ thống để quyết định retry hoặc phân loại nghiệp vụ.
-- Biến tất cả lỗi thành body rỗng rồi báo thành công.
+Avoid:
+- Arbitrarily assigning status `500` to an I/O error that had no HTTP response.
+- Logging raw `Authorization` headers, bearer tokens, cookies, sensitive URL queries, or request/response bodies containing private data.
+- Relying on exact system error message wording to make retry decisions or business classifications.
+- Turning all errors into an empty body and reporting success.
 
-Với hệ thống nhiều tầng, nên biểu diễn kết quả bằng các nhánh rõ ràng: **success**, **HTTP error**, **transport error**, **timeout**, **cancelled** và **processing error**. Chuyển lỗi thành fallback chỉ khi hợp đồng nghiệp vụ cho phép.
+In layered systems, represent outcomes as explicit branches: **success**, **HTTP error**, **transport error**, **timeout**, **cancelled**, and **processing error**. Convert errors to fallbacks only when permitted by the business contract.
 
-## 13. Ma trận kiểm thử nên có
+## 13. Recommended Test Matrix
 
-| Ca | Đầu vào/tình huống | Điều kiểm tra |
+| Case | Input/scenario | Verification |
 | --- | --- | --- |
-| Success | Server trả 200 và body hợp lệ. | Future bình thường, dữ liệu đúng. |
-| HTTP error | Server trả 404/503 và body hoàn chỉnh. | Future bình thường; `statusCode()` phản ánh lỗi. |
-| Truncated body | Server công bố body dài hơn số byte gửi. | Với `ofString`, future lỗi I/O; không trả body hợp lệ. |
-| Request timeout | Server chậm hơn `request.timeout`. | Exceptional completion với `HttpTimeoutException`/nhóm phù hợp. |
-| Connect timeout | Không thiết lập được kết nối trong thời hạn. | Phân loại timeout kết nối; tránh fixture mạng công khai thiếu ổn định. |
-| TLS failure | Chứng chỉ không tin cậy trong test nội bộ. | Lỗi TLS, không hạ chính sách bảo mật. |
-| Callback error | Parser trong `thenApply` ném lỗi kiểm soát. | Stage downstream exceptional, phân biệt lỗi ứng dụng. |
-| Recovery | `exceptionally` trả fallback được phép. | Future phục hồi rõ ràng, không che lỗi ngoài hợp đồng. |
-| Cancellation | Caller hủy future đang chạy. | Trạng thái hủy; không giả định server rollback. |
-| Streaming body error | I/O lỗi khi đọc `InputStream` sau response. | Phát hiện lỗi muộn và đóng stream. |
-| Validation error | HTTP 200 nhưng JSON/body sai schema. | Lỗi nội dung/validation, không báo network failure. |
+| Success | Server returns 200 and valid body. | Normal future, correct data. |
+| HTTP error | Server returns 404/503 and complete body. | Normal future; `statusCode()` reflects error. |
+| Truncated body | Server declares longer body than bytes sent. | With `ofString`, future fails with I/O error; no valid body returned. |
+| Request timeout | Server is slower than `request.timeout`. | Exceptional completion with `HttpTimeoutException`/matching group. |
+| Connect timeout | Connection not established within limit. | Classify connect timeout; avoid flaky public network fixtures. |
+| TLS failure | Untrusted certificate in internal test. | TLS failure; do not weaken security policy. |
+| Callback error | Parser in `thenApply` throws controlled error. | Downstream stage exceptional; distinguished as application error. |
+| Recovery | `exceptionally` returns permitted fallback. | Future recovers explicitly without hiding out-of-contract errors. |
+| Cancellation | Caller cancels running future. | Cancelled state; do not assume server rollback. |
+| Streaming body error | I/O failure reading `InputStream` after response. | Late error detected and stream closed. |
+| Validation error | HTTP 200 but JSON/body violates schema. | Content/validation error, not reported as network failure. |
 
-Không viết test âm bắt **mọi `Throwable`** rồi báo PASS, vì có thể bắt cả `AssertionError` của test. Trong ví dụ đầy đủ, nhóm lỗi body bị cắt được kiểm tra bằng `instanceof IOException` sau khi unwrap, còn status 503 được kiểm tra riêng như response hợp lệ.
+Do not write negative tests catching **every `Throwable`** and reporting PASS, because that can catch test `AssertionError`s too. In the complete example, truncated-body failures are verified with `instanceof IOException` after unwrapping, while status 503 is verified separately as a valid response.
 
-## 14. Lỗi phổ biến và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| `future.join()` trả response 503 là future lỗi. | 503 là HTTP status, không tự là exception. | Kiểm tra `response.statusCode()`. |
-| Chỉ xử lý `exceptionally` cho toàn bộ 4xx/5xx. | Callback này chỉ chạy khi stage exceptional. | Phân loại status ở nhánh normal. |
-| Bắt `IOException` trực tiếp quanh `future.join()`. | `join()` dùng `CompletionException` runtime. | Unwrap cause trước khi phân loại. |
-| Nghĩ `join()` và `get()` ném cùng exception. | `get()` dùng `ExecutionException`/`InterruptedException`. | Chọn API phù hợp và xử lý đúng wrapper. |
-| Kiểm tra `IOException` trước `HttpTimeoutException`. | Nhánh tổng quát nuốt subtype timeout. | Kiểm tra subtype trước. |
-| `isDone()==true` nghĩa request thành công. | Có thể hoàn tất do exception/hủy. | Xem kết quả và trạng thái phù hợp. |
-| `whenComplete` luôn phục hồi lỗi. | Chủ yếu dùng quan sát, không chuyển lỗi thành kết quả. | Dùng `handle`/`exceptionally` khi cần. |
-| Dùng fallback `""` cho mọi lỗi. | Có thể che thất bại. | Trả kết quả lỗi có nghĩa hoặc chuyển lỗi lên trên. |
-| `get(timeout)` hết hạn nghĩa request đã hủy. | Chỉ caller ngừng chờ. | Hủy/cleanup riêng khi cần. |
-| `cancel(true)` bảo đảm server chưa xử lý. | Không phải transaction rollback. | Chính sách idempotency và hủy rõ ràng. |
-| Dùng `thenApply` parse sai nhưng báo lỗi mạng. | Lỗi callback không nhất thiết liên quan transport. | Phân biệt tầng parse/validation. |
-| Có response `ofInputStream` là tải xong. | Stream vẫn còn byte chưa đọc. | Đọc/đóng stream và xử lý lỗi muộn. |
-| Retry vô hạn POST sau socket reset. | Server có thể đã xử lý tác vụ. | Retry có điều kiện và chống trùng lặp. |
-| Log toàn bộ headers và body. | Lộ dữ liệu nhạy cảm. | Log metadata đã lọc. |
+| Thinking `future.join()` returning a 503 response means the future failed. | 503 is an HTTP status, not automatically an exception. | Check `response.statusCode()`. |
+| Handling only `exceptionally` for all 4xx/5xx errors. | That callback runs only on exceptional stages. | Classify statuses in the normal branch. |
+| Catching `IOException` directly around `future.join()`. | `join()` throws runtime `CompletionException`. | Unwrap cause before classifying. |
+| Thinking `join()` and `get()` throw the same exceptions. | `get()` throws `ExecutionException`/`InterruptedException`. | Pick the right API and handle its wrapper properly. |
+| Checking `IOException` before `HttpTimeoutException`. | Broad branch swallows timeout subtype. | Check subtype first. |
+| Thinking `isDone() == true` means request succeeded. | Completion can be due to exception/cancellation. | Inspect outcome and state appropriately. |
+| Thinking `whenComplete` always recovers errors. | Primarily for observation; does not turn errors into results. | Use `handle`/`exceptionally` when needed. |
+| Returning `""` fallback for every error. | Masks real failures. | Return meaningful error results or propagate failures. |
+| Thinking `get(timeout)` expiration means the request was cancelled. | Only the caller stopped waiting. | Cancel/clean up separately when needed. |
+| Thinking `cancel(true)` guarantees the server hasn't processed the request. | Not a transaction rollback. | Clear idempotency and cancellation policies. |
+| Reporting `thenApply` parse errors as network errors. | Callback errors are not necessarily transport-related. | Separate parsing/validation layers. |
+| Thinking an `ofInputStream` response means download is finished. | Stream still has unread bytes. | Read/close stream and handle late errors. |
+| Infinitely retrying POST after socket reset. | Server may have already processed the action. | Conditional retries and deduplication. |
+| Logging full headers and bodies. | Leaks sensitive data. | Log sanitized metadata. |
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-**Câu 1.** Một server trả HTTP 503 hoàn chỉnh. `future.isCompletedExceptionally()` bắt buộc phải là `true` không?
+**Q1.** A server returns a complete HTTP 503. Must `future.isCompletedExceptionally()` be `true`?
 
-**Đáp án:** Không. Future có thể bình thường với `HttpResponse` có `statusCode()==503`.
+**Answer:** No. The future can complete normally with an `HttpResponse` where `statusCode() == 503`.
 
-**Câu 2.** Future exceptional có nghĩa server đã trả HTTP 500 không?
+**Q2.** Does an exceptional future mean the server returned HTTP 500?
 
-**Đáp án:** Không. Có thể không nhận response vì DNS, TLS, timeout, socket lỗi, hoặc callback ứng dụng thất bại.
+**Answer:** No. No response may have been received due to DNS, TLS, timeout, socket failure, or an application callback failure.
 
-**Câu 3.** Vì sao `join()` và `get()` cho lỗi nhìn khác nhau?
+**Q3.** Why do `join()` and `get()` surface failures differently?
 
-**Đáp án:** `join()` thường ném `CompletionException` runtime, còn `get()` ném `ExecutionException` checked. Xem `cause` để tìm nguyên nhân gốc.
+**Answer:** `join()` typically throws runtime `CompletionException`, while `get()` throws checked `ExecutionException`. Inspect `cause` to find the root cause.
 
-**Câu 4.** Vì sao cần kiểm tra `HttpTimeoutException` trước `IOException`?
+**Q4.** Why check `HttpTimeoutException` before `IOException`?
 
-**Đáp án:** Timeout là subclass của IOException. Kiểm tra tổng quát trước sẽ không còn phân loại timeout riêng.
+**Answer:** Timeout is a subclass of `IOException`. Checking the general type first prevents classifying timeouts separately.
 
-**Câu 5.** `exceptionally` có chạy sau HTTP 404 không?
+**Q5.** Does `exceptionally` run after HTTP 404?
 
-**Đáp án:** Không nếu stage trước nhận response 404 bình thường và không có callback nào chủ động ném lỗi cho status đó.
+**Answer:** No, if the prior stage received the 404 response normally and no callback explicitly threw an error for that status.
 
-**Câu 6.** `handle` khác `whenComplete` thế nào?
+**Q6.** How does `handle` differ from `whenComplete`?
 
-**Đáp án:** `handle` chuyển cả hai nhánh thành giá trị mới; `whenComplete` chủ yếu quan sát và thường giữ kết quả/lỗi gốc.
+**Answer:** `handle` transforms both branches into a new value; `whenComplete` primarily observes and normally preserves the original result/error.
 
-**Câu 7.** `future.get(2, TimeUnit.SECONDS)` ném `TimeoutException` chứng minh server chưa nhận request không?
+**Q7.** Does `future.get(2, TimeUnit.SECONDS)` throwing `TimeoutException` prove the server never received the request?
 
-**Đáp án:** Không. Đó là timeout chờ ở caller; network có thể vẫn đang diễn ra.
+**Answer:** No. That is a wait timeout on the caller; the network exchange may still be ongoing.
 
-**Câu 8.** `ofInputStream` trả response nhưng khi đọc stream gặp IOException có mâu thuẫn không?
+**Q8.** Is there a contradiction if `ofInputStream` returns a response yet reading the stream hits `IOException`?
 
-**Đáp án:** Không. Response future có thể xong trước giai đoạn tiêu thụ body; phải đóng stream và báo lỗi đọc muộn.
+**Answer:** No. The response future can finish before the body-consumption phase; close the stream and report the late read error.
 
-**Câu 9.** Có thể retry mọi POST gặp `ConnectException` không?
+**Q9.** Can every POST encountering `ConnectException` be retried?
 
-**Đáp án:** Không mặc định; cần hiểu side effect, hợp đồng retry và cơ chế idempotency của endpoint.
+**Answer:** Not by default; you must understand side effects, retry contracts, and the endpoint's idempotency mechanism.
 
-**Câu 10.** Khi `get()` ném `InterruptedException`, làm gì với cờ interrupt?
+**Q10.** When `get()` throws `InterruptedException`, what should you do with the interrupt flag?
 
-**Đáp án:** Khôi phục bằng `Thread.currentThread().interrupt()`, sau đó dừng hoặc chuyển sự kiện lên tầng điều phối.
+**Answer:** Restore it with `Thread.currentThread().interrupt()`, then stop or escalate the event to the coordinating layer.
 
-**Câu 11.** Parser trong `thenApply` ném `IllegalArgumentException`. Đây chắc chắn là lỗi HTTP transport?
+**Q11.** A parser in `thenApply` throws `IllegalArgumentException`. Is this definitely an HTTP transport error?
 
-**Đáp án:** Không. Stage downstream exceptional vì **lỗi xử lý dữ liệu**, không nhất thiết do network.
+**Answer:** No. The downstream stage is exceptional due to a **data-processing error**, not necessarily network failure.
 
-**Câu 12.** Vì sao không assert chuỗi lỗi cụ thể của `IOException` trong test?
+**Q12.** Why avoid asserting exact `IOException` message strings in tests?
 
-**Đáp án:** Nội dung thông báo có thể khác theo JDK, giao thức, hệ điều hành. Cần assert nhóm lỗi và kết quả nghiệp vụ.
+**Answer:** Message text can vary across JDKs, protocols, and operating systems. Assert error categories and business outcomes instead.
 
-## 16. Tổng kết và tài liệu chính thức
+## 16. Summary and Official Documentation
 
-- `HttpClient.sendAsync` trong Java 11 trả `CompletableFuture<HttpResponse<T>>`. Mã HTTP 404/503 là **status trong response**, không tự làm future exceptional.
-- `IOException` và subclass như `HttpTimeoutException` có thể làm future hoàn thành bất thường; cũng cần phân biệt lỗi callback/parse và cancellation.
-- `join()` thường bọc lỗi trong `CompletionException`; `get()` dùng `ExecutionException`. Unwrap wrapper phù hợp rồi mới phân loại lỗi.
-- `thenApply` dành cho normal completion; `exceptionally` cho error recovery; `handle` cho cả hai; `whenComplete` cho quan sát.
-- Phân biệt timeout kết nối, timeout request và timeout khi chờ future. Không xem timeout/hủy là bằng chứng server đã rollback.
-- Retry phải tuân thủ idempotency, giới hạn số lần, backoff, thời hạn và khả năng phát lại request body.
-- Với body streaming, future của response có thể hoàn tất trước khi đọc xong body; luôn đóng stream và xử lý lỗi I/O ở giai đoạn tiêu thụ.
-- Những kiến thức và API trên **vẫn còn áp dụng trong Java hiện đại**, không dùng cách tiếp cận phụ thuộc API thử nghiệm hoặc lỗi thời.
+- `HttpClient.sendAsync` in Java 11 returns `CompletableFuture<HttpResponse<T>>`. HTTP codes 404/503 are **statuses inside the response**, not automatic exceptional completions.
+- `IOException` and subclasses such as `HttpTimeoutException` can complete a future abnormally; also distinguish callback/parse errors and cancellation.
+- `join()` typically wraps errors in `CompletionException`; `get()` uses `ExecutionException`. Unwrap the appropriate wrapper before classifying errors.
+- `thenApply` is for normal completion; `exceptionally` for error recovery; `handle` for both; `whenComplete` for observation.
+- Distinguish connection timeout, request timeout, and future-wait timeout. Never treat timeout/cancellation as proof of server rollback.
+- Retries must respect idempotency, attempt caps, backoff, deadlines, and request-body replayability.
+- For streaming bodies, the response future may complete before reading the whole body; always close streams and handle I/O errors in the consumption phase.
+- These concepts and APIs **remain applicable in modern Java**, without relying on experimental or deprecated approaches.
 
-Nguồn tham khảo:
+References:
 - [Oracle Java SE 11 — HttpClient.sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Oracle Java SE 11 — HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
 - [Oracle Java SE 11 — HttpTimeoutException](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpTimeoutException.html).

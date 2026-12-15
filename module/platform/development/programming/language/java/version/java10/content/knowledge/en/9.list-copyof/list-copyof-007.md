@@ -1,25 +1,25 @@
-# Giới hạn thêm, xóa, thay thế và sắp xếp kết quả của `List.copyOf` (Java 10+)
+# Restrictions on Adding, Removing, Replacing, and Sorting the Result of `List.copyOf` (Java 10+)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-`List.copyOf(Collection<? extends E>)` có từ **Java 10** và vẫn là API thông dụng của Java hiện đại. Nó trả về một danh sách **không thể sửa thông qua giao diện `List`** (*unmodifiable list*) chứa các phần tử của collection nguồn tại thời điểm sao chép.
+`List.copyOf(Collection<? extends E>)` has existed since **Java 10** and remains a common API in modern Java. It returns a list **that cannot be modified through the `List` interface** (*unmodifiable list*) containing the elements of the source collection at copy time.
 
-Đây là lựa chọn phù hợp khi cần trao dữ liệu chỉ đọc cho nơi khác, chứ **không** phải lựa chọn để tiếp tục gọi `add`, `remove`, `set`, `replaceAll` hoặc `sort` trực tiếp trên kết quả. Những phép sửa này sẽ bị từ chối bằng `UnsupportedOperationException`.
+It is the right choice when handing read-only data to another part of the program, and **not** the right choice if you intend to continue calling `add`, `remove`, `set`, `replaceAll`, or `sort` directly on the result. Those mutating operations are rejected with `UnsupportedOperationException`.
 
-Sau bài này, bạn cần biết:
+After this lesson, you should know how to:
 
-1. Phân biệt **đọc danh sách** với **sửa danh sách** sau khi gọi `List.copyOf`.
-2. Hiểu tại sao không chỉ thêm/xóa, mà cả ghi đè phần tử và sắp xếp tại chỗ cũng bị cấm.
-3. Biết dùng `new ArrayList<>(...)` để tạo bản sao mutable khi thực sự cần chỉnh sửa.
-4. Biết tạo **một kết quả sắp xếp mới** bằng stream và hiểu kết quả đó có thể vẫn unmodifiable.
-5. Phân biệt snapshot của `List.copyOf` với `Collections.unmodifiableList`, `Arrays.asList` và các API list khác.
-6. Nhận diện các giới hạn về `null`, đối tượng phần tử mutable, order và thread safety.
+1. Distinguish **reading a list** from **modifying a list** after calling `List.copyOf`.
+2. Understand why not only adding/removing, but also overwriting elements and sorting in place are prohibited.
+3. Use `new ArrayList<>(...)` to create a mutable copy when modifications are genuinely needed.
+4. Create **a new sorted result** using streams and understand that that result may still be unmodifiable.
+5. Distinguish the `List.copyOf` snapshot from `Collections.unmodifiableList`, `Arrays.asList`, and other list APIs.
+6. Identify limitations regarding `null`, mutable element objects, ordering, and thread safety.
 
-Chỉ dùng các hành vi và API còn được hỗ trợ hiện nay. Ví dụ hoàn chỉnh dùng **Java 17+** vì có `Stream.toList()` (được bổ sung từ Java 16); bản thân `List.copyOf` đã có từ Java 10.
+Only currently supported behaviors and APIs are used. The complete example uses **Java 17+** because of `Stream.toList()` (added in Java 16); `List.copyOf` itself has been available since Java 10.
 
-## 2. `List.copyOf` bảo đảm điều gì?
+## 2. What Does `List.copyOf` Guarantee?
 
-Ví dụ:
+Example:
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -32,39 +32,39 @@ System.out.println(result.get(1)); // apple
 System.out.println(result.size()); // 3
 ```
 
-Đoạn trên dùng trong thân một phương thức, không phải file Java chạy độc lập.
+The snippet above is used inside a method body, not as a standalone runnable Java file.
 
-Các tính chất của `result`:
+Properties of `result`:
 
-- **Unmodifiable:** các phương thức `List` dùng để thay đổi nội dung không được hỗ trợ. Kiểu tĩnh của biến có thể là `List<String>`, nhưng interface `List` không có nghĩa mọi implementation đều cho phép sửa.
-- **Ảnh chụp cấu trúc:** thêm, xóa hoặc thay thế các tham chiếu phần tử trong `source` sau khi copy không thay đổi kết quả đã nhận. Đây không phải unmodifiable view trực tiếp lên một `ArrayList` nguồn mutable.
-- **Thứ tự duyệt:** các phần tử được lưu theo iteration order của collection nguồn. Nếu nguồn là `List`, thứ tự của list được giữ. Phương thức **không tự sắp xếp**.
-- **Giữ phần tử trùng:** `List.copyOf(List.of("A", "B", "A"))` vẫn có ba phần tử.
-- **Từ chối `null`:** nguồn `null` hoặc bất cứ phần tử `null` nào trong nguồn sẽ dẫn đến `NullPointerException`.
-- **Shallow copy:** các tham chiếu tới object phần tử được giữ, không deep-clone các object đó. Object mutable bên trong có thể thay đổi từ tham chiếu khác.
-- **Không bảo đảm danh tính riêng:** JDK có thể tái sử dụng một list unmodifiable đã phù hợp. Không dựa vào `source == result` hoặc tên lớp runtime để xác định hành vi.
+- **Unmodifiable:** `List` methods that modify contents are not supported. The variable's static type may be `List<String>`, but the `List` interface does not mean every implementation permits modification.
+- **Structural snapshot:** adding, removing, or replacing element references in `source` after copying does not alter the received result. This is not a live unmodifiable view directly over a mutable source `ArrayList`.
+- **Iteration order:** elements are stored in the source collection's iteration order. If the source is a `List`, list order is preserved. The method **does not sort automatically**.
+- **Preserves duplicates:** `List.copyOf(List.of("A", "B", "A"))` still has three elements.
+- **Rejects `null`:** a `null` source or any `null` element in the source results in `NullPointerException`.
+- **Shallow copy:** references to element objects are retained; those objects are not deep-cloned. Mutable objects inside can be modified via other references.
+- **No separate identity guarantee:** the JDK may reuse an already suitable unmodifiable list. Do not rely on `source == result` or runtime class names to determine behavior.
 
-Các lời gọi `get`, `size`, `contains`, `indexOf`, duyệt `for-each` và đọc qua iterator vẫn hợp lệ. Giới hạn nằm ở các thao tác cố **sửa danh sách hoặc các vị trí chứa phần tử**.
+Calls such as `get`, `size`, `contains`, `indexOf`, `for-each` traversal, and reading via iterator remain valid. The restriction applies to operations that attempt to **modify the list or the slots holding elements**.
 
-## 3. Ma trận thao tác được phép và bị cấm
+## 3. Matrix of Allowed and Prohibited Operations
 
-| Thao tác | Ví dụ | Trên list từ `List.copyOf` |
+| Operation | Example | On a list from `List.copyOf` |
 | --- | --- | --- |
-| Đọc theo index | `get(0)` | Được phép |
-| Đếm/tìm kiếm | `size()`, `contains(x)`, `indexOf(x)` | Được phép |
-| Duyệt phần tử | `for-each`, `iterator().next()`, `stream()` | Được phép |
-| Lấy đoạn để đọc | `subList(from, to)` | Được phép; đoạn cũng không dùng để sửa nguồn |
-| Thêm phần tử | `add`, `addAll` | Không được |
-| Xóa phần tử | `remove`, `removeAll`, `retainAll`, `clear`, `removeIf` | Không được |
-| Thay giá trị vị trí | `set(index, item)` | Không được |
-| Thay hàng loạt | `replaceAll(operator)` | Không được |
-| Sắp xếp tại chỗ | `sort(comparator)`, `Collections.sort(list)` | Không được |
-| Hoán đổi/đảo trộn | `Collections.reverse/shuffle/swap/fill/rotate` | Không được |
-| Sửa qua iterator | `Iterator.remove`, `ListIterator.set/add/remove` | Không được |
+| Read by index | `get(0)` | Allowed |
+| Count / search | `size()`, `contains(x)`, `indexOf(x)` | Allowed |
+| Iterate elements | `for-each`, `iterator().next()`, `stream()` | Allowed |
+| Take a slice for reading | `subList(from, to)` | Allowed; the slice also cannot be used to modify the source |
+| Add elements | `add`, `addAll` | Not allowed |
+| Remove elements | `remove`, `removeAll`, `retainAll`, `clear`, `removeIf` | Not allowed |
+| Replace value at index | `set(index, item)` | Not allowed |
+| Bulk replace | `replaceAll(operator)` | Not allowed |
+| Sort in place | `sort(comparator)`, `Collections.sort(list)` | Not allowed |
+| Reverse / shuffle / swap | `Collections.reverse/shuffle/swap/fill/rotate` | Not allowed |
+| Modify via iterator | `Iterator.remove`, `ListIterator.set/add/remove` | Not allowed |
 
-Các thao tác cố sửa thực tế bị từ chối bằng `UnsupportedOperationException`. Một thuật toán trên danh sách rỗng hoặc trường hợp không đụng tới mutator có thể vô tình kết thúc mà không ném lỗi; **đó không phải dấu hiệu danh sách có thể sửa**. Không dựa vào một phép “thử sửa no-op” để xác định tính mutable. Dựa trên hợp đồng trả về của `List.copyOf`.
+Operations attempting modification are rejected at runtime with `UnsupportedOperationException`. An algorithm on an empty list or a case that happens not to invoke a mutator might finish without throwing an error; **that is not a sign that the list is mutable**. Do not rely on a "no-op mutation attempt" to test mutability. Rely on the return contract of `List.copyOf`.
 
-## 4. Thêm và xóa: không thể thay đổi số lượng phần tử
+## 4. Adding and Removing: Cannot Change Element Count
 
 ```java
 var names = java.util.List.copyOf(
@@ -79,9 +79,9 @@ var names = java.util.List.copyOf(
 // names.removeIf(s -> s.startsWith("A")); // UnsupportedOperationException
 ```
 
-Các dòng comment là **ví dụ cố ý về lệnh bị từ chối**, không phải câu lệnh cần thực hiện. Việc kết quả có kiểu `List<String>` hoặc biến được khai báo bằng `var` không làm đối tượng mutable.
+The commented lines are **deliberate examples of rejected statements**, not statements to execute. Having a result of type `List<String>` or declaring the variable with `var` does not make the object mutable.
 
-Nếu cần thêm phần tử trước khi trả kết quả cho người gọi:
+If you need to add elements before returning a result to callers:
 
 ```java
 var working = new java.util.ArrayList<>(
@@ -93,18 +93,18 @@ var published = java.util.List.copyOf(working);
 System.out.println(published); // [Ada, Linus, Grace]
 ```
 
-Mẫu này có thể gọi là **build mutable, publish unmodifiable**:
+This pattern can be called **build mutable, publish unmodifiable**:
 
-1. Tạo list mutable có chủ đích để xử lý dữ liệu.
-2. Thực hiện các phép thêm, xóa, sắp xếp hoặc thay thế.
-3. Dùng `List.copyOf` để chốt bản snapshot chỉ đọc.
-4. Sau thời điểm xuất bản, đừng gọi mutator trên snapshot; nếu cần phiên bản mới, tạo bản mutable copy khác.
+1. Intentionally create a mutable list to process the data.
+2. Perform additions, removals, sorting, or replacements.
+3. Use `List.copyOf` to finalize a read-only snapshot.
+4. After publishing, do not call mutators on the snapshot; if a new version is needed, create another mutable copy.
 
-Một biến `final var published` cũng không phải nguyên nhân khiến list unmodifiable. `final` cấm **gán lại tham chiếu biến**, còn `List.copyOf` cấm **sửa nội dung list thông qua API `List`**. Đây là hai khái niệm khác nhau.
+Declaring `final var published` is also not the reason the list is unmodifiable. `final` forbids **reassigning the variable reference**, whereas `List.copyOf` forbids **modifying the list contents via the `List` API**. These are two separate concepts.
 
-## 5. Thay thế: `set` và `replaceAll` cũng bị cấm
+## 5. Replacing: `set` and `replaceAll` Are Also Forbidden
 
-Nhiều người tưởng chỉ thao tác đổi kích thước mới không được, còn thay phần tử tại một index đã tồn tại thì hợp lệ. Điều đó **sai**:
+Many people assume only size-changing operations are disallowed, while replacing an element at an existing index is allowed. That is **wrong**:
 
 ```java
 var colors = java.util.List.copyOf(
@@ -114,9 +114,9 @@ var colors = java.util.List.copyOf(
 // colors.replaceAll(String::toUpperCase);  // UnsupportedOperationException
 ```
 
-`set(1, ...)` thay tham chiếu phần tử ở vị trí 1. `replaceAll` thay giá trị tại những vị trí sau khi áp dụng hàm. Cả hai vẫn là mutator dù kích thước list không đổi.
+`set(1, ...)` replaces the element reference at position 1. `replaceAll` replaces values at positions after applying a function. Both are still mutators even though the list size does not change.
 
-### Cách thay đúng A: sao chép mutable trước
+### Right Way to Replace A: Make a Mutable Copy First
 
 ```java
 var original = java.util.List.copyOf(
@@ -132,9 +132,9 @@ System.out.println(revised);  // [RED, YELLOW, BLUE]
 System.out.println(original); // [red, green, blue]
 ```
 
-`editable` có thể thay đổi vì nó là `ArrayList` mới. `revised` là snapshot unmodifiable mới. `original` vẫn giữ nguyên.
+`editable` can be modified because it is a new `ArrayList`. `revised` is a new unmodifiable snapshot. `original` remains intact.
 
-### Cách thay đúng B: tạo kết quả mới từ stream
+### Right Way to Replace B: Create a New Result from a Stream
 
 ```java
 var original = java.util.List.copyOf(
@@ -147,7 +147,7 @@ var uppercase = original.stream()
 System.out.println(uppercase); // [RED, GREEN, BLUE]
 ```
 
-`Stream.toList()` có từ **Java 16**, kết quả **unmodifiable**. Nó không tạo một list có thể `set` hay `add` sau đó. Trên dự án chỉ dùng Java 10, có thể thay bằng:
+`Stream.toList()` has existed since **Java 16**, and its result is **unmodifiable**. It does not create a list where `set` or `add` can be called afterward. On projects restricted to Java 10, you can replace it with:
 
 ```java
 var uppercase = original.stream()
@@ -155,23 +155,23 @@ var uppercase = original.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableList());
 ```
 
-`Collectors.toUnmodifiableList()` được đưa vào Java 10. Với bài toán cần sửa theo index, cách tạo `new ArrayList<>(original)` thường dễ hiểu hơn việc sử dụng stream.
+`Collectors.toUnmodifiableList()` was introduced in Java 10. For problems requiring modification by index, creating `new ArrayList<>(original)` is usually clearer than using a stream.
 
-## 6. Sắp xếp: `sort` và `Collections.sort` không tạo bản sao
+## 6. Sorting: `sort` and `Collections.sort` Do Not Create a Copy
 
 ```java
 var values = java.util.List.copyOf(
         java.util.List.of("pear", "apple", "banana"));
 
-// values.sort(java.util.Comparator.naturalOrder()); // Không được
-// java.util.Collections.sort(values);               // Không được
+// values.sort(java.util.Comparator.naturalOrder()); // Disallowed
+// java.util.Collections.sort(values);               // Disallowed
 ```
 
-Cả `List.sort(comparator)` lẫn `Collections.sort(list)` đều nhằm **sắp xếp ngay chính danh sách đã nhận** (*in-place*). Chúng cần đặt lại các phần tử theo vị trí, do đó không phù hợp với list do `List.copyOf` trả về.
+Both `List.sort(comparator)` and `Collections.sort(list)` aim to **sort the passed-in list itself** (*in-place*). They need to reassign elements by position, so they are incompatible with lists returned by `List.copyOf`.
 
-Tương tự, các lời gọi `Collections.reverse`, `shuffle`, `swap`, `fill`, `rotate` là những thao tác thay đổi list đầu vào, không phải phép tạo một danh sách kết quả mới. Đừng xem chúng là cách “vượt” giới hạn của `List.copyOf`.
+Likewise, calls like `Collections.reverse`, `shuffle`, `swap`, `fill`, and `rotate` are operations that mutate the input list, not operations that produce a new resulting list. Do not view them as ways to "bypass" the restrictions of `List.copyOf`.
 
-### Cách 1: sao chép rồi sort
+### Approach 1: Copy and Then Sort
 
 ```java
 var values = java.util.List.copyOf(
@@ -184,19 +184,19 @@ System.out.println(sortedMutable); // [apple, banana, pear]
 System.out.println(values);        // [pear, apple, banana]
 ```
 
-`sortedMutable` có thể thêm, xóa, set và sort. Nếu API kết quả vẫn phải chỉ đọc:
+`sortedMutable` allows adding, removing, setting, and sorting. If the resulting API must still be read-only:
 
 ```java
 var sortedSnapshot = java.util.List.copyOf(sortedMutable);
 ```
 
-Đối với tiêu chí có thể không rõ thứ tự tự nhiên, chỉ ra Comparator:
+For criteria that may not use natural order, specify a Comparator:
 
 ```java
 sortedMutable.sort(java.util.Comparator.reverseOrder());
 ```
 
-### Cách 2: stream tạo danh sách sorted mới
+### Approach 2: Stream Creating a New Sorted List
 
 ```java
 var values = java.util.List.copyOf(
@@ -208,7 +208,7 @@ System.out.println(sortedImmutable); // [apple, banana, pear]
 // sortedImmutable.add("kiwi"); // UnsupportedOperationException
 ```
 
-Chữ `sorted()` tạo một stream được sắp xếp theo thứ tự tự nhiên, và `toList()` tạo kết quả **unmodifiable**. `values` gốc không bị sửa. Để sắp xếp giảm dần:
+`sorted()` produces a stream sorted in natural order, and `toList()` creates an **unmodifiable** result. The original `values` is not modified. To sort descending:
 
 ```java
 var descending = values.stream()
@@ -218,7 +218,7 @@ var descending = values.stream()
 System.out.println(descending); // [pear, banana, apple]
 ```
 
-Lưu ý phiên bản: `Stream.toList()` chỉ có từ Java 16; trên **Java 10** có thể sử dụng:
+Version note: `Stream.toList()` is only available since Java 16; on **Java 10**, you can use:
 
 ```java
 var sortedOnJava10 = values.stream()
@@ -226,9 +226,9 @@ var sortedOnJava10 = values.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableList());
 ```
 
-### Cách 3: stream và collector trả về mutable list
+### Approach 3: Stream and Collector Returning a Mutable List
 
-Nếu muốn vừa sắp xếp vừa có thể chỉnh sửa sau đó:
+If you want a list that is both sorted and modifiable afterward:
 
 ```java
 var editable = values.stream()
@@ -236,12 +236,12 @@ var editable = values.stream()
         .collect(java.util.stream.Collectors.toCollection(
                 java.util.ArrayList::new));
 
-editable.add("kiwi"); // Hợp lệ
+editable.add("kiwi"); // Valid
 ```
 
-Không suy luận rằng `Collectors.toList()` *bảo đảm* `ArrayList` mutable: đặc tả `Collectors.toList()` không bảo đảm loại implementation, mutability, serializability hoặc thread safety. Nếu hợp đồng ứng dụng yêu cầu mutable, dùng `toCollection(ArrayList::new)` hoặc `new ArrayList<>(...)`.
+Do not assume that `Collectors.toList()` *guarantees* a mutable `ArrayList`: the `Collectors.toList()` specification makes no guarantees on implementation type, mutability, serializability, or thread safety. If the application contract requires mutability, use `toCollection(ArrayList::new)` or `new ArrayList<>(...)`.
 
-## 7. Iterator và `subList` không mở ra quyền chỉnh sửa
+## 7. Iterators and `subList` Do Not Grant Modification Rights
 
 ```java
 var values = java.util.List.copyOf(
@@ -255,18 +255,18 @@ System.out.println(it.next()); // A
 // it.add("Y"); // UnsupportedOperationException
 ```
 
-`ListIterator` có cả API đọc lẫn sửa, nhưng implementation iterator của list unmodifiable sẽ từ chối các thao tác sửa. Chỉ vì bạn đã `next()` tới một phần tử không có nghĩa có thể `set` hoặc `remove` nó.
+`ListIterator` has both reading and modifying APIs, but the iterator implementation of an unmodifiable list rejects modification operations. Just because you called `next()` to reach an element does not mean you can `set` or `remove` it.
 
-Tương tự:
+Similarly:
 
 ```java
 var slice = values.subList(0, 2);
 System.out.println(slice); // [A, B]
 
-// slice.clear(); // Không thể xóa qua subList.
+// slice.clear(); // Cannot clear through subList.
 ```
 
-`subList` trả về một view con để sử dụng phạm vi đó, không phải một `ArrayList` mutable mới. Muốn sửa độc lập:
+`subList` returns a subview over that range, not a new mutable `ArrayList`. To edit independently:
 
 ```java
 var editableSlice = new java.util.ArrayList<>(values.subList(0, 2));
@@ -275,11 +275,11 @@ System.out.println(editableSlice); // [X, B]
 System.out.println(values);        // [A, B, C]
 ```
 
-Dù thao tác ở một biến khác, qua iterator hay qua danh sách con, nếu nó cần thay đổi chính snapshot của `List.copyOf`, kết quả không được hỗ trợ.
+Whether acting via another variable, an iterator, or a sublist, if an operation attempts to modify the `List.copyOf` snapshot itself, it is unsupported.
 
-## 8. Snapshot khác unmodifiable view
+## 8. Snapshot Differs from Unmodifiable View
 
-`List.copyOf` và `Collections.unmodifiableList` có thể cùng ngăn caller sửa qua kết quả trả về, nhưng chúng khác ở quan hệ với nguồn.
+`List.copyOf` and `Collections.unmodifiableList` may both prevent callers from modifying through the returned result, but they differ in their relationship to the source.
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -294,17 +294,17 @@ System.out.println(snapshot); // [pear, apple]
 System.out.println(view);     // [pear, apple, banana]
 ```
 
-Vì sao?
+Why?
 
-- `snapshot` lưu danh sách tham chiếu phần tử ở thời điểm gọi `List.copyOf`. Thay đổi thêm/xóa/thay thế phần tử qua `source` không làm nó thay đổi.
-- `view` là **wrapper chỉ đọc lên backing list**. Không thể gọi `view.add(...)`, nhưng chủ sở hữu `source` vẫn có thể sửa list gốc; kết quả `view` phản ánh những thay đổi đó.
-- Nếu list đầu vào của `List.copyOf` đã là một list unmodifiable phù hợp, implementation có thể tái sử dụng cùng object. Điều quan trọng là **hợp đồng snapshot**, không phải mọi lần gọi đều phải cấp phát object khác.
+- `snapshot` stores the list of element references at the time `List.copyOf` was called. Adding, removing, or replacing elements through `source` does not alter it.
+- `view` is a **read-only wrapper over the backing list**. You cannot call `view.add(...)`, yet the owner of `source` can still modify the original list; `view` reflects those changes.
+- If the input list to `List.copyOf` is already a suitable unmodifiable list, the implementation may reuse the same object. What matters is the **snapshot contract**, not that every call allocates a separate object.
 
-Dùng `List.copyOf` khi cần một kết quả có cấu trúc độc lập với các thay đổi tiếp theo của collection nguồn. Dùng `Collections.unmodifiableList` chỉ khi cố ý muốn một *view* cập nhật theo nguồn và đã quản lý quyền sở hữu nguồn, đồng thời và lifecycle phù hợp.
+Use `List.copyOf` when you need a result structurally independent of subsequent changes to the source collection. Use `Collections.unmodifiableList` only when you intentionally want a *view* updating with the source and have already managed source ownership, concurrency, and lifecycle appropriately.
 
-## 9. Unmodifiable list vẫn có thể chứa phần tử mutable
+## 9. An Unmodifiable List Can Still Contain Mutable Elements
 
-`List.copyOf` là **shallow copy**: nó sao chép tham chiếu đến object phần tử, không làm bản sao sâu hay tự đóng băng trạng thái object ấy.
+`List.copyOf` is a **shallow copy**: it copies references to element objects, without making deep copies or freezing the state of those objects.
 
 ```java
 final class Note {
@@ -322,19 +322,19 @@ note.text = "approved";
 System.out.println(notes.get(0).text); // approved
 ```
 
-Ví dụ trên gồm khai báo class và các câu lệnh đặt trong ngữ cảnh hợp lệ, không phải một file Java độc lập.
+The snippet above consists of a class declaration and statements placed in a valid context, not a standalone Java file.
 
-So sánh:
+Comparison:
 
-- `notes.set(0, new Note("new"))`: **không hợp lệ**, vì sửa phần tử tại index 0.
-- `notes.get(0).text = "approved"`: **có thể hợp lệ**, vì sửa trạng thái của object được tham chiếu, không đổi phần tử tại vị trí list.
-- Nếu phần tử là `String` hoặc một kiểu immutable phù hợp, list và phần tử cùng ít nguy cơ bị thay đổi. Nếu phần tử mutable, cần chính sách defensive copy/immutable element riêng.
+- `notes.set(0, new Note("new"))`: **invalid**, because it replaces the element at index 0.
+- `notes.get(0).text = "approved"`: **can be valid**, because it modifies the state of the referenced object without changing the element at the list slot.
+- If elements are `String` or an appropriate immutable type, both the list and elements have far fewer mutation risks. If elements are mutable, a separate defensive-copy or immutable-element policy is needed.
 
-Không suy luận rằng kết quả `List.copyOf` tự động **deep immutable**, tự động **thread-safe** ở mọi cấp hoặc có thể được chia sẻ tự do bất kể phần tử chứa gì. Bảo đảm bất biến cấu trúc list và tính an toàn của **toàn bộ đồ thị đối tượng** là hai câu hỏi khác nhau.
+Do not infer that a `List.copyOf` result is automatically **deeply immutable**, automatically **thread-safe** at all levels, or freely shareable regardless of what elements it holds. Guaranteeing list structural immutability and ensuring safety of **the entire object graph** are two separate questions.
 
-## 10. `null`, thứ tự, phần tử trùng
+## 10. `null`, Order, and Duplicate Elements
 
-### Phần tử null
+### `null` Elements
 
 ```java
 var nullable = new java.util.ArrayList<String>();
@@ -344,9 +344,9 @@ nullable.add(null);
 // var failed = java.util.List.copyOf(nullable); // NullPointerException
 ```
 
-`List.copyOf(null)` cũng ném `NullPointerException`. Không nên âm thầm bỏ `null` khi chưa hiểu ý nghĩa dữ liệu; hãy lựa chọn chính sách null trước khi gọi `copyOf`.
+`List.copyOf(null)` also throws `NullPointerException`. Do not silently drop `null` before understanding the meaning of the data; choose a null policy prior to calling `copyOf`.
 
-### Trùng lặp
+### Duplicates
 
 ```java
 var result = java.util.List.copyOf(
@@ -355,30 +355,30 @@ var result = java.util.List.copyOf(
 System.out.println(result); // [B, A, B]
 ```
 
-`List.copyOf` không có chức năng distinct; nó giữ ba phần tử. Nếu cần loại trùng, thực hiện bằng xử lý dữ liệu trước khi copy hoặc tạo kết quả khác.
+`List.copyOf` has no distinct behavior; it preserves all three elements. If deduplication is needed, transform the data before copying or produce a different result.
 
-### Thứ tự
+### Order
 
-`List.copyOf` giữ **iteration order** nguồn, chứ không sắp xếp tự động. Với `List`, iteration order chính là thứ tự của list. Với collection như `HashSet`, thứ tự duyệt không có bảo đảm cố định; `List.copyOf` không bổ sung một trật tự xác định. Muốn luôn có thứ tự nghiệp vụ, sắp xếp có chủ đích.
+`List.copyOf` preserves the source's **iteration order**, rather than sorting automatically. With a `List`, iteration order is the list order. With a collection like `HashSet`, iteration order has no fixed guarantee; `List.copyOf` does not add deterministic ordering. To guarantee a business order, sort intentionally.
 
-## 11. So sánh với những API dễ gây nhầm lẫn
+## 11. Comparison with Commonly Confused APIs
 
-| API tạo list | Thêm/xóa | `set` | Sort tại chỗ | Quan hệ với nguồn |
+| List creation API | Add/remove | `set` | In-place sort | Relationship to source |
 | --- | --- | --- | --- | --- |
-| `new ArrayList<>(source)` | Có | Có | Có | Sao chép tham chiếu; thay đổi cấu trúc nguồn không phản ánh |
-| `List.copyOf(source)` | Không | Không | Không | Snapshot không đổi cấu trúc theo nguồn |
-| `List.of(...)` | Không | Không | Không | Tạo list unmodifiable trực tiếp |
-| `Collections.unmodifiableList(source)` | Không qua wrapper | Không qua wrapper | Không qua wrapper | View phản ánh thay đổi backing list |
-| `Arrays.asList(array)` | Không thể đổi kích thước | Có | Có | Fixed-size list được backing bằng mảng |
-| `Stream.toList()` (Java 16+) | Không | Không | Không | List kết quả unmodifiable |
+| `new ArrayList<>(source)` | Yes | Yes | Yes | Copies references; source structural changes are not reflected |
+| `List.copyOf(source)` | No | No | No | Snapshot whose structure does not change with source |
+| `List.of(...)` | No | No | No | Creates unmodifiable list directly |
+| `Collections.unmodifiableList(source)` | Not via wrapper | Not via wrapper | Not via wrapper | View reflecting backing list changes |
+| `Arrays.asList(array)` | Cannot resize | Yes | Yes | Fixed-size list backed by the array |
+| `Stream.toList()` (Java 16+) | No | No | No | Unmodifiable resulting list |
 
-**Điểm quan trọng về `Arrays.asList`:** đây là list **fixed-size** được hỗ trợ bằng array, không phải unmodifiable list theo nghĩa của `List.copyOf`. Nó cho phép `set` và sắp xếp tại chỗ (đổi các phần tử hiện có) nhưng không cho `add/remove` thay kích thước. Vì vậy việc `Arrays.asList(...).sort(...)` hoạt động không chứng minh `List.copyOf(...).sort(...)` cũng hoạt động.
+**Key point about `Arrays.asList`:** this is a **fixed-size** list backed by an array, not an unmodifiable list in the sense of `List.copyOf`. It allows `set` and in-place sorting (reordering existing elements), while disallowing `add/remove` size changes. Therefore, the fact that `Arrays.asList(...).sort(...)` works does not mean `List.copyOf(...).sort(...)` works too.
 
-**Điểm quan trọng về `Stream.toList`:** phương thức từ Java 16 này trả về list **unmodifiable**. Nếu cần mutable list từ stream, chọn `toCollection(ArrayList::new)`.
+**Key point about `Stream.toList`:** this Java 16 method returns an **unmodifiable** list. If a mutable list is needed from a stream, choose `toCollection(ArrayList::new)`.
 
-## 12. Ví dụ hoàn chỉnh Java 17+: chạy và kiểm tra các giới hạn
+## 12. Complete Java 17+ Example: Running and Testing the Restrictions
 
-Tạo tệp **`ListCopyOfRestrictionsDemo.java`**:
+Create the file **`ListCopyOfRestrictionsDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -465,14 +465,14 @@ public final class ListCopyOfRestrictionsDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 17 ListCopyOfRestrictionsDemo.java
 java ListCopyOfRestrictionsDemo
 ```
 
-Đầu ra **chính xác** (đã đối chiếu với chương trình chạy):
+**Exact** output (verified against the running program):
 
 ```text
 snapshot=[pear, apple, banana]
@@ -496,21 +496,21 @@ mutable element=approved
 null element: NullPointerException
 ```
 
-Giải thích:
+Explanation:
 
-1. Các lệnh `check` cố ý thử mutator và bắt `UnsupportedOperationException` để làm rõ hợp đồng; đây **không** phải cách thông thường để chỉnh sửa list.
-2. `source.add("kiwi")` không xuất hiện trong `snapshot` đã tạo, khẳng định thay đổi cấu trúc nguồn không tác động đến snapshot.
-3. `sortedMutable` tạo từ `new ArrayList<>(snapshot)` nên `sort`/`set` hợp lệ; snapshot ban đầu vẫn giữ thứ tự cũ.
-4. `stream().sorted().toList()` trả list mới đã sắp nhưng unmodifiable. Gọi `add` lên nó cũng thất bại.
-5. `List.copyOf(sortedMutable)` cho một snapshot mới với thứ tự và giá trị đã được chỉnh sửa.
-6. `Collections.unmodifiableList(source)` là view: khi thêm `fig` vào `source`, view nhìn thấy nó.
-7. Trường hợp `Note` cho thấy object phần tử mutable có thể đổi; trường hợp `null` cho thấy copy không chấp nhận phần tử null.
+1. The `check` calls intentionally attempt mutators and catch `UnsupportedOperationException` to clarify the contract; this is **not** the normal way to modify a list.
+2. `source.add("kiwi")` does not appear in the already-created `snapshot`, confirming that source structural modifications do not affect the snapshot.
+3. `sortedMutable` is created from `new ArrayList<>(snapshot)`, so `sort`/`set` succeed; the original snapshot keeps its old order.
+4. `stream().sorted().toList()` returns a new sorted yet unmodifiable list. Calling `add` on it fails as well.
+5. `List.copyOf(sortedMutable)` gives a new snapshot with the edited order and values.
+6. `Collections.unmodifiableList(source)` is a view: when `fig` is added to `source`, the view sees it.
+7. The `Note` case shows that mutable element objects can change; the `null` case shows that `copyOf` rejects null elements.
 
-Ví dụ chứa `Stream.toList()` nên lệnh `--release 17` là phù hợp. Nếu yêu cầu đúng Java 10, thay đoạn `toList()` bằng `collect(Collectors.toUnmodifiableList())`. Các hành vi cốt lõi của `List.copyOf`, `ArrayList`, `Collections.unmodifiableList` vẫn đúng trong Java hiện đại.
+The example uses `Stream.toList()`, so `--release 17` is appropriate. If strict Java 10 compatibility is needed, replace `toList()` with `collect(Collectors.toUnmodifiableList())`. Core behaviors of `List.copyOf`, `ArrayList`, and `Collections.unmodifiableList` remain accurate in modern Java.
 
-## 13. Mẫu thiết kế áp dụng trong dự án
+## 13. Design Patterns Applied in Projects
 
-### Khi trả về dữ liệu công khai chỉ đọc
+### Returning Public Read-Only Data
 
 ```java
 static java.util.List<String> publishedNames(
@@ -519,9 +519,9 @@ static java.util.List<String> publishedNames(
 }
 ```
 
-Cách này làm rõ ràng người gọi **không thể sửa cấu trúc kết quả qua `List`**. Các sửa đổi cấu trúc tiếp theo của `incoming` không làm đổi snapshot trả về. Vì phần tử là `String` immutable, kết quả cũng tránh nhiều vấn đề chia sẻ trạng thái phần tử.
+This makes clear that callers **cannot modify the result structure via `List`**. Subsequent structural edits to `incoming` do not alter the returned snapshot. Because elements are immutable `String`s, the result also avoids many element state-sharing issues.
 
-### Khi nhận list chỉ đọc nhưng muốn chỉnh sửa
+### Receiving a Read-Only List When Modifications Are Needed
 
 ```java
 var received = java.util.List.copyOf(
@@ -536,9 +536,9 @@ System.out.println(result);   // [A, B, C]
 System.out.println(received); // [B, A]
 ```
 
-Đây là workflow rõ ràng: **copy mutable → transform → copy unmodifiable**. Không có bước nào cố sửa `received`.
+This is a clear workflow: **copy mutable → transform → copy unmodifiable**. No step attempts to mutate `received`.
 
-### Khi chỉ muốn sort mà không cần trạng thái mutable
+### Only Sorting Without Needing Mutable State
 
 ```java
 var received = java.util.List.copyOf(
@@ -548,65 +548,65 @@ var sorted = received.stream().sorted().toList();
 System.out.println(sorted); // [A, B]
 ```
 
-Kết quả đã sắp và unmodifiable; nếu cần thêm phần tử sau đó, dùng chiến lược tạo mutable list ngay từ đầu.
+The result is sorted and unmodifiable; if elements need to be added afterward, use the strategy of creating a mutable list from the start.
 
-### Khi collection nguồn vẫn thay đổi liên tục
+### When the Source Collection Continues Changing Continuously
 
-Nếu API cần dữ liệu **cập nhật theo nguồn**, `List.copyOf` mỗi lần tạo chỉ cho một snapshot tại thời điểm đó. Một view từ `Collections.unmodifiableList(source)` có đặc tính phản ánh backing source, nhưng không thay thế được các quy tắc concurrency và ownership. Cần chọn rõ một trong hai hợp đồng “snapshot” hoặc “live view”, không đánh đồng chúng.
+If an API needs data that **updates with the source**, each `List.copyOf` call only gives a snapshot at that moment. A view from `Collections.unmodifiableList(source)` reflects the backing source, but does not replace concurrency and ownership rules. Explicitly choose either the "snapshot" or "live view" contract, without conflating them.
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-1. **Dùng `List.copyOf` để mong kết quả mutable.** Tên `copyOf` không đồng nghĩa `new ArrayList<>(...)`.
-2. **Chỉ kiểm tra `add/remove` mà quên `set/replaceAll/sort`.** Thay cùng index vẫn là sửa list.
-3. **Gọi `Collections.sort` trên kết quả.** Đây là sắp xếp in-place, không trả list mới đã sorted.
-4. **Sửa qua iterator hoặc `subList`.** Iterator/view không cấp khả năng viết cho list unmodifiable.
-5. **Nhầm snapshot với `Collections.unmodifiableList`.** View phản ánh backing source khi nguồn bị sửa; snapshot copyOf không phản ánh thay đổi cấu trúc nguồn.
-6. **Tưởng unmodifiable list đồng nghĩa deep immutable.** Phần tử mutable vẫn có thể bị thay đổi thông qua tham chiếu khác.
-7. **Quên `null`.** `List.copyOf` không chấp nhận null source/element.
-8. **Nghĩ `List.copyOf` tự sắp xếp hoặc tự distinct.** Nó giữ thứ tự duyệt và phần tử lặp.
-9. **Dựa vào danh tính/nội bộ implementation.** Không dùng `==` với input hoặc tên class JDK để quyết định hợp đồng.
-10. **Tưởng `Collectors.toList()` luôn mutable** hoặc `Stream.toList()` mutable; hãy đọc hợp đồng API và chọn collector đúng.
-11. **Dùng `final var` để mong đóng băng object bên trong.** `final` chỉ ngăn gán lại biến, không tạo deep immutability.
+1. **Using `List.copyOf` expecting a mutable result.** The name `copyOf` does not mean `new ArrayList<>(...)`.
+2. **Checking only `add/remove` while forgetting `set/replaceAll/sort`.** Replacing at the same index is still modifying the list.
+3. **Calling `Collections.sort` on the result.** That is an in-place sort, not a method returning a new sorted list.
+4. **Modifying via iterator or `subList`.** Iterators/views do not grant write access to an unmodifiable list.
+5. **Confusing a snapshot with `Collections.unmodifiableList`.** A view reflects the backing source when the source is modified; a `copyOf` snapshot does not reflect structural source changes.
+6. **Assuming an unmodifiable list means deeply immutable.** Mutable elements can still be modified through another reference.
+7. **Forgetting `null`.** `List.copyOf` does not accept null sources or elements.
+8. **Thinking `List.copyOf` automatically sorts or deduplicates.** It preserves iteration order and duplicate elements.
+9. **Relying on identity or internal implementations.** Do not use `==` with the input or JDK class names to dictate contract behavior.
+10. **Thinking `Collectors.toList()` is always mutable** or `Stream.toList()` is mutable; read the API contract and choose the right collector.
+11. **Using `final var` hoping to freeze internal objects.** `final` only prevents reassigning the variable, not creating deep immutability.
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** `var x = List.copyOf(List.of("b", "a")); x.sort(Comparator.naturalOrder());` có hợp lệ không?
+**Question 1.** Is `var x = List.copyOf(List.of("b", "a")); x.sort(Comparator.naturalOrder());` valid?
 
-**Đáp án:** Không. `sort` là mutator; list không cho sửa nên ném `UnsupportedOperationException`. Tạo `new ArrayList<>(x)` rồi sort hoặc dùng `x.stream().sorted().toList()` (Java 16+) để có kết quả mới.
+**Answer:** No. `sort` is a mutator; the unmodifiable list throws `UnsupportedOperationException`. Create `new ArrayList<>(x)` and sort it, or use `x.stream().sorted().toList()` (Java 16+) for a new result.
 
-**Câu 2.** `x.set(0, "z")` có hợp lệ nếu kích thước list không đổi?
+**Question 2.** Is `x.set(0, "z")` valid since the list size does not change?
 
-**Đáp án:** Không. Đây vẫn là thay thế phần tử tại index 0, nên bị cấm.
+**Answer:** No. It is still replacing the element at index 0, so it is forbidden.
 
-**Câu 3.** Sau `var x = List.copyOf(source); source.add("new");`, `x` có thêm phần tử mới không?
+**Question 3.** After `var x = List.copyOf(source); source.add("new");`, does `x` gain the new element?
 
-**Đáp án:** Không. `List.copyOf` chốt snapshot cấu trúc, độc lập với thay đổi cấu trúc tiếp theo của `source`.
+**Answer:** No. `List.copyOf` captures a structural snapshot, independent of subsequent structural modifications to `source`.
 
-**Câu 4.** Có thể sửa field của một object phần tử đang nằm trong `x` không?
+**Question 4.** Can you modify a field of an element object residing inside `x`?
 
-**Đáp án:** Có thể, nếu object đó mutable và có quyền truy cập thích hợp. Đây là thay đổi trạng thái object được tham chiếu, không phải thay phần tử tại vị trí list.
+**Answer:** Potentially yes, if that object is mutable and access permits. That is mutating the referenced object's state, not replacing the element at a list slot.
 
-**Câu 5.** Tại sao `Arrays.asList(...).set(...)` có thể hoạt động, nhưng `List.copyOf(...).set(...)` không hoạt động?
+**Question 5.** Why can `Arrays.asList(...).set(...)` work while `List.copyOf(...).set(...)` does not?
 
-**Đáp án:** `Arrays.asList` trả về fixed-size list cho phép ghi đè vị trí; `List.copyOf` trả về unmodifiable list không cho mutator.
+**Answer:** `Arrays.asList` returns a fixed-size list that allows overwriting slots; `List.copyOf` returns an unmodifiable list that disallows mutators.
 
-**Câu 6.** `Stream.toList()` có thể thay thế `new ArrayList<>(...)` khi cần thêm/xóa sau đó không?
+**Question 6.** Can `Stream.toList()` replace `new ArrayList<>(...)` when adding/removing is needed later?
 
-**Đáp án:** Không. `Stream.toList()` trả về unmodifiable list. Muốn mutable, dùng `toCollection(ArrayList::new)` hoặc tạo `ArrayList` rõ ràng.
+**Answer:** No. `Stream.toList()` returns an unmodifiable list. To get a mutable list, use `toCollection(ArrayList::new)` or construct an `ArrayList` explicitly.
 
-**Câu 7.** `List.copyOf` có tự distinct/sort và chấp nhận null phần tử không?
+**Question 7.** Does `List.copyOf` deduplicate/sort automatically and accept null elements?
 
-**Đáp án:** Không distinct, không sort, và không chấp nhận null phần tử. Nó giữ các phần tử theo thứ tự duyệt nguồn.
+**Answer:** No deduplication, no sorting, and no null elements accepted. It keeps elements in source iteration order.
 
-**Câu 8.** Bạn cần thêm, xóa, thay thế và sắp xếp dữ liệu rồi trả ra một list chỉ đọc: làm thế nào?
+**Question 8.** You need to add, remove, replace, and sort data and then return a read-only list: how?
 
-**Đáp án:** Thao tác trên một `ArrayList` mutable trong phạm vi kiểm soát, sau đó `return List.copyOf(workingList);`. Nếu phần tử có trạng thái mutable, cần thiết kế thêm chính sách phòng vệ ở cấp phần tử.
+**Answer:** Perform the operations on a mutable `ArrayList` within controlled scope, then `return List.copyOf(workingList);`. If elements have mutable state, also design element-level defensive policies.
 
-## Tài liệu tham khảo chính thức còn hiệu lực
+## Official Currently Applicable References
 
-- [Java SE — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): hợp đồng unmodifiable, quy tắc null, thứ tự phần tử và copy từ collection.
-- [Java SE — `List.sort`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)): sắp xếp tại chỗ cần list hỗ trợ thay phần tử.
-- [Java SE — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): wrapper chỉ đọc với backing list.
-- [Java SE — `Stream.toList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): kết quả unmodifiable từ Java 16.
-- [Java SE — `Collectors.toCollection` và `toUnmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): chọn collection mutable có chủ đích hoặc tạo unmodifiable list.
-- [Java SE — `Arrays.asList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by array, khác snapshot unmodifiable của `List.copyOf`.
+- [Java SE — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable contract, null rules, element order, and copying from collections.
+- [Java SE — `List.sort`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)): in-place sorting requiring a list that supports element replacement.
+- [Java SE — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): read-only wrapper over a backing list.
+- [Java SE — `Stream.toList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): unmodifiable result since Java 16.
+- [Java SE — `Collectors.toCollection` and `toUnmodifiableList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): intentionally choosing a mutable collection or creating an unmodifiable list.
+- [Java SE — `Arrays.asList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by an array, unlike the unmodifiable snapshot of `List.copyOf`.

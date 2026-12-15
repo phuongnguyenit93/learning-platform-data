@@ -1,14 +1,14 @@
-# Kiểm soát việc kế thừa InheritableThreadLocal qua thread builder
+# Controlling InheritableThreadLocal Inheritance via Thread Builder
 
-Khi tạo thread con, Java mặc định truyền các giá trị hiện có của **InheritableThreadLocal** từ thread tạo sang thread mới. Trong Java 21, có thể kiểm soát hành vi này bằng **Thread.Builder.inheritInheritableThreadLocals(boolean)**. Đặt giá trị **false** để thread mới không nhận các giá trị kế thừa đó; giá trị mặc định là **true**.
+When creating a child thread, Java by default propagates existing **InheritableThreadLocal** values from the creating thread to the new thread. In Java 21, you can control this behavior using **Thread.Builder.inheritInheritableThreadLocals(boolean)**. Set the value to **false** so the new thread does not receive those inherited values; the default value is **true**.
 
-Thiết lập này có trên cả builder tạo platform thread và builder tạo virtual thread. Nó hữu ích khi tạo tác vụ độc lập, không muốn tự động mang theo context của thread hiện tại, hoặc khi muốn xác định rõ dữ liệu nào được truyền qua ranh giới tạo thread.
+This setting is available on both builders that create platform threads and builders that create virtual threads. It is useful when creating independent tasks that should not automatically carry the current thread's context, or when you want to explicitly define what data crosses thread-creation boundaries.
 
-## 1. InheritableThreadLocal hoạt động khi thread được tạo
+## 1. How InheritableThreadLocal Works When a Thread Is Created
 
-**ThreadLocal<T>** giữ một giá trị riêng cho từng thread. Giá trị của ThreadLocal thông thường không được truyền từ thread cha sang thread con.
+**ThreadLocal<T>** holds a separate value per thread. Ordinary ThreadLocal values are not propagated from a parent thread to a child thread.
 
-**InheritableThreadLocal<T>** mở rộng ThreadLocal và bổ sung cơ chế kế thừa. Khi một thread mới được tạo, nó nhận giá trị ban đầu từ các InheritableThreadLocal mà thread tạo nó đang có giá trị. Mặc định, giá trị ở thread con giống giá trị của thread cha.
+**InheritableThreadLocal<T>** extends ThreadLocal and adds an inheritance mechanism. When a new thread is created, it receives initial values from the InheritableThreadLocals that currently hold values in its creating thread. By default, the child thread's value is the same as the parent thread's value.
 
 ~~~java
 class InheritableContext {
@@ -27,18 +27,18 @@ class InheritableContext {
 }
 ~~~
 
-Thread con trong ví dụ nhận giá trị **request-42**. Việc kế thừa diễn ra lúc đối tượng Thread con được tạo, không phải lúc gọi **start()**. Vì vậy, nếu giá trị ở thread cha thay đổi sau khi thread con đã được tạo, giá trị đã kế thừa của thread con không tự cập nhật theo.
+The child thread in the example receives the value **request-42**. Inheritance occurs when the child Thread object is created, not when **start()** is called. Consequently, if the value in the parent thread changes after the child thread has been created, the child thread's inherited value does not update automatically.
 
-**ThreadLocal** thông thường không có hành vi kế thừa này. Nếu thread con gọi **get()** trên một ThreadLocal chưa được đặt giá trị, nó nhận giá trị khởi tạo theo **initialValue()** hoặc supplier được cung cấp cho **ThreadLocal.withInitial(...)**.
+An ordinary **ThreadLocal** does not have this inheritance behavior. If the child thread calls **get()** on a ThreadLocal that has not been set, it receives the initial value from **initialValue()** or the supplier provided to **ThreadLocal.withInitial(...)**.
 
-## 2. Mặc định builder cho phép kế thừa
+## 2. Builders Allow Inheritance by Default
 
-Java 21 cung cấp hai builder:
+Java 21 provides two builders:
 
-- **Thread.ofPlatform()** tạo platform thread.
-- **Thread.ofVirtual()** tạo virtual thread.
+- **Thread.ofPlatform()** creates platform threads.
+- **Thread.ofVirtual()** creates virtual threads.
 
-Cả hai đều dùng phương thức **inheritInheritableThreadLocals(boolean)** được khai báo trên Thread.Builder. Mặc định là **true**, nên nếu không cấu hình, thread mới tiếp tục nhận các giá trị InheritableThreadLocal từ thread tạo nó.
+Both share the **inheritInheritableThreadLocals(boolean)** method declared on Thread.Builder. The default is **true**, so unless configured otherwise, new threads continue to receive InheritableThreadLocal values from their creating thread.
 
 ~~~java
 class DefaultInheritance {
@@ -60,11 +60,11 @@ class DefaultInheritance {
 }
 ~~~
 
-Hai thread được tạo trong ví dụ đều kế thừa giá trị **tenant-A**. Nếu không muốn truyền context, cần cấu hình builder trước khi tạo thread.
+Both threads created in the example inherit the value **tenant-A**. If you do not want context propagated, configure the builder before creating the thread.
 
-## 3. Tắt kế thừa bằng inheritInheritableThreadLocals(false)
+## 3. Disabling Inheritance with inheritInheritableThreadLocals(false)
 
-Gọi **inheritInheritableThreadLocals(false)** trên builder để thread được tạo không nhận các giá trị ban đầu từ InheritableThreadLocal của thread tạo nó:
+Call **inheritInheritableThreadLocals(false)** on the builder so the created thread does not receive initial values from its creating thread's InheritableThreadLocals:
 
 ~~~java
 class IsolatedThread {
@@ -83,13 +83,13 @@ class IsolatedThread {
 }
 ~~~
 
-Với InheritableThreadLocal mặc định, **get()** ở thread con trả về null vì thread con không nhận giá trị **request-42**. Nếu lớp InheritableThreadLocal ghi đè **initialValue()**, thread con sẽ nhận giá trị khởi tạo do phương thức đó cung cấp khi gọi get().
+With a default InheritableThreadLocal, **get()** in the child thread returns null because the child thread did not receive the value **request-42**. If the InheritableThreadLocal subclass overrides **initialValue()**, the child thread receives the initial value provided by that method when calling get().
 
-Thiết lập này chỉ kiểm soát việc kế thừa các giá trị ban đầu của InheritableThreadLocal. Nó không xóa dữ liệu static, không ngăn task truy cập object được truyền trực tiếp qua tham số hoặc lambda, và không thay thế việc quản lý context của ứng dụng.
+This setting only controls inheritance of initial InheritableThreadLocal values. It does not clear static data, does not prevent the task from accessing objects passed directly via parameters or lambdas, and does not replace application context management.
 
-## 4. Áp dụng cho virtual thread
+## 4. Applying to Virtual Threads
 
-Virtual thread cũng hỗ trợ InheritableThreadLocal. Nếu được tạo bằng builder mặc định, nó kế thừa giá trị từ thread tạo nó. Có thể tắt việc kế thừa tương tự platform thread:
+Virtual threads also support InheritableThreadLocal. When created with the default builder, they inherit values from their creating thread. You can disable inheritance just like with platform threads:
 
 ~~~java
 class IsolatedVirtualThread {
@@ -111,13 +111,13 @@ class IsolatedVirtualThread {
 }
 ~~~
 
-Virtual thread trong ví dụ không nhận giá trị **user-17**. Việc tắt kế thừa có thể hữu ích cho tác vụ nền không nên mang theo context của request tạo ra nó. Nếu tác vụ thực sự cần user ID, tenant hoặc thông tin trace, hãy truyền dữ liệu cần thiết một cách tường minh.
+The virtual thread in the example does not receive the value **user-17**. Disabling inheritance can be useful for background tasks that should not carry the context of the request that spawned them. If a task genuinely needs a user ID, tenant, or trace information, pass the required data explicitly.
 
-Không nên mặc định tắt kế thừa cho mọi thread mà không kiểm tra ứng dụng. Một số thư viện có thể dựa vào context được truyền qua InheritableThreadLocal, bao gồm context class loader. Khi tắt kế thừa, thread mới không nhận các giá trị ban đầu đó từ thread tạo nó.
+Do not disable inheritance for all threads by default without checking your application. Some libraries may rely on context propagated via InheritableThreadLocal, including the context class loader. When inheritance is disabled, the new thread does not receive those initial values from the creating thread.
 
-## 5. Cấu hình khi tạo ThreadFactory
+## 5. Configuring When Creating a ThreadFactory
 
-Nếu API nhận **ThreadFactory** thay vì Thread trực tiếp, có thể tạo factory từ builder đã cấu hình. Mọi thread do factory này tạo sẽ dùng chính sách kế thừa đã chọn:
+If an API accepts a **ThreadFactory** instead of a Thread directly, you can create a factory from a configured builder. Every thread created by this factory uses the chosen inheritance policy:
 
 ~~~java
 import java.util.concurrent.ThreadFactory;
@@ -132,7 +132,7 @@ class IsolatedThreadFactory {
 }
 ~~~
 
-Factory có thể được dùng ở nơi cần một ThreadFactory, ví dụ executor tạo một thread mới cho mỗi task:
+The factory can be used wherever a ThreadFactory is expected, such as an executor that creates a new thread for each task:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -158,13 +158,13 @@ class IsolatedExecutor {
 }
 ~~~
 
-**newThreadPerTaskExecutor(factory)** tạo thread mới cho từng task; factory ở ví dụ tạo virtual thread không kế thừa InheritableThreadLocal. Phương thức này có từ Java 21. Nếu dùng một executor tái sử dụng worker, giá trị thread-local gắn với worker có vòng đời khác với context của từng task; không nên coi cấu hình lúc tạo worker là cơ chế truyền context theo từng lần submit.
+**newThreadPerTaskExecutor(factory)** creates a new thread for each task; the factory in the example creates virtual threads that do not inherit InheritableThreadLocals. This method was introduced in Java 21. If you use an executor that reuses workers, thread-local values attached to a worker have a different lifecycle from per-task context; do not treat configuration at worker creation time as a per-submission context propagation mechanism.
 
-Khi dùng factory, việc kế thừa được quyết định lúc factory thực sự tạo từng Thread. Tạo builder hoặc factory không chụp sẵn giá trị InheritableThreadLocal của một request để dùng cho mọi thread trong tương lai.
+When using a factory, inheritance is determined at the moment the factory actually creates each Thread. Creating a builder or factory does not snapshot a request's InheritableThreadLocal values for all future threads.
 
-## 6. Thời điểm kế thừa và childValue()
+## 6. Inheritance Timing and childValue()
 
-**InheritableThreadLocal.childValue(parentValue)** cho phép xác định giá trị ban đầu của thread con dựa trên giá trị ở thread cha. Phương thức được gọi trong thread tạo con, trước khi thread con bắt đầu chạy. Cài đặt mặc định chỉ trả về chính đối tượng đầu vào.
+**InheritableThreadLocal.childValue(parentValue)** lets you determine the child thread's initial value based on the parent thread's value. The method is called on the creating thread before the child thread begins running. The default implementation simply returns the input object itself.
 
 ~~~java
 import java.util.ArrayList;
@@ -195,18 +195,18 @@ class CopyInheritedContext {
 }
 ~~~
 
-Vì **childValue()** tạo một ArrayList mới, thread con có thể thay đổi danh sách của mình mà không sửa danh sách của thread cha. Nếu dùng hành vi mặc định, hai thread sẽ giữ cùng một tham chiếu tới object danh sách; bản thân InheritableThreadLocal không tự sao chép hoặc làm object trở nên thread-safe.
+Because **childValue()** creates a new ArrayList, the child thread can modify its own list without mutating the parent thread's list. Under default behavior, both threads would hold references to the exact same list object; InheritableThreadLocal itself does not automatically copy objects or make them thread-safe.
 
-Khi builder đặt **inheritInheritableThreadLocals(false)**, thread mới không nhận các giá trị kế thừa và không cần gọi **childValue()** để tạo chúng. Vì thế, hãy chọn giữa hai cách theo nhu cầu:
+When the builder sets **inheritInheritableThreadLocals(false)**, the new thread receives no inherited values and **childValue()** does not need to be called to produce them. Choose between the two approaches based on your needs:
 
-- Dùng **childValue()** khi muốn kế thừa nhưng cần biến đổi hoặc sao chép giá trị cho thread con.
-- Dùng **inheritInheritableThreadLocals(false)** khi thread mới không nên nhận các giá trị kế thừa.
+- Use **childValue()** when you want inheritance but need to transform or copy the value for the child thread.
+- Use **inheritInheritableThreadLocals(false)** when the new thread should not receive inherited values at all.
 
-## 7. Phân biệt kế thừa với truyền context tường minh
+## 7. Distinguishing Inheritance from Explicit Context Passing
 
-Kế thừa tự động thuận tiện khi mọi thread con cần cùng một phần context của thread tạo nó. Tuy nhiên, nó cũng tạo ra phụ thuộc ngầm: một tác vụ có thể nhận thông tin mà chữ ký phương thức không thể hiện.
+Automatic inheritance is convenient when every child thread needs the same subset of the creating thread's context. However, it also creates implicit dependencies: a task can receive data that is not visible in its method signature.
 
-Với tác vụ độc lập, có thể tắt kế thừa và truyền đúng dữ liệu cần dùng qua tham số:
+For independent tasks, you can disable inheritance and pass only the required data via parameters:
 
 ~~~java
 class ExplicitContext {
@@ -222,37 +222,37 @@ class ExplicitContext {
 }
 ~~~
 
-Cách truyền tường minh giúp người đọc thấy dữ liệu đầu vào của tác vụ và tránh mang theo toàn bộ context không cần thiết. Nếu tác vụ cần một số trường context, hãy tạo một đối tượng dữ liệu nhỏ, bất biến và truyền đối tượng đó thay vì dựa vào nhiều biến thread-local ngầm.
+Explicit passing makes a task's input data visible to readers and avoids carrying unnecessary context along. If a task needs several context fields, create a small, immutable data object and pass that object instead of relying on multiple implicit thread-local variables.
 
-## 8. Những điểm cần lưu ý khi tắt kế thừa
+## 8. Key Points When Disabling Inheritance
 
-| Thành phần | Ảnh hưởng của inheritInheritableThreadLocals(false) |
+| Component | Effect of inheritInheritableThreadLocals(false) |
 |---|---|
-| **InheritableThreadLocal** | Không nhận giá trị ban đầu từ thread tạo |
-| **ThreadLocal** thông thường | Vốn không được kế thừa; không thay đổi hành vi |
-| **initialValue()** hoặc supplier | Vẫn được dùng khi thread con gọi get() mà chưa có giá trị |
-| **childValue()** | Không được dùng để tạo giá trị kế thừa cho thread này |
-| **Context class loader** | Không nhận giá trị kế thừa theo cơ chế InheritableThreadLocal |
-| Tham số, lambda capture, static state | Không bị thiết lập này ngăn truy cập |
+| **InheritableThreadLocal** | Does not receive initial values from the creating thread |
+| Ordinary **ThreadLocal** | Already not inherited; behavior unchanged |
+| **initialValue()** or supplier | Still used when the child thread calls get() without a set value |
+| **childValue()** | Not invoked to create inherited values for this thread |
+| **Context class loader** | Does not receive inherited value via the InheritableThreadLocal mechanism |
+| Parameters, lambda captures, static state | Not blocked from access by this setting |
 
-Không nhầm việc tắt kế thừa với việc xóa context hiện tại của thread cha. Giá trị trong thread cha vẫn còn nguyên. Thiết lập chỉ ảnh hưởng đến thread mới được tạo từ builder hoặc factory đã cấu hình.
+Do not confuse disabling inheritance with clearing the parent thread's current context. Values in the parent thread remain intact. The setting only affects new threads created from the configured builder or factory.
 
-Nếu một thư viện cần context class loader hoặc một InheritableThreadLocal cụ thể, hãy truyền cấu hình phù hợp hoặc cung cấp dữ liệu đó theo cách tường minh. Kiểm tra hành vi của thư viện sau khi thay đổi chính sách kế thừa.
+If a library requires the context class loader or a specific InheritableThreadLocal, pass the appropriate configuration or supply that data explicitly. Verify library behavior after changing the inheritance policy.
 
-## 9. Checklist sử dụng Thread.Builder
+## 9. Thread.Builder Usage Checklist
 
-- [ ] Xác định thread mới có thực sự cần kế thừa InheritableThreadLocal hay không.
-- [ ] Nhớ rằng mặc định của Thread.Builder là kế thừa (**true**).
-- [ ] Gọi **inheritInheritableThreadLocals(false)** trước **start()**, **unstarted()** hoặc **factory()** nếu cần tắt kế thừa.
-- [ ] Áp dụng được cùng thiết lập cho **Thread.ofPlatform()** và **Thread.ofVirtual()**.
-- [ ] Hiểu rằng việc kế thừa diễn ra lúc Thread được tạo, trước khi thread bắt đầu chạy.
-- [ ] Dùng **childValue()** nếu muốn biến đổi hoặc sao chép giá trị kế thừa.
-- [ ] Không giả định object mutable được tự động sao chép hoặc thread-safe.
-- [ ] Kiểm tra ảnh hưởng tới context class loader và thư viện phụ thuộc vào context.
-- [ ] Truyền tường minh dữ liệu quan trọng khi tác vụ chỉ cần một phần context.
-- [ ] Kiểm tra ThreadFactory và executor sử dụng builder đã cấu hình đúng chính sách.
+- [ ] Determine whether the new thread genuinely needs to inherit InheritableThreadLocals.
+- [ ] Remember that Thread.Builder enables inheritance by default (**true**).
+- [ ] Call **inheritInheritableThreadLocals(false)** before **start()**, **unstarted()**, or **factory()** if inheritance should be disabled.
+- [ ] Apply the same setting to both **Thread.ofPlatform()** and **Thread.ofVirtual()**.
+- [ ] Understand that inheritance occurs when the Thread is created, before the thread starts running.
+- [ ] Use **childValue()** if you want to transform or copy inherited values.
+- [ ] Do not assume mutable objects are automatically copied or thread-safe.
+- [ ] Check the impact on context class loaders and libraries that depend on context.
+- [ ] Pass critical data explicitly when a task only needs a subset of context.
+- [ ] Verify that ThreadFactory and executors use a builder configured with the intended policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: Thread.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html)
 - [Java SE 21 API: Thread.Builder.OfPlatform](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.OfPlatform.html)

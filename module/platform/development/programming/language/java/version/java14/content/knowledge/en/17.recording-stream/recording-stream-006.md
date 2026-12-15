@@ -1,33 +1,33 @@
-# Khởi chạy RecordingStream bất đồng bộ bằng `startAsync()`
+# Starting RecordingStream Asynchronously with `startAsync()`
 
-> **Module Java 14 — RecordingStream.** `jdk.jfr.consumer.RecordingStream` được đưa vào Java 14 qua **JEP 349 (JFR Event Streaming)** như một API chính thức, không phải cú pháp preview. API vẫn áp dụng ở các JDK hiện đại; bài dùng những kiến thức còn được hỗ trợ, với ví dụ biên dịch ở mức **Java 17** bằng JDK có hỗ trợ Java Flight Recorder và được cập nhật. Không cần JDK 14 cũ, cũng không dùng `--enable-preview`.
+> **Java 14 Module — RecordingStream.** `jdk.jfr.consumer.RecordingStream` was introduced in Java 14 via **JEP 349 (JFR Event Streaming)** as an official API, not preview syntax. The API remains applicable in modern JDKs; this lesson uses currently supported knowledge, with examples compiled at **Java 17** using a JDK that supports Java Flight Recorder and is up to date. Neither legacy JDK 14 nor `--enable-preview` is needed.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Bạn sẽ giải thích được:
+You will be able to explain:
 
-1. Vì sao `startAsync()` cho phép **luồng gọi tiếp tục chạy** và callback được xử lý ở **một luồng riêng**.
-2. Khác biệt giữa `RecordingStream.start()` và `RecordingStream.startAsync()`.
-3. Trình tự `enable` → `onEvent`/`onError` → `startAsync` → xử lý ứng dụng → `close`.
-4. Tại sao **startAsync trả về không có nghĩa sự kiện đã đến**; JFR gửi event theo batch.
-5. Cách dùng `CountDownLatch`/`AtomicReference` để chờ một event cụ thể an toàn giữa các luồng.
-6. Giới hạn `close()`/`awaitTermination()`, lỗi gọi `startAsync()` lặp và xử lý exception trong callback.
-7. Rủi ro giữ `RecordedEvent` ngoài callback, cách quản lý overhead và thông tin nhạy cảm.
-8. Cách viết test với stdout xác định, không hardcode số sự kiện hoặc CPU load phụ thuộc môi trường.
+1. Why `startAsync()` lets **the calling thread continue running** while callbacks are processed on **a separate thread**.
+2. The difference between `RecordingStream.start()` and `RecordingStream.startAsync()`.
+3. The sequence `enable` → `onEvent`/`onError` → `startAsync` → application work → `close`.
+4. Why **`startAsync` returning does not mean events have arrived**; JFR delivers events in batches.
+5. How to use `CountDownLatch`/`AtomicReference` to wait safely across threads for a specific event.
+6. Limitations of `close()`/`awaitTermination()`, errors from calling `startAsync()` repeatedly, and handling exceptions inside callbacks.
+7. Risks of holding `RecordedEvent` outside callbacks, plus managing overhead and sensitive information.
+8. How to write tests with deterministic stdout without hardcoding event counts or environment-dependent CPU load.
 
-## 2. `RecordingStream` là gì?
+## 2. What Is `RecordingStream`?
 
-Java Flight Recorder (JFR) tạo event mô tả hoạt động JVM như CPU load, garbage collection, file I/O, socket I/O và sự kiện do ứng dụng tự định nghĩa. `RecordingStream` giúp **tạo recording và tiêu thụ các event của JVM hiện tại** trong lúc ứng dụng còn chạy, thay vì bắt buộc xuất một file `.jfr` rồi mới phân tích.
+Java Flight Recorder (JFR) generates events describing JVM activity such as CPU load, garbage collection, file I/O, socket I/O, and application-defined custom events. `RecordingStream` enables **creating a recording and consuming events from the current JVM** while the application is still running, rather than forcing you to export a `.jfr` file and analyze it afterward.
 
-Các kiểu liên quan:
+Related types:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| `jdk.jfr.Event` | Custom event do ứng dụng phát sinh qua `commit()`. |
-| `jdk.jfr.consumer.RecordedEvent` | Đối tượng đọc thông tin event nhận được. |
-| `jdk.jfr.consumer.RecordingStream` | Tạo recording và streaming event từ JVM hiện tại. |
-| `jdk.jfr.consumer.EventStream` | Giao diện tiêu thụ event, đăng ký action, bắt đầu/đóng. |
-| `EventStream.openFile(...)` | Đọc recording từ file, khác việc tạo `RecordingStream`. |
+| `jdk.jfr.Event` | Custom event emitted by the application via `commit()`. |
+| `jdk.jfr.consumer.RecordedEvent` | Object for reading received event details. |
+| `jdk.jfr.consumer.RecordingStream` | Creates a recording and streams events from the current JVM. |
+| `jdk.jfr.consumer.EventStream` | Interface for consuming events, registering actions, and starting/closing. |
+| `EventStream.openFile(...)` | Reads a recording from a file, different from creating a `RecordingStream`. |
 
 Import:
 
@@ -35,9 +35,9 @@ Import:
 import jdk.jfr.consumer.RecordingStream;
 ~~~
 
-Đây là **mảnh import**, chưa phải chương trình độc lập.
+This is an **import fragment**, not a standalone program.
 
-Nếu một ứng dụng modular dùng `module-info.java`, có thể cần khai báo:
+If a modular application uses `module-info.java`, it may need to declare:
 
 ~~~java
 module demo.monitor {
@@ -45,22 +45,22 @@ module demo.monitor {
 }
 ~~~
 
-Đây là **mảnh module descriptor**. Các chương trình chạy từ classpath trong bài không cần file này. JVM phải có hỗ trợ JFR; nếu runtime tùy biến đã loại bỏ module `jdk.jfr` thì phải điều chỉnh môi trường, không phải bật Java preview.
+This is a **module descriptor fragment**. Classpath-run programs in this lesson do not need this file. The JVM must support JFR; if a custom runtime stripped the `jdk.jfr` module, you must adjust the runtime environment rather than enabling Java preview flags.
 
-## 3. `start()` và `startAsync()` khác nhau
+## 3. How `start()` and `startAsync()` Differ
 
-| Thuộc tính | `start()` | `startAsync()` |
+| Property | `start()` | `startAsync()` |
 | --- | --- | --- |
-| Bắt đầu xử lý event stream | Có | Có |
-| Luồng thực hiện các action | **Luồng gọi `start()`** | **Một luồng riêng** của stream |
-| Luồng gọi tiếp tục làm việc ngay? | Thông thường bị giữ trong xử lý tới khi stream kết thúc | **Có**, sau khi khởi động bất đồng bộ |
-| Giá trị trả về | `void` | `void` |
-| Trả `Future` để chờ không? | Không | Không |
-| Gọi khi stream đã start/closed | `IllegalStateException` | `IllegalStateException` |
+| Starts processing event stream | Yes | Yes |
+| Thread executing actions | **Thread calling `start()`** | **A separate thread** owned by the stream |
+| Calling thread continues work immediately? | Usually held in processing until stream ends | **Yes**, after asynchronous startup |
+| Return type | `void` | `void` |
+| Returns a `Future` to wait on? | No | No |
+| Calling when stream is already started/closed | `IllegalStateException` | `IllegalStateException` |
 
-`startAsync()` **không tạo một thread mới cho từng event**, không nhận `Executor`, không biến `RecordingStream` thành `CompletableFuture`. Theo tài liệu `EventStream`, các action của stream được thực hiện trên **một luồng riêng**. Luồng đó có thể hoạt động đồng thời với `main` và các thread nghiệp vụ khác.
+`startAsync()` **does not spawn a new thread per event**, does not accept an `Executor`, and does not turn `RecordingStream` into a `CompletableFuture`. Per the `EventStream` documentation, stream actions execute on **a separate thread**. That thread can run concurrently with `main` and other business threads.
 
-### Mô hình điều khiển
+### Control Model
 
 ~~~text
 Main thread                         Stream thread
@@ -69,20 +69,20 @@ new RecordingStream()
 enable(...)
 onEvent(...)
 onError(...)
-startAsync() ---------------------> bắt đầu xử lý
-startAsync trả về
-main tiếp tục công việc             JFR flush batch
-                                   callback onEvent(event)
+startAsync() ---------------------> start processing
+startAsync returns
+main continues work                 JFR flushes batch
+                                    callback onEvent(event)
 ...                                ...
-close() --------------------------> stream bắt đầu đóng
-main có thể tiếp tục                callback không chắc hoàn tất trước khi close trả về
+close() --------------------------> stream begins closing
+main may continue                   callback not guaranteed to finish before close returns
 ~~~
 
-Hai điều cần nhớ: **startAsync trả về không chứng minh event đã tới**, và **close trả về không chứng minh mọi callback đã hoàn tất**.
+Two points to remember: **`startAsync` returning does not prove an event has arrived**, and **`close` returning does not prove all callbacks have finished**.
 
-## 4. Trình tự sử dụng đúng
+## 4. Correct Usage Sequence
 
-Một pattern thường gặp:
+A common pattern:
 
 ~~~java
 try (RecordingStream stream = new RecordingStream()) {
@@ -90,11 +90,11 @@ try (RecordingStream stream = new RecordingStream()) {
           .withPeriod(Duration.ofSeconds(1));
 
     stream.onEvent("jdk.CPULoad", event -> {
-        // Đọc trường cần thiết, xử lý ngắn gọn.
+        // Read needed fields, keep processing brief.
     });
 
     stream.onError(error -> {
-        // Ghi nhận lỗi ở kênh chẩn đoán nội bộ.
+        // Record error in internal diagnostics channel.
     });
 
     stream.startAsync();
@@ -103,21 +103,21 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ~~~
 
-Đây là **mảnh code minh họa**, cần import `Duration`/`RecordingStream` và định nghĩa `doOtherWork()`.
+This is an **illustrative code fragment**, requiring imports for `Duration`/`RecordingStream` and a definition of `doOtherWork()`.
 
-Thứ tự cần tuân thủ:
+Order to follow:
 
-1. Tạo stream.
-2. Bật event cần nghe bằng `enable("name")` hoặc `enable(MyEvent.class)`, thiết lập period/threshold phù hợp.
-3. Đăng ký `onEvent`, `onError` và `onClose` (nếu cần).
-4. Gọi `startAsync()` **một lần**.
-5. Giữ stream sống trong khoảng thời gian giám sát; không thoát khỏi `try` ngay lập tức nếu cần thực sự nhận event.
-6. Nếu cần kết quả callback, dùng **tín hiệu rõ ràng** như `CountDownLatch`.
-7. Đóng stream bằng `try-with-resources` hoặc `close()` khi kết thúc.
+1. Create the stream.
+2. Enable events to listen for via `enable("name")` or `enable(MyEvent.class)`, configuring appropriate period/threshold.
+3. Register `onEvent`, `onError`, and `onClose` (if needed).
+4. Call `startAsync()` **once**.
+5. Keep the stream alive during the monitoring window; do not exit the `try` block immediately if you actually need to receive events.
+6. If you need callback results, use an **explicit signal** such as `CountDownLatch`.
+7. Close the stream via `try-with-resources` or `close()` when finished.
 
-## 5. Ví dụ 1 — Main tiếp tục khi dùng `startAsync()`
+## 5. Example 1 — Main Continues When Using `startAsync()`
 
-Tạo tệp **`AsyncLifecycleDemo.java`**:
+Create file **`AsyncLifecycleDemo.java`**:
 
 ~~~java
 import java.time.Duration;
@@ -139,14 +139,14 @@ public class AsyncLifecycleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncLifecycleDemo.java
 java AsyncLifecycleDemo
 ~~~
 
-**Stdout chính xác trong JVM có thể khởi tạo JFR:**
+**Exact stdout on a JVM capable of initializing JFR:**
 
 ~~~text
 startAsync returned
@@ -154,21 +154,21 @@ main continues
 stream closed
 ~~~
 
-Callback cố ý không in gì để kết quả không phụ thuộc event thực tế. Hai dòng đầu chứng minh `startAsync()` đã trả quyền điều khiển về cho `main`. `try-with-resources` gọi `close()` trước dòng cuối, nhưng **không có cam kết callback hoàn tất chỉ vì close trả về**.
+The callback intentionally prints nothing so output does not depend on actual events. The first two lines prove `startAsync()` returned control to `main`. `try-with-resources` calls `close()` before the last line, but **there is no guarantee callbacks completed just because close returned**.
 
-Một mảnh code có thể không nhận event:
+A snippet that may receive no events:
 
 ~~~java
 try (RecordingStream stream = new RecordingStream()) {
     stream.startAsync();
-} // Đóng stream ngay, chưa đăng ký callback và chưa duy trì thời gian quan sát.
+} // Closes stream immediately, without registering callbacks or keeping an observation window.
 ~~~
 
-Không nên lấy tình huống này để kết luận `startAsync()` không hoạt động.
+You should not use this scenario to conclude `startAsync()` does not work.
 
-## 6. Ví dụ 2 — Theo dõi CPU có giới hạn thời gian
+## 6. Example 2 — Time-Bounded CPU Monitoring
 
-Tạo tệp **`AsyncCpuDemo.java`**:
+Create file **`AsyncCpuDemo.java`**:
 
 ~~~java
 import java.time.Duration;
@@ -199,51 +199,51 @@ public class AsyncCpuDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncCpuDemo.java
 java AsyncCpuDemo
 ~~~
 
-Hai dòng **do luồng main in khi chạy bình thường**:
+Two lines **printed by the main thread during a normal run**:
 
 ~~~text
 main working
 monitor closed
 ~~~
 
-Có thể có thêm các dòng `CPU sample observed` với số lần và thời điểm **không xác định**; vì vậy block trên **không phải toàn bộ stdout** bắt buộc. `withPeriod(Duration.ofSeconds(1))` yêu cầu chu kỳ event, không bảo đảm callback gọi đúng mỗi giây. `Thread.sleep(4_000)` tạo khoảng quan sát, **không chứng minh đã có event**.
+Additional `CPU sample observed` lines may appear with **non-deterministic** count and timing; therefore the block above is **not the complete** required stdout. `withPeriod(Duration.ofSeconds(1))` requests an event interval, not a guarantee the callback fires once every second. `Thread.sleep(4_000)` creates an observation window; it **does not prove an event occurred**.
 
-Không hardcode tải CPU, số GC hoặc số event làm golden output: chúng phụ thuộc workload, JVM, OS, cấu hình và lịch flush.
+Do not hardcode CPU load, GC count, or event counts as golden output: they depend on workload, JVM, OS, configuration, and flush schedules.
 
-## 7. JFR giao event theo batch: đừng nhầm thời điểm
+## 7. JFR Delivers Events in Batches: Do Not Confuse Timing
 
-Một chuỗi diễn biến hợp lệ:
+A valid timeline:
 
 ~~~text
-T0  gọi startAsync()
-T1  startAsync trả về cho main
-T2  event được JVM commit
-T3  JFR flush một batch
-T4  stream đọc và giải mã batch
-T5  callback onEvent(...) được gọi
+T0  call startAsync()
+T1  startAsync returns to main
+T2  event committed by JVM
+T3  JFR flushes a batch
+T4  stream reads and decodes batch
+T5  callback onEvent(...) invoked
 ~~~
 
-Không có lời hứa T1 = T5. Cơ chế streaming **không giao callback đồng bộ ngay tại `Event.commit()`**.
+There is no promise that T1 = T5. The streaming mechanism **does not invoke callbacks synchronously at `Event.commit()`**.
 
-| Cách chờ | Thực sự chờ | Đã nhận event cụ thể? |
+| Way of Waiting | What It Actually Waits For | Specific Event Received? |
 | --- | --- | --- |
-| `Thread.sleep(100)` | Một khoảng thời gian | **Chưa chắc** |
-| `stream.awaitTermination(Duration.ofSeconds(5))` | Stream kết thúc/đóng, timeout hoặc interrupt | **Không chứng minh** |
-| `CountDownLatch.await(20, TimeUnit.SECONDS)`, callback đúng event gọi `countDown()` | Tín hiệu callback hoặc timeout | **Có nếu trả `true`** |
-| `BlockingQueue.poll(timeout)`, callback đưa payload vào queue | Payload đến hoặc timeout | **Có nếu lấy được dữ liệu** |
+| `Thread.sleep(100)` | A duration of time | **Not certain** |
+| `stream.awaitTermination(Duration.ofSeconds(5))` | Stream ending/closing, timeout, or interrupt | **Not proven** |
+| `CountDownLatch.await(20, TimeUnit.SECONDS)`, target event callback calls `countDown()` | Callback signal or timeout | **Yes if returning `true`** |
+| `BlockingQueue.poll(timeout)`, callback puts payload in queue | Payload arrival or timeout | **Yes if data retrieved** |
 
-`awaitTermination(Duration)` trả về `void`. Nó **không phải API đợi một event đến** và có thể trả về chỉ vì hết timeout.
+`awaitTermination(Duration)` returns `void`. It is **not an API to wait for an event to arrive** and may return simply due to timeout.
 
-## 8. Ví dụ 3 — Chờ custom event bằng `CountDownLatch`
+## 8. Example 3 — Waiting for a Custom Event with `CountDownLatch`
 
-Tạo tệp **`AsyncCustomEventDemo.java`**:
+Create file **`AsyncCustomEventDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -294,52 +294,52 @@ public class AsyncCustomEventDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncCustomEventDemo.java
 java AsyncCustomEventDemo
 ~~~
 
-**Stdout chính xác nếu event tới trước timeout:**
+**Exact stdout if the event arrives before timeout:**
 
 ~~~text
 received: build
 ~~~
 
-Nếu event không tới trước deadline, chương trình **ném ngoại lệ báo timeout**, không im lặng coi là thành công.
+If the event does not arrive before the deadline, the program **throws a timeout exception** rather than silently treating it as success.
 
-- `@Name("lesson.TaskDone")` đặt tên event cố định.
-- `enable(TaskDone.class).withoutThreshold()` bật event mà không yêu cầu duration tối thiểu.
-- `onEvent` lọc theo tên, đọc `RecordedEvent.getString("task")`, cập nhật giá trị và báo `countDown()`.
-- `main` tạo và `commit()` event sau `startAsync()`.
-- `CountDownLatch` đồng bộ thông tin qua hai luồng; hành động trước `countDown` *happens-before* những thao tác sau `await` thành công.
+- `@Name("lesson.TaskDone")` sets a fixed event name.
+- `enable(TaskDone.class).withoutThreshold()` enables the event without requiring a minimum duration.
+- `onEvent` filters by name, reads `RecordedEvent.getString("task")`, updates the value, and calls `countDown()`.
+- `main` creates and `commit()`s the event after `startAsync()`.
+- `CountDownLatch` synchronizes information across both threads; actions before `countDown` *happen-before* operations after `await` succeeds.
 
-Thực hành này đáng tin hơn `Thread.sleep(200)` vì kiểm tra **đúng callback đã chạy**, không chỉ thời gian trôi qua.
+This practice is more reliable than `Thread.sleep(200)` because it verifies **the actual callback ran**, not merely that time elapsed.
 
-## 9. Chia sẻ dữ liệu giữa callback và luồng main
+## 9. Sharing Data Between Callbacks and the Main Thread
 
-Do callback chạy ở thread khác, phép đọc/ghi shared state cần visibility và synchronization.
+Because callbacks run on another thread, reading/writing shared state requires visibility and synchronization.
 
-Mảnh code **sai** vì biến local capture phải *effectively final*:
+Code fragment that is **invalid** because captured local variables must be *effectively final*:
 
 ~~~java
 int count = 0;
 stream.onEvent("jdk.CPULoad", event -> count++);
 ~~~
 
-Cách viết phù hợp hơn:
+More appropriate approach:
 
 ~~~java
 AtomicInteger count = new AtomicInteger();
 stream.onEvent("jdk.CPULoad", event -> count.incrementAndGet());
 ~~~
 
-Cần import `AtomicInteger` và đã có biến `stream`. Có thể dùng `AtomicReference` cho giá trị mới nhất, `BlockingQueue` có giới hạn cho nhiều sự kiện, hoặc `CountDownLatch` khi chỉ cần một tín hiệu.
+Requires importing `AtomicInteger` and having a `stream` variable. You can use `AtomicReference` for the latest value, a bounded `BlockingQueue` for multiple events, or `CountDownLatch` when only a signal is needed.
 
-### Ví dụ 4 — Callback trên thread khác
+### Example 4 — Callback on a Different Thread
 
-Tạo tệp **`AsyncCallbackThreadDemo.java`**:
+Create file **`AsyncCallbackThreadDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -378,35 +378,35 @@ public class AsyncCallbackThreadDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncCallbackThreadDemo.java
 java AsyncCallbackThreadDemo
 ~~~
 
-**Stdout chính xác khi event đến trước timeout:**
+**Exact stdout when the event arrives before timeout:**
 
 ~~~text
 true
 ~~~
 
-Đừng so tên thread như `"JFR Event Stream"` vì tên có thể đổi theo JVM/version. Điều cần khẳng định là callback đã chạy trên **luồng khác main**.
+Do not compare thread names like `"JFR Event Stream"` since names can change across JVMs/versions. What matters is asserting the callback ran on **a thread other than main**.
 
-## 10. `onError` khi callback ném exception
+## 10. `onError` When a Callback Throws an Exception
 
-Exception từ callback bất đồng bộ **không tự động ném lại tại chỗ `startAsync()` vốn đã trả về trong `main`**. `EventStream` có `onError(Consumer<Throwable>)`:
+An exception from an async callback **is not automatically rethrown at the `startAsync()` call site that already returned in `main`**. `EventStream` provides `onError(Consumer<Throwable>)`:
 
 ~~~java
 stream.onError(error ->
         System.err.println("JFR processing error"));
 ~~~
 
-Đây là mảnh code. Nếu không đăng ký, exception action có thể được in cùng stack trace ra `stderr`. Khi đăng ký `onError`, ứng dụng xử lý riêng. **Không để chính error handler ném exception**; tài liệu nói hành vi đó không xác định.
+This is a code fragment. If unregistered, action exceptions may be printed with a stack trace to `stderr`. When `onError` is registered, the application handles it explicitly. **Do not let the error handler itself throw an exception**; the documentation states that behavior is undefined.
 
-### Ví dụ 5 — Nhận tín hiệu từ error handler
+### Example 5 — Receiving a Signal from the Error Handler
 
-Tạo tệp **`AsyncErrorHandlingDemo.java`**:
+Create file **`AsyncErrorHandlingDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -445,28 +445,28 @@ public class AsyncErrorHandlingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncErrorHandlingDemo.java
 java AsyncErrorHandlingDemo
 ~~~
 
-**Stdout chính xác khi event/error callback được giao trước timeout:**
+**Exact stdout when event/error callback is delivered before timeout:**
 
 ~~~text
 error callback observed
 ~~~
 
-Đây là demo **cố ý ném lỗi giả** để minh họa `onError`. Trong ứng dụng thật, giữ callback ngắn gọn, không blocking lâu hoặc ghi raw event không qua kiểm soát.
+This demo **intentionally throws a simulated error** to illustrate `onError`. In real applications, keep callbacks brief without long blocking or uncontrolled raw event logging.
 
-## 11. `close()`, `awaitTermination()` và `stop()`
+## 11. `close()`, `awaitTermination()`, and `stop()`
 
 ### `close()`
 
-`RecordingStream` implements `AutoCloseable`; `try-with-resources` phù hợp cho cleanup. Tuy nhiên `EventStream.close()` nói rõ stream có thể dừng ngay hoặc sau flush tiếp theo và **không bảo đảm tất cả action đã hoàn thành trước khi trả về**.
+`RecordingStream` implements `AutoCloseable`; `try-with-resources` fits cleanup well. However, `EventStream.close()` explicitly notes the stream may stop immediately or after the next flush and **does not guarantee all actions have completed before returning**.
 
-Do đó, không coi `close()` là `Thread.join()`; nếu cần kết quả callback, hãy chờ tín hiệu của callback theo nhu cầu trước khi dùng kết quả.
+Therefore, do not treat `close()` like `Thread.join()`; if you need callback results, wait for the callback's signal as needed before using results.
 
 ### `awaitTermination(Duration)`
 
@@ -475,15 +475,15 @@ stream.startAsync();
 stream.awaitTermination(Duration.ofSeconds(5));
 ~~~
 
-Đây là mảnh code cần xử lý `InterruptedException`. Có thể trả về do stream hoàn tất/đóng, timeout hoặc interrupt. **Không báo event X đã tới**, không trả số lượng event và không tự đóng stream chỉ vì timeout.
+This fragment must handle `InterruptedException`. It can return because the stream finished/closed, timed out, or was interrupted. **It does not indicate event X arrived**, does not return an event count, and does not auto-close the stream merely on timeout.
 
 ### `stop()`
 
-`RecordingStream.stop()` có **từ Java 20**. Trên phiên bản hỗ trợ, nó dừng recording đã chạy và chờ tiêu thụ event còn lại. Không sử dụng trong file biên dịch với `--release 17`. Tài liệu cảnh báo **gọi `stop()` từ callback của chính stream có thể chặn vô hạn**; nếu cần nó ở Java 21/25, gọi từ luồng quản lý phù hợp.
+`RecordingStream.stop()` exists **since Java 20**. On supporting versions, it stops a running recording and waits for remaining events to be consumed. Do not use it in files compiled with `--release 17`. Documentation warns that **calling `stop()` from a callback of the stream itself can block indefinitely**; if needed on Java 21/25, call it from an appropriate management thread.
 
-## 12. Ví dụ 6 — Gọi `startAsync()` sai trạng thái
+## 12. Example 6 — Calling `startAsync()` in the Wrong State
 
-Tạo tệp **`AsyncStartStateDemo.java`**:
+Create file **`AsyncStartStateDemo.java`**:
 
 ~~~java
 import jdk.jfr.consumer.RecordingStream;
@@ -512,58 +512,58 @@ public class AsyncStartStateDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AsyncStartStateDemo.java
 java AsyncStartStateDemo
 ~~~
 
-**Stdout chính xác trong JVM hỗ trợ JFR:**
+**Exact stdout on a JVM supporting JFR:**
 
 ~~~text
 already started
 already closed
 ~~~
 
-`startAsync()` gọi lại trên instance đã started/closed ném `IllegalStateException`. Khi cần một recording mới, tạo **instance mới**, không restart một stream đã close.
+Calling `startAsync()` again on an already started/closed instance throws `IllegalStateException`. When a new recording is needed, create a **new instance**, rather than restarting a closed stream.
 
-## 13. `RecordedEvent` có thể tái sử dụng
+## 13. `RecordedEvent` Can Be Reused
 
-Theo `EventStream`, **cùng object `RecordedEvent` có thể được giao cho nhiều callback** dưới dạng các event khác nhau. Vì vậy giữ chính object đó sau callback có thể nguy hiểm.
+According to `EventStream`, **the same `RecordedEvent` object may be passed to multiple callbacks** representing different events. Thus holding onto that object past the callback can be hazardous.
 
-Mảnh code không nên dùng nếu mặc định giữ reference lâu:
+Code fragment you should avoid if keeping references long-term by default:
 
 ~~~java
 List<RecordedEvent> saved = new ArrayList<>();
 stream.onEvent("jdk.CPULoad", saved::add);
 ~~~
 
-**Hướng đúng:** đọc và sao chép trường thực sự cần ngay trong callback (ví dụ `event.getFloat("jvmUser")`) rồi gửi số/DTO riêng qua queue. Nếu thật sự phải giữ đối tượng `RecordedEvent`, đặt **`stream.setReuse(false)` trước start** và chấp nhận chi phí bộ nhớ/cấp phát.
+**Right approach:** read and copy only the fields actually needed inside the callback (e.g., `event.getFloat("jvmUser")`) and send numbers/custom DTOs via a queue. If you truly must keep `RecordedEvent` objects, set **`stream.setReuse(false)` before starting** and accept the memory/allocation cost.
 
-## 14. Batch, overhead và bảo mật
+## 14. Batching, Overhead, and Security
 
-`EventStream` giao event theo **batch**. `onFlush(Runnable)` báo sau khi một batch được flush:
+`EventStream` delivers events in **batches**. `onFlush(Runnable)` notifies after a batch is flushed:
 
 ~~~java
 stream.onFlush(() -> {
-    // Tổng hợp metric batch, xử lý nhẹ.
+    // Aggregate batch metrics, lightweight work.
 });
 ~~~
 
-Theo tài liệu, các event trong batch được sắp theo thời điểm kết thúc, nhưng ordering tổng thể **giữa các batch không được bảo đảm**. Nếu không cần order, có thể chọn `setOrdered(false)`.
+Per documentation, events within a batch are sorted by end time, yet overall ordering **across batches is not guaranteed**. If ordering is not required, you can choose `setOrdered(false)`.
 
-Để giảm overhead:
+To reduce overhead:
 
-- Chỉ `enable` những event phục vụ mục đích giám sát.
-- Chọn `withPeriod`/`withThreshold` phù hợp, không mặc định bật mọi event và in tất cả.
-- Chọn `setMaxAge(Duration)` và `setMaxSize(long)` theo nhu cầu giữ dữ liệu.
-- Giữ callback ngắn, tránh HTTP/file I/O blocking; có thể đẩy payload tối thiểu sang **bounded queue**.
-- Không coi JFR là message queue nghiệp vụ với bảo đảm exactly-once.
-- Không log raw event khi chưa phân loại: JFR event có thể chứa path, host, thread name, stack trace, metadata nhạy cảm.
-- Dùng `onError`, cleanup theo lifecycle và chính sách hủy tác vụ/interrupt rõ ràng.
+- Only `enable` events that serve monitoring goals.
+- Pick appropriate `withPeriod`/`withThreshold`, rather than enabling every event and printing everything by default.
+- Set `setMaxAge(Duration)` and `setMaxSize(long)` according to retention needs.
+- Keep callbacks brief and avoid blocking HTTP/file I/O; optionally push minimal payloads to a **bounded queue**.
+- Do not treat JFR as a business message queue with exactly-once guarantees.
+- Do not log raw events without classification: JFR events can contain paths, hosts, thread names, stack traces, and sensitive metadata.
+- Use `onError`, lifecycle cleanup, and clear task cancellation/interruption policies.
 
-Mảnh cấu hình:
+Configuration fragment:
 
 ~~~java
 stream.setMaxAge(Duration.ofMinutes(5));
@@ -572,30 +572,30 @@ stream.enable("jdk.CPULoad")
       .withPeriod(Duration.ofSeconds(1));
 ~~~
 
-Đây là **giá trị minh họa**, không phải ngưỡng tối ưu cho mọi production JVM.
+These are **illustrative values**, not optimal thresholds for every production JVM.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| `startAsync()` rồi thoát `try` ngay | Giữ stream sống; close quá sớm có thể mất cơ hội nhận event. |
-| Dùng `start()` nhưng muốn `main` không bị chặn | Dùng `startAsync()`. |
-| Gọi `startAsync()` hai lần | Quản lý trạng thái; chỉ start một lần mỗi instance. |
-| Gọi start sau close | Tạo instance mới. |
-| `Thread.sleep(100)` rồi assert event đã tới | Dùng `CountDownLatch`/queue với timeout. |
-| Dùng `awaitTermination` như chờ event | Nó chờ trạng thái stream, không chờ callback X. |
-| Coi `close()` đã chờ hết callbacks | API không bảo đảm; dùng tín hiệu hoàn tất riêng. |
-| Dùng biến mutable không đồng bộ giữa callback và main | Dùng atomic, queue, latch hoặc lock. |
-| Giữ `RecordedEvent` mà không hiểu reuse | Sao chép dữ liệu hoặc `setReuse(false)`. |
-| Không xử lý error callback | Đăng ký `onError` ngắn gọn, không tự throw. |
-| Gọi `stop()` trong callback | Có thể deadlock; gọi từ luồng quản lý trên Java 20+. |
-| Dùng `stop()` ở target Java 17 | API chưa có; dùng close/signal. |
-| So đúng CPU load, số event, tên thread | Những giá trị đó không ổn định theo môi trường. |
-| In toàn bộ JFR event | Có thể tốn tài nguyên và lộ dữ liệu; chỉ ghi trường được phép. |
+| `startAsync()` then exiting `try` immediately | Keep stream alive; closing too early can lose the chance to receive events. |
+| Using `start()` while wanting `main` not to block | Use `startAsync()`. |
+| Calling `startAsync()` twice | Manage state; start only once per instance. |
+| Calling start after close | Create a new instance. |
+| `Thread.sleep(100)` then asserting the event arrived | Use `CountDownLatch`/queue with a timeout. |
+| Using `awaitTermination` like waiting for an event | It waits for stream state, not callback X. |
+| Assuming `close()` waited for all callbacks | Not guaranteed by API; use a separate completion signal. |
+| Using unsynchronized mutable variables between callback and main | Use atomics, queues, latches, or locks. |
+| Retaining `RecordedEvent` without understanding reuse | Copy data or use `setReuse(false)`. |
+| Not handling callback errors | Register a concise `onError` that does not itself throw. |
+| Calling `stop()` inside a callback | Can deadlock; call from a management thread on Java 20+. |
+| Using `stop()` with target Java 17 | API does not exist there; use close/signals. |
+| Comparing exact CPU load, event count, or thread name | Those values vary across environments. |
+| Printing all JFR events | Can waste resources and leak data; log only permitted fields. |
 
-## 16. Thực hành và QA
+## 16. Practice and QA
 
-Chạy mỗi ví dụ độc lập:
+Run each example independently:
 
 ~~~bash
 javac --release 17 AsyncLifecycleDemo.java
@@ -617,28 +617,28 @@ javac --release 17 AsyncStartStateDemo.java
 java AsyncStartStateDemo
 ~~~
 
-Các ví dụ custom event có timeout: nếu event đến, stdout đúng phần đã ghi; nếu không, chương trình **thất bại rõ ràng** thay vì báo PASS. Với CPU sample, không so toàn bộ stdout vì callback bất định.
+The custom-event examples have timeouts: if the event arrives, stdout matches what was written; if not, the program **fails explicitly** instead of reporting PASS. For CPU samples, do not assert the entire stdout because callbacks are non-deterministic.
 
-### Bài tập
+### Exercises
 
-1. Viết `RecordingStream` lắng nghe `jdk.CPULoad`, bắt đầu async, giữ stream trong khoảng giám sát và đóng bằng `try-with-resources`. Giải thích tại sao `startAsync()` không chờ CPU sample.
-2. Thay `Thread.sleep` bằng `CountDownLatch` cho một custom event `lesson.Done`, chờ có timeout rồi kiểm tra payload.
-3. Cho callback cập nhật `AtomicReference`, main đọc sau latch. Giải thích vấn đề memory visibility nếu không đồng bộ.
-4. Gọi `startAsync()` hai lần và bắt `IllegalStateException`. Gọi sau `close()` và kiểm tra kết quả tương tự.
-5. Trình bày vì sao `awaitTermination(Duration)` không thể chứng minh event đã tới.
-6. So sánh `close()` và `stop()` (Java 20+), nhấn mạnh không gọi stop trong callback.
-7. Thiết kế giám sát không làm lộ PII: lọc event, chụp trường tối thiểu, bounded queue, quyền truy cập/retention.
+1. Write a `RecordingStream` listening to `jdk.CPULoad`, start asynchronously, keep the stream open for a monitoring window, and close via `try-with-resources`. Explain why `startAsync()` does not wait for CPU samples.
+2. Replace `Thread.sleep` with `CountDownLatch` for a custom event `lesson.Done`, wait with a timeout, and verify the payload.
+3. Have a callback update an `AtomicReference` and `main` read it after the latch. Explain the memory visibility issue without synchronization.
+4. Call `startAsync()` twice and catch `IllegalStateException`. Call it after `close()` and verify the same result.
+5. Explain why `awaitTermination(Duration)` cannot prove an event has arrived.
+6. Compare `close()` and `stop()` (Java 20+), emphasizing not calling `stop` inside a callback.
+7. Design monitoring that does not leak PII: event filtering, minimal field capture, bounded queue, access permissions/retention.
 
-**Bạn đạt yêu cầu** khi hiểu: `startAsync()` chỉ **khởi động xử lý bất đồng bộ trên một luồng riêng**, không bảo đảm event đến hoặc callback hoàn thành. Luôn cấu hình trước, đồng bộ đúng sự kiện, quản lý shutdown và giới hạn tác vụ callback.
+**Completion criteria:** You succeed when you understand that `startAsync()` only **starts asynchronous processing on a separate thread**, without guaranteeing events arrive or callbacks complete. Always configure beforehand, synchronize properly on events, manage shutdown, and bound callback work.
 
-## 17. Nguồn chính thức còn áp dụng
+## 17. Current Official Sources
 
 - [Oracle Java SE 25 — RecordingStream API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `startAsync`, lifecycle, `enable`, `stop`, `awaitTermination`.
-- [Oracle Java SE 25 — EventStream API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): callback, batch, `onError`, `onClose`, `setReuse` và giới hạn của `close`.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): mục tiêu tính năng và phiên bản Java 14.
-- [Oracle Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): custom event và `commit()`.
-- [Oracle Java SE 25 — RecordedEvent](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): lấy dữ liệu event nhận được.
-- [Oracle Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): đồng bộ callback và happens-before.
-- [Oracle Java SE 25 — AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): chia sẻ dữ liệu an toàn giữa các luồng.
+- [Oracle Java SE 25 — EventStream API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): callbacks, batching, `onError`, `onClose`, `setReuse`, and `close` limits.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): feature goals and Java 14 release.
+- [Oracle Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events and `commit()`.
+- [Oracle Java SE 25 — RecordedEvent](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): extracting received event data.
+- [Oracle Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): synchronizing callbacks and happens-before.
+- [Oracle Java SE 25 — AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): safely sharing data across threads.
 
-**Ghi nhớ:** `RecordingStream.startAsync()` khởi chạy xử lý JFR **trên một luồng khác rồi trả quyền điều khiển cho luồng gọi**. Để dùng đúng, hãy bật event và đăng ký callback trước khi start, giữ stream sống, dùng tín hiệu callback khi cần chờ dữ liệu, xử lý thread-safety và đóng tài nguyên có chủ đích.
+**Takeaway:** `RecordingStream.startAsync()` launches JFR processing **on another thread and returns control to the calling thread**. To use it properly, enable events and register callbacks before starting, keep the stream alive, use callback signals when waiting for data, handle thread safety, and close resources intentionally.

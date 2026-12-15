@@ -1,99 +1,99 @@
-# Phân loại workload CPU-bound, I/O-bound và hỗn hợp
+# Classifying CPU-Bound, I/O-Bound, and Mixed Workloads
 
-Khi đo hiệu năng một ứng dụng Java, cần xác định tài nguyên nào đang giới hạn khả năng xử lý. Một workload **CPU-bound** bị giới hạn chủ yếu bởi năng lực tính toán của CPU; workload **I/O-bound** dành phần lớn thời gian chờ mạng, database, filesystem hoặc dịch vụ khác; workload **hỗn hợp** có cả giai đoạn tính toán và giai đoạn chờ I/O đáng kể.
+When measuring the performance of a Java application, you need to identify which resource limits processing capacity. A **CPU-bound** workload is limited primarily by CPU compute capacity; an **I/O-bound** workload spends most of its time waiting on the network, database, filesystem, or other services; a **mixed** workload has both significant computation phases and significant I/O wait phases.
 
-Phân loại đúng giúp chọn cách tối ưu và mô hình concurrency phù hợp. Tăng số thread thường không làm workload CPU-bound chạy nhanh hơn khi CPU đã bão hòa; ngược lại, với I/O-bound, nhiều tác vụ có thể cùng tồn tại trong lúc chờ. Virtual threads trong Java 21 đặc biệt hữu ích cho mô hình blocking thread-per-task, nhưng không làm CPU nhanh hơn hoặc loại bỏ giới hạn của dịch vụ phụ thuộc.
+Proper classification helps you choose the right optimization strategy and concurrency model. Increasing the thread count usually does not make a CPU-bound workload run faster once the CPU is saturated; conversely, for I/O-bound workloads, many tasks can coexist while waiting. Virtual threads in Java 21 are particularly useful for the blocking thread-per-task model, but they do not make the CPU faster or remove the limits of dependent services.
 
-## 1. CPU-bound là gì?
+## 1. What Is CPU-Bound?
 
-Workload CPU-bound tiêu thụ phần lớn thời gian để thực hiện lệnh tính toán. CPU là tài nguyên giới hạn throughput; khi các lõi CPU được sử dụng gần hết công suất, thêm tác vụ đồng thời thường chỉ làm tăng hàng đợi runnable và context switching.
+A CPU-bound workload consumes most of its time executing compute instructions. The CPU is the resource limiting throughput; when CPU cores are near full utilization, adding concurrent tasks usually only increases the runnable queue and context switching.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Mã hóa, giải mã, hash hoặc nén dữ liệu trên khối lượng lớn.
-- Tính toán số học, mô phỏng, xử lý ảnh hoặc phân tích dữ liệu trong bộ nhớ.
-- Parse, validate hoặc chuyển đổi cấu trúc dữ liệu lớn khi chi phí CPU chiếm phần lớn thời gian.
-- Tính toán nghiệp vụ phức tạp không phải chờ dịch vụ bên ngoài.
+- Encryption, decryption, hashing, or compression over large data volumes.
+- Numerical computation, simulation, image processing, or in-memory data analysis.
+- Parsing, validating, or transforming large data structures when CPU cost accounts for most of the time.
+- Complex business calculations that do not wait on external services.
 
-Dấu hiệu thường thấy là CPU process hoặc một số core ở mức sử dụng cao, nhiều thread runnable, thời gian CPU chiếm tỷ lệ lớn trong thời gian xử lý và throughput không tăng khi tăng concurrency.
+Common symptoms include high process CPU or high utilization on specific cores, many runnable threads, CPU time accounting for a large share of processing time, and throughput failing to increase as concurrency rises.
 
-## 2. I/O-bound là gì?
+## 2. What Is I/O-Bound?
 
-Workload I/O-bound dành phần lớn thời gian chờ dữ liệu hoặc phản hồi từ một tài nguyên bên ngoài. Trong thời gian chờ, thread không thực hiện nhiều tính toán hữu ích.
+An I/O-bound workload spends most of its time waiting for data or a response from an external resource. While waiting, the thread does not perform much useful computation.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Gọi HTTP đến dịch vụ khác và chờ response.
-- Truy vấn database, chờ connection hoặc chờ kết quả query.
-- Đọc/ghi file, object storage hoặc filesystem mạng.
-- Nhận dữ liệu từ socket, message broker hoặc queue.
+- Making HTTP calls to another service and waiting for the response.
+- Querying a database, waiting for a connection, or waiting for query results.
+- Reading/writing files, object storage, or network filesystems.
+- Receiving data from sockets, message brokers, or queues.
 
-Dấu hiệu thường thấy là CPU còn headroom trong khi request latency cao; thời gian chờ network/database/file lớn; nhiều tác vụ đang chờ; hoặc throughput bị giới hạn bởi connection pool, quota, server từ xa hay băng thông.
+Common symptoms include remaining CPU headroom while request latency is high; large network/database/file wait times; many waiting tasks; or throughput limited by connection pools, quotas, remote servers, or bandwidth.
 
-Một thread ở trạng thái `WAITING` hoặc `TIMED_WAITING` không tự động chứng minh workload I/O-bound. Thread có thể đang chờ lock, timer, queue hoặc một điều kiện đồng bộ khác. Cần xác định chính xác nó đang chờ tài nguyên nào.
+A thread in the `WAITING` or `TIMED_WAITING` state does not automatically prove an I/O-bound workload. The thread might be waiting on a lock, timer, queue, or another synchronization condition. You must pinpoint the exact resource it is waiting for.
 
-## 3. Workload hỗn hợp
+## 3. Mixed Workloads
 
-Workload hỗn hợp có nhiều giai đoạn với đặc tính khác nhau. Ví dụ một request có thể đọc dữ liệu từ database, gọi HTTP, sau đó giải mã, kiểm tra và tổng hợp kết quả trong CPU.
+A mixed workload has multiple stages with different characteristics. For instance, a request might read data from a database, make an HTTP call, and then decrypt, validate, and aggregate results on the CPU.
 
 ```text
-Nhận request
+Receive request
     |
     v
-Đọc database / gọi HTTP  -----> chờ I/O
+Read database / call HTTP    -----> I/O wait
     |
     v
-Parse và validate            -----> dùng CPU
+Parse and validate           -----> CPU work
     |
     v
-Ghi kết quả / publish event  -----> chờ I/O
+Write result / publish event -----> I/O wait
     |
     v
-Trả response
+Return response
 ```
 
-Không nên gắn nhãn toàn bộ hệ thống là CPU-bound hoặc I/O-bound chỉ dựa trên một đoạn code. Hãy phân tích theo endpoint, loại tác vụ hoặc từng stage. Bottleneck có thể chuyển từ database sang CPU khi tối ưu một giai đoạn trước đó.
+Do not label an entire system as CPU-bound or I/O-bound based on a single piece of code. Analyze by endpoint, task type, or individual stage. A bottleneck can shift from the database to the CPU after optimizing an earlier stage.
 
-## 4. So sánh ba loại workload
+## 4. Comparing the Three Workload Types
 
-| Đặc điểm | CPU-bound | I/O-bound | Hỗn hợp |
+| Characteristic | CPU-bound | I/O-bound | Mixed |
 |---|---|---|---|
-| Tài nguyên thường giới hạn | CPU core và năng lực tính toán | Network, database, disk, connection hoặc dịch vụ ngoài | Thay đổi theo stage |
-| Thời gian chính | Thực thi lệnh CPU | Chờ I/O hoặc tài nguyên | Cả tính toán và chờ |
-| CPU utilization | Thường cao khi tải đủ lớn | Có thể thấp dù latency cao | Dao động theo giai đoạn |
-| Tăng concurrency | Thường không giúp khi CPU đã bão hòa | Có thể tăng throughput đến giới hạn phụ thuộc | Có thể giúp stage chờ, nhưng cần giới hạn stage CPU |
-| Hướng tối ưu | Thuật toán, dữ liệu, allocation, mức song song | Giảm round trip, connection reuse, batching, concurrency có kiểm soát | Tách stage và đo riêng từng bottleneck |
-| Mô hình Java thường cân nhắc | Pool có giới hạn theo CPU | Virtual thread cho blocking I/O hoặc API async phù hợp | Kết hợp executor theo từng loại công việc |
+| Typical limiting resource | CPU cores and compute capacity | Network, database, disk, connections, or external services | Varies by stage |
+| Primary time spent | Executing CPU instructions | Waiting on I/O or resources | Both computing and waiting |
+| CPU utilization | Typically high under sufficient load | Can be low even when latency is high | Fluctuates across stages |
+| Increasing concurrency | Usually does not help when CPU is saturated | Can raise throughput up to dependency limits | Can help waiting stages, but CPU stages must be bounded |
+| Optimization direction | Algorithms, data structures, allocations, parallelism level | Reduce round trips, connection reuse, batching, controlled concurrency | Separate stages and measure each bottleneck individually |
+| Java models typically considered | CPU-bounded pool | Virtual threads for blocking I/O or appropriate async APIs | Combine executors by work type |
 
-Đây là mô hình phân loại theo bottleneck chính. Một workload có thể chuyển loại khi tải, dữ liệu hoặc môi trường triển khai thay đổi.
+This classification model is based on the primary bottleneck. A workload can change category when load, data, or the deployment environment changes.
 
-## 5. Đo lường trước khi phân loại
+## 5. Measure Before Classifying
 
-Không phân loại workload chỉ bằng cảm giác hoặc bằng một lần chạy. Cần đo dưới tải đại diện và thu thập ít nhất các nhóm số liệu sau:
+Do not classify a workload by intuition or a single run. Measure under representative load and collect at least the following metric groups:
 
-| Nhóm số liệu | Cần quan sát | Câu hỏi trả lời |
+| Metric group | What to observe | Question answered |
 |---|---|---|
-| Throughput | Request/operation hoàn tất mỗi giây | Hệ thống xử lý được bao nhiêu công việc? |
-| Latency | p50, p95, p99 và thời gian tối đa có ý nghĩa | Người dùng phải chờ bao lâu? |
-| CPU | Process CPU, từng core, runnable queue, CPU time | CPU có phải tài nguyên bão hòa không? |
-| I/O | Thời gian socket, database, filesystem và dịch vụ ngoài | Thời gian đang mất ở đâu? |
-| Concurrency và queue | In-flight requests, queue depth, connection pool usage | Công việc đang chờ ở tầng nào? |
-| Bộ nhớ và GC | Allocation rate, live set, GC pauses, allocation stalls | GC hoặc áp lực bộ nhớ có làm lệch kết quả không? |
-| Lỗi và timeout | Error rate, retry, cancellation | Tăng tải có làm hệ thống thất bại trước khi tăng throughput không? |
+| Throughput | Requests/operations completed per second | How much work does the system process? |
+| Latency | p50, p95, p99, and meaningful maximums | How long must users wait? |
+| CPU | Process CPU, per-core usage, runnable queue, CPU time | Is CPU the saturated resource? |
+| I/O | Socket, database, filesystem, and external service time | Where is time being lost? |
+| Concurrency and queues | In-flight requests, queue depth, connection pool usage | At which layer is work waiting? |
+| Memory and GC | Allocation rate, live set, GC pauses, allocation stalls | Are GC or memory pressure skewing results? |
+| Errors and timeouts | Error rate, retries, cancellations | Does raising load cause failures before increasing throughput? |
 
-Đo trong trạng thái ổn định, dùng dữ liệu gần production và ghi nhận cấu hình JVM, CPU quota, heap, JDK, số kết nối và giới hạn dịch vụ phụ thuộc. Nếu load generator dùng chung CPU với ứng dụng, nó có thể trở thành bottleneck và làm sai kết quả.
+Measure in steady state, use production-like data, and record JVM configuration, CPU quota, heap, JDK, connection counts, and dependent service limits. If the load generator shares CPU with the application, it can become the bottleneck and skew results.
 
-## 6. Đọc CPU utilization đúng cách
+## 6. Reading CPU Utilization Correctly
 
-CPU utilization cao là một dấu hiệu của CPU-bound, nhưng cần kết hợp với throughput và latency. Nếu CPU gần bão hòa, throughput không tăng khi tăng concurrency và runnable queue tăng, CPU có khả năng là bottleneck.
+High CPU utilization is a sign of being CPU-bound, but it must be combined with throughput and latency. If CPU is near saturation, throughput stops rising with concurrency, and the runnable queue grows, CPU is likely the bottleneck.
 
-Ngược lại, CPU utilization thấp không đủ để kết luận ứng dụng I/O-bound. Có thể ứng dụng đang bị giới hạn bởi lock contention, connection pool quá nhỏ, rate limit, một thread đơn lẻ hoặc một dịch vụ phụ thuộc. Một luồng đơn có thể bão hòa một core trong khi tổng CPU của máy vẫn thấp.
+Conversely, low CPU utilization is not enough to conclude an application is I/O-bound. The application might be limited by lock contention, an undersized connection pool, rate limits, a single thread, or a dependent service. A single thread can saturate one core while total machine CPU remains low.
 
-Với máy nhiều core, hãy xem cả mức sử dụng theo từng core và CPU quota của container. JVM có thể nhìn thấy số processor khác với số core vật lý của host; `Runtime.getRuntime().availableProcessors()` là điểm bắt đầu để quan sát số processor mà JVM nhận diện, không phải cam kết rằng ứng dụng luôn được cấp đủ năng lực CPU đó.
+On multi-core machines, examine per-core utilization as well as container CPU quotas. The JVM may see a different processor count than the host's physical cores; `Runtime.getRuntime().availableProcessors()` is a starting point to see how many processors the JVM detects, not a guarantee that the application is always granted that full CPU capacity.
 
-## 7. CPU-bound: chọn mức song song theo năng lực CPU
+## 7. CPU-Bound: Choosing Parallelism Based on CPU Capacity
 
-Với tác vụ CPU-bound, số tác vụ thực thi đồng thời hữu ích thường gần với số CPU core mà tiến trình có thể sử dụng. Một fixed thread pool có kích thước dựa trên `availableProcessors()` là điểm bắt đầu để benchmark; giá trị tối ưu còn phụ thuộc thuật toán, thời gian GC, tác vụ nền và CPU quota.
+For CPU-bound tasks, the useful number of concurrently executing tasks is typically close to the number of CPU cores available to the process. A fixed thread pool sized around `availableProcessors()` is a starting point for benchmarking; the optimal value also depends on the algorithm, GC time, background tasks, and CPU quota.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -129,13 +129,13 @@ static long calculate(int input) {
 }
 ```
 
-Ví dụ minh họa pool giới hạn số thread thực thi CPU task. Trong ứng dụng thật, cần thu thập và xử lý `Future` hoặc lỗi tác vụ thay vì bỏ qua kết quả. Nếu queue có thể tăng không giới hạn, hãy thêm giới hạn admission hoặc queue bounded để kiểm soát bộ nhớ và latency.
+This example illustrates a pool bounding the number of threads executing CPU tasks. In real applications, collect and handle `Future` results or task failures rather than ignoring outcomes. If the queue can grow unboundedly, add admission limits or a bounded queue to control memory and latency.
 
-Không tăng pool size vô hạn để cố cải thiện throughput. Khi CPU đã bão hòa, nhiều thread hơn thường làm tăng context switching, queueing và latency mà không tăng công việc hoàn tất.
+Do not increase pool size indefinitely to try to improve throughput. Once CPU is saturated, more threads usually increase context switching, queueing, and latency without increasing completed work.
 
-## 8. I/O-bound: virtual threads trong Java 21
+## 8. I/O-Bound: Virtual Threads in Java 21
 
-Virtual threads cho phép viết code blocking theo phong cách tuần tự mà vẫn phục vụ nhiều tác vụ đồng thời. Khi virtual thread chờ một thao tác blocking được JVM hỗ trợ, nó thường có thể unmount khỏi carrier; carrier được dùng cho virtual thread khác.
+Virtual threads let you write blocking code in a sequential style while still serving many concurrent tasks. When a virtual thread waits on a JVM-supported blocking operation, it can usually unmount from its carrier; the carrier is then used for another virtual thread.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -154,26 +154,26 @@ static void loadManyAccounts() throws Exception {
 }
 
 static String loadAccount(String id) {
-    // Thay bằng lời gọi HTTP hoặc database blocking.
+    // Replace with a blocking HTTP or database call.
     return "account-" + id;
 }
 ```
 
-Virtual threads phù hợp khi có nhiều tác vụ độc lập chủ yếu chờ I/O. Chúng không làm request đến database hoặc HTTP server hoàn tất nhanh hơn; lợi ích là giảm chi phí giữ một platform thread trong lúc chờ và giúp mô hình thread-per-task mở rộng hơn.
+Virtual threads fit when there are many independent tasks that primarily wait on I/O. They do not make database or HTTP server requests complete faster; the benefit is reducing the cost of holding a platform thread while waiting and making the thread-per-task model scale further.
 
-Không pool virtual thread để tái sử dụng. Dùng một virtual thread cho mỗi task; giới hạn số kết nối database, số request tới dịch vụ ngoài hoặc quota bằng connection pool, semaphore hay rate limiter.
+Do not pool virtual threads for reuse. Use one virtual thread per task; limit database connections, external service requests, or quotas using connection pools, semaphores, or rate limiters.
 
-## 9. Khi nào chọn API bất đồng bộ?
+## 9. When to Choose Asynchronous APIs?
 
-Virtual threads không thay thế mọi API asynchronous. API async phù hợp khi thư viện hoặc framework đã cung cấp pipeline bất đồng bộ, khi cần compose nhiều tác vụ qua `CompletableFuture`, hoặc khi giữ một thread cho mỗi thao tác không phù hợp với kiến trúc hiện tại.
+Virtual threads do not replace all asynchronous APIs. Async APIs remain appropriate when a library or framework already provides an asynchronous pipeline, when composing many tasks via `CompletableFuture`, or when dedicating one thread per operation does not fit the existing architecture.
 
-Với blocking I/O và code tuần tự dễ đọc, virtual thread thường là lựa chọn đơn giản. Với non-blocking I/O, stream hoặc pipeline event-driven, tiếp tục dùng API async phù hợp. So sánh bằng benchmark end-to-end thay vì giả định một mô hình luôn nhanh hơn.
+For blocking I/O with readable sequential code, virtual threads are often the simpler choice. For non-blocking I/O, streams, or event-driven pipelines, continue using suitable async APIs. Compare using end-to-end benchmarks rather than assuming one model is always faster.
 
-Khi dùng virtual thread, vẫn cần xem xét các thao tác có thể pin carrier trên JDK 21, chẳng hạn blocking trong vùng `synchronized` hoặc native call. Hành vi monitor pinning đã được cải thiện từ JDK 24 qua JEP 491; hãy đánh giá theo đúng runtime đang chạy.
+When using virtual threads, still watch for operations that can pin the carrier on JDK 21, such as blocking inside a `synchronized` block or native calls. Monitor pinning behavior was improved starting in JDK 24 via JEP 491; evaluate according to the exact runtime in use.
 
-## 10. Workload hỗn hợp: tách stage theo loại tài nguyên
+## 10. Mixed Workloads: Separating Stages by Resource Type
 
-Với pipeline có cả I/O và CPU, có thể dùng virtual thread cho phần chờ I/O và một executor có giới hạn cho phần tính toán nặng. Cách tách này giúp kiểm soát số CPU task đang chạy mà không phải giới hạn số virtual thread chờ dịch vụ.
+For a pipeline with both I/O and CPU work, you can use virtual threads for the I/O waiting part and a bounded executor for heavy computation. This separation controls the number of running CPU tasks without restricting the number of virtual threads waiting on services.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -200,82 +200,82 @@ static void processRequests() throws Exception {
 }
 ```
 
-Ví dụ cho thấy cách phân chia stage. Trong hệ thống chịu tải cao, cần thêm backpressure hoặc giới hạn số công việc được đưa vào CPU stage; fixed thread pool mặc định có queue không giới hạn. Có thể dùng semaphore để giới hạn số tác vụ CPU đang chạy và đang chờ, hoặc dùng executor với bounded queue cùng chính sách từ chối rõ ràng.
+This example shows how to divide stages. In high-load systems, add backpressure or bound the work fed into the CPU stage; a fixed thread pool has an unbounded queue by default. You can use a semaphore to limit running and waiting CPU tasks, or use an executor with a bounded queue and an explicit rejection policy.
 
-Không nên để hàng chục nghìn virtual thread gửi vô hạn CPU task vào một queue. Khi CPU stage chậm hơn I/O stage, queue sẽ tăng, làm tăng bộ nhớ và latency. Backpressure giúp tốc độ nhận việc phù hợp với năng lực xử lý.
+Do not let tens of thousands of virtual threads submit unbounded CPU tasks into a queue. When the CPU stage is slower than the I/O stage, the queue grows, increasing memory usage and latency. Backpressure aligns intake rate with processing capacity.
 
-## 11. Định luật Little và mối liên hệ giữa concurrency với latency
+## 11. Little's Law and the Relationship Between Concurrency and Latency
 
-Trong hệ thống ổn định, định luật Little mô tả quan hệ giữa số công việc trung bình đang ở trong hệ thống (L), throughput trung bình (λ) và thời gian trung bình trong hệ thống (W):
+In a stable system, Little's Law describes the relationship between the average number of items in the system (L), average throughput (λ), and average time in the system (W):
 
 \[L = \lambda \times W\]
 
-Ví dụ, nếu hệ thống hoàn tất trung bình 200 request mỗi giây và mỗi request ở trong hệ thống trung bình 0,1 giây, số request trung bình đang được xử lý hoặc chờ là khoảng 20.
+For example, if a system completes an average of 200 requests per second and each request stays in the system an average of 0.1 seconds, the average number of requests currently being processed or waiting is about 20.
 
-Quan hệ này giúp hiểu vì sao tăng concurrency có thể làm tăng throughput khi tài nguyên còn dư, nhưng cũng làm tăng số request đang chờ khi bottleneck đã bão hòa. Tăng concurrency mà không tăng năng lực xử lý có thể làm latency và queue depth tăng mạnh.
+This relationship explains why increasing concurrency can increase throughput when spare resources exist, yet also increases waiting requests once the bottleneck is saturated. Raising concurrency without raising processing capacity can sharply increase latency and queue depth.
 
-## 12. Dùng JMH và load test đúng mục đích
+## 12. Using JMH and Load Tests for Their Intended Purposes
 
-JMH phù hợp để đo một đoạn code hoặc thuật toán trong điều kiện JVM được kiểm soát, chẳng hạn chi phí parse, hash, transform hoặc thao tác trên collection. Nó giúp xử lý warmup, fork và tối ưu hóa của JIT compiler tốt hơn một vòng lặp tự viết đơn giản.
+JMH is suited for measuring a piece of code or algorithm under controlled JVM conditions, such as parsing, hashing, transforming, or collection operations. It handles warm-up, forks, and JIT compiler optimizations better than a simple hand-written loop.
 
-Load test hoặc benchmark ở cấp ứng dụng phù hợp để đo request end-to-end có network, database, queue, serialization và nhiều thành phần phụ thuộc. Không dùng microbenchmark JMH đơn lẻ để kết luận thời gian phản hồi của một API phân tán.
+Load tests or application-level benchmarks are suited for measuring end-to-end requests involving network, databases, queues, serialization, and multiple dependencies. Do not use a standalone JMH microbenchmark to draw conclusions about the response time of a distributed API.
 
-Khi đo:
+When measuring:
 
-- Warm up ứng dụng để JIT compiler và runtime đạt trạng thái ổn định.
-- Dùng đủ thời gian và số lần lặp để giảm nhiễu.
-- Giữ cố định dữ liệu, cấu hình, concurrency và môi trường khi so sánh hai phương án.
-- Đo throughput cùng latency percentiles và error rate.
-- Tách thời gian khởi động khỏi thời gian steady-state nếu mục tiêu là hiệu năng vận hành.
-- Chạy load generator đủ năng lực và theo dõi cả tài nguyên của máy tạo tải.
+- Warm up the application so the JIT compiler and runtime reach steady state.
+- Use sufficient duration and iterations to reduce noise.
+- Hold data, configuration, concurrency, and environment constant when comparing two options.
+- Measure throughput together with latency percentiles and error rate.
+- Separate startup time from steady-state time if operational performance is the goal.
+- Run a sufficiently capable load generator and monitor the load-generating machine's resources as well.
 
-## 13. Công cụ quan sát trong Java 21
+## 13. Observation Tools in Java 21
 
-Có thể kết hợp nhiều nguồn dữ liệu để nhận diện bottleneck:
+Multiple data sources can be combined to identify bottlenecks:
 
-| Công cụ | Hữu ích cho | Lưu ý |
+| Tool | Useful for | Notes |
 |---|---|---|
-| Java Flight Recorder (JFR) | CPU execution samples, socket/file I/O, thread park, monitor contention, allocation và GC | Cấu hình event và thời gian recording phù hợp với câu hỏi cần trả lời |
-| `jcmd` và thread dump | Stack của thread tại một thời điểm, trạng thái chờ và lock | Thread dump là snapshot; dùng JSON dump khi cần quan sát số lượng lớn virtual thread |
-| `ThreadMXBean` | CPU time và thông tin quản lý platform thread | Trong Java 21, không dùng bean này để đếm hoặc lấy CPU time từng virtual thread |
-| OS/container metrics | CPU theo core, CPU quota/throttling, disk/network throughput | Đối chiếu với giới hạn thực tế mà process được cấp |
-| Application metrics/tracing | Latency từng stage, queue, in-flight request, lỗi và timeout | Gắn nhãn theo endpoint/loại công việc, tránh cardinality quá cao |
+| Java Flight Recorder (JFR) | CPU execution samples, socket/file I/O, thread parking, monitor contention, allocation, and GC | Configure events and recording duration to match the question being answered |
+| `jcmd` and thread dumps | Thread stacks at a point in time, wait states, and locks | A thread dump is a snapshot; use JSON dumps when observing large numbers of virtual threads |
+| `ThreadMXBean` | CPU time and management info for platform threads | In Java 21, do not use this bean to count or fetch CPU time per virtual thread |
+| OS/container metrics | Per-core CPU, CPU quota/throttling, disk/network throughput | Cross-check against the actual limits granted to the process |
+| Application metrics/tracing | Per-stage latency, queues, in-flight requests, errors, and timeouts | Tag by endpoint/work type, avoiding excessive cardinality |
 
-JFR event như `jdk.ExecutionSample`, `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead`, `jdk.FileWrite`, `jdk.ThreadPark` và `jdk.JavaMonitorEnter` có thể giúp phân biệt thời gian thực thi với thời gian chờ. Kiểm tra event có được bật trong recording profile đang dùng hay không.
+JFR events such as `jdk.ExecutionSample`, `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.FileRead`, `jdk.FileWrite`, `jdk.ThreadPark`, and `jdk.JavaMonitorEnter` help distinguish execution time from wait time. Check whether the events are enabled in the recording profile being used.
 
-## 14. Một quy trình phân loại thực tế
+## 14. A Practical Classification Workflow
 
-1. Chọn một operation hoặc endpoint cụ thể và xác định throughput, latency p50/p95/p99, error rate cần đạt.
-2. Chạy workload với dữ liệu và concurrency gần production; ghi nhận CPU, I/O, queue, pool, heap và GC.
-3. Nếu CPU bão hòa và execution samples tập trung ở code tính toán, kiểm tra khả năng CPU-bound.
-4. Nếu CPU còn dư nhưng thời gian chờ socket/database/file hoặc queue lớn, xác định I/O-bound hay giới hạn ở dependency.
-5. Nếu mỗi request có cả chờ I/O và tính toán đáng kể, đo thời gian từng stage và phân loại workload hỗn hợp.
-6. Thay đổi một yếu tố mỗi lần: thuật toán, pool size, concurrency, batching, cache hoặc giới hạn kết nối.
-7. Chạy lại cùng workload và so sánh throughput, latency percentiles, error rate cùng mức tiêu thụ tài nguyên.
-8. Phân loại lại sau mỗi tối ưu vì bottleneck có thể chuyển sang stage khác.
+1. Choose a specific operation or endpoint and define target throughput, p50/p95/p99 latency, and error rate.
+2. Run the workload with production-like data and concurrency; record CPU, I/O, queues, pools, heap, and GC.
+3. If CPU is saturated and execution samples concentrate in compute code, check for CPU-bound behavior.
+4. If CPU has headroom but socket/database/file wait time or queues are large, determine whether it is I/O-bound or limited by a dependency.
+5. If each request has both significant I/O waiting and significant computation, measure each stage's time and classify it as a mixed workload.
+6. Change one factor at a time: algorithm, pool size, concurrency, batching, caching, or connection limits.
+7. Rerun the same workload and compare throughput, latency percentiles, error rate, and resource consumption.
+8. Reclassify after each optimization because the bottleneck may shift to another stage.
 
-## 15. Các lỗi thường gặp khi đánh giá workload
+## 15. Common Mistakes When Evaluating Workloads
 
-- **Tăng thread count để chữa CPU saturation:** thường làm queue và context switching tăng mà không cải thiện throughput.
-- **Dùng virtual thread như bộ giới hạn concurrency:** virtual thread nhẹ nhưng không giới hạn database connection, API quota hoặc memory.
-- **Kết luận I/O-bound chỉ vì thread đang WAITING:** phải xác định nguyên nhân chờ là network, lock, queue hay timer.
-- **Chỉ nhìn CPU trung bình của cả máy:** một core hoặc CPU quota của container có thể đã bão hòa.
-- **Chỉ đo throughput:** latency p99 và error rate có thể xấu đi khi tăng tải.
-- **Dùng JMH để đại diện cho hệ thống phân tán:** microbenchmark không mô phỏng đầy đủ network, database và contention production.
-- **Không đo lại sau tối ưu:** khi một bottleneck được gỡ, tài nguyên khác có thể trở thành giới hạn mới.
+- **Increasing thread count to fix CPU saturation:** usually increases queues and context switching without improving throughput.
+- **Using virtual threads as a concurrency limiter:** virtual threads are lightweight, but they do not limit database connections, API quotas, or memory.
+- **Concluding I/O-bound just because threads are WAITING:** you must verify whether the wait is on network, locks, queues, or timers.
+- **Looking only at machine-wide average CPU:** a single core or container CPU quota may already be saturated.
+- **Measuring only throughput:** p99 latency and error rate can degrade as load increases.
+- **Using JMH to represent a distributed system:** microbenchmarks do not fully simulate production networks, databases, and contention.
+- **Not re-measuring after optimizing:** once one bottleneck is removed, another resource can become the new limit.
 
-## 16. Biên dịch và chạy với Java 21
+## 16. Compiling and Running with Java 21
 
-Các ví dụ sử dụng `ExecutorService`, virtual threads, `Runtime.availableProcessors()` và API đo lường có trong Java 21. Có thể biên dịch bằng release 21 mà không bật Preview:
+The examples use `ExecutorService`, virtual threads, `Runtime.availableProcessors()`, and measurement APIs available in Java 21. They can be compiled with release 21 without enabling Preview:
 
 ```bash
 javac --release 21 -d out src/WorkloadClassificationDemo.java
 java -cp out WorkloadClassificationDemo
 ```
 
-Khi đo trên môi trường triển khai, ghi lại cả phiên bản runtime thực tế, CPU quota, bộ nhớ và cấu hình GC. `--release 21` chỉ đặt mức API/ngôn ngữ lúc biên dịch, không cố định runtime hay tài nguyên mà ứng dụng nhận được.
+When measuring in a deployment environment, also record the actual runtime version, CPU quota, memory, and GC configuration. `--release 21` only sets the API/language level at compile time; it does not fix the runtime or resources the application receives.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)

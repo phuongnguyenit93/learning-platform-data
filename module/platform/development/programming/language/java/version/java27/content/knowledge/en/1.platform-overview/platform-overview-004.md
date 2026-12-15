@@ -1,22 +1,22 @@
-# Đọc release notes, đặc tả và JEP áp dụng cho JDK đang dùng
+# Reading Release Notes, Specifications, and JEPs for Your Active JDK
 
-> Phạm vi bài viết: Java SE 27 và JDK 27. Mốc thông tin được đối chiếu đến ngày 27/11/2026; các mốc hỗ trợ thương mại được ghi rõ theo nhà cung cấp.
+> Article scope: Java SE 27 and JDK 27. Information is aligned through November 27, 2026; commercial support milestones are stated per vendor.
 
-## 1. Mục đích và cách phân biệt ba nguồn tài liệu
+## 1. Purpose and How to Distinguish the Three Documentation Sources
 
-Khi nâng cấp JDK hoặc đánh giá một tính năng Java mới, cần đọc ba loại tài liệu bổ trợ cho nhau:
+When upgrading a JDK or evaluating a new Java feature, you need to read three complementary types of documentation:
 
-- **Release notes** cho biết một bản JDK cụ thể đã thay đổi điều gì: tính năng mới, thay đổi mặc định, API hoặc tùy chọn bị loại bỏ, lỗi đã sửa, vấn đề tương thích và các cập nhật bảo mật.
-- **Đặc tả Java SE/JDK** xác định hành vi và hợp đồng kỹ thuật của nền tảng: cú pháp và ngữ nghĩa ngôn ngữ, bytecode và JVM, API chuẩn, cùng đặc tả các công cụ JDK.
-- **JEP (JDK Enhancement Proposal)** giải thích một thay đổi lớn được đề xuất hoặc triển khai trong OpenJDK: vấn đề cần giải quyết, mục tiêu, thiết kế, lựa chọn, rủi ro và trạng thái phát triển.
+- **Release notes** state what changed in a specific JDK release: new features, changed defaults, removed APIs or options, fixed bugs, compatibility issues, and security updates.
+- **Java SE/JDK specifications** define the platform's technical behavior and contract: language syntax and semantics, bytecode and the JVM, standard APIs, and specifications for JDK tools.
+- **JEPs (JDK Enhancement Proposals)** explain a major change proposed or implemented in OpenJDK: the problem being solved, goals, design, alternatives, risks, and development status.
 
-Ba nguồn trả lời ba câu hỏi khác nhau. Release notes cho biết thay đổi đã xuất hiện trong bản phát hành nào và có thể ảnh hưởng hệ thống ra sao. Đặc tả xác định hành vi được chuẩn hóa. JEP giải thích lý do và quá trình thiết kế của một cải tiến. Không nên dùng riêng một nguồn để kết luận rằng một tính năng đã ổn định hoặc tương thích với ứng dụng.
+These three sources answer three different questions. Release notes tell you which release introduced a change and how it may affect your system. Specifications define standardized behavior. JEPs explain the rationale and design process behind an enhancement. Never rely on a single source alone to conclude that a feature is stable or compatible with an application.
 
-## 2. Xác định chính xác JDK đang được sử dụng
+## 2. Identifying the Exact JDK in Use
 
-Trước khi mở tài liệu, hãy xác định JDK thực sự chạy trong môi trường cần đánh giá. Máy phát triển, máy build, container và máy production có thể dùng các bản phân phối hoặc bản cập nhật khác nhau.
+Before opening documentation, determine which JDK actually runs in the environment under evaluation. Developer workstations, build machines, containers, and production servers may run different distributions or update releases.
 
-Chạy các lệnh sau trong đúng môi trường:
+Run the following commands in the target environment:
 
 ```bash
 java --version
@@ -24,179 +24,179 @@ javac --version
 java -XshowSettings:properties -version
 ```
 
-Đối chiếu ít nhất các thông tin sau:
+Verify at least the following details:
 
-- Nhà cung cấp và bản phân phối JDK, chẳng hạn Oracle JDK hoặc một bản dựng OpenJDK.
-- Phiên bản runtime và build đầy đủ, không chỉ số phiên bản major như `27`.
-- Đường dẫn JDK đang được chọn qua `JAVA_HOME`, `PATH`, cấu hình toolchain hoặc image container.
-- Phiên bản `javac` dùng để biên dịch và phiên bản JVM dùng để chạy ứng dụng.
+- The JDK vendor and distribution, such as Oracle JDK or an OpenJDK build.
+- The full runtime version and build, not merely the major version number such as `27`.
+- The JDK path selected via `JAVA_HOME`, `PATH`, toolchain configuration, or container image.
+- The `javac` version used to compile and the JVM version used to run the application.
 
-`java --version` và `javac --version` có thể trỏ đến hai bản cài đặt khác nhau nếu cấu hình môi trường chưa nhất quán. Với Maven, Gradle hoặc CI, hãy kiểm tra thêm log phiên bản của chính tiến trình build và cấu hình toolchain. Khi đọc tài liệu, chọn release notes của đúng nhà cung cấp và đúng dòng phiên bản đang triển khai.
+`java --version` and `javac --version` can point to two different installations if environment configuration is inconsistent. With Maven, Gradle, or CI, also check the build process's own version logs and toolchain settings. When reading documentation, choose the release notes for the exact vendor and version line being deployed.
 
-Đặc tả Java SE và JEP của OpenJDK là nguồn chung để hiểu nền tảng. Tuy vậy, gói cài đặt, bản vá, chính sách hỗ trợ, giấy phép và một số tiện ích có thể khác giữa các nhà cung cấp. Không suy rộng lịch hỗ trợ hoặc chi tiết riêng của Oracle JDK cho mọi bản phân phối OpenJDK.
+Java SE specifications and OpenJDK JEPs are shared sources for understanding the platform. However, installers, patches, support policies, licenses, and certain utilities may differ between vendors. Do not generalize Oracle JDK's support schedule or vendor-specific details to every OpenJDK distribution.
 
-## 3. Vai trò và thứ tự đọc tài liệu
+## 3. Roles and Reading Order of Documentation
 
-| Nguồn | Dùng để trả lời | Nên kiểm tra |
+| Source | Used to Answer | What to Check |
 | --- | --- | --- |
-| Release notes của bản phát hành chính | JDK mới thêm, đổi hoặc loại bỏ điều gì? | New features, removed features, deprecated/obsolete options, compatibility, known issues và khác biệt giữa các bản phân phối |
-| Release notes của các bản cập nhật | Bản cập nhật có sửa lỗi hoặc lỗ hổng nào? | Ngày phát hành, build, security baseline, CVE, lỗi đã sửa và dữ liệu múi giờ/locale |
-| Java Language Specification (JLS) | Cú pháp, kiểu dữ liệu và ngữ nghĩa của mã Java thay đổi thế nào? | Quy tắc biên dịch, pattern matching, biểu thức, câu lệnh và kiểm tra kiểu |
-| Java Virtual Machine Specification (JVMS) | Class file và JVM phải tuân thủ hành vi nào? | Bytecode, định dạng class file, xác minh, liên kết và thực thi |
-| Java SE API Specification | API chuẩn nào được cung cấp và có chữ ký/hành vi ra sao? | Package, module, class, interface, method, exception và trạng thái preview |
-| JDK Tool Specifications | Công cụ đi kèm JDK nhận tùy chọn và hành vi nào? | `java`, `javac`, `jar`, `javadoc`, `jcmd` và các công cụ chẩn đoán |
-| JEP | Vì sao thay đổi được thiết kế theo cách đó và trạng thái của nó là gì? | Motivation, Goals, Non-Goals, Description, Risks, Testing, phiên bản đích và trạng thái |
+| Major release notes | What did the new JDK add, change, or remove? | New features, removed features, deprecated/obsolete options, compatibility, known issues, and differences between distributions |
+| Update release notes | Which bugs or vulnerabilities did the update fix? | Release date, build, security baseline, CVEs, fixed issues, and time-zone/locale data |
+| Java Language Specification (JLS) | How do Java code syntax, types, and semantics change? | Compilation rules, pattern matching, expressions, statements, and type checking |
+| Java Virtual Machine Specification (JVMS) | What behavior must class files and the JVM conform to? | Bytecode, class file format, verification, linking, and execution |
+| Java SE API Specification | Which standard APIs are provided and what are their signatures/behaviors? | Packages, modules, classes, interfaces, methods, exceptions, and preview status |
+| JDK Tool Specifications | Which options and behaviors do bundled JDK tools accept? | `java`, `javac`, `jar`, `javadoc`, `jcmd`, and diagnostic tools |
+| JEP | Why was the change designed this way and what is its status? | Motivation, Goals, Non-Goals, Description, Risks, Testing, target release, and status |
 
-### 3.1. Đọc release notes trước
+### 3.1. Read Release Notes First
 
-Bắt đầu từ trang release notes của phiên bản đích. Đọc phần tổng quan và các mục sau:
+Start from the release notes page of the target version. Read the overview and these sections:
 
-1. **Major New Functionality / New Features**: xác định thay đổi ảnh hưởng trực tiếp đến ngôn ngữ, API, JVM, bảo mật, hiệu năng hoặc công cụ.
-2. **Removed Features and Options**: tìm API, cờ JVM, thuộc tính hệ thống và hành vi đã bị loại bỏ.
-3. **Deprecated hoặc obsolete**: xác định thành phần đang được khuyến nghị thay thế hoặc đã mất tác dụng. `Deprecated` nghĩa là thành phần vẫn còn nhưng không nên dùng cho mã mới và có thể bị loại bỏ sau này. `Obsolete` thường cho biết tùy chọn đã lỗi thời ở cấp triển khai, có thể bị bỏ qua hoặc phát cảnh báo. `Removed` nghĩa là thành phần đã bị loại khỏi bản phát hành.
-4. **Compatibility**: xem thay đổi có ảnh hưởng mã nguồn, liên kết nhị phân hoặc hành vi khi chạy hay không.
-5. **Notable Issues Resolved / Other Notes**: kiểm tra lỗi đã sửa, thay đổi mặc định, giới hạn nền tảng, thay đổi bảo mật và thay đổi vận hành.
-6. **Differences Between Oracle JDK and OpenJDK**: đọc khi môi trường sử dụng bản phân phối của Oracle hoặc cần so sánh hai bản dựng.
+1. **Major New Functionality / New Features**: identify changes that directly affect the language, APIs, JVM, security, performance, or tools.
+2. **Removed Features and Options**: find APIs, JVM flags, system properties, and behaviors that have been removed.
+3. **Deprecated or obsolete**: identify components recommended for replacement or no longer effective. `Deprecated` means the component still exists but should not be used in new code and may be removed later. `Obsolete` typically indicates an implementation-level option that is outdated and may be ignored or emit a warning. `Removed` means the component has been removed from the release.
+4. **Compatibility**: check whether changes affect source code, binary linking, or runtime behavior.
+5. **Notable Issues Resolved / Other Notes**: review fixed bugs, default changes, platform limits, security changes, and operational changes.
+6. **Differences Between Oracle JDK and OpenJDK**: read this when the environment uses Oracle's distribution or when comparing two builds.
 
-Không chỉ đọc ghi chú của bản GA. Nếu nâng cấp từ một bản cập nhật cũ lên bản cập nhật mới, cần đọc cả ghi chú của các bản cập nhật nằm giữa hai mốc. Trang consolidated release notes giúp xem lịch sử các bản GA của cùng một dòng JDK trên một trang.
+Do not read only the GA release notes. If upgrading from an older update release to a newer one, read the notes for every intermediate update release between the two milestones as well. The consolidated release notes page lets you view the history of GA releases in the same JDK line on one page.
 
-### 3.2. Đọc đặc tả theo loại thay đổi
+### 3.2. Read Specifications by Change Type
 
-- Khi thay đổi liên quan đến cú pháp, biểu thức, kiểu dữ liệu hoặc quy tắc biên dịch, tra **JLS**.
-- Khi thay đổi liên quan đến bytecode, class file, xác minh, liên kết hoặc hành vi JVM, tra **JVMS**.
-- Khi sử dụng hoặc thay thế một API chuẩn, tra **Java SE API Specification** và JavaDoc của API đó.
-- Khi thay đổi liên quan đến công cụ, tùy chọn dòng lệnh hoặc quy trình đóng gói, tra **JDK Tool Specifications** và phần tương ứng trong release notes.
+- When a change relates to syntax, expressions, types, or compilation rules, consult the **JLS**.
+- When a change relates to bytecode, class files, verification, linking, or JVM behavior, consult the **JVMS**.
+- When using or replacing a standard API, consult the **Java SE API Specification** and the API's JavaDoc.
+- When a change relates to tools, command-line options, or packaging workflows, consult the **JDK Tool Specifications** and the corresponding section in the release notes.
 
-Trang đặc tả Java SE 27 cung cấp JLS, JVMS, API Specification và Tool Specifications. Trang API cũng phân biệt API thuộc Java SE với API riêng của JDK. Các module có tên bắt đầu bằng `java` thuộc Java SE; các module bắt đầu bằng `jdk` là API JDK và không nhất thiết có mặt trong mọi bản triển khai Java SE.
+The Java SE 27 specifications page provides the JLS, JVMS, API Specification, and Tool Specifications. The API documentation also distinguishes Java SE APIs from JDK-specific APIs. Modules whose names begin with `java` belong to Java SE; modules beginning with `jdk` are JDK APIs and are not guaranteed to be present in every Java SE implementation.
 
-Khi so sánh hai phiên bản, ưu tiên tài liệu API có chú giải khác biệt giữa Java SE 26 và Java SE 27. Tài liệu này giúp tìm chính xác chữ ký được thêm, thay đổi hoặc loại bỏ. Sau đó mở JavaDoc của API để kiểm tra hợp đồng, ngoại lệ, thread-safety và ghi chú tương thích trước khi sửa mã.
+When comparing two versions, prefer API documentation that highlights differences between Java SE 26 and Java SE 27. That documentation helps locate exact added, modified, or removed signatures. Then open the API's JavaDoc to verify contracts, exceptions, thread-safety, and compatibility notes before editing code.
 
-### 3.3. Đọc JEP để hiểu thiết kế và trạng thái
+### 3.3. Read JEPs to Understand Design and Status
 
-Một JEP thường trình bày vấn đề, mục tiêu, phạm vi không thực hiện, thiết kế, phương án thay thế, tác động, rủi ro và kế hoạch kiểm thử. Khi đọc JEP, cần xác nhận:
+A JEP typically covers the problem statement, goals, non-goals, design, alternatives, impact, risks, and testing plan. When reading a JEP, verify:
 
-- JEP đang ở trạng thái nào và có được đưa vào đúng bản JDK đang dùng hay chưa.
-- JEP mô tả tính năng hoàn chỉnh, preview, incubator hay thay đổi nội bộ của JDK.
-- Có yêu cầu bật cờ, thêm module hoặc cấu hình runtime hay không.
-- API, cú pháp hoặc hành vi cuối cùng có khớp với đặc tả và release notes của bản phát hành hay không.
+- What status the JEP has and whether it has been integrated into the exact JDK release in use.
+- Whether the JEP describes a finalized feature, preview feature, incubator feature, or internal JDK change.
+- Whether enabling a flag, adding a module, or setting runtime configuration is required.
+- Whether the final API, syntax, or behavior matches the release's specifications and release notes.
 
-JEP là tài liệu thiết kế và theo dõi cải tiến, không thay thế đặc tả Java SE. Không phải mọi thay đổi trong release notes đều có JEP; nhiều bản sửa lỗi, cập nhật bảo mật và thay đổi nhỏ được ghi bằng mã lỗi hoặc quy trình CSR (Compatibility & Specification Review), nơi xem xét thay đổi đặc tả và API. Ngược lại, việc một JEP được đề xuất hoặc thảo luận không chứng minh rằng tính năng đã có trong JDK đang chạy.
+A JEP is a design and enhancement-tracking document, not a replacement for the Java SE specification. Not every change in the release notes has a JEP; many bug fixes, security updates, and smaller changes are tracked by bug IDs or through the CSR (Compatibility & Specification Review) process, which reviews specification and API changes. Conversely, the fact that a JEP has been proposed or discussed does not prove that the feature exists in your running JDK.
 
-## 4. Trạng thái Java 27 tại ngày 27/11/2026
+## 4. Java 27 Status as of November 27, 2026
 
-JDK 27 phát hành GA ngày 15/09/2026. Theo trang consolidated release notes của Oracle, bản cập nhật Oracle JDK 27 mới nhất được liệt kê tại mốc bài viết là **27.0.1.1**, phát hành ngày 17/11/2026, build `27.0.1.1+4`. Bản cập nhật này tuân theo Java SE 27 Specification (JSR 402, ngày 15/09/2026).
+JDK 27 reached GA on September 15, 2026. According to Oracle's consolidated release notes page, the latest Oracle JDK 27 update listed as of this article's reference date is **27.0.1.1**, released on November 17, 2026, build `27.0.1.1+4`. This update conforms to the Java SE 27 Specification (JSR 402, September 15, 2026).
 
-Trong danh mục Oracle tại cùng thời điểm, JDK 27 là feature release mới nhất, không phải LTS; JDK 25 là bản LTS mới nhất. Oracle nêu lịch cung cấp cập nhật cho JDK 27 đến tháng 03/2027, khi JDK 28 thay thế. Đây là thông tin vòng đời của Oracle; thời hạn hỗ trợ thực tế cần được xác nhận theo nhà cung cấp và hợp đồng đang sử dụng.
+In Oracle's catalog at the same point in time, JDK 27 is the latest feature release and is non-LTS; JDK 25 is the latest LTS release. Oracle lists updates for JDK 27 through March 2027, when JDK 28 supersedes it. This is Oracle's lifecycle information; actual support durations must be confirmed against your vendor and active contract.
 
-Khi kiểm tra một hệ thống Java 27, hãy ghi lại cả phiên bản major lẫn bản cập nhật. Chỉ ghi “Java 27” là chưa đủ để xác định bản vá bảo mật và lỗi đã có trong runtime.
+When inspecting a Java 27 system, record both the major version and the update version. Recording only "Java 27" is insufficient to determine which security patches and bug fixes are present in the runtime.
 
-## 5. Các JEP nổi bật được đưa vào JDK 27
+## 5. Notable JEPs Included in JDK 27
 
-Release notes Java 27 liệt kê chín JEP nổi bật. Bốn tính năng trong số này ở trạng thái preview và một API ở trạng thái incubator; các tính năng còn lại được phát hành mà không mang nhãn preview/incubator trong danh sách này.
+The Java 27 release notes list nine notable JEPs. Four of these features are in preview status and one API is in incubator status; the remaining features were released without preview/incubator labels in this list.
 
-| JEP | Nội dung | Trạng thái trong JDK 27 | Ý nghĩa khi đọc tài liệu |
+| JEP | Content | Status in JDK 27 | Significance When Reading Docs |
 | --- | --- | --- | --- |
-| [JEP 532](https://openjdk.org/jeps/532) | Primitive Types in Patterns, `instanceof`, and `switch` | Preview lần thứ năm | Mở rộng pattern matching và `instanceof`/`switch` cho kiểu nguyên thủy; cần đọc JLS và ghi chú preview trước khi dùng |
-| [JEP 531](https://openjdk.org/jeps/531) | Lazy Constants | Preview lần thứ ba | API giữ dữ liệu bất biến với thời điểm khởi tạo linh hoạt; cần xác nhận API preview và cách bật preview |
-| [JEP 533](https://openjdk.org/jeps/533) | Structured Concurrency | Preview lần thứ bảy | Gom nhóm các tác vụ đồng thời thành một đơn vị công việc để quản lý lỗi, hủy và quan sát |
-| [JEP 537](https://openjdk.org/jeps/537) | Vector API | Incubator lần thứ mười hai | Biểu diễn phép tính vector để tận dụng lệnh phần cứng; API incubator chưa phải hợp đồng ổn định |
-| [JEP 527](https://openjdk.org/jeps/527) | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Được đưa vào JDK 27, không gắn nhãn preview trong release notes | Kết hợp trao đổi khóa kháng lượng tử với thuật toán truyền thống; cần kiểm thử tương thích TLS với hệ thống đối tác |
-| [JEP 538](https://openjdk.org/jeps/538) | PEM Encodings of Cryptographic Objects | Preview lần thứ ba | Bổ sung API mã hóa/giải mã khóa, chứng thư và CRL theo định dạng PEM |
-| [JEP 523](https://openjdk.org/jeps/523) | Make G1 the Default Garbage Collector in All Environments | Được đưa vào JDK 27 | G1 trở thành GC mặc định trong mọi môi trường HotSpot khi không chỉ định GC khác |
-| [JEP 534](https://openjdk.org/jeps/534) | Compact Object Headers by Default | Được đưa vào JDK 27 | Compact object headers trở thành bố cục mặc định của HotSpot; trên kiến trúc 64-bit, header giảm từ 96 bit xuống 64 bit |
-| [JEP 536](https://openjdk.org/jeps/536) | JFR In-Process Data Redaction | Được đưa vào JDK 27 | JFR che dấu đối số dòng lệnh và giá trị ban đầu của biến môi trường/system properties trong bản ghi |
+| [JEP 532](https://openjdk.org/jeps/532) | Primitive Types in Patterns, `instanceof`, and `switch` | Fifth Preview | Extends pattern matching and `instanceof`/`switch` to primitive types; read the JLS and preview notes before using |
+| [JEP 531](https://openjdk.org/jeps/531) | Lazy Constants | Third Preview | API holding immutable data with flexible initialization timing; verify the preview API and how to enable preview |
+| [JEP 533](https://openjdk.org/jeps/533) | Structured Concurrency | Seventh Preview | Groups concurrent tasks into a single unit of work for error handling, cancellation, and observability |
+| [JEP 537](https://openjdk.org/jeps/537) | Vector API | Twelfth Incubator | Expresses vector computations to utilize hardware instructions; incubator APIs are not yet stable contracts |
+| [JEP 527](https://openjdk.org/jeps/527) | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Included in JDK 27, not labeled preview in release notes | Combines quantum-resistant key exchange with traditional algorithms; test TLS compatibility with peer systems |
+| [JEP 538](https://openjdk.org/jeps/538) | PEM Encodings of Cryptographic Objects | Third Preview | Adds an API to encode/decode keys, certificates, and CRLs in PEM format |
+| [JEP 523](https://openjdk.org/jeps/523) | Make G1 the Default Garbage Collector in All Environments | Included in JDK 27 | G1 becomes the default GC across HotSpot environments when no other GC is specified |
+| [JEP 534](https://openjdk.org/jeps/534) | Compact Object Headers by Default | Included in JDK 27 | Compact object headers become HotSpot's default layout; on 64-bit architectures, headers drop from 96 bits to 64 bits |
+| [JEP 536](https://openjdk.org/jeps/536) | JFR In-Process Data Redaction | Included in JDK 27 | JFR redacts command-line arguments and initial environment variable/system property values in recordings |
 
-Bảng trên là điểm bắt đầu để tìm tài liệu, không phải danh sách đầy đủ mọi thay đổi trong JDK 27. Release notes còn mô tả các cập nhật về bảo mật, locale, thời gian, công cụ, I/O, GC và nhiều lỗi đã sửa.
+The table above is a starting point for locating documentation, not a complete list of every change in JDK 27. The release notes also describe updates across security, locale, date-time, tools, I/O, GC, and many resolved bugs.
 
-### 5.1. Phân biệt preview và incubator
+### 5.1. Distinguishing Preview and Incubator
 
-**Preview feature/API** đã được triển khai và mô tả đủ để thử nghiệm, nhưng chưa phải tính năng ổn định của nền tảng. Thiết kế có thể thay đổi hoặc bị loại bỏ ở bản phát hành sau. Với Java 27, mã nguồn sử dụng preview cần bật preview khi biên dịch và chạy bằng JDK 27:
+A **Preview feature/API** is implemented and specified completely enough for experimentation, but is not yet a stable platform feature. Its design may change or be removed in a subsequent release. For Java 27, source code using preview features must enable preview at both compile time and runtime using JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out src/Main.java
 java --enable-preview -cp out Main
 ```
 
-Không nên biên dịch mã preview bằng một JDK rồi chạy bằng một JDK feature release khác. Cờ preview gắn với phiên bản JDK cụ thể. Nếu sản phẩm chưa chấp nhận rủi ro thay đổi API hoặc cú pháp, hãy đợi tính năng trở thành chính thức trước khi đưa vào hợp đồng công khai.
+Do not compile preview code with one JDK and run it on a different JDK feature release. Preview flags are tied to a specific JDK version. If a product cannot accept the risk of API or syntax changes, wait until the feature becomes permanent before adopting it in public contracts.
 
-**Incubator API** được cung cấp để thu thập phản hồi trong quá trình hoàn thiện API hoặc công cụ. API có thể thay đổi đáng kể và thường nằm trong module incubator. Cần đọc JEP, JavaDoc và hướng dẫn module của đúng bản JDK; không xem incubator API là API ổn định tương đương Java SE API.
+An **Incubator API** is provided to gather feedback while an API or tool is still maturing. The API may change substantially and typically resides in an incubator module. Read the JEP, JavaDoc, and module guidance for the exact JDK version; do not treat an incubator API as stable on par with a Java SE API.
 
-Preview và incubator có mục đích khác nhau. Preview áp dụng cho tính năng ngôn ngữ, VM hoặc API đã được triển khai ở trạng thái preview. Incubator dành cho API/công cụ đang được thử nghiệm. Cả hai đều cần quyết định chủ động về phạm vi sử dụng, kiểm thử và kế hoạch thay thế.
+Preview and incubator serve different purposes. Preview applies to language, VM, or API features implemented in preview status. Incubator applies to APIs or tools under experimentation. Both require an explicit decision regarding usage scope, testing, and migration plans.
 
-### 5.2. Ví dụ về thay đổi cần chú ý khi nâng cấp lên Java 27
+### 5.2. Examples of Changes to Watch When Upgrading to Java 27
 
-Release notes là nơi phát hiện các thay đổi có thể làm hỏng script hoặc ứng dụng dù mã nguồn không sử dụng tính năng mới:
+Release notes are where you catch changes that can break scripts or applications even if source code does not use new features:
 
-- Trên Linux, tùy chọn `-Djdk.lang.Process.launchMechanism=VFORK` đã bị loại bỏ. Release notes hướng dẫn dựa vào cơ chế mặc định `POSIX_SPAWN` hoặc chuyển sang `FORK` nếu cần chỉ định cơ chế.
-- Các tùy chọn launcher/VM `-noclassgc`, `-noverify`, `-verifyremote` và `-Xverify:none` đã bị loại bỏ. Cần rà soát script khởi động, cấu hình container và tham số trong pipeline để xóa hoặc thay thế các tùy chọn không còn được hỗ trợ.
-- `ThreadPoolExecutor.finalize()` đã bị loại bỏ. Mã kế thừa `ThreadPoolExecutor` mà ghi đè phương thức này hoặc gọi `super.finalize()` cần được kiểm tra và cập nhật.
-- Thuộc tính `java.locale.useOldISOCodes` không còn tác dụng và tạo cảnh báo. Dữ liệu cấu hình nên dùng mã ngôn ngữ hiện hành như `he`, `yi` và `id` thay cho các mã cũ `iw`, `ji` và `in`.
-- G1 trở thành GC mặc định trong mọi môi trường HotSpot. Cần đo lại heap, throughput, độ trễ và thời gian khởi động ở tải đại diện, nhất là khi môi trường trước đây tự chọn Serial GC.
-- Compact object headers trở thành mặc định trong HotSpot. Đây là thay đổi bố cục đối tượng nội bộ; cần kiểm thử thư viện native, agent, công cụ chẩn đoán và ứng dụng có phụ thuộc vào chi tiết triển khai JVM.
-- JFR che dấu một số dữ liệu nhạy cảm ngay trong tiến trình trước khi dữ liệu rời khỏi tiến trình. Cần xác minh cấu hình quan sát và quy trình xử lý bản ghi vẫn cung cấp đủ dữ liệu chẩn đoán mà không làm lộ bí mật.
-- TLS 1.3 được bổ sung hybrid key exchange kháng lượng tử. Cần kiểm thử handshake, proxy, thiết bị trung gian và hệ thống đối tác có giới hạn về thuật toán hoặc độ dài thông điệp.
+- On Linux, the `-Djdk.lang.Process.launchMechanism=VFORK` option has been removed. Release notes advise relying on the default `POSIX_SPAWN` mechanism or switching to `FORK` if an explicit mechanism is needed.
+- The launcher/VM options `-noclassgc`, `-noverify`, `-verifyremote`, and `-Xverify:none` have been removed. Audit startup scripts, container configurations, and pipeline arguments to remove or replace unsupported options.
+- `ThreadPoolExecutor.finalize()` has been removed. Code subclassing `ThreadPoolExecutor` that overrides this method or calls `super.finalize()` must be inspected and updated.
+- The `java.locale.useOldISOCodes` property no longer has any effect and emits a warning. Configuration data should use modern language codes such as `he`, `yi`, and `id` instead of the legacy codes `iw`, `ji`, and `in`.
+- G1 becomes the default GC across all HotSpot environments. Re-measure heap, throughput, latency, and startup time under representative load, especially where the environment previously defaulted to Serial GC.
+- Compact object headers become the default in HotSpot. This is an internal object-layout change; test native libraries, agents, diagnostic tools, and applications that depend on JVM implementation details.
+- JFR redacts certain sensitive data in-process before data leaves the process. Verify that observability configurations and recording pipelines still provide sufficient diagnostic data without exposing secrets.
+- TLS 1.3 adds post-quantum hybrid key exchange. Test handshakes, proxies, middleboxes, and partner systems that enforce restrictions on algorithms or message sizes.
 
-Các ví dụ trên là thay đổi được ghi nhận trong release notes Java 27. Khi áp dụng vào hệ thống thật, hãy mở mục tương ứng để xem điều kiện nền tảng, cờ thay thế, phạm vi ảnh hưởng và các ngoại lệ trước khi sửa cấu hình.
+These examples are changes documented in the Java 27 release notes. When applying them to real systems, open the corresponding entry to check platform conditions, replacement flags, impact scope, and exceptions before modifying configurations.
 
-## 6. Quy trình đọc tài liệu khi đánh giá một lần nâng cấp
+## 6. Documentation Reading Workflow When Evaluating an Upgrade
 
-Có thể áp dụng quy trình sau cho mọi lần chuyển JDK, kể cả khi chỉ nâng bản cập nhật trong cùng một dòng major.
+This workflow can be applied to any JDK transition, even when upgrading only an update release within the same major line.
 
-1. **Lập bản kê runtime.** Ghi nhà cung cấp, phiên bản đầy đủ, build, hệ điều hành, kiến trúc CPU và nơi chạy ứng dụng. Kiểm tra riêng máy phát triển, CI, image build và production.
-2. **Chọn đúng đích nâng cấp.** Xác định phiên bản JDK và bản cập nhật cần dùng. Xác minh lịch hỗ trợ, chính sách cập nhật bảo mật và điều khoản của nhà cung cấp.
-3. **Đọc release notes theo khoảng nâng cấp.** Bắt đầu từ phiên bản hiện tại, đọc mọi ghi chú GA/update cho đến phiên bản đích. Tập trung vào removed, deprecated, obsolete, security, compatibility và thay đổi mặc định.
-4. **Lập danh sách tác động.** Với mỗi thay đổi, đánh dấu ảnh hưởng đến mã nguồn, bytecode/liên kết, hành vi runtime, bảo mật, hiệu năng, công cụ build hoặc vận hành.
-5. **Tra JEP liên quan.** Xác nhận JEP đã được đưa vào bản đích hay chưa; kiểm tra trạng thái preview/incubator và yêu cầu bật cờ/module. Đọc phần Risks, Compatibility và Testing.
-6. **Đối chiếu đặc tả.** Dùng JLS cho thay đổi ngôn ngữ, JVMS cho thay đổi JVM/class file và API Specification cho thay đổi API. Kiểm tra JavaDoc và bản API có chú giải khác biệt.
-7. **Thử biên dịch theo đúng mức Java.** Dùng `javac --release 27` hoặc cấu hình tương đương để kiểm soát API và ngôn ngữ mục tiêu. Cấu hình này không thay thế việc chạy thử trên đúng runtime đích.
-8. **Kiểm thử trên bản JDK đích.** Chạy unit/integration/system tests; kiểm tra TLS, serialization, locale/time zone, xử lý tiến trình, GC, bộ nhớ, khởi động, JFR và các script vận hành có liên quan.
-9. **Ghi lại quyết định.** Lưu phiên bản đã kiểm tra, nguồn tài liệu, thay đổi cần sửa, kết quả kiểm thử, tính năng preview được bật (nếu có) và các rủi ro còn chấp nhận.
+1. **Inventory the runtime.** Record the vendor, full version, build, OS, CPU architecture, and where the application runs. Check developer machines, CI, build images, and production separately.
+2. **Select the exact upgrade target.** Determine the JDK version and update release to adopt. Verify the support schedule, security update policy, and vendor terms.
+3. **Read release notes across the upgrade range.** Starting from the current version, read all GA/update notes up to the target version. Focus on removed, deprecated, obsolete, security, compatibility, and changed-default items.
+4. **Build an impact list.** For each change, mark impacts on source code, bytecode/linking, runtime behavior, security, performance, build tools, or operations.
+5. **Check relevant JEPs.** Confirm whether the JEP is included in the target version; check preview/incubator status and flag/module requirements. Read the Risks, Compatibility, and Testing sections.
+6. **Cross-reference specifications.** Use the JLS for language changes, JVMS for JVM/class file changes, and API Specification for API changes. Check JavaDoc and diff-annotated API docs.
+7. **Test compilation at the target Java level.** Use `javac --release 27` or equivalent configuration to constrain the target API and language level. This configuration does not replace running tests on the exact target runtime.
+8. **Test on the target JDK build.** Run unit/integration/system tests; verify TLS, serialization, locale/time zone, process handling, GC, memory, startup, JFR, and relevant operational scripts.
+9. **Document the decision.** Record the verified version, documentation sources, required fixes, test results, enabled preview features (if any), and accepted residual risks.
 
-### 6.1. Phân loại tương thích
+### 6.1. Classifying Compatibility
 
-Khi đánh giá một thay đổi, phân loại tác động theo ba dạng:
+When evaluating a change, classify its impact across three categories:
 
-- **Source compatibility**: mã nguồn cũ còn biên dịch được hay không. Ví dụ: một method bị loại bỏ hoặc quy tắc ngôn ngữ thay đổi.
-- **Binary compatibility**: class file đã biên dịch có còn liên kết và nạp được hay không. Ví dụ: thay đổi chữ ký API hoặc thành phần JVM mà bytecode phụ thuộc.
-- **Behavioral compatibility**: chương trình vẫn chạy nhưng kết quả hoặc hành vi runtime có thay đổi hay không. Ví dụ: GC mặc định, xử lý TLS, locale, routing hoặc thời điểm phát sinh cảnh báo.
+- **Source compatibility**: whether existing source code still compiles. For example: a removed method or changed language rule.
+- **Binary compatibility**: whether compiled class files still link and load. For example: changes to API signatures or JVM elements that bytecode depends on.
+- **Behavioral compatibility**: whether the program still runs yet produces different results or runtime behavior. For example: default GC, TLS handling, locale, routing, or when warnings are emitted.
 
-Một ứng dụng có thể vẫn biên dịch thành công nhưng thay đổi hành vi khi chạy. Vì vậy, kiểm thử nâng cấp phải bao gồm cả runtime và cấu hình triển khai, không chỉ build thành công.
+An application may compile cleanly yet behave differently at runtime. Therefore, upgrade testing must cover the runtime and deployment configuration, not just a successful build.
 
-## 7. Cách áp dụng vào một tình huống cụ thể
+## 7. Applying This to a Concrete Scenario
 
-Giả sử một dịch vụ đang chạy JDK 25 và nhóm muốn chuyển sang JDK 27 để dùng các cải tiến runtime.
+Suppose a service runs on JDK 25 and the team wants to move to JDK 27 to use runtime improvements.
 
-1. Ghi nhận nhà cung cấp JDK 25, bản cập nhật đang chạy và cấu hình JVM hiện tại.
-2. Mở release notes JDK 27 và consolidated release notes; đọc cả thay đổi GA lẫn bản cập nhật 27.0.1.1.
-3. Tìm mọi tùy chọn đã bị loại bỏ trong script khởi động, Dockerfile, manifest triển khai và cấu hình của dịch vụ. Tìm cả thuộc tính hệ thống được đánh dấu deprecated/obsolete.
-4. Nếu muốn dùng Structured Concurrency hoặc Lazy Constants, mở JEP 533/JEP 531, kiểm tra API JavaDoc và ghi rõ đây là preview lần lượt thứ bảy/thứ ba trong JDK 27. Chỉ bật preview khi nhóm chấp nhận theo dõi thay đổi ở các feature release sau.
-5. Nếu muốn dùng Vector API, đọc JEP 537 và tài liệu module incubator; đo hiệu năng trên phần cứng mục tiêu và chuẩn bị phương án thay thế.
-6. Với thay đổi G1 và compact object headers, chạy benchmark và kiểm thử tải bằng cùng dữ liệu, giới hạn CPU/bộ nhớ và cấu hình container như production.
-7. Với TLS và JFR, kiểm thử kết nối đến hệ thống đối tác và xác minh bản ghi chẩn đoán theo yêu cầu bảo mật.
-8. Chạy bộ kiểm thử trên JDK 27.0.1.1 của đúng nhà cung cấp, triển khai canary nếu quy trình phát hành cho phép, theo dõi lỗi và chỉ mở rộng sau khi đạt tiêu chí vận hành.
+1. Record the JDK 25 vendor, active update release, and current JVM configuration.
+2. Open the JDK 27 release notes and consolidated release notes; read both the GA changes and update 27.0.1.1.
+3. Search for any removed options in startup scripts, Dockerfiles, deployment manifests, and service configurations. Also check system properties marked deprecated/obsolete.
+4. If wanting to use Structured Concurrency or Lazy Constants, open JEP 533/JEP 531, check the API JavaDoc, and note that they are Seventh/Third Preview respectively in JDK 27. Enable preview only if the team accepts tracking changes in future feature releases.
+5. If wanting to use the Vector API, read JEP 537 and the incubator module docs; benchmark performance on target hardware and prepare a fallback plan.
+6. For G1 and compact object headers changes, run benchmarks and load tests using production-like data, CPU/memory limits, and container configuration.
+7. For TLS and JFR, test connections to partner systems and verify diagnostic recordings against security requirements.
+8. Run the test suite on JDK 27.0.1.1 from the exact vendor, perform a canary deployment if release processes allow, monitor for errors, and roll out further only after meeting operational criteria.
 
-Trong ví dụ này, JEP giúp chọn tính năng cần đánh giá; đặc tả giúp xác minh hợp đồng; release notes cho biết các thay đổi thực tế có thể tác động tới hệ thống. Kết quả cuối cùng phải dựa trên runtime và bản phân phối đã được kiểm thử.
+In this example, JEPs help identify features to evaluate; specifications verify contracts; release notes surface real changes that can impact the system. The final outcome must rest on the tested runtime and distribution.
 
-## 8. Danh sách kiểm tra trước khi kết luận
+## 8. Pre-Conclusion Checklist
 
-- [ ] Đã xác định đúng nhà cung cấp, bản phân phối, phiên bản đầy đủ và build của JDK đang chạy.
-- [ ] Đã đọc release notes của bản GA và mọi bản cập nhật trong khoảng nâng cấp.
-- [ ] Đã rà soát tính năng bị loại bỏ, deprecated/obsolete, thay đổi mặc định và vấn đề tương thích.
-- [ ] Đã kiểm tra JEP liên quan và xác nhận trạng thái final, preview hoặc incubator.
-- [ ] Đã tra JLS, JVMS, API Specification hoặc Tool Specifications đúng với loại thay đổi.
-- [ ] Đã phân loại tác động source, binary và behavioral.
-- [ ] Đã xác minh các cờ preview/module và phiên bản JDK cần thiết.
-- [ ] Đã chạy build và kiểm thử trên đúng runtime đích, bao gồm kiểm thử bảo mật và hiệu năng có liên quan.
-- [ ] Đã ghi lại nguồn, ngày đối chiếu, bản cập nhật, kết quả và rủi ro còn lại.
+- [ ] Verified the exact vendor, distribution, full version, and build of the running JDK.
+- [ ] Read the release notes for the GA release and every update release in the upgrade span.
+- [ ] Reviewed removed features, deprecated/obsolete items, default changes, and compatibility issues.
+- [ ] Checked relevant JEPs and confirmed final, preview, or incubator status.
+- [ ] Consulted the JLS, JVMS, API Specification, or Tool Specifications appropriate to the change type.
+- [ ] Classified source, binary, and behavioral impacts.
+- [ ] Verified required preview/module flags and JDK version.
+- [ ] Ran builds and tests on the exact target runtime, including relevant security and performance tests.
+- [ ] Recorded sources, verification date, update version, results, and remaining risks.
 
-## 9. Nguồn tài liệu chính thức
+## 9. Official Documentation Sources
 
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — thay đổi lớn, tính năng mới, thành phần bị loại bỏ, vấn đề đã sửa và khác biệt giữa Oracle JDK/OpenJDK.
-- [Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — release notes hợp nhất của các bản GA và cập nhật JDK 27.
-- [Java SE 27 and JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) — JLS, JVMS, Java SE API, JDK Tool Specifications và các đặc tả liên quan.
-- [Java SE 27 API Documentation](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — JavaDoc API của Java SE và JDK 27.
-- [JDK Releases](https://ops.java/releases/) — lịch phát hành và mốc hỗ trợ của các dòng JDK; cần xác nhận theo nhà cung cấp.
-- [The Arrival of Java 27](https://blogs.oracle.com/java/the-arrival-of-java-27) — tổng quan các JEP nổi bật và nhóm cải tiến trong JDK 27.
-- [JEP Index](https://openjdk.org/jeps/0) — tra cứu đề xuất cải tiến của OpenJDK.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — major changes, new features, removed components, fixed issues, and differences between Oracle JDK and OpenJDK.
+- [Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — consolidated release notes for JDK 27 GA and update releases.
+- [Java SE 27 and JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html) — JLS, JVMS, Java SE API, JDK Tool Specifications, and related specifications.
+- [Java SE 27 API Documentation](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — JavaDoc API documentation for Java SE and JDK 27.
+- [JDK Releases](https://ops.java/releases/) — release schedules and support milestones for JDK lines; verify per vendor.
+- [The Arrival of Java 27](https://blogs.oracle.com/java/the-arrival-of-java-27) — overview of notable JEPs and improvement areas in JDK 27.
+- [JEP Index](https://openjdk.org/jeps/0) — lookup for OpenJDK enhancement proposals.
 
-Khi tài liệu trực tuyến được cập nhật, hãy ghi ngày đối chiếu và phiên bản JDK cụ thể trong ghi chú kỹ thuật của dự án. Điều này giúp người đọc phân biệt thông tin đúng tại thời điểm đánh giá với thông tin mới được bổ sung ở các bản cập nhật sau.
+Because online documentation gets updated, record the verification date and specific JDK version in your project's technical notes. This helps readers distinguish information accurate at evaluation time from details added in subsequent updates.

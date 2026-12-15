@@ -1,82 +1,82 @@
-# Phân biệt tối ưu mã do trình biên dịch với bảo đảm của đặc tả Java
+# Distinguishing Compiler Optimizations from Java Specification Guarantees
 
-*Chủ đề cha: Biên dịch và kiểm chứng — Java 10. Bài Knowledge độc lập giải thích ranh giới giữa **ngữ nghĩa được Java Language Specification (JLS), Java Virtual Machine Specification (JVMS), Java Memory Model (JMM) và Java SE API bảo đảm** với **tối ưu mà `javac` hoặc HotSpot/JIT có thể chọn**. Ví dụ Java biên dịch bằng `--release 17` và chạy trên JDK 17+, sử dụng kiến thức còn áp dụng hiện nay. Các thực nghiệm `javap` và binary compatibility đã được kiểm thử trên OpenJDK 21.*
+*Parent topic: Compilation and Verification — Java 10. This standalone Knowledge lesson explains the boundary between **semantics guaranteed by the Java Language Specification (JLS), Java Virtual Machine Specification (JVMS), Java Memory Model (JMM), and Java SE APIs** versus **optimizations that `javac` or HotSpot/JIT may choose**. Java examples compile with `--release 17` and run on JDK 17+, using currently applicable knowledge. The `javap` and binary compatibility experiments were verified on OpenJDK 21.*
 
-## 1. Quy tắc ngắn gọn
+## 1. The Short Rule
 
-**Đặc tả quyết định điều gì hợp lệ; implementation quyết định thực hiện nó bằng cách nào.**
+**The specification decides what is valid; the implementation decides how to execute it.**
 
-Cần tách ba câu hỏi:
+Separate three questions:
 
-1. **Source Java có ý nghĩa gì?** Ví dụ `Integer.MAX_VALUE + 1` có kết quả `-2147483648` theo quy tắc `int`; toán hạng có side effects được đánh giá theo thứ tự JLS yêu cầu.
-2. **`javac` tạo bytecode gì?** Nó có thể fold hằng, nhúng `static final` constants, sinh `invokedynamic` để nối chuỗi hoặc chọn những JVM instructions cụ thể. Đây là output của compiler/version đã chọn.
-3. **JVM chạy ra sao?** HotSpot có thể dùng interpreter, tiered JIT, inlining, speculative optimizations, escape analysis và deoptimization. Các quyết định thực thi không trở thành ngôn ngữ Java SE contract.
+1. **What does the Java source mean?** For example, `Integer.MAX_VALUE + 1` yields `-2147483648` per `int` rules; operands with side effects are evaluated in the order mandated by the JLS.
+2. **What bytecode does `javac` emit?** It may fold constants, inline `static final` constants, emit `invokedynamic` for string concatenation, or choose specific JVM instructions. That reflects the chosen compiler/version.
+3. **How does the JVM execute it?** HotSpot may use an interpreter, tiered JIT, inlining, speculative optimizations, escape analysis, and deoptimization. Execution strategies never become Java SE language contracts.
 
-Một nhận định kiểu “Tôi thấy `javap` in `ldc` nên mọi Java compiler đều phải in `ldc`” là **sai phạm vi**. Một nhận định kiểu “Chương trình phải giữ side effects và exception phù hợp JLS dù được tối ưu” mới là cách suy luận đúng.
+A claim like "I saw `javap` print `ldc`, so every Java compiler must emit `ldc`" is **out of scope**. A claim like "The program must preserve side effects and exceptions per JLS even when optimized" is the right reasoning.
 
-### 1.1. Ví dụ mở đầu
+### 1.1. Opening Example
 
 ```java
 int answer = 40 + 2;
 System.out.println(answer);
 ```
 
-Kết quả là 42. Trong một bản `javac`, biểu thức có thể trở thành constant trong class file. Compiler khác có thể chọn biểu diễn bytecode khác trong giới hạn class-file semantics. Một HotSpot JIT có thể biến bytecode thành machine code khác. **Hợp đồng quan trọng là `answer` có giá trị đúng**, không phải có đúng một lệnh cộng vật lý trên CPU.
+The result is `42`. In a given `javac` build, the expression can become a constant in the class file. Another compiler might choose a different bytecode representation within class-file semantics. HotSpot JIT might lower that bytecode to different machine code. **The crucial contract is that `answer` holds the right value**, not that the CPU executes a literal physical add instruction.
 
-Tuy nhiên, **compile-time constant expression** không đơn thuần là tên của một optimization tùy ý: JLS định nghĩa tập biểu thức này và trao cho nó những ngữ nghĩa đặc biệt, kể cả string interning, narrowing conversion, class initialization và binary compatibility.
+Still, a **compile-time constant expression** is not merely the name of an arbitrary optimization: the JLS defines this expression set and grants it special semantics, including string interning, narrowing conversions, class initialization, and binary compatibility.
 
-## 2. Mục tiêu bài học
+## 2. Learning Objectives
 
-Hoàn thành bài, bạn sẽ:
+After completing this lesson, you will:
 
-1. Phân biệt JLS, JVMS, JMM và API contract với chi tiết `javac`/HotSpot.
-2. Hiểu source → compiler → class file → verifier/linker → interpreter/JIT → native execution.
-3. Dùng `javap -c -p`, `javap -verbose` đúng phạm vi quan sát.
-4. Hiểu constant expression, `static final` constant variable và hệ quả nhúng hằng vào client binary.
-5. Chạy thử thay thư viện mà không rebuild client để thấy kết quả cũ của compile-time constant.
-6. Phân biệt `String` concatenation semantics với `invokedynamic` code generation hiện đại.
-7. Giải thích thứ tự đánh giá, exceptions, integer overflow, null checks và short-circuit.
-8. Biết `final` không phải “chỉ thị bắt JIT inline”.
-9. Hiểu JIT có thể inline, devirtualize, khử allocation không quan sát được hoặc deoptimize, nhưng không có cam kết luôn thực hiện.
-10. Hiểu JMM giới hạn reordering và vai trò của `volatile`/happens-before.
-11. Hiểu FP always-strict từ Java 17 theo JEP 306, không tự thay đổi thứ tự cộng số thực.
-12. Phân biệt `var` Java 10 là static type inference, không phải runtime optimization.
-13. Dùng `javac --release 17` đúng ý nghĩa; không nhầm class file version với performance.
-14. Thiết kế unit tests và microbenchmarks theo observable behavior thay vì instruction count.
-15. Tránh những kiến thức legacy hoặc cờ tuning cũ không còn cần thiết trong JDK hiện đại.
+1. Distinguish JLS, JVMS, JMM, and API contracts from `javac`/HotSpot implementation details.
+2. Understand source → compiler → class file → verifier/linker → interpreter/JIT → native execution.
+3. Use `javap -c -p` and `javap -verbose` within their proper observation scope.
+4. Understand constant expressions, `static final` constant variables, and the consequence of inlining constants into client binaries.
+5. Run an experiment updating a library without rebuilding the client to observe stale compile-time constant values.
+6. Distinguish `String` concatenation semantics from modern `invokedynamic` code generation.
+7. Explain evaluation order, exceptions, integer overflow, null checks, and short-circuiting.
+8. Know `final` is not a "directive forcing JIT inlining."
+9. Understand the JIT may inline, devirtualize, eliminate unobservable allocations, or deoptimize, without guaranteeing it always will.
+10. Understand how the JMM constrains reordering and the role of `volatile`/happens-before.
+11. Understand always-strict floating point since Java 17 per JEP 306, disallowing arbitrary FP reassociation.
+12. Distinguish Java 10 `var` as static type inference, not a runtime optimization.
+13. Use `javac --release 17` accurately without confusing class-file version with performance.
+14. Design unit tests and microbenchmarks around observable behavior rather than instruction counts.
+15. Avoid legacy advice or obsolete tuning flags no longer needed in modern JDKs.
 
-## 3. Các cấp hợp đồng
+## 3. Levels of Guarantees
 
-| Cấp | Điều quy định hoặc mô tả | Ví dụ |
+| Level | What It Governs or Describes | Example |
 | --- | --- | --- |
-| **JLS** | Nghĩa source code, đánh giá biểu thức, kiểu, exception, class initialization | `int` overflow, thứ tự operands, constant expressions |
-| **JVMS** | Class-file format, bytecode instruction behavior, verification, loading/linking | Class file major version, JVM operand stack |
-| **JMM — JLS `17** | Những executions đa luồng hợp lệ, visibility/order, synchronization | `volatile` synchronizes-with, monitor unlock/lock |
-| **Java SE API** | Hợp đồng methods/classes cụ thể | `Math.addExact`, `String.equals`, `Thread.join` |
-| **`javac` implementation** | Cách compiler chuyển source thành bytecode | Fold literal, dùng `invokedynamic`, đặt local variables |
-| **HotSpot/JIT implementation** | Cách runtime thực thi bytecode để tối ưu | Inlining, escape analysis, register allocation, deoptimization |
+| **JLS** | Source meaning, expression evaluation, types, exceptions, class initialization | `int` overflow, operand order, constant expressions |
+| **JVMS** | Class-file format, bytecode instruction behavior, verification, loading/linking | Class-file major version, JVM operand stack |
+| **JMM — JLS §17** | Valid multithreaded executions, visibility/ordering, synchronization | `volatile` synchronizes-with, monitor unlock/lock |
+| **Java SE API** | Contracts of specific methods and classes | `Math.addExact`, `String.equals`, `Thread.join` |
+| **`javac` implementation** | How the compiler translates source to bytecode | Folding literals, emitting `invokedynamic`, placing locals |
+| **HotSpot/JIT implementation** | How the runtime executes bytecode efficiently | Inlining, escape analysis, register allocation, deoptimization |
 
-**JLS/JVMS/API không đặt ra chỉ tiêu thời gian chạy cố định.** Ngược lại, JIT được tự do thay mã máy nhưng không được thay các behavior quan sát được trái luật.
+**JLS/JVMS/APIs do not mandate fixed runtime execution times.** Conversely, the JIT is free to transform machine code as long as observable behavior never violates the rules.
 
-### 3.1. Cách đọc phát biểu cho đúng
+### 3.1. Reading Statements Correctly
 
-- “`100 / divisor` ném `ArithmeticException` khi `divisor==0`”: **hợp đồng ngữ nghĩa**.
-- “`javac` đã đặt `constant=42` vào constant pool”: **quan sát compiler output**.
-- “HotSpot inline `sum` khi nó trở nên hot”: **phỏng đoán hoặc phát hiện từ profile**; không hứa mọi lần chạy.
-- “`volatile` bảo đảm visibility trong một happens-before chain hợp lệ”: **hợp đồng JMM**.
-- “Mọi dấu `+` String tạo `StringBuilder`”: **không đúng** với compiler hiện đại.
-- “Mọi `new` tạo một heap allocation vật lý mà profiler nhất định nhìn thấy”: **không bảo đảm** do optimization.
+- "`100 / divisor` throws `ArithmeticException` when `divisor==0`": **semantic contract**.
+- "`javac` placed `constant=42` in the constant pool": **observation of compiler output**.
+- "HotSpot inlines `sum` once it becomes hot": **profile-based conjecture or observation**; not promised for every run.
+- "`volatile` guarantees visibility within a valid happens-before chain": **JMM contract**.
+- "Every String `+` creates a `StringBuilder`": **false** for modern compilers.
+- "Every `new` performs a physical heap allocation a profiler will always observe": **not guaranteed** due to optimization.
 
-## 4. Pipeline và ranh giới của từng công cụ
+## 4. Pipeline and Tool Boundaries
 
 ```text
   Java source (.java)
          |
          v
   javac / source compiler
-  - parse, name/type checking, overload resolution
-  - constant-expression semantics và definite assignment
-  - lựa chọn cách sinh bytecode
+  - parsing, name/type checking, overload resolution
+  - constant-expression semantics and definite assignment
+  - bytecode generation choices
          |
          v
   Class file (.class)
@@ -86,30 +86,30 @@ Hoàn thành bài, bạn sẽ:
   JVM load / link / verify / initialize
          |
          v
-  Interpreter và/hoặc JIT runtime
+  Interpreter and/or JIT runtime
   - profiling, inlining, speculative optimizations
-  - deoptimization khi assumptions không còn phù hợp
+  - deoptimization when assumptions no longer hold
          |
          v
   CPU/native execution
          |
          v
-  Hành vi phải tuân thủ Java language/VM/API contracts
+  Behavior must obey Java language/VM/API contracts
 ```
 
-`javac` tạo class file **trước khi** chạy ứng dụng. `javap` đọc cấu trúc và bytecode của class file. HotSpot có thể **dịch và tối ưu lại** trong thời gian thực thi. Đừng đọc `javap -c` rồi nói đó là CPU instructions đang được thực hiện sau JIT.
+`javac` emits class files **before** the app runs. `javap` inspects class-file structure and bytecode. HotSpot can **compile and re-optimize** at runtime. Never read `javap -c` and claim those are the CPU instructions executed after JIT compilation.
 
-**JVM có thể thực thi Java đúng mà không có JIT**. Ví dụ HotSpot `-Xint` dùng interpreter cho mục đích chẩn đoán. Các tối ưu runtime là implementation choices, không phải điều kiện để code có ngữ nghĩa Java hợp lệ.
+**A JVM can execute Java correctly without a JIT.** For instance, HotSpot `-Xint` runs purely interpreted for diagnostics. Runtime optimizations are implementation choices, not prerequisites for valid Java semantics.
 
-### 4.1. Từ khóa “observable” quan trọng
+### 4.1. Why the Keyword "Observable" Matters
 
-Optimizer có thể thay đổi thứ tự instructions hoặc khử tính toán **nếu mọi hành vi có thể quan sát cần thiết vẫn phù hợp**. Những thứ phải xem xét gồm kết quả, exception, side effects I/O, identity khi quan sát được, synchronization, class initialization, API contracts và những execution rules của JMM.
+An optimizer may reorder instructions or eliminate computations **provided all required observable behavior remains compliant**. What must be preserved includes return results, exceptions, I/O side effects, observable identity, synchronization, class initialization, API contracts, and JMM execution rules.
 
-Không nên diễn đạt “optimizer có thể làm bất cứ điều gì miễn stdout giống một lần chạy”. Cùng stdout của một input **không đủ**, vì input khác, exception path và concurrency behavior cũng thuộc ngữ nghĩa.
+Do not phrase this as "the optimizer can do anything as long as stdout matches one run." Matching stdout for a single input is **not enough**, since different inputs, exception paths, and concurrency behaviors are also part of semantics.
 
-## 5. Điều được bảo đảm: `int` overflow
+## 5. Guaranteed: `int` Overflow
 
-Java `int` có độ rộng 32 bit và ngữ nghĩa số nguyên xác định. Khi cộng vượt giới hạn, kết quả quay vòng theo biểu diễn 32 bit:
+Java `int` is 32 bits wide with deterministic integer arithmetic. Overflow wraps around in two's-complement 32-bit representation:
 
 ```java
 System.out.println(Integer.MAX_VALUE + 1);
@@ -121,9 +121,9 @@ Stdout:
 -2147483648
 ```
 
-Đây là **hợp đồng của Java**, không phải “trình biên dịch đã xử lý tình cờ”. `javac` có thể fold biểu thức vì `Integer.MAX_VALUE` là constant variable, và JIT cũng có thể fold nếu phù hợp, nhưng cả hai phải giữ kết quả.
+This is a **Java language guarantee**, not "an accidental compiler outcome." `javac` can fold the expression because `Integer.MAX_VALUE` is a constant variable, and the JIT can fold too, yet both must preserve the exact result.
 
-Nếu nghiệp vụ cần **phát hiện** overflow thay vì chấp nhận quay vòng, dùng API `Math.addExact`:
+When business logic needs to **detect** overflow instead of wrapping, use `Math.addExact`:
 
 ```java
 try {
@@ -134,17 +134,17 @@ try {
 }
 ```
 
-Đây là snippet đặt trong method. `Math.addExact` có hợp đồng ném `ArithmeticException` khi phép cộng vượt miền; việc JIT có thể inline method này **không cho phép nó bỏ kiểm tra overflow**.
+This snippet belongs inside a method. `Math.addExact` is contracted to throw `ArithmeticException` on overflow; the JIT's ability to inline this method **does not permit skipping the overflow check**.
 
-### 5.1. Phép chia số nguyên cho zero
+### 5.1. Integer Division by Zero
 
-`int divisor=0; int result=100/divisor;` ném `ArithmeticException`. Dù CPU hardware có lệnh chia hay JVM dùng một đường kiểm tra khác, code đúng phải giữ exception behavior theo JLS.
+`int divisor=0; int result=100/divisor;` throws `ArithmeticException`. Whether the CPU has a divide instruction or the JVM checks via a trap/branch, compliant code preserves exception behavior per the JLS.
 
-Không coi `100 / 0` là một constant expression tạo ra giá trị hợp lệ; phép chia zero không hoàn thành bình thường. Trong ví dụ runnable phía dưới, phép chia dùng biến để quan sát rõ exception runtime.
+Do not treat `100 / 0` as a constant expression yielding a valid value; integer division by zero cannot complete normally. In the runnable demo below, division uses a variable so the runtime exception is clearly observed.
 
-## 6. Điều được bảo đảm: thứ tự đánh giá và side effects
+## 6. Guaranteed: Evaluation Order and Side Effects
 
-JLS `15.7 quy định thứ tự đánh giá toán hạng/đối số trong những trường hợp tương ứng, gồm quy tắc **trái sang phải**.
+JLS §15.7 specifies operand and argument evaluation order in the relevant constructs, including **left-to-right** evaluation.
 
 ```java
 static int calls;
@@ -154,7 +154,7 @@ static int step(String name) {
     return ++calls;
 }
 
-// Ở bên trong main hoặc method khác:
+// Inside main or another method:
 int result = step("L") + step("R");
 System.out.println(":result=" + result);
 ```
@@ -165,28 +165,28 @@ Output:
 LR:result=3
 ```
 
-`step("L")` chạy trước, in L, tăng counter thành 1; `step("R")` chạy sau, in R, counter thành 2; tổng 3. JIT không được đảo thành `RL` nếu làm khác observable side effects.
+`step("L")` runs first, printing `L` and incrementing `calls` to 1; `step("R")` runs second, printing `R` and incrementing `calls` to 2; sum is 3. The JIT must never flip this to `RL` if doing so changes observable side effects.
 
-### 6.1. Short-circuit có ngữ nghĩa riêng
+### 6.1. Short-Circuiting Has Its Own Semantics
 
 ```java
 boolean x = false && expensiveOrSideEffecting();
 boolean y = true || expensiveOrSideEffecting();
 ```
 
-Đoạn này chỉ là snippet; cần khai báo method `expensiveOrSideEffecting()` trả boolean để biên dịch. Trong cả hai biểu thức, toán hạng phải **không được đánh giá** theo quy tắc `&&`/`||`. Compiler có thể sinh branch hay fold thành constant, nhưng không được gây side effects từ method lẽ ra không được gọi.
+This is a snippet only; `expensiveOrSideEffecting()` returning `boolean` must be declared to compile. In both expressions, the right-hand operand **must not be evaluated** under `&&`/`||` rules. The compiler may emit branches or fold to a constant, yet it cannot trigger side effects from a method that must not be called.
 
-**Không nhầm** với toán tử boolean `&` và `|`: chúng không có cùng short-circuit semantics với `&&`/`||`.
+**Do not confuse** these with boolean `&` and `|`: they do not share `&&`/`||` short-circuit semantics.
 
-### 6.2. Exception order cũng quan trọng
+### 6.2. Exception Order Matters Too
 
-Nếu đánh giá vế trái ném exception, vế phải có thể không được đánh giá theo JLS. Optimizer không được di chuyển những side effects từ vế phải lên trước exception vế trái rồi nói ngữ nghĩa không đổi.
+If evaluating the left side throws an exception, the right side must not be evaluated per the JLS. An optimizer cannot hoist side effects from the right side ahead of a left-side exception and claim semantics are unchanged.
 
-Để code dễ bảo trì, thường nên tránh dồn quá nhiều thao tác có side effects vào cùng một expression, dù JLS đã định nghĩa thứ tự.
+For maintainable code, avoid packing multiple side-effecting operations into a single expression even though the JLS defines the order.
 
-## 7. Constant expression do JLS định nghĩa, không chỉ là mẹo compiler
+## 7. Constant Expressions Are JLS-Defined, Not Just a Compiler Trick
 
-JLS **`15.29 trong Java 17** (số mục ở các bản JLS cũ có thể khác) định nghĩa **constant expressions** gồm một tập expression có kiểu primitive hoặc String, được xây từ literals, những operators hợp lệ và constant variables.
+JLS **§15.29 in Java 17** (section numbers in older JLS editions may vary) defines **constant expressions** over primitive or `String` types built from literals, allowed operators, and constant variables.
 
 ```java
 final int answer = 40 + 2;
@@ -194,34 +194,34 @@ String word = "Ja" + "va";
 boolean same = word == "Java";
 ```
 
-Ở ví dụ này `"Ja"+"va"` là compile-time constant String expression và được intern; vì vậy `same` là true. **Không** suy mọi String concat runtime đều là cùng object với một literal. Trong code thông thường, dùng `equals` để so nội dung.
+Here `"Ja"+"va"` is a compile-time constant `String` expression and is interned, so `same` is `true`. **Do not** generalize this to mean every runtime `String` concatenation produces the same object reference as a literal. In ordinary code, use `equals` to compare string contents.
 
-### 7.1. Constant variable là gì?
+### 7.1. What Is a Constant Variable?
 
-Một `constant variable` là biến `final` có **kiểu primitive hoặc String** và được khởi tạo bằng constant expression (JLS `4.12.4`):
+A `constant variable` is a `final` variable of **primitive type or `String`** initialized with a constant expression (JLS `4.12.4`):
 
 ```java
 public static final int VERSION = 7;
 public static final String LABEL = "v" + "1";
 ```
 
-Còn:
+Whereas:
 
 ```java
 public static final int RUNTIME =
         Integer.parseInt("7");
 ```
 
-**không** là constant variable, dù có `final`. Lý do: initializer gọi method, không thuộc tập compile-time constant expressions được JLS định nghĩa.
+is **not** a constant variable despite being `final`, because its initializer invokes a method and is not a JLS compile-time constant expression.
 
-Phải phân biệt:
+Distinguish:
 
-- **Bảo đảm của spec:** constant variable có quy tắc riêng về initialization, nhúng hằng và binary compatibility.
-- **Lựa chọn optimization:** JIT có thể tối ưu những method calls hoặc biểu thức khác tại runtime khi an toàn, nhưng việc đó không biến `Integer.parseInt("7")` thành JLS compile-time constant expression.
+- **Spec guarantee:** constant variables have dedicated rules for initialization, value inlining, and binary compatibility.
+- **Optimization choice:** the JIT may optimize other method calls or expressions at runtime when safe, yet that never turns `Integer.parseInt("7")` into a JLS compile-time constant expression.
 
-## 8. Bài thử binary compatibility: client cũ vẫn thấy hằng 7
+## 8. Binary Compatibility Lab: Old Client Still Sees Constant 7
 
-Tạo file **`BuildConstants.java`**, bản đầu:
+Create **`BuildConstants.java`**, first version:
 
 ```java
 public final class BuildConstants {
@@ -236,7 +236,7 @@ public final class BuildConstants {
 }
 ```
 
-Tạo file **`UseConstants.java`**:
+Create **`UseConstants.java`**:
 
 ```java
 public final class UseConstants {
@@ -249,7 +249,7 @@ public final class UseConstants {
 }
 ```
 
-Trong thư mục thử nghiệm chứa hai source files:
+In a test directory containing both source files:
 
 ```bash
 mkdir api app
@@ -258,9 +258,9 @@ javac --release 17 -cp api -d app UseConstants.java
 java -cp "app:api" UseConstants
 ```
 
-Trên Windows, classpath separator là `;`, do đó thay đoạn `"app:api"` bằng `"app;api"`.
+On Windows, the classpath separator is `;`, so change `"app:api"` to `"app;api"`.
 
-Output đã kiểm thử:
+Verified output:
 
 ```text
 constant=7
@@ -268,11 +268,11 @@ apiInitialized
 runtime=7
 ```
 
-**Giải thích:** chỉ tham chiếu `BuildConstants.VERSION` không bắt buộc khởi tạo class `BuildConstants`, vì đó là static constant variable. `UseConstants` đã được compile với giá trị hằng. Truy cập `BuildConstants.RUNTIME` không phải constant variable sẽ kích hoạt initialization; static initializer in `apiInitialized`.
+**Explanation:** referencing `BuildConstants.VERSION` alone does not trigger initialization of `BuildConstants`, because it is a static constant variable and `UseConstants` compiled with its value inlined. Accessing `BuildConstants.RUNTIME` (not a constant variable) triggers initialization; the static initializer prints `apiInitialized`.
 
-### 8.1. Chỉ sửa/recompile thư viện, không rebuild client
+### 8.1. Recompile Only the Library, Without Rebuilding the Client
 
-Sửa **`BuildConstants.java`** thành:
+Update **`BuildConstants.java`** to:
 
 ```java
 public final class BuildConstants {
@@ -287,14 +287,14 @@ public final class BuildConstants {
 }
 ```
 
-Chạy **chỉ**:
+Run **only**:
 
 ```bash
 javac --release 17 -d api BuildConstants.java
 java -cp "app:api" UseConstants
 ```
 
-Output thực tế:
+Actual output:
 
 ```text
 constant=7
@@ -302,39 +302,39 @@ apiInitialized
 runtime=9
 ```
 
-Client cũ vẫn in `7` ở phần constant dù dependency `BuildConstants.class` mới đã khai báo `VERSION=9`. Đây là hệ quả **JLS `13.4.9**: compile-time constant variable có thể được nhúng vào pre-existing binaries. Chỉ thay JAR dependency không làm một client đã compile tự tải lại giá trị constant đó.
+The old client still prints `7` for the constant even though the new `BuildConstants.class` dependency declares `VERSION=9`. This follows directly from **JLS §13.4.9**: compile-time constant variables may be inlined into pre-existing binaries. Swapping the dependency JAR does not make an already-compiled client pick up the new constant value.
 
-`RUNTIME` là một field được đọc ở runtime nên thấy giá trị 9 trong lớp mới. Tuy nhiên, `RUNTIME` **không phải biến cấu hình hot reload**; nó vẫn là final field khởi tạo lúc class được initialized.
+`RUNTIME` is read at runtime and therefore sees `9` in the new class. Still, `RUNTIME` is **not a hot-reload configuration variable**; it remains a `final` field initialized once when the class initializes.
 
-**Bài học thiết kế API:** không công bố một primitive/String public `static final` constant nếu giá trị cần đổi giữa các releases mà consumer binaries không đồng loạt biên dịch lại. Dùng method/config accessor có versioning, lifecycle rõ hoặc buộc rebuild các clients.
+**API design lesson:** never expose a primitive/`String` `public static final` constant if its value may change across releases without all consumer binaries recompiling simultaneously. Use versioned accessor methods/configs with clear lifecycles, or require rebuilding clients.
 
-### 8.2. Class initialization khác với class loading
+### 8.2. Class Initialization Differs from Class Loading
 
-JLS `12.4.1 quy định điều kiện class/interface initialization. Tham chiếu static **constant variable** không tự gây class initialization, nhưng không nên suy từ một dòng source rằng runtime sẽ không bao giờ load/link class do còn có những lý do khác. Tránh nhầm “không chạy static initializer” với “không có class metadata nào trong JVM”.
+JLS §12.4.1 specifies class/interface initialization triggers. Referencing a static **constant variable** does not trigger class initialization, yet do not infer from a single line of source that the runtime will never load/link the class for other reasons. Avoid confusing "static initializer did not run" with "no class metadata exists in the JVM."
 
-## 9. `javap` cho thấy gì trong ví dụ hằng?
+## 9. What Does `javap` Reveal in the Constant Example?
 
-Lệnh:
+Command:
 
 ```bash
 javap -c -classpath "app:api" UseConstants
 ```
 
-Trên bản compiler đã kiểm thử có các đoạn đại diện:
+On the tested compiler, representative instructions are:
 
 ```text
 ldc           // String constant=7
 getstatic     // Field BuildConstants.RUNTIME:I
-invokedynamic // nối chuỗi với giá trị field runtime
+invokedynamic // string concatenation with runtime field value
 ```
 
-Đây là **bản rút gọn giải thích**, không phải toàn bộ offset và constant-pool index nguyên văn. Ý chính là `constant=7` đã nằm trong client binary, còn `RUNTIME` dùng field access. Việc thấy `invokedynamic` ở chỗ nối String là một lựa chọn codegen của `javac` hiện đại.
+This is an **explanatory summary**, not verbatim offsets and constant-pool indices. The key point is that `constant=7` is embedded in the client binary, whereas `RUNTIME` uses a field read (`getstatic`). Seeing `invokedynamic` for string concatenation is a modern `javac` codegen choice.
 
-Nếu compiler khác chọn những instructions hợp lệ khác, điều đó không có nghĩa JLS binary compatibility bị thay. **JLS `13.4.9** mới là nguồn ngữ nghĩa cần đọc.
+If another compiler picks different valid instructions, JLS binary compatibility does not change. **JLS §13.4.9** remains the authoritative source of semantics.
 
-## 10. Chương trình Java 17+ runnable tổng hợp
+## 10. Comprehensive Runnable Java 17+ Program
 
-Tạo file **`SpecVsOptimizerDemo.java`**:
+Create **`SpecVsOptimizerDemo.java`**:
 
 ```java
 public final class SpecVsOptimizerDemo {
@@ -397,14 +397,14 @@ public final class SpecVsOptimizerDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 SpecVsOptimizerDemo.java
 java SpecVsOptimizerDemo
 ```
 
-Output đã kiểm thử trên OpenJDK 21:
+Output verified on OpenJDK 21:
 
 ```text
 constant=42
@@ -417,66 +417,66 @@ arithmetic=41
 volatilePublished=42
 ```
 
-### 10.1. Giải thích từng dòng
+### 10.1. Line-by-Line Explanation
 
-| Dòng | Cơ sở ngữ nghĩa |
+| Line | Semantic Basis |
 | --- | --- |
-| `constant=42` | Constant expression `40+2` có giá trị 42 |
-| `sameString=true` | Constant `String` expressions được intern |
-| `overflow=-2147483648` | Quy tắc overflow của `int` |
-| `LR:result=3` | Left-to-right evaluation và side effects |
-| `divByZero=ArithmeticException` | `int` division với divisor zero |
-| `greeting=Hello Lan #3` | String conversion/concatenation đúng thứ tự |
-| `arithmetic=41` | `20*2+1` theo số nguyên |
-| `volatilePublished=42` | `volatile` read/write + program order cho happens-before |
+| `constant=42` | Constant expression `40+2` evaluates to 42 |
+| `sameString=true` | Constant `String` expressions are interned |
+| `overflow=-2147483648` | `int` overflow rule |
+| `LR:result=3` | Left-to-right evaluation and side effects |
+| `divByZero=ArithmeticException` | `int` division with zero divisor |
+| `greeting=Hello Lan #3` | String conversion/concatenation in order |
+| `arithmetic=41` | `20*2+1` integer arithmetic |
+| `volatilePublished=42` | `volatile` read/write + program order establishing happens-before |
 
-**Lưu ý liveness:** `Thread.onSpinWait()` không tạo deadline cho scheduler; demo chỉ nhằm minh họa visibility/order và đã chạy thành công. Trong ứng dụng thực, nên dùng `CountDownLatch`, `CompletableFuture` hoặc primitives có cancellation/timeout phù hợp thay vì busy-loop vô hạn.
+**Liveness note:** `Thread.onSpinWait()` sets no scheduler deadline; this demo illustrates visibility/ordering and ran cleanly. In real applications, prefer `CountDownLatch`, `CompletableFuture`, or primitives with proper cancellation/timeouts over unbounded busy loops.
 
-### 10.2. Không nói chương trình này luôn dùng một chiến lược JIT
+### 10.2. Never Claim This Program Always Uses One JIT Strategy
 
-Đoạn `arithmetic` có thể được inlined hoặc không; code đúng ở cả hai tình huống. Thứ tự side effects, kết quả số học, exception và visibility là các điều kiện không được tùy ý phá vỡ, dù runtime chọn machine instructions khác.
+`arithmetic` may or may not be inlined; the code is valid either way. Evaluation order of side effects, arithmetic outcomes, exceptions, and visibility are invariants that cannot be broken regardless of machine instructions chosen at runtime.
 
-## 11. Xem class file của chương trình bằng `javap`
+## 11. Inspecting the Program's Class File with `javap`
 
 ```bash
 javap -c -p SpecVsOptimizerDemo
 javap -verbose SpecVsOptimizerDemo
 ```
 
-Ý nghĩa:
+Options:
 
-- `-c`: disassemble methods thành JVM bytecode.
-- `-p`: gồm private members.
-- `-verbose`: thông tin class-file version, constant pool, methods và attributes.
+- `-c`: disassembles methods into JVM bytecode.
+- `-p`: includes private members.
+- `-verbose`: prints class-file version, constant pool, methods, and attributes.
 
-Khi biên dịch `javac --release 17` bằng JDK 21, `javap -verbose` đã báo **major version 61**, tương ứng target Java 17.
+When compiled with `javac --release 17` on JDK 21, `javap -verbose` reported **major version 61**, matching target Java 17.
 
-Kết quả kiểm thử còn cho thấy:
+Test inspection also showed:
 
-- Các chuỗi có constant expressions có thể được gộp thành `ldc` chứa cả nội dung như `"constant=42"`.
-- `greeting` dùng `invokedynamic` cho string concatenation động.
-- `arithmetic(int)` có `imul` và `iadd` trong class file.
-- Phép chia số nguyên còn có `idiv`.
-- Hai lời gọi `step` được biểu diễn theo thứ tự phù hợp.
+- Strings built from constant expressions may be merged into a single `ldc` containing `"constant=42"`.
+- `greeting` uses `invokedynamic` for dynamic string concatenation.
+- `arithmetic(int)` contains `imul` and `iadd` in the class file.
+- Integer division contains `idiv`.
+- The two `step` calls appear in the expected order.
 
-Các điểm trên chỉ là **quan sát bytecode của một phiên bản compiler**, không nói JIT sẽ thực thi native code theo đúng thứ tự/cùng số instruction. Đổi compiler hoặc JVM build có thể thay codegen hợp lệ.
+These observations reflect **bytecode emitted by one compiler version**, not a claim that the JIT executes native code in the exact same sequence or instruction count. Changing compiler or JVM builds can legitimately alter codegen.
 
-### 11.1. `javap` không làm được gì?
+### 11.1. What Can `javap` Not Do?
 
-Nó không chứng minh:
+It cannot prove:
 
-1. Một method chắc chắn được inline ở runtime.
-2. JVM cấp phát đúng một heap object cho mỗi bytecode `new`.
-3. CPU dùng một instruction native cho từng bytecode `iadd`.
-4. Có một số nanoseconds cố định cần để chạy `invokedynamic`.
-5. JIT đã hoặc chưa deoptimize trong một workload cụ thể.
-6. Mọi Java compiler sinh class files giống hệt nhau.
+1. A method is guaranteed to be inlined at runtime.
+2. The JVM allocates exactly one heap object per `new` bytecode.
+3. The CPU executes one native instruction per `iadd` bytecode.
+4. `invokedynamic` takes a fixed number of nanoseconds.
+5. The JIT has or has not deoptimized under a workload.
+6. Every Java compiler emits identical class files.
 
-Muốn phân tích optimization runtime, dùng profiler/JFR/JIT diagnostics phù hợp JDK/version, nhưng những kết quả ấy vẫn **không biến thành JLS contract**.
+To analyze runtime optimizations, use a profiler, JFR, or JIT diagnostics suitable for your JDK/version — yet those measurements still **never become JLS contracts**.
 
-## 12. Nối chuỗi: ngữ nghĩa cố định, implementation linh hoạt
+## 12. String Concatenation: Fixed Semantics, Flexible Implementation
 
-Trong Java source:
+In Java source:
 
 ```java
 static String greeting(String name, int index) {
@@ -484,37 +484,37 @@ static String greeting(String name, int index) {
 }
 ```
 
-JLS định nghĩa String concatenation và thứ tự các phần; không bắt `javac` phải dùng `StringBuilder`. Từ **JDK 9**, JEP 280 (*Indify String Concatenation*) đưa hướng codegen `invokedynamic` cho nhiều biểu thức nối chuỗi. Java 10 và các JDK hiện đại tiếp tục sử dụng kỹ thuật này.
+The JLS defines string concatenation semantics and part ordering; it does not require `javac` to emit `StringBuilder`. Since **JDK 9**, JEP 280 (*Indify String Concatenation*) introduced `invokedynamic`-based code generation for many concatenation expressions. Java 10 and modern JDKs continue using this technique.
 
-Trên class file thử nghiệm, đoạn liên quan có dạng:
+In the tested class file, the corresponding instruction looks like:
 
 ```text
 invokedynamic // makeConcatWithConstants:(String,int)String
 ```
 
-Đây là minh họa rút gọn của một instruction, không phải output `javap` nguyên văn có offsets/constant pool indices.
+This is a simplified illustration of one instruction, not verbatim `javap` output with offsets and constant-pool indices.
 
-### 12.1. Ngữ nghĩa phải giữ
+### 12.1. Semantics That Must Hold
 
-- Các operands có side effects được đánh giá theo thứ tự JLS.
-- Kết quả chứa đúng ký tự của các phần đã nối.
-- `null` khi string conversion phù hợp được biểu diễn bằng `"null"`.
-- `String` constant expression được intern.
-- Những trường hợp nối runtime không phải constant expression phải giữ những quan sát hợp lệ về String result, kể cả identity nếu thực sự được quan sát; JVM có thể tránh vật hóa một object khi tối ưu không đổi observable behavior.
+- Operands with side effects are evaluated in JLS order.
+- The resulting string contains the exact characters of concatenated parts.
+- `null` in string conversion formats as `"null"`.
+- Constant `String` expressions are interned.
+- Runtime non-constant concatenations must preserve valid observations of the resulting `String`, including identity if actually observed; the JVM may avoid materializing intermediate objects when behavior is unchanged.
 
-### 12.2. Đừng hứa sai
+### 12.2. Promises Not to Make
 
-- “Mỗi dấu cộng chắc chắn tạo `StringBuilder` trong bytecode.”
-- “Mỗi phép nối chuỗi cấp phát đúng hai objects.”
-- “`invokedynamic` luôn nhanh hơn viết `StringBuilder` bằng tay.”
-- “String concatenation đã được javac tối ưu xong nên JIT không thể tối ưu nữa.”
-- “Nội dung đúng là đủ để bỏ qua mọi side effects ở operands.”
+- "Every `+` always emits `StringBuilder` in bytecode."
+- "Every string concatenation allocates exactly two objects."
+- "`invokedynamic` is always faster than writing `StringBuilder` manually."
+- "String concatenation was already optimized by `javac`, so the JIT cannot optimize it further."
+- "Getting the right text allows skipping operand side effects."
 
-Trong loop nối chuỗi lớn, có thể chủ động dùng `StringBuilder` hoặc các API khác phù hợp, nhưng hãy **benchmark/profile ứng dụng thật**. Không chọn kỹ thuật chỉ vì thấy một instruction tên `invokedynamic`.
+Inside large concatenation loops, you may choose `StringBuilder` or other suitable APIs deliberately, but **benchmark and profile the real application**. Never pick a technique merely because `javap` showed `invokedynamic`.
 
-## 13. JIT inlining, devirtualization và deoptimization
+## 13. JIT Inlining, Devirtualization, and Deoptimization
 
-Ví dụ:
+Example:
 
 ```java
 static int square(int value) {
@@ -522,25 +522,25 @@ static int square(int value) {
 }
 ```
 
-Đoạn trên cần nằm trong class; JVM có thể inline method này tại call site nếu điều kiện runtime cho phép. JIT có thể dùng profile call types để devirtualize, inline, constant propagate hoặc compile lại method ở tier khác. Nhưng **không có quy tắc Java SE rằng mọi method ngắn hơn N bytecodes phải inline**.
+This must sit inside a class; the JVM can inline this method at call sites if runtime conditions allow. The JIT can use call-type profiles to devirtualize, inline, constant-propagate, or recompile methods across tiers. Still, **there is no Java SE rule that every method shorter than N bytecodes must be inlined**.
 
-### 13.1. `final` có bắt buộc inline không?
+### 13.1. Does `final` Force Inlining?
 
-Không. `final` trên method chủ yếu ngăn overriding theo hợp đồng Java; không hứa method sẽ inline hay chạy nhanh hơn. `static` cũng không phải một lệnh ép JIT. JLS `13.4.22 còn nhấn mạnh binary-compatibility constraints của việc đưa method body vào client ở compile-time.
+No. `final` on a method prevents overriding under the Java contract; it does not promise inlining or faster execution. `static` is not an order to the JIT either. JLS §13.4.22 further highlights binary-compatibility rules around embedding method bodies into callers at compile time.
 
-### 13.2. Speculation không được thay ngữ nghĩa
+### 13.2. Speculation Cannot Alter Semantics
 
-HotSpot có thể tối ưu khi profile cho thấy call site thường chỉ gặp một class. Nếu một class khác xuất hiện, runtime có thể **deoptimize** và quay về đường thực thi an toàn. Điều phải được giữ là kết quả/exception/side effects theo contract.
+HotSpot can optimize aggressively when a profile indicates a call site sees only one class. If another class later arrives, the runtime **deoptimizes** back to a safe execution path. What must remain invariant are results, exceptions, and side effects per contract.
 
-Không hợp lệ khi nói “JIT thấy đầu vào thường khác 0 nên được trả giá trị ngẫu nhiên lúc divisor=0”. Optimization chỉ được thực hiện nếu đảm bảo semantics cho những trường hợp cần quan sát.
+It is invalid to say "since the JIT saw inputs were usually non-zero, it may return a random number when `divisor=0`." Optimizations are legal only when preserving semantics across all observable cases.
 
-### 13.3. JIT không phải tùy chọn compile-time của `javac`
+### 13.3. JIT Is Not a Compile-Time `javac` Option
 
-`javac --release 17` không bật hoặc tắt C1/C2/Graal bằng một hợp đồng Java source-level. JIT runtime phụ thuộc JVM implementation, flags và workload. Cùng class file chạy trên Java 17/21/25 có thể có profile/optimization khác nhưng behavior vẫn phải phù hợp đặc tả.
+`javac --release 17` does not enable or disable C1/C2/Graal as a Java source contract. Runtime JIT depends on JVM implementation, flags, and workload. The same class file running on Java 17, 21, or 25 can be profiled and optimized differently while still honoring the specification.
 
-## 14. Escape analysis: `new` không nhất thiết là một allocation vật lý luôn thấy
+## 14. Escape Analysis: `new` Is Not Necessarily an Observable Physical Allocation
 
-Xét snippet Java 17+:
+Consider this Java 17+ snippet:
 
 ```java
 record Point(int x, int y) {}
@@ -551,20 +551,20 @@ static int addCoordinates(int a, int b) {
 }
 ```
 
-Đây là đoạn code cần đặt trong class, không phải file runnable độc lập. Khi JVM chứng minh `point` không escape khỏi phạm vi và không có quan sát identity cần bảo vệ, HotSpot có thể dùng **escape analysis và scalar replacement** thay một phần truy cập object bằng scalars hoặc tránh allocation vật lý.
+This snippet belongs inside a class, not as a standalone runnable file. When the JVM proves `point` does not escape scope and no identity observation needs protection, HotSpot can use **escape analysis and scalar replacement** to replace object accesses with scalars or avoid physical heap allocation.
 
-**Cần phân biệt:**
+**Distinguish:**
 
-- Source `new` quy định ngữ nghĩa tạo object và constructor invocation.
-- Một VM có thể tối ưu việc vật hóa object khi không đổi hành vi quan sát hợp lệ.
-- Constructor có side effects hoặc object identity/locks được quan sát phải được bảo toàn theo contract.
-- `new` không có nghĩa cứ một lần gọi method là profiler chắc chắn nhìn thấy một heap allocation.
-- Không có cam kết HotSpot bắt buộc thực hiện escape analysis trong mọi lần chạy.
-- GC allocation profiles của các bản JDK khác nhau có thể khác mà source semantics vẫn như cũ.
+- Source `new` defines object-creation semantics and constructor invocation.
+- A VM may optimize away object materialization if all valid observable behavior stays unchanged.
+- Constructor side effects, object identity, or observed locks must be preserved per contract.
+- `new` does not guarantee a profiler will see one heap allocation per method call.
+- There is no guarantee HotSpot performs escape analysis on every run.
+- GC allocation profiles can vary across JDK releases while source semantics stay identical.
 
-### 14.1. Dead-code elimination cũng có ranh giới
+### 14.1. Dead-Code Elimination Has Boundaries Too
 
-Đoạn:
+Snippet:
 
 ```java
 for (int i = 0; i < 1_000_000; i++) {
@@ -572,23 +572,23 @@ for (int i = 0; i < 1_000_000; i++) {
 }
 ```
 
-là snippet; `result` không được dùng và computation không có observable side effects. Một optimizer có thể bỏ/rút gọn đáng kể. **Không** suy “phép nhân mất 0 ns trong ứng dụng thật” từ benchmark đo loop này.
+`result` is unused and the computation has no observable side effects. An optimizer may eliminate much or all of it. **Never** conclude "multiplication takes 0 ns in real applications" from timing this loop.
 
-Trái lại, không được tự xóa những I/O, exception, synchronization, mutation hoặc other side effects mà ngữ nghĩa thực tế buộc phải quan sát. Tối ưu không phải quyền tùy ý thay kết quả.
+Conversely, an optimizer cannot delete I/O, exceptions, synchronization, mutations, or other side effects required by actual semantics. Optimization is never license to change results.
 
-## 15. JMM: compiler/CPU có thể reordering nhưng không vượt happens-before
+## 15. JMM: Compilers and CPUs May Reorder, But Never Across Happens-Before
 
-Trong chương trình đa luồng, không đủ suy luận theo thứ tự source của một thread và giả định các thread khác ngay lập tức thấy mọi write. **Java Memory Model**, JLS `17, mô tả những executions nào hợp lệ.
+In multithreaded programs, reasoning from one thread's source order and assuming other threads instantly see every write is insufficient. The **Java Memory Model**, JLS §17, defines which executions are legal.
 
-### 15.1. Ví dụ publication bằng `volatile`
+### 15.1. Publication Example with `volatile`
 
-Trong chương trình ở mục 10:
+From the program in section 10:
 
 ```java
 static volatile boolean ready;
 static int publishedData;
 
-// Writer, theo thứ tự:
+// Writer, in order:
 publishedData = 42;
 ready = true;
 
@@ -599,35 +599,35 @@ while (!ready) {
 System.out.println(publishedData);
 ```
 
-Đây là **hai đoạn chạy ở hai threads khác nhau**, không phải một method nối tuần tự. Khi reader quan sát giá trị `true` do writer publish qua volatile, write và read đó tạo quan hệ **synchronizes-with**, dẫn tới happens-before. Writer ghi `publishedData=42` trước `ready=true`, nên reader sau khi thấy `ready==true` trong demo (không có writer khác) phải thấy `publishedData==42`.
+These are **two fragments running on two different threads**, not sequential statements in one method. When the reader observes `true` written by the writer to `volatile ready`, that write and read establish a **synchronizes-with** edge, hence happens-before. Because the writer wrote `publishedData=42` before `ready=true`, once the reader sees `ready==true` (with no other writer in the demo) it must observe `publishedData==42`.
 
-Vì vậy dòng `volatilePublished=42` không phải một “lợi ích bất ngờ của HotSpot JIT”; nó có cơ sở **JMM**.
+Therefore `volatilePublished=42` is not a "lucky quirk of HotSpot JIT"; it is grounded in the **JMM**.
 
-### 15.2. `volatile` không làm compound operation atomic
+### 15.2. `volatile` Does Not Make Compound Operations Atomic
 
-Nếu hai threads cùng chạy `count++` trên `volatile int count`, có thể xảy ra lost updates vì increment gồm read/compute/write. Dùng `AtomicInteger.incrementAndGet` hoặc synchronization đúng nếu cần increment atomic.
+If two threads run `count++` on `volatile int count`, lost updates can occur because incrementing involves read/compute/write. Use `AtomicInteger.incrementAndGet` or proper synchronization when atomic increments are required.
 
-Không được hiểu “volatile nghĩa là JIT không tối ưu” — JVM vẫn có thể tối ưu các phần hợp lệ, miễn không vi phạm volatile ordering/visibility.
+Do not assume "`volatile` disables all JIT optimization" — the JVM may still optimize valid parts as long as `volatile` ordering and visibility are respected.
 
-### 15.3. Data race không được chữa bằng `-Xint`
+### 15.3. Data Races Are Not Fixed by `-Xint`
 
-Nếu `ready` không volatile và không có synchronization khác, reader spin có thể không thấy write theo cách lập trình viên kỳ vọng; chương trình không properly synchronized. Chạy với interpreter và thấy đúng một lần **không chứng minh** đồng bộ đã đúng.
+If `ready` were non-volatile with no other synchronization, the spinning reader might never observe the write as expected; the program would not be properly synchronized. Running under `-Xint` and seeing it pass once **proves nothing** about synchronization correctness.
 
-Đừng dùng `Thread.sleep` để tạo visibility guarantee. Dùng `volatile`, `synchronized`, `java.util.concurrent` hoặc mechanism có happens-before contract rõ.
+Never use `Thread.sleep` for visibility guarantees. Use `volatile`, `synchronized`, `java.util.concurrent`, or mechanisms with explicit happens-before contracts.
 
-### 15.4. `final` và publication
+### 15.4. `final` and Publication
 
-Java `final` fields có những initialization semantics đặc biệt (JLS `17.5), nhưng `final` không biến mọi object graph mutable thành thread-safe. Nếu một final reference trỏ tới một mutable collection, collection vẫn cần thread safety/synchronization khi được chia sẻ và thay đổi giữa threads.
+Java `final` fields carry special initialization semantics (JLS §17.5), yet `final` does not make an entire mutable object graph thread-safe. If a `final` reference points to a mutable collection, that collection still needs thread safety or synchronization when shared and mutated across threads.
 
-### 15.5. Không có deadline scheduling tuyệt đối
+### 15.5. No Absolute Scheduling Deadlines
 
-JMM mô tả visibility và allowed executions; nó không bảo đảm một thread được OS schedule trong 1 ms hay spin loop luôn kết thúc theo deadline. Ví dụ `Thread.onSpinWait` chỉ là hint. Với production cần timeout/cancellation hoặc blocking primitives phù hợp.
+The JMM governs visibility and allowed executions; it does not guarantee an OS schedules a thread within 1 ms or that a spin loop finishes by a deadline. `Thread.onSpinWait` is merely a hint. Production code needs timeouts, cancellation, or proper blocking primitives.
 
-## 16. Floating point: Java 17+ always-strict và không được tùy ý reassociate
+## 16. Floating Point: Java 17+ Always-Strict and No Arbitrary Reassociation
 
-Từ **JDK 17**, JEP 306 khôi phục ngữ nghĩa **always-strict floating-point**, nên không cần đưa `strictfp` như một yêu cầu mới để “bật tính đúng” trong Java 17+.
+Starting in **JDK 17**, JEP 306 restored **always-strict floating-point** semantics, so `strictfp` is no longer needed as a new requirement to "enable accuracy" in Java 17+.
 
-Một phép biến đổi đại số đúng trên số thực vô hạn có thể **sai cho floating-point** vì rounding:
+An algebraic identity valid over ideal real numbers can be **wrong for floating-point** due to rounding:
 
 ```java
 double a = 1e16;
@@ -638,38 +638,38 @@ System.out.println((a + b) + c);
 System.out.println(a + (b + c));
 ```
 
-Output đã kiểm thử:
+Verified output:
 
 ```text
 1.0
 0.0
 ```
 
-Do đó, optimizer không được tùy ý thay `(a+b)+c` thành `a+(b+c)` nếu việc đổi làm kết quả quan sát được khác hợp đồng Java. Các giá trị `NaN`, Infinity, signed zero và rounding cũng phải được xét đúng.
+Consequently, an optimizer cannot arbitrarily rewrite `(a+b)+c` into `a+(b+c)` if doing so alters observable results under Java contracts. `NaN`, Infinity, signed zero, and rounding must also be preserved accurately.
 
-### 16.1. Fused multiply-add không tự giống phép toán tách
+### 16.1. Fused Multiply-Add Is Not Automatically Identical to Separate Ops
 
-`Math.fma(a,b,c)` có hợp đồng fused multiply-add; `a*b+c` có thể có cách rounding khác. Một JIT không thể tự dùng instruction fused theo cách thay đổi kết quả được đặc tả trong những đầu vào cần phân biệt.
+`Math.fma(a,b,c)` has a fused multiply-add contract; `a*b+c` can round differently. A JIT cannot silently emit a fused instruction if doing so alters specified results on inputs where they differ.
 
-**Không** áp dụng giả định “toán số thực luôn kết hợp” từ toán học lý tưởng vào benchmark Java FP. Nếu đổi thứ tự phép tính có thể thay output, đó là một vấn đề ngữ nghĩa, không chỉ performance.
+**Never** bring the ideal math assumption "addition is always associative" into Java FP optimization or benchmarks. Changing operation order can change output, making it a semantic concern, not merely performance.
 
-## 17. `var` Java 10 là suy luận kiểu compile-time, không phải runtime optimizer
+## 17. Java 10 `var` Is Compile-Time Type Inference, Not a Runtime Optimizer
 
-Java 10 giới thiệu **local-variable type inference**:
+Java 10 introduced **local-variable type inference**:
 
 ```java
-var name = "Lan"; // kiểu String
-var count = 10;   // kiểu int
+var name = "Lan"; // String type
+var count = 10;   // int type
 int next = count + 1;
 ```
 
-`var` không làm biến trở thành dynamic typed. `count = "text";` sẽ lỗi biên dịch vì `count` có kiểu `int`. Không có performance contract “dùng `var` chạy nhanh hơn” so với viết kiểu tường minh cùng nghĩa.
+`var` does not make variables dynamically typed. `count = "text";` fails compilation because `count` has type `int`. There is no performance contract saying "`var` runs faster" than an explicit declaration of the exact same type.
 
-Tối ưu runtime có thể phụ thuộc class type/profile thực tế, nhưng việc dùng `var` không phải cờ của JIT. **Đừng nhầm** suy luận kiểu của compiler với escape analysis, method inlining hoặc dynamic typing.
+Runtime optimizations depend on actual types and execution profiles, not on whether `var` was used — `var` is not a JIT flag. **Never confuse** compiler type inference with escape analysis, method inlining, or dynamic typing.
 
-## 18. `javac --release 17`: target semantics/API, không quyết định JIT
+## 18. `javac --release 17`: Target Semantics/API, Not JIT Control
 
-Để biên dịch example:
+To compile the example:
 
 ```bash
 javac --release 17 SpecVsOptimizerDemo.java
@@ -677,278 +677,278 @@ java SpecVsOptimizerDemo
 javap -verbose SpecVsOptimizerDemo
 ```
 
-`--release 17` chọn source/target và **nền API công khai của release 17** mà compiler hỗ trợ. Nó thường an toàn hơn chỉ dùng `-target 17` nếu compiler mới có APIs không tồn tại trong Java 17.
+`--release 17` selects the source/target rules and **public API surface of release 17** supported by the compiler. It is generally safer than `-target 17` alone when a newer compiler includes APIs absent from Java 17.
 
-- Class file của ví dụ có **major version 61**.
-- Điều đó **không** có nghĩa class file Java 17 sẽ chạy trên Java 10 (class file max version khác).
-- Điều đó **không** chứng minh mọi dependency bên thứ ba hoặc native library đã tương thích với JDK 17.
-- Điều đó **không** buộc HotSpot JIT chạy một optimization cụ thể.
-- Source code có thể giữ kết quả như nhau trên nhiều JDK dù bytecode/JIT optimizations khác.
+- The example's class file has **major version 61**.
+- That does **not** mean a Java 17 class file runs on Java 10 (max supported class versions differ).
+- That does **not** prove third-party dependencies or native libraries are JDK 17-compatible.
+- That does **not** force HotSpot JIT to apply any specific optimization.
+- Source code can produce identical results across multiple JDKs even when bytecode or JIT optimizations differ.
 
-### 18.1. Tránh mô hình “javac -O3 = nhanh hơn” như compiler C++
+### 18.1. Avoid the "C++ `javac -O3` = Faster" Mental Model
 
-Không có hợp đồng portable “`javac -O3` làm chương trình chạy nhanh hơn đúng N%” theo Java SE. Compiler `javac` chủ yếu xử lý Java source và tạo class files; nhiều tối ưu hiệu năng diễn ra ở JVM runtime.
+There is no portable Java SE contract where "`javac -O3` speeds up programs by N%." `javac` primarily checks Java source and emits class files; major performance optimizations happen in the JVM runtime.
 
-Các compiler/JVM-specific flags có thể hữu ích khi debug nhưng không phải **yêu cầu của JLS**. Đừng sao chép các cờ compiler/JVM legacy từ hướng dẫn Java 10 mà không đối chiếu JDK hiện dùng.
+Compiler- or JVM-specific flags can help debugging, yet they are not **JLS requirements**. Do not copy legacy compiler/JVM flags from old Java 10 guides without checking them against your current JDK.
 
-## 19. Cách kiểm thử đúng ranh giới
+## 19. How to Test the Boundary Properly
 
-### 19.1. Test observable semantics
+### 19.1. Test Observable Semantics
 
-Nên kiểm:
+Verify:
 
-- Giá trị `int` overflow và behavior `Math.addExact`.
-- Thứ tự side effects với operands/arguments.
-- `ArithmeticException` khi int division cho divisor zero trong đường chạy.
-- `String` content, constant String interning khi JLS yêu cầu.
-- Kết quả class initialization đối với constant và non-constant static fields.
-- Kết quả binary compatibility khi thay constant trong library.
-- Happens-before, visibility và atomicity bằng đồng bộ đúng.
-- Những boundary cases, exceptions và object identity mà ứng dụng thật cần.
+- `int` overflow values and `Math.addExact` behavior.
+- Side-effect order across operands and arguments.
+- `ArithmeticException` on integer division by zero when executed.
+- `String` contents and constant `String` interning where JLS requires it.
+- Class initialization outcomes for constant vs. non-constant static fields.
+- Binary compatibility outcomes when changing a library constant.
+- Happens-before, visibility, and atomicity using proper synchronization.
+- Boundary cases, exceptions, and object identities actually needed by the application.
 
-**Không** chỉ kiểm một lối chạy “đang dùng C2/JIT” rồi khẳng định semantics luôn đúng. Dựa vào spec cho bảo đảm, và dùng tests để kiểm regressions của implementation hoặc code.
+**Never** test only one run "under C2/JIT" and claim semantics always hold. Rely on the specification for guarantees, and use tests to catch code or implementation regressions.
 
-### 19.2. So interpreter với mode mặc định khi điều tra
+### 19.2. Comparing Interpreter vs. Default Mode When Investigating
 
-Trong HotSpot hỗ trợ `-Xint`:
+On HotSpot supporting `-Xint`:
 
 ```bash
 java -Xint SpecVsOptimizerDemo
 java SpecVsOptimizerDemo
 ```
 
-So kết quả và exception; đừng lấy elapsed time của hai mode làm benchmark tối ưu production. `-Xint` làm VM dùng interpreter, **không** bỏ constant inlining đã được `javac` đưa vào class file. Nếu kết quả khác, kiểm JMM/data races/native code và runtime bug trước khi kết luận một optimization “được phép” thay đổi nghiệp vụ.
+Compare results and exceptions; never use elapsed time between the two modes as a production optimization benchmark. `-Xint` forces the VM into interpreted execution; it **does not** undo constant inlining already emitted by `javac` into the class file. If outcomes differ, investigate JMM/data races, native code, or runtime bugs before assuming an optimization "was allowed" to alter business behavior.
 
-### 19.3. Không viết tests theo bytecode shape
+### 19.3. Do Not Write Tests Against Bytecode Shape
 
-Những assertion sai phạm vi:
+Out-of-scope assertions include:
 
-- “`javac` luôn sinh đúng một `invokedynamic` cho mỗi phép String concat.”
-- “Tất cả methods ≤ 35 bytecodes sẽ được JIT inline.”
-- “`-Xint` tự thay giá trị constant đã inline từ dependency.”
-- “Đếm `new` trong `javap` bằng số allocations trên heap.”
-- “Có `var` thì program phải giảm 20% memory.”
-- “`Thread.sleep(10)` làm mọi thread khác nhìn thấy shared field.”
-- “`Math.fma` và `a*b+c` luôn cho cùng bit pattern.”
+- "`javac` always emits exactly one `invokedynamic` per String concatenation."
+- "All methods ≤ 35 bytecodes will be JIT-inlined."
+- "`-Xint` reloads constants already inlined from a dependency."
+- "Counting `new` in `javap` equals heap allocations."
+- "Using `var` must reduce memory by 20%."
+- "`Thread.sleep(10)` makes every other thread see shared fields."
+- "`Math.fma` and `a*b+c` always produce identical bit patterns."
 
-Test đúng **hành vi có nghĩa**, để compiler/runtime được quyền đổi implementation trong giới hạn spec.
+Test **meaningful observable behavior** so compilers and runtimes remain free to change implementations within the spec.
 
-### 19.4. Microbenchmark tránh dead-code elimination
+### 19.4. Microbenchmarks Avoiding Dead-Code Elimination
 
-Một ví dụ benchmark kém:
+A flawed benchmark example:
 
 ```java
 for (int i = 0; i < 1_000_000; i++) {
-    int result = i * 2; // result không được dùng
+    int result = i * 2; // result is unused
 }
 ```
 
-Một optimizer có thể xóa nhiều hoặc toàn bộ computation vì không ảnh hưởng observable result. Thời gian cực nhỏ **không có nghĩa phép nhân Java “miễn phí” trong mọi chương trình**.
+An optimizer can discard most or all of the computation because it affects no observable result. A tiny elapsed time **does not mean Java multiplication is "free" in real programs**.
 
-Khi đánh giá optimization, dùng **JMH** với warm-up, fork, state/input đại diện và consumption của output (ví dụ `Blackhole`). Đối với ứng dụng server, cần benchmark end-to-end và profiler; ghi JDK vendor/build, CPU, GC, JVM flags và tải để tái hiện.
+When evaluating optimizations, use **JMH** with warm-up, forks, representative state/inputs, and output consumption (e.g., `Blackhole`). For server applications, run end-to-end benchmarks and profilers, recording JDK vendor/build, CPU, GC, JVM flags, and load for reproducibility.
 
-### 19.5. Concurrency tests không thay JMM
+### 19.5. Concurrency Tests Do Not Replace the JMM
 
-Test chạy thành công một triệu lần có ích để phát hiện bug nhưng không chứng minh mọi execution hợp lệ, vì scheduler/timing chưa bao phủ hết. Nếu có data race, việc bật/tắt JIT có thể đổi khả năng tái hiện. Giải pháp là thiết kế đúng happens-before, không trông đợi scheduler luôn cho cùng một interleaving.
+A test passing a million times helps find bugs yet does not prove every valid execution passes, because schedulers and timings are not exhaustively covered. Under a data race, toggling JIT can change reproducibility. Fix concurrency by designing proper happens-before edges, not by hoping the scheduler picks one interleaving.
 
-## 20. Các nhầm lẫn hay gặp
+## 20. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Java spec yêu cầu đúng những bytecode tôi thấy trong `javap`.” | Spec quy định ngữ nghĩa/JVMS; compiler có thể chọn codegen khác |
-| “`javap` cho biết CPU instructions của JIT.” | Nó đọc class files, không phải native compiled code |
-| “`int` overflow phụ thuộc CPU.” | Java có ngữ nghĩa số nguyên xác định |
-| “JIT có thể đảo side effects trái/phải.” | Không được làm khác observable evaluation order |
-| “`final` luôn có nghĩa compile-time constant.” | Phải là primitive/String và constant-expression initializer |
-| “Đổi public constant trong JAR thì client binary cũ tự thấy bản mới.” | Có thể còn giá trị inline cũ; xem JLS `13.4.9 |
-| “Dùng static constant luôn kích hoạt class initializer.” | Không; constant variable có quy tắc khác |
-| “Nối String `+` luôn biên dịch thành `StringBuilder`.” | `javac` JDK9+ có thể dùng `invokedynamic` |
-| “Method `final` bắt buộc JIT inline.” | `final` là hạn chế overriding, không phải optimizer directive |
-| “`new` luôn tương đương một `malloc`.” | Escape analysis/scalar replacement có thể bỏ materialization |
-| “JIT được bỏ mọi exception để chạy nhanh.” | Cần giữ exception behavior theo semantics |
-| “Mọi FP addition có tính kết hợp.” | Rounding làm `(a+b)+c` khác `a+(b+c)` |
-| “Java 17 cần `strictfp` để có FP strict.” | JDK17+ always-strict theo JEP 306 |
-| “Compiler/JIT không được reorder bất kỳ memory operations nào.” | JMM cho phép một số biến đổi trong phạm vi allowed executions |
-| “JIT được trả giá trị shared memory tùy ý.” | JMM có happens-before và causality constraints |
-| “`volatile count++` là atomic.” | Không; cần atomic/synchronization |
-| “`Thread.sleep` tạo visibility guarantee.” | Không phải publication mechanism |
-| “`var` tăng hiệu năng Java 10.” | `var` chỉ suy luận static type |
-| “`--release 17` làm class chạy được trên Java 10.” | Target Java 17 không tương thích ngược tới JVM 10 |
-| “`-Xint` tắt luôn javac constant folding.” | Class file đã biên dịch giữ nguyên |
-| “Benchmark unused result cho tốc độ thật.” | Có thể bị dead-code elimination |
-| “Không thấy inline trong log nghĩa là không tuân spec.” | Inlining là implementation choice |
-| “Một test pass trên một JDK = mọi JVM luôn cùng tốc độ.” | Correctness contract khác performance observation |
+| "Java spec requires the exact bytecode I see in `javap`." | Spec defines semantics/JVMS; compilers may pick other codegen |
+| "`javap` shows JIT CPU instructions." | It reads class files, not native compiled code |
+| "`int` overflow depends on CPU." | Java specifies deterministic integer arithmetic |
+| "JIT can swap left/right side effects." | Cannot alter observable evaluation order |
+| "`final` always means compile-time constant." | Must be primitive/`String` with a constant-expression initializer |
+| "Updating a public constant in a JAR updates old client binaries automatically." | Old binaries may keep the inlined value; see JLS §13.4.9 |
+| "Reading a static constant always triggers the class initializer." | No; constant variables follow separate rules |
+| "String `+` concatenation always compiles to `StringBuilder`." | JDK 9+ `javac` often uses `invokedynamic` |
+| "A `final` method forces JIT inlining." | `final` prevents overriding; it is not an optimizer directive |
+| "`new` always equals one `malloc`." | Escape analysis/scalar replacement may eliminate materialization |
+| "JIT can drop exceptions to go faster." | Exception behavior must be preserved per semantics |
+| "All FP additions are associative." | Rounding makes `(a+b)+c` differ from `a+(b+c)` |
+| "Java 17 needs `strictfp` for strict FP." | JDK 17+ is always-strict per JEP 306 |
+| "Compilers/JIT cannot reorder any memory operations." | JMM permits transformations within allowed executions |
+| "JIT can return arbitrary values from shared memory." | JMM enforces happens-before and causality constraints |
+| "`volatile count++` is atomic." | No; requires atomics or synchronization |
+| "`Thread.sleep` provides visibility guarantees." | Not a publication mechanism |
+| "`var` boosts Java 10 performance." | `var` only infers static types |
+| "`--release 17` makes classes run on Java 10." | Target Java 17 is not backward-compatible to JVM 10 |
+| "`-Xint` disables `javac` constant folding too." | Compiled class files stay unchanged |
+| "Benchmarking an unused result shows true speed." | Subject to dead-code elimination |
+| "No inline in logs means spec violation." | Inlining is an implementation choice |
+| "Passing on one JDK = every Java 17 JVM runs identically fast." | Correctness contract differs from performance observation |
 
-## 21. Bài tập có đáp án
+## 21. Exercises with Answers
 
-### Bài 1 — Phép cộng overflow
+### Exercise 1 — Overflow Addition
 
-`Integer.MAX_VALUE+1` trả bao nhiêu? Có phụ thuộc HotSpot dùng JIT không?
+What does `Integer.MAX_VALUE+1` return? Does it depend on HotSpot using JIT?
 
-**Đáp án:** `-2147483648`; không phụ thuộc implementation optimization nếu JVM tuân Java semantics.
+**Answer:** `-2147483648`; independent of implementation optimization for any compliant JVM.
 
-### Bài 2 — Hằng và bytecode
+### Exercise 2 — Constants and Bytecode
 
-`javap` cho thấy literal `42` thay vì `40+2`. Có được assert mọi compiler bắt buộc dùng đúng `ldc`?
+`javap` shows literal `42` instead of `40+2`. Can you assert every compiler must emit `ldc`?
 
-**Đáp án:** không; output shape của compiler là lựa chọn, còn giá trị/hành vi là điều được đặc tả.
+**Answer:** No; compiler output shape is an implementation choice, whereas values and behavior are specified.
 
-### Bài 3 — Side effects
+### Exercise 3 — Side Effects
 
-`step("L")+step("R")` có thể hợp lệ nếu runtime in `RL` thay vì `LR`?
+Could `step("L")+step("R")` legally print `RL` instead of `LR` at runtime?
 
-**Đáp án:** không, khi làm thay observable order của source.
+**Answer:** No, because that alters the observable evaluation order of the source.
 
-### Bài 4 — String constant
+### Exercise 4 — String Constants
 
-`"Ja"+"va" == "Java"` có kết quả gì?
+What does `"Ja"+"va" == "Java"` evaluate to?
 
-**Đáp án:** true, vì compile-time `String` constant expression được intern; không khái quát sang mọi runtime concatenation.
+**Answer:** `true`, because compile-time `String` constant expressions are interned; do not generalize to all runtime concatenations.
 
-### Bài 5 — Final nhưng không constant
+### Exercise 5 — Final Yet Not Constant
 
-`static final int R = Integer.parseInt("7")` có phải constant variable JLS không?
+Is `static final int R = Integer.parseInt("7")` a JLS constant variable?
 
-**Đáp án:** không; initializer có method call.
+**Answer:** No; the initializer contains a method call.
 
-### Bài 6 — Dependency update
+### Exercise 6 — Dependency Update
 
-Client biên dịch với `VERSION=7`, thư viện được rebuild thành `VERSION=9` nhưng client không rebuild. Trong demo client in gì?
+A client compiled against `VERSION=7`, then the library rebuilt with `VERSION=9` without rebuilding the client. In the demo, what does the client print?
 
-**Đáp án:** `constant=7`; đây là hệ quả binary compatibility của constant variables, không phải bug JIT.
+**Answer:** `constant=7`; this is a binary-compatibility consequence of constant variables, not a JIT bug.
 
-### Bài 7 — Class initializer
+### Exercise 7 — Class Initializer
 
-Chỉ đọc static constant variable của class có static initializer có bắt buộc initializer chạy không?
+Does reading only a static constant variable of a class with a static initializer force the initializer to run?
 
-**Đáp án:** không. Đọc field runtime không là constant variable có thể kích hoạt initialization.
+**Answer:** No. Reading a runtime field that is not a constant variable can trigger initialization.
 
-### Bài 8 — StringBuilder
+### Exercise 8 — `StringBuilder`
 
-JLS có bắt compiler luôn sinh `new StringBuilder` cho nối String không?
+Does the JLS require compilers to always emit `new StringBuilder` for string concatenation?
 
-**Đáp án:** không. `javac` hiện đại thường dùng `invokedynamic`.
+**Answer:** No. Modern `javac` commonly uses `invokedynamic`.
 
-### Bài 9 — Method final
+### Exercise 9 — `final` Methods
 
-`final` method có buộc HotSpot inline không?
+Does a `final` method force HotSpot to inline it?
 
-**Đáp án:** không; `final` ngăn override, inlining là quyết định runtime.
+**Answer:** No; `final` prevents overriding, while inlining is a runtime decision.
 
-### Bài 10 — Object allocation
+### Exercise 10 — Object Allocation
 
-Mỗi `new Point(...)` trong method trả về tổng hai fields có bắt buộc là một allocation vật lý mà profiler nhìn thấy không?
+Must every `new Point(...)` inside a method returning the sum of its two fields be an observable physical allocation in a profiler?
 
-**Đáp án:** không. Có thể dùng escape analysis/scalar replacement khi giữ đúng observable behavior.
+**Answer:** No. Escape analysis and scalar replacement may eliminate it while preserving observable behavior.
 
-### Bài 11 — Division exception
+### Exercise 11 — Division Exception
 
-JIT có thể cho `int x=100/0` chạy thành kết quả 0 mà không ném exception nếu muốn tăng tốc không?
+Can the JIT let `int x=100/0` return `0` without throwing an exception to speed up execution?
 
-**Đáp án:** không. Phải giữ exception behavior khi phép chia zero được thực hiện theo semantics.
+**Answer:** No. Exception behavior must be preserved whenever division by zero executes per semantics.
 
-### Bài 12 — Volatile publication
+### Exercise 12 — Volatile Publication
 
-Writer ghi `data=42` rồi `ready=true` với ready volatile; reader quan sát true rồi đọc data. Cơ sở visibility?
+A writer sets `data=42` then `ready=true` with `ready` volatile; a reader sees `true` then reads `data`. What guarantees visibility?
 
-**Đáp án:** `volatile` synchronizes-with/happens-before theo JMM.
+**Answer:** `volatile` synchronizes-with / happens-before per the JMM.
 
-### Bài 13 — Atomicity
+### Exercise 13 — Atomicity
 
-`volatile int count` cùng `count++` bảo đảm không mất cập nhật?
+Does `volatile int count` with `count++` prevent lost updates?
 
-**Đáp án:** không. Increment compound không atomic; dùng `AtomicInteger` hoặc locking.
+**Answer:** No. Compound increment is not atomic; use `AtomicInteger` or locking.
 
-### Bài 14 — Floating point
+### Exercise 14 — Floating Point
 
-Vì sao `(1e16 + -1e16) + 1.0` là 1.0, còn `1e16 + (-1e16 + 1.0)` là 0.0?
+Why is `(1e16 + -1e16) + 1.0` equal to `1.0`, while `1e16 + (-1e16 + 1.0)` is `0.0`?
 
-**Đáp án:** rounding của floating-point; re-association có thể đổi kết quả và không mặc định hợp lệ.
+**Answer:** Floating-point rounding; reassociation changes results and is not permitted indiscriminately.
 
-### Bài 15 — `var` Java 10
+### Exercise 15 — Java 10 `var`
 
-`var n=10; n="text";` có hợp lệ do dynamic typing?
+Is `var n=10; n="text";` valid due to dynamic typing?
 
-**Đáp án:** không. `n` có static type `int` đã được compiler suy luận.
+**Answer:** No. `n` has static type `int` inferred by the compiler.
 
-### Bài 16 — Class file version
+### Exercise 16 — Class-File Version
 
-`javac --release 17` tạo major version bao nhiêu? Có chạy Java 10 không?
+What major version does `javac --release 17` emit? Can it run on Java 10?
 
-**Đáp án:** major 61; không thể mặc định chạy trên Java 10.
+**Answer:** Major 61; it cannot run by default on Java 10.
 
-### Bài 17 — Interpreter
+### Exercise 17 — Interpreter
 
-`-Xint` có làm giá trị `static final VERSION` đã inline trong client tự đổi theo JAR mới?
+Does `-Xint` make a `static final VERSION` inlined into a client automatically pick up a new JAR's value?
 
-**Đáp án:** không. `-Xint` chỉ đổi execution mode của JVM.
+**Answer:** No. `-Xint` only changes the JVM's execution mode.
 
-### Bài 18 — Benchmark
+### Exercise 18 — Benchmarks
 
-Tại sao vòng lặp chỉ gán `int result=i*2;` rồi không dùng result có thể cho benchmark vô nghĩa?
+Why can a loop assigning `int result=i*2;` without using `result` yield meaningless benchmarks?
 
-**Đáp án:** optimizer có thể bỏ computation không quan sát được. Dùng JMH/return value/Blackhole thích hợp.
+**Answer:** The optimizer can eliminate unobservable computations. Use JMH / return values / `Blackhole` appropriately.
 
-### Bài 19 — Exceptions and JIT
+### Exercise 19 — Exceptions and JIT
 
-Nếu method bị inline, JVM có quyền bỏ qua `ArithmeticException` trên đường code chia zero không?
+If a method is inlined, may the JVM skip throwing `ArithmeticException` on a zero-division path?
 
-**Đáp án:** không. JIT phải giữ error/exception behavior theo contract.
+**Answer:** No. The JIT must preserve error/exception behavior per contract.
 
-### Bài 20 — Test pass
+### Exercise 20 — Passing Tests
 
-Một chương trình chạy đúng trên HotSpot JDK 21 có bảo đảm mọi JVM Java 17 đều nhanh như nhau không?
+Does a program running cleanly on HotSpot JDK 21 guarantee every Java 17 JVM runs it at the same speed?
 
-**Đáp án:** không. Đặc tả bảo đảm ngữ nghĩa, không đặt một chiến lược JIT/hiệu năng cố định.
+**Answer:** No. The spec guarantees semantics, not a fixed JIT strategy or performance.
 
-## 22. Checklist khi biên dịch, review và tối ưu
+## 22. Checklist for Compiling, Reviewing, and Optimizing
 
-1. **Đang nói source semantics, bytecode hay native runtime code?**
-2. Có trích đúng JLS/JVMS/JMM/API contract cho phát biểu “bắt buộc”?
-3. Có phân biệt `javac` compile-time và JIT runtime?
-4. Có dùng `javap` đúng mục đích, không nhầm với disassembly JIT?
-5. Có kiểm JLS `15.29 cho constant expressions?
-6. Có phân biệt `final` với constant variable?
-7. Có xét public constant inlining khi nâng cấp dependency?
-8. Có hiểu class initialization không bị kích hoạt chỉ vì static constant access?
-9. Có kiểm integer overflow/Math.addExact theo contract?
-10. Có giữ side effects và evaluation order?
-11. Có kiểm short-circuit/exception path?
-12. Có dùng `String.equals` khi so nội dung thay vì lạm dụng `==`?
-13. Có tránh khẳng định String concat luôn dùng `StringBuilder`?
-14. Có hiểu `invokedynamic` là codegen implementation detail?
-15. Có tránh assert JIT method inlining?
-16. Có xem escape analysis/allocation elimination là tùy chọn?
-17. Có giữ identity, constructor side effects và observable exceptions?
-18. Có thiết kế đồng bộ đúng JMM/happens-before?
-19. Có tránh lạm dụng `volatile` cho read-modify-write atomic?
-20. Có tránh dùng `sleep` để tạo visibility?
-21. Có biết FP always-strict từ Java 17+ không?
-22. Có tránh phép re-association FP làm đổi rounding?
-23. Có dùng `--release 17` theo target thật?
-24. Có kiểm third-party API/binary compatibility riêng không?
-25. Có hiểu `var` không phải optimizer runtime?
-26. Có tách functional tests khỏi benchmarking?
-27. Có tiêu thụ benchmark result để tránh DCE?
-28. Có warm-up/forks và ghi JDK/CPU/flags khi đo?
-29. Có tránh dùng cờ legacy/undocumented optimizer làm Java SE contract?
-30. Có kiểm đúng nguồn tài liệu JLS/JVMS và JDK version khi quyết định?
+1. **Are you talking about source semantics, bytecode, or native runtime code?**
+2. Did you cite the exact JLS/JVMS/JMM/API contract for any "guaranteed" claim?
+3. Did you distinguish `javac` compile time from JIT runtime?
+4. Did you use `javap` for its true purpose rather than mistaking it for JIT disassembly?
+5. Did you check JLS §15.29 for constant expressions?
+6. Did you distinguish `final` from constant variables?
+7. Did you account for public constant inlining when upgrading dependencies?
+8. Do you understand class initialization is not triggered solely by accessing static constants?
+9. Did you check integer overflow and `Math.addExact` contracts?
+10. Did you preserve side effects and evaluation order?
+11. Did you check short-circuit and exception paths?
+12. Did you use `String.equals` for content comparison rather than misusing `==`?
+13. Did you avoid claiming string concatenation always uses `StringBuilder`?
+14. Do you recognize `invokedynamic` as a codegen implementation detail?
+15. Did you avoid asserting JIT method inlining?
+16. Did you treat escape analysis / allocation elimination as optional?
+17. Did you preserve identity, constructor side effects, and observable exceptions?
+18. Did you design synchronization properly per JMM/happens-before?
+19. Did you avoid misusing `volatile` for atomic read-modify-write operations?
+20. Did you avoid using `sleep` to establish visibility?
+21. Do you know FP is always-strict since Java 17+?
+22. Did you avoid FP reassociation that changes rounding?
+23. Did you pass `--release 17` matching the real target?
+24. Did you check third-party API/binary compatibility separately?
+25. Do you understand `var` is not a runtime optimizer?
+26. Did you separate functional tests from benchmarks?
+27. Did you consume benchmark outputs to prevent DCE?
+28. Did you use warm-up/forks and record JDK/CPU/flags when measuring?
+29. Did you avoid treating legacy/undocumented optimizer flags as Java SE contracts?
+30. Did you check authoritative JLS/JVMS docs and exact JDK versions when deciding?
 
-## 23. Tổng kết
+## 23. Summary
 
-**JLS/JVMS/JMM/Java SE API là nguồn của bảo đảm ngữ nghĩa; `javac` và JIT chỉ chọn cách thực hiện hợp lệ.** Phép cộng `int` overflow, thứ tự đánh giá, exception và happens-before không phải mẹo tối ưu; ngược lại `ldc`, `invokedynamic`, inlining, escape analysis và deoptimization không là cam kết bắt buộc của mọi Java implementation.
+**JLS/JVMS/JMM/Java SE APIs are the source of semantic guarantees; `javac` and the JIT only choose compliant implementations.** `int` overflow arithmetic, evaluation order, exceptions, and happens-before are not optimization tricks; conversely, `ldc`, `invokedynamic`, inlining, escape analysis, and deoptimization are not mandatory commitments of every Java implementation.
 
-Trường hợp **`static final` constant variable** đặc biệt quan trọng: JLS quy định hệ quả của compile-time constants, nên một client đã build có thể tiếp tục thấy giá trị cũ dù thư viện được thay mới. Test đã kiểm chứng `VERSION=7 → 9` ở thư viện nhưng client cũ vẫn in 7; field không phải constant lại in 9. Đó là vấn đề thiết kế API/binary compatibility, không phải do HotSpot làm sai.
+The **`static final` constant variable** case is especially important: the JLS mandates compile-time constant behavior, so a pre-built client can keep seeing an old value even after a library is swapped. Testing confirmed `VERSION=7 → 9` in the library while the old client still printed `7`, whereas the non-constant field printed `9`. That is an API/binary-compatibility design rule, not a HotSpot flaw.
 
-Với Java hiện đại, hãy dùng `javac --release 17`, `javap`, kiểm tra JLS/JMM, unit tests theo observable behavior và profiler/JMH nếu nghiên cứu hiệu năng. **Đừng biến một bytecode shape, một log JIT hay một benchmark run thành “bảo đảm của đặc tả”.**
+In modern Java, use `javac --release 17`, `javap`, JLS/JMM verification, unit tests for observable behavior, and profilers/JMH for performance studies. **Never turn a single bytecode shape, JIT log, or benchmark run into a "specification guarantee."**
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java Language Specification SE 17 — `15 Expressions, `15.7 evaluation order, `15.29 constant expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html)
-- [Java Language Specification SE 17 — `17 Threads and Locks / JMM](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html)
-- [Java Language Specification SE 17 — `13 Binary Compatibility, `13.4.9 constants](https://docs.oracle.com/javase/specs/jls/se17/html/jls-13.html)
-- [Java Language Specification SE 17 — `12 Execution and Initialization](https://docs.oracle.com/javase/specs/jls/se17/html/jls-12.html)
-- [Java Language Specification SE 17 — `4 Variables and Constant Variables](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html)
+- [Java Language Specification SE 17 — §15 Expressions, §15.7 evaluation order, §15.29 constant expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html)
+- [Java Language Specification SE 17 — §17 Threads and Locks / JMM](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html)
+- [Java Language Specification SE 17 — §13 Binary Compatibility, §13.4.9 constants](https://docs.oracle.com/javase/specs/jls/se17/html/jls-13.html)
+- [Java Language Specification SE 17 — §12 Execution and Initialization](https://docs.oracle.com/javase/specs/jls/se17/html/jls-12.html)
+- [Java Language Specification SE 17 — §4 Variables and Constant Variables](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html)
 - [Java Virtual Machine Specification SE 17 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html)
 - [Oracle Java SE 17 — javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html)
 - [Oracle Java SE 17 — javap Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html)

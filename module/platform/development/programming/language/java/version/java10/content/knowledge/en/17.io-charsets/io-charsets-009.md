@@ -1,29 +1,29 @@
-# `ByteArrayOutputStream.toString(Charset)` — Giải mã dữ liệu byte bằng bảng mã tường minh
+# `ByteArrayOutputStream.toString(Charset)` — Decoding Byte Data with an Explicit Encoding
 
-**Chủ đề:** Charset trong I/O — Java 10 trở lên.
+**Topic:** Charsets in I/O — Java 10 and later.
 
-`ByteArrayOutputStream.toString(Charset)` chuyển **các byte hiện có trong bộ đệm của `ByteArrayOutputStream`** thành một đối tượng `String` bằng cách **giải mã theo `Charset` được chỉ định**. Overload nhận `Charset` xuất hiện từ **Java 10** và vẫn còn được hỗ trợ trong Java hiện đại. Ưu điểm lớn nhất là người đọc mã nhìn thấy ngay bảng mã được sử dụng, không phải đoán theo môi trường máy chạy.
+`ByteArrayOutputStream.toString(Charset)` converts **the bytes currently stored in a `ByteArrayOutputStream` buffer** into a `String` object by **decoding according to the specified `Charset`**. The `Charset`-taking overload appeared in **Java 10** and remains supported in modern Java. Its biggest advantage is that code readers immediately see the encoding used without guessing based on the host machine's environment.
 
-Bài học tập trung vào kiểu dữ liệu, quy trình mã hóa/giải mã, trường hợp byte không hợp lệ, so sánh các overload, vòng đời bộ đệm, kết hợp `OutputStreamWriter` và cách tránh lỗi khi dữ liệu đến thành nhiều phần. Có **năm chương trình Java độc lập**, được kiểm tra biên dịch với `javac --release 10` và chạy với stdout cụ thể.
+This lesson focuses on data types, the encode/decode flow, invalid byte handling, comparing overloads, buffer lifecycle, combining with `OutputStreamWriter`, and avoiding errors when data arrives in multiple chunks. It includes **five standalone Java programs**, verified to compile with `javac --release 10` and run with exact stdout.
 
-## 1. API, kiểu dữ liệu và hợp đồng
+## 1. API, Types, and Contract
 
-Khai báo phương thức:
+Method declaration:
 
 ~~~java
 public String toString(Charset charset)
 ~~~
 
-- **Lớp:** `java.io.ByteArrayOutputStream`, một `OutputStream` lưu dữ liệu dạng **byte** trong bộ nhớ.
-- **Tham số:** `java.nio.charset.Charset`, ví dụ `StandardCharsets.UTF_8` hoặc `StandardCharsets.ISO_8859_1`.
-- **Kết quả:** `java.lang.String` chứa các ký tự thu được khi giải mã **toàn bộ các byte hiện có** của stream.
-- **Khi `charset == null`:** ném `NullPointerException`.
-- **Khi byte đầu vào sai định dạng hoặc chứa chuỗi byte không thể ánh xạ:** phương thức **dùng chuỗi ký tự thay thế mặc định của Charset** thay vì bắt caller tự xử lý ngoại lệ giải mã. Nếu muốn từ chối byte không hợp lệ hoặc kiểm soát cách thay thế, dùng `CharsetDecoder`.
-- **Không có checked `UnsupportedEncodingException` trên overload này:** đối tượng `Charset` đã được cung cấp trực tiếp thay vì truyền một tên bảng mã dạng `String`.
-- **Không tự thay đổi bộ đệm:** gọi `toString(Charset)` không xóa byte, không reset, không đóng stream, và không ghi/biến đổi lại bytes đang có.
-- **Không phải API lấy bytes:** muốn bytes gốc, dùng `size()` và `toByteArray()`; `toString(Charset)` trả **text đã giải mã**.
+- **Class:** `java.io.ByteArrayOutputStream`, an `OutputStream` storing **byte** data in memory.
+- **Parameter:** `java.nio.charset.Charset`, e.g., `StandardCharsets.UTF_8` or `StandardCharsets.ISO_8859_1`.
+- **Return value:** `java.lang.String` containing characters obtained by decoding **all currently buffered bytes** of the stream.
+- **When `charset == null`:** throws `NullPointerException`.
+- **When input bytes are malformed or contain unmappable byte sequences:** the method **uses the Charset's default replacement string** instead of forcing callers to handle decoding exceptions. To reject invalid bytes or control replacement behavior, use `CharsetDecoder`.
+- **No checked `UnsupportedEncodingException` on this overload:** a `Charset` object is supplied directly instead of passing a `String` encoding name.
+- **Does not mutate the buffer:** calling `toString(Charset)` does not clear bytes, reset, close the stream, or rewrite/alter existing bytes.
+- **Not an API to retrieve raw bytes:** to get raw bytes, use `size()` and `toByteArray()`; `toString(Charset)` returns **decoded text**.
 
-Ví dụ ngắn trong một phương thức:
+Short example inside a method:
 
 ~~~java
 ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -33,49 +33,49 @@ String text = output.toString(StandardCharsets.UTF_8);
 System.out.println(text); // Java
 ~~~
 
-Đoạn trên cần import `ByteArrayOutputStream` và `StandardCharsets`; thuộc một phương thức có xử lý `IOException` nếu cần. Vì chữ `"Java"` chỉ chứa ASCII, nhiều bảng mã cũng có thể giải ra cùng ký tự; hãy dùng dữ liệu Unicode khi cần kiểm tra **đúng Charset**.
+This snippet requires importing `ByteArrayOutputStream` and `StandardCharsets`, placed in a method handling `IOException` if needed. Since `"Java"` contains only ASCII, several encodings can decode the same characters; use Unicode data when verifying **the exact Charset**.
 
-### Dòng dữ liệu là chuyển đổi **byte sang ký tự**
+### Data Flow Is **Bytes to Characters** Conversion
 
 ~~~text
-String (ký tự Unicode)
-   | getBytes(StandardCharsets.UTF_8) — MÃ HÓA
+String (Unicode characters)
+   | getBytes(StandardCharsets.UTF_8) — ENCODE
    v
 byte[] (UTF-8)
    | ByteArrayOutputStream.write(byte[])
    v
-ByteArrayOutputStream [các byte chưa được giải mã]
-   | toString(StandardCharsets.UTF_8) — GIẢI MÃ
+ByteArrayOutputStream [undecoded bytes]
+   | toString(StandardCharsets.UTF_8) — DECODE
    v
-String (ký tự Unicode)
+String (Unicode characters)
 ~~~
 
-`write(byte[])` chỉ chép **các byte** vào stream. Nó không đọc ngữ nghĩa văn bản và **không biết bytes thuộc UTF-8 hay ISO-8859-1**. Bảng mã chỉ có ý nghĩa khi một bước chuyển giữa byte và ký tự được thực hiện.
+`write(byte[])` simply copies **bytes** into the stream. It does not inspect text semantics and **does not know whether the bytes are UTF-8 or ISO-8859-1**. The encoding only takes effect when a conversion between bytes and characters occurs.
 
-**Quy tắc cơ bản:** bảng mã khi **giải mã** phải tương thích với bảng mã đã dùng để **mã hóa**. Nếu dữ liệu ban đầu là UTF-8, dùng `toString(StandardCharsets.UTF_8)`; đổi sang bảng mã khác không “tự sửa” bytes mà chỉ diễn giải chúng theo quy tắc khác.
+**Fundamental rule:** the encoding used to **decode** must be compatible with the encoding used to **encode**. If the original data is UTF-8, use `toString(StandardCharsets.UTF_8)`; switching to another encoding does not "fix" bytes, it merely interprets them under different rules.
 
-## 2. Hiểu đúng `size()`, `String.length()` và code point
+## 2. Understanding `size()`, `String.length()`, and Code Points Properly
 
-Với văn bản Unicode, ba đại lượng không nhất thiết bằng nhau:
+With Unicode text, three quantities are not necessarily equal:
 
-| Đại lượng | API thường dùng | Đơn vị đếm | Ví dụ văn bản `Aé🚀` |
+| Quantity | Typical API | Unit Counted | Example Text `Aé🚀` |
 | --- | --- | --- | --- |
-| Số byte UTF-8 | `output.size()` hoặc `getBytes(UTF_8).length` | Byte | **7** |
-| Độ dài Java String | `text.length()` | Đơn vị `char` UTF-16 | **4** |
-| Số Unicode code point | `text.codePointCount(0, text.length())` | Code point | **3** |
+| UTF-8 byte count | `output.size()` or `getBytes(UTF_8).length` | Bytes | **7** |
+| Java String length | `text.length()` | UTF-16 `char` units | **4** |
+| Unicode code point count | `text.codePointCount(0, text.length())` | Code points | **3** |
 
-Giải thích cho `Aé🚀`:
+Explanation for `Aé🚀`:
 
-- `A` có 1 byte trong UTF-8 và 1 `char` UTF-16.
-- `é` (U+00E9) có 2 byte UTF-8 và 1 `char` UTF-16.
-- `🚀` (U+1F680) có 4 byte UTF-8 và chiếm **2 `char` UTF-16** (một surrogate pair).
-- Tổng: 1 + 2 + 4 = **7 bytes**, 1 + 1 + 2 = **4 đơn vị `char`**, **3 code point**.
+- `A` takes 1 byte in UTF-8 and 1 UTF-16 `char`.
+- `é` (U+00E9) takes 2 UTF-8 bytes and 1 UTF-16 `char`.
+- `🚀` (U+1F680) takes 4 UTF-8 bytes and occupies **2 UTF-16 `char` units** (a surrogate pair).
+- Total: 1 + 2 + 4 = **7 bytes**, 1 + 1 + 2 = **4 `char` units**, **3 code points**.
 
-Vì vậy, **không** dùng `output.size()` để khẳng định số ký tự văn bản, và **không** dùng `String.length()` để dự đoán số byte lưu file hoặc gửi mạng. Với một charset khác, độ dài byte có thể khác dù chuỗi `String` vẫn giống hệt.
+Therefore, **do not** use `output.size()` to assert text character count, and **do not** use `String.length()` to predict file size or network byte length. Under another charset, byte lengths can differ even for the exact same `String`.
 
-## 3. Chương trình chạy được 1 — Giải mã UTF-8 và trả về String độc lập
+## 3. Runnable Program 1 — Decoding UTF-8 and Returning an Independent String
 
-Lưu **`ExplicitCharsetDemo.java`**:
+Save **`ExplicitCharsetDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -108,14 +108,14 @@ public class ExplicitCharsetDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 ExplicitCharsetDemo.java
 java ExplicitCharsetDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 equal=true
@@ -127,47 +127,47 @@ snapshot-still-equal=true
 updated-suffix=true
 ~~~
 
-Điều chương trình chứng minh:
+What the program proves:
 
-1. Dùng `getBytes(UTF_8)` để mã hóa và `toString(UTF_8)` để giải mã thu lại cùng nội dung. Việc dùng ký tự `é` và emoji đảm bảo thử nghiệm không chỉ là ASCII.
-2. `size()` đếm bytes (7), trong khi độ dài `String` là 4 `char` và có 3 code point.
-3. `new String(out.toByteArray(), StandardCharsets.UTF_8)` cho **nội dung** giống `out.toString(StandardCharsets.UTF_8)` khi giải mã cùng bytes theo cùng charset. Phương án `toByteArray` tạo bản sao byte[] trung gian, không cần thiết nếu mục tiêu duy nhất là tạo String.
-4. `decoded` là `String` đã trả về tại thời điểm giải mã. Khi `out.write(33)` thêm byte `!`, `decoded` **không tự thay đổi**, còn lần `toString(UTF_8)` tiếp theo quan sát bytes mới.
-5. `toString(Charset)` không có tác dụng reset stream; nội dung byte cũ vẫn tồn tại cho tới khi gọi `reset()` hoặc ngừng sử dụng instance.
+1. Using `getBytes(UTF_8)` to encode and `toString(UTF_8)` to decode recovers the exact same content. Including `é` and an emoji ensures the test goes beyond ASCII.
+2. `size()` counts bytes (7), whereas `String` length is 4 `char` units and 3 code points.
+3. `new String(out.toByteArray(), StandardCharsets.UTF_8)` yields the same **content** as `out.toString(StandardCharsets.UTF_8)` when decoding the same bytes with the same charset. `toByteArray` allocates an intermediate `byte[]` copy, unnecessary if the sole goal is creating a String.
+4. `decoded` is a `String` snapshot created at decode time. When `out.write(33)` appends the `!` byte, `decoded` **does not mutate**, while the next `toString(UTF_8)` call observes the new bytes.
+5. `toString(Charset)` does not reset the stream; existing bytes remain until `reset()` is called or the instance is discarded.
 
-**Lưu ý về cú pháp Unicode:** trong tệp nguồn, `\u00E9` và cặp `\uD83D\uDE80` được Java hiểu thành `é` và emoji. Việc dùng escape trong ví dụ giúp file nguồn dễ chạy ở nhiều môi trường console và vẫn cho cùng kết quả xác nhận.
+**Note on Unicode escapes:** in the source file, `\u00E9` and the pair `\uD83D\uDE80` are interpreted by Java as `é` and the emoji. Using escapes keeps examples easy to run across console environments with identical verification outcomes.
 
-## 4. So sánh bốn cách chuyển bytes sang văn bản
+## 4. Comparing Four Ways to Turn Bytes into Text
 
-| Cách viết | Charset dùng để giải mã | Xử lý lỗi tên charset | Khi nên dùng |
+| Syntax | Charset Used for Decoding | Charset Name Error Handling | When to Use |
 | --- | --- | --- | --- |
-| `out.toString(StandardCharsets.UTF_8)` | UTF-8 chỉ định tường minh | Không cần tra tên; không có checked `UnsupportedEncodingException` | **Ưu tiên** khi đã có `ByteArrayOutputStream`, Java 10+ |
-| `out.toString()` | Charset mặc định của runtime | Không nhận tham số | Chỉ khi định dạng dữ liệu **cố ý** phụ thuộc charset mặc định |
-| `out.toString("UTF-8")` | Charset được tìm theo tên `String` | Khai báo `throws UnsupportedEncodingException` | Tương thích code/API sử dụng tên bảng mã; thường kém rõ hơn object `Charset` |
-| `new String(out.toByteArray(), StandardCharsets.UTF_8)` | UTF-8 chỉ định tường minh | Không có checked `UnsupportedEncodingException` | Khi cũng cần xử lý/cất riêng byte[] hoặc không dùng overload của BAOS |
+| `out.toString(StandardCharsets.UTF_8)` | Explicit UTF-8 | No name lookup; no checked `UnsupportedEncodingException` | **Preferred** when you already have a `ByteArrayOutputStream`, Java 10+ |
+| `out.toString()` | Runtime default charset | Takes no parameter | Only when data format **intentionally** uses the default charset |
+| `out.toString("UTF-8")` | Charset looked up by `String` name | Declares `throws UnsupportedEncodingException` | Interoperating with code/APIs using string names; less clear than a `Charset` object |
+| `new String(out.toByteArray(), StandardCharsets.UTF_8)` | Explicit UTF-8 | No checked `UnsupportedEncodingException` | When you also need/store a separate `byte[]` copy or cannot use the BAOS overload |
 
-### Vì sao nên tránh dựa vào `toString()` không tham số?
+### Why Avoid Relying on Parameterless `toString()`?
 
-`toString()` dùng charset mặc định của môi trường chạy. Một số phiên bản và cấu hình JVM có quy tắc mặc định khác nhau; Java hiện đại thường mặc định UTF-8 nhưng ứng dụng vẫn có thể có những ngữ cảnh/cấu hình đặc biệt. Mã giao tiếp với HTTP, file, database, API hoặc protocol thường phải tuân theo **charset của dữ liệu**, chứ không phải đoán theo charset của máy.
+`toString()` uses the runtime environment's default charset. Different JVM versions and settings have different defaults; modern Java often defaults to UTF-8, yet applications can still encounter special contexts/configurations. Code talking to HTTP, files, databases, APIs, or protocols must obey **the data's charset**, not guess from the host machine's charset.
 
-Ví dụ, bytes vốn mã hóa ISO-8859-1 nhưng được đọc theo UTF-8 có thể tạo ký tự thay thế hoặc nội dung sai. Vì vậy trong mã cần tái lập kết quả và không phụ thuộc môi trường, nên chỉ định `StandardCharsets.UTF_8` hoặc Charset do protocol/metadata quy định.
+For instance, bytes originally encoded as ISO-8859-1 but read as UTF-8 can produce replacement characters or wrong content. Therefore, in code needing reproducible, environment-independent results, specify `StandardCharsets.UTF_8` or the protocol/metadata-mandated Charset.
 
-### `toString(String)` và `toString(Charset)` không giống nhau về chữ ký
+### `toString(String)` and `toString(Charset)` Differ in Signature
 
 ~~~java
 String a = out.toString(StandardCharsets.UTF_8);
 String b = out.toString("UTF-8");
 ~~~
 
-Đây là hai dòng minh họa khi `out` là BAOS, đặt trong phương thức xử lý được checked exception của overload thứ hai. Nội dung `a` và `b` **giống nhau** nếu dùng đúng cùng charset và bytes. Nhưng overload nhận chuỗi tên bảng mã có thể phải xử lý `UnsupportedEncodingException`; overload nhận object `Charset` thì không có checked exception đó.
+These two illustrative lines assume `out` is a BAOS inside a method able to handle the second overload's checked exception. The contents of `a` and `b` are **identical** given the same charset and bytes. However, the overload taking a string encoding name may require handling `UnsupportedEncodingException`; the overload taking a `Charset` object has no such checked exception.
 
-Trong Java 10+, dùng hằng `StandardCharsets.UTF_8` làm rõ hợp đồng và tránh lỗi chính tả của tên bảng mã. Nếu charset đến từ cấu hình động, hãy xác nhận/validate tên và hỗ trợ theo cơ chế `Charset` thích hợp, thay vì giả định mọi tên do người dùng nhập đều hợp lệ.
+In Java 10+, using `StandardCharsets.UTF_8` clarifies the contract and avoids encoding-name typos. If the charset comes from dynamic configuration, validate the name and allowed support via `Charset` mechanisms instead of assuming any user-provided string is valid.
 
-**Lưu ý overload và null:** `out.toString((Charset) null)` ném `NullPointerException`. Với code có overload nhận cả `String` và `Charset`, truyền literal `null` không kèm ép kiểu có thể gây **lời gọi mơ hồ lúc biên dịch**; không dùng `null` để biểu diễn “dùng charset mặc định”. Hãy chủ động gọi `toString()` nếu đúng là muốn default, hoặc chọn `Charset` cụ thể.
+**Note on overloads and null:** `out.toString((Charset) null)` throws `NullPointerException`. Because overloads exist for both `String` and `Charset`, passing an uncast `null` literal causes a **compile-time ambiguous call error**; never pass `null` to mean "use the default charset". Call `toString()` explicitly if default is genuinely intended, or pass a specific `Charset`.
 
-## 5. Chương trình chạy được 2 — Dùng sai Charset và so sánh overload
+## 5. Runnable Program 2 — Wrong Charset and Overload Comparison
 
-Lưu **`CharsetChoiceDemo.java`**:
+Save **`CharsetChoiceDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -205,14 +205,14 @@ public class CharsetChoiceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 CharsetChoiceDemo.java
 java CharsetChoiceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 correct=true
@@ -223,38 +223,38 @@ invalid-name=UnsupportedEncodingException
 null-charset=NullPointerException
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `"café"` mã hóa ISO-8859-1 sử dụng **một byte cho `é`**. Byte đó nếu diễn giải theo UTF-8 thì không tạo ra cùng chuỗi, ở ví dụ sẽ có ký tự thay thế U+FFFD.
-- `correct` và `out.toString("ISO-8859-1")` có nội dung giống nhau vì cả hai giải mã theo một charset.
-- Tên charset không được hỗ trợ ở overload `toString(String)` dẫn tới `UnsupportedEncodingException`, còn `(Charset) null` bị từ chối với `NullPointerException`.
-- Phương thức **không tự phát hiện dữ liệu ban đầu thuộc charset nào**. Chọn sai charset vẫn có thể trả về một `String` — nhưng là chuỗi sai nội dung.
+- `"café"` encoded in ISO-8859-1 uses **one byte for `é`**. Interpreting that byte as UTF-8 fails to produce the same string, yielding the replacement character U+FFFD in this example.
+- `correct` and `out.toString("ISO-8859-1")` have identical content because both decode with the same charset.
+- An unsupported charset name on `toString(String)` leads to `UnsupportedEncodingException`, while `(Charset) null` is rejected with `NullPointerException`.
+- The method **does not auto-detect which charset the data originally used**. Choosing the wrong charset still returns a `String`—just one with wrong content.
 
-Trong ứng dụng, nếu nhận bytes từ một hệ thống bên ngoài, cách chọn charset phải lấy từ hợp đồng API, HTTP `Content-Type` có charset (khi phù hợp), cấu hình file, hoặc định dạng chuẩn của dữ liệu. Không nên “thử nhiều charset và chọn chuỗi có vẻ đọc được” như một cam kết xử lý chính xác.
+In applications receiving bytes from an external system, obtain the charset from the API contract, HTTP `Content-Type` charset parameter (when applicable), file configuration, or the data's standard format. Avoid "trying multiple charsets and picking whichever looks readable" as a correctness guarantee.
 
-## 6. Byte không hợp lệ: `toString(Charset)` thay thế, không báo lỗi nghiêm ngặt
+## 6. Invalid Bytes: `toString(Charset)` Replaces Instead of Failing Strictly
 
-Javadoc nêu rõ `ByteArrayOutputStream.toString(Charset)` **luôn thay các chuỗi byte không hợp lệ hoặc không ánh xạ được bằng chuỗi thay thế mặc định của Charset**. Với UTF-8, trường hợp thường thấy là ký tự thay thế Unicode **U+FFFD**, hiển thị như `�`.
+The Javadoc explicitly states `ByteArrayOutputStream.toString(Charset)` **always replaces malformed-input and unmappable-character sequences with the Charset's default replacement string**. For UTF-8, that is typically the Unicode replacement character **U+FFFD**, shown as ``.
 
-Điều này hữu ích khi cần hiển thị văn bản tối đa có thể giải mã, nhưng **không** đủ nếu ứng dụng cần đảm bảo input chính xác 100%, chẳng hạn xác minh định dạng file, dữ liệu cần ký số hoặc protocol phải từ chối mọi byte UTF-8 sai.
+This is useful when displaying best-effort decoded text, yet **insufficient** when an application requires 100% valid input—such as file format verification, digitally signed data, or protocols that must reject every malformed UTF-8 byte.
 
-Ví dụ bytes:
+Example bytes:
 
 ~~~text
 41 C3 28 42
  A ?? (  B
 ~~~
 
-- `0x41` là `A` trong UTF-8.
-- `0xC3` yêu cầu byte tiếp theo phù hợp với chuỗi UTF-8 nhiều byte.
-- `0x28` là `(`, không phải continuation byte thích hợp của `0xC3`.
-- Khi giải mã bằng phương thức có chế độ thay thế, chuỗi ví dụ trở thành `A�(B`; xuất hiện **một U+FFFD trong trường hợp cụ thể này**.
+- `0x41` is `A` in UTF-8.
+- `0xC3` expects a valid continuation byte in a multi-byte UTF-8 sequence.
+- `0x28` is `(`, not a valid continuation byte for `0xC3`.
+- When decoded with a replacing method, the example string becomes `A(B`; **one U+FFFD** appears in this specific case.
 
-### Khi cần kiểm soát lỗi byte, dùng `CharsetDecoder`
+### When Strict Byte-Error Control Is Needed, Use `CharsetDecoder`
 
-`CharsetDecoder` cho phép tùy chỉnh xử lý `CodingErrorAction.REPORT`, `REPLACE` và `IGNORE` đối với malformed/unmappable input. Khi cấu hình `REPORT`, việc giải mã dữ liệu sai có thể ném `CharacterCodingException` (với ví dụ dưới, `MalformedInputException`).
+`CharsetDecoder` allows configuring `CodingErrorAction.REPORT`, `REPLACE`, and `IGNORE` for malformed/unmappable input. Under `REPORT`, decoding invalid data throws `CharacterCodingException` (in the example below, `MalformedInputException`).
 
-Cách làm rõ sự khác biệt:
+Illustrating the difference:
 
 ~~~java
 String permissive = out.toString(StandardCharsets.UTF_8);
@@ -266,13 +266,13 @@ String strict = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ~~~
 
-Đây là **đoạn minh họa trong method**; `out` là BAOS, cần import `ByteBuffer`, `CodingErrorAction`, `StandardCharsets` và xử lý `CharacterCodingException`. Ở nhánh strict, kết quả chỉ được trả nếu bytes hợp lệ theo các quy tắc decoder.
+This is an **illustrative snippet inside a method**; `out` is a BAOS, requiring imports for `ByteBuffer`, `CodingErrorAction`, `StandardCharsets`, and handling `CharacterCodingException`. On the strict branch, a result is returned only if the bytes satisfy all decoder rules.
 
-**Đừng nhầm sự thay thế với validation thành công:** từ việc `out.toString(UTF_8)` không ném exception **không thể kết luận** bytes là UTF-8 hợp lệ. Nó có thể đã chèn ký tự thay thế và làm mất khả năng phục hồi nội dung gốc.
+**Do not mistake replacement for validation success:** `out.toString(UTF_8)` throwing no exception **never proves** the bytes are valid UTF-8. It may have inserted replacement characters and lost the ability to recover the original input.
 
-## 7. Chương trình chạy được 3 — So sánh thay thế và từ chối byte sai
+## 7. Runnable Program 3 — Comparing Replacement vs. Rejecting Bad Bytes
 
-Lưu **`MalformedInputDemo.java`**:
+Save **`MalformedInputDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -307,7 +307,7 @@ public class MalformedInputDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 10 MalformedInputDemo.java
@@ -322,30 +322,30 @@ replacement-count=1
 strict-error=MalformedInputException
 ~~~
 
-Ở đây, `toString(UTF_8)` trả chuỗi có một U+FFFD đúng như dự đoán. `CharsetDecoder` ở chế độ `REPORT` ném `MalformedInputException` để caller xác định input sai, thay vì âm thầm sử dụng nội dung đã thay ký tự.
+Here, `toString(UTF_8)` returns a string containing one U+FFFD as expected. `CharsetDecoder` in `REPORT` mode throws `MalformedInputException` so callers identify invalid input rather than silently consuming substituted text.
 
-Trong dự án, nên quyết định rõ một trong hai chính sách:
+In projects, explicitly decide between two policies:
 
-1. **Hiển thị/phục hồi tối đa:** chấp nhận replacement, nhưng hiểu rằng nội dung đã có thể mất thông tin.
-2. **Kiểm tra nghiêm ngặt:** từ chối malformed/unmappable input, báo lỗi với thông tin hữu ích và không sử dụng dữ liệu như thể hoàn toàn hợp lệ.
+1. **Best-effort display/recovery:** accept replacement, understanding content information may be lost.
+2. **Strict validation:** reject malformed/unmappable input, report meaningful errors, and never treat corrupted data as fully valid.
 
-Không nên dùng `String.contains("\uFFFD")` như cơ chế validation chắc chắn: ký tự U+FFFD có thể đã xuất hiện **hợp lệ trong dữ liệu gốc**. Khi cần biết decoder có gặp byte sai hay không, hãy dùng chế độ `REPORT` và xử lý exception.
+Do not use `String.contains("\uFFFD")` as a reliable validation mechanism: `U+FFFD` could already appear **validly in the original data**. When you need to know whether the decoder encountered bad bytes, use `REPORT` mode and handle the exception.
 
-## 8. `ByteArrayOutputStream` có thể ghi tiếp, `reset` và `close`
+## 8. `ByteArrayOutputStream` Supports Appending, `reset`, and `close`
 
-`ByteArrayOutputStream` là stream trong bộ nhớ. Nó không phải socket hay file stream cần flush/close để đảm bảo những byte đã ghi xuất hiện trong bộ đệm nội bộ. Các phương thức quan trọng:
+`ByteArrayOutputStream` is an in-memory stream. Unlike a socket or file stream, it does not require flushing/closing to make written bytes appear in its internal buffer. Important methods:
 
-- `write(...)`: thêm byte vào phần dữ liệu đang có.
-- `size()`: trả số byte hiện đang có.
-- `toString(Charset)`: giải mã bytes hiện có và trả một `String` mới về **nội dung**; không tự tiêu thụ bytes.
-- `toByteArray()`: trả **một bản sao byte[] mới** của nội dung hiện có, không phải reference trực tiếp tới bộ đệm nội bộ.
-- `reset()`: đặt số byte hợp lệ về 0, cho phép tái sử dụng buffer đã cấp phát; String đã tạo từ lần giải mã trước không bị sửa.
-- `flush()`: với chính `ByteArrayOutputStream`, không cần dùng để làm bytes xuất hiện trong bộ nhớ; byte đã ghi có thể đọc được ngay.
-- `close()`: theo hợp đồng lớp này, **không có tác dụng**. Kể cả sau khi đóng, các thao tác của BAOS vẫn có thể được gọi mà không gây `IOException` chỉ vì nó đã close.
+- `write(...)`: appends bytes to existing data.
+- `size()`: returns the current byte count.
+- `toString(Charset)`: decodes existing bytes and returns a new `String` of **the content**; does not consume bytes.
+- `toByteArray()`: returns **a new `byte[]` copy** of current content, not a direct reference to the internal buffer.
+- `reset()`: resets the valid byte count to 0, letting the allocated buffer be reused; Strings created from earlier decodes are unaffected.
+- `flush()`: for `ByteArrayOutputStream` itself, not needed to make bytes visible in memory; written bytes are readable immediately.
+- `close()`: per this class's contract, **has no effect**. Even after closing, BAOS operations can still be called without throwing `IOException` solely from being closed.
 
-Không khái quát hành vi `close()` vô tác dụng cho mọi `OutputStream`. Với file/socket output, đóng stream thường giải phóng tài nguyên và ngăn tiếp tục sử dụng. Đó là đặc điểm riêng của BAOS.
+Do not generalize this no-op `close()` behavior to other `OutputStream` classes. For file/socket output, closing releases resources and prevents further use. That behavior is specific to BAOS.
 
-### String trả về là ảnh chụp nội dung ký tự, không phải live view
+### The Returned String Is a Snapshot of Character Content, Not a Live View
 
 ~~~java
 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -358,11 +358,11 @@ System.out.println(first);                           // A
 System.out.println(out.toString(StandardCharsets.UTF_8)); // AB
 ~~~
 
-Đây là đoạn minh họa trong method, cần import tương ứng. `first` là một `String` immutable đã được tạo; nó không thay đổi khi BAOS nhận thêm byte. Mỗi lần muốn nhìn thấy dữ liệu mới, gọi giải mã lại **sau khi bytes mới đã được ghi đủ**.
+This is an illustrative snippet inside a method, needing appropriate imports. `first` is an already created immutable `String`; it does not change when BAOS receives more bytes. Each time you want to observe newly written data, decode again **after all new bytes have been written**.
 
-## 9. Chương trình chạy được 4 — Snapshot, reset, flush và close
+## 9. Runnable Program 4 — Snapshot, Reset, Flush, and Close
 
-Lưu **`BufferLifecycleDemo.java`**:
+Save **`BufferLifecycleDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -392,14 +392,14 @@ public class BufferLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 BufferLifecycleDemo.java
 java BufferLifecycleDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 first=one
@@ -409,65 +409,65 @@ after-reset-text-empty=true
 after-close=new!
 ~~~
 
-Điều cần nhớ:
+Points to remember:
 
-- `first` vẫn bằng `"one"` dù BAOS đã nhận thêm bytes.
-- `reset()` làm dữ liệu đang có của BAOS trở về rỗng, không thay đổi `first`.
-- `flush`/`close` trên BAOS trong ví dụ không ngăn việc ghi tiếp; riêng BAOS có hợp đồng này.
-- `write('!')` viết byte có giá trị 33, phù hợp vì `!` là một ký tự ASCII. Với một ký tự Unicode bất kỳ, **không** dùng `write(int)` một lần rồi mong nó tự mã hóa UTF-8; hãy mã hóa bằng `String.getBytes(Charset)` hoặc `OutputStreamWriter`.
+- `first` stays `"one"` even after BAOS receives additional bytes.
+- `reset()` empties BAOS's current data without altering `first`.
+- `flush`/`close` on BAOS in the example do not block subsequent writes; BAOS specifically has this contract.
+- `write('!')` writes byte value 33, which works because `!` is an ASCII character. For arbitrary Unicode characters, **never** pass a character to `write(int)` once expecting automatic UTF-8 encoding; encode via `String.getBytes(Charset)` or `OutputStreamWriter`.
 
-## 10. Khi bytes đến từ `OutputStreamWriter`, cần flush writer đúng thời điểm
+## 10. When Bytes Come from `OutputStreamWriter`, Flush the Writer at the Right Time
 
-Nhiều chương trình không tự có `byte[]`, mà dùng một `Writer` để ghi ký tự vào `ByteArrayOutputStream`:
+Many programs do not hold a `byte[]` directly, instead writing characters via a `Writer` into a `ByteArrayOutputStream`:
 
 ~~~java
 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 Writer writer = new OutputStreamWriter(bytes, StandardCharsets.UTF_8);
 
 writer.write("Xin chào");
-// Cần writer.flush() hoặc writer.close() trước khi coi bytes là hoàn chỉnh.
+// Need writer.flush() or writer.close() before treating bytes as complete.
 writer.flush();
 
 String result = bytes.toString(StandardCharsets.UTF_8);
 ~~~
 
-Đây là đoạn minh họa trong method, cần import `Writer`, `OutputStreamWriter`, `ByteArrayOutputStream` và `StandardCharsets`. `OutputStreamWriter` mã hóa ký tự thành bytes và có thể giữ kết quả trong bộ đệm nội bộ. Nếu còn một `BufferedWriter` bọc phía ngoài, còn thêm một tầng buffering nữa.
+This is an illustrative snippet inside a method, needing `Writer`, `OutputStreamWriter`, `ByteArrayOutputStream`, and `StandardCharsets` imports. `OutputStreamWriter` encodes characters into bytes and can buffer output internally. If a `BufferedWriter` wraps it on the outside, there is an additional buffering layer.
 
-**Vì vậy:** `BAOS.toString(Charset)` chỉ giải mã những bytes **thực sự đã đến BAOS**. Nó **không tự gọi `flush()` trên writer bên trên** và không biết writer đang giữ phần dữ liệu nào. Nếu decode trước khi writer flush, kết quả có thể rỗng hoặc thiếu đoạn cuối.
+**Therefore:** `BAOS.toString(Charset)` only decodes bytes **that have actually reached BAOS**. It **does not automatically call `flush()` on the upstream writer** and knows nothing about data buffered in the writer. Decoding before flushing can yield an empty string or miss trailing text.
 
-Quy trình an toàn khi kết thúc một thông điệp:
+Safe workflow when finishing a message:
 
 ~~~text
 Writer.write(text)
      |
-     | flush() tại ranh giới cần thấy output
+     | flush() at the boundary where output must be visible
      v
-ByteArrayOutputStream đã có đủ bytes
+ByteArrayOutputStream has all bytes
      |
-     | toString(cùng Charset)
+     | toString(same Charset)
      v
 String
 ~~~
 
-Nếu chính phương thức sở hữu writer và sắp kết thúc, `try-with-resources` có thể đóng writer (đóng writer flush theo hợp đồng). BAOS vẫn có thể giải mã bytes sau khi writer đóng vì `BAOS.close()` không có tác dụng. Nếu writer là tài nguyên do caller sở hữu, **không tự ý đóng**; flush theo giao thức mà caller quy định.
+If the method itself owns the writer and is finishing, `try-with-resources` closes the writer (closing a writer flushes per contract). BAOS can still decode bytes after the writer closes because `BAOS.close()` is a no-op. If the writer is owned by a caller, **do not close it unilaterally**; flush according to the caller's protocol.
 
-### Lưu ý khi dữ liệu được chia thành nhiều chunk
+### Note When Data Arrives in Multiple Chunks
 
-Với UTF-8, một ký tự Unicode có thể cần 2, 3 hoặc 4 bytes. Nếu mới nhận **một phần** bytes rồi gọi `toString(UTF_8)`, phương thức sẽ giải mã theo số bytes hiện có và có thể chèn ký tự thay thế cho chuỗi chưa hoàn chỉnh.
+In UTF-8, a Unicode character can take 2, 3, or 4 bytes. Calling `toString(UTF_8)` after receiving only **part** of the bytes decodes what is currently in the buffer and can insert replacement characters for incomplete sequences.
 
-Ví dụ ký tự `€` (U+20AC) có các byte UTF-8:
+For example, the `€` character (U+20AC) has UTF-8 bytes:
 
 ~~~text
 E2 82 AC
 ~~~
 
-Nếu BAOS chỉ đang có `E2`, `toString(UTF_8)` không thể biết hai byte tiếp theo sẽ đến sau; nó giải mã **toàn bộ buffer hiện tại** và có thể tạo `�`. Khi ghi tiếp `82 AC` rồi giải mã lại **toàn bộ ba bytes**, kết quả là `€`. String từ lần giải mã chưa đủ bytes không tự được sửa.
+If BAOS only holds `E2`, `toString(UTF_8)` cannot know two more bytes are coming later; it decodes **the entire current buffer** and can produce ``. After writing `82 AC` and decoding **all three bytes** again, the result is `€`. The String from the incomplete-byte decode is not retroactively fixed.
 
-**Không dùng `toString(Charset)` như một decoder giữ trạng thái giữa các chunk.** Nếu giao thức thực sự cần chuyển bytes thành ký tự **trong lúc streaming**, hãy dùng `CharsetDecoder` với `ByteBuffer`/`CharBuffer` và cơ chế giữ byte chưa hoàn chỉnh phù hợp, hoặc `InputStreamReader`/`BufferedReader` cho luồng text. Nếu chỉ cần nội dung sau khi nhận xong, chờ đủ thông điệp rồi `toString(Charset)`.
+**Do not use `toString(Charset)` as a stateful decoder across chunks.** If a protocol genuinely needs bytes converted to characters **while streaming**, use `CharsetDecoder` with `ByteBuffer`/`CharBuffer` and proper incomplete-byte retention, or `InputStreamReader`/`BufferedReader` for text streams. If you only need the text once reception finishes, wait for the complete message and then call `toString(Charset)`.
 
-## 11. Chương trình chạy được 5 — Flush và byte UTF-8 chưa hoàn chỉnh
+## 11. Runnable Program 5 — Flush and Incomplete UTF-8 Bytes
 
-Lưu **`ChunkedEncodingDemo.java`**:
+Save **`ChunkedEncodingDemo.java`**:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -506,14 +506,14 @@ public class ChunkedEncodingDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 10 ChunkedEncodingDemo.java
 java ChunkedEncodingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 before-flush-size=0
@@ -524,21 +524,21 @@ completed-euro=true
 saved-partial-unchanged=true
 ~~~
 
-Phân tích:
+Analysis:
 
-1. Trong thử nghiệm cụ thể, buffer 128 ký tự giữ nội dung `"Aé🚀"` nên BAOS chưa có bytes trước `flush`. **Không suy ra rằng writer luôn giữ mọi dữ liệu cho tới flush**: khi buffer đầy, writer có thể ghi xuống trước.
-2. Sau `writer.flush()`, BAOS có 7 bytes mã hóa UTF-8 và giải mã lại chính xác.
-3. Lúc chỉ có `E2`, kết quả chứa U+FFFD vì chuỗi UTF-8 chưa đủ.
-4. Khi thêm `82 AC`, cả ba bytes cùng tồn tại và giải mã ra `€`.
-5. `partial` vẫn chứa ký tự thay thế của **lần giải mã trước**, không cập nhật theo lần ghi thêm.
+1. In this specific test, a 128-character buffer holds `"Aé🚀"` so BAOS has no bytes before `flush`. **Do not infer that a writer always holds all data until flush**: once a buffer fills, the writer writes downstream earlier.
+2. After `writer.flush()`, BAOS holds 7 UTF-8 bytes and decodes back accurately.
+3. When only `E2` is present, the result contains U+FFFD because the UTF-8 sequence is incomplete.
+4. Once `82 AC` are added, all three bytes are present together and decode to `€`.
+5. `partial` still contains the replacement character from **the previous decode call**, unaffected by subsequent writes.
 
-Trong hệ thống nhận byte từ socket/HTTP, **ranh giới chunk mạng không nhất thiết là ranh giới ký tự Unicode**. Phải biết khi nào payload đã đủ hoặc dùng decoder streaming đúng cách, tránh giải mã riêng từng chunk rồi nối String theo phương pháp làm mất ký tự.
+In systems receiving bytes from sockets/HTTP, **network chunk boundaries do not align with Unicode character boundaries**. Know when the full payload has arrived or use a streaming decoder properly, avoiding decoding chunks individually and concatenating Strings in a way that corrupts characters.
 
-## 12. Áp dụng vào API và luồng dữ liệu thực tế
+## 12. Applying to Real-World APIs and Data Flows
 
-### Mẫu tạo chuỗi từ writer được sở hữu trong cùng phương thức
+### Pattern: Creating a String from a Method-Owned Writer
 
-Nếu một phương thức chủ động tạo `OutputStreamWriter` để ghi văn bản rồi cần kết quả dưới dạng `String`:
+If a method creates an `OutputStreamWriter` to write text and then needs the result as a `String`:
 
 ~~~java
 static String render(String value) throws IOException {
@@ -553,109 +553,109 @@ static String render(String value) throws IOException {
 }
 ~~~
 
-Đây là **phương thức minh họa**, cần import `IOException`, `ByteArrayOutputStream`, `Writer`, `OutputStreamWriter` và `StandardCharsets`. Sau `try-with-resources`, writer đã được đóng theo hợp đồng và các bytes đã được chuyển tới BAOS. Vì BAOS có thể đọc sau khi close, `toString(UTF_8)` lấy được nội dung cuối.
+This is an **illustrative method**, needing `IOException`, `ByteArrayOutputStream`, `Writer`, `OutputStreamWriter`, and `StandardCharsets` imports. After `try-with-resources`, the writer is closed per contract and all bytes have been pushed to BAOS. Because BAOS remains readable after close, `toString(UTF_8)` retrieves the final content.
 
-Trong trường hợp **chỉ muốn tạo String từ String**, không cần vòng chuyển mã vòng quanh như thế; ví dụ này dùng để minh họa luồng mã hóa trong API chỉ cho phép ghi vào `OutputStream`.
+When you **only want a String from a String**, such a round-trip encoding loop is unnecessary; this example illustrates the encoding flow for APIs that only write to an `OutputStream`.
 
-### Kết quả là dữ liệu nhị phân thì không dùng `toString(Charset)`
+### When the Result Is Binary Data, Never Use `toString(Charset)`
 
-Nếu BAOS chứa một file ZIP, PNG, PDF, dữ liệu nén hoặc dữ liệu mã hóa, **đừng tự động gọi `toString(UTF_8)`**. Những bytes đó không có hợp đồng là văn bản UTF-8 nên có thể bị thay thế và mất dữ liệu khi biến thành String.
+If BAOS holds a ZIP, PNG, PDF, compressed payload, or encrypted data, **never call `toString(UTF_8)`**. Those bytes have no UTF-8 text contract and will undergo replacement and corruption if converted to String.
 
-Giữ dưới dạng byte[]:
+Keep them as `byte[]`:
 
 ~~~java
 byte[] content = output.toByteArray();
 ~~~
 
-Đây là đoạn trong phương thức khi `output` là BAOS. `toByteArray()` trả bytes copy để có thể ghi file hoặc gửi bằng API nhận binary. Chỉ giải mã text khi dữ liệu được xác định là text và biết Charset.
+This snippet is inside a method where `output` is a BAOS. `toByteArray()` returns a copied byte array ready to write to a file or pass to binary APIs. Only decode text when the data is confirmed to be text and its Charset is known.
 
-### API trả text: mô tả Charset rõ ràng
+### APIs Returning Text: Document Charset Clearly
 
-Một phương thức tốt nên ghi rõ nguồn dữ liệu, Charset và chính sách với byte lỗi. Ví dụ:
+A well-designed method clearly specifies data source, Charset, and invalid-byte policy. For example:
 
-- “Đọc payload theo UTF-8; malformed input bị từ chối” → cần decoder cấu hình `REPORT` hoặc parser có contract tương ứng, **không chỉ** `toString(UTF_8)`.
-- “Hiển thị tối đa nội dung, thay byte không hợp lệ” → `toString(UTF_8)` có hành vi replacement phù hợp, nhưng caller phải chấp nhận khả năng mất thông tin.
-- “Mã hóa lại để lưu file” → dùng cùng Charset khi encode/decode; cân nhắc newline, normalization và format của tệp.
+- "Read payload as UTF-8; malformed input is rejected" → requires a `REPORT`-configured decoder or contract-matched parser, **not just** `toString(UTF_8)`.
+- "Display maximum content, replacing invalid bytes" → `toString(UTF_8)` has matching replacement behavior, provided callers accept potential data loss.
+- "Re-encode to save to file" → use the matching Charset on encode/decode; consider newlines, normalization, and file format.
 
-Không nên nhầm **charset** với **phông chữ hiển thị**. Chuỗi `String` đã giải mã đúng có thể vẫn hiển thị khác nhau theo font/console, nhưng đó không nhất thiết là lỗi decode.
+Do not confuse **charset** with **display font**. A properly decoded `String` may still render differently across fonts/consoles, which is not necessarily a decoding bug.
 
-## 13. Bảng lỗi phổ biến và cách xử lý
+## 13. Common Errors and Fixes Table
 
-| Lỗi / ngộ nhận | Hậu quả | Cách xử lý |
+| Mistake / Misconception | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `out.toString()` khi bytes theo UTF-8 nhưng runtime có charset khác | Có thể ra ký tự sai | Dùng `out.toString(StandardCharsets.UTF_8)` |
-| Dùng `toString(ISO_8859_1)` cho bytes vốn mã hóa UTF-8 | Chuỗi bị diễn giải sai, có thể thành văn bản lỗi | Dùng đúng Charset nguồn |
-| Tưởng `toString(Charset)` sẽ ném khi UTF-8 sai | Có thể âm thầm chèn replacement | Dùng `CharsetDecoder` với `CodingErrorAction.REPORT` nếu cần strict |
-| Tưởng `toString(Charset)` phát hiện Charset của dữ liệu | Không có cơ chế auto-detect được bảo đảm | Charset phải đến từ hợp đồng/metadata |
-| Gọi decode khi `OutputStreamWriter` chưa flush | BAOS có thể chưa chứa đủ bytes | Flush/close writer theo ownership và ranh giới dữ liệu |
-| Giải mã riêng từng chunk UTF-8 và nối text | Ký tự đa byte cắt giữa chunks có thể trở thành `�` | Đợi đủ bytes hoặc dùng decoder streaming |
-| Tưởng `out.size()` là số ký tự | Sai với UTF-8 và surrogate pair | Phân biệt byte, UTF-16 `char` và code point |
-| Tưởng `toString(Charset)` làm rỗng buffer | Lần đọc sau vẫn có dữ liệu cũ | `reset()` nếu muốn bỏ byte hiện có |
-| Tưởng String vừa giải mã là live view của buffer | String cũ không tự cập nhật khi BAOS ghi thêm | Gọi decode lại nếu muốn nội dung mới |
-| Tưởng `close` của BAOS ngăn `write` tiếp | BAOS có hợp đồng đặc biệt: `close` không tác dụng | Không áp dụng suy luận này cho FileOutputStream/SocketOutputStream |
-| Dùng tên bảng mã dạng String mà không xử lý checked exception | `toString(String)` có `UnsupportedEncodingException` | Ưu tiên object `StandardCharsets.UTF_8` |
-| Truyền `(Charset) null` | `NullPointerException` | Cung cấp Charset hợp lệ |
-| Biến dữ liệu nhị phân tùy ý thành String | Replacement làm mất dữ liệu, không còn đảm bảo roundtrip | Giữ binary dưới dạng `byte[]` |
-| So sánh output console và kết luận Charset sai | Font/terminal cũng có thể ảnh hưởng biểu diễn | Kiểm tra bằng `String.equals`, bytes hoặc code point |
-| Dựa vào replacement để xác nhận input hợp lệ | Có thể mất dữ liệu mà không phát sinh exception | Giải mã strict với `CharsetDecoder` khi cần kiểm soát |
+| Calling `out.toString()` when bytes are UTF-8 while runtime has another charset | Can produce wrong characters | Use `out.toString(StandardCharsets.UTF_8)` |
+| Calling `toString(ISO_8859_1)` on UTF-8 encoded bytes | String is misinterpreted, producing garbled text | Use the exact source Charset |
+| Thinking `toString(Charset)` throws on bad UTF-8 | Can silently insert replacements | Use `CharsetDecoder` with `CodingErrorAction.REPORT` if strictness is required |
+| Thinking `toString(Charset)` detects the data's Charset | No guaranteed auto-detection exists | Charset must come from contract/metadata |
+| Decoding before `OutputStreamWriter` flushes | BAOS may not contain all bytes yet | Flush/close writer per ownership and data boundaries |
+| Decoding individual UTF-8 chunks and concatenating text | Multi-byte characters split across chunks turn into `` | Wait for complete bytes or use a streaming decoder |
+| Thinking `out.size()` equals character count | Wrong for UTF-8 and surrogate pairs | Distinguish bytes, UTF-16 `char`s, and code points |
+| Thinking `toString(Charset)` empties the buffer | Subsequent reads still see old data | Call `reset()` to discard existing bytes |
+| Thinking the decoded String is a live view of the buffer | Old String does not update as BAOS receives more writes | Decode again if updated content is needed |
+| Thinking `BAOS.close()` prevents further `write` calls | BAOS has a special contract: `close` is a no-op | Do not apply this assumption to FileOutputStream/SocketOutputStream |
+| Using string encoding names without handling checked exceptions | `toString(String)` declares `UnsupportedEncodingException` | Prefer the `StandardCharsets.UTF_8` object |
+| Passing `(Charset) null` | `NullPointerException` | Supply a valid Charset |
+| Turning arbitrary binary data into a String | Replacement corrupts data, breaking round-trip | Keep binary data as `byte[]` |
+| Looking at console output and blaming Charset | Fonts/terminals also affect rendering | Verify using `String.equals`, bytes, or code points |
+| Relying on absence of exceptions/replacement to validate input | Data loss can occur without an exception | Decode strictly with `CharsetDecoder` when validation is needed |
 
-## 14. Checklist kiểm thử cho dự án
+## 14. Project Testing Checklist
 
-Khi review một lời gọi `ByteArrayOutputStream.toString(charset)`, hãy kiểm tra:
+When reviewing a `ByteArrayOutputStream.toString(charset)` call, check:
 
-1. **Dữ liệu có thực sự là text không?** Nếu là binary, không dùng decode.
-2. **Nguồn byte dùng charset nào?** Có khai báo trong protocol/file metadata không? Có trùng Charset được dùng giải mã không?
-3. **Mã nguồn có dùng hằng `StandardCharsets`?** Tránh tên charset dạng chuỗi hoặc phụ thuộc charset mặc định nếu không cần.
-4. **Đầu vào có Unicode ngoài ASCII?** Test ký tự có dấu và code point ngoài BMP, không chỉ `"hello"`.
-5. **Có trường hợp byte malformed hoặc incomplete không?** Chọn replacement hay strict rejection cho đúng domain.
-6. **BAOS nhận dữ liệu từ Writer chưa flush không?** Đặt điểm flush/close phù hợp.
-7. **Có giải mã trước khi nhận đủ payload không?** Với UTF-8, chuỗi nhiều byte có thể bị cắt theo chunk.
-8. **Có nhầm đơn vị đếm không?** Kiểm tra số byte và số ký tự bằng phép đo khác nhau.
-9. **Cần dữ liệu mới sau khi `write` hoặc `reset`?** String trước đó là snapshot, không tự cập nhật.
-10. **Đích tương tác có yêu cầu độ tin cậy không?** `BAOS.toString(Charset)` không xác nhận bytes đã truyền mạng hay được ghi bền vững; nó chỉ decode nội dung trong memory.
-11. **Có mã hóa cùng Charset khi roundtrip không?** Với charset không biểu diễn mọi ký tự, `String.getBytes(Charset)` cũng có thể thay thế ký tự không ánh xạ được; chọn Charset phù hợp hoặc encoder strict khi yêu cầu toàn vẹn.
-12. **Test có phụ thuộc charset mặc định của máy không?** Nếu cần kết quả lặp lại, chỉ định Charset ở cả chiều encode/decode.
+1. **Is the data truly text?** If binary, do not decode it.
+2. **Which charset produced the bytes?** Is it declared in protocol/file metadata? Does it match the Charset used to decode?
+3. **Does the code use `StandardCharsets` constants?** Avoid string charset names or unnecessary default-charset dependence.
+4. **Does test input include non-ASCII Unicode?** Test accented letters and non-BMP code points, not just `"hello"`.
+5. **Are malformed or incomplete byte cases covered?** Pick replacement or strict rejection to fit the domain.
+6. **Does BAOS receive bytes from an unflushed Writer?** Place flush/close at the right point.
+7. **Could decoding occur before the full payload arrives?** For UTF-8, multi-byte sequences can be split across chunks.
+8. **Are counting units confused?** Check byte length and character length with separate measurements.
+9. **Is updated data needed after `write` or `reset`?** Prior Strings are snapshots and do not auto-update.
+10. **Does the target interaction require durability guarantees?** `BAOS.toString(Charset)` does not verify network transmission or disk persistence; it only decodes in-memory content.
+11. **Does round-tripping encode with the same Charset?** For charsets unable to represent all characters, `String.getBytes(Charset)` can also replace unmappable characters; choose a suitable Charset or strict encoder when integrity is mandatory.
+12. **Do tests depend on the machine's default charset?** For repeatable outcomes, specify Charset on both encode and decode sides.
 
-Đối với unit test Java, nên so sánh nội dung bằng `assertEquals(expected, actual)` hoặc `String.equals`, không dựa vào việc in emoji có hiển thị chính xác trên mọi terminal. Với byte không hợp lệ, test strict decoder bằng ngoại lệ cụ thể/nhóm `CharacterCodingException`.
+In Java unit tests, compare content using `assertEquals(expected, actual)` or `String.equals`, rather than relying on emojis rendering properly on every terminal. For invalid bytes, test strict decoders against the specific exception or `CharacterCodingException` family.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` nhận byte[] hay String làm tham số? Nó trả về kiểu nào?
-2. Phương thức này được giới thiệu ở Java mấy và hiện có còn được hỗ trợ không?
-3. Nếu ghi bytes ISO-8859-1 rồi gọi `toString(UTF_8)`, có luôn nhận đúng text không?
-4. Nếu payload `Aé🚀` được mã hóa UTF-8, số byte, số `char` và số code point lần lượt là bao nhiêu?
-5. `out.toString(StandardCharsets.UTF_8)` có reset hoặc đóng `out` không?
-6. Sau khi tạo `String first = out.toString(UTF_8)`, nếu ghi thêm bytes, `first` có tự cập nhật không?
-7. Khi UTF-8 chứa byte không hợp lệ, `toString(UTF_8)` có buộc ném `MalformedInputException` không? Muốn từ chối nghiêm ngặt thì dùng gì?
-8. `out.toString("UTF-8")` khác `out.toString(StandardCharsets.UTF_8)` về loại tham số/checked exception như thế nào?
-9. Tại sao cần `writer.flush()` trước `out.toString(UTF_8)` nếu dữ liệu đang nằm trong `BufferedWriter`?
-10. Vì sao không nên giải mã từng TCP chunk UTF-8 độc lập rồi nối các String?
-11. `ByteArrayOutputStream.close()` có cấm tiếp tục `write` không?
-12. Khi stream chứa PDF/PNG dưới dạng bytes, nên dùng `toString(UTF_8)` hay `toByteArray()`?
+1. Does `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` take `byte[]` or `String` as a parameter? What type does it return?
+2. Which Java version introduced this method, and is it still supported today?
+3. If ISO-8859-1 bytes are written and then `toString(UTF_8)` is called, will it always return the exact text?
+4. If payload `Aé🚀` is encoded in UTF-8, what are the byte count, `char` count, and code point count?
+5. Does `out.toString(StandardCharsets.UTF_8)` reset or close `out`?
+6. After `String first = out.toString(UTF_8)`, if more bytes are written, does `first` update automatically?
+7. When UTF-8 contains invalid bytes, does `toString(UTF_8)` always throw `MalformedInputException`? What should be used for strict rejection?
+8. How do `out.toString("UTF-8")` and `out.toString(StandardCharsets.UTF_8)` differ in parameter type / checked exceptions?
+9. Why is `writer.flush()` needed before `out.toString(UTF_8)` if data sits in a `BufferedWriter`?
+10. Why shouldn't you decode each TCP UTF-8 chunk independently and concatenate the Strings?
+11. Does `ByteArrayOutputStream.close()` forbid subsequent `write` calls?
+12. When the stream holds PDF/PNG bytes, should you use `toString(UTF_8)` or `toByteArray()`?
 
-**Đáp án:**
+**Answers:**
 
-1. Nhận một `Charset`, không nhận byte[]/String; trả về `String`.
-2. Java 10; vẫn là API hiện hành.
-3. Không. Phải giải mã theo charset đã mã hóa hoặc theo hợp đồng dữ liệu.
-4. 7 bytes, 4 đơn vị `char` UTF-16, 3 code point.
-5. Không; nó chỉ giải mã bytes hiện có.
-6. Không; String là kết quả đã được tạo, không phải view sống.
-7. Không; overload này dùng replacement. Dùng `CharsetDecoder` cấu hình `CodingErrorAction.REPORT` khi muốn từ chối.
-8. Bản nhận tên `String` khai báo `UnsupportedEncodingException`; bản nhận `Charset` không có checked exception đó.
-9. Vì writer có thể giữ bytes trong buffer chưa chuyển xuống BAOS; decode quá sớm sẽ thấy nội dung thiếu.
-10. Một ký tự UTF-8 có thể bị cắt giữa các chunk; giải mã từng phần có thể chèn U+FFFD không phục hồi được.
-11. Không; close của riêng BAOS là no-op theo hợp đồng.
-12. `toByteArray()` để giữ đúng bytes của dữ liệu nhị phân.
+1. It accepts a `Charset`, not `byte[]`/`String`; it returns `String`.
+2. Java 10; it remains a current API.
+3. No. It must be decoded with the encoding used to encode it or per the data contract.
+4. 7 bytes, 4 UTF-16 `char` units, 3 code points.
+5. No; it only decodes existing bytes.
+6. No; String is a snapshot result, not a live view.
+7. No; this overload uses replacement. Use `CharsetDecoder` configured with `CodingErrorAction.REPORT` when rejection is required.
+8. The `String`-name overload declares `UnsupportedEncodingException`; the `Charset` overload has no such checked exception.
+9. Because the writer may hold bytes in its buffer not yet pushed to BAOS; decoding too early sees incomplete content.
+10. A UTF-8 character can be split across chunks; decoding parts separately can insert unrecoverable U+FFFD characters.
+11. No; `close()` on BAOS itself is a no-op per contract.
+12. `toByteArray()` to preserve the exact bytes of binary data.
 
-## 16. Tài liệu Java chính thức đang áp dụng
+## 16. Official Java Documentation Still Applicable
 
-- **Oracle Javadoc — `ByteArrayOutputStream` (Java SE 10), mốc giới thiệu `toString(Charset)`:** https://docs.oracle.com/javase/10/docs/api/java/io/ByteArrayOutputStream.html
-- **Oracle Javadoc — `ByteArrayOutputStream` (Java SE 26), phương thức và replacement policy:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/ByteArrayOutputStream.html
+- **Oracle Javadoc — `ByteArrayOutputStream` (Java SE 10), introduction of `toString(Charset)`:** https://docs.oracle.com/javase/10/docs/api/java/io/ByteArrayOutputStream.html
+- **Oracle Javadoc — `ByteArrayOutputStream` (Java SE 26), methods and replacement policy:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/ByteArrayOutputStream.html
 - **Oracle Javadoc — `StandardCharsets`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html
-- **Oracle Javadoc — `CharsetDecoder` và `CodingErrorAction`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html
-- **Oracle Javadoc — `String`, constructor nhận `byte[]` và `Charset`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html
+- **Oracle Javadoc — `CharsetDecoder` and `CodingErrorAction`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html
+- **Oracle Javadoc — `String`, constructors taking `byte[]` and `Charset`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html
 - **Oracle Javadoc — `OutputStreamWriter`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/OutputStreamWriter.html
 - **Oracle Javadoc — `BufferedWriter`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedWriter.html
 
-**Ghi nhớ:** `ByteArrayOutputStream.toString(Charset)` của Java 10+ **giải mã các byte đang có theo Charset tường minh**, tạo một `String` mới về nội dung, **không đổi hoặc xóa bytes trong stream**. Chỉ định đúng Charset, đợi dữ liệu ghi hoàn chỉnh, hiểu chính sách **thay thế byte không hợp lệ**, và phân biệt byte với ký tự. Khi cần kiểm tra nghiêm ngặt dữ liệu đầu vào, dùng `CharsetDecoder` thay vì cho rằng `toString(Charset)` luôn phát hiện lỗi.
+**Key takeaway:** Java 10+'s `ByteArrayOutputStream.toString(Charset)` **decodes existing bytes using an explicit Charset**, producing a new `String` of the content **without modifying or clearing bytes in the stream**. Specify the right Charset, wait for complete writes, understand the **invalid-byte replacement** policy, and distinguish bytes from characters. When strict input validation is needed, use `CharsetDecoder` rather than assuming `toString(Charset)` detects all errors.

@@ -1,21 +1,21 @@
-# So sánh lời gọi trực tiếp, Method.invoke() và MethodHandle theo kiểu dữ liệu, kiểm tra quyền và ngoại lệ
+# Comparing Direct Calls, Method.invoke(), and MethodHandle by Types, Access Checks, and Exceptions
 
-> **Chương:** Reflection và hiệu năng  
-> **Module:** `JAVA_VERSION_JAVA18` — khám phá các hợp đồng API còn hiệu lực trên JDK hiện đại. Nội dung nhấn mạnh lời gọi qua reflection và `java.lang.invoke`, trong bối cảnh Java 18 áp dụng JEP 416 để triển khai Core Reflection dựa trên Method Handles.
+> **Chapter:** Reflection and Performance  
+> **Module:** `JAVA_VERSION_JAVA18` — exploring API contracts that remain valid on modern JDKs. The lesson emphasizes invocation via reflection and `java.lang.invoke`, in the context of Java 18 adopting JEP 416 to implement Core Reflection on top of Method Handles.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. So sánh lời gọi Java trực tiếp, `Method.invoke()` và `MethodHandle.invokeExact()` theo **chữ ký**, **primitive/boxing**, **thời điểm kiểm tra quyền** và **cách truyền ngoại lệ**.
-2. Tạo một `MethodHandle` bằng `MethodHandles.Lookup` và giải thích vai trò của `MethodType`.
-3. Phân biệt `InvocationTargetException`, `IllegalAccessException`, `WrongMethodTypeException` và ngoại lệ do chính phương thức đích ném.
-4. Hiểu các yếu tố ảnh hưởng đến hiệu năng thực tế: tối ưu hóa JIT, tính ổn định của đối tượng phản chiếu, chuyển đổi kiểu, lookup và khối lượng công việc.
-5. Thiết kế phép đo JMH có ý nghĩa mà không kết luận rằng một cơ chế luôn nhanh hơn cơ chế khác trong mọi ứng dụng.
+1. Compare direct Java invocation, `Method.invoke()`, and `MethodHandle.invokeExact()` across **signatures**, **primitives/boxing**, **access-check timing**, and **exception propagation**.
+2. Obtain a `MethodHandle` via `MethodHandles.Lookup` and explain the role of `MethodType`.
+3. Distinguish `InvocationTargetException`, `IllegalAccessException`, `WrongMethodTypeException`, and exceptions thrown directly by the target method.
+4. Understand factors affecting real-world performance: JIT optimization, reflection object stability, type adaptation, lookup, and target workload.
+5. Design a meaningful JMH benchmark without assuming one mechanism is always faster than another across all applications.
 
-## 1. Ba con đường để gọi cùng một phương thức
+## 1. Three paths to invoke the same method
 
-Giả sử lớp `Calculator` có phương thức instance:
+Suppose class `Calculator` defines an instance method:
 
 ```java
 public int twice(int value) {
@@ -23,24 +23,24 @@ public int twice(int value) {
 }
 ```
 
-Cả ba cách đều có thể tạo kết quả `42` với đầu vào `21`, nhưng con đường tìm phương thức, biểu diễn kiểu và xử lý lỗi khác nhau.
+All three approaches can produce `42` for input `21`, yet member lookup, type representation, and error handling differ.
 
-| Khía cạnh | Lời gọi trực tiếp | `Method.invoke()` | `MethodHandle.invokeExact()` |
+| Aspect | Direct call | `Method.invoke()` | `MethodHandle.invokeExact()` |
 | --- | --- | --- | --- |
-| Cách gọi | `target.twice(21)` | `method.invoke(target, 21)` | `(int) handle.invokeExact(target, 21)` |
-| Chữ ký ở nơi gọi | Compiler biết kiểu của method theo mã Java | API reflection nhận `Object...`, giá trị trả về là `Object` | Chữ ký tại call site phải khớp **chính xác** `MethodType` của handle |
-| Primitive | `int` truyền/trả về theo khai báo | Giá trị primitive đi qua `Object` cần boxing/unboxing; primitive trả về được bọc | `invokeExact` giữ kiểu primitive khi handle có chữ ký tương ứng |
-| Tìm member | Chọn và kiểm tra qua compiler/linkage Java | `Class.getMethod` hoặc `getDeclaredMethod` tạo `Method` | `Lookup.findVirtual`, `findStatic`, v.v. tạo handle |
-| Quyền truy cập | Quy tắc truy cập Java khi biên dịch và liên kết/thực thi | Quyền được xem xét lúc `invoke` (trừ khi được phép bỏ kiểm tra) | `Lookup` kiểm tra quyền khi **tạo** handle; handle hợp lệ có thể được gọi sau đó |
-| Ngoại lệ do mã đích ném | Truyền trực tiếp | Được bọc trong `InvocationTargetException` | Truyền trực tiếp |
-| Rủi ro khác | Tương ứng hợp đồng của lời gọi Java | `IllegalAccessException`, `IllegalArgumentException` và lỗi mã đích được bọc | `IllegalAccessException` ở lookup; `WrongMethodTypeException` khi chữ ký call site sai; lỗi đích không bị bọc |
-| Tối ưu hóa hiệu năng | Thường dễ được JIT inline khi phù hợp | Phụ thuộc cách lưu `Method`, chuyển đổi kiểu, tối ưu hóa của JDK | Có thể tối ưu tốt khi handle ổn định và call site có kiểu rõ ràng |
+| Call syntax | `target.twice(21)` | `method.invoke(target, 21)` | `(int) handle.invokeExact(target, 21)` |
+| Call-site signature | Compiler knows the method's types from Java source | Reflection API accepts `Object...` and returns `Object` | Call-site signature must match the handle's `MethodType` **exactly** |
+| Primitives | `int` passed/returned per declaration | Primitives pass through `Object`, requiring boxing/unboxing; primitive returns are boxed | `invokeExact` preserves primitive types when the handle has a matching signature |
+| Member lookup | Resolved and checked by Java compiler/linkage | `Class.getMethod` or `getDeclaredMethod` yields a `Method` | `Lookup.findVirtual`, `findStatic`, etc. yields a handle |
+| Access checks | Java access rules at compile time and linkage/execution | Access checked at `invoke` (unless access checks are validly suppressed) | `Lookup` checks access when **creating** the handle; a valid handle can be invoked afterward |
+| Target-thrown exceptions | Propagate directly | Wrapped in `InvocationTargetException` | Propagate directly |
+| Other failure modes | Follows Java invocation contract | `IllegalAccessException`, `IllegalArgumentException`, and wrapped target errors | `IllegalAccessException` at lookup; `WrongMethodTypeException` on call-site mismatch; target errors unwrapped |
+| Performance optimization | Often easy for JIT to inline when appropriate | Depends on how `Method` is stored, type adaptation, and JDK optimizations | Can optimize well when handle is stable and call-site types are clear |
 
-**Không có thứ hạng hiệu năng cố định** dùng được cho mọi workload. Java 18 triển khai các API Core Reflection dựa trên method handles theo JEP 416; điều đó làm thay đổi cách JVM có thể tối ưu `Method.invoke()` so với các JDK trước, nhưng không đồng nhất hai API về chữ ký hoặc ngoại lệ.
+There is **no fixed performance ranking** valid for all workloads. Java 18 implements Core Reflection APIs on top of method handles via JEP 416; that changes how the JVM can optimize `Method.invoke()` compared to older JDKs, without unifying the two APIs on signatures or exceptions.
 
-## 2. Thí nghiệm chạy độc lập trên JDK 18+
+## 2. Standalone runnable experiment on JDK 18+
 
-Ví dụ đặt lớp đích và lớp gọi ở hai package để phân biệt rõ thao tác công khai với truy cập `private`.
+The example places the target class and caller class in separate packages to distinguish public operations from `private` access clearly.
 
 ```text
 invocation-demo/
@@ -89,10 +89,10 @@ public final class InvocationComparison {
         Calculator target = new Calculator();
         int input = 21;
 
-        // Đường reflection: chữ ký tra cứu gồm tên và kiểu tham số.
+        // Reflection path: lookup signature uses name and parameter types.
         Method reflected = Calculator.class.getMethod("twice", int.class);
 
-        // Đường MethodHandle: kiểu có cả receiver, tham số và kết quả.
+        // MethodHandle path: type includes receiver, parameters, and return type.
         MethodHandle handle = MethodHandles.publicLookup().findVirtual(
                 Calculator.class,
                 "twice",
@@ -108,7 +108,7 @@ public final class InvocationComparison {
         System.out.println("methodHandle=" + viaHandle);
         System.out.println("handle.type=" + handle.type());
 
-        // Phân biệt ngoại lệ từ chính mã của phương thức đích.
+        // Distinguish exceptions thrown by the target method's own code.
         try {
             target.twice(-1);
         } catch (IllegalArgumentException e) {
@@ -128,21 +128,21 @@ public final class InvocationComparison {
             System.out.println("handle.target=" + e.getClass().getSimpleName());
         }
 
-        // Reflection: sai kiểu đối số ở thời điểm invoke.
+        // Reflection: wrong argument type at invoke time.
         try {
             reflected.invoke(target, "21");
         } catch (IllegalArgumentException e) {
             System.out.println("reflection.argument=" + e.getClass().getSimpleName());
         }
 
-        // invokeExact: call site dùng Integer thay vì primitive int.
+        // invokeExact: call site passes Integer instead of primitive int.
         try {
             int ignored = (int) handle.invokeExact(target, Integer.valueOf(21));
         } catch (WrongMethodTypeException e) {
             System.out.println("handle.signature=" + e.getClass().getSimpleName());
         }
 
-        // Tìm được private Method không đồng nghĩa được quyền gọi.
+        // Finding a private Method does not grant permission to invoke it.
         Method hidden = Calculator.class.getDeclaredMethod("triple", int.class);
         System.out.println("private.canAccess=" + hidden.canAccess(target));
         try {
@@ -151,7 +151,7 @@ public final class InvocationComparison {
             System.out.println("reflection.private=" + e.getClass().getSimpleName());
         }
 
-        // Lookup không có quyền private bị từ chối khi tạo handle.
+        // Lookup without private access is rejected when creating the handle.
         try {
             MethodHandles.publicLookup().findVirtual(
                     Calculator.class,
@@ -164,14 +164,14 @@ public final class InvocationComparison {
 }
 ```
 
-Biên dịch và chạy từ thư mục `invocation-demo`:
+Compile and run from the `invocation-demo` directory:
 
 ```sh
 javac -encoding UTF-8 -d out src/demo/api/Calculator.java src/demo/app/InvocationComparison.java
 java -cp out demo.app.InvocationComparison
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 direct=42
@@ -188,187 +188,187 @@ reflection.private=IllegalAccessException
 handle.private=IllegalAccessException
 ```
 
-Giá trị `reflection.target` được lấy từ **`InvocationTargetException.getCause()`**. Trong thực tế, exception phía ngoài ở nhánh reflection vẫn là `InvocationTargetException`, còn hai nhánh gọi trực tiếp và method handle để `IllegalArgumentException` của mã đích truyền ra mà không bọc theo cách đó.
+The `reflection.target` value comes from **`InvocationTargetException.getCause()`**. In practice, the outer exception in the reflection branch is still `InvocationTargetException`, whereas direct invocation and method handles let the target code's `IllegalArgumentException` propagate without that wrapper.
 
-`handle.type()` hiển thị `(Calculator,int)int` bởi handle cho phương thức instance có **receiver** ở tham số đầu tiên của `MethodType`. Trong lời gọi Java thông thường `target.twice(input)`, receiver được viết trước dấu chấm và không nằm trong danh sách đối số khai báo `twice(int)`.
+`handle.type()` prints `(Calculator,int)int` because an instance method handle places the **receiver** as the first parameter of `MethodType`. In a normal Java call `target.twice(input)`, the receiver is written before the dot and is not listed among the declared parameters of `twice(int)`.
 
-## 3. Kiểu dữ liệu: chính xác, chuyển đổi và boxing
+## 3. Types: exactness, conversions, and boxing
 
-### 3.1. Lời gọi trực tiếp
+### 3.1. Direct calls
 
-Khi compiler thấy:
+When the compiler sees:
 
 ```java
 int result = target.twice(21);
 ```
 
-nó có thông tin kiểu `Calculator`, `int` của tham số và `int` của kết quả. Những chuyển đổi lời gọi được Java cho phép (ví dụ một số phép widening hoặc boxing phù hợp) được xác định theo quy tắc ngôn ngữ; caller không cần biến primitive thành `Object` chỉ để đi qua API phản chiếu.
+it knows `Calculator`, the `int` parameter, and the `int` return type. Allowed invocation conversions in Java (such as applicable widening or boxing) are resolved by language rules; the caller does not convert primitives into `Object` just to pass through a reflective API.
 
-### 3.2. Method.invoke(): Object[] và primitive
+### 3.2. Method.invoke(): Object[] and primitives
 
-`Method.invoke(Object obj, Object... args)` nhận receiver và danh sách đối số kiểu `Object`; nó trả về `Object`. Với phương thức trả về primitive, giá trị kết quả được boxing thành wrapper tương ứng; `void` cho kết quả `null`.
+`Method.invoke(Object obj, Object... args)` takes a receiver and an `Object` argument list, and returns `Object`. For methods returning primitives, the return value is boxed into its wrapper type; `void` returns `null`.
 
 ```java
 Method method = Calculator.class.getMethod("twice", int.class);
-Object result = method.invoke(target, 21); // int 21 được boxing thành Integer
-int answer = (Integer) result;              // unboxing kết quả
+Object result = method.invoke(target, 21); // int 21 is boxed to Integer
+int answer = (Integer) result;              // unboxing the return value
 ```
 
-Cần tách hai việc:
+Keep two steps distinct:
 
-- **Tra cứu** `getMethod("twice", int.class)` phải khớp kiểu tham số được khai báo. `getMethod("twice", Integer.class)` không tìm thấy phương thức `twice(int)`.
-- **Thực thi** `Method.invoke` có thể unbox wrapper và thực hiện widening primitive theo quy tắc của API reflection, nhưng không thực hiện mọi chuyển đổi tùy ý. `"21"` là `String`, nên `invoke(target, "21")` báo `IllegalArgumentException`.
+- **Lookup:** `getMethod("twice", int.class)` must match the declared parameter types. `getMethod("twice", Integer.class)` will not find `twice(int)`.
+- **Execution:** `Method.invoke` can unbox wrappers and perform primitive widening per the reflection API rules, but does not perform arbitrary conversions. `"21"` is a `String`, so `invoke(target, "21")` throws `IllegalArgumentException`.
 
-Ví dụ method khai báo `accept(long value)` có thể được gọi bằng `Integer.valueOf(3)` thông qua `invoke` nhờ unbox `int` rồi widening sang `long`; nhưng `getMethod("accept", int.class)` vẫn không tìm được khai báo `accept(long)`.
+For instance, a method declared `accept(long value)` can be invoked via `invoke` with `Integer.valueOf(3)` through unboxing `int` and widening to `long`; yet `getMethod("accept", int.class)` still will not find `accept(long)`.
 
-Vì `invoke` là varargs nhận `Object...`, khi method đích tự nhận một tham số kiểu mảng, cần chú ý cách đóng gói đối số để tránh trải mảng nhầm:
+Because `invoke` is varargs taking `Object...`, when a target method itself takes a single array parameter, be careful how the argument is passed to avoid accidental varargs unpacking:
 
 ```java
-// Nếu method khai báo void take(String[] values):
+// If method is declared void take(String[] values):
 Method take = SomeType.class.getMethod("take", String[].class);
 take.invoke(instance, (Object) new String[] {"a", "b"});
 ```
 
-Dấu cast `(Object)` giúp truyền **một đối số là mảng**, thay vì khiến Java xem mảng như các phần tử của varargs `Object...` ở nơi gọi.
+The `(Object)` cast passes **a single array argument**, instead of letting Java treat the array elements as elements of the `Object...` varargs array at the call site.
 
-### 3.3. MethodType và invokeExact()
+### 3.3. MethodType and invokeExact()
 
-`MethodHandle` chứa một chữ ký runtime `MethodType` mô tả **kiểu trả về** và các **kiểu tham số**. Với handle tạo bởi `findVirtual` cho `Calculator.twice(int)`:
+A `MethodHandle` carries a runtime signature `MethodType` describing its **return type** and **parameter types**. For the handle created by `findVirtual` for `Calculator.twice(int)`:
 
 ```text
 (Calculator, int) -> int
  receiver  arg    return
 ```
 
-`invokeExact()` yêu cầu chữ ký tại vị trí gọi khớp chính xác chữ ký của handle. Cả **kiểu trả về mà biểu thức caller yêu cầu** cũng tham gia chữ ký call site:
+`invokeExact()` requires the call-site signature to match the handle's signature exactly. Even the **return type expected by the caller expression** is part of the call-site signature:
 
 ```java
 int ok = (int) handle.invokeExact(target, 21);
 
-// Sai kiểu tại call site: Integer thay cho int.
+// Call-site type mismatch: Integer instead of int.
 int wrongArgument = (int) handle.invokeExact(target, Integer.valueOf(21));
 
-// Sai kiểu kết quả mong muốn: Object thay cho int.
+// Return-type mismatch: Object instead of int.
 Object wrongReturn = handle.invokeExact(target, 21);
 ```
 
-Hai câu lệnh `wrongArgument` và `wrongReturn` có thể biên dịch vì `invokeExact` là phương thức **signature-polymorphic**, nhưng khi chạy với handle kiểu `(Calculator,int)int`, chúng ném `WrongMethodTypeException`.
+Both `wrongArgument` and `wrongReturn` compile because `invokeExact` is a **signature-polymorphic** method, yet when executed on a handle of type `(Calculator,int)int`, they throw `WrongMethodTypeException`.
 
-Trong thực tế, dùng `invokeExact` khi bạn quản lý chắc chắn `MethodType` và muốn giữ primitive theo chữ ký chính xác. `MethodHandle.invoke()` có khả năng áp dụng một số phép chuyển đổi kiểu theo quy tắc `asType` của Method Handle (ví dụ boxing/unboxing phù hợp hoặc widening). Nó linh hoạt hơn `invokeExact`, nhưng vẫn có thể báo `WrongMethodTypeException` hoặc lỗi chuyển kiểu khi yêu cầu không hợp lệ.
+In practice, use `invokeExact` when you firmly control the `MethodType` and want to preserve primitives under an exact signature. `MethodHandle.invoke()` applies a set of type conversions according to Method Handle `asType` rules (such as appropriate boxing/unboxing or widening). It is more flexible than `invokeExact`, though it can still throw `WrongMethodTypeException` or conversion errors when the adaptation is invalid.
 
-`MethodHandle.invokeWithArguments()` là lựa chọn cho danh sách tham số rất động, đổi lại có các bước chuyển đổi/đóng gói phù hợp với API. Hãy chọn theo đặc tính dữ liệu và mức độ biết trước của chữ ký thay vì mặc định tất cả cơ chế invocation là tương đương.
+`MethodHandle.invokeWithArguments()` is an option for highly dynamic argument lists, at the cost of the API's corresponding conversion and packing steps. Choose according to data characteristics and how statically known the signature is, rather than assuming all invocation modes are equivalent.
 
-## 4. Thời điểm kiểm tra quyền truy cập
+## 4. When access checks happen
 
-Ba cơ chế không đưa ra cùng một điểm kiểm soát quyền.
+The three mechanisms do not enforce access control at the same point.
 
 ```mermaid
 flowchart TD
-    A["Cần gọi method"] --> B{"Cách gọi"}
-    B --> C["Java trực tiếp"]
+    A["Need to invoke a method"] --> B{"Invocation path"}
+    B --> C["Direct Java"]
     B --> D["Reflection Method"]
     B --> E["MethodHandle"]
-    C --> F["Compiler và JVM áp dụng quy tắc truy cập Java"]
-    D --> G["getDeclaredMethod có thể tìm cả private"]
-    G --> H["invoke kiểm tra quyền; trừ khi đã được phép bỏ kiểm tra"]
-    E --> I["Lookup.findVirtual / findStatic kiểm tra quyền khi tạo handle"]
-    I --> J["Có handle hợp lệ: invokeExact kiểm tra chữ ký và chạy mã đích"]
+    C --> F["Compiler and JVM enforce Java access rules"]
+    D --> G["getDeclaredMethod can find private methods too"]
+    G --> H["invoke checks access unless suppression was validly enabled"]
+    E --> I["Lookup.findVirtual / findStatic checks access when creating handle"]
+    I --> J["With valid handle: invokeExact checks signature and runs target code"]
 ```
 
-### Lời gọi trực tiếp
+### Direct calls
 
-Compiler kiểm tra tính hợp lệ của cú pháp, overload và quyền truy cập theo ngữ cảnh mã nguồn. JVM còn thực hiện liên kết/kiểm tra tương ứng khi thực thi. Ví dụ, mã ở `demo.app` không thể gọi thẳng `target.triple(21)` vì `triple` là `private` của `Calculator`.
+The compiler checks syntax, overload resolution, and access permissions in the source context. The JVM also performs corresponding linkage/access checks at execution time. For example, code in `demo.app` cannot directly call `target.triple(21)` because `triple` is `private` to `Calculator`.
 
 ### Method.invoke()
 
-`Calculator.class.getDeclaredMethod("triple", int.class)` **tìm được** metadata private method. Tuy nhiên, từ class `InvocationComparison` ở package khác, `hidden.invoke(target, 21)` bị từ chối bằng `IllegalAccessException` khi dùng member, trừ khi caller được cho phép bỏ kiểm tra quyền qua `AccessibleObject`.
+`Calculator.class.getDeclaredMethod("triple", int.class)` **does find** the private method metadata. However, from `InvocationComparison` in another package, `hidden.invoke(target, 21)` is rejected with `IllegalAccessException` at invocation time unless the caller is permitted to suppress access checks via `AccessibleObject`.
 
-`Method.trySetAccessible()` có thể bật bỏ kiểm tra quyền ngôn ngữ khi module chứa member **mở** package phù hợp (hoặc một điều kiện được API cho phép khác). `setAccessible(true)` có thể ném `InaccessibleObjectException` khi module không cho phép. Đây là cơ chế áp dụng cho **đối tượng Method**, không biến method trong class thành `public`.
+`Method.trySetAccessible()` can enable access-check suppression when the module containing the member **opens** the appropriate package (or another API-permitted condition holds). `setAccessible(true)` can throw `InaccessibleObjectException` when the module disallows it. This applies to the **`Method` object**, without making the class method itself `public`.
 
 ### MethodHandles.Lookup
 
-`MethodHandles.Lookup` mang theo phạm vi đặc quyền của caller. `findVirtual`, `findStatic` và các phương thức tương tự tra cứu **đồng thời kiểm tra quyền** để tạo một handle hợp lệ.
+`MethodHandles.Lookup` carries the caller's privilege scope. `findVirtual`, `findStatic`, and similar methods perform lookup **and access checking simultaneously** to produce a valid handle.
 
-Trong chương trình mẫu, `publicLookup()` không có quyền lấy handle cho `Calculator.triple(int)`, do đó `findVirtual` ném `IllegalAccessException` trước khi có handle để gọi. Đối với member `private` mà caller có quyền hợp lệ, `MethodHandles.privateLookupIn(targetClass, lookup)` có thể tạo lookup có quyền truy cập sâu; giữa named modules, điều này đòi hỏi module đích `opens` package tương ứng cho module caller theo hợp đồng API.
+In the sample program, `publicLookup()` lacks permission to obtain a handle for `Calculator.triple(int)`, so `findVirtual` throws `IllegalAccessException` before any handle exists to invoke. For `private` members that a caller is legitimately permitted to access, `MethodHandles.privateLookupIn(targetClass, lookup)` can create a deep-access lookup; across named modules, this requires the target module to `opens` the package to the caller module per API contract.
 
-**Một handle đã tạo thành công đóng vai trò capability có quyền gọi member tương ứng.** Không thể suy ra quyền mới chỉ từ đối tượng `Method` tìm được; còn `Lookup` phải có quyền ngay tại bước tạo handle. Việc gọi handle vẫn cần đúng receiver, chữ ký và thỏa các điều kiện runtime còn lại.
+**A successfully created handle acts as a capability with permission to invoke the corresponding member.** You cannot infer new access rights merely from obtaining a `Method` object, whereas `Lookup` must hold access rights at handle creation time. Invoking the handle still requires a valid receiver, matching signature, and any other runtime preconditions.
 
-| Tình huống | Reflection | Method Handle |
+| Situation | Reflection | Method Handle |
 | --- | --- | --- |
-| Private method tồn tại, nhưng caller không được phép dùng | `getDeclaredMethod` trả về `Method`; `invoke` có thể ném `IllegalAccessException` | `Lookup.findVirtual` không có quyền sẽ ném `IllegalAccessException` ở bước lookup |
-| Module không mở package cho truy cập sâu | `trySetAccessible()` có thể trả `false` | `privateLookupIn` có thể bị từ chối bằng `IllegalAccessException` |
-| Quyền hợp lệ và chữ ký đúng | `invoke` thực thi mã đích | `invokeExact` thực thi mã đích |
-| Public member trong package không được export từ named module | Không mặc nhiên gọi được từ module khác chỉ vì member là `public` | Public lookup cũng tôn trọng điều kiện accessibility của module |
+| Private method exists, but caller lacks permission | `getDeclaredMethod` returns `Method`; `invoke` can throw `IllegalAccessException` | `Lookup.findVirtual` without permission throws `IllegalAccessException` at lookup time |
+| Module does not open package for deep access | `trySetAccessible()` can return `false` | `privateLookupIn` can fail with `IllegalAccessException` |
+| Valid access and matching signature | `invoke` runs target code | `invokeExact` runs target code |
+| Public member in non-exported package of a named module | Not automatically callable from another module just because the member is `public` | Public lookup likewise respects module accessibility rules |
 
-## 5. Ngoại lệ: ai ném, ở bước nào và có bị bọc không?
+## 5. Exceptions: who throws them, at which step, and are they wrapped?
 
-| Nguyên nhân | Java trực tiếp | Method.invoke() | MethodHandle |
+| Cause | Direct Java | Method.invoke() | MethodHandle |
 | --- | --- | --- | --- |
-| Không có phương thức khớp chữ ký khi tìm | Phát hiện bởi compiler/liên kết Java, tùy tình huống | `Class.getMethod()` ném `NoSuchMethodException` | `Lookup.findVirtual()` ném `NoSuchMethodException` |
-| Thiếu quyền gọi private method | Thường lỗi biên dịch với mã nguồn ngoài phạm vi được phép | `IllegalAccessException` tại `invoke` nếu chưa bỏ kiểm tra quyền hợp lệ | `IllegalAccessException` khi tạo handle bằng lookup không có quyền |
-| Sai kiểu đối số/receiver | Theo kiểm tra kiểu tại compile/runtime | `IllegalArgumentException` trong trường hợp đối số không hợp lệ | `invokeExact` có thể ném `WrongMethodTypeException`; `invoke` có thể gặp lỗi thích ứng/chuyển kiểu |
-| Phương thức đích ném `IllegalStateException` | Truyền nguyên `IllegalStateException` | Ném `InvocationTargetException`, `getCause()` là `IllegalStateException` | Truyền nguyên `IllegalStateException` |
-| Method đích có checked exception | Compiler yêu cầu caller xử lý hoặc khai báo theo chữ ký | Exception đích được bọc trong `InvocationTargetException` | Signature-polymorphic invocation khai báo `throws Throwable`; caller phải xử lý/khai báo phù hợp |
+| No method matches signature at lookup | Detected by Java compiler/linkage depending on scenario | `Class.getMethod()` throws `NoSuchMethodException` | `Lookup.findVirtual()` throws `NoSuchMethodException` |
+| Lacking permission for private method | Typically compile-time error outside permitted scope | `IllegalAccessException` at `invoke` if access checks were not validly suppressed | `IllegalAccessException` when creating handle via unprivileged lookup |
+| Wrong argument/receiver type | Checked at compile time/runtime | `IllegalArgumentException` on invalid arguments | `invokeExact` can throw `WrongMethodTypeException`; `invoke` can fail type adaptation |
+| Target method throws `IllegalStateException` | Propagates `IllegalStateException` directly | Throws `InvocationTargetException`, `getCause()` is `IllegalStateException` | Propagates `IllegalStateException` directly |
+| Target method declares a checked exception | Compiler requires caller to catch or declare per signature | Target exception wrapped in `InvocationTargetException` | Signature-polymorphic invocation declares `throws Throwable`; caller must handle/declare accordingly |
 
-Ví dụ xử lý lỗi reflection:
+Reflection error-handling example:
 
 ```java
 try {
     Object result = reflected.invoke(target, 21);
 } catch (IllegalAccessException accessError) {
-    // Caller không có quyền tại thời điểm invoke.
+    // Caller lacks access permission at invoke time.
 } catch (InvocationTargetException targetError) {
-    // Method đã được gọi, chính thân method ném lỗi.
+    // Method ran and its own body threw an error.
     Throwable cause = targetError.getCause();
     System.err.println(cause);
 } catch (IllegalArgumentException argumentError) {
-    // Receiver hoặc đối số không hợp lệ cho thao tác reflection.
+    // Invalid receiver or argument for the reflective operation.
 }
 ```
 
-Với handle:
+With a handle:
 
 ```java
 try {
     int result = (int) handle.invokeExact(target, 21);
 } catch (WrongMethodTypeException signatureError) {
-    // Chữ ký tại call site không khớp MethodType của handle.
+    // Call-site signature does not match the handle's MethodType.
 } catch (Throwable targetOrRuntimeError) {
-    // Có thể là exception từ mã đích hoặc lỗi runtime khác.
+    // Could be an exception from target code or another runtime error.
     System.err.println(targetOrRuntimeError);
 }
 ```
 
-Đoạn `catch (Throwable)` mang tính minh họa cho chữ ký `throws Throwable` của `invokeExact`. Trong ứng dụng thực tế, nên phân loại ngoại lệ theo hợp đồng phương thức đích và chính sách xử lý; không nuốt mọi `Throwable`.
+The `catch (Throwable)` clause illustrates the `throws Throwable` signature of `invokeExact`. In real applications, classify exceptions per the target method's contract and error-handling policy; do not swallow arbitrary `Throwable`s.
 
-## 6. Hiệu năng trên JDK hiện đại: tối ưu phần nào?
+## 6. Performance on modern JDKs: what gets optimized?
 
-### 6.1. Vai trò của JEP 416 trong Java 18
+### 6.1. Role of JEP 416 in Java 18
 
-JEP 416 (*Reimplement Core Reflection with Method Handles*) thay đổi triển khai nội bộ của các cơ chế Core Reflection chính trên Java 18 để sử dụng method handles. Người sử dụng vẫn viết `Method.invoke()`, `Constructor.newInstance()` hoặc `Field.get()/set()` theo API quen thuộc; **hợp đồng về kiểu, quyền và exception của Core Reflection vẫn giữ nguyên**.
+JEP 416 (*Reimplement Core Reflection with Method Handles*) changed the internal implementation of the main Core Reflection mechanisms in Java 18 to use method handles. Developers still write `Method.invoke()`, `Constructor.newInstance()`, or `Field.get()/set()` using the familiar API; **Core Reflection's type, access, and exception contracts remain unchanged**.
 
-JEP này giải thích một yếu tố hiệu năng quan trọng: khi `Method`, `Constructor` hay `Field` là đối tượng ổn định mà JVM có thể coi như **hằng** (đặc biệt được giữ trong `static final`), JIT có nhiều cơ hội tối ưu hóa đường reflection. Trái lại, khi object phản chiếu liên tục thay đổi hoặc khó chứng minh là hằng, chi phí thực tế có thể khác đáng kể.
+The JEP highlights an important performance factor: when a `Method`, `Constructor`, or `Field` is a stable object that the JVM can treat as a **constant** (especially when held in `static final`), the JIT has better opportunities to optimize the reflection path. Conversely, when the reflection object changes repeatedly or cannot be proved constant, actual costs can differ significantly.
 
-**Không diễn giải JEP 416 thành “Method.invoke và MethodHandle.invokeExact nhanh như nhau”.** Chúng có hợp đồng khác nhau: `Method.invoke` có danh sách `Object...` và đường trả về `Object`, còn `invokeExact` phụ thuộc `MethodType` chính xác. JIT, profile runtime và kiểu dữ liệu quyết định phần chi phí được khử bỏ trong một trường hợp cụ thể.
+**Do not interpret JEP 416 as "Method.invoke and MethodHandle.invokeExact are equally fast."** They have different contracts: `Method.invoke` uses an `Object...` argument list and returns `Object`, whereas `invokeExact` relies on an exact `MethodType`. The JIT, runtime profiles, and data types determine how much overhead is eliminated in a given scenario.
 
-### 6.2. Các yếu tố đo cần kiểm soát
+### 6.2. Measurement variables to control
 
-| Yếu tố | Vì sao ảnh hưởng kết quả |
+| Factor | Why it affects results |
 | --- | --- |
-| Chi phí lookup | `getMethod` hoặc `findVirtual` tốn công xây dựng đối tượng/kiểm tra; nên đo **riêng** chi phí tạo và chi phí gọi nếu ứng dụng cache member |
-| Tính ổn định của member | `static final Method` và `static final MethodHandle` có thể tạo điều kiện tối ưu tốt hơn dữ liệu thay đổi liên tục |
-| Primitive và boxing | Reflection trả về `Object` cho primitive và sử dụng `Object...`; so sánh có thể bao gồm chi phí wrapper/array |
-| JIT warmup và inlining | Những lần chạy đầu chưa phản ánh mã đã tối ưu; workload quá nhỏ dễ bị tối ưu khác thường |
-| Polymorphism | Gọi trên nhiều lớp nhận/đích khác nhau có thể khó inline hơn lời gọi cùng một implementation |
-| Kết quả có được sử dụng? | Nếu kết quả bị bỏ, JIT có thể loại bỏ công việc làm sai phép đo |
-| JVM, CPU, GC và cấu hình | Các điều kiện môi trường làm số đo thay đổi |
-| Giai đoạn thực tế của ứng dụng | Startup, tạo lookup, xử lý dữ liệu hàng loạt và lời gọi nóng trong vòng lặp có profile rất khác nhau |
+| Lookup cost | `getMethod` or `findVirtual` incurs object lookup/validation work; measure creation and invocation **separately** if the app caches members |
+| Member stability | `static final Method` and `static final MethodHandle` can offer better optimization opportunities than mutable state |
+| Primitives and boxing | Reflection returns `Object` for primitives and takes `Object...`; comparisons may include wrapper/array overhead |
+| JIT warmup and inlining | Early iterations do not reflect optimized code; tiny workloads can trigger atypical optimizations |
+| Polymorphism | Invoking across many receiver/target classes can be harder to inline than calling a single implementation |
+| Is the result used? | If the result is discarded, the JIT may eliminate work and skew measurements |
+| JVM, CPU, GC, and settings | Environmental conditions alter measurements |
+| Application phase | Startup, lookup setup, batch processing, and hot loop calls have very different profiles |
 
-Trên một phương thức đơn giản như `twice(int)`, thời gian cho các đường gọi và chuyển đổi kiểu có thể chiếm phần lớn tổng chi phí. Với phương thức đích thực hiện I/O hoặc xử lý lớn, chênh lệch của cơ chế invocation có thể trở nên ít quan trọng hơn.
+On a trivial method like `twice(int)`, call path and type-conversion time can account for most of the total cost. When the target method performs I/O or heavy computation, differences between invocation mechanisms may become much less significant.
 
-### 6.3. Phác thảo phép đo bằng JMH
+### 6.3. Sketching a benchmark with JMH
 
-Java Microbenchmark Harness (JMH) là công cụ đo benchmark Java có cơ chế warmup, nhiều lượt đo và tiêu thụ kết quả phù hợp hơn việc đặt `System.nanoTime()` quanh một vòng lặp đơn giản. Ví dụ sau mô tả cấu trúc một phép đo; nó **cần JMH trong dự án benchmark** nên không phải mã chạy độc lập chỉ với `javac` như mục 2.
+Java Microbenchmark Harness (JMH) is a Java benchmarking tool that handles warmup, multiple measurement iterations, and result consumption more reliably than wrapping `System.nanoTime()` around a simple loop. The example below illustrates benchmark structure; it **requires JMH in a benchmark project**, so it is not standalone code compilable with plain `javac` like section 2.
 
 ```java
 package bench;
@@ -428,61 +428,61 @@ public class InvocationBench {
 }
 ```
 
-Thí nghiệm này đo **đường gọi đã cache** vì `REFLECTED` và `HANDLE` được tạo trong `static` initializer. Nếu ứng dụng thực tế liên tục lookup lại member, hãy lập một benchmark khác đo giai đoạn lookup. Nếu thành phần dữ liệu đích có nhiều implementation, tạo workload đại diện thay vì một đối tượng cố định. Không công bố một con số “nhanh hơn bao nhiêu lần” nếu chưa đo trên môi trường và workload cụ thể.
+This experiment measures **cached invocation paths** because `REFLECTED` and `HANDLE` are initialized in the `static` initializer. If the real application looks up members repeatedly, write a separate benchmark measuring lookup. If real target data spans multiple implementations, build a representative workload rather than a single fixed object. Do not publish a "N times faster" claim without measuring on the specific target environment and workload.
 
-Lưu ý: `Method.invoke()` trong ví dụ có cả chi phí truyền tham số qua `Object...`, boxing input và unboxing kết quả ở cấp API; JIT có thể tối ưu một phần khi điều kiện thuận lợi. Benchmark nên có cùng logic đích, không có I/O/log trong thân phép đo và sử dụng kết quả để tránh tối ưu loại bỏ toàn bộ công việc.
+Note: `Method.invoke()` in this example includes passing arguments via `Object...`, boxing the input, and unboxing the result at the API level; the JIT may optimize part of this under favorable conditions. Benchmarks should share the same target logic, avoid I/O/logging inside measured methods, and consume results to prevent dead-code elimination.
 
-## 7. Chọn cơ chế gọi phù hợp với nhu cầu
+## 7. Choosing the invocation mechanism that fits your needs
 
-| Ngữ cảnh | Lựa chọn nên cân nhắc | Lý do |
+| Scenario | Option to consider | Rationale |
 | --- | --- | --- |
-| Biết kiểu và chữ ký lúc viết mã | Gọi trực tiếp | Dễ đọc, kiểm tra kiểu rõ ràng và dễ được JVM tối ưu |
-| Framework biết method tại runtime, cần metadata và annotation | `Method` và `Method.invoke` | Dễ kết hợp API reflection, chú ý cache và bắt `InvocationTargetException` |
-| Có thể tạo call site có kiểu xác định, gọi lặp lại nhiều lần | `MethodHandle` với `invokeExact` | Chữ ký rõ ràng, làm việc tốt với primitive, có cơ hội tối ưu khi handle ổn định |
-| Chữ ký thay đổi theo dữ liệu runtime | Reflection hoặc Method Handle thích ứng | Đổi lại phải xử lý chuyển kiểu và chi phí động; đo trên workload thật |
-| Truy cập private member của module khác | Thiết kế API hoặc `opens` được cấp phù hợp | Cả reflection và lookup đều tôn trọng module encapsulation; đổi công cụ không tự tạo quyền mới |
+| Types and signatures known when writing code | Direct invocation | Readable, statically type-checked, and easy for the JVM to optimize |
+| Framework discovers methods at runtime and needs metadata/annotations | `Method` and `Method.invoke` | Integrates cleanly with reflection APIs; remember to cache and catch `InvocationTargetException` |
+| Can construct a statically typed call site invoked many times | `MethodHandle` with `invokeExact` | Clear signature, handles primitives cleanly, good optimization potential when handle is stable |
+| Signature varies with runtime data | Reflection or adapting Method Handle | Trades off type conversion and dynamic overhead; measure on real workloads |
+| Accessing private members of another module | Public API design or appropriately granted `opens` | Both reflection and lookup respect module encapsulation; switching tools does not grant new permissions |
 
-### Các sai lầm cần tránh
+### Mistakes to avoid
 
-- **Không cache** `Method` hoặc `MethodHandle` ở đường gọi nóng mà liên tục tra cứu lại, sau đó gán toàn bộ chi phí đó cho riêng `invoke`.
-- **Nhầm lookup và invocation:** `getMethod`/`findVirtual` tìm thành viên, còn `invoke`/`invokeExact` mới gọi nó; so sánh phải cùng phạm vi công việc.
-- **Nhầm kiểu ở invokeExact:** cả kiểu receiver, tham số, kết quả đều tham gia `MethodType` tại call site; một `Integer` khác `int`.
-- **Coi kết quả nhanh/chậm trên một máy là luật chung:** cần xem warmup, profile, inlining, boxing, sự ổn định của member và phân bố lớp thực tế.
-- **Dùng reflection sâu để vượt module mà không có quyền:** `setAccessible` và `privateLookupIn` đều chịu ràng buộc Java Platform Module System.
+- **Failing to cache** `Method` or `MethodHandle` on a hot path and looking it up repeatedly, then blaming all of that cost on `invoke`.
+- **Confusing lookup and invocation:** `getMethod`/`findVirtual` finds the member, whereas `invoke`/`invokeExact` invokes it; comparisons must cover equivalent scopes of work.
+- **Mismatched types in `invokeExact`:** receiver, parameter, and return types all form part of the call-site `MethodType`; `Integer` is not `int`.
+- **Treating faster/slower on one machine as a universal rule:** account for warmup, profiling, inlining, boxing, member stability, and real class distributions.
+- **Using deep reflection to cross modules without permission:** both `setAccessible` and `privateLookupIn` are constrained by the Java Platform Module System.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-check questions
 
-**1. Vì sao `Method.invoke()` trả về `Object` khi method đích trả về `int`, còn `invokeExact()` có thể trả về `int` trực tiếp?**
+**1. Why does `Method.invoke()` return `Object` when the target method returns `int`, whereas `invokeExact()` can return `int` directly?**
 
-> `Method.invoke` có chữ ký API cố định trả về `Object`, vì vậy primitive được boxing. `MethodHandle.invokeExact` là signature-polymorphic và dùng chữ ký chính xác của handle/call site, có thể biểu diễn primitive.
+> `Method.invoke` has a fixed API signature returning `Object`, so primitives are boxed. `MethodHandle.invokeExact` is signature-polymorphic and uses the exact signature of the handle/call site, which can represent primitives.
 
-**2. `getDeclaredMethod("hidden")` đã trả về `Method`. Tại sao `Method.invoke()` vẫn ném `IllegalAccessException`?**
+**2. `getDeclaredMethod("hidden")` already returned a `Method`. Why can `Method.invoke()` still throw `IllegalAccessException`?**
 
-> Tra cứu và quyền sử dụng là hai bước khác nhau. `getDeclaredMethod` có thể tìm cả method `private`; `invoke` cần quyền truy cập tương ứng hoặc chế độ bỏ kiểm tra quyền đã được bật hợp lệ.
+> Lookup and usage permission are two distinct steps. `getDeclaredMethod` can locate `private` methods; `invoke` still requires appropriate access permission or validly enabled access-check suppression.
 
-**3. Một `Lookup` không có quyền `private` gọi `findVirtual` với tên/chữ ký đúng. Lỗi xuất hiện ở đâu?**
+**3. A `Lookup` without `private` permission calls `findVirtual` with the right name and signature. Where does the failure occur?**
 
-> `findVirtual` có thể ném `IllegalAccessException` khi tạo handle, trước khi có lời gọi `invokeExact`.
+> `findVirtual` throws `IllegalAccessException` during handle creation, before `invokeExact` is ever called.
 
-**4. Khi method đích ném `IllegalArgumentException`, cách truyền lỗi khác nhau thế nào?**
+**4. When the target method throws `IllegalArgumentException`, how does exception propagation differ?**
 
-> Lời gọi trực tiếp và method handle truyền ngoại lệ từ mã đích ra caller; `Method.invoke` bọc ngoại lệ từ mã đích trong `InvocationTargetException`. Cần đọc `getCause()`.
+> Direct calls and method handles propagate the target exception directly to the caller; `Method.invoke` wraps exceptions thrown by the target code in `InvocationTargetException`. You must inspect `getCause()`.
 
-**5. `handle` có kiểu `(Calculator,int)int`; biểu thức `(int) handle.invokeExact(target, Integer.valueOf(21))` có khớp không?**
+**5. `handle` has type `(Calculator,int)int`; does `(int) handle.invokeExact(target, Integer.valueOf(21))` match?**
 
-> Không. Call site truyền `Integer` trong khi handle đòi `int` chính xác; `invokeExact` ném `WrongMethodTypeException`.
+> No. The call site passes `Integer` while the handle requires exact primitive `int`; `invokeExact` throws `WrongMethodTypeException`.
 
-**6. Java 18 triển khai Core Reflection qua Method Handles. Có thể khẳng định `Method.invoke()` luôn nhanh như `invokeExact()` không?**
+**6. Java 18 implements Core Reflection via Method Handles. Can we claim `Method.invoke()` is always as fast as `invokeExact()`?**
 
-> Không. Chúng vẫn khác về chữ ký, boxing, đối số dạng `Object...`, lưu trữ `Method`/handle và khả năng tối ưu hóa. Chỉ benchmark đại diện trên JDK/môi trường sử dụng mới cho kết luận hiệu năng có giá trị.
+> No. They still differ in signatures, boxing, `Object...` arguments, `Method`/handle storage, and optimization opportunities. Only representative benchmarks on your target JDK and environment yield valid performance conclusions.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai Core Reflection trong Java 18 và ghi chú hiệu năng.
-- [Java SE API — `Method.invoke()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...)): hợp đồng boxing, conversion, quyền truy cập, `InvocationTargetException`.
-- [Java SE API — `MethodHandle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact()`, `invoke()`, `invokeWithArguments()` và chữ ký tại call site.
-- [Java SE API — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup và kiểm tra quyền khi tạo handle.
-- [Java SE API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess()`, `trySetAccessible()` và module boundaries.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ thực hiện phép đo microbenchmark Java có warmup và kiểm soát điều kiện đo.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Core Reflection implementation change in Java 18 and performance notes.
+- [Java SE API — `Method.invoke()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...)): boxing, conversion, access-check, and `InvocationTargetException` contract.
+- [Java SE API — `MethodHandle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact()`, `invoke()`, `invokeWithArguments()`, and call-site typing.
+- [Java SE API — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup and access checking at handle creation.
+- [Java SE API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess()`, `trySetAccessible()`, and module boundaries.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): tool for running Java microbenchmarks with warmup and controlled measurement conditions.
 
-**Ghi nhớ:** Gọi trực tiếp dùng hệ kiểu tĩnh; `Method.invoke()` cho phép gọi động qua `Object` và bọc lỗi từ mã đích; `MethodHandle.invokeExact()` dùng chữ ký runtime chính xác và truyền lỗi đích trực tiếp. So sánh hiệu năng phải đo trong bối cảnh JDK và workload cụ thể, đặc biệt từ Java 18 khi Core Reflection đã được triển khai dựa trên Method Handles.
+**Key takeaway:** Direct invocation uses static typing; `Method.invoke()` enables dynamic calls via `Object` and wraps target-code errors; `MethodHandle.invokeExact()` enforces an exact runtime signature and propagates target errors directly. Performance comparisons must be measured on your specific JDK and workload, especially from Java 18 onward where Core Reflection is implemented on top of Method Handles.

@@ -1,59 +1,59 @@
-# Taskbar: biểu tượng, tiến trình và yêu cầu chú ý trong Java 9+
+# Taskbar: Icons, Progress, and Attention Requests in Java 9+
 
-Từ Java 9, lớp **`java.awt.Taskbar`** trong module `java.desktop` cho phép ứng dụng desktop Java tương tác với vùng tác vụ của hệ điều hành: **taskbar** trên Windows, **Dock** trên macOS hoặc cơ chế tương đương trên một số môi trường Linux. Ứng dụng có thể cập nhật biểu tượng, gắn badge, hiển thị tiến độ và yêu cầu người dùng chú ý mà không dùng API riêng của hệ điều hành.
+Since Java 9, the **`java.awt.Taskbar`** class in the `java.desktop` module allows Java desktop applications to interact with the operating system's task area: the **taskbar** on Windows, the **Dock** on macOS, or an equivalent shell feature on some Linux environments. Applications can update icons, attach badges, display progress, and request user attention without calling OS-specific APIs.
 
-Bài này trình bày API còn phù hợp trong các JDK hiện đại, cách kiểm tra tính năng trước khi gọi, ví dụ Swing chạy với Java 17+, xử lý môi trường headless và kiểm thử đa nền tảng. Phần hiển thị taskbar là **tính năng bổ sung**: quy trình chính của ứng dụng phải hoạt động ngay cả khi hệ điều hành không hỗ trợ.
+This lesson covers APIs that remain appropriate on modern JDKs, how to check feature support before calling them, a Swing example running on Java 17+, handling headless environments, and cross-platform testing. Taskbar integration is an **enhancement**: core application workflows must still function even if the OS lacks support.
 
-## 1. Kết quả học tập và phạm vi
+## 1. Learning Outcomes and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Taskbar` với `JFrame`/`Window` và với vùng system tray.
-2. Kiểm tra `GraphicsEnvironment.isHeadless()`, `Taskbar.isTaskbarSupported()` và từng `Taskbar.Feature`.
-3. Đặt icon ứng dụng hoặc badge, đồng thời hiểu khác biệt giữa icon của cửa sổ và icon của ứng dụng.
-4. Thể hiện tiến độ **0–100%**, trạng thái chưa xác định, tạm dừng hoặc lỗi khi nền tảng hỗ trợ.
-5. Yêu cầu chú ý tới **ứng dụng** hoặc **một cửa sổ** mà không ép giành focus hay gây nháy liên tục.
-6. Tạo fallback trong giao diện, dọn trạng thái khi hoàn thành, và kiểm thử hành vi trên nhiều OS.
+1. Distinguish `Taskbar` from `JFrame`/`Window` and from the system tray.
+2. Check `GraphicsEnvironment.isHeadless()`, `Taskbar.isTaskbarSupported()`, and individual `Taskbar.Feature` values.
+3. Set an application icon or badge, understanding the difference between a window icon and an application icon.
+4. Show **0–100%** progress, indeterminate, paused, or error states when supported by the platform.
+5. Request attention for the **application** or **a window** without forcefully stealing focus or flashing continuously.
+6. Build UI fallbacks, clear state upon completion, and test behavior across multiple operating systems.
 
-API `Taskbar` được bổ sung ở Java 9 nhưng **không có nghĩa mọi tính năng sẽ hoạt động trên mọi hệ điều hành**. Hệ thống có thể có taskbar nhưng không hỗ trợ badge, tiến trình, hay attention theo kiểu Java cung cấp.
+Although the `Taskbar` API was added in Java 9, **that does not mean every feature works on every operating system**. A system may have a taskbar yet lack support for badges, progress, or attention in the way Java exposes them.
 
-## 2. Taskbar có những thành phần gì?
+## 2. What Components Does Taskbar Have?
 
 ```text
-Ứng dụng Java (AWT / Swing)
+Java Application (AWT / Swing)
         │
         ├── JFrame / Window:
-        │      tiêu đề, nội dung, icon của cửa sổ
+        │      title, content, window icon
         │
         └── java.awt.Taskbar:
-               icon ứng dụng ──► ảnh hoặc badge
-               progress     ──► 0..100 hoặc trạng thái cửa sổ
-               attention    ──► nhấp nháy/bật nhảy tùy nền tảng
-                               ▼
+               application icon ──► image or badge
+               progress         ──► 0..100 or window state
+               attention        ──► flash/bounce depending on platform
+                                ▼
                     Windows taskbar / macOS Dock /
-                    vùng tác vụ hỗ trợ tương đương
+                    equivalent supported task area
 ```
 
-`Taskbar` là **API hướng đến tích hợp với vỏ desktop của hệ điều hành**. Nó không tự tạo thanh taskbar, không có đảm bảo vị trí hiển thị, không phải thành phần Swing vẽ trong `JFrame`, và không phải `SystemTray`. `SystemTray`/`TrayIcon` phù hợp với icon thường trú trong khay hệ thống khi nền tảng có khay; `Taskbar` hướng tới biểu diễn ứng dụng hoặc cửa sổ trong vùng tác vụ.
+`Taskbar` is an **API aimed at integrating with the OS desktop shell**. It does not create a taskbar itself, guarantees no fixed screen placement, is not a Swing component painted inside a `JFrame`, and is not `SystemTray`. `SystemTray`/`TrayIcon` fits persistent icons in a system tray where supported; `Taskbar` represents the application or its windows in the task switcher/area.
 
-Ví dụ thực tế:
+Practical examples:
 
-- Trình tải tệp: hiển thị phần trăm hoàn thành trên biểu tượng ứng dụng/cửa sổ.
-- Trình xử lý dữ liệu: đánh dấu tiến trình tạm dừng hoặc lỗi (nếu hỗ trợ trạng thái cửa sổ).
-- Ứng dụng chat: badge số lượng thông báo chưa đọc; thông báo mới có thể yêu cầu chú ý.
-- Trình chỉnh sửa ảnh: biểu tượng ứng dụng và tiến độ xuất ảnh.
+- File downloader: display completion percentage on the application or window icon.
+- Data processor: mark a task as paused or failed (if window state is supported).
+- Chat app: show an unread count badge; new messages can request attention.
+- Image editor: display application icon and export progress.
 
-**Ưu tiên UX:** tiến độ, lỗi và thông báo vẫn phải có trong chính cửa sổ ứng dụng; taskbar chỉ giúp người dùng biết tình trạng khi chuyển sang cửa sổ khác.
+**UX priority:** progress, errors, and alerts must still appear inside the application window itself; the taskbar only helps users check status while working in other windows.
 
-## 3. Ba tầng kiểm tra hỗ trợ bắt buộc
+## 3. Three Mandatory Support-Check Layers
 
-Thứ tự an toàn:
+Safe call order:
 
 ```java
 if (GraphicsEnvironment.isHeadless()) {
-    // Không có màn hình/thiết bị hiển thị GUI thích hợp.
+    // No display/GUI device suitable for interactive UI.
 } else if (!Taskbar.isTaskbarSupported()) {
-    // Nền tảng hiện tại không cung cấp Taskbar.
+    // Current platform does not provide Taskbar.
 } else {
     Taskbar taskbar = Taskbar.getTaskbar();
     if (taskbar.isSupported(Taskbar.Feature.PROGRESS_VALUE)) {
@@ -62,62 +62,62 @@ if (GraphicsEnvironment.isHeadless()) {
 }
 ```
 
-Đây là **đoạn minh họa trong một phương thức**, cần import `java.awt.GraphicsEnvironment`, `java.awt.Taskbar`; ví dụ độc lập đầy đủ nằm ở phần 8.
+This is an **illustrative snippet inside a method**, requiring imports `java.awt.GraphicsEnvironment` and `java.awt.Taskbar`; a complete standalone program appears in section 8.
 
-Có ba câu hỏi tách biệt:
+There are three separate questions:
 
-| Kiểm tra | Câu hỏi được trả lời | Nếu không đạt |
+| Check | Question answered | If false |
 | --- | --- | --- |
-| `GraphicsEnvironment.isHeadless()` | Tiến trình có đang chạy trong môi trường không có GUI? | Không tạo cửa sổ/không gọi taskbar |
-| `Taskbar.isTaskbarSupported()` | Nền tảng có API taskbar ở mức lớp? | Dùng giao diện Swing hoặc log phù hợp |
-| `taskbar.isSupported(Taskbar.Feature.X)` | **Tính năng cụ thể** có hỗ trợ không? | Bỏ qua thao tác native của tính năng đó |
+| `GraphicsEnvironment.isHeadless()` | Is the process running without a GUI environment? | Do not create windows or call Taskbar |
+| `Taskbar.isTaskbarSupported()` | Does the platform expose the Taskbar API at class level? | Fall back to Swing UI or appropriate logging |
+| `taskbar.isSupported(Taskbar.Feature.X)` | Is **this specific feature** supported? | Skip the native call for that feature |
 
-`Taskbar.getTaskbar()` có thể phát sinh `HeadlessException` hoặc `UnsupportedOperationException` nếu môi trường không phù hợp. Kiểm tra trước khi gọi, và khi API native vẫn báo không hỗ trợ thì degrade gracefully. `Taskbar.isTaskbarSupported() == true` **không chứng minh** mọi `Feature` đều đúng.
+`Taskbar.getTaskbar()` can throw `HeadlessException` or `UnsupportedOperationException` in unsuitable environments. Check beforehand and degrade gracefully if the native API still rejects the call. `Taskbar.isTaskbarSupported() == true` **does not prove** every `Feature` is supported.
 
-Trên CI, container, tiến trình server và một số phiên remote desktop, chế độ headless rất phổ biến. Chương trình GUI cần tránh tạo `JFrame` ở các môi trường này. Để kiểm tra phần logic không phụ thuộc GUI, hãy dùng self-test hoặc unit test mà không mở cửa sổ.
+On CI, containers, servers, and certain remote desktop sessions, headless mode is common. GUI programs should avoid constructing `JFrame` there. To test non-GUI logic, use a self-test or unit tests without opening windows.
 
-## 4. Bảng `Taskbar.Feature`: chọn đúng tính năng
+## 4. `Taskbar.Feature` Reference: Choosing the Right Feature
 
-| Feature | API liên quan | Phạm vi |
+| Feature | Related API | Scope |
 | --- | --- | --- |
-| `ICON_IMAGE` | `setIconImage(Image)` | Icon **ứng dụng** |
-| `ICON_BADGE_TEXT` | `setIconBadge(String)` | Badge dạng văn bản |
-| `ICON_BADGE_NUMBER` | `setIconBadge(String)` | Badge dạng số |
-| `ICON_BADGE_IMAGE_WINDOW` | `setWindowIconBadge(Window, Image)` | Badge hình ảnh của một cửa sổ |
-| `PROGRESS_VALUE` | `setProgressValue(int)` | Tiến độ **ứng dụng** |
-| `PROGRESS_VALUE_WINDOW` | `setWindowProgressValue(Window, int)` | Tiến độ của một cửa sổ |
-| `PROGRESS_STATE_WINDOW` | `setWindowProgressState(Window, State)` | Trạng thái tiến trình của cửa sổ |
-| `USER_ATTENTION` | `requestUserAttention(boolean, boolean)` | Yêu cầu chú ý cho ứng dụng |
-| `USER_ATTENTION_WINDOW` | `requestWindowUserAttention(Window)` | Yêu cầu chú ý cho cửa sổ |
-| `MENU` | `setMenu(PopupMenu)`, `getMenu()` | Menu ngữ cảnh của icon ứng dụng |
+| `ICON_IMAGE` | `setIconImage(Image)` | **Application** icon |
+| `ICON_BADGE_TEXT` | `setIconBadge(String)` | Text badge |
+| `ICON_BADGE_NUMBER` | `setIconBadge(String)` | Numeric badge |
+| `ICON_BADGE_IMAGE_WINDOW` | `setWindowIconBadge(Window, Image)` | Image badge for a specific window |
+| `PROGRESS_VALUE` | `setProgressValue(int)` | **Application** progress |
+| `PROGRESS_VALUE_WINDOW` | `setWindowProgressValue(Window, int)` | Progress for a specific window |
+| `PROGRESS_STATE_WINDOW` | `setWindowProgressState(Window, State)` | Progress state for a specific window |
+| `USER_ATTENTION` | `requestUserAttention(boolean, boolean)` | Attention request for the application |
+| `USER_ATTENTION_WINDOW` | `requestWindowUserAttention(Window)` | Attention request for a window |
+| `MENU` | `setMenu(PopupMenu)`, `getMenu()` | Context menu on the application icon |
 
-Không có tính năng cấp ứng dụng tên `PROGRESS_STATE` trong `Taskbar.Feature`: trạng thái `NORMAL`, `PAUSED`, `ERROR`, `INDETERMINATE`, `OFF` áp dụng qua **`PROGRESS_STATE_WINDOW`**. Nếu muốn có phần trăm trên icon ứng dụng, dùng `PROGRESS_VALUE`. Nếu muốn trạng thái như “đang tạm dừng” cho một cửa sổ, cần `PROGRESS_STATE_WINDOW`.
+There is no application-level `PROGRESS_STATE` in `Taskbar.Feature`: states `NORMAL`, `PAUSED`, `ERROR`, `INDETERMINATE`, and `OFF` apply via **`PROGRESS_STATE_WINDOW`**. To show a percentage on the application icon, use `PROGRESS_VALUE`. To show a state such as "paused" on a window, you need `PROGRESS_STATE_WINDOW`.
 
-**Cấp ứng dụng và cấp cửa sổ:** một ứng dụng có thể mở nhiều `JFrame`. Nền tảng có thể gom chúng thành một icon, nên kết quả taskbar khi nhiều cửa sổ phát tiến trình đồng thời có thể phụ thuộc OS. Chọn một nguồn trạng thái chính và hiển thị nhất quán thay vì để các cửa sổ cạnh tranh.
+**Application-level vs. window-level:** an app may open multiple `JFrame` windows. The platform may group them under one taskbar entry, so what appears when multiple windows report progress simultaneously depends on the OS. Choose one primary source of state and report consistently rather than letting windows compete.
 
-## 5. Biểu tượng ứng dụng và badge
+## 5. Application Icon and Badges
 
-### 5.1 Icon của `JFrame` so với icon của Taskbar
+### 5.1 `JFrame` icon vs. Taskbar icon
 
 ```java
 BufferedImage icon = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
-// Vẽ vào icon bằng Graphics2D hoặc nạp ảnh từ tài nguyên ứng dụng.
-frame.setIconImage(icon); // Icon cửa sổ
+// Paint the icon with Graphics2D or load an image from app resources.
+frame.setIconImage(icon); // Window icon
 if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
-    taskbar.setIconImage(icon); // Icon ứng dụng ở vùng taskbar/Dock
+    taskbar.setIconImage(icon); // Application icon in taskbar/Dock
 }
 ```
 
-Đây là đoạn minh họa cần biến `frame`, `taskbar` đã khởi tạo. `JFrame.setIconImage` chỉ đặt ảnh liên quan tới **cửa sổ**; không đảm bảo đổi icon Dock/application ở mọi OS. `Taskbar.setIconImage` nhắm vào **ứng dụng**, và có thể không được hỗ trợ ở nơi icon cố định bởi launcher/package.
+This illustrative snippet assumes `frame` and `taskbar` are initialized. `JFrame.setIconImage` sets only the **window's** icon; it is not guaranteed to change the Dock/application icon on all operating systems. `Taskbar.setIconImage` targets the **application**, and may be unsupported where the icon is fixed by a launcher or installer package.
 
-Khi dùng hình ảnh thực tế:
+When using real image assets:
 
-- Ưu tiên PNG trong tài nguyên ứng dụng, có độ phân giải tốt và alpha trong suốt; cung cấp đúng kích thước hoặc để UI toolkit hỗ trợ scale.
-- Kiểm tra kết quả trên màn hình có mật độ điểm ảnh khác nhau; biểu tượng 16×16 bị phóng lớn dễ vỡ.
-- Giữ icon nhất quán với launcher/installer của ứng dụng. Tùy hệ điều hành, icon hiển thị có thể do gói cài đặt hoặc tập tin launcher quyết định.
-- Không dùng `getResource(...)` mà không kiểm tra giá trị trả về khi cần nạp asset; path sai có thể gây lỗi trước khi bạn gọi Taskbar.
+- Prefer PNGs in application resources with good resolution and alpha transparency; supply appropriate sizes or let the UI toolkit scale them.
+- Verify results across different display pixel densities; upscaled 16×16 icons look jagged.
+- Keep the icon consistent with the app's launcher/installer. Depending on the OS, the displayed icon may come from the package bundle or launcher metadata.
+- Never call `getResource(...)` without checking for `null` when loading assets; a wrong path will fail before Taskbar is even invoked.
 
-### 5.2 Badge số hoặc chữ
+### 5.2 Numeric or text badges
 
 ```java
 if (taskbar.isSupported(Taskbar.Feature.ICON_BADGE_TEXT)) {
@@ -126,63 +126,63 @@ if (taskbar.isSupported(Taskbar.Feature.ICON_BADGE_TEXT)) {
     taskbar.setIconBadge("3");
 }
 
-// Khi người dùng đã xử lý thông báo:
+// Once the user has handled the notifications:
 if (taskbar.isSupported(Taskbar.Feature.ICON_BADGE_TEXT)
         || taskbar.isSupported(Taskbar.Feature.ICON_BADGE_NUMBER)) {
     taskbar.setIconBadge(null);
 }
 ```
 
-Đây là mã minh họa trong phương thức. `setIconBadge(null)` **ẩn badge** theo tài liệu API. Một số nền tảng chỉ nhận badge số dạng chuỗi; nếu chỉ `ICON_BADGE_NUMBER` được hỗ trợ thì truyền `"3"`, không truyền `"NEW"` rồi mong nền tảng tự hiểu. Cả số và chữ có thể bị giới hạn kích thước/vị trí/kiểu vẽ; không dùng badge làm nguồn duy nhất để báo trạng thái.
+This is an illustrative method snippet. `setIconBadge(null)` **hides the badge** per the API documentation. Some platforms accept only numeric strings; if only `ICON_BADGE_NUMBER` is supported, pass `"3"`—do not pass `"NEW"` expecting the platform to interpret it. Both numbers and text can be constrained in length, placement, or styling; never use a badge as the sole status indicator.
 
-Badge hình ảnh cho cửa sổ là tính năng khác: `ICON_BADGE_IMAGE_WINDOW` cùng `setWindowIconBadge(window, image)`. Tránh nhầm badge này với `setIconImage(...)` thay ảnh nền của icon ứng dụng.
+A window image badge is a different feature: `ICON_BADGE_IMAGE_WINDOW` with `setWindowIconBadge(window, image)`. Do not confuse this badge with `setIconImage(...)`, which replaces the base application icon.
 
-## 6. Tiến độ phần trăm: quy đổi và hiển thị
+## 6. Percentage Progress: Conversion and Display
 
-`setProgressValue(int)` và `setWindowProgressValue(Window, int)` nhận số **0–100** biểu diễn phần trăm. Giá trị **ngoài khoảng này sẽ tắt chỉ báo tiến độ** theo tài liệu API; không dùng `-1` để biểu thị “đang chạy chưa biết còn bao lâu” nếu mục tiêu là indeterminate progress. Indeterminate thuộc `Taskbar.State.INDETERMINATE` ở **cấp cửa sổ** và chỉ có tác dụng khi `PROGRESS_STATE_WINDOW` hỗ trợ.
+`setProgressValue(int)` and `setWindowProgressValue(Window, int)` take **0–100** representing a percentage. Values **outside this range turn off the progress indicator** per the API docs; do not pass `-1` expecting an "indeterminate busy" animation. Indeterminate mode is `Taskbar.State.INDETERMINATE` at the **window level** and works only when `PROGRESS_STATE_WINDOW` is supported.
 
-Để chuyển tiến độ nghiệp vụ sang UI:
+Converting business progress to UI percentages:
 
 ```java
 static int percent(long finished, long total) {
-    if (total <= 0) return -1;             // Chưa biết tổng
+    if (total <= 0) return -1;             // Total unknown
     if (finished <= 0) return 0;
     if (finished >= total) return 100;
     return (int) Math.round(100.0 * finished / total);
 }
 ```
 
-Đây là phương thức minh họa; chương trình hoàn chỉnh cũng dùng công thức này và có self-test. Ví dụ `finished=1`, `total=8` trả **13%** sau làm tròn; `finished=8`, `total=8` trả **100%**. Chỉ dùng tổng nếu biết rõ số lượng công việc tương ứng. Nếu có nhiều pha khác trọng số, phải tính tiến độ tổng theo trọng số thực của từng pha, không cộng phần trăm tùy tiện.
+This is an illustrative method; the complete program uses the same formula and tests it. For example, `finished=1`, `total=8` returns **13%** after rounding; `finished=8`, `total=8` returns **100%**. Only use a total if the unit count is reliably known. When multiple phases have different weights, compute weighted overall progress rather than adding unweighted percentages.
 
-| Tình huống | UI trong cửa sổ | Taskbar nếu hỗ trợ |
+| Scenario | In-window UI | Taskbar if supported |
 | --- | --- | --- |
-| Biết tổng, đã làm xong 25% | `JProgressBar` 25% | `PROGRESS_VALUE_WINDOW` hoặc `PROGRESS_VALUE` → 25 |
-| Chưa biết tổng | Spinner hoặc `JProgressBar` indeterminate | `PROGRESS_STATE_WINDOW` → `INDETERMINATE` |
-| Tạm dừng | Văn bản “Đã tạm dừng” | `PROGRESS_STATE_WINDOW` → `PAUSED` |
-| Lỗi | Thông báo lỗi và cách xử lý | `PROGRESS_STATE_WINDOW` → `ERROR` |
-| Hoàn tất/huỷ | Hiển thị kết quả cuối cùng | Xóa tiến độ bằng giá trị ngoài 0–100 hoặc `State.OFF` |
+| Known total, 25% done | `JProgressBar` at 25% | `PROGRESS_VALUE_WINDOW` or `PROGRESS_VALUE` → 25 |
+| Unknown total | Spinner or indeterminate `JProgressBar` | `PROGRESS_STATE_WINDOW` → `INDETERMINATE` |
+| Paused | "Paused" text | `PROGRESS_STATE_WINDOW` → `PAUSED` |
+| Error | Error message and recovery action | `PROGRESS_STATE_WINDOW` → `ERROR` |
+| Finished/cancelled | Show final outcome | Clear progress with a value outside 0–100 or `State.OFF` |
 
-Nếu nền tảng hỗ trợ tiến độ **cửa sổ**, cách làm thường là đặt `Taskbar.State.NORMAL` (khi tính năng trạng thái có) rồi đặt phần trăm bằng `setWindowProgressValue`. Nếu chỉ hỗ trợ `PROGRESS_VALUE`, hiển thị tiến độ **ứng dụng**. Chỉ số 100% nên được giữ đủ lâu để người dùng nhận ra hoàn tất, nhưng sau khi đã xác nhận kết quả cần dọn trạng thái native để tránh icon mãi ở 100%.
+If the platform supports **window** progress, the usual pattern is setting `Taskbar.State.NORMAL` (when state is supported) and then setting the percentage with `setWindowProgressValue`. If only `PROGRESS_VALUE` is supported, display **application** progress. Keeping 100% visible briefly lets the user see completion, after which native progress should be cleared so the icon does not stay stuck at 100%.
 
-## 7. Trạng thái cửa sổ và yêu cầu chú ý
+## 7. Window States and Attention Requests
 
-Các hằng `Taskbar.State`:
+`Taskbar.State` constants:
 
-| State | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| `OFF` | Dừng/ẩn hiển thị tiến trình | Công việc hoàn thành hoặc bị hủy |
-| `NORMAL` | Tiến độ xác định, thông thường | Đang tải 40% |
-| `INDETERMINATE` | Đang làm việc, chưa biết bao nhiêu phần trăm | Đang liên hệ dịch vụ chưa có tổng |
-| `PAUSED` | Tiến trình tạm dừng | Người dùng nhấn Pause |
-| `ERROR` | Có lỗi liên quan đến công việc | Đồng bộ thất bại |
+| `OFF` | Stop/hide progress indicator | Task completed or cancelled |
+| `NORMAL` | Normal determinate progress | Downloading 40% |
+| `INDETERMINATE` | Working without a known percentage | Contacting service before total size is known |
+| `PAUSED` | Progress paused | User clicked Pause |
+| `ERROR` | Error occurred in task | Sync failed |
 
-Để hiển thị trạng thái cửa sổ:
+Setting window progress state:
 
 ```java
 if (taskbar.isSupported(Taskbar.Feature.PROGRESS_STATE_WINDOW)) {
     taskbar.setWindowProgressState(frame, Taskbar.State.INDETERMINATE);
 }
-// Khi đã biết tiến độ, chuyển về NORMAL và cập nhật giá trị.
+// Once progress is known, switch back to NORMAL and update the value.
 if (taskbar.isSupported(Taskbar.Feature.PROGRESS_STATE_WINDOW)) {
     taskbar.setWindowProgressState(frame, Taskbar.State.NORMAL);
 }
@@ -191,9 +191,9 @@ if (taskbar.isSupported(Taskbar.Feature.PROGRESS_VALUE_WINDOW)) {
 }
 ```
 
-Đây là đoạn minh họa; hai feature phải được kiểm tra **độc lập**. Chuyển từ `INDETERMINATE` sang trạng thái xác định có thể làm reset giá trị đã đặt; hãy cập nhật phần trăm **sau** khi đổi trạng thái. Tác dụng với cửa sổ phụ thuộc việc `Window` đó có biểu diễn được trên taskbar không; cửa sổ phải đang hiển thị và nền tảng phải chấp nhận.
+This is an illustrative snippet; the two features must be checked **independently**. Switching from `INDETERMINATE` to a determinate state can reset previously set values, so update the percentage **after** changing the state. Window effects require that the `Window` can be represented on the taskbar; it must be displayable/visible and accepted by the platform.
 
-### Yêu cầu chú ý
+### Requesting attention
 
 ```java
 if (taskbar.isSupported(Taskbar.Feature.USER_ATTENTION_WINDOW)) {
@@ -203,25 +203,25 @@ if (taskbar.isSupported(Taskbar.Feature.USER_ATTENTION_WINDOW)) {
 }
 ```
 
-Đây là cách **yêu cầu** OS làm nổi bật ứng dụng/cửa sổ. Hệ điều hành có thể nhấp nháy icon, làm icon bật nhảy hoặc không hiện gì nếu ứng dụng đang active, hệ thống hạn chế thông báo hoặc người dùng tắt hiệu ứng. `critical=true` là yêu cầu quan trọng ở cấp ứng dụng; không đồng nghĩa bảo đảm luôn giành focus.
+This **requests** the OS to highlight the application or window. The OS may flash or bounce the icon, or do nothing if the app is already active, notifications are restricted, or animations are disabled by the user. `critical=true` marks an urgent application-level request; it still does not guarantee focus stealing.
 
-`requestUserAttention(enabled, critical)` có hai cờ:
+`requestUserAttention(enabled, critical)` has two flags:
 
-- `enabled=true`: bắt đầu yêu cầu chú ý.
-- `enabled=false`: yêu cầu bỏ trạng thái chú ý trên những nền tảng hỗ trợ việc hủy.
-- `critical=true`: thông báo mức quan trọng; nên giới hạn cho sự cố thật sự có hậu quả, không dùng cho tiến độ thường ngày.
+- `enabled=true`: begin requesting attention.
+- `enabled=false`: withdraw the attention request on platforms supporting cancellation.
+- `critical=true`: high-importance notification; reserve for impactful issues rather than routine progress.
 
-Một số OS xóa hiệu ứng khi người dùng mở ứng dụng; ở nơi khác cần gọi lại với `enabled=false`. Hiệu ứng attention **không phải modal dialog** và không có bảo đảm được người dùng nhìn thấy. Khi người dùng xem xong vấn đề, cập nhật badge và trạng thái trong cửa sổ theo luồng sản phẩm.
+Some operating systems clear the effect once the user activates the app; elsewhere you must call again with `enabled=false`. Attention effects are **not modal dialogs** and are not guaranteed to be noticed. Once the user addresses the issue, update the badge and in-window state per product flow.
 
-Tránh tự gọi `frame.toFront()` hoặc `frame.requestFocus()` lặp lại để thu hút chú ý: hành vi ấy có thể cướp focus, gây khó chịu hoặc bị OS từ chối. Chỉ dùng attention khi có sự kiện quan trọng (tin nhắn mới, lỗi đồng bộ, yêu cầu người dùng quyết định), có giới hạn tần suất và có cách nhận biết sự kiện đã xử lý.
+Avoid repeatedly calling `frame.toFront()` or `frame.requestFocus()` to grab attention: doing so steals focus, annoys users, or gets blocked by the OS. Trigger attention only on meaningful events (new messages, sync failures, required user decisions), rate-limit it, and clear it once handled.
 
-## 8. Ví dụ Swing hoàn chỉnh: icon, phần trăm, badge, attention
+## 8. Complete Swing Example: Icon, Percentage, Badge, and Attention
 
-Ví dụ sau tạo một cửa sổ **TaskbarDemo**. Nút bấm thử hiển thị tiến độ, thêm/xóa badge và yêu cầu chú ý; mỗi hiệu ứng native có kiểm tra `Taskbar.Feature`. Nếu không hỗ trợ, người dùng vẫn thấy trạng thái trong cửa sổ.
+The following example builds a **TaskbarDemo** window. Buttons test displaying progress, adding/clearing a badge, and requesting attention; every native call checks `Taskbar.Feature`. When unsupported, the user still sees status inside the window.
 
-Ví dụ tạo icon trong bộ nhớ để không cần file ảnh bên ngoài. Khi chạy trên CI có `headless`, chương trình in thông báo SKIP thay vì tạo GUI. Khi chạy với `--self-test`, chương trình kiểm tra hàm tính phần trăm mà không cần desktop.
+The example generates its icon in memory so no external image files are needed. When run in a `headless` CI environment, it prints SKIP instead of creating a GUI. With `--self-test`, it tests the percentage calculation without needing a desktop.
 
-Tạo file **`TaskbarDemo.java`**, lưu mã UTF-8:
+Create **`TaskbarDemo.java`**, saved as UTF-8:
 
 ```java
 import java.awt.BorderLayout;
@@ -242,7 +242,7 @@ import javax.swing.SwingUtilities;
 public final class TaskbarDemo {
     private final JFrame frame = new JFrame("Taskbar Java 9+");
     private final JProgressBar progress = new JProgressBar(0, 100);
-    private final JLabel status = new JLabel("Sẵn sàng");
+    private final JLabel status = new JLabel("Ready");
     private final Taskbar taskbar;
     private int currentPercent;
 
@@ -298,10 +298,10 @@ public final class TaskbarDemo {
         JPanel actions = new JPanel(new FlowLayout());
         addButton(actions, "+20%", () ->
                 showProgress(Math.min(100, currentPercent + 20)));
-        addButton(actions, "Ẩn tiến độ", this::clearProgress);
+        addButton(actions, "Hide progress", this::clearProgress);
         addButton(actions, "Badge 3", () -> setBadge("3"));
-        addButton(actions, "Xóa badge", () -> setBadge(null));
-        addButton(actions, "Yêu cầu chú ý", this::requestAttention);
+        addButton(actions, "Clear badge", () -> setBadge(null));
+        addButton(actions, "Request attention", this::requestAttention);
 
         frame.add(actions, BorderLayout.CENTER);
         frame.add(status, BorderLayout.SOUTH);
@@ -313,7 +313,7 @@ public final class TaskbarDemo {
             try {
                 taskbar.setIconImage(icon);
             } catch (UnsupportedOperationException | SecurityException ex) {
-                status.setText("Không thể đặt icon Taskbar: " + ex.getClass().getSimpleName());
+                status.setText("Cannot set Taskbar icon: " + ex.getClass().getSimpleName());
             }
         }
     }
@@ -329,15 +329,15 @@ public final class TaskbarDemo {
                     taskbar.setWindowProgressState(frame, Taskbar.State.NORMAL);
                 }
                 taskbar.setWindowProgressValue(frame, currentPercent);
-                status.setText("Tiến độ cửa sổ: " + currentPercent + "%");
+                status.setText("Window progress: " + currentPercent + "%");
             } else if (supports(Taskbar.Feature.PROGRESS_VALUE)) {
                 taskbar.setProgressValue(currentPercent);
-                status.setText("Tiến độ ứng dụng: " + currentPercent + "%");
+                status.setText("Application progress: " + currentPercent + "%");
             } else {
-                status.setText("Taskbar không hỗ trợ phần trăm; xem thanh tiến độ trong cửa sổ");
+                status.setText("Taskbar percentage unsupported; see in-window progress bar");
             }
         } catch (UnsupportedOperationException | SecurityException ex) {
-            status.setText("Chỉ dùng progress trong cửa sổ: "
+            status.setText("Using in-window progress only: "
                     + ex.getClass().getSimpleName());
         }
     }
@@ -345,7 +345,7 @@ public final class TaskbarDemo {
     private void clearProgress() {
         currentPercent = 0;
         progress.setValue(0);
-        progress.setString("Đã ẩn tiến độ");
+        progress.setString("Progress hidden");
 
         try {
             if (supports(Taskbar.Feature.PROGRESS_VALUE_WINDOW)) {
@@ -357,9 +357,9 @@ public final class TaskbarDemo {
             if (supports(Taskbar.Feature.PROGRESS_VALUE)) {
                 taskbar.setProgressValue(-1);
             }
-            status.setText("Đã dọn tiến độ");
+            status.setText("Progress cleared");
         } catch (UnsupportedOperationException | SecurityException ex) {
-            status.setText("Không thể dọn tiến độ Taskbar: "
+            status.setText("Cannot clear Taskbar progress: "
                     + ex.getClass().getSimpleName());
         }
     }
@@ -370,12 +370,12 @@ public final class TaskbarDemo {
                     || supports(Taskbar.Feature.ICON_BADGE_NUMBER)) {
                 taskbar.setIconBadge(badge);
                 status.setText(badge == null
-                        ? "Đã xóa badge" : "Badge: " + badge);
+                        ? "Badge cleared" : "Badge: " + badge);
             } else {
-                status.setText("Badge không hỗ trợ; trạng thái vẫn có trong ứng dụng");
+                status.setText("Badge unsupported; status remains visible in app");
             }
         } catch (UnsupportedOperationException | SecurityException ex) {
-            status.setText("Không thể cập nhật badge: "
+            status.setText("Cannot update badge: "
                     + ex.getClass().getSimpleName());
         }
     }
@@ -384,15 +384,15 @@ public final class TaskbarDemo {
         try {
             if (supports(Taskbar.Feature.USER_ATTENTION_WINDOW)) {
                 taskbar.requestWindowUserAttention(frame);
-                status.setText("Đã gửi yêu cầu chú ý cho cửa sổ");
+                status.setText("Sent window attention request");
             } else if (supports(Taskbar.Feature.USER_ATTENTION)) {
                 taskbar.requestUserAttention(true, false);
-                status.setText("Đã gửi yêu cầu chú ý cho ứng dụng");
+                status.setText("Sent application attention request");
             } else {
-                status.setText("Không hỗ trợ attention; nội dung vẫn hiển thị");
+                status.setText("Attention unsupported; content remains visible");
             }
         } catch (UnsupportedOperationException | SecurityException ex) {
-            status.setText("Không thể yêu cầu attention: "
+            status.setText("Cannot request attention: "
                     + ex.getClass().getSimpleName());
         }
     }
@@ -428,13 +428,13 @@ public final class TaskbarDemo {
 }
 ```
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 TaskbarDemo.java
 ```
 
-Kiểm tra logic không dùng GUI:
+Verify non-GUI logic:
 
 ```bash
 java TaskbarDemo --self-test
@@ -446,7 +446,7 @@ Stdout:
 PASS: progress calculation
 ```
 
-Kiểm tra headless rõ ràng:
+Verify headless handling explicitly:
 
 ```bash
 java -Djava.awt.headless=true TaskbarDemo
@@ -458,153 +458,153 @@ Stdout:
 SKIP: headless Taskbar demo
 ```
 
-Trên máy có desktop thực, chạy:
+On a real desktop machine, run:
 
 ```bash
 java TaskbarDemo
 ```
 
-Một cửa sổ Swing xuất hiện. Nhấn `+20%` vài lần để nâng tiến độ; dùng `Ẩn tiến độ` để dọn chỉ báo; dùng `Badge 3`, `Xóa badge`; chuyển sang ứng dụng khác rồi thử `Yêu cầu chú ý` nếu OS có hiệu ứng. Dòng trạng thái ở **trong cửa sổ** luôn cung cấp fallback khi thiếu tính năng native. **Không có stdout cố định** cho lượt chạy GUI vì kết quả được tương tác qua cửa sổ và taskbar, còn khả năng hỗ trợ phụ thuộc OS/provider.
+A Swing window appears. Click `+20%` several times to advance progress; use `Hide progress` to clear the indicator; test `Badge 3` and `Clear badge`; switch to another app and try `Request attention` if the OS supports visual alerts. The **in-window** status bar always provides a fallback when a native feature is absent. **There is no fixed stdout** for the GUI run because interaction happens through the window and taskbar, and feature support depends on OS/provider.
 
-### Giải thích thiết kế ví dụ
+### Example design notes
 
-- `GraphicsEnvironment.isHeadless()` chạy trước khi khởi tạo `JFrame`, nên self-test và lệnh headless không vô tình tạo GUI.
-- `Taskbar.isTaskbarSupported()` kiểm tra khả năng nền tảng; `isSupported(feature)` kiểm tra riêng từng thao tác.
-- `SwingUtilities.invokeLater(...)` tạo và cập nhật thành phần Swing trên **Event Dispatch Thread (EDT)**.
-- Icon được tạo bằng `BufferedImage`, đặt cho `JFrame` và có thể được đặt cho Taskbar khi `ICON_IMAGE` được hỗ trợ.
-- Nhánh tiến độ ưu tiên `PROGRESS_VALUE_WINDOW`, rồi fallback `PROGRESS_VALUE`.
-- Badge `"3"` dùng được trên nền tảng chỉ hỗ trợ số; `null` xóa badge khi tính năng sẵn có.
-- Yêu cầu attention chỉ được kích hoạt khi người dùng bấm nút, không phát sinh tự động liên tục khi khởi động.
-- Mỗi thao tác dùng `UnsupportedOperationException`/`SecurityException` như điều kiện fallback; ứng dụng chính vẫn hoạt động.
+- `GraphicsEnvironment.isHeadless()` runs before constructing `JFrame`, so self-test and headless runs never accidentally instantiate GUI objects.
+- `Taskbar.isTaskbarSupported()` checks platform capability; `isSupported(feature)` checks each operation individually.
+- `SwingUtilities.invokeLater(...)` constructs and updates Swing components on the **Event Dispatch Thread (EDT)**.
+- The icon is drawn onto a `BufferedImage`, assigned to `JFrame`, and also passed to Taskbar when `ICON_IMAGE` is supported.
+- Progress prefers `PROGRESS_VALUE_WINDOW`, falling back to `PROGRESS_VALUE`.
+- Badge `"3"` works even on platforms supporting only numeric badges; `null` clears the badge when supported.
+- Attention is requested only on user button click, never fired continuously on startup.
+- Each action handles `UnsupportedOperationException`/`SecurityException` as a fallback trigger so core behavior stays intact.
 
-Ví dụ cố tình **không mô phỏng công việc nền thực**; nút bấm thay đổi một giá trị ngay trên EDT. Ứng dụng tải hoặc xử lý dữ liệu thực phải chạy tác vụ nặng ở luồng nền để tránh đơ cửa sổ.
+The example deliberately **does not simulate real background work**; buttons mutate state directly on the EDT. Applications downloading or processing data must run heavy work on background threads to keep the UI responsive.
 
-## 9. Tiến độ thật với `SwingWorker` và EDT
+## 9. Real Progress with `SwingWorker` and the EDT
 
-Trong Swing, mọi thay đổi `JProgressBar`, `JLabel` và trạng thái cửa sổ nên được điều phối trên EDT. **Không** chạy sao chép tệp, kết nối mạng hay tính toán nặng trên EDT: cửa sổ sẽ treo, icon/progress không phản hồi, attention có thể bị trì hoãn.
+In Swing, all updates to `JProgressBar`, `JLabel`, and window state must happen on the EDT. **Never** run file copies, network requests, or heavy computation on the EDT: the window will freeze, progress/icon updates stall, and attention requests are delayed.
 
-Mô hình thông thường:
+Typical pattern:
 
 ```java
-// Đoạn minh họa trong một phương thức đang chạy trên EDT.
-// taskbarDemo là thành phần UI của ứng dụng thực (tự đóng gói cập nhật Taskbar).
+// Illustrative snippet inside a method running on the EDT.
+// taskbarDemo is the app's UI component (encapsulating Taskbar updates).
 SwingWorker<Void, Void> worker = new SwingWorker<>() {
     @Override
     protected Void doInBackground() throws Exception {
         for (int i = 0; i <= 100; i += 10) {
-            // Thay bằng đơn vị công việc thật; không ngủ trên EDT.
-            setProgress(i); // Phát thuộc tính bound "progress" cho UI.
+            // Replace with real units of work; never sleep on the EDT.
+            setProgress(i); // Fires bound property "progress" to UI.
         }
         return null;
     }
 
     @Override
     protected void done() {
-        // Đã quay về EDT; kiểm tra kết quả, hiển thị lỗi/thành công.
+        // Back on the EDT; check results, display error or success.
     }
 };
 worker.addPropertyChangeListener(event -> {
     if ("progress".equals(event.getPropertyName())) {
         int value = (Integer) event.getNewValue();
-        // Cập nhật JProgressBar và Taskbar tại đây trên EDT.
+        // Update JProgressBar and Taskbar here on the EDT.
     }
 });
 worker.execute();
 ```
 
-Đây là **mã minh họa** cần các import `javax.swing.SwingWorker` và tích hợp với thành phần UI của ứng dụng; tự nó không phải chương trình độc lập. Không dùng vòng lặp `i += 10` như cách tính tiến độ thật: ứng dụng phải phát số lượng bước đã hoàn thành/tổng số thực, hoặc trạng thái indeterminate khi chưa biết tổng. `SwingWorker` thông báo thay đổi progress về EDT khi dùng `setProgress`.
+This is an **illustrative snippet** requiring `javax.swing.SwingWorker` and integration with the app's UI components; it is not standalone. Never use a fixed `i += 10` loop as real progress: report completed units vs. total units, or indeterminate state when the total is unknown. `SwingWorker` dispatches `setProgress` property changes on the EDT.
 
-Khi kết thúc công việc, luôn cập nhật UI theo đúng kết quả: thành công, hủy hoặc lỗi. Với trạng thái error, người dùng vẫn cần đọc được thông báo và có hành động khôi phục trong cửa sổ; màu đỏ/nhấp nháy trên taskbar không đủ thông tin.
+When work finishes, always update the UI for the actual outcome: success, cancellation, or error. On error, users still need readable text and a recovery action inside the window; red or flashing taskbar indicators alone convey insufficient information.
 
-## 10. Fallback đúng cho từng nền tảng
+## 10. Proper Platform Fallbacks
 
-**Windows:** thường có biểu diễn cửa sổ trên taskbar; tùy phiên bản hệ điều hành, cách đóng gói chương trình và JDK, các tính năng progress/attention có thể khác. Các tính năng window progress nên được kiểm tra riêng. Nếu ứng dụng mở nhiều cửa sổ được gom thành nhóm, OS quyết định biểu diễn nào hiển thị.
+**Windows:** typically represents windows on the taskbar; depending on OS version, app packaging, and JDK, progress and attention behavior can vary. Check window-level progress features independently. When an app opens multiple grouped windows, the OS decides how representations combine.
 
-**macOS:** Dock thường thể hiện ứng dụng; badge/attention/icon có thể tồn tại ở cấp ứng dụng. Việc bỏ yêu cầu attention có thể được OS xử lý khác, ví dụ khi người dùng kích hoạt ứng dụng. Không giả định `setWindowProgressValue` hoạt động chỉ vì `setIconImage` hoạt động.
+**macOS:** the Dock typically represents the application; badges, attention, and icons commonly exist at the application level. Clearing attention may be handled by the OS when the user activates the app. Do not assume `setWindowProgressValue` works just because `setIconImage` works.
 
-**Linux:** phụ thuộc desktop environment, window manager, launcher và tích hợp giữa JDK với shell. Không kết luận mọi Linux desktop đều hỗ trợ. Javadoc của Java 17 nêu giới hạn của hỗ trợ Linux đối với một số môi trường Unity; trong các runtime mới, hãy dựa trên capability thực tế thay vì viết hard-code “Linux luôn có/không có”. Một chương trình chạy từ terminal không nhất thiết có biểu tượng ứng dụng giống khi được launch từ `.desktop` file.
+**Linux:** depends on desktop environment, window manager, launcher, and JDK integration with the shell. Do not conclude all Linux desktops behave identically. Java 17 Javadoc mentions limitations for certain Unity environments on Linux; in modern runtimes, check actual capabilities rather than hardcoding "Linux always has/lacks X." Launching from a terminal does not necessarily give the app the same icon behavior as launching via a `.desktop` entry.
 
-**Headless/CI:** không có taskbar để quan sát. Chạy test phần logic và xác minh ứng dụng không bị crash khi thiếu GUI. Đối với tương tác native, cần kiểm thử thủ công hoặc automated GUI test trên môi trường desktop thực với đủ khả năng hiển thị.
+**Headless/CI:** there is no taskbar to observe. Test business logic and verify the app does not crash without a GUI. Native interactions must be tested manually or via automated GUI tests on real desktop environments with display access.
 
-Khả năng `Taskbar.isSupported(feature)` trả `true` chỉ chứng minh **hỗ trợ API**, không đảm bảo hiệu ứng sẽ nhìn thấy: hệ điều hành có thể giấu biểu tượng, tắt animation, không cho cửa sổ không displayable hiện trên taskbar hoặc hạn chế attention khi ứng dụng đang active.
+`Taskbar.isSupported(feature)` returning `true` only proves **API support**, not that the visual effect will be visible: the OS may auto-hide icons, disable animations, omit non-displayable windows from the taskbar, or suppress attention when the app is active.
 
-## 11. Phân biệt Taskbar, notification và accessibility
+## 11. Distinguishing Taskbar, Notifications, and Accessibility
 
-Bốn kênh thể hiện trạng thái cho người dùng:
+Four channels for conveying status to users:
 
-| Kênh | Mục đích | Rủi ro nếu dùng duy nhất |
+| Channel | Purpose | Risk if used alone |
 | --- | --- | --- |
-| `JProgressBar`/status trong cửa sổ | Thể hiện tiến độ, lỗi và kết quả đầy đủ | Người dùng không thấy khi chuyển app |
-| `Taskbar` progress | Nhìn nhanh tiến độ khi app ở nền | Nền tảng có thể không hỗ trợ |
-| Badge | Số tác vụ/tin chưa đọc hoặc trạng thái ngắn | Không chứa mô tả nguyên nhân hay hành động |
-| Attention | Đề nghị người dùng quay lại ứng dụng | OS có thể bỏ qua; lặp lại sẽ gây phiền |
+| `JProgressBar`/in-window status | Communicate progress, errors, and full outcomes | Missed when user switches to another app |
+| `Taskbar` progress | Quick glance at progress while app is in background | Platform may lack support |
+| Badge | Unread item/task count or short status | Lacks cause description and recovery actions |
+| Attention | Ask user to return to the application | OS may ignore it; repeating becomes annoying |
 
-`Taskbar.requestUserAttention(...)` **không thay thế** hệ thống notification có nội dung, âm thanh, quyền cho phép hoặc lịch sử thông báo. Không dùng nó để yêu cầu quyền truy cập hay xử lý dữ liệu nhạy cảm. Với khả năng tiếp cận, cần có text trạng thái rõ ràng trong cửa sổ, cập nhật ý nghĩa tiến độ và có lựa chọn không phụ thuộc chỉ vào màu hay animation.
+`Taskbar.requestUserAttention(...)` **does not replace** a notification system with rich text, sound, permissions, or notification history. Do not use it to request access permissions or communicate sensitive data. For accessibility, provide clear status text inside the window, meaningful progress updates, and indicators that do not rely solely on color or animation.
 
-Ví dụ, khi đồng bộ lỗi, ứng dụng có thể hiện: `"Không thể đồng bộ. Kiểm tra kết nối và thử lại."` trong cửa sổ, đặt tiến độ trạng thái `ERROR` nếu được hỗ trợ và yêu cầu attention một lần. Khi người dùng mở lỗi, ứng dụng cập nhật badge/attention theo trạng thái đã được đọc.
+For example, on a sync error, display `"Unable to sync. Check your connection and try again."` inside the window, set window progress state to `ERROR` if supported, and request attention once. When the user views the error, clear or update the badge and attention state accordingly.
 
-## 12. Kiểm thử tiến độ, icon và attention
+## 12. Testing Progress, Icons, and Attention
 
-Đừng viết unit test kiểu “taskbar đã nhấp nháy” bằng cách so chuỗi log: OS quyết định cách hiển thị. Nên tách hai lớp:
+Do not write unit tests pretending to verify "taskbar flashed" by matching log strings: the OS controls visual presentation. Split testing into two layers:
 
-1. **Unit test logic:** kiểm tra hàm `percent`, luật chuyển trạng thái `RUNNING -> PAUSED -> COMPLETED` hoặc `ERROR`, điều kiện nào phát attention và khi nào xóa badge. Fake interface cập nhật taskbar để kiểm tra các lệnh được phát. Có thể chạy ở headless.
-2. **Kiểm thử tích hợp GUI:** chạy ứng dụng trên Windows/macOS/Linux desktop mục tiêu, kiểm tra từng `Feature` thực tế, quan sát icon/progress/attention, thử cả cửa sổ được focus và không focus, thử trạng thái hoàn tất, hủy, lỗi và nhiều cửa sổ.
+1. **Logic unit tests:** test `percent`, state transition rules like `RUNNING -> PAUSED -> COMPLETED` or `ERROR`, conditions for requesting attention, and when badges are cleared. Use a fake taskbar updater interface to assert issued commands. Runs headless.
+2. **GUI integration tests:** run the app on target Windows/macOS/Linux desktops, verify each real `Feature`, observe icon/progress/attention, test both focused and unfocused windows, and cover completion, cancellation, error, and multi-window scenarios.
 
-Ma trận đề xuất:
+Suggested test matrix:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| `java -Djava.awt.headless=true ...` | Bỏ qua GUI an toàn, không ném `HeadlessException` |
-| `Taskbar.isTaskbarSupported()==false` | Chức năng xử lý vẫn chạy; Swing hiển thị trạng thái |
-| Có `PROGRESS_VALUE_WINDOW` | 0/25/100 được hiển thị trên biểu diễn cửa sổ khi OS cho phép |
-| Chỉ có `PROGRESS_VALUE` | Tiến độ được thể hiện cấp ứng dụng |
-| Không hỗ trợ progress | Có `JProgressBar` và text tương đương |
-| Có `ICON_BADGE_NUMBER` | Đặt số `"3"` và xóa bằng `null` |
-| Có `ICON_BADGE_TEXT` | Badge text tùy khả năng của OS |
-| Có `USER_ATTENTION(_WINDOW)` | Yêu cầu một lần, tôn trọng OS và trạng thái active |
-| Không hỗ trợ attention | Giao diện vẫn có thông báo, app không crash |
-| Đã hoàn tất/hủy | Trạng thái native được dọn; không còn progress/badge cũ |
-| Có nhiều cửa sổ | Hành vi nhóm icon được kiểm chứng trên OS mục tiêu |
+| `java -Djava.awt.headless=true ...` | Safely skips GUI without throwing `HeadlessException` |
+| `Taskbar.isTaskbarSupported()==false` | Core workflow succeeds; Swing UI displays status |
+| `PROGRESS_VALUE_WINDOW` present | 0/25/100 rendered on window taskbar entry when permitted by OS |
+| Only `PROGRESS_VALUE` present | Progress displayed at application level |
+| Progress unsupported | `JProgressBar` and equivalent status text shown |
+| `ICON_BADGE_NUMBER` present | Sets `"3"` and clears with `null` |
+| `ICON_BADGE_TEXT` present | Text badge behaves per OS support |
+| `USER_ATTENTION(_WINDOW)` present | Requested once, respecting OS and active-window state |
+| Attention unsupported | UI still shows notification; app does not crash |
+| Completed/cancelled | Native state cleared; no stale progress or badge |
+| Multiple windows | Icon grouping behavior verified on target OS |
 
-Cần ghi môi trường (phiên bản JDK, OS, desktop environment, launcher, chế độ remote/headless) khi có vấn đề phát sinh. Vì taskbar là tích hợp native, khác biệt UI giữa các OS **không tự là lỗi Java**; phải so với chức năng sản phẩm đã yêu cầu và feature support runtime.
+Record environment details (JDK version, OS, desktop environment, launcher, remote/headless mode) whenever reporting issues. Because taskbar integration is native, visual differences across operating systems **are not automatically Java bugs**; evaluate against product requirements and runtime feature support.
 
-## 13. Lỗi phổ biến
+## 13. Common Pitfalls
 
-| Cách làm dễ lỗi | Tại sao sai | Cách làm phù hợp |
+| Error-prone practice | Why it is wrong | Proper practice |
 | --- | --- | --- |
-| Gọi `Taskbar.getTaskbar()` ngay khi app khởi động trên CI | Headless/không hỗ trợ nền tảng | Kiểm tra headless và `isTaskbarSupported()` |
-| Kiểm tra `isTaskbarSupported()` rồi gọi mọi API | Mỗi `Feature` được hỗ trợ độc lập | `isSupported(feature)` trước từng thao tác |
-| Chỉ gọi `JFrame.setIconImage(...)` và kỳ vọng đổi Dock icon | Icon cửa sổ khác icon ứng dụng | Khi có `ICON_IMAGE`, dùng `Taskbar.setIconImage(...)` |
-| Dùng `"NEW"` trên nền tảng chỉ có badge số | `ICON_BADGE_NUMBER` không phải text tự do | Chỉ truyền chuỗi số hoặc dùng fallback trong UI |
-| Dùng `setProgressValue(-1)` để hiện “đang tải” | Ngoài 0–100 có nghĩa là ẩn | `State.INDETERMINATE` nếu hỗ trợ, còn không dùng spinner trong UI |
-| Gọi `setWindowProgressState(...)` khi chỉ có `PROGRESS_VALUE` | Khác feature cấp cửa sổ và cấp ứng dụng | Chọn đúng API theo capability |
-| Gọi `requestUserAttention(...)` liên tục | Có thể gây nhấp nháy/phiền hoặc OS bỏ qua | Kích hoạt theo sự kiện, giới hạn tần suất |
-| Kỳ vọng attention tự đem ứng dụng lên foreground | OS không cam kết giành focus | Thông báo rõ trong UI, tôn trọng focus người dùng |
-| Cập nhật Swing từ background thread | Vi phạm mô hình EDT, lỗi race/hiển thị | `SwingWorker`, `SwingUtilities.invokeLater(...)` |
-| Không dọn badge/progress sau khi xong | Người dùng thấy trạng thái đã cũ | Xóa theo lifecycle của công việc |
-| Test chỉ trên máy phát triển | Feature khác theo OS/JDK/launcher | Chạy ma trận desktop và headless phù hợp |
+| Calling `Taskbar.getTaskbar()` unconditionally at startup in CI | Headless or unsupported platform | Check headless and `isTaskbarSupported()` |
+| Checking `isTaskbarSupported()` then calling all APIs | Each `Feature` is supported independently | Check `isSupported(feature)` before each call |
+| Calling only `JFrame.setIconImage(...)` expecting the Dock icon to change | Window icon differs from application icon | When `ICON_IMAGE` is supported, call `Taskbar.setIconImage(...)` |
+| Passing `"NEW"` on numeric-badge-only platforms | `ICON_BADGE_NUMBER` is not free-form text | Pass numeric strings only, or use in-UI fallback |
+| Calling `setProgressValue(-1)` to show "loading" | Values outside 0–100 hide progress | Use `State.INDETERMINATE` if supported, else an in-UI spinner |
+| Calling `setWindowProgressState(...)` when only `PROGRESS_VALUE` exists | Window-level and app-level features differ | Pick the API matching available capabilities |
+| Calling `requestUserAttention(...)` repeatedly | Causes annoying flashing or gets suppressed by OS | Trigger on discrete events and rate-limit |
+| Expecting attention to bring app to foreground | OS never guarantees focus stealing | Display clear status in UI and respect user focus |
+| Updating Swing widgets from a background thread | Violates EDT model; race conditions and glitches | Use `SwingWorker` or `SwingUtilities.invokeLater(...)` |
+| Failing to clear badge/progress upon completion | Users see stale status | Clear indicators according to task lifecycle |
+| Testing only on the developer machine | Feature availability varies across OS/JDK/launcher | Run an appropriate desktop and headless test matrix |
 
-## 14. Checklist áp dụng trong ứng dụng thực
+## 14. Production Implementation Checklist
 
-- [ ] Luồng chính hoạt động khi không có `Taskbar` hoặc một `Feature` riêng lẻ.
-- [ ] Trước khi lấy Taskbar đã kiểm tra `GraphicsEnvironment.isHeadless()` và `Taskbar.isTaskbarSupported()`.
-- [ ] Icon cửa sổ, icon ứng dụng và badge được phân biệt rõ; ảnh sắc nét, phù hợp launcher.
-- [ ] Tiến độ nghiệp vụ quy đổi đúng 0–100, có cách biểu đạt khi chưa biết tổng.
-- [ ] Cấp window vs cấp application được chọn đúng; không dùng `PROGRESS_STATE_WINDOW` khi không hỗ trợ.
-- [ ] Mọi lần hoàn tất/hủy/lỗi có hành vi dọn native rõ ràng.
-- [ ] Attention được phát có mục đích, không spam và không giành focus vô cớ.
-- [ ] Cập nhật Swing chạy trên EDT; tác vụ dài chạy ngoài EDT.
-- [ ] Có mô tả trạng thái bằng chữ trong UI, phù hợp accessibility.
-- [ ] Có unit test logic ở headless và kiểm thử GUI trên OS/desktop/launcher thực.
-- [ ] Mọi `UnsupportedOperationException`/`SecurityException` từ tích hợp native được xử lý theo chức năng fallback của sản phẩm.
+- [ ] Core flow functions properly without `Taskbar` or individual `Feature` support.
+- [ ] `GraphicsEnvironment.isHeadless()` and `Taskbar.isTaskbarSupported()` are checked before calling `getTaskbar()`.
+- [ ] Window icon, application icon, and badges are handled distinctly with sharp launcher-consistent assets.
+- [ ] Business progress maps accurately to 0–100, with an indeterminate representation when total is unknown.
+- [ ] Window-level vs. application-level APIs are chosen accurately; `PROGRESS_STATE_WINDOW` is not used when unsupported.
+- [ ] Completion, cancellation, and error paths explicitly clear native taskbar state.
+- [ ] Attention is requested purposefully, without spamming or stealing focus.
+- [ ] Swing updates run on the EDT; long-running work runs off the EDT.
+- [ ] Status is communicated as clear UI text for accessibility.
+- [ ] Headless unit tests cover logic, and GUI tests verify real OS/desktop/launcher combinations.
+- [ ] `UnsupportedOperationException`/`SecurityException` from native calls trigger graceful UI fallbacks.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 17 — `java.awt.Taskbar`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.html): các API icon, badge, progress và attention cùng quy tắc hỗ trợ.
-- [Java SE 17 — `Taskbar.Feature`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.Feature.html): danh sách feature và phương thức tương ứng.
-- [Java SE 17 — `Taskbar.State`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.State.html): các trạng thái của progress cửa sổ.
-- [OpenJDK JEP 272 — Platform-Specific Desktop Features](https://openjdk.org/jeps/272): lý do đưa API desktop đa nền tảng vào Java 9.
-- [Java SE 17 — `GraphicsEnvironment`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/GraphicsEnvironment.html): kiểm tra headless.
-- [Java SE 17 — `SwingWorker`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/javax/swing/SwingWorker.html): mẫu tách tác vụ nền khỏi cập nhật GUI trên EDT.
+- [Java SE 17 — `java.awt.Taskbar`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.html): icon, badge, progress, and attention APIs along with support rules.
+- [Java SE 17 — `Taskbar.Feature`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.Feature.html): feature list and corresponding methods.
+- [Java SE 17 — `Taskbar.State`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/Taskbar.State.html): window progress states.
+- [OpenJDK JEP 272 — Platform-Specific Desktop Features](https://openjdk.org/jeps/272): rationale for introducing cross-platform desktop APIs in Java 9.
+- [Java SE 17 — `GraphicsEnvironment`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/awt/GraphicsEnvironment.html): headless check.
+- [Java SE 17 — `SwingWorker`](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/javax/swing/SwingWorker.html): pattern separating background work from EDT GUI updates.
 
-**Cốt lõi:** `Taskbar` giúp nâng trải nghiệm desktop bằng icon, badge, tiến độ và attention, nhưng thành công phụ thuộc OS và từng `Feature`. Kiểm tra capability, duy trì UI fallback và dọn trạng thái theo lifecycle là điều kiện để ứng dụng Java chạy tin cậy.
+**Core takeaway:** `Taskbar` enhances desktop UX with icons, badges, progress, and attention, yet reliability depends on the OS and individual `Feature` support. Capability checks, in-window fallbacks, and lifecycle cleanup are essential for dependable Java desktop applications.

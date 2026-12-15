@@ -1,45 +1,45 @@
-# Phối hợp tác vụ CPU-bound với executor có mức song song phù hợp
+# Coordinating CPU-Bound Tasks with Right-Sized Parallel Executors
 
-Tác vụ CPU-bound dành phần lớn thời gian thực hiện tính toán, xử lý dữ liệu hoặc thuật toán và ít chờ I/O. Với loại tải này, hiệu năng phụ thuộc chủ yếu vào số lõi CPU mà tiến trình có thể sử dụng. Tạo thật nhiều thread không làm tăng năng lực tính toán; nó có thể làm tăng chuyển đổi ngữ cảnh, tranh chấp CPU và bộ nhớ.
+CPU-bound tasks spend most of their time performing computations, data processing, or algorithms with little waiting on I/O. For this type of load, performance depends primarily on the number of CPU cores available to the process. Creating huge numbers of threads does not increase compute capacity; it can increase context switching, CPU contention, and memory usage.
 
-Trong Java 21, hãy chọn executor có số worker phù hợp với năng lực CPU, giới hạn lượng task chờ và đo hiệu năng bằng workload thực tế. Virtual thread rất hữu ích cho nhiều tác vụ blocking, nhưng không phải cách tăng tốc cho phép tính CPU-bound. Các lựa chọn phổ biến cho công việc tính toán là một ThreadPoolExecutor dùng platform thread với số worker cố định hoặc ForkJoinPool cho công việc có thể chia nhỏ thành các task đệ quy.
+In Java 21, pick an executor whose worker count matches CPU capacity, bound waiting tasks, and measure performance with realistic workloads. Virtual threads are great for many blocking tasks, but are not a way to speed up CPU-bound computation. Common choices for compute work are a ThreadPoolExecutor backed by platform threads with a fixed worker count, or ForkJoinPool for work that can be split into recursive subtasks.
 
-## 1. Phân biệt concurrency và parallelism
+## 1. Distinguishing concurrency from parallelism
 
-Hai khái niệm thường bị nhầm lẫn:
+These two concepts are often confused:
 
-- **Concurrency (đồng thời):** nhiều tác vụ có thể tiến triển trong cùng khoảng thời gian; chúng có thể luân phiên sử dụng tài nguyên.
-- **Parallelism (song song):** nhiều tác vụ thực sự chạy cùng thời điểm trên các đơn vị xử lý khác nhau.
+- **Concurrency:** multiple tasks can make progress over the same time span; they may take turns using resources.
+- **Parallelism:** multiple tasks literally execute at the exact same instant on different processing units.
 
-Một ứng dụng có thể có hàng nghìn task đang tồn tại nhưng chỉ một số task được CPU thực thi tại cùng thời điểm. Với tác vụ CPU-bound, tăng số worker vượt xa số CPU khả dụng thường không làm tăng throughput.
+An application may have thousands of tasks alive while only a few are executed by CPUs at any given moment. For CPU-bound tasks, increasing workers far beyond available CPUs rarely increases throughput.
 
-Ví dụ, nếu JVM được cấp 8 processor khả dụng, một nhóm khoảng 8 worker CPU-bound có thể khai thác song song 8 processor. Tạo 200 worker để cùng tính toán thường chỉ khiến các worker cạnh tranh 8 processor đó.
+For example, if the JVM is given 8 available processors, a group of roughly 8 CPU-bound workers can utilize those 8 processors in parallel. Creating 200 workers to compute together usually just makes them contend for those 8 processors.
 
-## 2. Vì sao CPU-bound cần mức song song có giới hạn?
+## 2. Why do CPU-bound tasks need bounded parallelism?
 
-Một worker đang chạy phép tính CPU-bound liên tục sẽ chiếm thời gian xử lý của CPU. Khác với tác vụ I/O-bound, nó ít có thời gian chờ để nhường worker cho task khác.
+A worker continuously running CPU-bound computations occupies CPU processing time. Unlike I/O-bound tasks, it rarely waits to yield the worker to another task.
 
-Nếu số worker lớn hơn nhiều so với CPU khả dụng, hệ điều hành phải thường xuyên chuyển đổi giữa các thread runnable. Điều này tạo thêm chi phí:
+If worker count greatly exceeds available CPUs, the operating system must frequently switch between runnable threads. This adds overhead:
 
-- Context switching tăng.
-- Cache CPU có thể kém hiệu quả do worker thay đổi liên tục.
-- Các thread tranh chấp lock hoặc dữ liệu dùng chung.
-- Độ trễ p95/p99 có thể tăng dù throughput không tăng.
-- Bộ nhớ dành cho thread và trạng thái task tăng.
+- Increased context switching.
+- Potentially lower CPU cache efficiency as workers rotate constantly.
+- Threads contending on locks or shared data.
+- p95/p99 latency can climb even without higher throughput.
+- Higher memory consumption for threads and task state.
 
-Vì vậy, executor CPU-bound nên có số worker hữu hạn. Khi tất cả worker đang bận, hệ thống cần một chính sách rõ ràng cho task mới: xếp vào hàng đợi có giới hạn, từ chối hoặc áp dụng backpressure.
+Therefore, CPU-bound executors should have a finite worker count. When all workers are busy, the system needs an explicit policy for new tasks: place into a bounded queue, reject, or apply backpressure.
 
-## 3. Ước lượng số worker theo CPU khả dụng
+## 3. Estimating worker count from available CPUs
 
-Có thể bắt đầu bằng:
+You can start with:
 
 ```java
 int processors = Runtime.getRuntime().availableProcessors();
 ```
 
-Phương thức này trả về số processor mà JVM hiện có thể sử dụng theo môi trường chạy. Trong container, giá trị có thể phản ánh giới hạn CPU mà JVM nhận biết được, thay vì tổng số lõi vật lý của máy chủ.
+This method returns the number of processors currently available to the JVM according to the runtime environment. Inside containers, the value typically reflects CPU limits visible to the JVM rather than the host machine's total physical cores.
 
-Với workload chủ yếu CPU-bound, số worker ban đầu thường nên xấp xỉ số processor khả dụng:
+For predominantly CPU-bound workloads, initial worker count should generally be around available processors:
 
 ```java
 int parallelism = Math.max(
@@ -48,21 +48,21 @@ int parallelism = Math.max(
 );
 ```
 
-Đây là điểm bắt đầu để benchmark, không phải con số tối ưu cho mọi ứng dụng. Có thể chọn thấp hơn nếu:
+This is a starting point to benchmark, not an optimal figure for every application. You may choose lower if:
 
-- Tiến trình cần chia CPU với các dịch vụ khác.
-- Một số worker dành cho công việc khác trong cùng ứng dụng.
-- Thuật toán bị giới hạn bởi băng thông bộ nhớ hoặc lock contention.
-- Thư viện native bên dưới tự tạo nhiều thread để tính toán.
-- Mục tiêu là giữ latency ổn định thay vì sử dụng hết CPU.
+- The process must share CPUs with other services.
+- Some workers are reserved for other work within the same application.
+- The algorithm is limited by memory bandwidth or lock contention.
+- Underlying native libraries spawn their own compute threads.
+- The goal is stable latency rather than saturating CPU.
 
-Nếu task có cả tính toán và thời gian chờ đáng kể, cần đo tỷ lệ CPU và thời gian chờ trước khi chọn số worker. Công thức ước lượng cho workload có thời gian chờ có thể đưa ra số worker lớn hơn số CPU, nhưng không nên áp dụng máy móc cho tác vụ CPU-bound thuần túy.
+If tasks combine significant computation with waiting time, measure the ratio of CPU time to wait time before selecting worker count. Formulas for workloads with wait time can suggest more workers than CPUs, but should not be applied blindly to pure CPU-bound tasks.
 
-## 4. Dùng ThreadPoolExecutor với số worker cố định và queue có giới hạn
+## 4. Using ThreadPoolExecutor with fixed workers and bounded queues
 
-Với một nhóm task tính toán độc lập, ThreadPoolExecutor cho phép kiểm soát số platform thread, kích thước hàng đợi và chính sách từ chối task.
+For a set of independent compute tasks, ThreadPoolExecutor lets you control platform thread count, queue size, and task rejection policy.
 
-Ví dụ dưới đây cấu hình số worker tối đa theo số processor khả dụng và giới hạn hàng đợi:
+The example below configures max workers from available processors and bounds the queue:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -87,26 +87,26 @@ ThreadPoolExecutor cpuExecutor = new ThreadPoolExecutor(
 );
 ```
 
-Các tham số có ý nghĩa:
+Meaning of parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| corePoolSize | Mức worker lõi; các thread thường được tạo khi có task và được giữ lại trong pool |
-| maximumPoolSize | Số worker tối đa; bằng corePoolSize để giữ mức song song cố định |
-| keepAliveTime | Thời gian worker vượt core có thể chờ trước khi bị loại; không có tác dụng đáng kể khi core và max bằng nhau |
-| workQueue | Hàng đợi task đang chờ; ArrayBlockingQueue có capacity hữu hạn |
-| ThreadFactory | Tạo platform thread với tên dễ quan sát |
-| RejectedExecutionHandler | Quyết định hành vi khi executor không nhận thêm task |
+| corePoolSize | Core worker level; threads are normally created as tasks arrive and kept in the pool |
+| maximumPoolSize | Maximum workers; set equal to corePoolSize to maintain fixed parallelism |
+| keepAliveTime | Time excess workers above core can wait before eviction; has no significant effect when core equals max |
+| workQueue | Queue of waiting tasks; ArrayBlockingQueue provides finite capacity |
+| ThreadFactory | Creates platform threads with observable names |
+| RejectedExecutionHandler | Decides behavior when the executor accepts no more tasks |
 
-Khi tất cả worker đều bận và queue đã đầy, AbortPolicy ném RejectedExecutionException. Tầng gọi có thể bắt exception này để từ chối request, trả trạng thái quá tải hoặc đưa công việc vào một cơ chế lưu trữ khác nếu nghiệp vụ cho phép.
+When all workers are busy and the queue is full, AbortPolicy throws RejectedExecutionException. The calling layer can catch this exception to reject requests, return an overload status, or route work to another storage mechanism if business rules allow.
 
-Capacity 200 trong ví dụ chỉ là giá trị minh họa. Hãy chọn kích thước queue theo ngân sách bộ nhớ, thời gian chờ tối đa của task và tốc độ xử lý; queue dài có thể làm latency tăng dù không có task nào bị từ chối.
+A capacity of 200 here is purely illustrative. Choose queue size based on memory budget, max task wait time, and processing speed; long queues can increase latency even when no task is rejected.
 
-Không nên mặc định dùng queue không giới hạn cho hệ thống nhận tải liên tục. Queue không giới hạn có thể che giấu overload trong một thời gian, nhưng task chờ vẫn chiếm bộ nhớ và latency tăng dần.
+Do not default to unbounded queues for systems receiving continuous traffic. Unbounded queues can mask overload temporarily, yet waiting tasks still consume memory and latency steadily worsens.
 
-### Đóng executor đúng cách
+### Closing the executor properly
 
-ExecutorService triển khai AutoCloseable trong Java 21, vì vậy có thể dùng try-with-resources khi phạm vi công việc có thời điểm bắt đầu và kết thúc rõ ràng:
+ExecutorService implements AutoCloseable in Java 21, so try-with-resources can be used when a scope of work has clear start and end points:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -133,41 +133,41 @@ try (var executor = new ThreadPoolExecutor(
 }
 ```
 
-Khi rời khỏi khối try, close() bắt đầu orderly shutdown và chờ task đã được nhận hoàn tất. Với executor sống lâu theo vòng đời ứng dụng, hãy đóng nó ở giai đoạn shutdown của ứng dụng thay vì tạo và đóng executor cho từng request.
+Upon exiting the try block, close() initiates orderly shutdown and waits for accepted tasks to finish. For an executor living for the application lifecycle, close it during application shutdown rather than creating and closing one per request.
 
-## 5. Chính sách khi executor hết capacity
+## 5. Policies when the executor runs out of capacity
 
-Khi worker đều bận và queue đã đầy, RejectedExecutionHandler quyết định điều gì xảy ra với task mới.
+When workers are all busy and the queue is full, RejectedExecutionHandler determines what happens to new tasks.
 
-| Chính sách | Hành vi | Khi cân nhắc |
+| Policy | Behavior | When to consider |
 |---|---|---|
-| AbortPolicy | Ném RejectedExecutionException | Phù hợp khi tầng gọi phải biết task bị từ chối |
-| CallerRunsPolicy | Thread gọi submit/execute tự chạy task | Có thể tạo backpressure, nếu thread gọi được phép thực hiện công việc CPU |
-| DiscardPolicy | Bỏ task mới mà không báo lỗi | Chỉ dùng khi mất task là hành vi được chấp nhận rõ ràng |
-| DiscardOldestPolicy | Loại task đầu hàng đợi rồi thử submit task mới | Chỉ dùng khi chính sách bỏ task cũ đã được thiết kế và kiểm soát |
+| AbortPolicy | Throws RejectedExecutionException | Suitable when the caller must know the task was rejected |
+| CallerRunsPolicy | Calling thread executes the task directly | Can exert backpressure if the caller thread is allowed to perform CPU work |
+| DiscardPolicy | Drops the new task silently | Only use when losing tasks is explicitly acceptable behavior |
+| DiscardOldestPolicy | Drops the head of the queue and retries submitting the new task | Only use when dropping older work is explicitly designed and controlled |
 
-Với API server, CallerRunsPolicy có thể làm request thread phải chạy tính toán thay executor. Điều này đôi khi làm chậm tốc độ nhận request, nhưng cũng có thể làm nghẽn event loop hoặc thread điều phối quan trọng. Vì task chạy bên ngoài worker của pool, nhiều thread gọi đồng thời cũng có thể làm số phép tính đang chạy vượt số worker đã cấu hình; CallerRunsPolicy không phải giới hạn CPU concurrency tuyệt đối. Cần hiểu thread nào gọi submit trước khi chọn chính sách này.
+In API servers, CallerRunsPolicy can force request threads to run computations instead of the executor. While that can sometimes slow down request intake, it can also stall event loops or critical coordination threads. Because tasks run outside pool workers, multiple concurrent calling threads can also push running computations above the configured worker count; CallerRunsPolicy is not a strict CPU concurrency cap. Know which threads call submit before selecting this policy.
 
-AbortPolicy thường dễ quan sát và kiểm soát hơn: tầng gọi nhận được tín hiệu từ chối để phản hồi overload hoặc áp dụng admission control. Không nên âm thầm bỏ task nếu người gọi đang chờ kết quả.
+AbortPolicy is usually easier to observe and control: the calling layer gets a rejection signal to report overload or apply admission control. Never silently drop tasks if the caller is waiting for a result.
 
-### Vì sao không nên dùng fixed thread pool một cách mặc định?
+### Why avoid fixed thread pools by default?
 
-`Executors.newFixedThreadPool(n)` giới hạn số worker, nhưng dùng hàng đợi không giới hạn. Vì vậy, nó giới hạn số task đang chạy chứ không giới hạn số task chờ. Khi đầu vào liên tục vượt tốc độ xử lý, hàng đợi có thể tăng rất lớn.
+`Executors.newFixedThreadPool(n)` limits worker count, yet uses an unbounded queue. Thus, it limits running tasks without limiting waiting tasks. When incoming work persistently outpaces processing speed, the queue can grow very large.
 
-Nếu cần kiểm soát overload, hãy dùng ThreadPoolExecutor với queue hữu hạn và chính sách từ chối tường minh. Fixed thread pool vẫn có thể phù hợp với workload có lượng task được kiểm soát từ trước, nhưng không tự cung cấp backpressure.
+If overload control is needed, use ThreadPoolExecutor with a bounded queue and an explicit rejection policy. A fixed thread pool can still fit workloads with pre-bounded task counts, but it does not provide backpressure on its own.
 
-## 6. Dùng ForkJoinPool cho công việc có thể chia nhỏ
+## 6. Using ForkJoinPool for splittable work
 
-ForkJoinPool phù hợp với công việc tính toán có thể chia thành các task con độc lập rồi kết hợp kết quả. Nó sử dụng work-stealing: worker có thể lấy task từ hàng đợi của worker khác khi hàng đợi của mình đã hết việc.
+ForkJoinPool suits compute work that can be split into independent subtasks and then combined. It uses work-stealing: workers can take tasks from other workers' queues once their own queue is empty.
 
-Mô hình này phù hợp với thuật toán chia để trị, ví dụ:
+This model fits divide-and-conquer algorithms, for example:
 
-- Tính tổng hoặc thống kê trên mảng lớn.
-- Xử lý cây hoặc cấu trúc dữ liệu phân cấp.
-- Chia tập dữ liệu thành các phân vùng độc lập.
-- Tính toán đệ quy có thể chia thành các phần nhỏ.
+- Summing or computing statistics over large arrays.
+- Processing trees or hierarchical data structures.
+- Partitioning datasets into independent slices.
+- Recursive computations divisible into smaller parts.
 
-Ví dụ dùng RecursiveTask để tính tổng một đoạn mảng:
+Example using RecursiveTask to sum an array slice:
 
 ```java
 import java.util.concurrent.RecursiveTask;
@@ -210,7 +210,7 @@ final class SumTask extends RecursiveTask<Long> {
 }
 ```
 
-Chạy task bằng một ForkJoinPool có mức song song được chỉ định:
+Running the task with a ForkJoinPool at a specified parallelism level:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -226,32 +226,32 @@ try (ForkJoinPool pool = new ForkJoinPool(parallelism)) {
 }
 ```
 
-Ngưỡng THRESHOLD cần được benchmark. Nếu chia task quá nhỏ, chi phí tạo và điều phối task có thể lớn hơn phần tính toán. Nếu chia quá lớn, số task song song có thể không đủ để khai thác CPU.
+The THRESHOLD needs benchmarking. If tasks are split too fine, task creation and scheduling overhead can outweigh computation. If split too coarse, there may not be enough parallel tasks to utilize CPUs.
 
-ForkJoinPool cũng có thể chạy các task có blocking, nhưng blocking không được quản lý đúng cách có thể làm giảm parallelism. Với workload CPU-bound, nên giữ task ngắn, không chờ I/O và tránh khóa dùng chung.
+ForkJoinPool can also run blocking tasks, yet unmanaged blocking can reduce parallelism. For CPU-bound workloads, keep tasks short, avoid I/O waits, and avoid shared locks.
 
-## 7. Chọn ForkJoinPool hay ThreadPoolExecutor?
+## 7. Choosing ForkJoinPool vs. ThreadPoolExecutor
 
-Hai executor phục vụ các mô hình công việc khác nhau:
+The two executors serve different workload models:
 
-| Tiêu chí | ThreadPoolExecutor | ForkJoinPool |
+| Criterion | ThreadPoolExecutor | ForkJoinPool |
 |---|---|---|
-| Mô hình task | Nhiều task độc lập gửi vào một hàng đợi | Task có thể chia nhỏ và fork/join |
-| Số worker | Cấu hình core/max rõ ràng | Cấu hình parallelism của pool |
-| Hàng đợi | Có thể chọn queue hữu hạn để kiểm soát backlog | Hàng đợi work-stealing nội bộ |
-| Rejection | Có handler khi queue đầy hoặc executor shutdown | Không phải cơ chế admission control chung cho ứng dụng |
-| Phù hợp | Tác vụ độc lập, batch, xử lý CPU theo request | Thuật toán chia để trị, đệ quy, work-stealing |
-| Lưu ý | Cần chọn queue capacity và rejection policy | Tránh blocking lâu và task quá nhỏ |
+| Task model | Many independent tasks submitted to a queue | Tasks that split and fork/join |
+| Worker count | Explicit core/max configuration | Pool parallelism configuration |
+| Queue | Can choose bounded queue to control backlog | Internal work-stealing queues |
+| Rejection | Handler when queue is full or executor shuts down | Not a general application admission-control mechanism |
+| Best suited for | Independent tasks, batches, per-request CPU work | Divide-and-conquer, recursion, work-stealing |
+| Notes | Must pick queue capacity and rejection policy | Avoid long blocking and overly tiny tasks |
 
-Nếu mỗi request là một phép tính độc lập, ThreadPoolExecutor với số worker cố định và queue hữu hạn thường dễ vận hành. Nếu một phép tính lớn có thể chia thành nhiều nhánh đệ quy, ForkJoinPool thường phù hợp hơn.
+If each request is an independent computation, ThreadPoolExecutor with fixed workers and a bounded queue is usually straightforward to operate. If a single large computation splits into recursive branches, ForkJoinPool usually fits better.
 
-Không nên chọn ForkJoinPool chỉ vì nó có tên “parallel”. Cấu trúc task và cách phối hợp mới là yếu tố quyết định.
+Do not pick ForkJoinPool just because "parallel" is associated with it. Task structure and coordination patterns are the deciding factors.
 
-## 8. CompletableFuture và executor dành riêng cho CPU
+## 8. CompletableFuture and dedicated CPU executors
 
-Các phương thức async của CompletableFuture cho phép thực hiện một bước tính toán trên executor. Nếu không truyền executor vào các phương thức như supplyAsync hoặc thenApplyAsync, chúng thường sử dụng ForkJoinPool.commonPool().
+CompletableFuture's async methods let you execute a computation step on an executor. When no executor is passed to methods like supplyAsync or thenApplyAsync, they generally use ForkJoinPool.commonPool().
 
-Với ứng dụng có nhiều loại workload, nên truyền executor rõ ràng để tách công việc CPU khỏi các tác vụ khác:
+In applications with mixed workloads, pass an explicit executor to isolate CPU work from other tasks:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -285,50 +285,50 @@ try (var cpuExecutor = new ThreadPoolExecutor(
 }
 ```
 
-Executor trong ví dụ có số worker cố định, queue hữu hạn và từ chối tường minh khi hết capacity. Tầng gọi cần xử lý `RejectedExecutionException` nếu việc submit có thể xảy ra khi executor đã đầy hoặc đang shutdown.
+The executor in this example has fixed workers, a bounded queue, and explicit rejection at capacity. Callers must handle `RejectedExecutionException` if submission can occur when the executor is full or shutting down.
 
-Các stage không có hậu tố Async có thể chạy trên thread hoàn thành stage trước đó hoặc thread hoàn tất thao tác CompletableFuture. Các stage Async không truyền executor sẽ dùng executor mặc định của CompletableFuture. Hãy truyền executor tường minh cho các bước CPU nặng cần cách ly.
+Stages without the Async suffix may run on the thread that completed the previous stage or the thread completing the CompletableFuture operation. Async stages without an explicit executor use CompletableFuture's default executor. Pass an explicit executor for heavy CPU steps needing isolation.
 
-Tránh thiết kế task trong cùng một pool vừa submit task con vừa block chờ task con khi tất cả worker có thể bị chiếm bởi task cha. Điều đó có thể gây starvation hoặc deadlock tùy cấu trúc pool. Với ForkJoinTask, dùng fork/join theo mô hình của ForkJoinPool; với ThreadPoolExecutor, tránh chờ đồng bộ các task con trong cùng pool có worker hữu hạn.
+Avoid designs in the same pool where parent tasks submit subtasks and synchronously block waiting for them when all workers can become occupied by parent tasks. That can cause starvation or deadlock depending on pool structure. With ForkJoinTask, use ForkJoinPool's fork/join pattern; with ThreadPoolExecutor, avoid blocking synchronously on subtasks within the same bounded-worker pool.
 
-## 9. Vì sao virtual thread không phải lựa chọn tối ưu cho CPU-bound?
+## 9. Why are virtual threads suboptimal for CPU-bound work?
 
-Virtual thread được thiết kế để xử lý nhiều tác vụ có thời gian chờ, đặc biệt là blocking I/O. Một tác vụ CPU-bound liên tục không thường xuyên park, nên virtual thread vẫn cần carrier để thực thi phép tính.
+Virtual threads are designed to handle many tasks with wait time, especially blocking I/O. A continuous CPU-bound task rarely parks, so the virtual thread still needs a carrier thread to execute the computation.
 
-Nếu tạo hàng chục nghìn virtual thread chỉ để tính toán:
+If tens of thousands of virtual threads are created purely to compute:
 
-- Số phép tính chạy song song vẫn bị giới hạn bởi số carrier và CPU khả dụng.
-- Các virtual thread còn lại chờ được scheduler chạy, không tạo thêm năng lực CPU.
-- Trạng thái task và bộ nhớ vẫn phải được quản lý.
-- Khó giới hạn số phép tính đồng thời theo một queue có capacity nếu chỉ dùng virtual-thread-per-task executor.
+- Parallel computation remains bounded by available carriers and CPUs.
+- Remaining virtual threads wait to be scheduled, creating no extra CPU capacity.
+- Task state and memory still must be managed.
+- It is harder to cap concurrent computations with a capacity-bounded queue using only a virtual-thread-per-task executor.
 
-Không nên điều chỉnh scheduler parallelism của virtual thread để thay thế giới hạn CPU ở tầng ứng dụng. Scheduler là cơ chế thực thi virtual thread; nó không phải admission control cho từng nhóm tác vụ CPU-bound.
+Do not tune the virtual-thread scheduler parallelism to replace application-level CPU limits. The scheduler is the execution mechanism for virtual threads; it is not admission control for distinct CPU-bound task groups.
 
-Có thể dùng virtual thread trong một request xử lý I/O rồi gọi một executor CPU-bound riêng cho đoạn tính toán. Cách này tách rõ hai loại tài nguyên:
+You can use virtual threads in an I/O-handling request and offload the compute step to a dedicated CPU-bound executor. This cleanly separates the two resource types:
 
-- Virtual thread điều phối request và chờ I/O.
-- Executor CPU-bound giới hạn số phép tính đang chạy đồng thời.
+- Virtual threads coordinate requests and wait on I/O.
+- The CPU-bound executor bounds concurrently executing computations.
 
-## 10. Chia nhỏ task và tránh contention
+## 10. Task granularity and avoiding contention
 
-Để khai thác CPU tốt, mỗi task nên có lượng công việc đủ lớn để chi phí lập lịch không lấn át phần tính toán. Nếu task chỉ thực hiện vài phép toán rồi submit task khác, overhead có thể cao hơn lợi ích song song.
+To utilize CPUs well, each task should perform enough work that scheduling overhead does not dwarf the computation. If tasks perform only a few operations before submitting more tasks, overhead can exceed parallel gains.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Chia dữ liệu thành các chunk có kích thước hợp lý.
-- Ưu tiên task độc lập, mỗi task xử lý một phân vùng riêng.
-- Hạn chế ghi vào cùng một biến mutable từ nhiều worker.
-- Dùng kết quả cục bộ rồi kết hợp ở cuối thay vì lock trên từng phép tính.
-- Tránh tạo object trung gian quá nhiều trong vòng lặp nóng.
-- Đo nhiều kích thước chunk và số worker để tìm điểm cân bằng.
+- Partition data into appropriately sized chunks.
+- Favor independent tasks, each operating on its own partition.
+- Minimize writing to the same mutable variable from multiple workers.
+- Accumulate local results and combine at the end rather than locking per operation.
+- Avoid excessive temporary object allocation inside hot loops.
+- Measure multiple chunk sizes and worker counts to find the sweet spot.
 
-Ví dụ, khi tính tổng mảng, mỗi task có thể tính tổng một đoạn riêng. Sau đó kết hợp các tổng con. Cách này giảm contention so với việc mọi worker liên tục cập nhật cùng một biến tổng dùng chung.
+For example, when summing an array, each task can sum its own slice, then sub-totals are combined. This reduces contention compared to every worker constantly updating a single shared sum variable.
 
-Nếu thuật toán bị giới hạn bởi băng thông bộ nhớ, tăng số worker vượt một ngưỡng có thể không cải thiện throughput. Đây là lý do phải benchmark trên dữ liệu và phần cứng đại diện.
+If an algorithm is memory-bandwidth bound, adding workers past a threshold may yield no throughput gain. That is why benchmarking on representative data and hardware is essential.
 
-## 11. Hủy task và shutdown
+## 11. Task cancellation and shutdown
 
-CPU-bound task không tự dừng ngay khi Future bị cancel. Khi gọi `cancel(true)`, executor yêu cầu interrupt thread đang chạy task. Code tính toán cần chủ động kiểm tra interrupt nếu có thể bị hủy:
+CPU-bound tasks do not stop immediately when a Future is canceled. Calling `cancel(true)` tells the executor to interrupt the thread running the task. Compute code must actively check interruption if it supports cancellation:
 
 ```java
 long calculate(int limit) {
@@ -346,73 +346,73 @@ long calculate(int limit) {
 }
 ```
 
-Không nên kiểm tra interrupt quá dày trong vòng lặp siêu nhỏ nếu chi phí đó ảnh hưởng đáng kể đến thuật toán; có thể kiểm tra theo từng block công việc. Khi hủy, hãy xác định dữ liệu trung gian có thể bỏ đi hay cần dọn dẹp.
+Do not check interruption too frequently inside tight micro-loops if that check noticeably impacts the algorithm; check per block of work instead. When canceling, decide whether intermediate data can be discarded or requires cleanup.
 
-Với executor sống lâu, quy trình shutdown thường gồm:
+For long-lived executors, a typical shutdown sequence is:
 
-1. Ngừng nhận task mới bằng shutdown().
-2. Chờ task đang chạy và task trong queue hoàn tất bằng awaitTermination().
-3. Nếu quá thời hạn, gọi shutdownNow() để yêu cầu interrupt các task đang chạy và lấy lại task chưa bắt đầu.
-4. Bảo đảm ứng dụng ghi nhận task bị từ chối hoặc bị hủy.
+1. Stop accepting new tasks with shutdown().
+2. Wait for running and queued tasks to complete using awaitTermination().
+3. If the timeout elapses, call shutdownNow() to request interrupts on running tasks and reclaim unstarted tasks.
+4. Ensure the application accounts for rejected or canceled tasks.
 
-Không giả định interrupt sẽ dừng được một phép tính nếu task bỏ qua cờ interrupt.
+Do not assume an interrupt will stop a computation if the task ignores the interrupt flag.
 
-## 12. Đo lường và điều chỉnh parallelism
+## 12. Measuring and tuning parallelism
 
-Chọn số worker bằng availableProcessors là điểm khởi đầu. Để điều chỉnh, hãy chạy benchmark đại diện với nhiều mức song song, ví dụ:
+Using availableProcessors for worker count is a starting point. To tune, run representative benchmarks across multiple parallelism levels, such as:
 
 - 1 worker.
-- Một nửa số processor khả dụng.
-- Xấp xỉ số processor khả dụng.
-- Một mức cao hơn vừa phải để kiểm tra hiện tượng oversubscription.
+- Half of available processors.
+- Roughly available processors.
+- A moderately higher level to test for oversubscription.
 
-Theo dõi các chỉ số:
+Monitor metrics:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Throughput | Mỗi giây hoàn thành bao nhiêu task? |
-| CPU utilization | CPU có được sử dụng hiệu quả hay đã bão hòa? |
-| Task queue depth | Queue có tăng liên tục hay thường xuyên đầy? |
-| Rejection count | Có bao nhiêu task bị từ chối? |
-| p50/p95/p99 latency | Thời gian hoàn tất có ổn định khi tải tăng không? |
-| Context switches | Có tăng mạnh khi số worker tăng không? |
-| Allocation và GC | Task có tạo quá nhiều object hoặc áp lực bộ nhớ không? |
-| Lock contention | Worker có dành nhiều thời gian chờ lock không? |
+| Throughput | How many tasks complete per second? |
+| CPU utilization | Is CPU used effectively or already saturated? |
+| Task queue depth | Does the queue grow steadily or fill up frequently? |
+| Rejection count | How many tasks are rejected? |
+| p50/p95/p99 latency | Do completion times stay stable as load increases? |
+| Context switches | Do they spike sharply as workers increase? |
+| Allocation and GC | Do tasks allocate excessive objects or cause memory pressure? |
+| Lock contention | Do workers spend significant time waiting on locks? |
 
-Benchmark nên dùng dữ liệu đại diện, chạy đủ lâu để JVM warm up và lặp lại nhiều lần. Tránh kết luận từ một lần chạy ngắn hoặc chỉ nhìn CPU utilization. CPU đạt 100% không tự động có nghĩa throughput đang tối ưu.
+Benchmarks should use representative data, run long enough for JVM warmup, and be repeated multiple times. Avoid drawing conclusions from a single short run or looking only at CPU utilization. Reaching 100% CPU does not automatically mean throughput is optimal.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo hàng nghìn thread cho CPU-bound task | Oversubscription và context switching | Giới hạn worker theo CPU khả dụng |
-| Dùng virtual-thread-per-task cho phép tính thuần CPU | Không tăng năng lực CPU, task cạnh tranh carrier | Dùng executor CPU-bound có parallelism hữu hạn |
-| Dùng fixed thread pool với queue không giới hạn cho tải không kiểm soát | Backlog và bộ nhớ tăng liên tục | Dùng ThreadPoolExecutor với queue hữu hạn |
-| Dùng ForkJoinPool cho task blocking lâu | Worker bị giữ, giảm parallelism | Tách I/O khỏi task CPU hoặc dùng executor phù hợp |
-| Chia task quá nhỏ | Overhead lập lịch lớn | Benchmark và tăng kích thước chunk |
-| Mọi worker cập nhật cùng dữ liệu mutable | Lock contention và cache contention | Phân vùng dữ liệu, tổng hợp kết quả cục bộ |
-| Không xử lý RejectedExecutionException | Task bị từ chối không được phản hồi đúng | Thiết kế admission/rejection policy rõ ràng |
-| Chờ task con đồng bộ trong pool hữu hạn | Starvation hoặc deadlock | Dùng fork/join đúng mô hình hoặc thiết kế pipeline không block |
+| Creating thousands of threads for CPU-bound tasks | Oversubscription and context switching | Cap workers according to available CPUs |
+| Using virtual-thread-per-task for pure CPU computation | No extra CPU power; tasks compete for carriers | Use a CPU-bound executor with finite parallelism |
+| Using a fixed thread pool with an unbounded queue for uncontrolled load | Backlog and memory grow continuously | Use ThreadPoolExecutor with a bounded queue |
+| Using ForkJoinPool for long-blocking tasks | Workers get tied up, reducing parallelism | Separate I/O from CPU tasks or use a suitable executor |
+| Splitting tasks too small | High scheduling overhead | Benchmark and increase chunk size |
+| Every worker updating the same mutable data | Lock contention and cache contention | Partition data and aggregate local results |
+| Ignoring RejectedExecutionException | Rejected tasks receive no proper handling | Design explicit admission/rejection policies |
+| Synchronously waiting on subtasks in a bounded pool | Starvation or deadlock | Use fork/join properly or design non-blocking pipelines |
 
-## 14. Quy trình chọn executor cho CPU-bound task
+## 14. Process for selecting a CPU-bound executor
 
-Có thể áp dụng quy trình sau:
+You can follow this process:
 
-1. Xác nhận task thực sự CPU-bound bằng profiling hoặc đo tỷ lệ thời gian CPU so với thời gian chờ.
-2. Đọc số processor khả dụng bằng Runtime.getRuntime().availableProcessors().
-3. Chọn ThreadPoolExecutor với số worker hữu hạn cho task độc lập, hoặc ForkJoinPool cho thuật toán chia để trị.
-4. Nếu dùng ThreadPoolExecutor, đặt queue capacity và RejectedExecutionHandler theo chính sách tải.
-5. Tách workload CPU khỏi I/O và các nhóm công việc có SLA khác nhau.
-6. Giảm contention bằng phân vùng dữ liệu và kết quả cục bộ.
-7. Đo throughput, latency, queue depth, rejection, context switching và GC.
-8. Điều chỉnh parallelism, queue capacity và chunk size theo kết quả benchmark.
-9. Thiết kế timeout, cancellation và shutdown để task không tồn tại ngoài vòng đời mong muốn.
+1. Confirm tasks are truly CPU-bound via profiling or measuring CPU time vs. wait time.
+2. Read available processors with Runtime.getRuntime().availableProcessors().
+3. Choose ThreadPoolExecutor with bounded workers for independent tasks, or ForkJoinPool for divide-and-conquer algorithms.
+4. If using ThreadPoolExecutor, set queue capacity and RejectedExecutionHandler per load policy.
+5. Separate CPU workloads from I/O and task groups with different SLAs.
+6. Reduce contention through data partitioning and local results.
+7. Measure throughput, latency, queue depth, rejections, context switching, and GC.
+8. Tune parallelism, queue capacity, and chunk size from benchmark results.
+9. Design timeouts, cancellation, and shutdown so tasks do not outlive their intended lifecycle.
 
-## Kết luận
+## Conclusion
 
-Với tác vụ CPU-bound trong Java 21, mức song song nên gắn với số processor khả dụng và đặc điểm thực tế của thuật toán. ThreadPoolExecutor có worker cố định cùng queue hữu hạn phù hợp cho task độc lập cần kiểm soát tải; ForkJoinPool phù hợp với công việc chia để trị và work-stealing. Virtual thread giúp xử lý nhiều tác vụ blocking, nhưng không làm phép tính CPU chạy nhanh hơn và không thay thế executor có giới hạn song song. Hãy đo workload, kiểm soát queue và rejection, giảm contention rồi điều chỉnh số worker dựa trên throughput và latency.
+For CPU-bound tasks in Java 21, parallelism should align with available processors and the algorithm's actual behavior. ThreadPoolExecutor with fixed workers and a bounded queue suits independent tasks needing load control; ForkJoinPool suits divide-and-conquer and work-stealing workloads. Virtual threads help process many blocking tasks, yet do not accelerate CPU computations and do not replace bounded-parallelism executors. Measure workloads, control queues and rejections, minimize contention, and tune worker counts based on throughput and latency.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
 - [Java SE 21 API — ForkJoinPool](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)

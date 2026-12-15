@@ -1,16 +1,16 @@
-# Exception, RuntimeException, Error và lựa chọn cách xử lý
+# Exception, RuntimeException, Error, and Choosing How to Handle Them
 
-Trong Java 27, ngoại lệ (*exception*) là cơ chế truyền thông tin về tình huống bất thường từ nơi phát sinh đến nơi có thể quyết định cách xử lý. Java không chỉ có một loại ngoại lệ: các kiểu kế thừa từ `Throwable` được chia thành nhóm **checked** và **unchecked**; trong đó `RuntimeException` và `Error` đều là unchecked nhưng có mục đích sử dụng rất khác nhau.
+In Java 27, an exception is a mechanism for passing information about an abnormal situation from the point where it occurs to a place that can decide how to handle it. Java does not have only one kind of exception: types that inherit from `Throwable` are divided into **checked** and **unchecked** groups; among them, `RuntimeException` and `Error` are both unchecked, yet they serve very different purposes.
 
-Hiểu đúng sự khác nhau giữa `Exception`, `RuntimeException` và `Error` giúp thiết kế API rõ ràng, tránh nuốt lỗi, bảo toàn nguyên nhân gốc và không làm rò rỉ tài nguyên khi thao tác thất bại. Bài học thuộc chương **Ngoại lệ và vòng đời tài nguyên** của module **Java 27 và các kiến thức liên quan**. Các ví dụ chỉ dựa trên cú pháp và API Java SE hiện hành; không dùng cơ chế xử lý lỗi đã lỗi thời.
+Understanding the distinction between `Exception`, `RuntimeException`, and `Error` helps you design clear APIs, avoid swallowing errors, preserve root causes, and prevent resource leaks when an operation fails. This lesson belongs to the **Exceptions and Resource Lifecycle** chapter of the **Java 27 and Related Knowledge** module. The examples rely solely on current Java SE syntax and APIs; obsolete error-handling mechanisms are not used.
 
-**Nguyên tắc định hướng:** chỉ bắt ngoại lệ tại nơi có đủ thông tin và trách nhiệm để xử lý; nếu không thể khôi phục, hãy truyền tiếp hoặc chuyển đổi sang ngoại lệ phù hợp với ranh giới API, đồng thời giữ thông tin nguyên nhân.
+**Guiding principle:** only catch an exception at a place that has enough information and responsibility to handle it; if recovery is not possible, propagate it or translate it into an exception appropriate for the API boundary while preserving cause information.
 
-## 1. Cây kế thừa Throwable: ba tên dễ nhầm
+## 1. The Throwable Inheritance Tree: Three Easily Confused Names
 
-### 1.1. Cấu trúc cơ bản
+### 1.1. Basic Structure
 
-Chỉ thể hiện những nhánh quan trọng đối với bài học:
+Only the branches relevant to this lesson are shown:
 
 ~~~text
 java.lang.Object
@@ -32,46 +32,46 @@ java.lang.Object
         └── java.lang.AssertionError
 ~~~
 
-Sơ đồ chỉ liệt kê một số lớp tiêu biểu; Java còn nhiều lớp ngoại lệ khác. Mọi object được `throw` trong mã Java đều phải thuộc `Throwable` hoặc subtype của nó.
+The diagram lists only a few representative classes; Java has many other exception classes. Every object thrown with `throw` in Java code must be of type `Throwable` or one of its subtypes.
 
-Cần ghi nhớ:
+Key points to remember:
 
-- `Exception` là lớp cha của nhiều tình huống mà chương trình có thể muốn xử lý. **Không phải mọi `Exception` đều là checked**: `RuntimeException` là con của `Exception`.
-- `RuntimeException` là nhánh của `Exception`, biểu thị các ngoại lệ **unchecked** thường xuất hiện khi giả định về đầu vào, trạng thái hoặc thao tác của chương trình không được đáp ứng. Tuy nhiên, một số runtime exception cũng có thể phát sinh từ tình huống bên ngoài chương trình.
-- `Error` là nhánh **khác** trực tiếp dưới `Throwable`, không nằm dưới `Exception`. Nó biểu thị các lỗi mà chương trình thông thường không được kỳ vọng sẽ phục hồi.
-- `Throwable` tự nó cũng thuộc nhóm **checked** theo quy tắc của JLS, trừ các nhánh `RuntimeException`, `Error` và subtype tương ứng.
+- `Exception` is the superclass of many situations that a program may want to handle. **Not every `Exception` is checked**: `RuntimeException` is a subclass of `Exception`.
+- `RuntimeException` is a branch of `Exception` representing **unchecked** exceptions that commonly arise when assumptions about program input, state, or operations are not met. However, some runtime exceptions can also originate from conditions external to the program.
+- `Error` is a **separate** branch directly under `Throwable`, not under `Exception`. It represents errors from which an ordinary program is not expected to recover.
+- `Throwable` itself also belongs to the **checked** group under JLS rules, except for the `RuntimeException` and `Error` branches and their respective subtypes.
 
-### 1.2. Checked và unchecked được xác định bằng cây kiểu
+### 1.2. Checked and Unchecked Are Determined by the Type Hierarchy
 
-| Kiểu | Checked / unchecked | Compiler yêu cầu `catch` hoặc `throws`? | Cách dùng điển hình |
+| Type | Checked / unchecked | Does the compiler require `catch` or `throws`? | Typical usage |
 |---|---|---|---|
-| `IOException` | Checked | Có, khi phương thức có thể ném nó theo kiểm tra ngoại lệ | Đọc/ghi file, luồng I/O |
-| `SQLException` | Checked | Có | Tương tác JDBC |
-| `InterruptedException` | Checked | Có | Một số thao tác chặn khi thread bị interrupt |
-| `Exception` | Checked | Có nếu khai báo/lan truyền kiểu này | Kiểu cha rộng của các ngoại lệ |
-| `RuntimeException` | Unchecked | Không bắt buộc | Lỗi đầu vào, trạng thái, thao tác không hợp lệ |
-| `IllegalArgumentException` | Unchecked | Không bắt buộc | Đối số không đáp ứng contract của phương thức |
-| `NullPointerException` | Unchecked | Không bắt buộc | Dereference null hoặc một số API từ chối null |
-| `Error` | Unchecked | Không bắt buộc | Nhóm lỗi thường không nên phục hồi trong logic ứng dụng |
-| `OutOfMemoryError` | Unchecked | Không bắt buộc | JVM không đáp ứng được nhu cầu cấp phát bộ nhớ |
-| `Throwable` | Checked | Có nếu khai báo/lan truyền trực tiếp | Lớp gốc, không nên là API lỗi nghiệp vụ thông thường |
+| `IOException` | Checked | Yes, when a method can throw it under exception checking | File reading/writing, I/O streams |
+| `SQLException` | Checked | Yes | JDBC interactions |
+| `InterruptedException` | Checked | Yes | Certain blocking operations when a thread is interrupted |
+| `Exception` | Checked | Yes, if this type is declared/propagated | Broad superclass of exceptions |
+| `RuntimeException` | Unchecked | Not required | Invalid input, state, or operation errors |
+| `IllegalArgumentException` | Unchecked | Not required | Argument does not satisfy the method contract |
+| `NullPointerException` | Unchecked | Not required | Null dereference or APIs rejecting null |
+| `Error` | Unchecked | Not required | Error group that application logic normally should not try to recover from |
+| `OutOfMemoryError` | Unchecked | Not required | JVM cannot satisfy a memory allocation request |
+| `Throwable` | Checked | Yes, if declared/propagated directly | Root class; should not be used as an ordinary business error API |
 
-**Unchecked không đồng nghĩa nhẹ, checked không đồng nghĩa nghiêm trọng.** Đây là quy tắc kiểm tra tại thời điểm biên dịch, không phải bảng xếp hạng độ nguy hiểm.
+**Unchecked does not mean minor, and checked does not mean severe.** This is a compile-time checking rule, not a severity ranking.
 
-### 1.3. Phân loại theo quy tắc ngôn ngữ
+### 1.3. Classification by Language Rules
 
-Theo JLS §11.1.1:
+According to JLS §11.1.1:
 
-- **Unchecked exception classes:** `RuntimeException` và mọi subtype của nó; `Error` và mọi subtype của nó.
-- **Checked exception classes:** mọi lớp ngoại lệ còn lại kế thừa `Throwable`.
+- **Unchecked exception classes:** `RuntimeException` and all of its subtypes; `Error` and all of its subtypes.
+- **Checked exception classes:** all remaining exception classes that inherit from `Throwable`.
 
-Vì thế, một lớp tự định nghĩa kế thừa trực tiếp `Exception` là **checked**; nếu kế thừa `RuntimeException` thì là **unchecked**. Không cần thêm từ khóa riêng để tuyên bố checked/unchecked.
+Therefore, a custom class that directly extends `Exception` is **checked**; if it extends `RuntimeException`, it is **unchecked**. No separate keyword is needed to declare checked or unchecked status.
 
-## 2. Điều gì xảy ra khi một ngoại lệ được ném?
+## 2. What Happens When an Exception Is Thrown?
 
-### 2.1. Truyền quyền điều khiển ra khỏi điểm phát sinh lỗi
+### 2.1. Transferring Control Out of the Error Point
 
-Một ngoại lệ có thể được ném tường minh bằng `throw` hoặc phát sinh trong khi JVM/thư viện thực thi một phép toán.
+An exception can be thrown explicitly with `throw` or arise while the JVM or a library executes an operation.
 
 ~~~java
 static int divide(int numerator, int denominator) {
@@ -81,13 +81,13 @@ static int divide(int numerator, int denominator) {
 int value = divide(10, 0); // ArithmeticException
 ~~~
 
-Khi phép chia nguyên với mẫu số bằng 0 phát sinh `ArithmeticException`, lời gọi không kết thúc bình thường bằng một giá trị trả về. JVM tìm một `catch` phù hợp trong luồng thực thi hiện tại. Nếu không có handler tại phương thức đang chạy, ngoại lệ tiếp tục lan ra caller và các lời gọi bên ngoài.
+When integer division with a divisor of 0 raises `ArithmeticException`, the call does not complete normally with a return value. The JVM searches for a matching `catch` in the current execution flow. If there is no handler in the currently running method, the exception continues propagating to the caller and outer calls.
 
-Sự lan truyền này không bảo đảm mọi câu lệnh tiếp theo đều chạy. Đó là lý do logic giải phóng tài nguyên cần được đặt trong `try`-with-resources hoặc, với tài nguyên không phù hợp cơ chế này, trong `finally`.
+This propagation does not guarantee that all subsequent statements will run. That is why resource-release logic must be placed in `try`-with-resources or, for resources unsuitable for that mechanism, in `finally`.
 
-### 2.2. throw khác throws
+### 2.2. `throw` vs. `throws`
 
-`throw` là một **câu lệnh** ném một object:
+`throw` is a **statement** that throws an object:
 
 ~~~java
 static void requirePositive(int quantity) {
@@ -97,7 +97,7 @@ static void requirePositive(int quantity) {
 }
 ~~~
 
-`throws` là một phần của **khai báo phương thức hoặc constructor**, dùng để mô tả kiểu ngoại lệ có thể lan ra caller:
+`throws` is part of a **method or constructor declaration**, used to describe the exception types that may propagate to the caller:
 
 ~~~java
 static String readText(java.nio.file.Path path)
@@ -106,20 +106,20 @@ static String readText(java.nio.file.Path path)
 }
 ~~~
 
-Bảng phân biệt:
+Comparison table:
 
-| Cú pháp | Vị trí | Ý nghĩa |
+| Syntax | Location | Meaning |
 |---|---|---|
-| `throw new IllegalArgumentException(...)` | Trong thân phương thức | Thực sự ném một object ngoại lệ khi nhánh đó được chạy |
-| `throws IOException` | Trong chữ ký phương thức/constructor | Công bố khả năng phương thức hoàn thành bất thường với checked exception |
-| `catch (IOException e)` | Sau một khối `try` | Bắt ngoại lệ tương thích để xử lý |
-| `finally { ... }` | Sau `try` hoặc `try`-`catch` | Thực hiện logic cuối cùng khi điều khiển rời khối theo quy tắc Java |
+| `throw new IllegalArgumentException(...)` | Inside a method body | Actually throws an exception object when that branch executes |
+| `throws IOException` | In a method/constructor signature | Declares the possibility that the method completes abruptly with a checked exception |
+| `catch (IOException e)` | After a `try` block | Catches a compatible exception to handle it |
+| `finally { ... }` | After `try` or `try`-`catch` | Executes final logic when control leaves the block according to Java rules |
 
-Khai báo `throws IOException` không tự ném ngoại lệ. Một phương thức có thể khai báo `throws IOException` mà một lần thực thi cụ thể không gặp lỗi I/O.
+Declaring `throws IOException` does not by itself throw an exception. A method can declare `throws IOException` without encountering an I/O error on a particular execution.
 
-### 2.3. Phương thức không cần khai báo unchecked exceptions
+### 2.3. Methods Do Not Need to Declare Unchecked Exceptions
 
-Ví dụ:
+Example:
 
 ~~~java
 static int parseCount(String input) {
@@ -127,13 +127,13 @@ static int parseCount(String input) {
 }
 ~~~
 
-`Integer.parseInt` có thể ném `NumberFormatException`, là subtype của `IllegalArgumentException` và `RuntimeException`. Compiler không buộc `parseCount` khai báo `throws NumberFormatException` hoặc bắt nó.
+`Integer.parseInt` can throw `NumberFormatException`, which is a subtype of `IllegalArgumentException` and `RuntimeException`. The compiler does not force `parseCount` to declare `throws NumberFormatException` or catch it.
 
-Có thể ghi `throws NumberFormatException` nhằm mô tả API, nhưng đây không phải yêu cầu compile-time. Trong thực tế, contract lỗi có thể được trình bày bằng Javadoc `@throws` và hướng dẫn sử dụng API.
+You can write `throws NumberFormatException` to document the API, but this is not a compile-time requirement. In practice, the error contract can be documented using Javadoc `@throws` and API usage guidelines.
 
-## 3. Checked exception: buộc caller cân nhắc đường lỗi
+## 3. Checked Exceptions: Forcing the Caller to Consider Failure Paths
 
-### 3.1. Ví dụ với IOException
+### 3.1. Example with `IOException`
 
 ~~~java
 import java.io.IOException;
@@ -147,9 +147,9 @@ class FileReaderExample {
 }
 ~~~
 
-`Files.readString` có thể ném `IOException`. Nếu `load` không bắt ngoại lệ đó, `load` khai báo `throws IOException` để caller có thể tiếp tục truyền lỗi hoặc xử lý.
+`Files.readString` can throw `IOException`. If `load` does not catch that exception, `load` declares `throws IOException` so the caller can propagate or handle the error.
 
-Một caller có thể bắt:
+A caller can catch it:
 
 ~~~java
 static void show(java.nio.file.Path path) {
@@ -157,22 +157,22 @@ static void show(java.nio.file.Path path) {
         String text = java.nio.file.Files.readString(path);
         System.out.println(text);
     } catch (java.io.IOException e) {
-        System.err.println("Không thể đọc dữ liệu từ " + path);
+        System.err.println("Cannot read data from " + path);
     }
 }
 ~~~
 
-Ví dụ minh họa một nơi đã quyết định chuyển lỗi đọc file thành thông báo. Trong một dịch vụ thực tế, nếu việc đọc thất bại làm cho nghiệp vụ không thể tiếp tục, chỉ in thông báo rồi giả vờ thành công là không đủ; phải trả về trạng thái thất bại hoặc để lỗi lan lên tầng điều phối.
+This example illustrates a place that has decided to turn a file-read error into a message. In a real service, if a read failure prevents business processing from continuing, simply printing a message and pretending it succeeded is not enough; you must return a failure state or let the error propagate to the orchestration layer.
 
-### 3.2. Catch hoặc declare
+### 3.2. Catch or Declare
 
-Một phương thức gọi API có checked exception có các lựa chọn hợp lệ về mặt biên dịch:
+A method calling an API with a checked exception has these valid compile-time choices:
 
-1. Bắt ngoại lệ trong `catch` phù hợp.
-2. Khai báo `throws` để chuyển trách nhiệm sang caller.
-3. Bắt rồi ném ngoại lệ khác, có thể là checked hoặc unchecked, theo contract của tầng hiện tại.
+1. Catch the exception in an appropriate `catch`.
+2. Declare `throws` to pass responsibility to the caller.
+3. Catch and throw another exception, which may be checked or unchecked, according to the current layer's contract.
 
-Ví dụ bắt rồi chuyển sang checked exception có ý nghĩa miền:
+Example of catching and translating into a domain-meaningful checked exception:
 
 ~~~java
 final class ConfigurationLoadException extends Exception {
@@ -192,21 +192,21 @@ static String loadConfiguration(java.nio.file.Path path)
 }
 ~~~
 
-Cách bọc này **giữ nguyên cause** là `IOException`, thay vì xóa dấu vết lỗi gốc.
+This wrapping **preserves the cause** (`IOException`) instead of erasing the original error trail.
 
-### 3.3. Khi nào checked exception phù hợp?
+### 3.3. When Are Checked Exceptions Appropriate?
 
-Checked exception là lựa chọn đáng cân nhắc khi:
+Checked exceptions are worth considering when:
 
-- Sự cố nằm trong contract mà caller có thể được yêu cầu **nhận biết và xử lý**.
-- Caller có hành động khôi phục hợp lý: chọn nguồn dữ liệu khác, yêu cầu nhập lại, thử phương án dự phòng hoặc báo kết quả thất bại rõ ràng.
-- Việc bắt hoặc công bố lỗi tại ranh giới API giúp tránh bỏ sót một nhánh kết quả quan trọng.
+- The failure is part of the contract that callers can reasonably be required to **be aware of and handle**.
+- Callers have a reasonable recovery action: choosing another data source, prompting for re-entry, trying a fallback, or reporting a clear failure result.
+- Catching or declaring the error at the API boundary helps avoid overlooking an important outcome branch.
 
-Tuy nhiên, không nên tạo checked exception cho mọi lỗi. Nếu rất nhiều tầng trung gian chỉ việc viết thêm `throws` mà không có quyết định xử lý, hãy đánh giá lại ranh giới API và cách mô hình hóa lỗi. Checked/unchecked là công cụ thiết kế contract, không thay thế việc xác định trách nhiệm nghiệp vụ.
+However, you should not create checked exceptions for every error. If many intermediate layers merely add `throws` without making any handling decision, re-evaluate the API boundaries and how errors are modeled. Checked vs. unchecked is a contract-design tool, not a substitute for defining business responsibilities.
 
-## 4. RuntimeException: unchecked không có nghĩa là có thể bỏ qua
+## 4. RuntimeException: Unchecked Does Not Mean Ignorable
 
-### 4.1. Lỗi đối số và trạng thái
+### 4.1. Argument and State Errors
 
 ~~~java
 static int percentage(int part, int total) {
@@ -220,9 +220,9 @@ static int percentage(int part, int total) {
 }
 ~~~
 
-`IllegalArgumentException` diễn đạt rằng **caller vi phạm điều kiện đầu vào** của API. Kiểm tra đầu vào sớm giúp ngoại lệ có thông điệp chính xác hơn là để lỗi xảy ra sâu trong thuật toán.
+`IllegalArgumentException` expresses that **the caller violated an input precondition** of the API. Checking inputs early produces a more accurate error message than letting an error happen deep inside the algorithm.
 
-`IllegalStateException` thường phù hợp khi thao tác được yêu cầu **không hợp lệ tại trạng thái hiện tại**:
+`IllegalStateException` is usually appropriate when the requested operation is **invalid in the current state**:
 
 ~~~java
 final class SingleUseToken {
@@ -237,27 +237,27 @@ final class SingleUseToken {
 }
 ~~~
 
-Tuy vậy, trạng thái không hợp lệ có thể là một kết quả nghiệp vụ bình thường. Nếu ví dụ “token đã dùng” được hệ thống dự kiến xảy ra thường xuyên, bạn cũng có thể dùng kiểu kết quả minh bạch thay vì ném ngoại lệ. Lựa chọn phụ thuộc contract, không chỉ tên lớp ngoại lệ.
+Even so, an invalid state may be a normal business outcome. If, for instance, "token already used" is expected to happen frequently in the system, you can also use an explicit result type instead of throwing an exception. The choice depends on the contract, not solely on the exception class name.
 
-### 4.2. Một số runtime exception tiêu biểu
+### 4.2. Common Runtime Exceptions
 
-| Kiểu | Tình huống điển hình | Điều cần làm |
+| Type | Typical situation | What to do |
 |---|---|---|
-| `IllegalArgumentException` | Caller truyền giá trị không hợp lệ | Xác định precondition; kiểm tra đầu vào |
-| `NumberFormatException` | Chuỗi không biểu diễn được số đúng cú pháp/phạm vi | Bắt tại nơi chuyển dữ liệu người dùng |
-| `IllegalStateException` | Phương thức không dùng được ở trạng thái hiện tại | Sửa thứ tự thao tác hoặc mô hình trạng thái |
-| `NullPointerException` | Truy cập null hoặc API chủ động từ chối null | Sửa hợp đồng null và nguồn gốc dữ liệu |
-| `IndexOutOfBoundsException` | Chỉ số ngoài miền hợp lệ | Kiểm tra giới hạn và thuật toán |
-| `UnsupportedOperationException` | API không hỗ trợ thao tác yêu cầu | Đổi thao tác hoặc contract collection |
-| `UncheckedIOException` | Bọc một `IOException` ở tầng công bố unchecked | Xem lại cause và quyết định xử lý I/O |
+| `IllegalArgumentException` | Caller passes an invalid value | Define preconditions; validate inputs |
+| `NumberFormatException` | String does not represent a syntactically/range-valid number | Catch where user input is converted |
+| `IllegalStateException` | Method cannot be used in the current state | Fix operation ordering or state modeling |
+| `NullPointerException` | Null access or API actively rejects null | Fix null contract and data origin |
+| `IndexOutOfBoundsException` | Index outside valid range | Check bounds and algorithm |
+| `UnsupportedOperationException` | API does not support the requested operation | Change operation or collection contract |
+| `UncheckedIOException` | Wraps an `IOException` at an unchecked-declaring layer | Inspect the cause and decide how to handle I/O |
 
-**Không dùng `catch (RuntimeException e)` để che giấu tất cả vấn đề.** Nếu không có hành động phục hồi, giữ nguyên ngoại lệ để caller hoặc tầng xử lý lỗi biết thao tác đã thất bại.
+**Do not use `catch (RuntimeException e)` to hide all problems.** If there is no recovery action, let the exception propagate so the caller or error-handling layer knows the operation failed.
 
-### 4.3. Phân biệt input chưa hợp lệ và lỗi lập trình
+### 4.3. Distinguishing Invalid Input from Programming Bugs
 
-Một chuỗi người dùng nhập không chuyển được sang số có thể là tình huống dự kiến trong giao diện nhập liệu, dù Java biểu diễn bằng `NumberFormatException` là unchecked.
+A user-entered string that cannot be parsed as a number may be an expected situation in an input UI, even though Java represents it with the unchecked `NumberFormatException`.
 
-Ví dụ chuyển nó thành một kiểu kết quả rõ ràng:
+Example of turning it into an explicit result type:
 
 ~~~java
 static java.util.OptionalInt parsePort(String text) {
@@ -276,77 +276,77 @@ static java.util.OptionalInt parsePort(String text) {
 }
 ~~~
 
-Ở đây caller có thể kiểm tra giá trị có mặt hay không, thay vì dùng exception làm cơ chế điều khiển một luồng tương tác thường xuyên. Nếu ứng dụng cần phân biệt “không phải số” với “số ngoài khoảng”, nên thiết kế kiểu kết quả có mã lỗi hoặc lý do thất bại riêng, không chỉ dùng `OptionalInt.empty()`.
+Here the caller can check whether a value is present instead of using exceptions as control flow for a routine interactive path. If the application needs to distinguish "not a number" from "number out of range", design a result type with an explicit error code or failure reason rather than relying only on `OptionalInt.empty()`.
 
-## 5. Error: nhóm unchecked không dùng cho lỗi nghiệp vụ thông thường
+## 5. Error: The Unchecked Group Not Meant for Ordinary Business Errors
 
-### 5.1. Error nằm ngoài Exception
+### 5.1. Error Lies Outside Exception
 
-`Error` là sibling của `Exception` dưới `Throwable`. Vì vậy:
+`Error` is a sibling of `Exception` under `Throwable`. Therefore:
 
 ~~~java
 try {
     doWork();
 } catch (Exception e) {
-    // Không bắt các đối tượng thuộc nhánh Error.
+    // Does not catch objects belonging to the Error branch.
 }
 ~~~
 
-`catch (Exception e)` bắt các subtype của `Exception`, bao gồm `RuntimeException`, nhưng **không** bắt `Error` hoặc subclass của `Error`.
+`catch (Exception e)` catches subtypes of `Exception`, including `RuntimeException`, but **does not** catch `Error` or subclasses of `Error`.
 
-### 5.2. Những trường hợp tiêu biểu
+### 5.2. Typical Cases
 
-- `OutOfMemoryError`: môi trường chạy không thể đáp ứng nhu cầu cấp phát.
-- `StackOverflowError`: luồng thực thi vượt quá khả năng stack, thường do đệ quy quá sâu hoặc vô hạn.
-- `LinkageError` và các subtype: lỗi liên quan đến liên kết hoặc tải lớp.
-- `AssertionError`: thất bại của một assertion được kích hoạt hoặc do mã tường minh ném.
+- `OutOfMemoryError`: the runtime environment cannot satisfy an allocation request.
+- `StackOverflowError`: the execution thread exceeds stack capacity, usually due to overly deep or infinite recursion.
+- `LinkageError` and its subtypes: errors related to class linking or loading.
+- `AssertionError`: failure of an enabled assertion or explicitly thrown by code.
 
-Những sự cố này không đồng nhất về nguồn gốc hay cách vận hành, nhưng chúng đều thuộc nhánh `Error` và là unchecked. Không nên coi `Error` là một cách đặt tên “lỗi nghiêm trọng hơn” cho validation của ứng dụng.
+These failures are not uniform in origin or behavior, but they all belong to the `Error` branch and are unchecked. Do not treat `Error` as a way to name "more severe errors" for application validation.
 
-### 5.3. Có nên bắt Error hoặc Throwable?
+### 5.3. Should You Catch `Error` or `Throwable`?
 
-Trong business logic thông thường: **không**. Việc bắt `Error` hay `Throwable` rồi cố tiếp tục có thể để chương trình vận hành trong trạng thái không đáng tin cậy; thậm chí việc ghi log hoặc tạo thông điệp mới cũng có thể thất bại khi tài nguyên hệ thống cạn kiệt.
+In ordinary business logic: **no**. Catching `Error` or `Throwable` and trying to continue can leave the program running in an unreliable state; even logging or creating a new message may fail when system resources are exhausted.
 
-Một số runtime/container/framework ở **ranh giới rất đặc biệt** có thể quan sát hoặc bắt `Throwable` nhằm ghi nhận sự cố, thực hiện cleanup tối thiểu hoặc cô lập một tác vụ, nhưng cần thiết kế và kiểm tra riêng. Điều này **không** biến `catch (Throwable)` thành cách xử lý ngoại lệ thông dụng.
+Some runtimes, containers, or frameworks at **very special boundaries** may observe or catch `Throwable` to record a failure, perform minimal cleanup, or isolate a task, but this requires dedicated design and testing. This does **not** make `catch (Throwable)` a general-purpose exception-handling pattern.
 
-Nếu không có handler thích hợp, ngoại lệ không được bắt sẽ được chuyển đến cơ chế xử lý ngoại lệ chưa bắt của thread. Không nên khẳng định rằng **mọi** ngoại lệ không được bắt đều làm cả JVM kết thúc ngay; hậu quả phụ thuộc thread, entry point và cơ chế vận hành.
+If there is no suitable handler, an uncaught exception is passed to the thread's uncaught exception handling mechanism. Do not assume that **every** uncaught exception immediately terminates the entire JVM; the outcome depends on the thread, entry point, and runtime setup.
 
-## 6. Lựa chọn catch, propagate, translate hoặc return result
+## 6. Choosing to Catch, Propagate, Translate, or Return a Result
 
-### 6.1. Ma trận quyết định
+### 6.1. Decision Matrix
 
-| Tình huống | Cách xử lý thường phù hợp | Lý do |
+| Situation | Usually appropriate handling | Reason |
 |---|---|---|
-| Đối số API vi phạm precondition | Ném `IllegalArgumentException` hoặc kiểu unchecked cụ thể | Caller cần sửa cách sử dụng API |
-| Trạng thái object không cho phép thao tác | Ném `IllegalStateException` hoặc kiểu miền phù hợp | Hợp đồng trạng thái rõ ràng |
-| Đọc dữ liệu thất bại và caller có thể quyết định | Khai báo `throws IOException` hoặc checked exception có ngữ nghĩa tầng hiện tại | Caller được buộc xem xét đường lỗi |
-| Lỗi I/O xảy ra trong API không thể khai báo checked | Bọc bằng `UncheckedIOException` khi phù hợp | Giữ cause, không xuyên thủng contract của API |
-| Đầu vào người dùng không hợp lệ thường xuyên | Trả kiểu kết quả/validation có cấu trúc hoặc bắt tại ranh giới chuyển đổi | Tránh dùng ngoại lệ làm luồng bình thường |
-| Sự cố tạm thời khi gọi hệ thống ngoài | Catch cụ thể, retry có giới hạn nếu an toàn và có chính sách | Phục hồi cần điều kiện, không phải retry tất cả |
-| `InterruptedException` | Truyền tiếp; hoặc khôi phục interrupt flag nếu không truyền tiếp | Tôn trọng tín hiệu hủy/ngắt |
-| `Error` từ JVM | Thường để lan ra ranh giới vận hành | Ứng dụng thường không đủ điều kiện phục hồi |
-| Ngoại lệ không thể phục hồi ở tầng hiện tại | Để lan tiếp, có thể chuyển đổi ở ranh giới abstraction | Không giả vờ thao tác thành công |
+| API argument violates precondition | Throw `IllegalArgumentException` or a specific unchecked type | Caller must fix how it uses the API |
+| Object state does not allow the operation | Throw `IllegalStateException` or an appropriate domain type | Clear state contract |
+| Data read fails and caller can decide | Declare `throws IOException` or a checked exception with current-layer semantics | Forces caller to consider the failure path |
+| I/O error occurs in an API that cannot declare checked exceptions | Wrap in `UncheckedIOException` when appropriate | Preserves cause without breaking the API contract |
+| Frequent invalid user input | Return a structured result/validation type or catch at the conversion boundary | Avoids using exceptions for normal flow |
+| Transient failure calling an external system | Catch specifically, bounded retry if safe and governed by policy | Recovery requires conditions, not retrying everything |
+| `InterruptedException` | Propagate; or restore the interrupt flag if not propagating | Respects cancellation/interruption signals |
+| `Error` from the JVM | Usually let propagate to the operational boundary | Application typically lacks conditions to recover |
+| Unrecoverable exception at current layer | Let propagate, possibly translating at an abstraction boundary | Avoids pretending the operation succeeded |
 
-Đây là hướng dẫn thiết kế, **không phải quy tắc compiler áp đặt**. Cùng một `IOException` có thể được truyền tiếp ở tầng thư viện nhưng được chuyển thành HTTP response, thông báo người dùng hoặc trạng thái job thất bại ở tầng trên.
+These are design guidelines, **not compiler-enforced rules**. The same `IOException` might be propagated in a library layer yet translated into an HTTP response, user message, or failed job status in an upper layer.
 
-### 6.2. Cây quyết định đơn giản
+### 6.2. Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A[Phát sinh tình huống bất thường] --> B{Đây là Error từ JVM?}
-    B -->|Thường có| C[Không bắt trong business logic]
-    B -->|Không| D{Đây là kết quả nghiệp vụ dự kiến?}
-    D -->|Có| E[Ưu tiên result/validation rõ ràng]
-    D -->|Không| F{Tầng hiện tại có thể phục hồi đúng?}
-    F -->|Có| G[Bắt đúng kiểu, phục hồi có kiểm soát]
-    F -->|Không| H{Có ranh giới abstraction cần chuyển đổi?}
-    H -->|Có| I[Bọc ngoại lệ, giữ nguyên cause]
-    H -->|Không| J[Propagate cho caller]
+    A[Abnormal situation occurs] --> B{Is this an Error from the JVM?}
+    B -->|Usually yes| C[Do not catch in business logic]
+    B -->|No| D{Is this an expected business outcome?}
+    D -->|Yes| E[Prefer an explicit result/validation]
+    D -->|No| F{Can the current layer recover properly?}
+    F -->|Yes| G[Catch the exact type, recover in a controlled way]
+    F -->|No| H{Is there an abstraction boundary needing translation?}
+    H -->|Yes| I[Wrap the exception, preserving cause]
+    H -->|No| J[Propagate to caller]
 ~~~
 
-Câu hỏi quan trọng nhất khi viết `catch` là: “**Sau catch, chương trình sẽ làm gì để bảo đảm hợp đồng của thao tác này vẫn đúng?**” Nếu câu trả lời chỉ là “in log rồi tiếp tục”, handler có thể đang che giấu thất bại.
+The most important question when writing `catch` is: "**After `catch`, what will the program do to ensure the contract of this operation still holds?**" If the answer is only "log and continue", the handler may be masking a failure.
 
-### 6.3. Propagate: để caller quyết định
+### 6.3. Propagate: Let the Caller Decide
 
 ~~~java
 static String readSettings(java.nio.file.Path file)
@@ -355,9 +355,9 @@ static String readSettings(java.nio.file.Path file)
 }
 ~~~
 
-Đây là lựa chọn phù hợp nếu `readSettings` chỉ biết cách đọc, còn caller mới biết fallback hợp lý.
+This is appropriate if `readSettings` only knows how to read, while the caller knows the proper fallback.
 
-### 6.4. Translate: đổi loại lỗi ở ranh giới abstraction
+### 6.4. Translate: Change Error Type at an Abstraction Boundary
 
 ~~~java
 static String loadBusinessRules(java.nio.file.Path file) {
@@ -370,11 +370,11 @@ static String loadBusinessRules(java.nio.file.Path file) {
 }
 ~~~
 
-`UncheckedIOException` hiện hành dùng để bọc `IOException` dưới dạng unchecked. Vì `e` vẫn là cause, caller và hệ thống quan sát có thể điều tra nguyên nhân gốc.
+Standard `UncheckedIOException` wraps an `IOException` as an unchecked exception. Because `e` remains the cause, callers and observability systems can still investigate the root cause.
 
-Không bọc vô điều kiện mọi checked exception thành `RuntimeException` chỉ để loại bỏ `throws`. Hãy chuyển đổi khi contract tầng hiện tại cần abstraction khác và cần truyền đạt thất bại rõ ràng.
+Do not unconditionally wrap every checked exception in `RuntimeException` just to eliminate `throws`. Translate when the current layer's contract requires a different abstraction and needs to communicate failure clearly.
 
-### 6.5. Recover: bắt và thực sự xử lý được
+### 6.5. Recover: Catch and Actually Handle It
 
 ~~~java
 static String loadOrDefault(java.nio.file.Path path,
@@ -382,7 +382,7 @@ static String loadOrDefault(java.nio.file.Path path,
     try {
         return java.nio.file.Files.readString(path);
     } catch (java.nio.file.NoSuchFileException e) {
-        // Quy tắc nghiệp vụ: file tùy chọn không tồn tại thì dùng mặc định.
+        // Business rule: if optional file does not exist, use default.
         return defaultValue;
     } catch (java.io.IOException e) {
         throw new java.io.UncheckedIOException(
@@ -391,15 +391,15 @@ static String loadOrDefault(java.nio.file.Path path,
 }
 ~~~
 
-Ở đây chỉ `NoSuchFileException` có chính sách fallback. Các lỗi I/O khác như không có quyền truy cập hoặc lỗi đĩa không được đánh đồng với “file không tồn tại”.
+Here only `NoSuchFileException` has a fallback policy. Other I/O errors such as permission denied or disk errors are not conflated with "file does not exist".
 
-Nếu file không tồn tại thực sự là lỗi nghiêm trọng, **không** nên dùng fallback này. Ý nghĩa nghiệp vụ quyết định handler, không chỉ tên ngoại lệ.
+If a missing file is actually a critical error, do **not** use this fallback. Business meaning determines the handler, not the exception name alone.
 
-## 7. Catch đúng kiểu và đúng thứ tự
+## 7. Catching the Right Types in the Right Order
 
-### 7.1. Bắt subtype trước supertype
+### 7.1. Catch Subtypes Before Supertypes
 
-Các nhánh `catch` được xét theo thứ tự mã nguồn. Nếu bắt một supertype trước subtype thì nhánh sau có thể không bao giờ được chọn và sẽ bị compiler từ chối.
+`catch` branches are evaluated in source-code order. If a supertype is caught before a subtype, the later branch can never be selected and will be rejected by the compiler.
 
 ~~~java
 static void handle(java.nio.file.Path file) {
@@ -413,12 +413,12 @@ static void handle(java.nio.file.Path file) {
 }
 ~~~
 
-`NoSuchFileException` là subclass của `IOException`. Vì vậy, subtype được bắt trước.
+`NoSuchFileException` is a subclass of `IOException`. Therefore, the subtype is caught first.
 
-Ví dụ sai thứ tự:
+Incorrect ordering example:
 
 ~~~java
-// Không hợp lệ: nhánh NoSuchFileException đã bị IOException che khuất.
+// Invalid: NoSuchFileException branch is shadowed by IOException.
 // try {
 //     read();
 // } catch (IOException e) {
@@ -428,7 +428,7 @@ Ví dụ sai thứ tự:
 // }
 ~~~
 
-### 7.2. Multi-catch cho cách xử lý giống nhau
+### 7.2. Multi-catch for Identical Handling
 
 ~~~java
 static void parseAndRead(String text, java.nio.file.Path file) {
@@ -442,31 +442,31 @@ static void parseAndRead(String text, java.nio.file.Path file) {
 }
 ~~~
 
-Các kiểu trong multi-catch phải là những lựa chọn không có quan hệ subtype trực tiếp khiến một lựa chọn bao phủ lựa chọn khác. Biến catch của multi-catch là effectively final và không được gán lại.
+The types in a multi-catch must be alternatives without a direct subtype relationship that causes one alternative to subsume another. The catch parameter of a multi-catch is implicitly final and cannot be reassigned.
 
-Ví dụ này chỉ minh họa cú pháp; trong sản phẩm, lỗi parse và lỗi I/O thường có hướng phục hồi khác nhau nên có thể cần tách thành hai `catch`.
+This example only demonstrates syntax; in production, parse errors and I/O errors usually have different recovery strategies and may need two separate `catch` blocks.
 
-### 7.3. Hạn chế catch Exception ở sâu trong hệ thống
+### 7.3. Avoid Broad `catch (Exception)` Deep in the System
 
 ~~~java
-// Thiết kế dễ che giấu lỗi nếu không có chính sách thật:
+// Design prone to hiding errors when there is no real policy:
 try {
     executeOperation();
 } catch (Exception e) {
     System.err.println("Something went wrong");
-    // Tiếp tục như thể thao tác thành công.
+    // Continues as if the operation succeeded.
 }
 ~~~
 
-`catch (Exception)` có thể chặn nhiều loại lỗi lập trình thuộc `RuntimeException`, làm khó phát hiện bug. Ở một ranh giới ứng dụng (ví dụ job runner), việc bắt rộng để báo **kết quả thất bại** và cô lập một task đôi khi hợp lý; nhưng đó là khác biệt với việc nuốt lỗi rồi trả kết quả thành công.
+`catch (Exception)` can intercept many kinds of programming errors under `RuntimeException`, making bugs hard to detect. At an application boundary (such as a job runner), catching broadly to report a **failure result** and isolate a task can sometimes make sense; however, that is very different from swallowing the error and returning a success result.
 
-Không cần bắt mọi lỗi ở mọi tầng. Các thư viện thường để ngoại lệ lan truyền, còn entry point hoặc boundary chuyển chúng thành phản hồi vận hành phù hợp.
+You do not need to catch every error at every layer. Libraries usually let exceptions propagate, while entry points or boundaries convert them into appropriate operational responses.
 
-## 8. Giữ nguyên nguyên nhân gốc, stack trace và ngữ cảnh
+## 8. Preserving Root Cause, Stack Trace, and Context
 
-### 8.1. Không làm mất cause
+### 8.1. Do Not Lose the Cause
 
-**Không nên:**
+**Avoid:**
 
 ~~~java
 try {
@@ -476,9 +476,9 @@ try {
 }
 ~~~
 
-Lỗi gốc `IOException` không được giữ dưới dạng cause, khiến quá trình điều tra khó hơn.
+The original `IOException` is not preserved as a cause, making investigation harder.
 
-**Nên:**
+**Prefer:**
 
 ~~~java
 try {
@@ -488,31 +488,31 @@ try {
 }
 ~~~
 
-`Throwable.getCause()` trả về nguyên nhân nếu có; chain có thể gồm nhiều tầng và được hiển thị trong stack trace.
+`Throwable.getCause()` returns the cause if present; the chain can span multiple levels and is displayed in the stack trace.
 
-Hai snippet trên giả định `performIo()` là phương thức có thể ném `IOException`. Khi viết mã thật, chỉ bắt những checked exception mà khối `try` có thể ném theo kiểm tra của compiler.
+The two snippets above assume `performIo()` is a method that can throw `IOException`. In real code, only catch checked exceptions that the `try` block can actually throw according to compiler checks.
 
-### 8.2. Thông tin nên ghi vào message
+### 8.2. What Information to Put in the Message
 
-Thông điệp nên giúp nhận diện thao tác thất bại và ngữ cảnh an toàn, chẳng hạn tên thao tác, loại dữ liệu, mã yêu cầu hoặc tên nguồn đã được xử lý phù hợp.
+The message should help identify the failed operation and safe context, such as the operation name, data type, request ID, or sanitized resource name.
 
-Tránh nhúng mật khẩu, token, chuỗi kết nối chứa bí mật hoặc dữ liệu cá nhân nhạy cảm vào exception message và log. Stack trace có thể được gửi tới hệ thống giám sát hoặc lưu lâu dài.
+Avoid embedding passwords, tokens, connection strings containing secrets, or sensitive personal data in exception messages and logs. Stack traces may be sent to monitoring systems or stored long-term.
 
-### 8.3. Log tại ranh giới có trách nhiệm
+### 8.3. Log at the Responsible Boundary
 
-Nếu tầng thấp vừa log lỗi vừa ném tiếp, còn ba tầng cao cũng log cùng lỗi, hệ thống có thể tạo nhiều bản ghi trùng nhau cho một sự cố.
+If a low-level layer both logs an error and rethrows it, and three higher layers also log the same error, the system can produce duplicate records for a single incident.
 
-Một định hướng hữu ích:
+A useful guideline:
 
-- Tầng thấp **bổ sung ngữ cảnh và giữ cause** khi chuyển đổi.
-- Tầng quyết định lỗi không thể xử lý tiếp **ghi nhận kết quả thất bại**, có thể log stack trace một lần tại boundary.
-- Những nơi phục hồi thành công chỉ ghi log theo chính sách vận hành, không báo sự cố thất bại nếu kết quả cuối đã đúng.
+- Lower layers **add context and preserve the cause** when translating.
+- The layer that determines the error cannot be handled further **records the failure result**, possibly logging the stack trace once at the boundary.
+- Places that recover successfully log only according to operational policy, without reporting a failure incident if the final outcome is valid.
 
-Không coi “log một lần” là luật tuyệt đối cho mọi kiến trúc; metrics/tracing và log nghiệp vụ có mục tiêu khác nhau. Điều quan trọng là mỗi bản ghi có ý nghĩa, không che giấu hay nhân bản thông tin lỗi.
+Do not treat "log once" as an absolute rule for every architecture; metrics/tracing and business logs have different goals. What matters is that every record is meaningful and neither hides nor duplicates error information.
 
-### 8.4. Rethrow và stack trace
+### 8.4. Rethrow and Stack Trace
 
-Nếu chỉ cần cho caller tiếp tục xử lý, có thể **không bắt**, hoặc bắt để thêm một hành động cần thiết rồi `throw e;`:
+If you simply need the caller to handle it, you can **not catch it**, or catch it to perform a necessary action and then `throw e;`:
 
 ~~~java
 static void run(java.nio.file.Path path)
@@ -520,17 +520,17 @@ static void run(java.nio.file.Path path)
     try {
         java.nio.file.Files.readString(path);
     } catch (java.io.IOException e) {
-        // Có thể tăng metric thất bại tại đây nếu thật sự cần.
+        // Increment a failure metric here if genuinely needed.
         throw e;
     }
 }
 ~~~
 
-`throw e;` ném lại object đang bắt, không tạo một exception mới. Nếu chọn bọc ngoại lệ để đổi tầng abstraction, nên truyền `e` làm cause thay vì chỉ lấy `e.getMessage()`.
+`throw e;` rethrows the caught object without creating a new exception. If you choose to wrap the exception to cross an abstraction layer, pass `e` as the cause rather than taking only `e.getMessage()`.
 
-## 9. Tự định nghĩa checked và unchecked exception
+## 9. Defining Custom Checked and Unchecked Exceptions
 
-### 9.1. Custom checked exception
+### 9.1. Custom Checked Exception
 
 ~~~java
 final class MissingConfigurationException extends Exception {
@@ -544,7 +544,7 @@ final class MissingConfigurationException extends Exception {
 }
 ~~~
 
-Một API yêu cầu caller quyết định khi thiếu cấu hình có thể khai báo:
+An API requiring callers to decide what to do when configuration is missing can declare:
 
 ~~~java
 static String requiredSetting(
@@ -559,9 +559,9 @@ static String requiredSetting(
 }
 ~~~
 
-Trong ví dụ, việc thiếu một khóa bắt buộc được mô hình hóa bằng checked exception để caller phải xử lý hoặc khai báo. Một sản phẩm cụ thể cũng có thể chọn cấu hình thiếu là lỗi khởi tạo unchecked; đây là **quyết định contract**, không phải bắt buộc của Java.
+In this example, a missing required key is modeled with a checked exception so the caller must handle or declare it. A specific product might instead treat missing configuration as an unchecked startup error; this is a **contract decision**, not a Java requirement.
 
-### 9.2. Custom unchecked exception
+### 9.2. Custom Unchecked Exception
 
 ~~~java
 final class UnsupportedWorkflowStateException
@@ -573,44 +573,44 @@ final class UnsupportedWorkflowStateException
 }
 ~~~
 
-Custom unchecked exception phù hợp khi API cần phân biệt một nhóm sai hợp đồng/trạng thái cụ thể để caller có thể nhận diện, nhưng không muốn compiler buộc catch/declare.
+A custom unchecked exception is suitable when an API needs to distinguish a specific group of contract/state violations so callers can identify it, without forcing the compiler to require catch/declare.
 
-Không nên tạo subclass riêng chỉ để đổi câu chữ của mọi ngoại lệ. Nếu một lớp hiện hành như `IllegalArgumentException` đã thể hiện đúng lỗi, dùng nó thường rõ và nhẹ hơn.
+Do not create separate subclasses just to change the wording of every exception. If an existing class like `IllegalArgumentException` accurately represents the error, using it is usually clearer and lighter.
 
-### 9.3. Không kế thừa Error để báo thất bại nghiệp vụ
+### 9.3. Do Not Extend `Error` to Signal Business Failures
 
 ~~~java
-// Không nên dùng Error cho validation/không đủ số dư:
+// Do not use Error for validation/insufficient balance:
 // class InvalidBalanceError extends Error { }
 ~~~
 
-Một hệ thống quản lý giao dịch cần mô hình hóa không đủ số dư bằng lỗi nghiệp vụ hoặc result thích hợp, không làm nó trông giống lỗi nghiêm trọng thuộc nhánh `Error` của nền tảng.
+A transaction management system should model insufficient balance with a business error or an appropriate result, rather than making it look like a critical platform failure under the `Error` branch.
 
-## 10. try, finally và try-with-resources
+## 10. `try`, `finally`, and `try`-with-resources
 
-Bài thuộc chương vòng đời tài nguyên vì xử lý ngoại lệ không chỉ là chọn handler. Khi một thao tác thất bại, file handle, socket, stream hoặc transaction vẫn cần được đóng hay hoàn tất đúng hợp đồng.
+This lesson belongs to the resource lifecycle chapter because exception handling is not just about choosing a handler. When an operation fails, file handles, sockets, streams, or transactions still need to be closed or completed according to contract.
 
-### 10.1. finally không phải cơ chế đóng tài nguyên tối ưu cho mọi trường hợp
+### 10.1. `finally` Is Not the Optimal Resource-Closing Mechanism in Every Case
 
-`finally` được thực thi khi luồng điều khiển rời một cấu trúc `try` theo các quy tắc của ngôn ngữ, kể cả khi phát sinh ngoại lệ hoặc `return` thông thường. Nhưng nó **không** được bảo đảm chạy nếu JVM bị dừng cưỡng bức, tiến trình kết thúc bất thường hoặc môi trường thực thi không tiếp tục.
+`finally` executes when control leaves a `try` construct according to language rules, including when an exception occurs or on a normal `return`. However, it is **not** guaranteed to run if the JVM is forcibly halted, the process terminates abnormally, or the execution environment does not continue.
 
-Một đoạn có thể tạo bug:
+A snippet that can introduce bugs:
 
 ~~~java
 static int wrong() {
     try {
         return 10;
     } finally {
-        return 20; // che mất kết quả trước đó
+        return 20; // overrides the previous result
     }
 }
 ~~~
 
-Cũng vậy, một exception phát sinh từ `finally` có thể che ngoại lệ đang lan ra từ `try`. Vì vậy, tránh `return` trong `finally` và không dùng `finally` để bọc thao tác đóng `AutoCloseable` theo cách thủ công khi có thể dùng `try`-with-resources.
+Likewise, an exception thrown from `finally` can mask an exception propagating out of `try`. Therefore, avoid `return` inside `finally`, and do not use `finally` to manually wrap closing an `AutoCloseable` when `try`-with-resources can be used.
 
-### 10.2. try-with-resources và AutoCloseable
+### 10.2. `try`-with-resources and `AutoCloseable`
 
-Tài nguyên triển khai `AutoCloseable` có thể được khai báo ở phần header của `try`:
+Resources implementing `AutoCloseable` can be declared in the `try` header:
 
 ~~~java
 import java.io.BufferedReader;
@@ -629,13 +629,13 @@ class FirstLineReader {
 }
 ~~~
 
-Khi rời khối `try`, Java tự gọi `close()`, kể cả khi đang có exception. Thao tác đóng xảy ra theo **thứ tự ngược** thứ tự khởi tạo tài nguyên.
+When exiting the `try` block, Java automatically calls `close()`, even when an exception is in flight. Closing occurs in **reverse order** of resource initialization.
 
-Với `try`-with-resources, nếu cả thân `try` và `close()` cùng ném exception, exception từ thân `try` thường là **primary**; exception từ `close()` được lưu dưới dạng **suppressed**. Có thể xem bằng `getSuppressed()`.
+With `try`-with-resources, if both the `try` body and `close()` throw an exception, the exception from the `try` body is the **primary** exception; the exception from `close()` is attached as **suppressed**. It can be inspected via `getSuppressed()`.
 
-### 10.3. Ví dụ suppressed exception độc lập
+### 10.3. Standalone Suppressed Exception Example
 
-Ví dụ dưới đây chỉ mô phỏng resource để dễ quan sát, không mở file thật:
+The example below simulates a resource for easy observation without opening a real file:
 
 ~~~java
 import java.io.IOException;
@@ -664,14 +664,14 @@ public class SuppressedDemo {
 }
 ~~~
 
-Ở đây `IOException("work failed")` là primary exception. Khi đóng tài nguyên, `close()` ném một `IOException` khác và Java liên kết nó vào ngoại lệ chính dưới dạng suppressed.
+Here `IOException("work failed")` is the primary exception. When closing the resource, `close()` throws another `IOException` and Java attaches it to the primary exception as suppressed.
 
-**Cause và suppressed khác nhau:**
+**`cause` and `suppressed` are different:**
 
-- `cause` mô tả ngoại lệ **dẫn tới** ngoại lệ hiện tại (ví dụ bọc `IOException` trong `UncheckedIOException`).
-- `suppressed` ghi nhận các ngoại lệ khác phải giữ lại **đồng thời**, ví dụ lỗi đóng tài nguyên trong khi lỗi chính đã xảy ra.
+- `cause` describes the exception that **led to** the current exception (for example, wrapping `IOException` in `UncheckedIOException`).
+- `suppressed` records other exceptions that must be retained **alongside** it, such as a resource-closing error when a primary error has already occurred.
 
-### 10.4. Nhiều tài nguyên đóng ngược thứ tự
+### 10.4. Multiple Resources Close in Reverse Order
 
 ~~~java
 try (
@@ -682,13 +682,13 @@ try (
 }
 ~~~
 
-Ví dụ trên mang tính cấu trúc: `FirstResource`, `SecondResource`, `openFirst`, `openSecond` và `use` là các kiểu/phương thức giả định. Nếu cả hai tài nguyên được tạo thành công, `second.close()` được gọi trước `first.close()` khi rời khối.
+The example above is structural: `FirstResource`, `SecondResource`, `openFirst`, `openSecond`, and `use` are placeholder types/methods. If both resources are created successfully, `second.close()` is called before `first.close()` upon exiting the block.
 
-Nếu khởi tạo tài nguyên thứ hai thất bại, tài nguyên thứ nhất đã mở sẽ được đóng theo quy tắc `try`-with-resources. Hành vi này giúp giảm nguy cơ rò rỉ khi chuỗi khởi tạo dừng giữa chừng.
+If initializing the second resource fails, the already-opened first resource is closed according to `try`-with-resources rules. This behavior reduces the risk of leaks when an initialization chain stops halfway.
 
-### 10.5. Resource có sẵn và effectively final
+### 10.5. Existing Resources and Effectively Final
 
-Java hiện hành cho phép sử dụng biến `final` hoặc *effectively final* có sẵn trong resource specification:
+Current Java allows using an existing `final` or *effectively final* variable in the resource specification:
 
 ~~~java
 java.io.BufferedReader reader =
@@ -699,24 +699,24 @@ try (reader) {
 }
 ~~~
 
-Đoạn này giả định `path` là một `Path` hợp lệ trong cùng phạm vi và method xử lý `IOException`. `reader` không được gán lại sau khi khởi tạo để giữ tính effectively final. Tính năng này đã là một phần ổn định của ngôn ngữ, không phải cú pháp Preview.
+This snippet assumes `path` is a valid `Path` in the same scope and the method handles `IOException`. `reader` is not reassigned after initialization so it remains effectively final. This feature is a stable part of the language, not preview syntax.
 
-### 10.6. AutoCloseable và Closeable khác nhau
+### 10.6. Differences Between `AutoCloseable` and `Closeable`
 
-- `AutoCloseable.close()` được khai báo với `throws Exception`. Từng implementation có thể giới hạn kiểu lỗi cụ thể hơn.
-- `java.io.Closeable` là subtype của `AutoCloseable` với `close() throws IOException`.
+- `AutoCloseable.close()` is declared with `throws Exception`. Individual implementations can narrow the error type.
+- `java.io.Closeable` is a subtype of `AutoCloseable` with `close() throws IOException`.
 
-Vì vậy, một biến có kiểu tĩnh `AutoCloseable` có thể buộc caller xử lý `Exception` rộng hơn so với một API cụ thể khai báo `Closeable`/`IOException`. Khi thiết kế interface tài nguyên, hãy chọn loại exception của `close` phù hợp để không đẩy checked exception quá rộng ra người dùng.
+Consequently, a variable with static type `AutoCloseable` can force callers to handle a broader `Exception` than a specific API declaring `Closeable`/`IOException`. When designing a resource interface, choose an appropriate `close` exception type so you do not push an overly broad checked exception onto callers.
 
-## 11. InterruptedException: đừng làm mất tín hiệu ngắt
+## 11. `InterruptedException`: Do Not Lose the Interrupt Signal
 
-### 11.1. Ý nghĩa đặc biệt
+### 11.1. Special Meaning
 
-`InterruptedException` là checked exception được một số thao tác chặn ném khi thread bị ngắt, ví dụ `Thread.sleep`. Đây thường là tín hiệu điều phối về hủy/ngắt công việc, không chỉ là một lỗi kỹ thuật nên bỏ qua.
+`InterruptedException` is a checked exception thrown by certain blocking operations when a thread is interrupted, such as `Thread.sleep`. It is typically a coordination signal for task cancellation/interruption, not merely a technical error to ignore.
 
-Một số phương thức chặn khi ném `InterruptedException` sẽ xóa interrupted status. Vì vậy, nếu code bắt rồi tiếp tục mà không truyền lại thông tin, tín hiệu ngắt có thể bị mất.
+Certain blocking methods clear the interrupted status when throwing `InterruptedException`. Therefore, if code catches it and continues without propagating that information, the interrupt signal can be lost.
 
-### 11.2. Cách ưu tiên: propagate khi contract cho phép
+### 11.2. Preferred Approach: Propagate When the Contract Allows
 
 ~~~java
 static void waitBriefly() throws InterruptedException {
@@ -724,9 +724,9 @@ static void waitBriefly() throws InterruptedException {
 }
 ~~~
 
-Nếu tầng hiện tại có thể khai báo `throws InterruptedException`, truyền tiếp giúp caller quyết định chính sách hủy tác vụ.
+If the current layer can declare `throws InterruptedException`, propagating it lets the caller decide the task-cancellation policy.
 
-### 11.3. Nếu không thể propagate: restore interrupt flag
+### 11.3. If Unable to Propagate: Restore the Interrupt Flag
 
 ~~~java
 static void waitWithoutCheckedThrow() {
@@ -739,9 +739,9 @@ static void waitWithoutCheckedThrow() {
 }
 ~~~
 
-`Thread.currentThread().interrupt()` đặt lại trạng thái interrupt. Sau đó, method kết thúc thay vì vô tình tiếp tục công việc mà hệ thống muốn ngừng.
+`Thread.currentThread().interrupt()` restores the interrupt state. The method then exits instead of inadvertently continuing work that the system wants stopped.
 
-Nếu API buộc phải ném loại exception khác, hãy cân nhắc **vừa khôi phục interrupt flag vừa giữ cause**, sau đó thực hiện chính sách kết thúc thích hợp:
+If the API must throw another exception type, consider **both restoring the interrupt flag and preserving the cause**, then following the appropriate termination policy:
 
 ~~~java
 static void waitOrFail() {
@@ -754,11 +754,11 @@ static void waitOrFail() {
 }
 ~~~
 
-Không nên viết một `catch (InterruptedException e)` trống. Tránh gọi `Thread.interrupted()` chỉ để “kiểm tra” tín hiệu trong handler khi không hiểu rằng phương thức tĩnh này **xóa** trạng thái interrupt của thread hiện tại.
+Do not write an empty `catch (InterruptedException e)`. Avoid calling `Thread.interrupted()` merely to "check" the signal inside a handler without realizing that this static method **clears** the current thread's interrupt status.
 
-## 12. Ví dụ hoàn chỉnh: contract checked và unchecked
+## 12. Complete Example: Checked and Unchecked Contracts
 
-Tạo file `ExceptionDecisionsDemo.java`. Ví dụ này không cần file, mạng, database hoặc framework bên ngoài; có thể chạy với Java SE hiện hành.
+Create a file named `ExceptionDecisionsDemo.java`. This example does not require files, networking, a database, or external frameworks; it runs on current Java SE.
 
 ~~~java
 import java.util.List;
@@ -834,85 +834,85 @@ public final class ExceptionDecisionsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ExceptionDecisionsDemo.java
 java ExceptionDecisionsDemo
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. Cấu hình `limit=5` được xử lý thành công.
-2. `limit=-2` là giá trị số nhưng vi phạm precondition nghiệp vụ; `parsePositiveLimit` ném `IllegalArgumentException`.
-3. `limit=not-a-number` làm `Integer.parseInt` ném `NumberFormatException`; phương thức bọc nó thành `IllegalArgumentException` và giữ cause.
-4. Cấu hình thiếu `limit` tạo `MissingSettingException` (checked) để caller xử lý riêng.
-5. `main` nằm ở ranh giới chạy demo, nên quyết định cách hiển thị các loại thất bại. Trong hệ thống sản phẩm, có thể thay việc in ra console bằng trạng thái tác vụ, HTTP response hoặc log có cấu trúc.
+1. The configuration `limit=5` is processed successfully.
+2. `limit=-2` is a numeric value but violates the business precondition; `parsePositiveLimit` throws `IllegalArgumentException`.
+3. `limit=not-a-number` causes `Integer.parseInt` to throw `NumberFormatException`; the method wraps it in `IllegalArgumentException` and preserves the cause.
+4. A configuration missing `limit` produces `MissingSettingException` (checked) so the caller handles it explicitly.
+5. `main` sits at the demo execution boundary, so it decides how to display the failure types. In a production system, console printing could be replaced by a task status, HTTP response, or structured log.
 
-Mục tiêu của ví dụ là minh họa **cách thiết kế contract khác nhau**, không khẳng định “thiếu cấu hình” bắt buộc luôn là checked exception trong mọi hệ thống.
+The goal of this example is to illustrate **different contract designs**, not to claim that "missing configuration" must always be a checked exception in every system.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Tác hại | Cách cải thiện |
+| Mistake | Harm | Improvement |
 |---|---|---|
-| `catch (Exception e) { }` | Nuốt thất bại, thao tác có vẻ thành công | Chỉ catch khi có cách xử lý thực sự; nếu không thì propagate |
-| `catch (Throwable e)` trong business logic | Có thể chặn cả `Error`, làm việc tiếp trong trạng thái nguy hiểm | Bắt các exception cụ thể |
-| Bọc lỗi bằng `new RuntimeException(e.getMessage())` | Mất cause và stack trace gốc | Dùng constructor nhận `cause` |
-| Bắt `IOException` rồi luôn trả chuỗi rỗng | Không phân biệt dữ liệu rỗng với đọc thất bại | Dùng kết quả có trạng thái hoặc ném lại |
-| Retry mọi loại lỗi | Lặp lại lỗi không thể khôi phục, nhân đôi side effect | Chỉ retry lỗi tạm thời, giới hạn số lần và bảo đảm an toàn |
-| `return` trong `finally` | Che kết quả hoặc ngoại lệ từ `try` | Tránh return trong finally |
-| Đóng tài nguyên thủ công mà bỏ lỗi từ close | Dễ rò rỉ hoặc mất lỗi chính | Dùng try-with-resources |
-| Chỉ log rồi throw cùng lỗi ở nhiều tầng | Log trùng, nhiễu điều tra | Ranh giới chịu trách nhiệm ghi nhận thất bại |
-| Dùng `Error` cho dữ liệu không hợp lệ | Làm sai ngữ nghĩa của phân cấp Throwable | Dùng result hoặc exception thích hợp |
-| Bắt `InterruptedException` rồi bỏ qua | Mất tín hiệu ngắt | Rethrow hoặc restore interrupt flag |
-| Cho rằng unchecked là vô hại | Lỗi có thể lan xa hoặc làm thất bại tác vụ | Có contract, quan sát và test đường lỗi |
-| Bắt mọi runtime exception để báo “input sai” | Che bug của ứng dụng dưới dạng lỗi người dùng | Chỉ chuyển những lỗi đầu vào đã xác định |
-| Trả success sau khi một bước bắt buộc thất bại | Vi phạm contract nghiệp vụ | Propagate hoặc trả failure rõ ràng |
+| `catch (Exception e) { }` | Swallows failure; operation looks successful | Catch only when there is real handling; otherwise propagate |
+| `catch (Throwable e)` in business logic | Can intercept `Error`, continuing work in a dangerous state | Catch specific exceptions |
+| Wrapping with `new RuntimeException(e.getMessage())` | Loses original cause and stack trace | Use a constructor that accepts `cause` |
+| Catching `IOException` and always returning an empty string | Cannot distinguish empty data from read failure | Use a stateful result or rethrow |
+| Retrying every kind of error | Repeats unrecoverable errors, duplicates side effects | Retry only transient errors, bound attempts, and ensure safety |
+| `return` in `finally` | Masks result or exception from `try` | Avoid `return` inside `finally` |
+| Closing resources manually while ignoring errors from `close` | Prone to leaks or losing the primary error | Use `try`-with-resources |
+| Logging and throwing the same error at multiple layers | Duplicate logs, investigation noise | Let the responsible boundary record the failure |
+| Using `Error` for invalid data | Breaks semantics of the `Throwable` hierarchy | Use a result or an appropriate exception |
+| Catching `InterruptedException` and ignoring it | Loses the interrupt signal | Rethrow or restore the interrupt flag |
+| Assuming unchecked means harmless | Errors can propagate far or fail tasks | Establish contracts, observability, and failure-path tests |
+| Catching all runtime exceptions to report "bad input" | Hides application bugs as user errors | Translate only identified input errors |
+| Returning success after a required step fails | Violates business contract | Propagate or return an explicit failure |
 
-## 14. Checklist khi thiết kế một đường xử lý lỗi
+## 14. Checklist When Designing an Error-Handling Path
 
-Trước khi chốt API:
+Before finalizing an API:
 
-1. **Xác định nguồn gốc:** đầu vào không hợp lệ, trạng thái không hợp lệ, môi trường ngoài, hủy/ngắt hay lỗi nền tảng?
-2. **Định nghĩa contract:** caller cần phân biệt loại thất bại nào để hành động?
-3. **Chọn checked/unchecked một cách nhất quán:** quyết định dựa trên trách nhiệm caller và khả năng phục hồi, không chỉ độ nghiêm trọng.
-4. **Bắt ngoại lệ đủ hẹp:** ưu tiên lớp cụ thể và chỉ tại điểm có chính sách xử lý.
-5. **Giữ nguyên cause:** khi chuyển đổi lỗi, dùng constructor nhận `Throwable`/cause phù hợp.
-6. **Không che lỗi:** không trả kết quả thành công giả, không catch trống, không lạm dụng fallback.
-7. **Quản lý tài nguyên:** dùng try-with-resources cho `AutoCloseable` và kiểm tra suppressed khi điều tra lỗi đóng.
-8. **Tôn trọng cancellation:** không nuốt `InterruptedException`.
-9. **Xử lý ở boundary:** chuyển lỗi thành trạng thái phản hồi, sự kiện job, log hoặc metric hợp lý.
-10. **Kiểm thử đường lỗi:** kiểm tra exception type, message/cause quan trọng, cleanup và trạng thái hệ thống sau thất bại.
+1. **Identify the origin:** invalid input, invalid state, external environment, cancellation/interruption, or platform error?
+2. **Define the contract:** which failure types does the caller need to distinguish in order to act?
+3. **Choose checked/unchecked consistently:** base the decision on caller responsibility and recoverability, not severity alone.
+4. **Catch narrowly enough:** prefer specific classes and only at points with a handling policy.
+5. **Preserve the cause:** when translating errors, use a constructor that takes `Throwable`/cause.
+6. **Do not hide errors:** avoid fake success results, empty catches, and overusing fallbacks.
+7. **Manage resources:** use `try`-with-resources for `AutoCloseable` and check suppressed exceptions when investigating close errors.
+8. **Respect cancellation:** do not swallow `InterruptedException`.
+9. **Handle at the boundary:** convert errors into an appropriate response status, job event, log, or metric.
+10. **Test failure paths:** verify exception type, key message/cause, cleanup, and system state after failure.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `RuntimeException` là subtype của `Exception` nhưng compiler không buộc bắt hay khai báo?
-2. `catch (Exception e)` có bắt `OutOfMemoryError` không? Vì sao?
-3. `IOException` và `IllegalArgumentException` có cùng cách kiểm tra compile-time không?
-4. Khác biệt giữa `throw` và `throws` là gì?
-5. Khi nào truyền tiếp `IOException` hợp lý hơn bọc nó trong `UncheckedIOException`?
-6. Vì sao ném `new RuntimeException(e.getMessage())` có thể làm mất thông tin quan trọng?
-7. Tại sao `NoSuchFileException` nên đứng trước `IOException` trong chuỗi `catch`?
-8. Một giá trị người dùng nhập sai số có luôn cần được ném thành exception ra khỏi tầng giao diện không?
-9. Vì sao `Error` không phù hợp để diễn đạt “không đủ số dư”?
-10. Nếu thân `try` và `close` cùng ném exception trong try-with-resources, ngoại lệ nào là primary và tìm ngoại lệ còn lại ở đâu?
-11. Vì sao `return` trong `finally` là một rủi ro?
-12. Khi bắt `InterruptedException` mà không thể `throws` tiếp, cần làm gì để tránh mất tín hiệu ngắt?
-13. Sau khi `catch`, yếu tố gì quyết định nên phục hồi, ném lại hay trả failure result?
-14. Trong `ExceptionDecisionsDemo`, tại sao thiếu `limit` là checked exception nhưng giá trị `limit=-2` là unchecked? Đó có phải quy tắc bắt buộc cho mọi chương trình?
+1. Why is `RuntimeException` a subtype of `Exception` yet the compiler does not require catching or declaring it?
+2. Does `catch (Exception e)` catch `OutOfMemoryError`? Why?
+3. Do `IOException` and `IllegalArgumentException` follow the same compile-time checking rules?
+4. What is the difference between `throw` and `throws`?
+5. When does propagating `IOException` make more sense than wrapping it in `UncheckedIOException`?
+6. Why can throwing `new RuntimeException(e.getMessage())` lose critical information?
+7. Why should `NoSuchFileException` come before `IOException` in a `catch` chain?
+8. Should a malformed numeric value entered by a user always be thrown as an exception out of the UI layer?
+9. Why is `Error` unsuitable for representing "insufficient balance"?
+10. If both the `try` body and `close` throw exceptions in `try`-with-resources, which exception is primary and where do you find the other one?
+11. Why is `return` inside `finally` a risk?
+12. When catching `InterruptedException` without being able to `throws` it onward, what must you do to avoid losing the interrupt signal?
+13. After a `catch`, what factors determine whether to recover, rethrow, or return a failure result?
+14. In `ExceptionDecisionsDemo`, why is a missing `limit` a checked exception whereas `limit=-2` is unchecked? Is that a mandatory rule for all programs?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Java Language Specification, Java SE 27 — Chapter 11: Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html): phân loại ngoại lệ, checked/unchecked, kiểm tra lúc biên dịch và xử lý lúc chạy.
-- [JLS §11.1.1 — The Kinds of Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.1.1): `Throwable`, `Exception`, `RuntimeException`, `Error` và phân loại checked/unchecked.
-- [JLS §11.2 — Compile-Time Checking of Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.2): quy tắc catch/declare.
-- [JLS §14.18 — The throw Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.18): câu lệnh `throw`.
-- [JLS §14.20 — The try Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20): `try`, `catch` và `finally`.
-- [JLS §14.20.3 — try-with-resources](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.3): đóng tài nguyên, thứ tự đóng và suppressed exception.
-- [Java SE 27 API — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): message, cause, stack trace và suppressed exceptions.
-- [Java SE 27 API — Exception](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Exception.html): lớp cha của nhóm exception ứng dụng có thể xử lý.
-- [Java SE 27 API — RuntimeException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/RuntimeException.html): lớp cha của các runtime exception.
-- [Java SE 27 API — Error](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Error.html): ngữ nghĩa của nhánh Error.
-- [Java SE 27 API — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html): contract `close()` và try-with-resources.
-- [Java SE 27 API — UncheckedIOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html): bọc `IOException` thành unchecked có cause.
-- [Java SE 27 API — InterruptedException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/InterruptedException.html): truyền tiếp ngoại lệ hoặc khôi phục interrupt flag.
+- [Java Language Specification, Java SE 27 — Chapter 11: Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html): exception classification, checked/unchecked, compile-time checking, and runtime handling.
+- [JLS §11.1.1 — The Kinds of Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.1.1): `Throwable`, `Exception`, `RuntimeException`, `Error`, and checked/unchecked classification.
+- [JLS §11.2 — Compile-Time Checking of Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.2): catch/declare rules.
+- [JLS §14.18 — The throw Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.18): the `throw` statement.
+- [JLS §14.20 — The try Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20): `try`, `catch`, and `finally`.
+- [JLS §14.20.3 — try-with-resources](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.3): resource closing, closing order, and suppressed exceptions.
+- [Java SE 27 API — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): message, cause, stack trace, and suppressed exceptions.
+- [Java SE 27 API — Exception](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Exception.html): superclass for exceptions an application might want to catch.
+- [Java SE 27 API — RuntimeException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/RuntimeException.html): superclass of runtime exceptions.
+- [Java SE 27 API — Error](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Error.html): semantics of the `Error` branch.
+- [Java SE 27 API — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract and `try`-with-resources.
+- [Java SE 27 API — UncheckedIOException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html): wrapping `IOException` as an unchecked exception with cause.
+- [Java SE 27 API — InterruptedException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/InterruptedException.html): propagating the exception or restoring the interrupt flag.

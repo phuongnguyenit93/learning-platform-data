@@ -1,19 +1,19 @@
-# Nguyên tắc thay thế kiểu con và phân tách trách nhiệm trong Java 27
+# Liskov Substitution Principle and Separation of Concerns in Java 27
 
-Trong thiết kế hướng đối tượng, **kế thừa không chỉ là dùng lại mã nguồn**. Một kiểu con (subtype) còn phải giữ những cam kết mà mã nguồn sử dụng kiểu cha đang dựa vào. Đồng thời, các trách nhiệm khác nhau nên được đặt ở những thành phần phù hợp để khi yêu cầu thay đổi, hệ thống không phải sửa nhiều nơi không liên quan.
+In object-oriented design, **inheritance is not merely about reusing code**. A subtype must also uphold the guarantees that callers of the supertype depend on. At the same time, distinct responsibilities should reside in appropriate components so that when requirements change, the system does not require edits across unrelated places.
 
-Bài học thuộc chương **Kế thừa và thiết kế hướng đối tượng** của module **Java 27 và các kiến thức liên quan**. Trọng tâm là **Liskov Substitution Principle (LSP)** và **Separation of Concerns (SoC)**, liên hệ trực tiếp với Single Responsibility Principle (SRP), Interface Segregation Principle (ISP), interface, composition, record, sealed type và kiểm thử hợp đồng. Các ví dụ dùng những khả năng Java đang được hỗ trợ chính thức; không cần API hay cú pháp legacy.
+This lesson belongs to the **Inheritance and Object Design** chapter of the **Java 27 and Related Knowledge** module. Its focus is the **Liskov Substitution Principle (LSP)** and **Separation of Concerns (SoC)**, connecting directly to the Single Responsibility Principle (SRP), Interface Segregation Principle (ISP), interfaces, composition, records, sealed types, and contract testing. Examples use officially supported Java features without legacy APIs or syntax.
 
-## 1. Kiểu con và tính đa hình trong Java
+## 1. Subtypes and Polymorphism in Java
 
-Java hỗ trợ quan hệ kiểu con qua nhiều cơ chế:
+Java supports subtyping through multiple mechanisms:
 
-- Một class `extends` một class khác.
-- Một class `implements` một hoặc nhiều interface.
-- Một interface `extends` interface khác.
-- Một class hoặc record triển khai các interface phù hợp với trách nhiệm của nó.
+- A class `extends` another class.
+- A class `implements` one or more interfaces.
+- An interface `extends` another interface.
+- A class or record implements interfaces matching its responsibilities.
 
-Ví dụ:
+Example:
 
 ```java
 interface Shape {
@@ -37,55 +37,55 @@ final class Circle implements Shape {
 }
 ```
 
-Biến khai báo kiểu `Shape` có thể trỏ đến instance `Circle`:
+A variable typed as `Shape` can point to a `Circle` instance:
 
 ```java
 Shape shape = new Circle(2.0);
-System.out.println(shape.area()); // xấp xỉ 12.566370614359172
+System.out.println(shape.area()); // approximately 12.566370614359172
 ```
 
-Khi thực thi `shape.area()`, Java dùng dynamic method dispatch để gọi phần triển khai phù hợp với đối tượng thực tế. Tuy nhiên, **biên dịch thành công không chứng minh hành vi của mọi class triển khai đều phù hợp với mong đợi của bên gọi**. Đó là vấn đề LSP giải quyết.
+When executing `shape.area()`, Java uses dynamic method dispatch to invoke the implementation matching the actual object. However, **successful compilation does not prove every implementing class behaves as callers expect**. That is the problem LSP addresses.
 
-## 2. Nguyên tắc thay thế kiểu con (LSP) là gì?
+## 2. What Is the Liskov Substitution Principle (LSP)?
 
-LSP được hiểu theo nghĩa thực hành như sau:
+In practical terms, LSP states:
 
-> Nếu một chương trình hoạt động đúng khi sử dụng đối tượng kiểu nền tảng `T`, thì việc thay bằng đối tượng thuộc một kiểu con `S` phải không làm sai các điều kiện đúng đắn mà chương trình đã dựa vào, trong phạm vi hợp đồng của `T`.
+> If a program behaves correctly when using objects of a base type `T`, substituting an object of a subtype `S` must not violate the correctness guarantees the program relies on within `T`'s contract.
 
-Từ "thay thế" là điểm quan trọng. LSP không nói rằng mọi kiểu con phải có kết quả giống hệt nhau. Chúng có thể khác thuật toán, tốc độ, cách lưu dữ liệu hoặc giá trị trả về cụ thể. Điều bắt buộc là **đều giữ hợp đồng có thể quan sát từ góc nhìn của bên sử dụng kiểu cha**.
+The word "substitution" is key. LSP does not mean every subtype must yield identical outputs. Subtypes may differ in algorithm, speed, storage layout, or exact return values. What is mandatory is **upholding the observable contract from the perspective of supertype callers**.
 
-Ví dụ: một interface tính phí giao hàng cam kết rằng với mọi quãng đường từ 0 đến 1.000 km, method sẽ trả về khoản phí không âm. Hai chính sách tính phí có thể trả về số tiền khác nhau nhưng vẫn thay thế cho nhau nếu cả hai đều thỏa các điều kiện đó.
+For example, a shipping fee interface guarantees that for any distance from 0 to 1,000 km, the method returns a non-negative fee. Two fee policies can return different amounts and still be substitutable provided both satisfy those guarantees.
 
-### 2.1. Hợp đồng hành vi (behavioral contract)
+### 2.1. Behavioral Contracts
 
-Một hợp đồng hữu ích thường mô tả:
+A useful contract typically specifies:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Element | Question to answer | Example |
 |---|---|---|
-| Tiền điều kiện (*precondition*) | Đầu vào hợp lệ là gì? | Khoảng cách từ 0 đến 1.000 km |
-| Hậu điều kiện (*postcondition*) | Kết quả phải đảm bảo điều gì? | Phí không âm |
-| Bất biến (*invariant*) | Điều gì phải luôn đúng về trạng thái đối tượng? | Số dư tài khoản không âm |
-| Ngoại lệ | Khi nào có thể ném exception và loại nào? | Đầu vào ngoài phạm vi bị từ chối |
-| Tác dụng phụ | Có sửa trạng thái hoặc gọi hệ thống khác không? | Một phép tính phí không ghi dữ liệu |
-| Quy tắc thời gian | Các thao tác có cần theo một thứ tự không? | Không thanh toán đơn đã hủy |
+| Preconditions | What inputs are valid? | Distance from 0 to 1,000 km |
+| Postconditions | What must the result guarantee? | Non-negative fee |
+| Invariants | What must always hold true about object state? | Account balance is non-negative |
+| Exceptions | When may exceptions be thrown and which types? | Out-of-range inputs are rejected |
+| Side effects | Does it mutate state or call external systems? | A fee calculation writes no data |
+| Temporal rules | Must operations follow an order? | Do not pay a canceled order |
 
-Java kiểm tra nhiều quy tắc **kiểu và chữ ký**, nhưng không tự động chứng minh các hậu điều kiện hay bất biến nghiệp vụ. Hợp đồng hành vi cần được ghi rõ trong API và kiểm chứng bằng thiết kế, kiểm thử cùng review mã.
+Java checks many **type and signature** rules, yet cannot automatically prove postconditions or business invariants. Behavioral contracts must be stated clearly in APIs and verified through design, testing, and code review.
 
-### 2.2. Các quy tắc thay thế thực tế
+### 2.2. Practical Substitution Rules
 
-Khi tạo subtype hoặc implementation, hãy tự hỏi:
+When creating a subtype or implementation, ask:
 
-1. **Không siết tiền điều kiện:** nếu kiểu cha chấp nhận một đầu vào, kiểu con không được âm thầm từ chối chính đầu vào hợp lệ ấy.
-2. **Không làm yếu hậu điều kiện:** nếu kiểu cha hứa giá trị không âm, kiểu con không được trả về giá trị âm.
-3. **Giữ bất biến:** các thao tác của kiểu con không được làm hỏng những tính chất mà bên gọi được phép trông đợi.
-4. **Giữ các cam kết về exception và tác dụng phụ:** không thêm bất ngờ trái hợp đồng, chẳng hạn tự nhiên ghi dữ liệu hoặc ném exception cho đầu vào mà API hứa xử lý được.
-5. **Tôn trọng hành vi theo chuỗi thao tác:** một implementation phải giữ hợp đồng cả khi nhiều lời gọi diễn ra liên tiếp, không chỉ ở từng lời gọi riêng lẻ.
+1. **Do not strengthen preconditions:** if the supertype accepts an input, the subtype must not silently reject that valid input.
+2. **Do not weaken postconditions:** if the supertype promises a non-negative value, the subtype must not return a negative value.
+3. **Preserve invariants:** subtype operations must not break properties callers are entitled to rely on.
+4. **Preserve exception and side-effect guarantees:** avoid surprising contract violations such as unexpectedly mutating data or throwing exceptions on inputs the API promises to handle.
+5. **Respect sequential behavior:** an implementation must uphold its contract across sequences of calls, not only isolated single calls.
 
-Có thể **nới lỏng** tiền điều kiện hoặc **tăng cường** hậu điều kiện mà không phá LSP, miễn là vẫn giữ những cam kết gốc. Ví dụ, một subtype hỗ trợ thêm đầu vào là lợi ích bổ sung; nhưng một subtype chỉ hỗ trợ nửa số đầu vào cũ là vấn đề.
+You can **weaken** preconditions or **strengthen** postconditions without breaking LSP, provided all original guarantees remain intact. For instance, a subtype supporting extra inputs is harmless, whereas one supporting only half the original inputs breaks callers.
 
-## 3. Ví dụ vi phạm LSP: siết điều kiện đầu vào
+## 3. Example LSP Violation: Strengthening Input Preconditions
 
-Giả sử một ứng dụng cần áp dụng nhiều chính sách giao hàng khác nhau. Hợp đồng công khai xác định khoảng cách hợp lệ là từ 0 đến 1.000 km.
+Suppose an application supports multiple shipping fee policies. The published contract defines valid distances as 0 to 1,000 km.
 
 ```java
 record DistanceKm(int value) {
@@ -97,13 +97,13 @@ record DistanceKm(int value) {
 }
 
 interface ShippingFeePolicy {
-    // Contract: distance != null; trả về phí không âm
-    // cho mọi DistanceKm hợp lệ từ 0 đến 1.000 km.
+    // Contract: distance != null; returns a non-negative fee
+    // for every valid DistanceKm from 0 to 1,000 km.
     long feeFor(DistanceKm distance);
 }
 ```
 
-Implementation dưới đây **vi phạm LSP**:
+The implementation below **violates LSP**:
 
 ```java
 final class LocalOnlyFee implements ShippingFeePolicy {
@@ -111,7 +111,7 @@ final class LocalOnlyFee implements ShippingFeePolicy {
     public long feeFor(DistanceKm distance) {
         if (distance.value() > 10) {
             throw new UnsupportedOperationException(
-                    "Chỉ hỗ trợ trong bán kính 10 km"
+                    "Only supported within a 10 km radius"
             );
         }
         return 10_000L;
@@ -119,32 +119,32 @@ final class LocalOnlyFee implements ShippingFeePolicy {
 }
 ```
 
-Tình huống lỗi:
+Failure scenario:
 
 ```java
 ShippingFeePolicy policy = new LocalOnlyFee();
 long fee = policy.feeFor(new DistanceKm(25));
 ```
 
-`DistanceKm(25)` là đầu vào **hợp lệ theo hợp đồng của `ShippingFeePolicy`**. Nhưng `LocalOnlyFee` lại ném `UnsupportedOperationException`. Bên gọi đang làm việc với kiểu `ShippingFeePolicy` không thể thay implementation một cách an toàn.
+`DistanceKm(25)` is a **valid input under `ShippingFeePolicy`'s contract**. Yet `LocalOnlyFee` throws `UnsupportedOperationException`. Callers programming against `ShippingFeePolicy` cannot safely substitute implementations.
 
-**Vấn đề nằm ở hợp đồng, không nằm ở câu lệnh `throw` tự thân.** Một exception với đầu vào không hợp lệ đã được công bố trong hợp đồng là bình thường; exception bất ngờ với đầu vào mà kiểu cha hứa hỗ trợ mới là dấu hiệu vi phạm.
+**The issue lies in the contract, not in the `throw` statement itself.** Throwing an exception for invalid inputs already documented in the contract is normal; throwing an unexpected exception for an input the supertype promised to handle indicates a violation.
 
-### 3.1. Sửa bằng cách nào?
+### 3.1. How to Fix It
 
-Có nhiều hướng, tùy nghiệp vụ:
+Several options exist depending on the domain:
 
-- Nếu mọi chính sách thực sự đều chỉ nhận quãng đường tối đa 10 km, hãy thay đổi hợp đồng chung và kiểu đầu vào để mô tả đúng giới hạn ấy.
-- Nếu chính sách tính phí được kỳ vọng hỗ trợ đến 1.000 km, implementation phải cung cấp kết quả hợp lệ cho toàn bộ khoảng đó.
-- Nếu có các nhà cung cấp chỉ hoạt động ở một vùng hạn chế, **không** buộc chúng thực hiện interface hứa nhận tất cả khoảng cách. Có thể tách trách nhiệm kiểm tra khả dụng ra khỏi thao tác báo giá.
+- If all policies genuinely only accept up to 10 km, update the shared contract and input type to express that exact limit.
+- If fee policies are expected to support up to 1,000 km, every implementation must return a valid result across that entire range.
+- If certain carriers operate only in a limited area, **do not** force them to implement an interface promising all distances. Separate availability checks from quoting.
 
-Ví dụ một API thể hiện rõ khả năng không đáp ứng:
+Example of an API that makes non-support explicit:
 
 ```java
 import java.util.OptionalLong;
 
 interface LimitedShippingQuote {
-    // Có thể không có báo giá ngay cả khi distance hợp lệ.
+    // May return empty even when distance is valid.
     OptionalLong quoteIfSupported(DistanceKm distance);
 }
 
@@ -158,13 +158,13 @@ final class LocalQuote implements LimitedShippingQuote {
 }
 ```
 
-Ở đây, `OptionalLong.empty()` là **một phần được công bố của hợp đồng mới**, nên không có cam kết sai rằng mọi khoảng cách hợp lệ đều nhận được báo giá.
+Here, `OptionalLong.empty()` is **an explicit part of the new contract**, so there is no false promise that every valid distance produces a quote.
 
-Lưu ý: chỉ thêm `boolean supports(...)` vào một interface cũ nhưng vẫn để bên gọi tùy ý gọi `feeFor(...)` không tự động chữa được lỗi thiết kế. API phải mô tả rõ cách sử dụng hợp lệ và xử lý trường hợp không được hỗ trợ.
+Note: simply adding `boolean supports(...)` to an old interface while still letting callers invoke `feeFor(...)` arbitrarily does not automatically fix the design flaw. The API must make valid usage and unsupported outcomes clear.
 
-## 4. Ví dụ khác: Rectangle và Square có setter
+## 4. Another Example: Mutable Rectangle and Square with Setters
 
-Trong hình học, hình vuông là một loại hình chữ nhật. Nhưng giả sử API hình chữ nhật cho phép thay đổi chiều rộng và chiều cao **độc lập**:
+In geometry, a square is a type of rectangle. However, suppose a rectangle API allows setting width and height **independently**:
 
 ```java
 class MutableRectangle {
@@ -194,7 +194,7 @@ class MutableRectangle {
 }
 ```
 
-Một client hợp lệ có thể kỳ vọng:
+A valid client may expect:
 
 ```java
 void resize(MutableRectangle rectangle) {
@@ -207,9 +207,9 @@ void resize(MutableRectangle rectangle) {
 }
 ```
 
-Nếu `MutableSquare extends MutableRectangle` và override hai setter để **luôn giữ hai cạnh bằng nhau**, câu lệnh `setHeight(5)` có thể đồng thời thay đổi chiều rộng thành 5. Hành vi này phá cam kết các chiều có thể thay đổi độc lập. Bởi vậy, kiểu con có thể hợp lý về mặt *phân loại toán học* nhưng lại **không thay thế được về mặt hành vi API**.
+If `MutableSquare extends MutableRectangle` and overrides both setters to **always keep both sides equal**, calling `setHeight(5)` also changes width to `5`. That violates the guarantee that dimensions vary independently. Hence, the subtype makes sense in *mathematical classification* yet is **not substitutable in terms of API behavior**.
 
-Một thiết kế phù hợp hơn thường là hai kiểu độc lập cùng hiện thực giao diện chỉ đọc về hình dạng:
+A cleaner design is usually two independent types implementing a read-only shape interface:
 
 ```java
 interface Shape2D {
@@ -244,25 +244,25 @@ record Square(double side) implements Shape2D {
 }
 ```
 
-Bên gọi chỉ dựa vào `area()` và không giả định rằng mọi hình đều có setter chiều rộng và chiều cao. Cả `Rectangle` lẫn `Square` đều phù hợp với hợp đồng `Shape2D` nếu hợp đồng yêu cầu diện tích không âm cho kích thước hợp lệ.
+Callers depend only on `area()` and do not assume every shape has width and height setters. Both `Rectangle` and `Square` satisfy the `Shape2D` contract if the contract requires a non-negative area for valid dimensions.
 
-**Kết luận:** quan hệ "là một" (*is-a*) trong tên gọi hoặc sơ đồ lớp **chưa đủ** để quyết định quan hệ kế thừa. Phải xét cả những hành vi mà mã sử dụng được quyền dựa vào.
+**Conclusion:** an *is-a* relationship in naming or class diagrams is **not enough** to justify inheritance. You must consider every behavior calling code is entitled to rely upon.
 
-## 5. Kế thừa Java có kiểm tra gì, và không kiểm tra gì?
+## 5. What Java Inheritance Checks—and What It Does Not
 
-Java cung cấp nhiều ràng buộc biên dịch để hỗ trợ tính nhất quán khi override:
+Java provides several compile-time checks to enforce override consistency:
 
-| Quy tắc | Kiểm tra của Java |
+| Rule | Java check |
 |---|---|
-| Đúng phương thức được override | `@Override` giúp compiler phát hiện lỗi chữ ký hoặc không tồn tại phương thức có thể override |
-| Kiểu trả về | Cho phép return-type substitutability, gồm kiểu trả về hiệp biến phù hợp |
-| Mức truy cập | Không được thu hẹp khả năng truy cập của phương thức override |
-| Checked exception | Method override không được khai báo checked exception rộng hơn theo quy tắc override |
-| `final` | Không được override phương thức instance `final` |
-| `private` | Method private của class cha không bị override như method kế thừa bình thường |
-| `static` | Phương thức static có thể bị hide theo quy tắc, không có dynamic override giống method instance |
+| Valid target method | `@Override` lets the compiler catch signature typos or missing overridable methods |
+| Return type | Permits return-type substitutability, including valid covariant return types |
+| Access level | Overriding methods cannot narrow accessibility |
+| Checked exceptions | Overriding methods cannot declare broader checked exceptions per override rules |
+| `final` | `final` instance methods cannot be overridden |
+| `private` | Private superclass methods are not overridden like ordinary inherited methods |
+| `static` | Static methods can be hidden per rules, with no instance-style dynamic override |
 
-Ví dụ kiểu trả về hiệp biến:
+Covariant return type example:
 
 ```java
 class ReportSource {
@@ -279,11 +279,11 @@ class CachedReportSource extends ReportSource {
 }
 ```
 
-Với các kiểu tham chiếu phù hợp, subtype có thể trả về một kiểu cụ thể hơn. Nhưng **hợp lệ về kiểu trả về không đảm bảo đúng giá trị**: nếu hợp đồng yêu cầu số đếm không âm, implementation trả `-1` vẫn sai về hành vi.
+For eligible reference types, a subtype can return a narrower type. Yet **a valid return type does not guarantee a valid return value**: if the contract promises a non-negative count, returning `-1` is still behaviorally broken.
 
-### 5.1. Checked exception và hợp đồng thực tế
+### 5.1. Checked Exceptions and Practical Contracts
 
-Giả sử method cha khai báo:
+Suppose a superclass method declares:
 
 ```java
 class DataSource {
@@ -293,18 +293,18 @@ class DataSource {
 }
 ```
 
-Một phương thức override không được tùy ý khai báo `throws java.sql.SQLException` thay cho `IOException` nếu không thỏa quy tắc checked exception của Java. Compiler có thể ngăn việc mở rộng checked exception theo cách không tương thích.
+An overriding method cannot arbitrarily declare `throws java.sql.SQLException` instead of `IOException` unless Java's checked-exception override rules allow it. The compiler prevents incompatible checked-exception expansion.
 
-Tuy nhiên, compiler **không ngăn mọi unchecked exception**. Nếu implementation mới bất ngờ ném `UnsupportedOperationException` đối với đầu vào hợp lệ thì có thể phá LSP dù hoàn toàn biên dịch được. Vì vậy, việc xét exception là một phần của hợp đồng, không chỉ là so danh sách `throws`.
+However, the compiler **does not prevent arbitrary unchecked exceptions**. If a new implementation unexpectedly throws `UnsupportedOperationException` on valid input, it can violate LSP even while compiling cleanly. Exception behavior must therefore be evaluated as part of the contract, not just by comparing `throws` clauses.
 
-### 5.2. Không gọi method có thể override từ constructor nếu chưa kiểm soát rủi ro
+### 5.2. Avoid Calling Overridable Methods from Constructors Without Controlling Risk
 
-Một vấn đề thiết kế kế thừa thường gặp:
+A classic inheritance design pitfall:
 
 ```java
 class Base {
     Base() {
-        initialize(); // gọi phương thức có thể override
+        initialize(); // calls an overridable method
     }
 
     void initialize() {
@@ -317,68 +317,68 @@ class Derived extends Base {
 
     @Override
     void initialize() {
-        // Ở thời điểm Base() gọi method này, config chưa
-        // được khởi tạo bởi field initializer của Derived.
-        System.out.println(config); // có thể in null
+        // When Base() invokes this method, config has not yet
+        // been initialized by Derived's field initializer.
+        System.out.println(config); // may print null
     }
 }
 ```
 
-Dynamic dispatch có thể gọi method của subclass **trước khi** phần khởi tạo instance của subclass hoàn tất. Đây là nguồn lỗi về bất biến đối tượng. Cách thông thường là tránh gọi method có thể override trong constructor; chuyển việc khởi tạo phức tạp sang factory hoặc một bước có kiểm soát sau khi đối tượng được tạo.
+Dynamic dispatch can invoke the subclass method **before** subclass instance initialization completes. This is a common source of broken object invariants. The standard practice is to avoid calling overridable methods inside constructors, moving complex setup to factories or controlled post-construction steps.
 
-## 6. Phân tách trách nhiệm (Separation of Concerns) là gì?
+## 6. What Is Separation of Concerns (SoC)?
 
-**Separation of Concerns (SoC)** là tư duy chia hệ thống thành những phần giải quyết các mối quan tâm khác nhau, để thay đổi ở một mối quan tâm ít gây tác động ngoài dự kiến đến mối quan tâm khác.
+**Separation of Concerns (SoC)** is the practice of dividing a system into parts addressing distinct concerns so changes in one concern cause minimal unintended impact on others.
 
-Ví dụ trong xử lý đơn hàng:
+For example, in order processing:
 
-- **Định giá**: tính số tiền cần trả, phí giao hàng, thuế, chiết khấu.
-- **Quy tắc nghiệp vụ**: xác định đơn có được xác nhận hoặc thanh toán không.
-- **Lưu trữ**: ghi và đọc đơn hàng từ nguồn dữ liệu.
-- **Gửi thông báo**: gửi email, SMS hoặc sự kiện tích hợp.
-- **Giao tiếp ngoài**: REST controller, CLI hoặc consumer xử lý message.
+- **Pricing:** calculating totals, shipping fees, taxes, discounts.
+- **Business rules:** deciding whether an order can be confirmed or paid.
+- **Persistence:** reading and writing orders to storage.
+- **Notifications:** sending emails, SMS, or integration events.
+- **External transport:** REST controllers, CLIs, or message consumers.
 
-Các trách nhiệm này có lý do thay đổi khác nhau. Nếu một class tính giá, ghi database, gọi HTTP, gửi email và định dạng JSON, việc thay đổi ở bất kỳ tầng nào cũng có thể buộc sửa cùng class và làm khó kiểm thử.
+These responsibilities have different reasons to change. If a single class computes prices, writes to a database, serves HTTP, sends emails, and formats JSON, changing any layer forces edits to the same class and complicates testing.
 
-### 6.1. Phân biệt SoC, SRP và ISP
+### 6.1. Distinguishing SoC, SRP, and ISP
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa:
+These related concepts are not identical:
 
-| Nguyên tắc | Câu hỏi chính | Cách áp dụng |
+| Principle | Key question | How to apply |
 |---|---|---|
-| **SoC** | Những mối quan tâm nào cần tách khỏi nhau? | Chia domain logic, persistence, transport, presentation thành các phần có ranh giới |
-| **SRP — Single Responsibility Principle** | Thành phần này có một lý do thay đổi nhất quán không? | Gom hành vi có chung trách nhiệm vào thành phần có tính kết dính cao |
-| **ISP — Interface Segregation Principle** | Client có phải phụ thuộc vào method nó không dùng không? | Chia interface lớn thành giao diện nhỏ phù hợp nhu cầu client |
-| **LSP — Liskov Substitution Principle** | Implementation khác có thể được thay an toàn theo hợp đồng không? | Thiết kế interface và các implementation giữ cùng cam kết hành vi |
+| **SoC** | Which concerns need separation? | Separate domain logic, persistence, transport, and presentation into bounded components |
+| **SRP — Single Responsibility Principle** | Does this component have one cohesive reason to change? | Group behaviors sharing a responsibility into high-cohesion components |
+| **ISP — Interface Segregation Principle** | Are clients forced to depend on methods they do not use? | Split large interfaces into smaller ones tailored to client needs |
+| **LSP — Liskov Substitution Principle** | Can implementations be swapped safely under the contract? | Design interfaces and implementations to uphold identical behavioral commitments |
 
-**SRP không có nghĩa mỗi class chỉ được chứa một method**, và SoC không có nghĩa phải tạo interface hoặc class mới cho mọi câu lệnh. Mục tiêu là ranh giới có lý do nghiệp vụ hoặc kỹ thuật rõ ràng.
+**SRP does not mean every class has only one method**, and SoC does not mean inventing a new class or interface for every line of code. The goal is boundaries aligned with real business or technical reasons to change.
 
-### 6.2. Ví dụ một class gánh quá nhiều trách nhiệm
+### 6.2. Example of a Class Taking On Too Many Responsibilities
 
-Ví dụ dưới đây minh họa cấu trúc cần tránh:
+The structure below illustrates what to avoid:
 
 ```java
 class OrderProcessor {
     void process(String orderId) {
-        // 1. Đọc dữ liệu từ database
-        // 2. Tính giá và phí giao hàng
-        // 3. Xác thực trạng thái đơn
-        // 4. Ghi thay đổi vào database
-        // 5. Gửi email xác nhận
-        // 6. Tạo nội dung HTTP response
+        // 1. Read data from database
+        // 2. Calculate prices and shipping fees
+        // 3. Validate order status
+        // 4. Persist changes to database
+        // 5. Send confirmation email
+        // 6. Build HTTP response payload
     }
 }
 ```
 
-Mã có thể chạy, nhưng thay công thức tính phí, thay nhà cung cấp email hay thay giao thức HTTP đều kéo cùng class vào vòng sửa đổi. Kiểm thử một phép tính đơn giản có thể phải cấu hình database và email.
+The code might work, yet changing fee formulas, switching email providers, or altering the HTTP protocol drags the same class into every change. Testing a simple calculation may require setting up a database and mail server.
 
-Không nhất thiết phải chia thành **sáu class chỉ vì có sáu bước**. Cần phân biệt phần nào là **phối hợp luồng xử lý** (orchestration), phần nào là **logic nghiệp vụ thuần túy**, và phần nào là **tích hợp hệ thống**.
+You do not necessarily need **six classes just because there are six steps**. Distinguish what belongs to **workflow orchestration**, what is **pure domain logic**, and what is **infrastructure integration**.
 
-## 7. Thiết kế với interface và composition
+## 7. Designing with Interfaces and Composition
 
-Một hướng thường hiệu quả là dùng **composition**: đối tượng cần xử lý nhận các thành phần cộng tác qua constructor, thay vì kế thừa một lớp lớn chỉ để tái sử dụng vài dòng logic.
+An effective approach is **composition**: a coordinating object receives collaborators through its constructor rather than extending a large class just to reuse a few helper methods.
 
-Ví dụ:
+Example:
 
 ```java
 interface PricingPolicy {
@@ -394,7 +394,7 @@ interface ReceiptSender {
 }
 ```
 
-Các interface này biểu đạt ba trách nhiệm riêng. Một service điều phối có thể được cung cấp những implementation thích hợp:
+These interfaces represent three distinct responsibilities. A coordinating service can be supplied with appropriate implementations:
 
 ```java
 final class CheckoutService {
@@ -426,13 +426,13 @@ final class CheckoutService {
 }
 ```
 
-`CheckoutService` vẫn có một trách nhiệm hợp lý: **điều phối ca sử dụng thanh toán**. Nó không cần biết cách truy vấn database, tạo nội dung email hoặc tính công thức phí cụ thể. Các ranh giới hợp đồng của `PricingPolicy`, `OrderRepository` và `ReceiptSender` cần được xác định rõ trước khi thay implementation.
+`CheckoutService` retains a single clear responsibility: **orchestrating the checkout use case**. It needs no knowledge of database queries, email formatting, or specific fee formulas. The contract boundaries of `PricingPolicy`, `OrderRepository`, and `ReceiptSender` must be well-defined before swapping implementations.
 
-Lưu ý: thứ tự `save` rồi `sendReceipt` trong ví dụ chỉ minh họa việc phối hợp. Trong hệ thống thực tế, gửi email có thể thất bại sau khi lưu thành công; cần chiến lược transaction/outbox/retry phù hợp thay vì giả định hai thao tác độc lập tự động có tính nguyên tử.
+Note: the sequence `save` then `sendReceipt` here merely illustrates orchestration. In real systems, sending an email can fail after saving succeeds; proper transaction, outbox, or retry strategies are needed instead of assuming two independent operations are automatically atomic.
 
-### 7.1. Vì sao composition hỗ trợ LSP?
+### 7.1. Why Composition Supports LSP
 
-Khi một class nhận dependency theo interface, thay implementation trở nên dễ dàng. Nhưng composition **không tự động đảm bảo LSP**: implementation mới vẫn phải giữ contract của interface.
+When a class accepts dependencies via interfaces, swapping implementations is straightforward. Yet composition **does not automatically guarantee LSP**: a new implementation must still fulfill the interface contract.
 
 ```java
 CheckoutService checkout = new CheckoutService(
@@ -442,13 +442,13 @@ CheckoutService checkout = new CheckoutService(
 );
 ```
 
-Các tên class ở đây chỉ minh họa vai trò, không phải implementation được định nghĩa ở ví dụ trên. Một hệ thống có thể thay `EmailReceiptSender` bằng `QueueReceiptSender`, nhưng phải làm rõ hợp đồng của `sendReceipt`: lời gọi đảm bảo thư **đã gửi thành công**, hay chỉ đảm bảo **đã xếp hàng để gửi**? Hai ý nghĩa này khác nhau và có thể ảnh hưởng tính thay thế.
+These class names illustrate roles rather than implementations defined above. A system might replace `EmailReceiptSender` with `QueueReceiptSender`, but must clarify `sendReceipt`'s contract: does returning mean the message **was sent**, or only **enqueued for sending**? Those semantics differ and affect substitutability.
 
-**Thiết kế hợp đồng trước, sau đó chọn cơ chế implement.** Đừng dùng interface như một lớp vỏ cho hai hành vi thực chất khác nhau.
+**Design the contract first, then choose the implementation mechanism.** Do not use an interface as a thin wrapper over two fundamentally incompatible behaviors.
 
-## 8. Ví dụ hoàn chỉnh: LSP kết hợp SRP trong Java 27
+## 8. Complete Example: LSP Combined with SRP in Java 27
 
-Đoạn mã dưới đây là một chương trình **tự chứa**, có thể lưu vào `LspAndResponsibilityDemo.java`. Ví dụ tách dữ liệu đơn hàng, chính sách tính phí và phép tính tổng tiền. Hai chính sách đều tuân theo cùng hợp đồng tính phí.
+The code below is a **self-contained** program that can be saved as `LspAndResponsibilityDemo.java`. It separates order data, shipping fee policies, and total calculation. Both policies adhere to the same fee contract.
 
 ```java
 import java.util.List;
@@ -476,10 +476,10 @@ record Order(long goodsTotalVnd, DistanceKm distance) {
 }
 
 interface ShippingFeePolicy {
-    // Hợp đồng:
-    // - distance là DistanceKm khác null, có giá trị 0..1000.
-    // - Mọi đầu vào hợp lệ nhận phí >= 0.
-    // - Phép tính không thay đổi trạng thái bên ngoài.
+    // Contract:
+    // - distance is a non-null DistanceKm with value 0..1000.
+    // - Every valid input yields a fee >= 0.
+    // - Calculation causes no external state mutations.
     long feeFor(DistanceKm distance);
 }
 
@@ -534,51 +534,51 @@ public class LspAndResponsibilityDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac LspAndResponsibilityDemo.java
 java LspAndResponsibilityDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 StandardFee: 340000
 ExpressFee: 405000
 ```
 
-Giải thích số tiền:
+Amount breakdown:
 
-- `StandardFee`: 15.000 + 3.000 × 25 = 90.000 VND; tổng 250.000 + 90.000 = **340.000 VND**.
-- `ExpressFee`: 30.000 + 5.000 × 25 = 155.000 VND; tổng 250.000 + 155.000 = **405.000 VND**.
+- `StandardFee`: 15,000 + 3,000 × 25 = 90,000 VND; total 250,000 + 90,000 = **340,000 VND**.
+- `ExpressFee`: 30,000 + 5,000 × 25 = 155,000 VND; total 250,000 + 155,000 = **405,000 VND**.
 
-### 8.1. LSP trong ví dụ
+### 8.1. LSP in the Example
 
-`OrderTotalCalculator` chỉ biết `ShippingFeePolicy`. Nó sử dụng cùng lời gọi `feeFor` cho cả hai implementation và nhận kết quả đúng hợp đồng: mỗi khoảng cách hợp lệ cho phí không âm. Client không cần kiểm tra `instanceof StandardFee` hay `instanceof ExpressFee` để chọn cách xử lý riêng.
+`OrderTotalCalculator` knows only `ShippingFeePolicy`. It uses the exact same `feeFor` call for both implementations and gets contract-compliant results: every valid distance yields a non-negative fee. The client does not need `instanceof StandardFee` or `instanceof ExpressFee` to choose special logic.
 
-Nếu bổ sung `LocalOnlyFee` ở mục 3 vào danh sách, lời gọi quãng đường 25 km sẽ thất bại dù input hoàn toàn hợp lệ. Đó chính là chỗ vi phạm LSP xuất hiện trong mã sử dụng.
+If `LocalOnlyFee` from Section 3 is added to the list, calling it for 25 km fails despite a completely valid input. That is precisely where the LSP violation manifests in client code.
 
-### 8.2. SoC và SRP trong ví dụ
+### 8.2. SoC and SRP in the Example
 
-- `DistanceKm` kiểm soát giới hạn của dữ liệu khoảng cách.
-- `Order` chứa dữ liệu đầu vào và bất biến của đơn hàng.
-- `ShippingFeePolicy` mô tả hợp đồng phí giao hàng.
-- `StandardFee` và `ExpressFee` chỉ chịu trách nhiệm về quy tắc tính phí của mình.
-- `OrderTotalCalculator` kết hợp tổng giá hàng và phí vận chuyển.
-- `LspAndResponsibilityDemo` chỉ đóng vai trò entry point minh họa.
+- `DistanceKm` enforces bounds on distance data.
+- `Order` holds order inputs and order invariants.
+- `ShippingFeePolicy` defines the shipping fee contract.
+- `StandardFee` and `ExpressFee` are responsible solely for their respective fee rules.
+- `OrderTotalCalculator` combines item subtotal and shipping fee.
+- `LspAndResponsibilityDemo` acts only as the demo entry point.
 
-Mỗi phần có lý do thay đổi tương đối rõ. Thay công thức phí express không yêu cầu sửa `Order` hay `OrderTotalCalculator`. Thay cách lưu đơn cũng không liên quan đến code tính phí.
+Each piece has a clear reason to change. Changing the express fee formula requires no changes to `Order` or `OrderTotalCalculator`. Changing how orders are persisted does not touch fee calculation code.
 
-### 8.3. Giới hạn cần biết
+### 8.3. Limitations to Keep in Mind
 
-Chương trình chỉ minh họa tính phí trong phạm vi 0..1.000 km. `Math.addExact` được dùng để **phát hiện tràn số khi cộng tổng tiền**; nếu tổng vượt giới hạn `long`, method ném `ArithmeticException` thay vì âm thầm tràn. Ứng dụng thực tế cần xác định hợp đồng rõ ràng cho trường hợp này và cân nhắc `BigDecimal`, kiểu tiền tệ hoặc thư viện số học phù hợp nếu miền dữ liệu đòi hỏi.
+The program illustrates fee calculation only over 0..1,000 km. `Math.addExact` is used to **detect overflow when summing totals**; if the sum exceeds `long` bounds, it throws `ArithmeticException` instead of silently wrapping. Real-world applications should define explicit contracts for overflow and consider `BigDecimal`, dedicated currency types, or suitable arithmetic libraries when domain requirements demand them.
 
-## 9. Kiểm thử hợp đồng cho nhiều implementation
+## 9. Contract Testing Across Multiple Implementations
 
-Kiểm thử từng class riêng chưa đủ khi chúng cùng thực hiện một interface. Nên tạo **bộ kiểm thử hợp đồng** chạy cho mọi implementation nhằm kiểm tra các cam kết chung.
+Testing classes individually is not enough when they share an interface. Create a **contract test suite** executed against every implementation to verify shared guarantees.
 
-Ví dụ hàm kiểm tra thuần Java, không phụ thuộc thư viện kiểm thử:
+Example using plain Java without test-framework dependencies:
 
 ```java
 static void verifyShippingContract(ShippingFeePolicy policy) {
@@ -594,22 +594,22 @@ static void verifyShippingContract(ShippingFeePolicy policy) {
 }
 ```
 
-Hàm này giả sử được đặt trong một class có thể truy cập `ShippingFeePolicy` và `DistanceKm`. Gọi nó cho `new StandardFee()` và `new ExpressFee()` sẽ kiểm tra các điểm biên quan trọng. Với `LocalOnlyFee`, giá trị 11 km gây lỗi và giúp phát hiện sự không tương thích.
+This helper assumes placement in a class with access to `ShippingFeePolicy` and `DistanceKm`. Calling it with `new StandardFee()` and `new ExpressFee()` checks key boundary points. For `LocalOnlyFee`, `11` km fails and exposes the incompatibility.
 
-Tuy nhiên, **vài điểm kiểm thử không chứng minh hợp đồng đúng cho toàn bộ miền đầu vào**. Với yêu cầu quan trọng, hãy bổ sung:
+However, **a handful of test points does not prove the contract holds across the entire input domain**. For critical contracts, also add:
 
-- Kiểm thử các giá trị biên và lớp tương đương.
-- Kiểm thử property-based trên dữ liệu được sinh trong toàn miền hợp lệ.
-- Kiểm thử ngoại lệ với đầu vào không hợp lệ theo hợp đồng.
-- Kiểm thử chuỗi thao tác và trạng thái đối tượng.
-- Kiểm thử tác dụng phụ, tính idempotent và đồng thời nếu API hứa hẹn những đặc tính này.
-- Chạy cùng bộ contract test mỗi khi thêm implementation mới.
+- Boundary-value and equivalence-class tests.
+- Property-based tests over generated inputs across the valid domain.
+- Exception tests for contract-invalid inputs.
+- State-transition and call-sequence tests.
+- Side-effect, idempotency, and concurrency tests when promised by the API.
+- Running the same contract suite whenever a new implementation is added.
 
-Trong dự án có framework test, có thể chuyển `verifyShippingContract` thành một bộ test dùng chung cho tất cả implementation. Không cần làm một interface test riêng cho mọi class nếu chúng không chia sẻ hợp đồng thực sự.
+In projects using a testing framework, `verifyShippingContract` can become a shared test suite applied to all implementations. There is no need to create a separate test interface for classes that do not share a genuine contract.
 
-## 10. Interface Segregation: tách đúng phần client cần
+## 10. Interface Segregation: Splitting Only What Clients Need
 
-Một interface quá lớn có thể khiến implementation phải cung cấp những method không có ý nghĩa với chính nó:
+An overly broad interface can force implementations to supply methods that make no sense for them:
 
 ```java
 interface OfficeDevice {
@@ -619,9 +619,9 @@ interface OfficeDevice {
 }
 ```
 
-Một máy in chỉ hỗ trợ in vẫn phải implement `scan` và `fax`. Nếu hai method đó chỉ ném `UnsupportedOperationException`, nhiều client có thể bị bất ngờ. Đây là dấu hiệu một abstraction đang gom các năng lực khác nhau.
+A print-only printer still has to implement `scan` and `fax`. If those two methods merely throw `UnsupportedOperationException`, clients can be caught off guard. This signals an abstraction bundling unrelated capabilities.
 
-Có thể phân tách:
+It can be split as:
 
 ```java
 interface Printer {
@@ -661,36 +661,36 @@ final class AllInOneDevice implements Printer, Scanner, FaxSender {
 }
 ```
 
-Client chỉ cần in thì phụ thuộc vào `Printer`. Thiết bị đa chức năng implement những khả năng nó thực sự hỗ trợ.
+Clients that only print depend on `Printer`. Multi-function devices implement the capabilities they actually support.
 
-**Lưu ý về `UnsupportedOperationException`:** việc một method ném ngoại lệ này không tự động là vi phạm LSP. Một số API Java, ví dụ các thao tác cập nhật tùy chọn trong Collections Framework, **công bố rõ** rằng implementation có thể không hỗ trợ và ném `UnsupportedOperationException`. Đánh giá LSP phải dựa trên hợp đồng thật sự của interface, không chỉ dựa trên tên exception.
+**Note on `UnsupportedOperationException`:** throwing this exception is not automatically an LSP violation. Some Java APIs, such as optional mutating operations in the Collections Framework, **explicitly document** that implementations may not support an operation and may throw `UnsupportedOperationException`. Assessing LSP depends on the interface's actual documented contract, not merely the exception type name.
 
-## 11. Kế thừa hay composition?
+## 11. Inheritance or Composition?
 
-Kế thừa thích hợp khi có quan hệ kiểu con **và** hợp đồng hành vi ổn định, cần đa hình hoặc chia sẻ cơ chế được thiết kế cho việc mở rộng. Composition thích hợp khi một class chỉ cần **sử dụng** năng lực từ thành phần khác.
+Inheritance fits when there is a true subtype relationship **and** a stable behavioral contract, requiring polymorphism or shared extension mechanisms. Composition fits when a class simply needs to **use** capabilities from another component.
 
-| Câu hỏi | Kế thừa | Composition |
+| Question | Inheritance | Composition |
 |---|---|---|
-| Có quan hệ kiểu con rõ ràng không? | Cần có | Không bắt buộc |
-| Thay hành vi khi chạy | Qua đa hình phương thức instance | Qua thay đối tượng cộng tác |
-| Phụ thuộc vào chi tiết implementation | Có thể lớn nếu kế thừa class cụ thể | Thường nhỏ hơn khi chỉ dùng interface |
-| Tái sử dụng mã | Có thể qua protected method và class cha | Qua delegate hoặc service tái sử dụng |
-| Rủi ro | Fragile base class, hành vi override không tương thích | Thêm đối tượng và bước ủy quyền |
-| Khi nên ưu tiên | Subtype thật sự phải tuân theo cùng hợp đồng | Kết hợp nhiều năng lực độc lập |
+| Is there a clear subtype relationship? | Required | Not required |
+| Swapping behavior at runtime | Through instance method polymorphism | Through replacing the collaborator |
+| Coupling to implementation details | Can be high if extending a concrete class | Typically lower when using interfaces |
+| Code reuse | Possible via `protected` methods and superclass | Via delegates or reusable services |
+| Risks | Fragile base class, incompatible overrides | Additional objects and forwarding steps |
+| When to prefer | Genuine subtypes must uphold the same contract | Combining multiple independent capabilities |
 
-Không cần từ bỏ kế thừa tuyệt đối: interface, abstract class và các class được thiết kế cho mở rộng vẫn rất hữu ích. Nhưng nếu mục đích duy nhất là "dùng lại vài method", một đối tượng cộng tác được inject qua constructor thường bộc lộ dependency rõ và tránh buộc client chấp nhận một quan hệ kiểu con không đúng.
+You do not need to abandon inheritance entirely: interfaces, abstract classes, and classes designed for extension remain valuable. Yet if the sole goal is "reusing a few methods," injecting a collaborator via constructor makes dependencies explicit and avoids forcing clients into a false subtype relationship.
 
-### 11.1. Thận trọng với protected và base class
+### 11.1. Be Careful with `protected` and Base Classes
 
-Nếu subclass phụ thuộc vào nhiều `protected` field hoặc trình tự gọi method nội bộ của superclass, thay đổi nhỏ của superclass có thể làm hỏng subclass. Đó là dạng phụ thuộc implementation thường gọi là *fragile base class*.
+If a subclass depends heavily on `protected` fields or internal call sequences of the superclass, a minor superclass change can break the subclass. This implementation coupling is commonly known as the *fragile base class* problem.
 
-Khi cho phép kế thừa, superclass nên xác định rõ điểm mở rộng (*extension point*), hợp đồng override và những điều không được thay đổi. Nếu không dự kiến subclass tùy biến, cân nhắc `final class` hoặc các thành phần nội bộ `private` để tránh tạo nhầm API kế thừa.
+When allowing inheritance, the superclass should clearly define extension points, overriding contracts, and what must remain unchanged. If subclass customization is not intended, consider `final class` or `private` internals to avoid accidentally creating an inheritance API.
 
-## 12. Các công cụ Java hiện đại giúp thiết kế ranh giới rõ hơn
+## 12. Modern Java Tools for Clearer Boundaries
 
-### 12.1. Record cho dữ liệu có cấu trúc
+### 12.1. Records for Structured Data
 
-`record` phù hợp khi cần một loại dữ liệu mang các thành phần xác định. Compiler sinh accessor, `equals`, `hashCode` và `toString` phù hợp với các thành phần record.
+`record` fits when you need a data type carrying a fixed set of components. The compiler generates accessors, `equals`, `hashCode`, and `toString` aligned with the record components.
 
 ```java
 record PriceQuote(long goodsTotal, long shippingFee) {
@@ -706,11 +706,11 @@ record PriceQuote(long goodsTotal, long shippingFee) {
 }
 ```
 
-Record giúp gom các giá trị có cùng ý nghĩa và đặt validation gần dữ liệu. Record không đảm bảo **deep immutability** nếu chứa tham chiếu đến collection mutable hoặc đối tượng có thể thay đổi; cần defensive copy hoặc cấu trúc bất biến khi hợp đồng yêu cầu.
+Records group values that belong together and keep validation close to the data. Records do not guarantee **deep immutability** if they hold references to mutable collections or mutable objects; use defensive copies or immutable structures when the contract requires it.
 
-### 12.2. Sealed type cho tập biến thể có giới hạn
+### 12.2. Sealed Types for Bounded Variant Sets
 
-Nếu miền dữ liệu có một tập trường hợp đóng nhưng **các trường hợp mang dữ liệu khác nhau**, sealed interface và record có thể rõ ràng hơn một class cha có nhiều field `null`.
+When a domain has a closed set of cases and **each case carries different data**, a sealed interface with records can be much clearer than a superclass full of nullable fields.
 
 ```java
 sealed interface PaymentOutcome permits PaymentApproved, PaymentDeclined {}
@@ -724,31 +724,31 @@ record PaymentDeclined(String reason)
 class PaymentMessages {
     static String describe(PaymentOutcome outcome) {
         return switch (outcome) {
-            case PaymentApproved(var id) -> "Đã thanh toán: " + id;
-            case PaymentDeclined(var reason) -> "Bị từ chối: " + reason;
+            case PaymentApproved(var id) -> "Paid: " + id;
+            case PaymentDeclined(var reason) -> "Declined: " + reason;
         };
     }
 }
 ```
 
-Trong Java 27, `sealed` type, record pattern và `switch` pattern là những tính năng chính thức. Biểu thức `switch` có thể kiểm tra tính đầy đủ của các nhánh theo tập subtype được phép.
+In Java 27, `sealed` types, record patterns, and pattern matching in `switch` are finalized features. A `switch` expression can verify branch exhaustiveness against the permitted subtypes.
 
-**Phân biệt hai bài toán:**
+**Distinguish two problems:**
 
-- **Behavioral subtype:** các implementation thực hiện cùng một khả năng và phải thay thế được theo contract; ví dụ `ShippingFeePolicy`.
-- **Các biến thể dữ liệu:** mỗi biến thể thể hiện một kết quả khác nhau; mã sử dụng có thể cần phân nhánh theo kiểu; ví dụ `PaymentApproved` và `PaymentDeclined`.
+- **Behavioral subtyping:** implementations fulfill the same capability and must be substitutable under one contract; e.g., `ShippingFeePolicy`.
+- **Data variants:** each variant represents a distinct outcome; consumers may branch by type; e.g., `PaymentApproved` and `PaymentDeclined`.
 
-Không cần ép mọi biến thể vào một interface chứa các thao tác thiếu ý nghĩa chỉ để "có tính đa hình". Khi một bài toán thiên về phân loại dữ liệu, sealed type và pattern matching thường biểu đạt ý định tốt hơn.
+Do not force every data variant into an interface full of meaningless methods just for "polymorphism." When a problem centers on classifying data shapes, sealed types and pattern matching usually express intent better.
 
-### 12.3. Interface chỉ nên mô tả hành vi thực sự chung
+### 12.3. Interfaces Should Describe Truly Shared Behavior
 
-Một interface không nên được tạo chỉ vì dự án luôn "có interface cho mọi class". Abstraction có giá trị khi nó biểu đạt một hợp đồng ổn định, tạo ranh giới hữu ích hoặc có nhiều bên sử dụng/implementation dự kiến.
+Do not create an interface merely because a project always "makes an interface for every class." An abstraction adds value when it expresses a stable contract, establishes a useful boundary, or supports multiple callers/implementations.
 
-Đôi khi một `final class` nhỏ với method rõ nghĩa là đủ. Việc thêm hàng loạt interface và adapter không mang lại thay thế thực tế có thể khiến code khó đọc hơn mà không tăng tính linh hoạt.
+Sometimes a small `final class` with clear methods is sufficient. Adding dozens of interfaces and adapters without realistic substitution makes code harder to follow without increasing flexibility.
 
-## 13. Ranh giới module, package và phụ thuộc
+## 13. Module, Package, and Dependency Boundaries
 
-Ở quy mô ứng dụng, phân tách trách nhiệm không chỉ nằm trong các class. Một cách tổ chức thường gặp:
+At application scale, separation of concerns goes beyond individual classes. A common package layout:
 
 ```text
 com.example.order.domain
@@ -769,95 +769,95 @@ com.example.order.web
     CheckoutController
 ```
 
-Đây là ví dụ về **vai trò**, không phải quy tắc cố định cho mọi hệ thống. Điều quan trọng là chiều phụ thuộc:
+This illustrates **roles**, not a rigid template for every system. What matters is dependency direction:
 
-- Domain nên diễn đạt nghiệp vụ mà không cần phụ thuộc vào HTTP controller hoặc driver database cụ thể.
-- Application service phối hợp nghiệp vụ, transaction và các dependency cần thiết.
-- Persistence và notification chứa code tích hợp với công nghệ bên ngoài.
-- API/transport chuyển request/response sang và từ dữ liệu ứng dụng.
+- Domain should express business logic without depending on HTTP controllers or specific database drivers.
+- Application services coordinate business workflows, transactions, and required dependencies.
+- Persistence and notification hold integration code for external technologies.
+- API/transport translates requests and responses to and from application data.
 
-Trong dự án Java có `module-info.java`, JPMS cho phép công bố package thông qua `exports` và khai báo module dependency qua `requires`. Phạm vi public của một class/method không đồng nghĩa package của nó tự động được module khác truy cập. Việc chia module chỉ nên làm khi mang lại ranh giới có ích; không cần tạo nhiều module chỉ để mô phỏng một sơ đồ kiến trúc.
+In Java projects with `module-info.java`, JPMS exports packages via `exports` and declares module dependencies via `requires`. Making a class or method `public` does not automatically expose its package to other modules. Split into modules only when doing so enforces useful boundaries; avoid creating numerous modules just to mirror an architecture diagram.
 
-### 13.1. Tránh phụ thuộc vòng
+### 13.1. Avoid Cyclic Dependencies
 
-Ví dụ không nên để domain logic gọi trực tiếp REST controller, còn REST controller lại gọi domain logic. Vòng phụ thuộc kiểu này làm các thành phần khó dùng độc lập và khó kiểm thử.
+For instance, domain logic should not call a REST controller while the REST controller calls domain logic. Cyclic dependencies make components hard to reuse independently and hard to test.
 
-Một hướng đơn giản là để adapter phụ thuộc vào hợp đồng do tầng thích hợp cung cấp. Trong ứng dụng phức tạp, có thể áp dụng dependency inversion: code điều phối phụ thuộc vào các interface cho thao tác bên ngoài, còn adapter triển khai interface đó.
+A clean approach is having adapters depend on contracts provided by the appropriate layer. In larger applications, dependency inversion can be applied: orchestration code depends on interfaces for external operations, and adapters implement those interfaces.
 
-## 14. Quy trình review một quan hệ kế thừa
+## 14. Process for Reviewing an Inheritance Relationship
 
-Khi gặp một kế thừa mới hoặc triển khai interface mới, có thể xem xét theo các bước:
+When introducing inheritance or a new interface implementation, review it step by step:
 
-1. **Viết hợp đồng bằng ngôn ngữ cụ thể:** đầu vào hợp lệ, đầu ra, exception, invariant, side effect và các chuỗi thao tác.
-2. **Tìm một client tiêu biểu:** client nhận kiểu cha và không biết subtype thực tế.
-3. **Thử thay thế:** lần lượt truyền tất cả implementation mà client được phép sử dụng; xem giả định nào bị phá.
-4. **Kiểm tra điều kiện bị siết:** subtype có đòi hỏi thêm đầu vào, trạng thái hoặc thứ tự thao tác không?
-5. **Kiểm tra kết quả bị nới lỏng:** subtype có trả `null`, kết quả âm, kết quả sai đơn vị hoặc thiếu side effect đã cam kết không?
-6. **Kiểm tra phân tách trách nhiệm:** method/class nào đang gánh nhiều lý do thay đổi? Interface nào bắt client phụ thuộc vào khả năng không cần?
-7. **Chọn thiết kế phù hợp:** sửa hợp đồng, phân tách interface, dùng composition hoặc mô hình hóa biến thể dữ liệu bằng record/sealed type.
-8. **Viết contract tests:** chạy bộ test chung với mọi implementation cùng hợp đồng.
-9. **Xem xét thay đổi theo thời gian:** quy tắc hành vi và định dạng dữ liệu có còn tương thích với client cũ không?
+1. **State the contract concretely:** valid inputs, outputs, exceptions, invariants, side effects, and valid call sequences.
+2. **Identify a representative client:** a caller receiving the supertype with no knowledge of concrete subtypes.
+3. **Test substitution:** pass every permitted implementation to the client and see if any assumption breaks.
+4. **Check for strengthened preconditions:** does the subtype demand extra input constraints, state, or call order?
+5. **Check for weakened postconditions:** can the subtype return `null`, negative numbers, wrong units, or omit promised side effects?
+6. **Check separation of concerns:** which methods/classes carry multiple reasons to change? Which interfaces force clients to depend on unused capabilities?
+7. **Choose the right mechanism:** refine the contract, split interfaces, use composition, or model data variants with records/sealed types.
+8. **Write contract tests:** run a shared suite across all implementations of the contract.
+9. **Consider evolution over time:** do behavioral rules and data formats remain compatible with older clients?
 
-Một hợp đồng đủ rõ thường giúp cả thiết kế, review, test và tài liệu API nhất quán hơn.
+A clear contract consistently improves design, code review, testing, and API documentation.
 
-## 15. Những lỗi thiết kế phổ biến
+## 15. Common Design Mistakes
 
-| Sai lầm | Vấn đề | Hướng giải quyết |
+| Mistake | Problem | Remedy |
 |---|---|---|
-| Kế thừa chỉ để dùng lại mã | Gắn quan hệ is-a không đúng | Composition/delegation |
-| Thêm `UnsupportedOperationException` tùy ý | Subtype từ chối đầu vào hợp lệ | Phân tách capability hoặc sửa hợp đồng |
-| Tin rằng `@Override` bảo đảm LSP | Compiler chỉ kiểm tra quy tắc ngôn ngữ | Ghi contract và kiểm thử hành vi |
-| Subtype yêu cầu điều kiện chặt hơn | Làm client của kiểu cha thất bại | Giữ hoặc nới tiền điều kiện |
-| Subtype trả kết quả yếu hơn cam kết | Phá hậu điều kiện | Bảo đảm đầu ra đúng miền và ý nghĩa |
-| Đổi side effect của method | Client không còn nhận điều đã hứa | Ghi rõ và tuân thủ semantics |
-| Override method gọi từ constructor | Trạng thái subclass chưa khởi tạo xong | Tránh gọi method có thể override trong constructor |
-| God class ôm nhiều việc | Khó thay đổi/kiểm thử độc lập | Tách domain, persistence, notification, transport |
-| Interface quá lớn | Client phụ thuộc vào method không dùng | Áp dụng ISP theo nhóm capability |
-| Tạo interface cho tất cả class | Tăng trừu tượng không cần thiết | Chỉ tạo khi có contract/ràng buộc hữu ích |
-| Cho rằng record là deep immutable | Field tham chiếu mutable vẫn thay đổi được | Defensive copy và thiết kế immutable |
-| Dùng exception tùy ý như luồng điều khiển nghiệp vụ | Contract không nhất quán | Dùng result type hoặc `Optional` khi vắng kết quả là trường hợp bình thường |
-| Nhầm "cùng tên method" là cùng hành vi | Semantic contract có thể khác nhau | So sánh tiền/hậu điều kiện và side effect |
+| Inheriting just to reuse code | Claims an invalid *is-a* relationship | Use composition/delegation |
+| Adding `UnsupportedOperationException` arbitrarily | Subtype rejects valid inputs | Separate capabilities or revise the contract |
+| Believing `@Override` guarantees LSP | Compiler checks only language rules | Document contracts and test behavior |
+| Subtype requires stricter preconditions | Breaks clients coded to the supertype | Keep or weaken preconditions |
+| Subtype delivers weaker results than promised | Breaks postconditions | Ensure outputs match domain and meaning |
+| Changing method side effects | Callers lose expected guarantees | Document and adhere to semantics |
+| Calling overridable methods from constructors | Subclass state is not yet initialized | Avoid calling overridable methods in constructors |
+| God class handling everything | Hard to modify or test independently | Separate domain, persistence, notification, and transport |
+| Bloated interface | Clients depend on unused methods | Apply ISP by capability group |
+| Creating an interface for every class | Unnecessary indirection | Create interfaces only for meaningful contracts/boundaries |
+| Assuming records are deeply immutable | Mutable referenced fields can still change | Use defensive copies and immutable designs |
+| Using exceptions arbitrarily for normal control flow | Inconsistent contract | Use result types or `Optional` when absence is normal |
+| Confusing "same method name" with same behavior | Semantic contracts can differ | Compare preconditions, postconditions, and side effects |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1. Phát hiện vi phạm LSP
+### Exercise 1. Spotting an LSP Violation
 
-Một interface `DocumentReader` cam kết `String read(String path)` đọc mọi tài liệu có đường dẫn hợp lệ, ném `IOException` nếu lỗi I/O. Một implementation chỉ hỗ trợ file `.txt` và ném `UnsupportedOperationException` cho `.pdf`.
+A `DocumentReader` interface specifies that `String read(String path)` reads any document at a valid path and throws `IOException` on I/O errors. One implementation supports only `.txt` files and throws `UnsupportedOperationException` for `.pdf`.
 
-Hãy xác định phần nào của hợp đồng bị phá và đề xuất hai cách thiết kế lại: một cách giữ interface chung và một cách biểu diễn khả năng hỗ trợ có giới hạn.
+Identify which part of the contract is broken and propose two redesigns: one keeping a unified interface and one explicitly modeling limited capability support.
 
-### Bài 2. Thực hành hợp đồng phí giao hàng
+### Exercise 2. Practicing the Shipping Fee Contract
 
-Mở rộng ví dụ ở mục 8 bằng `EconomyFee`. Đảm bảo implementation nhận toàn bộ miền quãng đường hợp lệ, trả về phí không âm và không có side effect. Viết hàm kiểm thử chung áp dụng cho cả ba implementation.
+Extend the Section 8 example with `EconomyFee`. Ensure the implementation accepts the entire valid distance range, returns non-negative fees, and has no side effects. Write a shared test function applied to all three implementations.
 
-### Bài 3. Phân tách trách nhiệm
+### Exercise 3. Separating Responsibilities
 
-Giả sử class `InvoiceManager` hiện làm bốn việc: tính tổng, ghi database, tạo PDF và gửi email. Hãy xác định các lý do thay đổi khác nhau, rồi đề xuất ranh giới class hoặc interface phù hợp. Không cần tạo interface cho trách nhiệm mà hiện tại chưa có nhu cầu trừu tượng hóa.
+Suppose an `InvoiceManager` class currently does four things: computing totals, writing to a database, generating PDFs, and sending emails. Identify the distinct reasons to change, then propose appropriate class or interface boundaries. Avoid creating interfaces for responsibilities that do not yet need abstraction.
 
-### Bài 4. Thiết kế interface theo capability
+### Exercise 4. Designing Capability-Based Interfaces
 
-Thiết kế ứng dụng quản lý thiết bị, gồm máy in, máy quét và thiết bị đa năng. Định nghĩa những interface tối thiểu để client in tài liệu không cần phụ thuộc vào khả năng quét hoặc fax. Giải thích vì sao `BasicPrinter` không nên phải ném `UnsupportedOperationException` cho các phương thức hoàn toàn không có ý nghĩa với thiết bị của nó.
+Design a device management application covering printers, scanners, and all-in-one devices. Define minimal interfaces so printing clients do not depend on scanning or faxing capabilities. Explain why `BasicPrinter` should not have to throw `UnsupportedOperationException` for methods meaningless to its hardware.
 
-### Bài 5. Chọn sealed type hay subtype hành vi
+### Exercise 5. Choosing Sealed Types vs. Behavioral Subtypes
 
-Thiết kế kết quả thanh toán gồm `Approved(transactionId)`, `Declined(reason)`, `Pending(expiresAt)`. Hãy dùng sealed interface và record để mô tả ba biến thể, sau đó viết `switch` expression hiển thị thông điệp cho từng trường hợp. Giải thích vì sao mô hình này khác interface `ShippingFeePolicy`.
+Model payment results consisting of `Approved(transactionId)`, `Declined(reason)`, and `Pending(expiresAt)`. Use a sealed interface and records for the three variants, then write a `switch` expression returning a message for each case. Explain how this model differs from the `ShippingFeePolicy` interface.
 
-### Bài 6. Review tác dụng phụ
+### Exercise 6. Reviewing Side Effects
 
-Hai implementation cùng thực hiện `ReceiptSender`. Implementation A gửi email đồng bộ và chỉ trả về khi nhà cung cấp email xác nhận; implementation B chỉ ghi yêu cầu vào hàng đợi và trả về ngay. Hãy đề xuất một hợp đồng chung thích hợp **nếu có thể**, hoặc tách API thành hai khả năng khác nhau. Xác định những thông tin client cần biết để không tạo nhầm thông báo "đã gửi".
+Two implementations implement `ReceiptSender`. Implementation A sends emails synchronously and returns only after the mail provider confirms delivery; implementation B merely enqueues the request and returns immediately. Propose an appropriate shared contract **if possible**, or split the API into two distinct capabilities. Identify what clients need to know so they do not mistakenly report "sent."
 
-## 17. Tóm tắt
+## 17. Summary
 
-**LSP** yêu cầu một subtype hoặc implementation giữ được hợp đồng hành vi mà client của kiểu cha đang dựa vào. Không chỉ kiểu trả về và chữ ký phương thức, hợp đồng còn bao gồm miền đầu vào, kết quả được bảo đảm, invariant, exception, tác dụng phụ và các tương tác theo thời gian. Java hỗ trợ bằng kiểm tra kiểu, `@Override` và quy tắc override, nhưng không tự động chứng minh LSP.
+**LSP** requires a subtype or implementation to uphold the behavioral contract relied upon by clients of the supertype. Beyond return types and method signatures, contracts encompass input domains, guaranteed outputs, invariants, exceptions, side effects, and temporal interactions. Java assists with type checking, `@Override`, and override rules, yet does not prove LSP automatically.
 
-**SoC** hướng đến tách các mối quan tâm khác nhau, **SRP** giúp giữ thành phần có một lý do thay đổi nhất quán, và **ISP** tránh ép client phụ thuộc vào capability không sử dụng. `interface`, composition, constructor injection, record và sealed type đều là công cụ hữu ích khi được dùng đúng bài toán; không nên lạm dụng trừu tượng hóa.
+**SoC** separates distinct concerns, **SRP** keeps components aligned to a cohesive reason to change, and **ISP** avoids forcing clients to depend on unused capabilities. `interface`, composition, constructor injection, `record`, and `sealed` types are all effective tools when matched to the right problem without over-abstraction.
 
-Khi thiết kế lớp và đối tượng trong Java 27, hãy **định nghĩa hành vi trước khi quyết định kế thừa**, giữ API rõ nghĩa, phân tách trách nhiệm theo lý do thay đổi thực tế và áp dụng contract test để việc thay implementation không phá chương trình.
+When designing classes and objects in Java 27, **define behavior before deciding on inheritance**, keep APIs clear, separate responsibilities along real reasons to change, and apply contract tests so swapping implementations never breaks the program.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — §8.4.8 Inheritance, Overriding, and Hiding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8)
 - [Java Language Specification, Java SE 27 — §8.4.8.3 Requirements in Overriding and Hiding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8.3)
 - [Java Language Specification, Java SE 27 — §9 Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html)
 - [Java Language Specification, Java SE 27 — §8.10 Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification, Java SE 27 — §15 Expressions (method invocation và switch expression)](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html)
+- [Java Language Specification, Java SE 27 — §15 Expressions (method invocation and switch expression)](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html)

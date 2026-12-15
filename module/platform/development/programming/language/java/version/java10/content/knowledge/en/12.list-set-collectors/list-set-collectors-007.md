@@ -1,70 +1,70 @@
-# Quy tắc null của `Collectors.toUnmodifiableSet()`
+# The Null Rule of `Collectors.toUnmodifiableSet()`
 
-**Chủ đề:** Collector danh sách và tập — Java 10 trở lên.
+**Topic:** List and Set Collectors — Java 10 and later.
 
-`Collectors.toUnmodifiableSet()` là collector tạo ra một `Set` **không cho phép sửa đổi** từ các phần tử của `Stream`. Quy tắc rất quan trọng: **collector này không chấp nhận `null` và sẽ ném `NullPointerException` nếu được cung cấp một phần tử `null`**. Điều này vẫn đúng với Java hiện đại, kể cả khi nguồn `Stream`, một lời gọi `map` hay một hàm tra cứu trả về `null` ngoài dự kiến.
+`Collectors.toUnmodifiableSet()` is a collector that creates an **unmodifiable `Set`** from the elements of a `Stream`. A critical rule: **this collector does not accept `null` and will throw `NullPointerException` if supplied with a `null` element**. This remains true in modern Java, including when a `Stream` source, a `map` call, or a lookup function unexpectedly returns `null`.
 
-Bài học tập trung vào nguồn gốc lỗi null, vị trí xử lý trong pipeline, lựa chọn loại bỏ/thay thế/từ chối null, và các khác biệt dễ nhầm với `Collectors.toSet()`, `Set.of` và `Set.copyOf`. Các ví dụ độc lập được biên dịch và chạy bằng Java 10 source level; không dùng API đã lỗi thời.
+This lesson focuses on where null errors originate, where to handle them in the pipeline, choosing to drop/replace/reject null, and common points of confusion with `Collectors.toSet()`, `Set.of`, and `Set.copyOf`. Standalone examples compile and run at the Java 10 source level; no deprecated or obsolete APIs are used.
 
-## 1. Cơ chế và hợp đồng của `toUnmodifiableSet`
+## 1. Mechanism and Contract of `toUnmodifiableSet`
 
-Cách dùng cơ bản:
+Basic usage:
 
 ~~~java
 Set<String> tags = Stream.of("java", "api", "java")
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đây là **đoạn mã đặt trong một phương thức**, giả sử đã import `java.util.Set`, `java.util.stream.Stream` và `java.util.stream.Collectors`.
+This is a **code snippet placed inside a method**, assuming `java.util.Set`, `java.util.stream.Stream`, and `java.util.stream.Collectors` are imported.
 
-Dòng trên tạo một `Set<String>` có hai phần tử phân biệt là `"java"` và `"api"`. Kết quả có các đặc điểm:
+The line above produces a `Set<String>` with two distinct elements, `"java"` and `"api"`. The result has these properties:
 
-- **Unmodifiable:** không thể thêm, xóa hay thay đổi tập hợp thông qua reference kết quả. Thao tác `add` hoặc `remove` không được hỗ trợ và ném `UnsupportedOperationException` trong những tình huống sửa đổi.
-- **Non-null:** không có phần tử `null`. Nếu pipeline đưa `null` vào collector, phép thu thập thất bại với `NullPointerException`; collector không tự bỏ qua null.
-- **Unique:** phần tử bằng nhau theo `equals` được gộp. Nếu có nhiều đối tượng bằng nhau nhưng khác reference/trạng thái phụ, một phần tử **bất kỳ** trong nhóm trùng có thể được giữ; không có cam kết giữ phần tử đầu tiên hay cuối cùng.
-- **Unordered:** collector được đặc tả là *unordered*. Không dựa vào thứ tự xuất hiện, `iterator()`, `forEach` hoặc `toString()` của set để suy ra thứ tự của `Stream` ban đầu.
-- **Không deep-copy phần tử:** `Set` không sửa được vẫn có thể chứa object mutable; trạng thái bên trong phần tử không tự được đóng băng.
+- **Unmodifiable:** you cannot add, remove, or modify the set through the returned reference. Operations like `add` or `remove` are unsupported and throw `UnsupportedOperationException` on modification attempts.
+- **Non-null:** no `null` elements. If the pipeline passes `null` to the collector, collection fails with `NullPointerException`; the collector does not silently skip null.
+- **Unique:** elements equal by `equals` are merged. If multiple objects are equal yet differ in reference or auxiliary state, an **arbitrary** element in the duplicate group may be retained; there is no guarantee to keep the first or last element.
+- **Unordered:** the collector is specified as *unordered*. Do not rely on appearance order, `iterator()`, `forEach`, or the set's `toString()` to infer the original `Stream`'s order.
+- **No deep-copy of elements:** an unmodifiable `Set` can still hold mutable objects; internal element state is not automatically frozen.
 
-`Collectors.toUnmodifiableSet()` được giới thiệu trong **Java 10**. Đây là API hiện hành, không phải collector đã bị bỏ hoặc được thay thế vì lỗi thời.
+`Collectors.toUnmodifiableSet()` was introduced in **Java 10**. It is a current API, not a collector that has been removed or superseded as obsolete.
 
-### Lỗi null xảy ra ở bước nào?
+### At Which Step Does the Null Error Occur?
 
-Một pipeline có thể chứa `null` mà chưa lỗi ngay khi khai báo. Với Stream, các phép trung gian như `map`, `filter` thường là lazy. Khi chạy terminal operation `collect(Collectors.toUnmodifiableSet())`, collector nhận dữ liệu và phát hiện có `null`, việc thu thập ném `NullPointerException`.
+A pipeline may contain `null` without failing immediately upon declaration. With Streams, intermediate operations such as `map` and `filter` are normally lazy. When the terminal operation `collect(Collectors.toUnmodifiableSet())` runs, the collector receives data, detects `null`, and collection throws `NullPointerException`.
 
 ~~~java
 Stream<String> stream = Stream.of("a", null, "b");
 
-// Lỗi xuất hiện khi thực thi terminal collect:
+// Error occurs when executing terminal collect:
 Set<String> result = stream.collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đây là **đoạn minh họa**; không chạy riêng ngoài class/method. Không nên phụ thuộc vào stack trace cụ thể hay giả định chính xác implementation kiểm tra null ở accumulator hay finisher: **hợp đồng được bảo đảm là collector từ chối null**.
+This is an **illustrative snippet**; it does not run outside a class/method. Do not rely on specific stack traces or assume whether the implementation checks null in the accumulator or finisher: **the guaranteed contract is that the collector rejects null**.
 
-## 2. Null có thể đến từ đâu?
+## 2. Where Can Null Come From?
 
-Nguồn phổ biến trong chương trình thật:
+Common sources in real programs:
 
-| Nguồn dữ liệu | Ví dụ | Rủi ro |
+| Data Source | Example | Risk |
 | --- | --- | --- |
-| Collection có phần tử null | `Arrays.asList("java", null, "api").stream()` | Collector gặp null dù source collection chấp nhận nó |
-| `Stream.of` với null | `Stream.of("a", null, "b")` | `Stream.of` không tự loại null |
-| Mapper trả null | `stream.map(x -> lookup(x))`, trong đó `lookup` có thể trả null | Dữ liệu nguồn ban đầu hợp lệ nhưng pipeline tạo null ở giữa |
-| Kết quả tra cứu không tìm thấy | `map.get(key)` có thể trả `null` khi thiếu key | Null đi tiếp vào collector nếu không được xử lý |
-| Dữ liệu bên ngoài chưa chuẩn hóa | Giá trị trường tùy chọn từ JSON, database, form | Có thể có null dù mô hình nghiệp vụ mong đợi tập hợp toàn giá trị |
-| Branch của biểu thức điều kiện | `map(x -> valid(x) ? x : null)` | Không phải filter: nhánh else **đưa null** xuống dưới |
+| Collection containing null elements | `Arrays.asList("java", null, "api").stream()` | Collector encounters null even though the source collection permits it |
+| `Stream.of` with null | `Stream.of("a", null, "b")` | `Stream.of` does not automatically drop null |
+| Mapper returning null | `stream.map(x -> lookup(x))`, where `lookup` can return null | Initial source data is valid, yet the pipeline generates null mid-stream |
+| Lookup result not found | `map.get(key)` can return `null` when a key is missing | Null flows onward into the collector if unhandled |
+| Unnormalized external data | Optional field values from JSON, database, forms | May contain null even when the business model expects a set of values |
+| Conditional expression branch | `map(x -> valid(x) ? x : null)` | Not a filter: the else branch **passes null** downstream |
 
-Điểm dễ bỏ sót: **lọc null trước `map` chưa chắc đủ**. Nếu `map` có thể tạo null, cần lọc sau mapper hoặc xử lý null ngay trong mapper.
+An easily missed point: **filtering null before `map` is not necessarily enough**. If `map` can return null, you need to filter after the mapper or handle null inside the mapper itself.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Chưa đủ nếu lookupNullable có thể trả null:
+// Insufficient if lookupNullable can return null:
 source.stream()
         .filter(Objects::nonNull)
         .map(this::lookupNullable)
         .collect(Collectors.toUnmodifiableSet());
 
-// Đúng hơn nếu chính mapper có thể trả null:
+// Better if the mapper itself can return null:
 source.stream()
         .filter(Objects::nonNull)
         .map(this::lookupNullable)
@@ -72,11 +72,11 @@ source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Hai pipeline là **mã minh họa bên trong instance method** với `source` và `lookupNullable` được định nghĩa trong ứng dụng. `this::lookupNullable` không phải method có sẵn của Java. Hãy đặt bước xử lý null **sau bước cuối cùng có thể tạo null**, hoặc thay thiết kế để mapper không trả null.
+Both pipelines are **illustrative code inside an instance method** with `source` and `lookupNullable` defined by the application. `this::lookupNullable` is not a built-in Java method. Place null handling **after the last step that can produce null**, or redesign the mapper not to return null.
 
-## 3. Chương trình chạy được: collector từ chối null
+## 3. Runnable Program: Collector Rejects Null
 
-Lưu đúng tên **`NullRejectDemo.java`**:
+Save with the exact name **`NullRejectDemo.java`**:
 
 ~~~java
 import java.util.Set;
@@ -124,14 +124,14 @@ public class NullRejectDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng một JDK hỗ trợ `--release 10`:
+Compile and run using a JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 NullRejectDemo.java
 java NullRejectDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 source-null=NullPointerException
@@ -142,25 +142,25 @@ safe-size=2
 add=UnsupportedOperationException
 ~~~
 
-Điểm rút ra:
+Takeaways:
 
-1. `source-null`: trong `Stream.of("java", null, "api")` đã có một phần tử null; collector ném `NullPointerException`.
-2. `mapped-null`: dữ liệu ban đầu toàn chuỗi khác null, nhưng biểu thức `map` trả null cho `"bad"`; collector vẫn từ chối.
-3. `single-null`: ngay cả khi toàn bộ stream chỉ có một null, không có ngoại lệ “tập chỉ có một phần tử”; kết quả vẫn là `NullPointerException`.
-4. `empty`: không có phần tử thì không có null để từ chối. Kết quả là set rỗng, kích thước 0.
-5. `safe`: các chuỗi hợp lệ được thu thành set không sửa được. Thử thêm qua `add` ném **`UnsupportedOperationException`**, đây là ngoại lệ khác với lỗi null khi thu thập.
+1. `source-null`: `Stream.of("java", null, "api")` already contains a null element; the collector throws `NullPointerException`.
+2. `mapped-null`: initial data consists entirely of non-null strings, yet the `map` expression returns null for `"bad"`; the collector still rejects it.
+3. `single-null`: even when the entire stream has only a single null, there is no “single-element set” exception; the result is still `NullPointerException`.
+4. `empty`: with no elements, there is no null to reject. The result is an empty set of size 0.
+5. `safe`: valid strings are collected into an unmodifiable set. Attempting to add via `add` throws **`UnsupportedOperationException`**, a different exception from the null error during collection.
 
-`Stream.<String>of((String) null)` chủ động chỉ rõ kiểu `String` và ép đối số null để tránh nhầm lẫn với các cách gọi varargs. Trong thực tế, nên tránh nguồn null hoặc xử lý nó theo hợp đồng dữ liệu.
+`Stream.<String>of((String) null)` explicitly specifies type `String` and casts the null argument to avoid ambiguity with varargs overloads. In practice, avoid null sources or handle them according to the data contract.
 
-## 4. Ba chiến lược xử lý null trước `collect`
+## 4. Three Strategies for Handling Null Before `collect`
 
-Không có một cách xử lý duy nhất cho mọi ứng dụng. Quyết định **ý nghĩa nghiệp vụ** của null trước:
+There is no single approach for every application. Decide the **business meaning** of null first:
 
-- Null nghĩa là “không có phần tử” → **lọc bỏ**.
-- Null nghĩa là “thiếu dữ liệu nhưng có giá trị thay thế hợp lệ” → **đưa về mặc định**.
-- Null biểu thị dữ liệu không hợp lệ → **từ chối rõ ràng**, để lỗi không bị che mất.
+- Null means “no element” → **filter out**.
+- Null means “missing data with a valid substitute” → **replace with default**.
+- Null indicates invalid data → **reject explicitly**, so errors are not hidden.
 
-### A. Bỏ các phần tử null
+### A. Dropping Null Elements
 
 ~~~java
 Set<String> result = source.stream()
@@ -168,9 +168,9 @@ Set<String> result = source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đây là đoạn minh họa; giả sử `source` là `Collection<String>` hoặc `List<String>`, đã import `Set`, `Objects` và `Collectors`. `Objects::nonNull` chỉ giữ giá trị khác null; kết quả `Set` sẽ không chứa null. Thích hợp với các giá trị *optional* mà việc vắng mặt hoàn toàn được chấp nhận.
+This is an illustrative snippet; assume `source` is a `Collection<String>` or `List<String>`, with `Set`, `Objects`, and `Collectors` imported. `Objects::nonNull` retains only non-null values; the resulting `Set` will contain no null. Suitable for *optional* values where absence is completely acceptable.
 
-Nếu cần chuẩn hóa chuỗi, đặt thao tác an toàn sau khi lọc:
+If strings must be normalized, place safe operations after filtering:
 
 ~~~java
 Set<String> normalized = source.stream()
@@ -180,9 +180,9 @@ Set<String> normalized = source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-`String::trim` sẽ ném `NullPointerException` nếu được gọi trên null; đặt `filter(Objects::nonNull)` trước bước đó giúp tránh lỗi. Lọc chuỗi rỗng là quy tắc nghiệp vụ bổ sung, không phải yêu cầu của collector.
+`String::trim` throws `NullPointerException` if called on null; placing `filter(Objects::nonNull)` before that step avoids the error. Filtering empty strings is an additional business rule, not a collector requirement.
 
-### B. Thay null bằng giá trị mặc định
+### B. Replacing Null with a Default Value
 
 ~~~java
 Set<String> result = source.stream()
@@ -190,11 +190,11 @@ Set<String> result = source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-`Objects.requireNonNullElse` có từ Java 9; nếu `value` null thì dùng `"unknown"`. Giá trị mặc định cũng **phải khác null**. Khi nhiều phần tử null được thay bằng cùng một chuỗi, `Set` sẽ gộp các giá trị `"unknown"` trùng nhau.
+`Objects.requireNonNullElse` has existed since Java 9; if `value` is null, `"unknown"` is used. The default value must also **be non-null**. When multiple null elements are replaced by the same string, the `Set` merges the duplicate `"unknown"` values.
 
-Chỉ dùng phương án này nếu giá trị mặc định có ý nghĩa. Nếu `null` phản ánh dữ liệu chưa được xác minh, thay bằng một tag hợp lệ có thể làm sai dữ liệu.
+Use this option only if the default value is meaningful. If `null` represents unverified data, replacing it with a valid tag can corrupt data semantics.
 
-### C. Báo lỗi rõ và sớm
+### C. Reporting Errors Clearly and Early
 
 ~~~java
 Set<String> result = source.stream()
@@ -202,11 +202,11 @@ Set<String> result = source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Nếu gặp null, `Objects.requireNonNull` ném `NullPointerException` có thông báo rõ do chương trình cung cấp. Cách này phù hợp khi dữ liệu không được phép thiếu và nhà phát triển muốn chỉ ra invariant bị vi phạm ngay trong pipeline.
+Upon encountering null, `Objects.requireNonNull` throws `NullPointerException` with the clear message supplied by the program. This fits when data must never be missing and developers want to signal violated invariants directly in the pipeline.
 
-Nếu cần thông báo có ID, vị trí hoặc mã lỗi domain, dùng vòng lặp kiểm tra đầu vào trước khi stream, hoặc một lớp exception domain thích hợp. Không nhất thiết phải đợi collector ném lỗi chung mới chẩn đoán.
+If error messages require IDs, positions, or domain error codes, use a loop validating inputs prior to streaming, or an appropriate domain exception class. You do not have to wait for the collector to throw a generic error before diagnosing.
 
-### D. Khi mapper trả null, lọc ở phía sau
+### D. When the Mapper Returns Null, Filter Downstream
 
 ~~~java
 Set<String> result = Stream.of("ok", "missing")
@@ -215,11 +215,11 @@ Set<String> result = Stream.of("ok", "missing")
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đoạn này hợp lệ trong phương thức với các import tương ứng. Kết quả chứa đúng `"ok"` và không lỗi, vì null do `map` tạo đã bị loại trước khi collector nhận nó.
+This snippet is valid inside a method with matching imports. The result contains just `"ok"` without error, because the null produced by `map` is removed before reaching the collector.
 
-## 5. Chương trình chạy được: lọc, thay thế và validate
+## 5. Runnable Program: Filtering, Replacing, and Validating
 
-Lưu đúng tên **`NullHandlingDemo.java`**:
+Save with the exact name **`NullHandlingDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -257,14 +257,14 @@ public class NullHandlingDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 10 NullHandlingDemo.java
 java NullHandlingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 cleaned=[api, java]
@@ -272,49 +272,49 @@ fallback=[api, java, unknown]
 validate=tag must not be null
 ~~~
 
-Giải thích:
+Explanation:
 
-- `cleaned` loại null, bỏ khoảng trắng thừa, bỏ chuỗi rỗng và gộp hai giá trị `"java"` thành một phần tử.
-- `fallback` biến hai null thành cùng `"unknown"`; vì đây là Set, chỉ còn một `"unknown"`.
-- `validate` không âm thầm bỏ dữ liệu thiếu mà ném ngoại lệ có thông điệp do người viết xác định.
-- Để có stdout **ổn định**, chương trình bọc set thành `new TreeSet<>(...)` **chỉ khi in**. Điều này **không** có nghĩa kết quả của `toUnmodifiableSet` đã được sắp xếp hoặc có thứ tự duyệt được bảo đảm. Không dùng thứ tự `Set` nguyên gốc làm tiêu chí kiểm thử.
+- `cleaned` removes null, trims extra whitespace, drops empty strings, and merges both `"java"` values into one element.
+- `fallback` turns both nulls into the same `"unknown"`; since this is a Set, only one `"unknown"` remains.
+- `validate` does not silently drop missing data; instead it throws an exception with the author-defined message.
+- To produce **deterministic** stdout, the program wraps the set in `new TreeSet<>(...)` **only when printing**. This does **not** mean `toUnmodifiableSet` results are sorted or have a guaranteed iteration order. Do not use the raw `Set`'s order as a test criterion.
 
-## 6. Phân biệt `toUnmodifiableSet` với các factory và collector liên quan
+## 6. Distinguishing `toUnmodifiableSet` from Related Factories and Collectors
 
-Các API dưới đây có thể cùng tạo ra `Set`, nhưng **quy tắc null, phần tử trùng và khả năng sửa đổi** không giống nhau:
+The APIs below can all produce a `Set`, yet their **rules for null, duplicate elements, and modifiability** differ:
 
-| API | Phần tử null | Phần tử trùng theo `equals` | Có cho phép sửa kết quả không? |
+| API | Null Elements | Duplicate Elements by `equals` | Modifiable Result Allowed? |
 | --- | --- | --- | --- |
-| `Collectors.toUnmodifiableSet()` (Java 10+) | **Ném `NullPointerException`** khi collector nhận null | Gộp; giữ một phần tử bất kỳ của nhóm trùng | Không |
-| `Set.of(...)` (Java 9+) | **Ném `NullPointerException`** | **Ném `IllegalArgumentException`** khi tạo từ các đối số trùng | Không |
-| `Set.copyOf(collection)` (Java 10+) | **Ném `NullPointerException`** khi collection có null | Gộp; giữ phần tử bất kỳ trong các phần tử bằng nhau | Không |
-| `Collectors.toSet()` | Không có bảo đảm giống `toUnmodifiableSet` về việc cho phép null | Gộp theo hợp đồng Set | Không bảo đảm mutability hoặc lớp triển khai |
-| `Collectors.toCollection(HashSet::new)` | `HashSet` chấp nhận một phần tử null | Gộp theo `HashSet` | Có thể sửa vì kết quả cụ thể là `HashSet` |
-| `Collectors.toUnmodifiableList()` (Java 10+) | **Ném `NullPointerException`** | Vẫn giữ các phần tử trùng trong List | Không |
-| `Collections.unmodifiableSet(existing)` | Có thể bao bọc set vốn chứa null; không tự loại null | Phụ thuộc backing Set | Không sửa qua view, nhưng source có thể thay đổi |
+| `Collectors.toUnmodifiableSet()` (Java 10+) | **Throws `NullPointerException`** when collector receives null | Merged; retains an arbitrary element of the duplicate group | No |
+| `Set.of(...)` (Java 9+) | **Throws `NullPointerException`** | **Throws `IllegalArgumentException`** when created from duplicate arguments | No |
+| `Set.copyOf(collection)` (Java 10+) | **Throws `NullPointerException`** when collection has null | Merged; retains an arbitrary element among equal elements | No |
+| `Collectors.toSet()` | No guarantee like `toUnmodifiableSet` on allowing null | Merged per Set contract | No guarantee on mutability or implementation class |
+| `Collectors.toCollection(HashSet::new)` | `HashSet` accepts one null element | Merged per `HashSet` | Modifiable because concrete result is `HashSet` |
+| `Collectors.toUnmodifiableList()` (Java 10+) | **Throws `NullPointerException`** | Keeps duplicate elements in a List | No |
+| `Collections.unmodifiableSet(existing)` | Can wrap a set already containing null; does not remove null | Depends on backing Set | Not modifiable through view, though source can change |
 
-**Không dùng `Collectors.toSet()` như một “lối tắt chắc chắn chấp nhận null”.** Đặc tả của `toSet` không hứa kiểu `Set` cụ thể, tính sửa đổi, khả năng tuần tự hóa hoặc an toàn luồng; không dựa vào tình cờ implementation hiện tại sử dụng `HashSet`. Nếu nghiệp vụ **chủ động yêu cầu** set mutable có thể chứa null, `Collectors.toCollection(HashSet::new)` diễn đạt lựa chọn implementation rõ ràng hơn. Nếu muốn set bất biến và không nhận null, `toUnmodifiableSet` chính là lựa chọn thích hợp.
+**Do not use `Collectors.toSet()` as a “shortcut guaranteed to accept null”.** The specification of `toSet` promises no concrete `Set` type, mutability, serializability, or thread safety; do not rely on a current implementation happening to use `HashSet`. If business logic **intentionally requires** a mutable set that can hold null, `Collectors.toCollection(HashSet::new)` states the implementation choice clearly. If you want an unmodifiable set rejecting null, `toUnmodifiableSet` is the right choice.
 
-### Phần tử trùng không phải `null`
+### Duplicate Elements Are Not `null`
 
-Với dữ liệu hợp lệ:
+With valid data:
 
 ~~~java
 Set<String> values = Stream.of("alpha", "alpha", "beta")
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-kết quả có **hai** phần tử phân biệt. Đây là thao tác dedup bình thường, không ném `IllegalArgumentException` như `Set.of("alpha", "alpha")`.
+the result has **two** distinct elements. This is normal deduplication, not throwing `IllegalArgumentException` like `Set.of("alpha", "alpha")`.
 
-Nếu các object khác reference nhưng `equals` trả `true`, một object bất kỳ trong nhóm có thể được giữ. Không dựa vào “giữ lần xuất hiện đầu tiên”, đặc biệt khi stream có xử lý song song hoặc các object bằng nhau theo khóa định danh nhưng có payload khác. Nếu cần quy tắc ưu tiên chính xác, dùng giải pháp gom nhóm/merge có hợp đồng rõ ràng.
+If objects have distinct references yet `equals` returns `true`, an arbitrary object in the group may be kept. Do not rely on “keeping the first occurrence”, especially when a stream executes in parallel or objects compare equal by identifying key while carrying different payloads. If an exact precedence rule is needed, use a grouping/merge solution with an explicit contract.
 
-### Chú ý với cấu trúc dữ liệu mutable
+### Watch Out for Mutable Data Structures
 
-Kết quả của `toUnmodifiableSet` không cho `add`/`remove`, nhưng các phần tử là object mutable vẫn có thể bị thay đổi từ bên ngoài. Nếu `equals` hoặc `hashCode` của phần tử phụ thuộc vào trạng thái có thể sửa, hành vi membership/lookup của Set có thể không còn như mong muốn. Nên ưu tiên phần tử có định danh ổn định hoặc immutable value object.
+The result of `toUnmodifiableSet` disallows `add`/`remove`, yet mutable element objects can still be mutated externally. If an element's `equals` or `hashCode` depends on mutable state, the Set's membership/lookup behavior may break. Prefer elements with stable identity or immutable value objects.
 
-## 7. Ví dụ chạy được: so sánh duplicate/null giữa các API
+## 7. Runnable Example: Comparing Duplicate/Null Behavior Across APIs
 
-Lưu tên **`SetFactoryContrastDemo.java`**:
+Save as **`SetFactoryContrastDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -354,7 +354,7 @@ public class SetFactoryContrastDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 SetFactoryContrastDemo.java
@@ -374,53 +374,53 @@ explicit-null=true
 explicit-size=3
 ~~~
 
-Chương trình phân biệt rõ bốn vấn đề:
+The program clearly distinguishes four behaviors:
 
-1. `toUnmodifiableSet` **gộp** các chuỗi trùng `"alpha"`; không ném lỗi vì duplicate.
-2. `Set.of("a", "a")` **từ chối phần tử trùng** bằng `IllegalArgumentException` ngay khi tạo.
-3. `Set.of` và `Set.copyOf` cũng **từ chối null** bằng `NullPointerException`.
-4. `Set.copyOf(Arrays.asList("a", "a"))` **gộp phần tử trùng**, kích thước 1. Cách xử lý duplicate này gần với collector hơn so với `Set.of`.
-5. `toCollection(HashSet::new)` tạo ra set mutable cụ thể. `HashSet` chấp nhận một `null` và cho phép thêm `"b"`, nhưng **không phải** thay thế tương đương cho một set không sửa được, non-null.
+1. `toUnmodifiableSet` **merges** duplicate `"alpha"` strings; does not throw on duplicates.
+2. `Set.of("a", "a")` **rejects duplicate elements** with `IllegalArgumentException` immediately at creation.
+3. `Set.of` and `Set.copyOf` also **reject null** with `NullPointerException`.
+4. `Set.copyOf(Arrays.asList("a", "a"))` **merges duplicate elements**, size 1. This duplicate handling is closer to the collector than `Set.of` is.
+5. `toCollection(HashSet::new)` creates a concrete mutable set. `HashSet` accepts one `null` and allows adding `"b"`, yet **is not** an equivalent substitute for an unmodifiable, non-null set.
 
-Lưu ý: các kiểm thử cố ý in kích thước và `contains`, không dựa vào thứ tự duyệt từ `toUnmodifiableSet`, `Set.copyOf` hay `Set.of`.
+Note: checks intentionally print size and `contains`, not relying on iteration order from `toUnmodifiableSet`, `Set.copyOf`, or `Set.of`.
 
-## 8. Lỗi thường gặp khi xử lý null trong pipeline
+## 8. Common Mistakes When Handling Null in Pipelines
 
-### Lỗi A — Nghĩ collector tự bỏ qua null
+### Mistake A — Thinking the Collector Automatically Skips Null
 
 ~~~java
-// SAI nếu dữ liệu có null:
+// WRONG if data can contain null:
 var tags = values.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Nếu `values` là `List` chứa null, kết quả không phải set đã loại null; phép `collect` ném `NullPointerException`. Muốn bỏ null cần viết rõ `filter(Objects::nonNull)`.
+If `values` is a `List` containing null, the result is not a null-free set; `collect` throws `NullPointerException`. To drop null, write `filter(Objects::nonNull)` explicitly.
 
-### Lỗi B — Chỉ lọc null trước một mapper có thể trả null
+### Mistake B — Only Filtering Null Before a Mapper That Can Return Null
 
 ~~~java
-// Chưa an toàn khi resolve có thể trả null:
+// Unsafe when resolve can return null:
 var tags = values.stream()
         .filter(Objects::nonNull)
         .map(this::resolve)
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-`resolve` là **phương thức giả định của ứng dụng**, không có sẵn trong Java. Nếu nó trả null khi không tìm thấy dữ liệu, collector vẫn lỗi. Lọc null **sau `map`** hoặc thiết kế `resolve` trả về kiểu/giá trị có hợp đồng non-null.
+`resolve` is a **hypothetical application method**, not built into Java. If it returns null when data is missing, the collector still fails. Filter null **after `map`** or design `resolve` to return a type/value with a non-null contract.
 
-### Lỗi C — Dùng `distinct()` rồi nghĩ null biến mất
+### Mistake C — Using `distinct()` and Thinking Null Disappears
 
-`distinct()` chỉ loại các phần tử trùng theo `equals`; nếu stream có null thì null vẫn có thể còn một phần tử. Ví dụ:
+`distinct()` only removes duplicate elements by `equals`; if a stream contains null, one null element can still remain. Example:
 
 ~~~java
-// Vẫn có null sau distinct:
+// Still contains null after distinct:
 Stream.of("a", null, null).distinct()
         .collect(Collectors.toUnmodifiableSet()); // NullPointerException
 ~~~
 
-Là đoạn minh họa. **Deduplicate không đồng nghĩa với filter non-null**. Muốn bỏ null thì dùng `filter(Objects::nonNull)`.
+This is an illustrative snippet. **Deduplicate does not mean filter non-null**. To remove null, use `filter(Objects::nonNull)`.
 
-### Lỗi D — Thay thế null bằng chuỗi rỗng rồi mặc định coi hợp lệ
+### Mistake D — Replacing Null with Empty String and Assuming It Valid
 
 ~~~java
 var tags = values.stream()
@@ -428,37 +428,37 @@ var tags = values.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đoạn này không còn null nên có thể thu thập thành công, nhưng có thể tạo **một tag rỗng**, làm sai mô hình dữ liệu. Hãy xác định “không có giá trị” nên **bị loại**, **được biểu diễn bằng giá trị mặc định có nghĩa**, hay **phải báo lỗi**.
+This has no nulls so collection succeeds, yet it can introduce **an empty tag**, corrupting the data model. Decide whether “no value” should be **dropped**, **represented by a meaningful default**, or **reported as an error**.
 
-### Lỗi E — Nhầm `UnsupportedOperationException` với `NullPointerException`
+### Mistake E — Confusing `UnsupportedOperationException` with `NullPointerException`
 
-- `NullPointerException` khi collector gặp phần tử `null`: **đầu vào không hợp lệ** đối với `toUnmodifiableSet`.
-- `UnsupportedOperationException` khi cố sửa set kết quả: **thao tác không hỗ trợ** của một unmodifiable set đã được tạo thành công.
-- `IllegalArgumentException` từ `Set.of` khi truyền phần tử trùng: **quy tắc riêng của factory `Set.of`**, không phải quy tắc duplicate của `toUnmodifiableSet`.
+- `NullPointerException` when the collector encounters a `null` element: **invalid input** for `toUnmodifiableSet`.
+- `UnsupportedOperationException` when attempting to mutate the resulting set: **unsupported operation** on an already successfully created unmodifiable set.
+- `IllegalArgumentException` from `Set.of` when passed duplicates: **`Set.of`'s own factory rule**, not `toUnmodifiableSet`'s duplicate rule.
 
-Bắt nhầm một ngoại lệ khác để “xử lý null” không có tác dụng. Cần kiểm tra đúng bước và đúng API sinh lỗi.
+Catching the wrong exception to “handle null” accomplishes nothing. Inspect the exact step and API throwing the error.
 
-### Lỗi F — Cho rằng set kết quả có thứ tự
+### Mistake F — Assuming the Resulting Set Is Ordered
 
-Kể cả khi stream ban đầu có encounter order ổn định, `toUnmodifiableSet` là *unordered Collector*. Không dùng `toString()` trực tiếp của Set để viết unit test so sánh chuỗi, vì thứ tự không được bảo đảm. Nếu cần kiểm thử nội dung, so sánh set theo `equals` hoặc kiểm tra `size`/`contains`. Nếu phải in nhất quán, dùng `new TreeSet<>(result)` với phần tử hỗ trợ sắp xếp.
+Even when the initial stream has a stable encounter order, `toUnmodifiableSet` is an *unordered Collector*. Do not use `Set.toString()` directly in string-comparison unit tests, as order is not guaranteed. To test contents, compare sets with `equals` or check `size`/`contains`. If consistent printing is required, use `new TreeSet<>(result)` for sortable elements.
 
-## 9. Cách chọn giải pháp theo yêu cầu ứng dụng
+## 9. Choosing a Solution Based on Application Requirements
 
-| Yêu cầu thực tế | Cách xử lý gợi ý | Cần chú ý |
+| Real Requirement | Suggested Approach | Caveats |
 | --- | --- | --- |
-| Trường dữ liệu null nghĩa là “không có tag” | `filter(Objects::nonNull)` trước `toUnmodifiableSet` | Nếu mapper ở sau còn sinh null thì lọc sau mapper |
-| Null là lỗi hợp đồng dữ liệu | `Objects.requireNonNull(value, "...")` hoặc validation đầu vào | Tránh âm thầm bỏ dữ liệu thiếu |
-| Null cần thay bằng tag mặc định có nghĩa | `Objects.requireNonNullElse(value, defaultTag)` | Tag mặc định phải non-null, hợp lệ theo domain; các giá trị trùng sẽ gộp |
-| Cần Set không sửa được và không chứa null | `collect(Collectors.toUnmodifiableSet())` | Collector vẫn từ chối null; cần chuẩn hóa upstream |
-| Cần set có thể thêm/xóa và cố ý cho phép null | `collect(Collectors.toCollection(HashSet::new))` | Kết quả mutable, khác hợp đồng `toUnmodifiableSet` |
-| Có collection sẵn, muốn set không sửa được | `Set.copyOf(collection)` | Vẫn ném NPE nếu nguồn có null; gộp duplicate |
-| Biết sẵn các phần tử không trùng tại code | `Set.of(a, b, ...)` | Null bị từ chối; duplicate ném IAE |
-| Cần giữ thứ tự và giữ duplicate | Xem `List` và collector phù hợp | `toUnmodifiableList` cũng từ chối null nhưng giữ duplicate và encounter order |
-| Cần quy tắc cụ thể để chọn object trong nhóm bằng nhau | Thiết kế bước merge/chọn rõ ràng | `toUnmodifiableSet` không hứa giữ phần tử đầu/cuối |
+| A null field means “no tag” | `filter(Objects::nonNull)` before `toUnmodifiableSet` | If a subsequent mapper can emit null, filter after the mapper |
+| Null is a data contract error | `Objects.requireNonNull(value, "...")` or input validation | Avoid silently dropping missing data |
+| Null should become a meaningful default tag | `Objects.requireNonNullElse(value, defaultTag)` | Default tag must be non-null and domain-valid; duplicates merge |
+| Need an unmodifiable, null-free Set | `collect(Collectors.toUnmodifiableSet())` | Collector still rejects null; normalize upstream |
+| Need an add/remove-capable set intentionally allowing null | `collect(Collectors.toCollection(HashSet::new))` | Result is mutable, differing from `toUnmodifiableSet` contract |
+| Already have a collection, want an unmodifiable set | `Set.copyOf(collection)` | Still throws NPE if source has null; merges duplicates |
+| Know unique elements directly in code | `Set.of(a, b, ...)` | Rejects null; duplicates throw IAE |
+| Need to preserve order and duplicates | See `List` and appropriate collector | `toUnmodifiableList` also rejects null yet preserves duplicates and encounter order |
+| Need a specific rule to select an object in an equal group | Design an explicit merge/selection step | `toUnmodifiableSet` does not promise first/last element |
 
-Một pipeline thực tế nên đọc được như một **hợp đồng dữ liệu**: lấy nguồn → chuẩn hóa → xác định cách xử lý null → lọc giá trị không hợp lệ → thu thành tập không sửa được.
+A real-world pipeline should read like a **data contract**: read source → normalize → define null handling → filter invalid values → collect into an unmodifiable set.
 
-Ví dụ cho danh sách tag nhập từ bên ngoài:
+Example for a list of tags imported externally:
 
 ~~~java
 Set<String> tags = rawTags.stream()
@@ -468,69 +468,69 @@ Set<String> tags = rawTags.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Đây là đoạn trong phương thức với `rawTags` là `Collection<String>`. Kết quả không chứa null, không chứa tag rỗng, và không cho thêm/xóa phần tử qua reference trả về. Nếu cần so sánh tag **không phân biệt hoa thường**, thêm bước `map(s -> s.toLowerCase(Locale.ROOT))` với import `Locale`; đó là một quyết định domain riêng, không phải quy tắc của collector.
+This is a snippet inside a method where `rawTags` is a `Collection<String>`. The result contains no null, no empty tags, and disallows adding/removing elements through the returned reference. If **case-insensitive** tag comparison is needed, add `map(s -> s.toLowerCase(Locale.ROOT))` with `Locale` imported; that is a separate domain decision, not a collector rule.
 
-### Khi nào không nên bỏ null?
+### When Should You Not Drop Null?
 
-Đừng tự động gọi `filter(Objects::nonNull)` trong mọi trường hợp:
+Do not automatically call `filter(Objects::nonNull)` in every situation:
 
-- Nếu một mã sản phẩm được phép vắng mặt, việc bỏ null có thể phù hợp.
-- Nếu một bản ghi bắt buộc có mã sản phẩm nhưng source lại trả null, việc bỏ nó âm thầm sẽ làm **mất dữ liệu và che lỗi**; nên validation.
-- Nếu null mang ý nghĩa riêng (ví dụ “không xác định”), có thể dùng một **giá trị mô hình rõ ràng** hoặc kiểu `Optional` tại boundary phù hợp, thay vì đẩy null thẳng vào collector non-null.
+- If a product code is allowed to be absent, dropping null may fit.
+- If a record is required to have a product code yet the source returns null, silently dropping it causes **data loss and hides bugs**; validate instead.
+- If null carries a distinct meaning (e.g., “unspecified”), use an **explicit model value** or `Optional` at an appropriate boundary instead of pushing null straight into a non-null collector.
 
-Điểm cần kiểm soát là **ngữ nghĩa dữ liệu**; `toUnmodifiableSet` chỉ thực thi một quy tắc kỹ thuật: không chấp nhận phần tử null.
+What needs to be controlled is **data semantics**; `toUnmodifiableSet` simply enforces one technical rule: no null elements accepted.
 
-## 10. Thiết kế kiểm thử cho `toUnmodifiableSet`
+## 10. Designing Tests for `toUnmodifiableSet`
 
-Để bảo vệ mã trước regression khi dữ liệu/mapper thay đổi, kiểm thử ít nhất:
+To guard code against regressions when data or mappers change, test at least:
 
-1. **Dữ liệu bình thường:** có 2–3 chuỗi khác nhau → set có đúng các phần tử, không cần dựa vào iteration order.
-2. **Null từ nguồn:** `Stream` có một null → `collect` phải ném `NullPointerException`.
-3. **Null do mapper tạo:** nguồn không có null nhưng mapper trả null → vẫn ném `NullPointerException`.
-4. **Xử lý null đã chọn:** `filter` bỏ null hoặc `requireNonNullElse` thay null → không còn null trong set; kiểm tra nội dung bằng membership.
-5. **Phần tử trùng:** chuỗi xuất hiện nhiều lần → đúng một phần tử theo `equals`; không mong ném `IllegalArgumentException`.
-6. **Unmodifiable:** thử `add`/`remove` để xác nhận thao tác không được hỗ trợ.
-7. **Input rỗng:** `Stream.empty()` → set rỗng, không phát sinh NPE.
-8. **Thứ tự không cố định:** không assert trực tiếp chuỗi được tạo từ `Set.toString()` nếu chứa nhiều phần tử.
-9. **Giá trị domain không hợp lệ:** nếu dữ liệu không cho phép chuỗi rỗng, khoảng trắng hoặc mã chưa chuẩn hóa, kiểm tra bước làm sạch riêng thay vì đổ hết trách nhiệm cho collector.
+1. **Normal data:** 2–3 distinct strings → set contains the exact elements, without relying on iteration order.
+2. **Null from source:** `Stream` contains a null → `collect` must throw `NullPointerException`.
+3. **Null produced by mapper:** source has no null yet mapper returns null → still throws `NullPointerException`.
+4. **Chosen null handling:** `filter` drops null or `requireNonNullElse` replaces null → no null remains in the set; verify contents via membership.
+5. **Duplicate elements:** a string appears multiple times → exactly one element by `equals`; do not expect `IllegalArgumentException`.
+6. **Unmodifiability:** attempt `add`/`remove` to confirm unsupported operations.
+7. **Empty input:** `Stream.empty()` → empty set, no NPE thrown.
+8. **Non-fixed order:** do not assert directly against `Set.toString()` when containing multiple elements.
+9. **Invalid domain values:** if empty strings, whitespace, or unnormalized codes are disallowed, test cleaning steps separately instead of blaming the collector.
 
-Với unit test dùng JUnit, có thể dùng `assertThrows(NullPointerException.class, () -> stream.collect(Collectors.toUnmodifiableSet()))`; đoạn này cần thêm thư viện JUnit tương ứng. Các chương trình trong bài dùng Java thuần để có thể chạy mà không cần dependency ngoài.
+In JUnit unit tests, you can use `assertThrows(NullPointerException.class, () -> stream.collect(Collectors.toUnmodifiableSet()))`; that snippet requires adding the JUnit dependency. The programs in this lesson use plain Java so they run with no external dependencies.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** `Stream.of("a", null, "b").collect(Collectors.toUnmodifiableSet())` trả set chứa gì?
+**Question 1.** What set does `Stream.of("a", null, "b").collect(Collectors.toUnmodifiableSet())` return?
 
-**Câu 2.** `Stream.of("a", "a").collect(Collectors.toUnmodifiableSet())` ném `IllegalArgumentException` hay cho một phần tử?
+**Question 2.** Does `Stream.of("a", "a").collect(Collectors.toUnmodifiableSet())` throw `IllegalArgumentException` or produce one element?
 
-**Câu 3.** Lọc null trước một mapper có thể trả null đã đủ bảo đảm không lỗi chưa?
+**Question 3.** Is filtering null before a mapper that can return null enough to guarantee no error?
 
-**Câu 4.** Nếu việc null xảy ra là lỗi nghiệp vụ, nên dùng `filter(Objects::nonNull)` hay validation?
+**Question 4.** If null occurring is a business error, should you use `filter(Objects::nonNull)` or validation?
 
-**Câu 5.** `Collectors.toSet()` có hứa kết quả luôn là `HashSet` có thể chứa null và sửa được không?
+**Question 5.** Does `Collectors.toSet()` promise the result is always a `HashSet` capable of holding null and being modified?
 
-**Câu 6.** `Set.of("a", "a")` khác `toUnmodifiableSet` xử lý duplicate như thế nào?
+**Question 6.** How does `Set.of("a", "a")` differ from `toUnmodifiableSet` in handling duplicates?
 
-**Câu 7.** Với `Stream.of("a", null, null).distinct()`, gọi `collect(Collectors.toUnmodifiableSet())` có an toàn không?
+**Question 7.** With `Stream.of("a", null, null).distinct()`, is calling `collect(Collectors.toUnmodifiableSet())` safe?
 
-**Câu 8.** Nếu nhiều null được chuyển thành `"unknown"` trước khi collect, trong set có bao nhiêu phần tử `"unknown"`?
+**Question 8.** If multiple nulls are converted to `"unknown"` before collecting, how many `"unknown"` elements are in the set?
 
-**Đáp án:**
+**Answers:**
 
-1. Không trả set; ném `NullPointerException` vì collector nhận null.
-2. Một phần tử `"a"`; duplicates được gộp.
-3. Chưa; cần bảo đảm đầu ra cuối cùng trước collector non-null, có thể lọc hoặc validate sau mapper.
-4. Validation rõ ràng, tránh làm mất dữ liệu không hợp lệ.
-5. Không; đặc tả không bảo đảm kiểu triển khai hay mutability của `toSet`.
-6. `Set.of` ném `IllegalArgumentException` khi nhận phần tử trùng, còn `toUnmodifiableSet` gộp trùng.
-7. Không; `distinct` không loại tất cả null, collector vẫn ném NPE.
-8. Một phần tử `"unknown"` vì Set chỉ giữ một giá trị cho các phần tử bằng nhau.
+1. Returns no set; throws `NullPointerException` because the collector receives null.
+2. One element `"a"`; duplicates are merged.
+3. Not yet; you must ensure the final output reaching the collector is non-null, e.g., filter or validate after the mapper.
+4. Explicit validation, avoiding silent loss of invalid data.
+5. No; the specification guarantees neither implementation class nor mutability for `toSet`.
+6. `Set.of` throws `IllegalArgumentException` on duplicate elements, whereas `toUnmodifiableSet` merges duplicates.
+7. No; `distinct` does not remove all nulls, so the collector still throws NPE.
+8. One `"unknown"` element because a Set keeps only one value for equal elements.
 
-## 12. Tài liệu đặc tả hiện hành
+## 12. Current Specification References
 
 - **Oracle Javadoc `Collectors.toUnmodifiableSet` (Java 26):** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()
-- **Oracle Javadoc `Collectors.toSet` và `toCollection`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
-- **Oracle Javadoc `Set`, `Set.of` và `Set.copyOf`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
+- **Oracle Javadoc `Collectors.toSet` and `toCollection`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
+- **Oracle Javadoc `Set`, `Set.of`, and `Set.copyOf`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
 - **Oracle Java Collections Guide — Unmodifiable Collections:** https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html
-- **Java 10 Javadoc `Collectors.toUnmodifiableSet` (mốc giới thiệu):** https://docs.oracle.com/javase/10/docs/api/java/util/stream/Collectors.html
+- **Java 10 Javadoc `Collectors.toUnmodifiableSet` (introduction milestone):** https://docs.oracle.com/javase/10/docs/api/java/util/stream/Collectors.html
 
-**Ghi nhớ:** `Collectors.toUnmodifiableSet()` **không bỏ qua null**. Nếu bất kỳ phần tử nào đi tới collector là null — ngay từ nguồn hoặc do mapper tạo ra — phép thu thập ném `NullPointerException`. Hãy quyết định **lọc bỏ, thay thế hay báo lỗi** dựa trên hợp đồng dữ liệu, rồi mới thu về một set không sửa được; đừng nhầm null với duplicate hay với thao tác sửa `Set` sau khi tạo.
+**Remember:** `Collectors.toUnmodifiableSet()` **does not skip null**. If any element reaching the collector is null—either from the source or produced by a mapper—collection throws `NullPointerException`. Decide to **drop, replace, or report an error** based on the data contract before collecting into an unmodifiable set; do not confuse null with duplicates or with mutating the `Set` after creation.

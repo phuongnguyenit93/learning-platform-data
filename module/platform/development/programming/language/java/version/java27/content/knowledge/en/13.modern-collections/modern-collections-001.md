@@ -1,19 +1,19 @@
-# Collection, List, Set, Queue, Deque và Map
+# Collection, List, Set, Queue, Deque, and Map
 
-## 1. Tổng quan Java Collections Framework
+## 1. Overview of the Java Collections Framework
 
-**Java Collections Framework (JCF)** là tập hợp các interface, lớp triển khai và thuật toán dùng để lưu trữ, duyệt và thao tác với nhóm đối tượng. Trong Java 27, những hợp đồng quan trọng nhất cho nhu cầu thường ngày gồm **Collection**, **List**, **Set**, **Queue**, **Deque** và **Map**.
+The **Java Collections Framework (JCF)** is a set of interfaces, implementation classes, and algorithms for storing, traversing, and manipulating groups of objects. In Java 27, the most important contracts for everyday needs include **Collection**, **List**, **Set**, **Queue**, **Deque**, and **Map**.
 
-Điểm cốt lõi là **chọn interface theo ý nghĩa dữ liệu**, sau đó mới chọn implementation theo cách truy cập, thứ tự và hiệu năng. Không phải dữ liệu nào “gồm nhiều phần tử” cũng nên lưu trong ArrayList.
+The core principle is to **choose the interface based on the meaning of the data**, and only then choose the implementation based on access patterns, ordering, and performance. Not every piece of data that "contains multiple elements" should be stored in an ArrayList.
 
-- **List**: dãy phần tử theo vị trí; cho phép phần tử trùng lặp.
-- **Set**: tập phần tử duy nhất theo quy tắc bằng nhau.
-- **Queue**: hàng đợi xử lý phần tử theo chính sách cụ thể, thường nhưng không bắt buộc là FIFO.
-- **Deque**: hàng đợi hai đầu; có thể hoạt động như FIFO queue hoặc LIFO stack.
-- **Map**: ánh xạ khóa → giá trị; mỗi khóa xuất hiện tối đa một lần.
-- **Collection**: hợp đồng chung cho phần lớn cấu trúc lưu phần tử, **không** bao gồm Map.
+- **List**: an ordered sequence of elements by position; allows duplicate elements.
+- **Set**: a collection of unique elements according to equality rules.
+- **Queue**: a queue that processes elements according to a specific policy, usually—but not necessarily—FIFO.
+- **Deque**: a double-ended queue; can act as a FIFO queue or a LIFO stack.
+- **Map**: a key → value mapping; each key appears at most once.
+- **Collection**: the general contract for most element-storing structures, **excluding** Map.
 
-Sơ đồ đơn giản hóa quan hệ kế thừa interface:
+Simplified interface inheritance diagram:
 
 ~~~mermaid
 flowchart TD
@@ -32,29 +32,29 @@ flowchart TD
     SM --> SoM["SortedMap<K,V>"]
 ~~~
 
-**SequencedCollection**, **SequencedSet** và **SequencedMap** đã được chuẩn hóa từ Java 21 (JEP 431), nên là API chính thức trong Java 27, không phải preview. Chúng giúp diễn đạt thứ tự duyệt và thao tác đầu/cuối một cách nhất quán. Các interface **SortedSet** và **SortedMap** cũng nằm trong nhánh sequenced tương ứng.
+**SequencedCollection**, **SequencedSet**, and **SequencedMap** were standardized in Java 21 (JEP 431), so they are official APIs in Java 27, not preview features. They express traversal order and head/tail operations consistently. The **SortedSet** and **SortedMap** interfaces also belong to their respective sequenced branches.
 
-**Map không extends Collection** vì nó lưu cặp khóa/giá trị thay vì chỉ lưu các phần tử E. Tuy vậy, Map là một phần quan trọng của Collections Framework và cung cấp các view như **keySet()**, **values()** và **entrySet()**.
+**Map does not extend Collection** because it stores key/value pairs rather than just individual elements `E`. Even so, Map is an essential part of the Collections Framework and provides views such as **keySet()**, **values()**, and **entrySet()**.
 
-## 2. Interface là hợp đồng, implementation quyết định đặc tính
+## 2. Interfaces are contracts; implementations determine characteristics
 
-Cùng một interface có thể có nhiều cách triển khai khác nhau:
+The same interface can have multiple different implementations:
 
-| Interface | Implementation thường dùng | Đặc tính nổi bật |
+| Interface | Common Implementation | Key Characteristics |
 |---|---|---|
-| **List** | **ArrayList** | Duyệt theo chỉ số; truy cập vị trí nhanh, phù hợp danh sách thông thường |
-| **List**, **Deque** | **LinkedList** | Danh sách liên kết hai chiều; hỗ trợ thao tác hai đầu |
-| **Set** | **HashSet** | Không bảo đảm thứ tự duyệt; tra cứu membership hiệu quả trong trường hợp điển hình |
-| **SequencedSet** | **LinkedHashSet** | Giữ thứ tự encounter, thường là thứ tự thêm |
-| **SortedSet** | **TreeSet** | Duyệt theo thứ tự tự nhiên hoặc Comparator |
-| **Queue** | **PriorityQueue** | Lấy phần tử theo độ ưu tiên, không phải FIFO |
-| **Deque** | **ArrayDeque** | Queue/stack hai đầu, không nhận null |
-| **Map** | **HashMap** | Ánh xạ khóa/giá trị, không bảo đảm thứ tự |
-| **SequencedMap** | **LinkedHashMap** | Map có thứ tự encounter và thao tác đầu/cuối |
-| **SortedMap** | **TreeMap** | Map được sắp theo khóa |
-| **Concurrent Map** | **ConcurrentHashMap** | Hỗ trợ truy cập đồng thời với các bảo đảm riêng |
+| **List** | **ArrayList** | Indexed access; fast positional lookup, suited for general lists |
+| **List**, **Deque** | **LinkedList** | Doubly linked list; supports operations at both ends |
+| **Set** | **HashSet** | No guaranteed iteration order; efficient membership lookup in typical cases |
+| **SequencedSet** | **LinkedHashSet** | Preserves encounter order, usually insertion order |
+| **SortedSet** | **TreeSet** | Iterates in natural order or by Comparator |
+| **Queue** | **PriorityQueue** | Retrieves elements by priority, not FIFO |
+| **Deque** | **ArrayDeque** | Double-ended queue/stack; does not accept null |
+| **Map** | **HashMap** | Key/value mapping, no guaranteed order |
+| **SequencedMap** | **LinkedHashMap** | Map with encounter order and head/tail operations |
+| **SortedMap** | **TreeMap** | Map sorted by key |
+| **Concurrent Map** | **ConcurrentHashMap** | Supports concurrent access with specific guarantees |
 
-Nên khai báo biến bằng interface phù hợp nhất khi code không phụ thuộc chi tiết triển khai:
+Declare variables using the most appropriate interface when the code does not depend on implementation details:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -64,26 +64,26 @@ Deque<String> history = new ArrayDeque<>();
 Map<String, Integer> stock = new HashMap<>();
 ~~~
 
-Nếu nghiệp vụ yêu cầu thứ tự cụ thể, hãy biểu diễn nhu cầu đó bằng kiểu hoặc hợp đồng rõ ràng. Ví dụ, dùng **SequencedMap** và **LinkedHashMap** khi muốn xử lý mục đầu/cuối của một bảng ánh xạ có thứ tự, thay vì dựa vào thứ tự ngẫu nhiên của HashMap.
+If business logic requires a specific order, express that requirement with an explicit type or contract. For example, use **SequencedMap** and **LinkedHashMap** when you want to operate on the first/last entries of an ordered map, rather than relying on the arbitrary order of a HashMap.
 
-## 3. Collection: hợp đồng chung cho tập phần tử
+## 3. Collection: the common contract for element groups
 
-**Collection<E>** mô tả một nhóm phần tử kiểu E. Những thao tác thường dùng:
+**Collection<E>** describes a group of elements of type `E`. Commonly used operations:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| **size()**, **isEmpty()** | Đếm phần tử, kiểm tra rỗng |
-| **contains(value)** | Kiểm tra một phần tử có trong collection |
-| **add(value)** | Thử thêm phần tử; là thao tác tùy chọn theo implementation |
-| **remove(value)** | Xóa một phần tử bằng điều kiện bằng nhau |
-| **addAll(other)** | Thêm các phần tử từ collection khác |
-| **containsAll(other)** | Kiểm tra chứa toàn bộ phần tử của collection khác |
-| **removeIf(predicate)** | Xóa phần tử thỏa điều kiện nếu hỗ trợ |
-| **iterator()**, **forEach(...)** | Duyệt phần tử |
-| **stream()** | Tạo stream để xử lý theo pipeline |
-| **toArray(...)** | Xuất dữ liệu sang array |
+| **size()**, **isEmpty()** | Count elements, check if empty |
+| **contains(value)** | Check whether an element is in the collection |
+| **add(value)** | Attempt to add an element; optional operation depending on implementation |
+| **remove(value)** | Remove an element by equality |
+| **addAll(other)** | Add elements from another collection |
+| **containsAll(other)** | Check whether all elements of another collection are contained |
+| **removeIf(predicate)** | Remove elements matching a condition if supported |
+| **iterator()**, **forEach(...)** | Traverse elements |
+| **stream()** | Create a stream for pipeline processing |
+| **toArray(...)** | Export data to an array |
 
-Ví dụ:
+Example:
 
 ~~~java
 Collection<String> events = new ArrayList<>();
@@ -99,34 +99,34 @@ events.removeIf("created"::equals);
 System.out.println(events);                  // [paid]
 ~~~
 
-Ở ví dụ này, đối tượng thật là ArrayList nên cho phép trùng lặp và có thứ tự. Nhưng **Collection** nói chung **không hứa** hai đặc tính đó; chỉ riêng implementation hoặc interface con mới định nghĩa chúng.
+In this example, the actual object is an ArrayList, so it allows duplicates and is ordered. However, **Collection** in general **does not promise** either property; only specific implementations or subinterfaces define them.
 
-Các thao tác sửa đổi trong Collection có thể là **optional operations**. Một collection unmodifiable có quyền ném **UnsupportedOperationException** khi được yêu cầu sửa, kể cả với một số thao tác trông như không thay đổi nội dung. Không nên mặc định mọi Collection đều mutable.
+Modification operations on Collection may be **optional operations**. An unmodifiable collection is allowed to throw **UnsupportedOperationException** when asked to modify, even for operations that appear not to change the contents. Never assume every Collection is mutable.
 
-## 4. Generics giúp giới hạn kiểu phần tử
+## 4. Generics restrict element types
 
-Java collections thường dùng **generics** để kiểm tra kiểu tại thời điểm biên dịch:
+Java collections commonly use **generics** for compile-time type checking:
 
 ~~~java
 List<String> cities = new ArrayList<>();
 
 cities.add("Ha Noi");
 cities.add("Da Nang");
-// cities.add(42); // Lỗi biên dịch: Integer không phải String
+// cities.add(42); // Compile error: Integer is not a String
 
 String first = cities.getFirst();
 ~~~
 
-Generics giảm nhu cầu ép kiểu và làm rõ hợp đồng dữ liệu. Không nên sử dụng **raw List**, **raw Map** trong mã mới vì mất kiểm tra kiểu tĩnh và dễ dẫn đến ClassCastException ở nơi khác.
+Generics reduce the need for casts and make data contracts explicit. Avoid using **raw List** or **raw Map** in new code because it loses static type checking and easily leads to ClassCastException elsewhere.
 
-Sự bất biến của tham số generic (*invariance*) rất quan trọng:
+The invariance of generic type parameters (*invariance*) is important:
 
 ~~~java
 List<Integer> integers = new ArrayList<>();
-// List<Number> numbers = integers; // Không hợp lệ
+// List<Number> numbers = integers; // Invalid
 ~~~
 
-Nếu chỉ cần đọc như Number, có thể dùng wildcard **? extends Number**:
+If you only need to read elements as Number, you can use the wildcard **? extends Number**:
 
 ~~~java
 static double sum(Collection<? extends Number> values) {
@@ -138,7 +138,7 @@ static double sum(Collection<? extends Number> values) {
 }
 ~~~
 
-Nếu API chủ yếu **ghi** các giá trị Integer vào đích, dùng **? super Integer** khi phù hợp:
+If an API primarily **writes** Integer values into a target, use **? super Integer** where appropriate:
 
 ~~~java
 static void addDefaults(Collection<? super Integer> target) {
@@ -147,11 +147,11 @@ static void addDefaults(Collection<? super Integer> target) {
 }
 ~~~
 
-Quy tắc ghi nhớ thường dùng: **PECS — Producer Extends, Consumer Super**. Đây là hướng dẫn về khả năng đọc/ghi trong generic API, không phải quy tắc bắt buộc cho mọi biến collection.
+A common mnemonic rule: **PECS — Producer Extends, Consumer Super**. This is a guide for read/write capability in generic APIs, not a mandatory rule for every collection variable.
 
-## 5. List: thứ tự và vị trí có ý nghĩa
+## 5. List: order and position carry meaning
 
-**List<E>** là dãy phần tử có thứ tự theo chỉ số, bắt đầu từ 0. Nó cho phép trùng lặp. Phần tử tại vị trí nào là một phần của ý nghĩa dữ liệu: bước trong quy trình, hàng trên bảng, lịch sử sự kiện, danh sách ưu tiên thủ công.
+**List<E>** is a sequence of elements ordered by zero-based index. It allows duplicates. Which element sits at which position is part of the data's meaning: steps in a workflow, rows in a table, event history, or a manually prioritized list.
 
 ~~~java
 List<String> phases = new ArrayList<>(List.of("design", "test"));
@@ -166,14 +166,14 @@ System.out.println(phases.get(1));      // implement
 System.out.println(phases.indexOf("test")); // 2
 ~~~
 
-Những API quan trọng:
+Important APIs:
 
-- **get(index)**, **set(index, value)**: đọc/đổi phần tử theo vị trí.
-- **add(index, value)**, **remove(index)**: thêm/xóa tại vị trí.
-- **indexOf(value)**, **lastIndexOf(value)**: tìm vị trí theo quy tắc equals.
-- **subList(from, to)**: view của một đoạn danh sách; giới hạn trên **to** là exclusive.
-- **sort(comparator)** và **replaceAll(operator)**: cập nhật nội dung nếu List hỗ trợ sửa.
-- **getFirst()**, **getLast()**, **addFirst()**, **addLast()**: API thống nhất từ Java 21 qua SequencedCollection.
+- **get(index)**, **set(index, value)**: read/replace an element by position.
+- **add(index, value)**, **remove(index)**: insert/remove at a position.
+- **indexOf(value)**, **lastIndexOf(value)**: find position by equals rules.
+- **subList(from, to)**: a view of a slice of the list; the upper bound **to** is exclusive.
+- **sort(comparator)** and **replaceAll(operator)**: update contents if the List supports modification.
+- **getFirst()**, **getLast()**, **addFirst()**, **addLast()**: unified APIs since Java 21 via SequencedCollection.
 
 ~~~java
 List<String> pipeline = new ArrayList<>(List.of("build", "test"));
@@ -185,11 +185,11 @@ System.out.println(pipeline.getLast());  // release
 System.out.println(pipeline.reversed()); // [release, test, build, checkout]
 ~~~
 
-**ArrayList** thường là lựa chọn mặc định tốt cho List cần truy cập theo chỉ số. **LinkedList** có thể dùng như List lẫn Deque, nhưng với nhiều bài toán danh sách thông thường, cấu trúc dựa trên mảng của ArrayList đơn giản và có locality tốt hơn. Không nên chuyển sang LinkedList chỉ vì nghĩ rằng mọi thao tác thêm/xóa của nó luôn nhanh: tìm đúng vị trí bằng chỉ số vẫn cần duyệt các nút.
+**ArrayList** is usually a good default choice for a List needing indexed access. **LinkedList** can be used as both a List and a Deque, but for many ordinary list problems, ArrayList's array-backed structure is simpler and has better locality. Do not switch to LinkedList merely thinking all its insertions/removals are always fast: finding a position by index still requires traversing nodes.
 
-## 6. Set: tính duy nhất thay vì vị trí
+## 6. Set: uniqueness instead of position
 
-**Set<E>** không chứa hai phần tử được coi là bằng nhau theo hợp đồng **equals**. Thêm phần tử đã có không làm tăng số lượng:
+**Set<E>** contains no two elements considered equal under the **equals** contract. Adding an element that is already present does not increase the count:
 
 ~~~java
 Set<String> permissions = new HashSet<>();
@@ -202,7 +202,7 @@ System.out.println(permissions.size()); // 2
 System.out.println(addedAgain);         // false
 ~~~
 
-Không được dựa vào thứ tự hiển thị của **HashSet**. Nếu cần duyệt theo thứ tự thêm, dùng **LinkedHashSet**; nếu cần sắp xếp theo Comparator, dùng **TreeSet**.
+Do not rely on the display order of **HashSet**. If you need to iterate in insertion order, use **LinkedHashSet**; if you need sorting by a Comparator, use **TreeSet**.
 
 ~~~java
 Set<String> unordered = new HashSet<>(List.of("beta", "alpha", "gamma"));
@@ -214,23 +214,23 @@ System.out.println(insertionOrdered); // [beta, alpha, gamma]
 System.out.println(sorted);           // [alpha, beta, gamma]
 ~~~
 
-Hai Set chứa cùng các phần tử được xem là bằng nhau mà không cần cùng thứ tự duyệt. Tuy nhiên, với **TreeSet**, quan hệ duy nhất dựa trên kết quả so sánh của Comparator hoặc thứ tự tự nhiên. Nên bảo đảm Comparator phù hợp với equals khi cần tuân thủ đầy đủ hợp đồng Set trong các ngữ cảnh thay thế implementation.
+Two Sets containing the same elements are considered equal without needing the same iteration order. However, with **TreeSet**, uniqueness is based on the comparison result of the Comparator or natural ordering. Ensure the Comparator is consistent with equals when full adherence to the Set contract is needed across implementation substitutions.
 
-**Khi nào dùng Set?** Kiểm tra membership, loại phần tử trùng, quản lý quyền, danh sách mã định danh duy nhất. Nếu thứ tự và số lần xuất hiện có ý nghĩa, List mới là mô hình đúng.
+**When to use Set?** Membership checks, deduplication, managing permissions, lists of unique identifiers. If order and occurrence counts matter, List is the right model.
 
-## 7. Queue: hợp đồng hàng đợi
+## 7. Queue: the queue contract
 
-**Queue<E>** dành cho các phần tử đang chờ được xử lý. Chính sách chọn phần tử có thể là FIFO, độ ưu tiên hoặc một chính sách khác do implementation quy định.
+**Queue<E>** is for elements waiting to be processed. The selection policy may be FIFO, priority, or another policy defined by the implementation.
 
-Các cặp phương thức cần phân biệt:
+Method pairs to distinguish:
 
-| Mục đích | Báo lỗi bằng ngoại lệ | Trả giá trị đặc biệt |
+| Purpose | Throws Exception on Failure | Returns Special Value |
 |---|---|---|
-| Thêm phần tử | **add(e)** | **offer(e)** |
-| Lấy và xóa phần tử đầu | **remove()** | **poll()** |
-| Xem nhưng không xóa phần tử đầu | **element()** | **peek()** |
+| Insert element | **add(e)** | **offer(e)** |
+| Retrieve and remove head | **remove()** | **poll()** |
+| Inspect without removing head | **element()** | **peek()** |
 
-Với hàng đợi giới hạn dung lượng, **offer(e)** có thể trả **false** khi không nhận thêm phần tử; **add(e)** có thể ném **IllegalStateException**. Khi hàng đợi rỗng, **poll()/peek()** trả **null**, còn **remove()/element()** ném **NoSuchElementException**.
+For capacity-bounded queues, **offer(e)** may return **false** when it cannot accept more elements; **add(e)** may throw **IllegalStateException**. When the queue is empty, **poll()/peek()** return **null**, whereas **remove()/element()** throw **NoSuchElementException**.
 
 ~~~java
 Queue<String> jobs = new ArrayDeque<>();
@@ -238,13 +238,13 @@ Queue<String> jobs = new ArrayDeque<>();
 jobs.offer("job-1");
 jobs.offer("job-2");
 
-System.out.println(jobs.peek()); // job-1, chưa xóa
-System.out.println(jobs.poll()); // job-1, đã xóa
+System.out.println(jobs.peek()); // job-1, not removed
+System.out.println(jobs.poll()); // job-1, removed
 System.out.println(jobs.poll()); // job-2
 System.out.println(jobs.poll()); // null
 ~~~
 
-Ví dụ trên hoạt động FIFO vì **ArrayDeque** duy trì thứ tự thêm vào cuối và lấy từ đầu. Không phải Queue nào cũng FIFO: **PriorityQueue** chọn phần tử theo thứ tự ưu tiên.
+The example above behaves as FIFO because **ArrayDeque** maintains appending at the tail and removing from the head. Not every Queue is FIFO: **PriorityQueue** selects elements by priority order.
 
 ~~~java
 Queue<Integer> priorities = new PriorityQueue<>();
@@ -258,15 +258,15 @@ System.out.println(priorities.poll()); // 20
 System.out.println(priorities.poll()); // 30
 ~~~
 
-**PriorityQueue không cam kết iterator duyệt theo thứ tự ưu tiên.** Muốn xử lý có thứ tự, hãy lấy lần lượt bằng **poll()** hoặc dùng một cấu trúc sorted phù hợp với mục đích.
+**PriorityQueue does not guarantee that its iterator traverses in priority order.** To process elements in order, retrieve them one by one with **poll()** or use a sorted structure suited to the purpose.
 
-## 8. Deque: thao tác ở cả hai đầu
+## 8. Deque: operations at both ends
 
-**Deque<E>** (double-ended queue) hỗ trợ thêm, đọc và xóa ở đầu lẫn cuối. Nó có thể biểu diễn:
+**Deque<E>** (double-ended queue) supports adding, reading, and removing at both the head and tail. It can represent:
 
-- **FIFO queue**: **addLast/offerLast** và **removeFirst/pollFirst**.
-- **LIFO stack**: **push** và **pop**, hoặc **addFirst** và **removeFirst**.
-- **Hàng đợi hai đầu**: thêm và xóa ở cả hai phía theo luật nghiệp vụ.
+- **FIFO queue**: **addLast/offerLast** and **removeFirst/pollFirst**.
+- **LIFO stack**: **push** and **pop**, or **addFirst** and **removeFirst**.
+- **Double-ended queue**: adding and removing at both ends according to business rules.
 
 ~~~java
 Deque<String> queue = new ArrayDeque<>();
@@ -280,7 +280,7 @@ System.out.println(queue.removeFirst()); // A
 System.out.println(queue.removeFirst()); // B
 ~~~
 
-Dùng Deque như stack:
+Using a Deque as a stack:
 
 ~~~java
 Deque<String> actions = new ArrayDeque<>();
@@ -292,13 +292,13 @@ System.out.println(actions.pop());  // edit
 System.out.println(actions.peek()); // open
 ~~~
 
-Trong Java hiện đại, **ArrayDeque** là lựa chọn phù hợp cho phần lớn stack/queue đơn luồng. Không nên lựa chọn lớp **Stack** cũ để xây dựng stack mới khi Deque cung cấp hợp đồng rõ hơn và phù hợp với cách thiết kế collection hiện tại.
+In modern Java, **ArrayDeque** is the appropriate choice for most single-threaded stacks/queues. Do not choose the legacy **Stack** class for new stacks when Deque provides a clearer contract that fits modern collection design.
 
-**ArrayDeque không chấp nhận null**. Quy ước này rất quan trọng vì nhiều thao tác Deque trả null để biểu thị trạng thái rỗng. Khi đọc giá trị, dùng **pollFirst()** nếu rỗng là trường hợp bình thường, hoặc **removeFirst()** nếu rỗng là vi phạm bất biến.
+**ArrayDeque does not accept null**. This convention is important because many Deque operations return null to indicate an empty state. When reading values, use **pollFirst()** if empty is a normal case, or **removeFirst()** if empty violates an invariant.
 
-## 9. Map: ánh xạ khóa sang giá trị
+## 9. Map: mapping keys to values
 
-**Map<K,V>** lưu các cặp key/value. Mỗi khóa chỉ xuất hiện một lần; việc gọi **put** với khóa đã tồn tại sẽ thay giá trị cũ.
+**Map<K,V>** stores key/value pairs. Each key appears only once; calling **put** with an existing key replaces the old value.
 
 ~~~java
 Map<String, Integer> inventory = new HashMap<>();
@@ -312,21 +312,21 @@ System.out.println(inventory.get("PEN"));   // 12
 System.out.println(inventory.get("MISSING")); // null
 ~~~
 
-Các API thường dùng:
+Commonly used APIs:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| **put(key, value)** | Thêm hoặc thay ánh xạ |
-| **get(key)** | Lấy giá trị; có thể trả null |
-| **containsKey(key)** | Kiểm tra sự tồn tại của khóa |
-| **getOrDefault(key, fallback)** | Lấy giá trị hoặc dự phòng khi không có ánh xạ |
-| **putIfAbsent(key, value)** | Thêm khi chưa có ánh xạ phù hợp |
-| **computeIfAbsent(key, fn)** | Tính giá trị khi khóa chưa có giá trị không null |
-| **merge(key, value, fn)** | Thêm hoặc kết hợp với giá trị cũ |
-| **remove(key)** | Xóa ánh xạ |
-| **keySet()**, **values()**, **entrySet()** | Xem khóa, giá trị, cặp ánh xạ |
+| **put(key, value)** | Insert or replace a mapping |
+| **get(key)** | Retrieve the value; may return null |
+| **containsKey(key)** | Check for key existence |
+| **getOrDefault(key, fallback)** | Retrieve value or fallback when no mapping exists |
+| **putIfAbsent(key, value)** | Insert if no suitable mapping exists yet |
+| **computeIfAbsent(key, fn)** | Compute value when key does not yet have a non-null value |
+| **merge(key, value, fn)** | Insert or combine with existing value |
+| **remove(key)** | Remove mapping |
+| **keySet()**, **values()**, **entrySet()** | View keys, values, or mapping pairs |
 
-Ví dụ đếm số lần xuất hiện:
+Example counting occurrences:
 
 ~~~java
 Map<String, Integer> counts = new HashMap<>();
@@ -338,13 +338,13 @@ for (String word : List.of("java", "sql", "java", "java")) {
 System.out.println(counts.get("java")); // 3
 ~~~
 
-Khi cần phân biệt khóa **không tồn tại** với khóa **đã tồn tại nhưng giá trị null**, dùng **containsKey**. **get(key) == null** không đủ để phân biệt hai trường hợp trên ở những implementation cho phép null như HashMap.
+When you need to distinguish a **non-existent** key from a key that **exists with a null value**, use **containsKey**. Checking **get(key) == null** is not sufficient to distinguish those two cases in implementations that allow null, such as HashMap.
 
-**Map không có thứ tự duyệt chung.** HashMap không bảo đảm thứ tự; LinkedHashMap có encounter order; TreeMap sắp theo khóa. Nếu thứ tự là một phần của hợp đồng đầu ra, hãy chọn implementation phù hợp ngay từ đầu.
+**Map has no general iteration order.** HashMap guarantees no order; LinkedHashMap has encounter order; TreeMap sorts by key. If order is part of the output contract, choose the right implementation from the start.
 
-## 10. Duyệt Map đúng cách
+## 10. Iterating over a Map properly
 
-Duyệt cặp key/value qua **entrySet()** thường là cách tự nhiên nhất:
+Iterating key/value pairs via **entrySet()** is usually the most natural approach:
 
 ~~~java
 Map<String, Integer> stock = new LinkedHashMap<>();
@@ -356,7 +356,7 @@ for (Map.Entry<String, Integer> entry : stock.entrySet()) {
 }
 ~~~
 
-Hoặc dùng **forEach**:
+Or using **forEach**:
 
 ~~~java
 stock.forEach((sku, quantity) ->
@@ -364,21 +364,21 @@ stock.forEach((sku, quantity) ->
 );
 ~~~
 
-Các collection trả về từ **keySet()**, **values()** và **entrySet()** thông thường là **view** của Map gốc. Xóa phần tử qua một số view được hỗ trợ sẽ tác động đến Map. Tuy nhiên, không phải view nào cũng cho phép mọi thao tác thêm/sửa, và việc thay đổi Map trong lúc duyệt có thể gây hành vi không được hỗ trợ.
+The collections returned by **keySet()**, **values()**, and **entrySet()** are normally **views** of the underlying Map. Removing elements through supported views affects the Map. However, not every view supports all add/modify operations, and modifying the Map during iteration can cause unsupported behavior.
 
-Nếu cần danh sách khóa độc lập tại thời điểm hiện tại, tạo bản sao rõ ràng:
+If you need an independent list of keys at the current point in time, make an explicit copy:
 
 ~~~java
 List<String> snapshotKeys = List.copyOf(stock.keySet());
 ~~~
 
-Lưu ý: **List.copyOf** giữ encounter order của đầu vào Collection khi tạo danh sách, nhưng chỉ có thứ tự có ý nghĩa nếu collection nguồn có thứ tự xác định. **HashMap.keySet()** không tự trở thành một danh sách có thứ tự ổn định chỉ vì được sao chép.
+Note: **List.copyOf** preserves the encounter order of the input Collection when creating the list, but the order is only meaningful if the source collection has a defined order. **HashMap.keySet()** does not magically become a stably ordered list merely by being copied.
 
-## 11. Sequenced Collections: API đầu/cuối và đảo chiều
+## 11. Sequenced Collections: head/tail APIs and reversal
 
-Từ Java 21, **SequencedCollection<E>** bổ sung hợp đồng cho một collection có **encounter order** được xác định. Các thao tác bao gồm **getFirst**, **getLast**, **addFirst**, **addLast**, **removeFirst**, **removeLast** và **reversed**. Các thao tác sửa là tùy chọn, nên có thể ném **UnsupportedOperationException** ở collection không cho sửa đổi.
+Since Java 21, **SequencedCollection<E>** adds a contract for a collection with a defined **encounter order**. Operations include **getFirst**, **getLast**, **addFirst**, **addLast**, **removeFirst**, **removeLast**, and **reversed**. Modification operations are optional and may throw **UnsupportedOperationException** on unmodifiable collections.
 
-**SequencedSet<E>** kết hợp tính duy nhất của Set với thứ tự encounter. **SequencedMap<K,V>** bổ sung các thao tác liên quan đến entry đầu/cuối và view đảo chiều cho Map.
+**SequencedSet<E>** combines the uniqueness of a Set with encounter order. **SequencedMap<K,V>** adds operations related to the first/last entries and a reversed view for Map.
 
 ~~~java
 SequencedSet<String> stages = new LinkedHashSet<>();
@@ -392,14 +392,14 @@ System.out.println(stages.getLast());  // deploy
 System.out.println(stages.reversed()); // [deploy, test, compile]
 ~~~
 
-Với LinkedHashSet, **addFirst** hoặc **addLast** có thể đặt lại vị trí encounter của một phần tử đã có mà không làm Set chứa bản sao trùng lặp:
+With LinkedHashSet, **addFirst** or **addLast** can reposition an existing element in encounter order without introducing duplicates into the Set:
 
 ~~~java
 stages.addFirst("deploy");
 System.out.println(stages); // [deploy, compile, test]
 ~~~
 
-Với Map có thứ tự:
+With an ordered Map:
 
 ~~~java
 SequencedMap<String, Integer> ranking = new LinkedHashMap<>();
@@ -416,13 +416,13 @@ System.out.println(ranking.sequencedKeySet());
 // [carol, alice, bob]
 ~~~
 
-**reversed() trả về view đảo thứ tự, không phải bản sao độc lập.** Việc thay đổi qua view, nếu được hỗ trợ, có thể ghi ngược vào collection gốc. Không dùng reversed view như một snapshot bất biến. Nếu cần một bản sao theo thứ tự đảo ở một thời điểm, tạo collection mới từ view và lựa chọn chính sách mutability rõ ràng.
+**reversed() returns a reverse-ordered view, not an independent copy.** Modifications through the view, if supported, may write back to the original collection. Do not use a reversed view as an immutable snapshot. If you need a point-in-time reversed copy, create a new collection from the view and choose an explicit mutability policy.
 
-Lưu ý thêm: thứ tự **encounter** không nhất thiết là thứ tự **sort**. LinkedHashSet duy trì thứ tự chèn hoặc được sắp lại tường minh; TreeSet duy trì thứ tự theo Comparator.
+Additional note: **encounter** order is not necessarily **sorted** order. LinkedHashSet maintains insertion order or explicit repositioning; TreeSet maintains order according to a Comparator.
 
-## 12. SortedSet và SortedMap: thứ tự do Comparator quyết định
+## 12. SortedSet and SortedMap: order determined by Comparator
 
-**TreeSet** và **TreeMap** duy trì một thứ tự có cấu trúc dựa trên thứ tự tự nhiên hoặc Comparator.
+**TreeSet** and **TreeMap** maintain a structured order based on natural ordering or a Comparator.
 
 ~~~java
 NavigableSet<Integer> scores = new TreeSet<>();
@@ -436,7 +436,7 @@ System.out.println(scores.last());    // 95
 System.out.println(scores.ceiling(81)); // 95
 ~~~
 
-Với khóa của Map:
+For Map keys:
 
 ~~~java
 NavigableMap<String, Integer> ranks =
@@ -448,41 +448,41 @@ ranks.put("beta", 2);
 System.out.println(ranks.firstKey()); // beta
 ~~~
 
-Các cấu trúc sorted đặc biệt hữu ích khi cần tìm phần tử gần nhất, truy vấn khoảng giá trị hoặc xuất dữ liệu có thứ tự. Đổi lại, những phép tìm kiếm/cập nhật thông thường có chi phí bậc **O(log n)**, khác với chi phí trung bình gần **O(1)** của các hash-based collections khi các giả định về hash hợp lệ.
+Sorted structures are especially useful when you need to find nearest elements, perform range queries, or output ordered data. In exchange, ordinary lookups/updates cost **O(log n)**, unlike the typical near-**O(1)** average cost of hash-based collections when hashing assumptions hold.
 
-Comparator trong TreeSet/TreeMap quyết định khi nào hai khóa/phần tử được xem là trùng nhau theo thứ tự so sánh (**compare(a,b) == 0**). Nếu Comparator không nhất quán với equals, hành vi vẫn tuân theo thứ tự đã chọn nhưng có thể gây bất ngờ khi sử dụng chúng như Set/Map theo hợp đồng equals thông thường.
+The Comparator in TreeSet/TreeMap determines when two keys/elements are considered duplicates in comparison order (**compare(a,b) == 0**). If the Comparator is inconsistent with equals, behavior still follows the chosen ordering but may surprise callers when used as a Set/Map under standard equals contracts.
 
-## 13. Chọn implementation theo hiệu năng thực tế
+## 13. Choosing an implementation by practical performance
 
-Bảng dưới đây mô tả đặc tính **điển hình**, không phải cam kết tuyệt đối cho mọi phân bố dữ liệu, kích thước hoặc môi trường chạy.
+The table below describes **typical** characteristics, not absolute guarantees across every data distribution, size, or runtime environment.
 
-| Implementation | Truy cập/tìm kiếm | Thêm/xóa | Khi phù hợp |
+| Implementation | Access / Lookup | Insert / Remove | When Appropriate |
 |---|---|---|---|
-| **ArrayList** | get(index) O(1) | Thêm cuối amortized O(1); chèn/xóa giữa O(n) | Danh sách chủ yếu duyệt và đọc theo chỉ số |
-| **LinkedList** | get(index) O(n) | Thao tác đầu/cuối O(1) | Cần List + Deque trong một cấu trúc, có lý do rõ ràng |
-| **ArrayDeque** | Không hỗ trợ get(index) | Thêm/xóa hai đầu amortized O(1) | Stack hoặc FIFO queue đơn luồng |
-| **HashSet** | contains trung bình gần O(1) | add/remove trung bình gần O(1) | Tập phần tử duy nhất, không cần thứ tự |
-| **LinkedHashSet** | Tương tự hash-based Set | Thêm/xóa thông thường gần O(1) | Tập duy nhất có encounter order |
-| **TreeSet** | contains O(log n) | add/remove O(log n) | Tập có thứ tự và truy vấn khoảng |
-| **HashMap** | get/containsKey trung bình gần O(1) | put/remove trung bình gần O(1) | Tra cứu khóa, không cần thứ tự |
-| **LinkedHashMap** | Tương tự hash-based Map | put/remove thông thường gần O(1) | Map cần thứ tự encounter |
-| **TreeMap** | get O(log n) | put/remove O(log n) | Map cần sắp xếp theo khóa |
-| **PriorityQueue** | peek O(1) | offer/poll O(log n) | Xử lý theo độ ưu tiên |
+| **ArrayList** | get(index) O(1) | Append amortized O(1); middle insert/remove O(n) | Lists primarily iterated and read by index |
+| **LinkedList** | get(index) O(n) | Head/tail ops O(1) | Need List + Deque in one structure, with clear justification |
+| **ArrayDeque** | Does not support get(index) | Head/tail add/remove amortized O(1) | Single-threaded stack or FIFO queue |
+| **HashSet** | contains average near O(1) | add/remove average near O(1) | Unique elements, no order needed |
+| **LinkedHashSet** | Similar to hash-based Set | Normal add/remove near O(1) | Unique set with encounter order |
+| **TreeSet** | contains O(log n) | add/remove O(log n) | Ordered set and range queries |
+| **HashMap** | get/containsKey average near O(1) | put/remove average near O(1) | Key lookup, no order needed |
+| **LinkedHashMap** | Similar to hash-based Map | Normal put/remove near O(1) | Map needing encounter order |
+| **TreeMap** | get O(log n) | put/remove O(log n) | Map sorted by keys |
+| **PriorityQueue** | peek O(1) | offer/poll O(log n) | Priority-based processing |
 
-**Không suy ra lựa chọn tối ưu chỉ từ Big-O.** Bộ nhớ, locality, số phần tử, cách duyệt, tần suất cập nhật và chi phí của **hashCode/equals/Comparator** đều quan trọng. Ví dụ, ArrayList thường đơn giản và nhanh trong nhiều bài toán mà LinkedList có vẻ hấp dẫn trên lý thuyết.
+**Do not deduce the optimal choice solely from Big-O.** Memory, locality, element count, traversal patterns, update frequency, and the cost of **hashCode/equals/Comparator** all matter. For example, ArrayList is often simpler and faster in many problems where LinkedList looks appealing on paper.
 
-Nếu biết trước số phần tử dự kiến lớn, có thể chọn capacity phù hợp cho một số cấu trúc như **new ArrayList<>(expectedSize)** hoặc **HashMap.newHashMap(expectedMappings)** (API có từ Java 19). Capacity là gợi ý phân bổ, không phải giới hạn cứng số phần tử.
+If a large expected element count is known upfront, you can pick a suitable capacity for certain structures such as **new ArrayList<>(expectedSize)** or **HashMap.newHashMap(expectedMappings)** (available since Java 19). Capacity is an allocation hint, not a hard cap on element count.
 
-## 14. Mutable, unmodifiable và immutable không giống nhau
+## 14. Mutable, unmodifiable, and immutable are not the same
 
-Một vấn đề thường gặp trong thiết kế API là phân biệt **không cho sửa collection** với **dữ liệu hoàn toàn bất biến**.
+A common API design issue is distinguishing **disallowing collection modification** from **completely immutable data**.
 
 ~~~java
 List<String> fixed = List.of("A", "B");
 // fixed.add("C"); // UnsupportedOperationException
 ~~~
 
-Các factory **List.of**, **Set.of** và **Map.of** trả về collection/map unmodifiable. Chúng không cho phép null. **Set.of** từ chối phần tử trùng khi tạo; **Map.of** từ chối khóa trùng. Thứ tự duyệt của **Set.of** và **Map.of** không được cam kết.
+The **List.of**, **Set.of**, and **Map.of** factories return unmodifiable collections/maps. They disallow null. **Set.of** rejects duplicate elements at creation; **Map.of** rejects duplicate keys. Iteration order of **Set.of** and **Map.of** is not guaranteed.
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A", "B"));
@@ -496,9 +496,9 @@ System.out.println(snapshot); // [A, B]
 System.out.println(liveView); // [A, B, C]
 ~~~
 
-**List.copyOf** cho một danh sách unmodifiable không phản ánh các thay đổi cấu trúc sau đó của nguồn. **Collections.unmodifiableList** là một **view** không cho sửa qua nó, nhưng vẫn có thể phản ánh thay đổi từ danh sách nền.
+**List.copyOf** gives an unmodifiable list that does not reflect subsequent structural changes to the source. **Collections.unmodifiableList** is a **view** that disallows modification through itself, yet still reflects changes from the backing list.
 
-Các collection unmodifiable vẫn có thể chứa **đối tượng mutable**:
+Unmodifiable collections can still contain **mutable objects**:
 
 ~~~java
 record Ticket(String id, List<String> notes) {}
@@ -511,19 +511,19 @@ mutableNotes.add("updated");
 System.out.println(tickets.getFirst().notes()); // [updated]
 ~~~
 
-Để đạt tính bất biến sâu hơn, cần kiểm soát cả các phần tử/thành phần lồng nhau, thường qua record constructor kiểm tra và tạo bản sao phù hợp. **List.copyOf** chỉ sao chụp cấu trúc bên ngoài, không clone các phần tử.
+To achieve deeper immutability, you must also control nested elements/components, usually via a record constructor that validates and creates appropriate copies. **List.copyOf** only snapshots the outer structure; it does not clone the elements.
 
-## 15. Bảo đảm thứ tự, equality và hashCode
+## 15. Ordering guarantees, equality, and hashCode
 
-Một collection có thể **có thứ tự** hoặc **không cam kết thứ tự**. Đặc tính này ảnh hưởng đến việc serialize JSON, ghi log, tính checksum, làm test snapshot và giao tiếp với dịch vụ khác.
+A collection may **be ordered** or **guarantee no order**. This property affects JSON serialization, logging, checksum calculation, snapshot tests, and communication with other services.
 
-- **List** so sánh bằng nhau theo **thứ tự và phần tử tại từng vị trí**.
-- **Set** so sánh dựa trên **tập phần tử**, không dựa trên thứ tự duyệt.
-- **Map** so sánh dựa trên **các ánh xạ khóa/giá trị**, không dựa trên thứ tự duyệt.
-- **HashSet/HashMap** không hứa thứ tự ổn định qua các lần chạy hoặc thay đổi cấu trúc.
-- **LinkedHashSet/LinkedHashMap** có encounter order; TreeSet/TreeMap có thứ tự sort.
+- **List** compares equality by **order and element at each position**.
+- **Set** compares based on **element membership**, not iteration order.
+- **Map** compares based on **key/value mappings**, not iteration order.
+- **HashSet/HashMap** promise no stable order across runs or structural changes.
+- **LinkedHashSet/LinkedHashMap** have encounter order; TreeSet/TreeMap have sorted order.
 
-Nếu dùng object làm phần tử trong HashSet hoặc khóa trong HashMap, **equals** và **hashCode** phải tuân thủ hợp đồng nhất quán. Không nên sửa các field tham gia tính equals/hashCode khi object vẫn đang nằm trong hash-based Set/Map.
+If you use an object as an element in a HashSet or a key in a HashMap, **equals** and **hashCode** must obey a consistent contract. Do not mutate fields participating in equals/hashCode while the object is inside a hash-based Set/Map.
 
 ~~~java
 record UserId(String value) {}
@@ -534,30 +534,30 @@ users.put(new UserId("u-1"), "Lan");
 System.out.println(users.get(new UserId("u-1"))); // Lan
 ~~~
 
-Record phù hợp làm key khi các component tham gia equality có giá trị ổn định. Nhưng record chứa một List mutable vẫn có thể gây rủi ro nếu thành phần đó bị sửa sau khi record được dùng làm khóa. Record không tự bảo đảm bất biến sâu.
+Records are suitable as keys when the components participating in equality have stable values. However, a record containing a mutable List can still pose risks if that component is modified after the record is used as a key. Records do not automatically guarantee deep immutability.
 
-## 16. Null và kết quả trả về đặc biệt
+## 16. Null and special return values
 
-Chính sách null **không giống nhau** ở các implementation.
+Null policies are **not identical** across implementations.
 
-| Cấu trúc | Null |
+| Structure | Null |
 |---|---|
-| **ArrayList** | Có thể chứa null |
-| **HashSet** | Có thể chứa một null |
-| **HashMap** | Có thể có một null key và nhiều null value |
-| **ArrayDeque** | Không cho phép null |
-| **PriorityQueue** | Không cho phép null |
-| **ConcurrentHashMap** | Không cho phép null key hoặc null value |
-| **List.of / Set.of / Map.of** | Không cho phép null |
-| **TreeSet / TreeMap** | Phụ thuộc quy tắc so sánh, Comparator và implementation; không nên giả định hỗ trợ null |
+| **ArrayList** | Can contain null |
+| **HashSet** | Can contain one null |
+| **HashMap** | Can have one null key and multiple null values |
+| **ArrayDeque** | Disallows null |
+| **PriorityQueue** | Disallows null |
+| **ConcurrentHashMap** | Disallows null keys or null values |
+| **List.of / Set.of / Map.of** | Disallow null |
+| **TreeSet / TreeMap** | Depends on comparison rules, Comparator, and implementation; do not assume null support |
 
-Khi dùng Queue, **poll()** trả null nếu rỗng; do đó không chèn null như một phần tử dữ liệu vào cấu trúc hàng đợi không cho phép null. Với Map cho phép null, **get() == null** có thể là “không có khóa” hoặc “khóa có giá trị null”; kiểm tra thêm **containsKey** nếu cần phân biệt.
+When using Queue, **poll()** returns null if empty; therefore, do not insert null as a data element into queue structures that disallow null. For Maps allowing null, **get() == null** could mean "missing key" or "key mapped to null"; check **containsKey** as well if you need to distinguish.
 
-Để biểu diễn “có hoặc không có kết quả”, có thể dùng Optional ở ranh giới phương thức trả về nếu phù hợp. Không cần bọc mọi phần tử collection vào Optional chỉ để thay thế một hợp đồng null chưa rõ ràng.
+To represent "present or absent result", you can use Optional at method return boundaries where appropriate. There is no need to wrap every collection element in Optional just to work around an unclear null contract.
 
-## 17. Duyệt, xóa khi duyệt và collection views
+## 17. Iterating, removing during iteration, and collection views
 
-Duyệt qua enhanced for:
+Iterating with enhanced for:
 
 ~~~java
 List<String> words =
@@ -568,14 +568,14 @@ for (String word : words) {
 }
 ~~~
 
-Nếu cần xóa theo điều kiện, **removeIf** thường rõ ràng:
+If you need conditional removal, **removeIf** is usually clear:
 
 ~~~java
 words.removeIf(word -> word.startsWith("b"));
 System.out.println(words); // [alpha, gamma]
 ~~~
 
-Hoặc dùng iterator và chính **iterator.remove()** khi implementation hỗ trợ:
+Or use an iterator and **iterator.remove()** itself when supported by the implementation:
 
 ~~~java
 Iterator<String> it = words.iterator();
@@ -587,13 +587,13 @@ while (it.hasNext()) {
 }
 ~~~
 
-Không nên sửa cấu trúc một ArrayList bằng **list.remove(...)** trong lúc đang duyệt bằng enhanced for. Nhiều iterator được gọi là **fail-fast** và có thể ném ConcurrentModificationException khi phát hiện sửa đổi không hợp lệ. Đây là cơ chế phát hiện lỗi ở mức best-effort, **không phải** cơ chế bảo đảm an toàn đa luồng.
+Do not structurally modify an ArrayList using **list.remove(...)** while iterating with an enhanced for loop. Many iterators are **fail-fast** and may throw ConcurrentModificationException when detecting invalid modifications. This is a best-effort bug-detection mechanism, **not** a thread-safety guarantee.
 
-Với view như **subList**, **reversed** hoặc **Map.keySet()**, hãy đọc tài liệu của từng loại để biết sửa đổi nào được phép và có lan truyền sang nguồn không. Khi cần một snapshot độc lập, dùng copy factory phù hợp.
+For views such as **subList**, **reversed**, or **Map.keySet()**, read the documentation of each type to know which modifications are allowed and whether they propagate to the source. When you need an independent snapshot, use an appropriate copy factory.
 
-## 18. Stream và Collection bổ sung cho nhau
+## 18. Stream and Collection complement each other
 
-**Collection** lưu trữ và quản lý phần tử; **Stream** mô tả một pipeline xử lý dữ liệu từ nguồn. Stream không phải một collection và không được thiết kế để tái sử dụng sau terminal operation.
+**Collection** stores and manages elements; **Stream** describes a data-processing pipeline from a source. A Stream is not a collection and is not designed to be reused after a terminal operation.
 
 ~~~java
 List<String> names = List.of("An", "Binh", "Anh", "Lan");
@@ -606,14 +606,14 @@ List<String> selected = names.stream()
 System.out.println(selected); // [AN, ANH]
 ~~~
 
-**Stream.toList()** trả về một List unmodifiable. Nếu cần danh sách mutable để tiếp tục thêm/xóa, hãy tạo bản sao:
+**Stream.toList()** returns an unmodifiable List. If you need a mutable list for further additions/removals, create a copy:
 
 ~~~java
 List<String> editable = new ArrayList<>(selected);
 editable.add("ANNA");
 ~~~
 
-Chuyển sang Set:
+Collecting into a Set:
 
 ~~~java
 Set<String> unique = names.stream()
@@ -621,28 +621,28 @@ Set<String> unique = names.stream()
     .collect(java.util.stream.Collectors.toSet());
 ~~~
 
-Không phụ thuộc vào thứ tự duyệt của Set do **Collectors.toSet()** tạo ra. Nếu thứ tự là một phần hợp đồng, hãy chỉ rõ collection đích:
+Do not rely on the iteration order of the Set created by **Collectors.toSet()**. If order is part of the contract, specify the target collection explicitly:
 
 ~~~java
 Set<String> orderedUnique = names.stream()
     .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
 ~~~
 
-Với Map, phép collect có thể gặp khóa trùng. Khi sử dụng **Collectors.toMap**, cần xác định chính sách xử lý duplicate keys (chẳng hạn merger function) để tránh lỗi bất ngờ.
+For Map, collecting may encounter duplicate keys. When using **Collectors.toMap**, define a duplicate-key handling policy (such as a merger function) to avoid unexpected errors.
 
-## 19. Collections và đa luồng
+## 19. Collections and multithreading
 
-**ArrayList**, **HashMap**, **HashSet**, **ArrayDeque** và các implementation thông thường **không tự an toàn** cho truy cập sửa đổi đồng thời từ nhiều thread. **final** trên biến tham chiếu cũng không làm collection trở nên thread-safe.
+**ArrayList**, **HashMap**, **HashSet**, **ArrayDeque**, and standard implementations are **not inherently safe** for concurrent modifying access from multiple threads. Putting **final** on the reference variable does not make the collection thread-safe either.
 
-Nếu cần chia sẻ dữ liệu, lựa chọn tùy mô hình sử dụng:
+If you need to share data, the choice depends on the usage model:
 
-- **Immutable/unmodifiable snapshot**: phù hợp cho dữ liệu cấu hình hoặc danh sách không đổi giữa nhiều thread, với điều kiện các phần tử được chia sẻ an toàn.
-- **ConcurrentHashMap**: phù hợp cho truy cập/cập nhật map đồng thời; không chấp nhận null.
-- **BlockingQueue** như **LinkedBlockingQueue** hoặc **ArrayBlockingQueue**: phù hợp giao tiếp producer/consumer có khả năng chờ khi rỗng hoặc đầy.
-- **ConcurrentLinkedQueue**: queue không khóa cho kịch bản nhiều thread phù hợp.
-- **Collections.synchronizedList(...)**: wrapper đồng bộ cho một số thao tác, nhưng vẫn cần khóa ngoài phù hợp khi duyệt theo hợp đồng của wrapper.
+- **Immutable/unmodifiable snapshot**: suitable for configuration data or unchanging lists shared across threads, provided the elements themselves are safe to share.
+- **ConcurrentHashMap**: suitable for concurrent map access/updates; does not accept null.
+- **BlockingQueue** such as **LinkedBlockingQueue** or **ArrayBlockingQueue**: suitable for producer/consumer communication with blocking capability when empty or full.
+- **ConcurrentLinkedQueue**: lock-free queue for suitable multithreaded scenarios.
+- **Collections.synchronizedList(...)**: synchronized wrapper for individual operations, though external locking is still required during iteration per the wrapper's contract.
 
-Ví dụ cập nhật counter an toàn bằng ConcurrentHashMap:
+Example safely updating a counter using ConcurrentHashMap:
 
 ~~~java
 java.util.concurrent.ConcurrentMap<String, Integer> counts =
@@ -654,13 +654,13 @@ counts.merge("request", 1, Integer::sum);
 System.out.println(counts.get("request")); // 2
 ~~~
 
-Các phương thức **merge**, **compute** trên ConcurrentHashMap có tính nguyên tử ở cấp thao tác theo hợp đồng của implementation. Điều này không tự làm một chuỗi nhiều thao tác trên nhiều key trở thành transaction.
+Methods such as **merge** and **compute** on ConcurrentHashMap are atomic at the operation level per the implementation's contract. This does not automatically make a sequence of multiple operations across multiple keys transactional.
 
-Nếu dùng Map thường, chuỗi **get + put** không tự nguyên tử. Ngay cả khi từng phép đọc/ghi trông đơn giản, nhiều thread có thể gây mất cập nhật. Hãy xác định rõ mức đồng bộ cần thiết thay vì thay ngẫu nhiên ArrayList bằng một collection đồng thời mà chưa xét hợp đồng truy cập.
+With regular Maps, a **get + put** sequence is not atomic. Even if each individual read/write looks simple, multiple threads can cause lost updates. Explicitly define the required level of synchronization rather than arbitrarily swapping ArrayList for a concurrent collection without reviewing the access contract.
 
-## 20. Ví dụ hoàn chỉnh: xử lý sản phẩm, hàng đợi và thống kê
+## 20. Complete example: processing products, queues, and statistics
 
-Ví dụ sau kết hợp nhiều interface trong một tác vụ nhỏ. Lưu vào tệp **ModernCollectionsDemo.java** để chạy với JDK 27.
+The following example combines several interfaces in a small task. Save it to **ModernCollectionsDemo.java** to run with JDK 27.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -679,7 +679,7 @@ public class ModernCollectionsDemo {
     record Job(String id, int priority) {}
 
     public static void main(String[] args) {
-        // List: co thu tu, cho phep trung lap
+        // List: ordered, allows duplicates
         List<String> products =
             new ArrayList<>(List.of("PEN", "BOOK", "PEN"));
 
@@ -687,7 +687,7 @@ public class ModernCollectionsDemo {
         System.out.println("Products: " + products);
         System.out.println("Last product: " + products.getLast());
 
-        // SequencedSet: duyet theo encounter order, loai trung
+        // SequencedSet: iterates in encounter order, deduplicates
         SequencedSet<String> unique = new LinkedHashSet<>(products);
         System.out.println("Unique products: " + unique);
         System.out.println("Reverse unique: " + unique.reversed());
@@ -697,7 +697,7 @@ public class ModernCollectionsDemo {
         System.out.println("Next: " + pending.pollFirst());
         System.out.println("Remaining: " + pending);
 
-        // SequencedMap: dem so lan xuat hien va giu thu tu khoa
+        // SequencedMap: counts occurrences and preserves key order
         SequencedMap<String, Integer> quantities = new LinkedHashMap<>();
         for (String product : products) {
             quantities.merge(product, 1, Integer::sum);
@@ -705,7 +705,7 @@ public class ModernCollectionsDemo {
         System.out.println("Quantities: " + quantities);
         System.out.println("First entry: " + quantities.firstEntry());
 
-        // PriorityQueue: lay cong viec co priority cao nhat truoc
+        // PriorityQueue: takes the highest-priority job first
         PriorityQueue<Job> jobs = new PriorityQueue<>(
             Comparator.comparingInt(Job::priority).reversed()
         );
@@ -720,14 +720,14 @@ public class ModernCollectionsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ModernCollectionsDemo.java
 java ModernCollectionsDemo
 ~~~
 
-Kết quả có thể dự đoán vì những nơi cần thứ tự đã chọn cấu trúc có encounter order hoặc Comparator rõ ràng:
+The output is predictable because wherever order is needed, structures with encounter order or an explicit Comparator were chosen:
 
 ~~~text
 Products: [PEN, BOOK, PEN, RULER]
@@ -743,75 +743,75 @@ Run: prepare-shipment
 Run: notify-customer
 ~~~
 
-**Giải thích lựa chọn:**
+**Explanation of choices:**
 
-1. List giữ nguyên dữ liệu đầu vào, bao gồm sản phẩm PEN xuất hiện hai lần.
-2. LinkedHashSet loại trùng mà vẫn duy trì thứ tự xuất hiện đầu tiên.
-3. ArrayDeque cung cấp hàng đợi FIFO không cần truy cập theo chỉ số.
-4. LinkedHashMap ghi số lần xuất hiện nhưng vẫn giữ thứ tự lần đầu thêm key.
-5. PriorityQueue lấy công việc có số priority cao hơn trước nhờ Comparator đảo.
+1. List preserves the input data, including the product PEN appearing twice.
+2. LinkedHashSet deduplicates while still maintaining first-appearance order.
+3. ArrayDeque provides a FIFO queue without needing indexed access.
+4. LinkedHashMap records occurrence counts while preserving the order keys were first inserted.
+5. PriorityQueue retrieves the job with the higher priority number first thanks to the reversed Comparator.
 
-Nếu chỉ dùng HashSet và HashMap, kết quả thứ tự duyệt không còn được bảo đảm. Đây là khác biệt thiết kế quan trọng khi viết test hoặc tạo đầu ra machine-readable.
+If only HashSet and HashMap had been used, the iteration order of the results would no longer be guaranteed. This is an important design difference when writing tests or producing machine-readable output.
 
-## 21. Các lỗi phổ biến
+## 21. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Kết quả HashSet/HashMap đổi thứ tự | Hash-based collection không bảo đảm encounter order | Dùng LinkedHashSet/LinkedHashMap hoặc sorted variant |
-| Set mất phần tử trùng | Set biểu diễn tính duy nhất | Dùng List nếu số lần xuất hiện có ý nghĩa |
-| Lấy phần tử khỏi Queue ra sai thứ tự | PriorityQueue không FIFO | Chọn ArrayDeque nếu cần FIFO |
-| **poll()** trả null | Queue rỗng | Xử lý trạng thái rỗng hoặc dùng remove() khi rỗng là lỗi |
-| **getFirst()** ném NoSuchElementException | Sequenced collection rỗng | Kiểm tra isEmpty() hoặc dùng API trả null nếu có |
-| **UnsupportedOperationException** khi add | Collection unmodifiable | Tạo ArrayList/HashSet/HashMap mutable nếu cần sửa |
-| **ConcurrentModificationException** khi duyệt | Sửa cấu trúc trực tiếp trong khi iterator hoạt động | Dùng removeIf/Iterator.remove hoặc quy tắc đồng bộ phù hợp |
-| HashMap tìm không thấy key sau khi sửa object | Key mutable làm thay đổi equals/hashCode | Dùng key bất biến |
-| **get() == null** không phân biệt trạng thái | Map cho phép null value | Dùng containsKey hoặc thay chính sách dữ liệu |
-| **Collectors.toMap** lỗi key trùng | Thiếu merge policy | Cung cấp merger function rõ ràng |
-| Dùng reversed view như bản sao | reversed() là view | Tạo bản sao khi cần snapshot |
-| Dùng ArrayList như stack xóa đầu liên tục | remove(0) làm dịch phần tử | Dùng ArrayDeque |
-| Race condition khi sửa HashMap | Map thường không an toàn cho nhiều thread | Dùng ConcurrentHashMap hoặc đồng bộ phù hợp |
+| HashSet/HashMap output order changes | Hash-based collections do not guarantee encounter order | Use LinkedHashSet/LinkedHashMap or a sorted variant |
+| Set drops duplicate elements | Set models uniqueness | Use List if occurrence count has meaning |
+| Queue yields elements in wrong order | PriorityQueue is not FIFO | Choose ArrayDeque if FIFO is needed |
+| **poll()** returns null | Queue is empty | Handle empty state or use remove() when empty is an error |
+| **getFirst()** throws NoSuchElementException | Sequenced collection is empty | Check isEmpty() or use a null-returning API if available |
+| **UnsupportedOperationException** on add | Unmodifiable collection | Create a mutable ArrayList/HashSet/HashMap if modification is needed |
+| **ConcurrentModificationException** during iteration | Direct structural modification while iterator is active | Use removeIf/Iterator.remove or appropriate synchronization rules |
+| HashMap cannot find key after object mutation | Mutable key altered equals/hashCode | Use immutable keys |
+| **get() == null** cannot distinguish states | Map allows null values | Use containsKey or change the data policy |
+| **Collectors.toMap** fails on duplicate keys | Missing merge policy | Provide an explicit merger function |
+| Using reversed view as a copy | reversed() is a view | Create a copy when a snapshot is needed |
+| Using ArrayList as a stack removing from head repeatedly | remove(0) shifts elements | Use ArrayDeque |
+| Race condition when modifying HashMap | Standard Map is not safe for multiple threads | Use ConcurrentHashMap or appropriate synchronization |
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-**Bài tập 1 — Chọn đúng cấu trúc:** Nhận một danh sách các mã sản phẩm có thể trùng. Tạo ba kết quả: List giữ nguyên tất cả, Set chỉ giữ giá trị duy nhất và danh sách duy nhất vẫn giữ thứ tự xuất hiện. Giải thích implementation được chọn.
+**Exercise 1 — Choosing the right structure:** Receive a list of product codes that may contain duplicates. Produce three results: a List keeping everything, a Set keeping only unique values, and a unique list that preserves first-appearance order. Explain the chosen implementations.
 
-**Bài tập 2 — FIFO và ưu tiên:** Mô phỏng hàng đợi 10 công việc bằng ArrayDeque, sau đó mô phỏng lại bằng PriorityQueue sử dụng record Job(id, priority). So sánh thứ tự lấy công việc bằng poll().
+**Exercise 2 — FIFO and priority:** Simulate a queue of 10 jobs using ArrayDeque, then simulate it again with PriorityQueue using `record Job(id, priority)`. Compare the order in which jobs are retrieved by `poll()`.
 
-**Bài tập 3 — Map và thống kê:** Đếm số lượt truy cập theo URL. Dùng **merge** để cộng dồn, **entrySet** để xuất báo cáo và **containsKey** để phân biệt khóa chưa xuất hiện.
+**Exercise 3 — Map and statistics:** Count visits by URL. Use **merge** to accumulate, **entrySet** to output a report, and **containsKey** to distinguish unseen keys.
 
-**Bài tập 4 — Sequenced Collections:** Tạo LinkedHashSet gồm năm trạng thái. Dùng getFirst, getLast, addFirst và reversed, sau đó kiểm tra rằng đảo chiều là view chứ không phải snapshot.
+**Exercise 4 — Sequenced Collections:** Create a LinkedHashSet of five statuses. Use `getFirst`, `getLast`, `addFirst`, and `reversed`, then verify that the reversed result is a view rather than a snapshot.
 
-**Bài tập 5 — An toàn dữ liệu:** So sánh List.copyOf(source) và Collections.unmodifiableList(source) khi sửa source. Sau đó đặt một phần tử mutable trong List.copyOf và mô tả giới hạn của tính bất biến.
+**Exercise 5 — Data safety:** Compare `List.copyOf(source)` and `Collections.unmodifiableList(source)` when modifying `source`. Then place a mutable element inside `List.copyOf` and describe the limits of immutability.
 
-**Bài tập 6 — Concurrent Map:** Dùng nhiều thread tăng cùng một bộ đếm theo khóa; so sánh cách cập nhật bằng **get + put** trên HashMap với **merge** của ConcurrentHashMap. Đừng dựa vào kết quả chạy may mắn của chương trình có data race để kết luận rằng nó an toàn.
+**Exercise 6 — Concurrent Map:** Use multiple threads to increment the same counter by key; compare updating with **get + put** on HashMap versus **merge** on ConcurrentHashMap. Do not rely on a lucky run of a program with a data race to conclude that it is safe.
 
-## 23. Checklist chọn collection trong Java 27
+## 23. Checklist for choosing collections in Java 27
 
-- [ ] Xác định dữ liệu cần **thứ tự**, **tính duy nhất**, **FIFO/LIFO**, **độ ưu tiên** hay **tra cứu theo khóa**.
-- [ ] Khai báo interface phù hợp; tránh phụ thuộc implementation khi không cần.
-- [ ] Ưu tiên ArrayList cho danh sách thông thường và ArrayDeque cho queue/stack đơn luồng.
-- [ ] Dùng HashSet/HashMap chỉ khi không yêu cầu thứ tự duyệt.
-- [ ] Dùng LinkedHashSet/LinkedHashMap hoặc Sequenced API khi encounter order quan trọng.
-- [ ] Dùng TreeSet/TreeMap nếu cần sắp xếp hoặc truy vấn khoảng.
-- [ ] Không coi PriorityQueue là FIFO hoặc iterator có thứ tự ưu tiên.
-- [ ] Chọn rõ chính sách null, trùng lặp, khả năng sửa đổi và các trường hợp rỗng.
-- [ ] Phân biệt unmodifiable view với snapshot, và shallow copy với immutable object graph.
-- [ ] Thiết kế equals/hashCode ổn định cho phần tử Set và khóa Map.
-- [ ] Tránh sửa collection sai cách khi đang duyệt.
-- [ ] Chọn concurrent collection khi truy cập đồng thời thực sự cần thiết.
-- [ ] Đánh giá bộ nhớ và chi phí thao tác thực tế, không chỉ Big-O trên giấy.
-- [ ] Kiểm thử tập rỗng, phần tử trùng, null, thứ tự duyệt, snapshot/view và truy cập đa luồng khi liên quan.
+- [ ] Determine whether the data needs **ordering**, **uniqueness**, **FIFO/LIFO**, **priority**, or **key lookup**.
+- [ ] Declare variables with the appropriate interface; avoid implementation coupling when unnecessary.
+- [ ] Prefer ArrayList for general lists and ArrayDeque for single-threaded queues/stacks.
+- [ ] Use HashSet/HashMap only when iteration order is not required.
+- [ ] Use LinkedHashSet/LinkedHashMap or Sequenced APIs when encounter order matters.
+- [ ] Use TreeSet/TreeMap if sorting or range queries are needed.
+- [ ] Do not treat PriorityQueue as FIFO or assume its iterator yields priority order.
+- [ ] Explicitly decide policies for null, duplicates, mutability, and empty cases.
+- [ ] Distinguish unmodifiable views from snapshots, and shallow copies from immutable object graphs.
+- [ ] Design stable equals/hashCode for Set elements and Map keys.
+- [ ] Avoid improper collection modification during iteration.
+- [ ] Choose concurrent collections when concurrent access is actually needed.
+- [ ] Evaluate memory and actual operation costs, not just Big-O on paper.
+- [ ] Test empty sets, duplicate elements, null, iteration order, snapshots/views, and multithreaded access where relevant.
 
-**Kết luận:** Trong Java 27, một hệ thống collection tốt được thiết kế từ **hợp đồng dữ liệu**, không chỉ từ tên lớp. List giữ thứ tự và sự trùng lặp; Set bảo vệ tính duy nhất; Queue/Deque định nghĩa cách lấy công việc; Map xử lý ánh xạ khóa/giá trị. Các interface **SequencedCollection**, **SequencedSet** và **SequencedMap** bổ sung API thống nhất cho thứ tự encounter, trong khi các triển khai cụ thể quyết định chi phí, tính mutable và bảo đảm đồng thời. Chọn đúng ngay từ đầu giúp mã rõ ràng, dự đoán được và dễ bảo trì.
+**Conclusion:** In Java 27, a good collection design is built from **data contracts**, not just class names. List preserves order and duplicates; Set protects uniqueness; Queue/Deque defines work retrieval order; Map handles key/value mappings. The **SequencedCollection**, **SequencedSet**, and **SequencedMap** interfaces add a unified API for encounter order, while concrete implementations determine cost, mutability, and concurrency guarantees. Choosing correctly from the start makes code clear, predictable, and maintainable.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — Collections Framework overview](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/doc-files/coll-overview.html): khái niệm và cấu trúc tổng quát.
-- [Java SE 27 — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): phương thức cơ bản và các optional operations.
-- [Java SE 27 — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): danh sách theo vị trí và SequencedCollection methods.
-- [Java SE 27 — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): hợp đồng tính duy nhất.
+- [Java SE 27 — Collections Framework overview](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/doc-files/coll-overview.html): concepts and overall structure.
+- [Java SE 27 — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): basic methods and optional operations.
+- [Java SE 27 — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): positional lists and SequencedCollection methods.
+- [Java SE 27 — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): uniqueness contract.
 - [Java SE 27 — Queue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html): offer/add, poll/remove, peek/element.
-- [Java SE 27 — Deque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html): hàng đợi hai đầu.
-- [Java SE 27 — Map](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): ánh xạ key/value.
-- [Java SE 27 — SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html), [SequencedSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedSet.html), [SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html): encounter order, thao tác đầu/cuối và reversed views.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): động cơ thiết kế và phạm vi chuẩn hóa từ Java 21.
+- [Java SE 27 — Deque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html): double-ended queue.
+- [Java SE 27 — Map](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): key/value mappings.
+- [Java SE 27 — SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedCollection.html), [SequencedSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedSet.html), [SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html): encounter order, head/tail operations, and reversed views.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design motivation and standardization scope since Java 21.

@@ -1,73 +1,73 @@
-# Cấu hình toolchain và mức phát hành để biên dịch đúng Java 25
+# Configuring Toolchains and Release Levels to Compile Java 25 Accurately
 
-## 1. Bối cảnh: “máy có JDK 25” chưa có nghĩa dự án biên dịch bằng Java 25
+## 1. Context: “JDK 25 Is Installed” Does Not Mean the Project Compiles for Java 25
 
-Trong một dự án nhiều lập trình viên và môi trường CI, có thể xảy ra những tình huống sau:
+In a project spanning multiple developers and CI environments, the following situations frequently arise:
 
-- Terminal hiển thị `java --version` là 25 nhưng Gradle/Maven thực tế gọi một `javac` khác.
-- IDE biên dịch thành công, CI báo `release version 25 not supported`.
-- Mã biên dịch được trên JDK mới nhưng dùng API không tồn tại ở Java 25.
-- Artifact chạy trên máy phát triển nhưng gặp `UnsupportedClassVersionError` ở server.
-- Bản build chạy với JDK 25 mà vẫn sinh bytecode của Java 21 do cấu hình release cũ.
+- The terminal shows `java --version` as 25, yet Gradle/Maven actually invokes a different `javac`.
+- The IDE compiles cleanly, while CI fails with `release version 25 not supported`.
+- Code compiles on a newer JDK while calling an API that does not exist in Java 25.
+- An artifact runs on the developer machine but throws `UnsupportedClassVersionError` on the server.
+- A build runs under JDK 25 yet still emits Java 21 bytecode due to an older release setting.
 
-Vì vậy, **JDK đang cài**, **JDK chạy build tool**, **JDK dùng để biên dịch**, **mức phát hành (`--release`)** và **JVM chạy ứng dụng** phải được phân biệt.
+Therefore, **installed JDKs**, the **JVM running the build tool**, the **JDK used to compile**, the **release level (`--release`)**, and the **JVM executing the application** must be kept distinct.
 
-Bài **Cấu hình toolchain và mức phát hành để biên dịch đúng Java 25** thuộc chương **Thiết lập JDK 25**, học phần **JAVA_VERSION_JAVA25**. Học phần hướng tới các khả năng Java 25 còn hữu ích trong Java hiện đại, gồm compact source files, module import declarations, flexible constructor bodies, `ScopedValue`, KDF API, AOT cache, JFR và đánh giá tác động nâng JDK. Bài này chuẩn bị **hệ thống biên dịch chính xác** cho những nội dung đó.
+The lesson **Configuring Toolchains and Release Levels to Compile Java 25 Accurately** belongs to the **JDK 25 Setup** chapter of module **JAVA_VERSION_JAVA25**. The module focuses on Java 25 capabilities that remain useful in modern Java, including compact source files, module import declarations, flexible constructor bodies, `ScopedValue`, the KDF API, AOT cache, JFR, and evaluating JDK upgrade impact. This lesson establishes an **accurate compilation pipeline** for those topics.
 
-Bài chỉ sử dụng các phương thức cấu hình và công cụ **còn phù hợp tại thời điểm viết (27/11/2026)**. Java 25 là phiên bản LTS; Java 27 đã ra mắt nhưng JDK 25 vẫn là mục tiêu phổ biến cho ứng dụng cần vòng đời hỗ trợ dài. Ví dụ chính dùng **tính năng Java 25 đã ổn định**, không yêu cầu bật preview.
+It uses only configuration methods and tools **still applicable at the time of writing (November 27, 2026)**. Java 25 is an LTS release; even though Java 27 has launched, JDK 25 remains a common target for applications requiring a long support lifecycle. Primary examples use **finalized Java 25 features**, without requiring preview flags.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Expected Outcomes
 
-Người học phải có thể:
+Learners should be able to:
 
-1. Kiểm tra JDK 25 ở máy và phân biệt phiên bản `java` với `javac`, Maven JVM, Gradle daemon JVM.
-2. Dùng **Gradle Java toolchains** để chọn trình biên dịch Java 25 và đặt `options.release = 25`.
-3. Dùng **Maven Compiler Plugin** với `release=25` cùng Maven Toolchains để chọn JDK biên dịch độc lập với JDK chạy Maven.
-4. Biên dịch trực tiếp bằng `javac --release 25` và chạy bằng Java 25.
-5. Xác minh `major version: 69` của class file, API tương thích và runtime test dùng JDK mong muốn.
-6. Chẩn đoán lỗi chọn sai toolchain, môi trường IDE/CI và artifact không tương thích.
+1. Inspect JDK 25 locally and distinguish `java` from `javac`, the Maven JVM, and the Gradle daemon JVM.
+2. Use **Gradle Java toolchains** to select a Java 25 compiler and set `options.release = 25`.
+3. Use the **Maven Compiler Plugin** with `release=25` alongside Maven Toolchains to select the compilation JDK independently of the JVM running Maven.
+4. Compile directly with `javac --release 25` and run on Java 25.
+5. Verify class file `major version: 69`, API compatibility, and that the test runtime uses the intended JDK.
+6. Diagnose misconfigured toolchains, IDE/CI environment drift, and incompatible artifacts.
 
-## 2. Năm lớp cấu hình Java cần tách biệt
+## 2. Five Java Configuration Layers to Separate
 
-| Lớp | Điều khiển | Lệnh/thông số xác minh |
+| Layer | Controls | Verification Command/Setting |
 |---|---|---|
-| **JDK cài đặt** | Những JDK hiện có trên máy/runner | Thư mục JDK, `java --version`, `javac --version` |
-| **JVM của build tool** | JDK chạy Gradle daemon hoặc Maven | `./gradlew --version`, `mvn -version` |
-| **JDK toolchain biên dịch** | Bộ `javac`, `java`, `javadoc` dùng cho tác vụ build hỗ trợ toolchain | `./gradlew javaToolchains`, Gradle `--info`, Maven toolchain log |
-| **Release target** | Ngôn ngữ, API Java SE được phép dùng và định dạng class file | Gradle `options.release.set(25)`, Maven `<release>25</release>`, `javac --release 25` |
-| **JVM thực thi** | JDK/JRE chạy test và ứng dụng triển khai | Test Java version, `java --version` ở container/server |
+| **Installed JDKs** | JDKs present on the machine/runner | JDK folders, `java --version`, `javac --version` |
+| **Build tool JVM** | JDK running the Gradle daemon or Maven | `./gradlew --version`, `mvn -version` |
+| **Compilation toolchain JDK** | `javac`, `java`, `javadoc` set used for toolchain-aware tasks | `./gradlew javaToolchains`, Gradle `--info`, Maven toolchain logs |
+| **Release target** | Allowed Java SE language, APIs, and class-file format | Gradle `options.release.set(25)`, Maven `<release>25</release>`, `javac --release 25` |
+| **Execution JVM** | JDK/JRE running tests and deployed apps | Test Java version, `java --version` in container/server |
 
-**Toolchain** và **release** bổ sung cho nhau:
+**Toolchain** and **release** complement each other:
 
-- Chọn **toolchain 25** để yêu cầu compiler/JDK 25, kể cả khi build tool được khởi động bằng JDK khác.
-- Chọn **release 25** để compiler kiểm tra cú pháp Java 25, API công khai của Java SE 25 và sinh class files dành cho Java 25.
-- Chạy **test và ứng dụng bằng Java 25 hoặc JVM tương thích hơn** để kiểm tra liên kết thư viện và hành vi runtime.
+- Choose **toolchain 25** to request a JDK 25 compiler/runtime even when the build tool starts on a different JDK.
+- Choose **release 25** so the compiler enforces Java 25 syntax, Java SE 25 public APIs, and generates class files targeting Java 25.
+- Run **tests and the application on Java 25 or a compatible JVM** to verify library linkage and runtime behavior.
 
-Không chỉ dựa vào `JAVA_HOME` hoặc thiết lập “Project SDK” của IDE. Chúng ảnh hưởng đến quá trình khởi chạy và fallback, nhưng không thay thế khai báo toolchain trong build.
+Do not rely solely on `JAVA_HOME` or an IDE's “Project SDK” setting. They influence launch and fallback behavior, but do not replace explicit toolchain declarations in the build script.
 
-### 2.1. Khác nhau giữa `--release`, `--source` và `--target`
+### 2.1. Differences Between `--release`, `--source`, and `--target`
 
-| Tuỳ chọn | Kiểm soát | Có bảo vệ khỏi dùng nhầm API của JDK mới hơn? |
+| Option | Controls | Prevents Accidental Use of Newer JDK APIs? |
 |---|---|---|
-| `--release 25` | Cú pháp, API nền tảng Java SE 25, class-file target 25 | **Có**, đối với API nền tảng được `javac` kiểm tra |
-| `--source 25` | Quy tắc cú pháp/ngôn ngữ | Không tự giới hạn API nền tảng |
-| `--target 25` | Class-file target | Không tự giới hạn cú pháp và API |
-| Java toolchain 25 | Chọn bộ công cụ biên dịch/thử nghiệm Java 25 | Chỉ lựa chọn JDK; không đặt chính sách cross-compile nếu target khác |
-| `JAVA_HOME` | JDK mặc định của quy trình khởi chạy, phụ thuộc môi trường | Không |
+| `--release 25` | Syntax, Java SE 25 platform APIs, class-file target 25 | **Yes**, for platform APIs checked by `javac` |
+| `--source 25` | Syntax/language rules | Does not restrict platform APIs by itself |
+| `--target 25` | Class-file target | Does not restrict syntax or APIs by itself |
+| Java toolchain 25 | Selects the Java 25 compiler/test toolset | Selects the JDK only; does not set cross-compile target if different |
+| `JAVA_HOME` | Environment-dependent default launch JDK | No |
 
-**Khuyến nghị hiện hành:** cho dự án cần Java 25, khai báo cả **toolchain 25** và **release 25**. Không coi cách cấu hình chỉ dùng `sourceCompatibility`/`targetCompatibility` là đủ để bảo đảm dùng đúng API; `--release` là cách an toàn hơn. Với thư viện ngoài JDK, vẫn cần chọn dependency tương thích và kiểm thử runtime: `--release` không xác minh mọi API của third-party dependencies.
+**Current recommendation:** for projects targeting Java 25, declare both **toolchain 25** and **release 25**. Do not treat `sourceCompatibility`/`targetCompatibility` alone as enough to guard API usage; `--release` is much safer. For libraries outside the JDK, still select compatible dependencies and run runtime tests: `--release` does not validate third-party dependency APIs.
 
-## 3. Cài và xác minh JDK 25
+## 3. Installing and Verifying JDK 25
 
-### 3.1. Chọn bản JDK hiện hành
+### 3.1. Choosing a Current JDK Release
 
-Bạn có thể cài một bản phân phối OpenJDK 25 được duy trì, ví dụ Eclipse Temurin, Microsoft Build of OpenJDK hoặc Oracle JDK theo chính sách giấy phép và cập nhật bảo mật của tổ chức. Trong CI, chọn một vendor được phép và ghi rõ version/digest của image nếu cần khả năng tái lập cao.
+Install a maintained OpenJDK 25 distribution—such as Eclipse Temurin, Microsoft Build of OpenJDK, or Oracle JDK—according to your organization's licensing and security update policy. In CI, pick an approved vendor and record exact image versions/digests where high reproducibility is required.
 
-Đừng chỉ tải một **JRE** thiếu compiler rồi mong `javac` hoạt động. JDK cần có các công cụ như `java`, `javac`, `javap`, `jar` và `jdeps`.
+Do not download only a **JRE** lacking a compiler and expect `javac` to work. A JDK must provide tools such as `java`, `javac`, `javap`, `jar`, and `jdeps`.
 
-Java 25 ra mắt vào tháng 9/2025 và là LTS. Ưu tiên bản vá 25.0.x còn được nhà cung cấp hỗ trợ tại thời điểm cài, thay vì cố định mã nguồn vào bản GA 25.0.0 đã có các bản sửa lỗi sau đó.
+Java 25 launched in September 2025 as an LTS release. Prefer a vendor-supported `25.0.x` patch at install time rather than anchoring on initial GA `25.0.0`, which has since received fixes.
 
-### 3.2. Kiểm tra trên Linux/macOS
+### 3.2. Verification on Linux/macOS
 
 ```bash
 java --version
@@ -77,16 +77,16 @@ command -v javac
 echo "$JAVA_HOME"
 ```
 
-Đầu ra kỳ vọng, ví dụ:
+Expected output, for example:
 
 ```text
 openjdk 25.0.x ...
 javac 25.0.x
 ```
 
-`25.0.x` ở đây là ví dụ dạng phiên bản, không phải output thật. Nếu `java` và `javac` khác major version, hãy kiểm tra PATH hoặc lệnh `java`/`javac` đang trỏ vào JDK nào.
+Here `25.0.x` is an illustrative version pattern, not literal output. If `java` and `javac` report different major versions, inspect `PATH` and where each binary resolves.
 
-Một phiên shell có thể đặt JDK 25 như sau (thay đường dẫn bằng thư mục đã cài thật):
+A shell session can select JDK 25 as follows (replace the path with your actual install directory):
 
 ```bash
 export JAVA_HOME=/opt/jdks/jdk-25
@@ -95,9 +95,9 @@ java --version
 javac --version
 ```
 
-Thay đổi trên chỉ áp dụng cho phiên shell đó. Muốn áp dụng bền vững, sử dụng cấu hình môi trường/manager của hệ điều hành hoặc runner theo quy định dự án.
+This change applies only to that shell session. For persistence, use your OS or runner environment configuration per project policy.
 
-### 3.3. Kiểm tra trên Windows PowerShell
+### 3.3. Verification on Windows PowerShell
 
 ```powershell
 java --version
@@ -109,14 +109,14 @@ where.exe javac
 $env:JAVA_HOME
 ```
 
-Nếu đang kiểm tra một JDK đã cài mà không muốn sửa thiết lập máy, gọi executable theo đường dẫn tuyệt đối:
+To inspect an installed JDK without changing machine settings, invoke its executables by absolute path:
 
 ```powershell
 & "C:\Dev\jdks\jdk-25\bin\java.exe" --version
 & "C:\Dev\jdks\jdk-25\bin\javac.exe" --version
 ```
 
-Nếu muốn đổi JDK **cho riêng phiên PowerShell hiện tại**:
+To switch the JDK **for the current PowerShell session only**:
 
 ```powershell
 $env:JAVA_HOME = "C:\Dev\jdks\jdk-25"
@@ -125,13 +125,13 @@ java --version
 javac --version
 ```
 
-Đây là ví dụ đường dẫn, không phải vị trí cài mặc định. Đảm bảo cả `java` lẫn `javac` đến từ JDK 25; `java --version` riêng lẻ chưa chứng minh dự án sẽ được biên dịch bằng JDK 25.
+These are sample paths, not default install locations. Ensure both `java` and `javac` come from JDK 25; `java --version` alone does not prove your project compiles with JDK 25.
 
-## 4. Thử trực tiếp `javac --release 25`
+## 4. Testing `javac --release 25` Directly
 
-### 4.1. Ví dụ Java chuẩn, không cần build tool
+### 4.1. Standard Java Example Without a Build Tool
 
-Tạo `src/demo/Hello25.java`:
+Create `src/demo/Hello25.java`:
 
 ```java
 package demo;
@@ -144,26 +144,26 @@ public class Hello25 {
 }
 ```
 
-Biên dịch bằng JDK 25:
+Compile with JDK 25:
 
 ```bash
 javac --release 25 -d out src/demo/Hello25.java
 java -cp out demo.Hello25
 ```
 
-Kết quả khi chạy trên JVM Java 25:
+Output when executed on a Java 25 JVM:
 
 ```text
 Java feature version: 25
 ```
 
-`--release 25` yêu cầu target Java 25; `-d out` đặt class files ngoài thư mục nguồn; `-cp out` cho runtime tìm `demo.Hello25`. Nếu chạy trên JDK 27, phương thức `Runtime.version().feature()` sẽ trả về 27 mặc dù class file được biên dịch nhắm Java 25. Do đó cần kiểm tra runtime riêng.
+`--release 25` targets Java 25; `-d out` places class files outside the source directory; `-cp out` tells the runtime where to locate `demo.Hello25`. If run on JDK 27, `Runtime.version().feature()` returns 27 even though the class file was compiled targeting Java 25. Hence the runtime must be verified separately.
 
-### 4.2. Một phép thử tính năng Java 25 đã chính thức
+### 4.2. Testing Finalized Java 25 Features
 
-Java 25 đã **hoàn thiện** các tính năng ngôn ngữ như compact source files và instance main methods (JEP 512), module import declarations (JEP 511), flexible constructor bodies (JEP 513). Chúng không cần `--enable-preview` ở Java 25.
+Java 25 **finalized** language features including compact source files and instance main methods (JEP 512), module import declarations (JEP 511), and flexible constructor bodies (JEP 513). They do not require `--enable-preview` in Java 25.
 
-Ví dụ tệp `HelloCompact.java`:
+Example `HelloCompact.java`:
 
 ```java
 void main() {
@@ -171,15 +171,15 @@ void main() {
 }
 ```
 
-Chạy ở chế độ source-file bằng JDK 25:
+Run in source-file mode on JDK 25:
 
 ```bash
 java --source 25 HelloCompact.java
 ```
 
-Ở Java 25, `java.lang.IO.println` là API có sẵn và `IO` được import ngầm từ `java.lang`. Lưu ý hướng dẫn preview đời cũ có thể dùng cách gọi I/O khác; bài này dùng cú pháp **đã hoàn thiện ở Java 25**.
+In Java 25, `java.lang.IO.println` is part of the standard API and `IO` is implicitly imported via `java.lang`. Note that older preview tutorials may show different I/O calls; this lesson uses the **finalized Java 25 syntax**.
 
-Ví dụ khác để kiểm tra module import (JEP 511):
+Another example testing module imports (JEP 511):
 
 ```java
 import module java.base;
@@ -192,55 +192,55 @@ public class JavaBaseImport {
 }
 ```
 
-Có thể biên dịch bằng `javac --release 25 JavaBaseImport.java`, vì `import module java.base;` đã là tính năng chính thức của Java 25. Dòng import đưa các kiểu công khai của module `java.base` vào phạm vi import theo quy tắc Java; không cần thêm `import java.util.List;` trong ví dụ này.
+This compiles via `javac --release 25 JavaBaseImport.java`, because `import module java.base;` is a standard Java 25 feature. The directive brings exported public types of `java.base` into scope under Java rules, eliminating the need for `import java.util.List;` here.
 
-**Giới hạn quan trọng:** nếu chuyển build target về `--release 21`, những đặc điểm **chỉ được chuẩn hóa ở Java 25** sẽ không còn được phép dùng theo cú pháp Java 25. Không dùng `--enable-preview` để “vá” sự thiếu tương thích của code production cần chạy trên Java 21.
+**Important constraint:** if you lower the build target to `--release 21`, features **standardized in Java 25** are no longer permitted. Do not use `--enable-preview` to “patch over” incompatibility in production code that must run on Java 21.
 
-### 4.3. Xác minh class-file version
+### 4.3. Verifying the Class-File Version
 
-Với class `demo.Hello25` vừa biên dịch:
+For the compiled `demo.Hello25` class:
 
 ```bash
 javap -verbose -classpath out demo.Hello25
 ```
 
-Tìm dòng:
+Look for the line:
 
 ```text
 major version: 69
 ```
 
-Theo Java Virtual Machine Specification, class-file major version **69** tương ứng Java SE 25. Class file bình thường sẽ có minor version 0. Nếu ứng dụng đòi preview feature, class file có thể có minor version 65535 và yêu cầu runtime xử lý preview; đó **không phải mục tiêu** của bài.
+According to the Java Virtual Machine Specification, class-file major version **69** corresponds to Java SE 25. Normal class files have minor version 0. If an application requires preview features, class files get minor version 65535 and require preview-enabled execution; that is **not the goal** of this setup.
 
-| Class-file major | Release | Ý nghĩa trong bài |
+| Class-File Major | Release | Meaning in This Context |
 |---|---|---|
-| 65 | Java 21 | Build đang target 21 |
-| 68 | Java 24 | Build đang target 24 |
-| **69** | **Java 25** | Target đúng Java 25 |
-| 70 | Java 26 | Build đã target Java 26, lệch yêu cầu |
-| 71 | Java 27 | Build đã target Java 27, lệch yêu cầu |
+| 65 | Java 21 | Build is targeting 21 |
+| 68 | Java 24 | Build is targeting 24 |
+| **69** | **Java 25** | Correctly targets Java 25 |
+| 70 | Java 26 | Build targets Java 26, off target |
+| 71 | Java 27 | Build targets Java 27, off target |
 
-Một JVM Java 21 không đọc được class file có major 69. `UnsupportedClassVersionError` trong trường hợp đó là lỗi runtime JVM không đủ phiên bản, **không** phải lỗi mã nguồn Java 25.
+A Java 21 JVM cannot load class files with major version 69. `UnsupportedClassVersionError` in that case indicates an outdated runtime JVM, **not** a bug in your Java 25 source code.
 
-## 5. Gradle: chọn đúng Java 25 bằng toolchain và release
+## 5. Gradle: Selecting Java 25 with Toolchains and Release
 
-### 5.1. Kiểm tra Gradle có hỗ trợ Java 25
+### 5.1. Checking Gradle Compatibility with Java 25
 
-Theo **Gradle Compatibility Matrix**, Java 25 được hỗ trợ chính thức cho **toolchains từ Gradle 9.1.0** và **chạy Gradle trên JVM Java 25 từ Gradle 9.1.0**. Với một dự án nhắm Java 25, nên dùng Gradle Wrapper của dự án ở **Gradle 9.1+**, chọn phiên bản tương thích plugin và kiểm thử trong CI.
+Per the **Gradle Compatibility Matrix**, Java 25 is officially supported for **toolchains starting in Gradle 9.1.0** and for **running Gradle on a Java 25 JVM starting in Gradle 9.1.0**. For projects targeting Java 25, use a project Gradle Wrapper at **Gradle 9.1+**, select compatible plugin versions, and verify in CI.
 
 ```bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat -q javaToolchains
 ```
 
-`--version` có thể cho biết JVM chạy Gradle, **không đủ để chứng minh JavaCompile dùng JDK 25**. Task `javaToolchains` giúp xem các JDK mà Gradle phát hiện.
+`--version` shows the JVM running Gradle, which is **not enough to prove `JavaCompile` uses JDK 25**. The `javaToolchains` task shows which JDKs Gradle detects.
 
 ### 5.2. Gradle Kotlin DSL (`build.gradle.kts`)
 
@@ -260,21 +260,21 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Lệnh build:
+Build commands:
 
 ```bash
 ./gradlew clean compileJava test
 ./gradlew compileJava --info
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `languageVersion = 25` yêu cầu Gradle chọn JDK 25 cho các task Java hỗ trợ toolchains.
-- `options.release = 25` ép `javac` dùng ngôn ngữ/API/bytecode Java 25.
-- Gradle Java plugin thường đưa test/javadoc sang toolchain đã chọn; kiểm tra thực tế nếu dự án cấu hình task Java riêng, Kotlin/Scala plugin hoặc test JVM khác.
-- Build tool có thể được chạy bằng JDK khác, nhưng project code phải được compile bằng JDK 25 theo cấu hình.
+- `languageVersion = 25` tells Gradle to choose JDK 25 for toolchain-aware Java tasks.
+- `options.release = 25` enforces Java 25 language, APIs, and bytecode in `javac`.
+- The Gradle Java plugin generally propagates the selected toolchain to tests and javadoc; verify your actual build if custom Java tasks, Kotlin/Scala plugins, or separate test JVMs are configured.
+- The build tool itself can run on a different JDK, while project code must still compile with JDK 25 as configured.
 
-Nếu dự án đã có plugin khác tự áp dụng `java` hoặc `java-library`, không cần thêm block `plugins { java }` trùng lặp; chỉ dùng đoạn `java.toolchain` và cấu hình `JavaCompile` vào script phù hợp.
+If your project already applies `java` or `java-library` via another plugin, avoid adding a duplicate `plugins { java }` block; place only the `java.toolchain` and `JavaCompile` configuration in the appropriate script.
 
 ### 5.3. Gradle Groovy DSL (`build.gradle`)
 
@@ -294,13 +294,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Hai cách cấu hình Kotlin/Groovy DSL cùng ý nghĩa. Không trộn cú pháp của hai DSL vào cùng build script.
+Both Kotlin and Groovy DSL configs express the same intent. Do not mix syntax from both DSLs in the same script.
 
-### 5.4. Nếu Gradle không tìm được JDK 25
+### 5.4. When Gradle Cannot Find JDK 25
 
-Gradle sẽ ưu tiên JDK 25 được phát hiện tại máy. **Tải JDK tự động chỉ hoạt động khi có toolchain download repository/resolver đã cấu hình**; không mặc định sẽ tải được JDK trên mọi runner.
+Gradle prefers a JDK 25 already discovered on the machine. **Automatic JDK downloading only works when a toolchain download repository/resolver is configured**; do not assume every runner can auto-download JDKs.
 
-Với Gradle hỗ trợ, một giải pháp là dùng plugin Foojay resolver trong `settings.gradle.kts`:
+On compatible Gradle versions, one solution is configuring the Foojay resolver plugin in `settings.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -308,7 +308,7 @@ plugins {
 }
 ```
 
-Hoặc `settings.gradle`:
+Or in `settings.gradle`:
 
 ```groovy
 plugins {
@@ -316,11 +316,11 @@ plugins {
 }
 ```
 
-Dùng theo chính sách kết nối và nguồn JDK được tổ chức cho phép. Plugin resolver được cấu hình trong **settings**, không phải trong `build.gradle.kts` của module. Nếu tổ chức tự quản JDK hoặc runner không có internet, cài JDK 25 trước và cấu hình đường dẫn JDK đã được cấp; không dựa vào tải động lúc build.
+Follow your organization's network policies and approved JDK sources. Resolver plugins go in **settings**, not inside a module's `build.gradle.kts`. If your organization provisions JDKs internally or runners lack internet access, preinstall JDK 25 and configure approved paths rather than relying on dynamic downloads at build time.
 
-Để debug môi trường dùng các biến/cấu hình của Gradle như `org.gradle.java.installations.paths` hoặc `org.gradle.java.installations.auto-detect` theo tài liệu toolchains. Tránh hard-code đường dẫn riêng của một developer vào build script version-controlled.
+To debug discovery, use Gradle properties like `org.gradle.java.installations.paths` or `org.gradle.java.installations.auto-detect` per toolchain docs. Avoid hard-coding a single developer's private path into version-controlled build scripts.
 
-### 5.5. Kiểm tra JDK mà Gradle thực sự chọn
+### 5.5. Checking Which JDK Gradle Actually Picks
 
 ```bash
 ./gradlew javaToolchains
@@ -328,25 +328,24 @@ Dùng theo chính sách kết nối và nguồn JDK được tổ chức cho ph�
 ./gradlew test --info
 ```
 
-Trong log `--info`, kiểm tra đường dẫn/metadata của compiler và test JVM nếu Gradle in ra. Đối chiếu với danh sách toolchains. Build có thể lấy kết quả từ cache hoặc task `UP-TO-DATE`; nếu muốn thấy một lần compile thật trong môi trường kiểm soát, chạy tác vụ phù hợp sau khi thay đổi source hoặc dùng `--rerun-tasks` có chủ đích.
+In `--info` output, inspect the compiler and test JVM paths/metadata when logged by Gradle, and compare against `javaToolchains`. Builds can serve tasks from cache or mark them `UP-TO-DATE`; to observe a real compile in a controlled check, modify source or pass `--rerun-tasks` deliberately.
 
-**Cần phân biệt:**
+**Keep distinct:**
 
-- JVM chạy Gradle daemon (`./gradlew --version`).
-- JVM compiler được Java toolchain chọn.
-- JVM chạy test và ứng dụng.
-- Mức bytecode target qua `options.release`.
+- The JVM running the Gradle daemon (`./gradlew --version`).
+- The compiler JVM selected by the Java toolchain.
+- The JVM running tests and the application.
+- The bytecode target via `options.release`.
 
-Tối thiểu phải kiểm tra compilation target **và** runtime; một dòng “Gradle chạy trên Java 25” chưa chứng minh bytecode Java 25.
+At minimum verify both the compilation target **and** runtime; a line showing “Gradle running on Java 25” does not prove Java 25 bytecode.
 
+## 6. Maven: Setting `release=25` and Selecting a JDK via Toolchains
 
-## 6. Maven: đặt `release=25` và chọn JDK bằng toolchain
+The Maven Compiler Plugin forwards the `release` setting to `javac`. Maven Toolchains let a project compile with a specific JDK even when Maven itself launches on another JVM. Use both together on multi-JDK teams.
 
-Maven Compiler Plugin truyền cấu hình `release` tới `javac`. Maven Toolchains giúp dự án sử dụng một JDK cụ thể để biên dịch dù tiến trình Maven chạy bằng JDK khác. Hai cơ chế nên được sử dụng cùng nhau khi team có nhiều phiên bản JDK.
+### 6.1. Current Configuration in `pom.xml`
 
-### 6.1. Cấu hình hiện hành trong `pom.xml`
-
-Ví dụ sau là phần khai báo trong `<project>` của POM; giả định dự án đã có groupId/artifactId/dependencies phù hợp. Các version plugin được chọn theo tài liệu chính thức tại thời điểm soạn bài:
+The snippet below goes inside `<project>` in a POM (assuming groupId/artifactId/dependencies are already present). Plugin versions reflect official documentation at the time of writing:
 
 ```xml
 <properties>
@@ -384,14 +383,14 @@ Ví dụ sau là phần khai báo trong `<project>` của POM; giả định d�
 </build>
 ```
 
-Giải thích:
+Explanation:
 
-- `maven.compiler.release=25` và `<release>25</release>` đều thể hiện một ý; ví dụ đặt cả hai để nhận diện rõ ở POM, nhưng **chỉ một trong hai là đủ**. Trong dự án thực, nên chọn một nguồn cấu hình nhất quán, ưu tiên property khi nhiều module dùng chung.
-- `maven-toolchains-plugin:select-jdk-toolchain` (có từ plugin 3.2.0, ví dụ dùng 3.3.0) dò các JDK trên máy và chọn JDK đáp ứng khoảng phiên bản `[25,26)`, tức mọi bản JDK 25.x, không nhận JDK 26.
-- `maven-compiler-plugin` sẽ dùng JDK do toolchain cung cấp khi có tương tác đúng với toolchains; `release=25` bảo vệ API/bytecode.
-- `mvn -version` chỉ phản ánh JDK đang **chạy Maven**, chưa đủ nói compiler được chọn là JDK nào. Khi build toolchain được chọn, JDK compiler có thể khác Maven runtime.
+- `maven.compiler.release=25` and `<release>25</release>` convey the same setting; both are shown for clarity in the POM, though **only one is necessary**. In real projects, pick a single consistent source—preferring the property when shared across modules.
+- `maven-toolchains-plugin:select-jdk-toolchain` (introduced in 3.2.0, shown here with 3.3.0) scans installed JDKs and picks one matching `[25,26)`, i.e., any JDK 25.x without matching JDK 26.
+- `maven-compiler-plugin` uses the toolchain-supplied JDK when properly toolchain-aware; `release=25` protects APIs and bytecode.
+- `mvn -version` shows only the JDK **running Maven**, not which compiler is chosen. When a build toolchain is active, the compiler JDK may differ from the Maven runtime.
 
-Để tránh khai báo trùng trong POM, một biến thể gọn là:
+To avoid repetition in the POM, a cleaner variant is:
 
 ```xml
 <properties>
@@ -399,9 +398,9 @@ Giải thích:
 </properties>
 ```
 
-và giữ plugin Compiler cùng Toolchains như ví dụ trên, bỏ `<configuration><release>25</release></configuration>` ở Compiler Plugin.
+while keeping the Compiler and Toolchains plugins as above and omitting `<configuration><release>25</release></configuration>` from the Compiler Plugin.
 
-### 6.2. Khám phá JDK và chạy build Maven
+### 6.2. Discovering JDKs and Running a Maven Build
 
 ```bash
 mvn -version
@@ -411,15 +410,15 @@ mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jd
 mvn --batch-mode clean verify
 ```
 
-Nếu dự án có Maven Wrapper, ưu tiên `./mvnw` hoặc `mvnw.cmd` để cố định bản Maven giữa developer và CI. Maven Toolchains Plugin có cơ chế discovery từ version 3.2.0; với JDK ở vị trí tùy biến, hãy kiểm tra liệu discovery có nhìn thấy hay không.
+If the project includes the Maven Wrapper, prefer `./mvnw` or `mvnw.cmd` so developers and CI use the same Maven version. Discovery arrived in Maven Toolchains Plugin 3.2.0; for JDKs in non-standard paths, verify whether discovery finds them.
 
-Trong quá trình chẩn đoán, có thể dùng `mvn -X compile` **ở môi trường phát triển được phép** để tìm compiler/toolchain đã chọn. Log debug có thể chứa thông tin nội bộ, nên không công bố toàn bộ log lên kênh công cộng.
+For diagnostics in permitted development environments, `mvn -X compile` reveals the selected compiler and toolchain. Debug logs may expose internal details, so never post full debug logs publicly.
 
-### 6.3. Khi cần khai báo `~/.m2/toolchains.xml`
+### 6.3. When `~/.m2/toolchains.xml` Is Needed
 
-Cơ chế mới `select-jdk-toolchain` hỗ trợ tự phát hiện các JDK. Với một môi trường không tìm được JDK từ vị trí chuẩn, phương án chuẩn vẫn còn được Maven hỗ trợ là cung cấp `~/.m2/toolchains.xml` và mục tiêu `toolchains:toolchain` phù hợp.
+The newer `select-jdk-toolchain` goal supports automatic JDK discovery. For environments where JDKs do not reside in standard locations, Maven continues to support `~/.m2/toolchains.xml` paired with the `toolchains:toolchain` goal.
 
-Ví dụ nội dung `~/.m2/toolchains.xml` (thay đường dẫn và phiên bản bằng JDK thực tế):
+Example `~/.m2/toolchains.xml` (substitute your real path and version):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -436,9 +435,9 @@ Ví dụ nội dung `~/.m2/toolchains.xml` (thay đường dẫn và phiên bả
 </toolchains>
 ```
 
-**Lưu ý phiên bản:** nếu toolchain cung cấp `25.0.2`, yêu cầu so khớp chính xác `25` trong mục tiêu toolchain cũ có thể **không khớp**. Dùng khoảng `[25,26)` khi muốn chấp nhận mọi bản vá 25.x. `jdkHome` phải trỏ đến **thư mục gốc JDK** chứ không phải `bin/java`.
+**Version note:** if the toolchain provides `25.0.2`, an exact match `25` in the legacy toolchain goal may **fail to match**. Use `[25,26)` to accept any `25.x` patch. `jdkHome` must point to the **JDK root directory**, not `bin/java`.
 
-Ví dụ mục tiêu cổ điển vẫn có thể dùng với `toolchains.xml`:
+Legacy goal syntax compatible with `toolchains.xml`:
 
 ```xml
 <plugin>
@@ -462,95 +461,95 @@ Ví dụ mục tiêu cổ điển vẫn có thể dùng với `toolchains.xml`:
 </plugin>
 ```
 
-Đây là **phương án thay thế** cho block `select-jdk-toolchain` ở mục 6.1; không cần đăng ký cả hai kiểu chọn toolchain trong một build thông thường.
+This is an **alternative** to the `select-jdk-toolchain` block in Section 6.1; normal builds do not need both goals registered.
 
-### 6.4. Maven tests cũng phải chạy trên JVM tương thích
+### 6.4. Maven Tests Must Also Run on a Compatible JVM
 
-Toolchains có thể phục vụ Compiler, Surefire/Failsafe và Javadoc khi plugin tương ứng hỗ trợ. Tuy nhiên, hành vi cụ thể phụ thuộc phiên bản/plugin configuration, vì vậy hãy **xác minh runtime của test**. Nếu compiler tạo class files Java 25 nhưng Surefire chạy test trên Java 21, test có thể thất bại với `UnsupportedClassVersionError`.
+Toolchains can supply Compiler, Surefire/Failsafe, and Javadoc when those plugin versions support them. Still, exact behavior depends on plugin versions and configuration, so **verify the test runtime explicitly**. If the compiler produces Java 25 classes while Surefire runs tests on Java 21, tests can fail with `UnsupportedClassVersionError`.
 
-Không kết luận rằng test đã chạy bằng 25 chỉ vì Maven báo `BUILD SUCCESS`; trong một dự án nhiều module có thể có test bị skip hoặc plugin/test runner dùng JDK khác. Dùng test đọc `Runtime.version().feature()` (mục 9) để chứng minh rõ.
+Do not conclude tests ran on 25 merely because Maven printed `BUILD SUCCESS`; multi-module builds can skip tests or run test forks on a different JDK. Add a test checking `Runtime.version().feature()` (Section 9) for clear proof.
 
-## 7. Lựa chọn khi có nhiều JDK trong cùng một đội
+## 7. Choices When a Team Has Multiple JDKs
 
-### 7.1. Yêu cầu chính xác là JDK 25 hay bytecode Java 25?
+### 7.1. Do You Need JDK 25 Itself or Java 25 Bytecode?
 
-Có hai tình huống:
+There are two distinct scenarios:
 
-| Nhu cầu | Cấu hình đề xuất |
+| Need | Recommended Setup |
 |---|---|
-| Phát triển, build và kiểm thử **trực tiếp trên JDK 25** | Java toolchain `25` + release `25` + runtime/test JDK 25 |
-| Dùng compiler JDK mới hơn nhưng **xuất artifact nhắm Java 25** | Toolchain compiler mới hơn hỗ trợ `--release 25` + release `25`; test trên JDK 25 |
+| Develop, build, and test **directly on JDK 25** | Java toolchain `25` + release `25` + runtime/test JDK 25 |
+| Use a newer compiler JDK while **emitting Java 25 artifacts** | Newer compiler toolchain supporting `--release 25` + release `25`; test on JDK 25 |
 
-Trong bài học này, yêu cầu là **thiết lập JDK 25**, vì vậy ưu tiên tình huống đầu tiên. Dùng JDK 27 với `--release 25` có thể tạo bytecode tương thích Java 25, nhưng chưa chứng minh kết quả build/test đã được kiểm tra bằng compiler và runtime JDK 25.
+In this lesson, the goal is **setting up JDK 25**, so prefer the first scenario. Using JDK 27 with `--release 25` can emit Java 25-compatible bytecode, but it does not prove builds and tests were verified on a JDK 25 compiler and runtime.
 
-Mỗi thay đổi compiler hoặc bộ annotation processor có thể ảnh hưởng kết quả build. Vì vậy nếu cần tính tái lập cao, cố định vendor/bản vá JDK và build container image đã duyệt bên cạnh major version.
+Changes in compiler or annotation processors can alter build output. When high reproducibility is required, pin the JDK vendor/patch and approved build container image alongside the major version.
 
-### 7.2. Phân biệt Gradle daemon JVM, Maven runtime JVM và compiler JDK
+### 7.2. Separating Gradle Daemon JVM, Maven Runtime JVM, and Compiler JDK
 
-Ví dụ máy phát triển có hai JDK:
+Example workstation with two JDKs:
 
 ```text
-JDK 21: chạy một số công cụ hệ thống
-JDK 25: biên dịch và test dự án Java 25
+JDK 21: runs certain system tools
+JDK 25: compiles and tests the Java 25 project
 
 Gradle >= 9.1:
-  Gradle daemon: có thể chạy bằng JDK 21
-  Java toolchain: yêu cầu JDK 25
+  Gradle daemon: may run on JDK 21
+  Java toolchain: requests JDK 25
   JavaCompile --release: 25
-  Test JVM: kiểm tra thực tế
+  Test JVM: verify directly
 
 Maven:
-  mvn -version: có thể hiển thị JDK 21
-  Maven Toolchains: chọn JDK 25
+  mvn -version: may show JDK 21
+  Maven Toolchains: selects JDK 25
   Maven Compiler --release: 25
-  Surefire JVM: kiểm tra cấu hình và runtime
+  Surefire JVM: verify config and runtime
 ```
 
-**Không nhầm** việc IDE chạy Gradle bằng JVM 21 với lỗi: nếu Gradle phiên bản phù hợp và task chọn đúng Java 25 toolchain, đó có thể là cấu hình có chủ đích. Sai ở chỗ dự án thiếu khai báo toolchain nên compiler tình cờ sử dụng JVM mặc định 21.
+**Do not mistake** an IDE running Gradle on JVM 21 for a bug: if the Gradle version supports it and tasks select the Java 25 toolchain, that can be intentional. The real bug is omitting toolchain config so the compiler accidentally falls back to default JVM 21.
 
-### 7.3. Thiết lập IDE
+### 7.3. IDE Settings
 
-Với IntelliJ IDEA, kiểm tra các mục:
+In IntelliJ IDEA, verify:
 
-- **Project SDK**: dùng JDK 25 cho dự án.
-- **Gradle JVM**: JDK được dùng khởi chạy Gradle, tương thích với Gradle Wrapper.
-- **Gradle toolchain**: được khai báo trong build script; kiểm tra Gradle import/build thực tế.
-- **Language level**: nhận từ Gradle/Maven project, không dùng IDE setting làm “nguồn sự thật” duy nhất.
-- **Run configuration**: JVM thực thi chương trình và test có được chọn là Java 25 không?
+- **Project SDK**: set to JDK 25 for the project.
+- **Gradle JVM**: JVM used to launch Gradle, compatible with the Gradle Wrapper.
+- **Gradle toolchain**: declared in the build script; verify actual Gradle import/build behavior.
+- **Language level**: derived from Gradle/Maven project import rather than treating IDE settings as the sole source of truth.
+- **Run configuration**: confirm execution and test JVMs are set to Java 25.
 
-Với Maven, kiểm tra Maven runner JVM và Toolchains Plugin; nếu IDE tự build bằng cơ chế riêng thay vì Maven/Gradle, cần so compiler options của IDE với `--release 25`. Trong team, **build script và CI là hợp đồng build**, IDE nên đồng bộ theo đó.
+For Maven, check the Maven runner JVM and Toolchains Plugin; if the IDE compiles via its own internal builder rather than Maven/Gradle, verify IDE compiler options match `--release 25`. On teams, **build scripts and CI define the build contract**, and the IDE should stay synced to them.
 
-## 8. Phân biệt tính năng Java 25 ổn định và preview
+## 8. Distinguishing Finalized vs. Preview Features in Java 25
 
-JDK 25 có cả tính năng **đã hoàn thiện** và tính năng **preview**. Chỉ nên dùng tính năng được hỗ trợ ổn định trong bài setup mặc định; preview cần quyết định riêng cho dự án thực nghiệm.
+JDK 25 contains both **finalized** features and **preview** features. Use stable, supported features in a standard setup; preview features require a deliberate decision for experimental projects.
 
-Các tính năng nổi bật đã **hoàn thiện ở Java 25**:
+Notable features **finalized in Java 25**:
 
-| Tính năng | Tình trạng ở Java 25 | Cần `--enable-preview`? |
+| Feature | Status in Java 25 | Requires `--enable-preview`? |
 |---|---|---|
-| Module Import Declarations (JEP 511) | Hoàn thiện | Không |
-| Compact Source Files and Instance Main Methods (JEP 512) | Hoàn thiện | Không |
-| Flexible Constructor Bodies (JEP 513) | Hoàn thiện | Không |
-| Scoped Values (JEP 506) | Hoàn thiện | Không |
-| Key Derivation Function API (JEP 510) | Hoàn thiện | Không |
+| Module Import Declarations (JEP 511) | Finalized | No |
+| Compact Source Files and Instance Main Methods (JEP 512) | Finalized | No |
+| Flexible Constructor Bodies (JEP 513) | Finalized | No |
+| Scoped Values (JEP 506) | Finalized | No |
+| Key Derivation Function API (JEP 510) | Finalized | No |
 
-Một số tính năng khác ở Java 25 còn ở **preview/incubator/experimental** và có thể được sửa ở JDK tiếp theo. Chúng không nằm trong bài thiết lập chuẩn này.
+Other Java 25 features remain in **preview/incubator/experimental** status and may change in later JDK releases. They are outside this standard setup lesson.
 
-Nếu một nhóm quyết định thử *preview feature* của chính JDK 25, cần cấu hình nhất quán ở **cả compiler và runtime**:
+If a team decides to evaluate a *preview feature* of JDK 25 specifically, enable it consistently at **both compile and runtime**:
 
 ```bash
-# Chỉ dùng cho thử nghiệm preview được chấp thuận.
+# Use only for approved preview experiments.
 javac --enable-preview --release 25 MyPreviewExperiment.java
 java --enable-preview MyPreviewExperiment
 ```
 
-Không bật `--enable-preview` vô điều kiện cho toàn bộ dự án Java 25 đang triển khai, vì preview có thể thay đổi và class files preview có điều kiện nạp đặc biệt. Không mang các chỉ dẫn preview của Java 21–24 sang Java 25 khi tính năng đó đã hoàn thiện hoặc bị loại bỏ. Ví dụ **String Templates** đã rút khỏi Java, không đưa vào thực hành nâng cấp Java 25.
+Do not enable `--enable-preview` unconditionally across an entire deployed Java 25 project, as preview specifications can change and preview class files carry special loading constraints. Do not carry over preview instructions from Java 21–24 once a feature is finalized or withdrawn—for example, **String Templates** was withdrawn from Java and must not be included in Java 25 upgrade exercises.
 
-## 9. Xác nhận test runtime và class-file target
+## 9. Verifying Test Runtime and Class-File Target
 
-### 9.1. Viết test kiểm chứng JVM thực thi
+### 9.1. Writing a Runtime Contract Test
 
-Trong dự án dùng JUnit Jupiter, tạo một test:
+In a project using JUnit Jupiter, add a test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -562,16 +561,16 @@ class JavaRuntimeContractTest {
     @Test
     void testsRunOnJdk25() {
         assertEquals(25, Runtime.version().feature(),
-            "Test JVM phải là JDK 25 theo hợp đồng của dự án");
+            "Test JVM must be JDK 25 per project contract");
     }
 }
 ```
 
-Test này hữu ích khi CI/IDE có nhiều JDK. Nó yêu cầu **chạy đúng 25**, phù hợp bài thực hành. Nếu một dự án có chủ đích kiểm thử cả 25 và 27, hãy đổi assertion để phản ánh matrix đó; không giữ assertion `==25` khi nhiệm vụ thật là kiểm thử đa JVM.
+This test helps catch multi-JDK drift in CI/IDEs. It requires **exactly 25**, fitting this exercise. If a project intentionally tests both 25 and 27, adjust the assertion to reflect that matrix rather than keeping `==25` when multi-JVM testing is the goal.
 
-### 9.2. Kiểm tra class file sau Gradle
+### 9.2. Checking Class Files After Gradle
 
-Với ví dụ `demo.Hello25` được biên dịch bằng Java plugin:
+For `demo.Hello25` compiled via the Java plugin:
 
 ```bash
 ./gradlew clean compileJava
@@ -581,7 +580,7 @@ javap -verbose \
   demo.Hello25
 ```
 
-Trong output, tìm `major version: 69`. Trên Windows:
+Look for `major version: 69` in the output. On Windows:
 
 ```powershell
 .\gradlew.bat clean compileJava
@@ -589,26 +588,26 @@ javap -verbose -classpath build\classes\java\main demo.Hello25 |
   Select-String "major version"
 ```
 
-Lệnh `javap` được chạy từ JDK 25 thích hợp. Nếu project định nghĩa source sets hoặc output layout khác, điều chỉnh `-classpath` theo đường dẫn thực.
+Run `javap` from JDK 25. Adjust `-classpath` if your project defines custom source sets or output directories.
 
-### 9.3. Kiểm tra class file sau Maven
+### 9.3. Checking Class Files After Maven
 
 ```bash
 mvn --batch-mode clean compile
 javap -verbose -classpath target/classes demo.Hello25
 ```
 
-Sau khi đóng gói JAR, kiểm tra artifact thực sự chứa các classes vừa biên dịch. Nếu Maven Multi-Module Project có POM cha và các module con, khai báo release/toolchains ở nơi chúng thực sự được kế thừa/áp dụng; đừng chỉ kiểm tra một module và mặc định tất cả module khác đều target 25.
+After packaging a JAR, verify the resulting artifact actually contains the newly compiled classes. In a multi-module Maven project with a parent POM and child modules, place release/toolchain settings where modules actually inherit and apply them—never inspect one module and assume all others target 25.
 
-### 9.4. Kiểm tra không vô tình dùng API Java 26/27
+### 9.4. Guarding Against Accidental Java 26/27 API Usage
 
-Biên dịch với `--release 25` bằng một compiler mới hơn sẽ giới hạn API Java SE về mức 25. Một phép thử âm nên thất bại khi mã sử dụng API Java SE chỉ có từ 26/27. Tuy nhiên không chọn một API giả định hoặc không còn tồn tại chỉ để tạo test; lấy API thực sự được giới thiệu sau 25 từ tài liệu chính thức nếu cần bài thử như vậy.
+Compiling with `--release 25` on a newer compiler restricts Java SE APIs to level 25. A negative test should fail when code calls a Java SE API introduced only in 26/27. Do not invent a fictional or removed API just to test this; look up an actual post-25 API in official documentation if you need such a check.
 
-Ngoài `--release`, ứng dụng vẫn cần xác minh thư viện bên thứ ba và các plugin build/annotation processors có tương thích Java 25. Compiler không thể bảo đảm mọi dependency sẽ chạy được chỉ từ số class-file major của mã ứng dụng.
+Beyond `--release`, you must still verify third-party libraries, build plugins, and annotation processors support Java 25. The compiler cannot verify dependency runtime compatibility from your application's class-file major version alone.
 
-## 10. Thiết lập Java 25 trong CI
+## 10. Setting Up Java 25 in CI
 
-Một build chỉ đáng tin khi cấu hình giống nhau trên máy phát triển và CI. Ví dụ **GitHub Actions** đang được hướng dẫn với `actions/setup-java@v6` (tài liệu hiện hành năm 2026), chọn Temurin JDK 25 rồi build bằng Gradle Wrapper:
+A build is reliable only when developer machines and CI share the same contract. Example **GitHub Actions** workflow using `actions/setup-java@v6` (current documentation as of 2026), selecting Temurin JDK 25 and building with the Gradle Wrapper:
 
 ```yaml
 name: Build with JDK 25
@@ -641,127 +640,127 @@ jobs:
         run: ./gradlew clean test
 ```
 
-Ví dụ giả định dự án có `gradlew` executable và Wrapper 9.1+ đã được commit. Nếu dự án dùng Maven Wrapper, có thể đổi bước build thành `./mvnw --batch-mode verify` và `cache: maven`, giữ nguyên bước cài JDK 25.
+This assumes an executable `gradlew` script and Gradle Wrapper 9.1+ are committed. For Maven Wrapper projects, replace the build step with `./mvnw --batch-mode verify` and `cache: maven` while keeping the JDK 25 setup step.
 
-Một quy trình CI có thể dùng image/container chứa JDK 25 đã được tổ chức phê duyệt; trong trường hợp đó không cần tải JDK động. Dù dùng cách nào, lưu metadata build: JDK vendor/version, build-tool version, artifact SHA/checksum và test results.
+Alternatively, CI can run inside an organization-approved JDK 25 container image without dynamic JDK downloads. Either way, record build metadata: JDK vendor/version, build-tool version, artifact SHA/checksum, and test results.
 
-### 10.1. Lỗi dễ gặp khi lên CI
+### 10.1. Common CI Pitfalls
 
-- Đặt `java-version: '25'` nhưng Wrapper Gradle quá cũ, không hiểu toolchain JDK 25.
-- Chạy Maven dưới JDK 21 nhưng không cấu hình toolchain, Compiler Plugin không thể dùng `--release 25`.
-- Dùng một container runtime có Java 21 cho artifact class version 69.
-- Nâng version JDK của runner nhưng quên nâng test plugin/annotation processors, dẫn đến lỗi build dù code hợp lệ.
-- Build thành công do cache của bản cũ; cần xác minh output/metadata chứ không chỉ xem trạng thái job.
+- Setting `java-version: '25'` while the Gradle Wrapper is too old to understand JDK 25 toolchains.
+- Running Maven under JDK 21 without toolchains, preventing the Compiler Plugin from using `--release 25`.
+- Deploying a class-version-69 artifact into a Java 21 container runtime.
+- Upgrading the runner JDK without upgrading test plugins or annotation processors, causing failures on valid code.
+- Passing solely due to stale build caches; verify outputs and metadata rather than only job status.
 
-Nếu muốn kiểm thử nhiều runtime mà vẫn publish artifact cho Java 25, dùng matrix theo các JVM hỗ trợ dự định và chắc chắn compile target được giữ là 25. Một dự án **Java 25-only** không cần giả vờ tương thích Java 21.
+If testing multiple runtimes while shipping for Java 25, parameterize the matrix over intended target JVMs while keeping the compile target at 25. A **Java 25-only** project does not need to pretend it supports Java 21.
 
-## 11. Bảng chẩn đoán lỗi thường gặp
+## 11. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Check and Resolution |
 |---|---|---|
-| `error: release version 25 not supported` | `javac` đang dùng JDK thấp hơn 25 | Kiểm tra `javac --version`, toolchain Maven/Gradle, compiler được chọn |
-| `No matching toolchains found` (Gradle) | Gradle không tìm được JDK 25 hoặc resolver chưa được cấu hình | Kiểm tra `javaToolchains`, cài JDK 25 hoặc cấu hình download resolver |
-| Gradle không khởi động được trên JDK 25 | Wrapper Gradle cũ không tương thích | Dùng Gradle 9.1+ theo compatibility matrix và plugin tương ứng |
-| `mvn -version` cho JDK 21 nhưng compile 25 | Có thể đúng khi Maven Toolchains dùng JDK 25 | Kiểm tra toolchain log và output bytecode |
-| Maven `toolchain not found` | Không có JDK phù hợp, version range sai hoặc discovery không thấy | Xem discovered JDKs/`toolchains.xml`; dùng `[25,26)` cho mọi 25.x |
-| `UnsupportedClassVersionError` khi chạy | Runtime JVM quá cũ để nạp class major 69 | Chạy bằng JVM 25+ hoặc biên dịch target thấp hơn nếu thực sự yêu cầu |
-| Build thành công nhưng `major version: 65` | Release target vẫn là 21 hoặc output cũ | Kiểm tra `release`, build script kế thừa, rebuild và `javap` |
-| IDE pass nhưng CLI fail | IDE dùng SDK/JDK khác build tool, toolchain chưa thống nhất | Đồng bộ IDE import/build với Wrapper/POM và Java 25 toolchain |
-| Compile pass nhưng test crash | Test JVM/plugin chưa tương thích Java 25 | Kiểm tra test runner JVM, plugin versions và `Runtime.version().feature()` |
-| API Java 26/27 xuất hiện trong mã dù target 25 | Thiếu `--release 25`, chỉ cấu hình target bytecode | Thêm `options.release` / `maven.compiler.release` và thử compile lại |
-| `JAVA_HOME` trỏ 25 nhưng `javac` khác | PATH ưu tiên bản JDK khác; Gradle/Maven chọn riêng toolchain | Dò executable thật và cấu hình toolchain |
-| `--enable-preview` bị yêu cầu dù dùng feature Java 25 chính thức | Mã hoặc build đang dùng bản preview cũ hay source level khác | Chuyển sang cú pháp Java 25 đã hoàn thiện; chỉ dùng preview khi cần |
+| `error: release version 25 not supported` | Active `javac` is older than JDK 25 | Check `javac --version`, Maven/Gradle toolchains, and selected compiler |
+| `No matching toolchains found` (Gradle) | Gradle cannot find JDK 25 or no resolver is configured | Run `javaToolchains`, install JDK 25, or configure download resolver |
+| Gradle fails to start on JDK 25 | Outdated Gradle Wrapper | Upgrade to Gradle 9.1+ per compatibility matrix and compatible plugins |
+| `mvn -version` shows JDK 21 while compiling 25 | Can be valid when Maven Toolchains select JDK 25 | Check toolchain logs and output bytecode |
+| Maven `toolchain not found` | No matching JDK, wrong version range, or missed by discovery | Check discovered JDKs/`toolchains.xml`; use `[25,26)` for any 25.x |
+| `UnsupportedClassVersionError` at runtime | Runtime JVM too old to load major 69 classes | Run on JVM 25+ or compile for a lower target if genuinely required |
+| Build succeeds yet `major version: 65` | Release target is still 21 or stale output remains | Check `release`, script inheritance, rebuild, and `javap` |
+| IDE passes while CLI fails | IDE uses a different SDK/JDK than build tool or mismatched toolchains | Align IDE import/build with Wrapper/POM and Java 25 toolchain |
+| Compilation passes but tests crash | Test JVM/plugin incompatible with Java 25 | Check test runner JVM, plugin versions, and `Runtime.version().feature()` |
+| Java 26/27 APIs compile despite target 25 | Missing `--release 25`; only bytecode target was set | Add `options.release` / `maven.compiler.release` and recompile |
+| `JAVA_HOME` points to 25 yet `javac` differs | `PATH` prioritizes another JDK; Gradle/Maven selects another toolchain | Trace actual executable and configure toolchains |
+| `--enable-preview` demanded for finalized Java 25 feature | Code or build uses older preview syntax or lower source level | Switch to finalized Java 25 syntax; enable preview only when truly needed |
 
-### 11.1. Quy trình chẩn đoán ngắn
+### 11.1. Short Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A[Build Java 25 thất bại] --> B{javac/toolchain version >= 25?}
-    B -->|Không| C[Cài/chọn JDK 25, cập nhật Gradle/Maven]
-    B -->|Có| D{Release target có là 25?}
-    D -->|Không| E[Đặt --release 25, sửa POM/build script]
-    D -->|Có| F{Compile tạo class major 69?}
-    F -->|Không| G[Kiểm tra task/module, cache và output]
-    F -->|Có| H{Test/runtime có hỗ trợ class major 69?}
-    H -->|Không| I[Đổi test/production JVM sang 25+]
-    H -->|Có| J[Kiểm tra dependency, API và logic ứng dụng]
+    A[Java 25 build fails] --> B{javac/toolchain version >= 25?}
+    B -->|No| C[Install/select JDK 25, update Gradle/Maven]
+    B -->|Yes| D{Is release target 25?}
+    D -->|No| E[Set --release 25, fix POM/build script]
+    D -->|Yes| F{Compile outputs class major 69?}
+    F -->|No| G[Check task/module, cache, and output]
+    F -->|Yes| H{Does test/runtime support class major 69?}
+    H -->|No| I[Switch test/production JVM to 25+]
+    H -->|Yes| J[Check dependencies, APIs, and app logic]
 ```
 
-Điểm quan trọng là xem **compiler nào được chọn**, **release nào được truyền** và **JVM nào chạy artifact**, thay vì thử nhiều lệnh thay `JAVA_HOME` mà không có bằng chứng.
+What matters is inspecting **which compiler was chosen**, **which release flag was passed**, and **which JVM runs the artifact**, rather than blindly tweaking `JAVA_HOME` without evidence.
 
-## 12. Bài thực hành có thể kiểm chứng
+## 12. Verifiable Hands-On Exercises
 
-### Nhiệm vụ A — Thiết lập và biên dịch trực tiếp
+### Task A — Setup and Direct Compilation
 
-1. Cài JDK 25 có bản vá được hỗ trợ, ghi `java --version` và `javac --version`.
-2. Tạo `src/demo/Hello25.java` như mục 4.
-3. Chạy `javac --release 25 -d out src/demo/Hello25.java`.
-4. Chạy `java -cp out demo.Hello25` bằng JVM 25.
-5. Dùng `javap -verbose -classpath out demo.Hello25` xác nhận major **69**.
-6. Thử cú pháp compact source file `void main()` với `IO.println` trên Java 25 mà **không bật preview**.
+1. Install a supported patched JDK 25 and record `java --version` and `javac --version`.
+2. Create `src/demo/Hello25.java` as shown in Section 4.
+3. Run `javac --release 25 -d out src/demo/Hello25.java`.
+4. Run `java -cp out demo.Hello25` using JVM 25.
+5. Verify major **69** via `javap -verbose -classpath out demo.Hello25`.
+6. Test compact source syntax `void main()` with `IO.println` on Java 25 **without enabling preview**.
 
-### Nhiệm vụ B — Gradle toolchain và release
+### Task B — Gradle Toolchain and Release
 
-1. Dùng Gradle Wrapper **9.1+**.
-2. Chọn Java toolchain 25 và `options.release.set(25)`.
-3. Chạy `javaToolchains` và `compileJava --info`.
-4. Chạy test `JavaRuntimeContractTest` để xác nhận JVM test.
-5. Dùng `javap` trên class file trong `build/classes/java/main` và lưu kết quả.
+1. Use Gradle Wrapper **9.1+**.
+2. Configure Java toolchain 25 and `options.release.set(25)`.
+3. Run `javaToolchains` and `compileJava --info`.
+4. Run `JavaRuntimeContractTest` to verify the test JVM.
+5. Run `javap` on the class file in `build/classes/java/main` and save the output.
 
-### Nhiệm vụ C — Maven Toolchains và release
+### Task C — Maven Toolchains and Release
 
-1. Cấu hình Maven Compiler Plugin `release=25`.
-2. Dùng Maven Toolchains Plugin lựa chọn JDK 25.x và xem kết quả discovery.
-3. Chạy `mvn --batch-mode clean verify`.
-4. Kiểm tra compiler JVM, test runtime và class file `target/classes/demo/Hello25.class`.
-5. Giải thích vì sao `mvn -version` không nhất thiết phải hiển thị Java 25 nếu Maven chạy bằng JDK khác nhưng toolchain dùng 25.
+1. Configure Maven Compiler Plugin `release=25`.
+2. Use Maven Toolchains Plugin to select JDK 25.x and inspect discovery output.
+3. Run `mvn --batch-mode clean verify`.
+4. Verify the compiler JVM, test runtime, and `target/classes/demo/Hello25.class`.
+5. Explain why `mvn -version` does not need to display Java 25 when Maven runs on another JDK while the toolchain uses 25.
 
-### Nhiệm vụ D — Kiểm tra sai cấu hình có chủ đích
+### Task D — Intentional Misconfiguration Check
 
-Trong một bản sao dự án thử nghiệm:
+In an experimental copy of the project:
 
-- Đổi `options.release` từ 25 xuống 21 nhưng giữ code Java 25: xác định lỗi cú pháp/API.
-- Dùng JVM Java 21 chạy class major 69: giải thích `UnsupportedClassVersionError`.
-- Tạm bỏ toolchain nhưng chạy build bằng JDK 21: ghi rõ tại sao `release 25 not supported`.
-- Khôi phục cấu hình đúng, build lại và ghi nhận delta trước/sau.
+- Change `options.release` from 25 to 21 while keeping Java 25 code: identify the syntax/API error.
+- Run a major-69 class on a Java 21 JVM: explain `UnsupportedClassVersionError`.
+- Temporarily remove the toolchain while running the build on JDK 21: explain why `release 25 not supported` occurs.
+- Restore the valid config, rebuild, and record the before/after delta.
 
-Không thử trên nhánh production hoặc xóa cấu hình tổ chức để tạo lỗi. Bài tập dùng bản sao dự án ở môi trường lab.
+Never run destructive tests on production branches or strip organizational configs. Perform these checks in a lab copy.
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-| Kiểm tra | Bằng chứng đạt |
+| Check | Passing Evidence |
 |---|---|
-| JDK cài đặt | `java` và `javac` mục tiêu có version 25.x |
-| Build tool tương thích | Gradle Wrapper ≥9.1 hoặc Maven và plugin tương thích |
-| Compiler toolchain | Gradle/Maven đã chọn JDK 25 cho Java compilation |
-| Release target | `options.release=25` hoặc Maven Compiler `release=25` |
-| Class-file version | `javap` hiển thị `major version: 69` |
-| Runtime test | Test `Runtime.version().feature()==25` pass trong bài lab |
-| Stable Java 25 syntax | `void main()` + `IO.println` và module import compile được không cần preview |
-| API contract | Không dùng API Java 26/27 khi target 25; dependencies được kiểm tra |
-| CI | Runner sử dụng JDK 25, Wrapper/POM đúng, build/test pass |
-| IDE | IDE import dùng build config thống nhất, chạy test bằng JVM mục tiêu |
-| Artifact deployment | JVM production ít nhất hỗ trợ class major 69 và thư viện tương thích |
-| Evidence | Lưu log versions, compile task, test và class-file kiểm tra |
+| Installed JDK | Target `java` and `javac` report version 25.x |
+| Compatible build tool | Gradle Wrapper ≥9.1 or compatible Maven and plugins |
+| Compiler toolchain | Gradle/Maven selects JDK 25 for Java compilation |
+| Release target | `options.release=25` or Maven Compiler `release=25` |
+| Class-file version | `javap` prints `major version: 69` |
+| Runtime test | `Runtime.version().feature()==25` test passes in lab |
+| Stable Java 25 syntax | `void main()` + `IO.println` and module import compile without preview |
+| API contract | No Java 26/27 APIs when targeting 25; dependencies checked |
+| CI | Runner uses JDK 25, proper Wrapper/POM, build/test pass |
+| IDE | IDE imports aligned build config and runs tests on target JVM |
+| Artifact deployment | Production JVM supports at least class major 69 and compatible libraries |
+| Evidence | Saved logs for versions, compile task, tests, and class-file inspection |
 
-Người học đạt bài khi có thể chỉ ra **ba bằng chứng độc lập**: JDK/compiler được chọn là Java 25, release target thực tế bằng 25 và class file/runtime hoạt động tương thích; đồng thời giải thích được vì sao chỉ đặt `JAVA_HOME` hoặc chỉ đặt bytecode target là chưa đủ.
+Learners complete this lesson when they can provide **three independent pieces of evidence**: JDK/compiler selected is Java 25, actual release target is 25, and class files/runtime behave compatibly—and explain why setting `JAVA_HOME` or bytecode target alone is insufficient.
 
-## 14. Tài liệu chính thức và phạm vi cập nhật
+## 14. Official References and Update Scope
 
-Tất cả tài liệu dưới đây mô tả công cụ/API còn được sử dụng trong Java hiện đại; kiểm tra bản phát hành thực tế của công cụ và JDK khi áp dụng:
+All references below describe tools and APIs still in active use in modern Java; verify your exact tool and JDK releases when applying them:
 
-- [Oracle JDK 25 — `javac` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, cấu trúc biên dịch và giới hạn API nền tảng.
-- [Oracle — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): khuyến nghị `--release` thay `-source`/`-target` khi cross-compile.
+- [Oracle JDK 25 — `javac` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, compilation model, and platform API enforcement.
+- [Oracle — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): recommendation for `--release` over `-source`/`-target` when cross-compiling.
 - [Java Virtual Machine Specification 25 — Chapter 1](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-1.html): class-file major version 69.
-- [Oracle — Java SE 25 Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): JEP 511, 512, 513 được hoàn thiện ở Java 25.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Java 25 được hỗ trợ chính thức bởi Gradle từ 9.1.0.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchains, `options.release` và cấu hình resolver.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): khác nhau giữa toolchain và release target.
-- [Maven Compiler Plugin — Setting `--release`](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html): `maven.compiler.release` và compiler plugin.
-- [Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): Maven toolchains, file `toolchains.xml` và tính tương thích của plugin.
-- [Maven Toolchains Plugin — `select-jdk-toolchain`](https://maven.apache.org/plugins/maven-toolchains-plugin/select-jdk-toolchain-mojo.html): cơ chế dò JDK và khoảng phiên bản.
-- [GitHub Actions — `setup-java`](https://github.com/actions/setup-java): CI cài JDK 25, version hiện hành của action, Maven/Gradle cache.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): bản Java 25 LTS và bản vá hỗ trợ.
-- [Oracle — Preview Language Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): cách bật preview khi thực sự cần, khác với tính năng Java 25 đã hoàn thiện.
+- [Oracle — Java SE 25 Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): JEP 511, 512, and 513 finalized in Java 25.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): official Java 25 support in Gradle starting at 9.1.0.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchains, `options.release`, and resolver setup.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): distinction between toolchain and release target.
+- [Maven Compiler Plugin — Setting `--release`](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html): `maven.compiler.release` and the compiler plugin.
+- [Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains): Maven toolchains, `toolchains.xml`, and plugin compatibility.
+- [Maven Toolchains Plugin — `select-jdk-toolchain`](https://maven.apache.org/plugins/maven-toolchains-plugin/select-jdk-toolchain-mojo.html): JDK discovery and version ranges.
+- [GitHub Actions — `setup-java`](https://github.com/actions/setup-java): CI setup for JDK 25, current action version, and Maven/Gradle caching.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): Java 25 LTS and supported patches.
+- [Oracle — Preview Language Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): enabling preview when genuinely needed, contrasted with finalized Java 25 features.
 
-*Phạm vi cập nhật: 27/11/2026.* Các version ví dụ của Gradle/Maven plugins và GitHub Actions phản ánh tài liệu được kiểm tra tại thời điểm này. Khi cập nhật một build thực, nên đối chiếu compatibility matrix, release notes của plugin và chính sách phân phối JDK của tổ chức trước khi thay version; không duy trì các thủ thuật cấu hình JDK đã lỗi thời chỉ vì chúng từng được dùng ở các dự án cũ.
+*Update scope: November 27, 2026.* Example versions of Gradle/Maven plugins and GitHub Actions reflect documentation verified as of this date. When updating a real build, consult compatibility matrices, plugin release notes, and your organization's JDK distribution policy before bumping versions; never carry forward obsolete JDK configuration workarounds just because legacy projects used them.

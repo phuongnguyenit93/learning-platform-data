@@ -1,32 +1,32 @@
-# Fallback theo nhu cầu ứng dụng: chọn ngôn ngữ và locale đúng trong Java
+# Fallback by Application Need: Choosing the Right Language and Locale in Java
 
-Khi một ứng dụng hỗ trợ nhiều ngôn ngữ nhưng chưa có bản dịch cho mọi vùng, việc “fallback về một ngôn ngữ khác” là một **quyết định sản phẩm** chứ không đơn thuần là gọi một phương thức Java. Người dùng yêu cầu `fr-CA` (tiếng Pháp ở Canada), sản phẩm có `fr` nhưng không có `fr-CA`: có thể dùng `fr`. Người dùng yêu cầu `de-DE` (tiếng Đức ở Đức) nhưng sản phẩm chỉ có tiếng Anh và tiếng Việt: có thể chọn tiếng Anh **nếu đó là ngôn ngữ mặc định do ứng dụng quy định**. Một màn hình hợp đồng pháp lý lại có thể yêu cầu bản dịch đúng khu vực, không được tự động sử dụng bản gần nhất.
+When an application supports multiple languages without translations for every region, "falling back to another language" is a **product decision**, not merely calling a Java method. A user requests `fr-CA` (French in Canada), and the product has `fr` but not `fr-CA`: using `fr` may be appropriate. A user requests `de-DE` (German in Germany), and the product only has English and Vietnamese: choosing English may work **if that is the application's designated default language**. A legal contract screen, however, might require a region-specific approved translation and must not automatically fall back to the nearest match.
 
-Java cung cấp hai nhóm công cụ đang được sử dụng trong Java hiện đại:
+Java provides two groups of tools still in active use in modern Java:
 
-- **`Locale`**, `Locale.LanguageRange`, `Locale.lookup` và `Locale.filter`: biểu diễn thẻ ngôn ngữ (BCP 47) và chọn một locale từ danh sách mà **ứng dụng thật sự hỗ trợ**. Các API matching theo RFC 4647 đã có trong Java 8.
-- **`ResourceBundle`** và `ResourceBundle.Control`: tìm resource theo biến thể locale, kế thừa bundle của ngôn ngữ gần hơn và bundle gốc để đọc các khóa dịch. Có thể cấu hình cách tìm và fallback trên classpath/unnamed module.
+- **`Locale`**, `Locale.LanguageRange`, `Locale.lookup`, and `Locale.filter`: represent language tags (BCP 47) and select a locale from the list that **the application genuinely supports**. These RFC 4647 matching APIs were introduced in Java 8.
+- **`ResourceBundle`** and `ResourceBundle.Control`: locate resources by locale variant, inherit from closer language bundles and the root bundle to read translation keys. Search and fallback behavior can be configured on the classpath/unnamed module.
 
-**Bốn kiểu fallback cần tách riêng:**
+**Four types of fallback must be kept separate:**
 
-1. **Chọn locale cho request**: khi người dùng muốn `fr-CA` nhưng ứng dụng chỉ hỗ trợ `fr`, `en` và `vi`, chọn locale nào?
-2. **Tìm resource bundle**: với locale đã chọn, nếu không có tệp `Messages_fr_CA` thì thử `Messages_fr` rồi `Messages` hay tìm locale mặc định JVM?
-3. **Tìm khóa bản dịch**: trong `Messages_fr` thiếu `checkout.button` thì lấy từ parent `Messages`, hiển thị nhãn thay thế hay báo lỗi?
-4. **Định dạng dữ liệu và chính sách miền**: văn bản tiếng Anh không đồng nghĩa số tiền phải dùng ký hiệu USD, thời gian phải ở múi giờ London, hoặc một hợp đồng pháp lý được phép dùng tiếng Anh.
+1. **Choosing a locale for the request**: when the user wants `fr-CA` but the app only supports `fr`, `en`, and `vi`, which locale is chosen?
+2. **Locating the resource bundle**: for the selected locale, if `Messages_fr_CA` does not exist, should it try `Messages_fr`, then `Messages`, or look up the JVM default locale?
+3. **Looking up a translation key**: if `Messages_fr` lacks `checkout.button`, should it pull from parent `Messages`, show a substitute label, or report an error?
+4. **Data formatting and domain policy**: English UI text does not imply monetary amounts must use USD, timestamps must be in London time, or a legal contract is permitted in English.
 
-Bài thuộc mục **Ngôn ngữ và locale**, chủ đề **Fallback theo nhu cầu ứng dụng**. Tất cả kiến thức và Java API trình bày **vẫn áp dụng hiện nay**; ví dụ chính sử dụng API Java 8, chạy trên JDK 17+ và đã được kiểm tra bằng bản biên dịch tương thích Java 8.
+This lesson belongs to **Languages and locales**, topic **Fallback by application need**. All presented knowledge and Java APIs **still apply today**; the main example uses Java 8 APIs, runs on JDK 17+, and was verified with Java 8-compatible compilation.
 
-## 1. Locale không phải chỉ là mã quốc gia
+## 1. Locale is not just a country code
 
-`java.util.Locale` mô tả tập các thuộc tính có thể gồm:
+`java.util.Locale` describes a set of attributes that may include:
 
 - **Language**: `vi`, `en`, `fr`, `zh`.
-- **Script**: `Latn` (Latin), `Hans` (Hán giản thể), `Hant` (Hán phồn thể).
+- **Script**: `Latn` (Latin), `Hans` (Simplified Han), `Hant` (Traditional Han).
 - **Region**: `VN`, `US`, `GB`, `CA`, `TW`.
-- **Variant**: biến thể theo nhu cầu ngôn ngữ.
-- **Extensions**: ví dụ Unicode locale extensions dùng cho lựa chọn lịch, hệ số, đối chiếu chuỗi, định dạng.
+- **Variant**: variations for linguistic needs.
+- **Extensions**: e.g., Unicode locale extensions for selecting calendar, numbering system, collation, or formatting.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -38,71 +38,71 @@ System.out.println(canadianFrench.getCountry()); // CA
 System.out.println(traditionalChinese.getScript()); // Hant
 ~~~
 
-Đây là **đoạn minh họa**; import `java.util.Locale`. Thẻ BCP 47 dùng dấu gạch ngang `-`. `Locale.toLanguageTag()` hữu ích để tạo biểu diễn chuẩn hóa cho HTTP hoặc cấu hình.
+This is an **illustrative snippet**; import `java.util.Locale`. BCP 47 tags use hyphens `-`. `Locale.toLanguageTag()` is useful for generating normalized representations for HTTP or configuration.
 
-### 1.1. Không ghép nhầm ngôn ngữ và quốc gia
+### 1.1. Do not conflate language and country
 
-- `en-US` và `en-GB`: cùng ngôn ngữ, cách viết/thuật ngữ, ngày giờ, đơn vị đo có thể khác.
-- `fr-CA` và `fr-FR`: cùng họ ngôn ngữ nhưng từ vựng, quy chuẩn pháp lý và nội dung tiếp thị có thể khác.
-- `zh-Hans` và `zh-Hant`: khác **script**, không nên gộp tùy tiện chỉ vì đều có `zh`.
-- `pt-BR` và `pt-PT`: nội dung tại hai vùng có thể cần biên tập riêng.
-- `sr-Latn` và `sr-Cyrl`: script rất quan trọng khi chọn tài nguyên hiển thị.
+- `en-US` and `en-GB`: same language, but spelling/terminology, dates, and measurement units can differ.
+- `fr-CA` and `fr-FR`: same language family, yet vocabulary, legal standards, and marketing copy can differ.
+- `zh-Hans` and `zh-Hant`: different **scripts**; do not merge them arbitrarily just because both share `zh`.
+- `pt-BR` and `pt-PT`: content in the two regions may need separate editing.
+- `sr-Latn` and `sr-Cyrl`: script is critical when selecting display resources.
 
-**Không có một quy tắc fallback toàn cầu luôn đúng** cho mọi ngôn ngữ. Một sản phẩm có thể hợp lý khi `fr-CA → fr` nhưng không thể mặc nhiên dùng `zh-Hans` làm bản dịch cho người yêu cầu `zh-Hant`, nhất là trong nội dung quan trọng.
+**There is no universal fallback rule that is always right** for every language. A product might reasonably do `fr-CA → fr`, yet cannot casually serve `zh-Hans` as a translation to someone requesting `zh-Hant`, especially in critical content.
 
-### 1.2. Locale.ROOT không có nghĩa “tiếng Anh”
+### 1.2. Locale.ROOT does not mean "English"
 
-`Locale.ROOT` có các thuộc tính language/region trống. Trong `ResourceBundle`, nó thường đại diện **bundle gốc** như `Messages.properties` hoặc class `Messages`. Văn bản bên trong bundle gốc có thể được tác giả ứng dụng viết bằng tiếng Anh, tiếng Việt hoặc một ngôn ngữ trung tính.
+`Locale.ROOT` has empty language/region attributes. In `ResourceBundle`, it typically represents the **base bundle** such as `Messages.properties` or class `Messages`. Text inside the base bundle may be written by the application authors in English, Vietnamese, or a neutral language.
 
-Do đó:
+Therefore:
 
 ~~~java
 Locale.ROOT.equals(Locale.ENGLISH); // false
 ~~~
 
-Không sử dụng `Locale.ROOT` như một tên khác của `Locale.ENGLISH`. **Chính nội dung của base bundle** quyết định bản dịch cuối cùng, chứ không phải tên `ROOT`.
+Do not use `Locale.ROOT` as an alias for `Locale.ENGLISH`. **The actual content of the base bundle** determines the final text, not the name `ROOT`.
 
-## 2. Xác định fallback policy trước khi gọi API
+## 2. Define the fallback policy before calling APIs
 
-Một ứng dụng nhiều tenant có thể chọn các cấp ưu tiên:
+A multi-tenant application might adopt these priority tiers:
 
 ~~~text
-Ưu tiên cao -> thấp
-1. Locale do người dùng đã lưu trong tài khoản (nếu còn được hỗ trợ)
-2. Locale được user chủ động chọn trong request hoặc giao diện
-3. Accept-Language của trình duyệt, với các mức ưu tiên q
-4. Locale mặc định của tenant hoặc sản phẩm
-5. Một hành vi cuối cùng được quy định rõ: ROOT / thông báo lỗi / từ chối
+Priority high -> low
+1. User's saved account locale (if still supported)
+2. Locale actively chosen by the user in the request or UI
+3. Browser Accept-Language, with q priority weights
+4. Tenant or product default locale
+5. A clearly specified final behavior: ROOT / error message / rejection
 ~~~
 
-**Đây là ví dụ thứ tự chính sách**, không phải điều Java tự áp dụng. Một API có tham số `lang` rõ ràng có thể ưu tiên request override hơn cài đặt tài khoản; email notification có thể ưu tiên ngôn ngữ người nhận; trang công khai có thể ưu tiên `Accept-Language`. Cần thống nhất quy tắc theo sản phẩm.
+**This is an example policy order**, not something Java applies automatically. An API with an explicit `lang` parameter might prioritize the request override over account settings; email notifications might prioritize the recipient's language; public pages might prioritize `Accept-Language`. Establish consistent rules by product.
 
-Nên công bố rõ:
+Clearly document:
 
-- Danh sách locale mà ứng dụng **có tài nguyên đã kiểm thử**.
-- Locale mặc định của ứng dụng hoặc từng tenant.
-- Có cho phép fallback trong **cùng ngôn ngữ** nhưng khác vùng/script không?
-- Khi chưa có **khóa dịch**, dùng base bundle, thông báo rõ, hay coi là lỗi build?
-- Nội dung pháp lý, bảo mật, thanh toán hoặc y tế có được fallback không?
-- Locale dùng để **định dạng** có được tách khỏi locale dùng để **dịch UI** không?
+- The list of locales for which the application **has tested resources**.
+- The default locale of the application or each tenant.
+- Whether fallback **within the same language** across regions/scripts is allowed.
+- When a **translation key** is missing, whether to use the base bundle, log/warn visibly, or fail the build.
+- Whether legal, security, payment, or medical content is allowed to fall back.
+- Whether the **formatting** locale is separated from the **UI translation** locale.
 
-### 2.1. Quy tắc “đã hỗ trợ” quan trọng hơn “JDK biết locale”
+### 2.1. "Supported by app" matters more than "JDK knows the locale"
 
-`Locale.getAvailableLocales()` mô tả khả năng của các locale-sensitive providers trong runtime, **không phải danh sách bản dịch sản phẩm**. JDK có thể biết `de-DE` để định dạng ngày, nhưng ứng dụng không hề có `Messages_de.properties`.
+`Locale.getAvailableLocales()` describes the capabilities of locale-sensitive providers in the runtime, **not your product's translation list**. The JDK may know `de-DE` for date formatting while the application has no `Messages_de.properties` at all.
 
-**Sai lầm:** lấy `Locale.getAvailableLocales()` làm mọi ngôn ngữ sản phẩm hỗ trợ.
+**Mistake:** taking `Locale.getAvailableLocales()` as all languages the product supports.
 
-**Đúng hơn:** duy trì một `Set<Locale>` hoặc danh sách BCP 47 **do đội sản phẩm/l10n quản lý**, được xác minh trong CI cùng resource bundles, rồi chỉ negotiation với tập đó.
+**Better:** maintain a `Set<Locale>` or BCP 47 list **managed by the product/l10n team**, verified in CI alongside resource bundles, and negotiate strictly against that set.
 
-## 3. Chọn locale từ Accept-Language bằng RFC 4647
+## 3. Selecting a locale from Accept-Language using RFC 4647
 
-HTTP `Accept-Language` có thể biểu diễn một danh sách ưu tiên:
+HTTP `Accept-Language` can represent a priority list:
 
 ~~~http
 Accept-Language: fr-CA, en-US;q=0.8, vi;q=0.5
 ~~~
 
-`q` là trọng số sở thích ngôn ngữ, thông thường từ 0 đến 1. Java 8 có:
+`q` is a language preference weight, normally from 0 to 1. Java 8 provides:
 
 ~~~java
 List<Locale.LanguageRange> preferences =
@@ -117,47 +117,47 @@ List<Locale> supported = Arrays.asList(
 Locale result = Locale.lookup(preferences, supported);
 ~~~
 
-Đây là **đoạn minh họa** với imports `Locale`, `List`, `Arrays`. `Locale.lookup` chọn một kết quả phù hợp theo cơ chế *lookup* của RFC 4647. Trong danh sách hỗ trợ ở trên, ưu tiên `fr-CA` có thể được rút về `fr`; `result.toLanguageTag()` là `fr`.
+This is an **illustrative snippet** with imports `Locale`, `List`, `Arrays`. `Locale.lookup` picks a matching result according to the RFC 4647 *lookup* mechanism. In the supported list above, preference `fr-CA` can truncate to `fr`; `result.toLanguageTag()` is `fr`.
 
-### 3.1. Lookup và filtering là hai việc khác nhau
+### 3.1. Lookup and filtering are two different tasks
 
-| API | Dùng để làm gì? | Trả về |
+| API | What is it for? | Returns |
 | --- | --- | --- |
-| `Locale.LanguageRange.parse` | Đọc danh sách ưu tiên có thể có q | `List<LanguageRange>` |
-| `Locale.lookup` | Chọn **một locale phù hợp nhất** từ tập hỗ trợ theo RFC 4647 | `Locale` hoặc `null` |
-| `Locale.lookupTag` | Chọn một language tag String từ tập tags | `String` hoặc `null` |
-| `Locale.filter` | Lấy **các locale phù hợp** từ danh sách hỗ trợ | `List<Locale>` |
-| `Locale.filterTags` | Lấy những language tag phù hợp | `List<String>` |
-| `Locale.forLanguageTag` | Parse một BCP 47 language tag thành đối tượng | `Locale` |
+| `Locale.LanguageRange.parse` | Parse a priority list with optional q weights | `List<LanguageRange>` |
+| `Locale.lookup` | Select **one best-matching locale** from the supported set per RFC 4647 | `Locale` or `null` |
+| `Locale.lookupTag` | Select one String language tag from a tag set | `String` or `null` |
+| `Locale.filter` | Retrieve **all matching locales** from the supported list | `List<Locale>` |
+| `Locale.filterTags` | Retrieve matching language tags | `List<String>` |
+| `Locale.forLanguageTag` | Parse a single BCP 47 language tag into an object | `Locale` |
 
-**`lookup` không tự chọn tiếng Anh của ứng dụng khi không có match.** Nó trả `null`, lúc đó **ứng dụng** phải quyết định fallback mặc định:
+**`lookup` does not automatically pick your application's English when there is no match.** It returns `null`, at which point **the application** must decide the default fallback:
 
 ~~~java
 Locale selected = Locale.lookup(preferences, supported);
 
 if (selected == null) {
-    selected = Locale.ENGLISH; // Quy tắc ứng dụng.
+    selected = Locale.ENGLISH; // Application rule.
 }
 ~~~
 
-Nếu một request có `Accept-Language: de-DE` nhưng bạn chỉ hỗ trợ `en` và `vi`, Java không có lý do để tự biết tiếng Anh là mong muốn của sản phẩm. Đó là cấu hình của bạn, không phải tiêu chuẩn HTTP.
+If a request carries `Accept-Language: de-DE` while you only support `en` and `vi`, Java has no way to know English is your product's preferred fallback. That is your configuration, not the HTTP standard.
 
-### 3.2. Request header là dữ liệu không tin cậy
+### 3.2. Request headers are untrusted data
 
-Header có thể vắng mặt, quá dài, sai cú pháp hoặc chứa các thẻ ngôn ngữ không được sản phẩm hỗ trợ. Trong server thực:
+Headers can be absent, oversized, malformed, or contain language tags the product does not support. On a real server:
 
-1. Giới hạn độ dài/giới hạn số phần tử header theo cấu hình dịch vụ.
-2. Parse bên trong `try/catch IllegalArgumentException`.
-3. Không dùng giá trị header trực tiếp làm đường dẫn tệp, tên class hoặc đường truy cập resource tùy ý.
-4. Chỉ chọn locale nằm trong danh sách hỗ trợ.
-5. Khi không có match hoặc input không hợp lệ, áp dụng **fallback ứng dụng đã định nghĩa**.
-6. Nếu API yêu cầu bảo toàn q=0, wildcard, chính sách “không chấp nhận bản dịch” hoặc thông tin pháp lý, kiểm thử kỹ theo HTTP semantics và quy tắc của chính ứng dụng.
+1. Enforce header length / item count limits per service configuration.
+2. Parse inside `try/catch IllegalArgumentException`.
+3. Never use raw header values directly as file paths, class names, or arbitrary resource paths.
+4. Only select locales present in the supported list.
+5. When there is no match or input is invalid, apply the **defined application fallback**.
+6. If the API requires preserving q=0, wildcards, "not acceptable" policies, or legal rules, test thoroughly against HTTP semantics and your application's rules.
 
-Không nên coi `Locale.forLanguageTag(headerRaw)` là một parser thay thế cho **cả danh sách `Accept-Language`**, vì nó chỉ nhận một language tag, không tự diễn giải q-weighted ranges như `LanguageRange.parse`.
+Do not treat `Locale.forLanguageTag(headerRaw)` as a substitute parser for **an entire `Accept-Language` list**, because it only accepts a single language tag and does not interpret q-weighted ranges like `LanguageRange.parse`.
 
-### 3.3. Kiểm thử thứ tự lựa chọn
+### 3.3. Testing selection order
 
-Giả sử ứng dụng hỗ trợ:
+Suppose an application supports:
 
 ~~~text
 en
@@ -166,20 +166,20 @@ fr
 vi
 ~~~
 
-| Input preference | Locale được ứng dụng chọn | Lý do |
+| Input preference | Locale selected by app | Reason |
 | --- | --- | --- |
-| `fr-CA, en-US;q=0.8` | `fr` | Cùng ngôn ngữ là match được phép theo lookup |
-| `en-AU` | `en` | Rút dần subtags theo RFC lookup |
-| `en-GB` | `en-GB` | Có chính xác locale được hỗ trợ |
-| `de-DE` | `en` | Không match; **policy mặc định** tiếng Anh |
-| Không có header | `en` | **Policy mặc định** |
-| Chuỗi sai cú pháp | `en` | Parse lỗi và được app fallback |
+| `fr-CA, en-US;q=0.8` | `fr` | Same language is an allowed match via lookup |
+| `en-AU` | `en` | Progressive subtag truncation per RFC lookup |
+| `en-GB` | `en-GB` | Exact supported locale exists |
+| `de-DE` | `en` | No match; English **default policy** |
+| Missing header | `en` | **Default policy** |
+| Malformed string | `en` | Parse error handled by app fallback |
 
-**Đây là output theo policy/danh sách của ví dụ**, không có nghĩa mọi ứng dụng nên fallback sang tiếng Anh. Một sản phẩm cho người Việt có thể chọn `vi`; sản phẩm Canada có thể ưu tiên `fr-CA` hoặc `en-CA`; sản phẩm pháp lý có thể từ chối thay vì fallback.
+**This output reflects this example's policy/list**, not a rule that every app should fall back to English. A Vietnamese-focused product might pick `vi`; a Canadian product might prefer `fr-CA` or `en-CA`; a legal product might reject instead of falling back.
 
-## 4. ResourceBundle giải quyết tầng tìm kiếm tài nguyên
+## 4. ResourceBundle handles the resource lookup layer
 
-Một cách tổ chức truyền thống, vẫn dùng được:
+A traditional organization that still works well:
 
 ~~~text
 src/main/resources/i18n/
@@ -190,7 +190,7 @@ src/main/resources/i18n/
   Messages_vi.properties
 ~~~
 
-Khi load trên classpath:
+When loading from the classpath:
 
 ~~~java
 ResourceBundle bundle = ResourceBundle.getBundle(
@@ -200,11 +200,11 @@ ResourceBundle bundle = ResourceBundle.getBundle(
 String title = bundle.getString("screen.title");
 ~~~
 
-Đây là **mã minh họa**, đường dẫn và tên property key cần tồn tại trong dự án. Nếu có `Messages_fr.properties` nhưng không có `Messages_fr_CA.properties`, ResourceBundle có thể chọn bundle tiếng Pháp. Với một khóa không có trong bundle tiếng Pháp, nó tìm trên **parent chain**, có thể đến `Messages.properties`.
+This is **illustrative code**; the path and property key must exist in the project. If `Messages_fr.properties` exists without `Messages_fr_CA.properties`, `ResourceBundle` can select the French bundle. For a key missing from the French bundle, it walks the **parent chain**, potentially reaching `Messages.properties`.
 
-### 4.1. Quy tắc candidate locales
+### 4.1. Candidate locale rules
 
-Với locale đơn giản, thứ tự thường là:
+For simple locales, the order is typically:
 
 ~~~text
 fr-CA:
@@ -218,7 +218,7 @@ en-GB:
   Messages                 (ROOT/base)
 ~~~
 
-Với script/variant, danh sách có nhiều cấp hơn. Ví dụ về ý tưởng:
+With script/variant, the candidate list has more levels. Conceptually:
 
 ~~~text
 zh-Hant-TW:
@@ -229,16 +229,16 @@ zh-Hant-TW:
   Messages
 ~~~
 
-**Đây là thứ tự khái quát theo họ cấu trúc Java**, không thay cho Javadoc `ResourceBundle.Control.getCandidateLocales`: một số language tags/locale đặc biệt có danh sách bổ sung hoặc thứ tự khác. Quy tắc không có nghĩa Java “dịch” từ giản thể sang phồn thể; nó chỉ tìm **resource bundles mà ứng dụng đóng gói**.
+**This is a generalized structural overview**, not a replacement for the `ResourceBundle.Control.getCandidateLocales` JavaDoc: certain special language tags/locales have extra candidates or different ordering. The rule does not mean Java "translates" Simplified to Traditional Chinese; it only searches **resource bundles packaged by the application**.
 
-### 4.2. getBundle và getString có thể fallback ở hai thời điểm khác nhau
+### 4.2. getBundle and getString can fall back at two different points
 
-Hai câu hỏi:
+Two questions:
 
-1. `ResourceBundle.getBundle(...)` chọn **đối tượng bundle đại diện** với locale nào?
-2. `bundle.getString(key)` tìm khóa **ở bundle đó hay một parent**?
+1. Which locale does `ResourceBundle.getBundle(...)` select for the **representative bundle object**?
+2. Does `bundle.getString(key)` find the key **in that bundle or in a parent**?
 
-Ví dụ:
+Example:
 
 ~~~text
 Messages.properties:
@@ -247,89 +247,89 @@ Messages.properties:
 
 Messages_fr.properties:
   title=Bonjour
-  (không có status)
+  (no status)
 
-Yêu cầu: fr-CA
-Bundle được chọn: fr
+Request: fr-CA
+Selected bundle: fr
 getString("title")  -> Bonjour
 getString("status") -> Status (root)
 ~~~
 
-**`bundle.getLocale()` trả locale của bundle được chọn**, không nói một khóa cụ thể được lấy từ bundle cấp nào. Trong ví dụ `getLocale() == fr` dù `status` thực sự rơi về bundle gốc.
+**`bundle.getLocale()` returns the locale of the selected bundle**, not which parent level supplied a specific key. In the example `getLocale() == fr` even though `status` actually fell back to the root bundle.
 
 ### 4.3. MissingResourceException
 
-Có hai tình huống phổ biến:
+Two common situations:
 
-- **Không tìm được bundle nào**, kể cả ROOT/base theo quy tắc tìm kiếm: `ResourceBundle.getBundle` có thể ném `MissingResourceException`.
-- **Không tìm thấy key trong bundle và parent chain**: `bundle.getString(key)` có thể ném `MissingResourceException`.
+- **No bundle found at all**, including ROOT/base per search rules: `ResourceBundle.getBundle` can throw `MissingResourceException`.
+- **Key not found in the bundle or its parent chain**: `bundle.getString(key)` can throw `MissingResourceException`.
 
 ~~~java
 try {
     String label = bundle.getString("checkout.pay");
 } catch (MissingResourceException ex) {
-    // Chọn chính sách: telemetry, lỗi kiểm thử, bản thay thế,
-    // hoặc trả thông báo thân thiện. Không âm thầm giấu lỗi.
+    // Choose policy: telemetry, test failure, substitute text,
+    // or a friendly message. Do not swallow errors silently.
 }
 ~~~
 
-Đây là snippet minh họa. Không nên trả nguyên `null` và tạo `NullPointerException` muộn hơn; cần một policy được ghi nhận.
+This is an illustrative snippet. Do not return raw `null` and trigger a `NullPointerException` later; have a documented policy.
 
-### 4.4. containsKey cũng tính các parent
+### 4.4. containsKey includes parents too
 
-`ResourceBundle.containsKey(key)` xem xét bundle **và parent chain**, không chỉ file locale cụ thể. Vì vậy:
+`ResourceBundle.containsKey(key)` checks the bundle **and its parent chain**, not just the concrete locale file. Thus:
 
 ~~~java
 boolean exists = bundle.containsKey("status");
 ~~~
 
-có thể là true dù `Messages_fr` không hề tự dịch `status`, vì `Messages.properties` có khóa đó.
+can return true even if `Messages_fr` never translated `status` itself, because `Messages.properties` has that key.
 
-**Hệ quả cho QA bản dịch:** nếu muốn đo tỷ lệ dịch hoàn chỉnh của `fr`, **không** đếm đơn giản `containsKey` trên bundle đã fallback. Cần so các tài nguyên **riêng từng locale** ở build/tooling layer, không chỉ gọi public inherited lookup.
+**Consequence for translation QA:** if you want to measure translation completeness for `fr`, **do not** simply count `containsKey` on a fallback-enabled bundle. Compare **per-locale raw resources** at the build/tooling layer instead of only calling public inherited lookup.
 
-## 5. Fallback ngầm sang locale mặc định JVM: bẫy khó thấy
+## 5. Implicit fallback to the JVM default locale: a subtle trap
 
-Một câu lệnh có vẻ xác định:
+A seemingly deterministic statement:
 
 ~~~java
 ResourceBundle bundle =
     ResourceBundle.getBundle("i18n.Messages", requested);
 ~~~
 
-Theo chiến lược mặc định, sau khi thử candidates của `requested`, ResourceBundle có thể thử **locale mặc định của JVM** trước khi cuối cùng dùng ROOT/base. Do đó chương trình dùng cùng code và cùng file resources vẫn có thể trả ngôn ngữ khác nhau nếu cấu hình locale JVM khác nhau.
+Under the default strategy, after trying candidates for `requested`, `ResourceBundle` can try the **JVM's default locale** before finally falling back to ROOT/base. As a result, a program with identical code and resource files can return different languages if the JVM locale configuration differs.
 
-Ví dụ:
+Example:
 
 ~~~text
 requested  = de-DE
 JVM locale = fr
-Có: Messages_fr và Messages
+Available: Messages_fr and Messages
 
-Kết quả getBundle mặc định:
-  Có thể chọn Messages_fr
-  dù ứng dụng mong fallback sang English ROOT.
+Default getBundle result:
+  May pick Messages_fr
+  even though the app intended to fall back to English ROOT.
 ~~~
 
-Đây là **hành vi tìm bundle của Java**, không nhất thiết là chính sách sản phẩm mong muốn. Trên máy developer mặc định `en-US`, lỗi có thể khó thấy; khi deploy container/server có locale `fr-FR`, giao diện tự đổi sang tiếng Pháp.
+This is **Java's bundle lookup behavior**, not necessarily your desired product policy. On a developer machine defaulting to `en-US`, the bug stays hidden; when deployed to a container/server whose locale is `fr-FR`, the UI unexpectedly switches to French.
 
-### 5.1. Tránh coi Locale.getDefault() là user locale
+### 5.1. Avoid treating Locale.getDefault() as the user locale
 
-`Locale.getDefault()` là trạng thái **toàn JVM**. Một server xử lý đồng thời người dùng tiếng Việt, tiếng Pháp và tiếng Anh không nên sửa `Locale.setDefault(...)` cho từng HTTP request. Làm vậy các request có thể ảnh hưởng lẫn nhau và tác động đến nhiều API định dạng.
+`Locale.getDefault()` is **JVM-wide** state. A server handling Vietnamese, French, and English users concurrently must not call `Locale.setDefault(...)` per HTTP request. Doing so causes requests to interfere with one another and affects many formatting APIs.
 
-Thay vì:
+Instead of:
 
 ~~~java
-// PHẢN VÍ DỤ trên server đa người dùng:
+// ANTI-PATTERN on a multi-user server:
 Locale.setDefault(userLocale);
 String label = ResourceBundle.getBundle("i18n.Messages")
                              .getString("title");
 ~~~
 
-hãy chuyển `Locale selected` **rõ ràng** qua call chain, template engine, service hoặc request context và dùng các formatter/bundles nhận locale tường minh.
+pass `Locale selected` **explicitly** through the call chain, template engine, service, or request context, and use formatters/bundles that accept an explicit locale.
 
-### 5.2. Control không fallback sang JVM default
+### 5.2. Control without falling back to the JVM default
 
-Trong ứng dụng chạy **classpath/unnamed module**, có thể dùng:
+In applications running on the **classpath/unnamed module**, you can use:
 
 ~~~java
 ResourceBundle.Control noJvmFallback =
@@ -343,42 +343,42 @@ ResourceBundle bundle = ResourceBundle.getBundle(
     noJvmFallback);
 ~~~
 
-Đây là mã minh họa; `MyApp` đại diện class ứng dụng. `FORMAT_DEFAULT` cho phép load class-based bundle rồi property bundle. `getNoFallbackControl` chỉ bỏ bước **fallback sang default locale của JVM**; nó **không bỏ fallback trong cùng language** (`fr-CA → fr`) và **không tự xóa base bundle ROOT**.
+This is illustrative code; `MyApp` represents the application class. `FORMAT_DEFAULT` allows loading class-based bundles followed by property bundles. `getNoFallbackControl` only skips the **fallback to the JVM's default locale** step; it **does not disable same-language fallback** (`fr-CA → fr`) and **does not remove the ROOT base bundle**.
 
-**Giới hạn quan trọng của Java hiện đại:** `ResourceBundle.Control` không được hỗ trợ cho `getBundle` với `Control` khi code gọi **từ named module (JPMS)**; Javadoc nêu sẽ ném `UnsupportedOperationException`. Với ứng dụng modular, cần thiết kế resource bundles theo cơ chế module/provider phù hợp (chẳng hạn `ResourceBundleProvider`), hoặc negotiation tới locale được hỗ trợ và bảo đảm đóng gói resources/không dựa vào fallback ngầm. Không copy nguyên overload Control từ ví dụ classpath sang module-info.java rồi tin nó chạy.
+**Important limitation in modern Java:** `ResourceBundle.Control` is not supported for `getBundle` with `Control` when called **from a named module (JPMS)**; JavaDoc states it throws `UnsupportedOperationException`. For modular applications, design resource bundles using appropriate module/provider mechanisms (such as `ResourceBundleProvider`), or negotiate to a supported locale and ensure resources are packaged without relying on implicit fallback. Do not copy `Control` overloads verbatim from classpath examples into a `module-info.java` project expecting them to work.
 
-### 5.3. Không dùng Control để che thiếu bản dịch
+### 5.3. Do not use Control to mask missing translations
 
-Nếu ứng dụng hỗ trợ `fr` nhưng thiếu vài key, việc tắt JVM-default fallback **chỉ thay đổi cơ chế tìm bundle**, không tự giải quyết thiếu key. Cần có base bundle đầy đủ hoặc key-level policy. Đối với thông báo pháp lý quan trọng, có thể cần **fail closed**/không hiển thị nội dung sai ngôn ngữ thay vì lấy English key một cách âm thầm.
+If the application supports `fr` but lacks several keys, disabling JVM-default fallback **only alters bundle resolution**, not missing keys. You still need a complete base bundle or a key-level policy. For critical legal notices, you may need to **fail closed** / refuse displaying content in the wrong language rather than silently pulling an English key.
 
-## 6. Ba chính sách fallback có thể cùng tồn tại
+## 6. Three fallback policies can coexist
 
-| Loại nội dung | Chính sách thường cân nhắc | Lý do |
+| Content type | Commonly considered policy | Reason |
 | --- | --- | --- |
-| Nút, nhãn UI phổ thông | Region → language → ROOT/default | Người dùng vẫn thao tác được khi thiếu vài bản dịch |
-| Thông báo giao dịch/email | Preference của người nhận → ngôn ngữ được kiểm chứng → app default | Giữ thông điệp có thể đọc, log được locale thực tế |
-| Nội dung pháp lý/đồng ý | Locale/region có bản đã phê duyệt, nếu không có báo không khả dụng | Tránh hiển thị bản không đủ hiệu lực pháp lý |
-| Văn bản hỗ trợ khách hàng | Locale hỗ trợ gần nhất, ghi nhãn ngôn ngữ đang hiển thị | Giảm hiểu nhầm |
-| Cấu hình kỹ thuật, log, error code | Mã lỗi ổn định + bản hiển thị tùy locale | Log/máy không phụ thuộc một thông điệp dịch |
-| Tên sản phẩm, mã quốc gia, tiền tệ | Theo dữ liệu miền; không dịch tùy ý | Đây không phải translation key bình thường |
-| Thông báo an toàn/bảo mật | Bản dịch đã QA, và hành vi rõ nếu thiếu | Không đưa thông điệp gây hiểu nhầm |
+| Buttons, general UI labels | Region → language → ROOT/default | Users can still operate when a few translations are missing |
+| Transaction notifications/emails | Recipient preference → verified language → app default | Keep messages readable, log actual locale used |
+| Legal/consent content | Locale/region with approved copy; otherwise report unavailable | Avoid showing legally invalid text |
+| Customer support text | Closest supported locale, labeled with displayed language | Reduce misunderstanding |
+| Technical config, logs, error codes | Stable error code + optional localized display text | Logs/machines should not depend on translated messages |
+| Product names, country codes, currencies | From domain data; do not translate arbitrarily | These are not ordinary translation keys |
+| Safety/security notices | QA-approved translation, and clear behavior if missing | Avoid misleading messaging |
 
-Ví dụ một ứng dụng thương mại điện tử: nhãn `Buy now` có thể fallback từ `en-GB` sang `en`. Nhưng văn bản “Điều khoản hoàn tiền” theo quốc gia phải dựa trên **bản được legal phê duyệt**, không chỉ locale gần nhất. “Fallback theo nhu cầu ứng dụng” nghĩa là policy theo **tác vụ** chứ không chọn một đường fallback mù cho toàn hệ thống.
+For example, in an e-commerce app: the `Buy now` button can fall back from `en-GB` to `en`. However, country-specific "Refund Terms" must come from a **legally approved version**, not merely the nearest locale. "Fallback by application need" means **per-use-case** policy rather than one blind fallback path across the entire system.
 
-## 7. Chương trình Java hoàn chỉnh: negotiation và ResourceBundle có fallback rõ ràng
+## 7. Complete Java program: negotiation and ResourceBundle with explicit fallback
 
-Chương trình **`LocaleFallbackDemo.java`** bên dưới tự chứa resource bundles dạng class `ListResourceBundle`, không yêu cầu tạo thêm tệp `.properties`. Nó sử dụng:
+The **`LocaleFallbackDemo.java`** program below uses self-contained `ListResourceBundle` classes, requiring no external `.properties` files. It uses:
 
-1. Một tập locale được ứng dụng hỗ trợ: `en`, `en-GB`, `fr`, `vi`.
-2. `Locale.LanguageRange.parse` + `Locale.lookup` để chọn theo yêu cầu.
-3. Ứng dụng mặc định `en` nếu không match hoặc header sai.
-4. `ResourceBundle.Control.getNoFallbackControl(FORMAT_CLASS)` để dùng language/parent/ROOT **mà không vô tình theo default JVM**, trên classpath.
-5. Các bundle lồng nhau `Messages`, `Messages_en`, `Messages_en_GB`, `Messages_fr`, `Messages_vi`.
-6. `MessageFormat` truyền **locale được chọn** để định dạng tham số thông điệp.
-7. Kiểm tra một key có trong parent ROOT nhưng thiếu ở `fr`.
-8. Mô phỏng JVM default `fr` trong phạm vi `try/finally` rồi so sánh fallback ngầm và fallback kiểm soát.
+1. An application-supported locale set: `en`, `en-GB`, `fr`, `vi`.
+2. `Locale.LanguageRange.parse` + `Locale.lookup` to select based on preferences.
+3. Application default `en` on no match or invalid header.
+4. `ResourceBundle.Control.getNoFallbackControl(FORMAT_CLASS)` to use language/parent/ROOT **without accidentally following the JVM default**, on the classpath.
+5. Nested bundles `Messages`, `Messages_en`, `Messages_en_GB`, `Messages_fr`, `Messages_vi`.
+6. `MessageFormat` receiving the **selected locale** to format message arguments.
+7. Checking a key present in parent ROOT but missing in `fr`.
+8. Simulating JVM default `fr` within a `try/finally` block to compare implicit fallback vs controlled fallback.
 
-**Chương trình đã được biên dịch bằng `javac --release 8` và chạy thử trên OpenJDK 24.** Mặc dù demo tạm thay JVM default để biểu diễn bẫy fallback, đây **không** phải cách vận hành một server đa người dùng; `finally` khôi phục default ngay sau bài thử.
+**The program was compiled with `javac --release 8` and tested on OpenJDK 24.** Although the demo temporarily mutates the JVM default to illustrate the fallback trap, that is **not** how a multi-user server should run; `finally` restores the default immediately after the check.
 
 ~~~java
 import java.text.MessageFormat;
@@ -520,18 +520,18 @@ public final class LocaleFallbackDemo {
 }
 ~~~
 
-### 7.1. Biên dịch và chạy
+### 7.1. Compile and run
 
-Lưu file Java **UTF-8** (tên file khớp public class):
+Save the Java file as **UTF-8** (filename matching the public class):
 
 ~~~bash
 javac -encoding UTF-8 LocaleFallbackDemo.java
 java LocaleFallbackDemo
 ~~~
 
-Với JDK hỗ trợ option biên dịch đích Java 8, có thể kiểm tra thêm bằng `javac --release 8 -encoding UTF-8 LocaleFallbackDemo.java`; cảnh báo về độ tuổi phiên bản `--release 8` nếu có **không** phủ nhận API tương thích Java 8.
+On JDKs supporting target Java 8 compilation, you can also verify with `javac --release 8 -encoding UTF-8 LocaleFallbackDemo.java`; any deprecation/age warning for `--release 8` does **not** invalidate Java 8 API compatibility.
 
-### 7.2. Đầu ra đã kiểm tra
+### 7.2. Verified output
 
 ~~~text
 selected=fr
@@ -548,30 +548,30 @@ implicitJvmFallback=fr
 noJvmFallbackUsesRoot=true
 ~~~
 
-### 7.3. Giải thích kết quả
+### 7.3. Explaining the results
 
-- `selected=fr`: ứng dụng hỗ trợ tiếng Pháp chung, không có `fr-CA`; `Locale.lookup` đưa người dùng vào locale `fr`.
-- `bundleLocale=fr`: `ResourceBundle` chọn class `Messages_fr`; không phải `Locale.CANADA_FRENCH`.
-- `title=Bonjour`: key được dịch trong `Messages_fr`.
-- `status=Status (root)`: key **không có ở `Messages_fr`**, nên parent `Messages` được dùng. `getLocale()==fr` không phản ánh xuất xứ từng key.
-- `greeting=Bonjour, Lan!`: chuỗi mẫu ở `fr` và `MessageFormat` dùng locale đã chọn.
-- `enAU=en`: theo lookup, sở thích `en-AU` được rút về locale `en` đã hỗ trợ.
-- `noMatch=en`: `de-DE` không có trong tập hỗ trợ, **ứng dụng** tự chọn DEFAULT en.
-- `enGBTitle=Hello, UK`: locale có biến thể vùng được dùng khi tài nguyên đó tồn tại.
-- `viVNTitle=Xin chào`: locale `vi-VN` có thể dùng bundle `vi`; không cần giả lập một tệp `vi_VN` khi chưa có khác biệt thực.
-- `missingKey=true`: không có `unknown-key` ở fr hoặc ROOT, `getString` ném `MissingResourceException`.
-- `implicitJvmFallback=fr`: requested `de-DE` nhưng JVM default vừa được đặt `fr`; tìm kiếm mặc định chọn French trước ROOT.
-- `noJvmFallbackUsesRoot=true`: Control không fallback sang JVM default, nên requested `de-DE` không có bundle vùng/ngôn ngữ và cuối cùng nhận ROOT. Trong mã này ứng dụng **chỉ gọi trực tiếp một locale không được hỗ trợ để làm rõ hành vi**; request thông thường nên được negotiation thành `en` trước.
+- `selected=fr`: the app supports generic French, not `fr-CA`; `Locale.lookup` places the user on locale `fr`.
+- `bundleLocale=fr`: `ResourceBundle` loads `Messages_fr`; not `Locale.CANADA_FRENCH`.
+- `title=Bonjour`: key is translated in `Messages_fr`.
+- `status=Status (root)`: key is **missing in `Messages_fr`**, so parent `Messages` is used. `getLocale()==fr` does not tell you which level supplied each key.
+- `greeting=Bonjour, Lan!`: pattern from `fr` and `MessageFormat` uses the selected locale.
+- `enAU=en`: via lookup, preference `en-AU` truncates to supported `en`.
+- `noMatch=en`: `de-DE` is not in the supported set, so **the application** picks DEFAULT `en`.
+- `enGBTitle=Hello, UK`: regional variant locale is used when that resource exists.
+- `viVNTitle=Xin chào`: locale `vi-VN` can use bundle `vi`; no need to duplicate a `vi_VN` file when no real difference exists.
+- `missingKey=true`: `unknown-key` is absent in `fr` and ROOT, so `getString` throws `MissingResourceException`.
+- `implicitJvmFallback=fr`: requested `de-DE` while JVM default was just set to `fr`; default lookup selects French before ROOT.
+- `noJvmFallbackUsesRoot=true`: Control prevents fallback to the JVM default, so requested `de-DE` finds no region/language bundle and lands on ROOT. Here the app **directly calls an unsupported locale solely to demonstrate the behavior**; normal requests should be negotiated to `en` first.
 
-**Không phụ thuộc thread race, thời gian, thứ tự duyệt collection hay cấu hình hệ điều hành** để xác định output: chương trình tự cấu hình locale cho phần thí nghiệm và khôi phục trong finally.
+**Does not depend on thread races, wall clock time, collection iteration order, or OS configuration** for deterministic output: the program sets the locale itself for the experiment and restores it in `finally`.
 
-### 7.4. Vì sao demo dùng class-based bundle?
+### 7.4. Why does the demo use class-based bundles?
 
-Bundle nội bộ dạng `ListResourceBundle` cho phép chạy **một file Java độc lập**, kiểm tra trực tiếp tính đúng đắn mà không cần tạo và đóng gói thêm nhiều tệp resources. Trong ứng dụng thật, đội dịch thuật thường dùng các `.properties` hoặc hệ thống quản trị bản dịch. Hai cách đều phù hợp nếu đóng gói và hỗ trợ runtime đúng; **đừng nhầm lựa chọn dạng file với lựa chọn fallback policy**.
+Internal `ListResourceBundle` classes allow running **a single standalone Java file**, directly verifying correctness without creating and packaging multiple resource files. In real applications, localization teams usually use `.properties` files or a translation management system. Both approaches work if packaged and supported properly at runtime; **do not confuse file-format choice with fallback-policy choice**.
 
-## 8. Dùng .properties trong dự án thật
+## 8. Using .properties in real projects
 
-Cấu trúc ví dụ trong Maven/Gradle:
+Example structure in Maven/Gradle:
 
 ~~~text
 src/main/resources/i18n/
@@ -603,39 +603,39 @@ title=Xin chào
 greeting=Xin chào, {0}!
 ~~~
 
-Với `ResourceBundle.getBundle("i18n.Messages", Locale.forLanguageTag("fr-CA"))`, nếu không có `Messages_fr_CA` nhưng có `Messages_fr`, key `title` được đọc bằng tiếng Pháp; key `status` từ `Messages.properties`.
+With `ResourceBundle.getBundle("i18n.Messages", Locale.forLanguageTag("fr-CA"))`, if `Messages_fr_CA` is missing but `Messages_fr` exists, `title` is read in French; `status` comes from `Messages.properties`.
 
-### 8.1. Lưu ý encoding theo phiên bản Java
+### 8.1. Encoding notes by Java version
 
-**Không dùng mẹo lỗi thời “mọi ResourceBundle .properties luôn phải viết ISO-8859-1”.** Java đã thay đổi:
+**Do not repeat the outdated advice "every ResourceBundle .properties file must always be written in ISO-8859-1".** Java has changed:
 
-- Với **Java 8 trở về trước**, `PropertyResourceBundle` load từ stream theo quy tắc **ISO-8859-1**; ký tự ngoài tập này thường được viết bằng escape `\uXXXX` hoặc qua quy trình conversion phù hợp.
-- Từ **Java 9**, cách tải property resource bundles từ `InputStream` mặc định ưu tiên **UTF-8**; khi chuỗi byte không hợp lệ theo UTF-8, runtime có cơ chế thử lại ISO-8859-1 theo đặc tả. Có thể điều chỉnh bằng system property `java.util.PropertyResourceBundle.encoding` nếu cần tương thích dữ liệu cũ.
-- Với dự án **JDK 17+/21+/26**, sử dụng tệp dịch UTF-8 với build pipeline được kiểm thử là lựa chọn tự nhiên.
-- Với dự án bắt buộc **chạy trên Java 8**, phải xử lý encoding Java 8 đúng (ví dụ Unicode escapes, class-based bundle, hoặc giải pháp loader UTF-8 có kiểm soát). **Không** lấy ví dụ .properties UTF-8 không dấu escape rồi tuyên bố nó chạy đúng tiếng Việt mặc định trên JDK 8.
+- On **Java 8 and earlier**, `PropertyResourceBundle` reads streams as **ISO-8859-1**; characters outside that set were typically written with `\uXXXX` escapes or via an appropriate conversion step.
+- Since **Java 9**, loading property resource bundles from `InputStream` defaults to **UTF-8**; when a byte sequence is invalid UTF-8, the runtime falls back to ISO-8859-1 per specification. System property `java.util.PropertyResourceBundle.encoding` can adjust this for legacy compatibility.
+- For **JDK 17+/21+/26** projects, using UTF-8 translation files with a tested build pipeline is the natural choice.
+- For projects required to **run on Java 8**, handle Java 8 encoding properly (e.g., Unicode escapes, class-based bundles, or a controlled UTF-8 loader). **Do not** write an unescaped UTF-8 `.properties` example and claim it displays Vietnamese properly by default on JDK 8.
 
-**Chương trình hoàn chỉnh của bài không gặp khác biệt đó**, vì nó dùng `ListResourceBundle` với nguồn Java Unicode được biên dịch `-encoding UTF-8`, không dùng parser `.properties`.
+**This lesson's complete program avoids that difference**, because it uses `ListResourceBundle` inside a Unicode Java source file compiled with `-encoding UTF-8`, rather than the `.properties` parser.
 
-### 8.2. Khi nào dùng class-based bundle?
+### 8.2. When to use class-based bundles?
 
-Class-based bundles có thể chứa giá trị kiểu object bên cạnh string, phù hợp cấu hình/tài nguyên phức tạp trong một số tình huống. Nhưng bản dịch thường thuận lợi hơn khi lưu ở nguồn dữ liệu mà biên dịch viên bản địa hóa có thể chỉnh sửa độc lập. Đừng tự chọn class-based chỉ để tránh kiểm tra encoding/packaging của dự án.
+Class-based bundles can hold non-String objects alongside Strings, useful for complex resources/configurations in some situations. However, translations are usually much easier to maintain in data files that localization translators can edit independently. Do not choose class-based bundles merely to avoid verifying project encoding/packaging.
 
 ### 8.3. Named modules (JPMS)
 
-Từ Java 9, named modules có quy tắc đóng gói/encapsulation. `ResourceBundle.Control` không hoạt động như overload Control trên named modules; `ResourceBundleProvider` là cơ chế phù hợp để cung cấp tài nguyên từ module hoặc dùng resource loading được phép theo module graph.
+Since Java 9, named modules enforce encapsulation rules. `ResourceBundle.Control` does not work via the `Control` overload in named modules; `ResourceBundleProvider` is the proper mechanism for providing resources from modules, or using resource loading permitted across the module graph.
 
-**Bài mẫu chạy trên classpath/unnamed module.** Khi chuyển sang `module-info.java`, phải xác minh API overload, visibility, provider và truy cập resources; không sao chép nguyên `Control` sang mà không thay đổi kiến trúc.
+**This lesson's sample runs on the classpath/unnamed module.** When migrating to `module-info.java`, verify API overloads, visibility, providers, and resource access; never copy `Control` verbatim without adapting the architecture.
 
-## 9. Fallback của thông điệp có tham số
+## 9. Fallback for parameterized messages
 
-Bản dịch hiển thị không chỉ là một chuỗi; nó có thể chứa **số, ngày, tên riêng hoặc biến thể số nhiều**.
+Display messages are not always plain strings; they can contain **numbers, dates, proper names, or plural forms**.
 
 ~~~properties
 welcome=Hello, {0}!
 items=You have {0,number,integer} items.
 ~~~
 
-Khi format, cần truyền **locale đúng**:
+When formatting, pass the **right locale**:
 
 ~~~java
 String pattern = bundle.getString("items");
@@ -644,43 +644,43 @@ MessageFormat fmt = new MessageFormat(pattern, selectedLocale);
 String result = fmt.format(new Object[] {5});
 ~~~
 
-Đây là đoạn minh họa với `bundle` và `selectedLocale` đã có. `MessageFormat` dùng locale để chọn các quy tắc định dạng số/ngày được hỗ trợ, thay vì vô tình dùng `Locale.getDefault()` của JVM.
+This is an illustrative snippet given existing `bundle` and `selectedLocale`. `MessageFormat` uses the locale to select supported number/date formatting rules instead of accidentally falling back to the JVM's `Locale.getDefault()`.
 
-### 9.1. Tránh truyền trực tiếp giá trị đã format thành pattern
+### 9.1. Avoid passing user-formatted values directly as patterns
 
 ~~~java
-// PHẢN VÍ DỤ: input không tin cậy bị coi là format pattern.
+// ANTI-PATTERN: untrusted input treated as a format pattern.
 MessageFormat fmt = new MessageFormat(userInput, selectedLocale);
 ~~~
 
-Đây là rủi ro về logic/cú pháp và nội dung không tin cậy. Pattern nên đến từ **bộ resource đã kiểm soát**, còn input người dùng được đưa qua tham số. Khi render HTML, vẫn phải áp dụng **escaping theo ngữ cảnh**, vì `MessageFormat` không phải HTML sanitizer.
+This poses logic/syntax and untrusted-content risks. Patterns must come from the **controlled resource set**, while user input is passed strictly as arguments. When rendering HTML, still apply **context-aware escaping**, as `MessageFormat` is not an HTML sanitizer.
 
-### 9.2. Plural/gender và ngữ cảnh không luôn giải quyết bằng một key
+### 9.2. Plurals/gender and context cannot always be solved with a single key
 
-Mỗi ngôn ngữ có quy tắc số nhiều và ngữ pháp khác nhau. Đừng dịch cứng:
+Languages differ in plural and grammatical rules. Do not hardcode concatenation like:
 
 ~~~text
 "You have " + count + " items"
 ~~~
 
-rồi chỉ thay hai từ tiếng Anh. `MessageFormat` tiêu chuẩn có `ChoiceFormat` và các định dạng cơ bản, nhưng không có nghĩa nó thay thế mọi quy tắc plurals/gender/context của CLDR trong một sản phẩm đa ngôn ngữ phức tạp. Với yêu cầu localization phong phú, cân nhắc framework/i18n engine hiện hành, như ICU4J hoặc hệ message catalog phù hợp, và **test từng locale**.
+and merely swap two English words. Standard `MessageFormat` offers `ChoiceFormat` and basic formats, which does not replace full CLDR plural/gender/context rules in a complex multilingual product. For rich localization requirements, consider modern i18n frameworks/engines such as ICU4J or an appropriate message catalog system, and **test every locale**.
 
-### 9.3. Fallback cần giữ cùng hợp đồng tham số
+### 9.3. Fallback must preserve the same argument contract
 
-Nếu `Messages_fr` thiếu key và dùng pattern từ ROOT, caller vẫn phải truyền đúng số lượng/kiểu tham số. Một bản dịch có `{0}`/`{1}` bị nhầm vị trí có thể tạo thông điệp sai mà không bị phát hiện ngay.
+If `Messages_fr` lacks a key and uses the pattern from ROOT, the caller must still pass the exact expected argument count/types. A translation with swapped `{0}`/`{1}` placeholders can silently produce wrong messages.
 
-Trong CI, nên kiểm tra:
-- Mọi key bắt buộc tồn tại trong nguồn chuẩn.
-- Placeholder IDs và loại tham số tương thích giữa các locale.
-- Cú pháp `MessageFormat` hợp lệ.
-- Không mất dữ liệu hoặc nhập nhằng khi định dạng số/đơn vị.
-- Kiểm thử các trường hợp 0, 1, nhiều, số âm và tên dài.
+In CI, validate:
+- All required keys exist in the canonical source.
+- Placeholder IDs and parameter types match across locales.
+- Valid `MessageFormat` syntax.
+- No data loss or ambiguity when formatting numbers/units.
+- Edge cases tested: 0, 1, many, negative numbers, and long names.
 
-## 10. Locale của UI khác locale định dạng dữ liệu
+## 10. UI locale differs from data-formatting locale
 
-Một người dùng có thể muốn **giao diện bằng tiếng Anh**, **giá hiển thị bằng VND**, **định dạng số theo Việt Nam** và **múi giờ Asia/Ho_Chi_Minh**. Đây là các lựa chọn liên quan nhưng **không đồng nhất**.
+A user may want an **English UI**, **prices displayed in VND**, **Vietnamese number formatting**, and **timezone `Asia/Ho_Chi_Minh`**. These are related preferences, yet **not identical**.
 
-### 10.1. Định dạng số và tiền
+### 10.1. Number and currency formatting
 
 ~~~java
 Locale uiLocale = Locale.ENGLISH;
@@ -692,11 +692,11 @@ NumberFormat price = NumberFormat.getCurrencyInstance(numberLocale);
 price.setCurrency(Currency.getInstance("VND"));
 ~~~
 
-Đây là **mã minh họa**, cần imports `NumberFormat`, `Currency` và `Locale`. `uiLocale` dùng chọn bundle; `numberLocale` dùng định dạng. Đừng đoán currency của một đơn hàng chỉ bằng locale; currency phải lấy từ **dữ liệu giá giao dịch**. Nếu một user ở Canada mua bằng USD, `Locale.CANADA` không tự biến giá tiền giao dịch thành CAD.
+This is **illustrative code** requiring imports `NumberFormat`, `Currency`, and `Locale`. `uiLocale` selects the bundle; `numberLocale` formats values. Never guess an order's currency solely from a locale; currency must come from **transaction pricing data**. If a user in Canada pays in USD, `Locale.CANADA` does not turn the transaction currency into CAD.
 
-**Không hardcode chuỗi output NumberFormat cho mọi JDK:** ký hiệu, khoảng trắng, group separator và CLDR locale data có thể khác theo runtime/provider. Kiểm thử ngữ nghĩa (giá trị, currency, quy tắc có chủ đích), chỉ snapshot chính xác nếu kiểm soát environment.
+**Do not hardcode `NumberFormat` output strings across all JDKs:** symbols, spacing, grouping separators, and CLDR locale data can vary across runtimes/providers. Assert semantics (values, currency, intended rules), and only snapshot exact strings in controlled environments.
 
-### 10.2. Định dạng ngày giờ
+### 10.2. Date and time formatting
 
 ~~~java
 Locale displayLocale = Locale.forLanguageTag("fr-CA");
@@ -708,84 +708,84 @@ DateTimeFormatter formatter =
 String dateText = formatter.format(LocalDate.of(2026, 11, 6));
 ~~~
 
-Đây là **đoạn minh họa**, cần imports `java.time.LocalDate`, `DateTimeFormatter` và `FormatStyle`. Định dạng tùy locale; không dùng ngôn ngữ của UI để đoán một `Instant` có múi giờ gì. Nếu hiển thị giờ từ `Instant`, cần một `ZoneId` theo người dùng/ứng dụng:
+This is an **illustrative snippet** requiring imports `java.time.LocalDate`, `DateTimeFormatter`, and `FormatStyle`. Formatting follows the locale; do not use UI language to guess an `Instant`'s timezone. When displaying time from an `Instant`, use a user/application `ZoneId`:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 ZonedDateTime local = instant.atZone(zone);
 ~~~
 
-`instant` là giá trị có trước. **Ngôn ngữ (`Locale`), time zone (`ZoneId`) và currency (`Currency`) là ba khía cạnh độc lập**. Nếu business chọn fallback ngôn ngữ từ `fr-CA` sang `fr`, không tự thay múi giờ/tiền tệ của user.
+`instant` is an existing value. **Language (`Locale`), time zone (`ZoneId`), and currency (`Currency`) are three independent axes.** If business logic falls back in language from `fr-CA` to `fr`, do not automatically change the user's timezone or currency.
 
-### 10.3. Collation và tìm kiếm không chỉ phụ thuộc translation
+### 10.3. Collation and search depend on more than translations
 
-`Collator` có thể cung cấp locale-sensitive string comparison/sorting, nhưng chuẩn hóa tìm kiếm, chữ có dấu, text indexing và full-text search trên database thường có quy tắc riêng. Đừng bỏ qua các khác biệt như case folding hoặc diacritics chỉ vì giao diện đã chọn bundle fallback.
+`Collator` provides locale-sensitive string comparison/sorting, yet search normalization, diacritics, text indexing, and database full-text search often follow their own rules. Do not overlook case folding or diacritic differences just because the UI picked a fallback bundle.
 
-## 11. Fallback khi chưa có bản dịch khóa quan trọng
+## 11. Fallback when critical keys lack translations
 
-Không phải mọi khóa thiếu nên xử lý giống nhau:
+Not all missing keys should be treated identically:
 
-| Key type | Ví dụ | Cách xử lý đáng cân nhắc |
+| Key type | Example | Policy worth considering |
 | --- | --- | --- |
-| Nhãn phụ | Tooltip hiếm dùng | Có thể fallback ROOT và ghi metric |
-| Nút chính | `checkout.confirm` | Fallback đã QA, không dùng nhãn gây hiểu nhầm |
-| Lỗi xác thực | `auth.invalidCredentials` | Không tiết lộ dữ liệu nhạy cảm; kiểm tra văn bản ngôn ngữ |
-| Nội dung pháp lý | `terms.regionPolicy` | Có thể bắt buộc đúng region/version; không fallback bừa |
-| Email OTP | `mail.otp` | Nội dung an toàn, placeholder và hướng dẫn đúng |
-| Mô tả hóa đơn | `billing.taxExplanation` | Cần quy tắc thị trường/thuế, không chỉ cùng language |
-| Mã lỗi máy | `error.code` | Giữ error code ổn định, chỉ dịch phần hiển thị |
+| Secondary label | Rare tooltip | May fall back to ROOT and record a metric |
+| Primary button | `checkout.confirm` | QA-approved fallback, never a misleading label |
+| Auth error | `auth.invalidCredentials` | Do not leak sensitive data; verify localized wording |
+| Legal content | `terms.regionPolicy` | May require exact region/version; never fall back blindly |
+| OTP email | `mail.otp` | Safe wording, accurate placeholders and instructions |
+| Invoice description | `billing.taxExplanation` | Requires market/tax rules, not just shared language |
+| Machine error code | `error.code` | Keep error code stable; translate only display text |
 
-### 11.1. Chiến lược fail open và fail closed
+### 11.1. Fail-open vs. fail-closed strategies
 
-- **Fail open về bản dịch:** vẫn cho hiển thị một text trong ngôn ngữ mặc định để user có thể tiếp tục, kèm logging/metric về fallback.
-- **Fail closed:** không hiển thị hoặc không cho thực hiện nghiệp vụ nếu chưa có bản được phê duyệt, nhất là những thao tác pháp lý, đồng ý hoặc an toàn.
-- **Fallback từng phần:** chỉ một vài key được fallback tự động, còn key bắt buộc phải hoàn chỉnh.
+- **Fail open on translations:** still show default-language text so the user can proceed, accompanied by fallback logging/metrics.
+- **Fail closed:** do not display or allow the business action unless an approved translation exists, especially for legal, consent, or safety flows.
+- **Partial fallback:** only certain keys fall back automatically, while mandatory keys must be complete.
 
-Chọn chiến lược theo **rủi ro nghiệp vụ**. Một ứng dụng ngân hàng đa quốc gia không nên tự chọn bản điều khoản luật quốc gia khác chỉ vì language tag có phần ngôn ngữ giống nhau.
+Choose the strategy based on **business risk**. A multinational banking app should not pull another country's legal terms merely because the language tags share a language subtag.
 
-### 11.2. Đừng gửi tên khóa nội bộ cho người dùng cuối nếu không có chủ ý
+### 11.2. Do not expose internal key names to end users unintentionally
 
-Khi thiếu bản dịch:
+When a translation is missing:
 
 ~~~text
 error.payment.limitExceeded
 ~~~
 
-là một identifier thuận tiện cho developer, nhưng không nhất thiết là thông báo hợp lệ cho user. Nếu dùng key như fallback cuối ở môi trường development, phải có cơ chế phân biệt dev/prod và alert/telemetry. Production có thể chọn message an toàn, trang lỗi phù hợp hoặc trả trạng thái chưa hỗ trợ theo policy.
+is a convenient identifier for developers, not necessarily a valid message for users. If keys are used as a last-resort fallback in development, separate dev/prod behavior with alerts/telemetry. Production can choose a safe message, an appropriate error page, or return an unsupported status per policy.
 
-### 11.3. Không che lỗi thiếu bản dịch đến khi release
+### 11.3. Do not mask missing translations until release
 
-ResourceBundle parent chain làm ứng dụng vẫn hiển thị được, nhưng một số khóa có thể rơi về ROOT mà nhóm dịch thuật không biết. Tại build/test nên so sánh **raw keys của từng file** với catalog chuẩn, theo dõi:
-- Tỷ lệ key hoàn chỉnh cho từng locale.
-- Key bị thiếu hoặc thừa.
-- Placeholder/ICU pattern mismatch.
-- Giá trị bỏ trống, lỗi escaping, encoding.
-- Locale có thay đổi chính sách và cần phê duyệt lại.
-- Nội dung có giá trị pháp lý bắt buộc bản theo region.
+`ResourceBundle`'s parent chain lets the app keep rendering, yet some keys may silently fall back to ROOT without the translation team noticing. At build/test time, compare **each file's raw keys** against the canonical catalog, tracking:
+- Key completion rate per locale.
+- Missing or extra keys.
+- Placeholder/ICU pattern mismatches.
+- Blank values, escaping errors, encoding issues.
+- Locales with policy updates requiring re-approval.
+- Legal content requiring region-specific versions.
 
-**`containsKey` trên bundle đã có parent không phải phép kiểm tra độ phủ raw key**; nhắc lại vì đây là bug QA phổ biến.
+**Calling `containsKey` on a bundle with parents is not a raw-key coverage check**; worth repeating because it is a common QA bug.
 
-## 12. ResourceBundle cache và reload
+## 12. ResourceBundle caching and reloading
 
-`ResourceBundle.getBundle` có cơ chế **cache**. Tải lại cùng base name/locale có thể trả lại resource đã cache; điều này giúp giảm I/O và parsing, nhưng cần thiết kế khi dịch vụ thay đổi bản dịch trong lúc chạy.
+`ResourceBundle.getBundle` has built-in **caching**. Reloading the same base name/locale can return a cached resource; this reduces I/O and parsing, but requires planning if the service updates translations at runtime.
 
-### 12.1. Deploy tệp resource mới không chắc live reload
+### 12.1. Deploying new resource files does not guarantee live reload
 
-Nếu process đang chạy và lớp/bundle đã cache, việc thay một `.properties` bên dưới chưa đủ để mọi request nhìn thấy nội dung mới tức thì. Có `ResourceBundle.clearCache()` và overload theo class loader; `Control` có cơ chế TTL/`needsReload` trong phạm vi được hỗ trợ. Nhưng **xóa cache toàn ứng dụng trên mỗi request** có thể gây overhead và race không cần thiết.
+If a process is running and bundles are already cached, replacing an underlying `.properties` file will not make every request see the new content immediately. `ResourceBundle.clearCache()` (and classloader overloads) exists, and `Control` offers TTL/`needsReload` mechanisms where supported. However, **clearing the application-wide cache on every request** introduces unnecessary overhead and contention.
 
-Trong dịch vụ hiện đại, thường có một trong hai chiến lược:
-1. Đóng gói translations cùng bản release, deploy/restart theo quy trình.
-2. Dùng message catalog/config service có cache TTL/versioning và invalidation được thiết kế riêng.
+Modern services typically follow one of two strategies:
+1. Package translations with each release and deploy/restart through the release pipeline.
+2. Use a message catalog/config service with designed cache TTL/versioning and invalidation.
 
-### 12.2. Thread safety và biến locale
+### 12.2. Thread safety and locale variables
 
-`ResourceBundle` được thiết kế để được dùng bởi nhiều thread trong các tình huống thông thường, nhưng **không dùng chung một biến `currentLocale` mutable** trên singleton service cho mọi người dùng. Mỗi request nên mang locale được chọn như dữ liệu đầu vào bất biến và cache bundle theo locale nếu phù hợp.
+`ResourceBundle` is designed to be used across multiple threads in normal scenarios, yet **never share a mutable `currentLocale` field** on a singleton service across all users. Each request should carry its chosen locale as immutable input data and cache bundles by locale if appropriate.
 
-`MessageFormat` là lớp mutable và **không mặc định an toàn khi nhiều thread cùng format chung một instance**. Nếu chia sẻ pattern, tạo `MessageFormat` theo request hoặc đồng bộ/sử dụng cơ chế khác; đừng nhầm an toàn của ResourceBundle với an toàn của mọi formatter liên quan.
+`MessageFormat` is mutable and **not thread-safe by default when multiple threads format using a single shared instance**. If sharing patterns, construct `MessageFormat` per request or synchronize/manage instances properly; do not confuse `ResourceBundle`'s thread safety with the safety of every related formatter.
 
-### 12.3. Locale được chọn phải dễ quan sát
+### 12.3. Make the selected locale observable
 
-Hệ thống nên có trace/log hợp lý:
+Systems should emit sensible traces/logs:
 
 ~~~text
 requested=fr-CA
@@ -795,205 +795,205 @@ fallbackKey=status (ROOT)
 policyVersion=ui-locales-v3
 ~~~
 
-Đây là **định dạng log minh họa**. Không log Accept-Language, user ID hoặc dữ liệu nhạy cảm vô hạn; ghi metadata cần thiết theo chính sách. Chỉ số fallback theo locale/key giúp nhóm bản địa hóa phát hiện thay đổi hành vi sau release.
+This is an **illustrative log format**. Do not log `Accept-Language`, user IDs, or sensitive data unboundedly; record necessary metadata per policy. Fallback metrics by locale/key help localization teams catch behavior shifts after releases.
 
-**Với named modules**, cơ chế cache/provider và mức độ khả dụng của Control cần được thiết kế dựa trên module API, không lấy toàn bộ mã classpath rồi dùng nguyên xi.
+**With named modules**, caching/provider mechanisms and `Control` availability must be designed around module APIs rather than copying classpath code verbatim.
 
-## 13. HTTP caching và SEO khi chọn theo ngôn ngữ
+## 13. HTTP caching and SEO with language selection
 
-Nếu server trả HTML theo `Accept-Language`, một reverse proxy/CDN có thể cache response đầu tiên rồi trả nhầm ngôn ngữ cho người dùng sau nếu cache key không phân biệt ngôn ngữ.
+If a server returns HTML based on `Accept-Language`, a reverse proxy/CDN may cache the first response and serve the wrong language to subsequent users if the cache key does not distinguish languages.
 
-**Các hướng thiết kế:**
+**Design options:**
 
-- Với trang chọn locale dựa trên request header, cân nhắc `Vary: Accept-Language` theo HTTP caching policy. Nhưng nhiều tổ hợp header có thể làm cache phân mảnh.
-- Với ứng dụng có URL rõ locale như `/vi/...`, `/en/...`, cấu hình cache theo route dễ dự đoán hơn.
-- Gắn `Content-Language` phù hợp khi response có ngôn ngữ chính xác định.
-- Với trang công khai nhiều ngôn ngữ, dùng canonical/hreflang và route policy phù hợp, không chỉ thay text trên trang nhưng giữ một URL/cache duy nhất.
-- Nếu ngôn ngữ được lưu trong account/cookie, cache cần xét **dữ liệu user-specific** và không để lộ response cá nhân.
+- For pages selecting locale via request headers, consider `Vary: Accept-Language` per HTTP caching policy. Note that many header combinations can fragment caches.
+- For apps with locale-explicit URLs like `/vi/...`, `/en/...`, route-based caching is much more predictable.
+- Set `Content-Language` appropriately when the response has a well-defined language.
+- For public multilingual pages, use appropriate canonical/`hreflang` tags and route policies rather than swapping page text under a single URL/cache entry.
+- If language is stored in an account/cookie, caching must account for **user-specific data** and prevent leaking personal responses.
 
-**Không để locale fallback là nguyên nhân cross-user data leakage.** Dù ngôn ngữ là dữ liệu hiển thị, nếu caching nhầm cả thông tin cá nhân của user trước, hậu quả vượt xa vấn đề dịch thuật.
+**Never let locale fallback cause cross-user data leakage.** Even though language is display metadata, accidentally caching a previous user's personal information has consequences far beyond translation issues.
 
-## 14. Một số lựa chọn về script và locale theo ứng dụng
+## 14. Application-specific script and locale choices
 
-### 14.1. Chinese: zh-Hans và zh-Hant
+### 14.1. Chinese: zh-Hans and zh-Hant
 
-Đối với hai script chính, ứng dụng có thể duy trì bundle `zh_Hans` và `zh_Hant` riêng. Một người chọn `zh-Hant-HK` có thể fallback đến `zh-Hant`; nhưng fallback sang `zh-Hans` không nhất thiết phù hợp. Nếu không có bản thích hợp, dùng ngôn ngữ mặc định hoặc hỏi người dùng theo policy thay vì đưa ra nội dung đọc khó.
+For the two main scripts, an app can maintain separate `zh_Hans` and `zh_Hant` bundles. Someone choosing `zh-Hant-HK` can fall back to `zh-Hant`; falling back to `zh-Hans`, however, is not necessarily appropriate. If no suitable version exists, use the default language or prompt the user per policy rather than serving text that is hard to read.
 
-### 14.2. Portuguese: pt-BR và pt-PT
+### 14.2. Portuguese: pt-BR and pt-PT
 
-Một ứng dụng e-commerce có thể có `pt-BR` trước, rồi bổ sung `pt-PT`. Không tự mặc định mọi thông báo thuế, thanh toán hoặc chính sách trả hàng có thể dùng bản của quốc gia kia. Có thể fallback UI labels nhưng tách legal copy.
+An e-commerce app may launch `pt-BR` first and add `pt-PT` later. Do not assume tax, payment, or return-policy notices can automatically use the other country's copy. You might fall back UI labels while separating legal copy.
 
-### 14.3. Một locale chung có thể đủ cho một số màn hình
+### 14.3. A generic locale may suffice for some screens
 
-Nếu tiếng Việt của sản phẩm chưa có biến thể `vi-VN` và `vi`, một bundle `Messages_vi` có thể phục vụ request `vi-VN`. Không nhất thiết tạo tệp cho mọi tổ hợp language-region nếu nội dung thực sự giống nhau.
+If a product's Vietnamese content does not yet distinguish `vi-VN` and `vi`, a single `Messages_vi` bundle can serve `vi-VN` requests. There is no need to duplicate files for every language-region combination when the content is identical.
 
-### 14.4. Giữ đúng chiều chữ và accessibility
+### 14.4. Preserve text direction and accessibility
 
-Một locale dùng hệ chữ phải-sang-trái như `ar`/`he` có thể cần layout direction, bidi isolation, fonts, keyboard accessibility và định dạng phù hợp. Dùng bản fallback tiếng Anh không tự sửa layout RTL hoặc cách hiển thị tên/ngày/đơn vị. Localization cần test **toàn bộ trải nghiệm**, không chỉ nội dung string.
+A locale using a right-to-left script like `ar`/`he` may require layout direction, bidi isolation, fonts, keyboard accessibility, and proper formatting. Falling back to English text does not automatically fix RTL layout or name/date/unit formatting. Localization must test the **entire user experience**, not just string content.
 
-## 15. Các lỗi thường gặp trong thiết kế fallback
+## 15. Common mistakes in fallback design
 
-### Lỗi 1 — Lấy Locale.getDefault() làm locale người dùng
+### Mistake 1 — Using Locale.getDefault() as the user locale
 
-Server có nhiều user trong cùng JVM. Default locale thuộc process, không phải từng user. Chọn locale rõ trên request/session và truyền xuống service.
+A server hosts many users inside one JVM. The default locale belongs to the process, not each user. Select an explicit locale on the request/session and pass it down to services.
 
-### Lỗi 2 — Dùng Locale.setDefault cho từng request
+### Mistake 2 — Calling Locale.setDefault per request
 
-Đây là trạng thái global; request có thể ảnh hưởng lẫn nhau. Chỉ dùng tạm trong test một process đã kiểm soát (và khôi phục finally), không làm policy trong ứng dụng đa luồng.
+It is global state; requests can interfere with each other. Only use it temporarily in an isolated single-process test (restored in `finally`), never as a policy in a multithreaded app.
 
-### Lỗi 3 — Cho rằng ResourceBundle luôn về ROOT trước JVM default
+### Mistake 3 — Assuming ResourceBundle always goes to ROOT before JVM default
 
-Chiến lược mặc định có thể thử **default locale JVM** trước khi trả base bundle khi không có match ở requested locale. Nếu muốn policy khác, negotiate rõ và dùng Control trong phạm vi hợp lệ hoặc provider khác.
+The default strategy can try the **JVM default locale** before returning the base bundle when no match exists for the requested locale. If a different policy is desired, negotiate explicitly and use `Control` where valid or an appropriate provider.
 
-### Lỗi 4 — Hiểu getNoFallbackControl là “không fallback”
+### Mistake 4 — Thinking getNoFallbackControl means "no fallback at all"
 
-Nó chỉ chặn fallback **sang default JVM**; vẫn có candidate locales và ROOT. Nếu muốn reject mọi fallback vùng/key, cần policy riêng và validation/tài nguyên phù hợp.
+It only blocks fallback **to the JVM default**; candidate locales and ROOT still apply. If you want to reject all region/key fallbacks, implement your own policy and validation/resources.
 
-### Lỗi 5 — Sử dụng Control trong named module
+### Mistake 5 — Using Control inside a named module
 
-Trong Java 9+, ResourceBundle.Control overload bị hạn chế ở named modules và có thể ném UnsupportedOperationException. Hãy dùng cơ chế provider/module được hỗ trợ thay vì copy code classpath.
+In Java 9+, `ResourceBundle.Control` overloads are restricted in named modules and can throw `UnsupportedOperationException`. Use supported provider/module mechanisms instead of copying classpath code.
 
-### Lỗi 6 — Dùng containsKey để kết luận file bản dịch đã hoàn chỉnh
+### Mistake 6 — Using containsKey to conclude a translation file is complete
 
-`containsKey` bao gồm parent chain. Nó không cho biết key được dịch trong locale hiện hành; so raw resources ở build step.
+`containsKey` walks the parent chain. It does not prove the key was translated in the current locale; compare raw resources during the build step.
 
-### Lỗi 7 — Dùng getLocale để kết luận mọi key đều từ cùng một ngôn ngữ
+### Mistake 7 — Using getLocale to conclude every key came from that same language
 
-`getLocale()` cho biết **bundle được chọn**, không cho biết resource cha nào cung cấp mỗi khóa. Một trang có thể trộn `fr` và ROOT.
+`getLocale()` reports the **selected bundle**, not which parent resource supplied each individual key. A page can mix `fr` and ROOT.
 
-### Lỗi 8 — Chọn locale từ getAvailableLocales thay vì bản dịch ứng dụng
+### Mistake 8 — Choosing supported locales from getAvailableLocales instead of app translations
 
-JDK biết nhiều locale để định dạng không đồng nghĩa sản phẩm có message bundle. Dùng danh sách được sản phẩm hỗ trợ.
+The JDK knowing many locales for formatting does not mean the product has message bundles. Use the product's supported list.
 
-### Lỗi 9 — Đoán fallback giữa scripts/regions mà không hỏi product
+### Mistake 9 — Guessing cross-script/cross-region fallbacks without product sign-off
 
-`zh-Hans` và `zh-Hant` khác script; một số nội dung `fr-CA` và `fr-FR` khác pháp lý. Chính sách cần dựa vào nhu cầu sử dụng.
+`zh-Hans` and `zh-Hant` have different scripts; some `fr-CA` and `fr-FR` content differs legally. Policies must be driven by product needs.
 
-### Lỗi 10 — Coi Locale.ROOT là tên khác của en
+### Mistake 10 — Treating Locale.ROOT as an alias for en
 
-ROOT là locale rỗng; ngôn ngữ thực của base bundle do nội dung ứng dụng quyết định. Nếu dùng English root, ghi rõ đó là policy.
+ROOT is the empty locale; the base bundle's actual language is determined by app content. If using English as root, document that as explicit policy.
 
-### Lỗi 11 — Quên set locale cho MessageFormat
+### Mistake 11 — Forgetting to set the locale on MessageFormat
 
-`MessageFormat.format(pattern,args)` tiện dùng nhưng có thể dựa vào locale mặc định trong quá trình format. Trên server, tạo `new MessageFormat(pattern, selectedLocale)` để nhất quán với user.
+`MessageFormat.format(pattern,args)` is convenient, yet can rely on the default locale while formatting. On a server, construct `new MessageFormat(pattern, selectedLocale)` for consistency with the user.
 
-### Lỗi 12 — Dùng một MessageFormat mutable instance chung nhiều thread
+### Mistake 12 — Sharing one mutable MessageFormat instance across threads
 
-`MessageFormat` không mặc định thread-safe. Tạo instance theo request hoặc quản lý concurrency đúng.
+`MessageFormat` is not thread-safe by default. Create instances per request or manage concurrency safely.
 
-### Lỗi 13 — Dùng default locale chọn cả currency và timezone
+### Mistake 13 — Using the default locale to determine currency and timezone as well
 
-Ngôn ngữ UI không cho biết currency giao dịch hoặc ZoneId user. Tách display locale, money currency, calendar/timezone theo miền.
+UI language does not identify transaction currency or the user's `ZoneId`. Separate display locale, money currency, and calendar/timezone by domain.
 
-### Lỗi 14 — Bỏ qua thay đổi CLDR/JDK locale data
+### Mistake 14 — Ignoring CLDR/JDK locale data updates
 
-Các kiểu dấu câu, format số/ngày có thể thay đổi khi nâng JDK/CLDR. Test theo semantics hoặc kiểm soát môi trường khi snapshot text chính xác thực sự quan trọng.
+Punctuation, number/date formats can change when upgrading JDK/CLDR. Write semantic tests or control the environment when exact text snapshots genuinely matter.
 
-### Lỗi 15 — Lưu .properties tiếng Việt UTF-8 rồi chạy Java 8 mặc định
+### Mistake 15 — Saving UTF-8 Vietnamese .properties and running on Java 8 defaults
 
-Java 8 đọc property resource bundle theo ISO-8859-1, khác Java 9+ mặc định UTF-8. Dùng escapes/loader phù hợp khi phải hỗ trợ Java 8; trên JDK hiện đại xác nhận tệp UTF-8 đúng.
+Java 8 reads property resource bundles as ISO-8859-1, unlike Java 9+ defaulting to UTF-8. Use escapes or a suitable loader when Java 8 support is required; on modern JDKs verify proper UTF-8 files.
 
-### Lỗi 16 — Bắt MissingResourceException rồi luôn trả chính tên key
+### Mistake 16 — Catching MissingResourceException and always returning the raw key name
 
-Người dùng có thể thấy một mã kỹ thuật khó hiểu. Với production, có fallback message/telemetry rõ và kiểm thử không thiếu key bắt buộc.
+Users may see an opaque technical identifier. In production, provide a clear fallback message/telemetry and test that required keys are never missing.
 
-### Lỗi 17 — Không validate placeholder khi fallback
+### Mistake 17 — Failing to validate placeholders on fallback
 
-Bản dịch có thể thiếu `{0}` hoặc đảo tham số sai ngữ nghĩa. QA MessageFormat/ICU pattern theo từng locale.
+A translation might omit `{0}` or swap arguments, breaking meaning. QA `MessageFormat`/ICU patterns per locale.
 
-### Lỗi 18 — Cache response không phân biệt ngôn ngữ
+### Mistake 18 — Caching responses without varying by language
 
-Khi dùng `Accept-Language`/cookie nhưng CDN cache chung, user có thể thấy sai ngôn ngữ hoặc dữ liệu người khác. Thiết kế Vary/cache keys và privacy hợp lý.
+When using `Accept-Language`/cookies behind a shared CDN cache, users can see the wrong language or another user's data. Design appropriate `Vary`/cache keys and privacy boundaries.
 
-### Lỗi 19 — Cho rằng truyền Locale.forLanguageTag là validate ngôn ngữ được hỗ trợ
+### Mistake 19 — Thinking Locale.forLanguageTag validates supported languages
 
-Một Locale object không chứng minh app có resource. Phải so với allowlist và áp dụng policy.
+A `Locale` object does not prove the app has resources. Validate against the allowlist and apply policy.
 
-### Lỗi 20 — Mặc định missing legal translation có thể fallback giống nút UI
+### Mistake 20 — Assuming missing legal translations can fall back like UI buttons
 
-Nội dung pháp lý và xác nhận có thể cần bản dịch đúng vùng/đã phê duyệt; không tự lấy văn bản nước khác chỉ vì cùng ngôn ngữ.
+Legal and consent text may require region-approved translations; never pull another country's legal text merely due to shared language.
 
-### Lỗi 21 — Không giới hạn header Accept-Language
+### Mistake 21 — Not bounding the Accept-Language header
 
-Request có thể quá dài hoặc sai cú pháp; cần giới hạn resource và exception policy thay vì parse tùy ý. Không ghép header trực tiếp thành resource class/path.
+Requests can be oversized or malformed; enforce resource limits and an exception policy instead of unbounded parsing. Never concatenate headers directly into resource class names/paths.
 
-### Lỗi 22 — Dùng ngôn ngữ của bản dịch làm tín hiệu quyền truy cập
+### Mistake 22 — Using translation language as an access-control signal
 
-Locale là preference hiển thị; không phải role, tenant authorization, data residency hoặc giấy phép pháp lý. Những điều kiện ấy cần dữ liệu chính sách độc lập.
+Locale is a display preference; it is not a role, tenant authorization, data residency, or legal license. Those conditions require independent policy data.
 
-## 16. Thiết kế unit test cho fallback policy
+## 16. Designing unit tests for fallback policies
 
-| Trường hợp | Input/fixture | Điều phải được bảo đảm |
+| Scenario | Input/fixture | What must be guaranteed |
 | --- | --- | --- |
-| Đúng một locale hỗ trợ | `en-GB` | Chọn `en-GB` và bundle vùng nếu có |
-| Vùng chưa có bundle | `fr-CA`, có `fr` | Chọn `fr` theo policy, không vô tình chọn một ngôn ngữ khác |
-| Locale không hỗ trợ | `de-DE`, app default `en` | Chọn `en` theo policy |
-| Không có header | null/blank | Chọn default ứng dụng |
-| Header sai | `fr;q=oops` | Không crash; fallback app |
-| q-weighted preferences | `fr-CA, en-US;q=0.8` | Tôn trọng chính sách ưu tiên |
-| Key thiếu ở child | `status` thiếu trong `fr` nhưng có ROOT | Trả giá trị ROOT, ghi nhận fallback nếu cần |
-| Key không có mọi bundle | `unknown-key` | Xử lý `MissingResourceException` theo policy |
-| JVM default khác | JVM `fr`, requested `de-DE` | Không làm ứng dụng tự sai policy |
-| Script khác | `zh-Hant` và `zh-Hans` | Không hoán đổi thiếu kiểm chứng |
-| Tiền tệ/múi giờ | UI `en`, VND, `Asia/Ho_Chi_Minh` | Không suy currency/zone từ UI |
-| Missing legal text | key thuộc loại bắt buộc | Fail closed/đánh dấu không khả dụng theo policy |
-| Named module | module-info và ResourceBundle provider | Không dùng Control overload bị cấm |
-| UTF-8 source trên JDK8 | .properties có dấu tiếng Việt | Biên dịch/tải đúng encoding |
-| Hot reload translations | nhiều request + cache | Có chiến lược phiên bản/invalidations rõ |
-| HTTP cache | request khác Accept-Language | Không trả nhầm bản dịch/dữ liệu user |
+| Exact supported locale | `en-GB` | Selects `en-GB` and regional bundle if present |
+| Region without bundle | `fr-CA`, `fr` exists | Selects `fr` per policy, does not pick an unrelated language |
+| Unsupported locale | `de-DE`, app default `en` | Selects `en` per policy |
+| Missing header | null/blank | Selects application default |
+| Malformed header | `fr;q=oops` | Does not crash; app fallback |
+| q-weighted preferences | `fr-CA, en-US;q=0.8` | Respects priority policy |
+| Key missing in child | `status` absent in `fr`, present in ROOT | Returns ROOT value, logs fallback if needed |
+| Key missing in all bundles | `unknown-key` | Handles `MissingResourceException` per policy |
+| Different JVM default | JVM `fr`, requested `de-DE` | Does not distort application policy |
+| Different scripts | `zh-Hant` and `zh-Hans` | Never swaps without verification |
+| Currency/timezone | UI `en`, VND, `Asia/Ho_Chi_Minh` | Does not infer currency/zone from UI |
+| Missing legal text | Mandatory-type key | Fails closed / marks unavailable per policy |
+| Named module | module-info and ResourceBundle provider | Does not use forbidden Control overload |
+| UTF-8 source on JDK8 | `.properties` with Vietnamese diacritics | Compiles/loads with proper encoding |
+| Hot reload translations | Multiple requests + cache | Clear versioning/invalidation strategy |
+| HTTP cache | Requests with different Accept-Language | Does not serve wrong translation/user data |
 
-### 16.1. Test không nên dùng trạng thái máy làm expected
+### 16.1. Tests must not rely on machine state as expected output
 
-Một bài test chỉ chạy trên laptop có JVM default English có thể pass tình cờ vì fallback ngầm trùng policy. Để test nghiêm túc, hãy chạy thêm ít nhất một trường hợp default JVM khác, nhưng **không thay đổi Locale.setDefault giữa các test chạy song song** mà không cô lập tiến trình.
+A test that only passes on a laptop with an English JVM default may pass by accident because implicit fallback matches policy. To test rigorously, also run under at least one other JVM default, **without mutating `Locale.setDefault` concurrently across parallel tests** unless process-isolated.
 
-Có thể truyền locale tường minh hoặc chạy từng test JVM riêng với cấu hình locale kiểm soát. Demo đã thực hiện thay đổi trong `try/finally` trên một process riêng để bảo đảm stdout ổn định.
+You can pass locales explicitly or run isolated JVM test processes with controlled locale configuration. The demo performed its mutation inside `try/finally` in a standalone process to guarantee stable stdout.
 
-### 16.2. Test cả ngôn ngữ được chọn và nội dung thực tế
+### 16.2. Test both the selected locale and actual content
 
-`assert selectedLocale == Locale.FRENCH` chưa chứng minh `bundle.getString("key")` thật sự tiếng Pháp; key có thể nằm ở ROOT. Test hai tầng:
-1. Negotiation chọn locale đúng.
-2. Catalog có đúng key/bản dịch và fallback hợp lệ theo product spec.
+`assert selectedLocale == Locale.FRENCH` does not prove `bundle.getString("key")` is actually in French; the key might reside in ROOT. Test both layers:
+1. Negotiation picks the right locale.
+2. The catalog has the right keys/translations and valid fallback per product spec.
 
-Khi chất lượng bản dịch quan trọng, cần test bản dịch từ chính resource file/source of truth, không chỉ dùng API `containsKey` đã kế thừa.
+When translation quality matters, test translations directly from resource files/source of truth, not solely via inherited `containsKey`.
 
-## 17. Checklist triển khai production
+## 17. Production deployment checklist
 
-- [ ] Danh sách locale sản phẩm hỗ trợ được quản lý và kiểm thử độc lập với JDK available locales?
-- [ ] Có định nghĩa rõ ưu tiên locale của account, request override, browser, tenant và app default?
-- [ ] Có parse `Accept-Language` với weights, giới hạn độ dài và xử lý lỗi?
-- [ ] Có dùng `Locale.lookup/filter` đúng mục tiêu và xử lý kết quả `null`?
-- [ ] Có phân biệt locale đã **được app chọn** với locale bundle **thực tế load**?
-- [ ] Có hiểu thứ tự region → language/script → ROOT và những trường hợp đặc biệt?
-- [ ] Có ngăn việc fallback ngầm sang default JVM khi policy yêu cầu deterministic?
-- [ ] Nếu dùng `ResourceBundle.Control`, ứng dụng có chạy trên unnamed module/classpath phù hợp?
-- [ ] Nếu dùng named modules, đã kiểm tra `ResourceBundleProvider` và cách đóng gói/encapsulation?
-- [ ] `getLocale` và `containsKey` có bị dùng sai để kết luận nguồn của từng key?
-- [ ] Base bundle/ROOT có đủ các khóa bắt buộc, và language bundles có QA độ phủ?
-- [ ] Có chính sách rõ cho missing keys: fallback, telemetry, không khả dụng hay fail closed?
-- [ ] Nội dung pháp lý, bảo mật, thanh toán có fallback riêng theo vùng/phiên bản?
-- [ ] Các placeholders MessageFormat/ICU có tương thích giữa các locale?
-- [ ] Có truyền locale rõ cho `MessageFormat` và không share mutable formatter không an toàn?
-- [ ] Có tách UI locale với NumberFormat, Currency, ZoneId và dữ liệu miền?
-- [ ] Các resources `.properties` có encoding hợp với JDK thực tế (Java 8 vs JDK9+)?
-- [ ] Nếu có hot reload, đã xác định cache TTL/invalidation thay vì tin tệp mới tự được load?
-- [ ] Có telemetry phân biệt requested, negotiated, bundle và key-level fallback?
-- [ ] Có test locale có script khác, RTL, text dài, định dạng số/ngày và font?
-- [ ] HTTP response theo ngôn ngữ có cache key/`Vary`/`Content-Language` phù hợp?
-- [ ] Có tránh dùng locale/header như tín hiệu authorization hoặc data-residency?
-- [ ] Có integration test khi nâng JDK/CLDR và khi cập nhật bản dịch?
+- [ ] Is the product's supported locale list managed and tested independently of JDK available locales?
+- [ ] Is the priority order across account, request override, browser, tenant, and app default clearly defined?
+- [ ] Is `Accept-Language` parsed with weights, length limits, and error handling?
+- [ ] Are `Locale.lookup/filter` used appropriately with `null` handling?
+- [ ] Is the **app-selected locale** distinguished from the **actually loaded bundle locale**?
+- [ ] Is the region → language/script → ROOT order and its special cases understood?
+- [ ] Is implicit fallback to the JVM default prevented when deterministic policy is required?
+- [ ] If using `ResourceBundle.Control`, does the app run on an unnamed module/classpath as required?
+- [ ] If using named modules, have `ResourceBundleProvider` and encapsulation been verified?
+- [ ] Have misuses of `getLocale` and `containsKey` to infer per-key origins been avoided?
+- [ ] Does the base/ROOT bundle have all mandatory keys, and have language bundles undergone coverage QA?
+- [ ] Is there a clear policy for missing keys: fallback, telemetry, unavailable, or fail closed?
+- [ ] Do legal, security, and payment texts have region/version-specific fallback rules?
+- [ ] Are `MessageFormat`/ICU placeholders compatible across locales?
+- [ ] Is locale passed explicitly to `MessageFormat` without unsafe sharing of mutable formatters?
+- [ ] Is UI locale separated from `NumberFormat`, `Currency`, `ZoneId`, and domain data?
+- [ ] Do `.properties` resources match the target JDK encoding (Java 8 vs JDK 9+)?
+- [ ] If hot-reloading, is cache TTL/invalidation defined instead of assuming new files load automatically?
+- [ ] Does telemetry distinguish requested, negotiated, bundle, and key-level fallback?
+- [ ] Are different scripts, RTL, long strings, number/date formats, and fonts tested?
+- [ ] Do language-dependent HTTP responses have proper cache keys/`Vary`/`Content-Language`?
+- [ ] Have uses of locale/headers as authorization or data-residency signals been avoided?
+- [ ] Are integration tests run upon JDK/CLDR upgrades and translation updates?
 
-**Kết luận:** Fallback không phải một cờ bật/tắt chung. Ứng dụng cần **chọn locale theo một chính sách rõ** (và danh sách supported), rồi dùng `ResourceBundle` để tìm tài nguyên theo mức độ cụ thể của language/script/region và parent chain, **kiểm soát fallback sang JVM default** khi nó trái với nhu cầu. Khóa dịch thiếu, nội dung pháp lý, việc định dạng số/ngày, currency/timezone và HTTP caching cần chính sách riêng. `Locale.lookup`, `Locale.LanguageRange` và `ResourceBundle` tiếp tục là các API Java hiện hành; điều quyết định chất lượng là quy tắc ứng dụng, chất lượng bản dịch và kiểm thử đúng các cấp fallback.
+**Conclusion:** Fallback is not a single global on/off switch. Applications need to **select a locale by clear policy** (against a supported list), then use `ResourceBundle` to resolve resources along language/script/region specificity and the parent chain, **controlling JVM-default fallback** whenever it conflicts with requirements. Missing translation keys, legal copy, number/date formatting, currency/timezone, and HTTP caching each require dedicated policies. `Locale.lookup`, `Locale.LanguageRange`, and `ResourceBundle` remain current Java APIs; what determines quality is application rules, translation quality, and thorough testing across all fallback layers.
 
-## Tài liệu chính thức và chuẩn
+## Official documentation and standards
 
 - [Oracle Java SE 26 — Locale: BCP 47, RFC 4647 lookup/filter, language tags](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html)
 - [Oracle Java SE 26 — Locale.LanguageRange: parse weighted language preferences](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.LanguageRange.html)
 - [Oracle Java SE 26 — ResourceBundle: candidate locales, parent chain, default fallback, cache, getLocale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html)
-- [Oracle Java SE 26 — ResourceBundle.Control: getNoFallbackControl và giới hạn trong named modules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html)
-- [Oracle Java SE 26 — ListResourceBundle: bundle classes cho ví dụ độc lập](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ListResourceBundle.html)
-- [Oracle Java SE 26 — MessageFormat và quy tắc định dạng tham số](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html)
-- [Oracle Java SE 26 — PropertyResourceBundle: Unicode/UTF-8 và encoding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html)
-- [Oracle — Internationalization Enhancements in JDK 9: property bundles mặc định UTF-8](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-9.htm)
-- [Oracle Java SE 26 — ResourceBundleProvider cho named modules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html)
+- [Oracle Java SE 26 — ResourceBundle.Control: getNoFallbackControl and named module restrictions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html)
+- [Oracle Java SE 26 — ListResourceBundle: bundle classes for standalone examples](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ListResourceBundle.html)
+- [Oracle Java SE 26 — MessageFormat and parameter formatting rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html)
+- [Oracle Java SE 26 — PropertyResourceBundle: Unicode/UTF-8 and encoding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html)
+- [Oracle — Internationalization Enhancements in JDK 9: UTF-8 default for property bundles](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-9.htm)
+- [Oracle Java SE 26 — ResourceBundleProvider for named modules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html)
 - [RFC 4647 — Matching of Language Tags](https://www.rfc-editor.org/rfc/rfc4647)
-- [MDN — Accept-Language header, q weights và HTTP content negotiation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept-Language)
+- [MDN — Accept-Language header, q weights, and HTTP content negotiation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept-Language)

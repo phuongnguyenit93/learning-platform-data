@@ -1,52 +1,52 @@
-# Đọc nhật ký G1 khi giới hạn tài nguyên thay đổi — bài thực hành Java 10 và HotSpot hiện đại
+# Reading G1 Logs When Resource Limits Change — A Java 10 and Modern HotSpot Hands-on Lab
 
-**Chủ đề cha:** Thực hành tổng hợp.  
-**Trọng tâm:** Đọc **Unified GC Logging** của **Garbage-First Garbage Collector (G1)**, liên hệ các dòng log với số CPU/GC workers, heap được sử dụng/committed/max heap và giới hạn bộ nhớ/CPU khi Java chạy trong container. Học cách so sánh hai lần khởi động JVM dưới các cấu hình tài nguyên khác nhau, cũng như cách quan sát một JVM đang chạy trong lúc container thay đổi giới hạn mà **không suy diễn sai rằng mọi tham số G1 đều tự động điều chỉnh**.
+**Parent topic:** Comprehensive Hands-on Project.  
+**Focus:** Reading **Unified GC Logging** for the **Garbage-First Garbage Collector (G1)**, correlating log lines with CPU/GC worker counts, heap used/committed/max heap, and memory/CPU limits when Java runs in a container. Learn how to compare two JVM launches under different resource configurations, as well as how to observe a running JVM while container limits change **without falsely inferring that every G1 parameter adjusts automatically**.
 
-**Bối cảnh Java 10:** G1 đã là collector mặc định trong cấu hình HotSpot phổ biến từ **JDK 9**, không phải được giới thiệu ở Java 10. **JDK 10** tăng cường việc HotSpot nhận diện **CPU/memory limits của Linux container**; cơ chế **`-Xlog`** của Unified JVM Logging đã có từ JDK 9. Những kiến thức này **vẫn áp dụng ở các JDK hiện đại**, nhưng định dạng chi tiết log, thuật toán G1 và container detection tiếp tục phát triển. Bài dùng lệnh/option còn được tài liệu **Oracle JDK 25** hỗ trợ, tránh các cờ GC logging cũ đã được thay thế bởi `-Xlog`.
+**Java 10 context:** G1 has been the default collector in common HotSpot configurations since **JDK 9**, not introduced in Java 10. **JDK 10** improved HotSpot's recognition of **Linux container CPU/memory limits**; the **`-Xlog`** mechanism for Unified JVM Logging has existed since JDK 9. These concepts **still apply on modern JDKs**, though detailed log formatting, G1 algorithms, and container detection continue to evolve. This lesson uses commands and options still supported in **Oracle JDK 25** documentation, avoiding legacy GC logging flags superseded by `-Xlog`.
 
-**Phạm vi bằng chứng và kiểm thử:** Bốn chương trình Java dùng trong bài được biên dịch bằng **`javac --release 10`** và chạy trên **Zulu/OpenJDK HotSpot 24.0.2**. Các phép thử CPU count bằng `-XX:ActiveProcessorCount=1`/`4`, giới hạn Java heap bằng `-Xmx96m`, quan sát G1 GC logs và xử lý một fixture log **đều đã chạy**. Các lệnh Docker/cgroups/Kubernetes hướng dẫn phần **giới hạn tài nguyên Linux thật** và việc cập nhật limits của một container đang chạy; những tình huống đó **không được thử nghiệm trực tiếp trên môi trường Windows của lượt kiểm chứng**. Không biến mô phỏng JVM flags thành tuyên bố đã chứng minh CPU quota throttling hoặc cgroup OOM kill.
+**Scope of evidence and testing:** The four Java programs in this lesson were compiled with **`javac --release 10`** and run on **Zulu/OpenJDK HotSpot 24.0.2**. The CPU count checks using `-XX:ActiveProcessorCount=1`/`4`, Java heap limits using `-Xmx96m`, G1 GC log observations, and fixture log parsing **were all executed**. The Docker/cgroups/Kubernetes commands demonstrate **real Linux resource limits** and updating limits on a running container; those scenarios **were not executed directly in the Windows environment of this verification run**. Do not treat JVM-flag simulations as proof of cgroup CPU quota throttling or a cgroup OOM kill.
 
-**Đầu ra học tập:** Sau bài này, bạn có thể đọc đúng `GC(n)`, `Pause Young`/`Mixed`/`Full`, `before->after(committed)`, `User/Sys/Real`, `Parallel Workers`, biết vì sao **một GC pause lớn không đủ kết luận có leak**, và xây một phép thử thay đổi giới hạn tài nguyên có đối chứng.
+**Learning outcomes:** After this lesson, you will be able to accurately read `GC(n)`, `Pause Young`/`Mixed`/`Full`, `before->after(committed)`, `User/Sys/Real`, and `Parallel Workers`, explain why **a single large GC pause is not sufficient to conclude a leak**, and design a controlled experiment when resource limits change.
 
 ---
 
-## 1. Phải phân biệt bốn loại “giới hạn”
+## 1. Four Kinds of "Limits" Must Be Distinguished
 
-Một log G1 được tạo trong một **JVM process**, còn CPU/memory limits thường được thực thi bởi **kernel/OS** hoặc **container runtime**. Trước khi phân tích dòng GC, phân biệt:
+A G1 log is produced inside a **JVM process**, whereas CPU/memory limits are usually enforced by the **kernel/OS** or **container runtime**. Before analyzing a GC line, distinguish:
 
-| Khái niệm | Ai quyết định/thực thi? | Ảnh hưởng trực tiếp nào? |
+| Concept | Who decides/enforces it? | Direct effect? |
 | --- | --- | --- |
-| **Java heap tối đa `-Xmx`** | HotSpot/JVM | Giới hạn Java heap; không giới hạn toàn bộ native memory |
-| **Số CPU JVM nhìn thấy** | OS/affinity/cgroup, HotSpot container support hoặc `ActiveProcessorCount` | Các quyết định ergonomics, bao gồm cấu hình số worker G1 |
-| **CPU quota/period của cgroup** | Linux kernel và container runtime | CPU time được cấp; có thể **throttling** dù JVM muốn dùng nhiều workers |
-| **Memory hard limit của cgroup** | Linux kernel và container runtime | Tổng memory tính theo cgroup; có thể **OOM-kill** process mà không phát sinh Java `OutOfMemoryError` |
+| **Maximum Java heap `-Xmx`** | HotSpot/JVM | Caps the Java heap; does not cap all native memory |
+| **CPUs visible to the JVM** | OS/affinity/cgroup, HotSpot container support, or `ActiveProcessorCount` | Ergonomic decisions, including G1 worker configuration |
+| **Cgroup CPU quota/period** | Linux kernel and container runtime | Granted CPU time; can **throttle** even if the JVM tries to use many workers |
+| **Cgroup memory hard limit** | Linux kernel and container runtime | Total memory charged to the cgroup; can **OOM-kill** the process without a Java `OutOfMemoryError` |
 
-**Không đồng nhất:** `-XX:ActiveProcessorCount=1` **không** làm kernel thực sự cấp cgroup CPU quota đúng 1 CPU; nó chỉ yêu cầu JVM sử dụng con số đó để tự cấu hình. Tương tự, `-Xmx96m` **không** tạo container memory limit 96 MiB. G1 log cho biết trạng thái **Java heap**, không trực tiếp đo toàn bộ RSS, direct memory hay file cache được tính vào cgroup.
+**Not identical:** `-XX:ActiveProcessorCount=1` does **not** make the kernel cap cgroup CPU quota to 1 CPU; it only instructs the JVM to use that number for self-configuration. Likewise, `-Xmx96m` does **not** create a 96 MiB container memory limit. G1 logs report the state of the **Java heap**, not directly total RSS, direct memory, or file cache charged to the cgroup.
 
-### Khi operator nói “đổi giới hạn”
+### When an Operator Says "Changed the Limits"
 
-Cần hỏi họ đã thay đổi cái nào:
+You must ask which one changed:
 
-- **Đổi CPU limit Kubernetes/Docker:** kernel quota thay đổi; giá trị `availableProcessors()` có thể được JVM/OS phản ánh theo môi trường, nhưng **các pool đã khởi tạo không được bảo đảm resize ngay**.
-- **Đổi memory limit của container:** thay **hard cap của cgroup**; không tự làm `-Xmx` explicit nhỏ lại hay nới ra.
-- **Đổi `-Xmx` hoặc `-XX:ActiveProcessorCount` trong deployment:** thông thường là **khởi động một JVM mới** với JVM flags khác; không phải chỉnh JVM option cũ bằng một lần thay YAML.
-- **Đổi allocation rate/live set trong ứng dụng:** workload thay đổi, G1 có thể tạo các kiểu GC/pauses khác, dù kernel resource limits không đổi.
+- **Changed Kubernetes/Docker CPU limit:** kernel quota changes; `availableProcessors()` may reflect the new environment according to JVM/OS rules, but **already-initialized pools are not guaranteed to resize immediately**.
+- **Changed container memory limit:** changes the **cgroup hard cap**; does not automatically shrink or grow an explicit `-Xmx`.
+- **Changed `-Xmx` or `-XX:ActiveProcessorCount` in deployment:** usually means **launching a new JVM** with different JVM flags, not mutating old JVM options through a YAML edit.
+- **Changed allocation rate / live set in the app:** workload changes can make G1 exhibit different GC patterns/pauses even when kernel resource limits are unchanged.
 
-**Phép thử hợp lệ phải ghi cả bốn thông số**, nếu không rất dễ gán một thay đổi GC do workload cho việc thay CPU/memory limit.
+**A valid test must record all four parameters**, otherwise it is easy to blame CPU/memory limit changes for a GC shift actually caused by workload changes.
 
-## 2. G1 hiện đại thu gom bộ nhớ như thế nào?
+## 2. How Does Modern G1 Collect Memory?
 
-**G1** chia Java heap thành nhiều **regions** có kích thước tương đương nhau, được JVM chọn theo ergonomics. Một số regions được sử dụng làm **Eden**, **Survivor**, **Old** và **Humongous**; vai trò của chúng có thể thay đổi theo các chu kỳ GC.
+**G1** divides the Java heap into roughly equal-sized **regions** chosen by JVM ergonomics. Some regions are used as **Eden**, **Survivor**, **Old**, and **Humongous**; their roles can change across GC cycles.
 
-Các khái niệm cần đọc trong log:
+Key concepts to read in the logs:
 
-1. **Young collection:** thu gom vùng Eden/Survivor, chuyển/move các object còn sống sang survivor/old regions khi thích hợp. Thường là một **stop-the-world pause**, dù G1 có nhiều công việc chạy concurrent ngoài pause.
-2. **Concurrent marking:** xác định liveness trong heap khi Java application vẫn có thể tiếp tục. Có các pause ngắn như Concurrent Start/Remark/Cleanup theo chu kỳ và phần việc concurrent.
-3. **Mixed collection:** sau marking, thu gom **young regions và một số old regions đã được chọn**. Không đồng nghĩa với “thu gom toàn bộ old generation”.
-4. **Full GC:** đường xử lý **stop-the-world full heap compaction** trong các tình huống cần thiết, thường tốn kém; thấy Full GC liên tục là tín hiệu quan trọng để điều tra, **không phải luôn do thiếu `-Xmx`**.
-5. **Evacuation failure:** G1 không chuyển được một số object khỏi region vì không đủ vùng đích hoặc object bị pinned; tài liệu JDK hiện hành có ví dụ `Evacuation Failure: Allocation/Pinned`.
-6. **Humongous object:** object có kích thước **từ một nửa G1 region trở lên**; thường chiếm những regions trong old generation và có cách xử lý khác object bình thường.
+1. **Young collection:** collects Eden/Survivor regions, moving live objects to survivor or old regions as appropriate. Typically a **stop-the-world pause**, though G1 performs substantial concurrent work outside pauses.
+2. **Concurrent marking:** determines liveness across the heap while the Java application can keep running. Includes short pauses such as Concurrent Start/Remark/Cleanup per cycle alongside concurrent phases.
+3. **Mixed collection:** after marking, collects **young regions plus a selected set of old regions**. Does not mean "collecting the entire old generation".
+4. **Full GC:** a **stop-the-world full-heap compaction** fallback when required, usually expensive; seeing repeated Full GCs is an important signal to investigate, **not always caused by too small `-Xmx`**.
+5. **Evacuation failure:** G1 fails to move some objects out of a region due to insufficient target space or pinned objects; current JDK docs show examples like `Evacuation Failure: Allocation/Pinned`.
+6. **Humongous object:** an object sized at **half a G1 region or larger**; typically occupies regions in the old generation and is handled differently from normal objects.
 
 ~~~text
                           G1 heap
@@ -60,100 +60,100 @@ Các khái niệm cần đọc trong log:
              |                  |
              +------ Mixed young+old regions
                                 |
-                            nếu thiếu vùng/
-                            điều kiện khác
+                            if out of regions/
+                            other conditions
                                 |
                               Full GC
-                         (không phải mỗi cycle)
+                         (not every cycle)
 ~~~
 
-**Không gán cứng** một tỉ lệ Eden/Survivor/Old cho G1. G1 tự điều chỉnh young generation và tập regions thu gom để cố đạt **mục tiêu pause**, cân bằng với throughput và footprint.
+**Do not hard-wire** a fixed Eden/Survivor/Old ratio for G1. G1 dynamically resizes the young generation and collection set to try to meet its **pause target**, balancing throughput and footprint.
 
-### `-XX:MaxGCPauseMillis` là mục tiêu mềm
+### `-XX:MaxGCPauseMillis` Is a Soft Target
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -jar app.jar
 ~~~
 
-Cờ đặt **soft target** cho độ dài pause, **không phải cam kết mọi GC dưới 200ms**. Với heap nhỏ, quá nhiều object sống hoặc CPU time bị cgroup throttled, G1 vẫn có thể vượt mục tiêu. Đặt mục tiêu quá nhỏ cũng có thể tăng số lần GC và chi phí runtime. Oracle JDK 25 khuyến nghị **bắt đầu với defaults**, chỉ sửa heap/pause goal khi có số liệu.
+This flag sets a **soft target** for pause duration, **not a guarantee that every GC is under 200ms**. With a small heap, too many live objects, or CPU time throttled by cgroups, G1 can still exceed the goal. Setting the target too aggressively low can also increase GC frequency and runtime overhead. Oracle JDK 25 recommends **starting with defaults** and adjusting heap/pause goals only with measurement data.
 
-## 3. Bật Unified GC Logging bằng tùy chọn còn được hỗ trợ
+## 3. Enabling Unified GC Logging with Still-Supported Options
 
-Để đọc loại pause cơ bản:
+To read basic pause types:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc -jar app.jar
 ~~~
 
-Để đọc chi tiết thêm phases, heap regions, workers và CPU time:
+To read additional details on phases, heap regions, workers, and CPU time:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*=info -jar app.jar
 ~~~
 
-Để xem mức chi tiết cao hơn **chỉ khi cần chẩn đoán**:
+To view higher detail **only when diagnostics require it**:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*=debug -jar app.jar
 ~~~
 
-Một lệnh thực tế ghi file có **giới hạn xoay vòng**:
+A practical file-logging command with **rotation limits**:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*=info:file=gc.log:time,uptime,level,tags:filecount=3,filesize=2M -jar app.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- **`gc*`**: chọn các tag sets chứa tag `gc`, như `gc`, `gc,heap`, `gc,cpu`, `gc,init`. Không có dấu `*` sẽ ít chi tiết hơn.
-- **`=info`/`=debug`**: mức log; `debug` in nhiều dòng hơn và có overhead đáng kể.
-- **`file=gc.log`**: ghi vào file.
-- **`time,uptime,level,tags`**: in wall-clock timestamp, thời gian từ JVM startup, mức log và tags.
-- **`filecount=3,filesize=2M`**: rotation của Java Unified Logging; file thực tế có thể mang hậu tố, cần đọc đúng tập rotated logs nếu phân tích khoảng thời gian dài.
-- Đường ghi log phải có quyền ghi và đủ dung lượng. Trong container, nếu file ở ephemeral storage, cần chính sách log retention/volume.
-- Mỗi `GC(n)` có thể có **nhiều dòng**, gồm `gc,start`, `gc,phases`, `gc,heap`, `gc,cpu` và **một dòng tóm tắt cuối**. Đừng đếm mọi dòng chứa `GC(n)` thành nhiều lần GC.
+- **`gc*`**: selects all tag sets containing tag `gc`, such as `gc`, `gc,heap`, `gc,cpu`, `gc,init`. Without `*`, far less detail is printed.
+- **`=info`/`=debug`**: log level; `debug` prints many more lines and has notable overhead.
+- **`file=gc.log`**: writes to a file.
+- **`time,uptime,level,tags`**: prints wall-clock timestamp, time since JVM startup, log level, and tags.
+- **`filecount=3,filesize=2M`**: Java Unified Logging rotation; actual files may have suffixes, so read the full set of rotated logs when analyzing longer time spans.
+- The log path must have write permissions and sufficient disk space. In a container, if the file is on ephemeral storage, plan log retention/volume mounts.
+- Each `GC(n)` can span **multiple lines**, including `gc,start`, `gc,phases`, `gc,heap`, `gc,cpu`, and **one final summary line**. Do not count every line containing `GC(n)` as a separate GC event.
 
-**Tránh hướng dẫn logging lỗi thời:** Không thiết lập các `PrintGCDetails`/`PrintGCTimeStamps` cũ làm giải pháp chính cho JDK hiện đại. Các tùy chọn `-Xlog` là API command-line được Oracle hiện hành tài liệu hóa; một số alias cũ được deprecated hoặc xử lý khác theo release.
+**Avoid outdated logging advice:** Do not configure legacy `PrintGCDetails`/`PrintGCTimeStamps` flags as your primary solution on modern JDKs. The `-Xlog` options are the command-line API currently documented by Oracle; several legacy aliases have been deprecated or handled differently across releases.
 
-### Kiểm tra tag trước khi chọn
+### Inspect Available Tags Before Choosing
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Khi chạy trên HotSpot JDK 24 dùng cho thí nghiệm, các tags `gc`, `heap`, `cpu` và `container` có mặt. Cú pháp chính xác vẫn phải theo `java -Xlog:help` và `java` man page của JDK thực tế.
+On the HotSpot JDK 24 build used in our experiments, the tags `gc`, `heap`, `cpu`, and `container` are present. Exact syntax should still be checked against `java -Xlog:help` and the `java` man page of the target JDK.
 
-## 4. Cách đọc một dòng G1 `Pause Young`
+## 4. How to Read a G1 `Pause Young` Line
 
-Ví dụ **dòng đã quan sát thực** trong phép thử JVM có `-Xmx96m`, `-Xms32m`, `ActiveProcessorCount=1`:
+An **actually observed line** from the JVM test with `-Xmx96m`, `-Xms32m`, `ActiveProcessorCount=1`:
 
 ~~~text
 [0.029s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 7M->2M(34M) 0.881ms
 ~~~
 
-Một dòng có nhiều trường ý nghĩa:
+One line carries several meaningful fields:
 
-| Thành phần | Cách đọc đúng |
+| Field | Correct Interpretation |
 | --- | --- |
-| `[0.029s]` | Mốc **uptime** từ khi JVM khởi động (vì log chọn decorator `uptime`) |
-| `[info][gc]` | Mức log và tag, không phải mức nghiêm trọng của sự cố |
-| `GC(0)` | **ID sự kiện GC**, dùng ghép với các dòng chi tiết cùng `GC(0)` |
-| `Pause Young` | Pause thu gom một tập regions young, có thể kèm đặc điểm khác theo giai đoạn |
-| `(Normal)` | Kiểu young pause trong chu kỳ này; còn có `Concurrent Start`, `Prepare Mixed`, `Mixed` |
-| `(G1 Evacuation Pause)` | Reason/type giải thích G1 đang evacuation collection set |
-| `7M->2M` | **Java heap used** trước/sau collection theo bản log này |
-| `(34M)` | Dung lượng **Java heap committed** được báo lúc sự kiện, **không nhất thiết là `-Xmx`** |
-| `0.881ms` | Độ dài pause theo JVM logging cho sự kiện đó |
+| `[0.029s]` | **Uptime** since JVM start (because the log selects the `uptime` decorator) |
+| `[info][gc]` | Log level and tag, not incident severity |
+| `GC(0)` | **GC event ID**, used to correlate detail lines sharing `GC(0)` |
+| `Pause Young` | Pause collecting a set of young regions, possibly accompanied by stage-specific markers |
+| `(Normal)` | Kind of young pause in this cycle; others include `Concurrent Start`, `Prepare Mixed`, `Mixed` |
+| `(G1 Evacuation Pause)` | Reason/type explaining that G1 is evacuating the collection set |
+| `7M->2M` | **Java heap used** before/after collection in this log entry |
+| `(34M)` | **Committed Java heap** reported at the event, **not necessarily `-Xmx`** |
+| `0.881ms` | Pause duration per JVM logging for that event |
 
-**Một bẫy rất quan trọng:** Dù JVM chạy với **`-Xmx96m`**, dòng log có **`(34M)`**, vì G1 khởi đầu với khoảng `-Xms32m` và có thể mở rộng Java heap trong quá trình chạy. **Không đọc `(34M)` rồi kết luận container memory limit hoặc `-Xmx` bằng 34 MiB**.
+**A critical trap:** Even though the JVM ran with **`-Xmx96m`**, the log line shows **`(34M)`**, because G1 started around `-Xms32m` and can expand the Java heap over time. **Do not read `(34M)` and conclude that the container memory limit or `-Xmx` is 34 MiB.**
 
-Tương tự, `7M->2M` là lượng **heap được sử dụng** ở hai thời điểm, không phải tổng bytes cấp phát trong toàn chương trình và không có nghĩa “5 MiB memory đã được trả về OS ngay lập tức”. Committed heap và cgroup RSS có cơ chế khác nhau.
+Similarly, `7M->2M` is the **heap used** at those two instants, not total bytes allocated over the program's lifetime, and it does not mean "5 MiB of memory was immediately returned to the OS". Committed heap and cgroup RSS work differently.
 
-### Đừng lấy GC ID làm số pause
+### Do Not Mistake a GC ID for the Number of Pauses
 
-Một sự kiện GC có thể in:
+One GC event can print:
 
 ~~~text
 [0.028s][info][gc,start] GC(0) Pause Young (Normal) (G1 Evacuation Pause)
@@ -161,13 +161,13 @@ Một sự kiện GC có thể in:
 [0.029s][info][gc,cpu]   GC(0) User=0.00s Sys=0.00s Real=0.00s
 ~~~
 
-Ba dòng cùng **`GC(0)`** liên quan một pause. Một số dòng có thêm phase detail. **Đếm các dòng `gc` tóm tắt đủ trường `before->after(capacity) duration`, hoặc dùng parser nhận dạng**, thay vì đếm số occurrence của chuỗi `GC(0)`.
+All three lines share **`GC(0)`** and belong to one pause. Additional lines can carry phase details. **Count only the `gc` summary lines containing `before->after(capacity) duration`, or use a structured parser**, rather than counting occurrences of the string `GC(0)`.
 
-Dòng `gc,cpu` có độ phân giải in thường chỉ đến phần trăm giây, nên pause một mili giây có thể cho `0.00s` ở User/Sys/Real. **Không kết luận pause bằng 0** khi thấy `Real=0.00s`; xem duration millisecond ở dòng summary.
+The `gc,cpu` line is usually printed only to hundredths of a second, so a sub-millisecond or ~1 ms pause can print `0.00s` for User/Sys/Real. **Do not conclude the pause duration was 0** when seeing `Real=0.00s`; read the millisecond duration on the summary line.
 
-## 5. Cách đọc `gc,init` và GC worker counts
+## 5. Reading `gc,init` and GC Worker Counts
 
-Ngay lúc JVM khởi động, `-Xlog:gc*=info` có thể in:
+Right at JVM startup, `-Xlog:gc*=info` can print:
 
 ~~~text
 [0.006s][info][gc]      Using G1
@@ -177,15 +177,15 @@ Ngay lúc JVM khởi động, `-Xlog:gc*=info` có thể in:
 [0.007s][info][gc,init] Concurrent Workers: 1
 ~~~
 
-Đây là **trích dòng đã quan sát trong lần chạy của thí nghiệm**. Ý nghĩa:
+This is an **excerpt observed during the experiment run**. Meaning:
 
-- **`28 total`**: con số logical CPU tổng mà HotSpot/OS nhận ở máy thử, **không phải CPU quota trong container**.
-- **`1 available`**: HotSpot được yêu cầu xem **1 active processor** qua `-XX:ActiveProcessorCount=1` ở lần khởi động này.
-- **`Parallel Workers: 1`**: G1 đã chọn cấu hình **tối đa/ergonomic parallel workers** tương ứng; không có nghĩa mọi GC luôn sử dụng đúng một worker trong mọi phase.
-- **`Concurrent Workers: 1`**: số concurrent marking workers JVM chọn. **Không bắt buộc đổi theo tỷ lệ bằng Parallel Workers**.
-- **`Heap Region Size: 1M`**: kích thước region trong cấu hình heap và JDK này. Với JDK/heap khác, G1 có thể chọn region size khác.
+- **`28 total`**: total logical CPUs HotSpot/OS sees on the test machine, **not the container CPU quota**.
+- **`1 available`**: HotSpot was told to see **1 active processor** via `-XX:ActiveProcessorCount=1` on this launch.
+- **`Parallel Workers: 1`**: G1 selected that **maximum/ergonomic parallel worker count**; it does not mean every GC always uses the same fixed worker count across every phase.
+- **`Concurrent Workers: 1`**: number of concurrent marking workers chosen by the JVM. **Does not have to scale proportionally with Parallel Workers.**
+- **`Heap Region Size: 1M`**: region size for this heap configuration and JDK. With a different JDK/heap, G1 may select another region size.
 
-Khi thử `ActiveProcessorCount=4` trên **cùng máy/JDK và workload**, log cho biết:
+When testing `ActiveProcessorCount=4` on the **same machine/JDK and workload**, the log showed:
 
 ~~~text
 [0.007s][info][gc,init] CPUs: 28 total, 4 available
@@ -193,13 +193,13 @@ Khi thử `ActiveProcessorCount=4` trên **cùng máy/JDK và workload**, log ch
 [0.007s][info][gc,init] Concurrent Workers: 1
 ~~~
 
-**Quan sát trọng yếu:** CPU count 1→4 khiến G1 Parallel Workers cấu hình 1→4 trong phép thử, nhưng **Concurrent Workers vẫn là 1**. **Không áp công thức “tất cả số luồng GC = availableProcessors”**. Thậm chí khi max workers là 4, một collection cụ thể có thể chọn **Using N workers of 4**, phụ thuộc phase/ergonomics và tình trạng hệ thống.
+**Key observation:** Changing CPU count 1→4 changed G1 `Parallel Workers` from 1→4 in this test, while **`Concurrent Workers` remained 1**. **Do not apply a blanket rule "all GC thread counts = availableProcessors".** Even when max workers is 4, a given collection may log **Using N workers of 4**, depending on the phase/ergonomics and system state.
 
-**Quan hệ với tài nguyên container:** Trong Linux container được nhận diện đúng, HotSpot có thể xét CPU quota và cpuset khi quyết định active processors. Từ **JDK 19**, HotSpot **mặc định không còn dùng `cpu.shares` để tính active processor count** như một số bản JDK cũ. Đừng lấy CPU request/weight ở Kubernetes làm “CPU chắc chắn JVM nhìn thấy” nếu không có hard quota/affinity tương ứng.
+**Relationship to container resources:** In a properly recognized Linux container, HotSpot can consider CPU quota and cpuset when deciding active processors. Since **JDK 19**, HotSpot **by default no longer uses `cpu.shares` to compute active processor count** as some older JDKs did. Do not treat a Kubernetes CPU request/weight as "guaranteed CPUs seen by the JVM" without a matching hard quota or CPU affinity.
 
-## 6. `gc,heap` — đọc Eden, Survivor, Old và Humongous
+## 6. `gc,heap` — Reading Eden, Survivor, Old, and Humongous
 
-Với `-Xlog:gc*=info`, trong một collection có thể thấy các dòng kiểu:
+With `-Xlog:gc*=info`, a collection can show lines like:
 
 ~~~text
 [...][info][gc,heap] GC(7) Eden regions: 14->0(12)
@@ -208,44 +208,44 @@ Với `-Xlog:gc*=info`, trong một collection có thể thấy các dòng kiể
 [...][info][gc,heap] GC(7) Humongous regions: 0->0
 ~~~
 
-**Bốn dòng trên là ví dụ minh họa**, không phải exact output của phép thử; giá trị region thay đổi theo workload. Cách đọc:
+**The four lines above are illustrative examples**, not exact output from the lab run; region values vary with workload. How to read them:
 
-- **Eden `14->0(12)`**: 14 Eden regions trước, 0 sau; giá trị trong ngoặc là **định cỡ/target tiếp theo** mà G1 dùng cho young regions (không phải `-Xmx`).
-- **Survivor `2->3(3)`**: vùng survivor liên quan lần collection này tăng từ 2 lên 3, G1 điều chỉnh target.
-- **Old `5->7`**: có thể phản ánh việc object sống được promoted vào old; một lần tăng old chưa chứng minh leak.
-- **Humongous `0->0`**: không có humongous regions được báo ở ví dụ. Nếu tăng nhiều, xem kích thước object và region size.
+- **Eden `14->0(12)`**: 14 Eden regions before, 0 after; the number in parentheses is the **next target sizing** G1 sets for young regions (not `-Xmx`).
+- **Survivor `2->3(3)`**: survivor regions in this collection grew from 2 to 3, with G1 adjusting the target.
+- **Old `5->7`**: can reflect live objects promoted into old; a single increase in old does not prove a leak.
+- **Humongous `0->0`**: no humongous regions reported in this example. If this grows significantly, inspect object sizes and region size.
 
-**Lưu ý region size:** Với `Heap Region Size: 1M`, object **từ 512 KiB trở lên** có thể được xem là humongous theo G1. Điều đó giải thích tại sao bài lab cấp các array **128 KiB**, nhỏ hơn một nửa region thử nghiệm, để tập trung vào young allocation. Nếu bạn sửa chương trình thành array nhiều MiB, hành vi khác vì humongous allocation — đó là **thí nghiệm mới**, không được dùng so trực tiếp với baseline mà không ghi khác biệt.
+**Note on region size:** With `Heap Region Size: 1M`, objects **512 KiB or larger** can be treated as humongous by G1. That explains why the lab allocates **128 KiB** arrays, smaller than half the test region size, to focus on young allocation. If you edit the program to allocate multi-MiB arrays, behavior changes due to humongous allocation — that becomes a **new experiment** and must not be compared directly to the baseline without noting the difference.
 
-### Old regions tăng có chắc là memory leak?
+### Does Growing Old Regions Prove a Memory Leak?
 
-Không. Old tăng có thể do sống lâu hơn, promotions và chu kỳ marking chưa reclamation. Muốn kết luận leak cần xem **live-set growth sau các kỳ GC đầy đủ, heap dump, object retention paths và workload theo thời gian**. Dùng một đồ thị Old regions tăng trong vài giây là chưa đủ.
+No. Old can grow because objects live longer, get promoted, and marking cycles have not yet reclaimed them. Concluding a leak requires looking at **live-set growth after full GC cycles, heap dumps, object retention paths, and workload over time**. A short chart showing Old regions increasing over a few seconds is insufficient.
 
-## 7. `gc,cpu` — phân biệt CPU time và wall-clock time
+## 7. `gc,cpu` — Distinguishing CPU Time from Wall-Clock Time
 
-Ví dụ dạng log:
+Example log format:
 
 ~~~text
 [...][info][gc,cpu] GC(17) User=0.19s Sys=0.00s Real=0.04s
 ~~~
 
-Đây là **ví dụ giải thích**, không phải số đo của thí nghiệm. Theo tài liệu G1 tuning:
+This is an **explanatory example**, not a measurement from the experiment. Per G1 tuning documentation:
 
-- **User**: tổng CPU time các thread dành cho mã user-mode của JVM liên quan GC.
-- **Sys**: CPU time dành trong kernel-mode.
-- **Real**: **wall-clock elapsed time**, không phải phần trăm CPU usage.
+- **User**: total CPU time spent by threads in JVM user-mode code for GC.
+- **Sys**: CPU time spent in kernel-mode.
+- **Real**: **wall-clock elapsed time**, not a CPU usage percentage.
 
-Khi nhiều GC workers chạy song song, **User có thể lớn hơn Real** vì User cộng CPU time các threads. Khi **Real lớn đáng kể so với User+Sys**, cần xem thread có đang thiếu CPU/scheduling hay bị điều kiện ngoài làm chậm không, đặc biệt trên host quá tải hoặc cgroup bị throttling.
+When multiple GC workers run in parallel, **User can exceed Real** because User sums CPU time across threads. When **Real is noticeably larger than User+Sys**, check whether threads are starved of CPU/scheduling or slowed by external conditions, especially on an overloaded host or a throttled cgroup.
 
-Nhưng **đừng kết luận “Real>User+Sys chắc chắn do CPU throttling”**: còn có lock waits, OS scheduling, page faults, system load, log I/O và yếu tố khác. Muốn chứng minh throttling, cần đối chiếu **cgroup CPU counters**/container metrics cùng khoảng thời gian.
+However, **do not conclude "`Real>User+Sys` definitely means CPU throttling"**: lock waits, OS scheduling, page faults, system load, log I/O, and other factors can also cause it. To prove throttling, correlate with **cgroup CPU counters**/container metrics over the same interval.
 
-### Vì sao log `Real=0.00s` dù pause >0?
+### Why Does `Real=0.00s` Appear Even When the Pause Is >0?
 
-JDK có thể hiển thị CPU times làm tròn đến độ phân giải hai chữ số thập phân của giây. Một pause `1.232ms` vẫn có thể in `Real=0.00s`. **Dùng duration có đơn vị ms của dòng `Pause ...` để đo pause**, không lấy giá trị Real được làm tròn rồi xem đó là 0ms.
+The JDK can round displayed CPU times to two decimal places of seconds. A `1.232ms` pause can still print `Real=0.00s`. **Use the millisecond duration on the `Pause ...` line to measure pauses**, not the rounded Real field treated as 0ms.
 
-## 8. Java lab số 1 — Tạo young allocation có kiểm soát
+## 8. Java Lab 1 — Generating Controlled Young Allocation
 
-Tạo file độc lập **`G1ResourceLogLab.java`**:
+Create standalone file **`G1ResourceLogLab.java`**:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -307,27 +307,27 @@ public class G1ResourceLogLab {
 }
 ~~~
 
-**Giải thích workload:**
+**Workload explanation:**
 
-- Mặc định có **240 rounds**, mỗi round cấp **12 arrays × 128 KiB**.
-- Tổng số arrays **`240 × 12 = 2.880`** và tổng dung lượng mảng được yêu cầu khoảng **360 MiB** trong toàn vòng đời (không phải 360 MiB đang còn sống cùng lúc).
-- `retained` chỉ giữ lại một phần trong ring 48 slots, nên các arrays cũ có thể được GC. Điều này tạo hoạt động cấp phát/lifetime đủ để thấy các young collections ở cấu hình thử.
-- `volatile observed` và phép tính tổng buộc chương trình dùng kết quả của vòng lặp theo đường thực thi quan sát được; không dùng `System.gc()` để ép một Full GC rồi khẳng định là do thiếu memory.
-- Dòng `g1-mxbean-visible` kiểm tên các collector management beans; nó **không** thay thế log startup `Using G1` để xác định cấu hình collector.
+- Defaults to **240 rounds**, allocating **12 arrays × 128 KiB** per round.
+- Total arrays **`240 × 12 = 2,880`** and total requested allocation across the run's lifetime is about **360 MiB** (not 360 MiB simultaneously live).
+- `retained` keeps only a sliding portion in a 48-slot ring so older arrays become eligible for GC. This generates enough allocation/lifetime churn to observe young collections under test settings.
+- `volatile observed` and the sum ensure the program uses the loop's results along an observable execution path; do not call `System.gc()` to force a Full GC and claim it was out-of-memory.
+- `g1-mxbean-visible` checks the names of collector management beans; it does **not** replace the `Using G1` startup log line for confirming collector configuration.
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 10 G1ResourceLogLab.java
 ~~~
 
-### Chạy A: 1 CPU theo góc nhìn JVM
+### Run A: 1 CPU from the JVM's Perspective
 
 ~~~bash
 java -XX:+UseG1GC -XX:ActiveProcessorCount=1 -Xms32m -Xmx96m -Xlog:gc*=info:file=g1-cpu1.log:uptime,level,tags:filecount=2,filesize=2M G1ResourceLogLab 240 12 128
 ~~~
 
-**Stdout chương trình đã kiểm chứng:**
+**Verified program stdout:**
 
 ~~~text
 g1-mxbean-visible=true
@@ -338,13 +338,13 @@ allocated-mib=360
 checksum-correct=true
 ~~~
 
-### Chạy B: 4 CPUs theo góc nhìn JVM
+### Run B: 4 CPUs from the JVM's Perspective
 
 ~~~bash
 java -XX:+UseG1GC -XX:ActiveProcessorCount=4 -Xms32m -Xmx96m -Xlog:gc*=info:file=g1-cpu4.log:uptime,level,tags:filecount=2,filesize=2M G1ResourceLogLab 240 12 128
 ~~~
 
-**Stdout chương trình đã kiểm chứng:**
+**Verified program stdout:**
 
 ~~~text
 g1-mxbean-visible=true
@@ -355,11 +355,11 @@ allocated-mib=360
 checksum-correct=true
 ~~~
 
-Hai lệnh giữ **cùng heap max, heap initial và workload**, chỉ đổi số CPU JVM nhìn thấy. Đúng mục đích so sánh **ergonomics/parallel workers**. **Không suy diễn chúng đang thực thi dưới hai CPU quotas khác nhau của Linux**; đây là thử nghiệm **JVM override**, không thay kernel scheduler.
+Both commands keep **the same max heap, initial heap, and workload**, changing only the CPU count visible to the JVM. That cleanly isolates **ergonomics/parallel workers**. **Do not infer that they ran under two different Linux CPU quotas**; this is a **JVM override** test, not a kernel scheduler change.
 
-### Log thực tế có gì?
+### What Is in the Actual Logs?
 
-Trên một lần thử riêng biệt của **OpenJDK 24.0.2**, bản A:
+On an isolated run with **OpenJDK 24.0.2**, Run A:
 
 ~~~text
 [0.006s][info][gc]      Using G1
@@ -369,7 +369,7 @@ Trên một lần thử riêng biệt của **OpenJDK 24.0.2**, bản A:
 [0.007s][info][gc,init] Concurrent Workers: 1
 ~~~
 
-Bản B:
+Run B:
 
 ~~~text
 [0.006s][info][gc]      Using G1
@@ -378,15 +378,15 @@ Bản B:
 [0.007s][info][gc,init] Concurrent Workers: 1
 ~~~
 
-**Số events và thời lượng pause không phải output bất biến.** Trong **một lần thử** với cùng source/flags, file A có **19** dòng tóm tắt Young, file B có **20**, cả hai không có Full GC; max Young pause lần lượt khoảng **1.232ms** và **1.376ms**. Các số đo này **chỉ là quan sát từ lần chạy ấy**, tuyệt đối không có kết luận rằng 4 CPUs làm GC chậm hơn hoặc nhanh hơn. Phân phối thời gian/GC frequency phụ thuộc startup, heap sizing, scheduling, JIT, allocations và lần chạy.
+**Event counts and pause durations are not invariant outputs.** In **one test run** with the exact same source/flags, file A had **19** Young summary lines and file B had **20**, with zero Full GCs in both; max Young pause was around **1.232ms** and **1.376ms** respectively. These values are **observations from that single run only** — never conclude from them that 4 CPUs make GC slower or faster. Timing and GC frequency distributions depend on startup, heap sizing, scheduling, JIT, allocations, and run-to-run variance.
 
-**Điều bất biến đáng xác minh hơn:** Cả hai runs phải hoàn thành workload, in đúng số chunks/allocated MiB/checksum, ghi được G1 log, và ở các conditions đã thử `Parallel Workers` thể hiện sự khác biệt 1/4.
+**More reliable invariants to verify:** Both runs must complete the workload, print the expected chunks/allocated MiB/checksum, produce G1 logs, and under the tested conditions show `Parallel Workers` differing between 1 and 4.
 
-## 9. Java lab số 2 — Parser đọc dòng summary G1
+## 9. Java Lab 2 — A Parser for G1 Summary Lines
 
-Để không chỉ nhìn log bằng mắt, một chương trình Java có thể đếm **dòng summary của Young/Full pauses** và tính maximum pause duration trong file nhỏ.
+Rather than inspecting logs solely by eye, a Java program can count **Young/Full pause summary lines** and compute the maximum pause duration in a small file.
 
-Tạo file **`G1LogInspector.java`**:
+Create **`G1LogInspector.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -441,22 +441,22 @@ public class G1LogInspector {
 }
 ~~~
 
-**Một lưu ý về code:** Regex nhận các dòng `Pause Young`/`Pause Full` có kiểu **`123M->45M(256M) 4.500ms`** như định dạng HotSpot được kiểm thử. Nó **không phải parser GC log production tổng quát**, không hỗ trợ mọi tag set, mọi đơn vị/định dạng JDK, concurrent activities, rotated logs hoặc địa phương hóa. `Files.readAllLines` cũng tải toàn file vào memory; chỉ dùng với file lab nhỏ. Với logs production lớn, cần parser streaming và/hoặc hệ thống telemetry phù hợp.
+**Note on the code:** The regex matches `Pause Young`/`Pause Full` lines shaped like **`123M->45M(256M) 4.500ms`** from the tested HotSpot format. It is **not a general-purpose production GC log parser**: it does not support every tag set, every JDK unit/format variation, concurrent activities, rotated logs, or localized formatting. `Files.readAllLines` also loads the whole file into memory; use it only for small lab files. For large production logs, use a streaming parser and/or proper telemetry tooling.
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 10 G1LogInspector.java
 ~~~
 
-Đọc hai files đã tạo:
+Parse the two generated files:
 
 ~~~bash
 java G1LogInspector g1-cpu1.log
 java G1LogInspector g1-cpu4.log
 ~~~
 
-**Một lần chạy thực tế** đã thu được:
+**One actual run** produced:
 
 ~~~text
 parsed-pause-lines=19
@@ -465,7 +465,7 @@ full-pause-lines=0
 max-pause-ms=1.232
 ~~~
 
-và:
+and:
 
 ~~~text
 parsed-pause-lines=20
@@ -474,15 +474,15 @@ full-pause-lines=0
 max-pause-ms=1.376
 ~~~
 
-**Không lấy hai bảng trên làm expected output tuyệt đối.** Những số đo thay đổi theo lần chạy và môi trường. Tiêu chí kiểm đúng là parser nhận đúng cấu trúc summary, không đếm nhầm dòng `gc,start`/`gc,cpu`, còn kết quả ứng dụng vẫn chính xác.
+**Do not treat the two blocks above as fixed expected outputs.** Those numbers vary per run and environment. The proper verification criteria are that the parser recognizes the summary structure without miscounting `gc,start`/`gc,cpu` lines while the application output remains valid.
 
-### Tại sao parser không đếm `Concurrent Mark Cycle`?
+### Why Does the Parser Not Count `Concurrent Mark Cycle`?
 
-Những dòng như `GC(8) Concurrent Mark Cycle` là sự kiện/phase **không cùng định dạng `Pause Young/Full` có heap before/after + ms**. Parser này cố tình **không phân loại** chúng. Muốn phân tích phần concurrent, viết parser/tag processing riêng hoặc dùng công cụ G1-aware đầy đủ; **không xem count=0 của parser là bằng chứng không có concurrent work**.
+Lines like `GC(8) Concurrent Mark Cycle` represent events/phases that **do not follow the `Pause Young/Full` format with before/after heap + ms**. This parser intentionally **leaves them unclassified**. To analyze concurrent work, write separate tag/phase handling or use a full G1-aware tool; **do not treat a parser count of 0 as proof that no concurrent work occurred**.
 
-## 10. Java lab số 3 — Kiểm tra parser bằng fixture cố định
+## 10. Java Lab 3 — Testing the Parser with a Fixed Fixture
 
-Với một parser đọc log đo hiệu năng, cần test bằng các mẫu có **expected output xác định**. Tạo file **`G1LogParserFixture.java`**:
+For a parser reading performance logs, test with inputs that have **deterministic expected outputs**. Create **`G1LogParserFixture.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -510,14 +510,14 @@ public class G1LogParserFixture {
 }
 ~~~
 
-Biên dịch hai class cùng lúc (nếu chưa biên dịch `G1LogInspector`):
+Compile both classes together (if `G1LogInspector` has not been compiled yet):
 
 ~~~bash
 javac --release 10 G1LogInspector.java G1LogParserFixture.java
 java G1LogParserFixture
 ~~~
 
-**Stdout đã kiểm chứng chính xác:**
+**Exact verified stdout:**
 
 ~~~text
 fixtures-parsed=3
@@ -527,91 +527,91 @@ fixture-max-pause-ms=12.0
 parser-qa=PASS
 ~~~
 
-**Đây là dữ liệu log giả lập có chủ đích để test parser**, không phải báo cáo rằng ứng dụng lab đã có một Full GC 12ms. Mẫu gồm **2 Young**, **1 Full** và một dòng **Concurrent Mark** bị bỏ qua theo thiết kế parser. Nếu parser đếm nhầm dòng concurrent, test sẽ fail.
+**This is intentionally synthetic log data for testing the parser**, not a report that the lab application had a 12ms Full GC. The fixture contains **2 Young**, **1 Full**, and one **Concurrent Mark** line ignored by parser design. If the parser miscounts the concurrent line, the test fails.
 
-### Phương pháp kiểm thử có giá trị
+### Sound Testing Methodology
 
-- **Fixture cố định** để kiểm regex/logic summary, expected output chính xác và có assert.
-- **Log thực tế** để xác minh Java flags tạo đúng log và có sự kiện GC, số event/duration được xem là **biến số**.
-- **Benchmark** để đánh giá hiệu năng, yêu cầu nhiều lần chạy/cùng workload/container runtime và metrics ngoài JVM.
+- **Fixed fixtures** to verify regex/summary logic with exact expected outputs and assertions.
+- **Real logs** to verify Java flags emit the intended logs and GC events, treating event counts and durations as **variable observations**.
+- **Benchmarks** to assess performance, requiring multiple runs, identical workloads/container runtimes, and off-JVM metrics.
 
-Không sử dụng một dữ liệu giả lập làm bằng chứng rằng HotSpot đã xảy ra đủ các GC types ở thời điểm cụ thể.
+Do not cite synthetic test data as evidence that HotSpot experienced those exact GC types at runtime.
 
-## 11. Giới hạn heap và `MaxRAMPercentage`: đừng tính bằng phép nhân máy móc
+## 11. Heap Limits and `MaxRAMPercentage`: Do Not Rely on Mechanical Multiplication
 
-Khi JVM **không đặt `-Xmx` explicit**, HotSpot có thể chọn heap max từ lượng RAM nhận diện được thông qua một số **ergonomics flags** như:
+When the JVM **does not set an explicit `-Xmx`**, HotSpot can derive max heap from detected RAM via **ergonomic flags** such as:
 
-- `-XX:MaxRAMPercentage`: tỷ lệ memory dùng cho **maximum Java heap** trong các điều kiện được tài liệu hóa.
-- `-XX:MinRAMPercentage`: dùng trong chính sách heap sizing với môi trường có **memory nhỏ**.
-- `-XX:InitialRAMPercentage`: yếu tố định cỡ heap ban đầu.
-- `-XX:MaxRAM`: đặt giới hạn RAM giả định cho heap ergonomics ở tình huống cấu hình/test.
+- `-XX:MaxRAMPercentage`: percentage of memory used for **maximum Java heap** under documented conditions.
+- `-XX:MinRAMPercentage`: used in heap-sizing policy for **small-memory** environments.
+- `-XX:InitialRAMPercentage`: initial heap-sizing factor.
+- `-XX:MaxRAM`: sets an assumed RAM ceiling for heap ergonomics during configuration/testing.
 
-**`MaxRAMPercentage` không phải hard limit cho toàn bộ process/container memory**, và không phải công thức `heap=X%×container_limit` áp dụng chính xác cho mọi cấu hình cực nhỏ.
+**`MaxRAMPercentage` is not a hard limit for total process/container memory**, nor is `heap=X%×container_limit` an exact formula across very small configurations.
 
-Để **mô phỏng đầu vào về RAM cho JVM heap ergonomics mà không tạo container thật**, trên OpenJDK HotSpot có thể thử:
+To **simulate RAM input to JVM heap ergonomics without creating a real container**, you can try on OpenJDK HotSpot:
 
 ~~~bash
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:MaxRAMPercentage=25 -XshowSettings:vm -version
 java -XX:+UseG1GC -XX:MaxRAM=1g -XX:MaxRAMPercentage=50 -XshowSettings:vm -version
 ~~~
 
-**Quan sát đã xác minh trên JDK 24.0.2:**
+**Verified observations on JDK 24.0.2:**
 
 ~~~text
 MaxRAM=1g, MaxRAMPercentage=25 => Max. Heap Size (Estimated): 256.00M
 MaxRAM=1g, MaxRAMPercentage=50 => Max. Heap Size (Estimated): 512.00M
 ~~~
 
-**Hai dòng trên là bản ghi tóm tắt phép thử, không phải nguyên văn stdout do một command tự in “MaxRAM=...”.** Kết quả cho thấy tỷ lệ phần trăm ở ví dụ môi trường này.
+**The two lines above are a test summary record, not verbatim stdout printed as `"MaxRAM=..."`.** They illustrate how percentages behaved in this environment.
 
-### Counterexample: RAM rất nhỏ
+### Counterexample: Very Small RAM
 
-Cùng JDK, nhưng đặt **`-XX:MaxRAM=256m`**:
+Same JDK, but with **`-XX:MaxRAM=256m`**:
 
 ~~~bash
 java -XX:+UseG1GC -XX:MaxRAM=256m -XX:MaxRAMPercentage=25 -XshowSettings:vm -version
 java -XX:+UseG1GC -XX:MaxRAM=256m -XX:MaxRAMPercentage=50 -XshowSettings:vm -version
 ~~~
 
-**Kết quả đã quan sát:**
+**Observed results:**
 
 ~~~text
 MaxRAM=256m, MaxRAMPercentage=25 => Max. Heap Size (Estimated): 126.00M
 MaxRAM=256m, MaxRAMPercentage=50 => Max. Heap Size (Estimated): 128.00M
 ~~~
 
-Dù `25% × 256MiB` = 64MiB theo số học, HotSpot trong ví dụ chọn khoảng **126MiB**, vì **chính sách heap nhỏ/MinRAMPercentage và ergonomics** tác động. Đây là lý do **phải đo JVM thật**, không dùng một phép nhân tỷ lệ làm giá trị expected tuyệt đối cho mọi container.
+Even though arithmetically `25% × 256MiB` = 64MiB, HotSpot in this example chose around **126MiB** because **small-heap policy / `MinRAMPercentage` and ergonomics** take effect. That is why **you must measure the actual JVM**, rather than using percentage multiplication as a rigid expected value for all containers.
 
-**Mấu chốt:** Với `-Xmx96m` explicit, JVM đã có heap max 96MiB theo flag; thay đổi `MaxRAMPercentage` không tự vượt qua `-Xmx`. Khi container memory limit giảm đột ngột xuống dưới mức dùng thực tế, kernel có thể **OOM-kill** dù Java heap chưa ném `OutOfMemoryError`.
+**Key takeaway:** With an explicit `-Xmx96m`, the JVM already has a 96MiB heap ceiling; changing `MaxRAMPercentage` will not override `-Xmx`. When a container memory limit drops abruptly below actual usage, the kernel can **OOM-kill** the process even before the Java heap throws `OutOfMemoryError`.
 
-## 12. Giới hạn CPU thay đổi ảnh hưởng log G1 thế nào?
+## 12. How Do CPU Limit Changes Affect G1 Logs?
 
-Một phép thử A/B cần tách rõ ba con số:
+An A/B test should separate three values:
 
-1. **`Runtime.availableProcessors()`**: số CPU JVM nhìn thấy tại lúc gọi.
-2. **`Parallel Workers`/`Concurrent Workers` của G1**: cấu hình JVM chọn; có thể phụ thuộc CPUs và những flag/cấu trúc khác.
-3. **CPU quota thực của cgroup**: kernel thực thi thông qua CPU time và throttling.
+1. **`Runtime.availableProcessors()`**: CPUs visible to the JVM at the time of the call.
+2. **G1 `Parallel Workers`/`Concurrent Workers`**: chosen by JVM configuration; can depend on CPUs and other flags/structures.
+3. **Actual cgroup CPU quota**: enforced by the kernel via CPU time and throttling.
 
-Ví dụ trong thí nghiệm **cùng workload và heap**:
+Example from our experiment with **identical workload and heap**:
 
-| Cấu hình khởi động | JVM active CPUs | G1 Parallel Workers | G1 Concurrent Workers |
+| Startup Configuration | JVM Active CPUs | G1 Parallel Workers | G1 Concurrent Workers |
 | --- | ---: | ---: | ---: |
 | `-XX:ActiveProcessorCount=1` | 1 | 1 | 1 |
 | `-XX:ActiveProcessorCount=4` | 4 | 4 | 1 |
 
-Đây là **kết quả quan sát trên một JDK/platform**, không phải quy tắc tính số GC threads bất biến. Số concurrent marking workers không tự tăng gấp bốn chỉ vì active processors tăng từ 1 lên 4.
+This is an **observation on one JDK/platform**, not an invariant rule for calculating GC threads. Concurrent marking workers did not quadruple merely because active processors grew from 1 to 4.
 
-### Khi CPU quota bị throttling
+### When CPU Quota Is Throttled
 
-Nếu một container được giới hạn CPU time, các GC threads có thể phải chờ scheduler. Khi đó:
+If a container has a restricted CPU time quota, GC threads may have to wait for the scheduler. When that happens:
 
-- G1 pause **Real time** có thể tăng, nhất là với workload sát quota.
-- `User`/`Sys` không nhất thiết tăng cùng tỷ lệ, vì thời gian chờ scheduler không phải CPU time đang thực thi.
-- `Parallel Workers` ở `gc,init` có thể vẫn ghi giá trị đã chọn khi khởi động.
-- Số lần GC có thể đổi do throughput/allocation schedule của application thay đổi.
-- **Không thể xác nhận throttling chỉ từ GC log**. Cần xem **`cpu.stat`** và metrics của runtime/container cùng mốc thời gian.
+- G1 pause **Real time** can rise, especially under workloads near the quota.
+- `User`/`Sys` do not necessarily rise in proportion, since waiting for the scheduler is not executing CPU time.
+- `Parallel Workers` in `gc,init` may still display the count selected at startup.
+- GC count may shift because application throughput/allocation timing changes.
+- **Throttling cannot be confirmed from GC logs alone.** You must inspect **`cpu.stat`** and container runtime metrics over the same window.
 
-Với cgroups v2:
+With cgroups v2:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -619,24 +619,24 @@ cat /sys/fs/cgroup/cpu.stat
 cat /sys/fs/cgroup/cpuset.cpus.effective
 ~~~
 
-`cpu.max` chứa quota và period (hoặc `max` nếu không hard quota). `cpu.stat` có các counters CPU usage/throttling, ví dụ `nr_throttled` và `throttled_usec` khi được kernel hỗ trợ. **Kiểm tra mount cgroup thực tế**, vì đường dẫn và các file có thể khác giữa cgroups v1/v2 hoặc container runtime.
+`cpu.max` holds the quota and period (or `max` if there is no hard quota). `cpu.stat` exposes CPU usage/throttling counters such as `nr_throttled` and `throttled_usec` when supported by the kernel. **Verify the actual cgroup mount**, as paths and files can differ between cgroups v1/v2 or container runtimes.
 
-**Cảnh báo khác biệt release:** HotSpot JDK 10 nâng cao container awareness trên Linux; hỗ trợ cgroups v2 được bổ sung ở các JDK sau và backport vào một số dòng. Cần sử dụng JDK còn được cập nhật và phù hợp Linux host. Từ JDK 19, việc suy đoán active CPUs từ shares/weight cũ **không còn là mặc định**. Không mang các hướng dẫn `UseContainerCpuShares` cũ vào bài vận hành hiện nay.
+**Release difference warning:** HotSpot JDK 10 enhanced Linux container awareness; cgroups v2 support was added in later JDKs and backported to some lines. Use an up-to-date JDK suitable for the Linux host. Since JDK 19, deriving active CPUs from old shares/weight is **no longer the default**. Do not carry old `UseContainerCpuShares` guidance into modern operations.
 
-## 13. Memory limit thay đổi: đọc heap, native memory và kernel events riêng
+## 13. Memory Limit Changes: Read Heap, Native Memory, and Kernel Events Separately
 
-Giả sử container có hard memory limit `512Mi`, JVM đặt `-Xmx384m`. **512−384=128 MiB chỉ là khoảng chênh lý thuyết** cho những thành phần ngoài heap:
+Suppose a container has a `512Mi` hard memory limit and the JVM sets `-Xmx384m`. **512−384=128 MiB is only a theoretical headroom** for non-heap components:
 
-- Metaspace/class metadata;
-- JIT/code cache;
-- Thread stacks và native JVM;
+- Metaspace / class metadata;
+- JIT / code cache;
+- Thread stacks and native JVM allocations;
 - Direct buffers, JNI/native libraries;
-- Memory mappings và các bộ nhớ mà cgroup tính thêm;
-- Page cache và các process khác nếu cùng memory cgroup.
+- Memory mappings and other allocations accounted to the cgroup;
+- Page cache and any other processes sharing the same memory cgroup.
 
-**Không nói “heap trong GC log 300M thì container chắc đang dùng 300M”.** G1 log đo **Java heap**, còn memory controller tính nhiều phần khác.
+**Do not say "heap in the GC log is 300M so the container must be using 300M".** G1 logs measure the **Java heap**, whereas the memory controller tracks much more.
 
-Với Linux cgroups v2, có thể đối chiếu:
+On Linux cgroups v2, inspect:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
@@ -646,20 +646,20 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-**Lưu ý nền tảng:** một số file như `memory.peak` phụ thuộc kernel; đường mount có thể khác; cgroups v1 có file names khác. Không kết luận “không giới hạn memory” chỉ vì một path mẫu không tồn tại.
+**Platform note:** files such as `memory.peak` depend on kernel version; mount paths may differ; cgroups v1 uses different filenames. Do not conclude "no memory limit" simply because a sample path does not exist.
 
-### Java `OutOfMemoryError` khác OOMKill
+### Java `OutOfMemoryError` vs. OOMKill
 
-- **Java heap OOME** có thể có `java.lang.OutOfMemoryError: Java heap space` và GC logs cho thấy heap exhaustion hoặc nỗ lực Full GC; tùy policy JVM có thể sinh heap dump.
-- **Kernel/cgroup OOMKill** gửi `SIGKILL` từ bên ngoài JVM. Có thể **không có Full GC hoặc Java OOME trong logs** trước khi process bị kill; shutdown hooks và dump-on-Java-OOME không thể được kích hoạt chỉ vì signal 9.
-- Kubernetes `reason: OOMKilled` là dữ liệu runtime quan trọng; **exit 137 riêng lẻ chỉ tương thích với SIGKILL**, không chứng minh nguyên nhân là memory OOM.
-- Khi giới hạn container bị thu nhỏ giữa runtime, không tự suy luận heap max/GC workers được điều chỉnh tương ứng. **Nếu `-Xmx` explicit vẫn lớn hơn memory thực có thể dùng, rủi ro kill tăng**.
+- **Java heap OOME** may produce `java.lang.OutOfMemoryError: Java heap space` and GC logs showing heap exhaustion or repeated Full GC attempts; depending on JVM policy, a heap dump may be generated.
+- **Kernel/cgroup OOMKill** sends `SIGKILL` from outside the JVM. There may be **no Full GC or Java OOME in the logs** before the process dies; shutdown hooks and dump-on-Java-OOME cannot run on signal 9.
+- Kubernetes `reason: OOMKilled` is crucial runtime evidence; **exit code 137 alone only indicates SIGKILL**, which does not by itself prove a memory OOM.
+- When a container limit is shrunk at runtime, do not assume max heap or GC workers shrink to match. **If explicit `-Xmx` remains above actually usable memory, the risk of being killed rises.**
 
-Phần lab này **không cố ý gây kernel OOM**. Học đọc GC logs không cần cấp phát cho đến khi host/service bị kill; các thí nghiệm quá giới hạn có thể ảnh hưởng workload khác.
+This lab **does not intentionally trigger a kernel OOM**. Learning to read G1 logs does not require allocating until the host/service is killed; out-of-limit experiments can disrupt co-located workloads.
 
-## 14. Java lab số 4 — Quan sát một JVM đang chạy
+## 14. Java Lab 4 — Observing a Running JVM
 
-Để phân biệt việc “JVM nhìn thấy gì theo thời điểm” với “GC có bao nhiêu lần thu gom”, tạo **`G1LiveLimitObserver.java`**:
+To distinguish "what the JVM currently observes" from "how many GC collections occurred", create **`G1LiveLimitObserver.java`**:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -710,14 +710,14 @@ public class G1LiveLimitObserver {
 }
 ~~~
 
-Biên dịch/chạy trên môi trường Java 10+ để kiểm code:
+Compile and run on Java 10+ to verify the code:
 
 ~~~bash
 javac --release 10 G1LiveLimitObserver.java
 java -XX:+UseG1GC -XX:ActiveProcessorCount=2 -Xmx64m G1LiveLimitObserver 3 10
 ~~~
 
-**Stdout đã quan sát trên OpenJDK 24.0.2 trong một lần thử:**
+**Stdout observed on OpenJDK 24.0.2 in one run:**
 
 ~~~text
 sample=0 cpus=2 heap-max-mib=64 gc-count=0
@@ -726,29 +726,29 @@ sample=2 cpus=2 heap-max-mib=64 gc-count=1
 work-done=true
 ~~~
 
-**Không hard-code `gc-count=0,0,1` làm expected output cho mọi JVM.** GC là hoạt động phụ thuộc memory pressure/scheduler; có thể có collection count khác. Đầu ra ổn định đáng mong đợi dưới flags đã nêu là `cpus=2`, `heap-max-mib=64` trong runtime test tương tự và `work-done=true`.
+**Do not hard-code `gc-count=0,0,1` as expected output across all JVMs.** GC depends on memory pressure and scheduling; collection counts can vary. Stable expectations under these flags are `cpus=2`, `heap-max-mib=64` on a comparable runtime, and `work-done=true`.
 
-### Những gì observer nói được
+### What the Observer Tells You
 
-- Giá trị `availableProcessors()` **tại thời điểm sample**, không phải số CPU time đã thực thi.
-- `Runtime.maxMemory()` là **maximum heap**, không phải memory limit của container.
-- `GarbageCollectorMXBean.getCollectionCount()` là các số đếm collector cung cấp, có thể trả `-1` nếu không được hỗ trợ; code bỏ qua các giá trị âm.
-- Tổng count có thể là số liệu quản lý tổng hợp, **không phải số dòng `GC(n)`** trong mỗi loại log. Không so 1:1 nếu các beans/kiểu collection khác nhau.
-- Một lần tăng collection count không chỉ ra loại pause; cần log `-Xlog:gc*` để biết chi tiết.
+- `availableProcessors()` **at the moment of the sample**, not CPU time executed.
+- `Runtime.maxMemory()` is **maximum heap**, not container memory limit.
+- `GarbageCollectorMXBean.getCollectionCount()` is the collector-provided count, which can return `-1` if unsupported; the code skips negative values.
+- The summed count is an aggregated management metric, **not the number of `GC(n)` lines** in every log format. Do not compare 1:1 across differing beans or collection types.
+- An increase in collection count does not indicate the pause type; you need `-Xlog:gc*` for details.
 
-Với một **tác vụ dài**, chạy `G1LiveLimitObserver 120 1000` trong container rồi đọc stdout và G1 logs trước/sau khi đổi limits. **Đừng giả định CPU count hoặc GC worker pools chắc chắn tự đổi ngay** sau một lần `docker update`. Đây là điều cần **quan sát/đo**, không phải kết quả được hứa trong hợp đồng API.
+For a **long-running test**, launch `G1LiveLimitObserver 120 1000` in a container and read stdout alongside G1 logs before and after updating limits. **Do not assume CPU count or GC worker pools automatically update right after `docker update`.** That is something to **observe and measure**, not a contract promised by the API.
 
-## 15. Thực hành Linux Docker: thay đổi giới hạn giữa các lần khởi động
+## 15. Linux Docker Lab: Changing Limits Between Launches
 
-**Phần này là bài thực hành đề xuất cho môi trường Linux containers riêng, chưa được chạy trong thử nghiệm Windows của bài viết.** Chỉ thực hiện trên máy/CI container cô lập, không trên node có dịch vụ production.
+**This section is a suggested exercise for a dedicated Linux container environment and was not executed in this article's Windows verification run.** Run it only on an isolated machine/CI container, never on a node hosting production services.
 
-Bước 1 — biên dịch bằng JDK hỗ trợ `--release 10`:
+Step 1 — compile with a JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 G1ResourceLogLab.java G1LiveLimitObserver.java
 ~~~
 
-Bước 2 — tạo **`Dockerfile`** cùng thư mục:
+Step 2 — create a **`Dockerfile`** in the same directory:
 
 ~~~dockerfile
 FROM eclipse-temurin:25-jre
@@ -757,13 +757,13 @@ COPY G1ResourceLogLab.class /app/
 COPY G1LiveLimitObserver.class /app/
 ~~~
 
-Bước 3 — build image:
+Step 3 — build the image:
 
 ~~~bash
 docker build -t g1-resource-lab .
 ~~~
 
-Bước 4 — tạo **hai container tạm, hai JVM riêng** với cùng heap/workload nhưng khác CPU quota:
+Step 4 — launch **two ephemeral containers, two separate JVMs** with the same heap/workload but different CPU quotas:
 
 ~~~bash
 docker run --rm --cpus=1 --memory=512m g1-resource-lab java -XX:+UseG1GC -Xms32m -Xmx96m -Xlog:gc*=info:stdout:uptime,level,tags -cp /app G1ResourceLogLab 240 12 128
@@ -771,17 +771,17 @@ docker run --rm --cpus=1 --memory=512m g1-resource-lab java -XX:+UseG1GC -Xms32m
 docker run --rm --cpus=2 --memory=512m g1-resource-lab java -XX:+UseG1GC -Xms32m -Xmx96m -Xlog:gc*=info:stdout:uptime,level,tags -cp /app G1ResourceLogLab 240 12 128
 ~~~
 
-**Đọc stdout + log**, không kỳ vọng số `GC(n)`/duration cố định. So:
+**Inspect stdout + logs** without expecting fixed `GC(n)` counts or durations. Compare:
 
-- `available-processors` do JVM trong container báo;
+- `available-processors` reported by the JVM in the container;
 - `gc,init CPUs: ... available`;
-- `Parallel Workers` và `Concurrent Workers`;
-- `Pause Young` số lần/độ dài và `gc,cpu` User/Sys/Real;
-- Kubernetes/Docker CPU metrics nếu có, để biết có **throttling** thật không.
+- `Parallel Workers` and `Concurrent Workers`;
+- `Pause Young` count/duration and `gc,cpu` User/Sys/Real;
+- Kubernetes/Docker CPU metrics if available, to check whether actual **throttling** occurred.
 
-Giữ `-Xmx96m` cố định để CPU-only comparison không bị lẫn ảnh hưởng heap sizing. `-XX:ActiveProcessorCount` **không được thêm** vào hai lệnh này để JVM tự phát hiện khả năng container của **HotSpot Linux JDK 25**, trong điều kiện môi trường hỗ trợ.
+Keep `-Xmx96m` fixed so CPU-only comparisons are not confounded by heap sizing. `-XX:ActiveProcessorCount` **is omitted** in both commands so **HotSpot Linux JDK 25** performs its native container detection where supported by the environment.
 
-### Bước 5 — memory limit thay đổi, nhưng heap max giữ cố định
+### Step 5 — Memory Limit Changes While Max Heap Stays Fixed
 
 ~~~bash
 docker run --rm --cpus=2 --memory=384m g1-resource-lab java -XX:+UseG1GC -Xms32m -Xmx96m -Xlog:gc*=info:stdout:uptime,level,tags -cp /app G1ResourceLogLab 240 12 128
@@ -789,9 +789,9 @@ docker run --rm --cpus=2 --memory=384m g1-resource-lab java -XX:+UseG1GC -Xms32m
 docker run --rm --cpus=2 --memory=768m g1-resource-lab java -XX:+UseG1GC -Xms32m -Xmx96m -Xlog:gc*=info:stdout:uptime,level,tags -cp /app G1ResourceLogLab 240 12 128
 ~~~
 
-**Dự đoán hợp lý:** vì **`-Xmx96m` explicit ở cả hai**, `max-heap-mib` vẫn khoảng **96**, trong khi memory hard limit **384/768 MiB** là ràng buộc ở Linux. Dù memory limit thay đổi, Java heap max không tự lấy tỷ lệ mới. Nếu workload và native memory không chạm limit, GC logs có thể rất giống nhau. **Không thấy sự khác biệt là một kết quả có ý nghĩa**, không phải lỗi thí nghiệm.
+**Reasonable prediction:** because **`-Xmx96m` is explicit in both**, `max-heap-mib` stays around **96**, while the **384/768 MiB** hard memory limits apply at the Linux level. Even though the container memory limit changed, the max Java heap does not recalculate a new percentage. As long as workload and native memory stay clear of the limit, the GC logs may look very similar. **Observing no difference is a meaningful result**, not a failed experiment.
 
-### Bước 6 — quan sát heap ergonomics khi không đặt `-Xmx`
+### Step 6 — Observing Heap Ergonomics When `-Xmx` Is Omitted
 
 ~~~bash
 docker run --rm --memory=512m g1-resource-lab java -XX:+UseG1GC -XX:MaxRAMPercentage=50 -XshowSettings:vm -version
@@ -799,41 +799,41 @@ docker run --rm --memory=512m g1-resource-lab java -XX:+UseG1GC -XX:MaxRAMPercen
 docker run --rm --memory=1g g1-resource-lab java -XX:+UseG1GC -XX:MaxRAMPercentage=50 -XshowSettings:vm -version
 ~~~
 
-Lần này không đặt `-Xmx`, nên JVM dùng phần memory nhận diện/heap ergonomics để chọn heap max. **Đọc output thực tế** thay vì áp số học chung vì small-heap behavior, MinRAMPercentage, alignment và các yếu tố khác có thể làm khác kết quả 50% chính xác.
+Here `-Xmx` is omitted, so the JVM uses detected memory and heap ergonomics to choose max heap. **Read the actual output** rather than applying generic arithmetic, as small-heap behavior, `MinRAMPercentage`, alignment, and other factors can shift the result away from an exact 50%.
 
-### Giới hạn của Docker demo
+### Limitations of the Docker Demo
 
-- Docker command ở trên cần **Docker Engine/Container runtime Linux** và quyền phù hợp.
-- `eclipse-temurin:25-jre` là **JRE container image**, không có `javac`; vì thế class files được compile bên ngoài trước khi build.
-- Containers có thể dùng **cgroups v1 hoặc v2**, hoặc là Linux VM nếu host dùng Docker Desktop. Cần quan sát runtime bên trong, không lấy CPU của máy development làm CPU container.
-- `--cpus=2` là **CPU quota**, không nhất thiết pin process vào hai physical cores.
-- Docker `--memory=...` hard limit được kernel thực thi, không phải `-Xmx`.
-- Startup/GC logging cần được so theo cùng JDK image digest và host conditions nếu muốn benchmark.
-- Lệnh không cố làm container bị OOM kill. Bài đọc G1 logs **không đòi hỏi gây cgroup OOMKill**.
+- The Docker commands above require a **Linux Docker Engine/container runtime** and appropriate permissions.
+- `eclipse-temurin:25-jre` is a **JRE container image** without `javac`; hence class files are compiled externally beforehand.
+- Containers may use **cgroups v1 or v2**, or run inside a Linux VM when the host uses Docker Desktop. Observe the runtime inside the container rather than assuming development-machine CPUs equal container CPUs.
+- `--cpus=2` sets a **CPU quota**, not necessarily pinning the process to two physical cores.
+- Docker `--memory=...` sets a kernel-enforced hard limit, not `-Xmx`.
+- Startup/GC benchmarks should compare identical JDK image digests and host conditions.
+- These commands do not try to OOM-kill the container. Learning to read G1 logs **does not require inducing a cgroup OOMKill**.
 
-## 16. Thực hành Docker đang chạy: thay đổi limits theo thời gian
+## 16. Running Docker Lab: Changing Limits Over Time
 
-Tùy Docker Engine, Linux kernel và quyền của môi trường, `docker update` có thể đổi CPU và memory settings cho một container đang chạy. **Đây là tình huống cần xem kết quả thực tế; không bảo đảm mọi môi trường hỗ trợ đổi hot-update hoặc JVM sẽ resize những thành phần đã khởi tạo.**
+Depending on the Docker Engine, Linux kernel, and permissions, `docker update` may modify CPU and memory settings on a running container. **This requires checking the actual outcome; there is no guarantee every environment supports hot updates or that the JVM will resize already-initialized components.**
 
-Khởi chạy workload dài:
+Start a longer workload:
 
 ~~~bash
 docker run -d --name g1-live-demo --cpus=2 --memory=768m g1-resource-lab java -XX:+UseG1GC -Xms64m -Xmx160m -Xlog:gc*=info:stdout:time,uptime,level,tags -cp /app G1LiveLimitObserver 120 1000
 ~~~
 
-Ở terminal khác, theo dõi log:
+In another terminal, follow the logs:
 
 ~~~bash
 docker logs -f g1-live-demo
 ~~~
 
-Trong khi container còn chạy, ở terminal quản lý (chỉ với container thử nghiệm), cập nhật:
+While the container is still running, from a management terminal (only against your test container), update limits:
 
 ~~~bash
 docker update --cpus=1 --memory=640m g1-live-demo
 ~~~
 
-Sau đó xác nhận cấu hình engine và cgroup (nếu mount v2 ở vị trí thông thường):
+Then confirm the engine configuration and cgroup state (assuming standard cgroup v2 mount paths):
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' g1-live-demo
@@ -841,27 +841,27 @@ docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' g1-liv
 docker exec g1-live-demo sh -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.max'
 ~~~
 
-Nếu không cần giữ container, xóa sau khi kết thúc:
+If you no longer need the container, remove it when done:
 
 ~~~bash
 docker rm -f g1-live-demo
 ~~~
 
-**Quan trọng khi diễn giải:**
+**Important when interpreting results:**
 
-- `docker update` có thể từ chối thay đổi nếu giới hạn mới không hợp lệ hoặc thấp hơn mức process đang dùng. **Đừng ép memory limit xuống dưới memory current để gây OOM trên môi trường dùng chung**.
-- `Runtime.availableProcessors()` **theo Java API có thể thay đổi trong một invocation**, nhưng việc thay đổi có được nhận ở các sampling points phụ thuộc JVM/version/cgroup/OS.
-- **G1 `Parallel Workers` được log ở `gc,init` là cấu hình lúc khởi động**; không có cam kết các GC pools đã được khởi tạo sẽ tự thay đổi ngay khi CPU quota đổi.
-- `-Xmx160m` là heap max explicit. **Dòng `heap-max-mib` không được kỳ vọng giảm theo Docker memory limit mới**, vì JVM không nhận lại `-Xmx` như một flags update.
-- `gc-count` có thể tăng bình thường do workload, không chứng minh lỗi.
-- `cpu.stat` thay đổi chỉ ra tình trạng CPU usage/throttling ở cgroup; không dùng mỗi dòng Real của G1 để kết luận.
-- Cách thay đổi giới hạn **giữa các lần start JVM** và **trong khi một JVM đang chạy** là **hai thí nghiệm khác nhau**. Ghi rõ chúng trong báo cáo.
+- `docker update` may reject a change if the new limit is invalid or below what the process is currently using. **Never force a memory limit below current usage to trigger OOM on a shared environment.**
+- `Runtime.availableProcessors()` **can change within a single invocation per the Java API**, though whether changes appear at sampling points depends on JVM/version/cgroup/OS.
+- **G1 `Parallel Workers` logged in `gc,init` reflects startup configuration**; there is no promise that initialized GC pools automatically resize the moment CPU quota changes.
+- `-Xmx160m` is an explicit max heap. **Do not expect `heap-max-mib` to drop with the new Docker memory limit**, because the JVM does not re-read `-Xmx` as a live flag update.
+- `gc-count` rising normally reflects workload allocation, not a fault.
+- Changes in `cpu.stat` indicate cgroup CPU usage/throttling; do not rely solely on G1's `Real` line to conclude throttling.
+- Changing limits **between JVM launches** and **while a JVM is running** are **two distinct experiments**. State clearly which one you ran in your report.
 
-**Lưu ý về `docker rm -f`:** lệnh có thể chấm dứt container đang chạy; chỉ dùng với **tên container thử nghiệm do bạn vừa tạo**, không sao chép sang production containers.
+**Note on `docker rm -f`:** this command forcefully terminates a running container; use it only on the **test container name you just created**, never copy-paste it against production containers.
 
-## 17. Một kịch bản Kubernetes cần điều tra
+## 17. A Kubernetes Scenario to Investigate
 
-Một đoạn YAML thuộc **spec của một container**, không phải file Deployment hoàn chỉnh:
+A YAML snippet belonging to a **single container spec**, not a complete Deployment file:
 
 ~~~yaml
 resources:
@@ -873,18 +873,18 @@ resources:
     memory: "768Mi"
 ~~~
 
-Kubernetes có những ngữ nghĩa khác nhau:
+Kubernetes distinguishes these semantics:
 
-- **CPU request** ảnh hưởng scheduling/resource allocation; không đồng nghĩa hard quota đúng 500m.
-- **CPU limit 1500m** thường được Linux cgroup áp dưới dạng quota **1.5 CPU time**, có thể bị throttling.
-- **Memory request 256Mi** không phải hard cap.
-- **Memory limit 768Mi** là hard limit kernel quản lý; khi thiếu memory và reclaim không đủ có thể xảy ra **OOM kill**.
-- Với HotSpot hiện đại, việc tính active processors từ quota phân số có thể cần **làm tròn sang số nguyên**. `availableProcessors()` trả `int`, không phải số thực 1.5.
-- **CPU shares/weight không được JVM mặc định quy đổi thành active processor count từ JDK 19**. Đừng lấy request 500m rồi kết luận JVM chắc thấy 1 CPU.
+- **CPU request** influences scheduling and resource allocation; it is not a hard 500m quota.
+- **CPU limit `1500m`** is typically enforced via Linux cgroup quota as **1.5 CPUs worth of CPU time**, which can be throttled.
+- **Memory request `256Mi`** is not a hard cap.
+- **Memory limit `768Mi`** is a kernel-managed hard limit; if memory is exhausted and reclaim falls short, an **OOM kill** can occur.
+- On modern HotSpot, deriving active processors from a fractional quota can involve **rounding to an integer**. `availableProcessors()` returns `int`, not the decimal 1.5.
+- **CPU shares/weight are no longer converted by default into active processor count since JDK 19.** Never read a `500m` request and conclude the JVM will definitely see 1 CPU.
 
-### Khi pod bị chậm/đột ngột restart
+### When a Pod Becomes Slow or Restarts Abruptly
 
-Đọc trạng thái và log:
+Inspect status and logs:
 
 ~~~bash
 kubectl describe pod my-pod -n my-namespace
@@ -892,222 +892,222 @@ kubectl logs my-pod -n my-namespace -c app --previous
 kubectl top pod my-pod -n my-namespace --containers
 ~~~
 
-Các lệnh trên có **tên pod/namespace/container minh họa**, cần thay bằng tài nguyên được phép kiểm tra. Đừng tự làm một thao tác thay đổi resource limits trên workload production chỉ để xem khác biệt G1.
+The commands above use **illustrative pod/namespace/container names**; substitute resources you are authorized to inspect. Never alter resource limits on a production workload just to observe G1 differences.
 
-Khi `reason: OOMKilled`, đọc memory limit/current/peak/events, native memory, direct buffers, metaspace, thread stacks và file cache. **Không kết luận `-Xmx` hoặc G1 là nguyên nhân duy nhất**, và **không mặc nhiên có Java heap OOME hay Full GC trong log**.
+When `reason: OOMKilled` appears, inspect memory limit/current/peak/events, native memory, direct buffers, metaspace, thread stacks, and file cache. **Do not assume `-Xmx` or G1 is the sole cause**, and **do not assume a Java heap OOME or Full GC will be present in the logs**.
 
-Khi latency tăng nhưng pod còn sống, xem CPU throttling counters/metrics, G1 `gc,cpu`, ứng dụng allocation rate và số requests đồng thời. Một `MaxGCPauseMillis=200` không chứng minh tail latency service <=200ms vì còn I/O, scheduling và nhiều loại chờ khác.
+When latency spikes while the pod stays alive, inspect CPU throttling counters/metrics, G1 `gc,cpu`, application allocation rate, and concurrent request count. `MaxGCPauseMillis=200` does not guarantee service tail latency <=200ms, since I/O, scheduling, and other waits remain.
 
-## 18. Cách phân biệt Young, Mixed, Concurrent và Full trong log
+## 18. Distinguishing Young, Mixed, Concurrent, and Full in Logs
 
-| Dấu hiệu log G1 | Cách hiểu | Câu hỏi tiếp theo |
+| G1 Log Signal | Meaning | Next Question to Ask |
 | --- | --- | --- |
 | `Pause Young (Normal)` | Young-only evacuation pause | Allocation rate, survivors, promotion, pause duration |
-| `Pause Young (Concurrent Start)` | Young pause khởi đầu một concurrent marking cycle | Vì sao cần marking lúc này? Occupancy/IHOP/humongous? |
-| `Concurrent Mark Cycle` | Concurrent cycle có các bước và pauses liên quan | Có hoàn tất kịp trước áp lực old heap? |
-| `Pause Remark` | Pause thuộc marking cycle | Độ dài và work của remark/refs/class unloading |
-| `Pause Cleanup` | Hoàn tất/dọn dẹp liên quan marking | Có mixed candidates hiệu quả không? |
-| `Pause Young (Prepare Mixed)` | Chuyển sang giai đoạn sẽ thu gom old candidates | Có bao nhiêu old candidates và cost ước lượng? |
-| `Pause Young (Mixed)` | Thu gom young **và các old regions được chọn** | Mixed quá lâu hoặc không thu hồi đủ old? |
-| `Pause Full (G1 Compaction Pause)` | Stop-the-world full heap collection | Heap occupancy, allocation failure, marking không kịp, explicit GC? |
-| `Evacuation Failure: Allocation/Pinned` | Một số object không move được vì allocation/pinning | Có thiếu to-space hay JNI critical/pinned? |
-| `Humongous regions: X->Y` | Số regions dùng cho large objects | Có arrays/strings/buffers quá lớn, region fragmentation? |
+| `Pause Young (Concurrent Start)` | Young pause initiating a concurrent marking cycle | Why mark now? Occupancy/IHOP/humongous? |
+| `Concurrent Mark Cycle` | Concurrent cycle with associated steps and pauses | Does it finish before old-heap pressure builds? |
+| `Pause Remark` | Pause belonging to the marking cycle | Duration and work for remark/refs/class unloading |
+| `Pause Cleanup` | Completes/cleans up marking state | Are there effective mixed candidates? |
+| `Pause Young (Prepare Mixed)` | Transitions to the phase that collects old candidates | How many old candidates and what estimated cost? |
+| `Pause Young (Mixed)` | Collects young **and selected old regions** | Are mixed pauses too long or failing to reclaim enough old? |
+| `Pause Full (G1 Compaction Pause)` | Stop-the-world full-heap collection | Heap occupancy, allocation failure, marking falling behind, explicit GC? |
+| `Evacuation Failure: Allocation/Pinned` | Some objects could not move due to allocation/pinning | Lack of to-space or JNI critical/pinned objects? |
+| `Humongous regions: X->Y` | Region count used for large objects | Oversized arrays/strings/buffers or region fragmentation? |
 
-**Đừng nghĩ các loại này luôn xuất hiện theo một chuỗi cứng.** Workload lab cấp array 128KiB chủ yếu tạo Young pauses. Một run không có Mixed hoặc Full GC là hoàn toàn hợp lệ và không có nghĩa G1 đã bị vô hiệu.
+**Do not expect these types to appear in one rigid sequence.** Our lab workload allocating 128KiB arrays primarily produces Young pauses. A run with zero Mixed or Full GCs is completely normal and does not mean G1 is disabled.
 
-### Humongous allocation không giống leak
+### Humongous Allocation Is Not the Same as a Leak
 
-Khi object lớn hơn hoặc bằng **một nửa G1 region**, nó có thể đi vào humongous regions và tạo áp lực vùng liên tục; việc có nhiều humongous objects làm tăng rủi ro fragmentation hoặc Full GC trong một số tình huống. Tối ưu trước tiên là **xác định và giảm allocations lớn không cần thiết**, cân nhắc region size/heap chỉ sau khi có bằng chứng. Không kết luận tăng `-XX:G1HeapRegionSize` luôn cải thiện throughput; nó làm thay đổi đánh đổi về overhead/fragmentation.
+When an object is at least **half a G1 region**, it can go into humongous regions and create ongoing region pressure; having many humongous objects raises fragmentation or Full GC risk in some scenarios. The primary optimization is **identifying and reducing unnecessary large allocations**, considering region size/heap changes only after gathering evidence. Do not assume raising `-XX:G1HeapRegionSize` always improves throughput; it changes overhead/fragmentation trade-offs.
 
-### Evacuation failure không phải mọi lúc một Java OOME
+### Evacuation Failure Is Not Always a Java OOME
 
-Evacuation failure là G1 không move được một số objects. G1 có đường xử lý dự phòng, và việc thấy một dòng failure **không có nghĩa process đã chết**. Nếu đi kèm Full GC liên tiếp và heap after-GC gần đầy, cần xem live set, mark progress, promotion pressure, humongous objects và loại nguyên nhân failure. Trên JDK mới, có thể có reason `Pinned` bên cạnh `Allocation`; không dựa vào danh sách old logs của JDK 8 để diễn giải hiện đại.
+An evacuation failure means G1 could not copy some objects. G1 has fallback handling, so seeing one failure line **does not mean the process died**. If accompanied by consecutive Full GCs and near-full post-GC heap, check live set, mark progress, promotion pressure, humongous objects, and the failure reason. On newer JDKs, you may see reason `Pinned` alongside `Allocation`; do not rely on legacy JDK 8 log lists to interpret modern logs.
 
-## 19. Mẫu bảng so sánh có thể điền sau khi chạy
+## 19. Comparison Table Template to Fill After Running
 
-| Chỉ số | Run A | Run B | Nguồn bằng chứng |
+| Metric | Run A | Run B | Source of Evidence |
 | --- | --- | --- | --- |
-| JDK vendor/build | ghi đúng | ghi đúng | `java -version`, container image digest |
-| Tên workload/args | ghi đúng | ghi đúng | commandline, app stdout |
-| Kernel CPU quota | ghi đúng | ghi đúng | `cpu.max`/Docker inspect |
-| CPU active JVM | ghi đúng | ghi đúng | app stdout, `gc,init` |
-| G1 Parallel Workers | ghi đúng | ghi đúng | `gc,init` |
-| G1 Concurrent Workers | ghi đúng | ghi đúng | `gc,init` |
-| CPU throttling time | ghi đúng | ghi đúng | `cpu.stat`/metrics |
-| Memory hard limit | ghi đúng | ghi đúng | `memory.max`/Docker inspect |
-| `-Xmx` hoặc RAM% | ghi đúng | ghi đúng | JVM args |
-| Max heap JVM thấy | ghi đúng | ghi đúng | `Runtime.maxMemory()` |
-| Committed heap trong log | ghi đúng | ghi đúng | `before->after(committed)` |
-| Số Young/Mixed/Full pauses | ghi đúng | ghi đúng | Log parser/GC events |
-| Pause p95/p99 | tính trên đủ mẫu | tính trên đủ mẫu | Log analysis |
-| GC total time / throughput | ghi đúng | ghi đúng | GC metrics + workload |
-| Service p95/p99 latency | ghi đúng | ghi đúng | Application monitoring |
-| Cgroup OOM/kill events | ghi đúng | ghi đúng | `memory.events`/Kubernetes status |
+| JDK vendor/build | record exact | record exact | `java -version`, container image digest |
+| Workload name/args | record exact | record exact | command line, app stdout |
+| Kernel CPU quota | record exact | record exact | `cpu.max`/Docker inspect |
+| JVM active CPUs | record exact | record exact | app stdout, `gc,init` |
+| G1 Parallel Workers | record exact | record exact | `gc,init` |
+| G1 Concurrent Workers | record exact | record exact | `gc,init` |
+| CPU throttling time | record exact | record exact | `cpu.stat`/metrics |
+| Memory hard limit | record exact | record exact | `memory.max`/Docker inspect |
+| `-Xmx` or RAM% | record exact | record exact | JVM args |
+| Max heap seen by JVM | record exact | record exact | `Runtime.maxMemory()` |
+| Committed heap in log | record exact | record exact | `before->after(committed)` |
+| Young/Mixed/Full pause counts | record exact | record exact | Log parser/GC events |
+| Pause p95/p99 | compute over enough samples | compute over enough samples | Log analysis |
+| GC total time / throughput | record exact | record exact | GC metrics + workload |
+| Service p95/p99 latency | record exact | record exact | Application monitoring |
+| Cgroup OOM/kill events | record exact | record exact | `memory.events`/Kubernetes status |
 
-Đây là **mẫu báo cáo**, không phải bảng kết quả sẵn của những thử nghiệm Docker chưa chạy. Khi so sánh:
+This is a **report template**, not pre-populated results from unrun Docker experiments. When comparing:
 
-- **Giữ workload, JDK, heap flags ổn định** nếu muốn cô lập tác động CPU.
-- **Giữ CPU và workload ổn định** nếu muốn cô lập tác động heap.
-- Nếu dùng `MaxRAMPercentage`, ghi chính xác RAM mà JVM detect thay vì tự giả định nó bằng `--memory`.
-- Không so một run mới startup/cold JIT với run đã warmup như thể chúng hoàn toàn tương đương.
-- Có ít GCs thì **p99 pause thiếu ý nghĩa thống kê**; không hứa percentile đáng tin từ 19–20 pauses.
-- Cần nhiều lần đo trên runtime Linux thật trước khi đưa ra quyết định scaling/production.
+- **Hold workload, JDK, and heap flags steady** to isolate CPU impact.
+- **Hold CPU and workload steady** to isolate heap impact.
+- If using `MaxRAMPercentage`, record the exact RAM detected by the JVM instead of assuming it equals `--memory`.
+- Do not compare a fresh-startup/cold-JIT run against a warmed-up run as if they were equivalent.
+- With few GCs, **p99 pause lacks statistical significance**; do not claim reliable percentiles from 19–20 pauses.
+- Perform repeated runs on real Linux runtimes before making scaling or production decisions.
 
-## 20. Phương pháp đọc một sự cố GC thực tế
+## 20. Method for Investigating a Real GC Incident
 
-1. **Xác nhận collector.** Tìm `Using G1`. Nếu không dùng G1 thì đừng diễn giải theo region/young-mixed của G1.
-2. **Xác nhận JVM flags/heap.** `-Xmx`, `-Xms`, `MaxRAMPercentage`, `ActiveProcessorCount`, `MaxGCPauseMillis` và GC version.
-3. **Xác nhận container resource limits.** CPU quota/cpuset, memory.max, cgroups version; đọc dữ liệu từ đúng container JVM.
-4. **Nối timestamps.** `uptime` trong log với application time, deployment/resizing event và Kubernetes events.
-5. **Phân loại pauses.** Young Normal/Concurrent Start/Mixed/Full; không gộp mọi dòng vào một loại “GC”.
-6. **Đọc before/after/committed.** `used before/after` vs heap committed ở ngoặc vs JVM max heap.
-7. **Đọc các regions.** Eden/Survivor/Old/Humongous, xem promotions/region pressure.
-8. **Đọc `Parallel Workers`/`Concurrent Workers` và event-level workers.** Không giả sử tất cả threads đang chạy đồng thời.
-9. **Đọc `User/Sys/Real`.** Nếu wall time tăng nhưng CPU time không tăng, xem scheduling, throttling, OS/I/O.
-10. **Kiểm tra cgroup metrics.** CPU `nr_throttled`/`throttled_usec`, memory current/peak/oom_kill, node pressure.
-11. **Phân biệt Java heap OOME với OOMKilled.** Kernel kill có thể không tạo Java exception hay heap dump.
-12. **Đọc timeline resource change.** Thay limits giữa hai JVM starts khác việc đổi live limits của cùng process.
-13. **Kiểm tra old-live set/mark progress.** Full GC liên tục thường cần điều tra allocation/retention trước khi tăng flags.
-14. **Kiểm tra humongous và evacuation failures.** Có thể gợi ý áp lực to-space/fragmentation hoặc pinned objects.
-15. **Đánh giá workload thật.** G1 pauses ảnh hưởng độ trễ nhưng không thay toàn bộ HTTP/database/network latency.
-16. **Chỉ thay một nhóm biến khi tuning.** Bắt đầu bằng app allocation, heap budget và pause goal; không bật nhiều cờ G1 cùng lúc.
-17. **Lưu raw logs/metrics, version và test args.** Không lấy screenshot một dòng log làm toàn bộ kết luận.
-18. **QA câu kết luận bằng bằng chứng:** Phân biệt “đã quan sát”, “có thể do” và “chưa xác minh”.
+1. **Confirm the collector.** Look for `Using G1`. If G1 is not in use, do not interpret logs using G1 regions or young/mixed concepts.
+2. **Confirm JVM flags/heap.** `-Xmx`, `-Xms`, `MaxRAMPercentage`, `ActiveProcessorCount`, `MaxGCPauseMillis`, and GC/JDK version.
+3. **Confirm container resource limits.** CPU quota/cpuset, `memory.max`, cgroups version; read from the exact JVM container.
+4. **Align timestamps.** Correlate log `uptime` with application time, deployment/resizing events, and Kubernetes events.
+5. **Classify pauses.** Young Normal/Concurrent Start/Mixed/Full; do not lump every line into one generic "GC" bucket.
+6. **Read before/after/committed.** `used before/after` vs. committed heap in parentheses vs. JVM max heap.
+7. **Read region counts.** Eden/Survivor/Old/Humongous to inspect promotions and region pressure.
+8. **Read `Parallel Workers`/`Concurrent Workers` and per-event workers.** Do not assume all threads run in every event.
+9. **Read `User/Sys/Real`.** If wall time spikes while CPU time does not, check scheduling, throttling, and OS/I/O.
+10. **Check cgroup metrics.** CPU `nr_throttled`/`throttled_usec`, memory current/peak/`oom_kill`, and node pressure.
+11. **Distinguish Java heap OOME from OOMKilled.** A kernel kill may leave no Java exception or heap dump.
+12. **Review the resource-change timeline.** Changing limits across two JVM starts differs from mutating live limits on a running process.
+13. **Check old live set and mark progress.** Repeated Full GCs usually warrant investigating allocation/retention before raising flags.
+14. **Check humongous and evacuation failures.** These can point to to-space pressure, fragmentation, or pinned objects.
+15. **Evaluate real workload impact.** G1 pauses affect latency, but they are not the entirety of HTTP/database/network latency.
+16. **Change only one variable group when tuning.** Start with app allocation, heap budget, and pause goal; avoid toggling many G1 flags at once.
+17. **Save raw logs/metrics, versions, and test args.** Never base an entire conclusion on a screenshot of a single log line.
+18. **QA conclusions against evidence:** Distinguish "observed", "possibly caused by", and "unverified".
 
-### Ví dụ một lập luận đúng
+### Example of a Sound Argument
 
-“Trong hai lần JVM **khởi động riêng biệt**, `ActiveProcessorCount` đổi 1→4; G1 `Parallel Workers` tại init đổi 1→4. Mỗi run xử lý đúng workload 360MiB đã cấp phát tổng và không gặp Full GC trong mẫu thử. Số Young pauses/độ dài khác nhau đôi chút nhưng chưa có đủ bằng chứng kết luận lợi ích hiệu năng. **Đây không phải phép thử thay đổi quota kernel trong một JVM đang chạy.**”
+"Across two **separate JVM launches**, `ActiveProcessorCount` changed 1→4; G1 `Parallel Workers` at init changed 1→4. Each run accurately processed the 360MiB total allocated workload with no Full GC in the test sample. Young pause counts and durations differed slightly, which is insufficient evidence to claim a performance benefit. **This is not a test of changing kernel quotas inside a running JVM.**"
 
-### Ví dụ kết luận sai
+### Example of a Flawed Conclusion
 
-“Run với 4 GC workers có max pause cao hơn một chút nên G1 hoạt động tệ khi CPU tăng; chỉ cần đặt `ParallelGCThreads=1` trong production là tốt nhất.”
+"The run with 4 GC workers had a slightly higher max pause, so G1 performs worse with more CPUs; we should simply set `ParallelGCThreads=1` in production."
 
-Kết luận sai vì chỉ có một mẫu chạy, không kiểm cgroup throttle/workload noise, chưa đo throughput/tail latency và tự ép G1 ergonomics. Cần thí nghiệm có đối chứng trước khi tuning.
+This conclusion is flawed because it relies on a single run, ignores cgroup throttling and workload noise, does not measure throughput or tail latency, and overrides G1 ergonomics without controlled experiments.
 
-## 21. Những sai lầm hay gặp khi đọc G1 logs
+## 21. Common Mistakes When Reading G1 Logs
 
-| Sai lầm | Vì sao sai? | Cách đọc đúng |
+| Mistake | Why Is It Wrong? | Correct Reading |
 | --- | --- | --- |
-| “G1 chỉ xuất hiện từ Java 10” | G1 đã có trước, là default từ JDK 9 trong HotSpot phổ biến | Java 10 liên quan container awareness |
-| “`GC(7)` nghĩa bảy collections trong dòng này” | Đây là event ID | Ghép tất cả dòng cùng ID |
-| “Một dòng `gc,start` và một dòng `gc` là hai GC khác nhau” | Cùng một event có nhiều dòng | Đếm summary lines hoặc GC events |
-| “`7M->2M(34M)` nghĩa `-Xmx34m`” | 34M là committed heap trong log | `-Xmx` phải đọc riêng |
-| “GC giải phóng 5M thì OS RSS chắc giảm 5M” | Heap used khác committed/cgroup RSS | Kiểm container memory metrics |
-| “`Real=0.00s` nghĩa pause dài 0ms” | Dòng CPU thời gian bị làm tròn | Dùng duration ms của pause summary |
-| “4 active CPUs nghĩa 4 workers thực chạy mỗi GC” | G1 chọn workers theo phase/ergonomics | Đọc `gc,task`/`gc,init` |
-| “Concurrent Workers luôn bằng Parallel Workers” | Hai policies riêng | Quan sát từng giá trị |
-| “`MaxGCPauseMillis=200` là SLA 200ms” | Chỉ soft goal | Đo pause distribution |
-| “Không có Full GC = không có vấn đề memory” | Kernel OOMKill/native memory vẫn có thể xảy ra | Xem memory cgroup |
-| “Exit 137 = Java OOME” | 137 thường tương thích SIGKILL | Xem Kubernetes reason/events |
-| “`OOMKilled` chắc có heap dump” | Kernel kill không kích Java OOME hook | Chẩn đoán bằng cgroups/kernel logs |
-| “Đổi memory limit thì `-Xmx` tự đổi” | Explicit heap max không được cập nhật theo YAML | Tách VM flags và kernel cap |
-| “`ActiveProcessorCount` thay CPU quota thật” | Flag chỉ ảnh hưởng JVM count | Kiểm `cpu.max` |
-| “Memory request = hard memory limit” | Request phục vụ scheduling | Đọc limits/cgroup |
-| “CPU request 500m chắc JVM thấy 1 CPU” | Shares/weight không hard quota, JDK19 thay mặc định | Đo JVM và quota thật |
-| “Tăng Old regions có nghĩa leak” | Có thể chỉ promotions/chu kỳ chưa reclaim | Xem live set sau GC & heap dump |
-| “Humongous = mọi object lớn” | Threshold theo **region size/2** | Kiểm region size và object allocation |
-| “Evacuation failure luôn chết JVM” | Có thể có fallback/retry | Xem sự kiện tiếp theo và heap pressure |
-| “Log 20 events đủ tính p99 production” | Mẫu quá nhỏ | Thu nhiều mẫu workload thật |
-| “Một parser regex là chuẩn tương thích mọi JDK” | Log format thay đổi | Dùng parser theo version và fixtures |
-| “Dùng cờ logging cũ từ JDK 8 vẫn tốt nhất” | Unified logging `-Xlog` là hướng hiện hành | Dùng `java -Xlog:help` |
-| “Cứ giảm young gen bằng `-Xmn` sẽ giảm pause” | G1 cần tự điều chỉnh young set | Ưu tiên defaults/heap/pause goal |
-| “Full GC nào cũng do hết `-Xmx`” | Có thể do explicit GC, marking không kịp, humongous, policy | Xem cause và context |
-| “Giới hạn đổi live thì G1 pool chắc resize ngay” | Không có bảo đảm tổng quát | Quan sát trên JDK/container thật |
+| "G1 arrived in Java 10" | G1 existed earlier and became default in common HotSpot builds in JDK 9 | Java 10 improved container awareness |
+| "`GC(7)` means seven collections on this line" | It is an event ID | Correlate all lines sharing that ID |
+| "A `gc,start` line and a `gc` line are two separate GCs" | One event prints multiple lines | Count summary lines or distinct GC events |
+| "`7M->2M(34M)` means `-Xmx34m`" | 34M is committed heap in that log | Check `-Xmx` separately |
+| "GC freed 5M so OS RSS must drop 5M" | Heap used differs from committed heap and cgroup RSS | Inspect container memory metrics |
+| "`Real=0.00s` means a 0ms pause" | CPU time lines are rounded | Use the ms duration on the pause summary line |
+| "4 active CPUs means 4 workers run in every GC" | G1 selects workers per phase/ergonomics | Inspect `gc,task`/`gc,init` |
+| "`Concurrent Workers` always equals `Parallel Workers`" | Two distinct policies | Observe each value |
+| "`MaxGCPauseMillis=200` is a 200ms SLA" | Only a soft goal | Measure the pause distribution |
+| "No Full GC = no memory issue" | Kernel OOMKill / native memory leaks can still happen | Inspect memory cgroup metrics |
+| "Exit 137 = Java OOME" | 137 usually reflects SIGKILL | Check Kubernetes reason/events |
+| "`OOMKilled` definitely leaves a heap dump" | Kernel kill bypasses Java OOME hooks | Diagnose with cgroups/kernel logs |
+| "Changing container memory limit updates `-Xmx`" | Explicit heap max is not updated from YAML | Separate VM flags from kernel caps |
+| "`ActiveProcessorCount` changes actual CPU quota" | Flag only affects the JVM's processor count | Check `cpu.max` |
+| "Memory request = hard memory limit" | Request guides scheduling | Read limits/cgroups |
+| "CPU request 500m ensures the JVM sees 1 CPU" | Shares/weight are not hard quotas; JDK 19 changed defaults | Measure JVM and real quota |
+| "Growing Old regions means a leak" | Could be promotions or uncollected marking cycles | Check post-GC live set and heap dump |
+| "Humongous = any large object" | Threshold is **region size/2** | Check region size and object allocation |
+| "Evacuation failure always kills the JVM" | Fallback/retry paths exist | Check subsequent events and heap pressure |
+| "20 log events suffice for production p99" | Sample size is far too small | Collect many samples under real workloads |
+| "One regex parser works across every JDK" | Log formats evolve | Maintain version-tested parsers and fixtures |
+| "Legacy JDK 8 logging flags are still best" | Unified logging `-Xlog` is current | Use `java -Xlog:help` |
+| "Shrinking young gen with `-Xmn` always lowers pauses" | G1 needs freedom to size the young set | Prefer defaults, heap budget, and pause goal |
+| "Every Full GC is caused by exhausting `-Xmx`" | Can stem from explicit GC, late marking, humongous, policy | Inspect cause and context |
+| "Changing live limits guarantees immediate G1 pool resize" | No general guarantee exists | Observe on the actual JDK/container |
 
-## 22. Checklist QA và các phép thử nên thực hiện
+## 22. QA Checklist and Recommended Checks
 
-- [ ] Đã đọc đúng **`java -version`** và thấy **`Using G1`** trong log.
-- [ ] Đã kiểm `-Xlog:help` khi cần về tags/levels/decorators.
-- [ ] Đã chạy `G1ResourceLogLab` với **`javac --release 10`**.
-- [ ] Cả 2 runs CPU1/CPU4 hoàn thành đúng 2880 chunks/360MiB tổng allocations/checksum.
-- [ ] Hai lần chạy **tách biệt** giữ nguyên `-Xms32m` và `-Xmx96m`.
-- [ ] Log init cho thấy `available CPUs` và `Parallel Workers`, không giả định tất cả GC threads tăng cùng tỷ lệ.
-- [ ] Đã hiểu `7M->2M(34M)`: before/after used và committed heap, không phải maximum.
-- [ ] Đã nhìn `gc,heap` cho Eden/Survivor/Old/Humongous.
-- [ ] Đã phân biệt `Pause Young` với `Pause Full` và concurrent events.
-- [ ] Đã hiểu `User/Sys/Real` và không gán ngay Real lớn cho CPU throttling.
-- [ ] Đã biên dịch `G1LogInspector` và đọc được hai log files đã ghi.
-- [ ] Đã chạy `G1LogParserFixture` với **2 Young/1 Full**, parser test PASS.
-- [ ] Đã phân biệt fixture là log giả định với logs thực tế có số pauses biến thiên.
-- [ ] Đã biên dịch `G1LiveLimitObserver`; không dùng gc-count cụ thể làm expected cứng.
-- [ ] Đã xem `MaxRAMPercentage` và tình huống **small-heap ergonomics** trước khi tính tỉ lệ.
-- [ ] Nếu có Linux container, đã đọc cgroup `cpu.max`/`cpu.stat`/`memory.max`/`memory.events`.
-- [ ] Nếu thay resource limits live, đã ghi trước/sau `docker inspect` và bảo vệ container thử nghiệm.
-- [ ] Không nhận nhầm `-XX:ActiveProcessorCount` là thay CPU quota kernel.
-- [ ] Không nhận nhầm `-Xmx` là tổng memory limit container.
-- [ ] Không cố ý gây OOMKill trên host/cluster dùng chung để phục vụ bài lab.
-- [ ] Không dùng `PrintGCDetails`/`PrintGCTimeStamps` cũ thay cho `-Xlog` trên JDK hiện đại.
-- [ ] Không tuyên bố đã kiểm Docker/Linux nếu chỉ có bằng chứng Java flags trên Windows.
-- [ ] Tài liệu/flags ứng dụng phù hợp JDK hiện đang vận hành, không lấy defaults của Java 10 lịch sử làm mặc định vĩnh viễn.
-- [ ] Kết luận hiệu năng chỉ sau khi có nhiều phép đo, metrics workload và cgroup cùng thời điểm.
+- [ ] Read **`java -version`** accurately and observed **`Using G1`** in the log.
+- [ ] Checked `-Xlog:help` as needed for tags/levels/decorators.
+- [ ] Ran `G1ResourceLogLab` compiled with **`javac --release 10`**.
+- [ ] Both CPU1/CPU4 runs completed all 2880 chunks, 360MiB total allocations, and checksum verification.
+- [ ] Both **separate** runs kept `-Xms32m` and `-Xmx96m` constant.
+- [ ] Init logs showed `available CPUs` and `Parallel Workers` without assuming all GC threads scale identically.
+- [ ] Understood `7M->2M(34M)`: before/after used and committed heap, not max heap.
+- [ ] Inspected `gc,heap` for Eden/Survivor/Old/Humongous.
+- [ ] Distinguished `Pause Young` from `Pause Full` and concurrent events.
+- [ ] Understood `User/Sys/Real` and did not immediately attribute high Real time to CPU throttling.
+- [ ] Compiled `G1LogInspector` and parsed both generated log files.
+- [ ] Ran `G1LogParserFixture` with **2 Young / 1 Full**, confirming parser test PASS.
+- [ ] Distinguished synthetic fixtures from real logs with variable pause counts.
+- [ ] Compiled `G1LiveLimitObserver`; did not hard-code a specific `gc-count` expectation.
+- [ ] Checked `MaxRAMPercentage` and **small-heap ergonomics** before computing ratios.
+- [ ] If using a Linux container, read cgroup `cpu.max`/`cpu.stat`/`memory.max`/`memory.events`.
+- [ ] If testing live limit updates, recorded `docker inspect` before/after and isolated the test container.
+- [ ] Did not mistake `-XX:ActiveProcessorCount` for changing kernel CPU quota.
+- [ ] Did not mistake `-Xmx` for total container memory limit.
+- [ ] Did not deliberately induce OOMKill on a shared host or cluster for this lab.
+- [ ] Did not use legacy `PrintGCDetails`/`PrintGCTimeStamps` in place of `-Xlog` on modern JDKs.
+- [ ] Did not claim Docker/Linux verification using only Java-flag evidence on Windows.
+- [ ] Aligned flags and documentation with the currently operated JDK rather than treating historical Java 10 defaults as permanent.
+- [ ] Drew performance conclusions only after collecting multiple measurements, workload metrics, and synchronized cgroup telemetry.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. G1 được đưa vào Java từ Java 10 hay đã có trước?
-2. `-Xlog:gc*=info` khác `-Xlog:gc` như thế nào?
-3. `GC(9)` trong log là event ID hay số thread GC?
-4. `7M->2M(34M) 0.881ms` có bốn giá trị nào cần hiểu?
-5. `(34M)` có chứng minh `-Xmx` bằng 34MiB không?
-6. `Parallel Workers: 4` có nghĩa mỗi collection luôn dùng đúng 4 workers không?
-7. `Concurrent Workers` có luôn bằng `Parallel Workers` không?
-8. `User` lớn hơn `Real` có thể xảy ra khi nào?
-9. `Real=0.00s` trong `gc,cpu` có chứng minh pause bằng 0ms không?
-10. Khi memory hard limit giảm còn ít, JVM explicit `-Xmx` có tự giảm ngay không?
-11. `-XX:ActiveProcessorCount=2` có đổi cgroup `cpu.max` không?
-12. `CPU quota 1.5` có cho phép `Runtime.availableProcessors()` trả 1.5 không?
-13. Thấy `Pause Young (Mixed)` nghĩa thu gom toàn bộ Old không?
-14. Khi nào G1 có thể chạy Full GC?
-15. Humongous object có threshold gì so với G1 region?
-16. `-XX:MaxGCPauseMillis=200` có phải ngưỡng bảo đảm không?
-17. `-XX:MaxRAMPercentage=25` với `MaxRAM256m` có bắt buộc cho heap 64MiB không?
-18. Vì sao chỉ nhìn `Old regions` tăng chưa đủ chẩn đoán leak?
-19. Vì sao `G1LogInspector` không đếm `Concurrent Mark Cycle`?
-20. Vì sao `G1LogParserFixture` có Full GC trong khi lab thực tế không?
-21. Exit code 137 có đủ chứng minh container `OOMKilled` không?
-22. `docker update` thành công có nghĩa GC worker pool JVM tự resize không?
-23. Tại sao hai JVM chạy cùng `-Xmx96m` dưới memory limit 384MiB và 768MiB có thể có G1 log rất giống?
-24. Khi so sánh hiệu năng G1, tại sao cần cả cgroup throttling metrics và application latency?
+1. Was G1 introduced in Java 10 or earlier?
+2. How does `-Xlog:gc*=info` differ from `-Xlog:gc`?
+3. Is `GC(9)` in the log an event ID or the GC thread count?
+4. What four values must be understood in `7M->2M(34M) 0.881ms`?
+5. Does `(34M)` prove `-Xmx` is 34MiB?
+6. Does `Parallel Workers: 4` mean every collection always uses 4 workers?
+7. Does `Concurrent Workers` always equal `Parallel Workers`?
+8. When can `User` exceed `Real`?
+9. Does `Real=0.00s` in `gc,cpu` prove a 0ms pause?
+10. When the container memory hard limit drops sharply, does explicit `-Xmx` automatically shrink?
+11. Does `-XX:ActiveProcessorCount=2` alter cgroup `cpu.max`?
+12. Does a `1.5` CPU quota allow `Runtime.availableProcessors()` to return 1.5?
+13. Does `Pause Young (Mixed)` mean collecting the entire Old generation?
+14. When can G1 execute a Full GC?
+15. What is the threshold for a humongous object relative to a G1 region?
+16. Is `-XX:MaxGCPauseMillis=200` a hard guarantee?
+17. Does `-XX:MaxRAMPercentage=25` with `MaxRAM=256m` guarantee a 64MiB heap?
+18. Why is observing rising `Old regions` alone insufficient to diagnose a leak?
+19. Why does `G1LogInspector` not count `Concurrent Mark Cycle`?
+20. Why does `G1LogParserFixture` have a Full GC while the live lab run might not?
+21. Is exit code 137 alone proof that a container was `OOMKilled`?
+22. Does a successful `docker update` mean JVM GC worker pools automatically resize?
+23. Why can two JVMs with `-Xmx96m` under 384MiB and 768MiB memory limits produce very similar G1 logs?
+24. When comparing G1 performance, why do you need both cgroup throttling metrics and application latency?
 
-**Đáp án:**
+**Answers:**
 
-1. G1 đã có trước và là collector default trong HotSpot phổ biến từ **Java 9**; Java 10 cải thiện container awareness.
-2. `gc*` chọn cả tag sets chứa `gc` như `gc,heap`/`gc,init`/`gc,cpu`, cho nhiều chi tiết.
+1. G1 existed earlier and became the default collector in common HotSpot builds in **Java 9**; Java 10 improved container awareness.
+2. `gc*` selects all tag sets containing `gc` such as `gc,heap`/`gc,init`/`gc,cpu`, giving much more detail.
 3. **Event ID**.
-4. Heap used trước, heap used sau, heap committed, pause duration.
-5. Không; `-Xmx` là maximum riêng của JVM.
-6. Không; event-level worker count có thể khác.
-7. Không. Thí nghiệm CPU1/CPU4 có Concurrent Workers đều 1.
-8. Nhiều GC threads tiêu CPU song song nên tổng user CPU time có thể lớn hơn elapsed time.
-9. Không; log CPU time có rounding, xem summary pause ms.
-10. Không có bảo đảm; nếu `-Xmx` explicit, kernel cap và JVM heap limit là hai điều kiện khác.
-11. Không; nó override số CPU JVM dùng cho ergonomics.
-12. Không; Java API trả **`int`**.
-13. Không; Mixed chọn một số old candidate regions cùng young.
-14. Khi G1 cần fallback, ví dụ allocation/evacuation pressure hoặc nguyên nhân explicit khác.
-15. **Kích thước từ một nửa region trở lên**.
-16. Không, chỉ soft target.
-17. Không; small-heap ergonomics/`MinRAMPercentage` có thể làm khác kết quả.
-18. Old có thể tăng do promotion/marking cycle, chưa chứng minh live set tăng vĩnh viễn.
-19. Parser mục đích hẹp chỉ nhận Pause Young/Full summary.
-20. Fixture là **dữ liệu tổng hợp để test parser**, không phải event log thực tế.
-21. Không; 137 thường do SIGKILL, cần reason/events.
-22. Không; đây là hành vi cần đo trên runtime/container version.
-23. Explicit heap max bằng nhau; nếu container vẫn đủ memory, G1 có thể gần như không thay đổi.
-24. GC log không trực tiếp đo kernel CPU throttle hay toàn bộ latency/end-to-end throughput.
+4. Heap used before, heap used after, committed heap, and pause duration.
+5. No; `-Xmx` is the JVM's separate maximum heap setting.
+6. No; event-level worker counts can vary.
+7. No. In the CPU1/CPU4 test, `Concurrent Workers` remained 1 in both.
+8. Multiple GC threads consume CPU in parallel, so total user CPU time can exceed wall-clock elapsed time.
+9. No; CPU time logs are rounded — read the pause summary in ms.
+10. Not guaranteed; when `-Xmx` is explicit, kernel cap and JVM heap limit are separate controls.
+11. No; it overrides the processor count the JVM uses for ergonomics.
+12. No; the Java API returns an **`int`**.
+13. No; Mixed selects some candidate old regions alongside young regions.
+14. When G1 needs a fallback, such as allocation/evacuation pressure or an explicit GC trigger.
+15. **Size greater than or equal to half a region**.
+16. No, only a soft target.
+17. No; small-heap ergonomics/`MinRAMPercentage` can alter the result.
+18. Old can grow from normal promotions/unfinished marking cycles without proving permanent live-set growth.
+19. The narrow-purpose parser only matches Pause Young/Full summary lines.
+20. The fixture is **synthetic test data for the parser**, not a real runtime event log.
+21. No; 137 usually indicates SIGKILL — check Kubernetes reason/events.
+22. No; this behavior must be measured on the target runtime/container version.
+23. Both share the same explicit max heap; as long as the container has enough memory headroom, G1 behavior may stay nearly unchanged.
+24. GC logs do not directly measure kernel CPU throttling or full end-to-end latency/throughput.
 
-## 24. Nguồn chính thức còn áp dụng
+## 24. Current Official Sources
 
 - **Oracle JDK 25 — Garbage-First (G1) Garbage Collector: internals, pauses, mixed, humongous, evacuation failures:** https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
-- **Oracle JDK 25 — Garbage-First Garbage Collector Tuning: general recommendations, Full GC và User/Sys/Real:** https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html
-- **Oracle JDK 25 — Garbage Collector Implementation: các dòng G1 logs và phân biệt phases:** https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html
-- **Oracle JDK 25 — `java` command, `-Xlog`, `ActiveProcessorCount`, `MaxRAMPercentage`, `MinRAMPercentage` và container support:** https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- **Oracle JDK 25 — Garbage-First Garbage Collector Tuning: general recommendations, Full GC, and User/Sys/Real:** https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html
+- **Oracle JDK 25 — Garbage Collector Implementation: G1 log lines and phase distinctions:** https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html
+- **Oracle JDK 25 — `java` command, `-Xlog`, `ActiveProcessorCount`, `MaxRAMPercentage`, `MinRAMPercentage`, and container support:** https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
 - **OpenJDK JEP 248 — Make G1 the Default Garbage Collector (Java 9):** https://openjdk.org/jeps/248
-- **OpenJDK — JDK-8146115, Linux container CPU/memory awareness trong Java 10:** https://bugs.openjdk.org/browse/JDK-8146115
-- **OpenJDK — JDK-8230305, hỗ trợ cgroups v2 trong JDK mới:** https://bugs.openjdk.org/browse/JDK-8230305
-- **Oracle JDK 19 Release Notes — CPU shares bị bỏ khỏi cách tính active CPUs theo mặc định (JDK-8281181):** https://www.oracle.com/java/technologies/javase/19-relnote-issues.html
+- **OpenJDK — JDK-8146115, Linux container CPU/memory awareness in Java 10:** https://bugs.openjdk.org/browse/JDK-8146115
+- **OpenJDK — JDK-8230305, cgroups v2 support in newer JDKs:** https://bugs.openjdk.org/browse/JDK-8230305
+- **Oracle JDK 19 Release Notes — CPU shares removed from active CPU calculation by default (JDK-8281181):** https://www.oracle.com/java/technologies/javase/19-relnote-issues.html
 - **Linux kernel — Control Group v2: `cpu.max`, `cpu.stat`, `memory.max`, `memory.events`:** https://docs.kernel.org/admin-guide/cgroup-v2.html
-- **Kubernetes — Resource Management for Pods and Containers, CPU throttling và reactive memory OOM kills:** https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-- **Oracle Java SE 25 — `Runtime` và `availableProcessors()`/`maxMemory()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html
-- **Oracle Java SE 25 — `GarbageCollectorMXBean` và `getCollectionCount()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
+- **Kubernetes — Resource Management for Pods and Containers, CPU throttling, and reactive memory OOM kills:** https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+- **Oracle Java SE 25 — `Runtime` and `availableProcessors()`/`maxMemory()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html
+- **Oracle Java SE 25 — `GarbageCollectorMXBean` and `getCollectionCount()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
 
-**Kết luận:** Khi tài nguyên thay đổi, đọc **G1 log đồng thời với JVM flags, cgroup CPU/memory metrics và application workload**. `GC(n)` liên kết các dòng thuộc cùng sự kiện; `Pause Young/Mixed/Full` cho biết loại hoạt động; `7M->2M(34M)` là **Java heap used trước/sau và committed hiện tại**, không phải memory limit hoặc `-Xmx`; `gc,init` cho biết cấu hình workers lúc startup; `User/Sys/Real` hỗ trợ nhận biết vấn đề CPU scheduling nhưng không tự chứng minh throttling. Thay đổi **JVM CPU/heap flags giữa hai lần khởi động** và **thay đổi giới hạn cgroup khi JVM đang chạy** phải được đánh giá riêng. Từ dữ liệu lab một lần không được kết luận hiệu năng G1 tốt/xấu hay khẳng định có leak; hãy dùng **lặp lại phép đo, ứng dụng metrics và nguồn chính thức của JDK hiện hành**.
+**Conclusion:** When resources change, read **G1 logs alongside JVM flags, cgroup CPU/memory metrics, and the application workload**. `GC(n)` links lines belonging to the same event; `Pause Young/Mixed/Full` indicates activity type; `7M->2M(34M)` reports **Java heap used before/after and currently committed**, not memory limit or `-Xmx`; `gc,init` shows worker setup at startup; `User/Sys/Real` helps spot CPU scheduling issues but does not prove throttling by itself. Changing **JVM CPU/heap flags across two launches** and **changing cgroup limits while a JVM is running** must be evaluated separately. Never conclude good/bad G1 performance or a leak from a single lab run; rely on **repeated measurements, application metrics, and official docs for your current JDK**.

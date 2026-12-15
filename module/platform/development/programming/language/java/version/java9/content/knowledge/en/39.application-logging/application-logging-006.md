@@ -1,29 +1,29 @@
-# System.LoggerFinder và dịch vụ chuyển tiếp
+# System.LoggerFinder and Forwarding Services
 
-Java 9 giới thiệu Platform Logging API và service trong JEP 264. API này cung cấp **System.Logger** để các lớp trong Java platform và thư viện có thể phát log mà không phụ thuộc trực tiếp vào một logging framework cụ thể. **System.LoggerFinder** là SPI cho phép ứng dụng chọn backend và chuyển tiếp những log message đó đến framework mà ứng dụng đang sử dụng.
+Java 9 introduced the Platform Logging API and service in JEP 264. This API provides **System.Logger** so that classes in the Java platform and libraries can emit logs without depending directly on a specific logging framework. **System.LoggerFinder** is the SPI that allows an application to select a backend and forward those log messages to the framework the application is using.
 
-Luồng cơ bản là: code gọi System.getLogger(), runtime chuyển yêu cầu đến LoggerFinder, LoggerFinder trả về một System.Logger, rồi logger chuyển message đến backend. Một provider có thể nối API này với java.util.logging, SLF4J, Log4j 2 hoặc một backend khác.
+The basic flow is: code calls `System.getLogger()`, the runtime delegates the request to `LoggerFinder`, `LoggerFinder` returns a `System.Logger`, and the logger forwards messages to the backend. A provider can connect this API to `java.util.logging`, SLF4J, Log4j 2, or another backend.
 
-System.LoggerFinder là điểm tích hợp cho Platform Logging API. Nó không thay thế facade logging mà ứng dụng đang dùng và cũng không tự cấu hình backend. Ứng dụng vẫn có thể ghi log nghiệp vụ qua facade của framework; LoggerFinder giúp log từ JDK và thư viện dùng System.Logger đi vào cùng hệ thống log.
+`System.LoggerFinder` is the integration point for the Platform Logging API. It does not replace the logging facade the application already uses, nor does it configure the backend itself. Applications can continue logging business events through their framework's facade; `LoggerFinder` routes logs from the JDK and libraries using `System.Logger` into the same logging system.
 
-## 1. Platform Logging API giải quyết vấn đề gì?
+## 1. What Problem Does the Platform Logging API Solve?
 
-Trước Java 9, một thư viện hoặc lớp trong JDK muốn ghi log thường phải chọn một API cụ thể, chẳng hạn java.util.logging. Nếu ứng dụng dùng framework khác, log từ platform và log của ứng dụng có thể đi qua hai backend hoặc hai cấu hình riêng.
+Before Java 9, a library or JDK class that wanted to log typically had to choose a specific API, such as `java.util.logging`. If the application used a different framework, platform logs and application logs could go through two separate backends or configurations.
 
-JEP 264 đưa ra một API nhỏ, độc lập với backend:
+JEP 264 introduced a small, backend-independent API:
 
-- **System.Logger** định nghĩa các thao tác log tối thiểu.
-- **System.LoggerFinder** là service tạo logger cho từng tên và module.
-- **LoggerFinder provider** kết nối System.Logger với backend do ứng dụng chọn.
-- Backend chịu trách nhiệm lọc level, cấu hình output, format, lưu trữ và rotation.
+- **System.Logger** defines the minimal logging operations.
+- **System.LoggerFinder** is the service that creates loggers per name and module.
+- A **LoggerFinder provider** connects `System.Logger` to the backend chosen by the application.
+- The backend is responsible for level filtering, output configuration, formatting, storage, and rotation.
 
-Ví dụ, một thư viện dùng System.getLogger("com.example.http") không cần biết ứng dụng đang dùng JUL hay Log4j. Khi ứng dụng cài provider phù hợp, message từ thư viện có thể được chuyển đến backend đó.
+For example, a library using `System.getLogger("com.example.http")` does not need to know whether the application uses JUL or Log4j. When the application installs a suitable provider, messages from the library can be routed to that backend.
 
-Platform Logging API hướng đến nhu cầu log của Java platform và các thư viện. Nó không phải một framework đầy đủ thay thế mọi facade logging. Ứng dụng thường vẫn dùng API của backend đã chọn cho log nghiệp vụ, vì những API đó có thể cung cấp thêm marker, structured logging, context, configuration hoặc tích hợp riêng.
+The Platform Logging API targets the logging needs of the Java platform and libraries. It is not a full-featured framework replacing every logging facade. Applications typically still use their chosen backend's API for business logs, because those APIs can provide additional markers, structured logging, context, configuration, or specialized integrations.
 
-## 2. Quan hệ giữa System.getLogger(), LoggerFinder và backend
+## 2. Relationship Between System.getLogger(), LoggerFinder, and the Backend
 
-Luồng gọi điển hình:
+Typical call flow:
 
 ~~~text
 JDK class / library / application
@@ -41,48 +41,48 @@ JDK class / library / application
      Forwarding adapter
               |
               v
- JUL / SLF4J / Log4j 2 / backend khác
+ JUL / SLF4J / Log4j 2 / other backend
 ~~~
 
-System.getLogger(name) là điểm vào thông dụng. Runtime xác định module của caller và yêu cầu LoggerFinder tạo logger phù hợp với cặp tên và module đó.
+`System.getLogger(name)` is the common entry point. The runtime determines the caller's module and asks `LoggerFinder` to create a logger for that name-and-module pair.
 
-LoggerFinder trả về một đối tượng System.Logger. Logger có thể là adapter mỏng quanh logger của backend. Khi nhận lệnh log, adapter chuyển level, message, tham số, ResourceBundle và Throwable sang API backend.
+`LoggerFinder` returns a `System.Logger` object. The logger can be a thin adapter around a backend logger. When receiving a log call, the adapter forwards the level, message, parameters, `ResourceBundle`, and `Throwable` to the backend API.
 
-Có thể gọi trực tiếp System.LoggerFinder.getLoggerFinder() để lấy finder đang hoạt động. Lệnh này có thể kích hoạt việc nạp và khởi tạo logging system ngay lập tức. Trong code ứng dụng thông thường, hãy lấy logger bằng System.getLogger() và để runtime quản lý vòng đời khởi tạo.
+You can call `System.LoggerFinder.getLoggerFinder()` directly to obtain the active finder. This call can trigger immediate loading and initialization of the logging system. In ordinary application code, obtain loggers via `System.getLogger()` and let the runtime manage the initialization lifecycle.
 
-Một JVM chỉ có một LoggerFinder cấp hệ thống. Các module và thư viện trong cùng runtime dùng finder đã được chọn đó.
+A single JVM has one system-wide `LoggerFinder`. All modules and libraries in the same runtime use that selected finder.
 
-## 3. System.Logger và các mức log
+## 3. System.Logger and Log Levels
 
-System.Logger cung cấp bảy mức theo thứ tự severity tăng dần:
+`System.Logger` provides seven levels in ascending order of severity:
 
-| System.Logger.Level | Ý nghĩa thường dùng | java.util.logging.Level tương ứng |
+| System.Logger.Level | Common meaning | Corresponding java.util.logging.Level |
 |---|---|---|
-| ALL | Cho phép mọi mức | ALL |
-| TRACE | Thông tin chẩn đoán chi tiết | FINER |
-| DEBUG | Thông tin debug | FINE |
-| INFO | Thông tin vận hành | INFO |
-| WARNING | Tình huống cần chú ý | WARNING |
-| ERROR | Lỗi cần xử lý | SEVERE |
-| OFF | Tắt mọi mức | OFF |
+| ALL | Allow all levels | ALL |
+| TRACE | Detailed diagnostic information | FINER |
+| DEBUG | Debug information | FINE |
+| INFO | Operational information | INFO |
+| WARNING | Situation requiring attention | WARNING |
+| ERROR | Error requiring handling | SEVERE |
+| OFF | Disable all levels | OFF |
 
-Đây là mapping severity chính thức của JDK khi dùng java.util.logging. Provider chuyển sang backend khác phải tự định nghĩa mapping tương đương, bảo đảm severity không bị đảo thứ tự hoặc làm mất mức cần thiết.
+This is the official JDK severity mapping when using `java.util.logging`. A provider forwarding to another backend must define an equivalent mapping, ensuring severities are not reordered and required levels are not lost.
 
-Các thao tác chính của System.Logger:
+Main operations of `System.Logger`:
 
-- getName() trả về tên logger.
-- isLoggable(level) cho biết level hiện tại có được ghi hay không.
-- log(level, message) ghi message.
-- log(level, format, parameters) ghi message với tham số.
-- log(level, message, throwable) gắn exception vào log event.
-- log(level, supplier) tạo message theo kiểu lazy.
-- Hai overload nhận ResourceBundle hỗ trợ localization.
+- `getName()` returns the logger name.
+- `isLoggable(level)` indicates whether the current level is loggable.
+- `log(level, message)` logs a message.
+- `log(level, format, parameters)` logs a parameterized message.
+- `log(level, message, throwable)` attaches an exception to the log event.
+- `log(level, supplier)` lazily constructs a message.
+- Two overloads accepting `ResourceBundle` support localization.
 
-Các overload đơn giản là default method và cuối cùng chuyển về hai phương thức log có ResourceBundle. Provider thường chỉ cần triển khai hai phương thức log nền tảng, getName() và isLoggable().
+The simpler overloads are default methods that ultimately delegate to the two `log` methods accepting `ResourceBundle`. A provider usually only needs to implement the two core `log` methods, `getName()`, and `isLoggable()`.
 
-## 4. Message, tham số, localization và Supplier
+## 4. Messages, Parameters, Localization, and Supplier
 
-Overload nhận format và parameters của System.Logger dùng quy tắc **MessageFormat**, không dùng cú pháp printf.
+The `System.Logger` overload accepting `format` and `parameters` uses **MessageFormat** rules, not `printf` syntax.
 
 ~~~java
 System.Logger logger = System.getLogger("com.example.payment");
@@ -92,72 +92,72 @@ logger.log(System.Logger.Level.INFO,
         new Object[] {12, "A-102"});
 ~~~
 
-Khi chuyển tiếp sang backend, adapter nên giữ nguyên format và Object[] parameters nếu backend hỗ trợ message formatting. Không nên tự nối chuỗi hoặc format sớm nếu muốn backend thực hiện localization, formatting hoặc xử lý tham số theo cấu hình của nó.
+When forwarding to a backend, the adapter should preserve the `format` and `Object[]` parameters if the backend supports message formatting. Avoid eagerly concatenating or formatting strings if you want the backend to perform localization, formatting, or parameter handling according to its configuration.
 
-Nếu có ResourceBundle, message được xem là key trong bundle:
+If a `ResourceBundle` is present, the message is treated as a key in the bundle:
 
 ~~~java
 logger.log(System.Logger.Level.INFO, bundle,
         "payment.completed", new Object[] {paymentId});
 ~~~
 
-Provider phải chuyển ResourceBundle và parameters sang backend. Nếu bỏ bundle, backend sẽ không thể dịch key theo locale như mong đợi.
+The provider must pass both the `ResourceBundle` and `parameters` to the backend. Dropping the bundle prevents the backend from translating the key by locale as expected.
 
-System.LoggerFinder.getLocalizedLogger(name, bundle, module) mặc định gọi getLogger() rồi bọc logger để các lệnh log không truyền bundle sẽ dùng bundle đã cung cấp. Provider có thể override phương thức này nếu backend có cơ chế localization riêng. Supplier trả về một String đã được dựng sẵn mặc định không được xem như message key để dịch.
+`System.LoggerFinder.getLocalizedLogger(name, bundle, module)` by default calls `getLogger()` and wraps the logger so log calls without a bundle use the supplied bundle. A provider may override this method if the backend has its own localization mechanism. By default, a `Supplier` returning a pre-built `String` is not treated as a message key to translate.
 
-Supplier giúp tránh tạo message khi level đang bị tắt:
+`Supplier` avoids building messages when the level is disabled:
 
 ~~~java
 logger.log(System.Logger.Level.DEBUG,
         () -> buildExpensiveDiagnosticMessage());
 ~~~
 
-Default method chỉ gọi supplier nếu isLoggable(DEBUG) trả về true. Vì vậy, isLoggable() của adapter phải phản ánh đúng trạng thái backend. Nếu adapter trả true sai, công việc tạo message có thể xảy ra dù backend sẽ bỏ message.
+The default method calls the supplier only if `isLoggable(DEBUG)` returns `true`. Therefore, the adapter's `isLoggable()` must accurately reflect the backend's state. If the adapter erroneously returns `true`, message-building work can occur even though the backend will drop the message.
 
-## 5. LoggerFinder provider được nạp như thế nào?
+## 5. How Is a LoggerFinder Provider Loaded?
 
-Java Runtime duy trì một LoggerFinder duy nhất cho mỗi lần chạy JVM. Khi cần finder, runtime tìm provider tùy chỉnh bằng **ServiceLoader** với **system class loader**. Nếu không tìm thấy provider, runtime dùng implementation mặc định.
+The Java Runtime maintains a single `LoggerFinder` per JVM run. When a finder is needed, the runtime looks for a custom provider using **ServiceLoader** with the **system class loader**. If no provider is found, the runtime uses the default implementation.
 
-Implementation mặc định:
+Default implementation:
 
-- Nếu module java.logging có mặt, backend là java.util.logging.
-- Nếu java.logging không có mặt, runtime dùng simple logger ghi các message từ INFO trở lên ra System.err.
+- If the `java.logging` module is present, the backend is `java.util.logging`.
+- If the `java.logging` module is absent, the runtime uses a simple logger that writes messages of `INFO` and above to `System.err`.
 
-Logger được trả về không phải nơi cấu hình logging. Việc đặt level, handler, file output, formatter hoặc destination thuộc trách nhiệm backend. Với JUL, cấu hình bằng java.util.logging; với framework khác, dùng API hoặc cấu hình của framework đó.
+The returned logger is not the place to configure logging. Setting levels, handlers, file outputs, formatters, or destinations is the backend's responsibility. With JUL, configure via `java.util.logging`; with another framework, use that framework's API or configuration.
 
-Provider phải có constructor không tham số. Nên giữ constructor nhẹ, tránh khởi tạo kết nối, đọc file cấu hình lớn hoặc gọi logger khác trong constructor. Javadoc cảnh báo khởi tạo nặng có thể gây deadlock hoặc vòng lặp class loading khi service provider đang được tạo.
+The provider must have a no-arg constructor. Keep the constructor lightweight, avoiding opening connections, reading large configuration files, or calling other loggers inside the constructor. The Javadoc warns that heavy initialization can cause deadlocks or class loading cycles while the service provider is being instantiated.
 
-Không nên gọi System.getLogger() từ chính provider để ghi log nội bộ. Lệnh đó quay lại LoggerFinder đang khởi tạo và có thể tạo vòng lặp đệ quy. Provider cần dùng trực tiếp backend mà nó đang chuyển tiếp đến.
+Do not call `System.getLogger()` from inside the provider itself for internal logging. That call cycles back into the `LoggerFinder` being initialized and can create recursive loops. The provider should use the target backend it forwards to directly.
 
-## 6. Đăng ký provider trên class path
+## 6. Registering a Provider on the Class Path
 
-Với provider đóng gói trên class path, ServiceLoader cần một provider-configuration file trong thư mục META-INF/services.
+For a provider packaged on the class path, `ServiceLoader` requires a provider-configuration file in `META-INF/services`.
 
-Đường dẫn file phải dùng **binary name** của service type. Vì LoggerFinder là nested class của System, tên file có dấu dollar:
+The file path must use the **binary name** of the service type. Because `LoggerFinder` is a nested class of `System`, the file name contains a dollar sign:
 
 ~~~text
 META-INF/services/java.lang.System$LoggerFinder
 ~~~
 
-Nội dung file là tên đầy đủ của provider, mỗi provider một dòng. Với ví dụ trong bài:
+The file content is the fully qualified name of the provider, one provider per line. For the example in this article:
 
 ~~~text
 demo.logging.LoggerFinderDemo$Finder
 ~~~
 
-Đặt file trong resource directory của JAR, ví dụ:
+Place the file in the JAR's resources directory, for example:
 
 ~~~text
 src/main/resources/META-INF/services/java.lang.System$LoggerFinder
 ~~~
 
-JAR chứa provider phải nằm trên class path khi khởi chạy JVM và provider phải nhìn thấy được từ system class loader. Một provider chỉ được nạp bởi child class loader riêng của ứng dụng có thể không được phát hiện bởi cơ chế này.
+The JAR containing the provider must be on the class path at JVM startup, and the provider must be visible to the system class loader. A provider loaded only by an application-private child class loader may not be discovered by this mechanism.
 
-Trong một JVM, nên đóng gói một provider LoggerFinder được lựa chọn rõ ràng. Đừng dựa vào thứ tự không ổn định nếu nhiều JAR cùng khai báo các provider cạnh tranh.
+In a JVM, package a single, explicitly chosen `LoggerFinder` provider. Do not rely on unstable ordering if multiple JARs declare competing providers.
 
-## 7. Đăng ký provider trong named module
+## 7. Registering a Provider in a Named Module
 
-Nếu provider được đóng gói thành named module, khai báo service trong module-info.java:
+If the provider is packaged as a named module, declare the service in `module-info.java`:
 
 ~~~java
 module demo.logging.provider {
@@ -168,63 +168,63 @@ module demo.logging.provider {
 }
 ~~~
 
-Tên service trong module descriptor dùng tên Java source với dấu chấm giữa System và LoggerFinder. Tên provider là tên đầy đủ của class provider; nếu provider là nested class static thì dùng dấu chấm trong module descriptor.
+The service name in the module descriptor uses the Java source name with a dot between `System` and `LoggerFinder`. The provider name is the fully qualified name of the provider class; if the provider is a static nested class, use a dot in the module descriptor.
 
-Module chứa provider cần được resolve vào module layer khởi động để system class loader có thể phát hiện provider. Khi triển khai bằng module path, bảo đảm module provider nằm trong module graph lúc JVM khởi chạy.
+The module containing the provider must be resolved into the boot module layer so the system class loader can discover the provider. When deploying with the module path, ensure the provider module is in the module graph at JVM startup.
 
-Classpath service descriptor và module-info provides là hai cách đóng gói khác nhau. Chọn cách phù hợp với kiểu triển khai của ứng dụng.
+Classpath service descriptors and `module-info` `provides` are two different packaging approaches. Choose the one matching your application's deployment model.
 
-## 8. Vai trò của tham số Module
+## 8. Role of the Module Parameter
 
-Phương thức SPI có chữ ký:
+The SPI method has the signature:
 
 ~~~java
 System.Logger getLogger(String name, Module module)
 ~~~
 
-Tham số module là module của caller đã yêu cầu logger. Đây là thông tin quan trọng vì log từ JDK hoặc module hệ thống có thể cần cách xử lý khác log từ ứng dụng.
+The `module` parameter is the module of the caller that requested the logger. This information is important because logs from the JDK or system modules may require different handling than logs from the application.
 
-Provider có thể dùng module để:
+A provider can use `module` to:
 
-- Tách namespace backend theo module.
-- Gắn module name vào metadata của log event.
-- Áp dụng cấu hình hoặc routing riêng cho từng module.
-- Phân biệt log của platform với log của ứng dụng nếu backend hỗ trợ.
-- Giữ lại thông tin nguồn để phục vụ truy vết.
+- Separate backend namespaces by module.
+- Attach the module name to log event metadata.
+- Apply per-module configuration or routing.
+- Distinguish platform logs from application logs if the backend supports it.
+- Preserve source information for traceability.
 
-Module name chỉ là metadata định danh trong runtime. Không xem nó như một credential hoặc ranh giới phân quyền độc lập. Nếu backend cần kiểm soát quyền cấu hình hoặc truy cập log, chính backend phải thực thi policy đó.
+The module name is only an identifying metadata attribute at runtime. Do not treat it as an independent credential or authorization boundary. If the backend needs to enforce configuration permissions or log access control, the backend itself must enforce that policy.
 
-Ví dụ trong bài thêm module name vào backend logger name. Khi caller thuộc unnamed module, tên được gắn tiền tố ALL-UNNAMED; khi caller ở named module, tên module được dùng làm tiền tố.
+The example in this article prepends the module name to the backend logger name. When the caller belongs to an unnamed module, the name is prefixed with `ALL-UNNAMED`; when the caller is in a named module, the module name is used as the prefix.
 
-## 9. Thiết kế một dịch vụ chuyển tiếp đúng cách
+## 9. Designing a Forwarding Service Properly
 
-Một forwarding provider nên giữ adapter đơn giản và chuyển đầy đủ thông tin log sang backend.
+A forwarding provider should keep the adapter simple and pass complete log information to the backend.
 
-**Mapping level:** ánh xạ từng System.Logger.Level sang severity tương ứng của backend. Bảng mapping phải giữ thứ tự ALL, TRACE, DEBUG, INFO, WARNING, ERROR, OFF.
+**Level mapping:** Map each `System.Logger.Level` to the corresponding backend severity. The mapping table must preserve the ordering `ALL`, `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `OFF`.
 
-**isLoggable():** hỏi backend xem level có bật hay không. Default method của System.Logger dùng kết quả này để quyết định có gọi Supplier hay không.
+**isLoggable():** Query the backend to see whether the level is enabled. The default methods of `System.Logger` use this result to decide whether to invoke a `Supplier`.
 
-**Parameters:** giữ nguyên message format và mảng tham số. Với JUL, có thể dùng LogRecord.setParameters() để formatter xử lý.
+**Parameters:** Preserve the message format and parameter array. With JUL, you can use `LogRecord.setParameters()` so the formatter handles them.
 
-**ResourceBundle:** truyền bundle đến backend thay vì bỏ nó hoặc tự dịch bằng locale không đúng.
+**ResourceBundle:** Pass the bundle to the backend instead of dropping it or translating with an incorrect locale.
 
-**Throwable:** gắn Throwable vào trường exception của log event. Không chuyển exception thành một tham số chuỗi vì backend có thể cần stack trace và cause chain.
+**Throwable:** Attach the `Throwable` to the log event's exception field. Do not convert the exception into a string parameter because the backend may need the stack trace and cause chain.
 
-**Module context:** lưu module hoặc đưa module name vào backend logger/metadata. Không bỏ qua module một cách vô tình.
+**Module context:** Retain the module or include the module name in the backend logger or metadata. Do not inadvertently discard the module.
 
-**Thread safety:** logger adapter có thể được gọi đồng thời từ nhiều thread. Giữ adapter immutable và dùng backend có thread safety phù hợp.
+**Thread safety:** Logger adapters can be called concurrently from multiple threads. Keep the adapter immutable and use a backend with appropriate thread safety.
 
-**Lazy initialization:** constructor của finder nên nhẹ. Khởi tạo backend ở thời điểm thích hợp và tránh phụ thuộc vào việc logging đã sẵn sàng trong giai đoạn bootstrap.
+**Lazy initialization:** Keep the finder constructor lightweight. Initialize the backend at an appropriate time and avoid depending on logging already being ready during bootstrap.
 
-**Tránh vòng lặp:** bên trong provider, gọi API backend đích trực tiếp. Không gọi System.getLogger() hoặc lấy lại LoggerFinder để chuyển tiếp message.
+**Avoid loops:** Inside the provider, call the target backend API directly. Do not call `System.getLogger()` or re-fetch `LoggerFinder` to forward messages.
 
-**Source attribution:** System.Logger không truyền source class và method trong các overload log. Một backend có thể tự suy luận caller và nhìn thấy adapter là caller. Nếu cần source attribution chính xác, adapter phải dùng API chuyên biệt của backend hoặc cơ chế lấy caller có chủ đích, sau khi cân nhắc chi phí.
+**Source attribution:** `System.Logger` does not pass source class and method in its `log` overloads. A backend might infer the caller automatically and see the adapter as the caller. If accurate source attribution is required, the adapter must use a specialized backend API or deliberate caller-lookup mechanism, after weighing the cost.
 
-## 10. Ví dụ hoàn chỉnh: LoggerFinder chuyển tiếp sang JUL
+## 10. Complete Example: LoggerFinder Forwarding to JUL
 
-Ví dụ dưới đây triển khai một provider dùng java.util.logging làm backend. Provider dùng module name để tạo namespace backend, ánh xạ level, giữ ResourceBundle, parameters và Throwable.
+The following example implements a provider using `java.util.logging` as its backend. The provider uses the module name to build the backend namespace, maps levels, and preserves `ResourceBundle`, `parameters`, and `Throwable`.
 
-Đặt source tại:
+Place the source at:
 
 ~~~text
 src/main/java/demo/logging/LoggerFinderDemo.java
@@ -366,35 +366,35 @@ public class LoggerFinderDemo {
 }
 ~~~
 
-Class Finder là public static nested class và có constructor không tham số mặc định. Class JulSystemLogger triển khai hai overload log nền tảng cùng getName() và isLoggable(); các overload còn lại được System.Logger cung cấp dưới dạng default method.
+The `Finder` class is a `public static` nested class and has a default no-arg constructor. The `JulSystemLogger` class implements the two core `log` overloads along with `getName()` and `isLoggable()`; the remaining overloads are provided by `System.Logger` as default methods.
 
-## 11. Biên dịch, đăng ký và chạy ví dụ
+## 11. Compiling, Registering, and Running the Example
 
-Biên dịch source với Java 9 API:
+Compile the source targeting Java 9 APIs:
 
 ~~~bash
 javac --release 9 -d out src/main/java/demo/logging/LoggerFinderDemo.java
 ~~~
 
-Tạo service descriptor:
+Create the service descriptor:
 
 ~~~text
 out/META-INF/services/java.lang.System$LoggerFinder
 ~~~
 
-Nội dung file:
+File content:
 
 ~~~text
 demo.logging.LoggerFinderDemo$Finder
 ~~~
 
-Sau khi resource đã được copy vào thư mục out, chạy:
+After the resource has been copied into the `out` directory, run:
 
 ~~~bash
 java -cp out demo.logging.LoggerFinderDemo
 ~~~
 
-Kết quả stdout:
+`stdout` output:
 
 ~~~text
 finder: demo.logging.LoggerFinderDemo$Finder
@@ -406,20 +406,20 @@ FINE ALL-UNNAMED.demo lazy diagnostic
 supplier calls: 1
 ~~~
 
-Kết quả cho thấy:
+The output shows:
 
-- Runtime đã nạp Finder tùy chỉnh từ service descriptor.
-- INFO được ánh xạ sang JUL INFO.
-- DEBUG được ánh xạ sang JUL FINE.
-- ResourceBundle được dùng để dịch key connected thành connected to database.
-- Throwable vẫn được giữ trong LogRecord.
-- Supplier được gọi khi DEBUG đang bật.
+- The runtime loaded the custom `Finder` from the service descriptor.
+- `INFO` was mapped to JUL `INFO`.
+- `DEBUG` was mapped to JUL `FINE`.
+- `ResourceBundle` was used to translate key `connected` to `connected to database`.
+- `Throwable` was preserved on the `LogRecord`.
+- `Supplier` was invoked because `DEBUG` was enabled.
 
-Nếu chạy cùng provider trong named module, logger name ở backend sẽ có prefix là tên module thay vì ALL-UNNAMED. Ví dụ module demo.logging.provider tạo backend logger demo.logging.provider.demo.
+If running the same provider inside a named module, the backend logger name is prefixed with the module name instead of `ALL-UNNAMED`. For example, module `demo.logging.provider` creates backend logger `demo.logging.provider.demo`.
 
-## 12. Triển khai cùng named module
+## 12. Deploying with a Named Module
 
-Có thể dùng cùng source code nhưng thay service descriptor bằng module-info.java:
+You can use the same source code while replacing the service descriptor with `module-info.java`:
 
 ~~~java
 module demo.logging.provider {
@@ -430,7 +430,7 @@ module demo.logging.provider {
 }
 ~~~
 
-Biên dịch module:
+Compile the module:
 
 ~~~bash
 javac --release 9 -d out \
@@ -438,68 +438,68 @@ javac --release 9 -d out \
     src/main/java/demo/logging/LoggerFinderDemo.java
 ~~~
 
-Chạy module provider:
+Run the provider module:
 
 ~~~bash
 java --module-path out \
     -m demo.logging.provider/demo.logging.LoggerFinderDemo
 ~~~
 
-Trong module descriptor, provider được khai báo bằng tên Java source demo.logging.LoggerFinderDemo.Finder. Nếu đóng gói dạng JAR, module descriptor phải nằm ở root của modular JAR và module provider phải được resolve khi khởi chạy.
+In the module descriptor, the provider is declared using the Java source name `demo.logging.LoggerFinderDemo.Finder`. If packaged as a JAR, the module descriptor must be at the root of the modular JAR and the provider module must be resolved at startup.
 
-## 13. Khi nào cần provider tùy chỉnh?
+## 13. When Is a Custom Provider Needed?
 
-Nếu ứng dụng chỉ cần log của JDK qua java.util.logging, provider mặc định đã thực hiện việc chuyển tiếp đó khi module java.logging có mặt. Không cần tạo LoggerFinder mới chỉ để làm lại cùng một đường đi.
+If the application only needs JDK logs through `java.util.logging`, the default provider already performs that forwarding when the `java.logging` module is present. There is no need to write a new `LoggerFinder` just to repeat the same path.
 
-Provider tùy chỉnh hữu ích khi ứng dụng muốn:
+A custom provider is useful when an application wants to:
 
-- Chuyển log từ System.Logger sang SLF4J hoặc Log4j 2.
-- Gom log từ JDK, thư viện và framework vào một backend.
-- Áp dụng naming convention hoặc routing theo module.
-- Dùng cùng cấu hình level và destination cho log platform và log ứng dụng.
-- Bổ sung metadata của module hoặc context runtime vào log event.
+- Route logs from `System.Logger` to SLF4J or Log4j 2.
+- Consolidate logs from the JDK, libraries, and frameworks into a single backend.
+- Apply naming conventions or per-module routing.
+- Use the same level and destination configuration for platform logs and application logs.
+- Add module metadata or runtime context to log events.
 
-Trong triển khai thực tế, thay phần JulSystemLogger bằng adapter của backend mục tiêu. Không cần thay đổi code gọi System.getLogger() trong thư viện.
+In real implementations, replace `JulSystemLogger` with an adapter for the target backend. Code calling `System.getLogger()` in libraries does not need to change.
 
-Nếu backend có bridge JUL-to-SLF4J hoặc SLF4J-to-JUL, hãy kiểm tra hướng bridge để tránh vòng lặp. Ví dụ, provider chuyển System.Logger sang JUL, trong khi JUL handler lại chuyển về một facade gọi ngược System.Logger, có thể tạo vòng lặp ghi log. Chỉ thiết lập một hướng chuyển tiếp rõ ràng.
+If the backend has a JUL-to-SLF4J or SLF4J-to-JUL bridge, check the bridge direction to avoid loops. For example, a provider forwarding `System.Logger` to JUL while a JUL handler forwards back to a facade that calls `System.Logger` can create a logging loop. Establish a single, clear forwarding direction.
 
-## 14. Lỗi thường gặp và cách tránh
+## 14. Common Pitfalls and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt sai tên service descriptor | ServiceLoader không tìm thấy provider | Dùng chính xác META-INF/services/java.lang.System$LoggerFinder |
-| Dùng dấu chấm thay dấu dollar trong tên file service | Sai binary name của nested service type | Tên file dùng java.lang.System$LoggerFinder |
-| Provider không public hoặc không có constructor không tham số | ServiceLoader không thể khởi tạo provider | Dùng class public và constructor không tham số |
-| Đặt provider chỉ trong child class loader | System class loader không nhìn thấy provider | Đặt provider trên class path hoặc module path lúc khởi chạy |
-| Có nhiều provider cạnh tranh | Backend được chọn có thể không như dự kiến | Chỉ đóng gói một provider được chọn rõ ràng |
-| Khởi tạo backend nặng trong constructor | Có nguy cơ deadlock hoặc class loading cycle | Giữ constructor nhẹ và khởi tạo backend khi cần |
-| Gọi System.getLogger() bên trong provider | Có thể quay lại chính LoggerFinder và gây recursion | Gọi trực tiếp facade của backend |
-| Mapping level sai | DEBUG có thể bị nâng thành INFO hoặc ERROR bị hạ severity | Ánh xạ theo severity và kiểm thử từng mức |
-| isLoggable() không khớp backend | Supplier chạy thừa hoặc log bị mất | Lấy trạng thái từ backend và kiểm tra lại khi ghi |
-| Format message bằng printf | Placeholder không được xử lý theo MessageFormat | Dùng MessageFormat semantics hoặc để backend format |
-| Bỏ ResourceBundle hoặc parameters | Mất localization và dữ liệu format | Chuyển bundle cùng parameters sang backend |
-| Chuyển Throwable thành chuỗi | Mất exception object và stack trace | Đặt Throwable vào trường exception của log event |
-| Bỏ qua module parameter | Mất khả năng phân biệt nguồn log theo module | Giữ module trong logger namespace hoặc metadata |
-| Cấu hình qua System.Logger | API không cung cấp cấu hình backend tổng quát | Cấu hình qua API riêng của backend |
-| Dùng LoggerFinder làm facade nghiệp vụ duy nhất | Thiếu các tính năng riêng của framework | Dùng facade backend cho log nghiệp vụ, LoggerFinder cho Platform Logging API |
+| Wrong service descriptor filename | ServiceLoader cannot find the provider | Use exact `META-INF/services/java.lang.System$LoggerFinder` |
+| Using a dot instead of a dollar sign in the service filename | Wrong binary name for the nested service type | Filename must use `java.lang.System$LoggerFinder` |
+| Non-public provider or missing no-arg constructor | ServiceLoader cannot instantiate the provider | Make the class `public` with a no-arg constructor |
+| Placing the provider only in a child class loader | System class loader cannot see the provider | Place the provider on the class path or module path at startup |
+| Multiple competing providers | The selected backend may be unexpected | Package only one explicitly chosen provider |
+| Heavy backend initialization in the constructor | Risk of deadlock or class loading cycle | Keep constructor lightweight and initialize backend lazily as needed |
+| Calling System.getLogger() inside the provider | Can re-enter the same LoggerFinder and cause recursion | Call the backend's facade directly |
+| Incorrect level mapping | DEBUG may be promoted to INFO or ERROR downgraded | Map by severity and test every level |
+| isLoggable() disagrees with the backend | Supplier runs unnecessarily or logs are dropped | Query state from the backend and re-check when logging |
+| Formatting messages with printf | Placeholders are not processed per MessageFormat | Use MessageFormat semantics or let the backend format |
+| Dropping ResourceBundle or parameters | Loses localization and formatted data | Pass both bundle and parameters to the backend |
+| Converting Throwable to a string | Loses exception object and stack trace | Put Throwable in the log event's exception field |
+| Ignoring the module parameter | Loses ability to distinguish log sources by module | Keep module in logger namespace or metadata |
+| Configuring via System.Logger | The API provides no general backend configuration | Configure through the backend's own API |
+| Using LoggerFinder as the sole business facade | Missing framework-specific features | Use the backend facade for business logs, LoggerFinder for the Platform Logging API |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- System.Logger và System.LoggerFinder được giới thiệu trong Java 9 qua JEP 264.
-- LoggerFinder là service provider tạo System.Logger và nối nó với backend.
-- Mỗi JVM chỉ có một LoggerFinder cấp hệ thống.
-- Runtime tìm provider bằng ServiceLoader và system class loader; không tìm thấy thì dùng implementation mặc định.
-- Default backend là java.util.logging nếu module java.logging có mặt; nếu không, simple logger ghi INFO trở lên ra System.err.
-- Classpath provider dùng META-INF/services/java.lang.System$LoggerFinder; modular provider dùng provides java.lang.System.LoggerFinder with ...
-- getLogger(name, module) nhận module của caller; provider nên giữ context này.
-- Map level theo severity, giữ ResourceBundle, parameters và Throwable.
-- isLoggable() phải phản ánh backend để lazy Supplier hoạt động đúng.
-- Không gọi System.getLogger() từ bên trong provider và tránh khởi tạo nặng khi service được nạp.
-- Cấu hình logging thuộc backend; System.LoggerFinder không phải API cấu hình framework.
-- Dùng LoggerFinder để chuyển tiếp Platform Logging API; dùng facade của framework cho log nghiệp vụ.
-- Kiểm tra bridge direction để tránh vòng lặp giữa JUL, SLF4J và Log4j.
+- `System.Logger` and `System.LoggerFinder` were introduced in Java 9 via JEP 264.
+- `LoggerFinder` is the service provider that creates `System.Logger` instances and connects them to a backend.
+- Each JVM has only one system-wide `LoggerFinder`.
+- The runtime discovers providers via `ServiceLoader` and the system class loader; if none is found, it uses the default implementation.
+- The default backend is `java.util.logging` if the `java.logging` module is present; otherwise, a simple logger writes `INFO` and above to `System.err`.
+- Classpath providers use `META-INF/services/java.lang.System$LoggerFinder`; modular providers use `provides java.lang.System.LoggerFinder with ...`
+- `getLogger(name, module)` receives the caller's module; providers should preserve this context.
+- Map levels by severity, and preserve `ResourceBundle`, `parameters`, and `Throwable`.
+- `isLoggable()` must reflect the backend so lazy `Supplier` works properly.
+- Do not call `System.getLogger()` from inside the provider and avoid heavy initialization when the service is loaded.
+- Logging configuration belongs to the backend; `System.LoggerFinder` is not a framework configuration API.
+- Use `LoggerFinder` to forward the Platform Logging API; use the framework's facade for business logs.
+- Verify bridge direction to avoid loops between JUL, SLF4J, and Log4j.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 264 — Platform Logging API and Service](https://openjdk.org/jeps/264)
 - [System.LoggerFinder — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/System.LoggerFinder.html)

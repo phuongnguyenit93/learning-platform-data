@@ -1,30 +1,30 @@
-# Cấu trúc class file và các package java.lang.classfile
+# Class-File Structure and the java.lang.classfile Packages
 
-> **Chương:** Class-File API · **Module:** `JAVA_VERSION_JAVA24` · **Cập nhật:** 29/11/2026.  
-> Bài học giải thích định dạng nhị phân `.class` theo JVM Specification, cách bốn package thuộc `java.lang.classfile` ánh xạ định dạng đó thành các model, builder và transform, cùng ví dụ đọc, phân tích và tạo bytecode. Những kỹ thuật được chọn là **API chuẩn từ Java 24**, vẫn áp dụng với JDK hiện hành. Các cơ chế Java 24 khác như AOT, virtual threads và mật mã hậu lượng tử có phạm vi riêng, không phải thành phần của Class-File API.
+> **Chapter:** Class-File API · **Module:** `JAVA_VERSION_JAVA24` · **Updated:** 29/11/2026.  
+> This lesson explains the binary `.class` format according to the JVM Specification, how the four packages in `java.lang.classfile` map that format into models, builders, and transforms, along with examples of reading, analyzing, and generating bytecode. The selected techniques are **standard API since Java 24** and remain applicable on current JDKs. Other Java 24 mechanisms such as AOT, virtual threads, and post-quantum cryptography have their own scopes and are not part of the Class-File API.
 
-## 1. Từ JEP 484 đến API chuẩn còn sử dụng được
+## 1. From JEP 484 to a Still-Applicable Standard API
 
-**JEP 484 — Class-File API** được hoàn thiện thành **API chuẩn** trong **JDK 24** sau hai lần preview. Nó cung cấp một thư viện công khai để **đọc (parse), tạo (generate) và biến đổi (transform) class file** mà không cần dựa vào parser bytecode không được hỗ trợ của JDK.
+**JEP 484 — Class-File API** was finalized as a **standard API** in **JDK 24** after two previews. It provides a public library to **parse, generate, and transform class files** without relying on unsupported internal JDK bytecode parsers.
 
-| Phiên bản Java | Trạng thái Class-File API | Yêu cầu biên dịch và chạy |
+| Java Version | Class-File API Status | Compile and Runtime Requirements |
 | --- | --- | --- |
-| Java 22 — JEP 457 | Preview lần đầu | Theo quy định preview của Java 22 |
-| Java 23 — JEP 466 | Preview lần hai | Theo quy định preview của Java 23 |
-| **Java 24 — JEP 484** | **Final, API chuẩn trong `java.base`** | Dùng trực tiếp; **không** cần `--enable-preview` |
-| Java 25 và Java 27 | Tiếp tục cung cấp API chuẩn | Dùng trực tiếp với JDK phù hợp |
+| Java 22 — JEP 457 | First preview | Subject to Java 22 preview rules |
+| Java 23 — JEP 466 | Second preview | Subject to Java 23 preview rules |
+| **Java 24 — JEP 484** | **Final, standard API in `java.base`** | Use directly; `--enable-preview` **not** required |
+| Java 25 and Java 27 | Continues as a standard API | Use directly with an appropriate JDK |
 
-Nguồn: [Oracle, những thay đổi quan trọng của JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [Javadoc Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) và [Javadoc Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
+Sources: [Oracle, Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [Java 24 Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html), and [Java 27 Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
 
-**Giá trị sử dụng thực tế:** kiểm kê API và phụ thuộc trong tệp `.class`, phân tích mã đã biên dịch, xây công cụ kiểm tra trong CI, tạo lớp động có kiểm soát, biến đổi bytecode cho công cụ instrumentation hoặc xây phần mềm phân tích tĩnh. `javap -v` vẫn hữu ích để xem trực quan, nhưng Class-File API phù hợp hơn nếu chương trình cần **truy vấn và biến đổi có kiểu dữ liệu**.
+**Practical usage value:** inventorying APIs and dependencies in `.class` files, analyzing compiled code, building CI checks, controlled dynamic class generation, transforming bytecode for instrumentation tools, or building static analysis software. `javap -v` remains useful for visual inspection, but the Class-File API is better suited when a program needs **typed queries and transformations**.
 
-**Chọn JDK cho công việc mới:** Java 24 là bản **non-LTS** đã qua giai đoạn hỗ trợ thông thường vào cuối 2026. Có thể học cơ chế tại mốc Java 24, nhưng nên phát triển công cụ mới trên nhánh JDK đang được hỗ trợ, ví dụ **JDK 25 LTS**, đồng thời xác nhận phiên bản bytecode đầu vào/đầu ra tương ứng.
+**Choosing a JDK for new work:** Java 24 is a **non-LTS** release whose standard support window ended in late 2026. You can learn the mechanics at the Java 24 milestone, but new tools should be developed on a supported JDK branch, such as **JDK 25 LTS**, while verifying the corresponding input/output bytecode versions.
 
-## 2. Một file `.class` chứa gì?
+## 2. What Does a `.class` File Contain?
 
-Mỗi class file là một chuỗi byte biểu diễn **một class, interface hoặc module descriptor** theo [JVMS `4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html). JVM đọc các số nguyên nhiều byte theo thứ tự **big-endian**, và dùng đơn vị `u1`, `u2`, `u4` tương ứng 1, 2, 4 byte **không dấu**.
+Each class file is a stream of bytes representing **a class, interface, or module descriptor** per [JVMS §4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html). The JVM reads multi-byte integers in **big-endian** order and uses `u1`, `u2`, and `u4` units representing 1-, 2-, and 4-byte **unsigned** quantities.
 
-Cấu trúc ở mức khái quát:
+High-level structure:
 
 ```text
 ClassFile {
@@ -53,107 +53,107 @@ ClassFile {
 }
 ```
 
-**Không xem file `.class` như bản in tuần tự của mã Java.** Compiler có thể sinh các method tổng hợp, bridge method, constructor, metadata và instruction khác với cách trình bày trong source. Ngược lại, lớp `module-info.class` cũng có định dạng class file nhưng đại diện cho **module descriptor**, không có dạng lớp ứng dụng thông thường.
+**Do not treat a `.class` file as a line-by-line printout of Java source code.** The compiler may emit synthetic methods, bridge methods, constructors, metadata, and instructions that differ from how the source code is written. Conversely, `module-info.class` also uses the class-file format but represents a **module descriptor**, not a regular application class.
 
-### Ý nghĩa của các trường
+### Meaning of the Fields
 
-| Vị trí | Trường | Mục đích |
+| Position | Field | Purpose |
 | --- | --- | --- |
-| 0–3 | `magic` | Bốn byte đầu `CA FE BA BE` xác định định dạng |
-| 4–5 | `minor_version` | Phiên bản nhỏ; có thể đánh dấu preview |
-| 6–7 | `major_version` | Phiên bản class-file, ví dụ Java 24 là **68** |
-| Sau header | `constant_pool` | Bảng ký hiệu và hằng số: tên lớp, tên phương thức, descriptor, literal, dynamic constants |
-| Sau constant pool | `access_flags` | Thuộc tính như public, final, interface, abstract, module |
-| Kế tiếp | `this_class`, `super_class` | Chỉ mục đến constant pool mô tả chính lớp và superclass |
-| Kế tiếp | `interfaces` | Danh sách interface trực tiếp |
-| Kế tiếp | `fields` | Thông tin field và attributes của field |
-| Kế tiếp | `methods` | Method, descriptor, flags, attributes; có thể gồm bytecode trong `Code` |
-| Cuối | `attributes` | Metadata cấp class, ví dụ `SourceFile`, `Record`, `NestMembers`, annotations |
+| 0–3 | `magic` | First four bytes `CA FE BA BE` identifying the format |
+| 4–5 | `minor_version` | Minor version; can flag preview |
+| 6–7 | `major_version` | Class-file version, e.g., Java 24 is **68** |
+| After header | `constant_pool` | Symbol and constant table: class names, method names, descriptors, literals, dynamic constants |
+| After constant pool | `access_flags` | Properties such as public, final, interface, abstract, module |
+| Next | `this_class`, `super_class` | Indices into the constant pool describing this class and its superclass |
+| Next | `interfaces` | List of direct interfaces |
+| Next | `fields` | Field info and field attributes |
+| Next | `methods` | Methods, descriptors, flags, attributes; may include bytecode in `Code` |
+| End | `attributes` | Class-level metadata, e.g., `SourceFile`, `Record`, `NestMembers`, annotations |
 
-Các trường như `constant_pool_count`, `fields_count` là **số lượng thành phần**, không chỉ ra byte offset tùy ý. Mục nhập constant pool có độ dài khác nhau; riêng `CONSTANT_Long` và `CONSTANT_Double` chiếm **hai chỉ số** constant pool theo đặc tả. Vì vậy, `constant_pool_count - 1` là số *slot* địa chỉ, không đồng nghĩa số object constant pool có thể đếm trực tiếp.
+Fields such as `constant_pool_count` and `fields_count` are **element counts**, not arbitrary byte offsets. Constant pool entries have variable lengths; specifically, `CONSTANT_Long` and `CONSTANT_Double` occupy **two constant pool indices** per the specification. Therefore, `constant_pool_count - 1` is the number of addressable *slots*, not necessarily the directly countable number of constant pool objects.
 
-### Header Java 24 và preview
+### Java 24 Header and Preview
 
 ```text
-CA FE BA BE 00 00 00 44 ...     => magic đúng, minor 0,     major 68
-CA FE BA BE FF FF 00 44 ...     => magic đúng, minor 65535, major 68
+CA FE BA BE 00 00 00 44 ...     => valid magic, minor 0,     major 68
+CA FE BA BE FF FF 00 44 ...     => valid magic, minor 65535, major 68
 ```
 
-- **`68.0`** là class-file thông thường của Java 24 (hoặc output target `--release 24`).
-- **`68.65535`** là bytecode ràng buộc *preview features của Java 24*. Chỉ **JVM Java 24** được nạp nó khi bật `--enable-preview`; JVM Java 25 trở lên không được nạp ngay cả khi bật preview. Đây là quy tắc **định dạng class-file**, không phải chỉ thị để bật preview khi **sử dụng Class-File API**.
-- **`69.0`** là class-file Java 25; JVM Java 24 không hỗ trợ. Phiên bản **70** tương ứng Java 26, **71** tương ứng Java 27.
+- **`68.0`** is a regular Java 24 class file (or output targeting `--release 24`).
+- **`68.65535`** is bytecode bound to *Java 24 preview features*. Only a **Java 24 JVM** may load it with `--enable-preview` enabled; Java 25+ JVMs cannot load it even with preview enabled. This is a **class-file format rule**, not an instruction to enable preview when **using the Class-File API**.
+- **`69.0`** is a Java 25 class file; Java 24 JVMs do not support it. Version **70** corresponds to Java 26, and **71** to Java 27.
 
-Các số này có sẵn trong `ClassFile.JAVA_24_VERSION` (68) và `ClassFile.PREVIEW_MINOR_VERSION` (65535). Phân tích được `.class` bằng parser không có nghĩa JVM đích có thể thực thi nó; kiểm tra version, verifier, thư viện và runtime vẫn cần thực hiện riêng.
+These numbers are available in `ClassFile.JAVA_24_VERSION` (68) and `ClassFile.PREVIEW_MINOR_VERSION` (65535). Being able to parse a `.class` file does not mean the target JVM can execute it; version checks, verifier checks, libraries, and runtime testing still need to be performed separately.
 
-Nguồn: [JVMS 24 `4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [`ClassFile` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html).
+Sources: [JVMS 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [`ClassFile` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html).
 
-## 3. Bốn package tạo nên Class-File API
+## 3. The Four Packages Making Up the Class-File API
 
-Tất cả thuộc **module `java.base`**, là API công khai từ Java 24. Package cha và ba package con có vai trò rõ ràng:
+All belong to the **`java.base` module** and are public API as of Java 24. The parent package and three subpackages have clear responsibilities:
 
-| Package | Các kiểu tiêu biểu | Trách nhiệm |
+| Package | Representative Types | Responsibility |
 | --- | --- | --- |
-| **`java.lang.classfile`** | `ClassFile`, `ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `ClassBuilder`, `CodeBuilder`, `ClassTransform`, `Attributes` | Điểm vào, mô hình class/method, xây dựng và biến đổi |
-| **`java.lang.classfile.attribute`** | `SourceFileAttribute`, `CodeAttribute`, `RuntimeVisibleAnnotationsAttribute`, `RecordAttribute`, `ModuleAttribute`, `StackMapTableAttribute` | Mô hình của từng thuộc tính `attribute_info` |
-| **`java.lang.classfile.constantpool`** | `ConstantPool`, `ConstantPoolBuilder`, `ClassEntry`, `Utf8Entry`, `MethodRefEntry`, `NameAndTypeEntry`, `InvokeDynamicEntry` | Truy cập và xây dựng các entry của constant pool |
-| **`java.lang.classfile.instruction`** | `InvokeInstruction`, `FieldInstruction`, `BranchInstruction`, `ConstantInstruction`, `ReturnInstruction`, `ExceptionCatch` | Trình bày các bytecode instructions và một số pseudo-instructions trong method body |
+| **`java.lang.classfile`** | `ClassFile`, `ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `ClassBuilder`, `CodeBuilder`, `ClassTransform`, `Attributes` | Entry point, class/method models, building, and transforming |
+| **`java.lang.classfile.attribute`** | `SourceFileAttribute`, `CodeAttribute`, `RuntimeVisibleAnnotationsAttribute`, `RecordAttribute`, `ModuleAttribute`, `StackMapTableAttribute` | Models for individual `attribute_info` attributes |
+| **`java.lang.classfile.constantpool`** | `ConstantPool`, `ConstantPoolBuilder`, `ClassEntry`, `Utf8Entry`, `MethodRefEntry`, `NameAndTypeEntry`, `InvokeDynamicEntry` | Accessing and building constant pool entries |
+| **`java.lang.classfile.instruction`** | `InvokeInstruction`, `FieldInstruction`, `BranchInstruction`, `ConstantInstruction`, `ReturnInstruction`, `ExceptionCatch` | Representing bytecode instructions and certain pseudo-instructions inside a method body |
 
-Ngoài bốn package này, **`java.lang.constant`** (API công khai có sẵn từ Java 12) thường được sử dụng chung qua `ClassDesc`, `MethodTypeDesc`, `MethodHandleDesc` và các descriptor danh nghĩa. Chẳng hạn `ClassDesc.of("demo.Example")` là cách cung cấp tên class có cấu trúc và được xác thực trong lúc xây dựng, thay vì trực tiếp thao tác chuỗi mã hóa ở constant pool.
+Besides these four packages, **`java.lang.constant`** (public API available since Java 12) is commonly used alongside them via `ClassDesc`, `MethodTypeDesc`, `MethodHandleDesc`, and nominal descriptors. For example, `ClassDesc.of("demo.Example")` provides a structured and validated class name at build time rather than directly manipulating encoded strings in the constant pool.
 
-`java.lang.constant` **không phải package con của `java.lang.classfile`**. Phân biệt điều này để đọc đúng Javadoc và khai báo import.
+`java.lang.constant` is **not a subpackage of `java.lang.classfile`**. Keep this distinction in mind when reading Javadocs and declaring imports.
 
-### Quan hệ giữa định dạng nhị phân và mô hình API
+### Relationship Between Binary Format and API Model
 
 ```mermaid
 flowchart TD
-    A["Bytes của .class theo JVMS `4"] --> B["ClassFile.of().parse(bytes / Path)"]
-    B --> C["ClassModel (thông tin class)"]
+    A["Bytes of .class per JVMS §4"] --> B["ClassFile.of().parse(bytes / Path)"]
+    B --> C["ClassModel (class information)"]
     C --> D["FieldModel"]
     C --> E["MethodModel"]
-    C --> F["Attributes cấp class"]
+    C --> F["Class-level Attributes"]
     C --> G["ConstantPool"]
-    E --> H["CodeModel qua Code attribute"]
-    E --> I["Attributes cấp method"]
-    D --> J["Attributes cấp field"]
+    E --> H["CodeModel via Code attribute"]
+    E --> I["Method-level Attributes"]
+    D --> J["Field-level Attributes"]
     H --> K["CodeElement / Instruction"]
-    H --> L["Attributes và pseudo-instruction"]
+    H --> L["Attributes and pseudo-instructions"]
     G --> M["PoolEntry / ClassEntry / Utf8Entry ..."]
 ```
 
-Cấu trúc cây cho phép công cụ chỉ đọc một phần cần thiết: muốn lấy tên phương thức thì không phải giải mã mọi bytecode; muốn tìm chỗ gọi phương thức thì đi sâu vào `CodeModel`.
+The tree structure lets tools read only the needed parts: getting method names does not require decoding every bytecode instruction; finding method calls only requires descending into `CodeModel`.
 
-## 4. Điểm vào: `ClassFile`, `ClassModel` và duyệt theo tầng
+## 4. Entry Point: `ClassFile`, `ClassModel`, and Layered Traversal
 
-Từ Java 24 trở đi, bắt đầu với `ClassFile.of()`. Context này cung cấp:
+From Java 24 onward, start with `ClassFile.of()`. This context provides:
 
-- **`parse(byte[])` và `parse(Path)`** → `ClassModel`.
-- **`build(ClassDesc, builderLambda)`** hoặc `buildTo(...)` → tạo class file mới.
-- **`transformClass(ClassModel, ClassTransform)`** → tạo bytes sau biến đổi.
-- **`verify(ClassModel)`, `verify(byte[])`, `verify(Path)`** → danh sách lỗi xác minh; rỗng khi không phát hiện lỗi.
-- **`withOptions(...)`** → điều chỉnh chính sách parse/write/transform khi có nhu cầu.
+- **`parse(byte[])` and `parse(Path)`** → `ClassModel`.
+- **`build(ClassDesc, builderLambda)`** or `buildTo(...)` → creates a new class file.
+- **`transformClass(ClassModel, ClassTransform)`** → produces bytes after transformation.
+- **`verify(ClassModel)`, `verify(byte[])`, `verify(Path)`** → list of verification errors; empty when no errors are detected.
+- **`withOptions(...)`** → customizes parse/write/transform policies when needed.
 
-Một `ClassModel` có thể được truy cập theo hai cách:
+A `ClassModel` can be accessed in two ways:
 
-**Truy cập chọn lọc** bằng `thisClass()`, `majorVersion()`, `minorVersion()`, `flags()`, `interfaces()`, `fields()`, `methods()`, `attributes()`, `constantPool()`.
+**Selective access** via `thisClass()`, `majorVersion()`, `minorVersion()`, `flags()`, `interfaces()`, `fields()`, `methods()`, `attributes()`, `constantPool()`.
 
-**Duyệt các phần tử** qua interface `Iterable<ClassElement>`, ví dụ dùng `for (ClassElement element : model)` rồi phân nhánh `instanceof FieldModel`, `MethodModel`... Tương tự, `MethodModel` là tập các `MethodElement`; `CodeModel` là tập `CodeElement` theo đúng thứ tự bytecode.
+**Element traversal** via the `Iterable<ClassElement>` interface, e.g., using `for (ClassElement element : model)` and branching on `instanceof FieldModel`, `MethodModel`, etc. Similarly, `MethodModel` is a collection of `MethodElement`; `CodeModel` is a sequence of `CodeElement` in exact bytecode order.
 
-### Mô hình bất biến, giải mã lười
+### Immutable Model, Lazy Decoding
 
-Javadoc mô tả `ClassModel` là **mô hình bất biến (immutable)**, nhưng nhiều phần được **parse theo nhu cầu (lazy)**. Điều này có hai hệ quả quan trọng:
+The Javadoc describes `ClassModel` as an **immutable model**, yet many parts are **lazily parsed**. This has two important consequences:
 
-1. Đọc tên phương thức thường không buộc API giải mã mọi instruction; phù hợp việc quét nhiều file trong CI.
-2. Tệp hỏng có thể khiến **`IllegalArgumentException` xuất hiện lúc gọi accessor**, không nhất thiết ngay khi gọi `parse`. Javadoc cũng cảnh báo **model lazy có thể không thread-safe**; đừng chia sẻ cùng model và truy cập song song không kiểm soát chỉ vì interface bất biến.
+1. Reading method names usually does not force the API to decode every instruction; this suits scanning many files in CI.
+2. Malformed files can cause **`IllegalArgumentException` to be thrown when calling an accessor**, not necessarily when `parse` is called. The Javadoc also warns that **lazy models may not be thread-safe**; do not share the same model across uncontrolled concurrent accesses merely because its interface is immutable.
 
-Đối với đầu vào không tin cậy, nên giới hạn kích thước tệp, xử lý exception tại đường đọc dữ liệu và phân tích trong môi trường không thực thi code. Parse **không phải `ClassLoader.defineClass`**, không tự chạy `main`, constructor hay static initializer của lớp đang khảo sát.
+For untrusted inputs, limit file sizes, handle exceptions along the data-reading path, and analyze in an environment that does not execute code. Parsing **is not `ClassLoader.defineClass`**, and does not run `main`, constructors, or static initializers of the inspected class.
 
-Nguồn: [package `java.lang.classfile` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html).
+Sources: [package `java.lang.classfile` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html).
 
-## 5. Thực hành: đọc cấu trúc và tìm lệnh gọi từ `.class`
+## 5. Practice: Reading Structure and Finding Calls from `.class`
 
-### 5.1. Tạo một lớp đơn giản làm đầu vào
+### 5.1. Creating a Simple Class as Input
 
-Tạo `DemoTarget.java`:
+Create `DemoTarget.java`:
 
 ```java
 public class DemoTarget {
@@ -169,7 +169,7 @@ public class DemoTarget {
 }
 ```
 
-Biên dịch bằng **javac JDK 24 hoặc mới hơn**:
+Compile using **javac JDK 24 or newer**:
 
 ```text
 java -version
@@ -178,11 +178,11 @@ javac --release 24 -d out DemoTarget.java
 javap -v out/DemoTarget.class
 ```
 
-`javap -v` dùng để đối chiếu trực quan: thấy `major version: 68`, `minor version: 0`, constant pool, fields, methods và instructions. Nếu dùng JDK 25+, `--release 24` giới hạn class-file target và API ở mốc Java 24; không đồng nghĩa runtime mặc định của hệ thống là Java 24.
+`javap -v` is for visual comparison: you will see `major version: 68`, `minor version: 0`, constant pool, fields, methods, and instructions. When using JDK 25+, `--release 24` restricts the class-file target and API to the Java 24 milestone; it does not mean the system's default runtime is Java 24.
 
-### 5.2. Đọc bằng API chuẩn
+### 5.2. Reading with the Standard API
 
-Tạo `InspectClassFile.java`:
+Create `InspectClassFile.java`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -196,7 +196,7 @@ import java.nio.file.Path;
 public class InspectClassFile {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Dùng: java InspectClassFile path/to/X.class");
+            throw new IllegalArgumentException("Usage: java InspectClassFile path/to/X.class");
         }
 
         var api = ClassFile.of();
@@ -207,7 +207,7 @@ public class InspectClassFile {
                 model.majorVersion(), model.minorVersion());
 
         if (model.minorVersion() == ClassFile.PREVIEW_MINOR_VERSION) {
-            System.out.println("Cảnh báo: class phụ thuộc preview của release này");
+            System.out.println("Warning: class depends on preview features of this release");
         }
 
         for (FieldModel field : model.fields()) {
@@ -236,14 +236,14 @@ public class InspectClassFile {
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 javac --release 24 InspectClassFile.java
 java InspectClassFile out/DemoTarget.class
 ```
 
-Ví dụ output (thứ tự chi tiết do compiler quyết định):
+Example output (exact ordering is determined by the compiler):
 
 ```text
 Class: DemoTarget
@@ -256,58 +256,58 @@ Method: plus (I)I
 Verification errors: 0
 ```
 
-`MethodModel.code()` trả `Optional<CodeModel>` vì phương thức **abstract/native** không có method body `Code`. Lệnh `InvokeInstruction` mô hình hóa các lời gọi thường như `invokestatic`, `invokevirtual` và `invokespecial`; **`invokedynamic` có model riêng**, nên công cụ tìm toàn bộ lời gọi phải xử lý thêm `InvokeDynamicInstruction` và bootstrap metadata tùy mục đích.
+`MethodModel.code()` returns `Optional<CodeModel>` because **abstract/native** methods have no `Code` method body. `InvokeInstruction` models ordinary calls such as `invokestatic`, `invokevirtual`, and `invokespecial`; **`invokedynamic` has its own model**, so a tool searching for all calls must also handle `InvokeDynamicInstruction` and bootstrap metadata depending on its purpose.
 
-Phép quét trên kiểm kê **lệnh gọi có trong bytecode**, không suy ra lệnh nào thực sự chạy tại runtime và cũng chưa bao gồm các loại phụ thuộc như kiểu tham số, annotation hay reflection.
+The scan above inventories **calls present in bytecode**; it does not deduce which calls actually execute at runtime, nor does it include dependencies such as parameter types, annotations, or reflection.
 
-## 6. Constant pool: lưu cấu trúc thay vì tự tính chỉ mục
+## 6. Constant Pool: Storing Structure Instead of Computing Indices Manually
 
-Constant pool không phải một `Map<String,Object>` tự do. Các entry theo JVMS có **tag và quan hệ tham chiếu**:
+The constant pool is not a free-form `Map<String,Object>`. Entries per JVMS have **tags and reference relationships**:
 
-| Nhóm entry | Ví dụ | Ý nghĩa |
+| Entry Group | Example | Meaning |
 | --- | --- | --- |
-| `Utf8Entry` | `"DemoTarget"`, `"plus"`, `"(I)I"` | Chuỗi tên và descriptor mã hóa trong class file |
-| `ClassEntry` | `java/lang/Object` | Mô tả loại tham chiếu trong class file |
-| `NameAndTypeEntry` | `plus:(I)I` | Tên và kiểu của field/method |
-| `MethodRefEntry`, `FieldRefEntry` | `Math.addExact:(II)I` | Tham chiếu tượng trưng đến thành viên |
-| `IntegerEntry`, `StringEntry`... | Hằng literal | Dữ liệu dùng trong code hoặc metadata |
-| `MethodHandleEntry`, `MethodTypeEntry`, `InvokeDynamicEntry`, `ConstantDynamicEntry` | Dynamic linking | Hỗ trợ lambda, dynamic call site và dynamic constants |
+| `Utf8Entry` | `"DemoTarget"`, `"plus"`, `"(I)I"` | Names and descriptors encoded in the class file |
+| `ClassEntry` | `java/lang/Object` | Reference type description in the class file |
+| `NameAndTypeEntry` | `plus:(I)I` | Name and type of a field/method |
+| `MethodRefEntry`, `FieldRefEntry` | `Math.addExact:(II)I` | Symbolic reference to a member |
+| `IntegerEntry`, `StringEntry`... | Literal constants | Data used in code or metadata |
+| `MethodHandleEntry`, `MethodTypeEntry`, `InvokeDynamicEntry`, `ConstantDynamicEntry` | Dynamic linking | Supports lambdas, dynamic call sites, and dynamic constants |
 
-Ví dụ descriptor phương thức `(II)I` có **hai tham số `int` và kết quả `int`**, còn `(I)V` có một tham số `int` và trả `void`. `Ljava/lang/String;` chỉ reference type `String`; `[I` là mảng `int[]`. Đây là **JVM descriptor**, không phải cú pháp khai báo generic Java; kiểu generic thường được mô tả thêm bởi attribute `Signature`.
+For example, the method descriptor `(II)I` has **two `int` parameters and an `int` return**, while `(I)V` takes one `int` parameter and returns `void`. `Ljava/lang/String;` denotes the reference type `String`; `[I` is an `int[]` array. These are **JVM descriptors**, not Java generic declaration syntax; generic types are usually described separately by the `Signature` attribute.
 
-Các interface như `ClassEntry`, `MethodRefEntry` có thể trả về **symbolic descriptor**; ví dụ `call.owner().asSymbol()` là `ClassDesc`. Nên ưu tiên truy cập qua model và `ClassDesc`/`MethodTypeDesc`. Khi tạo file mới, builder có khả năng tạo hoặc tái sử dụng entry phù hợp trong `ConstantPoolBuilder`; thường không cần người dùng tự đặt chỉ số constant pool.
+Interfaces like `ClassEntry` and `MethodRefEntry` can return a **symbolic descriptor**; for example, `call.owner().asSymbol()` is a `ClassDesc`. Prefer accessing via models and `ClassDesc`/`MethodTypeDesc`. When creating new files, the builder can create or reuse appropriate entries in `ConstantPoolBuilder`; users generally do not need to assign constant pool indices manually.
 
-### Đọc có chọn lọc để tiết kiệm chi phí
+### Selective Reading to Save Overhead
 
-`Utf8Entry.equalsString("work")` có thể so sánh theo tên **mà không cần luôn chuyển entry sang String**. Với công cụ quét rất nhiều class:
+`Utf8Entry.equalsString("work")` can compare by name **without always converting the entry to a String**. For tools scanning many classes:
 
 ```java
-// Giả sử method là một MethodModel đã lấy từ ClassModel.
+// Assume method is a MethodModel obtained from ClassModel.
 boolean isStaticWork =
         (method.flags().flagsMask() & ClassFile.ACC_STATIC) != 0
         && method.methodName().equalsString("work");
 ```
 
-Ưu tiên kiểm tra access flags trước, rồi kiểm tra tên, sau đó mới đọc sâu hơn. Tuy vậy, **constant pool malformed có thể phát sinh exception khi được truy cập lazy**, vì thế cần xử lý dữ liệu lỗi theo chính sách kiểm tra của công cụ.
+Prefer checking access flags first, then checking the name, and only then reading deeper. However, a **malformed constant pool can throw an exception when accessed lazily**, so invalid data must be handled according to the tool's validation policy.
 
-Nguồn: [package `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html), [JVMS `4.4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.4).
+Sources: [package `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html), [JVMS §4.4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.4).
 
-## 7. Attributes: nơi lưu annotations, records, modules và metadata
+## 7. Attributes: Where Annotations, Records, Modules, and Metadata Live
 
-Bên cạnh các trường cấu trúc, `attribute_info` bổ sung thông tin ở cấp **class**, **field**, **method**, **Code** và một số thành phần lồng bên trong. Các ví dụ quan trọng hiện nay:
+Besides structural fields, `attribute_info` provides additional information at the **class**, **field**, **method**, **Code**, and certain nested levels. Important examples today:
 
-| Attribute | Vị trí / ý nghĩa | Kiểu API |
+| Attribute | Location / Meaning | API Type |
 | --- | --- | --- |
-| `Code` | Body bytecode của method không abstract/native | `CodeAttribute`; duyệt dưới dạng `CodeModel` |
-| `SourceFile` | Tên tệp source khi compiler có cung cấp | `SourceFileAttribute` |
-| `RuntimeVisibleAnnotations` | Annotation có thể đọc được ở runtime | `RuntimeVisibleAnnotationsAttribute` |
-| `Signature` | Chữ ký generic bổ sung bên cạnh JVM descriptor | `SignatureAttribute` |
-| `Record` | Thành phần record | `RecordAttribute` |
-| `PermittedSubclasses` | Lớp con được phép của sealed class | `PermittedSubclassesAttribute` |
-| `Module` | Metadata module trong `module-info.class` | `ModuleAttribute` |
-| `StackMapTable` | Thông tin frame hỗ trợ xác minh bytecode | `StackMapTableAttribute` |
+| `Code` | Bytecode body of non-abstract/non-native methods | `CodeAttribute`; traversed as `CodeModel` |
+| `SourceFile` | Source file name when provided by the compiler | `SourceFileAttribute` |
+| `RuntimeVisibleAnnotations` | Annotations readable at runtime | `RuntimeVisibleAnnotationsAttribute` |
+| `Signature` | Generic signature supplementing the JVM descriptor | `SignatureAttribute` |
+| `Record` | Record components | `RecordAttribute` |
+| `PermittedSubclasses` | Permitted subclasses of a sealed class | `PermittedSubclassesAttribute` |
+| `Module` | Module metadata in `module-info.class` | `ModuleAttribute` |
+| `StackMapTable` | Frame information supporting bytecode verification | `StackMapTableAttribute` |
 
-Đọc một attribute cụ thể qua `AttributedElement.findAttribute(...)` cùng mapper từ `Attributes`:
+Read a specific attribute via `AttributedElement.findAttribute(...)` with a mapper from `Attributes`:
 
 ```java
 import java.lang.classfile.Attributes;
@@ -325,26 +325,26 @@ public class ReadSourceFile {
 }
 ```
 
-`SourceFile` là metadata **không bắt buộc**; không tìm thấy thì `Optional` rỗng. Với annotations, records, sealed classes và modules, áp dụng mô hình tương tự bằng **mapper đúng loại** của `Attributes` và kiểu attribute chuyên biệt.
+`SourceFile` is **optional** metadata; if absent, the `Optional` is empty. For annotations, records, sealed classes, and modules, apply the same pattern using the **appropriate mapper** from `Attributes` and the corresponding specialized attribute type.
 
-**Cẩn trọng khi biến đổi:** không phải mọi attribute đều có thể giữ nguyên khi bytecode hoặc constant pool thay đổi. Một số attribute chứa offset code, chỉ số constant pool, labels hoặc cấu trúc liên hệ; phải chọn chính sách giữ/bỏ/tái tạo metadata dựa trên hợp đồng của API. `BootstrapMethodsAttribute` và `StackMapTableAttribute` có những cách xử lý đặc biệt, không nên giả định luôn xuất hiện dưới dạng phần tử thông thường khi duyệt cây.
+**Caution during transformation:** not every attribute can be kept verbatim when bytecode or the constant pool changes. Some attributes contain code offsets, constant pool indices, labels, or relational structures; you must choose a keep/drop/regenerate policy based on the API contract. `BootstrapMethodsAttribute` and `StackMapTableAttribute` have special handling and should not be assumed to always appear as ordinary elements during tree traversal.
 
-Nguồn: [`java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html), [`Attributes`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Attributes.html).
+Sources: [`java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html), [`Attributes`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Attributes.html).
 
-## 8. Instructions: nơi mô hình hóa các lệnh JVM thật sự
+## 8. Instructions: Where Real JVM Instructions Are Modeled
 
-`MethodModel` mô tả một method; khi method có code, `CodeModel` mô tả dãy **`CodeElement`**. Trong đó có instruction thực và **pseudo-instruction** hỗ trợ labels, line numbers, exception handlers hoặc thông tin gỡ lỗi.
+`MethodModel` describes a method; when a method has code, `CodeModel` describes a sequence of **`CodeElement`**. These include real instructions and **pseudo-instructions** supporting labels, line numbers, exception handlers, or debug info.
 
-| Kiểu trong `instruction` | Dạng bytecode | Công dụng |
+| Type in `instruction` | Bytecode Form | Purpose |
 | --- | --- | --- |
-| `InvokeInstruction` | `invokestatic`, `invokevirtual`, `invokeinterface`, `invokespecial` | Phân tích lời gọi phương thức trực tiếp |
-| `FieldInstruction` | `getfield`, `putfield`, `getstatic`, `putstatic` | Phân tích truy cập field |
-| `BranchInstruction` | Nhảy có điều kiện/không điều kiện | Mô hình nhánh, thường tham chiếu `Label` |
-| `ConstantInstruction` | `ldc` hoặc tải hằng dạng opcode | Phân tích literal trong code |
-| `ReturnInstruction` | `ireturn`, `areturn`, `return`... | Kết thúc method |
-| `ExceptionCatch`, `LabelTarget`, `LineNumber` | Pseudo-instructions / metadata | Mô hình vùng bắt exception, điểm nhảy, mapping dòng |
+| `InvokeInstruction` | `invokestatic`, `invokevirtual`, `invokeinterface`, `invokespecial` | Analyzing direct method calls |
+| `FieldInstruction` | `getfield`, `putfield`, `getstatic`, `putstatic` | Analyzing field accesses |
+| `BranchInstruction` | Conditional/unconditional jumps | Modeling branches, typically referencing a `Label` |
+| `ConstantInstruction` | `ldc` or opcode constant loads | Analyzing literals in code |
+| `ReturnInstruction` | `ireturn`, `areturn`, `return`... | Method termination |
+| `ExceptionCatch`, `LabelTarget`, `LineNumber` | Pseudo-instructions / metadata | Modeling catch regions, jump targets, line mappings |
 
-Ví dụ duyệt instruction theo loại:
+Example iterating instructions by type:
 
 ```java
 method.code().ifPresent(code -> {
@@ -357,15 +357,15 @@ method.code().ifPresent(code -> {
 });
 ```
 
-Đây là **đọc** mã bytecode. Việc thay instruction cần đi qua **`CodeBuilder` và transform phù hợp** để duy trì cấu trúc hợp lệ. Không chèn/xóa vài byte theo offset tùy ý, vì có thể làm sai branch targets, exception tables, stack maps, constant pool hoặc các attribute tham chiếu vị trí.
+This is **reading** bytecode. Replacing instructions must go through **`CodeBuilder` and appropriate transforms** to preserve valid structure. Do not insert or delete raw bytes at arbitrary offsets, as doing so can break branch targets, exception tables, stack maps, constant pool references, or position-dependent attributes.
 
-Nguồn: [`java.lang.classfile.instruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html), [`CodeModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html).
+Sources: [`java.lang.classfile.instruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html), [`CodeModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html).
 
-## 9. Tạo class file bằng builder thay cho tự ghép bytes
+## 9. Generating Class Files with Builders Instead of Assembling Bytes
 
-Class-File API có builder cho class, field, method và code. Ví dụ dưới đây **tạo một class chỉ có static method** trả 42, không cần thao tác trực tiếp constant pool; dùng trong công cụ sinh code/bytecode.
+The Class-File API provides builders for classes, fields, methods, and code. The example below **creates a class containing only a static method** returning 42, without directly manipulating the constant pool; useful in code/bytecode generation tools.
 
-Tạo `GenerateAnswer.java`:
+Create `GenerateAnswer.java`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -392,14 +392,14 @@ public class GenerateAnswer {
 
         var errors = ClassFile.of().verify(bytes);
         if (!errors.isEmpty()) {
-            throw new IllegalStateException("Class không hợp lệ: " + errors);
+            throw new IllegalStateException("Invalid class: " + errors);
         }
-        System.out.println("Đã ghi: " + output);
+        System.out.println("Wrote: " + output);
     }
 }
 ```
 
-Biên dịch và chạy trên **JDK 24** (hoặc JDK mới hơn có API):
+Compile and run on **JDK 24** (or a newer JDK that provides the API):
 
 ```text
 javac --release 24 GenerateAnswer.java
@@ -407,15 +407,15 @@ java GenerateAnswer
 javap -verbose -classpath out demo.Answer
 ```
 
-`MethodTypeDesc.ofDescriptor("()I")` nghĩa là phương thức **không tham số trả về `int`**. `bipush(42)` đẩy số 42 lên operand stack; `ireturn()` trả về `int`. Kết quả có method `public static int answer()`. Ví dụ tối giản chủ ý không thêm constructor instance; nếu cần khởi tạo instance, phải xây thêm constructor hợp lệ.
+`MethodTypeDesc.ofDescriptor("()I")` means a **zero-argument method returning `int`**. `bipush(42)` pushes the number 42 onto the operand stack; `ireturn()` returns an `int`. The result has the method `public static int answer()`. This minimal example intentionally omits an instance constructor; if instance instantiation is needed, a valid constructor must also be built.
 
-**Phiên bản output:** mặc định builder nhắm class-file version phù hợp với **JDK đang chạy công cụ sinh bytecode**, không tự động theo `--release` đã dùng để biên dịch công cụ. Nếu chạy `GenerateAnswer` bằng JDK 27, cần **kiểm tra `major/minor`** của file được tạo; đừng mặc định nó là `68` chỉ vì chương trình generator từng được compile với `--release 24`. Khi công cụ cần xuất bytecode cho Java cũ, phải cấu hình version rõ ràng qua API tương ứng, chỉ sử dụng instruction/attribute được JVM đích hỗ trợ và kiểm thử tương thích.
+**Output version:** by default, the builder targets the class-file version matching the **JDK running the bytecode generator**, not automatically the `--release` used to compile the generator tool. If running `GenerateAnswer` on JDK 27, **check the `major/minor`** of the generated file; do not assume it is `68` just because the generator program was compiled with `--release 24`. When a tool needs to emit bytecode for an older Java version, configure the version explicitly via the corresponding API, use only instructions/attributes supported by the target JVM, and test compatibility.
 
-Nguồn: [`ClassFile.build`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassBuilder.html), [`CodeBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html).
+Sources: [`ClassFile.build`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassBuilder.html), [`CodeBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html).
 
-## 10. Biến đổi class file bằng `ClassTransform`
+## 10. Transforming Class Files with `ClassTransform`
 
-Với tác vụ thay đổi bytecode, tạo `ClassModel` rồi áp một `ClassTransform`. Ví dụ phục vụ kiểm thử: **xóa các method có tên bắt đầu bằng `debug`**, giữ các thành phần khác. Đây là thao tác **sinh ra bản sao mới**; không ghi đè vào file input.
+For bytecode modification tasks, create a `ClassModel` and apply a `ClassTransform`. Example for testing: **remove methods named `debugInternal`**, keeping other elements. This operation **produces a new copy**; it does not overwrite the input file.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -428,7 +428,7 @@ public class RemoveDebugMethods {
     public static void main(String[] args) throws Exception {
         if (args.length != 2) {
             throw new IllegalArgumentException(
-                    "Dùng: java RemoveDebugMethods input.class output.class");
+                    "Usage: java RemoveDebugMethods input.class output.class");
         }
 
         var api = ClassFile.of();
@@ -441,7 +441,7 @@ public class RemoveDebugMethods {
 
         var errors = api.verify(updated);
         if (!errors.isEmpty()) {
-            throw new IllegalStateException("Verification lỗi: " + errors);
+            throw new IllegalStateException("Verification error: " + errors);
         }
 
         Path output = Path.of(args[1]);
@@ -459,86 +459,86 @@ java RemoveDebugMethods out/DemoTarget.class out/DemoTargetCopy.class
 javap -p out/DemoTargetCopy.class
 ```
 
-Vì `DemoTarget` không có method `debugInternal`, bản sao trên **không mất method nào**; đây là cách kiểm tra thao tác transform an toàn trước khi áp dụng lên lớp thử nghiệm có method `debugInternal`. Nếu thử với class khác, phải xem lại cả **quan hệ gọi**: xóa method đang được phương thức khác tham chiếu có thể dẫn đến `NoSuchMethodError` tại runtime. `verify` kiểm tra điều kiện class-file, không chứng minh ứng dụng giữ nguyên hành vi hay tương thích binary với mọi thư viện.
+Because `DemoTarget` does not have a `debugInternal` method, the copy above **loses no methods**; this is a safe way to test the transform operation before applying it to a test class that has `debugInternal`. When testing with other classes, you must also review **call relationships**: deleting a method referenced by another method can lead to `NoSuchMethodError` at runtime. `verify` checks class-file conditions, not that the application preserves behavior or binary compatibility with all libraries.
 
-`ClassTransform.dropping(...)` chỉ áp dụng cho **ClassElement**; muốn thay phần bên trong method body, dùng **`MethodTransform`/`CodeTransform`** và factory `ClassTransform.transformingMethodBodies(...)` khi phù hợp. `ClassTransform.andThen(...)` hỗ trợ phối hợp nhiều bước thay đổi.
+`ClassTransform.dropping(...)` applies only to **ClassElement**; to change inside a method body, use **`MethodTransform`/`CodeTransform`** and the `ClassTransform.transformingMethodBodies(...)` factory when appropriate. `ClassTransform.andThen(...)` supports composing multiple transformation steps.
 
-### Ba chính sách rất quan trọng khi transform
+### Three Very Important Policies When Transforming
 
-1. **Constant pool sharing:** mặc định có thể tận dụng pool của file gốc để giảm công việc; nếu bỏ rất nhiều thành phần, có thể cân nhắc chính sách tái tạo pool. Không mặc định file biến đổi sẽ có constant pool giống hệt hoặc giữ thứ tự entry cũ.
-2. **Attributes chưa hiểu rõ:** cần biết chính sách giữ/bỏ khi biến đổi, bởi dữ liệu tham chiếu offset hoặc pool có thể thành sai. Có thể cấu hình `ClassFile.AttributesProcessingOption`; trường hợp custom attribute cần mapper đúng hợp đồng.
-3. **Stack maps, branch labels, frame computation:** builder có công cụ hỗ trợ, nhưng vẫn cần class hierarchy resolver thích hợp khi tham chiếu class không có trên system class loader; sau khi sinh, dùng verifier và kiểm thử nạp lớp trên runtime đích.
+1. **Constant pool sharing:** by default, the original file's pool can be reused to reduce work; if many elements are dropped, consider a pool-rebuilding policy. Do not assume the transformed file will have an identical constant pool or preserve old entry ordering.
+2. **Unrecognized attributes:** you must know the keep/drop policy during transformation, because data referencing offsets or the pool can become invalid. You can configure `ClassFile.AttributesProcessingOption`; custom attributes require a contract-compliant mapper.
+3. **Stack maps, branch labels, frame computation:** builders have supporting facilities, but an appropriate class hierarchy resolver is still needed when referencing classes not on the system class loader; after generation, use the verifier and test class loading on the target runtime.
 
-Nguồn: [`ClassTransform` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html), [package guide — transforming classfiles](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html).
+Sources: [`ClassTransform` Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html), [package guide — transforming classfiles](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html).
 
-## 11. Lựa chọn công cụ: `javap`, Class-File API hay thư viện bên ngoài?
+## 11. Choosing a Tool: `javap`, Class-File API, or External Libraries?
 
-| Nhu cầu | Công cụ phù hợp | Vì sao |
+| Need | Suitable Tool | Why |
 | --- | --- | --- |
-| Muốn xem nội dung một `.class` khi gỡ lỗi | `javap -v`, `javap -c` | Nhanh, sẵn có trong JDK |
-| Muốn duyệt nhiều class và kiểm tra tên/descriptor/instruction bằng code Java | **Class-File API** | API chuẩn, typed model, lazy parse |
-| Muốn tạo hoặc transform class file trong ứng dụng cần bảo trì dài hạn | **Class-File API** | Builder và transform công khai từ JDK 24 |
-| Ứng dụng phải chạy và biên dịch bằng JDK 21 | Thư viện bytecode công khai hỗ trợ Java 21 hoặc nâng JDK | Java 21 **chưa có** `java.lang.classfile` |
-| Phải kiểm tra chất lượng class sinh ra | `ClassFile.verify` + kiểm thử JVM đích | Verifier là bước cần, chưa đủ để xác nhận mọi hành vi |
-| Cần làm việc với JAR nhiều lớp | Duyệt từng `.class` trong ZIP/JAR, xét multi-release entries | JAR không có một major/minor duy nhất |
+| Quickly inspect a `.class` file while debugging | `javap -v`, `javap -c` | Fast, built into the JDK |
+| Traverse many classes and check names/descriptors/instructions in Java code | **Class-File API** | Standard API, typed model, lazy parsing |
+| Generate or transform class files in an application requiring long-term maintenance | **Class-File API** | Public builders and transforms since JDK 24 |
+| Application must compile and run on JDK 21 | Public bytecode library supporting Java 21 or upgrade JDK | Java 21 **does not have** `java.lang.classfile` |
+| Must verify quality of generated classes | `ClassFile.verify` + target JVM tests | Verifier is a necessary step, not sufficient to confirm all behaviors |
+| Need to work with multi-class JARs | Iterate `.class` entries in ZIP/JAR, accounting for multi-release entries | A JAR does not have a single major/minor version |
 
-**Không xây giải pháp mới dựa vào `jdk.internal.org.objectweb.asm` hay các package `jdk.internal.*`.** Đây là thành phần nội bộ không được bảo đảm làm public API ổn định. Đồng thời, Class-File API không có mục tiêu thay `java.lang.reflect` để tương tác với **đối tượng/lớp đã nạp**; hai API giải quyết hai nhu cầu khác nhau.
+**Do not build new solutions on `jdk.internal.org.objectweb.asm` or `jdk.internal.*` packages.** These are internal components with no public API stability guarantee. At the same time, the Class-File API is not intended to replace `java.lang.reflect` for interacting with **already-loaded objects/classes**; the two APIs solve different problems.
 
-### Build và triển khai
+### Build and Deployment
 
-- **Maven:** dùng JDK 24+ cho compiler/toolchain; đặt `maven.compiler.release=24` nếu sản phẩm cần gọi API này và mức triển khai tối thiểu là Java 24. Đừng bật preview chỉ vì dùng Class-File API.
-- **Gradle:** dùng Java toolchain hỗ trợ Java 24+, cấu hình `options.release.set(24)` khi nhắm Java 24. Kiểm tra bản Gradle phù hợp JDK chạy daemon; [Gradle compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) là nguồn xác nhận.
-- **CI:** ghi nhận cả **JDK thực thi công cụ**, **major/minor đầu vào**, **major/minor đầu ra**, policy preview, checksum artifact, runtime tối thiểu để chạy class sinh ra.
-- **Module system:** `java.lang.classfile` thuộc `java.base`, không cần thêm module incubator hoặc JVM flag `--add-exports` để gọi API công khai; ứng dụng module có thể `requires java.base;` nhưng mặc định đã đọc `java.base`.
+- **Maven:** use JDK 24+ for the compiler/toolchain; set `maven.compiler.release=24` if the product calls this API and the minimum deployment level is Java 24. Do not enable preview just for using the Class-File API.
+- **Gradle:** use a Java toolchain supporting Java 24+, configure `options.release.set(24)` when targeting Java 24. Check Gradle version compatibility with the JDK running the daemon; the [Gradle compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) is the authoritative reference.
+- **CI:** record the **JDK executing the tool**, **input major/minor**, **output major/minor**, preview policy, artifact checksums, and minimum runtime required to execute generated classes.
+- **Module system:** `java.lang.classfile` belongs to `java.base`, requiring no incubator modules or `--add-exports` JVM flags to call the public API; modular applications may specify `requires java.base;` though `java.base` is read by default.
 
-## 12. Kiểm thử và sự cố cần nhận diện
+## 12. Testing and Issues to Recognize
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Situation | Symptom | How to Handle |
 | --- | --- | --- |
-| Biên dịch bằng JDK 21 | `package java.lang.classfile does not exist` | Chọn compiler/toolchain Java 24 trở lên |
-| File đầu vào có major mới hơn parser đang hỗ trợ | `IllegalArgumentException` khi parse/accessor | Chạy công cụ bằng JDK biết định dạng class-file tương ứng |
-| File dùng preview của Java 24 | `major=68, minor=65535` | Phân tích header được, nhưng chạy lớp phải đúng JVM 24 với `--enable-preview` |
-| Tệp malformed | Parse hoặc accessor ném lỗi | Bắt exception, ghi tên nguồn, giới hạn phạm vi quét |
-| Method thiếu `Code` | `MethodModel.code()` rỗng | Bình thường với abstract/native method; xử lý `Optional` |
-| Transform bị sai branch/stack map | `verify` báo lỗi hoặc JVM từ chối nạp | Xem lại labels, bytecode, descriptor, hierarchy resolver |
-| Transform làm mất method vẫn được gọi | Runtime `NoSuchMethodError` | Kiểm tra ABI và test tích hợp; verifier không thay thế kiểm tra phụ thuộc |
-| Chạy bằng JDK 27 tạo ra class cao hơn dự kiến | `javap -v` cho major lớn hơn 68 | Cấu hình class-file target rõ ràng, kiểm tra output chứ không suy từ compiler target của tool |
-| Phân tích `module-info.class` như lớp thông thường | Thiếu superclass/method như mong đợi | Dùng `ClassModel.isModuleInfo()`, xử lý `ModuleAttribute` |
+| Compiling with JDK 21 | `package java.lang.classfile does not exist` | Select a Java 24 or higher compiler/toolchain |
+| Input file has major version newer than parser supports | `IllegalArgumentException` during parse/accessor | Run the tool on a JDK that understands that class-file format |
+| File uses Java 24 preview | `major=68, minor=65535` | Header can be parsed, but running the class requires the exact JVM 24 with `--enable-preview` |
+| Malformed file | Parse or accessor throws an error | Catch exceptions, log source name, bound scanning scope |
+| Method missing `Code` | `MethodModel.code()` is empty | Normal for abstract/native methods; handle the `Optional` |
+| Transform breaks branches/stack maps | `verify` reports errors or JVM rejects loading | Review labels, bytecode, descriptors, hierarchy resolver |
+| Transform drops a method still being called | Runtime `NoSuchMethodError` | Check ABI and integration tests; verifier does not replace dependency checks |
+| Running on JDK 27 generates classes higher than expected | `javap -v` shows major greater than 68 | Explicitly configure class-file target, inspect output rather than assuming from tool compiler target |
+| Parsing `module-info.class` as a regular class | Missing expected superclass/methods | Use `ClassModel.isModuleInfo()`, handle `ModuleAttribute` |
 
-### Ma trận test đề xuất
+### Recommended Test Matrix
 
-- [ ] Class Java 24 thông thường `68.0`: parse, liệt kê field/method, verify.
-- [ ] Class có metadata `SourceFile`, `Signature`, record, sealed class hoặc annotation.
-- [ ] Method abstract/native không có `Code`; method thông thường có `Code`.
-- [ ] Bytecode với `invokestatic`, `invokevirtual`, `invokedynamic` và dynamic constants.
-- [ ] Class Java 24 preview `68.65535` nếu công cụ cần nhận diện chính sách preview.
-- [ ] Class bị cắt ngắn, index constant pool sai hoặc descriptor malformed; không được khiến pipeline xử lý mất kiểm soát.
-- [ ] Transform giữ nguyên và transform bỏ/đổi element; kiểm tra verifier, metadata và liên kết runtime.
-- [ ] JAR thường và **multi-release JAR**: chọn biến thể class tương ứng phiên bản Java đích.
-- [ ] Chạy thử trên **JDK thực tế sẽ dùng**; phân biệt thành công parse với thành công nạp/thực thi.
+- [ ] Standard Java 24 class `68.0`: parse, list fields/methods, verify.
+- [ ] Class with `SourceFile`, `Signature`, record, sealed class, or annotation metadata.
+- [ ] Abstract/native methods without `Code`; regular methods with `Code`.
+- [ ] Bytecode with `invokestatic`, `invokevirtual`, `invokedynamic`, and dynamic constants.
+- [ ] Java 24 preview class `68.65535` if the tool needs to recognize preview policies.
+- [ ] Truncated class, invalid constant pool index, or malformed descriptor; must not cause the processing pipeline to lose control.
+- [ ] Pass-through transform and element-dropping/modifying transform; check verifier, metadata, and runtime linkage.
+- [ ] Regular JAR and **multi-release JAR**: select the class variant matching the target Java version.
+- [ ] Test execution on the **actual JDK that will be used**; distinguish successful parsing from successful loading/execution.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-**1. Vì sao Class-File API trong JDK 24 không cần `--enable-preview`?** Vì JEP 484 đã **final** ở Java 24; yêu cầu preview thuộc hai mốc JDK 22/23 trước đó.
+**1. Why does the Class-File API in JDK 24 not require `--enable-preview`?** Because JEP 484 became **final** in Java 24; the preview requirement belonged to the earlier JDK 22/23 milestones.
 
-**2. `ClassModel` và `ClassBuilder` khác nhau như thế nào?** `ClassModel` là mô hình đọc bất biến/lazy của file class; `ClassBuilder` nhận các phần tử để sinh class-file mới. `ClassTransform` nối luồng đọc và ghi.
+**2. How do `ClassModel` and `ClassBuilder` differ?** `ClassModel` is an immutable/lazy read model of a class file; `ClassBuilder` accepts elements to generate a new class file. `ClassTransform` connects the read and write streams.
 
-**3. Vì sao `constant_pool_count - 1` không đơn giản là số entry Java objects?** Constant pool là cấu trúc nhị phân có chỉ số, `Long`/`Double` dùng hai slot theo JVM Specification; entry còn có thể được giải mã theo nhu cầu.
+**3. Why is `constant_pool_count - 1` not simply the count of Java entry objects?** The constant pool is an indexed binary structure where `Long`/`Double` take two slots per the JVM Specification; entries may also be decoded on demand.
 
-**4. Class-file `68.65535` có chạy trên JVM Java 27 nếu bật preview không?** Không. Preview bytecode gắn với **đúng release** đã biên dịch, tức Java 24 trong ví dụ này.
+**4. Will a `68.65535` class file run on a Java 27 JVM if preview is enabled?** No. Preview bytecode is tied to the **exact release** it was compiled for, namely Java 24 in this example.
 
-**5. `ClassFile.verify(bytes)` trả danh sách rỗng có nghĩa lớp an toàn và tương thích hoàn toàn không?** Không. Vẫn phải kiểm tra phụ thuộc, hành vi nghiệp vụ, class hierarchy, module/classpath, khả năng nạp và điều kiện bảo mật.
+**5. Does `ClassFile.verify(bytes)` returning an empty list mean the class is safe and fully compatible?** No. You still must verify dependencies, business behavior, class hierarchy, module/classpath, loadability, and security conditions.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [JVMS Java 24 — `4.1 The ClassFile Structure`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [`4.4 Constant Pool`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.4), [`4.7 Attributes`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7): đặc tả định dạng bytecode.
-2. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): xác nhận Class-File API là API chuẩn từ JEP 484.
-3. [Javadoc Java 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): tài liệu package với ví dụ parse, build, transform.
-4. [Javadoc Java 24 — `java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html): mô hình attribute.
-5. [Javadoc Java 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): constant pool và cơ chế parse lazy.
-6. [Javadoc Java 24 — `java.lang.classfile.instruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html): các interface mô hình bytecode.
-7. [Javadoc Java 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [`ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html): phương thức parse/build/verify/transform.
-8. [Javadoc Java 27 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): xác nhận các package tiếp tục là public API đến mốc cuối 2026.
-9. [JEP 484 — Class-File API](https://openjdk.org/jeps/484): mốc chuẩn hóa; [JEP 457](https://openjdk.org/jeps/457) và [JEP 466](https://openjdk.org/jeps/466) là lịch sử preview trước Java 24.
+1. [JVMS Java 24 — `4.1 The ClassFile Structure`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [`4.4 Constant Pool`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.4), [`4.7 Attributes`](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.7): bytecode format specification.
+2. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): confirms Class-File API as a standard API from JEP 484.
+3. [Javadoc Java 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): package documentation with parse, build, and transform examples.
+4. [Javadoc Java 24 — `java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html): attribute models.
+5. [Javadoc Java 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): constant pool and lazy parsing mechanism.
+6. [Javadoc Java 24 — `java.lang.classfile.instruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html): bytecode model interfaces.
+7. [Javadoc Java 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [`ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html): parse/build/verify/transform methods.
+8. [Javadoc Java 27 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): confirms the packages remain public API as of late 2026.
+9. [JEP 484 — Class-File API](https://openjdk.org/jeps/484): standardization milestone; [JEP 457](https://openjdk.org/jeps/457) and [JEP 466](https://openjdk.org/jeps/466) cover preview history prior to Java 24.
 
-> **Nguyên tắc áp dụng:** Class-file là cấu trúc nhị phân được quy định bởi JVM Specification; bốn package `java.lang.classfile` cung cấp các model, builders và transforms để thao tác bằng API chuẩn. Khi xây công cụ mới, chọn JDK còn được cập nhật, kiểm tra **version và tính hợp lệ của bytecode đầu ra**, đồng thời giữ kiểm thử runtime và khả năng tương thích của ứng dụng trong quy trình phát hành.
+> **Guiding principle:** A class file is a binary structure defined by the JVM Specification; the four `java.lang.classfile` packages provide models, builders, and transforms to manipulate it via a standard API. When building new tools, choose a still-maintained JDK, check the **version and validity of output bytecode**, and keep runtime testing and application compatibility checks in your release workflow.

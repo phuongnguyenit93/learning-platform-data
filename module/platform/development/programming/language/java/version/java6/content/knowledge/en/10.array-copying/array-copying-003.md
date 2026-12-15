@@ -1,48 +1,48 @@
-# Giá trị đệm khi mảng kết quả dài hơn dữ liệu nguồn
+# Padding Values When the Resulting Array Is Longer Than the Source Data
 
-## 1. Phần đệm xuất hiện để làm gì?
+## 1. Why Does Padding Appear?
 
-Khi yêu cầu một bản sao dài hơn phần dữ liệu có thể lấy từ nguồn, các phương thức `Arrays.copyOf` và `Arrays.copyOfRange` vẫn có thể tạo mảng với độ dài được yêu cầu. Những ô không có phần tử nguồn tương ứng được điền **giá trị đệm (padding)** theo kiểu phần tử.
+When you request a copy that is longer than the data available from the source, `Arrays.copyOf` and `Arrays.copyOfRange` can still create an array of the requested length. Slots without a corresponding source element are filled with **padding values** according to the element type.
 
-Ví dụ, từ hai số `[6, 9]`, tạo bản sao dài 5 cho kết quả:
+For example, from two numbers `[6, 9]`, creating a copy of length 5 gives:
 
 ```text
-Chỉ số kết quả:    0   1   2   3   4
-Giá trị:          6   9   0   0   0
-Nguồn dữ liệu:    sao chép | phần đệm
+Result index:  0   1   2   3   4
+Value:         6   9   0   0   0
+Data origin:   copied  | padding
 ```
 
-Phần đệm giúp đáp ứng hình dạng của kết quả, chẳng hạn một khối dữ liệu có độ dài cố định. Tuy nhiên, nó không tạo thêm dữ liệu nghiệp vụ. Ba số 0 ở cuối không tự có nghĩa là ba lần đo có giá trị bằng 0.
+Padding satisfies the shape of the result, such as a fixed-length data block. However, it does not create additional business data. Three trailing zeros do not automatically mean three measurements equal to 0.
 
-Bài này tập trung vào cách nhận biết, dự đoán và xử lý phần đệm. Các API được minh họa vẫn áp dụng trong Java hiện đại; chương trình chạy bằng Java 17+.
+This lesson focuses on how to recognize, predict, and handle padding. The APIs illustrated still apply in modern Java; the programs run on Java 17+.
 
-## 2. Giá trị được điền phụ thuộc vào kiểu phần tử
+## 2. The Filled Value Depends on the Element Type
 
-Các ô mới nhận giá trị mặc định tương ứng với kiểu phần tử của mảng:
+New slots receive the default value corresponding to the array's element type:
 
-| Mảng kết quả | Giá trị đệm | Điều không nên suy diễn |
+| Resulting array | Padding value | What not to infer |
 | --- | --- | --- |
-| `byte[]`, `short[]`, `int[]` | Số nguyên `0` | Không mặc nhiên là mã “không có dữ liệu” |
-| `long[]` | `0L` | Không phải dấu thời gian đặc biệt do API chọn |
-| `float[]` | `0.0f` | Không phải `NaN` |
-| `double[]` | `0.0d` | Không phải giá trị trung bình hoặc nội suy |
-| `boolean[]` | `false` | Không tự biểu thị “chưa xác định” |
-| `char[]` | Ký tự mã 0, `'\u0000'` | Khác `'0'` và khác dấu cách |
-| Mảng tham chiếu như `String[]`, `Integer[]`, `Object[]` | `null` | Không tự tạo một đối tượng mới |
-| `int[][]` | `null` ở các ô mới của mảng ngoài | Không tự tạo một hàng `int[]` |
+| `byte[]`, `short[]`, `int[]` | Integer `0` | Do not assume it is a "no data" code |
+| `long[]` | `0L` | Not a special timestamp chosen by the API |
+| `float[]` | `0.0f` | Not `NaN` |
+| `double[]` | `0.0d` | Not an average or interpolated value |
+| `boolean[]` | `false` | Does not automatically mean "undetermined" |
+| `char[]` | Character with code 0, `'\u0000'` | Different from `'0'` and different from a space |
+| Reference arrays such as `String[]`, `Integer[]`, `Object[]` | `null` | Does not automatically create a new object |
+| `int[][]` | `null` in new slots of the outer array | Does not automatically create an `int[]` row |
 
-Đây là các giá trị khởi tạo mặc định của phần tử mảng Java, theo [JLS §4.12.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.5). Quy tắc đệm cụ thể của các phương thức sao chép được mô tả trong [tài liệu Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
+These are the default initialization values of Java array elements, per [JLS §4.12.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.5). Specific padding rules of the copy methods are described in the [Arrays documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html).
 
-Hai cặp dễ nhầm:
+Two easily confused pairs:
 
-- `int[]` có phần đệm là số 0, nhưng `Integer[]` có phần đệm là `null`. Việc kiểu `Integer` có thể tự động mở hộp thành `int` không làm thay đổi quy tắc khởi tạo.
-- `char[]` có ký tự mã 0, trong khi `Character[]` có `null` ở các ô đệm. Ký tự mã 0 có thể khó nhìn khi in trực tiếp, nên nên kiểm tra mã số của nó.
+- `int[]` pads with the number 0, whereas `Integer[]` pads with `null`. The fact that `Integer` can unbox to `int` does not change the initialization rule.
+- `char[]` has character code 0, while `Character[]` has `null` in padded slots. The code-0 character can be hard to see when printed directly, so inspect its numeric code.
 
-Mảng mới không chứa dữ liệu bộ nhớ chưa khởi tạo mà chương trình được phép đọc tùy ý. Các ô đệm có giá trị được xác định bởi ngôn ngữ và hợp đồng phương thức.
+New arrays do not contain uninitialized memory that the program is allowed to read arbitrarily. Padded slots have values defined by the language and the method contract.
 
-## 3. Ví dụ chạy đầy đủ với nhiều kiểu dữ liệu
+## 3. Complete Runnable Example with Multiple Data Types
 
-Lưu thành `ArrayPaddingDefaultsDemo.java`:
+Save as `ArrayPaddingDefaultsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -80,7 +80,7 @@ public class ArrayPaddingDefaultsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac ArrayPaddingDefaultsDemo.java
@@ -101,54 +101,54 @@ nested arrays: [[7, 8], null, null]
 cannot unbox padding null
 ```
 
-Dòng `int value = boxed[1];` minh họa lỗi mở hộp tự động từ `null`. Trong mã ứng dụng, nên biết phạm vi dữ liệu hợp lệ hoặc kiểm tra `null` trước, thay vì dùng ngoại lệ như một vòng lặp xử lý thông thường.
+The line `int value = boxed[1];` illustrates an auto-unboxing error from `null`. In application code, know the valid data range or check for `null` beforehand instead of using exceptions as normal control flow.
 
-Với `rows`, chỉ mảng ngoài dài thêm. Gọi `rows[1][0]` ngay lúc này sẽ gây `NullPointerException`, vì `rows[1]` chưa phải một mảng hàng.
+With `rows`, only the outer array grows longer. Calling `rows[1][0]` right now will cause a `NullPointerException`, because `rows[1]` is not yet a row array.
 
-## 4. Tính đúng phần đệm của copyOf
+## 4. Computing the Exact Padding of copyOf
 
-Với:
+With:
 
 ```java
 int[] result = Arrays.copyOf(source, newLength);
 ```
 
-Đây là đoạn minh họa, giả sử nguồn khác `null` và `newLength >= 0`.
+This is an illustrative snippet, assuming the source is non-`null` and `newLength >= 0`.
 
-Có thể tính:
-
-```text
-Số phần tử được sao chép = min(source.length, newLength)
-Số ô đệm                = newLength - số phần tử được sao chép
-Chỉ số bắt đầu phần đệm  = số phần tử được sao chép
-```
-
-Ví dụ, nguồn dài 2 và kết quả dài 5:
+You can compute:
 
 ```text
-Sao chép:  min(2, 5) = 2 phần tử
-Phần đệm:  5 - 2 = 3 ô
-Vị trí đệm trong kết quả: [2, 5)
+Copied element count   = min(source.length, newLength)
+Padding slot count     = newLength - copied element count
+Padding start index    = copied element count
 ```
 
-Ký hiệu `[2, 5)` nghĩa là gồm chỉ số 2, 3, 4; không gồm chỉ số 5.
+For example, source length 2 and result length 5:
 
-Nếu kết quả bằng hoặc ngắn hơn nguồn, không có phần đệm. Khi đó, phương thức chỉ giữ đủ số phần tử đầu cần thiết. Với một mảng nguồn rỗng hợp lệ và độ dài kết quả dương, toàn bộ kết quả là phần đệm.
+```text
+Copied:   min(2, 5) = 2 elements
+Padding:  5 - 2 = 3 slots
+Padding positions in result: [2, 5)
+```
 
-Nguồn `null` khác với nguồn rỗng. Không thể dùng `copyOf` với nguồn `null` rồi mong phương thức tạo một mảng chỉ gồm giá trị mặc định; nguồn `null` là lỗi.
+The notation `[2, 5)` means indices 2, 3, and 4; it excludes index 5.
 
-## 5. Tính đúng phần đệm của copyOfRange
+If the result is the same length as or shorter than the source, there is no padding. In that case, the method simply keeps as many leading elements as needed. With a valid empty source array and a positive result length, the entire result is padding.
 
-`Arrays.copyOfRange(source, from, to)` yêu cầu một khoảng `[from, to)`:
+A `null` source is different from an empty source. You cannot pass a `null` source to `copyOf` expecting it to create an array filled solely with default values; a `null` source is an error.
 
-- `from` được tính vào khoảng.
-- `to` không được tính vào khoảng.
-- Độ dài kết quả là `to - from`.
-- `to` được phép lớn hơn độ dài nguồn, khi đó phần vượt đuôi được đệm.
+## 5. Computing the Exact Padding of copyOfRange
 
-Điểm quan trọng là độ dài kết quả được tính từ khoảng yêu cầu, không phải luôn bằng số phần tử thật có thể đọc. Xem [hợp đồng copyOfRange cho int[]](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(int%5B%5D,int,int)).
+`Arrays.copyOfRange(source, from, to)` requests a range `[from, to)`:
 
-Khi `0 <= from <= source.length`, `to >= from` và kích thước kết quả có thể cấp phát được:
+- `from` is included in the range.
+- `to` is excluded from the range.
+- The resulting length is `to - from`.
+- `to` is allowed to exceed the source length, in which case the excess tail is padded.
+
+The key point is that the resulting length is calculated from the requested range, not always equal to the number of real elements that can be read. See the [copyOfRange contract for int[]](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(int%5B%5D,int,int)).
+
+When `0 <= from <= source.length`, `to >= from`, and the resulting size can be allocated:
 
 ```text
 resultLength = to - from
@@ -157,39 +157,39 @@ copiedCount  = min(available, resultLength)
 paddingCount = resultLength - copiedCount
 ```
 
-Ví dụ:
+Example:
 
 ```text
 source       = [10, 0, 30, 40, 50]
 from         = 1
 to           = 7
 
-Khoảng muốn lấy:     [1, 7) -> dài 6
-Dữ liệu thật còn có: [0, 30, 40, 50] -> 4 phần tử
-Kết quả:            [0, 30, 40, 50, 0, 0]
-Chỉ số đệm trong kết quả: 4 và 5
+Requested range:     [1, 7) -> length 6
+Real data available: [0, 30, 40, 50] -> 4 elements
+Result:              [0, 30, 40, 50, 0, 0]
+Padding indices in result: 4 and 5
 ```
 
-Số 0 ở đầu kết quả được sao chép từ nguồn. Hai số 0 cuối mới là phần đệm. Chỉ nhìn giá trị 0 không đủ phân biệt chúng.
+The 0 at the start of the result is copied from the source. Only the last two 0s are padding. Looking at the value 0 alone is not enough to distinguish them.
 
-### Các biên cần nhớ
+### Boundaries to Remember
 
-| Điều kiện | Kết quả hoặc giới hạn |
+| Condition | Result or constraint |
 | --- | --- |
-| `from == source.length`, `to > from` | Không còn phần tử thật để lấy; toàn bộ kết quả là phần đệm |
-| `from == to`, `from` nằm trong biên hợp lệ | Mảng kết quả rỗng |
-| `from > source.length` | Không được phép bắt đầu hoàn toàn bên ngoài nguồn; ném `ArrayIndexOutOfBoundsException` |
-| `from < 0` | Ném `ArrayIndexOutOfBoundsException`; không có đệm tự động ở phía trước |
-| `from > to` | Khoảng không hợp lệ; ném `IllegalArgumentException` |
-| Nguồn là `null` | Ném `NullPointerException` |
+| `from == source.length`, `to > from` | No real elements left to take; entire result is padding |
+| `from == to`, `from` within valid bounds | Empty resulting array |
+| `from > source.length` | Not allowed to start completely outside the source; throws `ArrayIndexOutOfBoundsException` |
+| `from < 0` | Throws `ArrayIndexOutOfBoundsException`; no automatic leading padding |
+| `from > to` | Invalid range; throws `IllegalArgumentException` |
+| Source is `null` | Throws `NullPointerException` |
 
-Các hàng lỗi ở trên minh họa từng điều kiện riêng. Không nên dựa vào thứ tự một triển khai chọn kiểm tra khi truyền đồng thời nhiều đối số sai.
+The error rows above illustrate each condition individually. You should not rely on the order an implementation chooses to check when multiple invalid arguments are passed at once.
 
-## 6. Ví dụ chạy đầy đủ: giữ dữ liệu thật và đổi phần đệm
+## 6. Complete Runnable Example: Keeping Real Data and Changing Padding
 
-Nếu nghiệp vụ cần giá trị đệm khác mặc định, có thể sao chép trước rồi dùng `Arrays.fill` để thay **đúng các ô đệm**.
+If business logic needs a padding value other than the default, you can copy first and then use `Arrays.fill` to replace **only the padding slots**.
 
-Lưu thành `ArrayRangePaddingDemo.java`:
+Save as `ArrayRangePaddingDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -206,7 +206,7 @@ public class ArrayRangePaddingDemo {
         System.out.println("copied count: " + copiedCount);
         System.out.println("default padding: " + Arrays.toString(result));
 
-        // Chi thay phan dem, khong thay cac so 0 that trong du lieu.
+        // Only replace padding, do not replace real zeros in the data.
         Arrays.fill(result, copiedCount, result.length, -1);
         System.out.println("custom padding: " + Arrays.toString(result));
         System.out.println("source unchanged: " + Arrays.toString(source));
@@ -228,7 +228,7 @@ public class ArrayRangePaddingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac ArrayRangePaddingDemo.java
@@ -247,11 +247,11 @@ empty length: 0
 start outside source rejected
 ```
 
-`copiedCount` là chỉ số bắt đầu phần đệm **trong mảng kết quả**. Nó không phải luôn là `source.length`.
+`copiedCount` is the starting index of the padding **in the resulting array**. It is not always `source.length`.
 
-Trong ví dụ, nguồn dài 5 nhưng phần đệm của kết quả bắt đầu ở chỉ số 4. Nếu điền từ chỉ số 5, bạn sẽ bỏ sót một ô đệm.
+In the example, the source has length 5, but the padding in the result starts at index 4. If you fill starting from index 5, you will miss one padding slot.
 
-Với `copyOf`, có thể dùng cùng nguyên tắc:
+With `copyOf`, you can apply the same principle:
 
 ```java
 int[] result = Arrays.copyOf(source, desiredLength);
@@ -259,64 +259,64 @@ int copiedCount = Math.min(source.length, result.length);
 Arrays.fill(result, copiedCount, result.length, -1);
 ```
 
-Đoạn này là mẫu thao tác, cần biến `source` và `desiredLength` hợp lệ trong chương trình.
+This is a usage pattern; it requires valid `source` and `desiredLength` variables in your program.
 
-Không dùng một vòng lặp thay **mọi** số 0 thành `-1`; việc đó phá dữ liệu thật nếu nguồn có số 0. Cũng không mặc nhiên coi `-1` là dấu hiệu thiếu dữ liệu trong mọi bài toán: giá trị này có thể là dữ liệu hợp lệ. Nếu cần phân biệt chắc chắn, hãy giữ riêng số phần tử thật hoặc thông tin đánh dấu hợp lệ.
+Do not use a loop to replace **every** 0 with `-1`; that corrupts real data if the source contains 0. Likewise, do not assume `-1` means missing data in every problem: that value may be valid data. If you must distinguish them reliably, store the real element count or validity markers separately.
 
-## 7. Đệm mặc định không thay thế kiểm tra nghiệp vụ
+## 7. Default Padding Does Not Replace Business Validation
 
-### Kết quả dài hơn không có nghĩa dữ liệu nguồn đầy đủ
+### A Longer Result Does Not Mean the Source Data Is Complete
 
-Giả sử một bản ghi cần đúng 16 byte nhưng nguồn chỉ có 10 byte. `Arrays.copyOf(source, 16)` tạo được mảng dài 16 với sáu byte 0 ở cuối. Nếu ứng dụng yêu cầu đủ 16 byte dữ liệu thật, việc kiểm tra chỉ `result.length == 16` sẽ bỏ sót lỗi thiếu đầu vào.
+Suppose a record requires exactly 16 bytes, but the source only has 10 bytes. `Arrays.copyOf(source, 16)` creates a 16-byte array with six trailing zero bytes. If the application requires 16 bytes of real data, checking only `result.length == 16` will miss the truncated-input error.
 
-Có hai lựa chọn khác nhau:
+There are two distinct choices:
 
-- Nếu đầu vào bắt buộc đủ, kiểm tra độ dài trước và từ chối nguồn thiếu.
-- Nếu định dạng cho phép đệm, thực hiện đệm theo quy tắc của định dạng và giữ thông tin về độ dài dữ liệu thật khi cần.
+- If full input is mandatory, check the length first and reject an incomplete source.
+- If the format permits padding, pad according to the format rules and retain information about the real data length when needed.
 
-Không để tính tiện dụng của API quyết định thay yêu cầu nghiệp vụ.
+Do not let API convenience make decisions in place of business requirements.
 
-### Phép tính trên toàn mảng có thể tính cả phần đệm
+### Array-Wide Calculations May Include Padding
 
-Ví dụ, hai phép đo `[4, 8]` được đệm thành `[4, 8, 0, 0, 0]`. Trung bình của hai phép đo thật là 6. Nếu chia tổng cho độ dài mảng mới, kết quả thành 2,4.
+For example, two measurements `[4, 8]` are padded to `[4, 8, 0, 0, 0]`. The average of the two real measurements is 6. If you divide the sum by the new array's length, the result becomes 2.4.
 
-Cả năm ô đều là phần tử hợp lệ của mảng ở góc nhìn Java. Ngôn ngữ không tự biết ba ô cuối chỉ là phần đệm. Bên tính toán phải dùng phạm vi dữ liệu thật hoặc chính sách xử lý dữ liệu thiếu.
+All five slots are valid array elements from Java's perspective. The language does not automatically know that the last three slots are only padding. The calculation side must use the real data range or a missing-data policy.
 
-### null có thể là dữ liệu thật hoặc phần đệm
+### null Can Be Real Data or Padding
 
-Nếu nguồn vốn có `null`, bản sao vẫn giữ `null` đó ở vị trí tương ứng. API không gắn thêm nhãn để phân biệt `null` được sao chép với `null` được đệm.
+If the source originally contained `null`, the copy retains that `null` in the corresponding position. The API attaches no tag to distinguish a copied `null` from a padded `null`.
 
-Ví dụ `["A", null]` sao chép lên độ dài 4 cho `["A", null, null, null]`. Có một `null` từ nguồn và hai `null` do đệm; giá trị đơn lẻ không mang thông tin nguồn gốc này.
+For example, `["A", null]` copied to length 4 produces `["A", null, null, null]`. There is one `null` from the source and two `null`s from padding; the single value itself carries no provenance information.
 
-## 8. Không áp dụng quy tắc đệm cho mọi thao tác sao chép
+## 8. Do Not Apply Padding Rules to Every Copy Operation
 
-`System.arraycopy` nhận một mảng đích đã tồn tại và sao chép đúng số phần tử được yêu cầu. Nó không tự tạo một đoạn đệm để bù cho việc yêu cầu đọc vượt nguồn. Nếu phạm vi nguồn hoặc đích không hợp lệ, thao tác có thể bị từ chối theo hợp đồng kiểm tra biên.
+`System.arraycopy` takes an existing target array and copies the exact number of elements requested. It does not synthesize a padding segment to make up for requesting a read past the end of the source. If the source or target range is invalid, the operation may be rejected under the bounds-checking contract.
 
-Nếu bạn tạo `new int[10]` rồi chỉ chép ba phần tử vào đầu, những ô còn lại có thể vẫn là 0 vì chúng đã được khởi tạo khi tạo mảng. Điều đó khác với việc yêu cầu `arraycopy` sao chép mười phần tử từ nguồn chỉ có ba phần tử.
+If you create `new int[10]` and only copy three elements into the beginning, the remaining slots may still be 0 because they were initialized when the array was created. That is different from asking `arraycopy` to copy ten elements from a source that only has three elements.
 
-Hơn nữa, nếu mảng đích đã tồn tại và các ô ngoài đoạn được chép đã có giá trị khác 0, `arraycopy` không tự xóa chúng về mặc định. Xem [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
+Furthermore, if the target array already exists and slots outside the copied range already hold non-zero values, `arraycopy` does not reset them to defaults. See [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
 
-Tương tự, chỉ truy cập `source[source.length]` không sinh giá trị đệm. Đó là truy cập vượt biên. Cơ chế đệm thuộc về hợp đồng của các phương thức sao chép cụ thể.
+Similarly, simply accessing `source[source.length]` does not produce a padding value. That is an out-of-bounds access. Padding belongs to the contract of specific copy methods.
 
-## 9. Cách dự đoán kết quả trước khi chạy
+## 9. How to Predict the Result Before Running
 
-Với mỗi lời gọi sao chép, hãy trả lời lần lượt:
+For each copy call, answer these in order:
 
-1. Mảng kết quả có kiểu phần tử gì?
-2. Độ dài kết quả là bao nhiêu?
-3. Phần nào của nguồn được chọn?
-4. Có bao nhiêu phần tử nguồn thực sự được sao chép?
-5. Các ô đệm bắt đầu ở chỉ số nào của kết quả?
-6. Giá trị mặc định đó có được phép tham gia xử lý nghiệp vụ không?
+1. What is the element type of the resulting array?
+2. What is the resulting length?
+3. Which part of the source is selected?
+4. How many source elements are actually copied?
+5. At which index in the result do the padding slots begin?
+6. Is that default value allowed to participate in business processing?
 
-Bài tự kiểm tra:
+Self-check exercises:
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Sao chép `byte[] {2, 3}` thành độ dài 4 | `[2, 3, 0, 0]` |
-| Sao chép `Boolean[] {true}` thành độ dài 3 | `[true, null, null]` |
+| Copy `byte[] {2, 3}` to length 4 | `[2, 3, 0, 0]` |
+| Copy `Boolean[] {true}` to length 3 | `[true, null, null]` |
 | `copyOfRange(new int[] {5, 7, 9}, 2, 5)` | `[9, 0, 0]` |
 | `copyOfRange(new int[] {5, 7, 9}, 3, 5)` | `[0, 0]` |
-| `copyOfRange(new int[] {5, 7, 9}, 4, 5)` | Lỗi vì vị trí bắt đầu vượt độ dài nguồn |
-| Có thể phân biệt số 0 thật và số 0 đệm chỉ bằng giá trị không? | Không; cần biết ranh giới hoặc thông tin hợp lệ |
-| Tăng `String[]` có gọi hàm khởi tạo `String` cho các ô mới không? | Không; các ô đệm nhận `null` |
+| `copyOfRange(new int[] {5, 7, 9}, 4, 5)` | Error because the starting position exceeds the source length |
+| Can real zeros and padded zeros be distinguished by value alone? | No; you need the boundary or validity metadata |
+| Does growing a `String[]` invoke the `String` constructor for the new slots? | No; padded slots receive `null` |

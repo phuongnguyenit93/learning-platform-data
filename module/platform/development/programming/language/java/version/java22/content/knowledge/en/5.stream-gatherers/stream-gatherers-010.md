@@ -1,37 +1,37 @@
-# Kết hợp gatherer với filter, map, limit và các terminal operation
+# Combining Gatherers with filter, map, limit, and Terminal Operations
 
-`Stream.gather(...)` là một intermediate operation cho phép chèn một `Gatherer` vào giữa pipeline. Có thể đặt `filter`, `map`, `limit` trước hoặc sau gatherer, rồi kết thúc pipeline bằng terminal operation như `toList`, `count`, `reduce`, `findFirst` hoặc `forEach`.
+`Stream.gather(...)` is an intermediate operation that lets you insert a `Gatherer` into the middle of a pipeline. You can place `filter`, `map`, and `limit` before or after a gatherer, and then conclude the pipeline with a terminal operation such as `toList`, `count`, `reduce`, `findFirst`, or `forEach`.
 
-Điểm cần hiểu là gatherer có thể biến đổi một luồng đầu vào thành một luồng đầu ra với số phần tử khác nhau: một phần tử đầu vào có thể tạo ra không, một hoặc nhiều phần tử đầu ra; gatherer cũng có thể giữ trạng thái qua nhiều phần tử. Vì vậy, vị trí của mỗi operation làm thay đổi dữ liệu mà operation tiếp theo nhìn thấy. `limit` trước gatherer giới hạn số phần tử đầu vào, còn `limit` sau gatherer giới hạn số phần tử do gatherer phát ra.
+The key thing to understand is that a gatherer can transform an input stream into an output stream with a different element count: one input element can produce zero, one, or many output elements; a gatherer can also hold state across multiple elements. Consequently, the position of each operation changes the data seen by the next operation. `limit` before a gatherer limits the number of input elements, while `limit` after a gatherer limits the number of elements emitted by the gatherer.
 
-Stream Gatherers xuất hiện ở Java 22 dưới dạng preview, được preview lại ở Java 23 và trở thành API chính thức trong Java 24 qua JEP 485. Các ví dụ trong bài dùng API ổn định từ JDK 24 trở lên, không cần `--enable-preview`.
+Stream Gatherers appeared in Java 22 as a preview feature, was previewed again in Java 23, and became an official API in Java 24 via JEP 485. The examples in this lesson use the stable API from JDK 24 onward without `--enable-preview`.
 
-## 1. Vị trí của gatherer trong Stream pipeline
+## 1. Position of a Gatherer in a Stream Pipeline
 
-Một pipeline thường có dạng:
+A pipeline typically has the form:
 
 ```text
 Source
-  -> filter/map trước gatherer
+  -> filter/map before gatherer
   -> gather(gatherer)
-  -> filter/map/limit sau gatherer
+  -> filter/map/limit after gatherer
   -> terminal operation
 ```
 
-`filter` và `map` vẫn là intermediate operations quen thuộc. `gather` cũng là intermediate operation, nhưng điểm khác biệt là một gatherer có thể gom nhiều phần tử, duy trì trạng thái, phát ra nhiều kết quả hoặc quyết định chưa phát ra kết quả nào.
+`filter` and `map` remain the familiar intermediate operations. `gather` is also an intermediate operation, but the difference is that a gatherer can group multiple elements, maintain state, emit multiple results, or decide not to emit any result yet.
 
-| Operation | Vai trò khi đứng trước gatherer | Vai trò khi đứng sau gatherer |
+| Operation | Role When Placed Before Gatherer | Role When Placed After Gatherer |
 |---|---|---|
-| `filter` | Chọn những phần tử đầu vào mà gatherer sẽ nhận. | Lọc các phần tử do gatherer phát ra. |
-| `map` | Chuyển đổi từng phần tử trước khi gatherer xử lý. | Chuyển đổi từng kết quả đầu ra của gatherer. |
-| `limit(n)` | Giới hạn tối đa `n` phần tử nguồn đi vào gatherer. | Giới hạn tối đa `n` kết quả được lấy từ gatherer. |
-| Terminal operation | Không phải một bước trung gian của pipeline. | Kết thúc pipeline, tiêu thụ kết quả cuối cùng và kích hoạt quá trình xử lý. |
+| `filter` | Selects which input elements the gatherer will receive. | Filters the elements emitted by the gatherer. |
+| `map` | Transforms each element before the gatherer processes it. | Transforms each output result produced by the gatherer. |
+| `limit(n)` | Caps at most `n` source elements entering the gatherer. | Caps at most `n` results taken from the gatherer. |
+| Terminal operation | Not an intermediate pipeline step. | Terminates the pipeline, consumes final results, and triggers processing. |
 
-Không nên xem hai vị trí trước và sau gatherer là tương đương. Nếu gatherer tạo cửa sổ, tổng tích lũy hoặc nhóm phần tử, operation phía sau làm việc trên các cửa sổ, tổng hoặc nhóm đó, chứ không còn làm việc trực tiếp trên từng phần tử nguồn.
+Do not treat the positions before and after a gatherer as equivalent. If the gatherer produces windows, running totals, or groups of elements, downstream operations work on those windows, totals, or groups rather than directly on the individual source elements.
 
-## 2. Kết hợp `filter` và `map` trước gatherer
+## 2. Combining `filter` and `map` Before a Gatherer
 
-Ví dụ sau lọc số âm, nhân đôi các giá trị còn lại rồi gom chúng thành từng cửa sổ cố định gồm hai phần tử:
+The following example filters out negative numbers, doubles the remaining values, and groups them into fixed windows of two elements:
 
 ```java
 import java.util.List;
@@ -52,19 +52,19 @@ public class GatherBeforeAfterDemo {
 }
 ```
 
-Trình tự xử lý:
+Processing sequence:
 
-1. Nguồn phát ra `1, -1, 2, 3, 4, 5`.
-2. `filter` bỏ `-1`, còn `1, 2, 3, 4, 5`.
-3. `map` nhân đôi, tạo `2, 4, 6, 8, 10`.
-4. `windowFixed(2)` gom các phần tử thành những cửa sổ không chồng lấn. Cửa sổ cuối có thể ít hơn hai phần tử nếu nguồn còn lại không đủ để tạo cửa sổ đầy.
-5. `toList()` thu thập các cửa sổ mà gatherer phát ra.
+1. The source emits `1, -1, 2, 3, 4, 5`.
+2. `filter` drops `-1`, leaving `1, 2, 3, 4, 5`.
+3. `map` doubles them, producing `2, 4, 6, 8, 10`.
+4. `windowFixed(2)` groups elements into non-overlapping windows. The final window may have fewer than two elements if the remaining source lacks enough items for a full window.
+5. `toList()` collects the windows emitted by the gatherer.
 
-Ở đây, gatherer nhận dữ liệu đã lọc và biến đổi. Nếu chuyển `filter` hoặc `map` xuống sau `gather`, chúng sẽ tác động lên từng danh sách cửa sổ thay vì từng số nguyên.
+Here, the gatherer receives filtered and transformed data. Moving `filter` or `map` after `gather` would make them operate on each window list instead of each integer.
 
-## 3. Kết hợp `filter` và `map` sau gatherer
+## 3. Combining `filter` and `map` After a Gatherer
 
-Có thể tiếp tục xử lý kết quả do gatherer tạo ra. Ví dụ, chỉ giữ các cửa sổ đầy đủ, tính tổng từng cửa sổ rồi thu thập hai tổng đầu tiên:
+You can continue processing the results produced by a gatherer. For example, keeping only full windows, summing each window, and collecting the first two sums:
 
 ```java
 import java.util.List;
@@ -87,23 +87,23 @@ public class FilterAfterGathererDemo {
 }
 ```
 
-Sau gatherer, kiểu phần tử của pipeline đã đổi từ `Integer` thành `List<Integer>`. Vì thế, lambda trong `filter` nhận một danh sách, còn lambda trong `map` tính tổng các phần tử của danh sách đó.
+After the gatherer, the pipeline's element type changes from `Integer` to `List<Integer>`. Therefore, the lambda in `filter` receives a list, and the lambda in `map` sums the elements of that list.
 
-Kết quả `[6, 14]` được tạo như sau:
+The result `[6, 14]` is produced as follows:
 
-| Cửa sổ | `filter(window -> window.size() == 2)` | `map` tính tổng |
+| Window | `filter(window -> window.size() == 2)` | `map` Sum Calculation |
 |---|---|---:|
-| `[2, 4]` | Giữ lại | `6` |
-| `[6, 8]` | Giữ lại | `14` |
-| `[10]` | Loại bỏ vì không đủ hai phần tử | Không chạy |
+| `[2, 4]` | Kept | `6` |
+| `[6, 8]` | Kept | `14` |
+| `[10]` | Dropped because it has fewer than two elements | Not executed |
 
-Đây là cách kết hợp phổ biến: dùng operation trước gatherer để chuẩn hóa dữ liệu đầu vào; dùng gatherer để gom hoặc tạo kết quả theo trạng thái; rồi dùng operation sau gatherer để lọc và chuyển đổi kết quả đó.
+This is a common composition pattern: use operations before the gatherer to normalize input data; use the gatherer to group or produce stateful results; then use operations after the gatherer to filter and transform those results.
 
-## 4. Vị trí của `limit` làm thay đổi ý nghĩa
+## 4. `limit` Placement Changes the Meaning
 
-`limit` luôn giới hạn số phần tử trong pipeline tại vị trí nó xuất hiện. Với gatherer có thể gom nhiều phần tử đầu vào thành một kết quả, hai cách đặt `limit` có ý nghĩa khác nhau.
+`limit` always restricts the number of elements in the pipeline at the point where it appears. With a gatherer that can combine multiple input elements into one output, placing `limit` in the two positions has different meanings.
 
-### Giới hạn đầu vào trước gatherer
+### Limiting Input Before the Gatherer
 
 ```java
 import java.util.List;
@@ -122,9 +122,9 @@ public class LimitBeforeGathererDemo {
 }
 ```
 
-`limit(5)` cho gatherer tối đa năm phần tử nguồn. Vì vậy, `windowFixed(2)` tạo hai cửa sổ đầy và một cửa sổ cuối chỉ có một phần tử.
+`limit(5)` feeds at most five source elements into the gatherer. Thus, `windowFixed(2)` produces two full windows and one trailing window containing a single element.
 
-### Giới hạn kết quả sau gatherer
+### Limiting Results After the Gatherer
 
 ```java
 import java.util.List;
@@ -143,9 +143,9 @@ public class LimitAfterGathererDemo {
 }
 ```
 
-Ở đây `limit(2)` giới hạn hai cửa sổ đầu ra. Trong pipeline tuần tự này, khi downstream đã nhận đủ hai cửa sổ, nó có thể yêu cầu dừng xử lý và không cần tiêu thụ các phần tử còn lại của nguồn.
+Here, `limit(2)` caps the output to two windows. In this sequential pipeline, once downstream has received two windows, it can request stopping processing and avoid consuming the remaining source elements.
 
-### Khi kết hợp với filter sau gatherer
+### When Combined with filter After the Gatherer
 
 ```java
 import java.util.List;
@@ -165,13 +165,13 @@ public class FilterThenLimitDemo {
 }
 ```
 
-`limit(2)` ở cuối yêu cầu hai cửa sổ **đã qua filter**. Nếu một cửa sổ bị loại, pipeline có thể phải đọc thêm dữ liệu nguồn để tìm cửa sổ tiếp theo đáp ứng điều kiện. Vì thế, số phần tử nguồn được tiêu thụ không nhất thiết bằng `2` hoặc `2 × windowSize` trong mọi pipeline.
+`limit(2)` at the end requests two windows **that passed the filter**. If a window is discarded, the pipeline may need to read more source data to find the next window meeting the condition. Thus, the number of source elements consumed is not necessarily equal to `2` or `2 × windowSize` in every pipeline.
 
-Hãy dùng `limit` trước gatherer khi yêu cầu nghiệp vụ nói về số phần tử đầu vào cần xử lý. Dùng `limit` sau gatherer khi yêu cầu nói về số kết quả được tạo ra. Nếu gatherer cần đọc nhiều phần tử mới tạo được một kết quả, nó có thể phải tiêu thụ nhiều phần tử nguồn trước khi downstream nhận đủ số kết quả.
+Use `limit` before the gatherer when the business requirement specifies the number of input elements to process. Use `limit` after the gatherer when the requirement specifies the number of produced results. If a gatherer must read multiple elements to produce a single result, it may have to consume many source elements before downstream receives the requested number of results.
 
-## 5. Kết hợp với gatherer tích lũy bằng `scan`
+## 5. Combining with a Cumulative Gatherer Using `scan`
 
-`Gatherers.scan` duy trì trạng thái tích lũy và phát ra kết quả sau mỗi phần tử đầu vào. Các operation sau gatherer vì vậy làm việc trên chuỗi giá trị tích lũy, thay vì trên các giá trị ban đầu.
+`Gatherers.scan` maintains cumulative state and emits a result after every input element. Operations after the gatherer therefore work on the sequence of cumulative values rather than the original values.
 
 ```java
 import java.util.List;
@@ -184,41 +184,41 @@ public class ScanPipelineDemo {
             .filter(number -> number > 0)
             .gather(Gatherers.scan(() -> 0, Integer::sum))
             .filter(total -> total >= 8)
-            .map(total -> "Tổng hiện tại: " + total)
+            .map(total -> "Current total: " + total)
             .limit(2)
             .toList();
 
         System.out.println(totals);
-        // [Tổng hiện tại: 9, Tổng hiện tại: 10]
+        // [Current total: 9, Current total: 10]
     }
 }
 ```
 
-Pipeline hoạt động như sau:
+The pipeline operates as follows:
 
-1. `filter` loại `-2`, nên gatherer nhận `5, 4, 1`.
-2. `scan` bắt đầu từ `0`, cộng từng phần tử và phát ra `5, 9, 10`.
-3. `filter` phía sau chỉ giữ các tổng từ `8` trở lên, còn `9, 10`.
-4. `map` chuyển mỗi tổng thành chuỗi.
-5. `limit(2)` giới hạn hai chuỗi đầu ra; `toList()` thu thập chúng.
+1. `filter` removes `-2`, so the gatherer receives `5, 4, 1`.
+2. `scan` starts at `0`, adds each element, and emits `5, 9, 10`.
+3. The downstream `filter` keeps only totals of `8` or greater, leaving `9, 10`.
+4. `map` converts each total into a string.
+5. `limit(2)` caps the output at two strings; `toList()` collects them.
 
-Nếu đặt `filter(total -> total >= 8)` trước gatherer thì lambda sẽ nhận từng số nguồn, không nhận tổng tích lũy. Đặt operation đúng phía là cách thể hiện chính xác ý nghĩa của dữ liệu đang được xử lý.
+If `filter(total -> total >= 8)` were placed before the gatherer, the lambda would receive individual source numbers rather than cumulative totals. Placing operations on the right side accurately expresses the meaning of the data being processed.
 
-## 6. Kết hợp gatherer với terminal operations
+## 6. Combining a Gatherer with Terminal Operations
 
-Gatherer không kết thúc stream. Nó biến đổi dữ liệu trong pipeline; terminal operation mới kích hoạt quá trình xử lý và tiêu thụ kết quả cuối cùng.
+A gatherer does not terminate a stream. It transforms data within the pipeline; a terminal operation triggers processing and consumes the final results.
 
-| Terminal operation | Tác dụng sau gatherer |
+| Terminal Operation | Effect After a Gatherer |
 |---|---|
-| `toList()` | Thu thập toàn bộ phần tử mà gatherer và các operation sau nó phát ra. |
-| `collect(collector)` | Thu thập các kết quả đầu ra bằng một `Collector`, chẳng hạn gom vào set hoặc map. |
-| `count()` | Đếm số phần tử đầu ra sau gatherer, không phải số phần tử nguồn ban đầu. |
-| `reduce(...)` | Gộp các phần tử đầu ra thành một giá trị tổng hợp. |
-| `findFirst()` | Tìm phần tử đầu ra đầu tiên theo encounter order nếu stream có thứ tự. |
-| `anyMatch(...)`, `allMatch(...)`, `noneMatch(...)` | Kiểm tra điều kiện trên các phần tử đầu ra; có thể dừng sớm khi kết quả đã xác định. |
-| `forEach(...)` | Thực hiện hành động với từng phần tử đầu ra. Với stream song song, thứ tự thực thi không được bảo đảm. |
+| `toList()` | Collects all elements emitted by the gatherer and operations following it. |
+| `collect(collector)` | Collects outputs using a `Collector`, such as gathering into a set or map. |
+| `count()` | Counts the output elements after the gatherer, not the original source element count. |
+| `reduce(...)` | Folds output elements into a single aggregated value. |
+| `findFirst()` | Finds the first output element in encounter order if the stream is ordered. |
+| `anyMatch(...)`, `allMatch(...)`, `noneMatch(...)` | Tests a condition on output elements; can short-circuit once the result is determined. |
+| `forEach(...)` | Performs an action for each output element. On parallel streams, execution order is not guaranteed. |
 
-Ví dụ, đếm số cửa sổ đầy đủ thay vì đếm số phần tử nguồn:
+For example, counting the number of full windows instead of counting source elements:
 
 ```java
 import java.util.stream.Gatherers;
@@ -236,9 +236,9 @@ public class CountGatheredResultsDemo {
 }
 ```
 
-Nguồn có năm số, nhưng gatherer tạo ba cửa sổ (`[1, 2]`, `[3, 4]`, `[5]`). Filter loại cửa sổ cuối chưa đầy nên terminal operation `count()` trả về `2`.
+The source has five numbers, yet the gatherer produces three windows (`[1, 2]`, `[3, 4]`, `[5]`). The filter drops the incomplete trailing window, so the `count()` terminal operation returns `2`.
 
-Ví dụ dùng `reduce` để cộng tổng các cửa sổ:
+Example using `reduce` to sum the window totals:
 
 ```java
 import java.util.stream.Gatherers;
@@ -257,55 +257,55 @@ public class ReduceGatheredResultsDemo {
 }
 ```
 
-Các cửa sổ đầy tạo tổng `3`, `7`, `11`; `reduce` cộng ba kết quả thành `21`.
+The full windows yield sums `3`, `7`, `11`; `reduce` adds those three results to produce `21`.
 
-## 7. Short-circuit và giới hạn xử lý
+## 7. Short-Circuiting and Processing Limits
 
-Một số operation như `limit`, `findFirst`, `anyMatch` và `noneMatch` có thể kết thúc sớm. Khi downstream không cần thêm kết quả, yêu cầu dừng có thể truyền ngược qua pipeline để gatherer và nguồn ngừng xử lý.
+Operations such as `limit`, `findFirst`, `anyMatch`, and `noneMatch` can terminate early. When downstream needs no further results, the stop signal can propagate backward through the pipeline so the gatherer and source stop processing.
 
-Tuy nhiên, mức độ dừng sớm phụ thuộc vào cách gatherer tạo kết quả:
+However, how early stopping behaves depends on how the gatherer emits results:
 
-- Gatherer phát ra kết quả sau mỗi phần tử có thể đáp ứng `findFirst` hoặc `limit` sớm.
-- Gatherer gom nhiều phần tử mới phát ra một kết quả phải đọc đủ dữ liệu cần thiết trước khi downstream nhận được kết quả.
-- Gatherer chỉ phát ra kết quả khi hoàn tất (ví dụ gatherer dạng fold) có thể phải tiêu thụ toàn bộ đầu vào trước khi `findFirst` nhận được kết quả.
-- Một gatherer có thể phát ra nhiều kết quả từ một phần tử đầu vào; downstream có thể dừng giữa quá trình phát kết quả khi không cần thêm kết quả nữa.
+- A gatherer that emits a result after each element can satisfy `findFirst` or `limit` early.
+- A gatherer that groups multiple elements before emitting one result must read enough data before downstream receives an output.
+- A gatherer that emits only upon completion (such as a fold-style gatherer) may have to consume the entire input before `findFirst` receives a result.
+- A gatherer may emit multiple results from one input element; downstream can stop mid-emission when no more results are needed.
 
-Vì vậy, không nên suy luận rằng `limit(1)` luôn có nghĩa chỉ đọc một phần tử nguồn. Nó chỉ yêu cầu tối đa một phần tử ở vị trí pipeline đặt `limit`; gatherer ở phía trước có thể cần nhiều đầu vào để tạo phần tử đó.
+Therefore, do not assume `limit(1)` always means reading only one source element. It only requests at most one element at the pipeline point where `limit` is placed; a preceding gatherer may require multiple inputs to produce that element.
 
-Tránh đặt side effect quan trọng trong lambda của `map`, `filter` hoặc gatherer để đếm số phần tử đã đọc. Stream có tính lazy, có thể dừng sớm và một số pipeline có thể được tối ưu hóa. Nếu cần quan sát hiệu năng hoặc lượng dữ liệu đọc, hãy dùng công cụ profiling hoặc instrumentation phù hợp thay vì dựa vào side effect trong pipeline.
+Avoid putting critical side effects inside lambdas of `map`, `filter`, or a gatherer to count how many elements were read. Streams are lazy, can short-circuit, and some pipelines can be optimized. If you need to observe performance or read volume, use profiling or proper instrumentation instead of relying on side effects in the pipeline.
 
-## 8. Chọn thứ tự operation theo yêu cầu
+## 8. Choosing Operation Order by Requirement
 
-| Yêu cầu | Cách bố trí pipeline |
+| Requirement | Pipeline Arrangement |
 |---|---|
-| Chỉ gom những phần tử hợp lệ | `filter(...).gather(...)` |
-| Chuẩn hóa từng phần tử trước khi gom | `map(...).gather(...)` |
-| Lọc những nhóm/cửa sổ sau khi gom | `gather(...).filter(...)` |
-| Chuyển mỗi nhóm thành một kết quả đơn giản | `gather(...).map(...)` |
-| Chỉ xử lý tối đa N phần tử nguồn | `limit(N).gather(...)` |
-| Chỉ lấy tối đa N kết quả được gatherer phát ra | `gather(...).limit(N)` |
-| Đếm hoặc tổng hợp kết quả đã tạo | `gather(...).count()` hoặc `gather(...).reduce(...)` |
-| Tìm kết quả đầu tiên đáp ứng điều kiện | `gather(...).filter(...).findFirst()` |
+| Group only valid elements | `filter(...).gather(...)` |
+| Normalize each element before grouping | `map(...).gather(...)` |
+| Filter groups/windows after grouping | `gather(...).filter(...)` |
+| Convert each group into a simpler result | `gather(...).map(...)` |
+| Process at most N source elements | `limit(N).gather(...)` |
+| Take at most N results emitted by the gatherer | `gather(...).limit(N)` |
+| Count or aggregate generated results | `gather(...).count()` or `gather(...).reduce(...)` |
+| Find the first result matching a condition | `gather(...).filter(...).findFirst()` |
 
-Trước khi viết pipeline, hãy xác định kiểu dữ liệu ở từng điểm: kiểu của nguồn, kiểu gatherer nhận, kiểu gatherer phát ra và kiểu terminal operation tiêu thụ. Việc ghi rõ các kiểu này giúp tránh đặt nhầm `filter` hoặc `map` ở phía trước/sau gatherer.
+Before writing a pipeline, identify the data type at every stage: the source type, the type received by the gatherer, the type emitted by the gatherer, and the type consumed by the terminal operation. Explicitly noting these types helps prevent placing `filter` or `map` on the wrong side of `gather`.
 
-## 9. Các lưu ý khi kết hợp với stream song song
+## 9. Notes When Combining with Parallel Streams
 
-Các operation trước và sau gatherer vẫn tuân theo quy tắc của Stream API. Nếu dùng `.parallel()`, cần hiểu đặc tính của nguồn, encounter order và khả năng kết hợp của gatherer. Một số gatherer có thể xử lý song song hiệu quả nhờ combiner; gatherer tuần tự hoặc có trạng thái phụ thuộc thứ tự có thể hạn chế lợi ích song song.
+Operations before and after a gatherer still obey Stream API rules. If `.parallel()` is used, understand the source characteristics, encounter order, and the gatherer's combiner capability. Some gatherers can run in parallel effectively via a combiner; sequential gatherers or those with order-dependent state can limit parallel benefits.
 
-Không giả định `forEach` giữ thứ tự encounter khi chạy song song. Nếu cần hành động theo thứ tự, cân nhắc `forEachOrdered` hoặc giữ pipeline tuần tự. Cũng không chia sẻ mutable state bên ngoài giữa các lambda nếu không có cơ chế đồng bộ phù hợp.
+Do not assume `forEach` preserves encounter order when running in parallel. If ordered action execution is needed, consider `forEachOrdered` or keep the pipeline sequential. Also avoid sharing external mutable state among lambdas without appropriate synchronization.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`gather` kết hợp với `filter`, `map`, `limit` và terminal operations bằng cách giữ nguyên mô hình pipeline của Stream API, nhưng cho phép một bước xử lý có trạng thái và có thể thay đổi số lượng phần tử. Hãy nhớ ba quy tắc:
+`gather` composes with `filter`, `map`, `limit`, and terminal operations by preserving the Stream API's pipeline model while enabling a stateful step that can alter element counts. Remember three rules:
 
-1. Operation trước gatherer xử lý dữ liệu đầu vào mà gatherer nhận; operation sau gatherer xử lý dữ liệu mà gatherer phát ra.
-2. `limit` giới hạn số phần tử tại vị trí nó xuất hiện: trước gatherer là số đầu vào, sau gatherer là số kết quả.
-3. Terminal operation tiêu thụ kết quả cuối cùng; short-circuit có thể dừng sớm, nhưng gatherer có thể cần nhiều phần tử nguồn trước khi phát ra kết quả.
+1. Operations before a gatherer process the input data the gatherer receives; operations after a gatherer process the data the gatherer emits.
+2. `limit` caps elements at its exact position: before a gatherer it limits inputs, after a gatherer it limits outputs.
+3. Terminal operations consume the final results; short-circuiting can stop early, though a gatherer may need multiple source elements before emitting a result.
 
-Stream Gatherers là API chính thức từ Java 24. Khi phát triển với JDK hiện đại, hãy dùng `Stream.gather` và `java.util.stream.Gatherers` mà không bật preview; các giai đoạn preview Java 22/23 chỉ có ý nghĩa lịch sử.
+Stream Gatherers has been an official API since Java 24. When developing with a modern JDK, use `Stream.gather` and `java.util.stream.Gatherers` without enabling preview features; the Java 22/23 preview phases are strictly historical context.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 485 – Stream Gatherers](https://openjdk.org/jeps/485)
 - [JEP 461 – Stream Gatherers (Java 22 Preview)](https://openjdk.org/jeps/461)

@@ -1,14 +1,14 @@
-# Yêu cầu stateless, non-interfering và bẫy trạng thái dùng chung khi parallel
+# Stateless and Non-Interfering Requirements and Shared-State Pitfalls in Parallel
 
-Mapper truyền cho `Stream.mapMulti` là một behavioral parameter: nó mô tả cách chuyển mỗi phần tử nguồn thành không, một hoặc nhiều phần tử đầu ra. Theo hợp đồng Stream API, behavioral parameters cần **stateless** và **non-interfering**. Điều này đặc biệt quan trọng khi pipeline chạy song song, vì mapper của nhiều phần tử có thể được thực thi đồng thời và không theo thứ tự encounter order.
+The mapper passed to `Stream.mapMulti` is a behavioral parameter: it describes how to turn each source element into zero, one, or many output elements. By the Stream API contract, behavioral parameters must be **stateless** and **non-interfering**. This is especially important when the pipeline runs in parallel, because mappers for multiple elements may execute concurrently and out of encounter order.
 
-Một mapper an toàn thường chỉ dựa vào phần tử hiện tại cùng cấu hình bất biến, rồi phát kết quả trực tiếp qua Consumer. Không sửa nguồn đang được duyệt và không dùng biến, collection hay object mutable dùng chung để phối hợp giữa các lần gọi mapper.
+A safe mapper typically depends only on the current element along with immutable configuration, and emits results directly through the Consumer. Do not modify the source being traversed, and do not use shared mutable variables, collections, or objects to coordinate across mapper invocations.
 
-## 1. Stateless nghĩa là gì?
+## 1. What Does Stateless Mean?
 
-Một mapper là *stateless* khi kết quả xử lý một phần tử không phụ thuộc vào trạng thái có thể thay đổi trong lúc pipeline chạy.
+A mapper is *stateless* when the result of processing an element does not depend on any state that can change while the pipeline is running.
 
-Ví dụ stateless: mỗi số phát chính nó và bình phương của nó:
+Stateless example: each number emits itself and its square:
 
 ```java
 import java.util.stream.IntStream;
@@ -21,9 +21,9 @@ int[] values = IntStream.of(2, 3, 4)
     .toArray();
 ```
 
-Kết quả từ mỗi phần tử chỉ phụ thuộc vào chính số đó. Xử lý số 2 không làm thay đổi kết quả xử lý số 3.
+The result from each element depends only on that number itself. Processing 2 does not alter the result of processing 3.
 
-Một mapper có thể đọc cấu hình bất biến được tạo trước pipeline. Ví dụ:
+A mapper can read immutable configuration created before the pipeline. For example:
 
 ```java
 import java.util.Set;
@@ -40,9 +40,9 @@ int[] selected = IntStream.of(1, 2, 3, 4, 5, 6, 7)
     .toArray();
 ```
 
-Tập `allowed` không thay đổi trong lúc Stream chạy. Kết quả của mỗi phần tử chỉ phụ thuộc vào giá trị nguồn và cấu hình ổn định này.
+The set `allowed` does not change while the Stream runs. Each element's result depends solely on the source value and this stable configuration.
 
-Stateless không có nghĩa là trong mapper tuyệt đối không được khai báo biến cục bộ. Một object mutable được tạo mới trong từng lần gọi mapper và chỉ dùng trong lần gọi đó có thể an toàn vì không bị chia sẻ giữa các phần tử:
+Stateless does not mean a mapper is strictly forbidden from declaring local variables. A mutable object newly created within each mapper invocation and used only inside that invocation can be safe because it is not shared across elements:
 
 ```java
 import java.util.List;
@@ -67,13 +67,13 @@ List<String> labels = people.stream()
     .toList();
 ```
 
-Mỗi mapper invocation tạo một `StringBuilder` riêng. Builder không được lưu ra ngoài hoặc chia sẻ với phần tử khác; đầu ra được phát dưới dạng `String`.
+Each mapper invocation creates its own `StringBuilder`. The builder is neither saved externally nor shared with other elements; the output is emitted as a `String`.
 
-## 2. Stateful mapper làm kết quả phụ thuộc vào lần xử lý trước
+## 2. Stateful Mappers Make Results Depend on Previous Processing
 
-Một mapper trở thành *stateful* khi nó đọc hoặc thay đổi trạng thái dùng chung giữa các lần gọi.
+A mapper becomes *stateful* when it reads or modifies shared state across invocations.
 
-Ví dụ dùng mảng làm bộ đếm:
+Example using an array as a counter:
 
 ```java
 import java.util.stream.IntStream;
@@ -87,15 +87,15 @@ int[] sequence = IntStream.of(10, 20, 30, 40)
     .toArray();
 ```
 
-Kết quả phụ thuộc vào số lần mapper đã chạy trước đó. Giá trị được phát cho một phần tử không còn được xác định chỉ bởi phần tử nguồn.
+The result depends on how many times the mapper has already run previously. The value emitted for an element is no longer determined solely by the source element.
 
-Với Stream tuần tự, ví dụ có thể tình cờ tạo dãy 1, 2, 3, 4. Nhưng nếu đổi sang parallel Stream, các lần gọi mapper có thể diễn ra đồng thời và thứ tự thực thi không được bảo đảm. Mảng đếm còn có nguy cơ race condition vì phép tăng không phải thao tác nguyên tử.
+With a sequential Stream, the example might happen to produce 1, 2, 3, 4. Yet if switched to a parallel Stream, mapper invocations may execute concurrently and execution order is not guaranteed. The counter array also risks a race condition because incrementing is not an atomic operation.
 
-Không nên dựa vào thứ tự mapper được gọi để gán số thứ tự, phân bổ mã hoặc tạo trạng thái tích lũy. Nếu nghiệp vụ cần chỉ số ổn định, hãy đưa chỉ số vào dữ liệu nguồn hoặc dùng một phép biến đổi thuần dựa trên chỉ số đó.
+Do not rely on the order in which mappers are called to assign sequence numbers, allocate IDs, or build accumulated state. If business logic needs stable indices, include the index in the source data or use a pure transformation based on that index.
 
-## 3. AtomicInteger không biến mapper stateful thành stateless
+## 3. AtomicInteger Does Not Turn a Stateful Mapper into a Stateless One
 
-Có thể thay mảng đếm bằng `AtomicInteger` để tránh race condition khi tăng bộ đếm:
+You can replace the counter array with `AtomicInteger` to avoid a race condition when incrementing the counter:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -111,20 +111,20 @@ int[] sequence = IntStream.of(10, 20, 30, 40)
     .toArray();
 ```
 
-`AtomicInteger` bảo đảm mỗi lần tăng là nguyên tử, nhưng mapper vẫn phụ thuộc vào trạng thái thay đổi dùng chung. Giá trị nào được gán cho số nguồn nào phụ thuộc lịch thực thi song song; kết quả có thể khác nhau giữa các lần chạy.
+`AtomicInteger` ensures each increment is atomic, yet the mapper still depends on shared mutable state. Which value gets assigned to which source number depends on parallel execution scheduling; results can differ across runs.
 
-Thread-safe và stateless là hai yêu cầu khác nhau:
+Thread-safe and stateless are two distinct requirements:
 
-- **Thread-safe** nói về việc truy cập đồng thời có tránh được race condition hay không.
-- **Stateless** nói về việc kết quả xử lý một phần tử có phụ thuộc trạng thái thay đổi từ những lần xử lý khác hay không.
+- **Thread-safe** addresses whether concurrent access avoids race conditions.
+- **Stateless** addresses whether the processing result for an element depends on mutable state from other invocations.
 
-Dùng `AtomicInteger` có thể giải quyết tranh chấp cập nhật bộ đếm, nhưng không làm kết quả của mapper độc lập theo từng phần tử. Nếu cần thứ tự xác định, hãy thiết kế lại dữ liệu đầu vào để chứa chỉ số hoặc mã đã được gán trước khi chạy pipeline.
+Using `AtomicInteger` can resolve counter update contention, but it does not make the mapper's result independent per element. If deterministic order is needed, redesign the input data to carry indices or IDs assigned before running the pipeline.
 
-## 4. Cách sai: sửa collection nguồn trong mapper
+## 4. Wrong Approach: Modifying the Source Collection Inside the Mapper
 
-*Non-interfering* nghĩa là không can thiệp bằng cách sửa nguồn dữ liệu trong khi pipeline đang tiêu thụ nguồn đó, trừ trường hợp nguồn được thiết kế rõ ràng để hỗ trợ sửa đổi đồng thời theo hợp đồng riêng.
+*Non-interfering* means not interfering by modifying the data source while the pipeline is consuming that source, unless the source is explicitly designed to support concurrent modification under its own contract.
 
-Ví dụ sau sửa chính `List` đang được duyệt:
+The following example modifies the very `List` being traversed:
 
 ```java
 import java.util.ArrayList;
@@ -143,9 +143,9 @@ List<Integer> expanded = source.stream()
     .toList();
 ```
 
-Mapper gọi `source.add(4)` trong lúc Stream đang duyệt `source`. Với collection thông thường như `ArrayList`, việc này có thể gây `ConcurrentModificationException` hoặc làm hành vi duyệt không còn hợp lệ theo yêu cầu non-interference.
+The mapper calls `source.add(4)` while the Stream is iterating over `source`. For standard collections like `ArrayList`, this can cause `ConcurrentModificationException` or invalidate traversal behavior under the non-interference requirement.
 
-Cách đúng là phát dữ liệu ra pipeline và thu kết quả riêng:
+The right way is to emit data into the pipeline and collect results separately:
 
 ```java
 import java.util.ArrayList;
@@ -164,13 +164,13 @@ List<Integer> expanded = source.stream()
     .toList();
 ```
 
-Nếu cần cập nhật collection sau khi xử lý xong, hãy làm ở bước riêng sau terminal operation. Không thay đổi cấu trúc nguồn trong lúc Stream đang duyệt nó.
+If you need to update a collection after processing completes, do so in a separate step after the terminal operation. Do not alter the source structure while the Stream is traversing it.
 
-## 5. Không sửa object thuộc nguồn đang được xử lý
+## 5. Do Not Mutate Objects Belonging to the Source Being Processed
 
-Can thiệp nguồn không chỉ là thêm hoặc xóa phần tử khỏi collection. Thay đổi trạng thái của các object trong nguồn trong khi pipeline đang chạy cũng có thể khiến kết quả phụ thuộc thứ tự và thời điểm thực thi.
+Interfering with the source is not limited to adding or removing elements from a collection. Mutating the state of objects in the source while the pipeline is running can also make results depend on execution order and timing.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ```java
 import java.util.List;
@@ -204,11 +204,11 @@ long[] balances = accounts.stream()
     .toArray();
 ```
 
-Mapper vừa thay đổi object nguồn vừa phát giá trị. Nếu cùng object còn được sử dụng ở nơi khác hoặc nhiều tác vụ đọc nó đồng thời, kết quả có thể phụ thuộc thời điểm và gây race condition.
+The mapper both mutates the source object and emits a value. If the same object is used elsewhere or multiple tasks read it concurrently, results may become timing-dependent and cause race conditions.
 
-Thiết kế an toàn hơn là tạo giá trị kết quả mới mà không sửa object đầu vào:
+A safer design is creating new result values without modifying input objects:
 
-Tiếp tục dùng lớp `Account` và danh sách `accounts` đã khai báo trong ví dụ trên:
+Continuing with the `Account` class and `accounts` list declared in the example above:
 
 ```java
 long[] adjustedBalances = accounts.stream()
@@ -218,13 +218,13 @@ long[] adjustedBalances = accounts.stream()
     .toArray();
 ```
 
-Phép tính chỉ đọc số dư hiện tại và phát một giá trị mới. `Account` không bị thay đổi trong pipeline.
+The calculation only reads the current balance and emits a new value. `Account` is not modified inside the pipeline.
 
-## 6. Bẫy shared mutable state khi dùng parallel Stream
+## 6. Shared Mutable State Pitfalls When Using Parallel Streams
 
-Trong parallel Stream, nhiều mapper invocation có thể chạy trên các thread khác nhau cùng lúc. Nếu tất cả cùng ghi vào một collection mutable thông thường, chương trình có thể gặp race condition, mất phần tử hoặc làm hỏng cấu trúc collection.
+In a parallel Stream, multiple mapper invocations can run on different threads simultaneously. If they all write to a regular mutable collection, the program can suffer race conditions, lost elements, or collection structure corruption.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 import java.util.ArrayList;
@@ -242,13 +242,13 @@ int[] values = IntStream.rangeClosed(1, 1_000)
     .toArray();
 ```
 
-`ArrayList` không hỗ trợ nhiều thread cùng thêm phần tử mà không có cơ chế đồng bộ. Các mapper có thể gọi `add` đồng thời, nên `sideEffects` có thể thiếu phần tử hoặc rơi vào trạng thái không mong muốn.
+`ArrayList` does not support multiple threads adding elements concurrently without synchronization. Mappers may call `add` simultaneously, so `sideEffects` may miss elements or enter an unexpected state.
 
-Dù thay `ArrayList` bằng collection thread-safe, việc ghi side effect dùng chung trong mapper vẫn khiến logic phụ thuộc trạng thái bên ngoài và thứ tự thực thi. Hãy để Stream thu thập kết quả thông qua terminal operation.
+Even if you replace `ArrayList` with a thread-safe collection, writing shared side effects inside a mapper still makes logic depend on external state and execution order. Let the Stream collect results through a terminal operation.
 
-## 7. Dùng kết quả của pipeline thay cho collection side effect
+## 7. Use Pipeline Results Instead of Collection Side Effects
 
-Nếu mục tiêu là thu thập các giá trị được phát, hãy dùng `toList()` hoặc collector:
+If the goal is collecting emitted values, use `toList()` or a collector:
 
 ```java
 import java.util.List;
@@ -266,9 +266,9 @@ List<Integer> values = IntStream.rangeClosed(1, 1_000)
     .toList();
 ```
 
-Stream framework quản lý việc kết hợp kết quả của các phần xử lý song song. Mapper không cần tự ghi vào một `ArrayList` dùng chung.
+The Stream framework manages combining the results of parallel processing partitions. The mapper does not need to write into a shared `ArrayList` itself.
 
-Nếu cần một `ArrayList` có thể sửa đổi sau khi thu thập, dùng collector:
+If you need an `ArrayList` that can be modified after collection, use a collector:
 
 ```java
 import java.util.ArrayList;
@@ -285,13 +285,13 @@ List<Integer> values = IntStream.rangeClosed(1, 1_000)
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Collector tạo các container tích lũy riêng cho các phần xử lý và kết hợp chúng theo hợp đồng Collector. Không cần chia sẻ một `ArrayList` bên ngoài giữa các mapper.
+The collector creates separate accumulation containers for processing partitions and combines them according to the Collector contract. There is no need to share an external `ArrayList` across mappers.
 
-Với primitive Stream, cũng có thể dùng các terminal operation chuyên biệt như `sum()`, `count()`, `summaryStatistics()` hoặc `toArray()` thay vì tạo collection wrapper chỉ để tổng hợp số.
+With primitive Streams, you can also use specialized terminal operations such as `sum()`, `count()`, `summaryStatistics()`, or `toArray()` instead of creating wrapper collections just to aggregate numbers.
 
-## 8. Tính tổng và thống kê bằng reduction thay vì bộ đếm dùng chung
+## 8. Computing Sums and Statistics via Reduction Instead of Shared Counters
 
-Không cập nhật một biến tổng dùng chung bên trong mapper:
+Do not update a shared total variable inside the mapper:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -310,7 +310,7 @@ IntStream.rangeClosed(1, 1_000)
 long result = total.get();
 ```
 
-Dù `AtomicLong` bảo vệ phép cộng, mapper vẫn có side effect và phụ thuộc trạng thái dùng chung. Nếu mục tiêu là tính tổng các số, hãy phát dữ liệu vào pipeline rồi dùng reduction:
+Even though `AtomicLong` protects the addition, the mapper still has side effects and depends on shared state. If the goal is summing numbers, emit data into the pipeline and use reduction:
 
 ```java
 import java.util.stream.IntStream;
@@ -324,7 +324,7 @@ long total = IntStream.rangeClosed(1, 1_000)
     .sum();
 ```
 
-Nếu mỗi số phát nhiều kết quả, reduction vẫn áp dụng sau mapper:
+If each number emits multiple results, reduction still applies after the mapper:
 
 ```java
 import java.util.stream.IntStream;
@@ -341,15 +341,15 @@ long total = IntStream.rangeClosed(1, 100)
     .sum();
 ```
 
-Kết quả tổng được tính từ các giá trị do pipeline phát ra. Cách này thể hiện mục tiêu trực tiếp và cho phép Stream framework thực hiện reduction phù hợp với xử lý song song.
+The total is computed from values emitted by the pipeline. This expresses the goal directly and allows the Stream framework to perform parallel-friendly reduction.
 
-Lưu ý: `IntStream.sum()` cộng bằng kiểu `int` và có thể tràn. Chuyển sang `LongStream` trước khi tổng hợp nếu phạm vi tổng có thể vượt `int`. `LongStream.sum()` cũng có thể tràn nếu tổng vượt giới hạn `long`; khi cần tổng chính xác lớn hơn, dùng `BigInteger`.
+Note: `IntStream.sum()` adds using `int` and can overflow. Convert to `LongStream` before summing if the total range may exceed `int`. `LongStream.sum()` can also overflow if the total exceeds `long` limits; when larger exact sums are needed, use `BigInteger`.
 
-## 9. Thứ tự thực thi mapper không phải encounter order
+## 9. Mapper Execution Order Is Not Encounter Order
 
-Với một Stream có encounter order, một số terminal operation như `toList()` và `toArray()` bảo toàn thứ tự phần tử kết quả theo encounter order. Tuy nhiên, điều đó không có nghĩa mapper trong parallel Stream được gọi theo thứ tự nguồn.
+For a Stream with encounter order, certain terminal operations such as `toList()` and `toArray()` preserve result element order according to encounter order. However, that does not mean mappers in a parallel Stream are invoked in source order.
 
-Ví dụ, mỗi số phát chính nó và số âm tương ứng nếu là số chẵn:
+For example, each number emits itself and its negative counterpart if it is even:
 
 ```java
 import java.util.List;
@@ -368,20 +368,20 @@ List<Integer> values = IntStream.rangeClosed(1, 4)
     .toList();
 ```
 
-Với nguồn có encounter order và terminal operation bảo toàn thứ tự, danh sách kết quả là `[1, 2, -2, 3, 4, -4]`. Mapper của số 4 vẫn có thể bắt đầu hoặc hoàn tất trước mapper của số 2.
+With an encounter-ordered source and an order-preserving terminal operation, the resulting list is `[1, 2, -2, 3, 4, -4]`. The mapper for 4 may still start or finish before the mapper for 2.
 
-Do đó:
+Therefore:
 
-- Không dùng thứ tự gọi mapper để gán số thứ tự hoặc tạo timestamp nghiệp vụ.
-- Không giả định side effect xảy ra theo encounter order.
-- Nếu cần kết quả có thứ tự, dùng nguồn có encounter order và terminal operation bảo toàn thứ tự.
-- Nếu dùng `unordered()`, không dựa vào thứ tự kết quả.
+- Do not use mapper invocation order to assign sequence numbers or create business timestamps.
+- Do not assume side effects happen in encounter order.
+- If ordered results are required, use an encounter-ordered source and an order-preserving terminal operation.
+- If `unordered()` is used, do not rely on result order.
 
-`forEachOrdered()` có thể yêu cầu hành động terminal được thực hiện theo encounter order, nhưng không biến mapper thành stateful callback an toàn và cũng không làm cho việc sửa nguồn trở nên hợp lệ.
+`forEachOrdered()` can request that the terminal action execute in encounter order, yet it does not turn a stateful mapper into a safe callback nor make modifying the source valid.
 
-## 10. Stateless mapper với nhiều lần phát trong parallel
+## 10. Stateless Mappers with Multiple Emissions in Parallel
 
-Một mapper có thể phát nhiều giá trị cho một phần tử và vẫn stateless nếu mọi kết quả chỉ phụ thuộc phần tử hiện tại cùng dữ liệu cấu hình bất biến.
+A mapper can emit multiple values for one element and remain stateless if all results depend solely on the current element and immutable configuration data.
 
 ```java
 import java.util.List;
@@ -408,90 +408,89 @@ List<String> events = lines.parallelStream()
     .toList();
 ```
 
-Mỗi lần mapper chỉ đọc một `OrderLine`, đọc tập `trackedSkus` bất biến và phát các chuỗi kết quả. Không có trạng thái được cập nhật để ảnh hưởng đến mapper của dòng hàng khác.
+Each mapper invocation reads only one `OrderLine`, reads the immutable `trackedSkus` set, and emits result strings. No state is updated to affect the mapper of another order line.
 
-Vì `lines` có encounter order và `toList()` bảo toàn thứ tự, danh sách kết quả cũng giữ thứ tự dòng hàng và thứ tự phát trong từng dòng. Việc thực thi mapper vẫn có thể diễn ra song song.
+Because `lines` has an encounter order and `toList()` preserves order, the resulting list also preserves line order and emission order within each line. Mapper execution itself can still run in parallel.
 
-## 11. Khi nào dùng collect, reduce hoặc stateful component riêng?
+## 11. When to Use collect, reduce, or a Separate Stateful Component?
 
-Hãy chọn cơ chế theo mục tiêu:
+Choose the mechanism according to the goal:
 
-| Mục tiêu | Cách phù hợp |
+| Goal | Suitable approach |
 |---|---|
-| Phát và biến đổi từng phần tử độc lập | `mapMulti` với mapper stateless |
-| Tính tổng số nguyên | `sum()` hoặc `mapToLong(...).sum()` |
-| Tính min, max, average và count | `summaryStatistics()` |
-| Thu kết quả thành danh sách | `toList()` hoặc `collect(...)` |
-| Gộp dữ liệu theo khóa | `Collectors.groupingBy(...)` hoặc collector phù hợp |
-| Tính một kết quả kết hợp từ các phần tử | `reduce(...)` với accumulator/combiner phù hợp |
-| Quản lý trạng thái có thứ tự hoặc phụ thuộc phần tử trước | Vòng lặp hoặc stateful component được thiết kế rõ ràng |
+| Emit and transform each element independently | `mapMulti` with a stateless mapper |
+| Compute integer sum | `sum()` or `mapToLong(...).sum()` |
+| Compute min, max, average, and count | `summaryStatistics()` |
+| Collect results into a list | `toList()` or `collect(...)` |
+| Group data by key | `Collectors.groupingBy(...)` or a suitable collector |
+| Compute a combined result from elements | `reduce(...)` with an appropriate accumulator/combiner |
+| Manage ordered state or dependency on prior elements | Explicit loop or clearly designed stateful component |
 
-`reduce` yêu cầu identity, accumulator và combiner tuân thủ hợp đồng kết hợp; không dùng một accumulator có side effect hoặc phụ thuộc trạng thái ngoài. Với bài toán thu thập nhiều phần tử, collector thường phù hợp hơn việc tự quản lý một collection dùng chung.
+`reduce` requires the identity, accumulator, and combiner to satisfy the associativity contract; do not use an accumulator with side effects or external state dependencies. For problems that collect multiple elements, a collector is usually better suited than manually managing a shared collection.
 
-Nếu thuật toán thực sự cần phần tử trước để tính phần tử sau, chẳng hạn tạo số thứ tự tuần tự hoặc tính trạng thái tích lũy có ý nghĩa nghiệp vụ, hãy cân nhắc vòng lặp tuần tự rõ ràng. Không ép một thuật toán stateful vào parallel Stream bằng biến mutable hoặc atomic counter.
+If an algorithm genuinely needs the previous element to compute the next one—such as generating sequential numbers or computing meaningful accumulated business state—consider a clear sequential loop. Do not force a stateful algorithm into a parallel Stream using mutable variables or atomic counters.
 
-## 12. Các nguyên tắc áp dụng cho Stream và primitive Stream
+## 12. Rules Applying to Streams and Primitive Streams
 
-Yêu cầu stateless và non-interfering không chỉ áp dụng cho `Stream<T>.mapMulti`. Nó cũng áp dụng cho các behavioral parameter của các thao tác Stream khác và các biến thể primitive:
+Stateless and non-interfering requirements do not apply only to `Stream<T>.mapMulti`. They also apply to behavioral parameters of other Stream operations and primitive variants:
 
-| Phương thức | Mapper/Consumer | Kiểu kết quả |
+| Method | Mapper/Consumer | Result type |
 |---|---|---|
-| `Stream<T>.mapMulti` | `BiConsumer` và `Consumer<R>` | `Stream<R>` |
-| `Stream<T>.mapMultiToInt` | `BiConsumer` và `IntConsumer` | `IntStream` |
-| `Stream<T>.mapMultiToLong` | `BiConsumer` và `LongConsumer` | `LongStream` |
-| `Stream<T>.mapMultiToDouble` | `BiConsumer` và `DoubleConsumer` | `DoubleStream` |
-| `IntStream.mapMulti` | `IntMapMultiConsumer` và `IntConsumer` | `IntStream` |
-| `LongStream.mapMulti` | `LongMapMultiConsumer` và `LongConsumer` | `LongStream` |
-| `DoubleStream.mapMulti` | `DoubleMapMultiConsumer` và `DoubleConsumer` | `DoubleStream` |
+| `Stream<T>.mapMulti` | `BiConsumer` and `Consumer<R>` | `Stream<R>` |
+| `Stream<T>.mapMultiToInt` | `BiConsumer` and `IntConsumer` | `IntStream` |
+| `Stream<T>.mapMultiToLong` | `BiConsumer` and `LongConsumer` | `LongStream` |
+| `Stream<T>.mapMultiToDouble` | `BiConsumer` and `DoubleConsumer` | `DoubleStream` |
+| `IntStream.mapMulti` | `IntMapMultiConsumer` and `IntConsumer` | `IntStream` |
+| `LongStream.mapMulti` | `LongMapMultiConsumer` and `LongConsumer` | `LongStream` |
+| `DoubleStream.mapMulti` | `DoubleMapMultiConsumer` and `DoubleConsumer` | `DoubleStream` |
 
-Primitive Stream giảm nhu cầu boxing cho giá trị số, nhưng không tự làm cho mapper an toàn khi chạy song song. Một `IntConsumer` hoặc `LongConsumer` vẫn có thể được gọi từ nhiều lần mapper khác nhau trong quá trình xử lý parallel. Không dùng một mảng, bộ đếm hoặc collection mutable dùng chung chỉ vì đầu ra là primitive.
+Primitive Streams reduce the need for boxing numeric values, but they do not automatically make a mapper safe under parallel execution. An `IntConsumer` or `LongConsumer` can still be invoked from different mapper calls during parallel processing. Do not use a shared mutable array, counter, or collection merely because the output is primitive.
 
-## 13. Checklist rà soát mapper trước khi chạy parallel
+## 13. Checklist for Reviewing a Mapper Before Running in Parallel
 
-Trước khi chuyển pipeline sang `.parallel()` hoặc `.parallelStream()`, hãy kiểm tra:
+Before switching a pipeline to `.parallel()` or `.parallelStream()`, check:
 
-1. **Kết quả có phụ thuộc phần tử trước không?** Nếu có, mapper đang dùng trạng thái hoặc thứ tự bên ngoài.
-2. **Mapper có đọc mutable state dùng chung không?** Nếu state có thể thay đổi trong lúc pipeline chạy, kết quả có thể không ổn định.
-3. **Mapper có ghi vào collection hoặc bộ đếm bên ngoài không?** Hãy chuyển việc thu thập sang terminal operation hoặc collector.
-4. **Mapper có sửa nguồn hoặc object thuộc nguồn không?** Không can thiệp nguồn trong lúc đang duyệt.
-5. **Có nhiều thread cùng sửa một object không?** Loại bỏ chia sẻ mutable hoặc thiết kế cơ chế đồng bộ riêng ở ngoài mapper.
-6. **Thứ tự kết quả có quan trọng không?** Dùng nguồn có encounter order và terminal operation bảo toàn thứ tự khi cần.
-7. **Có thể biểu diễn bằng reduction không?** Dùng `sum`, `summaryStatistics`, `reduce` hoặc collector thay cho stateful counter.
-8. **Mapper có chỉ dựa vào phần tử hiện tại và cấu hình bất biến không?** Đây là dấu hiệu tốt của mapper stateless.
+1. **Does the result depend on prior elements?** If so, the mapper is using external state or order.
+2. **Does the mapper read shared mutable state?** If state can change while the pipeline runs, results can be unstable.
+3. **Does the mapper write to an external collection or counter?** Move collection into a terminal operation or collector.
+4. **Does the mapper modify the source or objects belonging to the source?** Do not interfere with the source while traversing it.
+5. **Can multiple threads modify the same object?** Eliminate shared mutability or design separate synchronization outside the mapper.
+6. **Does result order matter?** Use an encounter-ordered source and an order-preserving terminal operation when needed.
+7. **Can it be expressed as a reduction?** Use `sum`, `summaryStatistics`, `reduce`, or a collector instead of a stateful counter.
+8. **Does the mapper rely only on the current element and immutable configuration?** That is a good sign of a stateless mapper.
 
-Không cần chọn parallel Stream chỉ vì có thể dùng. Nếu mapper có logic phụ thuộc trạng thái, dữ liệu ít hoặc chi phí xử lý nhỏ, Stream tuần tự hay vòng lặp rõ ràng có thể phù hợp hơn.
+Do not choose a parallel Stream just because it is available. If the mapper has stateful logic, data is small, or processing cost is low, a sequential Stream or clear loop may be more appropriate.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-**Dùng biến đếm bên ngoài mapper.** Mỗi phần tử làm thay đổi trạng thái chung, khiến mapper stateful và có thể tạo race condition. Hãy đưa chỉ số vào nguồn hoặc dùng phép reduction phù hợp.
+**Using a counter variable outside the mapper.** Each element mutates shared state, making the mapper stateful and risking race conditions. Put indices in the source or use an appropriate reduction.
 
-**Thay biến thường bằng AtomicInteger rồi nghĩ mapper đã stateless.** Atomic chỉ bảo vệ cập nhật đồng thời; mapper vẫn phụ thuộc trạng thái thay đổi và việc gán giá trị cho từng phần tử không xác định theo thứ tự.
+**Replacing a regular variable with AtomicInteger and thinking the mapper is stateless.** Atomics only protect concurrent updates; the mapper still depends on changing state and value assignment per element is order-non-deterministic.
 
-**Thêm phần tử vào collection nguồn trong mapper.** Đây là source interference và có thể gây lỗi khi duyệt. Hãy phát kết quả qua Consumer và thu riêng sau pipeline.
+**Adding elements to the source collection inside the mapper.** This is source interference and can cause errors during traversal. Emit results through the Consumer and collect separately after the pipeline.
 
-**Ghi vào ArrayList dùng chung trong parallel mapper.** ArrayList không an toàn cho cập nhật đồng thời. Dùng `toList()` hoặc collector để Stream quản lý việc thu thập.
+**Writing to a shared ArrayList in a parallel mapper.** ArrayList is not safe for concurrent updates. Use `toList()` or a collector so the Stream manages collection.
 
-**Cho rằng synchronized collection giải quyết mọi vấn đề.** Đồng bộ có thể bảo vệ cấu trúc dữ liệu, nhưng không làm mapper stateless, không bảo đảm thứ tự nghiệp vụ và có thể tạo nút thắt hiệu năng.
+**Assuming a synchronized collection solves everything.** Synchronization protects the data structure, but does not make the mapper stateless, does not guarantee business order, and can create a performance bottleneck.
 
-**Dựa vào thứ tự gọi mapper.** Parallel Stream không bảo đảm mapper chạy theo encounter order. Chỉ dựa vào thứ tự kết quả khi nguồn và terminal operation bảo toàn thứ tự.
+**Relying on mapper invocation order.** Parallel Streams do not guarantee mappers run in encounter order. Rely on result order only when both source and terminal operation preserve order.
 
-**Cho rằng local mutable object luôn sai.** Object được tạo riêng trong mapper invocation, không chia sẻ và không làm thay đổi nguồn có thể an toàn. Vấn đề là trạng thái mutable dùng chung hoặc làm kết quả phụ thuộc lần gọi khác.
+**Thinking local mutable objects are always wrong.** Objects created privately inside a mapper invocation, not shared, and not mutating the source can be safe. The problem is shared mutable state or making results depend on other invocations.
 
-**Dùng side effect trong intermediate operation để ghi log hoặc cập nhật nghiệp vụ bắt buộc.** Pipeline có thể short-circuit hoặc tối ưu một số giai đoạn; không dựa vào mapper được gọi đúng một lần cho mọi phần tử để bảo đảm tác dụng phụ.
+**Using side effects in intermediate operations for logging or mandatory business updates.** Pipelines can short-circuit or optimize stages; do not rely on a mapper being called once per element to guarantee side effects.
 
-**Dùng double cho giá trị cần độ chính xác thập phân.** Primitive specialization không sửa sai số IEEE 754. Với tiền tệ hoặc số thập phân chính xác, chọn `BigDecimal` hoặc biểu diễn số nguyên theo đơn vị nhỏ nhất khi phù hợp.
+**Using double for values requiring decimal precision.** Primitive specialization does not fix IEEE 754 rounding errors. For currency or exact decimals, choose `BigDecimal` or an integer representation in smallest units when appropriate.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Behavioral parameter của Stream, bao gồm mapper `mapMulti`, nên **stateless** và **non-interfering**.
-- Stateless nghĩa là kết quả mỗi phần tử không phụ thuộc trạng thái thay đổi từ các lần xử lý khác.
-- Non-interfering nghĩa là không sửa nguồn dữ liệu trong lúc pipeline đang tiêu thụ nguồn đó, trừ nguồn concurrent có hợp đồng riêng.
-- Local mutable object có thể an toàn nếu được tạo riêng trong mapper và không bị chia sẻ hoặc làm thay đổi nguồn.
-- Parallel Stream có thể chạy nhiều mapper đồng thời; không ghi vào mảng, bộ đếm hoặc collection mutable dùng chung.
-- `AtomicInteger` và synchronized collection không tự biến mapper stateful thành stateless.
-- Dùng `toList()`, collector, `sum()`, `summaryStatistics()` hoặc `reduce()` để thu thập và tổng hợp kết quả.
-- Encounter order của kết quả không đồng nghĩa thứ tự thực thi mapper.
-- Nếu thuật toán phụ thuộc trạng thái hoặc thứ tự phần tử trước, hãy dùng vòng lặp hoặc thiết kế stateful component riêng thay vì ép vào parallel mapper.
+- Stream behavioral parameters, including `mapMulti` mappers, should be **stateless** and **non-interfering**.
+- Stateless means each element's result does not depend on mutable state from other executions.
+- Non-interfering means not modifying the data source while the pipeline is consuming it, except for concurrent sources with specific contracts.
+- Local mutable objects can be safe if created privately in the mapper and neither shared nor mutating the source.
+- Parallel Streams may run multiple mappers concurrently; do not write to shared mutable arrays, counters, or collections.
+- `AtomicInteger` and synchronized collections do not automatically make a stateful mapper stateless.
+- Use `toList()`, collectors, `sum()`, `summaryStatistics()`, or `reduce()` to gather and aggregate results.
+- Encounter order of results does not mean mapper execution order.
+- If an algorithm depends on prior element state or order, use an explicit loop or separate stateful component instead of forcing it into a parallel mapper.
 
-Một mapper `mapMulti` phù hợp cho parallel Stream khi từng lần gọi có thể xử lý độc lập: chỉ đọc phần tử hiện tại và dữ liệu cấu hình ổn định, phát kết quả qua Consumer, không sửa nguồn và không cập nhật trạng thái mutable dùng chung. Thiết kế như vậy giúp pipeline dễ dự đoán, an toàn hơn khi chạy song song và vẫn tận dụng được khả năng phát không, một hoặc nhiều phần tử của `mapMulti`.
-
+A `mapMulti` mapper is suited for parallel Streams when each invocation can process independently: reading only the current element and stable configuration, emitting results via the Consumer, never modifying the source, and never updating shared mutable state. Such a design keeps pipelines predictable and safer under parallel execution while still taking advantage of `mapMulti`'s ability to emit zero, one, or many elements.

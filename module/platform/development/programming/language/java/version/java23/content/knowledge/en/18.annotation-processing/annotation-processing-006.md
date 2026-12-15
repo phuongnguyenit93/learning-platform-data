@@ -1,76 +1,76 @@
 # Annotation processing
 
-## Không dựa vào tự phát hiện processor trên classpath mặc định
+## Do not rely on automatic processor discovery on the default classpath
 
-Từ **JDK 23**, `javac` không còn tự động tìm và chạy mọi annotation processor nằm trên compile classpath khi người dùng không cấu hình gì. Muốn chạy processor, build phải thể hiện ý định rõ ràng bằng cách chỉ định processor, chỉ định processor path/module path hoặc bật annotation processing bằng `-proc:full` hay `-proc:only`.
+Starting in **JDK 23**, `javac` no longer automatically locates and runs every annotation processor on the compile classpath when the user provides no configuration. To run processors, the build must express intent explicitly by specifying processors, specifying a processor path/module path, or enabling annotation processing with `-proc:full` or `-proc:only`.
 
-Thay đổi này vẫn áp dụng trong **JDK 27**. Đây là thay đổi mặc định của compiler, không phải một preview feature. Mục tiêu là tránh chạy mã processor ngoài dự kiến chỉ vì một dependency bắc cầu đưa processor vào classpath. Annotation processor là mã Java thực thi ngay trong quá trình build, nên cần được xem như một thành phần có thể thực thi mã trong môi trường build.
+This change still applies in **JDK 27**. It is a compiler default change, not a preview feature. The goal is to avoid running unexpected processor code simply because a transitive dependency brings a processor onto the classpath. An annotation processor is Java code executed directly during the build, so it should be treated as a component capable of executing code in the build environment.
 
-### 1. Hành vi trước và từ JDK 23
+### 1. Behavior before and from JDK 23
 
-Trước JDK 23, `javac` mặc định tìm processor trên classpath và chạy các processor được phát hiện nếu có annotation phù hợp. Vì thế, một thư viện được thêm vào compile classpath có thể vô tình mang theo processor và làm thay đổi kết quả biên dịch.
+Before JDK 23, `javac` searched for processors on the classpath by default and ran discovered processors if matching annotations were present. Consequently, a library added to the compile classpath could inadvertently bring along a processor and alter compilation output.
 
-Từ JDK 23, annotation processing chỉ chạy khi có cấu hình hoặc yêu cầu tường minh. Nếu không có tùy chọn liên quan đến annotation processing, compiler chỉ biên dịch mã nguồn và không tự quét classpath để chạy processor.
+Starting in JDK 23, annotation processing runs only when explicitly configured or requested. Without an annotation-processing-related option, the compiler only compiles source code and does not automatically scan the classpath to run processors.
 
-| Phiên bản compiler | Không có tùy chọn annotation processing | Hành vi |
+| Compiler version | Without annotation processing options | Behavior |
 |---|---|---|
-| JDK 22 trở xuống | Không cấu hình processor | `javac` mặc định tìm processor trên classpath và có thể chạy chúng. |
-| JDK 23 trở lên, gồm JDK 27 | Không cấu hình processor | Annotation processing bị tắt mặc định; compiler chỉ biên dịch. |
-| JDK 23 trở lên | Có `--processor-path`, `--processor-module-path`, `-processor`, `-proc:full` hoặc `-proc:only` | Annotation processing được yêu cầu; compiler tìm processor theo cấu hình tương ứng. |
+| JDK 22 and earlier | No processor configured | `javac` searches for processors on the classpath by default and can run them. |
+| JDK 23 and later, including JDK 27 | No processor configured | Annotation processing is disabled by default; the compiler only compiles. |
+| JDK 23 and later | With `--processor-path`, `--processor-module-path`, `-processor`, `-proc:full`, or `-proc:only` | Annotation processing is requested; the compiler locates processors according to the corresponding configuration. |
 
-JDK 21 và 22 đã phát cảnh báo khi phát hiện cách dùng annotation processing ngầm theo mặc định, để dự án có thời gian chuẩn bị. JDK 23 thay đổi hành vi mặc định chính thức. Thay đổi này được ghi trong JDK 23 Release Notes, mục `Annotation processing in javac disabled by default` (JDK-8321314).
+JDK 21 and 22 emitted warnings when detecting implicit default annotation processing usage, giving projects time to prepare. JDK 23 officially changed the default behavior. This change is documented in the JDK 23 Release Notes under `Annotation processing in javac disabled by default` (JDK-8321314).
 
-### 2. Các tùy chọn `javac` cần phân biệt
+### 2. `javac` options to distinguish
 
-JDK 27 hỗ trợ ba giá trị chính cho `-proc`:
+JDK 27 supports three main values for `-proc`:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-proc:none` | Không chạy annotation processor; vẫn biên dịch mã nguồn bình thường. |
-| `-proc:only` | Chỉ chạy annotation processing, không thực hiện bước biên dịch cuối cùng. |
-| `-proc:full` | Chạy annotation processing rồi biên dịch mã nguồn gốc và mã được sinh ra. |
+| `-proc:none` | Do not run annotation processors; still compile source code normally. |
+| `-proc:only` | Run annotation processing only, without performing the final compilation step. |
+| `-proc:full` | Run annotation processing and then compile the original and generated source code. |
 
-Trong JDK 23+, nếu không chỉ định một tùy chọn khác yêu cầu annotation processing, mặc định là không xử lý annotation. Các tùy chọn yêu cầu xử lý gồm:
+In JDK 23+, if no other option requests annotation processing, the default is no annotation processing. Options that request processing include:
 
-- `--processor-path` hoặc `-processorpath`: chỉ định classpath dùng để tìm processor; đồng thời yêu cầu bật annotation processing.
-- `--processor-module-path`: chỉ định module path dùng để tìm processor dạng module; đồng thời yêu cầu bật annotation processing.
-- `-processor`: chỉ định tên đầy đủ của processor cần chạy; bỏ qua cơ chế discovery mặc định.
-- `-proc:full` hoặc `-proc:only`: bật xử lý annotation theo chế độ được chọn.
-- `-proc:none`: tắt xử lý annotation, kể cả khi compile classpath có processor.
+- `--processor-path` or `-processorpath`: specifies the classpath used to locate processors; also requests enabling annotation processing.
+- `--processor-module-path`: specifies the module path used to locate modular processors; also requests enabling annotation processing.
+- `-processor`: specifies the fully qualified names of processors to run; skips the default discovery mechanism.
+- `-proc:full` or `-proc:only`: enables annotation processing in the selected mode.
+- `-proc:none`: disables annotation processing, even if the compile classpath contains processors.
 
-Điểm dễ nhầm là JDK 23+ **không xóa khả năng tìm processor trên classpath**. Nếu annotation processing đã được yêu cầu nhưng không có `--processor-path`, `javac` vẫn dùng user classpath làm đường tìm processor dự phòng. Điều đã thay đổi là compiler không tự yêu cầu xử lý annotation chỉ vì tìm thấy processor ở đó.
+A common point of confusion is that JDK 23+ **did not remove the ability to find processors on the classpath**. If annotation processing has been requested without `--processor-path`, `javac` still uses the user classpath as a fallback search path for processors. What changed is that the compiler no longer automatically requests annotation processing just because a processor is found there.
 
-### 3. Ma trận discovery và đường tìm processor
+### 3. Matrix of discovery and processor search paths
 
-| Cấu hình | Annotation processing có chạy? | Nơi tìm processor |
+| Configuration | Does annotation processing run? | Where processors are searched |
 |---|---|---|
-| Không có tùy chọn annotation processing | Không, từ JDK 23+ | Không tự discovery trên classpath. |
-| `--processor-path build/processors` | Có | Chỉ trên processor path đã chỉ định; discovery qua service provider configuration. |
-| `--processor-module-path build/processor-modules` | Có | Trên processor module path; module provider được khai báo bằng `provides`. |
-| `-processor com.acme.MyProcessor` | Có | Chạy processor được nêu tên; bỏ qua discovery mặc định. |
-| `-proc:full` hoặc `-proc:only`, không có processor path | Có | User classpath được dùng làm đường tìm processor; service file vẫn được dùng để discovery. |
-| `-proc:none` | Không | Không tìm và không chạy processor. |
+| No annotation processing option | No, from JDK 23+ | Does not automatically discover on the classpath. |
+| `--processor-path build/processors` | Yes | Only on the specified processor path; discovery via service provider configuration. |
+| `--processor-module-path build/processor-modules` | Yes | On the processor module path; module providers declared via `provides`. |
+| `-processor com.acme.MyProcessor` | Yes | Runs the named processor; skips default discovery. |
+| `-proc:full` or `-proc:only`, without processor path | Yes | The user classpath is used as the processor search path; service files are still used for discovery. |
+| `-proc:none` | No | Does not search for and does not run processors. |
 
-Do đó, nếu chỉ thêm `processor.jar` vào `--class-path` rồi gọi `javac` trên JDK 27, processor không tự chạy. Nếu muốn dùng classpath làm đường tìm processor theo cách tương thích cũ, phải yêu cầu rõ bằng `-proc:full` hoặc `-proc:only`; tuy nhiên cách này có thể discovery và gọi mọi processor phù hợp annotation được tìm thấy trên classpath, chứ không giới hạn ở processor mà dự án định dùng.
+Therefore, merely adding `processor.jar` to `--class-path` and invoking `javac` on JDK 27 does not automatically run the processor. If you want to use the classpath as the processor search path in the legacy compatibility style, you must explicitly request it with `-proc:full` or `-proc:only`; however, that approach can discover and invoke any processor matching annotations found on the classpath, rather than limiting execution to the processor the project intends to use.
 
-### 4. `META-INF/services` dùng khi nào?
+### 4. When is `META-INF/services` used?
 
-Khi processor được đóng gói trên classpath, `javac` dùng cơ chế service provider lookup để phát hiện implementation của `javax.annotation.processing.Processor`. Trong JAR của processor cần có file:
+When a processor is packaged on the classpath, `javac` uses the service provider lookup mechanism to discover implementations of `javax.annotation.processing.Processor`. Inside the processor's JAR, the following file is needed:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Nội dung file là tên đầy đủ của từng processor, mỗi tên trên một dòng:
+The file contents are the fully qualified names of each processor, one name per line:
 
 ```text
 com.acme.processor.EntityMetamodelProcessor
 com.acme.processor.ConfigurationProcessor
 ```
 
-JAR có thể chứa một hoặc nhiều processor. Nếu file service không có trong JAR, hoặc tên class trong file sai, cơ chế tự discovery không tìm thấy implementation đó. Khi cần bỏ qua discovery và chỉ định processor trực tiếp, dùng `-processor`.
+A JAR can contain one or more processors. If the service file is missing from the JAR, or if a class name inside the file is wrong, automatic discovery cannot find that implementation. When you need to bypass discovery and specify a processor directly, use `-processor`.
 
-Ví dụ cấu trúc một processor JAR:
+Example structure of a processor JAR:
 
 ```text
 entity-processor.jar
@@ -80,9 +80,9 @@ entity-processor.jar
     `-- javax.annotation.processing.Processor
 ```
 
-Processor cần có public no-argument constructor để compiler tạo instance theo hợp đồng `javax.annotation.processing.Processor`. Thông thường processor kế thừa `AbstractProcessor`, khai báo annotation được hỗ trợ và triển khai `process(...)`.
+A processor needs a public no-argument constructor so the compiler can instantiate it according to the `javax.annotation.processing.Processor` contract. Typically, a processor extends `AbstractProcessor`, declares supported annotations, and implements `process(...)`.
 
-Với processor dạng named module trên `--processor-module-path`, module khai báo provider trong `module-info.java` thay vì dựa vào file service của classpath:
+For a named-module processor on `--processor-module-path`, the module declares the provider in `module-info.java` instead of relying on a classpath service file:
 
 ```java
 module com.acme.entity.processor {
@@ -93,32 +93,32 @@ module com.acme.entity.processor {
 }
 ```
 
-Không nhầm `META-INF/services/javax.annotation.processing.Processor` với file service dành cho ứng dụng runtime. Đây là metadata để compiler tìm processor trong lúc biên dịch; processor không tự động được đưa vào runtime classpath của ứng dụng.
+Do not confuse `META-INF/services/javax.annotation.processing.Processor` with a service file intended for the application runtime. This is metadata for the compiler to locate processors at compile time; the processor is not automatically placed onto the application's runtime classpath.
 
-### 5. Phân biệt compile classpath và processor path
+### 5. Distinguishing the compile classpath and the processor path
 
-Hai đường dẫn có vai trò khác nhau, dù đều có thể chứa JAR:
+The two paths have different roles, even though both can contain JARs:
 
-| Đường dẫn | Dùng để làm gì? | Ai sử dụng? |
+| Path | What is it used for? | Who uses it? |
 |---|---|---|
-| `--class-path` (`-cp`, `-classpath`) | Tìm class và annotation type mà mã nguồn đang biên dịch tham chiếu đến. | Môi trường phân tích/biên dịch mã nguồn của `javac`. |
-| `--processor-path` (`-processorpath`) | Tìm và nạp class processor cùng dependency cần thiết để processor chạy. | Môi trường thực thi của compiler trong lúc annotation processing. |
-| `--processor-module-path` | Tìm processor được đóng gói thành module. | Môi trường module dùng để nạp processor. |
+| `--class-path` (`-cp`, `-classpath`) | Locates classes and annotation types referenced by the source code being compiled. | The source analysis/compilation environment of `javac`. |
+| `--processor-path` (`-processorpath`) | Locates and loads processor classes and dependencies required for the processor to run. | The compiler's execution environment during annotation processing. |
+| `--processor-module-path` | Locates processors packaged as modules. | The module environment used to load processors. |
 
-`javac` phân biệt compilation environment và runtime environment của chính compiler. Processor chạy trong tiến trình `javac`, vì vậy thư viện mà processor cần để thực thi phải có trên processor path hoặc processor module path. Trong khi đó, annotation type được mã nguồn ứng dụng import và sử dụng phải có trên compile classpath/module path của mã nguồn.
+`javac` distinguishes the compilation environment from the runtime environment of the compiler itself. A processor runs inside the `javac` process, so libraries that the processor needs to execute must be on the processor path or processor module path. Meanwhile, annotation types imported and used by the application source code must be on the source code's compile classpath/module path.
 
-Ví dụ một thư viện có hai phần:
+Example of a library with two parts:
 
-- `acme-annotations.jar`: chứa `@GenerateEntity`, ứng dụng cần nó để biên dịch mã nguồn.
-- `acme-processor.jar`: chứa `EntityMetamodelProcessor`, compiler cần nó để chạy annotation processing.
+- `acme-annotations.jar`: contains `@GenerateEntity`, which the application needs to compile source code.
+- `acme-processor.jar`: contains `EntityMetamodelProcessor`, which the compiler needs to run annotation processing.
 
-Khi đó, có thể đặt annotation API trên compile classpath và processor trên processor path. Nếu hai phần nằm chung một artifact, vẫn nên khai báo artifact đó ở đúng cả hai cấu hình khi ứng dụng vừa cần import annotation vừa cần chạy processor.
+In this case, you can place the annotation API on the compile classpath and the processor on the processor path. If both parts reside in a single artifact, you should still declare that artifact in both configurations when the application needs both to import annotations and to run the processor.
 
-Không nên đặt processor vào `implementation` hoặc compile classpath rồi chờ JDK 23+ tự chạy. Việc có mặt trên compile classpath chỉ có nghĩa compiler có thể tìm các type cần để biên dịch; nó không còn là yêu cầu ngầm bật annotation processing.
+Do not place a processor into `implementation` or the compile classpath and wait for JDK 23+ to run it automatically. Being present on the compile classpath only means the compiler can find types needed for compilation; it is no longer an implicit request to enable annotation processing.
 
-### 6. Ví dụ `javac` với service discovery tường minh
+### 6. `javac` example with explicit service discovery
 
-Giả sử `entity-processor.jar` đã được build và chứa file `META-INF/services/javax.annotation.processing.Processor` như phần trên. Lệnh sau yêu cầu compiler tìm processor trên đường dẫn đã chỉ định:
+Suppose `entity-processor.jar` has been built and contains `META-INF/services/javax.annotation.processing.Processor` as shown above. The following command instructs the compiler to search for processors on the specified path:
 
 ```bash
 javac \
@@ -129,19 +129,19 @@ javac \
   src/main/java/com/acme/App.java
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- `--class-path` cung cấp annotation type mà `App.java` tham chiếu.
-- `--processor-path` cung cấp processor JAR và dependency lúc processor chạy.
-- `-s` chỉ định thư mục nhận source file được sinh ra.
-- `-d` chỉ định thư mục nhận class file.
-- Chỉ định `--processor-path` đã là yêu cầu tường minh để chạy annotation processing; không cần thêm `-proc:full` chỉ để bật xử lý.
+- `--class-path` provides the annotation types referenced by `App.java`.
+- `--processor-path` provides the processor JAR and runtime dependencies of the processor.
+- `-s` specifies the directory receiving generated source files.
+- `-d` specifies the directory receiving class files.
+- Specifying `--processor-path` is already an explicit request to run annotation processing; there is no need to add `-proc:full` just to enable processing.
 
-Ví dụ dùng dấu `;` làm path separator phù hợp Windows. Trên Linux/macOS, thay dấu `;` trong các path list bằng `:`.
+The example uses `;` as a path separator suitable for Windows. On Linux/macOS, replace `;` in the path lists with `:`.
 
-Các dấu `\` ở cuối dòng trong những lệnh trên là cú pháp nối dòng của Bash. Trong PowerShell, có thể nhập mỗi lệnh thành một dòng hoặc dùng dấu backtick để nối dòng; giữ nguyên dấu `;` làm path separator trên Windows.
+The trailing `\` characters in those commands are Bash line-continuation syntax. In PowerShell, you can enter each command on a single line or use the backtick character for line continuation; keep `;` as the path separator on Windows.
 
-Nếu muốn chỉ định tên processor thay cho service discovery:
+If you want to specify the processor name instead of using service discovery:
 
 ```bash
 javac \
@@ -153,11 +153,11 @@ javac \
   src/main/java/com/acme/App.java
 ```
 
-Khi dùng `-processor`, `javac` chạy các class được liệt kê và bỏ qua default discovery. Processor vẫn phải có thể được nạp từ processor path hoặc đường tìm thích hợp. Cách này hữu ích khi muốn khóa chính xác processor được phép chạy trong build.
+When `-processor` is used, `javac` runs the listed classes and skips default discovery. The processor must still be loadable from the processor path or an appropriate search path. This approach is useful when you want to lock down the exact processors allowed to run in the build.
 
-### 7. Vì sao không nên dùng `-proc:full` để thay cấu hình processor?
+### 7. Why should `-proc:full` not be used as a substitute for processor configuration?
 
-`-proc:full` vẫn hợp lệ trên JDK 27. Nó yêu cầu chạy annotation processing rồi biên dịch. Nếu không có processor path riêng, user classpath trở thành đường tìm processor. Vì vậy, nó có thể khôi phục hành vi gần giống trước JDK 23:
+`-proc:full` is still valid on JDK 27. It requests running annotation processing and then compiling. Without a separate processor path, the user classpath becomes the processor search path. Hence, it can restore behavior close to pre-JDK 23:
 
 ```bash
 javac -proc:full \
@@ -166,17 +166,17 @@ javac -proc:full \
   src/main/java/com/acme/App.java
 ```
 
-Lệnh này có thể discovery và gọi các processor phù hợp annotation trên classpath, kể cả processor được mang vào qua dependency bắc cầu mà nhóm phát triển không chủ định sử dụng. Đây là lý do JDK 23 thay đổi mặc định.
+This command can discover and invoke processors matching annotations on the classpath, including processors brought in via transitive dependencies that the development team did not intend to use. This is why JDK 23 changed the default.
 
-Chỉ dùng `-proc:full` khi thực sự muốn cho phép discovery trên classpath và đã kiểm soát toàn bộ dependency trên đó. Với build có yêu cầu bảo mật hoặc tái lập, nên khai báo processor cụ thể bằng processor path/module path và/hoặc `-processor`.
+Only use `-proc:full` when you genuinely want to allow discovery on the classpath and have audited every dependency on it. For builds with security or reproducibility requirements, declare specific processors via processor path/module path and/or `-processor`.
 
-### 8. Cấu hình Maven: phân biệt Compiler Plugin 3.x và 4.x
+### 8. Maven configuration: distinguishing Compiler Plugin 3.x and 4.x
 
-Thay đổi mặc định đến từ JDK compiler; cách khai báo dependency processor lại phụ thuộc phiên bản Maven Compiler Plugin. Không đồng nhất phiên bản JDK với phiên bản Maven hoặc phiên bản plugin.
+The default change comes from the JDK compiler; how processor dependencies are declared depends on the Maven Compiler Plugin version. Do not conflate the JDK version with the Maven version or plugin version.
 
-#### Maven 3 với Maven Compiler Plugin 3.x
+#### Maven 3 with Maven Compiler Plugin 3.x
 
-Nhánh plugin 3.x hỗ trợ `<annotationProcessorPaths>` từ phiên bản 3.5. Có thể khai báo processor artifact cùng dependency của nó tại đây:
+The 3.x plugin branch supports `<annotationProcessorPaths>` starting in version 3.5. Processor artifacts along with their dependencies can be declared here:
 
 ```xml
 <plugin>
@@ -195,7 +195,7 @@ Nhánh plugin 3.x hỗ trợ `<annotationProcessorPaths>` từ phiên bản 3.5.
 </plugin>
 ```
 
-Nếu muốn chỉ chạy processor cụ thể theo class name, plugin 3.x cũng hỗ trợ `<annotationProcessors>`:
+If you want to run only specific processors by class name, plugin 3.x also supports `<annotationProcessors>`:
 
 ```xml
 <configuration>
@@ -212,13 +212,13 @@ Nếu muốn chỉ chạy processor cụ thể theo class name, plugin 3.x cũng
 </configuration>
 ```
 
-`<annotationProcessorPaths>` xác định nơi compiler tìm processor; nếu JAR có service descriptor, discovery có thể tìm các processor được đăng ký ở đó. `<annotationProcessors>` xác định class name cụ thể và bỏ qua discovery mặc định.
+`<annotationProcessorPaths>` specifies where the compiler looks for processors; if the JAR has a service descriptor, discovery can locate processors registered there. `<annotationProcessors>` specifies exact class names and skips default discovery.
 
-Maven Compiler Plugin 3.x cũng có cấu hình `<proc>full</proc>` hoặc property `maven.compiler.proc=full`. Đây là cách yêu cầu xử lý annotation trên compiler, nhưng nếu không khai báo danh sách/path riêng thì có thể mở lại discovery trên compile classpath. Chỉ dùng khi đó là chủ ý của dự án.
+Maven Compiler Plugin 3.x also has the `<proc>full</proc>` configuration or `maven.compiler.proc=full` property. This is a way to request annotation processing in the compiler, but without a separate list/path it can reopen discovery on the compile classpath. Use it only when that is the project's intent.
 
-#### Maven 4 với Maven Compiler Plugin 4.x
+#### Maven 4 with Maven Compiler Plugin 4.x
 
-Nhánh Maven Compiler Plugin 4.x chuyển sang khai báo processor như dependency. Cấu hình `<annotationProcessorPaths>` cũ được đánh dấu deprecated và sẽ được thay thế:
+The Maven Compiler Plugin 4.x branch moves to declaring processors as dependencies. The legacy `<annotationProcessorPaths>` configuration is marked deprecated and will be replaced:
 
 ```xml
 <dependencies>
@@ -231,38 +231,38 @@ Nhánh Maven Compiler Plugin 4.x chuyển sang khai báo processor như dependen
 </dependencies>
 ```
 
-Các loại dependency liên quan:
+Related dependency types:
 
-- `processor`: để plugin tự xác định vị trí phù hợp cho processor.
-- `classpath-processor`: đặt processor trên processor classpath.
-- `modular-processor`: đặt processor trên processor module path.
+- `processor`: lets the plugin automatically determine the appropriate location for the processor.
+- `classpath-processor`: places the processor on the processor classpath.
+- `modular-processor`: places the processor on the processor module path.
 
-Chọn `classpath-processor` hoặc `modular-processor` khi dự án muốn chỉ rõ cách nạp processor. Maven 4 và Compiler Plugin 4.x là nhánh cấu hình mới; không sao chép dependency type này vào cấu hình Maven 3/plugin 3.x cũ. Ngược lại, không nên bắt đầu cấu hình mới trên plugin 4.x bằng `<annotationProcessorPaths>` đã deprecated.
+Choose `classpath-processor` or `modular-processor` when the project wants to explicitly specify how the processor is loaded. Maven 4 and Compiler Plugin 4.x represent a new configuration branch; do not copy these dependency types into older Maven 3/plugin 3.x configurations. Conversely, do not start new configurations on plugin 4.x with the deprecated `<annotationProcessorPaths>`.
 
-Tại tài liệu hiện hành được tham khảo cho bài này, Maven Compiler Plugin `4.0.0-beta-5` yêu cầu Maven `4.0.0-rc-6`; nhánh plugin 4.x vẫn là bản beta. Nếu dự án đang dùng Maven 3, tiếp tục dùng plugin 3.x tương thích với Maven 3 thay vì nâng riêng cấu hình dependency type của plugin 4.x.
+In the current documentation referenced for this article, Maven Compiler Plugin `4.0.0-beta-5` requires Maven `4.0.0-rc-6`; the 4.x plugin branch is still beta. If the project is using Maven 3, continue using a plugin 3.x version compatible with Maven 3 rather than prematurely adopting plugin 4.x dependency types.
 
-### 9. Cấu hình Gradle: dùng configuration `annotationProcessor`
+### 9. Gradle configuration: using the `annotationProcessor` configuration
 
-Gradle Java Plugin tách riêng compile classpath và annotation processor path. Cấu hình `annotationProcessor` là nơi khai báo processor cho source set chính; Gradle không chạy processor chỉ vì một dependency có mặt trên compile classpath.
+The Gradle Java Plugin separates the compile classpath and the annotation processor path. The `annotationProcessor` configuration is where processors are declared for the main source set; Gradle does not run a processor just because a dependency is present on the compile classpath.
 
-Ví dụ với Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 dependencies {
-    // Ứng dụng import annotation nên cần annotation API khi biên dịch.
+    // The application imports annotations, so it needs the annotation API at compile time.
     compileOnly("com.acme:entity-annotations:1.0")
 
-    // Processor chỉ được dùng trong compile task.
+    // The processor is only used in the compile task.
     annotationProcessor("com.acme:entity-processor:1.0")
 
-    // Processor cho source set test, nếu test cũng cần xử lý annotation.
+    // Processor for the test source set, if tests also need annotation processing.
     testAnnotationProcessor("com.acme:entity-processor:1.0")
 }
 ```
 
-Nếu cùng một artifact chứa cả annotation API và processor, có thể khai báo artifact đó ở cả `compileOnly` và `annotationProcessor`. Nếu artifact chỉ chứa processor và source không import annotation type từ nó, chỉ cần `annotationProcessor`.
+If the same artifact contains both the annotation API and the processor, you can declare that artifact in both `compileOnly` and `annotationProcessor`. If the artifact contains only the processor and sources do not import annotation types from it, only `annotationProcessor` is needed.
 
-Với Groovy DSL:
+With Groovy DSL:
 
 ```groovy
 dependencies {
@@ -272,23 +272,23 @@ dependencies {
 }
 ```
 
-`annotationProcessor` là configuration dependency; `annotationProcessorPath` trên source set/JavaCompile task là đường dẫn được Gradle chuyển cho compiler. Tên gần giống nhau nhưng một bên dùng để khai báo dependency, bên còn lại là file collection/path mà compile task sử dụng.
+`annotationProcessor` is a dependency configuration; `annotationProcessorPath` on the source set/`JavaCompile` task is the path passed by Gradle to the compiler. The names are similar, but one is used to declare dependencies while the other is the file collection/path used by the compile task.
 
-Đừng khai báo processor bằng `implementation` hoặc `compileOnly` với kỳ vọng Gradle sẽ tự discovery từ compile classpath. Gradle tách processor path để tránh processor làm mất lợi ích compile avoidance và để kiểm soát rõ mã chạy trong quá trình compile.
+Do not declare a processor via `implementation` or `compileOnly` expecting Gradle to automatically discover it from the compile classpath. Gradle separates the processor path to prevent processors from breaking compile avoidance benefits and to explicitly control code executed during compilation.
 
-### 10. Chẩn đoán khi processor không chạy
+### 10. Diagnosing when a processor does not run
 
-Nếu annotation có trong source nhưng code không được sinh, hãy kiểm tra theo thứ tự:
+If annotations are present in source code but code is not generated, check in order:
 
-1. **JDK thực sự chạy compiler:** xác định JDK của Maven/Gradle toolchain hoặc `javac` trên PATH. `--release 23` chỉ chọn mức ngôn ngữ/API và bytecode đích; nó không khôi phục chính sách mặc định của compiler JDK 22 nếu compiler thực tế là JDK 27.
-2. **Có yêu cầu annotation processing chưa:** từ JDK 23, cần `--processor-path`, `--processor-module-path`, `-processor`, `-proc:full` hoặc `-proc:only`. Kiểm tra có vô tình đặt `-proc:none` hay không.
-3. **Processor có ở đúng path không:** JAR processor phải nằm trên processor path/module path mà build tool chuyển cho compiler; chỉ có trên compile classpath là chưa đủ.
-4. **Service descriptor có đúng không:** kiểm tra JAR có `META-INF/services/javax.annotation.processing.Processor`, file không rỗng và tên class chính xác.
-5. **Đã chọn đúng cách đóng gói chưa:** classpath processor dùng service descriptor; named module processor dùng `provides ... with ...` trong `module-info.java` và processor module path.
-6. **Processor có hỗ trợ annotation/source version không:** kiểm tra `@SupportedAnnotationTypes`, `getSupportedAnnotationTypes()`, `@SupportedSourceVersion` và logic `process(...)`.
-7. **Dependency của processor có đủ không:** dependency lúc processor chạy phải có trên processor path, kể cả khi chúng không cần cho source code của ứng dụng.
+1. **The JDK actually running the compiler:** identify the JDK of the Maven/Gradle toolchain or `javac` on `PATH`. `--release 23` only selects the target language/API level and bytecode; it does not restore the JDK 22 compiler default policy if the actual compiler is JDK 27.
+2. **Whether annotation processing is requested:** from JDK 23, `--processor-path`, `--processor-module-path`, `-processor`, `-proc:full`, or `-proc:only` is required. Check whether `-proc:none` was inadvertently set.
+3. **Whether the processor is on the right path:** the processor JAR must be on the processor path/module path passed by the build tool to the compiler; being on the compile classpath alone is insufficient.
+4. **Whether the service descriptor is valid:** verify the JAR has `META-INF/services/javax.annotation.processing.Processor`, the file is non-empty, and the class name is exact.
+5. **Whether the packaging style matches:** classpath processors use a service descriptor; named-module processors use `provides ... with ...` in `module-info.java` and the processor module path.
+6. **Whether the processor supports the annotation/source version:** check `@SupportedAnnotationTypes`, `getSupportedAnnotationTypes()`, `@SupportedSourceVersion`, and `process(...)` logic.
+7. **Whether processor dependencies are sufficient:** dependencies needed while the processor runs must be on the processor path, even if they are not needed by the application source code.
 
-Để quan sát processor và các vòng xử lý, có thể dùng:
+To observe processors and processing rounds, you can use:
 
 ```bash
 javac \
@@ -299,34 +299,34 @@ javac \
   src/main/java/com/acme/App.java
 ```
 
-`-XprintProcessorInfo` hiển thị processor được gọi và annotation mà nó xử lý; `-XprintRounds` hiển thị các vòng annotation processing. Đây là công cụ chẩn đoán của `javac`, không thay thế cấu hình processor path.
+`-XprintProcessorInfo` displays invoked processors and the annotations they handle; `-XprintRounds` displays the annotation processing rounds. These are `javac` diagnostic tools, not a substitute for processor path configuration.
 
-### 11. Khai báo tường minh giúp build an toàn và tái lập
+### 11. Explicit declaration makes builds secure and reproducible
 
-Khai báo processor tường minh đem lại một số lợi ích:
+Declaring processors explicitly provides several benefits:
 
-- **Giảm thực thi ngoài dự kiến:** một thư viện runtime hoặc compile-time thông thường không vô tình chạy processor chỉ vì nó chứa service descriptor.
-- **Kiểm soát dependency:** nhóm phát triển biết processor nào được chạy và phiên bản nào được phép chạy.
-- **Tái lập build:** cùng một cấu hình processor path và phiên bản dependency giúp các máy developer và CI dùng cùng tập processor.
-- **Tách trách nhiệm:** annotation API phục vụ compile source, processor artifact phục vụ code generation.
-- **Dễ điều tra lỗi:** có thể xác định processor nào tạo source file, từ JAR nào và qua cấu hình nào.
+- **Reduces unintended execution:** an ordinary runtime or compile-time library does not accidentally run a processor simply because it contains a service descriptor.
+- **Dependency control:** the development team knows which processors run and which versions are allowed to run.
+- **Build reproducibility:** the same processor path configuration and dependency versions ensure developer machines and CI use the same set of processors.
+- **Separation of concerns:** annotation APIs serve source compilation, while processor artifacts serve code generation.
+- **Easier troubleshooting:** you can identify which processor generated a source file, from which JAR, and via which configuration.
 
-Annotation processor chạy trong môi trường build với quyền của tiến trình build. Một processor không tin cậy có thể đọc file, biến môi trường hoặc thực hiện các hành động khác mà tài khoản build được phép. Vì vậy, không đưa processor không rõ nguồn gốc vào processor path; nên khóa phiên bản, kiểm tra nguồn cung cấp và giữ danh sách processor được phép chạy ở mức tối thiểu.
+An annotation processor runs in the build environment with the permissions of the build process. An untrusted processor can read files, environment variables, or perform other actions permitted to the build account. Therefore, do not place processors of unknown origin onto the processor path; lock versions, verify provenance, and keep the list of permitted processors minimal.
 
-### 12. Trạng thái hiện hành cần nhớ
+### 12. Current state to remember
 
-| Thành phần | Trạng thái/hành vi hiện hành |
+| Component | Current state/behavior |
 |---|---|
-| JDK 23+ `javac` | Không chạy annotation processing tự động nếu không có yêu cầu/cấu hình tường minh. |
-| JDK 27 `javac` | Hỗ trợ `-proc:none`, `-proc:only`, `-proc:full`, `-processor`, `--processor-path`, `--processor-module-path`; service discovery vẫn được dùng khi compiler được yêu cầu tìm processor. |
-| Classpath fallback | Vẫn tồn tại nếu annotation processing đã được yêu cầu và không chỉ định processor path. Không phải hành vi tự động mặc định. |
-| Maven 3 + Compiler Plugin 3.x | Dùng `annotationProcessorPaths` và/hoặc `annotationProcessors`. |
-| Maven 4 + Compiler Plugin 4.x | Khai báo processor bằng dependency type `processor`, `classpath-processor` hoặc `modular-processor`; `annotationProcessorPaths` đã deprecated. |
-| Gradle Java Plugin | Khai báo processor trong `annotationProcessor`/`testAnnotationProcessor`; compile classpath và processor path được tách riêng. |
+| JDK 23+ `javac` | Does not run annotation processing automatically without explicit request/configuration. |
+| JDK 27 `javac` | Supports `-proc:none`, `-proc:only`, `-proc:full`, `-processor`, `--processor-path`, `--processor-module-path`; service discovery is still used when the compiler is instructed to locate processors. |
+| Classpath fallback | Still exists if annotation processing has been requested and no processor path is specified. Not automatic default behavior. |
+| Maven 3 + Compiler Plugin 3.x | Uses `annotationProcessorPaths` and/or `annotationProcessors`. |
+| Maven 4 + Compiler Plugin 4.x | Declares processors via dependency types `processor`, `classpath-processor`, or `modular-processor`; `annotationProcessorPaths` is deprecated. |
+| Gradle Java Plugin | Declares processors in `annotationProcessor`/`testAnnotationProcessor`; compile classpath and processor path are separated. |
 
-Khi nâng JDK, hãy kiểm tra compiler JDK và cấu hình build tool thực tế. Đừng dựa vào việc một processor có mặt trong compile classpath để suy ra nó sẽ chạy.
+When upgrading the JDK, check the actual compiler JDK and build tool configuration. Do not infer that a processor will run just because it is present on the compile classpath.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [JDK 23 Release Notes — Annotation processing in javac disabled by default (JDK-8321314)](https://www.oracle.com/java/technologies/javase/23all-relnotes.html)
 - [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)

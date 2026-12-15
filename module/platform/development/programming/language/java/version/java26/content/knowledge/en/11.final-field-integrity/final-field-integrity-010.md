@@ -1,94 +1,94 @@
-# Phân biệt cảnh báo hiện tại với hạn chế dự kiến trong bản sau
+# Distinguishing Current Warnings from Planned Restrictions in Future Releases
 
-Từ JDK 26, việc dùng deep reflection để ghi vào một trường `final` không còn diễn ra âm thầm: JVM phát cảnh báo khi mã thực hiện thao tác này. Ở JDK 26 và JDK 27, chế độ mặc định vẫn cho phép phép ghi nhưng cảnh báo để nhà phát triển tìm và sửa phụ thuộc. Một bản JDK tương lai dự kiến sẽ từ chối các phép ghi không được cấp quyền, bằng `IllegalAccessException`.
+Starting in JDK 26, using deep reflection to write to a `final` field is no longer silent: the JVM emits a warning when code performs this operation. In JDK 26 and JDK 27, the default mode still permits the write while warning so developers can find and fix dependencies. A future JDK release is expected to deny unpermitted writes by default, throwing `IllegalAccessException`.
 
-Đây là lộ trình được mô tả trong **JEP 500 — Prepare to Make Final Mean Final**. Mục tiêu là khôi phục ý nghĩa đáng tin cậy của `final`: sau khi đối tượng được khởi tạo, mã khác không thể âm thầm thay đổi các trường final của nó bằng reflection. Điều này hỗ trợ tính đúng đắn, an toàn và các tối ưu hóa JVM dựa trên giả định giá trị final không đổi.
+This is the roadmap described in **JEP 500 — Prepare to Make Final Mean Final**. The goal is to restore the trustworthy meaning of `final`: once an object is initialized, other code cannot silently modify its `final` fields via reflection. This supports correctness, safety, and JVM optimizations based on the assumption that `final` values do not change.
 
-Bài này thuộc module **JAVA_VERSION_JAVA26**. Nội dung tập trung vào cách nhận diện cảnh báo đang có, phân biệt nó với lỗi truy cập reflection, kiểm thử hành vi deny để chuẩn bị cho bản JDK tương lai và xử lý thư viện còn ghi vào final field. Không nên dự đoán một số phiên bản cụ thể cho thời điểm chuyển sang deny mặc định nếu tài liệu phát hành chưa xác nhận.
+This lesson belongs to module **JAVA_VERSION_JAVA26**. Its content focuses on identifying current warnings, distinguishing them from reflection access errors, testing `deny` behavior to prepare for future JDK releases, and addressing libraries still writing to `final` fields. Do not predict a specific version number for when default `deny` will take effect if release documentation has not confirmed it.
 
-## 1. Lộ trình từ JDK 25 đến các bản JDK tương lai
+## 1. Roadmap from JDK 25 to future JDK releases
 
-| Phiên bản | Hành vi liên quan final field mutation |
+| Version | Behavior regarding `final`-field mutation |
 |---|---|
-| JDK 25 trở về trước | Deep reflection có thể ghi vào một số final instance field nếu vượt qua điều kiện truy cập; thao tác thường diễn ra không có cảnh báo chuyên biệt |
-| JDK 26 | Mặc định `--illegal-final-field-mutation=warn`: phép ghi vẫn được cho phép nhưng cảnh báo tối đa một lần cho mỗi module thực hiện mutation |
-| JDK 27 | Tiếp tục cảnh báo theo cùng lộ trình JEP 500; vẫn có các tùy chọn kiểm soát và cấp quyền |
-| JDK tương lai | Dự kiến deny final field mutation không được cấp quyền theo mặc định; thao tác ghi bị từ chối bằng `IllegalAccessException` |
+| JDK 25 and earlier | Deep reflection can write to certain `final` instance fields if access conditions are bypassed; operations typically happen without dedicated warnings |
+| JDK 26 | Defaults to `--illegal-final-field-mutation=warn`: writes are still allowed, but a warning is emitted at most once per module performing mutation |
+| JDK 27 | Continues warning along the same JEP 500 roadmap; control and permission options remain available |
+| Future JDK | Expected to deny unpermitted `final`-field mutations by default; write operations rejected with `IllegalAccessException` |
 
-Điểm quan trọng là JDK 26 không thay đổi cú pháp khai báo `final` và không cấm mọi thao tác reflection. Cảnh báo nhắm vào việc ghi vào final field sau khi đối tượng đã được khởi tạo bằng các cơ chế deep reflection. Đọc final field vẫn được hỗ trợ nếu quyền truy cập hợp lệ.
+The key point is that JDK 26 does not alter `final` declaration syntax and does not prohibit all reflection operations. Warnings target writing to `final` fields after an object has been initialized using deep reflection mechanisms. Reading `final` fields remains supported when access rights are valid.
 
-JDK 27 tiếp tục phát cảnh báo để các thư viện có thêm thời gian di chuyển. Vì vậy, không nên coi việc ứng dụng chạy không lỗi trên JDK 26 hoặc JDK 27 là bằng chứng rằng nó đã tương thích với hạn chế tương lai. Hãy chủ động chạy bộ kiểm thử ở chế độ `deny`.
+JDK 27 continues emitting warnings so libraries have additional time to migrate. Therefore, do not treat running error-free on JDK 26 or JDK 27 as proof that an application is already compatible with future restrictions. Proactively run your test suite in `deny` mode.
 
-## 2. Deep reflection ghi final field là gì?
+## 2. What is deep-reflection mutation of a `final` field?
 
-Deep reflection cho phép mã truy cập thành viên không công khai, vượt qua ranh giới truy cập thông thường khi điều kiện module cho phép. Một ví dụ quen thuộc là:
+Deep reflection lets code access non-public members, crossing normal access boundaries when module conditions permit. A familiar example is:
 
     Field field = SomeClass.class.getDeclaredField("value");
     field.setAccessible(true);
     field.set(target, replacement);
 
-Nếu `value` là final instance field thuộc một lớp thông thường, `Field.setAccessible(true)` thành công chưa có nghĩa là `Field.set(...)` chắc chắn được phép. Từ JDK 26, còn phải có quyền final field mutation cho module của mã đang thực hiện phép ghi.
+If `value` is a `final` instance field belonging to an ordinary class, `Field.setAccessible(true)` succeeding no longer means `Field.set(...)` is necessarily permitted. Starting in JDK 26, `final`-field mutation permission must also exist for the module of the code performing the write.
 
-Các mutation method có liên quan gồm:
+Relevant mutation methods include:
 
-- `java.lang.reflect.Field.set(...)` và các phương thức `setBoolean`, `setByte`, `setChar`, `setShort`, `setInt`, `setLong`, `setFloat`, `setDouble`.
-- `MethodHandles.Lookup.unreflectSetter(Field)` khi tạo MethodHandle có quyền ghi vào reflected final field.
+- `java.lang.reflect.Field.set(...)` and methods `setBoolean`, `setByte`, `setChar`, `setShort`, `setInt`, `setLong`, `setFloat`, and `setDouble`.
+- `MethodHandles.Lookup.unreflectSetter(Field)` when creating a `MethodHandle` with write access to a reflected `final` field.
 
-Cảnh báo JDK 26/27 xác định trường bị thay đổi, lớp khai báo trường và module của mã thực hiện thao tác. Trong thực tế, nguồn mutation thường đến từ thư viện serialization, dependency injection, ORM, mapper, framework kiểm thử hoặc mocking framework.
+JDK 26/27 warnings identify the modified field, the class declaring the field, and the module of the code performing the operation. In practice, mutation sources typically come from serialization libraries, dependency injection, ORMs, mappers, test frameworks, or mocking frameworks.
 
-## 3. Những final field nào có thể được ghi?
+## 3. Which `final` fields can be written?
 
-JDK không cho phép deep reflection ghi mọi trường final. Cần phân biệt trường có thể được cấp quyền mutation với trường không thể sửa đổi bằng các mutation method của Reflection API.
+The JDK does not allow deep reflection to write every `final` field. Distinguish fields that can be granted mutation permission from fields that cannot be modified via Reflection API mutation methods.
 
-| Loại trường | Quyền ghi bằng `Field.set` sau khi bật deep reflection |
+| Field kind | Write permission via `Field.set` after enabling deep reflection |
 |---|---|
-| Final instance field trong lớp thông thường | Có thể được phép nếu đáp ứng đầy đủ điều kiện truy cập và final field mutation được bật cho caller |
-| Static final field | Không cho phép ghi |
-| Final field khai báo trong record | Không cho phép ghi |
-| Final field khai báo trong hidden class | Không cho phép ghi |
-| Final instance field nhưng package chưa mở cho caller | Không thể ghi; trước hết không vượt qua được điều kiện deep reflection |
+| `final` instance field in an ordinary class | May be permitted if full access conditions are met and `final`-field mutation is enabled for the caller |
+| `static final` field | Writing not permitted |
+| `final` field declared in a record | Writing not permitted |
+| `final` field declared in a hidden class | Writing not permitted |
+| `final` instance field whose package is not open to the caller | Cannot be written; cannot pass the deep reflection condition in the first place |
 
-Các giới hạn static final, record và hidden class không được bỏ qua bằng `--enable-final-field-mutation`. Tùy chọn này không biến một trường vốn không thể sửa đổi thành trường có thể ghi.
+Restrictions on `static final`, records, and hidden classes are not bypassed by `--enable-final-field-mutation`. This option does not turn an inherently non-modifiable field into a writable one.
 
-Việc thay đổi một final instance field sau khi đối tượng đã được công bố cho mã khác cũng có thể tạo hành vi khó dự đoán. Các luồng khác hoặc mã đã được JIT tối ưu có thể tiếp tục quan sát giá trị cũ. Vì vậy, không sử dụng reflective mutation như cơ chế cập nhật trạng thái đối tượng trong ứng dụng.
+Changing a `final` instance field after the object has been published to other code can also produce unpredictable behavior. Other threads or JIT-optimized code may continue observing the old value. Therefore, do not use reflective mutation as a mechanism for updating object state in applications.
 
-## 4. Có hai điều kiện riêng: mở package và bật quyền mutation
+## 4. Two separate conditions: opening packages and enabling mutation permission
 
-Một trong những nhầm lẫn phổ biến nhất là nghĩ rằng `--add-opens` sẽ cho phép ghi final field. Thực tế có hai lớp kiểm soát độc lập:
+One of the most common misunderstandings is thinking `--add-opens` allows writing `final` fields. In fact, there are two independent control layers:
 
-1. **Quyền deep reflection:** caller phải có thể truy cập thành viên của lớp khai báo trường. Điều này có thể cần `opens` trong module descriptor hoặc `--add-opens` khi chạy.
-2. **Quyền final field mutation:** module chứa mã thực hiện phép ghi phải được bật bằng `--enable-final-field-mutation`, hoặc phép ghi sẽ được xử lý theo `--illegal-final-field-mutation`.
+1. **Deep reflection permission:** the caller must be able to access members of the declaring class. This may require `opens` in the module descriptor or `--add-opens` at runtime.
+2. **Final-field mutation permission:** the module containing the code performing the write must be enabled via `--enable-final-field-mutation`, or the write will be handled according to `--illegal-final-field-mutation`.
 
-Ví dụ, package của module `model.module` được mở cho module thực hiện reflection là `injector.module`:
+For example, a package of module `model.module` is opened to the module performing reflection, `injector.module`:
 
     module model.module {
         opens com.example.model to injector.module;
     }
 
-Sau đó, JVM cần bật quyền mutation cho module ghi:
+Then the JVM needs to enable mutation permission for the writing module:
 
     java --enable-final-field-mutation=injector.module \
          --module-path mods \
          -m injector.module/com.example.injector.Main
 
-Nếu không muốn sửa `module-info.java`, có thể mở package lúc khởi chạy:
+If you do not want to edit `module-info.java`, you can open the package at launch time:
 
     java --add-opens=model.module/com.example.model=injector.module \
          --enable-final-field-mutation=injector.module \
          --module-path mods \
          -m injector.module/com.example.injector.Main
 
-`--add-opens` giải quyết quyền truy cập reflection vào package. `--enable-final-field-mutation` giải quyết quyền ghi final field của mã trong module `injector.module`. Một tùy chọn không thay thế tùy chọn còn lại.
+`--add-opens` resolves reflection access to the package. `--enable-final-field-mutation` resolves `final`-field write permission for code in module `injector.module`. One option does not replace the other.
 
-Với mã chạy trên class path, module của mã ứng dụng là unnamed module. Có thể bật quyền cho toàn bộ mã trên class path bằng:
+For code running on the classpath, the application code's module is the unnamed module. You can enable permission for all classpath code with:
 
     java --enable-final-field-mutation=ALL-UNNAMED -cp app.jar com.example.Main
 
-Đối với package thuộc một named module, vẫn cần package đó mở cho caller theo quy tắc module. Việc bật `ALL-UNNAMED` không tự mở mọi package của các named module.
+For packages belonging to a named module, that package still needs to be open to the caller per module rules. Enabling `ALL-UNNAMED` does not automatically open all packages of named modules.
 
-## 5. Tái hiện cảnh báo trên JDK 26
+## 5. Reproducing the warning on JDK 26
 
-Ví dụ sau tạo một lớp có final instance field và dùng reflection để ghi vào trường đó. Đây là mã kiểm thử để quan sát cảnh báo; không phải mẫu thiết kế ứng dụng.
+The following example creates a class with a `final` instance field and uses reflection to write to that field. This is probe code to observe warnings; it is not an application design pattern.
 
     import java.lang.reflect.Field;
 
@@ -119,179 +119,179 @@ Ví dụ sau tạo một lớp có final instance field và dùng reflection đ�
         }
     }
 
-Biên dịch bằng JDK 26:
+Compile with JDK 26:
 
     javac -d out src/FinalFieldMutationProbe.java
 
-Chạy bằng JDK 26 ở chế độ mặc định:
+Run with JDK 26 in default mode:
 
     java -cp out FinalFieldMutationProbe
 
-JVM sẽ phát cảnh báo về việc final field `endpoint` bị thay đổi bằng reflection. Trong chế độ mặc định `warn`, phép ghi vẫn được phép thực hiện nếu các điều kiện truy cập và mutation khác đều hợp lệ. Cảnh báo được phát tối đa một lần cho mỗi module thực hiện mutation.
+The JVM will emit a warning that the `final` field `endpoint` was mutated reflectively. In the default `warn` mode, the write is still allowed to execute if other access and mutation conditions are valid. The warning is emitted at most once per module performing mutation.
 
-Không nên dùng giá trị được in ra từ getter làm bằng chứng về hành vi ứng dụng. Việc sửa final field sau khởi tạo có thể dẫn đến khác biệt giữa giá trị quan sát qua reflection và giá trị mà mã đã biên dịch/JIT tối ưu đọc được. Mục đích của probe chỉ là phát hiện đường code đang thực hiện phép ghi.
+Do not use the value printed by a getter as evidence of application behavior. Mutating a `final` field after initialization can lead to differences between the value observed via reflection and the value read by compiled/JIT-optimized code. The probe's sole purpose is to detect code paths performing writes.
 
-## 6. Bốn chế độ của --illegal-final-field-mutation
+## 6. Four modes of `--illegal-final-field-mutation`
 
-JDK 26 cung cấp tùy chọn `--illegal-final-field-mutation` để điều khiển cách JVM xử lý phép ghi không được cấp quyền:
+JDK 26 provides the `--illegal-final-field-mutation` option to control how the JVM handles unpermitted writes:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `allow` | Cho phép phép ghi không được cấp quyền, không phát cảnh báo |
-| `warn` | Cho phép phép ghi và phát cảnh báo tối đa một lần cho mỗi module; đây là mặc định từ JDK 26 |
-| `debug` | Cho phép phép ghi, phát cảnh báo kèm stack trace cho từng lần mutation |
-| `deny` | Từ chối phép ghi không được cấp quyền; `Field.set` ném `IllegalAccessException` |
+| `allow` | Allows unpermitted writes, emits no warning |
+| `warn` | Allows writes and emits a warning at most once per module; default since JDK 26 |
+| `debug` | Allows writes, emits a warning with stack trace for every mutation |
+| `deny` | Rejects unpermitted writes; `Field.set` throws `IllegalAccessException` |
 
-Chạy probe với chế độ debug:
+Run the probe in `debug` mode:
 
     java --illegal-final-field-mutation=debug -cp out FinalFieldMutationProbe
 
-Chế độ này hữu ích khi cần biết stack trace của từng lần mutation, đặc biệt nếu nhiều thư viện cùng thực hiện thao tác.
+This mode is useful when you need the stack trace of every mutation, especially if multiple libraries perform the operation.
 
-Chạy probe ở chế độ deny:
+Run the probe in `deny` mode:
 
     java --illegal-final-field-mutation=deny -cp out FinalFieldMutationProbe
 
-Nếu module thực hiện mutation chưa được bật quyền, phép ghi sẽ thất bại bằng `IllegalAccessException`. Đây là phép thử quan trọng để tìm lỗi trước khi JDK chuyển sang deny mặc định.
+If the module performing the mutation has not been enabled, the write will fail with `IllegalAccessException`. This is a vital test to catch failures before the JDK switches to default `deny`.
 
-Tùy chọn `--illegal-final-field-mutation` là công cụ chuyển tiếp và được tài liệu JDK đánh dấu sẽ bị loại bỏ trong một bản phát hành tương lai. Không xây dựng cấu hình production dài hạn dựa vào `allow` hoặc `warn`; dùng chúng để điều tra và di chuyển mã.
+The `--illegal-final-field-mutation` option is a transitional tool and is marked in JDK documentation for removal in a future release. Do not build long-term production configurations on `allow` or `warn`; use them to investigate and migrate code.
 
-## 7. Khi nào dùng --enable-final-field-mutation?
+## 7. When should `--enable-final-field-mutation` be used?
 
-`--enable-final-field-mutation` cho phép module được chỉ định thực hiện mutation final field khi các điều kiện reflection khác đã thỏa mãn.
+`--enable-final-field-mutation` permits specified modules to perform `final`-field mutation when other reflection conditions are already satisfied.
 
-Với named modules:
+With named modules:
 
     java --enable-final-field-mutation=legacy.mapper,legacy.orm \
          --module-path mods \
          -m application.module/com.example.Main
 
-Với class path:
+With the classpath:
 
     java --enable-final-field-mutation=ALL-UNNAMED \
          -cp app.jar com.example.Main
 
-Tùy chọn này chỉ nên dùng khi thư viện thực sự cần ghi final field và hiện chưa thể loại bỏ, thay thế hoặc nâng cấp thư viện đó. Nên cấp quyền cho đúng named module cần thiết thay vì bật cho toàn bộ class path.
+This option should only be used when a library genuinely needs to write `final` fields and currently cannot be removed, replaced, or upgraded. Grant permission to the exact needed named module instead of enabling it for the entire classpath.
 
-Có thể kết hợp quyền chọn lọc với chế độ deny để mọi module còn lại bị kiểm tra nghiêm ngặt:
+Selective permission can be combined with `deny` mode so all remaining modules are strictly checked:
 
     java --illegal-final-field-mutation=deny \
          --enable-final-field-mutation=legacy.mapper \
          --module-path mods \
          -m application.module/com.example.Main
 
-Trong ví dụ, module `legacy.mapper` được phép thực hiện mutation cần thiết. Các module khác không có quyền này sẽ bị từ chối nếu cố ghi final field.
+In this example, module `legacy.mapper` is allowed to perform its required mutation. Other modules without this permission will be denied if they attempt to write `final` fields.
 
-Việc bật quyền không làm cho thao tác mutation trở nên an toàn hoặc được khuyến nghị. Nó chỉ là ngoại lệ có kiểm soát để ứng dụng tiếp tục chạy trong thời gian di chuyển. Quyền này cũng không cho phép sửa static final field, record field hoặc hidden-class field.
+Enabling permission does not make mutation safe or recommended. It is merely a controlled exception to keep an application running during migration. Nor does this permission allow mutating `static final` fields, record fields, or hidden-class fields.
 
-## 8. Phân biệt các lỗi thường gặp
+## 8. Distinguishing common errors
 
-| Dấu hiệu | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `WARNING: Final field ... has been mutated reflectively` | Mutation được phép trong chế độ warn nhưng caller chưa được cấp quyền final field mutation | Tìm thư viện và call site; chạy debug hoặc JFR |
-| `InaccessibleObjectException` khi gọi `setAccessible(true)` | Package không mở cho module caller hoặc điều kiện truy cập deep reflection không thỏa mãn | Kiểm tra `opens`, `--add-opens` và module chứa lớp khai báo |
-| `IllegalAccessException` khi gọi `Field.set(...)` | Chế độ deny, caller chưa được bật quyền mutation hoặc trường vốn không thể sửa đổi | Kiểm tra `--enable-final-field-mutation` và loại trường |
-| `IllegalArgumentException` khi gọi `Field.set(...)` | Đối tượng nhận không đúng kiểu hoặc giá trị không tương thích với kiểu trường | Kiểm tra receiver và kiểu giá trị |
-| `setAccessible(true)` thành công nhưng `Field.set(...)` thất bại | Quyền truy cập reflection và quyền final field mutation là hai điều kiện riêng | Bật quyền mutation có chọn lọc nếu thật sự cần; không chỉ thêm `--add-opens` |
+| `WARNING: Final field ... has been mutated reflectively` | Mutation was permitted in `warn` mode, but the caller lacks `final`-field mutation permission | Locate the library and call site; run `debug` or JFR |
+| `InaccessibleObjectException` when calling `setAccessible(true)` | Package is not open to the caller module or deep-reflection access conditions are not met | Check `opens`, `--add-opens`, and the module containing the declaring class |
+| `IllegalAccessException` when calling `Field.set(...)` | `deny` mode, caller lacks mutation permission, or the field is non-modifiable | Check `--enable-final-field-mutation` and the field kind |
+| `IllegalArgumentException` when calling `Field.set(...)` | Receiver object is the wrong type or value is incompatible with the field type | Check the receiver and value type |
+| `setAccessible(true)` succeeds but `Field.set(...)` fails | Reflection access permission and `final`-field mutation permission are two separate conditions | Enable mutation permission selectively if genuinely needed; do not merely add `--add-opens` |
 
-Đặc biệt, `InaccessibleObjectException` và `IllegalAccessException` không có cùng ý nghĩa. Lỗi thứ nhất thường xảy ra khi chưa thể mở quyền truy cập reflection. Lỗi thứ hai có thể xuất hiện ở bước ghi final field khi caller không có quyền mutation hoặc trường thuộc nhóm không thể sửa.
+In particular, `InaccessibleObjectException` and `IllegalAccessException` do not share the same meaning. The first typically occurs when reflection access cannot yet be opened. The second can occur at the `final`-field write step when the caller lacks mutation permission or the field belongs to an unmodifiable category.
 
-## 9. Tìm thư viện thực hiện mutation bằng stack trace và JFR
+## 9. Finding mutating libraries with stack traces and JFR
 
-Cảnh báo thường xuất hiện trong lúc chạy ứng dụng chứ không xuất hiện khi biên dịch. Một thư viện có thể thực hiện mutation trong quá trình khởi tạo object, deserialize dữ liệu, inject dependency hoặc chạy test. Vì vậy, cần kiểm tra cả ứng dụng thực tế và bộ kiểm thử tích hợp.
+Warnings usually appear at application runtime rather than at compile time. A library might perform mutation during object initialization, data deserialization, dependency injection, or running tests. Therefore, both the real application and the integration test suite need checking.
 
-### Dùng chế độ debug
+### Using `debug` mode
 
-Chạy toàn bộ ứng dụng hoặc test suite với:
+Run the full application or test suite with:
 
     java --illegal-final-field-mutation=debug -jar application.jar
 
-Mỗi phép mutation sẽ phát cảnh báo và stack trace. Tìm frame đầu tiên thuộc thư viện hoặc mã dự án của bạn để xác định nơi cần nâng cấp hoặc thay đổi.
+Every mutation emits a warning and stack trace. Find the first frame belonging to a library or your project's code to pinpoint what needs upgrading or changing.
 
-### Dùng Java Flight Recorder
+### Using Java Flight Recorder
 
-JFR có event **`jdk.FinalFieldMutation`** ghi nhận final instance field bị thay đổi qua deep reflection hoặc MethodHandle setter được tạo từ reflected field. Event chứa lớp khai báo, tên field, thread và stack trace.
+JFR includes the **`jdk.FinalFieldMutation`** event recording `final` instance fields changed via deep reflection or a setter `MethodHandle` created from a reflected field. The event contains the declaring class, field name, thread, and stack trace.
 
-Bắt đầu recording:
+Start recording:
 
     java -XX:StartFlightRecording:filename=final-field-mutation.jfr,dumponexit=true \
          -cp out FinalFieldMutationProbe
 
-Sau khi chương trình kết thúc, xem các event:
+After the program exits, inspect the events:
 
     jfr print --events jdk.FinalFieldMutation final-field-mutation.jfr
 
-Có thể bật recording cho một phiên kiểm thử tích hợp dài hơn để phát hiện thư viện chỉ thực hiện mutation trong những luồng nghiệp vụ ít gặp. Không cần thay đổi logic ứng dụng chỉ để thu thập event.
+Recording can be enabled for a longer integration test session to catch libraries that mutate only in infrequent business flows. No application logic changes are needed just to collect events.
 
-Khi rà soát kết quả, ghi lại ít nhất:
+When reviewing results, record at least:
 
-- Tên module thực hiện mutation.
-- Lớp và tên final field bị thay đổi.
-- Thư viện và phiên bản chứa call site.
-- Chức năng nghiệp vụ kích hoạt mutation.
-- Phiên bản thư viện thay thế hoặc phương án sửa mã.
+- Name of the module performing the mutation.
+- Class and name of the modified `final` field.
+- Library and version containing the call site.
+- Business feature triggering the mutation.
+- Replacement library version or code-fix option.
 
-## 10. Di chuyển thư viện còn ghi final field
+## 10. Migrating libraries still writing `final` fields
 
-Ưu tiên xử lý theo thứ tự sau:
+Prioritize resolution in the following order:
 
-1. **Nâng cấp thư viện:** kiểm tra phiên bản mới có bỏ reflective final field mutation hoặc đã hỗ trợ JDK 26 trở lên chưa.
-2. **Dùng constructor hoặc factory:** truyền giá trị ngay lúc tạo object thay vì tạo object rồi ghi final field.
-3. **Sửa mô hình dữ liệu:** nếu giá trị thực sự cần thay đổi trong vòng đời object, thiết kế trường đó là mutable với đồng bộ phù hợp thay vì khai báo final rồi sửa bằng reflection.
-4. **Dùng API serialization được hỗ trợ:** kiểm tra cách thư viện khôi phục object có tương thích với cơ chế final field integrity hiện hành hay không.
-5. **Thay thế framework cũ:** nếu framework không còn được duy trì và không có kế hoạch hỗ trợ, cân nhắc thay thế.
-6. **Cấp quyền tạm thời có phạm vi:** chỉ khi chưa thể di chuyển ngay, bật `--enable-final-field-mutation` cho đúng module cần thiết và lập kế hoạch loại bỏ quyền đó.
+1. **Upgrade the library:** check whether a newer version eliminates reflective `final`-field mutation or already supports JDK 26 or later.
+2. **Use constructors or factories:** pass values when creating the object instead of creating the object and then writing `final` fields.
+3. **Fix the data model:** if a value genuinely must change during the object's lifetime, design that field as mutable with appropriate synchronization rather than declaring it `final` and mutating via reflection.
+4. **Use supported serialization APIs:** verify whether the library's object-restoration mechanism is compatible with current `final`-field integrity rules.
+5. **Replace legacy frameworks:** if a framework is unmaintained and has no support plans, consider replacing it.
+6. **Scoped temporary permission:** only when immediate migration is not possible, enable `--enable-final-field-mutation` for the exact required module and schedule removing that permission.
 
-Các thư viện thường cần được rà soát gồm JSON/XML mapper, ORM, dependency injection, serializer, mocking framework, công cụ tạo proxy và thư viện kiểm thử. Không kết luận thư viện lỗi thời chỉ vì nó phát cảnh báo; hãy kiểm tra phiên bản hiện tại và tài liệu hỗ trợ JDK 26/27 trước khi quyết định.
+Libraries that typically need reviewing include JSON/XML mappers, ORMs, dependency injection, serializers, mocking frameworks, proxy generators, and testing libraries. Do not assume a library is obsolete simply because it emits a warning; check the current version and JDK 26/27 support documentation before deciding.
 
-Tránh sửa vấn đề bằng cách chuyển sang `sun.misc.Unsafe`, JNI hoặc cơ chế nội bộ khác để ghi final field. Những cách này bỏ qua mục tiêu bảo đảm tính toàn vẹn, tạo phụ thuộc vào implementation và có thể phát sinh rủi ro tương thích hoặc bảo mật khác.
+Avoid solving the issue by switching to `sun.misc.Unsafe`, JNI, or other internal mechanisms to write `final` fields. Those approaches bypass the integrity goal, create implementation dependencies, and can introduce other compatibility or security risks.
 
-## 11. Quy trình kiểm thử trước khi nâng JDK
+## 11. Pre-JDK-upgrade testing workflow
 
-1. Chạy ứng dụng và toàn bộ test suite trên JDK 26 với chế độ mặc định để thu thập warning.
-2. Chạy lại với `--illegal-final-field-mutation=debug` để lấy stack trace của từng mutation.
-3. Dùng JFR event `jdk.FinalFieldMutation` nếu cần phát hiện mutation trong luồng nghiệp vụ dài hoặc khó tái hiện.
-4. Nâng cấp hoặc thay thế thư viện thực hiện mutation.
-5. Chạy lại với `--illegal-final-field-mutation=deny` để tìm mọi mutation chưa được xử lý.
-6. Nếu một thư viện thiết yếu chưa thể di chuyển, bật quyền cho đúng module bằng `--enable-final-field-mutation`, giữ chế độ deny cho các module còn lại.
-7. Chạy kiểm thử tích hợp và kiểm thử triển khai bằng đúng JDK, module path, class path và JVM arguments của production.
-8. Ghi lại từng ngoại lệ được bật quyền, người sở hữu quyết định và kế hoạch loại bỏ.
+1. Run the application and full test suite on JDK 26 in default mode to collect warnings.
+2. Re-run with `--illegal-final-field-mutation=debug` to capture the stack trace of each mutation.
+3. Use JFR event `jdk.FinalFieldMutation` if mutations must be detected in long or hard-to-reproduce business flows.
+4. Upgrade or replace libraries performing mutation.
+5. Re-run with `--illegal-final-field-mutation=deny` to find any unhandled mutations.
+6. If an essential library cannot yet be migrated, enable permission for the exact module using `--enable-final-field-mutation`, keeping `deny` mode for all remaining modules.
+7. Run integration and deployment tests using the exact JDK, module path, classpath, and JVM arguments of production.
+8. Record every enabled exception, decision owner, and removal plan.
 
-Không chỉ kiểm tra unit test. Framework có thể chỉ mutate final field trong một luồng deserialize, proxy hoặc injection được gọi bởi integration test. Cần chạy các đường đi thực tế và kiểm tra recording JFR trước khi kết luận không còn mutation.
+Do not test only unit tests. Frameworks may mutate `final` fields only during a deserialization, proxy, or injection flow exercised by integration tests. Real paths must be executed and JFR recordings checked before concluding no mutations remain.
 
-## 12. Những hiểu lầm cần tránh
+## 12. Misconceptions to avoid
 
-- **Có warning nghĩa là phép ghi đã bị chặn:** sai. Trong chế độ warn mặc định của JDK 26/27, phép ghi vẫn được cho phép nếu các điều kiện khác thỏa mãn.
-- **`--add-opens` cho phép ghi final field:** sai. Nó chỉ giải quyết quyền deep reflection; caller còn cần final field mutation được bật.
-- **`--enable-final-field-mutation` cho phép ghi mọi final field:** sai. Static final, record field và hidden-class field vẫn không thể sửa theo các mutation method này.
-- **Không thấy warning nghĩa là không có mutation:** chưa chắc. Module có thể đã được cấp quyền, ứng dụng có thể không đi qua code path liên quan, hoặc recording chưa bao phủ luồng thực thi.
-- **Có thể dùng `--illegal-final-field-mutation=allow` lâu dài:** không nên. Đây là chế độ chuyển tiếp và tùy chọn này dự kiến bị loại bỏ.
-- **Final chỉ là quy ước của compiler:** không đúng. Ngữ nghĩa final liên quan đến tính đúng đắn, an toàn khi công bố object và tối ưu hóa của JVM.
-- **Chuyển sang Unsafe là cách sửa bền vững:** không. Nó tạo một đường truy cập thấp cấp hơn và không giải quyết nguyên nhân thiết kế.
+- **A warning means the write was blocked:** false. In the default `warn` mode of JDK 26/27, the write is still permitted if other conditions are met.
+- **`--add-opens` allows writing `final` fields:** false. It only resolves deep reflection access; the caller still needs `final`-field mutation enabled.
+- **`--enable-final-field-mutation` allows writing any `final` field:** false. `static final`, record fields, and hidden-class fields still cannot be modified with these mutation methods.
+- **No warning means no mutation:** not necessarily. The module may already have permission granted, the application might not hit the relevant code path, or the recording may not cover that execution flow.
+- **`--illegal-final-field-mutation=allow` can be used long-term:** unwise. This is a transitional mode and the option is expected to be removed.
+- **`final` is only a compiler convention:** incorrect. `final` semantics relate to correctness, object-publication safety, and JVM optimizations.
+- **Switching to `Unsafe` is a sustainable fix:** no. It creates an even lower-level access path and does not solve the design root cause.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-1. Đã chạy trên JDK 26 hoặc JDK 27 để quan sát warning chưa?
-2. Đã xác định module, thư viện và call site gây mutation chưa?
-3. Đã kiểm tra `Field.set` và `Lookup.unreflectSetter` trong mã hoặc dependency chưa?
-4. Đã phân biệt quyền `opens` với quyền `--enable-final-field-mutation` chưa?
-5. Đã kiểm tra các final field thuộc record, hidden class hoặc static chưa?
-6. Đã thử toàn bộ test suite với `--illegal-final-field-mutation=deny` chưa?
-7. Mọi ngoại lệ còn lại có được bật quyền theo đúng module và có chủ sở hữu chưa?
-8. Đã loại bỏ các tùy chọn allow/warn khỏi cấu hình dài hạn khi có thể chưa?
-9. Đã kiểm thử lại trên đúng runtime và cấu hình triển khai production chưa?
+1. Have you run on JDK 26 or JDK 27 to observe warnings?
+2. Have you identified the mutating module, library, and call site?
+3. Have you checked `Field.set` and `Lookup.unreflectSetter` in your code or dependencies?
+4. Have you distinguished `opens` permission from `--enable-final-field-mutation` permission?
+5. Have you checked `final` fields belonging to records, hidden classes, or `static`?
+6. Have you tested the entire test suite with `--illegal-final-field-mutation=deny`?
+7. Do all remaining exceptions have module-scoped permission and an owner?
+8. Have `allow`/`warn` options been removed from long-term configurations wherever possible?
+9. Have you re-tested on the exact production runtime and deployment configuration?
 
-JDK 26 và JDK 27 đang ở giai đoạn cảnh báo để chuẩn bị cho hạn chế mạnh hơn trong tương lai. Cách chuẩn bị đáng tin cậy là tìm ra thư viện đang ghi final field, sửa hoặc nâng cấp thư viện, rồi chạy test ở chế độ deny. Chỉ giữ quyền mutation có chọn lọc cho phụ thuộc thật sự chưa thể di chuyển.
+JDK 26 and JDK 27 are in a warning phase preparing for stronger restrictions in the future. The reliable preparation path is finding libraries writing `final` fields, fixing or upgrading them, and then running tests in `deny` mode. Retain selective mutation permission only for dependencies that genuinely cannot yet be migrated.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): mục tiêu, lộ trình cảnh báo và hạn chế final field mutation.
-- [Oracle — Preparing for final Field Mutation Restrictions (JDK 26)](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html): warning mặc định, bốn chế độ xử lý, cấp quyền theo module, stack trace và JFR.
-- [Java SE 26 API — Field](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html): điều kiện truy cập và các final field không thể sửa đổi.
-- [JDK 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): cú pháp `--enable-final-field-mutation` và `--illegal-final-field-mutation`.
-- [Oracle — Significant Changes in JDK 26 Release](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): xác nhận JDK 26 phát cảnh báo deep reflection mutation.
-- [Oracle — Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): xác nhận lộ trình cảnh báo tiếp tục trong JDK 27.
-- [Java SE 26 JLS — Subsequent Modification of final Fields](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): ngữ nghĩa final field và giới hạn của việc thay đổi sau khởi tạo.
-- [Oracle — Flight Recorder API Programmer's Guide](https://docs.oracle.com/en/java/javase/26/jfapi/flight-recorder-api-programmers-guide.pdf): cách tạo recording và đọc event bằng công cụ JFR.
+- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): goals, warning roadmap, and `final`-field mutation restrictions.
+- [Oracle — Preparing for final Field Mutation Restrictions (JDK 26)](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html): default warning, four handling modes, per-module permissions, stack traces, and JFR.
+- [Java SE 26 API — Field](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html): access conditions and non-modifiable `final` fields.
+- [JDK 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): syntax of `--enable-final-field-mutation` and `--illegal-final-field-mutation`.
+- [Oracle — Significant Changes in JDK 26 Release](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): confirmation that JDK 26 emits deep-reflection mutation warnings.
+- [Oracle — Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): confirmation that the warning roadmap continues in JDK 27.
+- [Java SE 26 JLS — Subsequent Modification of final Fields](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): `final`-field semantics and limits of post-initialization modification.
+- [Oracle — Flight Recorder API Programmer's Guide](https://docs.oracle.com/en/java/javase/26/jfapi/flight-recorder-api-programmers-guide.pdf): how to create recordings and read events with JFR tools.
 
-Tại ngày 27-11-2026, JDK 26 và JDK 27 đều đang cảnh báo theo lộ trình JEP 500. Tài liệu chính thức mô tả deny mặc định là thay đổi của một bản JDK tương lai, chưa ấn định trong bài này một số release cụ thể.
+As of 27-11-2026, both JDK 26 and JDK 27 warn under the JEP 500 roadmap. Official documentation describes default `deny` as a change for a future JDK release, without fixing a specific release number in this article.

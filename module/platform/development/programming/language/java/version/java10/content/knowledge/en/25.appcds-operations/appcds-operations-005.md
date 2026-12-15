@@ -1,89 +1,89 @@
-# Chế độ `-Xshare:auto` và khả năng tiếp tục khi không dùng được kho CDS/AppCDS (Java 10+)
+# `-Xshare:auto` Mode and Fallback Behavior When a CDS/AppCDS Archive Cannot Be Used (Java 10+)
 
-## 1. Bài toán vận hành: kho chia sẻ lớp không dùng được thì JVM có phải dừng?
+## 1. Operational Problem: Must the JVM Stop If the Shared Class Archive Is Unusable?
 
-Trong các ứng dụng Java triển khai lên container, VM hoặc máy chủ, chúng ta thường muốn JVM **khởi động nhanh** nhờ Class Data Sharing (CDS) và Application Class-Data Sharing (AppCDS). Nhưng kho dữ liệu lớp (*shared archive*, thường là tệp `.jsa`) có thể bị thiếu, không đọc được, không hợp lệ hoặc không tương thích với bản JDK đang chạy.
+When deploying Java applications to containers, VMs, or servers, we often want the JVM to **start up faster** using Class Data Sharing (CDS) and Application Class-Data Sharing (AppCDS). However, the class data archive (*shared archive*, typically a `.jsa` file) may be missing, unreadable, invalid, or incompatible with the running JDK.
 
-Câu hỏi trực tiếp của bài này là:
+The direct question of this lesson is:
 
-> Nếu JVM **không thể dùng kho CDS/AppCDS**, cấu hình `-Xshare:auto` có cho ứng dụng **tiếp tục khởi động theo cơ chế tải lớp bình thường** hay không?
+> If the JVM **cannot use the CDS/AppCDS archive**, does `-Xshare:auto` allow the application to **continue starting up via normal class loading**?
 
-**Trả lời:** Với HotSpot/OpenJDK hiện hành, **có** trong trường hợp kho CDS không sử dụng được: `-Xshare:auto` ưu tiên nạp dữ liệu lớp đã lưu nếu có thể; nếu kho bị thiếu hoặc bị từ chối, JVM **bỏ qua lợi ích CDS và tiếp tục tải lớp thông thường**. CDS là cơ chế tối ưu khởi động/bộ nhớ, không phải điều kiện bắt buộc để chương trình hoạt động.
+**Answer:** On current HotSpot/OpenJDK, **yes** when a CDS archive cannot be used: `-Xshare:auto` prefers loading saved class data if possible; if the archive is missing or rejected, the JVM **forgoes CDS benefits and continues with normal class loading**. CDS is a startup/memory optimization mechanism, not a mandatory prerequisite for the program to function.
 
-Điều này khác hẳn `-Xshare:on`, chế độ **bắt buộc dùng dữ liệu chia sẻ** và có thể **dừng khởi tạo JVM** nếu không dùng được kho, cùng `-Xshare:off`, chế độ **không thử dùng dữ liệu chia sẻ**.
+This differs sharply from `-Xshare:on`, which **requires using shared data** and can **abort JVM initialization** if the archive cannot be used, and from `-Xshare:off`, which **does not attempt to use shared data**.
 
-Ví dụ kiểm tra nhanh với một đường dẫn archive chắc chắn không tồn tại:
+Quick check with an archive path guaranteed not to exist:
 
 ```bash
 java -Xshare:auto -XX:SharedArchiveFile=missing-cds-test.jsa -version
 ```
 
-Trên HotSpot tương thích, JVM vẫn in thông tin phiên bản rồi thoát thành công. Tệp `missing-cds-test.jsa` **không được tự tạo chỉ vì bạn dùng `-Xshare:auto`**.
+On a compatible HotSpot JVM, it still prints version information and exits successfully. The file `missing-cds-test.jsa` is **not created automatically just because you passed `-Xshare:auto`**.
 
-Đối chứng:
+Control check:
 
 ```bash
 java -Xshare:on -XX:SharedArchiveFile=missing-cds-test.jsa -version
 ```
 
-Với cùng kho bị thiếu, HotSpot **không thể đáp ứng yêu cầu bắt buộc dùng CDS**, nên khởi tạo JVM thất bại; exit code khác `0`. Nội dung stderr cụ thể phụ thuộc bản JDK.
+With the same missing archive, HotSpot **cannot satisfy the requirement to use CDS**, so JVM initialization fails; the exit code is non-zero. Exact stderr text depends on the JDK version.
 
-**Không suy luận quá mức:** `-Xshare:auto` chỉ xử lý việc **CDS không khả dụng** theo cơ chế fallback; nó **không** bảo đảm chương trình chạy tiếp nếu classpath thiếu JAR, ứng dụng có lỗi trong `main`, JVM thiếu bộ nhớ hoặc lỗi triển khai độc lập với CDS.
+**Do not overgeneralize:** `-Xshare:auto` only handles **CDS unavailability** via fallback; it **does not** guarantee the program continues if the classpath is missing a JAR, the application has bugs in `main`, the JVM runs out of memory, or a deployment error occurs independent of CDS.
 
-## 2. CDS và AppCDS là gì?
+## 2. What Are CDS and AppCDS?
 
-**CDS (Class Data Sharing)** lưu dữ liệu lớp đã được xử lý trước vào một archive để JVM có thể ánh xạ (*map*) và dùng lại trong các lần khởi động sau. Thay vì luôn phải xử lý dữ liệu lớp từ đầu, JVM có thể đọc một dạng đã tối ưu cho HotSpot.
+**CDS (Class Data Sharing)** stores pre-processed class data in an archive so the JVM can *map* and reuse it in subsequent startups. Rather than always processing class data from scratch, the JVM can read a format already optimized for HotSpot.
 
-**AppCDS** mở rộng cơ chế đó để có thể lưu **các lớp ứng dụng và thư viện ứng dụng phù hợp**, không chỉ những lớp nền tảng JDK. AppCDS được giới thiệu ở **Java 10** (OpenJDK JEP 310) và vẫn là một khả năng hữu ích trong các bản JDK hiện hành.
+**AppCDS** extends that mechanism to store **eligible application and application library classes**, not only JDK platform classes. AppCDS was introduced in **Java 10** (OpenJDK JEP 310) and remains a useful capability in modern JDK releases.
 
-Sơ đồ:
+Diagram:
 
 ```text
-                       JVM khởi động
+                       JVM startup
                             |
                             v
-             Có yêu cầu dùng CDS/AppCDS?
+             Is CDS/AppCDS usage requested?
                     /              \
                -Xshare:off       auto / on
                    |                 |
                    v                 v
-            Không thử CDS      Kiểm tra archive
+             Skip CDS         Inspect archive
                    |                 |
                    |           +-----+------+
                    |           |            |
-                   |       Dùng được    Không dùng được
+                   |        Usable      Unusable
                    |           |            |
                    |           v            v
-                   |       Nạp lớp từ   auto: fallback
-                   |       shared data      |
-                   |                        +--> nạp lớp thông thường
-                   |                     on: khởi tạo thất bại
+                   |      Load classes   auto: fallback
+                   |      from shared      |
+                   |      data             +--> normal class loading
+                   |                     on: initialization fails
                    v
-            Nạp lớp thông thường
+             Normal class loading
                    |
                    v
-             Chạy ứng dụng
+             Run application
 ```
 
-Đây là sơ đồ **khái niệm**: JVM còn có thể dùng kết hợp các lớp từ archive và các lớp tải bình thường; không phải mọi lớp ứng dụng luôn được lưu hoặc luôn đủ điều kiện dùng từ archive.
+This is a **conceptual** diagram: the JVM can also mix classes from the archive with classes loaded normally; not every application class is always stored or eligible to be loaded from the archive.
 
-Các lợi ích có thể có:
+Potential benefits:
 
-- Giảm thời gian khởi động do tái sử dụng dữ liệu lớp đã chuẩn bị.
-- Giảm một phần chi phí bộ nhớ liên quan metadata và có thể dùng chung trang ánh xạ giữa nhiều JVM.
-- Tối ưu các ứng dụng có startup nhạy cảm, nhất là khi có nhiều lớp được tải sớm.
+- Reduced startup time by reusing prepared class data.
+- Reduced metadata memory overhead and potential sharing of mapped pages across multiple JVMs.
+- Optimizing startup-sensitive applications, especially when many classes load early.
 
-**Không phải:** lưu dữ liệu nghiệp vụ, cache object trong Java heap, thay thế database, bảo đảm class loading không bao giờ xảy ra, hay tự động tối ưu mọi ứng dụng với mức tăng tốc cố định. Độ lợi phụ thuộc workload, archive, bản JDK, container và cấu hình chạy.
+**It is not:** business data persistence, caching objects on the Java heap, a database replacement, a guarantee that class loading never happens, or automatic optimization of every application by a fixed speedup factor. Benefits depend on workload, archive, JDK build, container, and runtime configuration.
 
-## 3. Ba chế độ `-Xshare` cần phân biệt
+## 3. Three `-Xshare` Modes to Distinguish
 
-| Chế độ | JVM làm gì? | Nếu kho không sử dụng được | Mục đích phổ biến |
+| Mode | What Does the JVM Do? | If the Archive Is Unusable | Common Purpose |
 | --- | --- | --- | --- |
-| **`-Xshare:auto`** | Thử dùng CDS khi có thể | **Fallback**, tải lớp theo cách bình thường | Mặc định/thường phù hợp production |
-| **`-Xshare:on`** | **Yêu cầu** dùng dữ liệu chia sẻ | **Báo lỗi và không khởi động** khi không thể đáp ứng | Chẩn đoán, kiểm thử archive |
-| **`-Xshare:off`** | Không thử dùng CDS | Vẫn nạp lớp bình thường, bất kể có kho hay không | Đối chứng hiệu năng, cô lập lỗi CDS |
+| **`-Xshare:auto`** | Attempts to use CDS when possible | **Falls back**, loading classes normally | Default/generally suitable for production |
+| **`-Xshare:on`** | **Requires** using shared data | **Errors and refuses to start** when unable to satisfy | Diagnostics, archive testing |
+| **`-Xshare:off`** | Does not attempt to use CDS | Still loads classes normally regardless of archive presence | Performance baseline, isolating CDS issues |
 
-Lệnh tương ứng:
+Corresponding commands:
 
 ```bash
 java -Xshare:auto -jar app.jar
@@ -91,38 +91,38 @@ java -Xshare:on   -jar app.jar
 java -Xshare:off  -jar app.jar
 ```
 
-Các ví dụ giả sử có một `app.jar` hợp lệ, executable và có Java runtime hỗ trợ CDS.
+These examples assume a valid executable `app.jar` and a Java runtime with CDS support.
 
-### Vì sao `auto` hợp lý trong production?
+### Why Is `auto` Sensible in Production?
 
-Vì **lợi ích hiệu năng không nên trở thành điểm hỏng chức năng bắt buộc**. Nếu image/volume thiếu archive hoặc sau đợt nâng JDK archive cũ không còn tương thích, JVM có thể bỏ qua tối ưu đó và ứng dụng tiếp tục tải lớp.
+Because **a performance optimization should not become a mandatory single point of failure**. If an image/volume lacks the archive or an old archive becomes incompatible after a JDK upgrade, the JVM can skip the optimization and the application keeps loading classes.
 
-### Vì sao `on` không nên dùng production?
+### Why Should `on` Not Be Used in Production?
 
-Tài liệu launcher `java` hiện hành của Oracle nói `-Xshare:on` là **chế độ dùng cho kiểm thử** và **không nên sử dụng trong production**. Khi cấu hình, archive hoặc JDK thay đổi, chế độ yêu cầu CDS có thể làm JVM **dừng lúc startup**, biến một tính năng tối ưu tùy chọn thành nguyên nhân gây gián đoạn dịch vụ.
+Oracle's current `java` launcher documentation states that `-Xshare:on` is a **mode intended for testing** and **should not be used in production**. When configuration, archive, or JDK changes, requiring CDS can make the JVM **abort at startup**, turning an optional optimization into a service outage.
 
-### `off` có nghĩa gì?
+### What Does `off` Mean?
 
-`-Xshare:off` tắt việc thử dùng dữ liệu lớp chia sẻ. Nó phù hợp làm baseline để đo thời gian khởi động hoặc để tách riêng hiện tượng do CDS gây ra. Nó **không** “xóa archive” và **không** phải giải pháp tăng tốc.
+`-Xshare:off` disables attempting to use shared class data. It is suitable as a baseline for measuring startup time or isolating issues caused by CDS. It **does not** "delete the archive" and is **not** an acceleration setting.
 
-## 4. `auto` là cơ chế dùng được thì dùng, không phải tự tạo archive
+## 4. `auto` Means "Use If Possible", Not "Auto-Create Archive"
 
-Hai từ **auto** rất dễ bị hiểu sai:
+The two uses of **auto** are very easy to confuse:
 
-1. **`-Xshare:auto`**: *tự động sử dụng kho CDS nếu có thể*, nếu không thì chạy cơ chế bình thường.
-2. **`-XX:+AutoCreateSharedArchive`**: một **tùy chọn khác** của HotSpot giúp tạo/tái tạo dynamic CDS archive theo điều kiện nhất định.
+1. **`-Xshare:auto`**: *automatically use the CDS archive if possible*, otherwise run normally.
+2. **`-XX:+AutoCreateSharedArchive`**: a **separate HotSpot option** that creates/recreates a dynamic CDS archive under specific conditions.
 
-**`-Xshare:auto` không đồng nghĩa “archive bị thiếu thì JVM tự sinh file mới”**.
+**`-Xshare:auto` does NOT mean "if the archive is missing, the JVM generates a new file automatically."**
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xshare:auto -XX:SharedArchiveFile=missing.jsa -version
 ```
 
-Nói chung lệnh trên không tạo `missing.jsa`; JVM kiểm tra và fallback khi archive không tồn tại.
+In general, the command above does not create `missing.jsa`; the JVM checks and falls back when the archive does not exist.
 
-Ngược lại, một cách dùng tùy chọn **tạo archive** trên những JDK hiện hành có hỗ trợ `-XX:+AutoCreateSharedArchive` là:
+Conversely, an optional **archive-creating** usage on current JDKs supporting `-XX:+AutoCreateSharedArchive` is:
 
 ```bash
 java -XX:+AutoCreateSharedArchive \
@@ -130,79 +130,79 @@ java -XX:+AutoCreateSharedArchive \
      -cp app.jar com.example.Main
 ```
 
-Lệnh giả định JAR và lớp chính phù hợp, chạy trên shell có hỗ trợ dấu `\` để nối dòng. Khi archive không có, JVM có thể tạo **dynamic archive ở lúc thoát** để lần sau dùng; khi archive do JDK khác tạo, khả năng làm mới còn phụ thuộc quy tắc phiên bản cụ thể. **Chỉ dùng sau khi xác nhận chính bản JDK và kiểu đóng gói của ứng dụng hỗ trợ.**
+This command assumes a matching JAR and main class, run in a shell supporting `\` for line continuation. When the archive is missing, the JVM can create a **dynamic archive on exit** for the next run; when an archive was built by a different JDK, refresh capability depends on specific version rules. **Use only after confirming your exact JDK build and application packaging support it.**
 
-Tài liệu Java SE 25/27 cũng nêu những tối ưu AOT cache hiện đại. Đây là các cơ chế khác hoặc mở rộng so với CDS truyền thống; **đừng đánh đồng mọi AOT cache với `-Xshare:auto` hay giả định mọi archive đều được quản lý như nhau**.
+Java SE 25/27 documentation also describes modern AOT cache optimizations. These are separate mechanisms or extensions beyond traditional CDS; **do not equate all AOT caches with `-Xshare:auto` or assume all archives are managed identically**.
 
-## 5. Kho mặc định và archive AppCDS tùy chỉnh là hai khái niệm
+## 5. Default Archive and Custom AppCDS Archive Are Two Separate Concepts
 
-Trên nhiều bản phân phối HotSpot/JDK mới, JVM đã có sẵn một **CDS archive mặc định** chứa dữ liệu một số lớp JDK thường dùng. Theo tài liệu Oracle, từ **JDK 12** Oracle JDK cung cấp archive mặc định được đóng gói sẵn.
+On many modern HotSpot/JDK distributions, the JVM ships with a **default CDS archive** containing data for common JDK classes. According to Oracle documentation, since **JDK 12**, Oracle JDK provides a pre-packaged default archive.
 
-Thường gặp đường dẫn như:
+Typical paths look like:
 
 ```text
 Linux/macOS:  $JAVA_HOME/lib/server/classes.jsa
 Windows:      %JAVA_HOME%\bin\server\classes.jsa
 ```
 
-Đây là **vị trí thông thường**, không phải cam kết mọi bản phân phối, kiến trúc hay image container đều có đúng đường dẫn đó.
+These are **typical locations**, not a guarantee that every distribution, architecture, or container image uses that exact path.
 
-Nếu không chỉ định archive tùy chỉnh, HotSpot có thể tự dùng archive mặc định khi được phép:
+Without specifying a custom archive, HotSpot can automatically use the default archive when allowed:
 
 ```bash
 java -Xshare:auto -version
 ```
 
-Muốn yêu cầu dùng một archive được tạo cho ứng dụng:
+To request using an archive generated for an application:
 
 ```bash
 java -Xshare:auto -XX:SharedArchiveFile=app.jsa -cp app.jar com.example.Main
 ```
 
-**Điểm khác nhau:** default CDS archive chủ yếu gắn với JDK và các lớp nền tảng; một archive AppCDS chứa thêm những lớp ứng dụng/thư viện đã được ghi nhận. Trong một số cấu hình có **base static archive** và **dynamic archive** xếp lớp phía trên.
+**Key difference:** the default CDS archive is primarily tied to the JDK and platform classes; an AppCDS archive additionally contains recorded application/library classes. Some setups have a **base static archive** and a **dynamic archive** layered on top.
 
-Định dạng `-XX:SharedArchiveFile` có thể nhận một hoặc hai archive theo hợp đồng của JDK:
+The `-XX:SharedArchiveFile` format can accept one or two archives depending on the JDK contract:
 
 ```text
 -XX:SharedArchiveFile=static_archive:dynamic_archive
 ```
 
-Trên **Windows**, khi liệt kê hai file trong cú pháp đó, dấu phân cách là dấu chấm phẩy `;` thay cho dấu hai chấm `:`. Tài liệu mới còn cho phép bỏ phần base trong nhiều trường hợp vì dynamic archive lưu thông tin base của nó.
+On **Windows**, when listing two files in that syntax, the separator is a semicolon `;` instead of a colon `:`. Newer documentation also allows omitting the base in many cases because a dynamic archive stores metadata about its base.
 
-**Không tự suy luận rằng chỉ cần đặt `-XX:SharedArchiveFile` là ứng dụng đã dùng AppCDS.** Cần xác nhận archive tồn tại, tương thích, đã được nạp và thực sự có lớp ứng dụng được load từ đó.
+**Do not assume that merely passing `-XX:SharedArchiveFile` means the application is using AppCDS.** You must confirm the archive exists, is compatible, was loaded, and actually serves application classes.
 
-## 6. Những lý do thực tế khiến archive không dùng được
+## 6. Practical Reasons an Archive Cannot Be Used
 
-| Nguyên nhân | Biểu hiện vận hành | Hành vi mong đợi với `-Xshare:auto` |
+| Cause | Operational Symptom | Expected Behavior with `-Xshare:auto` |
 | --- | --- | --- |
-| Tệp `.jsa` không tồn tại | Path sai, chưa generate, không mount volume | JVM bỏ qua CDS archive và có thể tiếp tục |
-| Archive hỏng/không hợp lệ | File bị cắt, sai định dạng, không thể map | Bỏ qua cơ chế chia sẻ nếu lỗi thuộc phạm vi CDS |
-| Archive từ JDK/build khác | JVM báo metadata/đặc điểm archive không tương thích | Fallback thay vì bắt buộc dùng archive |
-| Thay đổi cấu hình JVM quan trọng | Tham số VM tạo và dùng archive không tương thích | Có thể vô hiệu hóa toàn bộ hoặc một phần tối ưu CDS |
-| JAR/classpath/module path thay đổi | Archive không còn tương ứng class source | Một số hoặc toàn bộ archived classes không dùng được |
-| Môi trường container khác | Image có runtime mới nhưng archive từ image cũ | Không nên dựa trên archive cũ |
-| Quyền truy cập/ánh xạ file | OS không cho đọc/map archive | Cần log chẩn đoán; CDS có thể bị bỏ qua |
-| Một số tùy chọn module đặc biệt | CDS có thể bị tắt bởi chính lựa chọn VM | Ứng dụng vẫn nạp lớp bình thường nếu không có lỗi khác |
+| `.jsa` file does not exist | Wrong path, not generated yet, missing volume mount | JVM skips CDS archive and can continue |
+| Corrupted/invalid archive | Truncated file, bad format, cannot be mapped | Skips sharing mechanism if error is within CDS scope |
+| Archive from another JDK/build | JVM reports incompatible archive metadata/properties | Falls back instead of forcing archive use |
+| Major JVM config changes | VM flags at creation and runtime are incompatible | May disable all or part of CDS optimization |
+| JAR/classpath/module path changed | Archive no longer matches class sources | Some or all archived classes cannot be used |
+| Different container environment | Image has new runtime but archive from old image | Should not rely on the old archive |
+| File access/mapping permissions | OS denies reading/mapping the archive | Diagnostic logs needed; CDS may be skipped |
+| Certain special module options | CDS may be disabled by the VM option itself | Application still loads classes normally absent other errors |
 
-**Cần nói chính xác:** không phải mọi khác biệt classpath/JAR khiến **JVM dừng hoặc toàn bộ archive bị từ chối**. Một số tình huống JVM vẫn dùng archive nền tảng nhưng không dùng những lớp ứng dụng không khớp. Kết quả phụ thuộc loại archive, JDK, module options và mức độ sai khác.
+**To be precise:** not every classpath/JAR difference causes the **JVM to abort or the entire archive to be rejected**. In some scenarios, the JVM still uses the platform archive while skipping mismatched application classes. Outcome depends on archive type, JDK, module options, and degree of mismatch.
 
-**Thay đổi JDK build:** archive CDS chứa dữ liệu nội bộ phụ thuộc **bản build JDK**, không phải dữ liệu trao đổi di động tùy ý giữa mọi JVM. Tạo archive theo đúng runtime image/container được triển khai, hoặc dùng cơ chế làm mới được nhà cung cấp hỗ trợ.
+**JDK build changes:** a CDS archive holds internal data tied to the **JDK build**, not arbitrarily portable interchange data across all JVMs. Build the archive against the exact deployed runtime image/container, or use a vendor-supported refresh mechanism.
 
-**Thay đổi JAR:** archive có thể dựa vào thông tin về những JAR ở lúc tạo. Khi bạn build lại JAR hoặc đổi nguồn class, archive cũ có thể không còn dùng được; hãy tái tạo archive trong quy trình release hoặc chọn cơ chế tự quản lý có kiểm soát.
+**JAR changes:** an archive can rely on information about the JARs at creation time. When you rebuild a JAR or change class sources, the old archive may become unusable; regenerate the archive in the release pipeline or use a controlled self-managed mechanism.
 
-## 7. Luồng fallback thực sự
+## 7. The Actual Fallback Flow
 
-Khi khởi động với `-Xshare:auto`, có thể hình dung:
+When starting with `-Xshare:auto`, you can picture:
 
 ```text
-1. Đọc cấu hình JVM và đường dẫn archive (mặc định hoặc chỉ định).
-2. Thử mở, kiểm tra header/metadata và map archive hợp lệ.
-3a. Nếu phù hợp: dùng dữ liệu chia sẻ cho các lớp đủ điều kiện.
-3b. Nếu không phù hợp: bỏ lợi ích CDS liên quan, nạp lớp bình thường.
-4. Tiếp tục khởi tạo JVM, tải lớp chính và gọi main nếu không có lỗi khác.
+1. Read JVM configuration and archive path (default or specified).
+2. Attempt to open, verify header/metadata, and map a valid archive.
+3a. If compatible: use shared data for eligible classes.
+3b. If incompatible: discard relevant CDS benefit, load classes normally.
+4. Continue JVM initialization, load main class, and invoke main absent other errors.
 ```
 
-Trên JDK 21 đã được kiểm chứng trong trường hợp **archive cố ý không tồn tại**, với:
+Verified on JDK 21 in the case of an **intentionally non-existent archive**, using:
 
 ```bash
 java -Xshare:auto \
@@ -210,7 +210,7 @@ java -Xshare:auto \
      -version
 ```
 
-Kết quả lệnh thành công và thông tin `java -version` vẫn được in. Khi thêm logging:
+The command succeeds and `java -version` output is still printed. Adding logging:
 
 ```bash
 java -Xshare:auto \
@@ -218,83 +218,83 @@ java -Xshare:auto \
      -Xlog:cds=info -version
 ```
 
-Log HotSpot cho biết archive chỉ định không tìm thấy, nhưng JVM **không coi đây là lỗi fatal khi ở chế độ auto**.
+HotSpot logs indicate the specified archive was not found, yet the JVM **does not treat this as a fatal error in auto mode**.
 
-**Không hardcode nguyên dòng log cho mọi JDK:** đường dẫn, timestamp, mức log, tiếng Anh và nội dung diagnostic có thể khác giữa phiên bản/vendor. Kiểm tra **exit code**, chương trình có vào `main` không và các thông tin log quan trọng, thay vì chỉ ghép một chuỗi error message cố định.
+**Do not hardcode exact log lines across all JDKs:** paths, timestamps, log levels, wording, and diagnostic details vary by version/vendor. Check the **exit code**, whether the program entered `main`, and key log details instead of matching a fixed error string.
 
-## 8. Phân biệt hai loại “tiếp tục chạy”
+## 8. Distinguishing Two Kinds of "Keep Running"
 
-Có ít nhất hai tình huống:
+There are at least two scenarios:
 
-### 8.1. Không dùng được toàn bộ archive chỉ định
+### 8.1. The Entire Specified Archive Cannot Be Used
 
-Ví dụ file `missing.jsa` không có hoặc hỏng. Với `auto`, VM có thể từ chối nó và dùng class loading bình thường. Trường hợp này là **fallback toàn bộ cho archive đó**.
+For example, `missing.jsa` does not exist or is corrupted. With `auto`, the VM can reject it and fall back to normal class loading. This is a **full fallback for that archive**.
 
-### 8.2. Archive còn dùng được một phần
+### 8.2. The Archive Remains Partially Usable
 
-Ví dụ base JDK CDS hợp lệ nhưng một số lớp ứng dụng không thể dùng do JAR thay đổi, classpath không còn khớp hoặc option module khác. JVM có thể vẫn dùng một số dữ liệu chia sẻ, còn các lớp khác nạp bình thường.
+For example, the base JDK CDS is valid, while some application classes cannot be used because a JAR changed, the classpath no longer matches, or module options differ. The JVM may still use some shared data while loading the remaining classes normally.
 
-Vì vậy, “process chạy thành công” **không chứng minh AppCDS đã áp dụng cho mọi lớp**, và “không thấy class ứng dụng lấy từ archive” **không đồng nghĩa JVM không dùng default CDS cho lớp JDK**.
+Therefore, "the process started successfully" **does not prove AppCDS applied to every class**, and "no application class came from the archive" **does not mean the JVM isn't using default CDS for JDK classes**.
 
-Nếu mục tiêu là **kiểm thử hiệu quả AppCDS**, hãy đo thực sự có lớp nào được nạp từ `shared objects file` và có tác động đến startup hay không. Nếu mục tiêu là **không ngắt dịch vụ khi archive bị lỗi**, hãy kiểm tra khả năng chạy tiếp dưới `-Xshare:auto`.
+If your goal is **testing AppCDS effectiveness**, measure which classes actually loaded from `shared objects file` and whether startup improved. If your goal is **service continuity when the archive fails**, verify that execution continues under `-Xshare:auto`.
 
-## 9. Hướng dẫn kiểm tra nhanh trên dòng lệnh
+## 9. Quick Command-Line Verification Guide
 
-Trước tiên xác nhận JDK/VM:
+First confirm the JDK/VM:
 
 ```bash
 java -version
 ```
 
-Lệnh `java -version` không cần ứng dụng, phù hợp kiểm tra riêng giai đoạn JVM startup.
+`java -version` requires no application, making it ideal for isolating JVM startup behavior.
 
-### Trường hợp 1: cho phép fallback
+### Case 1: Allow Fallback
 
 ```bash
 java -Xshare:auto -XX:SharedArchiveFile=missing-cds-test.jsa -version
 ```
 
-**Dự kiến trên HotSpot:** exit code `0`, thông tin phiên bản vẫn được in; điều kiện là đường dẫn thực sự không có archive.
+**Expected on HotSpot:** exit code `0`, version information still printed; assuming the archive path truly does not exist.
 
-### Trường hợp 2: yêu cầu bắt buộc CDS
+### Case 2: Require CDS Strictly
 
 ```bash
 java -Xshare:on -XX:SharedArchiveFile=missing-cds-test.jsa -version
 ```
 
-**Dự kiến:** exit code **khác 0**, báo lỗi liên quan việc không thể dùng shared archive; chương trình Java sẽ không bắt đầu nếu dùng thay `-version` bằng một main class.
+**Expected:** **non-zero** exit code, error message indicating the shared archive could not be used; a Java program will not start if a main class replaces `-version`.
 
-### Trường hợp 3: tắt CDS chủ động
+### Case 3: Explicitly Disable CDS
 
 ```bash
 java -Xshare:off -XX:SharedArchiveFile=missing-cds-test.jsa -version
 ```
 
-**Dự kiến:** exit code `0`, không thử dùng CDS, không cần file archive. Đây là baseline hữu ích để loại trừ ảnh hưởng CDS.
+**Expected:** exit code `0`, does not attempt to use CDS, no archive file required. Useful baseline for ruling out CDS effects.
 
-### Kiểm tra exit code
+### Checking the Exit Code
 
-Trong **Bash/sh**, ngay sau lệnh cần kiểm tra:
+In **Bash/sh**, immediately after the command under test:
 
 ```bash
 echo $?
 ```
 
-Trong **PowerShell**, sau khi gọi Java:
+In **PowerShell**, after invoking Java:
 
 ```powershell
 $LASTEXITCODE
 ```
 
-**Cảnh báo:** đừng chạy một lệnh khác trước khi lấy exit code, vì kết quả trạng thái có thể bị thay thế. Và đừng chạy `-Xshare:on` trong production chỉ để “bảo đảm hiệu năng”: đó là một chế độ **cố tình fail fast cho mục đích test**.
+**Warning:** do not run another command before reading the exit code, or the status result will be overwritten. And do not run `-Xshare:on` in production just to "guarantee performance": that mode is **deliberately fail-fast for testing**.
 
-## 10. Chương trình Java 17+ tự kiểm thử cả ba chế độ
+## 10. Java 17+ Program Self-Testing All Three Modes
 
-Để không phụ thuộc tên file archive có vô tình tồn tại ở thư mục làm việc hay không, ví dụ sau **tạo một thư mục tạm riêng**, chọn đường dẫn `missing.jsa` chưa có, rồi khởi động ba tiến trình JVM con.
+To avoid depending on whether an archive file happens to exist in the working directory, the example below **creates a dedicated temporary directory**, picks a non-existent `missing.jsa` path, and spawns three child JVM processes.
 
-Mỗi JVM con chạy **chính class test này** với đối số `--child` và chỉ in `APP_OK` nếu VM đã khởi động đến `main`. Chương trình không phụ thuộc thông điệp lỗi cụ thể của HotSpot; nó kiểm tra exit code và việc ứng dụng đã vào `main` hay chưa.
+Each child JVM runs **this same test class** with the `--child` argument and prints `APP_OK` only if the VM started up to `main`. The program does not depend on HotSpot-specific error messages; it checks exit codes and whether the application reached `main`.
 
-Tạo tệp `AppCdsFallbackProbe.java`:
+Create `AppCdsFallbackProbe.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -394,14 +394,14 @@ public final class AppCdsFallbackProbe {
 }
 ```
 
-Biên dịch/chạy với **JDK 17+ có HotSpot/OpenJDK**:
+Compile/run on **JDK 17+ with HotSpot/OpenJDK**:
 
 ```bash
 javac --release 17 AppCdsFallbackProbe.java
 java AppCdsFallbackProbe
 ```
 
-Kết quả **đã chạy và kiểm chứng trên OpenJDK 21**:
+Result **executed and verified on OpenJDK 21**:
 
 ```text
 archive.exists=false
@@ -414,33 +414,33 @@ off.reachedMain=true
 tests=PASS
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-1. `archive.exists=false` xác nhận archive cố ý không có trước và sau ba lần chạy; `-Xshare:auto` đơn lẻ không tự tạo file.
-2. `auto.exitZero=true`, `auto.reachedMain=true`: JVM bỏ qua vấn đề archive và ứng dụng vẫn vào được `main`.
-3. `on.exitNonzero=true`, `on.reachedMain=false`: VM không thể đáp ứng yêu cầu bắt buộc dùng CDS và **dừng trước khi vào code ứng dụng**.
-4. `off.exitZero=true`, `off.reachedMain=true`: tắt CDS vẫn chạy bình thường, không cần archive.
-5. `tests=PASS` chỉ in khi tất cả điều kiện kiểm thử trên thỏa.
+1. `archive.exists=false` confirms the archive intentionally did not exist before or after the three runs; `-Xshare:auto` alone does not create the file.
+2. `auto.exitZero=true`, `auto.reachedMain=true`: the JVM ignored the archive issue and the application still reached `main`.
+3. `on.exitNonzero=true`, `on.reachedMain=false`: the VM could not satisfy the mandatory CDS requirement and **aborted before entering application code**.
+4. `off.exitZero=true`, `off.reachedMain=true`: with CDS disabled, execution proceeds normally without needing an archive.
+5. `tests=PASS` prints only when all test conditions above hold.
 
-Ví dụ không tạo/archive một JAR ứng dụng vì mục tiêu của nó chỉ là **so sánh chính sách khởi động khi một archive được chỉ định bị thiếu**; đây **không phải** một benchmark chứng minh AppCDS lưu được class của ứng dụng. Để kiểm tra điều đó cần tạo kho ứng dụng hợp lệ và dùng class-loading log theo phần sau.
+This example does not build/archive an application JAR because its sole goal is **comparing startup policies when a specified archive is missing**; it is **not** a benchmark proving AppCDS stores application classes. To test that, build a valid application archive and inspect class-loading logs as covered next.
 
-Chương trình dùng `ProcessBuilder` để chọn chính Java executable thuộc `java.home` của tiến trình cha, tránh tình trạng shell lấy một bản Java khác trên `PATH`. Khi sử dụng JVM/vendor khác HotSpot, một số flag hoặc hành vi có thể khác; hãy chạy lại test trên **runtime image của sản phẩm**, không xem ví dụ là hợp đồng của mọi JVM trên thế giới.
+The program uses `ProcessBuilder` to pick the exact Java executable from the parent process's `java.home`, avoiding cases where the shell resolves a different Java binary on `PATH`. On non-HotSpot JVMs/vendors, some flags or behaviors may differ; rerun tests on your **product runtime image** rather than treating the example as a universal contract across every JVM in the world.
 
-Thư mục tạm dùng cho phép thử được xóa trong `finally`. Không chạy test này trong một môi trường cấm tạo thư mục tạm hoặc cấm process con trừ khi đã chuẩn bị quyền phù hợp.
+The temporary directory used for the test is deleted in `finally`. Do not run this test in an environment that forbids creating temporary directories or spawning child processes unless proper permissions are configured.
 
-## 11. Cách xác nhận JVM có thật sự dùng archive hay không
+## 11. How to Confirm Whether the JVM Actually Used the Archive
 
-Ứng dụng khởi động thành công không đủ để chứng minh CDS đã được bật và đã **nạp class từ archive**. Dùng **JVM Unified Logging** của HotSpot:
+Successful application startup is not enough to prove CDS was enabled and **loaded classes from the archive**. Use HotSpot's **JVM Unified Logging**:
 
-### Xem việc mở/map CDS archive
+### Inspecting Opening/Mapping of the CDS Archive
 
 ```bash
 java -Xshare:auto -Xlog:cds=info -version
 ```
 
-Khi archive mặc định dùng được, log có thể chứa các dòng báo **trying to map**, **Opened archive** hoặc **Mapped ... region** và đường dẫn tệp thực tế. Cấu trúc log không cố định giữa các JDK.
+When the default archive is usable, logs may show lines reporting **trying to map**, **Opened archive**, or **Mapped ... region** along with the actual file path. Log structure is not fixed across JDKs.
 
-Nếu cố tình dùng archive thiếu:
+When intentionally using a missing archive:
 
 ```bash
 java -Xshare:auto \
@@ -448,60 +448,60 @@ java -Xshare:auto \
      -Xlog:cds=info -version
 ```
 
-Trên OpenJDK 21 đã kiểm chứng, log nêu rằng archive chỉ định không tìm thấy và không thể dùng shared archive, **nhưng JVM vẫn in thông tin phiên bản**.
+Verified on OpenJDK 21: logs state the specified archive was not found and the shared archive could not be used, **yet the JVM still prints version info**.
 
-### Xem lớp được tải từ nguồn nào
+### Inspecting Which Source Loaded Each Class
 
 ```bash
 java -Xshare:auto -Xlog:class+load=info -jar app.jar
 ```
 
-Khi một lớp được nạp từ shared archive trên HotSpot, log có thể ghi `source: shared objects file`. Khi nạp bình thường, log có thể ghi nguồn module image hoặc JAR tương ứng.
+When a class loads from a shared archive on HotSpot, the log may record `source: shared objects file`. When loaded normally, it may report the module image or corresponding JAR.
 
-**Phải phân biệt lớp JDK và lớp ứng dụng:** tìm thấy `java.lang.Object source: shared objects file` chứng minh có sử dụng **CDS cho lớp JDK** nhưng **chưa** chứng minh lớp của ứng dụng đã được lưu trong AppCDS. Nếu mục tiêu là kiểm chứng AppCDS, hãy tìm tên những class riêng của ứng dụng trong log.
+**Distinguish JDK classes from application classes:** finding `java.lang.Object source: shared objects file` proves **CDS for JDK classes** is active, **not** that application classes are stored in AppCDS. If your goal is verifying AppCDS, look for your application's own class names in the log.
 
-**Không nên bật verbose class-load log liên tục ở production** nếu không có mục đích, vì số dòng rất lớn và có chi phí I/O. Dùng ở staging hoặc một khoảng chẩn đoán có kiểm soát.
+**Do not enable verbose class-load logging continuously in production** without a reason, as line volume is high and adds I/O cost. Use it in staging or during controlled diagnostic windows.
 
-## 12. Archive AppCDS cần phù hợp bản JDK và classpath
+## 12. AppCDS Archives Must Match the JDK Build and Classpath
 
-Tài liệu launcher `java` hiện hành nêu một số ràng buộc quan trọng với CDS archives:
+Current `java` launcher documentation states several important constraints for CDS archives:
 
-- **Archive phụ thuộc vào JDK build**; đừng sao chép archive từ một bản JDK khác rồi mong nó luôn dùng được.
-- **JAR cần khớp với lúc tạo archive**; thay JAR có thể làm archive không dùng được.
-- **Classpath khi tạo archive và khi chạy** phải đáp ứng các điều kiện tương thích được quy định; với các mode AppCDS phổ biến, tạo archive từ JAR đóng gói sẽ thuận lợi hơn việc dựa vào những thư mục lớp triển khai dạng exploded.
-- Những tùy chọn module/path đặc biệt có thể làm CDS **bị vô hiệu hóa** hoặc chỉ dùng một phần.
-- Một archive AppCDS có thể chứa thông tin liên quan base archive; cần giữ đúng sự kết hợp khi triển khai.
+- **Archives depend on the JDK build**; do not copy an archive from a different JDK build expecting it to always work.
+- **JARs must match archive creation time**; modifying a JAR can render the archive unusable.
+- **Classpath at archive creation and runtime** must satisfy documented compatibility conditions; in common AppCDS modes, building archives from packaged JARs is safer than relying on exploded class directories.
+- Special module/path options can **disable** CDS or permit only partial use.
+- An AppCDS archive can store metadata referencing a base archive; preserve the exact combination across deployments.
 
-Đừng chỉ kiểm tra một file `.jsa` tồn tại; **tồn tại khác với dùng được**.
+Do not merely check whether a `.jsa` file exists; **existing differs from being usable**.
 
-Ví dụ môi trường container:
+Container environment example:
 
 ```text
 Build image:
   JDK build A
   app.jar version 1
-  app.jsa sinh theo A + app.jar version 1
+  app.jsa generated with A + app.jar version 1
 
-Deploy image khác:
+Different deploy image:
   JDK build B
   app.jar version 2
-  app.jsa vẫn từ image trước
+  app.jsa still from previous image
 ```
 
-Trong tình huống này, kho không còn đảm bảo tương thích. Với `-Xshare:auto`, ứng dụng có thể vẫn startup bình thường, **nhưng mất lợi ích CDS**, nên startup time hoặc footprint có thể thay đổi.
+In this situation, compatibility is no longer guaranteed. With `-Xshare:auto`, the application may still start normally, **but loses CDS benefits**, so startup time or footprint may change.
 
-**Biện pháp đúng:** tạo/tái tạo archive như một phần của artifact/image tương ứng runtime mới, hoặc áp dụng cơ chế tạo archive tự động được chính bản JDK hỗ trợ. Không đổi sang `-Xshare:on` trong production để “ép” JVM dùng một archive không hợp lệ.
+**Right fix:** build/rebuild the archive as part of the artifact/image matching the new runtime, or apply an automatic archive mechanism supported by that exact JDK. Do not switch to `-Xshare:on` in production to "force" the JVM to use an invalid archive.
 
-## 13. Kiểm tra AppCDS theo đường chạy đóng gói thực tế
+## 13. Verifying AppCDS with Real Packaging Paths
 
-Trong môi trường đã đóng gói ứng dụng thành JAR, một workflow hiện hành của HotSpot có thể sử dụng **dynamic CDS archive**:
+In environments where the application is packaged as a JAR, a current HotSpot workflow can use a **dynamic CDS archive**:
 
 ```bash
 java -XX:ArchiveClassesAtExit=app.jsa \
      -cp app.jar com.example.Main
 ```
 
-Lệnh này chạy ứng dụng và tạo dynamic archive khi JVM kết thúc theo điều kiện hỗ trợ. Trong lần chạy tiếp theo:
+This runs the application and creates a dynamic archive when the JVM exits under supported conditions. On the next run:
 
 ```bash
 java -Xshare:auto \
@@ -509,91 +509,91 @@ java -Xshare:auto \
      -cp app.jar com.example.Main
 ```
 
-Đây là **workflow minh họa**: `app.jar`, `com.example.Main` và việc ứng dụng kết thúc bình thường là các điều kiện giả định. Bạn phải xem tài liệu của **bản JDK thực tế** vì các tùy chọn archive và AOT đã tiếp tục phát triển.
+This is an **illustrative workflow**: `app.jar`, `com.example.Main`, and normal application exit are assumed preconditions. Consult documentation for your **actual JDK release** because archive and AOT options continue to evolve.
 
-Đối với nhiều JDK mới, có thể cân nhắc `-XX:+AutoCreateSharedArchive` để giảm công đoạn tạo/sử dụng archive. Tài liệu Java SE 25 nêu rằng nó có thể tạo archive khi chưa có, và làm mới một số archive được tạo bởi JDK từ 19 trở lên khi JDK build thay đổi. **Không suy rộng khả năng đó cho mọi archive cũ** hoặc coi `-Xshare:auto` đã làm việc tương tự.
+On many newer JDKs, consider `-XX:+AutoCreateSharedArchive` to simplify archive creation and usage. Java SE 25 docs note it can create an archive when missing and refresh certain archives built by JDK 19 or later when the JDK build changes. **Do not extrapolate that behavior to all older archives** or assume `-Xshare:auto` does the same thing.
 
-Với một số ứng dụng container hoặc framework, cơ chế AOT cache từ JDK mới cũng có thể phù hợp hơn dynamic CDS truyền thống. Hãy đánh giá **đúng runtime được triển khai**, không làm theo quy trình lịch sử từ Java 10 nếu JDK hiện tại đã cung cấp cách triển khai phù hợp hơn.
+For some containerized or framework applications, newer JDK AOT cache mechanisms may fit better than traditional dynamic CDS. Evaluate the **actual deployed runtime**, rather than following historical Java 10 procedures when the current JDK provides a better deployment option.
 
-## 14. Vì sao không nên viết “nếu auto thì mọi lỗi khởi động đều được bỏ qua”?
+## 14. Why You Shouldn't Say "With auto, Every Startup Error Is Ignored"
 
-`-Xshare:auto` cho phép **bỏ qua cơ chế tối ưu CDS không khả dụng**, không phải cấu hình **bỏ qua các lỗi của JVM hay ứng dụng**.
+`-Xshare:auto` allows **skipping an unusable CDS optimization**, not **ignoring JVM or application errors**.
 
-Những lỗi sau **vẫn có thể làm JVM hoặc chương trình thất bại**, cho dù auto đang bật:
+The following errors **can still cause the JVM or program to fail**, even when auto is active:
 
-| Lỗi | Ví dụ | Vì sao auto không giải quyết |
+| Error | Example | Why auto Does Not Solve It |
 | --- | --- | --- |
-| Lớp chính không tồn tại | Sai `-cp` hoặc `-jar` | Class loader không tìm được chương trình |
-| Dependency thiếu | `NoClassDefFoundError` | Archive không thay thế dependency/runtime classpath |
-| Phiên bản bytecode không hợp lệ | `UnsupportedClassVersionError` | JVM đích không hiểu định dạng `.class` |
-| API không có lúc chạy | `NoSuchMethodError` | Lệch JDK/dependency |
-| Tham số JVM không hợp lệ | Flag không được hỗ trợ | Lỗi parsing option, không phải chỉ lỗi CDS |
-| Bộ nhớ/tài nguyên không đủ | Không thể cấp phát heap/metaspace | Không được bảo đảm bởi fallback |
-| `main` ném exception | Cấu hình ứng dụng sai, lỗi I/O | CDS không sửa logic ứng dụng |
-| Archive độc hại/file không tin cậy | Tệp không được kiểm soát nguồn | Cần giải quyết provenance/security, không chỉ fallback |
+| Main class not found | Wrong `-cp` or `-jar` | Class loader cannot locate the program |
+| Missing dependency | `NoClassDefFoundError` | Archive does not replace runtime classpath dependencies |
+| Invalid bytecode version | `UnsupportedClassVersionError` | Target JVM cannot read `.class` format |
+| Missing API at runtime | `NoSuchMethodError` | JDK/dependency mismatch |
+| Invalid JVM option | Unsupported flag | Option parsing error, not merely a CDS issue |
+| Insufficient memory/resources | Cannot allocate heap/metaspace | Not mitigated by CDS fallback |
+| `main` throws exception | Misconfigured app, I/O failure | CDS does not fix application logic |
+| Malicious/untrusted archive | Uncontrolled file origin | Requires provenance/security controls, not just fallback |
 
-**Ví dụ:** khi `-Xshare:auto` chạy nhưng `app.jar` biến mất khỏi container, việc archive bị bỏ qua không thể tự dựng lại lớp chính của ứng dụng. Vì vậy phải tách **sự cố tối ưu startup** khỏi **sự cố chức năng triển khai**.
+**Example:** if `-Xshare:auto` runs while `app.jar` disappears from the container, skipping the archive cannot materialize the application's main class. Thus, separate **startup optimization issues** from **functional deployment failures**.
 
-Không dùng tỷ lệ lỗi CDS thấp như chỉ số chứng minh hệ thống đang an toàn hoặc đầy đủ dependency.
+Do not use low CDS failure rates as proof that a system is secure or has complete dependencies.
 
-## 15. Cách xử lý sự cố: ba mục tiêu khác nhau
+## 15. Handling Issues: Three Different Goals
 
-### A. Muốn dịch vụ luôn startup dù archive bị lỗi
+### A. Want the Service to Always Start Even If the Archive Fails
 
-Giữ chế độ `-Xshare:auto` (hoặc mặc định tương ứng của HotSpot), xác nhận không còn tùy chọn **bắt buộc** dùng CDS, và theo dõi startup thực tế.
+Keep `-Xshare:auto` (or HotSpot's equivalent default), verify no **mandatory** CDS enforcement flag remains, and monitor actual startup times.
 
-### B. Muốn biết archive có thực sự dùng được hay không
+### B. Want to Know Whether the Archive Is Actually Usable
 
-Trên **staging/test**, thêm logging `-Xlog:cds=info` và `-Xlog:class+load=info`, xem những lớp nào nạp từ shared objects. Nếu cần **kiểm tra fail-fast có chủ đích**, có thể dùng `-Xshare:on` trên môi trường kiểm thử có quyền kiểm soát archive.
+In **staging/test**, add `-Xlog:cds=info` and `-Xlog:class+load=info` logging to inspect which classes load from shared objects. If **deliberate fail-fast verification** is needed, use `-Xshare:on` in a test environment where you control the archive.
 
-Không lấy `-Xshare:on` làm policy production chỉ vì nó giúp bắt lỗi archive sớm.
+Do not make `-Xshare:on` your production policy just because it catches archive errors early.
 
-### C. Muốn chứng minh AppCDS đang cải thiện hiệu năng
+### C. Want to Prove AppCDS Improves Performance
 
-So sánh các lần khởi động tương đương:
+Compare equivalent startup runs:
 
 ```text
-A. -Xshare:off   (không dùng CDS)
-B. -Xshare:auto  (có archive tương thích)
-C. -Xshare:auto  (archive bị thiếu -> fallback)
+A. -Xshare:off   (CDS disabled)
+B. -Xshare:auto  (compatible archive present)
+C. -Xshare:auto  (archive missing -> fallback)
 ```
 
-Giữ cùng JDK/container, classpath, dependency, CPU, memory limit, workload và cơ chế warmup thích hợp; đo nhiều lần. Chỉ dùng `-Xshare:on` như một phép kiểm tra phụ để xác nhận tính khả dụng của archive trong môi trường test, **không** như baseline ứng dụng production.
+Keep JDK/container, classpath, dependencies, CPU, memory limits, workload, and warmup consistent; run multiple iterations. Use `-Xshare:on` only as a secondary check to confirm archive usability in tests, **not** as a production application baseline.
 
-Điều cần đo có thể gồm thời gian từ khởi động process đến mốc **ready** của ứng dụng, không chỉ thời điểm in dòng đầu của JVM; đồng thời xem memory footprint, số lớp nạp từ archive và tài nguyên container.
+Measurements should capture time from process launch until application **ready**, not just when the JVM prints its first line; also inspect memory footprint, classes loaded from the archive, and container resources.
 
-## 16. Quan sát fallback trong production mà không gây gián đoạn
+## 16. Observing Fallback in Production Without Disruption
 
-`-Xshare:auto` được thiết kế để fail-safe, nhưng vì vậy nó cũng có thể **che một regression hiệu năng**: ứng dụng vẫn chạy nên readiness/health check xanh, nhưng thời gian startup tăng sau đợt nâng JDK hoặc khi volume archive không còn.
+`-Xshare:auto` is designed to be fail-safe, which also means it can **mask a performance regression**: the application still starts so readiness/health checks stay green, yet startup latency climbs after a JDK upgrade or when an archive volume is missing.
 
-Các biện pháp vận hành hữu ích:
+Helpful operational practices:
 
-1. Trong CI hoặc staging, chạy ít nhất một kiểm tra **archive hợp lệ** và xác nhận lớp quan trọng được load từ shared data nếu đó là mục tiêu của AppCDS.
-2. Ghi nhận JDK vendor/build, container image digest, đường dẫn archive và artifact version được dùng để tạo kho.
-3. Bật log `cds=info` theo chính sách quan sát phù hợp và lưu lại trong giai đoạn phân tích sự cố.
-4. Đặt cảnh báo trên **startup latency** hoặc tiêu chí performance đã chọn, không chỉ kiểm tra process còn sống.
-5. Giữ cách triển khai ứng dụng không phụ thuộc việc kho CDS tồn tại.
-6. Nếu archive bị thiếu/mismatch, **tái tạo đúng archive** hoặc thay cách phát hành; không ép `on` trong môi trường sản xuất.
-7. Dùng `-Xshare:off` làm thí nghiệm đối chứng khi cần xác định sự cố có liên quan CDS hay không.
+1. In CI or staging, run at least one **valid archive** check and verify key classes load from shared data if AppCDS is a target goal.
+2. Record JDK vendor/build, container image digest, archive path, and artifact version used to build the archive.
+3. Enable `cds=info` logging per observability policy and capture it during incident analysis.
+4. Alert on **startup latency** or chosen performance SLOs rather than checking only process liveness.
+5. Keep application deployment independent of CDS archive presence.
+6. If an archive is missing/mismatched, **regenerate the right archive** or adjust release packaging; do not force `on` in production.
+7. Use `-Xshare:off` as a control experiment when isolating whether an issue involves CDS.
 
-**Không tự sinh cảnh báo critical chỉ vì một dòng log nói archive không được dùng** nếu hệ thống đã cho phép fallback; mức độ ưu tiên nên phụ thuộc tác động hiệu năng và chính sách sản phẩm. Tuy nhiên, một startup latency tăng rõ rệt có thể là dấu hiệu cần hành động.
+**Do not automatically page critical alerts just because a log says an archive wasn't used** if fallback is permitted; alert severity should reflect performance impact and product policy. However, a clear jump in startup latency may warrant action.
 
-## 17. Quyền truy cập, bảo mật và provenance của archive
+## 17. Access Permissions, Security, and Archive Provenance
 
-Vì shared archive là một artifact phụ thuộc runtime và chứa metadata liên quan mã ứng dụng, hãy quản lý nó như một thành phần của **quy trình build/deploy được tin cậy**:
+Because a shared archive is a runtime-dependent artifact containing metadata tied to application code, manage it as part of a **trusted build/deploy pipeline**:
 
-- Tạo trong build/staging được kiểm soát, không nhận file tùy tiện từ nguồn không xác thực.
-- Không để một tiến trình không được tin cậy sửa archive trong lúc ứng dụng khác sử dụng.
-- Đặt quyền đọc phù hợp cho user chạy JVM và hạn chế quyền ghi trong production.
-- Gắn archive với đúng build JDK, image và artifact phiên bản ứng dụng.
-- Đo và quản lý dung lượng lưu trữ; shared archive không nhất thiết nhỏ hơn toàn bộ JAR.
-- Không xem `-Xshare:auto` như công cụ xác minh chữ ký hoặc nguồn gốc file.
+- Build in controlled build/staging environments; do not accept files arbitrarily from unverified sources.
+- Prevent untrusted processes from modifying the archive while other applications use it.
+- Grant read permission to the JVM service user and restrict write permission in production.
+- Bind the archive to the exact JDK build, image, and application artifact version.
+- Measure and manage storage size; a shared archive is not necessarily smaller than the full JAR.
+- Do not treat `-Xshare:auto` as a file signature or provenance verification tool.
 
-Nếu một kho độc hại hoặc không đáng tin cậy xuất hiện, giải pháp không phải “auto sẽ tự bỏ qua”. Hợp đồng fallback áp dụng khi archive **không dùng được**; nó không thay quy trình xác thực, kiểm soát nguồn và bảo vệ file. Hãy dùng filesystem image/permissions và quy trình phát hành đáng tin cậy.
+If a malicious or untrusted archive appears, the safeguard is not "auto will just skip it." The fallback contract applies when an archive is **unusable**; it does not replace authentication, provenance control, and file protection. Use filesystem/image permissions and trusted release pipelines.
 
-## 18. Một số tình huống vận hành thường gặp
+## 18. Common Operational Scenarios
 
-### Tình huống 1: volume mount chứa `app.jsa` bị mất
+### Scenario 1: Volume Mount Containing `app.jsa` Is Lost
 
 Startup command:
 
@@ -602,59 +602,59 @@ java -Xshare:auto -XX:SharedArchiveFile=/opt/app/app.jsa \
      -cp /opt/app/app.jar com.example.Main
 ```
 
-Nếu archive không còn, JVM có thể fallback để tiếp tục chạy; **thời gian khởi động có thể tăng**. Kiểm tra log CDS và readiness; sửa đường dẫn/mount hoặc tạo lại archive ở pipeline.
+If the archive disappears, the JVM can fall back and keep running; **startup time may increase**. Inspect CDS logs and readiness; restore the path/mount or regenerate the archive in the pipeline.
 
-### Tình huống 2: nâng JDK nhưng quên làm mới archive
+### Scenario 2: Upgrading JDK Without Refreshing Archive
 
-Vì archive có tính phụ thuộc build JDK, bản cũ có thể bị từ chối. `auto` giúp giảm rủi ro outage do riêng CDS, nhưng không tự bảo đảm **mức hiệu năng cũ**. Tạo lại archive theo runtime image mới và kiểm tra lại.
+Because archives are tied to the JDK build, the old version may be rejected. `auto` reduces outage risk from CDS itself, without guaranteeing **previous performance levels**. Rebuild the archive against the new runtime image and re-verify.
 
-### Tình huống 3: cùng một JDK nhưng JAR ứng dụng đổi
+### Scenario 3: Same JDK, Application JAR Changed
 
-Archive ứng dụng có thể không khớp với JAR mới. Các lớp có thể phải nạp theo cách bình thường hoặc các phần tối ưu liên quan không được sử dụng. Hãy build archive **theo artifact đã đóng gói chính thức**, không chỉ theo tên file giống nhau.
+The application archive may mismatch the new JAR. Classes may load normally or associated optimizations may be skipped. Build the archive **from the official packaged artifact**, not merely by matching filenames.
 
-### Tình huống 4: cần kiểm thử việc archive được sử dụng
+### Scenario 4: Testing Archive Usage Explicitly
 
-Trong một môi trường test cô lập:
+In an isolated test environment:
 
 ```bash
 java -Xshare:on -XX:SharedArchiveFile=app.jsa \
      -Xlog:cds=info -cp app.jar com.example.Main
 ```
 
-Lệnh này có thể **fail khi không dùng được archive**. Nó hữu ích để phát hiện vấn đề sớm; **không đưa nguyên cách gọi này vào production**. Đồng thời xem `class+load` nếu mục tiêu là xác minh **lớp ứng dụng cụ thể** lấy từ archive.
+This command can **fail when the archive is unusable**. It is helpful for catching issues early; **do not carry this invocation verbatim into production**. Also inspect `class+load` if verifying **specific application classes** loaded from the archive.
 
-### Tình huống 5: thử tắt CDS để khoanh vùng lỗi
+### Scenario 5: Disabling CDS to Isolate a Bug
 
 ```bash
 java -Xshare:off -cp app.jar com.example.Main
 ```
 
-Nếu lỗi chỉ xảy ra khi dùng một archive cụ thể, đối chứng `off` có thể giúp thu hẹp phạm vi. Nhưng `off` không giải quyết lỗi logic ứng dụng và thường làm mất lợi ích CDS.
+If an error occurs only with a specific archive, an `off` control run helps narrow scope. However, `off` does not fix application logic bugs and forfeits CDS benefits.
 
-## 19. Các lỗi hiểu nhầm thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`-Xshare:auto` bắt buộc phải có `.jsa`.” | **Không**; dùng khi có thể, fallback khi không dùng được |
-| “Auto nghĩa là tự động tạo archive.” | **Không**; cần cơ chế tạo archive riêng như `-XX:+AutoCreateSharedArchive` khi hỗ trợ |
-| “`-Xshare:on` tốt hơn auto cho production.” | `on` có thể làm JVM không startup nếu kho lỗi; Oracle khuyến cáo **chỉ dùng test** |
-| “`-Xshare:off` làm JVM không tải lớp.” | `off` chỉ tắt **CDS**, JVM vẫn tải lớp thông thường |
-| “Process startup thành công chứng tỏ AppCDS hoạt động.” | Có thể đã fallback hoặc chỉ dùng base CDS |
-| “Thấy `java.lang.Object` từ shared objects chứng minh lớp của app đã archive.” | Điều đó mới chứng minh **lớp JDK** được chia sẻ; phải kiểm tra lớp ứng dụng riêng |
-| “Archive copy sang JDK build mới chắc chắn dùng được.” | CDS archive phụ thuộc bản build, có thể mismatch |
-| “Jar file đổi mà tên giống nhau thì archive vẫn hợp lệ.” | Metadata/classpath/JAR thay đổi có thể làm kho không dùng được |
-| “CDS là cache các Java object trong heap.” | CDS tối ưu **dữ liệu lớp**, không lưu session/business state |
-| “Fallback đồng nghĩa mọi loại startup error đều được bỏ qua.” | Chỉ áp dụng vấn đề dùng CDS, không xử lý JAR thiếu hoặc code lỗi |
-| “CDS enabled thì mọi lớp đều lấy từ archive.” | Có giới hạn eligibility, classpath, runtime metadata và provider |
-| “Mức tăng tốc là cố định ở mọi app.” | Phụ thuộc runtime, cách đo, class count và workload |
-| “`-Xshare:on` exit code nonzero nghĩa code `main` lỗi.” | JVM có thể thất bại **trước `main`** vì CDS |
-| “Vừa thấy file `.jsa` trên disk là archive đang được dùng.” | Phải quan sát mapping/class-load logs |
-| “Auto đảm bảo không thể có crash nào liên quan JVM.” | Không có bảo đảm tuyệt đối trước mọi lỗi native/runtime |
-| “Nên dùng tùy chọn AppCDS lịch sử không còn hiện hành.” | Dựa vào tài liệu của JDK hiện dùng, không sao chép flag cũ |
+| "`-Xshare:auto` requires `.jsa` to exist." | **No**; uses it when possible, falls back when unusable |
+| "Auto means auto-create archive." | **No**; requires a dedicated archive creation option like `-XX:+AutoCreateSharedArchive` where supported |
+| "`-Xshare:on` is better than auto for production." | `on` can prevent JVM startup if the archive fails; Oracle recommends **testing only** |
+| "`-Xshare:off` stops the JVM from loading classes." | `off` only disables **CDS**; the JVM still loads classes normally |
+| "Process starting up proves AppCDS worked." | It may have fallen back or used only base CDS |
+| "Seeing `java.lang.Object` from shared objects proves app classes are archived." | That only proves **JDK classes** are shared; inspect application classes specifically |
+| "Copying an archive to a new JDK build definitely works." | CDS archives are build-dependent and can mismatch |
+| "If the JAR filename stays the same, the archive stays valid." | Metadata/classpath/JAR changes can render the archive unusable |
+| "CDS caches Java objects in the heap." | CDS optimizes **class data**, not session or business state |
+| "Fallback means every kind of startup error is ignored." | Applies only to CDS usage issues, not missing JARs or code bugs |
+| "With CDS enabled, every class comes from the archive." | Eligibility, classpath, runtime metadata, and provider limits apply |
+| "Speedup percentage is fixed across all apps." | Depends on runtime, measurement method, class count, and workload |
+| "`-Xshare:on` non-zero exit code means `main` failed." | The JVM can fail **before `main`** due to CDS |
+| "Seeing a `.jsa` file on disk means the archive is being used." | Must inspect mapping and class-load logs |
+| "Auto guarantees zero JVM-related crashes." | No absolute guarantee against native/runtime bugs |
+| "Should use historical AppCDS flags no longer current." | Follow docs for the active JDK rather than copying obsolete flags |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-### Bài 1: dự đoán khi kho bị thiếu
+### Exercise 1: Predict Behavior When Archive Is Missing
 
 ```bash
 java -Xshare:auto -XX:SharedArchiveFile=absent.jsa -version
@@ -662,71 +662,71 @@ java -Xshare:on   -XX:SharedArchiveFile=absent.jsa -version
 java -Xshare:off  -XX:SharedArchiveFile=absent.jsa -version
 ```
 
-**Hỏi:** chế độ nào có thể chạy khi kho CDS chắc chắn không tồn tại?
+**Question:** Which modes can run when the CDS archive definitely does not exist?
 
-**Đáp án:** `auto` và `off` trên HotSpot hiện hành. `auto` fallback, `off` không thử CDS. `on` yêu cầu kho dùng được và có thể dừng VM với exit code khác 0.
+**Answer:** `auto` and `off` on current HotSpot. `auto` falls back; `off` does not try CDS. `on` requires a usable archive and can exit the VM with a non-zero exit code.
 
-### Bài 2: “auto” có tự tạo file?
+### Exercise 2: Does "auto" Create the File Automatically?
 
-**Hỏi:** sau khi chạy `java -Xshare:auto -XX:SharedArchiveFile=new.jsa -version`, có thể kết luận `new.jsa` được tạo không?
+**Question:** After running `java -Xshare:auto -XX:SharedArchiveFile=new.jsa -version`, can you conclude `new.jsa` was created?
 
-**Đáp án:** **Không.** `-Xshare:auto` chỉ quản lý việc dùng archive khi có thể. Muốn tạo archive cần workflow/tùy chọn khác, ví dụ `-XX:ArchiveClassesAtExit` hoặc `-XX:+AutoCreateSharedArchive` trên JDK hỗ trợ.
+**Answer:** **No.** `-Xshare:auto` only governs using an archive when possible. Creating an archive requires another workflow/option, such as `-XX:ArchiveClassesAtExit` or `-XX:+AutoCreateSharedArchive` on supported JDKs.
 
-### Bài 3: startup xanh nhưng chậm hơn
+### Exercise 3: Healthy Startup, Yet Slower
 
-**Hỏi:** sau nâng JDK, dịch vụ vẫn healthy nhưng thời gian startup tăng mạnh; log nói archive cũ không được dùng. Có phải `-Xshare:auto` bị lỗi không?
+**Question:** After a JDK upgrade, a service stays healthy but startup time spikes; logs say the old archive wasn't used. Is `-Xshare:auto` broken?
 
-**Đáp án:** Không nhất thiết. `auto` đã thực hiện chính sách fail-safe như mong đợi; phần bị mất là **tối ưu hiệu năng**. Cần tạo kho tương thích JDK mới, kiểm tra lớp nạp từ archive và đo lại.
+**Answer:** Not necessarily. `auto` executed its fail-safe policy as expected; what was lost is **the performance optimization**. Build an archive compatible with the new JDK, verify classes load from it, and re-measure.
 
-### Bài 4: test thành công có chứng minh AppCDS?
+### Exercise 4: Does a Passing Test Prove AppCDS?
 
-**Hỏi:** JVM `-Xshare:on` startup thành công và log thấy `java.lang.String` đến từ shared objects. Đã chứng minh **lớp ứng dụng** nằm trong kho chưa?
+**Question:** A JVM with `-Xshare:on` starts successfully and logs show `java.lang.String` from shared objects. Has it been proved that **application classes** are in the archive?
 
-**Đáp án:** **Chưa.** Cần kiểm tra log của chính những lớp ứng dụng đã kỳ vọng được lưu. `-Xshare:on` chỉ ép cơ chế CDS khả dụng; không tự chứng minh AppCDS chứa mọi class.
+**Answer:** **Not yet.** Check logs for the actual application classes expected to be archived. `-Xshare:on` only enforces that CDS is active; it does not prove AppCDS contains every class.
 
-### Bài 5: phân biệt lỗi chức năng
+### Exercise 5: Distinguishing Functional Failures
 
-**Hỏi:** một JAR bắt buộc biến mất, `main` gặp `NoClassDefFoundError`, nhưng startup command có `-Xshare:auto`. Ứng dụng có được fallback để tiếp tục bình thường không?
+**Question:** A required JAR goes missing and `main` hits `NoClassDefFoundError`, yet the startup command has `-Xshare:auto`. Will the application fall back and continue normally?
 
-**Đáp án:** Không. Fallback CDS không tạo lại dependency bị thiếu; phải sửa packaging/classpath.
+**Answer:** No. CDS fallback does not recreate missing dependencies; fix packaging/classpath.
 
-### Bài 6: tối ưu vận hành hay fail fast?
+### Exercise 6: Operational Optimization or Fail Fast?
 
-**Hỏi:** môi trường staging muốn phát hiện ngay nếu không dùng được archive, còn production cần không phụ thuộc archive để đáp ứng readiness. Nên chọn gì?
+**Question:** A staging environment wants to detect immediately if an archive cannot be used, while production must remain independent of the archive to meet readiness. What should be chosen?
 
-**Đáp án:** Staging có thể dùng `-Xshare:on` kèm logging để **chẩn đoán**. Production dùng `-Xshare:auto` hoặc mặc định tương đương, quản lý archive theo build và theo dõi startup performance.
+**Answer:** Staging can use `-Xshare:on` with logging for **diagnostics**. Production should use `-Xshare:auto` or equivalent default, manage archives per build, and monitor startup performance.
 
-## 21. Checklist áp dụng trong deployment thực tế
+## 21. Operational Checklist
 
-1. Xác định **CDS archive mặc định** hay **AppCDS archive của ứng dụng** đang được dùng.
-2. Nếu ưu tiên sẵn sàng dịch vụ, dùng `-Xshare:auto` (hoặc mặc định tương đương trên HotSpot hiện hành).
-3. Tránh dùng `-Xshare:on` trong production; dành nó cho kiểm thử yêu cầu archive.
-4. Không nhầm `auto` với `AutoCreateSharedArchive`; nếu muốn tạo/tái tạo kho, chọn workflow phù hợp JDK.
-5. Tạo archive bằng **đúng runtime build** tương ứng image triển khai.
-6. Rà soát classpath, module path và JAR sau mỗi release.
-7. Không đặt giả định “có file là có sharing”; kiểm tra `-Xlog:cds=info` và `-Xlog:class+load=info`.
-8. Khi fallback xảy ra, xác nhận JVM đã tới `main`/readiness và ứng dụng hoạt động, không chỉ nhìn mỗi log.
-9. Tách lỗi CDS khỏi thiếu dependency, unsupported classfile, lỗi ứng dụng và lỗi tài nguyên khác.
-10. Dùng `-Xshare:off` làm baseline khi điều tra hiệu năng.
-11. Đo nhiều lần trong cùng môi trường; theo dõi startup latency và memory thay vì đoán mức cải thiện.
-12. Giữ quyền truy cập archive và nguồn build tin cậy; không dựa vào `auto` như cơ chế bảo mật.
-13. Xem version và tài liệu của **JDK thực tế**; những tùy chọn lưu trữ/AOT tiếp tục phát triển.
-14. Nếu deploy dùng container, đi cùng image digest và app artifact tương thích; tránh mount archive từ build không khớp.
-15. Định nghĩa policy rõ: **archive lỗi thì cảnh báo performance** hay **không được phép deploy**; đừng biến chế độ test thành policy startup production.
+1. Identify whether the **default CDS archive** or an **application AppCDS archive** is in use.
+2. When service availability comes first, use `-Xshare:auto` (or HotSpot's equivalent default).
+3. Avoid `-Xshare:on` in production; reserve it for tests that require the archive.
+4. Do not confuse `auto` with `AutoCreateSharedArchive`; to create/recreate an archive, pick the workflow matching your JDK.
+5. Build the archive with the **exact runtime build** matching the deployment image.
+6. Review classpath, module path, and JARs after every release.
+7. Do not assume "file exists equals sharing works"; check `-Xlog:cds=info` and `-Xlog:class+load=info`.
+8. When fallback happens, confirm the JVM reached `main`/readiness and the app works, rather than looking solely at logs.
+9. Separate CDS errors from missing dependencies, unsupported classfiles, app bugs, and other resource errors.
+10. Use `-Xshare:off` as a baseline when investigating performance.
+11. Measure multiple times in the same environment; track startup latency and memory instead of guessing improvements.
+12. Protect archive access permissions and trusted build provenance; do not rely on `auto` as a security mechanism.
+13. Check the version and docs of the **actual JDK**; caching/AOT options continue to evolve.
+14. For container deployments, ship aligned image digests and app artifacts; avoid mounting archives from mismatched builds.
+15. Define clear policy: whether **a broken archive triggers a performance alert** or **blocks deployment**; do not turn test mode into a production startup policy.
 
-## Kết luận
+## Conclusion
 
-**`-Xshare:auto` ưu tiên dùng dữ liệu lớp chia sẻ khi có thể và tiếp tục khởi động bình thường khi archive CDS/AppCDS không sử dụng được**. Tính chất *fail-safe* này giúp phân tách chức năng chính của ứng dụng khỏi một cơ chế tối ưu startup.
+**`-Xshare:auto` prefers using shared class data when possible and proceeds with normal startup when a CDS/AppCDS archive cannot be used**. This *fail-safe* property decouples core application functionality from a startup optimization mechanism.
 
-Ngược lại, **`-Xshare:on` yêu cầu CDS và có thể làm JVM dừng trước `main`**; tài liệu Oracle khuyến cáo chỉ dùng để kiểm thử, không dùng production. **`-Xshare:off` tắt thử dùng CDS** và hữu ích làm đối chứng.
+By contrast, **`-Xshare:on` requires CDS and can halt the JVM before `main`**; Oracle documentation recommends using it only for testing, not production. **`-Xshare:off` disables trying CDS** and serves well as a control baseline.
 
-Đừng hiểu rằng `auto` tự tạo archive, sửa thiếu dependency hay chứng minh ứng dụng thật sự lấy lớp từ AppCDS. Hãy kiểm tra log `cds`/`class+load`, quản lý archive tương thích với JDK và artifact, đo latency startup và tiếp tục test trên runtime/image triển khai thực tế. Đây là hành vi và cách vận hành **vẫn còn áp dụng trong Java/HotSpot hiện đại**, không phụ thuộc flag AppCDS đã lỗi thời.
+Do not assume `auto` creates archives automatically, fixes missing dependencies, or proves the application actually loads classes from AppCDS. Inspect `cds`/`class+load` logs, keep archives compatible with the JDK and artifacts, measure startup latency, and continue testing on the real deployed runtime/image. This behavior and operational practice **remains applicable in modern Java/HotSpot**, independent of legacy obsolete AppCDS flags.
 
-## Tài liệu tham khảo chính thức và còn hiệu lực
+## Official and Active References
 
-- [Oracle Java SE 27 — `java` launcher, `-Xshare:auto/on/off` và Application Class Data Sharing](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): mô tả auto dùng shared data khi có thể, on bắt buộc dùng và không khuyến nghị production, off tắt CDS; hướng dẫn archives, dynamic dumps và cấu hình.
-- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): CDS mặc định từ JDK 12 trong Oracle JDK, AppCDS, startup và cách điều khiển ba chế độ.
-- [Dev.java — CDS and AppCDS in HotSpot](https://dev.java/learn/jvm/cps-appcds/): giải thích `auto` fail-safe và cách quan sát/debug khi archive không có hoặc không hợp lệ.
-- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): mốc AppCDS được bổ sung ở Java 10.
-- [Oracle Java SE 25 — Creating Dynamic CDS Archive with `-XX:+AutoCreateSharedArchive`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cơ chế tự tạo/tái tạo dynamic archive và các giới hạn về JDK build.
-- [Oracle Java SE 27 — JVM Unified Logging, `-Xlog`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): chẩn đoán `-Xlog:cds=info` và `-Xlog:class+load=info`.
+- [Oracle Java SE 27 — `java` launcher, `-Xshare:auto/on/off` and Application Class Data Sharing](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): describes `auto` using shared data when possible, `on` requiring it and not recommended for production, `off` disabling CDS; archive, dynamic dump, and config guidance.
+- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): default CDS since JDK 12 in Oracle JDK, AppCDS, startup, and controlling the three modes.
+- [Dev.java — CDS and AppCDS in HotSpot](https://dev.java/learn/jvm/cps-appcds/): explains fail-safe `auto` and how to observe/debug when an archive is missing or invalid.
+- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): milestone where AppCDS was added in Java 10.
+- [Oracle Java SE 25 — Creating Dynamic CDS Archive with `-XX:+AutoCreateSharedArchive`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): auto-creating/refreshing dynamic archives and JDK build constraints.
+- [Oracle Java SE 27 — JVM Unified Logging, `-Xlog`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): diagnostics with `-Xlog:cds=info` and `-Xlog:class+load=info`.
